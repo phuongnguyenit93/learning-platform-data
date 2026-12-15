@@ -1,8 +1,8 @@
-# ConcurrentHashMap: Iterator nhất quán yếu và cập nhật đồng thời trong Java
+# ConcurrentHashMap: Weakly Consistent Iterators and Concurrent Updates in Java
 
-Khi một thread duyệt `Map` trong lúc thread khác thêm, sửa hoặc xóa phần tử, ta phải trả lời hai câu hỏi riêng biệt: **các thao tác có an toàn khi chạy đồng thời không?** và **iterator quan sát được phiên bản dữ liệu nào?** Trong Java, `ConcurrentHashMap<K,V>` được thiết kế để nhiều thread truy cập và cập nhật đồng thời, nhưng **iterator của nó không cung cấp một snapshot nguyên tử của toàn bộ map**.
+When one thread traverses a `Map` while another thread adds, updates, or removes entries, two separate questions must be answered: **are the operations safe to run concurrently?** and **which version of the data does the iterator observe?** In Java, `ConcurrentHashMap<K,V>` is designed for concurrent access and updates by multiple threads, yet **its iterators do not provide an atomic snapshot of the entire map**.
 
-Một iterator từ `ConcurrentHashMap` được gọi là **weakly consistent iterator — iterator nhất quán yếu**. Nó có thể duyệt map khi các thread khác thay đổi nội dung mà **không ném `ConcurrentModificationException` chỉ vì cập nhật đồng thời**. Tuy nhiên, kết quả quan sát có thể chứa một số cập nhật mới và không chứa những cập nhật khác; không được suy rằng iterator ghi lại chính xác trạng thái map ở một thời điểm duy nhất.
+An iterator from `ConcurrentHashMap` is called a **weakly consistent iterator**. It can traverse the map while other threads modify its contents **without throwing `ConcurrentModificationException` solely due to concurrent updates**. However, the observed results may include some newer updates and miss others; you must not assume the iterator records the exact map state at a single point in time.
 
 ~~~java
 ConcurrentHashMap<String, Integer> counts =
@@ -13,101 +13,101 @@ counts.put("B", 2);
 
 Iterator<String> cursor = counts.keySet().iterator();
 
-// Trong lúc cursor còn tồn tại, một thread khác có thể:
+// While cursor exists, another thread may do:
 counts.put("C", 3);
 
-// Việc duyệt cursor không fail-fast chỉ vì map đổi,
-// nhưng không được khẳng định cursor chắc chắn thấy "C".
+// Iterating cursor does not fail-fast just because the map changed,
+// yet it cannot be asserted that cursor definitely sees "C".
 while (cursor.hasNext()) {
     String key = cursor.next();
     System.out.println(key);
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần imports `ConcurrentHashMap` và `Iterator`. Thứ tự in và việc có quan sát `"C"` hay không **không phải output cố định**. Điều chắc chắn cần học là hợp đồng **không fail-fast, không snapshot, không thứ tự duyệt cố định**.
+This is an **illustrative snippet**, requiring imports for `ConcurrentHashMap` and `Iterator`. Print order and whether `"C"` is observed are **not deterministic output**. The key takeaway is the contract: **no fail-fast, no snapshot, no guaranteed traversal order**.
 
-Bài thuộc mục **ConcurrentHashMap** và tập trung vào **iterator nhất quán yếu khi có cập nhật đồng thời**, các view `keySet`/`values`/`entrySet`, `Spliterator`, quan hệ happens-before theo từng khóa, giới hạn của `size` và phép tổng hợp, cách cập nhật atomically, xóa qua iterator, lấy snapshot đúng cách, thiết kế sản phẩm và kiểm thử. Các API trình bày có từ Java 8 hoặc được gắn nhãn phiên bản rõ ràng, **vẫn hiện hành trong Java hiện đại**.
+This lesson falls under **ConcurrentHashMap** and focuses on **weakly consistent iterators under concurrent updates**, the `keySet`/`values`/`entrySet` views, `Spliterator`, per-key happens-before relationships, limitations of `size` and aggregations, atomic update patterns, removal via iterators, taking snapshots properly, production design, and testing. The APIs presented date from Java 8 or are labeled by version, and **remain current in modern Java**.
 
-## 1. “Weakly consistent” thực chất bảo đảm gì?
+## 1. What does "weakly consistent" actually guarantee?
 
-Theo tài liệu chính thức của `ConcurrentHashMap`:
+Per the official `ConcurrentHashMap` documentation:
 
-- Các phép lấy dữ liệu như `get` thường **không chặn** và có thể chồng lấp với `put`, `remove`.
-- Iterator, Spliterator và Enumeration của map phản ánh các phần tử từ trạng thái bảng băm **ở một thời điểm nào đó kể từ lúc đối tượng duyệt được tạo ra**.
-- Chúng **không ném `ConcurrentModificationException`** khi map bị cập nhật.
-- **Mỗi iterator được thiết kế để dùng bởi một thread tại một thời điểm**.
-- Các phép trạng thái tổng hợp như `size`, `isEmpty`, `containsValue` dưới tải ghi đồng thời có thể chỉ phản ánh **trạng thái tạm thời**, phù hợp cho quan sát/ước lượng chứ không thích hợp làm điều kiện điều khiển nghiệp vụ đòi snapshot chính xác.
+- Retrievals such as `get` generally **do not block** and may overlap with `put` and `remove`.
+- Iterators, Spliterators, and Enumerations of the map reflect elements from the state of the hash table **at some point at or since the creation of the iterator/enumeration**.
+- They **do not throw `ConcurrentModificationException`** when the map is updated.
+- **Each iterator is designed to be used by only one thread at a time**.
+- Aggregate status methods such as `size`, `isEmpty`, and `containsValue` under concurrent write load may reflect **transient states**, suitable for monitoring/estimation rather than business control flow requiring exact snapshots.
 
-**Chữ “weakly” không có nghĩa hoạt động tùy tiện hoặc thiếu an toàn dữ liệu.** Map vẫn có bảo đảm concurrency cho các thao tác cụ thể; điểm yếu nằm ở **tính nhất quán của toàn bộ lần duyệt** khi thế giới xung quanh đang thay đổi.
+**The word "weakly" does not mean arbitrary behavior or data corruption.** The map still upholds concurrency guarantees for individual operations; the "weakness" lies in **whole-traversal consistency** while the surrounding world is changing.
 
-### 1.1. Có thể thấy cập nhật mới, nhưng không bắt buộc thấy hết
+### 1.1. May see new updates, but is not required to see all of them
 
-Giả sử ban đầu map có ba khóa `A`, `B`, `C`. Iterator được tạo, sau đó:
+Suppose the map initially holds three keys `A`, `B`, `C`. An iterator is created, then:
 
 ~~~text
-Thread duyệt:  tạo iterator ---- đọc A ---- đọc ... ---- kết thúc
-Thread ghi:                     put(D) --- remove(B) --- replace(C)
+Traversing thread:  create iterator ---- read A ---- read ... ---- finish
+Writing thread:                      put(D) --- remove(B) --- replace(C)
 ~~~
 
-Một lần duyệt có thể gặp `D` hoặc không, có thể gặp `B` trước hoặc sau lúc `remove(B)` có hiệu lực, và có thể đọc giá trị cũ hoặc mới của `C` tùy thời điểm từng thao tác được quan sát. Đừng viết kiểm thử đòi chính xác một tập kết quả cho mọi lịch chạy đồng thời.
+A traversal might encounter `D` or not, might encounter `B` before or after `remove(B)` takes effect, and might read either the old or new value of `C` depending on when each operation is observed. Never write tests expecting a single exact result set across all concurrent schedules.
 
-**Không nên khẳng định ngược lại:** iterator sẽ bỏ qua mọi thay đổi sau khi được tạo. Đó sẽ là **snapshot iterator**, không phải hợp đồng của `ConcurrentHashMap`.
+**Do not assert the opposite either:** that the iterator ignores all changes made after creation. That would be a **snapshot iterator**, not `ConcurrentHashMap`'s contract.
 
-### 1.2. Không cam kết thứ tự phần tử
+### 1.2. No element ordering guarantee
 
-`ConcurrentHashMap` là hash map, không phải `SortedMap` hay cấu trúc có thứ tự encounter cố định. `entrySet().iterator()` có thể trả các khóa theo một thứ tự khác với thứ tự `put`. Resize, cập nhật, cấu trúc bảng và scheduling làm thứ tự càng không thích hợp để làm hợp đồng ứng dụng.
+`ConcurrentHashMap` is a hash map, not a `SortedMap` or a structure with a fixed encounter order. `entrySet().iterator()` may yield keys in an order different from `put` order. Resizing, updates, table layout, and scheduling make ordering unsuitable as an application contract.
 
 ~~~java
 for (String key : map.keySet()) {
-    // Không được dựa vào key xuất hiện theo thứ tự chèn.
+    // Do not rely on keys appearing in insertion order.
 }
 ~~~
 
-Đây là mã minh họa, `map` là `ConcurrentHashMap` được tạo trước. Nếu chỉ cần **sắp xếp dữ liệu sau khi các writer dừng**, copy hoặc thu các giá trị rồi dùng `TreeMap`, `TreeSet` hoặc `List.sort`. Việc sắp xếp những giá trị được chọn **không tự biến lần duyệt dưới concurrent writes thành snapshot đầy đủ**.
+This is illustrative code; `map` is a previously created `ConcurrentHashMap`. If you simply need **sorted data after writers stop**, copy or collect values and use `TreeMap`, `TreeSet`, or `List.sort`. Sorting the selected values **does not turn a traversal under concurrent writes into a complete snapshot**.
 
-### 1.3. Không có lỗi ConcurrentModificationException không đồng nghĩa kết quả là giao dịch
+### 1.3. No ConcurrentModificationException does not mean transactional results
 
-`ConcurrentModificationException` thường dùng như cơ chế *fail-fast*, cố phát hiện sửa đổi cấu trúc không được phép khi duyệt một collection không có hợp đồng concurrent tương ứng. Iterator nhất quán yếu **không sử dụng kiểu bảo đảm fail-fast này**, nhưng đó không phải bằng chứng lần duyệt tương đương một truy vấn database với isolation level snapshot.
+`ConcurrentModificationException` is typically used as a *fail-fast* mechanism trying to detect unauthorized structural modifications while iterating a collection lacking concurrent support. Weakly consistent iterators **do not use this fail-fast guarantee**, yet that does not mean traversal equals a database query with snapshot isolation.
 
-Nếu một workflow phải thấy **tất cả và chỉ các record tồn tại tại thời điểm T**, chỉ một `ConcurrentHashMap` + iterator không đủ điều kiện.
+If a workflow must observe **all and only records existing at time T**, `ConcurrentHashMap` + iterator alone is insufficient.
 
-## 2. So sánh với iterator fail-fast và snapshot
+## 2. Comparison with fail-fast and snapshot iterators
 
-| Kiểu iterator | Ví dụ | Khi nguồn bị cập nhật đồng thời | Có snapshot cố định? |
+| Iterator kind | Example | When source is updated concurrently | Fixed snapshot? |
 | --- | --- | --- | --- |
-| **Weakly consistent** | `ConcurrentHashMap.keySet().iterator()` | Không ném `ConcurrentModificationException` chỉ do concurrent update; có thể phản ánh một phần thay đổi | **Không** |
-| **Fail-fast, best-effort** | `HashMap.keySet().iterator()` | Có thể ném `ConcurrentModificationException`; không phải cơ chế bảo đảm an toàn đồng bộ | **Không** |
-| **Snapshot-style** | Một số iterator của `CopyOnWriteArrayList` | Duyệt mảng trạng thái tại thời điểm tạo iterator; thay đổi sau đó không hiện vào iterator | **Có**, theo hợp đồng collection đó |
-| **Bản sao khi quiescent** | `new HashMap<>(concurrentMap)` sau khi toàn bộ writer hoàn tất | Dữ liệu bản sao không còn bị các sửa đổi sau này trên map gốc làm thay đổi | **Có tại lúc copy nếu không có writer đồng thời**, theo ngữ cảnh được kiểm soát |
+| **Weakly consistent** | `ConcurrentHashMap.keySet().iterator()` | Does not throw `ConcurrentModificationException` merely due to concurrent updates; may reflect partial changes | **No** |
+| **Fail-fast, best-effort** | `HashMap.keySet().iterator()` | May throw `ConcurrentModificationException`; not a concurrency safety mechanism | **No** |
+| **Snapshot-style** | Some `CopyOnWriteArrayList` iterators | Traverses the array state at iterator creation; later changes do not appear in the iterator | **Yes**, per that collection's contract |
+| **Copy when quiescent** | `new HashMap<>(concurrentMap)` after all writers finish | The copy is unaffected by later edits on the original map | **Yes at copy time if no concurrent writers exist**, under controlled context |
 
-Đây là **bảng so sánh ngữ nghĩa**, không phải lời khuyên chuyển mọi chương trình sang một collection khác. `CopyOnWriteArrayList` thích hợp với workload nhiều đọc/ít ghi, nhưng có chi phí copy khi update và không thay thế đơn giản cho map key-value.
+This is a **semantic comparison table**, not advice to switch every program to another collection. `CopyOnWriteArrayList` fits read-mostly/rarely-written workloads, but incurs copy cost on updates and does not simply replace a key-value map.
 
-### 2.1. Fail-fast không phải khóa đồng bộ
+### 2.1. Fail-fast is not a synchronization lock
 
-Một số người nghĩ: “`HashMap` sẽ ném lỗi nếu bị sửa lúc duyệt, nên dùng trong multi-thread vẫn an toàn nếu bắt exception.” Điều đó **sai**. Tài liệu `ConcurrentModificationException` lưu ý fail-fast có tính best-effort và **không được dùng làm cơ sở để chương trình đúng**.
+Some think: "`HashMap` throws an error if modified during iteration, so multithreaded use is safe if we catch the exception." That is **wrong**. The `ConcurrentModificationException` documentation warns that fail-fast is best-effort and **must not be used to rely on program correctness**.
 
-Nếu nhiều thread sửa `HashMap` không đồng bộ, bạn có data race và các vấn đề concurrency của collection. Đừng coi exception như một cơ chế bảo vệ dữ liệu. Chọn `ConcurrentHashMap` khi cần các thao tác concurrent được hỗ trợ; chọn cơ chế đồng bộ khác nếu cần tính nhất quán mạnh.
+If multiple threads mutate an unsynchronized `HashMap`, you have data races and collection corruption bugs. Never treat the exception as a data-protection mechanism. Choose `ConcurrentHashMap` when supported concurrent operations are needed; choose another synchronization mechanism when strong consistency is required.
 
-### 2.2. Snapshot iterator khác snapshot của toàn bộ hệ thống
+### 2.2. Iterator snapshot differs from whole-system snapshot
 
-Ngay cả khi copy map sau khi dừng các writer, bản sao chỉ phản ánh **dữ liệu map đó**; nó không tự khóa transaction database hoặc snapshot các hệ thống khác. Nếu dữ liệu trong `V` là object mutable và các thread tiếp tục sửa nội dung object đó, **shallow copy** vẫn chia sẻ reference đến cùng giá trị mutable.
+Even when copying a map after stopping writers, the copy reflects only **that map's data**; it does not lock database transactions or snapshot external systems. If `V` holds mutable objects and threads keep mutating those objects' contents, a **shallow copy** still shares references to the same mutable values.
 
-Do đó hãy phân biệt:
-- **Snapshot cấu trúc mapping:** tập khóa → value reference được copy.
-- **Snapshot nội dung sâu:** các value mutable cũng phải được sao chép/đóng băng theo quy tắc riêng.
-- **Snapshot nhiều tài nguyên:** cần giao thức nhất quán/transaction/cơ chế versioning ở cấp hệ thống.
+Therefore distinguish:
+- **Mapping-structure snapshot:** the set of key → value reference mappings is copied.
+- **Deep content snapshot:** mutable values must also be copied/frozen under explicit rules.
+- **Multi-resource snapshot:** requires system-level consistency protocols/transactions/versioning.
 
-## 3. Những view nào cung cấp iterator nhất quán yếu?
+## 3. Which views provide weakly consistent iterators?
 
-`ConcurrentHashMap` cung cấp ba view cơ bản được hỗ trợ trực tiếp bởi map:
+`ConcurrentHashMap` provides three fundamental views backed directly by the map:
 
-| View | Duyệt gì? | Thay đổi khi map đổi? | Iterator/Spliterator |
+| View | Traverses what? | Changes when map changes? | Iterator/Spliterator |
 | --- | --- | --- | --- |
-| `keySet()` | Khóa `K` | Có | Weakly consistent |
-| `values()` | Giá trị `V` | Có | Weakly consistent |
-| `entrySet()` | Các cặp `Map.Entry<K,V>` | Có | Weakly consistent |
+| `keySet()` | Keys `K` | Yes | Weakly consistent |
+| `values()` | Values `V` | Yes | Weakly consistent |
+| `entrySet()` | `Map.Entry<K,V>` pairs | Yes | Weakly consistent |
 
-**View là live, backed by map**, không phải một danh sách đã chép sẵn. Thay đổi `map.put`, `map.remove` có thể được phản ánh trong view khi quan sát; thao tác xóa qua view cũng có thể xóa mapping trong map.
+**Views are live and backed by the map**, not pre-copied lists. `map.put` and `map.remove` changes can be reflected in the view when observed; removals through a view also remove mappings from the map.
 
 ~~~java
 ConcurrentHashMap<String, Integer> map =
@@ -121,11 +121,11 @@ map.put("beta", 2);
 System.out.println(keys.contains("beta")); // true
 ~~~
 
-Đây là minh họa, cần import `Set` và `ConcurrentHashMap`. Việc gọi `contains` sau `put` đã hoàn tất trên cùng thread xác nhận view là backed view.
+This is an illustration requiring `Set` and `ConcurrentHashMap` imports. Calling `contains` after `put` completes on the same thread confirms the view is a backed view.
 
 ### 3.1. `keySet()`
 
-`keySet()` trả `ConcurrentHashMap.KeySetView<K,V>`. Với bản view không định nghĩa mapped value để thêm mới, các thao tác như `add`/`addAll` không được hỗ trợ. Nhưng **`remove`, `clear`, `removeAll`, `retainAll` và `Iterator.remove` được hỗ trợ** và tác động lên map gốc.
+`keySet()` returns `ConcurrentHashMap.KeySetView<K,V>`. For the variant without a default mapped value for additions, operations like `add`/`addAll` are unsupported. However, **`remove`, `clear`, `removeAll`, `retainAll`, and `Iterator.remove` are supported** and mutate the underlying map.
 
 ~~~java
 ConcurrentHashMap<String, Integer> map =
@@ -139,57 +139,57 @@ it.remove();
 System.out.println(map.containsKey(key)); // false
 ~~~
 
-Đây là minh họa single-thread, vì map chỉ có một khóa. `Iterator.remove` được gọi **sau khi `next` trả một khóa**, theo hợp đồng Iterator. Đừng tuyên bố “iterator của ConcurrentHashMap không cho remove” — Javadoc của `keySet` nêu rõ hỗ trợ.
+This is a single-threaded illustration, since the map has only one key. `Iterator.remove` is called **after `next` returns a key**, per the `Iterator` contract. Do not claim "`ConcurrentHashMap` iterators do not support remove" — the `keySet` Javadoc explicitly states support.
 
 ### 3.2. `values()`
 
-`values()` là một `Collection<V>` backed by map. Nó có thể chứa **nhiều giá trị bằng nhau** từ nhiều khóa; không phải `Set<V>`. Iterator của view vẫn weakly consistent, và có hỗ trợ xóa mapping qua `Iterator.remove`/`Collection.remove` theo hợp đồng.
+`values()` is a `Collection<V>` backed by the map. It can contain **multiple equal values** from distinct keys; it is not a `Set<V>`. Its iterator is still weakly consistent and supports mapping removal via `Iterator.remove`/`Collection.remove` per contract.
 
 ~~~java
 Collection<Integer> view = map.values();
 
 for (Integer value : view) {
-    // Quan sát giá trị nhưng không có khóa K trực tiếp.
+    // Observes values without direct access to key K.
 }
 ~~~
 
-Nếu cần biết mapping nào đã tạo giá trị đó, dùng `entrySet` hoặc `forEach((key,value) -> ...)` thay vì cố tìm lại khóa bằng cách quét lần hai (dễ bị thay đổi giữa hai lượt).
+If you need to know which mapping produced a value, use `entrySet` or `forEach((key,value) -> ...)` instead of trying to look up the key with a second scan (which can change between scans).
 
 ### 3.3. `entrySet()`
 
-`entrySet()` cho phép đọc `key` và `value` cùng trong một cặp:
+`entrySet()` lets you read `key` and `value` together as a pair:
 
 ~~~java
 for (Map.Entry<String, Integer> entry : map.entrySet()) {
     String key = entry.getKey();
     Integer value = entry.getValue();
-    // Dùng cặp quan sát được tại bước duyệt này.
+    // Use the pair observed at this iteration step.
 }
 ~~~
 
-Từng entry phản ánh mapping được iterator trả tại thời điểm quan sát, nhưng **không biến tất cả entry trong vòng lặp thành một bức ảnh nhất quán**. Nếu một writer sửa khóa đã duyệt, entry cũ bạn đang giữ không tự bảo đảm đại diện cho mapping mới nhất hiện tại. Khi quyết định nghiệp vụ phụ thuộc **trạng thái hiện hành**, cần một thao tác kiểm tra/cập nhật nguyên tử ở chính map.
+Each entry reflects a mapping returned by the iterator at observation time, but **does not turn all entries in the loop into a consistent picture**. If a writer modifies an already-visited key, the old entry you hold does not automatically represent the latest current mapping. When business decisions depend on **current state**, use an atomic check/update operation directly on the map.
 
-**Lưu ý `setValue`:** bulk operations trên `Map.Entry` của `ConcurrentHashMap` không hỗ trợ `setValue` theo Javadoc. Với thao tác sửa concurrent, ưu tiên `compute`/`merge`/`replace` trên map; đừng dựa vào việc sửa một entry lấy từ kết quả bulk để thay đổi toàn bộ trạng thái một cách nguyên tử.
+**Note on `setValue`:** bulk operations on `ConcurrentHashMap`'s `Map.Entry` do not support `setValue` per Javadoc. For concurrent edits, prefer `compute`/`merge`/`replace` on the map; do not rely on mutating an entry obtained from bulk results to alter global state atomically.
 
-### 3.4. Java for-each cũng là duyệt iterator
+### 3.4. Java for-each is also iterator traversal
 
 ~~~java
 for (String key : map.keySet()) {
-    // Một iterator được tạo/ngầm dùng bởi for-each.
+    // An iterator is created and used implicitly by for-each.
 }
 ~~~
 
-`for-each` không tạo snapshot. Nếu `map` thay đổi trong vòng lặp, nó vẫn có đặc tính weakly consistent của view. Chuyển từ vòng `while(iterator.hasNext())` sang for-each **không thay đổi hợp đồng nhất quán**.
+`for-each` does not create a snapshot. If `map` changes during the loop, it still carries the view's weakly consistent behavior. Switching from `while(iterator.hasNext())` to for-each **does not change the consistency contract**.
 
-## 4. Spliterator và Stream từ ConcurrentHashMap
+## 4. Spliterator and Streams from ConcurrentHashMap
 
-`Spliterator` giúp phân tách công việc cho các stream hoặc thuật toán song song. Spliterator của các view `ConcurrentHashMap` báo đặc tính `Spliterator.CONCURRENT`, cho biết nguồn **cho phép cập nhật concurrent** với chính sách quan sát được mô tả trong API.
+`Spliterator` splits work for streams or parallel algorithms. Spliterators of `ConcurrentHashMap` views report the `Spliterator.CONCURRENT` characteristic, indicating the source **permits concurrent updates** under the observation rules documented in the API.
 
-Theo Javadoc:
+Per Javadoc:
 
-- `keySet().spliterator()` có `CONCURRENT`, `DISTINCT`, `NONNULL`.
-- `values().spliterator()` có `CONCURRENT` và `NONNULL`, **không có `DISTINCT`** vì nhiều khóa có thể chứa cùng value.
-- `entrySet().spliterator()` có `CONCURRENT`, `DISTINCT`, `NONNULL`.
+- `keySet().spliterator()` has `CONCURRENT`, `DISTINCT`, `NONNULL`.
+- `values().spliterator()` has `CONCURRENT` and `NONNULL`, **without `DISTINCT`** since multiple keys can share the same value.
+- `entrySet().spliterator()` has `CONCURRENT`, `DISTINCT`, `NONNULL`.
 
 ~~~java
 Spliterator<String> keys =
@@ -199,121 +199,121 @@ boolean concurrent =
     keys.hasCharacteristics(Spliterator.CONCURRENT);
 ~~~
 
-Đây là minh họa; cần `java.util.Spliterator`. Với keySet của ConcurrentHashMap, `concurrent` là true.
+This is an illustration; requires `java.util.Spliterator`. On `ConcurrentHashMap`'s `keySet`, `concurrent` is true.
 
-### 4.1. `CONCURRENT` không phải `SIZED` cố định
+### 4.1. `CONCURRENT` does not imply a fixed `SIZED`
 
-Một nguồn có thể được thêm/xóa trong lúc duyệt nên một spliterator cấp cao không thể đồng thời hứa kích thước chính xác bất biến thông qua đặc tính `SIZED` và cho phép cập nhật qua `CONCURRENT` theo contract chung. Không dùng `estimateSize()` như đếm chính xác từng item sau khi các writer đổi map.
+Because elements may be added or removed during traversal, a top-level spliterator cannot simultaneously promise an exact immutable size via `SIZED` while permitting updates via `CONCURRENT` under the general contract. Do not use `estimateSize()` as an exact item count once writers modify the map.
 
-### 4.2. `parallelStream()` không biến dữ liệu thành snapshot
+### 4.2. `parallelStream()` does not turn data into a snapshot
 
 ~~~java
 long howMany =
     map.keySet().parallelStream().count();
 ~~~
 
-Đây là mã minh họa. Dưới concurrent writes, `howMany` **không phải một số record chính xác ở một instant cụ thể**. Stream pipeline có thể quan sát trạng thái thay đổi; kết quả còn phụ thuộc nguồn và tối ưu hóa của implementation.
+This is illustrative code. Under concurrent writes, `howMany` is **not an exact record count at a specific instant**. Stream pipelines can observe mutating state; results also depend on the source and implementation optimizations.
 
-Đặc biệt, **không cho hai thread tự ý gọi đồng thời `tryAdvance`, `forEachRemaining` hay `trySplit` trên cùng một đối tượng Spliterator**; theo hợp đồng chung, bản thân spliterator không mặc nhiên thread-safe. Thuật toán parallel stream xử lý việc chia và chuyển giao spliterator đúng cách, khác với việc một lập trình viên chia sẻ một instance spliterator mutable cho nhiều thread cùng thao tác.
+In particular, **never allow two threads to concurrently call `tryAdvance`, `forEachRemaining`, or `trySplit` on the same `Spliterator` object**; per the general contract, a spliterator itself is not thread-safe. Parallel stream algorithms handle splitting and handing off spliterators properly, unlike a developer sharing one mutable spliterator instance across threads.
 
-### 4.3. Khi cần output có thứ tự
+### 4.3. When ordered output is needed
 
-Có thể snapshot tại thời điểm quiescent, rồi sắp xếp:
+You can snapshot at a quiescent point and then sort:
 
 ~~~java
 List<String> sorted = new ArrayList<>(map.keySet());
 Collections.sort(sorted);
 ~~~
 
-Đây là đoạn minh họa; nếu các writer vẫn đang chạy, việc tạo list **không có nghĩa snapshot nguyên tử**. Chỉ khi quiescence được bảo đảm, danh sách sẽ chứa dữ liệu cố định để sắp xếp. Việc dùng `sorted()` trong stream cũng **không chữa được dữ liệu thiếu/trộn phiên bản** đã quan sát trong một lượt duyệt live.
+This is an illustrative snippet; if writers are still running, creating the list **does not mean an atomic snapshot**. Only when quiescence is guaranteed will the list contain fixed data for sorting. Calling `sorted()` in a stream likewise **cannot cure missing/mixed versions** observed during a live traversal.
 
-## 5. Vì sao đọc theo từng khóa vẫn có bảo đảm nhưng duyệt toàn map không nguyên tử?
+## 5. Why do per-key reads have guarantees while whole-map traversal is not atomic?
 
-`ConcurrentHashMap` được thiết kế với **bảo đảm concurrency ở mức thao tác mapping**. Theo Javadoc, một thao tác update đối với **một khóa** có quan hệ **happens-before** với phép retrieval không-null đối với khóa đó khi retrieval báo giá trị update tương ứng.
+`ConcurrentHashMap` is designed with **concurrency guarantees at the mapping-operation level**. Per the Javadoc, an update operation on **a key** has a **happens-before** relationship with a non-null retrieval for that key when the retrieval reports the corresponding updated value.
 
 ~~~java
 map.put("order-7", "PAID");
 
 String state = map.get("order-7");
-// Khi đọc được "PAID", get chịu quan hệ happens-before
-// với cập nhật tương ứng theo hợp đồng.
+// When "PAID" is read, get has a happens-before relationship
+// with the corresponding update per the contract.
 ~~~
 
-Đây là minh họa, giả sử `map` là `ConcurrentHashMap<String,String>`. Quan hệ visibility theo khóa giúp publish kết quả mapping đúng cách; **không phải giao dịch atomically trên hàng nghìn khóa**.
+This is an illustration assuming `map` is `ConcurrentHashMap<String,String>`. Per-key visibility guarantees publish mapping results properly; **they are not an atomic transaction across thousands of keys**.
 
-### 5.1. Ví dụ không có snapshot nguyên tử nhiều khóa
+### 5.1. Example of lacking a multi-key atomic snapshot
 
-Giả sử thread ghi cần cập nhật cả:
+Suppose a writer thread needs to update both:
 
 ~~~java
 map.put("accountA", 100);
 map.put("accountB", 200);
 ~~~
 
-Với map khác đang đọc `get("accountA")` và `get("accountB")`, nếu có ghi đồng thời, người đọc có thể quan sát **một khóa đã mới và khóa còn lại vẫn cũ**, dù mỗi `put` riêng lẻ an toàn. `ConcurrentHashMap` không tự cung cấp transaction hai khóa.
+If another thread reads `get("accountA")` and `get("accountB")` during concurrent writes, the reader can observe **one key already updated and the other still old**, even though each `put` individually is safe. `ConcurrentHashMap` does not automatically provide two-key transactions.
 
-Một iterator còn quan sát theo từng phần tử trong nhiều thời điểm: kết quả là tập hợp những **quan sát riêng lẻ**, không nhất thiết tương ứng một thời điểm logic chung.
+An iterator observes element by element over multiple instants as well: the result is a collection of **individual observations**, not necessarily corresponding to one shared logical timestamp.
 
-### 5.2. Không dùng `containsValue`, `size` làm điều kiện transaction
+### 5.2. Do not use `containsValue` or `size` as transaction guards
 
 ~~~java
 if (map.size() == expectedCount) {
-    // Không có nghĩa trạng thái tất cả keys đã ổn định.
+    // Does not mean the state of all keys has stabilized.
 }
 ~~~
 
-Đây là minh họa. Nếu các writer có thể thêm/xóa sau ngay thời điểm gọi `size`, số lượng không còn ràng buộc trạng thái khi thực hiện bước sau. Ngay cả một kết quả `size` chính xác tại một thời điểm cũng không đảm bảo **không có writer tiếp theo**.
+This is an illustration. If writers can add/remove right after `size` is called, the count no longer constrains state when the next step runs. Even an exact `size` result at one instant does not guarantee **no subsequent writer**.
 
-`mappingCount()` trả `long` ước lượng số mapping, hữu ích khi map lớn hơn phạm vi `int`, nhưng dưới cập nhật đồng thời **không phải snapshot count**. Các phép `isEmpty()`, `containsValue()` cũng có giới hạn tương tự khi cần kiểm soát logic toàn map.
+`mappingCount()` returns a `long` estimate of the mapping count, useful when the map exceeds the `int` range, yet under concurrent updates it is **not a snapshot count**. `isEmpty()` and `containsValue()` have similar limits when guarding whole-map logic.
 
-## 6. Iterator một thread, map nhiều thread: đừng nhầm
+## 6. Single-threaded iterator, multi-threaded map: do not confuse them
 
-Một hiểu nhầm phổ biến:
+A common misconception:
 
-> “ConcurrentHashMap thread-safe nên có thể cho ba thread cùng gọi `iterator.next()` trên **cùng một iterator**.”
+> "`ConcurrentHashMap` is thread-safe, so three threads can call `iterator.next()` concurrently on **the same iterator**."
 
-**Không đúng.** Javadoc nói **iterators are designed to be used by only one thread at a time**. Map cho phép nhiều thread đọc/ghi; **trạng thái vị trí duyệt của một iterator riêng** không được API bảo đảm an toàn khi chia sẻ tùy tiện.
+**Incorrect.** The Javadoc states **iterators are designed to be used by only one thread at a time**. The map allows multiple threads to read and write; **the traversal cursor state of an individual iterator** is not guaranteed safe when shared arbitrarily.
 
-**Được hỗ trợ theo thiết kế:**
-
-~~~text
-Thread reader:   sở hữu Iterator I -------- duyệt I
-Thread writer A: put(k,v), remove(k)
-Thread writer B: compute(k,f), merge(k,v,f)
-~~~
-
-**Không nên dùng nếu thiếu đồng bộ riêng:**
+**Supported by design:**
 
 ~~~text
-Thread reader A: I.hasNext(), I.next()
-Thread reader B: I.hasNext(), I.next()  [cùng Iterator I]
+Reader thread:   owns Iterator I -------- traverses I
+Writer thread A: put(k,v), remove(k)
+Writer thread B: compute(k,f), merge(k,v,f)
 ~~~
 
-Nếu nhiều thread cần cùng duyệt map, mỗi thread có thể tạo **iterator riêng** hoặc sử dụng các phép bulk/Stream phù hợp. Từng iterator vẫn weakly consistent; việc có nhiều iterator **không đồng bộ hóa các bức ảnh của map** giữa chúng.
+**Do not do this without external synchronization:**
 
-### 6.1. Vòng `hasNext()` / `next()` và thời gian thay đổi
+~~~text
+Reader thread A: I.hasNext(), I.next()
+Reader thread B: I.hasNext(), I.next()  [same Iterator I]
+~~~
 
-Ngay cả nếu iterator không có lỗi concurrent modification, hai thao tác `hasNext` và `next` không biến chuỗi toàn vòng lặp thành một giao dịch. Các writer có thể thay đổi cấu trúc map giữa hai lần gọi; đó chính là lý do weak consistency cần có trong hợp đồng.
+If multiple threads need to traverse the map simultaneously, each thread can create its **own iterator** or use suitable bulk/Stream operations. Each iterator remains weakly consistent; having multiple iterators **does not synchronize map snapshots** across them.
 
-Một thiết kế muốn “tôi đã duyệt mọi key tồn tại lúc bắt đầu” không thể suy điều đó chỉ từ một vòng `hasNext/next` ở map đang có writer chạy.
+### 6.1. `hasNext()` / `next()` loop and change timing
 
-## 7. Cập nhật đồng thời trong lúc duyệt: thao tác nào là atomic?
+Even if the iterator throws no concurrent modification error, `hasNext` and `next` do not turn the entire loop into a transaction. Writers can alter the map structure between calls; that is precisely why weak consistency is part of the contract.
 
-`ConcurrentHashMap` hỗ trợ nhiều thao tác atomic cho **từng khóa**:
+A design aiming to prove "I traversed every key that existed at the start" cannot deduce that solely from a `hasNext/next` loop on a map with active writers.
 
-| Thao tác | Ý định |
+## 7. Concurrent updates during traversal: which operations are atomic?
+
+`ConcurrentHashMap` supports several atomic operations per **individual key**:
+
+| Operation | Intent |
 | --- | --- |
-| `putIfAbsent(key,value)` | Thêm khi khóa chưa có mapping |
-| `remove(key,expectedValue)` | Xóa **chỉ khi** mapping hiện tại khớp expectedValue |
-| `replace(key,oldValue,newValue)` | Thay **chỉ khi** mapping hiện tại khớp oldValue |
-| `computeIfAbsent(key,f)` | Tính giá trị khi thiếu mapping; atomic theo khóa |
-| `computeIfPresent(key,f)` | Biến đổi mapping đang có; atomic theo khóa |
-| `compute(key,f)` | Tính mapping mới theo trạng thái khóa |
-| `merge(key,value,fn)` | Gộp giá trị cho một khóa theo atomic remapping |
+| `putIfAbsent(key,value)` | Insert when key has no mapping |
+| `remove(key,expectedValue)` | Remove **only if** current mapping matches `expectedValue` |
+| `replace(key,oldValue,newValue)` | Replace **only if** current mapping matches `oldValue` |
+| `computeIfAbsent(key,f)` | Compute value when mapping is missing; atomic per key |
+| `computeIfPresent(key,f)` | Transform existing mapping; atomic per key |
+| `compute(key,f)` | Compute new mapping from key's state |
+| `merge(key,value,fn)` | Combine values for a key via atomic remapping |
 
-Các API này **vẫn được dùng trong Java hiện đại**. Chúng giúp tránh vòng `get` rồi `put` không nguyên tử khi nhiều thread cùng sửa một khóa.
+These APIs **remain in use in modern Java**. They avoid non-atomic `get`-then-`put` sequences when multiple threads modify the same key.
 
-### 7.1. Chọn `merge` cho đếm sự kiện
+### 7.1. Choosing `merge` for event counting
 
 ~~~java
 ConcurrentHashMap<String, Integer> counts =
@@ -322,22 +322,22 @@ ConcurrentHashMap<String, Integer> counts =
 counts.merge("requests", 1, Integer::sum);
 counts.merge("requests", 1, Integer::sum);
 
-// counts.get("requests") == 2 khi không có writer khác.
+// counts.get("requests") == 2 when no other writers exist.
 ~~~
 
-Dưới nhiều writer, mỗi lời gọi `merge` là thao tác atomic trên mapping của khóa tương ứng, tránh lost update của kiểu:
+Under multiple writers, each `merge` call is an atomic operation on that key's mapping, avoiding lost updates like:
 
 ~~~java
-// PHẢN VÍ DỤ: hai thread có thể đọc cùng giá trị rồi ghi đè.
+// ANTI-PATTERN: two threads may read the same value and overwrite each other.
 Integer current = counts.get("requests");
 counts.put("requests", current == null ? 1 : current + 1);
 ~~~
 
-Ở ví dụ phản chứng, hai thread có thể cùng lấy current=0/1 rồi ghi kết quả giống nhau, làm mất số lần tăng.
+In the counter-example, two threads can both read `current=0/1` and write identical results, losing increments.
 
-### 7.2. `LongAdder` cho frequency map khi contention cao
+### 7.2. `LongAdder` for frequency maps under high contention
 
-Một mẫu được Oracle nêu:
+A pattern cited by Oracle:
 
 ~~~java
 ConcurrentHashMap<String, LongAdder> frequencies =
@@ -348,21 +348,21 @@ frequencies
     .increment();
 ~~~
 
-Đoạn minh họa, cần import `java.util.concurrent.atomic.LongAdder`. `computeIfAbsent` giúp tạo một `LongAdder` cho khóa nếu chưa có; `increment` cập nhật bộ đếm. `LongAdder` thường được dùng cho thống kê tần suất dưới cạnh tranh cao.
+Illustrative snippet requiring `java.util.concurrent.atomic.LongAdder`. `computeIfAbsent` creates a `LongAdder` for the key if absent; `increment` updates the counter. `LongAdder` is often used for frequency statistics under high contention.
 
-Tuy nhiên, **`sum()` dưới các cập nhật đang diễn ra không phải snapshot nguyên tử**. Dùng làm metric/ước lượng rất phù hợp; nếu nghiệp vụ phải khóa số lượng chính xác để thanh toán, cần thiết kế tính nhất quán khác.
+However, **`sum()` during ongoing updates is not an atomic snapshot**. It works great for metrics/estimates; if business logic must lock exact quantities for billing, design a different consistency mechanism.
 
-### 7.3. Hàm remapping phải gọn và không tự gây phụ thuộc vòng
+### 7.3. Remapping functions must be short and free of cyclic dependencies
 
-Các phương thức `compute`/`merge` có thể phải phối hợp update theo khóa. Không nên đặt I/O blocking dài, thao tác retry không idempotent hay recursive update map trong callback nếu có nguy cơ lock contention hoặc illegal recursive update. Tài liệu có ràng buộc về việc remapping function không được thay đổi các mapping khác theo cách không phù hợp.
+`compute`/`merge` methods may need to coordinate per-key updates. Never place long blocking I/O, non-idempotent retry actions, or recursive map updates inside callbacks where lock contention or illegal recursive updates can happen. The documentation restricts remapping functions from modifying other mappings in inappropriate ways.
 
-Tác vụ nặng nên được thực hiện **ngoài** mapping function khi có thể, rồi dùng atomic update ngắn để công bố kết quả với điều kiện phù hợp.
+Heavy work should be performed **outside** the mapping function whenever possible, followed by a short atomic update to publish the result under appropriate conditions.
 
-## 8. Xóa trong lúc duyệt: `Iterator.remove` và `remove(key,expectedValue)`
+## 8. Removing during traversal: `Iterator.remove` and `remove(key,expectedValue)`
 
-### 8.1. `Iterator.remove` có hỗ trợ trên các view
+### 8.1. `Iterator.remove` is supported on views
 
-Với `ConcurrentHashMap.keySet()`, `values()`, `entrySet()`, Javadoc nêu rõ view hỗ trợ xóa mapping qua `Iterator.remove`. Đây **không phải** một iterator read-only:
+For `ConcurrentHashMap.keySet()`, `values()`, and `entrySet()`, the Javadoc clearly states views support removing mappings via `Iterator.remove`. This is **not** a read-only iterator:
 
 ~~~java
 ConcurrentHashMap<String, String> map =
@@ -378,65 +378,65 @@ while (cursor.hasNext()) {
 }
 ~~~
 
-Đoạn trên minh họa việc xóa mapping trong một lượt duyệt không có writer khác. Khi các thread khác sửa cùng khóa, **việc xóa dựa trên giá trị đã quan sát trước đó có thể không còn phù hợp** với giá trị đang tồn tại.
+The snippet above illustrates removing a mapping during a traversal with no other writers. When other threads modify the same key, **removing based solely on a previously observed value may no longer match** the currently stored value.
 
-### 8.2. Xóa theo giá trị đã quan sát khi có race
+### 8.2. Removing by observed value under a race
 
-Giả sử iterator đã đọc:
+Suppose the iterator read:
 
 ~~~text
 key = "order-1"
 observedValue = "EXPIRED"
 ~~~
 
-Ngay sau đó, thread khác đổi mapping của khóa thành `"ACTIVE"`. Nếu reader xóa không điều kiện theo khóa, nó có thể xóa cả trạng thái mới.
+Immediately afterward, another thread changes the key's mapping to `"ACTIVE"`. If the reader removes unconditionally by key, it can delete the new state.
 
-Cách rõ ý hơn:
+Clearer approach:
 
 ~~~java
 boolean removed =
     map.remove("order-1", "EXPIRED");
 ~~~
 
-`remove(key,expectedValue)` chỉ xóa nếu giá trị hiện tại **vẫn khớp** giá trị kỳ vọng lúc thao tác được thực hiện. Đây là một **conditional atomic update** hữu ích cho vòng quét dọn các mục hết hạn khi nhiều thread khác có thể gia hạn.
+`remove(key,expectedValue)` removes only if the current value **still matches** the expected value when the operation executes. This is a **conditional atomic update** useful for cleanup sweeps over expired entries while other threads may renew them.
 
-**Lưu ý:** một key có thể trở lại đúng cùng value cũ sau nhiều thay đổi (*ABA problem*). Nếu business cần phân biệt phiên bản lịch sử chứ không chỉ equality của value, cần thêm version/generation trong value hoặc một mô hình CAS phù hợp. `remove(key,expectedValue)` kiểm tra equality hiện tại, **không kiểm tra lịch sử biến đổi**.
+**Note:** a key can return to the exact same old value after multiple changes (*ABA problem*). If business logic must distinguish historical versions rather than value equality alone, include a version/generation inside the value or use a suitable CAS model. `remove(key,expectedValue)` checks current equality, **not mutation history**.
 
-### 8.3. Không xem mỗi entry đã đọc là “khóa hiện tại”
+### 8.3. Do not treat each read entry as a "current lock"
 
-Khi duyệt `entrySet`:
+When traversing `entrySet`:
 
 ~~~java
 for (Map.Entry<String, Integer> entry : map.entrySet()) {
     String key = entry.getKey();
     Integer observed = entry.getValue();
 
-    // Nếu cần thay với điều kiện:
+    // If conditional replacement is needed:
     map.replace(key, observed, observed + 1);
 }
 ~~~
 
-Đây là đoạn minh họa. `replace(key,old,new)` có thể trả false nếu mapping bị xóa hoặc thay sau khi iterator đọc. Nếu bắt buộc cập nhật, phải có chính sách retry/re-read hoặc tính toán trong `compute`, chứ không đơn giản giả định thao tác chắc thành công.
+This is an illustrative snippet. `replace(key,old,new)` can return false if the mapping was removed or modified after the iterator read it. If an update is mandatory, implement a retry/re-read policy or compute inside `compute`, rather than assuming the operation always succeeds.
 
-## 9. `forEach` và bulk operations cũng không tạo transaction cho toàn map
+## 9. `forEach` and bulk operations do not create whole-map transactions either
 
-Java 8 bổ sung các phép bulk chuyên dụng như:
+Java 8 added dedicated bulk operations such as:
 
 ~~~java
 map.forEach((key, value) -> use(key, value));
 map.forEach(Long.MAX_VALUE, (key, value) -> use(key, value));
 ~~~
 
-Đây là **mã minh họa**, `use` do ứng dụng định nghĩa. Lời gọi không threshold dùng `Map.forEach`; overload có `parallelismThreshold` là bulk API riêng của `ConcurrentHashMap`.
+This is **illustrative code**; `use` is application-defined. The no-threshold call uses `Map.forEach`; the overload taking `parallelismThreshold` is `ConcurrentHashMap`'s own bulk API.
 
-Các bulk operations từ `ConcurrentHashMap` được thiết kế để có thể chạy trên map đang bị cập nhật mà vẫn giữ tính an toàn của thao tác concurrent. Nhưng:
+`ConcurrentHashMap`'s bulk operations are designed to run safely on maps undergoing concurrent updates. However:
 
-- Một lần `forEach`/`search`/`reduce` dưới concurrent updates **không phản ánh snapshot nguyên tử**.
-- Không được phụ thuộc **thứ tự callback**, kể cả khi bulk chạy tuần tự, vì map không có encounter order cố định.
-- Khi parallel, transformation/reduction cần **associative và commutative** nếu muốn kết quả không phụ thuộc order, và nên tránh side effect trừ những callback được thiết kế phù hợp.
-- Các bulk `Map.Entry` không hỗ trợ `setValue`; dùng thao tác sửa trên map thay vì tìm cách thay thông qua entry của bulk.
+- A `forEach`/`search`/`reduce` call under concurrent updates **does not reflect an atomic snapshot**.
+- You must not rely on **callback ordering**, even when running sequentially, because the map has no fixed encounter order.
+- When running in parallel, transformations/reductions must be **associative and commutative** for order-independent results, and should avoid side effects unless callbacks are specifically designed for them.
+- Bulk `Map.Entry` objects do not support `setValue`; use map mutation methods instead of trying to mutate via bulk entries.
 
-### 9.1. `parallelismThreshold` không phải khóa tính nhất quán
+### 9.1. `parallelismThreshold` is not a consistency lock
 
 ~~~java
 map.forEach(
@@ -445,68 +445,68 @@ map.forEach(
 );
 ~~~
 
-Ngưỡng `Long.MAX_VALUE` suppress parallelism theo contract, nhưng **không khóa map**. Writer khác vẫn có thể cập nhật map trong khi callback được gọi. Đổi ngưỡng thành `1` cho mức parallelism tối đa không làm snapshot mạnh hơn; chỉ ảnh hưởng cách phân chia công việc/chi phí.
+`Long.MAX_VALUE` suppresses parallelism per contract, yet **does not lock the map**. Other writers can still update the map while callbacks are invoked. Changing the threshold to `1` for maximal parallelism eligibility does not strengthen snapshot consistency; it only affects task splitting and overhead.
 
-### 9.2. Một phép tổng hợp có thể trộn các thời điểm
+### 9.2. An aggregation can mix points in time
 
-Giả sử mỗi account có điểm, writer thay đổi nhiều account trong lúc reader `reduceValues`. Reader có thể cộng một số account **trước update** và một số **sau update**. Đó là một chỉ số **trong lúc đang thay đổi**, không phải tổng của một trạng thái giao dịch đồng nhất.
+Suppose each account holds points, and a writer updates multiple accounts while a reader calls `reduceValues`. The reader can sum some accounts **before the update** and others **after the update**. That is an **in-flight indicator**, not the sum of a uniform transactional state.
 
-Với metrics quan sát, tính chất này thường chấp nhận được. Với hóa đơn, đối soát hay invariant ngân hàng, cần atomic snapshot/transaction/coordination khác.
+For monitoring metrics, this property is usually acceptable. For invoices, reconciliation, or banking invariants, a different atomic snapshot/transaction/coordination mechanism is required.
 
-## 10. Lấy snapshot đúng cách khi cần kết quả chính xác
+## 10. Taking snapshots properly when exact results are needed
 
-### 10.1. Đơn giản: dừng hoặc phối hợp tất cả writer trước khi copy
+### 10.1. Simple: stop or coordinate all writers before copying
 
 ~~~java
-// Chỉ sau khi bảo đảm KHÔNG CÓ writer thay đổi map
-// trong khoảng đang copy:
+// Only after ensuring NO writers modify the map
+// during the copy window:
 Map<String, Integer> snapshot = new HashMap<>(map);
 ~~~
 
-Đây là **đoạn minh họa**; `map` là `ConcurrentHashMap<String,Integer>`. Sau khi copy hoàn tất, các `put/remove` sau đó lên map gốc không thay đổi **cấu trúc mapping** của `snapshot`.
+This is an **illustrative snippet**; `map` is `ConcurrentHashMap<String,Integer>`. After the copy finishes, subsequent `put/remove` calls on the original map do not alter the **mapping structure** of `snapshot`.
 
-Nhưng nếu writer vẫn đang cập nhật trong quá trình constructor `new HashMap<>(map)` đọc map, bản copy cũng được tạo từ các quan sát weakly consistent; nó **không phải một snapshot nguyên tử tại T** chỉ vì được lưu vào một HashMap riêng.
+However, if writers keep updating while the `new HashMap<>(map)` constructor reads the map, the copy is likewise built from weakly consistent observations; it is **not an atomic snapshot at T** merely because it was saved into a separate `HashMap`.
 
-### 10.2. Chặn writer bằng một giao thức phối hợp
+### 10.2. Blocking writers with a coordination protocol
 
-Nếu ứng dụng kiểm soát toàn bộ writers, có thể thiết kế lock/quiescence protocol để tất cả writer tạm ngừng khi snapshot. Quan trọng là **mọi writer phải tham gia giao thức đó**. Chỉ `synchronized(snapshot)` hoặc chỉ khóa ở reader mà writers không dùng cùng lock sẽ **không có tác dụng**.
+If the application controls all writers, you can design a lock/quiescence protocol so all writers pause during the snapshot. Crucially, **every writer must participate in that protocol**. Simply putting `synchronized(snapshot)` or locking only on the reader while writers ignore the lock **has no effect**.
 
-Với hệ thống lớn, có thể cân nhắc:
-- Bản dữ liệu immutable mới được xây rồi thay **reference nguyên tử**.
-- Versioned data, epoch hoặc generation phù hợp.
-- Database MVCC/transaction snapshot khi dữ liệu gốc nằm ở database.
-- Event log/snapshot log cho kiểm toán và khôi phục.
+For larger systems, consider:
+- Building a new immutable dataset and swapping the **reference atomically**.
+- Appropriate versioned data, epochs, or generations.
+- Database MVCC/transactional snapshots when authoritative data lives in a database.
+- Event logs/snapshot logs for auditing and recovery.
 
-Mỗi cách có chi phí về đồng bộ, bộ nhớ và latency. `ConcurrentHashMap` mặc định ưu tiên hỗ trợ các cập nhật theo khóa và duyệt yếu trong môi trường concurrent, **không cung cấp giao dịch toàn map**.
+Each choice trades off synchronization, memory, and latency. By default, `ConcurrentHashMap` prioritizes concurrent per-key updates and weak traversal, **not whole-map transactions**.
 
-### 10.3. Phân biệt snapshot nông với sâu
+### 10.3. Distinguish shallow vs. deep snapshots
 
 ~~~java
 Map<String, MutableProfile> snapshot =
     new HashMap<>(liveProfiles);
 ~~~
 
-Đây là **mã pseudocode**; `MutableProfile` là kiểu của ứng dụng. Bản copy chứa **cùng reference profile**: nếu thread khác sửa field trong `MutableProfile`, nội dung của bản copy vẫn có thể thay đổi. Với giá trị immutable (`String`, `Integer`, record immutable...) hoặc sao chép sâu đúng cách, rủi ro thấp hơn.
+This is **pseudocode**; `MutableProfile` is an application type. The copy holds **the same profile references**: if another thread mutates fields inside `MutableProfile`, the copy's contents can still change. With immutable values (`String`, `Integer`, immutable records...) or proper deep copying, that risk is lower.
 
-### 10.4. Không dùng snapshot để kiểm tra điều kiện rồi cập nhật map gốc thiếu CAS
+### 10.4. Do not use a snapshot to check a condition and update the live map without CAS
 
-Giả sử bạn copy map, quyết định key K đã có version 2 rồi định thay thành version 3. Trước khi cập nhật, một writer khác đã chuyển K lên version 4. Nếu bạn dùng `put(K,version3)` không điều kiện, bạn có thể ghi đè dữ liệu mới.
+Suppose you copy the map, decide key `K` is at version 2, and intend to replace it with version 3. Before your update, another writer advances `K` to version 4. An unconditional `put(K,version3)` can overwrite newer data.
 
-Dùng `replace(K,expectedVersion,newValue)` hoặc `compute` với kiểm tra version ở thời điểm update, hoặc transaction phù hợp. Snapshot để **đọc nhất quán** và atomic update để **ghi an toàn** là hai bài toán khác nhau.
+Use `replace(K,expectedVersion,newValue)` or `compute` checking version at update time, or a suitable transaction. Taking snapshots for **consistent reads** and atomic updates for **safe writes** are two separate problems.
 
-## 11. Chương trình Java hoàn chỉnh: kiểm soát thời điểm cập nhật khi iterator còn tồn tại
+## 11. Complete Java program: controlling update timing while an iterator exists
 
-Lưu chương trình dưới đây thành **`WeakIteratorConcurrentMapDemo.java`**. Mã sử dụng API Java 8, có thể biên dịch và chạy bằng **JDK 17+**. Nó mô tả:
+Save the program below as **`WeakIteratorConcurrentMapDemo.java`**. The code uses Java 8 APIs and compiles and runs on **JDK 17+**. It demonstrates:
 
-1. `keySet()` là backed view và cập nhật `put` được phản ánh.
-2. `Iterator.remove` được hỗ trợ trên view.
-3. Một iterator bắt đầu đọc, **tạm dừng**, writer cập nhật/thêm/xóa, sau đó iterator **tiếp tục** mà không ném `ConcurrentModificationException`.
-4. Không assert số entry mà iterator quan sát, vì **weakly consistent**.
-5. Kiểm tra trạng thái map **sau khi writer đã hoàn tất**, nên những kết quả này xác định được.
-6. Bốn task cập nhật cùng khóa qua `merge`, kiểm tra kết quả nguyên tử sau `Future.get`.
-7. `remove(key,expectedValue)`/`replace(key,old,new)` bảo vệ cập nhật có điều kiện.
-8. Snapshot được copy khi **writer đã dừng**, rồi kiểm tra copy không nhận mapping mới.
-9. Spliterator keySet có các cờ `CONCURRENT`, `DISTINCT`, `NONNULL`.
+1. `keySet()` is a backed view and `put` updates are reflected.
+2. `Iterator.remove` is supported on views.
+3. An iterator starts reading, **pauses**, a writer updates/adds/removes entries, and then the iterator **resumes** without throwing `ConcurrentModificationException`.
+4. Not asserting the exact number of entries observed by the iterator, since it is **weakly consistent**.
+5. Checking map state **after the writer completes**, making those checks deterministic.
+6. Four tasks updating the same key via `merge`, checking the atomic result after `Future.get`.
+7. `remove(key,expectedValue)`/`replace(key,old,new)` guarding conditional updates.
+8. Copying a snapshot once **writers stopped**, then verifying the copy does not pick up subsequent mappings.
+9. `keySet` spliterator reporting `CONCURRENT`, `DISTINCT`, `NONNULL` flags.
 
 ~~~java
 import java.util.ArrayList;
@@ -571,7 +571,7 @@ public class WeakIteratorConcurrentMapDemo {
                         live.entrySet().iterator();
 
                 int seen = 0;
-                // Có dữ liệu ban đầu; writer CHƯA bắt đầu.
+                // Initial data exists; writer has NOT started yet.
                 if (it.hasNext()) {
                     Map.Entry<Integer, Integer> entry = it.next();
                     if (entry.getKey() == null
@@ -581,7 +581,7 @@ public class WeakIteratorConcurrentMapDemo {
                     seen++;
                 }
 
-                // Writer chỉ được đi tiếp sau điểm này.
+                // Writer may proceed only after this point.
                 iteratorStarted.countDown();
                 writerFinished.await();
 
@@ -617,8 +617,8 @@ public class WeakIteratorConcurrentMapDemo {
                         return null;
                     });
 
-            // Reader đã có iterator trước khi map bị đổi.
-            // Không assert chính xác số entry reader quan sát.
+            // Reader already obtained iterator before map changed.
+            // Do not assert exact entry count observed by reader.
             int observed = reader.get();
             writer.get();
 
@@ -632,8 +632,8 @@ public class WeakIteratorConcurrentMapDemo {
             System.out.println("inserted1499="
                     + (live.get(1499) == 1499));
 
-            // Sau các writer trên, không còn ai sửa live
-            // trong lúc copy, nên bản copy là snapshot mapping.
+            // After the writer above, nobody modifies live during
+            // the copy, so the copy is a mapping snapshot.
             Map<Integer, Integer> copy = new HashMap<>(live);
             live.put(2000, 2000);
 
@@ -682,14 +682,14 @@ public class WeakIteratorConcurrentMapDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 WeakIteratorConcurrentMapDemo.java
 java WeakIteratorConcurrentMapDemo
 ~~~
 
-Đầu ra **dự kiến và không phụ thuộc số phần tử iterator gặp trong lúc map đổi**:
+**Expected output independent of how many elements the iterator encountered during map changes**:
 
 ~~~text
 viewReflectsPut=true
@@ -712,126 +712,126 @@ staleRemove=false
 currentRemove=true
 ~~~
 
-### Phân tích chi tiết chương trình
+### Detailed program analysis
 
-**Nhóm view và iterator.remove:** `keySet` backed by map, nên `contains("beta")` là true sau `put`. Iterator xóa `alpha` khi không có writer khác, nên map chỉ còn `beta`, được in bằng `TreeSet` để tránh phụ thuộc thứ tự hash.
+**View and iterator.remove group:** `keySet` is backed by the map, so `contains("beta")` is true after `put`. The iterator removes `alpha` with no other writers, leaving only `beta`, printed via `TreeSet` to avoid hash-order dependence.
 
-**Nhóm weakly consistent:** `live` ban đầu có 1000 mapping. Reader tạo iterator, lấy một entry và phát tín hiệu qua `iteratorStarted`. Writer đợi tín hiệu rồi cập nhật các khóa 0–999, thêm 500 khóa 1000–1499 và xóa 200 khóa 0–199. Reader đợi `writerFinished` rồi tiếp tục duyệt chính iterator đã tạo **trước khi các cập nhật xảy ra**. Việc duyệt hoàn tất mà không ném `ConcurrentModificationException`. `observedAtLeastOne=true` là điều kiện tối thiểu do reader đã đọc một entry **trước khi writer bắt đầu**; bài **không in và không assert tổng số entry trong lượt duyệt** vì kết quả ấy không được hợp đồng bảo đảm.
+**Weakly consistent group:** `live` initially has 1000 mappings. The reader creates an iterator, reads one entry, and signals via `iteratorStarted`. The writer awaits that signal, updates keys 0–999, inserts 500 keys 1000–1499, and removes 200 keys 0–199. The reader awaits `writerFinished` and resumes traversing the same iterator created **before the updates occurred**. Traversal completes without throwing `ConcurrentModificationException`. `observedAtLeastOne=true` is the minimum guarantee because the reader read one entry **before the writer started**; the lesson **neither prints nor asserts the total entry count seen during traversal**, as that result is not guaranteed by contract.
 
-**Nhóm trạng thái sau writer:** lúc này tất cả thao tác của writer đã hoàn tất. Có `1000 + 500 - 200 = 1300` mapping. Khóa 200 không bị xóa và đã tăng từ 200 lên 201. Khóa 0 bị xóa. Khóa 1499 đã được thêm. Đây là những kiểm tra **sau khi đã quiescent**, nên xác định, không phải test snapshot khi vẫn ghi.
+**Post-writer state group:** by now all writer operations are done. There are `1000 + 500 - 200 = 1300` mappings. Key 200 was not removed and incremented from 200 to 201. Key 0 was removed. Key 1499 was added. These checks occur **after quiescence**, so they are deterministic rather than a live-write snapshot test.
 
-**Nhóm copy:** `copy` được tạo sau khi writer đã kết thúc và trước khi có `put(2000,2000)`. Copy có 1300 mapping và không chứa khóa 2000; map live sau đó có khóa 2000. Bản sao là độc lập **về cấu trúc mapping**, không tự deep-copy value mutable.
+**Copy group:** `copy` is created after the writer finished and before `put(2000,2000)`. `copy` has 1300 mappings and lacks key 2000; `live` subsequently contains key 2000. The copy is independent **in mapping structure**, without automatically deep-copying mutable values.
 
-**Nhóm atomic merge:** bốn task cùng gọi `hits.merge("events",1,Integer::sum)` 250 lần mỗi task. Tất cả `Future.get` đã hoàn tất trước khi in `atomicHits=1000`, minh họa thao tác cập nhật nguyên tử của cùng một key; không dùng `get` rồi `put` thiếu đồng bộ.
+**Atomic merge group:** four tasks each invoke `hits.merge("events",1,Integer::sum)` 250 times. All `Future.get` calls finish before printing `atomicHits=1000`, demonstrating atomic per-key updates rather than unsynchronized `get`-then-`put`.
 
-**Nhóm conditional update:** trạng thái ban đầu `PENDING`. `remove("job","RUNNING")` false, `replace("job","PENDING","DONE")` true, `remove("job","PENDING")` false và `remove("job","DONE")` true. Các thao tác này tránh xóa/thay một value không còn khớp kỳ vọng, phù hợp với reader đã quan sát thông tin trước đó.
+**Conditional update group:** initial status is `PENDING`. `remove("job","RUNNING")` is false, `replace("job","PENDING","DONE")` is true, `remove("job","PENDING")` is false, and `remove("job","DONE")` is true. These prevent deleting/replacing a value that no longer matches expectations, fitting readers that observed data earlier.
 
-**Về kết quả lập lại được:** không có `Thread.sleep` hoặc phụ thuộc thứ tự hash trong expected stdout. Các latch xác định **khi nào writer được phép cập nhật**, còn `Future.get` xác nhận công việc đã hoàn tất. Chương trình thể hiện đặc tính weakly consistent mà **không ép một kết quả traversal bất định thành assert sai**.
+**Reproducibility:** there is no `Thread.sleep` or hash-order dependence in expected stdout. Latches dictate **when the writer is allowed to update**, and `Future.get` confirms task completion. The program demonstrates weak consistency **without forcing a nondeterministic traversal count into a flaky assertion**.
 
-## 12. Những lỗi thường gặp và cách sửa
+## 12. Common mistakes and fixes
 
-### Lỗi 1 — Hiểu weakly consistent là snapshot tại lúc iterator được tạo
+### Mistake 1 — Interpreting weakly consistent as a snapshot at iterator creation
 
-Có thể thấy một số thay đổi sau khi tạo iterator. Không ghi lại số lượng hay tập key dự kiến chỉ dựa vào thời điểm tạo. Nếu yêu cầu ảnh chụp cố định, phối hợp writer hoặc dùng kiến trúc snapshot riêng.
+Some changes made after iterator creation can still be seen. Do not record expected counts or key sets based solely on creation time. If a fixed picture is required, coordinate writers or use a dedicated snapshot architecture.
 
-### Lỗi 2 — Nghĩ iterator thấy ngay mọi cập nhật mới
+### Mistake 2 — Thinking the iterator immediately sees all new updates
 
-Không có bảo đảm đó. Iterator có thể bỏ qua key mới hoặc thấy key cũ trong một số lịch thực thi. Đừng dùng một lượt duyệt để bảo đảm xử lý mọi event trong hệ thống nhiều writer.
+There is no such guarantee. The iterator may skip newly added keys or see old keys under certain execution schedules. Never rely on one traversal to guarantee processing every event in a multi-writer system.
 
-### Lỗi 3 — Nghĩ không ném ConcurrentModificationException là giao dịch toàn map
+### Mistake 3 — Thinking no ConcurrentModificationException means a whole-map transaction
 
-Không fail-fast là đặc tính của cơ chế traversal, không phải atomic consistency cho mọi mapping. Một vòng lặp có thể đọc dữ liệu ở nhiều thời điểm.
+Lack of fail-fast is a traversal property, not atomic consistency across all mappings. A loop can read data from multiple points in time.
 
-### Lỗi 4 — Chia sẻ một iterator cho nhiều thread cùng next
+### Mistake 4 — Sharing one iterator across multiple threads calling next
 
-Map thread-safe **không kéo theo** một iterator riêng an toàn khi nhiều thread cùng điều khiển vị trí. Mỗi iterator dành cho một thread, hoặc cần một giao thức điều phối rõ ràng.
+A thread-safe map **does not make** an individual iterator safe when multiple threads advance its cursor concurrently. Keep each iterator to one thread, or establish an explicit coordination protocol.
 
-### Lỗi 5 — Dùng HashMap trong concurrent writers rồi bắt ConcurrentModificationException
+### Mistake 5 — Using HashMap with concurrent writers and catching ConcurrentModificationException
 
-Fail-fast không phải synchronization; phải chọn cấu trúc concurrent hoặc bảo vệ dữ liệu bằng khóa/transaction phù hợp.
+Fail-fast is not synchronization; choose a concurrent structure or protect data with proper locks/transactions.
 
-### Lỗi 6 — Dùng size/isEmpty/containsValue để điều khiển invariant
+### Mistake 6 — Using size/isEmpty/containsValue to guard invariants
 
-Dưới cập nhật đồng thời, các phép trạng thái tổng hợp phản ánh trạng thái tạm thời. Dùng cho metric, không dùng như một hàng rào giao dịch mà không đồng bộ.
+Under concurrent updates, aggregate status methods reflect transient states. Use them for metrics, not as a transactional barrier without synchronization.
 
-### Lỗi 7 — Dùng mappingCount như exact snapshot
+### Mistake 7 — Using mappingCount as an exact snapshot
 
-`mappingCount` trả ước lượng long dưới concurrent changes. Nó không giải quyết bài toán “tất cả mapping tại T”.
+`mappingCount` returns a `long` estimate under concurrent changes. It does not solve "all mappings at time T."
 
-### Lỗi 8 — Dùng get rồi put cho counter
+### Mistake 8 — Using get then put for counters
 
-Hai thread có thể ghi đè kết quả lẫn nhau. Dùng `merge`, `compute`, `AtomicInteger`/`LongAdder` tùy loại dữ liệu và contention.
+Two threads can overwrite each other's increments. Use `merge`, `compute`, or `AtomicInteger`/`LongAdder` depending on data type and contention.
 
-### Lỗi 9 — Dùng Iterator.remove để xóa key có giá trị đã bị thay
+### Mistake 9 — Using Iterator.remove to delete a key whose value has changed
 
-Nếu writer đổi giá trị sau khi bạn quan sát, xóa không điều kiện theo key có thể xóa bản ghi mới. Dùng `remove(key,expectedValue)` khi muốn guard bằng equality; dùng version khi cần ngăn ABA.
+If a writer updated the value after you observed it, unconditional removal by key can delete the new record. Use `remove(key,expectedValue)` when guarding by value equality; use versions when preventing ABA.
 
-### Lỗi 10 — Tưởng keySet là bản copy
+### Mistake 10 — Thinking keySet is a copy
 
-`keySet`, `values`, `entrySet` là backed views; thao tác trên view có thể ảnh hưởng map và ngược lại. Nếu cần danh sách không đổi, copy sau quiescence theo nhu cầu.
+`keySet`, `values`, and `entrySet` are backed views; operations on views can affect the map and vice versa. If an immutable list is needed, copy after quiescence as required.
 
-### Lỗi 11 — Nghĩ iterator của view không hỗ trợ remove
+### Mistake 11 — Thinking view iterators do not support remove
 
-Javadoc hiện hành của `ConcurrentHashMap` nêu `Iterator.remove` được hỗ trợ trên các view. Đừng áp dụng một quy tắc của collection khác mà không đọc hợp đồng.
+Current `ConcurrentHashMap` Javadoc states `Iterator.remove` is supported on views. Do not apply a rule from another collection without reading the contract.
 
-### Lỗi 12 — Dùng entry.setValue trong bulk operation
+### Mistake 12 — Calling entry.setValue inside bulk operations
 
-Javadoc ghi bulk operations trên `Map.Entry` không hỗ trợ `setValue`. Với cập nhật, dùng `compute`/`merge`/`replace` trên map; chú ý giá trị đã quan sát có thể stale.
+The Javadoc notes bulk operations on `Map.Entry` do not support `setValue`. For updates, use `compute`/`merge`/`replace` on the map; note that observed values may be stale.
 
-### Lỗi 13 — Cho rằng parallelStream tạo snapshot
+### Mistake 13 — Claiming parallelStream creates a snapshot
 
-`parallelStream` và `Spliterator.CONCURRENT` cho phép xử lý nguồn concurrent, không khóa dữ liệu đầu vào. Kết quả dưới cập nhật đồng thời có thể phản ánh tập khác với trạng thái một thời điểm.
+`parallelStream` and `Spliterator.CONCURRENT` process a concurrent source without locking input data. Results under concurrent updates may differ from any single point-in-time state.
 
-### Lỗi 14 — Đo kích thước từ iterator rồi so với size dưới tải ghi
+### Mistake 14 — Measuring size from an iterator and comparing to size() under write load
 
-Giữa `iterator` và `size()`, map có thể đổi. Hai kết quả khác nhau không nhất thiết là lỗi implementation. Nếu invariant cần đúng tuyệt đối, dừng writer hoặc đổi thiết kế.
+Between `iterator` and `size()`, the map can change. Disagreement between the two is not necessarily an implementation bug. If invariants must be exact, stop writers or redesign.
 
-### Lỗi 15 — Sửa đối tượng value mutable mà quên bảo vệ nội dung
+### Mistake 15 — Mutating mutable value objects while forgetting content protection
 
-Map bảo vệ mapping key → value reference, không biến mọi field bên trong value thành thread-safe. Ưu tiên immutable value, `AtomicInteger`, synchronized state hoặc data structure phù hợp.
+The map protects the key → value reference mapping, not turning every field inside the value thread-safe. Prefer immutable values, `AtomicInteger`, synchronized state, or suitable concurrent structures.
 
-### Lỗi 16 — Gọi callback compute/merge quá lâu
+### Mistake 16 — Running compute/merge callbacks for too long
 
-Remapping functions nên ngắn, rõ ràng, tránh blocking I/O và recursive map updates. Một operation atomic theo key có thể giữ tài nguyên nội bộ ảnh hưởng updates khác.
+Remapping functions should be short and clear, avoiding blocking I/O and recursive map updates. An atomic per-key operation can hold internal resources affecting other updates.
 
-### Lỗi 17 — Tưởng chỉ khóa reader đủ tạo snapshot
+### Mistake 17 — Thinking locking only the reader creates a snapshot
 
-Nếu các writer không cùng dùng khóa/giao thức, reader giữ lock riêng **không ngăn** map thay đổi. Phải bảo đảm tất cả nguồn ghi tạm dừng hoặc dùng versioned snapshot theo thiết kế.
+If writers do not share the same lock/protocol, a reader holding its own lock **does not stop** the map from changing. You must ensure all write sources pause or use versioned snapshots by design.
 
-### Lỗi 18 — Đòi output iterator luôn theo thứ tự put
+### Mistake 18 — Demanding iterator output follow put order
 
-ConcurrentHashMap không định nghĩa thứ tự duyệt. Để presentation ổn định, có thể sort một bản copy sau khi ngừng writers, nhưng sorting không chữa mất snapshot consistency khi vẫn ghi.
+`ConcurrentHashMap` defines no traversal order. For stable presentation, sort a copy after stopping writers, though sorting does not cure missing snapshot consistency while writes continue.
 
-### Lỗi 19 — Lấy giá trị null như sentinel dữ liệu trong map
+### Mistake 19 — Using null as a data sentinel inside the map
 
-ConcurrentHashMap **không hỗ trợ key hoặc value null**. `get(key)==null` là chỉ báo không có mapping được trả tại thời điểm tra cứu; không dùng null làm một giá trị nghiệp vụ được lưu vào map. Nếu cần biểu diễn “chưa có dữ liệu”, dùng một object khác hoặc cấu trúc trạng thái thích hợp.
+`ConcurrentHashMap` **forbids null keys and null values**. `get(key)==null` indicates no mapping was returned at lookup time; do not use null as a business value stored in the map. To represent "no data yet," use a sentinel object or appropriate status structure.
 
-### Lỗi 20 — Tưởng cache concurrent tự cung cấp delivery guarantee
+### Mistake 20 — Assuming a concurrent cache provides event delivery guarantees
 
-Iterator không bảo đảm sẽ bắt gặp mọi key được thêm trong lúc đang chạy. Nếu cần xử lý **mọi event đúng một lần**, dùng queue/event log, offset/ack, hoặc cơ chế delivery/transaction phù hợp. Đừng quét một ConcurrentHashMap đang thay đổi rồi coi đó là event stream đáng tin cậy.
+Iterators do not guarantee catching every key inserted while running. When **every event must be processed once**, use a queue/event log, offsets/acks, or an appropriate delivery/transaction mechanism. Never scan a mutating `ConcurrentHashMap` and treat it as a reliable event stream.
 
-## 13. Bài toán ứng dụng: nên dùng iterator weakly consistent khi nào?
+## 13. Application scenarios: when should you use weakly consistent iterators?
 
-| Bài toán | Có phù hợp không? | Lý do |
+| Problem | Suitable? | Reason |
 | --- | --- | --- |
-| Hiển thị trạng thái sơ bộ của các session đang hoạt động | **Có thể** | Chấp nhận một vài session vừa đến/đi chưa xuất hiện |
-| Monitoring số lượng cache entries | **Có thể** | Chấp nhận ước lượng dưới tải ghi |
-| Quét cleanup với `remove(key,expected)` | **Có**, khi định nghĩa policy hợp lý | Mỗi phép xóa được guard theo giá trị hiện hành |
-| Thống kê best-effort theo khóa | **Có thể** | Không đòi atomic tổng toàn map |
-| Đối soát tài chính phải có đúng tất cả bản ghi tại T | **Không đủ** | Cần transaction/snapshot hoặc phiên bản dữ liệu |
-| Export snapshot pháp lý không thiếu/không trùng | **Không đủ** | Weakly consistent không đảm bảo view nhất quán |
-| Phát sự kiện một lần cho mọi key mới thêm | **Không đủ** | Iterator có thể bỏ qua thêm mới khi đang duyệt |
-| Quyết định “không còn nhiệm vụ nào” chỉ qua `isEmpty` | **Không đủ** khi writers đang chạy | Sau kiểm tra có thể thêm task mới, và trạng thái tổng hợp là transient |
-| Sắp xếp danh sách key khi writer đã hoàn tất | **Có** | Copy tại quiescence rồi sort |
-| Dùng mỗi key làm counter cập nhật atomic | **Có** | `merge`/`compute` giúp tránh lost updates theo key |
+| Displaying approximate status of active sessions | **Maybe** | Tolerates a few recently arrived/departed sessions not appearing |
+| Monitoring cache entry counts | **Maybe** | Tolerates estimates under write load |
+| Cleanup sweep using `remove(key,expected)` | **Yes**, with sensible policy | Each removal is guarded by current value |
+| Best-effort per-key statistics | **Maybe** | Does not require whole-map atomic totals |
+| Financial reconciliation needing exact records at T | **Insufficient** | Needs transactions/snapshots or data versioning |
+| Regulatory snapshot export with no omissions/duplicates | **Insufficient** | Weakly consistent does not guarantee a consistent view |
+| Emitting an event once per newly added key | **Insufficient** | Iterator may miss new additions during traversal |
+| Deciding "no tasks left" solely via `isEmpty` | **Insufficient** while writers run | New tasks may arrive after check, and aggregate status is transient |
+| Sorting key list once writers finish | **Yes** | Copy at quiescence and sort |
+| Using each key as an atomically updated counter | **Yes** | `merge`/`compute` prevent per-key lost updates |
 
-**Cách đặt câu hỏi thiết kế:** “Nếu tôi nhìn thiếu một cập nhật vừa xảy ra, hoặc nhìn trộn các phiên bản ở hai key, có gây sai nghiệp vụ không?” Nếu câu trả lời là **có**, iterator nhất quán yếu có thể không đáp ứng mà cần giao thức nhất quán mạnh hơn.
+**Design question to ask:** "If I miss a recent update, or observe a mix of versions across two keys, does it break business correctness?" If **yes**, weakly consistent iterators may not suffice and a stronger consistency protocol is needed.
 
-### 13.1. Quét TTL/cleanup là case hay gặp
+### 13.1. TTL/cleanup sweeps are a common case
 
-Một map cache nội bộ có thể chứa phiên bản record gồm `lastSeen` và `expiry`. Một thread duyệt các entry và đề xuất xóa những mục đã hết hạn. Đồng thời một writer cập nhật record để gia hạn.
+An internal cache map might hold record versions containing `lastSeen` and `expiry`. One thread traverses entries and proposes removing expired ones, while a writer updates records to extend TTL.
 
-Mẫu nên theo hướng:
+Recommended pattern:
 
 ~~~java
 for (Map.Entry<String, Session> entry : sessions.entrySet()) {
@@ -843,86 +843,86 @@ for (Map.Entry<String, Session> entry : sessions.entrySet()) {
 }
 ~~~
 
-Đây là **pseudocode**, `Session` là kiểu miền do ứng dụng định nghĩa, `now`/`sessions` được cung cấp từ ngoài; `Session` nên immutable hoặc có cơ chế đồng bộ phù hợp. `remove(key,observed)` guard bằng equality của value.
+This is **pseudocode**; `Session` is an application-defined domain type, and `now`/`sessions` are externally provided; `Session` should be immutable or properly synchronized. `remove(key,observed)` guards via value equality.
 
-Tuy nhiên, nếu `Session` mutable và `equals` không phân biệt version, guard có thể chưa đủ. Nếu cần xóa dựa trên phiên bản record, gắn version vào value và làm điều kiện atomic; cần chú ý **ABA** (giá trị trở lại bằng trạng thái cũ). Vòng scan yếu cũng có thể bỏ qua một session vừa thêm hoặc vừa hết hạn; chạy quét định kỳ/queue expiration theo yêu cầu, không coi một lượt scan là bằng chứng “mọi phần tử hết hạn đã được xóa”.
+However, if `Session` is mutable and `equals` ignores version, the guard may be insufficient. To delete based on record version, attach a version to the value and guard atomically; watch out for **ABA** (returning to an equal old state). A weak scan can also skip a session just added or just expired; run periodic sweeps or use an expiration queue as required, never treating one scan as proof "every expired item has been removed."
 
-### 13.2. Monitoring và báo cáo
+### 13.2. Monitoring and reporting
 
-Dashboard có thể chấp nhận số lượng entry thay đổi trong vài mili-giây, đặc biệt nếu người dùng chỉ cần xu hướng. `size`/`mappingCount` hoặc bulk reductions có thể dùng **cho quan sát** nếu bạn ghi rõ đó là approximate/transient under concurrent writes.
+Dashboards can tolerate entry counts shifting within milliseconds, especially when operators only need trends. `size`/`mappingCount` or bulk reductions work **for observability** if labeled approximate/transient under concurrent writes.
 
-Nếu cần chốt số liệu cuối ngày cho kế toán, hãy đóng cửa sổ ghi hoặc lấy snapshot từ hệ lưu trữ có transaction, rồi mới tính tổng. Đừng để “không ném ConcurrentModificationException” trở thành lý do tin một báo cáo luôn chính xác.
+When locking end-of-day figures for accounting, close the write window or snapshot from a transactional datastore before summing. Never let "did not throw ConcurrentModificationException" become an excuse to trust an uncoordinated report as exact.
 
-## 14. Kiểm thử concurrency sao cho đáng tin
+## 14. Writing reliable concurrency tests
 
-### 14.1. Không hardcode số entry nhìn thấy khi đang ghi
+### 14.1. Do not hardcode observed entry counts during live writes
 
-Một bài test như sau **không ổn định**:
+A test like the following is **unstable**:
 
 ~~~java
 Iterator<Integer> it = map.keySet().iterator();
 writer.start();
-// Sai: assert số phần tử it duyệt == kích thước cuối
-// ở mọi lần chạy, trong khi writer vẫn cập nhật.
+// Wrong: asserting count traversed by it == final size
+// on every run while writer keeps updating.
 ~~~
 
-Đây là đoạn minh họa không độc lập. Scheduling, cấu trúc bảng, resize và timing của writer có thể làm lượt duyệt quan sát tập khác nhau mà vẫn đúng hợp đồng.
+This is a non-standalone illustration. Scheduling, table layout, resizing, and writer timing can make traversal observe different subsets while still obeying the contract.
 
-### 14.2. Kiểm tra điều chắc chắn
+### 14.2. Test what is guaranteed
 
-Kiểm thử nên xác minh:
+Tests should verify:
 
-1. Iterator có thể tiếp tục duyệt khi map bị sửa sau lúc tạo mà **không ném `ConcurrentModificationException`**.
-2. Mỗi key/value trả về không phải null, vì `ConcurrentHashMap` không lưu mapping null.
-3. Các phép `put`/`remove`/`replace` và conditional update có kết quả đúng khi đã **quiescent**.
-4. `Iterator.remove` trên view thực sự xóa mapping trong tình huống không có race.
-5. `merge`/`compute` cập nhật atomic cho key khi nhiều worker cạnh tranh; kết quả cuối đo sau `Future.get`.
-6. Snapshot copy được tạo khi writer đã dừng không thay đổi cấu trúc khi map gốc tiếp tục sửa.
-7. `Spliterator.CONCURRENT` được báo trên view, nhưng không assert `SIZED` hoặc thứ tự.
-8. Đối với output từ concurrency demo, **chỉ assert invariant được API bảo đảm**, không assert thứ tự entry hay số entry weakly consistent.
+1. An iterator can keep traversing when the map is modified after creation **without throwing `ConcurrentModificationException`**.
+2. Every returned key/value is non-null, since `ConcurrentHashMap` stores no null mappings.
+3. `put`/`remove`/`replace` and conditional updates produce exact results once **quiescent**.
+4. `Iterator.remove` on views actually removes mappings in a race-free scenario.
+5. `merge`/`compute` update keys atomically across competing workers; final totals are checked after `Future.get`.
+6. A snapshot copy created after writers stop does not change structurally when the original map resumes edits.
+7. `Spliterator.CONCURRENT` is reported on views, without asserting `SIZED` or ordering.
+8. For concurrency demo outputs, **only assert invariants guaranteed by the API**, never entry order or weakly consistent iterator counts.
 
-### 14.3. Dùng latch thay cho sleep
+### 14.3. Use latches instead of sleep
 
-`CountDownLatch` cho phép xác định reader đã tạo và bắt đầu dùng iterator trước khi writer thay đổi map. Dùng `Future.get` để chờ worker hoàn tất. `Thread.sleep` chỉ trì hoãn một khoảng thời gian, **không bảo đảm** một thread đã đạt tới điểm mong muốn.
+`CountDownLatch` lets you ensure the reader created and began using the iterator before the writer modifies the map. Use `Future.get` to await worker completion. `Thread.sleep` merely delays for a duration and **does not guarantee** a thread reached the desired point.
 
-Một test hỏng ngẫu nhiên không nên được “chữa” bằng cách tăng thời gian sleep, mà cần làm rõ barrier, happens-before và điều kiện assert.
+A flaky test should never be "fixed" by increasing sleep time; clarify barriers, happens-before edges, and assertions instead.
 
-### 14.4. Phân biệt correctness test và performance test
+### 14.4. Distinguish correctness tests from performance tests
 
-Thực thi một lần không có exception không chứng minh mọi lịch chạy đúng. Có thể dùng stress test và công cụ phù hợp như **jcstress** (cho các tình huống memory/concurrency) khi cần kiểm tra sâu, nhưng bài học quan trọng nhất là **không viết postcondition mạnh hơn contract**.
+One exception-free execution does not prove every schedule is correct. Use stress tests and specialized tools like **jcstress** (for memory/concurrency scenarios) when deep verification is needed, though the primary lesson is **never writing postconditions stronger than the contract**.
 
-Nếu tối ưu throughput, đo workload thực bằng JMH hoặc công cụ benchmark đúng cách: số reader/writer, key distribution, mức contention, resize, số core, GC, kích thước map. Không khẳng định `ConcurrentHashMap` “luôn nhanh hơn mọi cấu trúc” chỉ dựa trên một phép thử nhỏ.
+When optimizing throughput, measure realistic workloads using JMH or proper benchmarking tools: reader/writer ratios, key distributions, contention, resizing, core counts, GC, and map size. Never claim `ConcurrentHashMap` is "always faster than every structure" based on one small test.
 
-## 15. Checklist cho code review và production
+## 15. Code review and production checklist
 
-- [ ] Dữ liệu được duyệt có bị writer khác thay đổi không? Nếu có, sản phẩm có chấp nhận **weakly consistent** không?
-- [ ] Người viết code có hiểu iterator **không snapshot** và không bảo đảm thấy mọi thêm/xóa không?
-- [ ] Có dựa vào thứ tự key/entry khi duyệt không? Nếu cần sort, đã tạo bản sao đúng lúc chưa?
-- [ ] Có nhầm an toàn thread của map với an toàn thread của **cùng một iterator** không?
-- [ ] Có biết `keySet`/`values`/`entrySet` là backed views, không phải bản copy không?
-- [ ] Có đang bắt `ConcurrentModificationException` để điều khiển luồng thay vì thiết kế concurrency đúng không?
-- [ ] `Iterator.remove` có được dùng đúng sau `next` và có nguy cơ xóa value mới từ writer khác không?
-- [ ] Nếu xóa dựa trên quan sát, đã cân nhắc `remove(key,expectedValue)` và version/ABA chưa?
-- [ ] Nếu tăng bộ đếm, đã dùng `merge`/`compute`/`LongAdder` thay vì `get+put` thiếu atomic chưa?
-- [ ] Có nhầm `size`/`mappingCount` dưới tải ghi với snapshot count chính xác không?
-- [ ] Callback bulk `forEach/search/reduce` có phụ thuộc order hoặc side effect nhạy race không?
-- [ ] Spliterator/parallelStream có bị hiểu sai là tự tạo ảnh chụp cố định không?
-- [ ] Có bảo vệ object `V` mutable sau khi đưa reference vào map không?
-- [ ] Nếu cần kiểm toán/đối soát, đã có cơ chế dừng writer, versioning hoặc database snapshot chưa?
-- [ ] Nếu copy map, có bảo đảm **không có writer trong thời điểm copy** hoặc chấp nhận bản sao weakly consistent không?
-- [ ] Có kiểm tra xử lý null rõ ràng, không truyền key/value null vào ConcurrentHashMap không?
-- [ ] Test có dùng latch/Future thay cho sleep và tránh assert thứ tự hoặc count iterator dưới tải ghi không?
-- [ ] Có policy rate limit/cleanup khi một lượt duyệt có thể bỏ lỡ entry mới không?
-- [ ] Cơ chế snapshot/coordination có áp dụng cho **mọi writer** chứ không chỉ reader không?
-- [ ] Có kiểm tra rằng hệ thống thật sự cần nhất quán mạnh hay chỉ cần best-effort monitoring không?
+- [ ] Is traversed data modified by other writers? If so, can the product tolerate **weakly consistent** traversal?
+- [ ] Does the author understand iterators **do not snapshot** and do not guarantee seeing every add/remove?
+- [ ] Does traversal rely on key/entry ordering? If sorting is needed, is a copy taken at the right time?
+- [ ] Is map thread-safety confused with thread-safety of **a single iterator instance**?
+- [ ] Is it understood that `keySet`/`values`/`entrySet` are backed views, not copies?
+- [ ] Is `ConcurrentModificationException` being caught for control flow instead of proper concurrency design?
+- [ ] Is `Iterator.remove` called properly after `next`, and could it delete a fresher value from another writer?
+- [ ] When deleting based on observations, have `remove(key,expectedValue)` and version/ABA been considered?
+- [ ] When incrementing counters, are `merge`/`compute`/`LongAdder` used instead of non-atomic `get+put`?
+- [ ] Are `size`/`mappingCount` under write load mistaken for exact snapshot counts?
+- [ ] Do bulk `forEach/search/reduce` callbacks depend on ordering or race-sensitive side effects?
+- [ ] Are `Spliterator`/`parallelStream` misunderstood as creating fixed snapshots?
+- [ ] Are mutable `V` objects protected after their references are placed in the map?
+- [ ] When auditing/reconciliation is required, is there a writer-pause protocol, versioning, or database snapshot?
+- [ ] When copying the map, is it guaranteed **no writers run during the copy**, or is a weakly consistent copy acceptable?
+- [ ] Is null handling explicit, never passing null keys/values into `ConcurrentHashMap`?
+- [ ] Do tests use latches/Futures instead of sleep and avoid asserting order or iterator counts under write load?
+- [ ] Is there a rate-limit/cleanup policy when a scan may miss newly inserted entries?
+- [ ] Does the snapshot/coordination mechanism govern **all writers**, not just readers?
+- [ ] Has it been verified whether the system genuinely needs strong consistency or only best-effort monitoring?
 
-**Ghi nhớ:** `ConcurrentHashMap` cho phép nhiều thread cập nhật mapping an toàn, còn iterator từ `keySet`/`values`/`entrySet` **nhất quán yếu**: không fail-fast do cập nhật đồng thời, có thể phản ánh một phần thay đổi và **không đại diện một thời điểm nguyên tử của toàn map**. Mỗi iterator dành cho một thread; còn `compute`/`merge`/`replace`/`remove(key,expectedValue)` giúp thực hiện các cập nhật **atomic theo khóa**. Khi nghiệp vụ cần snapshot chính xác, phải phối hợp writers hoặc chọn mô hình dữ liệu/transaction phù hợp. Các nguyên tắc này **vẫn áp dụng trong Java hiện đại**.
+**Remember:** `ConcurrentHashMap` allows multiple threads to update mappings safely, while iterators from `keySet`/`values`/`entrySet` are **weakly consistent**: not fail-fast on concurrent updates, may reflect partial changes, and **do not represent an atomic point-in-time view of the whole map**. Each iterator belongs to one thread; meanwhile `compute`/`merge`/`replace`/`remove(key,expectedValue)` perform **per-key atomic** updates. When business logic demands exact snapshots, coordinate writers or choose an appropriate data/transaction model. These principles **still apply in modern Java**.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Oracle Java SE 26 — ConcurrentHashMap: weakly consistent iterators, views, per-key happens-before, aggregate status, bulk operations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
-- [Oracle Java SE 26 — Spliterator: CONCURRENT, NONNULL, DISTINCT và giới hạn thread safety của từng Spliterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html)
-- [Oracle Java SE 26 — Iterator: next, remove và giao thức duyệt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Iterator.html)
-- [Oracle Java SE 26 — ConcurrentMap: putIfAbsent, remove(key,value), replace và atomicity](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentMap.html)
-- [Oracle Java SE 26 — LongAdder: frequency counters và tính chất sum under concurrency](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
-- [Oracle Java SE 26 — ConcurrentModificationException: fail-fast là best-effort](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ConcurrentModificationException.html)
+- [Oracle Java SE 26 — Spliterator: CONCURRENT, NONNULL, DISTINCT, and per-Spliterator thread-safety limits](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html)
+- [Oracle Java SE 26 — Iterator: next, remove, and traversal protocol](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Iterator.html)
+- [Oracle Java SE 26 — ConcurrentMap: putIfAbsent, remove(key,value), replace, and atomicity](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentMap.html)
+- [Oracle Java SE 26 — LongAdder: frequency counters and sum behavior under concurrency](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
+- [Oracle Java SE 26 — ConcurrentModificationException: fail-fast is best-effort](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ConcurrentModificationException.html)

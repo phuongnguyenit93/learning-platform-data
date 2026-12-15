@@ -1,86 +1,86 @@
-# Quy tắc LF, CR, CRLF và dòng kết thúc trong Java 11
+# LF, CR, CRLF, and Trailing-Line Rules in Java 11
 
-**Chủ đề cha:** Chuỗi Unicode  
-**Mục tiêu:** Hiểu chính xác ba kiểu kết thúc dòng thông dụng, cách Java 11 tách dòng và biểu diễn dòng cuối, phân biệt dấu kết thúc dòng với ký tự/encoding, đồng thời xử lý dữ liệu văn bản qua các hệ điều hành mà không vô tình mất thông tin.
+**Parent topic:** Unicode Strings  
+**Objective:** Understand the three common line-ending styles accurately, how Java 11 splits lines and represents the final line, distinguish line terminators from characters/encodings, and handle text data across operating systems without accidentally losing information.
 
-LF, CR và CRLF vẫn là kiến thức thiết yếu của Java hiện đại. Lỗi do trộn kiểu xuống dòng thường xuất hiện trong kiểm thử, xử lý tệp, giao tiếp với dịch vụ, Git, import dữ liệu và so sánh chuỗi. Bài này sử dụng API chuẩn hoạt động được trên Java 11 và vẫn phù hợp trên các JDK mới, không dựa vào cách xử lý văn bản đã lỗi thời.
+LF, CR, and CRLF remain essential knowledge in modern Java. Bugs from mixing line-ending styles often surface in testing, file processing, service communication, Git, data imports, and string comparisons. This lesson uses standard APIs that work on Java 11 and remain applicable on newer JDKs, without relying on outdated text-handling approaches.
 
-## 1. LF, CR và CRLF là gì?
+## 1. What are LF, CR, and CRLF?
 
-| Ký hiệu | Mã Unicode | Java string literal | Ý nghĩa trong văn bản | Số ký tự |
+| Symbol | Unicode code | Java string literal | Meaning in text | Character count |
 |---|---|---|---|---:|
-| LF (Line Feed) | U+000A | `"\n"` | Dấu xuống dòng dạng LF | 1 |
-| CR (Carriage Return) | U+000D | `"\r"` | Dấu về đầu dòng, cũng được xem là một dấu kết thúc dòng khi xử lý văn bản | 1 |
-| CRLF | U+000D rồi U+000A | `"\r\n"` | Một chuỗi kết thúc dòng gồm CR và LF liên tiếp | 2 |
-| EOF (End of File) | Không phải ký tự Unicode | Không có escape riêng | Trạng thái hết dữ liệu, **không phải** dấu kết thúc dòng | 0 |
+| LF (Line Feed) | U+000A | `"\n"` | LF newline character | 1 |
+| CR (Carriage Return) | U+000D | `"\r"` | Carriage return character, also treated as a line terminator when processing text | 1 |
+| CRLF | U+000D then U+000A | `"\r\n"` | A line-ending sequence consisting of consecutive CR and LF | 2 |
+| EOF (End of File) | Not a Unicode character | No escape sequence | End-of-data state, **not** a line terminator | 0 |
 
-**Điểm cốt lõi:** `\r\n` gồm **hai ký tự** nhưng khi Java tách dòng văn bản theo quy tắc LF/CR/CRLF, cặp liền nhau được tính là **một dấu kết thúc dòng**. Không tách CRLF thành hai dấu ngắt độc lập.
+**Core point:** `\r\n` consists of **two characters**, but when Java splits text into lines under the LF/CR/CRLF rule, the adjacent pair is counted as **one line terminator**. Do not split CRLF into two independent line breaks.
 
-Trong Java source code, `"\n"` biểu diễn **một ký tự LF thực tế** trong chuỗi lúc chạy; dấu `\` và chữ `n` chỉ là cú pháp escape để viết mã. Tương tự, `"\r"` là CR, `"\r\n"` là CR theo sau LF. Trái lại, `"\\n"` chứa hai ký tự hiển thị được: dấu gạch chéo ngược và chữ `n`. Phân biệt điều này rất quan trọng khi đọc log hoặc debug chuỗi.
+In Java source code, `"\n"` represents **one actual LF character** in the runtime string; `\` and `n` are merely escape syntax in source code. Likewise, `"\r"` is CR, and `"\r\n"` is CR followed by LF. In contrast, `"\\n"` contains two visible characters: a backslash and the letter `n`. Distinguishing these is crucial when reading logs or debugging strings.
 
-Ví dụ về mặt khái niệm, ký hiệu trong khối sau chỉ để nhìn thấy dấu xuống dòng, **không phải** tệp chứa ký tự `\` và `n`:
+As a conceptual illustration, the notation in the block below is only to make line breaks visible, **not** a file containing literal `\` and `n` characters:
 
 ```text
-A\nB        : LF giữa A và B
-A\rB        : CR giữa A và B
-A\r\nB      : CRLF giữa A và B
-A           : không có dấu kết thúc sau A
-A\n         : A có dấu kết thúc dòng ở cuối
+A\nB        : LF between A and B
+A\rB        : CR between A and B
+A\r\nB      : CRLF between A and B
+A           : no terminator after A
+A\n         : A with a trailing line terminator
 ```
 
-**Không đồng nhất Unicode với encoding:** LF/CR được xác định bằng code point U+000A/U+000D. Khi ghi dưới UTF-8, chúng có byte `0A` / `0D`, còn CRLF có `0D 0A`. Với encoding khác như UTF-16, cách mã hóa ra byte khác đi. Sự tồn tại của LF/CRLF trong chuỗi Java `String` là vấn đề **ký tự**; còn byte trên đĩa/phía mạng phụ thuộc charset.
+**Do not equate Unicode with encoding:** LF/CR are defined by code points U+000A/U+000D. When written in UTF-8, they have bytes `0A` / `0D`, while CRLF has `0D 0A`. In another encoding such as UTF-16, the byte encoding differs. Whether LF/CRLF exists in a Java `String` is a **character** concern; bytes on disk or over the network depend on the charset.
 
-## 2. Dấu kết thúc dòng khác gì “dòng cuối”?
+## 2. How does a line terminator differ from the “last line”?
 
-Có ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently mixed up:
 
-- **Nội dung dòng:** phần văn bản nằm giữa hai dấu kết thúc, không bao gồm `\r`/`\n` khi đã tách bằng `String.lines()`.
-- **Dấu kết thúc dòng:** một trong LF, CR hoặc CRLF đứng sau nội dung dòng, hoặc đứng sau một dòng rỗng.
-- **Hết chuỗi/hết tệp (EOF):** chạm vị trí cuối dữ liệu. EOF có thể đến **ngay sau một dấu kết thúc**, hoặc đến sau ký tự nội dung **không có dấu kết thúc**.
+- **Line content:** the text between two terminators, excluding `\r`/`\n` once split with `String.lines()`.
+- **Line terminator:** one of LF, CR, or CRLF following a line's content, or following an empty line.
+- **End of string / end of file (EOF):** reaching the end of data. EOF can occur **immediately after a terminator**, or after content characters **with no terminator**.
 
-Vì thế:
+Therefore:
 
-- `"A"`: có một dòng `A` **không có** dấu kết thúc.
-- `"A\n"`: có một dòng `A` **có** dấu kết thúc LF.
-- `"A\r\n"`: có một dòng `A` **có** dấu kết thúc CRLF.
-- `"A\n\n"`: có dòng `A`, rồi một **dòng rỗng có LF kết thúc**; không tự sinh dòng thứ ba sau LF cuối cùng.
-- `""`: văn bản rỗng, không có dòng nào khi gọi `String.lines()`.
-- `"\n"`: có **một dòng rỗng** được kết thúc bởi LF.
+- `"A"`: has one line `A` **without** a terminator.
+- `"A\n"`: has one line `A` **with** an LF terminator.
+- `"A\r\n"`: has one line `A` **with** a CRLF terminator.
+- `"A\n\n"`: has line `A`, followed by an **empty line terminated by LF**; it does not automatically generate a third line after the final LF.
+- `""`: empty text, yielding zero lines when calling `String.lines()`.
+- `"\n"`: has **one empty line** terminated by LF.
 
-Trong một số chương trình biên tập văn bản, người dùng có thể nhìn thấy con trỏ ở “dòng trống kế tiếp” sau LF cuối. Đó là lựa chọn hiển thị/biên tập; **không phải** lý do để giả định `String.lines()` sẽ trả thêm một phần tử rỗng cuối.
+In some text editors, users may see the cursor on the "next blank line" after a trailing LF. That is a display/editing choice; it is **not** a reason to assume `String.lines()` returns an extra trailing empty element.
 
-### Bảng chân trị của `String.lines()` trong Java 11
+### Truth table for `String.lines()` in Java 11
 
-| Chuỗi gốc (viết bằng Java literal) | Các phần tử của `lines()` | Số dòng | Có ký tự kết thúc ở cuối? |
+| Source string (written as Java literal) | Elements of `lines()` | Line count | Has trailing terminator? |
 |---|---|---:|---|
-| `""` | Không phần tử | 0 | Không |
-| `"A"` | `["A"]` | 1 | Không |
-| `"A\n"` | `["A"]` | 1 | Có, LF |
-| `"A\r"` | `["A"]` | 1 | Có, CR |
-| `"A\r\n"` | `["A"]` | 1 | Có, CRLF |
-| `"A\nB"` | `["A", "B"]` | 2 | Không |
-| `"A\n\nB"` | `["A", "", "B"]` | 3 | Không |
-| `"A\n\n"` | `["A", ""]` | 2 | Có, LF |
-| `"\n"` | `[""]` | 1 | Có, LF |
-| `"\r\n"` | `[""]` | 1 | Có, CRLF |
+| `""` | No elements | 0 | No |
+| `"A"` | `["A"]` | 1 | No |
+| `"A\n"` | `["A"]` | 1 | Yes, LF |
+| `"A\r"` | `["A"]` | 1 | Yes, CR |
+| `"A\r\n"` | `["A"]` | 1 | Yes, CRLF |
+| `"A\nB"` | `["A", "B"]` | 2 | No |
+| `"A\n\nB"` | `["A", "", "B"]` | 3 | No |
+| `"A\n\n"` | `["A", ""]` | 2 | Yes, LF |
+| `"\n"` | `[""]` | 1 | Yes, LF |
+| `"\r\n"` | `[""]` | 1 | Yes, CRLF |
 
-**Hệ quả:** `lines().count()` là số phần tử mà API nhận diện theo quy tắc của nó, **không phải** phép đếm nguyên xi số ký tự `\n`, càng không đủ để trả lời văn bản có kết thúc bằng newline hay không. Hai chuỗi `"A"` và `"A\n"` cùng cho một phần tử `"A"`, nhưng khác nhau khi so sánh byte, diff hoặc xử lý định dạng đòi hỏi dấu kết thúc cuối.
+**Consequence:** `lines().count()` is the number of elements the API identifies under its rules, **not** a raw count of `\n` characters, and even less sufficient to answer whether text ends with a newline. The two strings `"A"` and `"A\n"` both produce a single element `"A"`, yet differ in byte comparisons, diffs, or formats requiring a trailing terminator.
 
-## 3. Quy tắc chính xác của `String.lines()` (Java 11)
+## 3. Exact rules of `String.lines()` (Java 11)
 
-`String.lines()`, được đưa vào Java 11, trả về `Stream<String>`. Nó coi ba trường hợp sau là dấu kết thúc dòng:
+`String.lines()`, introduced in Java 11, returns `Stream<String>`. It recognizes the following three cases as line terminators:
 
-1. Một LF đơn lẻ: `\n`.
-2. Một CR đơn lẻ: `\r`.
-3. Một cặp CR ngay trước LF: `\r\n`.
+1. A single LF: `\n`.
+2. A single CR: `\r`.
+3. A CR immediately followed by LF: `\r\n`.
 
-Khi tách dòng, dấu kết thúc bị **loại khỏi** mỗi chuỗi con. Một LF/CR/CRLF ở cuối không tạo phần tử rỗng giả sau cùng. Nhưng **dòng rỗng thực sự nằm giữa hai dấu kết thúc** vẫn là một phần tử rỗng. Chuỗi đầu vào rỗng tạo stream rỗng.
+When splitting lines, the terminator is **stripped from** each substring. A trailing LF/CR/CRLF does not create a spurious final empty element. However, a **genuine empty line between two terminators** remains an empty element. An empty input string produces an empty stream.
 
-API tách ở mức `String`, không tự mở tệp, không chuyển đổi charset và không bảo toàn thông tin “dòng này kết thúc bằng LF hay CRLF”. Nó phù hợp khi nhiệm vụ cần **nội dung của từng dòng**, ví dụ phân tích văn bản nhiều dòng hoặc bỏ các dòng trắng theo nghiệp vụ.
+The API splits at the `String` level; it does not open files, convert charsets, or preserve information about "whether this line ended with LF or CRLF". It fits tasks that need **the content of each line**, such as parsing multiline text or skipping blank lines per business logic.
 
-### Ví dụ 1 — kiểm tra các ca biên bằng chương trình chạy được
+### Example 1 — verifying edge cases with a runnable program
 
-Lưu toàn bộ chương trình dưới tên **`LineBreakDemo.java`**:
+Save the full program as **`LineBreakDemo.java`**:
 
 ```java
 import java.util.stream.Collectors;
@@ -110,14 +110,14 @@ public class LineBreakDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 11 hoặc JDK mới hơn có hỗ trợ target 11:
+Compile and run on JDK 11 or a newer JDK supporting target 11:
 
 ```bash
 javac --release 11 -encoding UTF-8 LineBreakDemo.java
 java LineBreakDemo
 ```
 
-Kết quả đã kiểm tra:
+Verified output:
 
 ```text
 empty: count=0, values=[], terminated=false
@@ -130,11 +130,11 @@ doubleEnd: count=2, values=[<A>, <>], terminated=true
 onlyLF: count=1, values=[<>], terminated=true
 ```
 
-Dấu `<...>` trong danh sách là ký hiệu **do chương trình thêm vào khi in kết quả**, để dễ nhận ra phần tử rỗng `<>`; chúng không thuộc nội dung dòng. Cột `terminated` kiểm tra riêng xem cuối chuỗi có ký tự CR hoặc LF. Nó vẫn `true` với CRLF vì chuỗi kết thúc bằng LF.
+The `<...>` markers in the list are symbols **added by the program when printing**, to make empty elements `<>` easy to spot; they are not part of the line content. The `terminated` column checks separately whether the end of the string has a CR or LF character. It is still `true` for CRLF because the string ends with LF.
 
-### Khi cần biết cụ thể kiểu kết thúc cuối
+### When you need the exact trailing terminator type
 
-Không thể suy từ `String.lines()` đã tách, vì dấu kết thúc bị bỏ. Hãy kiểm tra trên **chuỗi gốc** trước khi chuẩn hóa:
+You cannot deduce it from an already split `String.lines()`, because terminators are discarded. Inspect the **original string** before normalizing:
 
 ```java
 static String finalTerminator(String raw) {
@@ -145,23 +145,23 @@ static String finalTerminator(String raw) {
 }
 ```
 
-Đây là **đoạn phương thức** cần đặt trong một class; nó không phải chương trình chạy độc lập. **Kiểm tra CRLF trước LF** vì chuỗi kết thúc bằng CRLF cũng kết thúc bằng ký tự LF. Với `""` hoặc `"A"`, kết quả là `NONE`. Nếu yêu cầu là bảo toàn **từng dấu kết thúc ở mọi vị trí**, phải giữ nguyên chuỗi đầu vào hoặc viết bộ quét ghi nhận nội dung và terminator của từng dòng; kiểm tra ký tự cuối chỉ cho biết terminator cuối.
+This is a **method snippet** that must be placed inside a class; it is not a standalone runnable program. **Check CRLF before LF** because a string ending with CRLF also ends with LF. For `""` or `"A"`, the result is `NONE`. If the requirement is to preserve **every terminator at every position**, keep the original input string or write a scanner recording both each line's content and terminator; checking the final character only tells you the final terminator.
 
-## 4. Vì sao Unicode line separator không đồng nghĩa với LF/CR/CRLF?
+## 4. Why is a Unicode line separator not synonymous with LF/CR/CRLF?
 
-Unicode có các code point khác liên quan ngắt dòng, ví dụ:
+Unicode has other code points related to line breaking, for example:
 
 - U+0085 — NEXT LINE (NEL).
 - U+2028 — LINE SEPARATOR (LS).
 - U+2029 — PARAGRAPH SEPARATOR (PS).
 
-**Trong Java 11, `String.lines()` chỉ nhận diện LF, CR và CRLF theo hợp đồng API**, không tách theo U+0085, U+2028 hay U+2029. Không nên suy luận rằng “chuỗi Unicode” đồng nghĩa với “mọi code point Unicode mang ý nghĩa xuống dòng đều được `lines()` xử lý”.
+**In Java 11, `String.lines()` recognizes only LF, CR, and CRLF per the API contract**; it does not split on U+0085, U+2028, or U+2029. Do not deduce that "Unicode string" means "every Unicode code point denoting a line break is handled by `lines()`".
 
-Nếu bài toán thực sự cần chia theo một tập ký tự ngắt dòng Unicode rộng hơn, regex của Java có `\R`, nghĩa là *Unicode linebreak sequence*, bao gồm CRLF và các dấu ngắt khác theo tài liệu `java.util.regex.Pattern`. Cú pháp string literal để dùng regex đó là `"\\R"`: hai dấu gạch chéo trong mã Java tạo một dấu gạch chéo đưa tới regex engine.
+If a problem genuinely requires splitting on a broader set of Unicode line-break characters, Java regex provides `\R`, meaning *Unicode linebreak sequence*, which includes CRLF and other breaks per the `java.util.regex.Pattern` documentation. The string literal syntax to use that regex is `"\\R"`: two backslashes in Java code produce one backslash passed to the regex engine.
 
-### Ví dụ 2 — khác biệt giữa `lines()` và `split("\\R", -1)`
+### Example 2 — difference between `lines()` and `split("\\R", -1)`
 
-Lưu chương trình sau thành **`UnicodeLineDemo.java`**:
+Save the following program as **`UnicodeLineDemo.java`**:
 
 ```java
 public class UnicodeLineDemo {
@@ -195,31 +195,31 @@ Empty split: 1
 Final split: 2
 ```
 
-Giải thích từng dòng kết quả:
+Explanation of each output line:
 
-- U+2028 nằm giữa `A` và `B`. `String.lines()` trả **một** dòng vì nó không coi U+2028 là terminator; regex `\R` chia thành **hai** phần.
-- `split("\\R", -1)` trên `""` trả mảng gồm **một chuỗi rỗng**, khác với stream rỗng từ `"".lines()`.
-- Tham số limit `-1` bảo toàn **phần tử rỗng ở cuối**: `"A\r\n"` tách thành `["A", ""]`. Đây là kết quả của **tách chuỗi theo delimiter**; không được tự đồng nhất phần tử rỗng cuối với một dòng nội dung bổ sung theo quy tắc `String.lines()`.
+- U+2028 sits between `A` and `B`. `String.lines()` returns **one** line because it does not treat U+2028 as a terminator; regex `\R` splits it into **two** parts.
+- `split("\\R", -1)` on `""` returns an array containing **one empty string**, differing from the empty stream returned by `"".lines()`.
+- The `-1` limit parameter preserves **trailing empty elements**: `"A\r\n"` splits into `["A", ""]`. This is the result of **splitting a string by delimiter**; do not automatically equate the trailing empty element with an additional content line under `String.lines()` rules.
 
-**Chọn công cụ theo yêu cầu thực sự:** `lines()` cho nội dung dòng kiểu LF/CR/CRLF; `split("\\R", -1)` cho phân tách trên tập Unicode linebreak rộng hơn và giữ segment cuối; bộ quét riêng cho trường hợp cần bảo toàn chính xác từng loại separator và vị trí của chúng.
+**Choose the tool for the actual requirement:** `lines()` for LF/CR/CRLF line content; `split("\\R", -1)` for splitting on the broader Unicode linebreak set while preserving trailing segments; a custom scanner when every separator type and its position must be preserved accurately.
 
-## 5. Đọc văn bản từ tệp: charset và line ending là hai việc độc lập
+## 5. Reading text from files: charset and line endings are two independent concerns
 
-Trong Java 11, các API thường dùng:
+In Java 11, commonly used APIs:
 
-| API | Dữ liệu thu được | Thông tin terminator giữ được? | Khi dùng |
+| API | Data obtained | Terminator info preserved? | When to use |
 |---|---|---|---|
-| `Files.readString(path, UTF_8)` | Toàn bộ `String`, còn nguyên `\r`/`\n` trong nội dung | Có, nếu giữ chuỗi gốc | Tệp đủ nhỏ để nạp RAM |
-| `Files.lines(path, UTF_8)` | `Stream<String>` theo dòng | Không; separator đã bị bỏ | Tệp lớn, pipeline xử lý tuần tự |
-| `BufferedReader.readLine()` | Một dòng hoặc `null` khi EOF | Không | Cần đọc tuần tự và tự điều khiển vòng lặp |
-| `String.lines()` | `Stream<String>` từ `String` có sẵn | Không; separator đã bị bỏ | Đầu vào đã là chuỗi |
-| `Files.writeString(path, text, UTF_8)` | Ghi chuỗi ra tệp | Có; ghi theo các ký tự CR/LF hiện có trong chuỗi | Ghi văn bản có kiểm soát |
+| `Files.readString(path, UTF_8)` | Entire `String`, preserving `\r`/`\n` in content | Yes, if you keep the original string | Files small enough to load into RAM |
+| `Files.lines(path, UTF_8)` | `Stream<String>` line by line | No; separators are stripped | Large files, sequential processing pipelines |
+| `BufferedReader.readLine()` | One line, or `null` at EOF | No | When reading sequentially with manual loop control |
+| `String.lines()` | `Stream<String>` from an existing `String` | No; separators are stripped | Input is already a string |
+| `Files.writeString(path, text, UTF_8)` | Writes string to file | Yes; writes according to existing CR/LF characters in the string | Controlled text writing |
 
-`Files.readString` và `Files.writeString` trong Java 11 mặc định UTF-8 khi dùng overload không truyền charset; ghi tường minh `StandardCharsets.UTF_8` thường giúp người khác đọc và duy trì mã rõ hơn. Việc đọc/ghi đúng charset **không tự đổi** CRLF thành LF hay ngược lại.
+`Files.readString` and `Files.writeString` in Java 11 default to UTF-8 when using the overload without a charset; writing `StandardCharsets.UTF_8` explicitly often helps others read and maintain code clearly. Reading/writing with the right charset **does not automatically convert** CRLF to LF or vice versa.
 
-`Files.lines(...)` và `BufferedReader.readLine()` hiểu LF, CR và CRLF là dấu kết thúc dòng theo quy tắc của API và loại chúng khỏi dòng trả về. Stream từ `Files.lines` có tài nguyên I/O, phải đóng bằng `try-with-resources`. Không giữ stream mở sau khi kết thúc phương thức.
+`Files.lines(...)` and `BufferedReader.readLine()` treat LF, CR, and CRLF as line terminators per their API contracts and strip them from returned lines. A stream from `Files.lines` holds an I/O resource and must be closed with `try-with-resources`. Do not keep the stream open after the method finishes.
 
-Đoạn mã dưới đây là **trích đoạn trong một phương thức** khi `path` đã tồn tại và đã import `Files`, `StandardCharsets`:
+The snippet below is an **excerpt inside a method** where `path` already exists and `Files` and `StandardCharsets` are imported:
 
 ```java
 try (var lines = Files.lines(path, StandardCharsets.UTF_8)) {
@@ -228,40 +228,40 @@ try (var lines = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Nếu cần **biết chuỗi gốc có newline cuối hay không**, hãy đọc nguyên văn hoặc dùng bộ đọc cấp ký tự có lưu trạng thái dấu kết thúc. Không dùng riêng `BufferedReader.readLine()` hoặc `Files.lines()` rồi đoán lại kiểu separator, vì thông tin đó đã mất.
+If you need to **know whether the original string had a trailing newline**, read verbatim or use a character-level reader that tracks terminator state. Do not rely solely on `BufferedReader.readLine()` or `Files.lines()` and guess the separator type afterward, because that information has already been lost.
 
-**Ví dụ thông dụng:** một tệp `A\r\nB\n` có hai dòng nội dung theo `lines()`, nhưng chứa một CRLF và một LF. Đọc qua API theo dòng rồi nối lại bằng `"\n"` sẽ không tái tạo byte/ký tự ban đầu, dù nội dung từng dòng vẫn giống.
+**Common example:** a file `A\r\nB\n` has two content lines according to `lines()`, yet contains one CRLF and one LF. Reading via a line-based API and joining back with `"\n"` will not reconstruct the original bytes/characters, even though each line's content is identical.
 
-## 6. Chủ động chọn line ending khi tạo đầu ra
+## 6. Actively choosing line endings when producing output
 
-Mỗi môi trường có quy ước hiển thị/ghi văn bản; ứng dụng nên chọn theo **hợp đồng đầu ra**, không giả định mọi nền tảng dùng một kiểu.
+Each environment has text display/writing conventions; an application should choose according to the **output contract**, not assume every platform uses one style.
 
-- `System.lineSeparator()` trả dấu phân cách dòng theo môi trường chạy JDK (thường LF trên Unix/Linux/macOS và CRLF trên Windows). Nó phù hợp với văn bản dành riêng cho hệ thống/công cụ địa phương.
-- `System.out.println(...)` và `BufferedWriter.newLine()` sử dụng quy tắc xuống dòng của môi trường. Không thể dùng chúng như bằng chứng rằng dữ liệu nguồn chứa LF hay CRLF.
-- `writer.write("\n")` hoặc `Files.writeString(path, "A\nB\n", UTF_8)` ghi **LF rõ ràng**, bất kể máy chạy.
-- Khi giao thức hoặc định dạng dữ liệu quy định LF hay CRLF cụ thể, phải tạo đúng chuỗi đó bằng yêu cầu kỹ thuật; không thay bằng `System.lineSeparator()` tùy máy.
-- Không tùy tiện đổi separator của tệp ngoại vi vốn phải giữ byte/định dạng gốc (chữ ký số, checksum, snapshot, nội dung diff, dữ liệu trao đổi có quy tắc nghiêm ngặt).
+- `System.lineSeparator()` returns the line separator of the JDK runtime environment (typically LF on Unix/Linux/macOS and CRLF on Windows). It fits text intended specifically for local tools/OS.
+- `System.out.println(...)` and `BufferedWriter.newLine()` use the environment's newline rule. They cannot be used as proof of whether source data contained LF or CRLF.
+- `writer.write("\n")` or `Files.writeString(path, "A\nB\n", UTF_8)` writes **explicit LF**, regardless of the machine.
+- When a protocol or data format mandates LF or CRLF specifically, produce that exact sequence per the technical specification; do not substitute the machine-dependent `System.lineSeparator()`.
+- Do not arbitrarily change separators in external files that must preserve original bytes/formatting (digital signatures, checksums, snapshots, diff payloads, or strictly formatted interchange data).
 
-**Phân biệt ba nơi khác nhau:** line ending của file `.java` chứa source code, dấu `"\n"` nằm trong giá trị chuỗi lúc chạy, và line ending mà `println` ghi ra terminal **không bắt buộc giống nhau**. Trình biên dịch hiểu escape trong string literal; hệ điều hành/editor quyết định cách lưu tệp mã nguồn; terminal có thể hiển thị thêm quy tắc riêng.
+**Distinguish three different places:** the line endings of the `.java` source file, the `"\n"` inside a runtime string value, and the line ending `println` writes to the terminal **do not have to be the same**. The compiler interprets escapes in string literals; the OS/editor decides how source files are saved; the terminal may apply its own display rules.
 
-Nếu một API cần “một dòng kết thúc bằng LF”, viết `"value\n"`. Nếu cần “một dòng không có ký tự kết thúc”, viết `"value"`. Đừng thêm hoặc bỏ ký tự cuối chỉ vì `lines().count()` cho cùng một giá trị.
+If an API requires "a line ending with LF", write `"value\n"`. If it requires "a line with no terminator", write `"value"`. Do not add or drop a trailing character just because `lines().count()` returns the same value.
 
-## 7. Chuẩn hóa CRLF/CR thành LF mà vẫn giữ newline cuối
+## 7. Normalizing CRLF/CR to LF while preserving trailing newlines
 
-Có một số tình huống muốn chuẩn hóa dữ liệu **văn bản tự do** về LF để dễ so sánh, xử lý hoặc viết snapshot. Với quy tắc LF/CR/CRLF, phép chuẩn hóa có thể thực hiện:
+In some cases, you want to normalize **free-form text** to LF for easier comparison, processing, or writing snapshots. Under the LF/CR/CRLF rule, normalization can be performed as:
 
 ```java
 String normalized = original.replace("\r\n", "\n")
         .replace('\r', '\n');
 ```
 
-Thứ tự rất quan trọng cho cách hiểu và chứng minh tính đúng: trước tiên thay **mỗi cặp CRLF** bằng một LF, sau đó thay **CR đứng riêng** bằng LF. Phép biến đổi không thêm hoặc xóa dấu kết thúc logic: `"A\r\n"` thành `"A\n"`; `"A\r"` thành `"A\n"`; `"A"` vẫn là `"A"`; `"A\r\n\r\n"` thành `"A\n\n"`. Các chuỗi LF có sẵn không đổi; chạy chuẩn hóa lần nữa cho cùng kết quả.
+Order is crucial for understanding and proving correctness: first replace **every CRLF pair** with one LF, then replace **standalone CR** with LF. This transformation neither adds nor removes logical terminators: `"A\r\n"` becomes `"A\n"`; `"A\r"` becomes `"A\n"`; `"A"` stays `"A"`; `"A\r\n\r\n"` becomes `"A\n\n"`. Existing LF sequences remain unchanged; running normalization again yields the same result.
 
-Phương pháp này chỉ chuẩn hóa **CR, LF, CRLF**. Nó không diễn giải U+0085/U+2028/U+2029 thành LF; không tự chuẩn hóa Unicode normalization form; không thao tác bytes nhị phân. Với tệp lớn, cân nhắc xử lý kiểu stream/buffer để không giữ toàn bộ tệp trong RAM.
+This approach normalizes only **CR, LF, CRLF**. It does not interpret U+0085/U+2028/U+2029 as LF; it does not apply Unicode normalization forms; it does not manipulate raw binary bytes. For large files, consider streaming/buffered processing instead of holding the whole file in RAM.
 
-### Ví dụ 3 — đọc, chuẩn hóa và ghi UTF-8
+### Example 3 — reading, normalizing, and writing UTF-8
 
-Lưu thành **`NormalizeTextDemo.java`**:
+Save as **`NormalizeTextDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -302,7 +302,7 @@ javac --release 11 -encoding UTF-8 NormalizeTextDemo.java
 java NormalizeTextDemo
 ```
 
-Đầu ra đã được kiểm tra; các ký hiệu `\r`/`\n` trong output được tạo bởi phương thức `visible` để nhìn thấy ký tự điều khiển:
+Verified output; the `\r`/`\n` markers in the output are produced by the `visible` method so control characters are visible:
 
 ```text
 before: A\r\nB\rC\n
@@ -310,35 +310,35 @@ after : A\nB\nC\n
 lines : 3
 ```
 
-Trong ví dụ, tệp tạm được tạo tự động và xóa bằng `finally`. Chương trình bảo toàn **sự có mặt của một newline cuối**, đồng thời chuẩn hóa ba loại separator thành LF. Với tệp thật của người dùng, chỉ ghi đè khi đó là yêu cầu đã được xác nhận; nên giữ bản sao hoặc sử dụng chiến lược ghi an toàn nếu mất dữ liệu có hậu quả.
+In the example, a temporary file is created automatically and deleted in `finally`. The program preserves **the presence of a trailing newline** while normalizing all three separator types to LF. For real user files, overwrite only when that is a confirmed requirement; keep backups or use a safe write strategy if data loss carries consequences.
 
-### Vì sao không chuẩn hóa bằng `lines().collect(joining("\n"))`?
+### Why not normalize using `lines().collect(joining("\n"))`?
 
-Giả sử `raw = "A\n\n"`:
+Suppose `raw = "A\n\n"`:
 
-- `raw.lines()` tạo hai phần tử `"A"` và `""`.
-- `Collectors.joining("\n")` ghép chúng thành `"A\n"`.
-- Chuỗi mới **thiếu một LF** so với chuỗi gốc, làm mất thông tin về dòng rỗng có dấu kết thúc cuối.
+- `raw.lines()` produces two elements `"A"` and `""`.
+- `Collectors.joining("\n")` joins them into `"A\n"`.
+- The new string **is missing one LF** compared to the original string, losing information about the empty line with a trailing terminator.
 
-Tương tự, `"A\n"` qua `lines()` rồi `joining("\n")` thành `"A"`, mất newline cuối. Do vậy, pipeline tách dòng là cách tốt để xử lý **nội dung dòng**, nhưng không phải công cụ mặc định để bảo toàn cấu trúc EOL. Nếu yêu cầu chuẩn hóa nguyên văn, hãy biến đổi trực tiếp ký tự CRLF/CR như trên hoặc dùng parser có bảo toàn separator.
+Similarly, `"A\n"` passed through `lines()` and then `joining("\n")` becomes `"A"`, losing the trailing newline. Therefore, a line-splitting pipeline is good for processing **line contents**, but is not the default tool for preserving EOL structure. If verbatim normalization is required, transform CRLF/CR characters directly as above or use a separator-preserving parser.
 
-## 8. Kịch bản thường gặp và quyết định phù hợp
+## 8. Common scenarios and sound decisions
 
-### 8.1 Nhận văn bản đa dòng từ form/API
+### 8.1 Receiving multiline text from forms/APIs
 
-Dữ liệu copy/paste có thể chứa LF, CRLF hoặc CR. Nếu hệ thống lưu dạng chuẩn, hãy xác định một chính sách, ví dụ chuẩn hóa CRLF/CR thành LF ở biên nhập **sau khi xác thực dữ liệu là văn bản thông thường**. Sau đó validation nội dung (số dòng, độ dài, không cho phép dòng trống...) chạy trên dạng đã chuẩn hóa, giúp kết quả nhất quán.
+Copy/pasted data can contain LF, CRLF, or CR. If the system stores a canonical form, define a policy—for example, normalizing CRLF/CR to LF at the input boundary **after validating that the data is ordinary text**. Content validation (line count, length, disallowing blank lines, etc.) then runs on the normalized form, keeping results consistent.
 
-Nếu trường dữ liệu chỉ cho phép một dòng (tên tài khoản, mã định danh, header value...), kiểm tra và từ chối ký tự CR/LF khi không hợp lệ. Không vô tình cho phép chèn CR/LF vào log, header hoặc định dạng có cú pháp điều khiển riêng.
+If a field allows only a single line (account name, identifier, header value, etc.), check and reject CR/LF characters when invalid. Do not inadvertently allow CR/LF injection into logs, headers, or formats with their own control syntax.
 
-### 8.2 So sánh tệp, tạo snapshot và kiểm thử
+### 8.2 File comparison, snapshot creation, and testing
 
-`assertEquals("A\n", actual)` phân biệt `"A\n"` với `"A\r\n"` và `"A"`. Khi test thất bại, in ký tự đặc biệt dưới dạng escape hoặc kiểm tra code point/byte thay vì chỉ nhìn terminal. Nếu thông số hệ thống **cho phép** các kiểu line ending tương đương, chuẩn hóa hai phía trước khi so sánh. Nếu đang kiểm tra chính xác payload/giao thức, **không** chuẩn hóa vì sẽ che lỗi có thật.
+`assertEquals("A\n", actual)` distinguishes `"A\n"` from `"A\r\n"` and `"A"`. When a test fails, print special characters escaped or inspect code points/bytes instead of just glancing at the terminal. If system specifications **allow** equivalent line endings, normalize both sides before comparing. If you are testing an exact payload/protocol, **do not** normalize because doing so hides real bugs.
 
-Đối với snapshot văn bản, thống nhất charset và line ending trong repo/test giúp kết quả ít phụ thuộc hệ điều hành. Khi thật sự cần “luôn có LF cuối tệp”, kiểm tra riêng bằng `endsWith("\n")`; nếu yêu cầu phân biệt LF với CRLF, dùng bộ phân loại `finalTerminator(...)`.
+For text snapshots, standardizing charset and line endings across the repo/tests makes results less OS-dependent. When you genuinely require "always has a trailing LF", check separately with `endsWith("\n")`; if you need to distinguish LF from CRLF, use a classifier like `finalTerminator(...)`.
 
-### 8.3 Làm việc nhóm với Git
+### 8.3 Team collaboration with Git
 
-Git có thể chuyển đổi line ending trong file văn bản khi checkout/check-in theo cấu hình. Quy tắc repo có thể được mô tả bằng `.gitattributes` để tránh đổi EOL ngoài ý muốn, chẳng hạn:
+Git can convert line endings in text files during checkout/check-in based on configuration. Repository rules can be described via `.gitattributes` to prevent unintended EOL conversions, for example:
 
 ```gitattributes
 * text=auto
@@ -346,49 +346,49 @@ Git có thể chuyển đổi line ending trong file văn bản khi checkout/che
 *.bat text eol=crlf
 ```
 
-Đây chỉ là **ví dụ chính sách**: chọn thiết lập phù hợp dự án. Các khác biệt LF/CRLF ngoài ý muốn làm diff rối, ảnh hưởng script hoặc snapshot. Tuy nhiên, điều này không thay đổi quy tắc `String.lines()` khi chương trình đã nhận một chuỗi. Kiểm tra cả nội dung repository và working tree khi phân tích lỗi khác hệ điều hành.
+This is only a **policy example**: choose settings appropriate for your project. Unwanted LF/CRLF differences clutter diffs and affect scripts or snapshots. However, this does not change `String.lines()` rules once the program receives a string. Inspect both repository contents and the working tree when diagnosing cross-OS issues.
 
-### 8.4 Khi nào bảo toàn EOL gốc?
+### 8.4 When to preserve original EOL?
 
-Bảo toàn nguyên văn khi cần đối chiếu checksum, chữ ký, byte-for-byte, định dạng do bên ngoài áp đặt, hoặc tệp người dùng muốn chỉnh sửa mà không thay đổi những dòng khác. Chỉ dùng `String.lines()`/`BufferedReader.readLine()` là chưa đủ cho trường hợp này vì chúng bỏ separator. Nếu cần chỉnh riêng một dòng nhưng giữ EOL khác nhau trên từng dòng, thiết kế parser trả cả `text` và `terminator` (LF/CR/CRLF/NONE), rồi serialize bằng đúng terminator đã lưu.
+Preserve verbatim when verifying checksums, signatures, byte-for-byte matches, externally imposed formats, or user files being edited without altering unrelated lines. `String.lines()`/`BufferedReader.readLine()` alone are insufficient here because they discard separators. If you need to edit a single line while preserving mixed EOLs per line, design a parser returning both `text` and `terminator` (LF/CR/CRLF/NONE), then serialize using the stored terminator.
 
-## 9. Những lỗi phổ biến và cách tránh
+## 9. Common errors and how to avoid them
 
-| Lỗi | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Correct approach |
 |---|---|---|
-| Tưởng CRLF tạo hai dòng | CRLF là một dấu kết thúc gồm hai ký tự | Nhận diện cặp `\r\n` trước khi xử lý từng ký tự |
-| Đếm số `\n` rồi coi bằng `lines().count()` | CR đơn lẻ cũng kết thúc dòng; EOF không tạo phantom line | Dùng `lines()` để đếm dòng nội dung theo API, kiểm tra EOL riêng |
-| Nghĩ `"A\n"` có hai phần tử khi gọi `lines()` | Dấu cuối không tạo phần tử rỗng mới | Kết quả là một phần tử `"A"` |
-| Loại bỏ mọi dòng trống và nghĩ dữ liệu vẫn nguyên vẹn | Thay đổi số dòng và cấu trúc văn bản | Chỉ lọc rỗng khi yêu cầu nghiệp vụ cho phép |
-| Dùng `split("\n")` với dữ liệu CRLF | `\r` có thể còn dính vào cuối phần tử | Dùng `lines()` cho LF/CR/CRLF, hoặc parser đúng hợp đồng |
-| Dùng `split("\\R")` rồi ngỡ giữ trailing empty | `split` mặc định limit `0` bỏ phần tử rỗng cuối | Dùng `split("\\R", -1)` khi muốn giữ phần tử rỗng cuối |
-| Tưởng `String.lines()` tách U+2028 | Java 11 chỉ nhận LF/CR/CRLF | Nếu cần Unicode linebreak rộng hơn, dùng regex `\R` hoặc quy tắc riêng |
-| Ghép lại bằng `joining("\n")` và tuyên bố giữ nguyên tệp | Mất loại EOL gốc và có thể mất newline cuối | Bảo toàn raw text hoặc lưu separator riêng |
-| Dùng `System.lineSeparator()` trong mọi định dạng | Kết quả phụ thuộc môi trường, có thể trái hợp đồng | Dùng LF/CRLF cố định khi định dạng yêu cầu |
-| Đọc tệp lớn bằng `Files.readString` rồi `lines()` | Có thể tốn nhiều RAM | Dùng stream/buffer và đóng tài nguyên |
-| Suy kết luận từ terminal hiển thị | Terminal/editor có thể không phân biệt CR, LF, CRLF | In escape hoặc kiểm tra byte/char chính xác |
-| Sửa newline trên tệp nhị phân hoặc tệp có chữ ký | Byte thay đổi làm hỏng dữ liệu/hợp đồng | Xác nhận loại dữ liệu và yêu cầu trước khi chuẩn hóa |
+| Thinking CRLF creates two lines | CRLF is one terminator made of two characters | Recognize `\r\n` pairs before handling individual characters |
+| Counting `\n` and equating it with `lines().count()` | Standalone CR also ends a line; EOF does not create a phantom line | Use `lines()` to count content lines per API, check EOL separately |
+| Thinking `"A\n"` has two elements in `lines()` | Trailing terminator does not create a new empty element | Result is one element `"A"` |
+| Stripping all empty lines and thinking data is intact | Changes line count and document structure | Filter empty lines only when business requirements allow |
+| Using `split("\n")` on CRLF data | `\r` can remain attached to the end of elements | Use `lines()` for LF/CR/CRLF, or a contract-compliant parser |
+| Using `split("\\R")` and expecting trailing empties to be kept | Default `split` limit `0` drops trailing empty elements | Use `split("\\R", -1)` when you want to keep trailing empty elements |
+| Thinking `String.lines()` splits U+2028 | Java 11 recognizes only LF/CR/CRLF | If broader Unicode line breaks are needed, use regex `\R` or custom rules |
+| Joining with `joining("\n")` and claiming the file is unchanged | Loses original EOL types and possibly the trailing newline | Preserve raw text or store separators separately |
+| Using `System.lineSeparator()` in every format | Output depends on environment, potentially violating the contract | Use fixed LF/CRLF when required by the format |
+| Reading large files with `Files.readString` then `lines()` | Can consume large amounts of RAM | Use streams/buffers and close resources |
+| Drawing conclusions from terminal display | Terminals/editors may not distinguish CR, LF, CRLF | Print escapes or inspect exact bytes/chars |
+| Modifying newlines in binary or signed files | Changing bytes corrupts data/contracts | Verify data type and requirements before normalizing |
 
-## 10. Bài tập tự luyện
+## 10. Practice exercises
 
-**Bài 1 — dự đoán đầu ra.** Với từng chuỗi `""`, `"\r\n"`, `"A\rB\n"` và `"A\n\n"`, hãy dự đoán số phần tử của `lines()`, phần tử rỗng có hay không và chuỗi kết thúc bằng loại delimiter nào. Sau đó kiểm chứng bằng `LineBreakDemo`.
+**Exercise 1 — predict the output.** For each string `""`, `"\r\n"`, `"A\rB\n"`, and `"A\n\n"`, predict the number of elements from `lines()`, whether an empty element exists, and which delimiter terminates the string. Then verify with `LineBreakDemo`.
 
-**Đáp án:** lần lượt là 0; 1 dòng rỗng với CRLF cuối; 2 dòng `A`/`B` với LF cuối; 2 dòng `A`/rỗng với LF cuối. Không có trường hợp nào tự sinh dòng sau terminator cuối.
+**Answer:** 0; 1 empty line with trailing CRLF; 2 lines `A`/`B` with trailing LF; 2 lines `A`/empty with trailing LF, respectively. None generate an extra line after the final terminator.
 
-**Bài 2 — làm rõ ý nghĩa của “dòng cuối”.** Tại sao `"A"` và `"A\n"` cho cùng `List<String>` khi thu thập từ `lines()`, nhưng có thể khác kết quả checksum? **Đáp án:** `lines()` bỏ ký tự kết thúc; checksum tính trên dữ liệu gốc nên LF bổ sung làm dữ liệu khác.
+**Exercise 2 — clarify the meaning of "last line".** Why do `"A"` and `"A\n"` yield the same `List<String>` when collected from `lines()`, yet can yield different checksums? **Answer:** `lines()` discards terminator characters; checksums operate on raw data, so the extra LF changes the data.
 
-**Bài 3 — chuẩn hóa có kiểm soát.** Đầu vào `"A\r\nB\rC\n"` muốn nhận dạng LF/CRLF/CR rồi đưa về LF, nhưng **không mất newline cuối**. Hãy nêu kết quả. **Đáp án:** `"A\nB\nC\n"`. Sau chuẩn hóa có ba dòng và vẫn có một LF kết thúc.
+**Exercise 3 — controlled normalization.** Given `"A\r\nB\rC\n"`, recognize LF/CRLF/CR and convert to LF, **without losing the trailing newline**. State the result. **Answer:** `"A\nB\nC\n"`. After normalization there are three lines and still one trailing LF.
 
-**Bài 4 — khác biệt Unicode.** Xét chuỗi tạo bởi `"A" + (char) 0x2028 + "B"`. `lines().count()` và `split("\\R", -1).length` khác nhau thế nào? **Đáp án:** lần lượt 1 và 2 trên Java 11, vì `String.lines()` không tách U+2028, còn regex `\R` có nhận diện.
+**Exercise 4 — Unicode difference.** Consider the string `"A" + (char) 0x2028 + "B"`. How do `lines().count()` and `split("\\R", -1).length` differ? **Answer:** 1 and 2 respectively on Java 11, because `String.lines()` does not split on U+2028, whereas regex `\R` recognizes it.
 
-**Bài 5 — tình huống dự án.** Một test chạy được trên Linux nhưng thất bại trên Windows vì API tạo file có `System.lineSeparator()` và snapshot cố định LF. Cách sửa tùy **hợp đồng dữ liệu**: nếu snapshot được quy định LF, tạo LF một cách tường minh; nếu thực sự cho phép EOL nền tảng, chuẩn hóa dữ liệu trong assertion và kiểm tra riêng hành vi nghiệp vụ. Không “vá” bằng xóa mọi newline mà làm mất ý nghĩa.
+**Exercise 5 — project scenario.** A test passes on Linux but fails on Windows because an API writes files with `System.lineSeparator()` while the snapshot expects LF. The fix depends on the **data contract**: if the snapshot specifies LF, emit LF explicitly; if platform EOL is genuinely allowed, normalize data in assertions and test business behavior separately. Do not "patch" it by stripping all newlines and losing meaning.
 
-## 11. Tài liệu API chính thức
+## 11. Official API documentation
 
-- [Java SE 11 — String](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html): hợp đồng `lines()`, `isBlank()` và thao tác chuỗi.
-- [Java SE 11 — Pattern](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/regex/Pattern.html): `\R` (Unicode linebreak matcher), cú pháp regex.
+- [Java SE 11 — String](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html): contracts of `lines()`, `isBlank()`, and string operations.
+- [Java SE 11 — Pattern](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/regex/Pattern.html): `\R` (Unicode linebreak matcher), regex syntax.
 - [Java SE 11 — Files](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, `lines`.
-- [Java SE 11 — BufferedReader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/BufferedReader.html): `readLine()` và các dấu kết thúc dòng.
+- [Java SE 11 — BufferedReader](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/BufferedReader.html): `readLine()` and line terminators.
 - [Java SE 11 — System](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/System.html): `lineSeparator()`.
 
-**Ghi nhớ khi áp dụng:** Hãy xác định bạn cần **nội dung dòng** hay **văn bản nguyên vẹn kể cả dấu kết thúc**. `String.lines()` là công cụ đúng cho nhu cầu thứ nhất; đọc và giữ chuỗi gốc hoặc parser giữ terminator mới đáp ứng nhu cầu thứ hai. Việc chuẩn hóa LF/CRLF chỉ nên thực hiện khi quy tắc dữ liệu cho phép.
+**Takeaway when applying:** Determine whether you need **line contents** or **verbatim text including terminators**. `String.lines()` is the right tool for the first need; reading and keeping the raw string or using a terminator-preserving parser meets the second. LF/CRLF normalization should be performed only when data rules allow.

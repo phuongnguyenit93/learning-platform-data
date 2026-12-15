@@ -1,79 +1,79 @@
-# DHKEM và chuẩn bị cặp khóa tương thích
+# DHKEM and Preparing Compatible Key Pairs
 
-Trong Java 21, API `javax.crypto.KEM` cung cấp cơ chế đóng gói khóa (Key Encapsulation Mechanism). Với DHKEM, bên gửi dùng **public key của bên nhận** để tạo một shared secret và một thông điệp encapsulation; bên nhận dùng **private key tương ứng** cùng thông điệp đó để khôi phục đúng shared secret.
+In Java 21, the `javax.crypto.KEM` API provides a Key Encapsulation Mechanism. With DHKEM, the sender uses the **recipient's public key** to generate a shared secret and an encapsulation message; the recipient uses the **corresponding private key** along with that message to recover the exact same shared secret.
 
-Điểm quyết định khả năng tương thích là hai bên phải thống nhất cùng nhóm Diffie-Hellman và cùng biến thể DHKEM. Ví dụ, public key X25519 phải đi với private key X25519; public key EC trên `secp256r1` phải đi với private key EC trên chính `secp256r1`. Không thể ghép tùy ý các key pair chỉ vì chúng đều là khóa bất đối xứng.
+The decisive factor for compatibility is that both parties must agree on the same Diffie-Hellman group and the same DHKEM variant. For example, an X25519 public key must be paired with an X25519 private key; an EC public key on `secp256r1` must be paired with an EC private key on `secp256r1` itself. You cannot arbitrarily pair key pairs just because they are asymmetric keys.
 
-## 1. DHKEM làm gì?
+## 1. What Does DHKEM Do?
 
-DHKEM là KEM dựa trên Diffie-Hellman, được định nghĩa trong RFC 9180. Nó biến một phép trao đổi Diffie-Hellman thành một cơ chế tạo shared secret và encapsulation message.
+DHKEM is a Diffie-Hellman-based KEM defined in RFC 9180. It turns a Diffie-Hellman exchange into a mechanism that produces a shared secret and an encapsulation message.
 
-Luồng cơ bản:
+Basic workflow:
 
 ~~~text
-BÊN NHẬN                                      BÊN GỬI
-Tạo key pair tĩnh
+RECIPIENT                                     SENDER
+Generate static key pair
 (privateR, publicR)
       |
-      +---- công bố publicR -------------------->
+      +---- publish publicR -------------------->
                                                  |
-                                      Nhận publicR đã xác thực
+                                      Receive authenticated publicR
                                                  |
-                                      Tạo ephemeral key pair
+                                      Generate ephemeral key pair
                                       (privateE, publicE)
                                                  |
                                       DH(privateE, publicR)
                                                  |
-                                      KDF của DHKEM
+                                      DHKEM's KDF
                                                  |
                                       sharedSecret + enc
                                                  |
       <------------- enc ------------------------+
       |
-Dùng privateR và enc
-để tính DH(privateR, publicE)
+Use privateR and enc
+to compute DH(privateR, publicE)
       |
-Dùng cùng KDF và context
+Use the same KDF and context
       |
-sharedSecret giống bên gửi
+sharedSecret matches sender
 ~~~
 
-Trong base mode:
+In base mode:
 
-- Bên nhận tạo và giữ key pair lâu dài: `privateR` và `publicR`.
-- Bên gửi nhận public key của bên nhận.
-- Khi gọi `encapsulate()`, implementation tạo ephemeral key pair mới cho lần encapsulation đó.
-- Bên gửi giữ shared secret; thông điệp encapsulation `enc` được gửi cho bên nhận.
-- Bên nhận dùng private key của chính mình và `enc` để tạo lại shared secret.
+- The recipient generates and holds a long-term key pair: `privateR` and `publicR`.
+- The sender receives the recipient's public key.
+- When `encapsulate()` is called, the implementation generates a new ephemeral key pair for that encapsulation.
+- The sender retains the shared secret; the encapsulation message `enc` is sent to the recipient.
+- The recipient uses its own private key and `enc` to regenerate the shared secret.
 
-Private key của bên nhận và shared secret không được gửi qua mạng. Bên gửi cũng không cần tự tạo rồi truyền một private key ephemeral; DHKEM tạo ephemeral key pair bên trong quá trình encapsulation.
+The recipient's private key and the shared secret are never sent over the network. Nor does the sender need to generate and transmit an ephemeral private key itself; DHKEM generates the ephemeral key pair internally during encapsulation.
 
-DHKEM chỉ tạo shared secret và encapsulation message. Nó chưa tự mã hóa payload ứng dụng. Trong HPKE, DHKEM kết hợp với KDF và AEAD để tạo luồng mã hóa/giải mã hoàn chỉnh.
+DHKEM only produces a shared secret and an encapsulation message. It does not encrypt the application payload on its own. In HPKE, DHKEM is combined with a KDF and AEAD to form a complete encryption/decryption workflow.
 
-## 2. Những nhóm DHKEM được RFC 9180 định nghĩa
+## 2. DHKEM Groups Defined by RFC 9180
 
-RFC 9180 định nghĩa các biến thể DHKEM sau:
+RFC 9180 defines the following DHKEM variants:
 
-| Nhóm DH | KDF bên trong DHKEM | KEM ID | Kích thước enc |
+| DH Group | Internal KDF of DHKEM | KEM ID | `enc` Size |
 |---|---|---:|---:|
-| X25519 | HKDF-SHA256 | 0x0020 | 32 byte |
-| X448 | HKDF-SHA512 | 0x0021 | 56 byte |
-| P-256 (secp256r1) | HKDF-SHA256 | 0x0010 | 65 byte |
-| P-384 (secp384r1) | HKDF-SHA384 | 0x0011 | 97 byte |
-| P-521 (secp521r1) | HKDF-SHA512 | 0x0012 | 133 byte |
+| X25519 | HKDF-SHA256 | 0x0020 | 32 bytes |
+| X448 | HKDF-SHA512 | 0x0021 | 56 bytes |
+| P-256 (secp256r1) | HKDF-SHA256 | 0x0010 | 65 bytes |
+| P-384 (secp384r1) | HKDF-SHA384 | 0x0011 | 97 bytes |
+| P-521 (secp521r1) | HKDF-SHA512 | 0x0012 | 133 bytes |
 
-KEM ID xác định chính xác biến thể DHKEM trong giao thức HPKE. Độ dài enc là kích thước biểu diễn public key ephemeral theo quy tắc của nhóm, không phải kích thước của một khóa công khai X.509 hoàn chỉnh.
+The KEM ID identifies the exact DHKEM variant in the HPKE protocol. The length of `enc` is the serialized size of the ephemeral public key according to the group's rules, not the size of a full X.509 public key.
 
-Trong Oracle JDK 21, tài liệu provider của SunJCE ghi nhận DHKEM chấp nhận:
+In Oracle JDK 21, SunJCE's provider documentation states that DHKEM accepts:
 
-- Khóa EC trên các đường cong secp256r1, secp384r1 và secp521r1.
-- Khóa XDH trên Curve25519 và Curve448, tương ứng với các lựa chọn Java X25519 và X448.
+- EC keys on the curves `secp256r1`, `secp384r1`, and `secp521r1`.
+- XDH keys on `Curve25519` and `Curve448`, corresponding to the Java choices `X25519` and `X448`.
 
-Khi triển khai trên JDK hoặc security provider khác, hãy kiểm tra danh sách thuật toán và key type mà provider thực tế hỗ trợ. Tên chuẩn DHKEM không có nghĩa mọi provider đều phải hỗ trợ mọi nhóm.
+When deploying on another JDK or security provider, check the list of algorithms and key types that the actual provider supports. The standard name DHKEM does not mean every provider must support every group.
 
-## 3. Tạo key pair X25519 trong Java 21
+## 3. Generating an X25519 Key Pair in Java 21
 
-X25519 là lựa chọn gọn cho ví dụ Java 21. Bên nhận tạo key pair bằng KeyPairGenerator:
+X25519 is a concise choice for Java 21 examples. The recipient generates a key pair using KeyPairGenerator:
 
 ~~~java
 import java.security.KeyPair;
@@ -88,13 +88,13 @@ var recipientPublicKey = recipientKeyPair.getPublic();
 var recipientPrivateKey = recipientKeyPair.getPrivate();
 ~~~
 
-recipientPublicKey được công bố cho bên gửi qua một kênh đã xác thực. recipientPrivateKey được giữ bí mật ở bên nhận.
+`recipientPublicKey` is published to the sender over an authenticated channel. `recipientPrivateKey` is kept secret on the recipient side.
 
-Không tạo public key và private key độc lập rồi ghép chúng lại. Hãy lấy cả hai từ cùng một KeyPair hoặc nạp đúng một cặp đã được tạo và lưu trữ cùng nhau.
+Do not generate a public key and private key independently and pair them together. Obtain both from the same KeyPair or load an exact pair that was generated and stored together.
 
-## 4. Tạo key pair EC tương thích
+## 4. Generating a Compatible EC Key Pair
 
-Nếu giao thức yêu cầu đường cong NIST P-256, hãy tạo khóa EC với named curve chính xác:
+If the protocol requires the NIST P-256 curve, generate an EC key with the exact named curve:
 
 ~~~java
 import java.security.KeyPair;
@@ -111,41 +111,41 @@ keyPairGenerator.initialize(
 KeyPair recipientKeyPair = keyPairGenerator.generateKeyPair();
 ~~~
 
-Đối với các nhóm EC còn lại mà Oracle JDK 21 SunJCE hỗ trợ, dùng đúng tên đường cong:
+For the remaining EC groups supported by Oracle JDK 21 SunJCE, use the exact curve name:
 
 ~~~java
 keyPairGenerator.initialize(new ECGenParameterSpec("secp384r1"));
-// Nếu chọn P-521, dùng "secp521r1" thay cho "secp384r1" ở trên.
+// If choosing P-521, use "secp521r1" instead of "secp384r1" above.
 ~~~
 
-Không chỉ kiểm tra getAlgorithm() trả về EC: P-256, P-384 và P-521 đều có thể có tên thuật toán tổng quát là EC, nhưng tham số đường cong khác nhau. Hai bên phải dùng cùng named curve.
+Do not rely solely on `getAlgorithm()` returning `EC`: P-256, P-384, and P-521 can all share the general algorithm name `EC`, while having different curve parameters. Both parties must use the same named curve.
 
-## 5. Ghép key pair với DHKEM
+## 5. Pairing Key Pairs with DHKEM
 
-Bảng dưới đây gợi ý cách tạo key pair cho các nhóm được Oracle JDK 21 SunJCE hỗ trợ:
+The table below suggests how to generate key pairs for the groups supported by Oracle JDK 21 SunJCE:
 
-| Nhóm DHKEM | KeyPairGenerator | Tham số |
+| DHKEM Group | KeyPairGenerator | Parameters |
 |---|---|---|
-| X25519 | KeyPairGenerator.getInstance("X25519") | Không cần khởi tạo thêm |
-| X448 | KeyPairGenerator.getInstance("X448") | Không cần khởi tạo thêm |
+| X25519 | KeyPairGenerator.getInstance("X25519") | No additional initialization needed |
+| X448 | KeyPairGenerator.getInstance("X448") | No additional initialization needed |
 | P-256 | KeyPairGenerator.getInstance("EC") | ECGenParameterSpec("secp256r1") |
 | P-384 | KeyPairGenerator.getInstance("EC") | ECGenParameterSpec("secp384r1") |
 | P-521 | KeyPairGenerator.getInstance("EC") | ECGenParameterSpec("secp521r1") |
 
-Các cặp sau không tương thích:
+The following pairings are incompatible:
 
-- Public key X25519 với private key X448.
-- Public key P-256 với private key P-384.
-- Public key EC với private key X25519.
-- Khóa chữ ký Ed25519 với DHKEM X25519.
+- An X25519 public key with an X448 private key.
+- A P-256 public key with a P-384 private key.
+- An EC public key with an X25519 private key.
+- An Ed25519 signing key with DHKEM X25519.
 
-Đặc biệt, Ed25519 và X25519 có tên gần giống nhưng mục đích khác nhau. Ed25519 dùng cho chữ ký số; X25519 dùng cho trao đổi khóa Diffie-Hellman. Không dùng thay thế cho nhau hoặc tự chuyển đổi key nếu không có một quy trình chuyển đổi được chuẩn hóa và yêu cầu rõ ràng.
+In particular, Ed25519 and X25519 have similar names but different purposes. Ed25519 is used for digital signatures; X25519 is used for Diffie-Hellman key exchange. Do not use them interchangeably or convert keys manually without a standardized conversion procedure and explicit requirement.
 
-RSA cũng không phải key type cho DHKEM. DHKEM cần một key pair thuộc nhóm Diffie-Hellman mà provider hỗ trợ.
+RSA is also not a key type for DHKEM. DHKEM requires a key pair belonging to a Diffie-Hellman group supported by the provider.
 
-## 6. Encapsulate và decapsulate với KEM API
+## 6. Encapsulating and Decapsulating with the KEM API
 
-Java 21 có javax.crypto.KEM. Ví dụ sau dùng X25519 ở bên nhận và thực hiện một vòng encapsulation/decapsulation:
+Java 21 includes `javax.crypto.KEM`. The following example uses X25519 on the recipient side and performs a round of encapsulation/decapsulation:
 
 ~~~java
 import java.security.KeyPair;
@@ -154,13 +154,13 @@ import java.security.MessageDigest;
 import javax.crypto.KEM;
 import javax.crypto.SecretKey;
 
-// Bên nhận tạo key pair X25519.
+// The recipient generates an X25519 key pair.
 KeyPairGenerator keyPairGenerator =
     KeyPairGenerator.getInstance("X25519");
 
 KeyPair recipientKeyPair = keyPairGenerator.generateKeyPair();
 
-// Bên gửi encapsulate bằng public key của bên nhận.
+// The sender encapsulates using the recipient's public key.
 KEM senderKem = KEM.getInstance("DHKEM");
 
 KEM.Encapsulated encapsulated = senderKem
@@ -170,95 +170,95 @@ KEM.Encapsulated encapsulated = senderKem
 SecretKey senderSecret = encapsulated.key();
 byte[] enc = encapsulated.encapsulation();
 
-// Gửi enc cho bên nhận qua giao thức ứng dụng.
-// Không gửi senderSecret.
+// Send enc to the recipient via the application protocol.
+// Do not send senderSecret.
 
-// Bên nhận decapsulate bằng private key tương ứng.
+// The recipient decapsulates using the corresponding private key.
 KEM receiverKem = KEM.getInstance("DHKEM");
 
 SecretKey receiverSecret = receiverKem
     .newDecapsulator(recipientKeyPair.getPrivate())
     .decapsulate(enc);
 
-// Chỉ để kiểm tra ví dụ: hai bên phải thu được cùng shared secret.
+// For example verification only: both sides must obtain the same shared secret.
 if (!MessageDigest.isEqual(
         senderSecret.getEncoded(),
         receiverSecret.getEncoded())) {
-    throw new IllegalStateException("DHKEM shared secret không khớp");
+    throw new IllegalStateException("DHKEM shared secrets do not match");
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- newEncapsulator nhận public key của bên nhận.
-- encapsulate() tạo shared secret và enc.
-- encapsulated.key() trả về shared secret dưới dạng SecretKey.
-- encapsulated.encapsulation() trả về byte array chứa thông điệp encapsulation.
-- newDecapsulator nhận private key của bên nhận.
-- decapsulate(enc) khôi phục shared secret tương ứng.
+- `newEncapsulator` takes the recipient's public key.
+- `encapsulate()` generates the shared secret and `enc`.
+- `encapsulated.key()` returns the shared secret as a `SecretKey`.
+- `encapsulated.encapsulation()` returns the byte array containing the encapsulation message.
+- `newDecapsulator` takes the recipient's private key.
+- `decapsulate(enc)` recovers the corresponding shared secret.
 
-Mỗi lần gọi encapsulate() tạo một shared secret và encapsulation message mới. Không tái sử dụng enc cũ như thể đó là một lần trao đổi khóa mới.
+Each call to `encapsulate()` generates a new shared secret and encapsulation message. Do not reuse an old `enc` as if it were a fresh key exchange.
 
-Ví dụ kiểm tra bằng getEncoded() phù hợp với key có thể export trong môi trường demo. Trong môi trường HSM hoặc provider tạo key không export được, không giả định getEncoded() luôn trả byte array; hãy dùng key object theo API mà provider hỗ trợ.
+Verification using `getEncoded()` is suitable for exportable keys in a demo environment. In an HSM environment or with a provider producing non-exportable keys, do not assume `getEncoded()` always returns a byte array; use the key object through the APIs supported by the provider.
 
-## 7. Shared secret không phải encapsulation message
+## 7. The Shared Secret Is Not the Encapsulation Message
 
-Hai giá trị trả về có vai trò khác nhau:
+The two returned values serve different roles:
 
-| Giá trị | Ý nghĩa | Có gửi cho bên nhận? |
+| Value | Meaning | Sent to Recipient? |
 |---|---|---|
-| encapsulated.key() | Shared secret do bên gửi tạo | Không |
-| encapsulated.encapsulation() | Thông điệp encapsulation, mang biểu diễn public key ephemeral | Có |
-| Ciphertext của ứng dụng | Dữ liệu đã được mã hóa bằng khóa đối xứng sau khi thiết lập | Có, nếu ứng dụng mã hóa payload |
+| encapsulated.key() | Shared secret generated by the sender | No |
+| encapsulated.encapsulation() | Encapsulation message carrying the ephemeral public key representation | Yes |
+| Application ciphertext | Data encrypted with a symmetric key after establishment | Yes, if the application encrypts payloads |
 
-Không gửi shared secret hoặc private key qua mạng. Bên nhận chỉ cần enc, private key tương ứng và thông tin suite mà giao thức đã thống nhất.
+Never send the shared secret or private key over the network. The recipient only needs `enc`, the corresponding private key, and the suite information agreed upon by the protocol.
 
-Cũng không nhầm enc với recipientPublicKey.getEncoded():
+Also do not confuse `enc` with `recipientPublicKey.getEncoded()`:
 
-- PublicKey.getEncoded() thường trả public key theo định dạng X.509 SubjectPublicKeyInfo.
-- enc là biểu diễn public key ephemeral theo quy tắc serialization của DHKEM.
-- Với EC, RFC 9180 dùng biểu diễn điểm elliptic curve không nén cho encapsulation.
-- Với X25519/X448, encapsulation dùng chuỗi byte public key có độ dài cố định.
+- `PublicKey.getEncoded()` typically returns the public key in X.509 SubjectPublicKeyInfo format.
+- `enc` is the representation of the ephemeral public key according to DHKEM's serialization rules.
+- For EC, RFC 9180 uses the uncompressed elliptic curve point representation for encapsulation.
+- For X25519/X448, encapsulation uses the fixed-length public key byte sequence.
 
-Vì vậy, không tự lấy X.509 bytes của public key bên nhận rồi coi đó là enc.
+Therefore, do not take the X.509 bytes of the recipient's public key and treat them as `enc`.
 
-## 8. KDF và AEAD: DHKEM chưa phải toàn bộ HPKE
+## 8. KDF and AEAD: DHKEM Is Not All of HPKE
 
-DHKEM tạo shared secret. Theo Java 21 KEM API, shared secret trả về thường được dùng làm input keying material cho một KDF.
+DHKEM produces a shared secret. Under the Java 21 KEM API, the returned shared secret is typically used as input keying material for a KDF.
 
-HPKE theo RFC 9180 kết hợp ba thành phần:
+HPKE per RFC 9180 combines three components:
 
-1. **KEM:** tạo shared secret và encapsulation message.
-2. **KDF:** dẫn xuất key và nonce theo suite/context.
-3. **AEAD:** mã hóa và xác thực payload.
+1. **KEM:** produces the shared secret and encapsulation message.
+2. **KDF:** derives keys and nonces according to the suite/context.
+3. **AEAD:** encrypts and authenticates the payload.
 
-Do đó, chỉ gọi KEM.getInstance("DHKEM") chưa triển khai đầy đủ HPKE. Nếu hệ thống cần tương thích RFC 9180, hai bên phải thống nhất KEM, KDF, AEAD, mode và context; hãy dùng một triển khai HPKE đã được kiểm thử thay vì tự ghép các bước mật mã thành giao thức riêng.
+Therefore, merely calling `KEM.getInstance("DHKEM")` does not implement full HPKE. If the system requires RFC 9180 compatibility, both parties must agree on the KEM, KDF, AEAD, mode, and context; use a tested HPKE implementation rather than assembling the cryptographic steps into a custom protocol.
 
-Java 21 cung cấp KEM API, nhưng không có API HPKE hoàn chỉnh trong javax.crypto.KEM. KEM API cũng không tự xác thực danh tính của bên gửi hoặc bảo đảm public key nhận được thực sự thuộc về đúng máy chủ.
+Java 21 provides the KEM API, but does not have a complete HPKE API in `javax.crypto.KEM`. The KEM API also does not authenticate the sender's identity or guarantee that a received public key genuinely belongs to the right server.
 
-## 9. Xác thực public key và bảo vệ private key
+## 9. Authenticating Public Keys and Protecting Private Keys
 
-DHKEM base mode giả định bên gửi đã có public key đúng của bên nhận. Nếu kẻ tấn công thay public key của bên nhận bằng public key của họ, bên gửi có thể encapsulate với khóa của kẻ tấn công.
+DHKEM base mode assumes the sender already holds the recipient's genuine public key. If an attacker replaces the recipient's public key with their own public key, the sender can end up encapsulating to the attacker's key.
 
-Vì vậy, public key cần được xác thực trước khi dùng, ví dụ thông qua:
+Therefore, the public key must be authenticated before use, for example through:
 
-- Chứng thư X.509 và quy trình kiểm tra certificate chain/hostname phù hợp.
-- Một kho public key có xác thực và phân quyền.
-- Public key fingerprint được ghim (pinning) theo chính sách cập nhật/rotation.
-- Một kênh phân phối khóa đã được bảo vệ bằng xác thực.
+- X.509 certificates and proper certificate chain/hostname verification.
+- An authenticated, access-controlled public key directory.
+- Public key fingerprint pinning with an update/rotation policy.
+- A key distribution channel protected by authentication.
 
-Private key của bên nhận phải được bảo vệ bằng cơ chế quản lý khóa phù hợp, chẳng hạn PKCS#12 có mật khẩu mạnh, hệ thống quản lý bí mật hoặc HSM. Không ghi private key hay shared secret vào log, không nhúng private key trong source code và không gửi private key cùng public key.
+The recipient's private key must be protected using an appropriate key management mechanism, such as password-protected PKCS#12, a secrets management system, or an HSM. Do not log private keys or shared secrets, embed private keys in source code, or send the private key alongside the public key.
 
-Khi lưu hoặc trao đổi key qua định dạng chuẩn:
+When storing or exchanging keys in standard formats:
 
-- Public key thường được mã hóa theo X.509 SubjectPublicKeyInfo.
-- Private key dạng exportable thường dùng PKCS#8.
-- Nếu key nằm trong HSM hoặc provider không cho export, giữ key dưới dạng handle/key object của provider.
-- Lưu metadata nhận diện key, thuật toán và named curve để chọn đúng private key khi decapsulate.
+- Public keys are usually encoded as X.509 SubjectPublicKeyInfo.
+- Exportable private keys usually use PKCS#8.
+- If a key resides in an HSM or a non-exportable provider, keep the key as a provider handle/key object.
+- Store metadata identifying the key, algorithm, and named curve so the right private key is selected during decapsulation.
 
-## 10. Chọn đúng key pair khi có nhiều recipient key
+## 10. Selecting the Right Key Pair When Multiple Recipient Keys Exist
 
-Một hệ thống có thể có nhiều recipient key vì rotation, nhiều tenant hoặc nhiều thiết bị. Khi đó, thông điệp ứng dụng nên mang đủ metadata để bên nhận tìm đúng private key:
+A system may have multiple recipient keys due to rotation, multiple tenants, or multiple devices. In that case, the application message should carry enough metadata for the recipient to locate the right private key:
 
 ~~~text
 protocolVersion
@@ -268,52 +268,52 @@ encapsulation (enc)
 ciphertext
 ~~~
 
-enc không tự cho biết ứng dụng muốn chọn private key nào trong kho khóa của nó. recipientKeyId giúp định tuyến tới đúng key pair; kemId hoặc thông tin suite giúp xác định đúng nhóm và biến thể.
+`enc` does not by itself tell the application which private key in its keystore to pick. `recipientKeyId` routes to the right key pair; `kemId` or suite information identifies the exact group and variant.
 
-Khi thay key:
+When rotating keys:
 
-1. Tạo key pair mới trên nhóm đã thống nhất.
-2. Công bố public key mới kèm key ID và thông tin suite.
-3. Bên gửi bắt đầu encapsulate cho key ID mới sau khi xác thực.
-4. Bên nhận giữ private key cũ trong thời gian cần giải mã dữ liệu còn hiệu lực.
-5. Hết thời hạn tương thích thì thu hồi hoặc xóa private key cũ theo chính sách lưu trữ.
+1. Generate a new key pair on the agreed group.
+2. Publish the new public key along with the key ID and suite information.
+3. Senders begin encapsulating for the new key ID after authentication.
+4. The recipient retains the old private key for as long as valid data still needs to be decrypted.
+5. Once the compatibility period expires, revoke or delete the old private key according to the retention policy.
 
-Không xóa private key cũ trước khi xác định các ciphertext đang lưu hoặc các phiên đang hoạt động còn cần nó.
+Do not delete the old private key before verifying that stored ciphertexts or active sessions no longer need it.
 
-## 11. Lỗi tương thích thường gặp
+## 11. Common Compatibility Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| NoSuchAlgorithmException khi lấy DHKEM | Provider đang dùng không triển khai DHKEM | Kiểm tra JDK/provider và danh sách KEM hỗ trợ |
-| InvalidKeyException khi tạo encapsulator | Public key sai loại, sai nhóm hoặc không hợp lệ | Kiểm tra key algorithm và named curve |
-| Decapsulation thất bại | Dùng private key không khớp, sai enc hoặc sai suite | Kiểm tra key ID, nhóm DHKEM và dữ liệu truyền nhận |
-| Hai bên không tạo cùng secret | Hai bên dùng key pair hoặc biến thể khác nhau | Kiểm tra nhóm, provider và đường truyền encapsulation |
-| Không giải mã được ciphertext | Đang dùng KEM như thể nó là HPKE đầy đủ hoặc hai bên lệch KDF/AEAD/context | Thống nhất toàn bộ HPKE suite và dùng implementation HPKE tương thích |
+| NoSuchAlgorithmException when getting DHKEM | Current provider does not implement DHKEM | Check JDK/provider and supported KEM list |
+| InvalidKeyException when creating encapsulator | Public key is wrong type, wrong group, or invalid | Check key algorithm and named curve |
+| Decapsulation fails | Mismatched private key, invalid enc, or wrong suite | Check key ID, DHKEM group, and transmitted data |
+| Two parties do not derive the same secret | Parties use different key pairs or variants | Check group, provider, and encapsulation transmission |
+| Cannot decrypt ciphertext | Treating KEM as if it were full HPKE, or mismatched KDF/AEAD/context | Align the entire HPKE suite and use a compatible HPKE implementation |
 
-Với KEM.getInstance("DHKEM"), provider được chọn dựa trên key và tham số đưa vào newEncapsulator/newDecapsulator. Nếu không chỉ định provider, encapsulator và decapsulator thậm chí có thể được cung cấp bởi các provider khác nhau. Có thể kiểm tra providerName() trên cả hai đối tượng khi chẩn đoán khác biệt môi trường. Ứng dụng thông thường nên dùng cơ chế chọn provider mặc định thay vì hard-code SunJCE, để không khóa ứng dụng vào một provider cụ thể.
+With `KEM.getInstance("DHKEM")`, the provider is selected based on the keys and parameters passed to `newEncapsulator`/`newDecapsulator`. If no provider is specified, the encapsulator and decapsulator can even be supplied by different providers. You can check `providerName()` on both objects when diagnosing environmental differences. General-purpose applications should use the default provider selection mechanism instead of hard-coding `SunJCE`, so as not to lock the application to a specific provider.
 
-## 12. DHKEM và yêu cầu hậu lượng tử
+## 12. DHKEM and Post-Quantum Requirements
 
-DHKEM dựa trên Diffie-Hellman với nhóm EC hoặc XDH. Đây là mật mã khóa công khai cổ điển, không phải KEM hậu lượng tử.
+DHKEM is based on Diffie-Hellman over EC or XDH groups. This is classical public-key cryptography, not a post-quantum KEM.
 
-Java 21 chuẩn hóa KEM API và Oracle JDK 21 cung cấp DHKEM trong SunJCE. ML-KEM theo FIPS 203 được bổ sung thành implementation tích hợp trong JDK 24 qua JEP 496. Nếu hệ thống có yêu cầu chống tấn công lượng tử, không được xem DHKEM là giải pháp hậu lượng tử; hãy đánh giá ML-KEM hoặc thiết kế hybrid phù hợp với JDK/provider thực tế và yêu cầu interoperability.
+Java 21 standardizes the KEM API and Oracle JDK 21 provides DHKEM in SunJCE. ML-KEM per FIPS 203 was added as a built-in implementation in JDK 24 via JEP 496. If a system has quantum-resistance requirements, do not treat DHKEM as a post-quantum solution; evaluate ML-KEM or an appropriate hybrid design based on the actual JDK/provider and interoperability requirements.
 
-## 13. Checklist chuẩn bị cặp khóa tương thích
+## 13. Checklist for Preparing Compatible Key Pairs
 
-- [ ] Chọn trước nhóm DHKEM mà cả hai đầu và provider đều hỗ trợ.
-- [ ] Tạo key pair bằng KeyPairGenerator tương ứng: X25519/X448 hoặc EC với named curve đã thống nhất.
-- [ ] Dùng public key của bên nhận cho newEncapsulator.
-- [ ] Dùng private key tương ứng của bên nhận cho newDecapsulator.
-- [ ] Không ghép public key và private key thuộc hai nhóm khác nhau.
-- [ ] Không dùng RSA hoặc Ed25519/Ed448 làm key pair DHKEM.
-- [ ] Xác thực public key trước khi gửi dữ liệu bí mật.
-- [ ] Bảo vệ private key và không truyền shared secret qua mạng.
-- [ ] Gửi enc cùng key ID và metadata suite cần thiết.
-- [ ] Phân biệt KEM với toàn bộ HPKE; thống nhất KDF và AEAD nếu mã hóa payload.
-- [ ] Kiểm tra provider/curve trên đúng JDK sẽ triển khai.
-- [ ] Nếu có yêu cầu hậu lượng tử, đánh giá ML-KEM/hybrid thay vì coi DHKEM là quantum-safe.
+- [ ] Choose a DHKEM group ahead of time that both endpoints and providers support.
+- [ ] Generate the key pair using the matching KeyPairGenerator: X25519/X448 or EC with the agreed named curve.
+- [ ] Pass the recipient's public key to `newEncapsulator`.
+- [ ] Pass the recipient's corresponding private key to `newDecapsulator`.
+- [ ] Do not pair a public key and private key from two different groups.
+- [ ] Do not use RSA or Ed25519/Ed448 as a DHKEM key pair.
+- [ ] Authenticate the public key before sending confidential data.
+- [ ] Protect the private key and never transmit the shared secret over the network.
+- [ ] Send `enc` along with the key ID and necessary suite metadata.
+- [ ] Distinguish KEM from full HPKE; align KDF and AEAD if encrypting payloads.
+- [ ] Verify the provider/curve on the exact JDK that will be deployed.
+- [ ] If post-quantum requirements apply, evaluate ML-KEM/hybrid instead of treating DHKEM as quantum-safe.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)
 - [Java SE 21 API — KEM.Encapsulator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Encapsulator.html)
@@ -324,4 +324,3 @@ Java 21 chuẩn hóa KEM API và Oracle JDK 21 cung cấp DHKEM trong SunJCE. ML
 - [RFC 9180 — Hybrid Public Key Encryption, Section 4.1 and Section 7.1](https://www.rfc-editor.org/rfc/rfc9180.html)
 - [JEP 452 — Key Encapsulation Mechanism API](https://openjdk.org/jeps/452)
 - [JEP 496 — Quantum-Resistant Module-Lattice-Based Key Encapsulation Mechanism](https://openjdk.org/jeps/496)
-

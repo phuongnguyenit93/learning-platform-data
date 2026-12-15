@@ -1,73 +1,73 @@
-# So sánh thuật toán song song với kết quả tuần tự — Fork/Join trong Java
+# Comparing Parallel Algorithms with Sequential Results — Fork/Join in Java
 
-## 1. Hai câu hỏi hoàn toàn khác nhau
+## 1. Two Completely Different Questions
 
-Khi chuyển một thuật toán từ vòng lặp tuần tự sang **Fork/Join**, không nên chỉ chạy chương trình và thấy nó kết thúc rồi kết luận “song song đúng” hoặc “song song nhanh”. Phải trả lời **hai câu hỏi tách biệt**:
+When converting an algorithm from a sequential loop to **Fork/Join**, do not merely run the program, see it finish, and conclude "parallel is correct" or "parallel is faster." You must answer **two separate questions**:
 
-1. **Tính đúng (correctness):** Với **cùng đầu vào** và **cùng quy ước kết quả**, thuật toán song song có cho đầu ra **tương đương** thuật toán tuần tự không? Có bỏ sót, lặp phần tử, ghi đè dữ liệu, tràn số, thay thứ tự xử lý hay không?
-2. **Hiệu năng (performance):** Sau khi đã xác nhận tính đúng, phiên bản song song có nhanh hơn bản tuần tự **trong điều kiện đo công bằng** không? Kích thước dữ liệu, threshold, số worker, cách khởi tạo input, JIT/GC, phần cứng và chi phí fork/join ảnh hưởng thế nào?
+1. **Correctness:** Given **identical input** and the **same result specification**, does the parallel algorithm produce output **equivalent** to the sequential algorithm? Does it drop elements, double-count, overwrite data, overflow, or alter processing order?
+2. **Performance:** Only after confirming correctness, is the parallel version faster than the sequential version **under fair measurement conditions**? How do data size, threshold, worker count, input initialization, JIT/GC, hardware, and fork/join overhead affect it?
 
-Một sự thật quan trọng: **song song không tự động nhanh hơn**, và **đúng kết quả không đồng nghĩa không có race condition** nếu bài test chưa đủ bao phủ. Hơn nữa, với phép toán dấu phẩy động, một phép reduce song song hợp lệ có thể **không bằng từng bit** với thứ tự cộng tuần tự do quy tắc làm tròn.
+An important truth: **parallel does not automatically mean faster**, and **matching results on a test do not guarantee the absence of race conditions** if test coverage is weak. Furthermore, with floating-point operations, a valid parallel reduction may **not match bit-for-bit** with sequential summation order due to rounding rules.
 
 ~~~text
-Cùng dữ liệu gốc, cố định / có seed
+Same fixed / seeded original dataset
              |
      +-------+-------+
      |               |
      v               v
 Sequential oracle    Fork/Join implementation
      |               |
-     +------+- ------+
-            |
-     So sánh kết quả
-            |
-       Sai? -> dừng, chẩn đoán index/range/overflow/race
-            |
-          Đúng
-            |
-     Warm-up / JMH benchmark / đo nhiều lần
-            |
-     Báo cả median, độ biến thiên, speedup, context
+     +-------+-------+
+             |
+      Compare results
+             |
+       Mismatch? -> stop, diagnose index/range/overflow/race
+             |
+           Match
+             |
+     Warm-up / JMH benchmark / multiple runs
+             |
+     Report median, variance, speedup, context
 ~~~
 
-**Phạm vi:** `ForkJoinPool`, `RecursiveTask<V>`, `RecursiveAction`, `fork()`, `join()` là API từ Java 7 và vẫn được hỗ trợ. Các chương trình dưới đây là **Java 17+**, đã được biên dịch bằng `javac -encoding UTF-8 --release 17` và kiểm tra stdout trên JDK 17. Tài liệu chính thức được đối chiếu với Java SE 26 và OpenJDK JMH. Bài tránh hướng dẫn dựa trên API legacy hoặc kết luận hiệu năng không kiểm chứng.
+**Scope:** `ForkJoinPool`, `RecursiveTask<V>`, `RecursiveAction`, `fork()`, and `join()` are Java 7 APIs that remain supported. The programs below are **Java 17+**, compiled with `javac -encoding UTF-8 --release 17` with stdout verified on JDK 17. Official references are cross-checked against Java SE 26 and OpenJDK JMH. This lesson avoids legacy-API advice or unverified performance claims.
 
-### Mục tiêu học
+### Learning Objectives
 
-- Xây một **sequential reference** đơn giản, độc lập để làm oracle.
-- Giữ cùng dữ liệu đầu vào, cùng miền giá trị, cùng định nghĩa kết quả và cùng yêu cầu side effect.
-- Kiểm tra đoạn rỗng, một phần tử, dữ liệu âm, duplicate, kích thước lẻ, threshold và overflow.
-- Dùng seeded/property-style tests để thử nhiều đầu vào tái lập được.
-- Dùng `Arrays.equals`, `Arrays.mismatch` và so sánh cấu trúc kết quả.
-- Thử những thuật toán khác nhau: sum, histogram, max, sort, biến đổi mảng, đếm số nguyên tố, streams.
-- Hiểu **không giao nhau các range** và tính thuần của subtask.
-- Phân biệt integer equivalence và floating-point numerical equivalence.
-- Hiểu threshold/parallelism ảnh hưởng overhead nhưng không được đổi kết quả toán học.
-- Dùng `System.nanoTime()` cho thử nghiệm nhỏ và **JMH** cho microbenchmark đáng tin cậy.
-- Diễn giải speedup, giới hạn bởi phần tuần tự và chi phí chia việc.
+- Build a simple, independent **sequential reference** to serve as an oracle.
+- Keep input data, value ranges, result definitions, and side-effect contracts identical.
+- Test empty slices, single elements, negative data, duplicates, odd sizes, thresholds, and overflow.
+- Use seeded/property-style tests to exercise varied reproducible inputs.
+- Use `Arrays.equals`, `Arrays.mismatch`, and structural result comparisons.
+- Exercise varied algorithms: sum, histogram, max, sort, array transforms, prime counting, and streams.
+- Understand **disjoint ranges** and subtask purity.
+- Distinguish integer equivalence from floating-point numerical equivalence.
+- Understand that threshold/parallelism affect overhead without changing mathematical results.
+- Use `System.nanoTime()` for small exploratory checks and **JMH** for reliable microbenchmarks.
+- Interpret speedup, sequential-portion bottlenecks, and task-splitting overhead.
 
-## 2. Thế nào mới là “cùng kết quả”?
+## 2. What Does "Same Result" Mean?
 
-Tùy bài toán, “bằng nhau” có các nghĩa khác nhau:
+Depending on the problem, "equal" carries different meanings:
 
-| Đầu ra | Quy tắc so sánh phù hợp |
+| Output | Appropriate Comparison Rule |
 | --- | --- |
-| `long` tính tổng nguyên không overflow | `sequential == parallel` |
-| `int[]` đã sắp xếp | `Arrays.equals(seq,par)`, có thể dùng `Arrays.mismatch` |
-| `long[256]` histogram | So sánh **từng bin**, tổng các bin và các biên |
-| `OptionalInt` maximum | Hai kết quả cùng present/empty, và cùng giá trị nếu present |
-| `double` reduce | Phân tích thứ tự cộng, NaN/Infinity/signed zero, chọn hợp đồng dung sai nếu thích hợp |
-| Biến đổi mảng tại chỗ | So sánh hai **bản sao độc lập** của cùng dữ liệu gốc |
-| Kết quả chứa danh sách | Xác định có yêu cầu thứ tự không; nếu là tập thì so sánh theo semantics tập |
-| Thuật toán có side effects | So sánh cả trạng thái cuối, số lần tác động, không chỉ giá trị return |
+| `long` non-overflowing integer sum | `sequential == parallel` |
+| Sorted `int[]` | `Arrays.equals(seq,par)`, optionally `Arrays.mismatch` |
+| `long[256]` histogram | Compare **every bin**, bin totals, and boundaries |
+| `OptionalInt` maximum | Both present or both empty, and equal values if present |
+| `double` reduction | Analyze addition order, NaN/Infinity/signed zero, define tolerance contract if fitting |
+| In-place array transform | Compare two **independent copies** of the same original data |
+| List-returning result | Decide if order is required; if a set, compare by set semantics |
+| Algorithm with side effects | Compare final state and effect counts, not just return value |
 
-Khi bài toán yêu cầu **thứ tự** (ví dụ kết quả sắp xếp tăng dần), không được lấy `new HashSet<>(list)` để che mất lỗi duplicate và thứ tự. Ngược lại, với kết quả mang nghĩa tập hợp, yêu cầu “phải cùng thứ tự hoàn thành tasks” là sai vì worker scheduling không được bảo đảm.
+When a problem requires **order** (such as ascending sorted output), never wrap in `new HashSet<>(list)` to hide duplicates and ordering bugs. Conversely, for set-like results, demanding "identical task completion order" is wrong because worker scheduling is unguaranteed.
 
-### 2.1. Reference oracle phải độc lập và dễ kiểm tra
+### 2.1. The Reference Oracle Must Be Independent and Easy to Inspect
 
-Tránh viết “thuật toán tuần tự” bằng cách gọi cùng cây Fork/Join nhưng với parallelism bằng một, rồi dùng nó kiểm thử chính cây đó. Hai bản có thể cùng mắc một bug ở split hoặc combine.
+Avoid writing a "sequential algorithm" by calling the same Fork/Join tree with parallelism=1 and using that to test the tree itself. Both versions would share the exact same split or combine bugs.
 
-Một oracle tốt cho sum:
+A good oracle for sum:
 
 ~~~java
 static long sequentialSum(int[] a) {
@@ -79,51 +79,51 @@ static long sequentialSum(int[] a) {
 }
 ~~~
 
-Đây là method minh họa trong một class, không phải chương trình độc lập. Nó duyệt mỗi phần tử **một lần** và không có recursion. Sau đó so với Fork/Join decomposition bằng `[lo,hi)`.
+This is an illustrative method inside a class, not a standalone program. It visits each element **once** without recursion. Compare it against Fork/Join decomposition over `[lo,hi)`.
 
-Nếu input lớn và có thể tràn `long`, phải đổi cả **định nghĩa kết quả** (ví dụ `BigInteger` hoặc kiểm tra `Math.addExact`), không âm thầm so hai giá trị cùng bị overflow rồi gọi là đúng.
+If inputs are large and could overflow `long`, update the **result definition** on both sides (e.g., `BigInteger` or `Math.addExact` checks) rather than silently comparing two overflowed numbers and calling them equal.
 
-### 2.2. Cùng dữ liệu nghĩa là gì?
+### 2.2. What Does "Same Data" Mean?
 
-- Với phép đọc không thay dữ liệu như sum/max, hai thuật toán có thể đọc cùng immutable input **sau khi các lần chạy đã hoàn tất**.
-- Với sort hoặc transform làm thay đổi dữ liệu tại chỗ, phải tạo **hai bản sao từ dữ liệu gốc**.
-- Không để thuật toán song song đọc mảng trong lúc thread khác vẫn đang sửa mảng.
-- Nếu dùng random input, chọn **seed cố định** để tái lập lỗi, và ghi seed khi báo bug.
-- Không so thời gian nếu bản tuần tự phải chuẩn bị input còn bản song song lại nhận sẵn input.
-- Không đưa một mảng đã sort bởi phép thử trước vào phép thử tiếp nếu muốn so cùng workload.
+- For non-mutating reads like sum/max, both algorithms can read the same immutable input **after prior runs finish**.
+- For sort or in-place transforms that mutate data, create **two separate clones of the original data**.
+- Never let the parallel algorithm read an array while another thread mutates it.
+- When using random inputs, use a **fixed seed** to reproduce failures, and log the seed on error.
+- Never compare runtimes if the sequential path must prepare input while the parallel path receives pre-built input.
+- Never feed an array already sorted by the previous test into the next test when comparing identical workloads.
 
-## 3. Cây Fork/Join để tính tổng: bảo đảm không trùng, không sót
+## 3. Fork/Join Sum Tree: Guaranteeing No Duplicates, No Skips
 
-Mẫu chia đoạn nửa mở:
+Half-open splitting pattern:
 
 ~~~text
 Root [0,7)
        |
-       +--- [0,3) --- indexes 0,1,2
+       +--- [0,3) --- indices 0,1,2
        |
-       +--- [3,7) --- indexes 3,4,5,6
+       +--- [3,7) --- indices 3,4,5,6
 
 Length = hi - lo
 mid = lo + (hi - lo) / 2
 Base case: length <= threshold (threshold >= 1)
 ~~~
 
-**Bất biến quan trọng:**
+**Key invariants:**
 
-1. Mỗi task có `0 <= lo <= hi <= a.length`.
-2. Nếu chia, `lo < mid < hi` để cả hai children nhỏ hơn parent.
-3. Hợp của `[lo,mid)` và `[mid,hi)` **đúng bằng** `[lo,hi)`.
-4. Hai vùng **không giao nhau**.
-5. Leaf tính đủ dữ liệu trên đoạn của chính nó.
-6. Parent chỉ combine sau khi child cần thiết đã hoàn tất.
+1. Every task satisfies `0 <= lo <= hi <= a.length`.
+2. When splitting, `lo < mid < hi` so both children are strictly smaller than parent.
+3. The union of `[lo,mid)` and `[mid,hi)` **equals** `[lo,hi)`.
+4. The two regions **do not intersect**.
+5. Each leaf computes completely over its own segment.
+6. The parent combines only after required children finish.
 
-Với tổng, combine là phép cộng. Với histogram, combine là cộng tương ứng từng bin. Với transform, children viết vào hai dải index riêng; parent chỉ chờ completion.
+For sum, combine is addition. For histogram, combine is element-wise bin addition. For transforms, children write disjoint index slices and the parent awaits completion.
 
-**Vì sao phải thử đầu vào lẻ?** Với n=7, mid=3; nếu một nhánh dùng [0,3] và nhánh còn lại [3,7], index 3 sẽ bị xử lý hai lần. Với các test chỉ dài 2,4,8 và toàn các số giống nhau, lỗi này đôi khi bị che khuất.
+**Why test odd lengths?** For n=7, mid=3; if one branch used `[0,3]` and the other `[3,7)`, index 3 would be processed twice. Tests using only lengths 2, 4, 8 or all identical numbers can mask such off-by-one bugs.
 
-## 4. Ví dụ 1 — Đối chiếu tổng tuần tự và Fork/Join
+## 4. Example 1 — Comparing Sequential Sum and Fork/Join
 
-Tạo `SumComparisonDemo.java`:
+Create `SumComparisonDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -198,7 +198,7 @@ javac -encoding UTF-8 --release 17 SumComparisonDemo.java
 java SumComparisonDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 sequential=20
@@ -208,42 +208,42 @@ emptyEqual=true
 singleEqual=true
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Oracle tuần tự không dùng Fork/Join và không chia range.
-- `SumTask` dùng base case khi n<=2, không tạo task cho mỗi phần tử khi đã đủ nhỏ.
-- `left.fork()` tạo khả năng thực thi đồng thời; parent tự `compute()` nhánh phải rồi mới `join()` nhánh trái.
-- `pool.invoke` trả kết quả khi root hoàn tất.
-- Cả mảng mẫu, mảng rỗng và mảng một phần tử đều khớp.
-- Đây mới là **ba kiểm thử nhỏ**, chưa chứng minh code đúng cho mọi input hoặc nhanh hơn.
+- The sequential oracle uses neither Fork/Join nor range splitting.
+- `SumTask` uses a base case when `n<=2`, avoiding per-element tasks when small enough.
+- `left.fork()` enables potential concurrent execution; parent runs `compute()` on the right branch before calling `join()` on left.
+- `pool.invoke` returns the result once root completes.
+- Sample array, empty array, and singleton array all match.
+- These are just **three small checks**, not proof of correctness for all inputs or faster runtime.
 
-**Không suy diễn:** Kết quả `true` của một lần chạy không cho biết đã thực sự dùng bao nhiêu CPU cores. Và chỉ đặt `ForkJoinPool(2)` không bảo đảm sẽ có speedup so với vòng for đơn giản.
+**Do not over-infer:** Getting `true` in a single run does not reveal how many CPU cores were used. And merely constructing `ForkJoinPool(2)` does not guarantee speedup over a simple `for` loop.
 
-## 5. Test case matrix: không chỉ dùng happy path
+## 5. Test Case Matrix: Go Beyond Happy Paths
 
-Một test suite tối thiểu nên bao phủ:
+A minimal test suite should cover:
 
-| Nhóm | Ví dụ | Loại bug dễ phát hiện |
+| Category | Example | Bugs Caught Easily |
 | --- | --- | --- |
-| Empty | `[]` | Base case truy cập phần tử không tồn tại |
-| Singleton | `[42]` | Split không tiến triển |
-| Toàn âm | `[-5,-7,-9]` | Max/sentinel sai, sign bug |
-| Toàn zero | `[0,0,0,0]` | Xử lý không cần thiết, nhưng không phát hiện mọi bug |
-| Giá trị biên | `Integer.MAX_VALUE, Integer.MIN_VALUE` | Tràn int, casting |
-| Dài lẻ | 7 hoặc 31 phần tử | Off-by-one tại mid |
-| Dài chẵn | 2,4,8 phần tử | Phân hoạch cân bằng |
-| Duplicate | Nhiều giá trị lặp | Sort ổn định theo quy tắc, histogram |
-| Sát threshold | `t-1,t,t+1` | Chọn nhánh dừng sai |
-| Threshold khác nhau | 1,2,3,5,17 | Kết quả không được đổi theo mức chia |
-| Nhiều lần chạy | Lặp lại với cùng seed | Phát hiện một số bug đồng thời |
-| Input không hợp lệ | null, range đảo, threshold 0 | Validation, không treo |
-| Overflow | Giá trị vượt long | Chính sách lỗi rõ ràng |
+| Empty | `[]` | Base case accessing non-existent elements |
+| Singleton | `[42]` | Non-progressing splits |
+| All negative | `[-5,-7,-9]` | Wrong max/sentinel, sign bugs |
+| All zeroes | `[0,0,0,0]` | Necessary edge check, though misses many bugs |
+| Boundary values | `Integer.MAX_VALUE, Integer.MIN_VALUE` | `int` overflow, casting issues |
+| Odd length | 7 or 31 elements | Off-by-one at `mid` |
+| Even length | 2, 4, 8 elements | Balanced partitioning |
+| Duplicates | Repeated values | Sort ordering rules, histogram |
+| Near threshold | `t-1, t, t+1` | Wrong stopping-branch inequality |
+| Varying thresholds | 1, 2, 3, 5, 17 | Result must not change with granularity |
+| Repeated runs | Same seed repeated | Surfaces some concurrency bugs |
+| Invalid input | null, inverted range, threshold 0 | Validation, no hangs |
+| Overflow | Values exceeding `long` | Explicit error policy |
 
-**Nếu có mutate input**, tạo snapshot trước khi chạy rồi kiểm tra sự bất biến hoặc expected mutation sau khi chạy. Không chỉ kiểm tra sum vì một lỗi ghi đè có thể tình cờ tạo cùng tổng.
+**If mutating input**, take a snapshot beforehand and assert either immutability or expected mutation afterward. Do not check only sum, because an overwrite bug can coincidentally leave the sum unchanged.
 
-## 6. Ví dụ 2 — 35 phép kiểm chứng qua trường hợp biên
+## 6. Example 2 — 35 Verifications Across Boundary Cases
 
-Tạo `EdgeCaseMatrixDemo.java`:
+Create `EdgeCaseMatrixDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -337,37 +337,37 @@ allMatch=true
 inputPreserved=true
 ~~~
 
-Có 7 bộ dữ liệu × 5 ngưỡng = **35 lần** so sánh. `inputPreserved=true` chứng minh test này không thấy mutation của mảng gốc. Nhưng code vẫn cần kiểm thử trên input lớn và kiểm tra các loại lỗi khác (ví dụ overflow long hay race ở thuật toán ghi dữ liệu) nếu nghiệp vụ yêu cầu.
+7 datasets × 5 thresholds = **35** comparisons. `inputPreserved=true` verifies no mutation of the source array was observed. Still, code must be tested on large inputs and for other failure modes (such as `long` overflow or write races in mutating algorithms) when required by the domain.
 
-### 6.1. Vì sao không chỉ test tổng?
+### 6.1. Why Not Test Only the Sum?
 
-Nếu split sai nhưng hai phần bằng nhau về mặt giá trị, phép tổng vẫn có thể tình cờ khớp. Ví dụ bỏ qua một giá trị +5 nhưng xử lý trùng một giá trị +5 khác: tổng không đổi, nhưng histogram và dữ liệu từng vị trí đã sai. Vì vậy test nhiều **loại bất biến**: tổng, đếm, tập giá trị, histogram, kích thước và đối chiếu từng phần tử khi có thể.
+If a split bug drops one `+5` and double-counts a different `+5`, the sum happens to match while histograms and positional data are corrupted. Test multiple **kinds of invariants**: sums, counts, value sets, histograms, sizes, and element-by-element comparisons where possible.
 
-## 7. Property-style testing với seed cố định
+## 7. Property-Style Testing with Fixed Seeds
 
-Để tìm lỗi ở kích thước và giá trị không dự đoán trước, tạo nhiều mảng bằng `SplittableRandom(seed)`. Chọn vài seed rõ ràng và ghi chúng vào test. Mỗi input được dùng cho nhiều threshold:
+To catch bugs on unexpected sizes and values, generate arrays with `SplittableRandom(seed)`. Pick clear seeds and record them in tests. Each input runs across multiple thresholds:
 
 ~~~text
 Seeds:       1, 7, 42, 2026
 Sizes:       0, 1, 2, 3, 7, 31, 256, 1000
 Thresholds:  1, 8, 64
 
-Tổng checks = 4 × 8 × 3 = 96
+Total checks = 4 × 8 × 3 = 96
 ~~~
 
-Nếu có failure, in/log seed, size, threshold, expected, actual và/hoặc mismatch index. **Seed cố định giúp tái lập**, nhưng không thay thế test ngẫu nhiên với seed mới trong CI ở một job khác.
+On failure, print/log seed, size, threshold, expected, actual, and/or mismatch index. **Fixed seeds enable reproducibility**, though they do not replace randomized testing with fresh seeds in a separate CI job.
 
-### 7.1. Cẩn thận với dữ liệu ngẫu nhiên trong benchmark
+### 7.1. Watch Out for Random Data in Benchmarks
 
-- Khi đo, không sinh random **bên trong** phần cần đo nếu mục tiêu chỉ là đánh giá thuật toán.
-- Hai bản phải đọc **cùng một mảng** hoặc hai bản sao tương đương.
-- Với sort/mutation, tái tạo hai bản sao từ input chưa thay đổi trước mỗi phép thử.
-- Tránh chỉ chọn dữ liệu đã sắp xếp hoặc toàn zero trừ khi đó là workload thật.
-- Test tính đúng và benchmark nên chạy ở **hai chế độ riêng**, để test assertions và logging không làm méo timing.
+- When timing, never generate random data **inside** the measured section if you only want to evaluate the algorithm.
+- Both implementations must read the **same array** or equivalent clones.
+- For sorting/mutation, restore two clean clones from untouched input before each trial.
+- Avoid testing only pre-sorted or all-zero data unless that is your real workload.
+- Correctness tests and benchmarks should run in **separate modes**, so assertions and logging do not distort timing.
 
-## 8. Ví dụ 3 — 96 phép so sánh có thể tái lập
+## 8. Example 3 — 96 Reproducible Comparisons
 
-Tạo `SeededPropertyCheckDemo.java`:
+Create `SeededPropertyCheckDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -460,27 +460,27 @@ checks=96
 allMatch=true
 ~~~
 
-**Giải thích:** Với mỗi seed, `SplittableRandom` tạo các mảng trong khoảng giá trị -1000..1000. Oracle sum được cộng bằng vòng for đơn giản. Fork/Join được chạy ba lần với cùng input và những threshold khác nhau. Nếu kết quả đổi khi đổi threshold, rất có thể có lỗi split, combine, overflow policy hoặc shared state.
+**Explanation:** For each seed, `SplittableRandom` populates arrays in `-1000..1000`. The oracle sum runs a plain `for` loop. Fork/Join runs three times on the same input with different thresholds. If results shift with threshold, there is likely a bug in splitting, combining, overflow policy, or shared state.
 
-**Điểm giới hạn:** 96 checks là một **bộ test minh họa hữu hạn**. Nó không thay thế test các khoảng dữ liệu khổng lồ, kiểm thử khi nhiều requests cùng chạy, hoặc kiểm chứng thuật toán ở cấp chứng minh hình thức.
+**Limitation:** 96 checks are a **finite illustrative test suite**. They do not replace testing huge data ranges, concurrent multi-request loads, or formal algorithm verification.
 
-## 9. Đối chiếu hai phép sort phải so **từng phần tử**
+## 9. Comparing Two Sorts Must Compare **Element by Element**
 
-Java có `Arrays.sort` tuần tự và `Arrays.parallelSort` dùng cơ chế parallel trong các trường hợp phù hợp. Đối với `int[]` sắp xếp tăng dần, cả hai phải cho **cùng thứ tự giá trị**. Đây là ví dụ tốt để học cách so kết quả trước khi quan tâm performance.
+Java provides sequential `Arrays.sort` and `Arrays.parallelSort` (which uses parallel execution when appropriate). For `int[]` sorted ascending, both must yield the **exact same element sequence**. This is a great example of comparing outputs before worrying about performance.
 
-**Quan trọng về phiên bản:** `Arrays.parallelSort` được giới thiệu từ Java 8, hiện vẫn được hỗ trợ. Nó không phải API gốc của Java 7, nhưng hoàn toàn phù hợp Special Note vì bài dùng **kiến thức Java hiện hành** trong ngữ cảnh Fork/Join.
+**Important version note:** `Arrays.parallelSort` was introduced in Java 8 and remains supported. It is not an original Java 7 API, yet fits the Special Note cleanly because this lesson teaches **current Java knowledge** in the Fork/Join context.
 
-### 9.1. So sánh bằng Arrays.equals và Arrays.mismatch
+### 9.1. Comparing via Arrays.equals and Arrays.mismatch
 
-- `Arrays.equals(a,b)` trả true nếu hai mảng primitive có cùng length và các phần tử tương ứng bằng nhau theo quy tắc API.
-- `Arrays.mismatch(a,b)` trả index lệch đầu tiên hoặc `-1` nếu không có lệch (API từ Java 9).
-- Không dùng `a == b` để so nội dung, vì đó là phép so **tham chiếu đối tượng**.
-- Không chỉ so tổng hoặc `hashCode` vì có thể collision hoặc nhiều hoán vị cho cùng checksum.
-- Với object arrays, xác định comparator và việc null, duplicate, tie-breaking để so đúng semantics.
+- `Arrays.equals(a,b)` returns true if two primitive arrays share length and matching elements per API rules.
+- `Arrays.mismatch(a,b)` returns the first differing index or `-1` if identical (since Java 9).
+- Never use `a == b` to compare contents, as that compares **object references**.
+- Never compare only sum or `hashCode`, as collisions or different permutations yield the same checksum.
+- For object arrays, define comparator rules, nulls, duplicates, and tie-breaking semantics.
 
-## 10. Ví dụ 4 — Arrays.sort so với Arrays.parallelSort
+## 10. Example 4 — Arrays.sort vs. Arrays.parallelSort
 
-Tạo `ParallelSortComparisonDemo.java`:
+Create `ParallelSortComparisonDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -557,34 +557,34 @@ largeEqual=true
 sourceUnchanged=true
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. Hai mảng đầu ra được `clone()` từ **cùng sample**.
-2. `Arrays.sort(expected)` chạy trước trên một copy.
-3. `Arrays.parallelSort(actual)` chạy trên copy khác, không được hưởng dữ liệu đã sort trước.
-4. `Arrays.equals` kiểm tra **toàn bộ** kết quả.
-5. `Arrays.mismatch` bổ sung index lỗi đầu tiên nếu có.
-6. Test thêm mảng rỗng, một phần tử, trùng và đảo chiều.
-7. Mảng 10.000 phần tử từ seed cố định mở rộng phạm vi input.
+1. Both output arrays are `clone()`d from the **same sample**.
+2. `Arrays.sort(expected)` runs first on one copy.
+3. `Arrays.parallelSort(actual)` runs on the other copy, never benefiting from pre-sorted data.
+4. `Arrays.equals` checks the **entire** output.
+5. `Arrays.mismatch` identifies the first differing index if any.
+6. Also tests empty, single-element, duplicate, and reverse-ordered arrays.
+7. A 10,000-element array from a fixed seed broadens coverage.
 
-**Không suy diễn:** API `parallelSort` có thể dùng xử lý tuần tự cho mảng nhỏ; chữ "parallel" trong tên **không đảm bảo** mọi lần chạy tạo worker song song. Điều kiện tối ưu, cut-off và pool là chi tiết implementation.
+**Do not over-infer:** `parallelSort` may fall back to sequential sorting on small arrays; the word "parallel" in the name **does not guarantee** spawning parallel workers on every call. Cut-offs and pool choices are implementation details.
 
-Nguồn: [Oracle Java SE 26 — Arrays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html).
+Source: [Oracle Java SE 26 — Arrays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html).
 
-## 11. Khi hai mảng khác nhau: báo vị trí lỗi đầu tiên
+## 11. When Two Arrays Differ: Report the First Mismatch Position
 
-Chỉ biết `equal=false` thường chưa đủ để debug. Với các thuật toán xử lý mảng, in index lỗi đầu tiên và giá trị hai phía giúp phát hiện:
+Knowing `equal=false` is rarely enough to debug. For array-processing algorithms, printing the first mismatch index and values on both sides helps spot:
 
-- Range bị lệch một phần tử.
-- Output bị ghi trùng ở boundary.
-- Task chỉ xử lý nửa đầu.
-- Sai thứ tự merge.
-- Cùng giá trị nhưng bị đảo vị trí.
-- Một phần dữ liệu còn trạng thái cũ.
+- Range off by one element.
+- Overwritten boundary elements.
+- Task processing only the first half.
+- Wrong merge order.
+- Same values swapped out of place.
+- Part of the array left stale.
 
-## 12. Ví dụ 5 — Chẩn đoán bằng Arrays.mismatch
+## 12. Example 5 — Diagnosing with Arrays.mismatch
 
-Tạo `MismatchDiagnosisDemo.java`:
+Create `MismatchDiagnosisDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -619,11 +619,11 @@ expectedAt=6
 actualAt=999
 ~~~
 
-Trong production, chỉ truy cập `expected[mismatch]` khi mismatch là index hợp lệ của cả hai mảng. Nếu độ dài khác nhau, `Arrays.mismatch` có thể trả độ dài mảng ngắn hơn; khi đó một bên **không có phần tử** tại index ấy. Ví dụ trên có cùng length và mismatch ở giữa, nên truy cập an toàn.
+In production, only index `expected[mismatch]` when `mismatch` is a valid index in both arrays. If lengths differ, `Arrays.mismatch` can return the length of the shorter array, where one array **has no element** at that index. Here both share length 5 with a mismatch in the middle, so indexing is safe.
 
-### 12.1. Gợi ý thông báo failure có thể tái hiện
+### 12.1. Suggested Reproducible Failure Log Format
 
-Khi test thất bại, ghi:
+When a test fails, record:
 
 ~~~text
 algorithm=parallelSort
@@ -639,31 +639,31 @@ javaVersion=...
 cpuCount=...
 ~~~
 
-Đây là **mẫu log minh họa**, không phải stdout cố định. Không log toàn bộ dữ liệu nhạy cảm vào hệ thống production. Trong test local, có thể lưu input nhỏ nhất làm regression fixture.
+This is an **illustrative log template**, not fixed stdout. Never log sensitive data into production logs. In local tests, you can save minimal failing inputs as regression fixtures.
 
-## 13. Tại sao histogram là test tốt hơn chỉ kiểm tra tổng?
+## 13. Why Is a Histogram a Better Check Than Sum Alone?
 
-Histogram đếm số lần xuất hiện của từng byte 0..255. Nó có 256 bins nên một lỗi chồng lấn ở split có thể làm biến đổi **một vài bins** mà tổng vẫn trùng ngẫu nhiên.
+A histogram counts occurrences of each byte `0..255`. With 256 bins, an overlapping split bug alters **specific bins** even if total sum accidentally matches.
 
-Với mỗi byte `b`, index bin đúng là:
+For each byte `b`, the right bin index is:
 
 ~~~java
 int index = b & 0xff;
 ~~~
 
-Vì kiểu `byte` trong Java là signed -128..127, việc sử dụng `b` trực tiếp như index có thể âm. Mask `0xff` chuyển cách diễn giải sang 0..255.
+Because `byte` in Java is signed `-128..127`, using `b` directly as an index can be negative. Masking with `0xff` maps values to `0..255`.
 
-Mẫu Fork/Join:
+Fork/Join pattern:
 
-- Leaf đếm histogram riêng.
-- Hai subtasks trả về hai mảng histogram **không dùng chung**.
-- Parent `join()`, rồi cộng hai histogram tương ứng từng bin.
-- Không có shared counters cập nhật bởi nhiều worker mà không đồng bộ.
-- Kiểm tra `sum(histogram) == input.length` và `Arrays.equals(seqBins,parBins)`.
+- Each leaf computes its own local histogram.
+- Two subtasks return two **non-shared** histogram arrays.
+- The parent `join()`s and adds corresponding bins.
+- No shared counters are updated concurrently without synchronization.
+- Verify `sum(histogram) == input.length` and `Arrays.equals(seqBins,parBins)`.
 
-## 14. Ví dụ 6 — Histogram tuần tự và song song
+## 14. Example 6 — Sequential vs. Parallel Histogram
 
-Tạo `HistogramComparisonDemo.java`:
+Create `HistogramComparisonDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -760,22 +760,22 @@ bin255=0
 distinctBins=4
 ~~~
 
-**Cơ chế:** Mỗi nhánh tạo histogram riêng; parent chỉ thay đổi `lhs` **sau khi** `left.join()` đã hoàn tất, và `right` là kết quả của compute trực tiếp đã xong. Việc tái sử dụng `lhs` để combine an toàn trong cây này vì nó không đồng thời bị child còn chạy thay đổi.
+**Mechanism:** Each branch creates its own histogram; the parent mutates `lhs` **only after** `left.join()` completes, and `right` comes from a finished direct `compute()`. Reusing `lhs` for combining is safe in this tree because no still-running child mutates it concurrently.
 
-**Hiệu năng:** Mỗi leaf cấp phát `long[256]`, mỗi combine cộng 256 bins. Với lượng dữ liệu rất nhỏ, overhead của nhiều mảng và combine có thể lớn hơn một vòng for tuần tự. So kết quả trước; nếu benchmark cho thấy chậm, tăng threshold hoặc đổi layout/chiến lược bộ đệm phù hợp thay vì sửa ngẫu nhiên logic.
+**Performance:** Each leaf allocates `long[256]`, and each combine adds 256 bins. For very small datasets, allocating many arrays and combining can cost more than a sequential `for` loop. Compare correctness first; if benchmarks show slowdown, raise the threshold or choose an appropriate buffer layout rather than tweaking logic randomly.
 
-## 15. Side effects: phải so hai bản sao độc lập
+## 15. Side Effects: Always Compare Two Independent Copies
 
-Nếu thuật toán biến đổi dữ liệu tại chỗ, **không** được:
+If an algorithm mutates data in place, **never** do:
 
 ~~~java
 sequentialTransform(data);
-parallelTransform(data); // Đầu vào đã bị biến đổi lần đầu!
+parallelTransform(data); // Input was already mutated by the first call!
 ~~~
 
-Đây là **mã sai có chủ ý**, không phải chương trình độc lập. Ví dụ biến đổi `x -> 2*x+1` sẽ cho hai kết quả khác nhau đơn giản vì input đã bị sửa, không liên quan tính đúng của parallel implementation.
+This is **intentionally broken code**, not a standalone program. For instance, transforming `x -> 2*x+1` yields different outputs simply because the input was mutated, unrelated to parallel correctness.
 
-Cần:
+Instead:
 
 ~~~java
 int[] sequentialCopy = original.clone();
@@ -787,11 +787,11 @@ parallelTransform(parallelCopy);
 // Arrays.equals(sequentialCopy, parallelCopy)
 ~~~
 
-Trong thuật toán song song ghi mảng, mỗi subtask chỉ ghi vào vùng `[lo,hi)` **không chồng lấn**. Không chia range mơ hồ rồi cho nhiều workers cùng cập nhật một index.
+In a parallel array-writing algorithm, each subtask must write only to **non-overlapping** `[lo,hi)` slices. Never split vaguely and let workers update shared indices.
 
-## 16. Ví dụ 7 — RecursiveAction và đối chiếu mảng biến đổi
+## 16. Example 7 — RecursiveAction and Comparing Transformed Arrays
 
-Tạo `ActionComparisonDemo.java`:
+Create `ActionComparisonDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -876,30 +876,30 @@ equal=true
 originalUntouched=true
 ~~~
 
-**Giải thích:** `RecursiveAction` có `compute()` trả `void`. Hai nhánh `invokeAll` xử lý những **vùng độc lập**, không cần kết quả return; root chỉ hoàn tất sau children. Test so toàn bộ mảng đầu ra và xác nhận mảng gốc vẫn nguyên vẹn.
+**Explanation:** `RecursiveAction`'s `compute()` returns `void`. Both `invokeAll` branches process **independent regions** with no return values; root completes only after children finish. The test compares the full output arrays and confirms the original array remained untouched.
 
-**Lưu ý exception:** `Math.multiplyExact`/`Math.addExact` báo tràn số, nhưng những index xử lý trước khi lỗi có thể đã bị sửa. Fork/Join không tự rollback mutation; nếu cần cập nhật nguyên tử, thiết kế đầu ra tạm và publish sau khi tất cả thành công.
+**Exception note:** `Math.multiplyExact`/`Math.addExact` report overflow, yet indices processed before the error may have already been modified. Fork/Join does not auto-rollback mutations; if atomic updates are needed, write to a temporary output and publish only after everything succeeds.
 
-## 17. Maximum: quy tắc cho mảng rỗng phải nhất quán
+## 17. Maximum: Empty-Array Rules Must Be Consistent
 
-Một sai lầm thường gặp là viết:
+A common mistake is writing:
 
 ~~~java
 int max = 0;
 for (int x : array) max = Math.max(max, x);
 ~~~
 
-Đây là **mã minh họa sai** khi toàn bộ số âm: nó trả 0 dù dữ liệu không chứa 0. Nếu input rỗng, maximum thực sự **không xác định**. Hai bản tuần tự/song song phải nhất quán theo một trong hai hợp đồng:
+This is **faulty illustrative code** when all elements are negative: it returns 0 even though 0 is not in the data. On empty input, the maximum is **undefined**. Both sequential and parallel versions must follow one consistent contract:
 
-- Trả `OptionalInt.empty()` khi không có phần tử.
-- Hoặc từ chối empty input bằng exception rõ ràng.
-- Với input không rỗng, lấy phần tử đầu tiên làm giá trị khởi tạo.
+- Return `OptionalInt.empty()` when there are no elements.
+- Or reject empty input with an explicit exception.
+- On non-empty input, initialize with the first element.
 
-Dùng `OptionalInt` làm cho test mảng rỗng và dữ liệu âm có ý nghĩa.
+Using `OptionalInt` makes empty-array and all-negative tests meaningful.
 
-## 18. Ví dụ 8 — So sánh maximum với OptionalInt
+## 18. Example 8 — Comparing Maximum with OptionalInt
 
-Tạo `MaxComparisonDemo.java`:
+Create `MaxComparisonDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -1000,47 +1000,47 @@ same=true
 emptyBothMissing=true
 ~~~
 
-Không so max bằng cách lấy `orElse(0)` ở hai phía; làm vậy che mất sự khác nhau giữa **có giá trị 0** và **không có giá trị**.
+Never compare maximums by calling `orElse(0)` on both sides; that masks the difference between **having value 0** and **having no value**.
 
-## 19. Tổng double: đúng thuật toán vẫn có thể không bằng bit
+## 19. Double Summation: Correct Algorithms Still May Not Match Bit-for-Bit
 
-Đối với số thực IEEE 754, phép cộng nói chung **không có tính kết hợp chính xác**:
+For IEEE 754 floating-point numbers, addition in general is **not strictly associative**:
 
 ~~~text
-(a + b) + c  có thể khác  a + (b + c)
+(a + b) + c  may differ from  a + (b + c)
 ~~~
 
-Thuật toán tuần tự và Fork/Join có thể tạo **thứ tự nhóm phép tính khác nhau**:
+Sequential and Fork/Join algorithms can yield **different operation groupings**:
 
 ~~~text
 Input: [1e16, 1, -1e16, 1]
 
 Sequential:
     (((0 + 1e16) + 1) - 1e16) + 1
-    -> 1.0 trên double (1 bị làm tròn ở bước 1e16 + 1)
+    -> 1.0 in double (1 gets rounded away at step 1e16 + 1)
 
-Parallel với threshold 2:
+Parallel with threshold 2:
     left  = 1e16 + 1     -> 1e16
     right = -1e16 + 1    -> -1e16
     left + right         -> 0.0
 ~~~
 
-Cả hai là cách tính floating-point khác nhau, **không nhất thiết là race condition**. Không đặt ra tiêu chí `exactEqual=true` vô điều kiện khi parallel reduce thay đổi grouping.
+Both are valid floating-point evaluations, **not necessarily a race condition**. Never impose an unconditional `exactEqual=true` rule when parallel reduction alters grouping.
 
-### 19.1. Chọn hợp đồng so sánh số thực
+### 19.1. Choosing a Floating-Point Comparison Contract
 
-- Nếu nghiệp vụ yêu cầu **bitwise/reproducible exact decimal**, xét `BigDecimal` với scale/rounding được định nghĩa hoặc thuật toán summation ổn định, không đơn giản xem `double` như số thực toán học.
-- Nếu chấp nhận sai khác số, định nghĩa **absolute/relative tolerance theo miền giá trị**, không chọn epsilon chung cho mọi dataset.
-- `NaN`, `Infinity` và `+0.0/-0.0` cần được xử lý theo semantics nghiệp vụ.
-- `Double.compare` có semantics riêng cho NaN và signed zero; `==` cũng không giống hoàn toàn.
-- Nếu phép combine phụ thuộc thứ tự, kết quả song song có thể không phù hợp yêu cầu dù chạy nhanh.
-- Test cả dữ liệu có **cancellation**: giá trị dương/âm rất lớn gần triệt tiêu nhau.
+- If business rules require **bitwise/reproducible exact decimals**, consider `BigDecimal` with defined scale/rounding or a stable summation algorithm rather than treating `double` as mathematical real numbers.
+- If numeric differences are acceptable, define **domain-appropriate absolute/relative tolerance** instead of picking one universal epsilon for all datasets.
+- Handle `NaN`, `Infinity`, and `+0.0/-0.0` per business semantics.
+- `Double.compare` has special semantics for `NaN` and signed zero; `==` differs too.
+- If the combine step is order-dependent, a parallel result may violate requirements even if fast.
+- Test datasets with **catastrophic cancellation**: huge positive and negative numbers nearly canceling out.
 
-Nguồn: [Oracle Java SE 26 — Arrays.parallelPrefix(double)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html), Javadoc ghi rõ phép toán dấu phẩy động không nhất thiết có kết quả y hệt chạy tuần tự.
+Source: [Oracle Java SE 26 — Arrays.parallelPrefix(double)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html), where Javadoc notes floating-point operations need not produce results identical to sequential execution.
 
-## 20. Ví dụ 9 — Chứng minh khác biệt thứ tự cộng double
+## 20. Example 9 — Proving Double Addition Order Differences
 
-Tạo `FloatingOrderDemo.java`:
+Create `FloatingOrderDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -1123,24 +1123,24 @@ absoluteDifference=1.0
 withinExampleTolerance=true
 ~~~
 
-**Lưu ý rất quan trọng:** Dung sai 1.0 ở ví dụ này **chỉ là phép minh họa** để thấy việc chọn tolerance làm thay kết luận. Nó **không phải** ngưỡng mặc định tốt hoặc khuyến nghị cho dữ liệu tài chính/khoa học. Hãy xác định mức lỗi chấp nhận từ bài toán, xét cả absolute và relative error, special values và nhu cầu reproducibility. Không được diễn giải `withinExampleTolerance=true` là chứng minh hai cách tính tương đương trong mọi ứng dụng.
+**Very important note:** The `1.0` tolerance here is **purely an illustration** showing how choosing a tolerance affects the conclusion. It is **not** a good or recommended default for financial or scientific data. Determine acceptable error from the problem domain, considering absolute/relative error, special values, and reproducibility needs. Never interpret `withinExampleTolerance=true` as proof that both methods are equivalent in all applications.
 
-## 21. Threshold thay đổi số tasks, không được làm đổi ý nghĩa
+## 21. Threshold Changes Task Count, Never Problem Meaning
 
-Trong một cây chia đôi của `RecursiveTask`:
+In a binary-split `RecursiveTask` tree:
 
-- `threshold` thấp: nhiều leaf tasks, nhiều `fork/join`/allocations, overhead có thể rất lớn.
-- `threshold` cao: ít task hơn, có thể không đủ công việc phân phối nhiều workers.
-- `threshold` hợp lý: leaf đủ lớn để amortize overhead nhưng vẫn tạo đủ parallelism.
-- **Kết quả tính đúng** phải giữ nguyên khi thay threshold, trừ các phép toán như floating-point có luật làm tròn/thứ tự khác hoặc thuật toán định nghĩa behavior phụ thuộc grouping.
+- Low `threshold`: many leaf tasks, many `fork/join`/allocations, potentially high overhead.
+- High `threshold`: fewer tasks, potentially insufficient work across multiple workers.
+- Sensible `threshold`: leaves large enough to amortize overhead while still providing enough parallelism.
+- **Correctness** must hold across threshold changes, except for operations like floating-point with different rounding/grouping or algorithms intentionally defined by grouping.
 
-Nếu đổi threshold mà tổng `long` trong miền không overflow đổi giá trị, đó là **dấu hiệu có bug**: split, range, join, mutable state, hoặc lỗi logic ở base case.
+If changing the threshold alters a `long` sum within non-overflowing bounds, that is a **bug signal**: split, range, join, mutable state, or base-case error.
 
-Đừng đồng nhất số `leaf tasks` với số `threads`. Một pool hai workers có thể xử lý hàng nghìn tasks; các tasks được xếp lịch và work-stealing theo runtime.
+Do not equate `leaf tasks` with `threads`. A two-worker pool can process thousands of tasks; tasks are scheduled and stolen at runtime.
 
-## 22. Ví dụ 10 — Đổi threshold và so cùng oracle
+## 22. Example 10 — Sweeping Thresholds Against the Same Oracle
 
-Tạo `ThresholdSweepComparisonDemo.java`:
+Create `ThresholdSweepComparisonDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -1228,15 +1228,15 @@ threshold=32 leaves=64 equal=true
 threshold=256 leaves=8 equal=true
 ~~~
 
-**Giải thích:** 2.048 phần tử được chia nhị phân đều; threshold thấp nhất tạo 2.048 leaf tasks, threshold 256 chỉ còn 8 leaves. Tất cả cho tổng `-1024`. Mã không đo tốc độ; nó kiểm thử **độ đúng nhất quán** khi thay granularity.
+**Explanation:** 2,048 elements split evenly in binary fashion; the lowest threshold yields 2,048 leaf tasks, while threshold 256 yields 8 leaves. All give `-1024`. The code does not measure speed; it tests **consistent correctness** across granularities.
 
-`AtomicInteger` chỉ dùng đếm lá để giải thích; trong benchmark hiệu năng thật, nên tránh instrument mỗi leaf bằng shared atomic nếu hoạt động đo đó không phải workload cần đánh giá.
+`AtomicInteger` counts leaves solely for illustration; in real performance benchmarks, avoid instrumenting every leaf with a shared atomic unless measuring that overhead is your goal.
 
-## 23. Cùng phép tính CPU-bound mới là đối tượng so công bằng
+## 23. Fair Comparisons Require Identical CPU-Bound Work
 
-Một ví dụ tính tổng array rất rẻ có thể khiến bản song song thua vì overhead. Để hiểu tình huống có khả năng hưởng lợi, có thể thử một bài CPU-bound hơn, chẳng hạn đếm số nguyên tố từ 2 đến N.
+A very cheap array sum example can make the parallel version lose due to overhead. To understand cases more likely to benefit, try a more CPU-bound problem, such as counting primes from 2 to N.
 
-Để oracle độc lập:
+Independent oracle helper:
 
 ~~~java
 static boolean isPrime(int x) {
@@ -1248,18 +1248,18 @@ static boolean isPrime(int x) {
 }
 ~~~
 
-Dùng điều kiện `d <= x / d` để tránh overflow từ `d*d` với int lớn. Vòng lặp sequential đếm từ 2 tới N. Fork/Join chỉ chia khoảng các số ứng viên, mỗi leaf cũng dùng cùng logic primality. Điều này kiểm tra **chia việc và combine**, nhưng vẫn có thể bỏ sót bug **chung** trong hàm `isPrime`; nếu yêu cầu chắc chắn hơn, thêm danh sách các số nguyên tố đã biết hoặc oracle độc lập khác.
+Using `d <= x / d` avoids `d*d` overflow on large ints. The sequential loop counts from 2 to N. Fork/Join merely splits the candidate number range, with each leaf using the same primality logic. This tests **splitting and combining**, yet can still miss **shared** bugs inside `isPrime`; for greater confidence, compare against known prime counts or an independent oracle.
 
-### 23.1. Lựa chọn oracle theo cấp độ test
+### 23.1. Choosing Oracles by Test Level
 
-- **Unit test split/combine:** Được dùng chung hàm tính primality ở leaf để kiểm tra partitioning.
-- **Integration test end-to-end:** Đối chiếu với một reference độc lập hoặc bộ kết quả chuẩn.
-- **Regression test:** Lưu seed và input từng gây lỗi.
-- **Stress test:** Chạy cùng operation nhiều lần với mức parallelism khác nhau để tìm race, không phải để đo tốc độ.
+- **Split/combine unit tests:** Can share the leaf primality helper to isolate partitioning checks.
+- **End-to-end integration tests:** Compare against an independent reference or known-good dataset.
+- **Regression tests:** Save seeds and inputs that previously failed.
+- **Stress tests:** Run the same operation repeatedly across parallelism levels to catch races, not to measure speed.
 
-## 24. Ví dụ 11 — Đếm số nguyên tố, so tuần tự với Fork/Join
+## 24. Example 11 — Counting Primes: Sequential vs. Fork/Join
 
-Tạo `PrimeCountComparisonDemo.java`:
+Create `PrimeCountComparisonDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -1343,13 +1343,13 @@ threshold128Equal=true
 threshold1024Equal=true
 ~~~
 
-Có **1.229** số nguyên tố không vượt quá 10.000. Bài dùng số này làm một fixture kiểm tra sanity; nếu triển khai cần xử lý N rất lớn, kiểm soát input/range, thuật toán primality và khả năng overflow cũng là một phần thiết kế.
+There are **1,229** primes up to 10,000. The lesson uses this as a sanity fixture; if an implementation must handle huge N, input/range validation, primality algorithm choice, and overflow handling are also part of the design.
 
-**Không mặc định sẽ nhanh:** Một thuật toán có thể CPU-bound nhưng vẫn quá nhỏ để phần trăm chi phí fork/join đáng kể. Phải benchmark với nhiều kích thước và môi trường thật.
+**Never assume it will automatically be faster:** An algorithm can be CPU-bound yet still too small to absorb fork/join overhead. Benchmark across multiple sizes and real environments.
 
-## 25. Cùng công việc nhưng khác API: vòng lặp, stream tuần tự và parallel stream
+## 25. Same Work, Different APIs: Loop, Sequential Stream, and Parallel Stream
 
-Ngoài việc tự viết `RecursiveTask`, Java còn có `Stream.parallel()`. Với phép tính reduce có tính kết hợp và không có side effects, bạn có thể dùng:
+Beyond writing `RecursiveTask` manually, Java offers `Stream.parallel()`. For associative reductions without side effects, you can write:
 
 ~~~java
 long sequential =
@@ -1359,13 +1359,13 @@ long parallel =
         Arrays.stream(values).asLongStream().parallel().sum();
 ~~~
 
-Đây là hai dòng minh họa trong một phương thức đã có `int[] values`.
+These are two illustrative lines inside a method where `int[] values` already exists.
 
-**Quan trọng:** Parallel streams thường sử dụng ForkJoin common pool trong JDK implementation, nhưng API stream không buộc mọi developer kiểm soát thread scheduling giống như một `ForkJoinPool` riêng. Không giả định parallel stream luôn nhanh, không dùng stateful lambdas sửa biến shared, và lưu ý phép cộng `int` có thể overflow khác với ý định nếu không chuyển sang `long` trước.
+**Important:** Parallel streams typically use the ForkJoin common pool in JDK implementations, though the stream API does not give developers the same explicit scheduling control as a dedicated `ForkJoinPool`. Never assume parallel streams are always faster, avoid stateful lambdas mutating shared variables, and note `int` addition can overflow differently if not widened to `long` first.
 
-## 26. Ví dụ 12 — Vòng for, stream thường và parallel stream
+## 26. Example 12 — For Loop, Sequential Stream, and Parallel Stream
 
-Tạo `StreamComparisonDemo.java`:
+Create `StreamComparisonDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -1412,30 +1412,30 @@ streamParallel=18
 same=true
 ~~~
 
-**Giới hạn:** Đây là phép tổng nhỏ và có kết quả bằng nhau, không chứng minh stream parallel nhanh. Với dữ liệu ít, overhead thường vượt lợi ích; với `double` thì thứ tự reduce có thể thay kết quả bitwise. Thử các data shapes, CPU profiles và công việc thực.
+**Limitation:** This is a tiny sum showing equal results, not proof that parallel streams are faster. On small datasets, overhead usually outweighs gains; on `double`s, reduction order can change bitwise output. Test realistic data shapes, CPU profiles, and real workloads.
 
-Nguồn: [Oracle Java SE 26 — Stream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html), [IntStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html).
+Sources: [Oracle Java SE 26 — Stream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html), [IntStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html).
 
-## 27. Nhất quán khi lỗi: không chỉ so “đầu ra thành công”
+## 27. Consistency on Errors: Do Not Compare Only "Success Outputs"
 
-Khi dữ liệu sai, hai thuật toán nên có **hợp đồng lỗi** nhất quán:
+On invalid inputs, both algorithms should share a consistent **error contract**:
 
-- `threshold < 1`: từ chối để không chia vô hạn.
-- `lo < 0`, `lo > hi` hoặc `hi > length`: từ chối range sai.
-- `array == null`: từ chối null rõ ràng.
-- Tổng vượt `long` nếu bài yêu cầu chính xác: dùng `Math.addExact` để ném ArithmeticException, hoặc `BigInteger`.
-- Leaf ném lỗi: parent join/invoke không âm thầm trả kết quả giả.
-- Tác vụ đang chạy có thể đã xử lý một phần state trước khi failure; nếu có mutation, cần quy tắc rollback/publish rõ.
+- `threshold < 1`: reject to prevent infinite splitting.
+- `lo < 0`, `lo > hi`, or `hi > length`: reject invalid ranges.
+- `array == null`: reject null explicitly.
+- Sum exceeding `long` when exact arithmetic is required: use `Math.addExact` to throw `ArithmeticException`, or `BigInteger`.
+- Leaf throws an error: parent join/invoke must not silently return a fake result.
+- Running tasks may have already modified partial state before failure; when mutating, define explicit rollback/publish rules.
 
-Đôi khi hai implementation đều “cho cùng số” chỉ vì cùng **tràn số**. Nếu nghiệp vụ cần tổng chính xác, đó **không phải một bài test pass hợp lệ**.
+Sometimes both implementations "produce the same number" only because both **overflowed identically**. When exact sums are required, **that is not a valid passing test**.
 
-### 27.1. Vì sao không chỉ bắt ArithmeticException từ một nhánh?
+### 27.1. Why Not Catch Only ArithmeticException Directly from One Branch?
 
-Một worker khác có thể khiến exception đi qua `join` với wrapping/stack trace khác. Khi kiểm thử một nguyên nhân nghiệp vụ xác định, có thể duyệt cause chain và kiểm tra type; khi chạy production, không nên nuốt exception hoặc bỏ qua task sibling đang hoạt động.
+Another worker can propagate an exception through `join` with different wrapping or stack traces. When testing a specific business cause, walk the cause chain and check its type; in production, never swallow exceptions or abandon active sibling tasks.
 
-## 28. Ví dụ 13 — Validate input và so chính sách overflow
+## 28. Example 13 — Input Validation and Comparing Overflow Policies
 
-Tạo `ValidationAndOverflowDemo.java`:
+Create `ValidationAndOverflowDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -1555,11 +1555,11 @@ sequentialOverflow=true
 parallelOverflow=true
 ~~~
 
-**Điểm cần nhớ:** Với phép cộng exact, nếu một cách grouping tạo intermediate sum vượt phạm vi nhưng kết quả toán học cuối cùng vẫn nằm trong phạm vi, hai cách có thể khác nhau về **vị trí phát hiện lỗi**. Nếu yêu cầu cộng nguyên chính xác cho mọi grouping lớn, `BigInteger` là lựa chọn rõ ràng hơn. Đừng coi `Math.addExact` là phép cộng có thể hoán đổi tùy ý mà không quan tâm overflow trung gian.
+**Point to remember:** With exact addition, if one grouping produces an intermediate sum out of range while the final mathematical sum fits in range, the two versions can differ in **whether/where an error triggers**. If exact integer sums are required across arbitrary groupings, `BigInteger` is the clearer choice. Never treat `Math.addExact` as freely reorderable without considering intermediate overflow.
 
-## 29. So hiệu năng: tại sao System.nanoTime một lần dễ sai?
+## 29. Comparing Performance: Why Is a Single System.nanoTime() Misleading?
 
-Đo một lần như sau:
+Measuring once like this:
 
 ~~~java
 long t = System.nanoTime();
@@ -1567,77 +1567,77 @@ long result = parallel(input);
 System.out.println(System.nanoTime() - t);
 ~~~
 
-Đây chỉ là **đo thăm dò**, không phải microbenchmark nghiêm túc. Nhiều yếu tố gây nhiễu:
+is merely **exploratory probing**, not a rigorous microbenchmark. Many factors introduce noise:
 
-- **JIT warm-up:** lần đầu JVM phải load class, compile/hotspot code, tạo worker threads.
-- **GC:** cấp phát task objects và arrays có thể kích hoạt collection.
-- **CPU frequency/thermal:** máy nóng, pin, power management, background jobs.
-- **Thread pool creation:** nếu tính cả `new ForkJoinPool` ở một phía nhưng không ở phía kia, so sánh sai mục tiêu.
-- **Data cache effects:** mảng đọc lần đầu khác mảng vừa được xử lý.
-- **Order bias:** luôn đo sequential trước rồi parallel sau có thể làm một phía được hưởng warm cache.
-- **Dead-code elimination:** nếu không quan sát/consume kết quả, JIT có thể tối ưu bỏ bớt phép tính.
-- **Bản thân instrumentation:** println/logging trong `compute` làm sai lệch tỷ lệ thời gian.
-- **Sample quá ít:** một lần đo không có độ phân tán và dễ dính outlier.
-- **Fork/Join scheduling:** n khác nhau và CPU cores khác nhau cho overhead khác nhau.
-- **Parallel interference:** nhiều benchmark chạy chung máy hoặc shared commonPool làm dữ liệu không ổn định.
+- **JIT warm-up:** first run loads classes, JIT-compiles hot code, and spawns worker threads.
+- **GC:** allocating task objects and arrays can trigger garbage collection.
+- **CPU frequency/thermals:** throttling, battery/power modes, background jobs.
+- **Thread pool creation:** timing `new ForkJoinPool` on one side and not the other compares the wrong thing.
+- **Data cache effects:** cold array reads differ from recently accessed arrays.
+- **Order bias:** always running sequential first and parallel second can give one side warm caches.
+- **Dead-code elimination:** if results go unused, JIT can optimize computations away.
+- **Instrumentation itself:** `println`/logging inside `compute` distorts timing ratios.
+- **Too few samples:** a single measurement has no variance info and easily catches an outlier.
+- **Fork/Join scheduling:** differing `n` and CPU core counts shift overhead.
+- **Parallel interference:** multiple benchmarks on the same host or shared `commonPool` destabilize timings.
 
-Vì vậy phải kiểm tra correctness **trước**, đo nhiều lần, warm-up, sử dụng đầu vào đại diện và báo điều kiện đo. Cho microbenchmark JVM, ưu tiên **JMH của OpenJDK**.
+Therefore verify correctness **first**, take multiple runs with warm-up, use representative inputs, and report conditions. For JVM microbenchmarks, prefer **OpenJDK JMH**.
 
-## 30. Cách đọc speedup đúng
+## 30. Reading Speedup Properly
 
-Gọi:
+Let:
 
-- `T_seq`: thời gian của thuật toán tuần tự.
-- `T_par`: thời gian của thuật toán song song với cùng input/semantics.
+- `T_seq`: runtime of the sequential algorithm.
+- `T_par`: runtime of the parallel algorithm with identical input and semantics.
 
-Định nghĩa:
+Definition:
 
 \[
 \text{speedup} = \frac{T_{\text{seq}}}{T_{\text{par}}}
 \]
 
-- `speedup > 1`: phiên bản song song nhanh hơn **trong phép đo ấy**.
-- `speedup = 1`: tương đương về thời gian đo.
-- `speedup < 1`: phiên bản song song chậm hơn.
-- `2.0×` nghĩa là `T_par` bằng một nửa `T_seq`, không phải "nhanh thêm 200%" theo mọi cách dùng ngôn ngữ.
+- `speedup > 1`: parallel version was faster **in that measurement**.
+- `speedup = 1`: equivalent measured time.
+- `speedup < 1`: parallel version was slower.
+- `2.0×` means `T_par` is half of `T_seq`, not "200% faster" under every phrasing convention.
 
-Ví dụ số **minh họa**, không phải benchmark của bài:
+**Illustrative** numeric examples, not benchmarks from this lesson:
 
-| T_seq | T_par | Speedup | Kết luận |
+| T_seq | T_par | Speedup | Conclusion |
 | --- | --- | --- | --- |
-| 100 ms | 50 ms | 2.0× | Parallel nhanh gấp đôi trong phép đo |
-| 100 ms | 100 ms | 1.0× | Ngang nhau |
-| 100 ms | 200 ms | 0.5× | Parallel chậm gấp đôi |
+| 100 ms | 50 ms | 2.0× | Parallel twice as fast in measurement |
+| 100 ms | 100 ms | 1.0× | Equal |
+| 100 ms | 200 ms | 0.5× | Parallel twice as slow |
 
-Đừng lấy số từ máy người khác làm performance guarantee. Điều quan trọng là đo dưới điều kiện thực tế và trả lời vì sao parallel nhanh/chậm với kích thước đó.
+Never treat numbers from someone else's machine as a performance guarantee. What matters is measuring under real conditions and explaining why parallel runs faster or slower at that scale.
 
-### 30.1. Amdahl's Law: phần tuần tự giới hạn speedup
+### 30.1. Amdahl's Law: The Sequential Fraction Caps Speedup
 
-Nếu tỷ lệ `s` của công việc bắt buộc tuần tự, và phần còn lại chạy trên `p` workers lý tưởng, giới hạn tham khảo:
+If a fraction `s` of work is inherently sequential and the rest runs across `p` ideal workers, reference bound:
 
 \[
 S(p) \leq \frac{1}{s + (1-s)/p}
 \]
 
-Ví dụ nếu 20% thời gian không thể song song hóa, ngay cả vô hạn workers cũng không vượt mức xấp xỉ 5× trong mô hình lý tưởng. Trong thực tế còn có overhead fork/join, synchronization, cache/memory bandwidth và cost combine, khiến speedup nhỏ hơn.
+For instance, if 20% of time cannot be parallelized, even infinite workers cannot exceed roughly 5× in the ideal model. In reality, fork/join overhead, synchronization, cache/memory bandwidth, and combine costs reduce speedup further.
 
-Không dùng Amdahl như công thức tiên đoán chính xác timing; nó chỉ giải thích vì sao thêm threads không bảo đảm tăng tốc tuyến tính.
+Do not use Amdahl's Law as an exact runtime predictor; it simply explains why adding threads does not guarantee linear speedup.
 
-## 31. Ví dụ 14 — Đo thăm dò có warm-up và median
+## 31. Example 14 — Exploratory Timing with Warm-up and Median
 
-Để quan sát ý tưởng, chương trình sau:
+To illustrate the idea, the next program:
 
-1. Tạo một input có seed cố định **ngoài vùng đo**.
-2. Tạo một ForkJoinPool dùng lại nhiều lần.
-3. Xác nhận kết quả tuần tự/song song khớp.
-4. Warm-up cả hai implementation.
-5. Thu 13 lượt đo, đảo thứ tự sequential/parallel theo lượt.
-6. Lấy **median** thay vì coi một phép đo duy nhất là chân lý.
-7. Báo `speedup = medianSeqNs / medianParNs`.
+1. Creates a fixed-seed input **outside timed sections**.
+2. Creates one `ForkJoinPool` and reuses it across iterations.
+3. Verifies sequential and parallel results match.
+4. Warms up both implementations.
+5. Collects 13 measurements, alternating sequential/parallel order per round.
+6. Computes the **median** instead of trusting a single measurement.
+7. Reports `speedup = medianSeqNs / medianParNs`.
 
-**Đây vẫn chỉ là đo thăm dò, không thay JMH.**
+**This is still exploratory timing, not a substitute for JMH.**
 
-Tạo `TimingExplorationDemo.java`:
+Create `TimingExplorationDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -1784,42 +1784,42 @@ javac -encoding UTF-8 --release 17 TimingExplorationDemo.java
 java TimingExplorationDemo
 ~~~
 
-**Dạng stdout** (ba giá trị thời gian và speedup **khác nhau theo máy/lần chạy**):
+**Stdout shape** (the three timing/speedup numbers **vary by machine and run**):
 
 ~~~text
 correct=true
 rounds=13
-medianSequentialNs=<số nanosecond đo được>
-medianParallelNs=<số nanosecond đo được>
-speedupSequentialOverParallel=<tỷ số đo được>
+medianSequentialNs=<measured nanoseconds>
+medianParallelNs=<measured nanoseconds>
+speedupSequentialOverParallel=<measured ratio>
 ~~~
 
-Các dấu ngoặc nhọn chỉ mô tả phần **giá trị biến thiên**, không phải output cố định của Java. Một lượt chạy thực tế đã cho `correct=true` và `rounds=13`; số timing không được xem là định mức hoặc tiêu chuẩn.
+Angle brackets indicate **variable values**, not fixed Java output. An actual run produced `correct=true` and `rounds=13`; timing numbers must never be treated as a benchmark baseline or standard.
 
-**Cảnh báo về benchmark này:** Việc dùng biến `volatile sink`, warm-up và median giúp nhìn thấy một số vấn đề, nhưng không kiểm soát đầy đủ JIT, dead-code elimination, measurement harness, fork JVMs, GC, interference, pinning, perf counters hoặc statistical significance. Khi cần báo cáo performance, dùng **JMH** và review code benchmark riêng.
+**Warning about this benchmark:** Using `volatile sink`, warm-up, and median mitigates some issues, yet does not fully control JIT, dead-code elimination, measurement harness bias, forked JVMs, GC, interference, pinning, perf counters, or statistical significance. When reporting performance, use **JMH** and review benchmark code independently.
 
-## 32. JMH: chuẩn tốt hơn cho JVM microbenchmark
+## 32. JMH: A Better Standard for JVM Microbenchmarks
 
-**JMH (Java Microbenchmark Harness)** là dự án OpenJDK giúp đo các method Java/JVM với warm-up, measurement iterations, forks, state setup và các công cụ giảm sai lệch. Đây là **công cụ hiện hành**, không phải phần API chuẩn của `java.base`; muốn chạy JMH phải thêm dependency và annotation processor của project JMH.
+**JMH (Java Microbenchmark Harness)** is an OpenJDK project for measuring Java/JVM methods with proper warm-up, measurement iterations, forks, state setup, and bias-reduction tools. It is a **current tool**, not part of `java.base`; running JMH requires adding JMH dependencies and its annotation processor in a project.
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng **JMH fixture** với input tạo trong `@Setup`, **không** sinh random trong mỗi lời gọi benchmark trừ khi random là workload cần đo.
-2. Tạo cả benchmark sequential và parallel nhận đầu vào tương đương.
-3. Dùng `@Param` để quét size/threshold/parallelism, thay vì chọn một điểm.
-4. Cấu hình `@Warmup`, `@Measurement`, `@Fork` và output mode phù hợp.
-5. Trả kết quả hoặc dùng `Blackhole.consume(...)` để chống loại bỏ tính toán.
-6. Với phép sort, chuẩn bị bản sao cho mỗi invocation theo lifecycle phù hợp, tránh lần sau đo mảng đã sorted.
-7. Nếu dùng pool riêng, tạo ở state setup và shutdown ở teardown **ngoài đoạn đo**, trừ khi mục tiêu thật sự là đo cả chi phí tạo pool.
-8. Chạy benchmark trên môi trường đủ ổn định, không coi một lượt là kết luận.
-9. Đối chiếu correctness với test suite **riêng**, đừng cố thay unit test bằng JMH.
-10. Report Java version, CPU cores, OS, heap/GC, data generation, benchmark mode, task threshold, score/error và số forks.
+1. Use **JMH fixtures** with inputs created in `@Setup`, **not** generating random data inside every benchmark invocation unless random generation is what you intend to measure.
+2. Write both sequential and parallel benchmarks receiving equivalent inputs.
+3. Use `@Param` to sweep size/threshold/parallelism rather than picking a single point.
+4. Configure `@Warmup`, `@Measurement`, `@Fork`, and appropriate output modes.
+5. Return results or pass them to `Blackhole.consume(...)` to prevent dead-code elimination.
+6. For sorting, supply fresh clones per invocation at the appropriate lifecycle level so later calls do not sort already-sorted arrays.
+7. If using a private pool, create it in setup and shut it down in teardown **outside the measured code**, unless pool-creation cost is explicitly what is measured.
+8. Run benchmarks in a stable environment; never conclude from one run.
+9. Verify correctness with a **separate** test suite; do not try to replace unit tests with JMH.
+10. Report Java version, CPU cores, OS, heap/GC, data generation, benchmark mode, task threshold, score/error, and fork counts.
 
-Nguồn chính thức: [OpenJDK JMH trên GitHub](https://github.com/openjdk/jmh) và [OpenJDK Code Tools](https://openjdk.org/projects/code-tools/jmh).
+Official sources: [OpenJDK JMH on GitHub](https://github.com/openjdk/jmh) and [OpenJDK Code Tools](https://openjdk.org/projects/code-tools/jmh).
 
-### 32.1. Mẫu setup JMH dành cho người đã dùng Maven
+### 32.1. Sample JMH Setup for Maven Users
 
-Theo hướng dẫn project JMH, có thể bootstrap một project benchmark riêng bằng Maven archetype. Các lệnh bên dưới **không phải lệnh javac cho 14 chương trình của bài** và cần Maven/JMH tải từ repositories.
+Per JMH project instructions, you can bootstrap a separate benchmark project using a Maven archetype. The commands below **are not javac commands for the 14 lesson programs** and require Maven/JMH downloads from repositories.
 
 ~~~bash
 mvn archetype:generate -DinteractiveMode=false -DarchetypeGroupId=org.openjdk.jmh -DarchetypeArtifactId=jmh-java-benchmark-archetype -DgroupId=org.sample -DartifactId=forkjoin-bench -Dversion=1.0
@@ -1829,11 +1829,11 @@ mvn clean verify
 java -jar target/benchmarks.jar
 ~~~
 
-Đây là quy trình **tham khảo**, không tuyên bố đã chạy Maven/JMH trong kiểm thử Java 17 ở bài này. Khi viết JMH classes, cần imports `org.openjdk.jmh.annotations.*` và dependency/annotation processing tương ứng. Không tự đoán version dependency hiện hành; dùng phiên bản JMH phù hợp được xác minh tại project chính thức.
+This is a **reference workflow**, not claiming Maven/JMH was executed in this lesson's Java 17 verification. When writing JMH classes, import `org.openjdk.jmh.annotations.*` and configure dependencies/annotation processing. Do not guess current dependency versions; check the latest verified JMH version at the official project.
 
-### 32.2. Kết luận hiệu năng phải có điều kiện
+### 32.2. Performance Claims Must State Their Conditions
 
-Một báo cáo tốt không chỉ viết "parallel nhanh hơn 3 lần". Nó nên trình bày:
+A good report never simply says "parallel is 3× faster." It should present:
 
 ~~~text
 Input shape:      int[] random, seeded, length = ...
@@ -1851,212 +1851,212 @@ Speedup:          T_seq/T_par for comparable latency measurements
 Limitations:      GC/cache/contention/CPU load/variance
 ~~~
 
-Đây là **mẫu report**, các dấu ba chấm là những trường ứng dụng phải đo/điền từ JMH, không phải dữ liệu giả định.
+This is a **report template**; ellipses represent fields the application must measure and populate from JMH, not fabricated numbers.
 
-## 33. Test tính đúng có thể tìm được race condition không?
+## 33. Can Correctness Tests Find Race Conditions?
 
-Có thể tìm được **một số** race nhưng không bảo đảm không tồn tại race. Fork/Join thường an toàn hơn khi mỗi task:
+They can catch **some** races, yet cannot prove the total absence of races. Fork/Join is usually much safer when each task:
 
-- Đọc immutable input.
-- Chỉ truy cập `[lo,hi)` của mình nếu có mutation.
-- Trả partial result riêng thay vì ghi vào shared `int total`.
-- Chờ child qua `join()` trước khi combine.
-- Tránh dùng chung mutable `ArrayList`, `HashMap` và counters không đồng bộ.
-- Không tạo dependency có chu kỳ.
-- Không thay đổi input cùng lúc từ thread ngoài pool.
-- Xử lý exception/cancellation có policy rõ.
+- Reads immutable input.
+- Touches only its own `[lo,hi)` when mutating.
+- Returns its own partial result instead of writing a shared `int total`.
+- Awaits children via `join()` before combining.
+- Avoids sharing mutable `ArrayList`, `HashMap`, or unsynchronized counters.
+- Avoids creating cyclic dependencies.
+- Never has inputs mutated concurrently by threads outside the pool.
+- Handles exceptions and cancellation with an explicit policy.
 
-Ví dụ sai:
+Faulty example:
 
 ~~~java
-// Mã minh họa sai: nhiều worker ghi shared total không đồng bộ.
+// Faulty illustrative code: multiple workers write shared total unsynchronized.
 sharedTotal += partialSum;
 ~~~
 
-Kết quả có thể **thỉnh thoảng** trùng baseline rồi lại sai trong một lần chạy khác. Đừng bắt đầu từ `Thread.sleep` để “chữa” race. Hãy thiết kế reduce với return values rồi join, hoặc dùng cấu trúc đồng bộ thích hợp khi nghiệp vụ thật sự cần shared state.
+The result may **occasionally** match the baseline and then fail on a subsequent run. Never try `Thread.sleep` to "fix" a race. Design reductions with return values and join, or use proper synchronized structures when shared state is truly required.
 
-### 33.1. Tách lỗi thuật toán và lỗi lịch chạy
+### 33.1. Separating Algorithm Bugs from Scheduling Bugs
 
-- Nếu kết quả sai **cùng một cách** bất kể parallelism, thường kiểm tra split/loop/combine.
-- Nếu sai **không ổn định**, đặc biệt khi tăng threads, xem xét shared mutable state và memory visibility.
-- Nếu chỉ khác với `double` khi grouping thay đổi, xem xét rounding và numerical semantics trước khi gán lỗi race.
-- Nếu chỉ sai trên empty/singleton, kiểm tra base case.
-- Nếu chỉ sai với length lẻ, kiểm tra mid/off-by-one.
-- Nếu chỉ sai với MAX/MIN, kiểm tra overflow và sentinel.
-- Nếu chỉ sai sau nhiều rounds benchmark, kiểm tra có sử dụng lại mảng **đã bị mutate** hay không.
+- If the result is wrong **the exact same way** regardless of parallelism, inspect split/loop/combine logic.
+- If errors are **intermittent**, especially as threads increase, inspect shared mutable state and memory visibility.
+- If differences only appear on `double` when grouping changes, check rounding and numerical semantics before blaming a race.
+- If errors appear only on empty/singleton inputs, inspect the base case.
+- If errors appear only on odd lengths, check `mid` and off-by-one bounds.
+- If errors appear only on `MAX/MIN`, check overflow and sentinels.
+- If errors appear only after multiple benchmark rounds, check whether a **mutated** array is being reused.
 
-## 34. Lựa chọn thuật toán để benchmark công bằng
+## 34. Choosing Algorithms for Fair Benchmarks
 
-Không nên đo một bản làm việc khác bản còn lại. Ví dụ:
+Do not compare two implementations doing different work. For example:
 
-| So sánh | Công bằng khi nào? |
+| Comparison | When Is It Fair? |
 | --- | --- |
-| Vòng for sum vs RecursiveTask sum | Cùng input, cùng kiểu số, cùng overflow semantics |
-| `Arrays.sort` vs `Arrays.parallelSort` | Hai mảng mới copy từ một input gốc, cùng comparator |
-| Sequential histogram vs Fork/Join histogram | Cùng số bins và cách xử lý signed byte |
-| Sequential transform vs RecursiveAction | Hai bản sao riêng, cùng phép biến đổi |
-| Prime count loop vs RecursiveTask | Cùng miền [from,to), cùng primality semantics |
-| Sequential stream vs parallel stream | Pipeline tương đương, stateless, associative |
-| Double sum | Xác định loại equivalence trước: exact vs tolerance |
-| Custom ForkJoinPool vs commonPool | Ghi nhận pool/parallelism khác nhau và workloads chia sẻ |
+| For-loop sum vs. RecursiveTask sum | Same input, same numeric types, same overflow semantics |
+| `Arrays.sort` vs. `Arrays.parallelSort` | Two fresh copies of the same original input, same comparator |
+| Sequential histogram vs. Fork/Join histogram | Same bin count and signed-byte handling |
+| Sequential transform vs. RecursiveAction | Two separate copies, same transformation |
+| Prime count loop vs. RecursiveTask | Same `[from,to)` range, same primality semantics |
+| Sequential stream vs. parallel stream | Equivalent stateless associative pipeline |
+| Double sum | Define equivalence type first: exact vs. tolerance |
+| Custom ForkJoinPool vs. commonPool | Document differing pool/parallelism and shared workloads |
 
-Một số lựa chọn optimization có thể làm thay semantics: approximation, bỏ phần tử, đổi algorithm từ exact sang probabilistic hoặc dùng integer arithmetic không cùng overflow policy. Nếu vậy, đó là **bài toán khác**, không nên tính speedup như hai triển khai tương đương mà không giải thích trade-off.
+Some optimizations alter semantics: approximations, sampling/skipping elements, switching exact to probabilistic algorithms, or changing integer overflow policies. Those solve a **different problem**, and should not be compared as equivalent speedups without explaining the trade-off.
 
-## 35. Những sai lầm thường gặp khi so sánh
+## 35. Common Mistakes When Comparing
 
-| Sai lầm | Vì sao sai | Hướng xử lý |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Chỉ so thời gian, không so kết quả | Song song có thể trả sai mà vẫn “nhanh” | Assertions trước benchmarking |
-| Dùng một input bị mutate hai lần | Hai thuật toán nhận dữ liệu khác | Clone/input reset |
-| Dùng `a==b` cho mảng | So tham chiếu, không so content | `Arrays.equals` |
-| Chỉ so checksum/tổng cho sort | Có thể hoán vị sai mà tổng vẫn giống | So từng phần tử |
-| Không test mảng rỗng | Dễ bỏ sót base case | Empty/singleton cases |
-| Chỉ test mảng dài chẵn | Che off-by-one với odd mid | Test 3,7,31... |
-| Không test âm/MAX/MIN | Có thể sai sentinel hoặc overflow | Boundary fixtures |
-| Cùng bug trong oracle và parallel | False confidence | Oracle đơn giản/độc lập |
-| Dùng `double==double` vô điều kiện | Grouping làm tròn khác | Định nghĩa numerical equivalence |
-| Dùng tolerance quá lớn | Che sai nghiêm trọng | Domain-specific error budget |
-| Bỏ qua NaN/Infinity/signed zero | Kết quả đặc biệt có semantics khác | Test special cases |
-| Fork task nhưng quên join | Đọc kết quả khi chưa sẵn | Join/invokeAll đúng |
-| Ghi chung `int total` | Data race | Reduce partial values |
-| Gọi pool.invoke một lần rồi kết luận nhanh | JIT/GC/scheduling nhiễu | Warm-up/JMH |
-| So sau khi in log trong leaf | Logging chi phối timing | Không log trong phép đo |
-| Tạo pool cho mỗi task | Overhead không liên quan workload | Tái dùng pool |
-| Sinh random trong vùng đo | Đo thêm random generator | Setup ngoài measurement |
-| Chạy sequential luôn trước | Cache/order bias | JMH hoặc đảo thứ tự có kiểm soát |
-| Không consume result | JIT có thể tối ưu bỏ tính toán | JMH Blackhole/return |
-| Một seed duy nhất | Thiếu khả năng bắt edge cases | Matrix + nhiều seeds |
-| Chọn threshold sau một lần đo | Overfit nhiễu | Sweep + thống kê |
-| Dùng commonPool đang bị app khác tải | Không cùng điều kiện | Isolate/ghi nhận contention |
-| Chỉ report speedup, không có đơn vị | Khó tái lập | Report mode, units, errors, hardware |
-| Kết luận parallel luôn nhanh hơn | Overhead có thể cao | Benchmark mỗi workload |
+| Comparing time without comparing results | Parallel can be wrong yet "fast" | Assert correctness before benchmarking |
+| Reusing a mutated input twice | Both algorithms see different inputs | Clone / reset input |
+| Using `a==b` on arrays | Compares references, not contents | `Arrays.equals` |
+| Checking only checksum/sum for sort | Wrong permutation can keep same sum | Compare element by element |
+| Skipping empty arrays | Easily hides base-case bugs | Empty/singleton cases |
+| Testing only even lengths | Hides off-by-one bugs at odd `mid` | Test 3, 7, 31... |
+| Skipping negatives/MAX/MIN | Can break sentinels or overflow | Boundary fixtures |
+| Sharing the same bug in oracle and parallel | False confidence | Simple, independent oracle |
+| Unconditional `double==double` | Different grouping changes rounding | Define numerical equivalence |
+| Setting overly huge tolerances | Masks real errors | Domain-specific error budget |
+| Ignoring NaN/Infinity/signed zero | Special values have distinct semantics | Test special cases |
+| Forking tasks and forgetting to join | Reads unready results | Proper join/invokeAll |
+| Writing shared `int total` | Data race | Reduce partial values |
+| Calling `pool.invoke` once and declaring speedup | JIT/GC/scheduling noise | Warm-up / JMH |
+| Timing with logging inside leaves | Logging dominates runtime | No logging in timed code |
+| Creating a pool per task | Unrelated setup overhead | Reuse pool |
+| Generating random inputs inside timed code | Measures RNG overhead | Setup outside measurement |
+| Always running sequential first | Cache/order bias | JMH or controlled alternation |
+| Not consuming results | JIT may eliminate computation | JMH Blackhole / return |
+| Using only one seed | Misses edge cases | Matrix + multiple seeds |
+| Picking threshold from one run | Overfits noise | Sweep + statistics |
+| Measuring loaded `commonPool` | Unfair contention | Isolate or document contention |
+| Reporting speedup without units | Unreproducible | Report mode, units, errors, hardware |
+| Concluding parallel is always faster | Overhead can be high | Benchmark each workload |
 
-## 36. Checklist trước khi công bố thuật toán song song tốt hơn
+## 36. Checklist Before Declaring a Parallel Algorithm Better
 
 **Correctness**
 
-1. Có oracle tuần tự đơn giản, độc lập?
-2. Có dùng **cùng data** và cùng semantics?
-3. Có test empty/singleton/odd/duplicates/negative/MAX/MIN?
-4. Có kiểm tra tất cả phần tử/bin, không chỉ checksum?
-5. Có verify input preservation hoặc mutation expected?
-6. Có thử nhiều seeds, sizes và thresholds?
-7. Có test overflow và giá trị không hợp lệ?
-8. Có bảo đảm split ranges không chồng lấn và không thiếu?
-9. Có xử lý exceptions từ leaf/child/root?
-10. Có hiểu floating-point grouping không luôn exact?
-11. Có test race với nhiều parallelism và repeated runs?
-12. Có regression fixture khi tìm thấy một case sai?
+1. Is there a simple, independent sequential oracle?
+2. Do both use the **same data** and same semantics?
+3. Are empty/singleton/odd/duplicates/negative/MAX/MIN tested?
+4. Are all elements/bins verified, not just a checksum?
+5. Is input preservation or expected mutation verified?
+6. Have multiple seeds, sizes, and thresholds been tested?
+7. Are overflow and invalid values tested?
+8. Are split ranges guaranteed non-overlapping and gap-free?
+9. Are exceptions from leaves/children/root handled?
+10. Is it understood that floating-point grouping is not always exact?
+11. Are race tests run across multiple parallelism levels and repetitions?
+12. Are regression fixtures saved whenever a bug is found?
 
 **Performance**
 
-13. Có cùng workload, cùng input shape và data layout?
-14. Có tách generation/setup/clone/pool creation khỏi vùng đo khi phù hợp?
-15. Có warm-up và nhiều phép đo/forks?
-16. Có dùng JMH cho microbenchmark nghiêm túc?
-17. Có consume kết quả để không bị dead-code elimination?
-18. Có tránh logging, assertions và I/O trong timed compute?
-19. Có kiểm soát CPU load và common pool contention?
-20. Có ghi rõ heap/GC/JDK/OS/CPU/parallelism?
-21. Có sweep threshold và số workers?
-22. Có xét overhead combine, allocations, work stealing?
-23. Có báo median/score và độ biến thiên, không chỉ một con số?
-24. Có baseline tuần tự và speedup tính cùng đơn vị?
-25. Có kết luận **cho workload đo** thay vì khái quát mọi ứng dụng?
+13. Do both share the same workload, input shape, and data layout?
+14. Are generation/setup/cloning/pool creation separated from timed sections where appropriate?
+15. Are warm-up and multiple measurements/forks included?
+16. Is JMH used for serious microbenchmarks?
+17. Are results consumed to prevent dead-code elimination?
+18. Are logging, assertions, and I/O excluded from timed compute?
+19. Are CPU load and common pool contention controlled?
+20. Are heap/GC/JDK/OS/CPU/parallelism documented?
+21. Have threshold and worker counts been swept?
+22. Have combine overhead, allocations, and work stealing been accounted for?
+23. Are median/score and variance reported, not a single number?
+24. Are sequential baseline and speedup computed in matching units?
+25. Are conclusions scoped **to the measured workload** rather than overgeneralized?
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-Check Questions
 
-**1.** Vì sao phải so tính đúng trước timing?  
-**Đáp án:** Bản song song có thể sai nhưng nhanh; timing khi sai không có ý nghĩa.
+**1.** Why verify correctness before timing?  
+**Answer:** A parallel version can be wrong yet fast; timing broken code is meaningless.
 
-**2.** Reference oracle tốt cho sum là gì?  
-**Đáp án:** Vòng for đơn giản, độc lập với Fork/Join split tree.
+**2.** What makes a good reference oracle for sum?  
+**Answer:** A simple `for` loop independent of the Fork/Join split tree.
 
-**3.** Dùng `a==b` cho hai `int[]` có đúng không?  
-**Đáp án:** Không; dùng `Arrays.equals`.
+**3.** Is `a==b` valid for comparing two `int[]` arrays?  
+**Answer:** No; use `Arrays.equals`.
 
-**4.** Muốn biết index khác đầu tiên dùng API nào?  
-**Đáp án:** `Arrays.mismatch` (Java 9+).
+**4.** Which API reveals the first differing index?  
+**Answer:** `Arrays.mismatch` (Java 9+).
 
-**5.** Vì sao phải clone mảng trước sort comparison?  
-**Đáp án:** Bởi sort thay input tại chỗ; hai bản phải nhận data ban đầu tương đương.
+**5.** Why clone arrays before comparing sorts?  
+**Answer:** Because sorting mutates in place; both implementations must start with equivalent data.
 
-**6.** Phân hoạch [lo,hi) tại mid cần thỏa điều gì?  
-**Đáp án:** [lo,mid) và [mid,hi) không giao nhau, hợp bằng đoạn cha, cùng bảo đảm tiến triển.
+**6.** What must partitioning `[lo,hi)` at `mid` satisfy?  
+**Answer:** `[lo,mid)` and `[mid,hi)` are disjoint, their union equals the parent slice, and progress is guaranteed.
 
-**7.** Vì sao kiểm tra n=7 có ích?  
-**Đáp án:** Dữ liệu lẻ giúp bắt off-by-one ở split.
+**7.** Why is testing `n=7` helpful?  
+**Answer:** Odd lengths help catch off-by-one bugs during splitting.
 
-**8.** Threshold đổi có nên làm đổi tổng nguyên hợp lệ?  
-**Đáp án:** Không; nếu đổi phải điều tra logic/overflow/race.
+**8.** Should changing threshold alter a valid integer sum?  
+**Answer:** No; if it changes, investigate logic, overflow, or races.
 
-**9.** Một kết quả test bằng nhau có chứng minh không có race?  
-**Đáp án:** Không.
+**9.** Does one passing equality test prove there are no races?  
+**Answer:** No.
 
-**10.** Dùng `sharedTotal += partial` an toàn không?  
-**Đáp án:** Không nếu nhiều workers ghi mà không đồng bộ.
+**10.** Is `sharedTotal += partial` safe?  
+**Answer:** No, if multiple workers write without synchronization.
 
-**11.** Histogram nên kiểm tra gì ngoài tổng?  
-**Đáp án:** Toàn bộ 256 bins và input length.
+**11.** What should a histogram test verify besides total count?  
+**Answer:** All 256 bins and input length.
 
-**12.** Maximum của mảng rỗng là 0 đúng không?  
-**Đáp án:** Không; có thể dùng `OptionalInt.empty()`.
+**12.** Is the maximum of an empty array 0?  
+**Answer:** No; `OptionalInt.empty()` can be used.
 
-**13.** Vì sao tổng double song song có thể khác tuần tự?  
-**Đáp án:** Thứ tự nhóm phép cộng khác, floating-point rounding không có tính kết hợp chính xác.
+**13.** Why can a parallel `double` sum differ from sequential?  
+**Answer:** Different addition groupings; floating-point rounding is not strictly associative.
 
-**14.** Dung sai 1.0 có dùng cho mọi double comparisons được không?  
-**Đáp án:** Không; phải định nghĩa từ miền dữ liệu.
+**14.** Can a `1.0` tolerance be used for all double comparisons?  
+**Answer:** No; tolerance must come from the problem domain.
 
-**15.** JMH là gì?  
-**Đáp án:** Java Microbenchmark Harness của OpenJDK, hỗ trợ đo JVM microbenchmarks có kiểm soát hơn.
+**15.** What is JMH?  
+**Answer:** OpenJDK's Java Microbenchmark Harness for controlled JVM microbenchmarking.
 
-**16.** `System.nanoTime()` đo một lần có chứng minh speedup không?  
-**Đáp án:** Không; bị ảnh hưởng bởi JIT, GC, warm-up, cache, scheduling...
+**16.** Does one `System.nanoTime()` call prove speedup?  
+**Answer:** No; affected by JIT, GC, warm-up, cache, scheduling, etc.
 
-**17.** Speedup tính thế nào?  
-**Đáp án:** `T_seq / T_par` với hai thời gian tương đương.
+**17.** How is speedup calculated?  
+**Answer:** `T_seq / T_par` using comparable timings.
 
-**18.** Speedup 0.5× nghĩa gì?  
-**Đáp án:** Bản song song mất thời gian gấp đôi bản tuần tự theo phép đo.
+**18.** What does a speedup of `0.5×` mean?  
+**Answer:** The parallel version took twice as long as the sequential version in that measurement.
 
-**19.** Có nên tạo ForkJoinPool trong mỗi compute?  
-**Đáp án:** Không; nên quản lý pool theo vòng đời ứng dụng.
+**19.** Should a `ForkJoinPool` be created inside every `compute`?  
+**Answer:** No; manage pools at the application lifecycle level.
 
-**20.** Parallel stream có bắt buộc nhanh hơn stream thường?  
-**Đáp án:** Không.
+**20.** Are parallel streams guaranteed faster than regular streams?  
+**Answer:** No.
 
-**21.** `Arrays.parallelSort` có tự tạo song song cho mọi mảng nhỏ không?  
-**Đáp án:** Không đảm bảo.
+**21.** Does `Arrays.parallelSort` spawn parallel tasks for tiny arrays?  
+**Answer:** Not guaranteed.
 
-**22.** Overflow xử lý ra sao nếu cần tính chính xác?  
-**Đáp án:** `Math.addExact` hoặc `BigInteger` theo yêu cầu; kiểm tra intermediate overflow.
+**22.** How should overflow be handled when exact integers are required?  
+**Answer:** `Math.addExact` or `BigInteger` per requirements; watch out for intermediate overflow.
 
-**23.** Seed cố định có ích gì?  
-**Đáp án:** Giúp tái hiện failure với cùng input generation.
+**23.** Why are fixed seeds helpful?  
+**Answer:** They allow reproducing failures with the exact same generated input.
 
-**24.** Vì sao phải đo nhiều threshold?  
-**Đáp án:** Chi phí task overhead và độ song song thay theo granularity.
+**24.** Why measure multiple thresholds?  
+**Answer:** Task overhead and parallelism vary with granularity.
 
-**25.** Ba tiêu chí quan trọng nhất?  
-**Đáp án:** **Cùng semantics và data → so kết quả đầy đủ → benchmark có phương pháp**.
+**25.** What are the three most important criteria?  
+**Answer:** **Identical semantics and data → thorough output comparison → methodical benchmarking**.
 
-## 38. Tài liệu chính thức và đọc thêm
+## 38. Official Documentation and Further Reading
 
-- [Oracle Java SE 26 — ForkJoinPool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, invoke/submit, commonPool, parallelism và scheduling.
-- [Oracle Java SE 26 — ForkJoinTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): fork/join/invokeAll, exception/cancellation, tránh blocking.
-- [Oracle Java SE 26 — RecursiveTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html): compute trả giá trị, divide-and-conquer patterns.
-- [Oracle Java SE 26 — RecursiveAction](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveAction.html): compute void, thao tác trên các ranges độc lập.
-- [Oracle Java SE 26 — Arrays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): equals/mismatch/sort/parallelSort và parallelPrefix(double) caveat.
-- [Oracle Java SE 26 — SplittableRandom](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SplittableRandom.html): tạo input ngẫu nhiên có seed, không dùng làm nguồn bí mật bảo mật.
-- [Oracle Java SE 26 — OptionalInt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/OptionalInt.html): so sánh max với dữ liệu rỗng.
-- [Oracle Java SE 26 — Math](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): addExact/multiplyExact và overflow.
-- [Oracle Java SE 26 — BigInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html): phép toán số nguyên không giới hạn độ dài thông thường.
-- [Oracle Java SE 26 — Stream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): parallel reduction và side-effect-free pipeline.
-- [Oracle Java SE 26 — IntStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html): asLongStream, sum và parallel stream.
-- [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): get(timeout), cancellation và exception semantics.
+- [Oracle Java SE 26 — ForkJoinPool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, invoke/submit, commonPool, parallelism, and scheduling.
+- [Oracle Java SE 26 — ForkJoinTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): fork/join/invokeAll, exception/cancellation, avoiding blocking.
+- [Oracle Java SE 26 — RecursiveTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html): value-returning compute, divide-and-conquer patterns.
+- [Oracle Java SE 26 — RecursiveAction](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveAction.html): void compute, operations on disjoint ranges.
+- [Oracle Java SE 26 — Arrays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): equals/mismatch/sort/parallelSort and `parallelPrefix(double)` caveat.
+- [Oracle Java SE 26 — SplittableRandom](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SplittableRandom.html): seeded random input generation, not for cryptographic secrecy.
+- [Oracle Java SE 26 — OptionalInt](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/OptionalInt.html): comparing max on empty data.
+- [Oracle Java SE 26 — Math](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): addExact/multiplyExact and overflow.
+- [Oracle Java SE 26 — BigInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html): arbitrary-precision integer arithmetic.
+- [Oracle Java SE 26 — Stream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): parallel reduction and side-effect-free pipelines.
+- [Oracle Java SE 26 — IntStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html): asLongStream, sum, and parallel streams.
+- [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): get(timeout), cancellation, and exception semantics.
 - [OpenJDK — Java Microbenchmark Harness (JMH)](https://github.com/openjdk/jmh): benchmark annotations, warm-up, measurement, JVM forks, Maven archetype.
-- [Oracle Java SE 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): đối chiếu với API JDK 17 dùng trong các bài chạy thử.
-- [Oracle Java SE 7 — ForkJoinPool](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/ForkJoinPool.html): API bắt nguồn từ Java 7, không thay cho Javadoc hiện hành.
+- [Oracle Java SE 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): JDK 17 API reference used by the runnable programs.
+- [Oracle Java SE 7 — ForkJoinPool](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/ForkJoinPool.html): Java 7 API origin, not a substitute for current Javadoc.
 
-**Tóm tắt:** Khi chuyển một thuật toán sang Fork/Join, đừng bắt đầu bằng việc đo milliseconds. Xây **oracle tuần tự đáng tin**, tạo **cùng input**, so **toàn bộ kết quả và side effects**, thử input rỗng/âm/lẻ/lớn, nhiều thresholds và seeds. Phân biệt **khác biệt số thực do grouping** với lỗi race/logic. Chỉ khi correctness đã đạt yêu cầu mới **benchmark** bằng phương pháp phù hợp (ưu tiên JMH cho microbenchmarks), báo speedup với **điều kiện và độ biến thiên** rõ ràng.
+**Summary:** When migrating an algorithm to Fork/Join, do not start by timing milliseconds. Build a **reliable sequential oracle**, prepare **identical inputs**, compare **complete results and side effects**, and test empty, negative, odd-sized, and large inputs across multiple thresholds and seeds. Distinguish **floating-point grouping differences** from races or logic bugs. Only once correctness is rock solid should you **benchmark** with sound methodology (preferring JMH for microbenchmarks), reporting speedup with **explicit conditions and variance**.

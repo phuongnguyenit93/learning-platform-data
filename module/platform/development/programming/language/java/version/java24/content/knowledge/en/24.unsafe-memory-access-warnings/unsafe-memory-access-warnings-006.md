@@ -1,65 +1,65 @@
-# Thay truy cập bộ nhớ ngoài heap bằng Foreign Function and Memory API
+# Replacing Off-Heap Memory Access with the Foreign Function and Memory API
 
-## 1. Tại sao cần thay `sun.misc.Unsafe` trong Java 24?
+## 1. Why Must `sun.misc.Unsafe` Be Replaced in Java 24?
 
-Trước khi Java có API tiêu chuẩn để quản lý bộ nhớ ngoài heap (*off-heap memory*), nhiều thư viện hiệu năng cao sử dụng **`sun.misc.Unsafe`** để cấp phát, truy cập, sao chép và giải phóng bộ nhớ bằng địa chỉ thô. Cách này có thể giảm overhead trong một số workload, nhưng gây ra những rủi ro nghiêm trọng:
+Before Java had a standard API for managing off-heap memory, many high-performance libraries used **`sun.misc.Unsafe`** to allocate, access, copy, and free memory via raw addresses. While this approach could reduce overhead in certain workloads, it introduced severe risks:
 
-- Địa chỉ `long` **không tự lưu kích thước vùng nhớ**: có thể đọc/ghi ngoài ranh giới.
-- Không có vòng đời gắn với địa chỉ: dễ **quên `freeMemory`**, giải phóng hai lần hoặc truy cập sau khi đã giải phóng.
-- Các phép đọc/ghi không mô tả rõ **kiểu dữ liệu, alignment, byte order** hay quyền truy cập giữa các thread.
-- Mã dùng JDK internals khó bảo trì, có thể bị lỗi khi đổi JVM, hệ điều hành, kiến trúc hoặc JDK.
+- A `long` address **does not carry region size**: out-of-bounds reads/writes can occur.
+- No lifecycle is bound to the address: it is easy to **forget `freeMemory`**, double-free, or use-after-free.
+- Read/write calls do not explicitly specify **data type, alignment, byte order**, or cross-thread access rules.
+- Code relying on JDK internals is hard to maintain and can break when switching JVMs, operating systems, architectures, or JDK releases.
 
-**JEP 498 – Warn upon Use of Memory-Access Methods in `sun.misc.Unsafe`** có hiệu lực từ **JDK 24**: khi chương trình gọi lần đầu một **memory-access method** thuộc diện bị deprecate-for-removal, JVM phát **cảnh báo lúc chạy**. Các method ấy đã được **đánh dấu deprecated for removal từ JDK 23 (JEP 471)**. Tùy chọn launcher giúp quan sát hoặc chặn các lời gọi chưa được chuyển đổi.
+**JEP 498 – Warn upon Use of Memory-Access Methods in `sun.misc.Unsafe`** took effect in **JDK 24**: the first time a program calls a **memory-access method** marked deprecated-for-removal, the JVM emits a **runtime warning**. Those methods had been **marked deprecated for removal since JDK 23 (JEP 471)**. Launcher options allow observing or blocking unmigrated calls.
 
-**Đích thay thế cho off-heap memory là Foreign Function & Memory API (FFM)** trong package **`java.lang.foreign`**, đã là **API chính thức từ JDK 22 (JEP 454)**. Các lớp trọng tâm:
+**The replacement target for off-heap memory is the Foreign Function & Memory API (FFM)** in package **`java.lang.foreign`**, an **official API since JDK 22 (JEP 454)**. Core classes:
 
-- **`Arena`**: quản lý vòng đời và cấp phát vùng nhớ native.
-- **`MemorySegment`**: biểu diễn vùng bộ nhớ có kích thước, phạm vi sống và khả năng kiểm tra quyền truy cập.
-- **`ValueLayout`** và **`MemoryLayout`**: định nghĩa cách diễn giải dữ liệu và cấu trúc trong vùng nhớ.
+- **`Arena`**: manages lifecycle and allocation of native memory regions.
+- **`MemorySegment`**: represents a memory region with size, lifetime scope, and access-checking capabilities.
+- **`ValueLayout`** and **`MemoryLayout`**: define how data and structures in memory are interpreted.
 
-Đây là bài thuộc chương **Cảnh báo `sun.misc.Unsafe`** trong module **`JAVA_VERSION_JAVA24`**. Mục tiêu không phải “tắt warning” mà là **di chuyển đúng ngữ nghĩa, giữ tính an toàn và kiểm thử tương thích trên JDK mới**.
+This lesson belongs to the **`sun.misc.Unsafe` Warnings** chapter in module **`JAVA_VERSION_JAVA24`**. The goal is not to "turn off warnings," but to **migrate with accurate semantics, preserve safety, and test compatibility on newer JDKs**.
 
-### Trạng thái phiên bản, cập nhật tháng 11/2026
+### Version Status, Updated November 2026
 
-| JDK | Trạng thái | Cách áp dụng hiện nay |
+| JDK | Status | Current practical guidance |
 | --- | --- | --- |
-| **JDK 22** | **JEP 454** chuẩn hóa FFM | `Arena`/`MemorySegment` đã là API tiêu chuẩn, không cần preview. |
-| **JDK 23** | **JEP 471** deprecate-for-removal các memory-access methods của `sun.misc.Unsafe` | Bắt đầu migration, không viết thêm lời gọi Unsafe bị đánh dấu. |
-| **JDK 24** | **JEP 498** phát cảnh báo runtime lần đầu; `warn` mặc định | Dùng `debug` để tìm call sites và `deny` trong kiểm thử; chuyển off-heap sang FFM. |
-| **JDK 25–27** | Chính sách cảnh báo vẫn duy trì, `warn` vẫn mặc định theo tài liệu JDK 27 | Không phụ thuộc phương thức đã bị đánh dấu removal; kiểm thử `deny` định kỳ. |
-| **JDK tương lai** | Kế hoạch thay đổi sang `deny` rồi loại bỏ phương thức liên quan | **Không coi việc loại bỏ đã xảy ra trong JDK 24–27**; chuẩn bị trước. |
+| **JDK 22** | **JEP 454** standardizes FFM | `Arena`/`MemorySegment` are standard APIs, no preview needed. |
+| **JDK 23** | **JEP 471** deprecates `sun.misc.Unsafe` memory-access methods for removal | Begin migration; write no new flagged Unsafe calls. |
+| **JDK 24** | **JEP 498** emits runtime warning on first use; `warn` default | Use `debug` to find call sites and `deny` in tests; migrate off-heap to FFM. |
+| **JDK 25–27** | Warning policy remains active; `warn` remains default per JDK 27 docs | Do not rely on methods marked for removal; run `deny` tests regularly. |
+| **Future JDK** | Plans to move to `deny` and then remove affected methods | **Do not treat removal as having occurred in JDK 24–27**; prepare ahead. |
 
-> JDK 24 là bản non-LTS cũ; với dự án mới cần hỗ trợ lâu dài, chọn JDK còn được hỗ trợ (ví dụ JDK 25 LTS) và kiểm tra chính xác bản phân phối/runtime. Bài sử dụng **API FFM đã chuẩn hóa**, không lấy lại `ResourceScope`, `MemoryAddress` hoặc `MemorySegment.allocateNative(...)` từ những vòng incubator/preview đã lỗi thời.
+> JDK 24 is an older non-LTS release; for new projects needing long-term support, choose a supported JDK (such as JDK 25 LTS) and verify the exact distribution/runtime. This lesson uses the **standardized FFM API**, not obsolete `ResourceScope`, `MemoryAddress`, or `MemorySegment.allocateNative(...)` from older incubator/preview rounds.
 
-## 2. Phân biệt `Unsafe`, FFM và JNI
+## 2. Distinguishing `Unsafe`, FFM, and JNI
 
-`sun.misc.Unsafe` nằm trong module **`jdk.unsupported`**, là API nội bộ, không thuộc API Java SE được bảo đảm ổn định. **JEP 498 chỉ nhắm đến nhóm memory-access methods** (ví dụ `allocateMemory`, `freeMemory`, `getInt`/`putInt` dạng địa chỉ, `copyMemory`, các truy cập trường bằng offset), **không có nghĩa toàn bộ class `Unsafe` đã bị xóa trong Java 24**.
+`sun.misc.Unsafe` resides in the **`jdk.unsupported`** module and is an internal API outside the stable Java SE contract. **JEP 498 targets only the memory-access methods group** (e.g., `allocateMemory`, `freeMemory`, address-based `getInt`/`putInt`, `copyMemory`, offset-based field accesses), **not meaning the entire `Unsafe` class was removed in Java 24**.
 
-| Mục đích | Cách cũ/phụ thuộc internals | Cách hiện hành nên chọn |
+| Purpose | Legacy / internal-dependent approach | Current preferred approach |
 | --- | --- | --- |
-| Cấp phát **off-heap bytes** | `Unsafe.allocateMemory(...)` | `Arena.allocate(...)` trả về `MemorySegment` |
-| Đọc/ghi kiểu primitive ở địa chỉ | `Unsafe.getInt(address)`, `putLong(address, ...)` | `segment.get(...)` / `segment.set(...)` với `ValueLayout` |
-| Truy cập phần tử kiểu `int` | Tự tính `base + index × 4` | `segment.getAtIndex(ValueLayout.JAVA_INT, index)` |
-| Sao chép bộ nhớ | `Unsafe.copyMemory(...)` | `MemorySegment.copy(...)` hoặc `copyFrom(...)` |
-| Khởi tạo vùng bằng một giá trị | `Unsafe.setMemory(...)` | `segment.fill((byte) value)` |
-| Giải phóng bộ nhớ | `Unsafe.freeMemory(address)` | `arena.close()` qua `try-with-resources` |
-| Field Java và atomic/CAS | `objectFieldOffset` và `compareAndSwap...` | **`VarHandle`**, `AtomicInteger` hoặc primitive concurrency phù hợp |
-| Gọi thư viện native/C ABI | JNI hoặc API riêng | FFM **`Linker`** và `SymbolLookup` khi cần, với chính sách native access |
+| Allocate **off-heap bytes** | `Unsafe.allocateMemory(...)` | `Arena.allocate(...)` returning a `MemorySegment` |
+| Read/write primitive types at address | `Unsafe.getInt(address)`, `putLong(address, ...)` | `segment.get(...)` / `segment.set(...)` with `ValueLayout` |
+| Access `int`-typed elements | Manually calculate `base + index × 4` | `segment.getAtIndex(ValueLayout.JAVA_INT, index)` |
+| Copy memory | `Unsafe.copyMemory(...)` | `MemorySegment.copy(...)` or `copyFrom(...)` |
+| Fill region with a byte value | `Unsafe.setMemory(...)` | `segment.fill((byte) value)` |
+| Free memory | `Unsafe.freeMemory(address)` | `arena.close()` via `try-with-resources` |
+| Java fields and atomic/CAS | `objectFieldOffset` and `compareAndSwap...` | **`VarHandle`**, `AtomicInteger`, or matching concurrency primitives |
+| Call native/C ABI libraries | JNI or custom bindings | FFM **`Linker`** and `SymbolLookup` when needed, with native-access policy |
 
-**Không thay mọi `Unsafe` bằng một `MemorySegment`.** Đối tượng nằm trên heap và truy cập field của Java có những API thay thế **khác** off-heap. FFM dành cho bộ nhớ được biểu diễn bằng segment và tương tác foreign/native; **`VarHandle`** phù hợp cho field/array truy cập có memory ordering và atomic semantics.
+**Do not replace every `Unsafe` usage with a `MemorySegment`.** Objects on the Java heap and Java field access have **different** replacements from off-heap memory. FFM targets memory modeled as segments and foreign/native interop; **`VarHandle`** fits field/array access with memory ordering and atomic semantics.
 
-### Off-heap không có nghĩa là ngoài mọi sự quản lý của JVM
+### Off-Heap Does Not Mean Outside All JVM Management
 
-FFM vẫn làm việc trong tiến trình JVM và có metadata Java để kiểm soát truy cập. Tuy nhiên, **native allocations nằm ngoài Java heap**: `-Xmx` không phải giới hạn trực tiếp của tổng số byte `Arena.allocate(...)` có thể xin từ hệ điều hành. Cần giám sát **RSS, native-memory consumption, container limit** và GC/JIT overhead; không chỉ nhìn heap usage.
+FFM still runs inside the JVM process and carries Java metadata for access control. However, **native allocations sit outside the Java heap**: `-Xmx` does not directly cap total bytes `Arena.allocate(...)` can request from the OS. Monitor **RSS, native-memory consumption, container limits**, and GC/JIT overhead—never heap usage alone.
 
-## 3. Bốn cơ chế an toàn quan trọng của `MemorySegment`
+## 3. Four Key Safety Mechanisms of `MemorySegment`
 
-Một `MemorySegment` bao gồm:
+A `MemorySegment` includes:
 
-1. **Không gian (spatial bounds):** có `byteSize()`, biết vùng nhớ hợp lệ.
-2. **Thời gian (temporal bounds):** gắn với **`Arena`/scope**; truy cập sau khi đóng bị kiểm tra.
-3. **Thread confinement:** vùng do `Arena.ofConfined()` tạo chỉ được dùng bởi thread sở hữu.
-4. **Layout:** truy cập với `ValueLayout` để chỉ rõ số byte, alignment, kiểu và **byte order**.
+1. **Spatial bounds:** carries `byteSize()`, knowing the valid memory range.
+2. **Temporal bounds:** bound to an **`Arena`/scope**; access after closing is checked.
+3. **Thread confinement:** regions created by `Arena.ofConfined()` may only be accessed by the owning thread.
+4. **Layout:** accessed via `ValueLayout` specifying byte count, alignment, type, and **byte order**.
 
 ```text
         try (Arena arena = Arena.ofConfined()) {
@@ -71,26 +71,26 @@ Một `MemorySegment` bao gồm:
       MemorySegment: 0 <= offset < byteSize
              |           |          |
            scope       bounds      layout
-          còn sống     đúng byte    đúng kiểu
+           alive     valid bytes  valid type
              |           |          |
              +------ get / set -----+
                     |
-        hết try-with-resources
+        end of try-with-resources
                     |
              arena.close()
                     |
-      segment không được truy cập nữa
+      segment can no longer be accessed
 ```
 
-**Sự khác biệt với địa chỉ `long`:** địa chỉ thô tự nó không mang ranh giới hoặc vòng đời, còn `MemorySegment` sẽ kiểm tra những điều kiện ấy. FFM **không bảo vệ toàn bộ tiến trình trước lỗi native C/C++**: mã native có thể tự ghi sai địa chỉ, và những thao tác FFM **restricted** như `MemorySegment.reinterpret(...)` có thể làm suy yếu ranh giới bảo vệ.
+**Difference from `long` addresses:** a raw address itself carries neither bounds nor lifetime, whereas `MemorySegment` enforces those checks. FFM **does not protect the whole process against native C/C++ bugs**: native code can still write to bad addresses on its own, and **restricted** FFM operations such as `MemorySegment.reinterpret(...)` can weaken safety boundaries.
 
-## 4. Cấp phát: `Unsafe.allocateMemory` → `Arena.allocate`
+## 4. Allocation: `Unsafe.allocateMemory` → `Arena.allocate`
 
-### Mã cũ để nhận diện (chỉ minh họa, không dùng làm hướng dẫn mới)
+### Legacy Code for Identification (Illustrative Only, Not New Guidance)
 
 ```java
-// Đoạn mã di sản; biến unsafe đã được lấy từ JDK internals bằng
-// cơ chế riêng. KHÔNG phải file chạy độc lập / không khuyến nghị dùng.
+// Legacy snippet; the unsafe variable was obtained from JDK internals via
+// a separate mechanism. NOT a standalone runnable file / not recommended.
 long address = unsafe.allocateMemory(4L * count);
 try {
     for (long i = 0; i < count; i++) {
@@ -101,9 +101,9 @@ try {
 }
 ```
 
-Các giả định nguy hiểm: `count` không âm, phép nhân và cộng không overflow, vùng nhớ thật sự đủ lớn, alignment đúng, không dùng pointer sau `freeMemory`, và không có thread khác đồng thời đụng vào vùng đã giải phóng. Những yêu cầu này dễ bị bỏ sót trong code review.
+Dangerous assumptions: `count` is non-negative, multiplication and addition do not overflow, the region is actually large enough, alignment is valid, the pointer is never used after `freeMemory`, and no other thread touches the freed region concurrently. Such assumptions are easy to miss during code review.
 
-### Cách thay thế bằng FFM
+### Replacing with FFM
 
 ```java
 import java.lang.foreign.Arena;
@@ -124,58 +124,58 @@ try (Arena arena = Arena.ofConfined()) {
 
     System.out.println(segment.getAtIndex(ValueLayout.JAVA_INT, 9));
     // 9
-} // Đóng arena, các region đã cấp phát được giải phóng.
+} // Closing arena frees allocated regions.
 ```
 
-Đây là **đoạn lệnh trong một method**; ví dụ có đầy đủ class ở mục 6. `Math.multiplyExact` phát hiện overflow khi tính dung lượng. `byteAlignment()` bảo đảm vùng nhớ được cấp với alignment tương thích cùng layout đọc/ghi.
+This is a **code excerpt inside a method**; a full class example is in section 6. `Math.multiplyExact` detects overflow when computing capacity. `byteAlignment()` ensures the allocated memory matches the alignment required for reading/writing with the layout.
 
-**Không tự áp dụng một alignment cố định không kiểm tra**: nếu file/network protocol yêu cầu little-endian hoặc một cấu trúc C có padding riêng, phải dùng `ValueLayout`/`MemoryLayout` phù hợp, không mặc định native layout luôn trùng với wire format.
+**Do not assume a fixed alignment blindly**: if a file/network protocol requires little-endian or a C struct has specific padding, use the right `ValueLayout`/`MemoryLayout` instead of assuming native layout always matches wire format.
 
-## 5. Đọc/ghi, copy, fill và slice
+## 5. Reading/Writing, Copy, Fill, and Slice
 
-### 5.1. `get` / `set`: offset tính bằng **byte**
+### 5.1. `get` / `set`: Offsets Measured in **Bytes**
 
 ```java
 segment.set(ValueLayout.JAVA_INT, 0L, 123);
 int first = segment.get(ValueLayout.JAVA_INT, 0L);
 ```
 
-`ValueLayout.JAVA_INT` biểu diễn `int` 4 byte theo byte order bản địa; đối số `0L` là **byte offset**. Khi offset là `4L` thì truy cập `int` thứ hai (nếu segment đủ dài).
+`ValueLayout.JAVA_INT` represents a 4-byte `int` in native byte order; argument `0L` is a **byte offset**. An offset of `4L` accesses the second `int` (if the segment is long enough).
 
-### 5.2. `getAtIndex` / `setAtIndex`: chỉ số phần tử
+### 5.2. `getAtIndex` / `setAtIndex`: Element Index
 
 ```java
 segment.setAtIndex(ValueLayout.JAVA_INT, 1L, 456);
 int second = segment.getAtIndex(ValueLayout.JAVA_INT, 1L);
 ```
 
-Ở đây chỉ số `1L` được scale theo `layout.byteSize()`; không cần viết `1L * 4L`. Hai nhóm method **không thể đổi qua lại một cách mù quáng**: một cái nhận *byte offset*, cái còn lại nhận *element index*.
+Here index `1L` is scaled by `layout.byteSize()`; no need to write `1L * 4L`. The two method families **cannot be swapped blindly**: one takes a *byte offset*, the other takes an *element index*.
 
-### 5.3. `MemorySegment.copy` và `fill`
+### 5.3. `MemorySegment.copy` and `fill`
 
 ```java
-// source và target có ít nhất 128 byte còn hợp lệ.
+// source and target each have at least 128 valid bytes.
 MemorySegment.copy(source, 0L, target, 0L, 128L);
 target.fill((byte) 0);
 ```
 
-`MemorySegment.copy` là phép copy có kiểm tra bounds và scope, thay cho việc gọi `Unsafe.copyMemory` bằng địa chỉ thô. `fill` ghi cùng một byte lên toàn vùng — gần với `Unsafe.setMemory`, nhưng giới hạn bởi `byteSize()`.
+`MemorySegment.copy` performs a bounds- and scope-checked copy, replacing `Unsafe.copyMemory` with raw addresses. `fill` writes the same byte across the whole region — close to `Unsafe.setMemory`, yet bounded by `byteSize()`.
 
-**Lưu ý bảo mật:** `fill((byte) 0)` hữu ích để ghi đè một vùng nhớ còn hợp lệ trước khi đóng, nhưng không tự chứng minh toàn bộ bản sao dữ liệu bí mật trong JVM, swap, native library hoặc thiết bị ngoại vi đã bị xóa.
+**Security note:** `fill((byte) 0)` is useful for overwriting a valid region before closing, yet does not by itself prove every copy of secret data in the JVM, swap, native libraries, or peripherals has been erased.
 
-### 5.4. `asSlice`: giới hạn chặt hơn
+### 5.4. `asSlice`: Tighter Bounds
 
 ```java
-// segment cần ít nhất 32 byte.
+// segment needs at least 32 bytes.
 MemorySegment payload = segment.asSlice(8L, 12L);
 System.out.println(payload.byteSize()); // 12
 ```
 
-`payload` nhìn vào **12 byte bắt đầu tại offset 8**, dùng **cùng vùng nhớ nền và scope** với segment gốc, không sao chép dữ liệu. Nó **không sở hữu vùng nhớ mới**, nên không được vượt quá vòng đời của arena gốc. Đọc/ghi offset `12` trở đi trong payload sẽ bị kiểm tra bounds.
+`payload` views **12 bytes starting at offset 8**, sharing the **same backing memory and scope** as the original segment without copying data. It **does not own new memory**, so it cannot outlive the original arena. Reads/writes at offset `12` or beyond in `payload` are bounds-checked.
 
-## 6. Chương trình Java 24 hoàn chỉnh: an toàn không gian và vòng đời
+## 6. Complete Java 24 Program: Spatial and Lifecycle Safety
 
-Tạo file **`OffHeapFfmDemo.java`**. Ví dụ không có thư viện C, không dùng `sun.misc.Unsafe` và không gọi FFM restricted methods:
+Create file **`OffHeapFfmDemo.java`**. The example needs no C library, uses no `sun.misc.Unsafe`, and calls no restricted FFM methods:
 
 ```java
 import java.lang.foreign.Arena;
@@ -184,7 +184,7 @@ import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
 
 public class OffHeapFfmDemo {
-    // Chọn LITTLE_ENDIAN để biểu diễn dữ liệu nhất quán giữa các CPU.
+    // Choose LITTLE_ENDIAN for consistent data representation across CPUs.
     private static final ValueLayout.OfInt INT_LAYOUT =
             ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN);
 
@@ -195,7 +195,7 @@ public class OffHeapFfmDemo {
         MemorySegment expiredSegment;
 
         try (Arena arena = Arena.ofConfined()) {
-            // Native memory, alignment theo int layout, tự đóng ở cuối try.
+            // Native memory, aligned to int layout, auto-closed at end of try.
             MemorySegment data = arena.allocate(
                     byteCount, INT_LAYOUT.byteAlignment());
             data.fill((byte) 0);
@@ -210,7 +210,7 @@ public class OffHeapFfmDemo {
             }
             System.out.println("sum=" + sum); // 280
 
-            // Không copy: slice chỉ nhìn vào một vùng con của data.
+            // No copy: slice merely views a subregion of data.
             MemorySegment middle = data.asSlice(
                     2L * INT_LAYOUT.byteSize(),
                     3L * INT_LAYOUT.byteSize());
@@ -219,7 +219,7 @@ public class OffHeapFfmDemo {
                     + "," + middle.getAtIndex(INT_LAYOUT, 2));
             // slice=20,40
 
-            // Tạo một vùng riêng, copy và đọc dữ liệu.
+            // Create a separate region, copy, and read data.
             try (Arena destinationArena = Arena.ofConfined()) {
                 MemorySegment destination = destinationArena.allocate(
                         byteCount, INT_LAYOUT.byteAlignment());
@@ -232,18 +232,18 @@ public class OffHeapFfmDemo {
 
             try {
                 data.getAtIndex(INT_LAYOUT, count);
-                throw new AssertionError("Không được vượt mảng");
+                throw new AssertionError("Must not exceed array bounds");
             } catch (IndexOutOfBoundsException expected) {
                 System.out.println("bounds=protected");
             }
 
-            // Chỉ giữ Java wrapper để chứng minh segment hết hiệu lực.
+            // Retain only the Java wrapper to prove the segment expires.
             expiredSegment = data;
         }
 
         try {
             expiredSegment.getAtIndex(INT_LAYOUT, 0);
-            throw new AssertionError("Không được dùng vùng đã đóng");
+            throw new AssertionError("Must not use closed region");
         } catch (IllegalStateException expected) {
             System.out.println("lifetime=protected");
         }
@@ -251,7 +251,7 @@ public class OffHeapFfmDemo {
 }
 ```
 
-### Biên dịch và chạy trên JDK 24
+### Compile and Run on JDK 24
 
 ```bash
 java -version
@@ -260,11 +260,11 @@ javac --release 24 OffHeapFfmDemo.java
 java OffHeapFfmDemo
 ```
 
-**Không cần `--enable-preview`**, vì FFM đã final từ **JDK 22**. **Không cần `--enable-native-access`** cho ví dụ **chỉ cấp phát và truy cập segment thông thường qua `Arena`**; ở các mục sau sẽ phân biệt những FFM operations cần grant.
+**No `--enable-preview` needed**, because FFM became final in **JDK 22**. **No `--enable-native-access` needed** for this example that **only allocates and accesses normal segments via `Arena`**; later sections distinguish FFM operations that do require a grant.
 
-Với compiler JDK 25 và runtime JDK 25, dùng `javac --release 25 OffHeapFfmDemo.java` rồi `java OffHeapFfmDemo`. Không thay tên các lớp bằng API incubator cũ.
+With a JDK 25 compiler and JDK 25 runtime, use `javac --release 25 OffHeapFfmDemo.java` then `java OffHeapFfmDemo`. Do not replace class names with obsolete incubator APIs.
 
-Đầu ra dự kiến (không cần phụ thuộc hệ điều hành):
+Expected output (OS-independent):
 
 ```text
 sum=280
@@ -274,20 +274,20 @@ bounds=protected
 lifetime=protected
 ```
 
-**Tính đúng đắn:** `sum` gồm 0+10+20+30+40+50+60+70 = 280, `middle` chứa các phần tử thứ 2, 3, 4 (giá trị 20, 30, 40), và `destination` là vùng **khác** nhưng có nội dung đã copy. Đọc phần tử thứ 8 của vùng chỉ có 8 phần tử bị từ chối. Sau khi arena đóng, `expiredSegment` không thể đọc lại vùng native đã giải phóng.
+**Correctness:** `sum` is 0+10+20+30+40+50+60+70 = 280, `middle` contains elements 2, 3, and 4 (values 20, 30, 40), and `destination` is a **separate** region holding the copied content. Reading element 8 of an 8-element region is rejected. Once the arena closes, `expiredSegment` can no longer read the freed native region.
 
-## 7. Các loại `Arena` và chính sách vòng đời
+## 7. `Arena` Types and Lifecycle Policies
 
-| Cơ chế | Đóng chủ động? | Thread nào truy cập? | Nên dùng khi nào? |
+| Mechanism | Explicitly closed? | Which threads may access? | When to use? |
 | --- | --- | --- | --- |
-| `Arena.ofConfined()` | **Có**, `close()` hoặc try-with-resources | **Chỉ thread sở hữu** | Mặc định tốt cho xử lý cục bộ, request hoặc thuật toán có ranh giới rõ |
-| `Arena.ofShared()` | **Có**, close được quản lý an toàn | Nhiều thread | Buffer off-heap được chia sẻ, cần phối hợp ownership/đồng bộ |
-| `Arena.ofAuto()` | **Không**; GC quản lý vòng đời, không cam kết thời điểm | Nhiều thread | Khi không thể quản lý close rõ ràng, phải chấp nhận thời điểm giải phóng không xác định |
-| `Arena.global()` | **Không**; không được đóng | Nhiều thread | Chỉ cho resource cần tồn tại suốt tiến trình, rất dễ giữ bộ nhớ quá lâu |
+| `Arena.ofConfined()` | **Yes**, `close()` or try-with-resources | **Owning thread only** | Good default for local processing, requests, or algorithms with clear boundaries |
+| `Arena.ofShared()` | **Yes**, safely managed close | Multiple threads | Shared off-heap buffers needing coordinated ownership/synchronization |
+| `Arena.ofAuto()` | **No**; GC manages lifetime, timing not guaranteed | Multiple threads | When explicit closing is impossible and non-deterministic deallocation is acceptable |
+| `Arena.global()` | **No**; cannot be closed | Multiple threads | Only for resources needing process-wide lifetime; easy to retain memory too long |
 
-**Nên ưu tiên `ofConfined()`** ở bài toán chuyển đổi từ `allocateMemory/freeMemory`. Một `try-with-resources` bao quanh toàn bộ nghiệp vụ tự quản lý cleanup kể cả khi có exception.
+**Prefer `ofConfined()`** when migrating from `allocateMemory/freeMemory`. A `try-with-resources` block wrapping the whole operation manages cleanup automatically even on exceptions.
 
-### 7.1. Dùng sau khi đóng
+### 7.1. Use After Close
 
 ```java
 MemorySegment segment;
@@ -298,9 +298,9 @@ try (Arena arena = Arena.ofConfined()) {
 segment.get(ValueLayout.JAVA_INT, 0); // IllegalStateException
 ```
 
-Ví dụ là fragment nằm trong một method. Với `Unsafe`, tương đương đọc con trỏ sau `freeMemory` có thể là **use-after-free gây sai dữ liệu hoặc crash**, không tự phát hiện bằng exception.
+This is a fragment inside a method. With `Unsafe`, the equivalent read of a pointer after `freeMemory` can cause **use-after-free data corruption or crashes**, without automatically raising an exception.
 
-### 7.2. Confined arena không dành cho thread khác
+### 7.2. Confined Arenas Are Not for Other Threads
 
 ```java
 import java.lang.foreign.WrongThreadException;
@@ -311,24 +311,24 @@ try (Arena arena = Arena.ofConfined()) {
         try {
             segment.get(ValueLayout.JAVA_BYTE, 0);
         } catch (WrongThreadException expected) {
-            System.out.println("Sai owner thread đã bị chặn");
+            System.out.println("Wrong owner thread was blocked");
         }
     });
     child.join();
 }
 ```
 
-Đây là đoạn code trong method **khai báo hoặc xử lý `InterruptedException`**. **Virtual thread không làm thay đổi quy tắc owner** của arena confined. Nếu thật sự cần đa thread, dùng `Arena.ofShared()` nhưng vẫn phải kiểm soát cập nhật đồng thời vào **cùng byte** (ví dụ locks/atomic `VarHandle`); shared scope **không tự bảo đảm dữ liệu không race**.
+This snippet sits inside a method **declaring or handling `InterruptedException`**. **Virtual threads do not alter the owner rule** of confined arenas. If multithreading is truly required, use `Arena.ofShared()` while still controlling concurrent updates to the **same bytes** (e.g., locks/atomic `VarHandle`); shared scope **does not automatically prevent data races**.
 
-### 7.3. Đóng Shared Arena cũng cần phối hợp
+### 7.3. Closing a Shared Arena Also Requires Coordination
 
-`Arena.ofShared()` cho phép nhiều thread truy cập, nhưng nhà phát triển phải quyết định **thread nào chịu trách nhiệm đóng và thời điểm không còn tác vụ sử dụng**. Nếu một worker giữ `MemorySegment` sau khi arena đã đóng, lần truy cập sau có thể ném ngoại lệ. Dùng task lifecycle rõ ràng, chẳng hạn structured concurrency hoặc đợi `Future` hoàn thành trước khi đóng. **Không trả segment do confined arena cấp ra từ một method khi arena đã đóng**.
+`Arena.ofShared()` allows multiple threads to access memory, yet developers must decide **which thread is responsible for closing and when no tasks remain using it**. If a worker holds a `MemorySegment` after the arena closes, subsequent access will throw an exception. Use a clear task lifecycle—such as structured concurrency or awaiting `Future` completion—before closing. **Never return a segment allocated from a confined arena after that arena has closed**.
 
-## 8. Thứ tự byte, alignment và layout có cấu trúc
+## 8. Byte Order, Alignment, and Structured Layouts
 
-### Byte order không phải chi tiết có thể bỏ qua
+### Byte Order Is Not an Ignorable Detail
 
-`ValueLayout.JAVA_INT` dùng **native byte order**. Nếu dữ liệu trao đổi giữa các máy, đọc/ghi file nhị phân hoặc giao thức yêu cầu little-endian, nên khai báo tường minh:
+`ValueLayout.JAVA_INT` uses **native byte order**. If data is exchanged across machines, read/written to binary files, or follows a little-endian protocol, declare it explicitly:
 
 ```java
 import java.nio.ByteOrder;
@@ -337,11 +337,11 @@ ValueLayout.OfInt leInt =
         ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN);
 ```
 
-Tương tự, một protocol dùng big-endian cần `ByteOrder.BIG_ENDIAN`. Không so sánh bytes từ `Unsafe.putInt(address, value)` ở hai kiến trúc khác nhau rồi mặc định sẽ giống nhau.
+Likewise, a big-endian protocol needs `ByteOrder.BIG_ENDIAN`. Do not compare bytes produced by `Unsafe.putInt(address, value)` on two different architectures and assume they match.
 
-### Layout của struct C
+### C Struct Layouts
 
-Khi thay một block chứa nhiều field, `MemoryLayout` có thể mô tả cấu trúc và tạo `VarHandle` truy cập theo đường field:
+When replacing a multi-field block, `MemoryLayout` can describe the structure and derive a `VarHandle` by field path:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -363,19 +363,19 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Đây là ví dụ **trong một method có import tương ứng**. Vì hai field đều 4 byte, thứ tự và alignment đơn giản. Với struct C thực tế cần xét **padding, ABI, alignment và cách native compiler bố trí field**, không suy ra từ “tổng kích thước các field”. `MemoryLayout` giúp biểu diễn và kiểm tra rõ hợp đồng, nhưng chỉ đúng khi layout bạn khai báo **khớp dữ liệu thực tế**.
+This example sits **inside a method with corresponding imports**. Because both fields are 4 bytes, ordering and alignment are straightforward. Real C structs require accounting for **padding, ABI, alignment, and how the native compiler lays out fields**, not inferring from "sum of field sizes." `MemoryLayout` explicitly represents and checks the contract, yet is only right when your declared layout **matches the real data**.
 
-## 9. Điều gì thuộc `VarHandle` thay vì FFM?
+## 9. What Belongs to `VarHandle` Instead of FFM?
 
-**Đừng chuyển việc truy cập field Java trên heap sang một địa chỉ native** chỉ để “khỏi dùng Unsafe”. Khi code cũ có:
+**Do not move Java heap field access to a native address** merely to "stop using Unsafe." When legacy code contains:
 
 ```java
-// Mã di sản minh họa; các biến oldObject, fieldOffset và unsafe
-// chỉ thể hiện cách làm cũ, không phải lời khuyên tiếp tục.
+// Illustrative legacy code; oldObject, fieldOffset, and unsafe
+// only demonstrate the old approach, not advice to continue it.
 int oldValue = unsafe.getInt(oldObject, fieldOffset);
 ```
 
-Nếu muốn đọc/ghi một field Java và duy trì các bảo đảm của Java Memory Model, dùng **`VarHandle`**, hoặc API `AtomicInteger`/`AtomicReference` nếu phù hợp:
+If you want to read/write a Java field while preserving Java Memory Model guarantees, use **`VarHandle`**, or `AtomicInteger`/`AtomicReference` APIs if appropriate:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -400,54 +400,54 @@ final class Counter {
 }
 ```
 
-`VarHandle` có các access modes `get`, `set`, `getVolatile`, `setRelease`, `compareAndSet`... phù hợp với Java Memory Model, **không đòi pointer offset nội bộ**. Với mảng Java, dùng phần tử `array[index]`, `VarHandle` cho array element hoặc `MemorySegment.ofArray(...)` khi cần giao diện segment trên **on-heap**. `MemorySegment.ofArray` **không cấp phát off-heap**.
+`VarHandle` provides access modes `get`, `set`, `getVolatile`, `setRelease`, `compareAndSet`, etc., aligned with the Java Memory Model, **without internal pointer offsets**. For Java arrays, use `array[index]`, an array-element `VarHandle`, or `MemorySegment.ofArray(...)` when an **on-heap** segment view is needed. `MemorySegment.ofArray` **does not allocate off-heap**.
 
-**Lựa chọn theo nhu cầu:** Nếu code cũ dùng `Unsafe.copyMemory` để chuyển giữa heap và native, hãy xem xét `MemorySegment.copy` và việc biểu diễn mảng bằng heap segment; nếu code cũ dùng CAS trên Java object, dùng `VarHandle` thay vì tạo arena.
+**Choose by need:** If legacy code used `Unsafe.copyMemory` to transfer between heap and native, consider `MemorySegment.copy` and heap-backed array segments; if legacy code used CAS on Java objects, use `VarHandle` rather than creating an arena.
 
-## 10. Cờ JVM của JEP 498: `allow`, `warn`, `debug`, `deny`
+## 10. JEP 498 JVM Flags: `allow`, `warn`, `debug`, `deny`
 
-JDK 24 đưa ra tùy chọn:
+JDK 24 introduces the option:
 
 ```text
 --sun-misc-unsafe-memory-access=allow|warn|debug|deny
 ```
 
-| Chế độ | Hành vi | Khi sử dụng |
+| Mode | Behavior | When to use |
 | --- | --- | --- |
-| **`allow`** | Cho phép các memory-access methods, **không** in cảnh báo | Chỉ như biện pháp chuyển tiếp khẩn cấp; **không** giải quyết phụ thuộc API cũ. |
-| **`warn`** | Cho phép, cảnh báo khi có lời gọi đầu tiên thuộc nhóm này trong **toàn JVM**, tối đa một lần | **Mặc định** JDK 24–27; hữu ích nhận biết có dependency cũ nhưng có thể thiếu call sites. |
-| **`debug`** | Cho phép nhưng in **cảnh báo kèm stack trace cho mỗi lần gọi** | Tốt cho staging/test để xác định mã của ứng dụng hoặc dependency nào gọi `Unsafe`. |
-| **`deny`** | Từ chối các memory-access methods bằng **`UnsupportedOperationException`** trên mỗi lần gọi | **Tốt cho CI/integration test** để chứng minh đã rời bỏ API bị deprecate-for-removal. |
+| **`allow`** | Allows memory-access methods, prints **no** warning | Only as an emergency transitional measure; **does not** resolve legacy API reliance. |
+| **`warn`** | Allows, warns on first call in this group **JVM-wide**, at most once | **Default** in JDK 24–27; helpful to spot legacy dependencies, though it can miss call sites. |
+| **`debug`** | Allows while printing **warning with stack trace on every call** | Good for staging/testing to identify which app or dependency code calls `Unsafe`. |
+| **`deny`** | Rejects memory-access methods with **`UnsupportedOperationException`** on every call | **Great for CI/integration tests** to prove deprecation-for-removal APIs are gone. |
 
-Ví dụ với một ứng dụng **đã đóng gói** thành `app.jar`:
+Example with an application **packaged** as `app.jar`:
 
 ```bash
-# Khảo sát toàn bộ các call sites trong môi trường test
+# Survey all call sites in a test environment
 java --sun-misc-unsafe-memory-access=debug -jar app.jar
 
-# Kiểm thử tương thích với chính sách nghiêm ngặt tương lai
+# Test compatibility with strict future policy
 java --sun-misc-unsafe-memory-access=deny -jar app.jar
 
-# Hành vi mặc định Java 24 (cảnh báo tối đa một lần)
+# Default Java 24 behavior (warns at most once)
 java --sun-misc-unsafe-memory-access=warn -jar app.jar
 ```
 
-`debug` có thể tạo **rất nhiều log**; không nên bật lâu dài trên production tải cao. Khi bật `deny`, chương trình có thể dừng do thư viện bên thứ ba sử dụng `Unsafe`, dù source của ứng dụng không có import `sun.misc.Unsafe`. Nếu gặp lỗi, ưu tiên **nâng phiên bản dependency** đã được chuyển sang API chuẩn hoặc thay thư viện; đừng vội hạ policy sang `allow` vĩnh viễn.
+`debug` can generate **heavy log output**; avoid leaving it enabled long-term in high-load production. With `deny`, the program may fail due to a third-party library using `Unsafe`, even if app source has no `import sun.misc.Unsafe`. When errors occur, prioritize **upgrading the dependency** to a version migrated to standard APIs or replacing the library; do not hastily drop policy permanently to `allow`.
 
-**Chú ý hai chế độ `deny` có tên khác nhau:**
+**Note two differently named `deny` modes:**
 
-| Cơ chế | Cờ liên quan | Khi vi phạm |
+| Mechanism | Related flag | On violation |
 | --- | --- | --- |
-| **JEP 498: memory access trong `sun.misc.Unsafe`** | `--sun-misc-unsafe-memory-access=deny` | **`UnsupportedOperationException`** |
-| **JEP 472: JNI và restricted FFM native access** | `--illegal-native-access=deny` | **`IllegalCallerException`** |
+| **JEP 498: memory access in `sun.misc.Unsafe`** | `--sun-misc-unsafe-memory-access=deny` | **`UnsupportedOperationException`** |
+| **JEP 472: JNI and restricted FFM native access** | `--illegal-native-access=deny` | **`IllegalCallerException`** |
 
-**`--enable-native-access=ALL-UNNAMED` KHÔNG cấp phép đặc biệt cho `sun.misc.Unsafe`**, cũng như `--sun-misc-unsafe-memory-access=allow` KHÔNG cấp quyền JNI/FFM restricted operations. Hai chính sách **độc lập** và có thể cùng xuất hiện trong một ứng dụng.
+**`--enable-native-access=ALL-UNNAMED` does NOT grant special permission for `sun.misc.Unsafe`**, just as `--sun-misc-unsafe-memory-access=allow` does NOT grant permission for restricted JNI/FFM operations. The two policies are **independent** and may coexist in one application.
 
-## 11. Dùng FFM có cần `--enable-native-access` không?
+## 11. Does Using FFM Require `--enable-native-access`?
 
-Đây là câu hỏi quan trọng khi chuyển đổi:
+This is an important question during migration:
 
-**Không cần** `--enable-native-access` cho những thao tác FFM **an toàn có kiểm tra vùng và vòng đời** trong ví dụ `OffHeapFfmDemo`:
+**You do NOT need** `--enable-native-access` for **safe bounds- and lifetime-checked FFM operations** like `OffHeapFfmDemo`:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -457,13 +457,13 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Tuy nhiên **một số FFM methods được đánh dấu `@Restricted`**, chẳng hạn:
+However, **certain FFM methods are marked `@Restricted`**, such as:
 
-- **`SymbolLookup.libraryLookup(...)`**: nạp thư viện native.
-- **`Linker.downcallHandle(...)`** và **`Linker.upcallStub(...)`**: tạo các lời gọi/callback native.
-- **`MemorySegment.reinterpret(...)`** và cấu hình target layout của địa chỉ native: mở rộng quyền truy cập dựa vào giả định về con trỏ.
+- **`SymbolLookup.libraryLookup(...)`**: loading native libraries.
+- **`Linker.downcallHandle(...)`** and **`Linker.upcallStub(...)`**: creating native calls/callbacks.
+- **`MemorySegment.reinterpret(...)`** and configuring target layouts of native addresses: expanding access based on pointer assumptions.
 
-Đối với chúng, JEP 472 yêu cầu module được cấp native access, ví dụ:
+For those, JEP 472 requires the module to be granted native access, for example:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED \
@@ -471,134 +471,134 @@ java --enable-native-access=ALL-UNNAMED \
      -jar app-that-calls-native.jar
 ```
 
-Nếu native calls nằm trong một **named module** `com.acme.nativebridge`, cấp quyền cụ thể `--enable-native-access=com.acme.nativebridge` thay vì cấp cho toàn classpath. **Không dùng `--enable-preview` để sửa warning**, vì FFM đã final. Không dùng `--add-opens` để thay `--enable-native-access` vì chúng quản lý hai loại ranh giới khác nhau.
+If native calls live in a **named module** `com.acme.nativebridge`, grant specifically `--enable-native-access=com.acme.nativebridge` rather than opening the entire classpath. **Do not use `--enable-preview` to fix warnings**, since FFM is final. Do not use `--add-opens` in place of `--enable-native-access`, as they govern two different boundaries.
 
-**Không phải mọi hoạt động trên off-heap đều an toàn tuyệt đối:** FFM hạn chế bug bounds/lifetime ở **Java side**; native functions nhận địa chỉ vẫn có thể thao tác sai và gây crash. Chỉ dùng những restricted methods khi thật sự cần và khi contract của native library đã được kiểm chứng.
+**Not every off-heap activity is completely risk-free:** FFM limits bounds/lifetime bugs on the **Java side**; native functions receiving pointers can still misbehave and crash. Use restricted methods only when truly necessary and when the native library's contract is verified.
 
-## 12. Tìm phụ thuộc `Unsafe` trong thư viện, source và CI
+## 12. Finding `Unsafe` Dependencies in Libraries, Source, and CI
 
-### Bước 1 — Kiểm kê mã nguồn và thư viện
+### Step 1 — Inventory Source and Libraries
 
-Tìm các mẫu đặc trưng như `sun.misc.Unsafe`, `allocateMemory`, `freeMemory`, `reallocateMemory`, `getInt(long)`, `putLong(long)`, `copyMemory`, `objectFieldOffset`. Nhận diện rõ cả **mã ứng dụng** lẫn dependency/transitive dependency.
+Search for telltale patterns like `sun.misc.Unsafe`, `allocateMemory`, `freeMemory`, `reallocateMemory`, `getInt(long)`, `putLong(long)`, `copyMemory`, `objectFieldOffset`. Clearly identify both **application code** and direct/transitive dependencies.
 
-Trên JDK 24, **`jdeps --jdk-internals`** có thể tìm các class trực tiếp phụ thuộc vào JDK internals trong một JAR:
+On JDK 24, **`jdeps --jdk-internals`** can find classes inside a JAR that directly depend on JDK internals:
 
 ```bash
 jdeps --jdk-internals --recursive app.jar
 ```
 
-Lưu ý: `jdeps` phân tích **static dependencies**, có thể bỏ sót việc truy cập `Unsafe` qua reflection, code sinh runtime, shaded JAR hoặc nhánh ít được gọi. Công cụ cũng có thể báo các JDK internals **khác Unsafe**. Kết hợp phân tích source, dependency reports và thực thi các integration test quan trọng với `debug`.
+Note: `jdeps` analyzes **static dependencies**, and may miss `Unsafe` access via reflection, runtime-generated code, shaded JARs, or rarely invoked branches. The tool may also report JDK internals **other than Unsafe**. Combine source inspection, dependency reports, and running key integration tests with `debug`.
 
-### Bước 2 — Dùng `debug` trong test để xác định caller
+### Step 2 — Use `debug` in Tests to Pinpoint Callers
 
 ```bash
 java --sun-misc-unsafe-memory-access=debug \
      -jar app.jar
 ```
 
-Lọc các stack trace đầu tiên để xác định module/JAR, phiên bản và phương thức gây cảnh báo. Khi nhiều call sites cùng có một dependency gốc, ưu tiên cập nhật dependency; không tạo hàng loạt wrapper gọi Unsafe chỉ để giấu vị trí.
+Filter the initial stack traces to identify the module/JAR, version, and method causing the warning. When many call sites stem from one underlying dependency, prioritize upgrading the dependency rather than wrapping Unsafe calls just to hide locations.
 
-### Bước 3 — Chuyển đổi từng nhóm
+### Step 3 — Migrate Group by Group
 
-| Loại hành vi cũ | API nên dùng | Kiểm thử bắt buộc |
+| Legacy behavior category | API to use | Mandatory tests |
 | --- | --- | --- |
-| `allocateMemory/freeMemory` | `Arena.ofConfined` + `arena.allocate` | Không leak, không dùng sau close, đủ headroom native |
-| `get/putX(address)` | `MemorySegment.get/set` + `ValueLayout` | Bounds, byte order, alignment, số âm/overflow |
-| `copyMemory/setMemory` | `MemorySegment.copy/fill` | Vùng chồng lấn, size=0, size tối đa, out-of-bounds |
-| `get/putX(object, offset)` | `VarHandle` / `Atomic*` / Java array | Memory ordering, CAS, thread contention |
-| Native ABI calls | FFM Linker/SymbolLookup (restricted) | Permission `--enable-native-access`, ABI, native library safety |
+| `allocateMemory/freeMemory` | `Arena.ofConfined` + `arena.allocate` | No leaks, no use-after-close, sufficient native headroom |
+| `get/putX(address)` | `MemorySegment.get/set` + `ValueLayout` | Bounds, byte order, alignment, negative values/overflow |
+| `copyMemory/setMemory` | `MemorySegment.copy/fill` | Overlapping regions, size=0, max size, out-of-bounds |
+| `get/putX(object, offset)` | `VarHandle` / `Atomic*` / Java arrays | Memory ordering, CAS, thread contention |
+| Native ABI calls | FFM Linker/SymbolLookup (restricted) | `--enable-native-access` permissions, ABI, native library safety |
 
-### Bước 4 — Kiểm thử `deny` trong CI
+### Step 4 — Test `deny` in CI
 
-Sau khi các đường mã quan trọng được chuyển sang API chuẩn:
+Once critical code paths are migrated to standard APIs:
 
 ```bash
 java --sun-misc-unsafe-memory-access=deny \
      -jar app.jar
 ```
 
-Chạy **toàn bộ** integration tests và workload đại diện, không chỉ smoke test khởi động. Trong các thư viện chỉ khởi tạo Unsafe ở nhánh tùy chọn, ứng dụng có thể qua startup nhưng thất bại khi khách hàng dùng một tính năng hiếm. Khi thay đổi JDK/provider/dependency, chạy lại kiểm thử `deny`.
+Run the **entire** integration test suite and representative workloads, not just a startup smoke test. In libraries that initialize Unsafe only in optional branches, an app can pass startup yet fail when a customer exercises a rare feature. Whenever JDK/provider/dependencies change, rerun `deny` tests.
 
-### Bước 5 — Theo dõi bộ nhớ native
+### Step 5 — Monitor Native Memory
 
-Khi chuyển từ Unsafe sang FFM, kiểm tra **heap và native footprint** tách biệt. Tùy HotSpot/build có thể sử dụng:
+When moving from Unsafe to FFM, monitor **heap and native footprints** separately. Depending on HotSpot/build, you can use:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 jcmd <PID> VM.native_memory summary
 ```
 
-Thay `<PID>` bằng process ID hợp lệ, chỉ dùng `jcmd` khi được quyền attach. **NMT không nhất thiết quy kết mọi cấp phát FFM thành một category riêng**, và RSS còn bị ảnh hưởng bởi native libs, thread stacks, mapped files và cơ chế của OS. Không xem `Runtime.totalMemory() - freeMemory()` là số byte off-heap đang chiếm.
+Replace `<PID>` with a valid process ID, and run `jcmd` only with proper attach permissions. **NMT does not necessarily attribute every FFM allocation to a dedicated category**, and RSS is also affected by native libs, thread stacks, mapped files, and OS behavior. Do not treat `Runtime.totalMemory() - freeMemory()` as the off-heap bytes occupied.
 
-## 13. Lỗi thường gặp khi migration
+## 13. Common Errors During Migration
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| JVM vẫn cảnh báo `sun.misc.Unsafe` | Một dependency chưa cập nhật hoặc còn đường dùng memory-access methods | Dùng `debug` tìm stack trace; nâng dependency/chuyển sang FFM, đừng ẩn warning. |
-| `UnsupportedOperationException` khi bật `--sun-misc-unsafe-memory-access=deny` | Vẫn có lời gọi memory-access methods bị cấm | Tìm caller và thay API. Đây không phải lỗi JNI permission. |
-| `IllegalCallerException` với FFM restricted method | Module không có `--enable-native-access` khi `--illegal-native-access=deny` | Cấp đúng named module hoặc `ALL-UNNAMED`; không đổi flag Unsafe. |
-| `IndexOutOfBoundsException` khi đọc segment | Byte offset/index vượt `byteSize` | Tính bytes bằng `Math.multiplyExact`; kiểm tra slice/kiểu dữ liệu. |
-| `IllegalStateException` sau `arena.close()` | Segment đã hết vòng đời | Bảo đảm mọi work hoàn thành trước khi đóng arena. |
-| `WrongThreadException` trên virtual thread khác | Segment do `Arena.ofConfined` tạo chỉ truy cập từ owner thread | Giữ operation cùng thread hoặc chọn `ofShared` có phối hợp ownership. |
-| `IllegalArgumentException` do alignment | Layout không tương thích với offset/địa chỉ | Dùng `arena.allocate(bytes, layout.byteAlignment())`, kiểm tra offset/cấu trúc. |
-| Binary format bị đảo byte | `JAVA_INT` dùng native byte order, nhưng format yêu cầu endian cố định | `withOrder(ByteOrder.LITTLE_ENDIAN/BIG_ENDIAN)`. |
-| Native RSS tăng dù heap `-Xmx` không đổi | FFM/Unsafe allocations nằm ngoài Java heap, native buffers vẫn bị giữ | Đóng arena đúng lúc, đo RSS/NMT và ownership. |
-| `Arena.ofAuto()` không giải phóng ngay | Cleanup phụ thuộc GC reachability, không deterministic | Ưu tiên confined/shared arena explicit close khi tài nguyên quan trọng. |
-| Dùng `MemorySegment.allocateNative` mà compiler báo lỗi | Copy ví dụ preview/incubator cũ | Dùng `Arena.allocate(...)` trong package `java.lang.foreign` final. |
-| Code field Java chuyển sang FFM rồi mất CAS semantics | Nhầm off-heap với on-heap access | Dùng `VarHandle`, `Atomic*` đúng kiểu. |
-| `--enable-native-access` không xóa warning Unsafe | Hai chính sách khác nhau | Thay Unsafe memory methods; không dùng native permission để né JEP 498. |
-| Benchmark mới chậm hơn code cũ | Kiểm tra bounds/scope, cache locality, JIT, thay đổi allocation lifecycle | Dùng JMH/tải thật, chứng minh correctness rồi mới tối ưu; không bỏ safety để lấy số đo. |
+| JVM still warns on `sun.misc.Unsafe` | An un-updated dependency or remaining path calls memory-access methods | Use `debug` to get stack trace; upgrade dependency/migrate to FFM, do not hide warning. |
+| `UnsupportedOperationException` with `--sun-misc-unsafe-memory-access=deny` | Call to prohibited memory-access methods still exists | Locate caller and replace API. This is not a JNI permission error. |
+| `IllegalCallerException` with restricted FFM method | Module lacks `--enable-native-access` when `--illegal-native-access=deny` | Grant exact named module or `ALL-UNNAMED`; do not change Unsafe flag. |
+| `IndexOutOfBoundsException` reading segment | Byte offset/index exceeds `byteSize` | Compute bytes with `Math.multiplyExact`; check slice/data types. |
+| `IllegalStateException` after `arena.close()` | Segment lifetime expired | Ensure all work completes before closing arena. |
+| `WrongThreadException` on another virtual thread | Segment from `Arena.ofConfined` accessed outside owner thread | Keep operations on same thread or use `ofShared` with coordinated ownership. |
+| `IllegalArgumentException` due to alignment | Layout incompatible with offset/address | Use `arena.allocate(bytes, layout.byteAlignment())`, check offsets/structs. |
+| Binary format has reversed bytes | `JAVA_INT` uses native byte order, while format requires fixed endianness | `withOrder(ByteOrder.LITTLE_ENDIAN/BIG_ENDIAN)`. |
+| Native RSS grows while `-Xmx` heap stays flat | FFM/Unsafe allocations live outside Java heap; native buffers stay retained | Close arenas promptly; measure RSS/NMT and ownership. |
+| `Arena.ofAuto()` does not free immediately | Cleanup depends on GC reachability, non-deterministic | Prefer explicit close with confined/shared arenas for critical resources. |
+| `MemorySegment.allocateNative` gives compiler error | Copied old preview/incubator example | Use `Arena.allocate(...)` in the final `java.lang.foreign` package. |
+| Java field code moved to FFM loses CAS semantics | Confused off-heap with on-heap access | Use `VarHandle`, `Atomic*` of the right type. |
+| `--enable-native-access` does not clear Unsafe warning | Two separate policies | Replace Unsafe memory methods; do not use native permission to bypass JEP 498. |
+| New benchmark is slower than old code | Check bounds/scope checks, cache locality, JIT, altered allocation lifecycle | Use JMH/real load, prove correctness first then optimize; never drop safety just for numbers. |
 
-## 14. Nguyên tắc tối ưu mà vẫn giữ đúng đắn
+## 14. Optimization Principles While Preserving Correctness
 
-FFM có **overhead kiểm tra bounds/scope** nhất định; trên JVM hiện đại, JIT có thể tối ưu nhiều phép kiểm tra trong vòng lặp nhưng hiệu quả phụ thuộc workload. **Không khẳng định FFM luôn nhanh hơn hoặc chậm hơn Unsafe** mà chưa đo.
+FFM carries some **bounds/scope check overhead**; on modern JVMs, the JIT can eliminate many checks inside loops, though effectiveness depends on the workload. **Never claim FFM is always faster or always slower than Unsafe** without measuring.
 
-Để benchmark công bằng:
+To benchmark fairly:
 
-1. Dùng **cùng phiên bản JDK**, CPU, kiến trúc, GC, heap, container limits và payload nhị phân.
-2. Tách chi phí **cấp phát/đóng arena** khỏi chi phí **đọc/ghi trong vòng nóng**.
-3. Dùng **JMH** hoặc phép đo đủ warm-up, tránh JIT loại bỏ tính toán; kiểm tra checksum.
-4. Đo cả **native RSS**, allocation rate, CPU, throughput, p50/p95/p99 latency và lỗi.
-5. Kiểm thử trường hợp `size=0`, size sát giới hạn, overflow, offset âm, offset chưa alignment, đọc sau close, shared concurrency.
-6. Nếu yêu cầu an toàn dữ liệu, kiểm tra các bản sao dữ liệu, thời điểm đóng/zeroing, giao diện native và chiến lược xử lý lỗi.
+1. Use the **same JDK version**, CPU, architecture, GC, heap, container limits, and binary payload.
+2. Separate the cost of **allocating/closing the arena** from **reading/writing in the hot loop**.
+3. Use **JMH** or measurements with proper warm-up to avoid dead-code elimination by the JIT; verify checksums.
+4. Measure **native RSS**, allocation rate, CPU, throughput, p50/p95/p99 latency, and errors.
+5. Test edge cases: `size=0`, boundary sizes, overflow, negative offsets, unaligned offsets, read-after-close, shared concurrency.
+6. If data security is required, check copies of data, zeroing/close timing, native interfaces, and error-handling strategy.
 
-**Không tạo một `Arena` mới cho mỗi phép đọc `int`**; hãy chọn lifecycle theo một operation/request/batch, sau đó đọc/ghi nhiều lần khi arena còn sống. Ngược lại, **không dùng `Arena.global()` chỉ để tránh đóng**, vì có thể giữ native memory suốt đời tiến trình.
+**Do not create a new `Arena` for every `int` read**; scope the arena lifecycle to an operation/request/batch, then read/write repeatedly while the arena stays open. Conversely, **do not use `Arena.global()` just to avoid closing**, because it can retain native memory for the life of the process.
 
-## 15. Bài tập tự kiểm chứng
+## 15. Self-Check Exercises
 
-1. **Đổi đơn vị:** Vùng chứa 100 `int` cần bao nhiêu byte? **400 byte** nếu mỗi `int` là 4 byte; dùng `Math.multiplyExact(100L, ValueLayout.JAVA_INT.byteSize())`.
-2. **Offset hay index:** `segment.get(ValueLayout.JAVA_INT, 2L)` và `getAtIndex(ValueLayout.JAVA_INT, 2L)` có giống nhau không? **Không**; `get` dùng byte offset 2 (có thể sai alignment), `getAtIndex` dùng byte offset 8.
-3. **After close:** Vì sao `segment.get(...)` sau `arena.close()` ném `IllegalStateException`? Vì scope không còn sống, nên API chặn use-after-free.
-4. **Hai thread:** Có thể đưa segment của `Arena.ofConfined()` sang virtual thread con không? **Không an toàn theo owner rule**; thường bị `WrongThreadException`. `ofShared` cho phép đa thread nhưng không tự đồng bộ hóa dữ liệu.
-5. **Cờ deny:** Khi gọi `Unsafe.allocateMemory` dưới `--sun-misc-unsafe-memory-access=deny`, ngoại lệ gì? **`UnsupportedOperationException`**, không phải `IllegalCallerException`.
-6. **Native access:** `Arena.ofConfined().allocate(...)` có cần `--enable-native-access` không? **Không**. `SymbolLookup.libraryLookup(...)` có thể cần vì restricted.
-7. **Byte order:** Tại sao lưu `int` bằng `JAVA_INT` có thể không tạo cùng chuỗi byte trên hai loại CPU? Vì dùng native byte order; cần `withOrder(...)` cho format cố định.
-8. **Tìm code cũ:** Vì sao `jdeps --jdk-internals` không đủ? Vì phân tích tĩnh có thể bỏ sót reflection/dynamic-generated paths; cần thêm `debug` và integration tests.
-9. **Phiên bản:** JDK 24 đã xóa `sun.misc.Unsafe` chưa? **Chưa**. JDK 24 bắt đầu cảnh báo nhóm memory-access methods đã deprecated-for-removal từ JDK 23.
+1. **Unit conversion:** How many bytes does a region holding 100 `int`s require? **400 bytes** if each `int` is 4 bytes; use `Math.multiplyExact(100L, ValueLayout.JAVA_INT.byteSize())`.
+2. **Offset vs. index:** Are `segment.get(ValueLayout.JAVA_INT, 2L)` and `getAtIndex(ValueLayout.JAVA_INT, 2L)` the same? **No**; `get` uses byte offset 2 (possibly unaligned), whereas `getAtIndex` uses byte offset 8.
+3. **After close:** Why does `segment.get(...)` after `arena.close()` throw `IllegalStateException`? Because the scope is no longer alive, so the API blocks use-after-free.
+4. **Two threads:** Can a segment from `Arena.ofConfined()` be handed to a child virtual thread? **Unsafe per the owner rule**; it normally throws `WrongThreadException`. `ofShared` allows multiple threads but does not automatically synchronize data.
+5. **Deny flag:** When calling `Unsafe.allocateMemory` under `--sun-misc-unsafe-memory-access=deny`, which exception is thrown? **`UnsupportedOperationException`**, not `IllegalCallerException`.
+6. **Native access:** Does `Arena.ofConfined().allocate(...)` require `--enable-native-access`? **No**. `SymbolLookup.libraryLookup(...)` may require it because it is restricted.
+7. **Byte order:** Why might storing an `int` using `JAVA_INT` not produce the same byte sequence on two CPU types? Because it uses native byte order; use `withOrder(...)` for fixed formats.
+8. **Finding legacy code:** Why is `jdeps --jdk-internals` insufficient? Because static analysis can miss reflection/dynamically generated paths; combine with `debug` and integration tests.
+9. **Versions:** Has JDK 24 removed `sun.misc.Unsafe`? **No**. JDK 24 began warning on the group of memory-access methods deprecated for removal in JDK 23.
 
-### Checklist trước khi merge migration
+### Checklist Before Merging Migration
 
-- [ ] Nhận diện mọi vùng off-heap cần chuyển: allocation, access, copy, fill, free, ownership.
-- [ ] Dùng FFM chính thức `java.lang.foreign`; tránh `jdk.incubator.foreign`/`ResourceScope`/`allocateNative` cũ.
-- [ ] Tính số byte/alignment bằng `ValueLayout`, dùng `Math.multiplyExact` khi tính kích thước.
-- [ ] Dùng `Arena.ofConfined()`/`ofShared()` với ownership/lifetime tường minh, tránh leak.
-- [ ] Kiểm tra bounds, after-close, cross-thread và buffer format endian.
-- [ ] Chỉ dùng `VarHandle` cho Java field/CAS thay vì port mù sang segment.
-- [ ] Phân biệt `--sun-misc-unsafe-memory-access` với `--illegal-native-access`.
-- [ ] Tìm usage trong **transitive dependencies**, chạy `debug` trên staging.
-- [ ] CI có `--sun-misc-unsafe-memory-access=deny` và integration tests bao phủ nhánh ít gọi.
-- [ ] Không dùng `allow` lâu dài; cập nhật dependency và ghi rõ chính sách nâng JDK.
-- [ ] Benchmark cả native memory/RSS, correctness, latency và hiệu năng trên JDK đích.
+- [ ] Identified all off-heap areas to migrate: allocation, access, copy, fill, free, ownership.
+- [ ] Used official FFM `java.lang.foreign`; avoided old `jdk.incubator.foreign`/`ResourceScope`/`allocateNative`.
+- [ ] Computed byte size/alignment via `ValueLayout`, using `Math.multiplyExact` for size calculations.
+- [ ] Used `Arena.ofConfined()`/`ofShared()` with explicit ownership/lifetime, preventing leaks.
+- [ ] Tested bounds, after-close, cross-thread access, and buffer format endianness.
+- [ ] Used `VarHandle` only for Java fields/CAS instead of blindly porting them to segments.
+- [ ] Distinguished `--sun-misc-unsafe-memory-access` from `--illegal-native-access`.
+- [ ] Checked usage in **transitive dependencies**, running `debug` in staging.
+- [ ] CI runs `--sun-misc-unsafe-memory-access=deny` with integration tests covering rarely hit branches.
+- [ ] Avoided long-term `allow`; updated dependencies and documented JDK upgrade policy.
+- [ ] Benchmarked native memory/RSS, correctness, latency, and performance on the target JDK.
 
-## Tài liệu chính thức, còn áp dụng
+## Official and Currently Applicable Documentation
 
-1. [OpenJDK — JEP 498: Warn upon Use of Memory-Access Methods in `sun.misc.Unsafe`](https://openjdk.org/jeps/498): cảnh báo runtime từ Java 24 và lộ trình loại bỏ nhóm memory-access methods.
-2. [OpenJDK — JEP 471: Deprecate the Memory-Access Methods in `sun.misc.Unsafe` for Removal](https://openjdk.org/jeps/471): deprecated-for-removal từ JDK 23, API thay thế FFM/VarHandle.
-3. [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM thành API chuẩn trong Java 22.
-4. [Oracle Java 24 — The `java` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): `--sun-misc-unsafe-memory-access=allow/warn/debug/deny`, mặc định `warn` và ngoại lệ ở `deny`.
-5. [Oracle Java 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `warn` vẫn là mặc định, chưa đổi sang `deny` tính đến tháng 11/2026.
-6. [Oracle Java 24 — `java.lang.foreign` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/package-summary.html): mô hình memory segments, arenas, layouts và var handles.
-7. [Oracle Java 24 — `Arena`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/Arena.html): confined/shared/auto/global và chính sách close.
+1. [OpenJDK — JEP 498: Warn upon Use of Memory-Access Methods in `sun.misc.Unsafe`](https://openjdk.org/jeps/498): runtime warnings starting in Java 24 and roadmap to remove the memory-access methods group.
+2. [OpenJDK — JEP 471: Deprecate the Memory-Access Methods in `sun.misc.Unsafe` for Removal](https://openjdk.org/jeps/471): deprecated-for-removal since JDK 23, replacement APIs FFM/VarHandle.
+3. [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM standardized in Java 22.
+4. [Oracle Java 24 — The `java` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): `--sun-misc-unsafe-memory-access=allow/warn/debug/deny`, default `warn`, and exception on `deny`.
+5. [Oracle Java 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `warn` remains the default, not yet switched to `deny` as of November 2026.
+6. [Oracle Java 24 — `java.lang.foreign` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/package-summary.html): memory segments, arenas, layouts, and var handles model.
+7. [Oracle Java 24 — `Arena`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/Arena.html): confined/shared/auto/global and closing policy.
 8. [Oracle Java 24 — `MemorySegment`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/MemorySegment.html): `get`/`set`, `getAtIndex`, `copy`, `fill`, `asSlice`, bounds/lifetime checks.
-9. [Oracle Java 24 — Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/24/core/memory-segments-and-arenas.html): hướng dẫn FFM chính thức, mẫu `try (Arena arena = Arena.ofConfined())`.
-10. [Oracle Java 27 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): khuyến nghị bỏ phụ thuộc `sun.misc.Unsafe` trước khi các phương thức bị loại bỏ.
+9. [Oracle Java 24 — Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/24/core/memory-segments-and-arenas.html): official FFM guide, `try (Arena arena = Arena.ofConfined())` pattern.
+10. [Oracle Java 27 — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): recommendation to remove `sun.misc.Unsafe` dependencies before the methods are removed.

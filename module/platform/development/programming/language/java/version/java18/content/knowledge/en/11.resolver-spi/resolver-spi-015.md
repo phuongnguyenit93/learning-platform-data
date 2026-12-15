@@ -1,95 +1,95 @@
-# Thời điểm cài resolver toàn JVM: sau khởi tạo VM và khi phát sinh tra cứu đầu tiên
+# When the JVM-Wide Resolver Is Installed: After VM Initialization and Upon the First Lookup
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **VM đã khởi tạo xong**, **lần tra cứu địa chỉ đầu tiên cần resolver** và **những lần tra cứu tiếp theo**.
-- Giải thích lúc nào Java chọn một `InetAddressResolver` từ SPI và vì sao lựa chọn đó có phạm vi **toàn JVM**.
-- Đăng ký `InetAddressResolverProvider` từ đầu tiến trình, quan sát thời điểm phương thức `get(...)` được gọi và tránh khởi tạo đệ quy.
-- Phân tích các tình huống dễ nhầm: tra cứu trong giai đoạn khởi động, literal IP, bộ nhớ đệm địa chỉ, nhiều provider và thay đổi cấu hình khi ứng dụng đang chạy.
+- Distinguish **VM initialization completed**, **the first address lookup requiring a resolver**, and **subsequent lookups**.
+- Explain when Java selects an `InetAddressResolver` from the SPI and why that selection is **JVM-wide**.
+- Register an `InetAddressResolverProvider` from process startup, observe when `get(...)` is called, and avoid recursive initialization.
+- Analyze commonly confused scenarios: lookups during startup, IP literals, address caching, multiple providers, and configuration changes while an application is running.
 
-**Phạm vi:** Từ Java 18, JEP 418 cung cấp Internet-Address Resolution SPI với `java.net.spi.InetAddressResolverProvider` và `java.net.spi.InetAddressResolver`. Đây vẫn là cơ chế hiện hành trên các JDK mới có hỗ trợ SPI này. Bài học tập trung vào thời điểm lựa chọn resolver của `java.net.InetAddress`, không đồng nhất SPI này với mọi cơ chế DNS của hệ điều hành hay thư viện bên ngoài.
+**Scope:** Since Java 18, JEP 418 provides the Internet-Address Resolution SPI with `java.net.spi.InetAddressResolverProvider` and `java.net.spi.InetAddressResolver`. This remains the current mechanism on newer JDKs that support this SPI. This lesson focuses on `java.net.InetAddress`'s resolver selection timing, without conflating this SPI with every OS DNS mechanism or external library.
 
-## 1. Ba thời điểm cần phân biệt
+## 1. Three Moments to Distinguish
 
-Một `InetAddressResolverProvider` là nhà cung cấp dịch vụ; phương thức `get(Configuration)` của nó tạo hoặc trả về một `InetAddressResolver` thực sự xử lý các yêu cầu tra cứu. Java chỉ cần chọn resolver cho một JVM một lần trong luồng khởi tạo bình thường.
+An `InetAddressResolverProvider` is a service provider; its `get(Configuration)` method creates or returns an `InetAddressResolver` that actually handles lookup requests. Java only needs to select a resolver once for a JVM during the normal initialization flow.
 
-| Thời điểm | Hành vi quan trọng | Hệ quả |
+| Moment | Key Behavior | Consequence |
 | --- | --- | --- |
-| **Trong lúc VM còn khởi tạo** | Các tra cứu cần thiết cho quá trình bootstrap có thể dùng resolver tích hợp sẵn của JDK. | Không thể suy ra rằng provider tùy biến đã được phát hiện chỉ vì một thao tác liên quan đến mạng xảy ra rất sớm. |
-| **Sau khi VM khởi tạo, trước lần tra cứu cần resolver** | Lựa chọn SPI cho JVM chưa nhất thiết được thực hiện; nhà cung cấp phải sẵn sàng để Java phát hiện khi cần. | Cấu hình service/provider phải có mặt trong môi trường khởi chạy. |
-| **Lần tra cứu đầu tiên sau khi VM khởi tạo mà cần sử dụng resolver** | `InetAddress` khởi tạo resolver cho JVM: tìm provider theo cơ chế dịch vụ, nhận resolver qua `get(...)` hoặc dùng resolver tích hợp khi không có provider phù hợp. | Resolver được chọn và dùng cho các lần phân giải tiếp theo trong JVM. |
-| **Những lần tra cứu về sau** | `InetAddress` tiếp tục dùng lựa chọn resolver đã thiết lập, tùy việc tra cứu có đi tới resolver hay được xử lý ngay bởi cache/địa chỉ literal. | Không có cơ chế công khai để thay provider toàn JVM chỉ bằng sửa file service lúc đang chạy. |
+| **While the VM is still initializing** | Lookups needed for the bootstrap process may use the JDK's built-in resolver. | You cannot infer that a custom provider was already discovered just because a networking operation ran very early. |
+| **After VM initialization, before the first lookup needing a resolver** | JVM-wide SPI selection has not necessarily run yet; the provider must be ready for Java to discover when needed. | Service/provider configuration must be present in the launch environment. |
+| **First lookup after VM initialization that needs a resolver** | `InetAddress` initializes the JVM's resolver: locates a provider via the service mechanism, obtains the resolver via `get(...)`, or uses the built-in resolver if no suitable provider exists. | The resolver is selected and used for subsequent resolutions in the JVM. |
+| **Subsequent lookups** | `InetAddress` continues using the established resolver selection, depending on whether a lookup reaches the resolver or is handled directly by cache/literal addresses. | There is no public mechanism to swap the JVM-wide provider merely by editing a service file at runtime. |
 
-Điểm cốt lõi nằm ở **tra cứu thực sự phải đi qua resolver**. Việc gọi một API có tên “getByName” không có nghĩa chắc chắn đã xảy ra một truy vấn DNS hoặc phương thức tra cứu trên custom resolver: địa chỉ IP dạng số có thể được phân tích trực tiếp, và tên đã được lưu trong cache có thể không cần gọi resolver lần nữa.
+The core point is **a lookup must actually pass through the resolver**. Calling an API named "getByName" does not guarantee a DNS query or custom resolver lookup method ran: numeric IP addresses can be parsed directly, and cached names may not need to call the resolver again.
 
-### Dòng thời gian
+### Timeline
 
 ~~~text
-Khởi động JVM
+JVM startup
     |
-    |  Có thể cần tra cứu khi VM đang bootstrap
-    |  -> resolver tích hợp phục vụ nhu cầu khởi động
+    |  May need lookups while VM is bootstrapping
+    |  -> built-in resolver serves startup needs
     v
-VM khởi tạo xong
+VM initialization completes
     |
-    |  Provider đã được cấu hình trên class path/module path
-    |  nhưng chưa chắc được khởi tạo
+    |  Provider configured on classpath/module path
+    |  but not necessarily instantiated yet
     v
-Tra cứu đầu tiên cần resolver sau khởi tạo VM
+First lookup needing a resolver after VM initialization
     |
-    +--> Tìm InetAddressResolverProvider
+    +--> Search for InetAddressResolverProvider
     |       |
-    |       +--> Có provider: gọi provider.get(configuration)
-    |       |                   -> lấy resolver tùy biến
+    |       +--> Provider exists: call provider.get(configuration)
+    |       |                      -> obtain custom resolver
     |       |
-    |       +--> Không có provider: dùng resolver tích hợp
+    |       +--> No provider: use built-in resolver
     v
-Resolver đã chọn cho JVM
+Selected resolver for the JVM
     |
-    +--> Các yêu cầu InetAddress tiếp theo sử dụng cùng lựa chọn
-         (cache/literal có thể làm giảm số lần gọi resolver)
+    +--> Subsequent InetAddress requests use the same selection
+         (cache/literals may reduce the number of resolver calls)
 ~~~
 
-**Ví dụ thực tế:** một ứng dụng có mã cấu hình DNS trong `main` nhưng một thư viện đã gọi `InetAddress.getByName(...)` trước đó. Khi provider đã được chọn, thay file cấu hình hoặc thêm một JAR cung cấp service trong cùng tiến trình không làm `InetAddress` tự chọn lại. Vì vậy, việc cài provider cần là một phần của **cấu hình khởi chạy**, và bài kiểm chứng phải chạy trong **JVM mới**.
+**Real-world example:** an application configures DNS settings inside `main`, yet a library already called `InetAddress.getByName(...)` earlier. Once a provider has been selected, modifying a config file or adding a service-providing JAR in the same process does not make `InetAddress` re-select. Therefore, provider setup must be part of the **launch configuration**, and verification tests must run in a **fresh JVM**.
 
-## 2. “Toàn JVM” nghĩa là gì?
+## 2. What Does "JVM-Wide" Mean?
 
-`InetAddressResolverProvider` không được chọn riêng cho từng đối tượng `InetAddress`, từng lớp nghiệp vụ hay từng request. Resolver được chọn thuộc cơ chế tra cứu địa chỉ của `InetAddress` trong tiến trình Java.
+`InetAddressResolverProvider` is not selected per `InetAddress` object, per business class, or per request. The selected resolver belongs to `InetAddress`'s address lookup mechanism within the Java process.
 
-Những hệ quả thực tế:
+Practical consequences:
 
-1. Nhiều luồng gọi `InetAddress.getByName` hoặc `InetAddress.getAllByName` trong cùng JVM cùng chịu ảnh hưởng của resolver đã được chọn. Phần hiện thực resolver cần xử lý truy cập đồng thời phù hợp.
-2. Tạo thêm `InetAddress`, tạo class loader ứng dụng mới hoặc gọi `ServiceLoader.reload()` của một đối tượng `ServiceLoader` riêng **không phải** thao tác thay resolver mà `InetAddress` đang sử dụng.
-3. Nếu có nhiều provider, không nên dựa vào thứ tự phát hiện không được đảm bảo để quyết định provider nào thắng. Hãy cấu hình một provider rõ ràng cho tiến trình.
-4. Phạm vi này áp dụng cho đường phân giải địa chỉ qua API `InetAddress`. Một thư viện có DNS client hoặc resolver riêng không nhất thiết đi qua SPI này.
+1. Multiple threads calling `InetAddress.getByName` or `InetAddress.getAllByName` in the same JVM are all affected by the selected resolver. The resolver implementation must handle concurrent access appropriately.
+2. Creating new `InetAddress` instances, creating new application class loaders, or calling `ServiceLoader.reload()` on a separate `ServiceLoader` instance **does not** change the resolver `InetAddress` uses.
+3. If multiple providers exist, do not rely on unguaranteed discovery order to decide which provider wins. Configure one explicit provider for the process.
+4. This scope applies to the address resolution path through the `InetAddress` API. A library with its own DNS client or resolver does not necessarily go through this SPI.
 
-Trong nhiều ứng dụng, `main` bắt đầu khi VM đã khởi tạo xong. Tuy nhiên, framework, bộ nạp lớp, mã khởi tạo tĩnh hoặc thư viện có thể yêu cầu tra cứu trước khi phần mã nghiệp vụ bạn dự kiến thực thi. Do đó, đừng dựa vào giả định “lần đầu gọi trong hàm của tôi là lần đầu của JVM”.
+In many applications, `main` starts after VM initialization has completed. However, frameworks, class loaders, static initializers, or libraries may trigger lookups before your intended business code executes. Thus, never rely on the assumption "the first call in my function is the first in the JVM".
 
-## 3. Đăng ký provider trước khi tra cứu
+## 3. Registering the Provider Before Lookup
 
-Có hai cách đăng ký chuẩn trong hệ sinh thái Java: thông qua service descriptor trên class path hoặc khai báo dịch vụ của một named module. Chọn cách phù hợp với kiểu đóng gói ứng dụng.
+There are two standard registration methods in the Java ecosystem: via a service descriptor on the classpath or a service declaration in a named module. Choose the one matching your application packaging.
 
-### Cách A: class path và `META-INF/services`
+### Method A: Classpath and `META-INF/services`
 
-Trong JAR chứa provider, tạo tài nguyên:
+In the JAR containing the provider, create the resource:
 
 ~~~text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ~~~
 
-Nội dung là tên lớp provider đầy đủ, chẳng hạn:
+The content is the fully qualified provider class name, for example:
 
 ~~~text
 demo.resolver.LoggingResolverProvider
 ~~~
 
-JAR này phải xuất hiện trên class path phù hợp **ngay khi khởi chạy JVM**. Việc đặt một file cùng tên vào thư mục bất kỳ không tự động đăng ký được service; nó phải nằm đúng vị trí tài nguyên trong đầu vào mà cơ chế nạp dịch vụ của Java nhìn thấy.
+This JAR must appear on the appropriate classpath **at JVM startup**. Placing a similarly named file in an arbitrary folder does not automatically register the service; it must sit at the right resource path in inputs visible to Java's service loading mechanism.
 
-### Cách B: named module
+### Method B: Named Module
 
-Một module chứa provider có thể khai báo:
+A module containing the provider can declare:
 
 ~~~java
 module demo.resolver {
@@ -98,13 +98,13 @@ module demo.resolver {
 }
 ~~~
 
-Module chứa provider phải được giải quyết (resolved) khi chạy ứng dụng. Với một module chỉ đóng vai trò nhà cung cấp và không được module chính tham chiếu trực tiếp, cần bảo đảm cấu hình khởi chạy đưa module đó vào tập module được giải quyết, chẳng hạn sử dụng `--add-modules` khi phù hợp.
+The module containing the provider must be resolved when running the application. For a module acting solely as a service provider and not directly referenced by the main module, ensure the launch configuration includes that module in the resolved module set, such as using `--add-modules` when appropriate.
 
-**Chú ý:** đây là đăng ký **service provider**, không phải lệnh gọi trực tiếp để thay `InetAddress` resolver. Đoạn `new LoggingResolverProvider()` trong mã ứng dụng không tự cài resolver cho JVM.
+**Note:** This is **service provider** registration, not a direct call to replace the `InetAddress` resolver. Executing `new LoggingResolverProvider()` in application code does not install the resolver for the JVM.
 
-## 4. Ví dụ quan sát thời điểm cài đặt
+## 4. Example Observing Installation Timing
 
-Provider dưới đây chỉ ghi log khi được yêu cầu cung cấp resolver, rồi trả về resolver tích hợp của JDK. Cách này cho phép kiểm chứng vòng đời SPI mà vẫn giữ cách phân giải địa chỉ thông thường.
+The provider below simply logs when asked to supply a resolver, then returns the JDK's built-in resolver. This lets us verify the SPI lifecycle while keeping normal address resolution.
 
 ~~~java
 package demo.resolver;
@@ -122,13 +122,13 @@ public final class LoggingResolverProvider
 
     @Override
     public InetAddressResolver get(Configuration configuration) {
-        System.out.println("[SPI] get(): chon resolver cho JVM");
+        System.out.println("[SPI] get(): selecting resolver for JVM");
         return configuration.builtinResolver();
     }
 }
 ~~~
 
-Giả sử provider đã được đăng ký như phần trên, dùng chương trình kiểm tra:
+Assuming the provider is registered as above, use a test program:
 
 ~~~java
 package demo.resolver;
@@ -138,10 +138,10 @@ import java.net.UnknownHostException;
 
 public final class Main {
     public static void main(String[] args) {
-        System.out.println("[main] truoc tra cuu A");
+        System.out.println("[main] before lookup A");
         lookup("example.com");
 
-        System.out.println("[main] truoc tra cuu B");
+        System.out.println("[main] before lookup B");
         lookup("openjdk.org");
     }
 
@@ -149,98 +149,98 @@ public final class Main {
         try {
             InetAddress.getByName(host);
         } catch (UnknownHostException e) {
-            System.out.println("[main] khong phan giai duoc " + host);
+            System.out.println("[main] failed to resolve " + host);
         }
     }
 }
 ~~~
 
-Biên dịch và đóng gói lớp cùng tài nguyên `META-INF/services` vào JAR. Chạy chương trình trong một **JVM mới** với JDK hỗ trợ SPI, ví dụ:
+Compile and package the classes along with the `META-INF/services` resource into a JAR. Run the program in a **fresh JVM** with a JDK supporting the SPI, e.g.:
 
 ~~~sh
 java --class-path demo.jar demo.resolver.Main
 ~~~
 
-Khi không có tra cứu nào khác đã kích hoạt việc chọn resolver trước đó, kết quả có thể có dạng:
+When no other lookup has triggered resolver selection earlier, output may look like:
 
 ~~~text
-[main] truoc tra cuu A
-[SPI] get(): chon resolver cho JVM
-[main] truoc tra cuu B
+[main] before lookup A
+[SPI] get(): selecting resolver for JVM
+[main] before lookup B
 ~~~
 
-Log `get()` xuất hiện một lần cho lần khởi tạo resolver thành công, không xuất hiện lặp lại mỗi lần gọi `getByName`. Việc hai tên miền phân giải thành công hay thất bại phụ thuộc môi trường mạng; kiểm thử **thời điểm chọn provider** chỉ cần quan sát log. Trong môi trường có tra cứu sớm, dòng log SPI có thể đến trước dòng đầu tiên của `main`. Đây là kết quả hợp lệ, cần xét cùng mã khởi động và cấu hình ứng dụng.
+The `get()` log appears once upon successful resolver initialization, not repeatedly on every `getByName` call. Whether the two domain names resolve or fail depends on the network environment; testing **provider selection timing** only requires observing the log. In environments with early lookups, the SPI log line may precede the first line of `main`. That is valid output and must be analyzed alongside startup code and application configuration.
 
-Nếu **không** thấy log SPI, kiểm tra lần lượt: service descriptor đúng đường dẫn và tên lớp, lớp provider có trên class path hoặc module path, module provider đã được giải quyết, và có nhà cung cấp khác đang được phát hiện trước hay không. Cũng cần chạy lại bằng tiến trình mới để không bị ảnh hưởng bởi lựa chọn đã thực hiện trước đó.
+If you do **not** see the SPI log, check in order: service descriptor at the right path and class name, provider class on the classpath or module path, provider module resolved, and whether another provider is being discovered first. Also re-run in a fresh process so prior selections do not interfere.
 
-## 5. Vì sao không nên tra cứu trong lúc tạo provider?
+## 5. Why Avoid Lookups While Creating the Provider?
 
-Một lỗi thiết kế dễ gặp là khởi tạo provider bằng cách gọi chính các API `InetAddress` đang cần resolver:
+A common design mistake is initializing the provider by calling the very `InetAddress` APIs that need the resolver:
 
 ~~~java
 @Override
 public InetAddressResolver get(Configuration configuration) {
-    // KHONG NEN: co the kich hoat lai luong khoi tao resolver.
+    // DO NOT DO THIS: can re-trigger the resolver initialization flow.
     try {
         InetAddress.getByName("example.com");
     } catch (java.net.UnknownHostException ignored) {
-        // Loi DNS khong loai bo nguy co khoi tao de quy.
+        // DNS failure does not eliminate the risk of recursive initialization.
     }
     return configuration.builtinResolver();
 }
 ~~~
 
-Vấn đề chính là **phụ thuộc vòng**: lúc `InetAddress` đang khởi tạo resolver, `get(...)` lại yêu cầu `InetAddress` phân giải tên. Tùy đường chạy và phiên bản triển khai, việc này có thể làm khởi tạo thất bại hoặc cho hành vi khó dự đoán. Việc bắt `UnknownHostException` không giải quyết phụ thuộc vòng. Tương tự, tránh gọi tra cứu địa chỉ trong static initializer hoặc constructor của provider.
+The core issue is **circular dependency**: while `InetAddress` is initializing the resolver, `get(...)` asks `InetAddress` to resolve a name. Depending on execution paths and implementation versions, this can cause initialization to fail or behave unpredictably. Catching `UnknownHostException` does not eliminate the circular dependency. Likewise, avoid calling address lookups inside the provider's static initializer or constructor.
 
-Nếu muốn mở rộng resolver tích hợp, lấy đối tượng gốc bằng:
+If you want to extend the built-in resolver, obtain the original object via:
 
 ~~~java
 InetAddressResolver builtin = configuration.builtinResolver();
 ~~~
 
-Sau đó tạo một `InetAddressResolver` có phương thức tra cứu chuyển tiếp sang `builtin` và thêm logic cần thiết. Nếu gọi `InetAddress.getByName` từ bên trong phương thức phân giải tên của resolver tùy biến, yêu cầu có thể quay lại chính resolver đó và gây đệ quy. Cần ủy quyền trực tiếp qua API `InetAddressResolver` của resolver tích hợp.
+Then build an `InetAddressResolver` whose lookup methods forward to `builtin` and add the necessary logic. Calling `InetAddress.getByName` from inside a custom resolver's name-resolution method can loop back into that same resolver and cause recursion. Delegate directly through the built-in resolver's `InetAddressResolver` API.
 
-Ngoài ra, tránh thực hiện công việc chậm, truy cập mạng phụ thuộc DNS hoặc nạp cấu hình phức tạp trong `get(...)`. Đây là đường khởi tạo có thể nằm trên luồng đầu tiên cần tra cứu; nếu xử lý lâu hoặc lỗi, tác động sẽ lan đến toàn bộ các thành phần dùng `InetAddress`.
+Additionally, avoid performing slow work, DNS-dependent network access, or complex configuration loading inside `get(...)`. This initialization path may run on the very first thread needing a lookup; if it takes long or fails, the impact ripples across all components using `InetAddress`.
 
-## 6. Các tình huống cần phân tích
+## 6. Scenarios to Analyze
 
-| Tình huống | Điều nên kết luận |
+| Scenario | Conclusion to Draw |
 | --- | --- |
-| Có yêu cầu tra cứu trong giai đoạn VM còn khởi tạo | Resolver tích hợp có thể phục vụ giai đoạn bootstrap; không nên lấy sự kiện này làm bằng chứng provider đã được cài. |
-| Ứng dụng gọi `InetAddress.getByName("127.0.0.1")` trước | Địa chỉ literal có thể được xử lý trực tiếp; không phải phép thử đáng tin cậy cho thời điểm SPI hoạt động. |
-| Gọi lại cùng tên miền liên tục nhưng log resolver không xuất hiện nữa | Cache có thể trả kết quả. Điều đó không đồng nghĩa resolver toàn JVM bị thay hoặc vô hiệu hóa. |
-| Đã có tra cứu sau VM khởi tạo, rồi mới chép JAR provider vào thư mục | Java không tự tải lại và thay resolver đã chọn. Khởi chạy tiến trình mới với cấu hình service đúng. |
-| Hai provider cùng được đăng ký | Tránh phụ thuộc thứ tự nhà cung cấp khi chạy; loại bỏ sự nhập nhằng trong cấu hình. |
-| Provider trả về resolver tự viết | Cần xử lý cả tra cứu tên thành địa chỉ và địa chỉ thành tên theo hợp đồng `InetAddressResolver`, đồng thời tôn trọng chính sách chọn IPv4/IPv6 và vấn đề đồng thời. |
-| `InetAddress.getByName` không cho kết quả như mong đợi | Phân biệt lỗi DNS/mạng, lỗi service discovery, cache và lỗi trong custom resolver. Không suy luận mọi lỗi phân giải đều do thời điểm cài SPI. |
+| A lookup request occurs while the VM is still initializing | The built-in resolver may serve the bootstrap phase; do not treat this event as proof the provider was installed. |
+| Application calls `InetAddress.getByName("127.0.0.1")` first | Literal addresses may be parsed directly; not a reliable test of when the SPI activates. |
+| Repeatedly calling the same domain no longer prints resolver logs | Cache may be returning results. That does not mean the JVM-wide resolver was swapped or disabled. |
+| A lookup occurred after VM initialization, and then the provider JAR was copied into the folder | Java does not automatically reload and replace the selected resolver. Launch a new process with the proper service config. |
+| Two providers are registered together | Avoid depending on runtime provider order; eliminate ambiguity in configuration. |
+| Provider returns a custom-written resolver | Must handle both name-to-address and address-to-name per the `InetAddressResolver` contract, while honoring IPv4/IPv6 policies and concurrency. |
+| `InetAddress.getByName` gives unexpected results | Distinguish DNS/network failures, service discovery errors, caching, and bugs in the custom resolver. Do not blame every resolution failure on SPI installation timing. |
 
-### Quy trình kiểm chứng tối thiểu
+### Minimal Verification Procedure
 
-1. Đóng gói provider và khai báo service đúng cách trên một JDK hiện hành (JDK 18 trở lên).
-2. Ghi log trong constructor và `get(...)` của provider, đồng thời ghi log trước các đoạn ứng dụng gọi `InetAddress`.
-3. Khởi chạy **tiến trình Java mới**, dùng tên host thật khi kiểm chứng đường phân giải. Không dùng IP literal làm phép thử chính.
-4. Quan sát thời điểm log của `get(...)` và đối chiếu với hoạt động tra cứu đầu tiên của **toàn JVM**, kể cả thư viện khởi động. Tránh kết luận chỉ dựa vào thứ tự lời gọi trong một hàm ứng dụng.
-5. Thử nhiều lần tra cứu trong cùng JVM, rồi chạy một JVM mới sau khi thay cấu hình provider. Quan sát rằng sự lựa chọn chỉ được thực hiện lại khi JVM mới khởi tạo đường resolver.
+1. Package the provider and declare the service properly on a current JDK (JDK 18 or later).
+2. Add logging in the provider's constructor and `get(...)`, as well as before application sections calling `InetAddress`.
+3. Launch a **fresh Java process**, using a real hostname when testing the resolution path. Do not use an IP literal as the primary test.
+4. Observe when `get(...)` logs and correlate it with the **entire JVM's** first lookup activity, including startup libraries. Avoid drawing conclusions based solely on call order in one application function.
+5. Perform multiple lookups in the same JVM, then launch a fresh JVM after changing provider configuration. Observe that selection re-runs only when the new JVM initializes its resolver path.
 
-## 7. Câu hỏi tự kiểm tra
+## 7. Self-Assessment Questions
 
-**Câu 1.** Một thư viện đã tra cứu hostname khi khởi chạy ứng dụng, sau đó `main` mới gọi hàm cấu hình service provider. Có thể đảm bảo provider đó sẽ được `InetAddress` chọn không?
+**Question 1.** A library looked up a hostname during application startup, and only later did `main` call a function configuring the service provider. Can you guarantee `InetAddress` will pick that provider?
 
-**Trả lời:** Không. SPI được phát hiện theo cơ chế khởi tạo resolver của JVM khi cần; nếu lựa chọn đã được thực hiện, không có thao tác cấu hình lại công khai để thay nó. Hãy đưa provider vào cấu hình khởi chạy từ đầu.
+**Answer:** No. The SPI is discovered by the JVM's resolver initialization mechanism when needed; once selection has occurred, there is no public reconfiguration call to replace it. Include the provider in the launch configuration from the beginning.
 
-**Câu 2.** Vì sao `get(...)` chỉ log một lần, dù có một trăm request mạng?
+**Question 2.** Why does `get(...)` log only once, even across a hundred network requests?
 
-**Trả lời:** `get(...)` cung cấp resolver khi Java khởi tạo lựa chọn cho JVM, không phải API được gọi cho mỗi hostname. Những request sau có thể gọi resolver đã chọn hoặc lấy kết quả từ cache.
+**Answer:** `get(...)` supplies the resolver when Java initializes the JVM-wide choice, not an API called per hostname. Subsequent requests either call the already-selected resolver or retrieve results from cache.
 
-**Câu 3.** Vì sao tránh gọi `InetAddress.getByName` trong `get(Configuration)`?
+**Question 3.** Why avoid calling `InetAddress.getByName` inside `get(Configuration)`?
 
-**Trả lời:** Nó có thể yêu cầu sử dụng resolver ngay trong lúc resolver đang được khởi tạo, tạo phụ thuộc vòng. Nếu cần giữ cách tra cứu mặc định, dùng `configuration.builtinResolver()` để ủy quyền.
+**Answer:** It can demand the resolver while the resolver itself is being initialized, creating a circular dependency. To retain default lookup behavior, use `configuration.builtinResolver()` to delegate.
 
-## Ghi nhớ
+## Takeaways
 
-- **Khởi tạo VM xong** và **phát sinh tra cứu đầu tiên cần resolver** là hai mốc khác nhau.
-- Trong giai đoạn bootstrap, Java có thể cần resolver tích hợp. Sau khởi tạo VM, lựa chọn resolver SPI được thực hiện khi cơ chế phân giải thực sự cần nó.
-- **Một lựa chọn resolver phục vụ phạm vi JVM**; đăng ký provider đúng cách trước lúc chạy và dùng JVM mới để thử cấu hình khác.
-- Quan sát log của `provider.get(...)` cùng với kết quả tra cứu, nhưng luôn xét cache, literal IP, khởi tạo sớm và tính sẵn có của DNS.
+- **VM initialization finished** and **first lookup needing a resolver** are two distinct milestones.
+- During bootstrap, Java may need the built-in resolver. After VM initialization, SPI resolver selection runs when the resolution mechanism actually needs it.
+- **One resolver selection serves JVM-wide scope**; register the provider properly before launch and use a fresh JVM to test different configurations.
+- Observe `provider.get(...)` logs alongside lookup results, while always accounting for caching, IP literals, early initialization, and DNS availability.
 
-**Tài liệu tham khảo:** JEP 418 — Internet-Address Resolution SPI (`https://openjdk.org/jeps/418`); Java API `java.net.spi.InetAddressResolverProvider`, `java.net.spi.InetAddressResolver` và `java.net.InetAddress` trên phiên bản JDK đang sử dụng.
+**References:** JEP 418 — Internet-Address Resolution SPI (`https://openjdk.org/jeps/418`); Java API `java.net.spi.InetAddressResolverProvider`, `java.net.spi.InetAddressResolver`, and `java.net.InetAddress` for your target JDK version.

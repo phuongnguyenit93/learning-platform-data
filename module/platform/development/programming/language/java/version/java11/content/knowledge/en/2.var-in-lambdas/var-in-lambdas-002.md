@@ -1,19 +1,19 @@
-# Quan hệ giữa `var` và kiểu đích của lambda (Java 11 trở lên)
+# Relationship Between `var` and the Lambda Target Type (Java 11+)
 
-## 1. Ý chính: kiểu đích quyết định kiểu của tham số `var`
+## 1. Main Idea: The Target Type Determines the Type of `var` Parameters
 
-Từ Java 11, có thể viết `var` trước từng tham số của biểu thức lambda, ví dụ `(var s) -> s.length()`. Ở đây `var` là **cú pháp khai báo tham số được suy luận kiểu** (implicitly typed lambda parameter), không phải tên một kiểu dữ liệu, không tạo biến kiểu động và không tự xác định kiểu của cả lambda.
+Starting from Java 11, you can write `var` before each parameter of a lambda expression, for example `(var s) -> s.length()`. Here `var` is **implicitly typed lambda parameter declaration syntax**, not the name of a data type; it does not create a dynamically typed variable and does not determine the type of the entire lambda on its own.
 
-**Kiểu đích (target type)** là kiểu hàm mà ngữ cảnh yêu cầu lambda phải tương thích, thường là một *functional interface* (giao diện có một phương thức trừu tượng chức năng, còn gọi là SAM). Quan hệ diễn ra như sau:
+The **target type** is the functional type that the context requires the lambda to be compatible with, typically a *functional interface* (an interface with a single abstract functional method, also called SAM). The relationship works as follows:
 
-1. Trình biên dịch xác định functional interface mà vị trí sử dụng lambda đang yêu cầu (qua phép gán, đối số phương thức, câu lệnh `return` hoặc phép ép kiểu).
-2. Từ chữ ký của phương thức chức năng, trình biên dịch xác định số lượng và kiểu tham số lambda; chúng được áp dụng cho các tham số khai báo bằng `var`.
-3. Trình biên dịch kiểm tra biểu thức/thân lambda, kiểu kết quả trả về và checked exception có tương thích với chữ ký chức năng hay không.
-4. Nếu không xác định được kiểu đích thích hợp, hoặc chữ ký/thân lambda không phù hợp, chương trình lỗi lúc biên dịch.
+1. The compiler determines the functional interface required by the lambda's usage site (via assignment, method argument, `return` statement, or cast).
+2. From the signature of the functional method, the compiler determines the number and types of the lambda parameters; these are applied to the parameters declared with `var`.
+3. The compiler checks whether the lambda expression/body, return type, and checked exceptions are compatible with the functional signature.
+4. If no suitable target type can be determined, or if the lambda signature/body does not match, the program fails at compile time.
 
-Có thể ghi nhớ đường đi: **ngữ cảnh → functional interface → chữ ký SAM → kiểu của `var` → kiểm tra thân lambda**. Đây là *target typing*: lambda là một *poly expression*, phụ thuộc vào kiểu đích, thay vì có một kiểu độc lập chỉ dựa trên phần `-> ...`.
+You can remember the path as: **context → functional interface → SAM signature → type of `var` → lambda body check**. This is *target typing*: a lambda is a *poly expression* that depends on a target type, rather than having an independent type based solely on the `-> ...` part.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.function.Function;
@@ -22,19 +22,19 @@ Function<String, Integer> first = (var s) -> s.length();
 Function<CharSequence, Integer> second = (var s) -> s.length();
 ```
 
-Ở `first`, tham số `s` có kiểu tĩnh `String`; ở `second`, `s` có kiểu tĩnh `CharSequence`. Cùng phần thân `s.length()` nhưng kiểu tham số khác vì kiểu đích khác. Cả hai dùng phương thức `apply` và nhận kết quả `Integer` (giá trị `int` của `length()` được boxing).
+In `first`, the parameter `s` has static type `String`; in `second`, `s` has static type `CharSequence`. The body `s.length()` is the same, yet the parameter types differ because the target types differ. Both use the `apply` method and return an `Integer` result (the `int` value from `length()` is boxed).
 
-**`var` không có nghĩa là `Object`** và không làm mất kiểm tra kiểu tại thời điểm biên dịch. Ví dụ sau **không biên dịch**:
+**`var` does not mean `Object`** and does not disable compile-time type checking. The following example **does not compile**:
 
 ```java
 Function<CharSequence, Boolean> invalid = (var s) -> s.isBlank();
 ```
 
-Lý do: `CharSequence` không khai báo `isBlank()`, dù ở thời điểm chạy ta có thể truyền vào một đối tượng `String`. Muốn gọi `String.isBlank()`, dùng kiểu đích có tham số `String`, hoặc xử lý/kiểm tra kiểu một cách tường minh.
+Reason: `CharSequence` does not declare `isBlank()`, even though at runtime a `String` object might be passed in. To call `String.isBlank()`, use a target type with a `String` parameter, or handle/check the type explicitly.
 
-## 2. So sánh ba cách viết tham số lambda
+## 2. Comparing Three Ways to Write Lambda Parameters
 
-Với cùng kiểu đích `Function<String, Integer>`, ba biểu thức sau tương thích và cùng tính độ dài chuỗi:
+With the same target type `Function<String, Integer>`, the following three expressions are compatible and all compute string length:
 
 ```java
 Function<String, Integer> a = s -> s.length();
@@ -42,15 +42,15 @@ Function<String, Integer> b = (var s) -> s.length();
 Function<String, Integer> c = (String s) -> s.length();
 ```
 
-| Cách viết | Kiểu tham số | Ý nghĩa |
+| Syntax | Parameter Type | Meaning |
 | --- | --- | --- |
-| `s -> ...` hoặc `(s) -> ...` | Suy luận từ kiểu đích | Ngắn gọn khi không cần modifier/annotation |
-| `(var s) -> ...` | **Vẫn suy luận từ kiểu đích** | Cho phép cú pháp khai báo đầy đủ, ví dụ `final` hoặc annotation |
-| `(String s) -> ...` | Khai báo tường minh `String` | Chữ ký phải tương thích với kiểu đích |
+| `s -> ...` or `(s) -> ...` | Inferred from target type | Concise when modifiers/annotations are not needed |
+| `(var s) -> ...` | **Still inferred from target type** | Allows full declaration syntax, such as `final` or annotations |
+| `(String s) -> ...` | Explicitly declared `String` | Signature must be compatible with the target type |
 
-Cả hai dạng `s` và `var s` thuộc nhóm **lambda có tham số được suy luận kiểu**. Viết `var` không khiến tham số thành “khai báo kiểu tường minh”. Nếu functional interface thay đổi, kiểu của `var s` thay đổi theo.
+Both `s` and `var s` belong to the group of **implicitly typed lambda parameters**. Writing `var` does not make the parameter "explicitly typed". If the functional interface changes, the type of `var s` changes accordingly.
 
-Với nhiều tham số:
+With multiple parameters:
 
 ```java
 import java.util.function.BiFunction;
@@ -59,29 +59,29 @@ BiFunction<Integer, Integer, Integer> add =
         (var left, var right) -> left + right;
 ```
 
-`left` và `right` đều là `Integer` theo chữ ký `BiFunction<Integer, Integer, Integer>`; phép cộng tự unboxing để tính toán rồi boxing kết quả thành `Integer`.
+Both `left` and `right` are `Integer` according to the `BiFunction<Integer, Integer, Integer>` signature; addition automatically unboxes to compute and then boxes the result back into `Integer`.
 
-### Quy tắc cú pháp bắt buộc
+### Mandatory Syntax Rules
 
-- Nếu chọn `var` thì **mọi tham số có tên trong danh sách phải dùng `var`**; không trộn `var` với tham số không ghi kiểu hoặc tham số có kiểu tường minh.
-- Với `var`, danh sách tham số phải có dấu ngoặc đơn, kể cả khi chỉ có một tham số.
-- Có thể viết modifier `final` và annotation hợp lệ trên tham số `var`; phạm vi ảnh hưởng của chúng vẫn theo quy tắc tham số Java thông thường.
-- Số tham số, kiểu được suy luận, kiểu trả về và checked exception vẫn phải tương thích với phương thức chức năng của kiểu đích.
+- If `var` is chosen, **every named parameter in the list must use `var`**; do not mix `var` with untyped parameters or explicitly typed parameters.
+- With `var`, the parameter list must have parentheses, even when there is only one parameter.
+- The `final` modifier and valid annotations can be placed on `var` parameters; their scope of effect still follows normal Java parameter rules.
+- The parameter count, inferred types, return type, and checked exceptions must still be compatible with the target type's functional method.
 
-Ví dụ lỗi cú pháp (chỉ để nhận diện, **không đặt các dòng này trong chương trình cần biên dịch**):
+Syntax error examples (for recognition only, **do not put these lines in a program to be compiled**):
 
 ```java
-// (var x, y) -> x + y;         // Sai: trộn var với tham số không ghi kiểu
-// (x, var y) -> x + y;         // Sai: cùng nguyên nhân
-// (var x, int y) -> x + y;     // Sai: trộn var với kiểu tường minh
-// var s -> s.length();        // Sai: thiếu dấu ngoặc quanh tham số var
+// (var x, y) -> x + y;         // Invalid: mixes var with an untyped parameter
+// (x, var y) -> x + y;         // Invalid: same reason
+// (var x, int y) -> x + y;     // Invalid: mixes var with an explicit type
+// var s -> s.length();        // Invalid: missing parentheses around var parameter
 ```
 
-Các dạng đúng tương ứng gồm `(x, y) -> x + y`, `(var x, var y) -> x + y` và `(int x, int y) -> x + y` (tất cả vẫn phải đặt trong ngữ cảnh có kiểu đích phù hợp).
+The corresponding valid forms are `(x, y) -> x + y`, `(var x, var y) -> x + y`, and `(int x, int y) -> x + y` (all must still appear in a context with an appropriate target type).
 
-## 3. Kiểu đích đến từ đâu?
+## 3. Where Does the Target Type Come From?
 
-### 3.1. Phép gán vào biến có kiểu functional interface
+### 3.1. Assignment to a Variable of a Functional Interface Type
 
 ```java
 import java.util.function.Predicate;
@@ -90,9 +90,9 @@ Predicate<String> nonBlank = (var s) -> !s.isBlank();
 boolean result = nonBlank.test("Java"); // true
 ```
 
-Vì `Predicate<String>` có phương thức chức năng `boolean test(String value)`, `s` là `String`; phần thân phải tạo kết quả tương thích với `boolean`.
+Because `Predicate<String>` has the functional method `boolean test(String value)`, `s` is `String`; the body must produce a result compatible with `boolean`.
 
-### 3.2. Đối số của một phương thức, kể cả Stream API
+### 3.2. Argument to a Method, Including the Stream API
 
 ```java
 import java.util.List;
@@ -103,9 +103,9 @@ long count = List.of("Java", " ", "lambda")
         .count(); // 2
 ```
 
-`Stream<String>.filter` yêu cầu `Predicate<? super String>`. Trong ngữ cảnh này, tham số `s` được suy luận như `String`. Việc dùng `var` không làm thay đổi cách lọc, kiểu phần tử của stream hay kết quả `count()`.
+`Stream<String>.filter` expects `Predicate<? super String>`. In this context, parameter `s` is inferred as `String`. Using `var` does not alter how filtering works, the stream's element type, or the result of `count()`.
 
-### 3.3. Kiểu trả về của phương thức
+### 3.3. Return Type of a Method
 
 ```java
 import java.util.function.UnaryOperator;
@@ -115,9 +115,9 @@ static UnaryOperator<String> cleaner() {
 }
 ```
 
-Kiểu trả về `UnaryOperator<String>` cung cấp target type cho lambda ở câu lệnh `return`. `value` là `String` và phần thân trả về `String`.
+The return type `UnaryOperator<String>` supplies the target type for the lambda in the `return` statement. `value` is `String` and the body returns `String`.
 
-### 3.4. Đối số của phương thức generic
+### 3.4. Argument to a Generic Method
 
 ```java
 import java.util.function.Function;
@@ -126,13 +126,13 @@ static <T, R> R transform(T input, Function<T, R> mapper) {
     return mapper.apply(input);
 }
 
-// Trong một phương thức:
+// Inside a method:
 String text = transform(" Java ", (var s) -> s.strip());
 ```
 
-Lời gọi cung cấp ràng buộc cho suy luận kiểu generic: `T` ứng với `String` từ `input`, nên tham số `s` của `Function<T, R>` được xem là `String`; kết quả `strip()` hỗ trợ xác định `R` là `String`. Quá trình suy luận generic và target typing phối hợp với nhau, nhưng `var` ở lambda không tự tạo kiểu đích.
+The call provides constraints for generic type inference: `T` corresponds to `String` from `input`, so parameter `s` of `Function<T, R>` is treated as `String`; the result of `strip()` helps determine `R` as `String`. Generic inference and target typing work together, though `var` on the lambda does not create a target type by itself.
 
-### 3.5. Ép kiểu tường minh
+### 3.5. Explicit Cast
 
 ```java
 import java.util.function.UnaryOperator;
@@ -140,41 +140,41 @@ import java.util.function.UnaryOperator;
 var cleaner = (UnaryOperator<String>) (var s) -> s.strip();
 ```
 
-Ở đây phép ép kiểu `(UnaryOperator<String>)` cung cấp kiểu đích cho lambda; sau đó `var cleaner` của **biến cục bộ** suy luận từ biểu thức đã được ép kiểu. Đây là hai vị trí `var` khác vai trò, không phải một trường hợp lambda tự mang kiểu.
+Here, the cast `(UnaryOperator<String>)` provides the target type for the lambda; then `var cleaner` of the **local variable** is inferred from the cast expression. These are two `var` positions with different roles, not a case where a lambda carries its own type.
 
-## 4. Phân biệt `var` trong tham số lambda với `var` của biến cục bộ
+## 4. Distinguishing `var` in Lambda Parameters from `var` in Local Variables
 
 ```java
-var number = 42; // Đúng: kiểu của biến number suy ra từ initializer 42 (int)
+var number = 42; // Valid: type of variable number is inferred from initializer 42 (int)
 
 Function<String, Integer> length = (var s) -> s.length();
-// Đúng: kiểu s suy ra từ target type Function<String, Integer>
+// Valid: type of s is inferred from target type Function<String, Integer>
 
-// var action = (var s) -> s.length(); // Sai: lambda thiếu target type
-// Object action = (var s) -> s.length(); // Sai: Object không là functional interface
+// var action = (var s) -> s.length(); // Invalid: lambda lacks a target type
+// Object action = (var s) -> s.length(); // Invalid: Object is not a functional interface
 ```
 
-Ở `var number = 42`, biểu thức khởi tạo có kiểu đủ xác định để suy luận kiểu biến. Ngược lại, lambda cần ngữ cảnh functional interface để biết chữ ký chức năng; riêng `(var s) -> s.length()` không xác định được `s` là `String`, `CharSequence` hay một kiểu khác. Muốn khai báo biến chứa lambda, khai báo trực tiếp kiểu functional interface hoặc cung cấp phép ép kiểu tương ứng.
+In `var number = 42`, the initializer expression has a sufficiently concrete type to infer the variable's type. Conversely, a lambda needs a functional interface context to know its functional signature; `(var s) -> s.length()` alone cannot determine whether `s` is `String`, `CharSequence`, or another type. To declare a variable holding a lambda, declare the functional interface type directly or provide a corresponding cast.
 
-## 5. Kiểu đích còn ràng buộc kết quả và checked exception
+## 5. The Target Type Also Constrains the Result and Checked Exceptions
 
-Không chỉ kiểu tham số, kiểu đích còn quyết định điều kiện chấp nhận thân lambda:
+Beyond parameter types, the target type also governs what the lambda body is allowed to do:
 
 ```java
 import java.util.Comparator;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-Function<String, Integer> length = (var s) -> s.length(); // Hợp lệ
-Comparator<String> compare = (var a, var b) -> a.compareTo(b); // Hợp lệ
+Function<String, Integer> length = (var s) -> s.length(); // Valid
+Comparator<String> compare = (var a, var b) -> a.compareTo(b); // Valid
 
 // Predicate<String> wrong = (var s) -> s.length();
-// Sai: Predicate.test phải trả về boolean, không phải int
+// Invalid: Predicate.test must return boolean, not int
 ```
 
-Khi functional method khai báo một loại checked exception, thân lambda có thể ném checked exception tương thích; nếu không, phải bắt/xử lý hoặc dùng một functional interface có chữ ký phù hợp. `var` **không** nới lỏng các điều kiện ấy.
+When a functional method declares a checked exception type, the lambda body may throw a compatible checked exception; otherwise, it must catch/handle it or use a functional interface with a matching signature. `var` **does not** relax those requirements.
 
-Ví dụ phân biệt:
+Distinguishing example:
 
 ```java
 import java.io.IOException;
@@ -186,15 +186,15 @@ interface FileLoader {
     String load(Path path) throws IOException;
 }
 
-// Đặt trong phương thức:
-FileLoader loader = (var path) -> Files.readString(path); // Hợp lệ
+// Placed inside a method:
+FileLoader loader = (var path) -> Files.readString(path); // Valid
 ```
 
-`path` là `Path` vì chữ ký `FileLoader.load(Path)`. Thân lambda được phép truyền `IOException` ra ngoài vì SAM khai báo `throws IOException`. Ngược lại, đặt cùng thân lambda vào `Function<Path, String>` sẽ báo lỗi biên dịch do `Function.apply` không khai báo checked exception này.
+`path` is `Path` because of the `FileLoader.load(Path)` signature. The lambda body is allowed to propagate `IOException` because the SAM declares `throws IOException`. In contrast, placing the same lambda body into `Function<Path, String>` causes a compile error because `Function.apply` does not declare this checked exception.
 
-## 6. Khi nào `var` hữu ích? Annotation và `final`
+## 6. When Is `var` Useful? Annotations and `final`
 
-`var` có lợi khi muốn gắn annotation hoặc modifier lên tham số mà vẫn để kiểu được suy luận từ functional interface:
+`var` is beneficial when you want to attach annotations or modifiers to parameters while still letting the type be inferred from the functional interface:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -211,13 +211,13 @@ BiFunction<String, String, String> join =
         (@ReviewedParameter var left, final var right) -> left + right;
 ```
 
-Đoạn trên là **mã minh họa đặt các khai báo đúng ngữ cảnh**: annotation được khai báo ở cấp loại; biến `join` được khai báo trong lớp/phương thức. `left` và `right` vẫn có kiểu `String` từ `BiFunction`. Annotation được phép áp dụng vì nó dành cho `PARAMETER`; annotation kiểu SOURCE này không tự kiểm tra dữ liệu lúc chạy. `final var right` cấm gán lại biến tham số `right` trong thân lambda, không làm đối tượng được tham chiếu trở nên bất biến.
+The snippet above is **illustrative code with declarations placed in proper context**: the annotation is declared at type level; the `join` variable is declared inside a class/method. `left` and `right` still have type `String` from `BiFunction`. The annotation is allowed because it targets `PARAMETER`; this `SOURCE`-retention annotation does not perform runtime data checks on its own. `final var right` prevents reassigning the `right` parameter variable inside the lambda body; it does not make the referenced object immutable.
 
-Nếu không cần annotation hay modifier, dạng `s -> ...` thường dễ đọc hơn; dùng `var` khi việc khai báo thống nhất hoặc gắn metadata vào tham số thực sự có ích.
+If neither annotations nor modifiers are needed, the `s -> ...` form is usually easier to read; use `var` when uniform declarations or attaching metadata to parameters is genuinely helpful.
 
-## 7. `var` không tự giải quyết nhập nhằng overload
+## 7. `var` Does Not Automatically Resolve Overload Ambiguity
 
-Giả sử một lớp khai báo hai functional interface khác nhau nhưng có chữ ký phương thức tương tự:
+Suppose a class declares two different functional interfaces with similar method signatures:
 
 ```java
 interface First {
@@ -231,15 +231,15 @@ interface Second {
 static void choose(First f) { /* ... */ }
 static void choose(Second f) { /* ... */ }
 
-// choose((var s) -> s.strip()); // Lỗi: lời gọi choose nhập nhằng
-choose((First) (var s) -> s.strip()); // Hợp lệ: ép kiểu chọn First
+// choose((var s) -> s.strip()); // Error: ambiguous call to choose
+choose((First) (var s) -> s.strip()); // Valid: cast selects First
 ```
 
-Đây là **đoạn minh họa để đặt bên trong một lớp**. Hai overload đều phù hợp với lambda `(var s) -> s.strip()`; viết `var` không đủ để chọn một trong hai. Ép kiểu tường minh làm rõ target type. Lưu ý rằng việc đổi sang `(String s) -> ...` cũng không mặc nhiên giải quyết nhập nhằng nếu cả hai overload vẫn tương thích; nguyên nhân là các chữ ký overload, không phải cách viết `var`.
+This is an **illustrative snippet meant to be placed inside a class**. Both overloads match the lambda `(var s) -> s.strip()`; writing `var` is not enough to pick one over the other. An explicit cast clarifies the target type. Note that changing to `(String s) -> ...` also does not automatically resolve ambiguity if both overloads remain compatible; the root cause is the overload signatures, not the `var` syntax.
 
-## 8. Chương trình Java 11+ hoàn chỉnh
+## 8. Complete Java 11+ Program
 
-Lưu nội dung sau thành `LambdaTargetTypingDemo.java`. Ví dụ minh họa hai kiểu đích khác nhau, annotation, `final`, phương thức generic và việc suy luận kiểu qua `Predicate`:
+Save the following content as `LambdaTargetTypingDemo.java`. The example demonstrates two different target types, annotations, `final`, a generic method, and type inference via `Predicate`:
 
 ```java
 import java.lang.annotation.*;
@@ -286,14 +286,14 @@ public class LambdaTargetTypingDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 11 trở lên:
+Compile and run on JDK 11 or later:
 
 ```bash
 javac --release 11 LambdaTargetTypingDemo.java
 java LambdaTargetTypingDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 4
@@ -303,30 +303,30 @@ JAVA
 1
 ```
 
-Giải thích: `lengthOfString` nhận `String` dài 4 ký tự; `lengthOfChars` nhận `CharSequence` nên có thể xử lý `StringBuilder("target")` dài 6; `join` bỏ khoảng trắng ở hai đầu rồi nối bằng dấu gạch ngang; `apply` nhận chuỗi, suy luận `s` là `String` và trả `"JAVA"`; `nonBlank` loại phần tử chỉ chứa khoảng trắng nên stream còn 1 phần tử.
+Explanation: `lengthOfString` takes a 4-character `String`; `lengthOfChars` takes a `CharSequence`, so it can handle `StringBuilder("target")` of length 6; `join` trims leading and trailing whitespace and joins with a hyphen; `apply` receives a string, infers `s` as `String`, and returns `"JAVA"`; `nonBlank` filters out whitespace-only elements, leaving 1 element in the stream.
 
-## 9. Bảng chẩn đoán lỗi thường gặp
+## 9. Common Error Diagnostic Table
 
-| Hiện tượng | Nguyên nhân | Hướng sửa |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| `var f = (var s) -> ...` không biên dịch | Không có target type cho lambda | Dùng `Function<...>`, `Predicate<...>` hoặc cast sang functional interface thích hợp |
-| Gọi phương thức của `String` trên tham số `var` bị lỗi | SAM của kiểu đích khai báo tham số kiểu rộng hơn, ví dụ `CharSequence` | Kiểm tra chữ ký SAM, chọn target type đúng hoặc xử lý kiểu tường minh |
-| `(var x, y)` / `(var x, int y)` bị lỗi | Trộn cách khai báo tham số | Dùng nhất quán `(var x, var y)`, `(x, y)` hoặc kiểu tường minh cho tất cả |
-| Lambda trả về sai kiểu | Kết quả không tương thích kiểu trả về của SAM | Đối chiếu kiểu kết quả/`void` trong chữ ký functional interface |
-| Lambda gọi API ném checked exception bị lỗi | SAM không cho phép checked exception ấy | Bắt exception hoặc dùng interface có `throws` phù hợp |
-| Overload nhập nhằng | Có nhiều functional interface thích hợp | Chọn overload rõ ràng bằng kiểu biến, cast hoặc thiết kế API cụ thể hơn |
+| `var f = (var s) -> ...` does not compile | No target type for the lambda | Use `Function<...>`, `Predicate<...>`, or cast to an appropriate functional interface |
+| Calling a `String` method on a `var` parameter fails | The target type's SAM declares a broader parameter type, e.g., `CharSequence` | Check the SAM signature, pick the right target type, or handle the type explicitly |
+| `(var x, y)` / `(var x, int y)` fails | Mixes parameter declaration styles | Consistently use `(var x, var y)`, `(x, y)`, or explicit types for all |
+| Lambda returns the wrong type | Result is incompatible with the SAM's return type | Check the return type / `void` in the functional interface signature |
+| Lambda calling an API that throws a checked exception fails | The SAM does not allow that checked exception | Catch the exception or use an interface with a matching `throws` clause |
+| Ambiguous overload | Multiple functional interfaces match | Select the overload explicitly via variable type, cast, or more specific API design |
 
-### Tự kiểm tra
+### Self-Check
 
-1. Với `Predicate<List<String>> p = (var items) -> !items.isEmpty();`, `items` có kiểu gì? **`List<String>`**, vì `Predicate<T>.test` nhận tham số `T`.
-2. Thay `(var left, var right)` bằng `(var left, right)` có hợp lệ không? **Không**, vì trộn hai cách khai báo.
-3. Viết `Function<String, Integer> f = (var s) -> s.length();` có khác về kiểu tham số so với `s -> s.length()` không? **Không**, cả hai đều suy luận `s` là `String` từ target type.
-4. `var` ở tham số có làm compiler suy luận kiểu chỉ từ lệnh trong thân lambda không? **Không**; functional interface cung cấp ràng buộc kiểu trước khi kiểm tra thân.
+1. In `Predicate<List<String>> p = (var items) -> !items.isEmpty();`, what type does `items` have? **`List<String>`**, because `Predicate<T>.test` takes parameter `T`.
+2. Is replacing `(var left, var right)` with `(var left, right)` valid? **No**, because it mixes two declaration styles.
+3. Does writing `Function<String, Integer> f = (var s) -> s.length();` differ in parameter type from `s -> s.length()`? **No**, both infer `s` as `String` from the target type.
+4. Does `var` on a parameter cause the compiler to infer the type solely from statements in the lambda body? **No**; the functional interface provides type constraints before checking the body.
 
-## Tài liệu chuẩn còn áp dụng
+## Standard References Still Applicable
 
-- [Java Language Specification, Java SE 26 — Lambda Expressions (`15.27)](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.27): cú pháp, target typing và quy tắc tương thích.
-- [JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): lý do bổ sung `var` vào tham số lambda từ Java 11.
-- [Oracle — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): phân biệt suy luận kiểu biến cục bộ và cú pháp `var` trong lambda.
+- [Java Language Specification, Java SE 26 — Lambda Expressions (`15.27)](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.27): syntax, target typing, and compatibility rules.
+- [JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): rationale for adding `var` to lambda parameters in Java 11.
+- [Oracle — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): distinguishing local variable type inference from `var` syntax in lambdas.
 
-**Kết luận kỹ thuật:** Trong `(var x) -> body`, `var` chỉ yêu cầu suy luận kiểu của tham số. Ngữ cảnh functional interface vẫn quyết định target type và ràng buộc kiểu; mọi quy tắc kiểm tra kiểu tĩnh, generic, overload và checked exception vẫn áp dụng.
+**Technical conclusion:** In `(var x) -> body`, `var` only requests inference of the parameter's type. The functional interface context still determines the target type and type constraints; all static type checking, generic, overload, and checked exception rules still apply.

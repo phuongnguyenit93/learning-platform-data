@@ -1,79 +1,79 @@
-# Kiểm thử GC dưới tải ổn định, tải tăng và bộ nhớ giới hạn (Java hiện hành)
+# Testing GC Under Steady Load, Ramp Load, and Constrained Memory (Modern Java)
 
-> **Ngữ cảnh:** Kiểm thử ứng dụng Java có cấp phát đối tượng liên tục. Phạm vi dùng các cơ chế vẫn còn được hỗ trợ ở JDK 17+ và các JDK hiện hành: G1 GC, Unified JVM Logging (`-Xlog`), Java Flight Recorder (JFR), các MXBean quản lý JVM, giới hạn heap bằng `-Xmx`, và ý thức về giới hạn bộ nhớ tiến trình/container. **GC dưới tải** phải được đánh giá cùng hiệu năng ứng dụng và mức dùng bộ nhớ, không chỉ bằng một con số “GC chạy bao nhiêu lần”.
+> **Context:** Testing Java applications with continuous object allocation. Scope uses mechanisms still supported in JDK 17+ and modern JDKs: G1 GC, Unified JVM Logging (`-Xlog`), Java Flight Recorder (JFR), JVM management MXBeans, heap limits via `-Xmx`, and awareness of process/container memory limits. **GC under load** must be evaluated alongside application performance and memory usage, never by a single "how many times did GC run" number.
 
-## 1. Mục tiêu kiểm thử và các khái niệm cốt lõi
+## 1. Testing Goals and Core Concepts
 
-Garbage collection (GC) giúp JVM thu hồi phần heap của các đối tượng **không còn truy cập được** từ các GC roots. GC không có nhiệm vụ thu hồi đối tượng vẫn đang được ứng dụng giữ tham chiếu; vì vậy một ứng dụng giữ ngày càng nhiều dữ liệu không dùng nữa vẫn có thể hết heap dù collector hoạt động đúng.
+Garbage collection (GC) allows the JVM to reclaim heap space occupied by objects **no longer reachable** from GC roots. GC is not responsible for reclaiming objects still referenced by the application; therefore, an application retaining ever more unneeded data can still exhaust the heap even while the collector works properly.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Heap used:** lượng heap đang sử dụng tại thời điểm đo; thường tăng khi cấp phát rồi giảm sau các đợt thu hồi. Một đồ thị răng cưa là điều bình thường.
-- **Live set:** phần dữ liệu vẫn còn truy cập được và cần giữ lại; độ lớn live set quyết định lượng heap tối thiểu collector không thể giải phóng.
-- **Allocation rate:** số byte đối tượng mới được cấp phát mỗi giây, ví dụ MiB/s; khác với live set. Một dịch vụ có thể cấp phát rất nhanh nhưng chỉ giữ rất ít đối tượng sống.
-- **GC pause:** thời gian các luồng ứng dụng bị tạm dừng trong một pha stop-the-world. Không đồng nhất tổng thời gian GC hoặc thời gian collector chạy đồng thời với tổng thời gian dừng ứng dụng.
-- **Application latency/throughput:** thời gian đáp ứng p50/p95/p99 và lượng tác vụ hoàn thành/giây, là chỉ số tác động tới người dùng. Một pause ngắn có thể ảnh hưởng nhiều request, nhưng GC pause p99 **không bằng** request latency p99.
-- **Heap committed/reserved/used:** bộ nhớ đã cam kết, không gian địa chỉ dành trước và lượng dùng hiện tại là những số khác nhau. Heap used nhỏ hơn `-Xmx` không chứng minh tiến trình còn đủ native memory.
-- **RSS/container memory:** bộ nhớ vật lý tiến trình/container tiêu thụ, bao gồm thêm metadata, thread stacks, code cache, direct buffers, native allocations và các thành phần khác ngoài Java heap.
+- **Heap used:** amount of heap currently in use at measurement time; normally rises during allocation and drops after collections. A sawtooth graph is normal.
+- **Live set:** data that remains reachable and must be retained; the live set size determines the minimum heap the collector cannot reclaim.
+- **Allocation rate:** bytes of new objects allocated per second, e.g. MiB/s; distinct from live set. A service can allocate rapidly while keeping very few long-lived objects.
+- **GC pause:** duration during which application threads are paused in a stop-the-world phase. Do not equate total GC time or concurrent collector work with total application pause time.
+- **Application latency/throughput:** response-time percentiles p50/p95/p99 and completed tasks/sec—the metrics users experience. One short pause can affect many requests, yet p99 GC pause **does not equal** p99 request latency.
+- **Heap committed/reserved/used:** committed memory, reserved address space, and current usage are different figures. `heap used` being below `-Xmx` does not prove the process has sufficient native memory.
+- **RSS/container memory:** physical memory consumed by the process/container, which also includes metadata, thread stacks, code cache, direct buffers, native allocations, and other non-heap components.
 
-**Giả thuyết để kiểm thử:** dưới tải ổn định hệ thống giữ thông lượng/độ trễ trong ngưỡng chấp nhận; khi tải tăng, GC có thể diễn ra nhiều hơn nhưng dịch vụ vẫn phải thỏa SLA/SLO trong vùng công suất dự kiến; với bộ nhớ bị giới hạn, phải xác định điểm giảm hiệu năng hoặc thất bại và kiểu thất bại thực sự.
+**Hypotheses to test:** under steady load, the system keeps throughput and latency within acceptable thresholds; as load ramps up, GC may run more frequently, yet the service must still meet SLA/SLO across expected capacity; under constrained memory, identify the performance degradation or failure point and the actual failure mode.
 
-## 2. Ba tình huống cần kiểm thử
+## 2. Three Scenarios to Test
 
-| Tình huống | Điều khiển tải | Cần quan sát | Dấu hiệu bất thường |
+| Scenario | Load control | What to observe | Abnormal signs |
 | --- | --- | --- | --- |
-| **Ổn định (steady)** | Số request/s, số người dùng đồng thời hoặc lượng cấp phát/giây gần như không đổi sau warm-up | Throughput đạt mục tiêu; response-time p95/p99 ổn; GC pause và heap sau GC không có xu hướng xấu kéo dài | Full GC liên tiếp, p99 vượt SLO, heap sau GC tăng dần không giải thích được, CPU bão hòa |
-| **Tải tăng (ramp)** | Tăng tải theo bước, ví dụ 8 → 16 → 32 MiB cấp phát/s hoặc các mức requests/s | Điểm bắt đầu GC dày hơn; giới hạn công suất; sự tăng của queue, CPU, pause và latency | Throughput không tăng theo offered load, tail latency phình mạnh, backlog lớn, lỗi/timeout |
-| **Bộ nhớ giới hạn (memory-constrained)** | Cố định tải, giảm `-Xmx` hoặc giới hạn container; kiểm soát live set | GC có đủ khoảng trống để copy/thu hồi hay không; áp lực old generation; RSS và OOM | Allocation stall, repeated Full GC, `OutOfMemoryError`, container OOM kill, lỗi native memory |
+| **Steady** | Requests/s, concurrent users, or allocation/s kept nearly constant after warm-up | Throughput meets target; p95/p99 response times stay stable; GC pauses and post-GC heap show no sustained upward drift | Back-to-back Full GCs, p99 exceeding SLO, unexplained creeping post-GC heap, saturated CPU |
+| **Ramp** | Step up load, e.g. 8 → 16 → 32 MiB/s allocation or stepped requests/s | Point where GC frequency rises; capacity ceiling; growth in queues, CPU, pauses, and latency | Throughput plateaus below offered load, sharp tail-latency spike, large backlog, errors/timeouts |
+| **Memory-constrained** | Hold load steady, reduce `-Xmx` or container limits; control live set | Whether GC has enough headroom to copy/reclaim; old-generation pressure; RSS and OOM | Allocation stalls, repeated Full GCs, `OutOfMemoryError`, container OOM kill, native memory errors |
 
-Các kịch bản này chỉ so sánh được nếu **cùng code, JDK, collector, số CPU, môi trường, dữ liệu đầu vào, cách đo**, và có warm-up tương đương. Không đổi cả collector, heap và tải trong cùng một phép thử rồi kết luận nguyên nhân.
+These scenarios are comparable only under **identical code, JDK, collector, CPU count, environment, input data, measurement methodology**, and equivalent warm-up. Never change collector, heap size, and load in the same experiment and claim a single root cause.
 
-### Thiết lập một cuộc thử nghiệm có giá trị
+### Setting Up a Meaningful Experiment
 
-1. Chọn workload gần thực tế: tỷ lệ đọc/ghi, kích thước payload, lượng đối tượng sống, số worker, connection pool và mẫu request. Tải **offered** phải được đo riêng với throughput **completed**.
-2. Xác định ngân sách: heap tối đa, CPU, RAM/container limit, mức SLA/SLO (ví dụ p99 dưới ngưỡng của hệ thống), giới hạn lỗi và điều kiện dừng an toàn.
-3. Có ít nhất hai giai đoạn: **warm-up** để JIT/cache/connection pool đạt trạng thái tương đối ổn định; **measurement** kéo dài đủ để thấy chu kỳ GC, không chỉ vài giây.
-4. Ghi đồng thời metrics ứng dụng, JVM, OS/container và log; dùng cùng mốc thời gian hoặc dấu phase để đối chiếu.
-5. Lặp lại nhiều lần trên môi trường ít nhiễu; so sánh phân phối, không chỉ một lần chạy.
-6. Giữ phiên bản JDK cố định trong một phép so; nếu nâng JDK, tạo baseline mới vì GC ergonomics có thể đổi.
+1. Pick a realistic workload: read/write ratio, payload sizes, live data size, worker count, connection pool, and request mix. Measure **offered** load separately from **completed** throughput.
+2. Define budgets: max heap, CPU, RAM/container limit, SLA/SLO targets (e.g. p99 under system threshold), error budget, and safe abort criteria.
+3. Include at least two phases: **warm-up** so JIT, caches, and pools stabilize; **measurement** long enough to span multiple GC cycles, not just a few seconds.
+4. Capture application, JVM, OS/container metrics, and logs simultaneously; align timestamps or phase markers for correlation.
+5. Repeat runs in a low-noise environment; compare distributions rather than a single run.
+6. Hold the JDK version constant within a comparison; when upgrading JDKs, establish a new baseline because GC ergonomics may change.
 
-## 3. G1 GC là baseline phù hợp
+## 3. G1 GC as a Suitable Baseline
 
-G1 là collector mặc định của HotSpot trên cấu hình phổ biến, kể cả các JDK hiện hành. Nó hoạt động theo vùng (regions), có các pha thu hồi young/mixed, có công việc concurrent và các khoảng stop-the-world pause. Mục tiêu `-XX:MaxGCPauseMillis` của G1 là **mục tiêu điều chỉnh**, không phải cam kết cứng rằng mọi pause ngắn hơn ngưỡng.
+G1 is the default HotSpot collector in common configurations, including modern JDKs. It operates on regions, performs young and mixed collections, runs concurrent phases, and has stop-the-world pauses. G1's `-XX:MaxGCPauseMillis` is a **tuning goal**, not a hard guarantee that every pause stays below the target.
 
-Với phép thử baseline, có thể dùng `-XX:+UseG1GC` để xác định rõ collector đang dùng. Sau đó mới thử collector khác nếu có yêu cầu latency/throughput cụ thể và bản phân phối JDK hỗ trợ. ZGC là một lựa chọn hiện hành cho mục tiêu pause rất thấp; nó có trade-off về CPU, heap headroom và throughput, nên **không mặc định tốt hơn** với mọi tải. Shenandoah cũng chỉ được thử khi bản JDK cung cấp hỗ trợ. Tránh tái sử dụng các tuning flag cũ từ bài viết về CMS/GC logging đời cũ.
+For baseline tests, you can pass `-XX:+UseG1GC` to make the collector explicit. Only afterward test other collectors if you have specific latency or throughput goals and your JDK distribution supports them. ZGC is a modern option for very low pause targets; it trades off CPU, heap headroom, and throughput, so it is **not automatically better** for every workload. Shenandoah should likewise be tested only when provided by your JDK build. Avoid reusing legacy flags from old CMS or pre-JDK-9 GC logging articles.
 
-Một thay đổi của G1 cần hiểu khi đọc log:
+Key G1 concepts when reading logs:
 
-- **Young GC** thường thu hồi đối tượng sống ngắn, nhất là khi cấp phát nhiều.
-- **Concurrent marking/mixed collections** giúp xử lý các vùng old có thể thu hồi; chi tiết thay đổi theo phiên bản JDK.
-- **Full GC** có thể xuất hiện trong tình huống áp lực bất thường và làm thời gian dừng tăng; cần đọc **GC cause** và các dòng lân cận, không chỉ lọc số lần.
-- **Humongous allocations** (đối tượng rất lớn so với kích thước region) có thể gây áp lực khác với việc tạo nhiều mảng nhỏ. Tình huống này nên là một biến thử riêng.
-- Khi live set gần mức heap tối đa, tăng tần suất GC không đồng nghĩa sẽ thu hồi đủ: những đối tượng còn được tham chiếu vẫn phải giữ lại.
+- **Young GC** typically reclaims short-lived objects, especially under high allocation rates.
+- **Concurrent marking/mixed collections** reclaim eligible old-generation regions; details evolve across JDK releases.
+- **Full GC** can occur under unusual pressure and lengthen pauses; read the **GC cause** and surrounding lines rather than counting occurrences blindly.
+- **Humongous allocations** (objects very large relative to region size) impose different pressure than many small arrays. Treat this as a separate test variable.
+- When live set approaches max heap, running GC more often does not mean enough space can be freed: still-referenced objects must remain on the heap.
 
-## 4. Chỉ số tối thiểu và cách diễn giải
+## 4. Minimum Metrics and How to Interpret Them
 
-| Metric | Thu thập | Cách hiểu / lưu ý |
+| Metric | How to collect | Interpretation / notes |
 | --- | --- | --- |
-| Request throughput, offered vs completed | Load generator và service metrics | Nếu offered tăng mà completed đứng yên, có thể đang chạm giới hạn công suất; GC chỉ là một trong các nguyên nhân |
-| Response time p50/p95/p99, error/timeout | Metrics ứng dụng hoặc công cụ load | So theo từng phase và cửa sổ thời gian; kiểm tra cùng CPU/queue/I/O |
-| Heap used, committed và max; live set ước tính | JMX/MXBean, JFR, GC log | Heap used tức thời nhấp nhô; xem xu hướng sau các lần GC tương đương, sau warm-up |
-| Allocation rate và allocation hot spots | JFR allocation sampling; metrics ứng dụng | Rate cao làm GC thường xuyên hơn; sampling là **ước lượng**, không phải đo chính xác mọi byte |
-| GC pause duration, count, cause | `-Xlog:gc*`, JFR GC events | Tổng và p95/p99 pause giúp so sánh; phân biệt pause với thời gian concurrent |
-| Full GC, evacuation failure, allocation failure | GC log cụ thể theo collector | Đọc bản ghi ngữ cảnh của từng failure; đừng coi mọi GC là vấn đề |
-| CPU process/GC threads, run queue | OS, profiler/JFR | Nhiều GC background có thể tiêu thụ CPU dù pause nhỏ |
-| RSS, memory limit, container OOM events | OS/container metrics | Java heap không bao gồm toàn bộ bộ nhớ tiến trình |
-| Time in GC / mutator utilization | Tính từ pause log và elapsed time, có định nghĩa rõ | Tỉ lệ pause STW = tổng duration các pause STW không chồng lấp / wall time; không cộng trùng pha con |
+| Request throughput, offered vs. completed | Load generator and service metrics | If offered rises while completed stalls, a capacity limit is reached; GC is only one possible cause |
+| Response time p50/p95/p99, errors/timeouts | Application metrics or load tool | Compare across phases and time windows; inspect alongside CPU/queues/I/O |
+| Heap used, committed, and max; estimated live set | JMX/MXBeans, JFR, GC logs | Instantaneous heap used fluctuates; track the trend after comparable GCs post-warm-up |
+| Allocation rate and allocation hot spots | JFR allocation sampling; app metrics | High rates trigger more frequent GC; sampling is an **estimate**, not exact byte accounting |
+| GC pause duration, count, cause | `-Xlog:gc*`, JFR GC events | Totals and p95/p99 pauses enable comparison; distinguish pause time from concurrent work |
+| Full GC, evacuation failure, allocation failure | Collector-specific GC logs | Read context around each failure; do not treat every GC as a bug |
+| Process/GC thread CPU, run queue | OS, profiler/JFR | Concurrent GC threads can consume CPU even when pauses are small |
+| RSS, memory limit, container OOM events | OS/container metrics | Java heap does not cover the entire process memory footprint |
+| Time in GC / mutator utilization | Computed from pause logs and elapsed time, clearly defined | STW pause ratio = sum of non-overlapping STW pause durations / wall time; never double-count subphases |
 
-**Đọc đồ thị đúng cách:** Nếu heap đã warm-up, dao động trong một dải và các chỉ số SLO ổn định, số lần Young GC tăng theo allocation rate có thể là hành vi lành mạnh. Nếu sau mỗi lần thu hồi mức heap thấp nhất tiếp tục tăng, hãy kiểm tra cache, queue, dữ liệu bị giữ và khả năng memory leak bằng JFR/heap analysis; chưa thể kết luận leak chỉ từ một đường tăng.
+**Reading graphs properly:** Once warmed up, if heap oscillates within a band and SLO metrics stay healthy, more frequent Young GCs proportional to allocation rate can be completely healthy. If the post-GC heap floor keeps climbing after every collection, check caches, queues, retained data, and potential memory leaks via JFR/heap analysis; do not declare a leak from a single upward segment.
 
-Một dấu hiệu giảm hiệu năng rõ là **GC chiếm ngày càng nhiều tài nguyên nhưng throughput ứng dụng không tăng**. Tuy nhiên, cần loại trừ CPU bão hòa vì business logic, I/O, locks, cache miss và load generator thiếu công suất.
+A clear sign of degradation is **GC consuming increasing resources while application throughput stops scaling**. Even then, rule out CPU saturation from business logic, I/O, locks, cache misses, and an under-provisioned load generator.
 
-## 5. Chương trình Java độc lập để tái tạo ba chế độ tải
+## 5. Standalone Java Program to Reproduce Three Load Modes
 
-Ví dụ dưới đây tạo hai loại allocation: một **live set có thể điều chỉnh** được giữ bằng tham chiếu mạnh, và một lượng mảng mới được tạo đều theo MiB/s rồi dần bị thay thế trong ring. Dùng mảng `byte[16 * 1024]` để giữ thí nghiệm đơn giản và tránh tự tạo những đối tượng khổng lồ. Một giây thử được chia thành nhiều batch ~1 MiB để tránh dồn tất cả allocation vào đầu giây.
+The example below creates two allocation streams: a **configurable live set** held by strong references, and fresh arrays allocated at a steady MiB/s rate that rotate through a ring buffer. Using `byte[16 * 1024]` keeps the experiment simple and avoids creating humongous objects unintentionally. Each one-second interval is paced across ~1 MiB batches to avoid dumping all allocations at the start of the second.
 
-**Lưu thành tệp `GcLoadStudy.java`**. Chương trình chạy bằng Java 17+; các lệnh và giá trị được minh họa trên HotSpot. Nó kiểm soát **tốc độ cấp phát nhắm tới**, không giả vờ là bộ tạo request thật. `gcCountDelta` là số đếm từ GC MXBeans nếu collector hỗ trợ, **không phải tổng thời gian pause**; để phân tích chính xác pause phải xem log/JFR.
+**Save as `GcLoadStudy.java`**. The program runs on Java 17+; commands and sample values are illustrated on HotSpot. It controls **targeted allocation rate**, not a real request generator. `gcCountDelta` comes from GC MXBeans if supported by the collector and is **not total pause time**; inspect GC logs/JFR for exact pauses.
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -157,46 +157,46 @@ public final class GcLoadStudy {
 }
 ```
 
-Biên dịch (JDK 17+):
+Compile (JDK 17+):
 
 ```bash
 javac -encoding UTF-8 GcLoadStudy.java
 ```
 
-Hai điều nên biết về harness:
+Two things to note about this harness:
 
-- `longLived` là biến static giữ tham chiếu tới live set, nên GC **không thể** loại bỏ dữ liệu này khi còn được giữ. `shortLivedRing` giữ 64 mảng gần nhất rồi thay thế; các mảng cũ có thể trở thành garbage. Việc giữ các tham chiếu trong biến static giúp workload khó bị tối ưu thành “không cấp phát gì”.
-- `LockSupport.parkNanos` giúp dàn trải tốc độ cấp phát nhưng việc đánh thức thread chỉ mang tính best-effort. Cột `actualMiBPerSec` có thể thấp hơn `targetMiBPerSec` nếu JVM/hệ thống không theo kịp; **không nên coi đạt mục tiêu nếu chỉ kiểm tra input của load generator**. `heapUsedMiB` là ảnh chụp ở cuối mỗi giây, không phải live set hay RSS.
+- `longLived` is a static field retaining references to the live set, so GC **cannot** reclaim that data while held. `shortLivedRing` holds the latest 64 arrays and overwrites older entries, which become garbage. Keeping references in static fields prevents the JIT from optimizing the workload into "no allocations."
+- `LockSupport.parkNanos` spaces out allocations, though thread wakeup is best-effort. `actualMiBPerSec` can drop below `targetMiBPerSec` if the JVM or OS falls behind; **never assume targets were achieved just by looking at generator inputs**. `heapUsedMiB` is a snapshot at the end of each second, not the live set or RSS.
 
-### 5.1. Tải ổn định, heap 128 MiB
+### 5.1. Steady Load, 128 MiB Heap
 
 ```bash
 java -Xms64m -Xmx128m -XX:+UseG1GC "-Xlog:gc*,safepoint:file=gc-steady.log:uptime,level,tags" GcLoadStudy steady 30 16 24
 ```
 
-Ý nghĩa các tham số: `steady`; chạy 30 giây; giữ khoảng 16 MiB dữ liệu còn tham chiếu; cấp phát mục tiêu 24 MiB/s. `-Xms64m` là mức heap ban đầu, `-Xmx128m` là tối đa. File `gc-steady.log` chứa GC/safepoint log. Hãy cho thử nghiệm thực tế chạy lâu hơn 30 giây sau warm-up nếu muốn phân tích p99 và độ ổn định.
+Arguments mean: `steady`; run for 30 seconds; retain ~16 MiB live data; target 24 MiB/s allocation. `-Xms64m` sets initial heap, `-Xmx128m` sets maximum heap. `gc-steady.log` captures GC and safepoint logs. Run real experiments longer than 30 seconds after warm-up when evaluating p99 and stability.
 
-### 5.2. Tải tăng theo ba bậc
+### 5.2. Three-Step Ramp Load
 
 ```bash
 java -Xms64m -Xmx128m -XX:+UseG1GC "-Xlog:gc*,safepoint:file=gc-ramp.log:uptime,level,tags" GcLoadStudy ramp 30 16 8
 ```
 
-Trong mỗi 10 giây liên tiếp, target đổi `8 → 16 → 32 MiB/s`. Thời gian mỗi bậc trong benchmark thật phải đủ để tránh nhầm transient lúc tăng tải với steady state mới. Nếu tải làm throughput thực không còn theo kịp target, ghi nhận **điểm bão hòa** và kết hợp CPU, GC log, queue, latency để tìm nguyên nhân.
+Across each consecutive 10-second interval, the target steps `8 → 16 → 32 MiB/s`. Real benchmark steps must be long enough to avoid mistaking step-transition transients for a new steady state. If actual throughput can no longer keep up with target rate, record the **saturation point** and combine CPU, GC logs, queues, and latency to isolate the bottleneck.
 
-### 5.3. Bộ nhớ heap giới hạn
+### 5.3. Constrained Heap
 
 ```bash
 java -Xms64m -Xmx64m -XX:+UseG1GC "-Xlog:gc*,safepoint:file=gc-limited.log:uptime,level,tags" GcLoadStudy steady 30 40 24
 ```
 
-Giữ ~40 MiB live set trong heap tối đa 64 MiB; vẫn cấp phát mục tiêu 24 MiB/s. Trong môi trường thử thực tế, mức này có thể gây GC dày, áp lực thăng cấp đối tượng hoặc OOME tùy JVM/OS và tải. **Không khẳng định 64 MiB luôn chạy thành công** chỉ dựa vào 40 MiB dữ liệu: còn object headers, mảng tham chiếu, short-lived objects và overhead của VM.
+Holds ~40 MiB live set inside a 64 MiB max heap while still targeting 24 MiB/s allocation. In real test environments, this can trigger heavy GC, promotion pressure, or OOME depending on JVM/OS and load. **Do not claim 64 MiB will always succeed** just because data is 40 MiB: object headers, reference arrays, short-lived objects, and VM overhead all consume space.
 
-Để so sánh đúng, chạy lại cùng workload với `-Xmx128m` rồi đối chiếu log, elapsed time và các số đo khác. Đừng thay đổi live set và heap cùng lúc trong phép so đầu tiên.
+To compare fairly, re-run the exact same workload with `-Xmx128m` and contrast logs, elapsed times, and metrics. Never change live set and heap size simultaneously in an initial comparison.
 
-### 5.4. Ví dụ đầu ra được ghi nhận trong một lượt thử ngắn
+### 5.4. Sample Output Recorded from a Short Test Run
 
-Một lần chạy OpenJDK 24 trên máy thử (chỉ 2 hoặc 3 giây để kiểm tra chương trình và cờ JVM, **không đủ để kết luận SLO**) cho:
+A short OpenJDK 24 run on a test machine (only 2 or 3 seconds to smoke-test the program and JVM flags—**not sufficient for SLO conclusions**) produced:
 
 ```text
 mode=steady maxHeapMiB=128 liveMiB=16
@@ -204,47 +204,47 @@ step=1 targetMiBPerSec=24 actualMiBPerSec=24.0 heapUsedMiB=27.0 gcCountDelta=1
 step=2 targetMiBPerSec=24 actualMiBPerSec=24.0 heapUsedMiB=32.7 gcCountDelta=1
 ```
 
-Một lượt `ramp 3 16 8` lần lượt có target `8`, `16`, `32` MiB/s; một lượt `steady 2 40 24` với `-Xmx64m` cũng kết thúc thành công trên cùng máy thử, nhưng tăng số lượng GC. **Số liệu GC, heap used và actual rate không có stdout cố định**; khác nhau giữa các phiên bản JDK, cấu hình CPU, tốc độ máy và mỗi lần chạy. Không được viết test unit “assert `gcCountDelta == 1`”.
+A `ramp 3 16 8` run produced targets `8`, `16`, `32` MiB/s; a `steady 2 40 24` run with `-Xmx64m` also finished on the same machine with higher GC counts. **GC counts, heap used, and actual rates have no fixed stdout**; they vary by JDK version, CPU configuration, machine speed, and run. Never write unit tests asserting `gcCountDelta == 1`.
 
-## 6. Ghi và đọc GC log bằng công cụ hiện hành
+## 6. Recording and Reading GC Logs with Modern Tools
 
-Từ JDK 9 trở đi, Unified Logging là cách được hỗ trợ để ghi thông tin GC: `-Xlog:gc` ở mức cơ bản; `-Xlog:gc*` lấy thêm các tag GC liên quan; có thể bổ sung `safepoint` cho các lần dừng vì lý do khác GC. Ví dụ có log rotation:
+Since JDK 9, Unified Logging is the supported way to record GC activity: `-Xlog:gc` for basic info; `-Xlog:gc*` for related GC tags; optionally add `safepoint` for non-GC pauses. Example with log rotation:
 
 ```bash
 java -Xms64m -Xmx128m "-Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags:filecount=5,filesize=20M" GcLoadStudy steady 60 16 24
 ```
 
-Đây là cú pháp của Unified Logging trên Java hiện hành. `time` cho thời gian lịch, `uptime` cho thời gian từ lúc JVM khởi động; dùng dấu phase hoặc timestamp để đối chiếu với biểu đồ ứng dụng. Việc ghi chi tiết hơn có overhead, vì vậy giữ cùng mức log cho mọi kịch bản so sánh.
+This is standard Unified Logging syntax in modern Java. `time` logs wall-clock time and `uptime` logs time since JVM startup; use phase markers or timestamps to align with application graphs. More verbose logging adds overhead, so keep logging levels identical across compared runs.
 
-Khi đọc log, cần xác định:
+When reading logs, identify:
 
-1. Collector thực tế và heap max; xác nhận cờ đầu vào đã áp dụng (không chỉ tin câu lệnh chạy).
-2. Số sự kiện GC, **loại GC** (young/mixed/full hoặc thuật ngữ của collector đang dùng), nguyên nhân, heap trước/sau, thời lượng pause.
-3. Sự kiện bất thường như allocation/evacuation failure, Full GC liên tục, heap sau GC không giảm được, pause kéo dài khi live set lớn.
-4. Thời gian log tương ứng với các bước tăng tải và với p99/error của ứng dụng.
+1. Actual collector and max heap; verify input flags actually took effect (never trust launch commands blindly).
+2. GC event count, **GC type** (young/mixed/full or collector-specific terms), cause, heap before/after, and pause duration.
+3. Anomalies such as allocation/evacuation failures, repeated Full GCs, non-shrinking post-GC heap, or elongated pauses under large live sets.
+4. Log timestamps aligned with load-ramp steps and application p99/error spikes.
 
-Một dòng chứa `Pause Young` không tự chứng minh hệ thống bị nghẽn. Cần đọc **thời lượng** và kết quả thu hồi, so với SLO cùng thời điểm. Không đoán “Full GC” chỉ từ biến động heap used.
+A line showing `Pause Young` does not by itself prove a bottleneck. Inspect **durations** and reclaimed space alongside concurrent SLO metrics. Never guess "Full GC" solely from heap-used fluctuations.
 
-Các cờ cũ như `-XX:+PrintGCDetails` hoặc `-Xloggc` không nên dùng cho tài liệu Java hiện hành; dùng `-Xlog`. Không ép `System.gc()` để tạo “dữ liệu kiểm thử GC thực tế”; đó là một yêu cầu GC mang tính nhân tạo, có thể thay đổi hành vi theo collector/cờ, không đại diện áp lực workload.
+Legacy flags like `-XX:+PrintGCDetails` or `-Xloggc` should not be used in modern Java documentation; use `-Xlog`. Never force `System.gc()` to fabricate "realistic GC test data"; that is an artificial GC request whose behavior varies by collector/flags and does not represent production workload pressure.
 
-## 7. Dùng JFR để nhìn GC cùng allocation và CPU
+## 7. Using JFR to Inspect GC Alongside Allocation and CPU
 
-JFR là bộ ghi sự kiện JVM được hỗ trợ trong JDK hiện đại. Để thu một recording cho một lượt thử:
+JFR is the built-in JVM event recorder in modern JDKs. To record a flight recording for a test run:
 
 ```bash
 java -Xms64m -Xmx128m "-XX:StartFlightRecording=filename=gc-steady.jfr,settings=profile,dumponexit=true" GcLoadStudy steady 60 16 24
 ```
 
-Sau khi JVM thoát:
+After the JVM exits:
 
 ```bash
 jfr summary gc-steady.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCHeapSummary gc-steady.jfr
 ```
 
-Có thể mở file `gc-steady.jfr` bằng JDK Mission Control để đối chiếu GC, allocation sampling, CPU và thread activity theo thời gian. Mỗi phiên bản JDK và cấu hình recording có bộ event khác nhau; dùng `jfr summary` để xác nhận sự kiện **thực sự được thu** trước khi suy luận từ một event vắng mặt.
+Open `gc-steady.jfr` in JDK Mission Control to correlate GC, allocation sampling, CPU, and thread activity over time. Event sets differ by JDK version and recording profile; run `jfr summary` to confirm events were **actually captured** before drawing conclusions from an absent event.
 
-Đối với JVM đang chạy, có thể dùng `jcmd -l` để tìm PID rồi:
+Against a running JVM, locate its PID with `jcmd -l`, then:
 
 ```bash
 jcmd <PID> JFR.start name=gc-study settings=profile
@@ -252,17 +252,17 @@ jcmd <PID> JFR.dump name=gc-study filename=gc-study.jfr
 jcmd <PID> JFR.stop name=gc-study
 ```
 
-Ở ví dụ này `<PID>` là giá trị cần thay bằng PID số thật; đây là mẫu lệnh, không phải câu lệnh chạy nguyên văn. `jcmd` cần chạy trên cùng máy/container namespace phù hợp và có quyền của process. Việc thay đổi cấu hình recorder hoặc dump lúc hệ thống đang căng có overhead, nên ghi chú tác động trong kết quả thử.
+Here `<PID>` is a placeholder for the numeric PID; this is a command template, not a verbatim command. `jcmd` must run on the matching host/container namespace with process permissions. Starting or dumping recordings while the system is saturated adds overhead; note that impact in test results.
 
-**Phân tích:** xem pause duration theo thời gian, số lượng collection, kích thước heap sau GC, allocation rate và CPU. JFR hỗ trợ tìm điểm nóng allocation, nhưng sampling không ghi lại toàn bộ allocation; không dùng số mẫu để suy ra chính xác tuyệt đối từng byte nếu không có phương pháp hiệu chỉnh.
+**Analysis:** examine pause durations over time, collection counts, post-GC heap sizes, allocation rates, and CPU. JFR helps pinpoint allocation hot spots, yet sampling does not record every single allocation; never treat sample totals as exact byte accounting without proper calibration.
 
-## 8. Giới hạn bộ nhớ: `-Xmx` và giới hạn container khác nhau
+## 8. Memory Limits: `-Xmx` vs. Container Limits
 
-`-Xmx64m` chỉ giới hạn tối đa **Java heap**, không giới hạn tổng RSS/working set của tiến trình. `OutOfMemoryError: Java heap space` có nghĩa bộ cấp phát trên heap không thể đáp ứng sau các nỗ lực phù hợp, nhưng thiếu native memory, metaspace hoặc direct buffers có thể biểu hiện khác; khi hệ điều hành/container giết process do quá bộ nhớ, có thể **không có** Java stack trace OOME.
+`-Xmx64m` caps only the maximum **Java heap**, not total process RSS/working set. `OutOfMemoryError: Java heap space` means heap allocation failed after appropriate GC attempts, whereas exhausting native memory, metaspace, or direct buffers can fail differently; when the OS/container kills a process for exceeding memory limits, there may be **no** Java OOME stack trace.
 
-Ví dụ một container có giới hạn RAM 256 MiB: nếu heap tối đa cũng đặt 256 MiB, các phần ngoài heap vẫn cần bộ nhớ nên nguy cơ bị OOM kill. Một cấu hình `-XX:MaxRAMPercentage=60` có thể được dùng **nếu để JVM tự chọn heap tối đa theo RAM khả dụng**, nhưng giá trị 60% không phải công thức chung cho mọi service. Cần dự trù thread stacks, metaspace, code cache, JIT, direct/mapped buffers, native libraries, lưu lượng mạng và memory pressure bất thường. Khi đã chỉ định `-Xmx`, kiểm tra precedence và giá trị heap thực thay vì mặc nhiên nghĩ phần trăm sẽ thay thế nó.
+Consider a container limited to 256 MiB RAM: if max heap is also set to 256 MiB, off-heap consumers still need memory and risk triggering an OOM kill. `-XX:MaxRAMPercentage=60` can be used **when letting the JVM size max heap from available RAM**, though 60% is not a universal formula for every service. Budget for thread stacks, metaspace, code cache, JIT, direct/mapped buffers, native libraries, network traffic, and transient memory pressure. Once `-Xmx` is set explicitly, verify flag precedence and the actual max heap rather than assuming percentages override it.
 
-Ví dụ kiểm tra các tham số JVM:
+Commands to inspect JVM settings:
 
 ```bash
 java -XshowSettings:vm -version
@@ -270,97 +270,97 @@ java -XshowSettings:system -version
 java -Xlog:os+container=info -version
 ```
 
-Dữ liệu `-XshowSettings:system` và log OS/container phụ thuộc hệ điều hành và cấu hình JDK; một số môi trường không có cgroup hoặc không cung cấp chi tiết. Hãy xác nhận **memory limit thực tế** của container bằng công cụ orchestration/OS tương ứng; chỉ số `Runtime.maxMemory()` giúp quan sát heap max JVM nhận được nhưng không mô tả toàn bộ giới hạn process.
+`-XshowSettings:system` and OS/container logs depend on the OS and JDK build; some environments lack cgroups or omit details. Verify the container's **actual memory limit** with your orchestration/OS tooling; `Runtime.maxMemory()` shows the heap ceiling seen by the JVM, not the total process limit.
 
-Khi gặp failure, phân loại:
+When failures occur, classify them:
 
-- Heap bị thiếu vì **live set lớn** hoặc **object retention không mong muốn**: GC không giải phóng dữ liệu còn tham chiếu; cần giảm retained state, xem queue/cache, phân tích heap.
-- **Allocation rate lớn** và headroom nhỏ: GC có thể chạy dày hoặc không đủ vùng để di chuyển dữ liệu; đánh giá tăng heap, giảm allocation, điều chỉnh concurrency, tính pause/throughput.
-- **OutOfMemoryError: Java heap space**: lỗi cấp phát heap, điều tra log/heap dump theo chính sách bảo mật và dung lượng đĩa.
-- **Native/direct/metaspace/thread memory**: vấn đề có thể xảy ra ngay cả khi `heapUsed` thấp; kiểm tra RSS, Native Memory Tracking khi được bật từ đầu, allocator/direct buffer metrics.
-- **Container OOMKilled**: xem event và exit code của runtime/container, đối chiếu memory usage; không coi là bằng chứng chắc chắn do chính GC.
+- Heap exhaustion from a **large live set** or **unintended retention**: GC cannot free still-referenced data; reduce retained state, audit queues/caches, and analyze heap dumps.
+- **High allocation rate** with tight headroom: GC runs frequently or lacks copy space; evaluate larger heap, lower allocation, concurrency limits, and pause/throughput trade-offs.
+- **`OutOfMemoryError: Java heap space`**: heap allocation failure; inspect logs/heap dumps per security policy and disk capacity.
+- **Native/direct/metaspace/thread memory**: problems can arise even with low `heapUsed`; inspect RSS, Native Memory Tracking (if enabled at startup), and allocator/direct-buffer metrics.
+- **Container OOMKilled**: check runtime/container events and exit codes alongside memory usage; do not automatically blame GC.
 
-Không cố “sửa” áp lực bộ nhớ bằng các cờ GC tùy tiện khi chưa xác định loại memory bị giới hạn và workload giữ bao nhiêu dữ liệu sống.
+Do not try to "tune away" memory pressure with arbitrary GC flags before identifying which memory region is constrained and how much live data the workload retains.
 
-## 9. Kế hoạch kiểm thử thực tế cho dịch vụ Java
+## 9. Practical Test Plan for a Java Service
 
-Đối với backend nhận HTTP request hoặc xử lý message, harness ở phần 5 chỉ giúp **tách riêng** tác động allocation/live set. Muốn kết luận về dịch vụ cần load generator phát request thật, ví dụ Gatling, JMeter hoặc k6 (lựa chọn công cụ tùy stack); đo **offered rate**, completed RPS/TPS, throughput dữ liệu, retry, queue depth và error rate.
+For a backend handling HTTP requests or messages, the harness in Section 5 only **isolates** allocation/live-set effects. To evaluate the real service, use a load generator such as Gatling, JMeter, or k6 (tool choice depends on stack) and measure **offered rate**, completed RPS/TPS, data throughput, retries, queue depth, and error rate.
 
-Ví dụ ma trận tối thiểu để thảo luận thiết kế (con số chỉ minh họa, không phải SLO chung):
+Example minimal design matrix (numbers are illustrative, not universal SLOs):
 
-| Test | Offered load | Heap / RAM | Điều kiện | Điều cần kết luận |
+| Test | Offered load | Heap / RAM | Conditions | What to conclude |
 | --- | --- | --- | --- | --- |
-| Baseline | 100 RPS | Xmx 512 MiB, RAM theo môi trường | Warm-up xong, giữ tải đủ dài | p95/p99, GC pauses, live set cơ sở |
-| Steady-high | 300 RPS | Cùng baseline | Giữ mức ổn định | Có đạt completed RPS và error budget? |
-| Ramp | 100 → 200 → 300 → 400 RPS | Cùng baseline | Mỗi bậc đủ dài | Bậc nào bắt đầu p99/queue/GC xấu đi? |
-| Limited heap | 300 RPS | Xmx 256 MiB, giữ CPU/cấu hình khác | Giảm heap có kiểm soát | Heap headroom giảm ảnh hưởng thế nào? |
-| Limited container | 300 RPS | Heap đã budget ngoài heap; giảm RAM container | Quan sát RSS/OOM events | Có OOM kill/native pressure không? |
+| Baseline | 100 RPS | Xmx 512 MiB, env RAM | Post-warm-up, sustained duration | Baseline p95/p99, GC pauses, live set |
+| Steady-high | 300 RPS | Same as baseline | Hold constant | Meets completed RPS and error budget? |
+| Ramp | 100 → 200 → 300 → 400 RPS | Same as baseline | Each step long enough | At which step do p99/queues/GC degrade? |
+| Limited heap | 300 RPS | Xmx 256 MiB, same CPU/other config | Controlled heap reduction | How does tighter heap headroom affect behavior? |
+| Limited container | 300 RPS | Heap budgeted below RAM; lower container RAM | Watch RSS/OOM events | Any OOM kills or native memory pressure? |
 
-Để đo một ảnh hưởng riêng, giữ các biến khác không đổi trong từng cặp so sánh. Nếu tăng tải đồng thời giảm heap, bạn chỉ biết hệ thống có vấn đề ở tổ hợp mới; bạn **không biết** tác nhân nào chiếm phần lớn.
+To isolate one factor, hold all other variables constant within each comparison pair. If you raise load and shrink heap at once, you only know the combined setting failed; you **do not know** which factor dominated.
 
-Một bản báo cáo kiểm thử nên ghi: commit/release, JDK vendor/version, collector và các cờ GC, host/container CPU/RAM, heap min/max, phase start/end, workload profile, số lần lặp, thông lượng, latency phân vị, error, metrics heap, event GC quan trọng, log/JFR đã lưu và nhận định có bằng chứng. Luôn phân biệt phép thử **thực sự chạy** với giá trị dự kiến hoặc giả thuyết.
+A test report should record: commit/release, JDK vendor/version, collector and GC flags, host/container CPU/RAM, heap min/max, phase start/end, workload profile, iteration count, throughput, latency percentiles, errors, heap metrics, notable GC events, archived logs/JFR files, and evidence-backed conclusions. Always distinguish **actually measured** runs from projections or hypotheses.
 
-### Tiêu chí PASS/FAIL nên xuất phát từ SLO
+### Derive PASS/FAIL Criteria from SLOs
 
-Ví dụ điều kiện cần thiết cho một phép thử tải ổn định:
+Example criteria for a steady-load test:
 
-1. Completed throughput đạt ngưỡng đã xác định, error/timeout không vượt error budget.
-2. p95/p99 của request không vượt ngưỡng, tính trên đủ số request và cửa sổ thời gian.
-3. Không xuất hiện OOME hay OOM kill; heap và RSS sau warm-up không tăng mất kiểm soát.
-4. GC pause và GC overhead nằm trong ngân sách đã xác định **với collector/heap đang thử**.
-5. Ứng dụng còn đủ headroom trước biến động hợp lý, không chỉ “chạy được vài giây”.
+1. Completed throughput meets target; errors/timeouts stay within the error budget.
+2. Request p95/p99 stays under threshold over sufficient request volume and time window.
+3. Zero OOMEs or OOM kills; post-warm-up heap and RSS do not grow uncontrollably.
+4. GC pauses and overhead stay within the budget defined **for the collector/heap under test**.
+5. The application retains enough headroom for normal variance rather than merely "surviving a few seconds."
 
-Đối với ramp, không nhất thiết mọi mức vượt công suất thiết kế đều PASS; mục tiêu là tìm **ngưỡng bão hòa**, khả năng graceful degradation và phản ứng khi giảm tải trở lại. Đối với limited memory, phải ghi cả failure mode và giá trị giới hạn: thất bại có kiểm soát/nhanh với thông báo rõ có thể được chấp nhận trong test phá giới hạn, còn rò rỉ kéo dài và OOM kill không kiểm soát cần xử lý.
+For ramps, steps above design capacity need not all PASS; the objective is finding the **saturation threshold**, graceful degradation, and recovery when load subsides. For memory-constrained tests, record both failure mode and limits: fast, controlled failure with clear errors may be acceptable in limit-breaking tests, whereas slow leaks and uncontrolled OOM kills must be fixed.
 
-## 10. Quy trình chẩn đoán từ kết quả quan sát
+## 10. Diagnostic Workflow from Observations
 
-**Hiện tượng A: Young GC nhiều hơn khi ramp, throughput vẫn ổn.**  
-Đây có thể là hành vi bình thường vì allocation rate tăng. So thời lượng pause, CPU và p99; đừng đánh fail chỉ vì đếm nhiều GC.
+**Symptom A: More Young GCs during ramp, throughput remains healthy.**  
+Often normal as allocation rate rises. Check pause durations, CPU, and p99; do not mark FAIL just because GC counts increased.
 
-**Hiện tượng B: Sau GC, heap used tăng liên tục suốt steady.**  
-Kiểm tra warm-up chưa xong, cache có tăng đến mức giới hạn không, backlog/queue tăng, request giữ object lâu hay có memory leak. Phân tích live set qua các thời điểm tương đương, không so một mẫu ngay trước GC với mẫu ngay sau GC.
+**Symptom B: Post-GC heap used keeps climbing throughout steady load.**  
+Check whether warm-up finished, whether caches are still filling toward their cap, or whether queues/backlogs, long-lived request objects, or leaks exist. Compare live sets at equivalent points (never compare a pre-GC sample to a post-GC sample).
 
-**Hiện tượng C: Limited heap xuất hiện Full GC liên tiếp, throughput giảm.**  
-Live set và allocation pressure có thể đang ép heap quá sát trần. So cùng workload trên heap lớn hơn; kiểm tra cause, old generation occupancy và đối tượng còn sống. Không dùng `System.gc()` hoặc tuning tùy tiện để “đè” hiện tượng.
+**Symptom C: Limited heap triggers back-to-back Full GCs and throughput drops.**  
+Live set and allocation pressure may be pushing too close to the ceiling. Re-run the same workload with a larger heap; inspect causes, old-gen occupancy, and live objects. Never use `System.gc()` or guesswork flags to "suppress" the symptom.
 
-**Hiện tượng D: p99 cao nhưng GC pause rất nhỏ.**  
-Đừng quy hết cho GC. Kiểm tra queueing, lock contention, CPU throttling, I/O, mạng, database, thread pool, JIT và scheduling. Một collector concurrent cũng tiêu tốn CPU; xem thêm mức sử dụng CPU tổng và từng thread.
+**Symptom D: High p99 while GC pauses are tiny.**  
+Do not blame GC blindly. Check queueing, lock contention, CPU throttling, I/O, networking, databases, thread pools, JIT, and scheduling. Concurrent collectors also consume CPU; inspect total and per-thread CPU usage.
 
-**Hiện tượng E: Container OOMKilled khi `heapUsed` còn thấp.**  
-Kiểm tra max heap, metaspace, thread stacks, direct/mapped memory, native memory và giới hạn cgroup. Đó là bài toán tổng memory footprint, không được giải quyết chỉ bằng cách tối ưu Young GC.
+**Symptom E: Container OOMKilled while `heapUsed` is low.**  
+Inspect max heap, metaspace, thread stacks, direct/mapped memory, native memory, and cgroup limits. This is a total memory-footprint problem and will not be solved by tuning Young GC alone.
 
-## 11. Bẫy phổ biến và kiến thức không nên dùng làm baseline hiện hành
+## 11. Common Pitfalls and Outdated Baselines to Avoid
 
-- Không dùng **CMS**, `-XX:+UseConcMarkSweepGC`, các cờ `PrintGC...` cũ, hay trình phân tích log chỉ hiểu định dạng GC logging trước JDK 9. CMS đã được gỡ khỏi HotSpot hiện đại.
-- Không mặc định mọi Java version có cùng cơ chế ZGC: đời JDK đã thay đổi chế độ hoạt động của ZGC. Với JDK hiện hành, chọn collector/cờ theo tài liệu **đúng phiên bản** và kiểm tra bằng log startup.
-- Không kết luận `-XX:MaxGCPauseMillis=100` bảo đảm pause ≤100 ms. Đây là mục tiêu của collector, chịu giới hạn bởi tải và heap.
-- Không tự động gọi `System.gc()` giữa các phase rồi coi dữ liệu này đại diện production; nó thay đổi workflow và có thể gây sai lệch.
-- Không dùng `freeMemory()` đơn lẻ để kết luận leak hay hết RAM. Nó không đại diện live set, heap max hoặc RSS.
-- Không so p99 trên 10 request với p99 trên 100.000 request rồi kết luận không cần xét kích thước mẫu và thời gian đo.
-- Không xem một run vài giây với log ít GC là bằng chứng ổn định. GC có thể chưa đi hết chu kỳ marking/old collection; service chưa hoàn tất warm-up.
-- Không chạy load generator và service trên cùng một máy thiếu CPU rồi gán mọi sụt throughput cho GC; generator cũng có thể là nút thắt.
-- Không thay đổi cấu hình cờ GC liên tục khi chưa có baseline và một chỉ số thành công rõ. G1 tự điều chỉnh nhiều thông số; tuning quá sớm có thể giảm hiệu quả.
+- Do not use **CMS**, `-XX:+UseConcMarkSweepGC`, legacy `PrintGC...` flags, or log parsers limited to pre-JDK-9 formats. CMS was removed from modern HotSpot.
+- Do not assume all Java versions implement ZGC identically: ZGC modes have evolved across JDK releases. On modern JDKs, select collectors and flags using **version-exact** documentation and verify via startup logs.
+- Do not conclude `-XX:MaxGCPauseMillis=100` guarantees pauses ≤100 ms. It is a collector goal bounded by load and heap.
+- Do not automatically call `System.gc()` between phases and treat results as production-representative; it alters behavior and skews data.
+- Do not use `freeMemory()` alone to diagnose leaks or RAM exhaustion. It reflects neither live set, max heap, nor RSS.
+- Do not compare p99 over 10 requests with p99 over 100,000 requests without accounting for sample size and measurement window.
+- Do not treat a few-second run with few GCs as proof of stability. GC may not have completed a marking/old-collection cycle, and the service may not have finished warming up.
+- Do not run the load generator and service on the same CPU-starved machine and blame every throughput drop on GC; the generator itself may be the bottleneck.
+- Do not constantly tweak GC flags without a baseline and clear success metric. G1 self-tunes many parameters; premature tuning can hurt performance.
 
-## 12. Bài tập và câu hỏi tự kiểm tra
+## 12. Exercises and Self-Check Questions
 
-**Bài 1 — Steady:** Chạy `steady 60 16 24` hai lần, cùng `-Xmx128m`. Đọc log và ghi tổng số pause, max pause, phân bố pause, heap sau GC và actual allocation rate. So sánh độ khác nhau giữa hai lần; giải thích vì sao `gcCountDelta` không cố định.
+**Exercise 1 — Steady:** Run `steady 60 16 24` twice with `-Xmx128m`. Inspect the logs and record total pauses, max pause, pause distribution, post-GC heap, and actual allocation rate. Compare differences between the two runs; explain why `gcCountDelta` is not constant.
 
-**Bài 2 — Ramp:** Chạy `ramp 30 16 8`. Chia kết quả theo ba bậc `8/16/32 MiB/s`. Bậc nào làm số lần GC tăng? Nếu actual rate ở bậc cuối thấp hơn target, cần xem gì ngoài GC?  
-**Gợi ý:** CPU, giới hạn scheduling, overhead của đo/logging, hệ điều hành và trạng thái heap.
+**Exercise 2 — Ramp:** Run `ramp 30 16 8`. Split results across the three steps `8/16/32 MiB/s`. Which step increases GC frequency? If actual rate in the final step lags target, what else besides GC should you check?  
+**Hint:** CPU, scheduling limits, measurement/logging overhead, OS behavior, and heap state.
 
-**Bài 3 — Limited heap:** Giữ nguyên `steady 30 40 24`, thử `-Xmx64m` và `-Xmx128m`. Mức heap nhỏ có bắt buộc OOME không?  
-**Đáp án:** Không. Kết quả phụ thuộc live set thực, overhead và collector/JVM. Cần quan sát GC log cùng kết quả process, không kết luận chỉ từ tỷ lệ 40/64.
+**Exercise 3 — Limited heap:** Keeping `steady 30 40 24`, test `-Xmx64m` and `-Xmx128m`. Does the smaller heap necessarily throw OOME?  
+**Answer:** No. Outcome depends on actual live set, overhead, and collector/JVM. Observe GC logs alongside process results rather than guessing from the 40/64 ratio alone.
 
-**Bài 4 — Phân biệt lỗi:** Một container giới hạn 256 MiB, JVM `-Xmx192m`, process bị kill khi RSS vượt trần dù heap used báo 140 MiB. Có đủ cơ sở khẳng định memory leak trên Java heap không?  
-**Đáp án:** Không. Phải xem OOM event, native/direct/metaspace/threads và các thành phần khác của RSS trước khi quy nguyên nhân.
+**Exercise 4 — Isolating failures:** A container has a 256 MiB limit, JVM `-Xmx192m`, and the process is killed when RSS exceeds the cap while heap used reports 140 MiB. Is there enough evidence to claim a Java heap memory leak?  
+**Answer:** No. Inspect OOM events, native/direct/metaspace/thread memory, and other RSS contributors before assigning root cause.
 
-**Bài 5 — Metric:** Nếu log ghi tổng 1,2 giây stop-the-world pause trong cửa sổ đo 60 giây (đã loại trùng pha), pause ratio là bao nhiêu?  
-**Đáp án:** `1,2 / 60 × 100% = 2%`. Con số này khác `gcCountDelta` và không thay thế phép đo p99 request.
+**Exercise 5 — Metric:** If logs record 1.2 seconds total stop-the-world pause over a 60-second measurement window (excluding overlapping subphases), what is the pause ratio?  
+**Answer:** `1.2 / 60 × 100% = 2%`. This differs from `gcCountDelta` and does not replace request p99 measurements.
 
-## Tài liệu tham chiếu (API và hướng dẫn hiện hành)
+## Reference Documentation (Current APIs and Guides)
 
-- [Oracle JDK 25 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): GC concepts, pause goals và hành vi G1 dưới áp lực cấp phát.
-- [Oracle JDK 25 — `java` launcher options / Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cú pháp `-Xlog`, GC log rotation, heap sizing và `MaxRAMPercentage`.
-- [Oracle JDK 25 — `jcmd`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): diagnostic command và JFR.start/JFR.dump/JFR.stop.
-- [Oracle JDK 25 — `jfr`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): đọc và tổng hợp file JFR.
-- [OpenJDK — G1 Tuning](https://ops.java/performance/jvm/articles/tuning-g1/): hướng dẫn vận hành G1 trên JVM hiện đại.
+- [Oracle JDK 25 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): GC concepts, pause goals, and G1 behavior under allocation pressure.
+- [Oracle JDK 25 — `java` launcher options / Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-Xlog` syntax, GC log rotation, heap sizing, and `MaxRAMPercentage`.
+- [Oracle JDK 25 — `jcmd`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): diagnostic commands and JFR.start/JFR.dump/JFR.stop.
+- [Oracle JDK 25 — `jfr`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): inspecting and summarizing JFR files.
+- [OpenJDK — G1 Tuning](https://ops.java/performance/jvm/articles/tuning-g1/): operating G1 on modern JVMs.

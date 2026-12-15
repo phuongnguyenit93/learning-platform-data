@@ -1,94 +1,94 @@
-# Xây dựng container image với runtime và quyền chạy phù hợp
+# Building Container Images with Appropriate Runtime and Permissions
 
-Đóng gói một chương trình Java 27 vào container không đơn giản là `COPY app.jar` rồi gọi `java -jar`. Một image phát hành cần **runtime đúng phiên bản**, **các dependency và thư viện native phù hợp**, **quyền chạy tối thiểu**, **giới hạn tài nguyên** và **vòng đời tiến trình rõ ràng**. Nếu chỉ kiểm tra “container start được”, dịch vụ vẫn có thể lỗi khi gặp `SIGTERM`, khởi động bằng UID không phải root, truy cập TLS, ghi file tạm hoặc chạy trong container có RAM hạn chế.
+Packaging a Java 27 program into a container is not simply `COPY app.jar` followed by `java -jar`. A production-ready image requires the **right runtime version**, **matching dependencies and native libraries**, **least-privilege execution**, **resource limits**, and a **clear process lifecycle**. If you only verify that “the container starts”, the service can still fail on `SIGTERM`, when starting with a non-root UID, accessing TLS, writing temporary files, or running under constrained RAM.
 
-Trong chương **Đóng gói và triển khai**, bài này dùng API và công cụ hiện hành của **Java 27**: `javac`, `jdeps`, `jlink`, `java`, Docker multi-stage và cấu hình bảo mật Linux containers. Không dùng các giải pháp cũ chỉ dựa vào JVM flag không còn được hỗ trợ, cũng không giả định image nhỏ nhất đồng nghĩa image tốt nhất.
+Within the **Packaging and Deployment** chapter, this lesson uses current **Java 27** APIs and tools: `javac`, `jdeps`, `jlink`, `java`, Docker multi-stage builds, and Linux container security configurations. It avoids outdated workarounds relying on unsupported JVM flags, and does not assume the smallest image is automatically the best image.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JAR, JDK, JRE, `jlink` runtime và container image.
-- Tạo một Dockerfile hai stage: builder dùng JDK 27, runtime chỉ chứa Java runtime và ứng dụng.
-- Chạy tiến trình Java bằng UID/GID non-root, với filesystem chỉ đọc và vùng ghi tạm được kiểm soát.
-- Phân biệt `EXPOSE` với publish port, `ENTRYPOINT` dạng exec với shell form, liveness với readiness.
-- Thiết lập ngân sách RAM/CPU mà không nhầm giới hạn heap `-Xmx` với toàn bộ bộ nhớ tiến trình.
-- Kiểm tra khả năng tương thích native libraries, CA, JNI, multi-architecture, image digest và quy trình triển khai.
+- Distinguish between a JAR, JDK, JRE, `jlink` runtime, and container image.
+- Create a two-stage Dockerfile: a JDK 27 builder stage and a runtime stage containing only the Java runtime and application.
+- Run the Java process as a non-root UID/GID, with a read-only filesystem and controlled temporary storage.
+- Distinguish `EXPOSE` from port publishing, exec-form `ENTRYPOINT` from shell form, and liveness from readiness.
+- Budget RAM and CPU without confusing the `-Xmx` heap limit with total process memory.
+- Verify compatibility for native libraries, CAs, JNI, multi-architecture builds, image digests, and deployment workflows.
 
-> Phạm vi ví dụ là **Linux containers**. Windows containers dùng runtime, tài khoản và mô hình permission khác. Những lệnh trong bài là mẫu thực hành, không phải kết quả đã chạy trên hạ tầng của người học.
+> Examples target **Linux containers**. Windows containers use different runtimes, accounts, and permission models. The commands in this lesson are practice templates, not outputs observed on your infrastructure.
 
-## 1. Các thành phần trong một container Java
+## 1. Components of a Java Container
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn Java 27"] --> B["javac / Gradle / Maven"]
+    A["Java 27 source code"] --> B["javac / Gradle / Maven"]
     B --> C[".class / JAR"]
-    D["JDK 27 và jlink"] --> E["Runtime Java"]
+    D["JDK 27 and jlink"] --> E["Java runtime"]
     C --> F["Container image"]
     E --> F
     G["OS libraries / CA / timezone"] --> F
     H["USER / ENTRYPOINT / ENV / EXPOSE"] --> F
     F --> I["Container runtime"]
     J["CPU, RAM, filesystem, network, secrets"] --> I
-    I --> K["Tiến trình Java đang chạy"]
+    I --> K["Running Java process"]
 ```
 
-**JAR** lưu bytecode và tài nguyên ứng dụng, không nhất thiết chứa JVM. **Java runtime** chứa lệnh `java` cùng những module/thư viện cần thiết. **Container image** bao gồm nhiều lớp filesystem và metadata. **Container** là một instance đang chạy, với tiến trình, namespace, cgroups, network và các mount do runtime cấu hình.
+A **JAR** stores application bytecode and resources, and does not necessarily contain a JVM. A **Java runtime** contains the `java` binary along with required modules and libraries. A **container image** comprises filesystem layers and metadata. A **container** is a running instance with processes, namespaces, cgroups, networking, and mounts configured by the runtime.
 
-Container Linux **chia sẻ kernel của host**, không tự mang một kernel riêng. Vì vậy, dù bytecode Java thường có tính di động, `libjvm.so`, JNI libraries và runtime do `jlink` tạo ra vẫn chịu ràng buộc về OS, libc và CPU architecture.
+Linux containers **share the host kernel** and do not carry their own kernel. Therefore, while Java bytecode is generally portable, `libjvm.so`, JNI libraries, and `jlink`-generated runtimes remain bound to OS, libc, and CPU architecture.
 
-| Thành phần | Vai trò | Điều cần cố định/kiểm tra |
+| Component | Role | What to Pin / Verify |
 |---|---|---|
-| Source và ứng dụng | Logic và bytecode | Commit, dependencies, Java target |
-| Builder JDK | Biên dịch và đóng gói | JDK 27 vendor/patch, Gradle/Maven version |
-| Java runtime | Chạy chương trình | Module, native libs, certificate store |
-| OS base | Userland Linux | Distro, libc, patch, architecture |
-| Image | Artifact để triển khai | Tag, image digest, SBOM |
-| Security context | Quyền tiến trình | UID/GID, capabilities, seccomp |
-| Runtime limits | Tài nguyên hệ thống | Heap + native memory, CPU, PID, volumes |
-| Orchestrator | Triển khai/giám sát | Health probes, graceful shutdown, network |
+| Source and application | Logic and bytecode | Commit, dependencies, Java target |
+| Builder JDK | Compilation and packaging | JDK 27 vendor/patch, Gradle/Maven version |
+| Java runtime | Executes the program | Modules, native libs, certificate store |
+| OS base | Linux userland | Distro, libc, patches, architecture |
+| Image | Deployment artifact | Tag, image digest, SBOM |
+| Security context | Process privileges | UID/GID, capabilities, seccomp |
+| Runtime limits | System resources | Heap + native memory, CPU, PIDs, volumes |
+| Orchestrator | Deployment/monitoring | Health probes, graceful shutdown, networking |
 
-## 2. Chọn JDK image, JRE image hay custom runtime
+## 2. Choosing a JDK Image, JRE Image, or Custom Runtime
 
-Một ứng dụng Java 27 có thể triển khai theo ba cách phổ biến:
+A Java 27 application is commonly deployed in one of three ways:
 
-| Lựa chọn | Ưu điểm | Đánh đổi |
+| Option | Pros | Trade-offs |
 |---|---|---|
-| Full JDK 27 | Dễ chạy công cụ như `jcmd`, `jfr`, debug | Nhiều tool không cần thiết trong image production |
-| Vendor JRE 27 | Dễ dùng, có sẵn nhiều module, ít công cấu hình hơn | Có thể mang module mà app không dùng |
-| Runtime tạo bằng `jlink` | Chỉ đóng các module được chọn; kiểm soát footprint | Phải kiểm thử module nạp động, service providers, CA và native deps |
+| Full JDK 27 | Easy access to tools like `jcmd`, `jfr`, debugging | Many unnecessary tools in production images |
+| Vendor JRE 27 | Easy to use, includes many modules, less configuration effort | May include modules the app does not use |
+| `jlink`-built runtime | Bundles only selected modules; controlled footprint | Must test dynamically loaded modules, service providers, CAs, and native deps |
 
-**Gợi ý quy trình:** dùng **JDK 27 trong builder stage**, sau đó chọn **JRE 27 hoặc runtime `jlink` trong final stage**. Không đưa source, test reports, compiler, Gradle/Maven cache hoặc credentials từ builder vào image chạy.
+**Workflow recommendation:** use **JDK 27 in the builder stage**, then choose a **JRE 27 or `jlink` runtime in the final stage**. Do not carry source code, test reports, compilers, Gradle/Maven caches, or credentials from the builder into the runtime image.
 
-Với framework nhiều dependency như Spring Boot, một **vendor JRE** thường là lựa chọn khởi đầu dễ bảo trì; custom `jlink` runtime phù hợp hơn khi đã kiểm soát được module graph và kiểm thử integration đầy đủ. Không tối ưu image bằng cách loại module ngẫu nhiên vì mục tiêu số MB nhỏ.
+For dependency-heavy frameworks like Spring Boot, a **vendor JRE** is often an easier-to-maintain starting point; a custom `jlink` runtime fits better once the module graph is controlled and backed by thorough integration tests. Do not optimize an image by removing random modules just to hit a smaller MB number.
 
-## 3. Docker multi-stage và ranh giới trust
+## 3. Docker Multi-Stage Builds and Trust Boundaries
 
-Dockerfile có thể chứa nhiều câu lệnh `FROM`. Mỗi stage có filesystem riêng. Stage cuối chỉ nhận các file được copy qua `COPY --from=...` cùng với nội dung vốn có của runtime base.
+A Dockerfile can contain multiple `FROM` statements. Each stage has its own filesystem. The final stage receives only files explicitly copied via `COPY --from=...` alongside the contents of its runtime base image.
 
 ```text
 STAGE build:
   JDK 27 + source + javac/jlink + build caches
                    |
-                   | COPY các output cần thiết
+                   | COPY required outputs only
                    v
 STAGE runtime:
   OS base + custom Java runtime + compiled classes
   USER non-root + ENTRYPOINT Java
 ```
 
-Lợi ích:
+Benefits:
 
-1. Không mang build tool và source vào lớp cuối.
-2. Tách lớp build có nhiều quyền/tài nguyên khỏi lớp runtime.
-3. Cho phép kiểm tra rõ một image cuối chứa những file nào.
-4. Hỗ trợ tối ưu cache build mà không biến cache thành phần của runtime image.
+1. Excludes build tools and source code from the final layer.
+2. Separates the privileged/resource-heavy build layer from the runtime layer.
+3. Makes it easy to inspect exactly which files exist in the final image.
+4. Supports build cache optimization without embedding caches inside the runtime image.
 
-**Multi-stage không tự cung cấp quyền tối thiểu.** Nếu stage cuối vẫn `USER root`, copy file chứa secrets hoặc nhận một image base bị thay đổi không được thẩm định, quy trình chưa đạt yêu cầu.
+**Multi-stage builds do not automatically grant least privilege.** If the final stage still runs as `USER root`, copies files containing secrets, or pulls an unverified mutable base image, the pipeline falls short.
 
-## 4. Ứng dụng mẫu Java 27 có endpoint /live
+## 4. Sample Java 27 App with a /live Endpoint
 
-Để ví dụ tự chứa, ta tạo một HTTP server nhỏ bằng **module `jdk.httpserver`** của JDK, không cần tải dependency bên ngoài. Server nghe `0.0.0.0:8080` và trả văn bản `alive` qua `GET /live`.
+To keep the example self-contained, we create a small HTTP server using the JDK's **`jdk.httpserver` module**, requiring no external dependencies. The server listens on `0.0.0.0:8080` and returns `alive` for `GET /live`.
 
-Cấu trúc project:
+Project structure:
 
 ```text
 container-demo/
@@ -99,7 +99,7 @@ container-demo/
         └── App.java
 ```
 
-Nội dung `src/demo/App.java`:
+Contents of `src/demo/App.java`:
 
 ```java
 package demo;
@@ -141,7 +141,7 @@ public final class App {
             System.getenv().getOrDefault("PORT", "8080")
         );
         if (port < 1 || port > 65535) {
-            throw new IllegalArgumentException("PORT không hợp lệ");
+            throw new IllegalArgumentException("Invalid PORT");
         }
 
         var server = HttpServer.create(
@@ -153,29 +153,29 @@ public final class App {
         server.setExecutor(executor);
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            System.out.println("Đã nhận tín hiệu dừng");
+            System.out.println("Shutdown signal received");
             server.stop(2);
             executor.close();
         }, "shutdown"));
 
         server.start();
-        System.out.println("HTTP server đang nghe cổng " + port);
+        System.out.println("HTTP server listening on port " + port);
     }
 }
 ```
 
-Trong Java SE 27, `HttpExchange` triển khai `AutoCloseable` nên `try (exchange)` có thể đóng tài nguyên request/response. Module `jdk.httpserver` là API chính thức của JDK; `com.sun.net.httpserver` **không phải** API nội bộ yêu cầu `--add-exports`.
+In Java SE 27, `HttpExchange` implements `AutoCloseable`, so `try (exchange)` closes request/response resources cleanly. The `jdk.httpserver` module is an official JDK API; `com.sun.net.httpserver` is **not** an internal API requiring `--add-exports`.
 
-Đoạn chương trình chỉ phù hợp để học đóng gói và lifecycle. Một HTTP server production cần thêm TLS termination, authentication, routing, rate limiting, metrics, timeout và quản lý lỗi. `server.stop(2)` ngừng nhận yêu cầu và cho các exchange hiện có thời gian xử lý; với handler I/O có thể treo, cần shutdown có deadline, cancellation và chính sách draining riêng.
+This program is suitable only for learning packaging and lifecycle concepts. A production HTTP server needs TLS termination, authentication, routing, rate limiting, metrics, timeouts, and error handling. `server.stop(2)` stops accepting new requests and gives active exchanges time to finish; for handlers performing I/O that could hang, you need deadline-bounded shutdown, cancellation, and an explicit draining policy.
 
-## 5. Dockerfile hoàn chỉnh: jlink runtime + non-root
+## 5. Complete Dockerfile: jlink Runtime + Non-Root
 
 File `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: công cụ biên dịch Java 27.
+# Stage 1: Java 27 compilation tools.
 FROM eclipse-temurin:27-jdk-resolute AS build
 
 WORKDIR /src
@@ -193,7 +193,7 @@ RUN set -eu; \
       --compress=zip-6 \
       --output /out/java
 
-# Stage 2: Linux userland tương thích ABI với builder.
+# Stage 2: Linux userland ABI-compatible with builder.
 FROM ubuntu:26.04 AS runtime
 
 ENV JAVA_HOME=/opt/java
@@ -213,26 +213,26 @@ ENTRYPOINT ["/opt/java/bin/java", "-XX:MaxRAMPercentage=60.0", \
             "-cp", "/opt/app/classes", "demo.App"]
 ```
 
-Các lựa chọn chính:
+Key choices:
 
-- `eclipse-temurin:27-jdk-resolute`: builder có JDK 27 trên Ubuntu Resolute. Tag này được dùng cho **ví dụ**, khi phát hành cần pin digest thật sau khi thẩm định.
-- `javac --release 27`: biên dịch source theo Java 27.
-- `jlink --add-modules jdk.httpserver`: tạo runtime riêng, tự kéo vào các dependency module cần thiết (bao gồm `java.base`).
-- `--compress=zip-6`: cú pháp jlink hiện hành trong Java SE 27. Cách viết số cũ `--compress=2` đã được đánh dấu deprecated; không tiếp tục dùng trong ví dụ mới.
-- `ubuntu:26.04`: runtime OS cùng họ Ubuntu 26.04 với builder, giảm rủi ro bất tương thích glibc. Vẫn phải kiểm tra native libraries và target architecture trong thực tế.
-- `USER 10001:10001`: chạy Java bằng numeric UID/GID không phải root, không yêu cầu tên user có trong `/etc/passwd`. Ứng dụng cần home directory theo username lookup phải được kiểm tra riêng.
-- `ENTRYPOINT` dạng exec: chạy thẳng JVM làm tiến trình chính thay vì đặt JVM dưới `/bin/sh -c`.
-- `EXPOSE 8080`: chỉ mô tả cổng, không tự publish cổng ra host.
-- `-XX:MaxRAMPercentage=60.0`: minh họa giới hạn tỷ lệ heap, **không phải** ngưỡng bộ nhớ tổng hoặc công thức tối ưu cho mọi workload.
+- `eclipse-temurin:27-jdk-resolute`: builder containing JDK 27 on Ubuntu Resolute. This tag is for **demonstration**; in releases, pin a verified digest after vetting.
+- `javac --release 27`: compiles source targeting Java 27.
+- `jlink --add-modules jdk.httpserver`: creates a custom runtime, pulling in required module dependencies (including `java.base`).
+- `--compress=zip-6`: current `jlink` syntax in Java SE 27. The older numeric `--compress=2` is deprecated and should not be used in new examples.
+- `ubuntu:26.04`: runtime OS from the same Ubuntu 26.04 family as the builder, reducing glibc incompatibility risk. Still verify native libraries and target architecture in practice.
+- `USER 10001:10001`: runs Java with a non-root numeric UID/GID without requiring a user entry in `/etc/passwd`. Apps needing a username-based home directory lookup must be checked separately.
+- Exec-form `ENTRYPOINT`: runs the JVM directly as the main process instead of wrapping it under `/bin/sh -c`.
+- `EXPOSE 8080`: documents the port only; does not publish it to the host.
+- `-XX:MaxRAMPercentage=60.0`: illustrates a heap ratio limit, **not** a total memory cap or universal formula for every workload.
 
-**Cần lưu ý:** Trong release thực, cả **builder base** và **runtime base** cần digest đã kiểm chứng. Các tag ở trên có thể cập nhật theo thời gian. Ví dụ cũng chưa bao gồm các cấu hình TLS/CA doanh nghiệp, JNI provider, SBOM và observability đầy đủ.
+**Note:** For real releases, both the **builder base** and **runtime base** need verified digests. The tags above may receive updates over time. This example also omits enterprise TLS/CA setup, JNI providers, SBOMs, and full observability.
 
-## 6. Trường hợp dùng vendor JRE thay cho jlink
+## 6. Using a Vendor JRE Instead of jlink
 
-Nếu project đã có executable JAR đã build và kiểm thử, đôi khi không cần tự link runtime:
+If the project already produces a tested executable JAR, manually linking a runtime may not be necessary:
 
 ```dockerfile
-# Mẫu dùng khi app.jar đã được build theo format java -jar hỗ trợ.
+# Template when app.jar is built in a format supported by java -jar.
 FROM eclipse-temurin:27-jre-resolute
 
 WORKDIR /opt/app
@@ -244,13 +244,13 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["java", "-jar", "/opt/app/app.jar"]
 ```
 
-Mẫu này **chỉ chạy được khi** `app.jar` có `Main-Class`/entrypoint phù hợp và chứa hoặc tham chiếu đúng các dependency của ứng dụng. Một JAR thư viện bình thường không tự trở thành executable; JAR thiếu dependency có thể ném `ClassNotFoundException`.
+This template **only works when** `app.jar` defines a proper `Main-Class`/entry point and bundles or references its application dependencies. A regular library JAR does not automatically become executable; a JAR missing dependencies will throw `ClassNotFoundException`.
 
-Nếu đóng gói bằng Maven hoặc Gradle, cần pin phiên bản plugin, khóa dependency graph, kiểm tra classpath, loại bỏ những file chỉ dành cho test và dùng artifact đã kiểm tra. Với framework executable JAR có layout riêng, tuân theo cách chạy của framework.
+When packaging with Maven or Gradle, pin plugin versions, lock the dependency graph, verify the classpath, exclude test-only files, and use tested artifacts. For framework executable JARs with custom layouts, follow the framework's recommended launch method.
 
-## 7. Dockerignore và an toàn build context
+## 7. Dockerignore and Build Context Safety
 
-Dùng `.dockerignore` để không gửi file thừa và dữ liệu nhạy cảm tới builder:
+Use `.dockerignore` to prevent sending unnecessary files and sensitive data to the builder:
 
 ```dockerignore
 .git
@@ -269,25 +269,25 @@ target
 **/.DS_Store
 ```
 
-Cần điều chỉnh pattern theo project. Ví dụ trên không phù hợp nếu một file `.p12` được tạo từ nguồn công khai cần thiết tại build (cần thiết kế cách cấp an toàn), hoặc nếu bạn thật sự muốn copy artifact từ `build/` ở một quy trình khác.
+Adjust patterns to fit your project. The example above would not fit if a public-source `.p12` were required at build time (which would need a secure provisioning design), or if a different workflow intentionally copied artifacts out of `build/`.
 
-`.gitignore` **không thay thế** `.dockerignore`. Tránh `COPY . .` trước khi kiểm soát build context; cách tốt nhất là chỉ copy file cần thiết vào từng stage. Không nhúng private key, password, token, `.env` hay toàn bộ `.git` vào image production.
+`.gitignore` **does not replace** `.dockerignore`. Avoid `COPY . .` before auditing the build context; the best practice is to copy only needed files into each stage. Never bake private keys, passwords, tokens, `.env` files, or `.git` into a production image.
 
-## 8. Build, chạy và kiểm tra image mẫu
+## 8. Building, Running, and Inspecting the Sample Image
 
-Các lệnh dành cho Docker CLI/shell Unix-like, giả định project đã chứa các file trên:
+These commands target Docker CLI on a Unix-like shell, assuming the project already contains the files above:
 
 ```shell
 docker build -t java27-health:dev .
 
-# Kiểm tra Java trong runtime cuối, không cần cài shell.
+# Inspect Java in the final runtime without needing a shell installed.
 docker run --rm --entrypoint /opt/java/bin/java \
   java27-health:dev -version
 
 docker run --rm --entrypoint /opt/java/bin/java \
   java27-health:dev --list-modules
 
-# Chạy với quyền hạn chế.
+# Run with restricted permissions.
 docker run --rm --name java27-health \
   --read-only \
   --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
@@ -298,91 +298,91 @@ docker run --rm --name java27-health \
   java27-health:dev
 ```
 
-Tại terminal khác:
+In another terminal:
 
 ```shell
 curl --fail --show-error http://127.0.0.1:8080/live
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 alive
 ```
 
-Lệnh `curl` chạy **trên host**; image tối giản không cần chứa curl. Trên Windows PowerShell, chọn HTTP client phù hợp, và các lệnh xuống dòng của shell cần chuyển đổi.
+`curl` runs **on the host**; the minimal image does not need `curl`. On Windows PowerShell, use an appropriate HTTP client and adapt shell line continuations.
 
-| Cờ/thiết lập | Ý nghĩa |
+| Flag / Setting | Meaning |
 |---|---|
-| `--read-only` | Root filesystem của container là chỉ đọc |
-| `--tmpfs /tmp:...` | Chỉ cho ghi tạm vào vùng RAM có giới hạn |
-| `--cap-drop=ALL` | Loại bỏ Linux capabilities không cần thiết |
-| `no-new-privileges=true` | Ngăn tăng quyền qua cơ chế OS tương ứng |
-| `--memory=512m` | Giới hạn RAM của container |
-| `--cpus=1` | Giới hạn CPU quota |
-| `-p 127.0.0.1:8080:8080` | Chỉ công bố dịch vụ trên loopback của host |
-| `--rm` | Xóa container sau khi dừng |
+| `--read-only` | Container root filesystem is read-only |
+| `--tmpfs /tmp:...` | Allows temporary writes only in a size-capped RAM mount |
+| `--cap-drop=ALL` | Drops unnecessary Linux capabilities |
+| `no-new-privileges=true` | Prevents privilege escalation via corresponding OS mechanisms |
+| `--memory=512m` | Container RAM limit |
+| `--cpus=1` | CPU quota limit |
+| `-p 127.0.0.1:8080:8080` | Publishes the service only on host loopback |
+| `--rm` | Removes the container after exit |
 
-Nếu cần quan sát metadata UID:
+To inspect UID metadata:
 
 ```shell
 docker image inspect java27-health:dev \
   --format '{{.Config.User}}'
 ```
 
-Kết quả kỳ vọng là `10001:10001`. Nhưng runtime có thể ghi đè user bằng `docker run --user` hoặc Kubernetes `securityContext`, nên cần xác minh trên instance đã triển khai khi cần.
+Expected output is `10001:10001`. However, the runtime can override the user via `docker run --user` or Kubernetes `securityContext`, so verify on the deployed instance when needed.
 
-**Không dùng `--privileged` để làm mẫu kiểm thử.** Quyền hạn rộng có thể che các lỗi permission mà production cần phát hiện sớm.
+**Do not use `--privileged` as a testing pattern.** Broad privileges can mask permission failures that production needs to catch early.
 
-## 9. Quyền chạy: non-root, file ownership và port
+## 9. Execution Permissions: Non-Root, File Ownership, and Ports
 
-Chạy `USER root` trong container không đồng nghĩa root host trong mọi cấu hình, nhưng làm tăng quyền của tiến trình trong container và có thể tăng tác động khi mount tài nguyên host hoặc khi tồn tại lỗ hổng runtime.
+Running `USER root` inside a container is not equivalent to host root in all configurations, yet it expands the process's privileges inside the container and can widen blast radius when mounting host resources or if runtime vulnerabilities exist.
 
-Khuyến nghị:
+Recommendations:
 
-- Chạy bằng **UID/GID cố định không phải 0**.
-- Giữ mã, class files và runtime Java **chỉ đọc** đối với app user.
-- Chỉ cấp quyền ghi cho một hoặc vài thư mục cần thiết; ưu tiên mount hoặc tmpfs có giới hạn.
-- Không dùng `chmod -R 777 /`, không chuyển toàn bộ `/opt/java` thành writable và không dùng `sudo` trong runtime.
-- Dùng cổng không đặc quyền như `8080` bên trong container, rồi ánh xạ ra `80`/`443` bằng hạ tầng mạng.
+- Run with a **fixed non-zero UID/GID**.
+- Keep code, class files, and the Java runtime **read-only** to the app user.
+- Grant write access only to one or a few necessary directories; prefer bounded mounts or tmpfs.
+- Never use `chmod -R 777 /`, never make all of `/opt/java` writable, and do not use `sudo` at runtime.
+- Use an unprivileged port such as `8080` inside the container, then map `80`/`443` via networking infrastructure.
 
-Ví dụ phân quyền:
+Permission layout example:
 
 ```text
 /opt/java/         root-owned, executable/readable
 /opt/app/classes/  root-owned, readable
-/tmp/              writable, ephemeral, có giới hạn
-/data/             chỉ tạo khi nghiệp vụ thực sự cần
-/run/secrets/      read-only, chính sách quyền riêng
+/tmp/              writable, ephemeral, size-limited
+/data/             created only when business logic actually requires it
+/run/secrets/      read-only, separate permission policy
 ```
 
-Non-root **không bắt buộc mọi file phải do app user sở hữu**. Nếu chỉ cần đọc/thực thi, root-owned file với mode phù hợp giúp hạn chế việc tiến trình bị xâm nhập có thể tự sửa binary.
+Non-root **does not require every file to be owned by the app user**. If only read/execute access is needed, root-owned files with appropriate permissions help prevent a compromised process from modifying its own binaries.
 
-**Port:** `EXPOSE 8080` là metadata của image; không tự mở cổng host. Ứng dụng phải bind `0.0.0.0` hoặc interface mạng container phù hợp và runtime cần publish port bằng `-p`/Service. Nếu Java chỉ bind `127.0.0.1` **bên trong container**, một cổng được publish từ host thường không truy cập được như mong đợi.
+**Ports:** `EXPOSE 8080` is image metadata; it does not open a host port. The app must bind `0.0.0.0` or the appropriate container network interface, and the runtime must publish the port via `-p`/Service. If Java binds only `127.0.0.1` **inside the container**, a host-published port typically will not be reachable as expected.
 
-## 10. Read-only filesystem và vùng ghi tạm
+## 10. Read-Only Filesystem and Temporary Storage
 
-`--read-only` là một lớp hardening hiệu quả: nó không cho tiến trình sửa filesystem root của container. Nhưng điều này không có nghĩa container hoàn toàn không có vùng ghi: volume, bind mount, tmpfs hoặc các mount do orchestrator cấp vẫn có thể ghi.
+`--read-only` is an effective hardening layer: it prevents the process from modifying the container's root filesystem. That does not mean the container has zero writable paths: volumes, bind mounts, tmpfs, or orchestrator-provisioned mounts remain writable.
 
-Ứng dụng Java có thể cần chỗ để:
+A Java application may need space to:
 
-- Tạo file tạm theo `java.io.tmpdir` (thường là `/tmp`).
-- Giải nén native/JNI library hoặc xử lý upload.
-- Lưu cache có giới hạn và dữ liệu tạm có thể tạo lại.
-- Ghi trạng thái nghiệp vụ cần được quản lý riêng.
+- Create temp files under `java.io.tmpdir` (usually `/tmp`).
+- Extract native/JNI libraries or stage uploads.
+- Store bounded caches and regenerable temporary data.
+- Write business state managed separately.
 
-Hãy xác định **loại dữ liệu**:
+Classify **data types**:
 
-| Dữ liệu | Cách lưu phù hợp |
+| Data | Suitable Storage |
 |---|---|
-| File tạm có thể bỏ | `/tmp` trên tmpfs có giới hạn |
-| Log ứng dụng | stdout/stderr hoặc log sink được quản trị |
-| Secret | Secret store hoặc mount riêng, chỉ đọc |
-| Dữ liệu nghiệp vụ bền vững | Database/object storage/volume có hợp đồng sao lưu |
-| Cấu hình chỉ đọc | Config/Secret mount theo nền tảng |
-| Cache có thể tái tạo | Cache service/volume hoặc tmpfs giới hạn |
+| Disposable temp files | `/tmp` on a size-limited tmpfs |
+| Application logs | stdout/stderr or a managed log sink |
+| Secrets | Secret store or dedicated read-only mount |
+| Persistent business data | Database/object storage/volume with backup contracts |
+| Read-only configuration | Platform Config/Secret mount |
+| Regenerable cache | Cache service/volume or bounded tmpfs |
 
-Ví dụ:
+Example:
 
 ```shell
 docker run --rm \
@@ -391,126 +391,126 @@ docker run --rm \
   java27-health:dev
 ```
 
-Nếu dùng `noexec` cho `/tmp`, một số thư viện có cơ chế trích xuất native libraries vào thư mục tạm có thể thất bại khi thực thi. Không mở rộng quyền tùy tiện; kiểm tra chính xác thư viện nào cần file executable và thiết kế một mount khác với quyền hạn hẹp nếu thật sự cần.
+If you set `noexec` on `/tmp`, libraries that extract native binaries into the temp directory may fail to execute. Do not widen permissions indiscriminately; identify exactly which library needs executable files and design a separate narrowly scoped mount if truly required.
 
-**Không dựa vào writable layer của container để lưu dữ liệu cần tồn tại sau restart.** Một container bị thay thế hoặc bị xóa có thể mất toàn bộ nội dung chỉ tồn tại trong layer đó.
+**Never rely on the container's writable layer to persist data across restarts.** When a container is replaced or removed, anything stored only in that layer is lost.
 
-## 11. Capabilities, seccomp và không leo thang đặc quyền
+## 11. Capabilities, seccomp, and No Privilege Escalation
 
-Một user không phải root là nền tảng, nhưng chưa đủ. Linux containers còn có các cấu hình giới hạn quyền hệ điều hành:
+A non-root user is foundational, not sufficient on its own. Linux containers offer additional OS-level privilege restrictions:
 
-| Cơ chế | Mục đích | Điểm cần kiểm tra |
+| Mechanism | Purpose | What to Check |
 |---|---|---|
-| `--cap-drop=ALL` | Bỏ Linux capabilities không dùng | Chỉ cấp lại capability đã được chứng minh cần |
-| `no-new-privileges` | Ngăn một số cách nâng quyền của tiến trình | Không thay cho non-root và seccomp |
-| seccomp | Lọc system calls | Profile quá chặt có thể làm JVM/JIT hoặc tạo thread thất bại |
-| AppArmor/SELinux | Mandatory access control | Phụ thuộc host/runtime |
-| Rootless Docker/user namespace | Giảm đặc quyền daemon hoặc remap user | Không tự thay thế `USER` của image |
-| Network policy | Giới hạn đường kết nối | Cần hạ tầng điều phối phù hợp |
+| `--cap-drop=ALL` | Drops unused Linux capabilities | Re-add only capabilities proven necessary |
+| `no-new-privileges` | Blocks certain process privilege-escalation paths | Does not replace non-root or seccomp |
+| seccomp | Filters system calls | Overly strict profiles can break JVM/JIT or thread creation |
+| AppArmor/SELinux | Mandatory access control | Depends on host/runtime |
+| Rootless Docker/user namespaces | Reduces daemon privilege or remaps users | Does not replace image `USER` |
+| Network policy | Restricts connectivity paths | Requires supporting orchestration infrastructure |
 
-Không dùng:
+Do not run:
 
 ```shell
 docker run --privileged java27-health:dev
 ```
 
-như một “cách sửa nhanh” khi có lỗi permission. Nếu tiến trình không ghi được `/data`, hãy kiểm tra UID, owner/mode và mount; nếu không mở được cổng 80, hãy dùng cổng 8080 và ánh xạ ngoài container; nếu TLS thất bại, hãy kiểm tra CA, không cấp quyền kernel rộng hơn.
+as a “quick fix” for permission errors. If the process cannot write to `/data`, check UID, owner/mode, and mounts; if it cannot bind port 80, use port 8080 and map externally; if TLS fails, inspect CAs rather than granting broader kernel privileges.
 
-Bật chế độ debug/trace và công cụ JVM có thể yêu cầu một số đặc quyền hoặc gói hỗ trợ; với production, dùng môi trường debug được cấp phép riêng thay vì nâng quyền mọi container dịch vụ.
+Enabling debug/trace modes or JVM diagnostic tools may require specific privileges or support packages; in production, use separately authorized debug environments rather than elevating all service containers.
 
-## 12. PID 1, SIGTERM và graceful shutdown
+## 12. PID 1, SIGTERM, and Graceful Shutdown
 
-Container runtime gửi tín hiệu để yêu cầu dừng tiến trình. Docker mặc định dùng `SIGTERM` trước, sau thời gian chờ có thể dùng `SIGKILL`. Một orchestrator như Kubernetes cũng có termination grace period.
+The container runtime sends signals to request process termination. Docker defaults to `SIGTERM` first, followed by `SIGKILL` after a timeout. Orchestrators like Kubernetes also enforce a termination grace period.
 
-So sánh:
+Compare:
 
 ```dockerfile
-# Nên dùng: Java trực tiếp là tiến trình container.
+# Recommended: Java runs directly as the container's main process.
 ENTRYPOINT ["/opt/java/bin/java", "-cp", "/opt/app/classes", "demo.App"]
 
-# Nên tránh nếu không có lý do: tạo shell cha.
+# Avoid unless justified: spawns a parent shell.
 ENTRYPOINT java -cp /opt/app/classes demo.App
 ```
 
-Dạng shell tương đương chạy qua `/bin/sh -c`, có thể khiến tín hiệu không đến Java như dự tính. Nếu thực sự cần shell script xử lý biến môi trường trước khi chạy, script nên kết thúc bằng `exec java ...` để shell nhường vị trí tiến trình chính cho JVM.
+The shell form runs via `/bin/sh -c`, which can prevent signals from reaching Java as intended. If a shell script is genuinely needed to prepare environment variables before launch, end the script with `exec java ...` so the shell hands off PID 1 to the JVM.
 
 Shutdown hook:
 
 ```java
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-    // 1. Ngừng nhận yêu cầu mới.
-    // 2. Cho tác vụ đang chạy cơ hội hoàn tất.
-    // 3. Đóng DB/network/telemetry có thời hạn.
-    // 4. Thoát.
+    // 1. Stop accepting new requests.
+    // 2. Give in-flight tasks a chance to complete.
+    // 3. Close DB/network/telemetry with timeouts.
+    // 4. Exit.
 }));
 ```
 
-Một dịch vụ cần đặt deadline cho việc draining. Nếu một request bị treo vô hạn, shutdown hook đợi mãi có thể khiến container runtime buộc gửi `SIGKILL`. `SIGKILL` không thể được ứng dụng xử lý và shutdown hook không được bảo đảm chạy trong mọi tình huống (ví dụ bị kill cưỡng bức hoặc crash nghiêm trọng).
+A service must set a deadline for draining. If a request hangs indefinitely, a shutdown hook waiting forever will force the container runtime to send `SIGKILL`. `SIGKILL` cannot be caught by the application, and shutdown hooks are not guaranteed to execute in all scenarios (such as forced kills or fatal crashes).
 
-### Không nhầm quy trình dừng với exception handling
+### Do Not Confuse Shutdown Flow with Exception Handling
 
-`try-with-resources` giúp đóng tài nguyên trong một phương thức Java; shutdown hook phụ trách vòng đời toàn tiến trình. Cả hai cần phối hợp khi ứng dụng có long-running server, executor, JDBC pool hoặc native libraries.
+`try-with-resources` closes resources within a single Java method; a shutdown hook manages the process-wide lifecycle. Both must work together when an application owns long-running servers, executors, JDBC pools, or native libraries.
 
-Ví dụ HTTP server ở mục 4 chủ động gọi `server.stop(2)` và `executor.close()`, đủ minh họa nguyên lý. Với API thực thi giao dịch dài, cần dừng nhận request, chờ các request trong giới hạn, hủy các task bị timeout và kiểm tra idempotency trước khi thoát.
+The HTTP server example in Section 4 explicitly calls `server.stop(2)` and `executor.close()`, which suffices to illustrate the principle. For APIs executing long transactions, stop accepting requests, wait for active requests within a bound, cancel timed-out tasks, and verify idempotency before exiting.
 
-## 13. Liveness, readiness và startup probes
+## 13. Liveness, Readiness, and Startup Probes
 
-Các probe không cùng mục đích:
+Probes serve distinct purposes:
 
-| Probe | Câu hỏi | Khi thất bại |
+| Probe | Question | When Failing |
 |---|---|---|
-| **Startup** | Ứng dụng đã khởi tạo xong chưa? | Có thể trì hoãn liveness/readiness cho tới khi startup hoàn tất |
-| **Readiness** | Instance có thể nhận request mới không? | Orchestrator ngừng chuyển traffic mới vào instance |
-| **Liveness** | Tiến trình có cần được restart không? | Orchestrator có thể khởi động lại |
+| **Startup** | Has the app finished initializing? | Delays liveness/readiness checks until startup succeeds |
+| **Readiness** | Can this instance accept new requests? | Orchestrator stops routing new traffic to the instance |
+| **Liveness** | Does the process need to be restarted? | Orchestrator may restart the container |
 
-Một liveness endpoint **không nên thường xuyên phụ thuộc database hoặc upstream HTTP service**, vì sự cố tạm thời của downstream có thể gây restart hàng loạt. Readiness có thể kiểm tra tình trạng phục vụ cần thiết của ứng dụng, nhưng cũng phải tránh probe quá đắt.
+A liveness endpoint **should rarely depend on external databases or upstream HTTP services**, as transient downstream outages could trigger cascading restarts across all pods. Readiness may check essential serving dependencies, while still avoiding overly expensive probes.
 
-Ví dụ mẫu chỉ có `/live`. Nếu cần readiness thật, nên viết `/ready` dựa trên trạng thái khởi tạo và khả năng phục vụ. Đừng chỉ sao chép `/live` rồi tuyên bố đã đo readiness nghiệp vụ.
+Our sample only exposes `/live`. If real readiness is needed, implement `/ready` based on initialization state and serving capacity. Do not copy `/live` and claim business readiness is measured.
 
-### Không đưa curl vào image tối giản chỉ vì healthcheck
+### Do Not Add curl to Minimal Images Just for HEALTHCHECK
 
-Một Dockerfile có thể hỗ trợ:
+A Dockerfile supports:
 
 ```dockerfile
-# Chỉ là mẫu cú pháp khi image ĐÃ chứa curl.
+# Syntax example only when the image ALREADY contains curl.
 HEALTHCHECK --interval=30s --timeout=3s \
   CMD ["curl", "--fail", "http://127.0.0.1:8080/live"]
 ```
 
-**Không đưa đoạn HEALTHCHECK này vào Dockerfile `jlink` của bài**, vì image không có `curl`. Nếu thêm, healthcheck sẽ thất bại vì thiếu executable, không phải vì Java server chết.
+**Do not add this HEALTHCHECK snippet to the lesson's `jlink` Dockerfile**, because that image does not contain `curl`. Adding it would cause healthchecks to fail due to a missing binary, not because the Java server died.
 
-Trong Kubernetes, probe HTTP do kubelet thực hiện và không cần cài curl vào container. Với Docker thuần, có thể dùng binary probe được đóng gói có chủ đích hoặc hệ thống giám sát bên ngoài.
+In Kubernetes, HTTP probes are executed by kubelet and do not require `curl` inside the container. In standalone Docker, you can use a purposefully packaged binary probe or external monitoring.
 
-`EXPOSE` chỉ là metadata, còn `HEALTHCHECK` không phải cơ chế authentication. Không lộ endpoint chỉ dành cho quản trị/diagnostics ra Internet nếu không cần thiết.
+`EXPOSE` is just metadata, and `HEALTHCHECK` is not an authentication mechanism. Do not expose admin/diagnostic endpoints to the Internet unnecessarily.
 
-## 14. Java 27 nhận biết cgroup: heap không phải tổng RAM
+## 14. Java 27 cgroup Awareness: Heap Is Not Total RAM
 
-JVM HotSpot trên Linux hỗ trợ tự nhận diện container CPU và memory limits bằng `-XX:+UseContainerSupport`, được bật mặc định. Các cgroup và cấu hình runtime thực tế quyết định những giới hạn JVM nhìn thấy.
+HotSpot JVM on Linux detects container CPU and memory limits via `-XX:+UseContainerSupport`, enabled by default. Actual cgroups and runtime configuration determine the limits the JVM sees.
 
-Điều phải phân biệt:
+What must be distinguished:
 
 ```text
-Giới hạn RAM container
+Container RAM limit
   ├── Java heap (-Xmx / MaxRAMPercentage)
   ├── Metaspace
   ├── Code cache / JIT
   ├── Platform thread stacks, carrier threads
-  ├── Direct ByteBuffer và FFM native allocations
+  ├── Direct ByteBuffers and FFM native allocations
   ├── GC/JVM native metadata
   └── JNI/native library memory
 ```
 
-`-Xmx` chỉ giới hạn **heap**. Nếu đặt `-Xmx512m` trong container giới hạn 512 MiB thì container có thể bị OOM kill dù Java heap chưa đầy, vì tổng RAM còn gồm nhiều thành phần khác.
+`-Xmx` bounds only the **heap**. Setting `-Xmx512m` in a container limited to 512 MiB can still get the container OOM-killed even before the Java heap fills up, because total RAM includes many other regions.
 
-Trong Dockerfile của bài:
+In this lesson's Dockerfile:
 
 ```text
 -XX:MaxRAMPercentage=60.0
 ```
 
-được dùng làm ví dụ: JVM đặt heap tối đa theo tỷ lệ của bộ nhớ nhận diện được, trong điều kiện các flag khác không ghi đè và ergonomics phù hợp. **Đừng tính máy móc rằng sẽ luôn đúng 307,2 MiB trong container 512 MiB**; kích thước thực tế phải được quan sát.
+is used as an example: the JVM sets max heap as a percentage of detected memory, provided other flags do not override it and ergonomics match. **Do not mechanically assume it will always equal exactly 307.2 MiB in a 512 MiB container**; observe actual sizing in practice.
 
-Kiểm tra JVM hiểu container ra sao:
+Inspect how the JVM sees the container:
 
 ```shell
 docker run --rm --memory=512m --cpus=1 \
@@ -518,37 +518,37 @@ docker run --rm --memory=512m --cpus=1 \
   -XX:MaxRAMPercentage=60.0 -XshowSettings:system -version
 ```
 
-Có thể xem thêm `-XshowSettings:vm` và logging container của HotSpot (`-Xlog:os+container=info` hoặc mức trace khi chẩn đoán). Không tắt `UseContainerSupport` chỉ dựa trên lời khuyên tối ưu dành cho JDK cũ.
+You can also inspect `-XshowSettings:vm` and HotSpot container logging (`-Xlog:os+container=info` or trace level when diagnosing). Do not disable `UseContainerSupport` based on tuning advice written for legacy JDKs.
 
-### GC và RAM ở JDK 27
+### GC and RAM in JDK 27
 
-HotSpot JDK 27 dùng **G1 theo mặc định** khi collector này có trong bản dựng (JEP 523). Trong container nhỏ, vẫn cần đo GC pause, CPU, native memory và heap live set; không giả định một GC mới sẽ giải quyết mọi OOM. Khi thử ZGC/collector khác, phải kiểm tra runtime thực sự hỗ trợ rồi benchmark dưới tải đại diện.
+HotSpot JDK 27 uses **G1 by default** when included in the build (JEP 523). In small containers, still measure GC pauses, CPU, native memory, and live heap set; do not assume a different GC will solve every OOM. When testing ZGC or another collector, verify the runtime supports it and benchmark under representative load.
 
-## 15. CPU quota, thread pool và virtual threads
+## 15. CPU Quotas, Thread Pools, and Virtual Threads
 
-`--cpus=1` giới hạn lượng CPU có thể dùng; virtual threads không biến một CPU thành nhiều CPU. JVM có thể dùng cgroup CPU quota/cpuset trong các quyết định về GC worker và thread pools.
+`--cpus=1` caps available CPU time; virtual threads do not turn one CPU into many CPUs. The JVM can use cgroup CPU quotas/cpusets when sizing GC workers and thread pools.
 
-Trong những môi trường cần điều chỉnh thủ công, HotSpot hỗ trợ:
+In environments needing manual tuning, HotSpot supports:
 
 ```text
 -XX:ActiveProcessorCount=2
 ```
 
-Cờ này ghi đè số processor mà JVM dùng cho một số heuristic. Không thêm cờ một cách máy móc: đặt cao hơn CPU quota có thể dẫn đến cạnh tranh hoặc throttling; đặt quá thấp có thể làm giảm throughput.
+This flag overrides the processor count the JVM uses for certain heuristics. Do not apply it mechanically: setting it higher than the CPU quota can increase contention or throttling; setting it too low can hurt throughput.
 
-Với service nhiều request, ngoài CPU quota cần theo dõi:
+For high-traffic services, alongside CPU quota, monitor:
 
-- Số request đang xử lý và giới hạn admission.
-- Pool kết nối database hoặc HTTP downstream.
-- Tốc độ tạo object/GC.
-- Blocking native calls, Java thread stacks.
-- Cách cấu hình executor, virtual threads và cancellation.
+- Active in-flight requests and admission limits.
+- Database or downstream HTTP connection pools.
+- Object allocation and GC rates.
+- Blocking native calls and Java thread stacks.
+- Executor configuration, virtual threads, and cancellation.
 
-**Giới hạn số thread, giới hạn tài nguyên downstream và giới hạn CPU là ba bài toán khác nhau.** Chúng có thể cùng tồn tại trong một hệ thống.
+**Thread limits, downstream resource limits, and CPU limits are three separate problems.** They can coexist in the same system.
 
-## 16. Xác định module runtime với jdeps và jlink
+## 16. Determining Runtime Modules with jdeps and jlink
 
-`jlink` lắp ghép các module và dependency module để tạo Java runtime tối giản. Trong ví dụ, root module `jdk.httpserver` kéo thêm các phụ thuộc cần thiết.
+`jlink` assembles modules and their module dependencies into a minimal Java runtime. In the example, root module `jdk.httpserver` pulls in its required dependencies.
 
 ```shell
 jlink \
@@ -558,14 +558,14 @@ jlink \
   --output out/java
 ```
 
-Kiểm tra runtime:
+Verify the runtime:
 
 ```shell
 out/java/bin/java -version
 out/java/bin/java --list-modules
 ```
 
-`jdeps` phân tích phụ thuộc tĩnh của bytecode. Ví dụ với một JAR và các JAR thư viện được giải nén riêng:
+`jdeps` analyzes static bytecode dependencies. Example for a JAR with unpacked library JARs:
 
 ```shell
 jdeps --multi-release 27 \
@@ -574,149 +574,149 @@ jdeps --multi-release 27 \
   app.jar
 ```
 
-Kết quả gồm tên module phân cách bằng dấu phẩy, có thể dùng làm danh sách đầu vào của `jlink --add-modules`.
+The output is a comma-separated module list usable as input to `jlink --add-modules`.
 
-**Đừng coi `jdeps` là máy phát hiện mọi dependency động.** Nó không nhất thiết nhìn thấy:
+**Do not treat `jdeps` as a detector for all dynamic dependencies.** It does not necessarily see:
 
-- `Class.forName` và reflection.
-- `ServiceLoader` hoặc provider được chọn lúc chạy.
-- Driver JDBC hoặc crypto provider nạp động.
-- Framework có custom classloader/nested fat JAR.
-- Native library/JNI.
-- Các đường code chỉ chạy ở production như email, TLS, locale và database.
+- `Class.forName` and reflection.
+- `ServiceLoader` or runtime-selected providers.
+- Dynamically loaded JDBC drivers or crypto providers.
+- Frameworks with custom classloaders or nested fat JARs.
+- Native libraries/JNI.
+- Production-only code paths such as email, TLS, locales, and databases.
 
-Khi có service providers quan trọng, kiểm tra mô-đun provider và cân nhắc `jlink --bind-services` trong trường hợp hợp đồng yêu cầu; phải đánh giá lại kích thước và thành phần runtime. Tối ưu module graph cần integration tests với **đúng phiên bản runtime** đã đóng gói, không chỉ dựa vào kết quả phân tích tĩnh.
+When service providers matter, inspect provider modules and consider `jlink --bind-services` if required by contract; re-evaluate runtime size and contents afterward. Module graph optimization requires integration tests against the **exact packaged runtime**, not static analysis alone.
 
-### Cú pháp jlink Java 27
+### Java 27 jlink Syntax
 
-Theo tài liệu `jlink` Java 27, dùng `--compress=zip-6` hoặc dải `zip-0` đến `zip-9`. Các giá trị số `0`, `1`, `2` là cú pháp cũ **deprecated**; không nên đưa `--compress=2` vào ví dụ build mới.
+Per Java 27 `jlink` documentation, use `--compress=zip-6` or the `zip-0` through `zip-9` range. Numeric values `0`, `1`, `2` are **deprecated** legacy syntax; do not put `--compress=2` into new build examples.
 
-## 17. Classpath, fat JAR và framework
+## 17. Classpath, Fat JARs, and Frameworks
 
-Với một ứng dụng có nhiều thư viện, cách chạy phụ thuộc artifact:
+For applications with multiple libraries, how you launch depends on the artifact:
 
-| Loại artifact | Lệnh chạy ví dụ | Lưu ý |
+| Artifact Type | Example Launch Command | Notes |
 |---|---|---|
-| Executable JAR có manifest và dependencies phù hợp | `java -jar app.jar` | Không phải mọi JAR đều có `Main-Class` |
-| Classes + JAR riêng | `java -cp "classes:lib/*" demo.App` | Classpath trên Linux dùng dấu `:` |
-| Named module | `java --module-path mlib -m demo.app/demo.Main` | Cần module graph chính xác |
-| Framework executable JAR | Theo plugin/framework đang dùng | Có thể có nested JAR hoặc launcher riêng |
+| Executable JAR with manifest and proper dependencies | `java -jar app.jar` | Not every JAR declares `Main-Class` |
+| Classes + separate JARs | `java -cp "classes:lib/*" demo.App` | Classpath on Linux uses `:` |
+| Named module | `java --module-path mlib -m demo.app/demo.Main` | Requires an accurate module graph |
+| Framework executable JAR | Per the framework/plugin used | May use nested JARs or custom launchers |
 
-Đừng giả định `java -jar app.jar` sẽ tự load mọi JAR nằm cạnh nó. Nếu một dependency thiếu trong manifest/classpath hoặc không được đóng gói, runtime có thể báo `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+Do not assume `java -jar app.jar` automatically loads sibling JARs next to it. If a dependency is absent from the manifest/classpath or unpackaged, the runtime may throw `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Với Spring Boot và các framework khác, nên sử dụng artifact do plugin chính thức tạo, kiểm thử với JRE/JDK đã chọn, và cân nhắc layered JAR/CDS khi có số liệu hiệu năng. Đừng tự cắt module hoặc strip native libraries chỉ vì muốn image nhỏ hơn.
+For Spring Boot and other frameworks, use artifacts generated by their official plugins, test with the chosen JRE/JDK, and consider layered JARs/CDS when backed by performance measurements. Never strip modules or native libraries solely to shrink the image.
 
-## 18. Tương thích OS/libc/JNI và đa kiến trúc
+## 18. OS/libc/JNI Compatibility and Multi-Architecture
 
-Java bytecode tương đối di động, nhưng `java` launcher/JVM runtime do `jlink` sinh ra chứa **native binary**. Chúng phải tương thích:
+Java bytecode is relatively portable, but the `java` launcher and JVM runtime produced by `jlink` contain **native binaries**. They must match:
 
-- CPU: AMD64 khác ARM64.
-- OS/kernel: Linux không phải Windows hoặc macOS.
-- libc/ABI: Ubuntu/Debian glibc không mặc định tương thích Alpine musl.
-- JNI/native dependencies: phải có bản build phù hợp của từng thư viện.
-- CA/locale/timezone/font packages nếu ứng dụng thực sự dùng.
+- CPU: AMD64 differs from ARM64.
+- OS/kernel: Linux is not Windows or macOS.
+- libc/ABI: Ubuntu/Debian glibc is not compatible by default with Alpine musl.
+- JNI/native dependencies: must include builds matching each library's target.
+- CA/locale/timezone/font packages if actually used by the app.
 
-Không copy runtime `jlink` được tạo trên Ubuntu AMD64 sang Alpine ARM64 rồi hy vọng `java` chạy chỉ vì class file là Java. Chọn runtime base cùng họ ABI, và build riêng cho từng architecture hoặc dùng toolchain cross-build đã kiểm thử.
+Do not copy a `jlink` runtime built on Ubuntu AMD64 to Alpine ARM64 expecting `java` to run just because class files are Java. Choose a runtime base from the same ABI family, and build separately per architecture or use a verified cross-build toolchain.
 
-Kiểm tra OS/architecture:
+Check OS/architecture:
 
 ```shell
 docker image inspect java27-health:dev \
   --format '{{.Os}}/{{.Architecture}}'
 ```
 
-Với multi-arch image, phải xác minh binary và native dependencies của **từng platform**, không chỉ manifest có nhiều entries.
+For multi-arch images, verify binaries and native dependencies on **each platform**, not merely that the manifest lists multiple entries.
 
-**Distroless** có thể giảm bề mặt bằng việc không chứa shell/package manager, nhưng làm debug khó hơn và yêu cầu kiểm tra glibc, certificates, UID, modules và JNI thật kỹ. Không chọn image chỉ vì có kích thước nhỏ nhất.
+**Distroless** reduces surface area by omitting shells and package managers, yet makes debugging harder and requires carefully verifying glibc, certificates, UIDs, modules, and JNI. Never choose an image solely for having the smallest size.
 
-## 19. Secrets, cấu hình runtime và CA certificates
+## 19. Secrets, Runtime Config, and CA Certificates
 
-Một image production nên được build từ source và các input đã thẩm định, không chứa password hoặc token gắn với môi trường triển khai.
+A production image should be built from verified sources and inputs, without embedding passwords or deployment-specific tokens.
 
-**Không làm:**
+**Do not do this:**
 
 ```dockerfile
-# Ví dụ sai: không đưa bí mật vào image metadata/layers.
+# Bad example: never embed secrets in image metadata or layers.
 ENV DATABASE_PASSWORD=hardcoded-secret
 ARG PRIVATE_TOKEN=secret-value
 RUN echo "$PRIVATE_TOKEN" > /opt/app/token
 ```
 
-Dockerfile `ARG` và `ENV` có thể xuất hiện trong history, metadata hoặc build provenance. Dù xóa file secret ở layer sau, byte có thể vẫn tồn tại ở layer trước đó. Đừng log giá trị secrets trong quá trình build.
+Dockerfile `ARG` and `ENV` can appear in image history, metadata, or build provenance. Even if a file is deleted in a later layer, its bytes can persist in earlier layers. Never log secret values during builds.
 
-### Build-time secrets
+### Build-Time Secrets
 
-Khi cần truy cập artifact repository/private registry lúc build, dùng **BuildKit secret mount** thay vì đưa token vào `ARG`:
+When accessing a private artifact repository/registry during build, use **BuildKit secret mounts** instead of passing tokens via `ARG`:
 
 ```dockerfile
-# Mẫu chỉ minh họa kỹ thuật cấp secret; build thật cần lệnh hợp lệ.
+# Template illustrating secret mounting only; real builds need valid commands.
 RUN --mount=type=secret,id=repo_token \
     test -s /run/secrets/repo_token
 ```
 
-Secret mount được cấp trong phạm vi lệnh. Tuy nhiên, chính build script vẫn có thể tự ghi secret ra log/file nếu được lập trình sai; công cụ mount không thể ngăn mọi hành vi làm lộ dữ liệu.
+Secret mounts are scoped to that command. However, a poorly written build script can still leak secrets to logs or output files; mounting alone cannot prevent every leak.
 
-### Runtime secrets
+### Runtime Secrets
 
-Khi chạy thực tế:
+At runtime:
 
-- Ưu tiên secret store hoặc file mount được quản lý, với quyền đọc phù hợp cho UID của ứng dụng.
-- Biến môi trường tiện sử dụng nhưng có thể lộ qua công cụ inspect/diagnostics nếu có quyền thích hợp; xem chính sách tổ chức.
-- Không đưa password lên command line ở dạng dễ lộ qua process listing.
-- Không copy `.env`, private key, chứng chỉ chứa khóa riêng hoặc token vào image.
-- Tách secret rotation khỏi build image khi có thể.
+- Prefer a secret store or managed file mount with read permissions scoped to the app UID.
+- Environment variables are convenient but may be exposed via inspect/diagnostic tools given sufficient privileges; follow organizational policy.
+- Never pass passwords on the command line where process listings can expose them.
+- Never copy `.env`, private keys, certificates with private keys, or tokens into the image.
+- Decouple secret rotation from image builds whenever possible.
 
-### CA và truststore
+### CAs and Truststores
 
-Ứng dụng Java gọi HTTPS cần **truststore và security provider phù hợp**. Custom runtime từ `jlink` chứa cấu hình bảo mật Java theo module được chọn, nhưng certificate authority nội bộ hoặc OS base tối giản có thể cần thiết lập bổ sung.
+Java apps making HTTPS calls need an **appropriate truststore and security providers**. A `jlink` custom runtime includes Java security configuration for the selected modules, while internal certificate authorities or minimal base OS images may need extra setup.
 
-Một số lựa chọn:
+Options include:
 
-1. Cấp CA theo chính sách của JDK vendor và base image.
-2. Mount truststore đã được quản trị vào container, với quyền chỉ đọc.
-3. Cấu hình client HTTP/TLS dùng truststore theo chính sách ứng dụng.
-4. Kiểm tra handshake thực sự tới endpoint cần thiết trong integration test.
+1. Provision CAs according to JDK vendor and base image policy.
+2. Mount a managed truststore into the container read-only.
+3. Configure HTTP/TLS clients to use the truststore per application policy.
+4. Test real TLS handshakes against target endpoints in integration tests.
 
-Không dùng `trust-all` hay tắt hostname verification để làm TLS “chạy được”. Chúng loại bỏ thuộc tính xác thực cốt lõi của TLS.
+Never use `trust-all` or disable hostname verification just to make TLS “work”. Doing so removes core TLS authentication guarantees.
 
-## 20. Pin digest, phát hành immutable image và SBOM
+## 20. Digest Pinning, Immutable Images, and SBOMs
 
-Tag Docker, ví dụ:
+Docker tags such as:
 
 ```dockerfile
 FROM eclipse-temurin:27-jdk-resolute
 ```
 
-là **nhãn có thể được cập nhật** theo thời gian khi vendor phát hành patch. Để pin chính xác image đầu vào, sử dụng image **digest**:
+are **mutable labels** that can change over time as vendors release patches. To pin exact input images, use the image **digest**:
 
 ```dockerfile
-# Chỉ minh họa cấu trúc: chưa chứa digest thật.
+# Structural example only: does not contain a real digest.
 FROM eclipse-temurin:27-jdk-resolute@sha256:REPLACE_WITH_VERIFIED_DIGEST
 ```
 
-Giá trị trên **không chạy được nguyên xi**: phải thay placeholder bằng digest hợp lệ từ registry đáng tin và kiểm chứng theo chính sách tổ chức. Cả builder base và runtime base đều cần được kiểm soát.
+This value **cannot be run as-is**: replace the placeholder with a valid digest from a trusted registry verified per organization policy. Both the builder base and runtime base must be controlled.
 
-| Kiểu tham chiếu | Bảo đảm |
+| Reference Type | Guarantee |
 |---|---|
-| Tag như `:27-jre-resolute` | Dễ đọc nhưng có thể trỏ sang byte khác sau khi vendor cập nhật |
-| Digest `@sha256:...` | Tham chiếu một artifact image content cụ thể |
-| Chữ ký/provenance đã kiểm chứng | Cung cấp bằng chứng về identity và quá trình build theo hệ thống trust |
-| SBOM | Liệt kê thành phần phục vụ phân tích lỗ hổng/giấy phép |
+| Tag like `:27-jre-resolute` | Readable, but may point to different bytes after vendor updates |
+| Digest `@sha256:...` | References an exact immutable image content artifact |
+| Verified signature/provenance | Proves identity and build process within a trust system |
+| SBOM | Inventories components for vulnerability and license analysis |
 
-Pin digest **không** tự nhận các bản vá mới. Cần cơ chế cập nhật có kiểm soát:
+Digest pinning **does not** automatically receive new patches. Establish a controlled update workflow:
 
-1. Theo dõi security advisories và các version JDK 27 đã phát hành.
-2. Đề xuất thay digest bằng pull request.
-3. Kiểm tra provenance/identity và kết quả quét.
-4. Build lại, chạy functional/security tests.
-5. Publish image mới và triển khai theo digest mới.
-6. Lưu digest cũ để rollback có chủ đích.
+1. Monitor security advisories and released JDK 27 versions.
+2. Propose digest updates via pull requests.
+3. Verify provenance/identity and scan results.
+4. Rebuild, run functional and security tests.
+5. Publish the new image and deploy by the new digest.
+6. Retain the old digest for intentional rollback.
 
-**SBOM** (ví dụ SPDX hoặc CycloneDX) hỗ trợ kiểm kê thành phần. Nó không tự chứng minh image an toàn hay artifact chưa bị thay byte. Nên kết hợp SBOM với checksum, signing, vulnerability management và các bằng chứng release khác.
+An **SBOM** (e.g., SPDX or CycloneDX) aids component inventory. It does not by itself prove an image is secure or unaltered. Combine SBOMs with checksums, signing, vulnerability management, and other release evidence.
 
-## 21. Kubernetes: securityContext, resources và probes
+## 21. Kubernetes: securityContext, Resources, and Probes
 
-Một Kubernetes Deployment có thể ghi rõ các chính sách runtime thay vì chỉ dựa vào metadata `USER` của Dockerfile. Ví dụ dưới đây giả định image đã publish lên registry và bạn đã có digest thật.
+A Kubernetes Deployment can enforce runtime policies explicitly rather than relying solely on Dockerfile `USER` metadata. The example below assumes the image is published to a registry with a real digest.
 
 ```yaml
 apiVersion: apps/v1
@@ -784,20 +784,20 @@ spec:
             sizeLimit: 64Mi
 ```
 
-Chú ý:
+Notes:
 
-- `runAsNonRoot`, `runAsUser`, `runAsGroup` quy định danh tính ứng dụng.
-- `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]` và `RuntimeDefault` hạn chế quyền của Linux process.
-- `readOnlyRootFilesystem` bảo vệ filesystem root; `emptyDir` là vùng ghi tạm và phải tính đến giới hạn memory.
-- `requests` ảnh hưởng scheduling; `limits` ràng buộc tài nguyên của container.
-- HTTP probes do Kubernetes thực hiện, **không cần cài curl vào image**.
-- `terminationGracePeriodSeconds` phải tương ứng với thời gian dừng và draining của ứng dụng.
+- `runAsNonRoot`, `runAsUser`, and `runAsGroup` enforce application identity.
+- `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, and `RuntimeDefault` restrict Linux process privileges.
+- `readOnlyRootFilesystem` protects the root filesystem; `emptyDir` provides temp storage and counts toward memory limits.
+- `requests` guides scheduling; `limits` enforces container resource ceilings.
+- HTTP probes are executed by Kubernetes, **no `curl` needed inside the image**.
+- `terminationGracePeriodSeconds` must match the app's shutdown and draining duration.
 
-Địa chỉ `registry.example` và digest chỉ là placeholder. Đoạn YAML không thể được áp dụng vào cluster thực nếu chưa thay bằng image hợp lệ và thiết lập quyền pull.
+`registry.example` and the digest are placeholders. This YAML cannot be applied to a live cluster without substituting a valid image and pull permissions.
 
-**Chỉ vì app mẫu không có trạng thái readiness riêng**, probe readiness ở ví dụ gọi cùng `/live`. Với service phụ thuộc database, cache hoặc migration, phải thêm `/ready` thể hiện có thể phục vụ request thay vì coi liveness và readiness luôn tương đương.
+**Only because the sample app lacks separate readiness state**, the readiness probe in the example hits `/live`. For services depending on databases, caches, or migrations, add `/ready` reflecting ability to serve requests instead of treating liveness and readiness as identical.
 
-### Ánh xạ cổng qua Service
+### Mapping Ports via a Service
 
 ```yaml
 apiVersion: v1
@@ -813,15 +813,15 @@ spec:
   type: ClusterIP
 ```
 
-Service chuyển cổng 80 **nội bộ cluster** tới port 8080 trong Pod. JVM không cần bind port 80 hoặc chạy root. Nếu muốn truy cập Internet, cần cấu hình Ingress/Gateway/LoadBalancer, TLS, authentication và NetworkPolicy thích hợp.
+The Service forwards **cluster-internal** port 80 to port 8080 inside the Pod. The JVM never needs to bind port 80 or run as root. To expose traffic to the Internet, configure an appropriate Ingress/Gateway/LoadBalancer, TLS, authentication, and NetworkPolicy.
 
-### Startup probe
+### Startup Probe
 
-Nếu ứng dụng cần 90 giây để khởi động, liveness check bắt đầu sau 5 giây có thể gây vòng lặp restart. Dùng `startupProbe` hoặc điều chỉnh startup thresholds sau khi đo thời gian warm-up thực tế. Không tăng timeout vô hạn chỉ để che lỗi startup.
+If an app takes 90 seconds to start, a liveness check starting after 5 seconds can cause a restart loop. Use `startupProbe` or tune startup thresholds after measuring real warm-up time. Do not increase timeouts indefinitely just to hide startup errors.
 
-## 22. Multi-platform image và native architecture
+## 22. Multi-Platform Images and Native Architecture
 
-Docker Buildx có thể build và publish nhiều kiến trúc:
+Docker Buildx can build and publish multiple architectures:
 
 ```shell
 docker buildx build \
@@ -830,70 +830,70 @@ docker buildx build \
   --push .
 ```
 
-Nhưng multi-platform build **không tự cross-compile một Java runtime native bất kỳ**. `jlink` chạy trên JDK dành cho một platform và tạo runtime có native binaries tương ứng. Builder phải hỗ trợ target platforms thông qua native nodes, emulation phù hợp hoặc toolchain được kiểm chứng.
+However, a multi-platform build **does not automatically cross-compile an arbitrary native Java runtime**. `jlink` runs on a JDK for one platform and emits a runtime containing native binaries for that platform. Builders must support target platforms via native nodes, proper emulation, or verified toolchains.
 
-Kiểm tra manifest:
+Inspect the manifest:
 
 ```shell
 docker buildx imagetools inspect \
   registry.example/java27-health:1.0.0
 ```
 
-Sau publish, lưu digest và ký/xác minh artifact theo chính sách. Với image đa kiến trúc, cần phân biệt **OCI image index digest** và **platform manifest digest**; các công cụ signing/deployment phải đồng thuận đối tượng được xác minh.
+After publishing, record digests and sign/verify artifacts per policy. For multi-arch images, distinguish the **OCI image index digest** from the **platform manifest digest**; signing and deployment tools must agree on which object is verified.
 
-Không tái sử dụng `/opt/java` AMD64 của một build thành runtime ARM64 chỉ bằng cách thay `--platform`. Kiểm tra thêm JNI libraries, font/native dependencies và CA/locale ở từng kiến trúc.
+Never reuse `/opt/java` from an AMD64 build as an ARM64 runtime simply by changing `--platform`. Also verify JNI libraries, fonts/native dependencies, and CAs/locales per architecture.
 
-## 23. Quy trình CI/CD đề xuất
+## 23. Recommended CI/CD Workflow
 
-Một pipeline đáng tin phải kiểm tra **cả nội dung artifact lẫn chính sách chạy thực tế**:
+A trustworthy pipeline must verify **both artifact contents and runtime execution policies**:
 
 ```mermaid
 flowchart TD
-    A["Checkout source tại commit/tag cố định"] --> B["JDK 27 + Gradle/Maven Wrapper đã pin"]
-    B --> C["Kiểm tra dependency và build/test"]
-    C --> D["Build Docker multi-stage từ base digest xác minh"]
+    A["Checkout source at fixed commit/tag"] --> B["Pinned JDK 27 + Gradle/Maven Wrapper"]
+    B --> C["Dependency verification and build/test"]
+    C --> D["Multi-stage Docker build from verified base digests"]
     D --> E["Smoke test: non-root, readonly, limits, /live"]
-    E --> F["Kiểm tra graceful shutdown và logs"]
-    F --> G["Scan vulnerabilities + SBOM"]
-    G --> H["Ký/attest image, ghi digest"]
-    H --> I["Publish registry tin cậy"]
-    I --> J["Deploy theo digest, theo dõi rollout"]
+    E --> F["Verify graceful shutdown and logs"]
+    F --> G["Vulnerability scan + SBOM"]
+    G --> H["Sign/attest image, record digest"]
+    H --> I["Publish to trusted registry"]
+    I --> J["Deploy by digest, monitor rollout"]
 ```
 
-**Trước build:** pin source commit, Java 27 toolchain, build tool/plugin versions, dependency graph và image base digests. Không tải script từ Internet không được kiểm tra trong release build.
+**Before build:** pin source commit, Java 27 toolchain, build tool/plugin versions, dependency graph, and base image digests. Do not download unverified scripts from the Internet during release builds.
 
-**Trong build:** dùng Docker secrets khi cần, không chép secrets sang runtime stage. Hạn chế context, sử dụng cache có kiểm soát, không tự cập nhật dependency lockfile trong pipeline phát hành.
+**During build:** use Docker secrets where needed, never copy secrets to the runtime stage. Restrict build context, use controlled caching, and never auto-update dependency lockfiles inside a release pipeline.
 
-**Trước publish:** chạy test, smoke test image final, giới hạn RAM/CPU và quyền, kiểm tra địa chỉ bind, TLS/CA, read-only rootfs, logging, SIGTERM, timeouts và failure cases.
+**Before publish:** run tests, smoke test the final image, enforce RAM/CPU limits and permissions, verify bind address, TLS/CAs, read-only rootfs, logging, SIGTERM, timeouts, and failure cases.
 
-**Trước deploy:** lưu SBOM/provenance, digest, toolchain version và kết quả quét; phê duyệt các thay đổi của base/JDK/dependencies.
+**Before deploy:** store SBOM/provenance, digest, toolchain version, and scan results; approve updates to base images, JDK, and dependencies.
 
-**Sau deploy:** theo dõi readiness, error rate, request latency p99, OOMKilled, CPU throttling, GC, shutdown time và khả năng rollback theo digest.
+**After deploy:** monitor readiness, error rate, p99 request latency, OOMKilled events, CPU throttling, GC, shutdown duration, and digest-based rollback capability.
 
-Build cache không đồng nghĩa reproducible build. Nếu yêu cầu bit-for-bit reproducibility, cần hai clean builds có đầu vào/môi trường xác định rồi so sánh artifact bytes và image metadata tương ứng.
+Build caching is not the same as reproducible builds. If bit-for-bit reproducibility is required, run two clean builds with deterministic inputs/environments and compare artifact bytes and image metadata.
 
-## 24. Chẩn đoán các lỗi thường gặp
+## 24. Diagnosing Common Errors
 
-| Lỗi/triệu chứng | Nguyên nhân thường gặp | Hướng điều tra |
+| Error / Symptom | Common Cause | Investigation Path |
 |---|---|---|
-| `exec format error` | Sai architecture | Image manifest, builder/platform và native Java binary |
-| `GLIBC_... not found` | Runtime và builder khác libc/ABI | Base OS, glibc/musl, native libraries |
-| `ClassNotFoundException` | JAR/classpath chưa đúng | Artifact layout, manifest và dependencies |
-| `Module ... not found` | Runtime `jlink` thiếu module | `--list-modules`, `jdeps` và dynamic providers |
-| `Permission denied` | UID không được đọc/ghi | `USER`, mode, ownership, volume mounts |
-| `Read-only file system` | Thư viện cố ghi vào rootfs | `/tmp`, cache path, mount có giới hạn |
-| `Address already in use` | Port đã có listener | Port config và port mapping |
-| Không truy cập từ host | Java chỉ bind loopback container hoặc chưa publish | Bind `0.0.0.0`, `-p`, Service/firewall |
-| OOMKilled, thường exit 137 | RSS vượt limit hoặc bị SIGKILL | Container events, heap/native RAM, GC, cgroup |
-| Stop bị cưỡng bức | SIGTERM không đến Java hoặc shutdown treo | Exec form, hook, grace period, I/O timeout |
-| TLS handshake lỗi | CA/provider/module không đầy đủ | Truststore, HTTPS test, module security |
-| Healthcheck fail do thiếu curl | Image tối giản không có executable probe | Chuyển sang orchestrator HTTP probe |
-| Chỉ chạy được bằng root | Permission/mount sai | Sửa quyền hẹp và thử lại bằng non-root |
-| Cùng tag nhưng image khác | Tag đã cập nhật | Pin digest, kiểm tra registry provenance |
+| `exec format error` | Wrong architecture | Image manifest, builder/platform, and native Java binary |
+| `GLIBC_... not found` | Runtime and builder differ in libc/ABI | Base OS, glibc/musl, native libraries |
+| `ClassNotFoundException` | Misconfigured JAR/classpath | Artifact layout, manifest, and dependencies |
+| `Module ... not found` | `jlink` runtime missing module | `--list-modules`, `jdeps`, and dynamic providers |
+| `Permission denied` | UID lacks read/write access | `USER`, modes, ownership, volume mounts |
+| `Read-only file system` | Library attempts to write to rootfs | `/tmp`, cache paths, bounded mounts |
+| `Address already in use` | Port already bound | Port config and port mapping |
+| Unreachable from host | Java bound container loopback or port unpublished | Bind `0.0.0.0`, `-p`, Service/firewall |
+| OOMKilled, often exit 137 | RSS exceeded limit or killed via SIGKILL | Container events, heap/native RAM, GC, cgroup |
+| Forced termination | SIGTERM did not reach Java or shutdown hung | Exec form, hook, grace period, I/O timeouts |
+| TLS handshake failure | Incomplete CA/provider/module setup | Truststore, HTTPS test, security modules |
+| Healthcheck fails due to missing curl | Minimal image lacks binary probe | Switch to orchestrator HTTP probes |
+| Only works as root | Bad permissions/mounts | Fix narrow permissions and retest as non-root |
+| Same tag, different image | Tag was overwritten | Pin digest, check registry provenance |
 
-Một **exit code không tự giải thích đầy đủ nguyên nhân**: exit 137 thường liên quan SIGKILL nhưng không nhất thiết do thiếu RAM; cần đối chiếu trạng thái và sự kiện container runtime/orchestrator.
+An **exit code alone does not fully explain the cause**: exit 137 is typically tied to `SIGKILL`, yet not always from running out of RAM; correlate with container runtime and orchestrator status/events.
 
-### Lệnh quan sát Docker
+### Docker Inspection Commands
 
 ```shell
 docker ps
@@ -903,137 +903,137 @@ docker stats java27-health
 docker stop java27-health
 ```
 
-Nếu dùng `--rm`, container bị xóa sau khi thoát. Với ứng dụng production, gửi logs và metrics đến hệ thống tập trung; tránh phụ thuộc hoàn toàn vào việc `docker exec` vào một image không có shell.
+If `--rm` is used, the container is removed on exit. For production apps, ship logs and metrics to centralized systems; avoid relying on `docker exec` into a shell-less image.
 
-## 25. Checklist trước khi phát hành
+## 25. Pre-Release Checklist
 
-1. **Java đúng bản:** image runtime thực sự chạy Java 27 với patch/vendor đã duyệt.
-2. **Toolchain:** JDK, Gradle/Maven Wrapper, plugin và dependency versions đã pin.
-3. **Image digest:** builder/runtime base được kiểm chứng; biết digest cuối khi publish.
-4. **Runtime đủ module:** test TLS, JDBC, locales, logging, providers và JNI nếu ứng dụng dùng.
-5. **ABI đúng:** runtime phù hợp libc, CPU architecture và native libraries.
-6. **Đúng artifact:** JAR có main class, dependencies và cấu trúc classpath đúng.
-7. **Multi-stage:** không copy compiler/source/build caches/secrets vào stage cuối.
-8. **Non-root:** UID/GID mặc định và effective identity ở cluster đều không phải 0.
-9. **Filesystem:** runtime chỉ đọc, writable paths có chủ đích và dung lượng giới hạn.
-10. **Privileges:** không privileged, bỏ capabilities dư thừa, không escalation.
-11. **Ports:** ứng dụng bind interface đúng và cổng không đặc quyền; network route có kiểm soát.
-12. **Shutdown:** JVM nhận SIGTERM, draining có deadline, không treo vô hạn.
-13. **Health:** liveness/readiness/startup probes đúng vai trò.
-14. **Resources:** heap + native memory dưới RAM limit; CPU được thử dưới quota thực.
-15. **Observability:** logs stdout/stderr, metrics và cách điều tra không cần phá security policy.
-16. **Configuration:** secret ngoài image; CA/truststore đã kiểm chứng.
-17. **Supply chain:** quét lỗ hổng, lưu SBOM/signing/provenance nếu cần.
-18. **Multi-platform:** mỗi platform đã có smoke/integration test.
-19. **Release test:** chạy image trong điều kiện non-root/readonly/cap-drop giống production.
-20. **Rollback:** image digest trước và sau deploy đều được ghi nhận.
+1. **Right Java version:** runtime image actually runs Java 27 with approved patch/vendor.
+2. **Toolchain:** JDK, Gradle/Maven Wrapper, plugins, and dependency versions are pinned.
+3. **Image digests:** builder/runtime bases are verified; final published digest is recorded.
+4. **Sufficient runtime modules:** tested TLS, JDBC, locales, logging, providers, and JNI if used.
+5. **Correct ABI:** runtime matches libc, CPU architecture, and native libraries.
+6. **Valid artifact:** JAR has main class, dependencies, and proper classpath layout.
+7. **Multi-stage:** compilers, source, build caches, and secrets are excluded from the final stage.
+8. **Non-root:** default UID/GID and cluster effective identity are non-zero.
+9. **Filesystem:** runtime is read-only; writable paths are intentional and size-capped.
+10. **Privileges:** not privileged, drop unnecessary capabilities, no privilege escalation.
+11. **Ports:** app binds the right interface and unprivileged port; network routes are controlled.
+12. **Shutdown:** JVM receives SIGTERM, draining has a deadline, never hangs indefinitely.
+13. **Health:** liveness/readiness/startup probes match their intended roles.
+14. **Resources:** heap + native memory fit within RAM limit; CPU tested under real quota.
+15. **Observability:** stdout/stderr logs, metrics, and diagnostics without breaking security policy.
+16. **Configuration:** secrets live outside the image; CAs/truststores verified.
+17. **Supply chain:** vulnerability scan passed, SBOM/signing/provenance stored if required.
+18. **Multi-platform:** each platform passed smoke/integration tests.
+19. **Release test:** run image under production-like non-root/readonly/cap-drop conditions.
+20. **Rollback:** pre- and post-deploy image digests are recorded.
 
-## 26. Bài tập thực hành và đáp án
+## 26. Hands-On Exercises and Answers
 
-### Bài 1 — Chọn runtime
+### Exercise 1 — Choosing a Runtime
 
-Một HTTP server thuần Java 27 chỉ dùng `jdk.httpserver`. Hãy tạo runtime bằng `jlink` và kiểm tra những module được đóng vào.
+A pure Java 27 HTTP server uses only `jdk.httpserver`. Build a runtime with `jlink` and inspect the included modules.
 
-**Đáp án gợi ý:** `jlink --add-modules jdk.httpserver --output out/java`; sau đó `out/java/bin/java --list-modules` và smoke test HTTP. `jlink` kéo các module phụ thuộc như `java.base`.
+**Suggested answer:** `jlink --add-modules jdk.httpserver --output out/java`; then run `out/java/bin/java --list-modules` and an HTTP smoke test. `jlink` pulls in dependent modules such as `java.base`.
 
-### Bài 2 — UID non-root
+### Exercise 2 — Non-Root UID
 
-Image chạy bằng root và lưu log vào `/var/log/app`. Làm sao giảm quyền mà vẫn có log?
+An image runs as root and writes logs to `/var/log/app`. How do you drop privileges while keeping logs?
 
-**Đáp án gợi ý:** chạy `USER 10001:10001`, chuyển log sang stdout/stderr hoặc mount một volume đúng UID/GID với rotation. Không dùng `chmod -R 777 /`.
+**Suggested answer:** run as `USER 10001:10001`, redirect logs to stdout/stderr, or mount a volume with matching UID/GID and rotation. Never use `chmod -R 777 /`.
 
-### Bài 3 — ENTRYPOINT và SIGTERM
+### Exercise 3 — ENTRYPOINT and SIGTERM
 
-Vì sao `ENTRYPOINT java -jar app.jar` có thể ảnh hưởng tới graceful shutdown?
+Why can `ENTRYPOINT java -jar app.jar` interfere with graceful shutdown?
 
-**Đáp án gợi ý:** dạng shell chạy qua `/bin/sh -c`, shell có thể không chuyển tín hiệu đúng tới JVM. Dùng `ENTRYPOINT ["java", "-jar", "app.jar"]` hoặc script kết thúc bằng `exec java ...`.
+**Suggested answer:** shell form executes via `/bin/sh -c`, and the shell may fail to forward signals properly to the JVM. Use `ENTRYPOINT ["java", "-jar", "app.jar"]` or a script ending with `exec java ...`.
 
-### Bài 4 — Network bind
+### Exercise 4 — Network Binding
 
-App nghe `127.0.0.1:8080` trong container và Docker đã `-p 8080:8080`, nhưng máy host không gọi được. Cần điều tra gì?
+An app listens on `127.0.0.1:8080` inside the container and Docker uses `-p 8080:8080`, yet the host cannot reach it. What should you investigate?
 
-**Đáp án gợi ý:** bind `0.0.0.0` hoặc interface container phù hợp, kiểm tra port mapping/firewall/Service. `EXPOSE` chỉ là metadata.
+**Suggested answer:** bind `0.0.0.0` or the appropriate container interface, and check port mappings/firewall/Service. `EXPOSE` is only metadata.
 
-### Bài 5 — Read-only rootfs
+### Exercise 5 — Read-Only Rootfs
 
-App cần ghi file tạm vào `/tmp` nhưng `--read-only` làm thao tác thất bại.
+The app needs to write temp files to `/tmp`, but `--read-only` causes it to fail.
 
-**Đáp án gợi ý:** thêm `--tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777`; kiểm tra lượng dữ liệu và quyền ghi.
+**Suggested answer:** add `--tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777`; verify data size and write permissions.
 
-### Bài 6 — Bộ nhớ
+### Exercise 6 — Memory
 
-Container có limit 512 MiB và `-Xmx512m`. Vì sao OOM kill vẫn có thể xảy ra?
+A container has a 512 MiB limit and `-Xmx512m`. Why can an OOM kill still happen?
 
-**Đáp án gợi ý:** heap không gồm metaspace, code cache, thread stacks, direct buffers, FFM/native allocations và GC metadata. Chừa headroom, theo dõi RSS và điều chỉnh heap theo tải.
+**Suggested answer:** heap excludes metaspace, code cache, thread stacks, direct buffers, FFM/native allocations, and GC metadata. Leave headroom, monitor RSS, and tune heap to workload.
 
-### Bài 7 — Module động
+### Exercise 7 — Dynamic Modules
 
-`jdeps` cho một danh sách module, nhưng ứng dụng có lỗi TLS/JDBC trong runtime `jlink` tối giản.
+`jdeps` reports a module list, yet the app fails with TLS/JDBC errors in the minimal `jlink` runtime.
 
-**Đáp án gợi ý:** `jdeps` không bao phủ mọi reflection/`ServiceLoader`/provider nạp động. Kiểm tra module graph, security providers và làm integration tests trên runtime cuối trước khi thêm module có căn cứ.
+**Suggested answer:** `jdeps` does not cover all reflection, `ServiceLoader`, or dynamically loaded providers. Inspect the module graph and security providers, and run integration tests on the final runtime before justifying additional modules.
 
-### Bài 8 — Multi-architecture
+### Exercise 8 — Multi-Architecture
 
-Có thể copy runtime `jlink` Ubuntu AMD64 sang Alpine ARM64 không?
+Can you copy an Ubuntu AMD64 `jlink` runtime to Alpine ARM64?
 
-**Đáp án gợi ý:** không; binary khác CPU architecture và glibc/musl khác ABI. Tạo/kiểm tra runtime phù hợp từng platform.
+**Suggested answer:** no; the binaries differ in CPU architecture and glibc/musl differ in ABI. Build and verify runtimes suited to each platform.
 
-### Bài 9 — Security capabilities
+### Exercise 9 — Security Capabilities
 
-Có người đề xuất `--privileged` để tránh `Permission denied` khi ghi file. Nên làm gì?
+Someone suggests `--privileged` to avoid `Permission denied` when writing a file. What should you do?
 
-**Đáp án gợi ý:** xem UID/GID, owner/mode, read-only mount và thư mục thật cần ghi; sửa quyền/mount hẹp. Không cấp quyền kernel rộng chỉ vì lỗi ghi file.
+**Suggested answer:** inspect UID/GID, owner/mode, read-only mounts, and which directory truly needs write access; fix narrow permissions/mounts. Never grant broad kernel privileges just for a file write error.
 
-### Bài 10 — Probes
+### Exercise 10 — Probes
 
-Ứng dụng khởi động 90 giây nhưng liveness kiểm tra sau 5 giây làm nó restart liên tục.
+An app takes 90 seconds to start, yet a liveness check starting at 5 seconds keeps restarting it.
 
-**Đáp án gợi ý:** cấu hình `startupProbe`/failure thresholds, tách readiness và liveness, xác minh startup time và cơ chế dependency initialization.
+**Suggested answer:** configure `startupProbe` / failure thresholds, separate readiness from liveness, and verify startup duration and dependency initialization.
 
-### Bài 11 — Image digest
+### Exercise 11 — Image Digests
 
-Pin image theo digest có tự nhận mọi bản vá security trong tương lai không?
+Does pinning an image by digest automatically pull in future security patches?
 
-**Đáp án gợi ý:** không. Digest chỉ cố định nội dung. Cần theo dõi advisories, cập nhật digest bằng PR, quét/test và publish artifact mới.
+**Suggested answer:** no. A digest pins immutable content. Monitor advisories, update digests via PR, scan/test, and publish a new artifact.
 
-### Bài 12 — Kiểm thử trước deploy
+### Exercise 12 — Pre-Deploy Testing
 
-Hãy mô tả smoke test cho image Java 27 chạy gần môi trường production.
+Describe a smoke test for a Java 27 image running under production-like conditions.
 
-**Đáp án gợi ý:** kiểm tra Java version và UID, chạy với `--read-only`, tmpfs, `--cap-drop=ALL`, no-new-privileges, RAM/CPU limits, gọi health, gửi SIGTERM, xác minh logs/exit, DNS/TLS và kiểm tra đa kiến trúc khi cần.
+**Suggested answer:** verify Java version and UID, run with `--read-only`, tmpfs, `--cap-drop=ALL`, no-new-privileges, RAM/CPU limits, hit health endpoints, send SIGTERM, verify logs/exit, test DNS/TLS, and validate multi-arch if applicable.
 
-## 27. Tổng kết
+## 27. Summary
 
-Một **container image Java 27** nên chứa đúng runtime và mã ứng dụng cần thiết, tương thích ABI/CPU với nền tảng chạy, và sử dụng **quyền tối thiểu**. Multi-stage build giúp loại bỏ compiler và build caches khỏi image cuối; `jlink` giúp cắt các module thừa nếu đã kiểm tra đầy đủ đường tải động. Docker/Kubernetes quyết định quyền tiến trình, filesystem, network và các giới hạn tài nguyên.
+A **Java 27 container image** should contain the exact required runtime and application code, match the target platform's ABI/CPU, and run with **least privilege**. Multi-stage builds keep compilers and build caches out of the final image; `jlink` trims unnecessary modules once dynamic loading paths are thoroughly tested. Docker and Kubernetes govern process privileges, filesystems, networking, and resource limits.
 
-Nguyên tắc cần nhớ:
+Key principles to remember:
 
-- **Build bằng JDK 27, chạy bằng runtime Java 27** đã thẩm định và đúng module.
-- **Non-root và read-only theo mặc định**; cấp writable mounts, capabilities và secrets đúng nhu cầu.
-- **`EXPOSE` không publish port**; cần bind đúng địa chỉ và ánh xạ mạng ở container runtime/orchestrator.
-- **Exec-form ENTRYPOINT** giúp Java nhận tín hiệu; shutdown phải có timeout.
-- **Heap không phải toàn bộ RAM**; theo dõi native memory và cgroup limits.
-- **Pin digest và kiểm tra supply chain**, không dùng tag trôi nổi làm bằng chứng reproducibility.
-- **Test image cuối dưới security context thật**, không chỉ kiểm tra nó có chạy trên máy dev bằng root.
+- **Build with JDK 27, run with a verified Java 27 runtime** containing the right modules.
+- **Non-root and read-only by default**; grant writable mounts, capabilities, and secrets strictly as needed.
+- **`EXPOSE` does not publish ports**; bind the right address and map networking in the container runtime/orchestrator.
+- **Exec-form ENTRYPOINT** ensures Java receives signals; shutdown must be time-bounded.
+- **Heap is not total RAM**; monitor native memory and cgroup limits.
+- **Pin digests and verify the supply chain**, never relying on floating tags as reproducibility proof.
+- **Test the final image under real security contexts**, not just as root on a dev laptop.
 
-Image nhỏ chưa chắc an toàn; image khởi động được chưa chắc có thể vận hành. Mục tiêu của đóng gói là **đúng runtime, đủ quyền để hoạt động, không thừa quyền, và dễ kiểm chứng/triển khai/rollback**.
+A small image is not necessarily secure; an image that starts is not necessarily operable. The goal of container packaging is the **right runtime, sufficient permissions to operate without excess privileges, and straightforward verification, deployment, and rollback**.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): tạo runtime theo module, `--compress=zip-6` và tùy chọn service modules.
-- [Oracle Java SE 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): `--print-module-deps` và phân tích phụ thuộc bytecode.
-- [Oracle Java SE 27 — java command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-XX:MaxRAMPercentage`, `-XX:ActiveProcessorCount`, `UseContainerSupport` và chẩn đoán JVM.
-- [Java SE 27 API — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): ví dụ HTTP và lifecycle.
-- [Java SE 27 API — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): xử lý response và đóng exchange.
-- [Docker — Multi-stage Builds](https://docs.docker.com/build/building/multi-stage/): tách builder và runtime.
-- [Docker — Dockerfile Reference](https://docs.docker.com/reference/dockerfile/): `FROM`, `COPY`, `USER`, `ENTRYPOINT`, `EXPOSE` và `STOPSIGNAL`.
-- [Docker — Building Best Practices](https://docs.docker.com/build/building/best-practices/): multi-stage, non-root, pin digest và `.dockerignore`.
-- [Docker — JSON Arguments Recommended](https://docs.docker.com/reference/build-checks/json-args-recommended/): exec-form entrypoint và signal forwarding.
-- [Docker — Container Run](https://docs.docker.com/reference/cli/docker/container/run/): `--read-only`, tmpfs, CPU/memory, security flags.
-- [Docker — Build Secrets](https://docs.docker.com/build/building/secrets/): secrets trong BuildKit.
-- [Docker — Seccomp](https://docs.docker.com/engine/security/seccomp/): chính sách syscall.
-- [Eclipse Temurin — Official Container Images](https://hub.docker.com/_/eclipse-temurin): xác minh các tag Java 27 JDK/JRE và OS variants.
+- [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): modular runtime creation, `--compress=zip-6`, and service module options.
+- [Oracle Java SE 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): `--print-module-deps` and bytecode dependency analysis.
+- [Oracle Java SE 27 — java command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-XX:MaxRAMPercentage`, `-XX:ActiveProcessorCount`, `UseContainerSupport`, and JVM diagnostics.
+- [Java SE 27 API — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): HTTP example and lifecycle.
+- [Java SE 27 API — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): response handling and closing exchanges.
+- [Docker — Multi-stage Builds](https://docs.docker.com/build/building/multi-stage/): separating builder and runtime.
+- [Docker — Dockerfile Reference](https://docs.docker.com/reference/dockerfile/): `FROM`, `COPY`, `USER`, `ENTRYPOINT`, `EXPOSE`, and `STOPSIGNAL`.
+- [Docker — Building Best Practices](https://docs.docker.com/build/building/best-practices/): multi-stage, non-root, digest pinning, and `.dockerignore`.
+- [Docker — JSON Arguments Recommended](https://docs.docker.com/reference/build-checks/json-args-recommended/): exec-form entrypoints and signal forwarding.
+- [Docker — Container Run](https://docs.docker.com/reference/cli/docker/container/run/): `--read-only`, tmpfs, CPU/memory, and security flags.
+- [Docker — Build Secrets](https://docs.docker.com/build/building/secrets/): secrets in BuildKit.
+- [Docker — Seccomp](https://docs.docker.com/engine/security/seccomp/): syscall policies.
+- [Eclipse Temurin — Official Container Images](https://hub.docker.com/_/eclipse-temurin): verifying Java 27 JDK/JRE tags and OS variants.
 - [Kubernetes — Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/): UID/GID, capabilities, read-only rootfs, seccomp.
 - [Kubernetes — Liveness, Readiness, Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): health probes.
 - [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests/limits, cgroup resources.
-- [JEP 523 — G1 Default in All Environments](https://openjdk.org/jeps/523): HotSpot JDK 27 chọn G1 làm GC mặc định.
+- [JEP 523 — G1 Default in All Environments](https://openjdk.org/jeps/523): HotSpot JDK 27 selects G1 as the default GC.

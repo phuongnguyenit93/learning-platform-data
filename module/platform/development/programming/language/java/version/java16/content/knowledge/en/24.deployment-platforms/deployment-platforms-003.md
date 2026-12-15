@@ -1,29 +1,29 @@
-# Kiểm tra native dependency trước khi chuyển ứng dụng sang Alpine
+# Checking Native Dependencies Before Migrating an Application to Alpine
 
-Trước khi chuyển một ứng dụng Java từ image Linux dùng `glibc` sang Alpine dùng `musl libc`, cần lập danh sách và kiểm tra toàn bộ thành phần native mà ứng dụng sử dụng. File `.class` và JAR chứa bytecode Java thường có thể chạy trên cả hai môi trường, nhưng thư viện JNI/JNA, Java agent có mã native và executable phụ trợ phải tương thích với hệ điều hành, kiến trúc CPU, ABI và C library của image đích.
+Before migrating a Java application from a Linux image using `glibc` to Alpine using `musl libc`, you need to inventory and verify all native components used by the application. `.class` files and JARs containing Java bytecode can usually run in both environments, but JNI/JNA libraries, Java agents with native code, and helper executables must be compatible with the operating system, CPU architecture, ABI, and C library of the target image.
 
-Việc kiểm tra không dừng ở dependency khai báo trực tiếp. Native library có thể được kéo vào qua dependency bắc cầu, được đóng gói bên trong JAR, được giải nén khi chạy hoặc chỉ được nạp khi một chức năng cụ thể được gọi. Vì vậy, cần kết hợp phân tích dependency, kiểm tra ELF và chạy thử trong đúng image Alpine/musl dự kiến triển khai.
+The audit does not stop at directly declared dependencies. Native libraries can be pulled in via transitive dependencies, packaged inside JARs, extracted at runtime, or loaded only when a specific feature is invoked. Therefore, you should combine dependency analysis, ELF inspection, and test runs inside the exact Alpine/musl image planned for deployment.
 
-## 1. Phân biệt dependency Java thuần và dependency native
+## 1. Distinguishing pure Java dependencies from native dependencies
 
-Một dependency Java thuần chỉ chứa bytecode và tài nguyên Java. Nếu phiên bản bytecode tương thích với JDK đang chạy, dependency đó thường không phụ thuộc glibc hay musl.
+A pure Java dependency contains only bytecode and Java resources. If the bytecode version is compatible with the running JDK, that dependency generally does not depend on glibc or musl.
 
-Dependency native có thể chứa hoặc sử dụng:
+Native dependencies may contain or use:
 
-- Thư viện shared object trên Linux, thường có phần mở rộng `.so`.
-- Thư viện JNI được nạp bằng `System.load` hoặc `System.loadLibrary`.
-- Thư viện được JNA nạp hoặc giải nén từ JAR ra thư mục tạm.
-- Native transport, codec, compression, database engine hoặc thư viện mật mã.
-- Java agent, profiler, APM agent có thành phần native.
-- Executable ngoài được gọi bằng `ProcessBuilder` hoặc script shell.
+- Shared object libraries on Linux, usually with the `.so` extension.
+- JNI libraries loaded via `System.load` or `System.loadLibrary`.
+- Libraries loaded or extracted by JNA from a JAR into a temporary directory.
+- Native transports, codecs, compression, database engines, or cryptography libraries.
+- Java agents, profilers, and APM agents with native components.
+- External executables invoked with `ProcessBuilder` or shell scripts.
 
-Một thư viện Java có thể trông như dependency thuần nhưng lại tải native binary ở runtime. Ví dụ, driver database nhúng hoặc thư viện nén có thể đóng gói các file `.so` theo từng hệ điều hành và kiến trúc rồi chọn một file khi ứng dụng khởi động hoặc khi gọi một chức năng cụ thể.
+A Java library can look like a pure dependency yet load a native binary at runtime. For example, an embedded database driver or compression library may bundle `.so` files per operating system and architecture and select one file at startup or when a specific function is called.
 
-Một số thư viện phổ biến có thể cần kiểm tra native artifact tùy phiên bản và cách cấu hình gồm SQLite JDBC, RocksDB JNI, Snappy, Zstandard, Netty native transport và Tomcat Native. Danh sách này chỉ là gợi ý để rà soát; không có nghĩa mọi phiên bản của các thư viện đó đều không tương thích với musl. Phải xác nhận classifier, binary và ma trận nền tảng của đúng phiên bản đang dùng.
+Some common libraries that may require checking for native artifacts depending on version and configuration include SQLite JDBC, RocksDB JNI, Snappy, Zstandard, Netty native transport, and Tomcat Native. This list is only a review guide; it does not mean every version of those libraries is incompatible with musl. You must verify the classifiers, binaries, and platform matrix for the exact version in use.
 
-## 2. Lập danh sách dependency trực tiếp và bắc cầu
+## 2. Listing direct and transitive dependencies
 
-Đầu tiên, tạo dependency tree của runtime classpath. Một thư viện native có thể được thêm vào bởi framework hoặc một thư viện khác mà mã nguồn ứng dụng không khai báo trực tiếp.
+First, generate the dependency tree of the runtime classpath. A native library can be brought in by a framework or another library without being directly declared in application source code.
 
 ### Maven
 
@@ -31,7 +31,7 @@ Một số thư viện phổ biến có thể cần kiểm tra native artifact t
 ./mvnw dependency:tree -Dscope=runtime
 ```
 
-Để tập trung vào một dependency nghi ngờ:
+To focus on a suspected dependency:
 
 ```sh
 ./mvnw dependency:tree -Dscope=runtime -Dincludes=org.rocksdb:rocksdbjni
@@ -43,7 +43,7 @@ Một số thư viện phổ biến có thể cần kiểm tra native artifact t
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Kiểm tra đường đi của một dependency cụ thể:
+Inspect the resolution path of a specific dependency:
 
 ```sh
 ./gradlew dependencyInsight \
@@ -51,32 +51,32 @@ Kiểm tra đường đi của một dependency cụ thể:
   --configuration runtimeClasspath
 ```
 
-Đối chiếu dependency tree với tài liệu phát hành của từng thư viện. Cần ghi lại version, classifier, kiến trúc được hỗ trợ, loại libc và cách thư viện chọn native binary khi chạy.
+Cross-reference the dependency tree with the release documentation of each library. Record the version, classifier, supported architectures, libc type, and how the library selects its native binary at runtime.
 
-| Thông tin cần ghi | Câu hỏi cần trả lời |
+| Information to record | Questions to answer |
 |---|---|
-| Dependency và version | Thành phần nào kéo thư viện vào? |
-| Native artifact | Có `.so`, executable hoặc native agent không? |
-| OS và CPU | Có binary cho Linux `amd64` và/hoặc `arm64` không? |
-| libc/ABI | Binary được build cho glibc, musl hay có cả hai biến thể? |
-| Cách nạp | Nạp trực tiếp từ đường dẫn, giải nén vào temp hay tự tải khi chạy? |
-| Hỗ trợ | Nhà cung cấp có công bố và kiểm thử Alpine/musl cho phiên bản đó không? |
+| Dependency and version | Which component pulls the library in? |
+| Native artifacts | Are there `.so` files, executables, or native agents? |
+| OS and CPU | Are binaries provided for Linux `amd64` and/or `arm64`? |
+| libc/ABI | Is the binary built for glibc, musl, or both variants? |
+| Loading mechanism | Loaded directly from a path, extracted to temp, or downloaded at runtime? |
+| Support | Does the vendor publish and test Alpine/musl for that version? |
 
-Dependency tree giúp tìm nguồn gốc thư viện, nhưng không chứng minh binary native tương thích. Cần kiểm tra cả nội dung artifact và runtime behavior.
+The dependency tree helps locate where a library comes from, but it does not prove that native binaries are compatible. You must inspect both artifact contents and runtime behavior.
 
-## 3. Tìm native binary bên trong JAR
+## 3. Finding native binaries inside JARs
 
-Có thể liệt kê nội dung một JAR bằng `jar tf`:
+You can list the contents of a JAR using `jar tf`:
 
 ```sh
 jar tf library.jar | grep -E '\.so([.][0-9]+)*$|\.dll$|\.dylib$'
 ```
 
-Nếu thư viện đóng gói native binary theo classifier hoặc thư mục nền tảng, tên đường dẫn có thể thể hiện `linux-x86_64`, `linux-aarch64`, `linux-musl` hoặc một biến thể tương tự. Không nên chỉ dựa vào tên thư mục để kết luận ABI; hãy trích xuất và kiểm tra file thực tế.
+If a library packages native binaries by classifier or platform directory, path names may show `linux-x86_64`, `linux-aarch64`, `linux-musl`, or similar variants. Do not rely solely on directory names to conclude ABI; extract and inspect the actual files.
 
-Với ứng dụng đóng gói dạng fat JAR hoặc Spring Boot executable JAR, một JAR khác có thể nằm bên trong thư mục như `BOOT-INF/lib`. `jar tf app.jar` chỉ liệt kê tên JAR lồng bên trong, không tự mở nội dung của từng JAR đó. Cần trích xuất các JAR lồng và lặp lại việc kiểm tra.
+For applications packaged as fat JARs or Spring Boot executable JARs, other JARs may sit inside a directory such as `BOOT-INF/lib`. `jar tf app.jar` only lists the names of nested JARs without inspecting their contents. You must extract the nested JARs and repeat the check.
 
-Ví dụ trên Linux có thể tạo thư mục kiểm tra riêng:
+For example, on Linux you can create a separate inspection directory:
 
 ```sh
 mkdir -p /tmp/native-audit
@@ -87,19 +87,19 @@ find . -type f \
   -print
 ```
 
-Nếu ứng dụng dùng Spring Boot, kiểm tra tiếp các JAR trong `BOOT-INF/lib`. Cũng cần xem các dependency có tự tải binary từ resource hoặc tải từ mạng ở lần chạy đầu tiên hay không; những file đó có thể không xuất hiện trong JAR ứng dụng ban đầu.
+If the application uses Spring Boot, inspect the JARs inside `BOOT-INF/lib` as well. Also check whether dependencies unpack binaries from resources or download them from the network on first run; such files might not appear in the initial application JAR.
 
-`jdeps` hữu ích để phân tích dependency Java và module, ví dụ:
+`jdeps` is useful for analyzing Java and module dependencies, for example:
 
 ```sh
 jdeps --multi-release 25 --print-module-deps app.jar
 ```
 
-Nhưng `jdeps` không phải công cụ quét ABI ELF và không thể xác nhận một `.so` được build cho musl. Không dùng kết quả `jdeps` làm bằng chứng rằng ứng dụng không có native dependency.
+However, `jdeps` is not an ELF ABI scanner and cannot confirm that a `.so` is built for musl. Do not use `jdeps` output as proof that an application has no native dependencies.
 
-## 4. Kiểm tra ELF, kiến trúc và shared library
+## 4. Inspecting ELF, architecture, and shared libraries
 
-Native binary Linux thường ở định dạng ELF. Sau khi trích xuất file `.so` hoặc executable, kiểm tra định dạng, kiến trúc và dependency động.
+Linux native binaries typically use the ELF format. After extracting a `.so` file or executable, check its format, architecture, and dynamic dependencies.
 
 ```sh
 file /tmp/native-audit/path/libcodec.so
@@ -107,68 +107,68 @@ readelf -h /tmp/native-audit/path/libcodec.so
 readelf -d /tmp/native-audit/path/libcodec.so | grep NEEDED
 ```
 
-Các thông tin cần chú ý:
+Details to watch for:
 
-- `file` và `readelf -h` cho biết ELF class, endianness và machine architecture, ví dụ x86-64 hoặc AArch64.
-- `readelf -d` liệt kê các shared library mà binary khai báo phụ thuộc qua mục `NEEDED`.
-- Với executable có dynamic loader, `readelf -l` có thể hiển thị ELF interpreter mà binary yêu cầu.
+- `file` and `readelf -h` report the ELF class, endianness, and machine architecture, such as x86-64 or AArch64.
+- `readelf -d` lists the shared libraries the binary declares as dependencies via `NEEDED` entries.
+- For dynamically linked executables, `readelf -l` can display the ELF interpreter requested by the binary.
 
-Ví dụ kiểm tra interpreter:
+Example of checking the interpreter:
 
 ```sh
 readelf -l /usr/bin/some-helper | grep interpreter
 ```
 
-Đường dẫn loader và danh sách symbol cần thiết có thể cho thấy binary được build cho môi trường glibc hoặc musl. Một file `.so` có tên giống nhau vẫn có thể khác kiến trúc, ABI hoặc dependency.
+The loader path and list of required symbols can indicate whether a binary was built for a glibc or musl environment. Two `.so` files with the same name can still differ in architecture, ABI, or dependencies.
 
-Trong image Alpine, có thể cài công cụ kiểm tra vào một image debug riêng hoặc tạm thời trong giai đoạn audit:
+In an Alpine image, you can install inspection tools into a separate debug image or temporarily during the audit phase:
 
 ```sh
 apk add --no-cache file binutils
 ```
 
-Không nhất thiết phải giữ các công cụ này trong production image. Khi kiểm tra bằng `ldd`, chỉ dùng với binary đáng tin cậy trong môi trường kiểm soát; với file không rõ nguồn gốc, ưu tiên phân tích ELF tĩnh bằng `readelf`.
+It is not necessary to keep these tools in the production image. When inspecting with `ldd`, only use it on trusted binaries in a controlled environment; for files from unknown origins, prefer static ELF analysis with `readelf`.
 
-## 5. Kiểm tra native library được nạp lúc runtime
+## 5. Checking native libraries loaded at runtime
 
-Quét JAR không phát hiện được mọi trường hợp. Native library có thể được:
+Scanning JARs does not catch every case. A native library can be:
 
-- Tải từ resource rồi giải nén vào thư mục tạm.
-- Chọn theo `os.name`, `os.arch` hoặc thuộc tính hệ thống.
-- Nạp thông qua JNA hoặc JNI khi một chức năng lần đầu được gọi.
-- Được Java agent nạp trước khi `main` bắt đầu.
-- Gọi từ một executable bên ngoài thông qua `ProcessBuilder`.
+- Loaded from resources and extracted into a temporary directory.
+- Selected based on `os.name`, `os.arch`, or system properties.
+- Loaded via JNA or JNI when a feature is first called.
+- Loaded by a Java agent before `main` starts.
+- Invoked via an external executable through `ProcessBuilder`.
 
-Tìm trong source và cấu hình các điểm nạp thường gặp:
+Search source code and configurations for common loading points:
 
 ```java
 System.load("/opt/native/libcodec.so");
 System.loadLibrary("codec");
 ```
 
-Rà soát cấu hình JVM như `-agentpath`, `-agentlib`, `-javaagent`, thuộc tính `java.library.path`, cấu hình JNA và các thư mục chứa native artifact. Với JNA, hãy kiểm tra phiên bản thư viện, cơ chế tìm kiếm và thư mục giải nén native của nó.
+Review JVM options such as `-agentpath`, `-agentlib`, `-javaagent`, the `java.library.path` property, JNA configuration, and directories containing native artifacts. With JNA, check its library version, search mechanism, and native extraction directory.
 
-Nếu container dùng user không phải root hoặc filesystem read-only, kiểm tra thêm thư mục tạm. Một thư viện có thể tương thích ABI nhưng vẫn không nạp được nếu không thể ghi file native đã giải nén, hoặc file không có quyền thực thi phù hợp. Có thể cấu hình `java.io.tmpdir` đến một vị trí được cấp quyền ghi và được mount phù hợp.
+If the container uses a non-root user or a read-only filesystem, check the temporary directory as well. A library may be ABI-compatible yet still fail to load if extracted native files cannot be written or lack appropriate execute permissions. You can configure `java.io.tmpdir` to a writable and appropriately mounted location.
 
-## 6. Kiểm tra thư viện theo từng kiến trúc
+## 6. Checking libraries per architecture
 
-Image đa kiến trúc không đảm bảo mọi native dependency trong ứng dụng đều đa kiến trúc. Một JAR có thể chứa binary x86-64 nhưng không có binary AArch64, hoặc ngược lại.
+A multi-architecture image does not guarantee that every native dependency inside the application is multi-architecture. A JAR might contain x86-64 binaries without AArch64 binaries, or vice versa.
 
-Hãy kiểm tra riêng từng target:
+Verify each target separately:
 
-| Target | Cần xác minh |
+| Target | Must verify |
 |---|---|
-| `linux/amd64` | JVM musl và mọi `.so`/executable có binary x86-64 tương thích |
-| `linux/arm64` | JVM musl và mọi `.so`/executable có binary AArch64 tương thích |
-| Kiến trúc khác | Nhà cung cấp JDK và native dependency có phát hành, duy trì binary tương ứng không |
+| `linux/amd64` | musl JVM and every `.so`/executable has compatible x86-64 binaries |
+| `linux/arm64` | musl JVM and every `.so`/executable has compatible AArch64 binaries |
+| Other architectures | Whether the JDK vendor and native dependencies publish and maintain corresponding binaries |
 
-Không nên build một native library trên máy x86 rồi copy sang image arm64. Nếu build native từ source, cần toolchain và target ABI chính xác. Kiểm thử trên máy cùng kiến trúc là tốt nhất; nếu dùng emulation, vẫn nên có kiểm thử cuối cùng trên phần cứng hoặc runner thực tế của kiến trúc đích.
+Do not build a native library on an x86 machine and copy it into an arm64 image. If building native code from source, use the exact toolchain and target ABI. Testing on a machine of the same architecture is best; if emulation is used, final testing should still be performed on actual hardware or runners of the target architecture.
 
-## 7. Chạy thử trong image Alpine/musl đích
+## 7. Running tests in the target Alpine/musl image
 
-Sau khi phân tích tĩnh, chạy ứng dụng bằng đúng image JDK/JRE musl sẽ triển khai. Không dùng image glibc ở bước kiểm thử cuối vì nó có thể che giấu lỗi tương thích.
+After static analysis, run the application using the exact musl JDK/JRE image to be deployed. Do not use a glibc image in the final test step, as it can mask compatibility errors.
 
-Ví dụ kiểm tra runtime cơ bản:
+Example basic runtime check:
 
 ```sh
 docker run --rm \
@@ -177,7 +177,7 @@ docker run --rm \
   -c 'java -version && ldd --version && apk info musl'
 ```
 
-Sau đó chạy ứng dụng trong image đã build:
+Then run the application in the built image:
 
 ```sh
 docker run --rm \
@@ -187,57 +187,57 @@ docker run --rm \
   my-service:alpine-test
 ```
 
-Ví dụ trên giả định ứng dụng không cần ghi dữ liệu vào root filesystem và native library có thể nạp từ vị trí không yêu cầu thực thi file trong `/tmp`. Nếu thư viện giải nén `.so` vào `/tmp` rồi nạp bằng dynamic loader, mount `noexec` có thể khiến việc nạp thất bại; cần kiểm tra hành vi thực tế và cấp quyền tối thiểu phù hợp cho thư mục tạm.
+The example above assumes the application does not need to write data to the root filesystem and native libraries can be loaded from a location that does not require executing files from `/tmp`. If a library extracts `.so` files into `/tmp` and loads them via the dynamic loader, mounting with `noexec` can cause loading to fail; test actual behavior and grant the minimum appropriate permissions for the temporary directory.
 
-Chỉ kiểm tra JVM khởi động là chưa đủ. Một số native dependency chỉ được nạp khi ứng dụng thực hiện chức năng tương ứng. Cần chạy smoke test và integration test cho tất cả đường chức năng quan trọng, ví dụ:
+Checking only whether the JVM starts is not enough. Some native dependencies are only loaded when the application executes the corresponding feature. Run smoke tests and integration tests covering all critical functional paths, for example:
 
-- Mở kết nối database và thực hiện truy vấn.
-- Đọc/ghi dữ liệu qua embedded database nếu có.
-- Nén và giải nén dữ liệu bằng native codec.
-- Thiết lập network transport native.
-- Xử lý ảnh, font, âm thanh hoặc tài liệu nếu có dùng thư viện native.
-- Chạy agent giám sát, profiler hoặc công cụ bảo mật.
-- Gọi executable phụ trợ và kiểm tra exit code, stdout/stderr.
+- Opening database connections and executing queries.
+- Reading/writing data via embedded databases if used.
+- Compressing and decompressing data with native codecs.
+- Establishing native network transports.
+- Processing images, fonts, audio, or documents if using native libraries.
+- Running monitoring agents, profilers, or security tools.
+- Invoking helper executables and checking exit codes and stdout/stderr.
 
-## 8. Dấu hiệu lỗi thường gặp và cách điều tra
+## 8. Common error symptoms and how to investigate
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible causes | Investigation steps |
 |---|---|---|
-| `UnsatisfiedLinkError` | Không tìm thấy `.so`, sai kiến trúc, thiếu dependency hoặc ABI không tương thích | Xác định đường dẫn nạp, kiểm tra ELF, `NEEDED` và loader |
-| `Error loading shared library` | Loader hoặc shared library không có trong image | Kiểm tra libc, dynamic loader và package runtime |
-| `wrong ELF class` hoặc machine không phù hợp | Binary 32/64-bit hoặc kiến trúc CPU không khớp | Dùng `file` và `readelf -h` |
-| `Error relocating` hoặc symbol không tìm thấy | Symbol/ABI không có trong libc hoặc dependency hiện tại | Kiểm tra binary được build cho musl hay glibc và version dependency |
-| `Permission denied` khi nạp native | File hoặc thư mục không có quyền phù hợp; mount có thể là `noexec` | Kiểm tra owner, mode, mount options và `java.io.tmpdir` |
-| Ứng dụng khởi động được nhưng một API thất bại | Native code chỉ được nạp khi chức năng đó chạy | Tạo integration test cho đúng chức năng và đường gọi |
+| `UnsatisfiedLinkError` | `.so` not found, wrong architecture, missing dependency, or incompatible ABI | Identify the load path, check ELF, `NEEDED`, and loader |
+| `Error loading shared library` | Loader or shared library missing from image | Check libc, dynamic loader, and runtime packages |
+| `wrong ELF class` or mismatched machine | 32/64-bit binary or CPU architecture mismatch | Use `file` and `readelf -h` |
+| `Error relocating` or symbol not found | Symbol/ABI missing in current libc or dependency | Check if binary was built for musl or glibc and check dependency versions |
+| `Permission denied` loading native | File or directory lacks proper permissions; mount may be `noexec` | Check owner, mode, mount options, and `java.io.tmpdir` |
+| App starts but a specific API fails | Native code is only loaded when that feature runs | Create integration tests for that exact feature and call path |
 
-Không nên xử lý lỗi bằng cách thêm hàng loạt package hoặc lớp tương thích vào image trước khi xác định binary đang thiếu gì. Hãy xác định dependency cụ thể, kiểm tra hỗ trợ musl từ nhà cung cấp và chọn bản dựng đúng ABI.
+Do not handle errors by blindly adding packages or compatibility layers to the image before identifying what the binary is missing. Identify the specific dependency, check vendor musl support, and pick a build with the right ABI.
 
-## 9. Quy trình chuyển ứng dụng sang Alpine
+## 9. Process for migrating an application to Alpine
 
-Một quy trình có thể áp dụng cho dự án thực tế:
+A practical workflow for real-world projects:
 
-1. Chốt JDK musl và phiên bản Alpine còn được nhà cung cấp duy trì.
-2. Xuất dependency tree của runtime classpath cho Maven hoặc Gradle.
-3. Lập danh sách JNI/JNA, agent, native transport, codec và executable ngoài.
-4. Quét JAR/fat JAR và giải nén kiểm tra các native artifact lồng bên trong.
-5. Kiểm tra ELF class, kiến trúc, loader và shared-library dependency.
-6. Xác nhận nhà cung cấp có binary musl cho đúng phiên bản và kiến trúc.
-7. Build image thử nghiệm, chạy bằng user và filesystem policy gần với production.
-8. Chạy integration test trên `amd64` và `arm64` nếu cả hai kiến trúc được triển khai.
-9. Theo dõi log khởi động, lỗi nạp native, hiệu năng và mức dùng tài nguyên.
-10. Chỉ chuyển production khi mọi native dependency bắt buộc đã được xác nhận và có kế hoạch cập nhật.
+1. Finalize a musl JDK and Alpine version still maintained by the vendor.
+2. Export the runtime classpath dependency tree for Maven or Gradle.
+3. List JNI/JNA, agents, native transports, codecs, and external executables.
+4. Scan JARs/fat JARs and extract nested native artifacts for inspection.
+5. Check ELF class, architecture, loader, and shared-library dependencies.
+6. Confirm the vendor provides musl binaries for the exact version and architecture.
+7. Build a test image and run with user and filesystem policies close to production.
+8. Run integration tests on both `amd64` and `arm64` if both architectures are deployed.
+9. Monitor startup logs, native loading errors, performance, and resource usage.
+10. Move to production only after all required native dependencies are verified and an update plan is in place.
 
-Nếu một dependency thiết yếu chỉ có binary glibc và không có bản musl được duy trì, cân nhắc thay thư viện hoặc chọn JDK image dùng glibc. Giữ Alpine bằng mọi giá không phải mục tiêu kỹ thuật; mục tiêu là một runtime được hỗ trợ và có thể vận hành ổn định.
+If an essential dependency only provides glibc binaries and has no maintained musl build, consider replacing the library or choosing a JDK image using glibc. Keeping Alpine at all costs is not an engineering goal; the goal is a supported runtime that operates reliably.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- Bytecode Java thường độc lập với libc, còn JVM và native binary thì không.
-- Rà soát dependency bắc cầu, không chỉ dependency trực tiếp.
-- Kiểm tra nội dung JAR và cả JAR lồng bên trong fat JAR.
-- `jdeps` phân tích dependency Java, không xác nhận ABI của ELF.
-- Dùng `file` và `readelf` để kiểm tra kiến trúc, loader và shared-library dependency.
-- Native library có thể chỉ được nạp khi một chức năng chạy; cần integration test trong image musl thật.
-- Kiểm tra riêng `amd64` và `arm64`, thư mục tạm, quyền file và Java agent.
-- Nếu native stack bắt buộc chỉ hỗ trợ glibc, hãy chọn image glibc được duy trì.
+- Java bytecode is generally libc-independent, while the JVM and native binaries are not.
+- Review transitive dependencies, not just direct dependencies.
+- Inspect JAR contents as well as nested JARs inside fat JARs.
+- `jdeps` analyzes Java dependencies; it does not verify ELF ABI.
+- Use `file` and `readelf` to inspect architecture, loader, and shared-library dependencies.
+- Native libraries may only load when a feature executes; integration tests in a real musl image are required.
+- Separately verify `amd64` and `arm64`, temp directories, file permissions, and Java agents.
+- If the required native stack only supports glibc, select a maintained glibc image.
 
-Chuyển ứng dụng Java sang Alpine là một thay đổi ở runtime và native dependency. Khi dependency tree, ELF metadata và các đường chạy thực tế đều được kiểm tra, nhóm phát triển có thể đưa ra quyết định dựa trên bằng chứng về khả năng tương thích musl trước khi triển khai.
+Migrating a Java application to Alpine is a change to the runtime and native dependencies. When the dependency tree, ELF metadata, and actual execution paths are all verified, the development team can make an evidence-based decision about musl compatibility prior to deployment.

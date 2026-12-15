@@ -1,36 +1,36 @@
-# Cấu hình logging, health check và graceful shutdown trong Java 27
+# Configuring Logging, Health Checks, and Graceful Shutdown in Java 27
 
-Đóng gói được một ứng dụng Java thành JAR hoặc container mới chỉ là bước đầu. Một dịch vụ có thể khởi động thành công nhưng không phát sinh log đủ hữu ích để chẩn đoán, **báo “khỏe” dù chưa sẵn sàng nhận yêu cầu**, hoặc bị ngắt giữa chừng khi triển khai phiên bản mới. Ba vấn đề này liên quan trực tiếp đến khả năng vận hành (*operability*) của ứng dụng.
+Packaging a Java application into a JAR or container is only the first step. A service may start up cleanly yet produce no logs useful for diagnostics, **report itself “healthy” before it is ready to serve requests**, or get cut off mid-flight during a new deployment. These three issues directly govern the *operability* of an application.
 
-Trong **Java 27**, có thể xây dựng các cơ chế nền tảng bằng API vẫn được hỗ trợ:
+In **Java 27**, you can build these foundational mechanisms using APIs that remain actively supported:
 
-- **Logging:** `System.Logger` và `java.util.logging` (JUL) trong JDK; hoặc một facade/backend có chính sách cấu hình rõ ràng của dự án.
-- **Health checks:** endpoint cung cấp trạng thái *liveness*, *readiness*, và khi cần *startup*; Kubernetes và bộ điều phối dùng kết quả để quyết định khởi động lại hay điều hướng lưu lượng.
-- **Graceful shutdown:** phát hiện yêu cầu dừng qua lifecycle/signal thích hợp, **ngừng nhận việc mới**, để việc đang chạy có cơ hội kết thúc, giải phóng tài nguyên rồi dừng trong một thời hạn hữu hạn.
+- **Logging:** `System.Logger` and `java.util.logging` (JUL) in the JDK; or a facade/backend with an explicit project configuration policy.
+- **Health checks:** endpoints reporting *liveness*, *readiness*, and when needed *startup*; Kubernetes and orchestrators use the results to decide restarts or traffic routing.
+- **Graceful shutdown:** detecting a stop request via an appropriate lifecycle/signal, **stopping new work**, giving in-flight work a chance to finish, releasing resources, and exiting within a bounded timeout.
 
-Bài thuộc chương **Đóng gói và triển khai** của module **Java 27 và các kiến thức liên quan**. Ví dụ minh họa dùng `java.util.logging`, `com.sun.net.httpserver.HttpServer` thuộc module JDK `jdk.httpserver`, `Runtime.addShutdownHook` và virtual-thread executor chuẩn. Không cần preview flags. Đây là **máy chủ HTTP nhỏ phục vụ học tập**, không thay thế framework/web server được harden cho production.
+This lesson belongs to the **Packaging and Deployment** chapter of **Java 27 and Related Knowledge**. The examples use `java.util.logging`, `com.sun.net.httpserver.HttpServer` from the `jdk.httpserver` JDK module, `Runtime.addShutdownHook`, and the standard virtual-thread executor. No preview flags are required. This is a **small HTTP server for learning**, not a replacement for a production-hardened framework or web server.
 
-## 1. Nhìn toàn bộ vòng đời của một Java service
+## 1. Viewing the Entire Lifecycle of a Java Service
 
-Ba cơ chế nên được thiết kế cùng vòng đời:
+All three mechanisms should be designed together around the service lifecycle:
 
 ```text
        DEPLOY / START
               │
               ▼
-    Khởi tạo cấu hình, logging
+    Initialize config, logging
               │
               ▼
-       Lắng nghe HTTP
+        Listen on HTTP
               │
        readiness = false
               ▼
-    Khởi tạo dữ liệu/dependencies
+   Initialize data/dependencies
               │
               ▼
-       readiness = true ────────────► Phục vụ request
+       readiness = true ────────────► Serve requests
               │                              │
-              │                       Ghi log/metrics
+              │                       Write logs/metrics
               │                              │
               └──────── SIGTERM / stop ──────┘
                               │
@@ -38,34 +38,34 @@ Ba cơ chế nên được thiết kế cùng vòng đời:
                     readiness = false
                               │
                               ▼
-                  Không nhận thêm việc mới
+                  Stop accepting new work
                               │
                               ▼
-                 Chờ request in-flight / flush
+                 Wait in-flight / flush
                               │
                               ▼
-                 Đóng server, executor, pool
+                Close server, executor, pools
                               │
                               ▼
                          EXIT JVM
 ```
 
-**Logging** cho biết hệ thống đi qua những bước nào và gặp lỗi ở đâu. **Readiness** bảo vệ người dùng khỏi pod chưa sẵn sàng hoặc đang drain. **Shutdown** bảo vệ các công việc chưa hoàn thành khi phiên bản cũ được gỡ bỏ.
+**Logging** tells you which steps the system went through and where failures occurred. **Readiness** protects users from pods that are not yet ready or are draining. **Shutdown** protects unfinished work when an older version is taken down.
 
-Một dịch vụ có thể có biến thể vòng đời khác — ví dụ batch worker không có HTTP server — nhưng vẫn cần xác định rõ lúc nào có thể nhận việc và khi nào phải ngừng nhận.
+A service may follow a different lifecycle variant — such as a batch worker without an HTTP server — yet still must clearly define when it can accept work and when it must stop accepting work.
 
-## 2. Logging không phải in ra màn hình tùy ý
+## 2. Logging Is Not Arbitrary Console Printing
 
-`System.out.println(...)` có thể tiện để thử mã, nhưng thiếu quy ước về mức độ, nguồn sự kiện, ngữ cảnh, lỗi và cấu hình. Trong một hệ thống triển khai thực tế, log nên giúp trả lời:
+`System.out.println(...)` may be convenient for quick experiments, but it lacks conventions for severity, event source, context, errors, and configuration. In a real deployed system, logs should help answer:
 
-1. **Sự kiện gì đã xảy ra?** Khởi động, tiếp nhận request, retry, lỗi dependency, bắt đầu drain...
-2. **Khi nào?** Timestamp cùng múi giờ/định dạng nhất quán.
-3. **Mức nghiêm trọng?** INFO, WARNING, SEVERE hoặc policy tương ứng.
-4. **Sự kiện thuộc thành phần nào?** Logger name, service, environment, version, instance.
-5. **Liên quan request/tác vụ nào?** Request ID, trace ID, transaction ID khi được phép ghi.
-6. **Nguyên nhân lỗi?** Exception class, message đã lọc, stack trace khi thích hợp.
+1. **What event occurred?** Startup, request received, retry, dependency failure, draining started...
+2. **When?** Timestamp with a consistent timezone and format.
+3. **What severity?** INFO, WARNING, SEVERE, or an equivalent policy.
+4. **Which component emitted it?** Logger name, service, environment, version, instance.
+5. **Which request/task is involved?** Request ID, trace ID, transaction ID where permitted.
+6. **What caused the error?** Exception class, sanitized message, stack trace when appropriate.
 
-Ví dụ log có cấu trúc về mặt ý nghĩa:
+Semantically structured log example:
 
 ```text
 2026-11-27T10:00:00Z INFO  service.lifecycle instance=pod-a event=started
@@ -74,22 +74,22 @@ Ví dụ log có cấu trúc về mặt ý nghĩa:
 2026-11-27T10:05:07Z INFO  service.lifecycle instance=pod-a event=stopped
 ```
 
-Đây là **minh họa nội dung**, không phải định dạng mặc định của JUL. Khi triển khai thật, các trường nên được xuất bằng formatter/backend phù hợp để hệ thống thu thập log phân tích nhất quán.
+This is a **content illustration**, not JUL's default format. In real deployments, fields should be emitted via a formatter/backend suited for consistent parsing by log collectors.
 
-## 3. Phân biệt System.Logger, JUL và logging framework
+## 3. Distinguishing System.Logger, JUL, and Logging Frameworks
 
-Trong Java 27, các lớp logging nền tảng sau vẫn có giá trị:
+In Java 27, the following foundational logging layers remain relevant:
 
-| Lựa chọn | API | Vai trò | Khi nào phù hợp |
+| Option | API | Role | When It Fits |
 | --- | --- | --- | --- |
-| `System.Logger` | `System.getLogger(name)` | Facade logging cấp nền tảng; backend có thể do `LoggerFinder` quyết định | Thư viện hoặc thành phần muốn ít phụ thuộc cụ thể |
-| JUL | `java.util.logging.Logger` | Logger, handlers, levels, formatters và cấu hình đi kèm JDK | Ứng dụng nhỏ, demo, module thuần JDK |
-| SLF4J | API do thư viện bên ngoài cung cấp | Facade logging phổ biến trong hệ sinh thái | Ứng dụng dùng framework đã chuẩn hóa SLF4J |
-| Logback/Log4j 2 | Backend do thư viện bên ngoài cung cấp | Appenders, filters, structured logging và tích hợp nền tảng | Khi cần chính sách logging nâng cao, theo cấu hình được kiểm chứng |
+| `System.Logger` | `System.getLogger(name)` | Platform-level logging facade; backend can be chosen by `LoggerFinder` | Libraries or components wanting minimal concrete dependencies |
+| JUL | `java.util.logging.Logger` | Logger, handlers, levels, formatters, and config bundled with JDK | Small apps, demos, pure-JDK modules |
+| SLF4J | API provided by external library | Popular logging facade across the ecosystem | Apps using frameworks standardized on SLF4J |
+| Logback/Log4j 2 | Backend provided by external library | Appenders, filters, structured logging, platform integration | When advanced logging policies and verified configs are needed |
 
-Các API bên ngoài JDK cần dependency và phiên bản tương thích; không nên thêm đồng thời nhiều **binding/backend** mà không hiểu kết quả điều hướng log. Cũng không nên gọi API nội bộ của JDK để thay thế cơ chế logging được công khai.
+External APIs require dependencies and compatible versions; do not add multiple **bindings/backends** simultaneously without understanding how log routing behaves. Likewise, never call internal JDK APIs to replace public logging mechanisms.
 
-### 3.1. System.Logger tối giản
+### 3.1. Minimal System.Logger
 
 ```java
 public class LoggerApiExample {
@@ -97,15 +97,15 @@ public class LoggerApiExample {
             System.getLogger(LoggerApiExample.class.getName());
 
     public static void main(String[] args) {
-        LOG.log(System.Logger.Level.INFO, "Ứng dụng bắt đầu");
-        LOG.log(System.Logger.Level.WARNING, "Dữ liệu chưa được nạp đủ");
+        LOG.log(System.Logger.Level.INFO, "Application starting");
+        LOG.log(System.Logger.Level.WARNING, "Data not fully loaded yet");
     }
 }
 ```
 
-`System.Logger` là API chuẩn. **Cách hiển thị, lọc và thu thập thực tế** phụ thuộc backend và môi trường chạy. Không mặc định rằng chỉ cần `System.Logger` là đã có JSON log, trace ID hay cơ chế rotation.
+`System.Logger` is a standard API. **Actual rendering, filtering, and collection** depend on the backend and runtime environment. Do not assume using `System.Logger` alone gives you JSON logs, trace IDs, or log rotation.
 
-### 3.2. JUL tối giản
+### 3.2. Minimal JUL
 
 ```java
 import java.util.logging.Level;
@@ -116,41 +116,41 @@ public class JulExample {
             Logger.getLogger(JulExample.class.getName());
 
     public static void main(String[] args) {
-        LOG.info("Ứng dụng bắt đầu");
-        LOG.log(Level.WARNING, "Không tìm thấy cấu hình tùy chọn");
+        LOG.info("Application starting");
+        LOG.log(Level.WARNING, "Optional configuration not found");
     }
 }
 ```
 
-Trong JUL, `Logger` quyết định có phát bản ghi hay không, còn `Handler` quyết định bản ghi được gửi đi đâu. `Formatter` trình bày bản ghi. `ConsoleHandler` ghi ra **`System.err`** theo Javadoc; một số hệ thống dùng `System.out` cho application logs, nhưng container log collector thông thường có thể thu cả stdout và stderr.
+In JUL, `Logger` decides whether to emit a record, while `Handler` decides where the record is sent. `Formatter` formats the record. `ConsoleHandler` writes to **`System.err`** per its Javadoc; some systems expect `System.out` for application logs, though container log collectors typically capture both stdout and stderr.
 
-## 4. Phân cấp mức log và chính sách môi trường
+## 4. Log Level Hierarchy and Environment Policy
 
-Mức log của JUL:
+JUL log levels:
 
-| Mức | Ý nghĩa gợi ý | Ví dụ |
+| Level | Suggested Meaning | Example |
 | --- | --- | --- |
-| `SEVERE` | Lỗi nghiêm trọng, thao tác/chức năng có thể thất bại | Không thể bind cổng HTTP |
-| `WARNING` | Bất thường cần chú ý, có thể vẫn phục vụ | Dependency đang degraded |
-| `INFO` | Sự kiện vận hành chính | Start, ready, drain, stop |
-| `CONFIG` | Thông tin cấu hình đã lọc | Feature flags không nhạy cảm |
-| `FINE` | Chi tiết chẩn đoán | Quyết định routing/branch |
-| `FINER` / `FINEST` | Truy vết rất chi tiết | Điều tra ngắn hạn |
-| `OFF` | Không phát bản ghi ở mức logger phù hợp | Trường hợp đặc biệt |
-| `ALL` | Cho phép tất cả các mức qua bộ lọc phù hợp | Chẩn đoán có kiểm soát |
+| `SEVERE` | Serious failure; operation or feature may fail | Cannot bind HTTP port |
+| `WARNING` | Anomaly needing attention; service may still continue | Dependency is degraded |
+| `INFO` | Major operational lifecycle events | Start, ready, drain, stop |
+| `CONFIG` | Filtered configuration information | Non-sensitive feature flags |
+| `FINE` | Diagnostic details | Routing/branching decisions |
+| `FINER` / `FINEST` | Very detailed tracing | Short-term investigation |
+| `OFF` | Suppresses records at the corresponding logger level | Special cases |
+| `ALL` | Permits all levels through matching filters | Controlled diagnostics |
 
-Một chính sách đơn giản:
+A simple policy:
 
-- **Production:** ưu tiên INFO cho lifecycle, WARNING/SEVERE cho sự cố; chỉ bật FINE ở phạm vi hẹp khi điều tra.
-- **Local/test:** cho phép log chi tiết hơn, nhưng không biến việc ghi dữ liệu nhạy cảm thành thói quen.
-- **Health probe:** không log INFO cho **mỗi lần** kubelet gọi `/live` hay `/ready`; tần suất probe cao dễ làm log nhiễu.
-- **Errors:** không log một exception thành stack trace ở mọi tầng xử lý; chọn nơi sở hữu lỗi để tránh bản ghi trùng lặp.
+- **Production:** favor INFO for lifecycle, WARNING/SEVERE for incidents; enable FINE narrowly during investigations.
+- **Local/test:** allow more verbose logging, without making logging sensitive data a habit.
+- **Health probes:** do not log INFO on **every** kubelet call to `/live` or `/ready`; high probe frequency easily floods logs.
+- **Errors:** do not log the same exception stack trace at every layer; pick an error owner to avoid duplicate entries.
 
-Log level không phản ánh trực tiếp HTTP status. Ví dụ một lỗi validate input trả HTTP 400 không nhất thiết phải là SEVERE, còn lỗi bind cổng khi khởi động thường xứng đáng log SEVERE.
+Log levels do not map 1:1 to HTTP statuses. For example, a validation error returning HTTP 400 need not be SEVERE, whereas failing to bind a port at startup usually warrants SEVERE.
 
-## 5. Cấu hình JUL bằng logging.properties
+## 5. Configuring JUL with logging.properties
 
-Có thể đưa cấu hình logging ra ngoài source. Ví dụ tạo file `conf/logging.properties` **trong một ứng dụng minh họa**:
+Logging configuration can live outside source code. For example, create `conf/logging.properties` **in a sample application**:
 
 ```properties
 handlers=java.util.logging.ConsoleHandler
@@ -163,31 +163,31 @@ java.util.logging.ConsoleHandler.formatter=java.util.logging.SimpleFormatter
 java.util.logging.SimpleFormatter.format=%1$tFT%1$tT%1$tz %4$s %3$s - %5$s%6$s%n
 ```
 
-Chạy bằng JDK 27:
+Run on JDK 27:
 
 ```bash
 java -Djava.util.logging.config.file=conf/logging.properties JulExample
 ```
 
-Giải thích:
+Explanation:
 
-- `handlers` khai báo `ConsoleHandler` ở root logger.
-- `.level` đặt ngưỡng root logger.
-- `ConsoleHandler.level` đặt ngưỡng cho chính handler; logger cho qua nhưng handler lọc vẫn có thể không xuất log.
-- `java.util.logging.SimpleFormatter.format` quyết định định dạng văn bản; chuỗi `%1$t...` dùng các format arguments được `SimpleFormatter` công bố.
-- Cờ `-D...` là system property truyền cho JVM, phải được đưa vào command line **trước tên main class**.
+- `handlers` declares `ConsoleHandler` on the root logger.
+- `.level` sets the root logger threshold.
+- `ConsoleHandler.level` sets the threshold on the handler itself; even if a logger passes a record through, a filtering handler can still drop it.
+- `java.util.logging.SimpleFormatter.format` controls text formatting; `%1$t...` uses format arguments documented by `SimpleFormatter`.
+- The `-D...` flag is a JVM system property and must appear on the command line **before the main class name**.
 
-**Đây vẫn là plain-text logging**, không phải JSON logging. Khi cần các field có schema ổn định, dùng formatter/back-end hỗ trợ structured log thay vì tự nối một chuỗi trông giống JSON mà chưa escape ký tự đặc biệt.
+**This is still plain-text logging**, not JSON logging. When schema-stable fields are required, use a formatter or backend that supports structured logging rather than concatenating JSON-like strings without escaping special characters.
 
-### 5.1. Cấu hình log trước khi ứng dụng thực thi
+### 5.1. Configure Logging Before Application Execution
 
-Nên cấu hình logging **trước khi những module đầu tiên phát sinh log**, tránh mất thông tin startup hoặc tạo hai backend khác nhau. Với container, có thể truyền qua Java command line hoặc chính sách runtime của framework.
+Configure logging **before the first modules emit logs** to avoid losing startup details or initializing two competing backends. In containers, pass configuration via the Java command line or framework runtime settings.
 
-Không nên sửa toàn bộ root logger programmatically trong các thư viện dùng chung. Thư viện nên để **ứng dụng host** quyết định logging policy.
+Shared libraries should not reconfigure the entire root logger programmatically. Libraries should leave the logging policy to the **host application**.
 
-## 6. Logging vào stdout/stderr trong container
+## 6. Logging to stdout/stderr in Containers
 
-Trong môi trường Docker/Kubernetes, mẫu đơn giản và hiệu quả là:
+In Docker/Kubernetes environments, a simple and effective pattern is:
 
 ```text
 Java process
@@ -203,24 +203,24 @@ Java process
                        Central logging / alerting
 ```
 
-Ưu điểm: không cần ứng dụng tự xoay vòng file trong filesystem tạm, tích hợp được pipeline logs của nền tảng, giảm phụ thuộc vào đường dẫn máy chủ.
+Advantages: the application does not need to rotate files inside ephemeral filesystems, integrates cleanly with platform log pipelines, and avoids host path coupling.
 
-Tuy nhiên, ghi ra console **không tự bảo đảm log được lưu giữ lâu dài**. Kubernetes/cluster thường có chính sách retention, size limit và log aggregation riêng. Cần kiểm soát lượng log để tránh chiếm disk, CPU hoặc gây backpressure tới logging pipeline.
+However, writing to the console **does not guarantee long-term log retention**. Kubernetes/clusters maintain their own retention, size limits, and aggregation pipelines. Control log volume to prevent disk exhaustion, CPU overhead, or backpressure on the logging pipeline.
 
-### 6.1. Tránh ghi thông tin nhạy cảm
+### 6.1. Avoid Logging Sensitive Information
 
-Không ghi nguyên văn:
+Never log verbatim:
 
-- Mật khẩu, token truy cập, API keys, cookies, Authorization headers.
-- Toàn bộ request/response body chứa thông tin cá nhân hoặc dữ liệu thanh toán.
-- Chuỗi kết nối có credentials.
-- Stack trace kèm secrets bị nhúng vào error message từ hệ thống khác.
+- Passwords, access tokens, API keys, cookies, or Authorization headers.
+- Full request/response bodies containing personal information or payment data.
+- Connection strings containing credentials.
+- Stack traces containing secrets embedded in error messages from upstream/downstream systems.
 
-Với ID dùng để tương quan log, cần áp dụng chính sách phân loại dữ liệu và retention. Khi log dữ liệu đầu vào của người dùng, tránh để nội dung chứa newline/control characters phá bố cục log hoặc giả mạo các bản ghi khác (*log injection*); structured log formatter có escaping đáng tin cậy giúp giảm rủi ro này.
+Even correlation IDs must follow data classification and retention policies. When logging user input, prevent newline or control characters from breaking log layouts or forging log entries (*log injection*); structured log formatters with reliable escaping help mitigate this risk.
 
-## 7. Structured logging và request correlation
+## 7. Structured Logging and Request Correlation
 
-Một sự kiện có thể chứa các trường:
+An event can carry fields such as:
 
 ```json
 {
@@ -234,79 +234,79 @@ Một sự kiện có thể chứa các trường:
 }
 ```
 
-Ví dụ JSON trên là **mẫu schema log**, không phải output mặc định từ JUL hoặc Java 27.
+This JSON example is a **log schema illustration**, not default output from JUL or Java 27.
 
-Các trường hữu ích:
+Useful fields:
 
 - `service`, `environment`, `version`, `instance`.
-- `trace_id`, `span_id`, `request_id` — nếu hệ thống tracing đã quy định.
-- `event` hoặc `operation` có tên ổn định.
-- `duration_ms`, `status`, `outcome` để phân tích thành công/thất bại.
+- `trace_id`, `span_id`, `request_id` — if defined by your tracing system.
+- `event` or `operation` with stable names.
+- `duration_ms`, `status`, `outcome` for analyzing success/failure.
 
-Nếu dùng SLF4J MDC hoặc cơ chế tương đương, phải đảm bảo **đặt/xóa context đúng phạm vi** khi thread pool tái sử dụng worker. Với virtual threads, mỗi task có thread riêng nhưng dữ liệu `ThreadLocal` vẫn tốn bộ nhớ; các continuation/executor khác **không tự thừa hưởng mọi context**. Có thể truyền immutable request context một cách tường minh hoặc dùng cơ chế propagation của framework.
+When using SLF4J MDC or equivalents, ensure **context is set and cleared in proper scope** when thread pools reuse workers. With virtual threads, each task has its own thread, yet `ThreadLocal` data still consumes memory; other continuations/executors **do not automatically inherit all context**. Pass immutable request context explicitly or use your framework's propagation mechanism.
 
-**Không dùng tên Thread hoặc carrier thread làm định danh nghiệp vụ**; request ID/trace ID mới là khóa tương quan bền vững.
+**Never use thread names or carrier threads as business identifiers**; durable correlation keys are request IDs or trace IDs.
 
-## 8. Health check cần phân biệt liveness, readiness và startup
+## 8. Health Checks Must Distinguish Liveness, Readiness, and Startup
 
-Kubernetes hỗ trợ ba loại probe:
+Kubernetes supports three probe types:
 
-| Probe | Câu hỏi | Khi thất bại theo ngưỡng | Nội dung nên kiểm tra |
+| Probe | Question | When Threshold Fails | What Should Be Checked |
 | --- | --- | --- | --- |
-| **Liveness** | Tiến trình còn ở trạng thái có thể tiến triển không? | Kubelet có thể khởi động lại container | Trạng thái nội bộ có ý nghĩa, kiểm tra nhanh |
-| **Readiness** | Instance **bây giờ** có nên nhận lưu lượng mới không? | Pod/container bị đánh dấu không ready, loại khỏi lưu lượng Service phù hợp | Init hoàn tất, đang drain? phụ thuộc quan trọng dùng được? |
-| **Startup** | Ứng dụng đã khởi tạo thành công chưa? | Container có thể bị restart nếu quá ngưỡng | Điều kiện khởi tạo thực sự có giới hạn thời gian |
+| **Liveness** | Is the process still capable of making progress? | Kubelet may restart the container | Meaningful internal state; fast check |
+| **Readiness** | Should this instance receive new traffic **right now**? | Pod/container marked unready, removed from matching Service endpoints | Init finished, not draining, critical dependencies usable |
+| **Startup** | Has the application finished initializing? | Container may be restarted if threshold exceeded | Genuine time-bounded startup conditions |
 
-Nếu có `startupProbe`, kubelet **chưa chạy liveness/readiness probes** cho tới khi startup probe thành công. Điều này có ích với ứng dụng nạp dữ liệu, khởi tạo cache hoặc thực hiện warmup tương đối lâu.
+If a `startupProbe` is configured, kubelet **does not run liveness or readiness probes** until the startup probe succeeds. This helps applications with slower data loading, cache initialization, or warm-up phases.
 
-**Liveness không nên phụ thuộc vào một database bên ngoài đang gặp lỗi thoáng qua.** Nếu database bị mất kết nối khiến liveness fail ở mọi Pod, Kubernetes có thể khởi động lại hàng loạt instance, làm sự cố tồi hơn. Dấu hiệu dependency outage thường phù hợp với **readiness degraded** hơn là “process không còn sống”.
+**Liveness should not depend on an external database experiencing transient failures.** If a database hiccup causes liveness to fail on every Pod, Kubernetes can restart all instances at once, worsening the outage. Dependency outages generally belong to **degraded readiness**, not “the process is no longer alive”.
 
-### 8.1. HTTP status cho health endpoints
+### 8.1. HTTP Status Codes for Health Endpoints
 
-Quy ước đơn giản:
+Simple convention:
 
 ```text
 GET /live
-  200 OK  → tiến trình đang phục vụ liveness
-  503     → lỗi liveness nghiêm trọng nếu ứng dụng dùng cơ chế này
+  200 OK  → process passes liveness
+  503     → severe liveness failure if the app uses this mechanism
 
 GET /ready
-  200 OK  → sẵn sàng nhận request mới
-  503     → chưa ready hoặc đang draining
+  200 OK  → ready to accept new requests
+  503     → not ready or currently draining
 ```
 
-Với Kubernetes HTTP probe, status **200–399** được coi là thành công; status ngoài dải đó là thất bại. Dùng 503 cho chưa sẵn sàng là một lựa chọn rõ ràng, nhưng đường dẫn `/live` và `/ready` **không phải tên do Java/JDK quy định**. Pod manifest phải trỏ đúng endpoint ứng dụng thực sự cung cấp.
+For Kubernetes HTTP probes, statuses **200–399** count as success; anything outside that range is a failure. Returning 503 when unready is a clear convention, though the paths `/live` and `/ready` are **not mandated by Java/JDK**. The Pod manifest must point to the actual endpoints your application serves.
 
-### 8.2. Một endpoint /health cho tất cả có thể phản tác dụng
+### 8.2. One /health Endpoint for Everything Can Backfire
 
-Nếu `/health` thất bại bất cứ khi nào database chậm, sau đó được dùng **đồng thời cho cả liveness và readiness**, một sự cố hạ tầng có thể khiến cả hệ thống liên tục restart.
+If `/health` fails whenever the database slows down and is used **for both liveness and readiness**, an infrastructure glitch can put the entire fleet into continuous restart loops.
 
-Hãy xác định contract từng endpoint và mỗi phép probe. Một số framework cung cấp nhiều *health groups*; có thể dùng trực tiếp, không cần tự viết controller nếu framework đã hỗ trợ.
+Define the contract per endpoint and per probe. Many frameworks provide distinct *health groups*; use them directly rather than writing custom controllers when the framework already supports them.
 
-## 9. Health check phải nhanh, rẻ và ổn định
+## 9. Health Checks Must Be Fast, Cheap, and Stable
 
-Một endpoint health chạy mỗi vài giây trên hàng trăm Pods có thể tạo lượng truy vấn bất ngờ nếu mọi lần gọi đều chạy:
+A health endpoint polled every few seconds across hundreds of Pods can generate surprising load if every call executes:
 
 ```text
 SELECT COUNT(*) FROM large_table;
 ```
 
-Đây là ví dụ về **kiểm tra không phù hợp**: có thể tốn tài nguyên, giữ lock hoặc làm timeout, khiến chính probe gây thêm tải.
+This is an example of an **unsuitable check**: it can consume heavy resources, hold locks, or time out, turning the probes themselves into additional load.
 
-Thực tế tốt:
+Good practices:
 
-1. **Liveness:** chỉ kiểm tra điều kiện nội bộ tối thiểu, không truy vấn dependency tốn kém.
-2. **Readiness:** chỉ xác nhận các dependency **bắt buộc** cho đường phục vụ chính; phân biệt thành phần tùy chọn/degraded.
-3. Dùng **timeout nhỏ**, cache trạng thái trong khoảng ngắn hoặc background health monitor nếu cần.
-4. Tránh gây hiệu ứng dây chuyền: khi database lỗi, mọi Pod không nhất thiết phải thất bại readiness nếu dịch vụ vẫn cung cấp được chức năng thiết yếu khác.
-5. Nếu một probe phải trả JSON, tránh tiết lộ stack trace, cấu hình DB hoặc secrets.
-6. Bảo đảm probe có khả năng trả lời **ngay cả dưới tải**, không bị chặn vô hạn sau các công việc nghiệp vụ.
+1. **Liveness:** inspect only minimal internal state; avoid expensive dependency queries.
+2. **Readiness:** verify only **mandatory** dependencies on the primary serving path; distinguish optional/degraded components.
+3. Use **tight timeouts**, short-lived cached status, or a background health monitor when needed.
+4. Avoid cascading effects: if a database fails, not every Pod necessarily fails readiness if the service can still provide other essential functions.
+5. If a probe returns JSON, never expose stack traces, DB configs, or secrets.
+6. Ensure probes respond **even under heavy load**, without blocking indefinitely behind business tasks.
 
-Với liveness, “HTTP server còn trả 200” là kiểm tra cơ bản, **không chứng minh mọi worker và business logic còn khỏe**. Nếu ứng dụng có event loop/worker quan trọng dễ deadlock, cần thiết kế health signal phản ánh tình trạng đó nhưng vẫn rẻ và không phụ thuộc vào dịch vụ bên ngoài một cách cực đoan.
+For liveness, “the HTTP server still returns 200” is only a baseline check; **it does not prove every worker and business path is healthy**. If an app relies on a critical event loop or worker susceptible to deadlock, design a cheap health signal reflecting that state without overly coupling to external services.
 
-## 10. Readiness là trạng thái có chuyển đổi, không phải hằng số true
+## 10. Readiness Is a Stateful Transition, Not a Constant true
 
-Một state machine hữu ích:
+A useful state machine:
 
 ```text
 STARTING
@@ -314,34 +314,34 @@ STARTING
    ▼
 READY ───────────► DEGRADED / NOT_READY
    ▲                 │
-   └── dependency phục hồi
+   └── dependency recovers
    │
    └── SIGTERM ─────► DRAINING ───► STOPPED
                           │
-                          └── từ chối việc mới
+                          └── reject new work
 ```
 
-Các quy tắc cần xác định:
+Rules to define:
 
-- Trong lúc startup, **readiness=false** cho tới khi các điều kiện nhận request hoàn tất.
-- Sau khi sẵn sàng, readiness có thể **chuyển lại false** nếu mất năng lực phục vụ.
-- Khi bắt đầu graceful shutdown, readiness cần **false ngay** và không chuyển true trở lại.
-- Liveness có thể vẫn true trong giai đoạn draining khi process còn đang làm sạch; Kubernetes Pod termination đã có cơ chế riêng để loại endpoint khỏi lưu lượng.
-- Khi listener đóng, endpoint sẽ không còn nhận yêu cầu.
+- During startup, **readiness=false** until prerequisites for serving requests are complete.
+- Once ready, readiness can **flip back to false** if serving capability is lost.
+- When graceful shutdown begins, readiness must **immediately become false** and never return to true.
+- Liveness may remain true during draining while the process cleans up; Kubernetes Pod termination already removes the endpoint from traffic routing.
+- Once the listener closes, endpoints stop accepting requests.
 
-Trạng thái nên cập nhật thread-safe. Với một cờ đơn giản, `AtomicBoolean` hoặc `volatile` là đủ để các thread khác quan sát thay đổi. Nếu có nhiều điều kiện liên quan, thiết kế một state machine hoặc snapshot nhất quán thay vì nhiều boolean có thể mâu thuẫn.
+State updates must be thread-safe. For a single flag, `AtomicBoolean` or `volatile` suffices for cross-thread visibility. When multiple conditions interact, design a state machine or consistent snapshot rather than independent booleans that can contradict each other.
 
-## 11. Graceful shutdown: thứ tự quan trọng hơn tên API
+## 11. Graceful Shutdown: Ordering Matters More Than API Names
 
-Khi được yêu cầu dừng có kiểm soát, ứng dụng nên làm theo thứ tự:
+When asked to perform a controlled shutdown, an application should follow this order:
 
-1. **Đánh dấu draining:** readiness trở thành false; phát log sự kiện một lần.
-2. **Ngăn nhận thêm request/job mới:** listener hoặc message consumer không phát sinh công việc mới.
-3. **Cho tác vụ đang chạy cơ hội kết thúc:** chờ có giới hạn.
-4. **Giải quyết trạng thái nghiệp vụ:** commit/rollback đúng, ack message hoặc để hệ thống retry theo contract.
-5. **Đóng tài nguyên phụ thuộc đúng thứ tự:** HTTP server/consumer, executor, DB pool, client, cache, telemetry exporters.
-6. **Flush log/metrics khi được hỗ trợ**, nhưng không đợi vô hạn.
-7. **Kết thúc tiến trình** trước khi nền tảng gửi kill cưỡng bức.
+1. **Mark draining:** set readiness to false; log the transition once.
+2. **Stop accepting new requests/jobs:** listener or message consumer stops admitting new work.
+3. **Allow active tasks to finish:** wait within a bounded window.
+4. **Settle business state:** commit/rollback cleanly, ack messages, or leave them for retry per contract.
+5. **Close dependent resources in order:** HTTP server/consumer, executor, DB pool, clients, caches, telemetry exporters.
+6. **Flush logs/metrics where supported**, without waiting indefinitely.
+7. **Exit the process** before the platform sends a forced kill.
 
 ```text
 SIGTERM
@@ -359,58 +359,58 @@ ready=false ───► stop accepting new work
                     process exits
 ```
 
-Không phải mọi giao dịch đều có thể dừng giữa chừng một cách an toàn. Với công việc dài, cần deadline, cancellation, idempotency và cơ chế resume/retry theo mô hình nghiệp vụ.
+Not every transaction can pause safely mid-flight. Long-running work requires deadlines, cancellation, idempotency, and resume/retry logic aligned with the business model.
 
-**Graceful shutdown không bảo đảm tuyệt đối “không mất request”.** Mất mạng, crash, kernel OOM kill hoặc SIGKILL có thể xảy ra; hệ thống vẫn cần idempotency và timeout ở client.
+**Graceful shutdown does not guarantee “zero dropped requests”.** Network drops, crashes, kernel OOM kills, or `SIGKILL` can still occur; clients and services still need idempotency and timeouts.
 
-## 12. Shutdown hook của JVM trong Java 27
+## 12. JVM Shutdown Hooks in Java 27
 
-Java hỗ trợ đăng ký một thread chạy khi JVM bắt đầu chu trình shutdown thông thường:
+Java lets you register a thread that executes when the JVM begins orderly shutdown:
 
 ```java
 Runtime.getRuntime().addShutdownHook(
         new Thread(() -> {
-            System.err.println("Đang dọn dẹp tài nguyên");
+            System.err.println("Cleaning up resources");
         }, "shutdown-hook")
 );
 ```
 
-`Runtime.addShutdownHook` là API chuẩn đang được hỗ trợ. JVM có thể bắt đầu orderly shutdown do:
+`Runtime.addShutdownHook` is a standard, supported API. The JVM enters orderly shutdown on:
 
-- `System.exit(...)` hoặc kết thúc tiến trình theo cách JVM xử lý thành orderly shutdown.
-- Tín hiệu kết thúc mà runtime chuyển thành chu trình shutdown, ví dụ **SIGTERM trên cấu hình Linux thông thường**.
-- Một số điều kiện khởi động shutdown khác được Javadoc mô tả.
+- `System.exit(...)` or process completion handled by the JVM as orderly shutdown.
+- Termination signals translated into shutdown by the runtime, such as **SIGTERM on typical Linux setups**.
+- Other shutdown triggers documented in the Javadoc.
 
-**Không trông chờ shutdown hook khi tiến trình bị `SIGKILL`, bị kernel OOM kill hoặc bị hủy theo cách không có orderly shutdown.**
+**Never expect a shutdown hook to run on `SIGKILL`, kernel OOM kills, or ungraceful process termination.**
 
-### 12.1. Những quy tắc của shutdown hooks
+### 12.1. Rules for Shutdown Hooks
 
-- Các hook được bắt đầu **không theo thứ tự đảm bảo**, có thể chạy **đồng thời**. Không tạo nhiều hook phụ thuộc vào thứ tự mà không có điều phối rõ.
-- Không đăng ký/hủy đăng ký hook khi shutdown đã bắt đầu.
-- Một hook có thể tạo thread mới, nhưng **không nên đợi vô hạn**, vì JVM chỉ kết thúc orderly shutdown sau khi các hooks hoàn tất.
-- Trong hook, tránh gọi lại cơ chế chấm dứt dẫn tới vòng lặp; không sử dụng `Runtime.halt` như giải pháp graceful.
-- Nên viết cleanup **idempotent**: nếu framework đã gọi stop trước, lần gọi trong hook không làm hỏng trạng thái.
-- Các hook không phải công cụ transactional guarantee: nếu DB transaction hoặc publish message bị dở, phải xử lý theo business contract.
+- Hooks start **in no guaranteed order** and can run **concurrently**. Do not register multiple order-dependent hooks without explicit coordination.
+- Do not register or deregister hooks once shutdown has started.
+- A hook may spawn threads, **but must not wait indefinitely**, because the JVM finishes orderly shutdown only after all hooks complete.
+- Inside a hook, avoid triggering recursive termination; never use `Runtime.halt` as a graceful solution.
+- Write **idempotent** cleanup: if a framework already called stop first, a duplicate call from the hook must not corrupt state.
+- Hooks are not transactional guarantees: unfinished DB transactions or message publishes must be handled per business contract.
 
-Thông thường **một owner duy nhất** chịu trách nhiệm dừng các thành phần theo thứ tự. Framework có lifecycle hooks riêng thì nên tích hợp vào cơ chế lifecycle đó, không vô tình tạo hai đường shutdown cùng đóng một resource.
+Typically, **a single lifecycle owner** coordinates shutting down components in order. If your framework has its own lifecycle hooks, integrate with them rather than accidentally creating two shutdown paths closing the same resource.
 
-## 13. Ví dụ Java 27 hoàn chỉnh: HTTP, health và shutdown
+## 13. Complete Java 27 Example: HTTP, Health, and Shutdown
 
-Chương trình `GracefulServiceDemo.java` dưới đây sử dụng **chỉ thư viện đi kèm JDK 27**:
+`GracefulServiceDemo.java` below uses **only libraries bundled with JDK 27**:
 
-- `HttpServer` ở module `jdk.httpserver` cung cấp `/live`, `/ready` và `/work`.
-- `java.util.logging` ghi log startup, xử lý request và shutdown.
-- `AtomicBoolean` lưu trạng thái readiness và bảo vệ việc dừng lặp.
-- `Executors.newVirtualThreadPerTaskExecutor()` chạy mỗi HTTP handler task trên virtual thread.
-- `Runtime.addShutdownHook` xử lý dừng có kiểm soát khi JVM nhận orderly shutdown.
-- `HttpServer.stop(10)` **chờ handler đang hoạt động** tối đa khoảng 10 giây, sau đó đóng các kết nối còn lại.
-- Executor được shutdown, rồi chờ tối đa 5 giây trước khi cố gắng interrupt task chưa kết thúc.
+- `HttpServer` in `jdk.httpserver` exposes `/live`, `/ready`, and `/work`.
+- `java.util.logging` logs startup, request handling, and shutdown.
+- `AtomicBoolean` tracks readiness and guards against duplicate shutdown.
+- `Executors.newVirtualThreadPerTaskExecutor()` executes each HTTP handler task on a virtual thread.
+- `Runtime.addShutdownHook` orchestrates controlled shutdown during JVM orderly shutdown.
+- `HttpServer.stop(10)` **waits for active handlers** up to roughly 10 seconds, then closes remaining connections.
+- The executor is shut down and awaited for up to 5 seconds before attempting to interrupt unfinished tasks.
 
-Ví dụ đặt `readiness=true` ngay sau khi HTTP listener bắt đầu vì không có dependency thật. Khi triển khai ứng dụng có database/cache, chỉ đặt true **sau khi** phần khởi tạo bắt buộc đã hoàn tất.
+The example sets `readiness=true` right after the HTTP listener starts since there are no real dependencies. In apps with databases or caches, set it to true **only after** required initialization finishes.
 
-### 13.1. Mã nguồn
+### 13.1. Source Code
 
-Tạo file `GracefulServiceDemo.java`:
+Create `GracefulServiceDemo.java`:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -471,16 +471,16 @@ public final class GracefulServiceDemo {
             }
 
             READY.set(false);
-            LOG.info("Bắt đầu graceful shutdown: readiness=false");
+            LOG.info("Starting graceful shutdown: readiness=false");
 
-            // Chặn kết nối/exchange mới, chờ handler đang chạy.
-            // delay có đơn vị GIÂY, không phải milliseconds.
+            // Reject new connections/exchanges, wait for active handlers.
+            // delay is in SECONDS, not milliseconds.
             server.stop(10);
 
             executor.shutdown();
             try {
                 if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    LOG.warning("Executor chưa dừng; yêu cầu interrupt");
+                    LOG.warning("Executor did not terminate; requesting interrupt");
                     executor.shutdownNow();
                 }
             } catch (InterruptedException interrupted) {
@@ -488,15 +488,15 @@ public final class GracefulServiceDemo {
                 Thread.currentThread().interrupt();
             }
 
-            LOG.info("Shutdown hook hoàn tất");
+            LOG.info("Shutdown hook completed");
         }, "shutdown-hook"));
 
         server.start();
         READY.set(true);
-        LOG.info("HTTP đang lắng nghe tại :8080; readiness=true");
+        LOG.info("HTTP listening on :8080; readiness=true");
 
-        // Giữ main thread sống khi chạy như một service.
-        // Khi JVM bắt đầu orderly shutdown, hook ở trên chạy.
+        // Keep main thread alive when running as a service.
+        // When JVM begins orderly shutdown, the hook above executes.
         new CountDownLatch(1).await();
     }
 
@@ -506,25 +506,25 @@ public final class GracefulServiceDemo {
                 return;
             }
 
-            // Từ chối việc mới nếu bắt đầu draining.
+            // Reject new work if draining has started.
             if (!READY.get()) {
                 reply(exchange, 503, "draining\n");
                 return;
             }
 
-            LOG.info("Đã nhận /work, virtual="
+            LOG.info("Received /work, virtual="
                     + Thread.currentThread().isVirtual());
 
             try {
-                Thread.sleep(2_000); // Mô phỏng một tác vụ I/O.
+                Thread.sleep(2_000); // Simulate an I/O task.
                 reply(exchange, 200, "completed\n");
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                LOG.warning("Tác vụ /work nhận interrupt");
+                LOG.warning("/work task interrupted");
                 reply(exchange, 503, "interrupted\n");
             }
         } catch (IOException ioError) {
-            LOG.log(Level.WARNING, "Không thể trả HTTP response", ioError);
+            LOG.log(Level.WARNING, "Failed to write HTTP response", ioError);
         }
     }
 
@@ -551,14 +551,14 @@ public final class GracefulServiceDemo {
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
         // HttpExchange implements AutoCloseable.
-        // Các try-with-resources ở handler sẽ đóng exchange.
+        // The try-with-resources blocks in handlers close the exchange.
     }
 }
 ```
 
-### 13.2. Biên dịch và chạy
+### 13.2. Compiling and Running
 
-Vì `HttpServer` thuộc module `jdk.httpserver`, ví dụ trên classpath cần khai báo module:
+Because `HttpServer` belongs to `jdk.httpserver`, classpath execution needs the module explicitly added:
 
 ```bash
 javac --add-modules jdk.httpserver -encoding UTF-8 GracefulServiceDemo.java
@@ -566,7 +566,7 @@ javac --add-modules jdk.httpserver -encoding UTF-8 GracefulServiceDemo.java
 java --add-modules jdk.httpserver GracefulServiceDemo
 ```
 
-Ở terminal khác (nếu hệ điều hành có `curl`):
+In another terminal (if the OS provides `curl`):
 
 ```bash
 curl -i http://127.0.0.1:8080/live
@@ -574,91 +574,91 @@ curl -i http://127.0.0.1:8080/ready
 curl -i http://127.0.0.1:8080/work
 ```
 
-Các kết quả mong đợi khi ứng dụng đã sẵn sàng:
+Expected results when the app is ready:
 
-| Endpoint | HTTP status | Body | Ý nghĩa |
+| Endpoint | HTTP status | Body | Meaning |
 | --- | ---: | --- | --- |
-| `GET /live` | 200 | `alive` | Liveness đơn giản |
-| `GET /ready` | 200 | `ready` | Đã đánh dấu ready |
-| `GET /work` | 200 | `completed` | Hoàn tất sau khoảng 2 giây |
-| `POST /work` | 405 | `method_not_allowed` | Demo chỉ cho GET |
+| `GET /live` | 200 | `alive` | Simple liveness |
+| `GET /ready` | 200 | `ready` | Marked ready |
+| `GET /work` | 200 | `completed` | Finishes after ~2 seconds |
+| `POST /work` | 405 | `method_not_allowed` | Demo permits GET only |
 
-Đầu ra log phụ thuộc cấu hình JUL; nội dung được log khi nhận `/work` sẽ nêu `virtual=true` khi executor đang dùng virtual threads như cấu hình trên.
+Log output depends on JUL configuration; the log line for `/work` will state `virtual=true` when the executor uses virtual threads as configured above.
 
-**Không dùng kết quả này như bằng chứng production-ready.** Máy chủ HTTP đi kèm JDK được dùng ở đây để làm rõ lifecycle. Ứng dụng production phải có timeout, giới hạn request size, giới hạn concurrency/downstream, security, TLS/proxy, metrics và nhiều cấu hình vận hành khác.
+**Do not treat this output as proof of production readiness.** The JDK-bundled HTTP server is used here to clarify lifecycle behavior. Production applications require timeouts, request size caps, concurrency/downstream limits, security, TLS/proxying, metrics, and many other operational controls.
 
-### 13.3. Gửi yêu cầu dừng
+### 13.3. Sending a Termination Request
 
-Trên hệ điều hành POSIX, từ một terminal khác có thể gửi:
+On POSIX operating systems, from another terminal you can send:
 
 ```bash
 kill -TERM <java-pid>
 ```
 
-`<java-pid>` là placeholder. Một số terminal cũng có thể tạo tín hiệu dừng bằng `Ctrl+C`, tùy hệ điều hành và cách process được khởi chạy.
+`<java-pid>` is a placeholder. Some terminals also send a termination signal via `Ctrl+C`, depending on the OS and how the process was launched.
 
-Khi JVM thực hiện orderly shutdown:
+When the JVM performs orderly shutdown:
 
-1. Hook đổi `READY` thành false.
-2. Server dừng nhận exchange mới.
-3. Các handler đang chạy có tối đa khoảng 10 giây để kết thúc qua `HttpServer.stop(10)`.
-4. Executor được shutdown; có thêm khoảng chờ tối đa 5 giây cho việc hoàn tất.
-5. JVM kết thúc khi shutdown hooks kết thúc.
+1. The hook flips `READY` to false.
+2. The server stops accepting new exchanges.
+3. Active handlers get up to roughly 10 seconds to finish via `HttpServer.stop(10)`.
+4. The executor shuts down, waiting up to 5 additional seconds for completion.
+5. The JVM exits once shutdown hooks complete.
 
-**Trong bản demo**, `server.stop(10)` được gọi gần như ngay sau `READY=false`. Vì vậy không thể bảo đảm kubelet hoặc một client sẽ kịp quan sát HTTP 503 từ `/ready`: listener có thể đóng trước phép probe tiếp theo. Đây **không phải bug**; khi Pod được đánh dấu Terminating, Kubernetes cũng sẽ đánh dấu endpoint không còn ready ở tầng điều phối.
+**In the demo**, `server.stop(10)` is called almost immediately after `READY=false`. Thus kubelet or a client is not guaranteed to observe HTTP 503 from `/ready`: the listener may close before the next probe. This is **not a bug**; when a Pod enters Terminating state, Kubernetes also marks the endpoint unready at the orchestration layer.
 
-### 13.4. Những giới hạn cố ý của ví dụ
+### 13.4. Intentional Limitations of the Example
 
-- `Thread.sleep(2_000)` chỉ mô phỏng blocking work, không tạo I/O thật.
-- `CountDownLatch(1).await()` giữ main thread chờ; ví dụ không có UI hay lệnh admin để stop trực tiếp.
-- `stop(10)` giới hạn thời gian chờ xử lý HTTP exchanges, **không bảo đảm** mọi tác vụ nghiệp vụ đã commit hoặc flush thành công.
-- `executor.shutdownNow()` chỉ **cố gắng interrupt**, không dừng cưỡng bức native I/O hoặc task cố ý bỏ qua interruption.
-- Nếu `IOException` xảy ra khi client đã đóng kết nối, log warning có thể xuất hiện; muốn production logging sạch hơn nên phân loại và đo những tình huống này.
-- Demo không gắn business transaction, message queue hay framework lifecycle, nên không nên suy diễn có bảo đảm exactly-once.
+- `Thread.sleep(2_000)` only simulates blocking work; it performs no real I/O.
+- `CountDownLatch(1).await()` parks the main thread; the demo lacks a UI or admin stop command.
+- `stop(10)` bounds waiting on HTTP exchanges, **not guaranteeing** every business task committed or flushed cleanly.
+- `executor.shutdownNow()` only **attempts to interrupt**; it does not forcibly kill native I/O or tasks that ignore interruption.
+- If an `IOException` occurs because a client closed the connection early, a warning may be logged; cleaner production logging classifies and measures these cases.
+- The demo involves no business transactions, message queues, or framework lifecycles, so do not assume exactly-once guarantees.
 
-## 14. Đặt thời hạn shutdown có ngân sách
+## 14. Setting a Budgeted Shutdown Deadline
 
-Giả sử Kubernetes cho **30 giây** để dừng container:
+Suppose Kubernetes grants **30 seconds** to terminate a container:
 
 ```text
 terminationGracePeriodSeconds = 30s
           │
-          ├── nhận TERM và vào hook
+          ├── receive TERM and enter hook
           ├── mark draining / update readiness
-          ├── chờ HTTP in-flight tối đa 10s
-          ├── chờ executor tối đa 5s
-          ├── cleanup telemetry/resources khác
-          └── dự phòng thời gian cho scheduling/OS/container runtime
+          ├── wait HTTP in-flight up to 10s
+          ├── wait executor up to 5s
+          ├── cleanup telemetry/other resources
+          └── reserve margin for scheduling/OS/container runtime
 ```
 
-Không phân bổ đúng **30 giây cho một `awaitTermination` duy nhất** nếu sau đó vẫn còn nhiều cleanup stages. Thời hạn tính từ lúc Pod bắt đầu quá trình terminating, còn bao gồm thời gian `preStop` (nếu có) và chi phí overhead khác.
+Do not allocate **all 30 seconds to a single `awaitTermination`** if multiple cleanup stages remain afterward. The countdown begins when the Pod enters termination, and also includes `preStop` (if configured) and other overhead.
 
-Mô hình tổng:
+Overall model:
 
 ```text
 T_grace >= T_preStop + T_drain + T_close_dependencies + T_flush + T_margin
 ```
 
-Đây là **bất đẳng thức lập kế hoạch**, không phải một API Kubernetes tự đảm bảo. Một giai đoạn thực tế có thể hết sớm hoặc bị mắc kẹt; cần timeout riêng cho các thao tác phụ thuộc.
+This is a **planning inequality**, not a Kubernetes API guarantee. Any actual stage can finish early or stall; configure individual timeouts on dependent operations.
 
-### 14.1. Nếu graceful deadline không đủ
+### 14.1. When the Graceful Deadline Is Insufficient
 
-Khi hết thời gian, container runtime/kubelet có thể gửi `SIGKILL`. JVM không được bảo đảm chạy thêm bất kỳ hook nào, kể cả flush log hoặc rollback.
+When the grace period expires, the container runtime/kubelet can send `SIGKILL`. The JVM is no longer guaranteed to run any remaining hook work, including flushing logs or rolling back.
 
-Hãy kiểm tra những trường hợp:
+Watch out for cases such as:
 
-- HTTP request dài hơn deadline.
-- DB transaction bị deadlock hoặc query timeout.
-- Queue consumer đang xử lý message chưa ack.
-- Log exporter bị treo trong lúc flush.
-- Client giữ keep-alive/streaming response nhiều phút.
-- Framework listener đang dừng và bị block bởi một thread không phản hồi interrupt.
+- HTTP requests longer than the deadline.
+- Deadlocked DB transactions or missing query timeouts.
+- Queue consumers holding unacknowledged messages.
+- Log exporters hanging during flush.
+- Clients keeping keep-alive or streaming responses open for minutes.
+- Stopping framework listeners blocked by a thread ignoring interrupts.
 
-Đối với job dài, có thể phải **ngừng lấy job mới**, chờ job đang chạy đến checkpoint, rồi để hệ thống xử lý retry khi process bị kill. Không nên tăng grace period vô hạn thay cho thiết kế idempotent job processing.
+For long-running jobs, you may need to **stop picking up new jobs**, let active ones reach a checkpoint, and let the system retry on kill. Do not inflate the grace period endlessly as a substitute for idempotent job design.
 
-## 15. Kubernetes probes: cấu hình tương ứng với Java service
+## 15. Kubernetes Probes: Matching the Java Service
 
-Một ví dụ **Deployment rút gọn nhưng có đủ cấu trúc cốt lõi**:
+A **condensed Deployment example with core structure intact**:
 
 ```yaml
 apiVersion: apps/v1
@@ -711,47 +711,47 @@ spec:
               memory: "512Mi"
 ```
 
-**Thay image bằng artifact thực tế đã xây và kiểm chứng.** `registry.example.invalid/...` cố ý là placeholder, không phải registry có thể pull. Các giá trị request/limit và probe timings chỉ để minh họa; cần đo tải và thời gian startup thực tế.
+**Replace the image with an actually built and verified artifact.** `registry.example.invalid/...` is intentionally a placeholder, not a pullable registry. Resource requests/limits and probe timings are illustrative; measure real load and startup times.
 
-Giải thích:
+Explanation:
 
-- `startupProbe` trỏ `/ready` để cho ứng dụng một **khoảng khởi động**: chỉ khi ứng dụng đã sẵn sàng thì liveness/readiness định kỳ mới bắt đầu. Trong demo, READY được bật nhanh sau khi `server.start()`.
-- `livenessProbe` trỏ `/live`, không chạm database hay các dependency ngoài.
-- `readinessProbe` trỏ `/ready`, giúp Service loại instance chưa ready khỏi lưu lượng mới.
-- `terminationGracePeriodSeconds: 30` cung cấp thời gian cho shutdown path, không bảo đảm mọi cleanup hoàn tất nếu block vô hạn.
-- `replicas: 2` là cấu hình ví dụ; actual rollout availability còn phụ thuộc resource capacity, Service routing, termination behavior và deployment strategy.
+- `startupProbe` points to `/ready` to give the app a **startup window**: periodic liveness and readiness probes begin only once startup succeeds. In the demo, READY turns true right after `server.start()`.
+- `livenessProbe` points to `/live`, avoiding databases or external dependencies.
+- `readinessProbe` points to `/ready`, letting the Service remove unready instances from new traffic.
+- `terminationGracePeriodSeconds: 30` provides a shutdown budget, though it does not guarantee cleanup finishes if blocked forever.
+- `replicas: 2` is an example setting; real rollout availability depends on capacity, Service routing, termination behavior, and deployment strategy.
 
-### 15.1. Độ nhạy probe cần được cân bằng
+### 15.1. Balancing Probe Sensitivity
 
-Các cờ quan trọng:
+Key fields:
 
-| Trường | Tác dụng |
+| Field | Effect |
 | --- | --- |
-| `periodSeconds` | Khoảng thời gian thông thường giữa probes |
-| `timeoutSeconds` | Khoảng chờ tối đa một phép probe |
-| `failureThreshold` | Số lần thất bại liên tiếp trước khi action |
-| `successThreshold` | Số lần thành công cần thiết; liveness/startup yêu cầu bằng 1 |
-| `initialDelaySeconds` | Delay đầu tiên nếu có nhu cầu |
-| `terminationGracePeriodSeconds` | Quỹ thời gian dừng cấp Pod hoặc, với quy tắc hỗ trợ, cấp liveness/startup probe |
+| `periodSeconds` | Normal interval between probes |
+| `timeoutSeconds` | Maximum wait for a single probe check |
+| `failureThreshold` | Consecutive failures before action is taken |
+| `successThreshold` | Consecutive successes required; liveness/startup require 1 |
+| `initialDelaySeconds` | Initial delay if needed |
+| `terminationGracePeriodSeconds` | Pod-level grace budget or, where supported, liveness/startup probe grace |
 
-Nếu `timeoutSeconds` quá ngắn so với scheduler latency hoặc network path thực tế, probe có thể thất bại giả dưới tải. Nếu `periodSeconds` quá dày và liveness dựa vào dependency ngoài, cluster có thể restart nhiều instance trong một outage.
+If `timeoutSeconds` is too short for scheduler latency or real network paths, probes can false-fail under load. If `periodSeconds` is too aggressive and liveness hits an external dependency, the cluster may restart many instances during an outage.
 
-**Readiness failure không có nghĩa tự động restart container.** Nó chủ yếu khiến Pod không nhận traffic từ các Service phù hợp. **Liveness/startup failure sau ngưỡng** mới dẫn tới hành động restart theo chính sách Pod.
+**Readiness failure does not automatically restart the container.** It primarily stops matching Services from routing traffic to the Pod. **Liveness/startup failures beyond their threshold** trigger restarts per Pod policy.
 
-### 15.2. Không cần preStop chỉ để có graceful SIGTERM
+### 15.2. You Do Not Need preStop Just to Get Graceful SIGTERM
 
-Kubernetes thực hiện Pod termination và sẽ đánh dấu các endpoint đang terminating không ready để giảm điều hướng lưu lượng. Hook `preStop` là lựa chọn bổ sung khi có lý do vận hành cụ thể — ví dụ một hệ thống ingress/load balancer bên ngoài cần bước deregister riêng — chứ không phải thành phần bắt buộc của mọi Java service.
+Kubernetes manages Pod termination and marks terminating endpoints unready to reduce traffic routing. A `preStop` hook is an optional addition for specific operational needs — such as an external ingress/load balancer requiring explicit deregistration — not a requirement for every Java service.
 
-Nếu dùng `preStop`:
+If using `preStop`:
 
-- Hook thường chạy **trước khi TERM được gửi** cho process.
-- **Grace countdown đã bắt đầu trước khi hook chạy**; một hook chờ 20 giây có thể dùng gần hết ngân sách shutdown.
-- Không khai báo thêm một endpoint `/drain` công khai không có xác thực chỉ để gọi từ `preStop`; kẻ ngoài có thể lợi dụng làm instance ngừng phục vụ.
-- Nếu hệ thống cần proactive drain trước SIGTERM, thiết kế endpoint/lifecycle có kiểm soát và kiểm thử đồng bộ với load balancer.
+- The hook usually runs **before TERM is sent** to the process.
+- **The grace countdown starts before the hook runs**; a 20-second hook consumes most of your shutdown budget.
+- Do not expose an unauthenticated public `/drain` endpoint just to call it from `preStop`; attackers could take instances out of service.
+- If proactive draining before `SIGTERM` is needed, design controlled lifecycle endpoints and test synchronization with the load balancer.
 
-## 16. Tại sao Docker PID 1 và ENTRYPOINT ảnh hưởng shutdown?
+## 16. Why Docker PID 1 and ENTRYPOINT Affect Shutdown
 
-Trong container, process nhận tín hiệu dừng thường là **PID 1** của container (hoặc init process phù hợp). Nếu chạy Java qua một shell wrapper không truyền signal đúng:
+In a container, the process receiving termination signals is typically **PID 1** (or an init process). If Java runs under a shell wrapper that fails to forward signals:
 
 ```text
 container PID 1:  /bin/sh -c "java -jar app.jar"
@@ -759,21 +759,21 @@ container PID 1:  /bin/sh -c "java -jar app.jar"
                      └─► Java child process
 ```
 
-Java child có thể **không nhận đúng TERM**, khiến shutdown hook không được chạy như mong đợi. Vì vậy với một Java process chính, thường nên dùng **exec-form ENTRYPOINT**:
+The Java child may **never properly receive `TERM`**, preventing shutdown hooks from running as expected. Therefore, for a primary Java process, prefer an **exec-form ENTRYPOINT**:
 
 ```dockerfile
-# Đoạn ví dụ trong một Dockerfile, dùng image JDK/JRE 27 đã kiểm chứng.
-# base image và đường dẫn JAR cần thay theo môi trường thật.
+# Example Dockerfile snippet using a verified JDK/JRE 27 image.
+# Substitute base image and JAR path for your real environment.
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Nếu cần wrapper script, script thường nên dùng `exec java ...` ở bước cuối để thay thế shell process bằng Java process. Không chọn shell-form ENTRYPOINT chỉ vì cú pháp ngắn hơn khi hệ thống dựa vào SIGTERM để drain.
+If a wrapper script is needed, it should end with `exec java ...` to replace the shell process with the Java process. Never pick shell-form ENTRYPOINT merely for shorter syntax when your system relies on `SIGTERM` to drain.
 
-### 16.1. Chạy module jdk.httpserver trong runtime image tối giản
+### 16.1. Running jdk.httpserver in a Minimal Runtime Image
 
-Demo dùng `com.sun.net.httpserver.HttpServer`. Nếu đóng gói bằng `jlink` hoặc runtime image tùy chỉnh, cần đảm bảo image **thực sự chứa module `jdk.httpserver`**; nếu không, `--add-modules jdk.httpserver` sẽ không thể resolve module.
+The demo uses `com.sun.net.httpserver.HttpServer`. If packaging with `jlink` or a custom runtime image, ensure the image **actually includes the `jdk.httpserver` module**; otherwise, `--add-modules jdk.httpserver` will fail to resolve the module.
 
-Với ứng dụng explicit JPMS, module descriptor có thể khai báo:
+For an explicit JPMS application, the module descriptor can declare:
 
 ```java
 module com.example.service {
@@ -782,51 +782,51 @@ module com.example.service {
 }
 ```
 
-Đây là **fragment descriptor cho trường hợp modularize ứng dụng**. Chương trình classpath ở mục 13 không có `module-info.java` nên dùng `--add-modules jdk.httpserver` trong lệnh chạy.
+This is a **descriptor fragment for the modularized case**. The classpath program in Section 13 has no `module-info.java` and therefore passes `--add-modules jdk.httpserver` on the launch command.
 
-Với image đã đóng JAR và có Main-Class, command có thể là `java -jar app.jar`; nhưng ví dụ một file `GracefulServiceDemo.class` chưa tự có JAR manifest. Không tự hoán đổi hai kiểu khởi chạy mà bỏ qua quy trình đóng gói.
+With a packaged JAR declaring `Main-Class`, the command can be `java -jar app.jar`; however, a standalone `GracefulServiceDemo.class` file does not carry a JAR manifest. Do not swap launch forms arbitrarily without following the proper packaging step.
 
-## 17. Xử lý việc đang chạy: HTTP khác queue worker
+## 17. Handling In-Flight Work: HTTP vs Queue Workers
 
-Một HTTP request có response đồng bộ có vòng đời tương đối rõ. Một queue consumer có nghiệp vụ khác: **message được ack trước hay sau xử lý?** Nếu shutdown giữa chừng, message có thể được gửi lại.
+A synchronous HTTP request/response has a relatively clear lifecycle. A queue consumer behaves differently: **is a message acked before or after processing?** If shutdown occurs midway, the message may be redelivered.
 
-### 17.1. HTTP request in-flight
+### 17.1. In-Flight HTTP Requests
 
-Các bước hợp lý:
+Sensible steps:
 
-- Ngừng nhận request mới khi draining.
-- Chờ số request in-flight giảm về 0 trong deadline.
-- Đối với request vượt hạn, trả lỗi/đóng kết nối theo contract server; client có thể retry.
-- Đặt timeout cho database, HTTP client và các thao tác I/O bên dưới để tránh hook bị chặn vô hạn.
+- Stop accepting new requests once draining.
+- Wait for the in-flight request count to reach 0 within the deadline.
+- For requests exceeding the deadline, fail/close connections per server contract; clients can retry.
+- Configure timeouts on databases, HTTP clients, and underlying I/O so hooks cannot block indefinitely.
 
-Một HTTP response đã gửi tới client **không thể bị rollback** chỉ bằng cách hủy virtual thread. Nên phân biệt giữa việc client chưa nhận được response và nghiệp vụ phía server đã commit.
+An HTTP response already sent to the client **cannot be rolled back** simply by cancelling a virtual thread. Distinguish between a client missing a response and server-side business state already committed.
 
-### 17.2. Message consumer
+### 17.2. Message Consumers
 
-Đối với worker đọc hàng đợi:
+For workers polling a queue:
 
-1. Ngừng poll/fetch message mới.
-2. Cho các message đang xử lý cơ hội hoàn tất.
-3. Commit transaction rồi **ack theo contract của broker** (hoặc thiết kế transaction coordination phù hợp).
-4. Nếu chưa hoàn tất, đừng ack “cho sạch queue”; để redelivery và idempotent handler xử lý.
-5. Đóng consumer/producer/client một cách có thứ tự.
+1. Stop polling/fetching new messages.
+2. Give currently processing messages a chance to finish.
+3. Commit the transaction and then **ack per broker contract** (or follow your transaction coordination design).
+4. If unfinished, do not ack just “to clear the queue”; allow redelivery and idempotent handlers to recover.
+5. Close consumer/producer/client resources in order.
 
-**At-least-once delivery** có thể tạo xử lý lặp. Graceful shutdown giảm số request/message dở dang nhưng không thay thế business idempotency. Không dùng `finally { ack(); }` vô điều kiện nếu lỗi giữa transaction phải để message retry.
+**At-least-once delivery** can lead to duplicate processing. Graceful shutdown reduces interrupted requests/messages, yet does not replace business idempotency. Never write an unconditional `finally { ack(); }` if mid-transaction errors must trigger a retry.
 
-## 18. Quản lý ExecutorService khi dừng
+## 18. Managing ExecutorService During Shutdown
 
-`ExecutorService` trong Java 27 có `shutdown()`, `shutdownNow()`, `awaitTermination(...)` và `close()`.
+`ExecutorService` in Java 27 provides `shutdown()`, `shutdownNow()`, `awaitTermination(...)`, and `close()`.
 
-| Phương thức | Hợp đồng khái quát | Ghi chú |
+| Method | General Contract | Notes |
 | --- | --- | --- |
-| `shutdown()` | Không nhận task mới, cho task đã nhận cơ hội chạy xong | Không chờ |
-| `awaitTermination(timeout, unit)` | Chờ executor đạt trạng thái terminated tối đa một khoảng | Trả boolean |
-| `shutdownNow()` | Cố gắng ngắt tasks đang chạy, trả tasks chưa bắt đầu | Không bảo đảm tasks dừng ngay |
-| `close()` | Shutdown có trật tự rồi chờ kết thúc | **Không cung cấp timeout giới hạn chờ** riêng |
+| `shutdown()` | Rejects new tasks, lets submitted tasks finish | Does not wait |
+| `awaitTermination(timeout, unit)` | Waits up to a timeout for the executor to terminate | Returns boolean |
+| `shutdownNow()` | Attempts to interrupt running tasks, returns unstarted tasks | Does not guarantee immediate stop |
+| `close()` | Orderly shutdown followed by waiting until terminated | **Does not take an explicit wait timeout** |
 
-Trong một request scope hữu hạn, `try (var executor = ...)` có thể rất tiện. Nhưng trong **shutdown hook có deadline**, không nên gọi `close()` rồi giả định nó không chờ lâu: task có thể treo I/O hoặc bỏ qua interruption.
+Inside a bounded request scope, `try (var executor = ...)` can be convenient. However, inside a **deadline-bound shutdown hook**, do not call `close()` assuming it returns quickly: tasks may hang in I/O or ignore interruption.
 
-Mẫu chờ có giới hạn:
+Bounded-wait pattern:
 
 ```java
 executor.shutdown();
@@ -841,23 +841,23 @@ try {
 }
 ```
 
-Đây là **fragment bên trong lifecycle owner có biến `executor`**, không phải file Java độc lập. Sau `shutdownNow()`, cũng không có bảo đảm task đã kết thúc ngay; nếu cần xử lý sâu hơn, có thể thêm **một thời hạn tổng** và quan sát số task còn lại, không chờ vô hạn.
+This is a **fragment inside a lifecycle owner holding `executor`**, not a standalone Java file. Even after `shutdownNow()`, tasks are not guaranteed to stop instantaneously; for stricter control, enforce an **overall deadline** and monitor remaining tasks rather than waiting forever.
 
-### 18.1. Virtual threads không làm shutdown tự động “an toàn”
+### 18.1. Virtual Threads Do Not Automatically Make Shutdown “Safe”
 
-Virtual threads nhẹ khi chờ I/O, nhưng:
+Virtual threads are lightweight while waiting on I/O, yet:
 
-- Task có thể giữ DB connection hoặc file descriptors.
-- Task có thể chứa transaction chưa commit.
-- Một số blocking operation không phản hồi interrupt ngay.
-- Hàng nghìn task vẫn có state và dữ liệu giữ trên heap.
-- Việc đặt `Future.cancel(true)` chỉ gửi yêu cầu hủy theo khả năng hỗ trợ của task.
+- Tasks can hold DB connections or file descriptors.
+- Tasks can hold uncommitted transactions.
+- Some blocking operations do not respond immediately to interrupts.
+- Thousands of tasks still retain state and objects on the heap.
+- `Future.cancel(true)` only sends a cancellation signal if the task supports interruption.
 
-Do đó shutdown cần **backpressure, bounded in-flight work, timeout I/O và cleanup** giống như với platform threads.
+Therefore, shutdown still requires **backpressure, bounded in-flight work, I/O timeouts, and cleanup** just like platform threads.
 
-## 19. Logging trong quá trình dừng: cần đủ, không được kéo dài vô hạn
+## 19. Logging During Shutdown: Informative Without Hanging Indefinitely
 
-Những sự kiện nên có log ở mức INFO/WARNING phù hợp:
+Events worth logging at appropriate INFO/WARNING levels:
 
 ```text
 shutdown_requested
@@ -869,146 +869,146 @@ database_pool_closed
 shutdown_completed
 ```
 
-Đừng log stack trace trên mỗi request bị ngắt do drain nếu đó là hành vi dự kiến, nhưng cũng đừng nuốt mọi lỗi cleanup. Một số lỗi có thể cần WARNING cùng mã nguyên nhân.
+Avoid logging full stack traces for every request aborted during draining if that is expected behavior, yet do not silently swallow cleanup errors either. Some errors deserve a WARNING with a reason code.
 
-Nếu ứng dụng có exporter log/metrics gửi qua mạng, cần:
+If your app ships logs or metrics over the network via an exporter:
 
-- Ưu tiên flush **trong deadline tổng**.
-- Không để exporter treo khiến JVM bỏ lỡ grace period.
-- Không kỳ vọng log cuối luôn được gửi thành công khi container bị SIGKILL.
-- Giữ metrics chủ yếu phục vụ monitoring, không phụ thuộc vào `System.out.flush()` để tạo khả năng quan sát hoàn chỉnh.
+- Flush **within the overall deadline**.
+- Never let an unresponsive exporter make the JVM miss its grace period.
+- Never expect final logs to always ship when a container receives `SIGKILL`.
+- Keep metrics focused on monitoring rather than relying on `System.out.flush()` for complete observability.
 
-Ở môi trường nhiều replicas, correlation ID và instance identity giúp liên kết log request trước/sau một lần rollout.
+In multi-replica setups, correlation IDs and instance identities tie together request logs before and after a rollout.
 
-## 20. Quan sát readiness và shutdown bằng metrics
+## 20. Observing Readiness and Shutdown with Metrics
 
-Các metrics hữu ích:
+Useful metrics:
 
-| Metric/đại lượng | Tại sao cần |
+| Metric / Signal | Why It Matters |
 | --- | --- |
-| Current readiness state | Thấy instance nào đang nhận traffic |
-| In-flight request count | Kiểm tra drain có tiến triển không |
-| Request duration histogram | Chọn thời hạn drain đủ cho tail latency |
-| HTTP response errors / timeout | Phát hiện client bị lỗi trong rollout |
-| Queue consumer in-flight/lag | Chọn thời điểm ngừng nhận/ack message |
-| Graceful shutdown duration | Xem khoảng thực tế so với grace |
-| Forced shutdown/cancellation count | Tìm những tác vụ thường vượt thời hạn |
-| Dependency availability/latency | Xác định readiness phụ thuộc điều gì |
-| Container restart/OOMKilled count | Phân biệt shutdown dự kiến với crash |
-| Log exporter errors/drops | Không suy từ thiếu log thành “không có sự kiện” |
+| Current readiness state | Shows which instances are taking traffic |
+| In-flight request count | Confirms whether draining is making progress |
+| Request duration histogram | Guides drain deadline sizing for tail latency |
+| HTTP response errors / timeouts | Detects client failures during rollouts |
+| Queue consumer in-flight/lag | Guides when to stop fetching/acking messages |
+| Graceful shutdown duration | Compares real duration against grace period |
+| Forced shutdown/cancellation count | Spots tasks frequently exceeding deadlines |
+| Dependency availability/latency | Clarifies what readiness depends on |
+| Container restart/OOMKilled count | Distinguishes planned shutdowns from crashes |
+| Log exporter errors/drops | Prevents mistaking missing logs for “no events” |
 
-Với virtual threads, **số lượng thread hiện diện** không phải thước đo duy nhất của sức khỏe; cần nhìn lượng in-flight data, connection pool, hàng đợi và memory. Đôi khi một endpoint `/live` vẫn trả 200 nhưng throughput đã suy giảm do downstream chậm hoặc saturation.
+With virtual threads, **thread count** is not the sole indicator of health; inspect in-flight volume, connection pools, queues, and memory. A `/live` endpoint can still return 200 even as throughput collapses from slow downstreams or saturation.
 
-## 21. Các tình huống kiểm thử quan trọng
+## 21. Important Testing Scenarios
 
-Trước khi tuyên bố graceful deployment hoạt động, kiểm tra **trên cùng cách đóng gói và chạy** sẽ dùng ở production:
+Before declaring graceful deployment ready, test **using the exact packaging and launch method** planned for production:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Ứng dụng vừa start, chưa warmup xong | Readiness 503; liveness/startup theo contract đã chọn |
-| Startup hoàn thành | Readiness chuyển 200 |
-| Dependency bắt buộc tạm mất | Readiness phản ánh đúng policy; không gây restart storm do liveness |
-| Dependency phục hồi | Readiness trở lại 200 nếu chưa draining |
-| Endpoint health gọi dày | Không gây DB query nặng/log flood |
-| Nhận SIGTERM lúc idle | Listener dừng, tài nguyên đóng, process kết thúc trong deadline |
-| Nhận SIGTERM khi `/work` đang chạy | Request trong hạn có cơ hội hoàn tất, task mới bị từ chối |
-| Request chạy dài hơn deadline | Có timeout/cancel/error path rõ, không đợi vô hạn |
-| SIGKILL hoặc OOM kill | Không trông chờ hook; downstream vẫn nhất quán nhờ retry/idempotency |
-| Dừng lặp hoặc lifecycle gọi stop nhiều lần | Không double-close làm crash/chặn vô hạn |
-| Log exporter bị lỗi | Shutdown vẫn hữu hạn, lỗi log được xử lý theo policy |
-| Một Pod đang Terminating khi rollout | Endpoint không nhận regular traffic; capacity Pod khác vẫn đủ |
-| Queue worker dừng giữa transaction | Không ack sai; redelivery/recovery hoạt động |
-| Lỗi trong cleanup | Lỗi được ghi nhận, không làm mất nguyên nhân quan trọng |
+| App just started, warmup incomplete | Readiness 503; liveness/startup match chosen contract |
+| Startup completes | Readiness flips to 200 |
+| Mandatory dependency temporarily lost | Readiness reflects policy; no restart storm from liveness |
+| Dependency recovers | Readiness returns to 200 if not draining |
+| Frequent health endpoint polling | No heavy DB queries or log flooding |
+| Receives SIGTERM while idle | Listener stops, resources close, process exits within deadline |
+| Receives SIGTERM while `/work` runs | In-limit request has a chance to finish, new tasks rejected |
+| Request outlasts deadline | Clear timeout/cancel/error path; never hangs forever |
+| SIGKILL or OOM kill | No reliance on hook; downstream stays consistent via retry/idempotency |
+| Duplicate stop or multiple lifecycle stop calls | No double-close crash or infinite hang |
+| Log exporter fails | Shutdown remains bounded; log errors handled per policy |
+| Pod Terminating during rollout | Endpoint receives no regular traffic; remaining Pods absorb load |
+| Queue worker stops mid-transaction | Does not ack wrongly; redelivery/recovery works |
+| Cleanup failure | Failure logged without masking primary cause |
 
-**Bài demo chỉ mô phỏng** một vài tình huống, nên những mục có database, broker, rollout thực tế cần integration tests bổ sung tương ứng với stack production.
+**The demo only simulates** a small subset of cases, so database, broker, and real rollout paths need additional integration tests tailored to your production stack.
 
-### 21.1. Cách tự kiểm tra demo bằng terminal
+### 21.1. Testing the Demo Manually in a Terminal
 
-Khi demo ở mục 13 đang chạy:
+While the Section 13 demo is running:
 
-1. Gọi `curl -i http://127.0.0.1:8080/live` và `/ready`.
-2. Gọi `/work` rồi gửi tín hiệu TERM trong lúc request đang đợi 2 giây.
-3. Quan sát log `readiness=false`, thời gian `server.stop(10)` chờ và trạng thái client.
-4. Thử nhiều request đồng thời, trong đó một số request lâu hơn giới hạn drain (với biến thể demo đã thay thời lượng) để xem hành vi timeout.
-5. Xác nhận tiến trình thoát và cổng được giải phóng.
+1. Call `curl -i http://127.0.0.1:8080/live` and `/ready`.
+2. Call `/work` and send `TERM` during the 2-second wait.
+3. Observe the `readiness=false` log, the `server.stop(10)` wait, and client behavior.
+4. Send multiple concurrent requests, including some longer than the drain limit (using a modified demo duration) to verify timeout behavior.
+5. Confirm the process exits and the port is released.
 
-Không coi kiểm thử chỉ bằng `Ctrl+C` trên máy phát triển là đủ để xác minh semantics của Docker/Kubernetes; signal forwarding, PID 1, kubelet và ingress routing có thể khác.
+Do not treat `Ctrl+C` testing on a dev machine as proof of Docker/Kubernetes behavior; signal forwarding, PID 1, kubelet, and ingress routing can behave differently.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Sai lầm | Vấn đề | Cách phù hợp |
+| Mistake | Problem | Better Approach |
 | --- | --- | --- |
-| Chỉ dùng `System.out.println` cho mọi sự kiện | Không có log level/policy/context | Dùng logging API và configuration rõ |
-| Log mỗi health probe ở INFO | Log flood do kubelet gọi định kỳ | Chỉ log khi trạng thái đổi hoặc debug giới hạn |
-| Ghi token/password/header nhạy cảm | Rò rỉ dữ liệu | Lọc/sanitize trước khi log |
-| Coi JUL `SimpleFormatter` tạo JSON log | Chỉ định dạng plain text | Dùng structured logging formatter/backend |
-| Coi `System.Logger` luôn dùng một backend cố định | Provider có thể được thay | Kiểm tra logging runtime thực tế |
-| Dùng cùng `/health` kiểm tra DB cho liveness/readiness | Có thể restart storm khi DB outage | Tách health semantics |
-| Gắn liveness vào dependency ngoài | Restart không sửa được dependency | Liveness tập trung tiến trình |
-| Readiness luôn true kể cả đang drain | Pod có thể tiếp tục nhận request | Đổi false khi bắt đầu shutdown |
-| Startup kéo dài nhưng không có startup probe | Liveness có thể restart trước warmup | Cấu hình startup window |
-| Truy vấn DB nặng trong mỗi health check | Probe tự tạo tải | Dùng check nhẹ, timeout/cache |
-| Coi readiness failure là yêu cầu restart | Nhầm với liveness | Phân biệt action của kubelet |
-| Gọi `server.stop(0)` cho mọi deploy | Có thể cắt ngang in-flight requests | Chọn bounded drain delay phù hợp |
-| Quên đóng HTTP exchanges/streams | Rò rỉ kết nối/tài nguyên | `try-with-resources`, đóng exchange |
-| Gọi `executor.close()` trong hook mà không kiểm soát task treo | Có thể vượt grace deadline | `shutdown/awaitTermination/shutdownNow` với timeout |
-| Nghĩ `shutdownNow()` dừng task tức thì | Interruption mang tính hợp tác | Timeout ở I/O và cancel-aware code |
-| Đăng ký nhiều hook phụ thuộc thứ tự | Hook có thể chạy đồng thời | Lifecycle owner điều phối |
-| Dùng shell-form ENTRYPOINT không chuyển signal | Java không nhận TERM đúng cách | Exec-form hoặc wrapper dùng `exec` |
-| Chờ hook hoạt động khi SIGKILL/OOMKilled | Không có orderly shutdown | Idempotency, retry, crash recovery |
-| Đặt `preStop` sleep gần hết grace time | Không còn thời gian drain/cleanup | Lập ngân sách chung, chỉ dùng khi có lý do |
-| Dùng public `/drain` không bảo vệ | Người ngoài có thể dừng traffic của instance | Authentication/authorization/internal control |
-| Ack queue message dù task thất bại | Mất công việc hoặc sai trạng thái | Chỉ ack khi business step hoàn tất |
-| Đóng DB pool trước khi requests đang chạy xong | In-flight requests thất bại | Dừng nhận việc, chờ, sau đó mới đóng dependency |
-| Tin health=200 nghĩa toàn bộ service không có lỗi | Probe có phạm vi hẹp | Theo dõi thêm SLI/metrics/traces |
-| Không thử rollover/termination thật | Lỗi chỉ lộ khi triển khai | Chaos/integration tests với SIGTERM/Pod deletion |
+| Using `System.out.println` for everything | Lacks log levels, policy, and context | Use a logging API and explicit configuration |
+| Logging every health probe at INFO | Log flooding from periodic kubelet polling | Log only state changes or limited debug |
+| Logging tokens/passwords/sensitive headers | Data leak | Filter/sanitize before logging |
+| Assuming JUL `SimpleFormatter` produces JSON | Produces plain text only | Use a structured logging formatter/backend |
+| Assuming `System.Logger` always uses one backend | Provider can be swapped | Verify runtime logging configuration |
+| Using one `/health` hitting DB for liveness & readiness | Restart storms during DB outages | Separate health semantics |
+| Tying liveness to external dependencies | Restarts cannot fix external outages | Keep liveness process-focused |
+| Readiness always true even while draining | Pod keeps receiving requests | Flip to false when shutdown begins |
+| Slow startup without a startup probe | Liveness restarts container before warmup finishes | Configure startup window |
+| Heavy DB query inside every health check | Probes generate load | Use lightweight checks, timeouts/caching |
+| Treating readiness failure as a restart request | Confused with liveness | Distinguish kubelet actions |
+| Calling `server.stop(0)` on every deploy | Abruptly cuts off in-flight requests | Choose a reasonable bounded drain delay |
+| Forgetting to close HTTP exchanges/streams | Connection/resource leaks | `try-with-resources`, close exchanges |
+| Calling `executor.close()` in a hook with hanging tasks | Can exceed grace deadline | `shutdown/awaitTermination/shutdownNow` with timeouts |
+| Assuming `shutdownNow()` stops tasks instantly | Interruption is cooperative | Use I/O timeouts and cancel-aware code |
+| Registering multiple order-dependent hooks | Hooks may run concurrently | Coordinate via one lifecycle owner |
+| Shell-form ENTRYPOINT without signal forwarding | Java does not receive TERM properly | Exec-form or wrapper ending with `exec` |
+| Expecting hooks to run on SIGKILL/OOMKilled | No orderly shutdown occurs | Idempotency, retries, crash recovery |
+| Setting `preStop` sleep close to full grace period | Leaves no time for drain/cleanup | Budget total time, use only with justification |
+| Exposing an unprotected public `/drain` | Outsiders can take instances offline | Require auth/authz or internal-only control |
+| Acking queue messages even when tasks fail | Lost work or corrupt state | Ack only after business step succeeds |
+| Closing DB pool before active requests finish | In-flight requests fail | Stop admitting work, wait, then close dependencies |
+| Believing health=200 means zero service errors | Probes have narrow scope | Also track SLIs/metrics/traces |
+| Never testing real rollovers/terminations | Bugs surface only in production | Run chaos/integration tests with SIGTERM/Pod deletion |
 
-## 23. Checklist khi đưa Java 27 service lên production
+## 23. Production Readiness Checklist for Java 27 Services
 
-1. **Phân biệt startup, ready và alive chưa?** Mỗi trạng thái có contract rõ.
-2. **Các endpoint health có trả nhanh không?** Không truy vấn nặng hoặc tiết lộ secrets.
-3. **Probe paths/ports trong manifest khớp ứng dụng chưa?**
-4. **Liveness có tránh dependency ngoài gây restart storm không?**
-5. **Readiness có trở thành false khi chưa sẵn sàng và đang shutdown không?**
-6. **Signal TERM có đến được Java process không?** Xác nhận PID 1 và ENTRYPOINT.
-7. **Shutdown hook/lifecycle chỉ có một owner điều phối không?**
-8. **Ngừng nhận việc mới trước khi đóng dependencies chưa?**
-9. **Thời hạn drain có căn cứ từ tail latency và workload không?**
-10. **Grace period tính cả preStop và cleanup chưa?**
-11. **HTTP, executor, database pool, broker, telemetry exporter đóng đúng thứ tự chưa?**
-12. **Có timeout thật ở network/database/broker không?**
-13. **Có idempotency/retry cho trường hợp SIGKILL hoặc mất response không?**
-14. **Logging level và output stdout/stderr được cấu hình đúng chưa?**
-15. **Có correlation ID/trace ID nếu cần không?** Và không log dữ liệu nhạy cảm?
-16. **Có metrics in-flight, shutdown duration và forced cancellation không?**
-17. **Custom runtime image có đủ module JDK cần dùng không?**
-18. **Framework có lifecycle hook riêng không?** Tránh tự đăng ký shutdown hai lần cho cùng resource.
-19. **Đã thử tải rồi xóa Pod khi còn in-flight requests chưa?**
-20. **Đã kiểm tra endpoint routing khi rollout nhiều replicas chưa?**
-21. **Có chính sách retention của logs, metrics, traces không?**
-22. **Đã thử các đường lỗi khó: dependency outage, OOM kill, SIGKILL, cleanup failure chưa?**
+1. **Are startup, ready, and alive separated?** Each state has a clear contract.
+2. **Do health endpoints respond fast?** No heavy queries or leaked secrets.
+3. **Do manifest probe paths/ports match the app?**
+4. **Does liveness avoid external dependencies that cause restart storms?**
+5. **Does readiness flip to false when unready or shutting down?**
+6. **Does `TERM` reach the Java process?** Verify PID 1 and ENTRYPOINT.
+7. **Does a single lifecycle owner coordinate shutdown?**
+8. **Does the app stop admitting new work before closing dependencies?**
+9. **Is the drain deadline grounded in tail latency and workload?**
+10. **Does the grace period budget both `preStop` and cleanup?**
+11. **Do HTTP, executors, DB pools, brokers, and telemetry exporters close in order?**
+12. **Are real timeouts set on network/database/broker calls?**
+13. **Are idempotency and retries in place for `SIGKILL` or lost responses?**
+14. **Are logging levels and stdout/stderr outputs configured properly?**
+15. **Are correlation/trace IDs included where needed—without logging sensitive data?**
+16. **Are in-flight, shutdown duration, and forced cancellation metrics tracked?**
+17. **Does any custom runtime image include all needed JDK modules?**
+18. **Does your framework provide its own lifecycle hooks?** Avoid registering duplicate shutdown for the same resource.
+19. **Have you tested deleting Pods under load with in-flight requests?**
+20. **Have you verified endpoint routing during multi-replica rollouts?**
+21. **Are log, metric, and trace retention policies defined?**
+22. **Have you tested hard failure paths: dependency outage, OOM kill, SIGKILL, cleanup failure?**
 
-**Ghi nhớ:** Trong Java 27, **logging** giúp quan sát, **health checks** điều phối lưu lượng và quyết định restart, còn **graceful shutdown** bảo vệ các tác vụ đang chạy khi deployment thay đổi. Ba cơ chế chỉ có ý nghĩa khi chúng chia sẻ một lifecycle nhất quán và có **deadline**. Khi không thể hoàn tất trong deadline, hệ thống phải có **khả năng retry/idempotency** chứ không chỉ trông chờ vào shutdown hook.
+**Key takeaway:** In Java 27, **logging** gives visibility, **health checks** control traffic routing and restarts, and **graceful shutdown** protects active work during deployment changes. These three mechanisms only pay off when unified under a single lifecycle with **explicit deadlines**. When work cannot finish within the deadline, the system must rely on **retries and idempotency**, not shutdown hooks alone.
 
-## 24. Tài liệu tham khảo chính thức và liên quan
+## 24. Official and Related References
 
 ### 24.1. Java SE 27 / JDK 27
 
-- [`System.Logger` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.Logger.html): logging facade của nền tảng Java.
-- [`java.util.logging.Logger` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/Logger.html): log levels, logger hierarchy và phát log records.
-- [`ConsoleHandler` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/ConsoleHandler.html): ghi log ra `System.err` và cấu hình handler.
-- [`SimpleFormatter` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/SimpleFormatter.html): text log format và `java.util.logging.SimpleFormatter.format`.
-- [`LogManager` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/LogManager.html): cấu hình JUL bằng file properties.
-- [`Runtime.addShutdownHook` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.html#addShutdownHook(java.lang.Thread)): chu trình orderly shutdown và hạn chế shutdown hooks.
+- [`System.Logger` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.Logger.html): Java platform logging facade.
+- [`java.util.logging.Logger` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/Logger.html): log levels, logger hierarchy, and publishing log records.
+- [`ConsoleHandler` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/ConsoleHandler.html): writing logs to `System.err` and handler config.
+- [`SimpleFormatter` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/SimpleFormatter.html): text log format and `java.util.logging.SimpleFormatter.format`.
+- [`LogManager` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.logging/java/util/logging/LogManager.html): configuring JUL via properties files.
+- [`Runtime.addShutdownHook` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.html#addShutdownHook(java.lang.Thread)): orderly shutdown sequence and hook restrictions.
 - [`HttpServer` — Java SE 27 API, module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `setExecutor`, `start`, `stop(int delay)`.
-- [`HttpExchange` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): HTTP response, `sendResponseHeaders`, đóng exchange/streams.
-- [`ExecutorService` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle, shutdown và `awaitTermination`.
+- [`HttpExchange` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): HTTP responses, `sendResponseHeaders`, closing exchanges/streams.
+- [`ExecutorService` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle, shutdown, and `awaitTermination`.
 - [`Executors` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor`.
 
-### 24.2. Container và điều phối triển khai
+### 24.2. Containers and Deployment Orchestration
 
-- [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): các loại probe và ảnh hưởng đến restart/routing.
-- [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): cấu hình HTTP probes và ngưỡng đánh giá.
-- [Kubernetes — Termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): grace period, preStop, TERM/KILL và EndpointSlice terminating state.
-- [Kubernetes — Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/): quy tắc gọi preStop, thời gian và termination signal.
-- [Docker — Dockerfile reference: ENTRYPOINT](https://docs.docker.com/reference/dockerfile/#entrypoint): exec-form và shell-form, tác động tới signal forwarding.
+- [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): probe types and effects on restarts/routing.
+- [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): configuring HTTP probes and evaluation thresholds.
+- [Kubernetes — Termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/): grace period, preStop, TERM/KILL, and EndpointSlice terminating state.
+- [Kubernetes — Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/): `preStop` invocation rules, timing, and termination signals.
+- [Docker — Dockerfile reference: ENTRYPOINT](https://docs.docker.com/reference/dockerfile/#entrypoint): exec-form vs shell-form and impact on signal forwarding.

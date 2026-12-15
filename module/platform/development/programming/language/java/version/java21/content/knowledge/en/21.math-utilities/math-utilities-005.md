@@ -1,14 +1,14 @@
-# Lựa chọn nguồn ngẫu nhiên cho kiểm thử có thể lặp lại
+# Choosing Random Sources for Repeatable Testing
 
-Kiểm thử có thể lặp lại cần tạo cùng dữ liệu ngẫu nhiên khi chạy lại với cùng cấu hình. Trong Java 21, có thể dùng API `RandomGenerator` để truyền nguồn ngẫu nhiên vào mã cần kiểm thử, và dùng `RandomGeneratorFactory` để chọn thuật toán cụ thể. Khi kết hợp thuật toán được chọn rõ ràng với seed được ghi nhận, nhóm phát triển có thể tái tạo một tình huống lỗi thay vì phải đoán dữ liệu đã xuất hiện trong lần chạy trước.
+Repeatable testing requires generating the same random data when rerun with the same configuration. In Java 21, you can use the `RandomGenerator` API to pass a random source into the code under test, and use `RandomGeneratorFactory` to select a specific algorithm. By combining an explicitly chosen algorithm with a recorded seed, a development team can reproduce a failing scenario instead of guessing what data appeared in the previous run.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), mục tiêu không chỉ là tạo số ngẫu nhiên mà còn kiểm soát được nguồn tạo số, seed, thứ tự gọi và cách chia nguồn cho các tác vụ song song. Một nguồn ngẫu nhiên ẩn trong `Math.random()` hoặc `ThreadLocalRandom.current()` không phù hợp khi cần tái hiện chính xác dữ liệu kiểm thử.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), the goal is not merely generating random numbers, but also controlling the number source, seed, call order, and how sources are partitioned across parallel tasks. A hidden random source inside `Math.random()` or `ThreadLocalRandom.current()` is unsuitable when exact test data needs to be reproduced.
 
-## RandomGenerator và RandomGeneratorFactory
+## RandomGenerator and RandomGeneratorFactory
 
-Java 17 đã bổ sung package `java.util.random`; Java 21 tiếp tục hỗ trợ các API này. `RandomGenerator` là interface chung cho các bộ sinh giá trị giả ngẫu nhiên. Nó cung cấp các phương thức như `nextInt()`, `nextLong()`, `nextDouble()` và các overload nhận khoảng giá trị.
+Java 17 introduced the `java.util.random` package; Java 21 continues to support these APIs. `RandomGenerator` is the common interface for pseudo-random value generators. It provides methods such as `nextInt()`, `nextLong()`, `nextDouble()`, and overloads that accept value bounds.
 
-`RandomGeneratorFactory` giúp chọn và tạo generator theo tên thuật toán. Ví dụ, JDK 21 cung cấp thuật toán `L64X128MixRandom` thuộc nhóm LXM:
+`RandomGeneratorFactory` helps select and create generators by algorithm name. For example, JDK 21 provides the `L64X128MixRandom` algorithm from the LXM family:
 
 ```java
 import java.util.random.RandomGenerator;
@@ -25,9 +25,9 @@ System.out.println(random.nextInt(1, 101));
 System.out.println(random.nextDouble(0.0, 1.0));
 ```
 
-`factory.create(seed)` tạo generator bắt đầu từ seed đã chọn. Với `nextInt(origin, bound)`, cận dưới được bao gồm còn cận trên bị loại trừ; vì vậy `nextInt(1, 101)` tạo số từ 1 đến 100. Cách gọi có khoảng giúp thể hiện rõ miền dữ liệu cần kiểm thử.
+`factory.create(seed)` creates a generator starting from the chosen seed. For `nextInt(origin, bound)`, the lower bound is inclusive and the upper bound is exclusive; thus `nextInt(1, 101)` produces numbers from 1 to 100. Range-based calls clearly express the data domain being tested.
 
-Nếu tên thuật toán không có trong runtime đang dùng, `RandomGeneratorFactory.of()` sẽ báo lỗi thay vì âm thầm chọn một thuật toán khác. Có thể liệt kê những thuật toán runtime cung cấp:
+If the algorithm name does not exist in the current runtime, `RandomGeneratorFactory.of()` throws an error instead of silently picking another algorithm. You can list the algorithms provided by the runtime:
 
 ```java
 RandomGeneratorFactory.all()
@@ -36,11 +36,11 @@ RandomGeneratorFactory.all()
         .forEach(System.out::println);
 ```
 
-Việc chọn tên tường minh giúp tránh phụ thuộc vào generator mặc định của runtime. `RandomGenerator.getDefault()` tiện cho trường hợp không cần kiểm soát thuật toán, nhưng không phải lựa chọn tốt khi cần tái hiện chuỗi số qua nhiều lần chạy.
+Choosing an explicit name avoids depending on the runtime's default generator. `RandomGenerator.getDefault()` is convenient when algorithm control is unnecessary, but it is not a good choice when you need to reproduce a number sequence across multiple runs.
 
-## Seed, thuật toán và thứ tự gọi quyết định chuỗi số
+## Seed, Algorithm, and Call Order Determine the Number Sequence
 
-Với một generator giả ngẫu nhiên, seed khởi tạo trạng thái ban đầu. Khi dùng cùng thuật toán, cùng seed và cùng thứ tự gọi các phương thức sinh số, generator tạo lại cùng chuỗi kết quả theo hợp đồng của thuật toán và implementation đó.
+For a pseudo-random generator, the seed initializes the internal starting state. When using the same algorithm, the same seed, and the same call order of generation methods, the generator reproduces the same result sequence according to the contract of that algorithm and implementation.
 
 ```java
 static void printScenario(long seed) {
@@ -59,25 +59,25 @@ static void printScenario(long seed) {
 public static void main(String[] args) {
     long seed = 0x5EED_2021L;
     printScenario(seed);
-    printScenario(seed); // Cùng thuật toán, seed và thứ tự gọi nên cho cùng kết quả.
+    printScenario(seed); // Same algorithm, seed, and call order, so it yields the same result.
 }
 ```
 
-Nếu thêm một lời gọi `nextInt()` ở đầu phương thức, các giá trị được sinh sau đó sẽ dịch chuyển trong chuỗi. Vì vậy, khi tái hiện lỗi, cần giữ cả seed lẫn phiên bản logic tạo dữ liệu hoặc ghi lại input đã sinh. Seed một mình không đủ nếu thứ tự gọi đã thay đổi.
+If another `nextInt()` call is inserted at the beginning of the method, all subsequently generated values shift in the sequence. Therefore, when reproducing a bug, you must preserve both the seed and the version of the data-generation logic, or record the generated inputs directly. The seed alone is insufficient if the call order has changed.
 
-Đối với các bài kiểm thử cần tái hiện qua nhiều môi trường, hãy ghi nhận tối thiểu:
+For tests that must be reproduced across multiple environments, record at least:
 
-- Tên thuật toán, ví dụ `L64X128MixRandom`.
-- Seed đầy đủ, không cắt ngắn hoặc chỉ ghi một phần.
-- Phiên bản JDK và môi trường chạy khi cần tái hiện chính xác giữa các runtime.
-- Phiên bản hoặc commit của mã tạo dữ liệu và thứ tự các thao tác sinh số.
-- Input thực tế đã gây lỗi nếu chi phí lưu trữ cho phép.
+- The algorithm name, for example `L64X128MixRandom`.
+- The full seed, without truncating or recording only part of it.
+- The JDK version and execution environment when exact reproduction across runtimes is needed.
+- The version or commit of the data-generation code and the sequence of generation calls.
+- The actual input that triggered the failure, if storage cost permits.
 
-Tên thuật toán tường minh tránh việc thay đổi generator mặc định, nhưng không nên mặc định rằng mọi provider hoặc mọi phiên bản JDK đều có cùng tập thuật toán. Nếu yêu cầu tái hiện bit-for-bit qua các bản runtime, cần cố định môi trường đã xác nhận hoặc chọn API có bảo đảm chuỗi được đặc tả phù hợp với yêu cầu. `java.util.Random` có cam kết đặc tả về chuỗi kết quả khi dùng cùng seed và cùng chuỗi lời gọi, nên vẫn là lựa chọn hợp lệ khi đặc tính đó quan trọng hơn các đặc điểm của generator mới.
+An explicit algorithm name avoids changes to the default generator, though you should not assume every provider or JDK version ships the exact same set of algorithms. If bit-for-bit reproduction across runtime versions is required, pin a verified environment or choose an API whose sequence guarantees match the requirement. `java.util.Random` has a specified guarantee on its output sequence when given the same seed and call sequence, so it remains a valid choice when that property outweighs the characteristics of newer generators.
 
-## Truyền generator vào mã cần kiểm thử
+## Injecting the Generator into Code Under Test
 
-Không nên để hàm nghiệp vụ tự gọi `Math.random()` hoặc tự tạo generator mới ở bên trong. Hãy nhận `RandomGenerator` qua tham số để test có thể kiểm soát nguồn ngẫu nhiên:
+Business functions should not call `Math.random()` internally or instantiate a new generator inside themselves. Accept `RandomGenerator` as a parameter so tests can control the random source:
 
 ```java
 import java.util.random.RandomGenerator;
@@ -91,7 +91,7 @@ static OrderInput generateOrderInput(RandomGenerator random) {
 }
 ```
 
-Test quyết định thuật toán và seed ở ranh giới tạo dữ liệu:
+The test chooses the algorithm and seed at the data-generation boundary:
 
 ```java
 import java.util.random.RandomGenerator;
@@ -103,21 +103,21 @@ RandomGenerator random = RandomGeneratorFactory
         .create(seed);
 
 OrderInput input = generateOrderInput(random);
-// Gọi logic cần kiểm thử với input đã được tạo có thể lặp lại.
+// Invoke the logic under test with repeatably generated input.
 ```
 
-Cách truyền dependency này có một số lợi ích:
+Passing this dependency offers several benefits:
 
-- Test có thể tái tạo dữ liệu bằng seed đã biết.
-- Cùng logic nghiệp vụ có thể được kiểm thử với nhiều seed khác nhau.
-- Có thể dùng generator giả hoặc generator chuyên biệt trong các test cần kiểm soát chặt.
-- Mã nghiệp vụ không phụ thuộc vào một nguồn ngẫu nhiên toàn cục.
+- Tests can recreate data using a known seed.
+- The same business logic can be tested with many different seeds.
+- Fake or specialized generators can be used in tests that require strict control.
+- Business code does not depend on a global random source.
 
-Với test đơn vị, nên tạo generator mới cho từng test case hoặc từng kịch bản để thứ tự chạy test không làm thay đổi dữ liệu của test khác. Nếu chia sẻ một generator mutable toàn cục, một test chạy trước có thể tiêu thụ một số giá trị và làm test chạy sau nhận chuỗi khác.
+In unit tests, create a fresh generator for each test case or scenario so test execution order does not alter the data seen by other tests. Sharing a global mutable generator lets an earlier test consume values and cause a later test to receive a different sequence.
 
-## Ghi lại seed để tái hiện lỗi
+## Recording the Seed to Reproduce Failures
 
-Khi chạy nhiều kịch bản ngẫu nhiên, hãy ghi seed cùng thông tin test. Nếu một input làm test thất bại, có thể chạy lại đúng kịch bản đó:
+When running many random scenarios, log the seed alongside test information. If an input causes a test failure, you can rerun that exact scenario:
 
 ```java
 static void runScenario(long seed) {
@@ -136,13 +136,13 @@ public static void main(String[] args) {
 }
 ```
 
-Khi CI báo lỗi, lưu giá trị `test.seed` trong log. Có thể chạy lại bằng tham số JVM tương ứng, chẳng hạn `-Dtest.seed=2021`. Với test framework, nên đưa seed vào message của assertion hoặc report để người phát triển có thể copy lại kịch bản.
+When CI reports a failure, preserve the `test.seed` value in the logs. You can rerun with the corresponding JVM argument, such as `-Dtest.seed=2021`. In test frameworks, include the seed in assertion messages or reports so developers can easily copy and replay the scenario.
 
-Seed cố định làm cho một kịch bản có thể lặp lại, nhưng không tự động bảo đảm test bao phủ đủ trường hợp. Nên chạy một seed mặc định ổn định trong CI để phát hiện regression, đồng thời có thể chạy thêm một tập seed thay đổi theo lịch hoặc theo job riêng để mở rộng phạm vi dữ liệu. Khi job ngẫu nhiên thất bại, luôn lưu seed để biến lỗi ngẫu nhiên thành test tái hiện được.
+A fixed seed makes a scenario repeatable, but does not by itself guarantee adequate test coverage. Run a stable default seed in CI to detect regressions, while optionally running an additional set of varying seeds on a schedule or separate job to broaden data coverage. When a randomized job fails, always save the seed to turn a random failure into a reproducible test.
 
-## Dùng SplittableRandom khi cần các luồng ngẫu nhiên độc lập
+## Using SplittableRandom When Independent Random Streams Are Needed
 
-`SplittableRandom` triển khai `RandomGenerator.SplittableGenerator` và hỗ trợ tạo generator con bằng `split()`. Cách này hữu ích khi cần chia dữ liệu ngẫu nhiên cho nhiều nhánh xử lý hoặc worker mà không chia sẻ một generator mutable giữa các thread.
+`SplittableRandom` implements `RandomGenerator.SplittableGenerator` and supports creating child generators via `split()`. This is useful when distributing random data across multiple execution branches or workers without sharing a mutable generator across threads.
 
 ```java
 import java.util.SplittableRandom;
@@ -157,17 +157,17 @@ int valueA = workerA.nextInt(1, 1_001);
 int valueB = workerB.nextInt(1, 1_001);
 ```
 
-Nếu tạo các generator con theo cùng một thứ tự từ cùng master seed, cây chia generator có thể được tái tạo. Mỗi worker có trạng thái riêng, nên thứ tự scheduler chạy worker A hay B không làm thay đổi chuỗi số nội bộ của worker còn lại.
+If child generators are created in the same order from the same master seed, the generator split tree can be reproduced. Each worker has its own state, so the order in which the scheduler runs worker A or B does not alter the internal number sequence of the other worker.
 
-Điều kiện quan trọng là việc phân chia phải ổn định. Nếu các worker tự cạnh tranh gọi `split()` trên cùng root theo thứ tự không xác định, generator con nào nhận nhánh nào có thể thay đổi theo lịch thực thi. Hãy tạo hoặc gán generator con theo thứ tự xác định trước khi chạy song song, hoặc dùng seed riêng được tính từ ID ổn định của từng test case.
+The critical condition is that splitting must be deterministic. If workers race to call `split()` on the same root in an unspecified order, which child generator receives which branch can change depending on execution scheduling. Create or assign child generators in a deterministic order before running in parallel, or derive separate seeds from a stable ID for each test case.
 
-`SplittableRandom` không được thiết kế để nhiều thread cùng gọi trên một instance. Không chia sẻ `root`, `workerA` hoặc `workerB` cho nhiều thread cùng sửa trạng thái. Mỗi worker nên sở hữu generator riêng.
+`SplittableRandom` is not designed for concurrent calls from multiple threads on a single instance. Do not share `root`, `workerA`, or `workerB` across multiple threads mutating state simultaneously. Each worker should own its own generator.
 
-## Tái hiện test song song mà không phụ thuộc lịch chạy
+## Reproducing Parallel Tests Independent of Scheduling
 
-Một nguồn ngẫu nhiên dùng chung cho nhiều worker có thể làm kết quả phụ thuộc thứ tự gọi. Ví dụ, nếu worker A và B cùng gọi `nextInt()` trên một generator chia sẻ, worker nào lấy giá trị trước phụ thuộc scheduler. Dù seed ban đầu giống nhau, dữ liệu gán cho từng worker có thể khác giữa các lần chạy.
+A single random source shared among multiple workers can make results depend on call order. For example, if workers A and B both call `nextInt()` on a shared generator, which worker obtains a value first depends on the scheduler. Even with the same initial seed, data assigned to each worker can differ between runs.
 
-Hãy cấp generator riêng cho từng test case theo một quy tắc ổn định:
+Assign a separate generator to each test case using a stable rule:
 
 ```java
 long masterSeed = 2021L;
@@ -175,48 +175,48 @@ long masterSeed = 2021L;
 SplittableRandom root = new SplittableRandom(masterSeed);
 SplittableRandom[] randoms = new SplittableRandom[3];
 
-// Tạo và gán generator theo thứ tự cố định trước khi chạy song song.
+// Create and assign generators in a fixed order before running in parallel.
 for (int i = 0; i < randoms.length; i++) {
     randoms[i] = root.split();
 }
 
-// Mỗi worker chỉ sử dụng generator đã được cấp riêng.
+// Each worker uses only its own assigned generator.
 ```
 
-Nếu test case được nhận diện bằng ID ổn định, có thể thiết kế hàm chuyển ID thành seed riêng bằng một phép trộn số nguyên được định nghĩa và kiểm thử rõ ràng. Tránh dùng `String.hashCode()` như một định danh duy nhất vì có thể xảy ra collision. Dù dùng splitting hay seed riêng, cần giữ ổn định cách ánh xạ test case sang generator để có thể tái hiện đúng lỗi.
+If test cases are identified by a stable ID, you can design a function that turns an ID into an individual seed using a well-defined and tested integer mixing operation. Avoid using `String.hashCode()` as a sole identifier because collisions can occur. Whether using splitting or per-case seeds, keep the mapping from test case to generator stable so failures can be reproduced accurately.
 
-## So sánh các nguồn ngẫu nhiên thường gặp
+## Comparing Common Random Sources
 
-| Nguồn | Có kiểm soát seed cho test không? | Phù hợp với kiểm thử có thể lặp lại? | Ghi chú |
+| Source | Seed control for tests? | Suitable for repeatable testing? | Notes |
 | --- | --- | --- | --- |
-| `RandomGenerator` được tạo từ `RandomGeneratorFactory` với thuật toán và seed rõ ràng | Có | Có | Phù hợp khi muốn chọn thuật toán cụ thể và inject qua interface |
-| `Random` | Có | Có | Chuỗi được đặc tả ổn định với cùng seed và cùng chuỗi lời gọi; vẫn là API hợp lệ |
-| `SplittableRandom` | Có | Có | Hữu ích khi chia generator cho các nhánh hoặc worker độc lập; không dùng chung một instance đồng thời |
-| `ThreadLocalRandom.current()` | Không có API seed được hỗ trợ cho ứng dụng | Không phù hợp | Tối ưu cho random theo thread, không dành cho replay bằng seed |
-| `Math.random()` | Không có seed được truyền từ ứng dụng | Không phù hợp | Nguồn toàn cục tiện dụng, khó kiểm soát trong test |
-| `SecureRandom` | Có thể cấu hình provider/seed, nhưng mục tiêu là bảo mật | Thường không phù hợp | Dành cho giá trị bảo mật; không biến nó thành generator test xác định bằng cách tự seed tùy tiện |
+| `RandomGenerator` created via `RandomGeneratorFactory` with explicit algorithm and seed | Yes | Yes | Suitable when you want to pick a specific algorithm and inject via interface |
+| `Random` | Yes | Yes | Output sequence is specified to be stable for the same seed and call sequence; remains a valid API |
+| `SplittableRandom` | Yes | Yes | Useful when splitting generators for independent branches or workers; do not share one instance concurrently |
+| `ThreadLocalRandom.current()` | No supported application seeding API | Not suitable | Optimized for per-thread randomness, not for seed-based replay |
+| `Math.random()` | No seed passed by application | Not suitable | Convenient global source, hard to control in tests |
+| `SecureRandom` | Provider/seed can be configured, but goal is security | Usually not suitable | Intended for security values; do not turn it into a deterministic test generator by arbitrarily seeding it |
 
-Không dùng generator giả ngẫu nhiên như `Random`, LXM hoặc `SplittableRandom` để tạo token bảo mật, mật khẩu, khóa hoặc nonce cần tính không thể đoán. Với mục đích bảo mật, dùng `SecureRandom` và không cố làm chuỗi của nó có thể dự đoán để tiện kiểm thử. Test nên mock hoặc inject ranh giới tạo giá trị bảo mật thay vì làm yếu nguồn entropy của production.
+Do not use pseudo-random generators such as `Random`, LXM, or `SplittableRandom` to generate security tokens, passwords, keys, or nonces requiring unpredictability. For security purposes, use `SecureRandom` and do not attempt to make its sequence predictable for testing convenience. Tests should mock or inject the security-value generation boundary rather than weakening production entropy sources.
 
-## Vì sao ThreadLocalRandom và Math.random không phù hợp cho replay?
+## Why ThreadLocalRandom and Math.random Are Unsuitable for Replay
 
-`ThreadLocalRandom.current()` cung cấp generator gắn với thread hiện tại, hữu ích khi nhiều thread cần số ngẫu nhiên mà không tranh chấp một generator dùng chung. Tuy nhiên, API không cho ứng dụng đặt seed để tái tạo chuỗi theo ý muốn. `setSeed()` không phải cơ chế được hỗ trợ cho `ThreadLocalRandom` và có thể ném `UnsupportedOperationException`.
+`ThreadLocalRandom.current()` provides a generator bound to the current thread, useful when many threads need random numbers without contending on a shared generator. However, the API does not let applications set a seed to replay a sequence on demand. `setSeed()` is not a supported mechanism for `ThreadLocalRandom` and can throw `UnsupportedOperationException`.
 
-`Math.random()` trả về một giá trị `double` giả ngẫu nhiên trong khoảng từ 0.0 đến nhỏ hơn 1.0, nhưng không cho phép caller truyền seed hoặc chọn thuật toán. Nó tiện cho ví dụ đơn giản, nhưng che giấu dependency và làm việc tái hiện dữ liệu test khó hơn.
+`Math.random()` returns a pseudo-random `double` value from 0.0 up to less than 1.0, but does not allow callers to pass a seed or pick an algorithm. It is convenient for simple examples, but hides dependencies and makes reproducing test data harder.
 
-Trong kiểm thử, hãy thay hai nguồn này bằng một `RandomGenerator` được truyền vào từ bên ngoài. Nếu production cần `ThreadLocalRandom` để tối ưu, có thể giữ lựa chọn đó ở composition root hoặc adapter; phần logic tạo dữ liệu nên phụ thuộc vào interface để test có thể cung cấp generator seeded.
+In testing, replace both sources with an externally passed `RandomGenerator`. If production needs `ThreadLocalRandom` for optimization, keep that choice at the composition root or adapter; data-generation logic should depend on the interface so tests can supply a seeded generator.
 
-## Chọn thuật toán theo mục tiêu
+## Choosing an Algorithm by Goal
 
-Không phải thuật toán ngẫu nhiên nào cũng có cùng đặc tính. Khi dùng `RandomGeneratorFactory`, hãy cân nhắc:
+Not every random algorithm shares the same properties. When using `RandomGeneratorFactory`, consider:
 
-- **Khả năng tái hiện:** thuật toán phải được chọn rõ, seed phải được lưu và runtime phải cung cấp đúng thuật toán đó.
-- **Tốc độ và throughput:** benchmark trong workload thật nếu sinh số là phần đáng kể của thời gian chạy.
-- **Chia generator:** chọn generator có khả năng split khi cần tạo nhiều luồng số độc lập cho tác vụ song song.
-- **Chất lượng thống kê:** dùng generator được thiết kế cho mục tiêu mô phỏng/kiểm thử; không tự viết thuật toán đơn giản nếu chưa hiểu đặc tính thống kê.
-- **Bảo mật:** nếu giá trị cần không thể dự đoán, dùng `SecureRandom`, không dùng PRNG thông thường.
+- **Reproducibility:** the algorithm must be explicitly chosen, the seed must be recorded, and the runtime must provide that exact algorithm.
+- **Speed and throughput:** benchmark under real workloads if number generation accounts for a significant share of runtime.
+- **Generator splitting:** choose a splittable generator when you need to create multiple independent number streams for parallel tasks.
+- **Statistical quality:** use a generator designed for simulation/testing; do not write simple custom algorithms without understanding their statistical properties.
+- **Security:** if values must be unpredictable, use `SecureRandom`, not an ordinary PRNG.
 
-Có thể kiểm tra khả năng của factory trước khi tạo generator:
+You can inspect factory capabilities before instantiating a generator:
 
 ```java
 RandomGeneratorFactory.all().forEach(factory ->
@@ -226,17 +226,17 @@ RandomGeneratorFactory.all().forEach(factory ->
                 factory.isSplittable()));
 ```
 
-Các metadata này giúp khám phá generator do runtime cung cấp. Đừng chọn thuật toán chỉ dựa trên một thuộc tính; hãy đọc tài liệu của thuật toán và benchmark theo nhu cầu.
+This metadata helps discover generators provided by the runtime. Do not pick an algorithm based on a single attribute alone; read the algorithm documentation and benchmark according to your needs.
 
-## Quy trình thiết kế nguồn random cho test
+## Workflow for Designing Random Sources for Tests
 
-1. **Xác định yêu cầu replay.** Test chỉ cần lặp lại trong cùng lần chạy, qua nhiều lần chạy cùng JDK hay cả qua các môi trường/JDK khác nhau?
-2. **Chọn thuật toán tường minh.** Dùng `RandomGeneratorFactory.of(name)` thay vì dựa vào default nếu cần kiểm soát generator.
-3. **Cấp seed tại ranh giới test.** Không tạo nguồn ngẫu nhiên ẩn trong logic nghiệp vụ; truyền `RandomGenerator` qua tham số hoặc dependency.
-4. **Ghi nhận seed và môi trường.** Lưu thuật toán, seed, phiên bản JDK và mã tạo dữ liệu khi cần replay chính xác.
-5. **Giữ thứ tự gọi ổn định.** Cùng seed nhưng thay đổi thứ tự gọi sẽ thay đổi dữ liệu được gán cho từng bước.
-6. **Tách generator khi chạy song song.** Dùng `SplittableRandom.split()` hoặc seed riêng được gán theo ID ổn định; không chia sẻ một generator mutable giữa worker.
-7. **Lưu input gây lỗi.** Khi test thất bại, lưu seed và tốt nhất là input đã sinh để tái hiện ngay cả khi thuật toán tạo dữ liệu thay đổi về sau.
-8. **Tách mục tiêu bảo mật.** Dùng `SecureRandom` cho dữ liệu cần bảo mật; không dùng PRNG xác định để tạo secret production.
+1. **Define replay requirements.** Does the test only need to repeat within the same run, across multiple runs on the same JDK, or across different environments/JDKs?
+2. **Choose the algorithm explicitly.** Use `RandomGeneratorFactory.of(name)` instead of relying on the default when generator control is required.
+3. **Supply the seed at the test boundary.** Do not create hidden random sources inside business logic; pass `RandomGenerator` as a parameter or dependency.
+4. **Record the seed and environment.** Save the algorithm, seed, JDK version, and data-generation code version when exact replay is needed.
+5. **Keep call order stable.** With the same seed, changing call order alters the data assigned to each step.
+6. **Separate generators in parallel runs.** Use `SplittableRandom.split()` or per-task seeds derived from stable IDs; never share one mutable generator among workers.
+7. **Save failing inputs.** When a test fails, save the seed and ideally the generated input so it can be reproduced even if the data-generation algorithm later changes.
+8. **Separate security goals.** Use `SecureRandom` for security-sensitive data; never use deterministic PRNGs to generate production secrets.
 
-Nguồn random có thể lặp lại giúp kiểm thử ngẫu nhiên trở nên có thể tái hiện và dễ điều tra. Trong Java 21, `RandomGenerator` cùng `RandomGeneratorFactory` cho phép chọn thuật toán và seed rõ ràng, còn `SplittableRandom` hỗ trợ chia nguồn cho các worker độc lập. Hãy inject generator, giữ ổn định thứ tự gọi, ghi lại seed và runtime, đồng thời lưu input gây lỗi để việc replay không phụ thuộc hoàn toàn vào cách sinh dữ liệu ở lần chạy sau.
+Repeatable random sources make randomized testing reproducible and easy to investigate. In Java 21, `RandomGenerator` and `RandomGeneratorFactory` enable explicit selection of algorithms and seeds, while `SplittableRandom` supports splitting streams for independent workers. Inject the generator, keep call order stable, log the seed and runtime, and save failing inputs so replay does not depend entirely on how future runs generate data.

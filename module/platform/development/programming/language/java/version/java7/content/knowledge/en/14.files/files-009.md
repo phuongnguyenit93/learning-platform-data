@@ -1,38 +1,38 @@
-# Di chuyển nguyên tử bằng `Files.move` và xử lý `AtomicMoveNotSupportedException`
+# Atomic Moves with `Files.move` and Handling `AtomicMoveNotSupportedException`
 
-> **Chủ đề:** `java.nio.file.Files.move(Path source, Path target, CopyOption... options)` và `StandardCopyOption.ATOMIC_MOVE`, hai API NIO.2 có từ **Java 7** và vẫn dùng trong Java hiện đại. Bài giải thích khi nào một thao tác đổi tên/di chuyển có thể được thực hiện **nguyên tử** ở mức filesystem, cách bắt đúng `AtomicMoveNotSupportedException`, lựa chọn **fail-closed** hay **fallback không nguyên tử** theo hợp đồng ứng dụng, sự khác biệt với `REPLACE_EXISTING`, và những giới hạn về độ bền dữ liệu, symlink, quyền truy cập, file đang mở và khả năng hỗ trợ của file-system provider. Các ví dụ đầy đủ được biên dịch trên **JDK 17+**.
+> **Topic:** `java.nio.file.Files.move(Path source, Path target, CopyOption... options)` and `StandardCopyOption.ATOMIC_MOVE`, two NIO.2 APIs available since **Java 7** and still used in modern Java. This lesson explains when a rename/move operation can be performed **atomically** at the filesystem level, how to properly catch `AtomicMoveNotSupportedException`, choosing **fail-closed** vs. **non-atomic fallback** per application contract, differences from `REPLACE_EXISTING`, and limitations regarding durability, symlinks, permissions, open files, and file-system provider support. Complete examples compile on **JDK 17+**.
 
-## 1. Tại sao cần một phép di chuyển nguyên tử?
+## 1. Why Do We Need an Atomic Move?
 
-Giả sử ứng dụng đang tạo báo cáo `report.json` để một tiến trình khác đọc. Nếu ghi thẳng nội dung mới vào đường dẫn được công khai, tiến trình đọc có thể mở file **khi tác vụ ghi vẫn đang diễn ra** và thấy tệp chưa hoàn chỉnh.
+Suppose an application generates a `report.json` report for another process to read. If new content is written directly to the public path, the reading process may open the file **while writing is still in progress** and see an incomplete file.
 
-Một ý tưởng thường dùng:
+A common approach:
 
-1. Tạo một **file staging** riêng bên trong thư mục đích hoặc cùng file store.
-2. Ghi đầy đủ nội dung vào staging rồi **đóng** writer/stream.
-3. Yêu cầu filesystem di chuyển/đổi tên staging sang vị trí công khai bằng **một thao tác nguyên tử** nếu khả dụng.
-4. Chỉ khi bước 3 thành công mới coi **việc công bố tên đích** hoàn tất.
+1. Create a separate **staging file** inside the target directory or on the same file store.
+2. Write complete content to staging and **close** the writer/stream.
+3. Ask the filesystem to move/rename staging to the public path as **a single atomic operation** if available.
+4. Only when step 3 succeeds is **publishing the target name** considered complete.
 
-Minh họa:
+Illustration:
 
 ```text
-Trong lúc ghi:
+While writing:
 output/
-  .staging-123.tmp   (đang ghi, không dùng làm tên công khai)
-  report.json        (chưa có, hoặc phiên bản cũ)
+  .staging-123.tmp   (being written, not used as public name)
+  report.json        (not present yet, or old version)
 
-Sau khi đóng file staging và atomic move thành công:
+After closing the staging file and atomic move succeeds:
 output/
-  report.json        (tên công khai trỏ đến tệp đã chuẩn bị)
+  report.json        (public name pointing to the prepared file)
 ```
 
-Ở đây **nguyên tử** có nghĩa thao tác filesystem không được quan sát như một chuỗi bước di chuyển tạm thời có trạng thái trung gian theo hợp đồng `ATOMIC_MOVE`. Không có nghĩa mọi thao tác bên trong chương trình tự động là transaction, và **không** tự bảo đảm dữ liệu còn nguyên sau crash/mất điện.
+Here **atomic** means the filesystem operation is not observed as a sequence of temporary move steps with intermediate states under the `ATOMIC_MOVE` contract. It does not mean all operations inside the program automatically form a transaction, and **does not** automatically guarantee data remains intact after a crash/power loss.
 
-Đối với việc thay thế file **đã tồn tại**, còn một ràng buộc nữa: theo Javadoc, nếu dùng `ATOMIC_MOVE` mà target đã tồn tại thì **hành vi thay thế hay báo lỗi là phụ thuộc implementation**. Vì vậy mẫu “công bố file mới khi target chưa có” đơn giản hơn mẫu “thay thế bản hiện tại” về yêu cầu tương thích đa nền tảng.
+For replacing an **existing** file, there is one more constraint: per Javadoc, when using `ATOMIC_MOVE` while target already exists, **whether it replaces or fails is implementation-dependent**. Therefore, the "publish a new file when target does not exist" pattern is simpler than "replace the current version" in terms of cross-platform compatibility requirements.
 
-## 2. Các API phải nắm
+## 2. APIs You Must Know
 
-Chữ ký chính:
+Primary signature:
 
 ```java
 public static Path move(
@@ -42,15 +42,15 @@ public static Path move(
 ) throws IOException;
 ```
 
-Đây là **chữ ký minh họa** của method trong `java.nio.file.Files`, không phải code người học phải khai báo lại. Vì dùng varargs `CopyOption...`, lời gọi có thể không truyền option hoặc truyền một số option như `StandardCopyOption.ATOMIC_MOVE`.
+This is an **illustrative signature** of the method in `java.nio.file.Files`, not code the learner must redeclare. Because it uses `CopyOption...` varargs, the call can pass no options or pass options such as `StandardCopyOption.ATOMIC_MOVE`.
 
-Cách gọi nguyên tử:
+Atomic call form:
 
 ```java
 Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
 ```
 
-Đây là **snippet**; `source` và `target` là `Path` đã xác định, method caller cần khai báo hoặc xử lý `IOException`. Các import thông dụng:
+This is a **snippet**; `source` and `target` are resolved `Path` objects, and the calling method must declare or handle `IOException`. Common imports:
 
 ```java
 import java.io.IOException;
@@ -60,49 +60,49 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.AtomicMoveNotSupportedException;
 ```
 
-Hai enum constant nên phân biệt:
+Two enum constants to distinguish:
 
-| Option | Ý nghĩa chính | Điều cần nhớ |
+| Option | Main Meaning | What to Remember |
 | --- | --- | --- |
-| Không có option | Di chuyển/đổi tên theo mặc định | Có thể không nguyên tử, thường từ chối khi target tồn tại |
-| `StandardCopyOption.REPLACE_EXISTING` | Yêu cầu thay thế target khi có thể | **Không** tự làm move nguyên tử |
-| `StandardCopyOption.ATOMIC_MOVE` | Yêu cầu thao tác move nguyên tử | Có thể ném `AtomicMoveNotSupportedException`; khi dùng, **mọi option khác bị bỏ qua** |
+| No option | Move/rename with default behavior | May be non-atomic; typically rejects when target exists |
+| `StandardCopyOption.REPLACE_EXISTING` | Request replacing target when possible | Does **not** make the move atomic |
+| `StandardCopyOption.ATOMIC_MOVE` | Request an atomic move operation | May throw `AtomicMoveNotSupportedException`; when used, **all other options are ignored** |
 
-### 2.1. Ý nghĩa của chữ “atomic”
+### 2.1. Meaning of the Word "Atomic"
 
-Đối với một lần move thành công có `ATOMIC_MOVE`, filesystem xử lý thao tác chuyển vị trí/tên theo cam kết nguyên tử của provider. Điều này phù hợp với việc publish một file đã chuẩn bị hoàn chỉnh: tên công khai xuất hiện theo một sự kiện chuyển đổi, thay vì để người đọc quan sát một lần copy từng phần từ source sang target.
+For a successful move with `ATOMIC_MOVE`, the filesystem performs the relocation/rename under the provider's atomicity guarantee. This suits publishing a fully prepared file: the public name appears in a single transition event, rather than exposing readers to a partial byte-by-byte copy from source to target.
 
-Nhưng một chương trình có thể cần làm nhiều bước:
+However, a program may need multiple steps:
 
 ```text
-Tạo file staging → ghi → đóng → move → cập nhật database → gửi thông báo
+Create staging file → write → close → move → update database → send notification
 ```
 
-Chỉ **bước move** là ứng viên cho atomic filesystem operation. Toàn bộ chuỗi không thành **một transaction phân tán**. Nếu database update thất bại sau move, Java không tự rollback file. Nếu hệ thống mất điện sau rename, độ bền metadata và nội dung đã ghi còn phụ thuộc OS/filesystem và chính sách flush.
+Only **the move step** is a candidate for an atomic filesystem operation. The whole sequence does not become **a distributed transaction**. If the database update fails after the move, Java does not roll back the file. If power is lost after rename, durability of metadata and written contents still depends on OS/filesystem and flush policies.
 
-### 2.2. `ATOMIC_MOVE` không phải một lời hứa thành công
+### 2.2. `ATOMIC_MOVE` Is Not a Guarantee of Success
 
-Javadoc định nghĩa rằng nếu move không thể thực hiện như một atomic filesystem operation, Java ném `AtomicMoveNotSupportedException`. Các nguyên nhân có thể gồm:
+Javadoc specifies that if the move cannot be performed as an atomic filesystem operation, Java throws `AtomicMoveNotSupportedException`. Causes can include:
 
-- Source và target nằm trên **FileStore khác nhau**, cần copy dữ liệu chứ không chỉ rename một directory entry.
-- Hai đường dẫn thuộc **provider khác nhau**.
-- Provider hoặc filesystem không hỗ trợ kiểu atomic move yêu cầu trong tình huống cụ thể.
-- Những giới hạn của tài nguyên và môi trường có thể dẫn đến **IOException khác** (thiếu quyền, file đang được sử dụng, target không phù hợp...), không nhất thiết là `AtomicMoveNotSupportedException`.
+- Source and target reside on **different FileStores**, requiring data copying rather than merely renaming a directory entry.
+- The two paths belong to **different providers**.
+- The provider or filesystem does not support the requested atomic move in the specific situation.
+- Resource and environmental constraints can lead to **other `IOException`s** (missing permissions, file in use, unsuitable target, etc.), not necessarily `AtomicMoveNotSupportedException`.
 
-**Không đoán khả năng hỗ trợ chỉ từ tên hệ điều hành.** Một Windows/Linux/macOS có thể gắn nhiều filesystem, network mounts hoặc providers với đặc tính khác nhau. Cần thử thao tác thật hoặc kiểm tra capability trong một môi trường có kiểm soát.
+**Do not guess support solely from the OS name.** Windows/Linux/macOS hosts can mount diverse filesystems, network shares, or providers with differing traits. Test the actual operation or verify capability in a controlled environment.
 
-## 3. Mẫu cơ bản: yêu cầu move nguyên tử và bắt đúng ngoại lệ
+## 3. Basic Pattern: Request Atomic Move and Catch the Exact Exception
 
 ```java
 try {
     Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-    // Chỉ vào đây khi Files.move trả về bình thường.
+    // Reached only when Files.move returns normally.
 } catch (AtomicMoveNotSupportedException unsupported) {
-    // Quyết định: dừng, giữ staging, hoặc fallback nếu hợp đồng cho phép.
+    // Decide: abort, keep staging, or fall back if contract allows.
 }
 ```
 
-Đây là snippet với các biến/import đã có. `AtomicMoveNotSupportedException` là một **checked exception**, phân lớp dưới:
+This is a snippet with variables/imports already in place. `AtomicMoveNotSupportedException` is a **checked exception** under:
 
 ```text
 Exception
@@ -111,25 +111,25 @@ Exception
             └─ AtomicMoveNotSupportedException
 ```
 
-Vì là subtype của `IOException`, handler riêng cho unsupported phải đứng **trước** `catch (IOException error)` nếu dùng cả hai:
+Because it is a subtype of `IOException`, the specific handler for unsupported must come **before** `catch (IOException error)` if both are used:
 
 ```java
 try {
     Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
 } catch (AtomicMoveNotSupportedException unsupported) {
-    // Không có bảo đảm atomic trong tình huống này.
+    // No atomicity guarantee in this scenario.
 } catch (IOException otherIoError) {
-    // Lỗi I/O khác: không tự động coi là thiếu hỗ trợ atomic.
+    // Other I/O error: do not automatically treat as lack of atomic support.
 }
 ```
 
-Nếu đảo hai `catch`, nhánh cụ thể có thể bị compiler báo unreachable do lỗi đã bị bắt bởi superclass.
+Reversing the two `catch` blocks causes a compiler unreachable-catch error because the subclass is already caught by its superclass.
 
-**Nguyên tắc:** chỉ fallback vì thiếu hỗ trợ nguyên tử khi bạn **cố ý** cho phép giảm mức bảo đảm. Đừng viết `catch(IOException e)` rồi mặc nhiên gọi lại `Files.move` không option; một lỗi thiếu quyền, file đang bị khóa hay filesystem hỏng **không phải tín hiệu cho phép hạ chuẩn bảo đảm**.
+**Principle:** fall back due to missing atomic support only when you **deliberately** accept lowering the guarantee level. Never write `catch(IOException e)` and blindly retry `Files.move` without options; a permission error, locked file, or corrupted filesystem **is not a signal permitting downgrading guarantees**.
 
-## 4. Chương trình đầy đủ: kiểm tra atomic move trên filesystem hiện tại
+## 4. Complete Program: Checking Atomic Move on the Current Filesystem
 
-Lưu thành `AtomicMoveBasicDemo.java`:
+Save as `AtomicMoveBasicDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -165,14 +165,14 @@ public class AtomicMoveBasicDemo {
 }
 ```
 
-Chạy bằng JDK 17+:
+Run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 --release 17 AtomicMoveBasicDemo.java
 java AtomicMoveBasicDemo
 ```
 
-**Kết quả đã chạy trên filesystem kiểm thử có hỗ trợ**:
+**Observed result on a supporting test filesystem**:
 
 ```text
 atomic=SUPPORTED
@@ -180,55 +180,55 @@ sourceExists=false
 targetContent=READY
 ```
 
-**Khi provider không hỗ trợ atomic move** và phát sinh đúng exception yêu cầu, nhánh dự kiến là:
+**When the provider does not support atomic move** and raises the expected exception, the expected branch output is:
 
 ```text
 atomic=UNSUPPORTED
 sourceStillExists=true
 ```
 
-Hai nhánh **không phải hai lần kiểm thử thật**: nhánh hỗ trợ đã chạy thành công trên máy kiểm thử, còn nhánh unsupported là hành vi theo hợp đồng và được kiểm chứng độc lập bằng test mô phỏng ở mục 6.
+These two branches are **not two real test runs**: the supported branch ran successfully on the test machine, while the unsupported branch represents contract behavior and is verified independently with a simulated test in Section 6.
 
-### 4.1. Tại sao đặt source và target trong cùng thư mục?
+### 4.1. Why Place Source and Target in the Same Directory?
 
-`Files.createTempDirectory` tạo một thư mục thử nghiệm. `source` và `target` cùng ở đó nên có cơ hội cao để provider thực hiện một rename nguyên tử, không cần copy giữa file stores. Nhưng **cùng thư mục không phải bằng chứng tuyệt đối** rằng mọi provider luôn hỗ trợ atomic move.
+`Files.createTempDirectory` creates an isolated test directory. Putting `source` and `target` there gives the provider a strong chance to perform an atomic rename without copying across file stores. Still, **being in the same directory is not absolute proof** that every provider always supports atomic move.
 
-Với ứng dụng thật, tạo staging **ngay trong thư mục đích** thường là lựa chọn hợp lý. Không tạo staging ở thư mục temp mặc định rồi mặc nhiên giả định nó nằm cùng volume với thư mục xuất bản.
+In real applications, creating staging **directly inside the target directory** is usually the sensible choice. Never create staging in the default temp directory and assume it shares the same volume as the publishing directory.
 
-### 4.2. Sự khác nhau giữa tên và nội dung
+### 4.2. Difference Between Name and Content
 
-Đầu vào có tên `incoming.tmp` và chứa chuỗi `READY`. Sau move thành công:
-- `sourceExists=false` theo phép kiểm tra ngay sau lệnh.
-- `targetContent=READY`, đọc từ đường dẫn mới.
-- Không có bước `Files.copy` tường minh trong code.
-- `Files.move(...)` trả về `Path target` nếu hoàn thành bình thường.
+Input is named `incoming.tmp` and holds `"READY"`. After a successful move:
+- `sourceExists=false` when checked right after the call.
+- `targetContent=READY`, read from the new path.
+- No explicit `Files.copy` step appears in the code.
+- `Files.move(...)` returns `Path target` upon normal completion.
 
-Việc in `sourceExists=false` là quan sát **khi không có tiến trình nào khác can thiệp** trong demo. Trong chương trình đồng thời thực tế, có tác nhân khác tạo lại tên source sau thao tác; không suy ra bảo đảm dài hạn chỉ từ một lệnh `Files.exists`.
+Printing `sourceExists=false` is an observation **when no other process interferes** during the demo. In real concurrent programs, another actor could recreate the source name right after the move; never infer long-term guarantees from a single `Files.exists` call.
 
-### 4.3. Vì sao không có `REPLACE_EXISTING` ở ví dụ này?
+### 4.3. Why Is `REPLACE_EXISTING` Omitted in This Example?
 
-`target` được tạo tên nhưng **không có file tương ứng trước move**. Demo tập trung vào atomic move không đụng đến luật thay thế file đã có. Đối với target hiện hữu, hành vi cùng `ATOMIC_MOVE` là **implementation-specific**, sẽ được phân tích riêng.
+`target` is constructed as a path name with **no pre-existing file before the move**. The demo focuses on atomic move without invoking existing-file replacement rules. For an existing target, behavior alongside `ATOMIC_MOVE` is **implementation-specific**, analyzed separately below.
 
-## 5. Phân biệt “không hỗ trợ nguyên tử” với lỗi di chuyển khác
+## 5. Distinguishing "Atomic Unsupported" from Other Move Errors
 
-Các tình huống thường gặp:
+Common conditions:
 
-| Điều kiện | Loại lỗi thường gặp | Cách hiểu |
+| Condition | Common Error Type | How to Interpret |
 | --- | --- | --- |
-| Provider không thể thực hiện atomic move | `AtomicMoveNotSupportedException` | Yêu cầu tính nguyên tử không đáp ứng |
-| Source không còn tồn tại | `NoSuchFileException` hoặc `IOException` tương ứng | Vấn đề nguồn, không phải lời mời fallback |
-| Không đủ quyền truy cập/ghi | `AccessDeniedException` hoặc `IOException` | Vấn đề quyền/cấu hình/tài nguyên |
-| Target đã có và bị từ chối | `FileAlreadyExistsException` hoặc `IOException` | Tùy option/provider; với `ATOMIC_MOVE` hành vi target tồn tại phụ thuộc implementation |
-| Target là thư mục không rỗng hoặc không phù hợp | `DirectoryNotEmptyException` hoặc `IOException` | Không được suy ra atomic unsupported |
-| Source/target ở FileStore khác nhau | Có thể phát sinh `AtomicMoveNotSupportedException` khi yêu cầu atomic | Provider không thể đảm bảo một move nguyên tử qua ranh giới đó |
-| Tên không hợp lệ theo provider | `InvalidPathException` khi tạo Path hoặc lỗi filesystem sau đó | Kiểm tra input/path schema riêng |
-| File bị tiến trình khác dùng/khóa | Có thể là `IOException` tùy OS | Điều kiện tương tranh và file handle |
+| Provider cannot perform atomic move | `AtomicMoveNotSupportedException` | Atomicity requirement cannot be satisfied |
+| Source no longer exists | `NoSuchFileException` or equivalent `IOException` | Source problem, not an invitation to fall back |
+| Insufficient access/write permission | `AccessDeniedException` or `IOException` | Permission/config/resource issue |
+| Target already exists and is rejected | `FileAlreadyExistsException` or `IOException` | Depends on options/provider; with `ATOMIC_MOVE`, existing-target behavior is implementation-dependent |
+| Target is a non-empty or incompatible directory | `DirectoryNotEmptyException` or `IOException` | Do not infer atomic unsupported |
+| Source/target on different FileStores | May raise `AtomicMoveNotSupportedException` when requesting atomic | Provider cannot guarantee an atomic move across that boundary |
+| Invalid name per provider | `InvalidPathException` creating `Path` or later filesystem error | Validate input/path schema separately |
+| File used/locked by another process | May be `IOException` depending on OS | Concurrency and file-handle condition |
 
-Danh sách các subclass cụ thể không phải “luôn đúng y hệt trên mọi hệ điều hành”. Javadoc gọi một số specific exceptions là **optional**. Điều vững chắc để thiết kế là hợp đồng API và phân biệt nhánh unsupported với các lỗi I/O khác.
+The list of specific subclasses is not "guaranteed identical across every OS". Javadoc calls several specific exceptions **optional**. Robust design relies on the API contract and separating the unsupported branch from other I/O errors.
 
-### 5.1. Dùng chi tiết exception để chẩn đoán
+### 5.1. Using Exception Details for Diagnostics
 
-`AtomicMoveNotSupportedException` kế thừa `FileSystemException`, nên có các method:
+`AtomicMoveNotSupportedException` extends `FileSystemException`, so it provides these methods:
 
 ```java
 String sourcePath = unsupported.getFile();
@@ -236,69 +236,69 @@ String targetPath = unsupported.getOtherFile();
 String detail = unsupported.getReason();
 ```
 
-Đây là snippet bên trong handler `catch (AtomicMoveNotSupportedException unsupported)`. Các giá trị có thể null nếu thông tin không được biết/cung cấp. Vì là đường dẫn nội bộ, cần **kiểm soát việc ghi log và không lộ full path máy chủ** ra response công khai.
+This is a snippet inside a `catch (AtomicMoveNotSupportedException unsupported)` handler. Values can be `null` if unavailable/omitted. Because they contain internal paths, **control logging and never expose full server paths** in public responses.
 
-Những thông tin hữu ích khác khi điều tra:
-- Source và target thuộc provider nào?
-- Chúng nằm trên file store nào?
-- Operation đang dùng `ATOMIC_MOVE` cùng những option gì?
-- File/dir hiện hữu nào có quyền truy cập bất thường?
-- Có antivirus, indexing, network filesystem, tiến trình khác hoặc background service can thiệp không?
+Other useful investigative details:
+- Which providers do source and target belong to?
+- Which file stores do they reside on?
+- What options are passed alongside `ATOMIC_MOVE`?
+- Do existing files/dirs have unusual permissions?
+- Are antivirus, indexers, network filesystems, other processes, or background services interfering?
 
-Không đoán rằng chỉ vì `FileStore` giống nhau thì atomic move **chắc chắn** khả dụng; đó chỉ là một tín hiệu hỗ trợ phân tích.
+Do not assume that merely sharing a `FileStore` **guarantees** atomic move is available; it is only one supporting diagnostic signal.
 
-## 6. Hai chính sách xử lý `AtomicMoveNotSupportedException`
+## 6. Two Policies for Handling `AtomicMoveNotSupportedException`
 
-Khi yêu cầu atomic move thất bại, có **hai chiến lược đúng trong những điều kiện khác nhau**.
+When an atomic move request fails, there are **two valid strategies under different requirements**.
 
-### 6.1. Fail-closed: không giảm bảo đảm nguyên tử
+### 6.1. Fail-Closed: Never Downgrade Atomicity Guarantees
 
-Nếu dữ liệu cần **không bao giờ xuất hiện ở target dưới dạng chưa hoàn chỉnh**, hoặc giao diện hợp đồng quy định atomic publish là bắt buộc, hãy **ném lại exception** hoặc chuyển thành lỗi ứng dụng có thể xử lý. Không tự động chuyển sang non-atomic move.
+If data must **never appear at target in an incomplete form**, or interface contracts mandate atomic publishing, **rethrow the exception** or translate it into a handleable application error. Never switch automatically to a non-atomic move.
 
 ```java
 try {
     Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
 } catch (AtomicMoveNotSupportedException unsupported) {
-    // Log có kiểm soát rồi dừng công bố.
+    // Log safely and abort publishing.
     throw unsupported;
 }
 ```
 
-Đây là snippet trong method khai báo `throws IOException`. Khi throw lại, caller biết yêu cầu atomic **không được đáp ứng**. File staging có thể được giữ để retry/hỗ trợ vận hành hoặc dọn theo một chính sách rollback/cleanup rõ ràng. Không xóa file cũ/dữ liệu tạm một cách mù quáng nếu sự cố cần điều tra.
+This is a snippet inside a method declaring `throws IOException`. When rethrown, the caller learns the atomic requirement **was not met**. The staging file may be retained for safe retry/ops diagnostics or cleaned up under an explicit rollback/cleanup policy. Do not blindly delete old files or temporary data when an incident needs investigation.
 
-### 6.2. Fallback: chủ động chấp nhận một move không nguyên tử
+### 6.2. Fallback: Deliberately Accepting a Non-Atomic Move
 
-Một ứng dụng có thể chỉ muốn chuyển file tạm để sắp xếp thư mục, chấp nhận rằng reader có thể thấy trạng thái trung gian khi provider phải copy. Khi đó fallback là một **quyết định chính sách**, không phải cách “sửa lỗi” về mặt kỹ thuật.
+An application might simply be moving a temp file to organize directories and accept that readers could observe an intermediate state if the provider must copy. In that case, fallback is a **policy decision**, not a technical "bug fix".
 
 ```java
 try {
     Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
 } catch (AtomicMoveNotSupportedException unsupported) {
-    Files.move(source, target); // Fallback không có bảo đảm atomic.
+    Files.move(source, target); // Fallback without atomicity guarantee.
 }
 ```
 
-Đây là snippet, không phải hướng dẫn áp dụng chung. Nó chỉ phù hợp nếu dữ liệu cho phép thao tác không nguyên tử, và ứng dụng đã xem xét **trạng thái khi move không nguyên tử thất bại**.
+This is a snippet, not a blanket recommendation. It fits only if the data tolerates a non-atomic operation and the application accounts for **the state if the non-atomic move fails**.
 
-**Đừng ghi log “atomic move succeeded” sau fallback.** Kết quả nghiệp vụ nên phân biệt `ATOMIC` với `NON_ATOMIC` nếu khác biệt có ý nghĩa cho người dùng hoặc hệ thống downstream.
+**Never log "atomic move succeeded" after falling back.** Business outcomes should distinguish `ATOMIC` from `NON_ATOMIC` whenever the difference matters to users or downstream systems.
 
-### 6.3. Vì sao không fallback sau mọi `IOException`?
+### 6.3. Why Not Fall Back After Every `IOException`?
 
-Một `IOException` khác có thể xuất hiện vì thiếu quyền, không đủ dung lượng, file đã bị xóa, target sai loại hoặc lỗi I/O thực. Việc gọi move lại mà không có nguyên nhân rõ có thể:
-- Ghi đè dữ liệu ngoài ý muốn nếu thêm sai option.
-- Làm khó xác định source/target hiện đang ở trạng thái nào.
-- Biến một lỗi cấu hình/permission thành một chuỗi thao tác mới nguy hiểm.
-- Thay đổi tính nguyên tử của sản phẩm mà caller không được biết.
+Another `IOException` can arise from missing permissions, out of disk space, deleted source, wrong target type, or real I/O failures. Retrying move without understanding the cause can:
+- Overwrite data unintentionally if wrong options are added.
+- Obscure what state source/target are currently in.
+- Turn a config/permission error into a dangerous sequence of new mutations.
+- Silently degrade the product's atomicity guarantees without the caller knowing.
 
-Hãy chỉ bắt loại exception bạn **biết cách phục hồi**, còn các lỗi khác để caller xử lý theo hợp đồng.
+Catch only the exception types you **know how to recover from**, letting other errors propagate per the caller's contract.
 
-## 7. Chương trình đầy đủ: mô phỏng ngoại lệ để kiểm thử chính sách
+## 7. Complete Program: Simulating the Exception to Test Policies
 
-Một vấn đề khi test: nếu máy lập trình hỗ trợ atomic move, làm sao **kiểm thử được nhánh unsupported** mà không phải gắn thêm một filesystem khác?
+A testing challenge: if the developer's machine supports atomic move, how can you **test the unsupported branch** without mounting a separate filesystem?
 
-Giải pháp: đưa thao tác atomic vào một interface nhỏ và dùng **test double** có chủ đích ném `AtomicMoveNotSupportedException`. Điều này kiểm chứng đúng đường điều khiển của ứng dụng, nhưng **không chứng minh** filesystem thật có hay không có khả năng atomic move. Test tích hợp thật vẫn cần riêng.
+Solution: wrap the atomic operation in a small interface and use a **test double** that intentionally throws `AtomicMoveNotSupportedException`. This verifies the application's control flow accurately, though it **does not prove** whether the real filesystem supports atomic moves. Real integration tests remain necessary separately.
 
-Lưu thành `AtomicMovePolicyDemo.java`:
+Save as `AtomicMovePolicyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -388,7 +388,7 @@ javac -encoding UTF-8 --release 17 AtomicMovePolicyDemo.java
 java AtomicMovePolicyDemo
 ```
 
-Stdout **đã chạy thực tế**:
+**Actually executed** stdout:
 
 ```text
 failClosed=UNSUPPORTED
@@ -400,18 +400,18 @@ otherError=simulated I/O failure
 otherSourceRemains=true
 ```
 
-### 7.1. Vì sao bộ test này có giá trị?
+### 7.1. Why Is This Test Suite Valuable?
 
-- `simulatedUnsupported` cố ý ném đúng subclass cần thử. Nhờ thế test có thể đi vào nhánh `catch` mà không phụ thuộc vào file store.
-- Với `allowFallback=false`, `publish` ném lại; source vẫn còn, target chưa xuất hiện.
-- Với `allowFallback=true`, nó gọi `Files.move` **không có ATOMIC_MOVE**; `false` trả về để diễn đạt kết quả không bảo đảm atomic, dù move thực tế có thể tình cờ được provider thực hiện bằng rename.
-- Một `IOException("simulated I/O failure")` **không phải** `AtomicMoveNotSupportedException`, nên không kích hoạt fallback. Điều đó chứng minh code không bắt tràn lan mọi IOException.
+- `simulatedUnsupported` intentionally throws the exact subclass under test, forcing execution into the `catch` branch independently of the underlying file store.
+- With `allowFallback=false`, `publish` rethrows; source remains and target does not appear.
+- With `allowFallback=true`, it calls `Files.move` **without `ATOMIC_MOVE`**; returning `false` expresses an unguaranteed non-atomic outcome, even if the provider happened to use a rename internally.
+- An `IOException("simulated I/O failure")` is **not** `AtomicMoveNotSupportedException`, so it does not trigger fallback. That proves the code does not catch all `IOException`s indiscriminately.
 
-**Chính xác về ý nghĩa boolean:** `publish` trả true khi đường đi qua `AtomicMover` hoàn tất bình thường theo hợp đồng interface. Trong production, hãy truyền implementation thực sự gọi `Files.move(..., ATOMIC_MOVE)`. Với test double cố ý ném ngoại lệ, không có tình huống trả true; giá trị false biểu thị đường fallback. Điều này **không** đo được atomicity của lần `Files.move` không option: nó chỉ xác nhận ứng dụng không yêu cầu/không có bảo đảm atomic cho fallback.
+**Accuracy on boolean meaning:** `publish` returns `true` when the `AtomicMover` path completes normally per interface contract. In production, pass an implementation that actually calls `Files.move(..., ATOMIC_MOVE)`. With a throwing test double, `true` never occurs; `false` indicates the fallback path. This **does not measure** atomicity of the option-less `Files.move` call: it simply verifies the application did not request/receive an atomic guarantee on fallback.
 
-### 7.2. Cách gắn mover thật vào cùng thiết kế
+### 7.2. Plugging the Real Mover into the Same Design
 
-Trong code ứng dụng có thể truyền:
+In application code, you can pass:
 
 ```java
 AtomicMovePolicyDemo.publish(
@@ -424,28 +424,28 @@ AtomicMovePolicyDemo.publish(
 );
 ```
 
-Đây là **snippet trong ngữ cảnh có class/biến ở chương trình đầy đủ**, với policy `false` nghĩa là không fallback. Lựa chọn có inject interface hay dùng thẳng `Files.move` tùy mức độ cần test lỗi/hỗ trợ provider; không nhất thiết mọi method nhỏ đều cần abstraction.
+This is a **snippet within the context of the class/variables from the full program**, with policy `false` meaning no fallback. Whether to inject an interface or call `Files.move` directly depends on error/provider testability needs; not every tiny method needs an abstraction.
 
-### 7.3. Khi nào fallback có thể khiến dữ liệu không an toàn?
+### 7.3. When Can Fallback Make Data Unsafe?
 
-Nếu ứng dụng cho phép reader mở `target` ngay khi nó xuất hiện, và non-atomic move phải copy một file lớn giữa file stores, reader có thể quan sát target chưa hoàn chỉnh. Nếu đó là điều **không chấp nhận**, đặt `allowFallback=false` và không triển khai non-atomic publication.
+If the application lets readers open `target` as soon as it appears, and a non-atomic move must copy a large file across file stores, readers can observe an incomplete `target`. If that is **unacceptable**, set `allowFallback=false` and avoid non-atomic publication.
 
-Nếu fallback được phép, nên cân nhắc thiết kế để reader không bao giờ đọc target đang copy, ví dụ chuyển sang một staging **không phải tên công khai** trong file store đích, hoàn tất copy, sau đó thử một atomic rename **ở file store đích**. Kế hoạch này vẫn phụ thuộc atomic capability của bước cuối và phải có cleanup/recovery riêng.
+If fallback is allowed, consider designing it so readers never read the target mid-copy—for example, copying to a **non-public staging name** on the target file store, completing the copy, and then attempting an atomic rename **on the target file store**. This plan still depends on atomic capability at the final step and requires its own cleanup/recovery.
 
-## 8. Quy trình staging → đóng → atomic publish
+## 8. Staging → Close → Atomic Publish Workflow
 
-Một use case hiện đại: tạo dữ liệu mới, để downstream chỉ thấy một file đã ghi xong. Chương trình:
+A modern use case: generating new data so downstream consumers only see a completely written file. Program steps:
 
-1. Tạo thư mục thử nghiệm do code sở hữu.
-2. Tạo file staging **ngay trong thư mục đích**.
-3. Ghi String UTF-8 vào staging rồi đóng resource của `Files.writeString`.
-4. Gọi `Files.move(staging, target, ATOMIC_MOVE)` với target chưa tồn tại.
-5. Nếu unsupported, **không fallback**; báo rõ sự cố.
-6. Dọn dữ liệu thử nghiệm.
+1. Create a test directory owned by the code.
+2. Create a staging file **directly inside the target directory**.
+3. Write a UTF-8 String to staging and close the `Files.writeString` resource.
+4. Call `Files.move(staging, target, ATOMIC_MOVE)` with `target` absent.
+5. If unsupported, **do not fall back**; report the issue clearly.
+6. Clean up test data.
 
-### 8.1. Chương trình đầy đủ
+### 8.1. Complete Program
 
-Lưu thành `StagedAtomicPublishDemo.java`:
+Save as `StagedAtomicPublishDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -490,7 +490,7 @@ javac -encoding UTF-8 --release 17 StagedAtomicPublishDemo.java
 java StagedAtomicPublishDemo
 ```
 
-Stdout đã kiểm chứng ở file store hỗ trợ:
+Verified stdout on a supporting file store:
 
 ```text
 publish=ATOMIC
@@ -498,41 +498,41 @@ content=COMPLETE
 stagingGone=true
 ```
 
-Khi provider không thể di chuyển nguyên tử, nhánh dự kiến:
+When the provider cannot perform an atomic move, the expected branch is:
 
 ```text
 publish=UNSUPPORTED
 stagingRetained=true
 ```
 
-Ở nhánh unsupported, code **không xuất bản `published.txt`** bằng một move không nguyên tử. Nó giữ staging đến bước cleanup `finally` và báo rằng thao tác chưa đạt điều kiện cần. Đây là một minh họa **fail-closed**; ứng dụng thật có thể chọn giữ staging để retry an toàn, chuyển sang một file store thích hợp hoặc trả lỗi cho caller, thay vì luôn xóa.
+In the unsupported branch, the code **does not publish `published.txt`** via a non-atomic move. It retains staging until the `finally` cleanup and reports that the requirement was not met. This illustrates **fail-closed** behavior; real applications may keep staging for safe retry, move to a suitable file store, or return an error to the caller rather than always deleting it.
 
-### 8.2. Tại sao `Files.createTempFile(dir, ...)` thay vì `Files.createTempFile(prefix,suffix)`?
+### 8.2. Why `Files.createTempFile(dir, ...)` Instead of `Files.createTempFile(prefix,suffix)`?
 
-Overload có tham số `dir` tạo staging trong **thư mục đích mà ứng dụng đã chọn**. Overload không có `dir` chọn vị trí temp mặc định, có thể nằm trên volume khác. Atomic move qua các volume không được giả định hỗ trợ.
+The overload accepting `dir` creates staging in the **application-chosen target directory**. The overload without `dir` uses the default temp location, which may sit on a different volume. Cross-volume atomic moves cannot be assumed supported.
 
-**Lưu ý về tên target:** ví dụ tạo target mới hoàn toàn. Nếu tác nhân khác có thể tạo tên `published.txt` trước lúc move, hành vi với `ATOMIC_MOVE`/target đã tồn tại là implementation-specific. Do đó một quy trình yêu cầu **không ghi đè** trong môi trường đồng thời cần chiến lược quản lý tên/locking/quyền khác; một `Files.notExists(target)` trước move **không tự tạo ra atomic check-and-create**.
+**Note on target name:** the example creates a brand-new target. If another actor could create `published.txt` before the move, behavior with `ATOMIC_MOVE` when target exists is implementation-specific. Thus a workflow requiring **no overwrite** under concurrency needs a separate naming/locking/permission strategy; `Files.notExists(target)` before move **does not yield atomic check-and-create**.
 
-### 8.3. Dữ liệu đã ghi đầy đủ nhưng có bền vững sau mất điện không?
+### 8.3. Data Is Fully Written, Yet Is It Durable After Power Loss?
 
-Bước ghi đã hoàn tất và stream đã đóng là điều kiện hợp lý để publish, nhưng **atomic visibility** và **crash durability** là hai tính chất khác nhau.
+Completing writes and closing streams are reasonable preconditions to publish, but **atomic visibility** and **crash durability** are two separate properties.
 
-- Atomic rename thường kiểm soát cách directory entry chuyển từ trạng thái trước sang sau trong khi hệ thống đang chạy.
-- Nếu có mất điện, nội dung file và metadata directory entry có thể chưa được lưu bền xuống thiết bị theo mọi cấu hình.
-- Khi cần độ bền cấp hệ thống, cần nghiên cứu `FileChannel.force(...)`/`FileDescriptor.sync()` cùng chính sách flush metadata thư mục và bảo đảm thực tế của OS/filesystem. Java không cung cấp một câu lệnh portable “atomic move + durable file + durable directory” cho mọi provider.
+- Atomic rename generally governs how a directory entry transitions from before to after while the system is running.
+- On power loss, file contents and directory entry metadata may not yet be durably flushed to physical media under every configuration.
+- When system-level durability is required, study `FileChannel.force(...)`/`FileDescriptor.sync()` along with directory metadata flush policies and actual OS/filesystem guarantees. Java provides no single portable "atomic move + durable file + durable directory" call across all providers.
 
-**Kết luận:** Đừng trình bày `ATOMIC_MOVE` như sự thay thế cho durable storage, transaction log, backup hoặc yêu cầu về thứ tự commit trong database.
+**Conclusion:** Never present `ATOMIC_MOVE` as a substitute for durable storage, transaction logs, backups, or database commit ordering requirements.
 
-## 9. `REPLACE_EXISTING` khác `ATOMIC_MOVE` như thế nào?
+## 9. How Does `REPLACE_EXISTING` Differ from `ATOMIC_MOVE`?
 
-Hai option giải quyết **hai câu hỏi khác nhau**:
+These two options answer **two different questions**:
 
-- **`REPLACE_EXISTING`:** khi dùng theo non-atomic move, cho phép thay thế file đích đang tồn tại (với giới hạn như thư mục không rỗng).
-- **`ATOMIC_MOVE`:** yêu cầu **động tác move** được provider thực hiện nguyên tử.
+- **`REPLACE_EXISTING`:** when used in a non-atomic move, allows replacing an existing target file (with limits such as non-empty directories).
+- **`ATOMIC_MOVE`:** requires the **move operation itself** to be executed atomically by the provider.
 
-Điểm quan trọng nhất trong Javadoc `Files.move`: **khi có `ATOMIC_MOVE`, mọi option khác bị bỏ qua**. Nếu target đã tồn tại, việc provider thay thế target hay ném IOException là **implementation-specific**.
+Crucial point from `Files.move` Javadoc: **when `ATOMIC_MOVE` is present, all other options are ignored**. If target already exists, whether the provider replaces target or throws `IOException` is **implementation-specific**.
 
-Vì vậy đoạn này **không phải một bảo đảm portable** rằng phép thay thế vừa nguyên tử vừa luôn ghi đè:
+Therefore, this snippet is **not a portable guarantee** that replacement is both atomic and always overwrites:
 
 ```java
 Files.move(
@@ -543,35 +543,35 @@ Files.move(
 );
 ```
 
-Đây là snippet minh họa tình huống phải cảnh giác. Không thể diễn giải như “Java thực hiện atomic replace nếu đích tồn tại nhờ REPLACE_EXISTING”. Provider có thể thay thế hoặc từ chối theo hợp đồng `ATOMIC_MOVE`.
+This snippet illustrates a situation requiring caution. It cannot be interpreted as "Java performs atomic replace if target exists thanks to `REPLACE_EXISTING`". A provider may replace or reject per its `ATOMIC_MOVE` contract.
 
-### 9.1. Nếu target đã tồn tại và nghiệp vụ muốn thay thế
+### 9.1. If Target Exists and Business Logic Wants Replacement
 
-Một ứng dụng publish cấu hình có thể cần **đổi từ nội dung cũ sang nội dung mới** mà reader không thấy file dở dang. Trên file store/provider đã được kiểm thử và tài liệu hóa khả năng atomic replacement, một giải pháp dùng staging + atomic rename có thể phù hợp.
+An application publishing configuration may need to **swap from old content to new content** without readers seeing a partial file. On a file store/provider tested and documented for atomic replacement capability, staging + atomic rename can fit.
 
-Nhưng để có **thiết kế đa nền tảng**, cần nêu rõ:
-- Sản phẩm có bắt buộc **atomic replacement** không?
-- Filesystem đích có hỗ trợ replace khi `ATOMIC_MOVE` không?
-- Có nhiều writer đồng thời không?
-- Reader có giữ file handle mở không?
-- Có cần giữ bản backup/version/rollback không?
-- Những thao tác metadata và durability nào còn phải xử lý?
+For a **cross-platform design**, however, verify:
+- Does the product strictly require **atomic replacement**?
+- Does the target filesystem support replacing under `ATOMIC_MOVE`?
+- Are there multiple concurrent writers?
+- Do readers hold open file handles?
+- Do backups/versions/rollbacks need to be retained?
+- Which metadata and durability steps remain to be handled?
 
-Nếu không kiểm soát được các điều kiện này, không hứa rằng thêm `REPLACE_EXISTING` cùng `ATOMIC_MOVE` sẽ giải quyết mọi vấn đề.
+If these conditions are unverified, never promise that combining `REPLACE_EXISTING` with `ATOMIC_MOVE` solves everything.
 
-### 9.2. Khi chỉ cần replace nhưng không yêu cầu nguyên tử
+### 9.2. When You Only Need Replace Without Requiring Atomicity
 
-Ví dụ:
+Example:
 
 ```java
 Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
 ```
 
-Đây là snippet với `source`/`target` hợp lệ. Nó cho phép replace ở non-atomic move nhưng **không** cung cấp bảo đảm atomic visibility. Trước khi dùng trong production cần cân nhắc overwrite policy, backup và trạng thái khi I/O thất bại.
+This is a snippet with valid `source`/`target`. It allows replacing during a non-atomic move, yet **provides no atomic visibility guarantee**. Before using in production, consider overwrite policy, backups, and failure states on I/O errors.
 
-## 10. Chương trình đầy đủ: từ chối target đã có và dùng replace có chủ đích
+## 10. Complete Program: Rejecting Existing Target vs. Intentional Replace
 
-Lưu thành `NonAtomicReplaceDemo.java`:
+Save as `NonAtomicReplaceDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -618,7 +618,7 @@ javac -encoding UTF-8 --release 17 NonAtomicReplaceDemo.java
 java NonAtomicReplaceDemo
 ```
 
-Stdout trên provider mặc định của máy kiểm thử:
+Stdout on the test machine's default provider:
 
 ```text
 withoutReplace=REJECTED
@@ -628,225 +628,225 @@ targetAfter=NEW
 sourceGone=true
 ```
 
-Phân tích:
+Analysis:
 
-1. Source chứa `NEW`, target chứa `OLD`.
-2. Lần move đầu **không có** `REPLACE_EXISTING`, nên provider mặc định từ chối với `FileAlreadyExistsException`, source/target vẫn giữ nội dung.
-3. Lần move thứ hai có `REPLACE_EXISTING`, target trở thành `NEW`, source không còn tại tên ban đầu.
-4. Code **không** sử dụng `ATOMIC_MOVE`, nên không thể từ stdout suy ra lần replace này là nguyên tử, dù implementation có thể đã dùng một phép rename ở tầng OS.
+1. Source contains `NEW`, target contains `OLD`.
+2. The first move **omits** `REPLACE_EXISTING`, so the default provider rejects with `FileAlreadyExistsException`; source and target keep their contents.
+3. The second move includes `REPLACE_EXISTING`; target becomes `NEW`, and source is no longer at its original path.
+4. The code **does not** use `ATOMIC_MOVE`, so you cannot infer from stdout that this replacement was atomic, even if the implementation happened to use an OS-level rename.
 
-**Giới hạn portable:** `FileAlreadyExistsException` là một specific exception có thể phụ thuộc provider; các lỗi I/O khác vẫn có thể xuất hiện. Ví dụ này được kiểm thử trên file store cục bộ hỗ trợ hành vi đã quan sát, không phải lời hứa mọi filesystem đều in stdout giống hệt trong mọi tình huống.
+**Portability limit:** `FileAlreadyExistsException` is a specific exception that can depend on the provider; other I/O errors can still occur. This example was tested on a local file store supporting the observed behavior, not as a promise every filesystem prints identical stdout in every case.
 
-## 11. Khi source/target khác FileStore hoặc provider
+## 11. When Source/Target Are on Different FileStores or Providers
 
-Một atomic move có thể không khả dụng khi source và target ở hai volume, mount hoặc provider khác nhau. Trong một số trường hợp non-atomic move được thực hiện dưới dạng **copy + delete**; đó là một cơ chế khác hẳn phép đổi tên directory entry.
+An atomic move may be unavailable when source and target live on different volumes, mounts, or providers. In some cases a non-atomic move executes as **copy + delete**; that is a completely different mechanism from renaming a directory entry.
 
-Đặc điểm cần nhớ:
+Key characteristics to remember:
 
-| Điều kiện | Tác động cần xét |
+| Condition | Impact to Consider |
 | --- | --- |
-| Cùng thư mục/cùng file store | Tăng khả năng rename nguyên tử nhưng **không bảo đảm tuyệt đối** |
-| Khác FileStore | Có thể cần copy; `ATOMIC_MOVE` có thể bị từ chối |
-| Khác provider | Hành vi và mức hỗ trợ phụ thuộc provider, có thể bị từ chối |
-| Network filesystem | Metadata, cache và semantics về rename/locking có thể khác local filesystem |
-| Filesystem có quyền truy cập đặc biệt | Quyền, share modes, file đang mở có thể làm move thất bại |
+| Same directory / same file store | Increases likelihood of atomic rename, yet **never an absolute guarantee** |
+| Different FileStore | May require copying; `ATOMIC_MOVE` can be rejected |
+| Different provider | Behavior and support depend on provider; may be rejected |
+| Network filesystem | Metadata, caching, and rename/locking semantics may differ from local filesystems |
+| Filesystem with special access controls | Permissions, share modes, or open files can cause move to fail |
 
-### 11.1. `Files.getFileStore` có giúp dự đoán hỗ trợ không?
+### 11.1. Does `Files.getFileStore` Help Predict Support?
 
-`Files.getFileStore(path)` lấy thông tin file store cho một path thực. Nó có thể giúp chẩn đoán hai đường dẫn thuộc khu vực lưu trữ nào, nhưng **không phải API đảm bảo rằng ATOMIC_MOVE sẽ thành công**. Hai path cùng file store vẫn có thể gặp giới hạn khác.
+`Files.getFileStore(path)` retrieves file store information for an existing path. It helps diagnose which storage area two paths belong to, yet **is not an API guaranteeing `ATOMIC_MOVE` will succeed**. Two paths on the same file store can still hit other limits.
 
-Đặc biệt, nếu target chưa tồn tại, thường nên xem thư mục cha tồn tại của target, không gọi `getFileStore` trực tiếp trên tên file chưa có rồi kỳ vọng nó hoạt động trên mọi provider.
+In particular, if target does not exist yet, inspect the existing parent directory of target rather than calling `getFileStore` directly on a non-existent filename and expecting it to work on all providers.
 
-### 11.2. Chiến lược khi cần publish qua file stores
+### 11.2. Strategy When Publishing Across File Stores
 
-Nếu source nằm trên volume A còn public target nằm trên volume B, một phương án thiết kế là:
+If source sits on volume A while public target sits on volume B, one design option is:
 
-1. Copy nội dung tới **staging riêng trên volume B** (không phải tên công khai).
-2. Ghi xong, verify dữ liệu cần thiết và đóng tất cả stream.
-3. Di chuyển **staging của volume B** tới tên public target bằng `ATOMIC_MOVE` nếu được hỗ trợ ở volume B.
-4. Chỉ sau khi thành công mới cập nhật trạng thái ứng dụng và dọn nguồn ở A theo hợp đồng.
+1. Copy contents to a **dedicated staging file on volume B** (not the public name).
+2. After writing, verify required data and close all streams.
+3. Move **volume B's staging file** to the public target name via `ATOMIC_MOVE` if supported on volume B.
+4. Only after success, update application state and clean up source on A per contract.
 
-Phương án này **không phải một atomic move xuyên hai file stores**. Copy là bước riêng, có thể thất bại, và move cuối vẫn có thể unsupported. Cần cleanup/retry/verification của riêng nó.
+This approach is **not an atomic move across two file stores**. Copying is a separate step that can fail, and the final move can still be unsupported. It needs its own cleanup/retry/verification.
 
-## 12. Lỗi trong non-atomic move và khả năng phục hồi
+## 12. Errors in Non-Atomic Moves and Recovery
 
-Theo Javadoc `Files.move`, khi move **không nguyên tử** và phát sinh IOException, trạng thái file **không được xác định**. Có thể:
-- Source và target đều còn tồn tại.
-- Target tồn tại nhưng chưa hoàn chỉnh.
-- Một số file attributes chưa được sao chép.
-- Trạng thái khác tùy provider và thời điểm lỗi.
+Per `Files.move` Javadoc, when a **non-atomic** move throws `IOException`, the state of the files is **unspecified**. Possible outcomes include:
+- Both source and target remain present.
+- Target exists yet is incomplete.
+- Some file attributes were not copied.
+- Other states depending on provider and failure point.
 
-Vì vậy nếu policy đã cho phép non-atomic fallback, không nên viết:
+Therefore, if policy permits non-atomic fallback, never write:
 
 ```java
 try {
     Files.move(source, target);
 } catch (IOException ignored) {
-    Files.deleteIfExists(source); // Nguy hiểm: chưa biết trạng thái.
+    Files.deleteIfExists(source); // Dangerous: state is unknown.
 }
 ```
 
-Đây là **snippet cố ý minh họa cách xử lý sai**, không chạy trong production. Nếu fallback thất bại, xóa source ngay có thể làm mất bản dữ liệu còn lành lặn. Cần xác minh trạng thái source/target, kiểm tra checksum/kích thước nếu có, thiết kế staging/recovery và báo lỗi đủ để xử lý.
+This is an **intentionally flawed error-handling snippet**, never to be run in production. If fallback fails, deleting source immediately can destroy the intact copy. Verify source/target existence and checksum/size if available, design staging/recovery, and report errors thoroughly enough to handle.
 
-### 12.1. Phục hồi sau `AtomicMoveNotSupportedException`
+### 12.1. Recovering from `AtomicMoveNotSupportedException`
 
-Ngoại lệ này thông báo rằng **yêu cầu atomic move không được đáp ứng**. Nó không phải lệnh “hãy thử cùng thao tác liên tục với backoff”. Nếu giới hạn là khác FileStore hoặc thiếu capability của provider, chờ rồi retry vô điều kiện có thể không thay đổi điều gì.
+This exception notifies that **the atomic move requirement cannot be satisfied**. It is not an instruction to "retry the exact same call repeatedly with backoff". When the limitation is cross-FileStore or missing provider capability, waiting and retrying blindly changes nothing.
 
-Các hướng xử lý:
-- Dừng và báo rằng môi trường không hỗ trợ yêu cầu.
-- Chọn staging trong thư mục/file store thích hợp rồi thử lại với một **kế hoạch khác**.
-- Cho phép fallback nếu đặc tả chức năng chấp nhận mất atomicity.
-- Ghi log thông tin chẩn đoán có kiểm soát, giữ hoặc dọn staging theo chính sách.
-- Xác minh kết quả cuối khi có bất kỳ thao tác không nguyên tử nào xảy ra.
+Possible actions:
+- Stop and report that the environment does not meet the requirement.
+- Place staging in an appropriate directory/file store and retry using a **different plan**.
+- Allow fallback if functional specs accept losing atomicity.
+- Log diagnostics safely, retaining or cleaning staging per policy.
+- Verify the final result whenever any non-atomic operation occurred.
 
-### 12.2. Có cần retry với mọi IOException không?
+### 12.2. Should You Retry Every `IOException`?
 
-Không. Một lỗi transient có thể có chính sách retry, nhưng phải kiểm tra idempotence, destination state, file đang mở, quyền và điều kiện cạnh tranh. Những lệnh ghi hoặc move lặp không kiểm soát có thể ghi đè phiên bản mới hơn. Hãy thiết kế retry như một workflow có trạng thái, không chỉ thêm vòng `while(true)`.
+No. Transient errors may have a retry policy, yet you must consider idempotence, destination state, open files, permissions, and contention. Uncontrolled repeated writes or moves can overwrite a newer version. Design retries as a stateful workflow rather than wrapping in `while(true)`.
 
-## 13. Atomic move không đồng nghĩa nhiều tài nguyên cùng thay đổi
+## 13. Atomic Move Does Not Change Multiple Resources Together
 
-Nếu ứng dụng cần cập nhật:
+If an application must update:
 - `config.json`
 - `users.json`
 - `index.json`
 
-thì ba lần `Files.move(..., ATOMIC_MOVE)` là **ba thao tác nguyên tử riêng**, không tạo thành một transaction cho cả ba file. Reader có thể thấy hai file ở phiên bản mới và một file ở phiên bản cũ nếu đọc giữa các lần move.
+then three `Files.move(..., ATOMIC_MOVE)` calls are **three separate atomic operations**, not a single transaction over all three files. Readers may see two files at the new version and one at the old version if reading between moves.
 
-Muốn công bố một phiên bản logic gồm nhiều file, các hướng thường cân nhắc:
-- Tạo một thư mục phiên bản bất biến rồi công bố một **manifest hoặc con trỏ phiên bản** bằng bước cập nhật tên phù hợp.
-- Có khóa/coordination với reader.
-- Dùng database/transaction store khi ràng buộc nhất quán cần thiết.
-- Gắn version ID vào manifest để reader xác nhận bộ dữ liệu nhất quán.
+To publish a consistent multi-file logical version, common approaches include:
+- Creating an immutable versioned directory and publishing a **manifest or version pointer** via an appropriate name-update step.
+- Coordinating locks with readers.
+- Using a database/transactional store when multi-item consistency constraints are required.
+- Embedding a version ID in the manifest so readers verify a consistent dataset.
 
-Bước công bố con trỏ vẫn có các giới hạn riêng về atomicity provider, replacement behavior và durability. Không tự suy ra “manifest atomic” tức mọi dữ liệu phía sau đã durable.
+Publishing the pointer still carries its own provider atomicity, replacement behavior, and durability limits. Do not assume "atomic manifest" means all underlying data is already durable.
 
-## 14. Những bẫy liên quan đến thư mục, symlink và file đang mở
+## 14. Pitfalls Involving Directories, Symlinks, and Open Files
 
-### 14.1. Move một thư mục
+### 14.1. Moving a Directory
 
-`Files.move` có thể di chuyển/đổi tên một directory nếu implementation có thể làm điều đó phù hợp. Nếu move một directory có nhiều entries mà thao tác đòi hỏi thực sự di chuyển tất cả entries riêng lẻ, provider có thể báo IOException. **Đừng mặc định atomic move của mọi cây thư mục qua nhiều file stores là được hỗ trợ.**
+`Files.move` can move/rename a directory when the implementation can do so appropriately. Moving a populated directory that would actually require moving individual entries across locations may cause the provider to report `IOException`. **Do not assume atomic moving of arbitrary directory trees across file stores is supported.**
 
-Nếu mục tiêu là chuyển cả file tree qua những nơi lưu trữ khác nhau, có thể cần `Files.walkFileTree` với copy/delete, nhưng đây là một workflow khác, không còn là **một atomic move của toàn bộ tree**.
+When the goal is relocating an entire file tree across different storage locations, `Files.walkFileTree` with copy/delete may be required, which is a different workflow—not **one atomic move of the whole tree**.
 
-### 14.2. Move symbolic link
+### 14.2. Moving a Symbolic Link
 
-Theo hợp đồng `Files.move`, nếu **source là symbolic link**, thao tác move di chuyển **chính link**, không phải nội dung file mà link trỏ tới. Điều này rất quan trọng khi input có thể do người dùng kiểm soát.
+Under the `Files.move` contract, if **source is a symbolic link**, the move relocates **the link itself**, not the contents of the file it points to. This matters greatly when inputs may be user-controlled.
 
-Một `ATOMIC_MOVE` thành công không phải kiểm tra rằng đường dẫn thuộc thư mục cho phép. Với ứng dụng nhạy cảm về bảo mật, phải kiểm tra root/path ownership, symlink policy và quyền filesystem riêng; atomicity và authorization là hai vấn đề tách biệt.
+A successful `ATOMIC_MOVE` does not verify that the path lies within an allowed directory. In security-sensitive applications, enforce root/path ownership, symlink policies, and filesystem permissions separately; atomicity and authorization are separate concerns.
 
-### 14.3. File đã được tiến trình khác mở
+### 14.3. Files Already Opened by Another Process
 
-Trên một số hệ điều hành và provider, move một file đang mở có thể thành công theo semantics của OS; trên hệ thống khác, việc đang sử dụng có thể khiến move bị từ chối. Đừng giả định luôn thành công khi cùng volume hoặc luôn thất bại khi file có reader đang mở.
+On some operating systems and providers, moving an open file can succeed under OS semantics; on others, being in use can cause the move to be rejected. Never assume it always succeeds on the same volume or always fails when a reader has the file open.
 
-Để giảm biến số trong các ví dụ, hãy **đóng stream/writer trước khi move**, rồi mới mở target đọc để kiểm chứng. Nếu ứng dụng phải hot-swap file mà nhiều reader đang dùng, cần kiểm thử trên các OS/provider được sản phẩm hỗ trợ.
+To reduce variability in examples, **close streams/writers before moving**, and only then open target to verify. If an application must hot-swap files while readers hold them open, test across all OSes/providers supported by the product.
 
-### 14.4. Mất metadata và thuộc tính
+### 14.4. Loss of Metadata and Attributes
 
-`Files.move` có thể sao chép thời gian sửa cuối nếu hai file stores hỗ trợ; provider có thể cố sao chép thuộc tính khác nhưng không bắt buộc fail nếu không thực hiện được. Đừng mặc định quyền truy cập, owner, ACL, extended attributes hay timestamp precision luôn giữ nguyên qua move giữa providers.
+`Files.move` may copy last-modified time if both file stores support it; providers may attempt to copy other attributes without necessarily failing if unable. Never assume permissions, owners, ACLs, extended attributes, or timestamp precision are always preserved across cross-provider moves.
 
-Kiểm tra rõ metadata quan trọng sau khi chuyển trong workflow phù hợp, và tránh tự dùng `COPY_ATTRIBUTES` để “ép” `ATOMIC_MOVE` vừa di chuyển nguyên tử vừa sao chép tất cả metadata: theo Javadoc, khi `ATOMIC_MOVE` được chỉ định, **option khác bị bỏ qua**.
+Explicitly verify critical metadata after moving in appropriate workflows, and avoid adding `COPY_ATTRIBUTES` to "force" `ATOMIC_MOVE` to both move atomically and copy all metadata: per Javadoc, when `ATOMIC_MOVE` is specified, **other options are ignored**.
 
-## 15. Bảo mật và quyền ghi: bước cần thiết bên ngoài tính nguyên tử
+## 15. Security and Write Permissions: Essential Steps Outside Atomicity
 
-Nếu tên source/target do người dùng gửi vào, chỉ chọn `ATOMIC_MOVE` **không khiến đường dẫn an toàn**. Ứng dụng phải xác định thư mục được phép, kiểm tra `Path` dưới root và chính sách symlink/permission; nếu có attacker có quyền thay thư mục giữa check và move, còn có rủi ro TOCTOU.
+If source/target names come from users, choosing `ATOMIC_MOVE` alone **does not make paths safe**. Applications must enforce allowed directories, verify `Path` under root, and check symlink/permission policies; if an attacker can swap directories between check and move, TOCTOU risks also arise.
 
-Một số nguyên tắc:
-- Root lưu trữ phải đến từ cấu hình đáng tin.
-- Không cho caller tự chỉ định full path ngoài vùng được phép nếu ứng dụng chỉ cần tên file tương đối.
-- File staging và thư mục chứa nó nên thuộc quyền quản lý của ứng dụng, có permissions phù hợp.
-- Tên public target không nên cho phép ghi đè tài liệu người dùng khác chỉ vì có `REPLACE_EXISTING`.
-- Không trả full server path/stack trace thô cho client.
-- Với nhiều tenant, kiểm tra quyền tài liệu/tenant riêng, không chỉ kiểm tra path prefix.
-- Nếu yêu cầu race-resistant path traversal, cân nhắc các directory-handle-relative APIs và giới hạn provider, không giả định `normalize()` đã kiểm soát symlink.
+Key principles:
+- Storage roots must come from trusted configuration.
+- Do not let callers supply full paths outside allowed areas when only relative filenames are needed.
+- Staging files and their containing directories should be managed by the application with appropriate permissions.
+- Public target names must not allow overwriting another user's document merely because `REPLACE_EXISTING` is enabled.
+- Never return raw full server paths/stack traces to clients.
+- In multi-tenant systems, check document/tenant authorization explicitly rather than checking path prefixes alone.
+- Where race-resistant path traversal protection is required, consider directory-handle-relative APIs and provider constraints rather than assuming `normalize()` controls symlinks.
 
-**Giới hạn bài học:** Phân tích sâu path containment và symlink authorization là một chuyên đề riêng. Trong phạm vi này, điều quan trọng là **atomic move không phải một biện pháp thay thế cho quyền truy cập và validation đường dẫn**.
+**Lesson scope:** Deep path-containment and symlink-authorization analysis is a separate specialty. Within this scope, the takeaway is that **atomic move is not a substitute for access controls and path validation**.
 
-## 16. Định nghĩa trạng thái nghiệp vụ cho kết quả di chuyển
+## 16. Defining Business Statuses for Move Outcomes
 
-Một số hệ thống cần phân biệt tối thiểu:
+Some systems need to distinguish at least:
 
-| Trạng thái | Khi nào xuất hiện | Điều nên báo |
+| Status | When It Occurs | What Should Be Reported |
 | --- | --- | --- |
-| `ATOMIC_OK` | Move với `ATOMIC_MOVE` trả bình thường | Bước move đã được provider thực hiện nguyên tử theo hợp đồng |
-| `ATOMIC_UNSUPPORTED` | Bắt `AtomicMoveNotSupportedException` và không fallback | Chưa có công bố nguyên tử; cần xử lý môi trường/chính sách |
-| `NON_ATOMIC_OK` | Fallback được cho phép và move không có `ATOMIC_MOVE` trả bình thường | Move thành công nhưng không có bảo đảm atomicity |
-| `FAILED_IO` | Một IOException khác hoặc fallback cũng thất bại | Không báo thành công; điều tra source/target state |
-| `REJECTED_POLICY` | Input/operation vượt quyền, thiếu điều kiện theo hợp đồng | Từ chối trước khi tác động tới file |
-| `UNKNOWN_OUTCOME` | Bị gián đoạn/không xác định trạng thái sau non-atomic error | Cần reconciliation trước retry |
+| `ATOMIC_OK` | Move with `ATOMIC_MOVE` returned normally | Move step was executed atomically by provider per contract |
+| `ATOMIC_UNSUPPORTED` | Caught `AtomicMoveNotSupportedException` with no fallback | Not published atomically; environment/policy needs attention |
+| `NON_ATOMIC_OK` | Fallback permitted and move without `ATOMIC_MOVE` returned normally | Move succeeded without an atomicity guarantee |
+| `FAILED_IO` | Another `IOException` occurred or fallback also failed | Do not report success; investigate source/target state |
+| `REJECTED_POLICY` | Input/operation lacked permission or preconditions per contract | Rejected before touching files |
+| `UNKNOWN_OUTCOME` | Interrupted/indeterminate state after non-atomic error | Requires reconciliation before retrying |
 
-Tên trạng thái chỉ là **gợi ý thiết kế ứng dụng**, không phải enum có sẵn của JDK. Nên thiết kế API nội bộ báo rõ kết quả hay dùng exception hợp lý thay vì biến mọi trường hợp thành một boolean “đã move xong”.
+These status names are **application design suggestions**, not built-in JDK enums. Design internal APIs to report clear outcomes or throw appropriate exceptions rather than collapsing everything into a boolean "moved".
 
-### 16.1. Có nên trả boolean như ví dụ PolicyDemo?
+### 16.1. Should You Return a Boolean Like PolicyDemo?
 
-Trong `AtomicMovePolicyDemo`, boolean được dùng để tối giản test: `true` đại diện đường atomic, `false` đại diện đường fallback. Trong hệ thống thật, một `enum MoveMode { ATOMIC, NON_ATOMIC }` hoặc kiểu kết quả chứa target, mode và details thường diễn đạt rõ hơn.
+In `AtomicMovePolicyDemo`, a boolean simplifies the test: `true` represents the atomic path, `false` represents fallback. In real systems, an `enum MoveMode { ATOMIC, NON_ATOMIC }` or a result record holding target, mode, and details expresses intent more clearly.
 
-Nhưng **không** được trả trạng thái `ATOMIC` khi code chỉ thử `Files.move(source, target)` và giả định provider đã dùng rename. Nếu không yêu cầu `ATOMIC_MOVE` thì code không có cam kết nguyên tử từ API.
+However, **never** return an `ATOMIC` status when the code merely called `Files.move(source, target)` assuming the provider used a rename. Without requesting `ATOMIC_MOVE`, the code has no API atomicity guarantee.
 
-## 17. Thiết kế kiểm thử đáng tin
+## 17. Designing Reliable Tests
 
-Cần ít nhất **hai lớp kiểm thử**.
+At least **two test layers** are needed.
 
-### 17.1. Unit test nhánh xử lý exception
+### 17.1. Unit Tests for Exception-Handling Branches
 
-Dùng test double như `simulatedUnsupported` để ép nhánh unsupported được thực thi. Xác nhận:
-- Fail-closed ném lại exception và không gọi non-atomic move.
-- Fallback được bật thì chuyển sang bước không atomic và báo đúng mức bảo đảm.
-- Lỗi IOException khác không kích hoạt fallback.
-- Không có thao tác ghi đè trái policy.
-- Cleanup staging không xóa nhầm bản cũ.
+Use a test double like `simulatedUnsupported` to force execution of the unsupported branch. Verify:
+- Fail-closed rethrows the exception and never invokes a non-atomic move.
+- When fallback is enabled, execution proceeds to the non-atomic step and reports the actual guarantee level accurately.
+- Other `IOException`s do not trigger fallback.
+- No policy-violating overwrites occur.
+- Staging cleanup does not accidentally delete old versions.
 
-Đây là test deterministic, không phụ thuộc filesystem hỗ trợ ATOMIC_MOVE trên máy đang chạy.
+These tests are deterministic and independent of whether the developer machine supports `ATOMIC_MOVE`.
 
-### 17.2. Integration test khả năng provider thật
+### 17.2. Integration Tests for Real Provider Capabilities
 
-Trên từng OS/file store thuộc môi trường triển khai:
-- Tạo source và target trong **cùng thư mục** thử nghiệm.
-- Gọi `Files.move(..., ATOMIC_MOVE)` và ghi nhận `SUPPORTED` hoặc `UNSUPPORTED`.
-- Nếu thiết kế cần **atomic replacement** của file đã tồn tại, kiểm tra riêng với provider mục tiêu và chính sách overwrite thật.
-- Kiểm tra trường hợp target không tồn tại, target đã tồn tại, source không tồn tại và quyền truy cập.
-- Với cross-store, ghi nhận lỗi thực mà provider trả về; không giả định mọi filesystem đều ném cùng một subclass trong mọi tình huống.
-- Kiểm tra startup/cleanup khi file staging còn lại từ lần chạy trước.
+On every OS/file store in the deployment environment:
+- Create source and target in **the same test directory**.
+- Call `Files.move(..., ATOMIC_MOVE)` and record `SUPPORTED` or `UNSUPPORTED`.
+- If the design requires **atomic replacement** of an existing file, test specifically against the target provider with real overwrite policies.
+- Test target absent, target present, source absent, and permission limits.
+- Cross-store: record the actual error returned by the provider; do not assume every filesystem throws the exact same subclass in every situation.
+- Test startup/cleanup when leftover staging files remain from an earlier run.
 
-**Không dùng một bài test in chữ `SUPPORTED` trên laptop như bằng chứng** cho mọi file store mạng hoặc cluster production.
+**Never treat a single test printing `SUPPORTED` on a laptop as proof** for every network file store or production cluster.
 
-### 17.3. Kiểm tra reader không thấy nội dung dở dang
+### 17.3. Checking That Readers Never Observe Partial Content
 
-Nếu cần đánh giá atomic publish trong môi trường thực, có thể thiết kế integration test với reader và writer điều phối bằng concurrency primitives, cho reader mở target nhiều lần trong quá trình update. Tuy nhiên test **không thấy lỗi** không phải chứng minh toán học rằng mọi race đã được loại bỏ. Dựa vào hợp đồng filesystem và API, kết hợp test như một lớp kiểm chứng thực tế.
+To evaluate atomic publishing in a real environment, you can write an integration test coordinating reader and writer via concurrency primitives, having the reader repeatedly open target during updates. Still, a test **observing no errors** is not a mathematical proof that all races are eliminated. Rely on filesystem/API contracts, pairing tests as an empirical verification layer.
 
-Đặc biệt, stdout một lần đọc target sau khi move thành công **không tự chứng minh** reader đồng thời không thấy dữ liệu trung gian. Chương trình `AtomicMoveBasicDemo` chỉ chứng minh nhánh call thành công và nội dung sau move, còn bảo đảm atomic thuộc hợp đồng `ATOMIC_MOVE` khi provider thực thi được.
+Specifically, stdout reading target once after a successful move **does not prove** concurrent readers never see intermediate data. `AtomicMoveBasicDemo` proves only that the call branch succeeded and what the post-move content is; the atomicity guarantee comes from the `ATOMIC_MOVE` contract when implemented by the provider.
 
-## 18. Lỗi thường gặp và cách tránh
+## 18. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Hướng đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Dùng `Files.move(source,target)` rồi gọi là atomic | Không có yêu cầu/bảo đảm atomic | Thêm `ATOMIC_MOVE` và xử lý unsupported |
-| Bắt `IOException` rồi luôn fallback | Che lỗi quyền, I/O và sai chính sách | Chỉ bắt `AtomicMoveNotSupportedException` khi phù hợp |
-| Fallback dù ứng dụng đòi atomic publish | Reader có thể thấy nội dung chưa hoàn chỉnh | Fail-closed |
-| Kết hợp `ATOMIC_MOVE` + `REPLACE_EXISTING` và hứa luôn overwrite | Option khác bị bỏ qua; hành vi target tồn tại phụ thuộc implementation | Kiểm thử/công bố chính sách provider |
-| Kiểm tra `Files.exists(target)` trước atomic move rồi tin không thể overwrite | Race giữa check và move | Quản lý tên/quyền/lock phù hợp |
-| Tạo staging ở temp mặc định rồi publish sang volume khác | Cross-store atomic thường không hỗ trợ | Tạo staging tại file store đích |
-| Cho rằng cùng FileStore luôn hỗ trợ atomic | Provider còn có giới hạn khác | Kiểm tra hoạt động và xử lý ngoại lệ |
-| Dùng `Files.move(..., REPLACE_EXISTING)` cho publish nguyên tử | Replace không bảo đảm atomic | Yêu cầu `ATOMIC_MOVE` nếu thật sự cần |
-| Bỏ qua `IOException` của fallback và báo thành công | Có thể target dở dang hoặc source chưa xóa | Báo lỗi và reconciliation |
-| Xóa source ngay sau một non-atomic move lỗi | Có thể mất bản dữ liệu còn đầy đủ | Kiểm tra và khôi phục theo workflow |
-| Dùng `ATOMIC_MOVE` như fsync/durable storage | Dữ liệu/metadata có thể chưa bền sau crash | Thiết kế flush/durability riêng |
-| Thay nhiều file bằng nhiều atomic moves rồi gọi transaction | Reader có thể thấy phiên bản trộn | Manifest/version coordination hoặc DB transaction |
-| Giả định move symlink là move file đích của link | Files.move di chuyển link itself | Theo hợp đồng link và quyền |
-| Cho rằng mọi directory tree move được nguyên tử | Provider có thể phải move entries riêng | Xem giới hạn directory/FileStore |
-| Mở stream chưa đóng rồi move | Hành vi OS/provider có thể khác nhau | Đóng stream trước move nếu có thể |
-| Dùng input path của client mà không validate | Nguy cơ di chuyển file ngoài phạm vi | Containment + authorization + permissions |
-| Biên dịch `Files.writeString` với Java 7 | Method xuất hiện từ Java 11 | JDK17+ hoặc dùng `Files.write` của Java7 |
-| Chỉ test trường hợp ATOMIC_MOVE thành công | Không có coverage nhánh unsupported | Test double và integration test |
-| Tự retry vĩnh viễn khi unsupported | Giới hạn provider có thể cố hữu | Thay kế hoạch hoặc fail rõ |
-| Log full path/exception ra client | Có thể lộ cấu trúc máy | Tách internal diagnostics và public response |
+| Calling `Files.move(source,target)` and calling it atomic | No atomicity request or guarantee | Pass `ATOMIC_MOVE` and handle unsupported |
+| Catching `IOException` and always falling back | Masks permission/I/O errors and violates policy | Catch only `AtomicMoveNotSupportedException` when appropriate |
+| Falling back even when app demands atomic publish | Readers may observe incomplete contents | Fail-closed |
+| Combining `ATOMIC_MOVE` + `REPLACE_EXISTING` and promising overwrite | Other options ignored; existing-target behavior is implementation-dependent | Test/document provider policy |
+| Checking `Files.exists(target)` before atomic move and trusting no overwrite | Race between check and move | Manage naming/permissions/locks appropriately |
+| Creating staging in default temp and publishing to another volume | Cross-store atomic move is often unsupported | Create staging on target file store |
+| Assuming same FileStore always guarantees atomic | Provider may still have limits | Test operation and handle exceptions |
+| Using `Files.move(..., REPLACE_EXISTING)` for atomic publish | Replace does not guarantee atomicity | Request `ATOMIC_MOVE` if actually required |
+| Ignoring `IOException` on fallback and reporting success | Target may be incomplete or source unmoved | Report error and reconcile |
+| Deleting source right after a failed non-atomic move | Can destroy the only intact data copy | Inspect and recover per workflow |
+| Using `ATOMIC_MOVE` as fsync/durable storage | Data/metadata may not be durable after crash | Design flushing/durability separately |
+| Replacing multiple files with multiple atomic moves and calling it a transaction | Readers may see mixed versions | Manifest/version coordination or DB transactions |
+| Assuming moving a symlink moves its target file | `Files.move` moves the link itself | Follow link contracts and permissions |
+| Assuming every directory tree moves atomically | Provider may need to move individual entries | Understand directory/FileStore limits |
+| Moving while a stream is still open | OS/provider behavior varies | Close streams before moving whenever possible |
+| Using client input paths without validation | Risk of moving files outside allowed area | Containment + authorization + permissions |
+| Compiling `Files.writeString` with Java 7 | Method added in Java 11 | Target JDK 17+ or use Java 7 `Files.write` |
+| Testing only when `ATOMIC_MOVE` succeeds | Zero coverage on unsupported branch | Test doubles and integration tests |
+| Retrying forever on unsupported | Provider limitation may be permanent | Change plan or fail clearly |
+| Exposing full paths/exceptions to clients | Leaks server structure | Separate internal diagnostics from public responses |
 
-## 19. Những vấn đề hay nhầm về Java version
+## 19. Common Confusions About Java Versions
 
-`Files.move`, `StandardCopyOption.ATOMIC_MOVE`, `AtomicMoveNotSupportedException`, `FileSystemException`, `Files.createTempFile` và `try-with-resources` đều là **API/cú pháp từ Java 7**, vẫn dùng tốt trong Java hiện nay.
+`Files.move`, `StandardCopyOption.ATOMIC_MOVE`, `AtomicMoveNotSupportedException`, `FileSystemException`, `Files.createTempFile`, and `try-with-resources` are all **Java 7 APIs/syntax** and still work well in modern Java.
 
-Các ví dụ học trong bài chọn **JDK 17+** để dùng `Files.writeString`, `Files.readString` (được bổ sung ở **Java 11**) cho phần tạo/đọc nội dung tệp ngắn gọn. Nếu dự án vẫn cần build source/target Java 7, có thể thay chúng bằng `Files.write(path, bytes)` và `new String(Files.readAllBytes(path), StandardCharsets.UTF_8)` cùng quy tắc xử lý tài nguyên phù hợp; đây là lựa chọn tương thích, **không phải lời khuyên quay về API lỗi thời**.
+Learning examples here use **JDK 17+** so `Files.writeString` and `Files.readString` (added in **Java 11**) keep short-file creation/reading concise. If a project must build at Java 7 source/target level, substitute `Files.write(path, bytes)` and `new String(Files.readAllBytes(path), StandardCharsets.UTF_8)` with proper resource handling; that is a compatibility choice, **not advice to return to obsolete APIs**.
 
-Ví dụ snippet tương đương khi cần API có từ Java 7:
+Equivalent snippet when Java 7 APIs are required:
 
 ```java
 Files.write(path, "READY".getBytes(StandardCharsets.UTF_8));
@@ -856,114 +856,114 @@ String content = new String(
 );
 ```
 
-Đây là snippet với `Path path` và các import đã có. Với file lớn, nên dùng stream thay vì đọc toàn bộ vào RAM. Chủ đề atomic move **không phụ thuộc** vào việc bạn dùng API nào để ghi nội dung staging.
+This is a snippet with `Path path` and imports already present. For large files, stream instead of loading all into RAM. The atomic move topic itself **does not depend** on which API wrote the staging file contents.
 
-## 20. Bài tập với lời giải định hướng
+## 20. Exercises with Guided Solutions
 
-**Câu 1.** Khi nào `Files.move(source,target)` được coi là có cam kết atomic?  
-**Đáp án:** Khi dùng `StandardCopyOption.ATOMIC_MOVE` và method trả bình thường theo hợp đồng của provider. Lời gọi không option không được tự nâng thành bảo đảm atomic.
+**Question 1.** When is `Files.move(source,target)` considered to carry an atomic guarantee?  
+**Answer:** When called with `StandardCopyOption.ATOMIC_MOVE` and returning normally per the provider's contract. Calls without the option are not automatically promoted to atomic guarantees.
 
-**Câu 2.** `AtomicMoveNotSupportedException` là checked hay unchecked?  
-**Đáp án:** Checked, vì là subclass của `IOException`. Caller cần bắt hoặc khai báo.
+**Question 2.** Is `AtomicMoveNotSupportedException` checked or unchecked?  
+**Answer:** Checked, because it is a subclass of `IOException`. Callers must catch or declare it.
 
-**Câu 3.** Source nằm ở volume A, target ở volume B. Có thể mặc định ATOMIC_MOVE thành công không?  
-**Đáp án:** Không. Provider có thể cần copy dữ liệu giữa file stores, không làm được như một atomic move và ném `AtomicMoveNotSupportedException`.
+**Question 3.** Source is on volume A, target is on volume B. Can we assume `ATOMIC_MOVE` succeeds?  
+**Answer:** No. The provider may need to copy data across file stores, cannot perform it as an atomic move, and throws `AtomicMoveNotSupportedException`.
 
-**Câu 4.** Nếu atomic move không hỗ trợ nhưng hợp đồng yêu cầu reader chỉ thấy file hoàn chỉnh, có nên fallback tự động không?  
-**Đáp án:** Không. Dừng/khôi phục hoặc xây lại chiến lược staging trên file store đích; không tự hạ mức bảo đảm.
+**Question 4.** If atomic move is unsupported yet the contract mandates readers see only complete files, should we fall back automatically?  
+**Answer:** No. Abort/recover or rebuild the staging strategy on the target file store; do not silently downgrade guarantees.
 
-**Câu 5.** Vì sao catch `IOException` rồi gọi `Files.move` lại ngay có thể nguy hiểm?  
-**Đáp án:** IOException có thể là lỗi không có quyền, storage, source missing... Không phải mọi lỗi đều là atomic unsupported; retry/fallback sai có thể làm trạng thái khó kiểm soát.
+**Question 5.** Why can catching `IOException` and immediately retrying `Files.move` be dangerous?  
+**Answer:** `IOException` could mean denied permissions, storage failure, missing source, etc. Not every error is atomic-unsupported; blind retry/fallback can leave state uncontrollable.
 
-**Câu 6.** Thêm `REPLACE_EXISTING` vào `ATOMIC_MOVE` có đảm bảo target đã có sẽ luôn bị thay thế không?  
-**Đáp án:** Không. Khi có ATOMIC_MOVE, các option khác bị bỏ qua; target tồn tại dẫn đến replace hay IOException phụ thuộc implementation.
+**Question 6.** Does adding `REPLACE_EXISTING` to `ATOMIC_MOVE` guarantee an existing target is always replaced?  
+**Answer:** No. When `ATOMIC_MOVE` is specified, other options are ignored; whether an existing target is replaced or throws `IOException` is implementation-dependent.
 
-**Câu 7.** `Files.move(source,target,REPLACE_EXISTING)` có cam kết atomic không?  
-**Đáp án:** Không. Nó yêu cầu replace khi được hỗ trợ, nhưng không yêu cầu atomic filesystem operation.
+**Question 7.** Does `Files.move(source,target,REPLACE_EXISTING)` promise atomicity?  
+**Answer:** No. It requests replacement when supported, without requesting an atomic filesystem operation.
 
-**Câu 8.** Vì sao tạo staging trong cùng thư mục đích thường hữu ích?  
-**Đáp án:** Giảm nguy cơ phải copy giữa file stores, tăng cơ hội thực hiện atomic rename, nhưng không phải bảo đảm mọi provider hỗ trợ.
+**Question 8.** Why is creating staging in the target directory usually helpful?  
+**Answer:** It avoids needing cross-file-store copies and increases the chance of atomic rename, though it is not a guarantee every provider supports it.
 
-**Câu 9.** Sau atomic move, file có chắc bền vững qua mất điện không?  
-**Đáp án:** Không thể khẳng định chỉ dựa vào `ATOMIC_MOVE`. Crash durability/flush của file và metadata cần thiết kế riêng.
+**Question 9.** After an atomic move, is the file guaranteed to survive a power loss?  
+**Answer:** Not based on `ATOMIC_MOVE` alone. Crash durability/flushing of file contents and metadata must be designed separately.
 
-**Câu 10.** Có thể dùng ba atomic moves để cập nhật ba file rồi gọi đó là transaction không?  
-**Đáp án:** Không. Mỗi move nguyên tử riêng; cần coordination/versioning nếu yêu cầu bộ dữ liệu nhất quán.
+**Question 10.** Can you use three atomic moves to update three files and call it a transaction?  
+**Answer:** No. Each move is independently atomic; coordination/versioning is required if a consistent multi-file dataset is needed.
 
-**Câu 11.** Nếu fallback không nguyên tử bị IOException, trạng thái source và target có luôn được bảo toàn không?  
-**Đáp án:** Không. Javadoc nói trạng thái khi non-atomic move lỗi có thể không xác định; cần reconciliation.
+**Question 11.** If a non-atomic fallback throws `IOException`, are source and target guaranteed intact?  
+**Answer:** No. Javadoc notes state after a failed non-atomic move is unspecified; reconciliation is required.
 
-**Câu 12.** `Files.move` với source là symbolic link di chuyển link hay file đích?  
-**Đáp án:** Di chuyển chính symbolic link theo hợp đồng, không phải file mà link trỏ tới.
+**Question 12.** Does `Files.move` with a symbolic link source move the link or the target file?  
+**Answer:** It moves the symbolic link itself per contract, not the file the link points to.
 
-**Câu 13.** Có cần thử nhánh unsupported bằng cách tìm một ổ cứng khác cho mọi unit test không?  
-**Đáp án:** Không. Dùng test double ném `AtomicMoveNotSupportedException` để test policy; integration test có thể kiểm tra provider thật riêng.
+**Question 13.** Do unit tests need a second physical drive to test the unsupported branch?  
+**Answer:** No. Use a test double throwing `AtomicMoveNotSupportedException` to test policies; integration tests can verify real providers separately.
 
-**Câu 14.** Vì sao `Files.exists(target) == false` trước move không đảm bảo target vẫn chưa tồn tại lúc move?  
-**Đáp án:** Có race giữa check và use; một tác nhân khác có thể tạo tên đó.
+**Question 14.** Why doesn't `Files.exists(target) == false` before moving guarantee target stays absent at move time?  
+**Answer:** There is a race between check and use; another actor can create that name in between.
 
-**Câu 15.** Một atomic move thành công có xác nhận ứng dụng đủ quyền truy cập tài liệu không?  
-**Đáp án:** Không. Quyền theo người dùng/tài liệu và containment phải kiểm tra riêng.
+**Question 15.** Does a successful atomic move confirm the application had authorization to access the document?  
+**Answer:** No. User/document authorization and path containment must be checked separately.
 
-### Thực hành A — Fail-closed
+### Practice A — Fail-Closed
 
-Chạy `AtomicMovePolicyDemo`, giữ `allowFallback=false` và xác nhận source vẫn còn, target chưa có khi mock ném unsupported. Đổi sang true và xác minh luồng dữ liệu khác biệt.
+Run `AtomicMovePolicyDemo`, keep `allowFallback=false`, and verify source remains while target stays absent when the mock throws unsupported. Change it to `true` and observe the different data flow.
 
-### Thực hành B — Lỗi không phải unsupported
+### Practice B — Errors Other Than Unsupported
 
-Sửa test double để ném `NoSuchFileException` hoặc `AccessDeniedException`. Kiểm tra chúng **không** bị handler unsupported “nuốt” rồi fallback.
+Modify the test double to throw `NoSuchFileException` or `AccessDeniedException`. Verify they are **not** swallowed by the unsupported handler and turned into a fallback.
 
-### Thực hành C — Staging cùng file store
+### Practice C — Same-FileStore Staging
 
-Chạy `StagedAtomicPublishDemo`, sau đó sửa code tạo staging bằng overload `Files.createTempFile("x", ".tmp")` không truyền thư mục. So sánh vị trí thực của staging và target, lý giải vì sao chọn cùng thư mục đích đáng tin hơn. Không cần ép tạo trường hợp khác volume nếu máy không có điều kiện.
+Run `StagedAtomicPublishDemo`, then edit the code to create staging via `Files.createTempFile("x", ".tmp")` without passing a directory. Compare the actual locations of staging and target, explaining why choosing the target directory is more reliable. Do not force a cross-volume setup if the machine lacks one.
 
-### Thực hành D — Target đã tồn tại
+### Practice D — Existing Target
 
-Chạy `NonAtomicReplaceDemo`, kiểm tra vì sao move không option bị từ chối, còn `REPLACE_EXISTING` thay thế thành công trên provider kiểm thử. **Đừng suy ra hành vi đó cho `ATOMIC_MOVE`**; đọc lại Javadoc để hiểu khác biệt.
+Run `NonAtomicReplaceDemo` to verify why the optionless move is rejected while `REPLACE_EXISTING` replaces successfully on the test provider. **Do not generalize that behavior to `ATOMIC_MOVE`**; re-read Javadoc to see the difference.
 
-### Thực hành E — Atomic capability
+### Practice E — Atomic Capability
 
-Chạy `AtomicMoveBasicDemo` trên filesystem cục bộ và trong môi trường thử nghiệm khác nếu có quyền. Ghi rõ `SUPPORTED`/`UNSUPPORTED` và loại file store; không cố tạo lỗi giả rồi gọi là kết quả integration test thực.
+Run `AtomicMoveBasicDemo` on the local filesystem and in another test environment if permitted. Record `SUPPORTED`/`UNSUPPORTED` and the file store type; never fake an error and label it a real integration test result.
 
-### Thực hành F — Cấu trúc trạng thái
+### Practice F — Status Representation
 
-Viết một enum `MoveOutcome { ATOMIC, NON_ATOMIC }` và thay boolean trong PolicyDemo thành enum. Giữ nguyên việc truyền thông tin khác biệt cho caller. Thiết kế đường lỗi ném IOException hoặc trả một kết quả có trạng thái thật.
+Write an `enum MoveOutcome { ATOMIC, NON_ATOMIC }` and replace the boolean in `PolicyDemo` with the enum. Keep propagating the distinction to callers. Design the error path to throw `IOException` or return a real status result.
 
-### Thực hành G — Người đọc và người ghi
+### Practice G — Reader and Writer
 
-Thiết kế một thử nghiệm có writer ghi staging, đóng rồi publish và reader đọc tên public. Với provider hỗ trợ atomic rename, test không được khẳng định một file bị copy dở dang từ **bước move**. Phân biệt việc verify nội dung sau move với bảo đảm concurrency của provider.
+Design an experiment with a writer writing staging, closing, and publishing while a reader reads the public name. On providers supporting atomic rename, the test must not observe a partially copied file from **the move step**. Distinguish post-move content verification from provider concurrency guarantees.
 
-### Thực hành H — Kiểm tra recovery
+### Practice H — Recovery Testing
 
-Giả lập fallback non-atomic thất bại bằng một test double và thiết kế quy trình kiểm tra sự tồn tại, kích thước, hash của source/target trước khi retry. Không xóa source khi chưa có đủ bằng chứng về dữ liệu đã được lưu an toàn.
+Simulate a failed non-atomic fallback using a test double and design a workflow checking existence, size, and hash of source/target before retrying. Never delete source without sufficient evidence that data was safely persisted.
 
-## 21. Checklist trước khi đưa vào sản phẩm
+## 21. Pre-Production Checklist
 
-1. **Có thực sự cần atomicity không?** Nếu không, `Files.move` với option phù hợp có thể đủ.
-2. **Source và target ở file store/provider nào?** Staging có được tạo trong thư mục đích không?
-3. **Target đã tồn tại chưa?** Nếu có, việc thay thế bằng `ATOMIC_MOVE` đã được xác minh trên provider mục tiêu chưa?
-4. **Có fallback không?** Nếu có, sản phẩm có chấp nhận reader thấy trạng thái trung gian không?
-5. **Bắt riêng `AtomicMoveNotSupportedException` chưa?** IOException khác có được truyền ra đúng hợp đồng không?
-6. **Đã đóng file stream/writer trước khi move chưa?** Có handles/processes khác đang dùng file không?
-7. **Có lưu kết quả atomic/non-atomic khác nhau không?** Có bỏ qua đường lỗi bất thường không?
-8. **Có khả năng thay đổi target trong khi move không?** Có quyền, locking, tên staging và race policies thích hợp không?
-9. **Có kiểm tra path containment, symlink và authorization không?** Atomicity không giải quyết chúng.
-10. **Đã thiết kế cleanup và retry an toàn chưa?** Đặc biệt sau lỗi của non-atomic fallback.
-11. **Có yêu cầu durability qua crash không?** Đã nghiên cứu file/directory flush tương ứng với OS/filesystem chưa?
-12. **Có nhiều file cùng tạo một phiên bản logic không?** Đã có coordination/manifest/transaction layer chưa?
-13. **Có test unit cho nhánh unsupported và test integration trên provider thật không?**
-14. **Lệnh build đúng Java target chưa?** Ví dụ dùng Java 17+ cho `Files.readString/writeString`; atomic move core có từ Java 7.
-15. **Thông báo lỗi có lộ file path hoặc dữ liệu nội bộ không?** Phân biệt log chẩn đoán và response công khai.
+1. **Is atomicity truly required?** If not, `Files.move` with suitable options may suffice.
+2. **Which file stores/providers hold source and target?** Is staging created in the target directory?
+3. **Could target already exist?** If so, has replacement under `ATOMIC_MOVE` been verified on the target provider?
+4. **Is fallback allowed?** If yes, does the product accept readers seeing intermediate states?
+5. **Is `AtomicMoveNotSupportedException` caught specifically?** Are other `IOException`s propagated per contract?
+6. **Are file streams/writers closed before moving?** Are other handles/processes using the file?
+7. **Are atomic vs. non-atomic outcomes recorded differently?** Are abnormal error paths ever ignored?
+8. **Can target change during the move?** Are permissions, locking, staging names, and race policies in place?
+9. **Are path containment, symlinks, and authorization validated?** Atomicity does not solve them.
+10. **Are safe cleanup and retry designed?** Especially after a failed non-atomic fallback.
+11. **Is crash durability required?** Have file/directory flushes been studied for the target OS/filesystem?
+12. **Do multiple files form a single logical version?** Is there a coordination/manifest/transaction layer?
+13. **Are there unit tests for unsupported and integration tests on real providers?**
+14. **Does the build command match the Java target?** E.g., Java 17+ for `Files.readString/writeString`; core atomic move exists since Java 7.
+15. **Do error messages leak file paths or internal data?** Separate diagnostic logs from public responses.
 
-## 22. Tài liệu chính thức
+## 22. Official Documentation
 
-- [Java SE 17 — Files.move](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): định nghĩa move, `ATOMIC_MOVE`, behavior target tồn tại, lỗi, metadata và trạng thái khi non-atomic move thất bại.
-- [Java SE 17 — StandardCopyOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): các enum constant `ATOMIC_MOVE`, `REPLACE_EXISTING`, `COPY_ATTRIBUTES`.
-- [Java SE 17 — AtomicMoveNotSupportedException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/AtomicMoveNotSupportedException.html): checked exception khi không thể move nguyên tử.
-- [Java SE 17 — FileSystemException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemException.html): `getFile`, `getOtherFile`, `getReason` phục vụ chẩn đoán.
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`/`resolveSibling`/`toAbsolutePath` và cấu trúc đường dẫn.
-- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): thông tin kho lưu trữ bên dưới.
-- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): `force` và các lưu ý về việc đẩy thay đổi xuống thiết bị lưu trữ.
-- [Dev.java — Moving, Copying and Deleting Files](https://dev.java/learn/api/io/java-io/file-system/move-copy-delete/): ví dụ sử dụng API NIO.2 và ý nghĩa atomic operations.
+- [Java SE 17 — Files.move](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): definition of move, `ATOMIC_MOVE`, existing-target behavior, errors, metadata, and state when non-atomic move fails.
+- [Java SE 17 — StandardCopyOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): enum constants `ATOMIC_MOVE`, `REPLACE_EXISTING`, `COPY_ATTRIBUTES`.
+- [Java SE 17 — AtomicMoveNotSupportedException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/AtomicMoveNotSupportedException.html): checked exception when atomic move cannot be performed.
+- [Java SE 17 — FileSystemException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemException.html): `getFile`, `getOtherFile`, `getReason` for diagnostics.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`/`resolveSibling`/`toAbsolutePath` and path structure.
+- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): underlying storage store information.
+- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): `force` and considerations for pushing changes to storage.
+- [Dev.java — Moving, Copying and Deleting Files](https://dev.java/learn/api/io/java-io/file-system/move-copy-delete/): NIO.2 API usage examples and meaning of atomic operations.
 
-**Ghi nhớ cốt lõi:** `Files.move(source, target, ATOMIC_MOVE)` chỉ thành công như một **atomic filesystem operation** khi provider hỗ trợ; nếu không, `AtomicMoveNotSupportedException` cho ứng dụng cơ hội **dừng an toàn** hoặc **fallback có chủ đích**. `ATOMIC_MOVE` không tự bảo đảm overwrite target hiện hữu, không đồng nghĩa durability hay transaction nhiều file, và không thay quyền truy cập. Tạo staging trên file store đích, đóng dữ liệu trước publish, bắt đúng ngoại lệ và thiết kế recovery theo mức bảo đảm mà ứng dụng thật sự cần.
+**Core takeaway:** `Files.move(source, target, ATOMIC_MOVE)` succeeds as an **atomic filesystem operation** only when supported by the provider; otherwise, `AtomicMoveNotSupportedException` gives the application the opportunity to **stop safely** or **fall back deliberately**. `ATOMIC_MOVE` does not guarantee overwriting an existing target, does not imply durability or multi-file transactions, and does not replace access controls. Create staging on the target file store, close data before publishing, catch the right exception, and design recovery according to the guarantee level the application genuinely needs.

@@ -1,24 +1,24 @@
-# Xử lý giá trị không được hỗ trợ theo hợp đồng API khi mở rộng Locale
+# Handling Unsupported Values According to API Contracts with Locale Extensions
 
-> **Chủ đề Java 10 — Mở rộng Locale (JEP 314).** Java 10 mở rộng việc **sử dụng** các Unicode BCP 47 locale extensions `cu` (tiền tệ), `fw` (ngày bắt đầu tuần), `rg` (ghi đè vùng) và `tz` (múi giờ) trong các API i18n liên quan. Việc tạo được `Locale` chứa một khóa/giá trị **không có nghĩa** mọi API sẽ hiểu hoặc áp dụng nó. Bài này tập trung vào cách nhận biết và xử lý **giá trị không được hỗ trợ theo đúng hợp đồng từng API**: phân biệt lỗi cú pháp, khóa vắng mặt, giá trị đúng cú pháp nhưng không được nhận diện, fallback của provider và lỗi nghiệp vụ. Các API còn áp dụng trên JDK hiện đại; không cần dùng runtime Java 10 đã cũ.
+> **Java 10 Topic — Locale Extensions (JEP 314).** Java 10 expanded the **use** of BCP 47 Unicode locale extensions `cu` (currency), `fw` (first day of week), `rg` (region override), and `tz` (time zone) in relevant i18n APIs. Successfully creating a `Locale` containing a key/value **does not mean** every API will understand or apply it. This lesson focuses on recognizing and handling **unsupported values according to each API's exact contract**: distinguishing syntax errors, absent keys, syntactically valid yet unrecognized values, provider fallbacks, and business errors. These APIs remain applicable on modern JDKs; no outdated Java 10 runtime is required.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **locale tag hợp lệ về cú pháp (well-formed)**, **giá trị extension được công nhận về ngữ nghĩa**, và **khả năng áp dụng của một service cụ thể**.
-2. Kể đúng bốn mở rộng được JEP 314 hỗ trợ từ Java 10: `cu`, `fw`, `rg`, `tz`; biết `ca` và `nu` đã có hỗ trợ từ trước đó.
-3. Dùng `Locale.Builder` để kiểm tra **cú pháp** và phân biệt nó với `Locale.forLanguageTag` có thể bỏ qua phần sai cú pháp.
-4. Xử lý đúng `Locale.getUnicodeLocaleType`: `null` khi không có keyword, chuỗi rỗng khi keyword có nhưng không có type, và ngoại lệ khi key tra cứu sai cú pháp.
-5. Hiểu khi nào `Currency.getInstance(String)` ném `IllegalArgumentException`, khi nào `Currency.getInstance(Locale)` có thể trả `null` hoặc ném lỗi, và vì sao không được tự suy ra một đồng tiền hợp lệ từ mọi locale.
-6. Dùng `WeekFields.of(Locale)` cho `fw` theo hợp đồng; quyết định khi nào phải kiểm tra giá trị được cho phép trước khi xây formatter/locale và chọn fallback tường minh.
-7. Phân biệt xử lý của `DateTimeFormatter.localizedBy(locale)` so với `withLocale(locale)`; không xem chuỗi `tz` là IANA zone ID.
-8. Thiết kế chính sách **REJECT / FALLBACK / BEST_EFFORT** theo nghiệp vụ, kiểm thử và log không phụ thuộc cấu hình CLDR/JDK của một máy.
-9. Chạy chương trình Java độc lập với 18 dòng stdout xác định, trong đó có cả tình huống hợp lệ, không được hỗ trợ và ngoại lệ.
+1. Distinguish a **syntactically valid (well-formed) locale tag**, a **semantically recognized extension value**, and **whether a specific service applies it**.
+2. Accurately name the four extensions supported by JEP 314 since Java 10: `cu`, `fw`, `rg`, `tz`; and know that `ca` and `nu` were supported earlier.
+3. Use `Locale.Builder` to validate **syntax** and distinguish it from `Locale.forLanguageTag`, which can discard malformed parts.
+4. Handle `Locale.getUnicodeLocaleType` properly: `null` when the keyword is absent, empty string when the keyword is present without a type, and an exception when the lookup key is syntactically invalid.
+5. Understand when `Currency.getInstance(String)` throws `IllegalArgumentException`, when `Currency.getInstance(Locale)` can return `null` or throw an error, and why you must not infer a valid currency from every locale.
+6. Use `WeekFields.of(Locale)` for `fw` per contract; decide when allowed values must be checked before constructing formatters/locales and choose an explicit fallback.
+7. Distinguish `DateTimeFormatter.localizedBy(locale)` from `withLocale(locale)`; never treat a `tz` string as an IANA zone ID.
+8. Design **REJECT / FALLBACK / BEST_EFFORT** policies per business need, with tests and logging independent of a single machine's CLDR/JDK setup.
+9. Run a standalone Java program producing 18 deterministic stdout lines covering valid, unsupported, and exception cases.
 
-## 2. Bối cảnh Java 10: có extension chưa đủ để được hỗ trợ ở mọi service
+## 2. Java 10 Context: Having an Extension Is Not Enough for Every Service to Support It
 
-IETF BCP 47 có dạng language tag như:
+IETF BCP 47 includes language tags such as:
 
 ```text
 en-US-u-cu-jpy
@@ -27,49 +27,49 @@ en-US-u-rg-gbzzzz
 en-US-u-tz-usnyc
 ```
 
-- `en-US`: ngôn ngữ tiếng Anh và vùng US trong locale cơ sở.
+- `en-US`: English language and US region in the base locale.
 - `u`: Unicode locale extension.
-- `cu-jpy`: yêu cầu loại tiền tệ JPY.
-- `fw-mon`: yêu cầu ngày đầu tuần là thứ Hai.
-- `rg-gbzzzz`: yêu cầu sử dụng vùng GB cho các dữ liệu locale mà API liên quan hỗ trợ ghi đè vùng.
-- `tz-usnyc`: mã loại múi giờ trong Unicode locale extension; nó **không phải** chuỗi ID IANA `America/New_York`.
+- `cu-jpy`: requests currency type JPY.
+- `fw-mon`: requests Monday as the first day of the week.
+- `rg-gbzzzz`: requests using GB region for locale data where relevant APIs support region overrides.
+- `tz-usnyc`: time-zone type code in the Unicode locale extension; it is **not** the IANA ID string `America/New_York`.
 
-Theo OpenJDK **JEP 314**, từ Java 10 các service liên quan được nâng cấp để xét `cu`, `fw`, `rg`, `tz`. Những service được mô tả trong JEP có `Currency.getInstance`, `WeekFields.of`, `Calendar`, `DateFormat`, `NumberFormat`, `DateTimeFormatter.localizedBy` và các API định dạng khác. Điều quan trọng là **mỗi service chỉ quan tâm những extension có ý nghĩa đối với nó**.
+Per OpenJDK **JEP 314**, starting in Java 10 relevant services were enhanced to consider `cu`, `fw`, `rg`, and `tz`. Services described in the JEP include `Currency.getInstance`, `WeekFields.of`, `Calendar`, `DateFormat`, `NumberFormat`, `DateTimeFormatter.localizedBy`, and other formatting APIs. Crucially, **each service cares only about the extensions meaningful to it**.
 
-| Unicode key | Ý nghĩa | Ví dụ | API liên quan được JEP 314 mô tả | Lưu ý khi giá trị không được hỗ trợ |
+| Unicode Key | Meaning | Example | Relevant APIs Described in JEP 314 | Notes When Value Is Unsupported |
 | --- | --- | --- | --- | --- |
-| `cu` | Loại tiền tệ | `cu-jpy` | `Currency.getInstance(Locale)` | Kiểm tra mã tiền tệ hỗ trợ theo `Currency` và hợp đồng nghiệp vụ; đừng xem một tag có `cu` là bằng chứng đồng tiền sẽ được chọn |
-| `fw` | Ngày bắt đầu tuần | `fw-mon` | `WeekFields.of(Locale)`, `Calendar` | Một type như `blorp` có thể đúng cú pháp BCP 47 nhưng không nằm trong tập ngày được biết; phải quyết định reject hoặc fallback |
-| `rg` | Ghi đè vùng cho dữ liệu locale | `rg-gbzzzz` | `WeekFields`, `Currency`, `NumberFormat`, `DateTimeFormatter`... | Không đồng nhất `getCountry()` với vùng hiệu dụng của mọi service; giá trị `rg` cần tuân quy tắc Unicode/CLDR |
-| `tz` | Loại múi giờ Unicode | `tz-usnyc` | `DateTimeFormatter.localizedBy`, `DateFormat` | Không phải mọi chuỗi trông giống mã múi giờ đều là type được nhận; cần validate theo registry/ứng dụng hoặc dùng `ZoneId.of` cho IANA zone ID |
-| `ca` | Loại lịch | `ca-japanese` | Các formatter/calendar liên quan | Có thể chỉ một số loại lịch được service hỗ trợ; dùng hợp đồng cụ thể |
-| `nu` | Hệ chữ số | `nu-thai` | `NumberFormat`, `DecimalStyle`... | Không kết luận mọi service phải sử dụng system số đã được tag mô tả |
+| `cu` | Currency type | `cu-jpy` | `Currency.getInstance(Locale)` | Validate currency codes via `Currency` and business contract; do not treat `cu` in a tag as proof the currency will be picked |
+| `fw` | First day of week | `fw-mon` | `WeekFields.of(Locale)`, `Calendar` | A type like `blorp` can satisfy BCP 47 syntax yet not be a known weekday; decide whether to reject or fall back |
+| `rg` | Region override for locale data | `rg-gbzzzz` | `WeekFields`, `Currency`, `NumberFormat`, `DateTimeFormatter`... | Do not equate `getCountry()` with every service's effective region; `rg` values must follow Unicode/CLDR rules |
+| `tz` | Unicode time-zone type | `tz-usnyc` | `DateTimeFormatter.localizedBy`, `DateFormat` | Not every zone-looking string is a recognized type; validate via registry/app or use `ZoneId.of` for IANA zone IDs |
+| `ca` | Calendar type | `ca-japanese` | Relevant formatters/calendars | Only certain calendar types may be supported by a service; consult specific contracts |
+| `nu` | Numbering system | `nu-thai` | `NumberFormat`, `DecimalStyle`... | Do not conclude every service must use the numbering system described in the tag |
 
-**Phạm vi thời gian:** `Locale` và BCP 47 đã tồn tại trước Java 10. **Java 10 mở rộng việc tôn trọng các type `cu/fw/rg/tz` trong service**, chứ không phải từ Java 10 mới có phương thức `Locale.Builder` hay `getUnicodeLocaleType`.
+**Version scope:** `Locale` and BCP 47 existed before Java 10. **Java 10 expanded services' honoring of `cu/fw/rg/tz` types**; `Locale.Builder` and `getUnicodeLocaleType` were not introduced in Java 10.
 
-## 3. Ba tầng kiểm tra: syntax, semantic support và behavior
+## 3. Three Verification Layers: Syntax, Semantic Support, and Behavior
 
-Một thiết kế đúng cần đi qua ba câu hỏi khác nhau:
+A sound design passes through three distinct questions:
 
 ```text
-Chuỗi đầu vào từ user/config
+Input string from user/config
            |
            v
-[1] Có đúng CÚ PHÁP BCP 47 không?
-       | không: IllformedLocaleException hoặc reject
+[1] Is BCP 47 SYNTAX valid?
+       | no: IllformedLocaleException or reject
        v
-[2] Key/type có ĐƯỢC ỨNG DỤNG/API HỖ TRỢ không?
-       | không: reject / fallback có tài liệu hóa
+[2] Is the key/type SUPPORTED BY THE APP/API?
+       | no: reject / documented fallback
        v
-[3] Service cụ thể có ÁP DỤNG type đó không?
-       | theo Javadoc, provider, CLDR, chính sách sản phẩm
+[3] Does the specific service APPLY that type?
+       | per Javadoc, provider, CLDR, product policy
        v
-Trả kết quả cho người dùng / lưu cấu hình có trạng thái rõ ràng
+Return result to user / save configuration with clear status
 ```
 
-### 3.1. Đúng cú pháp không đồng nghĩa một giá trị có thật trong registry
+### 3.1. Valid Syntax Does Not Mean a Value Exists in the Registry
 
-Một Unicode locale keyword có **key gồm hai ký tự chữ/số**; type gồm các subtag phù hợp cú pháp BCP 47. `Locale.Builder.setUnicodeLocaleKeyword(key,type)` kiểm tra hình dạng (well-formed) và chuẩn hóa chữ thường.
+A Unicode locale keyword has a **two-alphanumeric-character key**; the type consists of subtags conforming to BCP 47 syntax. `Locale.Builder.setUnicodeLocaleKeyword(key,type)` checks shape (well-formedness) and normalizes to lowercase.
 
 ```java
 var locale = new java.util.Locale.Builder()
@@ -81,11 +81,11 @@ var locale = new java.util.Locale.Builder()
 System.out.println(locale.getUnicodeLocaleType("fw")); // blorp
 ```
 
-`blorp` là một chuỗi **5 chữ cái** thỏa cấu trúc một Unicode type subtag, nên Builder có thể chấp nhận. Nhưng `blorp` **không** phải một trong các type ngày bắt đầu tuần được biết (`sun`, `mon`, `tue`, `wed`, `thu`, `fri`, `sat`).
+`blorp` is a **5-letter** string satisfying Unicode type subtag structure, so Builder accepts it. However, `blorp` is **not** one of the known first-day-of-week types (`sun`, `mon`, `tue`, `wed`, `thu`, `fri`, `sat`).
 
-**Kết luận:** việc `build()` thành công chỉ chứng minh điều kiện well-formed được Builder kiểm tra, không chứng minh `WeekFields` sẽ hiểu hoặc áp dụng `fw-blorp`. Nếu ứng dụng bắt buộc mỗi cấu hình `fw` phải có hiệu lực, nên tự xác thực tập giá trị được phép.
+**Conclusion:** a successful `build()` proves only the well-formedness condition checked by Builder; it does not prove `WeekFields` will understand or apply `fw-blorp`. If the application requires every `fw` configuration to take effect, validate against the permitted value set yourself.
 
-Một ví dụ nữa:
+Another example:
 
 ```java
 var unknown = new java.util.Locale.Builder()
@@ -96,31 +96,31 @@ var unknown = new java.util.Locale.Builder()
 System.out.println(unknown.getUnicodeLocaleType("zz")); // alpha
 ```
 
-`zz` là key **đúng cú pháp**, nhưng không phải một trong bốn key mà **JEP 314** nêu được thêm hỗ trợ trong các API của Java 10. `Locale` có thể **bảo toàn dữ liệu extension** mà không có cam kết tất cả các service JDK sẽ hành xử theo giá trị đó.
+`zz` is a **syntactically valid** key, but not one of the four keys **JEP 314** listed for expanded support in Java 10 APIs. `Locale` can **preserve extension data** without any promise that JDK services will act on that value.
 
-### 3.2. Đúng cú pháp nhưng không hỗ trợ: hai loại chính sách
+### 3.2. Syntactically Valid but Unsupported: Policy Categories
 
-**REJECT:** Khi người dùng nhập một giá trị nghiệp vụ bắt buộc phải chính xác (ví dụ đơn vị tiền cho thanh toán, cấu hình bắt đầu tuần theo spec), thông báo giá trị không hỗ trợ và yêu cầu sửa. Không được âm thầm thay một loại tiền sang loại khác mà không cho người dùng biết.
+**REJECT:** When a user supplies a business value that must be exact (such as payment currency or spec-required week start), report that the value is unsupported and request correction. Never silently replace one currency with another without informing the user.
 
-**FALLBACK:** Khi nhu cầu là hiển thị tiện lợi (ví dụ ngày đầu tuần trong giao diện), ứng dụng có thể cho phép quay về locale/giá trị đã cấu hình trước. Fallback phải tường minh, có thể kiểm thử và được thông báo nếu ảnh hưởng đến trải nghiệm.
+**FALLBACK:** When the need is display convenience (such as calendar week start in UI), the application may allow falling back to a preconfigured locale/value. Fallbacks must be explicit, testable, and surfaced if they affect user experience.
 
-**BEST_EFFORT:** Một số service i18n có cơ chế fallback của provider/JDK cho các locale không có dữ liệu chi tiết. Hợp đồng này **khác** với việc ứng dụng cam kết một preference đã được áp dụng. Nếu dùng best-effort, đừng hứa rằng mọi `u-...` có hiệu lực 100%.
+**BEST_EFFORT:** Some i18n services have provider/JDK fallback mechanisms for locales lacking detailed data. That contract **differs** from the application guaranteeing a preference was applied. With best-effort, never promise that every `u-...` takes effect 100% of the time.
 
-Không có một quy tắc “cứ giá trị không hỗ trợ thì Java luôn ném exception” hay “Java luôn bỏ qua và trả mặc định” áp dụng chung cho mọi API.
+There is no universal rule that "for any unsupported value, Java always throws an exception" or "Java always ignores it and returns a default" across every API.
 
-### 3.3. Runtime và locale provider có thể khác nhau
+### 3.3. Runtimes and Locale Providers Can Differ
 
-Locale data do JDK và các `LocaleServiceProvider` cung cấp. Danh sách locale/type và cách định dạng có thể thay đổi theo phiên bản CLDR, JDK distribution, module `jdk.localedata`, thiết lập provider và cấu hình runtime.
+Locale data is supplied by the JDK and `LocaleServiceProvider` implementations. Supported locales/types and formatting behavior can vary by CLDR version, JDK distribution, the `jdk.localedata` module, provider settings, and runtime configuration.
 
-Do đó:
-- Không hardcode toàn bộ kết quả hiển thị ngày/tháng, tiền tệ hoặc múi giờ từ máy phát triển.
-- Không kết luận mọi extension đều được áp dụng chỉ vì `Locale.getAvailableLocales()` chứa một locale cơ sở.
-- Phân biệt **hợp đồng chuẩn** với **quan sát trên một JDK cụ thể**.
-- Dùng kiểm thử tích hợp trên các runtime phải hỗ trợ khi có yêu cầu hiển thị chính xác ở nhiều quốc gia.
+Therefore:
+- Do not hardcode all date/month, currency, or time-zone display outputs from a developer machine.
+- Do not conclude all extensions are supported just because `Locale.getAvailableLocales()` contains a base locale.
+- Distinguish **standard contracts** from **observations on a particular JDK**.
+- Use integration tests on the target runtimes when accurate multi-country display is required.
 
-## 4. Kiểm tra cú pháp: `Builder` khác `forLanguageTag`
+## 4. Syntax Validation: `Builder` Differs from `forLanguageTag`
 
-### 4.1. `Locale.Builder.setLanguageTag` phù hợp đầu vào cần validate nghiêm ngặt
+### 4.1. `Locale.Builder.setLanguageTag` Suits Input Requiring Strict Validation
 
 ```java
 import java.util.IllformedLocaleException;
@@ -135,46 +135,46 @@ try {
 }
 ```
 
-Đoạn trên là mã minh họa **nằm trong một method**; nó bắt đúng `IllformedLocaleException` do tag có subtag `!` sai cú pháp. `Builder` phù hợp khi chuỗi đến từ file cấu hình cần được chấp nhận nguyên vẹn hoặc từ chối rõ ràng.
+The snippet above is illustrative code **inside a method**; it properly catches `IllformedLocaleException` because the tag has a syntactically invalid `!` subtag. `Builder` fits when strings from config files must be accepted intact or rejected cleanly.
 
-`setUnicodeLocaleKeyword("f","mon")` cũng ném `IllformedLocaleException` vì key `f` chỉ có một ký tự thay vì hai. `setUnicodeLocaleKeyword(null,"mon")` ném `NullPointerException`; không gộp tùy tiện vào một loại lỗi “unknown locale”.
+`setUnicodeLocaleKeyword("f","mon")` also throws `IllformedLocaleException` because key `f` has only one character instead of two. `setUnicodeLocaleKeyword(null,"mon")` throws `NullPointerException`; do not lump it indiscriminately into an "unknown locale" error.
 
-### 4.2. `Locale.forLanguageTag` có thể chấp nhận **phần prefix**
+### 4.2. `Locale.forLanguageTag` May Accept a **Prefix**
 
 ```java
 var parsed = java.util.Locale.forLanguageTag("en-US-u-fw-!");
-System.out.println(parsed.toLanguageTag()); // en-US-u-fw (trên JDK đã kiểm thử)
+System.out.println(parsed.toLanguageTag()); // en-US-u-fw (on the tested JDK)
 ```
 
-Theo Javadoc, nếu language tag có subtag sai cú pháp, `forLanguageTag` **bỏ qua subtag sai đầu tiên và mọi subtag theo sau**, thay vì ném `IllformedLocaleException`. Vì vậy API này phù hợp với ngữ cảnh cần diễn giải tag lenient, nhưng **không phải bộ kiểm tra cú pháp đầy đủ để reject cấu hình sai**.
+According to the Javadoc, if a language tag contains a malformed subtag, `forLanguageTag` **ignores the first malformed subtag and all following subtags** instead of throwing `IllformedLocaleException`. Thus this API suits lenient tag parsing, yet it is **not a complete syntax validator for rejecting invalid configuration**.
 
-Cẩn thận: ví dụ còn giữ keyword `fw` với **type rỗng**, chứ không đơn giản là “bỏ hẳn mọi extension”. Không được tự khẳng định `forLanguageTag("en-US-u-fw-!")` luôn trở thành chính xác `en-US`; việc cắt bớt phần sai cần hiểu qua contract và dữ liệu thực tế.
+Be careful: the example even preserves keyword `fw` with an **empty type**, rather than simply "dropping all extensions." Do not assert that `forLanguageTag("en-US-u-fw-!")` always becomes exactly `en-US`; understand truncation through the contract and real data.
 
-### 4.3. Kiểm tra syntax không xác nhận registry hoặc dữ liệu locale
+### 4.3. Syntax Checking Does Not Verify the Registry or Locale Data
 
-Ngay cả `new Locale.Builder().setLanguageTag("xx-YY").build()` có thể tạo `Locale` với cú pháp đúng, dù các mã `xx`, `YY` không nhất thiết là các mã được đăng ký/được cung cấp dữ liệu locale trên runtime.
+Even `new Locale.Builder().setLanguageTag("xx-YY").build()` can create a syntactically valid `Locale`, even though codes `xx` and `YY` are not necessarily registered or backed by runtime locale data.
 
-Khi xây API quốc tế hóa có dữ liệu từ user, cần phân biệt:
-- **Well-formed:** chuỗi có cấu trúc được Java chấp nhận.
-- **Valid/registered:** subtag/extension type thuộc registry hoặc danh sách ứng dụng công nhận.
-- **Service-supported:** API cụ thể xử lý loại giá trị này.
-- **Business-allowed:** sản phẩm cho phép kiểu vùng/tiền/múi giờ này trong chức năng đang dùng.
+When building internationalized APIs accepting user data, distinguish:
+- **Well-formed:** string structure accepted by Java.
+- **Valid/registered:** subtag/extension type belongs to the registry or app-recognized list.
+- **Service-supported:** the specific API processes this value.
+- **Business-allowed:** the product permits this region/currency/time zone in the current feature.
 
-Bốn thuộc tính đó liên quan nhưng **không tương đương**.
+Those four properties are related, yet **not equivalent**.
 
-## 5. Đọc một keyword đúng: `null`, chuỗi rỗng và ngoại lệ
+## 5. Reading a Keyword Properly: `null`, Empty String, and Exceptions
 
-`Locale.getUnicodeLocaleType(String key)` có hợp đồng cụ thể:
+`Locale.getUnicodeLocaleType(String key)` has a specific contract:
 
-| Tình huống | Kết quả | Ý nghĩa |
+| Situation | Result | Meaning |
 | --- | --- | --- |
-| Locale có `fw-mon`, hỏi `"fw"` | `"mon"` | Keyword có type xác định |
-| Locale **không có** `fw`, hỏi `"fw"` | `null` | Không có keyword |
-| Locale có `fw` nhưng không có type, hỏi `"fw"` | `""` | Keyword hiện diện nhưng type rỗng |
-| Hỏi key sai cú pháp như `"f"` | Ném `IllegalArgumentException` | Key phải có đúng hai ký tự chữ/số |
-| Hỏi key `null` | Ném `NullPointerException` | Lỗi tham số tra cứu |
+| Locale has `fw-mon`, query `"fw"` | `"mon"` | Keyword has a defined type |
+| Locale **lacks** `fw`, query `"fw"` | `null` | Keyword is absent |
+| Locale has `fw` with no type, query `"fw"` | `""` | Keyword is present with an empty type |
+| Query malformed key like `"f"` | Throws `IllegalArgumentException` | Key must be exactly two alphanumeric characters |
+| Query `null` key | Throws `NullPointerException` | Invalid lookup argument |
 
-Ví dụ:
+Example:
 
 ```java
 var hasNoFw = new Locale.Builder()
@@ -190,13 +190,13 @@ System.out.println("".equals(
         hasEmptyFw.getUnicodeLocaleType("fw"))); // true
 ```
 
-**Đừng kiểm tra mỗi `value != null` rồi coi đó là một type đã hỗ trợ.** Nếu domain yêu cầu ngày bắt đầu tuần tường minh, chuỗi rỗng cũng phải được xem là thiếu/không hợp lệ. Ngược lại, nếu keyword tùy chọn, giá trị `null` có thể có ý nghĩa **“để service chọn mặc định”**, không phải lỗi.
+**Do not check only `value != null` and treat it as a supported type.** If the domain requires an explicit first day of week, an empty string must also be treated as missing/invalid. Conversely, if a keyword is optional, `null` can mean **"let the service pick its default,"** not an error.
 
-`Locale.getUnicodeLocaleKeys()` giúp liệt kê keyword đang có trong object nhưng không xác minh type có ý nghĩa với service. Nó không thay thế registry validation hay kiểm tra hợp đồng API.
+`Locale.getUnicodeLocaleKeys()` lists the keywords present in the object without verifying whether types are meaningful to services. It does not replace registry validation or checking API contracts.
 
-## 6. `cu`: khi nào mã tiền tệ không được hỗ trợ?
+## 6. `cu`: When Is a Currency Code Unsupported?
 
-### 6.1. Trường hợp được hỗ trợ
+### 6.1. Supported Case
 
 ```java
 var locale = new java.util.Locale.Builder()
@@ -208,28 +208,28 @@ var currency = java.util.Currency.getInstance(locale);
 System.out.println(currency.getCurrencyCode()); // JPY
 ```
 
-`Locale.Builder` chuẩn hóa type thành chữ thường `jpy`. `Currency.getInstance(Locale)` nhận Unicode extension `cu` theo JEP 314 và trả currency tương ứng. `cu` có độ ưu tiên cao hơn tiền tệ suy từ `rg` nếu cùng xuất hiện, theo Javadoc của `Currency.getInstance(Locale)`.
+`Locale.Builder` normalizes the type to lowercase `jpy`. `Currency.getInstance(Locale)` honors the `cu` Unicode extension per JEP 314 and returns the corresponding currency. `cu` takes precedence over currency inferred from `rg` if both appear, per the `Currency.getInstance(Locale)` Javadoc.
 
-### 6.2. Phân biệt hai overload của `Currency.getInstance`
+### 6.2. Distinguishing the Two `Currency.getInstance` Overloads
 
-**Overload nhận currency code:**
+**Overload taking a currency code:**
 
 ```java
-Currency.getInstance("JPY"); // Một Currency có mã JPY.
-Currency.getInstance("ZZZ"); // IllegalArgumentException nếu không hỗ trợ.
+Currency.getInstance("JPY"); // A Currency with code JPY.
+Currency.getInstance("ZZZ"); // IllegalArgumentException if unsupported.
 ```
 
-Theo Javadoc, `Currency.getInstance(String)` ném `IllegalArgumentException` nếu code **không phải mã ISO 4217 được hỗ trợ** và `NullPointerException` nếu tham số là null. Đây là cách hữu ích để xác thực code tiền tệ **có trong runtime** trước khi xây định dạng.
+Per Javadoc, `Currency.getInstance(String)` throws `IllegalArgumentException` if the code is **not a supported ISO 4217 code**, and `NullPointerException` if the argument is null. This is useful for validating whether a currency code is **available in the runtime** before building formats.
 
-**Overload nhận Locale:**
+**Overload taking a Locale:**
 
 ```java
 Currency.getInstance(locale);
 ```
 
-Theo Javadoc, phương thức có thể **trả `null`** khi vùng lãnh thổ không có tiền tệ, hoặc ném `IllegalArgumentException` nếu country code của locale không được hỗ trợ. Nó có xem xét `cu` và `rg`, nhưng điều đó **không đảm bảo** mọi type `cu` đúng cú pháp đều tạo ra đồng tiền mà user mong muốn.
+Per Javadoc, this method can **return `null`** when the territory has no currency, or throw `IllegalArgumentException` if the locale's country code is unsupported. It inspects `cu` and `rg`, yet that **does not guarantee** every syntactically valid `cu` type yields the currency the user intended.
 
-### 6.3. Type đúng cú pháp nhưng chưa được hỗ trợ
+### 6.3. Syntactically Valid Type That Is Not Supported
 
 ```java
 var candidate = new Locale.Builder()
@@ -240,9 +240,9 @@ var candidate = new Locale.Builder()
 System.out.println(candidate.getUnicodeLocaleType("cu")); // zzzz
 ```
 
-`zzzz` là một Unicode type subtag **đúng cấu trúc** (4 chữ cái). `Builder` không phải danh mục ISO 4217 và không ném lỗi chỉ vì `zzzz` không phải currency type hợp lệ. **Không** diễn dịch việc object giữ `cu=zzzz` là “Java đã chọn đồng tiền zzzz”. Với JDK cụ thể, service có thể bỏ qua một type không biết và dùng dữ liệu vùng; ứng dụng **không nên phụ thuộc vào kết quả fallback tình cờ**.
+`zzzz` is a **well-structured** Unicode type subtag (4 letters). `Builder` is not an ISO 4217 catalog and does not throw just because `zzzz` is not a valid currency type. **Do not** interpret the object holding `cu=zzzz` as "Java picked currency zzzz." On a given JDK, a service may ignore an unknown type and use regional data; applications **should not depend on incidental fallback results**.
 
-Nếu có giá trị code tiền tệ độc lập từ user, xác thực nó bằng `Currency.getInstance(String)` và chính sách domain. Ví dụ một hàm fallback tường minh nằm trong chương trình lab:
+If you have a separate currency code from the user, validate it using `Currency.getInstance(String)` and domain policy. Example explicit fallback helper inside the lab program:
 
 ```java
 static Currency chooseCurrency(String code, Currency fallback) {
@@ -257,17 +257,17 @@ static Currency chooseCurrency(String code, Currency fallback) {
 }
 ```
 
-**Lưu ý nghiệp vụ:** Fallback từ một currency code không hỗ trợ sang USD **chỉ hợp lệ nếu sản phẩm cho phép** (ví dụ lựa chọn hiển thị). Đối với thanh toán, tỷ giá, ledger hoặc giá hợp đồng, âm thầm đổi sang USD là sai nghiêm trọng. Khi đó nên **reject** và giữ nguyên mã gốc để người dùng sửa, hoặc áp dụng quy tắc đã được phê duyệt. `Currency` chỉ mô tả currency; nó không tự quy đổi giá tiền.
+**Business note:** Falling back from an unsupported currency code to USD **is valid only when the product explicitly permits it** (e.g., a display preference). For payments, FX rates, ledgers, or contract prices, silently switching to USD is a severe error. In those cases, **reject** and keep the original code for user correction, or apply an approved business rule. `Currency` only describes a currency; it does not convert monetary values.
 
-## 7. `fw`: ngày đầu tuần và hành vi với type không nhận diện
+## 7. `fw`: First Day of Week and Behavior with Unrecognized Types
 
-Các type ngày đầu tuần được định nghĩa trong dữ liệu Unicode bao gồm:
+First-day-of-week types defined in Unicode data include:
 
 ```text
 sun, mon, tue, wed, thu, fri, sat
 ```
 
-Một loại được hỗ trợ:
+A supported type:
 
 ```java
 var locale = java.util.Locale.forLanguageTag("en-US-u-fw-mon");
@@ -275,9 +275,9 @@ System.out.println(java.time.temporal.WeekFields
         .of(locale).getFirstDayOfWeek()); // MONDAY
 ```
 
-Theo Javadoc `WeekFields.of(Locale)`, `fw` và `rg` có thể ảnh hưởng tới giá trị ngày đầu tuần, và `fw` có độ ưu tiên cao hơn ngày mặc định suy từ `rg`.
+Per the `WeekFields.of(Locale)` Javadoc, `fw` and `rg` can influence the first day of week, with `fw` taking precedence over the default inferred from `rg`.
 
-### 7.1. `blorp` là syntax-valid nhưng không phải day-of-week type
+### 7.1. `blorp` Is Syntactically Valid, Not a Day-of-Week Type
 
 ```java
 var locale = new Locale.Builder()
@@ -287,11 +287,11 @@ var locale = new Locale.Builder()
 System.out.println(locale.getUnicodeLocaleType("fw")); // blorp
 ```
 
-Ở đây không có lỗi cú pháp bắt buộc. Nhưng điều đó không làm `blorp` trở thành một ngày đầu tuần có nghĩa. Không nên viết test `assertThrows(IllformedLocaleException.class, ...)` cho trường hợp này. Nếu API cụ thể có fallback trên runtime hiện tại, fallback ấy **không phải** bằng chứng `blorp` được hiểu là một ngày hợp lệ.
+Here there is no mandatory syntax error. That does not make `blorp` a meaningful first day of week. Do not write a test with `assertThrows(IllformedLocaleException.class, ...)` for this case. If a specific API falls back on the current runtime, that fallback **is not** proof that `blorp` was recognized as a valid day.
 
-### 7.2. Chọn hợp đồng ứng dụng: fallback tường minh
+### 7.2. Choosing an Application Contract: Explicit Fallback
 
-Một chính sách đơn giản:
+A simple policy:
 
 ```java
 static final Set<String> WEEK_STARTS =
@@ -315,17 +315,17 @@ static Locale chooseWeekLocale(String tag, Locale fallback) {
 }
 ```
 
-Hàm được định nghĩa đầy đủ trong chương trình runnable ở phần 10. Quy tắc này:
-- **Chấp nhận** `fw=mon`...`sat`, nếu tag well-formed.
-- **Trở về fallback** khi `fw` có type khác hoặc type rỗng.
-- **Trở về fallback** khi tag sai cú pháp, chẳng hạn `en-US-u-fw-!`.
-- **Giữ nguyên locale ứng viên** khi không có `fw` (nghĩa là để service sử dụng dữ liệu locale thông thường).
+The method is defined in full in the runnable program in section 10. This rule:
+- **Accepts** `fw=mon`...`sat` when the tag is well-formed.
+- **Returns fallback** when `fw` has another type or an empty type.
+- **Returns fallback** when the tag has invalid syntax, such as `en-US-u-fw-!`.
+- **Keeps the candidate locale** when `fw` is absent (letting the service use normal locale data).
 
-Đây là **chính sách do ứng dụng tự chọn**, không phải một ngoại lệ hoặc fallback “mặc định” do `Locale.Builder` tự triển khai. Với sản phẩm phải áp dụng ngày đầu tuần chính xác, phiên bản **reject** có thể hợp lý hơn; khi đó ném `IllegalArgumentException` với thông điệp miền thay cho `return fallback`.
+This is an **application-chosen policy**, not a "default" exception or fallback imposed by `Locale.Builder`. For products requiring an exact first day of week, a **reject** version may be more appropriate—throwing `IllegalArgumentException` with a domain message instead of `return fallback`.
 
-### 7.3. Không tự thay thế mọi khía cạnh của một tuần
+### 7.3. Do Not Overwrite Every Aspect of a Week Implicitly
 
-`WeekFields` bao gồm **ngày đầu tuần** và **số ngày tối thiểu của tuần đầu tiên**, không chỉ enum `DayOfWeek`. `fw` nhằm ghi đè ngày đầu tuần; khi muốn bộ quy tắc tuần cố định theo hợp đồng doanh nghiệp, bạn có thể tạo:
+`WeekFields` comprises both **first day of week** and **minimal days in the first week**, not only the `DayOfWeek` enum. `fw` overrides the first day of week; when you need a fixed week rule set per business contract, construct:
 
 ```java
 var iso = java.time.temporal.WeekFields.ISO;
@@ -333,35 +333,35 @@ var explicit = java.time.temporal.WeekFields.of(
         java.time.DayOfWeek.MONDAY, 4);
 ```
 
-Hai cách trên thể hiện quy tắc tuần ISO trong ví dụ, không phụ thuộc provider. Nếu user cần “tuần bắt đầu thứ Hai” nhưng có chính sách minimal days khác, phải chọn giá trị phù hợp — không mặc nhiên đặt `4` cho mọi khu vực.
+Both expressions represent ISO week rules in the example, independent of providers. If a user needs "week starting Monday" with a different minimal-days policy, choose the appropriate value rather than blindly setting `4` for every region.
 
-## 8. `rg` và `tz`: type cần đúng **ngữ nghĩa**, không chỉ đúng mẫu ký tự
+## 8. `rg` and `tz`: Types Need **Semantic** Validity, Not Just Character Patterns
 
-### 8.1. `rg`: region override không nhất thiết thay `Locale.getCountry()`
+### 8.1. `rg`: Region Override Does Not Necessarily Alter `Locale.getCountry()`
 
-Một tag có thể là:
+A tag might be:
 
 ```java
 Locale locale = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 ```
 
-Đây là mã minh họa trong phương thức đã import `Locale`. `getCountry()` vẫn biểu thị trường **region** của Locale cơ sở (ở đây `US`), trong khi một số service như `WeekFields.of`, `NumberFormat`, `Currency` có thể dùng override `rg` theo hợp đồng.
+This is illustrative code inside a method importing `Locale`. `getCountry()` still represents the base Locale's **region** field (`US` here), whereas services like `WeekFields.of`, `NumberFormat`, and `Currency` can use the `rg` override per contract.
 
-Không xử lý bằng cách “thấy `rg-gbzzzz` thì sửa luôn country thành GB” trừ khi đó chính là mô hình nghiệp vụ được yêu cầu. BCP 47 language tag có ý nghĩa nhiều lớp: language/region xác định danh tính locale cơ sở, extension biểu thị tùy chọn cho từng service.
+Do not handle this by "seeing `rg-gbzzzz` and rewriting country to GB" unless that is the exact business model required. BCP 47 language tags are multi-layered: language/region identify the base locale, while extensions express per-service preferences.
 
-Một chuỗi `rg` trông có cấu trúc hợp lệ chưa chắc là giá trị registry/service đã nhận. Khi ứng dụng cần bảo đảm vùng hiệu dụng, kiểm tra theo Unicode CLDR/registry và danh sách vùng được hệ thống cho phép. Không coi `Locale.Builder` là validator tất cả các mã vùng đăng ký.
+A structurally valid `rg` string is not guaranteed to be a value recognized by the registry/service. When the application must ensure an effective region, check against Unicode CLDR/registry and the system's allowed region list. Do not treat `Locale.Builder` as a validator for all registered region codes.
 
-### 8.2. `tz`: Unicode time-zone type không phải ID IANA
+### 8.2. `tz`: Unicode Time-Zone Type Is Not an IANA ID
 
-Ví dụ:
+Example:
 
 ```java
 Locale locale = Locale.forLanguageTag("en-US-u-tz-usnyc");
 ```
 
-`usnyc` là kiểu mã Unicode time-zone extension. Nó **khác hệ mã** với vùng giờ IANA `America/New_York`. Không suy đoán mọi `ZoneId` lấy được bằng cách cắt chuỗi `tz` rồi gọi `ZoneId.of`, hoặc ngược lại.
+`usnyc` is a Unicode time-zone extension code. It **uses a different code system** from the IANA zone `America/New_York`. Do not assume any `ZoneId` can be obtained by slicing the `tz` string and calling `ZoneId.of`, or vice versa.
 
-Đối với input người dùng vốn là ID IANA như `Asia/Ho_Chi_Minh`, lựa chọn rõ ràng hơn cho ứng dụng `java.time` thường là:
+For user inputs that are already IANA IDs like `Asia/Ho_Chi_Minh`, the clearer option in `java.time` applications is usually:
 
 ```java
 import java.time.DateTimeException;
@@ -369,17 +369,17 @@ import java.time.ZoneId;
 
 try {
     ZoneId zone = ZoneId.of(userZoneId);
-    // Lưu zone hợp lệ theo chính sách ứng dụng.
+    // Store valid zone per application policy.
 } catch (DateTimeException ex) {
-    // Reject hoặc yêu cầu chọn múi giờ khác.
+    // Reject or ask user to choose another time zone.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có biến `userZoneId`. `ZoneId.of` kiểm tra ID múi giờ theo `ZoneRulesProvider` có sẵn, **không** xác thực trực tiếp cú pháp/type của Unicode `tz`. Đừng dùng mã IANA cho `tz` mà không chuyển đổi đúng hệ registry.
+This is an illustrative snippet inside a method with variable `userZoneId`. `ZoneId.of` checks the time-zone ID against the available `ZoneRulesProvider`; it **does not** directly validate Unicode `tz` syntax/types. Do not put IANA codes into `tz` without converting properly to the right registry code.
 
-### 8.3. `localizedBy` khác `withLocale`
+### 8.3. `localizedBy` Differs from `withLocale`
 
-`DateTimeFormatter.localizedBy(locale)` được thêm ở Java 10, có thể áp dụng các lựa chọn `ca`, `nu`, `rg`, `tz` của locale vào chronology, decimal style, time zone và dữ liệu định dạng theo hợp đồng. `withLocale(locale)` chủ yếu đặt Locale dùng cho localized text/pattern; không mặc nhiên giống việc xử lý đầy đủ mọi override.
+`DateTimeFormatter.localizedBy(locale)`, added in Java 10, can apply the locale's `ca`, `nu`, `rg`, and `tz` preferences to chronology, decimal style, time zone, and formatting data per contract. `withLocale(locale)` mainly sets the Locale used for localized text/patterns; it is not implicitly identical to applying all overrides.
 
 ```java
 var formatter = java.time.format.DateTimeFormatter
@@ -388,60 +388,60 @@ var formatter = java.time.format.DateTimeFormatter
         .localizedBy(locale);
 ```
 
-Đây là đoạn minh họa với `locale` đã khai báo; **không cố định một chuỗi output** vì CLDR/provider và timezone data có thể khác giữa các JDK. Nếu cần múi giờ **phải chính xác**, hãy xác thực `ZoneId` riêng, tạo formatter với `withZone(zone)` theo contract và kiểm thử hành vi theo các phiên bản runtime cần hỗ trợ.
+This illustrative snippet assumes `locale` is declared; **do not pin a single output string** because CLDR/provider and time-zone data can differ across JDKs. When a time zone **must be exact**, validate `ZoneId` separately, configure the formatter with `withZone(zone)` per contract, and test behavior across supported runtime versions.
 
-## 9. Locale provider, fallback và tính portable
+## 9. Locale Providers, Fallbacks, and Portability
 
-### 9.1. Dữ liệu được cung cấp theo từng service
+### 9.1. Data Is Supplied per Service
 
-Một `Locale` là **đối tượng mô tả yêu cầu i18n**; nó không chứa toàn bộ dữ liệu định dạng của mọi nước, không tự cam kết mọi extension làm thay đổi mọi API. Các service có thể sử dụng:
-- Dữ liệu CLDR trong JDK.
-- Provider được cài đặt theo `java.util.spi`.
-- Các locale candidate/fallback theo hợp đồng dịch vụ.
+A `Locale` is an **i18n preference descriptor**; it does not contain formatting data for every country, nor guarantee that every extension modifies every API. Services may use:
+- CLDR data bundled in the JDK.
+- Installed providers via `java.util.spi`.
+- Candidate/fallback locales per service contract.
 
-Mô hình này giải thích vì sao một `Locale` có thể được tạo thành công và `toLanguageTag()` vẫn giữ extension, nhưng một formatter/bộ tra cứu cụ thể không phản ánh một type không được hỗ trợ.
+This model explains why a `Locale` can build cleanly and `toLanguageTag()` preserves an extension, yet a given formatter or lookup does not reflect an unsupported type.
 
-### 9.2. `LocaleServiceProvider.isSupportedLocale` có giới hạn quan trọng
+### 9.2. `LocaleServiceProvider.isSupportedLocale` Has an Important Limitation
 
-Theo Javadoc `LocaleServiceProvider`, implementation mặc định của `isSupportedLocale(Locale)` so sánh các locale được cung cấp **mà bỏ qua extension**; provider muốn xét extension cần ghi đè để hỗ trợ đúng. Vì vậy:
+According to the `LocaleServiceProvider` Javadoc, the default implementation of `isSupportedLocale(Locale)` compares provided locales **while ignoring extensions**; a provider wishing to account for extensions must override it appropriately. Therefore:
 
 ```java
-// Pseudocode minh họa provider, KHÔNG phải chương trình runnable.
+// Illustrative provider pseudocode, NOT a runnable program.
 boolean supported = provider.isSupportedLocale(locale);
 ```
 
-Ngay cả kết quả `true` từ một provider **chưa đủ** để chứng minh từng Unicode key/type user yêu cầu được hỗ trợ bởi service và bản thân phiên bản provider cụ thể. Hãy kiểm tra contract của service và xét các key có ý nghĩa với API.
+Even a `true` result from a provider **is not enough** to prove every Unicode key/type requested by the user is supported by the service and that specific provider version. Check the service contract and inspect the keys meaningful to the API.
 
-### 9.3. Không dùng `getAvailableLocales` làm một bảng xác nhận type hoàn chỉnh
+### 9.3. Do Not Use `getAvailableLocales` as a Complete Type Verification Table
 
-`getAvailableLocales` của `NumberFormat`, `DateFormat` hoặc provider có thể mô tả locale cơ sở có dữ liệu, nhưng **không liệt kê đầy đủ tất cả biến thể Unicode type mà service sẽ áp dụng**. Không xây một validator “mọi type của `cu` đều hợp lệ nếu `en-US` có trong available locales”.
+`getAvailableLocales` on `NumberFormat`, `DateFormat`, or a provider describes base locales with data, yet **does not enumerate all Unicode type variants the service will honor**. Do not build a validator saying "every `cu` type is valid if `en-US` is in available locales."
 
-Với các giá trị nghiệp vụ hữu hạn, nên kiểm tra:
-- Khóa nào sản phẩm cho phép (ví dụ `fw` chỉ có bảy ngày).
-- Type nào được công nhận trong registry và runtime cụ thể.
-- Service thực tế có áp dụng preference không.
-- Có fallback được phép, reject hay phải báo warning.
+For bounded business values, verify:
+- Which keys the product allows (e.g., `fw` has only seven days).
+- Which types are recognized in the registry and specific runtime.
+- Whether the service actually applies the preference.
+- Whether fallback is permitted, or rejection/warnings are required.
 
-### 9.4. Không dùng locale mặc định toàn cục cho từng request
+### 9.4. Do Not Use the Global Default Locale per Request
 
-`Locale.setDefault(...)` thay đổi locale mặc định cho toàn bộ JVM theo phạm vi API tương ứng; trong dịch vụ đa người dùng, nó không phải cơ chế an toàn để xử lý một yêu cầu có locale không hỗ trợ. Mỗi yêu cầu nên mang `Locale` của chính nó đến `NumberFormat`/`DateTimeFormatter`/`WeekFields` cần dùng.
+`Locale.setDefault(...)` mutates the JVM-wide default locale within the corresponding API scope; in multi-user services, it is unsafe for handling requests with unsupported locales. Each request should carry its own `Locale` into `NumberFormat`/`DateTimeFormatter`/`WeekFields`.
 
-Khi có fallback, trả một đối tượng kết quả hoặc ghi log “requested / effective / reason” để biết preference nào đã được bỏ qua, không âm thầm sửa default JVM.
+When falling back, return a result object or log "requested / effective / reason" so skipped preferences are observable, rather than silently mutating the JVM default.
 
-## 10. Lab Java độc lập: 18 kết quả xác định
+## 10. Standalone Java Lab: 18 Deterministic Results
 
-Chương trình này kiểm tra **ba tầng**: tạo Locale, kiểm tra type/key của extension, và xử lý nghiệp vụ nếu giá trị không được hỗ trợ. Nó không dựa vào tên tháng, số dạng CLDR hay time-zone alias của một runtime cụ thể, nên output được thiết kế ổn định.
+This program verifies **three layers**: creating a Locale, inspecting extension keys/types, and applying business policy when values are unsupported. It does not depend on month names, CLDR digit formats, or time-zone aliases of a specific runtime, so stdout is designed to be stable.
 
-### 10.1. Môi trường
+### 10.1. Environment
 
-Sử dụng một bản **JDK được nhà cung cấp hỗ trợ và còn cập nhật bảo mật**, chẳng hạn JDK 21 hoặc 25 LTS theo chính sách tổ chức. Các API dùng trong lab đều còn được hỗ trợ; `cu`/`fw` được JEP 314 bổ sung hỗ trợ trong các service từ Java 10.
+Use a **vendor-supported JDK with active security updates**, such as JDK 21 or 25 LTS per your organization's policy. The APIs used in the lab remain supported; `cu`/`fw` gained service support via JEP 314 in Java 10.
 
 ```bash
 java -version
 javac -version
 ```
 
-Lưu đúng tệp **`LocaleUnsupportedValuesLab.java`**:
+Save with the exact filename **`LocaleUnsupportedValuesLab.java`**:
 
 ```java
 import java.util.Currency;
@@ -455,8 +455,8 @@ public class LocaleUnsupportedValuesLab {
     private static final Set<String> SUPPORTED_WEEK_STARTS =
             Set.of("sun", "mon", "tue", "wed", "thu", "fri", "sat");
 
-    // Chính sách của ứng dụng: tag sai hoặc fw không được công nhận
-    // thì dùng fallback do caller cung cấp; không đoán fallback JDK.
+    // Application policy: malformed tag or unrecognized fw
+    // uses the caller-supplied fallback; do not guess JDK fallback.
     static Locale chooseWeekLocale(String tag, Locale fallback) {
         if (tag == null) {
             return fallback;
@@ -475,8 +475,8 @@ public class LocaleUnsupportedValuesLab {
         }
     }
 
-    // Ví dụ fallback để HIỂN THỊ. Không tự động đổi tiền
-    // thanh toán/số dư/ledger sang USD ở hệ thống thật.
+    // Illustrative fallback for DISPLAY. Never auto-switch payment/
+    // balance/ledger currencies to USD in a real system.
     static Currency chooseCurrency(String code, Currency fallback) {
         if (code == null || !code.matches("[a-zA-Z]{3}")) {
             return fallback;
@@ -593,14 +593,14 @@ public class LocaleUnsupportedValuesLab {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and Run
 
 ```bash
 javac LocaleUnsupportedValuesLab.java
 java LocaleUnsupportedValuesLab
 ```
 
-### 10.3. Stdout chính xác (18 dòng)
+### 10.3. Exact Stdout (18 Lines)
 
 ```text
 normalized cu: jpy
@@ -623,29 +623,29 @@ null code falls back: USD
 unknown cu retained: true
 ```
 
-Các dòng không in toàn bộ kết quả định dạng theo CLDR nên ổn định hơn việc chốt chuỗi tiền tệ, tên tuần hay tên múi giờ cho mọi JDK. `Currency` USD/JPY là các mã đã biết; ví dụ fallback USD là **chính sách minh họa** của ứng dụng.
+These lines avoid printing full CLDR-formatted strings, making them more stable than asserting currency symbols, weekday names, or time-zone names across JDKs. `USD`/`JPY` are well-known `Currency` codes; falling back to USD is an **illustrative policy** of the application.
 
-### 10.4. Ý nghĩa của từng nhóm output
+### 10.4. Meaning of Each Output Group
 
-1. **`normalized cu: jpy`:** Builder chuẩn hóa chữ thường của type. **`cu currency code: JPY`:** `Currency.getInstance(locale)` áp dụng extension `cu` hợp lệ trong ví dụ.
-2. **`fw MONDAY: true`:** `WeekFields.of(locale)` tôn trọng `fw-mon`, xác nhận hành vi của một service cụ thể, không chỉ kiểm tra tag có chứa chuỗi `mon`.
-3. **`unknown key retained: true`:** Locale bảo toàn keyword đúng cú pháp `zz=alpha`; đây không phải lời xác nhận rằng mọi JDK API đều hỗ trợ `zz`.
-4. **`absent fw is null: true`** so với **`present fw empty: true`:** phân biệt không có keyword và có keyword với type rỗng.
-5. **`unsupported fw retained: true`:** type `blorp` được giữ lại dù không là một ngày được cho phép trong policy.
-6. **`valid fw selected: en-US-u-fw-mon`:** helper bảo toàn locale khi type hợp lệ.
-7. **`unsupported fw fallback: en-US`** và **`malformed fw fallback: en-US`:** helper có chính sách fallback rõ cho type không hỗ trợ và tag sai cú pháp. Đây **không** phải hành vi mặc định được áp đặt cho `Locale.Builder`.
-8. **`bad key` và `bad tag`:** Builder ném `IllformedLocaleException` với cú pháp sai.
-9. **`lenient parser accepted prefix: en-US-u-fw`:** `forLanguageTag` chỉ giữ prefix hợp lệ theo hợp đồng, không ném lỗi. Không được dùng nó để chứng minh toàn bộ input là hợp lệ.
-10. **`bad lookup key: IllegalArgumentException`:** `getUnicodeLocaleType("f")` có key sai cấu trúc.
-11. **`recognized code JPY: JPY`:** helper nhận code tiền tệ được hỗ trợ.
-12. **`unknown code falls back: USD`, `null code falls back: USD`:** lựa chọn fallback **do chính helper định nghĩa**, không phải do `Currency.getInstance("ZZZ")` tự chọn USD.
-13. **`unknown cu retained: true`:** một type đúng cấu trúc như `zzzz` vẫn có thể được lưu trong locale; đừng nhầm việc lưu trữ với lựa chọn currency đã được xác nhận.
+1. **`normalized cu: jpy`:** Builder normalizes the type to lowercase. **`cu currency code: JPY`:** `Currency.getInstance(locale)` applies a valid `cu` extension in the example.
+2. **`fw MONDAY: true`:** `WeekFields.of(locale)` honors `fw-mon`, verifying the behavior of a specific service rather than just checking whether the tag contains `"mon"`.
+3. **`unknown key retained: true`:** Locale preserves the syntactically valid keyword `zz=alpha`; this is not confirmation that any JDK API supports `zz`.
+4. **`absent fw is null: true`** vs. **`present fw empty: true`:** distinguishes an absent keyword from a keyword with an empty type.
+5. **`unsupported fw retained: true`:** type `blorp` is preserved even though it is not an allowed day in the policy.
+6. **`valid fw selected: en-US-u-fw-mon`:** the helper preserves the locale when the type is valid.
+7. **`unsupported fw fallback: en-US`** and **`malformed fw fallback: en-US`:** the helper enforces a clear fallback policy for unsupported types and malformed tags. This is **not** default behavior enforced by `Locale.Builder`.
+8. **`bad key` and `bad tag`:** Builder throws `IllformedLocaleException` on invalid syntax.
+9. **`lenient parser accepted prefix: en-US-u-fw`:** `forLanguageTag` keeps only the valid prefix per contract without throwing. Never use it to prove an entire input is valid.
+10. **`bad lookup key: IllegalArgumentException`:** `getUnicodeLocaleType("f")` has a structurally invalid key.
+11. **`recognized code JPY: JPY`:** the helper accepts a supported currency code.
+12. **`unknown code falls back: USD`, `null code falls back: USD`:** the fallback choice is **defined by the helper itself**, not by `Currency.getInstance("ZZZ")` defaulting to USD.
+13. **`unknown cu retained: true`:** a structurally valid type like `zzzz` can still be stored in a locale; do not confuse storage with a validated currency choice.
 
-## 11. Thiết kế API ứng dụng khi phải xử lý giá trị không hỗ trợ
+## 11. Designing Application APIs That Must Handle Unsupported Values
 
-### 11.1. Chọn hợp đồng đầu ra rõ ràng
+### 11.1. Choose an Explicit Output Contract
 
-Một API tiếp nhận cấu hình i18n có thể trả:
+An API accepting i18n configuration might return:
 
 ```text
 Requested: en-US-u-fw-blorp
@@ -655,24 +655,24 @@ Reason: fw=blorp is not an allowed week-start type
 Policy: FALLBACK_TO_CONFIGURED_LOCALE
 ```
 
-Đây là **mẫu thông điệp nghiệp vụ**, không phải text mà Java JDK tự trả. Với policy REJECT, có thể trả lỗi cấu hình thay vì một effective locale.
+This is an **illustrative business message**, not text produced automatically by the Java JDK. With a REJECT policy, it can return a configuration error instead of an effective locale.
 
-Nếu ứng dụng phải lưu lựa chọn người dùng, nên giữ **raw requested tag** và **effective resolved settings** riêng biệt để hỗ trợ debug, cho phép re-evaluate sau khi nâng cấp runtime và không nhầm một lựa chọn bị bỏ qua với lựa chọn đã được áp dụng.
+If the application persists user preferences, store the **raw requested tag** and **effective resolved settings** separately to aid debugging, allow re-evaluation after runtime upgrades, and avoid mistaking an ignored preference for an applied one.
 
-### 11.2. Không đặt một fallback giống nhau cho tất cả API
+### 11.2. Do Not Apply the Same Fallback to Every API
 
-| Ngữ cảnh | Gợi ý chính sách | Vì sao |
+| Context | Suggested Policy | Why |
 | --- | --- | --- |
-| Tiền tệ dùng để tính tiền, thanh toán, kế toán | **REJECT** code không nhận diện hoặc không thuộc danh sách sản phẩm cho phép | Fallback USD/JPY không được phép tự đổi nghĩa khoản tiền |
-| Biểu tượng tiền hiển thị dạng xem trước | FALLBACK có chú thích, chỉ nếu business cho phép | Chỉ là định dạng; vẫn cần biết currency gốc |
-| Ngày bắt đầu tuần trong UI lịch | FALLBACK sang locale đã cấu hình hoặc REJECT tùy sản phẩm | Giá trị lạ như `blorp` không có nghĩa dùng được |
-| Múi giờ nghiệp vụ cho lịch hẹn | **REJECT** ID không hợp lệ, hoặc yêu cầu chọn lại | Sai giờ gây hậu quả thực tế; nên kiểm tra `ZoneId` |
-| Format số/ngày cho nội dung ít quan trọng | BEST_EFFORT được phép nếu đã tài liệu hóa | Locale provider có cơ chế candidate fallback |
-| Khóa extension không biết như `zz` | Ignore/REJECT tùy hợp đồng API của ứng dụng | Một service không có nghĩa vụ diễn giải tất cả keys |
+| Currency used for pricing, payments, accounting | **REJECT** unrecognized codes or codes outside the product allowlist | Falling back to USD/JPY must never alter the meaning of an amount |
+| Currency symbol for preview display | FALLBACK with annotation, only if business permits | Display only; original currency must still be known |
+| First day of week in calendar UI | FALLBACK to configured locale or REJECT depending on product | Strange values like `blorp` have no usable meaning |
+| Business time zone for appointments | **REJECT** invalid IDs, or ask user to re-select | Wrong hours cause real-world harm; validate `ZoneId` |
+| Number/date formatting for non-critical content | BEST_EFFORT allowed if documented | Locale providers have candidate fallback mechanisms |
+| Unknown extension key like `zz` | Ignore/REJECT per application API contract | Services have no obligation to interpret every key |
 
-Không “trả `Locale.ROOT` mặc định” nếu đó không phải fallback phù hợp, vì `ROOT` là locale trung tính có thể không phản ánh ngôn ngữ người dùng. Fallback nên là một lựa chọn **được cấu hình hoặc phê duyệt**, không phải một biến JVM global có thể đổi bất ngờ.
+Do not "return `Locale.ROOT` by default" if that is not an appropriate fallback, because `ROOT` is a neutral locale that may not reflect the user's language. Fallbacks should be **configured or approved selections**, not a global JVM variable that can shift unexpectedly.
 
-### 11.3. Nên tách validation của locale khỏi validation của currency
+### 11.3. Separate Locale Validation from Currency Validation
 
 ```java
 Locale request = new Locale.Builder()
@@ -683,96 +683,96 @@ Currency moneyCurrency =
         Currency.getInstance(requestedCurrencyCode);
 ```
 
-Hai dòng minh họa nằm trong phương thức có input đã khai báo và exception handling. Dòng đầu validate **cú pháp tag**; dòng thứ hai validate **currency code được JVM hỗ trợ**. Khi loại tiền ảnh hưởng đến nghiệp vụ, nguồn chân lý của currency phải được thiết kế riêng thay vì chỉ nhìn vào `Locale.getUnicodeLocaleType("cu")`.
+These two illustrative lines sit inside a method with declared inputs and exception handling. The first validates **tag syntax**; the second validates a **JVM-supported currency code**. When currency affects business logic, design the currency source of truth separately instead of looking only at `Locale.getUnicodeLocaleType("cu")`.
 
-### 11.4. Khi cần phản hồi lỗi thay vì fallback, dùng exception đúng tầng
+### 11.4. When Reporting Errors Instead of Falling Back, Use Exceptions at the Right Layer
 
-Có thể quy đổi:
-- `IllformedLocaleException` → “language tag/key/type sai cú pháp”.
-- `IllegalArgumentException` từ `Currency.getInstance(String)` → “currency code không được hỗ trợ”.
-- `null` từ `Currency.getInstance(Locale)` → “vùng không có currency theo dữ liệu hiện tại”; đây không phải exception.
-- Keyword không có trong `getUnicodeLocaleType` → “không được yêu cầu” nếu optional.
-- Keyword có type lạ → “không được ứng dụng hỗ trợ” nếu allowlist không chứa.
-- `DateTimeException` từ `ZoneId.of` → “time zone ID không được nhận”.
-- Kết quả service fallback nhưng không đúng preference bắt buộc → “không thể đáp ứng preference” theo hợp đồng ứng dụng, **không** coi là success silent.
+You can map:
+- `IllformedLocaleException` → "malformed language tag/key/type."
+- `IllegalArgumentException` from `Currency.getInstance(String)` → "unsupported currency code."
+- `null` from `Currency.getInstance(Locale)` → "region has no currency in current data"; this is not an exception.
+- Absent keyword in `getUnicodeLocaleType` → "not requested" if optional.
+- Keyword with unfamiliar type → "unsupported by application" if outside the allowlist.
+- `DateTimeException` from `ZoneId.of` → "unrecognized time-zone ID."
+- Service falls back when a mandatory preference cannot be satisfied → "preference cannot be honored" per app contract; **do not** treat as silent success.
 
-Không bắt mọi `RuntimeException` rồi luôn trả locale mặc định, vì điều đó có thể che lỗi lập trình và khiến service trả dữ liệu sai không thể truy vết.
+Never catch `RuntimeException` broadly and always return a default locale, as that hides programming bugs and makes services silently return wrong data without traceability.
 
-## 12. Kiểm thử hành vi có và không được hỗ trợ
+## 12. Testing Supported and Unsupported Behavior
 
-### 12.1. Test cú pháp
+### 12.1. Syntax Tests
 
-- Input `en-US-u-fw-mon` → `new Locale.Builder().setLanguageTag(...)` không ném lỗi.
+- Input `en-US-u-fw-mon` → `new Locale.Builder().setLanguageTag(...)` does not throw.
 - Input `en-US-u-fw-!` → `IllformedLocaleException`.
-- Gọi `setUnicodeLocaleKeyword("f","mon")` → `IllformedLocaleException` vì key ngắn.
-- Gọi `getUnicodeLocaleType("f")` → `IllegalArgumentException` vì lookup key sai cú pháp.
-- `forLanguageTag` với input sai chỉ mang ý nghĩa **lenient parser**, test nó riêng.
+- Call `setUnicodeLocaleKeyword("f","mon")` → `IllformedLocaleException` due to short key.
+- Call `getUnicodeLocaleType("f")` → `IllegalArgumentException` due to invalid lookup key syntax.
+- `forLanguageTag` with malformed input means only **lenient parser**; test it separately.
 
-### 12.2. Test semantic values
+### 12.2. Semantic Value Tests
 
-- `fw=mon` nằm trong allowlist bảy ngày.
-- `fw=blorp` là syntax-valid, nhưng ứng dụng phải reject/fallback.
-- `fw=""` và `fw=null` có ý nghĩa khác nhau; không lẫn vắng mặt với type rỗng.
-- `cu=jpy` là type có thể được service hiểu; `cu=zzzz` chỉ đúng hình thức, không được nhận diện như một đồng tiền hợp lệ của sản phẩm.
-- Với `rg`/`tz`, kiểm tra registry/dữ liệu theo yêu cầu, không chỉ `startsWith("u-rg-")`.
+- `fw=mon` is inside the seven-day allowlist.
+- `fw=blorp` is syntactically valid, yet the app must reject/fall back.
+- `fw=""` and `fw=null` have distinct meanings; never conflate absent with empty type.
+- `cu=jpy` is a type services can understand; `cu=zzzz` is only well-formed and must not be recognized as a valid product currency.
+- For `rg`/`tz`, verify against registry/data as required rather than just `startsWith("u-rg-")`.
 
-### 12.3. Test hợp đồng từng service
+### 12.3. Per-Service Contract Tests
 
-- Với `Currency.getInstance("JPY")`, kiểm tra `getCurrencyCode().equals("JPY")`.
-- Với code không được hỗ trợ như `"ZZZ"`, bắt `IllegalArgumentException` ở overload nhận chuỗi.
-- Với `WeekFields.of(Locale.forLanguageTag("en-US-u-fw-mon"))`, kiểm tra `getFirstDayOfWeek()==MONDAY`.
-- Với locale hiếm hoặc locale data thiếu, không khóa cứng một chuỗi tên tháng/ngày hoặc cách nhóm số phụ thuộc CLDR.
-- Với time zone do user nhập, kiểm tra `ZoneId.of` và hành vi thực tế của formatter, không suy từ mỗi presence của `tz`.
+- For `Currency.getInstance("JPY")`, check `getCurrencyCode().equals("JPY")`.
+- For an unsupported code like `"ZZZ"`, expect `IllegalArgumentException` on the String overload.
+- For `WeekFields.of(Locale.forLanguageTag("en-US-u-fw-mon"))`, check `getFirstDayOfWeek()==MONDAY`.
+- For rare locales or missing locale data, do not hardcode a CLDR-dependent month/day string or grouping pattern.
+- For user-supplied time zones, test `ZoneId.of` and actual formatter behavior rather than inferring from `tz` presence alone.
 
-### 12.4. Test fallback do ứng dụng định nghĩa
+### 12.4. Application-Defined Fallback Tests
 
-Test helper `chooseWeekLocale` bằng cách đưa `Locale.US` làm fallback:
-- Known `en-US-u-fw-mon` → giữ tag.
-- Unsupported `en-US-u-fw-blorp` → trả `en-US`.
-- Malformed `en-US-u-fw-!` → trả `en-US`.
+Test `chooseWeekLocale` passing `Locale.US` as fallback:
+- Known `en-US-u-fw-mon` → keeps the tag.
+- Unsupported `en-US-u-fw-blorp` → returns `en-US`.
+- Malformed `en-US-u-fw-!` → returns `en-US`.
 
-Test helper `chooseCurrency`:
+Test `chooseCurrency`:
 - `"jpy"` → `JPY`.
 - `"ZZZ"` → USD fallback.
 - `null` → USD fallback.
 
-Những test này độc lập với việc thử đoán JDK hiện tại có tự bỏ qua type nào hay không. **Đó là test chính sách ứng dụng**, không phải cố ép implementation JDK làm giống kỳ vọng của test.
+These tests are independent of guessing whether the current JDK happens to ignore a given type. **They test application policy**, rather than trying to force JDK internals to match test expectations.
 
-### 12.5. Test tích hợp trên nhiều runtime
+### 12.5. Integration Tests Across Runtimes
 
-Với ứng dụng toàn cầu, cần ma trận runtime/JDK distributions/CLDR data theo môi trường mà sản phẩm cam kết. Những yếu tố dễ khác là:
-- Tên vùng, cách ghi tiền tệ, tên tháng/ngày.
-- Kết quả với locale/provider hiếm.
-- Mapping Unicode `tz` type sang zone data.
-- Những type Unicode/CLDR mới được cập nhật giữa phiên bản JDK.
-- Các JDK runtime images được `jlink` rút gọn module dữ liệu locale.
+For global applications, maintain a matrix of runtimes/JDK distributions/CLDR datasets matching the environments your product commits to. Elements prone to differ include:
+- Region names, currency formatting, month/day names.
+- Results with rare locales/providers.
+- Mappings from Unicode `tz` types to zone data.
+- New Unicode/CLDR types updated across JDK versions.
+- JDK runtime images trimmed of locale data modules via `jlink`.
 
-Không biến sự khác nhau hợp lệ của dữ liệu địa phương hóa thành lỗi unit test “bắt buộc mọi JDK in cùng một chuỗi định dạng”. Unit test nên khóa **hợp đồng và chính sách**; integration tests kiểm chứng **dữ liệu locale trên runtime cụ thể**.
+Do not turn legitimate localization data differences into unit-test failures asserting "all JDKs must print the exact same formatted string." Unit tests should lock down **contracts and policies**; integration tests verify **locale data on specific runtimes**.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common Mistakes and How to Fix Them
 
-| Lỗi phổ biến | Hậu quả | Cách sửa |
+| Common Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `Locale.Builder.build()` thành công nên coi mọi `fw/tz/cu` có hiệu lực | Type có thể chỉ well-formed | Kiểm tra semantic allowlist và service contract |
-| Cho rằng `Locale.forLanguageTag` luôn reject cú pháp sai | Nó có thể bỏ phần sai và phần theo sau | Dùng `Builder.setLanguageTag` khi cần strict validation |
-| Cho rằng `setUnicodeLocaleKeyword("fw","blorp")` phải ném exception | `blorp` đúng cú pháp Unicode type | Validate bảy type hợp lệ ở tầng ứng dụng |
-| Coi `getUnicodeLocaleType("fw")==null` như type rỗng | Vắng mặt và type rỗng khác nhau | Kiểm tra riêng `null` / `""` |
-| Nghĩ `getUnicodeLocaleType("zz")` trả type tức là provider hỗ trợ `zz` | `Locale` có thể lưu key chưa có service xử lý | Xem docs của service và registry |
-| Nghĩ `getAvailableLocales` liệt kê mọi Unicode key/type được áp dụng | Nó chủ yếu mô tả locale dữ liệu, không phải toàn bộ keyword combinations | Kiểm tra service-specific support |
-| Bắt `IOException` cho `Currency.getInstance("ZZZ")` | Lỗi này là `IllegalArgumentException`, không phải I/O | Bắt đúng ngoại lệ và policy miền |
-| Gọi `Currency.getInstance(Locale)` rồi luôn dereference | Có thể trả `null` với vùng không có currency | Xử lý null theo API contract |
-| Âm thầm chuyển unknown currency thành USD ở tính toán tiền | Sai nghĩa số tiền, có thể gây lỗi tài chính | Reject hoặc dùng một quy tắc nghiệp vụ đã được phê duyệt |
-| Dùng `Locale.getCountry()` để kết luận `rg` không có tác dụng | `rg` có thể tác động dữ liệu của service mà không đổi trường country | Kiểm tra API nhận Locale và hiệu ứng thực tế |
-| Đưa `America/New_York` làm type `tz` mà không đổi hệ mã | Unicode tz type không trùng IANA Zone ID | Dùng mapping/registry đúng; `ZoneId.of` cho ID IANA |
-| Dùng `DateTimeFormatter.withLocale` thay `localizedBy` rồi mong tự chọn zone từ `tz` | Hai API có hợp đồng khác | Dùng `localizedBy` khi cần xử lý extension, hoặc `withZone` với ZoneId explicit |
-| Set `Locale.setDefault` ở mỗi HTTP request | Thay trạng thái dùng chung của JVM, dễ race | Truyền locale riêng theo request |
-| So sánh output định dạng chính xác giữa mọi JDK | CLDR/provider dữ liệu có thể thay đổi | Test hành vi hợp đồng + integration theo JDK mục tiêu |
-| Bắt `RuntimeException` rồi silent fallback | Che lỗi lập trình và lỗi cấu hình | Bắt loại exception được docs nêu, log lý do |
-| Trả fallback mà không lưu requested input | Không truy vết được giá trị bị bỏ qua | Lưu requested/effective/reason riêng |
+| `Locale.Builder.build()` succeeded, so treating any `fw/tz/cu` as effective | Type may only be well-formed | Check semantic allowlist and service contract |
+| Assuming `Locale.forLanguageTag` always rejects malformed syntax | It can discard the invalid part and everything after it | Use `Builder.setLanguageTag` when strict validation is required |
+| Expecting `setUnicodeLocaleKeyword("fw","blorp")` to throw | `blorp` matches Unicode type syntax | Validate the seven valid types at the application layer |
+| Treating `getUnicodeLocaleType("fw")==null` the same as empty type | Absent and empty type differ | Check `null` and `""` separately |
+| Thinking `getUnicodeLocaleType("zz")` returning a type means providers support `zz` | `Locale` can store keys with no handling service | Check service docs and registries |
+| Thinking `getAvailableLocales` lists every supported Unicode key/type | It mainly lists data locales, not all keyword combinations | Verify service-specific support |
+| Catching `IOException` for `Currency.getInstance("ZZZ")` | The error is `IllegalArgumentException`, not I/O | Catch the right exception per domain policy |
+| Calling `Currency.getInstance(Locale)` and always dereferencing | Can return `null` for territories without a currency | Handle `null` per API contract |
+| Silently turning unknown currencies into USD in monetary calculations | Corrupts monetary meaning, risking financial bugs | Reject or apply an approved business rule |
+| Using `Locale.getCountry()` to conclude `rg` had no effect | `rg` can affect service data without altering the country field | Test the Locale-accepting API and actual effect |
+| Passing `America/New_York` as a `tz` type without mapping codes | Unicode `tz` type does not match IANA Zone IDs | Use proper mapping/registry; `ZoneId.of` for IANA IDs |
+| Using `DateTimeFormatter.withLocale` instead of `localizedBy` expecting `tz` zone selection | The two APIs have different contracts | Use `localizedBy` to process extensions, or `withZone` with an explicit `ZoneId` |
+| Setting `Locale.setDefault` on every HTTP request | Mutates shared JVM state, risking race conditions | Pass a per-request locale |
+| Comparing exact formatted outputs across all JDKs | CLDR/provider data can change | Test contract behavior + integration on target JDKs |
+| Catching `RuntimeException` and silently falling back | Masks programming and configuration bugs | Catch documented exceptions and log reasons |
+| Returning a fallback without recording the requested input | Impossible to trace ignored preferences | Store requested, effective, and reason separately |
 
-## 14. Bài tập (có đáp án)
+## 14. Exercises (with Answers)
 
-### Bài 1 — Suy luận Builder
+### Exercise 1 — Inferring Builder Behavior
 
 ```java
 Locale locale = new Locale.Builder()
@@ -780,122 +780,122 @@ Locale locale = new Locale.Builder()
         .build();
 ```
 
-**Hỏi:** Có bắt buộc ném `IllformedLocaleException` không?
+**Question:** Must it throw `IllformedLocaleException`?
 
-**Đáp án:** Không. `blorp` đúng dạng một type subtag về cú pháp. Nhưng đó không phải type ngày đầu tuần thuộc tập `sun`...`sat`. Kiểm tra ý nghĩa ở tầng service hoặc ứng dụng trước khi sử dụng.
+**Answer:** No. `blorp` conforms syntactically to a type subtag. However, it is not a first-day-of-week type in `sun`...`sat`. Validate semantics at the service or application layer before using it.
 
-### Bài 2 — Cú pháp sai thật
+### Exercise 2 — Genuine Syntax Error
 
-`new Locale.Builder().setUnicodeLocaleKeyword("f", "mon")` sẽ ra sao?
+What happens with `new Locale.Builder().setUnicodeLocaleKeyword("f", "mon")`?
 
-**Đáp án:** Ném `IllformedLocaleException` vì Unicode locale keyword key phải có hai ký tự chữ/số.
+**Answer:** Throws `IllformedLocaleException` because a Unicode locale keyword key must have two alphanumeric characters.
 
-### Bài 3 — Parser có chấp nhận một prefix không?
+### Exercise 3 — Does the Parser Accept a Prefix?
 
-`Locale.forLanguageTag("en-US-u-fw-!")` có phải API strict validation trả lỗi?
+Is `Locale.forLanguageTag("en-US-u-fw-!")` a strict validating API that raises an error?
 
-**Đáp án:** Không. API có thể bỏ từ subtag sai cú pháp đầu tiên trở đi và trả một Locale đại diện cho phần hợp lệ. Dùng `Builder.setLanguageTag` nếu cần reject toàn bộ input sai.
+**Answer:** No. The API can discard from the first malformed subtag onward and return a Locale representing the valid prefix. Use `Builder.setLanguageTag` when all malformed input must be rejected.
 
-### Bài 4 — Vắng mặt so với rỗng
+### Exercise 4 — Absent vs. Empty
 
-`getUnicodeLocaleType("fw")` trả `null` hay `""` trong hai trường hợp: không có keyword `fw` và có `fw` nhưng không có type?
+Does `getUnicodeLocaleType("fw")` return `null` or `""` in the two cases: keyword `fw` absent, and `fw` present with no type?
 
-**Đáp án:** Không có keyword → `null`; keyword có nhưng type rỗng → `""`. Đừng coi chúng tương đương khi policy yêu cầu ngày đầu tuần explicit.
+**Answer:** Keyword absent → `null`; keyword present with empty type → `""`. Do not treat them identically when policy requires an explicit first day of week.
 
-### Bài 5 — Tiền tệ từ chuỗi
+### Exercise 5 — Currency from String
 
-`Currency.getInstance("ZZZ")` có tự trả USD để fallback không?
+Does `Currency.getInstance("ZZZ")` automatically return USD as a fallback?
 
-**Đáp án:** Không. Với mã không được hỗ trợ, overload chuỗi ném `IllegalArgumentException`. Việc trả USD trong lab là do helper `chooseCurrency` định nghĩa, không phải fallback tự động của overload này.
+**Answer:** No. For unsupported codes, the String overload throws `IllegalArgumentException`. Returning USD in the lab is defined by the `chooseCurrency` helper, not an automatic fallback of that overload.
 
-### Bài 6 — Tiền tệ từ locale
+### Exercise 6 — Currency from Locale
 
-`Currency.getInstance(locale)` có luôn trả một object không null?
+Does `Currency.getInstance(locale)` always return a non-null object?
 
-**Đáp án:** Không. Javadoc cho phép trả `null` đối với vùng không có tiền tệ; cũng có thể ném `IllegalArgumentException` cho country code không được hỗ trợ. Cần xử lý theo overload cụ thể.
+**Answer:** No. The Javadoc permits returning `null` for regions without a currency; it can also throw `IllegalArgumentException` for unsupported country codes. Handle according to the specific overload.
 
-### Bài 7 — Locale đã chứa `cu=zzzz`
+### Exercise 7 — Locale Already Holds `cu=zzzz`
 
-Một `Locale` tạo thành công với `cu=zzzz`. Có chứng minh `Currency.getInstance(locale)` phải trả currency tên `ZZZZ` không?
+A `Locale` builds successfully with `cu=zzzz`. Does that prove `Currency.getInstance(locale)` must return a currency named `ZZZZ`?
 
-**Đáp án:** Không. Builder kiểm tra cú pháp keyword; `zzzz` không đồng nghĩa mã ISO 4217 được hỗ trợ. Xác thực code độc lập và theo contract nghiệp vụ.
+**Answer:** No. Builder checks keyword syntax; `zzzz` does not equate to a supported ISO 4217 code. Validate the code independently and per business contract.
 
-### Bài 8 — Ngày đầu tuần
+### Exercise 8 — First Day of Week
 
-`WeekFields.of(Locale.forLanguageTag("en-US-u-fw-mon")).getFirstDayOfWeek()` bằng gì?
+What is `WeekFields.of(Locale.forLanguageTag("en-US-u-fw-mon")).getFirstDayOfWeek()`?
 
-**Đáp án:** `MONDAY`, theo hỗ trợ `fw`. Đừng suy từ default US mà bỏ qua override `fw`.
+**Answer:** `MONDAY`, per `fw` support. Do not infer from the US default and ignore the `fw` override.
 
-### Bài 9 — `fw` và `rg` cùng có mặt
+### Exercise 9 — Both `fw` and `rg` Present
 
-Nếu cả `fw` và `rg` xuất hiện, giá trị ngày đầu tuần do `fw` hay vùng mới suy ra được ưu tiên trong `WeekFields.of(Locale)`?
+If both `fw` and `rg` appear, does `fw` or the newly inferred region take precedence for first day of week in `WeekFields.of(Locale)`?
 
-**Đáp án:** Javadoc quy định `fw` ghi đè ngày đầu tuần mặc định theo `rg`. Những thành phần khác của week definition vẫn cần xem dữ liệu locale/service.
+**Answer:** The Javadoc specifies that `fw` overrides the default first day of week from `rg`. Other week-definition aspects still come from locale/service data.
 
-### Bài 10 — Type timezone
+### Exercise 10 — Time-Zone Type
 
-`"usnyc"` trong `u-tz-usnyc` và `"America/New_York"` trong `ZoneId.of` là cùng định dạng mã?
+Are `"usnyc"` in `u-tz-usnyc` and `"America/New_York"` in `ZoneId.of` the same code format?
 
-**Đáp án:** Không. Một bên là Unicode locale time-zone type, bên kia là vùng giờ IANA. Dùng API/mapping đúng cho từng mục đích; `ZoneId.of` không phải validator trực tiếp cho type `tz`.
+**Answer:** No. One is a Unicode locale time-zone type; the other is an IANA time zone. Use the proper API/mapping for each purpose; `ZoneId.of` is not a direct validator for `tz` types.
 
-### Bài 11 — Chiến lược fallback
+### Exercise 11 — Fallback Strategy
 
-User nhập `fw=blorp`. Ứng dụng đặt chính sách “nếu không hỗ trợ, sử dụng `Locale.US`”. Kết quả nào cần test?
+A user enters `fw=blorp`. The application specifies the policy "if unsupported, use `Locale.US`." What result should be tested?
 
-**Đáp án:** Test rằng helper phát hiện `blorp` không thuộc tập bảy ngày và trả `Locale.US`. Không dựa vào chuyện JDK hiện tại có bỏ qua `blorp` hay không.
+**Answer:** Test that the helper detects `blorp` is outside the seven-day set and returns `Locale.US`. Do not rely on whether the current JDK happens to ignore `blorp`.
 
-### Bài 12 — Tiền tệ trong checkout
+### Exercise 12 — Currency in Checkout
 
-User nhập loại tiền không được hỗ trợ ở bước tạo đơn hàng. Có nên silent fallback USD như lab không?
+A user supplies an unsupported currency during order creation. Should you silently fall back to USD like in the lab?
 
-**Đáp án:** Không, trừ khi có một quy tắc nghiệp vụ rõ và được chấp nhận. Với giao dịch, nên reject, yêu cầu người dùng chọn lại hoặc làm theo currency thực sự của giá/đơn hàng; không tự thay nghĩa khoản tiền.
+**Answer:** No, unless there is an explicit, approved business rule. For transactions, reject, prompt the user to re-select, or follow the actual currency of the price/order; never silently alter the meaning of a monetary amount.
 
-### Bài 13 — `getAvailableLocales`
+### Exercise 13 — `getAvailableLocales`
 
-`NumberFormat.getAvailableLocales()` chứa `en-US`. Có thể suy luận mọi type `nu`, `rg` và `cu` mà user gắn vào `en-US` đều được service nhận không?
+`NumberFormat.getAvailableLocales()` includes `en-US`. Can you deduce that every `nu`, `rg`, and `cu` type a user attaches to `en-US` is accepted by the service?
 
-**Đáp án:** Không. Danh sách available locales không phải bảng đầy đủ các keyword/type được hỗ trợ. Phải xem Javadoc và runtime/provider cụ thể.
+**Answer:** No. The available locales list is not a comprehensive table of supported keywords/types. Consult the Javadoc and the specific runtime/provider.
 
-### Bài 14 — Kiểm thử portable
+### Exercise 14 — Portable Testing
 
-Một test yêu cầu `DateTimeFormatter.localizedBy(en-US-u-tz-...)` in đúng cùng tên múi giờ và kiểu ngày trên mọi JDK. Có chắc hợp lý không?
+A test requires `DateTimeFormatter.localizedBy(en-US-u-tz-...)` to print the exact same time-zone name and date style on every JDK. Is this reasonable?
 
-**Đáp án:** Không, vì dữ liệu locale, zone và CLDR có thể khác giữa phiên bản/provider. Test những điều contract bảo đảm, và dùng integration tests trên các runtime tổ chức hỗ trợ khi yêu cầu hiển thị cụ thể.
+**Answer:** No, because locale, zone, and CLDR data can differ across versions/providers. Test what the contract guarantees, and use integration tests on organization-supported runtimes when specific display output is required.
 
-## 15. Checklist trước khi đưa vào production
+## 15. Pre-Production Checklist
 
-- [ ] Xác định rõ input là **BCP 47 tag**, **Unicode keyword type**, **ISO 4217 currency code** hay **IANA ZoneId**; không trộn hệ mã.
-- [ ] Đọc `Locale.Builder.setLanguageTag` để kiểm tra cú pháp input yêu cầu strict.
-- [ ] Không dùng `Locale.forLanguageTag` như công cụ reject mọi tag sai cấu trúc.
-- [ ] Phân biệt key/type đúng cú pháp với type có ý nghĩa trong Unicode/CLDR registry.
-- [ ] Nhớ Java 10/JEP 314 thêm `cu`, `fw`, `rg`, `tz` vào các service có liên quan, **không phải hỗ trợ mọi extension trong mọi API**.
-- [ ] Phân biệt `null` và `""` từ `getUnicodeLocaleType`.
-- [ ] Đọc riêng contract của `Currency.getInstance(String)` và `Currency.getInstance(Locale)`.
-- [ ] Xác thực currency code theo ISO/runtime và chính sách nghiệp vụ trước khi dùng vào số tiền.
-- [ ] Với `fw`, kiểm tra giá trị trong bảy mã ngày nếu cần bảo đảm hiệu lực.
-- [ ] Với `rg` và `tz`, dùng dữ liệu registry/mapping phù hợp; không lấy `getCountry` hay `ZoneId.of` làm validator mọi loại extension.
-- [ ] Biết `WeekFields.of` tôn trọng `fw`/`rg` theo Javadoc và `fw` ưu tiên khi có cả hai.
-- [ ] Dùng `DateTimeFormatter.localizedBy` khi thực sự cần locale extensions ảnh hưởng chronology/decimal style/zone; không coi `withLocale` là tương đương.
-- [ ] Không dùng `Locale.setDefault` để phục vụ locale từng request trong server nhiều người dùng.
-- [ ] Định nghĩa **REJECT/FALLBACK/BEST_EFFORT** theo ý nghĩa chức năng, không để hành vi tình cờ của provider quyết định.
-- [ ] Lưu requested, effective và reason khi fallback để debug/audit.
-- [ ] Viết tests tách cú pháp, semantic value, service behavior, business policy và portability.
-- [ ] Chạy `LocaleUnsupportedValuesLab.java` và đối chiếu **18 dòng stdout**.
+- [ ] Clearly identify whether input is a **BCP 47 tag**, **Unicode keyword type**, **ISO 4217 currency code**, or **IANA ZoneId**; never mix code systems.
+- [ ] Use `Locale.Builder.setLanguageTag` to check syntax on inputs requiring strictness.
+- [ ] Do not use `Locale.forLanguageTag` as a tool to reject all malformed tags.
+- [ ] Distinguish syntactically valid keys/types from types meaningful in the Unicode/CLDR registry.
+- [ ] Remember Java 10/JEP 314 added `cu`, `fw`, `rg`, and `tz` to relevant services, **not every extension in every API**.
+- [ ] Distinguish `null` and `""` from `getUnicodeLocaleType`.
+- [ ] Read the separate contracts of `Currency.getInstance(String)` and `Currency.getInstance(Locale)`.
+- [ ] Validate currency codes against ISO/runtime and business policy before applying to monetary amounts.
+- [ ] For `fw`, validate values against the seven day codes if effectiveness must be guaranteed.
+- [ ] For `rg` and `tz`, use proper registry/mapping data; do not treat `getCountry` or `ZoneId.of` as validators for all extensions.
+- [ ] Know that `WeekFields.of` honors `fw`/`rg` per Javadoc and `fw` takes precedence when both are present.
+- [ ] Use `DateTimeFormatter.localizedBy` when locale extensions genuinely need to affect chronology/decimal style/zone; do not treat `withLocale` as equivalent.
+- [ ] Never call `Locale.setDefault` to serve per-request locales in a multi-user server.
+- [ ] Define **REJECT/FALLBACK/BEST_EFFORT** based on functional meaning, rather than letting incidental provider behavior decide.
+- [ ] Record requested, effective, and reason upon fallback for debugging/auditing.
+- [ ] Write tests separating syntax, semantic value, service behavior, business policy, and portability.
+- [ ] Run `LocaleUnsupportedValuesLab.java` and verify the **18 lines of stdout**.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Khi làm việc với mở rộng Locale trong Java 10+, **“Locale chứa một Unicode extension” chỉ có nghĩa là dữ liệu yêu cầu đã được biểu diễn**, không tự cam kết giá trị ấy được nhận diện và có hiệu lực với mọi API. Cách xử lý đúng là: **kiểm tra cú pháp → xác thực type theo lĩnh vực → kiểm tra hợp đồng service → áp dụng reject/fallback/best-effort có chủ đích → kiểm thử trên môi trường cần hỗ trợ**.
+When working with Locale extensions in Java 10+, **"Locale contains a Unicode extension" means only that the requested preference has been represented**, not that the value is recognized and active across every API. The right flow is: **validate syntax → validate domain-specific type → check service contract → apply intentional reject/fallback/best-effort → test on target environments**.
 
-Đối với `cu`, `fw`, `rg` và `tz` của JEP 314, sự khác biệt này đặc biệt quan trọng. Java có nhiều cách báo trạng thái không hỗ trợ: `IllformedLocaleException` khi tag sai cú pháp, `IllegalArgumentException` ở một số phép tra cứu, `null` ở một số API, hoặc fallback theo dữ liệu locale provider. **Không có một quy tắc ngoại lệ/fallback duy nhất cho mọi extension.** Hiểu đúng từng API giúp ứng dụng quốc tế hóa vừa đúng kỹ thuật, vừa không âm thầm đổi nghĩa yêu cầu của người dùng.
+For JEP 314's `cu`, `fw`, `rg`, and `tz`, this distinction is especially critical. Java signals unsupported states in multiple ways: `IllformedLocaleException` for malformed tag syntax, `IllegalArgumentException` in certain lookups, `null` in certain APIs, or fallback via locale provider data. **There is no single exception/fallback rule across all extensions.** Understanding each API accurately makes internationalized applications both technically sound and safe from silently altering user intent.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [OpenJDK JEP 314 — Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314): Java 10 mở rộng hỗ trợ `cu`, `fw`, `rg`, `tz` cho các service được liệt kê.
+- [OpenJDK JEP 314 — Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314): Java 10 expanded support for `cu`, `fw`, `rg`, `tz` in listed services.
 - [Oracle Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): BCP 47, Unicode extensions, `getUnicodeLocaleType`, `forLanguageTag`, `getCountry`.
-- [Oracle Java SE 25 — Locale.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.Builder.html): cú pháp và `IllformedLocaleException`, `setLanguageTag`, `setUnicodeLocaleKeyword`.
-- [Oracle Java SE 25 — Currency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): hai overload `getInstance`, `cu`/`rg`, mã không hỗ trợ và kết quả `null`.
-- [Oracle Java SE 25 — WeekFields](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): `fw`/`rg`, thứ tự ưu tiên và `DayOfWeek`.
-- [Oracle Java SE 25 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): `localizedBy(Locale)` (Since: 10) so với `withLocale(Locale)`.
-- [Oracle Java SE 25 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): dữ liệu provider, `isSupportedLocale` và extension.
-- [Oracle Java SE 25 — ZoneId](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): IANA-style zone IDs và `DateTimeException`.
-- [Oracle — Internationalization Enhancements in JDK 10](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): danh sách bốn Unicode extensions được mở rộng từ JDK 10.
+- [Oracle Java SE 25 — Locale.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.Builder.html): syntax and `IllformedLocaleException`, `setLanguageTag`, `setUnicodeLocaleKeyword`.
+- [Oracle Java SE 25 — Currency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): both `getInstance` overloads, `cu`/`rg`, unsupported codes, and `null` results.
+- [Oracle Java SE 25 — WeekFields](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): `fw`/`rg`, precedence order, and `DayOfWeek`.
+- [Oracle Java SE 25 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): `localizedBy(Locale)` (Since: 10) vs. `withLocale(Locale)`.
+- [Oracle Java SE 25 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): provider data, `isSupportedLocale`, and extensions.
+- [Oracle Java SE 25 — ZoneId](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): IANA-style zone IDs and `DateTimeException`.
+- [Oracle — Internationalization Enhancements in JDK 10](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): list of four Unicode extensions expanded starting in JDK 10.

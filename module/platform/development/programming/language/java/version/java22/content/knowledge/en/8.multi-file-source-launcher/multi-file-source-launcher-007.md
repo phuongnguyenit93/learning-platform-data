@@ -1,14 +1,14 @@
-# Giới hạn khi làm việc với module, annotation processor và quy trình biên dịch phức tạp
+# Limitations When Working with Modules, Annotation Processors, and Complex Compilation Workflows
 
-Java launcher có thể biên dịch và chạy chương trình từ nhiều file `.java` mà không cần tạo cấu hình dự án trước. Chế độ này được gọi là *source-file mode* và được mở rộng để hỗ trợ nhiều file từ Java 22 theo JEP 458. Khi chạy `java Main.java`, launcher biên dịch file chính cùng các file nguồn cần thiết trong source tree rồi chạy chương trình.
+The Java launcher can compile and run programs from multiple `.java` files without creating a project configuration beforehand. This mode is called *source-file mode* and was extended to support multiple files starting in Java 22 under JEP 458. When running `java Main.java`, the launcher compiles the main file along with the required source files in the source tree and then runs the program.
 
-Source-file mode rất tiện cho ví dụ, công cụ nhỏ, thử nghiệm và chương trình có cấu trúc vừa phải. Tuy nhiên, nó có quy tắc riêng về phạm vi source tree, module, class loader và compiler options. Đặc biệt, annotation processing bị tắt và launcher không cung cấp toàn bộ tùy chọn của `javac`. Vì vậy, với dự án cần nhiều module nguồn, sinh mã hoặc quy trình build kiểm soát chặt, hãy dùng `javac` trực tiếp hoặc build tool.
+Source-file mode is very convenient for examples, small tools, experiments, and moderately structured programs. However, it has its own rules regarding source tree scope, modules, class loaders, and compiler options. In particular, annotation processing is disabled and the launcher does not expose all options of `javac`. Therefore, for projects requiring multiple source modules, code generation, or tightly controlled build workflows, use `javac` directly or a build tool.
 
-JEP 458 là tính năng chính thức từ Java 22, không phải preview. Các giới hạn và ví dụ trong bài được đối chiếu với tài liệu `java` của JDK 27, feature release mới nhất tại thời điểm biên soạn.
+JEP 458 is an official feature as of Java 22, not a preview feature. The limitations and examples in this lesson are aligned with the `java` documentation for JDK 27, the latest feature release at the time of writing.
 
-## 1. Source-file mode biên dịch nhiều file như thế nào?
+## 1. How Does Source-File Mode Compile Multiple Files?
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the structure:
 
 ```text
 project/
@@ -45,48 +45,48 @@ public class Greeter {
 }
 ```
 
-Chạy từ thư mục `project`:
+Run from the `project` directory:
 
 ```bash
 java src/com/example/app/Main.java Phuong
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Phuong!
 ```
 
-Launcher chọn source-file mode vì đối số đầu tiên là file `.java`. Nó biên dịch `Main.java` trong bộ nhớ và tìm `Greeter.java` trong source tree khi cần kiểu `Greeter`. Các file nguồn khác được biên dịch theo nhu cầu trong quá trình nạp lớp, thay vì nhất thiết biên dịch tất cả ngay trước khi chương trình bắt đầu chạy.
+The launcher selects source-file mode because the first argument is a `.java` file. It compiles `Main.java` in memory and looks up `Greeter.java` in the source tree when the `Greeter` type is needed. Other source files are compiled on demand during class loading, rather than necessarily compiling everything up front before the program begins running.
 
-Nếu chương trình cần thư viện đã biên dịch, có thể đưa class path vào trước file nguồn:
+If the program needs compiled libraries, you can pass the class path before the source file:
 
 ```bash
 java --class-path "lib/*" src/com/example/app/Main.java Phuong
 ```
 
-Các đối số xuất hiện sau tên file nguồn được truyền cho `main`. Vì vậy, hãy đặt tùy chọn của launcher trước file `.java` và đặt đối số của ứng dụng sau file đó.
+Arguments appearing after the source file name are passed to `main`. Thus, place launcher options before the `.java` file and place application arguments after that file.
 
-## 2. Source root được xác định từ package của file khởi chạy
+## 2. Source Root Is Determined from the Launched File's Package
 
-Launcher suy ra gốc source tree từ package khai báo trong file được khởi chạy. Ví dụ, nếu `Main.java` khai báo `package com.example.app` và nằm ở `src/com/example/app/Main.java`, source root được suy ra là `src`.
+The launcher infers the root of the source tree from the package declared in the launched file. For example, if `Main.java` declares `package com.example.app` and resides at `src/com/example/app/Main.java`, the inferred source root is `src`.
 
-Source root này được dùng làm source path để tìm các file `.java` khác mà chương trình cần. Vì vậy:
+This source root is used as the source path to locate other `.java` files needed by the program. Therefore:
 
-- File nguồn nên được đặt trong thư mục tương ứng với package của nó.
-- Các package khác nên nằm dưới cùng source root theo cấu trúc thư mục tương ứng.
-- Chỉ các file nguồn có thể tìm thấy trong source tree suy ra từ file khởi chạy mới tham gia cơ chế biên dịch theo nhu cầu này.
-- Source-file mode không cung cấp tùy chọn compiler tổng quát để tùy ý truyền một source path khác như khi gọi `javac`.
+- Source files should be placed in the directory corresponding to their package.
+- Other packages should reside beneath the same source root according to the corresponding directory structure.
+- Only source files discoverable within the source tree inferred from the launched file participate in this on-demand compilation mechanism.
+- Source-file mode does not provide a general compiler option to arbitrarily pass a different source path as when invoking `javac`.
 
-File được khởi chạy phải chứa một hoặc nhiều top-level class; top-level class đầu tiên được chọn làm class chạy và phải có entry `main` hợp lệ. Launcher cũng dùng một class loader riêng cho các class biên dịch từ source tree. Class đã biên dịch trên application class path không thể tham chiếu ngược đến class chỉ được khai báo trong các file nguồn của lần chạy này. Nếu class path đã có class trùng tên với class khởi chạy, việc chạy sẽ báo lỗi.
+The launched file must contain one or more top-level classes; the first top-level class is chosen as the class to run and must have a valid `main` entry point. The launcher also uses a separate class loader for classes compiled from the source tree. Compiled classes on the application class path cannot reference back to classes declared only in the source files of that run. If the class path already has a class with the same name as the launched class, execution fails with an error.
 
-Do biên dịch theo nhu cầu, một lỗi biên dịch trong file phụ có thể chỉ xuất hiện khi chương trình lần đầu cần nạp class đó. Điều này khác với quy trình build thông thường vốn thường biên dịch toàn bộ source set trước khi chạy ứng dụng.
+Because of on-demand compilation, a compilation error in an auxiliary file may only surface when the program first needs to load that class. This differs from standard build workflows, which typically compile the entire source set before running the application.
 
-## 3. Giới hạn khi làm việc với module
+## 3. Limitations When Working with Modules
 
-Source-file mode vẫn có thể chạy chương trình thuộc một named module. Nếu `module-info.java` nằm ở source root được suy ra, launcher dùng khai báo module đó để đặt toàn bộ các file nguồn được biên dịch trong source tree vào cùng một module. Nếu không có `module-info.java`, các file nguồn được biên dịch trong unnamed module.
+Source-file mode can still run a program belonging to a named module. If `module-info.java` resides at the inferred source root, the launcher uses that module declaration to place all source files compiled within the source tree into the same module. If there is no `module-info.java`, the source files are compiled in an unnamed module.
 
-Ví dụ một source tree thuộc một module:
+Example of a source tree belonging to one module:
 
 ```text
 project/
@@ -106,15 +106,15 @@ module com.example.app {
 }
 ```
 
-`Main.java` vẫn khai báo `package com.example.app`. Có thể chạy module nguồn và cung cấp các dependency đã biên dịch trên module path:
+`Main.java` still declares `package com.example.app`. You can run the source module and provide compiled dependencies on the module path:
 
 ```bash
 java --module-path mods src/com/example/app/Main.java
 ```
 
-Điểm cần nhớ là `module-info.java` phải nằm ngay tại source root. Khi có file này, các file nguồn được biên dịch từ source tree thuộc module được khai báo ở đó. Source-file mode không phải quy trình biên dịch nhiều module nguồn độc lập trong cùng một lần gọi; ví dụ, không thể dùng một source tree duy nhất để biên dịch đồng thời `com.example.app` và `com.example.lib` như một module-source-path build.
+The key point to remember is that `module-info.java` must sit directly at the source root. When this file is present, source files compiled from the source tree belong to the module declared there. Source-file mode is not a workflow for compiling multiple independent source modules in a single invocation; for example, you cannot use a single source tree to compile both `com.example.app` and `com.example.lib` simultaneously like a module-source-path build.
 
-Nếu dự án có nhiều module nguồn, dùng `javac` với `--module-source-path`:
+If a project has multiple source modules, use `javac` with `--module-source-path`:
 
 ```text
 project/
@@ -143,34 +143,34 @@ module com.example.app {
 }
 ```
 
-Ví dụ biên dịch hai module:
+Example compiling both modules:
 
 ```bash
 javac -d out --module-source-path src -m com.example.lib,com.example.app
 ```
 
-Sau đó chạy module ứng dụng:
+Then run the application module:
 
 ```bash
 java --module-path out -m com.example.app/com.example.app.Main
 ```
 
-`--module-path` trong source-file mode vẫn hữu ích để tìm các module dependency đã được đóng gói hoặc biên dịch. Giới hạn nằm ở việc tổ chức và biên dịch nhiều module nguồn độc lập, vốn cần quy trình module-aware của `javac` hoặc build tool.
+`--module-path` in source-file mode remains useful for finding packaged or compiled module dependencies. The limitation lies in organizing and compiling multiple independent source modules, which requires a module-aware workflow with `javac` or a build tool.
 
-## 4. Annotation processing bị tắt
+## 4. Annotation Processing Is Disabled
 
-Trong source-file mode, annotation processing bị vô hiệu hóa, tương đương `javac -proc:none`. Launcher không chạy các annotation processor để phân tích annotation và sinh thêm source hoặc class.
+In source-file mode, annotation processing is disabled, equivalent to `javac -proc:none`. The launcher does not run annotation processors to analyze annotations and generate additional sources or classes.
 
-Điều này ảnh hưởng đến những dự án phụ thuộc vào công cụ sinh mã lúc biên dịch, ví dụ:
+This affects projects that depend on compile-time code generation tools, for example:
 
-- Processor tạo mapper hoặc implementation từ interface và annotation.
-- Processor sinh metamodel, registry hoặc mã truy cập dữ liệu.
-- Processor kiểm tra quy tắc tùy chỉnh và phát lỗi biên dịch.
-- Công cụ cần sinh source file để các class khác sử dụng trong cùng lần biên dịch.
+- Processors that generate mappers or implementations from interfaces and annotations.
+- Processors that generate metamodels, registries, or data-access code.
+- Processors that enforce custom rules and emit compilation errors.
+- Tools that must generate source files for other classes to use in the same compilation pass.
 
-Đưa file processor hoặc thư viện của nó vào class path không làm annotation processing tự chạy. Source-file mode không có cơ chế bật processor trong bước biên dịch nội bộ.
+Placing a processor file or its library on the class path does not cause annotation processing to run automatically. Source-file mode has no mechanism to enable processors during its internal compilation step.
 
-Khi cần annotation processing, gọi `javac` và khai báo rõ processor path, tên processor cùng thư mục chứa mã nguồn được sinh:
+When annotation processing is needed, invoke `javac` and explicitly specify the processor path, processor name, and directory for generated source code:
 
 ```bash
 javac \
@@ -183,74 +183,74 @@ javac \
   src/com/example/app/Main.java
 ```
 
-Sau khi biên dịch và sinh mã thành công, chạy class đã biên dịch:
+After compilation and code generation succeed, run the compiled class:
 
 ```bash
 java --class-path "out:lib/*" com.example.app.Main
 ```
 
-Ví dụ dùng dấu `:` để phân tách class path trên Linux và macOS; trên Windows, dùng dấu `;`. Trong dự án thật, cần cấu hình processor path và dependency đúng với công cụ đang sử dụng.
+The example uses `:` to separate class path entries on Linux and macOS; on Windows, use `;`. In a real project, configure the processor path and dependencies appropriately for the tool being used.
 
-## 5. Không truyền được toàn bộ tùy chọn javac
+## 5. Not All `javac` Options Can Be Passed
 
-Java launcher chỉ chuyển một tập tùy chọn liên quan đến môi trường biên dịch cho compiler nội bộ, chẳng hạn:
+The Java launcher only forwards a set of options related to the compilation environment to the internal compiler, such as:
 
-- `--class-path` / `-cp` để tìm class và thư viện.
-- `--module-path` / `-p` để tìm module dependency.
+- `--class-path` / `-cp` to locate classes and libraries.
+- `--module-path` / `-p` to locate module dependencies.
 - `--add-exports`, `--add-modules`, `--limit-modules`.
 - `--patch-module`, `--upgrade-module-path`.
-- `--enable-preview` khi chương trình dùng preview feature của đúng phiên bản JDK.
+- `--enable-preview` when the program uses a preview feature of that exact JDK version.
 
-Launcher không cung cấp cách truyền các compiler option tùy ý như `-processor` hoặc `-Werror`. Các tùy chọn kiểm soát lint, cảnh báo, processor, thư mục output và quy trình sinh mã cần được đặt trực tiếp trong lệnh `javac` hoặc cấu hình build tool.
+The launcher provides no way to pass arbitrary compiler options such as `-processor` or `-Werror`. Options controlling lint, warnings, processors, output directories, and code generation workflows must be placed directly in a `javac` command or build tool configuration.
 
-Ví dụ, nếu CI yêu cầu mọi cảnh báo được xử lý và phải thất bại khi có cảnh báo, hãy biên dịch tường minh:
+For example, if CI requires all warnings to be addressed and must fail when warnings occur, compile explicitly:
 
 ```bash
 javac -Xlint:all -Werror -d out --source-path src \
   src/com/example/app/Main.java
 ```
 
-Không thể thêm `-Werror` vào lệnh `java Main.java` để yêu cầu compiler nội bộ thực hiện cùng quy tắc.
+You cannot add `-Werror` to `java Main.java` to instruct the internal compiler to enforce the same rule.
 
-## 6. Những giới hạn khác của quy trình biên dịch theo nhu cầu
+## 6. Other Limitations of On-Demand Compilation
 
-Source-file mode tối ưu cho thao tác chạy nhanh, nên một số khả năng của quy trình build đầy đủ không được cung cấp trực tiếp:
+Source-file mode is optimized for quick execution, so several capabilities of a full build workflow are not provided directly:
 
-| Nhu cầu | Source-file mode | Quy trình phù hợp |
+| Need | Source-File Mode | Appropriate Workflow |
 | --- | --- | --- |
-| Chạy một chương trình từ nhiều file nguồn | Có, tìm file trong source tree theo nhu cầu | Không cần build tool cho ví dụ nhỏ |
-| Dùng thư viện đã biên dịch | Có, qua `--class-path` hoặc `--module-path` | Dùng dependency đã có sẵn |
-| Chạy một source tree thuộc một named module | Có, nếu `module-info.java` ở source root | Dùng module path cho dependency đã biên dịch |
-| Biên dịch nhiều module nguồn độc lập | Không trong một source-file invocation | `javac --module-source-path` hoặc build tool |
-| Chạy annotation processor | Không; processing bị tắt | `javac --processor-path` / build tool |
-| Đặt thư mục class output và generated source | Không có compiler option tổng quát để cấu hình | `javac -d`, `javac -s` hoặc build tool |
-| Áp dụng `-Werror`, `-processor` và tùy chọn javac khác | Không | Gọi `javac` trực tiếp |
-| Quản lý test, resources, đóng gói JAR và nhiều giai đoạn build | Không phải mục tiêu của source-file mode | Maven, Gradle hoặc build system tương ứng |
+| Run a program from multiple source files | Yes, finds files in the source tree on demand | No build tool needed for small examples |
+| Use compiled libraries | Yes, via `--class-path` or `--module-path` | Use prebuilt dependencies |
+| Run a source tree belonging to a named module | Yes, if `module-info.java` is at the source root | Use the module path for compiled dependencies |
+| Compile multiple independent source modules | No, not in a single source-file invocation | `javac --module-source-path` or a build tool |
+| Run annotation processors | No; processing is disabled | `javac --processor-path` / build tool |
+| Set class output and generated source directories | No general compiler option to configure | `javac -d`, `javac -s`, or a build tool |
+| Apply `-Werror`, `-processor`, and other `javac` options | No | Invoke `javac` directly |
+| Manage tests, resources, JAR packaging, and multi-stage builds | Not a goal of source-file mode | Maven, Gradle, or an equivalent build system |
 
-Các class biên dịch trong source-file mode được giữ trong bộ nhớ cho lần chạy đó. Đây không phải quy trình tạo output directory hoặc artifact phát hành. Nếu cần kiểm soát chính xác những file nào được biên dịch, tạo generated source, lưu class file, đóng gói JAR hoặc tái lập build trong CI, hãy dùng quy trình build rõ ràng.
+Classes compiled in source-file mode are kept in memory for that run. This is not a workflow for producing an output directory or release artifacts. If you need exact control over which files are compiled, generated sources, saving class files, packaging JARs, or reproducible builds in CI, use an explicit build workflow.
 
-## 7. Cách chọn công cụ theo tình huống
+## 7. Choosing Tools by Situation
 
-| Tình huống | Nên dùng |
+| Situation | What to Use |
 | --- | --- |
-| Thử một ví dụ Java có một vài file nguồn | `java Main.java` |
-| Chia ví dụ thành nhiều package nhưng vẫn ở một source tree | Source-file mode |
-| Dùng một module nguồn nhỏ cùng dependency module đã biên dịch | Source-file mode với `module-info.java` và `--module-path` |
-| Dự án có nhiều module nguồn | `javac --module-source-path` hoặc Maven/Gradle |
-| Dự án cần Lombok, MapStruct hoặc annotation processor khác | `javac` với processor hoặc build tool đã cấu hình |
-| CI cần lint, warnings-as-errors, generated sources, tests và đóng gói | Maven, Gradle hoặc quy trình `javac` đầy đủ |
+| Trying a Java example with a few source files | `java Main.java` |
+| Splitting an example into multiple packages within one source tree | Source-file mode |
+| Using a small source module with compiled module dependencies | Source-file mode with `module-info.java` and `--module-path` |
+| Projects with multiple source modules | `javac --module-source-path` or Maven/Gradle |
+| Projects needing Lombok, MapStruct, or other annotation processors | `javac` with processors or a configured build tool |
+| CI requiring lint, warnings-as-errors, generated sources, tests, and packaging | Maven, Gradle, or a full `javac` workflow |
 
-Source-file mode vẫn hữu ích trong dự án lớn để tạo ví dụ tái hiện lỗi, viết script bảo trì hoặc thử một API nhỏ. Có thể giữ dependency đã biên dịch trên class path/module path và chạy file nguồn độc lập. Khi chương trình cần quy trình biên dịch xác định, hãy chuyển sang `javac` hoặc build tool thay vì cố biến launcher thành một hệ thống build.
+Source-file mode remains useful in large projects for creating bug reproducers, writing maintenance scripts, or testing a small API. You can keep compiled dependencies on the class path/module path and run standalone source files. When a program needs a deterministic compilation workflow, switch to `javac` or a build tool rather than trying to turn the launcher into a build system.
 
-## 8. Ví dụ thực tế: từ chạy nhanh đến build có kiểm soát
+## 8. Practical Example: From Quick Run to Controlled Build
 
-Ở giai đoạn thử nghiệm, có thể tổ chức `src` thành nhiều package và chạy trực tiếp:
+During experimentation, you can organize `src` into multiple packages and run directly:
 
 ```bash
 java src/com/example/app/Main.java
 ```
 
-Khi chương trình bắt đầu cần annotation processor, nhiều module hoặc kiểm tra cảnh báo nghiêm ngặt, chuyển sang biên dịch tường minh:
+When the program begins needing annotation processors, multiple modules, or strict warning checks, switch to explicit compilation:
 
 ```bash
 javac -Xlint:all -Werror \
@@ -261,25 +261,25 @@ javac -Xlint:all -Werror \
   -m com.example.lib,com.example.app
 ```
 
-Sau đó chạy module đã biên dịch:
+Then run the compiled module:
 
 ```bash
 java --module-path out -m com.example.app/com.example.app.Main
 ```
 
-Với dự án thực tế, Maven hoặc Gradle có thể quản lý dependency, thứ tự các giai đoạn biên dịch, annotation processor, test, resource, packaging và cấu hình CI. Những công cụ này giúp toàn bộ nhóm dùng chung một quy trình build có thể lặp lại.
+For real-world projects, Maven or Gradle can manage dependencies, compilation stage ordering, annotation processors, tests, resources, packaging, and CI configuration. These tools help the entire team share a repeatable build workflow.
 
-## 9. Phiên bản và trạng thái tính năng
+## 9. Versions and Feature Status
 
-JEP 458 được hoàn thiện trong Java 22. Source-file mode nhiều file là tính năng chính thức, vì vậy không cần `--enable-preview` để sử dụng nó trên JDK 22 trở lên.
+JEP 458 was finalized in Java 22. Multi-file source-file mode is an official feature, so `--enable-preview` is not required to use it on JDK 22 and later.
 
-Các tùy chọn preview mà `java` launcher nhận chỉ phục vụ chương trình đang dùng một preview feature khác của đúng phiên bản JDK. Chúng không biến annotation processing thành tính năng được hỗ trợ trong source-file mode và cũng không mở rộng tập compiler option mà launcher chuyển tiếp.
+Preview options accepted by the `java` launcher only serve programs using another preview feature of that exact JDK version. They do not make annotation processing supported in source-file mode, nor do they expand the set of compiler options forwarded by the launcher.
 
-Tài liệu hiện hành của JDK 27 vẫn mô tả các giới hạn về annotation processing, tập tùy chọn compiler và cách tổ chức source tree/module như trên. Khi nâng JDK, hãy kiểm tra lại trang `java` command của đúng phiên bản để xác nhận hành vi launcher.
+Current JDK 27 documentation still describes the same limitations regarding annotation processing, compiler option sets, and source tree/module organization as above. When upgrading JDKs, re-check the `java` command page for that exact version to confirm launcher behavior.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [JEP 458: Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458) — mục tiêu và thiết kế source-file mode nhiều file, được hoàn thiện trong Java 22.
-- [JDK 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — source-file mode, source root, module-info, annotation processing và các tùy chọn được chuyển cho compiler.
-- [JDK 27 — The `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — tùy chọn biên dịch, module source path và annotation processing.
-- [JDK 27 — Introduction to Modules](https://dev.java/learn/modules/intro/) — cách biên dịch và khởi chạy ứng dụng modular.
+- [JEP 458: Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458) — goals and design of multi-file source-file mode, finalized in Java 22.
+- [JDK 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — source-file mode, source root, `module-info`, annotation processing, and options forwarded to the compiler.
+- [JDK 27 — The `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — compilation options, module source path, and annotation processing.
+- [JDK 27 — Introduction to Modules](https://dev.java/learn/modules/intro/) — how to compile and launch modular applications.

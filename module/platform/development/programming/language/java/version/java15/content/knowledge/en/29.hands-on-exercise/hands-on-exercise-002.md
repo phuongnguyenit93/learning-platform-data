@@ -1,28 +1,28 @@
-# Viết SQL tham số hóa và dữ liệu kiểm thử JSON — thực hành Java 15+
+# Writing Parameterized SQL and JSON Test Data — Java 15+ Hands-on Exercise
 
-> **Bối cảnh:** Java 15 là tên module học; `PreparedStatement` thuộc JDBC từ lâu và **không phải tính năng mới của Java 15**. Kỹ thuật tách cấu trúc SQL khỏi dữ liệu tiếp tục là lựa chọn chuẩn trên các phiên bản Java hiện đại. Bài thực hành dùng **Java 17 trở lên**, JDBC, cơ sở dữ liệu H2 chạy trong bộ nhớ và Jackson 3 để đọc bộ tình huống JSON. Các phiên bản thư viện trong mẫu đều thuộc các dòng phát hành hiện hành.
+> **Context:** Java 15 is the learning module name; `PreparedStatement` has long been part of JDBC and is **not a new Java 15 feature**. Separating SQL structure from data remains the standard approach in modern Java versions. This exercise uses **Java 17 or later**, JDBC, an in-memory H2 database, and Jackson 3 to read a JSON test case suite. All library versions in the sample belong to current release lines.
 
-## 1. Mục tiêu và kết quả mong đợi
+## 1. Objectives and Expected Outcomes
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Giải thích vì sao nối trực tiếp dữ liệu người dùng vào câu SQL dễ dẫn đến **SQL injection** và cách bind biến `?` bằng `PreparedStatement`.
-2. Tạo SQL cố định có điều kiện lọc dữ liệu theo **tenant** và bind cả tenant ID lẫn giá trị tìm kiếm đúng thứ tự.
-3. Tạo bộ **JSON test cases** kiểm chứng giá trị thường, dấu nháy đơn, Unicode, chuỗi trông giống SQL injection, ký tự `%`/`_`, dữ liệu không tìm thấy, dữ liệu sai kiểu, `null` và trường bị thiếu.
-4. Kiểm tra lỗi parse JSON tách biệt lỗi validation; xác định kỳ vọng cho từng case bằng ID bản ghi, thay vì chỉ hỏi “có ném exception không?”.
-5. Chạy một chương trình Java thật với JDBC/H2, tự xác minh kết quả rồi đưa những nguyên tắc tương tự vào test tích hợp của dự án.
-6. Nhận diện ranh giới của parameterization: placeholder bind **giá trị**, còn tên bảng, cột, hướng sắp xếp và cấu trúc SQL phải được quản lý bằng mã nguồn/allowlist.
+1. Explain why concatenating user data directly into a SQL statement leads to **SQL injection** and how to bind `?` parameters with `PreparedStatement`.
+2. Write fixed SQL with a **tenant** filter condition and bind both the tenant ID and the search value in the correct order.
+3. Build a **JSON test cases** suite verifying normal values, single quotes, Unicode, SQL-injection-like strings, `%`/`_` characters, not-found data, wrong types, `null`, and missing fields.
+4. Test JSON parsing errors separately from validation errors; define expectations per case using record IDs instead of merely asking "did it throw an exception?".
+5. Run a real Java program with JDBC/H2, verify results yourself, and apply the same principles to project integration tests.
+6. Recognize the boundaries of parameterization: placeholders bind **values**, whereas table names, column names, sort directions, and SQL structure must be controlled via source code/allowlists.
 
-Luồng dữ liệu dùng trong ví dụ:
+Data flow used in the example:
 
 ```text
-cases.json (dữ liệu kiểm thử)
+cases.json (test data)
     |
     v
-Jackson JsonMapper -> JsonNode -> kiểm tra kiểu, null, độ dài
+Jackson JsonMapper -> JsonNode -> check type, null, length
     |
     v
-String title  +  tenantId từ ngữ cảnh tin cậy
+String title  +  tenantId from trusted context
     |
     v
 PreparedStatement: SELECT ... WHERE tenant_id = ? AND title = ?
@@ -32,16 +32,16 @@ PreparedStatement: SELECT ... WHERE tenant_id = ? AND title = ?
 JDBC driver -> database -> ResultSet -> List<Integer>
     |
     v
-So sánh với expectedIds trong JSON
+Compare with expectedIds in JSON
 ```
 
-**Nguyên tắc then chốt:** dữ liệu JSON kiểm thử gồm hai loại thông tin khác nhau. `title` là **đầu vào mô phỏng cho ứng dụng**; `expectedIds`/`error` là **kỳ vọng dành riêng cho bộ test**, không được xem là điều kiện SQL do client cung cấp. Trong ứng dụng thật, tenant ID phải lấy từ ngữ cảnh đã xác thực và kiểm tra quyền, không tin tenant ID tùy ý gửi trong JSON.
+**Core principle:** JSON test data contains two distinct kinds of information. `title` is **simulated application input**; `expectedIds`/`error` are **expectations exclusively for the test suite**, never to be treated as client-supplied SQL conditions. In a real application, the tenant ID must come from an authenticated and authorized context, not by trusting an arbitrary tenant ID sent in JSON.
 
-## 2. SQL tham số hóa hoạt động như thế nào?
+## 2. How Parameterized SQL Works
 
-### 2.1. Cách không an toàn: ghép input vào cú pháp SQL
+### 2.1. The Unsafe Way: Concatenating Input into SQL Syntax
 
-Đây là **đoạn minh họa anti-pattern, không dùng trong sản phẩm**:
+This is an **anti-pattern illustration—do not use in production**:
 
 ```java
 String unsafeSql = "SELECT id FROM documents WHERE title = '" + userTitle + "'";
@@ -49,9 +49,9 @@ Statement statement = connection.createStatement();
 ResultSet result = statement.executeQuery(unsafeSql);
 ```
 
-Khi `userTitle` là `x' OR 1=1 --`, dữ liệu có thể làm thay đổi điều kiện SQL vì dấu nháy đơn đóng literal, `OR 1=1` thêm điều kiện luôn đúng, còn `--` bắt đầu comment trong nhiều SQL dialect. Hậu quả tùy dialect, câu SQL hoàn chỉnh và quyền DB; điều đáng quan tâm là **input đã được diễn giải thành cú pháp**.
+When `userTitle` is `x' OR 1=1 --`, the data can alter the SQL condition because the single quote closes the literal, `OR 1=1` adds an always-true condition, and `--` starts a comment in many SQL dialects. The exact impact depends on the dialect, the full SQL statement, and database permissions; the key concern is that **input has been interpreted as syntax**.
 
-Cũng không an toàn nếu gọi `prepareStatement` **sau khi** ghép chuỗi:
+It is equally unsafe to call `prepareStatement` **after** string concatenation:
 
 ```java
 String alreadyUnsafe =
@@ -59,9 +59,9 @@ String alreadyUnsafe =
 PreparedStatement ps = connection.prepareStatement(alreadyUnsafe);
 ```
 
-`prepareStatement` không thể đảo ngược việc dữ liệu không tin cậy đã bị đặt vào SQL text.
+`prepareStatement` cannot undo the fact that untrusted data was already placed into the SQL text.
 
-### 2.2. Cách đúng: SQL structure cố định, bind value riêng
+### 2.2. The Right Way: Fixed SQL Structure, Separately Bound Values
 
 ```java
 String sql =
@@ -78,20 +78,20 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Đây là **đoạn minh họa trong bối cảnh đã có `connection`, `trustedTenantId`, `userTitle`**; chương trình độc lập hoàn chỉnh nằm ở mục 4.
+This is an **illustrative snippet assuming `connection`, `trustedTenantId`, and `userTitle` already exist**; the complete standalone program is in Section 3.
 
-- `?` là parameter marker cho **giá trị**; JDBC đếm chỉ số từ **1**, không phải từ 0.
-- `setLong(1,...)` và `setString(2,...)` gửi giá trị cùng kiểu tới driver, tách khỏi phần cú pháp SQL cố định.
-- Dấu `'`, khoảng trắng, `--` hoặc `OR` bên trong `userTitle` trở thành dữ liệu literal cần so sánh với cột `title`.
-- `executeQuery()` trả `ResultSet` cho `SELECT`; `executeUpdate()` dùng cho `INSERT`, `UPDATE`, `DELETE` khi muốn lấy số bản ghi bị tác động. Với batch nhiều lần insert có thể dùng `addBatch()` và `executeBatch()`.
-- `try-with-resources` giải phóng `PreparedStatement` và `ResultSet` ngay cả khi truy vấn hoặc mapping dữ liệu thất bại.
-- Parameterization **không tự cấp quyền đọc dữ liệu** và không đảm bảo logic truy vấn đúng; ứng dụng vẫn cần kiểm tra quyền, tenant isolation, phạm vi transaction, giới hạn lượng dữ liệu và ràng buộc schema.
+- `?` is a parameter marker for a **value**; JDBC indices start at **1**, not 0.
+- `setLong(1, ...)` and `setString(2, ...)` pass values with types to the driver, separated from the fixed SQL syntax.
+- `'`, spaces, `--`, or `OR` inside `userTitle` become literal data to compare against the `title` column.
+- `executeQuery()` returns a `ResultSet` for `SELECT`; `executeUpdate()` is used for `INSERT`, `UPDATE`, and `DELETE` when you want the affected row count. For multiple inserts in a batch, you can use `addBatch()` and `executeBatch()`.
+- `try-with-resources` releases `PreparedStatement` and `ResultSet` even if querying or data mapping fails.
+- Parameterization **does not automatically grant read authorization** and does not guarantee correct query logic; the application still needs authorization checks, tenant isolation, transaction boundaries, result limits, and schema constraints.
 
-## 3. Dự án mẫu đầy đủ chạy trên Java 17+
+## 3. Complete Sample Project Running on Java 17+
 
-Ví dụ dùng **H2 2.5.252** làm JDBC database trong bộ nhớ, **Jackson 3.2.4** để đọc JSON và **Maven** để biên dịch. Mỗi lần chạy chương trình là một lần tạo dữ liệu mới; không cần cài một database server.
+The example uses **H2 2.5.252** as an in-memory JDBC database, **Jackson 3.2.4** to read JSON, and **Maven** to compile. Each run creates fresh data; no external database server installation is required.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 sql-json-lab/
@@ -105,7 +105,7 @@ sql-json-lab/
             └── cases.json
 ```
 
-Trong dự án dùng Gradle/Spring Boot hiện có, có thể sử dụng các dependency được quản lý bởi BOM tương ứng và đưa bộ JSON thành test resource; Maven ở đây chỉ để bài tự chạy độc lập.
+In an existing Gradle/Spring Boot project, you can use dependencies managed by its BOM and place the JSON suite into test resources; Maven is used here solely so the exercise runs standalone.
 
 ### 3.1. `pom.xml`
 
@@ -154,20 +154,20 @@ Trong dự án dùng Gradle/Spring Boot hiện có, có thể sử dụng các d
 </project>
 ```
 
-Mẫu dùng Java 17 để có baseline chạy phổ biến; `JsonMapper` và `JsonNode` thuộc **Jackson 3** với package `tools.jackson.*`. Jackson 3 có các method mới như `isString()` và `stringValue()`; không dùng các alias cũ đã deprecated khi viết mã mới. Nếu một dự án đang dùng Jackson 2.x thì package/API có khác, cần theo version được dự án quản lý, không trộn dependency Jackson 2/3 tùy tiện.
+The sample targets Java 17 as a common baseline; `JsonMapper` and `JsonNode` belong to **Jackson 3** under the `tools.jackson.*` package. Jackson 3 provides new methods such as `isString()` and `stringValue()`; avoid deprecated legacy aliases when writing new code. If a project uses Jackson 2.x, packages and APIs differ—follow the version managed by the project and do not mix Jackson 2 and 3 dependencies arbitrarily.
 
-### 3.2. `src/main/resources/cases.json`: dữ liệu test và kết quả kỳ vọng
+### 3.2. `src/main/resources/cases.json`: Test Data and Expected Results
 
 ```json
 {
   "cases": [
     {"name":"exact match", "title":"Java 15", "expectedIds":[1]},
     {"name":"apostrophe", "title":"O'Reilly", "expectedIds":[2]},
-    {"name":"unicode", "title":"Tài liệu tiếng Việt", "expectedIds":[3]},
+    {"name":"unicode", "title":"Vietnamese document", "expectedIds":[3]},
     {"name":"SQL injection-looking literal", "title":"x' OR 1=1 --", "expectedIds":[4]},
     {"name":"percent and underscore", "title":"50%_done", "expectedIds":[5]},
-    {"name":"tenant isolation", "title":"Nội bộ", "expectedIds":[]},
-    {"name":"not found", "title":"Không có", "expectedIds":[]},
+    {"name":"tenant isolation", "title":"Internal", "expectedIds":[]},
+    {"name":"not found", "title":"Missing", "expectedIds":[]},
     {"name":"missing title", "error":"TITLE_REQUIRED"},
     {"name":"JSON null", "title":null, "error":"TITLE_REQUIRED"},
     {"name":"wrong numeric type", "title":15, "error":"TITLE_TYPE"},
@@ -178,18 +178,18 @@ Mẫu dùng Java 17 để có baseline chạy phổ biến; `JsonMapper` và `Js
 }
 ```
 
-Đây là một **file JSON hợp lệ duy nhất** gồm 13 tình huống. Khi input hợp lệ, `expectedIds` chứa các ID phải nhận được. Khi input sai hợp đồng nghiệp vụ, `error` là mã lỗi mong đợi; dữ liệu JSON `null` khác với **không có field** trong JSON nhưng bài này chủ đích ánh xạ cả hai về `TITLE_REQUIRED`. Trường `name` chỉ phục vụ mô tả lỗi test.
+This is a **single valid JSON file** containing 13 scenarios. When input is valid, `expectedIds` contains the IDs that must be returned. When input violates the business contract, `error` is the expected error code; JSON `null` differs from a **missing field** in JSON, though this exercise intentionally maps both to `TITLE_REQUIRED`. The `name` field is used only to describe test failures.
 
-Những ca quan trọng:
+Key cases:
 
-- `apostrophe` chứng minh dấu nháy đơn là dữ liệu, vẫn tìm đúng dòng.
-- `SQL injection-looking literal` kiểm tra giá trị `x' OR 1=1 --` được **lưu thật trong DB** và truy vấn phải chỉ trả về ID 4. Điều này chặt hơn chỉ kiểm tra “không bị crash”: nếu nối chuỗi vào SQL, nó có nguy cơ làm thay đổi logic truy vấn.
-- `percent and underscore` dùng điều kiện `title = ?` nên `%` và `_` chỉ là ký tự thông thường, không phải wildcard; riêng `LIKE` có ngữ nghĩa khác, xem mục 6.
-- `tenant isolation` nhắm tới bản ghi có thật trong tenant khác nhưng bắt buộc trả về mảng rỗng.
-- `wrong numeric type` và `wrong object type` chứng minh bộ parser/validator không tự chuyển số hoặc object thành chuỗi title.
-- `too long` xác nhận ứng dụng chặn đầu vào dài hơn giới hạn do ví dụ quy định trước khi driver thực thi SQL.
+- `apostrophe` proves that a single quote is treated as data and still finds the right row.
+- `SQL injection-looking literal` verifies that `x' OR 1=1 --` is **actually stored in the DB** and the query must return only ID 4. This is stricter than checking "did not crash": if concatenated into SQL, it would risk altering query logic.
+- `percent and underscore` uses `title = ?`, so `%` and `_` are ordinary characters, not wildcards; `LIKE` has different semantics (see Section 6).
+- `tenant isolation` targets a real row in another tenant and must return an empty array.
+- `wrong numeric type` and `wrong object type` prove that the parser/validator does not coerce numbers or objects into a title string.
+- `too long` confirms the application rejects input exceeding the example's limit before the driver executes SQL.
 
-Để kiểm thử **JSON sai cú pháp**, không thể đưa một fragment JSON sai vào trong file `cases.json` vì như vậy sẽ khiến cả fixture không parse được. Chương trình kiểm tra riêng một fragment `{"title":` để khẳng định parser ném lỗi. Việc phân biệt **lỗi cú pháp JSON** với **lỗi hợp đồng dữ liệu sau parse** là bắt buộc trong thiết kế test.
+To test **malformed JSON**, you cannot place an invalid JSON fragment inside `cases.json` because that would make the entire fixture unparseable. The program tests a separate `{"title":` fragment to assert that the parser throws an error. Separating **JSON syntax errors** from **post-parse data contract errors** is essential in test design.
 
 ### 3.3. `src/main/java/demo/SqlJsonWorkshop.java`
 
@@ -212,7 +212,7 @@ import java.util.List;
 public final class SqlJsonWorkshop {
     private static final JsonMapper JSON = new JsonMapper();
 
-    // Chỉ chuyển JSON String thật sang String Java; không ép Number/Object thành text.
+    // Only convert an actual JSON String to a Java String; do not coerce Number/Object to text.
     static String requireTitle(JsonNode test) {
         JsonNode title = test.path("title");
         if (title.isMissingNode() || title.isNull())
@@ -228,7 +228,7 @@ public final class SqlJsonWorkshop {
         return value;
     }
 
-    // trustedTenant được cung cấp bởi phía gọi đáng tin cậy, không lấy từ JSON.
+    // trustedTenant is supplied by a trusted caller, not taken from JSON.
     static List<Integer> findIds(Connection conn, long trustedTenant, String title)
             throws Exception {
         String sql =
@@ -245,7 +245,7 @@ public final class SqlJsonWorkshop {
         }
     }
 
-    // Chuẩn bị dữ liệu rõ ràng, có cả chuỗi trông giống SQL injection.
+    // Seed explicit data, including a string that looks like SQL injection.
     static void seed(Connection conn) throws Exception {
         try (Statement stmt = conn.createStatement()) {
             stmt.executeUpdate("CREATE TABLE documents "
@@ -256,10 +256,10 @@ public final class SqlJsonWorkshop {
         Object[][] rows = {
             {1, 7L, "Java 15"},
             {2, 7L, "O'Reilly"},
-            {3, 7L, "Tài liệu tiếng Việt"},
+            {3, 7L, "Vietnamese document"},
             {4, 7L, "x' OR 1=1 --"},
             {5, 7L, "50%_done"},
-            {6, 8L, "Nội bộ"}
+            {6, 8L, "Internal"}
         };
 
         try (PreparedStatement ps = conn.prepareStatement(
@@ -316,7 +316,7 @@ public final class SqlJsonWorkshop {
                     passed++;
                 }
 
-                // Phép thử cú pháp JSON sai, được tách khỏi file fixture hợp lệ.
+                // Malformed JSON syntax test, separated from the valid fixture file.
                 try {
                     JSON.readTree("{\"title\":");
                     throw new AssertionError("Malformed JSON was accepted");
@@ -331,66 +331,66 @@ public final class SqlJsonWorkshop {
 }
 ```
 
-Giải thích các quyết định trong chương trình:
+Explanation of design decisions in the program:
 
-1. `root.path("cases")` và `test.path("title")` cho phép phát hiện field thiếu thông qua `isMissingNode()`; JSON `null` được nhận diện bằng `isNull()`. `isString()` từ Jackson 3 kiểm tra đúng loại dữ liệu, rồi `stringValue()` lấy giá trị mà không chuyển đổi ngầm số hoặc object.
-2. `findIds` chỉ lắp SQL từ literal do mã nguồn kiểm soát. `tenant_id` và `title` đều bind qua `?`; chuỗi tấn công không được parser SQL coi là biểu thức.
-3. `ORDER BY id` bảo đảm thứ tự kết quả ổn định để so sánh `List<Integer>`. Việc có thứ tự xác định giúp test không ngầm phụ thuộc execution plan.
-4. `seed` tạo 6 bản ghi, trong đó ID 6 thuộc tenant 8. Bài test luôn truy vấn với tenant 7; nó phải không thấy ID 6 kể cả khi client tìm đúng title.
-5. Dùng `addBatch` và `executeBatch` để khởi tạo dữ liệu thông qua `PreparedStatement`. `Statement` chỉ dùng để chạy câu `CREATE TABLE` **cố định** do lập trình viên viết; không có phần ghép từ input.
-6. `AssertionError` làm bài test thất bại ngay khi kết quả hoặc error code lệch expected. `IllegalArgumentException` chỉ là lỗi validation có chủ đích; sai cú pháp JSON được kiểm tra riêng với `JacksonException`.
-7. Với sản phẩm, nên tách repository, DTO validation, test fixture và test runner thành từng lớp; gộp trong một file ở đây để người học kiểm chứng hành vi end-to-end ngay lập tức.
+1. `root.path("cases")` and `test.path("title")` detect missing fields via `isMissingNode()`; JSON `null` is detected via `isNull()`. `isString()` from Jackson 3 checks the exact data type, and `stringValue()` retrieves the value without implicitly converting numbers or objects.
+2. `findIds` builds SQL solely from source-controlled literals. Both `tenant_id` and `title` are bound via `?`; attack strings are never treated as expressions by the SQL parser.
+3. `ORDER BY id` guarantees a deterministic result order for `List<Integer>` comparison. Having a deterministic order prevents tests from silently depending on the execution plan.
+4. `seed` inserts 6 rows, with ID 6 belonging to tenant 8. The test always queries with tenant 7; it must not see ID 6 even when the client searches for its exact title.
+5. `addBatch` and `executeBatch` initialize data through a `PreparedStatement`. `Statement` is used only for the **fixed** developer-written `CREATE TABLE` statement; there is no concatenation of input.
+6. `AssertionError` immediately fails the test when results or error codes diverge from expectations. `IllegalArgumentException` is an intentional validation error; invalid JSON syntax is checked separately with `JacksonException`.
+7. In production, separate the repository, DTO validation, test fixtures, and test runner into distinct layers; they are combined in one file here so learners can verify end-to-end behavior immediately.
 
-### 3.4. Chạy và đối chiếu stdout
+### 3.4. Running and Comparing Stdout
 
-Đảm bảo máy có Maven 3.9+ và JDK 17+; đứng tại thư mục `sql-json-lab` rồi chạy:
+Ensure Maven 3.9+ and JDK 17+ are available; from the `sql-json-lab` directory, run:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=demo.SqlJsonWorkshop
 ```
 
-Kết quả của chương trình khi các thư viện được tải thành công và tất cả phép kiểm tra đều đúng:
+Program output when libraries download successfully and all checks pass:
 
 ```text
 PASS 14 cases
 ```
 
-**Kết quả này đã được chạy kiểm chứng trên JDK 24, Maven 3.9.12**, với H2 2.5.252 và Jackson 3.2.4. Mười ba case từ JSON cộng một case JSON sai cú pháp tạo thành 14 kiểm tra. Nếu một case thất bại, chương trình ném `AssertionError` và build được đánh dấu lỗi. Khi đưa vào CI thật, nên đặt các kiểm tra thành JUnit Jupiter test trong pha `test` để `mvn test` chạy mặc định; mẫu trên chạy bằng `exec:java` theo đúng hướng dẫn.
+**This result was verified on JDK 24, Maven 3.9.12**, with H2 2.5.252 and Jackson 3.2.4. Thirteen cases from JSON plus one malformed-JSON case make 14 checks. If any case fails, the program throws `AssertionError` and the build fails. In real CI, structure the checks as JUnit Jupiter tests in the `test` phase so `mvn test` runs them by default; the sample above uses `exec:java` as instructed.
 
-## 4. Kết quả mong đợi và cách đọc từng nhóm test
+## 4. Expected Results and How to Read Each Test Group
 
-| Case | SQL có chạy không? | Kết quả mong đợi | Ý nghĩa |
+| Case | Does SQL Run? | Expected Result | Meaning |
 | --- | --- | --- | --- |
-| `exact match` | Có | `[1]` | Query tìm đúng title |
-| `apostrophe` | Có | `[2]` | Nháy đơn giữ nguyên như dữ liệu |
-| `unicode` | Có | `[3]` | UTF-8 trong fixture và JDBC được giữ chính xác |
-| `SQL injection-looking literal` | Có | `[4]` | Input đặc biệt chỉ khớp đúng một row, không làm đổi SQL |
-| `percent and underscore` | Có | `[5]` | Với toán tử `=`, `%` và `_` không là wildcard |
-| `tenant isolation` | Có | `[]` | Row 6 tồn tại nhưng khác tenant |
-| `not found` | Có | `[]` | Không khớp là kết quả rỗng hợp lệ |
-| `missing title` | Không | `TITLE_REQUIRED` | Phân biệt field vắng mặt |
-| `JSON null` | Không | `TITLE_REQUIRED` | Phân biệt JSON `null` với Java String literal `"null"` |
-| `wrong numeric type` | Không | `TITLE_TYPE` | Tránh ép `15` thành `"15"` |
-| `wrong object type` | Không | `TITLE_TYPE` | Tránh dùng `{"x":1}` như title |
-| `blank title` | Không | `TITLE_BLANK` | Giới hạn input chỉ có whitespace |
-| `too long` | Không | `TITLE_TOO_LONG` | Kiểm tra giới hạn 120 UTF-16 code units của ví dụ |
-| malformed JSON text | Không | `JacksonException` | Chặn JSON sai ngay ở bước parse |
+| `exact match` | Yes | `[1]` | Query finds the exact title |
+| `apostrophe` | Yes | `[2]` | Single quote is preserved as data |
+| `unicode` | Yes | `[3]` | UTF-8 in fixture and JDBC is preserved accurately |
+| `SQL injection-looking literal` | Yes | `[4]` | Special input matches only one row without altering SQL |
+| `percent and underscore` | Yes | `[5]` | With `=`, `%` and `_` are not wildcards |
+| `tenant isolation` | Yes | `[]` | Row 6 exists but belongs to a different tenant |
+| `not found` | Yes | `[]` | No match is a valid empty result |
+| `missing title` | No | `TITLE_REQUIRED` | Distinguishes absent field |
+| `JSON null` | No | `TITLE_REQUIRED` | Distinguishes JSON `null` from Java String literal `"null"` |
+| `wrong numeric type` | No | `TITLE_TYPE` | Prevents coercing `15` to `"15"` |
+| `wrong object type` | No | `TITLE_TYPE` | Prevents using `{"x":1}` as a title |
+| `blank title` | No | `TITLE_BLANK` | Rejects whitespace-only input |
+| `too long` | No | `TITLE_TOO_LONG` | Enforces the example's 120 UTF-16 code-unit limit |
+| malformed JSON text | No | `JacksonException` | Rejects invalid JSON at parse time |
 
-Kỳ vọng `expectedIds` **không thể dùng như kết quả thật**. Test phải đọc kết quả từ `ResultSet`, so sánh từng ID với mảng JSON rồi fail nếu khác. Khi chỉ kiểm tra số hàng hoặc “không có exception”, một lỗ hổng truy vấn trả thừa dữ liệu vẫn có thể bị bỏ sót.
+`expectedIds` expectations **cannot be used as actual results**. The test must read results from `ResultSet`, compare each ID against the JSON array, and fail on mismatch. If you only check row count or "no exception thrown", a query bug returning extra rows can easily slip through.
 
-Trong bộ test lớn, nên đặt tên case thể hiện ý nghĩa nghiệp vụ, không chỉ đặt tên `test1`, `test2`. Ghi rõ **setup → input → hành vi mong đợi → trạng thái DB sau chạy**. Với thao tác ghi, kiểm tra cả dữ liệu có bị sửa ngoài phạm vi dự kiến không.
+In larger test suites, name cases to reflect business intent rather than `test1`, `test2`. Document **setup -> input -> expected behavior -> post-run DB state**. For write operations, also verify that data outside the intended scope was not modified.
 
-## 5. Phân biệt JSON hợp lệ, dữ liệu hợp lệ và truy vấn SQL an toàn
+## 5. Distinguishing Valid JSON, Valid Data, and Safe SQL Queries
 
-Ba cổng kiểm tra giải quyết ba loại vấn đề khác nhau.
+Three validation gates address three different problems.
 
-**Cổng 1 — JSON syntax:** đầu vào có parse đúng JSON không? `{"title":"ok"}` là JSON hợp lệ; `{"title":` sai vì thiếu giá trị và dấu đóng. Dùng JSON parser chuyên dụng. Không parse bằng `String.split`, regex tự chế hoặc cách bỏ thủ công dấu nháy, vì JSON có escape, Unicode, object/array lồng nhau và các quy tắc cú pháp không đơn giản.
+**Gate 1 — JSON syntax:** does the input parse as valid JSON? `{"title":"ok"}` is valid JSON; `{"title":` is invalid because it lacks a value and closing brace. Use a dedicated JSON parser. Do not parse with `String.split`, homemade regexes, or manual quote stripping, because JSON involves escapes, Unicode, nested objects/arrays, and non-trivial syntax rules.
 
-**Cổng 2 — schema/validation:** JSON hợp lệ chưa chắc là dữ liệu ứng dụng chấp nhận. `{"title":15}` là JSON hợp lệ nhưng bài thực hành yêu cầu `title` phải là string. `{"title":null}` hay `{}` cũng hợp lệ về cú pháp, nhưng thiếu title để tìm kiếm. Validation cần diễn đạt hợp đồng: kiểu, field bắt buộc, độ dài, ký tự cho phép, miền giá trị, số phần tử, giới hạn nesting/payload.
+**Gate 2 — schema/validation:** valid JSON is not necessarily acceptable application data. `{"title":15}` is valid JSON, but this exercise requires `title` to be a string. `{"title":null}` or `{}` is also syntactically valid, yet lacks a title to search for. Validation must express the contract: types, required fields, lengths, allowed characters, value ranges, element counts, and nesting/payload limits.
 
-**Cổng 3 — SQL binding/authorization:** một giá trị string hợp lệ **vẫn có thể chứa** `'`, `--`, `;` hoặc nội dung trông giống SQL. Không nên dùng input validation như biện pháp thay thế cho bind parameter. Ngược lại, dùng `PreparedStatement` cũng không thay thế kiểm tra quyền đọc/sửa dữ liệu, hoặc giới hạn query quá nặng.
+**Gate 3 — SQL binding/authorization:** a valid string value **can still contain** `'`, `--`, `;`, or SQL-like content. Never use input validation as a substitute for parameter binding. Conversely, using `PreparedStatement` does not replace authorization checks for reading/modifying data or limiting overly expensive queries.
 
-Ví dụ ba dạng input khác nhau:
+Examples of three different inputs:
 
 ```json
 {"title":"O'Reilly"}
@@ -404,20 +404,20 @@ Ví dụ ba dạng input khác nhau:
 {"title":
 ```
 
-Trường hợp thứ nhất là JSON hợp lệ, title hợp lệ và được bind nguyên văn vào SQL. Trường hợp thứ hai JSON hợp lệ nhưng bị `TITLE_TYPE`. Trường hợp cuối chưa parse được nên báo lỗi cú pháp trước khi đến bước validation.
+The first case is valid JSON with a valid title and is bound verbatim into SQL. The second is valid JSON but fails with `TITLE_TYPE`. The last cannot be parsed and fails with a syntax error before reaching validation.
 
-### 5.1. JSON và SQL `NULL` không hoàn toàn tương đương
+### 5.1. JSON and SQL `NULL` Are Not Completely Equivalent
 
-Có ba tình huống cần xác định riêng trong hợp đồng API:
+Three situations must be specified separately in an API contract:
 
-- **Thiếu field:** `{}` — không có property `title`.
-- **Field có JSON `null`:** `{"title":null}` — property có tồn tại nhưng mang giá trị JSON null.
-- **Field là chuỗi "null":** `{"title":"null"}` — string bình thường gồm bốn ký tự, **không phải SQL NULL**.
+- **Missing field:** `{}` — there is no `title` property.
+- **Field with JSON `null`:** `{"title":null}` — the property exists with JSON null value.
+- **Field with string `"null"`:** `{"title":"null"}` — an ordinary four-character string, **not SQL NULL**.
 
-Nếu yêu cầu nghiệp vụ cho phép gửi `null` để cập nhật cột nullable, hãy bind bằng JDBC với SQL type rõ ràng, ví dụ:
+If business requirements allow sending `null` to update a nullable column, bind it via JDBC with an explicit SQL type, for example:
 
 ```java
-// Minh họa khi đã có PreparedStatement updatePs với cột VARCHAR nullable.
+// Illustration assuming a PreparedStatement updatePs with a nullable VARCHAR column.
 if (note == null) {
     updatePs.setNull(1, java.sql.Types.VARCHAR);
 } else {
@@ -425,26 +425,26 @@ if (note == null) {
 }
 ```
 
-Không đặt giá trị null vào SQL text bằng thao tác nối `"NULL"`; không dùng `WHERE col = NULL` vì trong SQL cần `IS NULL` để kiểm tra null (và trong logic ba giá trị, `col = NULL` không trả TRUE). Nếu API phân biệt “không gửi field” với “gửi null để xóa giá trị”, phải thiết kế DTO/patch semantics thể hiện rõ sự khác biệt đó.
+Do not insert null into SQL text by concatenating `"NULL"`; do not use `WHERE col = NULL` because SQL requires `IS NULL` to check for null (and in three-valued logic, `col = NULL` does not evaluate to TRUE). If an API distinguishes "field omitted" from "null sent to clear the value", design DTO/patch semantics to reflect that distinction clearly.
 
-### 5.2. Kiểm thử số, ngày giờ và Unicode
+### 5.2. Testing Numbers, Dates/Times, and Unicode
 
-Ví dụ chỉ dùng cột `INTEGER`, `BIGINT` và `VARCHAR`, nhưng hệ thống thực tế cần kiểm tra tương thích kiểu:
+The example uses only `INTEGER`, `BIGINT`, and `VARCHAR` columns, but real systems must verify type compatibility:
 
-- ID số: ép kiểu có kiểm tra range, không cho JSON `"15"` thay thế JSON number nếu hợp đồng yêu cầu số.
-- Giá tiền: ưu tiên `BigDecimal` và kiểu SQL `DECIMAL(p,s)`, tránh dùng `double` rồi so bằng kỳ vọng chính xác tiền tệ.
-- Ngày: dùng `LocalDate` và JDBC mapping tương ứng; timestamp có múi giờ cần thống nhất kiểu lưu trữ và zone.
-- Unicode: dùng fixture UTF-8, thêm chuỗi có dấu tiếng Việt, emoji/supplementary code point và khoảng trắng đặc biệt. `String.length()` đếm UTF-16 code units; giới hạn độ dài do nghiệp vụ đặt cần rõ đang đếm byte, code point hay code units.
-- Chuỗi rất dài, mảng quá nhiều phần tử hoặc nesting quá sâu: đặt giới hạn kích thước request/parser, số kết quả và thời gian query. Không để test dữ liệu vô hạn làm cạn bộ nhớ/CPU.
-- Giá trị `null` khi đọc từ `ResultSet`: với getter kiểu primitive như `getInt()`, dùng `wasNull()` nếu cần phân biệt SQL NULL với giá trị 0.
+- Numeric IDs: parse with range checks; do not allow JSON `"15"` in place of a JSON number if the contract requires a number.
+- Monetary values: prefer `BigDecimal` and SQL `DECIMAL(p,s)`, avoiding `double` with exact currency expectations.
+- Dates: use `LocalDate` and corresponding JDBC mappings; timestamps with time zones require consistent storage types and zones.
+- Unicode: use UTF-8 fixtures and include accented characters (such as Vietnamese diacritics), emoji/supplementary code points, and special whitespace. `String.length()` counts UTF-16 code units; business length limits must clarify whether they count bytes, code points, or code units.
+- Very long strings, oversized arrays, or deep nesting: enforce request/parser size limits, result limits, and query timeouts. Do not let unbounded test data exhaust memory/CPU.
+- `null` values read from `ResultSet`: with primitive getters such as `getInt()`, use `wasNull()` when you need to distinguish SQL NULL from `0`.
 
-## 6. Các biến thể SQL dễ bị hiểu sai
+## 6. Commonly Misunderstood SQL Variants
 
-### 6.1. `LIKE`: chống SQL injection chưa đủ để chống wildcard ngoài ý muốn
+### 6.1. `LIKE`: Preventing SQL Injection Is Not Enough Against Unintended Wildcards
 
-Trong truy vấn ở mục 3, `title = ?` so sánh đúng literal. Nếu thay bằng `title LIKE ?`, hai ký tự `%` và `_` trở thành wildcard theo ngữ nghĩa `LIKE`. Parameterization vẫn ngăn chúng thay đổi cấu trúc câu SQL nhưng **không tự escape wildcard**.
+In the Section 3 query, `title = ?` performs an exact literal comparison. If changed to `title LIKE ?`, `%` and `_` become wildcards under `LIKE` semantics. Parameterization still prevents them from altering SQL structure, but **does not automatically escape wildcards**.
 
-Khi nghiệp vụ cần tìm substring theo nghĩa literal, có thể dùng escape character do ứng dụng chọn:
+When business logic needs a literal substring search, use an application-chosen escape character:
 
 ```java
 static String escapeLikeLiteral(String text) {
@@ -453,23 +453,23 @@ static String escapeLikeLiteral(String text) {
                .replace("_", "!_");
 }
 
-// Minh họa: SQL và ? cố định, escapedTerm được bind bằng setString.
+// Illustration: SQL and ? are fixed; escapedTerm is bound with setString.
 String sql = "SELECT id FROM documents WHERE tenant_id = ? "
            + "AND title LIKE ? ESCAPE '!' ORDER BY id";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, trustedTenantId);
     ps.setString(2, "%" + escapeLikeLiteral(searchTerm) + "%");
-    // executeQuery() và xử lý ResultSet như phần trước.
+    // executeQuery() and process ResultSet as before.
 }
 ```
 
-Đoạn trên minh họa SQL chuẩn thông dụng; xác minh cú pháp escape và behavior trên chính database sản phẩm. Ký tự escape `!` được viết trong SQL literal cố định, không lấy từ input. Thêm test cho `"50%_done"`, `"!"`, `"a!%b"` và chuỗi rỗng theo hợp đồng tìm kiếm.
+The snippet illustrates standard SQL usage; verify escape syntax and behavior on your actual production database. The escape character `!` is written in a fixed SQL literal, not taken from input. Add tests for `"50%_done"`, `"!"`, `"a!%b"`, and empty strings according to the search contract.
 
-### 6.2. Không bind tên bảng, tên cột hoặc `ORDER BY` bằng `?`
+### 6.2. Do Not Bind Table Names, Column Names, or `ORDER BY` with `?`
 
-Parameter marker chỉ đại diện cho **giá trị** trong vị trí cho phép, không biến thành identifier hoặc SQL keyword. Ví dụ `ORDER BY ?` nếu được database chấp nhận thì nó **không mang ý nghĩa chọn cột theo tên do user gửi**, và không giải quyết nhu cầu sắp xếp linh hoạt.
+Parameter markers represent **values** only in allowed positions; they never become identifiers or SQL keywords. For example, `ORDER BY ?`, even if accepted by a database, **does not select a column by a user-provided name**, and does not solve dynamic sorting requirements.
 
-Dùng mapping cố định, reject giá trị ngoài allowlist:
+Use a fixed mapping and reject values outside an allowlist:
 
 ```java
 static String trustedOrderBy(String requestedSort) {
@@ -480,20 +480,20 @@ static String trustedOrderBy(String requestedSort) {
     };
 }
 
-// Chỉ ghép token tạo ra từ switch do mã nguồn kiểm soát.
+// Only concatenate tokens produced by a source-controlled switch.
 String sql = "SELECT id FROM documents WHERE tenant_id = ? ORDER BY "
         + trustedOrderBy(sortOption);
 ```
 
-**Quan trọng:** `sortOption` không bao giờ được nối trực tiếp vào SQL. Nếu có lựa chọn direction, table hay column, ánh xạ mỗi lựa chọn hợp lệ sang identifier/keyword **cố định do lập trình viên định nghĩa**. Thao tác phân quyền vẫn phải xác minh người dùng có quyền đối với dữ liệu được sắp xếp.
+**Important:** `sortOption` must never be concatenated directly into SQL. If direction, table, or column choices exist, map every valid option to **fixed developer-defined** identifiers/keywords. Authorization must still verify that the user has access to the data being sorted.
 
-### 6.3. Mệnh đề `IN` với số lượng item thay đổi
+### 6.3. `IN` Clauses with Variable Item Counts
 
-Một placeholder `?` không thể thay thế cho cả danh sách giá trị của `IN` theo cách truyền một chuỗi `"1,2,3"`. Cách làm đúng là tự tạo **số lượng marker** từ danh sách đã kiểm tra giới hạn, rồi bind từng giá trị:
+A single `?` placeholder cannot stand in for a list of `IN` values by passing a string `"1,2,3"`. The right way is to generate the **exact number of markers** from a bounds-checked list and bind each value individually:
 
 ```java
-// Minh họa: ids là danh sách Integer đã được xác thực.
-if (ids.isEmpty()) return List.of(); // Trong hàm trả List<Integer>.
+// Illustration: ids is a validated list of Integers.
+if (ids.isEmpty()) return List.of(); // Inside a method returning List<Integer>.
 if (ids.size() > 100) throw new IllegalArgumentException("TOO_MANY_IDS");
 
 String placeholders = String.join(",",
@@ -506,96 +506,96 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     for (int index = 0; index < ids.size(); index++) {
         ps.setInt(index + 2, ids.get(index));
     }
-    // executeQuery() rồi duyệt ResultSet; điều kiện tenant vẫn bắt buộc.
+    // executeQuery() then iterate ResultSet; tenant condition remains mandatory.
 }
 ```
 
-Đây là **đoạn minh họa bên trong một hàm** đã có các biến `ids`, `connection`, `trustedTenantId` và trả `List<Integer>`; không phải chương trình Java độc lập. Chỉ nối các marker `?` do chính chương trình sinh ra, tuyệt đối không nối trực tiếp các ID JSON vào SQL text. Đặt giới hạn số ID, xử lý mảng rỗng rõ ràng và kiểm tra hiệu năng.
+This is an **illustrative snippet inside a method** where `ids`, `connection`, and `trustedTenantId` already exist and the method returns `List<Integer>`; it is not a standalone Java program. Only concatenate `?` markers generated by the program itself—never concatenate JSON IDs directly into SQL text. Enforce an upper bound on ID count, handle empty arrays explicitly, and test performance.
 
-### 6.4. `PreparedStatement` và transaction khi ghi dữ liệu
+### 6.4. `PreparedStatement` and Transactions for Writes
 
-Ví dụ `SELECT` là đọc dữ liệu. Nếu chuyển sang `INSERT` hoặc `UPDATE`:
+The example uses `SELECT` for reading data. When moving to `INSERT` or `UPDATE`:
 
-- Bind mọi giá trị người dùng như dữ liệu. Kiểm tra số hàng từ `executeUpdate()` để phát hiện cập nhật ngoài kỳ vọng.
-- Với nhiều câu lệnh phải thành công hoặc thất bại cùng nhau, dùng transaction (`setAutoCommit(false)`, `commit()`/`rollback()`), và khôi phục trạng thái kết nối nếu sử dụng pool.
-- Không để logic như `UPDATE documents SET title = ?` thiếu `WHERE tenant_id = ? AND id = ?`: SQL được tham số hóa vẫn có thể sửa **toàn bộ bảng** nếu điều kiện lọc bị bỏ.
-- Tránh log tham số chứa bí mật/PII cùng query; khi cần chẩn đoán, dùng mã lỗi và thông tin tối thiểu đủ tái hiện.
+- Bind every user value as data. Check the row count from `executeUpdate()` to detect unexpected updates.
+- When multiple statements must succeed or fail together, use transactions (`setAutoCommit(false)`, `commit()`/`rollback()`), and restore connection state if using a pool.
+- Avoid logic such as `UPDATE documents SET title = ?` missing `WHERE tenant_id = ? AND id = ?`: parameterized SQL can still overwrite **an entire table** if the filter clause is omitted.
+- Avoid logging parameters containing secrets/PII alongside queries; for diagnostics, log error codes and minimal information needed to reproduce.
 
-## 7. Kiểm thử đáng tin trên database thật và database test
+## 7. Reliable Testing on Real Databases and Test Databases
 
-H2 in-memory phù hợp cho thực hành và kiểm tra nguyên tắc JDBC phổ thông, nhưng **không chứng minh** câu SQL hoạt động giống PostgreSQL/MySQL/SQL Server/Oracle trong mọi trường hợp. Khác biệt có thể xuất hiện ở kiểu `JSON/JSONB`, collation, Unicode sorting, transaction isolation, `LIKE` escape, tính năng index và dialect-specific operators.
+In-memory H2 is well suited for hands-on exercises and checking general JDBC principles, but it **does not prove** that a SQL query behaves identically on PostgreSQL/MySQL/SQL Server/Oracle in every case. Differences arise in `JSON/JSONB` types, collation, Unicode sorting, transaction isolation, `LIKE` escaping, indexing behavior, and dialect-specific operators.
 
-Một chiến lược hợp lý cho dự án:
+A sound project strategy:
 
-1. **Unit test validator:** dùng JSON fixture để kiểm thử field thiếu/null/sai kiểu/độ dài; không cần DB cho các case này.
-2. **Integration test repository:** chạy SQL thật với schema và dữ liệu được tạo trước test. Test cả happy path, injection-like literal, tenant isolation, SQL NULL, duplicate keys, update count và rollback.
-3. **Database parity test:** với tính năng đặc thù của DB sản phẩm, chạy test trên chính engine/version tương thích (ví dụ container database trong CI). H2 chỉ là database test tiện lợi cho demo.
-4. **API test:** gửi HTTP JSON thật và kiểm tra status code, error body, response IDs, authentication/authorization. Một lỗi JSON sai cú pháp và một lỗi schema phải có cách phản hồi rõ, nhất quán.
-5. **Performance/limit test:** kiểm tra số phần tử JSON, độ dài chuỗi, paging, SQL timeout, các trường hợp tải dữ liệu lớn. Chạy có giới hạn và dữ liệu test không chứa bí mật thật.
+1. **Validator unit tests:** use JSON fixtures to test missing/null/wrong-type/oversized fields; no DB is needed for these cases.
+2. **Repository integration tests:** run real SQL with pre-created schema and data. Test happy paths, injection-like literals, tenant isolation, SQL NULLs, duplicate keys, update counts, and rollbacks.
+3. **Database parity tests:** for production-DB-specific features, run tests on the compatible engine/version itself (e.g., database containers in CI). H2 is merely a convenient test database for demos.
+4. **API tests:** send real HTTP JSON and verify status codes, error bodies, response IDs, and authentication/authorization. Malformed JSON errors and schema errors must produce clear, consistent responses.
+5. **Performance/limit tests:** verify JSON array lengths, string lengths, paging, SQL timeouts, and large-payload cases. Run with bounded test data containing no real secrets.
 
-Nếu dùng JUnit Jupiter (hiện có dòng JUnit 6), tách từng case thành `@ParameterizedTest` hoặc `@Test`, thêm dataset fixture dưới `src/test/resources` và để build task chạy tự động. Khi test có giao dịch, đảm bảo rollback/cleanup dữ liệu để các case độc lập và có thể chạy lại nhiều lần. Không lạm dụng mock `PreparedStatement` để thay cho integration test: mock có thể chứng minh đúng phương thức được gọi, nhưng không chứng minh câu SQL và driver xử lý thế nào.
+If using JUnit Jupiter (currently in the JUnit 6 line as well), split each case into `@ParameterizedTest` or `@Test`, place dataset fixtures under `src/test/resources`, and let the build task execute them automatically. When tests use transactions, ensure rollback/cleanup so cases remain independent and repeatable. Do not overuse `PreparedStatement` mocks in place of integration tests: mocks prove which methods were called, not how the SQL statement and driver actually behave.
 
-### 7.1. Dữ liệu kiểm thử JSON nên được thiết kế theo cặp đối chiếu
+### 7.1. Designing JSON Test Data in Contrast Pairs
 
-| Nhóm input | Cặp đối chiếu | Rủi ro phát hiện |
+| Input Group | Contrast Pair | Risk Detected |
 | --- | --- | --- |
-| Chuỗi bình thường | `Java 15` / `java 15` | Collation có phân biệt hoa thường không |
-| Dấu quote | `O'Reilly` / `O''Reilly` | Tự sửa quote trái hợp đồng, sai kết quả |
-| Injection-looking | `x' OR 1=1 --` / `x` | Bị ghép SQL, trả quá nhiều row |
-| Wildcard | `50%_done` / `50ABdone` | Nhầm `LIKE` với `=`, wildcard ngoài ý muốn |
-| Tenant | cùng title ở tenant 7 và tenant 8 | Lộ dữ liệu giữa tenant |
-| Unicode | NFC / NFD, dấu tiếng Việt, emoji | Chuẩn hóa khác nhau hoặc collation bất ngờ |
-| JSON field | missing / null / "" / "   " | Gộp sai các trạng thái đầu vào |
-| Numeric boundary | `0` / `-1` / số vượt miền | Chuyển kiểu, tràn số, query lỗi |
-| SQL nullable | JSON null / chuỗi `"null"` | Nhầm SQL NULL và literal text |
-| Dữ liệu lỗi cú pháp | JSON cụt / escape JSON sai | Parser phải từ chối trước khi vào DB |
+| Normal strings | `Java 15` / `java 15` | Whether collation is case-sensitive |
+| Quotes | `O'Reilly` / `O''Reilly` | Altering quotes contrary to contract, wrong results |
+| Injection-looking | `x' OR 1=1 --` / `x` | SQL concatenation returning extra rows |
+| Wildcards | `50%_done` / `50ABdone` | Confusing `LIKE` with `=`, unintended wildcards |
+| Tenant | Same title in tenant 7 and tenant 8 | Cross-tenant data leakage |
+| Unicode | NFC / NFD, Vietnamese accents, emoji | Different normalization or unexpected collation |
+| JSON fields | missing / null / `""` / `"   "` | Incorrectly collapsing distinct input states |
+| Numeric boundaries | `0` / `-1` / out-of-range numbers | Coercion, overflow, query failure |
+| SQL nullable | JSON null / string `"null"` | Confusing SQL NULL with literal text |
+| Malformed syntax | Truncated JSON / invalid JSON escapes | Parser must reject before reaching DB |
 
-Không mặc định hai chuỗi khác hoa thường hoặc khác chuẩn Unicode phải tương đương; đây là **quyết định nghiệp vụ kết hợp collation/index của DB**. Với test, đặt expected dựa trên hợp đồng sản phẩm và cấu hình database đã chọn.
+Do not assume two strings differing in case or Unicode normalization form are equivalent; that is a **business decision coupled with DB collation/indexing**. In tests, base expectations on the product contract and chosen database configuration.
 
-### 7.2. Kiểm thử “không làm thay đổi dữ liệu” khi đầu vào có payload SQL
+### 7.2. Testing "No Data Modification" When Input Contains SQL Payloads
 
-Với `SELECT`, ngoài so sánh chính xác `expectedIds`, có thể:
+For `SELECT`, beyond comparing exact `expectedIds`, you can:
 
-- Kiểm tra số row trong bảng test trước/sau các input có `'`, `;`, `--`.
-- Kiểm tra một bản ghi thuộc tenant khác không xuất hiện trong kết quả.
-- Đảm bảo driver không chấp nhận nhiều câu lệnh được nối từ dữ liệu input.
-- Kiểm tra người dùng đọc được **chỉ tập bản ghi được phép** theo rule ứng dụng. Bảo vệ query syntax và bảo vệ authorization là hai trách nhiệm riêng biệt.
+- Check row counts in the test table before/after inputs containing `'`, `;`, and `--`.
+- Verify that a row belonging to another tenant never appears in results.
+- Ensure the driver does not accept multiple statements chained from input data.
+- Verify that the user reads **only the permitted set of rows** under application rules. Protecting query syntax and enforcing authorization are two separate responsibilities.
 
-Không cần “tấn công” vào dữ liệu thật; tất cả ví dụ chỉ dùng một DB in-memory được khởi tạo trong bài test.
+There is no need to "attack" real data; all examples use an in-memory DB initialized inside the test.
 
-## 8. Các lỗi thường gặp cần tránh
+## 8. Common Mistakes to Avoid
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Ghép `title` vào SQL rồi mới tạo `PreparedStatement` | SQL injection đã xảy ra ở bước tạo query | Viết SQL text cố định với `?`, bind dữ liệu riêng |
-| Tự escape dấu nháy `'` bằng thay chuỗi | Không thay được quy tắc quoting/encoding của từng database | `setString`, `setInt`, `setLong`, `setNull` đúng kiểu |
-| Cho phép client chọn tenant ID trực tiếp | Query an toàn về cú pháp vẫn có thể lộ dữ liệu | Lấy tenant/authorization từ ngữ cảnh được xác thực |
-| Dùng `?` để thay tên cột hoặc `ASC/DESC` | Placeholder là data value, không phải identifier/keyword | Map lựa chọn sang SQL token thuộc allowlist cố định |
-| Dùng `LIKE ?` nhưng không escape `%`/`_` | Wildcard làm thay đổi số dòng khớp | Kiểm tra intent, escape wildcard nếu cần tìm literal |
-| Truyền `"1,2,3"` cho một `IN (?)` | Driver bind một giá trị, không thành danh sách SQL | Tạo N placeholder và bind từng giá trị; giới hạn N |
-| Tự ép mọi JSON thành string | JSON number/object/null có thể bị biến thành dữ liệu khác | Kiểm tra node type trước; Jackson 3 `isString()` |
-| Xem JSON parse được nghĩa là input hợp lệ | JSON hợp lệ chưa chắc đúng schema | Kiểm tra required/type/range/length riêng |
-| Chỉ kiểm tra “truy vấn không ném lỗi” | SQL injection có thể trả quá nhiều row mà vẫn chạy | So sánh ID chính xác và xác nhận không lộ tenant khác |
-| Chỉ test H2 rồi kết luận mọi DB giống nhau | SQL dialect, collation, transaction có khác biệt | Integration test trên engine production |
-| Thiếu `try-with-resources` | Kết nối, statement, result set có thể bị giữ lâu | Đóng tài nguyên và rollback phù hợp |
-| Lưu secret/PII thật vào JSON test | Log và source repository có thể lộ dữ liệu | Dùng dữ liệu giả lập, giá trị tổng hợp |
+| Concatenating `title` into SQL before creating `PreparedStatement` | SQL injection already happened when building the query | Write fixed SQL text with `?`, bind data separately |
+| Manually escaping single quotes `'` with string replacement | Cannot cover each database's quoting/encoding rules | Use typed `setString`, `setInt`, `setLong`, `setNull` |
+| Allowing clients to pick tenant ID directly | Syntactically safe queries can still leak data | Derive tenant/authorization from authenticated context |
+| Using `?` for column names or `ASC/DESC` | Placeholders are data values, not identifiers/keywords | Map choices to SQL tokens in a fixed allowlist |
+| Using `LIKE ?` without escaping `%`/`_` | Wildcards change which rows match | Check intent; escape wildcards when literal match is required |
+| Passing `"1,2,3"` to a single `IN (?)` | Driver binds one value, not a SQL list | Generate N placeholders and bind each value; cap N |
+| Coercing every JSON value to a string | JSON numbers/objects/nulls get turned into different data | Check node type first; Jackson 3 `isString()` |
+| Treating parseable JSON as valid input | Valid JSON does not guarantee valid schema | Validate required/type/range/length separately |
+| Checking only "query threw no error" | SQL injection can return too many rows without failing | Assert exact IDs and verify no cross-tenant leak |
+| Testing only H2 and assuming all DBs match | SQL dialects, collation, and transactions differ | Run integration tests on the production engine |
+| Missing `try-with-resources` | Connections, statements, and result sets may leak | Close resources and roll back properly |
+| Storing real secrets/PII in test JSON | Logs and source repositories can expose data | Use synthetic mock values |
 
-## 9. Checklist trước khi đưa bài tập vào CI
+## 9. Pre-CI Checklist for This Exercise
 
-- [ ] SQL text không nối trực tiếp dữ liệu từ JSON/HTTP/file, bao gồm cả giá trị đã trải qua validation.
-- [ ] Placeholder chỉ dùng cho dữ liệu, index bắt đầu từ 1 và trùng thứ tự bind; mỗi giá trị có JDBC type thích hợp.
-- [ ] Điều kiện tenant/owner, role và quyền cập nhật được ràng buộc từ ngữ cảnh tin cậy.
-- [ ] JSON parser xử lý được chuỗi có escape/Unicode và phân biệt malformed JSON với valid JSON nhưng sai schema.
-- [ ] Có fixture cho quote, payload giống SQL injection, wildcard, Unicode, không tìm thấy, missing, `null`, number, object, blank và quá dài.
-- [ ] Test so sánh **exact result IDs/rows** và kiểm tra DB state sau các thao tác ghi.
-- [ ] Có kiểm tra đặc thù SQL dialect trên database sản phẩm và không giả định hành vi H2 luôn giống DB đó.
-- [ ] Test chạy lặp lại độc lập, tự khởi tạo/cleanup dữ liệu, không có secret thật.
-- [ ] Với thay đổi mã nguồn, có chạy lại build/test dưới phiên bản JDK mà dự án cam kết hỗ trợ.
+- [ ] SQL text does not directly concatenate data from JSON/HTTP/files, including already-validated values.
+- [ ] Placeholders are used only for data, 1-indexed in matching bind order; each value uses the appropriate JDBC type.
+- [ ] Tenant/owner conditions, roles, and update permissions are bound from trusted context.
+- [ ] JSON parser handles escaped/Unicode strings and distinguishes malformed JSON from valid JSON with schema errors.
+- [ ] Fixtures cover quotes, SQL-injection-like payloads, wildcards, Unicode, not-found, missing, `null`, numbers, objects, blank, and oversized inputs.
+- [ ] Tests compare **exact result IDs/rows** and verify DB state after write operations.
+- [ ] Dialect-specific SQL behavior is verified on the production database without assuming H2 always matches it.
+- [ ] Tests are repeatable and independent, self-seed/clean up data, and contain no real secrets.
+- [ ] For code changes, build/tests are re-run under every JDK version the project commits to support.
 
-## Tài liệu chính thức đang áp dụng
+## Official Current References
 
-- [Java SE — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): API bind tham số (`setString`, `setNull`, `setObject`), thực thi query và update.
-- [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): cách phòng chống SQL injection bằng parameterized queries, allowlist và quyền tối thiểu.
-- [Jackson 3 / JsonNode API](https://javadoc.io/static/tools.jackson.core/jackson-databind/3.2.4/tools.jackson.databind/tools/jackson/databind/JsonNode.html): `isString()`, `stringValue()`, `isMissingNode()` và tree-model hiện hành.
-- [Jackson 3 / ObjectMapper API](https://javadoc.io/static/tools.jackson.core/jackson-databind/3.2.2/tools.jackson.databind/tools/jackson/databind/ObjectMapper.html): `readTree` và xử lý lỗi JSON.
-- [H2 Database](https://h2database.github.io/): JDBC database nhúng/in-memory dùng cho bài kiểm thử minh họa.
+- [Java SE — `java.sql.PreparedStatement`](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): parameter-binding API (`setString`, `setNull`, `setObject`), query execution, and updates.
+- [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): preventing SQL injection with parameterized queries, allowlists, and least privilege.
+- [Jackson 3 / JsonNode API](https://javadoc.io/static/tools.jackson.core/jackson-databind/3.2.4/tools.jackson.databind/tools/jackson/databind/JsonNode.html): `isString()`, `stringValue()`, `isMissingNode()`, and current tree model.
+- [Jackson 3 / ObjectMapper API](https://javadoc.io/static/tools.jackson.core/jackson-databind/3.2.2/tools.jackson.databind/tools/jackson/databind/ObjectMapper.html): `readTree` and JSON error handling.
+- [H2 Database](https://h2database.github.io/): embedded/in-memory JDBC database used for the illustrative test suite.

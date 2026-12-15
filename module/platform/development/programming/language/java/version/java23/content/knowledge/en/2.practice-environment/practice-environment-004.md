@@ -1,89 +1,89 @@
-# Điều kiện biên dịch, chạy preview trên cùng phiên bản JDK
+# Requirements for Compiling and Running Previews on the Same JDK Version
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Objectives and Lesson Scope
 
-Một **preview feature** của Java là tính năng đã được thiết kế và triển khai đủ để người dùng trải nghiệm, nhưng **chưa trở thành một phần vĩnh viễn của Java SE**. Cú pháp, API và hành vi có thể thay đổi, được chuẩn hóa hoặc thậm chí bị rút khỏi JDK trong các bản tiếp theo. Vì vậy, với mã dùng **preview của Java 23**, câu hỏi đầu tiên không chỉ là “đã thêm `--enable-preview` chưa?” mà còn là **“`javac` và `java` đang chạy bản JDK nào?”**.
+A Java **preview feature** is a feature designed and implemented completely enough for users to evaluate, yet **not yet a permanent part of Java SE**. Its syntax, API, and behavior may change, become standardized, or even be withdrawn from the JDK in subsequent releases. Therefore, for code using a **Java 23 preview**, the first question is not just "did we add `--enable-preview`?"—it is also **"`javac` and `java` are running which JDK version?"**.
 
-Đây là bài thuộc chương **Môi trường thực hành** của học phần **`JAVA_VERSION_JAVA23`**. Học phần khảo sát những hướng cải tiến được giới thiệu quanh Java 23 vẫn có ích trên Java hiện đại, nhất là **Javadoc Markdown, công cụ, thư viện và sự phát triển của ngôn ngữ**. Do đó bài sử dụng Java 23 **để hiểu và tái hiện preview theo đúng phiên bản**, nhưng khuyến nghị code sản phẩm mới **ưu tiên tính năng đã chuẩn hóa trên một JDK đang được hỗ trợ**.
+This lesson belongs to the **Practice Environment** chapter of module **`JAVA_VERSION_JAVA23`**. The module examines improvements introduced around Java 23 that remain useful in modern Java, especially **Markdown Javadoc, tooling, libraries, and language evolution**. Accordingly, this lesson uses Java 23 **to understand and reproduce previews on their exact release**, while recommending that new production code **prefer standardized features on a supported JDK**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Hiểu tại sao **compiler và runtime của cùng bản phát hành** là điều kiện bắt buộc khi thử preview Java 23.
-2. Biên dịch đúng bằng **`javac --enable-preview --release 23`** và chạy bằng **`java --enable-preview`**, đều từ **JDK 23**.
-3. Nhận diện tệp class dùng preview Java 23 bằng **major `67`, minor `65535`** và lý do class này không chạy nguyên trạng trên JDK 24+.
-4. Thử ví dụ **`import module java.base;`**: preview tại Java 23 (**JEP 476**), nhưng đã **final từ Java 25 (JEP 511)**.
-5. Chạy source-file mode và JShell đúng cách, hiểu giới hạn về phiên bản và nơi lưu output.
-6. Đọc lỗi biên dịch, `UnsupportedClassVersionError`, JDK mismatch và những trường hợp `--enable-preview` không phải giải pháp.
-7. Thiết kế kiểm tra CI phân biệt mã **preview cũ để nghiên cứu** và mã **đã chuẩn hóa để triển khai trên JDK mới**.
+1. Understand why **having the compiler and runtime from the same release** is mandatory when testing a Java 23 preview.
+2. Compile properly using **`javac --enable-preview --release 23`** and run using **`java --enable-preview`**, both from **JDK 23**.
+3. Identify class files using a Java 23 preview by **major `67`, minor `65535`** and explain why they cannot run as-is on JDK 24+.
+4. Try the **`import module java.base;`** example: preview in Java 23 (**JEP 476**), **final since Java 25 (JEP 511)**.
+5. Use source-file mode and JShell properly, understanding their version constraints and where outputs live.
+6. Diagnose compile errors, `UnsupportedClassVersionError`, JDK mismatches, and cases where `--enable-preview` is not the fix.
+7. Design CI checks distinguishing **historical preview code for study** from **standardized code for deployment on newer JDKs**.
 
-### 1.1. Quy tắc cần nhớ
+### 1.1. Core Rule to Remember
 
-**Để sử dụng preview của Java phiên bản `N`:**
+**To use a preview feature of Java version `N`:**
 
 ```text
-Compiler: javac của JDK N
+Compiler: javac from JDK N
           + --enable-preview
-          + --release N (hoặc -source N)
+          + --release N (or -source N)
 
-Runtime:  java của JDK N
+Runtime:  java from JDK N
           + --enable-preview
 
-Class file sử dụng preview language/VM feature của N:
+Class file using a preview language/VM feature of N:
           major = 44 + N   (Java 23 → 67)
           minor = 65535
-          chỉ JVM đúng release N có bật preview được phép load
+          only a JVM of exact release N with preview enabled may load it
 ```
 
-Với **Java 23**, `N = 23`. **Không thể lấy `javac` JDK 25, thêm `--enable-preview --release 23` rồi yêu cầu compiler tái tạo preview Java 23**: compiler chỉ hỗ trợ preview **của chính phiên bản compiler**.
+For **Java 23**, `N = 23`. **You cannot take `javac` from JDK 25, pass `--enable-preview --release 23`, and ask the compiler to reproduce Java 23 previews**: a compiler only supports previews **of its own release**.
 
-**Lưu ý về version:** Java 23 là một bản phát hành thuộc chu kỳ sáu tháng từ năm 2024, không nên mặc định đây là runtime production còn được vendor hỗ trợ. Nếu chỉ cần một khả năng đã được chuẩn hóa ở Java 25+, hãy dùng **JDK được hỗ trợ hiện nay** và source syntax/API **ổn định** của nó.
+**Version note:** Java 23 was a six-month feature release from 2024 and should not be assumed to be a vendor-supported production runtime. If you only need a capability already standardized in Java 25+, use a **currently supported JDK** and its **stable** syntax and APIs.
 
-## 2. Preview khác gì tính năng chuẩn và incubator?
+## 2. How Preview Differs from Standard and Incubator Features
 
-| Trạng thái | Ý nghĩa | Cách bật / cách dùng |
+| Status | Meaning | How to enable / use |
 | --- | --- | --- |
-| **Standard/permanent** | Có trong Java SE/JDK API hoặc ngôn ngữ đã chuẩn hóa | Không cần `--enable-preview` chỉ vì tính năng này |
-| **Preview language feature** | Cú pháp ngôn ngữ chưa vĩnh viễn, ràng buộc theo release | `javac --enable-preview --release N`, `java --enable-preview` trên **JDK N** |
-| **Preview API** | API đánh dấu preview, có thể thay đổi ở bản kế tiếp | Tham khảo Javadoc đúng JDK; sử dụng `--enable-preview` theo yêu cầu của JDK và tool |
-| **Incubating module/API** | Module thử nghiệm nằm ngoài tập Java SE chuẩn | Thường cần `--add-modules jdk.incubator....`; **khác** `--enable-preview` |
-| **Experimental VM option** | Tùy chọn JVM mang tính thử nghiệm, không phải Java language preview | Cú pháp và khả năng hỗ trợ tùy JVM; **không tự động được bật bằng `--enable-preview`** |
+| **Standard/permanent** | Part of Java SE/JDK API or standardized language | Does not need `--enable-preview` for this feature |
+| **Preview language feature** | Non-permanent language syntax bound to a release | `javac --enable-preview --release N`, `java --enable-preview` on **JDK N** |
+| **Preview API** | API marked preview, subject to change in the next release | Consult Javadoc for the exact JDK; pass `--enable-preview` per JDK and tool rules |
+| **Incubating module/API** | Experimental module outside standard Java SE | Usually needs `--add-modules jdk.incubator....`; **different** from `--enable-preview` |
+| **Experimental VM option** | Experimental JVM option, not a Java language preview | Syntax and support depend on the JVM; **not enabled automatically by `--enable-preview`** |
 
-**`--enable-preview` không phải “bật tất cả các tính năng mới”.** Java 23 còn có các tính năng chuẩn (không cần flag preview), cũng như incubator modules cần cách cấu hình khác. Xem **JEP và Javadoc của đúng bản JDK** trước khi quyết định flags.
+**`--enable-preview` does not mean "turn on all new features."** Java 23 also includes standard features (needing no preview flag) and incubator modules requiring different flags. Consult the **JEP and Javadoc for your exact JDK** before deciding on flags.
 
-### 2.1. Java 23 là mốc giới thiệu, không phải mức độ ổn định hiện nay
+### 2.1. Java 23 Is an Introduction Milestone, Not Today's Stability Level
 
-| Khả năng quanh Java 23 | Trạng thái tại Java 23 | Trạng thái phù hợp để học/áp dụng hiện nay |
+| Capability around Java 23 | Status in Java 23 | Current Status for Learning/Adoption |
 | --- | --- | --- |
-| **Module Import Declarations — JEP 476** | Preview | **Final Java 25, JEP 511**; bài mẫu chính sử dụng tính năng này |
-| **Implicitly Declared Classes and Instance Main Methods — JEP 477** | Third Preview | Phát triển thành **Compact Source Files and Instance Main Methods**, final **Java 25, JEP 512**, có điều chỉnh API/cú pháp |
-| **Flexible Constructor Bodies — JEP 482** | Second Preview | **Final Java 25, JEP 513** |
-| **Class-File API — JEP 466** | Second Preview | **API chuẩn Java 24, JEP 484** |
-| **Stream Gatherers — JEP 473** | Second Preview | **API chuẩn Java 24, JEP 485** |
-| **Scoped Values — JEP 481** | Third Preview | **API chuẩn Java 25, JEP 506**; xem thay đổi signature/API |
-| **Structured Concurrency — JEP 480** | Third Preview | **Vẫn preview ở Java 27, JEP 533**; không dùng API Java 23 nguyên xi trong code mới |
-| **Primitive Types in Patterns, `instanceof`, and `switch` — JEP 455** | Preview lần đầu | Preview đến **Java 27/JEP 532**; **ngày 09/11/2026 OpenJDK thông báo dự kiến rút khỏi JDK 28**, nên không khuyến nghị phụ thuộc trong sản phẩm |
-| **Markdown Documentation Comments — JEP 467** | **Tính năng chuẩn Java 23** | Tiếp tục hữu ích với `javadoc` trên JDK mới, **không cần preview** |
+| **Module Import Declarations — JEP 476** | Preview | **Final in Java 25, JEP 511**; primary sample in this lesson uses it |
+| **Implicitly Declared Classes and Instance Main Methods — JEP 477** | Third Preview | Evolved into **Compact Source Files and Instance Main Methods**, final **Java 25, JEP 512**, with API/syntax adjustments |
+| **Flexible Constructor Bodies — JEP 482** | Second Preview | **Final in Java 25, JEP 513** |
+| **Class-File API — JEP 466** | Second Preview | **Standard API in Java 24, JEP 484** |
+| **Stream Gatherers — JEP 473** | Second Preview | **Standard API in Java 24, JEP 485** |
+| **Scoped Values — JEP 481** | Third Preview | **Standard API in Java 25, JEP 506**; check signature/API changes |
+| **Structured Concurrency — JEP 480** | Third Preview | **Still preview in Java 27, JEP 533**; do not copy Java 23 API verbatim into new code |
+| **Primitive Types in Patterns, `instanceof`, and `switch` — JEP 455** | First Preview | Preview through **Java 27/JEP 532**; **on 09/11/2026 OpenJDK announced plans to withdraw it from JDK 28**, so not recommended for production reliance |
+| **Markdown Documentation Comments — JEP 467** | **Standard Java 23 feature** | Continues to work with `javadoc` on newer JDKs, **no preview needed** |
 
-**Thông tin cập nhật đến 29/11/2026:** thông báo của nhóm Amber/OpenJDK ngày **09/11/2026** cho biết dự định **ngừng phát triển Primitive Types in Patterns** và loại khỏi **JDK 28**. JDK 28 chưa phải bản JDK dùng ở bài này; đây là **kế hoạch đã được công bố**, không phải khẳng định JDK 27 đã bỏ tính năng. Ví dụ trong bài sẽ **không dựa vào primitive patterns** — vì điều đó đi ngược yêu cầu chỉ chọn kiến thức còn giá trị lâu dài.
+**Update as of 29/11/2026:** an announcement from the Amber/OpenJDK group on **09/11/2026** stated plans to **stop developing Primitive Types in Patterns** and remove it from **JDK 28**. JDK 28 is not the JDK used in this lesson; this is a **published plan**, not a claim that JDK 27 has already removed the feature. Examples in this lesson **do not rely on primitive patterns**, aligning with the goal of focusing on durable knowledge.
 
-**Đừng nhầm các mốc sau khi nâng cấp:** một chương trình Java 23 dùng `import module` có thể **được viết lại và biên dịch mới** trên Java 25 mà không cần preview, nhưng **bytecode mang marker Java 23 preview không tự trở thành mã Java 25 chuẩn**.
+**Do not confuse milestones after upgrading:** a Java 23 program using `import module` can be **re-written or freshly compiled** on Java 25 without preview, yet **bytecode carrying the Java 23 preview marker does not automatically become standard Java 25 code**.
 
-## 3. Chuẩn bị môi trường: kiểm tra chính xác toolchain
+## 3. Environment Setup: Verify the Exact Toolchain
 
-### 3.1. Cần gì cho bài thực hành?
+### 3.1. What Is Needed for This Practice?
 
-Với mục tiêu **tái hiện Java 23 preview**, cần:
+To **reproduce a Java 23 preview**, you need:
 
-- Một bản **JDK 23** đáng tin cậy có đủ `java`, `javac`, `javap` và `jshell`.
-- Terminal Bash hoặc PowerShell, quyền tạo **thư mục thực hành riêng**.
-- Source Java trong ví dụ, không cần tải dependency Maven/Gradle hoặc API của bên thứ ba.
-- Khả năng đặt **JAVA_HOME/PATH** tới đúng JDK 23 trong phiên terminal thực hành.
+- A trusted **JDK 23** installation containing `java`, `javac`, `javap`, and `jshell`.
+- A Bash or PowerShell terminal with permission to create a **dedicated practice folder**.
+- The Java sources in the examples—no Maven/Gradle dependencies or third-party APIs required.
+- The ability to point **JAVA_HOME/PATH** to that exact JDK 23 during your practice session.
 
-Với mục tiêu **áp dụng tính năng đã chuẩn hóa** vào sản phẩm, chọn một **JDK được tổ chức hỗ trợ**, chẳng hạn JDK 25/27 ở thời điểm học, theo chính sách hỗ trợ/vendor của hệ thống; không ép ứng dụng hiện đại quay về JDK 23 chỉ vì bài mang nhãn Java 23.
+When **applying finalized features** in a product, pick an **organization-supported JDK**, such as JDK 25/27 at the time of study, per system vendor/support policy; never force a modern application back onto JDK 23 simply because a lesson is labeled Java 23.
 
-### 3.2. Xác định version thật, đừng dựa vào tên thư mục
+### 3.2. Check Actual Versions, Not Folder Names
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 java --version
@@ -94,7 +94,7 @@ command -v javac
 echo "$JAVA_HOME"
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java --version
@@ -104,9 +104,9 @@ Get-Command java,javac,jshell | Select-Object Name,Source
 $env:JAVA_HOME
 ```
 
-**Không đủ** nếu `java --version` là 23 nhưng `javac --version` là 25 (hoặc ngược lại). `JAVA_HOME`, `PATH`, IDE toolchain, Maven/Gradle daemon và CI agent có thể chọn **những bản JDK khác nhau**.
+**It is not enough** if `java --version` says 23 while `javac --version` says 25 (or vice versa). `JAVA_HOME`, `PATH`, IDE toolchains, Maven/Gradle daemons, and CI agents can all pick **different JDKs**.
 
-Ví dụ môi trường cần có:
+Example of the expected environment:
 
 ```text
 openjdk 23.x.x ...
@@ -114,11 +114,11 @@ javac 23.x.x
 jshell 23.x.x
 ```
 
-Patch version và vendor có thể khác, nhưng **feature release phải là 23**. Để thực hành đáng tin cậy, ưu tiên cùng **một JDK distribution** cho cả compile/test/run; tránh sửa `PATH` tùy hứng khi nhiều Java programs đang hoạt động.
+Patch version and vendor may vary, but the **feature release must be 23**. For reliable practice, prefer **the same JDK distribution** for compile, test, and run; avoid changing `PATH` globally when other Java applications are running.
 
-### 3.3. Cấu hình PATH cho một phiên terminal
+### 3.3. Configuring PATH for a Single Terminal Session
 
-Trong ví dụ sau, thay `/path/to/jdk-23` bằng thư mục **đã được cài đặt hợp lệ trên máy**; đây là đường dẫn minh họa, không phải đường dẫn hệ thống mặc định:
+In the examples below, replace `/path/to/jdk-23` with a **valid installed JDK directory on your machine**; this is an illustrative path, not a system default:
 
 ```bash
 export JAVA_HOME="/path/to/jdk-23"
@@ -127,7 +127,7 @@ java --version
 javac --version
 ```
 
-Trên Windows PowerShell (đường dẫn chỉ là ví dụ):
+On Windows PowerShell (path is illustrative only):
 
 ```powershell
 $env:JAVA_HOME = 'C:\jdks\jdk-23'
@@ -136,36 +136,36 @@ java --version
 javac --version
 ```
 
-Các thay đổi trên chỉ có tác dụng ở **phiên terminal hiện tại** và các tiến trình con. Tránh sửa cấu hình Java toàn hệ thống nếu mục tiêu chỉ là tái hiện một thí nghiệm. Khi có nhiều runtime song song, có thể gọi trực tiếp `$JAVA_HOME/bin/javac` và `$JAVA_HOME/bin/java` để không nhầm phiên bản.
+These changes apply only to the **current terminal session** and child processes. Avoid altering system-wide Java configuration just to reproduce an experiment. When multiple runtimes coexist, invoke `$JAVA_HOME/bin/javac` and `$JAVA_HOME/bin/java` directly to avoid version mix-ups.
 
-### 3.4. Bảng tiền kiểm
+### 3.4. Pre-Flight Checklist
 
-| Điều kiện | Kiểm tra | Nếu không đạt |
+| Condition | Check | If Not Met |
 | --- | --- | --- |
-| Compiler đúng bản | `javac --version` hiển thị 23 | Chọn lại JDK/toolchain |
-| Runtime đúng bản | `java --version` hiển thị 23 | Chọn lại runtime trước khi thử preview |
-| Có JShell | `jshell --version` hiển thị 23 | Dùng đúng `$JAVA_HOME/bin/jshell` |
-| Có `javap` | `javap -help` mở được | Cần full JDK, không chỉ runtime tối giản |
-| Có nơi ghi output | Thư mục project do mình sở hữu | Dùng thư mục thực hành riêng |
-| Không trộn file build cũ | Tách `out23` và `out25` | Xóa có chọn lọc output demo hoặc tạo directory mới |
-| Biết trạng thái JEP | Đối chiếu Java 23 và JDK sẽ triển khai | Không bê nguyên cú pháp preview cũ vào production |
+| Matching compiler | `javac --version` shows 23 | Switch JDK/toolchain |
+| Matching runtime | `java --version` shows 23 | Switch runtime before testing preview |
+| JShell available | `jshell --version` shows 23 | Invoke exact `$JAVA_HOME/bin/jshell` |
+| `javap` available | `javap -help` runs | Requires a full JDK, not a minimal runtime |
+| Writable output location | Personal project folder | Use a separate practice folder |
+| No stale build artifacts | Separate `out23` and `out25` | Selectively clean demo outputs or create a new directory |
+| Aware of JEP status | Compare Java 23 and deployment JDK | Do not carry old preview syntax verbatim into production |
 
-**Trên máy kiểm thử của bài biên soạn**, JDK khả dụng trong PATH là **OpenJDK 25.0.1**. Vì vậy các ví dụ Java 23 preview sẽ được chỉ dẫn theo **Oracle JDK 23 specification**, còn phần chạy thực nghiệm đã kiểm chứng trực tiếp chỉ dựa vào **cú pháp đã trở thành chuẩn ở JDK 25**; không tuyên bố đã chạy Java 23 nếu không có runtime 23.
+**On the authoring verification machine**, the JDK available on PATH was **OpenJDK 25.0.1**. Therefore, the Java 23 preview instructions follow the **Oracle JDK 23 specification**, while commands verified live used **the syntax already standardized in JDK 25**; we do not claim to have executed Java 23 without a Java 23 runtime.
 
-## 4. Bài thực hành chính: `import module java.base;`
+## 4. Main Practice: `import module java.base;`
 
-### 4.1. Vì sao chọn module import?
+### 4.1. Why Choose Module Import?
 
-`import module java.base;` được giới thiệu trong **JEP 476 — Module Import Declarations (Preview)** ở Java 23. Nó import-on-demand các public top-level types từ những packages được module `java.base` export, giúp tránh nhiều lệnh import riêng lẻ. **Từ Java 25 (JEP 511)**, cú pháp này đã thành **tính năng vĩnh viễn**.
+`import module java.base;` was introduced in **JEP 476 — Module Import Declarations (Preview)** in Java 23. It imports on demand the public top-level types from packages exported by module `java.base`, reducing individual import statements. **Since Java 25 (JEP 511)**, this syntax is a **permanent feature**.
 
-Nó phù hợp để học hai mục tiêu đồng thời:
+It serves two learning goals simultaneously:
 
-1. **Tái hiện lịch sử Java 23**: ở thời điểm đó cú pháp này phải bật preview khi biên dịch/chạy.
-2. **Áp dụng với JDK mới**: tái biên dịch source trên JDK 25+ mà **không cần `--enable-preview`**.
+1. **Historical Java 23 reproduction**: at that time, compiling and running this syntax required preview.
+2. **Modern JDK adoption**: recompiling the source on JDK 25+ **without `--enable-preview`**.
 
-### 4.2. Tạo `ModuleImportDemo.java`
+### 4.2. Creating `ModuleImportDemo.java`
 
-Trong thư mục thực hành riêng, tạo tệp **`ModuleImportDemo.java`**:
+In a separate practice directory, create **`ModuleImportDemo.java`**:
 
 ```java
 import module java.base;
@@ -181,18 +181,18 @@ public class ModuleImportDemo {
 }
 ```
 
-**Điểm cần quan sát:** ví dụ **không** có `import java.util.List;` hoặc `import java.util.stream.Collectors;`. Hai types được thấy vì `import module java.base;`. Java compiler vẫn kiểm soát **module readability, exports và những tên type xung đột** — lệnh này **không mở private/internal JDK packages**.
+**What to observe:** the example has **no** `import java.util.List;` or `import java.util.stream.Collectors;`. Both types are visible via `import module java.base;`. The Java compiler still enforces **module readability, exports, and type-name conflicts**—this statement **does not open private or internal JDK packages**.
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 JAVA 23 PREVIEW
 ```
 
-### 4.3. Biên dịch trên **JDK 23**: cần cả `--enable-preview` và `--release 23`
+### 4.3. Compiling on **JDK 23**: Requires Both `--enable-preview` and `--release 23`
 
 ```bash
-# Cả java và javac dưới đây phải đến từ JDK 23.
+# Both java and javac below must come from JDK 23.
 javac --enable-preview --release 23 \
     -Xlint:preview \
     -encoding UTF-8 \
@@ -200,171 +200,171 @@ javac --enable-preview --release 23 \
     ModuleImportDemo.java
 ```
 
-Trên Windows PowerShell, chạy trên **một dòng**:
+On Windows PowerShell, run on **one line**:
 
 ```powershell
 javac --enable-preview --release 23 -Xlint:preview -encoding UTF-8 -d out23 ModuleImportDemo.java
 ```
 
-Ở đây:
+Here:
 
-- `--enable-preview`: cho phép **preview features của JDK 23**.
-- `--release 23`: quy định **source, class-file target và Java SE API level 23**; không phải chỉ đặt tên tệp là 23.
-- `-Xlint:preview`: yêu cầu compiler hiển thị thêm **cảnh báo/chi tiết về preview usage**; các bản JDK có thể trình bày lời cảnh báo khác nhau.
-- `-encoding UTF-8`: giúp source không bị giải mã khác giữa hệ điều hành.
-- `-d out23`: tạo class files dưới thư mục output riêng; **không trộn với `out25`**.
+- `--enable-preview`: allows **JDK 23 preview features**.
+- `--release 23`: sets **source, class-file target, and Java SE API level 23**; it does not just label the file 23.
+- `-Xlint:preview`: asks the compiler for additional **warnings/details on preview usage**; diagnostic wording can vary across JDK releases.
+- `-encoding UTF-8`: ensures consistent source decoding across operating systems.
+- `-d out23`: writes class files to a dedicated output folder; **never mix with `out25`**.
 
-**Quan trọng:** có thể dùng `-source 23` cùng `--enable-preview` khi biên dịch với JDK 23, nhưng `--release 23` thường **an toàn hơn cho build tái lập** vì giới hạn cả Java SE APIs. `--release` **không** kiểm chứng dependencies bên ngoài thư viện chuẩn có thật sự tương thích target runtime.
+**Important:** `-source 23` can be used with `--enable-preview` when compiling on JDK 23, but `--release 23` is usually **safer for reproducible builds** because it also constrains Java SE APIs. `--release` **does not** verify whether dependencies outside the standard library actually match the target runtime.
 
-### 4.4. Chạy trên **JDK 23**: bật preview lần nữa
+### 4.4. Running on **JDK 23**: Enable Preview Again
 
 ```bash
 java --enable-preview -cp out23 ModuleImportDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 JAVA 23 PREVIEW
 ```
 
-**Cờ preview của `javac` không tự được truyền cho `java`.** Mỗi tiến trình Java VM được tạo mới khi chạy/test cần cấu hình runtime riêng. Một unit test runner, IDE hoặc application server có thể khởi tạo **VM khác** với terminal bạn vừa biên dịch.
+**`javac`'s preview flag is not automatically carried over to `java`.** Every newly launched JVM process for running or testing needs its own runtime configuration. A unit test runner, IDE, or application server may launch a **different VM** than the terminal where you compiled.
 
-### 4.5. Xem class file bằng `javap`
+### 4.5. Inspecting the Class File with `javap`
 
 ```bash
 javap -verbose -classpath out23 ModuleImportDemo
 ```
 
-Tìm hai dòng:
+Look for these two lines:
 
 ```text
 minor version: 65535
 major version: 67
 ```
 
-Đây là marker thông thường cho **class sử dụng preview language feature ở Java 23**. Major **67** tương ứng Java 23. Minor **65535** biểu thị class phụ thuộc preview features **của chính release đó**.
+This is the standard marker for a **class using a preview language feature in Java 23**. Major **67** corresponds to Java 23. Minor **65535** indicates the class depends on preview features **of that exact release**.
 
-Trên PowerShell, có thể lọc output:
+On PowerShell, you can filter the output:
 
 ```powershell
 javap -verbose -classpath out23 ModuleImportDemo | Select-String 'minor version','major version'
 ```
 
-**Phân biệt kỹ:** `--enable-preview` là quyền **sử dụng tính năng**; **không phải mọi class** trong một dự án được build với flag đó đều bắt buộc có minor 65535. Với class **thực sự sử dụng preview language feature** như `import module` ở Java 23, compiler tạo class file gắn preview marker. Khi mã chỉ dùng API stable hoặc phụ thuộc một preview API theo cách khác, cần inspect artifact thay vì đoán từ một build flag chung.
+**Important distinction:** `--enable-preview` grants permission to **use preview features**; **not every class** in a project built with that flag automatically gets minor 65535. For a class **actually relying on a preview language feature** such as `import module` in Java 23, the compiler emits the preview marker. When code uses only stable APIs or depends on a preview API differently, inspect the artifact instead of guessing from a global build flag.
 
-### 4.6. Di chuyển source sang Java 25+: không cần preview
+### 4.6. Moving Source to Java 25+: No Preview Needed
 
-Vì `import module` đã final tại Java 25, trong project triển khai **JDK 25+** có thể **biên dịch lại từ source**:
+Because `import module` became final in Java 25, projects running on **JDK 25+** can **recompile from source**:
 
 ```bash
-# Cả javac và java là JDK 25 (hoặc bản mới được hỗ trợ).
+# Both javac and java are JDK 25 (or a newer supported release).
 javac --release 25 -d out25 ModuleImportDemo.java
 java -cp out25 ModuleImportDemo
 ```
 
-Kết quả vẫn là:
+Output remains:
 
 ```text
 JAVA 23 PREVIEW
 ```
 
-Với `javac` JDK 25 và `--release 25`, class được sinh có **major 69, minor 0** nếu không dùng preview feature khác. **Không thêm `--enable-preview` chỉ vì cú pháp từng là preview ở Java 23**: trạng thái của module import trên Java 25 đã là chuẩn.
+With JDK 25 `javac` and `--release 25`, the generated class has **major 69, minor 0** assuming no other preview features are used. **Do not keep `--enable-preview` simply because the syntax used to be preview in Java 23**: module import's status on Java 25 is standard.
 
-**Đã kiểm chứng trên OpenJDK 25.0.1 trong JShell:** `import module java.base;` được chấp nhận **không cần flag preview**, sử dụng `List` và `Collectors` cho kết quả `JAVA 23 PREVIEW`. Việc chạy JDK 25 chỉ chứng minh **cú pháp đã chuẩn hóa**; không thay thế phép test `javac` và `java` của JDK 23 ở mục 4.3–4.5.
+**Verified on OpenJDK 25.0.1 in JShell:** `import module java.base;` is accepted **without a preview flag**, and using `List` and `Collectors` yields `JAVA 23 PREVIEW`. Running on JDK 25 only confirms **the syntax is now standard**; it does not replace the JDK 23 `javac` and `java` checks in Sections 4.3–4.5.
 
-## 5. Bốn phép thử âm: khi thiếu cờ hoặc nhầm phiên bản
+## 5. Four Negative Tests: Missing Flags or Wrong Versions
 
-Hiểu **lỗi dự kiến** quan trọng hơn việc “sao chép được lệnh chạy”. Các lệnh ở mục này dùng **source `ModuleImportDemo.java` từ mục 4** và **JDK được chỉ rõ**. Đừng xem chúng như script để tự chạy trên một JVM production.
+Understanding **expected failures** matters more than "copy-pasting a working command." Commands in this section use **`ModuleImportDemo.java` from Section 4** and the **specified JDKs**. Do not treat them as scripts to run blindly on a production JVM.
 
-### 5.1. Trường hợp A — Không bật preview lúc biên dịch Java 23
+### 5.1. Case A — Preview Omitted When Compiling on Java 23
 
 ```bash
-# Trên JDK 23: cố ý THIẾU --enable-preview
+# On JDK 23: intentionally OMIT --enable-preview
 javac --release 23 -d out-no-preview ModuleImportDemo.java
 ```
 
-**Kỳ vọng:** compiler không chấp nhận `import module java.base;` dưới source level 23 khi preview bị tắt; lỗi thường chỉ ra rằng đây là preview feature.
+**Expected:** the compiler rejects `import module java.base;` at source level 23 when preview is disabled; the diagnostic typically states that it is a preview feature.
 
-**Cách sửa:** dùng `javac --enable-preview --release 23 ...` của JDK 23, **không xóa bừa câu lệnh import** rồi coi đó là lời giải lâu dài. Nếu ứng dụng đã chuyển sang JDK 25+, lựa chọn khác là **biên dịch source theo Java 25** để dùng cú pháp đã final.
+**Fix:** compile with JDK 23's `javac --enable-preview --release 23 ...`—**do not simply delete the import statement** as a permanent workaround. If the app has already moved to JDK 25+, the alternative is **compiling the source for Java 25** where the syntax is final.
 
-### 5.2. Trường hợp B — Biên dịch có preview nhưng chạy Java 23 không bật
+### 5.2. Case B — Compiled with Preview, Run on Java 23 Without It
 
 ```bash
-# Cần đã tạo out23/ModuleImportDemo.class bằng JDK 23 ở mục 4.
+# Requires out23/ModuleImportDemo.class built on JDK 23 in Section 4.
 java -cp out23 ModuleImportDemo
 ```
 
-**Kỳ vọng:** `UnsupportedClassVersionError` hoặc chẩn đoán tương đương về **preview features disabled**. Định dạng **67.65535** nói rõ class phụ thuộc preview feature Java 23; VM 23 **không tự bật** nó.
+**Expected:** `UnsupportedClassVersionError` or an equivalent diagnostic about **preview features disabled**. Format **67.65535** explicitly indicates the class depends on a Java 23 preview feature; VM 23 **will not enable it automatically**.
 
-**Cách sửa:** chạy bằng:
+**Fix:** run with:
 
 ```bash
 java --enable-preview -cp out23 ModuleImportDemo
 ```
 
-Nếu lỗi phát sinh trong test runner thay vì CLI, cấu hình JVM chạy **tests** cũng cần `--enable-preview`. Thêm flag ở compile task **không đủ** cho test-runtime task.
+If this happens in a test runner rather than the CLI, the JVM running **tests** also needs `--enable-preview`. Setting the flag on the compile task **is not enough** for the test-runtime task.
 
-### 5.3. Trường hợp C — Compiler JDK mới không tái tạo preview JDK cũ
+### 5.3. Case C — Newer Compiler JDK Cannot Reproduce Older JDK Previews
 
 ```bash
-# Trên JDK 25: cố ý thử sai để thấy giới hạn.
+# On JDK 25: intentionally invalid test to show the limit.
 javac --enable-preview --release 23 \
     -d out-wrong ModuleImportDemo.java
 ```
 
-**Kỳ vọng:** compiler từ chối yêu cầu dùng **preview feature của release 23** bằng `javac` release 25. `--enable-preview` chỉ bật **preview của chính JDK compiler đang chạy**, không cung cấp một “bộ biên dịch preview của mọi bản trước”.
+**Expected:** the compiler rejects the request to use **release 23 preview features** under release 25 `javac`. `--enable-preview` enables only **previews of the running compiler JDK itself**, not a "preview compiler for all earlier releases."
 
-**Hướng đúng:**
+**Right approach:**
 
-- Muốn tái hiện **Java 23 preview**: dùng compiler **JDK 23** + flags 23.
-- Muốn **khai thác module import đã chuẩn hóa**: dùng compiler **JDK 25+** và source level phù hợp (ví dụ `--release 25`) **không bật preview**.
+- To reproduce **Java 23 preview**: use **JDK 23** compiler + 23 flags.
+- To **use finalized module imports**: use **JDK 25+** compiler and an appropriate source level (e.g., `--release 25`) **without preview**.
 
-### 5.4. Trường hợp D — JVM mới hơn không chạy class preview Java 23
+### 5.4. Case D — Newer JVM Will Not Run a Java 23 Preview Class
 
 ```bash
-# Class trong out23 được tạo ở JDK23, có version 67.65535.
-# Chạy lệnh sau với JVM JDK25 là thử nghiệm lỗi có chủ đích.
+# Class in out23 was compiled on JDK 23, with version 67.65535.
+# Running this on a JDK 25 JVM is an intentional failure test.
 java --enable-preview -cp out23 ModuleImportDemo
 ```
 
-**Kỳ vọng:** `UnsupportedClassVersionError` vì **class file preview Java 23 (67.65535)** không hợp lệ trên JVM Java 25. Ngay cả khi JDK 25 vẫn cho bật một **preview feature của JDK 25**, nó không chấp nhận preview class files **của JDK 23**.
+**Expected:** `UnsupportedClassVersionError` because a **Java 23 preview class file (67.65535)** is invalid on a Java 25 JVM. Even when Java 25 has preview enabled for **JDK 25 preview features**, it refuses preview class files **from JDK 23**.
 
-Theo **JVMS `4.1`**, class file có **minor=65535** ràng buộc vào **đúng Java SE release tương ứng major version**. Điều này mạnh hơn cảnh báo “preview APIs có thể không tương thích”: JVM **cố ý không load** preview-marked class trên Java SE release khác.
+Per **JVMS `4.1`**, class files with **minor=65535** are bound strictly to the **Java SE release matching their major version**. This is stronger than a warning that "preview APIs may break": the JVM **intentionally refuses to load** preview-marked classes from a different Java SE release.
 
-**Cách sửa chuẩn:** giữ **source gốc**, cập nhật cú pháp/API theo JDK mới, **biên dịch lại**, sau đó chạy đầy đủ test. **Không** chỉ đổi byte `67` thành `69` hoặc chuyển `minor=65535` thành `0` bằng hex editor; compiler và verifier phải bảo đảm toàn bộ bytecode tương thích.
+**Proper fix:** keep the **original source**, update syntax/APIs for the newer JDK, **recompile**, and run full tests. **Never** change byte `67` to `69` or flip `minor=65535` to `0` in a hex editor; the compiler and verifier must validate full bytecode compatibility.
 
-### 5.5. Ma trận bốn tình huống
+### 5.5. Matrix of the Four Scenarios
 
-| `javac` | `java` | Flags | Kết quả dự kiến |
+| `javac` | `java` | Flags | Expected Result |
 | --- | --- | --- | --- |
-| **23** | **23** | Compile và run đều `--enable-preview` | **PASS** với mã Java 23 preview |
-| **23** | **23** | Thiếu flag compile | **FAIL lúc biên dịch** |
-| **23** | **23** | Compile có flag, runtime thiếu flag | **FAIL khi load class 67.65535** |
-| **23** | **25** | Cả hai có flag preview | **FAIL khi load class 67.65535** trên JVM khác release |
-| **25** | **25** | `--release 25`, **không** preview, biên dịch lại source đã final | **PASS** với `import module` |
-| **25** | **25** | `--enable-preview --release 23` | **FAIL lúc biên dịch** vì yêu cầu preview release cũ |
+| **23** | **23** | Both compile and run use `--enable-preview` | **PASS** for Java 23 preview code |
+| **23** | **23** | Missing compile flag | **FAIL at compile time** |
+| **23** | **23** | Compile has flag, runtime lacks flag | **FAIL loading class 67.65535** |
+| **23** | **25** | Both have preview flag | **FAIL loading class 67.65535** on a different release JVM |
+| **25** | **25** | `--release 25`, **no** preview, recompiled final source | **PASS** using `import module` |
+| **25** | **25** | `--enable-preview --release 23` | **FAIL at compile time** requesting old release preview |
 
-**Phân biệt:** một file **67.0** biên dịch bằng Java 23 **không dùng preview** thường chạy được trên JVM mới hơn theo quy tắc tương thích, miễn code/dependencies còn hợp lệ. Ràng buộc “chỉ cùng release” áp dụng cho **class file mang minor 65535**, không phải mọi class file có major 67.
+**Distinction:** a **67.0** file compiled on Java 23 **without preview** normally runs on newer JVMs under compatibility rules, provided code and dependencies remain valid. The "exact same release only" restriction applies to **class files with minor 65535**, not all class files with major 67.
 
-## 6. Source-file mode: chạy Java 23 preview không cần tự gọi `javac`
+## 6. Source-File Mode: Running a Java 23 Preview Without Invoking `javac` Manually
 
-Trong **Java 23**, launcher `java` có thể biên dịch và chạy file `.java` trực tiếp bằng **source-file mode**. Đây là cách tốt để thử một file nhỏ:
+In **Java 23**, the `java` launcher can compile and run a `.java` file directly via **source-file mode**. This is a handy way to try a single small file:
 
 ```bash
-# Tất cả được chạy bằng JDK 23; file ModuleImportDemo.java ở mục 4.
+# Everything runs on JDK 23; ModuleImportDemo.java from Section 4.
 java --enable-preview --source 23 ModuleImportDemo.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 JAVA 23 PREVIEW
 ```
 
-Từ **JDK 23**, câu lệnh `java --enable-preview ModuleImportDemo.java` (không nêu `--source`) cũng có thể dùng đúng **release của JVM hiện hành**, nhưng **nên viết `--source 23` khi muốn chỉ rõ môi trường Java 23** trong tài liệu học.
+Since **JDK 23**, `java --enable-preview ModuleImportDemo.java` (omitting `--source`) can also default to the **current JVM's release**, though **writing `--source 23` explicitly is clearer** when documenting a Java 23 environment.
 
-### 6.1. Source-file mode thực chất làm gì?
+### 6.1. What Does Source-File Mode Actually Do?
 
 ```text
        ModuleImportDemo.java
@@ -378,29 +378,29 @@ Từ **JDK 23**, câu lệnh `java --enable-preview ModuleImportDemo.java` (khô
           JAVA 23 PREVIEW
 ```
 
-Launcher xử lý các compile options liên quan, biên dịch source trong bộ nhớ rồi nạp class để chạy; **không ghi tệp `ModuleImportDemo.class` theo luồng `javac -d out23` thông thường**. Vì vậy:
+The launcher handles the relevant compile options, compiles the source in memory, and loads the class to execute it; **it does not write `ModuleImportDemo.class` like the standard `javac -d out23` workflow**. Therefore:
 
-- Muốn nhìn **`major/minor` bằng `javap`**, dùng luồng **`javac` ra `out23`** ở mục 4.
-- Muốn chạy thử nhanh cú pháp preview một tệp, dùng **source-file mode**.
-- Muốn build artifact/JAR cho CI, dùng **build workflow tái lập**, không coi source-file mode là bước đóng gói.
+- To inspect **`major/minor` via `javap`**, use the **`javac` to `out23`** flow in Section 4.
+- To quickly test preview syntax in one file, use **source-file mode**.
+- To build artifacts/JARs in CI, use a **reproducible build workflow**, not source-file mode as a packaging step.
 
-### 6.2. Đừng nhầm `--source 23` với môi trường preview Java 23
+### 6.2. Do Not Confuse `--source 23` with a Java 23 Preview Environment
 
-`java --source 23 ModuleImportDemo.java` **không có `--enable-preview`** sẽ không chấp nhận cú pháp `import module` dưới Java 23. Còn `java --enable-preview --source 23 ...` khi chạy bằng **JDK 25** không cung cấp preview Java 23, vì **runtime và compiler của source-file mode vẫn là JDK 25**.
+`java --source 23 ModuleImportDemo.java` **without `--enable-preview`** will reject `import module` under Java 23. Conversely, running `java --enable-preview --source 23 ...` with **JDK 25** does not provide Java 23 previews, because **both the runtime and compiler of source-file mode remain JDK 25**.
 
-**Quy tắc:** source-file mode giúp đơn giản hóa **cách biên dịch**, **không** loại bỏ yêu cầu compiler/runtime thuộc đúng release preview.
+**Rule:** source-file mode simplifies **how compilation is invoked**; it does **not** remove the requirement that the compiler and runtime match the preview's release.
 
-## 7. JShell và Javadoc: hỗ trợ preview nhưng không phải phép màu cross-version
+## 7. JShell and Javadoc: Preview Support Without Cross-Version Magic
 
-### 7.1. JShell dùng chính JDK đang chạy
+### 7.1. JShell Uses the Running JDK Itself
 
-Với **JDK 23**:
+With **JDK 23**:
 
 ```bash
 jshell --enable-preview
 ```
 
-Nhập tại prompt `jshell>`:
+At the `jshell>` prompt, enter:
 
 ```java
 import module java.base;
@@ -408,42 +408,42 @@ List<String> names = List.of("java", "23");
 names.stream().map(String::toUpperCase).toList();
 ```
 
-Kết quả dạng:
+Output looks like:
 
 ```text
 names ==> [java, 23]
 $... ==> [JAVA, 23]
 ```
 
-`jshell --enable-preview` hỗ trợ **preview của phiên bản JShell**, ở đây phải là **JDK 23**. Với **JShell JDK 25**, `import module` đã thành chuẩn, có thể viết trực tiếp **không cần bật preview**.
+`jshell --enable-preview` enables **previews of that JShell version**, which here must be **JDK 23**. In **JDK 25 JShell**, `import module` is already standard and works directly **without enabling preview**.
 
-**Không nên kiểm tra ràng buộc class-file preview bằng cách đếm tệp `.class` của JShell**: snippets có cơ chế biên dịch và classloader riêng. Dùng `javac` + `javap` khi muốn thấy marker **67.65535** rõ ràng.
+**Do not verify preview class-file constraints by counting `.class` files generated by JShell**: snippets use their own compilation and classloading mechanism. Use `javac` + `javap` when you want to observe the **67.65535** marker directly.
 
-### 7.2. Javadoc cũng có `--enable-preview`
+### 7.2. Javadoc Also Supports `--enable-preview`
 
-Nếu cần sinh API docs cho source có cú pháp preview Java 23:
+If you need to generate API docs for source using Java 23 preview syntax:
 
 ```bash
-# Trên JDK 23, trong project thực hành riêng:
+# On JDK 23, in a separate practice project:
 javadoc --enable-preview --source 23 \
     -encoding UTF-8 \
     -d docs23 \
     ModuleImportDemo.java
 ```
 
-Với **Windows PowerShell**, dùng một dòng:
+On **Windows PowerShell**, use one line:
 
 ```powershell
 javadoc --enable-preview --source 23 -encoding UTF-8 -d docs23 ModuleImportDemo.java
 ```
 
-`javadoc` là một tool khác nhưng tuân thủ **preview release của JDK đó**. Việc sinh documentation **không cho phép** một VM JDK 25 chạy classfile preview 23. Nếu chỉ muốn tạo docs cho mã **đã final**, dùng JDK hiện hành và không cần `--enable-preview`.
+`javadoc` is a separate tool yet follows **that JDK's preview release**. Generating docs **does not allow** a JDK 25 VM to run Java 23 preview class files. If you only want docs for **finalized** code, use a current JDK without `--enable-preview`.
 
-### 7.3. Markdown Javadoc có từ Java 23 nhưng **không phải preview**
+### 7.3. Markdown Javadoc Dates from Java 23 but **Is Not Preview**
 
-**JEP 467 — Markdown Documentation Comments** đã được **chuẩn hóa trong Java 23**. Đây là ví dụ tiêu biểu về tính năng của Java 23 **vẫn áp dụng ngay** trên JDK mới và **không cần preview flags**.
+**JEP 467 — Markdown Documentation Comments** was **standardized in Java 23**. It is a prime example of a Java 23 feature that **applies immediately** on newer JDKs **without preview flags**.
 
-Ví dụ `MarkdownDocsDemo.java`:
+Example `MarkdownDocsDemo.java`:
 
 ```java
 /// A small example of Markdown documentation comments.
@@ -465,7 +465,7 @@ public class MarkdownDocsDemo {
 }
 ```
 
-Trên **JDK 23**, biên dịch/run bình thường:
+On **JDK 23**, compile and run normally:
 
 ```bash
 javac --release 23 MarkdownDocsDemo.java
@@ -473,20 +473,20 @@ java MarkdownDocsDemo
 javadoc -d docs-markdown MarkdownDocsDemo.java
 ```
 
-Kết quả chương trình:
+Program output:
 
 ```text
 Hello, Java 23
 ```
 
-**Không cần `--enable-preview`** cho `///` comments. Điều đó chứng minh tại sao trước khi sao chép một bộ cờ JVM, bạn cần biết **tính năng thuộc trạng thái nào**.
+**No `--enable-preview` is needed** for `///` comments. This proves why, before copying a set of JVM flags, you need to know **the status of each feature**.
 
-## 8. Ranh giới phiên bản trong IDE, build tools và CI
+## 8. Version Boundaries in IDEs, Build Tools, and CI
 
-### 8.1. Có ba nơi thường chọn JDK khác nhau
+### 8.1. Three Places Where Different JDKs Are Often Selected
 
 ```text
-               Source Java 23 preview
+               Java 23 preview source
                         |
                 [build tool / IDE]
                  compiler JDK ?  <--- version = 23?
@@ -504,67 +504,67 @@ Hello, Java 23
                  --enable-preview ?
 ```
 
-Ngay cả khi IDE đã chọn **Project SDK 23**, một Gradle daemon, Maven runner hoặc terminal ngoài IDE có thể sử dụng JDK khác. **Tất cả các tiến trình sinh/đọc preview classfiles** phải được xem xét riêng: compile, unit tests, integration tests, Javadoc, app launch, profiler/agent nếu nó load classes trong JVM.
+Even when an IDE sets **Project SDK 23**, a Gradle daemon, Maven runner, or external terminal may use another JDK. **Every process that produces or loads preview class files** must be checked individually: compile, unit tests, integration tests, Javadoc, app launch, and any profiler/agent loading classes in the JVM.
 
-### 8.2. Cấu hình ở cấp trách nhiệm, không chỉ một flag chung
+### 8.2. Configure at Each Responsibility Boundary, Not Just One Global Flag
 
-| Thành phần | Điều phải cấu hình | Điều nên kiểm |
+| Component | What Must Be Configured | What to Verify |
 | --- | --- | --- |
-| **Compiler/Javac** | Toolchain **JDK 23**, `--enable-preview --release 23` | `javac --version`, warning preview |
-| **Test JVM** | Runtime **JDK 23**, `--enable-preview` | Test class có minor 65535 load được |
-| **JavaExec/application** | Runtime **JDK 23**, `--enable-preview` | Startup không lỗi preview-disabled |
-| **IDE Run/Debug** | JDK 23, VM option `--enable-preview` | IDE không dùng JDK 25 trong khi output là 67.65535 |
-| **Source-file mode** | Java launcher JDK 23, `--enable-preview --source 23` | Hành vi source-file đúng như javac+java |
-| **JShell** | JShell JDK 23 + `--enable-preview` | Snippet preview được compiler 23 chấp nhận |
-| **Javadoc** | Javadoc JDK 23 + `--enable-preview --source 23` | Docs được tạo, không nhầm với compiler output |
-| **Môi trường production mới** | Toolchain/JDK hỗ trợ + **API đã final** | Không vận chuyển class 67.65535 sang JVM 25+ |
+| **Compiler/Javac** | **JDK 23** toolchain, `--enable-preview --release 23` | `javac --version`, preview warning |
+| **Test JVM** | **JDK 23** runtime, `--enable-preview` | Test classes with minor 65535 load properly |
+| **JavaExec/application** | **JDK 23** runtime, `--enable-preview` | Startup succeeds without preview-disabled error |
+| **IDE Run/Debug** | JDK 23, VM option `--enable-preview` | IDE does not run JDK 25 against 67.65535 output |
+| **Source-file mode** | JDK 23 `java` launcher, `--enable-preview --source 23` | Source-file behavior matches javac+java |
+| **JShell** | JDK 23 JShell + `--enable-preview` | Preview snippet accepted by compiler 23 |
+| **Javadoc** | JDK 23 Javadoc + `--enable-preview --source 23` | Docs generated; not confused with compiler output |
+| **New production environment** | Supported JDK/toolchain + **finalized APIs** | Never ship 67.65535 classes to a JVM 25+ runtime |
 
-**Gradle/Maven:** dự án có thể dùng Java Toolchains/Compiler Plugin để chọn `languageVersion/release = 23`, thêm preview compiler arguments vào **compile tasks** và VM flag `--enable-preview` vào **test/run tasks**. Tuy nhiên **DSL và plugin versions thay đổi**, nên áp dụng theo tài liệu chính thức của **đúng phiên bản plugin bạn đang dùng**. Một thiết lập **`sourceCompatibility = 23` đơn độc không tự bật preview**, còn đặt `argLine=--enable-preview` cho tests **không khiến compiler hỗ trợ cú pháp preview**.
+**Gradle/Maven:** projects can use Java Toolchains / Compiler Plugin to choose `languageVersion/release = 23`, add preview compiler arguments to **compile tasks**, and add VM flag `--enable-preview` to **test/run tasks**. Because **DSL and plugin versions change**, consult the official documentation of the **exact plugin version you are using**. Setting **`sourceCompatibility = 23` alone does not enable preview**, and adding `argLine=--enable-preview` for tests **does not make the compiler accept preview syntax**.
 
-### 8.3. CI: tách lane “tái hiện Java 23” với lane “hiện đại hóa”
+### 8.3. CI: Separate the "Java 23 Reproduction" Lane from the "Modernization" Lane
 
-Một ma trận CI dễ kiểm soát:
+An easy-to-audit CI matrix:
 
-| Lane | Compiler/runtime | Nguồn và flags | Mục tiêu |
+| Lane | Compiler/runtime | Sources and flags | Goal |
 | --- | --- | --- | --- |
-| **Historical preview lab** | **JDK 23** / JDK 23 | `--enable-preview --release 23` + runtime `--enable-preview` | Kiểm thử tái hiện chính xác ví dụ Java 23 |
-| **Migration review** | JDK 25+ | Sửa source theo các API đã final | Tìm chỗ code preview cũ không còn đúng |
-| **Modern stable build** | Một JDK **được hỗ trợ** | `--release` mục tiêu + **không preview** khi dùng `import module` final | Tạo artifact có thể triển khai lâu dài |
-| **Future compatibility** | Các JDK mới được chấp thuận | Compile/run/test từng phiên bản và dependency | Phát hiện API đã đổi, preview bị rút hoặc toolchain mismatch |
+| **Historical preview lab** | **JDK 23** / JDK 23 | `--enable-preview --release 23` + runtime `--enable-preview` | Accurately test reproducing Java 23 examples |
+| **Migration review** | JDK 25+ | Update sources to finalized APIs | Catch old preview code that no longer fits |
+| **Modern stable build** | A **supported JDK** | Target `--release` + **no preview** when using final `import module` | Produce long-term deployable artifacts |
+| **Future compatibility** | Approved newer JDKs | Compile/run/test each version and dependency | Detect API changes, withdrawn previews, or toolchain mismatches |
 
-**Không chạy lane Java 23 preview trên agent JDK 25 chỉ bằng cách đổi một số trong `--release`.** Thất bại ở đây là **đúng thiết kế JEP 12 và JVMS**, không phải lỗi phiên bản Gradle/Maven.
+**Do not run a Java 23 preview lane on a JDK 25 agent by changing a number in `--release`.** Failure there is **by design in JEP 12 and the JVMS**, not a Gradle/Maven bug.
 
-## 9. Chẩn đoán lỗi preview theo triệu chứng
+## 9. Diagnosing Preview Errors by Symptom
 
-### 9.1. Không bật preview ở compiler
+### 9.1. Preview Not Enabled in the Compiler
 
-Dấu hiệu có thể gặp:
+Typical message:
 
 ```text
 error: ... is a preview feature and is disabled by default
 error: use --enable-preview to enable ...
 ```
 
-**Nguyên nhân:** source sử dụng cú pháp/API preview của bản compiler hiện hành nhưng compiler chạy ở chế độ chuẩn.
+**Cause:** source uses preview syntax/API of the current compiler release while the compiler is running in standard mode.
 
-**Hướng xử lý:** xác minh tính năng thật sự là preview ở **release nào**, xác minh `javac --version`, sau đó truyền **`--enable-preview --release <same-release>`**. Nếu tính năng đã **final**, ưu tiên **nâng source/build target** phù hợp thay vì kéo dài sử dụng preview cũ.
+**Resolution:** verify **which release** the feature is preview in, verify `javac --version`, then pass **`--enable-preview --release <same-release>`**. If the feature is already **final**, prefer **raising the source/build target** rather than prolonging old preview usage.
 
-### 9.2. `--enable-preview` kết hợp sai `--release`
+### 9.2. `--enable-preview` Combined with the Wrong `--release`
 
-Lỗi dạng:
+Error looks like:
 
 ```text
 error: invalid source release ... with --enable-preview
        (preview language features are only supported for release ...)
 ```
 
-**Nguyên nhân:** dùng `javac` của **JDK N mới** nhưng yêu cầu **preview của release khác**. Thậm chí khi compiler còn hỗ trợ `--release 23` để biên dịch **Java 23 standard**, nó **không** hỗ trợ `--enable-preview --release 23` nếu chính compiler là JDK 25.
+**Cause:** running a newer **JDK N** `javac` while requesting **another release's preview**. Even when a compiler still supports `--release 23` for **standard Java 23**, it **does not** support `--enable-preview --release 23` if the compiler itself is JDK 25.
 
-**Hướng xử lý:** chọn **toolchain JDK 23** cho bài Java 23 preview; hoặc **di trú mã** rồi biên dịch không preview bằng JDK đã chuẩn hóa feature.
+**Resolution:** choose a **JDK 23 toolchain** for the Java 23 preview lab, or **migrate the code** and compile without preview on a JDK where the feature is standard.
 
-### 9.3. Compiler đúng bản nhưng JVM thiếu `--enable-preview`
+### 9.3. Right Compiler Version, but JVM Missing `--enable-preview`
 
-Lỗi thường có dạng:
+Typical error:
 
 ```text
 java.lang.UnsupportedClassVersionError:
@@ -572,110 +572,110 @@ java.lang.UnsupportedClassVersionError:
   (class file version 67.65535).
 ```
 
-**Nguyên nhân:** runtime JDK 23 gặp class gắn marker preview **67.65535**, nhưng không bật preview.
+**Cause:** a JDK 23 runtime encountered a class marked **67.65535** for preview, without preview enabled.
 
-**Hướng xử lý:** thêm `--enable-preview` vào **JVM process chạy class đó** — có thể là unit test, application launcher hoặc service, không phải chỉ đặt ở compile task.
+**Resolution:** add `--enable-preview` to the **JVM process running that class**—whether unit tests, application launcher, or service, not just the compile task.
 
-### 9.4. JVM khác bản phát hành
+### 9.4. Wrong JVM Release
 
-Dấu hiệu có thể là `UnsupportedClassVersionError` kèm nội dung kiểu:
+Symptom may be `UnsupportedClassVersionError` with a message like:
 
 ```text
 Preview features are not supported for class file version 67.65535.
 ... recognizes preview features for class file version 69.65535.
 ```
 
-**Nguyên nhân:** preview class file **Java 23** được đưa vào JVM **Java 25**. JVM không cho load class preview của release khác. Đặt `--enable-preview` trên Java 25 **không thể chuyển marker 67.65535 thành 69.65535**.
+**Cause:** a **Java 23** preview class file was passed to a **Java 25** JVM. The JVM refuses to load preview classes from another release. Passing `--enable-preview` on Java 25 **cannot convert marker 67.65535 into 69.65535**.
 
-**Hướng xử lý:** biên dịch lại từ source với cú pháp/JDK đích mới, kiểm tra source compatibility và dependencies. **Không sửa byte header** để “qua mặt” loader.
+**Resolution:** recompile from source against the target JDK's syntax/APIs, verifying source compatibility and dependencies. **Never edit header bytes** to bypass the loader.
 
-### 9.5. JVM quá cũ so với class thường
+### 9.5. JVM Too Old for a Standard Class
 
-Ví dụ:
+Example:
 
 ```text
 class file version 69.0
-runtime chỉ hỗ trợ đến version 67.0
+runtime only supports up to version 67.0
 ```
 
-**Nguyên nhân:** build bằng target Java 25 nhưng chạy trên runtime Java 23 — lỗi **class version quá mới**, **không nhất thiết liên quan preview**.
+**Cause:** built targeting Java 25 and executed on a Java 23 runtime—a **bytecode too new** error, **not necessarily related to preview**.
 
-**Hướng xử lý:** dùng JDK runtime phù hợp hoặc compile lại theo `--release 23` **chỉ với source/APIs chuẩn Java 23**. Không thể ép Java 25 feature/APIs mới xuống Java 23 chỉ bằng `--target`.
+**Resolution:** use a matching JDK runtime or recompile with `--release 23` **only when using standard Java 23 sources/APIs**. You cannot force new Java 25 features/APIs onto Java 23 with `--target`.
 
-### 9.6. `ClassNotFoundException` hoặc `Could not find or load main class`
+### 9.6. `ClassNotFoundException` or `Could not find or load main class`
 
-Đây thường là **classpath/module-path/output directory** sai:
+This is usually a wrong **classpath, module-path, or output directory**:
 
 ```bash
-# Nếu biên dịch ra -d out23:
+# If compiled with -d out23:
 java --enable-preview -cp out23 ModuleImportDemo
 ```
 
-Nếu class có package `demo` thì tên chạy phải là `demo.ModuleImportDemo` và classpath root là thư mục **cha của `demo/`**. **Không** dùng cờ `--enable-preview` để sửa lỗi không tìm thấy class.
+If a class belongs to package `demo`, run it as `demo.ModuleImportDemo` with the classpath root pointing to the **parent directory of `demo/`**. **Do not** add `--enable-preview` to fix a missing-class error.
 
-### 9.7. IDE chạy được nhưng test runner thất bại
+### 9.7. IDE Runs Fine While Test Runner Fails
 
-Có thể IDE dùng `javac 23` và `java 23`, trong khi Maven/Gradle test JVM thực tế là `java 25` hoặc thiếu `--enable-preview`. Kiểm tra:
+The IDE may use `javac 23` and `java 23` while the Maven/Gradle test JVM actually runs `java 25` or omits `--enable-preview`. Check:
 
-- Toolchain nào tạo **class file**? `javac --version`.
-- Class version thật? `javap -verbose`.
-- Test runner dùng VM nào? Log startup version + VM args.
-- Runtime có nhận `--enable-preview` không?
-- Build cache có đang tái sử dụng class preview của release cũ không?
+- Which toolchain produced the **class file**? `javac --version`.
+- Actual class version? `javap -verbose`.
+- Which VM does the test runner use? Log startup version + VM args.
+- Did the runtime receive `--enable-preview`?
+- Is a build cache reusing preview classes from an earlier release?
 
-**Không sửa bằng xóa toàn bộ repository hoặc đổi `PATH` toàn hệ thống**. Thay đúng build output và toolchain lỗi.
+**Do not fix by wiping the entire repository or changing system-wide `PATH`**. Replace only the stale build output and fix the misconfigured toolchain.
 
-## 10. Test tự động: điều kiện dương và âm
+## 10. Automated Tests: Positive and Negative Cases
 
-### 10.1. Test case cho Java 23 preview
+### 10.1. Test Cases for Java 23 Preview
 
-| ID | Thao tác | Kết quả mong đợi |
+| ID | Action | Expected Outcome |
 | --- | --- | --- |
-| **P01** | `java --version` và `javac --version` đều là 23 | Môi trường hợp lệ |
-| **P02** | Biên dịch `ModuleImportDemo.java` bằng `javac --enable-preview --release 23` | Compile thành công, có thể có preview warning/note |
-| **P03** | `javap -verbose` kiểm tra output | **major=67, minor=65535** |
-| **P04** | Chạy bằng `java --enable-preview` của JDK23 | In `JAVA 23 PREVIEW` |
-| **P05** | Biên dịch JDK23 nhưng không bật preview | **Bị từ chối** |
-| **P06** | Chạy class 67.65535 trên JDK23 không bật preview | **Bị từ chối** |
-| **P07** | Chạy class 67.65535 trên JVM JDK25 kể cả bật preview | **Bị từ chối do release mismatch** |
-| **P08** | Dùng `java --enable-preview --source 23 ModuleImportDemo.java` trên JDK23 | In `JAVA 23 PREVIEW` |
-| **P09** | Dùng `jshell --enable-preview` trên JDK23 | Snippet `import module java.base` hoạt động |
+| **P01** | Both `java --version` and `javac --version` are 23 | Valid environment |
+| **P02** | Compile `ModuleImportDemo.java` with `javac --enable-preview --release 23` | Compiles cleanly, possibly with preview warning/note |
+| **P03** | Inspect output with `javap -verbose` | **major=67, minor=65535** |
+| **P04** | Run with JDK 23 `java --enable-preview` | Prints `JAVA 23 PREVIEW` |
+| **P05** | Compile on JDK 23 without preview | **Rejected** |
+| **P06** | Run class 67.65535 on JDK 23 without preview | **Rejected** |
+| **P07** | Run class 67.65535 on JDK 25 JVM even with preview enabled | **Rejected due to release mismatch** |
+| **P08** | Run `java --enable-preview --source 23 ModuleImportDemo.java` on JDK 23 | Prints `JAVA 23 PREVIEW` |
+| **P09** | Run `jshell --enable-preview` on JDK 23 | `import module java.base` snippet works |
 
-Trong pipeline, phép thử âm **cần thành công khi lệnh mục tiêu thất bại đúng lý do**. Đừng đánh dấu `FAIL` của `P05` hoặc `P06` là lỗi CI toàn bộ nếu đó là **hành vi được thiết kế để chứng minh**.
+In a pipeline, negative tests **should pass when the target command fails for the expected reason**. Do not mark `P05` or `P06` as overall CI `FAIL` when they verify **behavior designed to be rejected**.
 
-### 10.2. Test case khi chuyển sang JDK 25+
+### 10.2. Test Cases When Moving to JDK 25+
 
-| ID | Thao tác | Kết quả mong đợi |
+| ID | Action | Expected Outcome |
 | --- | --- | --- |
-| **M01** | Biên dịch lại `ModuleImportDemo.java` bằng `javac --release 25` | PASS **không** cần preview |
-| **M02** | Chạy bằng `java` JDK25 | PASS và in `JAVA 23 PREVIEW` |
-| **M03** | `javap -verbose` xem bản mới | Major **69**, minor **0** nếu không dùng preview nào khác |
-| **M04** | Biên dịch/chạy `MarkdownDocsDemo.java` với `javac --release 23` ở JDK25 | `///` docs vẫn là cú pháp hợp lệ của Java23 (không cần preview) |
-| **M05** | Xóa mọi `--enable-preview` khỏi chương trình chỉ dùng module import đã final | Không phát sinh lỗi preview-disabled |
-| **M06** | Chạy regression tests + external dependencies | Không còn lệ thuộc vào APIs/semantics preview của bản cũ |
+| **M01** | Recompile `ModuleImportDemo.java` with `javac --release 25` | PASS **without** preview |
+| **M02** | Run with JDK 25 `java` | PASS and prints `JAVA 23 PREVIEW` |
+| **M03** | Check new class with `javap -verbose` | Major **69**, minor **0** if no other preview is used |
+| **M04** | Compile/run `MarkdownDocsDemo.java` with `javac --release 23` on JDK 25 | `///` docs remain valid Java 23 syntax (no preview needed) |
+| **M05** | Remove all `--enable-preview` flags from code using only finalized module imports | No preview-disabled errors occur |
+| **M06** | Run regression tests + external dependencies | No remaining dependence on old preview APIs/semantics |
 
-**M04 có điều kiện:** compiler JDK25 phải vẫn hỗ trợ source target Java23 (JDK25 hiện hỗ trợ); khi các compiler mới hơn giảm thời gian giữ các bản `--release` cũ, kiểm tra `javac --help` và dùng toolchain thích hợp. Không coi một target cũ sẽ còn mãi trong mọi JDK tương lai.
+**Condition on M04:** the JDK 25 compiler must still support Java 23 source target (JDK 25 does); as future compilers drop support for older `--release` targets, verify `javac --help` and choose an appropriate toolchain. Do not assume an old target stays supported indefinitely in future JDKs.
 
-### 10.3. Kiểm tra output class version một cách có chủ đích
+### 10.3. Verifying Output Class Versions Deliberately
 
-Nếu bạn muốn CI xác nhận class không còn preview marker, nên kiểm tra **cả major và minor**:
+If you want CI to verify classes no longer carry preview markers, check **both major and minor**:
 
 ```bash
 javap -verbose -classpath out25 ModuleImportDemo
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $details = javap -verbose -classpath out25 ModuleImportDemo
 $details | Select-String 'major version','minor version'
 ```
 
-Đừng chỉ kiểm tra tên `.jar` hoặc manifest `Implementation-Version` rồi suy ra bytecode bên trong tương thích. Một JAR có thể chứa class files từ nhiều nguồn; multi-release JAR có các lớp dưới `META-INF/versions/`. Với sản phẩm thật, cần kiểm soát **cả các dependencies** và toolchain sinh từng artifact.
+Do not inspect only a `.jar` filename or manifest `Implementation-Version` and assume internal bytecode matches. A JAR can hold class files from multiple builds; multi-release JARs store classes under `META-INF/versions/`. For real products, verify **dependencies as well** and the toolchain producing each artifact.
 
-### 10.4. Kiểm thử source ổn định không sử dụng preview
+### 10.4. Testing Stable Sources Without Preview
 
-Nếu hệ thống vẫn cần target **Java 23 nhưng không được phép mang preview**, hãy thay cú pháp module import bằng **imports chuẩn lâu đời**:
+If a system must still target **Java 23 without permitting previews**, replace module import syntax with **long-standing standard imports**:
 
 ```java
 import java.util.List;
@@ -692,226 +692,226 @@ public class StableImportDemo {
 }
 ```
 
-Trên JDK23 hoặc compiler hỗ trợ `--release 23`:
+On JDK 23 or a compiler supporting `--release 23`:
 
 ```bash
 javac --release 23 -d out-stable StableImportDemo.java
 java -cp out-stable StableImportDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 JAVA 23 STABLE
 ```
 
-Output **67.0** (không preview) thường chạy trên JVM mới hơn khi dependencies còn tương thích. Với Java 23 runtime, không cần `--enable-preview` cho chương trình này.
+The **67.0** output (no preview) normally runs on newer JVMs when dependencies remain compatible. On a Java 23 runtime, this program requires no `--enable-preview`.
 
-**Cách học bền vững:** nắm vững ý nghĩa preview marker và compiler/runtime flags, sau đó **ưu tiên mã chuẩn** khi làm phần mềm mới. Đây là kiến thức vẫn đúng trên các bản JDK hiện tại và hữu ích khi tính năng preview sau này được chuẩn hóa.
+**Sustainable learning habit:** understand preview markers and compiler/runtime flags, then **prefer standard code** in new software. That knowledge remains valid on current JDKs and serves well as preview features mature into final ones.
 
-## 11. Những giới hạn quan trọng khi nâng cấp
+## 11. Important Limitations When Upgrading
 
-### 11.1. Nâng JDK không chỉ đổi số ở compiler flags
+### 11.1. Upgrading a JDK Is Not Just Changing Numbers in Compiler Flags
 
-Java 23 preview có thể thay đổi **tên API, kiểu dữ liệu, cú pháp, điều kiện type checking hoặc hàm tiện ích** trong bản chuẩn hóa:
+A Java 23 preview may change **API names, types, syntax, type-checking conditions, or utility methods** upon standardization:
 
-- **Module import**: JEP 476 Java 23 preview → JEP 511 Java 25 final; ví dụ hiện tại có thể biên dịch lại trực tiếp.
-- **Compact source files/instance main**: Java 23 JEP 477 preview có cơ chế `java.io.IO` và import ngầm khác cách chuẩn hóa Java 25 JEP 512, nên **không copy ví dụ `println(...)` cũ vào code mới mà bỏ qua thay đổi**.
-- **Flexible constructor bodies**: JEP 482 Java 23 preview → JEP 513 Java 25 final; đọc restrictions của phiên bản đích.
-- **Class-File API**: JEP 466 Java 23 preview → JEP 484 Java 24 final; những API signatures trong preview có thể khác bản chuẩn.
-- **Stream Gatherers**: JEP 473 Java 23 preview → JEP 485 Java 24 final; mã cũ cần được thử với JDK đích.
-- **Scoped Values**: JEP 481 Java 23 preview → JEP 506 Java 25 final; mô hình API đã trải qua điều chỉnh.
+- **Module import**: JEP 476 Java 23 preview → JEP 511 Java 25 final; this example recompiles directly.
+- **Compact source files/instance main**: Java 23 JEP 477 preview had `java.io.IO` and implicit import mechanisms differing from Java 25 JEP 512 final, so **do not copy old `println(...)` snippets into new code ignoring those changes**.
+- **Flexible constructor bodies**: JEP 482 Java 23 preview → JEP 513 Java 25 final; review the target release's restrictions.
+- **Class-File API**: JEP 466 Java 23 preview → JEP 484 Java 24 final; preview API signatures may differ from the final API.
+- **Stream Gatherers**: JEP 473 Java 23 preview → JEP 485 Java 24 final; test legacy snippets on the target JDK.
+- **Scoped Values**: JEP 481 Java 23 preview → JEP 506 Java 25 final; the API model underwent adjustments.
 
-**Không có lời hứa tương thích source/binary giữa preview của Java 23 và Java 25**. Cách nâng đúng là đọc release notes/JEP tương ứng, cập nhật source, build bằng compiler mới và chạy tests trên JVM mới.
+**There is no guarantee of source or binary compatibility between a Java 23 preview and Java 25.** The right upgrade path is reading the corresponding release notes/JEPs, updating source, building with the newer compiler, and running tests on the newer JVM.
 
-### 11.2. Không phụ thuộc vào preview đã có kế hoạch rút lại
+### 11.2. Do Not Rely on Previews Planned for Withdrawal
 
-Ngày **09/11/2026**, nhóm OpenJDK Amber thông báo **dự định ngừng phát triển primitive types in patterns, `instanceof` và `switch`**, gắn với các JEP 455/488/507/530/532, và **dự kiến loại khỏi JDK 28**. Cơ chế **Constant Patterns** được nghiên cứu theo hướng khác, nhưng tại thời điểm bài này không phải một API thay thế đã final.
+On **09/11/2026**, the OpenJDK Amber group announced plans to **discontinue development of primitive types in patterns, `instanceof`, and `switch`**, associated with JEPs 455/488/507/530/532, and **intends to remove them from JDK 28**. **Constant Patterns** are being explored as a different direction, though at the time of writing they are not a finalized replacement API.
 
-Vì vậy:
+Therefore:
 
-- Với code production mới, **không phụ thuộc JEP 455** như một tính năng ổn định lâu dài.
-- Với code có sẵn, lưu lại test cases và chuẩn bị **di trú lại type checks/switch** bằng cú pháp chuẩn hiện hành nếu cần.
-- Không giả định `--enable-preview` ở JDK 28 sẽ tiếp tục bật primitive patterns.
-- Khi nâng tới bản JDK sau, kiểm tra **JEP/changelog thực tế** thay vì xem kế hoạch như một release note đã phát hành.
+- In new production code, **do not depend on JEP 455** as a durable feature.
+- In existing code, preserve test cases and plan to **migrate type checks and switches** back to standard syntax when necessary.
+- Do not assume `--enable-preview` in JDK 28 will keep enabling primitive patterns.
+- When moving to future JDKs, consult the **actual JEP/changelog** rather than treating an announced plan as an already-shipped release note.
 
-Thông tin này minh họa rõ **preview có thể bị rút**, điều mà đặc tả **JEP 12 — Preview Features** đã cho phép từ đầu.
+This clearly illustrates **that a preview can be withdrawn**, as **JEP 12 — Preview Features** has always allowed.
 
-### 11.3. Không dùng `--enable-preview` như security boundary
+### 11.3. Never Use `--enable-preview` as a Security Boundary
 
-`--enable-preview` chỉ cho phép dùng các preview features tương ứng. Nó **không**:
+`--enable-preview` only permits using the corresponding preview features. It does **not**:
 
-- Cho phép truy cập mọi internal JDK packages.
-- Bật `native access` cho các phương thức JNI/FFM restricted.
-- Tạo sandbox an toàn để chạy code tải từ Internet.
-- Làm cho API mật mã/thuật toán provider không hỗ trợ trở nên khả dụng.
-- Sửa lỗi thiếu JAR, thiếu module exports, classpath hoặc dependency.
-- Bảo đảm mọi preview feature sẽ được giữ nguyên trên JDK tương lai.
+- Grant access to internal JDK packages.
+- Enable `native access` for restricted JNI/FFM methods.
+- Create a safe sandbox for executing code downloaded from the Internet.
+- Make unsupported cryptographic APIs/algorithms available.
+- Fix missing JARs, missing module exports, classpath issues, or missing dependencies.
+- Guarantee any preview feature will survive into future JDKs.
 
-Trong phần mềm thật, vẫn cần các cơ chế **authorization, OS process isolation, dependency validation, testing và compatibility checks** riêng.
+Real software still requires separate **authorization, OS process isolation, dependency validation, testing, and compatibility checks**.
 
-## 12. Bộ câu hỏi thực hành và đáp án
+## 12. Practice Questions and Answers
 
-### Bài 1 — Xác định toolchain
+### Question 1 — Identifying the Toolchain
 
-Bạn chạy `javac --version` thấy **25.0.1**, còn `java --version` thấy **23.0.x**. Có nên dùng `javac --enable-preview --release 23` để biên dịch tính năng Java 23 preview?
+You run `javac --version` and see **25.0.1**, while `java --version` shows **23.0.x**. Should you use `javac --enable-preview --release 23` to compile a Java 23 preview feature?
 
-**Đáp án:** không; compiler **JDK 25 không hỗ trợ preview Java 23**. Chọn lại compiler JDK23 hoặc nâng cấp source để dùng tính năng đã final trên JDK25.
+**Answer:** no; the **JDK 25 compiler does not support Java 23 previews**. Either switch to a JDK 23 compiler or upgrade the source to use the feature finalized in JDK 25.
 
-### Bài 2 — Vì sao cần hai lần bật preview?
+### Question 2 — Why Enable Preview Twice?
 
-Đã biên dịch thành công trên JDK23 với `--enable-preview`, nhưng chạy `java -cp out23 ModuleImportDemo` bị lỗi. Vì sao?
+Compilation succeeded on JDK 23 with `--enable-preview`, yet running `java -cp out23 ModuleImportDemo` fails. Why?
 
-**Đáp án:** runtime là JVM khác process; class mang marker **67.65535** nên JVM23 cũng cần `--enable-preview` lúc load.
+**Answer:** the runtime is a separate JVM process; the class carries marker **67.65535**, so JVM 23 also requires `--enable-preview` at load time.
 
-### Bài 3 — Đổi JVM nhưng giữ class cũ
+### Question 3 — Changing the JVM While Keeping the Old Class
 
-`ModuleImportDemo.class` là **67.65535**. Bạn copy sang server JDK25 và bật `java --enable-preview`. Chạy được không?
+`ModuleImportDemo.class` is **67.65535**. You copy it to a JDK 25 server and pass `java --enable-preview`. Will it run?
 
-**Đáp án:** không; JVM25 không load preview classfile gắn Java23. **Biên dịch lại source** trên JDK25 với `--release 25`, không preview cho `import module` đã final.
+**Answer:** no; JVM 25 refuses to load preview class files tied to Java 23. **Recompile the source** on JDK 25 with `--release 25`, without preview for finalized `import module`.
 
-### Bài 4 — So sánh `--release` và `--source`
+### Question 4 — Comparing `--release` and `--source`
 
-Tại sao `javac --enable-preview --release 23` nên được ưu tiên hơn `-source 23` khi tạo artifact thực hành có target Java23?
+Why should `javac --enable-preview --release 23` be preferred over `-source 23` when building a practice artifact targeting Java 23?
 
-**Đáp án:** `--release` kiểm soát **source level, bytecode target và Java SE API availability**; `-source` chủ yếu quy định cú pháp và có thể cần cấu hình tương thích thêm. Dù vậy, `--release` cũng không bảo đảm mọi dependency bên ngoài Java SE tương thích.
+**Answer:** `--release` enforces **source level, bytecode target, and Java SE API availability**; `-source` primarily controls syntax and may require extra compatibility setup. Even so, `--release` does not verify third-party dependencies outside Java SE.
 
-### Bài 5 — Tính năng đã final
+### Question 5 — Finalized Feature
 
-JDK25 có cần `--enable-preview` để biên dịch `import module java.base;` không?
+Does JDK 25 need `--enable-preview` to compile `import module java.base;`?
 
-**Đáp án:** không; JEP 511 đã chuẩn hóa từ Java25. Nếu class còn marker 67.65535 thì đó là **artifact cũ**, hãy biên dịch lại.
+**Answer:** no; JEP 511 standardized it in Java 25. If a class file still carries marker 67.65535, it is a **stale artifact**—recompile it.
 
-### Bài 6 — Markdown Javadoc
+### Question 6 — Markdown Javadoc
 
-Vì sao `///` documentation comments trong Java23 không cần preview flags, dù được giới thiệu cùng thời kỳ nhiều preview features?
+Why do `///` documentation comments in Java 23 not require preview flags, even though they shipped alongside many preview features?
 
-**Đáp án:** **JEP 467 là tính năng đã chuẩn hóa trong Java 23**. Thời điểm ra mắt và trạng thái preview là hai thuộc tính khác nhau.
+**Answer:** **JEP 467 was delivered as a standard feature in Java 23**. Release date and preview status are two independent properties.
 
-### Bài 7 — Source-file mode
+### Question 7 — Source-File Mode
 
-Lệnh `java --enable-preview --source 23 ModuleImportDemo.java` và `javac -d out23 ...` khác nhau về output và ứng dụng nào phù hợp?
+How do `java --enable-preview --source 23 ModuleImportDemo.java` and `javac -d out23 ...` differ in output and appropriate use cases?
 
-**Đáp án:** source-file mode biên dịch trong bộ nhớ để chạy nhanh; `javac -d` tạo class files kiểm tra/đóng gói được, phù hợp CI/artifact. Cả hai vẫn cần **JDK23** nếu source dùng **preview của JDK23**.
+**Answer:** source-file mode compiles in memory for quick runs; `javac -d` writes inspectable/packageable class files suited to CI and artifacts. Both still require **JDK 23** when the source uses a **JDK 23 preview**.
 
-### Bài 8 — Đọc thông báo lỗi
+### Question 8 — Reading Error Messages
 
-Bạn thấy `UnsupportedClassVersionError` có nội dung **class file version 67.65535**. Ba câu cần hỏi trước khi sửa là gì?
+You encounter `UnsupportedClassVersionError` mentioning **class file version 67.65535**. What three questions should you ask before fixing it?
 
-**Gợi ý:** JVM hiện chạy phiên bản nào? JVM có bật preview chưa? Class có được build từ **JDK23 preview** và còn phù hợp source/runtime hiện tại không?
+**Hint:** Which JVM version is running? Does that JVM have preview enabled? Was the class built with a **JDK 23 preview**, and does it still fit the current source/runtime?
 
-### Bài 9 — Chọn công nghệ có giá trị dài hạn
+### Question 9 — Choosing Long-Term Technology
 
-Trong một dự án mới cuối năm 2026, nên chọn **module imports Java25 final**, **Markdown Javadoc Java23 standard**, hay **primitive types in patterns Java27 preview** cho code nền tảng ổn định?
+In a new project in late 2026, should you pick **Java 25 final module imports**, **Java 23 standard Markdown Javadoc**, or **Java 27 preview primitive types in patterns** for stable core code?
 
-**Đáp án:** ưu tiên hai tính năng **đã final** nếu phù hợp; không phụ thuộc primitive patterns vì OpenJDK đã **thông báo kế hoạch rút khỏi JDK28**.
+**Answer:** prefer the two **finalized** features where appropriate; avoid depending on primitive patterns because OpenJDK has **announced plans to withdraw them from JDK 28**.
 
-### Bài 10 — Thiết kế CI migration
+### Question 10 — Designing a Migration CI
 
-Hãy vẽ pipeline gồm **historical lane** (JDK23 có preview), **modern lane** (JDK25+ không preview cho feature đã final) và **negative tests**. Mỗi lane phải ghi rõ compiler/runtime, flags, expected class version và lý do một lỗi được coi là PASS hay FAIL.
+Sketch a pipeline with a **historical lane** (JDK 23 with preview), a **modern lane** (JDK 25+ without preview for finalized features), and **negative tests**. For each lane, specify compiler/runtime, flags, expected class version, and why a failure counts as PASS or FAIL.
 
-**Gợi ý:** dùng bảng P01–P09 và M01–M06, kiểm `javap`, không trộn cache và không dùng JDK25 compiler để giả lập JDK23 preview.
+**Hint:** use tables P01–P09 and M01–M06, check with `javap`, never mix caches, and never use a JDK 25 compiler to emulate a JDK 23 preview.
 
-## 13. Quy trình nâng mã preview sang JDK được hỗ trợ
+## 13. Process for Upgrading Preview Code to a Supported JDK
 
-Khi kế thừa một repository có Java 23 preview, **đừng bắt đầu bằng cách thêm `--enable-preview` vào mọi nơi**. Hãy kiểm kê để biết **tính năng nào thực sự được sử dụng** và trạng thái của nó trong bản JDK đang chọn.
+When inheriting a repository containing Java 23 preview code, **do not start by adding `--enable-preview` everywhere**. Audit it first to see **which features are actually used** and their status on the target JDK.
 
-### Bước 1 — Kiểm kê compiler và các tệp artifact
+### Step 1 — Audit Compiler and Artifacts
 
-Thu thập:
+Collect:
 
 - `java --version`, `javac --version`, `JAVA_HOME`, IDE SDK, test runner JVM.
-- `--release`, `--source` và flags preview ở compile/test/run tasks.
-- Class-file **major/minor** trong build output và dependencies quan trọng.
-- Các lỗi runtime và các bản JDK mà người dùng cuối cần hỗ trợ.
+- `--release`, `--source`, and preview flags in compile/test/run tasks.
+- Class-file **major/minor** versions in build outputs and key dependencies.
+- Runtime failures and the JDK versions end users must support.
 
-**Không kết luận toàn bộ artifact là preview chỉ vì startup script có `--enable-preview`.** Có thể flag đã được để lại sau khi tính năng final. Ngược lại, một JAR có thể chứa class 67.65535 dù script chạy đã xóa flag.
+**Do not assume an artifact uses preview just because a startup script passes `--enable-preview`.** The flag might be leftover after a feature became final. Conversely, a JAR may hold 67.65535 classes even after a run script drops the flag.
 
-### Bước 2 — Đối chiếu JEP và trạng thái trên JDK đích
+### Step 2 — Check JEPs and Status on the Target JDK
 
-| Nếu repository dùng... | Cần làm |
+| If the repository uses... | What to do |
 | --- | --- |
-| `import module java.base;` | Trên **JDK 25+**, dùng cú pháp final, biên dịch lại không preview |
-| `///` Javadoc Markdown | Đây đã là Java 23 standard; không cần chuyển về Javadoc comment cũ |
-| Implicit class/instance main kiểu JEP 477 | Đối chiếu **JEP 512** và thay đổi cú pháp/IO của Java 25 |
-| Constructor statements trước `super(...)` | Đối chiếu **JEP 513** và ràng buộc constructor body mới |
-| `java.lang.classfile` phiên bản preview Java 23 | Chuyển sang API **chuẩn Java 24+** và test lại source/binary |
-| `java.util.stream.Gatherer` Java 23 preview | Dùng API **chuẩn Java 24+** theo JEP 485 |
-| `ScopedValue` preview | Dùng API **chuẩn Java 25+**, cập nhật các lời gọi đã thay đổi |
-| `StructuredTaskScope` Java 23 preview | Xem **JDK hiện hành**; API vẫn preview ở Java 27, không mặc định code cũ còn biên dịch |
-| Primitive patterns Java 23 preview | Không mở rộng phụ thuộc; theo dõi **kế hoạch rút JDK 28** và thiết kế cách thay thế |
+| `import module java.base;` | On **JDK 25+**, use the final syntax and recompile without preview |
+| `///` Markdown Javadoc | Already Java 23 standard; no need to revert to legacy Javadoc comments |
+| Implicit class / instance main per JEP 477 | Check **JEP 512** and Java 25 syntax/IO changes |
+| Statements before `super(...)` in constructors | Check **JEP 513** and updated constructor body rules |
+| Java 23 preview `java.lang.classfile` | Switch to the **Java 24+ standard** API and re-test source/binary |
+| Java 23 preview `java.util.stream.Gatherer` | Use the **Java 24+ standard** API per JEP 485 |
+| Preview `ScopedValue` | Use the **Java 25+ standard** API and update changed calls |
+| Java 23 preview `StructuredTaskScope` | Check the **current JDK**; still preview in Java 27, do not assume old code compiles |
+| Java 23 preview primitive patterns | Do not expand reliance; track the **JDK 28 withdrawal plan** and design alternatives |
 
-### Bước 3 — Sửa source rồi mới bỏ flag preview
+### Step 3 — Update Source Before Removing Preview Flags
 
-Với `ModuleImportDemo`, trên JDK 25+ có thể giữ nguyên source và chạy:
+For `ModuleImportDemo`, on JDK 25+ you can keep the source as-is and run:
 
 ```bash
 javac --release 25 -d out25 ModuleImportDemo.java
 java -cp out25 ModuleImportDemo
 ```
 
-Với feature có **API đổi chữ ký**, cần sửa source trước. Không xóa `--enable-preview` trong CI rồi hy vọng bộ build tự biến preview API thành standard API. Bỏ flag là **hệ quả của việc đã di trú xong**, không phải bản thân thao tác di trú.
+For features with **changed API signatures**, update the source first. Do not strip `--enable-preview` in CI hoping the build turns preview APIs into standard ones. Removing the flag is the **result of completing migration**, not the migration step itself.
 
-### Bước 4 — Cập nhật tests và artifacts
+### Step 4 — Update Tests and Artifacts
 
-1. Tạo **build output mới** tách khỏi `out23`.
-2. Kiểm tra **major/minor** bằng `javap -verbose`.
-3. Chạy unit/integration tests trong đúng JDK đích.
-4. Kiểm tra classpath/module-path và các third-party libraries.
-5. Nếu sản phẩm dùng custom classloaders hoặc instrumentation, kiểm thử loading và bytecode compatibility riêng.
-6. Không tái sử dụng JAR 67.65535 từ cache khi đã chuyển runtime sang JDK 25.
+1. Create a **new build output** separate from `out23`.
+2. Inspect **major/minor** versions with `javap -verbose`.
+3. Run unit/integration tests on the exact target JDK.
+4. Verify classpath/module-path and third-party libraries.
+5. If the product uses custom classloaders or bytecode instrumentation, test classloading and bytecode compatibility explicitly.
+6. Never reuse cached 67.65535 JARs once the runtime moves to JDK 25.
 
-### Bước 5 — Chọn chính sách hỗ trợ lâu dài
+### Step 5 — Choose a Long-Term Support Policy
 
-Theo chính sách của tổ chức, chọn một **JDK được vendor hỗ trợ** để triển khai. Nếu phải giữ một nhánh Java 23 chỉ để kiểm chứng lịch sử, cô lập nó thành một **compatibility/test lane** được định nghĩa rõ và không xem đó là nền tảng bảo mật production.
+Following your organization's policy, choose a **vendor-supported JDK** for deployment. If a Java 23 branch must remain for historical verification, isolate it in a clearly defined **compatibility/test lane** and do not treat it as a secure production platform.
 
-**Không có đảm bảo một preview luôn được chuẩn hóa.** Trường hợp primitive patterns năm 2026 cho thấy tại sao ổn định API cần được xác minh theo **JEP và release notes tại thời điểm triển khai**, chứ không chỉ theo nhãn “đã thử nghiệm vài phiên bản”.
+**There is no guarantee a preview will ever be standardized.** The 2026 primitive patterns situation demonstrates why API stability must be verified against **JEPs and release notes at deployment time**, not merely because a feature "previewed for several releases."
 
-## 14. Checklist cuối trước khi build/run Java 23 preview
+## 14. Final Checklist Before Building/Running Java 23 Previews
 
 ```text
-[ ] Hiểu rõ tính năng đang thử là Java23 preview hay đã standard
-[ ] Chỉ dùng Java23 preview trong bài tái hiện; chọn JDK được hỗ trợ cho dự án mới
-[ ] javac --version là JDK 23
-[ ] java --version là JDK 23
-[ ] JAVA_HOME/PATH và IDE/CI toolchain không bị lẫn JDK
-[ ] javac --enable-preview --release 23 (hoặc -source 23) để compile
-[ ] Nếu dùng javac với --release 23, kiểm tra API availability đúng release
-[ ] javap -verbose cho class dùng preview cho major 67, minor 65535
-[ ] java --enable-preview để load class preview Java23
-[ ] Test JVM, IDE launch, source-file mode và JShell dùng cùng release
-[ ] Không đưa class 67.65535 nguyên trạng lên runtime Java24/25/26/27
-[ ] Có test âm cho thiếu flag compile/runtime và JVM mismatch
-[ ] Không nhầm incubator --add-modules với preview --enable-preview
-[ ] Không đặt preview flags cho Javadoc Markdown JEP467 standard
-[ ] Khi feature đã final, biên dịch lại bằng compiler JDK mục tiêu, bỏ preview
-[ ] Không áp dụng primitive patterns như stable feature mới (kế hoạch rút JDK28)
-[ ] Không trộn output/cache của out23 và out25
-[ ] CI kiểm tra compiler version, runtime version, major/minor và test results
-[ ] Xác minh vendor release notes/JEP khi nâng major JDK
+[ ] Confirmed whether the feature is a Java 23 preview or already standard
+[ ] Using Java 23 preview only for reproduction labs; choosing a supported JDK for new projects
+[ ] javac --version is JDK 23
+[ ] java --version is JDK 23
+[ ] JAVA_HOME/PATH and IDE/CI toolchains do not mix JDKs
+[ ] javac --enable-preview --release 23 (or -source 23) used to compile
+[ ] When passing --release 23 to javac, verified API availability for that release
+[ ] javap -verbose on preview-using classes shows major 67, minor 65535
+[ ] java --enable-preview used to load Java 23 preview classes
+[ ] Test JVM, IDE launch, source-file mode, and JShell use the same release
+[ ] Never ship 67.65535 classes as-is to Java 24/25/26/27 runtimes
+[ ] Negative tests exist for missing compile/runtime flags and JVM mismatch
+[ ] Do not confuse incubator --add-modules with preview --enable-preview
+[ ] Do not pass preview flags for standard JEP 467 Markdown Javadoc
+[ ] Once a feature is final, recompile with target JDK compiler and drop preview
+[ ] Do not adopt primitive patterns as a stable new feature (JDK 28 withdrawal plan)
+[ ] Never mix outputs/caches between out23 and out25
+[ ] CI checks compiler version, runtime version, major/minor, and test results
+[ ] Verify vendor release notes/JEPs when upgrading major JDK versions
 ```
 
-## 15. Tài liệu chính thức và nguồn cập nhật
+## 15. Official References and Updated Sources
 
-- [Oracle JDK 23 — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/23/language/preview-language-and-vm-features.html): quy tắc `javac --enable-preview --release N`, `java --enable-preview`, JShell/Javadoc và khả năng không tương thích giữa releases.
-- [Oracle JDK 23 — `javac` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `--enable-preview` kết hợp `-source`/`--release` và các lựa chọn build.
-- [Oracle JDK 23 — `java` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html): launcher, source-file mode, `--source`, `--enable-preview` và ý nghĩa của classpath.
-- [Oracle JDK 23 — `jshell` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/jshell.html): `--enable-preview` cho snippets của release tương ứng.
-- [Oracle JDK 23 — Java Language Changes](https://docs.oracle.com/en/java/javase/23/language/java-language-changes-release.html): các language previews của Java23 và liên kết tới JEPs.
-- [Oracle JDK 23 — Module Import Declarations](https://docs.oracle.com/en/java/javase/23/language/module-import-declarations.html): ví dụ `import module java.base;` ở Java23 preview.
-- [Oracle JDK 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): những tính năng được chuẩn hóa tới Java25, preview còn có ở Java27.
-- [Oracle JVMS Java SE 23 — `4.1 ClassFile structure`](https://docs.oracle.com/javase/specs/jvms/se23/html/jvms-4.html): class major **67** và quy định minor **65535** cho preview class files.
-- [Oracle JVMS Java SE 27 — `1.5 Preview Features`](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html#jvms-1.5): lý do preview classfile của một release chỉ được load đúng release đó.
-- [OpenJDK JEP 12 — Preview Features](https://openjdk.org/jeps/12): vòng đời preview, có thể final, re-preview hoặc bị rút.
-- [OpenJDK JEP 476 — Module Import Declarations (Preview)](https://openjdk.org/jeps/476): nguồn gốc của ví dụ ở Java23.
-- [OpenJDK JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): trạng thái **final Java25** của module imports.
-- [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): tính năng **standard Java23**, không cần preview.
-- [OpenJDK JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): trạng thái Java25 final và các thay đổi so với JEP477.
-- [OpenJDK JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): Java25 final cho hướng constructor bodies.
-- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484) và [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): hai API preview quanh Java23 đã final ở Java24.
-- [OpenJDK JEP 506 — Scoped Values](https://openjdk.org/jeps/506): API Scoped Values final Java25.
-- [OpenJDK JEP 533 — Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): Structured Concurrency tiếp tục preview ở Java27.
-- [OpenJDK JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): trạng thái preview ở Java27.
-- [OpenJDK Amber — Thông báo rút primitive patterns, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html): **kế hoạch** ngừng phát triển và loại tính năng khỏi JDK28, là thông tin cần thiết khi cân nhắc rủi ro preview cuối năm 2026.
+- [Oracle JDK 23 — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/23/language/preview-language-and-vm-features.html): rules for `javac --enable-preview --release N`, `java --enable-preview`, JShell/Javadoc, and cross-release incompatibility.
+- [Oracle JDK 23 — `javac` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `--enable-preview` combined with `-source`/`--release` and build options.
+- [Oracle JDK 23 — `java` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/java.html): launcher, source-file mode, `--source`, `--enable-preview`, and classpath semantics.
+- [Oracle JDK 23 — `jshell` command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/jshell.html): `--enable-preview` for snippets of the matching release.
+- [Oracle JDK 23 — Java Language Changes](https://docs.oracle.com/en/java/javase/23/language/java-language-changes-release.html): Java 23 language previews and links to JEPs.
+- [Oracle JDK 23 — Module Import Declarations](https://docs.oracle.com/en/java/javase/23/language/module-import-declarations.html): `import module java.base;` preview example in Java 23.
+- [Oracle JDK 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): features finalized through Java 25 and remaining previews in Java 27.
+- [Oracle JVMS Java SE 23 — `4.1 ClassFile structure`](https://docs.oracle.com/javase/specs/jvms/se23/html/jvms-4.html): class major **67** and minor **65535** rule for preview class files.
+- [Oracle JVMS Java SE 27 — `1.5 Preview Features`](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html#jvms-1.5): why a release's preview classfile can load only on that exact release.
+- [OpenJDK JEP 12 — Preview Features](https://openjdk.org/jeps/12): preview lifecycle—finalization, re-preview, or withdrawal.
+- [OpenJDK JEP 476 — Module Import Declarations (Preview)](https://openjdk.org/jeps/476): origin of the Java 23 example.
+- [OpenJDK JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): **Java 25 final** status of module imports.
+- [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): **Java 23 standard** feature, no preview required.
+- [OpenJDK JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): Java 25 final status and differences from JEP 477.
+- [OpenJDK JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): Java 25 final status for constructor bodies.
+- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484) and [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): two Java 23 preview APIs finalized in Java 24.
+- [OpenJDK JEP 506 — Scoped Values](https://openjdk.org/jeps/506): Scoped Values API final in Java 25.
+- [OpenJDK JEP 533 — Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): Structured Concurrency still in preview in Java 27.
+- [OpenJDK JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): preview status in Java 27.
+- [OpenJDK Amber — Announcement withdrawing primitive patterns, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html): **plan** to halt development and remove the feature from JDK 28—essential context when weighing preview risk in late 2026.
 
-**Tóm tắt:** Để biên dịch và chạy **preview Java 23**, cần dùng đúng **`javac` JDK23 + `--enable-preview --release 23`** và **`java` JDK23 + `--enable-preview`**. Class dùng preview language feature thường có version **67.65535**, **không chạy trên JVM phát hành khác** dù JVM đó có bật preview. `import module java.base;` là ví dụ có giá trị vì được **chuẩn hóa từ Java25**, nên giải pháp cho dự án mới là **biên dịch lại với JDK đang được hỗ trợ mà không giữ flags preview cũ**. Các tính năng đã standard như **Javadoc Markdown JEP467** không cần preview; các preview còn thay đổi hoặc có kế hoạch rút phải được đánh giá riêng. **Đúng phiên bản, đúng trạng thái và đúng mục tiêu triển khai** là ba điều quan trọng hơn việc chỉ thêm một cờ JVM.
+**Summary:** To compile and run a **Java 23 preview**, you need the matching **JDK 23 `javac` + `--enable-preview --release 23`** and **JDK 23 `java` + `--enable-preview`**. Classes using a preview language feature typically carry version **67.65535** and **will not run on a different JVM release** even if preview is enabled there. `import module java.base;` is a valuable example because it was **standardized in Java 25**, so the solution for new projects is **recompiling on a supported JDK without keeping old preview flags**. Features already standard such as **JEP 467 Markdown Javadoc** need no preview; evolving or slated-for-withdrawal previews must be evaluated individually. **The right version, right status, and right deployment target** matter far more than simply toggling a JVM flag.

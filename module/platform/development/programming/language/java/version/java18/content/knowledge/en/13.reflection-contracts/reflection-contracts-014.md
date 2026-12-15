@@ -1,91 +1,91 @@
-# Null receiver, lỗi truy cập và lỗi khởi tạo lớp: xác định đúng giai đoạn thất bại
+# Null Receiver, Access Errors, and Class Initialization Errors: Identifying the Exact Failure Stage
 
-> **Phạm vi:** Chương **Hợp đồng reflection** trong module `JAVA_VERSION_JAVA18`. Java 18 và các JDK hiện đại tiếp tục dùng các hợp đồng công khai của `java.lang.reflect.Method`, `Field`, `Constructor`, `AccessibleObject` và quy tắc khởi tạo lớp của JVM. Bài giải thích cách xác định **lỗi phát sinh ở giai đoạn nào**: truyền receiver `null`, kiểm tra quyền truy cập, khởi tạo lớp (`<clinit>`) hay thực thi method/constructor. Không dùng API nội bộ hoặc giải pháp nới lỏng encapsulation đã lỗi thời.
+> **Scope:** **Reflection Contracts** chapter in the `JAVA_VERSION_JAVA18` module. Java 18 and modern JDKs continue to follow the public contracts of `java.lang.reflect.Method`, `Field`, `Constructor`, `AccessibleObject`, and JVM class initialization rules. This lesson explains how to determine **at which stage an error occurs**: passing a `null` receiver, checking access permissions, class initialization (`<clinit>`), or executing the method/constructor. It uses no internal APIs or obsolete encapsulation-relaxation workarounds.
 
-**Liên hệ Java 18:** JEP 416 tái triển khai core reflection trên nền Method Handles; đây là thay đổi implementation, không phải lý do để ứng dụng thay đổi cách bắt `NullPointerException`, `IllegalAccessException`, `InvocationTargetException` hay `ExceptionInInitializerError` theo hợp đồng API. Trên JDK hiện đại, hãy dựa vào Javadoc chính thức thay vì giả định chi tiết class nội bộ thực hiện reflection.
+**Java 18 connection:** JEP 416 reimplemented core reflection on top of Method Handles; this is an implementation change, not a reason for applications to alter how they catch `NullPointerException`, `IllegalAccessException`, `InvocationTargetException`, or `ExceptionInInitializerError` under the API contract. On modern JDKs, rely on official Javadoc instead of assuming details of internal classes implementing reflection.
 
-## 1. Vấn đề: cùng một lời gọi reflection nhưng có nhiều điểm thất bại
+## 1. Problem: a single reflection call has multiple failure points
 
-Trong code Java bình thường, compiler thường kiểm tra kiểu và khả năng truy cập trước khi chạy. Với reflection, chương trình có thể lấy một `Method` hay `Field` ở runtime rồi thực hiện thao tác:
+In ordinary Java code, the compiler typically checks types and accessibility before running. With reflection, a program can retrieve a `Method` or `Field` at runtime and perform an operation:
 
 ~~~java
 Method method = targetClass.getDeclaredMethod("process");
 Object result = method.invoke(receiver);
 ~~~
 
-Hai dòng này **không cùng một giai đoạn**:
+These two lines are **not at the same stage**:
 
-1. `getDeclaredMethod` lấy metadata về method, không tự chạy method.
-2. `invoke` kiểm tra receiver, kiểu đối số và khả năng truy cập; với method `static`, nó có thể kích hoạt khởi tạo lớp; sau đó mới chạy thân method.
-3. Nếu thân method ném lỗi, reflection bọc throwable đó bằng `InvocationTargetException`.
+1. `getDeclaredMethod` retrieves method metadata; it does not run the method.
+2. `invoke` checks receiver, argument types, and accessibility; for `static` methods, it may trigger class initialization; only then does it run the method body.
+3. If the method body throws an error, reflection wraps that throwable in `InvocationTargetException`.
 
-Một lời gọi thất bại có thể bắt nguồn từ dữ liệu đầu vào (receiver `null`), quyền truy cập, trạng thái khởi tạo lớp hoặc exception của chính code được gọi. Nếu chỉ bắt `Exception` chung và ghi “reflection failed”, ta sẽ không biết cần sửa gì.
+A failed call can stem from input data (`null` receiver), access permission, class initialization state, or an exception from the invoked code itself. Catching generic `Exception` and logging "reflection failed" leaves you unable to know what to fix.
 
 ~~~text
-Tìm lớp và member
+Locate class and member
   │   Class.forName / getDeclaredMethod / getDeclaredField
   │
-  ├── Metadata không tồn tại: ClassNotFoundException / NoSuchMethodException / ...
+  ├── Metadata does not exist: ClassNotFoundException / NoSuchMethodException / ...
   ▼
-Chuẩn bị gọi hoặc đọc/ghi
+Prepare invocation or read/write
   │
-  ├── Receiver null cho instance member: NullPointerException
-  ├── Receiver/arguments sai kiểu: IllegalArgumentException
-  └── Không đủ quyền thực hiện: IllegalAccessException
-  │
-  ▼
-Kích hoạt khởi tạo lớp (khi thao tác yêu cầu)
-  │
-  └── Static initialization lỗi: ExceptionInInitializerError
+  ├── Null receiver for instance member: NullPointerException
+  ├── Wrong receiver/argument type: IllegalArgumentException
+  └── Insufficient permission: IllegalAccessException
   │
   ▼
-Thực thi method / constructor
+Trigger class initialization (when operation requires it)
   │
-  └── Code được gọi ném throwable: InvocationTargetException (cause)
+  └── Static initialization fails: ExceptionInInitializerError
+  │
+  ▼
+Execute method / constructor
+  │
+  └── Invoked code throws throwable: InvocationTargetException (cause)
 ~~~
 
-Sơ đồ giúp **phân loại nguồn lỗi**, không cam kết mọi JVM kiểm tra các điều kiện sai đồng thời theo đúng thứ tự trên. Khi kiểm thử từng hợp đồng, hãy làm các điều kiện khác hợp lệ để lỗi quan sát được không nhập nhằng.
+This diagram helps **classify error sources**; it does not promise every JVM checks multiple simultaneous error conditions in this exact order. When testing each contract, keep other conditions valid so the observed failure is unambiguous.
 
-## 2. Receiver null: instance khác static
+## 2. Null receiver: instance vs. static
 
-Chữ ký `Method.invoke`:
+Signature of `Method.invoke`:
 
 ~~~java
 Object invoke(Object obj, Object... args)
         throws IllegalAccessException, InvocationTargetException;
 ~~~
 
-`obj` là **receiver**:
+`obj` is the **receiver**:
 
-- Với **instance method**, `obj` phải là một object phù hợp với lớp khai báo. Nếu `obj == null`, `Method.invoke` ném `NullPointerException` trực tiếp.
-- Với **static method**, receiver **được bỏ qua**; truyền `null` là hợp lệ và thường là cách biểu đạt rõ ràng nhất.
-- Nếu receiver không null nhưng sai kiểu, `Method.invoke` ném `IllegalArgumentException`.
+- For an **instance method**, `obj` must be an object compatible with the declaring class. If `obj == null`, `Method.invoke` throws `NullPointerException` directly.
+- For a **static method**, the receiver **is ignored**; passing `null` is valid and usually the clearest expression.
+- If the receiver is non-null yet of the wrong type, `Method.invoke` throws `IllegalArgumentException`.
 
 ~~~java
 Method instance = Greeter.class.getMethod("greet");
 instance.invoke(null);           // NullPointerException
-instance.invoke(new Greeter());  // Hợp lệ
+instance.invoke(new Greeter());  // Valid
 
 Method staticMethod = Greeter.class.getMethod("version");
-staticMethod.invoke(null);       // Hợp lệ cho static method
+staticMethod.invoke(null);       // Valid for static method
 ~~~
 
-Tương tự với `Field.get(Object)` và `Field.set(Object, Object)`:
+Similarly for `Field.get(Object)` and `Field.set(Object, Object)`:
 
-| Member | Receiver null | Lý do |
+| Member | Null receiver | Reason |
 |---|---|---|
-| Instance `Method.invoke(null)` | `NullPointerException` | Thiếu object để gọi method. |
-| Static `Method.invoke(null)` | Hợp lệ | Receiver không được dùng. |
-| Instance `Field.get(null)` | `NullPointerException` | Thiếu object chứa field. |
-| Instance `Field.set(null, value)` | `NullPointerException` | Thiếu object cần sửa field. |
-| Static `Field.get(null)` | Hợp lệ | Truy cập field thuộc class. |
-| Static `Field.set(null, value)` | Hợp lệ nếu field được phép ghi | Receiver không dùng, nhưng quyền truy cập/`final` vẫn có thể chặn ghi. |
+| Instance `Method.invoke(null)` | `NullPointerException` | Missing object to invoke method on. |
+| Static `Method.invoke(null)` | Valid | Receiver is unused. |
+| Instance `Field.get(null)` | `NullPointerException` | Missing object holding the field. |
+| Instance `Field.set(null, value)` | `NullPointerException` | Missing object whose field is being modified. |
+| Static `Field.get(null)` | Valid | Accesses class-level field. |
+| Static `Field.set(null, value)` | Valid if field is writable | Receiver unused, though access/`final` may still forbid writing. |
 
-Không nhầm `null` receiver với **đối số truyền vào method**. Ví dụ một instance method nhận một tham số `String` có thể được gọi bằng `invoke(receiver, (Object) null)`; lúc này receiver vẫn là `receiver`, còn tham số được truyền vào có giá trị `null`.
+Do not confuse a `null` receiver with **an argument passed to the method**. For example, an instance method taking one `String` parameter can be called with `invoke(receiver, (Object) null)`; here the receiver is still `receiver`, while the passed parameter has value `null`.
 
-### Vì sao NPE của receiver khác NPE trong method?
+### Why does a receiver NPE differ from an NPE inside the method?
 
-Giả sử method được gọi có code:
+Suppose the invoked method contains:
 
 ~~~java
 public void crash() {
@@ -94,70 +94,70 @@ public void crash() {
 }
 ~~~
 
-- `method.invoke(null)` trên instance method: lỗi **trước khi chạy thân method**, `NullPointerException` trực tiếp.
-- `method.invoke(validReceiver)`: method bắt đầu chạy, rồi `input.length()` gây `NullPointerException`. Reflection **bọc** throwable thành `InvocationTargetException`; `getCause()` là `NullPointerException`.
+- `method.invoke(null)` on an instance method: fails **before running the method body**, direct `NullPointerException`.
+- `method.invoke(validReceiver)`: method starts running, then `input.length()` causes `NullPointerException`. Reflection **wraps** the throwable in `InvocationTargetException`; `getCause()` is `NullPointerException`.
 
-Đây là một dấu hiệu rất quan trọng để phân tích log: tên lớp exception ngoài cùng cho biết lỗi xảy ra trước hay trong lời gọi mục tiêu.
+This is a crucial signal when analyzing logs: the outermost exception class name tells whether the failure occurred before or inside the target call.
 
-## 3. Access: tìm thấy method chưa có nghĩa được gọi
+## 3. Access: finding a method does not mean you can invoke it
 
-`Class.getDeclaredMethod("secret")` có thể lấy metadata cho một private method, kể cả khi caller không có quyền gọi nó. Tương tự, `getDeclaredField` có thể mô tả field private.
+`Class.getDeclaredMethod("secret")` can retrieve metadata for a private method even if the caller lacks permission to invoke it. Likewise, `getDeclaredField` can describe a private field.
 
 ~~~java
 Method hidden = Vault.class.getDeclaredMethod("secret");
 
-// Đã lấy được Method không có nghĩa đã được quyền invoke.
-hidden.invoke(vault); // Có thể ném IllegalAccessException.
+// Obtaining Method does not mean permission to invoke.
+hidden.invoke(vault); // Can throw IllegalAccessException.
 ~~~
 
-Với các thao tác như `Method.invoke`, `Field.get`, `Field.set` và `Constructor.newInstance`, nếu vẫn áp dụng kiểm tra truy cập Java và member không thể truy cập từ caller, API ném **`IllegalAccessException`** (checked exception).
+For operations such as `Method.invoke`, `Field.get`, `Field.set`, and `Constructor.newInstance`, if Java access checks still apply and the member is inaccessible to the caller, the API throws **`IllegalAccessException`** (a checked exception).
 
-`getDeclaredMethod` khác `getMethod`:
+`getDeclaredMethod` differs from `getMethod`:
 
-| Tra cứu metadata | Đối tượng tìm được | Kiểm tra truy cập khi gọi |
+| Metadata lookup | Returned object | Access check when invoking |
 |---|---|---|
-| `getMethod(...)` | Public method (kể cả kế thừa khi phù hợp). | Vẫn cần class/member có thể truy cập từ caller. |
-| `getDeclaredMethod(...)` | Method được khai báo trực tiếp, có thể là private. | Lấy metadata không bỏ qua access check. |
-| `getDeclaredField(...)` | Field khai báo trực tiếp, có thể là private. | `Field.get/set` vẫn kiểm tra quyền. |
-| `getDeclaredConstructor(...)` | Constructor được khai báo, có thể không public. | `newInstance` vẫn kiểm tra quyền. |
+| `getMethod(...)` | Public method (including inherited when applicable). | Class/member must still be accessible to caller. |
+| `getDeclaredMethod(...)` | Directly declared method, possibly private. | Obtaining metadata does not bypass access checks. |
+| `getDeclaredField(...)` | Directly declared field, possibly private. | `Field.get/set` still enforces access checks. |
+| `getDeclaredConstructor(...)` | Declared constructor, possibly non-public. | `newInstance` still enforces access checks. |
 
-Một exception `NoSuchMethodException` ở bước lấy metadata có nghĩa là **không tìm được method theo tên và parameter types**, không phải `IllegalAccessException`. Đừng sửa quyền truy cập khi chương trình thực ra đang tra sai chữ ký method.
+A `NoSuchMethodException` at the metadata lookup step means **no method matched the name and parameter types**, not `IllegalAccessException`. Do not tweak access permissions when the program is actually looking up the wrong method signature.
 
-### Dùng trySetAccessible() và giới hạn module
+### Using `trySetAccessible()` and module boundaries
 
-Khi có lý do chính đáng để đọc member không public, API hiện đại cung cấp:
+When there is a legitimate reason to read a non-public member, modern APIs provide:
 
 ~~~java
 Method hidden = Vault.class.getDeclaredMethod("secret");
 
 if (hidden.trySetAccessible()) {
-    // Có thể thử invoke sau khi suppress access check.
+    // Can attempt invoke after suppressing access checks.
     Object value = hidden.invoke(vault);
 } else {
-    // Phải dùng public API hoặc cấu hình opens phù hợp.
+    // Must use public API or appropriate opens configuration.
 }
 ~~~
 
-`trySetAccessible()` trả `false` nếu không thể bật quyền bỏ qua access check. `setAccessible(true)`, trong trường hợp không thể bật, ném **`InaccessibleObjectException`** (unchecked).
+`trySetAccessible()` returns `false` if suppressing access checks cannot be enabled. `setAccessible(true)`, when it cannot be enabled, throws **`InaccessibleObjectException`** (unchecked).
 
-Điểm khác nhau:
+Key distinctions:
 
-- `IllegalAccessException`: lỗi khi **thực hiện** thao tác reflectively (invoke/get/set/newInstance) mà không đủ quyền.
-- `InaccessibleObjectException`: lỗi khi **cố bật** `setAccessible(true)` nhưng giới hạn truy cập — thường do ranh giới module — không cho phép.
-- `trySetAccessible() == false`: kiểm tra khả năng mở quyền thất bại nhưng **không** ném `InaccessibleObjectException` cho trường hợp này.
+- `IllegalAccessException`: error when **performing** a reflective operation (invoke/get/set/newInstance) without sufficient permission.
+- `InaccessibleObjectException`: error when **attempting to enable** `setAccessible(true)` while access restrictions — typically module boundaries — disallow it.
+- `trySetAccessible() == false`: checking/attempting to enable access failed, yet **does not** throw `InaccessibleObjectException` for that case.
 
-Đừng gọi `setAccessible(true)` rồi giả định nó luôn hoạt động trên JDK hiện đại. JPMS bảo vệ private members của package trong named module **không được mở** cho module caller.
+Do not call `setAccessible(true)` and assume it always works on modern JDKs. JPMS protects private members of packages in named modules that are **not opened** to the calling module.
 
-Với hai named modules, ví dụ:
+With two named modules, for example:
 
 ~~~java
-// module-info.java của module chứa model:
+// module-info.java of module containing model:
 module example.model {
     exports example.model.api;
 }
 ~~~
 
-`exports` cho phép bên ngoài dùng public API, **không** có nghĩa mọi private method/field có thể mở bằng reflection. Nếu thật sự cần deep reflection cho module cụ thể:
+`exports` allows outsiders to use public APIs, and **does not** mean every private method/field can be opened via reflection. If deep reflection is genuinely required for a specific module:
 
 ~~~java
 module example.model {
@@ -166,37 +166,37 @@ module example.model {
 }
 ~~~
 
-Chỉ mở package cần thiết cho consumer đã xác định. Không dùng các cờ runtime cũ để tắt hàng loạt encapsulation, và không cố thay đổi member private của JDK nếu có public API phù hợp.
+Open only the necessary package to the identified consumer. Do not use legacy runtime flags to disable encapsulation wholesale, and do not attempt to modify private JDK members when a suitable public API exists.
 
-## 4. Class initialization: khác class loading và đọc metadata
+## 4. Class initialization: distinct from class loading and reading metadata
 
-Một class có thể đã được load và có `Class<?>` object nhưng **chưa được khởi tạo**. Khởi tạo lớp bao gồm thực hiện static field initializer và static initializer (`<clinit>`).
+A class may already be loaded and have a `Class<?>` object yet **not be initialized yet**. Class initialization includes executing static field initializers and static initializers (`<clinit>`).
 
-Hai lời gọi này có ý nghĩa khác nhau:
+These two calls have different meanings:
 
 ~~~java
-// Chỉ load, không yêu cầu chạy static initializer:
+// Load only, do not request running static initializers:
 Class<?> type = Class.forName(
         "example.BrokenService",
         false,
         Thread.currentThread().getContextClassLoader());
 
-// Dạng một tham số sẽ yêu cầu khởi tạo lớp:
+// Single-argument form requests class initialization:
 Class<?> initialized = Class.forName("example.BrokenService");
 ~~~
 
-Khi thực hành, nên dùng class loader rõ ràng của chương trình thay vì giả định thread context class loader luôn phù hợp.
+In practice, prefer passing an explicit class loader of the program rather than assuming the thread context class loader is always right.
 
-Các thao tác lấy metadata như `Class.getDeclaredMethod` hoặc `getDeclaredField` **không tự thực thi** method và không yêu cầu class initialization chỉ vì đọc thông tin. Nhưng các thao tác sau có thể kích hoạt initialization nếu class chưa được khởi tạo:
+Metadata-reading operations such as `Class.getDeclaredMethod` or `getDeclaredField` **do not execute** methods themselves and do not require class initialization merely to inspect information. However, the following operations can trigger initialization if the class is not yet initialized:
 
-- `Method.invoke(null, ...)` với **static method**.
-- `Field.get(null)` hoặc `Field.set(null, value)` với **static field**.
-- `Constructor.newInstance(...)` khi thực sự tạo instance.
-- `Class.forName(String)` theo overload yêu cầu initialize.
+- `Method.invoke(null, ...)` on a **static method**.
+- `Field.get(null)` or `Field.set(null, value)` on a **static field**.
+- `Constructor.newInstance(...)` when actually instantiating.
+- `Class.forName(String)` overload requesting initialization.
 
-Với instance object đã được tạo bình thường, declaring class thường đã được khởi tạo trước đó; đừng dùng instance method làm ví dụ chính để chứng minh lần đầu class initialization.
+With an already-constructed instance object, the declaring class has typically already been initialized earlier; do not use an instance method as the primary example to demonstrate first-time class initialization.
 
-### Khi static initializer ném lỗi
+### When a static initializer throws an error
 
 ~~~java
 class BrokenService {
@@ -212,38 +212,38 @@ class BrokenService {
 }
 ~~~
 
-Nếu reflection kích hoạt initialization của `BrokenService`:
+If reflection triggers initialization of `BrokenService`:
 
-1. `loadConfig()` ném một runtime exception.
-2. Lần initialization thất bại được báo bằng **`ExceptionInInitializerError`** (một `Error`, không phải `Exception` thường).
-3. Class bị đánh dấu là **erroneous** trong class loader đó. Các lần cố sử dụng lại class đã khởi tạo lỗi thường dẫn đến **`NoClassDefFoundError`** với thông tin cho thấy không thể initialize class.
+1. `loadConfig()` throws a runtime exception.
+2. The failed initialization attempt is reported via **`ExceptionInInitializerError`** (an `Error`, not a normal `Exception`).
+3. The class is marked **erroneous** in that class loader. Subsequent attempts to use the failed-to-initialize class typically lead to **`NoClassDefFoundError`** indicating the class could not be initialized.
 
-**Không nên retry vô hạn trên cùng `Class<?>`** sau khi class initialization đã lỗi. Sửa cấu hình/dependency và khởi động một JVM mới trong thử nghiệm để kiểm tra lần initialization sạch. Cũng không nên bắt `Exception` chung rồi cho rằng đã bao quát `ExceptionInInitializerError`; vì nó là `Error`.
+**Do not retry indefinitely on the same `Class<?>`** after class initialization has failed. Fix the configuration/dependency and launch a fresh JVM in testing to verify clean initialization. Nor should you catch generic `Exception` and assume it covers `ExceptionInInitializerError`, since it is an `Error`.
 
-### Phân biệt ExceptionInInitializerError và InvocationTargetException
+### Distinguishing `ExceptionInInitializerError` and `InvocationTargetException`
 
-Hai loại lỗi nói lên hai giai đoạn:
+The two errors indicate two different stages:
 
-| Exception | Thường xuất hiện khi | Gợi ý điều tra |
+| Exception | Typically occurs when | Investigation hint |
 |---|---|---|
-| `ExceptionInInitializerError` | JVM đang khởi tạo declaring class, static initialization thất bại. | Xem static fields, static blocks, nguyên nhân `getCause()`. |
-| `InvocationTargetException` | Method/constructor **đã được gọi**, code mục tiêu ném throwable. | Xem `getCause()` hoặc `getTargetException()`. |
-| `NoClassDefFoundError` sau initialization lỗi | JVM cố dùng lại class ở trạng thái erroneous. | Truy về lỗi `<clinit>` đầu tiên trong log; không coi là thiếu JAR nếu nguyên nhân là init fail. |
+| `ExceptionInInitializerError` | JVM is initializing the declaring class; static initialization fails. | Inspect static fields, static blocks, and `getCause()`. |
+| `InvocationTargetException` | Method/constructor **was invoked**, target code threw a throwable. | Inspect `getCause()` or `getTargetException()`. |
+| `NoClassDefFoundError` after failed initialization | JVM attempts to reuse a class in erroneous state. | Trace back to the first `<clinit>` failure in logs; do not assume missing JAR if cause is init failure. |
 
-`NoClassDefFoundError` cũng có thể liên quan đến lỗi linking/classpath, vì vậy phải xem message và chuỗi nguyên nhân trước khi kết luận. Không suy ra mọi `NoClassDefFoundError` đều bắt nguồn từ static initialization.
+`NoClassDefFoundError` can also stem from linking/classpath issues, so examine the message and cause chain before concluding. Do not infer every `NoClassDefFoundError` comes from static initialization.
 
-## 5. Ví dụ Java 18+: kiểm chứng tách riêng từng giai đoạn
+## 5. Java 18+ example: verifying each stage separately
 
-Ví dụ bên dưới có tất cả class trong **một tệp nguồn** để chạy bằng JDK 18+ mà không cần Gradle, thư viện ngoài, module descriptor hay thay đổi JVM flags. Dữ liệu lỗi cố ý không phụ thuộc môi trường:
+The example below keeps all classes in **one source file** so it runs on JDK 18+ without Gradle, external libraries, module descriptors, or altered JVM flags. Error cases are intentionally independent of environment:
 
-- Public instance method/field + receiver null → `NullPointerException` trực tiếp.
-- Public static method/field + receiver null → hợp lệ.
-- Private method trong một top-level class **khác nest** → `IllegalAccessException`.
-- Method body ném NPE → `InvocationTargetException` có cause NPE.
-- `Class.forName(..., false, ...)` và `getDeclaredMethod` → chỉ lấy class/metadata.
-- Invoke static method của class có static initializer lỗi → `ExceptionInInitializerError`; lần thử sau → `NoClassDefFoundError`.
+- Public instance method/field + null receiver → direct `NullPointerException`.
+- Public static method/field + null receiver → valid.
+- Private method in a top-level class **in a different nest** → `IllegalAccessException`.
+- Method body throws NPE → `InvocationTargetException` with cause NPE.
+- `Class.forName(..., false, ...)` and `getDeclaredMethod` → only fetches class/metadata.
+- Invoking static method of a class with broken static initializer → `ExceptionInInitializerError`; next attempt → `NoClassDefFoundError`.
 
-Lưu tên `ReflectionFailureStages.java`:
+Save as `ReflectionFailureStages.java`:
 
 ~~~java
 import java.lang.reflect.Field;
@@ -274,7 +274,7 @@ public final class ReflectionFailureStages {
         void run() throws Throwable;
     }
 
-    // Chỉ dùng catch(Throwable) trong test harness để bắt cả Error.
+    // Use catch(Throwable) only in test harness to catch Errors too.
     private static void expect(
             String label,
             Class<? extends Throwable> expected,
@@ -325,14 +325,14 @@ public final class ReflectionFailureStages {
         expect("ACCESS_CHECK", IllegalAccessException.class,
                 () -> secret.invoke(new PrivateVault()));
 
-        // Trong cùng unnamed module, có thể suppress access check.
+        // Within the same unnamed module, access check can be suppressed.
         if (!secret.trySetAccessible()) {
             throw new AssertionError("Unexpected access restriction");
         }
         System.out.println("ACCESS_ENABLED: "
                 + secret.invoke(new PrivateVault()));
 
-        // false: chỉ load class, không chạy <clinit>.
+        // false: load class only, do not run <clinit>.
         Class<?> broken = Class.forName(
                 "BrokenInitialization",
                 false,
@@ -351,14 +351,14 @@ public final class ReflectionFailureStages {
     }
 }
 
-// Top-level class khác: không phải nestmate của ReflectionFailureStages.
+// Separate top-level class: not a nestmate of ReflectionFailureStages.
 class PrivateVault {
     private String secret() {
         return "classified";
     }
 }
 
-// Chưa khởi tạo cho tới khi static method được thực sự gọi.
+// Not initialized until a static method is actually invoked.
 class BrokenInitialization {
     private static int value = initialize();
 
@@ -372,14 +372,14 @@ class BrokenInitialization {
 }
 ~~~
 
-Biên dịch và chạy (một JVM mới):
+Compile and run (fresh JVM):
 
 ~~~shell
 javac ReflectionFailureStages.java
 java ReflectionFailureStages
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 INSTANCE_METHOD_NULL: NullPointerException
@@ -394,30 +394,30 @@ FIRST_STATIC_INVOKE: ExceptionInInitializerError
 SECOND_STATIC_INVOKE: NoClassDefFoundError
 ~~~
 
-**Điểm xác minh:** `PrivateVault` là top-level class riêng, không phải nested class của `ReflectionFailureStages`. Nếu đặt `PrivateVault` là nested class trong cùng nest, quyền truy cập private của nestmate trên Java hiện đại có thể làm case `IllegalAccessException` không còn đúng. Cấu trúc ví dụ chủ ý tách nest để kiểm thử quyền truy cập có tính xác định.
+**Verification point:** `PrivateVault` is a separate top-level class, not a nested class of `ReflectionFailureStages`. If `PrivateVault` were placed as a nested class in the same nest, modern Java nestmate private access rules would keep the `IllegalAccessException` case from firing. The example intentionally separates nests to make the access-check test deterministic.
 
-Cũng lưu ý `trySetAccessible()` thành công ở đây vì mã ví dụ ở cùng unnamed module. Khi chuyển sang hai named modules và package không được `opens`, nó có thể trả `false`; đây là điểm cần được kiểm thử riêng ở môi trường module thực tế.
+Also note `trySetAccessible()` succeeds here because the example runs in the same unnamed module. When moving to two named modules where the package is not `opens`-ed, it can return `false`; that should be tested separately in an actual module environment.
 
-## 6. Constructor.newInstance: lỗi ở <clinit> khác lỗi constructor body
+## 6. `Constructor.newInstance`: errors in `<clinit>` vs. errors in constructor body
 
-`Constructor<T>.newInstance(Object... initargs)` không có receiver vì nó **tạo instance mới**. Tuy nhiên, nó vẫn chịu kiểm tra access, tham số và initialization.
+`Constructor<T>.newInstance(Object... initargs)` has no receiver because it **creates a new instance**. Nevertheless, it is still subject to access checks, parameter checks, and initialization.
 
 ~~~java
 Constructor<Widget> ctor = Widget.class.getDeclaredConstructor();
 Widget widget = ctor.newInstance();
 ~~~
 
-Phân biệt:
+Distinguish:
 
-| Giai đoạn | Ví dụ | Lỗi cần nhận diện |
+| Stage | Example | Error to identify |
 |---|---|---|
-| Tìm constructor | `getDeclaredConstructor(int.class)` nhưng không có chữ ký đó. | `NoSuchMethodException` |
-| Kiểm tra access | Private constructor chưa được phép dùng. | `IllegalAccessException` |
-| Kiểm tra arguments | Số lượng hoặc kiểu argument sai. | `IllegalArgumentException` |
-| Khởi tạo declaring class | Static initializer của `Widget` lỗi. | `ExceptionInInitializerError` |
-| Thực thi constructor body | Constructor chạy rồi ném exception. | `InvocationTargetException`, cause là throwable từ body. |
+| Lookup constructor | `getDeclaredConstructor(int.class)` when no such signature exists. | `NoSuchMethodException` |
+| Access check | Private constructor not permitted to be used. | `IllegalAccessException` |
+| Argument check | Wrong argument count or types. | `IllegalArgumentException` |
+| Initialize declaring class | `Widget` static initializer fails. | `ExceptionInInitializerError` |
+| Execute constructor body | Constructor runs and throws exception. | `InvocationTargetException`, cause is throwable from body. |
 
-Mẫu minh họa để phân biệt body với initialization:
+Illustrative pattern separating constructor body from initialization:
 
 ~~~java
 class ConstructorThrows {
@@ -426,7 +426,7 @@ class ConstructorThrows {
     }
 }
 
-// Nếu code này nằm ở cùng package và có quyền truy cập:
+// If this code is in the same package and has access:
 var ctor = ConstructorThrows.class.getDeclaredConstructor();
 
 try {
@@ -437,72 +437,72 @@ try {
 }
 ~~~
 
-Trong ví dụ trên, code constructor **đã bắt đầu chạy**; đó không phải `<clinit>` thất bại. Để test lỗi khởi tạo lớp, dùng một class khác có static initializer ném lỗi và chạy trên JVM mới.
+In the example above, the constructor code **did begin executing**; that is not `<clinit>` failing. To test a class initialization error, use another class whose static initializer throws and run in a fresh JVM.
 
-Tránh `Class.newInstance()` vì API này đã **deprecated** và có hợp đồng exception khác; hiện nay dùng `getDeclaredConstructor().newInstance()`.
+Avoid `Class.newInstance()` as it is **deprecated** and has a different exception contract; today use `getDeclaredConstructor().newInstance()`.
 
-## 7. Phân tích log bằng “giai đoạn thất bại”
+## 7. Analyzing logs by "failure stage"
 
-Khi nhận lỗi runtime từ reflection, hãy lần theo các câu hỏi sau:
+When receiving a runtime error from reflection, trace these questions in order:
 
-| Câu hỏi | Dữ kiện cần xem | Hành động thích hợp |
+| Question | Evidence to check | Appropriate action |
 |---|---|---|
-| Đã tìm đúng class/member? | `ClassNotFoundException`, `NoSuchMethodException`, `NoSuchFieldException`. | Kiểm tra tên đầy đủ, chữ ký parameter types, class loader. |
-| Receiver có phù hợp? | `NullPointerException` trực tiếp ở `invoke/get/set`; `IllegalArgumentException` nếu sai kiểu. | Tạo instance đúng class, truyền đúng receiver và args. |
-| Caller có đủ quyền? | `IllegalAccessException` ở lúc invoke/get/set/newInstance. | Dùng public API hoặc mở quyền theo module policy. |
-| Có cố bypass encapsulation? | `InaccessibleObjectException` ở `setAccessible(true)` hoặc `trySetAccessible() == false`. | Cân nhắc `opens` có phạm vi; tránh phụ thuộc private API. |
-| Class có đang initialize? | `ExceptionInInitializerError`, theo sau có thể là `NoClassDefFoundError`. | Xem nguyên nhân đầu tiên ở static initializer, sửa cấu hình/dependency rồi chạy mới. |
-| Method/constructor có đã chạy? | `InvocationTargetException.getCause()`. | Điều tra logic bên trong code mục tiêu. |
+| Was the right class/member found? | `ClassNotFoundException`, `NoSuchMethodException`, `NoSuchFieldException`. | Check full name, parameter type signature, class loader. |
+| Was the receiver appropriate? | Direct `NullPointerException` at `invoke/get/set`; `IllegalArgumentException` if wrong type. | Create right class instance, pass proper receiver and args. |
+| Did caller have permission? | `IllegalAccessException` at invoke/get/set/newInstance. | Use public API or grant access per module policy. |
+| Did it try to bypass encapsulation? | `InaccessibleObjectException` at `setAccessible(true)` or `trySetAccessible() == false`. | Consider scoped `opens`; avoid relying on private APIs. |
+| Was the class initializing? | `ExceptionInInitializerError`, possibly followed by `NoClassDefFoundError`. | Inspect first root cause in static initializer, fix config/dependencies, and run fresh. |
+| Had the method/constructor started running? | `InvocationTargetException.getCause()`. | Investigate logic inside target code. |
 
-Không nên bắt mọi `Throwable` trong production rồi trả `null` hoặc giá trị mặc định. Một `Error` từ class initialization thường chỉ ra trạng thái không thể tiếp tục bình thường trong class loader hiện tại. Với code kiểm thử, bắt `Throwable` có mục đích quan sát là được, nhưng cần giới hạn phạm vi và báo cáo lại chính xác.
+Do not catch every `Throwable` in production and return `null` or a default value. An `Error` from class initialization usually indicates a state that cannot proceed normally in the current class loader. In test code, catching `Throwable` intentionally for observation is fine, provided scope is bounded and reported accurately.
 
-### Nhầm lẫn hay gặp: cùng tên NullPointerException
+### Common confusion: same name `NullPointerException`
 
-Ví dụ trên có hai NPE:
+The example above has two NPEs:
 
-- `INSTANCE_METHOD_NULL: NullPointerException` — **receiver null**, không có method body nào được chạy.
-- `TARGET_BODY: InvocationTargetException -> NullPointerException` — **receiver hợp lệ**, NPE đến từ thân method.
+- `INSTANCE_METHOD_NULL: NullPointerException` — **null receiver**, no method body ran.
+- `TARGET_BODY: InvocationTargetException -> NullPointerException` — **valid receiver**, NPE came from the method body.
 
-Nếu chỉ log `getCause()` mà không log wrapper và giai đoạn gọi, hai tình huống có thể bị hiểu nhầm. Ngược lại, chỉ log outer exception `InvocationTargetException` mà không xem cause cũng chưa đủ để chẩn đoán lỗi business logic.
+If you log only `getCause()` without logging the wrapper and invocation stage, the two cases can be confused. Conversely, logging only the outer `InvocationTargetException` without inspecting the cause is not enough to diagnose business-logic errors.
 
-### Nhầm lẫn hay gặp: IllegalAccessException vs InaccessibleObjectException
+### Common confusion: `IllegalAccessException` vs. `InaccessibleObjectException`
 
-- `IllegalAccessException` đến từ lời gọi thực thi không qua được access check.
-- `InaccessibleObjectException` đến từ yêu cầu bật `setAccessible(true)` bị JPMS từ chối.
-- `trySetAccessible()` có thể trả `false` để cho phép ứng dụng xử lý bằng đường khác.
+- `IllegalAccessException` comes from an execution call that fails access checks.
+- `InaccessibleObjectException` comes from a request to enable `setAccessible(true)` rejected by JPMS.
+- `trySetAccessible()` can return `false` to let the application take an alternate path.
 
-Không phải mọi private member đều bị từ chối: quyền phụ thuộc module, package, nestmate, caller và cách member được khai báo.
+Not every private member is denied: permission depends on module, package, nestmate, caller, and how the member is declared.
 
-## 8. Kiểm chứng trong thực tế: ma trận ca thử
+## 8. Practical verification: test case matrix
 
-| Ca | Điều kiện cô lập | Kết quả mong đợi |
+| Case | Isolated condition | Expected result |
 |---|---|---|
-| Instance method, receiver null | Public method, đúng số lượng argument. | `NullPointerException` trực tiếp. |
-| Static method, receiver null | Public static method, class init thành công. | Thành công. |
-| Instance field, receiver null | Public field, đúng loại field. | `NullPointerException` trực tiếp. |
-| Static field, receiver null | Public static field, class init thành công. | Thành công. |
-| Receiver sai kiểu | Instance method của class A, truyền instance B. | `IllegalArgumentException`. |
-| Private method ngoài nest | Không gọi `trySetAccessible` trước khi invoke. | `IllegalAccessException`. |
-| Private method trong unnamed module | Bật `trySetAccessible` nếu policy cho phép. | Có thể thành công; minh họa code demo. |
-| Private member của named module không mở | Caller thuộc module khác. | `trySetAccessible` false hoặc `setAccessible(true)` ném `InaccessibleObjectException`. |
-| Target method ném NPE | Receiver hợp lệ, method body gây NPE. | `InvocationTargetException`, cause NPE. |
-| Chỉ lấy metadata class lỗi | `Class.forName(..., false, loader)` + `getDeclaredMethod`. | Không kích hoạt static initialization. |
-| Lần đầu invoke static method class lỗi | Static initializer ném unchecked exception. | `ExceptionInInitializerError`. |
-| Lần sau dùng lại class lỗi | Cùng ClassLoader/JVM. | `NoClassDefFoundError`. |
-| Constructor body ném exception | Class init bình thường. | `InvocationTargetException`, cause từ constructor. |
+| Instance method, null receiver | Public method, right argument count. | Direct `NullPointerException`. |
+| Static method, null receiver | Public static method, class init succeeds. | Succeeds. |
+| Instance field, null receiver | Public field, right field type. | Direct `NullPointerException`. |
+| Static field, null receiver | Public static field, class init succeeds. | Succeeds. |
+| Wrong receiver type | Instance method of class A, passing instance of B. | `IllegalArgumentException`. |
+| Private method outside nest | Without calling `trySetAccessible` before invoke. | `IllegalAccessException`. |
+| Private method in unnamed module | Enable `trySetAccessible` if policy permits. | Can succeed; demo illustration. |
+| Private member of unopened named module | Caller belongs to a different module. | `trySetAccessible` false or `setAccessible(true)` throws `InaccessibleObjectException`. |
+| Target method throws NPE | Valid receiver, method body causes NPE. | `InvocationTargetException`, cause NPE. |
+| Fetch only metadata of broken class | `Class.forName(..., false, loader)` + `getDeclaredMethod`. | Does not trigger static initialization. |
+| First invoke of static method on broken class | Static initializer throws unchecked exception. | `ExceptionInInitializerError`. |
+| Subsequent reuse of broken class | Same ClassLoader/JVM. | `NoClassDefFoundError`. |
+| Constructor body throws exception | Class init normal. | `InvocationTargetException`, cause from constructor. |
 
-Hãy ưu tiên **một điều kiện lỗi cho mỗi ca**. Đừng kết hợp receiver null, method private, arguments sai và static initializer lỗi rồi cố suy ra JVM bắt buộc chọn exception nào trước. Một test tốt phải xác nhận rõ giả thiết đầu vào của chính mình.
+Prefer **one error condition per case**. Do not combine a null receiver, private method, wrong arguments, and broken static initializer and try to infer which exception the JVM must pick first. A good test validates its own input assumptions clearly.
 
-Với lỗi static initialization, cần chạy JVM mới nếu muốn lặp lại tình huống **lần đầu**. Trong cùng class loader, class đã khởi tạo lỗi không thể được coi là “chưa từng chạy `<clinit>`”.
+For static initialization errors, run in a fresh JVM to reproduce the **first-time** case. Within the same class loader, a class that failed initialization cannot be treated as "never ran `<clinit>`."
 
-## 9. Thực hành sửa lỗi theo từng loại
+## 9. Practice fixing errors by category
 
-### Lỗi receiver
+### Receiver errors
 
-- Xác định `Modifier.isStatic(method.getModifiers())` hoặc `Modifier.isStatic(field.getModifiers())`.
-- Với member instance, truyền đúng object không null.
-- Với member static, truyền `null` để thể hiện rằng không cần receiver.
-- Kiểm tra argument types/arity riêng với kiểm tra receiver.
+- Check `Modifier.isStatic(method.getModifiers())` or `Modifier.isStatic(field.getModifiers())`.
+- For instance members, pass a valid non-null object.
+- For static members, pass `null` to show no receiver is needed.
+- Check argument types/arity separately from receiver checks.
 
 ~~~java
 boolean isStatic = java.lang.reflect.Modifier.isStatic(
@@ -511,50 +511,50 @@ Object receiver = isStatic ? null : targetInstance;
 Object result = method.invoke(receiver, arguments);
 ~~~
 
-Nếu `targetInstance` có thể null và method instance, kiểm tra sớm để tạo thông báo rõ hơn.
+If `targetInstance` may be null for an instance method, check early to produce a clearer error message.
 
-### Lỗi quyền truy cập
+### Access errors
 
-- Ưu tiên API public và khai báo type/method/field với quyền phù hợp.
-- Khi cần reflection vào package của named module khác, cân nhắc thêm `opens package.name to consumer.module` một cách có chủ đích.
-- Có thể dùng `trySetAccessible()` để kiểm tra, nhưng không dựa vào `setAccessible(true)` như một bảo đảm.
-- Không truy cập private internal JDK API cho một chức năng đã có public API.
+- Prefer public APIs and declare types/methods/fields with appropriate visibility.
+- When reflection into another named module's package is needed, consider intentionally adding `opens package.name to consumer.module`.
+- Use `trySetAccessible()` to check, without relying on `setAccessible(true)` as a guarantee.
+- Do not access private internal JDK APIs for functionality that already has a public API.
 
-### Lỗi khởi tạo lớp
+### Class initialization errors
 
-- Xem `ExceptionInInitializerError.getCause()` để biết lỗi từ `<clinit>`.
-- Tìm static field initializer, static block và dependency mà chúng gọi.
-- Phân biệt lỗi khởi tạo lớp ban đầu với `NoClassDefFoundError` ở lần thử tiếp theo.
-- Sửa cấu hình hoặc nguồn lỗi rồi chạy lại bằng JVM mới; không chỉ retry lời gọi reflection trong một class loader đã erroneous.
+- Inspect `ExceptionInInitializerError.getCause()` for errors from `<clinit>`.
+- Find static field initializers, static blocks, and dependencies they call.
+- Distinguish initial class initialization failures from `NoClassDefFoundError` on subsequent attempts.
+- Fix configuration or the underlying error and restart with a fresh JVM; do not merely retry the reflection call in an already-erroneous class loader.
 
-### Lỗi trong code mục tiêu
+### Errors inside target code
 
-- Bắt `InvocationTargetException` tại biên reflection.
-- Kiểm tra `getCause()`; có thể là checked exception, runtime exception hoặc error do code đích ném.
-- Quyết định chính sách xử lý theo hợp đồng của ứng dụng; đừng biến mọi cause thành `IllegalAccessException` hoặc `NullPointerException` do reflection.
+- Catch `InvocationTargetException` at the reflection boundary.
+- Inspect `getCause()`; it may be a checked exception, runtime exception, or error thrown by target code.
+- Decide handling policy per the application contract; do not turn every cause into a reflection `IllegalAccessException` or `NullPointerException`.
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-check questions
 
-1. Vì sao `Method.invoke(null)` trên instance method ném NPE, còn trên static method lại có thể thành công?
-2. `Field.get(null)` với static field có nghĩa gì?
-3. Lấy được `getDeclaredMethod("secret")` có đồng nghĩa có quyền gọi private method không?
-4. `IllegalAccessException` và `InaccessibleObjectException` khác nhau ở giai đoạn nào?
-5. Vì sao `exports` trong JPMS không tương đương `opens` cho deep reflection?
-6. `Class.forName("Broken", false, loader)` khác `Class.forName("Broken")` như thế nào?
-7. Vì sao lần đầu khởi tạo lớp có thể ném `ExceptionInInitializerError`, nhưng lần sau lại ném `NoClassDefFoundError`?
-8. Vì sao NPE từ thân method bị bọc trong `InvocationTargetException` nhưng NPE do receiver null không bị bọc?
-9. `Constructor.newInstance` khi constructor body ném exception trả lỗi nào? Khi static initialization thất bại trả lỗi nào?
-10. Vì sao việc đặt class kiểm thử private thành nested class cùng nest có thể khiến bài test `IllegalAccessException` sai trên JDK hiện đại?
+1. Why does `Method.invoke(null)` on an instance method throw NPE, whereas on a static method it can succeed?
+2. What does `Field.get(null)` mean for a static field?
+3. Does succeeding with `getDeclaredMethod("secret")` imply permission to call the private method?
+4. At which stage do `IllegalAccessException` and `InaccessibleObjectException` differ?
+5. Why is `exports` in JPMS not equivalent to `opens` for deep reflection?
+6. How does `Class.forName("Broken", false, loader)` differ from `Class.forName("Broken")`?
+7. Why can the first class initialization throw `ExceptionInInitializerError`, while the next attempt throws `NoClassDefFoundError`?
+8. Why is an NPE from a method body wrapped in `InvocationTargetException`, whereas an NPE from a null receiver is not wrapped?
+9. What error does `Constructor.newInstance` throw when the constructor body throws an exception? What when static initialization fails?
+10. Why can placing a private test class as a nested class in the same nest break an `IllegalAccessException` test on modern JDKs?
 
-**Ghi nhớ:** Phân tích reflection bằng **giai đoạn** thay vì chỉ nhìn tên exception: **receiver null** của instance member → `NullPointerException` trực tiếp; **không đủ quyền thực thi** → `IllegalAccessException`; **không thể bật deep reflection** → `InaccessibleObjectException` hoặc `trySetAccessible() == false`; **static initialization lỗi** → `ExceptionInInitializerError`, sau đó có thể gặp `NoClassDefFoundError`; **code được gọi ném lỗi** → `InvocationTargetException` với cause gốc. Các hợp đồng này có từ Java lâu đời và vẫn có hiệu lực trên JDK hiện đại.
+**Remember:** Analyze reflection by **stage** rather than looking only at exception names: **null receiver** on an instance member → direct `NullPointerException`; **insufficient permission to execute** → `IllegalAccessException`; **unable to enable deep reflection** → `InaccessibleObjectException` or `trySetAccessible() == false`; **static initialization failure** → `ExceptionInInitializerError`, followed potentially by `NoClassDefFoundError`; **invoked code throws** → `InvocationTargetException` with original cause. These contracts are longstanding in Java and remain in force on modern JDKs.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [OpenJDK JEP 416 – Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).
-- [Java SE 26: `java.lang.reflect.Method` – `invoke`, receiver và lỗi khởi tạo](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html).
-- [Java SE 26: `java.lang.reflect.Field` – `get/set`, quyền truy cập và class initialization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html).
+- [Java SE 26: `java.lang.reflect.Method` – `invoke`, receiver, and initialization errors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html).
+- [Java SE 26: `java.lang.reflect.Field` – `get/set`, access permissions, and class initialization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html).
 - [Java SE 26: `java.lang.reflect.Constructor` – `newInstance`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Constructor.html).
-- [Java SE 26: `java.lang.reflect.AccessibleObject` – `trySetAccessible` và JPMS](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
-- [Java SE 26: `java.lang.Class` – `forName` và metadata lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html).
-- [Java SE 26: `ExceptionInInitializerError` – lỗi static initialization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ExceptionInInitializerError.html).
+- [Java SE 26: `java.lang.reflect.AccessibleObject` – `trySetAccessible` and JPMS](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
+- [Java SE 26: `java.lang.Class` – `forName` and metadata lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html).
+- [Java SE 26: `ExceptionInInitializerError` – static initialization errors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ExceptionInInitializerError.html).
 - [Java Language Specification, Chapter 12 – Execution: Initialization of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html).

@@ -1,12 +1,12 @@
-# Lựa chọn ArrayList, ArrayDeque hoặc LinkedList theo đặc tính thao tác
+# Choosing ArrayList, ArrayDeque, or LinkedList based on operation characteristics
 
-`ArrayList`, `ArrayDeque` và `LinkedList` đều là các collection có thứ tự trong Java, nhưng chúng được tối ưu cho những kiểu thao tác khác nhau. `ArrayList` phù hợp khi cần truy cập theo chỉ số; `ArrayDeque` phù hợp khi thường xuyên thêm hoặc lấy phần tử ở hai đầu; `LinkedList` có thể hữu ích khi cần đồng thời hợp đồng `List` và `Deque`, hoặc thường xuyên chèn/xóa tại vị trí đã có iterator.
+`ArrayList`, `ArrayDeque`, and `LinkedList` are all ordered collections in Java, but they are optimized for different kinds of operations. `ArrayList` fits when index-based access is needed; `ArrayDeque` fits when frequently adding or removing elements at both ends; `LinkedList` can be useful when both the `List` and `Deque` contracts are needed, or when frequently inserting/removing at an already positioned iterator.
 
-Java 21 bổ sung họ giao diện **Sequenced Collections**, giúp các collection có thứ tự cung cấp một bộ thao tác thống nhất như `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, `removeLast` và `reversed`. Giao diện thống nhất không làm các cấu trúc bên dưới có cùng hiệu năng: cùng một lời gọi `addFirst` có thể rất nhanh với `ArrayDeque` hoặc `LinkedList`, nhưng phải dịch chuyển phần tử với `ArrayList`.
+Java 21 adds the **Sequenced Collections** interface family, giving ordered collections a unified set of operations such as `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, `removeLast`, and `reversed`. A unified interface does not give the underlying structures the same performance: the same `addFirst` call can be very fast on `ArrayDeque` or `LinkedList`, yet require shifting elements on `ArrayList`.
 
-## 1. Vị trí của ba collection trong Sequenced Collections
+## 1. Position of the three collections in Sequenced Collections
 
-Java 21 định nghĩa `SequencedCollection<E>` cho collection có encounter order (thứ tự duyệt) xác định. `List` và `Deque` mở rộng giao diện này:
+Java 21 defines `SequencedCollection<E>` for collections with a well-defined encounter order (traversal order). `List` and `Deque` extend this interface:
 
 ```mermaid
 classDiagram
@@ -19,83 +19,83 @@ classDiagram
     Deque <|.. LinkedList
 ```
 
-Sơ đồ chỉ thể hiện quan hệ chính: `LinkedList` triển khai cả `List` và `Deque`; `ArrayList` triển khai `List`; `ArrayDeque` triển khai `Deque`. Vì vậy:
+The diagram only shows the main relationships: `LinkedList` implements both `List` and `Deque`; `ArrayList` implements `List`; `ArrayDeque` implements `Deque`. Therefore:
 
-| Lớp | Giao diện chính | Truy cập theo chỉ số |
+| Class | Primary interface | Index-based access |
 |---|---|---|
-| `ArrayList<E>` | `List<E>` | Có, hiệu quả |
-| `ArrayDeque<E>` | `Deque<E>` | Không hỗ trợ chỉ số |
-| `LinkedList<E>` | `List<E>`, `Deque<E>` | Có qua `List`, nhưng phải duyệt node |
+| `ArrayList<E>` | `List<E>` | Yes, efficient |
+| `ArrayDeque<E>` | `Deque<E>` | Index access not supported |
+| `LinkedList<E>` | `List<E>`, `Deque<E>` | Yes via `List`, but requires node traversal |
 
-`SequencedCollection` chuẩn hóa cách thao tác với phần tử đầu và cuối. Nó không yêu cầu mọi lớp phải có cùng cách lưu trữ hay cùng độ phức tạp.
+`SequencedCollection` standardizes how the first and last elements are manipulated. It does not require all classes to share the same storage layout or the same complexity.
 
-## 2. So sánh cấu trúc dữ liệu
+## 2. Comparing data structures
 
-### ArrayList: mảng có thể mở rộng
+### ArrayList: resizable array
 
-`ArrayList` lưu các tham chiếu phần tử trong một mảng nội bộ có thể tăng dung lượng. Khi thêm phần tử vượt quá dung lượng hiện tại, implementation cần cấp phát mảng lớn hơn và sao chép các tham chiếu sang mảng mới.
+`ArrayList` stores element references in an internal resizable array. When adding an element exceeds the current capacity, the implementation must allocate a larger array and copy the references into the new array.
 
-Đặc điểm chính:
+Key characteristics:
 
-- Truy cập `get(index)` và cập nhật `set(index, value)` có độ phức tạp O(1).
-- Thêm ở cuối thường có chi phí khấu hao O(1); một lần tăng dung lượng có thể cần O(n).
-- Chèn hoặc xóa ở đầu hay giữa thường cần dịch chuyển các tham chiếu, nên có chi phí O(n) trong trường hợp tổng quát.
-- Duyệt tuần tự thường hiệu quả nhờ các tham chiếu nằm liên tiếp trong mảng, tận dụng locality của bộ nhớ.
-- Có thể chứa `null` và hỗ trợ truy cập theo chỉ số qua hợp đồng `List`.
+- Accessing `get(index)` and updating `set(index, value)` have O(1) complexity.
+- Adding at the end typically has amortized O(1) cost; a capacity resize may require O(n).
+- Inserting or removing at the beginning or middle typically requires shifting references, resulting in O(n) cost in the general case.
+- Sequential iteration is usually efficient because references sit contiguously in the array, taking advantage of memory locality.
+- Can contain `null` and supports index-based access via the `List` contract.
 
-Đây thường là lựa chọn mặc định tốt cho dữ liệu dạng danh sách khi ứng dụng cần đọc theo chỉ số, duyệt nhiều hoặc chủ yếu thêm ở cuối.
+This is usually a good default choice for list-shaped data when the application needs index reads, frequent iteration, or mostly appends at the end.
 
-### ArrayDeque: deque dựa trên mảng vòng
+### ArrayDeque: circular-array-based deque
 
-`ArrayDeque` triển khai `Deque` bằng một mảng vòng có thể mở rộng. Hai đầu của deque được quản lý bằng vị trí đầu/cuối trong mảng; khi thêm hoặc lấy phần tử ở hai đầu, cấu trúc không cần dịch chuyển toàn bộ phần tử như `ArrayList`.
+`ArrayDeque` implements `Deque` using a resizable circular array. The two ends of the deque are managed via head/tail positions in the array; when adding or removing elements at either end, the structure does not need to shift all elements like `ArrayList`.
 
-Đặc điểm chính:
+Key characteristics:
 
-- Thêm ở đầu/cuối có chi phí khấu hao O(1); khi mảng cần mở rộng, một thao tác riêng lẻ có thể tốn O(n).
-- Lấy hoặc xóa ở đầu/cuối có chi phí O(1).
-- Không hỗ trợ `get(index)` hoặc `set(index)` như `List`.
-- Tìm kiếm bằng `contains` vẫn cần duyệt, thường là O(n).
-- Không cho phép phần tử `null`.
-- Có locality bộ nhớ tốt hơn linked list trong nhiều workload vì các tham chiếu được lưu trong mảng.
+- Adding at the front/back has amortized O(1) cost; when the array needs to grow, a single operation may cost O(n).
+- Retrieving or removing at the front/back has O(1) cost.
+- Does not support `get(index)` or `set(index)` like `List`.
+- Searching via `contains` still requires traversal, typically O(n).
+- Disallows `null` elements.
+- Has better memory locality than a linked list in many workloads because references are stored in an array.
 
-`ArrayDeque` phù hợp với hàng đợi FIFO, ngăn xếp LIFO và các thuật toán cần thêm/lấy phần tử ở cả hai đầu mà không cần truy cập theo chỉ số.
+`ArrayDeque` fits FIFO queues, LIFO stacks, and algorithms that need to add/remove elements at both ends without needing index-based access.
 
-### LinkedList: danh sách liên kết đôi
+### LinkedList: doubly linked list
 
-`LinkedList` lưu mỗi phần tử trong một node riêng. Mỗi node giữ tham chiếu đến phần tử, node trước và node sau. Cấu trúc liên kết giúp thêm hoặc xóa node ở hai đầu mà không phải dịch chuyển các phần tử còn lại.
+`LinkedList` stores each element in a separate node. Each node holds references to the element, the previous node, and the next node. The linked structure allows adding or removing nodes at both ends without shifting the remaining elements.
 
-Đặc điểm chính:
+Key characteristics:
 
-- Thêm hoặc xóa ở đầu/cuối có chi phí O(1).
-- Lấy phần tử theo chỉ số cần đi qua các node, nên `get(index)` và `set(index)` có chi phí O(n) trong trường hợp tổng quát.
-- Chèn/xóa theo chỉ số cần tìm node trước, nên tổng chi phí thường là O(n).
-- Nếu đã có `ListIterator` đứng đúng vị trí, thao tác `add` hoặc `remove` tại vị trí iterator có chi phí O(1), không cần tìm lại node.
-- Mỗi node có overhead bộ nhớ và phải cấp phát riêng; locality thường kém hơn cấu trúc mảng.
-- Có thể chứa `null` và triển khai cả `List` lẫn `Deque`.
+- Adding or removing at the front/back has O(1) cost.
+- Retrieving an element by index requires traversing nodes, so `get(index)` and `set(index)` have O(n) cost in the general case.
+- Inserting/removing by index requires finding the node first, so total cost is typically O(n).
+- If a `ListIterator` is already positioned at the target spot, `add` or `remove` at the iterator position has O(1) cost without re-finding the node.
+- Each node incurs memory overhead and separate allocation; locality is typically worse than array-based structures.
+- Can contain `null` and implements both `List` and `Deque`.
 
-`LinkedList` có thể phù hợp khi cần cả hai hợp đồng `List` và `Deque` trên cùng một đối tượng, hoặc khi chương trình thường xuyên sửa danh sách tại vị trí đã có iterator. Nó không tự động nhanh hơn `ArrayList` chỉ vì có thao tác chèn/xóa ở giữa.
+`LinkedList` can be suitable when both the `List` and `Deque` contracts are needed on the same object, or when the program frequently modifies the list at an already positioned iterator. It is not automatically faster than `ArrayList` merely because middle insertions/removals occur.
 
-## 3. Bảng độ phức tạp thao tác
+## 3. Operation complexity table
 
-Bảng sau mô tả độ phức tạp thường gặp của các implementation trong JDK. O(1) là thời gian hằng số; O(1) khấu hao nghĩa là chi phí trung bình trên một chuỗi thao tác là hằng số dù đôi khi có thao tác mở rộng mảng tốn O(n).
+The following table describes the typical complexity of these implementations in the JDK. O(1) is constant time; amortized O(1) means the average cost over a sequence of operations is constant even though occasional array resizes cost O(n).
 
-| Thao tác | `ArrayList` | `ArrayDeque` | `LinkedList` |
+| Operation | `ArrayList` | `ArrayDeque` | `LinkedList` |
 |---|---:|---:|---:|
-| Lấy phần tử theo chỉ số | O(1) | Không hỗ trợ | O(n) |
-| Cập nhật theo chỉ số | O(1) | Không hỗ trợ | O(n) |
-| Thêm cuối | O(1) khấu hao | O(1) khấu hao | O(1) |
-| Xóa cuối | O(1) | O(1) | O(1) |
-| Thêm đầu | O(n) | O(1) khấu hao | O(1) |
-| Xóa đầu | O(n) | O(1) | O(1) |
-| Thêm/xóa ở chỉ số giữa | O(n) | Không hỗ trợ | O(n) để tìm vị trí; O(1) nếu đã có iterator tại đó |
-| Tìm kiếm `contains` | O(n) | O(n) | O(n) |
-| Duyệt toàn bộ | O(n) | O(n) | O(n) |
+| Get element by index | O(1) | Not supported | O(n) |
+| Update by index | O(1) | Not supported | O(n) |
+| Add at end | Amortized O(1) | Amortized O(1) | O(1) |
+| Remove at end | O(1) | O(1) | O(1) |
+| Add at beginning | O(n) | Amortized O(1) | O(1) |
+| Remove at beginning | O(n) | O(1) | O(1) |
+| Add/remove at middle index | O(n) | Not supported | O(n) to locate position; O(1) if an iterator is already there |
+| Search `contains` | O(n) | O(n) | O(n) |
+| Full traversal | O(n) | O(n) | O(n) |
 
-Độ phức tạp không mô tả toàn bộ thời gian chạy. Với cùng O(n), `ArrayList` thường có lợi thế nhờ locality và ít cấp phát node; với thao tác hai đầu, `ArrayDeque` thường là lựa chọn hiệu quả hơn cho một deque dựa trên mảng. Hãy đo trên workload thực tế nếu hiệu năng là yêu cầu quan trọng.
+Complexity does not tell the whole runtime story. At the same O(n), `ArrayList` often has an advantage due to locality and fewer node allocations; for two-ended operations, `ArrayDeque` is usually the more efficient choice for an array-backed deque. Measure on realistic workloads if performance is an important requirement.
 
-## 4. Chọn ArrayList khi cần List và truy cập theo chỉ số
+## 4. Choose ArrayList when List and index access are needed
 
-Ví dụ, một màn hình hiển thị danh sách sản phẩm thường đọc nhiều phần tử theo vị trí, duyệt toàn bộ danh sách và thêm sản phẩm mới ở cuối:
+For example, a screen displaying a product list often reads multiple elements by position, iterates over the full list, and adds new products at the end:
 
 ```java
 import java.util.ArrayList;
@@ -113,17 +113,17 @@ Product second = products.get(1);
 Product last = products.getLast();
 ```
 
-`ArrayList` phù hợp vì `get(1)` và `getLast()` đều truy cập trực tiếp vị trí trong mảng. Trong Java 21, `List` kế thừa các thao tác đầu/cuối của `SequencedCollection`, vì vậy có thể dùng `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, `removeLast` và `reversed` với một `ArrayList`.
+`ArrayList` fits because both `get(1)` and `getLast()` directly access positions in the array. In Java 21, `List` inherits the first/last operations of `SequencedCollection`, so `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, `removeLast`, and `reversed` can be used with an `ArrayList`.
 
-Tuy nhiên, API có sẵn không đồng nghĩa mọi thao tác đều rẻ. `products.addFirst(product)` phải dịch chuyển các phần tử hiện có để tạo chỗ ở đầu danh sách, nên có chi phí O(n). Nếu ứng dụng thường xuyên thêm/xóa đầu, hãy cân nhắc cấu trúc khác.
+However, having the API available does not mean every operation is cheap. `products.addFirst(product)` must shift existing elements to make room at the start of the list, costing O(n). If the application frequently adds/removes at the front, consider a different structure.
 
-Khi biết trước số lượng phần tử gần đúng, có thể tạo `ArrayList` với initial capacity phù hợp hoặc dùng `ensureCapacity` để giảm số lần tăng mảng. Đây là tối ưu về cấp phát, không thay đổi độ phức tạp của chèn/xóa ở giữa.
+When the approximate element count is known in advance, you can create `ArrayList` with an appropriate initial capacity or use `ensureCapacity` to reduce array resizes. This is an allocation optimization; it does not change the complexity of middle insertions/removals.
 
-## 5. Chọn ArrayDeque cho hàng đợi và ngăn xếp
+## 5. Choose ArrayDeque for queues and stacks
 
-### Hàng đợi FIFO
+### FIFO queue
 
-Hàng đợi FIFO xử lý phần tử theo thứ tự được thêm vào: thêm ở cuối, lấy ở đầu.
+A FIFO queue processes elements in the order they were added: add at the end, take from the front.
 
 ```java
 import java.util.ArrayDeque;
@@ -137,11 +137,11 @@ jobs.addLast("job-003");
 String nextJob = jobs.removeFirst(); // job-001
 ```
 
-Hai thao tác ở đầu/cuối của `ArrayDeque` có chi phí khấu hao O(1), phù hợp với hàng đợi cần tăng giảm thường xuyên.
+Both end operations on `ArrayDeque` have amortized O(1) cost, making it suitable for queues that grow and shrink frequently.
 
-### Ngăn xếp LIFO
+### LIFO stack
 
-Ngăn xếp LIFO lấy phần tử được thêm gần nhất trước. Có thể dùng `push` và `pop` trên `Deque`:
+A LIFO stack takes the most recently added element first. You can use `push` and `pop` on `Deque`:
 
 ```java
 Deque<String> history = new ArrayDeque<>();
@@ -152,15 +152,15 @@ history.push("edit-profile");
 String lastAction = history.pop(); // edit-profile
 ```
 
-`push` thêm ở đầu deque và `pop` lấy ở đầu deque. Với stack/queue không cần truy cập chỉ số, `ArrayDeque` thường là lựa chọn phù hợp.
+`push` adds at the front of the deque and `pop` removes from the front of the deque. For stacks/queues that do not require index access, `ArrayDeque` is usually the right choice.
 
-`ArrayDeque` không cho phép `null`. Vì vậy, các phương thức như `peekFirst()` hoặc `pollFirst()` trả về `null` khi deque rỗng mà không bị nhầm với một phần tử `null` hợp lệ. Ngược lại, `getFirst()` và `removeFirst()` ném `NoSuchElementException` nếu deque rỗng. `LinkedList` cho phép `null`, nên nếu dùng `peekFirst()` hoặc `pollFirst()` với danh sách này, kết quả `null` có thể có nghĩa là deque rỗng hoặc phần tử đầu thực sự là `null`. Hãy chọn nhóm phương thức theo cách chương trình muốn xử lý trạng thái rỗng.
+`ArrayDeque` disallows `null`. Consequently, methods like `peekFirst()` or `pollFirst()` return `null` when the deque is empty without confusion with a valid `null` element. Conversely, `getFirst()` and `removeFirst()` throw `NoSuchElementException` if the deque is empty. `LinkedList` allows `null`, so if `peekFirst()` or `pollFirst()` is used on it, a `null` result could mean either an empty deque or an actual `null` head element. Choose the method group according to how your program wants to handle the empty state.
 
-## 6. Khi nào LinkedList có lợi?
+## 6. When is LinkedList advantageous?
 
-`LinkedList` có hai điểm khác biệt: nó triển khai đồng thời `List` và `Deque`, và nếu iterator đã ở đúng vị trí thì có thể chèn/xóa node mà không phải dịch chuyển phần tử.
+`LinkedList` has two distinguishing traits: it implements both `List` and `Deque`, and if an iterator is already at the right position, nodes can be inserted/removed without shifting elements.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.LinkedList;
@@ -180,27 +180,27 @@ while (iterator.hasNext()) {
 }
 ```
 
-Khi iterator đang đứng tại vị trí tìm được, `iterator.add("audit")` chèn node tại đó mà không dịch chuyển các phần tử còn lại. Tuy nhiên, việc tìm vị trí vẫn cần duyệt danh sách. Nếu chương trình thường xuyên gọi `get(index)` hoặc tìm vị trí theo chỉ số rồi mới chèn/xóa, tổng chi phí vẫn là O(n), và `ArrayList` có thể chạy nhanh hơn trong thực tế.
+Once the iterator stands at the found position, `iterator.add("audit")` inserts the node there without shifting the remaining elements. However, locating the position still requires traversing the list. If the program frequently calls `get(index)` or seeks by index before inserting/removing, total cost remains O(n), and `ArrayList` may run faster in practice.
 
-Một lý do khác để chọn `LinkedList` là một đối tượng cần đồng thời được truyền vào API nhận `List` và API nhận `Deque`. Chỉ nên chọn cách này khi yêu cầu hai hợp đồng trên cùng đối tượng là thực sự cần thiết; nếu chỉ cần thao tác hai đầu, `ArrayDeque` thường gọn và tiết kiệm bộ nhớ hơn.
+Another reason to choose `LinkedList` is when a single object needs to be passed to both an API expecting `List` and an API expecting `Deque`. Only choose this when requiring both contracts on the same object is genuinely necessary; if only two-ended operations are needed, `ArrayDeque` is typically more compact and memory-efficient.
 
-## 7. API SequencedCollection trong Java 21
+## 7. SequencedCollection API in Java 21
 
-Trước Java 21, các thao tác ở đầu/cuối được thể hiện không đồng nhất giữa `List` và `Deque`. `Deque` đã có các phương thức như `addFirst` và `removeLast`, trong khi `List` chủ yếu dùng thao tác theo chỉ số. Java 21 giới thiệu `SequencedCollection` để chuẩn hóa các thao tác đó cho collection có encounter order.
+Before Java 21, first/last operations were expressed inconsistently between `List` and `Deque`. `Deque` already had methods like `addFirst` and `removeLast`, while `List` mostly relied on index-based operations. Java 21 introduces `SequencedCollection` to standardize those operations for collections with an encounter order.
 
-Các phương thức chính:
+Key methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `addFirst(e)` | Thêm phần tử vào đầu |
-| `addLast(e)` | Thêm phần tử vào cuối |
-| `getFirst()` | Lấy phần tử đầu, ném lỗi nếu rỗng |
-| `getLast()` | Lấy phần tử cuối, ném lỗi nếu rỗng |
-| `removeFirst()` | Lấy và xóa phần tử đầu, ném lỗi nếu rỗng |
-| `removeLast()` | Lấy và xóa phần tử cuối, ném lỗi nếu rỗng |
-| `reversed()` | Trả về view có encounter order đảo ngược |
+| `addFirst(e)` | Adds an element to the beginning |
+| `addLast(e)` | Adds an element to the end |
+| `getFirst()` | Retrieves the first element, throws if empty |
+| `getLast()` | Retrieves the last element, throws if empty |
+| `removeFirst()` | Retrieves and removes the first element, throws if empty |
+| `removeLast()` | Retrieves and removes the last element, throws if empty |
+| `reversed()` | Returns a view with reversed encounter order |
 
-Ví dụ với `List`:
+Example with `List`:
 
 ```java
 List<String> names = new ArrayList<>();
@@ -212,60 +212,60 @@ String first = names.getFirst();
 List<String> reverseView = names.reversed();
 ```
 
-`reversed()` trả về một view theo thứ tự ngược, không tạo bản sao độc lập. Thay đổi thông qua view được phản ánh vào collection gốc và ngược lại. Độ phức tạp của thao tác trên view phụ thuộc implementation nền: đảo thứ tự của một `ArrayList` không biến nó thành deque có thao tác đầu O(1).
+`reversed()` returns a reverse-ordered view rather than creating an independent copy. Changes through the view are reflected in the original collection and vice versa. The complexity of operations on the view depends on the backing implementation: reversing an `ArrayList` does not turn it into a deque with O(1) front operations.
 
-`ArrayDeque` cũng hỗ trợ `reversed()` qua `Deque`. View đảo thứ tự giúp duyệt theo chiều ngược mà không cần sao chép collection chỉ để đảo thứ tự. Nếu cần một bản sao độc lập, hãy tạo collection mới từ view thay vì hiểu nhầm `reversed()` là thao tác copy.
+`ArrayDeque` also supports `reversed()` via `Deque`. The reversed view enables reverse traversal without copying the collection just to reverse its order. If an independent copy is required, create a new collection from the view instead of mistaking `reversed()` for a copy operation.
 
-## 8. Những khác biệt thực tế cần cân nhắc
+## 8. Practical differences to consider
 
-| Tiêu chí | ArrayList | ArrayDeque | LinkedList |
+| Criterion | ArrayList | ArrayDeque | LinkedList |
 |---|---|---|---|
-| Mô hình dữ liệu | Mảng động | Mảng vòng | Node liên kết đôi |
-| Có thứ tự duyệt | Có | Có | Có |
-| Hợp đồng `List` | Có | Không | Có |
-| Hợp đồng `Deque` | Không | Có | Có |
-| Truy cập chỉ số | Nhanh | Không có | Chậm |
-| Thao tác hai đầu | Đầu chậm, cuối nhanh | Nhanh | Nhanh |
-| Chi phí bộ nhớ phụ | Dung lượng mảng dự phòng | Dung lượng mảng dự phòng | Tham chiếu node và overhead từng node |
-| Cho phép `null` | Có | Không | Có |
-| Locality khi duyệt | Thường tốt | Thường tốt | Thường kém hơn |
+| Data model | Dynamic array | Circular array | Doubly linked nodes |
+| Has traversal order | Yes | Yes | Yes |
+| `List` contract | Yes | No | Yes |
+| `Deque` contract | No | Yes | Yes |
+| Index access | Fast | None | Slow |
+| Two-ended operations | Front slow, back fast | Fast | Fast |
+| Extra memory cost | Spare array capacity | Spare array capacity | Node references and per-node overhead |
+| Allows `null` | Yes | No | Yes |
+| Locality during traversal | Generally good | Generally good | Generally poorer |
 
-Ba lớp này đều không tự đồng bộ hóa. Nếu nhiều thread cùng thay đổi collection, cần cơ chế đồng bộ phù hợp hoặc chọn collection concurrent đáp ứng đúng yêu cầu. Không nên coi iterator fail-fast là cơ chế đồng bộ hay bảo đảm phát hiện mọi truy cập đồng thời.
+None of these three classes is automatically synchronized. If multiple threads concurrently modify a collection, an appropriate synchronization mechanism or a concurrent collection matching the requirements is needed. Do not treat fail-fast iterators as a synchronization mechanism or a guarantee to detect all concurrent access.
 
-## 9. Cây quyết định chọn collection
+## 9. Decision tree for choosing a collection
 
 ```text
-Cần truy cập theo index thường xuyên?
-  ├── Có  -> ArrayList
-  └── Không
+Need frequent index-based access?
+  ├── Yes -> ArrayList
+  └── No
        |
-       Cần thao tác add/remove ở hai đầu thường xuyên?
-         ├── Có  -> ArrayDeque
-         └── Không
+       Need frequent add/remove operations at both ends?
+         ├── Yes -> ArrayDeque
+         └── No
               |
-              Cần cả List và Deque trên cùng một đối tượng,
-              hoặc thường sửa tại vị trí đã có ListIterator?
-                ├── Có  -> Cân nhắc LinkedList
-                └── Không -> Bắt đầu với ArrayList nếu cần List;
-                             chọn cấu trúc theo API thực tế nếu không.
+              Need both List and Deque on the same object,
+              or frequently modify at an existing ListIterator position?
+                ├── Yes -> Consider LinkedList
+                └── No  -> Start with ArrayList if List is needed;
+                             choose the structure matching the actual API otherwise.
 ```
 
-Đây là hướng dẫn chọn ban đầu. Với workload đặc biệt, hãy đo thời gian, allocation và bộ nhớ trên dữ liệu đại diện. Không nên chọn `LinkedList` chỉ vì một thao tác chèn/xóa có độ phức tạp O(1) sau khi đã tìm được node; chi phí tìm vị trí và cấp phát node vẫn có thể lớn hơn chi phí dịch chuyển mảng của `ArrayList`.
+This is an initial selection guide. For specialized workloads, measure time, allocations, and memory on representative data. Do not choose `LinkedList` solely because an insertion/removal is O(1) once a node is found; the cost of locating the position and allocating nodes can still outweigh `ArrayList`'s array-shifting cost.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Hãy chọn collection theo thao tác chiếm ưu thế:
+Choose the collection according to the dominant operations:
 
-- Chọn **`ArrayList`** khi cần `List`, truy cập theo chỉ số, duyệt tuần tự và thêm cuối.
-- Chọn **`ArrayDeque`** khi cần hàng đợi, ngăn xếp hoặc thao tác thường xuyên ở cả hai đầu.
-- Chọn **`LinkedList`** khi cần cả `List` và `Deque` trên cùng đối tượng, hoặc khi có iterator tại vị trí thường xuyên chèn/xóa và chi phí node là chấp nhận được.
+- Choose **`ArrayList`** when `List`, index-based access, sequential iteration, and appending at the end are needed.
+- Choose **`ArrayDeque`** when a queue, stack, or frequent operations at both ends are needed.
+- Choose **`LinkedList`** when both `List` and `Deque` on the same object are needed, or when you have an iterator at positions with frequent insertions/removals and node overhead is acceptable.
 
-Sequenced Collections trong Java 21 mang lại API đầu/cuối thống nhất và view đảo thứ tự, giúp mã mô tả ý định rõ hơn. Để chọn đúng implementation, vẫn phải hiểu cấu trúc dữ liệu, độ phức tạp, bộ nhớ và đặc tính workload thực tế.
+Sequenced Collections in Java 21 provide a unified first/last API and a reverse-ordered view, helping code express intent more clearly. To choose the right implementation, you still need to understand data structures, complexity, memory, and real workload characteristics.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431) — mục tiêu thiết kế và các giao diện Sequenced Collections được giới thiệu trong Java 21.
-- [Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html) — hợp đồng thao tác đầu/cuối và `reversed()`.
-- [Java SE 21 API — ArrayList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html) — implementation `List` dựa trên mảng có thể mở rộng.
-- [Java SE 21 API — ArrayDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html) — implementation `Deque` dựa trên mảng có thể mở rộng và quy tắc không nhận `null`.
-- [Java SE 21 API — LinkedList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedList.html) — implementation danh sách liên kết đôi của `List` và `Deque`.
+- [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431) — design goals and Sequenced Collections interfaces introduced in Java 21.
+- [Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html) — contract for first/last operations and `reversed()`.
+- [Java SE 21 API — ArrayList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html) — resizable-array implementation of `List`.
+- [Java SE 21 API — ArrayDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html) — resizable-array implementation of `Deque` and its `null`-prohibiting rule.
+- [Java SE 21 API — LinkedList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedList.html) — doubly linked list implementation of `List` and `Deque`.

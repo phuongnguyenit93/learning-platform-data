@@ -1,14 +1,14 @@
-# Xác minh java, javac, javadoc và jwebserver thuộc cùng bộ JDK bằng đường dẫn và thông tin phiên bản
+# Verifying That java, javac, javadoc, and jwebserver Belong to the Same JDK Using Paths and Version Information
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Xác định chính xác bốn công cụ đang được gọi từ terminal, đối chiếu đường dẫn cài đặt và phiên bản runtime, rồi xử lý các trường hợp PATH, JAVA_HOME, symlink, shim, IDE hoặc build tool khiến máy dùng lẫn nhiều JDK. Các lệnh minh họa áp dụng cho JDK hiện đại có hỗ trợ các công cụ Java 18 trở lên.
+> **Goal:** Accurately identify the four tools invoked from the terminal, cross-check installation paths and runtime versions, and resolve cases where `PATH`, `JAVA_HOME`, symlinks, shims, IDEs, or build tools cause a machine to mix multiple JDKs. The illustrated commands apply to modern JDKs supporting Java 18 tools and newer.
 
-## 1. Vì sao phải kiểm tra cả đường dẫn lẫn phiên bản?
+## 1. Why Check Both Paths and Versions?
 
-Một máy có thể cài đồng thời JDK 17, 21 và 25. Terminal có thể gọi `java` từ JDK 25, nhưng `javac` hoặc `javadoc` lại đến từ JDK 17 do thứ tự `PATH`. Một lệnh `jwebserver` khác có thể được gọi từ bản cài thứ ba.
+A single machine can have JDK 17, 21, and 25 installed side by side. The terminal might invoke `java` from JDK 25, while `javac` or `javadoc` comes from JDK 17 due to `PATH` ordering. A `jwebserver` command could come from a third installation.
 
-Khi đó, một kết quả như:
+In that situation, output like:
 
 ~~~text
 java 25.0.x
@@ -17,36 +17,36 @@ javadoc 25.0.x
 jwebserver 21.0.x
 ~~~
 
-đã cho thấy môi trường không nhất quán. Ngay cả khi cả bốn lệnh đều báo major version 25, chỉ nhìn số phiên bản vẫn chưa đủ chứng minh chúng đến từ **cùng một bộ cài**: chúng có thể thuộc các vendor, patch build hoặc thư mục JDK khác nhau.
+immediately reveals an inconsistent environment. Even when all four commands report major version 25, looking solely at the version number is not enough to prove they come from **the same installation**: they may belong to different vendors, patch builds, or JDK directories.
 
-Đối với module Java 18, việc kiểm tra có ý nghĩa vì các phần thực hành dùng những thành phần được đưa vào JDK 18:
+For the Java 18 module, checking this matters because the exercises rely on components introduced in JDK 18:
 
-- **JEP 400:** hành vi default charset UTF-8 trên cấu hình mặc định.
-- **JEP 408:** công cụ `jwebserver` và module `jdk.httpserver`.
-- **JEP 413:** `{@snippet}` trong standard doclet của `javadoc`.
-- **JEP 418:** `InetAddressResolverProvider` trong Java SE API.
-- **JEP 416:** core reflection được tái triển khai bằng method handles; API `MethodHandle` vốn có từ Java 7.
+- **JEP 400:** UTF-8 default charset behavior in the default configuration.
+- **JEP 408:** the `jwebserver` tool and the `jdk.httpserver` module.
+- **JEP 413:** `{@snippet}` in `javadoc`'s standard doclet.
+- **JEP 418:** `InetAddressResolverProvider` in the Java SE API.
+- **JEP 416:** core reflection reimplemented with method handles; the `MethodHandle` API itself dates from Java 7.
 
-Một JDK hiện đại như Java 21 LTS hoặc 25 LTS có thể thực hành các nội dung này. Cần xác minh **các công cụ cùng thuộc bộ JDK được chọn**, thay vì chỉ kiểm tra một lệnh `java -version`.
+A modern JDK such as Java 21 LTS or 25 LTS can run all these exercises. You must verify **the tools belong to the chosen JDK installation**, rather than checking only a single `java -version` command.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `JAVA_HOME` với cơ chế phân giải lệnh qua `PATH`.
-2. Liệt kê mọi executable có tên `java`, `javac`, `javadoc` và `jwebserver` mà shell tìm thấy.
-3. Đối chiếu đường dẫn `bin`, version, vendor và `java.home` của các công cụ.
-4. Dùng đường dẫn tuyệt đối để chạy cả bốn công cụ từ một JDK đã chọn.
-5. Xác định lỗi do PATH, symlink/shim, runtime image thiếu module hoặc IDE/build tool dùng JDK khác.
+1. Distinguish `JAVA_HOME` from command resolution via `PATH`.
+2. List every executable named `java`, `javac`, `javadoc`, and `jwebserver` found by the shell.
+3. Cross-check `bin` paths, versions, vendors, and `java.home` across tools.
+4. Use absolute paths to run all four tools from a single chosen JDK.
+5. Diagnose errors caused by `PATH`, symlinks/shims, runtime images lacking modules, or IDEs/build tools using a different JDK.
 
-## 2. Bốn công cụ có vai trò và cách hiển thị phiên bản khác nhau
+## 2. The Four Tools Have Distinct Roles and Version Displays
 
-| Lệnh | Vai trò | Cách xem phiên bản | Dấu hiệu cần kiểm tra |
+| Command | Role | How to check version | Signs to verify |
 |---|---|---|---|
-| `java` | Khởi chạy JVM và ứng dụng Java | `java --version` | Runtime version, vendor, build |
-| `javac` | Biên dịch mã nguồn Java thành class file | `javac --version` | Compiler version |
-| `javadoc` | Tạo tài liệu HTML từ source và doc comment | `javadoc --version` | Phiên bản công cụ Javadoc |
-| `jwebserver` | Chạy Simple Web Server để phục vụ tệp tĩnh | `jwebserver --version` | Phiên bản công cụ Simple Web Server |
+| `java` | Launches the JVM and Java applications | `java --version` | Runtime version, vendor, build |
+| `javac` | Compiles Java source code into class files | `javac --version` | Compiler version |
+| `javadoc` | Generates HTML documentation from source and doc comments | `javadoc --version` | Javadoc tool version |
+| `jwebserver` | Runs Simple Web Server to serve static files | `jwebserver --version` | Simple Web Server tool version |
 
-Cả bốn công cụ thường nằm trong thư mục `bin` của cùng một JDK:
+All four tools normally reside in the `bin` directory of the same JDK:
 
 ~~~text
 jdk-25/
@@ -61,31 +61,31 @@ jdk-25/
 └── lib/
 ~~~
 
-Trên Windows, tên file thực thi thường có đuôi `.exe`; trên Linux/macOS thường không có đuôi. Các thành phần khác của cấu trúc JDK có thể thay đổi theo nền tảng và nhà phân phối.
+On Windows, executable filenames normally carry the `.exe` suffix; on Linux/macOS they normally have no extension. Other components of the JDK layout may vary by platform and distributor.
 
-`jwebserver` thuộc module JDK `jdk.httpserver`. Vì vậy, một custom runtime image được tạo bằng `jlink` có thể không chứa module này; thiếu lệnh không nhất thiết có nghĩa bản JDK đầy đủ bị hỏng.
+`jwebserver` belongs to the `jdk.httpserver` JDK module. Therefore, a custom runtime image created with `jlink` might not contain this module; a missing command does not necessarily mean a full JDK installation is broken.
 
-**Quy tắc quan trọng:** Cần kiểm tra ba loại bằng chứng:
+**Key rule:** Check three types of evidence:
 
-- **Đường dẫn thực thi:** shell đã tìm thấy file nào?
-- **Thông tin phiên bản/runtime:** executable đó báo version, vendor và runtime home nào?
-- **Khả năng sử dụng:** công cụ và module cần thiết có thực sự hiện diện, chạy được không?
+- **Executable path:** which file did the shell locate?
+- **Version/runtime details:** which version, vendor, and runtime home does that executable report?
+- **Usability:** are the required tool and module actually present and runnable?
 
-Không một loại bằng chứng riêng lẻ nào thay thế được hai loại còn lại.
+No single piece of evidence replaces the other two.
 
-## 3. Hiểu đúng `PATH` và `JAVA_HOME`
+## 3. Understanding `PATH` and `JAVA_HOME` Properly
 
-### 3.1. `PATH` quyết định lệnh trần được gọi
+### 3.1. `PATH` Decides Which Bare Command Runs
 
-Khi nhập:
+When you enter:
 
 ~~~shell
 java --version
 ~~~
 
-shell hoặc hệ điều hành tìm executable `java` theo cơ chế phân giải lệnh và thứ tự các thư mục trong `PATH`. Với nhiều bản JDK, thư mục xuất hiện trước thường được ưu tiên.
+the shell or operating system searches for the `java` executable using command resolution and the order of directories in `PATH`. With multiple JDKs installed, whichever directory appears earlier normally wins.
 
-Ví dụ:
+Example:
 
 ~~~text
 PATH:
@@ -94,52 +94,52 @@ PATH:
   C:\Windows\System32
 ~~~
 
-Lệnh `java` và `javac` có thể được lấy từ JDK 17 vì thư mục đó đứng trước JDK 25.
+Both `java` and `javac` may be picked up from JDK 17 because that directory precedes JDK 25.
 
-### 3.2. `JAVA_HOME` không tự điều khiển mọi lệnh
+### 3.2. `JAVA_HOME` Does Not Automatically Control Every Command
 
-`JAVA_HOME` là biến môi trường mà nhiều IDE, build tool và script dùng để tìm JDK. Bản thân Java launcher không có nghĩa vụ tự chuyển sang `JAVA_HOME` khi người dùng gõ `java`. Lệnh trần vẫn được phân giải qua `PATH`.
+`JAVA_HOME` is an environment variable used by many IDEs, build tools, and scripts to locate a JDK. The Java launcher itself has no obligation to switch to `JAVA_HOME` when a user types `java`. Bare commands are still resolved via `PATH`.
 
-Một cấu hình có thể mâu thuẫn:
+A configuration can conflict:
 
 ~~~text
 JAVA_HOME = C:\Program Files\Eclipse Adoptium\jdk-25
 PATH      = C:\Program Files\Java\jdk-17\bin;...
 ~~~
 
-Khi đó:
+When that happens:
 
-- Script đọc `JAVA_HOME` có thể gọi JDK 25.
-- Terminal gõ `java` có thể chạy JDK 17.
-- IDE có thể dùng một JDK thứ ba theo Project SDK.
+- Scripts reading `JAVA_HOME` may invoke JDK 25.
+- Typing `java` in the terminal may run JDK 17.
+- The IDE may use a third JDK via Project SDK.
 
-Vì vậy, luôn kiểm tra **cả `JAVA_HOME`, `PATH` và đường dẫn thực của từng lệnh**.
+Therefore, always check **`JAVA_HOME`, `PATH`, and the actual path of each command**.
 
-### 3.3. Symlink, shim và version manager
+### 3.3. Symlinks, Shims, and Version Managers
 
-Một số hệ thống không trỏ trực tiếp vào JDK:
+Some systems do not point directly at the JDK:
 
-- Linux có thể dùng `/usr/bin/java` trỏ qua `/etc/alternatives/java`.
-- macOS có thể dùng launcher/shim hệ thống hoặc lựa chọn JDK qua `/usr/libexec/java_home`.
-- Windows có thể có Oracle Java Path shim hoặc thư mục liên kết.
-- SDKMAN, jenv, asdf, mise và các công cụ quản lý phiên bản có thể thay đổi PATH theo terminal hoặc project.
+- Linux may use `/usr/bin/java` pointing through `/etc/alternatives/java`.
+- macOS may use a system launcher/shim or select a JDK via `/usr/libexec/java_home`.
+- Windows may have an Oracle Java Path shim or linked directories.
+- SDKMAN, jenv, asdf, mise, and other version managers can alter `PATH` per terminal or project.
 
-Khi đường dẫn đầu tiên trông khác `JAVA_HOME/bin`, đừng kết luận ngay đó là JDK khác. Hãy xem đích symlink/shim và xác minh runtime property `java.home`. Ngược lại, cũng đừng cho rằng hai đường dẫn khác nhau chắc chắn cùng một bộ cài chỉ vì chúng in ra cùng major version.
+When the first resolved path looks different from `JAVA_HOME/bin`, do not immediately conclude it is a different JDK. Inspect the symlink/shim target and verify the `java.home` runtime property. Conversely, do not assume two different paths belong to the same installation just because they print the same major version.
 
-## 4. Kiểm tra trên Windows PowerShell
+## 4. Checking on Windows PowerShell
 
-### 4.1. Liệt kê mọi lệnh mà PowerShell tìm thấy
+### 4.1. List Every Command Found by PowerShell
 
-Mở PowerShell và chạy:
+Open PowerShell and run:
 
 ~~~powershell
 Get-Command java, javac, javadoc, jwebserver -All |
     Select-Object Name, CommandType, Source, Path
 ~~~
 
-Lệnh này liệt kê tất cả kết quả phân giải trong PowerShell, bao gồm application và những command type khác như alias hoặc function. Nếu cùng tên có nhiều application, cần xem thứ tự và đường dẫn.
+This lists every resolution match in PowerShell, including applications and other command types such as aliases or functions. If multiple applications share a name, inspect their order and paths.
 
-Tiếp theo dùng `where.exe` để liệt kê các executable theo PATH:
+Next, use `where.exe` to list executables along `PATH`:
 
 ~~~powershell
 where.exe java
@@ -148,40 +148,40 @@ where.exe javadoc
 where.exe jwebserver
 ~~~
 
-**Lưu ý:** Trong PowerShell, `where` thường là alias của `Where-Object`. Gọi rõ `where.exe` để dùng tiện ích Windows.
+**Note:** In PowerShell, `where` is usually an alias for `Where-Object`. Invoke `where.exe` explicitly to use the Windows utility.
 
-Có thể kiểm tra riêng một đường dẫn đã tìm được:
+You can inspect an individual path found:
 
 ~~~powershell
 Get-Item 'C:\Program Files\Eclipse Adoptium\jdk-25\bin\java.exe' |
     Format-List FullName, LinkType, Target
 ~~~
 
-Nếu file là symlink hoặc reparse point, xem thêm `LinkType` và `Target` khi PowerShell cung cấp. Một shim có thể chuyển tiếp sang executable ở nơi khác; hãy đối chiếu đích cuối cùng và runtime properties.
+If the file is a symlink or reparse point, inspect `LinkType` and `Target` where PowerShell provides them. A shim may forward to an executable elsewhere; verify the final target and runtime properties.
 
-### 4.2. Kiểm tra `JAVA_HOME` và các thư mục PATH
+### 4.2. Inspect `JAVA_HOME` and `PATH` Entries
 
 ~~~powershell
 $env:JAVA_HOME
 $env:Path -split ';'
 ~~~
 
-Ví dụ `JAVA_HOME` nên trỏ vào thư mục gốc JDK:
+For example, `JAVA_HOME` should point to the JDK root directory:
 
 ~~~text
 C:\Program Files\Eclipse Adoptium\jdk-25.0.x
 ~~~
 
-Không trỏ trực tiếp vào thư mục `bin` nếu công cụ đang mong đợi JDK home. Thư mục chứa lệnh là `$env:JAVA_HOME\bin`.
+Do not point it directly at the `bin` directory if tools expect the JDK home. The directory containing commands is `$env:JAVA_HOME\bin`.
 
-### 4.3. Chạy cả bốn công cụ bằng đường dẫn tuyệt đối
+### 4.3. Run All Four Tools Using Absolute Paths
 
-Đây là cách trực tiếp để bảo đảm các lệnh trong phép kiểm tra đến từ **cùng thư mục JDK đã chọn**:
+This is the direct way to guarantee commands in a check come from **the same chosen JDK directory**:
 
 ~~~powershell
 $jdkHome = $env:JAVA_HOME
 if (-not $jdkHome) {
-    throw 'JAVA_HOME chưa được thiết lập.'
+    throw 'JAVA_HOME is not set.'
 }
 
 $bin = Join-Path $jdkHome 'bin'
@@ -195,14 +195,14 @@ $tools = @(
 foreach ($tool in $tools) {
     $path = Join-Path $bin $tool
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "Không tìm thấy $path"
+        throw "Not found: $path"
     }
     Get-Item -LiteralPath $path |
         Select-Object FullName, Length
 }
 ~~~
 
-Sau đó gọi version bằng chính các đường dẫn đó:
+Then invoke version checks using those exact paths:
 
 ~~~powershell
 & (Join-Path $bin 'java.exe') --version
@@ -211,11 +211,11 @@ Sau đó gọi version bằng chính các đường dẫn đó:
 & (Join-Path $bin 'jwebserver.exe') --version
 ~~~
 
-Vì các đường dẫn đều được ghép từ cùng `$jdkHome\bin`, phép kiểm tra này không phụ thuộc thứ tự PATH. Nếu một file không tồn tại, JDK hoặc runtime image đang chọn thiếu công cụ đó.
+Because all paths are joined from the same `$jdkHome\bin`, this check does not depend on `PATH` order. If a file is missing, the selected JDK or runtime image lacks that tool.
 
-### 4.4. So sánh lệnh mặc định với JDK đã chọn
+### 4.4. Compare Default Commands Against the Selected JDK
 
-Sau khi chạy bằng đường dẫn tuyệt đối, kiểm tra xem lệnh trần có trỏ về cùng file hay không:
+After running with absolute paths, check whether bare commands point to the exact same files:
 
 ~~~powershell
 $names = 'java', 'javac', 'javadoc', 'jwebserver'
@@ -234,19 +234,19 @@ foreach ($name in $names) {
 }
 ~~~
 
-Nếu `SamePath` là `False`:
+If `SamePath` is `False`:
 
-- Có thể PATH đang ưu tiên một JDK khác.
-- Có thể PowerShell đang gọi alias/function/wrapper.
-- Có thể đường dẫn được chọn chứa symlink/shim nên cần kiểm tra target trước khi so sánh chuỗi path.
+- `PATH` may prioritize another JDK.
+- PowerShell may be invoking an alias/function/wrapper.
+- The resolved path may contain a symlink/shim, requiring target inspection before comparing path strings.
 
-Kết quả `True` cho cả bốn là dấu hiệu tốt: các lệnh mặc định trỏ đến đúng executable trong JDK đã chọn. Với môi trường dùng symlink hoặc shim, kết hợp kiểm tra `java.home` và target để tránh kết luận sai do khác cách biểu diễn đường dẫn.
+`True` for all four is a good sign: default commands point to the exact executables in the selected JDK. In environments with symlinks or shims, combine `java.home` and target checks to avoid false mismatches due to path representation.
 
-## 5. Kiểm tra trên Linux và macOS
+## 5. Checking on Linux and macOS
 
-### 5.1. Xem shell phân giải lệnh ở đâu
+### 5.1. See Where the Shell Resolves Commands
 
-Dùng:
+Run:
 
 ~~~shell
 type -a java javac javadoc jwebserver
@@ -256,15 +256,15 @@ command -v javadoc
 command -v jwebserver
 ~~~
 
-`type -a` giúp thấy alias, function và nhiều executable cùng tên tùy shell. `command -v` trả kết quả phân giải hiện tại. Trên Bash, nếu vừa đổi PATH mà shell vẫn nhớ vị trí cũ, chạy:
+`type -a` shows aliases, functions, and multiple same-named executables depending on the shell. `command -v` returns the current resolution result. In Bash, if you just updated `PATH` and the shell still remembers the old location, run:
 
 ~~~shell
 hash -r
 ~~~
 
-Trong Zsh, có thể dùng `rehash` để làm mới command hash.
+In Zsh, you can run `rehash` to refresh the command hash.
 
-Trên Linux dùng GNU coreutils, có thể xem đường dẫn sau khi giải quyết symlink:
+On Linux with GNU coreutils, you can see the path after resolving symlinks:
 
 ~~~shell
 readlink -f "$(command -v java)"
@@ -273,13 +273,13 @@ readlink -f "$(command -v javadoc)"
 readlink -f "$(command -v jwebserver)"
 ~~~
 
-`readlink -f` không phải tùy chọn chuẩn có mặt trên mọi hệ điều hành; macOS mặc định không cung cấp đúng hành vi GNU này. Trên macOS, xem các JDK đã cài bằng:
+`readlink -f` is not a standard option on every operating system; default macOS does not provide the exact GNU behavior. On macOS, list installed JDKs with:
 
 ~~~shell
 /usr/libexec/java_home -V
 ~~~
 
-Sau đó chọn một JDK cụ thể trong phiên shell:
+Then select a specific JDK for the shell session:
 
 ~~~shell
 export JAVA_HOME="$(/usr/libexec/java_home -v 25)"
@@ -287,9 +287,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 rehash
 ~~~
 
-Đối với Linux, đặt `JAVA_HOME` thành thư mục JDK do package manager hoặc nhà phân phối cung cấp. Không sao chép một đường dẫn ví dụ của máy khác vì tên thư mục phụ thuộc vendor và bản build.
+On Linux, set `JAVA_HOME` to the JDK directory provided by your package manager or distributor. Do not copy an example path from another machine, because directory names depend on vendor and build.
 
-### 5.2. Chạy công cụ bằng đường dẫn từ `JAVA_HOME`
+### 5.2. Run Tools Using Paths Under `JAVA_HOME`
 
 ~~~shell
 printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
@@ -300,9 +300,9 @@ printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
 "$JAVA_HOME/bin/jwebserver" --version
 ~~~
 
-Nếu cả bốn lệnh thành công, bạn đã xác nhận JDK được chỉ định có đủ các executable. Đây là phép kiểm mạnh hơn gọi lệnh trần vì shell không được chọn một bản khác qua PATH.
+If all four commands succeed, you have confirmed the specified JDK contains all the executables. This is a stronger check than bare commands because the shell cannot select another installation via `PATH`.
 
-Có thể in thư mục thực mà shell phân giải:
+You can print the actual resolved locations:
 
 ~~~shell
 for tool in java javac javadoc jwebserver; do
@@ -310,13 +310,13 @@ for tool in java javac javadoc jwebserver; do
 done
 ~~~
 
-Nếu dùng Linux, so sánh kết quả `readlink -f` của bốn lệnh với `$JAVA_HOME/bin` sau khi giải quyết symlink. Nếu dùng macOS, kết hợp `type -a`, `/usr/libexec/java_home -V` và runtime properties ở phần tiếp theo.
+On Linux, compare `readlink -f` output for the four commands against `$JAVA_HOME/bin` after symlink resolution. On macOS, combine `type -a`, `/usr/libexec/java_home -V`, and the runtime properties in the next section.
 
-## 6. Đối chiếu version, vendor và runtime home
+## 6. Cross-Checking Version, Vendor, and Runtime Home
 
-### 6.1. Version của bốn công cụ
+### 6.1. Versions of the Four Tools
 
-Chạy các lệnh version từ JDK đã chọn:
+Run the version commands from the chosen JDK:
 
 ~~~shell
 java --version
@@ -325,161 +325,161 @@ javadoc --version
 jwebserver --version
 ~~~
 
-Kết quả thường có major version tương ứng, ví dụ `25` hoặc `21`. Một số công cụ in thêm build/patch, một số công cụ chỉ in version ngắn. Không nên so sánh toàn bộ chuỗi bằng mắt rồi kết luận chỉ dựa trên cách định dạng.
+The output normally shows the corresponding major version, e.g., `25` or `21`. Some tools print extra build/patch details, while others print a short version. Do not compare entire strings by eye and draw conclusions solely from formatting.
 
-Đối chiếu:
+Cross-check:
 
-- Major version phải phù hợp với JDK dự kiến.
-- Patch version nên tương ứng trong cùng một bộ build.
-- Vendor/build/runtime version cần nhất quán khi công cụ cung cấp thông tin đó.
-- Đường dẫn executable phải thuộc cùng JDK home hoặc có target đã được xác minh.
+- Major version must match the expected JDK.
+- Patch version should align within the same build set.
+- Vendor/build/runtime version should be consistent where tools report that information.
+- Executable paths must belong to the same JDK home or verified targets.
 
-Nếu `java` là 25 nhưng `javac` là 21 thì môi trường không đồng bộ. Nếu cả hai là 25 nhưng một lệnh đến từ Temurin và lệnh khác đến từ Oracle JDK, chúng không thuộc cùng bộ phân phối dù cùng major.
+If `java` is 25 and `javac` is 21, the environment is out of sync. If both are 25 but one comes from Temurin and the other from Oracle JDK, they are not from the same distribution despite sharing a major version.
 
-### 6.2. Xem runtime properties của `java`
+### 6.2. Inspecting `java` Runtime Properties
 
-Chạy:
+Run:
 
 ~~~shell
 java -XshowSettings:properties -version
 ~~~
 
-Trong phần output, chú ý:
+In the output, look at:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `java.home` | Runtime home mà JVM thực sự đang chạy sử dụng |
-| `java.vendor` | Nhà cung cấp runtime |
-| `java.version` | Phiên bản Java |
-| `java.runtime.version` | Phiên bản runtime đầy đủ, thường chứa patch/build |
-| `os.arch` | Kiến trúc CPU mà runtime báo cáo |
+| `java.home` | Runtime home actually used by the running JVM |
+| `java.vendor` | Runtime vendor |
+| `java.version` | Java version |
+| `java.runtime.version` | Full runtime version, usually containing patch/build |
+| `os.arch` | CPU architecture reported by the runtime |
 
-`java.home` đặc biệt hữu ích khi lệnh `java` là shim hoặc symlink: nó cho biết runtime home thực tế, không chỉ chuỗi lệnh người dùng đã gõ.
+`java.home` is especially helpful when the `java` command is a shim or symlink: it reveals the actual runtime home, not just the command string typed by the user.
 
-Trong JDK 9 trở lên, cấu trúc runtime đã thay đổi so với mô hình JRE riêng trong các bản cũ. Khi làm việc với JDK hiện đại, hãy xem `java.home` như đường dẫn runtime image đang được sử dụng và đối chiếu nó với bộ cài JDK đã chọn; đừng giả định mọi phiên bản đều có thư mục con `jre`.
+In JDK 9 and later, the runtime layout changed compared to the separate JRE model in older releases. When working with modern JDKs, treat `java.home` as the active runtime image path and compare it against your chosen JDK installation; do not assume every version has a `jre` subdirectory.
 
-### 6.3. Xem JVM chạy bên trong `javac` và `javadoc`
+### 6.3. Inspecting the JVM Running Inside `javac` and `javadoc`
 
-Hai công cụ này hỗ trợ tùy chọn `-J` để chuyển cờ trực tiếp cho JVM chạy công cụ. Vì thế có thể kiểm tra runtime version:
+These two tools support the `-J` option to pass flags directly to the JVM executing the tool. Thus you can check the runtime version:
 
 ~~~shell
 javac -J-version
 javadoc -J-version
 ~~~
 
-Hoặc xem các runtime properties:
+Or inspect runtime properties:
 
 ~~~shell
 javac -J-XshowSettings:properties -version
 javadoc -J-XshowSettings:properties --version
 ~~~
 
-Các dòng `java.home`, `java.vendor` và `java.runtime.version` từ JVM chạy compiler/doclet giúp phát hiện trường hợp wrapper hoặc môi trường gọi công cụ bằng một runtime khác.
+The `java.home`, `java.vendor`, and `java.runtime.version` lines from the JVM running the compiler/doclet help detect cases where a wrapper or environment invokes the tool with a different runtime.
 
-Tài liệu công cụ xác nhận `javac -J` và `javadoc -J` chuyển tùy chọn tới runtime của chính công cụ. Không nhầm kết quả này với version của thư viện mà chương trình sẽ chạy trong production.
+Tool documentation confirms `javac -J` and `javadoc -J` pass options to the tool's own runtime. Do not confuse this result with the library version your program will run against in production.
 
-**Riêng `jwebserver`:** tool specification công khai `--version` để in version của công cụ, nhưng không nên tự giả định nó hỗ trợ mọi tùy chọn `-J` như `javac` và `javadoc`. Cách xác minh rõ ràng là gọi executable `jwebserver` bằng đường dẫn tuyệt đối trong cùng `JAVA_HOME/bin` và kiểm tra version.
+**Specifically for `jwebserver`:** the tool specification documents `--version` to print the tool version, but do not assume it supports every `-J` option identically to `javac` and `javadoc`. The clearest verification is to invoke the `jwebserver` executable via its absolute path in the same `JAVA_HOME/bin` and check its version.
 
-### 6.4. Ví dụ bảng kết quả đạt
+### 6.4. Example Passing Results Table
 
-| Công cụ | Đường dẫn | Version | Kết luận |
+| Tool | Path | Version | Conclusion |
 |---|---|---|---|
-| `java` | `.../jdk-25/bin/java` | `25.0.x` | Đúng bộ JDK |
-| `javac` | `.../jdk-25/bin/javac` | `25.0.x` | Đúng bộ JDK |
-| `javadoc` | `.../jdk-25/bin/javadoc` | `25.0.x` | Đúng bộ JDK |
-| `jwebserver` | `.../jdk-25/bin/jwebserver` | `25.0.x` | Đúng bộ JDK |
+| `java` | `.../jdk-25/bin/java` | `25.0.x` | Same JDK |
+| `javac` | `.../jdk-25/bin/javac` | `25.0.x` | Same JDK |
+| `javadoc` | `.../jdk-25/bin/javadoc` | `25.0.x` | Same JDK |
+| `jwebserver` | `.../jdk-25/bin/jwebserver` | `25.0.x` | Same JDK |
 
-Bảng này chỉ minh họa. Thay đường dẫn và version bằng output thực tế trên máy. Một kết quả đạt cần **cùng JDK home/đích đã chuẩn hóa**, các version phù hợp và các công cụ thực sự chạy được.
+This table is illustrative only. Replace paths and versions with actual outputs on your machine. A passing result requires **the same standardized JDK home/target**, matching versions, and tools that actually execute.
 
-## 7. Kiểm tra module và khả năng sử dụng Simple Web Server
+## 7. Checking Modules and Simple Web Server Usability
 
-`jwebserver` là công cụ thuộc module JDK `jdk.httpserver`. Sau khi kiểm tra executable, xem module bằng:
+`jwebserver` is a tool belonging to the `jdk.httpserver` JDK module. After checking the executables, inspect the module with:
 
 ~~~shell
 java --describe-module jdk.httpserver
 ~~~
 
-Hoặc liệt kê module:
+Or list modules:
 
 ~~~shell
 java --list-modules
 ~~~
 
-Trên Windows có thể lọc kết quả:
+On Windows you can filter the output:
 
 ~~~powershell
 & (Join-Path $bin 'java.exe') --list-modules |
     Select-String '^jdk\.httpserver@'
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~shell
 "$JAVA_HOME/bin/java" --list-modules | grep '^jdk\.httpserver@'
 ~~~
 
-Nếu module không tồn tại trong runtime đang chạy, có thể đang dùng custom runtime image được tạo với tập module tối giản. Một bản JDK đầy đủ thường cung cấp module và lệnh tương ứng, nhưng một image runtime được cắt gọn có thể không có `jwebserver`.
+If the module is absent in the running runtime, you may be using a custom runtime image built with a minimal module set. A full JDK normally includes the module and command, whereas a trimmed runtime image may lack `jwebserver`.
 
-Khi cần xác minh thực tế, chạy server trên một thư mục thử nghiệm có nội dung không nhạy cảm:
+When practical verification is needed, run the server against a test directory containing non-sensitive content:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8000 -d public
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~shell
 curl -I http://127.0.0.1:8000/
 ~~~
 
-Sau đó dừng bằng `Ctrl+C`. `jwebserver` phục vụ tệp tĩnh qua HTTP/1.1, hỗ trợ `GET` và `HEAD`; không phải server production và không cung cấp HTTPS/HTTP/2. Phép thử này xác minh công cụ có thể khởi động và phục vụ tài nguyên trong môi trường hiện tại.
+Then stop with `Ctrl+C`. `jwebserver` serves static files over HTTP/1.1, supporting `GET` and `HEAD`; it is not a production server and does not provide HTTPS/HTTP/2. This test verifies the tool can start and serve resources in the current environment.
 
-## 8. Đảm bảo IDE, Maven/Gradle và CI cũng dùng JDK dự kiến
+## 8. Ensuring IDE, Maven/Gradle, and CI Also Use the Expected JDK
 
-Ngay cả khi bốn lệnh trong terminal nhất quán, dự án vẫn có thể build bằng một JDK khác.
+Even when all four terminal commands are consistent, a project can still build with a different JDK.
 
-### 8.1. IDE có thể có Project SDK riêng
+### 8.1. IDEs Can Have Their Own Project SDK
 
-Các IDE thường có ít nhất hai lựa chọn độc lập:
+IDEs typically have at least two independent settings:
 
-- JDK chạy chính IDE.
-- JDK/SDK dùng để biên dịch và chạy project.
+- The JDK running the IDE itself.
+- The JDK/SDK used to compile and run the project.
 
-Chọn đúng **Project SDK**, **language level** và cấu hình run/debug. Sau đó kiểm tra output của task build và chạy một class nhỏ in `java.home`, `java.vendor` và `java.runtime.version`. Không suy ra Project SDK chỉ từ terminal đang mở bên ngoài IDE.
+Select the right **Project SDK**, **language level**, and run/debug configurations. Then inspect build task output and run a small class printing `java.home`, `java.vendor`, and `java.runtime.version`. Do not infer the Project SDK solely from a terminal open outside the IDE.
 
-### 8.2. Maven và Gradle có thể dùng JDK riêng
+### 8.2. Maven and Gradle Can Use a Separate JDK
 
-Với Maven, xem:
+With Maven, check:
 
 ~~~shell
 mvn -version
 ~~~
 
-Output thường chỉ ra Java version và Java home mà Maven đang chạy. Đồng thời kiểm tra compiler/toolchain configuration nếu project chọn JDK khác cho compile.
+The output normally shows the Java version and Java home that Maven runs on. Also check compiler/toolchain configuration if the project selects a different JDK for compilation.
 
-Với Gradle, xem:
+With Gradle, check:
 
 ~~~shell
 gradle --version
 ~~~
 
-Hoặc dùng wrapper của dự án:
+Or use the project wrapper:
 
 ~~~shell
 ./gradlew --version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Gradle có thể dùng JVM để chạy daemon khác với toolchain dùng biên dịch source. Hãy kiểm tra cả **Gradle runtime JVM**, **Java toolchain**, cấu hình daemon và cấu hình IDE. Không coi output một lệnh version duy nhất là bằng chứng mọi task build đều dùng cùng JDK.
+Gradle can run its daemon on a different JVM than the toolchain used to compile source code. Check **Gradle runtime JVM**, **Java toolchain**, daemon config, and IDE settings. Do not treat a single version command's output as proof that every build task uses the same JDK.
 
-### 8.3. CI phải ghi lại phiên bản và đường dẫn
+### 8.3. CI Must Log Versions and Paths
 
-Trong pipeline, thêm bước diagnostic trước khi build:
+In your pipeline, add a diagnostic step before building:
 
 ~~~shell
 java --version
@@ -489,90 +489,90 @@ jwebserver --version
 java -XshowSettings:properties -version
 ~~~
 
-Nếu pipeline dùng container hoặc runner có nhiều JDK, log thêm `JAVA_HOME`, vị trí executable và vendor. Ghim major version theo yêu cầu dự án, nhưng cập nhật patch theo chính sách bảo mật của nhà phân phối.
+If the pipeline uses containers or runners with multiple JDKs, also log `JAVA_HOME`, executable paths, and vendor. Pin the major version per project requirements, while updating patches according to the distributor's security policy.
 
-**Ví dụ:** Máy cá nhân có Temurin 25, CI dùng Oracle JDK 25, production dùng Corretto 21. Đây có thể là thiết kế hợp lệ nếu dự án kiểm thử đúng ma trận runtime và API target. Nhưng không được mô tả cả ba là “cùng một bộ JDK”. Chúng là các distribution/version khác nhau.
+**Example:** A developer laptop uses Temurin 25, CI uses Oracle JDK 25, and production uses Corretto 21. That can be a valid design if the project tests the right runtime and API target matrix. However, you must not describe all three as "the same JDK." They are different distributions/versions.
 
-## 9. Các tình huống lỗi thường gặp
+## 9. Common Failure Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `java --version` là 25, `javac --version` là 17 | PATH đặt JDK 17 trước JDK 25 | Kiểm tra `where.exe`/`type -a`, chỉnh PATH hoặc gọi tuyệt đối |
-| Cả bốn version là 25 nhưng path ở nhiều thư mục | Nhiều bản cài/vendor cùng major | Chọn một JDK home, gọi bốn file từ cùng `bin` |
-| `JAVA_HOME` là 25 nhưng lệnh trần chạy 17 | JAVA_HOME không đồng nghĩa PATH | Đưa `JAVA_HOME/bin` lên trước PATH hoặc dùng đường dẫn tuyệt đối |
-| `java.home` khác đường dẫn dự kiến | Shim, symlink, wrapper hoặc runtime image khác | Xem target và runtime properties, kiểm tra command resolution |
-| `jwebserver` không được nhận diện | JDK thiếu tool, PATH sai hoặc runtime image bị cắt gọn | Kiểm tra `jdk.httpserver` và executable trong JDK home |
-| `javadoc`/`javac` version đúng nhưng JVM tool khác | Wrapper hoặc cờ chạy tool làm thay đổi runtime | Dùng `-J-version`, `-J-XshowSettings:properties` |
-| Terminal đúng nhưng IDE build sai | Project SDK khác terminal | Chỉnh Project SDK/toolchain và kiểm tra log build |
-| Terminal đúng nhưng CI khác | Runner/container dùng image hoặc PATH khác | Khai báo JDK trong pipeline, log vendor/version/home |
-| Hai lệnh in cùng version nhưng vendor khác | Cùng major không đồng nghĩa cùng distribution | Đối chiếu `java.vendor` và đường dẫn cài đặt |
-| Sau khi đổi PATH vẫn thấy version cũ | Shell cache command hoặc terminal cũ | Mở terminal mới; Bash `hash -r`; Zsh `rehash` |
+| `java --version` is 25, `javac --version` is 17 | `PATH` places JDK 17 before JDK 25 | Check `where.exe`/`type -a`, fix `PATH` or invoke by absolute path |
+| All four versions are 25, yet paths span multiple directories | Multiple installs/vendors of the same major | Pick one JDK home and invoke all four files from the same `bin` |
+| `JAVA_HOME` is 25, yet bare commands run 17 | `JAVA_HOME` does not imply `PATH` | Put `JAVA_HOME/bin` ahead in `PATH` or use absolute paths |
+| `java.home` differs from expected path | Shim, symlink, wrapper, or different runtime image | Check target and runtime properties, inspect command resolution |
+| `jwebserver` not recognized | JDK lacks tool, wrong `PATH`, or trimmed runtime image | Check `jdk.httpserver` and executables in JDK home |
+| `javadoc`/`javac` version is right, yet tool JVM differs | Wrapper or tool flags altered runtime | Use `-J-version`, `-J-XshowSettings:properties` |
+| Terminal is right, yet IDE builds wrong | Project SDK differs from terminal | Fix Project SDK/toolchain and inspect build logs |
+| Terminal is right, yet CI differs | Runner/container uses another image or `PATH` | Declare JDK in pipeline, log vendor/version/home |
+| Two commands print same version, different vendor | Same major does not mean same distribution | Check `java.vendor` and install path |
+| After changing `PATH`, old version still appears | Shell command cache or stale terminal | Open new terminal; Bash `hash -r`; Zsh `rehash` |
 
-Không dùng cách sửa lỗi bằng cách xóa ngẫu nhiên các JDK khác. Có thể nhiều dự án cần nhiều major version. Chỉ cần chọn đúng JDK cho từng project và đảm bảo các lệnh của project đó được phân giải nhất quán.
+Do not fix issues by randomly deleting other JDKs. Multiple projects may require multiple major versions. Simply pick the right JDK for each project and ensure that project's commands resolve consistently.
 
-## 10. Quy trình xác minh ngắn có thể lặp lại
+## 10. Short Repeatable Verification Procedure
 
-Khi nhận một máy mới hoặc một CI runner, làm theo thứ tự:
+When receiving a new machine or CI runner, follow in order:
 
-1. **Ghi yêu cầu:** major JDK, vendor, OS/architecture, patch policy và công cụ cần có.
-2. **Kiểm tra biến môi trường:** `JAVA_HOME`, `PATH`; xác định các version manager hoặc shim đang tham gia.
-3. **Liệt kê lệnh được phân giải:** Windows dùng `Get-Command -All`/`where.exe`; Linux/macOS dùng `type -a`/`command -v`.
-4. **Chọn JDK home cụ thể:** xác nhận thư mục cài đặt và các executable trong `bin`.
-5. **Chạy tuyệt đối:** gọi `java`, `javac`, `javadoc`, `jwebserver` từ cùng `JAVA_HOME/bin`.
-6. **So sánh version:** major, patch/build và vendor khi có.
-7. **Kiểm tra runtime:** `java.home` của java; `-J-version` và `-J-XshowSettings:properties` của javac/javadoc.
-8. **Kiểm tra module:** `jdk.httpserver` có trong runtime và `jwebserver` chạy được.
-9. **Kiểm tra môi trường project:** IDE, build tool, CI, runtime image.
-10. **Lưu biên bản:** version, vendor, đường dẫn, kết quả, ngày kiểm tra và những phần chưa xác minh.
+1. **Record requirements:** JDK major, vendor, OS/architecture, patch policy, and required tools.
+2. **Check environment variables:** `JAVA_HOME`, `PATH`; identify any active version managers or shims.
+3. **List resolved commands:** Windows uses `Get-Command -All`/`where.exe`; Linux/macOS uses `type -a`/`command -v`.
+4. **Select a concrete JDK home:** confirm the install directory and executables inside `bin`.
+5. **Run by absolute path:** invoke `java`, `javac`, `javadoc`, `jwebserver` from the same `JAVA_HOME/bin`.
+6. **Compare versions:** major, patch/build, and vendor where available.
+7. **Check runtimes:** `java.home` of `java`; `-J-version` and `-J-XshowSettings:properties` of `javac`/`javadoc`.
+8. **Check modules:** `jdk.httpserver` is present in the runtime and `jwebserver` starts.
+9. **Check project environments:** IDE, build tool, CI, runtime image.
+10. **Save a record:** versions, vendor, paths, results, test date, and anything left unverified.
 
-Một bộ kiểm tra đạt có thể phát biểu chính xác:
+A passing check can accurately state:
 
-> “Trong phiên terminal này, bốn executable được gọi trực tiếp từ thư mục `bin` của cùng JDK home. Các version phù hợp; runtime home/vendor của JVM và hai tool JVM đã được đối chiếu; module `jdk.httpserver` có mặt và `jwebserver` khởi động được.”
+> "In this terminal session, all four executables were invoked directly from the `bin` directory of the same JDK home. Versions match; the runtime home/vendor of the JVM and the two tool JVMs were cross-checked; module `jdk.httpserver` is present and `jwebserver` starts."
 
-Không nên phát biểu rộng hơn như “mọi IDE, CI và production đều dùng cùng JDK” nếu chưa kiểm tra các môi trường đó.
+Do not make broader claims such as "all IDEs, CI, and production use the same JDK" without verifying those environments.
 
-## 11. Bài thực hành
+## 11. Practice Exercises
 
-### Bài 1 — Phát hiện PATH không đồng bộ
+### Exercise 1 — Detect an Out-of-Sync `PATH`
 
-Cài hoặc dùng sẵn hai JDK khác major. Đặt JDK cũ trước JDK mới trong PATH. Chạy bốn lệnh version và liệt kê đường dẫn được phân giải.
+Install or use two existing JDKs of different major versions. Place the older JDK before the newer JDK in `PATH`. Run the four version commands and list the resolved paths.
 
-**Tiêu chí đạt:** Giải thích được vì sao cài JDK mới chưa đủ; xác định đúng executable mà shell đang gọi.
+**Passing criteria:** Explain why installing a new JDK is not enough; identify the exact executables the shell is invoking.
 
-### Bài 2 — Ép bốn công cụ dùng một JDK home
+### Exercise 2 — Force All Four Tools to Use One JDK Home
 
-Đặt `JAVA_HOME` đến JDK mục tiêu. Gọi bốn executable qua đường dẫn tuyệt đối `JAVA_HOME/bin` (hoặc `JAVA_HOME\bin` trên Windows). So sánh version và đường dẫn với lệnh trần.
+Set `JAVA_HOME` to the target JDK. Invoke all four executables via absolute paths `JAVA_HOME/bin` (or `JAVA_HOME\bin` on Windows). Compare versions and paths against bare commands.
 
-**Tiêu chí đạt:** Bốn lệnh chạy từ cùng JDK home; phát hiện được lệnh trần còn trỏ sang JDK khác nếu có.
+**Passing criteria:** All four commands run from the same JDK home; detect if bare commands still point to another JDK.
 
-### Bài 3 — Đối chiếu runtime home của công cụ
+### Exercise 3 — Cross-Check Tool Runtime Homes
 
-Chạy `java -XshowSettings:properties -version`, `javac -J-XshowSettings:properties -version` và `javadoc -J-XshowSettings:properties --version`. Ghi lại `java.home`, `java.vendor` và `java.runtime.version`.
+Run `java -XshowSettings:properties -version`, `javac -J-XshowSettings:properties -version`, and `javadoc -J-XshowSettings:properties --version`. Record `java.home`, `java.vendor`, and `java.runtime.version`.
 
-**Tiêu chí đạt:** Giải thích được `-J` truyền tùy chọn vào JVM chạy công cụ; không giả định `jwebserver` hỗ trợ `-J` nếu tool specification không công bố.
+**Passing criteria:** Explain that `-J` passes options to the JVM running the tool; do not assume `jwebserver` supports `-J` if the tool specification does not document it.
 
-### Bài 4 — Xác minh Simple Web Server
+### Exercise 4 — Verify Simple Web Server
 
-Kiểm tra `jwebserver --version`, module `jdk.httpserver`, sau đó chạy server loopback trên thư mục thử nghiệm và gửi yêu cầu HEAD.
+Check `jwebserver --version` and module `jdk.httpserver`, then start the loopback server on a test directory and send a HEAD request.
 
-**Tiêu chí đạt:** Phân biệt executable tồn tại với module/runtime thực sự có thể khởi chạy; biết server chỉ dành cho thử nghiệm tệp tĩnh.
+**Passing criteria:** Distinguish an executable's presence from the module/runtime actually starting; recognize the server is only for static file testing.
 
-### Bài 5 — Kiểm tra môi trường build
+### Exercise 5 — Check the Build Environment
 
-Mở dự án trong IDE, chạy Maven hoặc Gradle wrapper, so sánh JDK của build tool với JDK terminal. Ghi lại các khác biệt có chủ ý (nếu có).
+Open a project in your IDE, run the Maven or Gradle wrapper, and compare the build tool's JDK with your terminal JDK. Record any intentional differences.
 
-**Tiêu chí đạt:** Không đồng nhất Project SDK, Gradle/Maven runtime và Java toolchain; biết xác định nơi cần chỉnh khi build sai JDK.
+**Passing criteria:** Do not conflate Project SDK, Gradle/Maven runtime, and Java toolchain; know where to adjust when building with the wrong JDK.
 
-## 12. Mẫu biên bản kiểm tra môi trường
+## 12. Environment Verification Report Template
 
-Có thể lưu mẫu sau trong báo cáo của dự án:
+You can save the following template in a project report:
 
 ~~~text
-Ngày kiểm tra:
-Hệ điều hành / kiến trúc CPU:
-JDK home dự kiến:
+Verification date:
+OS / CPU architecture:
+Expected JDK home:
 JAVA_HOME:
-PATH (các thư mục JDK liên quan):
+PATH (relevant JDK directories):
 java command path:
 javac command path:
 javadoc command path:
@@ -583,28 +583,28 @@ javac JVM home / vendor:
 javadoc version:
 javadoc JVM home / vendor:
 jwebserver version:
-jdk.httpserver có mặt:
+jdk.httpserver present:
 IDE Project SDK:
 Maven/Gradle JVM:
 CI JDK:
-Kết quả:
-Các sai khác đã biết:
+Result:
+Known discrepancies:
 ~~~
 
-Biên bản có giá trị khi chứa output thực tế và ngày kiểm tra. Nếu JDK được cập nhật patch hoặc đổi vendor, chạy lại quy trình để xác nhận PATH, runtime và công cụ không bị trộn.
+A report is valuable when it contains real outputs and the test date. Whenever a JDK receives a patch update or vendor change, re-run the workflow to confirm `PATH`, runtimes, and tools have not become mixed.
 
-## 13. Tài liệu chính thức để tra cứu
+## 13. Official Reference Documentation
 
-- [The Java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): tùy chọn launcher và cách xem thông tin runtime.
-- [The Javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--version` và `-J` để chuyển tùy chọn tới JVM chạy compiler.
-- [The Javadoc Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `--version`, `-J` và cách kiểm tra JVM chạy Javadoc.
-- [The Jwebserver Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): `--version`, các tùy chọn bind/port/directory và giới hạn server.
-- [Module jdk.httpserver — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module cung cấp `jwebserver` và Simple Web Server API.
-- [Java SE & JDK 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): tra cứu module và API của đúng JDK.
-- [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): mục tiêu và phạm vi tính năng.
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): tính năng snippet trong standard doclet.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset.
+- [The Java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): launcher options and how to inspect runtime details.
+- [The Javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--version` and `-J` to pass options to the JVM running the compiler.
+- [The Javadoc Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `--version`, `-J`, and checking the JVM running Javadoc.
+- [The Jwebserver Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): `--version`, bind/port/directory options, and server limits.
+- [Module jdk.httpserver — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module providing `jwebserver` and the Simple Web Server API.
+- [Java SE & JDK 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): look up modules and APIs of the exact JDK.
+- [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): feature goals and scope.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet feature in the standard doclet.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change.
 - [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver SPI.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai core reflection.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): core reflection implementation change.
 
-**Kết quả cuối cùng cần có:** Xác định được bốn executable, biết chúng được lấy từ đâu, chứng minh chúng thuộc cùng JDK home bằng đường dẫn và version/runtime properties, đồng thời xác nhận module/công cụ cần thiết thực sự hoạt động. Đây là nền tảng để thực hành các thay đổi Java 18 trên một JDK hiện đại mà không bị nhầm lẫn giữa nhiều bản cài.
+**Final required outcome:** Identify all four executables, know where each comes from, prove they belong to the same JDK home via paths and version/runtime properties, and confirm required modules/tools actually work. This provides a solid foundation for practicing Java 18 changes on a modern JDK without confusion across multiple installations.

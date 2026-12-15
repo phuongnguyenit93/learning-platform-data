@@ -1,26 +1,26 @@
-# Quan sát trạng thái phiên JShell với /list, /vars, /methods, /types và /imports
+# Observing JShell Session State with /list, /vars, /methods, /types, and /imports
 
-JShell cho phép nhập và đánh giá Java theo từng snippet. Khi phiên có nhiều biến, phương thức, kiểu và import, cần biết những gì đang có hiệu lực, đoạn mã nào đã tạo ra chúng và import nào đang được sử dụng. Năm lệnh /list, /vars, /methods, /types và /imports cung cấp các góc nhìn khác nhau để kiểm tra trạng thái đó.
+JShell lets you enter and evaluate Java snippet by snippet. When a session has many variables, methods, types, and imports, you need to know what is currently active, which code created them, and which imports are in use. The five commands /list, /vars, /methods, /types, and /imports provide different views for inspecting that state.
 
-Các lệnh này là công cụ quan sát phiên làm việc. Chúng không tự chạy lại snippet hoặc thay đổi giá trị biến. Chúng thuộc JShell hiện hành, được đưa vào JDK từ Java 9 và tiếp tục có trong các JDK mới.
+These commands are session observation tools. They do not automatically rerun snippets or change variable values. They belong to current JShell, introduced in the JDK in Java 9 and continuing in newer JDKs.
 
-## 1. Tổng quan năm lệnh
+## 1. Overview of the Five Commands
 
-| Lệnh | Nội dung được liệt kê | Câu hỏi được trả lời |
+| Command | Listed Content | Question Answered |
 |---|---|---|
-| `/list` | Snippet mã đã nhập hoặc nạp bằng `/open`, kèm ID và nội dung | Tôi đã nhập những đoạn mã nào? |
-| `/vars` | Biến đang có hiệu lực, kiểu và giá trị | Hiện có thể sử dụng những biến nào? |
-| `/methods` | Phương thức, kiểu tham số và kiểu trả về | Tôi đã khai báo những phương thức nào? |
-| `/types` | Các khai báo lớp, interface và kiểu | Những kiểu nào đang tồn tại trong phiên? |
-| `/imports` | Các import đang có hiệu lực | Những package hoặc kiểu nào đang được import? |
+| `/list` | Code snippets entered or loaded with `/open`, along with ID and content | What code snippets have I entered? |
+| `/vars` | Active variables, types, and values | Which variables can currently be used? |
+| `/methods` | Methods, parameter types, and return types | Which methods have I declared? |
+| `/types` | Class, interface, and type declarations | Which types exist in the session? |
+| `/imports` | Active imports | Which packages or types are currently imported? |
 
-Mỗi lệnh tập trung vào một loại thông tin. Ví dụ, `/list` có thể hiển thị snippet khai báo phương thức; `/methods` hiển thị chữ ký của phương thức đó. `/list` có thể hiển thị một câu lệnh hoặc biểu thức; `/vars` cho biết biến được tạo bởi biểu thức nếu có.
+Each command focuses on one type of information. For example, `/list` can show a method declaration snippet; `/methods` shows that method's signature. `/list` can show a statement or expression; `/vars` shows the variable created by the expression, if any.
 
-## 2. /list: xem mã nguồn snippet và ID
+## 2. /list: Viewing Snippet Source Code and IDs
 
-`/list` hiển thị các snippet đang có hiệu lực mà bạn đã nhập trực tiếp hoặc nạp bằng `/open`. Mỗi dòng có ID và mã nguồn tương ứng.
+`/list` displays active snippets that you entered directly or loaded with `/open`. Each line includes an ID and the corresponding source code.
 
-Ví dụ:
+Example:
 
 ```
 jshell> int taskCount = 3
@@ -33,26 +33,26 @@ jshell> /list
    3 : record Task(String title, boolean done) {}
 ```
 
-ID giúp xác định chính xác snippet khi xem hoặc thao tác với nó. Snippet do người dùng nhập thường có ID số; snippet khởi tạo của JShell thường dùng tiền tố `s`, ví dụ `s1`, `s2`.
+IDs help identify the exact snippet when viewing or manipulating it. User-entered snippets typically have numeric IDs; JShell startup snippets typically use the `s` prefix, such as `s1`, `s2`.
 
-Các dạng gọi thường dùng:
+Common invocation forms:
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 |---|---|
-| `/list` | Liệt kê snippet đang có hiệu lực. |
-| `/list <name>` | Liệt kê snippet theo tên; ưu tiên snippet đang hoạt động nếu có nhiều phiên bản. |
-| `/list <id>` | Xem snippet theo ID. |
-| `/list 2-5` | Xem một khoảng ID. |
-| `/list -start` | Chỉ liệt kê các snippet khởi tạo đã được đánh giá. |
-| `/list -all` | Liệt kê cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo. |
+| `/list` | List currently active snippets. |
+| `/list <name>` | List snippets by name; prefers the active snippet if multiple versions exist. |
+| `/list <id>` | View a snippet by ID. |
+| `/list 2-5` | View a range of IDs. |
+| `/list -start` | List only startup snippets that were evaluated. |
+| `/list -all` | List failed, overwritten, dropped, and startup snippets as well. |
 
-Dùng `/list` khi cần tìm ID trước khi truy vấn một biến, phương thức hoặc kiểu cụ thể. Nếu một snippet đã bị thay thế hoặc drop, nó không xuất hiện trong danh sách mặc định; dùng `/list -all` để xem lịch sử đầy đủ hơn.
+Use `/list` when you need to find an ID before querying a specific variable, method, or type. If a snippet has been overwritten or dropped, it does not appear in the default list; use `/list -all` to view a fuller history.
 
-## 3. /vars: xem biến, kiểu và giá trị
+## 3. /vars: Viewing Variables, Types, and Values
 
-`/vars` liệt kê các biến đang có hiệu lực trong phiên. Mỗi biến được hiển thị cùng kiểu dữ liệu, tên và giá trị hiện tại.
+`/vars` lists currently active variables in the session. Each variable is shown along with its data type, name, and current value.
 
-Ví dụ:
+Example:
 
 ```
 jshell> int taskCount = 3
@@ -65,23 +65,23 @@ jshell> /vars
   int doubled = 6
 ```
 
-Biến được khai báo tường minh và scratch variable do JShell tạo từ biểu thức đều có thể xuất hiện trong `/vars`, miễn là snippet tạo ra chúng còn hoạt động.
+Explicitly declared variables and scratch variables created by JShell from expressions can both appear in `/vars`, as long as the snippet that created them remains active.
 
-Các dạng gọi:
+Invocation forms:
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 |---|---|
-| `/vars` | Liệt kê các biến đang có hiệu lực. |
-| `/vars <name>` | Xem biến theo tên. |
-| `/vars <id>` | Xem biến được tạo bởi snippet có ID đó. |
-| `/vars -start` | Liệt kê biến trong các snippet khởi tạo đã đánh giá. |
-| `/vars -all` | Liệt kê biến từ cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo. |
+| `/vars` | List currently active variables. |
+| `/vars <name>` | View a variable by name. |
+| `/vars <id>` | View the variable created by the snippet with that ID. |
+| `/vars -start` | List variables in evaluated startup snippets. |
+| `/vars -all` | List variables from failed, overwritten, dropped, and startup snippets as well. |
 
-`/vars` chỉ đọc trạng thái biến; nó không đánh giá lại biểu thức khởi tạo. Nếu muốn kiểm tra đoạn mã tạo ra một biến, dùng `/list` với ID tương ứng.
+`/vars` only reads variable state; it does not re-evaluate initializer expressions. If you want to inspect the code that created a variable, use `/list` with the corresponding ID.
 
-### 3.1. Giá trị biến thay đổi như thế nào?
+### 3.1. How Variable Values Change
 
-Nếu một biến được gán giá trị mới, `/vars` hiển thị giá trị hiện tại:
+If a variable is assigned a new value, `/vars` displays the current value:
 
 ```
 jshell> int retries = 2
@@ -91,13 +91,13 @@ jshell> /vars
   int retries = 5
 ```
 
-Trong ví dụ, snippet khai báo tạo biến `retries`; câu lệnh gán tiếp theo cập nhật giá trị của biến. `/vars` hiển thị trạng thái hiện tại, không phải toàn bộ lịch sử giá trị. Dùng `/history` hoặc `/list -all` khi cần xem các lần nhập mã đã tạo nên trạng thái đó.
+In the example, the declaration snippet creates the `retries` variable; the subsequent assignment statement updates the variable's value. `/vars` displays the current state, not the full value history. Use `/history` or `/list -all` when you need to see the code entries that produced that state.
 
-## 4. /methods: xem chữ ký phương thức
+## 4. /methods: Viewing Method Signatures
 
-`/methods` liệt kê các phương thức đang có hiệu lực. Kết quả thể hiện tên phương thức, kiểu tham số và kiểu trả về.
+`/methods` lists currently active methods. The output shows the method name, parameter types, and return type.
 
-Ví dụ:
+Example:
 
 ```
 jshell> int scale(int value) { return value * 2; }
@@ -110,21 +110,21 @@ jshell> /methods
   String label(String,int)
 ```
 
-Chữ ký giúp xác định cách gọi phương thức. Với `scale(int)`, phương thức nhận một tham số `int` và trả về `int`. Với `label(String,int)`, phương thức nhận hai tham số theo thứ tự `String`, `int` và trả về `String`.
+The signature helps identify how to call the method. For `scale(int)`, the method takes one `int` parameter and returns `int`. For `label(String,int)`, the method takes two parameters in the order `String`, `int` and returns `String`.
 
-Các dạng gọi:
+Invocation forms:
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 |---|---|
-| `/methods` | Liệt kê các phương thức đang có hiệu lực. |
-| `/methods <name>` | Liệt kê phương thức theo tên. |
-| `/methods <id>` | Xem phương thức được khai báo bởi snippet có ID đó. |
-| `/methods -start` | Liệt kê phương thức trong snippet khởi tạo. |
-| `/methods -all` | Liệt kê phương thức từ cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo. |
+| `/methods` | List currently active methods. |
+| `/methods <name>` | List methods by name. |
+| `/methods <id>` | View the method declared by the snippet with that ID. |
+| `/methods -start` | List methods in startup snippets. |
+| `/methods -all` | List methods from failed, overwritten, dropped, and startup snippets as well. |
 
-Java cho phép overload phương thức. Nếu có nhiều phương thức cùng tên nhưng khác danh sách tham số, `/methods` hiển thị từng chữ ký để bạn phân biệt.
+Java allows method overloading. If there are multiple methods with the same name but different parameter lists, `/methods` displays each signature so you can tell them apart.
 
-Ví dụ:
+Example:
 
 ```
 jshell> int twice(int value) { return value * 2; }
@@ -135,13 +135,13 @@ jshell> /methods twice
   int twice(int,int)
 ```
 
-Dùng `/methods <name>` để kiểm tra các overload theo tên; dùng `/methods <id>` khi cần xác định phương thức được tạo bởi một snippet cụ thể.
+Use `/methods <name>` to inspect overloads by name; use `/methods <id>` when you need to identify the method created by a specific snippet.
 
-## 5. /types: xem các kiểu đã khai báo
+## 5. /types: Viewing Declared Types
 
-`/types` liệt kê các khai báo kiểu đang có hiệu lực, gồm class và interface. Record cũng là một dạng class nên có thể xuất hiện trong danh sách.
+`/types` lists currently active type declarations, including classes and interfaces. Records are also a kind of class, so they can appear in the list.
 
-Ví dụ:
+Example:
 
 ```
 jshell> class Ticket {}
@@ -154,23 +154,23 @@ jshell> /types
   record Task
 ```
 
-Các dạng gọi:
+Invocation forms:
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 |---|---|
-| `/types` | Liệt kê các khai báo kiểu đang có hiệu lực. |
-| `/types <name>` | Xem khai báo kiểu theo tên. |
-| `/types <id>` | Xem kiểu được khai báo bởi snippet có ID đó. |
-| `/types -start` | Liệt kê kiểu trong snippet khởi tạo. |
-| `/types -all` | Liệt kê kiểu từ cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo. |
+| `/types` | List currently active type declarations. |
+| `/types <name>` | View a type declaration by name. |
+| `/types <id>` | View the type declared by the snippet with that ID. |
+| `/types -start` | List types in startup snippets. |
+| `/types -all` | List types from failed, overwritten, dropped, and startup snippets as well. |
 
-`/types` giúp kiểm tra kiểu đã được định nghĩa trong phiên mà không cần đọc lại toàn bộ mã nguồn. Nếu cần xem phần khai báo đầy đủ, dùng `/list <id>` để lấy snippet tương ứng.
+`/types` helps check which types are defined in the session without rereading all source code. If you need to see the full declaration, use `/list <id>` to get the corresponding snippet.
 
-## 6. /imports: xem các import đang có hiệu lực
+## 6. /imports: Viewing Active Imports
 
-`/imports` liệt kê các import hiện đang có hiệu lực. Kết quả bao gồm cả import được thiết lập bởi các snippet khởi tạo của JShell.
+`/imports` lists imports currently in effect. The result includes imports set up by JShell's startup snippets.
 
-Ví dụ:
+Example:
 
 ```
 jshell> import java.time.LocalDate;
@@ -189,23 +189,23 @@ jshell> import java.time.LocalDate;
   import java.time.LocalDate
 ```
 
-Các import mặc định giúp dùng nhiều kiểu Java phổ biến mà không cần viết import tường minh. Tuy nhiên, không phải mọi package của Java đều được import sẵn. Ví dụ, `java.time.LocalDate` cần được import trước khi dùng tên đơn `LocalDate`.
+The default imports let you use many common Java types without writing explicit imports. However, not every Java package is pre-imported. For example, `java.time.LocalDate` must be imported before using the simple name `LocalDate`.
 
-Khác với bốn lệnh còn lại, cú pháp trợ giúp hiện hành của `/imports` chỉ cung cấp lệnh không đối số. Không có tùy chọn `-all`, `-start` hoặc bộ lọc theo tên/ID trong cú pháp lệnh được JShell hiện hành công bố. Lệnh chỉ hiển thị các import đang hoạt động, bao gồm import khởi tạo.
+Unlike the other four commands, current help syntax for `/imports` only provides a no-argument command. There are no `-all`, `-start`, or name/ID filter options in the command syntax published by current JShell. The command simply displays active imports, including startup imports.
 
-## 7. Kết hợp năm lệnh để hiểu toàn bộ phiên
+## 7. Combining the Five Commands to Understand the Whole Session
 
-Năm lệnh bổ sung cho nhau. Một quy trình kiểm tra hữu ích:
+The five commands complement one another. A useful inspection workflow:
 
-1. Chạy `/list` để tìm snippet và ID.
-2. Chạy `/vars` để xem biến cùng giá trị.
-3. Chạy `/methods` để xem chữ ký phương thức.
-4. Chạy `/types` để xem các class, interface và record.
-5. Chạy `/imports` để xác định các import đang có hiệu lực.
-6. Dùng bộ lọc tên hoặc ID nếu cần kiểm tra một thành phần cụ thể.
-7. Dùng tùy chọn `-all` hoặc `-start` ở các lệnh hỗ trợ khi cần kiểm tra snippet đã drop, bị thay thế hoặc snippet khởi tạo.
+1. Run `/list` to find snippets and IDs.
+2. Run `/vars` to view variables along with their values.
+3. Run `/methods` to view method signatures.
+4. Run `/types` to view classes, interfaces, and records.
+5. Run `/imports` to identify active imports.
+6. Use name or ID filters if you need to inspect a specific item.
+7. Use the `-all` or `-start` options on the commands that support them when you need to inspect dropped, overwritten, or startup snippets.
 
-Ví dụ hoàn chỉnh dưới đây tạo một số thành phần rồi chạy cả năm lệnh.
+The complete example below creates several items and then runs all five commands.
 
 **InspectionDemo.jsh**
 
@@ -243,13 +243,13 @@ LocalDate releaseDate = LocalDate.of(2025, 1, 1);
 /exit
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```
 jshell --feedback concise InspectionDemo.jsh
 ```
 
-Một phần output quan sát được trên JDK 24:
+Excerpt of observed output on JDK 24:
 
 ```
    1 : import java.time.LocalDate;
@@ -271,27 +271,27 @@ Một phần output quan sát được trên JDK 24:
   import java.time.LocalDate
 ```
 
-Trong phiên này:
+In this session:
 
-- `/list` hiển thị tám snippet do người dùng nhập.
-- `/vars` hiển thị năm biến và giá trị hiện tại.
-- `/methods` hiển thị chữ ký `scale(int)`.
-- `/types` hiển thị `record Task`.
-- `/imports` hiển thị các import mặc định cùng `java.time.LocalDate`.
-- `/vars taskCount`, `/methods scale`, `/types Task` và `/list 2` minh họa cách lọc theo tên hoặc ID.
+- `/list` displays eight user-entered snippets.
+- `/vars` displays five variables and their current values.
+- `/methods` displays the signature `scale(int)`.
+- `/types` displays `record Task`.
+- `/imports` displays default imports along with `java.time.LocalDate`.
+- `/vars taskCount`, `/methods scale`, `/types Task`, and `/list 2` illustrate filtering by name or ID.
 
-Output có thể có khác biệt nhỏ về cách căn lề hoặc cách hiển thị giá trị object giữa các phiên bản JDK và feedback mode. Các loại thông tin và chữ ký được minh họa là kết quả thực tế của JShell.
+Output may have minor differences in indentation or object value formatting across JDK versions and feedback modes. The types of information and signatures illustrated are real JShell results.
 
-## 8. Phân biệt trạng thái đang hoạt động và lịch sử snippet
+## 8. Distinguishing Active State from Snippet History
 
-Mặc định, các lệnh `/list`, `/vars`, `/methods` và `/types` tập trung vào nội dung đang có hiệu lực. Khi một khai báo bị thay thế hoặc drop, nó có thể biến mất khỏi kết quả mặc định.
+By default, `/list`, `/vars`, `/methods`, and `/types` focus on currently active items. When a declaration is overwritten or dropped, it may disappear from the default results.
 
-Các tùy chọn `-all` và `-start` giúp mở rộng phạm vi kiểm tra:
+The `-all` and `-start` options expand the inspection scope:
 
-- `-all` bao gồm snippet lỗi, bị thay thế, đã drop và snippet khởi tạo.
-- `-start` chỉ tập trung vào snippet khởi tạo đã được đánh giá.
+- `-all` includes failed, overwritten, dropped, and startup snippets.
+- `-start` focuses only on evaluated startup snippets.
 
-Ví dụ:
+Example:
 
 ```
 jshell> int score = 10;
@@ -304,27 +304,27 @@ jshell> int score = 20;
   int score = 20
 ```
 
-Khi một biến được khai báo lại, khai báo trước bị thay thế. `/vars` cho biết biến đang hoạt động; `/vars -all` cho phép nhìn thấy cả phiên bản cũ. Tương tự, `/list -all` hữu ích khi cần xem toàn bộ snippet đã nhập, còn `/list -start` dùng để xem các snippet khởi tạo.
+When a variable is redeclared, the previous declaration is overwritten. `/vars` shows the active variable; `/vars -all` lets you see the old version as well. Similarly, `/list -all` is useful when you need to see all entered snippets, while `/list -start` is for viewing startup snippets.
 
-Không phải lệnh nào trong nhóm cũng hỗ trợ cùng một tùy chọn. `/imports` chỉ liệt kê import hiện hành và không có dạng `-all` hoặc `-start`. Hãy dùng `/help` hoặc trợ giúp của từng lệnh để xác nhận cú pháp trên JDK đang chạy.
+Not every command in the group supports the same options. `/imports` only lists current imports and does not have `-all` or `-start` forms. Use `/help` or each command's help to confirm syntax on the running JDK.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Mistakes and How to Avoid Them
 
-1. **Dùng `/list` để tìm giá trị biến:** `/list` hiển thị mã nguồn snippet; dùng `/vars` để xem giá trị hiện tại.
-2. **Dùng `/vars` để tìm chữ ký phương thức:** dùng `/methods` để xem tên, tham số và kiểu trả về.
-3. **Nghĩ `/types` chỉ liệt kê class:** interface và record cũng có thể xuất hiện.
-4. **Cho rằng `/imports` chỉ hiển thị import do người dùng nhập:** kết quả còn gồm các import mặc định từ snippet khởi tạo.
-5. **Không tìm thấy snippet đã drop:** kiểm tra `/list -all`; mặc định chỉ liệt kê snippet đang hoạt động.
-6. **Không thấy khai báo cũ sau khi ghi đè:** dùng `/vars -all`, `/methods -all` hoặc `/types -all` phù hợp để xem các mục đã bị thay thế.
-7. **Dùng tùy chọn không được hỗ trợ:** `/imports` không có `-all`, `-start` hay bộ lọc tên. Kiểm tra `/help /imports` khi cần xác nhận.
-8. **Nhầm ID snippet với số thứ tự của biến:** ID gắn với snippet nguồn. Dùng `/list` để xác định ID trước khi lọc theo ID.
+1. **Using `/list` to find variable values:** `/list` shows snippet source code; use `/vars` to view current values.
+2. **Using `/vars` to find method signatures:** use `/methods` to view names, parameters, and return types.
+3. **Thinking `/types` only lists classes:** interfaces and records can also appear.
+4. **Assuming `/imports` only shows user-entered imports:** results also include default imports from startup snippets.
+5. **Not finding a dropped snippet:** check `/list -all`; by default only active snippets are listed.
+6. **Not seeing an old declaration after overwriting:** use `/vars -all`, `/methods -all`, or `/types -all` as appropriate to view overwritten items.
+7. **Using unsupported options:** `/imports` does not have `-all`, `-start`, or name filters. Check `/help /imports` when you need confirmation.
+8. **Confusing snippet IDs with variable sequence numbers:** IDs are tied to source snippets. Use `/list` to identify an ID before filtering by ID.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- `/list` xem mã nguồn snippet và ID.
-- `/vars` xem biến đang hoạt động cùng kiểu và giá trị.
-- `/methods` xem chữ ký phương thức, gồm tên, kiểu tham số và kiểu trả về.
-- `/types` xem class, interface và record đã khai báo.
-- `/imports` xem import hiện đang có hiệu lực, bao gồm import khởi tạo.
-- Bộ lọc tên/ID và tùy chọn `-all`, `-start` giúp truy vấn sâu hơn ở bốn lệnh đầu; `/imports` chỉ có dạng liệt kê import hiện hành.
-- Kết hợp năm lệnh giúp kiểm tra trạng thái phiên mà không phải chạy lại các snippet.
+- `/list` views snippet source code and IDs.
+- `/vars` views active variables along with types and values.
+- `/methods` views method signatures, including name, parameter types, and return type.
+- `/types` views declared classes, interfaces, and records.
+- `/imports` views currently active imports, including startup imports.
+- Name/ID filters and `-all`, `-start` options enable deeper queries in the first four commands; `/imports` only has a form that lists current imports.
+- Combining the five commands helps inspect session state without having to rerun snippets.

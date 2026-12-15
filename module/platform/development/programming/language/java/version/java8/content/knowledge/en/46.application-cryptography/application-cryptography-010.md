@@ -1,48 +1,48 @@
-# Kiểm thử sai khóa, sai dữ liệu, nonce và chứng chỉ không hợp lệ trong Java
+# Testing Wrong Keys, Corrupted Data, Nonces, and Invalid Certificates in Java
 
-## 1. Mục tiêu của kiểm thử âm tính
+## 1. Purpose of Negative Testing
 
-Trong mật mã ứng dụng, kiểm thử một lần mã hóa/giải mã hoặc một kết nối TLS hợp lệ chưa đủ. Hệ thống còn phải **từ chối an toàn** khi nhận khóa sai, ciphertext bị sửa, nonce không đúng, metadata bị thay đổi hoặc chứng chỉ không được tin cậy.
+In application cryptography, testing a single valid encryption/decryption or a valid TLS connection is not enough. The system must also **safely reject** wrong keys, tampered ciphertexts, incorrect nonces, altered metadata, or untrusted certificates.
 
-Bài này tập trung vào kiểm thử phòng thủ cho Java Cryptography Architecture (JCA/JCE) và TLS:
+This lesson focuses on defensive testing for Java Cryptography Architecture (JCA/JCE) and TLS:
 
-- **Sai khóa:** khóa không đúng, khóa sai độ dài, key ID không tồn tại hoặc dùng nhầm phiên bản khóa.
-- **Sai dữ liệu:** ciphertext, authentication tag, Additional Authenticated Data (AAD), envelope hoặc dữ liệu bị cắt cụt.
-- **Nonce:** kiểm tra độ dài, tính duy nhất theo từng khóa, cấp phát đồng thời, restart và tránh tái sử dụng.
-- **Chứng chỉ:** hết hạn, chưa có hiệu lực, CA không đáng tin, thiếu intermediate, chữ ký sai, SAN không khớp hostname, Key Usage/EKU không phù hợp.
-- **Hành vi khi từ chối:** không trả plaintext chưa xác thực, không ghi dữ liệu một phần, không bỏ qua kiểm tra và không fallback sang cấu hình yếu.
+- **Wrong keys:** incorrect key, wrong key length, missing key ID, or wrong key version.
+- **Corrupted data:** modified or truncated ciphertext, authentication tag, Additional Authenticated Data (AAD), or envelope.
+- **Nonces:** verifying length, per-key uniqueness, concurrent allocation, restarts, and avoiding reuse.
+- **Certificates:** expired, not-yet-valid, untrusted CA, missing intermediate, invalid signature, SAN hostname mismatch, improper Key Usage/EKU.
+- **Rejection behavior:** never returning unauthenticated plaintext, never writing partial data, never skipping checks, and never falling back to weak configurations.
 
-Ví dụ dùng **AES/GCM/NoPadding**, GCMParameterSpec, SecureRandom, PKIX và xác minh hostname HTTPS. Đây là các API hiện hành trong Java; ví dụ tương thích Java 8+ và đã chạy trên JDK 24. Không dùng DES/3DES, ECB, MD5, SHA-1, SSLv3, TLS 1.0/1.1, trust-all manager hoặc tắt kiểm tra hostname.
+Examples use **`AES/GCM/NoPadding`**, `GCMParameterSpec`, `SecureRandom`, PKIX, and HTTPS hostname verification. These are current Java APIs; examples are Java 8+ compatible and were run on JDK 24. Never use DES/3DES, ECB, MD5, SHA-1, SSLv3, TLS 1.0/1.1, trust-all managers, or disabled hostname verification.
 
-Một bộ kiểm thử tốt luôn có cả **positive control** (dữ liệu hợp lệ phải được chấp nhận) và **negative case** (dữ liệu lỗi phải bị từ chối). Chỉ kiểm tra “có exception” chưa đủ: còn phải xác minh hệ thống không tiết lộ dữ liệu, không ghi side effect và không chấp nhận kết quả sai.
+A good test suite includes both **positive controls** (valid inputs must succeed) and **negative cases** (invalid inputs must be rejected). Asserting "an exception occurred" is not enough: you must also verify the system leaks no data, causes no side effects, and accepts no invalid results.
 
-## 2. Phân loại lỗi cần kiểm tra
+## 2. Classification of Errors to Test
 
-| Nhóm | Ví dụ đầu vào sai | Kết quả mong đợi |
+| Category | Example Invalid Input | Expected Result |
 | --- | --- | --- |
-| Key material | AES key sai độ dài | InvalidKeyException khi khởi tạo cipher |
-| Key identity | key ID không có trong KMS/key store | Từ chối; không tự thử mọi khóa |
-| Key correctness | Khóa hợp lệ về độ dài nhưng không phải khóa đã mã hóa | AEAD tag không xác thực |
-| Ciphertext | Bit ciphertext bị thay đổi | AEADBadTagException |
-| Authentication tag | Tag bị sửa hoặc cắt cụt | Từ chối giải mã |
-| AAD | Tenant ID/record ID/version khác lúc mã hóa | Tag không hợp lệ |
-| Nonce | Nonce giải mã không trùng nonce mã hóa | Tag không hợp lệ |
-| Nonce reuse | Hai lần mã hóa cùng khóa dùng cùng nonce | Phát hiện ở tầng quản lý nonce; JCA không tự kiểm tra lịch sử |
-| Certificate time | Expired/not-yet-valid | Từ chối |
-| Certificate trust | CA không nằm trong trust anchors | PKIX path validation thất bại |
-| Certificate signature | Chữ ký chứng chỉ bị thay đổi | PKIX validation thất bại |
-| Host identity | SAN không khớp hostname | TLS handshake thất bại |
-| Certificate usage | EKU/Key Usage không phù hợp vai trò | Từ chối theo path/algorithm policy |
+| Key material | AES key of wrong length | `InvalidKeyException` at cipher initialization |
+| Key identity | Key ID absent from KMS/key store | Reject; do not brute-force every key |
+| Key correctness | Key of valid length that is not the encrypting key | AEAD tag fails authentication |
+| Ciphertext | Bit flipped in ciphertext | `AEADBadTagException` |
+| Authentication tag | Modified or truncated tag | Decryption rejected |
+| AAD | Tenant ID/record ID/version differs from encryption | Tag invalid |
+| Nonce | Decryption nonce differs from encryption nonce | Tag invalid |
+| Nonce reuse | Two encryptions under the same key use the same nonce | Caught at nonce-management layer; JCA does not track nonce history |
+| Certificate time | Expired / not-yet-valid | Rejected |
+| Certificate trust | CA not in trust anchors | PKIX path validation fails |
+| Certificate signature | Certificate signature modified | PKIX validation fails |
+| Host identity | SAN does not match hostname | TLS handshake fails |
+| Certificate usage | EKU/Key Usage unsuited to role | Rejected per path/algorithm policy |
 
-Phải phân biệt **lỗi API** với **lỗi nghiệp vụ**. InvalidKeyException thường xảy ra khi khóa không phù hợp ngay lúc Cipher.init(). Còn khóa AES có độ dài hợp lệ nhưng sai nội dung có thể chỉ được phát hiện lúc xác thực tag ở doFinal().
+Distinguish **API errors** from **domain/operational errors**. `InvalidKeyException` typically fires immediately during `Cipher.init()` for malformed keys. Conversely, an AES key of valid length with the wrong secret bytes is only detected during tag verification in `doFinal()`.
 
-Với GCM, sai khóa, ciphertext, tag, nonce hoặc AAD thường dẫn đến cùng một lỗi xác thực. Không nên trả thông tin quá chi tiết cho người gọi không đáng tin, vì việc phân biệt nguyên nhân có thể tạo oracle. Phía ứng dụng có thể ghi metric nội bộ đã được kiểm soát, nhưng tuyệt đối không log khóa, plaintext, token hoặc secret.
+With GCM, wrong key, ciphertext, tag, nonce, or AAD generally trigger the same authentication failure. Do not return overly specific error details to untrusted callers, as distinguishing causes can create an oracle. The application may emit controlled internal metrics, yet must never log keys, plaintext, tokens, or secrets.
 
-## 3. Kiến thức nền: AES-GCM và xác thực dữ liệu
+## 3. Background: AES-GCM and Data Authentication
 
-AES-GCM là chế độ **authenticated encryption with associated data (AEAD)**: vừa bảo mật plaintext, vừa xác thực tính toàn vẹn của ciphertext và AAD.
+AES-GCM is an **authenticated encryption with associated data (AEAD)** mode: it protects plaintext secrecy while authenticating ciphertext and AAD integrity.
 
-Một lời gọi mã hóa:
+An encryption call:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -55,52 +55,52 @@ cipher.updateAAD(aad);
 byte[] ciphertextAndTag = cipher.doFinal(plaintext);
 ```
 
-Các thành phần:
+Components:
 
-- **Key:** khóa AES bí mật, thường 128 hoặc 256 bit tùy policy/provider.
-- **Nonce/IV:** giá trị duy nhất trong phạm vi một khóa; GCM thường dùng nonce 96 bit (12 byte).
-- **Tag:** mã xác thực, ví dụ 128 bit; kết quả doFinal() thường chứa ciphertext nối với tag.
-- **AAD:** dữ liệu không mã hóa nhưng được xác thực, chẳng hạn version, tenant ID, record ID hoặc metadata cần gắn với ciphertext.
+- **Key:** secret AES key, typically 128 or 256 bits per policy/provider.
+- **Nonce/IV:** unique value within the scope of one key; GCM commonly uses a 96-bit (12-byte) nonce.
+- **Tag:** authentication code, e.g., 128 bits; `doFinal()` output typically contains ciphertext followed by the tag.
+- **AAD:** unencrypted yet authenticated data, such as version, tenant ID, record ID, or metadata bound to the ciphertext.
 
-AAD không bí mật. Nếu AAD bị thay đổi giữa lúc mã hóa và giải mã, xác thực phải thất bại. AAD hữu ích để ngăn ciphertext hợp lệ bị chuyển sang ngữ cảnh khác, ví dụ chuyển ciphertext của tenant A sang record của tenant B.
+AAD is not secret. If AAD changes between encryption and decryption, authentication must fail. AAD is useful to prevent valid ciphertext from being moved into another context, such as copying tenant A's ciphertext into tenant B's record.
 
-### 3.1. Không xử lý plaintext trước khi tag được xác thực
+### 3.1. Never Process Plaintext Before the Tag Is Verified
 
-Với AEAD, tag được xác minh khi hoàn tất giải mã. Nếu dùng Cipher.update() theo từng phần, **không công bố hoặc xử lý plaintext trung gian như dữ liệu đáng tin** trước khi doFinal() hoàn tất thành công. Với file/stream lớn, ghi dữ liệu vào vùng staging riêng và chỉ publish sau khi xác thực thành công; nếu thất bại, xóa vùng staging theo policy.
+With AEAD, the tag is verified upon finishing decryption. When calling `Cipher.update()` incrementally, **never publish or process intermediate plaintext as trusted data** before `doFinal()` completes successfully. For large files/streams, write to an isolated staging area and publish only after authentication succeeds; on failure, delete staged data per policy.
 
-Một lỗi nghiêm trọng là gửi dữ liệu giải mã từng phần cho parser hoặc ghi vào database trước khi tag cuối cùng được kiểm tra. Khi tag sai, dữ liệu đã có thể tạo side effect dù toàn bộ thông điệp không hợp lệ.
+A severe flaw is feeding partial decrypted data into a parser or writing to a database before verifying the final tag. When the tag fails, partial data could already trigger side effects even though the whole message is invalid.
 
-### 3.2. Tag và replay
+### 3.2. Tags and Replay
 
-Bài dùng GCMParameterSpec(128, nonce) cho tag 128 bit. Không tự giảm tag length để tiết kiệm vài byte nếu không có thiết kế và policy được phê duyệt.
+This lesson uses `GCMParameterSpec(128, nonce)` for a 128-bit tag. Never shrink tag length to save a few bytes without an explicitly approved design and policy.
 
-GCM **không tự chống replay**. Một ciphertext hợp lệ có thể được gửi lại nguyên vẹn. Nếu nghiệp vụ yêu cầu chống replay, cần sequence number, timestamp có policy, nonce/message ID đã dùng, idempotency key hoặc trạng thái xử lý phía server. AAD có thể ràng buộc record ID/sequence, nhưng việc từ chối message đã xử lý vẫn cần logic ứng dụng.
+GCM **does not automatically prevent replay**. A valid ciphertext can be replayed intact. If business logic requires anti-replay, use sequence numbers, policy-governed timestamps, tracked nonces/message IDs, idempotency keys, or server-side processing state. AAD can bind record IDs/sequences, yet rejecting already-processed messages requires application logic.
 
-## 4. Kiểm thử sai khóa
+## 4. Testing Wrong Keys
 
-Có hai kiểu sai khóa thường gặp:
+Two common wrong-key scenarios:
 
-1. **Khóa không hợp lệ về hình thức:** ví dụ AES key chỉ có 15 byte. Cipher.init() có thể ném InvalidKeyException.
-2. **Khóa đúng định dạng nhưng sai bí mật:** ví dụ dùng một AES-128 key khác để giải mã ciphertext được tạo bằng key ban đầu. Với GCM, kiểm tra tag sẽ thất bại và thường ném AEADBadTagException.
+1. **Structurally invalid key:** e.g., a 15-byte AES key. `Cipher.init()` can throw `InvalidKeyException`.
+2. **Valid-format key with wrong secret:** e.g., another AES-128 key used to decrypt ciphertext created under the original key. With GCM, tag verification fails and typically throws `AEADBadTagException`.
 
-Không được chỉ kiểm tra độ dài khóa. Hai khóa đều 16 byte vẫn là hai khóa khác nhau.
+Never validate only key length. Two 16-byte keys are still completely different keys.
 
-### 4.1. Key ID và luân chuyển khóa
+### 4.1. Key ID and Key Rotation
 
-Envelope mã hóa nên có keyId/version để chọn đúng khóa từ kho quản lý khóa (KMS, HSM hoặc key store). keyId là metadata định danh, **không phải khóa bí mật**.
+An encryption envelope should carry `keyId`/version to select the right key from key management (KMS, HSM, or key store). `keyId` is identifying metadata, **not a secret key**.
 
-Khi key ID không tồn tại:
-- Từ chối theo policy.
-- Không thử lần lượt mọi khóa trong kho để tìm khóa giải được.
-- Không fallback sang một khóa mặc định.
-- Không ghi khóa/secret ra log.
-- Không thay đổi key ID do người dùng gửi nếu chưa xác minh envelope.
+When `keyId` does not exist:
+- Reject per policy.
+- Never iterate through every key in the store trying to find one that decrypts.
+- Never fall back to a default key.
+- Never log keys/secrets.
+- Never mutate a client-supplied `keyId` before verifying the envelope.
 
-Khi xoay khóa, giữ khả năng đọc dữ liệu cũ bằng key version cũ theo retention policy, nhưng mã hóa dữ liệu mới bằng khóa hiện hành. Không tái sử dụng nonce counter đã reset nếu khóa thực tế vẫn là cùng key material.
+When rotating keys, retain ability to read old data with old key versions per retention policy while encrypting new data with the current key. Never reuse a reset nonce counter if the underlying key material has not actually changed.
 
-### 4.2. Ví dụ 1 — AeadNegativeTest.java
+### 4.2. Example 1 — `AeadNegativeTest.java`
 
-Chương trình dùng key cố định **chỉ để test lặp lại được**. Không sao chép key hoặc nonce trong test vào production.
+This program uses fixed keys **solely for repeatable testing**. Never copy test keys or nonces into production.
 
 ```java
 import java.util.Arrays;
@@ -236,14 +236,14 @@ public class AeadNegativeTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac AeadNegativeTest.java
 java AeadNegativeTest
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 roundTrip=true
@@ -256,24 +256,24 @@ truncatedTagRejected=true
 invalidKeyLengthRejected=true
 ```
 
-Dữ liệu đúng round-trip thành công; mọi biến thể sai đều bị từ chối. Key 15 byte bị từ chối ngay tại khâu khởi tạo, trong khi khóa sai nhưng đủ 16 byte bị phát hiện khi xác thực ciphertext/tag.
+Valid data round-trips cleanly; every invalid variant is rejected. The 15-byte key is rejected immediately during initialization, whereas the wrong 16-byte key is caught when authenticating ciphertext/tag.
 
-## 5. Kiểm thử dữ liệu bị sửa, AAD và envelope
+## 5. Testing Corrupted Data, AAD, and Envelopes
 
-Ngoài ciphertext, cần kiểm tra metadata điều khiển cách ứng dụng diễn giải dữ liệu:
+Beyond ciphertext, test metadata that governs how the application interprets data:
 
-- Version của định dạng mã hóa và thuật toán được allowlist.
-- keyId và trạng thái khóa.
-- Nonce có đúng 12 byte theo format đang dùng không.
-- Ciphertext có đủ tag và không vượt giới hạn payload không.
-- AAD có được dựng từ cùng một canonical encoding ở cả hai phía không.
-- Tenant ID, object ID, schema version có bị tráo giữa hai record không.
+- Allowlisted encryption format versions and algorithms.
+- `keyId` and key status.
+- Whether the nonce is 12 bytes per the active format.
+- Whether ciphertext includes the tag and stays within payload limits.
+- Whether AAD is built from the exact same canonical encoding on both ends.
+- Whether tenant ID, object ID, or schema version can be swapped across records.
 
-Không parse envelope không giới hạn kích thước trước khi áp dụng giới hạn input; điều này có thể tạo rủi ro tiêu thụ bộ nhớ. Hãy kiểm tra cấu trúc trước khi lấy khóa hoặc cấp phát buffer lớn.
+Never parse unboundedly sized envelopes before applying input bounds; doing so risks memory exhaustion. Validate structure before fetching keys or allocating large buffers.
 
-### 5.1. Ví dụ 2 — EnvelopeValidationDemo.java
+### 5.1. Example 2 — `EnvelopeValidationDemo.java`
 
-Đây là lớp kiểm tra cấu trúc đầu vào. Nó không thay thế kiểm tra tag mật mã.
+This is an input structural-validation layer. It does not replace cryptographic tag verification.
 
 ```java
 import java.util.HashMap;
@@ -391,48 +391,48 @@ emptyKeyIdRejected=true
 unknownKeyIdRejected=true
 ```
 
-Map trong ví dụ chỉ giữ một **tham chiếu khóa giả lập**, không lưu secret thật. Trong production, resolve keyId qua KMS/HSM hoặc key store với quyền truy cập tối thiểu.
+The `Map` in the example holds only a **mock key reference**, not a real secret. In production, resolve `keyId` via KMS/HSM or key store with least-privilege access.
 
-### 5.2. AAD nên gắn với ngữ cảnh nào?
+### 5.2. What Context Should AAD Bind?
 
-Ví dụ AAD có thể là cấu trúc canonical gồm:
+An AAD example could be a canonical structure containing:
 
 ```text
 formatVersion | tenantId | recordId | fieldName | schemaVersion
 ```
 
-Nếu ciphertext của recordId=42 bị sao chép sang recordId=43, giải mã với AAD mới phải thất bại. Nếu dựng AAD bằng JSON, cần quy định canonical serialization: thứ tự field, charset, escaping, null, số và version. Hai phía phải tạo ra **đúng cùng byte sequence**, không chỉ cùng nội dung nhìn bằng mắt.
+If ciphertext from `recordId=42` is copied to `recordId=43`, decryption with the new AAD must fail. If constructing AAD with JSON, specify canonical serialization: field order, charset, escaping, nulls, numbers, and versioning. Both sides must produce the **exact same byte sequence**, not merely visually similar content.
 
-Không đưa secret vào AAD vì AAD không được mã hóa. Có thể đưa ID hoặc metadata không bí mật nhưng cần xác thực.
+Never put secrets in AAD because AAD is not encrypted. You may include non-secret IDs or metadata that need authentication.
 
-## 6. Nonce trong AES-GCM: tính duy nhất theo từng khóa
+## 6. Nonces in AES-GCM: Per-Key Uniqueness
 
-Nonce (IV) của GCM phải **không lặp lại với cùng một khóa**. Oracle Cipher docs cảnh báo việc lặp IV dưới cùng khóa có thể dẫn tới tấn công giả mạo; NIST SP 800-38D khuyến nghị triển khai ưu tiên IV 96 bit để tăng khả năng tương thích, hiệu quả và đơn giản.
+GCM nonces (IVs) must **never repeat under the same key**. Oracle `Cipher` docs warn that repeating an IV under the same key can enable forgery attacks; NIST SP 800-38D recommends implementations prioritize 96-bit IVs for compatibility, efficiency, and simplicity.
 
-Ba điều cần phân biệt:
+Three things to distinguish:
 
-1. **Nonce sai khi giải mã:** nonce khác với nonce đã dùng lúc mã hóa sẽ làm tag xác thực thất bại.
-2. **Nonce bị tái sử dụng khi mã hóa:** đây là lỗi thiết kế nghiêm trọng; GCM không tự phát hiện lịch sử nonce.
-3. **Replay ciphertext:** gửi lại nguyên ciphertext hợp lệ không giống nonce reuse; cần chống replay ở tầng ứng dụng.
+1. **Wrong nonce on decryption:** a nonce differing from the encryption nonce causes tag verification to fail.
+2. **Nonce reuse on encryption:** a serious design flaw; GCM does not detect nonce history automatically.
+3. **Ciphertext replay:** re-sending a valid ciphertext verbatim is not nonce reuse; requires application-layer replay protection.
 
-Cipher.init() không duy trì registry tất cả nonce từng dùng. Trách nhiệm đảm bảo uniqueness thuộc về hệ thống cấp phát nonce và quản lý vòng đời khóa.
+`Cipher.init()` maintains no registry of every previously used nonce. Responsibility for uniqueness rests with the nonce allocator and key lifecycle management.
 
-### 6.1. Hai chiến lược cấp phát phổ biến
+### 6.1. Two Common Allocation Strategies
 
-**Random nonce:** Dùng SecureRandom tạo 12 byte. Cách này có tính ngẫu nhiên mật mã, nhưng uniqueness chỉ là xác suất; phải giới hạn số lần dùng một key và đánh giá collision probability theo chuẩn/policy. Không tự viết PRNG hoặc seed từ timestamp, counter nhỏ hay ID dễ đoán.
+**Random nonce:** Use `SecureRandom` to generate 12 bytes. This provides cryptographic randomness, yet uniqueness is probabilistic; per-key usage limits must be enforced and collision probability evaluated per standards/policy. Never write custom PRNGs or seed from timestamps, small counters, or predictable IDs.
 
-**Counter/sequence nonce:** Dùng cấu trúc như prefix 32 bit + counter 64 bit. Nó có thể đảm bảo không trùng trong phạm vi một khóa nếu:
-- Prefix được cấp duy nhất cho từng writer/instance dùng cùng key.
-- Counter được tăng nguyên tử và không quay vòng.
-- Trạng thái được lưu bền vững, cấp phát đồng bộ qua nhiều instance.
-- Restart, restore backup, rollback VM và scale-out không làm counter quay lại.
-- Khi counter hết miền, dừng cấp nonce và xoay sang key material mới theo quy trình.
+**Counter/sequence nonce:** Use a layout such as a 32-bit prefix + 64-bit counter. This can guarantee non-repetition within one key's scope if:
+- The prefix is uniquely allocated to each writer/instance sharing the key.
+- The counter increments atomically and never wraps.
+- State is durably persisted and synchronized across instances.
+- Restarts, backup restores, VM rollbacks, and scale-outs cannot roll the counter backward.
+- When the counter approaches exhaustion, allocation stops and rotates to genuinely new key material per procedure.
 
-Một AtomicLong trong một JVM chỉ giải quyết cạnh tranh giữa thread trong process đó; nó **không** đảm bảo uniqueness qua restart, nhiều máy, nhiều container hoặc bản backup được phục hồi. Nếu dùng counter, cần thiết kế lưu trữ/lease/range allocation bền vững và được kiểm thử.
+An `AtomicLong` inside one JVM resolves only thread contention within that process; it **does not** guarantee uniqueness across restarts, multiple machines, containers, or restored backups. If using counters, design durable storage/leases/range allocation and test thoroughly.
 
-### 6.2. Ví dụ 3 — kiểm tra uniqueness khi nhiều thread cấp nonce
+### 6.2. Example 3 — Testing Multi-Thread Nonce Uniqueness
 
-Chương trình dùng prefix 4 byte và counter 8 byte để tạo nonce 12 byte. Đây là **mô hình minh họa cho một process**, không phải allocator production dùng trực tiếp.
+The program combines a 4-byte prefix and 8-byte counter to create 12-byte nonces. This is a **single-process illustrative model**, not a production allocator for direct use.
 
 ```java
 import java.nio.ByteBuffer;
@@ -538,7 +538,7 @@ javac NonceUniquenessDemo.java
 java NonceUniquenessDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 generated=4000
@@ -550,33 +550,33 @@ duplicateSameKeyRejected=true
 sameNonceOtherKeyAccepted=true
 ```
 
-Cùng nonce được chấp nhận ở key-v2 trong registry vì uniqueness của GCM được xét **theo từng key**. Điều này chỉ đúng nếu key-v1 và key-v2 thực sự là hai key material khác nhau; không được tạo hai alias cho cùng một khóa rồi coi đó là hai namespace độc lập.
+The same nonce is accepted under `key-v2` in the registry because GCM uniqueness is scoped **per key**. This holds only when `key-v1` and `key-v2` are genuinely distinct key material; never create two aliases pointing to the same key and treat them as independent namespaces.
 
-**Không dùng Registry trong RAM làm giải pháp production.** Nó mất dữ liệu khi restart và không chia sẻ giữa các node. Ví dụ chỉ chứng minh cấu trúc test có thể phát hiện duplicate trong một process.
+**Never use an in-RAM `Registry` as a production solution.** It loses data on restart and is not shared across nodes. The example only shows a test structure capable of catching duplicates within one process.
 
-### 6.3. Test nonce phải bao phủ nhiều tình huống hơn một vòng lặp
+### 6.3. Nonce Tests Must Cover More Than a Simple Loop
 
-- Nhiều thread gọi đồng thời.
-- Nhiều instance cùng dùng một key.
-- Restart giữa chừng và restore từ backup.
-- Snapshot/rollback máy ảo hoặc container.
-- Key rotation, key alias và key material trùng.
-- Counter gần giới hạn và hành vi khi hết counter.
-- Một nonce bị ghi lại rồi được gửi lại.
-- Lỗi ghi trạng thái nonce nhưng encryption đã thành công (hoặc ngược lại).
+- Concurrent calls from multiple threads.
+- Multiple instances sharing one key.
+- Mid-run restarts and backup restores.
+- VM or container snapshots/rollbacks.
+- Key rotation, key aliases, and duplicate key material.
+- Counter approaching limits and exhaustion behavior.
+- A previously recorded nonce being re-submitted.
+- Failure persisting nonce state while encryption succeeded (or vice versa).
 
-Nếu phát hiện GCM nonce reuse, không chỉ xóa nonce trùng khỏi registry rồi tiếp tục. Cần dừng dùng khóa bị ảnh hưởng, đánh giá phạm vi dữ liệu đã mã hóa và xoay key theo incident procedure. Nonce reuse trước đó không thể được “hoàn tác” bằng cách sửa registry.
+If GCM nonce reuse is detected, do not simply delete the duplicate nonce from a registry and continue. Stop using the affected key, assess the scope of encrypted data, and rotate the key per incident procedure. Prior nonce reuse cannot be "undone" by editing a registry.
 
-## 7. Tạo key và nonce an toàn trong ứng dụng
+## 7. Generating Keys and Nonces Safely in Applications
 
-Ví dụ tạo AES key bằng JCA:
+Example generating an AES key with JCA:
 
 ```java
 import java.security.SecureRandom;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
-// Đoạn minh họa:
+// Illustrative snippet:
 SecureRandom random = new SecureRandom();
 
 KeyGenerator generator =
@@ -590,55 +590,55 @@ byte[] nonce = new byte[12];
 random.nextBytes(nonce);
 ```
 
-Không tạo key bằng new byte[16] trong production. Mảng zero hoặc key cố định trong test chỉ để kiểm thử lặp lại được. Không tự đặt seed dễ đoán cho SecureRandom.
+Never construct keys with `new byte[16]` in production. Zero arrays or fixed keys in tests are strictly for repeatable tests. Never pass predictable seeds to `SecureRandom`.
 
-Random 96-bit nonce là một chiến lược phổ biến nếu số lần mã hóa mỗi key được giới hạn theo thiết kế và phân tích collision phù hợp. Với hệ thống throughput cao hoặc cần uniqueness được kiểm soát chặt, hãy dùng bộ cấp phát nonce có trạng thái bền vững/độc lập giữa các instance. Không tự suy rằng SecureRandom biến một nonce ngẫu nhiên thành bảo đảm toán học tuyệt đối không lặp.
+Random 96-bit nonces are a common strategy if per-key encryption counts are bounded by design and proper collision analysis. For high-throughput systems or strict uniqueness guarantees, use a nonce allocator with durable/independent state across instances. Never assume `SecureRandom` turns a random nonce into a mathematical guarantee of zero collisions.
 
-## 8. Kiểm thử chứng chỉ X.509: bốn lớp xác minh riêng
+## 8. Testing X.509 Certificates: Four Separate Verification Layers
 
-Một chứng chỉ có thể có ngày hợp lệ nhưng vẫn không đáng tin; một chain được tin cậy nhưng hostname không khớp. Cần tách:
+A certificate may have valid dates yet remain untrusted; a chain may be trusted yet fail hostname matching. Separate:
 
-1. **Validity period:** notBefore và notAfter — chứng chỉ đã có hiệu lực và chưa hết hạn chưa?
-2. **Path/trust:** chữ ký, chuỗi intermediate, trust anchor và quy tắc PKIX có hợp lệ không?
-3. **Purpose/constraints:** Key Usage, Extended Key Usage, Basic Constraints, Name Constraints và algorithm/key-size policy có phù hợp vai trò không?
-4. **Endpoint identity:** SAN trong chứng chỉ có khớp hostname/IP mà client định kết nối không?
+1. **Validity period:** `notBefore` and `notAfter` — is the certificate active and unexpired?
+2. **Path/trust:** signatures, intermediate chain, trust anchor, and PKIX rules valid?
+3. **Purpose/constraints:** Key Usage, Extended Key Usage, Basic Constraints, Name Constraints, and algorithm/key-size policies suited to the role?
+4. **Endpoint identity:** does a SAN in the certificate match the hostname/IP the client is connecting to?
 
-X509Certificate.checkValidity() chỉ kiểm tra thời hạn. Nó **không** chứng minh certificate chain đáng tin, chữ ký hợp lệ hay SAN khớp hostname.
+`X509Certificate.checkValidity()` checks only the validity period. It **does not** verify chain trust, signature validity, or SAN hostname matching.
 
-### 8.1. Hết hạn và chưa có hiệu lực
+### 8.1. Expired and Not-Yet-Valid
 
-Kiểm thử cả hai biên:
-- CertificateExpiredException: thời điểm kiểm tra sau notAfter.
-- CertificateNotYetValidException: thời điểm kiểm tra trước notBefore.
-- Thời điểm hiện tại trong khoảng hiệu lực phải được chấp nhận nếu các bước trust/purpose khác cũng đạt.
+Test both boundaries:
+- `CertificateExpiredException`: check timestamp is after `notAfter`.
+- `CertificateNotYetValidException`: check timestamp is before `notBefore`.
+- Current time within the validity window must pass if remaining trust/purpose checks also pass.
 
-Để kiểm thử deterministic, dùng checkValidity(Date) với một ngày cố định nằm ngoài khoảng hiệu lực của fixture. Không cần chờ nhiều tuần cho chứng chỉ test thật sự hết hạn.
+For deterministic tests, pass a fixed date outside the fixture's validity range to `checkValidity(Date)`. You do not need to wait weeks for a test certificate to expire naturally.
 
-### 8.2. PKIX path và trust anchors
+### 8.2. PKIX Path and Trust Anchors
 
-CertPathValidator.getInstance("PKIX") xác thực đường dẫn chứng chỉ theo PKIXParameters, bao gồm một hoặc nhiều TrustAnchor. Một CA không được tin cậy phải làm validation thất bại.
+`CertPathValidator.getInstance("PKIX")` validates a certificate path against `PKIXParameters`, including one or more `TrustAnchor`s. An untrusted CA must cause validation to fail.
 
-Một chain thường có dạng:
+A chain typically looks like:
 
 ```text
 Server/Client leaf certificate
        |
        v
-Intermediate CA (có thể nhiều tầng)
+Intermediate CA (possibly multiple tiers)
        |
        v
-Root CA (trust anchor trong trust store)
+Root CA (trust anchor in trust store)
 ```
 
-Root CA thường được cấu hình là trust anchor; các intermediate phải có mặt hoặc được tìm thấy theo chính sách path building. Thiếu intermediate có thể làm không dựng được chain dù root cuối cùng nằm trong trust store.
+The root CA is normally configured as a trust anchor; intermediates must be present or discoverable per path-building policy. Missing intermediates can prevent building a chain even when the root resides in the trust store.
 
-Đừng biến một chứng chỉ leaf tự ký thành trust anchor chỉ để test pass. Nếu ứng dụng có private PKI, chỉ cài CA test/CA nội bộ vào trust store đúng phạm vi, và kiểm tra chain theo mô hình tin cậy đã thiết kế.
+Never turn a self-signed leaf certificate into a trust anchor just to make tests pass. If an application has a private PKI, install only the test/internal CA into the appropriately scoped trust store and test chains per the designed trust model.
 
-### 8.3. SAN và hostname verification
+### 8.3. SAN and Hostname Verification
 
-Đối với HTTPS, certificate phải đại diện đúng hostname mà client đang kết nối. Kiểm tra hostname độc lập với việc chain có trusted hay không. Hiện đại hóa certificate test theo **Subject Alternative Name (SAN)**; không dựa vào CN-only như một fallback để bỏ qua SAN mismatch.
+For HTTPS, the certificate must represent the exact hostname the client connects to. Hostname verification is independent of whether the chain is trusted. Modernize test certificates around **Subject Alternative Name (SAN)**; do not rely on CN-only as a fallback to bypass SAN mismatches.
 
-Với SSLSocket/SSLEngine, có thể yêu cầu endpoint identification bằng:
+With `SSLSocket`/`SSLEngine`, require endpoint identification via:
 
 ```java
 SSLParameters parameters = socket.getSSLParameters();
@@ -646,27 +646,27 @@ parameters.setEndpointIdentificationAlgorithm("HTTPS");
 socket.setSSLParameters(parameters);
 ```
 
-Đối với HttpsURLConnection hoặc HTTP client chuẩn, giữ xác minh hostname mặc định. Không cài HostnameVerifier luôn trả true, không cài TrustManager chấp nhận mọi certificate, không tắt kiểm tra chain/hostname để “sửa” test.
+With `HttpsURLConnection` or standard HTTP clients, keep default hostname verification enabled. Never install a `HostnameVerifier` that always returns `true`, never install a `TrustManager` accepting all certificates, and never disable chain/hostname checks to "fix" tests.
 
-### 8.4. Chữ ký, EKU và Key Usage
+### 8.4. Signatures, EKU, and Key Usage
 
-Một chứng chỉ có thể parse được nhưng chữ ký không hợp lệ. Ngoài ra:
-- CA certificate cần Basic Constraints/Key Usage thích hợp để ký chứng chỉ con.
-- Server TLS certificate cần mục đích phù hợp, ví dụ serverAuth.
-- Client certificate cần mục đích clientAuth nếu policy yêu cầu.
-- Key size, signature algorithm, name constraints và algorithm constraints phải phù hợp policy hiện hành.
+A certificate may parse cleanly yet carry an invalid signature. Additionally:
+- CA certificates need appropriate Basic Constraints/Key Usage to sign child certificates.
+- Server TLS certificates need matching purpose, such as `serverAuth`.
+- Client certificates need `clientAuth` if required by policy.
+- Key size, signature algorithm, name constraints, and algorithm constraints must align with current policy.
 
-Không chỉ kiểm tra subject hoặc issuer text; tên hiển thị giống CA không chứng minh chữ ký/chain đúng.
+Never check only subject or issuer display text; matching CA display names does not prove valid signatures/chains.
 
 ### 8.5. Revocation: OCSP/CRL
 
-Nếu ứng dụng cần kiểm tra chứng chỉ bị thu hồi, xác định rõ chính sách OCSP/CRL và cách xử lý khi dịch vụ kiểm tra không truy cập được. Test certificate bị revoke, response hết hạn/không hợp lệ, responder không truy cập được và policy fail-closed/soft-fail. Không suy rằng chỉ gọi checkValidity() đã kiểm tra revocation; cũng không đổi sang soft-fail chỉ để test pass.
+If the application requires checking certificate revocation, define the OCSP/CRL policy and failure handling when checking services are unreachable. Test revoked certificates, expired/invalid responses, unreachable responders, and fail-closed/soft-fail policies. Never assume calling `checkValidity()` checks revocation; equally, never switch to soft-fail just to make tests pass.
 
-## 9. Ví dụ 4 — tạo fixture chứng chỉ test bằng keytool
+## 9. Example 4 — Generating Test Certificate Fixtures with `keytool`
 
-Để kiểm tra PKIX và TLS thật, tạo một CA **chỉ dành cho môi trường test**, một leaf certificate có SAN localhost, và một CA khác không liên quan. Các lệnh sau tạo keystore PKCS12, khóa RSA 2048 bit và chữ ký SHA-256. Mật khẩu changeit ở đây chỉ là mật khẩu fixture cục bộ, không dùng cho secret production.
+To test real PKIX and TLS, create a **test-environment-only** CA, a leaf certificate with SAN `localhost`, and a second unrelated CA. The commands below create PKCS12 keystores, 2048-bit RSA keys, and SHA-256 signatures. The password `changeit` here is strictly a local fixture password, never for production secrets.
 
-Tạo root test:
+Create the test root:
 
 ```bash
 keytool -genkeypair -alias test-root -keystore root.p12 -storetype PKCS12 -storepass changeit -keypass changeit -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -dname "CN=STEP4 Test Root CA" -validity 3650 -ext BC=ca:true -ext KU=keyCertSign,cRLSign
@@ -674,7 +674,7 @@ keytool -genkeypair -alias test-root -keystore root.p12 -storetype PKCS12 -store
 keytool -exportcert -rfc -alias test-root -keystore root.p12 -storetype PKCS12 -storepass changeit -file root.pem
 ```
 
-Tạo leaf có SAN DNS localhost và CSR:
+Create the leaf with DNS SAN `localhost` and a CSR:
 
 ```bash
 keytool -genkeypair -alias localhost -keystore leaf.p12 -storetype PKCS12 -storepass changeit -keypass changeit -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -dname "CN=localhost" -validity 30 -ext BC=ca:false -ext KU=digitalSignature,keyEncipherment -ext EKU=serverAuth -ext SAN=dns:localhost
@@ -682,7 +682,7 @@ keytool -genkeypair -alias localhost -keystore leaf.p12 -storetype PKCS12 -store
 keytool -certreq -alias localhost -keystore leaf.p12 -storetype PKCS12 -storepass changeit -file leaf.csr -ext SAN=dns:localhost -ext EKU=serverAuth
 ```
 
-Ký CSR bằng CA test, import CA và leaf chain:
+Sign the CSR with the test CA, import CA and leaf chain:
 
 ```bash
 keytool -gencert -alias test-root -keystore root.p12 -storetype PKCS12 -storepass changeit -infile leaf.csr -outfile leaf.pem -rfc -validity 30 -startdate "-1d" -ext BC=ca:false -ext KU=digitalSignature,keyEncipherment -ext EKU=serverAuth -ext SAN=dns:localhost
@@ -692,7 +692,7 @@ keytool -importcert -noprompt -alias test-root-cert -keystore leaf.p12 -storetyp
 keytool -importcert -noprompt -alias localhost -keystore leaf.p12 -storetype PKCS12 -storepass changeit -file leaf.pem
 ```
 
-Tạo CA khác để test untrusted root:
+Create another CA to test untrusted roots:
 
 ```bash
 keytool -genkeypair -alias other-root -keystore other.p12 -storetype PKCS12 -storepass changeit -keypass changeit -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -dname "CN=Unrelated Test Root CA" -validity 3650 -ext BC=ca:true -ext KU=keyCertSign,cRLSign
@@ -700,13 +700,13 @@ keytool -genkeypair -alias other-root -keystore other.p12 -storetype PKCS12 -sto
 keytool -exportcert -rfc -alias other-root -keystore other.p12 -storetype PKCS12 -storepass changeit -file other.pem
 ```
 
-Các fixture này chỉ dành cho test. Không cài root.pem vào trust store hệ điều hành/browser thật, không dùng changeit làm password production và không dùng private key test để bảo vệ dữ liệu thực.
+These fixtures are strictly for testing. Never install `root.pem` into real OS/browser trust stores, never use `changeit` as a production password, and never use test private keys to protect real data.
 
-## 10. Ví dụ 5 — PKIX path, hết hạn và chưa có hiệu lực
+## 10. Example 5 — PKIX Path, Expired, and Not-Yet-Valid
 
-Chương trình nhận ba file: leaf.pem, root.pem, other.pem. setRevocationEnabled(false) chỉ để kiểm thử offline deterministic; production phải cấu hình revocation theo policy của hệ thống.
+The program accepts three files: `leaf.pem`, `root.pem`, `other.pem`. `setRevocationEnabled(false)` is solely for deterministic offline testing; production must configure revocation per system policy.
 
-**CertificatePathDemo.java**:
+**`CertificatePathDemo.java`**:
 
 ```java
 import java.io.InputStream;
@@ -804,14 +804,14 @@ public class CertificatePathDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac CertificatePathDemo.java
 java CertificatePathDemo leaf.pem root.pem other.pem
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 currentValidity=ACCEPTED
@@ -822,13 +822,13 @@ untrustedRootRejected=true
 sanPresent=true
 ```
 
-checkValidity(Date) kiểm tra mốc thời gian giả định; CertPathValidator kiểm tra chain theo trust anchor. Hai phép kiểm tra có mục tiêu khác nhau. Dòng sanPresent chỉ xác nhận fixture có SAN localhost; **hostname verification thực sự** được kiểm thử bằng TLS handshake ở ví dụ tiếp theo.
+`checkValidity(Date)` tests simulated timestamps; `CertPathValidator` checks the chain against the trust anchor. These two checks serve different goals. `sanPresent` only confirms the fixture contains the `localhost` SAN; **actual hostname verification** is tested via a TLS handshake in the next example.
 
-## 11. Ví dụ 6 — chữ ký certificate bị sửa phải bị từ chối
+## 11. Example 6 — A Tampered Certificate Signature Must Be Rejected
 
-Chứng chỉ X.509 có thể parse được nhưng chữ ký không còn đúng với nội dung. Để kiểm thử, thay đổi một bit trong byte cuối của certificate DER rồi yêu cầu PKIX validator xác thực với CA ban đầu.
+An X.509 certificate can parse cleanly yet carry a signature that no longer matches its contents. To test this, flip one bit in the last byte of the DER certificate and ask the PKIX validator to validate against the original CA.
 
-**TamperedCertificateDemo.java**:
+**`TamperedCertificateDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -918,16 +918,16 @@ originalSignatureAccepted=true
 tamperedSignatureRejected=true
 ```
 
-Đây là test fixture có chủ đích, không phải cách sửa chứng chỉ ngoài đời. Trong hệ thống thật, certificate phải được xác thực bằng trust chain và policy; không tự kiểm tra một trường signature bằng cách so byte theo cách riêng.
+This is an intentional test fixture, not how certificates are modified in real life. In real systems, certificates must be validated via trust chains and policies; never inspect a signature field manually by custom byte comparisons.
 
-## 12. Ví dụ 7 — TLS hostname verification bằng SAN thật
+## 12. Example 7 — TLS Hostname Verification with a Real SAN
 
-Để kiểm tra SAN, dùng server TLS cục bộ có leaf certificate localhost, và client trust **chỉ CA test**. Client yêu cầu endpoint identification HTTPS:
+To test SANs, run a local TLS server using the `localhost` leaf certificate, with a client trusting **only the test CA**. The client enables HTTPS endpoint identification:
 
-- Kết nối bằng localhost: SAN khớp, handshake thành công.
-- Kết nối bằng 127.0.0.1: certificate fixture không có IP SAN, handshake thất bại dù chain vẫn được tin cậy.
+- Connecting to `localhost`: SAN matches, handshake succeeds.
+- Connecting to `127.0.0.1`: the fixture certificate lacks an IP SAN, so the handshake fails even though the chain is trusted.
 
-**HttpsEndpointTest.java**:
+**`HttpsEndpointTest.java`**:
 
 ```java
 import java.io.InputStream;
@@ -1075,65 +1075,65 @@ public class HttpsEndpointTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac HttpsEndpointTest.java
 java HttpsEndpointTest leaf.p12 root.pem
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 matchingSanAccepted=true
 mismatchedSanRejected=true
 ```
 
-Client dùng TrustManagerFactory với trust store chứa CA test và bật SSLParameters.setEndpointIdentificationAlgorithm("HTTPS"). Không có trust-all manager và không tắt xác minh hostname.
+The client uses `TrustManagerFactory` with a trust store holding the test CA and enables `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`. There is no trust-all manager and no disabled hostname verification.
 
-Nếu chứng chỉ có SAN IP:127.0.0.1, kết quả cho địa chỉ IP có thể khác; test phải khớp chính xác SAN mà ứng dụng dự định hỗ trợ. Trong production, ưu tiên HTTP client/TLS stack chuẩn và giữ mặc định xác thực chain + hostname.
+If a certificate has `SAN IP:127.0.0.1`, the result for that IP address may differ; tests must match the exact SANs the application intends to support. In production, prefer standard HTTP clients/TLS stacks and keep chain + hostname validation defaults enabled.
 
-## 13. Bộ test âm tính cho chứng chỉ
+## 13. Negative Test Suite for Certificates
 
-| Ca test | Cách tạo fixture | Assertion |
+| Test Case | Fixture Setup | Assertion |
 | --- | --- | --- |
-| Certificate hợp lệ | CA test tin cậy, leaf hiện hành, SAN đúng | Handshake/PKIX chấp nhận |
-| Hết hạn | Fixture notAfter trong quá khứ | CertificateExpiredException hoặc TLS reject |
-| Chưa có hiệu lực | Fixture notBefore ở tương lai | CertificateNotYetValidException hoặc TLS reject |
-| CA không tin cậy | Trust store không có root ký leaf | PKIX reject |
-| Thiếu intermediate | Không gửi/không cung cấp intermediate cần thiết | Path building/handshake reject |
-| Chữ ký bị sửa | Thay đổi chữ ký DER | PKIX reject |
-| Hostname sai | SAN không có hostname đang kết nối | HTTPS endpoint identification reject |
-| SAN thiếu | Không có SAN cần thiết theo policy | Reject |
-| EKU sai | Server certificate chỉ có clientAuth hoặc ngược lại | Reject theo path/algorithm policy |
-| Key Usage sai | Cờ usage không phù hợp thao tác | Reject theo policy/handshake |
-| Key yếu/thuật toán không được phép | Fixture dùng key/algorithm ngoài policy | Algorithm constraints reject |
-| Certificate bị revoke | CA test phát hành CRL/OCSP revoke | Reject theo revocation policy |
-| Revocation service lỗi | OCSP/CRL không truy cập được | Đúng fail-open/soft-fail hoặc fail-closed policy |
+| Valid certificate | Trusted test CA, current leaf, matching SAN | Handshake/PKIX accepts |
+| Expired | Fixture `notAfter` in the past | `CertificateExpiredException` or TLS rejection |
+| Not yet valid | Fixture `notBefore` in the future | `CertificateNotYetValidException` or TLS rejection |
+| Untrusted CA | Trust store lacks root signing leaf | PKIX rejection |
+| Missing intermediate | Required intermediate omitted/unavailable | Path building/handshake rejection |
+| Tampered signature | Modify DER signature | PKIX rejection |
+| Wrong hostname | SAN lacks target hostname | HTTPS endpoint identification rejection |
+| Missing SAN | Lacks SAN required by policy | Reject |
+| Wrong EKU | Server certificate has only `clientAuth` or vice versa | Reject per path/algorithm policy |
+| Wrong Key Usage | Usage flags unsuited to operation | Reject per policy/handshake |
+| Weak key / disallowed algorithm | Fixture uses out-of-policy key/algorithm | Algorithm constraints reject |
+| Revoked certificate | Test CA issues CRL/OCSP revocation | Reject per revocation policy |
+| Revocation service error | OCSP/CRL unreachable | Matches fail-open/soft-fail or fail-closed policy |
 
-Một test certificate “đã hết hạn” không thay thế test “chữ ký sai”; hai lỗi nằm ở hai lớp kiểm tra khác nhau. Tương tự, certificate có trusted chain không chứng minh SAN khớp.
+An "expired certificate" test does not substitute for a "bad signature" test; the two errors reside at different verification layers. Similarly, a certificate with a trusted chain does not prove its SAN matches.
 
-## 14. Chống kiểm thử giả: fail closed và không để lọt side effect
+## 14. Preventing Fake Tests: Fail Closed and Leak Zero Side Effects
 
-Khi một phép xác thực thất bại, ứng dụng nên:
+When verification fails, an application should:
 
-1. Không trả plaintext hoặc object đã giải mã.
-2. Không cập nhật DB, phát message hoặc thực hiện nghiệp vụ.
-3. Không tự đổi sang thuật toán yếu/không xác thực.
-4. Không bỏ qua certificate validation khi handshake lỗi.
-5. Không thử các khóa ngẫu nhiên khác đến khi một khóa nào đó giải được.
-6. Không lộ cho caller biết “sai key”, “sai tag” hay “sai AAD” nếu chi tiết đó tạo oracle.
-7. Ghi nhận sự kiện bảo mật nội bộ với thông tin tối thiểu cần thiết, không ghi secret.
-8. Giữ metric phân biệt lỗi cấu trúc, lỗi key lookup, AEAD authentication và TLS trust để vận hành, nhưng không đưa chi tiết nhạy cảm vào response công khai.
+1. Never return plaintext or decrypted objects.
+2. Never update the DB, publish messages, or execute business logic.
+3. Never automatically switch to a weak/unauthenticated algorithm.
+4. Never bypass certificate validation on handshake failure.
+5. Never try random keys until one happens to decrypt.
+6. Never leak to callers whether "key," "tag," or "AAD" failed if that creates an oracle.
+7. Log minimal internal security events without recording secrets.
+8. Maintain metrics separating structural errors, key lookup errors, AEAD authentication failures, and TLS trust errors for operations, without exposing sensitive details in public responses.
 
-Với các test có side effect, dùng fake repository/transaction hoặc DB test riêng để xác minh trạng thái **không đổi** sau lỗi. Ví dụ nếu tag sai thì số bản ghi, số tiền, số message queue và trạng thái đơn hàng phải giữ nguyên.
+For tests involving side effects, use a fake repository/transaction or dedicated test DB to assert state **remains unchanged** after failure. For instance, if the tag fails, row counts, balances, queue messages, and order statuses must stay untouched.
 
-### 14.1. Không nuốt exception
+### 14.1. Never Swallow Exceptions
 
-Các pattern nguy hiểm:
+Dangerous patterns:
 
 ```java
-// Sai: coi giải mã thất bại là dữ liệu rỗng.
+// Wrong: treats decryption failure as empty data.
 try {
     return decrypt(ciphertext);
 } catch (Exception ignored) {
@@ -1142,238 +1142,238 @@ try {
 ```
 
 ```java
-// Sai: bỏ qua certificate error.
+// Wrong: ignores certificate errors.
 try {
     socket.startHandshake();
 } catch (SSLException ignored) {
-    // Vẫn gửi dữ liệu nhạy cảm.
+    // Still sends sensitive data.
 }
 ```
 
-Hãy trả lỗi xác thực chung theo hợp đồng ứng dụng, đóng connection/transaction thích hợp và không tiếp tục dùng dữ liệu chưa xác minh.
+Return a generic authentication error per application contract, close connections/transactions properly, and never continue using unverified data.
 
-### 14.2. Không fallback sang mode không có authentication
+### 14.2. Never Fall Back to Unauthenticated Modes
 
-Nếu AES-GCM tag sai, không thử AES-CBC, ECB hoặc giải mã không kiểm tra tag để “cứu dữ liệu”. Fallback làm mất tính xác thực và có thể mở ra downgrade attack. Format version/algorithm ID phải được kiểm tra theo allowlist và ràng buộc trong metadata/AAD.
+If an AES-GCM tag fails, never try AES-CBC, ECB, or unauthenticated decryption to "salvage data." Fallback destroys authenticity and can open downgrade attacks. Format versions/algorithm IDs must be checked against an allowlist and bound in metadata/AAD.
 
-## 15. Test key management và vòng đời
+## 15. Testing Key Management and Lifecycle
 
-Bên cạnh test thuật toán, cần kiểm thử:
-- Key ID hợp lệ và không tồn tại.
-- Khóa bị disable/revoked trong KMS.
-- Key rotation: dữ liệu cũ đọc bằng key version cũ, dữ liệu mới dùng version mới.
-- Key version bị đổi trong metadata.
-- Key store/KMS không truy cập được.
-- Quyền ứng dụng không đủ để đọc private/secret key.
-- Backup/restore và disaster recovery không làm nonce counter quay lại.
-- Xóa/retire key: dữ liệu cần giữ có chiến lược re-encrypt/retention.
-- Không log key bytes, password, private key hoặc raw decrypted payload.
-- Key dùng cho GCM không bị dùng đồng thời cho mục đích khác không có key separation.
+Alongside algorithm tests, test:
+- Valid and non-existent key IDs.
+- Keys disabled/revoked in KMS.
+- Key rotation: old data read with old key versions, new data uses current version.
+- Key version tampered in metadata.
+- Key store/KMS unreachable.
+- Insufficient application permissions to read private/secret keys.
+- Backup/restore and disaster recovery not rewinding nonce counters.
+- Key deletion/retirement: retained data has a re-encryption/retention strategy.
+- Never logging key bytes, passwords, private keys, or raw decrypted payloads.
+- Keys used for GCM not shared simultaneously for other purposes without key separation.
 
-Không dùng cùng một khóa cho nhiều thuật toán/protocol chỉ vì cùng kích thước. Hãy dùng key management và domain separation theo thiết kế đã phê duyệt.
+Never reuse a key across multiple algorithms/protocols simply because the key size matches. Use key management and domain separation per approved design.
 
-## 16. Test TLS theo môi trường triển khai
+## 16. Testing TLS Against the Deployment Environment
 
-Một unit test local không thay thế test cấu hình TLS ở môi trường thật. Ma trận kiểm thử nên có:
-- TLS version được cho phép theo policy (thường TLS 1.2/1.3 theo môi trường hiện hành).
-- Certificate chain đầy đủ, root/intermediate phù hợp.
-- Hostname/SAN cho mọi hostname và endpoint IP được công bố.
-- Certificate renewal/rotation và overlap giữa hai leaf certificate.
-- Mutual TLS: certificate client đúng/sai, EKU clientAuth, trust anchor phía server.
-- Revocation nếu policy yêu cầu.
-- SNI và nhiều virtual host.
-- Proxy/load balancer kết thúc TLS và certificate thực sự mà client nhận.
-- Algorithm constraints, key size, signature algorithm và cipher suite.
-- Đồng hồ hệ thống sai lệch gây lỗi validity.
-- Certificate chain bị thiếu intermediate sau triển khai.
-- Không tắt xác minh hostname ở HTTP client hoặc test profile dùng chung production.
+A local unit test does not replace testing TLS configuration in a real environment. The test matrix should cover:
+- Policy-permitted TLS versions (typically TLS 1.2/1.3 in current environments).
+- Complete certificate chains with proper root/intermediates.
+- Hostnames/SANs for every published hostname and endpoint IP.
+- Certificate renewal/rotation and overlap between two leaf certificates.
+- Mutual TLS: valid/invalid client certificates, `clientAuth` EKU, server-side trust anchors.
+- Revocation if required by policy.
+- SNI and multiple virtual hosts.
+- TLS-terminating proxies/load balancers and the actual certificate the client receives.
+- Algorithm constraints, key sizes, signature algorithms, and cipher suites.
+- System clock drift causing validity failures.
+- Certificate chains missing intermediates after deployment.
+- Never disabling hostname verification in HTTP clients or test profiles shared with production.
 
-Không dùng self-signed certificate tùy tiện cho endpoint production. Với private PKI, cài đúng CA gốc/intermediate trong trust store được quản lý; với public endpoint, dùng trust anchors theo hệ điều hành/JDK policy.
+Never use arbitrary self-signed certificates on production endpoints. For private PKI, install proper root/intermediate CAs in managed trust stores; for public endpoints, use OS/JDK-policy trust anchors.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-1. **Chỉ test encrypt/decrypt đúng:** Không phát hiện lỗi từ chối dữ liệu sai. Thêm negative cases.
-2. **Dùng key cố định trong production:** Key fixture chỉ dành cho test. Dùng KeyGenerator/KMS/HSM.
-3. **Nghĩ key đủ 16 byte thì đúng:** Độ dài hợp lệ không chứng minh key identity đúng.
-4. **Nuốt AEADBadTagException:** Có thể biến ciphertext lỗi thành dữ liệu hợp lệ giả.
-5. **Trả plaintext từ update trước khi xác thực tag:** Chỉ publish sau doFinal() thành công.
-6. **Không xác thực AAD:** Metadata có thể bị tráo giữa tenant/record.
-7. **Tự so tag bằng Arrays.equals:** Dùng AEAD của JCA/provider, không tự xây xác thực.
-8. **Dùng nonce cố định cho mọi message:** GCM yêu cầu nonce duy nhất theo key.
-9. **Tin Cipher tự phát hiện nonce reuse:** JCA không quản lý lịch sử nonce.
-10. **Chỉ dùng AtomicLong trong một JVM:** Restart/multi-node có thể trùng nonce.
-11. **Reset counter sau restore backup:** Có thể lặp nonce với cùng key.
-12. **Đổi key ID nhưng giữ nguyên key material:** Không tạo namespace nonce mới nếu thực chất vẫn cùng key.
-13. **Nhầm nonce mismatch với replay:** GCM tag kiểm tra tính xác thực; replay cần state/sequence riêng.
-14. **Đưa key/nonce/ciphertext bí mật vào log:** Tăng rủi ro lộ dữ liệu.
-15. **Chỉ checkValidity chứng chỉ:** Chưa xác minh chain/trust/hostname.
-16. **Tin CN thay SAN:** Test SAN theo hostname/IP thực tế.
-17. **Dùng trust-all TrustManager:** Làm mất kiểm tra CA và mở MITM.
-18. **Tắt hostname verification để test pass:** Che lỗi SAN mismatch.
-19. **Tin certificate parse được là trusted:** Cần PKIX path validation.
-20. **Bỏ intermediate khỏi server chain:** Client có thể không dựng được trust path.
-21. **Bỏ qua EKU/Key Usage:** Chứng chỉ đúng CA nhưng sai mục đích.
-22. **Không kiểm thử thời gian hệ thống:** Clock skew có thể làm certificate chưa/đã hết hạn.
-23. **Mặc định revocation đã được kiểm tra:** Xác nhận rõ cấu hình OCSP/CRL theo runtime.
-24. **Dùng cert test trong trust store production:** Trust anchor test chỉ nằm trong fixture riêng.
-25. **Fallback sang cipher không xác thực:** Có thể tạo downgrade/integrity failure.
-26. **Thử mọi khóa khi key ID sai:** Tăng bề mặt tấn công và che lỗi định danh.
-27. **Chỉ assert exception:** Còn phải assert không plaintext/side effect.
-28. **Dùng test dữ liệu ngẫu nhiên nhưng so stdout cố định:** Dùng vector deterministic cho test, randomness smoke test riêng.
-29. **Dùng test CA có private key chung trong repo:** Private key fixture chỉ dành cho test, không phải secret production.
-30. **Chỉ test một provider:** Ghi rõ JDK/provider/version triển khai và test thực tế.
+1. **Testing only successful encrypt/decrypt:** fails to catch improper rejection of bad inputs. Add negative cases.
+2. **Using fixed keys in production:** fixture keys belong strictly in tests. Use `KeyGenerator`/KMS/HSM.
+3. **Thinking any 16-byte key is right:** valid length does not prove right key identity.
+4. **Swallowing `AEADBadTagException`:** turns corrupted ciphertexts into false valid data.
+5. **Returning plaintext from `update` before verifying the tag:** publish only after `doFinal()` succeeds.
+6. **Failing to authenticate AAD:** metadata can be swapped across tenants/records.
+7. **Comparing tags manually with `Arrays.equals`:** use JCA/provider AEAD, never hand-rolled verification.
+8. **Using a fixed nonce for all messages:** GCM requires unique nonces per key.
+9. **Assuming `Cipher` detects nonce reuse:** JCA does not track nonce history.
+10. **Using `AtomicLong` inside a single JVM only:** restarts/multi-node can duplicate nonces.
+11. **Resetting counters after backup restores:** can repeat nonces under the same key.
+12. **Changing key ID while keeping identical key material:** creates no new nonce namespace if it is actually the same key.
+13. **Confusing nonce mismatch with replay:** GCM tags verify authenticity; replay needs separate state/sequences.
+14. **Logging secret keys/nonces/ciphertexts:** increases data-exposure risk.
+15. **Calling only `checkValidity` on certificates:** verifies neither trust chains nor hostnames.
+16. **Trusting CN instead of SAN:** test SAN against real hostnames/IPs.
+17. **Using a trust-all `TrustManager`:** removes CA verification and opens MITM.
+18. **Disabling hostname verification to pass tests:** masks SAN mismatch bugs.
+19. **Trusting any parseable certificate:** PKIX path validation is required.
+20. **Omitting intermediates from server chains:** clients may fail to build trust paths.
+21. **Ignoring EKU/Key Usage:** right CA, wrong certificate purpose.
+22. **Failing to test system time effects:** clock skew can make certificates appear expired or not-yet-valid.
+23. **Assuming revocation is checked by default:** verify explicit OCSP/CRL settings for your runtime.
+24. **Putting test certificates into production trust stores:** test trust anchors belong strictly in isolated fixtures.
+25. **Falling back to unauthenticated ciphers:** creates downgrade/integrity failures.
+26. **Trying every key when `keyId` is wrong:** expands attack surface and hides identity bugs.
+27. **Asserting only exceptions:** also assert zero plaintext and zero side effects.
+28. **Using random test inputs yet comparing fixed stdout:** use deterministic vectors for unit tests and separate randomness smoke tests.
+29. **Keeping shared test CA private keys in repos:** fixture private keys are solely for testing, never production secrets.
+30. **Testing only one provider:** record deployed JDK/provider/version and test on it directly.
 
-## 18. Checklist code review
+## 18. Code Review Checklist
 
-1. Có dùng AEAD như AES-GCM/ChaCha20-Poly1305 theo policy không?
-2. Key được tạo/quản lý bởi nguồn an toàn không?
-3. Key ID/version được kiểm tra trước khi dùng không?
-4. Sai key length có bị từ chối không?
-5. Sai key material có bị phát hiện ở bước authentication không?
-6. Nonce có đúng kích thước và được cấp duy nhất theo từng key không?
-7. Nonce allocator có an toàn qua thread, restart và nhiều node không?
-8. Counter có kiểm tra overflow và trạng thái persistence không?
-9. Có test duplicate nonce và key rotation không?
-10. AAD có ràng buộc tenant/record/version theo canonical encoding không?
-11. Có test ciphertext/tag/AAD/nonce bị sửa không?
-12. Có test ciphertext/tag bị cắt cụt và envelope sai version không?
-13. Không có plaintext nào được publish trước khi xác thực tag thành công?
-14. Có giới hạn kích thước payload trước khi cấp phát bộ nhớ không?
-15. Lỗi xác thực có fail closed và không tạo side effect không?
-16. Có tránh log key, plaintext, secret và raw token không?
-17. Certificate có thời hạn hợp lệ không?
-18. Certificate chain có PKIX path tới đúng trust anchor không?
-19. Intermediate certificate có đầy đủ không?
-20. SAN có khớp hostname/IP đang kết nối không?
-21. TLS endpoint identification có được bật không?
-22. EKU/Key Usage/Basic Constraints có phù hợp vai trò không?
-23. Có kiểm tra thuật toán và key size theo policy hiện hành không?
-24. Revocation OCSP/CRL có được cấu hình/test theo yêu cầu không?
-25. Không có trust-all manager, permissive hostname verifier hay downgrade fallback?
-26. Negative test có xác minh dữ liệu/transaction không đổi sau lỗi không?
-27. Fixture test có CA/key riêng và không được trust trong production không?
-28. Có ghi rõ JDK/provider/version và test integration trên môi trường gần production không?
+1. Is an approved AEAD like AES-GCM/ChaCha20-Poly1305 used per policy?
+2. Are keys generated/managed by a secure source?
+3. Are key ID/version validated before use?
+4. Are invalid key lengths rejected?
+5. Is wrong key material caught at the authentication step?
+6. Are nonces properly sized and uniquely allocated per key?
+7. Is the nonce allocator safe across threads, restarts, and multiple nodes?
+8. Does the counter check for overflow and persistence state?
+9. Are duplicate nonces and key rotation tested?
+10. Does AAD bind tenant/record/version using canonical encoding?
+11. Are modified ciphertext/tag/AAD/nonce cases tested?
+12. Are truncated ciphertext/tag and invalid envelope versions tested?
+13. Is zero plaintext published prior to successful tag verification?
+14. Are payload sizes bounded before allocating memory?
+15. Do authentication failures fail closed with zero side effects?
+16. Are keys, plaintext, secrets, and raw tokens kept out of logs?
+17. Are certificate validity dates verified?
+18. Does the certificate chain validate a PKIX path to the right trust anchor?
+19. Are intermediate certificates complete?
+20. Does the SAN match the connected hostname/IP?
+21. Is TLS endpoint identification enabled?
+22. Do EKU/Key Usage/Basic Constraints match the role?
+23. Are algorithms and key sizes checked against current policy?
+24. Is OCSP/CRL revocation configured/tested as required?
+25. Are trust-all managers, permissive hostname verifiers, and downgrade fallbacks absent?
+26. Do negative tests assert data/transactions remain unchanged after failure?
+27. Do test fixtures use separate CAs/keys never trusted in production?
+28. Are JDK/provider/version documented and integration-tested in a production-like environment?
 
-## 19. Ma trận test nên chạy trong CI và staging
+## 19. Test Matrix for CI and Staging
 
-| Nhóm | Positive case | Negative case |
+| Category | Positive Case | Negative Case |
 | --- | --- | --- |
-| AES-GCM | Key/nonce/AAD đúng | Sai key, sai nonce, sai AAD |
-| Ciphertext | Ciphertext không đổi | Bit flip, tag flip, truncated tag |
-| Envelope | Version/key ID/length hợp lệ | Version lạ, key ID rỗng, nonce sai length |
-| Nonce | Nhiều thread tạo nonce duy nhất | Duplicate cùng key, counter rollback |
-| Key lifecycle | Key version hiện hành | Key ID không tồn tại/đã retire |
-| Certificate date | Trong validity period | Expired, not-yet-valid |
-| PKIX | Chain tới trusted CA | Untrusted root, missing intermediate, bad signature |
-| TLS identity | SAN khớp hostname | Hostname/IP mismatch |
-| Certificate purpose | EKU/Key Usage đúng | EKU/Key Usage không phù hợp |
-| Revocation | Status hợp lệ | Revoked, response lỗi/hết hạn |
-| Application behavior | Dữ liệu hợp lệ được xử lý | Không plaintext/DB update/queue publish khi lỗi |
+| AES-GCM | Matching key/nonce/AAD | Wrong key, wrong nonce, wrong AAD |
+| Ciphertext | Unaltered ciphertext | Bit flip, tag flip, truncated tag |
+| Envelope | Valid version/key ID/length | Unknown version, empty key ID, wrong nonce length |
+| Nonce | Multi-thread unique nonce generation | Same-key duplicate, counter rollback |
+| Key lifecycle | Active key version | Missing/retired key ID |
+| Certificate dates | Inside validity period | Expired, not-yet-valid |
+| PKIX | Chains to trusted CA | Untrusted root, missing intermediate, bad signature |
+| TLS identity | SAN matches hostname | Hostname/IP mismatch |
+| Certificate purpose | Valid EKU/Key Usage | Unsuited EKU/Key Usage |
+| Revocation | Valid status | Revoked, invalid/expired response |
+| Application behavior | Valid data processed | Zero plaintext/DB updates/queue publishes on failure |
 
-CI nên chạy test deterministic với fixture cố định. Staging nên có integration test với provider, trust store, KMS, database, proxy/load balancer và cấu hình TLS thực tế. Không đưa CA/private key test vào môi trường production.
+CI should run deterministic tests with fixed fixtures. Staging should run integration tests against real providers, trust stores, KMS, databases, proxies/load balancers, and TLS configs. Never deploy test CAs/private keys into production environments.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-**1.** AES-GCM bảo vệ những gì?
+**1.** What does AES-GCM protect?
 
-**Đáp án:** Tính bí mật plaintext và tính toàn vẹn/xác thực của plaintext cùng AAD.
+**Answer:** Plaintext confidentiality and the integrity/authenticity of both plaintext and AAD.
 
-**2.** AEADBadTagException có thể do nguyên nhân nào?
+**2.** What can cause `AEADBadTagException`?
 
-**Đáp án:** Sai key, ciphertext, tag, nonce hoặc AAD; không nhất thiết phân biệt được nguyên nhân.
+**Answer:** Wrong key, ciphertext, tag, nonce, or AAD; the exact cause is not necessarily distinguishable.
 
-**3.** AES key 15 byte có thể bị từ chối ở đâu?
+**3.** Where can a 15-byte AES key be rejected?
 
-**Đáp án:** Cipher.init() với InvalidKeyException.
+**Answer:** `Cipher.init()` throwing `InvalidKeyException`.
 
-**4.** AES key 16 byte nhưng sai nội dung có thể lỗi ở đâu?
+**4.** Where can a 16-byte AES key with wrong secret bytes fail?
 
-**Đáp án:** Khi doFinal() xác thực tag.
+**Answer:** When `doFinal()` verifies the tag.
 
-**5.** Nonce GCM có được lặp với cùng key không?
+**5.** Can a GCM nonce repeat under the same key?
 
-**Đáp án:** Không; uniqueness theo từng key là yêu cầu quan trọng.
+**Answer:** No; per-key uniqueness is a critical requirement.
 
-**6.** GCM có tự phát hiện nonce reuse không?
+**6.** Does GCM detect nonce reuse automatically?
 
-**Đáp án:** Không; ứng dụng phải quản lý nonce.
+**Answer:** No; the application must manage nonces.
 
-**7.** Độ dài nonce GCM thường được khuyến nghị là bao nhiêu?
+**7.** What GCM nonce length is commonly recommended?
 
-**Đáp án:** 96 bit (12 byte).
+**Answer:** 96 bits (12 bytes).
 
-**8.** AAD có được mã hóa không?
+**8.** Is AAD encrypted?
 
-**Đáp án:** Không; nó được xác thực nhưng giữ dạng rõ.
+**Answer:** No; it is authenticated while remaining in plaintext.
 
-**9.** Vì sao cần đưa tenant ID/record ID vào AAD?
+**9.** Why include tenant ID/record ID in AAD?
 
-**Đáp án:** Để ràng buộc ciphertext với đúng ngữ cảnh, ngăn tráo dữ liệu giữa record/tenant.
+**Answer:** To bind ciphertext to the right context and prevent swapping data across records/tenants.
 
-**10.** Ciphertext hợp lệ có thể bị replay không?
+**10.** Can a valid ciphertext be replayed?
 
-**Đáp án:** Có; chống replay cần sequence/idempotency/state ở tầng ứng dụng.
+**Answer:** Yes; replay defense requires application-layer sequence/idempotency/state.
 
-**11.** AtomicLong trong một process đã đủ quản lý nonce production chưa?
+**11.** Is an `AtomicLong` in one process sufficient for production nonce management?
 
-**Đáp án:** Chưa; cần uniqueness qua restart và các node cùng key.
+**Answer:** No; uniqueness is needed across restarts and all nodes sharing the key.
 
-**12.** Nếu nonce trùng được phát hiện thì có thể xóa registry entry rồi tiếp tục không?
+**12.** If a duplicate nonce is detected, can you delete the registry entry and continue?
 
-**Đáp án:** Không; phải đánh giá ảnh hưởng và xử lý key/incident theo policy.
+**Answer:** No; assess impact and handle key/incident response per policy.
 
-**13.** X509Certificate.checkValidity() kiểm tra điều gì?
+**13.** What does `X509Certificate.checkValidity()` verify?
 
-**Đáp án:** Thời hạn notBefore/notAfter, không xác minh trust chain hay hostname.
+**Answer:** `notBefore`/`notAfter` dates; it verifies neither trust chains nor hostnames.
 
-**14.** API nào kiểm tra PKIX certificate path?
+**14.** Which API checks PKIX certificate paths?
 
-**Đáp án:** CertPathValidator với thuật toán PKIX và trust anchors.
+**Answer:** `CertPathValidator` with algorithm `"PKIX"` and trust anchors.
 
-**15.** Root CA không có trong trust store thì sao?
+**15.** What happens if the root CA is missing from the trust store?
 
-**Đáp án:** Chain không được tin cậy và validation phải thất bại.
+**Answer:** The chain is untrusted and validation must fail.
 
-**16.** Vì sao cần kiểm tra SAN?
+**16.** Why check SANs?
 
-**Đáp án:** Đảm bảo danh tính certificate khớp hostname/IP đang kết nối.
+**Answer:** To ensure certificate identity matches the connected hostname/IP.
 
-**17.** SSLParameters.setEndpointIdentificationAlgorithm("HTTPS") làm gì?
+**17.** What does `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` do?
 
-**Đáp án:** Yêu cầu xác minh endpoint identity trong TLS handshake.
+**Answer:** Requires endpoint identity verification during the TLS handshake.
 
-**18.** Chứng chỉ có thời hạn hợp lệ có thể vẫn bị từ chối không?
+**18.** Can a certificate with valid dates still be rejected?
 
-**Đáp án:** Có; chain, chữ ký, SAN, EKU, Key Usage hoặc algorithm policy có thể sai.
+**Answer:** Yes; chain, signature, SAN, EKU, Key Usage, or algorithm policy may fail.
 
-**19.** Vì sao không dùng trust-all TrustManager?
+**19.** Why avoid a trust-all `TrustManager`?
 
-**Đáp án:** Nó bỏ qua xác minh trust chain và mở nguy cơ MITM.
+**Answer:** It skips trust chain validation and opens MITM risk.
 
-**20.** PKIX validation có tự đảm bảo revocation policy của ứng dụng không?
+**20.** Does PKIX validation automatically guarantee the application's revocation policy?
 
-**Đáp án:** Không nên giả định; phải xác nhận và cấu hình OCSP/CRL theo policy.
+**Answer:** Do not assume so; verify and configure OCSP/CRL explicitly per policy.
 
-**21.** Nếu GCM tag sai, có được trả plaintext đã nhận từ một bước update trước đó không?
+**21.** If the GCM tag fails, may you return plaintext received from an earlier `update` step?
 
-**Đáp án:** Không; chỉ publish sau khi xác thực cuối cùng thành công.
+**Answer:** No; publish only after final verification succeeds.
 
-**22.** Negative test nên assert thêm điều gì ngoài exception?
+**22.** What else should negative tests assert besides an exception?
 
-**Đáp án:** Không có plaintext, database update, queue publish hoặc side effect ngoài ý muốn.
+**Answer:** Zero plaintext, zero database updates, zero queue publishes, and zero unintended side effects.
 
-## 21. Tài liệu chính thức và hướng dẫn hiện hành
+## 21. Current Official Documentation and Guidance
 
-- [Oracle Java SE 21 — Cipher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html): AES-GCM, AAD, tag verification, AEADBadTagException và yêu cầu nonce/IV không lặp theo key.
-- [Oracle Java SE 21 — GCMParameterSpec](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html): cấu hình độ dài tag và IV cho GCM.
-- [Oracle Java SE 21 — KeyGenerator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KeyGenerator.html): tạo secret key bằng provider và nguồn randomness.
-- [Oracle Java SE 21 — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html): nguồn số ngẫu nhiên mật mã.
-- [NIST SP 800-38D — GCM and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final): authenticated encryption, uniqueness của IV và khuyến nghị 96-bit IV.
-- [Oracle Java SE 21 — X509Certificate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/X509Certificate.html): checkValidity, ngày hiệu lực và hết hạn.
-- [Oracle Java SE 21 — CertPathValidator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/CertPathValidator.html): xác thực certification path, PKIX và revocation checker.
-- [Oracle Java SE 21 — PKIXParameters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/PKIXParameters.html): trust anchors và tham số PKIX.
-- [Oracle Java SE 21 — SSLParameters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLParameters.html): endpoint identification trong TLS handshake.
-- [Oracle Java SE 21 — X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): xác thực certificate chain và endpoint identity.
-- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS hiện hành, certificate trust, SAN, hostname và thuật toán mạnh.
+- [Oracle Java SE 21 — `Cipher`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html): AES-GCM, AAD, tag verification, `AEADBadTagException`, and per-key non-repeating nonce/IV requirement.
+- [Oracle Java SE 21 — `GCMParameterSpec`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html): configuring tag length and IV for GCM.
+- [Oracle Java SE 21 — `KeyGenerator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KeyGenerator.html): generating secret keys with provider and randomness source.
+- [Oracle Java SE 21 — `SecureRandom`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html): cryptographic random number source.
+- [NIST SP 800-38D — GCM and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final): authenticated encryption, IV uniqueness, and 96-bit IV recommendation.
+- [Oracle Java SE 21 — `X509Certificate`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/X509Certificate.html): `checkValidity`, effective and expiration dates.
+- [Oracle Java SE 21 — `CertPathValidator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/CertPathValidator.html): certification path validation, PKIX, and revocation checkers.
+- [Oracle Java SE 21 — `PKIXParameters`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/PKIXParameters.html): trust anchors and PKIX parameters.
+- [Oracle Java SE 21 — `SSLParameters`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLParameters.html): endpoint identification in TLS handshakes.
+- [Oracle Java SE 21 — `X509ExtendedTrustManager`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): certificate chain and endpoint identity verification.
+- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): current TLS, certificate trust, SAN, hostname, and strong algorithms.
 
-**Ghi nhớ:** Một hệ thống mật mã tốt phải chấp nhận dữ liệu đúng và từ chối dữ liệu sai một cách nhất quán. Với AES-GCM, test sai key, ciphertext, tag, nonce và AAD; quản lý nonce duy nhất theo từng key qua cả concurrency/restart; với X.509, tách kiểm tra thời hạn, PKIX trust chain, mục đích sử dụng và SAN/hostname. Không dùng trust-all, không bỏ qua lỗi xác thực, và luôn xác minh rằng thất bại không làm lộ plaintext hay tạo side effect.
+**Takeaway:** A strong cryptographic system must accept valid inputs and consistently reject invalid ones. For AES-GCM, test wrong keys, ciphertexts, tags, nonces, and AADs; manage per-key unique nonces across concurrency/restarts; for X.509, separate validity dates, PKIX trust chains, intended usage, and SAN/hostname checks. Never use trust-all, never ignore verification errors, and always assert that failures leak no plaintext and create no side effects.

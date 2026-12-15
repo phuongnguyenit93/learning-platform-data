@@ -1,32 +1,32 @@
-# Chuẩn hóa văn bản bằng `Normalizer`
+# Normalizing Text with `Normalizer`
 
-Hai chuỗi Unicode có thể hiển thị giống nhau nhưng chứa các dãy code point khác nhau. Ví dụ, chữ `ắ` tiếng Việt có thể được biểu diễn bằng một code point dựng sẵn hoặc bằng chữ `a` cùng các combining marks. `String.equals()` so sánh chính xác các code unit UTF-16 nên hai chuỗi này không bằng nhau nếu chưa chuẩn hóa.
+Two Unicode strings can look identical while containing different sequences of code points. For example, the Vietnamese letter `ắ` can be represented by a single precomposed code point or by the letter `a` together with combining marks. `String.equals()` compares exact UTF-16 code units, so the two strings are not equal if unnormalized.
 
-`java.text.Normalizer` chuyển văn bản sang một trong bốn dạng chuẩn Unicode: NFC, NFD, NFKC hoặc NFKD. Với văn bản thông thường, NFC thường là lựa chọn phù hợp để lưu trữ, trao đổi và so sánh các chuỗi tương đương về mặt canonical. NFKC/NFKD loại bỏ thêm một số khác biệt tương thích nên có thể thay đổi ý nghĩa hoặc cách trình bày; chỉ dùng chúng khi quy tắc của miền dữ liệu yêu cầu.
+`java.text.Normalizer` converts text into one of four Unicode normalization forms: NFC, NFD, NFKC, or NFKD. For general text, NFC is usually the appropriate choice for storage, interchange, and comparison of canonically equivalent strings. NFKC/NFKD additionally discard certain compatibility differences and can alter meaning or presentation; use them only when the data domain's rules require it.
 
-`Normalizer` là API Java SE chính thức từ Java 6, không phải tính năng mới hay preview của Java 26. Điểm cần quan tâm khi nâng cấp là dữ liệu Unicode mà runtime hỗ trợ: JDK 26 và JDK 27 dùng Unicode 17.0. Unicode 18.0 đã được phát hành vào tháng 9-2026, nhưng không nên giả định JDK 27 đã tích hợp phiên bản đó.
+`Normalizer` has been an official Java SE API since Java 6, not a new or preview feature of Java 26. What matters when upgrading is the Unicode data supported by the runtime: JDK 26 and JDK 27 use Unicode 17.0. Unicode 18.0 was released in September 2026, though one should not assume JDK 27 already incorporates that version.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao hai chuỗi nhìn giống nhau có thể khác nhau khi so sánh bằng `String.equals()`.
-- Phân biệt canonical equivalence và compatibility equivalence.
-- Chọn đúng NFC, NFD, NFKC hoặc NFKD theo mục đích sử dụng.
-- Dùng `Normalizer.normalize()` và `Normalizer.isNormalized()` trong Java.
-- Chuẩn hóa dữ liệu trước khi so sánh, tạo khóa tìm kiếm hoặc lưu trữ có quy tắc thống nhất.
-- Hiểu vì sao chuẩn hóa không đồng nghĩa với chuyển chữ hoa/thường, bỏ dấu, transliteration hoặc phát hiện ký tự giả mạo.
-- Xử lý đúng rủi ro khi dùng NFKC với định danh, mật khẩu và nội dung đa ngôn ngữ.
-- Nhận biết ảnh hưởng của phiên bản Unicode trong JDK tới các code point mới.
+- Explain why two visually identical strings can differ when compared with `String.equals()`.
+- Distinguish between canonical equivalence and compatibility equivalence.
+- Choose the right form among NFC, NFD, NFKC, or NFKD for the intended purpose.
+- Use `Normalizer.normalize()` and `Normalizer.isNormalized()` in Java.
+- Normalize data before comparing, generating search keys, or storing with a consistent rule.
+- Understand why normalization is not synonymous with case folding, diacritic stripping, transliteration, or homoglyph detection.
+- Properly handle risks when using NFKC with identifiers, passwords, and multilingual content.
+- Recognize the impact of the JDK's Unicode version on new code points.
 
-## 1. Vì sao cần chuẩn hóa Unicode?
+## 1. Why Is Unicode Normalization Needed?
 
-Unicode biểu diễn văn bản bằng các code point; một grapheme hiển thị có thể gồm một hoặc nhiều code point. Một số chữ có thể được biểu diễn bằng nhiều dãy code point tương đương. Chẳng hạn chữ `ắ` có thể dùng:
+Unicode represents text using code points; one displayed grapheme can consist of one or more code points. Some letters can be represented by multiple equivalent sequences of code points. For instance, the letter `ắ` can use:
 
-- Dạng dựng sẵn: U+1EAF `LATIN SMALL LETTER A WITH BREVE AND ACUTE`.
-- Dạng phân rã: U+0061 `LATIN SMALL LETTER A`, U+0306 `COMBINING BREVE`, U+0301 `COMBINING ACUTE ACCENT`.
+- Precomposed form: U+1EAF `LATIN SMALL LETTER A WITH BREVE AND ACUTE`.
+- Decomposed form: U+0061 `LATIN SMALL LETTER A`, U+0306 `COMBINING BREVE`, U+0301 `COMBINING ACUTE ACCENT`.
 
-Hai cách biểu diễn trên có cùng ý nghĩa văn bản và được Unicode xem là canonically equivalent. Tuy nhiên, Java `String.equals()` so sánh dãy UTF-16 code unit nên kết quả trước khi chuẩn hóa là `false`:
+Both representations have the same textual meaning and are considered canonically equivalent by Unicode. However, Java `String.equals()` compares UTF-16 code unit sequences, so the result before normalization is `false`:
 
 ```java
 String composed = "\u1EAF";
@@ -35,38 +35,38 @@ String decomposed = "a\u0306\u0301";
 System.out.println(composed.equals(decomposed)); // false
 ```
 
-Điều này có thể gây ra lỗi khi:
+This can cause bugs when:
 
-- Tìm kiếm một tên tiếng Việt được lưu ở dạng dựng sẵn nhưng người dùng nhập ở dạng phân rã.
-- Kiểm tra trùng lặp username hoặc tên hiển thị.
-- Tạo khóa `Map`, unique key trong database hoặc cache key từ văn bản.
-- So sánh dữ liệu nhận từ nhiều hệ điều hành, bàn phím, API hoặc hệ thống lưu trữ.
-- Trao đổi dữ liệu với hệ thống dùng một dạng chuẩn Unicode khác.
+- Searching for a Vietnamese name stored in precomposed form while the user enters it in decomposed form.
+- Checking duplicate usernames or display names.
+- Creating `Map` keys, unique database keys, or cache keys from text.
+- Comparing data received from multiple operating systems, keyboards, APIs, or storage systems.
+- Exchanging data with a system that uses a different Unicode normalization form.
 
-Chuẩn hóa chuyển các chuỗi tương đương về cùng một dạng được chọn. Sau khi chuẩn hóa NFC, ví dụ trên có thể so sánh bằng `String.equals()`.
+Normalization converts equivalent strings into the same chosen form. After NFC normalization, the example above can be compared using `String.equals()`.
 
-## 2. Bốn dạng chuẩn NFC, NFD, NFKC và NFKD
+## 2. The Four Forms: NFC, NFD, NFKC, and NFKD
 
-Unicode Standard Annex #15 định nghĩa bốn normalization forms. Có hai lựa chọn độc lập: decomposition có giữ khác biệt tương thích hay không, và có composition lại thành ký tự dựng sẵn hay không.
+Unicode Standard Annex #15 defines four normalization forms. There are two independent choices: whether decomposition preserves compatibility differences, and whether composition is reapplied to produce precomposed characters.
 
-| Form | Tên | Quy tắc | Mục đích thường gặp |
+| Form | Name | Rule | Common purpose |
 |---|---|---|---|
-| NFC | Canonical Decomposition, followed by Canonical Composition | Phân rã canonical rồi ghép lại khi có thể | Dạng chuẩn phổ biến cho văn bản trao đổi và lưu trữ |
-| NFD | Canonical Decomposition | Phân rã canonical, không ghép lại | Xử lý nội bộ, phân tích combining marks |
-| NFKC | Compatibility Decomposition, followed by Canonical Composition | Phân rã cả các dạng tương thích rồi ghép lại khi có thể | Định danh hoặc khóa so sánh có quy tắc compatibility rõ ràng |
-| NFKD | Compatibility Decomposition | Phân rã canonical và compatibility, không ghép lại | Xử lý nội bộ khi cần nhìn thấy các thành phần phân rã |
+| NFC | Canonical Decomposition, followed by Canonical Composition | Canonical decomposition then recompose where possible | Common standard form for text interchange and storage |
+| NFD | Canonical Decomposition | Canonical decomposition without recomposition | Internal processing, analyzing combining marks |
+| NFKC | Compatibility Decomposition, followed by Canonical Composition | Decompose compatibility forms as well, then recompose where possible | Identifiers or comparison keys with an explicit compatibility rule |
+| NFKD | Compatibility Decomposition | Canonical and compatibility decomposition without recomposition | Internal processing when decomposed components must be inspected |
 
-**Canonical equivalence** giữ lại khác biệt về mặt ý nghĩa của ký tự và chỉ thống nhất những cách biểu diễn được Unicode định nghĩa là tương đương canonical. NFC và NFD tạo cùng một dạng tương đương canonical, nhưng một dạng ghép và một dạng phân rã.
+**Canonical equivalence** preserves character meaning differences and only unifies representations defined by Unicode as canonically equivalent. NFC and NFD represent the same canonical equivalence class, one composed and one decomposed.
 
-**Compatibility equivalence** còn gộp một số ký tự có hình thức hoặc cách trình bày khác nhưng được định nghĩa là tương đương trong một số ngữ cảnh. NFKC và NFKD có thể biến đổi các ký tự như ligature, chữ full-width, chữ số khoanh tròn hoặc superscript. Những biến đổi này có thể làm mất phân biệt mà nội dung gốc muốn giữ.
+**Compatibility equivalence** also folds certain characters that have different visual appearances or presentation styles but are defined as equivalent in certain contexts. NFKC and NFKD can transform characters such as ligatures, full-width letters, circled digits, or superscripts. These transformations can lose distinctions that the original content intended to preserve.
 
-### Ví dụ canonical: chữ tiếng Việt
+### Canonical example: Vietnamese letters
 
 ```java
 import java.text.Normalizer;
 import java.text.Normalizer.Form;
 
-String composed = "\u1EAF";       // ắ dựng sẵn
+String composed = "\u1EAF";       // precomposed ắ
 String decomposed = "a\u0306\u0301"; // a + breve + acute
 
 String nfc = Normalizer.normalize(decomposed, Form.NFC);
@@ -76,16 +76,16 @@ System.out.println(nfc.equals(composed)); // true
 System.out.println(nfd.equals(decomposed)); // true
 ```
 
-NFC ghép các thành phần thành chữ dựng sẵn khi Unicode có phép composition phù hợp. NFD làm điều ngược lại bằng cách phân rã chữ dựng sẵn thành các thành phần canonical.
+NFC combines components into precomposed characters when Unicode defines an appropriate composition. NFD does the reverse by decomposing precomposed characters into canonical components.
 
-### Ví dụ compatibility: full-width và ligature
+### Compatibility example: full-width and ligatures
 
 ```java
 String fullWidth = "\uFF21\uFF22\uFF23"; // ＡＢＣ
 String ligature = "\uFB03";               // ﬃ
 
 System.out.println(Normalizer.normalize(fullWidth, Form.NFC));
-// ＡＢＣ: NFC giữ khác biệt compatibility
+// ＡＢＣ: NFC preserves compatibility differences
 
 System.out.println(Normalizer.normalize(fullWidth, Form.NFKC));
 // ABC
@@ -94,20 +94,20 @@ System.out.println(Normalizer.normalize(ligature, Form.NFKC));
 // ffi
 ```
 
-NFKC có thể hữu ích khi một miền định danh muốn xem chữ full-width tương đương với chữ ASCII hoặc muốn gộp ligature với chuỗi chữ tương ứng. Nhưng nếu văn bản cần giữ nguyên cách trình bày, typography hoặc ý nghĩa của ký hiệu, NFKC có thể làm mất thông tin.
+NFKC can be useful when an identifier domain wants to treat full-width letters as equivalent to ASCII letters or fold ligatures into their corresponding letter sequences. However, if text must preserve presentation, typography, or symbol semantics, NFKC can lose information.
 
-## 3. Dùng `Normalizer.normalize()` và `isNormalized()`
+## 3. Using `Normalizer.normalize()` and `isNormalized()`
 
-`Normalizer` nằm trong package `java.text`. Hai phương thức chính là:
+`Normalizer` is in the `java.text` package. Its two primary methods are:
 
 ```java
 public static String normalize(CharSequence src, Normalizer.Form form)
 public static boolean isNormalized(CharSequence src, Normalizer.Form form)
 ```
 
-`normalize()` trả về một `String` ở dạng chuẩn được yêu cầu. `isNormalized()` kiểm tra chuỗi đã ở dạng đó hay chưa; phương thức này không tạo ra bản sao đã chuẩn hóa. Cả hai ném `NullPointerException` nếu đối số nguồn hoặc form là `null`.
+`normalize()` returns a `String` in the requested normalization form. `isNormalized()` checks whether the string is already in that form; this method does not allocate a normalized copy. Both throw `NullPointerException` if the source argument or form is `null`.
 
-Ví dụ tạo hàm chuẩn hóa NFC dùng chung:
+Example of creating a shared NFC normalization helper:
 
 ```java
 import java.text.Normalizer;
@@ -119,7 +119,7 @@ static String normalizeForStorage(String input) {
 }
 ```
 
-Có thể kiểm tra trước khi chuẩn hóa:
+You can check before normalizing:
 
 ```java
 String input = "a\u0306\u0301";
@@ -129,9 +129,9 @@ if (!Normalizer.isNormalized(input, Normalizer.Form.NFC)) {
 }
 ```
 
-Không bắt buộc phải gọi `isNormalized()` trước mỗi lần `normalize()`. Nếu ứng dụng luôn chuẩn hóa ở ranh giới nhập dữ liệu, có thể chuẩn hóa trực tiếp và tránh một lượt kiểm tra riêng. `isNormalized()` hữu ích khi cần xác thực đầu vào phải ở dạng chuẩn hoặc muốn đo/kiểm tra dữ liệu đã lưu.
+Calling `isNormalized()` before every `normalize()` is not required. If an application always normalizes at the ingestion boundary, it can normalize directly and avoid a separate check pass. `isNormalized()` is useful when validating that input is already normalized or when auditing/inspecting stored data.
 
-Chuẩn hóa là phép biến đổi idempotent: chuẩn hóa một chuỗi đã ở dạng đó lần nữa không làm thay đổi kết quả.
+Normalization is an idempotent transformation: normalizing a string that is already in that form again does not change the result.
 
 ```java
 String once = Normalizer.normalize(input, Normalizer.Form.NFC);
@@ -140,19 +140,19 @@ String twice = Normalizer.normalize(once, Normalizer.Form.NFC);
 System.out.println(once.equals(twice)); // true
 ```
 
-## 4. Chọn NFC cho văn bản thông thường
+## 4. Choosing NFC for General Text
 
-Với tên người, địa chỉ, nội dung bài viết, tên sản phẩm và văn bản đa ngôn ngữ, NFC thường là lựa chọn thực tế để thống nhất biểu diễn canonical mà không gộp thêm các khác biệt compatibility. NFC cũng tương thích tốt với dữ liệu chuyển đổi từ nhiều bảng mã cũ vốn thường sử dụng các ký tự dựng sẵn.
+For personal names, addresses, article content, product names, and multilingual text, NFC is usually the practical choice to unify canonical representations without collapsing compatibility differences. NFC also interoperates well with data converted from legacy encodings, which commonly used precomposed characters.
 
-Một quy trình nhập dữ liệu có thể thực hiện:
+An ingestion pipeline can follow these steps:
 
-1. Giải mã byte thành văn bản bằng charset được giao thức chỉ định, thường là UTF-8.
-2. Kiểm tra dữ liệu theo quy tắc đầu vào của ứng dụng.
-3. Chuẩn hóa chuỗi sang NFC.
-4. Lưu hoặc tạo khóa so sánh từ chuỗi đã chuẩn hóa.
-5. Khi truy vấn, áp dụng cùng một quy tắc NFC trước khi tìm kiếm hoặc so sánh.
+1. Decode bytes into text using the charset specified by the protocol, usually UTF-8.
+2. Validate data according to the application's input rules.
+3. Normalize the string to NFC.
+4. Store or build comparison keys from the normalized string.
+5. When querying, apply the same NFC rule before searching or comparing.
 
-Ví dụ dùng NFC cho khóa tên hiển thị:
+Example of using NFC for a display name key:
 
 ```java
 import java.text.Normalizer;
@@ -165,30 +165,30 @@ static String displayNameKey(String input) {
 
 Map<String, String> displayNames = new HashMap<>();
 
-displayNames.put(displayNameKey("\u1EAF"), "Tên đã đăng ký");
+displayNames.put(displayNameKey("\u1EAF"), "Registered name");
 
 String query = "a\u0306\u0301";
 System.out.println(displayNames.get(displayNameKey(query)));
-// Tên đã đăng ký
+// Registered name
 ```
 
-Trong hệ thống thực tế, nên quy định rõ dữ liệu lưu trong database đã được chuẩn hóa hay chỉ có comparison key chuẩn hóa. Nếu giữ cả văn bản gốc để hiển thị/audit, hãy lưu riêng trường hiển thị và khóa so sánh. Unique index phải áp dụng cùng chính sách chuẩn hóa với tầng ứng dụng để tránh hai tầng coi dữ liệu là khác nhau.
+In production systems, specify clearly whether the data stored in the database is normalized or whether only a normalized comparison key is stored. If you keep the original text for display/audit, store the display field and the comparison key separately. Unique indexes must enforce the same normalization policy as the application layer so the two layers do not treat data differently.
 
-## 5. NFC/NFD không phải là bỏ dấu
+## 5. NFC/NFD Is Not Diacritic Removal
 
-NFD phân rã chữ có dấu thành chữ nền và combining marks. Nó không tự xóa dấu. Ví dụ:
+NFD decomposes accented letters into base letters and combining marks. It does not delete accents. For example:
 
 ```java
 String text = "Tiếng Việt";
 String decomposed = Normalizer.normalize(text, Normalizer.Form.NFD);
 
 System.out.println(decomposed);
-// Các chữ có dấu được biểu diễn bằng chữ nền và combining marks.
+// Accented letters are represented by base letters and combining marks.
 ```
 
-Nếu muốn tìm kiếm không phân biệt dấu, đó là một phép biến đổi riêng, thường được gọi là accent-insensitive search. Có thể xây dựng search key bằng cách phân rã NFD rồi loại các Unicode mark, nhưng thao tác này có tính mất mát và phụ thuộc ngôn ngữ.
+If you want accent-insensitive searching, that is a separate transformation, often called accent-insensitive search. You can build a search key by decomposing to NFD and stripping Unicode marks, but this operation is lossy and language-dependent.
 
-Ví dụ minh họa hẹp cho một search index tiếng Việt/Latin:
+Narrow illustrative example for a Vietnamese/Latin search index:
 
 ```java
 import java.text.Normalizer;
@@ -212,30 +212,30 @@ static String latinSearchKey(String input) {
 }
 ```
 
-Đây chỉ là ví dụ tạo khóa tìm kiếm phụ cho miền đã xác định. Không dùng nó để ghi đè văn bản gốc hoặc để so sánh danh tính chính thức. Trong tiếng Việt, bỏ dấu có thể gộp những từ khác nghĩa như `ma`, `má`, `mà`, `mả`, `mã`, `mạ`. Trong nhiều hệ chữ khác, combining marks là thành phần thiết yếu của nguyên âm hoặc phụ âm; loại bỏ chúng có thể phá hủy văn bản.
+This is only an example for generating an auxiliary search key in a defined domain. Do not use it to overwrite original text or for official identity comparisons. In Vietnamese, stripping accents merges distinct words such as `ma`, `má`, `mà`, `mả`, `mã`, `mạ`. In many other scripts, combining marks are essential components of vowels or consonants; stripping them can corrupt text.
 
-Nếu yêu cầu là tìm kiếm gần đúng hoặc không phân biệt dấu, hãy giữ nguyên giá trị gốc, tạo search key riêng và mô tả rõ các khác biệt nào được phép gộp. Với tìm kiếm theo ngôn ngữ, `Collator` hoặc thư viện tìm kiếm đa ngôn ngữ có thể phù hợp hơn một phép xóa mark toàn cục.
+If fuzzy or accent-insensitive search is required, preserve the original value, generate a separate search key, and explicitly document which distinctions are allowed to be collapsed. For linguistic search, `Collator` or a multilingual search library may be more suitable than global mark stripping.
 
-## 6. NFKC/NFKD có thể làm mất phân biệt
+## 6. NFKC/NFKD Can Lose Distinctions
 
-Compatibility decomposition được thiết kế để gộp những dạng trình bày mà một ứng dụng nhất định muốn coi là tương đương. Một số ví dụ:
+Compatibility decomposition is designed to fold presentation forms that a particular application wishes to treat as equivalent. Some examples:
 
-| Ký tự đầu vào | NFC | NFKC | Thay đổi |
+| Input character | NFC | NFKC | Change |
 |---|---|---|---|
-| `Ａ` (full-width A) | `Ａ` | `A` | Gộp full-width với ASCII |
-| `ﬃ` (ligature ffi) | `ﬃ` | `ffi` | Gộp ligature với chuỗi chữ |
-| `①` (circled digit one) | `①` | `1` | Bỏ dạng trang trí/khoanh tròn |
-| `²` (superscript two) | `²` | `2` | Bỏ dạng trình bày superscript |
+| `Ａ` (full-width A) | `Ａ` | `A` | Folds full-width with ASCII |
+| `ﬃ` (ligature ffi) | `ﬃ` | `ffi` | Folds ligature with letter sequence |
+| `①` (circled digit one) | `①` | `1` | Strips decorative/circled form |
+| `²` (superscript two) | `²` | `2` | Strips superscript presentation |
 
-Các thay đổi này có thể có ích cho khóa định danh hoặc dữ liệu tìm kiếm có profile rõ ràng. Chúng không phù hợp để áp dụng mặc định cho nội dung hiển thị, văn bản khoa học, toán học, tài liệu có kiểu chữ đặc biệt hoặc dữ liệu mà người dùng mong đợi giữ nguyên.
+These changes can be helpful for identifier keys or search data with an explicit profile. They are unsuitable as a default for display content, scientific or mathematical text, documents with special typography, or data users expect to remain verbatim.
 
-Ví dụ, NFKC biến `²` thành `2`; nếu nội dung là công thức `m²`, kết quả có thể không còn thể hiện cách viết số mũ mà tác giả muốn giữ. Tương tự, `①` có thể là số thứ tự trang trí có ý nghĩa bố cục, không phải chữ số `1` trong mọi ngữ cảnh.
+For example, NFKC turns `²` into `2`; if the content is the formula `m²`, the result may no longer convey the exponent notation the author intended to keep. Similarly, `①` may be a decorative ordinal marker with layout meaning rather than the digit `1` in every context.
 
-NFKC không phải phép transliteration và không thay mọi ký tự nhìn giống nhau thành một. Chẳng hạn chữ Latin `a` và chữ Cyrillic `а` là hai code point khác nhau; NFKC không tự biến chúng thành cùng một chữ.
+NFKC is not transliteration and does not turn all visually similar characters into one. For example, Latin `a` and Cyrillic `а` are two distinct code points; NFKC does not automatically turn them into the same letter.
 
-## 7. Chuẩn hóa, chữ hoa/thường và so sánh theo locale là các việc khác nhau
+## 7. Normalization, Case Handling, and Locale Comparison Are Different Tasks
 
-`Normalizer` không thực hiện case folding. NFC của `Java` vẫn khác NFC của `java`. Nếu nghiệp vụ cần so sánh không phân biệt chữ hoa/thường, phải thêm quy tắc casing phù hợp.
+`Normalizer` does not perform case folding. NFC of `Java` still differs from NFC of `java`. If business logic requires case-insensitive comparison, appropriate casing rules must be added.
 
 ```java
 import java.text.Normalizer;
@@ -248,36 +248,36 @@ static String caseInsensitiveKey(String input) {
 }
 ```
 
-`Locale.ROOT` tránh phụ thuộc locale mặc định của máy, nhưng `toLowerCase(Locale.ROOT)` vẫn không phải full Unicode case folding. Một số chữ có quy tắc case mapping đặc biệt hoặc ánh xạ nhiều ký tự; nếu cần so khớp identifier không phân biệt case theo Unicode, dùng quy tắc case folding được đặc tả rõ thay vì tự coi lowercase là tương đương.
+`Locale.ROOT` avoids depending on the machine's default locale, yet `toLowerCase(Locale.ROOT)` is still not full Unicode case folding. Some letters have special case mapping rules or map to multiple characters; if you need Unicode case-insensitive identifier matching, use specified case-folding rules instead of assuming lowercase is equivalent.
 
-Nếu cần sắp xếp hoặc so sánh theo quy tắc ngôn ngữ, dùng `java.text.Collator` với locale thích hợp. Chuẩn hóa chuỗi không thay thế collation: NFC giúp thống nhất cách biểu diễn, còn Collator quyết định thứ tự và mức độ phân biệt theo ngôn ngữ.
+If you need sorting or comparison according to linguistic rules, use `java.text.Collator` with an appropriate locale. String normalization does not replace collation: NFC unifies representation, while Collator determines ordering and sensitivity levels per language.
 
-## 8. Định danh và bảo mật Unicode
+## 8. Identifiers and Unicode Security
 
-Chuẩn hóa có thể giảm một số cách biểu diễn khác nhau của cùng một identifier, nhưng riêng `Normalizer` không đủ để xây dựng chính sách username an toàn.
+Normalization can reduce some different representations of the same identifier, but `Normalizer` alone is not enough to build a safe username policy.
 
-Với định danh, cần xác định ít nhất:
+For identifiers, define at least:
 
-- Form chuẩn nào được dùng: NFC hay một profile dựa trên NFKC.
-- Có phân biệt chữ hoa/thường hay không; nếu không, dùng simple/full case folding theo đặc tả.
-- Những script, ký tự, combining marks, default-ignorable code points và ký tự điều khiển nào được phép.
-- Có cho phép identifier trộn nhiều script không.
-- Cách phát hiện identifier nhìn giống nhau nhưng dùng code point khác nhau.
-- Phiên bản Unicode và dữ liệu bảo mật được dùng khi tạo comparison key.
+- Which normalization form is used: NFC or an NFKC-based profile.
+- Whether it is case-sensitive; if not, use simple/full case folding per specification.
+- Which scripts, characters, combining marks, default-ignorable code points, and control characters are allowed.
+- Whether identifiers mixing multiple scripts are permitted.
+- How to detect identifiers that look alike yet use different code points.
+- Which Unicode version and security data are used when generating comparison keys.
 
-Unicode Standard Annex #31 mô tả profile cho identifier, trong đó có `toNFKC_Casefold`. Phép biến đổi này kết hợp compatibility normalization, case folding và loại bỏ một số default-ignorable code points. Java `Normalizer` chỉ cung cấp NFC, NFD, NFKC và NFKD; nó không cung cấp trực tiếp `toNFKC_Casefold` hay full case folding. Nếu cần profile này, dùng thư viện Unicode chuyên dụng như ICU4J và tuân thủ phiên bản dữ liệu Unicode đã chọn.
+Unicode Standard Annex #31 describes identifier profiles, including `toNFKC_Casefold`. This transformation combines compatibility normalization, case folding, and removal of certain default-ignorable code points. Java `Normalizer` provides only NFC, NFD, NFKC, and NFKD; it does not directly provide `toNFKC_Casefold` or full case folding. If you need that profile, use a dedicated Unicode library such as ICU4J and follow the chosen Unicode data version.
 
-Unicode Technical Standard #39 mô tả cơ chế phát hiện confusable và mixed-script. Ví dụ, một identifier có thể trộn chữ Latin với chữ Cyrillic nhìn gần giống nhau. NFC/NFKC không tự phát hiện hoặc loại bỏ kiểu giả mạo này. Hệ thống quản lý tài khoản, domain, tên tổ chức và định danh công khai nên có thêm chính sách script restriction, confusable detection, hiển thị cảnh báo và kiểm tra trùng lặp phù hợp.
+Unicode Technical Standard #39 describes mechanisms for detecting confusables and mixed-script text. For example, an identifier can mix Latin letters with visually similar Cyrillic letters. NFC/NFKC does not automatically detect or remove this kind of spoofing. Systems managing accounts, domains, organization names, and public identifiers should add appropriate script-restriction policies, confusable detection, warning displays, and duplicate checks.
 
-### Không tự động chuẩn hóa mọi mật khẩu
+### Do not automatically normalize all passwords
 
-Mật khẩu là dữ liệu xác thực, nên không tự áp dụng NFKC hoặc bỏ dấu chỉ vì muốn “làm sạch” chuỗi. Việc biến đổi có thể khiến hai chuỗi người dùng nhập khác nhau trở thành cùng một credential hoặc khiến người dùng không đăng nhập được nếu luồng đăng ký và xác thực áp dụng chính sách khác nhau.
+Passwords are authentication credentials, so do not blindly apply NFKC or strip accents just to "clean" the string. Transforming them can cause two different user-entered strings to become the same credential or prevent users from logging in if registration and authentication flows apply different policies.
 
-Chỉ chuẩn hóa mật khẩu khi tiêu chuẩn giao thức hoặc chính sách xác thực của sản phẩm quy định rõ. Nếu có quy tắc đó, phải áp dụng nhất quán ở cả đăng ký, đổi mật khẩu và xác thực; ghi nhận phiên bản quy tắc để có thể nâng cấp mà không làm người dùng mất quyền truy cập.
+Normalize passwords only when the protocol standard or product authentication policy explicitly specifies it. If such a rule exists, apply it consistently across registration, password change, and authentication; version the rule so upgrades can be performed without locking users out.
 
-## 9. Chuẩn hóa không đóng kín dưới phép nối chuỗi
+## 9. Normalization Is Not Closed Under Concatenation
 
-Một đặc điểm dễ bỏ sót của Unicode normalization là hai chuỗi riêng lẻ đã chuẩn hóa không bảo đảm chuỗi ghép của chúng vẫn chuẩn hóa. Ví dụ:
+An easily overlooked property of Unicode normalization is that two individually normalized strings are not guaranteed to produce a normalized string when concatenated. For example:
 
 ```java
 String left = Normalizer.normalize("a", Normalizer.Form.NFC);
@@ -293,34 +293,34 @@ String normalizedJoined = Normalizer.normalize(
 System.out.println(normalizedJoined); // â
 ```
 
-`left` và `right` đều đã ở NFC, nhưng khi ghép chữ `a` với combining circumflex, chúng có thể kết hợp thành `â`. Vì vậy, nếu ứng dụng nối các mảnh văn bản độc lập, hãy chuẩn hóa lại kết quả tại ranh giới ghép khi cần bảo đảm toàn bộ chuỗi đầu ra ở NFC.
+`left` and `right` are both in NFC, yet when `a` and combining circumflex are joined, they can compose into `â`. Therefore, if an application concatenates independent text fragments, re-normalize the result at the concatenation boundary when the entire output string must be guaranteed to be in NFC.
 
-Theo UAX #15, các dạng chuẩn đóng dưới thao tác lấy substring, nhưng không đóng dưới phép concatenation tổng quát. Đừng chỉ kiểm tra từng trường hoặc từng mảnh trước khi ghép rồi cho rằng kết quả cuối cùng đã chuẩn hóa.
+According to UAX #15, normalization forms are closed under taking substrings, but not closed under general concatenation. Do not check each field or fragment before joining and assume the final result is already normalized.
 
-## 10. Phiên bản Unicode của runtime ảnh hưởng tới code point mới
+## 10. How the Runtime's Unicode Version Affects New Code Points
 
-`Normalizer` dựa trên dữ liệu Unicode của JDK đang chạy. Cần phân biệt phiên bản Java với phiên bản Unicode được tích hợp:
+`Normalizer` relies on the Unicode data of the running JDK. Distinguish the Java version from the bundled Unicode version:
 
-| Runtime | Phiên bản Unicode được xác nhận | Ghi chú |
+| Runtime | Confirmed Unicode version | Notes |
 |---|---|---|
-| JDK 25 | Unicode 16.0 | Có thể chưa nhận diện các code point được thêm từ Unicode 17 trở đi |
-| JDK 26 | Unicode 17.0 | Release notes xác nhận `Normalizer` hỗ trợ UAX #15 của Unicode 17.0 |
-| JDK 27 | Unicode 17.0 | `Character` API của JDK 27 vẫn ghi Unicode 17.0 |
-| Unicode Standard hiện hành tại 27-11-2026 | Unicode 18.0 | Được Unicode Consortium phát hành ngày 16-09-2026; không đồng nghĩa JDK 27 đã cập nhật lên bản này |
+| JDK 25 | Unicode 16.0 | May not recognize code points added from Unicode 17 onward |
+| JDK 26 | Unicode 17.0 | Release notes confirm `Normalizer` supports Unicode 17.0 UAX #15 |
+| JDK 27 | Unicode 17.0 | JDK 27 `Character` API still documents Unicode 17.0 |
+| Current Unicode Standard as of 27-11-2026 | Unicode 18.0 | Released by the Unicode Consortium on 16-09-2026; does not imply JDK 27 has updated to this version |
 
-Unicode có chính sách normalization stability mạnh: với các ký tự đã được gán trong cả phiên bản Unicode cũ và mới, kết quả NFC/NFD/NFKC/NFKD không thay đổi giữa các phiên bản. Tuy nhiên, một code point chưa được gán trong phiên bản Unicode mà runtime hỗ trợ có thể được gán ý nghĩa hoặc decomposition trong phiên bản Unicode sau. Vì vậy, chuỗi chứa ký tự mới hơn runtime có thể chưa ở dạng chuẩn theo một runtime mới hơn.
+Unicode has a strong normalization stability policy: for characters already assigned in both an older and newer Unicode version, NFC/NFD/NFKC/NFKD results do not change across versions. However, a code point unassigned in the Unicode version supported by the runtime may be assigned a meaning or decomposition in a later Unicode version. Therefore, a string containing characters newer than the runtime might not be normalized according to a newer runtime.
 
-Điều này quan trọng khi nhiều service dùng các JDK có phiên bản Unicode khác nhau để tạo username key, unique key hoặc chữ ký dữ liệu. Hãy thống nhất phiên bản runtime hoặc dùng một thư viện Unicode có phiên bản dữ liệu được quản lý rõ ràng. Với giao thức cần kết quả ổn định qua các phiên bản, hãy xác định profile và phiên bản Unicode cụ thể; UAX #15 có mô tả Normalization Process for Stabilized Strings (NPSS), trong đó chuỗi chứa code point chưa được gán theo phiên bản được chọn phải bị từ chối. `java.text.Normalizer` không cung cấp một chế độ NPSS riêng.
+This matters when multiple services use JDKs with different Unicode versions to compute username keys, unique keys, or data signatures. Standardize runtime versions or use a Unicode library with explicitly managed data versions. For protocols requiring stable results across versions, define a specific profile and Unicode version; UAX #15 describes a Normalization Process for Stabilized Strings (NPSS), in which strings containing code points unassigned in the chosen version must be rejected. `java.text.Normalizer` does not provide a dedicated NPSS mode.
 
-## 11. Lưu trữ và so sánh dữ liệu đã chuẩn hóa
+## 11. Storing and Comparing Normalized Data
 
-Một hệ thống có thể chọn một trong hai cách:
+A system can choose one of two approaches:
 
-**Cách A — chuẩn hóa nội dung trước khi lưu:** mọi dữ liệu đầu vào được chuyển sang NFC và trường chính lưu giá trị NFC. Cách này giúp truy vấn trực tiếp và tránh nhiều dạng canonical-equivalent trong database. Cần có migration cho dữ liệu cũ và quy tắc thống nhất giữa các service.
+**Approach A — normalize content before storing:** all input data is converted to NFC and the primary field stores the NFC value. This enables direct queries and avoids multiple canonically equivalent forms in the database. Migration is needed for legacy data along with consistent rules across services.
 
-**Cách B — giữ nội dung gốc, lưu comparison key riêng:** trường display giữ chuỗi người dùng nhập, còn một cột normalized key được tạo theo profile. Unique constraint và lookup dùng normalized key; giao diện có thể hiển thị bản gốc hoặc bản NFC theo yêu cầu sản phẩm.
+**Approach B — keep original content, store a separate comparison key:** the display field preserves the user-entered string, while a normalized key column is generated according to the profile. Unique constraints and lookups use the normalized key; the UI can display either the original or the NFC version per product requirements.
 
-Ví dụ mô hình:
+Model example:
 
 ```java
 record PersonName(String displayText, String comparisonKey) {
@@ -332,13 +332,13 @@ record PersonName(String displayText, String comparisonKey) {
 }
 ```
 
-Nếu comparison key còn áp dụng case folding, NFKC hoặc bỏ dấu, hãy đặt tên field thể hiện chính sách cụ thể và version hóa quy tắc khi cần. Không dùng một cột chung tên `cleaned_text` cho nhiều phép biến đổi khác nhau.
+If the comparison key also applies case folding, NFKC, or diacritic stripping, name the field to reflect the specific policy and version the rule when needed. Do not use a generic column named `cleaned_text` for different transformations.
 
-Khi đổi chính sách chuẩn hóa hoặc nâng phiên bản Unicode, không âm thầm tạo key mới cho toàn bộ dữ liệu mà chưa kiểm tra xung đột. Hai identifier trước đây khác nhau có thể trở thành cùng key sau khi profile mới thay đổi. Hãy chạy migration thử, phát hiện collision, định nghĩa cách xử lý và bảo đảm unique constraint không bị vi phạm.
+When changing a normalization policy or upgrading the Unicode version, do not silently regenerate keys for all data without checking for collisions. Two previously distinct identifiers might map to the same key after the new profile changes. Run a dry-run migration, detect collisions, define conflict resolution, and ensure unique constraints are not violated.
 
-## 12. Kiểm thử normalization bằng JUnit
+## 12. Testing Normalization with JUnit
 
-Kiểm thử nên xác nhận canonical equivalence, compatibility mapping, tính idempotent, hành vi `isNormalized()` và trường hợp ghép chuỗi:
+Tests should verify canonical equivalence, compatibility mapping, idempotence, `isNormalized()` behavior, and string concatenation cases:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -390,68 +390,68 @@ class NormalizerTest {
 }
 ```
 
-Các test dùng code point escape để người đọc có thể nhận diện chính xác dữ liệu đầu vào, không phụ thuộc editor có hiển thị combining marks hay không. Khi viết test cho Unicode, nên có cả trường hợp code point dựng sẵn, chuỗi phân rã, nhiều combining marks, ký tự supplementary và dữ liệu từ các script ứng dụng thực sự hỗ trợ.
+Tests use code point escapes so readers can identify the exact input data without depending on whether the editor renders combining marks properly. When writing Unicode tests, include precomposed code points, decomposed sequences, multiple combining marks, supplementary characters, and data from the scripts the application actually supports.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 |---|---|---|
-| Dùng `String.equals()` trực tiếp cho dữ liệu Unicode chưa chuẩn hóa | Hai chuỗi canonical-equivalent có thể khác code unit | Chuẩn hóa cả hai theo cùng một form trước khi so sánh |
-| Chọn NFKC cho mọi văn bản | Compatibility normalization có thể gộp ligature, full-width, superscript và khác biệt trình bày | Dùng NFC cho văn bản thông thường; chỉ chọn NFKC theo profile cụ thể |
-| Nghĩ NFD tự động bỏ dấu | NFD chỉ phân rã, vẫn giữ combining marks | Nếu cần tìm không dấu, xây search key mất mát riêng và giới hạn theo ngôn ngữ |
-| Dùng `toLowerCase()` thay cho case folding Unicode | Lowercase và full case folding không tương đương | Định nghĩa chính sách casing; dùng thư viện Unicode nếu cần full case folding |
-| Dùng normalization để chống homoglyph | Ký tự Latin/Cyrillic giống hình vẫn có thể khác nhau sau NFKC | Dùng profile identifier và confusable detection theo UTS #39 |
-| Chuẩn hóa từng mảnh rồi ghép mà không kiểm tra lại | Normalization forms không đóng dưới concatenation | Chuẩn hóa chuỗi sau khi ghép nếu cần bảo đảm form |
-| Tự chuẩn hóa mật khẩu | Có thể thay đổi credential và gây không nhất quán đăng nhập | Chỉ làm theo chuẩn/policy xác thực được xác định rõ |
-| Cho rằng mọi JDK dùng cùng Unicode data | Phiên bản Unicode thay đổi theo JDK | Kiểm tra Unicode version của runtime và thống nhất profile giữa service |
+| Using `String.equals()` directly on unnormalized Unicode data | Two canonically equivalent strings can have different code units | Normalize both to the same form before comparing |
+| Choosing NFKC for all text | Compatibility normalization can fold ligatures, full-width forms, superscripts, and presentation differences | Use NFC for general text; choose NFKC only under a specific profile |
+| Thinking NFD automatically strips accents | NFD only decomposes, retaining combining marks | If accent-insensitive search is needed, build a separate lossy search key scoped by language |
+| Using `toLowerCase()` instead of Unicode case folding | Lowercase and full case folding are not equivalent | Define a casing policy; use a Unicode library if full case folding is required |
+| Using normalization to prevent homoglyphs | Visually similar Latin/Cyrillic characters can still differ after NFKC | Use identifier profiles and confusable detection per UTS #39 |
+| Normalizing fragments then concatenating without rechecking | Normalization forms are not closed under concatenation | Normalize the string after concatenation when the form must be guaranteed |
+| Automatically normalizing passwords | Can alter credentials and cause login inconsistencies | Only do so per an explicitly defined authentication standard/policy |
+| Assuming every JDK uses the same Unicode data | Unicode version varies by JDK | Check the runtime's Unicode version and standardize profiles across services |
 
-## 14. Trạng thái API và khả năng tương thích
+## 14. API Status and Compatibility
 
-| Thành phần | Trạng thái |
+| Component | Status |
 |---|---|
-| `java.text.Normalizer` | API Java SE chính thức từ Java 6 |
-| `Normalizer.Form.NFC`, `NFD`, `NFKC`, `NFKD` | API chính thức; không cần `--enable-preview` |
-| `Normalizer.normalize()` và `isNormalized()` | API chính thức; có trong JDK 26/27 |
-| Unicode data của JDK 26 | Unicode 17.0 |
-| Unicode data của JDK 27 | Unicode 17.0 theo `Character` API |
-| Unicode 18.0 | Đã phát hành bởi Unicode Consortium; chưa được xác nhận là dữ liệu Unicode của JDK 27 |
+| `java.text.Normalizer` | Official Java SE API since Java 6 |
+| `Normalizer.Form.NFC`, `NFD`, `NFKC`, `NFKD` | Official API; requires no `--enable-preview` |
+| `Normalizer.normalize()` and `isNormalized()` | Official API; available in JDK 26/27 |
+| JDK 26 Unicode data | Unicode 17.0 |
+| JDK 27 Unicode data | Unicode 17.0 per `Character` API |
+| Unicode 18.0 | Released by Unicode Consortium; not yet confirmed as JDK 27's Unicode data |
 
-`java.text` thuộc module `java.base`; không cần thêm module hoặc dependency để dùng `Normalizer`. Nếu yêu cầu full case folding, NFKC_Casefold, identifier profile hoặc confusable detection, API `Normalizer` không bao phủ đầy đủ; chọn thư viện Unicode chuyên dụng và quản lý phiên bản dữ liệu của nó.
+`java.text` belongs to the `java.base` module; no extra modules or dependencies are required to use `Normalizer`. If full case folding, NFKC_Casefold, identifier profiles, or confusable detection are required, the `Normalizer` API does not cover everything; choose a dedicated Unicode library and manage its data version.
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercise
 
-Một hệ thống lưu tên người dùng tiếng Việt và cần tìm kiếm tên khi người dùng nhập từ nhiều thiết bị. Dữ liệu có thể chứa chữ dựng sẵn hoặc combining sequence. Hệ thống cũng có username không phân biệt chữ hoa/thường và phải tránh gộp nhầm các identifier có ký tự tương tự về hình thức.
+A system stores Vietnamese user names and needs to search names entered by users across multiple devices. The data may contain precomposed characters or combining sequences. The system also has case-insensitive usernames and must avoid accidentally merging identifiers containing visually similar characters.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo hai chuỗi biểu diễn `ắ`: U+1EAF và `a` + U+0306 + U+0301.
-2. So sánh hai chuỗi trước và sau khi chuẩn hóa NFC.
-3. Thử NFD và quan sát code point của kết quả.
-4. Thử NFKC với full-width Latin, ligature `ﬃ`, circled digit `①` và superscript `²`; ghi nhận khác biệt bị gộp.
-5. Xây hàm tạo display key NFC và kiểm tra lookup bằng chuỗi canonical-equivalent.
-6. Tạo search key không dấu cho một tập dữ liệu tiếng Việt thử nghiệm; chứng minh vì sao search key không được dùng làm danh tính hoặc unique key chính thức.
-7. Giải thích vì sao `toLowerCase(Locale.ROOT)` không phải full Unicode case folding và vì sao NFKC không phát hiện chữ Latin/Cyrillic confusable.
-8. Đề xuất profile identifier dùng UAX #31 và cơ chế phát hiện confusable theo UTS #39.
-9. Kiểm tra dữ liệu Unicode version của JDK 26/27 và mô tả cách nâng cấp khi Unicode mới được hỗ trợ.
+1. Create two strings representing `ắ`: U+1EAF and `a` + U+0306 + U+0301.
+2. Compare the two strings before and after NFC normalization.
+3. Try NFD and inspect the code points of the result.
+4. Try NFKC with full-width Latin, ligature `ﬃ`, circled digit `①`, and superscript `²`; note the differences that were folded.
+5. Build a function to generate an NFC display key and test lookup using a canonically equivalent string.
+6. Generate an accent-stripped search key for a sample Vietnamese dataset; demonstrate why the search key must not be used as an official identity or unique key.
+7. Explain why `toLowerCase(Locale.ROOT)` is not full Unicode case folding and why NFKC does not detect Latin/Cyrillic confusables.
+8. Propose an identifier profile using UAX #31 and a confusable detection mechanism per UTS #39.
+9. Check the Unicode version data of JDK 26/27 and describe how to upgrade when a newer Unicode version is supported.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-- Hai chuỗi `ắ` có thể khác trước chuẩn hóa nhưng giống nhau sau NFC.
-- NFD phân rã ký tự mà không tự loại bỏ combining marks.
-- NFKC gộp một số khác biệt compatibility và có thể làm mất thông tin trình bày.
-- Ứng dụng dùng cùng normalization form cho cả dữ liệu ghi và dữ liệu truy vấn.
-- Search key không dấu được tách khỏi dữ liệu gốc và khóa định danh.
-- Người học phân biệt normalization, case folding, collation và confusable detection.
-- Không coi `Normalizer` là API preview của Java 26; chỉ Unicode data của runtime là yếu tố cần theo dõi khi nâng cấp.
+- The two `ắ` strings may differ before normalization but become equal after NFC.
+- NFD decomposes characters without removing combining marks.
+- NFKC folds certain compatibility differences and can lose presentation information.
+- The application uses the same normalization form for both stored data and query data.
+- The accent-stripped search key is separated from original data and identity keys.
+- Learners distinguish normalization, case folding, collation, and confusable detection.
+- Do not treat `Normalizer` as a Java 26 preview API; only the runtime's Unicode data is a factor to monitor during upgrades.
 
-## Tài liệu tham khảo
+## References
 
-- [Normalizer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): API `normalize`, `isNormalized` và bốn normalization forms.
-- [JDK 26 Release Notes — Support for Unicode 17.0](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): phiên bản Unicode và việc `Normalizer` hỗ trợ UAX #15 Unicode 17.0.
-- [Character — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html): xác nhận JDK 27 sử dụng Unicode 17.0.
-- [Unicode Standard Annex #15: Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): định nghĩa NFC, NFD, NFKC, NFKD, normalization stability và concatenation.
-- [Unicode FAQ — Normalization](https://www.unicode.org/faq/normalization.html): hướng dẫn chọn NFC/NFD cho văn bản và NFKC/NFKD cho các miền cần compatibility matching.
-- [Unicode Character Encoding Stability Policy](https://www.unicode.org/policies/stability_policy.html): cam kết normalization stability cho các ký tự đã được gán.
-- [Unicode Standard Annex #31: Unicode Identifiers and Syntax](https://www.unicode.org/reports/tr31/): identifier profiles, normalization, case folding và `toNFKC_Casefold`.
-- [Unicode Technical Standard #39: Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): confusable detection, mixed-script và các cơ chế bảo vệ identifier.
-- [Unicode 18.0.0](https://www.unicode.org/versions/Unicode18.0.0/): phiên bản Unicode được phát hành ngày 16-09-2026.
+- [Normalizer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): `normalize`, `isNormalized`, and the four normalization forms.
+- [JDK 26 Release Notes — Support for Unicode 17.0](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): Unicode version and `Normalizer` support for Unicode 17.0 UAX #15.
+- [Character — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html): confirms JDK 27 uses Unicode 17.0.
+- [Unicode Standard Annex #15: Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): definitions of NFC, NFD, NFKC, NFKD, normalization stability, and concatenation.
+- [Unicode FAQ — Normalization](https://www.unicode.org/faq/normalization.html): guidance on choosing NFC/NFD for text and NFKC/NFKD for domains requiring compatibility matching.
+- [Unicode Character Encoding Stability Policy](https://www.unicode.org/policies/stability_policy.html): normalization stability commitment for assigned characters.
+- [Unicode Standard Annex #31: Unicode Identifiers and Syntax](https://www.unicode.org/reports/tr31/): identifier profiles, normalization, case folding, and `toNFKC_Casefold`.
+- [Unicode Technical Standard #39: Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): confusable detection, mixed-script handling, and identifier protection mechanisms.
+- [Unicode 18.0.0](https://www.unicode.org/versions/Unicode18.0.0/): Unicode version released on 16-09-2026.

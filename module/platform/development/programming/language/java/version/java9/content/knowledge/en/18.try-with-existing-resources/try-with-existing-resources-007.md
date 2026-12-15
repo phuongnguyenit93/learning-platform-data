@@ -1,50 +1,50 @@
-# Tránh sử dụng tài nguyên đã đóng qua tham chiếu bên ngoài
+# Avoiding Use of Closed Resources via External References
 
-## 1. Vấn đề cần tránh
+## 1. The Problem to Avoid
 
-Trong Java, một tài nguyên như `Reader`, `InputStream`, `Socket` hoặc `Connection` thường đại diện cho một tài nguyên có vòng đời hữu hạn. Khi tài nguyên được đóng bằng `close()`, đối tượng vẫn tồn tại trong bộ nhớ và các biến vẫn giữ tham chiếu đến nó, nhưng đối tượng không còn ở trạng thái có thể sử dụng như trước.
+In Java, a resource such as a `Reader`, `InputStream`, `Socket`, or `Connection` typically represents a resource with a finite lifecycle. When a resource is closed via `close()`, the object still exists in memory and variables still hold references to it, but the object is no longer in a state where it can be used as before.
 
-Điều này dễ gây lỗi khi một biến được khai báo bên ngoài khối `try`, được đăng ký vào try-with-resources, rồi tiếp tục được dùng thông qua chính biến đó hoặc một tham chiếu khác sau khi khối kết thúc.
+This easily causes bugs when a variable is declared outside a `try` block, registered in try-with-resources, and then continues to be used through that variable or another reference after the block ends.
 
-Java 9 cho phép đưa một biến đã khai báo trước vào phần tài nguyên của try-with-resources nếu biến đó là `final` hoặc *effectively final*:
+Java 9 allows placing a previously declared variable in the resource header of try-with-resources if that variable is `final` or *effectively final*:
 
 ```java
 BufferedReader reader = ...;
 
 try (reader) {
-    // Sử dụng reader trong thời gian tài nguyên còn mở.
+    // Use reader while the resource is still open.
 }
 
-// reader vẫn nằm trong phạm vi, nhưng tài nguyên đã đóng.
+// reader is still in scope, but the resource is already closed.
 ```
 
-Cú pháp này giúp quản lý một biến tài nguyên có sẵn mà không cần khai báo lại trong phần `try (...)`. Tuy nhiên, nó không kéo dài vòng đời của tài nguyên. Khi luồng điều khiển rời khỏi khối `try`, Java tự động gọi `close()`.
+This syntax helps manage an existing resource variable without redeclaring it in `try (...)`. However, it does not extend the lifetime of the resource. When control leaves the `try` block, Java automatically calls `close()`.
 
-## 2. Tham chiếu còn tồn tại không có nghĩa tài nguyên còn mở
+## 2. A Remaining Reference Does Not Mean the Resource Is Still Open
 
-Một biến Java lưu tham chiếu đến đối tượng. Việc đóng tài nguyên tác động lên chính đối tượng, không xóa tham chiếu đang trỏ đến đối tượng đó.
+A Java variable stores a reference to an object. Closing a resource acts on the object itself; it does not clear the reference pointing to that object.
 
-Nếu hai biến cùng trỏ đến một đối tượng:
+If two variables point to the same object:
 
 ```java
 BufferedReader reader = ...;
 BufferedReader alias = reader;
 ```
 
-thì `reader` và `alias` là hai tham chiếu đến cùng một `BufferedReader`. Khi try-with-resources đóng đối tượng qua `reader`, đối tượng mà `alias` trỏ đến cũng đã đóng. Java không tự đặt `alias` thành `null`, cũng không tạo ra một bản sao tài nguyên độc lập.
+then `reader` and `alias` are two references to the same `BufferedReader`. When try-with-resources closes the object through `reader`, the object that `alias` points to is also closed. Java neither sets `alias` to `null` nor creates an independent copy of the resource.
 
-Vì vậy, các tình huống sau đều cần tránh:
+Therefore, all of the following situations must be avoided:
 
-- Gọi phương thức đọc, ghi hoặc truy cập tài nguyên qua biến gốc sau khi khối try-with-resources kết thúc.
-- Giữ một alias trong biến khác, field, collection hoặc đối tượng khác rồi sử dụng alias đó sau khi tài nguyên đã đóng.
-- Trả về hoặc chuyển tham chiếu ra ngoài một phương thức trong khi phương thức đó đã đóng tài nguyên.
-- Đưa tham chiếu vào callback hoặc tác vụ bất đồng bộ có thể chạy sau thời điểm khối try kết thúc.
+- Calling read, write, or resource-access methods via the original variable after the try-with-resources block finishes.
+- Keeping an alias in another variable, field, collection, or object and using that alias after the resource has closed.
+- Returning or passing a reference out of a method when that method has already closed the resource.
+- Passing a reference into a callback or asynchronous task that may run after the try block finishes.
 
-Tùy loại tài nguyên, thao tác sau khi đóng có thể ném `IOException`, `SQLException`, `IllegalStateException` hoặc một ngoại lệ khác theo hợp đồng của lớp. Không nên dựa vào một thông báo lỗi cụ thể để xác định trạng thái tài nguyên.
+Depending on the resource type, operations after closing may throw `IOException`, `SQLException`, `IllegalStateException`, or another exception according to the class contract. Do not rely on a specific error message to determine resource state.
 
-## 3. Ví dụ: alias trỏ đến tài nguyên đã đóng
+## 3. Example: An Alias Pointing to a Closed Resource
 
-Ví dụ sau dùng cú pháp try-with-resources dành cho biến có sẵn từ Java 9. Hai biến `reader` và `alias` cùng trỏ đến một `BufferedReader`. Sau khi khối `try` kết thúc, thao tác qua `alias` thất bại vì đối tượng đã được đóng.
+The following example uses the Java 9 try-with-resources syntax for existing variables. Two variables `reader` and `alias` point to the same `BufferedReader`. After the `try` block ends, an operation via `alias` fails because the object has already been closed.
 
 ```java
 import java.io.BufferedReader;
@@ -64,33 +64,33 @@ public class ClosedResourceReferenceDemo {
         try {
             alias.readLine();
         } catch (IOException ex) {
-            System.out.println("Không thể đọc: tài nguyên đã đóng.");
+            System.out.println("Cannot read: resource is already closed.");
         }
     }
 }
 ```
 
-Lưu mã nguồn trong tệp `ClosedResourceReferenceDemo.java`, sau đó biên dịch và chạy bằng Java 17 trở lên:
+Save the source code in `ClosedResourceReferenceDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 ClosedResourceReferenceDemo.java
 java ClosedResourceReferenceDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Java 9 try-with-resources
-Không thể đọc: tài nguyên đã đóng.
+Cannot read: resource is already closed.
 ```
 
-Dòng đầu được in khi tài nguyên còn mở. Khi khối `try` kết thúc, Java gọi `reader.close()`. Vì `alias` vẫn trỏ đến cùng đối tượng, lệnh `alias.readLine()` thực hiện trên một `BufferedReader` đã đóng và ném `IOException`. Chương trình bắt ngoại lệ và in thông báo ổn định do chính ví dụ định nghĩa, không phụ thuộc vào nội dung thông báo của JDK.
+The first line is printed while the resource is open. When the `try` block ends, Java calls `reader.close()`. Because `alias` still points to the same object, `alias.readLine()` executes on a closed `BufferedReader` and throws `IOException`. The program catches the exception and prints a stable message defined by the example itself, independent of JDK message wording.
 
-## 4. Cách tổ chức vòng đời an toàn
+## 4. How to Organize Lifecycles Safely
 
-### Ưu tiên khai báo tài nguyên ngay trong try-with-resources
+### Prefer Declaring Resources Directly Inside try-with-resources
 
-Khi tài nguyên được tạo và chỉ được dùng trong một thao tác, hãy khai báo nó trong phần tài nguyên. Phạm vi biến được giới hạn trong khối try, giúp tránh vô tình sử dụng biến sau khi đóng:
+When a resource is created and used only within a single operation, declare it in the resource header. The variable scope is confined to the try block, helping prevent accidental use after closing:
 
 ```java
 try (BufferedReader reader =
@@ -100,7 +100,7 @@ try (BufferedReader reader =
 }
 ```
 
-Cần có các import tương ứng:
+The corresponding imports are required:
 
 ```java
 import java.io.BufferedReader;
@@ -110,9 +110,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 ```
 
-### Nếu dùng biến đã khai báo trước, chỉ dùng nó trong khối quản lý
+### If Using a Previously Declared Variable, Use It Only Inside the Managed Block
 
-Khi cần dùng cú pháp Java 9 `try (resource)`, hãy bảo đảm biến là `final` hoặc *effectively final* và mọi thao tác với tài nguyên đều hoàn tất trước khi rời khỏi khối:
+When you need to use the Java 9 `try (resource)` syntax, ensure the variable is `final` or *effectively final* and all operations on the resource complete before leaving the block:
 
 ```java
 BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
@@ -121,14 +121,14 @@ try (reader) {
     process(reader.readLine());
 }
 
-// Không gọi reader.readLine() hoặc dùng alias của reader ở đây.
+// Do not call reader.readLine() or use an alias of reader here.
 ```
 
-Không gán lại biến tài nguyên trước hoặc trong quá trình sử dụng theo cách làm mất tính *effectively final*. Cú pháp Java 9 này chỉ giúp tái sử dụng biến hiện có; nó không biến tài nguyên thành đối tượng có thể dùng vô thời hạn.
+Do not reassign the resource variable before or during use in a way that breaks *effectively final*. This Java 9 syntax only helps reuse an existing variable; it does not turn a resource into an object that can be used indefinitely.
 
-### Không đóng tài nguyên do bên gọi sở hữu
+### Do Not Close Resources Owned by the Caller
 
-Một phương thức nhận tài nguyên từ nơi khác cần làm rõ quyền sở hữu. Nếu phương thức chỉ mượn tài nguyên để xử lý, phương thức đó không nên tự đóng tài nguyên. Bên tạo và sở hữu tài nguyên chịu trách nhiệm đóng nó:
+A method receiving a resource from elsewhere needs clear ownership. If the method only borrows the resource for processing, it should not close the resource itself. The party that creates and owns the resource is responsible for closing it:
 
 ```java
 static void printFirstLine(BufferedReader reader) throws IOException {
@@ -143,29 +143,29 @@ static void run(Path path) throws IOException {
 }
 ```
 
-Trong ví dụ này, `run` tạo và sở hữu `reader`, nên `run` quản lý việc đóng. `printFirstLine` chỉ sử dụng tài nguyên được truyền vào và không đóng nó. Nếu một phương thức được thiết kế để nhận quyền sở hữu và đóng tài nguyên, hợp đồng của phương thức cần nói rõ điều đó.
+In this example, `run` creates and owns `reader`, so `run` manages closing. `printFirstLine` only uses the passed-in resource and does not close it. If a method is designed to take ownership and close a resource, the method's contract must state that clearly.
 
-### Khi cần dùng tài nguyên ở nhiều giai đoạn
+### When a Resource Must Be Used Across Multiple Stages
 
-Nếu tài nguyên phải được dùng ở nhiều bước, hãy đặt các bước đó trong cùng một phạm vi quản lý và chỉ đóng tài nguyên sau lần sử dụng cuối cùng. Nếu vòng đời thực sự thuộc về một thành phần khác, hãy để thành phần sở hữu quản lý việc đóng; không giữ một alias rồi kỳ vọng tài nguyên vẫn mở sau khi chủ sở hữu đã đóng nó.
+If a resource must be used across multiple steps, place those steps in the same managed scope and close the resource only after its final use. If the lifecycle actually belongs to another component, let the owning component manage closing; do not keep an alias expecting the resource to stay open after the owner has closed it.
 
-## 5. Những điểm cần nhớ về try-with-resources
+## 5. Key Points About try-with-resources
 
-- Kiểu tài nguyên phải triển khai `AutoCloseable`; `Closeable` là một kiểu con thường gặp trong I/O.
-- Java tự gọi `close()` khi khối try hoàn tất, kể cả khi có `return` hoặc ngoại lệ làm luồng điều khiển rời khỏi khối.
-- Khi khai báo nhiều tài nguyên, Java đóng chúng theo thứ tự ngược với thứ tự khai báo.
-- Nếu phần thân try ném ngoại lệ và thao tác đóng cũng ném ngoại lệ, ngoại lệ từ phần thân được giữ làm ngoại lệ chính; ngoại lệ phát sinh khi đóng được ghi nhận dưới dạng *suppressed exception*.
-- Biến và alias vẫn có thể truy cập về mặt cú pháp sau khi đóng. Khả năng truy cập biến không chứng minh trạng thái tài nguyên còn hợp lệ.
-- Không nên gọi `close()` thủ công trong khối rồi tiếp tục sử dụng tài nguyên. Việc đóng hai lần cũng không được bảo đảm là an toàn cho mọi kiểu `AutoCloseable`.
+- The resource type must implement `AutoCloseable`; `Closeable` is a common subtype in I/O.
+- Java automatically calls `close()` when the try block finishes, even when a `return` or exception causes control to leave the block.
+- When declaring multiple resources, Java closes them in the reverse order of declaration.
+- If the try body throws an exception and the close operation also throws an exception, the exception from the body is kept as the primary exception; the exception thrown during closing is recorded as a *suppressed exception*.
+- Variables and aliases may still be syntactically accessible after closing. Variable accessibility does not prove the resource state is still valid.
+- Do not manually call `close()` inside the block and then continue using the resource. Double closing is also not guaranteed to be safe for every `AutoCloseable` type.
 
-## 6. Checklist khi review mã nguồn
+## 6. Code Review Checklist
 
-1. Xác định thành phần nào tạo và sở hữu tài nguyên.
-2. Xác định điểm mà try-with-resources sẽ gọi `close()`.
-3. Tìm các alias, field, collection, callback hoặc tác vụ có thể giữ tham chiếu đến cùng đối tượng.
-4. Bảo đảm mọi thao tác trên tài nguyên kết thúc trước thời điểm đóng.
-5. Nếu phương thức chỉ mượn tài nguyên, không đóng tài nguyên trong phương thức đó.
-6. Nếu phương thức nhận quyền sở hữu, ghi rõ trách nhiệm đóng trong hợp đồng API.
-7. Ưu tiên phạm vi tài nguyên hẹp để vòng đời có thể được đọc trực tiếp từ cấu trúc mã.
+1. Identify which component creates and owns the resource.
+2. Identify the point where try-with-resources will call `close()`.
+3. Look for aliases, fields, collections, callbacks, or tasks that might hold references to the same object.
+4. Ensure all operations on the resource finish before the closing point.
+5. If a method only borrows a resource, do not close the resource inside that method.
+6. If a method takes ownership, clearly document the closing responsibility in the API contract.
+7. Prefer narrow resource scopes so the lifecycle can be read directly from the code structure.
 
-Nguyên tắc cốt lõi: sau khi try-with-resources kết thúc, hãy coi tài nguyên đã đóng qua mọi tham chiếu đến cùng đối tượng. Muốn tiếp tục sử dụng, cần một tài nguyên mới hoặc một phạm vi quản lý có vòng đời dài hơn và được xác định rõ quyền sở hữu.
+Core principle: after try-with-resources finishes, treat the resource as closed across all references to that same object. To continue using one, you need a new resource or a managed scope with a longer lifetime and clearly defined ownership.

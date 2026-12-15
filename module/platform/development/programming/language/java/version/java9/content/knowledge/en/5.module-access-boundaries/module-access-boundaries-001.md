@@ -1,18 +1,18 @@
-# `exports` và cách truy cập các kiểu `public` từ mô-đun bên ngoài
+# `exports` and Accessing `public` Types from External Modules
 
-Trong Java Platform Module System (JPMS), từ khóa `public` và chỉ thị `exports` giải quyết hai lớp kiểm soát khác nhau. Một lớp có thể được khai báo `public` nhưng vẫn không thể được mã nguồn ở mô-đun khác sử dụng nếu package chứa lớp đó chưa được mô-đun sở hữu export.
+In the Java Platform Module System (JPMS), the `public` keyword and the `exports` directive address two different layers of control. A class can be declared `public` and still be unusable by code in another module if the package containing that class has not been exported by its owning module.
 
-Để mã trong mô-đun tiêu thụ dùng được một kiểu thuộc mô-đun cung cấp, thông thường cần đồng thời thỏa mãn ba điều kiện:
+For code in a consumer module to use a type belonging to a provider module, three conditions typically must be satisfied simultaneously:
 
-1. Mô-đun tiêu thụ **đọc được** mô-đun cung cấp, thường thông qua `requires`.
-2. Mô-đun cung cấp **export package** chứa kiểu đó cho mô-đun tiêu thụ.
-3. Kiểu và thành viên được sử dụng phải đáp ứng quy tắc truy cập của Java, ví dụ kiểu top-level và constructor/phương thức cần dùng phải là `public`.
+1. The consumer module **reads** the provider module, typically via `requires`.
+2. The provider module **exports the package** containing that type to the consumer module.
+3. The type and members being used must satisfy Java's access rules—for example, the top-level type and the constructor/methods being used must be `public`.
 
-Có thể nhớ ngắn gọn: `requires` tạo quan hệ đọc mô-đun; `exports` công khai một package; modifier như `public` quyết định kiểu hoặc thành viên nào trong package đó có thể được truy cập.
+A concise way to remember this: `requires` establishes a module readability relationship; `exports` exposes a package; modifiers such as `public` determine which types or members in that package can be accessed.
 
-## 1. Khai báo `exports` trong `module-info.java`
+## 1. Declaring `exports` in `module-info.java`
 
-Một named module khai báo package công khai trong module descriptor:
+A named module declares exposed packages in its module descriptor:
 
 ```java
 module com.acme.billing {
@@ -20,11 +20,11 @@ module com.acme.billing {
 }
 ```
 
-Chỉ thị `exports com.acme.billing.api;` cho phép các mô-đun đọc được `com.acme.billing` truy cập những kiểu public trong package `com.acme.billing.api`, theo quy tắc truy cập Java.
+The directive `exports com.acme.billing.api;` allows modules that read `com.acme.billing` to access public types in the `com.acme.billing.api` package, subject to Java access rules.
 
-`exports` áp dụng ở **cấp package**, không áp dụng riêng cho từng class. Một package được export có thể chứa nhiều class, interface, enum, record hoặc annotation public; tất cả đều thuộc phạm vi công khai của package đó nếu đáp ứng điều kiện truy cập.
+`exports` applies at the **package level**, not individually per class. An exported package may contain multiple public classes, interfaces, enums, records, or annotations; all of them belong to that package's public surface if they satisfy access requirements.
 
-Mô-đun tiêu thụ khai báo phụ thuộc:
+The consumer module declares its dependency:
 
 ```java
 module com.acme.checkout {
@@ -32,18 +32,18 @@ module com.acme.checkout {
 }
 ```
 
-Sau khi `com.acme.checkout` đọc được `com.acme.billing`, mã của nó có thể import và sử dụng kiểu public thuộc package đã export.
+Once `com.acme.checkout` reads `com.acme.billing`, its code can import and use public types from the exported package.
 
-## 2. `public` không tự động vượt qua ranh giới mô-đun
+## 2. `public` Does Not Automatically Cross Module Boundaries
 
-Modifier `public` chỉ nói rằng kiểu hoặc thành viên có thể được truy cập theo quy tắc Java. Nó không tự đưa package vào API công khai của một named module.
+The `public` modifier only states that a type or member can be accessed according to Java access rules. It does not automatically include a package in the public API of a named module.
 
-Ví dụ, giả sử mô-đun `com.acme.billing` có hai package:
+For example, suppose module `com.acme.billing` has two packages:
 
-- `com.acme.billing.api`: chứa các kiểu được thiết kế cho consumer sử dụng.
-- `com.acme.billing.internal`: chứa chi tiết triển khai nội bộ.
+- `com.acme.billing.api`: contains types designed for consumer use.
+- `com.acme.billing.internal`: contains internal implementation details.
 
-Nếu module descriptor chỉ có:
+If the module descriptor only contains:
 
 ```java
 module com.acme.billing {
@@ -51,23 +51,23 @@ module com.acme.billing {
 }
 ```
 
-thì `com.acme.billing.api.Invoice` có thể được consumer sử dụng nếu kiểu và thành viên cần dùng là public. Dù `com.acme.billing.internal.InternalTaxPolicy` được khai báo public, mô-đun khác vẫn không thể import nó vì package `com.acme.billing.internal` chưa được export.
+then `com.acme.billing.api.Invoice` can be used by consumers if the type and required members are public. Even though `com.acme.billing.internal.InternalTaxPolicy` is declared public, other modules still cannot import it because the `com.acme.billing.internal` package has not been exported.
 
-Các điểm cần phân biệt:
+Key distinctions to keep in mind:
 
-- Một class public trong package không được export vẫn bị che khỏi mã của mô-đun khác.
-- Export package không biến class package-private thành public.
-- Thành viên private và package-private vẫn không truy cập trực tiếp được từ package khác.
-- Thành viên protected tiếp tục tuân theo quy tắc truy cập protected của Java, đặc biệt là điều kiện kế thừa; nó không trở thành thành viên công khai cho mọi caller.
-- Export một package không tự export các package con. `com.acme.billing.api.internal` là package riêng, cần được khai báo export riêng nếu thực sự muốn công khai.
+- A public class in an unexported package remains hidden from code in other modules.
+- Exporting a package does not turn package-private classes into public ones.
+- `private` and package-private members remain directly inaccessible from other packages.
+- `protected` members continue to follow Java's `protected` access rules, especially inheritance conditions; they do not become public members for arbitrary callers.
+- Exporting a package does not automatically export its subpackages. `com.acme.billing.api.internal` is a separate package and must be declared in its own `exports` directive if you genuinely intend to expose it.
 
-Mô-đun vẫn có thể dùng các package chưa export từ bên trong chính nó. Cơ chế này giúp giữ phần triển khai nội bộ trong module mà không biến chúng thành API cho consumer.
+A module can still use its own unexported packages internally. This mechanism keeps implementation details inside the module without turning them into API for consumers.
 
-## 3. Ví dụ chạy được với hai named module
+## 3. Runnable Example with Two Named Modules
 
-Ví dụ sau có mô-đun cung cấp `com.acme.billing` và mô-đun tiêu thụ `com.acme.checkout`. Chỉ package `com.acme.billing.api` được export.
+The following example has a provider module `com.acme.billing` and a consumer module `com.acme.checkout`. Only the `com.acme.billing.api` package is exported.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 src/
@@ -81,7 +81,7 @@ src/
     └── com/acme/checkout/Main.java
 ```
 
-**Mô-đun cung cấp — `src/com.acme.billing/module-info.java`:**
+**Provider module — `src/com.acme.billing/module-info.java`:**
 
 ```java
 module com.acme.billing {
@@ -89,7 +89,7 @@ module com.acme.billing {
 }
 ```
 
-**Kiểu public được công khai — `src/com.acme.billing/com/acme/billing/api/Invoice.java`:**
+**Exposed public type — `src/com.acme.billing/com/acme/billing/api/Invoice.java`:**
 
 ```java
 package com.acme.billing.api;
@@ -116,7 +116,7 @@ public final class Invoice {
 }
 ```
 
-**Kiểu triển khai không export — `src/com.acme.billing/com/acme/billing/internal/InternalTaxPolicy.java`:**
+**Unexported implementation type — `src/com.acme.billing/com/acme/billing/internal/InternalTaxPolicy.java`:**
 
 ```java
 package com.acme.billing.internal;
@@ -128,9 +128,9 @@ public final class InternalTaxPolicy {
 }
 ```
 
-Class `InternalTaxPolicy` cố ý được khai báo public để cho thấy modifier `public` không thay thế được `exports`. Package `com.acme.billing.internal` vẫn nằm ngoài API của module.
+The `InternalTaxPolicy` class is intentionally declared public to demonstrate that the `public` modifier cannot substitute for `exports`. The `com.acme.billing.internal` package remains outside the module's API.
 
-**Mô-đun tiêu thụ — `src/com.acme.checkout/module-info.java`:**
+**Consumer module — `src/com.acme.checkout/module-info.java`:**
 
 ```java
 module com.acme.checkout {
@@ -138,7 +138,7 @@ module com.acme.checkout {
 }
 ```
 
-**Chương trình tiêu thụ — `src/com.acme.checkout/com/acme/checkout/Main.java`:**
+**Consumer program — `src/com.acme.checkout/com/acme/checkout/Main.java`:**
 
 ```java
 package com.acme.checkout;
@@ -160,7 +160,7 @@ public final class Main {
 }
 ```
 
-Từ thư mục gốc chứa `src/`, dùng JDK 17 trở lên để biên dịch và chạy:
+From the root directory containing `src/`, use JDK 17 or later to compile and run:
 
 **PowerShell:**
 
@@ -178,25 +178,25 @@ javac --module-source-path src -d out -m com.acme.billing,com.acme.checkout
 java --module-path out -m com.acme.checkout/com.acme.checkout.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 INV-2026-057 | total=125.50
 ```
 
-Ví dụ chứng minh consumer đọc được `Invoice` vì ba điều kiện đều đúng: `com.acme.checkout` yêu cầu `com.acme.billing`; package `com.acme.billing.api` được export; và class, constructor cùng các phương thức được sử dụng đều public.
+This example demonstrates that the consumer can read `Invoice` because all three conditions hold: `com.acme.checkout` requires `com.acme.billing`; the `com.acme.billing.api` package is exported; and the class, constructor, and methods used are all public.
 
-Nếu thêm import sau vào `Main.java`:
+If you add the following import to `Main.java`:
 
 ```java
 import com.acme.billing.internal.InternalTaxPolicy;
 ```
 
-trình biên dịch sẽ từ chối vì package `com.acme.billing.internal` không được module `com.acme.billing` export. Việc class `InternalTaxPolicy` có modifier public không làm thay đổi kết quả đó.
+the compiler will reject it because the `com.acme.billing.internal` package is not exported by module `com.acme.billing`. The fact that `InternalTaxPolicy` has the `public` modifier does not change that result.
 
-## 4. Qualified exports — chỉ công khai cho mô-đun được chọn
+## 4. Qualified Exports — Exposing Only to Selected Modules
 
-Không phải package nào cũng cần mở cho mọi consumer. Có thể giới hạn phạm vi export bằng danh sách tên mô-đun:
+Not every package needs to be opened to all consumers. You can restrict the export scope using a list of module names:
 
 ```java
 module com.acme.billing {
@@ -205,36 +205,36 @@ module com.acme.billing {
 }
 ```
 
-Đây là **qualified export**:
+This is a **qualified export**:
 
-- `com.acme.checkout` và `com.acme.reporting` có thể truy cập các kiểu public trong package đã chỉ định nếu chúng đọc được `com.acme.billing`.
-- Một mô-đun khác dù khai báo `requires com.acme.billing;` vẫn không được truy cập package đó.
-- Mỗi mô-đun được nêu trong mệnh đề `to` phải dùng đúng tên mô-đun trong module descriptor của nó.
+- `com.acme.checkout` and `com.acme.reporting` can access public types in the specified package if they read `com.acme.billing`.
+- Another module, even if it declares `requires com.acme.billing;`, still cannot access that package.
+- Each module listed in the `to` clause must use the exact module name from its module descriptor.
 
-Qualified export hữu ích khi một API chỉ phục vụ một nhóm mô-đun cộng tác đã biết. Với API thư viện dành cho nhiều consumer độc lập, unqualified export thường phù hợp hơn.
+Qualified exports are useful when an API serves only a known group of collaborating modules. For a library API intended for many independent consumers, an unqualified export is usually more appropriate.
 
-## 5. Quan hệ giữa `requires`, `exports` và quá trình phân giải mô-đun
+## 5. Relationship Between `requires`, `exports`, and Module Resolution
 
-Ba khái niệm này có vai trò khác nhau:
+These three concepts have distinct roles:
 
-| Thành phần | Vai trò |
+| Element | Role |
 |---|---|
-| `requires B;` | Mô-đun hiện tại đọc được mô-đun B và có thể dùng các package B cho phép truy cập. |
-| `exports p;` | Mô-đun sở hữu package p công khai package đó cho mọi mô-đun đọc được nó. |
-| `exports p to C;` | Công khai package p cho mô-đun C được chỉ định. |
-| `public` | Cho phép truy cập kiểu hoặc thành viên theo quy tắc truy cập Java, sau khi các điều kiện ở cấp mô-đun/package đã được thỏa mãn. |
+| `requires B;` | The current module reads module B and can use the packages that B permits access to. |
+| `exports p;` | The module owning package p exposes that package to every module that reads it. |
+| `exports p to C;` | Exposes package p only to the specified module C. |
+| `public` | Allows access to a type or member under Java access rules, once module/package-level conditions are satisfied. |
 
-Khi khởi chạy:
+At launch:
 
 ```bash
 java --module-path out -m com.acme.checkout/com.acme.checkout.Main
 ```
 
-`com.acme.checkout` là mô-đun gốc được chọn để chạy. Quá trình phân giải tìm các mô-đun cần thiết theo các quan hệ `requires`; `com.acme.billing` được đưa vào đồ thị vì checkout yêu cầu nó.
+`com.acme.checkout` is the root module selected to run. Module resolution finds required modules by following `requires` relationships; `com.acme.billing` is brought into the graph because checkout requires it.
 
-Chỉ thị `exports` không tự thêm mô-đun vào đồ thị và cũng không thay thế `requires`. Nó chỉ quyết định package nào có thể được truy cập sau khi quan hệ đọc mô-đun đã tồn tại.
+The `exports` directive does not add a module to the graph on its own, nor does it replace `requires`. It only determines which packages can be accessed after a module readability relationship already exists.
 
-Một trường hợp đáng chú ý là API của mô-đun A công khai kiểu được định nghĩa trong mô-đun B, chẳng hạn kiểu B xuất hiện trong kiểu trả về hoặc tham số của phương thức public. Nếu consumer của A cũng cần đọc B để dùng API đó, A có thể khai báo:
+A notable case is when module A's API exposes a type defined in module B—for example, a type from B appears as the return type or parameter of a public method. If consumers of A also need to read B in order to use that API, A can declare:
 
 ```java
 module com.acme.billing {
@@ -243,55 +243,55 @@ module com.acme.billing {
 }
 ```
 
-`requires transitive` truyền khả năng đọc mô-đun B tới các mô-đun phụ thuộc vào A. Nó là cơ chế về khả năng đọc trong đồ thị mô-đun, khác với `exports` vốn công khai package của chính mô-đun.
+`requires transitive` propagates readability of module B to modules that depend on A. It is a readability mechanism in the module graph, distinct from `exports`, which exposes a module's own packages.
 
-## 6. Phân biệt `exports` với `opens`
+## 6. Distinguishing `exports` from `opens`
 
-Hai chỉ thị đều liên quan đến ranh giới package nhưng phục vụ các mục đích khác nhau:
+Both directives deal with package boundaries, but they serve different purposes:
 
-- `exports` công khai API để mã Java ở mô-đun khác có thể biên dịch và gọi các kiểu, thành viên được phép truy cập.
-- `opens` cho phép truy cập phản chiếu ở runtime vào package, bao gồm deep reflection khi framework cần truy cập thành viên không public.
-- `exports` không tự cho phép framework dùng reflection để mở private field hoặc private constructor.
-- `opens` không làm cho package có thể được import như API Java ở thời điểm biên dịch.
+- `exports` exposes an API so that Java code in other modules can compile against and call accessible types and members.
+- `opens` permits runtime reflective access to a package, including deep reflection when a framework needs to access non-public members.
+- `exports` does not automatically allow frameworks to use reflection to access private fields or private constructors.
+- `opens` does not make a package importable as a Java API at compile time.
 
-Vì vậy, nếu mục tiêu là để consumer viết `import com.acme.billing.api.Invoice;`, hãy export package. Nếu mục tiêu là cho framework đọc hoặc thay đổi private state bằng reflection, hãy xem xét opens với phạm vi tối thiểu cần thiết. Không dùng `opens` thay cho `exports`.
+Therefore, if the goal is for a consumer to write `import com.acme.billing.api.Invoice;`, export the package. If the goal is to allow a framework to read or modify private state via reflection, consider `opens` with the minimal required scope. Do not use `opens` as a substitute for `exports`.
 
-## 7. Lỗi thường gặp và cách chẩn đoán
+## 7. Common Errors and How to Diagnose Them
 
-**Class public nhưng consumer không import được**
+**A class is public, but the consumer cannot import it**
 
-Kiểm tra package khai báo trong file Java có đúng với package được export trong `module-info.java` không. Sau đó kiểm tra consumer có `requires` đúng tên mô-đun cung cấp không.
+Check whether the package declared in the Java file matches the package exported in `module-info.java`. Then check whether the consumer has `requires` with the exact name of the provider module.
 
-**Đã khai báo `requires` nhưng package vẫn không truy cập được**
+**`requires` is declared, yet the package is still inaccessible**
 
-`requires` chỉ thiết lập khả năng đọc. Package vẫn phải được export cho consumer; nếu dùng qualified export thì tên consumer phải nằm trong danh sách `to`.
+`requires` only establishes readability. The package must still be exported to the consumer; if using a qualified export, the consumer's name must appear in the `to` list.
 
-**Export package cha nhưng không dùng được package con**
+**Exported the parent package, but cannot use a subpackage**
 
-Mỗi package là một đơn vị riêng. Export `com.acme.billing.api` không tự export `com.acme.billing.api.internal`.
+Each package is a separate unit. Exporting `com.acme.billing.api` does not automatically export `com.acme.billing.api.internal`.
 
-**Import được class nhưng không gọi được constructor hoặc phương thức**
+**Can import the class, but cannot call a constructor or method**
 
-Kiểm tra modifier của thành viên và các kiểu xuất hiện trong chữ ký phương thức. Export package không thay đổi modifier của class hoặc thành viên.
+Check the modifiers of the members and the types appearing in the method signature. Exporting a package does not change class or member modifiers.
 
-**API public để lộ kiểu nội bộ**
+**A public API exposes an internal type**
 
-Tránh để phương thức public trong package được export nhận hoặc trả về kiểu thuộc package không export nếu consumer cần thao tác với kiểu đó. Thiết kế kiểu public và chữ ký API sao cho consumer có thể sử dụng chúng mà không phụ thuộc vào chi tiết triển khai bị che.
+Avoid having public methods in an exported package accept or return types from an unexported package if consumers need to interact with those types. Design public types and API signatures so consumers can use them without depending on hidden implementation details.
 
-**Nhầm qualified exports với `requires transitive`**
+**Confusing qualified exports with `requires transitive`**
 
-Qualified exports giới hạn mô-đun nào được truy cập một package. `requires transitive` truyền khả năng đọc một mô-đun phụ thuộc tới các consumer. Hai cơ chế giải quyết hai vấn đề khác nhau.
+Qualified exports restrict which modules may access a package. `requires transitive` propagates readability of a dependency module to consumers. The two mechanisms solve different problems.
 
-## 8. Checklist khi thiết kế API mô-đun
+## 8. Checklist When Designing Module APIs
 
-Trước khi công khai một kiểu cho mô-đun khác, hãy kiểm tra:
+Before exposing a type to other modules, verify:
 
-1. Kiểu cần dùng nằm trong package nào và package đó đã được export chưa?
-2. Consumer có `requires` mô-đun cung cấp chưa?
-3. Nếu dùng qualified export, tên consumer đã được liệt kê chưa?
-4. Kiểu, constructor, phương thức và các kiểu trong chữ ký API có thể truy cập theo quy tắc Java không?
-5. Các package nội bộ và package con có được giữ ngoài API nếu consumer không cần chúng không?
-6. Nếu API công khai kiểu từ một mô-đun phụ thuộc, có cần `requires transitive` để consumer đọc được mô-đun đó không?
-7. Nhu cầu thực sự là gọi API public hay deep reflection? Chọn `exports` hoặc `opens` tương ứng.
+1. Which package does the needed type belong to, and has that package been exported?
+2. Does the consumer `requires` the provider module?
+3. If using a qualified export, is the consumer's name listed?
+4. Are the type, constructors, methods, and types in the API signatures accessible under Java access rules?
+5. Are internal packages and subpackages kept outside the API if consumers do not need them?
+6. If the API exposes types from a dependency module, is `requires transitive` needed so consumers can read that module?
+7. Is the actual requirement calling a public API or performing deep reflection? Choose `exports` or `opens` accordingly.
 
-Thiết kế package được export như hợp đồng công khai của mô-đun. Giữ package triển khai ở trạng thái không export giúp module duy trì quyền tự do thay đổi nội bộ mà không buộc các consumer phụ thuộc vào chi tiết không ổn định.
+Treat exported packages as the module's public contract. Keeping implementation packages unexported lets the module retain the freedom to change internals without forcing consumers to depend on unstable details.

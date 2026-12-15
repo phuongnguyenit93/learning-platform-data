@@ -1,12 +1,12 @@
-# Ghi đè phương thức, đa hình và dynamic dispatch
+# Method Overriding, Polymorphism, and Dynamic Dispatch
 
-Trong Java 27, **ghi đè phương thức (method overriding)** cho phép lớp con cung cấp cách thực hiện riêng cho một phương thức instance mà nó kế thừa. **Đa hình (polymorphism)** cho phép cùng một kiểu tham chiếu, chẳng hạn lớp cha hoặc interface, đại diện cho nhiều kiểu đối tượng khác nhau. **Dynamic dispatch** là cơ chế chọn phiên bản phương thức instance phù hợp khi chương trình chạy dựa trên lớp thực tế của đối tượng nhận lời gọi.
+In Java 27, **method overriding** allows a subclass to provide its own implementation for an inherited instance method. **Polymorphism** allows a single reference type, such as a superclass or interface, to represent objects of multiple distinct types. **Dynamic dispatch** is the runtime mechanism that selects the appropriate instance method implementation based on the actual class of the target object receiving the call.
 
-Ba khái niệm này phối hợp để mã sử dụng một hợp đồng chung mà không phải biết từng lớp triển khai cụ thể. Chúng là nền tảng của thiết kế hướng đối tượng, nhưng cần hiểu rõ phạm vi áp dụng: Java chỉ thực hiện dynamic dispatch theo cơ chế ghi đè đối với các phương thức instance được phép ghi đè; việc chọn overload, truy cập field hoặc gọi phương thức static tuân theo quy tắc khác.
+These three concepts work together so code can program against a shared contract without knowing each concrete implementation class. They form the foundation of object-oriented design, though it is important to understand their scope: Java performs dynamic dispatch via overriding only for overridable instance methods; overload resolution, field access, and static method calls follow different rules.
 
-## 1. Ghi đè phương thức là gì?
+## 1. What Is Method Overriding?
 
-Xét lớp **Animal** có phương thức **makeSound()** và hai lớp con **Dog**, **Cat**:
+Consider an **Animal** class with a **makeSound()** method and two subclasses, **Dog** and **Cat**:
 
 ~~~java
 class Animal {
@@ -30,7 +30,7 @@ class Cat extends Animal {
 }
 ~~~
 
-**Dog** và **Cat** kế thừa từ **Animal** bằng từ khóa **extends**. Cả hai ghi đè **makeSound()** để cung cấp hành vi tương ứng.
+**Dog** and **Cat** inherit from **Animal** using the **extends** keyword. Both override **makeSound()** to provide their respective behaviors.
 
 ~~~java
 Animal first = new Dog();
@@ -40,24 +40,24 @@ first.makeSound();
 second.makeSound();
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Woof
 Meow
 ~~~
 
-Dù **first** và **second** được khai báo với kiểu **Animal**, phương thức thực thi phụ thuộc vào đối tượng mà mỗi biến đang tham chiếu. Đó là hành vi đa hình thông qua ghi đè.
+Even though **first** and **second** are declared with type **Animal**, the method executed depends on the object each variable references. That is polymorphic behavior through overriding.
 
-Lớp con cũng kế thừa các phương thức instance hợp lệ mà nó không ghi đè. Nếu lớp **Animal** có phương thức **sleep()** và **Dog** không ghi đè phương thức này, đối tượng **Dog** vẫn dùng phần triển khai được kế thừa.
+A subclass also inherits valid instance methods that it does not override. If **Animal** has a **sleep()** method and **Dog** does not override it, a **Dog** object still uses the inherited implementation.
 
-## 2. Quy tắc của method overriding
+## 2. Rules of Method Overriding
 
-Để thực sự ghi đè, phương thức của lớp con phải đáp ứng các quy tắc của Java về chữ ký phương thức, kiểu trả về, quyền truy cập và ngoại lệ.
+To actually override a method, the subclass method must satisfy Java's rules for method signature, return type, accessibility, and exceptions.
 
-### Chữ ký phương thức
+### Method Signature
 
-Trong trường hợp thông thường, tên phương thức và danh sách kiểu tham số phải tương ứng với phương thức được ghi đè. Kiểu trả về không phải là một phần của chữ ký dùng để phân biệt overload.
+In standard cases, the method name and parameter type list must match the overridden method. The return type is not part of the signature used to distinguish overloads.
 
 ~~~java
 class Parent {
@@ -74,9 +74,9 @@ class Child extends Parent {
 }
 ~~~
 
-Đây là overriding vì **Child.process(String)** thay thế cách triển khai của **Parent.process(String)**.
+This is overriding because **Child.process(String)** replaces the implementation of **Parent.process(String)**.
 
-Nếu lớp con thay đổi danh sách tham số, phương thức mới thường là **nạp chồng (overloading)** thay vì ghi đè:
+If the subclass changes the parameter list, the new method is usually **overloading** rather than overriding:
 
 ~~~java
 class Parent {
@@ -92,13 +92,13 @@ class Child extends Parent {
 }
 ~~~
 
-Trong ví dụ thứ hai, **Child** có thêm **process(int)** nhưng vẫn kế thừa **process(String)**.
+In the second example, **Child** adds **process(int)** while still inheriting **process(String)**.
 
-Với generic và type erasure, Java còn có quy tắc *subsignature* để xác định phương thức có ghi đè hợp lệ hay không. Khi viết mã thông thường, nên giữ tên và danh sách tham số nhất quán, sử dụng **@Override** để trình biên dịch kiểm tra.
+With generics and type erasure, Java also applies *subsignature* rules to determine whether a method validly overrides another. In everyday code, keep names and parameter lists consistent and use **@Override** so the compiler verifies it.
 
-### Annotation @Override
+### The @Override Annotation
 
-**@Override** thể hiện rằng một khai báo phương thức có ý định ghi đè một phương thức từ lớp cha hoặc triển khai phương thức của interface.
+**@Override** indicates that a method declaration is intended to override a superclass method or implement an interface method.
 
 ~~~java
 class Vehicle {
@@ -115,22 +115,22 @@ class Car extends Vehicle {
 }
 ~~~
 
-Nếu vô tình viết **starts()** thay vì **start()**, annotation **@Override** sẽ khiến trình biên dịch báo lỗi vì không tìm thấy phương thức phù hợp để ghi đè.
+If you accidentally write **starts()** instead of **start()**, the **@Override** annotation causes the compiler to report an error because no matching method is found to override.
 
 ~~~java
 class Car extends Vehicle {
-    // @Override // Nếu bỏ comment annotation, đây là lỗi biên dịch.
+    // @Override // Uncommenting the annotation produces a compile-time error.
     void starts() {
         System.out.println("Car starting");
     }
 }
 ~~~
 
-Nên dùng **@Override** khi ghi đè hoặc triển khai phương thức interface; annotation giúp phát hiện lỗi sai tên và sai chữ ký ngay lúc biên dịch.
+Always use **@Override** when overriding or implementing interface methods; the annotation catches typos and signature mismatches at compile time.
 
-### Quyền truy cập không được thu hẹp
+### Accessibility Must Not Be Narrowed
 
-Phương thức ghi đè không được giảm mức truy cập so với phương thức được ghi đè.
+An overriding method must not reduce the access level compared to the overridden method.
 
 ~~~java
 class Service {
@@ -147,11 +147,11 @@ class NetworkService extends Service {
 }
 ~~~
 
-Đổi **protected** thành **public** là hợp lệ vì quyền truy cập được mở rộng. Ngược lại, ghi đè một phương thức **public** thành **protected** hoặc **private** sẽ gây lỗi biên dịch.
+Changing **protected** to **public** is valid because accessibility is widened. Conversely, overriding a **public** method as **protected** or **private** causes a compile-time error.
 
-### Kiểu trả về tương thích
+### Compatible Return Types
 
-Phương thức ghi đè phải có kiểu trả về tương thích với phương thức gốc. Với kiểu tham chiếu, Java cho phép **covariant return type**: lớp con có thể trả về một kiểu con cụ thể hơn.
+An overriding method must have a return type compatible with the original method. For reference types, Java allows a **covariant return type**: a subclass can return a more specific subtype.
 
 ~~~java
 class Document {
@@ -168,11 +168,11 @@ class PdfDocument extends Document {
 }
 ~~~
 
-**PdfDocument.copy()** hợp lệ vì **PdfDocument** là kiểu con của **Document**. Với kiểu trả về nguyên thủy, không thể tùy ý đổi sang một kiểu nguyên thủy khác chỉ vì có thể chuyển đổi giá trị giữa chúng.
+**PdfDocument.copy()** is valid because **PdfDocument** is a subtype of **Document**. For primitive return types, you cannot arbitrarily change to another primitive type just because values can be converted between them.
 
-### Ngoại lệ checked không được mở rộng
+### Checked Exceptions Must Not Be Broadened
 
-Một phương thức ghi đè không được khai báo thêm hoặc mở rộng checked exception vượt ra ngoài những checked exception được phép bởi phương thức gốc.
+An overriding method must not declare new or broader checked exceptions beyond those permitted by the original method.
 
 ~~~java
 import java.io.IOException;
@@ -191,11 +191,11 @@ class MemorySource extends DataSource {
 }
 ~~~
 
-**MemorySource.load()** hợp lệ vì phương thức ghi đè có thể không khai báo checked exception nào. Nếu khai báo **throws Exception** trong ví dụ này, chương trình sẽ không biên dịch được vì **Exception** rộng hơn **IOException**. Các unchecked exception như **RuntimeException** không chịu giới hạn này theo cùng cách.
+**MemorySource.load()** is valid because an overriding method can declare fewer checked exceptions, or none at all. Declaring **throws Exception** in this example would fail to compile because **Exception** is broader than **IOException**. Unchecked exceptions such as **RuntimeException** are not subject to this restriction in the same way.
 
-## 3. Đa hình qua lớp cha
+## 3. Polymorphism Through a Superclass
 
-Đa hình cho phép viết mã dựa trên lớp cha và xử lý các đối tượng thuộc lớp con.
+Polymorphism allows you to write code against a superclass and handle objects of any subclass.
 
 ~~~java
 class Animal {
@@ -230,31 +230,31 @@ class Zoo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Flying
 Swimming
 ~~~
 
-Phương thức **showMovement(Animal)** không cần kiểm tra xem đối tượng là **Bird** hay **Fish**. Chỉ cần đối tượng có kiểu tương thích với **Animal** là có thể truyền vào phương thức.
+The **showMovement(Animal)** method does not need to check whether the object is a **Bird** or a **Fish**. Any object whose type is compatible with **Animal** can be passed to the method.
 
-Điểm quan trọng:
+Key points:
 
-- Kiểu **Animal** ở tham số xác định tập thành viên mà mã gọi được tại thời điểm biên dịch.
-- Đối tượng thật sự là **Bird** hoặc **Fish** xác định cách triển khai của **move()** được chọn khi chạy.
-- Thêm một lớp con mới ghi đè **move()** thường không buộc phải sửa phương thức **showMovement()**.
+- The parameter type **Animal** determines the set of members callable at compile time.
+- The actual **Bird** or **Fish** object determines which implementation of **move()** is selected at runtime.
+- Adding a new subclass that overrides **move()** typically does not require modifying **showMovement()**.
 
-Đa hình có ích khi nhiều kiểu đối tượng cần tuân theo một hợp đồng chung và cung cấp cách xử lý khác nhau.
+Polymorphism is useful when multiple object types adhere to a shared contract while providing distinct implementations.
 
-## 4. Dynamic dispatch diễn ra thế nào?
+## 4. How Does Dynamic Dispatch Work?
 
-Java tách việc kiểm tra lời gọi phương thức thành hai khía cạnh:
+Java separates method call checking into two phases:
 
-1. **Thời điểm biên dịch:** kiểm tra kiểu của biểu thức nhận lời gọi, xác định phương thức có thể gọi, kiểm tra tham số và quyền truy cập.
-2. **Thời điểm chạy:** với lời gọi phương thức instance có ghi đè, chọn cách triển khai phù hợp theo lớp thực tế của đối tượng nhận lời gọi.
+1. **Compile time:** checks the type of the receiver expression, determines which methods can be invoked, and verifies arguments and accessibility.
+2. **Runtime:** for overridable instance method calls, selects the appropriate implementation based on the actual class of the receiving object.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Message {
@@ -274,26 +274,26 @@ Message message = new EmailMessage();
 message.deliver();
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Send email
 ~~~
 
-Giải thích từng bước:
+Step-by-step explanation:
 
-1. Biến **message** có kiểu khai báo **Message**.
-2. **Message** có phương thức instance **deliver()**, nên lời gọi **message.deliver()** hợp lệ khi biên dịch.
-3. Giá trị đang nằm trong **message** là tham chiếu tới một đối tượng **EmailMessage**.
-4. Lúc chạy, Java chọn phiên bản **deliver()** được ghi đè trong **EmailMessage**.
+1. The **message** variable has the declared type **Message**.
+2. **Message** defines an instance method **deliver()**, so the call **message.deliver()** is valid at compile time.
+3. The value stored in **message** is a reference to an **EmailMessage** object.
+4. At runtime, Java selects the **deliver()** version overridden in **EmailMessage**.
 
-Nếu sau đó gán **message = new Message()** và gọi lại, cách triển khai trong **Message** được dùng. Cùng một câu lệnh gọi phương thức có thể tạo ra hành vi khác nhau theo đối tượng nhận lời gọi.
+If you later assign **message = new Message()** and call it again, **Message**'s implementation is used. The exact same method call statement can produce different behavior depending on the target object.
 
-Dynamic dispatch thường được mô tả là **late binding** cho phương thức instance. Không nên hiểu rằng mọi lời gọi trong Java đều được quyết định hoàn toàn tại thời điểm chạy: quá trình biên dịch vẫn quyết định kiểu hợp lệ và lựa chọn chữ ký phương thức.
+Dynamic dispatch is often described as **late binding** for instance methods. Do not assume all calls in Java are decided purely at runtime: compilation still checks type validity and selects the method signature.
 
-### Ghi đè nhiều tầng
+### Multi-Level Overriding
 
-Nếu hệ thống có nhiều tầng kế thừa, Java chọn cách triển khai ghi đè phù hợp nhất với kiểu thực tế của đối tượng.
+When a hierarchy has multiple inheritance levels, Java selects the most specific overriding implementation for the object's actual type.
 
 ~~~java
 class A {
@@ -320,11 +320,11 @@ A value = new C();
 value.show(); // C
 ~~~
 
-Kết quả là **C** vì đối tượng thật sự thuộc lớp **C** và lớp đó có phiên bản ghi đè **show()**.
+The output is **C** because the actual object is of class **C** and that class provides an overriding version of **show()**.
 
-## 5. Đa hình qua interface
+## 5. Polymorphism Through Interfaces
 
-Java không yêu cầu phải có một lớp cha cụ thể để sử dụng đa hình. **Interface** định nghĩa hợp đồng mà nhiều lớp có thể triển khai độc lập.
+Java does not require a concrete superclass to use polymorphism. An **interface** defines a contract that multiple classes can implement independently.
 
 ~~~java
 interface PaymentMethod {
@@ -357,20 +357,20 @@ class Checkout {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Card payment: 50000
 Bank transfer: 75000
 ~~~
 
-**Checkout.complete()** chỉ phụ thuộc vào interface **PaymentMethod**, vì vậy có thể làm việc với mọi lớp triển khai interface này. Java thực hiện lựa chọn cách triển khai **pay()** tương ứng với đối tượng thật.
+**Checkout.complete()** depends only on the **PaymentMethod** interface, so it can work with any class implementing that interface. Java selects the **pay()** implementation corresponding to the actual object.
 
-Phương thức triển khai một phương thức **public** của interface phải được khai báo **public**. Viết **void pay(...)** với quyền truy cập package-private trong lớp triển khai sẽ không đáp ứng yêu cầu truy cập.
+A method implementing a **public** interface method must be declared **public**. Writing **void pay(...)** with package-private access in the implementing class will fail to meet the accessibility requirement.
 
-### Interface default method và ghi đè
+### Interface Default Methods and Overriding
 
-Interface có thể cung cấp **default method**. Lớp triển khai có thể dùng cách thực hiện mặc định hoặc ghi đè nó.
+Interfaces can provide **default methods**. An implementing class can use the default implementation or override it.
 
 ~~~java
 interface Greeter {
@@ -387,23 +387,23 @@ class VietnameseGreeter implements Greeter {
 }
 ~~~
 
-Lời gọi **greet()** trên đối tượng **VietnameseGreeter** dùng phiên bản của lớp. Khi cần gọi rõ default method của một superinterface phù hợp, lớp có thể sử dụng cú pháp **InterfaceName.super.methodName()** trong ngữ cảnh hợp lệ.
+Calling **greet()** on a **VietnameseGreeter** instance invokes the class's version. When a class needs to explicitly call a default method from an applicable superinterface, it can use the syntax **InterfaceName.super.methodName()** in a valid context.
 
-Nếu có nhiều default method cùng chữ ký từ các interface khác nhau, lớp triển khai có thể phải giải quyết xung đột bằng cách cung cấp phương thức ghi đè tường minh.
+If multiple default methods with the same signature are inherited from different interfaces, the implementing class may need to resolve the conflict by providing an explicit overriding method.
 
-## 6. Overriding khác overloading
+## 6. Overriding vs. Overloading
 
-Hai cơ chế thường bị nhầm lẫn:
+These two mechanisms are frequently confused:
 
-| Tiêu chí | Overriding (ghi đè) | Overloading (nạp chồng) |
+| Criterion | Overriding | Overloading |
 |---|---|---|
-| Mục tiêu | Thay đổi cách triển khai một phương thức được kế thừa | Cung cấp nhiều phương thức cùng tên với danh sách tham số khác nhau |
-| Nơi xuất hiện | Trong quan hệ kế thừa lớp hoặc triển khai interface | Trong cùng lớp hoặc giữa các lớp có quan hệ kế thừa |
-| Chữ ký | Phải đáp ứng quy tắc override/subsignature | Phân biệt theo kiểu hoặc số lượng tham số |
-| Lựa chọn | Cách triển khai phương thức instance phụ thuộc kiểu thực tế của receiver khi chạy | Chọn overload dựa trên kiểu tại thời điểm biên dịch |
-| Annotation | Thường dùng **@Override** | Không dùng **@Override** để chỉ việc nạp chồng |
+| Purpose | Replaces the implementation of an inherited method | Provides multiple methods with the same name and different parameter lists |
+| Where it occurs | In class inheritance or interface implementation | Within the same class or across classes in an inheritance hierarchy |
+| Signature | Must satisfy override/subsignature rules | Distinguished by parameter types or count |
+| Selection | Instance method implementation depends on the receiver's actual type at runtime | Overload selection is based on compile-time types |
+| Annotation | Typically uses **@Override** | Does not use **@Override** to indicate overloading |
 
-Ví dụ sự khác biệt giữa kiểu khai báo và kiểu thực tế:
+Example showing the difference between declared type and runtime type:
 
 ~~~java
 class Animal {}
@@ -424,15 +424,15 @@ Printer printer = new Printer();
 printer.print(pet);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Animal overload
 ~~~
 
-Dù đối tượng thực tế là **Dog**, trình biên dịch chọn **print(Animal)** vì biểu thức **pet** có kiểu **Animal** tại vị trí gọi. Đây là overloading.
+Even though the actual object is a **Dog**, the compiler chooses **print(Animal)** because the expression **pet** has compile-time type **Animal** at the call site. This is overloading.
 
-Bây giờ ghi đè overload **print(Animal)** ở một lớp con:
+Now override the **print(Animal)** overload in a subclass:
 
 ~~~java
 class SpecialPrinter extends Printer {
@@ -447,21 +447,21 @@ Animal pet = new Dog();
 printer.print(pet);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Special animal
 ~~~
 
-Trình biên dịch vẫn chọn chữ ký **print(Animal)**, còn dynamic dispatch chọn cách triển khai được ghi đè trong **SpecialPrinter** khi chạy. Hai quy tắc này có thể hoạt động trong cùng một lời gọi.
+The compiler still selects the **print(Animal)** signature, while dynamic dispatch selects the implementation overridden in **SpecialPrinter** at runtime. Both rules can participate in the same call.
 
-## 7. Những thành viên không được dynamic dispatch theo overriding
+## 7. Members Not Subject to Dynamic Dispatch via Overriding
 
-Không phải thành viên nào được kế thừa cũng ghi đè theo cách của instance method.
+Not every inherited member is overridden in the manner of an instance method.
 
-### Phương thức static: method hiding
+### Static Methods: Method Hiding
 
-Phương thức **static** thuộc về lớp. Nếu lớp con khai báo một static method cùng chữ ký với static method có thể được thừa kế từ lớp cha, đây là **method hiding**, không phải overriding.
+**static** methods belong to the class. If a subclass declares a static method with the same signature as an inheritable static method in the superclass, this is **method hiding**, not overriding.
 
 ~~~java
 class Base {
@@ -482,13 +482,13 @@ System.out.println(Base.typeName());     // Base
 System.out.println(Derived.typeName());  // Derived
 ~~~
 
-Nên gọi static method thông qua tên lớp để thể hiện rõ nơi định nghĩa. Trong trường hợp gọi static method qua biến tham chiếu (dù không được khuyến khích), kiểu tại thời điểm biên dịch của biểu thức được dùng để xác định lời gọi; Java không chọn phiên bản static theo kiểu runtime như với instance method.
+Static methods should be called using the class name to make their defining class clear. If a static method is called through a reference variable (though discouraged), the compile-time type of the expression determines which method is invoked; Java does not select a static method by runtime type as it does for instance methods.
 
-Không được dùng **@Override** cho một static method với ý định ghi đè static method của lớp cha.
+You must not put **@Override** on a static method intending to override a superclass static method.
 
-### Field: field hiding
+### Fields: Field Hiding
 
-Field không được ghi đè theo dynamic dispatch. Nếu lớp con khai báo field cùng tên, tên field được xác định dựa trên kiểu và cách truy cập tại thời điểm biên dịch.
+Fields are not overridden via dynamic dispatch. If a subclass declares a field with the same name, the field accessed is resolved based on the compile-time type and access context.
 
 ~~~java
 class Base {
@@ -514,25 +514,25 @@ System.out.println(object.label);
 System.out.println(object.describe());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Base field
 Derived method
 ~~~
 
-**object.label** dùng field của **Base** do kiểu khai báo của biến **object** là **Base**. **object.describe()** dùng method được ghi đè trong **Derived** vì đối tượng thật sự là **Derived**.
+**object.label** accesses **Base**'s field because the declared type of **object** is **Base**. **object.describe()** invokes the method overridden in **Derived** because the actual object is a **Derived**.
 
-Đặt field cùng tên giữa lớp cha và lớp con dễ gây nhầm lẫn; thường nên tránh field hiding trong thiết kế.
+Declaring fields with the same name in both superclass and subclass is error-prone; field hiding should generally be avoided in design.
 
-### final, private và constructor
+### final, private, and Constructors
 
-- **final instance method:** không thể bị lớp con ghi đè.
-- **private method:** không được kế thừa theo cách cho phép lớp con ghi đè; lớp con có thể khai báo phương thức cùng tên và tham số nhưng đó không phải overriding của private method.
-- **Constructor:** không được kế thừa hoặc ghi đè. Lớp con khởi tạo phần lớp cha theo quy tắc gọi constructor.
-- **static method:** không được ghi đè bằng instance method hoặc ngược lại.
+- **final instance method:** cannot be overridden by subclasses.
+- **private method:** is not inherited in a way that allows subclasses to override it; a subclass can declare a method with the same name and parameters, but that is not overriding the private method.
+- **Constructor:** is not inherited or overridden. Subclasses initialize superclass state according to constructor invocation rules.
+- **static method:** cannot be overridden by an instance method or vice versa.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Account {
@@ -546,7 +546,7 @@ class Account {
 }
 
 class SavingsAccount extends Account {
-    // public String id() { ... } // Lỗi biên dịch: id() là final.
+    // public String id() { ... } // Compile-time error: id() is final.
 
     void audit() {
         System.out.println("Savings account audit");
@@ -554,11 +554,11 @@ class SavingsAccount extends Account {
 }
 ~~~
 
-**SavingsAccount.audit()** là phương thức riêng của lớp con; nó không ghi đè **Account.audit()**.
+**SavingsAccount.audit()** is the subclass's own distinct method; it does not override **Account.audit()**.
 
-## 8. super, this và truy cập cách triển khai ở lớp cha
+## 8. super, this, and Accessing Superclass Implementations
 
-Trong instance method của lớp con, **this** tham chiếu tới đối tượng hiện tại; **super** cho phép gọi phương thức hoặc truy cập thành viên kế thừa của lớp cha theo quy tắc Java.
+Inside a subclass instance method, **this** refers to the current object; **super** allows invoking an inherited superclass method or accessing an inherited member under Java's rules.
 
 ~~~java
 class Logger {
@@ -575,19 +575,19 @@ class TimestampLogger extends Logger {
 }
 ~~~
 
-Ở đây, **super.log(...)** gọi cách triển khai của **Logger** từ method ghi đè trong **TimestampLogger**. Nó giúp mở rộng hành vi của lớp cha thay vì viết lại toàn bộ.
+Here, **super.log(...)** invokes **Logger**'s implementation from within the overriding method in **TimestampLogger**. This lets you extend superclass behavior instead of rewriting it completely.
 
-**super.method()** không thực hiện lựa chọn phương thức theo kiểu runtime của receiver như lời gọi instance thông thường; nó chỉ định rõ cách triển khai được kế thừa từ lớp cha theo các quy tắc của Java.
+**super.method()** does not perform runtime dispatch based on the receiver's dynamic type like a regular instance call; it explicitly selects the implementation inherited from the superclass under Java's rules.
 
-Có thể dùng **super(...)** trong constructor để gọi constructor lớp cha, nhưng đây là cơ chế khởi tạo đối tượng, không phải method overriding.
+**super(...)** can be used in a constructor to invoke a superclass constructor, which is an object initialization mechanism rather than method overriding.
 
-Không thể dùng **this** hoặc **super** trong static context theo cách đòi hỏi một instance đang tồn tại.
+You cannot use **this** or **super** in a static context in a way that requires a current instance.
 
-## 9. Kết hợp đa hình với interface và kiểu Java hiện đại
+## 9. Combining Polymorphism with Interfaces and Modern Java Types
 
-Đa hình không chỉ xuất hiện trong cây kế thừa lớp sâu. Java hiện đại hỗ trợ **record** và **sealed interface** để mô hình hóa một tập kiểu dữ liệu có ranh giới rõ ràng.
+Polymorphism does not occur only in deep class inheritance trees. Modern Java supports **records** and **sealed interfaces** to model a data domain with well-defined boundaries.
 
-Ví dụ, một hệ thống có hai loại kết quả xử lý:
+For example, a system with two operation result types:
 
 ~~~java
 sealed interface OperationResult permits Success, Failure {
@@ -620,27 +620,27 @@ class ResultDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Success: Saved
 Failure: Invalid input
 ~~~
 
-Ở đây:
+Here:
 
-- **OperationResult** là hợp đồng chung.
-- **sealed** giới hạn những kiểu được phép trực tiếp triển khai interface, theo danh sách **permits**.
-- **Success** và **Failure** là các record, tự có những thành viên dữ liệu cơ bản mà Java sinh từ record component.
-- Hai record đều ghi đè **summary()**, nên lời gọi qua tham chiếu **OperationResult** được dispatch theo đối tượng thật.
+- **OperationResult** is the shared contract.
+- **sealed** restricts which types are permitted to implement the interface directly, as listed in **permits**.
+- **Success** and **Failure** are records, automatically getting the standard data members Java generates from record components.
+- Both records override **summary()**, so calls through an **OperationResult** reference dispatch to the actual object's implementation.
 
-Record là kiểu lớp không thể được kế thừa bằng **extends**; record vẫn có thể triển khai interface. Với dữ liệu đơn giản, cách kết hợp record và interface có thể giảm mã lặp mà vẫn giữ được đa hình.
+Records are classes that cannot be extended via **extends**, yet they can implement interfaces. For simple data, combining records and interfaces reduces boilerplate while preserving polymorphism.
 
-Nếu hệ thống cần xử lý riêng từng kiểu cụ thể, Java cũng hỗ trợ pattern matching như **instanceof** pattern và **switch** trên kiểu phù hợp. Tuy vậy, khi hành vi thuộc trách nhiệm của từng kiểu, gọi phương thức đa hình thường giúp giữ logic xử lý gần với dữ liệu của kiểu đó hơn.
+If a system needs type-specific handling, Java also supports pattern matching such as **instanceof** patterns and pattern **switch**. However, when behavior naturally belongs to each type, calling a polymorphic method keeps the logic closer to the type's data.
 
-## 10. Lời gọi trong constructor và nguy cơ dispatch quá sớm
+## 10. Calls in Constructors and the Risk of Premature Dispatch
 
-Dynamic dispatch vẫn áp dụng khi constructor lớp cha gọi một phương thức instance có thể bị ghi đè. Điều này có thể khiến phương thức của lớp con chạy **trước khi phần khởi tạo của lớp con hoàn tất**.
+Dynamic dispatch still applies when a superclass constructor calls an overridable instance method. This can cause a subclass method to execute **before subclass initialization has completed**.
 
 ~~~java
 class Base {
@@ -663,37 +663,37 @@ class Child extends Base {
 }
 ~~~
 
-Khi chạy:
+When executed:
 
 ~~~java
 new Child();
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 null
 ~~~
 
-Giải thích: trong lúc constructor của **Base** đang thực thi, đối tượng đã có kiểu thực tế **Child**, nên lời gọi **printStatus()** được dispatch tới **Child.printStatus()**. Tuy nhiên, field **status** của phần lớp con vẫn chưa được gán giá trị khởi tạo tường minh **"ready"**; tại thời điểm đó nó còn mang giá trị mặc định **null**.
+Explanation: while **Base**'s constructor is executing, the object already has the runtime type **Child**, so **printStatus()** dispatches to **Child.printStatus()**. However, the **status** field of the subclass has not yet been assigned its explicit initializer **"ready"**; at that moment it still holds the default value **null**.
 
-Do vậy, nên tránh gọi phương thức có thể bị ghi đè từ constructor nếu phương thức đó có thể phụ thuộc vào trạng thái lớp con. Có thể dùng phương thức **private** hoặc **final** cho logic khởi tạo nội bộ không cần đa hình, hoặc hoàn tất việc tạo đối tượng trước khi gọi các hành vi mở rộng.
+Therefore, avoid calling overridable methods from constructors if those methods might depend on subclass state. You can use **private** or **final** methods for internal initialization logic that does not need polymorphism, or finish object construction before invoking extensible behaviors.
 
-## 11. Thiết kế hướng đối tượng với overriding và polymorphism
+## 11. Object-Oriented Design with Overriding and Polymorphism
 
-Overriding hữu ích khi lớp con thực sự là một dạng chuyên biệt của lớp cha và phải tuân theo hợp đồng chung. Một thiết kế tốt cần giữ khả năng thay thế: mã đang dùng lớp cha hoặc interface vẫn phải hoạt động đúng khi nhận instance lớp con.
+Overriding is useful when a subclass is genuinely a specialized form of a superclass and must uphold a shared contract. A good design preserves substitutability: code written against a superclass or interface must continue to work correctly when given a subclass instance.
 
-Những nguyên tắc thường áp dụng:
+Common guiding principles:
 
-- **Phụ thuộc vào abstraction:** viết mã nhận interface hoặc lớp trừu tượng nếu có nhiều cách triển khai hợp lệ.
-- **Dùng @Override:** giúp trình biên dịch xác nhận ý định ghi đè và tránh sai chữ ký.
-- **Giữ hợp đồng hành vi:** lớp con không nên làm mất các cam kết cơ bản mà người gọi kỳ vọng từ lớp cha.
-- **Giữ khả năng mở rộng có chủ đích:** chỉ mở method cho overriding khi thật sự cần; dùng **final** nếu hành vi cần được cố định.
-- **Không lạm dụng kế thừa:** nếu một lớp chỉ sử dụng chức năng của lớp khác, composition thường phù hợp hơn quan hệ extends.
-- **Tránh kiểm tra kiểu liên tiếp:** nếu nhiều nhánh **instanceof** chỉ để gọi những hành vi khác nhau, hãy cân nhắc đưa hành vi đó vào một phương thức đa hình.
-- **Giữ API rõ ràng:** công khai hợp đồng cần thiết; hạn chế phụ thuộc vào chi tiết triển khai, field hiding và static method hiding.
+- **Depend on abstractions:** write code accepting an interface or abstract class when multiple valid implementations exist.
+- **Use @Override:** lets the compiler verify overriding intent and prevents signature mismatches.
+- **Preserve behavioral contracts:** subclasses must not break fundamental guarantees that callers expect from the superclass.
+- **Design extensibility intentionally:** open methods for overriding only when truly needed; use **final** when behavior must remain fixed.
+- **Avoid overusing inheritance:** if one class merely uses another class's functionality, composition is usually better than `extends`.
+- **Avoid cascading type checks:** if multiple **instanceof** branches exist solely to select different behaviors, consider moving that behavior into a polymorphic method.
+- **Keep APIs clear:** expose necessary contracts; avoid relying on implementation details, field hiding, or static method hiding.
 
-Ví dụ minh họa composition thay vì kế thừa không phù hợp:
+Example illustrating composition instead of inappropriate inheritance:
 
 ~~~java
 interface MessageSender {
@@ -720,23 +720,23 @@ class NotificationService {
 }
 ~~~
 
-**NotificationService** sử dụng một **MessageSender** thông qua field thay vì kế thừa từ sender. Khi cần thay đổi kênh gửi, có thể truyền một triển khai khác mà không sửa logic của service.
+**NotificationService** uses a **MessageSender** through a field rather than inheriting from a sender. When the delivery channel needs to change, another implementation can be supplied without altering the service logic.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 |---|---|---|
-| Phương thức lớp con không được gọi | Khai báo sai chữ ký nên tạo overload, hoặc phương thức không thể override | Dùng **@Override** và kiểm tra kiểu tham số, tên và modifier |
-| Báo lỗi khi override | Thu hẹp quyền truy cập, trả về không tương thích hoặc mở rộng checked exception | Giữ hợp đồng truy cập, kiểu trả về và ngoại lệ hợp lệ |
-| Gọi static method cho kết quả lớp cha | Static method được lựa chọn theo kiểu tại thời điểm biên dịch | Gọi qua tên lớp; không kỳ vọng dynamic dispatch cho static |
-| Truy cập field cho giá trị lớp cha | Field hiding không dùng dynamic dispatch | Tránh field trùng tên; dùng method truy cập nếu cần hành vi đa hình |
-| **@Override** báo lỗi trên method private | Private method của lớp cha không phải mục tiêu ghi đè | Đổi thiết kế quyền truy cập nếu thực sự cần khả năng mở rộng |
-| Gọi method con từ constructor cha thấy trạng thái **null** | Dispatch xảy ra trước khi field lớp con được khởi tạo tường minh | Tránh gọi method có thể override trong constructor |
-| Ép kiểu lớp cha xuống lớp con gây **ClassCastException** | Đối tượng thực tế không thuộc kiểu con được ép | Không downcast khi không cần; nếu cần, kiểm tra **instanceof** |
-| Method lớp con không nhận interface contract | Method triển khai không đủ **public** hoặc không khớp chữ ký | Giữ đúng chữ ký và quyền truy cập **public** |
-| Nhầm overloading với overriding | Nhìn vào kiểu runtime khi dự đoán overload | Xác định overload theo kiểu compile-time, rồi xác định override theo runtime |
+| Subclass method is not called | Wrong signature created an overload, or method is not overridable | Use **@Override** and check parameter types, name, and modifiers |
+| Compile error when overriding | Narrowed access, incompatible return type, or broadened checked exceptions | Keep valid accessibility, return type, and exception contracts |
+| Static method call gives superclass result | Static methods are resolved by compile-time type | Call through the class name; do not expect dynamic dispatch for static methods |
+| Field access returns superclass value | Field hiding does not use dynamic dispatch | Avoid duplicate field names; use accessor methods if polymorphic behavior is needed |
+| **@Override** fails on a private method | Private superclass methods are not targets for overriding | Redesign visibility if extensibility is genuinely needed |
+| Subclass method called from superclass constructor sees **null** state | Dispatch happened before subclass fields were explicitly initialized | Avoid calling overridable methods in constructors |
+| Downcasting superclass to subclass throws **ClassCastException** | Actual object is not of the target subtype | Avoid unnecessary downcasts; if needed, check with **instanceof** |
+| Subclass method fails to satisfy interface contract | Implementing method is not **public** or signature does not match | Keep matching signature and **public** access |
+| Confusing overloading with overriding | Looking at runtime type when predicting overload resolution | Resolve overloading by compile-time types first, then overriding at runtime |
 
-### Ví dụ ép kiểu an toàn
+### Safe Type-Checking Example
 
 ~~~java
 Animal animal = new Dog();
@@ -746,11 +746,11 @@ if (animal instanceof Dog dog) {
 }
 ~~~
 
-**instanceof** pattern kiểm tra kiểu đối tượng tại thời điểm chạy và giới thiệu biến **dog** nếu kiểm tra thành công. Cách này tránh ép kiểu không an toàn khi cần làm việc với đặc điểm riêng của lớp con.
+The **instanceof** pattern checks the object's type at runtime and introduces the variable **dog** if the check succeeds. This avoids unsafe casts when working with subclass-specific features.
 
-## 13. Ví dụ tổng hợp: tính phí giao hàng
+## 13. Comprehensive Example: Shipping Fee Calculation
 
-Ví dụ sau sử dụng interface làm hợp đồng chung, các lớp triển khai ghi đè method tính phí và một lớp service chỉ làm việc với interface.
+The following example uses an interface as the shared contract, implementing classes that override the fee calculation method, and a service class working purely against the interface.
 
 ~~~java
 interface ShippingPolicy {
@@ -795,7 +795,7 @@ class ShippingCalculator {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 63000
@@ -803,6 +803,6 @@ Kết quả:
 23000
 ~~~
 
-**ShippingCalculator** được biên dịch dựa trên interface **ShippingPolicy**. Khi chạy, lời gọi **policy.calculateFee(...)** chọn cách triển khai trong **StandardShipping** hoặc **FreeShippingOverThreshold** tùy đối tượng thực tế. Đây là sự kết hợp của **method overriding**, **polymorphism** và **dynamic dispatch**.
+**ShippingCalculator** is compiled against the **ShippingPolicy** interface. At runtime, **policy.calculateFee(...)** selects the implementation in **StandardShipping** or **FreeShippingOverThreshold** depending on the actual object. This combines **method overriding**, **polymorphism**, and **dynamic dispatch**.
 
-Khi học hoặc đọc mã Java 27, hãy phân biệt ba câu hỏi: phương thức nào được phép gọi dựa trên kiểu khai báo; phiên bản instance method nào được thực thi dựa trên đối tượng thật; và lời gọi có phải overriding hay là overloading, static hiding hoặc field access. Trả lời đúng ba câu hỏi này giúp dự đoán kết quả chương trình và thiết kế các lớp có thể mở rộng, dễ kiểm thử và dễ bảo trì.
+When learning or reading Java 27 code, distinguish three questions: which methods are callable based on the declared type; which instance method version executes based on the actual object; and whether the call involves overriding, overloading, static hiding, or field access. Answering these three questions accurately helps predict program behavior and design classes that are extensible, testable, and maintainable.

@@ -1,25 +1,25 @@
-# Lấy accessor bằng RecordComponent.getAccessor và gọi qua API công khai
+# Getting the Accessor with RecordComponent.getAccessor and Invoking via Public API
 
-Khi đã lấy được danh sách record component bằng `Class.getRecordComponents()`, ta có thể cần đọc giá trị của từng component từ một đối tượng record cụ thể. Mỗi component có một **accessor** tương ứng, chẳng hạn component `code` có accessor `code()`. Trong Java Reflection, `RecordComponent.getAccessor()` trả về đối tượng `Method` đại diện cho accessor đó.
+Once you have retrieved the list of record components using `Class.getRecordComponents()`, you may need to read each component's value from a specific record object. Each component has a corresponding **accessor**—for example, component `code` has accessor `code()`. In Java Reflection, `RecordComponent.getAccessor()` returns the `Method` object representing that accessor.
 
-Khi kiểu record chỉ được biết ở runtime, có thể gọi accessor thông qua API Reflection công khai `Method.invoke()`. Đây là cách hữu ích cho công cụ tạo schema, mapper, bộ kiểm tra dữ liệu và thư viện xử lý nhiều kiểu record khác nhau. Nội dung dưới đây tập trung vào API chính thức từ Java 16 và các quy tắc truy cập vẫn áp dụng trong Java hiện đại.
+When the record type is only known at runtime, you can invoke the accessor through the public Reflection API `Method.invoke()`. This is useful for schema generators, mappers, data validators, and libraries that handle multiple record types. The content below focuses on the official API available since Java 16 and the access rules that still apply in modern Java.
 
-## 1. Accessor của record là gì?
+## 1. What is a record accessor?
 
-Với khai báo:
+With the declaration:
 
 ```java
 record Product(String code, int quantity) {}
 ```
 
-Java cung cấp accessor cho từng component:
+Java provides an accessor for each component:
 
-| Component | Accessor | Kiểu trả về |
+| Component | Accessor | Return type |
 | --- | --- | --- |
 | `code` | `code()` | `String` |
 | `quantity` | `quantity()` | `int` |
 
-Accessor là phương thức instance không có tham số, tên trùng với tên component và trả về kiểu tương ứng. Cách gọi thông thường khi đã biết kiểu tại thời điểm biên dịch:
+An accessor is a parameterless instance method whose name matches the component name and whose return type matches the component type. Normal invocation when the type is known at compile time:
 
 ```java
 Product product = new Product("BK-100", 3);
@@ -28,32 +28,32 @@ String code = product.code();
 int quantity = product.quantity();
 ```
 
-Accessor của record không theo quy ước JavaBeans `getCode()` hoặc `getQuantity()`. Tên phương thức chính là tên component.
+Record accessors do not follow the JavaBeans convention `getCode()` or `getQuantity()`. The method name is the component name itself.
 
-Nếu chương trình đã biết kiểu `Product`, gọi accessor trực tiếp là cách rõ ràng nhất. Reflection có ích khi chương trình chỉ có một `Object` hoặc `Class<?>` và cần xử lý nhiều kiểu record mà không biết tên component từ trước.
+If the program already knows the `Product` type, calling the accessor directly is the clearest approach. Reflection is useful when the program only has an `Object` or `Class<?>` and needs to process many record types without knowing component names in advance.
 
-## 2. `RecordComponent.getAccessor()` trả về gì?
+## 2. What does `RecordComponent.getAccessor()` return?
 
-Chữ ký API:
+API signature:
 
 ```java
 public Method getAccessor()
 ```
 
-Phương thức thuộc `java.lang.reflect.RecordComponent` và trả về đối tượng `java.lang.reflect.Method` mô tả accessor tương ứng.
+This method belongs to `java.lang.reflect.RecordComponent` and returns a `java.lang.reflect.Method` object describing the corresponding accessor.
 
-Thông tin có thể lấy từ `Method`:
+Information obtainable from `Method`:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getName()` | Tên accessor, trùng tên component |
-| `getParameterCount()` | Số tham số; accessor không có tham số nên kết quả là `0` |
-| `getReturnType()` | Kiểu trả về dưới dạng `Class<?>` |
-| `getGenericReturnType()` | Kiểu trả về dưới dạng `Type`, có thể giữ thông tin generic |
-| `getModifiers()` | Modifier của phương thức; accessor record là public |
-| `getDeclaringClass()` | Lớp khai báo accessor |
+| `getName()` | Accessor name, matching the component name |
+| `getParameterCount()` | Number of parameters; accessors take no parameters, so the result is `0` |
+| `getReturnType()` | Return type as a `Class<?>` |
+| `getGenericReturnType()` | Return type as a `Type`, which may preserve generic information |
+| `getModifiers()` | Method modifiers; record accessors are public |
+| `getDeclaringClass()` | Class declaring the accessor |
 
-Ví dụ đọc thông tin accessor:
+Example reading accessor information:
 
 ```java
 import java.lang.reflect.Method;
@@ -79,38 +79,38 @@ public class AccessorMetadataDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 component=id, method=id, returnType=long, parameters=0
 component=name, method=name, returnType=java.lang.String, parameters=0
 ```
 
-Không cần tự ghép tên phương thức rồi tìm bằng `getDeclaredMethod()`. `getAccessor()` đã trả về chính xác accessor của component, giúp tránh đoán sai tên hoặc chọn nhầm phương thức.
+There is no need to construct the method name manually and look it up with `getDeclaredMethod()`. `getAccessor()` already returns the exact accessor for the component, helping avoid guessing the wrong name or picking the wrong method.
 
-## 3. Gọi accessor bằng `Method.invoke()`
+## 3. Invoking the Accessor with `Method.invoke()`
 
-Chữ ký thường dùng:
+Commonly used signature:
 
 ```java
 public Object invoke(Object obj, Object... args)
 ```
 
-Với accessor record, phương thức không nhận tham số, vì vậy chỉ cần truyền instance record làm đối số thứ nhất:
+For a record accessor, the method takes no parameters, so you only pass the record instance as the first argument:
 
 ```java
 Object value = accessor.invoke(recordInstance);
 ```
 
-Trong đó:
+Where:
 
-- `accessor` là `Method` lấy từ `component.getAccessor()`.
-- `recordInstance` là đối tượng record cần đọc.
-- Kết quả trả về có kiểu tĩnh là `Object`. Nếu accessor trả về kiểu nguyên thủy, Java đóng gói giá trị thành wrapper tương ứng, ví dụ `int` thành `Integer`.
+- `accessor` is the `Method` obtained from `component.getAccessor()`.
+- `recordInstance` is the record object to read.
+- The return value has static type `Object`. If the accessor returns a primitive type, Java boxes the value into its corresponding wrapper, such as `int` into `Integer`.
 
-### Ví dụ hoàn chỉnh
+### Complete Example
 
-Lưu thành tệp `RecordAccessorDemo.java`:
+Save as `RecordAccessorDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -168,14 +168,14 @@ public class RecordAccessorDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 16 trở lên:
+Compile and run with JDK 16 or later:
 
 ```bash
 javac RecordAccessorDemo.java
 java RecordAccessorDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 code (java.lang.String) = BK-100
@@ -183,21 +183,21 @@ quantity (int) = 3
 price (java.math.BigDecimal) = 125000.00
 ```
 
-Hàm `printRecordValues` không cần biết trước record có component nào. Nó lấy kiểu runtime của đối tượng, duyệt metadata và gọi accessor tương ứng. Đây là mô hình thường gặp trong công cụ xử lý record tổng quát.
+The `printRecordValues` method does not need to know in advance what components the record has. It retrieves the object's runtime type, iterates through the metadata, and invokes the corresponding accessors. This is a common pattern in general-purpose record-processing tools.
 
-## 4. Xử lý giá trị trả về và kiểu generic
+## 4. Handling Return Values and Generic Types
 
-`Method.invoke()` luôn trả về `Object`. Với component tham chiếu, kết quả là đối tượng tương ứng; với kiểu nguyên thủy, kết quả được boxing:
+`Method.invoke()` always returns `Object`. For reference-type components, the result is the corresponding object; for primitive types, the result is boxed:
 
-| Kiểu accessor | Giá trị từ `invoke()` |
+| Accessor type | Value from `invoke()` |
 | --- | --- |
-| `String` | Một đối tượng `String` |
-| `BigDecimal` | Một đối tượng `BigDecimal` |
-| `int` | Một `Integer` |
-| `long` | Một `Long` |
-| `boolean` | Một `Boolean` |
+| `String` | A `String` object |
+| `BigDecimal` | A `BigDecimal` object |
+| `int` | An `Integer` |
+| `long` | A `Long` |
+| `boolean` | A `Boolean` |
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.reflect.Method;
@@ -218,7 +218,7 @@ public class CounterAccessorDemo {
 }
 ```
 
-Nếu cần sử dụng giá trị như một kiểu cụ thể, phải kiểm tra hoặc chuyển kiểu phù hợp:
+If you need to use the value as a specific type, you must check or cast it appropriately:
 
 ```java
 if (result instanceof Integer number) {
@@ -227,30 +227,30 @@ if (result instanceof Integer number) {
 }
 ```
 
-Với record generic:
+For a generic record:
 
 ```java
 record Box<T>(T value) {}
 ```
 
-Accessor của component `value` có kiểu khai báo là `T`, nhưng kiểu trả về ở mức bytecode chịu type erasure. Khi gọi qua reflection, kết quả vẫn là `Object`. Giá trị thực tế có thể là `String`, `Integer` hoặc một kiểu tham chiếu khác tùy đối tượng được tạo. Nếu cần metadata kiểu khai báo, đọc thêm `component.getGenericType()` hoặc `accessor.getGenericReturnType()`.
+The accessor for the `value` component has declared type `T`, but the return type at the bytecode level is subject to type erasure. When invoked via reflection, the result is still `Object`. The actual value can be a `String`, `Integer`, or another reference type depending on the created object. If declared type metadata is needed, read `component.getGenericType()` or `accessor.getGenericReturnType()`.
 
-Không nên ép kiểu kết quả một cách mù quáng. Nếu xử lý record không biết trước kiểu, giữ kết quả ở dạng `Object` hoặc kiểm tra bằng pattern matching cho `instanceof` trước khi dùng.
+You should not cast the result blindly. When handling records of unknown types, keep the result as `Object` or check it with pattern matching for `instanceof` before using it.
 
-## 5. Quyền truy cập: vì sao accessor public vẫn có thể gặp lỗi?
+## 5. Access Permissions: Why Can a Public Accessor Still Fail?
 
-Accessor của record là phương thức `public`. Điều đó cho phép gọi nó như API công khai khi lớp record và package của nó có thể truy cập từ vị trí gọi.
+Record accessors are `public` methods. That allows calling them as public API when the record class and its package are accessible from the call site.
 
-Tuy nhiên, quyền truy cập phương thức còn phụ thuộc vào **lớp khai báo phương thức** và ranh giới module/package. Một phương thức public nằm trong một lớp không thể truy cập từ nơi gọi vẫn có thể gây `IllegalAccessException` khi gọi bằng reflection.
+However, method accessibility also depends on **the class declaring the method** and module/package boundaries. A public method inside a class that is not accessible from the caller can still cause an `IllegalAccessException` when invoked via reflection.
 
-Để lời gọi qua API công khai hoạt động ổn định:
+For calls via the public API to work reliably:
 
-1. Đặt record trong một lớp có thể truy cập từ nơi gọi, thường là `public record` hoặc một record lồng `public` trong lớp public.
-2. Nếu dùng Java Platform Module System, package chứa kiểu public cần được module khai báo `exports` cho module gọi.
-3. Gọi accessor lấy từ `getAccessor()` và dùng `Method.invoke()` như ví dụ.
-4. Xử lý `IllegalAccessException` để phát hiện lỗi cấu hình hoặc quyền truy cập.
+1. Place the record in a class accessible from the call site, typically a `public record` or a `public` nested record inside a public class.
+2. If using the Java Platform Module System, the package containing the public type must be declared with `exports` by its module for the calling module.
+3. Obtain the accessor via `getAccessor()` and invoke it using `Method.invoke()` as shown in the example.
+4. Handle `IllegalAccessException` to detect configuration or access permission errors.
 
-Ví dụ khai báo module có package public:
+Example module declaration with a public package:
 
 ```java
 module com.example.models {
@@ -258,24 +258,24 @@ module com.example.models {
 }
 ```
 
-Khi kiểu record nằm trong package `com.example.models.api` và được khai báo public, module khác đọc được API public của package sau khi khai báo quan hệ đọc module thích hợp.
+When a record type is in the `com.example.models.api` package and declared public, other modules can read the package's public API after declaring the appropriate module readability relationship.
 
-Không cần gọi `setAccessible(true)` chỉ để sử dụng accessor public trong một API công khai được cấu hình đúng. `setAccessible` và `trySetAccessible` phục vụ các tình huống truy cập sâu hơn; chúng chịu giới hạn của module và không phải cách sửa mặc định cho một API public có thiết kế hoặc cấu hình package chưa phù hợp.
+There is no need to call `setAccessible(true)` merely to use a public accessor in a properly configured public API. `setAccessible` and `trySetAccessible` are for deeper access scenarios; they are subject to module restrictions and are not the default fix for an improperly designed or misconfigured public API package.
 
-## 6. Các ngoại lệ cần hiểu khi gọi `Method.invoke()`
+## 6. Exceptions to Understand When Calling `Method.invoke()`
 
-| Ngoại lệ | Nguyên nhân thường gặp | Cách xử lý |
+| Exception | Common cause | How to handle |
 | --- | --- | --- |
-| `IllegalAccessException` | Caller không có quyền truy cập phương thức hoặc lớp khai báo | Kiểm tra modifier, khả năng truy cập lớp và cấu hình module |
-| `IllegalArgumentException` | Đối tượng đích không tương thích với lớp khai báo hoặc truyền sai số/kiểu đối số | Dùng đúng instance của record; accessor không cần đối số |
-| `NullPointerException` | Đối tượng đích là `null` trong khi accessor là phương thức instance | Kiểm tra instance trước khi gọi |
-| `InvocationTargetException` | Chính accessor phát sinh exception khi thực thi | Đọc `getCause()` để xem nguyên nhân gốc |
+| `IllegalAccessException` | Caller lacks permission to access the method or declaring class | Check modifiers, class accessibility, and module configuration |
+| `IllegalArgumentException` | Target object is incompatible with the declaring class, or wrong number/type of arguments passed | Use the proper record instance; accessors take no arguments |
+| `NullPointerException` | Target object is `null` while the accessor is an instance method | Check the instance before calling |
+| `InvocationTargetException` | The accessor itself threw an exception during execution | Read `getCause()` to see the root cause |
 
-`InvocationTargetException` khác với `IllegalAccessException`: trường hợp đầu nghĩa là lời gọi đã đi vào accessor nhưng phần thực thi của accessor phát sinh lỗi; trường hợp sau nghĩa là reflection không thể thực hiện lời gọi do quyền truy cập.
+`InvocationTargetException` differs from `IllegalAccessException`: the former means the call entered the accessor and its execution threw an error; the latter means reflection could not perform the call due to access permissions.
 
-Nếu accessor được khai báo tường minh trong record, lời gọi reflection sẽ chạy phần triển khai của phương thức đó. Vì vậy, không nên giả định mọi accessor tùy chỉnh đều chỉ là thao tác đọc field đơn giản hoặc không thể phát sinh lỗi runtime.
+If an accessor is explicitly declared in the record, the reflective call executes that method's implementation. Therefore, you should not assume every custom accessor is merely a simple field read or cannot throw runtime errors.
 
-Đoạn xử lý cốt lõi dưới đây đặt bên trong hàm đang duyệt component; biến `accessor` và `recordInstance` đã được xác định trước đó:
+The core handling snippet below sits inside a function iterating over components; the `accessor` and `recordInstance` variables have already been determined:
 
 ```java
 try {
@@ -288,58 +288,58 @@ try {
 }
 ```
 
-Trong ứng dụng thực tế, nên ghi lại tên record, tên component và nguyên nhân gốc để hỗ trợ chẩn đoán.
+In real-world applications, you should log the record name, component name, and root cause to aid diagnostics.
 
-## 7. Khi nào dùng accessor trực tiếp, khi nào dùng reflection?
+## 7. When to Call the Accessor Directly vs. Using Reflection?
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate approach |
 | --- | --- |
-| Biết kiểu record khi biên dịch | Gọi accessor trực tiếp, ví dụ `product.code()` |
-| Kiểu record chỉ biết ở runtime | `getAccessor()` kết hợp `Method.invoke()` |
-| Muốn tạo schema từ nhiều loại record | Duyệt `getRecordComponents()` và đọc metadata |
-| Muốn gọi một accessor đã biết tên và kiểu | Gọi trực tiếp nếu có thể; nếu dùng reflection, lấy đúng `Method` từ component |
-| Muốn đọc field nội bộ hoặc trạng thái không thuộc component | Xem lại yêu cầu; accessor chỉ cung cấp API của component |
+| Record type known at compile time | Call the accessor directly, e.g., `product.code()` |
+| Record type only known at runtime | `getAccessor()` combined with `Method.invoke()` |
+| Want to generate schemas from multiple record types | Iterate `getRecordComponents()` and read metadata |
+| Want to invoke an accessor whose name and type are known | Call directly if possible; if using reflection, get the exact `Method` from the component |
+| Want to read internal fields or non-component state | Re-evaluate requirements; accessors only expose the component API |
 
-Ví dụ, nếu đã biết kiểu:
+For example, if the type is already known:
 
 ```java
 Product product = new Product("BK-100", 3, new BigDecimal("125000"));
 String code = product.code();
 ```
 
-đơn giản và an toàn kiểu hơn so với reflection. Nếu xây dựng thư viện dùng chung cho `Product`, `Customer`, `Order` và nhiều record khác, reflection giúp xử lý chúng qua cùng một luồng.
+is simpler and more type-safe than reflection. If building a shared library for `Product`, `Customer`, `Order`, and many other records, reflection lets you process them through a single unified flow.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercise
 
-Cho record:
+Given the record:
 
 ```java
 record Account(String username, boolean active, long createdAt) {}
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. `Account.class.getRecordComponents()[0].getAccessor().getName()` trả về gì?
-2. Accessor của `active` có bao nhiêu tham số?
-3. Khi gọi accessor `active` qua `Method.invoke(account)`, kết quả có kiểu runtime nào?
-4. `Method.invoke()` trả về kiểu gì trong khai báo API?
-5. Ngoại lệ nào bọc exception phát sinh từ chính accessor?
-6. Vì sao accessor public trong một lớp không thể truy cập vẫn có thể gây lỗi reflection?
+1. What does `Account.class.getRecordComponents()[0].getAccessor().getName()` return?
+2. How many parameters does the `active` accessor have?
+3. When invoking the `active` accessor via `Method.invoke(account)`, what is the runtime type of the result?
+4. What return type does `Method.invoke()` have in its API declaration?
+5. Which exception wraps an exception thrown by the accessor itself?
+6. Why can a public accessor inside an inaccessible class still cause a reflection error?
 
-**Đáp án:**
+**Answers:**
 
 1. `"username"`.
 2. `0`.
-3. `Boolean` do giá trị nguyên thủy `boolean` được boxing thành wrapper khi trả qua `Object`.
+3. `Boolean` because the primitive `boolean` value is boxed into its wrapper when returned as `Object`.
 4. `Object`.
-5. `InvocationTargetException`; nguyên nhân gốc nằm trong `getCause()`.
-6. Vì kiểm tra truy cập còn xét lớp khai báo và khả năng truy cập package/module, không chỉ modifier của phương thức.
+5. `InvocationTargetException`; the root cause is in `getCause()`.
+6. Because access checks also consider the declaring class and package/module accessibility, not just the method's modifier.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`RecordComponent.getAccessor()` trả về `Method` đại diện cho accessor public của component.** Khi kiểu chỉ được biết ở runtime, gọi `accessor.invoke(recordInstance)` để đọc giá trị; kết quả có kiểu `Object` và giá trị nguyên thủy được boxing. Hãy kiểm tra instance, xử lý `IllegalAccessException` và đọc `InvocationTargetException.getCause()` khi accessor phát sinh lỗi. Với kiểu đã biết lúc biên dịch, gọi accessor trực tiếp vẫn là lựa chọn đơn giản nhất.
+**`RecordComponent.getAccessor()` returns the `Method` representing the component's public accessor.** When the type is only known at runtime, call `accessor.invoke(recordInstance)` to read the value; the result has type `Object` and primitive values are boxed. Always validate the instance, handle `IllegalAccessException`, and read `InvocationTargetException.getCause()` when the accessor throws an error. When the type is known at compile time, calling the accessor directly remains the simplest choice.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE API — `RecordComponent.getAccessor()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html#getAccessor())
 - [Oracle Java SE API — `Method.invoke(Object, Object...)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...))

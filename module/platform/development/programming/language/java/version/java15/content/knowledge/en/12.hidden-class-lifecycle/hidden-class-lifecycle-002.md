@@ -1,25 +1,25 @@
-# Khả năng dỡ lớp ẩn độc lập với class loader (Java 15+)
+# Unloading Hidden Classes Independently of the Class Loader (Java 15+)
 
-## 1. Tại sao hidden class có vòng đời khác lớp Java thông thường?
+## 1. Why does a hidden class have a different lifecycle from an ordinary Java class?
 
-Từ **Java 15**, API `MethodHandles.Lookup.defineHiddenClass` cho phép JVM tạo một **hidden class** (lớp ẩn) từ bytecode. Hidden class phục vụ các công cụ sinh mã tại thời gian chạy, chẳng hạn những framework cần tạo nhiều lớp phụ trợ có vòng đời ngắn. Một đặc tính quan trọng của nó là **khả năng dỡ lớp (class unloading) có thể độc lập với việc class loader còn tồn tại**.
+Starting in **Java 15**, the `MethodHandles.Lookup.defineHiddenClass` API allows the JVM to create a **hidden class** from bytecode. Hidden classes serve runtime code-generation tools, such as frameworks that need to create many short-lived helper classes. One of their key properties is **the ability for class unloading to occur independently of whether the class loader remains alive**.
 
-Đối với lớp Java thông thường, vòng đời của lớp gắn chặt với **defining class loader**: theo quy tắc class unloading, một lớp bình thường chỉ có thể bị dỡ khi class loader định nghĩa nó có thể được garbage collector thu hồi. Nếu loader vẫn cần tồn tại để phục vụ nhiều lớp khác, các lớp bình thường của loader thường cũng được giữ.
+For an ordinary Java class, the class's lifecycle is tightly coupled to its **defining class loader**: under class unloading rules, an ordinary class can only be unloaded when the class loader that defined it can be reclaimed by the garbage collector. If the loader still needs to stay alive to serve many other classes, the loader's ordinary classes are typically retained as well.
 
-**Hidden class mặc định khác ở điểm này:** một lớp ẩn được định nghĩa **không kèm `ClassOption.STRONG`** có thể được dỡ **ngay cả khi class loader được đánh dấu là defining loader của nó vẫn còn reachable**. Đây là khả năng, **không phải lời hứa rằng JVM sẽ dỡ lớp ngay hoặc chắc chắn trong mọi lần chạy**.
+**A default hidden class differs in this regard:** a hidden class defined **without `ClassOption.STRONG`** can be unloaded **even when the class loader recorded as its defining loader is still reachable**. This is a capability, **not a promise that the JVM will unload the class immediately or deterministically on every run**.
 
-Ngược lại, `MethodHandles.Lookup.ClassOption.STRONG` đưa lớp ẩn trở lại **quan hệ mạnh với defining loader giống lớp thông thường**: nó chỉ có thể được dỡ khi chính defining loader đủ điều kiện được thu hồi.
+Conversely, `MethodHandles.Lookup.ClassOption.STRONG` brings the hidden class back to a **strong relationship with the defining loader like an ordinary class**: it can only be unloaded when the defining loader itself becomes eligible for reclamation.
 
-Như vậy, lựa chọn vòng đời nằm ngay trong lời gọi tạo hidden class:
+Thus, the lifecycle choice sits right inside the call that creates the hidden class:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-// Mac dinh: hidden class co kha nang unload doc lap voi loader.
+// Default: hidden class can be unloaded independently of the loader.
 MethodHandles.Lookup weakHidden =
         lookup.defineHiddenClass(classBytes, false);
 
-// STRONG: unloading gan voi vong doi defining loader.
+// STRONG: unloading is tied to the defining loader's lifecycle.
 MethodHandles.Lookup strongHidden =
         lookup.defineHiddenClass(
                 classBytes,
@@ -27,71 +27,71 @@ MethodHandles.Lookup strongHidden =
                 MethodHandles.Lookup.ClassOption.STRONG);
 ```
 
-Đây là mã **minh họa** trong ngữ cảnh đã có `classBytes` hợp lệ. Tham số thứ hai `false` là `initialize` (không yêu cầu chạy class initializer ngay), **không phải công tắc bật/tắt unloading**. Khả năng unloading được quyết định bởi sự hiện diện của `ClassOption.STRONG`.
+This is **illustrative** code in a context where valid `classBytes` already exist. The second parameter `false` is `initialize` (do not request immediate execution of the class initializer), **not an on/off switch for unloading**. Unloading behavior is determined by the presence of `ClassOption.STRONG`.
 
-## 2. Cần phân biệt ba khái niệm
+## 2. Three concepts to distinguish
 
-### 2.1. Định nghĩa lớp (definition)
+### 2.1. Class definition
 
-Khi `defineHiddenClass` nhận class file hợp lệ, JVM tạo **danh tính lớp ẩn mới**, liên kết nó với runtime package, protection domain và class loader theo quy định của `Lookup`.
+When `defineHiddenClass` receives a valid class file, the JVM creates a **new hidden class identity**, associating it with the runtime package, protection domain, and class loader as specified by `Lookup`.
 
-Mỗi lần `defineHiddenClass` tạo ra một danh tính lớp mới, kể cả khi hai lần dùng **cùng mảng bytecode**. Vì vậy hai hidden class có thể:
+Each call to `defineHiddenClass` creates a new class identity, even when two calls use the **same bytecode array**. Therefore, two hidden classes can have:
 
-- Cùng hình dạng bytecode và cùng các tên phương thức.
-- Cùng một defining loader.
-- Nhưng có hai đối tượng `Class<?>` mang **hai danh tính lớp khác nhau**.
-- Có trạng thái khởi tạo, trường `static` và khả năng dỡ lớp riêng.
+- The same bytecode shape and the same method names.
+- The same defining loader.
+- Yet two `Class<?>` objects carrying **two distinct class identities**.
+- Separate initialization states, `static` fields, and individual class-unloading eligibility.
 
-Điều đó cho phép một runtime tạo các lớp phụ trợ tạm thời rồi không giữ chúng lâu hơn cần thiết.
+This allows a runtime to create temporary helper classes and avoid retaining them longer than necessary.
 
-### 2.2. Khởi tạo lớp (initialization)
+### 2.2. Class initialization
 
-Khởi tạo là thời điểm JVM thực thi mã `<clinit>` tạo từ các biểu thức gán trường `static` và khối `static { ... }`.
+Initialization is the point at which the JVM executes `<clinit>` code compiled from `static` field initializers and `static { ... }` blocks.
 
-Trong API:
+In the API:
 
 ```java
-lookup.defineHiddenClass(bytes, true);  // Yeu cau khoi tao ngay
-lookup.defineHiddenClass(bytes, false); // Chua yeu cau khoi tao ngay
+lookup.defineHiddenClass(bytes, true);  // Request immediate initialization
+lookup.defineHiddenClass(bytes, false); // Do not request immediate initialization yet
 ```
 
-`true` / `false` chỉ quyết định **thời điểm khởi tạo trong lời gọi này**. Chúng **không tự quyết định** lớp có được dỡ trước loader hay không.
+`true` / `false` only decides **the timing of initialization during this call**. They **do not determine** whether the class can be unloaded before its loader.
 
-Một hidden class có thể được khởi tạo thành công rồi sau đó vẫn được dỡ nếu trở nên không còn được sử dụng và thỏa các điều kiện JVM. **Khởi tạo một lần không có nghĩa giữ class mãi trong bộ nhớ**.
+A hidden class can be initialized successfully and later still be unloaded if it becomes unused and satisfies JVM conditions. **Initializing once does not mean keeping the class in memory forever.**
 
-### 2.3. Dỡ lớp (class unloading)
+### 2.3. Class unloading
 
-Class unloading là việc JVM giải phóng metadata và tài nguyên runtime liên quan đến một class khi việc dỡ được cho phép và JVM thực hiện thu gom thích hợp.
+Class unloading is the JVM reclaiming metadata and runtime resources associated with a class when unloading is permitted and the JVM performs an appropriate collection.
 
-- **Lớp bình thường / hidden class `STRONG`:** gắn vòng đời unloading với defining loader.
-- **Hidden class mặc định (không `STRONG`):** *có thể* được dỡ khi class trở nên không còn được giữ sống, **dù loader của nó vẫn còn reachable**.
-- **Cả hai loại:** chương trình không thể dựa vào một thời điểm dỡ lớp chính xác; class unloading là phần tối ưu hóa do JVM/garbage collector quyết định.
+- **Ordinary class / `STRONG` hidden class:** unloading lifecycle is tied to the defining loader.
+- **Default hidden class (without `STRONG`):** *can* be unloaded when the class is no longer kept alive, **even if its loader remains reachable**.
+- **Both kinds:** a program cannot rely on an exact unloading moment; class unloading is an optimization decided by the JVM/garbage collector.
 
-Class unloading **không phải** gọi `close()` hoặc `dispose()` lên đối tượng `Class<?>`. API `Class` không cung cấp phương thức chuẩn yêu cầu “unload class này ngay”.
+Class unloading is **not** calling `close()` or `dispose()` on a `Class<?>` object. The `Class` API provides no standard method to request "unload this class now."
 
-## 3. Class loader vẫn là defining loader của cả hai loại hidden class
+## 3. The class loader is still the defining loader of both kinds of hidden classes
 
-Tên “dỡ lớp độc lập với class loader” dễ khiến người học tưởng hidden class **không có class loader**. Điều đó sai.
+The phrase "class unloading independent of the class loader" can mislead learners into thinking a hidden class **has no class loader**. That is wrong.
 
-Khi dùng `defineHiddenClass`, hidden class vẫn được đánh dấu có **defining loader**, thường là class loader liên quan đến lookup class. Bạn có thể xem qua `hiddenClass.getClassLoader()`.
+When using `defineHiddenClass`, the hidden class is still recorded as having a **defining loader**, typically the class loader associated with the lookup class. You can inspect it via `hiddenClass.getClassLoader()`.
 
-Điểm khác nhau là **mối liên hệ giữ class sống** (*liveness relationship*):
+The difference lies in the **liveness relationship**:
 
-| Loại class | Có defining loader? | Có thể unload khi loader vẫn reachable? | Ý nghĩa |
+| Class kind | Has a defining loader? | Can it unload while the loader is still reachable? | Meaning |
 | --- | --- | --- | --- |
-| Class thông thường | Có | **Không**, theo quy tắc class unloading thông thường | Vòng đời gắn với loader. |
-| Hidden class mặc định, không `STRONG` | Có | **Có thể** | JVM có quyền thu hồi riêng khi class không còn được giữ sống. |
-| Hidden class có `STRONG` | Có | **Không**, theo quan hệ mạnh được chỉ định | Unloading gắn với vòng đời loader như class thường. |
+| Ordinary class | Yes | **No**, under standard class unloading rules | Lifecycle is tied to the loader. |
+| Default hidden class, without `STRONG` | Yes | **Can** | The JVM has the right to reclaim it individually when the class is no longer kept alive. |
+| Hidden class with `STRONG` | Yes | **No**, due to the specified strong relationship | Unloading is tied to the loader's lifecycle like an ordinary class. |
 
-**“Có thể” là từ khóa quan trọng.** JVM không bắt buộc thu hồi ngay khi mọi tham chiếu ứng dụng biến mất. Nó có thể trì hoãn class unloading, chưa chạy GC hoặc chọn không dỡ một class nào ở thời điểm bạn quan sát.
+**"Can" is the key word.** The JVM is not required to reclaim immediately when all application references vanish. It may defer class unloading, not run GC yet, or choose not to unload a particular class at the moment you observe.
 
-**`STRONG` cũng không có nghĩa “vĩnh viễn”:** nếu defining loader về sau không còn reachable và GC chọn thu hồi nó, các class gắn với loader có thể được dỡ. Nhưng `STRONG` sẽ khiến hidden class **không có ưu điểm dỡ riêng khi loader vẫn sống**.
+**Nor does `STRONG` mean "forever":** if the defining loader later becomes unreachable and GC chooses to reclaim it, the classes associated with that loader can be unloaded. However, `STRONG` causes the hidden class to **lose the advantage of independent unloading while the loader remains alive**.
 
-## 4. Ví dụ Java chạy được: cùng loader, hai chính sách vòng đời
+## 4. Runnable Java example: same loader, two lifecycle policies
 
-Ví dụ cố ý **không phụ thuộc vào thời điểm garbage collection**. Nó chứng minh điều có thể kiểm tra chắc chắn: cả hai hidden class đều được tạo qua cùng `Lookup`, đều là hidden class, cùng loader, nhưng có danh tính lớp khác nhau. Khác biệt về chính sách dỡ lớp được xác định bằng `ClassOption.STRONG` theo Java API.
+The example intentionally **does not depend on garbage collection timing**. It demonstrates what can be verified deterministically: both hidden classes are created via the same `Lookup`, both are hidden classes, both share the same loader, yet they have distinct class identities. The difference in unloading policy is specified using `ClassOption.STRONG` according to the Java API.
 
-Tạo **hai file Java trong cùng thư mục**, cùng package (ở đây dùng package mặc định).
+Create **two Java files in the same directory**, in the same package (here the default package is used).
 
 ### File `HiddenPayload.java`
 
@@ -160,16 +160,16 @@ public class HiddenLifetimeDemo {
 }
 ```
 
-Biên dịch **cả hai file** với JDK 17+; tùy chọn `--release 15` giữ cú pháp/API trong phạm vi Java 15:
+Compile **both files** with JDK 17+; the `--release 15` option keeps syntax/APIs within Java 15 scope:
 
 ```bash
 javac --release 15 -encoding UTF-8 HiddenPayload.java HiddenLifetimeDemo.java
 java HiddenLifetimeDemo
 ```
 
-Chạy lệnh tại thư mục chứa hai file, để `Path.of("HiddenPayload.class")` tìm được class file vừa sinh ra.
+Run the commands from the directory containing the two files so that `Path.of("HiddenPayload.class")` locates the generated class file.
 
-**Đầu ra đã biên dịch và chạy thành công với JDK 24, `--release 15`:**
+**Output compiled and run successfully with JDK 24, `--release 15`:**
 
 ```text
 weakHidden=true
@@ -179,27 +179,27 @@ differentClassObjects=true
 invoke=READY
 ```
 
-Giải thích:
+Explanation:
 
-1. `weakHidden=true`: hidden class mặc định thật sự được tạo; `Class.isHidden()` trả `true`.
-2. `strongHidden=true`: thêm `STRONG` không biến nó thành normal class. Nó **vẫn là hidden class**.
-3. `sameDefiningLoader=true`: hai hidden class đều gắn với cùng loader của lớp gọi.
-4. `differentClassObjects=true`: hai lần định nghĩa tạo hai danh tính class riêng, dù cùng bytecode.
-5. `invoke=READY`: runtime có thể gọi một phương thức của hidden class thông qua `Lookup` và `MethodHandle` phù hợp.
+1. `weakHidden=true`: the default hidden class was indeed created; `Class.isHidden()` returns `true`.
+2. `strongHidden=true`: adding `STRONG` does not turn it into a normal class. It **remains a hidden class**.
+3. `sameDefiningLoader=true`: both hidden classes are associated with the same loader as the calling class.
+4. `differentClassObjects=true`: two definitions create two separate class identities despite identical bytecode.
+5. `invoke=READY`: the runtime can invoke a method of the hidden class through the appropriate `Lookup` and `MethodHandle`.
 
-**Ví dụ không in “class đã được unload”.** Chạy được phương thức chỉ chứng minh lớp đang được sử dụng tại thời điểm đó; nó **không** chứng minh hidden class mặc định sẽ được dỡ trước khi `main` kết thúc. Việc có thể được dỡ khi loader vẫn sống là **hợp đồng của API**, không phải một kết quả bắt buộc trong từng lần GC.
+**The example does not print "the class was unloaded."** Running the method only proves the class is usable at that moment; it does **not** prove the default hidden class will be unloaded before `main` exits. Being unloadable while the loader remains alive is an **API contract**, not a mandatory outcome in every GC cycle.
 
-## 5. Tại sao `ClassOption.STRONG` tồn tại?
+## 5. Why does `ClassOption.STRONG` exist?
 
-Mặc định weak cho phép giải phóng các hidden class dùng tạm, nhưng có những trường hợp class phụ trợ phải tồn tại **gần như đồng thời với một lớp chính** hoặc với toàn bộ vòng đời loader.
+The weak default allows releasing temporary hidden classes, but there are cases where a helper class must live **coterminously with a primary class** or for the entire lifetime of a loader.
 
-Ví dụ về ý tưởng thiết kế:
+Examples of design rationale:
 
-- Một framework sinh hàng nghìn hidden class để thực thi phép biến đổi ngắn hạn; không nên giữ toàn bộ class metadata chỉ vì một application loader sống lâu.
-- Một hệ thống sinh helper class gắn chặt với tính đúng đắn hoặc vòng đời của một runtime class dài hạn; nó có thể yêu cầu quan hệ mạnh như các class thông thường.
-- Một công cụ cần chọn rõ giữa **cho phép dỡ sớm** và **giữ đến khi loader có thể thu hồi**.
+- A framework generates thousands of hidden classes to execute short-lived transformations; all that class metadata should not be retained just because an application loader is long-lived.
+- A system generates a helper class tightly bound to the correctness or lifecycle of a long-lived runtime class; it may require a strong relationship like ordinary classes.
+- A tool needs to explicitly choose between **allowing early unloading** and **retaining until the loader can be reclaimed**.
 
-Java cung cấp `MethodHandles.Lookup.ClassOption.STRONG`:
+Java provides `MethodHandles.Lookup.ClassOption.STRONG`:
 
 ```java
 MethodHandles.Lookup lifetimeWithLoader =
@@ -210,17 +210,17 @@ MethodHandles.Lookup lifetimeWithLoader =
         );
 ```
 
-`STRONG` nghĩa là **hidden class có quan hệ mạnh với class loader được đánh dấu là defining loader**, như class hoặc interface thông thường có với loader của nó.
+`STRONG` means **the hidden class has a strong relationship with the class loader marked as its defining loader**, just as an ordinary class or interface has with its loader.
 
-Lựa chọn chính sách dỡ lớp được **ấn định khi định nghĩa class** và **không thể đổi về sau** cho chính danh tính class đó. Không có `lookup.setStrong(false)`, `Class.setUnloadable(true)` hay chức năng chuẩn nào để đổi kiểu liveness sau khi class đã được tạo.
+The unloading policy choice is **fixed when defining the class** and **cannot be changed later** for that same class identity. There is no `lookup.setStrong(false)`, `Class.setUnloadable(true)`, or standard capability to change the liveness mode after the class has been created.
 
-Nếu muốn một hidden class mới có chính sách khác, có thể **định nghĩa một danh tính class mới** từ bytecode phù hợp với tùy chọn khác; điều đó không sửa chính sách class cũ và không chuyển dữ liệu `static` từ class cũ sang class mới.
+If you want a new hidden class with a different policy, you can **define a new class identity** from appropriate bytecode with different options; doing so does not alter the old class's policy and does not transfer `static` data from the old class to the new class.
 
-### 5.1. Còn `NESTMATE` thì sao?
+### 5.1. What about `NESTMATE`?
 
-`ClassOption.NESTMATE` là tùy chọn về **quan hệ nest** và quyền truy cập các thành viên `private` trong cùng nest. Nó **không thay thế** `STRONG`.
+`ClassOption.NESTMATE` is an option concerning **nest membership** and access to `private` members within the same nest. It does **not replace** `STRONG`.
 
-Có thể kết hợp:
+They can be combined:
 
 ```java
 MethodHandles.Lookup hidden = host.defineHiddenClass(
@@ -231,38 +231,38 @@ MethodHandles.Lookup hidden = host.defineHiddenClass(
 );
 ```
 
-Đoạn trên chỉ minh họa cú pháp trong ngữ cảnh đã có `host` và `bytes` phù hợp. Tùy chọn `NESTMATE` ảnh hưởng quyền truy cập; `STRONG` ảnh hưởng quan hệ unloading với loader; `initialize=false` ảnh hưởng thời điểm khởi tạo.
+The snippet above only illustrates syntax in a context where `host` and suitable `bytes` already exist. The `NESTMATE` option affects access privileges; `STRONG` affects the unloading relationship with the loader; `initialize=false` affects initialization timing.
 
-## 6. Những tham chiếu nào khiến hidden class mặc định vẫn sống?
+## 6. Which references keep a default hidden class alive?
 
-**Mặc định weak không có nghĩa “sẽ unload dù chương trình đang dùng”.** Để JVM có thể thu hồi một class, class đó phải không còn các nguồn giữ sống cần thiết. Cần cân nhắc những thứ runtime đang giữ:
+**Weak by default does not mean "will unload even while the program is using it."** For the JVM to reclaim a class, the class must no longer have necessary liveness-retaining sources. Consider what the runtime may be holding:
 
-| Tham chiếu/tình huống | Vì sao quan trọng? |
+| Reference / Situation | Why does it matter? |
 | --- | --- |
-| `Class<?> hiddenClass` còn được giữ mạnh trong biến, collection hoặc cache | Đối tượng `Class` reachable có thể khiến hidden class không được dỡ. |
-| `MethodHandles.Lookup hiddenLookup` được giữ lâu | Lookup gắn với lookup class, có thể giữ lớp ẩn reachable. |
-| `MethodHandle` trỏ đến phương thức/constructor/field của hidden class | Handle có thể giữ metadata, member và class liên quan; cache handle có thể kéo dài vòng đời lớp. |
-| Một instance của hidden class còn sống | Instance cần class của nó để hoạt động; class không thể bị dỡ chỉ vì không còn một biến `Class<?>` riêng. |
-| Stack frame đang thực thi mã của hidden class | JVM cần class đang được sử dụng cho lời gọi đang chạy. |
-| Framework giữ cache, callback, class metadata hoặc tham chiếu gián tiếp | Dù biến cục bộ bị bỏ, những tham chiếu khác vẫn có thể giữ class sống. |
+| `Class<?> hiddenClass` strongly held in a variable, collection, or cache | A reachable `Class` object can prevent the hidden class from being unloaded. |
+| `MethodHandles.Lookup hiddenLookup` held long-term | The lookup is tied to its lookup class, which can keep the hidden class reachable. |
+| `MethodHandle` pointing to a method/constructor/field of the hidden class | The handle may retain metadata, members, and the associated class; caching handles can extend class lifetime. |
+| An instance of the hidden class is still alive | An instance needs its class to function; the class cannot be unloaded merely because no separate `Class<?>` variable remains. |
+| A stack frame actively executing code of the hidden class | The JVM needs the class currently in use for the running call. |
+| A framework holding caches, callbacks, class metadata, or indirect references | Even if local variables are dropped, other references can still keep the class alive. |
 
-**Nguyên tắc thiết kế:** Nếu muốn tận dụng unloading độc lập, đừng vô tình cache vĩnh viễn `Class<?>`, `Lookup`, `MethodHandle`, instance hoặc những đối tượng khác liên quan đến class dùng tạm. Nếu có cache, thiết kế giới hạn dung lượng, phạm vi và cơ chế hết hạn phù hợp.
+**Design principle:** If you want to benefit from independent unloading, do not accidentally cache `Class<?>`, `Lookup`, `MethodHandle`, instances, or other objects associated with temporary classes indefinitely. If caching is used, design appropriate capacity limits, scopes, and expiration mechanisms.
 
-Việc gán `hiddenClass = null` **không đủ để chứng minh** lớp sẽ unload: có thể vẫn còn `Lookup`, handle, instance, tài nguyên của JVM hoặc các tham chiếu khác.
+Assigning `hiddenClass = null` is **not sufficient to prove** the class will unload: a `Lookup`, handle, instance, JVM resource, or other references may still remain.
 
-Ngược lại, nếu bạn **muốn giữ một hidden class mặc định**, có thể giữ `Class<?>` reachable theo tài liệu `Lookup`; không phải mọi trường hợp đều cần `STRONG`. Nhưng cần hiểu chính sách mặc định và quản lý liveness có chủ đích.
+Conversely, if you **want to keep a default hidden class alive**, you can keep its `Class<?>` reachable as documented by `Lookup`; not every scenario requires `STRONG`. However, you must understand the default policy and manage liveness deliberately.
 
-## 7. `WeakReference<Class<?>>` và GC: chỉ quan sát, không bảo đảm
+## 7. `WeakReference<Class<?>>` and GC: observation only, no guarantees
 
-`WeakReference` giúp **quan sát khả năng thu hồi** của đối tượng `Class<?>`, nhưng nó **không yêu cầu JVM chạy GC**, không bảo đảm thời điểm `get()` chuyển thành `null` và không phải phép kiểm thử xác định về class unloading.
+`WeakReference` helps **observe the reclaimability** of a `Class<?>` object, but it **does not force the JVM to run GC**, does not guarantee when `get()` turns `null`, and is not a deterministic test for class unloading.
 
-Một đoạn minh họa cách giữ *tham chiếu yếu* thay vì giữ mạnh:
+An illustrative snippet showing how to hold a *weak reference* instead of a strong one:
 
 ```java
 import java.lang.invoke.MethodHandles;
 import java.lang.ref.WeakReference;
 
-// Dat phuong thuc nay trong class duoc phep define hidden class.
+// Place this method in a class permitted to define hidden classes.
 static WeakReference<Class<?>> makeWeakCandidate(byte[] bytes)
         throws IllegalAccessException {
 
@@ -271,154 +271,154 @@ static WeakReference<Class<?>> makeWeakCandidate(byte[] bytes)
 
     Class<?> temporaryClass = temporaryLookup.lookupClass();
 
-    // Tra ve tham chieu yeu; khong tra Lookup hay Class truc tiep.
+    // Return a weak reference; do not return Lookup or Class directly.
     return new WeakReference<>(temporaryClass);
 }
 ```
 
-Đây là **mã minh họa phương thức**, cần đặt bên trong một class phù hợp và truyền bytecode cùng package hợp lệ. Trong ví dụ, sau khi phương thức trả về và không còn tham chiếu mạnh nào khác, class ẩn **có thể đủ điều kiện** để JVM thu hồi. Điều đó không có nghĩa một lần `System.gc()` sẽ khiến nó biến mất.
+This is an **illustrative method snippet**, which must be placed inside a suitable class and passed valid bytecode in the same package. In the example, after the method returns and no other strong references remain, the hidden class **may become eligible** for the JVM to reclaim. That does not mean a single `System.gc()` call will make it vanish.
 
-Nếu một chương trình thử quan sát:
+If a program tries to observe it:
 
 ```java
 WeakReference<Class<?>> candidate = makeWeakCandidate(bytes);
 
-System.gc(); // Chi la loi goi y, JVM khong phai thuc hien.
+System.gc(); // Only a hint; the JVM does not have to execute it.
 System.out.println(candidate.get() == null);
 ```
 
-thì kết quả **có thể là `true` hoặc `false`** tùy trạng thái reachability, JVM, GC, thời điểm và chính sách class unloading. Đoạn này là **minh họa trong bối cảnh đã có `bytes`**, không có stdout cố định được cam kết.
+then the result **can be `true` or `false`** depending on reachability state, JVM, GC, timing, and class-unloading policy. This snippet is **illustrative in a context where `bytes` is already available**, with no fixed stdout guaranteed.
 
-**Không viết unit test kiểu `assertNull(candidate.get())` sau `System.gc()`.** Một test như vậy dễ thất bại ngẫu nhiên trên CI dù ứng dụng đúng. Hãy kiểm tra hành vi nghiệp vụ có tính quyết định; khi nghiên cứu class unloading, dùng công cụ quan sát JVM và đánh giá dữ liệu theo điều kiện cụ thể.
+**Do not write unit tests like `assertNull(candidate.get())` after `System.gc()`.** Such tests can fail intermittently on CI even when the application is correct. Test deterministic business behavior; when studying class unloading, use JVM observation tools and evaluate data under specific conditions.
 
-### 7.1. Quan sát GC/class unloading trên HotSpot
+### 7.1. Observing GC/class unloading on HotSpot
 
-Với HotSpot trong OpenJDK, có thể bật unified logging:
+With HotSpot in OpenJDK, unified logging can be enabled:
 
 ```bash
 java -Xlog:class+unload=info HiddenLifetimeDemo
 ```
 
-Tùy chọn trên cho phép theo dõi các sự kiện class unloading **nếu có xảy ra**. Một lần chạy chương trình ngắn không xuất hiện log unload **không chứng minh** lớp mặc định bị giữ vĩnh viễn; có thể JVM chưa chạy pha GC/unloading thích hợp.
+This option allows tracking class unloading events **if they occur**. A short program run producing no unload log **does not prove** the default class is retained forever; the JVM may simply not have run an appropriate GC/unloading phase.
 
-Trong các thử nghiệm tải thực tế, hãy:
+In realistic load experiments, you should:
 
-1. Tạo nhiều hidden class trong một vòng đời được kiểm soát.
-2. Bỏ mọi tham chiếu mạnh không còn cần thiết, kể cả cache `Lookup` và `MethodHandle`.
-3. Giữ loader sống trong khi quan sát để đánh giá **khả năng dỡ class độc lập**.
-4. Thu thập log class unload và mức dùng class metadata/metaspace bằng công cụ phù hợp với JVM đang chạy.
-5. So sánh với trường hợp định nghĩa bằng `STRONG` khi cùng loader còn sống.
+1. Create many hidden classes within a controlled lifecycle.
+2. Drop all unnecessary strong references, including `Lookup` and `MethodHandle` caches.
+3. Keep the loader alive during observation to evaluate **independent class unloading capability**.
+4. Collect class unload logs and class metadata/metaspace usage using tools appropriate for the running JVM.
+5. Compare against defining with `STRONG` while the same loader stays alive.
 
-`-Xlog:class+unload` là tùy chọn của môi trường JVM hỗ trợ unified logging; cú pháp log và sự kiện cụ thể là công cụ chẩn đoán của implementation, **không phải API Java chuẩn bảo đảm một thứ tự unload cố định**.
+`-Xlog:class+unload` is an option for JVM environments supporting unified logging; the log syntax and specific events are implementation diagnostic tools, **not a standard Java API guaranteeing a fixed unloading order**.
 
-## 8. Tại sao unloading độc lập hữu ích với bộ nhớ?
+## 8. Why is independent unloading useful for memory?
 
-JVM dùng metadata để mô tả class: cấu trúc kiểu, method, field, thông tin liên kết và các tài nguyên runtime khác. Khi ứng dụng liên tục sinh nhiều lớp phụ trợ, số lượng lớp tồn tại có thể gây áp lực bộ nhớ **ngay cả khi object nghiệp vụ đã không còn được dùng**.
+The JVM uses metadata to describe a class: type structure, methods, fields, linkage information, and other runtime resources. When an application continuously generates many helper classes, the number of live classes can create memory pressure **even after business objects are no longer in use**.
 
-Ví dụ điển hình:
+Typical example:
 
-- Một framework tạo hidden class cho mỗi lệnh thực thi hoặc adapter động, xong công việc thì bỏ tham chiếu.
-- Class loader của ứng dụng vẫn sống vì nó quản lý nhiều thành phần khác.
-- Nếu mọi helper class đều buộc sống đến lúc loader biến mất, class metadata có thể tăng theo số helper từng tạo.
-- Hidden class mặc định cho JVM **cơ hội** thu hồi metadata của helper không còn được dùng trong khi loader vẫn hoạt động.
+- A framework creates a hidden class for each execution command or dynamic adapter, then drops references once the work finishes.
+- The application's class loader remains alive because it manages many other components.
+- If every helper class were forced to live until the loader disappeared, class metadata could grow with the total number of helpers ever created.
+- Default hidden classes give the JVM the **opportunity** to reclaim metadata of unused helpers while the loader keeps running.
 
-Đây là lợi thế về **quản lý vòng đời**. Nó không cam kết mọi tải làm việc đều giải phóng bộ nhớ ngay, cũng không sửa được việc cache vô hạn hoặc giữ object không cần thiết.
+This is a **lifecycle management** advantage. It does not promise immediate memory release for every workload, nor does it fix unbounded caches or unnecessary object retention.
 
-Khi cân nhắc `STRONG`, hãy tự hỏi: “Class phụ trợ này phải tồn tại **suốt vòng đời loader**, hay chỉ **khi còn sử dụng**?” Với các lớp sinh rất nhiều và tồn tại ngắn, không dùng `STRONG` thường có lợi cho khả năng thu hồi. Với lớp gắn chặt vòng đời vào loader, `STRONG` có thể phù hợp hơn.
+When considering `STRONG`, ask yourself: "Must this helper class exist for **the entire lifetime of the loader**, or only **while still in use**?" For classes generated in large numbers with short lifetimes, omitting `STRONG` usually benefits reclaimability. For classes whose lifecycle is tightly bound to the loader, `STRONG` may be more appropriate.
 
-Không thể thay thế việc đo đạc: theo dõi lượng class đang sống, xu hướng metaspace, tốc độ tạo class, cache runtime và các lần GC/class unloading thực tế.
+Nothing replaces measurement: track live class count, metaspace trends, class-generation rate, runtime caches, and actual GC/class-unloading cycles.
 
-## 9. So sánh class unloading với object garbage collection
+## 9. Comparing class unloading with object garbage collection
 
-Đây là một nguồn nhầm lẫn lớn:
+This is a major source of confusion:
 
-- **Object GC:** JVM có thể thu hồi **đối tượng thông thường** khi nó không còn reachable.
-- **Class unloading:** JVM có thể thu hồi **định nghĩa class và metadata** khi điều kiện JVM cho phép. Một class không tự bị unload ngay chỉ vì một instance cụ thể bị GC.
-- **Class loader reclamation:** JVM có thể thu hồi **class loader object** khi nó không còn được giữ sống; điều này liên quan chặt với unloading của các class thông thường và hidden class `STRONG`.
-- **Default hidden class:** có thể được dỡ độc lập với thời điểm loader được thu hồi, miễn là các điều kiện liveness thực tế cho phép.
+- **Object GC:** the JVM can reclaim an **ordinary object** when it is no longer reachable.
+- **Class unloading:** the JVM can reclaim a **class definition and metadata** when JVM conditions permit. A class is not automatically unloaded immediately simply because a particular instance is GC'd.
+- **Class loader reclamation:** the JVM can reclaim a **class loader object** when it is no longer kept alive; this is closely tied to unloading ordinary classes and `STRONG` hidden classes.
+- **Default hidden class:** can be unloaded independently of when its loader is reclaimed, provided actual liveness conditions allow.
 
-Hình dung hai cách:
+Visualize the two cases:
 
 ```text
-Normal class / hidden class STRONG:
-    loader con reachable -> class chua du dieu kien unload rieng
+Normal class / STRONG hidden class:
+    loader still reachable -> class not yet eligible for independent unloading
 
-Hidden class mac dinh:
-    loader con reachable
+Default hidden class:
+    loader still reachable
         |
-        +-- hidden class A con tham chieu -> van can ton tai
+        +-- hidden class A still has references -> must still exist
         |
-        +-- hidden class B het tham chieu -> co the duoc unload rieng
+        +-- hidden class B has no references -> can be unloaded independently
 ```
 
-Sơ đồ chỉ minh họa **điều kiện đủ tư cách để dỡ**, không diễn tả thuật toán GC cố định và không nói JVM phải unload class B ngay lập tức.
+The diagram only illustrates **unloading eligibility**, does not depict a fixed GC algorithm, and does not mean the JVM must unload class B immediately.
 
-## 10. Giới hạn và lỗi thường gặp
+## 10. Limitations and common mistakes
 
-| Nhận định / cách làm sai | Vì sao không đúng? | Cách hiểu chính xác |
+| Misconception / Wrong practice | Why is it incorrect? | Accurate understanding |
 | --- | --- | --- |
-| “Hidden class không có class loader.” | Hidden class vẫn có defining loader. | Khác biệt ở **quan hệ unloading**, không phải việc không có loader. |
-| “Không truyền `STRONG` thì lớp được unload ngay.” | Unloading phụ thuộc reachability và quyết định của JVM/GC. | **Có thể** dỡ độc lập nếu không còn được giữ sống. |
-| “Truyền `STRONG` biến hidden class thành class bình thường.” | Nó vẫn có `Class.isHidden() == true` và đặc tính không tra theo tên thông thường. | `STRONG` chỉ chọn quan hệ mạnh với loader. |
-| “`initialize=false` là weak; `true` là strong.” | `initialize` liên quan `<clinit>`, không liên quan chính sách unloading. | Dùng `ClassOption.STRONG` để điều khiển quan hệ unloading. |
-| “`NESTMATE` giữ class sống như `STRONG`.” | `NESTMATE` phục vụ quyền truy cập trong nest. | Mỗi `ClassOption` có ý nghĩa riêng. |
-| “Cùng bytecode là cùng một class và dùng chung static.” | `defineHiddenClass` tạo danh tính mới ở mỗi lần định nghĩa. | Mỗi hidden class có identity/lifetime riêng. |
-| “Đã gán biến `Class` thành `null` là có thể chắc chắn GC.” | `Lookup`, handle, cache, instance, stack và runtime có thể còn giữ lớp. | Rà soát **mọi** nguồn tham chiếu mạnh. |
-| “`System.gc()` chứng minh class unload.” | Chỉ là đề nghị GC; thu hồi không có thời điểm bảo đảm. | Dùng logging/monitoring và tránh assert unload đồng bộ. |
-| “Có thể đổi weak thành `STRONG` sau khi đã định nghĩa.” | Chính sách dỡ được ấn định tại thời điểm tạo class. | Chọn phương án trước `defineHiddenClass`. |
-| “`Class.forName` sẽ tìm được hidden class khi truyền `STRONG`.” | Hidden class không có binary name có thể nạp theo cơ chế thông thường. | Dùng `Lookup`, `Class<?>`, `MethodHandle` đã nhận được. |
+| "A hidden class has no class loader." | A hidden class still has a defining loader. | The difference is in the **unloading relationship**, not the absence of a loader. |
+| "Omitting `STRONG` means the class unloads immediately." | Unloading depends on reachability and JVM/GC decisions. | It **can** be unloaded independently if no longer kept alive. |
+| "Passing `STRONG` turns a hidden class into a normal class." | `Class.isHidden() == true` still holds, along with not being discoverable by normal name. | `STRONG` only selects a strong relationship with the loader. |
+| "`initialize=false` is weak; `true` is strong." | `initialize` relates to `<clinit>`, not unloading policy. | Use `ClassOption.STRONG` to control the unloading relationship. |
+| "`NESTMATE` keeps the class alive like `STRONG`." | `NESTMATE` serves nest access rights. | Each `ClassOption` has its own distinct meaning. |
+| "Same bytecode means the same class sharing static state." | `defineHiddenClass` creates a new identity on each definition. | Each hidden class has its own identity/lifetime. |
+| "Setting the `Class` variable to `null` guarantees GC." | `Lookup`, handles, caches, instances, stacks, and runtime structures may still retain the class. | Audit **all** sources of strong references. |
+| "`System.gc()` proves class unloading." | It is only a GC suggestion; reclamation has no guaranteed timing. | Use logging/monitoring and avoid synchronous unload assertions. |
+| "Weak can be changed to `STRONG` after definition." | The unloading policy is fixed at class creation time. | Choose the option before `defineHiddenClass`. |
+| "`Class.forName` will find a hidden class when `STRONG` is passed." | Hidden classes have no binary name loadable via ordinary lookup. | Use the `Lookup`, `Class<?>`, and `MethodHandle` obtained. |
 
-Một chi tiết nữa: **unloading độc lập không phải lời hứa về dỡ lớp ngay cả khi có tham chiếu đang sử dụng**. JVM phải giữ ngữ nghĩa an toàn cho chương trình đang chạy.
+One more detail: **independent unloading is not a promise to unload even while references are actively in use**. The JVM must preserve safe semantics for the running program.
 
-## 11. Thực hành thiết kế vòng đời hợp lý
+## 11. Sensible lifecycle design practices
 
-Khi viết runtime/framework sinh lớp động:
+When writing a runtime/framework that dynamically generates classes:
 
-1. **Xác định quan hệ sống:** Lớp phụ trợ nên tồn tại đến khi một lần gọi kết thúc, đến khi một cache hết hạn, hay trọn vòng đời class loader?
-2. **Chọn `ClassOption` có chủ đích:** Dùng mặc định nếu cần khả năng unload sớm; dùng `STRONG` nếu muốn gắn class với loader như class bình thường.
-3. **Đừng cache tất cả metadata vô thời hạn:** `Lookup`, `Class<?>` và `MethodHandle` có thể khiến class vẫn reachable.
-4. **Tách chính sách khởi tạo:** `initialize=true/false` giải quyết thời điểm chạy mã `static`, không giải quyết thu hồi metadata.
-5. **Kiểm thử chức năng trước:** Class được tạo, gọi được method handle, hành vi đúng; sau đó mới đo memory/GC bằng công cụ JVM.
-6. **Đo theo điều kiện thực tế:** Tải tạo class, kích thước cache, loader sống bao lâu, mức dùng metaspace và các đợt unloading.
-7. **Không dựa vào GC để xử lý side effect nghiệp vụ:** Nếu helper đăng ký callback, giữ tài nguyên hoặc tạo luồng, phải quản lý những tài nguyên đó trực tiếp; class unloading không thay cho quy trình cleanup của ứng dụng.
+1. **Determine the liveness relationship:** Should the helper class exist until a single call completes, until a cache expires, or for the full lifetime of the class loader?
+2. **Choose `ClassOption` deliberately:** Use the default if early unloading capability is needed; use `STRONG` if you want to bind the class to the loader like an ordinary class.
+3. **Do not cache all metadata indefinitely:** `Lookup`, `Class<?>`, and `MethodHandle` can all keep the class reachable.
+4. **Separate initialization policy:** `initialize=true/false` addresses when `static` code runs, not metadata reclamation.
+5. **Test functionality first:** Ensure the class is created, method handles can be invoked, and behavior is correct; only then measure memory/GC using JVM tools.
+6. **Measure under realistic conditions:** Class generation load, cache size, how long the loader lives, metaspace usage, and unloading cycles.
+7. **Do not rely on GC to handle business side effects:** If a helper registers callbacks, holds resources, or spawns threads, manage those resources directly; class unloading is no substitute for application cleanup.
 
-Chú ý: `defineHiddenClass` cần `Lookup` có quyền **full privilege access** và bytecode có class ở cùng runtime package theo yêu cầu API. Hidden class được tạo để hỗ trợ hoạt động runtime nội bộ; không dùng nó như cách bỏ qua kiểm soát truy cập hoặc thay thế class loader quản lý mô-đun.
+Note: `defineHiddenClass` requires a `Lookup` with **full privilege access** and bytecode whose class is in the same runtime package per API requirements. Hidden classes are designed to support internal runtime operations; do not use them as a way to bypass access controls or replace module-managing class loaders.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** Một hidden class mặc định có thể bị dỡ trong khi defining loader vẫn được ứng dụng giữ sống không?
+**Question 1.** Can a default hidden class be unloaded while its defining loader is still kept alive by the application?
 
-**Đáp án:** **Có thể.** Đây là đặc trưng mặc định của hidden class theo API. Nhưng chỉ khi điều kiện liveness cho phép và JVM/GC chọn thực hiện; không có thời điểm bảo đảm.
+**Answer:** **Yes, it can.** That is the default characteristic of a hidden class per the API. However, only when liveness conditions permit and the JVM/GC chooses to perform it; there is no guaranteed timing.
 
-**Câu 2.** Lớp ẩn có `ClassOption.STRONG` có thể unload độc lập với loader đang reachable không?
+**Question 2.** Can a hidden class with `ClassOption.STRONG` unload independently of a reachable loader?
 
-**Đáp án:** **Không** theo chính sách `STRONG`. Nó có quan hệ mạnh với defining loader như class thông thường, và có thể được dỡ khi loader không còn reachable, nếu JVM thực hiện unloading.
+**Answer:** **No**, under the `STRONG` policy. It has a strong relationship with the defining loader like an ordinary class, and can be unloaded when the loader becomes unreachable, if the JVM performs unloading.
 
-**Câu 3.** Truyền `initialize=false` có giúp hidden class được unload sớm hơn không?
+**Question 3.** Does passing `initialize=false` help a hidden class unload earlier?
 
-**Đáp án:** `false` không chọn chính sách unload; nó chỉ tránh yêu cầu khởi tạo ngay trong lời gọi. Để quyết định quan hệ unloading cần xem có truyền `ClassOption.STRONG` hay không.
+**Answer:** `false` does not select an unloading policy; it only avoids requesting immediate initialization during the call. To determine the unloading relationship, check whether `ClassOption.STRONG` is passed.
 
-**Câu 4.** Một cache giữ `MethodHandle` đến phương thức của hidden class thì lớp có chắc được unload khi đã bỏ biến `Class<?>` không?
+**Question 4.** If a cache retains a `MethodHandle` to a hidden class's method, is the class guaranteed to unload once the `Class<?>` variable is dropped?
 
-**Đáp án:** **Không.** Method handle có thể giữ class và metadata liên quan reachable. Cần đánh giá tất cả đường tham chiếu.
+**Answer:** **No.** A method handle can keep the class and its associated metadata reachable. All reference paths must be evaluated.
 
-**Câu 5.** Chạy `System.gc()` rồi `WeakReference<Class<?>>.get()` vẫn khác `null` có chứng minh tính năng unload độc lập không hoạt động?
+**Question 5.** If `System.gc()` runs and `WeakReference<Class<?>>.get()` is still non-`null`, does that prove independent unloading does not work?
 
-**Đáp án:** **Không.** JVM không bảo đảm GC/unloading ngay; cũng có thể còn tham chiếu mạnh. Cần dùng giám sát phù hợp và hiểu điều kiện chạy.
+**Answer:** **No.** The JVM does not guarantee immediate GC/unloading; strong references may also still exist. Use proper monitoring and understand the runtime conditions.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Hidden class mặc định có thể được unload độc lập với defining loader**, ngay cả khi loader vẫn reachable.
-- **`ClassOption.STRONG` biến quan hệ unloading thành mạnh như class thông thường**, chỉ có thể unload khi loader đủ điều kiện thu hồi.
-- **`initialize`, `NESTMATE` và `STRONG` giải quyết các khía cạnh khác nhau**: khởi tạo, nest access và vòng đời dỡ class.
-- **Cùng loader không có nghĩa cùng identity**, và cùng bytecode có thể tạo nhiều hidden class khác nhau.
-- **Reachability và hành vi GC quyết định khả năng dỡ thực tế**; `System.gc()` không đảm bảo kết quả, và không nên viết unit test phụ thuộc thời điểm unload.
-- **Hidden class mặc định không tự sửa cache hoặc vòng đời tài nguyên thiết kế sai**: hãy quản lý tham chiếu và đo metaspace trong tải thực tế.
+- **A default hidden class can be unloaded independently of its defining loader**, even when the loader remains reachable.
+- **`ClassOption.STRONG` makes the unloading relationship strong like an ordinary class**, so it can only unload when the loader becomes eligible for reclamation.
+- **`initialize`, `NESTMATE`, and `STRONG` address different aspects**: initialization, nest access, and class-unloading lifecycle.
+- **Same loader does not mean same identity**, and the same bytecode can create multiple distinct hidden classes.
+- **Reachability and GC behavior determine actual unloading**; `System.gc()` does not guarantee results, and unit tests should not depend on unloading timing.
+- **Default hidden classes do not automatically fix poorly designed caches or resource lifecycles**: manage references and measure metaspace under realistic load.
 
-### Tài liệu chuẩn còn hiệu lực
+### Applicable official documentation
 
-- [Oracle Java 15 – MethodHandles.Lookup.ClassOption](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): định nghĩa `STRONG` và quan hệ unloading theo class loader, có từ Java 15.
-- [Oracle Java 25 – MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, hidden class liveness, các quy tắc riêng về unloading và quyền `Lookup`.
-- [Oracle Java 25 – MethodHandles.Lookup.ClassOption](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): ý nghĩa `STRONG` và `NESTMATE` trên JDK hiện đại.
-- [Java Language Specification `12.7 – Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.7): nguyên tắc unloading của lớp Java thông thường.
-- [OpenJDK JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): lý do tạo hidden class và lựa chọn vòng đời từ Java 15.
+- [Oracle Java 15 – MethodHandles.Lookup.ClassOption](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): definition of `STRONG` and the class-loader unloading relationship, available since Java 15.
+- [Oracle Java 25 – MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, hidden class liveness, specific unloading rules, and `Lookup` privileges.
+- [Oracle Java 25 – MethodHandles.Lookup.ClassOption](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): meaning of `STRONG` and `NESTMATE` on modern JDKs.
+- [Java Language Specification §12.7 – Unloading of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.7): unloading rules for ordinary Java classes.
+- [OpenJDK JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): motivation for hidden classes and lifecycle options introduced in Java 15.

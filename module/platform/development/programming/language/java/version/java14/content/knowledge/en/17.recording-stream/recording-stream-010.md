@@ -1,104 +1,104 @@
-# Tránh kết thúc ứng dụng trước khi luồng bất đồng bộ của `RecordingStream` xử lý sự kiện
+# Avoiding Application Exit Before `RecordingStream`'s Async Thread Processes Events
 
-## 1. Vấn đề: `startAsync()` không đồng nghĩa sự kiện đã được nhận
+## 1. The Problem: `startAsync()` Does Not Mean Events Were Already Received
 
-`jdk.jfr.consumer.RecordingStream` là API dùng để **ghi và tiêu thụ sự kiện Java Flight Recorder (JFR) trong khi JVM đang chạy**. Nó cho phép đăng ký callback bằng `onEvent(...)` rồi bắt đầu streaming. Điểm cần chú ý là lựa chọn giữa hai cách khởi động:
+`jdk.jfr.consumer.RecordingStream` is an API for **recording and consuming Java Flight Recorder (JFR) events while the JVM is running**. It lets you register callbacks with `onEvent(...)` and start streaming. An important choice is between the two startup methods:
 
-- `start()`: bắt đầu xử lý sự kiện theo cách **đồng bộ**, và lời gọi chặn luồng hiện tại cho đến khi stream kết thúc.
-- `startAsync()`: bắt đầu xử lý **bất đồng bộ** trên luồng khác và **trả quyền điều khiển cho mã gọi** mà không đợi các callback chạy xong.
+- `start()`: begins event processing **synchronously**, and the call blocks the current thread until the stream terminates.
+- `startAsync()`: begins processing **asynchronously** on another thread and **returns control to calling code** without waiting for callbacks to finish running.
 
-Do đó, thứ tự mã sau **không chứng minh rằng event đã được xử lý**:
+Consequently, the following code sequence **does not prove that events were processed**:
 
 ```java
 stream.startAsync();
-performWork();          // Có thể phát sinh JFR event.
+performWork();          // May emit JFR events.
 System.out.println("Done");
 ```
 
-Đây là đoạn minh họa trong một phương thức đã có biến `stream` kiểu `RecordingStream` và phương thức `performWork()` phù hợp. `Done` chỉ cho biết luồng gọi đã chạy tới câu lệnh in; callback `onEvent` có thể vẫn chưa nhận được sự kiện. Sự kiện cần thời gian để được commit, đưa vào cơ chế ghi/streaming và chuyển tới consumer. Việc `Event.commit()` đã trả về **không đồng nghĩa** callback đã chạy.
+This is an illustrative snippet inside a method that already has a `RecordingStream` variable `stream` and an appropriate `performWork()` method. `Done` only indicates the calling thread reached the print statement; the `onEvent` callback may still not have received the event. Events take time to be committed, fed into recording/streaming machinery, and delivered to consumers. Having `Event.commit()` return **does not mean** the callback has run.
 
-**Chủ đề của bài:** làm thế nào để ứng dụng không tự kết thúc, không đóng `RecordingStream` quá sớm và không kiểm tra kết quả trước khi phần xử lý bất đồng bộ thực sự hoàn thành.
+**Lesson topic:** how to keep an application from exiting prematurely, avoid closing `RecordingStream` too early, and avoid checking results before asynchronous processing has actually completed.
 
-**Ngữ cảnh phiên bản:** JFR Event Streaming được giới thiệu ở **Java 14** (JEP 349) và vẫn là API áp dụng trong Java 17/21+ hiện nay. Các ví dụ sử dụng Java 17 trở lên, **không** dùng cú pháp preview hay giải pháp legacy.
+**Version context:** JFR Event Streaming was introduced in **Java 14** (JEP 349) and remains the applicable API in modern Java 17/21+. Examples use Java 17 or later, **without** preview syntax or legacy workarounds.
 
-## 2. Hiểu đúng vòng đời của RecordingStream
+## 2. Understanding the RecordingStream Lifecycle Properly
 
-Một luồng sử dụng phổ biến:
+A common usage flow:
 
-1. Tạo `RecordingStream`.
-2. Chọn event type với `enable(...)` và điều chỉnh threshold/setting cần thiết.
-3. Đăng ký `onEvent(...)` và `onError(...)` trước khi bắt đầu.
-4. Gọi `startAsync()`.
-5. Cho ứng dụng thực hiện công việc và tạo sự kiện.
-6. **Giữ stream tồn tại** cho đến khi các callback cần thiết được xử lý hoặc khi dịch vụ nhận tín hiệu dừng.
-7. Đóng stream với `close()`, thường thông qua `try-with-resources` hoặc `finally`.
+1. Create `RecordingStream`.
+2. Choose event types with `enable(...)` and adjust needed thresholds/settings.
+3. Register `onEvent(...)` and `onError(...)` before starting.
+4. Call `startAsync()`.
+5. Let the application perform work and generate events.
+6. **Keep the stream alive** until required callbacks are processed or the service receives a stop signal.
+7. Close the stream with `close()`, usually via `try-with-resources` or `finally`.
 
-Mô hình thời gian:
+Timing model:
 
 ```text
-Luồng gọi/main              Luồng xử lý JFR
+Calling/main thread          JFR processing thread
       |                            |
-      | đăng ký onEvent            |
-      | bật event type             |
+      | register onEvent           |
+      | enable event type          |
       | startAsync()               |
-      |--------------------------->| bắt đầu xử lý stream
-      | startAsync trả về          |
-      | công việc sinh event       |
+      |--------------------------->| start processing stream
+      | startAsync returns         |
+      | work emits event           |
       | Event.commit()             |
-      |                            | nhận event sau một khoảng trễ
-      |                            | chạy callback onEvent(...)
-      |<------ tín hiệu latch -----|
-      | xác nhận đã xử lý          |
+      |                            | receive event after a delay
+      |                            | run onEvent(...) callback
+      |<------ latch signal -------|
+      | confirm processed          |
       | close() stream             |
       v                            v
-  ứng dụng hoàn tất         stream ngừng hoạt động
+  application finishes       stream stops running
 ```
 
-Khoảng trễ giữa `commit` và callback **không phải lỗi**. Nó là đặc điểm quan trọng của xử lý bất đồng bộ và cơ chế buffer/chunk của JFR. Không nên giả định callback chạy ngay trong cùng một lời gọi `commit()`.
+The delay between `commit` and callback **is not a bug**. It is an inherent characteristic of asynchronous processing and JFR's buffer/chunk mechanics. You should never assume a callback runs inside the same `commit()` call.
 
-### Đừng dựa vào giả định về daemon thread
+### Do Not Rely on Daemon-Thread Assumptions
 
-Một lỗi lập luận là cho rằng “`startAsync()` chắc chắn tạo daemon thread nên `main` trả về thì JVM kết thúc”, hoặc ngược lại “luồng JFR sẽ giữ JVM sống nên không cần đóng stream”. **Không xây logic vòng đời từ một giả định về trạng thái daemon**: chi tiết thực thi và môi trường chạy có thể khác, trong khi framework, container, `System.exit(...)` hoặc shutdown bên ngoài vẫn có thể kết thúc ứng dụng.
+A reasoning error is assuming “`startAsync()` definitely creates a daemon thread so when `main` returns the JVM exits”, or conversely “the JFR thread will keep the JVM alive so there is no need to close the stream”. **Do not build lifecycle logic on an assumption about daemon status**: implementation details and runtimes can differ, while frameworks, containers, `System.exit(...)`, or external shutdown can still terminate the application.
 
-Điều phải bảo đảm ở cấp thiết kế là: **mã đang sở hữu RecordingStream chịu trách nhiệm giữ stream sống khi còn cần và đóng nó khi hoàn thành**. Trạng thái daemon không phải cơ chế xác nhận callback đã xử lý event.
+What must be ensured at design level is: **the code owning `RecordingStream` is responsible for keeping the stream alive while needed and closing it when finished**. Daemon status is not a mechanism for confirming callbacks processed events.
 
-## 3. Anti-pattern: đóng stream ngay sau `startAsync()`
+## 3. Anti-pattern: Closing the Stream Immediately After `startAsync()`
 
-Đoạn sau nhìn có vẻ có quản lý tài nguyên tốt nhưng rất dễ làm mất cơ hội tiêu thụ event:
+The snippet below looks like clean resource management yet easily loses the chance to consume events:
 
 ```java
-// Đoạn minh họa nguy cơ; phụ thuộc DemoEvent và biến event.
+// Risk-illustration snippet; depends on DemoEvent and event variable.
 try (RecordingStream stream = new RecordingStream()) {
     stream.enable(DemoEvent.class);
     stream.onEvent("demo.DemoEvent",
             event -> System.out.println("Received"));
     stream.startAsync();
     new DemoEvent().commit();
-} // close() chạy ngay khi khối try kết thúc.
+} // close() runs immediately when the try block ends.
 ```
 
-Vì `startAsync()` không chờ callback, `try-with-resources` có thể gọi `close()` **trước khi** consumer xử lý event. Đầu ra `Received` không được bảo đảm sẽ xuất hiện. Đây là **ví dụ anti-pattern**, chưa phải một chương trình hoàn chỉnh vì `DemoEvent` chưa được định nghĩa.
+Because `startAsync()` does not wait for callbacks, `try-with-resources` can call `close()` **before** the consumer processes the event. The `Received` output is not guaranteed to appear. This is an **anti-pattern example**, not a complete program since `DemoEvent` is not defined.
 
-**Lỗi không nằm ở `try-with-resources`.** Công cụ đó rất tốt để bảo đảm `close()`; lỗi là **phạm vi sống của stream bị rút ngắn** so với công việc bất đồng bộ cần hoàn tất. Cách sửa là đợi đúng tín hiệu hoàn thành **bên trong** khối `try`, rồi để nó đóng stream ở cuối.
+**The fault is not `try-with-resources`.** That construct is great for guaranteeing `close()`; the fault is **the stream's lifetime scope was cut too short** relative to the asynchronous work needing completion. The fix is waiting for the right completion signal **inside** the `try` block, then letting it close the stream at the end.
 
-Tương tự, gọi `System.exit(0)` hoặc yêu cầu container dừng ngay sau `startAsync()` có thể ngăn xử lý hoàn tất. Không thể lấy câu lệnh đã gọi `startAsync()` làm bằng chứng sự kiện đã được nhận.
+Similarly, calling `System.exit(0)` or asking a container to stop right after `startAsync()` can prevent processing from finishing. Calling `startAsync()` cannot be taken as proof that events were received.
 
-## 4. Giải pháp cho ứng dụng ngắn: `CountDownLatch` chờ callback
+## 4. Solution for Short-Lived Programs: `CountDownLatch` Waiting for the Callback
 
-Khi bài toán có **một event cụ thể** cần nhận trước khi kết thúc, `CountDownLatch` là cơ chế đồng bộ rõ ràng:
+When the problem has **a specific event** that must be received before finishing, `CountDownLatch` is a clear synchronization mechanism:
 
-- Khởi tạo `CountDownLatch(1)`.
-- Đăng ký `onEvent(eventName, callback)`.
-- Khi callback nhận đúng event, lưu kết quả và gọi `countDown()`.
-- Mã chính gọi `await(timeout, TimeUnit.SECONDS)`.
-- Nếu hết hạn chờ, báo lỗi rõ ràng; nếu consumer lỗi, xử lý lỗi.
-- Chỉ **sau khi** xác nhận kết quả, khối `try-with-resources` mới kết thúc và `close()` được gọi.
+- Initialize `CountDownLatch(1)`.
+- Register `onEvent(eventName, callback)`.
+- When the callback receives the expected event, store the result and call `countDown()`.
+- Main code calls `await(timeout, TimeUnit.SECONDS)`.
+- If the wait times out, report an error explicitly; if the consumer errors, handle the error.
+- Only **after** verifying the result does the `try-with-resources` block finish and call `close()`.
 
-`CountDownLatch.await(...)` tạo quan hệ đồng bộ giữa callback và luồng chờ. Khi callback giảm latch đến 0, luồng chính được đánh thức và có thể dùng kết quả vừa được ghi, không cần đoán khoảng thời gian đủ dài. Ví dụ dưới đây còn dùng `AtomicReference` để truyền dữ liệu/lỗi qua ranh giới luồng một cách tường minh.
+`CountDownLatch.await(...)` establishes a synchronization relationship between the callback and the waiting thread. When the callback decrements the latch to 0, the main thread wakes up and can safely use the recorded result without guessing how long is long enough. The example below also uses `AtomicReference` to pass data/errors across thread boundaries explicitly.
 
-### Chương trình Java 17+ hoàn chỉnh
+### Complete Java 17+ Program
 
-Lưu toàn bộ đoạn mã sau thành tệp **`Main.java`**. Nó dùng **custom JFR event** để tạo kết quả có thể kiểm thử mà không phụ thuộc vào việc JVM có tình cờ phát sinh GC, CPU sample hay socket event trong vài giây hay không.
+Save the entire snippet below as **`Main.java`**. It uses a **custom JFR event** to produce a testable result without depending on whether the JVM happens to emit GC, CPU sample, or socket events within a few seconds.
 
 ```java
 import java.time.Duration;
@@ -159,14 +159,14 @@ public class Main {
 }
 ```
 
-**Biên dịch và chạy với JDK 17 trở lên:**
+**Compile and run with JDK 17 or later:**
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
 java Main
 ```
 
-**Stdout đã kiểm chứng trong môi trường hỗ trợ JFR:**
+**Verified stdout in a JFR-enabled environment:**
 
 ```text
 RECEIVED=JOB-7:3
@@ -174,75 +174,75 @@ HANDLER_FINISHED=true
 STREAM_CLOSED=true
 ```
 
-Cửa sổ chờ là **tối đa 10 giây**, không phải một độ trễ cố định. Nếu runtime quá tải, stream lỗi hoặc event không đến, chương trình sẽ thông báo lỗi thay vì in giả kết quả thành công. Giá trị timeout phù hợp với ứng dụng thực tế cần được cân nhắc theo thời gian ghi/tiêu thụ event và yêu cầu vận hành.
+The wait window is **at most 10 seconds**, not a fixed delay. If the runtime is overloaded, the stream fails, or the event does not arrive, the program reports an error instead of printing a fake success result. An appropriate timeout for a real application should be chosen based on event recording/consumption latency and operational requirements.
 
-### Tại sao ví dụ hoạt động?
+### Why Does the Example Work?
 
-1. **`@Name("demo.TaskCompleted")`:** đặt tên định danh JFR event. `@Label` là nhãn hiển thị; callback lọc bằng **tên type** `demo.TaskCompleted`.
-2. **`stream.enable(TaskCompleted.class)`:** bật event này trước khi streaming. `withThreshold(Duration.ZERO)` cho phép cả những event có thời lượng rất ngắn, giúp ví dụ có thể được ghi.
-3. **`stream.onEvent(...)`:** đăng ký hàm xử lý từ trước. Callback lấy hai trường `taskId`, `items` từ `RecordedEvent`.
-4. **`stream.startAsync()`:** trả về trong khi xử lý stream diễn ra bất đồng bộ. Dòng tiếp theo phát sinh event bằng `event.commit()`.
-5. **`signal.await(10, TimeUnit.SECONDS)`:** giữ luồng chính **không kết thúc phạm vi `try`** khi callback chưa báo hoàn thành. Đây là bước ngăn đóng stream sớm.
-6. **`stream.onError(...)`:** ghi nhận lỗi phía consumer vào `failure` và đánh thức luồng chờ để nó không phải đứng đợi đến hết timeout khi callback báo lỗi.
-7. **`try-with-resources`:** sau khi đã xử lý thành công hoặc xảy ra lỗi/timeout, stream được đóng. Phần in `STREAM_CLOSED=true` chỉ chạy ở đường thành công sau khi thoát khối `try`.
+1. **`@Name("demo.TaskCompleted")`:** sets the JFR event identifier name. `@Label` is a display label; the callback filters by **type name** `demo.TaskCompleted`.
+2. **`stream.enable(TaskCompleted.class)`:** enables this event before streaming. `withThreshold(Duration.ZERO)` allows even ultra-short events so the example can be recorded.
+3. **`stream.onEvent(...)`:** registers the handler in advance. The callback extracts the `taskId` and `items` fields from `RecordedEvent`.
+4. **`stream.startAsync()`:** returns while stream processing occurs asynchronously. The next lines emit the event via `event.commit()`.
+5. **`signal.await(10, TimeUnit.SECONDS)`:** keeps the main thread **from leaving the `try` scope** until the callback signals completion. This prevents closing the stream prematurely.
+6. **`stream.onError(...)`:** records consumer errors into `failure` and wakes up the waiting thread so it does not sit until timeout when a callback fails.
+7. **`try-with-resources`:** after succeeding or hitting an error/timeout, the stream is closed. Printing `STREAM_CLOSED=true` runs only on the success path after exiting the `try` block.
 
-**Ý nghĩa quan trọng của latch:** `CountDownLatch(1)` chỉ chứng minh **một callback tương ứng đã chạy**. Nếu stream ghi nhiều event và ứng dụng muốn xử lý *toàn bộ*, cần một giao thức hoàn tất khác (biết số lượng, sentinel event, đồng bộ producer/consumer hoặc lifecycle được quản lý), không suy luận “đã nhận một event” nghĩa là “không còn event nào chưa xử lý”.
+**Important meaning of the latch:** `CountDownLatch(1)` only proves **one matching callback ran**. If a stream records multiple events and the application needs to process *all* of them, a different completion protocol is needed (known count, sentinel event, producer/consumer synchronization, or managed lifecycle); never infer “received one event” means “no unprocessed events remain”.
 
-## 5. Vì sao `Thread.sleep(...)` không phải giải pháp chính?
+## 5. Why `Thread.sleep(...)` Is Not a Primary Solution
 
-Một cách vá thường gặp:
+A common workaround:
 
 ```java
 stream.startAsync();
 produceEvents();
-Thread.sleep(1000); // Chỉ đoán rằng 1 giây là đủ.
+Thread.sleep(1000); // Merely guessing 1 second is enough.
 ```
 
-Đây là đoạn minh họa trong phương thức có `produceEvents()` được định nghĩa. Nó có thể “hoạt động” trong một lần thử nhưng **không ràng buộc** việc callback hoàn tất. Thời gian xử lý JFR có thể thay đổi theo tải, cơ chế buffering, CPU, GC, môi trường CI và hệ điều hành.
+This is an illustrative snippet inside a method where `produceEvents()` is defined. It might “work” in one trial yet **does not guarantee** callbacks finished. JFR processing time can vary with load, buffering, CPU, GC, CI environment, and OS.
 
-Nếu sleep quá ngắn, test chập chờn. Nếu sleep rất dài, chương trình chậm không cần thiết. Khi có lỗi ở consumer, sleep cũng không tự báo rằng sự kiện đã không được xử lý.
+If the sleep is too short, tests flake. If the sleep is very long, the program is needlessly slow. When the consumer hits an error, `sleep` also fails to report that events were not processed.
 
-**Lựa chọn nên ưu tiên:**
+**Preferred alternatives:**
 
-- Biết chính xác event đang chờ: `CountDownLatch` hoặc `CompletableFuture` hoàn tất khi callback nhận event.
-- Chờ nhiều công việc: cơ chế đồng bộ theo số lượng hoặc trạng thái producer/consumer rõ ràng.
-- Dịch vụ sống lâu: gắn `RecordingStream` với lifecycle của dịch vụ và tín hiệu shutdown.
-- Cần đọc recording sau một khoảng thời gian: thiết kế rõ lúc bắt đầu, lúc dừng, phần xác nhận dữ liệu và nơi lưu, không xem sleep là bằng chứng event đã tới callback.
+- Known exact event awaited: `CountDownLatch` or `CompletableFuture` completed when the callback receives the event.
+- Waiting for multiple items: synchronization by count or explicit producer/consumer state.
+- Long-lived service: tie `RecordingStream` to service lifecycle and shutdown signals.
+- Reading a recording after a period: explicitly design start time, stop time, data verification, and storage location, rather than treating sleep as proof events reached callbacks.
 
-Có thể dùng `Thread.sleep` để **mô phỏng workload hoặc tạo khoảng thời gian thử nghiệm**, nhưng nó không thay thế tín hiệu “công việc đã hoàn thành”.
+`Thread.sleep` can be used to **simulate workload or create an observation interval**, but it does not replace a “work completed” signal.
 
-## 6. Phân biệt `awaitTermination()` với việc chờ **một event**
+## 6. Distinguishing `awaitTermination()` from Waiting for **an Event**
 
-`RecordingStream`/`EventStream` có các phương thức:
+`RecordingStream`/`EventStream` provides these methods:
 
 ```java
 stream.awaitTermination();
 stream.awaitTermination(java.time.Duration.ofSeconds(10));
 ```
 
-Đây là các lệnh minh họa trong phương thức có `stream` phù hợp. Ý nghĩa: **chờ stream kết thúc**, không phải “chờ event tiếp theo” hoặc “chờ callback cụ thể”. Nếu stream đang chạy liên tục, đợi termination có thể tiếp tục chờ rất lâu mà event mục tiêu đã được xử lý từ trước.
+These are illustrative calls inside a method with a suitable `stream`. Meaning: **wait for the stream to end**, not “wait for the next event” or “wait for a specific callback”. If the stream runs continuously, awaiting termination can keep waiting indefinitely even though the target event was already processed long ago.
 
-| Muốn chờ điều gì? | Công cụ thích hợp | Không nên nhầm với |
+| What Do You Want to Wait For? | Appropriate Tool | Do Not Confuse With |
 | --- | --- | --- |
-| Callback nhận event `demo.TaskCompleted` | `CountDownLatch` được callback `countDown()` | `awaitTermination()` |
-| Kết quả bất đồng bộ có dữ liệu hoặc lỗi | `CompletableFuture` hoàn tất bởi callback | `Thread.sleep(...)` |
-| Toàn bộ stream đã kết thúc | `awaitTermination(...)` trong thiết kế có logic dừng | “Event đã đến” |
-| Dừng và giải phóng tài nguyên | `close()` qua `try-with-resources`/`finally` | “Đóng thì mọi event chưa đọc chắc chắn đã xử lý xong” |
+| Callback receiving `demo.TaskCompleted` | `CountDownLatch` counted down by callback | `awaitTermination()` |
+| Async result with data or error | `CompletableFuture` completed by callback | `Thread.sleep(...)` |
+| Entire stream having terminated | `awaitTermination(...)` in a design with stop logic | “Event arrived” |
+| Stopping and releasing resources | `close()` via `try-with-resources`/`finally` | “Closing guarantees unread events finished processing” |
 
-Dạng `awaitTermination(Duration)` là overload chờ có giới hạn, nhưng **không trả về Boolean xác nhận một event cụ thể**. Vì vậy đừng thay `signal.await(...)` trong ví dụ bằng `stream.awaitTermination(Duration.ofSeconds(10))` rồi suy luận rằng kết quả `observed` chắc chắn có dữ liệu.
+The `awaitTermination(Duration)` form is a bounded wait overload, yet **does not return a Boolean confirming a specific event**. So do not replace `signal.await(...)` in the example with `stream.awaitTermination(Duration.ofSeconds(10))` and infer `observed` definitely has data.
 
-Khi muốn tiêu thụ sự kiện liên tục tới khi có yêu cầu dừng, một cách hợp lý là thiết kế đường dừng rõ ràng, sau đó đợi termination trong giới hạn phù hợp. Điều này khác với trường hợp one-shot chỉ cần một callback.
+When you want to consume events continuously until a stop request arrives, a sensible approach is designing a clear stop path and then awaiting termination within a suitable bound. That differs from the one-shot case needing just one callback.
 
-## 7. Dịch vụ chạy lâu: quản lý stream theo vòng đời ứng dụng
+## 7. Long-Running Services: Managing the Stream with Application Lifecycle
 
-Trong server, service hoặc tiến trình chạy nền, thường **không có một số lượng event cố định** để chờ. Mục tiêu là bắt sự kiện trong suốt thời gian dịch vụ hoạt động, rồi dừng có kiểm soát.
+In servers, services, or background daemons, there is usually **no fixed count of events** to wait for. The goal is capturing events throughout the service's uptime and then stopping in a controlled way.
 
-Mẫu cấu trúc có thể là:
+A structural pattern could be:
 
 ```java
-// Đoạn minh họa bên trong một phương thức quản lý lifecycle.
-// shutdownSignal là CountDownLatch được tạo/điều khiển bởi ứng dụng.
-// handleEvent là callback xử lý đã được định nghĩa.
+// Illustrative snippet inside a lifecycle-management method.
+// shutdownSignal is a CountDownLatch created/controlled by the application.
+// handleEvent is an already-defined processing callback.
 
 try (RecordingStream stream = new RecordingStream()) {
     stream.enable("jdk.JavaMonitorEnter")
@@ -251,52 +251,52 @@ try (RecordingStream stream = new RecordingStream()) {
 
     stream.startAsync();
 
-    // Service không thoát khỏi try ngay sau startAsync().
+    // Service does not exit try immediately after startAsync().
     shutdownSignal.await();
-} // Stream được đóng khi ứng dụng thực sự nhận yêu cầu dừng.
+} // Stream is closed when the application actually receives a stop request.
 ```
 
-Đây là **mẫu tích hợp**, không chạy độc lập: `shutdownSignal` và `handleEvent` phải được định nghĩa bởi hệ thống sở hữu service. Latch này là **tín hiệu shutdown từ application lifecycle**, không phải tín hiệu chờ sự kiện đầu tiên.
+This is an **integration pattern**, not standalone runnable code: `shutdownSignal` and `handleEvent` must be defined by the system owning the service. This latch is a **shutdown signal from the application lifecycle**, not a signal waiting for the first event.
 
-Một thiết kế đầy đủ cần quy định:
+A complete design should specify:
 
-1. **Ai sở hữu stream?** Thành phần nào tạo và chịu trách nhiệm đóng?
-2. **Khi nào bắt đầu?** Thường sau khi cấu hình event và callback, trước khoảng workload cần quan sát.
-3. **Khi nào dừng?** Khi service shutdown, tác vụ hoàn tất hoặc lệnh quản trị yêu cầu dừng.
-4. **Lỗi được xử lý ở đâu?** Đăng ký `onError(...)`, đưa thông tin chẩn đoán vào logging phù hợp và phát tín hiệu nếu consumer không thể tiếp tục.
-5. **Dữ liệu có cần giữ lại?** Khi cần lưu phân tích dài hạn, lựa chọn cơ chế recording/dump JFR thích hợp; callback realtime không tự thay thế chiến lược lưu trữ.
-6. **Tài nguyên được giải phóng thế nào?** Đóng stream trong đường shutdown bình thường, kể cả khi luồng chính bị gián đoạn hoặc tác vụ khác ném lỗi.
+1. **Who owns the stream?** Which component creates it and is responsible for closing it?
+2. **When does it start?** Typically after configuring events and callbacks, before the workload window to observe.
+3. **When does it stop?** On service shutdown, task completion, or administrative stop command.
+4. **Where are errors handled?** Register `onError(...)`, route diagnostics to appropriate logging, and signal if the consumer cannot continue.
+5. **Does data need to be retained?** When long-term analysis storage is needed, choose an appropriate JFR recording/dump mechanism; real-time callbacks do not replace a storage strategy.
+6. **How are resources released?** Close the stream on the normal shutdown path, even if the main thread is interrupted or another task throws an error.
 
-**Lưu ý:** Khi JVM bị kill đột ngột, tiến trình crash hoặc container bị cưỡng bức dừng, không thể hứa mọi event buffered đều được giao cho callback trước khi kết thúc. Vì vậy với dữ liệu chẩn đoán quan trọng, cần thiết kế shutdown/retention phù hợp và không coi streaming là một hàng đợi thông điệp bền vững có bảo đảm delivery tuyệt đối.
+**Note:** When the JVM is killed abruptly, a process crashes, or a container is force-stopped, there is no promise every buffered event was delivered to callbacks before exit. Therefore, for critical diagnostic data, design appropriate shutdown/retention and do not treat streaming as a durable message queue with absolute delivery guarantees.
 
-## 8. `start()` và `startAsync()` khác nhau ở đâu?
+## 8. Where Do `start()` and `startAsync()` Differ?
 
-| Tiêu chí | `start()` | `startAsync()` |
+| Criterion | `start()` | `startAsync()` |
 | --- | --- | --- |
-| Lời gọi có chờ vòng đời xử lý stream? | Có, chặn luồng gọi cho tới khi stream kết thúc | Không, trả về sớm |
-| Callback chạy như thế nào? | Xử lý event trong quá trình streaming được khởi động đồng bộ | Xử lý event trên luồng khác |
-| Luồng gọi tiếp tục làm công việc khác ngay sau start? | Không, trừ khi có luồng khác quản lý dừng | Có |
-| Khi nào phù hợp? | Một chương trình/worker chuyên dùng để tiêu thụ stream | Ứng dụng vừa chạy nghiệp vụ vừa muốn quan sát JFR |
-| Phải có đường dừng và đóng stream? | Có | Có |
-| Lời gọi trả về có chứng minh event mục tiêu đã nhận? | Không thể suy luận số lượng event tùy ý từ việc kết thúc | Không |
+| Does the call wait for stream processing lifecycle? | Yes, blocks calling thread until stream ends | No, returns early |
+| How do callbacks run? | Processes events inside synchronously started streaming | Processes events on another thread |
+| Calling thread continues other work right after start? | No, unless another thread manages stopping | Yes |
+| When appropriate? | A dedicated program/worker consuming the stream | App runs business logic while observing JFR |
+| Must have a stop path and close stream? | Yes | Yes |
+| Does the call returning prove target events were received? | Cannot arbitrarily infer event counts from termination | No |
 
-Có thể dùng `start()` trong một luồng chuyên dụng khi muốn tiêu thụ liên tục; hoặc dùng `startAsync()` và tự đồng bộ với phần còn lại của ứng dụng. **Không có lựa chọn nào tự động biến việc tiêu thụ event thành xử lý “đúng đủ và bền vững”**.
+You can use `start()` on a dedicated thread when continuous consumption is desired; or use `startAsync()` and synchronize explicitly with the rest of the application. **Neither choice automatically turns event consumption into “exact, complete, durable” processing.**
 
-Trong các ứng dụng có framework quản lý thread pool, scheduler hoặc lifecycle, nên tích hợp việc mở/đóng stream vào thành phần phù hợp thay vì đặt một vòng chờ tùy ý trong HTTP request handler hoặc giao diện người dùng.
+In applications with frameworks managing thread pools, schedulers, or lifecycles, integrate opening/closing the stream into the proper component instead of placing an arbitrary wait loop inside an HTTP request handler or UI.
 
-## 9. Race condition thường gặp
+## 9. Common Race Conditions
 
-### 9.1. Callback được đăng ký sau khi start
+### 9.1. Callback Registered After Starting
 
 ```java
-// Không nên bố trí như sau:
+// Do not arrange like this:
 stream.startAsync();
 stream.onEvent("demo.TaskCompleted", event -> process(event));
 ```
 
-Đây là đoạn minh họa, `process` chưa được định nghĩa. Event có thể phát sinh trước khi callback được đăng ký hoặc trước khi cấu hình hoàn tất, nên giai đoạn đầu bị bỏ lỡ. **Cấu hình và đăng ký callback trước khi khởi động stream.**
+This is an illustrative snippet where `process` is undefined. Events can occur before the callback is registered or before configuration completes, causing the initial phase to be missed. **Configure and register callbacks before starting the stream.**
 
-### 9.2. Đọc kết quả ngay sau `startAsync()`
+### 9.2. Reading the Result Immediately After `startAsync()`
 
 ```java
 AtomicReference<String> latest = new AtomicReference<>();
@@ -305,12 +305,12 @@ stream.onEvent("demo.TaskCompleted", event ->
         latest.set(event.getString("taskId")));
 stream.startAsync();
 
-System.out.println(latest.get()); // Có thể vẫn là null.
+System.out.println(latest.get()); // May still be null.
 ```
 
-Dữ liệu `null` trong ví dụ không nhất thiết chứng minh stream lỗi; đơn giản callback có thể chưa chạy. Hãy chờ tín hiệu cập nhật nếu ứng dụng cần kết quả đó để ra quyết định.
+Seeing `null` in the example does not necessarily prove the stream failed; the callback may simply not have run yet. Wait for an update signal if the application needs that result to make decisions.
 
-### 9.3. Khởi động và đóng trong cùng một hàm rất ngắn
+### 9.3. Starting and Closing in the Same Very Short Method
 
 ```java
 static void badLifecycle() {
@@ -320,28 +320,28 @@ static void badLifecycle() {
 }
 ```
 
-Phương thức này **hợp lệ về cú pháp** khi ở lớp đã import `RecordingStream`, nhưng việc đóng diễn ra ngay sau `startAsync()`. Nếu mong xử lý event về sau, vòng đời này không đáp ứng mục đích.
+This method is **syntactically valid** inside a class importing `RecordingStream`, yet closing happens right after `startAsync()`. If you expect to process events afterward, this lifecycle fails that goal.
 
-### 9.4. Không xử lý lỗi trong callback
+### 9.4. Not Handling Errors in Callbacks
 
-Nếu callback có thể ném ngoại lệ, không nên im lặng để luồng chính tiếp tục như thể mọi dữ liệu đã được xử lý. Hãy:
+If a callback can throw an exception, do not silently let the main thread proceed as if all data were processed. Instead:
 
-- Đăng ký `onError(...)` để biết vấn đề trong xử lý stream.
-- Với thao tác nghiệp vụ quan trọng, xử lý ngoại lệ ở phạm vi callback và chuyển trạng thái lỗi sang luồng chờ bằng cơ chế thread-safe.
-- Không để callback chờ vô hạn vào chính luồng đang phụ trách đọc event, vì có thể làm stream bị nghẽn.
-- Hạn chế làm công việc nặng hoặc thao tác chặn trong callback; nếu cần, bàn giao dữ liệu sang queue/executor có giới hạn và theo dõi độ trễ xử lý ở tầng đó.
+- Register `onError(...)` to detect issues in stream processing.
+- For important business operations, handle exceptions within the callback's scope and propagate error state to waiting threads via a thread-safe mechanism.
+- Do not let a callback wait forever on the very thread responsible for reading events, as that can stall the stream.
+- Limit heavy work or blocking operations inside callbacks; if needed, hand off data to a bounded queue/executor and monitor processing latency at that layer.
 
-Trong `Main.java` đã kiểm thử, `onError` cập nhật `AtomicReference<Throwable>` và đánh thức latch. Lỗi vì thế được báo tới luồng chính thay vì biến thành timeout khó phân tích.
+In the verified `Main.java`, `onError` updates `AtomicReference<Throwable>` and wakes the latch. Errors are thus reported to the main thread instead of turning into hard-to-diagnose timeouts.
 
-### 9.5. Coi `close()` là cách “chờ mọi thứ xong”
+### 9.5. Treating `close()` as a Way to “Wait for Everything to Finish”
 
-`close()` chủ yếu phục vụ **chấm dứt stream và giải phóng tài nguyên**. Không sử dụng việc vừa gọi `close()` như bằng chứng mọi event còn đang chờ đã đi qua callback. Thiết kế cần phân biệt tín hiệu hoàn thành của workload, tín hiệu callback đã xử lý và thời điểm dừng recording/stream.
+`close()` primarily serves to **terminate the stream and release resources**. Do not treat having just called `close()` as proof that every pending event passed through callbacks. Designs must distinguish the workload's completion signal, the callback-processed signal, and the stream/recording stop instant.
 
-Nếu yêu cầu lưu **toàn bộ recording** để phân tích offline, cân nhắc API ghi/dump JFR và chính sách retention thích hợp; không thay yêu cầu lưu dữ liệu bằng giả định rằng mọi callback realtime chắc chắn đã chạy.
+If saving the **entire recording** for offline analysis is required, consider JFR recording/dump APIs and appropriate retention policies; do not substitute data-retention requirements with an assumption that every real-time callback definitely ran.
 
-## 10. Timeout, gián đoạn và cleanup
+## 10. Timeouts, Interruption, and Cleanup
 
-Trong ví dụ:
+In the example:
 
 ```java
 if (!signal.await(10, TimeUnit.SECONDS)) {
@@ -349,56 +349,56 @@ if (!signal.await(10, TimeUnit.SECONDS)) {
 }
 ```
 
-`await` trả `false` nếu hết timeout và latch chưa về 0. Đây là cơ chế chờ có **giới hạn** để một lỗi stream không làm ứng dụng bị treo vô hạn. Trong ứng dụng thực tế, thời gian chờ cần tính theo tải, độ trễ tiêu thụ và yêu cầu nghiệp vụ; không lấy 10 giây làm chuẩn chung.
+`await` returns `false` if the timeout expires before the latch reaches 0. This is a **bounded** wait mechanism so a stream failure does not hang the application indefinitely. In real applications, timeout duration should be sized based on load, consumption latency, and business requirements; do not treat 10 seconds as a universal standard.
 
-Nếu thread đang chờ bị **interrupt**, `CountDownLatch.await(...)` ném `InterruptedException`. Với `try-with-resources`, stream vẫn được đóng trên đường thoát do exception. Khi viết API không thể truyền `InterruptedException` ra ngoài, thường cần phục hồi cờ interrupt bằng `Thread.currentThread().interrupt()` nếu bắt ngoại lệ, rồi xử lý dừng phù hợp.
+If the waiting thread is **interrupted**, `CountDownLatch.await(...)` throws `InterruptedException`. With `try-with-resources`, the stream is still closed along the exceptional exit path. When writing APIs that cannot propagate `InterruptedException`, you usually need to restore the interrupt flag with `Thread.currentThread().interrupt()` when catching the exception, then handle stopping appropriately.
 
-**Phân biệt hai vấn đề:**
+**Distinguish these situations:**
 
-- **Timeout xử lý event:** callback chưa xác nhận event trong khoảng cho phép.
-- **Lỗi của consumer:** callback/stream báo lỗi; cần báo nguyên nhân riêng, không giả định nó chỉ là chậm.
-- **Shutdown chủ động:** ứng dụng yêu cầu dừng; phải đóng stream theo lifecycle đã định.
-- **Crash/cưỡng bức dừng:** không thể đảm bảo cơ hội xử lý tiếp hoặc cleanup bình thường.
+- **Event-processing timeout:** callback did not confirm the event within the allowed window.
+- **Consumer error:** callback/stream reported an error; report the specific cause rather than assuming it was merely slow.
+- **Intentional shutdown:** application requested stopping; close the stream per the defined lifecycle.
+- **Crash/forced termination:** cannot guarantee opportunity for further processing or normal cleanup.
 
-Đừng thiết kế vòng `while (...)` bận kiểm tra biến Boolean không có đồng bộ. Dùng `CountDownLatch`, `CompletableFuture` hoặc primitive đồng bộ thích hợp để vừa tránh race condition vừa không lãng phí CPU.
+Do not write a busy-wait `while (...)` loop checking an unsynchronized Boolean variable. Use `CountDownLatch`, `CompletableFuture`, or proper synchronization primitives to avoid both race conditions and wasted CPU.
 
-## 11. Kiểm thử vòng đời bất đồng bộ
+## 11. Testing Asynchronous Lifecycle
 
-Khi viết unit/integration test cho `RecordingStream`, xác nhận ít nhất:
+When writing unit/integration tests for `RecordingStream`, verify at least:
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to Verify |
 | --- | --- |
-| Stream được bật và callback đăng ký trước `startAsync()` | Event type và handler được cấu hình đúng |
-| Event mục tiêu được commit | Callback nhận được event **trong thời hạn test** |
-| Callback nhận dữ liệu | Các trường lấy từ `RecordedEvent` đúng, không chỉ kiểm tra “đã có callback” |
-| Đường thành công | Chỉ đánh dấu hoàn tất **sau** tín hiệu callback |
-| Đường timeout | Test thất bại rõ, không in “success” giả |
-| Stream báo lỗi | Lỗi được chuyển tới luồng chờ; không lặng lẽ mất |
-| Exception/interrupt xảy ra | Stream vẫn được đóng trên đường thoát |
-| Ứng dụng dừng bình thường | Có tín hiệu dừng, stream được close |
-| Nhiều event liên tiếp | Không suy luận một latch đếm 1 là đã xử lý toàn bộ |
+| Stream enabled and callbacks registered before `startAsync()` | Event types and handlers are configured properly |
+| Target event committed | Callback receives the event **within the test deadline** |
+| Callback receives data | Fields read from `RecordedEvent` are accurate, not merely checking “a callback ran” |
+| Success path | Mark completion **only after** callback signal |
+| Timeout path | Test fails explicitly; do not print fake “success” |
+| Stream reports error | Error is forwarded to waiting thread; not silently lost |
+| Exception/interrupt occurs | Stream is still closed on exit path |
+| Application stops normally | Stop signal exists, stream is closed |
+| Multiple consecutive events | Do not infer a latch of count 1 processed everything |
 
-Với test cần nhận event của một loại cụ thể, tự định nghĩa custom event như `demo.TaskCompleted` giúp điều kiện kiểm thử có ý nghĩa hơn việc mong JVM nhất định tạo `jdk.GarbageCollection` hay `jdk.CPULoad` trong một khoảng thời gian rất ngắn.
+For tests needing to receive events of a specific type, defining a custom event like `demo.TaskCompleted` makes test conditions more meaningful than hoping the JVM happens to emit `jdk.GarbageCollection` or `jdk.CPULoad` within a very short interval.
 
-**Không nên assert thời điểm chính xác callback chạy**, vì scheduling và JFR buffering làm thời gian giao event biến thiên. Thay vào đó xác nhận **eventually received within a reasonable bound**, và luôn giải phóng stream ở cuối test.
+**Do not assert the exact instant a callback runs**, because scheduling and JFR buffering make event delivery timing variable. Instead verify **eventually received within a reasonable bound**, and always release the stream at the end of the test.
 
-## 12. Checklist thực hành
+## 12. Practice Checklist
 
-Trước khi triển khai `RecordingStream.startAsync()`:
+Before deploying `RecordingStream.startAsync()`:
 
-1. **Tôi có đăng ký `onEvent` và `onError` trước khi start không?**
-2. **Có ai giữ tham chiếu stream và sở hữu trách nhiệm `close()` không?**
-3. **Nếu là tác vụ ngắn, luồng chính chờ callback bằng gì?** Có timeout và phân biệt lỗi không?
-4. **Nếu là service sống lâu, tín hiệu shutdown và cleanup được quản lý ở đâu?**
-5. **Tôi có nhầm `Event.commit()` với callback đã chạy không?**
-6. **Tôi có nhầm `awaitTermination()` với “đã nhận event” không?**
-7. **Tôi có đang dựa vào `Thread.sleep` hoặc giả định daemon thread để quyết định kết thúc không?**
-8. **Nếu cần xử lý mọi event, giao thức hoàn tất có mạnh hơn một latch đếm 1 không?**
-9. **Nếu JVM bị dừng đột ngột, hệ thống có chấp nhận mất event streaming chưa xử lý không?**
+1. **Did I register `onEvent` and `onError` before starting?**
+2. **Does something hold the stream reference and own responsibility for `close()`?**
+3. **For short tasks, how does the main thread wait for callbacks?** Is there a timeout and error distinction?
+4. **For long-lived services, where are shutdown signals and cleanup managed?**
+5. **Am I confusing `Event.commit()` with callbacks having already run?**
+6. **Am I confusing `awaitTermination()` with “event received”?**
+7. **Am I relying on `Thread.sleep` or daemon-thread assumptions to decide termination?**
+8. **If all events must be processed, is the completion protocol stronger than a count-1 latch?**
+9. **If the JVM stops abruptly, can the system tolerate losing unprocessed streaming events?**
 
-**Ghi nhớ:** `startAsync()` giúp ứng dụng tiếp tục công việc mà không bị chặn bởi quá trình đọc JFR, nhưng **không bảo đảm callback đã chạy trước khi phần mã hiện tại kết thúc**. Hãy thiết kế vòng đời stream một cách tường minh: cấu hình trước khi start, chờ đúng tín hiệu hoàn tất khi cần, xử lý lỗi và timeout, rồi đóng stream tại điểm hợp lý. Mã bất đồng bộ đúng không dựa vào việc “ngủ đủ lâu” hay việc JVM có tình cờ còn sống.
+**Takeaway:** `startAsync()` lets the application continue work without being blocked by JFR reading, yet **does not guarantee callbacks ran before the current code finishes**. Design stream lifecycles explicitly: configure before starting, wait for proper completion signals when needed, handle errors and timeouts, and close the stream at the right point. Correct asynchronous code does not rely on “sleeping long enough” or the JVM happening to stay alive.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [JEP 349 — JFR Event Streaming (Java 14)](https://openjdk.org/jeps/349).
 - [Java SE API — RecordingStream](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html).

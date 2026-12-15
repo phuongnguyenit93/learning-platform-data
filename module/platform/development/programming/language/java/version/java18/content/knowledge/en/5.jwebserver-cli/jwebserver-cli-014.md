@@ -1,32 +1,32 @@
-# Phương thức HTTP không hỗ trợ: kiểm chứng 405 hoặc 501 theo lớp xử lý của máy chủ
+# Unsupported HTTP Methods: Verifying 405 or 501 by Server Handler Layer
 
-## 1. Giới hạn method của Simple Web Server
+## 1. Method Limitations of Simple Web Server
 
-Từ **Java 18**, JDK cung cấp **Simple Web Server** qua lệnh `jwebserver` để phục vụ tệp tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Công cụ vẫn có trong các JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides **Simple Web Server** via the `jwebserver` command to serve static files during development, testing, and debugging. The tool remains present in modern JDKs, including JDK 27.
 
-Simple Web Server chỉ phục vụ hai HTTP method:
+Simple Web Server only serves two HTTP methods:
 
-- **GET:** lấy nội dung tài nguyên tĩnh.
-- **HEAD:** lấy status và response headers tương ứng, không nhận response body.
+- **GET:** retrieve the content of a static resource.
+- **HEAD:** retrieve the corresponding status and response headers, without receiving a response body.
 
-Các method khác như POST, PUT, DELETE, OPTIONS hoặc một method mở rộng không được dùng để ghi, sửa, xóa hay xử lý nghiệp vụ trên tài nguyên. Khi nhận method ngoài phạm vi hỗ trợ, server có thể trả **405 Method Not Allowed** hoặc **501 Not Implemented**, tùy lớp xử lý nhận request.
+Other methods such as POST, PUT, DELETE, OPTIONS, or an extension method cannot be used to write, modify, delete, or run business logic on resources. When receiving a method outside the supported scope, the server may return **405 Method Not Allowed** or **501 Not Implemented**, depending on which handler layer receives the request.
 
-Điểm cần nhớ là hai status này không đồng nghĩa:
+The key point to remember is that these two statuses are not synonymous:
 
-- `405` nói rằng method được máy chủ nhận biết nhưng không được phép trên tài nguyên đang yêu cầu.
-- `501` nói rằng máy chủ không nhận biết hoặc không triển khai chức năng cần thiết cho method đó.
+- `405` means the method is recognized by the server, but is not allowed on the requested resource.
+- `501` means the server does not recognize or has not implemented the functionality required for that method.
 
-Tài liệu lệnh `jwebserver` nêu rõ các request ngoài GET/HEAD nhận 501 hoặc 405. Trong khi đó, hợp đồng API của `SimpleFileServer.createFileHandler` quy định file handler trả 405 cho mọi method ngoài GET/HEAD. Phần sau sẽ tách hai lớp này và chỉ cách kiểm tra trên JDK đang chạy.
+The `jwebserver` command documentation states explicitly that requests other than GET/HEAD receive 501 or 405. Meanwhile, the API contract of `SimpleFileServer.createFileHandler` specifies that the file handler returns 405 for any method other than GET/HEAD. The following sections separate these two layers and show how to verify them on the running JDK.
 
-> **Phạm vi:** Simple Web Server chỉ phục vụ tệp tĩnh qua HTTP/1.1. Công cụ không cung cấp HTTPS, HTTP/2, xác thực người dùng hay xử lý nghiệp vụ web động; phù hợp cho phát triển, thử nghiệm và gỡ lỗi, không dùng làm máy chủ production.
+> **Scope:** Simple Web Server only serves static files over HTTP/1.1. The tool does not provide HTTPS, HTTP/2, user authentication, or dynamic web business logic processing; it is suitable for development, testing, and debugging, not as a production server.
 
-## 2. Phân biệt 405 và 501 theo HTTP
+## 2. Distinguishing 405 and 501 According to HTTP
 
 ### 2.1. 405 Method Not Allowed
 
-HTTP status `405 Method Not Allowed` cho biết method xuất hiện trong request line được origin server nhận biết, nhưng target resource không hỗ trợ method đó.
+HTTP status `405 Method Not Allowed` indicates that the method in the request line is recognized by the origin server, but the target resource does not support that method.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -34,83 +34,83 @@ Allow: GET, HEAD
 Content-Length: 0
 ```
 
-Header quan trọng là `Allow`. Theo RFC 9110, server **MUST** gửi `Allow` trong response 405 để liệt kê những method hiện được tài nguyên cho phép.
+An important header is `Allow`. Per RFC 9110, the server **MUST** send `Allow` in a 405 response to list the methods currently permitted by the resource.
 
-Với file handler mặc định của Simple Web Server, danh sách được hỗ trợ là GET và HEAD. Vì vậy, nếu nhận 405, hãy kiểm tra header `Allow` để xác nhận những method mà handler quảng bá.
+With Simple Web Server's default file handler, the supported list is GET and HEAD. Therefore, if you receive 405, check the `Allow` header to confirm which methods the handler advertises.
 
 ### 2.2. 501 Not Implemented
 
-HTTP status `501 Not Implemented` cho biết server không hỗ trợ chức năng cần thiết để hoàn thành request. Đây là phản hồi phù hợp khi server không nhận biết method hoặc không có khả năng hỗ trợ method đó trên bất kỳ tài nguyên nào.
+HTTP status `501 Not Implemented` indicates that the server does not support the functionality required to fulfill the request. This is the appropriate response when the server does not recognize the method or lacks the capability to support it for any resource.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 501 Not Implemented
 Content-Length: 0
 ```
 
-Khác với 405, RFC 9110 không yêu cầu 501 phải có header `Allow`. Server có thể gửi body giải thích, nhưng client không nên dựa vào nội dung body để phân loại status.
+Unlike 405, RFC 9110 does not require 501 to include an `Allow` header. The server may send an explanatory body, but clients should not rely on the body content to classify the status.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison table
 
-| Tiêu chí | 405 Method Not Allowed | 501 Not Implemented |
+| Criterion | 405 Method Not Allowed | 501 Not Implemented |
 | --- | --- | --- |
-| Ý nghĩa | Method được nhận biết nhưng không được target resource cho phép. | Server không nhận biết hoặc không triển khai chức năng của method. |
-| Lớp xử lý thường liên quan | Handler đã nhận request và từ chối method cho tài nguyên. | Server hoặc lớp xử lý không có implementation cho method. |
-| Header Allow | Bắt buộc theo RFC 9110. | Không bắt buộc. |
-| Với SimpleFileServer API | File handler trả 405 cho method ngoài GET/HEAD. | Không phải status được hợp đồng createFileHandler mô tả cho trường hợp này. |
-| Với lệnh jwebserver | Có thể xuất hiện. | Có thể xuất hiện. |
+| Meaning | Method is recognized, but not allowed by the target resource. | Server does not recognize or does not implement the method's functionality. |
+| Typically involved layer | Handler received the request and rejected the method for the resource. | Server or handling layer has no implementation for the method. |
+| Allow header | Mandatory per RFC 9110. | Not mandatory. |
+| With SimpleFileServer API | File handler returns 405 for methods other than GET/HEAD. | Not the status described by `createFileHandler` contract for this case. |
+| With jwebserver command | May appear. | May appear. |
 
-Đừng suy luận rằng 405 luôn có nghĩa tệp không tồn tại hoặc 501 luôn có nghĩa URL sai. Hai status này mô tả khả năng xử lý method; chúng không thay thế status 404 của tài nguyên không tìm thấy.
+Do not infer that 405 always means the file does not exist or that 501 always means the URL is wrong. These two statuses describe method-handling capability; they do not replace the 404 status for a resource not found.
 
-## 3. Vì sao tài liệu CLI ghi cả 405 và 501?
+## 3. Why Does the CLI Documentation Mention Both 405 and 501?
 
-Cần phân biệt **lệnh CLI** và **API file handler**:
+You must distinguish **the CLI command** from **the file handler API**:
 
-1. Lệnh `jwebserver` khởi động một máy chủ mặc định, dùng để phục vụ cây tệp tĩnh. Tài liệu CLI chỉ rõ GET và HEAD được phục vụ; các method khác có thể nhận 501 hoặc 405.
-2. API `SimpleFileServer.createFileHandler(rootDirectory)` tạo một `HttpHandler` phục vụ tệp và directory listing. Hợp đồng API ghi rõ handler chỉ hỗ trợ HEAD/GET và trả 405 cho method khác.
-3. Khi lập trình với `HttpServer`, bạn có thể thêm handler riêng cho method khác rồi chuyển các request còn lại tới file handler. Khi đó ứng dụng của bạn đã mở rộng cách xử lý so với lệnh CLI mặc định.
+1. The `jwebserver` command starts a default server used to serve a static file tree. The CLI docs specify that GET and HEAD are served; other methods may receive 501 or 405.
+2. The `SimpleFileServer.createFileHandler(rootDirectory)` API creates an `HttpHandler` serving files and directory listings. The API contract states that the handler supports only HEAD/GET and returns 405 for other methods.
+3. When programming with `HttpServer`, you can add a custom handler for another method and delegate remaining requests to the file handler. At that point your application extends the behavior beyond the default CLI command.
 
-Theo HTTP semantics, server nên trả 501 nếu method không được nhận biết hoặc không được triển khai; trả 405 nếu method được nhận biết và triển khai ở máy chủ nhưng không được target resource cho phép. Vì vậy, đừng mặc định mọi method ngoài GET/HEAD trên mọi phiên bản JDK đều phải cho cùng một status. Hãy đối chiếu tài liệu của lớp đang dùng và kiểm tra response thực tế.
+Per HTTP semantics, a server should return 501 if the method is unrecognized or unimplemented; it returns 405 if the method is recognized and implemented on the server, yet disallowed by the target resource. Consequently, do not assume every non-GET/HEAD method across every JDK version must yield the exact same status. Cross-check the documentation of the layer in use and inspect the actual response.
 
-### 3.1. Hợp đồng của createFileHandler
+### 3.1. Contract of `createFileHandler`
 
-Tài liệu Java SE 27 mô tả:
+The Java SE 27 documentation describes:
 
-- Handler phục vụ tệp và directory listing.
-- Handler chỉ hỗ trợ method HEAD và GET.
-- Với mọi method khác, handler trả status 405.
+- The handler serves files and directory listings.
+- The handler supports only HEAD and GET methods.
+- For all other methods, the handler returns status 405.
 
-Điều này rất rõ khi bạn tự tạo file handler trong Java. Nếu gọi trực tiếp handler mặc định, kỳ vọng theo hợp đồng API là 405.
+This is crystal clear when you construct a file handler yourself in Java. If invoking the default handler directly, the expectation per the API contract is 405.
 
-### 3.2. Hợp đồng của jwebserver CLI
+### 3.2. Contract of `jwebserver` CLI
 
-Tài liệu lệnh mô tả ở mức công cụ:
+The command documentation describes at the tool level:
 
-- Chỉ các request idempotent HEAD và GET được phục vụ.
-- Request khác nhận 501 hoặc 405.
+- Only idempotent HEAD and GET requests are served.
+- Other requests receive 501 or 405.
 
-Đây là mô tả có chủ ý bao quát kết quả từ lớp xử lý mặc định. Khi quan sát một status cụ thể, hãy ghi lại JDK version, method, response headers và status; không biến một lần thử nghiệm trên một máy thành quy tắc tuyệt đối cho mọi bản JDK.
+This is an intentionally broad description covering results from the default handling layer. When observing a specific status, record the JDK version, method, response headers, and status; do not turn a single test on one machine into an absolute rule for all JDK builds.
 
-## 4. Các method thường dùng nhưng jwebserver không xử lý
+## 4. Commonly Used Methods That `jwebserver` Does Not Handle
 
-| Method | Ý nghĩa HTTP tổng quát | Vì sao không phù hợp với file server mặc định |
+| Method | General HTTP meaning | Why unsuitable for the default file server |
 | --- | --- | --- |
-| GET | Lấy biểu diễn của tài nguyên. | Được hỗ trợ. |
-| HEAD | Như GET nhưng không truyền response body. | Được hỗ trợ. |
-| POST | Gửi nội dung để server xử lý theo tài nguyên. | Không có logic xử lý nghiệp vụ hoặc tạo tài nguyên. |
-| PUT | Tạo hoặc thay thế biểu diễn tại URI đích. | Không có chức năng ghi tệp từ request body. |
-| DELETE | Xóa biểu diễn của tài nguyên. | Không có chức năng xóa tệp. |
-| OPTIONS | Hỏi các tùy chọn giao tiếp của tài nguyên. | CLI mặc định không triển khai OPTIONS/CORS preflight. |
-| TRACE | Kiểm tra vòng lặp thông điệp qua đường đi tới server. | Không nằm trong hai method được file server phục vụ. |
-| CONNECT | Thiết lập tunnel tới server đích. | Không phải chức năng của HTTP static file server. |
-| PATCH | Áp dụng thay đổi một phần lên biểu diễn. | Không có logic cập nhật nội dung tệp. |
+| GET | Retrieve a representation of the resource. | Supported. |
+| HEAD | Same as GET, without transferring response body. | Supported. |
+| POST | Submit content for the server to process per resource. | No business processing or resource creation logic. |
+| PUT | Create or replace the representation at the target URI. | No capability to write files from request body. |
+| DELETE | Delete the representation of the resource. | No file deletion capability. |
+| OPTIONS | Query communication options for the resource. | Default CLI does not implement OPTIONS/CORS preflight. |
+| TRACE | Perform a message loop-back test along the path to the server. | Not among the two methods served by the file server. |
+| CONNECT | Establish a tunnel to the target server. | Not a function of a static HTTP file server. |
+| PATCH | Apply partial modifications to a representation. | No file content update logic. |
 
-HTTP có nhiều method ngoài GET/HEAD. Việc một method được chuẩn hóa hoặc được dùng phổ biến không có nghĩa Simple Web Server phải triển khai method đó. Theo thiết kế, công cụ này tập trung vào việc đọc tài nguyên tĩnh.
+HTTP has many methods besides GET/HEAD. Just because a method is standardized or widely used does not mean Simple Web Server must implement it. By design, this tool focuses on reading static resources.
 
-## 5. Chuẩn bị môi trường kiểm thử
+## 5. Preparing the Test Environment
 
-Tạo document root đơn giản:
+Create a simple document root:
 
 ```text
 demo/
@@ -119,63 +119,63 @@ demo/
     └── sample.txt
 ```
 
-Nội dung `public/index.html`:
+Content of `public/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <title>HTTP method test</title>
 </head>
 <body>
   <h1>Simple Web Server</h1>
-  <p>Kiểm tra method GET, HEAD và method không hỗ trợ.</p>
+  <p>Testing GET, HEAD, and unsupported methods.</p>
 </body>
 </html>
 ```
 
-Nội dung `public/sample.txt`:
+Content of `public/sample.txt`:
 
 ```text
 Static file for HTTP method tests.
 ```
 
-Từ thư mục `demo`, khởi động server:
+From the `demo` directory, start the server:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Đọc startup banner để xác nhận server dùng cổng `8080` và document root đúng thư mục `public`. Giữ terminal này mở để quan sát request log.
+Read the startup banner to confirm the server uses port `8080` and the document root is the `public` directory. Keep this terminal open to observe request logs.
 
-Dùng địa chỉ loopback để các phép thử chỉ kết nối tới máy đang chạy server. Không cần bind wildcard hoặc mở cổng ra mạng LAN cho bài thực hành này.
+Use the loopback address so tests connect only to the machine running the server. There is no need to bind wildcard or expose ports to the LAN for this exercise.
 
-## 6. Xác nhận hai method được hỗ trợ
+## 6. Confirming the Two Supported Methods
 
-Trước khi thử method không hỗ trợ, hãy tạo mốc so sánh bằng GET và HEAD.
+Before testing unsupported methods, establish a baseline using GET and HEAD.
 
-### 6.1. GET trả nội dung tệp
+### 6.1. GET returns file content
 
 ```sh
 curl --http1.1 -i http://127.0.0.1:8080/sample.txt
 ```
 
-Kết quả thành công thường có status `200 OK`, các response headers như `Content-Type`, `Content-Length` và response body chứa nội dung tệp.
+A successful result typically has status `200 OK`, response headers such as `Content-Type` and `Content-Length`, and a response body containing the file content.
 
-### 6.2. HEAD chỉ trả headers
+### 6.2. HEAD returns headers only
 
 ```sh
 curl --http1.1 -I http://127.0.0.1:8080/sample.txt
 ```
 
-Kết quả thường có status `200 OK` và headers tương ứng, nhưng không có response body.
+The result typically has status `200 OK` and matching headers, without a response body.
 
-Hai request này xác nhận server đang chạy và tài nguyên thử nghiệm có thể truy cập qua method được hỗ trợ.
+These two requests confirm the server is running and the test resource is reachable via the supported methods.
 
-## 7. Kiểm tra 405 bằng method đã được nhận biết
+## 7. Testing 405 with Recognized Methods
 
-Dùng POST, PUT hoặc DELETE để gửi request tới cùng tài nguyên:
+Use POST, PUT, or DELETE to send requests to the same resource:
 
 ```sh
 curl --http1.1 -i -X POST --data-binary "name=demo" http://127.0.0.1:8080/sample.txt
@@ -189,109 +189,109 @@ curl --http1.1 -i -X PUT --data-binary "replacement content" http://127.0.0.1:80
 curl --http1.1 -i -X DELETE http://127.0.0.1:8080/sample.txt
 ```
 
-Trong các ví dụ này:
+In these examples:
 
-- `-X` hoặc `--request` đặt method được gửi.
-- `--data-binary` gửi request body cho POST/PUT.
-- `-i` hiển thị response headers cùng body nếu có.
-- `--http1.1` cố định phiên bản giao thức để phép thử phù hợp với phạm vi hỗ trợ của `jwebserver`.
+- `-X` or `--request` sets the method to send.
+- `--data-binary` sends a request body for POST/PUT.
+- `-i` displays response headers along with any body.
+- `--http1.1` pins the protocol version so the test fits `jwebserver`'s supported scope.
 
-Nếu lớp xử lý trả 405, response có dạng:
+If the handling layer returns 405, the response looks like:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
 Allow: HEAD, GET
 ```
 
-Thứ tự các method trong header có thể khác. Điều cần xác minh là header `Allow` có liệt kê những method được phép, thông thường là GET và HEAD.
+The order of methods in the header may vary. What you need to verify is that the `Allow` header lists the permitted methods, normally GET and HEAD.
 
-### 7.1. Đừng nhầm request body với thao tác ghi tệp
+### 7.1. Do not confuse a request body with file writing
 
-Việc gửi `--data-binary` không làm `jwebserver` tự động lưu nội dung vào tệp. Server chỉ nhận request; file handler mặc định không có chức năng upload hoặc thay thế tệp.
+Sending `--data-binary` does not make `jwebserver` automatically save the content to a file. The server merely receives the request; the default file handler has no upload or file replacement capability.
 
-Sau khi thử PUT hoặc DELETE, kiểm tra lại bằng GET nếu muốn xác nhận tệp gốc vẫn được phục vụ như trước. Không sử dụng một file server tĩnh như endpoint upload.
+After trying PUT or DELETE, check again with GET if you want to confirm the original file is still served unchanged. Do not use a static file server as an upload endpoint.
 
-### 7.2. Kiểm tra OPTIONS
+### 7.2. Testing OPTIONS
 
 ```sh
 curl --http1.1 -i -X OPTIONS http://127.0.0.1:8080/sample.txt
 ```
 
-OPTIONS là method hợp lệ trong HTTP và được định nghĩa là method safe, nhưng vẫn nằm ngoài phạm vi GET/HEAD của Simple Web Server. Vì vậy, nó có thể bị từ chối bằng 405 hoặc 501 theo lớp xử lý.
+OPTIONS is a valid HTTP method and is defined as a safe method, yet it still lies outside Simple Web Server's GET/HEAD scope. Therefore, it may be rejected with 405 or 501 depending on the handling layer.
 
-Điều này cũng quan trọng với CORS: trình duyệt có thể gửi request OPTIONS preflight trước một cross-origin request. `jwebserver` mặc định không cung cấp handler CORS hoặc phản hồi preflight cần thiết, nên không thể xem nó như backend CORS hoàn chỉnh.
+This is also important for CORS: browsers may send an OPTIONS preflight request before a cross-origin request. By default, `jwebserver` provides no CORS handler or required preflight response, so it cannot serve as a complete CORS backend.
 
-## 8. Kiểm tra 501 bằng method không được nhận biết
+## 8. Testing 501 with Unrecognized Methods
 
-HTTP cho phép mở rộng method bằng token mới. Để quan sát cách server xử lý một method không quen thuộc, thử một token giả định như `FROB`:
+HTTP allows extending methods with new tokens. To observe how the server handles an unfamiliar method, try a hypothetical token such as `FROB`:
 
 ```sh
 curl --http1.1 -i -X FROB http://127.0.0.1:8080/sample.txt
 ```
 
-Theo HTTP semantics, nếu server không nhận biết hoặc không triển khai method đó, phản hồi phù hợp là:
+Per HTTP semantics, if the server does not recognize or implement that method, the appropriate response is:
 
 ```http
 HTTP/1.1 501 Not Implemented
 ```
 
-Tài liệu CLI của `jwebserver` cho biết method ngoài GET/HEAD có thể nhận 501 hoặc 405. Vì vậy, hãy ghi nhận status thực tế từ JDK đang dùng. Nếu method lạ được một lớp xử lý hoặc proxy trung gian chặn trước, status bạn quan sát được có thể đến từ lớp đó thay vì file handler.
+The `jwebserver` CLI documentation notes that methods outside GET/HEAD may receive 501 or 405. Therefore, record the actual status from your running JDK. If an unknown method is intercepted earlier by a handling layer or intermediate proxy, the status you observe may originate from that layer instead of the file handler.
 
-### 8.1. Xác nhận request đã gửi đúng method
+### 8.1. Confirm the request sent the right method
 
-Dùng verbose của curl:
+Use curl verbose mode:
 
 ```sh
 curl --http1.1 -v -X FROB http://127.0.0.1:8080/sample.txt
 ```
 
-Trong output, tìm request line:
+In the output, look for the request line:
 
 ```http
 > FROB /sample.txt HTTP/1.1
 ```
 
-Điều này xác nhận curl đã gửi method mong muốn. Dòng response bắt đầu bằng `<` cho biết status server trả về.
+This confirms curl sent the intended method. Response lines starting with `<` show the status returned by the server.
 
-Nếu cần kiểm tra kết nối trực tiếp tới loopback, có thể thêm `--noproxy "*"` để tránh cấu hình proxy của máy tác động tới request:
+If you need to ensure a direct connection to loopback, you can add `--noproxy "*"` to prevent machine proxy settings from affecting the request:
 
 ```sh
 curl --noproxy "*" --http1.1 -i -X FROB http://127.0.0.1:8080/sample.txt
 ```
 
-## 9. Đọc header Allow và diễn giải response
+## 9. Reading the `Allow` Header and Interpreting Responses
 
-### 9.1. Allow trong response 405
+### 9.1. `Allow` in a 405 response
 
-Theo RFC 9110, response 405 bắt buộc có header `Allow`. Ví dụ:
+Per RFC 9110, a 405 response must include an `Allow` header. Example:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
 Allow: HEAD, GET
 ```
 
-Đọc header này để biết các method được phép tại tài nguyên. Với file handler mặc định, bạn thường thấy GET và HEAD.
+Read this header to see which methods are permitted at the resource. With the default file handler, you typically see GET and HEAD.
 
-Không nên chỉ nhìn status line rồi bỏ qua headers. `Allow` cung cấp thông tin máy khách có thể dùng để chọn method khác.
+Do not look only at the status line and ignore headers. `Allow` gives clients the information needed to pick another method.
 
-### 9.2. 501 không yêu cầu Allow
+### 9.2. 501 does not require `Allow`
 
-Response 501 nói rằng server không hỗ trợ chức năng cần thiết cho method. RFC không yêu cầu 501 phải có `Allow`. Vì vậy, nếu response 501 không có header này, đó không tự động là lỗi định dạng.
+A 501 response states that the server does not support the functionality needed for the method. The RFC does not require 501 to carry `Allow`. Thus, if a 501 response lacks this header, it is not automatically a formatting bug.
 
-### 9.3. Bảng diễn giải
+### 9.3. Interpretation table
 
-| Quan sát | Diễn giải |
+| Observation | Interpretation |
 | --- | --- |
-| `405` và `Allow: GET, HEAD` | Method bị từ chối tại tài nguyên; header công bố các method được phép. |
-| `405` không có `Allow` | Kiểm tra lại response có đến từ server/handler khác hoặc qua proxy không; RFC yêu cầu Allow trong 405. |
-| `501` | Server hoặc lớp xử lý không nhận biết/triển khai method. |
-| `404` | Tài nguyên không tìm thấy hoặc server không muốn tiết lộ sự tồn tại; đây không phải kết quả kiểm tra method thuần túy. |
-| `403` | Request bị từ chối vì chính sách truy cập; không đồng nghĩa method không được hỗ trợ. |
-| Không nhận được HTTP status | Có thể kết nối, cú pháp request hoặc giao thức gặp lỗi trước khi handler trả response. |
+| `405` and `Allow: GET, HEAD` | Method rejected at the resource; header advertises permitted methods. |
+| `405` without `Allow` | Check whether the response came from another server/handler or proxy; RFC requires Allow in 405. |
+| `501` | Server or handling layer does not recognize/implement the method. |
+| `404` | Resource not found or server does not want to disclose existence; not a pure method-support test result. |
+| `403` | Request denied by access policy; not synonymous with unsupported method. |
+| No HTTP status received | Connection, request syntax, or protocol failed before a handler returned a response. |
 
-## 10. Quan sát request log của jwebserver
+## 10. Observing `jwebserver` Request Logs
 
-Mức log mặc định `info` ghi request line và status. Sau khi gửi GET, HEAD, POST và method lạ, terminal server có thể hiển thị các dòng tương tự:
+The default `info` log level records the request line and status. After sending GET, HEAD, POST, and an unknown method, the server terminal may display lines similar to:
 
 ```text
 127.0.0.1 - - [27/Nov/2026:05:00:00 +0000] "GET /sample.txt HTTP/1.1" 200 -
@@ -300,38 +300,38 @@ Mức log mặc định `info` ghi request line và status. Sau khi gửi GET, H
 127.0.0.1 - - [27/Nov/2026:05:00:03 +0000] "FROB /sample.txt HTTP/1.1" 501 -
 ```
 
-Đây là dữ liệu minh họa; status thật phụ thuộc method và lớp xử lý của JDK.
+This is illustrative data; actual statuses depend on the method and JDK handling layer.
 
-Nếu cần thêm thông tin header, khởi động lại server với:
+If you need header details as well, restart the server with:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o verbose
 ```
 
-Mức `verbose` bổ sung request headers, response headers và đường dẫn tuyệt đối của tài nguyên được yêu cầu. Rà soát log trước khi chia sẻ vì request headers có thể chứa dữ liệu nhạy cảm.
+The `verbose` level adds request headers, response headers, and the absolute path of the requested resource. Review logs before sharing because request headers may contain sensitive data.
 
-Mức `none` tắt log từng request. Nếu chọn mức này, hãy dùng output của curl để kiểm tra method và status.
+The `none` level disables per-request logging. If you select this level, use curl output to verify method and status.
 
-## 11. Phân biệt lỗi method với lỗi tài nguyên
+## 11. Distinguishing Method Errors from Resource Errors
 
-Một số lỗi HTTP có thể xuất hiện trong cùng quá trình thử nghiệm nhưng mang ý nghĩa khác nhau:
+Several HTTP errors can appear during the same test session yet carry different meanings:
 
-| Status | Ý nghĩa | Ví dụ trong bài |
+| Status | Meaning | Example in this lesson |
 | --- | --- | --- |
-| `200 OK` | Request được xử lý thành công. | GET tệp tồn tại. |
-| `301 Moved Permanently` | URL được chuyển hướng. | Yêu cầu directory thiếu dấu `/` cuối. |
-| `404 Not Found` | Không tìm thấy tài nguyên hoặc không tiết lộ rằng tài nguyên tồn tại. | GET đường dẫn không có tệp. |
-| `405 Method Not Allowed` | Method được nhận biết nhưng không được tài nguyên cho phép. | POST/PUT tới file handler mặc định. |
-| `501 Not Implemented` | Server không nhận biết hoặc không triển khai method. | Method mở rộng không được hỗ trợ. |
-| `400 Bad Request` | Request không hợp lệ ở cấp giao thức/cú pháp. | Request line hoặc header sai định dạng. |
+| `200 OK` | Request processed successfully. | GET an existing file. |
+| `301 Moved Permanently` | URL redirected. | Requesting a directory missing a trailing `/`. |
+| `404 Not Found` | Resource not found or existence not disclosed. | GET a path with no file. |
+| `405 Method Not Allowed` | Method recognized, yet not allowed by the resource. | POST/PUT to the default file handler. |
+| `501 Not Implemented` | Server does not recognize or implement the method. | Unsupported extension method. |
+| `400 Bad Request` | Request invalid at protocol/syntax level. | Malformed request line or header. |
 
-Khi status là 405 hoặc 501, không nên đổi tên tệp hoặc thay document root để “sửa lỗi”. Trước tiên hãy xác định method đã gửi và lớp xử lý đã tạo response.
+When the status is 405 or 501, do not rename files or change the document root to "fix the error". First identify the method sent and the handling layer that produced the response.
 
-## 12. Khi nào cần mở rộng bằng API thay vì dùng CLI?
+## 12. When Do You Need to Extend via API Instead of the CLI?
 
-Nếu ứng dụng cần POST, PUT hoặc DELETE, lệnh CLI `jwebserver` không có tùy chọn bật các method này. Bạn cần xây dựng server bằng API `com.sun.net.httpserver` và tự đăng ký handler phù hợp.
+If an application needs POST, PUT, or DELETE, the `jwebserver` CLI has no option to enable these methods. You need to build a server using the `com.sun.net.httpserver` API and register appropriate handlers yourself.
 
-Java SE 27 cung cấp `HttpHandlers.handleOrElse` để chọn handler theo điều kiện. Có thể kết hợp một handler riêng với file handler:
+Java SE 27 provides `HttpHandlers.handleOrElse` to select a handler conditionally. You can combine a custom handler with the file handler:
 
 ```java
 var fileHandler =
@@ -347,88 +347,88 @@ var handler = HttpHandlers.handleOrElse(
 );
 ```
 
-Đoạn mã minh họa cách định tuyến PUT tới handler riêng; phần xử lý bên trong phải được triển khai đầy đủ. Handler tùy chỉnh cần kiểm tra danh tính, quyền, đường dẫn, kích thước và nội dung request trước khi ghi dữ liệu.
+This snippet illustrates routing PUT to a custom handler; the inner processing must be implemented completely. A custom handler needs to validate identity, permissions, paths, size, and request body before writing data.
 
-Các request không khớp điều kiện PUT được chuyển tới file handler. Nếu method vẫn ngoài GET/HEAD, file handler mặc định sẽ từ chối theo hợp đồng API.
+Requests not matching the PUT condition are delegated to the file handler. If the method is still outside GET/HEAD, the default file handler will reject it according to the API contract.
 
-Đây là cách mở rộng ở cấp Java API, không phải một tùy chọn cấu hình có sẵn của CLI.
+This is Java API-level extension, not a built-in CLI configuration option.
 
-## 13. Thực hành tổng hợp
+## 13. Combined Practice
 
-### 13.1. Khởi động
+### 13.1. Start
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-### 13.2. Gửi các method
+### 13.2. Send methods
 
 ```sh
-# Method được hỗ trợ:
+# Supported methods:
 curl --http1.1 -i http://127.0.0.1:8080/sample.txt
 curl --http1.1 -I http://127.0.0.1:8080/sample.txt
 
-# Method đã biết nhưng không được file server phục vụ:
+# Known methods not served by the file server:
 curl --http1.1 -i -X POST --data-binary "demo" http://127.0.0.1:8080/sample.txt
 curl --http1.1 -i -X PUT --data-binary "demo" http://127.0.0.1:8080/sample.txt
 curl --http1.1 -i -X DELETE http://127.0.0.1:8080/sample.txt
 curl --http1.1 -i -X OPTIONS http://127.0.0.1:8080/sample.txt
 
-# Method mở rộng không quen thuộc:
+# Unfamiliar extension method:
 curl --http1.1 -i -X FROB http://127.0.0.1:8080/sample.txt
 ```
 
-### 13.3. Ghi kết quả
+### 13.3. Record results
 
-| Method | Status nhận được | Allow header | Kết luận |
+| Method | Received status | Allow header | Conclusion |
 | --- | --- | --- | --- |
-| GET | Ghi kết quả | Ghi nếu có | Method được hỗ trợ. |
-| HEAD | Ghi kết quả | Ghi nếu có | Method được hỗ trợ. |
-| POST | Ghi kết quả | Ghi nếu có | Kiểm tra 405/501. |
-| PUT | Ghi kết quả | Ghi nếu có | Kiểm tra 405/501. |
-| DELETE | Ghi kết quả | Ghi nếu có | Kiểm tra 405/501. |
-| OPTIONS | Ghi kết quả | Ghi nếu có | Kiểm tra 405/501. |
-| FROB | Ghi kết quả | Ghi nếu có | Kiểm tra cách server xử lý method không nhận biết. |
+| GET | Record result | Record if present | Method supported. |
+| HEAD | Record result | Record if present | Method supported. |
+| POST | Record result | Record if present | Check 405/501. |
+| PUT | Record result | Record if present | Check 405/501. |
+| DELETE | Record result | Record if present | Check 405/501. |
+| OPTIONS | Record result | Record if present | Check 405/501. |
+| FROB | Record result | Record if present | Check how server handles unrecognized method. |
 
-Khi kết thúc, dừng server bằng **Ctrl+C**.
+When finished, stop the server with **Ctrl+C**.
 
-## 14. Chẩn đoán vấn đề thường gặp
+## 14. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| POST trả 405 | File handler nhận biết request nhưng không cho phép method trên tài nguyên. | Đọc header `Allow`; dùng GET/HEAD hoặc viết handler riêng. |
-| POST trả 501 | Lớp xử lý của CLI không triển khai method theo cách phân loại của nó. | Đối chiếu tài liệu CLI của JDK và ghi lại status thực tế. |
-| Method lạ trả 501 | Server không nhận biết method hoặc không triển khai chức năng đó. | Đây là phản hồi phù hợp theo RFC 9110. |
-| Method lạ trả 405 | Lớp xử lý đã chuyển request tới handler từ chối method. | Đọc `Allow` và xác định handler đang xử lý. |
-| Response 405 không có Allow | Có thể response đến từ proxy/handler khác hoặc implementation không đáp ứng yêu cầu RFC. | Dùng curl trực tiếp tới loopback và kiểm tra response headers. |
-| OPTIONS bị từ chối | CLI mặc định không có OPTIONS handler. | Nếu cần CORS/preflight, xây dựng handler hoặc dùng server có hỗ trợ CORS. |
-| PUT không tạo hoặc thay nội dung file | Simple Web Server không phải file upload server. | Dùng backend/API có kiểm tra quyền và xử lý ghi rõ ràng. |
-| Curl không gửi đúng method như mong muốn | Cú pháp lệnh hoặc alias shell làm thay đổi cách gọi. | Dùng `curl.exe` trên PowerShell và `-v` để xem request line. |
-| Browser cho kết quả khác curl | Browser có thể gửi OPTIONS preflight hoặc request qua proxy/cache. | Kiểm tra Network panel và thử trực tiếp bằng curl tới loopback. |
-| Không thấy request trong terminal | Server chạy `-o none` hoặc request không tới đúng tiến trình. | Dùng `-o info`, xác nhận port và URL. |
+| POST returns 405 | File handler recognized the request but disallowed the method on the resource. | Read `Allow` header; use GET/HEAD or write a custom handler. |
+| POST returns 501 | CLI handling layer did not implement the method per its classification. | Check the JDK CLI docs and record the actual status. |
+| Unknown method returns 501 | Server does not recognize the method or does not implement that functionality. | This is an appropriate response per RFC 9110. |
+| Unknown method returns 405 | Handling layer routed the request to a handler that rejects the method. | Read `Allow` and identify the active handler. |
+| 405 response lacks Allow | Response may come from another proxy/handler or non-RFC-compliant implementation. | Run curl directly against loopback and inspect response headers. |
+| OPTIONS is rejected | Default CLI has no OPTIONS handler. | If CORS/preflight is needed, build a handler or use a CORS-capable server. |
+| PUT neither creates nor replaces file content | Simple Web Server is not a file upload server. | Use a backend/API with explicit authorization and write handling. |
+| Curl does not send the intended method | Command syntax or shell alias altered invocation. | Use `curl.exe` on PowerShell and `-v` to inspect the request line. |
+| Browser yields different results from curl | Browser may send OPTIONS preflight or route through proxy/cache. | Check Network panel and test directly with curl against loopback. |
+| No requests appear in terminal | Server runs `-o none` or requests did not reach this process. | Use `-o info`, verify port and URL. |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. Gửi GET và HEAD tới cùng một tệp. Ghi status và giải thích vì sao hai method được phục vụ.
-2. Gửi POST với request body. Xác nhận body không được lưu vào tệp bởi CLI mặc định.
-3. Gửi PUT và DELETE tới một tệp. Phân biệt status method với trạng thái tồn tại của tệp.
-4. Gửi OPTIONS và giải thích vì sao một method safe vẫn có thể không được Simple Web Server hỗ trợ.
-5. Gửi method giả định `FROB`. Quan sát server trả 405 hay 501 và giải thích kết quả theo RFC 9110.
-6. Khi nhận 405, tìm header `Allow` và giải thích vai trò của header này.
-7. Khi nhận 501, giải thích vì sao header `Allow` không bắt buộc.
-8. So sánh hợp đồng của `SimpleFileServer.createFileHandler` với mô tả tổng quát của lệnh `jwebserver`.
-9. Dùng log `info` để đối chiếu request line và status với output của curl.
-10. Giải thích cách mở rộng bằng `HttpHandlers.handleOrElse` khi ứng dụng cần một handler PUT riêng.
+1. Send GET and HEAD to the same file. Record statuses and explain why both methods are served.
+2. Send POST with a request body. Confirm the body is not saved to the file by the default CLI.
+3. Send PUT and DELETE to a file. Distinguish method status from file existence status.
+4. Send OPTIONS and explain why even a safe method may not be supported by Simple Web Server.
+5. Send the hypothetical method `FROB`. Observe whether the server returns 405 or 501 and explain the outcome per RFC 9110.
+6. Upon receiving 405, locate the `Allow` header and explain its role.
+7. Upon receiving 501, explain why the `Allow` header is not required.
+8. Compare the contract of `SimpleFileServer.createFileHandler` with the general description of the `jwebserver` command.
+9. Use `info` logs to match the request line and status against curl output.
+10. Explain how to extend using `HttpHandlers.handleOrElse` when an application needs a dedicated PUT handler.
 
-**Tiêu chí hoàn thành:** bạn phân biệt được 405 và 501 theo HTTP semantics, hiểu vì sao tài liệu CLI cho phép cả hai, biết hợp đồng 405 của file handler API, kiểm tra được method và header Allow bằng curl, đồng thời nhận ra giới hạn của Simple Web Server khi cần xử lý ghi dữ liệu hoặc CORS.
+**Completion criteria:** you distinguish 405 and 501 per HTTP semantics, understand why the CLI docs allow both, know the 405 contract of the file handler API, verify methods and the Allow header with curl, and recognize Simple Web Server's limits when write handling or CORS is needed.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): xác nhận CLI chỉ phục vụ HEAD/GET và các method khác có thể nhận 501 hoặc 405.
-- [Oracle Java SE 27 — SimpleFileServer API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): hợp đồng của `createFileHandler`, chỉ hỗ trợ HEAD/GET và trả 405 cho method khác; hướng mở rộng bằng handler bổ sung.
-- [Oracle Java SE 27 — HttpHandlers API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): API ghép handler theo điều kiện.
-- [RFC 9110 — HTTP Semantics, Section 9.1 and 9.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1): quy tắc method, method extensibility và các method chuẩn.
-- [RFC 9110 — Section 10.2.1 Allow](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1): ý nghĩa và yêu cầu của header `Allow`.
-- [RFC 9110 — Section 15.5.6 405 Method Not Allowed](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6): định nghĩa status 405 và yêu cầu gửi Allow.
-- [RFC 9110 — Section 15.6.2 501 Not Implemented](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2): định nghĩa status 501.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): mục đích và phạm vi thiết kế của Simple Web Server được giới thiệu trong Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): confirms the CLI serves only HEAD/GET and other methods may receive 501 or 405.
+- [Oracle Java SE 27 — SimpleFileServer API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): contract of `createFileHandler`, supporting only HEAD/GET and returning 405 for other methods; extension path via additional handlers.
+- [Oracle Java SE 27 — HttpHandlers API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): API for conditional handler composition.
+- [RFC 9110 — HTTP Semantics, Section 9.1 and 9.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1): method rules, method extensibility, and standard methods.
+- [RFC 9110 — Section 10.2.1 Allow](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1): meaning and requirements of the `Allow` header.
+- [RFC 9110 — Section 15.5.6 405 Method Not Allowed](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.6): definition of status 405 and requirement to send Allow.
+- [RFC 9110 — Section 15.6.2 501 Not Implemented](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.2): definition of status 501.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): design purpose and scope of Simple Web Server introduced in Java 18.

@@ -1,12 +1,12 @@
-# Pattern nguyên thủy trong record pattern
+# Primitive patterns in record patterns
 
-Record pattern cho phép kiểm tra một giá trị có thuộc một record hay không và lấy các component của record ngay trong biểu thức khớp mẫu. Từ Java 21, record pattern là tính năng chính thức. Java 26 mở rộng khả năng này bằng **primitive type pattern** trong component list, cho phép kiểm tra và chuyển đổi an toàn một component có kiểu nguyên thủy sang kiểu nguyên thủy khác.
+Record patterns let you test whether a value belongs to a record and extract the record's components directly inside the pattern matching expression. Since Java 21, record patterns have been a permanent feature. Java 26 extends this capability with **primitive type patterns** in the component list, allowing a component of a primitive type to be tested and safely converted to another primitive type.
 
-Tuy nhiên, primitive patterns không phải tính năng ổn định của Java 26. Chúng là preview lần thứ tư qua JEP 530. JDK 27 tiếp tục preview lần thứ năm, nhưng ngày 09/11/2026 nhóm phát triển Project Amber thông báo dừng phát triển và quyết định loại tính năng khỏi JDK 28. Vì vậy, nội dung này hữu ích để hiểu và đọc mã thử nghiệm trên JDK 26/27; không nên chọn primitive patterns làm nền tảng cho mã production cần nâng cấp qua các bản JDK tiếp theo.
+However, primitive patterns are not a stable feature of Java 26. They are in their fourth preview via JEP 530. JDK 27 continues the fifth preview, yet on 2026-11-09 the Project Amber development team announced stopping development and decided to remove the feature from JDK 28. Therefore, this content is useful for understanding and reading experimental code on JDK 26/27; primitive patterns should not be chosen as a foundation for production code that needs to upgrade across future JDK releases.
 
-## 1. Record pattern và component pattern
+## 1. Record patterns and component patterns
 
-Một record pattern có tên record và danh sách pattern tương ứng với các component đã khai báo. Khi khớp, Java kiểm tra kiểu record, gọi accessor của từng component và tiếp tục kiểm tra pattern tương ứng.
+A record pattern has the record name and a list of patterns corresponding to the declared components. When matching, Java checks the record type, invokes each component's accessor, and proceeds to test the corresponding pattern.
 
 ```java
 record Point(double x, double y) {}
@@ -18,13 +18,13 @@ static void printPoint(Object value) {
 }
 ```
 
-`Point(var x, var y)` vừa kiểm tra `value` là một `Point`, vừa lấy hai giá trị component vào biến pattern `x` và `y`. `var` suy luận kiểu `double` từ các component. Không cần gọi thủ công `point.x()` và `point.y()` sau khi đã khớp.
+`Point(var x, var y)` both checks that `value` is a `Point` and extracts the two component values into pattern variables `x` and `y`. `var` infers the `double` type from the components. There is no need to manually call `point.x()` and `point.y()` after matching.
 
-Record pattern cơ bản là tính năng chính thức từ Java 21 (JEP 440), và `var` có thể lấy component nguyên thủy mà không cần preview. Cú pháp tường minh như `Point(double x, double y)` dùng primitive type pattern, nên vẫn cần preview trong JDK 26. Primitive pattern mở rộng cách viết này: kiểu khai báo biến pattern có thể khác kiểu component, miễn phép chuyển đổi giá trị tại thời điểm chạy là chính xác.
+Basic record patterns have been a permanent feature since Java 21 (JEP 440), and `var` can extract primitive components without preview. Explicit syntax like `Point(double x, double y)` uses primitive type patterns, so it still requires preview in JDK 26. Primitive patterns extend this style: the declared type of the pattern variable can differ from the component type, provided the value conversion at runtime is exact.
 
-## 2. Khớp component nguyên thủy với kiểu nguyên thủy khác
+## 2. Matching a primitive component with another primitive type
 
-Ví dụ điển hình trong tài liệu Java 26:
+Typical example from Java 26 documentation:
 
 ```java
 public class PrimitiveRecordPatternDemo {
@@ -49,80 +49,80 @@ public class PrimitiveRecordPatternDemo {
 }
 ```
 
-Kết quả tương tự:
+Output is similar to:
 
 ```text
 Cup contains double: 34.56700134277344
 Cup contains float: 34.567
 ```
 
-Không có dòng `Cup contains int`. Lý do:
+There is no `Cup contains int` line. Reason:
 
-- `Cup(double d)` khớp vì component có kiểu `double`.
-- `Cup(float f)` khớp vì giá trị `double` trong record chính là giá trị `float` ban đầu đã được mở rộng sang `double`; chuyển ngược về `float` không làm mất thông tin.
-- `Cup(int i)` không khớp vì giá trị có phần thập phân. Chuyển sang `int` sẽ làm mất phần thông tin này.
+- `Cup(double d)` matches because the component has type `double`.
+- `Cup(float f)` matches because the `double` value inside the record is the original `float` value widened to `double`; converting back to `float` loses no information.
+- `Cup(int i)` does not match because the value has a fractional part. Converting to `int` would lose this information.
 
-Con số `34.56700134277344` là biểu diễn `double` chính xác của giá trị gần đúng đã được lưu ở dạng `float` khi truyền `34.567f` vào constructor. Pattern `float f` lấy lại đúng giá trị `float` ban đầu. Nếu khởi tạo bằng `new Cup(34.567)` (literal kiểu `double`), pattern `Cup(float f)` không khớp vì chuyển giá trị đó sang `float` sẽ mất độ chính xác.
+The number `34.56700134277344` is the exact `double` representation of the approximate value stored as a `float` when passing `34.567f` to the constructor. The pattern `float f` recovers the exact original `float` value. If constructed with `new Cup(34.567)` (a `double` literal), the pattern `Cup(float f)` does not match because converting that value to `float` would lose precision.
 
-## 3. Quy tắc chuyển đổi chính xác
+## 3. Exact conversion rule
 
-Primitive pattern không thực hiện một phép ép kiểu có thể làm mất dữ liệu rồi vẫn xem là khớp. Java chỉ xem component khớp khi phép chuyển đổi kiểm tra (*testing conversion*) sang kiểu trong pattern là **exact**: phép chuyển đổi không làm mất thông tin và không ném ngoại lệ.
+A primitive pattern does not perform a potentially lossy cast and still consider it a match. Java considers a component matched only when the *testing conversion* to the type in the pattern is **exact**: the conversion loses no information and throws no exception.
 
-Tính chính xác được đánh giá theo giá trị thực tế, không chỉ theo cặp kiểu. Một số trường hợp:
+Exactness is evaluated based on the actual value, not solely on the type pair. Some cases:
 
-| Kiểu component | Primitive pattern | Khi nào có thể khớp? |
+| Component type | Primitive pattern | When can it match? |
 |---|---|---|
-| `double` | `double d` | Luôn khớp với component hợp lệ kiểu `double` |
-| `double` | `float f` | Chỉ khi chuyển từ giá trị `double` sang `float` không mất thông tin |
-| `double` | `int i` | Chỉ khi giá trị là số nguyên nằm trong miền `int` và chuyển đổi không mất thông tin |
-| `int` | `long n` | Có thể khớp vì mở rộng `int` sang `long` là chính xác |
-| `int` | `byte b` | Chỉ khi giá trị component nằm trong miền `byte` |
+| `double` | `double d` | Always matches a valid component of type `double` |
+| `double` | `float f` | Only when converting from the `double` value to `float` loses no information |
+| `double` | `int i` | Only when the value is an integer within the `int` range and conversion loses no information |
+| `int` | `long n` | Can match because widening `int` to `long` is exact |
+| `int` | `byte b` | Only when the component value is within the `byte` range |
 
-Ví dụ với narrowing conversion:
+Example with a narrowing conversion:
 
 ```java
 record Reading(int value) {}
 
 static void inspectReading(Reading reading) {
     if (reading instanceof Reading(byte value)) {
-        System.out.println("Có thể biểu diễn chính xác bằng byte: " + value);
+        System.out.println("Can represent exactly as byte: " + value);
     } else {
-        System.out.println("Giá trị không thể biểu diễn chính xác bằng byte");
+        System.out.println("Value cannot be represented exactly as byte");
     }
 }
 ```
 
-`new Reading(100)` có thể khớp với `Reading(byte value)`, còn `new Reading(200)` thì không vì 200 nằm ngoài miền của `byte`. Pattern không âm thầm cắt bớt bit như một phép ép kiểu `(byte) 200`.
+`new Reading(100)` can match `Reading(byte value)`, while `new Reading(200)` cannot because 200 is outside the `byte` range. The pattern does not silently truncate bits like a cast `(byte) 200`.
 
-Đối với số thực, phép chuyển đổi có thể mất độ chính xác hoặc miền biểu diễn. Chẳng hạn, `double` sang `float` có thể làm tròn, tràn thành vô cực hoặc biến một giá trị khác 0 thành 0. Những trường hợp như vậy không được xem là khớp nếu chuyển đổi không exact. Với số nguyên, chuyển đổi thu hẹp có thể làm thay đổi độ lớn hoặc dấu; pattern chỉ khớp nếu giá trị cụ thể vẫn được bảo toàn.
+For floating-point numbers, a conversion can lose precision or representation range. For instance, `double` to `float` can round, overflow to infinity, or turn a non-zero value into 0. Such cases are not considered a match if the conversion is not exact. For integers, narrowing conversions can alter magnitude or sign; the pattern matches only if the specific value is preserved.
 
-Không nên hiểu quy tắc này là Java chỉ cho phép widening conversion. Một narrowing conversion vẫn có thể khớp nếu giá trị cụ thể nằm trong miền đích và không mất thông tin. Ngược lại, ngay cả một số widening conversion cũng có thể mất độ chính xác, ví dụ `int` sang `float` với số nguyên đủ lớn.
+This rule should not be understood as Java allowing only widening conversions. A narrowing conversion can still match if the specific value lies within the target range and loses no information. Conversely, even some widening conversions can lose precision, such as `int` to `float` for sufficiently large integers.
 
-## 4. `var` khác với primitive type pattern
+## 4. `var` differs from a primitive type pattern
 
-Trong record pattern, `var` yêu cầu trình biên dịch suy luận kiểu component. Nó không kiểm tra xem giá trị có thể biểu diễn chính xác bằng một kiểu nguyên thủy khác hay không.
+In a record pattern, `var` tells the compiler to infer the component's type. It does not check whether the value can be represented exactly as another primitive type.
 
 ```java
 record Cup(double d) {}
 
 static void printCup(Object value) {
     if (value instanceof Cup(var amount)) {
-        // amount có kiểu double vì component d có kiểu double.
+        // amount has type double because component d has type double.
         System.out.println(amount);
     }
 }
 ```
 
-So sánh:
+Comparison:
 
-- `Cup(var amount)` suy luận `amount` là `double`, theo kiểu khai báo của component.
-- `Cup(float amount)` yêu cầu component `double` có thể chuyển chính xác thành `float`; nếu không thì toàn bộ record pattern không khớp.
+- `Cup(var amount)` infers `amount` as `double`, following the declared type of the component.
+- `Cup(float amount)` requires the `double` component to convert exactly to `float`; otherwise, the entire record pattern fails to match.
 
-Dùng `var` khi chỉ cần lấy giá trị component với kiểu tự nhiên của nó. Dùng primitive type pattern khi mục tiêu thực sự là kiểm tra khả năng biểu diễn chính xác bằng một kiểu nguyên thủy khác.
+Use `var` when you simply need to extract the component value with its natural type. Use a primitive type pattern when the actual goal is to test exact representability as another primitive type.
 
-## 5. Kết hợp với nested record pattern
+## 5. Combining with nested record patterns
 
-Primitive pattern có thể nằm sâu bên trong record pattern lồng nhau. Điều này giúp kiểm tra cấu trúc dữ liệu và điều kiện biểu diễn số trong cùng một biểu thức.
+Primitive patterns can sit deep inside nested record patterns. This helps check both data structure and numeric representation conditions in the same expression.
 
 ```java
 record Coordinate(double latitude, double longitude) {}
@@ -140,18 +140,18 @@ static void inspect(Object input) {
 }
 ```
 
-Pattern chỉ khớp khi:
+The pattern matches only when:
 
-1. `input` là một `SensorReading`.
-2. Component `sensorId` khớp với `String id`.
-3. Component `location` khớp với record `Coordinate`, rồi hai component tọa độ khớp với `double`.
-4. Component `value` có thể chuyển chính xác từ `double` sang `float`.
+1. `input` is a `SensorReading`.
+2. Component `sensorId` matches `String id`.
+3. Component `location` matches record `Coordinate`, and then the two coordinate components match `double`.
+4. Component `value` can convert exactly from `double` to `float`.
 
-Giá trị `null` không khớp với record pattern ở cấp ngoài. Nếu một component tham chiếu dùng nested record pattern hoặc type pattern cần một đối tượng cụ thể, component `null` cũng không thỏa pattern đó. Accessor của record được gọi trong quá trình deconstruct; nếu accessor kết thúc bất thường, quá trình pattern matching có thể ném `MatchException` với nguyên nhân tương ứng.
+A `null` value does not match an outer record pattern. If a reference component uses a nested record pattern or a type pattern requiring a specific object, a `null` component also fails that pattern. Record accessors are invoked during deconstruction; if an accessor completes abruptly, pattern matching may throw `MatchException` with the corresponding cause.
 
-## 6. Dùng trong `switch` và thứ tự pattern
+## 6. Using in `switch` and pattern ordering
 
-Record pattern là thành phần của pattern matching trong `switch`. Khi primitive patterns được bật preview, component pattern cũng có thể kiểm tra chuyển đổi nguyên thủy trong từng nhánh.
+Record patterns are part of pattern matching in `switch`. When primitive patterns are enabled in preview, component patterns can also test primitive conversions in each branch.
 
 ```java
 record Cup(double d) {}
@@ -159,47 +159,47 @@ record Cup(double d) {}
 static String describe(Cup cup) {
     return switch (cup) {
         case Cup(float f) when f > 0 ->
-                "Giá trị biểu diễn chính xác bằng float và dương: " + f;
+                "Value represented exactly as float and positive: " + f;
         case Cup(double d) ->
-                "Giữ giá trị double: " + d;
+                "Retains double value: " + d;
     };
 }
 ```
 
-Nhánh `Cup(float f)` chỉ khớp với tập con giá trị `double` có thể chuyển chính xác sang `float` và thỏa điều kiện `f > 0`. Nhánh `Cup(double d)` xử lý các giá trị còn lại. Pattern bao phủ mọi giá trị của component `double` phải đặt sau pattern hẹp hơn; nếu một pattern bao phủ đã xuất hiện trước, pattern phía sau có thể bị kiểm tra dominance và bị báo lỗi biên dịch.
+The branch `Cup(float f)` matches only the subset of `double` values that convert exactly to `float` and satisfy `f > 0`. The branch `Cup(double d)` handles the remaining values. A pattern covering all values of the `double` component must be placed after narrower patterns; if a covering pattern appears earlier, subsequent patterns may fail dominance checks and produce a compile error.
 
-JDK 26 (JEP 530) điều chỉnh định nghĩa *unconditional exactness* và siết kiểm tra dominance trong `switch`. Vì vậy, khi chuyển mã thử nghiệm từ JDK 25 sang JDK 26, cần biên dịch lại thay vì cho rằng mọi thứ tự `case` cũ vẫn được chấp nhận.
+JDK 26 (JEP 530) adjusts the definition of *unconditional exactness* and tightens dominance checks in `switch`. Therefore, when moving experimental code from JDK 25 to JDK 26, recompile rather than assuming every old `case` order remains accepted.
 
-## 7. Trạng thái preview và quyết định rút tính năng
+## 7. Preview status and feature withdrawal decision
 
-Cần phân biệt trạng thái của hai phần:
+The status of two parts must be distinguished:
 
-- **Record patterns cơ bản:** chính thức từ Java 21, không cần `--enable-preview`.
-- **Primitive type patterns bên trong record patterns:** preview trong JDK 26 theo JEP 530 (lần thứ tư); tiếp tục preview trong JDK 27 theo JEP 532 (lần thứ năm). Đây chưa phải cú pháp ổn định của Java SE.
+- **Basic record patterns:** permanent since Java 21, no `--enable-preview` needed.
+- **Primitive type patterns inside record patterns:** preview in JDK 26 per JEP 530 (fourth); continues preview in JDK 27 per JEP 532 (fifth). This is not yet stable Java SE syntax.
 
-Nếu chỉ muốn thử nghiệm cú pháp trên JDK 26, bật preview khi biên dịch và chạy bằng đúng JDK 26:
+If you only want to experiment with the syntax on JDK 26, enable preview when compiling and running using the exact JDK 26:
 
 ```bash
 javac --release 26 --enable-preview -d out src/PrimitiveRecordPatternDemo.java
 java --enable-preview -cp out PrimitiveRecordPatternDemo
 ```
 
-Với JDK 27, dùng JDK 27 ở cả hai bước và thay mức phát hành bằng 27:
+With JDK 27, use JDK 27 in both steps and change the release level to 27:
 
 ```bash
 javac --release 27 --enable-preview -d out src/PrimitiveRecordPatternDemo.java
 java --enable-preview -cp out PrimitiveRecordPatternDemo
 ```
 
-Preview được ràng buộc với bản phát hành tương ứng. Không biên dịch bằng preview của một JDK rồi kỳ vọng chạy lớp đó như tính năng chính thức trên JDK khác. Mỗi lần nâng JDK cần biên dịch lại và kiểm tra lại mã nguồn.
+Preview features are tied to their corresponding release. Do not compile with one JDK's preview and expect to run that class as a permanent feature on another JDK. Recompile and re-test source code on every JDK upgrade.
 
-**Cập nhật quan trọng tại ngày 27/11/2026:** thông báo trên mailing list `amber-spec-experts` ngày 09/11/2026 cho biết nhóm phát triển quyết định dừng phát triển Primitive Types in Patterns, `instanceof`, and `switch`; draft JEP cho preview lần thứ sáu sẽ được rút và tính năng sẽ bị loại khỏi JDK 28. Lý do là thiết kế hiện tại dựa trên quy tắc exact numeric conversion, trong khi Project Valhalla vẫn đang phát triển hướng đi mới cho kiểu số, có thể gồm kiểu số do người dùng định nghĩa. Việc chuẩn hóa quy tắc chuyển đổi ở thời điểm này có thể quá sớm.
+**Important update as of 2026-11-27:** an announcement on the `amber-spec-experts` mailing list on 2026-11-09 stated that the development team decided to stop developing Primitive Types in Patterns, `instanceof`, and `switch`; the draft JEP for the sixth preview will be withdrawn and the feature will be removed from JDK 28. The reason is that the current design relies on exact numeric conversion rules, while Project Valhalla is still evolving new directions for numeric types, potentially including user-defined numeric types. Standardizing conversion rules at this point could be premature.
 
-Thông báo cũng đề cập hướng thiết kế Constant Patterns đang được chuẩn bị để hỗ trợ một số trường hợp dùng hằng trong `switch` và lồng trong record pattern, ví dụ `case Point(0, 0)`. Đây là hướng phát triển khác, không đồng nghĩa primitive type patterns đã trở thành tính năng ổn định hay có thể thay thế trực tiếp mọi trường hợp sử dụng.
+The announcement also mentions a Constant Patterns design direction being prepared to support certain uses of constants in `switch` and nested inside record patterns, such as `case Point(0, 0)`. This is a different development direction and does not mean primitive type patterns have become a stable feature or can directly substitute for all use cases.
 
-## 8. Cách viết tương thích lâu dài
+## 8. Long-term compatible alternative
 
-Với mã production cần chạy trên các JDK tiếp theo, dùng record pattern cơ bản đã ổn định để lấy component, sau đó thực hiện chuyển đổi và kiểm tra điều kiện một cách tường minh. Ví dụ sau chỉ chấp nhận giá trị hữu hạn có thể biểu diễn chính xác bằng `float`:
+For production code that needs to run on future JDKs, use already-stable basic record patterns to extract components, then perform conversions and condition checks explicitly. The following example accepts only finite values that can be represented exactly as `float`:
 
 ```java
 record Cup(double d) {}
@@ -218,7 +218,7 @@ static void inspectStable(Object value) {
 }
 ```
 
-Nếu cần chuyển `double` sang `int`, kiểm tra tính hữu hạn, miền giá trị và phần thập phân trước khi ép kiểu:
+If you need to convert `double` to `int`, check finiteness, value range, and fractional part before casting:
 
 ```java
 static boolean fitsExactlyInInt(double value) {
@@ -229,19 +229,19 @@ static boolean fitsExactlyInInt(double value) {
 }
 ```
 
-Kiểu kiểm tra cụ thể phải phù hợp với miền dữ liệu của ứng dụng. Ví dụ trên chủ động loại NaN và vô cực vì chỉ chấp nhận số hữu hạn; nếu nghiệp vụ có quy tắc khác, hãy định nghĩa rõ quy tắc đó. Không thay một phép kiểm tra exact bằng phép ép kiểu thu hẹp đơn thuần.
+The specific check must fit the application's data domain. The example above deliberately excludes NaN and infinity because it only accepts finite numbers; if business rules differ, define those rules explicitly. Do not replace an exactness check with a plain narrowing cast.
 
-## 9. Những điểm cần nhớ
+## 9. Key takeaways
 
-- Record pattern cơ bản là tính năng chính thức từ Java 21; primitive type pattern bên trong component list vẫn là preview ở JDK 26 và JDK 27.
-- Primitive pattern có thể yêu cầu chuyển component sang kiểu nguyên thủy khác, nhưng chỉ khớp nếu phép chuyển đổi tại runtime là exact.
-- Narrowing conversion không tự động bị cấm; nó chỉ khớp với giá trị cụ thể nếu không mất thông tin.
-- `var` suy luận kiểu component, không kiểm tra khả năng biểu diễn bằng kiểu nguyên thủy khác.
-- `null` không khớp record pattern; nested pattern còn phải thỏa điều kiện của từng component.
-- Theo thông báo ngày 09/11/2026, Primitive Patterns sẽ bị loại khỏi JDK 28. Không dùng cú pháp preview này làm nền tảng cho mã cần duy trì lâu dài.
-- Với mã production, dùng record pattern ổn định để lấy component và kiểm tra miền/độ chính xác bằng logic tường minh.
+- Basic record patterns have been a permanent feature since Java 21; primitive type patterns inside component lists remain preview in JDK 26 and JDK 27.
+- A primitive pattern can request converting a component to another primitive type, but matches only if the conversion at runtime is exact.
+- Narrowing conversions are not automatically forbidden; they match specific values if no information is lost.
+- `var` infers the component type and does not test representability in another primitive type.
+- `null` does not match a record pattern; nested patterns must also satisfy each component's conditions.
+- Per the 2026-11-09 announcement, Primitive Patterns will be removed from JDK 28. Do not use this preview syntax as a foundation for code requiring long-term maintenance.
+- For production code, use stable record patterns to extract components and validate ranges/precision with explicit logic.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 Language Guide: Record Patterns](https://docs.oracle.com/en/java/javase/26/language/record-patterns.html)
 - [Java SE 26 JLS: Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://docs.oracle.com/en/java/javase/26/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html)

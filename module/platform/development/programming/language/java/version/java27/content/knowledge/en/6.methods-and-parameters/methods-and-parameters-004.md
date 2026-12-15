@@ -1,16 +1,16 @@
-# Varargs, mảng tham số và lời gọi mơ hồ
+# Varargs, Array Parameters, and Ambiguous Calls
 
-Trong Java 27, một phương thức có thể nhận một số lượng đối số thay đổi bằng cú pháp varargs (dấu ba chấm **...**). Varargs giúp lời gọi phương thức gọn hơn khi cần truyền từ không đến nhiều giá trị cùng kiểu. Ở cấp độ khai báo, tham số varargs vẫn có kiểu mảng; khi gọi, trình biên dịch quyết định truyền một mảng có sẵn hay tạo mảng để gom các đối số rời.
+In Java 27, a method can accept a variable number of arguments using varargs syntax (ellipsis **...**). Varargs makes method calls more concise when passing zero to many values of the same type. At the declaration level, a varargs parameter still has an array type; at the call site, the compiler decides whether to pass an existing array or allocate an array to gather the individual arguments.
 
-Điểm dễ gây lỗi là varargs tham gia vào cơ chế overload resolution cùng với tham số mảng, boxing, unboxing và các phép chuyển đổi kiểu. Vì thế, một lời gọi như **print(null)** có thể truyền cả mảng null, truyền một phần tử null hoặc trở thành lời gọi mơ hồ tùy tập overload đang khai báo.
+A common source of errors is that varargs participates in overload resolution alongside array parameters, boxing, unboxing, and type conversions. Consequently, a call like **print(null)** may pass a null array, pass a single null element, or become an ambiguous call depending on the declared overloads.
 
-Bài viết tập trung vào quy tắc còn áp dụng trong Java SE 27: cách khai báo varargs, cách truyền mảng, ba pha chọn phương thức, các trường hợp null, generic varargs và cách thiết kế API tránh lời gọi mơ hồ.
+This article focuses on rules still applicable in Java SE 27: how to declare varargs, how arrays are passed, the three method selection phases, null cases, generic varargs, and how to design APIs that avoid ambiguous calls.
 
-## 1. Tham số mảng và varargs
+## 1. Array Parameters and Varargs
 
-### 1.1. Tham số mảng thông thường
+### 1.1. Regular Array Parameters
 
-Một phương thức có thể nhận một mảng như tham số cuối cùng hoặc tham số ở bất kỳ vị trí nào:
+A method can accept an array as its last parameter or at any parameter position:
 
 ~~~java
 static void printNames(String[] names) {
@@ -20,26 +20,26 @@ static void printNames(String[] names) {
 }
 ~~~
 
-Khi gọi phương thức này, đối số tương ứng phải tương thích với kiểu String[]:
+When calling this method, the corresponding argument must be compatible with type String[]:
 
 ~~~java
-String[] names = {"An", "Bình", "Chi"};
+String[] names = {"An", "Binh", "Chi"};
 
 printNames(names);
-printNames(new String[] {"Dũng", "Hà"});
+printNames(new String[] {"Dung", "Ha"});
 ~~~
 
-Không thể truyền nhiều đối số String rời rạc vào vị trí của một tham số String[]:
+You cannot pass multiple separate String arguments in place of a String[] parameter:
 
 ~~~java
-// printNames("An", "Bình"); // lỗi biên dịch
+// printNames("An", "Binh"); // compile-time error
 ~~~
 
-Phương thức nhận mảng có thể xử lý số phần tử bất kỳ, nhưng người gọi phải tạo hoặc cung cấp mảng.
+A method taking an array can process any number of elements, but the caller must create or supply the array.
 
-### 1.2. Varargs là tham số có số lượng đối số thay đổi
+### 1.2. Varargs as Variable-Arity Parameters
 
-Varargs (variable arity parameter) dùng dấu ba chấm sau kiểu phần tử:
+Varargs (variable arity parameter) uses an ellipsis after the element type:
 
 ~~~java
 static void printNames(String... names) {
@@ -49,19 +49,19 @@ static void printNames(String... names) {
 }
 ~~~
 
-Cách khai báo này cho phép gọi bằng không, một hoặc nhiều đối số:
+This declaration allows calling with zero, one, or multiple arguments:
 
 ~~~java
 printNames();
 printNames("An");
-printNames("An", "Bình", "Chi");
+printNames("An", "Binh", "Chi");
 ~~~
 
-Trình biên dịch tạo mảng phù hợp để truyền vào phương thức khi lời gọi sử dụng dạng varargs. Trong thân phương thức, names vẫn là một mảng String[], vì vậy có thể dùng length, truy cập phần tử, duyệt bằng vòng lặp hoặc truyền tiếp cho phương thức nhận mảng.
+The compiler creates an appropriate array to pass into the method when the call uses varargs form. Inside the method body, names is still a String[] array, so you can use length, access elements, iterate with loops, or pass it along to a method taking an array.
 
-### 1.3. Các quy tắc khai báo
+### 1.3. Declaration Rules
 
-Một phương thức chỉ được có tối đa một tham số varargs và tham số đó phải nằm cuối danh sách tham số.
+A method may have at most one varargs parameter, and that parameter must be at the end of the parameter list.
 
 ~~~java
 static void log(String level, String... messages) {
@@ -71,7 +71,7 @@ static void log(String level, String... messages) {
 }
 ~~~
 
-Lời gọi:
+Calls:
 
 ~~~java
 log("INFO");
@@ -79,23 +79,23 @@ log("INFO", "Application started");
 log("WARN", "Retrying", "Connection is slow");
 ~~~
 
-Các khai báo sau không hợp lệ:
+The following declarations are invalid:
 
 ~~~java
-// Sai: tham số varargs không nằm cuối danh sách
+// Invalid: varargs parameter is not at the end of the list
 // static void invalid(String... names, int limit) { }
 
-// Sai: một phương thức không được có hai tham số varargs
+// Invalid: a method cannot have two varargs parameters
 // static void invalid(String... names, int... codes) { }
 ~~~
 
-Nếu cần nhiều nhóm dữ liệu có số lượng thay đổi, hãy gom từng nhóm vào một mảng, collection hoặc kiểu dữ liệu riêng rồi truyền chúng như các tham số thông thường.
+If you need multiple groups of data of variable length, put each group into an array, collection, or dedicated data type and pass them as regular parameters.
 
-## 2. Kiểu thực sự của tham số varargs
+## 2. The Actual Type of a Varargs Parameter
 
-### 2.1. Trong thân phương thức, varargs là một mảng
+### 2.1. Inside the Method Body, Varargs Is an Array
 
-Với khai báo:
+Given the declaration:
 
 ~~~java
 static void calculateTotal(int... values) {
@@ -109,7 +109,7 @@ static void calculateTotal(int... values) {
 }
 ~~~
 
-Kiểu khai báo của tham số values là int[]. Vì vậy, có thể sử dụng các thao tác mảng:
+The declared type of the values parameter is int[]. Therefore, array operations can be used:
 
 ~~~java
 static void inspect(String... names) {
@@ -121,30 +121,30 @@ static void inspect(String... names) {
 }
 ~~~
 
-Khai báo String... không tạo ra một kiểu dữ liệu mới. Dấu ba chấm chỉ đánh dấu tham số cuối cùng của phương thức là tham số có số lượng đối số thay đổi.
+Declaring String... does not create a new data type. The ellipsis simply marks the last parameter of the method as a variable-arity parameter.
 
-### 2.2. Không thể overload chỉ bằng cách đổi mảng thành varargs
+### 2.2. You Cannot Overload Simply by Changing an Array to Varargs
 
-Hai khai báo sau có cùng tên và cùng kiểu tham số trong chữ ký phương thức:
+The following two declarations have the same name and the same parameter type in the method signature:
 
 ~~~java
 class InvalidOverload {
     void send(String[] values) {
     }
 
-    // Lỗi biên dịch: cùng chữ ký với send(String[])
+    // Compile-time error: same signature as send(String[])
     // void send(String... values) {
     // }
 }
 ~~~
 
-Vì kiểu khai báo của tham số varargs là kiểu mảng, send(String[]) và send(String...) không phải hai overload khác nhau.
+Because the declared type of a varargs parameter is an array type, send(String[]) and send(String...) are not two distinct overloads.
 
-Điều này cũng quan trọng khi đọc API: nếu tài liệu ghi String..., phương thức vẫn thao tác trên mảng String[] ở bên trong.
+This is also important when reading APIs: if the documentation shows String..., the method still operates on a String[] array internally.
 
-### 2.3. Varargs với kiểu nguyên thủy và mảng nhiều chiều
+### 2.3. Varargs with Primitive Types and Multidimensional Arrays
 
-Varargs có thể dùng với kiểu nguyên thủy:
+Varargs can be used with primitive types:
 
 ~~~java
 static int sum(int... numbers) {
@@ -162,9 +162,9 @@ int[] values = {4, 5, 6};
 int anotherTotal = sum(values);
 ~~~
 
-Ở đây int... tương ứng với int[]. Mảng Integer[] không thể truyền trực tiếp vào tham số int... vì Integer[] không phải int[]. Các đối số Integer rời rạc có thể được unbox khi phù hợp với quy tắc chuyển đổi của lời gọi, nhưng mảng wrapper và mảng primitive vẫn là hai kiểu khác nhau.
+Here int... corresponds to int[]. An Integer[] array cannot be passed directly to an int... parameter because Integer[] is not int[]. Separate Integer arguments can be unboxed when permitted by invocation conversion rules, but a wrapper array and a primitive array remain two distinct types.
 
-Varargs cũng có thể nhận từng mảng làm phần tử:
+Varargs can also accept arrays as elements:
 
 ~~~java
 static void printGroups(String[]... groups) {
@@ -180,27 +180,27 @@ printGroups(
 );
 ~~~
 
-Kiểu của tham số groups trong thân phương thức là String[][].
+The type of the groups parameter inside the method body is String[][].
 
-## 3. Truyền đối số vào phương thức varargs
+## 3. Passing Arguments to a Varargs Method
 
-### 3.1. Truyền các giá trị rời
+### 3.1. Passing Individual Values
 
-Khi truyền các giá trị rời, trình biên dịch gom các giá trị vào một mảng có kiểu phần tử tương ứng:
+When passing individual values, the compiler packs them into an array of the corresponding element type:
 
 ~~~java
 static void show(String... values) {
-    System.out.println("Số phần tử: " + values.length);
+    System.out.println("Element count: " + values.length);
 }
 
 show("Java", "Kotlin", "Go");
 ~~~
 
-Với lời gọi trên, phương thức nhận một mảng có ba phần tử. Các biểu thức đối số được đánh giá theo thứ tự từ trái sang phải trước khi chuyển quyền điều khiển vào thân phương thức.
+With the call above, the method receives a three-element array. Argument expressions are evaluated left to right before control transfers into the method body.
 
-### 3.2. Truyền mảng đã có
+### 3.2. Passing an Existing Array
 
-Có thể truyền một mảng tương thích trực tiếp:
+A compatible array can be passed directly:
 
 ~~~java
 String[] frameworks = {"Spring", "Quarkus"};
@@ -208,9 +208,9 @@ String[] frameworks = {"Spring", "Quarkus"};
 show(frameworks);
 ~~~
 
-Trong trường hợp này, lời gọi có thể được áp dụng như lời gọi fixed-arity với tham số kiểu mảng. Trình biên dịch truyền tham chiếu đến mảng đã có, không tạo một mảng lồng chứa mảng đó.
+In this case, the call can be applied as a fixed-arity invocation with an array parameter type. The compiler passes a reference to the existing array rather than creating a nested array containing that array.
 
-Nếu phương thức sửa phần tử:
+If the method modifies elements:
 
 ~~~java
 static void replaceFirst(String... values) {
@@ -225,9 +225,9 @@ replaceFirst(names);
 System.out.println(names[0]); // Updated
 ~~~
 
-Mảng ban đầu của bên gọi cũng thay đổi vì tham số và biến bên gọi cùng tham chiếu đến một đối tượng mảng.
+The caller's original array also changes because the parameter and the caller's variable refer to the same array object.
 
-Tuy nhiên, nếu gán lại biến tham số:
+However, if the parameter variable is reassigned:
 
 ~~~java
 static void replaceArray(String... values) {
@@ -240,24 +240,24 @@ replaceArray(names);
 System.out.println(names[0]); // Original
 ~~~
 
-Việc gán lại values chỉ thay đổi biến tham số cục bộ. Java truyền giá trị tham chiếu theo cơ chế pass-by-value; phương thức nhận một bản sao của tham chiếu, không nhận quyền thay thế biến tham chiếu của bên gọi.
+Reassigning values changes only the local parameter variable. Java passes reference values by value (pass-by-value); the method receives a copy of the reference, not permission to replace the caller's reference variable.
 
-### 3.3. Không đối số, mảng rỗng và mảng null
+### 3.3. Zero Arguments, Empty Arrays, and Null Arrays
 
-Ba trường hợp sau có ý nghĩa khác nhau:
+The following three cases have different meanings:
 
-| Lời gọi | Ý nghĩa trong phương thức |
+| Call | Meaning inside the method |
 |---|---|
-| **show()** | Nhận một mảng rỗng, có length bằng 0 |
-| **show(new String[0])** | Nhận mảng rỗng do bên gọi tạo |
-| **show((String[]) null)** | Nhận tham chiếu mảng null |
+| **show()** | Receives an empty array with length equal to 0 |
+| **show(new String[0])** | Receives an empty array created by the caller |
+| **show((String[]) null)** | Receives a null array reference |
 
-Nếu phương thức có thể được gọi với mảng null, hãy kiểm tra trước khi truy cập:
+If the method might be called with a null array, check before accessing it:
 
 ~~~java
 static void safeShow(String... values) {
     if (values == null) {
-        System.out.println("Mảng null");
+        System.out.println("Null array");
         return;
     }
 
@@ -265,32 +265,32 @@ static void safeShow(String... values) {
 }
 ~~~
 
-Không nên coi mảng rỗng và mảng null là tương đương. Mảng rỗng là một đối tượng mảng hợp lệ không chứa phần tử; null không tham chiếu đến đối tượng mảng nào.
+Do not treat an empty array and a null array as equivalent. An empty array is a valid array object containing zero elements; null does not refer to any array object.
 
-### 3.4. Mảng được truyền như một đối số hay như một phần tử?
+### 3.4. Is an Array Passed as the Argument Array or as an Element?
 
-Với phương thức nhận Object..., mảng kiểu tham chiếu có thể tương thích trực tiếp với Object[] do tính hiệp biến của mảng. Vì vậy, khi truyền một String[], mảng đó có thể được dùng trực tiếp làm mảng varargs:
+For a method accepting Object..., a reference-type array can be directly compatible with Object[] due to array covariance. Therefore, when passing a String[], that array can be used directly as the varargs array:
 
 ~~~java
 static void inspectObjects(Object... values) {
     System.out.println(values.length);
 }
 
-String[] names = {"An", "Bình"};
+String[] names = {"An", "Binh"};
 
-inspectObjects(names);          // truyền mảng String[] như mảng tham số
-inspectObjects((Object) names); // gom mảng names thành một phần tử Object
+inspectObjects(names);          // passes String[] as the parameter array
+inspectObjects((Object) names); // wraps names array into a single Object element
 ~~~
 
-Ở lời gọi thứ nhất, tham số values tham chiếu đến mảng names. Ở lời gọi thứ hai, cast sang Object làm cho đối số không còn tương thích trực tiếp với kiểu mảng Object[]; trình biên dịch tạo một mảng Object[] có một phần tử, phần tử đó tham chiếu đến mảng names.
+In the first call, the values parameter refers to the names array. In the second call, casting to Object makes the argument no longer directly compatible with array type Object[]; the compiler creates a one-element Object[] array whose element refers to the names array.
 
-Đây là một nguồn nhầm lẫn phổ biến khi API sử dụng Object.... Nếu mục tiêu là truyền một mảng như một giá trị duy nhất, hãy thể hiện rõ ý định bằng cách cast sang Object hoặc tạo mảng bao ngoài phù hợp.
+This is a common source of confusion when an API uses Object.... If the goal is to pass an array as a single value, make the intent explicit by casting to Object or creating an appropriate enclosing array.
 
-## 4. Lời gọi null với varargs
+## 4. Null Calls with Varargs
 
-### 4.1. null có thể được hiểu là mảng null
+### 4.1. null Can Be Interpreted as a Null Array
 
-Xét phương thức chỉ có một overload:
+Consider a method with only one overload:
 
 ~~~java
 static void print(String... values) {
@@ -302,28 +302,28 @@ static void print(String... values) {
 }
 ~~~
 
-Lời gọi:
+The call:
 
 ~~~java
 print(null);
 ~~~
 
-null có thể chuyển đổi sang kiểu mảng String[]. Vì vậy, lời gọi này được xem là lời gọi fixed-arity truyền mảng null. Compiler thường phát cảnh báo vì đối số null có thể bị hiểu nhầm là một phần tử varargs.
+null is convertible to array type String[]. Therefore, this call is treated as a fixed-arity call passing a null array. The compiler typically emits a warning because a null argument can be mistaken for a single varargs element.
 
-Để thể hiện ý định rõ ràng, dùng một trong hai cách:
+To express intent clearly, use one of two forms:
 
 ~~~java
-print((String[]) null); // truyền mảng null
-print((String) null);   // truyền một phần tử String có giá trị null
+print((String[]) null); // passes a null array
+print((String) null);   // passes a single String element with value null
 ~~~
 
-Lời gọi print((String) null) không thể khớp với tham số mảng String[] ở dạng fixed-arity, nên được xử lý như lời gọi variable-arity với một phần tử null.
+The call print((String) null) cannot match the String[] array parameter in fixed-arity form, so it is processed as a variable-arity call with a single null element.
 
-Nếu muốn truyền không phần tử, gọi print(). Nếu muốn truyền một phần tử null, dùng print((String) null).
+If you want to pass zero elements, call print(). If you want to pass one null element, use print((String) null).
 
-### 4.2. Vì sao null có thể làm overload trở nên mơ hồ?
+### 4.2. Why Can null Make Overloads Ambiguous?
 
-Giả sử có hai overload:
+Suppose there are two overloads:
 
 ~~~java
 static void select(String... values) {
@@ -335,15 +335,15 @@ static void select(Integer... values) {
 }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
-// select(null); // lỗi biên dịch: lời gọi mơ hồ
+// select(null); // compile-time error: ambiguous call
 ~~~
 
-Trong giai đoạn kiểm tra fixed-arity, hai tham số cuối lần lượt có kiểu String[] và Integer[]. null có thể chuyển đổi sang cả hai kiểu mảng. Tuy nhiên, String[] không phải subtype của Integer[] và ngược lại. Không có phương thức nào cụ thể hơn để trình biên dịch chọn, nên lời gọi bị mơ hồ.
+During the fixed-arity check phase, the last parameters have types String[] and Integer[], respectively. null is convertible to both array types. However, String[] is not a subtype of Integer[] and vice versa. Neither method is more specific for the compiler to choose, so the call is ambiguous.
 
-Có thể giải quyết bằng cast theo kiểu mong muốn:
+This can be resolved by casting to the desired type:
 
 ~~~java
 select((String[]) null);
@@ -351,11 +351,11 @@ select((Integer[]) null);
 select((String) null);
 ~~~
 
-Hai lời gọi đầu truyền mảng null vào overload tương ứng. Lời gọi thứ ba truyền một phần tử String null vào overload String varargs.
+The first two calls pass a null array to the corresponding overload. The third call passes a single null String element to the String varargs overload.
 
-### 4.3. Khi một overload cụ thể hơn
+### 4.3. When One Overload Is More Specific
 
-Không phải mọi lời gọi null đều mơ hồ. Xét:
+Not every null call is ambiguous. Consider:
 
 ~~~java
 static void display(Object value) {
@@ -367,33 +367,33 @@ static void display(String... values) {
 }
 ~~~
 
-Lời gọi:
+The call:
 
 ~~~java
 display(null);
 ~~~
 
-Ở dạng fixed-arity, phương thức varargs có kiểu tham số thực tế là String[]. Vì String[] là subtype của Object, tham số mảng cụ thể hơn tham số Object. Do đó, overload display(String...) được chọn và nhận mảng null.
+In fixed-arity form, the varargs method has an effective parameter type of String[]. Because String[] is a subtype of Object, the array parameter is more specific than the Object parameter. Thus, the display(String...) overload is chosen and receives a null array.
 
-Ví dụ này cho thấy cần xem varargs như một tham số mảng khi phân tích overload. Không thể kết luận rằng trình biên dịch sẽ luôn chọn phương thức varargs ở pha variable-arity.
+This example shows why varargs must be viewed as an array parameter when analyzing overloads. You cannot assume the compiler will always pick the varargs method in the variable-arity phase.
 
-## 5. Trình biên dịch chọn overload như thế nào?
+## 5. How Does the Compiler Select an Overload?
 
-Java không chọn phương thức chỉ dựa trên số lượng đối số. Trình biên dịch xác định tập phương thức có thể áp dụng, kiểm tra theo từng pha và cuối cùng chọn phương thức cụ thể nhất trong pha đầu tiên có phương thức phù hợp.
+Java does not pick a method based solely on argument count. The compiler determines the set of applicable methods, tests them phase by phase, and finally picks the most specific method in the first phase that has an applicable method.
 
-### 5.1. Ba pha overload resolution
+### 5.1. Three Phases of Overload Resolution
 
-| Pha | Quy tắc | Nội dung chính |
+| Phase | Rule | Key Details |
 |---|---|---|
-| 1. Strict invocation | Fixed-arity | Không dùng boxing, unboxing hoặc lời gọi variable-arity; cho phép các chuyển đổi strict như widening phù hợp |
-| 2. Loose invocation | Fixed-arity | Cho phép thêm boxing và unboxing; vẫn chưa mở rộng varargs |
-| 3. Variable-arity invocation | Variable-arity | Mới xem xét việc gom nhiều đối số vào tham số varargs cuối cùng |
+| 1. Strict invocation | Fixed-arity | No boxing, unboxing, or variable-arity calls; allows strict conversions such as appropriate widening |
+| 2. Loose invocation | Fixed-arity | Additionally allows boxing and unboxing; still does not expand varargs |
+| 3. Variable-arity invocation | Variable-arity | Considers packing multiple arguments into the final varargs parameter |
 
-Nếu đã tìm được phương thức phù hợp trong pha 1, trình biên dịch chọn phương thức cụ thể nhất trong pha đó và không tiếp tục sang pha 2 hoặc pha 3. Tương tự, nếu pha 2 có kết quả phù hợp thì không cần pha 3.
+If an applicable method is found in phase 1, the compiler selects the most specific method within that phase and does not proceed to phase 2 or phase 3. Similarly, if phase 2 yields a match, phase 3 is not needed.
 
-Điều này bảo đảm lời gọi có thể khớp với một phương thức fixed-arity sẽ không bị chuyển sang dạng varargs chỉ vì varargs cũng có thể nhận số đối số đó.
+This guarantees that a call capable of matching a fixed-arity method will not be diverted to a varargs form merely because varargs can also accept that argument count.
 
-### 5.2. Ví dụ fixed-arity được ưu tiên
+### 5.2. Example Where Fixed-Arity Takes Precedence
 
 ~~~java
 static void process(Object value) {
@@ -404,19 +404,19 @@ static void process(String... values) {
     System.out.println("String[]");
 }
 
-String[] names = {"An", "Bình"};
+String[] names = {"An", "Binh"};
 
-process(names); // String[]: khớp tham số mảng ở pha fixed-arity
-process("An");  // String[]: được xét ở pha variable-arity
+process(names); // String[]: matches the array parameter in the fixed-arity phase
+process("An");  // String[]: evaluated in the variable-arity phase
 ~~~
 
-Với process(names), String[] khớp chính xác với tham số mảng của phương thức varargs trong pha fixed-arity. Không cần tạo mảng mới hoặc đi đến pha variable-arity.
+With process(names), String[] exactly matches the array parameter of the varargs method in the fixed-arity phase. No new array needs to be created, nor does resolution reach the variable-arity phase.
 
-Với process("An"), đối số kiểu String không thể truyền vào tham số String[] ở dạng fixed-arity. Trình biên dịch chuyển đến pha variable-arity và gom chuỗi vào mảng.
+With process("An"), the String argument cannot be passed to a String[] parameter in fixed-arity form. The compiler moves to the variable-arity phase and wraps the string into an array.
 
-### 5.3. Boxing và unboxing có thể thay đổi overload được chọn
+### 5.3. Boxing and Unboxing Can Change the Selected Overload
 
-Xét:
+Consider:
 
 ~~~java
 static void convert(long value) {
@@ -430,15 +430,15 @@ static void convert(Integer value) {
 convert(10);
 ~~~
 
-Đối số literal 10 có kiểu int. Chuyển từ int sang long là widening primitive conversion và có thể áp dụng trong pha strict invocation. Chuyển từ int sang Integer cần boxing, chỉ được xét trong pha loose invocation.
+The literal argument 10 has type int. Converting from int to long is a widening primitive conversion and is applicable in the strict invocation phase. Converting from int to Integer requires boxing, which is only considered in the loose invocation phase.
 
-Vì pha strict đã tìm thấy convert(long) phù hợp, phương thức convert(Integer) không được xét để cạnh tranh ở pha sau. Kết quả là overload convert(long) được chọn.
+Because the strict phase already finds convert(long) applicable, convert(Integer) is not considered as a competitor in a later phase. As a result, the convert(long) overload is selected.
 
-Đây cũng là lý do không nên suy luận overload chỉ bằng cách đếm số bước chuyển đổi một cách trực giác; phải xét đúng thứ tự các pha theo JLS.
+This is also why you should not reason about overloads merely by intuitively counting conversion steps; you must follow the exact phase order defined by the JLS.
 
-### 5.4. Chọn phương thức cụ thể nhất
+### 5.4. Selecting the Most Specific Method
 
-Nếu có nhiều phương thức phù hợp trong cùng một pha, Java chọn phương thức cụ thể nhất (most specific). Quan hệ subtype của kiểu tham số thường là yếu tố quan trọng.
+If multiple methods match within the same phase, Java selects the most specific method. Subtype relationships of parameter types are often the deciding factor.
 
 ~~~java
 static void printValue(Object value) {
@@ -453,32 +453,32 @@ printValue("Java"); // String
 printValue(null);   // String
 ~~~
 
-String là subtype của Object, nên overload nhận String cụ thể hơn. Với null, cả hai kiểu tham chiếu đều nhận được giá trị này, nhưng String vẫn cụ thể hơn Object.
+String is a subtype of Object, so the overload accepting String is more specific. For null, both reference types can accept the value, yet String remains more specific than Object.
 
-Ngược lại, nếu các kiểu tham số không có quan hệ subtype và cùng phù hợp với một lời gọi, trình biên dịch có thể không xác định được phương thức cụ thể nhất. Khi đó, lời gọi bị báo mơ hồ.
+Conversely, if parameter types have no subtype relationship and equally match a call, the compiler cannot determine a most specific method. In that case, the call is reported as ambiguous.
 
-### 5.5. Kiểu trả về không được dùng để phân biệt overload
+### 5.5. Return Types Are Not Used to Distinguish Overloads
 
-Hai phương thức không thể chỉ khác nhau ở kiểu trả về:
+Two methods cannot differ solely in their return types:
 
 ~~~java
 class InvalidReturnOverload {
     // int find(String value) { return 1; }
 
-    // Lỗi biên dịch nếu khai báo cùng lúc với find(String) ở trên:
+    // Compile-time error if declared alongside find(String) above:
     // String find(String value) { return value; }
 }
 ~~~
 
-Overload resolution dựa trên tên phương thức, kiểu tham số và quy tắc áp dụng; kiểu trả về không làm cho hai khai báo có cùng chữ ký trở thành hai overload hợp lệ. Nếu hai thao tác có ý nghĩa khác nhau, hãy dùng tên phương thức khác hoặc thiết kế tham số thể hiện rõ mục đích.
+Overload resolution is based on method name, parameter types, and applicability rules; the return type does not make two declarations with the same signature two valid overloads. If two operations have different meanings, use different method names or design parameters that clearly express the intent.
 
-## 6. Generic varargs và heap pollution
+## 6. Generic Varargs and Heap Pollution
 
-### 6.1. Vì sao generic varargs cần chú ý?
+### 6.1. Why Do Generic Varargs Require Attention?
 
-Java dùng type erasure cho generic. Với tham số như T..., kiểu khai báo của tham số là T[], nhưng ở runtime không có đủ thông tin kiểu để tạo một mảng generic chính xác như new T[].
+Java uses type erasure for generics. With a parameter such as T..., the parameter's declared type is T[], but at runtime there is insufficient type information to create a precise generic array like new T[].
 
-Một số kiểu phần tử không reifiable, chẳng hạn List<String>, vì thông tin tham số generic bị xóa ở runtime. Khi khai báo hoặc gọi phương thức varargs có kiểu phần tử không reifiable, compiler có thể phát cảnh báo unchecked.
+Certain element types are non-reifiable, such as List<String>, because generic type argument information is erased at runtime. When declaring or calling a varargs method with a non-reifiable element type, the compiler may emit an unchecked warning.
 
 ~~~java
 static void printLists(List<String>... lists) {
@@ -488,32 +488,32 @@ static void printLists(List<String>... lists) {
 }
 ~~~
 
-Tham số lists có kiểu khai báo List<String>[], nhưng mảng runtime không thể xác minh tham số kiểu String cho từng phần tử. Đây là nguồn gốc của rủi ro heap pollution.
+The lists parameter has declared type List<String>[], yet the runtime array cannot verify the String type argument for each element. This is the root of heap pollution risk.
 
-### 6.2. Heap pollution là gì?
+### 6.2. What Is Heap Pollution?
 
-Heap pollution xảy ra khi một biến có kiểu tham số hóa được tham chiếu đến một đối tượng không thỏa mãn kiểu tham số mà mã nguồn đang giả định. Với generic varargs, việc truy cập mảng thông qua một tham chiếu kiểu rộng hơn có thể đưa phần tử không đúng kiểu vào mảng.
+Heap pollution occurs when a variable of a parameterized type refers to an object that does not satisfy the parameterized type assumed by the source code. With generic varargs, accessing the array via a broader-typed reference can insert an improperly typed element into the array.
 
-Ví dụ dưới đây minh họa một thao tác không an toàn:
+The example below demonstrates an unsafe operation:
 
 ~~~java
 static void unsafe(List<String>... lists) {
     Object[] values = lists;
     values[0] = List.of(123);
 
-    String first = lists[0].get(0); // có thể ném ClassCastException
+    String first = lists[0].get(0); // may throw ClassCastException
 }
 ~~~
 
-Mảng varargs có thể được nhìn qua kiểu rộng hơn Object[]. Do type erasure, thao tác lưu List<Integer> vào phần tử của mảng runtime có component type là List có thể vượt qua kiểm tra mảng. Nhưng khi đọc lại như List<String> và lấy phần tử String, cast được compiler chèn vào có thể thất bại.
+The varargs array can be viewed through the broader type Object[]. Because of type erasure, storing a List<Integer> into an element of the runtime array whose component type is List can pass the array store check. However, when reading back as List<String> and retrieving a String element, the compiler-inserted cast can fail.
 
-Vì vậy, không nên ghi phần tử có kiểu không được bảo đảm vào mảng generic varargs, không trả mảng đó ra ngoài và không để tham chiếu không an toàn thoát khỏi phương thức.
+Therefore, do not store elements of unverified types into a generic varargs array, do not return that array outside, and do not let unsafe references escape the method.
 
-### 6.3. Dùng @SafeVarargs đúng cách
+### 6.3. Using @SafeVarargs Properly
 
-@SafeVarargs cho phép tác giả phương thức khẳng định rằng việc sử dụng tham số varargs không gây heap pollution. Annotation này ngăn compiler phát unchecked warning liên quan đến tham số generic varargs ở khai báo và lời gọi tương ứng.
+@SafeVarargs allows a method author to assert that using the varargs parameter does not cause heap pollution. This annotation suppresses compiler unchecked warnings related to generic varargs parameters at the declaration and corresponding call sites.
 
-Ví dụ một phương thức chỉ đọc các danh sách và không ghi giá trị sai kiểu vào mảng:
+Example of a method that only reads the lists and does not write wrongly typed values into the array:
 
 ~~~java
 @SafeVarargs
@@ -524,70 +524,70 @@ static <T> void printAll(List<T>... groups) {
 }
 ~~~
 
-Trong Java hiện hành, @SafeVarargs có thể áp dụng cho:
+In current Java, @SafeVarargs can be applied to:
 
-- Phương thức static.
-- Phương thức instance final.
-- Phương thức instance private.
-- Constructor có tham số varargs.
+- static methods.
+- final instance methods.
+- private instance methods.
+- Constructors with a varargs parameter.
 
-Không thể gắn annotation này lên một phương thức instance có thể bị override, vì lớp con có thể thay đổi cách sử dụng tham số. Annotation là lời cam kết của người viết mã; compiler không chứng minh toàn bộ thân phương thức là an toàn. Không dùng @SafeVarargs chỉ để làm mất cảnh báo nếu phương thức vẫn sửa mảng theo cách không an toàn hoặc làm lộ tham chiếu đến mảng.
+It cannot be placed on an overridable instance method, because a subclass could change how the parameter is used. The annotation is a pledge by the code author; the compiler does not prove the entire method body safe. Do not use @SafeVarargs just to silence warnings if the method still modifies the array unsafely or exposes a reference to the array.
 
-## 7. Thiết kế API dùng varargs và overload an toàn
+## 7. Designing Safe APIs with Varargs and Overloads
 
-### 7.1. Khi nào nên dùng varargs?
+### 7.1. When Should Varargs Be Used?
 
-Varargs phù hợp khi:
+Varargs is appropriate when:
 
-- Số đối số có thể là 0, 1 hoặc nhiều giá trị.
-- Các giá trị có cùng kiểu hoặc cùng kiểu phần tử.
-- Một mảng là cách biểu diễn tự nhiên cho nhóm dữ liệu đó.
-- Người gọi thường có sẵn các giá trị rời thay vì phải tạo collection.
+- The number of arguments can be 0, 1, or many values.
+- The values share the same type or element type.
+- An array is a natural representation for that group of data.
+- Callers typically have individual values on hand rather than having to construct a collection.
 
-Ví dụ như phương thức định dạng chuỗi, ghi log, tính tổng số, kiểm tra nhiều điều kiện hoặc tạo tập giá trị ban đầu.
+Examples include string formatting methods, logging, summing numbers, checking multiple conditions, or creating an initial set of values.
 
-Nếu phương thức cần thêm tùy chọn có cấu trúc, dữ liệu có thể thay đổi hoặc cần thao tác như thêm/xóa phần tử, một tham số collection thường diễn đạt ý định tốt hơn varargs.
+If the method needs structured options, mutable data, or operations such as adding/removing elements, a collection parameter usually expresses intent better than varargs.
 
-### 7.2. Tránh overload gây mơ hồ
+### 7.2. Avoiding Ambiguous Overloads
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-1. Không khai báo overload chỉ khác nhau giữa T[] và T....
-2. Tránh các overload varargs có kiểu phần tử không liên quan như String... và Integer... nếu người gọi có thể truyền null hoặc không truyền đối số.
-3. Khi null có ý nghĩa nghiệp vụ, yêu cầu cast tường minh hoặc dùng API có tên riêng để phân biệt mảng null với một phần tử null.
-4. Ưu tiên một overload fixed-arity rõ ràng cho trường hợp đặc biệt nếu nó giúp lời gọi dễ đọc.
-5. Không dựa vào kiểu trả về để tạo overload.
-6. Với generic varargs, cân nhắc dùng List<T> hoặc một kiểu collection thay thế; chỉ dùng @SafeVarargs sau khi kiểm tra thân phương thức thực sự an toàn.
+1. Do not declare overloads that differ only between T[] and T....
+2. Avoid varargs overloads with unrelated element types such as String... and Integer... if callers might pass null or zero arguments.
+3. When null has domain meaning, require explicit casts or use APIs with distinct names to distinguish a null array from a null element.
+4. Prefer an explicit fixed-arity overload for special cases if it makes calls easier to read.
+5. Do not rely on return types to create overloads.
+6. With generic varargs, consider using List<T> or a collection type instead; only use @SafeVarargs after verifying the method body is genuinely safe.
 
-Ví dụ API có hai ý nghĩa riêng nên dùng tên riêng:
+Example of an API with two distinct meanings that should use separate names:
 
 ~~~java
 static void printAll(String... values) {
-    // Xử lý danh sách giá trị
+    // Process a list of values
 }
 
 static void printArrayReference(String[] values) {
-    // Xử lý mảng, kể cả trường hợp null
+    // Process an array, including the null case
 }
 ~~~
 
-Trong thực tế, nếu hai phương thức có cùng kiểu tham số thì không thể khai báo như hai overload cùng tên. Vì vậy, dùng hai tên khác nhau giúp thể hiện rõ sự khác biệt về ý nghĩa.
+In practice, if two methods have the same parameter type, they cannot be declared as two overloads with the same name. Thus, using two distinct names clearly conveys the difference in meaning.
 
-### 7.3. Checklist khi đọc một lời gọi varargs
+### 7.3. Checklist When Reading a Varargs Call
 
-Khi một lời gọi khó hiểu, hãy kiểm tra theo thứ tự:
+When a call is confusing, check in order:
 
-1. Tham số cuối của phương thức có phải varargs không? Kiểu phần tử là gì?
-2. Đối số cuối có phải mảng tương thích với kiểu tham số mảng không?
-3. Nếu truyền null, nó có thể khớp với kiểu mảng ở pha fixed-arity không?
-4. Có overload nào khác cùng phù hợp trong pha strict hoặc loose không?
-5. Chỉ khi hai pha fixed-arity không tìm được phương thức mới xét pha variable-arity.
-6. Nếu còn nhiều ứng viên, kiểu tham số nào cụ thể hơn theo quan hệ subtype?
-7. Nếu không có phương thức cụ thể nhất, lời gọi có bị mơ hồ không?
+1. Is the method's last parameter varargs? What is the element type?
+2. Is the last argument an array compatible with the array parameter type?
+3. If null is passed, can it match the array type in the fixed-arity phase?
+4. Is there another overload that also matches in the strict or loose phase?
+5. Only when both fixed-arity phases find no method is the variable-arity phase considered.
+6. If multiple candidates remain, which parameter type is more specific by subtype relationship?
+7. If there is no most specific method, is the call ambiguous?
 
-Cách kiểm tra này đặc biệt hữu ích khi overload kết hợp mảng, varargs, boxing, unboxing và kiểu tham chiếu.
+This checklist is especially helpful when overloads combine arrays, varargs, boxing, unboxing, and reference types.
 
-## 8. Ví dụ tổng hợp
+## 8. Comprehensive Example
 
 ~~~java
 import java.util.List;
@@ -633,7 +633,7 @@ public class VarargsExamples {
         show();
         show("Java", "JVM");
 
-        String[] names = {"An", "Bình"};
+        String[] names = {"An", "Binh"};
         show(names);
 
         show((String) null);
@@ -642,7 +642,7 @@ public class VarargsExamples {
         System.out.println(sum(1, 2, 3));
         System.out.println(sum(new int[] {4, 5, 6}));
 
-        // select(null); // lỗi: String[] và Integer[] không có quan hệ subtype
+        // select(null); // error: String[] and Integer[] have no subtype relationship
         select((String[]) null);
         select((Integer[]) null);
         select((String) null);
@@ -655,39 +655,39 @@ public class VarargsExamples {
 }
 ~~~
 
-Ví dụ này gom các trường hợp quan trọng: lời gọi không đối số, truyền các phần tử rời, truyền mảng có sẵn, phân biệt null array với phần tử null, overload mơ hồ và generic varargs.
+This example brings together the key cases: zero-argument calls, passing individual elements, passing an existing array, distinguishing a null array from a null element, ambiguous overloads, and generic varargs.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| T... là một kiểu dữ liệu riêng | Trong khai báo, tham số varargs có kiểu mảng T[] |
-| Có thể khai báo varargs ở bất kỳ vị trí nào | Varargs phải là tham số cuối và mỗi phương thức chỉ có tối đa một tham số varargs |
-| method(T[]) và method(T...) là hai overload | Chúng có cùng kiểu tham số và cùng chữ ký |
-| Truyền mảng vào varargs luôn tạo mảng lồng | Mảng tương thích có thể được truyền trực tiếp ở dạng fixed-arity |
-| method() và method((T[]) null) giống nhau | Một lời gọi nhận mảng rỗng; lời gọi còn lại nhận tham chiếu mảng null |
-| method(null) luôn có nghĩa là một phần tử null | Thông thường null có thể khớp với kiểu mảng; dùng cast (T) null để truyền một phần tử null |
-| Compiler luôn ưu tiên varargs | Fixed-arity được xét trước; variable-arity là pha thứ ba |
-| Overload chỉ cần có kiểu trả về khác nhau | Chữ ký phương thức không phân biệt bằng kiểu trả về |
-| @SafeVarargs tự kiểm tra và sửa heap pollution | Annotation là cam kết của người viết; thân phương thức vẫn phải an toàn |
-| Mảng varargs không thể bị thay đổi từ bên trong | Mảng có thể bị sửa phần tử; thay đổi đó có thể được bên gọi quan sát nếu cùng tham chiếu |
+| T... is a separate data type | In declarations, a varargs parameter has array type T[] |
+| Varargs can be declared at any parameter position | Varargs must be the last parameter, and each method can have at most one varargs parameter |
+| method(T[]) and method(T...) are two overloads | They have the same parameter type and the same signature |
+| Passing an array to varargs always creates a nested array | A compatible array can be passed directly in fixed-arity form |
+| method() and method((T[]) null) are the same | One call receives an empty array; the other receives a null array reference |
+| method(null) always means a single null element | Often null can match the array type; use cast (T) null to pass a single null element |
+| The compiler always prioritizes varargs | Fixed-arity is evaluated first; variable-arity is the third phase |
+| Overloads only need different return types | Method signatures are not distinguished by return types |
+| @SafeVarargs automatically checks and fixes heap pollution | The annotation is the author's pledge; the method body must still be safe |
+| A varargs array cannot be mutated from within | Elements of the array can be modified; those changes are observable by the caller if sharing the reference |
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-1. Vì sao tham số String... values có thể dùng values.length trong thân phương thức?
-2. Vì sao không thể khai báo đồng thời send(String[]) và send(String...) trong cùng một class?
-3. Sự khác nhau giữa show(), show((String) null) và show((String[]) null) là gì?
-4. Khi truyền một biến String[] vào phương thức show(String... values), trình biên dịch có cần tạo một mảng mới không?
-5. Ba pha overload resolution của Java diễn ra theo thứ tự nào?
-6. Vì sao select(null) mơ hồ khi có select(String...) và select(Integer...)?
-7. Khi nào @SafeVarargs có thể được sử dụng trong Java hiện hành?
-8. Heap pollution có thể xảy ra như thế nào với generic varargs?
+1. Why can a String... values parameter use values.length inside the method body?
+2. Why cannot send(String[]) and send(String...) be declared simultaneously in the same class?
+3. What is the difference between show(), show((String) null), and show((String[]) null)?
+4. When passing a String[] variable to show(String... values), does the compiler need to create a new array?
+5. In what order do Java's three overload resolution phases run?
+6. Why is select(null) ambiguous when select(String...) and select(Integer...) are present?
+7. When can @SafeVarargs be used in current Java?
+8. How can heap pollution occur with generic varargs?
 
-## 11. Nguồn tham khảo chính thức
+## 11. Official References
 
-- [Java Language Specification, Java SE 27 — §8.4.1 Formal Parameters](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.1): khai báo tham số thường, tham số varargs và kiểu mảng của tham số varargs.
-- [Java Language Specification, Java SE 27 — §8.4.2 Method Signature](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.2): chữ ký phương thức và quy tắc xác định hai khai báo có cùng chữ ký.
-- [Java Language Specification, Java SE 27 — §9.6.4.7 @SafeVarargs](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.4.7): phạm vi áp dụng và ý nghĩa của annotation SafeVarargs.
-- [Java Language Specification, Java SE 27 — §15.12 Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12): chọn phương thức, overload resolution, ba pha áp dụng và đánh giá đối số.
-- [Java Language Specification, Java SE 27 — §4.7 Reifiable Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.7): kiểu reifiable và giới hạn liên quan đến generic.
-- [Java Language Specification, Java SE 27 — §4.12.2 Variables of Reference Type](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.12.2): heap pollution và các tình huống liên quan đến kiểu tham chiếu.
+- [Java Language Specification, Java SE 27 — §8.4.1 Formal Parameters](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.1): declaring regular parameters, varargs parameters, and the array type of varargs parameters.
+- [Java Language Specification, Java SE 27 — §8.4.2 Method Signature](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.2): method signatures and rules for determining when two declarations have the same signature.
+- [Java Language Specification, Java SE 27 — §9.6.4.7 @SafeVarargs](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.4.7): applicability scope and meaning of the SafeVarargs annotation.
+- [Java Language Specification, Java SE 27 — §15.12 Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12): method selection, overload resolution, the three applicability phases, and argument evaluation.
+- [Java Language Specification, Java SE 27 — §4.7 Reifiable Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.7): reifiable types and restrictions related to generics.
+- [Java Language Specification, Java SE 27 — §4.12.2 Variables of Reference Type](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.12.2): heap pollution and scenarios related to reference types.

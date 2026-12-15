@@ -1,10 +1,10 @@
-# Sử dụng record với Stream và API thư viện có hỗ trợ (Java 17+)
+# Using Records with Streams and Supported Library APIs (Java 17+)
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-`record` là một **kiểu lớp mang dữ liệu** (data carrier) của Java. Nó phù hợp để truyền các bản ghi có cấu trúc rõ ràng qua pipeline `Stream`, gom nhóm kết quả, biểu diễn khóa tổng hợp, làm DTO cho API, và làm đối tượng kết quả khi thư viện hỗ trợ record.
+A `record` is a Java **data-carrier class type**. It is well-suited for passing structured records through a `Stream` pipeline, grouping results, representing composite keys, serving as API DTOs, and acting as result objects when libraries support records.
 
-Ví dụ:
+Example:
 
 ```java
 record OrderItem(String product, int quantity, long unitPrice) {
@@ -14,10 +14,10 @@ record OrderItem(String product, int quantity, long unitPrice) {
 }
 ```
 
-Với record này, Java tự cung cấp các accessor `product()`, `quantity()`, `unitPrice()` và các phương thức `equals`, `hashCode`, `toString` theo record components. Các phương thức thường là **method references** rất thuận tiện khi xử lý Stream:
+For this record, Java automatically provides the accessors `product()`, `quantity()`, and `unitPrice()`, along with `equals`, `hashCode`, and `toString` based on the record components. These methods make very convenient **method references** when working with Streams:
 
 ```java
-// Trích đoạn trong một phương thức, sau khi có List<OrderItem> items:
+// Snippet inside a method, given List<OrderItem> items:
 List<String> products = items.stream()
         .map(OrderItem::product)
         .distinct()
@@ -25,18 +25,18 @@ List<String> products = items.stream()
         .toList();
 ```
 
-Điểm trọng tâm:
+Key points:
 
-- **Stream không cần API đặc biệt cho record.** Record vẫn là một object Java; các phép `map`, `filter`, `sorted`, `collect`, `groupingBy` làm việc bình thường.
-- Accessor record có tên `component()`, chẳng hạn `product()`, thay vì giả định có `getProduct()` như quy ước JavaBeans.
-- Record thích hợp cho **giá trị kết quả** và **khóa bản ghi** khi các component có ý nghĩa giá trị và có `equals`/`hashCode` ổn định.
-- Một thư viện ngoài JDK chỉ có thể tự động đọc/ghi record khi **phiên bản và cơ chế mapping** của thư viện hỗ trợ constructor/component metadata của record.
+- **Streams do not need a special API for records.** A record is still a regular Java object; `map`, `filter`, `sorted`, `collect`, and `groupingBy` work normally.
+- Record accessors are named `component()`, such as `product()`, rather than assuming `getProduct()` as in JavaBeans conventions.
+- Records are well-suited for **result values** and **record keys** when components carry value semantics and have stable `equals`/`hashCode`.
+- A third-party library outside the JDK can automatically read/write records only when **the library's version and mapping mechanism** support record constructors and component metadata.
 
-**Phiên bản:** record đã chính thức từ **Java 16**. Bài tập chạy độc lập với **Java 17+**; chỉ dùng các API vẫn có trong Java hiện đại. Không cần `--enable-preview` hay cú pháp record thử nghiệm của Java 14.
+**Version:** records became official in **Java 16**. The exercises run standalone on **Java 17+** and use only APIs still present in modern Java. No `--enable-preview` or Java 14 preview record syntax is needed.
 
-## 2. Dùng record trong pipeline Stream
+## 2. Using Records in a Stream Pipeline
 
-Giả sử có record:
+Suppose we have the record:
 
 ```java
 record Sale(String region, String product, int quantity, int unitPrice) {
@@ -46,28 +46,28 @@ record Sale(String region, String product, int quantity, int unitPrice) {
 }
 ```
 
-Mỗi `Sale` mang dữ liệu gắn bó theo một giao dịch. Khi gọi `Sale::quantity`, `Sale::region` hay `Sale::total`, Java tham chiếu đến các phương thức instance không tham số và sử dụng giá trị chúng trả về trong pipeline.
+Each `Sale` carries the data belonging to one transaction. Calling `Sale::quantity`, `Sale::region`, or `Sale::total` references no-argument instance methods and uses their return values in the pipeline.
 
-| Phép xử lý | Vai trò | Ví dụ với record |
+| Operation | Role | Example with record |
 | --- | --- | --- |
-| `filter` | Giữ những bản ghi thỏa điều kiện | `.filter(s -> s.quantity() >= 3)` |
-| `map` | Chuyển từ record sang giá trị hoặc record khác | `.map(s -> new SaleView(s.product(), s.quantity()))` |
-| `mapToLong` | Chuyển sang luồng số nguyên dài để tổng hợp | `.mapToLong(Sale::total).sum()` |
-| `sorted` | Sắp xếp theo component hoặc tiêu chí | `.sorted(Comparator.comparing(Sale::product))` |
-| `distinct` | Loại giá trị trùng dựa trên `equals` | `.distinct()` |
-| `collect` | Tạo map, group hoặc thống kê | `.collect(Collectors.groupingBy(Sale::region))` |
-| `toList` | Thu kết quả thành danh sách | `.toList()` (Java 16+) |
+| `filter` | Keeps records matching a condition | `.filter(s -> s.quantity() >= 3)` |
+| `map` | Transforms a record into another value or record | `.map(s -> new SaleView(s.product(), s.quantity()))` |
+| `mapToLong` | Converts to a primitive `LongStream` for aggregation | `.mapToLong(Sale::total).sum()` |
+| `sorted` | Sorts by a component or criterion | `.sorted(Comparator.comparing(Sale::product))` |
+| `distinct` | Removes duplicates based on `equals` | `.distinct()` |
+| `collect` | Builds maps, groups, or statistics | `.collect(Collectors.groupingBy(Sale::region))` |
+| `toList` | Collects results into a list | `.toList()` (Java 16+) |
 
-Record **không mặc nhiên triển khai `Comparable`**. Muốn gọi `sorted()` không tham số thì các phần tử phải có thứ tự tự nhiên tương thích; với record tự định nghĩa, thường truyền `Comparator` tường minh.
+Records **do not implement `Comparable` by default**. Calling parameterless `sorted()` requires elements to have a compatible natural ordering; for custom records, you usually pass an explicit `Comparator`.
 
-### 2.1. Từ dữ liệu thô thành record kết quả
+### 2.1. From Raw Data to a Result Record
 
-Thay vì trả về `Object[]` hoặc danh sách chỉ số khó hiểu, có thể tạo record mô tả dữ liệu hiển thị:
+Instead of returning `Object[]` or cryptic index-based lists, you can create a record describing the display data:
 
 ```java
 record SaleView(String product, int quantity) {}
 
-// Trích đoạn trong phương thức có biến List<Sale> sales:
+// Snippet inside a method that has List<Sale> sales:
 List<SaleView> large = sales.stream()
         .filter(s -> s.quantity() >= 3)
         .map(s -> new SaleView(s.product(), s.quantity()))
@@ -76,13 +76,13 @@ List<SaleView> large = sales.stream()
         .toList();
 ```
 
-`filter` giữ đơn hàng từ 3 sản phẩm trở lên; `map` tạo DTO mới; `sorted` sắp theo tên rồi số lượng. Không có setter hay gán lại component fields: mỗi phần tử được biến đổi thành **record khác**.
+`filter` keeps orders with at least 3 items; `map` creates a new DTO; `sorted` orders by product then quantity. There are no setters or mutations of component fields: each element is transformed into **another record**.
 
-**Lưu ý về `toList()`:** phương thức `Stream.toList()` trả danh sách **không sửa được** (unmodifiable). Nó giữ *encounter order* nếu stream đầu vào có thứ tự. Không giả định kết quả là `ArrayList` hoặc có thể gọi `add`. `Collectors.toList()` có hợp đồng riêng, **không bảo đảm** kiểu trả về hoặc khả năng sửa; nếu cần danh sách chắc chắn có thể sửa, dùng `collect(Collectors.toCollection(ArrayList::new))`. Nếu muốn danh sách không sửa được rõ ràng, `Stream.toList()` hoặc `Collectors.toUnmodifiableList()` là những lựa chọn khác nhau về hợp đồng (chẳng hạn `toUnmodifiableList` không chấp nhận phần tử `null`).
+**Note on `toList()`:** `Stream.toList()` returns an **unmodifiable** list. It preserves *encounter order* if the input stream is ordered. Do not assume the result is an `ArrayList` or supports `add`. `Collectors.toList()` has its own contract, making **no guarantee** about the returned type or mutability; if you definitely need a mutable list, use `collect(Collectors.toCollection(ArrayList::new))`. When an unmodifiable list is explicitly desired, `Stream.toList()` and `Collectors.toUnmodifiableList()` differ in contract (for example, `toUnmodifiableList` rejects `null` elements).
 
-### 2.2. Tổng hợp dữ liệu số
+### 2.2. Aggregating Numeric Data
 
-Phương thức bình thường trên record vẫn dùng như accessor trong method reference:
+Regular methods on a record work just like accessors in method references:
 
 ```java
 long totalRevenue = sales.stream()
@@ -90,11 +90,11 @@ long totalRevenue = sales.stream()
         .sum();
 ```
 
-`mapToLong` tránh giữ `Stream<Long>` có boxing ở mỗi bước; `sum()` là terminal operation. Nếu nhân hai số `int` rồi muốn nhận `long`, phải ép kiểu **trước** phép nhân: `(long) quantity * unitPrice`, tránh phép nhân `int` tràn trước khi chuyển sang `long`.
+`mapToLong` avoids boxing into a `Stream<Long>` at every step; `sum()` is the terminal operation. When multiplying two `int` values to obtain a `long`, cast **before** multiplying—`(long) quantity * unitPrice`—to prevent `int` multiplication from overflowing before widening to `long`.
 
-## 3. Gom nhóm theo component và làm khóa tổng hợp
+## 3. Grouping by Component and Using Composite Keys
 
-### 3.1. `groupingBy` với một component
+### 3.1. `groupingBy` with a Single Component
 
 ```java
 Map<String, Long> unitsByRegion = sales.stream()
@@ -104,20 +104,20 @@ Map<String, Long> unitsByRegion = sales.stream()
                 Collectors.summingLong(Sale::quantity)));
 ```
 
-- `Sale::region` tạo khóa nhóm kiểu `String`.
-- `summingLong(Sale::quantity)` cộng số lượng theo từng vùng.
-- `TreeMap::new` tạo map sắp khóa tăng dần để kết quả minh họa có thứ tự ổn định. Nếu không yêu cầu thứ tự, có thể dùng `groupingBy(Sale::region, ...)` và **không dựa vào thứ tự duyệt** của map trả về.
+- `Sale::region` produces the `String` group key.
+- `summingLong(Sale::quantity)` sums quantities per region.
+- `TreeMap::new` builds a map with keys sorted ascending so the example output has a stable order. If ordering is not required, you can use `groupingBy(Sale::region, ...)` and **not rely on the iteration order** of the returned map.
 
-Với dữ liệu đã được kiểm tra `region != null`, phép gom nhóm được dùng nhất quán. Không mặc nhiên coi `groupingBy` sẽ cung cấp khóa `null` phù hợp; nên xác thực input để tránh lỗi runtime khi khóa phân nhóm không hợp lệ.
+With inputs validated so `region != null`, grouping behaves consistently. Do not assume `groupingBy` handles `null` keys smoothly; validate inputs to avoid runtime errors from invalid grouping keys.
 
-### 3.2. Dùng record làm composite key
+### 3.2. Using a Record as a Composite Key
 
-Khi nhóm theo **nhiều component**, một record là kiểu khóa rõ ràng hơn ghép chuỗi `region + "|" + product`:
+When grouping by **multiple components**, a record is a cleaner key type than string concatenation such as `region + "|" + product`:
 
 ```java
 record RegionProduct(String region, String product) {}
 
-// Trích đoạn:
+// Excerpt:
 Map<RegionProduct, Long> revenueByKey = sales.stream()
         .collect(Collectors.groupingBy(
                 s -> new RegionProduct(s.region(), s.product()),
@@ -127,13 +127,13 @@ long revenue = revenueByKey.get(
         new RegionProduct("HN", "Book"));
 ```
 
-`RegionProduct("HN", "Book")` làm khóa dựa trên **giá trị của hai component** nhờ `equals`/`hashCode` được sinh tự động. Khi tra cứu bằng **một instance record khác có các giá trị component tương đương**, `Map.get` vẫn tìm được kết quả. Không phải tự viết class khóa và các phương thức so sánh thường gặp.
+`RegionProduct("HN", "Book")` serves as a key based on the **values of both components** thanks to the automatically generated `equals`/`hashCode`. When looking up with **another record instance holding equivalent component values**, `Map.get` still finds the entry. You do not need to write a custom key class and boilerplate comparison methods.
 
-**Điều kiện quan trọng:** component làm khóa phải có ngữ nghĩa `equals`/`hashCode` đúng và **ổn định**. Nếu khóa record chứa mảng hoặc object mutable, việc sửa dữ liệu bên trong có thể làm map lookup không nhất quán. Với mảng, `equals` sinh tự động so sánh tham chiếu mảng (không so sánh từng phần tử), nên không coi `record ArrayKey(byte[] bytes)` là khóa nội dung mảng an toàn nếu chưa thiết kế rõ defensive copy và equals/hashCode.
+**Important condition:** key components must have proper and **stable** `equals`/`hashCode` semantics. If a key record contains an array or a mutable object, mutating internal data can break map lookups. For arrays, the auto-generated `equals` compares array references rather than element contents, so do not treat `record ArrayKey(byte[] bytes)` as a safe content-based key without explicit defensive copying and custom `equals`/`hashCode`.
 
-### 3.3. Tổng hợp nhiều thống kê với `teeing`
+### 3.3. Computing Multiple Aggregates with `teeing`
 
-`Collectors.teeing` (Java 12+) kết hợp **hai bộ thu** và trả một kết quả bằng hàm hợp nhất. Record rất tiện để mang kết quả đó:
+`Collectors.teeing` (Java 12+) combines **two downstream collectors** and produces one result via a merger function. A record is convenient for holding that combined result:
 
 ```java
 record RegionStats(long units, long revenue) {}
@@ -148,21 +148,21 @@ Map<String, RegionStats> byRegion = sales.stream()
                         RegionStats::new)));
 ```
 
-Trong mỗi nhóm, bộ thu thứ nhất tính tổng số lượng, bộ thu thứ hai tính tổng doanh thu; `RegionStats::new` là **constructor reference** tạo record có hai component `units` và `revenue`. Không cần mở nhiều stream độc lập để tính từng phép tổng hợp.
+Within each group, the first collector totals units and the second totals revenue; `RegionStats::new` is a **constructor reference** creating the record with the two components `units` and `revenue`. There is no need to open multiple separate streams to compute each aggregate.
 
-## 4. `toMap` và khóa trùng: cần hàm gộp
+## 4. `toMap` and Duplicate Keys: Need a Merge Function
 
-Nếu lấy `product` làm khóa, nhiều bản ghi có thể cùng sản phẩm. Câu lệnh dưới đây có thể ném `IllegalStateException` khi hai phần tử cùng khóa:
+If `product` is used as the key, multiple records may share the same product. The statement below can throw `IllegalStateException` when two elements produce the same key:
 
 ```java
-// CỐ Ý THIẾU MERGE FUNCTION khi product xuất hiện nhiều lần:
+// INTENTIONALLY MISSING MERGE FUNCTION when product appears multiple times:
 Map<String, Long> bad = sales.stream()
         .collect(Collectors.toMap(
                 Sale::product,
                 Sale::total));
 ```
 
-Cách xử lý khi nghiệp vụ muốn cộng doanh thu theo sản phẩm:
+How to handle it when business logic wants to sum revenue per product:
 
 ```java
 Map<String, Long> byProduct = sales.stream()
@@ -173,13 +173,13 @@ Map<String, Long> byProduct = sales.stream()
                 TreeMap::new));
 ```
 
-`Long::sum` được gọi khi có khóa trùng và cộng hai giá trị. Đây là giải pháp nghiệp vụ rõ ràng; nếu cần giữ **tất cả** bản ghi theo khóa thì nên dùng `groupingBy` tạo `Map<String, List<Sale>>` thay vì `toMap` làm mất phần tử.
+`Long::sum` is invoked on duplicate keys and adds the two values. This is an explicit domain choice; if you want to retain **all** records per key, use `groupingBy` to produce `Map<String, List<Sale>>` rather than letting `toMap` drop elements.
 
-Trường hợp cần chỉ giữ giá trị cũ hoặc mới có thể truyền hàm gộp phù hợp, nhưng quyết định phải dựa vào quy tắc dữ liệu. **Record không làm khóa trùng biến mất:** bản thân record hỗ trợ so sánh giá trị, còn xử lý trùng của `toMap` vẫn cần được xác định.
+If you need to keep only the old or new value, pass an appropriate merge function, but base the decision on data rules. **Records do not make key collisions disappear:** records themselves provide value comparison, while duplicate-key handling in `toMap` must still be specified.
 
-## 5. Chương trình Java 17+ đầy đủ để chạy và quan sát
+## 5. Complete Java 17+ Program to Run and Observe
 
-Lưu nguyên mã thành **`RecordStreamDemo.java`**:
+Save the code verbatim as **`RecordStreamDemo.java`**:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -265,14 +265,14 @@ public class RecordStreamDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac --release 17 RecordStreamDemo.java
 java RecordStreamDemo
 ```
 
-Kết quả đã kiểm tra:
+Verified output:
 
 ```text
 large=[SaleView[product=Book, quantity=3], SaleView[product=Pen, quantity=4], SaleView[product=Pen, quantity=5]]
@@ -285,34 +285,34 @@ components=region,product,quantity,unitPrice
 large is unmodifiable
 ```
 
-### Phân tích các kết quả
+### Breakdown of the Results
 
-1. **`large`:** chỉ giữ phần tử có `quantity >= 3`; chuyển thành `SaleView` rồi sắp `product` và `quantity`. `SaleView[...]` là biểu diễn `toString()` do record cung cấp.
-2. **`grandTotal=690`:** 200 + 50 + 100 + 300 + 40, tính bằng `mapToLong` và `sum`.
-3. **`byRegion`:** vùng HCM có 8 đơn vị/350 doanh thu; vùng HN có 7 đơn vị/340 doanh thu. `TreeMap` tạo thứ tự khóa HCM rồi HN, còn `RegionStats` biểu diễn dữ liệu tổng hợp.
-4. **`hnBook=300`:** khóa `RegionProduct("HN", "Book")` bằng về giá trị với khóa được tạo trong quá trình `groupingBy`, nên tra cứu được 200 + 100.
-5. **`byProduct`:** nhờ `Long::sum`, các bản ghi `Book` được gộp thành 600 và `Pen` thành 90. Nếu thiếu merge function, `toMap` sẽ gặp khóa trùng.
-6. **`isRecord=true`:** phản xạ JDK nhận biết `Sale` là record.
-7. **`components=...`:** các record components được trả theo thứ tự khai báo trong header.
-8. **`large is unmodifiable`:** danh sách từ `Stream.toList()` không cho phép `add`.
+1. **`large`:** retains only elements with `quantity >= 3`, maps to `SaleView`, then sorts by `product` and `quantity`. `SaleView[...]` is the `toString()` representation provided by the record.
+2. **`grandTotal=690`:** 200 + 50 + 100 + 300 + 40, computed using `mapToLong` and `sum`.
+3. **`byRegion`:** HCM has 8 units / 350 revenue; HN has 7 units / 340 revenue. `TreeMap` orders keys as HCM then HN, while `RegionStats` holds the aggregated stats.
+4. **`hnBook=300`:** the key `RegionProduct("HN", "Book")` matches by value the key built during `groupingBy`, retrieving 200 + 100.
+5. **`byProduct`:** thanks to `Long::sum`, `Book` entries are summed to 600 and `Pen` entries to 90. Without a merge function, `toMap` would fail on duplicate keys.
+6. **`isRecord=true`:** JDK reflection recognizes `Sale` as a record.
+7. **`components=...`:** record components are returned in header declaration order.
+8. **`large is unmodifiable`:** the list returned by `Stream.toList()` does not allow `add`.
 
-Đây là ví dụ **hoàn chỉnh chỉ dùng JDK**, nên không cần thêm Jackson, Spring hay thư viện bên thứ ba để chạy.
+This is a **complete JDK-only example**, so it requires no Jackson, Spring, or third-party dependencies to run.
 
-## 6. Các API chuẩn JDK hỗ trợ record trực tiếp
+## 6. Standard JDK APIs Supporting Records Directly
 
-| API | Cách áp dụng | Điều cần lưu ý |
+| API | How it applies | Things to keep in mind |
 | --- | --- | --- |
-| `java.util.stream.Stream` | Xử lý record như các phần tử bất kỳ, dùng method reference đến accessor | Pipeline lazy cho đến terminal operation; không được tái sử dụng stream sau terminal operation |
-| `java.util.stream.Collectors` | `groupingBy`, `mapping`, `summingLong`, `teeing`, `toMap`, `toUnmodifiableList` | Chọn merge function cho khóa trùng; lựa chọn map/list có ảnh hưởng đến mutability và thứ tự |
-| `java.util.Comparator` | `comparing(RecordType::component)` và `thenComparing...` | Record không tự có natural ordering |
-| `java.util.Map` và `Set` | Record làm khóa hoặc phần tử khi `equals`/`hashCode` phù hợp | Tránh mutable component làm thay đổi ý nghĩa hash/equality |
-| `java.util.Optional` | Giá trị record có thể vắng mặt sau `findFirst`, `max`, `min` | Kiểm tra `isPresent`/`orElse`/`map` thay vì gọi `get` vô điều kiện |
-| `java.lang.Class` | `isRecord()` và `getRecordComponents()` | Phản xạ trên **kiểu khai báo**, không tự bảo đảm thư viện biết cách deserialize |
-| `java.lang.reflect.RecordComponent` | `getName()`, `getType()`, `getAccessor()` | Thuộc mô hình reflection; cần xem quyền/module khi truy cập sâu và đừng giả định format khác tự hỗ trợ |
+| `java.util.stream.Stream` | Processes records like any element, using method references to accessors | Pipelines are lazy until the terminal operation; streams cannot be reused after a terminal operation |
+| `java.util.stream.Collectors` | `groupingBy`, `mapping`, `summingLong`, `teeing`, `toMap`, `toUnmodifiableList` | Provide a merge function for duplicate keys; choice of map/list affects mutability and ordering |
+| `java.util.Comparator` | `comparing(RecordType::component)` and `thenComparing...` | Records have no automatic natural ordering |
+| `java.util.Map` and `Set` | Records as keys or elements when `equals`/`hashCode` are sound | Avoid mutable components that alter hash/equality |
+| `java.util.Optional` | Record values that may be absent after `findFirst`, `max`, `min` | Check `isPresent`/`orElse`/`map` rather than calling `get` unconditionally |
+| `java.lang.Class` | `isRecord()` and `getRecordComponents()` | Reflection on the **declared type**; does not guarantee a library knows how to deserialize it |
+| `java.lang.reflect.RecordComponent` | `getName()`, `getType()`, `getAccessor()` | Part of reflection; check module/access permissions for deep access and do not assume external formats auto-support it |
 
-### 6.1. Phản xạ record: metadata để thư viện khai thác
+### 6.1. Record Reflection: Metadata for Libraries to Inspect
 
-Đối với `record Product(String sku, int stock) {}`:
+For `record Product(String sku, int stock) {}`:
 
 ```java
 System.out.println(Product.class.isRecord()); // true
@@ -323,15 +323,15 @@ for (java.lang.reflect.RecordComponent component
 }
 ```
 
-Đây là **đoạn minh họa bên trong một phương thức** sau khi đã khai báo `Product`. Kết quả là tên các component theo thứ tự: `sku: String`, `stock: int`. `Class.getRecordComponents()` là một trong những API chuẩn giúp công cụ mapper, serializer, validation hoặc library nhận biết cấu trúc record khi được thiết kế để làm như vậy.
+This is an **illustrative snippet inside a method** after `Product` is declared. It prints component names in order: `sku: String`, `stock: int`. `Class.getRecordComponents()` is one of the standard APIs enabling mappers, serializers, validators, or libraries to discover record structure when designed to do so.
 
-**Không đánh đồng “JDK có reflection cho record” với “mọi thư viện đều tự hỗ trợ record”.** Mỗi framework có quy tắc ánh xạ constructor, annotation, nullability và phiên bản riêng. Các thư viện chỉ hiểu JavaBeans `getX()/setX()` có thể cần nâng phiên bản hoặc adapter vì record không sinh setter và accessor mặc định mang tên `x()`.
+**Do not equate "the JDK has reflection for records" with "every library automatically supports records".** Each framework has its own rules for constructor mapping, annotations, nullability, and version compatibility. Libraries that understand only JavaBeans `getX()/setX()` may require a version upgrade or adapter because records generate no setters and default accessors are named `x()`.
 
-## 7. JSON: Jackson có hỗ trợ record trong các phiên bản tương thích
+## 7. JSON: Jackson Supports Records in Compatible Versions
 
-**Jackson Databind** là thư viện ngoài JDK hỗ trợ ghi/đọc JSON. Jackson 2.12 đã giới thiệu hỗ trợ chính thức cho `java.lang.Record`; những dòng phiên bản mới cũng cần được kiểm tra tài liệu, cấu hình và tổ hợp dependency tương ứng trong ứng dụng.
+**Jackson Databind** is a non-JDK library for reading and writing JSON. Jackson 2.12 introduced official support for `java.lang.Record`; newer versions also require checking the corresponding documentation, configuration, and dependency alignment in your application.
 
-Ví dụ **minh họa tích hợp Jackson 2.x đã có hỗ trợ record** (không phải mã chạy chỉ với JDK, cần dependency `jackson-databind` phù hợp):
+Example **illustrating Jackson 2.x integration with record support** (not JDK-only code; requires compatible `jackson-databind` dependency):
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -352,61 +352,61 @@ public class JacksonRecordExample {
 }
 ```
 
-Khi thư viện được cấu hình hỗ trợ record, JSON chứa hai property tương ứng `id` và `quantity`; Jackson có thể gọi canonical constructor để tạo lại `OrderDto`. Ví dụ không đóng đinh thứ tự property trong chuỗi JSON vì thứ tự xuất ra có thể phụ thuộc cấu hình. Kết quả so sánh `restored.equals(source)` là `true` nếu mapping giữ nguyên các giá trị component.
+When the library is configured to support records, the JSON contains two properties corresponding to `id` and `quantity`; Jackson can invoke the canonical constructor to reconstruct `OrderDto`. The example does not pin down property ordering in the JSON string because output ordering can depend on configuration. `restored.equals(source)` evaluates to `true` when mapping preserves all component values.
 
-Những lưu ý thực tế:
+Practical notes:
 
-- Kiểm tra **phiên bản Jackson** tương thích với JDK và framework đang dùng; không tự pha các major version hoặc package import khác nhau.
-- Các API Jackson 2.x trong ví dụ dùng package `com.fasterxml.jackson.databind`; khi dùng phiên bản major khác phải theo đúng API tài liệu của phiên bản đó.
-- Tên field JSON mặc định thường gắn với tên component; khi cần tên property khác, kiểm tra cách dùng annotation như `@JsonProperty` và xử lý creator trong phiên bản đã chọn.
-- Constructor/compact constructor của record có thể kiểm tra đầu vào; nếu JSON thiếu property, truyền `null` hoặc giá trị mặc định cho primitive không hợp lệ theo nghiệp vụ, thao tác deserialize có thể thất bại. Hãy xử lý và kiểm thử trường hợp dữ liệu thiếu/không hợp lệ.
-- Record với generic components, kiểu ngày giờ, polymorphism hoặc custom serialization cần cấu hình và type metadata tương ứng; không khẳng định “mọi record đều tự deserialize” trong mọi trường hợp.
+- Verify a **Jackson version** compatible with your JDK and framework; do not mix major versions or mismatched package imports.
+- The Jackson 2.x APIs in this example use package `com.fasterxml.jackson.databind`; when using another major version, follow that version's official API documentation.
+- Default JSON field names typically match component names; when different property names are needed, check how annotations like `@JsonProperty` and creator handling work in the chosen version.
+- A record's canonical or compact constructor may validate inputs; if JSON is missing a property, passes `null`, or yields an invalid primitive default for business rules, deserialization can fail. Handle and test missing/invalid input cases.
+- Records with generic components, date/time types, polymorphism, or custom serialization require appropriate configuration and type metadata; do not claim "every record automatically deserializes" in all scenarios.
 
-Thông tin về record support của Jackson được nêu trong [Jackson 2.12 release notes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12).
+Information on Jackson's record support is noted in the [Jackson 2.12 release notes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12).
 
-## 8. Spring Data JPA: record làm DTO projection, không làm entity
+## 8. Spring Data JPA: Records as DTO Projections, Not Entities
 
-Trong hệ sinh thái Spring Data JPA, record là ứng viên phù hợp để biểu diễn **class-based projection/DTO** cho một tập thuộc tính được truy vấn.
+In the Spring Data JPA ecosystem, records are a good fit for **class-based projections/DTOs** representing a selected subset of queried attributes.
 
-Ví dụ **minh họa trong dự án Spring Data JPA đã cấu hình entity và repository**:
+Example **illustrating integration in a Spring Data JPA project with configured entities and repositories**:
 
 ```java
 // DTO record:
 public record NamesOnly(String firstname, String lastname) {}
 
-// Repository sketch; PersonEntity là entity được định nghĩa riêng:
+// Repository sketch; PersonEntity is an entity defined separately:
 interface PersonRepository
         extends org.springframework.data.repository.Repository<PersonEntity, Long> {
     java.util.List<NamesOnly> findByLastname(String lastname);
 }
 ```
 
-Đây là **đoạn mô tả integration**, không phải source file độc lập biên dịch bằng JDK. Cần có `PersonEntity`, cấu hình JPA và dependency Spring Data JPA thực tế. Khi phiên bản/framework hỗ trợ projection tương ứng, record constructor giúp chuyển các giá trị đã chọn thành DTO typed, với `equals`/`hashCode`/`toString` chuẩn.
+This is an **integration sketch**, not a standalone source file compiled with JDK alone. It requires `PersonEntity`, JPA configuration, and actual Spring Data JPA dependencies. When the framework/version supports that projection style, the record constructor turns the selected columns into typed DTOs with standard `equals`/`hashCode`/`toString`.
 
-**Điểm phân biệt quan trọng:**
+**Important distinction:**
 
-- **DTO/projection:** record có thể là dạng trả về của phương thức repository hoặc lớp kết quả truy vấn khi framework hỗ trợ.
-- **JPA `@Entity`:** theo Jakarta Persistence, **không dùng record làm entity**; record là final và không phù hợp với hợp đồng entity (chẳng hạn no-arg constructor và quản lý trạng thái). Nếu cần entity có vòng đời và state thay đổi, dùng class entity đúng chuẩn, rồi map sang record DTO ở biên ứng dụng.
-- Với các truy vấn thủ công `@Query`, native query hoặc trường tên khác, kiểm tra quy tắc constructor expression, alias, mapping và thứ tự/kiểu tham số theo phiên bản Spring Data JPA/JPA provider.
+- **DTO/projection:** a record can serve as the return type of a repository method or query result class when supported by the framework.
+- **JPA `@Entity`:** according to Jakarta Persistence, **do not use records as entities**; records are `final` and incompatible with the entity contract (such as a no-arg constructor and managed mutable state). When an entity with lifecycle and mutable state is needed, use a standard entity class and map to a record DTO at the application boundary.
+- For manual `@Query` queries, native queries, or mismatched field names, verify constructor expression rules, aliases, mapping, and parameter order/types in your Spring Data JPA / JPA provider version.
 
-Tài liệu chính thức: [Spring Data JPA — Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html) và [Jakarta Persistence — `Entity`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Entity.html).
+Official documentation: [Spring Data JPA — Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html) and [Jakarta Persistence — `Entity`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Entity.html).
 
-## 9. Quy trình ghép record + Stream + API một cách an toàn
+## 9. Safe Workflow Combining Records, Streams, and APIs
 
-Một pipeline thường gặp là:
+A common pipeline looks like:
 
-1. **Nhận dữ liệu từ nguồn** (HTTP, database, file hoặc thư viện tích hợp) và chuyển thành record DTO có component rõ ràng.
-2. **Kiểm tra/chuẩn hóa đầu vào** trong compact constructor nếu hợp đồng record cần giá trị không null, số hợp lệ hoặc danh sách được sao chép phòng vệ.
-3. **Xử lý Stream** để `filter`, `map`, `groupingBy`, `sorted` và tổng hợp; dùng method reference `RecordType::component`, tránh dựa vào setter.
-4. **Tạo record kết quả** với tên component phản ánh ý nghĩa nghiệp vụ; dùng constructor reference nếu phù hợp với collector.
-5. **Xuất sang API** qua mapper/serializer **có hỗ trợ record**. Kiểm thử chuyển đổi hai chiều, trường hợp thiếu dữ liệu và tên component.
-6. **Kiểm chứng tính ổn định của kết quả**: thứ tự, mutability, xử lý trùng khóa, overflow số học và behavior khi chạy song song nếu có.
+1. **Receive data from a source** (HTTP, database, file, or integration library) and map it into a record DTO with clear components.
+2. **Validate/normalize inputs** in a compact constructor if the record contract requires non-null values, valid numbers, or defensively copied lists.
+3. **Process with Streams** using `filter`, `map`, `groupingBy`, `sorted`, and aggregations; use `RecordType::component` method references and avoid looking for setters.
+4. **Produce result records** with business-meaningful component names; use constructor references when convenient with collectors.
+5. **Emit to APIs** through a mapper/serializer **that supports records**. Test round-trip conversion, missing fields, and component names.
+6. **Verify result stability**: ordering, mutability, duplicate-key handling, arithmetic overflow, and parallel execution behavior if used.
 
-Ví dụ kiến trúc: `PersonEntity` (JPA entity) → Spring Data projection `NamesOnly` (record) → Stream lọc/biến đổi → response DTO record → Jackson serialization. Ở mỗi ranh giới, cần dùng phiên bản thư viện có hỗ trợ và tuân thủ constructor/component mapping.
+Architectural example: `PersonEntity` (JPA entity) → Spring Data projection `NamesOnly` (record) → Stream filtering/transformation → response DTO record → Jackson serialization. At each boundary, use supporting library versions and follow constructor/component mapping rules.
 
-### 9.1. Record có bất biến sâu tự động không?
+### 9.1. Are Records Deeply Immutable Automatically?
 
-**Không.** Những component là primitive hoặc kiểu bất biến (như `String`) thường tạo record có ngữ nghĩa giá trị ổn định. Nhưng:
+**No.** Primitive or immutable components (such as `String`) generally yield records with stable value semantics. However:
 
 ```java
 record Tags(List<String> values) {}
@@ -417,7 +417,7 @@ mutable.add("updated");
 System.out.println(tags.values()); // [java, updated]
 ```
 
-Trường `values` là `private final`, song danh sách được tham chiếu vẫn có thể sửa. Nếu record là DTO cần ổn định:
+The `values` field is `private final`, yet the referenced list can still be modified. If the record is a DTO that must stay stable:
 
 ```java
 record Tags(List<String> values) {
@@ -427,95 +427,95 @@ record Tags(List<String> values) {
 }
 ```
 
-`List.copyOf` làm cấu trúc danh sách không sửa được, và bản danh sách không thay đổi khi collection đầu vào bị sửa sau đó. Đó vẫn là **shallow copy**; nếu phần tử là object mutable thì cần thêm thiết kế ở cấp phần tử.
+`List.copyOf` makes the list structure unmodifiable, and that copy will not change when the caller mutates the input collection afterward. It is still a **shallow copy**; if elements are mutable objects, additional element-level design is required.
 
-### 9.2. Side effect, stream dùng một lần và parallel stream
+### 9.2. Side Effects, Single-Use Streams, and Parallel Streams
 
-Các function truyền vào `map`/`filter` nên tránh sửa state bên ngoài, để pipeline dễ dự đoán và an toàn hơn khi thay đổi cách thực thi. Stream thường là **single-use**: sau một terminal operation như `toList()` hoặc `collect()`, muốn xử lý lại hãy gọi `sales.stream()` để tạo stream mới.
+Functions passed to `map`/`filter` should avoid mutating external state so the pipeline stays predictable and safer across execution strategies. Streams are **single-use**: after a terminal operation like `toList()` or `collect()`, call `sales.stream()` again to create a fresh stream if you need another pass.
 
-`parallelStream()` không tự động tăng hiệu năng. Khi chạy song song, tránh ghi vào `ArrayList`/`HashMap` dùng chung từ lambda; chọn collector đúng và đo hiệu năng. `Stream.toList()` vẫn tuân thủ encounter order nếu có, nhưng thứ tự của `Map` do collector/map implementation quyết định. Trong ví dụ chạy được, `TreeMap` giúp kết quả map có thứ tự ổn định để dễ kiểm chứng.
+`parallelStream()` does not automatically improve performance. When running in parallel, avoid mutating shared `ArrayList`/`HashMap` instances from lambdas; choose proper collectors and benchmark performance. `Stream.toList()` preserves encounter order when present, whereas `Map` ordering depends on the collector/map implementation. In the runnable example, `TreeMap` gives the map output a deterministic order for verification.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-### Lỗi A — Gọi `getProduct()` trên record khi chưa tự khai báo
+### Error A — Calling `getProduct()` on a Record Without Declaring It
 
 ```java
 record Sale(String product) {}
 // Sale s = new Sale("Book");
-// s.getProduct(); // LỖI: accessor mặc định là product()
+// s.getProduct(); // ERROR: default accessor is product()
 ```
 
-Dùng `s.product()` hoặc `Sale::product`. Framework dùng cơ chế JavaBeans có thể không tự nhận tên accessor record; cần record support hoặc mapping rõ ràng.
+Use `s.product()` or `Sale::product`. Frameworks relying on JavaBeans conventions may not automatically recognize record accessor names; they need record support or explicit mapping.
 
-### Lỗi B — Quên merge function trong `Collectors.toMap`
+### Error B — Forgetting the Merge Function in `Collectors.toMap`
 
-Nhiều Sale có `product="Book"`, nếu `toMap(Sale::product, Sale::total)` gặp khóa trùng sẽ ném `IllegalStateException`. Nếu muốn cộng, thêm `Long::sum`; nếu muốn giữ nhiều bản ghi, dùng `groupingBy`.
+With multiple `Sale` entries having `product="Book"`, `toMap(Sale::product, Sale::total)` throws `IllegalStateException` on duplicate keys. If you want to sum, add `Long::sum`; if you want to keep multiple records, use `groupingBy`.
 
-### Lỗi C — Cho rằng record luôn sắp xếp tự nhiên
+### Error C — Assuming Records Always Have Natural Ordering
 
-`sales.stream().sorted()` có thể ném `ClassCastException` khi thực thi nếu record không triển khai `Comparable`. Dùng `sorted(Comparator.comparing(Sale::region).thenComparing(Sale::product))` hoặc một thứ tự phù hợp nghiệp vụ.
+`sales.stream().sorted()` can throw `ClassCastException` at runtime if the record does not implement `Comparable`. Use `sorted(Comparator.comparing(Sale::region).thenComparing(Sale::product))` or another business-appropriate order.
 
-### Lỗi D — Trông đợi `Stream.toList()` có thể sửa
+### Error D — Expecting `Stream.toList()` to Be Modifiable
 
-`list.add(...)` trên kết quả `Stream.toList()` ném `UnsupportedOperationException`. Nếu cần một `ArrayList` có thể sửa, thu bằng `collect(Collectors.toCollection(ArrayList::new))`.
+Calling `list.add(...)` on the result of `Stream.toList()` throws `UnsupportedOperationException`. If you need a modifiable `ArrayList`, collect with `collect(Collectors.toCollection(ArrayList::new))`.
 
-### Lỗi E — Dùng mutable record key trong Map
+### Error E — Using a Mutable Record Key in a Map
 
-Record có component như mảng hoặc đối tượng mutable không tự tạo ngữ nghĩa khóa ổn định. Hãy ưu tiên component bất biến, copy phòng vệ, và tự xác định `equals`/`hashCode` khi cần so sánh nội dung đặc biệt (ví dụ mảng).
+Records containing arrays or mutable objects do not automatically provide stable key semantics. Prefer immutable components, defensive copying, and custom `equals`/`hashCode` when specialized content equality (such as for arrays) is required.
 
-### Lỗi F — Coi record DTO là `@Entity`
+### Error F — Treating a Record DTO as an `@Entity`
 
-Jakarta Persistence không cho record làm `@Entity`. Giữ entity là class đúng chuẩn, còn record dùng làm DTO/projection nếu thư viện hỗ trợ. Chú ý provider-specific behavior không thay thế hợp đồng portable JPA.
+Jakarta Persistence does not allow records as `@Entity` classes. Keep entities as standard classes and use records for DTOs/projections where supported by the library. Note that provider-specific quirks do not replace portable JPA contracts.
 
-### Lỗi G — Tin rằng mọi JSON framework hỗ trợ record
+### Error G — Believing Every JSON Framework Supports Records
 
-Java record không tự tạo cơ chế JSON. Thư viện có thể yêu cầu phiên bản phù hợp, constructor mapping và annotation; cần kiểm thử serialize/deserialize trên chính phiên bản được triển khai.
+Java records do not create JSON support by themselves. Libraries may require compatible versions, constructor mapping, and annotations; test serialization and deserialization on the exact deployed version.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1.** `record Key(String group, int id) {}` có phù hợp làm khóa `Map` khi cả hai component không đổi không?
+**Question 1.** Is `record Key(String group, int id) {}` suitable as a `Map` key when both components are immutable?
 
-**Đáp án:** Có. Hai record có cùng `group` và `id` được so sánh theo giá trị component, nên `Map.get(new Key("A", 1))` có thể tìm bản ghi đã được chèn với một instance `new Key("A", 1)` khác.
+**Answer:** Yes. Two records with equal `group` and `id` compare equal by component values, so `Map.get(new Key("A", 1))` can find an entry inserted with a different `new Key("A", 1)` instance.
 
-**Câu 2.** Vì sao `sales.stream().map(Sale::total).reduce(0L, Long::sum)` có thể viết rõ hơn bằng `mapToLong(Sale::total).sum()`?
+**Question 2.** Why can `sales.stream().map(Sale::total).reduce(0L, Long::sum)` be written more cleanly as `mapToLong(Sale::total).sum()`?
 
-**Đáp án:** Cả hai diễn đạt phép cộng doanh thu; `mapToLong` dùng primitive stream và không yêu cầu boxing `Long` cho từng phần tử. Hãy bảo đảm `total()` trả `long` đúng.
+**Answer:** Both express summing revenue; `mapToLong` uses a primitive stream and avoids boxing `Long` for every element. Ensure `total()` returns `long` properly.
 
-**Câu 3.** `record UserDto(String name) {}` có tự mang method `getName()` để các thư viện JavaBeans đọc được không?
+**Question 3.** Does `record UserDto(String name) {}` automatically provide a `getName()` method for JavaBeans-based libraries?
 
-**Đáp án:** Không. Accessor mặc định là `name()`. Chọn thư viện có hỗ trợ record hoặc bổ sung mapping tương thích theo nhu cầu.
+**Answer:** No. The default accessor is `name()`. Choose a library with record support or add compatible mapping as needed.
 
-**Câu 4.** `Stream.toList()` và `Collectors.toList()` có cùng cam kết mutability không?
+**Question 4.** Do `Stream.toList()` and `Collectors.toList()` share the same mutability guarantee?
 
-**Đáp án:** Không. `Stream.toList()` bảo đảm danh sách không sửa được; `Collectors.toList()` không bảo đảm mutability hay loại list. Cần loại cụ thể thì dùng `toCollection`.
+**Answer:** No. `Stream.toList()` guarantees an unmodifiable list; `Collectors.toList()` makes no guarantee on mutability or list implementation type. If a specific type is required, use `toCollection`.
 
-**Câu 5.** Có thể dùng record làm JPA entity hoặc làm Spring Data DTO projection?
+**Question 5.** Can a record be used as a JPA entity or as a Spring Data DTO projection?
 
-**Đáp án:** Record **không** là JPA `@Entity` portable hợp lệ. Spring Data JPA có hỗ trợ record làm **class-based projection DTO**, tùy loại query, mapping, phiên bản và cấu hình.
+**Answer:** A record is **not** a valid portable JPA `@Entity`. Spring Data JPA does support records as **class-based DTO projections**, depending on query type, mapping, version, and configuration.
 
-**Câu 6.** Trong `toMap(Sale::product, Sale::total)`, vì sao hai record Sale khác nhau vẫn có thể gây lỗi khóa trùng?
+**Question 6.** In `toMap(Sale::product, Sale::total)`, why can two distinct `Sale` records still cause a duplicate-key error?
 
-**Đáp án:** Khóa được chọn chỉ là `product`. Hai Sale khác nhau có thể cùng sản phẩm nên sinh cùng khóa String. Phải thiết kế merge hoặc nhóm danh sách theo yêu cầu nghiệp vụ.
+**Answer:** The chosen key is only `product`. Two different `Sale` instances can share the same product and therefore produce the same `String` key. You must specify a merge function or group into a list according to business rules.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Dùng record cho các giá trị/DTO có component rõ nghĩa; accessor gọi theo `component()`.
-- [ ] Dùng `map` để tạo record kết quả mới, không tìm setter để sửa record cũ.
-- [ ] Xác định sort/comparator và encounter order khi thứ tự đầu ra quan trọng.
-- [ ] Với `toMap` có thể trùng khóa, cung cấp merge function; với composite keys, cân nhắc record có các component bất biến.
-- [ ] Chọn loại list/map theo yêu cầu mutability, null và ordering. Không giả định `Collectors.toList()` là `ArrayList`.
-- [ ] Dùng `mapToLong` cho tổng doanh thu và kiểm tra kiểu số học tránh overflow.
-- [ ] Sao chép phòng vệ với component mutable khi cần giá trị ổn định; record chỉ bất biến nông.
-- [ ] Kiểm tra Spring Data/Jackson/framework có record support trên phiên bản thực tế, không giả định setter hay no-arg constructor.
-- [ ] Dùng record làm Spring Data DTO/projection khi phù hợp; giữ JPA entity theo yêu cầu JPA.
-- [ ] Kiểm thử cả đường JSON/DB → record → Stream → DTO → JSON trong môi trường ứng dụng.
+- [ ] Use records for values/DTOs with meaningful components; call accessors as `component()`.
+- [ ] Use `map` to produce new result records rather than looking for setters to mutate old records.
+- [ ] Specify sorting/comparators and encounter order when output order matters.
+- [ ] For `toMap` where duplicate keys are possible, supply a merge function; for composite keys, consider records with immutable components.
+- [ ] Choose list/map implementations according to mutability, null, and ordering requirements. Do not assume `Collectors.toList()` returns an `ArrayList`.
+- [ ] Use `mapToLong` for revenue totals and check arithmetic types to prevent overflow.
+- [ ] Defensively copy mutable components when stable values are required; records provide only shallow immutability.
+- [ ] Verify record support in the actual versions of Spring Data/Jackson/frameworks in use, without assuming setters or no-arg constructors.
+- [ ] Use records as Spring Data DTOs/projections where suitable; keep JPA entities aligned with JPA requirements.
+- [ ] Test the full path JSON/DB → record → Stream → DTO → JSON in the application environment.
 
-## Tài liệu còn áp dụng
+## Applicable References
 
-- [Oracle — Java SE 25 Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `map`, `filter`, `sorted`, `toList` và hợp đồng thứ tự/mutability.
+- [Oracle — Java SE 25 Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `map`, `filter`, `sorted`, `toList`, and ordering/mutability contracts.
 - [Oracle — Java SE 25 Collectors API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `groupingBy`, `teeing`, `summingLong`, `toMap`.
-- [Oracle — Java SE 25 Class API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isRecord()` và `getRecordComponents()`.
-- [Oracle — Java SE 17 Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): record fields/accessors/constructors và ngữ nghĩa record chính thức.
-- [FasterXML — Jackson 2.12 Release](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12): mốc hỗ trợ `java.lang.Record`.
-- [Spring Data JPA — Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html): record làm class-based DTO projection.
-- [Jakarta Persistence API — Entity](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Entity.html): điều kiện hợp lệ của entity, bao gồm loại trừ record.
+- [Oracle — Java SE 25 Class API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isRecord()` and `getRecordComponents()`.
+- [Oracle — Java SE 17 Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html): record fields/accessors/constructors and official record semantics.
+- [FasterXML — Jackson 2.12 Release](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12): milestone adding `java.lang.Record` support.
+- [Spring Data JPA — Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html): records as class-based DTO projections.
+- [Jakarta Persistence API — Entity](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Entity.html): entity validity requirements, including excluding records.

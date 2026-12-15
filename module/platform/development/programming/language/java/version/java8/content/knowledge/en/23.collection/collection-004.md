@@ -1,18 +1,18 @@
-# List.sort với Comparator trong Java Collection
+# List.sort with Comparator in Java Collections
 
-`List.sort(Comparator<? super E> c)` sắp xếp **chính danh sách đang có**, theo thứ tự mà `Comparator` xác định. Đây là phương thức mặc định của `List` từ Java 8, vẫn được hỗ trợ trong Java hiện đại. Kết quả sắp xếp là **stable**: hai phần tử được comparator coi là bằng nhau (`compare(a,b)==0`) giữ nguyên thứ tự tương đối của chúng trong danh sách trước khi sắp.
+`List.sort(Comparator<? super E> c)` sorts **the existing list itself**, according to the order defined by the `Comparator`. This is a default method on `List` introduced in Java 8 and remains supported in modern Java. The sort is **stable**: two elements considered equal by the comparator (`compare(a,b)==0`) retain their relative order from before the sort.
 
-`List.sort` không tạo danh sách mới, không trả về danh sách mới mà trả `void`. Danh sách phải **modifiable**, tức hỗ trợ thay thế phần tử; không bắt buộc phải thêm/xóa được phần tử. Nếu chỉ muốn có kết quả đã sắp mà giữ nguyên thứ tự nguồn, hãy tạo một bản sao hoặc dùng `Stream.sorted` rồi thu thập kết quả.
+`List.sort` does not create a new list and does not return a new list; it returns `void`. The list must be **modifiable**, meaning it supports replacing elements; it is not required to support adding or removing elements. If you only want a sorted result while preserving the source order, create a copy or use `Stream.sorted` and collect the result.
 
-Bài này tập trung vào cách sử dụng `List.sort` với `Comparator`: sắp tăng/giảm, nhiều tiêu chí, stability, giá trị null, khả năng sửa danh sách, hợp đồng so sánh, lỗi thường gặp và ví dụ Java chạy độc lập. Nội dung chỉ sử dụng các quy tắc và API **vẫn còn áp dụng hiện nay**; ví dụ chính dùng API có từ Java 8 và chạy được với JDK 17+.
+This article focuses on using `List.sort` with `Comparator`: ascending/descending sorting, multi-criteria sorting, stability, null values, list mutability, the comparison contract, common mistakes, and standalone runnable Java examples. The content strictly uses rules and APIs **still applicable today**; the main examples use APIs available since Java 8 and run on JDK 17+.
 
-## 1. Cú pháp `List.sort` và thứ tự tự nhiên
+## 1. `List.sort` Syntax and Natural Ordering
 
 ~~~java
 void sort(Comparator<? super E> comparator)
 ~~~
 
-`E` là kiểu phần tử của list. Khi truyền comparator khác null, Java dựa vào `compare` của comparator để quyết định thứ tự. Khi truyền `null`, Java dùng **natural ordering** của các phần tử, nghĩa là các phần tử phải thực hiện `Comparable` và so sánh được với nhau.
+`E` is the element type of the list. When a non-null comparator is passed, Java uses the comparator's `compare` method to determine order. When `null` is passed, Java uses the **natural ordering** of the elements, meaning the elements must implement `Comparable` and be mutually comparable.
 
 ~~~java
 List<Integer> numbers = new ArrayList<>(
@@ -24,13 +24,13 @@ numbers.sort(Comparator.naturalOrder());
 numbers.sort(Comparator.reverseOrder());
 // [4, 3, 2, 1]
 
-numbers.sort(null); // lại dùng natural ordering
+numbers.sort(null); // again uses natural ordering
 // [1, 2, 3, 4]
 ~~~
 
-Đây là đoạn **minh họa**, cần import `List`, `ArrayList`, `Arrays` và `Comparator`. Khi dùng `sort(null)`, **`null` là đối số comparator** (nghĩa là dùng natural order), không có nghĩa danh sách có thể chứa phần tử null và vẫn sắp được.
+This is an **illustrative** snippet requiring imports for `List`, `ArrayList`, `Arrays`, and `Comparator`. When using `sort(null)`, **`null` is the comparator argument** (meaning use natural order); it does not mean the list can contain null elements and still be sorted.
 
-Một kiểu đối tượng tùy chỉnh `Employee` không cần triển khai `Comparable` nếu bạn cung cấp comparator:
+A custom object type `Employee` does not need to implement `Comparable` if you provide a comparator:
 
 ~~~java
 employees.sort(
@@ -38,43 +38,43 @@ employees.sort(
 );
 ~~~
 
-Đoạn này không độc lập: `employees` và `Employee` được định nghĩa trong ứng dụng (và trong ví dụ hoàn chỉnh ở phần sau).
+This snippet is not standalone: `employees` and `Employee` are defined in the application (and in the complete example later).
 
-### Lúc nào có thể ném lỗi?
+### When Can It Throw an Error?
 
-- `UnsupportedOperationException`: List không cho sửa vị trí/thực hiện sort.
-- `ClassCastException`: các phần tử không thể so sánh với nhau bằng comparator đã chọn hoặc không có natural order tương thích.
-- `IllegalArgumentException`: có thể xảy ra nếu implementation phát hiện comparator vi phạm hợp đồng, **nhưng không phải mọi vi phạm đều bị phát hiện**.
-- `NullPointerException`: có thể xảy ra khi danh sách có phần tử null nhưng comparator không hỗ trợ null, hoặc khi key extractor/comparator bên trong gặp null ngoài chính sách cho phép.
+- `UnsupportedOperationException`: The List does not allow modifying element positions / performing sort.
+- `ClassCastException`: Elements are not mutually comparable with the chosen comparator or lack a compatible natural ordering.
+- `IllegalArgumentException`: May occur if the implementation detects that the comparator violates its contract, **though not every violation is guaranteed to be detected**.
+- `NullPointerException`: May occur when the list contains null elements and the comparator does not support null, or when an internal key extractor/comparator encounters null outside the allowed policy.
 
-Nếu danh sách chứa nhiều kiểu dữ liệu không so sánh được theo comparator (chẳng hạn đối tượng không có `Comparable` khi `sort(null)`), hãy xác định tiêu chí và kiểu dữ liệu đúng từ đầu; không dựa vào ngoại lệ để đoán thứ tự.
+If a list contains mixed types that cannot be compared under the comparator (for instance, objects without `Comparable` when calling `sort(null)`), define the criteria and data types properly from the start; do not rely on exceptions to infer ordering.
 
-## 2. Hợp đồng `Comparator.compare(a, b)`
+## 2. The `Comparator.compare(a, b)` Contract
 
-`Comparator<T>` là **functional interface** với phương thức:
+`Comparator<T>` is a **functional interface** with the method:
 
 ~~~java
 int compare(T a, T b)
 ~~~
 
-| Giá trị trả về | Ý nghĩa |
+| Return Value | Meaning |
 | --- | --- |
-| Số **âm** | `a` đứng trước `b` |
-| `0` | `a` và `b` bằng nhau theo **tiêu chí comparator** |
-| Số **dương** | `a` đứng sau `b` |
+| **Negative** number | `a` comes before `b` |
+| `0` | `a` and `b` are equal according to the **comparator's criterion** |
+| **Positive** number | `a` comes after `b` |
 
-Điều quan trọng là **dấu âm/dương/0**, không cần trả đúng -1, 0 hay 1. Một số quy tắc bắt buộc:
+What matters is the **sign (negative/zero/positive)**, not returning exactly -1, 0, or 1. Required rules include:
 
-1. **Đối xứng về dấu**: `compare(a,b)` và `compare(b,a)` phải có dấu ngược nhau.
-2. **Tính bắc cầu**: nếu `a > b` và `b > c` thì `a > c`; tương tự với quan hệ nhỏ hơn.
-3. **Nhất quán khi hòa**: nếu `compare(a,b)==0`, so với mọi `c`, cả `a` và `b` phải có cùng quan hệ theo dấu.
-4. **Không thay đổi bất thường**: không dùng random, thời điểm hiện tại, state ngoài đang thay đổi, I/O có side effect hoặc sửa list khi comparator chạy.
+1. **Antisymmetry in sign**: `compare(a,b)` and `compare(b,a)` must have opposite signs.
+2. **Transitivity**: if `a > b` and `b > c`, then `a > c`; likewise for the less-than relation.
+3. **Consistency on ties**: if `compare(a,b)==0`, then for any `c`, both `a` and `b` must have the same sign relationship against `c`.
+4. **No erratic variation**: do not use randomness, current timestamps, changing external state, I/O with side effects, or mutate the list while the comparator runs.
 
-`Comparator` không bắt buộc cho kết quả `compare(a,b)==0` đúng khi và chỉ khi `a.equals(b)`. Ví dụ hai nhân viên khác ID cùng tuổi có thể được xem là bằng nhau theo comparator tuổi; `List.sort` vẫn giữ **cả hai phần tử**. Nhưng với `TreeSet`/`TreeMap`, comparator còn được dùng để quyết định quan hệ tương đương của khóa, có thể làm tập/map xử lý những đối tượng khác nhau như cùng khóa. Nếu dùng comparator cho sorted set/map, cân nhắc thêm tie-break bằng ID và tính nhất quán với equals.
+`Comparator` is not required to return `compare(a,b)==0` if and only if `a.equals(b)`. For example, two employees with different IDs and the same age can be considered equal by an age comparator; `List.sort` still keeps **both elements**. However, with `TreeSet`/`TreeMap`, the comparator is also used to determine key equivalence, which can cause sets/maps to treat distinct objects as the same key. If a comparator is used for sorted sets/maps, consider adding an ID tie-breaker and consistency with `equals`.
 
-## 3. Sắp tăng/giảm, so sánh số an toàn
+## 3. Ascending/Descending Sorting and Safe Numeric Comparisons
 
-### 3.1. Dùng lambda hoặc method reference
+### 3.1. Using Lambdas or Method References
 
 ~~~java
 Comparator<Integer> ascending = Integer::compare;
@@ -82,18 +82,18 @@ Comparator<Integer> descending = (a, b) ->
         Integer.compare(b, a);
 ~~~
 
-Các phép so sánh số ở Java có phương thức tường minh `Integer.compare`, `Long.compare` và `Double.compare`.
+Numeric comparisons in Java have explicit methods: `Integer.compare`, `Long.compare`, and `Double.compare`.
 
-**Không viết comparator bằng phép trừ**:
+**Do not write comparators using subtraction**:
 
 ~~~java
-// SAI: (a - b) có thể tràn int.
+// WRONG: (a - b) can overflow int.
 Comparator<Integer> wrong = (a, b) -> a - b;
 ~~~
 
-Ví dụ `Integer.MAX_VALUE - (-1)` tràn int thành `Integer.MIN_VALUE`, số âm; comparator sai lệch, có thể cho rằng số lớn hơn đứng trước số nhỏ hơn. Dùng `Integer.compare(a,b)` để không bị tràn bởi phép trừ. Tương tự, không ép hiệu `long` về `int`.
+For example, `Integer.MAX_VALUE - (-1)` overflows `int` into `Integer.MIN_VALUE`, a negative number; the comparator becomes incorrect and may put a larger number before a smaller one. Use `Integer.compare(a,b)` to avoid subtraction overflow. Likewise, do not cast a `long` difference to `int`.
 
-### 3.2. Factory methods: `comparing` và so sánh primitive
+### 3.2. Factory Methods: `comparing` and Primitive Comparisons
 
 ~~~java
 Comparator<Employee> byName =
@@ -109,9 +109,9 @@ Comparator<Product> byRating =
     Comparator.comparingDouble(Product::getRating);
 ~~~
 
-Đây là các đoạn minh họa; `Employee`, `Product` và getters thuộc chương trình riêng. `comparingInt`/`comparingLong`/`comparingDouble` nhận các hàm lấy thuộc tính primitive, không cần boxing chỉ để truyền key qua `Integer`/`Long`/`Double`.
+These are illustrative snippets; `Employee`, `Product`, and their getters belong to a separate program. `comparingInt`/`comparingLong`/`comparingDouble` accept functions extracting primitive attributes, avoiding boxing solely to pass keys through `Integer`/`Long`/`Double`.
 
-`Comparator.naturalOrder()` lấy natural ordering; `Comparator.reverseOrder()` lấy natural ordering đảo chiều. Với comparator đã có, `reversed()` đảo chiều toàn bộ comparator đó:
+`Comparator.naturalOrder()` obtains natural ordering; `Comparator.reverseOrder()` obtains reversed natural ordering. For an existing comparator, `reversed()` reverses that entire comparator:
 
 ~~~java
 Comparator<Employee> salaryDesc =
@@ -119,13 +119,13 @@ Comparator<Employee> salaryDesc =
         .reversed();
 ~~~
 
-### 3.3. Không tự dùng dấu trừ của `compare` để đảo chiều
+### 3.3. Do Not Negate `compare` Manually to Reverse Order
 
-Một comparator do người khác cung cấp có thể trả một số âm khác -1, kể cả `Integer.MIN_VALUE`. Nếu dùng `-comparator.compare(a,b)`, số âm nhỏ nhất không thể chuyển thành dương trong `int`. Dùng `comparator.reversed()` hoặc đổi thứ tự hai đối số cho đúng hợp đồng.
+A comparator provided by someone else might return a negative number other than -1, including `Integer.MIN_VALUE`. Using `-comparator.compare(a,b)` cannot turn the smallest negative value into a positive `int`. Use `comparator.reversed()` or swap the two arguments in accordance with the contract.
 
-## 4. Sắp theo nhiều tiêu chí với `thenComparing`
+## 4. Multi-Criteria Sorting with `thenComparing`
 
-Ví dụ yêu cầu **tuổi tăng dần**, nếu bằng tuổi thì **tên tăng dần**, nếu tên vẫn trùng thì **ID tăng dần**:
+Suppose the requirement is **age ascending**, then **name ascending** if ages are equal, then **ID ascending** if names also match:
 
 ~~~java
 Comparator<Employee> byAgeNameId =
@@ -136,9 +136,9 @@ Comparator<Employee> byAgeNameId =
 employees.sort(byAgeNameId);
 ~~~
 
-`thenComparing` chỉ xét tiêu chí tiếp theo nếu tiêu chí trước trả 0. Nó tránh chuỗi `if/else` so sánh thủ công và biểu đạt rõ mức ưu tiên.
+`thenComparing` only evaluates the next criterion if the previous criterion returned 0. It avoids manual `if/else` comparison chains and clearly expresses priority.
 
-Có thể dùng comparator cụ thể cho key:
+You can pass a specific comparator for a key:
 
 ~~~java
 Comparator<Employee> byNameIgnoringCase =
@@ -148,11 +148,11 @@ Comparator<Employee> byNameIgnoringCase =
     ).thenComparingInt(Employee::getId);
 ~~~
 
-Nếu hai tên chỉ khác chữ hoa/thường, `String.CASE_INSENSITIVE_ORDER` có thể đánh giá chúng bằng nhau; `thenComparingInt(id)` tạo thứ tự nhất quán khi cần.
+If two names differ only in letter case, `String.CASE_INSENSITIVE_ORDER` can evaluate them as equal; `thenComparingInt(id)` yields consistent ordering when needed.
 
-### Vị trí `reversed()` quyết định tiêu chí nào bị đảo
+### Where `reversed()` Is Placed Determines Which Criteria Are Reversed
 
-**Lương giảm dần, tên tăng dần**:
+**Salary descending, name ascending**:
 
 ~~~java
 Comparator<Employee> salaryDescNameAsc =
@@ -161,7 +161,7 @@ Comparator<Employee> salaryDescNameAsc =
         .thenComparing(Employee::getName);
 ~~~
 
-**Lương giảm dần, tên cũng giảm dần**:
+**Salary descending, name also descending**:
 
 ~~~java
 Comparator<Employee> salaryDescNameDesc =
@@ -170,44 +170,44 @@ Comparator<Employee> salaryDescNameDesc =
         .reversed();
 ~~~
 
-Hai comparator này **không tương đương**. Gọi `reversed()` ở cuối đảo **toàn bộ chuỗi tiêu chí**, không chỉ lương. Nếu cần mỗi trường có chiều khác nhau, có thể truyền comparator riêng cho từng `thenComparing`, nhưng phải viết rõ yêu cầu nghiệp vụ.
+These two comparators are **not equivalent**. Calling `reversed()` at the end reverses **the entire chain of criteria**, not just salary. If each field needs a different direction, pass a dedicated comparator to each `thenComparing` call, clearly matching business requirements.
 
-## 5. Stable sort: khóa bằng nhau không đổi thứ tự tương đối
+## 5. Stable Sort: Equal Keys Keep Their Relative Order
 
-`List.sort` có hợp đồng **stable**: nếu `compare(a,b)==0`, thứ tự giữa `a` và `b` vẫn giống lúc chưa sort. Điều này khác với việc comparator chỉ rõ cách sắp xếp mọi trường.
+`List.sort` has a **stable** contract: if `compare(a,b)==0`, the relative order between `a` and `b` remains the same as before sorting. This is distinct from a comparator specifying how to order every field.
 
-Giả sử thứ tự ban đầu:
+Suppose the initial order is:
 
 ~~~text
-ID 101: tuổi 25
-ID 102: tuổi 30
-ID 103: tuổi 25
-ID 104: tuổi 28
-ID 105: tuổi 30
-ID 106: tuổi 25
+ID 101: age 25
+ID 102: age 30
+ID 103: age 25
+ID 104: age 28
+ID 105: age 30
+ID 106: age 25
 ~~~
 
-Sau khi:
+After:
 
 ~~~java
 employees.sort(Comparator.comparingInt(Employee::getAge));
 ~~~
 
-thứ tự ID là:
+the ID order is:
 
 ~~~text
 [101, 103, 106, 104, 102, 105]
 ~~~
 
-Nhóm tuổi 25 vẫn có ID theo thứ tự cũ `101 → 103 → 106`, nhóm tuổi 30 vẫn `102 → 105`. **Stable không có nghĩa tự sắp theo tên khi tuổi bằng nhau**. Nếu muốn tên tăng dần, thêm `thenComparing(Employee::getName)`; nếu muốn tính tái lập trên đầu vào từ database không bảo đảm thứ tự, nên thêm tie-break bằng ID/timestamp theo nghiệp vụ.
+The age-25 group still has IDs in their old order `101 → 103 → 106`, and the age-30 group still has `102 → 105`. **Stable does not mean automatically sorting by name when ages are equal.** If you want names ascending, add `thenComparing(Employee::getName)`; if you want reproducibility on database inputs whose order is not guaranteed, add a tie-breaker such as ID/timestamp per business rules.
 
-Sắp ổn định có thể được dùng để phối hợp nhiều lần sort có chủ đích, nhưng một comparator nhiều tiêu chí thường ngắn gọn hơn, dễ kiểm thử và tránh lặp công việc.
+Stable sorting can be used to compose multiple intentional sort passes, though a single multi-criteria comparator is usually shorter, easier to test, and avoids redundant work.
 
-## 6. Xử lý `null` ở đúng tầng
+## 6. Handling `null` at the Right Layer
 
-Có hai vấn đề khác nhau: **phần tử trong list là null** và **phần tử khác null nhưng thuộc tính sắp xếp là null**.
+There are two different issues: **elements in the list are null** and **the element is non-null, but the sort property is null**.
 
-### 6.1. Phần tử null
+### 6.1. Null Elements
 
 ~~~java
 List<String> names = new ArrayList<>(
@@ -220,9 +220,9 @@ names.sort(Comparator.nullsFirst(
 // [null, A, B]
 ~~~
 
-`Comparator.nullsFirst(c)` coi phần tử null đứng trước, `nullsLast(c)` coi phần tử null đứng sau. Nếu không cho phép null theo nghiệp vụ, hãy validate trước thay vì che lỗi bằng cách đẩy null sang đầu/cuối.
+`Comparator.nullsFirst(c)` treats null elements as coming first; `nullsLast(c)` treats null elements as coming last. If null is disallowed by business rules, validate beforehand rather than hiding bad data by pushing nulls to the start or end.
 
-### 6.2. Khóa/thuộc tính null
+### 6.2. Null Keys / Properties
 
 ~~~java
 Comparator<Employee> departmentNullsLast =
@@ -234,9 +234,9 @@ Comparator<Employee> departmentNullsLast =
     ).thenComparing(Employee::getName);
 ~~~
 
-Ở đây `Employee` vẫn khác null, nhưng `getDepartment()` có thể trả null. Bộ so sánh null phải nằm **trong `Comparator.comparing(keyExtractor, keyComparator)`**.
+Here `Employee` itself is non-null, but `getDepartment()` may return null. The null-handling comparator must sit **inside `Comparator.comparing(keyExtractor, keyComparator)`**.
 
-So sánh với:
+Compare with:
 
 ~~~java
 Comparator<Employee> employeeNullsLast =
@@ -245,40 +245,40 @@ Comparator<Employee> employeeNullsLast =
     );
 ~~~
 
-Trường hợp này xử lý **Employee null** ở tầng đối tượng, **không bảo vệ** tên null của một Employee có thật. Nếu cả Employee và getter đều có thể null, cần xử lý cả hai tầng hoặc từ chối dữ liệu thiếu bằng validation.
+This case handles a **null Employee** at the object layer, **not protecting** against a null name on an actual Employee. If both Employee and the getter can be null, handle both layers or reject missing data with validation.
 
-Với `String.CASE_INSENSITIVE_ORDER`, `"Java"` và `"java"` có thể được so sánh bằng nhau mặc dù `String.equals` khác nhau. `List.sort` vẫn giữ cả hai phần tử; nếu cần thứ tự phụ khi case khác nhau, thêm comparator natural order làm tie-break.
+With `String.CASE_INSENSITIVE_ORDER`, `"Java"` and `"java"` may compare as equal even though `String.equals` differs. `List.sort` still keeps both elements; if a secondary order is needed when cases differ, add natural order as a tie-breaker.
 
-## 7. Danh sách nào hỗ trợ `sort`?
+## 7. Which Lists Support `sort`?
 
-Danh sách phải hỗ trợ **sửa thứ tự các phần tử** nhưng không cần thay đổi số lượng phần tử.
+The list must support **modifying the order of elements**, though it does not need to change the number of elements.
 
-| Loại List | Sắp tại chỗ? | Ghi chú |
+| List Type | Sorts In-Place? | Notes |
 | --- | --- | --- |
-| `new ArrayList<>(...)` | Có | Có thể thêm/xóa và thay thế vị trí. |
-| `new LinkedList<>(...)` | Có | Có thể sửa vị trí; chi phí triển khai có thể khác ArrayList. |
-| `Arrays.asList(...)` | Có | Fixed-size nhưng hỗ trợ thay thế phần tử (`set`). |
-| `Collections.unmodifiableList(...)` | Không | `sort` thường ném `UnsupportedOperationException`. |
-| `List.of(...)` (Java 9+) | Không | Unmodifiable, không hỗ trợ thay đổi thứ tự. |
-| `List.copyOf(...)` (Java 10+) | Không | Unmodifiable. |
-| `Stream.toList()` (Java 16+) | Không | Trả danh sách unmodifiable, không thể sort tại chỗ. |
+| `new ArrayList<>(...)` | Yes | Supports adding/removing and replacing positions. |
+| `new LinkedList<>(...)` | Yes | Supports modifying positions; implementation cost can differ from ArrayList. |
+| `Arrays.asList(...)` | Yes | Fixed-size, but supports replacing elements (`set`). |
+| `Collections.unmodifiableList(...)` | No | `sort` typically throws `UnsupportedOperationException`. |
+| `List.of(...)` (Java 9+) | No | Unmodifiable; does not support reordering. |
+| `List.copyOf(...)` (Java 10+) | No | Unmodifiable. |
+| `Stream.toList()` (Java 16+) | No | Returns an unmodifiable list; cannot sort in place. |
 
-**Lưu ý về phiên bản:** `List.of`/`List.copyOf`/`Stream.toList` xuất hiện sau Java 8, nhưng là API hiện hành và được nhắc để tránh lỗi trong dự án JDK mới. Ví dụ chính phía dưới không dùng các phương thức này để vẫn chạy được trên Java 8.
+**Version note:** `List.of`/`List.copyOf`/`Stream.toList` were introduced after Java 8, but are current APIs and are noted to prevent errors in modern JDK projects. The main example below avoids these methods so it still runs on Java 8.
 
-Nếu không biết List có sửa được hay không, có thể tạo bản sao rõ ràng:
+If you do not know whether a List is modifiable, create an explicit copy:
 
 ~~~java
 List<String> sorted = new ArrayList<>(source);
 sorted.sort(Comparator.naturalOrder());
 ~~~
 
-Bản sao giúp giữ **thứ tự của List nguồn**; đây là *shallow copy*, nên nếu phần tử là đối tượng mutable, source và sorted vẫn có thể cùng tham chiếu đến đối tượng đó. Không giả định sao chép List tạo bản sao sâu của mỗi element.
+The copy preserves **the order of the source List**; this is a *shallow copy*, so if elements are mutable objects, source and sorted can still reference the same objects. Do not assume copying a List deep-copies each element.
 
-Với `Collectors.toList()`, API không bảo đảm kiểu List, mutability hoặc thread-safety của kết quả. Nếu chắc chắn cần List sửa được, dùng `new ArrayList<>(result)` hoặc `Collectors.toCollection(ArrayList::new)`.
+With `Collectors.toList()`, the API does not guarantee the List type, mutability, or thread safety of the result. If you specifically need a modifiable List, use `new ArrayList<>(result)` or `Collectors.toCollection(ArrayList::new)`.
 
-## 8. Chương trình Java hoàn chỉnh và đầu ra kiểm chứng
+## 8. Complete Java Program and Verified Output
 
-Lưu thành **`ListSortComparatorDemo.java`**, biên dịch/chạy trên JDK 17+; mọi API trong chương trình đều có từ Java 8.
+Save as **`ListSortComparatorDemo.java`**, compile/run on JDK 17+; every API in the program has existed since Java 8.
 
 ~~~java
 import java.util.ArrayList;
@@ -420,14 +420,14 @@ public class ListSortComparatorDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy tại thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac -encoding UTF-8 ListSortComparatorDemo.java
 java ListSortComparatorDemo
 ~~~
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ~~~text
 stableAge=[101, 103, 106, 104, 102, 105]
@@ -444,62 +444,62 @@ sortedCopy=[a, b, z]
 subtractionSign=-1, compareSign=1
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **`stableAge`**: những người cùng tuổi 25 giữ thứ tự ban đầu `101,103,106`; những người 30 tuổi giữ `102,105`.
-2. **`ageNameId`**: cùng tuổi 25 được sắp theo tên `An(106), Binh(103), Lan(101)`. Sau đó tuổi 28, rồi nhóm tuổi 30.
-3. **`salaryDescNameAsc`**: lương 1800 đứng trước, tiếp 1600, 1500 và 1200. Trong cùng lương, tên tăng dần.
-4. **`departmentNullsLast`**: HR rồi IT, cuối cùng department null; trong từng nhóm tên tăng dần.
-5. **`nullsFirst`** đưa các phần tử null lên đầu; số lượng phần tử và bản thân các phần tử khác được giữ.
-6. **`sort(null)`** trên số nguyên dùng natural order, `Collections.sort` dùng comparator đảo cho kết quả giảm dần.
-7. **`Arrays.asList`** fixed-size nhưng thay thế vị trí được. Wrapper unmodifiable ném lỗi khi sort.
-8. **`Stream.sorted`** không đổi thứ tự `source`, còn `sortedCopy` là một danh sách khác.
-9. **`Integer.MAX_VALUE - (-1)`** tràn sang giá trị âm, gây dấu sai. `Integer.compare` trả dấu dương đúng.
+1. **`stableAge`**: employees aged 25 preserve their original order `101,103,106`; those aged 30 preserve `102,105`.
+2. **`ageNameId`**: employees aged 25 are sorted by name `An(106), Binh(103), Lan(101)`. Then age 28, then the age-30 group.
+3. **`salaryDescNameAsc`**: salary 1800 comes first, followed by 1600, 1500, and 1200. Within the same salary, names are ascending.
+4. **`departmentNullsLast`**: HR then IT, finally null department; within each group, names are ascending.
+5. **`nullsFirst`** places null elements at the beginning; element count and the other elements themselves are preserved.
+6. **`sort(null)`** on integers uses natural order; `Collections.sort` with the reverse comparator yields descending order.
+7. **`Arrays.asList`** is fixed-size yet allows position replacement. Unmodifiable wrappers throw an error on sort.
+8. **`Stream.sorted`** does not change the order of `source`, while `sortedCopy` is a separate list.
+9. **`Integer.MAX_VALUE - (-1)`** overflows into a negative value, giving the wrong sign. `Integer.compare` returns the correct positive sign.
 
-Không cần giả định các con số thời gian thực thi hay output phụ thuộc scheduler: chương trình không dùng concurrency và mọi tie-break cần thiết đã được chỉ rõ.
+No assumptions about execution timing or scheduler-dependent output are needed: the program uses no concurrency and all necessary tie-breakers are explicitly specified.
 
-## 9. So sánh `List.sort`, `Collections.sort`, `Stream.sorted`
+## 9. Comparing `List.sort`, `Collections.sort`, and `Stream.sorted`
 
-| API | Có thay đổi thứ tự List gốc? | Trả về | Trường hợp phù hợp |
+| API | Modifies Original List Order? | Return Value | Best Suited For |
 | --- | --- | --- | --- |
-| `list.sort(comparator)` | **Có** | `void` | Đang có List sửa được và muốn sắp trực tiếp. |
-| `Collections.sort(list, comparator)` | **Có** | `void` | Tiện ích tương đương về ý định, vẫn hợp lệ và được hỗ trợ. |
-| `stream.sorted(comparator)` | **Không tự sửa nguồn** | `Stream<T>` | Muốn sắp trong pipeline rồi thu thập ra kết quả. |
-| `new ArrayList<>(source)` rồi `sort` | Không sửa thứ tự source | `List<T>` sao chép | Cần giữ List gốc và có danh sách đã sắp sửa được. |
+| `list.sort(comparator)` | **Yes** | `void` | You have a modifiable List and want to sort it directly. |
+| `Collections.sort(list, comparator)` | **Yes** | `void` | Equivalent-intent utility, still valid and supported. |
+| `stream.sorted(comparator)` | **Does not automatically mutate source** | `Stream<T>` | Wanting to sort in a pipeline and collect a result. |
+| `new ArrayList<>(source)` then `sort` | Does not modify source order | Copied `List<T>` | Need to preserve the original List and get a sorted modifiable list. |
 
-`Collections.sort` không phải API lỗi thời cần loại bỏ; trong triển khai JDK hiện đại nó chuyển tới `List.sort` để sắp danh sách. Chọn cách biểu đạt dễ đọc trong dự án.
+`Collections.sort` is not a deprecated API to eliminate; in modern JDK implementations it delegates to `List.sort` to sort the list. Choose whichever form reads clearest in the project.
 
-`Stream.sorted(...)` là thao tác **trung gian**; phải có terminal operation mới thực hiện và nhận kết quả. Với stream có encounter order, sort là stable; với nguồn unordered, stability không được bảo đảm tương tự. Khi yêu cầu giữ nguồn, dùng `sorted` hoặc sao chép rồi sort; không mong `List.sort` âm thầm tạo List mới.
+`Stream.sorted(...)` is an **intermediate** operation; a terminal operation is required to execute and produce a result. For streams with an encounter order, sorting is stable; for unordered sources, stability is not similarly guaranteed. When you must preserve the source, use `sorted` or copy then sort; do not expect `List.sort` to silently create a new List.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-### Lỗi A: Dùng phép trừ làm comparator
+### Mistake A: Using Subtraction as a Comparator
 
 ~~~java
-// Sai với số có thể gây overflow:
+// Wrong for numbers that can overflow:
 Comparator<Employee> bad =
     (a, b) -> a.getAge() - b.getAge();
 ~~~
 
-Dùng `Integer.compare`, `Long.compare` hoặc `Comparator.comparingInt` để so sánh an toàn, tránh tràn và ép kiểu.
+Use `Integer.compare`, `Long.compare`, or `Comparator.comparingInt` for safe comparison, avoiding overflow and narrowing casts.
 
-### Lỗi B: Thay chiều toàn bộ chuỗi tiêu chí
+### Mistake B: Reversing the Entire Criteria Chain
 
 ~~~java
-// Đảo lương lẫn tên, không phải lương giảm tên tăng:
+// Reverses both salary and name, not salary descending and name ascending:
 Comparator<Employee> bothDesc =
     Comparator.comparingLong(Employee::getSalary)
         .thenComparing(Employee::getName)
         .reversed();
 ~~~
 
-Đảo đúng trường chính rồi mới thêm tiêu chí phụ nếu muốn chiều khác nhau.
+Reverse the primary field first and then add secondary criteria if you want different directions.
 
-### Lỗi C: Không xác định rõ việc xử lý null
+### Mistake C: Failing to Define Null Handling Explicitly
 
-`Comparator.naturalOrder()` không tự xử lý phần tử null. `Comparator.nullsLast(comparator)` ở cấp object không đồng nghĩa thuộc tính của object cũng được phép null. Cần phân biệt hai tầng hoặc validate dữ liệu lỗi.
+`Comparator.naturalOrder()` does not handle null elements automatically. `Comparator.nullsLast(comparator)` at the object level does not mean properties of the object are also permitted to be null. Distinguish the two layers or validate invalid data.
 
-### Lỗi D: Sắp list không cho chỉnh sửa
+### Mistake D: Sorting an Unmodifiable List
 
 ~~~java
 List<String> unmodifiable = Collections.unmodifiableList(
@@ -508,59 +508,59 @@ List<String> unmodifiable = Collections.unmodifiableList(
 // unmodifiable.sort(Comparator.naturalOrder()); // UOE
 ~~~
 
-Tạo `new ArrayList<>(unmodifiable)` trước khi sort. `Arrays.asList` khác với wrapper unmodifiable: nó cho thay thế phần tử nhưng không cho thay đổi kích thước.
+Create `new ArrayList<>(unmodifiable)` before sorting. `Arrays.asList` differs from unmodifiable wrappers: it allows replacing elements, though not changing size.
 
-### Lỗi E: Tưởng stable nghĩa là tự có tie-break
+### Mistake E: Thinking Stable Means Automatic Tie-Breaking
 
-Nếu comparator chỉ dùng `age`, những người cùng tuổi giữ thứ tự ban đầu; **không tự sắp theo tên**. Thêm `thenComparing` nếu yêu cầu có quy tắc thứ hai.
+If a comparator uses only `age`, people of the same age retain their initial order; **they are not automatically sorted by name**. Add `thenComparing` if a secondary rule is required.
 
-### Lỗi F: Comparator vi phạm hợp đồng
+### Mistake F: Comparator Violating Its Contract
 
-Dùng random hoặc state ngoài thay đổi giữa các lần `compare` có thể phá bắc cầu/nhất quán. Sort có thể báo `IllegalArgumentException` hoặc tạo thứ tự không đáng tin; cần comparator thuần, có tính so sánh xác định.
+Using randomness or external state that changes between `compare` calls can violate transitivity/consistency. Sorting may throw `IllegalArgumentException` or produce an unreliable order; use a pure, deterministic comparator.
 
-### Lỗi G: Nhầm `compare==0` với `equals==true`
+### Mistake G: Confusing `compare==0` with `equals==true`
 
-Trong List, các phần tử cùng tuổi nhưng ID khác nhau vẫn còn. Trong `TreeSet`, comparator coi 0 có thể làm phần tử mới được xem là trùng. Khi comparator dùng ở sorted set/map, cần xem xét ID, equals và quan hệ khóa.
+In a List, elements with the same age but different IDs remain present. In a `TreeSet`, a comparator returning 0 can cause a new element to be treated as a duplicate. When using a comparator in sorted sets/maps, consider IDs, equals, and key equivalence.
 
-### Lỗi H: Sửa List hoặc khóa sắp xếp từ code comparator
+### Mistake H: Modifying the List or Sort Keys from Comparator Code
 
-Không mutate List hay trường mà comparator đang đọc khi `List.sort` chạy; đừng để thread khác sửa cùng List thiếu đồng bộ. Kết quả có thể không ổn định, phát sinh lỗi hoặc vi phạm hợp đồng.
+Do not mutate the List or fields that the comparator reads while `List.sort` is running; do not let another thread modify the same List without synchronization. Results may be unstable, throw errors, or violate the contract.
 
-### Lỗi I: Key extractor tốn nhiều chi phí hoặc side effect
+### Mistake I: Expensive or Side-Effecting Key Extractors
 
-`Comparator.comparing(Employee::getName)` có thể gọi getter nhiều lần cho mỗi phần tử; API **không hứa chỉ gọi một lần**. Không gọi DB/network từ getter dùng trong sort. Nếu khóa đắt để tính, có thể tạo snapshot/DTO lưu sẵn khóa trước khi sắp.
+`Comparator.comparing(Employee::getName)` may call the getter multiple times per element; the API **does not promise calling it only once**. Do not call DB/network from a getter used during sorting. If keys are expensive to compute, precompute a snapshot/DTO holding the keys before sorting.
 
-### Lỗi J: Phụ thuộc input order vốn không ổn định
+### Mistake J: Relying on Unstable Input Order
 
-Stability bảo toàn tie **theo input cụ thể**, nhưng nếu dữ liệu từ database không có `ORDER BY`, thứ tự tie giữa các lần đọc có thể khác nhau. Thêm ID/timestamp theo nghiệp vụ làm tie-break để có kết quả tái lập.
+Stability preserves ties **from the specific input**, but if database rows lack `ORDER BY`, tie order across reads can differ. Add a business ID/timestamp as a tie-breaker for reproducible results.
 
-## 11. Hiệu năng và kiểm thử
+## 11. Performance and Testing
 
-- Với `n` phần tử và comparator hợp lệ, sort kiểu so sánh có chi phí khoảng `O(n log n)` trong trường hợp tổng quát. Dữ liệu gần sắp sẵn có thể được implementation tận dụng để giảm số phép so sánh, nhưng **không cam kết số lời gọi comparator chính xác**.
-- `List.sort` được bảo đảm **stable**, nhưng không nên ràng buộc nghiệp vụ vào một thuật toán cụ thể (ghi chú triển khai hiện hành có thể đề cập adaptive mergesort/TimSort).
-- Các implementation khác nhau như `ArrayList` và `LinkedList` có chi phí lưu trữ/truy cập khác nhau. `List.sort` có thể dùng mảng trung gian; không mặc định phụ phí bộ nhớ là `O(1)` cho mọi trường hợp.
-- Chi phí lấy khóa, locale-aware string comparison, cấp phát, số trường tie-break và dữ liệu thực tế ảnh hưởng tốc độ. Với danh sách lớn, đo CPU/thời gian/bộ nhớ ở môi trường mục tiêu.
-- Nếu dữ liệu không vừa bộ nhớ, có thể cần sắp tại database bằng `ORDER BY`, phân trang hoặc external sort; `List.sort` là sắp trên List đang ở trong JVM.
+- For `n` elements and a valid comparator, comparison-based sorting costs roughly `O(n log n)` in the general case. Nearly sorted data may be exploited by the implementation to reduce comparisons, though **no exact number of comparator invocations is guaranteed**.
+- `List.sort` is guaranteed **stable**, but business logic should not depend on a specific algorithm (current implementation notes may mention adaptive mergesort/TimSort).
+- Different implementations such as `ArrayList` and `LinkedList` have different storage/access costs. `List.sort` may allocate an intermediate array; do not assume `O(1)` auxiliary memory in every case.
+- Key extraction cost, locale-aware string comparison, allocations, number of tie-break fields, and actual data affect speed. For large lists, measure CPU/time/memory in the target environment.
+- If data does not fit in memory, you may need database-side sorting with `ORDER BY`, pagination, or external sorting; `List.sort` sorts a List resident in the JVM.
 
-**Bộ test thiết yếu**: List rỗng, một phần tử, số lượng lớn, nhiều phần tử cùng khóa, null element, null key, mixed-case strings, số nguyên tại min/max, nhiều tiêu chí tăng/giảm khác nhau, List fixed-size, List unmodifiable, và input order thay đổi. Kiểm tra đúng thứ tự phần tử chứ không chỉ kích thước List.
+**Essential test suite**: empty List, single element, large count, many elements with equal keys, null elements, null keys, mixed-case strings, integers at min/max bounds, multiple criteria with mixed ascending/descending directions, fixed-size List, unmodifiable List, and varying input orders. Verify exact element order, not just List size.
 
-## 12. Checklist trước khi dùng
+## 12. Pre-Use Checklist
 
-1. Cần sắp **List gốc** hay giữ nguyên nguồn và tạo List mới?
-2. List có hỗ trợ thay thế vị trí không? `Arrays.asList` được; unmodifiable List không.
-3. Dùng natural order hay comparator riêng? Với `List.sort(null)`, dữ liệu phải có `Comparable` tương thích.
-4. Comparator trả dấu âm/0/dương đúng và đáp ứng đối xứng dấu, bắc cầu và tính nhất quán khi hòa không?
-5. Đã tránh `a - b` và thay bằng `Integer.compare`/`Long.compare`/`comparingInt` chưa?
-6. Đã đặt `reversed()` đúng chỗ khi có `thenComparing` chưa?
-7. Có null element hay null key không? Bộ so sánh `nullsFirst/nullsLast` nằm đúng tầng chưa?
-8. Nếu có nhiều phần tử comparator coi là bằng nhau, stability có đủ hay cần thêm ID làm tie-break?
-9. Có dữ liệu thay đổi trong khi sort, getter có side effect hoặc tốn I/O không?
-10. Đã phân biệt `List.sort` với `Stream.sorted` và `Collections.sort`, đúng theo nhu cầu mutation chưa?
-11. Đã test dữ liệu biên và so sánh output thật với kết quả mong đợi chưa?
+1. Do you need to sort the **original List**, or preserve the source and create a new List?
+2. Does the List support replacing positions? `Arrays.asList` does; unmodifiable Lists do not.
+3. Are you using natural order or a custom comparator? With `List.sort(null)`, elements must have a compatible `Comparable`.
+4. Does the comparator return negative/0/positive signs properly and satisfy antisymmetry, transitivity, and consistency on ties?
+5. Have you avoided `a - b` and used `Integer.compare`/`Long.compare`/`comparingInt` instead?
+6. Is `reversed()` placed in the right spot when combined with `thenComparing`?
+7. Are there null elements or null keys? Is `nullsFirst/nullsLast` applied at the right layer?
+8. When multiple elements compare equal, is stability sufficient or do you need an ID tie-breaker?
+9. Does any data change during sorting, or does any getter have side effects or I/O cost?
+10. Have you distinguished `List.sort` from `Stream.sorted` and `Collections.sort` according to mutation needs?
+11. Have you tested edge data and compared actual output against expected results?
 
-**Kết luận:** `List.sort` và `Comparator` vẫn là cách sắp xếp List hiện hành, súc tích và ổn định. Các factory method như `comparing`, `comparingInt`, `thenComparing`, `reversed` và `nullsFirst/nullsLast` giúp diễn đạt chính xác quy tắc nhiều tiêu chí, nhưng tính đúng của comparator và tính modifiable của List là điều kiện bắt buộc.
+**Conclusion:** `List.sort` and `Comparator` remain the current, concise, and stable way to sort Lists. Factory methods like `comparing`, `comparingInt`, `thenComparing`, `reversed`, and `nullsFirst/nullsLast` express multi-criteria rules accurately, provided comparator correctness and List modifiability are ensured.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Oracle Java SE 27 — List.sort](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html)
 - [Oracle Java SE 27 — Comparator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html)

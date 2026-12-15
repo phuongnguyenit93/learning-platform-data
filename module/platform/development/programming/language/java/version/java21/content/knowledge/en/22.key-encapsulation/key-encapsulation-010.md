@@ -1,29 +1,29 @@
-# Quản lý SecureRandom, private key và dữ liệu nhạy cảm trong kiểm thử
+# Managing `SecureRandom`, Private Keys, and Sensitive Data in Testing
 
-Trong Key Encapsulation Mechanism (KEM), bên gửi dùng public key của bên nhận để tạo một shared secret cùng dữ liệu encapsulation; bên nhận dùng private key tương ứng để khôi phục cùng shared secret. Độ an toàn của quy trình phụ thuộc vào chất lượng nguồn ngẫu nhiên, cách bảo vệ private key và việc xử lý shared secret trong suốt vòng đời ứng dụng.
+In a Key Encapsulation Mechanism (KEM), the sender uses the recipient's public key to produce a shared secret along with encapsulation data; the recipient uses the corresponding private key to recover the same shared secret. The security of the workflow depends on the quality of the randomness source, how the private key is protected, and how the shared secret is handled throughout the application lifecycle.
 
-Kiểm thử KEM cần xác nhận việc encapsulate/decapsulate và xử lý lỗi mà không đưa khóa production hoặc secret thật vào test fixture, log hay kho mã nguồn. Java 21 cung cấp `SecureRandom`, KeyStore API và KEM API chuẩn hóa; thuật toán KEM cụ thể vẫn phụ thuộc provider được cài đặt. Bài viết tập trung vào cách quản lý key material và dữ liệu nhạy cảm trong Java 21, đồng thời chỉ ra những giới hạn không thể giải quyết chỉ bằng cách xóa một mảng byte.
+KEM testing needs to verify encapsulation/decapsulation and error handling without putting production keys or real secrets into test fixtures, logs, or source repositories. Java 21 provides `SecureRandom`, the KeyStore API, and a standardized KEM API; the specific KEM algorithm still depends on the installed provider. This article focuses on managing key material and sensitive data in Java 21, while pointing out limitations that cannot be solved merely by zeroing a byte array.
 
-## 1. Phân biệt các loại dữ liệu trong KEM
+## 1. Distinguishing Data Types in KEM
 
-Khi làm việc với KEM, không phải dữ liệu nào liên quan đến khóa cũng có cùng mức độ bí mật:
+When working with KEM, not all key-related data carries the same level of confidentiality:
 
-| Dữ liệu | Vai trò | Cách xử lý |
+| Data | Role | Handling |
 |---|---|---|
-| Public key | Dùng để encapsulate shared secret cho bên nhận | Có thể phân phối công khai; vẫn cần xác thực nguồn gốc và gắn đúng danh tính/thuật toán |
-| Private key | Dùng để decapsulate dữ liệu encapsulation | Phải được bảo vệ như bí mật mật mã; giới hạn quyền truy cập và export |
-| Encapsulation | Dữ liệu bên gửi chuyển cho bên nhận để decapsulate | Thường không phải secret; cần bảo vệ tính toàn vẹn và gắn đúng phiên/giao thức |
-| Shared secret | Bí mật chung được tạo ra ở cả hai phía | Không log hoặc ghi ra file; dùng cho KDF/giao thức mật mã tiếp theo |
-| Seed và trạng thái của SecureRandom | Vật liệu góp phần tạo số ngẫu nhiên | Không cố định trong production, không log hoặc chia sẻ như dữ liệu kiểm thử |
-| Password bảo vệ keystore | Cho phép mở kho hoặc truy cập private key | Lấy từ secret manager, tránh hard-code và xóa bản sao trong bộ nhớ khi có thể |
+| Public key | Used to encapsulate a shared secret for the recipient | May be distributed publicly; still requires source authentication and binding to identity/algorithm |
+| Private key | Used to decapsulate encapsulation data | Must be protected as a cryptographic secret; restrict access and export |
+| Encapsulation | Data sent by the sender to the recipient to decapsulate | Usually not a secret; must protect integrity and bind to the right session/protocol |
+| Shared secret | Common secret generated on both sides | Never log or write to files; use for KDF/downstream cryptographic protocols |
+| `SecureRandom` seed and state | Material contributing to random number generation | Never fix in production; never log or share as test data |
+| Keystore protection password | Allows opening the keystore or accessing private keys | Obtain from a secret manager, avoid hard-coding, and clear in-memory copies where possible |
 
-KEM chỉ thiết lập shared secret và dữ liệu encapsulation. Nó không tự định nghĩa toàn bộ giao thức xác thực peer, phân phối public key, dẫn xuất khóa ứng dụng hay mã hóa dữ liệu. Ứng dụng cần dùng một giao thức đã được thiết kế và kiểm chứng, kết hợp KEM với KDF và cơ chế mã hóa/xác thực phù hợp.
+KEM only establishes a shared secret and encapsulation data. It does not by itself define the full peer authentication protocol, public key distribution, application key derivation, or data encryption. Applications must use a designed and vetted protocol combining KEM with a KDF and appropriate encryption/authentication mechanisms.
 
-## 2. Dùng SecureRandom cho key generation và encapsulation
+## 2. Using `SecureRandom` for Key Generation and Encapsulation
 
-`java.security.SecureRandom` là API tạo số ngẫu nhiên phù hợp cho mục đích mật mã. Khi tạo key pair hoặc thực hiện thao tác mật mã cần randomness, hãy dùng `SecureRandom` thay vì `java.util.Random`, `ThreadLocalRandom`, timestamp hoặc bộ sinh số tự viết.
+`java.security.SecureRandom` is the random number generation API suited for cryptographic purposes. When generating key pairs or performing cryptographic operations requiring randomness, use `SecureRandom` instead of `java.util.Random`, `ThreadLocalRandom`, timestamps, or custom generators.
 
-Ví dụ tạo một nguồn ngẫu nhiên:
+Example creating a randomness source:
 
 ```java
 import java.security.SecureRandom;
@@ -31,32 +31,32 @@ import java.security.SecureRandom;
 SecureRandom secureRandom = new SecureRandom();
 ```
 
-Constructor mặc định yêu cầu provider cung cấp một nguồn ngẫu nhiên được seed theo cơ chế của môi trường. Thông thường, ứng dụng không cần tự tạo seed từ thời gian hoặc dữ liệu request.
+The default constructor asks the provider to supply a randomness source seeded via the environment's mechanism. Normally, the application does not need to manually seed from timestamps or request data.
 
-Khi cần chọn thuật toán/provider cụ thể, có thể dùng `getInstance`:
+When a specific algorithm/provider is needed, `getInstance` can be used:
 
 ```java
 SecureRandom secureRandom = SecureRandom.getInstance("DRBG");
 ```
 
-`DRBG` là tên thuật toán SecureRandom được hỗ trợ trong các JDK/provider hiện đại, nhưng lựa chọn thực tế cần tuân theo provider, cấu hình và chính sách bảo mật của môi trường triển khai. Không nên hard-code giả định về provider nếu ứng dụng phải chạy trên nhiều JDK hoặc HSM khác nhau.
+`DRBG` is a SecureRandom algorithm name supported in modern JDKs/providers, though actual selection must follow the deployment environment's provider, configuration, and security policy. Avoid hard-coding provider assumptions if the application must run across multiple JDKs or HSMs.
 
-### Không cố định seed trong production
+### Do Not Fix the Seed in Production
 
-Không làm như sau:
+Do not do the following:
 
 ```java
 SecureRandom random = new SecureRandom();
-random.setSeed(123456789L); // Không dùng giá trị cố định làm nguồn entropy
+random.setSeed(123456789L); // Never use a fixed value as an entropy source
 ```
 
-Không dùng giá trị cố định hoặc entropy thấp làm nguồn seed cho khóa production. `setSeed` bổ sung dữ liệu seed theo implementation; nó không phải API reset một `SecureRandom` về trạng thái deterministic. Tuy nhiên, tự cung cấp seed không đủ entropy có thể làm suy yếu nguồn ngẫu nhiên, đặc biệt nếu implementation chưa tự seed. Không tạo seed từ `System.currentTimeMillis()`, request ID, UUID tự chế hoặc dữ liệu dễ dự đoán. Nếu cần kiểm thử có thể tái lập, hãy dùng known-answer test vectors thay vì điều khiển seed của nguồn ngẫu nhiên production.
+Never use fixed or low-entropy values to seed production keys. `setSeed` supplements seed material according to the implementation; it is not an API to reset a `SecureRandom` to a deterministic state. However, supplying low-entropy seeds can weaken the randomness source, particularly if the implementation has not yet self-seeded. Never derive seeds from `System.currentTimeMillis()`, request IDs, homemade UUIDs, or predictable data. If reproducible testing is needed, use known-answer test vectors rather than controlling the seed of a production randomness source.
 
-`SecureRandom.getInstanceStrong()` chọn một thuật toán từ cấu hình `securerandom.strongAlgorithms`. Lựa chọn đó có thể có hành vi hiệu năng hoặc blocking khác với `new SecureRandom()`. Không dùng `getInstanceStrong()` một cách máy móc trong mỗi request; chỉ chọn khi yêu cầu bảo mật và đặc tính vận hành của provider đã được đánh giá.
+`SecureRandom.getInstanceStrong()` selects an algorithm from the `securerandom.strongAlgorithms` configuration. That choice may have different performance or blocking characteristics than `new SecureRandom()`. Do not call `getInstanceStrong()` mechanically on every request; choose it only after evaluating security requirements and the provider's operational behavior.
 
-### Truyền SecureRandom cho KeyPairGenerator
+### Passing `SecureRandom` to `KeyPairGenerator`
 
-Khi API tạo khóa cho phép nhận `SecureRandom`, hãy truyền nguồn ngẫu nhiên rõ ràng:
+When a key generation API accepts `SecureRandom`, pass the randomness source explicitly:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -76,15 +76,15 @@ static KeyPair generateKeyPair(
 }
 ```
 
-`keyAlgorithm` và `parameters` phải phù hợp với KEM algorithm và provider đang sử dụng. Không có một key size hoặc `AlgorithmParameterSpec` chung cho mọi KEM. Hãy lấy cấu hình từ tiêu chuẩn thuật toán và tài liệu provider, không tự chọn tham số chỉ vì ví dụ của thuật toán khác sử dụng được.
+`keyAlgorithm` and `parameters` must match the KEM algorithm and provider in use. There is no single key size or `AlgorithmParameterSpec` valid for all KEMs. Take the configuration from the algorithm standard and provider documentation rather than picking parameters simply because an example for another algorithm worked.
 
-`SecureRandom` được thiết kế để an toàn khi nhiều thread cùng sử dụng. Có thể quản lý một instance dùng chung trong phạm vi ứng dụng nếu provider và workload phù hợp. Không cần tạo một `SecureRandom` mới cho mỗi request chỉ để tránh chia sẻ; nếu cần tối ưu, hãy đo trên provider thực tế.
+`SecureRandom` is designed to be thread-safe for concurrent use across multiple threads. You can manage a shared application-wide instance if suited to the provider and workload. There is no need to instantiate a new `SecureRandom` per request solely to avoid sharing; if optimization is needed, measure on the actual provider.
 
-## 3. Thuật toán KEM phụ thuộc provider
+## 3. KEM Algorithms Depend on the Provider
 
-Java 21 chuẩn hóa API `javax.crypto.KEM` để ứng dụng gọi thao tác encapsulation và decapsulation theo một giao diện thống nhất. API không có nghĩa mọi thuật toán KEM đều được cung cấp bởi mọi JDK hoặc provider.
+Java 21 standardizes the `javax.crypto.KEM` API so applications can invoke encapsulation and decapsulation through a unified interface. The API does not imply every KEM algorithm is supplied by every JDK or provider.
 
-Ví dụ dưới đây minh họa luồng API; `kemAlgorithm` phải là tên thuật toán mà provider được triển khai hỗ trợ:
+The example below illustrates the API flow; `kemAlgorithm` must be an algorithm name supported by the deployed provider:
 
 ```java
 import javax.crypto.KEM;
@@ -111,34 +111,34 @@ static void encapsulateAndDecapsulate(
     SecretKey receiverSecret = kem.newDecapsulator(recipientPrivateKey)
             .decapsulate(encapsulation);
 
-    // Sử dụng senderSecret và receiverSecret trong kiểm tra hoặc giao thức.
+    // Use senderSecret and receiverSecret in verification or protocol steps.
 }
 ```
 
-Đoạn mã chỉ minh họa API. Ứng dụng thực tế cần kiểm tra thuật toán/provider, tham số, định dạng encapsulation, KDF và cách sử dụng shared secret theo giao thức. Nếu provider không hỗ trợ thuật toán yêu cầu, `KEM.getInstance` có thể ném `NoSuchAlgorithmException`; không nên âm thầm chuyển sang một thuật toán yếu hoặc không tương thích.
+This snippet only illustrates the API. Real applications must check algorithm/provider support, parameters, encapsulation format, KDF, and shared secret usage per protocol. If no provider supports the requested algorithm, `KEM.getInstance` can throw `NoSuchAlgorithmException`; never silently fall back to a weaker or incompatible algorithm.
 
-Không suy luận rằng một thuật toán hậu lượng tử cụ thể đã có sẵn trong JDK 21 chỉ vì API KEM đã được chuẩn hóa. Thuật toán và provider cần được kiểm tra trên runtime thực tế; các thuật toán được bổ sung trong JDK hoặc provider mới hơn không mặc nhiên tồn tại trong Java 21.
+Do not infer that a specific post-quantum algorithm is already available in JDK 21 simply because the KEM API was standardized. Algorithms and providers must be verified on the actual runtime; algorithms added in newer JDKs or providers do not automatically exist in Java 21.
 
-## 4. Bảo vệ private key trong ứng dụng
+## 4. Protecting Private Keys in Applications
 
-Private key là dữ liệu nhạy cảm nhất trong quy trình decapsulation. Nếu kẻ tấn công lấy được private key, họ có thể giải mã/khôi phục shared secret cho các encapsulation tương ứng theo khả năng của thuật toán và giao thức.
+The private key is the most sensitive data in the decapsulation workflow. If an attacker obtains the private key, they can decrypt/recover the shared secret for corresponding encapsulations within the limits of the algorithm and protocol.
 
-Các nguyên tắc cơ bản:
+Fundamental principles:
 
-1. **Giới hạn quyền truy cập:** chỉ thành phần cần decapsulate mới được phép sử dụng private key.
-2. **Không hard-code:** không đặt private key hoặc password trong source code, file cấu hình được commit hay test resource công khai.
-3. **Bảo vệ khi lưu trữ:** dùng KeyStore được bảo vệ, HSM hoặc dịch vụ quản lý khóa phù hợp với yêu cầu triển khai.
-4. **Hạn chế export:** nếu provider/HSM hỗ trợ private key không exportable, ưu tiên giữ thao tác trong boundary bảo mật.
-5. **Tách môi trường:** development, test, staging và production dùng key riêng, không chia sẻ private key production với CI.
-6. **Có vòng đời:** định nghĩa tạo, phân phối, rotation, thu hồi, backup và xử lý khi key bị lộ.
+1. **Restrict access:** only the component that must decapsulate should be permitted to use the private key.
+2. **Never hard-code:** never place private keys or passwords in source code, committed configuration files, or public test resources.
+3. **Protect at rest:** use a protected KeyStore, HSM, or key management service suited to deployment requirements.
+4. **Minimize export:** if the provider/HSM supports non-exportable private keys, keep operations inside the security boundary.
+5. **Separate environments:** development, test, staging, and production must use separate keys; never share production private keys with CI.
+6. **Maintain a lifecycle:** define generation, distribution, rotation, revocation, backup, and compromise handling.
 
-`PrivateKey` là một đối tượng API, không đồng nghĩa private key luôn được lưu dưới dạng byte array mà ứng dụng có thể đọc. Provider có thể giữ key material trong đối tượng opaque hoặc thiết bị phần cứng. Không gọi `getEncoded()` chỉ để log, debug hoặc kiểm tra; phương thức này có thể trả encoded key material nếu provider cho phép export.
+`PrivateKey` is an API object, which does not mean a private key is always stored as a byte array readable by the application. A provider may hold key material in an opaque object or hardware device. Do not call `getEncoded()` solely to log, debug, or inspect; this method may return encoded key material if the provider permits export.
 
-`PrivateKey` cũng kế thừa hợp đồng `Destroyable`. Có thể yêu cầu implementation hủy key bằng `destroy()` khi vòng đời kết thúc, nhưng provider có thể không hỗ trợ việc hủy hoặc chỉ có thể thực hiện ở mức best effort. Không xem lời gọi này là bảo đảm xóa mọi bản sao trong bộ nhớ; vẫn cần bảo vệ key trong storage và giới hạn quyền truy cập.
+`PrivateKey` also inherits the `Destroyable` contract. You can ask the implementation to destroy the key via `destroy()` when its lifecycle ends, though a provider may not support destruction or may only do so on a best-effort basis. Do not treat this call as a guarantee that every copy in memory is wiped; keys must still be protected in storage and access-restricted.
 
-### Lưu khóa trong KeyStore
+### Storing Keys in a KeyStore
 
-Khi cần lưu private key có thể export, dùng KeyStore với quyền truy cập và password được quản lý riêng. PKCS#12 là một định dạng keystore phổ biến được Java hỗ trợ:
+When storing an exportable private key is necessary, use a KeyStore with separately managed access permissions and passwords. PKCS#12 is a common keystore format supported by Java:
 
 ```java
 import java.io.InputStream;
@@ -162,32 +162,32 @@ static PrivateKey loadPrivateKey(
 }
 ```
 
-Ví dụ này giả định file và password đã được cung cấp an toàn; trong production, file keystore cần quyền filesystem hạn chế và password nên lấy từ secret manager hoặc cơ chế bảo vệ tương đương. Với HSM hoặc PKCS#11, private key có thể không exportable và thao tác được thực hiện qua provider tương ứng.
+This example assumes the file and passwords are supplied securely; in production, the keystore file needs restricted filesystem permissions, and passwords should come from a secret manager or equivalent protection mechanism. With an HSM or PKCS#11, private keys may be non-exportable and operations execute through the corresponding provider.
 
-Password nên được truyền dưới dạng `char[]` khi API hỗ trợ, tránh tạo thêm `String` bất biến chứa secret. Sau khi dùng xong, xóa các bản sao `char[]` do ứng dụng quản lý bằng `Arrays.fill`. Việc này chỉ là best effort vì provider, thư viện hoặc runtime có thể đã tạo bản sao khác.
+Passwords should be passed as `char[]` where supported by the API, avoiding creating additional immutable `String` objects containing secrets. Once finished, clear application-managed `char[]` copies using `Arrays.fill`. This is best-effort only, as providers, libraries, or the runtime may have created other copies.
 
-## 5. Quản lý shared secret sau decapsulation
+## 5. Managing the Shared Secret After Decapsulation
 
-Shared secret từ KEM phải được xem là key material nhạy cảm. Không in ra console, log, assertion message, exception message, test report hoặc tracing attribute.
+The shared secret from KEM must be treated as sensitive key material. Never print it to the console, logs, assertion messages, exception messages, test reports, or tracing attributes.
 
-Trong một giao thức hoàn chỉnh, shared secret thường được đưa qua KDF đã được chuẩn hóa/kiểm chứng để tạo khóa cho mục đích cụ thể. Không dùng trực tiếp một shared secret cho nhiều mục đích không liên quan, không tự chế KDF bằng cách nối chuỗi hoặc hash tùy tiện. Việc lựa chọn KDF, context binding, salt và thông tin phiên phải theo đặc tả giao thức.
+In a complete protocol, the shared secret is typically passed through a standardized/vetted KDF to derive purpose-specific keys. Do not reuse a raw shared secret directly across unrelated purposes, and do not invent a KDF by concatenating strings or hashing arbitrarily. The choice of KDF, context binding, salt, and session metadata must follow the protocol specification.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ giữ shared secret trong phạm vi cần thiết.
-- Không ghi raw secret vào file tạm, database hoặc fixture.
-- Không dùng shared secret làm password hoặc token loggable.
-- Không tái sử dụng secret giữa test case hoặc session không liên quan.
-- Dùng API/provider phù hợp để dẫn xuất hoặc tiêu thụ key material.
-- Xóa các bản sao byte có thể truy cập khi không còn cần thiết, nhưng không xem thao tác này là bảo đảm xóa mọi bản sao trong bộ nhớ.
+- Keep the shared secret scoped strictly to where it is needed.
+- Never write raw secrets to temporary files, databases, or fixtures.
+- Never use a shared secret as a password or loggable token.
+- Never reuse secrets across unrelated test cases or sessions.
+- Use appropriate APIs/providers to derive or consume key material.
+- Zero accessible byte copies when no longer needed, without treating that as a guarantee that all copies in memory are erased.
 
-Một số `SecretKey` có thể là opaque và `getEncoded()` trả `null`. Điều này có thể là chủ đích của provider để không cho ứng dụng export raw key bytes. Đừng ép chuyển key opaque thành byte array bằng cách thay provider hoặc xuất khóa ra ngoài chỉ để thuận tiện cho test.
+Some `SecretKey` instances may be opaque and return `null` from `getEncoded()`. This can be intentional by the provider to prevent applications from exporting raw key bytes. Do not force opaque keys into byte arrays by swapping providers or exporting keys externally just for testing convenience.
 
-## 6. Sinh key pair tạm thời cho kiểm thử
+## 6. Generating Temporary Key Pairs for Testing
 
-Test chức năng nên dùng key pair riêng cho test, được tạo trong lúc chạy hoặc lấy từ test vector được công bố. Không dùng private key production để làm test fixture.
+Functional tests should use test-only key pairs, generated at runtime or taken from published test vectors. Never use production private keys as test fixtures.
 
-Một test có thể tạo key pair tạm thời ở phần setup:
+A test can generate a temporary key pair during setup:
 
 ```java
 import java.security.KeyPair;
@@ -209,13 +209,13 @@ final class KemTestSupport {
 }
 ```
 
-`keyAlgorithm` và parameters ở đây là cấu hình test của provider được chọn. Nếu thuật toán/provider yêu cầu tham số khác, hãy dùng cấu hình chính xác của provider đó. Không sao chép một bộ tham số từ thuật toán khác.
+`keyAlgorithm` and `parameters` here represent the test configuration of the chosen provider. If the algorithm/provider requires different parameters, use that provider's exact configuration. Never copy a parameter set from another algorithm.
 
-Sinh key pair tạm thời giúp mỗi test độc lập và giảm nguy cơ key fixture bị dùng nhầm trong môi trường thật. Nếu chi phí sinh key lớn, có thể tạo một key pair cho mỗi test class hoặc suite theo chiến lược isolation đã chọn, nhưng không chia sẻ mutable state hoặc secret giữa test chạy song song nếu không cần thiết.
+Generating temporary key pairs keeps each test independent and reduces the risk of test key fixtures being misused in real environments. If key generation cost is high, you can generate one key pair per test class or suite according to your isolation strategy, while avoiding sharing mutable state or secrets across concurrent tests unnecessarily.
 
-## 7. Kiểm thử round-trip encapsulation và decapsulation
+## 7. Testing Encapsulation and Decapsulation Round-Trips
 
-Một kiểm thử chức năng cơ bản xác nhận bên gửi và bên nhận tạo được cùng shared secret từ cùng một cặp khóa và dữ liệu encapsulation.
+A basic functional test confirms that the sender and recipient produce the same shared secret from the same key pair and encapsulation data.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -261,17 +261,17 @@ static void assertKemRoundTrip(
 }
 ```
 
-Đây là test helper dành cho provider test có `SecretKey` exportable. `getEncoded()` có thể trả `null` với key opaque/non-exportable; khi đó hãy kiểm thử bằng cách dùng key trong một thao tác mật mã downstream phù hợp thay vì buộc export key.
+This is a test helper intended for test providers with exportable `SecretKey` objects. `getEncoded()` can return `null` for opaque/non-exportable keys; in such cases, test by consuming the key in a suitable downstream cryptographic operation instead of forcing key export.
 
-`Arrays.fill` xóa hai bản sao byte do test lấy ra, không bảo đảm xóa bản sao nội bộ của provider, đối tượng `SecretKey`, heap dump hoặc bản sao do runtime/JIT tạo. Không ghi các mảng này ra log kể cả khi assertion thất bại.
+`Arrays.fill` clears the two byte copies extracted by the test, without guaranteeing erasure of provider internal copies, `SecretKey` objects, heap dumps, or copies made by the runtime/JIT. Never log these arrays even when assertions fail.
 
-## 8. Test vector và tính tái lập
+## 8. Test Vectors and Reproducibility
 
-Không nên cố định seed của `SecureRandom` trong test thông thường chỉ để kết quả key pair hoặc encapsulation giống nhau qua mỗi lần chạy. Test chức năng nên kiểm tra thuộc tính cần thiết như round-trip thành công, xử lý sai key, lỗi tham số và hành vi provider; không nên phụ thuộc vào byte ngẫu nhiên cụ thể nếu đặc tả không yêu cầu.
+Do not fix the seed of `SecureRandom` in ordinary tests merely to make key pairs or encapsulations identical across runs. Functional tests should verify required properties such as successful round-trips, wrong-key handling, parameter errors, and provider behavior; they should not depend on specific random bytes unless required by specification.
 
-Khi cần kết quả xác định để kiểm thử thuật toán, hãy dùng known-answer test vectors do tiêu chuẩn hoặc nhà cung cấp thuật toán công bố. Test vector phải ghi rõ thuật toán, phiên bản, tham số, provider hoặc implementation cần kiểm tra. Không tạo một PRNG tự chế hay dùng `Random` làm nguồn ngẫu nhiên cho test rồi vô tình tái sử dụng trong production.
+When deterministic results are needed to verify algorithms, use known-answer test vectors published by standards bodies or algorithm suppliers. Test vectors must specify the algorithm, version, parameters, provider, or implementation under test. Never build a homemade PRNG or use `Random` as a test randomness source that might accidentally be reused in production.
 
-Nếu ứng dụng cần injection để test, có thể truyền `SecureRandom` qua constructor hoặc factory thay vì khởi tạo nó sâu bên trong lớp:
+If an application needs injection for testing, pass `SecureRandom` via a constructor or factory instead of instantiating it deep inside a class:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -298,50 +298,50 @@ final class KeyMaterialFactory {
 }
 ```
 
-Trong production, inject `SecureRandom` được provider cấu hình đúng. Trong test, dùng test vector hoặc một test provider có tài liệu rõ ràng nếu cần deterministic behavior. Không cho phép cấu hình deterministic random lọt vào artifact hoặc profile production.
+In production, inject a properly configured provider `SecureRandom`. In tests, use test vectors or a clearly documented test provider if deterministic behavior is needed. Never allow a deterministic random configuration to slip into production artifacts or profiles.
 
-## 9. Kiểm thử lỗi và key không hợp lệ
+## 9. Testing Error Conditions and Invalid Keys
 
-Ngoài round-trip thành công, nên kiểm tra các điều kiện lỗi:
+Beyond successful round-trips, test failure conditions:
 
-- Public key không đúng thuật toán hoặc không được provider hỗ trợ.
-- Private key không tương ứng với public key đã encapsulate.
-- Encapsulation bị cắt ngắn hoặc thay đổi.
-- Provider không hỗ trợ tham số hoặc key format yêu cầu.
-- KeyStore thiếu alias, password sai hoặc key entry không phải private key.
-- SecretKey không exportable nhưng test lại cố gọi `getEncoded()`.
+- Public key with the wrong algorithm or unsupported by the provider.
+- Private key that does not correspond to the encapsulated public key.
+- Truncated or modified encapsulation.
+- Provider that does not support required parameters or key formats.
+- KeyStore missing an alias, wrong password, or a key entry that is not a private key.
+- Non-exportable `SecretKey` when a test attempts to call `getEncoded()`.
 
-Không giả định mọi KEM phải báo lỗi giống nhau khi encapsulation không hợp lệ. Một số thiết kế có thể dùng implicit rejection và trả ra secret không đúng thay vì ném exception dễ phân biệt. Test nên theo đặc tả thuật toán/provider và kiểm tra kết quả của giao thức phía trên, chẳng hạn bước xác thực/mã hóa có thể phát hiện hai bên không có cùng secret.
+Do not assume every KEM must report errors identically on invalid encapsulations. Some designs may use implicit rejection and return an incorrect secret instead of throwing a distinguishable exception. Tests should follow the algorithm/provider specification and verify the outcome of the upper protocol layer, such as ensuring the authentication/encryption step detects that the two sides do not share the same secret.
 
-Với kiểm thử sai private key, không chỉ assert rằng `decapsulate()` phải ném exception. Hãy xác định hành vi được đặc tả cho thuật toán đang dùng; nếu thuật toán không cam kết exception, hãy kiểm tra rằng secret không hợp lệ không thể hoàn tất bước xác thực tiếp theo của giao thức.
+When testing a wrong private key, do not solely assert that `decapsulate()` must throw an exception. Identify the specified behavior for the algorithm in use; if the algorithm does not guarantee an exception, verify that the invalid secret cannot complete the subsequent protocol authentication step.
 
-## 10. Bảo vệ secret trong test code và CI
+## 10. Protecting Secrets in Test Code and CI
 
-Test code thường chạy trong môi trường có log chi tiết, báo cáo lỗi, artifact và dump khi tiến trình thất bại. Vì vậy, dữ liệu kiểm thử cũng cần được quản lý cẩn thận.
+Test code often runs in environments with verbose logs, error reports, artifacts, and dumps when processes fail. Therefore, test data must also be managed carefully.
 
-Không nên:
+Do not:
 
-- Commit private key production, shared secret hoặc password vào repository.
-- Đưa key bytes vào tên test, assertion message, console output hoặc snapshot.
-- Dùng chung key của production, staging và CI.
-- Đính kèm heap dump hoặc test artifact có key material vào ticket công khai.
-- Đưa private key hoặc shared secret vào system property/command line, vì có thể bị lộ qua process listing hoặc log hệ thống.
-- Ghi raw `getEncoded()` ra file để so sánh giữa các lần chạy.
+- Commit production private keys, shared secrets, or passwords into repositories.
+- Put key bytes into test names, assertion messages, console output, or snapshots.
+- Share keys across production, staging, and CI.
+- Attach heap dumps or test artifacts containing key material to public tickets.
+- Pass private keys or shared secrets in system properties/command lines, as they can be exposed via process listings or system logs.
+- Write raw `getEncoded()` to files for cross-run comparison.
 
-Nên:
+Do:
 
-1. Sinh key tạm thời cho test hoặc dùng fixture chỉ dành riêng cho test.
-2. Dùng secret manager/CI secret store cho credential cần thiết của integration test.
-3. Giới hạn quyền đọc test secret và xoay vòng nếu nghi ngờ bị lộ.
-4. Ghi log key alias, key ID, thuật toán, provider, trạng thái và request ID thay vì nội dung key.
-5. Làm sạch byte array/char array mà test tự tạo khi đã dùng xong.
-6. Kiểm soát quyền truy cập và thời gian lưu của log, crash dump và CI artifact.
+1. Generate temporary keys for tests or use test-only fixtures.
+2. Use a secret manager/CI secret store for credentials required by integration tests.
+3. Restrict read permissions on test secrets and rotate them if exposure is suspected.
+4. Log key aliases, key IDs, algorithms, providers, statuses, and request IDs instead of key contents.
+5. Clear byte arrays/char arrays created by the test once finished.
+6. Control access permissions and retention times of logs, crash dumps, and CI artifacts.
 
-## 11. Xóa dữ liệu nhạy cảm khỏi bộ nhớ: giới hạn thực tế
+## 11. Erasing Sensitive Data from Memory: Practical Limits
 
-Java có garbage collector và runtime có thể tạo bản sao dữ liệu trong quá trình xử lý. Vì vậy, không thể bảo đảm xóa toàn bộ private key hoặc shared secret khỏi bộ nhớ chỉ bằng `Arrays.fill` một mảng.
+Java has a garbage collector, and the runtime may create data copies during execution. Consequently, it is impossible to guarantee complete erasure of private keys or shared secrets from memory merely by calling `Arrays.fill` on an array.
 
-Nếu ứng dụng có byte array do chính nó quản lý, có thể ghi đè khi không còn cần:
+If an application holds a byte array it manages directly, it can overwrite it when no longer needed:
 
 ```java
 byte[] secretCopy = secretKey.getEncoded();
@@ -354,52 +354,52 @@ if (secretCopy != null) {
 }
 ```
 
-Đây là biện pháp giảm thời gian tồn tại của bản sao có thể truy cập, không phải bảo đảm zeroization tuyệt đối. `getEncoded()` có thể trả `null`, tạo một bản sao khác hoặc provider có thể giữ key material ở vùng nhớ riêng. JIT, garbage collector, heap dump và thư viện native cũng ảnh hưởng đến khả năng xóa thực tế.
+This measure reduces the lifetime of an accessible copy, not a guarantee of absolute zeroization. `getEncoded()` may return `null`, create another copy, or the provider may keep key material in its own memory region. JIT, the garbage collector, heap dumps, and native libraries also affect actual erasure.
 
-Với key material có yêu cầu bảo vệ cao, ưu tiên provider/HSM hỗ trợ non-exportable key và thao tác mật mã bên trong boundary bảo mật. Tránh export private key hoặc shared secret ra heap ứng dụng nếu không cần.
+For key material with strict protection requirements, prefer a provider/HSM supporting non-exportable keys and performing cryptographic operations inside the security boundary. Avoid exporting private keys or shared secrets onto the application heap unnecessarily.
 
-## 12. Kiểm tra provider và cấu hình runtime
+## 12. Checking Providers and Runtime Configuration
 
-Kết quả kiểm thử KEM phụ thuộc provider. Một test chạy được trên máy developer có provider bên thứ ba không chứng minh runtime production đã cài cùng provider hoặc cùng thuật toán.
+KEM test results depend on the provider. A test passing on a developer machine with a third-party provider does not prove the production runtime has the same provider or algorithm installed.
 
-Trong kiểm thử tích hợp, nên ghi nhận metadata không nhạy cảm:
+In integration testing, record non-sensitive metadata:
 
-- Tên thuật toán KEM được yêu cầu.
-- Tên provider thực tế được chọn.
-- Phiên bản JDK/runtime.
-- Loại key và tham số theo API công khai.
-- Kết quả khởi tạo, encapsulate, decapsulate và xác thực giao thức.
+- Requested KEM algorithm name.
+- Actual selected provider name.
+- JDK/runtime version.
+- Key types and parameters per public APIs.
+- Outcomes of initialization, encapsulation, decapsulation, and protocol authentication.
 
-Không log private key, shared secret, seed hoặc byte array encapsulation nếu giao thức coi metadata đó là nhạy cảm. Public encapsulation thường được gửi qua mạng, nhưng vẫn cần bảo vệ tính toàn vẹn và gắn với đúng session/peer để ngăn việc tráo đổi hoặc replay ở tầng giao thức.
+Do not log private keys, shared secrets, seeds, or encapsulation byte arrays if the protocol treats that metadata as sensitive. Public encapsulations are typically sent over the network, yet still require integrity protection and binding to the right session/peer to prevent swapping or protocol-level replay.
 
-Không tự động fallback sang provider hoặc thuật toán khác khi provider dự kiến không tồn tại. Thay đổi thuật toán có thể phá tương thích giao thức và chính sách bảo mật. Hãy fail fast khi thuật toán/provider bắt buộc không có, rồi sửa cấu hình triển khai một cách có kiểm soát.
+Do not automatically fall back to another provider or algorithm when the expected provider is missing. Changing algorithms can break protocol compatibility and security policies. Fail fast when a required algorithm/provider is unavailable, and fix the deployment configuration in a controlled manner.
 
-## 13. Quy trình kiểm thử khuyến nghị
+## 13. Recommended Testing Workflow
 
-Một bộ test KEM có thể được tổ chức theo các bước:
+A KEM test suite can be organized into these steps:
 
-1. Chọn provider và thuật toán được hỗ trợ trên runtime test.
-2. Tạo `SecureRandom` theo cấu hình provider, không seed cố định.
-3. Sinh key pair tạm thời dành riêng cho test.
-4. Encapsulate bằng public key và giữ encapsulation cùng sender secret trong phạm vi test.
-5. Decapsulate bằng private key và thu receiver secret.
-6. Xác nhận hai phía có cùng secret bằng cách so sánh an toàn nếu key exportable, hoặc bằng thao tác mật mã downstream nếu key opaque.
-7. Kiểm thử sai key, dữ liệu encapsulation không hợp lệ, provider không hỗ trợ và lỗi KeyStore.
-8. Không ghi secret vào log; dọn các bản sao byte/char mà test sở hữu.
-9. Xác nhận CI dùng test key và secret tách biệt hoàn toàn với production.
+1. Select a provider and algorithm supported on the test runtime.
+2. Create a `SecureRandom` per provider configuration, without a fixed seed.
+3. Generate temporary key pairs dedicated to the test.
+4. Encapsulate with the public key and keep the encapsulation and sender secret scoped to the test.
+5. Decapsulate with the private key and obtain the receiver secret.
+6. Confirm both sides hold the same secret via constant-time comparison if keys are exportable, or via a downstream cryptographic operation if keys are opaque.
+7. Test wrong keys, invalid encapsulation data, unsupported providers, and KeyStore errors.
+8. Never write secrets to logs; clear byte/char copies owned by the test.
+9. Confirm CI uses test keys and secrets completely isolated from production.
 
-## 14. Tổng kết
+## 14. Summary
 
-`SecureRandom` cung cấp randomness cho key generation và các thao tác mật mã; hãy dùng provider được cấu hình phù hợp, không tự đặt seed cố định và không thay bằng PRNG thông thường. Private key cần được bảo vệ trong KeyStore, HSM hoặc boundary quản lý khóa phù hợp; không hard-code, log hay export khi không cần. Shared secret sau decapsulation là key material nhạy cảm và phải được chuyển vào KDF/giao thức đã được kiểm chứng.
+`SecureRandom` provides randomness for key generation and cryptographic operations; use a properly configured provider, do not set fixed seeds, and do not substitute ordinary PRNGs. Private keys must be protected in a KeyStore, HSM, or suitable key management boundary; never hard-code, log, or export them unnecessarily. The shared secret after decapsulation is sensitive key material and must be passed to a vetted KDF/protocol.
 
-Trong kiểm thử, ưu tiên key pair tạm thời, test vector đã công bố và test provider được xác định rõ. Kiểm tra round-trip, lỗi key/encapsulation và khả năng hỗ trợ của provider mà không để secret xuất hiện trong báo cáo. `Arrays.fill` giúp xóa bản sao byte do ứng dụng quản lý nhưng không bảo đảm xóa mọi bản sao trong bộ nhớ; với yêu cầu cao, hãy dùng key không exportable và HSM/provider phù hợp.
+In testing, prefer temporary key pairs, published test vectors, and clearly identified test providers. Verify round-trips, key/encapsulation errors, and provider support without letting secrets appear in reports. `Arrays.fill` helps wipe application-managed byte copies, but does not guarantee wiping every copy in memory; for stringent requirements, use non-exportable keys and an appropriate HSM/provider.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html) — nguồn ngẫu nhiên mật mã, provider, thread safety và `getInstanceStrong()`.
-- [Java SE 21 API — KeyPairGenerator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyPairGenerator.html) — tạo key pair và cung cấp `SecureRandom`.
-- [Java SE 21 API — KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html) — API encapsulator/decapsulator được chuẩn hóa trong Java 21.
-- [Java SE 21 API — PrivateKey](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/PrivateKey.html) và [Key](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/Key.html) — biểu diễn private key, format và encoded key material.
-- [Java SE 21 API — KeyStore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html) — lưu trữ và truy xuất key entry có kiểm soát.
-- [JEP 452: Key Encapsulation Mechanism API](https://openjdk.org/jeps/452) — API KEM được hoàn thiện trong Java 21 và mô hình provider.
-- [Java SE 21 Security Developer’s Guide](https://docs.oracle.com/en/java/javase/21/security/java-security-overview1.html) — kiến trúc provider và các cơ chế bảo mật của Java.
+- [Java SE 21 API — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html) — cryptographic randomness source, providers, thread safety, and `getInstanceStrong()`.
+- [Java SE 21 API — KeyPairGenerator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyPairGenerator.html) — generating key pairs and supplying `SecureRandom`.
+- [Java SE 21 API — KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html) — encapsulator/decapsulator API standardized in Java 21.
+- [Java SE 21 API — PrivateKey](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/PrivateKey.html) and [Key](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/Key.html) — private key representation, format, and encoded key material.
+- [Java SE 21 API — KeyStore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html) — controlled storage and retrieval of key entries.
+- [JEP 452: Key Encapsulation Mechanism API](https://openjdk.org/jeps/452) — KEM API finalized in Java 21 and the provider model.
+- [Java SE 21 Security Developer’s Guide](https://docs.oracle.com/en/java/javase/21/security/java-security-overview1.html) — provider architecture and Java security mechanisms.

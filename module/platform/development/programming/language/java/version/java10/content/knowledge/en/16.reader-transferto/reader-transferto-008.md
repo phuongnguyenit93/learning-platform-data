@@ -1,30 +1,30 @@
-# `Reader.transferTo`: `IOException` và dữ liệu có thể đã được chuyển một phần
+# `Reader.transferTo`: `IOException` and Potentially Partially Transferred Data
 
-> **Java 10 — `java.io.Reader.transferTo(Writer)`.** Khi việc chuyển dòng ký tự thất bại, đừng giả định rằng đích còn nguyên, nguồn vẫn ở vị trí ban đầu hoặc có thể an toàn gọi lại `transferTo`. Phương thức được bổ sung trong Java 10 và **vẫn được hỗ trợ trên các JDK hiện đại**. Bài tập trung vào tình huống `IOException` xảy ra *sau khi đã đọc/ghi được một phần*; không khuyến khích cài hoặc triển khai dựa trên JDK 10 đã hết vòng đời.
+> **Java 10 — `java.io.Reader.transferTo(Writer)`.** When character-stream transfer fails, do not assume the destination is untouched, the source remains at its initial position, or `transferTo` can be safely called again. The method was added in Java 10 and **remains supported on modern JDKs**. This lesson focuses on scenarios where `IOException` occurs *after partial reading/writing*; installing or deploying on end-of-life JDK 10 is not recommended.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc đúng hợp đồng của `Reader.transferTo(Writer)`, phân biệt **giá trị `long` khi thành công** với **`IOException` khi thất bại**.
-2. Giải thích **lỗi ở Reader** và **lỗi ở Writer** có thể xảy ra sau những lần đọc/ghi thành công, khiến nguồn/đích ở trạng thái không xác định hoàn toàn.
-3. Phân biệt ký tự Java (`char`, UTF-16 code unit) với byte và Unicode code point; tránh suy luận sai số byte từ giá trị trả về.
-4. Viết một ví dụ tái hiện lỗi đọc **sau khi 5 ký tự đã được ghi** và lỗi ghi **sau khi 3 ký tự được chấp nhận**, không dựa vào ổ cứng hoặc mạng thật.
-5. Nhận biết vì sao `transferTo` **không rollback**, **không tự flush/close** và không trả tổng số ký tự tin cậy khi ném lỗi.
-6. Chọn chiến lược an toàn: staging ra tệp tạm, chỉ công bố sau khi ghi/đóng thành công, hoặc dùng transaction/idempotency/acknowledgement khi ghi tới DB, dịch vụ hay endpoint.
-7. Xây dựng test fault injection và checklist xử lý lỗi cho pipeline ký tự mà không giả định thông điệp exception hoặc trạng thái stream sau thất bại.
+1. Read the contract of `Reader.transferTo(Writer)` accurately, distinguishing a **`long` value on success** from **`IOException` on failure**.
+2. Explain how **Reader errors** and **Writer errors** can happen after successful reads/writes, leaving source/destination in an uncertain state.
+3. Distinguish Java characters (`char`, UTF-16 code units) from bytes and Unicode code points; avoid misinferring byte counts from the return value.
+4. Write a reproducible example showing a read failure **after 5 characters are written** and a write failure **after 3 characters are accepted**, without relying on real disks or networks.
+5. Recognize why `transferTo` **does not rollback**, **does not auto-flush/close**, and does not return a reliable total character count when throwing an error.
+6. Choose safe strategies: staging to a temporary file, publishing only after writing/closing succeed, or using transactions/idempotency/acknowledgments when writing to DBs, services, or endpoints.
+7. Build fault-injection tests and error-handling checklists for character pipelines without assuming exception messages or stream state after failure.
 
-## 2. Hợp đồng API cần đọc trước khi viết mã
+## 2. API Contract to Read Before Writing Code
 
-Chữ ký:
+Signature:
 
 ```java
 public long transferTo(Writer out) throws IOException
 ```
 
-Đây là phương thức của `java.io.Reader`; gọi ví dụ `reader.transferTo(writer)` để đọc **toàn bộ các ký tự còn lại** từ reader và ghi sang writer theo thứ tự đọc. Javadoc Java SE 25 khẳng định: **nếu trở về bình thường**, reader đã ở cuối dòng và kết quả `long` là số **ký tự** chuyển đi; phương thức **không đóng** reader hoặc writer. `Reader.transferTo` có mặt từ **Java 10**.
+This is a method of `java.io.Reader`; calling e.g. `reader.transferTo(writer)` reads **all remaining characters** from the reader and writes them to the writer in the order read. The Java SE 25 Javadoc states: **if it returns normally**, the reader is at end of stream and the `long` result is the number of **characters** transferred; the method **does not close** the reader or writer. `Reader.transferTo` has been available since **Java 10**.
 
-Ví dụ chỉ dùng bộ nhớ:
+In-memory-only example:
 
 ```java
 try (var reader = new java.io.StringReader("Java");
@@ -35,126 +35,126 @@ try (var reader = new java.io.StringReader("Java");
 }
 ```
 
-Cả input và output là các character streams; bản thân `transferTo` không thực hiện việc chỉ định charset, tạo tệp, commit transaction hay chuẩn hóa nội dung.
+Both input and output are character streams; `transferTo` itself does not specify charsets, create files, commit transactions, or normalize content.
 
-### Ma trận hành vi
+### Behavior Matrix
 
-| Tình huống | Hành vi có thể dựa vào | Điều **không** được suy ra |
+| Scenario | Behavior you can rely on | What must **not** be inferred |
 | --- | --- | --- |
-| Chuyển hoàn tất bình thường | Trả `long` số ký tự đã chuyển; reader ở EOF | Writer đã được flush/close, dữ liệu đã fsync lên đĩa hoặc bên nhận từ xa đã commit |
-| `out == null` | Ném `NullPointerException` | Đây là I/O failure hay có kết quả đếm hợp lệ |
-| Reader gặp `IOException` | Lỗi được truyền tới caller theo hợp đồng; có thể đã chuyển dữ liệu trước đó | Writer chưa nhận gì, hoặc Reader chắc chắn ở vị trí có thể retry |
-| Writer gặp `IOException` | Lỗi được truyền tới caller nếu writer báo lỗi bằng exception | Việc ghi được thực hiện nguyên tử, writer không thể đã chấp nhận một phần buffer |
-| Writer có bộ đệm | `transferTo` gọi API ghi ký tự của writer | Dữ liệu đã nằm trên đĩa trước khi flush/close |
-| Reader/Writer bị đóng bất đồng bộ hoặc thread bị interrupt | Hành vi phụ thuộc triển khai cụ thể | Lúc nào cũng dừng ngay, rollback hoặc phát ra đúng một loại exception |
-| Chuyển quá nhiều ký tự | Giá trị trả về bão hòa ở `Long.MAX_VALUE` theo Javadoc | Có thể dùng số trả về làm số byte hoặc độ dài code point |
+| Transfer completes normally | Returns `long` count of transferred characters; reader is at EOF | Writer has been flushed/closed, data is fsynced to disk, or remote recipient committed |
+| `out == null` | Throws `NullPointerException` | That this is an I/O failure or has a valid count |
+| Reader encounters `IOException` | Error is propagated to caller per contract; data may have been transferred earlier | Writer received nothing, or Reader is definitely positioned for retry |
+| Writer encounters `IOException` | Error is propagated to caller if writer reports errors via exceptions | Write was atomic, or writer could not have accepted a partial buffer |
+| Buffered Writer | `transferTo` calls writer's character-write API | Data is on disk before flush/close |
+| Reader/Writer asynchronously closed or thread interrupted | Behavior depends on concrete implementation | Always stops immediately, rolls back, or throws one specific exception type |
+| Transferring huge character counts | Return value saturates at `Long.MAX_VALUE` per Javadoc | Returned value can be used as byte count or code point length |
 
-### Đếm ký tự không phải đếm byte
+### Counting characters is not counting bytes
 
-`Reader` và `Writer` thao tác với **đơn vị ký tự `char` của Java**, về bản chất là đơn vị mã UTF-16. Ví dụ chuỗi `"A💡B"` có **4 `char`**: `A` (1), biểu tượng `💡` (2 surrogate code units), `B` (1), dù có **3 Unicode code points**. Khi mã hóa UTF-8, số byte lại khác. Do đó **đừng dùng `long transferred` làm kích thước tệp byte, progress của mạng theo byte hoặc vị trí resume trong file UTF-8**.
+`Reader` and `Writer` operate on **Java `char` units**, essentially UTF-16 code units. For instance, `"A💡B"` has **4 `char`s**: `A` (1), symbol `💡` (2 surrogate code units), `B` (1), despite having **3 Unicode code points**. When encoded in UTF-8, byte count differs again. Therefore **do not use `long transferred` as byte file size, network byte progress, or a resume offset in a UTF-8 file**.
 
-Khi dùng `Files.newBufferedReader` / `Files.newBufferedWriter`, hãy chỉ rõ `StandardCharsets.UTF_8` nếu đó là định dạng của dữ liệu. Mọi lỗi mã hóa/giải mã, flush hoặc đóng tài nguyên phải được xử lý như các bước có thể thất bại riêng; `transferTo` không thay thế chính sách charset.
+When using `Files.newBufferedReader` / `Files.newBufferedWriter`, specify `StandardCharsets.UTF_8` explicitly if that is the data format. Any encoding/decoding, flush, or close errors must be handled as steps that can fail individually; `transferTo` does not replace a charset policy.
 
-## 3. Vấn đề chính: lỗi có thể đến **sau khi đã chuyển một phần**
+## 3. Core Problem: Errors Can Arrive **After Partial Transfer**
 
-Hợp đồng Javadoc `Reader.transferTo` nêu rằng khi lỗi I/O xảy ra trong lúc đọc hoặc ghi, lỗi **có thể xuất hiện sau khi một số ký tự đã được đọc hoặc đã được ghi**. Vì vậy Reader chưa chắc ở EOF, và một hoặc cả hai stream **có thể ở trạng thái không nhất quán**. Javadoc khuyến nghị đóng kịp thời cả hai stream khi xảy ra lỗi I/O.
+The `Reader.transferTo` Javadoc states that if an I/O error occurs while reading or writing, it **may occur after some characters have been read or written**. Hence the Reader may not be at EOF, and one or both streams **may be in an inconsistent state**. The Javadoc strongly recommends closing both streams promptly when an I/O error occurs.
 
-Một cách hình dung:
+One way to visualize:
 
 ```text
-Reader nguồn                         Writer đích
+Source Reader                        Destination Writer
     |                                   |
-    |-- đọc "ABCD" -------------------> |-- nhận "ABCD" thành công
+    |-- read "ABCD" ------------------> |-- accepted "ABCD" successfully
     |                                   |
-    |-- đọc tiếp ---------------------> | 
-    X IOException                        (vẫn đã chứa "ABCD")
+    |-- read next --------------------> | 
+    X IOException                        (still contains "ABCD")
     
-=> transferTo NÉM exception, KHÔNG trả tổng ký tự.
-=> Đích KHÔNG tự quay về trạng thái trước khi gọi.
+=> transferTo THROWS exception, DOES NOT return total characters.
+=> Destination DOES NOT automatically revert to pre-call state.
 ```
 
-Với lỗi ghi:
+For write errors:
 
 ```text
-Reader nguồn                         Writer đích
+Source Reader                        Destination Writer
     |                                   |
-    |-- đọc "HELLO!" ----------------> |-- chấp nhận "HEL"
-    |                                   X IOException trong write(...)
+    |-- read "HELLO!" ----------------> |-- accepted "HEL"
+    |                                   X IOException inside write(...)
     |
-    | Reader có thể đã tiêu thụ        |
-    | nhiều hơn những gì đích nhận.     |
+    | Reader may have consumed          |
+    | more than destination accepted.   |
 
-=> Nguồn và đích có thể KHÔNG còn cùng một vị trí logic.
-=> Không thể lấy "bao nhiêu ký tự đã ghi" từ exception chuẩn.
+=> Source and destination may NO LONGER be at the same logical position.
+=> Cannot retrieve "how many characters were written" from standard exceptions.
 ```
 
-Đây **không phải** cam kết mỗi lỗi đều xảy ra sau khi đã chuyển ký tự; lỗi cũng có thể xảy ra ngay từ đầu. Điểm đúng cần ghi nhớ là **không có bảo đảm all-or-nothing**. Mã nghiệp vụ không được xem `IOException` là tín hiệu “chưa có tác động gì”.
+This is **not** a promise that every error occurs after transferring characters; errors can also happen right at the start. The right takeaway is **there is no all-or-nothing guarantee**. Business code must not treat `IOException` as a signal that "nothing was affected."
 
-### 3.1. Khi lỗi xảy ra trong Reader
+### 3.1. When errors occur in the Reader
 
-Một lần `read(...)` có thể trả các ký tự, rồi ở lần đọc sau mới ném `IOException`. Các ký tự trước đó có thể đã đi qua Writer. Ví dụ: đọc được phần đầu của một tệp lớn rồi ổ đĩa lỗi, stream giải mã lỗi, kết nối bị ngắt hoặc thiết bị đầu vào hỏng. Không thể lấy một exception để chứng minh reader chưa đọc gì.
+One `read(...)` call can return characters, and a later read call throws `IOException`. Previous characters may already have passed to the Writer. Examples: reading the beginning of a large file before disk failure, decoding stream failure, dropped connection, or failing input device. An exception cannot prove the reader read nothing.
 
-Trong ví dụ lab, ta tạo một Reader **cố ý trả `ABCDE` trước rồi ném lỗi**, giúp thấy Writer đã giữ `ABCDE` dù chuyển không thành công.
+In the lab example, we create a Reader that **intentionally returns `ABCDE` first and then throws an error**, making it visible that the Writer kept `ABCDE` despite the transfer failing.
 
-### 3.2. Khi lỗi xảy ra trong Writer
+### 3.2. When errors occur in the Writer
 
-Writer có thể chấp nhận một phần dữ liệu trong một lần `write(char[],off,len)`, rồi báo lỗi. Với writer ghi tệp, có thể một số byte đã được gửi tới hệ điều hành; với writer qua socket, có thể bên nhận đã nhận một số đoạn; với Writer có buffer, dữ liệu thậm chí còn nằm trong bộ đệm ứng dụng.
+A Writer may accept part of the data during a `write(char[],off,len)` call before reporting an error. With file writers, some bytes may have been sent to the OS; with socket writers, the peer may have received some chunks; with buffered Writers, data might even sit in an application buffer.
 
-Điều này quan trọng vì Reader **có thể đã đọc trước** một khối ký tự rồi mới gọi `writer.write`. Khi `write` ném lỗi, vị trí nguồn chưa chắc bằng số ký tự đích thực sự lưu được. Không lấy “reader đang ở đâu” làm offset retry đáng tin cậy nếu không có hợp đồng checkpoint riêng.
+This matters because the Reader **may have already read ahead** a block of characters before calling `writer.write`. When `write` throws, the source position need not equal the number of characters the destination actually persisted. Do not treat "where the reader is" as a reliable retry offset without a separate checkpoint contract.
 
-Trong lab, một Writer giả lập **chấp nhận đúng ba ký tự** của `HELLO!` rồi ném `IOException`. Việc đích giữ tiền tố `HEL` là một hành vi hợp lệ trong mô hình lỗi I/O.
+In the lab, a mock Writer **accepts exactly three characters** of `HELLO!` and then throws `IOException`. Keeping the `HEL` prefix in the destination is valid behavior under the I/O failure model.
 
-### 3.3. Lỗi sau một lần gọi `write` không phải commit của Writer
+### 3.3. Failure after a `write` call is not Writer commit
 
-`transferTo` không tự gọi `flush()` và `close()`. Với `BufferedWriter` hoặc writer có trạng thái nội bộ, `transferTo` trở về bình thường **chưa đồng nghĩa dữ liệu đã rời buffer**, chưa chắc hoàn tất mã hóa, ghi ra thiết bị hay nhận bởi một dịch vụ ở xa. `flush()/close()` là những bước cần xem xét và **cũng có thể ném `IOException`**.
+`transferTo` does not automatically call `flush()` and `close()`. With `BufferedWriter` or stateful writers, `transferTo` returning normally **does not yet mean data left buffers**, finished encoding, wrote to hardware, or reached a remote service. `flush()/close()` are steps to consider and **can also throw `IOException`**.
 
-Đối với tệp cần tính bền vững đặc biệt cao (ví dụ dữ liệu giao dịch), việc flush hoặc đóng Java Writer vẫn không tự tương đương với bảo đảm `fsync` bền vững trước sự cố mất điện. Mức độ cần bảo đảm phải được thiết kế theo hệ thống file, channel, giao thức và yêu cầu nghiệp vụ.
+For files requiring extra-high durability (e.g., transactional data), flushing or closing a Java Writer still does not automatically equal durable `fsync` across power loss. Required durability must be engineered per filesystem, channel, protocol, and business requirements.
 
-## 4. Tại sao không thể lấy số ký tự trả về khi thất bại?
+## 4. Why Can't You Retrieve the Returned Character Count on Failure?
 
-Ví dụ dễ nhầm:
+An easy mistake:
 
 ```java
 long transferred = reader.transferTo(writer);
 System.out.println(transferred);
 ```
 
-Nếu `transferTo` ném `IOException`, phép gán cho `transferred` **không hoàn tất**; dòng in sẽ không chạy. Không tồn tại “giá trị trả về một phần” kèm theo exception trong hợp đồng này.
+If `transferTo` throws `IOException`, the assignment to `transferred` **does not complete**; the print statement will not execute. There is no "partial return value" accompanying the exception in this contract.
 
-Nên viết theo hai nhánh có ý nghĩa khác nhau:
+Write two branches with distinct meanings:
 
 ```java
 try {
     long chars = reader.transferTo(writer);
-    // Thành công ở bước transferTo; vẫn cần kiểm tra flush/close
-    // và bước publish dữ liệu, nếu pipeline có các bước đó.
+    // transferTo step succeeded; still need to check flush/close
+    // and publish steps, if the pipeline has them.
     System.out.println("chars transferred: " + chars);
 } catch (java.io.IOException failure) {
-    // Không suy ra số ký tự đã tới đích từ exception.
-    // Đích có thể đã bị thay đổi và nguồn có thể không ở đầu.
+    // Do not infer how many characters reached destination from the exception.
+    // Destination may have been modified and source may not be at start.
     System.err.println("Transfer failed: " + failure);
     throw failure;
 }
 ```
 
-**Đây là đoạn minh họa trong một phương thức có `reader` và `writer` đã được khai báo**, không phải chương trình độc lập. Khi caller có trách nhiệm sở hữu reader/writer, nên dùng `try-with-resources` để tài nguyên được đóng kể cả lúc lỗi. Không viết handler tiếp tục giả vờ “thành công” chỉ vì một phần dữ liệu đã xuất hiện ở đích.
+**This is an illustrative snippet inside a method where `reader` and `writer` are already declared**, not a standalone program. When the caller owns reader/writer, use `try-with-resources` so resources close even on failure. Never write a handler that proceeds pretending "success" merely because partial data appeared at the destination.
 
-Một biến đếm tự viết trong vòng lặp `read/write` cũng **không tự giải quyết** bài toán này: nếu `Writer.write(...)` chấp nhận một phần rồi ném exception, mã sau `write` không chạy, và bạn không biết chính xác bao nhiêu ký tự thực sự đã tới đích trừ khi Writer/giao thức có cơ chế xác nhận riêng.
+A manual counter inside a `read/write` loop also **does not solve** this problem by itself: if `Writer.write(...)` accepts a portion and throws, code after `write` does not run, and you still do not know exactly how many characters actually reached the destination unless the Writer/protocol has an explicit acknowledgment mechanism.
 
-## 5. Lab Java: tái hiện thành công, lỗi đọc và lỗi ghi một phần
+## 5. Java Lab: Reproducing Success, Read Failure, and Partial Write Failure
 
-Mục tiêu của lab là kiểm tra hành vi **có thể tái hiện được**, không cần làm hỏng tệp thật hoặc ngắt mạng. Nó dùng các lớp `Reader` / `Writer` giả lập để chèn lỗi tại điểm đã biết.
+The lab's goal is to test **reproducible** behavior without corrupting real files or disconnecting networks. It uses mock `Reader` / `Writer` classes to inject faults at known points.
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
-Dùng JDK **còn được nhà cung cấp hỗ trợ và cập nhật bản vá**, chẳng hạn một bản phân phối JDK 21 hoặc 25 LTS phù hợp môi trường. Phương thức chính `Reader.transferTo` được bổ sung từ Java 10 và vẫn có trên JDK hiện đại.
+Use a JDK **still supported with security updates by its vendor**, such as a JDK 21 or 25 LTS distribution suited to your environment. The primary method `Reader.transferTo` was added in Java 10 and still exists on modern JDKs.
 
 ```bash
 java -version
 javac -version
 ```
 
-Lưu mã sau vào tệp **`PartialTransferLab.java`**:
+Save the following code to **`PartialTransferLab.java`**:
 
 ```java
 import java.io.IOException;
@@ -166,8 +166,8 @@ import java.util.Objects;
 
 public class PartialTransferLab {
     /**
-     * Trả toàn bộ "text" qua read(...), sau đó lỗi ở lần đọc
-     * tiếp theo thay vì trả -1. Không override transferTo.
+     * Returns all of "text" via read(...), then fails on the next
+     * read instead of returning -1. Does not override transferTo.
      */
     static final class FailAfterContentReader extends Reader {
         private final String text;
@@ -205,8 +205,8 @@ public class PartialTransferLab {
     }
 
     /**
-     * Chỉ chấp nhận tối đa "limit" ký tự, có thể ghi được
-     * một tiền tố của char[] rồi mới ném IOException.
+     * Accepts at most "limit" characters; may write a prefix
+     * of char[] before throwing IOException.
      */
     static final class CappedWriter extends Writer {
         private final int limit;
@@ -238,7 +238,7 @@ public class PartialTransferLab {
     }
 
     /**
-     * Theo dõi transferTo có tự flush/close Writer không.
+     * Tracks whether transferTo auto-flushes/closes the Writer.
      */
     static final class TrackingWriter extends Writer {
         final StringBuilder text = new StringBuilder();
@@ -262,7 +262,7 @@ public class PartialTransferLab {
     }
 
     public static void main(String[] args) throws IOException {
-        // Bình thường: đếm UTF-16 char, không phải code point.
+        // Normal: counts UTF-16 chars, not code points.
         try (var in = new StringReader("A\uD83D\uDCA1B");
              var out = new StringWriter()) {
             long count = in.transferTo(out);
@@ -280,7 +280,7 @@ public class PartialTransferLab {
                     "empty chars: " + in.transferTo(out));
         }
 
-        // Lỗi bên đọc sau khi Writer đã nhận "ABCDE".
+        // Read failure after Writer already received "ABCDE".
         var readTarget = new StringWriter();
         try (var in = new FailAfterContentReader("ABCDE")) {
             in.transferTo(readTarget);
@@ -290,7 +290,7 @@ public class PartialTransferLab {
         }
         System.out.println("read partial: " + readTarget);
 
-        // Lỗi bên ghi sau khi Writer chấp nhận "HEL".
+        // Write failure after Writer accepted "HEL".
         var writeTarget = new CappedWriter(3);
         try (var in = new StringReader("HELLO!")) {
             in.transferTo(writeTarget);
@@ -301,7 +301,7 @@ public class PartialTransferLab {
         System.out.println(
                 "write partial: " + writeTarget.acceptedText());
 
-        // Bản thân transferTo không flush hoặc close Writer.
+        // transferTo itself neither flushes nor closes the Writer.
         var writer = new TrackingWriter();
         var input = new StringReader("Hi");
         long n = input.transferTo(writer);
@@ -316,7 +316,7 @@ public class PartialTransferLab {
         System.out.println(
                 "writer after transfer: " + writer.text);
 
-        // Trong mã thật, tài nguyên cần được quản lý đúng owner.
+        // In real code, resources must be managed by their owner.
         writer.close();
         input.close();
         readTarget.close();
@@ -325,14 +325,14 @@ public class PartialTransferLab {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac PartialTransferLab.java
 java PartialTransferLab
 ```
 
-### 5.2. Stdout dự kiến (xác định, không phụ thuộc mã hóa console)
+### 5.2. Expected stdout (deterministic, independent of console encoding)
 
 ```text
 success UTF-16 chars: 4
@@ -348,36 +348,36 @@ transfer auto close: false
 writer after transfer: Hi!
 ```
 
-Bộ kiểm thử dùng chuỗi `"injected"` do **chính các lớp giả lập** ném ra, nên có thể in chính xác thông báo trong lab. Trong mã production, **không nên** phụ thuộc thông báo do hệ điều hành/JDK cung cấp để xác định loại lỗi.
+The test harness uses the string `"injected"` thrown by the **mock classes themselves**, so exact messages can be printed in the lab. In production code, **do not** depend on OS/JDK-supplied messages to classify error types.
 
-### 5.3. Điều quan trọng trong output
+### 5.3. Key points in the output
 
-1. **`success UTF-16 chars: 4`**: chuỗi có một code point ngoài BMP được biểu diễn bởi **hai `char`**; số 4 không phải số Unicode code points hay byte UTF-8.
-2. **`success text matches: true`**: dữ liệu gốc và đích bằng nhau khi chuyển thành công; không cần in biểu tượng Unicode trực tiếp ra console.
-3. **`empty chars: 0`**: reader không còn ký tự thì chuyển thành công 0 ký tự.
-4. **`read failure: injected`** và **`read partial: ABCDE`**: một Reader có thể đọc/ghi được một phần trước lần `read` kế tiếp ném `IOException`. `transferTo` **không có giá trị `long` thành công** trong nhánh này.
-5. **`write failure: injected`** và **`write partial: HEL`**: Writer giả lập nhận ba ký tự rồi báo lỗi trong lúc ghi; nó không rollback phần đã nhận. Không đoán Reader đã tiêu thụ bao nhiêu chỉ bằng kích thước `HEL`.
-6. **`tracking chars: 2`**: trường hợp thành công chuyển hai `char` từ `Hi`. Hai cờ **`transfer auto flush/close: false`** xác nhận bản thân `transferTo` không gọi `flush` hoặc `close` của Writer trong lab.
-7. **`writer after transfer: Hi!`**: Writer còn dùng được vì `transferTo` không tự đóng. Lệnh `close()` thủ công cuối chương trình minh họa trách nhiệm chủ sở hữu.
+1. **`success UTF-16 chars: 4`**: the string contains one non-BMP code point represented by **two `char`s**; 4 is neither Unicode code points nor UTF-8 bytes.
+2. **`success text matches: true`**: source and destination data are equal on successful transfer; no need to print Unicode symbols directly to the console.
+3. **`empty chars: 0`**: a reader with no characters remaining transfers 0 characters successfully.
+4. **`read failure: injected`** and **`read partial: ABCDE`**: a Reader can read/write partially before the next `read` throws `IOException`. `transferTo` **has no `long` success value** in this branch.
+5. **`write failure: injected`** and **`write partial: HEL`**: the mock Writer accepts three characters and then fails while writing; it does not roll back the accepted part. Do not guess how much the Reader consumed solely from the length of `HEL`.
+6. **`tracking chars: 2`**: the success case transfers two `char`s from `Hi`. Both **`transfer auto flush/close: false`** flags confirm `transferTo` itself did not call `flush` or `close` on the Writer in the lab.
+7. **`writer after transfer: Hi!`**: the Writer stays usable because `transferTo` did not auto-close it. Manual `close()` calls at the end illustrate owner responsibility.
 
-### 5.4. Vì sao các lỗi giả lập khác với lỗi thực tế?
+### 5.4. How do simulated faults differ from real errors?
 
-Đối tượng `FailAfterContentReader` chủ động trả dữ liệu trước rồi báo lỗi, còn `CappedWriter` chủ động chấp nhận một tiền tố trước khi ném. Cách này **chứng minh khả năng xảy ra partial transfer** và luyện test dựa trên hợp đồng.
+`FailAfterContentReader` deliberately returns data first and then fails, while `CappedWriter` deliberately accepts a prefix before throwing. This **proves partial transfer can happen** and trains contract-based testing.
 
-Trong ứng dụng thực tế, lỗi có thể xảy ra tại:
-- Lần `Reader.read` đầu tiên (đích chưa được Writer ghi gì).
-- Lần đọc sau khi đã chuyển một số khối.
-- Lần `Writer.write` đầu tiên hoặc giữa một lần ghi.
-- `Writer.flush` hoặc `Writer.close` sau khi `transferTo` đã hoàn tất.
-- Đường truyền, đĩa, bộ giải mã hoặc bộ mã hóa qua Reader/Writer wrapper.
+In real applications, failures can occur at:
+- The very first `Reader.read` (destination has not been written by Writer yet).
+- Subsequent reads after transferring several chunks.
+- The first `Writer.write` or mid-write.
+- `Writer.flush` or `Writer.close` after `transferTo` finished.
+- Network channel, disk, decoder, or encoder inside Reader/Writer wrappers.
 
-Không suy ra số ký tự vật lý đã được ghi ở đích từ độ dài tiền tố trong một mock nếu Writer thật có buffer, mã hóa hoặc phía nhận từ xa. Đó là lý do hệ thống cần cách **commit/recover** riêng cho từng loại đích.
+Do not deduce how many physical characters reached the destination from a mock's prefix length if a real Writer buffers, encodes, or sends to a remote recipient. That is why systems need dedicated **commit/recovery** per destination type.
 
-## 6. Cách xử lý `IOException` bằng try-with-resources
+## 6. Handling `IOException` with try-with-resources
 
-### 6.1. Đóng tài nguyên khi lỗi
+### 6.1. Closing resources on error
 
-Một mẫu tối thiểu khi method **sở hữu** cả hai stream:
+A minimal pattern when a method **owns** both streams:
 
 ```java
 import java.io.IOException;
@@ -400,21 +400,21 @@ public final class DirectTextCopy {
 }
 ```
 
-Đây là **class độc lập** nhưng chỉ minh họa quản lý tài nguyên, **không bảo đảm atomicity**. `Files.newBufferedWriter(target, UTF_8)` với tùy chọn mặc định có thể tạo/truncate tệp đích. Vì thế nếu `transferTo` hoặc `close` thất bại, tệp đích có thể **bị cắt cụt hoặc chỉ chứa một phần**. Không dùng mẫu này để ghi đè dữ liệu quan trọng nếu cần giữ nguyên phiên bản đích khi lỗi.
+This is a **standalone class** yet only illustrates resource management, **without guaranteeing atomicity**. `Files.newBufferedWriter(target, UTF_8)` with default options can create/truncate the target file. Thus if `transferTo` or `close` fails, the target file may be **truncated or contain only partial data**. Do not use this pattern to overwrite important data when preserving the prior target version on failure is required.
 
-`try-with-resources` bảo đảm **cố gắng gọi `close`** cho các stream khi ra khỏi scope, kể cả lúc lỗi. Đối với Writer có buffer, `close` thường flush dữ liệu đệm rồi có thể ném `IOException`. Vì vậy file đích có thể thay đổi **trong quá trình đóng**, kể cả sau khi đã xảy ra một lỗi trước đó.
+`try-with-resources` guarantees **attempting to call `close`** on streams upon exiting scope, even on error. For buffered Writers, `close` normally flushes buffered data and can throw `IOException`. Hence the destination file can still change **during closing**, even after an earlier error already occurred.
 
-Nếu `transferTo` ném một exception và `close` cũng ném, Java lưu exception từ close dưới dạng **suppressed exception** của lỗi chính. Khi điều tra sự cố, ghi log cả exception chính và suppressed exceptions thay vì chỉ giữ message đầu tiên.
+If `transferTo` throws an exception and `close` also throws, Java records the close exception as a **suppressed exception** on the primary error. When investigating incidents, log both the primary exception and suppressed exceptions rather than keeping only the first message.
 
-### 6.2. Ai mở thì người ấy chịu trách nhiệm đóng?
+### 6.2. Whoever opens is responsible for closing?
 
-`transferTo` không đóng Reader/Writer. Nếu helper nhận Reader/Writer do caller quản lý, cần xác định **quyền sở hữu** trong API: helper sẽ đóng cả hai hay caller sẽ đóng? Không tự ý đóng Writer được dùng chung bởi nhiều thành phần.
+`transferTo` does not close Reader/Writer. If a helper receives caller-managed Reader/Writer, define **ownership** in the API: will the helper close both, or will the caller close them? Never arbitrarily close a Writer shared by multiple components.
 
-Hợp đồng API của `transferTo` khuyến nghị **đóng kịp thời cả hai stream** sau lỗi I/O vì trạng thái có thể không nhất quán. Trong lớp ứng dụng, nếu helper không sở hữu chúng, hãy báo lỗi rõ để caller đóng/dispose và **không tiếp tục dùng stream lỗi như bình thường**.
+The `transferTo` API contract recommends **closing both streams promptly** after an I/O error because state may be inconsistent. At the application layer, if a helper does not own them, report the error clearly so the caller closes/disposes them and **do not keep using failed streams normally**.
 
-### 6.3. Không che giấu exception
+### 6.3. Do not swallow exceptions
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 try {
@@ -422,42 +422,42 @@ try {
 } catch (IOException ex) {
     System.err.println("ignored");
 }
-// Sau đây ứng dụng vẫn công bố kết quả như thể thành công.
+// Afterward the application still publishes the result as if it succeeded.
 ```
 
-Đây là **đoạn minh họa sai**. Khi có lỗi, kết quả có thể chỉ gồm một tiền tố của dữ liệu. Nếu ứng dụng vẫn gửi thông báo thành công, dữ liệu sai có thể trở thành trạng thái chính thức và khó khôi phục.
+This is a **bad illustrative snippet**. On error, the output may consist of only a prefix of the data. If the application still signals success, corrupted data can become official state and be hard to recover from.
 
-Thay vì bỏ qua lỗi: phân loại failure, đánh dấu kết quả chưa hoàn thành, cleanup staging nếu có, giải phóng tài nguyên, rồi **trả lỗi hoặc kết quả thất bại có cấu trúc** để tầng trên quyết định có retry hay không. Chỉ khi chính sách nghiệp vụ chấp nhận partial result và có cách hiển thị/truy vết minh bạch mới được công bố dữ liệu một phần.
+Instead of ignoring errors: classify the failure, mark the result incomplete, clean up staging if any, release resources, and **return an error or structured failure result** so upper layers decide whether to retry. Only when business policy accepts partial results and provides transparent display/traceability may partial data be published.
 
-## 7. Chiến lược an toàn khi ghi vào **tệp quan trọng**
+## 7. Safe Strategies When Writing to **Important Files**
 
-### 7.1. Vì sao ghi thẳng vào tệp đích dễ nguy hiểm?
+### 7.1. Why writing straight to the destination file is risky
 
-Nếu dùng writer mở với `CREATE`/`TRUNCATE_EXISTING`, tệp đích có thể bị cắt cụt **ngay khi mở**, trước cả khi đọc ký tự đầu tiên. Trong lúc truyền, một phần dữ liệu được ghi dần. Lỗi ở giữa làm đích không còn chắc chắn là nội dung cũ lẫn nội dung mới hoàn chỉnh.
+If using a writer opened with `CREATE`/`TRUNCATE_EXISTING`, the destination file can be truncated **immediately upon opening**, before even reading the first character. During transfer, data is written incrementally. A mid-way error leaves the destination neither reliably the old content nor the complete new content.
 
-Mẫu khuyến nghị khi cần publish theo lần:
+Recommended pattern when atomic-style per-run publishing is needed:
 
 ```text
-Tệp nguồn → Reader
+Source file → Reader
                 |
                 v
-       ghi vào TỆP TẠM riêng
+       write to separate TEMP FILE
                 |
-           transferTo
+            transferTo
                 |
-        đóng Writer thành công
+        close Writer successfully
                 |
-           xác minh nội dung
+            verify content
                 |
-         atomic move (nếu hỗ trợ)
+         atomic move (if supported)
                 |
                 v
-       Tệp đích chính thức
+       Official destination file
 ```
 
-Nếu lỗi xảy ra trước khi publish, chỉ tệp tạm có thể chứa phần dữ liệu thiếu; hãy đóng và xóa tệp tạm theo chính sách. Tệp đích chính thức không phải bị ghi đè dần từng ký tự bằng `transferTo`.
+If an error happens before publishing, only the temp file may hold incomplete data; close and delete the temp file per policy. The official destination file is not overwritten character by character during `transferTo`.
 
-### 7.2. Ví dụ helper staging bằng JDK NIO
+### 7.2. Staging helper example using JDK NIO
 
 ```java
 import java.io.IOException;
@@ -471,8 +471,8 @@ import java.nio.file.StandardOpenOption;
 
 public final class StagedTextCopy {
     /**
-     * Ví dụ cho đích tệp mới; nếu đích đã tồn tại thì chính sách
-     * ghi đè/phân quyền cần được quyết định rõ theo file system.
+     * Example for a new file target; if target already exists,
+     * overwrite/permission policy must be decided explicitly per filesystem.
      */
     public static long copyAndPublish(Path source, Path target)
             throws IOException {
@@ -493,8 +493,8 @@ public final class StagedTextCopy {
                 characters = in.transferTo(out);
             }
 
-            // Chỉ chuyển tệp tạm sang đích sau khi transfer
-            // và đóng Writer đều thành công.
+            // Move temp file to destination only after transfer
+            // and Writer close both succeed.
             Files.move(temporary, destination,
                     StandardCopyOption.ATOMIC_MOVE);
             published = true;
@@ -508,95 +508,95 @@ public final class StagedTextCopy {
 }
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Đây là class độc lập có thể biên dịch bằng JDK hiện đại, nhưng chỉ chạy thành công khi đường dẫn, quyền truy cập, charset và file system phù hợp. Không phải một transaction đa hệ thống.
-- `ATOMIC_MOVE` yêu cầu file system/provider hỗ trợ. Nếu không hỗ trợ, `Files.move` ném `AtomicMoveNotSupportedException`. Đoạn code **không tự fallback** sang move thường vì yêu cầu nguyên tử hóa cần được chủ ứng dụng quyết định, không được âm thầm giảm bảo đảm.
-- Theo Javadoc `Files.move`, nếu **tệp đích đã tồn tại** và yêu cầu `ATOMIC_MOVE`, việc thay thế hay báo lỗi có chi tiết **phụ thuộc implementation**. Không dùng đoạn mẫu như một chính sách “chắc chắn không overwrite”; phải giải quyết đích tồn tại và cạnh tranh giữa các writer ở tầng cao hơn.
-- Tệp tạm đặt trong **thư mục đích** để tăng khả năng move cùng file store, nhưng điều đó không bảo đảm mọi hệ thống đều hỗ trợ atomic move.
-- Sau `transferTo` trở về bình thường, `close` vẫn có thể ném `IOException`. Vì lệnh move nằm **sau** `try-with-resources`, trường hợp đóng thất bại không dẫn đến publish.
-- Nếu có yêu cầu xác minh checksum, schema, độ dài byte, nội dung, chữ ký số hoặc durability khi mất điện, phải thêm quy trình thích hợp **trước/sau move**. `long characters` không phải byte checksum hoặc lệnh bảo đảm fsync.
-- Cần xử lý tình huống riêng về symbolic links, đường dẫn đích trùng nguồn, phân quyền, giới hạn dung lượng và file system khi triển khai production.
-- `finally` xóa tệp tạm khi chưa publish; một lỗi cleanup có thể phát sinh thêm `IOException`. Trong hệ thống quan trọng hãy log cả nguyên nhân ban đầu và lỗi cleanup, tránh làm mất thông tin gốc.
+- This is a standalone class compilable on modern JDKs, yet succeeds only when paths, permissions, charset, and filesystem are compatible. It is not a cross-system distributed transaction.
+- `ATOMIC_MOVE` requires filesystem/provider support. If unsupported, `Files.move` throws `AtomicMoveNotSupportedException`. The code **does not silently fall back** to a regular move because atomicity guarantees must be decided by the application owner, not silently downgraded.
+- Per the `Files.move` Javadoc, if the **destination file already exists** and `ATOMIC_MOVE` is requested, whether it replaces or fails has **implementation-dependent** details. Do not treat this snippet as a "guaranteed non-overwriting" policy; resolve existing targets and concurrent writers at a higher layer.
+- The temp file is created in the **destination directory** to increase the chance of moving within the same file store, though that still does not guarantee every system supports atomic moves.
+- After `transferTo` returns normally, `close` can still throw `IOException`. Because the move occurs **after** `try-with-resources`, a close failure prevents publishing.
+- If checksum verification, schema checks, byte length, content validation, or power-loss durability are required, add appropriate steps **before/after the move**. `long characters` is neither a byte checksum nor an fsync guarantee.
+- Handle edge cases for symbolic links, source path equaling destination path, permissions, disk quotas, and filesystems in production deployments.
+- `finally` deletes the temp file when unpublished; a cleanup error can raise an additional `IOException`. In critical systems, log both the original cause and cleanup errors to avoid losing root-cause details.
 
-### 7.3. Với output nhỏ có thể stage trong bộ nhớ
+### 7.3. For small outputs, staging in memory is possible
 
-Nếu dữ liệu chắc chắn nhỏ và chấp nhận chi phí bộ nhớ, có thể `transferTo` sang `StringWriter` (staging) trước, xác minh kết quả hoàn chỉnh rồi mới ghi vào đích thật. Điều này ngăn **lỗi đọc nguồn** làm thay đổi đích trong giai đoạn staging. Nhưng bước ghi cuối từ `StringWriter` sang Writer/tệp thật **vẫn có thể lỗi một phần**; StringWriter không biến đích bên ngoài thành transaction.
+If data is guaranteed small and memory cost is acceptable, you can `transferTo` into a `StringWriter` (staging) first, verify the complete result, and only then write to the real destination. This prevents **source read errors** from modifying the destination during staging. However, the final write from `StringWriter` to the real Writer/file **can still fail partially**; `StringWriter` does not make an external destination transactional.
 
-Không sử dụng `StringWriter` cho đầu vào kích thước không được kiểm soát vì nó lưu toàn bộ dữ liệu trong RAM. Tệp tạm hoặc pipeline có giới hạn dung lượng thường phù hợp hơn cho dữ liệu lớn.
+Do not use `StringWriter` for inputs of uncontrolled size because it holds all data in RAM. Temporary files or size-bounded pipelines are generally better suited for large data.
 
-## 8. Retry sau lỗi: vì sao **gọi lại** thường không an toàn?
+## 8. Retrying After Failure: Why **Re-calling** Is Usually Unsafe
 
-Giả sử Writer đã nhận `"ABC"` của `"ABCDEFG"`, sau đó ném exception. Nếu chỉ gọi lại:
+Suppose a Writer accepted `"ABC"` of `"ABCDEFG"`, then threw an exception. If you merely call again:
 
 ```java
-reader.transferTo(writer); // Không phải cách retry an toàn sau lỗi.
+reader.transferTo(writer); // Not a safe retry method after error.
 ```
 
-thì có thể gặp các tình huống:
+these problems can arise:
 
-- Reader đã tiến xa hơn `ABC`: dữ liệu còn lại khi đọc tiếp **không bắt đầu đúng vị trí** cần ghi.
-- Writer còn giữ `ABC` và lần retry append thêm tiền tố lại: nội dung có thể **bị nhân đôi**.
-- Writer đã bị đóng hoặc ở trạng thái lỗi: thao tác tiếp theo có thể tiếp tục lỗi.
-- Với Writer buffered, một phần ký tự chỉ nằm trong buffer, nên bạn **không biết trạng thái lưu bền vững** của đích.
-- Nếu lỗi bắt nguồn từ kết nối/mạng, phía nhận có thể đã commit một phần hoặc toàn bộ yêu cầu trước khi client nhận được thông báo lỗi.
+- The Reader may have advanced beyond `ABC`: remaining data read afterward **does not start at the right position** to write.
+- The Writer still holds `ABC` and a retry appends again or shifts prefixes: content can be **duplicated**.
+- The Writer may already be closed or in an error state: further operations may continue failing.
+- With buffered Writers, some characters sit only in a buffer, so you **do not know the durable storage state** of the destination.
+- If the error came from a network connection, the recipient may have committed part or all of the request before the client received the failure signal.
 
-**Không thể suy ra retry offset từ `IOException` mặc định.** Javadoc không cung cấp trường “charactersSuccessfullyCommitted” trong exception của `Reader.transferTo`.
+**Retry offsets cannot be inferred from a standard `IOException`.** The Javadoc provides no "charactersSuccessfullyCommitted" field on exceptions from `Reader.transferTo`.
 
-### 8.1. Retry từ đầu với nguồn/đích *mới*
+### 8.1. Retry from the beginning with *fresh* source/destination
 
-Với tệp đầu vào bất biến có thể đọc lại, cách đơn giản hơn là **mở Reader mới từ đầu** và ghi vào **tệp staging mới/trống** cho mỗi lần thử; chỉ publish nếu toàn bộ các bước cần thiết thành công.
+For immutable input files that can be re-read, the simpler way is to **open a new Reader from the start** and write into a **new/empty staging file** for each attempt; publish only if all required steps succeed.
 
-Điều kiện:
-- Nguồn **thật sự có thể tái đọc** và không thay đổi giữa các lần; nếu nguồn là network response/queue, không giả định điều đó.
-- Đích staging của mỗi lần retry phải độc lập; không append vào tệp tạm cũ chưa kiểm chứng.
-- Quá trình publish phải có chính sách rõ về cập nhật/ghi đè và cạnh tranh.
-- Retry nên có giới hạn số lần, backoff phù hợp và phân loại lỗi có thể phục hồi so với lỗi dữ liệu vĩnh viễn.
+Conditions:
+- The source **can truly be re-read** and does not mutate between attempts; for network responses/queues, do not assume this.
+- Each retry's staging destination must be independent; do not append onto an unverified old temp file.
+- Publishing must have explicit policies for updates/overwrites and concurrency.
+- Retries should have a maximum attempt count, appropriate backoff, and classification between recoverable vs. permanent data errors.
 
-Không phải mọi `IOException` đều nên retry. Ví dụ dữ liệu không giải mã được theo charset yêu cầu có thể là lỗi dữ liệu, không phải transient. Lỗi phân quyền hay filesystem đầy cũng đòi hỏi xử lý nguyên nhân thay vì lặp vô hạn.
+Not every `IOException` should be retried. For instance, bytes undecodable under the required charset indicate a data error, not a transient failure. Permission errors or full filesystems require fixing the root cause rather than looping endlessly.
 
-### 8.2. Muốn **resume từ giữa** cần giao thức riêng
+### 8.2. **Resuming from the middle** requires a dedicated protocol
 
-Để tiếp tục từ một checkpoint thay vì chạy lại từ đầu, cần một cơ chế rõ ràng để xác định **đã ghi/được chấp nhận bền vững đến offset nào**. Ví dụ giao thức có sequence number, chunk ID, checksum, acknowledgement và khả năng truncate/seek hợp lệ.
+To resume from a checkpoint rather than restarting from scratch, you need an explicit mechanism to know **up to what offset data has been durably written/accepted**. Examples include sequence numbers, chunk IDs, checksums, acknowledgments, and valid truncate/seek support.
 
-`Reader.transferTo` không phơi ra các mốc checkpoint để bảo đảm resume. Cần thiết kế thêm:
-- Nguồn có thể đọc lại theo offset xác định.
-- Bên nhận xác nhận/commit từng chunk hoặc transaction.
-- Phương pháp nhận biết chunk đã được áp dụng (idempotency/dedup).
-- Mapping giữa offset **ký tự UTF-16** và offset **byte encoding** nếu dùng tệp/stream byte; hai offset không thể mặc định bằng nhau.
-- Cách khôi phục sau crash/restart và cách xử lý ACK thất lạc.
+`Reader.transferTo` exposes no checkpoints to guarantee resumption. You must design additionally:
+- A source re-readable at deterministic offsets.
+- Recipient acknowledgment/commit per chunk or transaction.
+- A way to detect already-applied chunks (idempotency/deduplication).
+- Mapping between **UTF-16 character** offsets and **encoded byte** offsets if working with byte files/streams; those two offsets cannot be assumed equal.
+- Crash/restart recovery and handling lost ACKs.
 
-Nếu không cần resume mà chỉ cần kết quả cuối cùng toàn vẹn, staging + publish theo lần thường đơn giản và ít sai sót hơn.
+If resumption is unnecessary and only an intact final result is needed, per-attempt staging + publish is usually simpler and less error-prone.
 
-### 8.3. Khi Writer là đích DB, HTTP hoặc queue
+### 8.3. When the Writer targets a DB, HTTP, or queue
 
-Một Writer wrapper có thể gửi văn bản ra dịch vụ khác. Lúc `IOException`, phía nhận có thể đã nhận và xử lý một phần; nếu retry, có nguy cơ ghi trùng. Dùng transaction thực sự được backend hỗ trợ, idempotency key, message ID, checksum, acknowledged sequence, hoặc ghi ra đối tượng tạm rồi commit bằng API dịch vụ.
+A Writer wrapper might send text to another service. Upon `IOException`, the recipient may have received and processed part of it; retrying risks duplicate writes. Use real backend-supported transactions, idempotency keys, message IDs, checksums, acknowledged sequences, or write to a temporary object and commit via service API.
 
-Đừng xem `long` được `transferTo` trả về là **xác nhận nghiệp vụ** rằng DB/network đã commit. Nó chỉ xác nhận phần ký tự đi qua quá trình transfer bình thường theo hợp đồng Reader/Writer.
+Do not treat the `long` returned by `transferTo` as a **business confirmation** that a DB/network committed. It only confirms characters passed through a normal transfer per the Reader/Writer contract.
 
-## 9. `flush`, `close`, `PrintWriter` và các bẫy chẩn đoán lỗi
+## 9. `flush`, `close`, `PrintWriter`, and Diagnostic Pitfalls
 
-### 9.1. `transferTo` không flush
+### 9.1. `transferTo` does not flush
 
-Nếu Writer được bọc bằng `BufferedWriter`, dữ liệu có thể nằm trong buffer sau `transferTo`. `flush` sẽ đẩy buffer xuống Writer bên dưới; `close` thường flush rồi giải phóng tài nguyên. Cả hai có thể báo lỗi.
+If a Writer is wrapped in `BufferedWriter`, data may sit in the buffer after `transferTo`. `flush` pushes the buffer to the underlying Writer; `close` normally flushes and releases resources. Both can throw errors.
 
-Thứ tự báo hoàn tất nên là:
+Completion reporting order should be:
 
 ```text
-transferTo thành công
-  -> xử lý flush/close thành công theo hợp đồng của Writer
-  -> xác minh / publish / commit thành công
-  -> mới báo SUCCESS ở cấp nghiệp vụ
+transferTo succeeds
+  -> handle flush/close successfully per Writer contract
+  -> verify / publish / commit succeeds
+  -> only then report SUCCESS at business level
 ```
 
-Đừng in “đã lưu file” chỉ vì `transferTo` trả một số ký tự, trong khi Writer chưa được đóng hoặc quá trình publish chưa hoàn tất.
+Do not log "file saved" merely because `transferTo` returned a character count while the Writer is not yet closed or publishing has not completed.
 
-### 9.2. `PrintWriter` có xử lý lỗi đặc biệt
+### 9.2. `PrintWriter` has special error handling
 
-`java.io.PrintWriter` có API **không ném I/O exceptions từ các phương thức ghi thông thường**, mà ghi nhận trạng thái lỗi để caller kiểm tra bằng `checkError()`. Nếu truyền một `PrintWriter` vào `reader.transferTo(...)`, đừng mặc định mọi lỗi I/O bên dưới đều sẽ làm `transferTo` ném exception.
+`java.io.PrintWriter` has an API that **does not throw I/O exceptions from ordinary write methods**, instead recording an error flag for the caller to inspect via `checkError()`. If passing a `PrintWriter` to `reader.transferTo(...)`, do not assume every underlying I/O error will cause `transferTo` to throw an exception.
 
 ```java
-// Trong một phương thức, printWriter là PrintWriter do caller quản lý:
+// Inside a method, printWriter is a caller-managed PrintWriter:
 long count = reader.transferTo(printWriter);
 if (printWriter.checkError()) {
     throw new java.io.IOException(
@@ -604,92 +604,92 @@ if (printWriter.checkError()) {
 }
 ```
 
-`checkError()` thực hiện kiểm tra trạng thái (bao gồm flush nếu thích hợp). Khi thiết kế pipeline yêu cầu phát hiện lỗi I/O bằng exception, thường nên dùng `BufferedWriter`/`OutputStreamWriter` với chính sách charset và propagation rõ ràng thay vì dựa trên `PrintWriter` mà không kiểm tra lỗi. **Không phải mọi Writer đều truyền lỗi bên dưới theo cùng một cách**.
+`checkError()` checks status (including flushing when appropriate). When designing pipelines requiring I/O error detection via exceptions, prefer `BufferedWriter`/`OutputStreamWriter` with explicit charset and exception propagation rather than relying on `PrintWriter` without checking errors. **Not every Writer propagates underlying errors the same way.**
 
-### 9.3. Exception chính và suppressed exception
+### 9.3. Primary exception and suppressed exceptions
 
-Trong try-with-resources, nếu quá trình transfer ném `IOException`, và việc `close` của một stream cũng lỗi, exception từ `close` thường được gắn vào lỗi chính như suppressed. Tránh dùng một khối `finally` ném exception mới mà bỏ mất nguyên nhân đầu tiên.
+In try-with-resources, if transferring throws `IOException` and closing a stream also fails, the close exception is usually attached to the primary error as suppressed. Avoid using a `finally` block that throws a new exception and masks the first cause.
 
-Khi chẩn đoán, có thể log:
-- Loại và thông điệp exception chính.
-- Danh sách `getSuppressed()`.
-- Metadata không nhạy cảm: loại reader/writer, tên tác vụ, ID của bản chuyển, nguồn/đích logic, trạng thái staging/publish.
-- Số ký tự **đếm được một cách xác nhận** nếu ứng dụng có cơ chế tương ứng; nếu không, ghi **“không rõ”** thay vì con số phỏng đoán.
+When diagnosing, log:
+- Type and message of the primary exception.
+- The `getSuppressed()` list.
+- Non-sensitive metadata: reader/writer types, task name, transfer ID, logical source/destination, staging/publish status.
+- **Confirmed** character count if the application has a mechanism for it; otherwise record **"unknown"** rather than a guessed number.
 
-Không log toàn bộ nội dung đọc/ghi nếu dữ liệu có thể chứa bí mật, thông tin cá nhân hoặc payload lớn.
+Do not log full read/written contents if data may contain secrets, PII, or large payloads.
 
-### 9.4. Có nên bắt mỗi `IOException` trong `transferTo`?
+### 9.4. Should you catch every `IOException` around `transferTo`?
 
-Nên xử lý tại ranh giới phù hợp: helper có trách nhiệm đóng và cleanup, tầng nghiệp vụ quyết định retry/report. Không “nuốt lỗi” ở tầng thấp. Ngoài `IOException` còn có `NullPointerException` khi `out` là null, hoặc lỗi lập trình/dữ liệu khác; đừng dùng `catch (Exception)` rồi báo chung “transfer thành công một phần” vì có thể che bug.
+Handle at the appropriate boundary: helpers handle closing and cleanup, while business layers decide retries/reporting. Do not swallow errors at low levels. Besides `IOException`, there can be `NullPointerException` when `out` is null, or other programming/data errors; do not use `catch (Exception)` and report a generic "transfer partially succeeded" that hides bugs.
 
-`Reader.transferTo` có thể **block vô hạn** tùy Reader/Writer. Nếu đọc/ghi mạng, timeout và cancellation phải được cấu hình ở các thành phần thích hợp và kiểm tra theo hợp đồng của chúng; chỉ interrupt thread không bảo đảm trạng thái khôi phục nhất quán.
+`Reader.transferTo` can **block indefinitely** depending on Reader/Writer. For network reading/writing, configure timeouts and cancellation on the appropriate components and test per their contract; merely interrupting a thread does not guarantee a consistent recovery state.
 
-## 10. Kiểm thử lỗi một phần bằng fault injection
+## 10. Testing Partial Failures with Fault Injection
 
-Không cần làm hỏng tệp thật để xác nhận mã có xử lý partial transfer. Dùng **test doubles** như `FailAfterContentReader` và `CappedWriter` trong lab để tạo lỗi tại các mốc xác định.
+You do not need to corrupt real files to verify your code handles partial transfers. Use **test doubles** like `FailAfterContentReader` and `CappedWriter` from the lab to inject errors at deterministic points.
 
-### 10.1. Ma trận ca kiểm thử đề xuất
+### 10.1. Recommended test case matrix
 
-| Ca | Thiết lập | Điều cần xác nhận |
+| Case | Setup | What to assert |
 | --- | --- | --- |
-| Tệp/chuỗi rỗng | Reader trống, Writer bình thường | Trả `0`, không phát sinh ký tự ngoài dự kiến |
-| Chuyển thành công | Reader `"HELLO"`, Writer bình thường | Trả `5` và đích có nội dung `HELLO` |
-| Lỗi đọc ngay lần đầu | Reader ném `IOException` trước dữ liệu | Handler báo thất bại, không giả định success |
-| Lỗi đọc sau tiền tố | Reader trả `ABCDE`, rồi ném | Writer có thể đã nhận `ABCDE`; hàm vẫn ném |
-| Lỗi ghi ở giữa buffer | Writer ghi tối đa 3 ký tự rồi ném | Writer có tiền tố `HEL`; không có `long` trả về |
-| Lỗi trong `close` sau transfer thành công | Writer giả lập ném khi close | Toàn pipeline phải xem là thất bại ở bước hoàn tất |
-| `Writer` có buffer | Flush trễ | Không khẳng định dữ liệu đã lưu trước flush/close |
-| Đầu vào có ký tự ngoài BMP | Chuỗi `A💡B` | Trả 4 Java `char`, không phải 3 Unicode code points |
-| Reader/Writer bên ngoài quản lý | Helper không sở hữu stream | Không tự đóng trong quá trình gọi; caller vẫn phải xử lý |
-| Retry sau lỗi | Reader/Writer lỗi; mở mới từ đầu | Không append vào kết quả cũ chưa xác minh |
-| `PrintWriter` nuốt lỗi | Writer bên dưới ném `IOException` | `checkError()` hoặc policy phát hiện lỗi ngoài giá trị `long` |
-| Tệp staging | Lỗi khi đọc/ghi/đóng trước publish | Không publish tệp tạm chưa hoàn chỉnh |
+| Empty file/string | Empty Reader, normal Writer | Returns `0`, no unexpected characters produced |
+| Successful transfer | Reader `"HELLO"`, normal Writer | Returns `5` and destination contains `HELLO` |
+| Read failure on first read | Reader throws `IOException` before any data | Handler reports failure, does not assume success |
+| Read failure after prefix | Reader returns `ABCDE`, then throws | Writer may have received `ABCDE`; method still throws |
+| Write failure mid-buffer | Writer accepts up to 3 chars then throws | Writer holds `HEL` prefix; no `long` returned |
+| Failure in `close` after successful transfer | Mock Writer throws on close | Entire pipeline must treat completion step as failed |
+| Buffered `Writer` | Delayed flush | Do not assert data persisted before flush/close |
+| Input with non-BMP characters | String `A💡B` | Returns 4 Java `char`s, not 3 Unicode code points |
+| Externally managed Reader/Writer | Helper does not own streams | Not closed during call; caller must still handle |
+| Retry after error | Failing Reader/Writer; reopen fresh from start | Does not append onto unverified old result |
+| `PrintWriter` swallowing errors | Underlying writer throws `IOException` | `checkError()` or error policy detects failure beyond `long` |
+| Staging file | Failure during read/write/close before publish | Incomplete temp file is never published |
 
-### 10.2. Những assertion nên có
+### 10.2. Assertions to include
 
-- `assertThrows(IOException.class, ... )` cho loại lỗi đã chèn; không khóa message của lỗi hệ thống thật.
-- Với mock lưu ký tự, sau khi lỗi hãy kiểm tra **đích có thể đã bị thay đổi**, không chỉ exception được ném.
-- Với workflow staging, kiểm tra **đích chính thức** không bị thay thế khi lỗi transfer/close trước publish; kiểm tra tệp tạm được xử lý đúng chính sách.
-- Khi success, kiểm tra `count` và **nội dung kết quả**; không chỉ count.
-- Nếu dùng một Reader/Writer cụ thể có hợp đồng vị trí riêng, có thể kiểm thử nó riêng; không suy từ kết quả ấy thành bảo đảm chung của mọi `Reader.transferTo`.
-- Không sử dụng tệp cấu hình production làm fixture. Chạy trong thư mục test/temporary do test sở hữu và cleanup sau đó.
+- `assertThrows(IOException.class, ... )` for the injected error type; do not hardcode real OS error messages.
+- With a mock capturing characters, check after failure that **destination may already have changed**, not just that an exception was thrown.
+- With staging workflows, verify the **official destination** was untouched when transfer/close fails prior to publish; verify temp file handling follows policy.
+- On success, verify both `count` and **output content**; not just count.
+- If using a specific Reader/Writer with its own positioning contract, test it separately; do not generalize its behavior into a guarantee for all `Reader.transferTo`.
+- Never use production config files as test fixtures. Run in test/temporary directories owned by the test and clean up afterward.
 
-### 10.3. Có cần tự viết vòng lặp `read/write` thay cho `transferTo`?
+### 10.3. Should you hand-write a `read/write` loop instead of `transferTo`?
 
-`Reader.transferTo` tiện lợi khi yêu cầu “chuyển mọi ký tự còn lại” và không cần can thiệp từng chunk. Với nhu cầu:
-- áp dụng giới hạn kích thước từng chunk,
-- kiểm tra/biến đổi dữ liệu theo dòng,
-- phát hiện checksum,
-- ghi checkpoint và nhận ACK theo giao thức,
-- kiểm soát cancellation/timeout theo cơ chế của tầng I/O,
-- hoặc triển khai retry/resume có xác nhận,
+`Reader.transferTo` is convenient when the requirement is "transfer all remaining characters" with no per-chunk intervention. When you need to:
+- enforce chunk-size limits,
+- inspect/transform data line by line,
+- compute checksums incrementally,
+- record checkpoints and receive protocol ACKs,
+- control cancellation/timeouts via I/O-layer mechanisms,
+- or implement acknowledged retry/resume,
 
-một vòng lặp thủ công hoặc một API thích hợp khác có thể hợp lý hơn.
+a manual loop or another appropriate API may make more sense.
 
-Tuy nhiên **vòng lặp thủ công không tự biến việc ghi thành atomic**. Một lần `writer.write(chars,off,len)` vẫn có thể nhận một phần rồi báo lỗi; bộ đếm “đã ghi” chỉ đáng tin khi chính giao thức/Writer xác nhận rõ phạm vi đã commit.
+However, **a manual loop does not automatically make writes atomic**. A single `writer.write(chars,off,len)` call can still accept a slice and fail; a "written" counter is trustworthy only when the protocol/Writer itself explicitly confirms what was committed.
 
-## 11. Những lỗi thường gặp và cách sửa
+## 11. Common Mistakes and How to Fix Them
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Remedy |
 | --- | --- | --- |
-| Catch `IOException` rồi ghi “0 ký tự đã chuyển” | Đích có thể đã chứa một phần | Ghi trạng thái **UNKNOWN/PARTIAL POSSIBLE**, không bịa số |
-| Giả định lỗi xảy ra trước khi Writer được gọi | Có thể đã có vài lần `write` thành công | Cleanup/đánh dấu kết quả staging chưa hoàn thành |
-| Gọi lại `transferTo` trên cùng Reader và Writer sau lỗi | Bỏ sót hoặc ghi trùng nội dung | Mở nguồn mới và đích staging mới; retry theo chính sách |
-| Dựa vào `reader.ready()` để xác nhận kết thúc | `ready` không phải phép thử EOF hay sự toàn vẹn dữ liệu | Dựa trên quá trình đọc đến EOF thành công và protocol/checksum phù hợp |
-| Dùng giá trị `long` làm số byte UTF-8 | Đếm sai với ký tự nhiều byte/UTF-16 surrogate | Đếm byte ở tầng encoder/output stream nếu nghiệp vụ cần |
-| Ghi thẳng `newBufferedWriter` lên tệp quan trọng | Có thể truncate/partial file khi lỗi | Stage tệp tạm, đóng/xác minh rồi publish |
-| Báo success trước `close` | `close`/flush có thể gặp lỗi | Chỉ công bố sau các bước hoàn tất cần thiết |
-| Chỉ đóng Reader khi lỗi | Writer cũng có thể ở trạng thái bất nhất | Cố gắng đóng kịp thời cả hai theo ownership |
-| Tin `PrintWriter` luôn ném `IOException` | Nó có thể ghi nhận lỗi nội bộ | Kiểm tra `checkError()` hoặc dùng Writer truyền lỗi trực tiếp |
-| Ghi retry vào Writer đang có tiền tố một phần | Duplicate payload hoặc sai offset | Reset staging từ đầu hoặc giao thức resume có ACK |
-| Tin source EOF khi `IOException` | Reader có thể chưa EOF hoặc đọc trước | Đánh dấu vị trí chưa tin cậy; không dùng stream lỗi |
-| Gộp lỗi transfer với lỗi close thành một chuỗi | Mất dấu vết nguyên nhân | Log exception chính và `getSuppressed()` |
-| Tin `ATOMIC_MOVE` có sẵn trên mọi filesystem | Có thể ném `AtomicMoveNotSupportedException` | Kiểm tra khả năng hỗ trợ; chọn policy fallback có chủ đích |
-| Tin `Reader.transferTo` tự rollback network/database | Đích ngoài có thể đã commit một phần | Transaction/idempotency/ACK theo hệ thống đích |
+| Catch `IOException` and log "0 chars transferred" | Destination may already hold partial content | Log **UNKNOWN/PARTIAL POSSIBLE**, never fabricate numbers |
+| Assume failure occurred before Writer was invoked | Several successful `write`s may have occurred | Clean up/mark staging result incomplete |
+| Call `transferTo` again on same Reader and Writer after error | Skipped or duplicated content | Open fresh source and fresh staging target; retry per policy |
+| Rely on `reader.ready()` to confirm completion | `ready` is neither an EOF test nor data integrity check | Rely on reading successfully to EOF and proper protocol/checksums |
+| Use `long` value as UTF-8 byte count | Wrong count for multi-byte/UTF-16 surrogate characters | Count bytes at encoder/output stream layer if business logic needs it |
+| Write directly with `newBufferedWriter` to critical file | Can truncate/leave partial file on error | Stage temp file, close/verify, then publish |
+| Report success before `close` | `close`/flush may throw | Publish only after all required completion steps |
+| Close only Reader on error | Writer may also be in an inconsistent state | Promptly close both according to ownership |
+| Trust `PrintWriter` always throws `IOException` | It can record errors internally instead | Check `checkError()` or use a Writer propagating errors directly |
+| Retry-write into a Writer holding a partial prefix | Duplicate payload or wrong offset | Reset staging from scratch or use ACK-based resume protocol |
+| Assume source is at EOF on `IOException` | Reader may not be at EOF or read ahead | Mark position unreliable; do not reuse failed streams |
+| Flatten transfer error and close error into one string | Loses root-cause trail | Log primary exception and `getSuppressed()` |
+| Assume `ATOMIC_MOVE` exists on every filesystem | Can throw `AtomicMoveNotSupportedException` | Verify support; choose fallback policy intentionally |
+| Assume `Reader.transferTo` rolls back network/database | Remote destination may have partially committed | Use transaction/idempotency/ACK per target system |
 
-## 12. Bài tập vận dụng (có đáp án)
+## 12. Applied Exercises (with Answers)
 
-### Bài 1 — Kết quả trả về khi thành công
+### Exercise 1 — Return value on success
 
 ```java
 var reader = new java.io.StringReader("abc");
@@ -697,105 +697,104 @@ var writer = new java.io.StringWriter();
 long n = reader.transferTo(writer);
 ```
 
-**Đáp án:** `n == 3`; `writer.toString().equals("abc")`. Reader đã tới EOF khi phương thức trả về bình thường. `transferTo` không tự close cả hai stream; caller cần quản lý tài nguyên.
+**Answer:** `n == 3`; `writer.toString().equals("abc")`. The Reader is at EOF when the method returns normally. `transferTo` does not auto-close either stream; the caller must manage resources.
 
-### Bài 2 — Lỗi sau khi ghi tiền tố
+### Exercise 2 — Error after writing a prefix
 
-Một custom Reader trả `"OK"`, sau đó ném `IOException` ở lần `read` tiếp theo. Đích có thể chứa gì?
+A custom Reader returns `"OK"`, then throws `IOException` on the next `read`. What might the destination contain?
 
-**Đáp án:** Có thể đã có `"OK"`. `transferTo` ném lỗi nên không trả kết quả `long`. Không được coi Writer chắc chắn trống hoặc đã rollback. Tại bước xử lý lỗi, kết quả chưa hoàn tất và không được công bố như một bản dữ liệu đầy đủ.
+**Answer:** It may already contain `"OK"`. `transferTo` throws an error and returns no `long` result. Do not assume the Writer is empty or rolled back. In error handling, the result is incomplete and must not be published as complete data.
 
-### Bài 3 — Writer nhận một phần char array
+### Exercise 3 — Writer accepted part of a char array
 
-Writer nhận ba ký tự đầu của `"HELLO!"`, sau đó ném `IOException`. Có thể retry từ ký tự thứ tư bằng cách tiếp tục cùng Reader không?
+A Writer accepts the first three characters of `"HELLO!"`, then throws `IOException`. Can you retry from the fourth character by continuing with the same Reader?
 
-**Đáp án:** Không an toàn theo hợp đồng chung. Reader có thể đã tiêu thụ cả buffer `"HELLO!"` trước khi Writer báo lỗi. Nếu cần retry, hãy dùng nguồn có thể tái đọc và một đích staging mới hoặc một giao thức resume có xác nhận offset.
+**Answer:** Not safe under the general contract. The Reader may have already consumed the entire `"HELLO!"` buffer before the Writer failed. To retry, use a re-readable source and a fresh staging destination or an offset-acknowledged resume protocol.
 
-### Bài 4 — Đếm đơn vị ký tự
+### Exercise 4 — Counting character units
 
-`"A💡B"` có bao nhiêu đơn vị `char` được chuyển từ `StringReader` qua `transferTo` khi không có lỗi?
+How many `char` units are transferred for `"A💡B"` from `StringReader` via `transferTo` without error?
 
-**Đáp án:** `4`. Đây là số UTF-16 code units (A=1, biểu tượng=2, B=1), không phải số code points hay byte UTF-8. `String.codePointCount(...)` và `getBytes(UTF_8).length` có ý nghĩa khác.
+**Answer:** `4`. That is the UTF-16 code unit count (A=1, icon=2, B=1), not Unicode code points or UTF-8 bytes. `String.codePointCount(...)` and `getBytes(UTF_8).length` have different meanings.
 
-### Bài 5 — Bẫy `try-with-resources`
+### Exercise 5 — `try-with-resources` trap
 
-Mã gọi `reader.transferTo(writer)` thành công, nhưng `writer.close()` tiếp tục ném `IOException`. Đã được phép báo “ghi tệp thành công” chưa?
+Code calls `reader.transferTo(writer)` and it succeeds, yet `writer.close()` throws `IOException`. Is it permissible to report "file written successfully"?
 
-**Đáp án:** Chưa. `try-with-resources` có thể truyền lỗi từ close. Phải phân biệt hoàn tất copy ký tự với hoàn tất ghi/publish dữ liệu. Nếu sử dụng staging, chưa move tệp tạm khi close thất bại.
+**Answer:** Not yet. `try-with-resources` can propagate the close error. Distinguish completing character transfer from completing writing/publishing data. When staging, do not move the temp file if closing failed.
 
-### Bài 6 — Bản ghi partial trong tệp đích
+### Exercise 6 — Partial write in destination file
 
-Ứng dụng mở tệp hiện có bằng `Files.newBufferedWriter(path, UTF_8)` rồi thực hiện `transferTo`, sau đó lỗi. Có giữ nguyên nội dung trước đó được không?
+An app opens an existing file with `Files.newBufferedWriter(path, UTF_8)`, executes `transferTo`, and fails. Can the prior content be preserved?
 
-**Đáp án:** Không. Tùy open options, tệp có thể bị truncate lúc mở, và dữ liệu mới có thể đã ghi một phần. Nếu yêu cầu giữ bản cũ tới lúc bản mới hoàn chỉnh, cần staging + publish hoặc giao dịch được file system/hệ thống hỗ trợ.
+**Answer:** No. Depending on open options, the file can be truncated upon opening, and new data may be partially written. If preserving the old version until the new version is complete is required, use staging + publish or filesystem/system-supported transactions.
 
-### Bài 7 — Có nên chuyển sang vòng lặp thủ công?
+### Exercise 7 — Should you switch to a manual loop?
 
-Bạn thay `transferTo` bằng vòng lặp: gọi `read`, sau đó `writer.write` và chỉ tăng biến đếm sau khi write trả về. Điều đó đã bảo đảm biết mọi ký tự ghi thành công trong ca lỗi chưa?
+You replace `transferTo` with a loop: call `read`, then `writer.write`, and increment the counter only after `write` returns. Does that guarantee knowing every character written successfully in failure cases?
 
-**Đáp án:** Chưa. Nếu `writer.write` ghi một phần rồi ném, biến đếm chưa được tăng nhưng đích đã thay đổi. Cần cơ chế writer/protocol xác nhận phạm vi commit hoặc công bố theo staging; vòng lặp chỉ cung cấp điểm can thiệp chi tiết hơn.
+**Answer:** Not yet. If `writer.write` writes partially and throws, the counter did not increment yet the destination already changed. You need a writer/protocol mechanism confirming commit scope or staged publishing; a loop merely gives finer intervention points.
 
-### Bài 8 — `PrintWriter` và phát hiện I/O error
+### Exercise 8 — `PrintWriter` and detecting I/O errors
 
-Vì sao `reader.transferTo(printWriter)` có thể trở về bình thường dù writer bên dưới gặp lỗi?
+Why might `reader.transferTo(printWriter)` return normally even when the underlying writer hits an error?
 
-**Đáp án:** `PrintWriter` có thể **ghi nhận trạng thái lỗi thay vì ném IOException** từ các phương thức ghi thông thường. Caller cần kiểm tra `printWriter.checkError()`, hoặc chọn Writer truyền lỗi theo exception khi muốn dùng `try/catch(IOException)` làm cơ chế phát hiện chính.
+**Answer:** `PrintWriter` can **record an error flag instead of throwing IOException** from normal write methods. The caller needs to check `printWriter.checkError()`, or pick a Writer that propagates errors via exceptions if using `try/catch(IOException)` as the main detection mechanism.
 
-### Bài 9 — Xử lý lỗi đọc sau khi gửi tới dịch vụ
+### Exercise 9 — Handling read failure after sending to a service
 
-Một Writer gửi nội dung tới một dịch vụ từ xa. Khi client nhận `IOException`, có nên gửi lại toàn bộ ngay mà không có ID?
+A Writer sends content to a remote service. When the client gets `IOException`, should it immediately resend everything without an ID?
 
-**Đáp án:** Chưa chắc. Dịch vụ có thể đã nhận/commit một phần hoặc toàn bộ nhưng client không nhận được xác nhận. Phải dùng idempotency key, transaction/commit protocol hoặc xác nhận theo chunk phù hợp. `transferTo` không cung cấp bảo đảm đúng-một-lần.
+**Answer:** Not necessarily. The service may have received/committed part or all while the client missed the acknowledgment. Use an idempotency key, transaction/commit protocol, or chunk acknowledgment as appropriate. `transferTo` provides no exactly-once guarantee.
 
-### Bài 10 — `Reader.transferTo` có đóng tài nguyên không?
+### Exercise 10 — Does `Reader.transferTo` close resources?
 
-Vì sao lab có thể `writer.write('!')` sau khi `transferTo` hoàn tất?
+Why can the lab call `writer.write('!')` after `transferTo` finishes?
 
-**Đáp án:** `transferTo` không tự đóng Reader hay Writer; Writer vẫn mở trong lab. Chủ sở hữu vẫn phải đóng tài nguyên. Nếu có lỗi, Javadoc đặc biệt khuyến nghị đóng kịp thời cả hai stream vì trạng thái có thể không nhất quán.
+**Answer:** `transferTo` does not close Reader or Writer; the Writer stays open in the lab. The owner must still close resources. On error, the Javadoc especially recommends closing both streams promptly because state may be inconsistent.
 
-### Bài 11 — Đích atomic nhưng file system không hỗ trợ
+### Exercise 11 — Atomic target, yet filesystem lacks support
 
-Một pipeline chỉ cho phép publish nếu việc rename tệp tạm là atomic. `Files.move(temp, dest, ATOMIC_MOVE)` ném `AtomicMoveNotSupportedException`. Nên tự đổi sang move thường không?
+A pipeline allows publishing only if renaming the temp file is atomic. `Files.move(temp, dest, ATOMIC_MOVE)` throws `AtomicMoveNotSupportedException`. Should it silently fall back to a normal move?
 
-**Đáp án:** Không nếu yêu cầu nghiệp vụ bắt buộc tính atomic. Hãy coi publish thất bại, cleanup/giữ staging theo chính sách, báo lỗi vận hành. Chỉ dùng fallback không atomic khi hợp đồng đã cho phép và đánh giá được rủi ro. Nếu dest đã tồn tại, cần thêm policy xử lý phụ thuộc file system.
+**Answer:** No if business requirements strictly mandate atomicity. Treat publishing as failed, clean up/keep staging per policy, and alert operations. Only use a non-atomic fallback if the contract allows it and risks were evaluated. If `dest` already exists, an additional filesystem-dependent handling policy is needed.
 
-### Bài 12 — Viết test assertion đúng trọng tâm
+### Exercise 12 — Writing focused test assertions
 
-Một test chỉ `assertThrows(IOException.class, () -> reader.transferTo(writer))` đã đủ để xác nhận “không bị chuyển một phần” chưa?
+Is a test that only does `assertThrows(IOException.class, () -> reader.transferTo(writer))` enough to verify "no partial transfer occurred"?
 
-**Đáp án:** Không. Nó chỉ xác nhận exception. Cần test kiểm tra trạng thái Writer đích sau lỗi, và nếu yêu cầu atomic publish thì kiểm tra **đích chính thức** chưa bị thay đổi trước khi publish. Test đầu vào sau lỗi cũng không nên mặc định Reader có thể tiếp tục từ một offset xác định.
+**Answer:** No. It only verifies the exception. Tests must inspect the destination Writer's state after failure, and if atomic publishing is required, verify the **official destination** remained unchanged before publish. Post-failure input tests should also not assume the Reader can continue from a fixed offset.
 
-## 13. Checklist code review cho chuyển văn bản
+## 13. Code Review Checklist for Text Transfers
 
-- [ ] Dùng `Reader.transferTo` khi thực sự cần chuyển toàn bộ ký tự còn lại từ Reader tới Writer.
-- [ ] Ghi rõ `Charset` nếu Reader/Writer chuyển đổi qua byte streams.
-- [ ] Phân biệt số `char` trả về với byte, Unicode code points và số đơn vị nghiệp vụ.
-- [ ] Không xử lý `IOException` như “chưa ghi gì”; coi partial transfer là khả năng có thật.
-- [ ] Không lấy `long transferred` từ lời gọi thất bại; không bịa số “đã ghi” từ exception.
-- [ ] Không retry ngay trên cùng Reader/Writer không được bảo đảm trạng thái sau lỗi.
-- [ ] Xác định **ai sở hữu tài nguyên** và trách nhiệm close khi thành công/lỗi.
-- [ ] Tính đến lỗi `flush/close` sau khi `transferTo` đã hoàn tất.
-- [ ] Phân biệt Reader fail, Writer fail, lỗi mã hóa và lỗi publish trong log/metrics.
-- [ ] Đích quan trọng được ghi theo staging hoặc transaction thực sự, không cập nhật trực tiếp rồi kỳ vọng rollback.
-- [ ] Nếu cần resume, có checkpoint, byte/char mapping, ACK/idempotency rõ ràng.
-- [ ] Khi dùng `PrintWriter`, kiểm tra `checkError()`.
-- [ ] Không phụ thuộc thông điệp exception hoặc vị trí stream sau lỗi.
-- [ ] Với file system, chỉ yêu cầu `ATOMIC_MOVE` khi đã xác định policy nếu không hỗ trợ hoặc đích đã tồn tại.
-- [ ] Có fault-injection tests cho lỗi ở đầu/giữa/cuối, lỗi khi close và cleanup staging.
-- [ ] Chạy `PartialTransferLab.java`, đối chiếu đúng **11 dòng stdout**.
+- [ ] Use `Reader.transferTo` when truly needing to transfer all remaining characters from Reader to Writer.
+- [ ] Explicitly state `Charset` whenever Reader/Writer convert across byte streams.
+- [ ] Distinguish returned `char` count from bytes, Unicode code points, and business unit counts.
+- [ ] Do not treat `IOException` as "nothing written"; treat partial transfer as a real possibility.
+- [ ] Do not obtain `long transferred` from a failed call; never fabricate a "written" count from an exception.
+- [ ] Do not immediately retry on the same Reader/Writer whose post-error state is unguaranteed.
+- [ ] Identify **who owns resources** and closing responsibility on both success and failure.
+- [ ] Account for `flush/close` failures after `transferTo` itself has completed.
+- [ ] Distinguish Reader failures, Writer failures, encoding errors, and publish errors in logs/metrics.
+- [ ] Important destinations are written via staging or real transactions, not updated in place expecting rollback.
+- [ ] If resumption is needed, have clear checkpoints, byte/char mapping, and ACK/idempotency.
+- [ ] When using `PrintWriter`, check `checkError()`.
+- [ ] Do not depend on exception messages or post-error stream positions.
+- [ ] With filesystems, require `ATOMIC_MOVE` only after defining policies for unsupported filesystems or existing destinations.
+- [ ] Include fault-injection tests for failures at start/middle/end, failures during close, and staging cleanup.
+- [ ] Run `PartialTransferLab.java` and verify all **11 stdout lines**.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**`Reader.transferTo(Writer)` là thao tác chuyển dòng ký tự, không phải transaction.** Nếu xảy ra `IOException` khi đọc hoặc ghi, một số ký tự có thể đã đi qua Writer; Reader/Writer có thể không còn ở trạng thái nhất quán và phương thức không trả số ký tự đáng tin của lần chuyển thất bại. `transferTo` cũng không tự flush hoặc close. Vì vậy hãy xem kết quả là **chưa hoàn thành**, đóng/cleanup tài nguyên theo ownership và chỉ công bố sau khi toàn bộ quy trình ghi, đóng, kiểm tra và commit thích hợp đã thành công.
+**`Reader.transferTo(Writer)` is a character-stream transfer operation, not a transaction.** If `IOException` occurs during reading or writing, some characters may have passed to the Writer; Reader/Writer may no longer be in a consistent state, and the method returns no reliable character count for the failed attempt. `transferTo` also does not auto-flush or close. Therefore treat the result as **incomplete**, close/clean up resources per ownership, and publish only after the entire write, close, verification, and commit workflow succeeds.
 
-Khi thao tác được thiết kế đúng, có thể dùng `transferTo` thuận tiện cho việc chuyển văn bản trên các JDK hiện đại, đồng thời kiểm soát riêng failure semantics, retry và tính toàn vẹn của dữ liệu.
+When designed properly, `transferTo` can be used conveniently for text transfer on modern JDKs while separately controlling failure semantics, retries, and data integrity.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 25 — Reader.transferTo(Writer)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): mô tả rõ partial transfer, `IOException`, số ký tự trả về, không close, khuyến nghị đóng cả hai stream sau lỗi. **Since: 10**.
-- [Oracle Java SE 25 — Writer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Writer.html): `write`, `flush`, `close` và ngoại lệ I/O.
-- [Oracle Java SE 25 — BufferedWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedWriter.html): buffering, `flush` và `close` có thể phát sinh `IOException`.
-- [Oracle Java SE 25 — Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `newBufferedReader`, `newBufferedWriter`, `move` và `ATOMIC_MOVE`.
-- [Oracle Java SE 25 — StandardCopyOption](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardCopyOption.html): ý nghĩa của `ATOMIC_MOVE`.
-- [Oracle Java SE 25 — PrintWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html): xử lý I/O error và `checkError()`.
-- [Oracle Java SE 25 — Throwable.getSuppressed()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Throwable.html#getSuppressed()): truy vết ngoại lệ thứ cấp trong try-with-resources.
+- [Oracle Java SE 25 — Reader.transferTo(Writer)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): clearly describes partial transfer, `IOException`, returned character count, no close, and recommendation to close both streams after error. **Since: 10**.
+- [Oracle Java SE 25 — Writer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Writer.html): `write`, `flush`, `close`, and I/O exceptions.
+- [Oracle Java SE 25 — BufferedWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedWriter.html): buffering, `flush`, and `close` potentially throwing `IOException`.
+- [Oracle Java SE 25 — Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `newBufferedReader`, `newBufferedWriter`, `move`, and `ATOMIC_MOVE`.
+- [Oracle Java SE 25 — StandardCopyOption](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/StandardCopyOption.html): meaning of `ATOMIC_MOVE`.
+- [Oracle Java SE 25 — PrintWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html): I/O error handling and `checkError()`.

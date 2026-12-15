@@ -1,49 +1,49 @@
-# Kiểm tra thẻ xác thực và xử lý dữ liệu bị sửa trong Java
+# Verifying Authentication Tags and Handling Tampered Data in Java
 
-Khi ứng dụng nhận ciphertext, message hoặc token từ mạng, database hay file, nó phải xác định **dữ liệu có còn nguyên vẹn và có được tạo bởi một bên nắm giữ khóa hợp lệ hay không** trước khi tin hoặc xử lý nội dung. Java có các API chuẩn cho việc này: **AEAD** qua `Cipher` (ví dụ `AES/GCM/NoPadding`), **HMAC** qua `Mac` và **chữ ký số** qua `Signature`.
+When an application receives ciphertext, messages, or tokens from a network, database, or file, it must verify **whether the data is intact and was produced by a party holding a valid key** before trusting or processing its contents. Java provides standard APIs for this: **AEAD** via `Cipher` (for example, `AES/GCM/NoPadding`), **HMAC** via `Mac`, and **digital signatures** via `Signature`.
 
-Một **authentication tag** là giá trị mật mã dùng để phát hiện thay đổi đối với ciphertext và/hoặc dữ liệu liên quan. Khi tag không hợp lệ, ứng dụng phải **từ chối dữ liệu và không thực hiện side effect dựa trên plaintext đó**. Cần phân biệt tag mật mã này với bearer token hay mã xác thực đăng nhập ở tầng nghiệp vụ.
+An **authentication tag** is a cryptographic value used to detect modifications to ciphertext and/or associated data. When a tag is invalid, the application must **reject the data and perform no side effects based on that plaintext**. Distinguish this cryptographic tag from a bearer token or login authentication code at the business layer.
 
-Bài thuộc chủ đề **Mật mã ứng dụng**, tập trung vào kiến thức còn được hỗ trợ: AES-GCM, AAD, `AEADBadTagException`, HMAC-SHA-256, so sánh an toàn bằng `MessageDigest.isEqual`, chữ ký Ed25519 trong JDK mới, nonce/IV, chống replay, quản lý khóa và format envelope. Các API nền tảng AES-GCM, `Mac`, `MessageDigest` và `Signature` có từ Java 8 hoặc sớm hơn; **Ed25519 có trong JDK từ Java 15**. Sáu chương trình Java 17+ độc lập đã được biên dịch và chạy kiểm tra trên JDK 24.
+This lesson belongs to **Application Cryptography**, focusing on currently supported knowledge: AES-GCM, AAD, `AEADBadTagException`, HMAC-SHA-256, constant-time comparison with `MessageDigest.isEqual`, Ed25519 signatures in modern JDKs, nonces/IVs, replay protection, key management, and envelope formats. The foundational APIs—AES-GCM, `Mac`, `MessageDigest`, and `Signature`—have been available since Java 8 or earlier; **Ed25519 has been built into the JDK since Java 15**. Six standalone Java 17+ programs were compiled and tested on JDK 24.
 
-> **Nguyên tắc:** chỉ sử dụng plaintext sau khi thuật toán xác thực hoàn tất thành công.
+> **Principle:** use plaintext only after the authentication algorithm completes successfully.
 
-## 1. Toàn vẹn, xác thực và bí mật
+## 1. Integrity, Authenticity, and Confidentiality
 
-| Thuộc tính | Câu hỏi | Cơ chế thường dùng |
+| Property | Question | Common Mechanism |
 | --- | --- | --- |
-| Confidentiality | Người không có quyền có đọc được nội dung không? | Mã hóa bằng khóa |
-| Integrity | Nội dung có bị thay đổi không? | MAC, AEAD, chữ ký số |
-| Authenticity | Dữ liệu có được tạo bởi bên sở hữu khóa hợp lệ không? | HMAC với shared key, chữ ký với private key |
+| Confidentiality | Can an unauthorized party read the content? | Keyed encryption |
+| Integrity | Has the content been modified? | MAC, AEAD, digital signature |
+| Authenticity | Was the data produced by a party holding a valid key? | HMAC with shared key, signature with private key |
 
-**AES-GCM** vừa mã hóa plaintext vừa xác thực ciphertext và AAD. **HMAC** xác thực dữ liệu nhưng không mã hóa nó. **Chữ ký số** cho phép kiểm tra bằng public key rằng dữ liệu được ký bởi private key tương ứng; chữ ký không che giấu nội dung.
+**AES-GCM** both encrypts plaintext and authenticates ciphertext and AAD. **HMAC** authenticates data without encrypting it. **Digital signatures** allow verifying with a public key that data was signed by the corresponding private key; signatures do not hide content.
 
-Một hàm hash không khóa như SHA-256 chỉ tạo fingerprint. Nếu attacker sửa message rồi tự tính lại SHA-256, hash mới vẫn khớp message đã sửa. Vì vậy **hash đơn thuần không phải message authentication code**. CRC/checksum hữu ích để phát hiện lỗi ngẫu nhiên, nhưng không chống người chủ động sửa dữ liệu vì họ có thể tính lại checksum.
+An unkeyed hash function such as SHA-256 only produces a fingerprint. If an attacker modifies a message and recomputes SHA-256, the new hash still matches the modified message. Therefore, **a plain hash is not a message authentication code**. CRC/checksums are useful for detecting accidental errors, but do not stop an active attacker who can recompute the checksum.
 
-## 2. Chọn AEAD, HMAC hay chữ ký số?
+## 2. Choosing AEAD, HMAC, or Digital Signatures?
 
-| Cơ chế | Java API | Xác thực gì? | Mã hóa nội dung? |
+| Mechanism | Java API | What Does It Authenticate? | Encrypts Content? |
 | --- | --- | --- | --- |
-| AEAD (AES-GCM) | `Cipher` + `GCMParameterSpec` | Ciphertext, tag, nonce/IV và AAD | Có |
-| HMAC | `Mac.getInstance("HmacSHA256")` | Message và tag bằng secret chia sẻ | Không |
-| Chữ ký số | `Signature` | Message và signature bằng cặp private/public key | Không |
+| AEAD (AES-GCM) | `Cipher` + `GCMParameterSpec` | Ciphertext, tag, nonce/IV, and AAD | Yes |
+| HMAC | `Mac.getInstance("HmacSHA256")` | Message and tag with a shared secret | No |
+| Digital signature | `Signature` | Message and signature with a private/public key pair | No |
 
-- Hai bên cùng sở hữu secret, cần cả bí mật lẫn toàn vẹn: chọn **AEAD**.
-- Nội dung được phép đọc nhưng cần phát hiện sửa đổi: chọn **HMAC**.
-- Một bên ký, nhiều bên xác minh bằng public key: chọn **chữ ký số**.
-- Không tự ghép primitive theo phỏng đoán; dùng protocol/thư viện chuẩn đã được review.
+- Two parties share a secret and need both confidentiality and integrity: choose **AEAD**.
+- Content may be read openly, but tampering must be detected: choose **HMAC**.
+- One party signs and multiple parties verify using a public key: choose **digital signatures**.
+- Do not assemble primitives by guesswork; use reviewed standard protocols/libraries.
 
-Không gọi HMAC là chữ ký số: mọi bên có shared key đều có thể tạo HMAC hợp lệ. Không gọi GCM tag là xác thực người dùng: nó chỉ chứng minh dữ liệu khớp key và tham số tương ứng.
+Do not call HMAC a digital signature: any party holding the shared key can generate a valid HMAC. Do not call a GCM tag user authentication: it only proves the data matches the corresponding key and parameters.
 
-## 3. AEAD và authentication tag
+## 3. AEAD and the Authentication Tag
 
-AEAD là *Authenticated Encryption with Associated Data*. Một lần mã hóa nhận:
-1. **Key** — khóa bí mật.
-2. **Nonce** — giá trị phải duy nhất theo yêu cầu của thuật toán với cùng key.
-3. **Plaintext** — nội dung được mã hóa và xác thực.
-4. **AAD** — dữ liệu được xác thực nhưng không mã hóa.
+AEAD stands for *Authenticated Encryption with Associated Data*. An encryption operation takes:
+1. **Key** — the secret key.
+2. **Nonce** — a value that must be unique per the algorithm's requirements under the same key.
+3. **Plaintext** — content to be encrypted and authenticated.
+4. **AAD** — data that is authenticated without encryption.
 
-Kết quả là ciphertext kèm tag. Khi giải mã, thuật toán xác minh tag; nếu ciphertext, AAD, nonce hoặc tag không khớp, authenticated decryption thất bại.
+The output is ciphertext paired with a tag. On decryption, the algorithm verifies the tag; if ciphertext, AAD, nonce, or tag do not match, authenticated decryption fails.
 
 ```text
 Key + Nonce + Plaintext + AAD
@@ -62,72 +62,72 @@ Key + Nonce + AAD + Ciphertext || Tag
        +------+------+
        |             |
        v             v
-  Tag hợp lệ     Tag sai
+   Valid tag     Invalid tag
        |             |
        v             v
-  Plaintext       FAIL / REJECT
+   Plaintext     FAIL / REJECT
 ```
 
-AAD thường ràng buộc metadata như version envelope, loại bản ghi, tenant ID hoặc record ID. AAD vẫn nhìn thấy được; tag bảo vệ tính toàn vẹn của nó. Nếu metadata thay đổi, tag verification phải thất bại.
+AAD commonly binds metadata such as envelope version, record type, tenant ID, or record ID. AAD remains visible; the tag protects its integrity. If metadata is altered, tag verification must fail.
 
-Tag không chứng minh một người cụ thể gửi dữ liệu nếu nhiều hệ thống cùng sở hữu shared key. Bất kỳ bên nào có key đều có thể tạo tag hợp lệ. Nếu cần danh tính signer trong mô hình nhiều người xác minh, cân nhắc chữ ký số và quản lý public key đáng tin cậy.
+A tag does not prove a specific individual sent the data if multiple systems share the same key. Any party with the key can generate a valid tag. If signer identity is required in a multi-verifier model, consider digital signatures and trusted public key management.
 
-## 4. AES-GCM và GCMParameterSpec
+## 4. AES-GCM and `GCMParameterSpec`
 
-Transformation phổ biến:
+Common transformation:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 ```
 
-`AES` là block cipher; `GCM` là chế độ authenticated encryption; `NoPadding` là tên transformation chuẩn. GCM không dùng padding kiểu CBC/PKCS5.
+`AES` is the block cipher; `GCM` is the authenticated encryption mode; `NoPadding` is the standard transformation name. GCM does not use CBC/PKCS5-style padding.
 
-GCM cần IV/nonce và độ dài tag. Java dùng:
+GCM requires an IV/nonce and tag length. Java uses:
 
 ```java
 GCMParameterSpec params =
         new GCMParameterSpec(128, nonce);
 ```
 
-- Tham số đầu là độ dài tag tính bằng **bit**; `128` tương ứng **16 byte**.
-- Tham số thứ hai là IV/nonce bytes.
-- **96-bit (12-byte) nonce** là độ dài thông dụng được khuyến nghị cho GCM.
-- Nonce không cần bí mật; thường lưu/truyền kèm ciphertext để bên nhận giải mã.
-- Với GCM, **không được lặp lại cùng cặp key + nonce** cho hai lần mã hóa khác nhau.
+- The first argument is the tag length in **bits**; `128` corresponds to **16 bytes**.
+- The second argument is the IV/nonce bytes.
+- **A 96-bit (12-byte) nonce** is the commonly recommended length for GCM.
+- The nonce does not need to be secret; it is usually stored/transmitted alongside the ciphertext for decryption.
+- With GCM, **never repeat the same key + nonce pair** for two different encryptions.
 
-`GCMParameterSpec` có từ Java 7; dùng được trong Java 8+. Oracle JCA guide có ví dụ AES/GCM và yêu cầu AAD được cung cấp trước ciphertext. Xem [Java 8 JCA Guide](https://docs.oracle.com/javase/8/docs/technotes/guides/security/crypto/CryptoSpec.html) và [GCMParameterSpec Java 8](https://docs.oracle.com/javase/8/docs/api/javax/crypto/spec/GCMParameterSpec.html).
+`GCMParameterSpec` has existed since Java 7; it works in Java 8+. The Oracle JCA guide includes AES/GCM examples and requires AAD to be provided before ciphertext. See [Java 8 JCA Guide](https://docs.oracle.com/javase/8/docs/technotes/guides/security/crypto/CryptoSpec.html) and [GCMParameterSpec Java 8](https://docs.oracle.com/javase/8/docs/api/javax/crypto/spec/GCMParameterSpec.html).
 
-## 5. Nonce/IV: uniqueness là yêu cầu sống còn
+## 5. Nonce/IV: Uniqueness Is a Survival Requirement
 
-Nonce **không phải password** và không cần giữ bí mật, nhưng phải đáp ứng uniqueness theo từng khóa:
-- Không hardcode một IV rồi dùng lại với cùng key cho mọi bản ghi.
-- Không dùng timestamp đơn thuần nếu nhiều tiến trình có thể tạo cùng thời điểm hoặc đồng hồ bị lùi.
-- Không dùng counter chỉ trong RAM nếu restart có thể reset counter.
-- Nếu nhiều node cùng key, phải phối hợp cách cấp nonce giữa các node.
-- Với hệ thống lưu lượng cao, dùng nonce allocator có bảo đảm uniqueness (counter/prefix được quản lý bền vững), giới hạn số lần gọi và chính sách rotate key.
-- Sinh nonce ngẫu nhiên bằng `SecureRandom` là pattern phổ biến cho workload được giới hạn, nhưng **randomness không biến uniqueness thành bảo đảm tuyệt đối**; phải đánh giá collision risk và giới hạn sử dụng key.
+A nonce **is not a password** and does not need secrecy, but it must satisfy uniqueness per key:
+- Never hard-code an IV and reuse it with the same key across all records.
+- Never use plain timestamps if multiple processes could generate the same timestamp or clocks can jump backward.
+- Never use an in-RAM-only counter if a restart could reset it.
+- If multiple nodes share a key, coordinate nonce allocation across nodes.
+- For high-throughput systems, use a nonce allocator with uniqueness guarantees (durably managed counter/prefix), invocation limits, and key rotation policies.
+- Generating random nonces with `SecureRandom` is a common pattern for bounded workloads, but **randomness does not turn uniqueness into an absolute guarantee**; collision risk and key usage limits must be evaluated.
 
-Ví dụ sinh nonce cho một lần mã hóa:
+Example of generating a nonce for one encryption:
 
 ```java
 byte[] nonce = new byte[12];
 new SecureRandom().nextBytes(nonce);
 ```
 
-Đây là demo nguồn random mật mã, **không phải nonce allocator đầy đủ cho hệ thống phân tán/lưu lượng cao**. Mỗi lần mã hóa dưới cùng key phải nhận nonce mới theo policy đã thiết kế. Nếu không thể bảo đảm, dùng thư viện/dịch vụ quản lý key và nonce đã được review.
+This demonstrates a cryptographic random source, **not a complete nonce allocator for distributed/high-volume systems**. Every encryption under the same key must receive a fresh nonce per the designed policy. If this cannot be guaranteed, use a reviewed key/nonce management library or service.
 
-NIST SP 800-38D quy định uniqueness của IV GCM; RFC 5116 cũng nêu nonce phải duy nhất cho mỗi invocation với cùng key. Trang NIST ghi nhận SP 800-38D đang được lên kế hoạch sửa đổi, nên hệ thống tuân thủ chuẩn cần theo dõi policy/ấn bản hiện hành.
+NIST SP 800-38D specifies GCM IV uniqueness; RFC 5116 also states nonces must be unique per invocation under the same key. The NIST page notes SP 800-38D is slated for revision, so standards-compliant systems must track the current policy/edition.
 
-## 6. AAD: xác thực metadata, không che giấu metadata
+## 6. AAD: Authenticating Metadata Without Hiding It
 
 AAD:
-- Không được mã hóa; người nhận vẫn nhìn thấy.
-- Được gắn với ciphertext bằng tag.
-- Bên giải mã phải cung cấp **đúng từng byte AAD** như lúc mã hóa.
-- Nếu AAD thay đổi, tag không còn hợp lệ.
-- Phải có encoding không mơ hồ.
+- Is not encrypted; observers/receivers can still see it.
+- Is bound to the ciphertext by the tag.
+- The decryptor must supply the **exact same AAD bytes** used during encryption.
+- If AAD changes, the tag is no longer valid.
+- Must have an unambiguous encoding.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] aad = "v1|orders|order-42"
@@ -135,13 +135,13 @@ byte[] aad = "v1|orders|order-42"
 cipher.updateAAD(aad);
 ```
 
-Nếu metadata có nhiều trường variable-length, không nối chuỗi bằng delimiter có thể xuất hiện trong dữ liệu. Dùng serialization canonical hoặc length-prefixed encoding. Cùng logical metadata phải tạo cùng dãy AAD bytes ở cả hai đầu.
+If metadata contains multiple variable-length fields, do not concatenate with a delimiter that might appear in the data. Use canonical serialization or length-prefixed encoding. Identical logical metadata must yield the exact same AAD byte sequence on both sides.
 
-Các trường phù hợp: version, tenant ID, record ID, loại nội dung, purpose/domain separator. Nếu cần ràng buộc user ID, lấy giá trị từ trusted context; tag không tự chứng minh identity của người đang request.
+Suitable fields: version, tenant ID, record ID, content type, purpose/domain separator. If user ID must be bound, take it from a trusted context; the tag does not itself prove the requester's identity.
 
-## 7. Thứ tự thao tác Cipher: AAD phải đi trước dữ liệu
+## 7. Cipher Operation Order: AAD Must Precede Data
 
-Mã hóa:
+Encryption:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -151,7 +151,7 @@ cipher.updateAAD(aad);
 byte[] ciphertextAndTag = cipher.doFinal(plaintext);
 ```
 
-Giải mã:
+Decryption:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -161,31 +161,31 @@ cipher.updateAAD(aad);
 byte[] plaintext = cipher.doFinal(ciphertextAndTag);
 ```
 
-Với GCM/CCM, **mọi AAD phải được đưa vào trước khi bắt đầu xử lý ciphertext** bằng `update`/`doFinal`. Gọi `updateAAD` sau khi xử lý ciphertext có thể gây `IllegalStateException`.
+For GCM/CCM, **all AAD must be fed in before starting to process ciphertext** via `update`/`doFinal`. Calling `updateAAD` after processing ciphertext can throw `IllegalStateException`.
 
-Trong JCE, output mã hóa từ `doFinal` chứa ciphertext và authentication tag nối tiếp nhau. Khi decrypt, truyền nguyên phần ciphertext+tag vào `doFinal`; provider kiểm tra tag.
+In JCE, the encryption output from `doFinal` contains the ciphertext followed immediately by the authentication tag. During decryption, pass the entire `ciphertext+tag` buffer into `doFinal`; the provider verifies the tag.
 
-**Không tự cắt tag rồi so sánh bằng `Arrays.equals`.** Việc xác minh phải do AEAD implementation thực hiện.
+**Do not manually slice off the tag and compare with `Arrays.equals`.** Verification must be performed by the AEAD implementation.
 
-## 8. `AEADBadTagException` có nghĩa gì?
+## 8. What Does `AEADBadTagException` Mean?
 
-`javax.crypto.AEADBadTagException` được ném khi Cipher ở AEAD mode (như GCM/CCM) không thể xác minh authentication tag. Nó là subclass của `BadPaddingException` và có từ Java 7.
+`javax.crypto.AEADBadTagException` is thrown when `Cipher` in an AEAD mode (such as GCM/CCM) fails to verify the authentication tag. It is a subclass of `BadPaddingException` and has existed since Java 7.
 
-Nguyên nhân có thể gồm ciphertext bị sửa/cắt, tag bị sửa, AAD khác, nonce khác, dùng nhầm key/key version hoặc ghép nhầm tag giữa các record. Tag failure không tự chứng minh có tấn công; nó cho biết ứng dụng **không thể xác thực bộ input hiện tại**.
+Causes can include modified/truncated ciphertext, modified tag, different AAD, different nonce, wrong key/key version, or mismatched tags across records. A tag failure does not itself prove an attack; it indicates the application **cannot authenticate the current set of inputs**.
 
 ```java
 try {
     byte[] plaintext = cipher.doFinal(ciphertextAndTag);
-    // Chỉ sử dụng plaintext sau khi doFinal thành công.
+    // Use plaintext only after doFinal succeeds.
 } catch (AEADBadTagException ex) {
-    // Từ chối bản ghi; không xử lý plaintext.
+    // Reject the record; do not process plaintext.
 }
 ```
 
-Method thật cần xử lý các lỗi mật mã khác như `GeneralSecurityException` và envelope malformed. Nếu catch `BadPaddingException` rộng hơn, đặt catch `AEADBadTagException` trước catch cha.
-## 9. Chương trình 1 — AES-GCM round trip có AAD
+Real methods must also handle other cryptographic errors such as `GeneralSecurityException` and malformed envelopes. If catching the broader `BadPaddingException`, place the `AEADBadTagException` catch block before the parent catch block.
+## 9. Program 1 — AES-GCM Round Trip with AAD
 
-Tệp `AesGcmRoundTripDemo.java`:
+File `AesGcmRoundTripDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -265,7 +265,7 @@ javac -encoding UTF-8 AesGcmRoundTripDemo.java
 java AesGcmRoundTripDemo
 ```
 
-Đầu ra đã kiểm thử:
+Verified output:
 
 ```text
 roundtrip=true
@@ -274,11 +274,11 @@ tag bytes=16
 nonce bytes=12
 ```
 
-Tag dài 16 byte là 128 bit; nonce dài 12 byte là 96 bit. Ví dụ sinh key mới và nonce ngẫu nhiên cho một lần chạy. Ứng dụng thật phải lưu/đọc key từ kho quản lý phù hợp và đảm bảo không tái sử dụng nonce với cùng key.
+A 16-byte tag is 128 bits; a 12-byte nonce is 96 bits. The example generates a fresh key and random nonce for a single run. Real applications must persist/load keys from a proper key store and ensure nonces are never reused with the same key.
 
-## 10. Chương trình 2 — phát hiện sửa ciphertext, tag, AAD, nonce và key
+## 10. Program 2 — Detecting Tampering with Ciphertext, Tag, AAD, Nonce, and Key
 
-Tệp `AeadTamperDemo.java`:
+File `AeadTamperDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -376,25 +376,25 @@ nonce tampered rejected=true
 wrong key rejected=true
 ```
 
-Ví dụ lật một bit trong từng thành phần. Cả ciphertext lẫn tag đều được xác thực; AAD và nonce không cần mã hóa để được ràng buộc vào kết quả. Với wrong key, tag cũng không khớp.
+The example flips a single bit in each component. Both ciphertext and tag are authenticated; AAD and nonce do not need encryption to be bound to the outcome. With the wrong key, the tag also fails to match.
 
-Trong hệ thống thực, không nên trả về cho client chi tiết “sai key”, “sai tag”, “sai record ID” nếu điều đó giúp xây dựng oracle. Thường trả lỗi chung như **không thể xác thực dữ liệu**; log nội bộ chỉ ghi mã sự kiện/record ID đã làm sạch, không ghi key, plaintext hoặc tag nhạy cảm.
+In real systems, do not return detailed messages to clients such as "wrong key," "wrong tag," or "wrong record ID" if that helps build an oracle. Typically return a generic error such as **unable to authenticate data**; internal logs record only sanitized event codes/record IDs, never keys, plaintext, or sensitive tags.
 
-## 11. Plaintext chỉ được tin sau khi tag verification hoàn tất
+## 11. Plaintext Is Trusted Only After Tag Verification Completes
 
-Với lời gọi một lần `doFinal(ciphertextAndTag)`, ứng dụng chỉ nhận kết quả khi operation thành công. Nếu dùng API nhiều phần `update` + `doFinal`, tag chỉ được xác minh hoàn tất ở `doFinal`.
+With a single-shot `doFinal(ciphertextAndTag)` call, the application receives the result only when the operation succeeds. When using multi-part `update` + `doFinal`, the tag is only fully verified at `doFinal`.
 
-- Không gửi bytes plaintext tạm thời từ `update` sang business logic.
-- Không parse JSON, ghi database, thực thi command hoặc tạo side effect trước khi tag hợp lệ.
-- Buffer plaintext tạm thời đến khi `doFinal` thành công; nếu thất bại, discard toàn bộ.
-- Với payload rất lớn, dùng cách spool/buffer an toàn hoặc thư viện authenticated streaming được thiết kế đúng.
-- Nếu không thể giữ đủ dữ liệu trong RAM, chọn protocol/library có authenticated streaming rõ ràng; không tự cắt message thành chunks mà thiếu thiết kế chống reorder/truncate.
+- Do not forward temporary plaintext bytes from `update` to business logic.
+- Do not parse JSON, write to a database, execute commands, or trigger side effects before the tag is valid.
+- Buffer plaintext temporarily until `doFinal` succeeds; if it fails, discard everything.
+- For very large payloads, use safe spooling/buffering or a properly designed authenticated streaming library.
+- If the entire payload cannot fit in RAM, select a protocol/library with explicit authenticated streaming; do not manually slice messages into chunks without anti-reordering/anti-truncation design.
 
-**Không xử lý phần plaintext nhận được trước khi tag sai.** Dữ liệu đó chưa được xác thực, dù trông như JSON hợp lệ.
+**Never process plaintext received before a tag failure.** That data is unauthenticated, even if it looks like valid JSON.
 
-## 12. Envelope: lưu nonce, ciphertext, tag và version
+## 12. Envelope: Storing Nonce, Ciphertext, Tag, and Version
 
-Một envelope tối thiểu:
+A minimal envelope:
 
 ```text
 +---------+-------------+-------------------------+
@@ -402,20 +402,20 @@ Một envelope tối thiểu:
 +---------+-------------+-------------------------+
 ```
 
-Hệ thống thực tế thường có thêm `keyId` để biết key version nào giải mã. Format nên xác định rõ magic/version, key ID, nonce, ciphertext kèm tag và metadata công khai.
+Production systems typically also include `keyId` to know which key version to use for decryption. The format should clearly specify magic/version, key ID, nonce, ciphertext with tag, and public metadata.
 
-Bên nhận cần:
-1. Validate độ dài tối thiểu/tối đa và version trước khi cấp phát buffer lớn.
-2. Tra key ID trong danh sách key version được phép.
-3. Tạo AAD từ format và context tin cậy.
-4. Giải mã và chờ tag verification thành công.
-5. Chỉ sau đó mới chấp nhận plaintext và ghi nhận replay state nếu cần.
+The receiver should:
+1. Validate minimum/maximum length and version before allocating large buffers.
+2. Look up the key ID in the list of allowed key versions.
+3. Reconstruct AAD from the format and trusted context.
+4. Decrypt and wait for tag verification to succeed.
+5. Only then accept plaintext and record replay state if needed.
 
-Các field quan trọng cần được xác thực bằng AAD. Key ID có thể cần đọc trước để chọn key, nhưng phải nằm trong allowlist/key store; tag phải ràng buộc key ID đó.
+Critical fields should be authenticated via AAD. Key ID may need to be read first to select the key, but it must be on an allowlist/in the key store; the tag must bind that key ID.
 
-## 13. Chương trình 3 — kiểm tra envelope và dữ liệu bị cắt
+## 13. Program 3 — Validating Envelopes and Truncated Data
 
-Tệp `EnvelopeValidationDemo.java`:
+File `EnvelopeValidationDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -516,10 +516,10 @@ truncated envelope rejected=true
 tampered envelope rejected=true
 ```
 
-Đây là format minh họa, không phải chuẩn serialization dùng chung cho mọi hệ thống. Code cố định nonce 12 byte và tag tối thiểu 16 byte theo cấu hình 128-bit. Ứng dụng thực phải thêm version/key ID và kiểm soát maximum envelope length trước khi tạo mảng; AAD cũng phải bao gồm các field cần chống sửa.
-## 14. HMAC: xác thực dữ liệu không cần mã hóa
+This is an illustrative format, not a shared serialization standard across all systems. The code fixes a 12-byte nonce and minimum 16-byte tag under the 128-bit configuration. Real applications must add version/key ID and enforce a maximum envelope length before allocating arrays; AAD must also include fields requiring tamper protection.
+## 14. HMAC: Authenticating Data Without Encryption
 
-**HMAC** là MAC dựa trên hash và secret key được chia sẻ giữa bên tạo và bên kiểm tra. Java dùng `javax.crypto.Mac`:
+**HMAC** is a MAC based on a hash function and a secret key shared between creator and verifier. Java uses `javax.crypto.Mac`:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -527,29 +527,29 @@ mac.init(secretKey);
 byte[] tag = mac.doFinal(message);
 ```
 
-HMAC-SHA-256 tạo tag **32 byte**. Bên nhận tính lại HMAC từ đúng message bytes bằng cùng secret key, sau đó so sánh tag nhận được. Nếu message hoặc tag bị sửa, kiểm tra thất bại.
+HMAC-SHA-256 produces a **32-byte** tag. The receiver recomputes the HMAC over the exact message bytes using the same secret key, then compares the received tag. If the message or tag was altered, verification fails.
 
-HMAC phù hợp khi nội dung được phép đọc nhưng cần phát hiện sửa đổi. HMAC **không cung cấp confidentiality**; ai có shared key đều có thể tạo HMAC hợp lệ. Nếu cần nhiều bên xác minh nhưng không được ký thay nhau, chữ ký số phù hợp hơn.
+HMAC is appropriate when content may be read openly but tampering must be detected. HMAC **does not provide confidentiality**; anyone with the shared key can produce a valid HMAC. If multiple parties need to verify without being able to sign on each other's behalf, digital signatures are more suitable.
 
-Dùng `HmacSHA256` hoặc thuật toán HMAC hiện hành theo security policy. Tránh tự thiết kế MAC bằng `SHA256(key || message)`; dùng HMAC chuẩn.
+Use `HmacSHA256` or a current HMAC algorithm per security policy. Avoid inventing custom MACs like `SHA256(key || message)`; use standard HMAC.
 
-## 15. So sánh HMAC tag bằng MessageDigest.isEqual
+## 15. Comparing HMAC Tags with `MessageDigest.isEqual`
 
-Không nên so sánh tag bí mật bằng `Arrays.equals` nếu có thể tạo timing side-channel. Dùng:
+Do not compare secret tags using `Arrays.equals` if it could introduce a timing side-channel. Use:
 
 ```java
 boolean valid =
         MessageDigest.isEqual(expectedTag, receivedTag);
 ```
 
-`MessageDigest.isEqual` là phép so sánh digest. Thời gian so sánh phụ thuộc độ dài đối số thứ nhất (với đối số thứ hai khác null và không rỗng), không phụ thuộc nội dung các byte của đối số thứ hai. Vì vậy tính `expectedTag` ở phía server, kiểm tra tag nhận vào không null và có độ dài chuẩn, đưa `expectedTag` làm đối số đầu và dùng `MessageDigest.isEqual(expectedTag, receivedTag)`. Không log tag hoặc secret key.
+`MessageDigest.isEqual` is a digest comparison method. Its comparison time depends on the length of the first argument (when the second argument is non-null and non-empty), not on the byte contents of the second argument. Therefore, compute `expectedTag` server-side, check that the received tag is non-null and has the standard length, pass `expectedTag` as the first argument, and call `MessageDigest.isEqual(expectedTag, receivedTag)`. Never log tags or secret keys.
 
-So sánh độ dài có thể thực hiện trước; độ dài tag là metadata công khai. Đừng dùng `MessageDigest.isEqual` để so sánh password thô hay thay thế password hashing.
+Length checks can happen beforehand; tag length is public metadata. Do not use `MessageDigest.isEqual` to compare raw passwords or replace password hashing.
 
-Với AEAD, không tự trích tag rồi gọi `MessageDigest.isEqual`; hãy để `Cipher.doFinal` thực hiện authenticated decryption.
-## 16. Chương trình 4 — HMAC-SHA-256 và phát hiện dữ liệu sửa
+With AEAD, do not manually extract the tag and call `MessageDigest.isEqual`; let `Cipher.doFinal` perform authenticated decryption.
+## 16. Program 4 — HMAC-SHA-256 and Detecting Modified Data
 
-Tệp `HmacVerifyDemo.java`:
+File `HmacVerifyDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -624,47 +624,47 @@ modified tag accepted=false
 truncated tag accepted=false
 ```
 
-Ví dụ tạo key ngẫu nhiên trong memory. Hệ thống thực cần key lifecycle rõ ràng: tạo key bằng KMS/KeyStore hoặc secret manager, phân phối an toàn, rotation, access control và tách key theo purpose. **Không tạo một key mới ở mỗi lần verify**, nếu không bên nhận không thể tính lại tag từ key đã dùng.
-## 17. Canonical message: xác thực đúng toàn bộ trường
+The example generates a random key in memory. Real systems require a clear key lifecycle: generate keys via KMS/KeyStore or secret manager, distribute securely, rotate, enforce access control, and separate keys by purpose. **Never generate a new key on every verification**, or the receiver will be unable to recompute the tag from the key originally used.
+## 17. Canonical Messages: Authenticating All Fields Accurately
 
-HMAC/AEAD chỉ xác thực chính xác byte sequence được đưa vào. Nếu ứng dụng có nhiều trường, cần serialization không mơ hồ.
+HMAC/AEAD authenticates the exact byte sequence fed into it. If an application has multiple fields, unambiguous serialization is required.
 
-Ví dụ nối chuỗi ngây thơ: field A=`"ab"`, field B=`"c"` tạo `"abc"`; field A=`"a"`, field B=`"bc"` cũng tạo `"abc"`. Hai record khác ý nghĩa nhưng cùng bytes sẽ không thể phân biệt.
+Naive string concatenation example: field A=`"ab"`, field B=`"c"` produces `"abc"`; field A=`"a"`, field B=`"bc"` also produces `"abc"`. Two semantically different records yield identical bytes and become indistinguishable.
 
-Hãy dùng serialization canonical, field độ dài cố định hoặc prefix mỗi field bằng length. Ghi rõ charset, version, field order và cách chuẩn hóa Unicode. AAD/HMAC nên bao gồm version, record type, tenant, record ID và metadata ảnh hưởng đến cách diễn giải payload.
+Use canonical serialization, fixed-length fields, or length-prefix every field. Specify charset, version, field order, and Unicode normalization rules. AAD/HMAC should cover version, record type, tenant, record ID, and metadata affecting payload interpretation.
 
-Với JSON, hai JSON text có thể khác whitespace/thứ tự field nhưng cùng ý nghĩa. Cần canonical JSON hoặc xác thực chính xác raw bytes theo protocol; đừng parse rồi serialize tùy ý ở hai đầu và kỳ vọng HMAC vẫn khớp.
+With JSON, two JSON texts can differ in whitespace or field order while sharing the same meaning. Use canonical JSON or authenticate the exact raw bytes per protocol; do not parse and arbitrarily re-serialize on both ends expecting HMAC to match.
 
-## 18. Tách key theo mục đích
+## 18. Separating Keys by Purpose
 
-Nếu hệ thống cần cả HMAC lẫn AES-GCM, quản lý **key riêng theo purpose**:
-- Key AES-GCM dùng cho authenticated encryption.
-- Key HMAC dùng cho MAC độc lập.
-- Không dùng cùng một mảng bytes cho cả hai thuật toán chỉ vì tiện.
-- Nếu cần derive nhiều keys từ master secret, dùng KDF chuẩn như HKDF với context/purpose labels; không tự nối chuỗi/hash đơn giản để tạo key con.
-- Lưu key ID/version để rotation và chọn đúng key khi verify.
-- Khi key bị lộ, có quy trình revoke/rotate và xử lý dữ liệu cũ.
+If a system needs both HMAC and AES-GCM, manage **separate keys per purpose**:
+- An AES-GCM key for authenticated encryption.
+- An HMAC key for standalone MACs.
+- Do not use the same byte array for both algorithms out of convenience.
+- If deriving multiple keys from a master secret, use a standard KDF such as HKDF with context/purpose labels; do not concatenate strings/simple hashes to create subkeys.
+- Store key ID/version for rotation and selecting the right key during verification.
+- Have procedures for revocation/rotation and handling legacy data if a key is compromised.
 
-Không lưu key cạnh ciphertext/tag trong cùng file/database row mà không có lớp bảo vệ key riêng. Nếu attacker lấy được cả payload và key, tag không còn bảo vệ được nội dung trước attacker đó.
+Never store the key alongside the ciphertext/tag in the same file/database row without separate key protection. If an attacker obtains both payload and key, the tag no longer protects the content against that attacker.
 
-Với AEAD, thường không cần thêm HMAC thủ công cho cùng ciphertext; GCM đã xác thực ciphertext và AAD. Chỉ thêm cơ chế khác khi protocol yêu cầu rõ và có thiết kế được review.
-## 19. Chữ ký số: xác minh bằng public key
+With AEAD, you generally do not need to add a manual HMAC over the same ciphertext; GCM already authenticates the ciphertext and AAD. Add another mechanism only when explicitly required by a reviewed protocol design.
+## 19. Digital Signatures: Verifying with a Public Key
 
-Chữ ký số hữu ích khi bên tạo có **private key**, còn nhiều bên có thể xác minh bằng **public key**:
-- Signer ký message bytes bằng private key.
-- Verifier kiểm tra signature với public key đã tin cậy.
-- Thay message hoặc signature sẽ khiến verify thất bại.
-- Public key không cần bí mật, nhưng phải xác minh đúng danh tính/chứng thư/fingerprint trước khi tin.
+Digital signatures are useful when the creator holds a **private key**, while multiple parties verify using a **public key**:
+- The signer signs message bytes with its private key.
+- The verifier checks the signature against a trusted public key.
+- Altering the message or signature causes verification to fail.
+- The public key does not need secrecy, but its identity/certificate/fingerprint must be verified before trusting it.
 
-Java dùng `java.security.Signature`: `initSign(privateKey)` để ký, `update(data)` đưa bytes vào, `sign()` tạo signature, `initVerify(publicKey)` chuẩn bị xác minh và `verify(signature)` trả true/false. Signature encoding sai có thể ném `SignatureException`.
+Java uses `java.security.Signature`: `initSign(privateKey)` to sign, `update(data)` to feed bytes, `sign()` to produce the signature, `initVerify(publicKey)` to prepare verification, and `verify(signature)` returning true/false. Malformed signature encodings can throw `SignatureException`.
 
-Ed25519 có sẵn trong JDK hiện đại từ Java 15. Với Java 8, cần chọn thuật toán/provider hỗ trợ theo policy của hệ thống; không chép code Ed25519 rồi kỳ vọng JDK 8 mặc định chạy được.
+Ed25519 is built into modern JDKs starting with Java 15. For Java 8, select algorithms/providers supported by your system policy; do not copy Ed25519 code expecting default JDK 8 to run it.
 
-Chữ ký số **không mã hóa nội dung**. Nó cũng không tự bảo đảm public key nhận được thuộc đúng người; trust chain/certificate pinning/key distribution vẫn phải được giải quyết.
+Digital signatures **do not encrypt content**. Nor do they guarantee a received public key belongs to the right entity; trust chains/certificate pinning/key distribution must still be solved.
 
-## 20. Chương trình 5 — chữ ký Ed25519 phát hiện dữ liệu sửa
+## 20. Program 5 — Ed25519 Signatures Detecting Modified Data
 
-Tệp `SignatureVerifyDemo.java` (yêu cầu JDK 17+):
+File `SignatureVerifyDemo.java` (requires JDK 17+):
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -730,21 +730,21 @@ altered data valid=false
 altered signature valid=false
 ```
 
-Demo sinh key pair mới mỗi lần chạy, nên signature bytes thay đổi, nhưng ba kết quả boolean vẫn đúng. Trong production, public key phải đến từ trust store/certificate/key registry đáng tin. Không lấy public key ngay từ cùng request không được xác thực rồi kết luận chữ ký chứng minh danh tính người gửi.
+The demo generates a new key pair on each run, so signature bytes change, while the three boolean results remain consistent. In production, the public key must come from a trusted trust store/certificate/key registry. Never take a public key directly from the same unauthenticated request and conclude the signature proves sender identity.
 
-Nếu chữ ký sai encoding, provider có thể ném `SignatureException` thay vì chỉ trả false. Cả hai tình huống đều phải reject; không catch rồi tiếp tục xử lý artifact.
+If a signature has malformed encoding, the provider may throw `SignatureException` rather than simply returning `false`. Both cases must reject; never catch and proceed to process the artifact.
 
-## 21. Tag hợp lệ không tự chống replay
+## 21. A Valid Tag Does Not Automatically Prevent Replay
 
-Attacker có thể ghi lại **một envelope hợp lệ** rồi gửi lại nhiều lần. Ciphertext, nonce, AAD và tag vẫn nguyên vẹn; AEAD sẽ xác minh thành công. Vì vậy **authentication không đồng nghĩa freshness**.
+An attacker can record **a valid envelope** and resend it multiple times. Ciphertext, nonce, AAD, and tag remain intact; AEAD will verify successfully. Thus **authentication does not mean freshness**.
 
-Để chống replay, protocol cần sequence number đơn điệu, request ID duy nhất, timestamp kèm cửa sổ chấp nhận, nonce nghiệp vụ hoặc idempotency key. Trường sequence/request ID phải được đưa vào AAD hoặc HMAC/signature để attacker không thể đổi nó mà tag vẫn hợp lệ.
+To prevent replay, a protocol needs a monotonic sequence number, unique request ID, timestamp with an acceptance window, business nonce, or idempotency key. The sequence/request ID field must be included in AAD or HMAC/signature so an attacker cannot modify it while keeping the tag valid.
 
-Sau khi xác thực tag, ứng dụng phải **kiểm tra và ghi nhận replay state atomic** trước side effect. Nếu check và insert tách rời, hai request đồng thời có thể cùng vượt qua. Timestamp đơn lẻ không đủ: một request hợp lệ vẫn có thể gửi lại nhiều lần trong cửa sổ cho phép.
+After verifying the tag, the application must **atomically check and record replay state** before side effects. If checking and inserting are separate, two concurrent requests could both slip through. A timestamp alone is insufficient: a valid request can still be replayed multiple times within the allowed window.
 
-## 22. Chương trình 6 — tag đúng nhưng request replay bị từ chối
+## 22. Program 6 — Valid Tag Yet Replayed Request Rejected
 
-Tệp `AeadReplayDemo.java`:
+File `AeadReplayDemo.java`:
 
 ```java
 import java.util.*;
@@ -840,53 +840,53 @@ replayed sequence accepted=false
 changed sequence rejected=true
 ```
 
-Envelope gốc có tag hợp lệ và sequence 7 được chấp nhận lần đầu. Gửi lại nguyên envelope vẫn cho tag hợp lệ, vì dữ liệu chưa bị sửa; replay store nhận ra sequence 7 đã dùng và từ chối lần hai. Nếu attacker đổi sequence thành 8 nhưng giữ tag cũ, AAD khác nên verification thất bại.
+The original envelope has a valid tag and sequence 7 is accepted the first time. Re-sending the exact envelope still passes tag validation because the data was not altered; the replay store recognizes sequence 7 was already used and rejects the second attempt. If an attacker changes sequence to 8 while keeping the old tag, AAD differs so verification fails.
 
-`HashSet` chỉ minh họa logic một tiến trình. Ứng dụng thực cần replay store bền vững/atomic phù hợp với hệ thống phân tán; không để mỗi server node giữ một set riêng mà không đồng bộ.
+`HashSet` only illustrates single-process logic. Real applications need a durable/atomic replay store suited to distributed systems; do not let each server node maintain an isolated unsynchronized set.
 
-## 23. Xử lý lỗi: fail closed và không tạo side effect
+## 23. Error Handling: Fail Closed with Zero Side Effects
 
-Khi xác thực thất bại:
-1. Không dùng plaintext hoặc metadata chưa xác thực.
-2. Không cập nhật database, số dư, quyền, trạng thái thanh toán hoặc file.
-3. Không tự động bỏ tag rồi giải mã bằng chế độ không xác thực.
-4. Không thử nhiều key/algorithm tùy ý cho đến khi một cách giải mã “ra text đẹp”.
-5. Không trả plaintext một phần đã nhận trước khi xác minh xong.
-6. Ghi log sự kiện tối thiểu: record ID đã làm sạch, key version, loại lỗi nội bộ, correlation ID.
-7. Trả lỗi chung phù hợp API; tránh tiết lộ chi tiết cho phép xây oracle.
-8. Áp rate limit khi endpoint verify có thể bị brute-force/DoS.
-9. Có quy trình xử lý key rotation và dữ liệu được mã hóa bằng key version cũ.
-10. Không log key, tag nhạy cảm hoặc plaintext.
+When authentication fails:
+1. Do not use unauthenticated plaintext or metadata.
+2. Do not update databases, balances, permissions, payment statuses, or files.
+3. Do not automatically strip the tag and decrypt in an unauthenticated mode.
+4. Do not try multiple keys/algorithms arbitrarily until one "yields readable text."
+5. Do not return partial plaintext received before verification completed.
+6. Log minimal event info: sanitized record ID, key version, internal error category, correlation ID.
+7. Return a generic API-appropriate error; avoid leaking details that enable an oracle.
+8. Apply rate limiting where verification endpoints may face brute-force/DoS.
+9. Have procedures for key rotation and handling data encrypted under older key versions.
+10. Never log keys, sensitive tags, or plaintext.
 
-**Fail closed** nghĩa là khi không thể chứng minh tính hợp lệ, ứng dụng không tiếp tục như thể dữ liệu hợp lệ. Không catch exception rồi return `new byte[0]` hoặc object mặc định; điều đó biến lỗi xác thực thành nghiệp vụ thành công giả.
-## 24. Tránh chế độ mã hóa thiếu authentication
+**Fail closed** means when validity cannot be proven, the application does not proceed as if the data were valid. Never catch an exception and return `new byte[0]` or a default object; that turns an authentication failure into a false business success.
+## 24. Avoiding Unauthenticated Encryption Modes
 
-Các hệ thống cũ có thể dùng `AES/CBC/PKCS5Padding` để mã hóa. CBC **không tự cung cấp authentication tag**. Nếu dữ liệu bị sửa, decrypt có thể tạo bytes khác hoặc padding error; padding error không phải MAC đáng tin cậy.
+Legacy systems may use `AES/CBC/PKCS5Padding` for encryption. CBC **does not automatically provide an authentication tag**. If data is modified, decryption can yield altered bytes or padding errors; padding errors are not a reliable MAC.
 
-Với code mới:
-- Ưu tiên AEAD như **AES-GCM** hoặc thuật toán AEAD được platform/policy hỗ trợ.
-- Không dùng AES-ECB cho dữ liệu ứng dụng.
-- Không tự tạo tag bằng hash không khóa.
-- Nếu phải tương thích CBC cũ, cần protocol encrypt-then-MAC đã được thiết kế đúng, key tách riêng, xác minh MAC trước decrypt và có review bảo mật.
-- Không tự triển khai GCM, GHASH, Poly1305 hoặc constant-time primitive bằng Java code thông thường.
+For new code:
+- Prefer AEAD such as **AES-GCM** or an AEAD algorithm supported by the platform/policy.
+- Never use AES-ECB for application data.
+- Never build tags using unkeyed hashes.
+- If legacy CBC compatibility is mandatory, you need a properly designed Encrypt-then-MAC protocol with separate keys, MAC verification before decryption, and security review.
+- Never implement GCM, GHASH, Poly1305, or constant-time primitives manually in ordinary Java code.
 
-JDK hiện hành còn hỗ trợ `ChaCha20-Poly1305` trong provider/platform phù hợp (Java 11+); với môi trường Java 8, AES-GCM là lựa chọn JCA quen thuộc. Xác nhận algorithm/provider trên đúng runtime và tuân thủ policy/FIPS của tổ chức.
+Current JDKs also support `ChaCha20-Poly1305` on supporting providers/platforms (Java 11+); for Java 8 environments, AES-GCM is the familiar JCA choice. Confirm algorithms/providers on the target runtime and comply with organizational policy/FIPS.
 
-## 25. Quản lý key: tag đúng phụ thuộc key đúng
+## 25. Key Management: A Valid Tag Depends on the Right Key
 
-Key management thường khó hơn lời gọi `Cipher`:
-- Tạo key bằng `KeyGenerator` hoặc KMS; không dùng password text làm AES key trực tiếp.
-- Lưu key trong KMS/HSM/KeyStore hoặc secret manager được bảo vệ.
-- Không hardcode key trong source, image, log, repository hoặc client app.
-- Có key ID/version để decrypt dữ liệu cũ khi rotate.
-- Giới hạn service/account nào được quyền dùng key.
-- Tách key encryption, MAC, signing và purpose khác.
-- Lập kế hoạch rotate, revoke và xử lý key compromise.
-- Không sinh lại key ở mỗi process startup nếu cần đọc dữ liệu cũ.
-- Không serialize object `SecretKey` tùy tiện để gửi qua network.
-- Dùng `SecureRandom` cho vật liệu ngẫu nhiên theo đúng policy.
+Key management is often harder than calling `Cipher`:
+- Generate keys with `KeyGenerator` or KMS; never use password text directly as an AES key.
+- Store keys in a protected KMS/HSM/KeyStore or secret manager.
+- Never hard-code keys in source code, container images, logs, repositories, or client apps.
+- Include key ID/version to decrypt old data after rotation.
+- Restrict which services/accounts are authorized to use each key.
+- Separate encryption, MAC, signing, and other purpose keys.
+- Plan for rotation, revocation, and key compromise response.
+- Do not regenerate keys on every process startup if older data must remain readable.
+- Do not serialize `SecretKey` objects arbitrarily for network transmission.
+- Use `SecureRandom` for random material per policy.
 
-Ví dụ tạo key AES cho test:
+Example generating an AES key for tests:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
@@ -894,165 +894,165 @@ generator.init(128);
 SecretKey key = generator.generateKey();
 ```
 
-Đây là demo tạo key trong memory; production cần key persistence/rotation an toàn. `KeyGenerator` cho phép chỉ định key size rõ ràng thay vì phụ thuộc default provider. Không in `key.getEncoded()` ra log.
+This demos in-memory key generation; production needs secure key persistence/rotation. `KeyGenerator` lets you specify key size explicitly instead of relying on provider defaults. Never print `key.getEncoded()` to logs.
 
-## 26. Phân biệt authentication tag, HMAC và chữ ký số
+## 26. Distinguishing Authentication Tags, HMAC, and Digital Signatures
 
-| Đặc điểm | AES-GCM tag | HMAC-SHA-256 | Ed25519 signature |
+| Characteristic | AES-GCM Tag | HMAC-SHA-256 | Ed25519 Signature |
 | --- | --- | --- | --- |
-| Khóa | Shared symmetric key | Shared symmetric key | Private key ký, public key verify |
-| Mã hóa plaintext | Có | Không | Không |
-| Xác thực toàn vẹn | Có | Có | Có |
-| Người chỉ có quyền verify có thể tạo tag mới? | Có nếu có shared key | Có nếu có shared key | Không nếu chỉ có public key |
-| Phù hợp | Dữ liệu cần bí mật + integrity | Message đọc được + integrity | Artifact/message cần signer identity |
-| Replay protection tự có? | Không | Không | Không |
+| Key | Shared symmetric key | Shared symmetric key | Private key signs, public key verifies |
+| Encrypts plaintext | Yes | No | No |
+| Integrity authentication | Yes | Yes | Yes |
+| Can a verifier forge a new tag? | Yes if holding shared key | Yes if holding shared key | No if holding only public key |
+| Best suited for | Data needing secrecy + integrity | Readable messages + integrity | Artifacts/messages needing signer identity |
+| Built-in replay protection? | No | No | No |
 
-Chữ ký số chỉ chứng minh signer sở hữu private key tương ứng; ứng dụng còn cần xác định public key được tin cậy cho artifact/identity nào, kiểm tra certificate/validity hoặc trust registry theo policy.
+Digital signatures only prove the signer possesses the corresponding private key; the application still needs to determine which public key is trusted for which artifact/identity and check certificates/validity or trust registries per policy.
 
-## 27. Dữ liệu sửa có thể đến từ đâu?
+## 27. Where Can Tampered Data Come From?
 
-Không phải mọi tag failure đều do hacker. Nguồn lỗi thực tế: bit rot/storage lỗi; file bị truncate khi upload/download; gateway sửa nội dung; ghép nhầm nonce/tag giữa record; dùng sai key version sau rotation; AAD dựng từ metadata khác nhau; serialization khác charset/field order; race condition; attacker sửa có chủ ý; hoặc replay message cũ.
+Not every tag failure comes from a hacker. Real-world sources include: bit rot/storage errors; files truncated during upload/download; gateways modifying contents; mixing up nonces/tags across records; using the wrong key version after rotation; constructing AAD from mismatched metadata; serialization differences in charset/field order; race conditions; intentional attacker tampering; or replaying old messages.
 
-Điều tra:
-1. Kiểm tra envelope length/version.
-2. Xác nhận key ID/version và permission lookup.
-3. So sánh AAD được dựng từ cùng trusted context.
-4. Kiểm tra nonce có được lưu đúng bytes và không bị cắt.
-5. Kiểm tra payload/tag có bị truncate khi transport.
-6. Xác định record có bị replay hoặc lấy nhầm không.
-7. Ghi nhận provider/JDK version và algorithm name.
-8. Không log key, raw plaintext hoặc full sensitive payload.
+Investigation steps:
+1. Check envelope length/version.
+2. Confirm key ID/version and permission lookup.
+3. Compare AAD reconstructed from the same trusted context.
+4. Check whether the nonce was stored with exact bytes and not truncated.
+5. Check whether payload/tag was truncated in transport.
+6. Determine whether the record was replayed or fetched by mistake.
+7. Record provider/JDK version and algorithm name.
+8. Never log keys, raw plaintext, or full sensitive payloads.
 
-Nếu nhiều record đồng loạt tag failure sau deployment, kiểm tra key rotation/serialization/config trước khi kết luận có tấn công.
+If many records fail tag verification simultaneously after a deployment, check key rotation/serialization/config before concluding an attack occurred.
 
-## 28. Authentication không thay authorization
+## 28. Authentication Does Not Replace Authorization
 
-Tag hợp lệ chỉ xác nhận dữ liệu khớp với khóa đã dùng. Nó không tự chứng minh người gửi được phép thực hiện thao tác, user hiện tại là chủ tài khoản, role còn hiệu lực, giao dịch chưa xử lý, token chưa hết hạn/revoke hay dữ liệu phù hợp trạng thái database.
+A valid tag only confirms the data matches the key used. It does not automatically prove the sender is permitted to perform the action, the current user owns the account, roles are still active, the transaction has not already been processed, a token is unexpired/unrevoked, or the data matches database state.
 
-Sau khi tag hợp lệ, ứng dụng vẫn phải kiểm tra authorization, expiry/issuer/audience/purpose nếu payload là token, replay state, idempotency và business invariants.
+After tag validation passes, the application must still verify authorization, expiry/issuer/audience/purpose (if the payload is a token), replay state, idempotency, and business invariants.
 
-**Authenticated bytes không tự trở thành authorized action.** Đừng để message có tag hợp lệ vượt qua kiểm tra quyền nghiệp vụ.
+**Authenticated bytes do not automatically become an authorized action.** Do not let a message with a valid tag bypass business permission checks.
 
-## 29. Kích thước, tag truncation và giới hạn input
+## 29. Sizes, Tag Truncation, and Input Bounds
 
-Trước khi giải mã, validate envelope có tối thiểu nonce + tag; ciphertext không vượt giới hạn; version/key ID nằm trong tập hỗ trợ; tag length đúng; AAD fields có chiều dài hợp lệ; request body có giới hạn bytes; số lần verify thất bại và CPU/memory theo request được kiểm soát.
+Before decrypting, validate that the envelope has at least nonce + tag; ciphertext does not exceed limits; version/key ID belong to the supported set; tag length is right; AAD fields have valid lengths; request bodies are byte-bounded; and failed verification counts plus per-request CPU/memory are controlled.
 
-Với GCM, demo dùng **128-bit tag**. Không tự cắt tag để giảm payload; tag ngắn làm giảm khả năng chống forgery và có giới hạn theo chuẩn. Với HMAC-SHA-256, ví dụ dùng tag đầy đủ **32 byte**.
+For GCM, the demos use a **128-bit tag**. Do not truncate the tag to shrink payloads; short tags weaken forgery resistance and face standard restrictions. For HMAC-SHA-256, the examples use the full **32-byte** tag.
 
-Không chỉ kiểm tra tag sau khi đã đọc payload khổng lồ vào memory. Hãy giới hạn encoded size, decoded size và timeout từ tầng transport.
+Do not wait until after reading a giant payload into memory to check the tag. Enforce encoded size, decoded size, and timeout limits at the transport layer.
 
-## 30. Thread safety và lifecycle của Cipher/Mac/Signature
+## 30. Thread Safety and Lifecycle of `Cipher`/`Mac`/`Signature`
 
-`Cipher`, `Mac` và `Signature` là các object có state: init, update, doFinal/verify thay đổi trạng thái. **Không chia sẻ cùng instance giữa request/thread đồng thời** nếu không có cơ chế ownership/đồng bộ được thiết kế rõ.
+`Cipher`, `Mac`, and `Signature` are stateful objects: `init`, `update`, and `doFinal`/`verify` mutate internal state. **Do not share the same instance across concurrent requests/threads** without a clearly designed ownership/synchronization mechanism.
 
-- Tạo Cipher mới cho mỗi operation hoặc pool có ownership/reset đúng.
-- Gọi `init` lại với key/nonce/parameters đúng cho operation đó.
-- Gửi AAD trước ciphertext.
-- Không tái sử dụng GCM key+nonce pair.
-- Không lưu mutable Cipher object vào static singleton rồi dùng đồng thời.
-- Không dùng chung một Mac hoặc Signature instance cho nhiều request.
+- Create a new `Cipher` per operation or use pooling with proper ownership/reset.
+- Call `init` again with the right key/nonce/parameters for that operation.
+- Supply AAD before ciphertext.
+- Never reuse a GCM key+nonce pair.
+- Never store a mutable `Cipher` object in a static singleton for concurrent use.
+- Never share a single `Mac` or `Signature` instance across concurrent requests.
 
-Một Cipher object reset sau `doFinal` không có nghĩa được phép dùng lại cùng nonce/key cho lần mã hóa GCM tiếp theo.
+A `Cipher` object resetting after `doFinal` does not mean you are permitted to reuse the same nonce/key for the next GCM encryption.
 
-## 31. Kiểm thử tampering: các trường hợp cần có
+## 31. Tampering Tests: Cases to Include
 
-Bộ test nên gồm plaintext round trip; thay một bit ciphertext; thay tag; thay nonce/IV; thay AAD/record ID; dùng sai key/key version; truncate envelope; thêm bytes bất hợp lệ; sai version/key ID; replay envelope hợp lệ; tag rỗng/sai độ dài; xác minh plaintext không được xử lý khi verify thất bại; xác minh lỗi không làm đổi database/state; key rotation; và nhiều request đồng thời.
+A test suite should cover plaintext round trip; flipping a bit in ciphertext; tampering with the tag; tampering with the nonce/IV; modifying AAD/record ID; using the wrong key/key version; truncating the envelope; appending invalid bytes; wrong version/key ID; replaying a valid envelope; empty/wrong-length tags; verifying plaintext is not processed on failure; verifying failures leave database/state unchanged; key rotation; and concurrent requests.
 
-Test tampering cần xác nhận **không được chấp nhận**, không cần hardcode ciphertext/tag cụ thể vì key và nonce có thể thay đổi. Assert output booleans/exception đúng loại và xác minh không có side effect.
+Tampering tests should assert **rejection**, without hardcoding specific ciphertexts/tags since keys and nonces may vary. Assert output booleans/expected exception types and verify zero side effects.
 
-## 32. Java 8 và JDK hiện hành
+## 32. Java 8 and Current JDKs
 
-| API/khả năng | Java 8 | JDK hiện đại |
+| API / Capability | Java 8 | Modern JDK |
 | --- | --- | --- |
-| `Cipher` / AES-GCM trong Oracle JCA | Có | Có |
-| `GCMParameterSpec` | Có (Java 7+) | Có |
-| `AEADBadTagException` | Có (Java 7+) | Có |
-| `Mac` / HmacSHA256 | Có | Có |
-| `MessageDigest.isEqual` | Có | Có |
-| `Signature` | Có | Có |
-| `SecureRandom` / `KeyGenerator` | Có | Có |
-| Ed25519 built-in JDK | Không | Có từ Java 15 |
-| ChaCha20-Poly1305 built-in JDK | Không | Có từ Java 11 |
+| `Cipher` / AES-GCM in Oracle JCA | Available | Available |
+| `GCMParameterSpec` | Available (Java 7+) | Available |
+| `AEADBadTagException` | Available (Java 7+) | Available |
+| `Mac` / HmacSHA256 | Available | Available |
+| `MessageDigest.isEqual` | Available | Available |
+| `Signature` | Available | Available |
+| `SecureRandom` / `KeyGenerator` | Available | Available |
+| Built-in JDK Ed25519 | No | Available since Java 15 |
+| Built-in JDK ChaCha20-Poly1305 | No | Available since Java 11 |
 
-Các API cốt lõi để kiểm tra authentication tag/HMAC **không lỗi thời** và có sẵn trên Java 8. Ví dụ Ed25519 được đánh dấu JDK 15+; không đưa nó vào source cần compile trên Java 8 nếu không có provider tương thích.
+The core APIs for checking authentication tags/HMACs **are not deprecated** and are available on Java 8. The Ed25519 example is marked JDK 15+; do not place it in source code compiled for Java 8 unless a compatible provider is present.
 
-Provider và policy có thể ảnh hưởng algorithm availability, key size và compliance. Kiểm tra runtime/provider thật của hệ thống; đừng suy ra mọi Java distribution đều cài cùng provider hoặc hỗ trợ mọi transformation ngoài danh sách bắt buộc.
+Providers and policies can affect algorithm availability, key sizes, and compliance. Verify your system's real runtime/provider; do not assume every Java distribution installs the same providers or supports every transformation beyond mandatory ones.
 
-## 33. Checklist code review
+## 33. Code Review Checklist
 
-**Thuật toán:** cần confidentiality, integrity hay cả hai? Chọn AEAD/HMAC/signature đúng threat model? Tránh hash không khóa làm authentication?
+**Algorithm:** need confidentiality, integrity, or both? Chose AEAD/HMAC/signature fitting the threat model? Avoided unkeyed hashes for authentication?
 
-**AEAD:** dùng AES-GCM/AEAD rõ ràng? Tag/nonce length đúng? Nonce unique per key kể cả đa node/restart? AAD trước ciphertext? AAD canonical? Tag verification xong trước khi xử lý plaintext? Tag failure không tạo side effect?
+**AEAD:** explicit AES-GCM/AEAD? Right tag/nonce lengths? Unique nonce per key even across multi-node/restarts? AAD before ciphertext? Canonical AAD? Tag verified before processing plaintext? Tag failures cause zero side effects?
 
-**HMAC/chữ ký:** HMAC key secret và tách purpose? Tag length đúng, so sánh bằng `MessageDigest.isEqual`? Public key xác minh có đáng tin? Algorithm/provider đúng runtime? Malformed signature/invalid tag được reject?
+**HMAC/Signatures:** HMAC key secret and purpose-separated? Full tag length, compared via `MessageDigest.isEqual`? Verifying public key trusted? Algorithm/provider matches runtime? Malformed signatures/invalid tags rejected?
 
-**Ứng dụng:** envelope có version/key ID/bounds? Key rotation/revoke/storage đã rõ? Replay protection/idempotency đã thiết kế? Authorization/business validation vẫn chạy sau verify? Log không chứa secret/tag/plaintext? Test tampering/truncation/wrong key/AAD/nonce/replay? Không chia sẻ mutable Cipher/Mac/Signature giữa threads?
+**Application:** envelope has version/key ID/bounds? Key rotation/revocation/storage clear? Replay protection/idempotency designed? Authorization/business validation still run post-verification? Logs contain no secrets/tags/plaintext? Tests for tampering/truncation/wrong key/AAD/nonce/replay? No mutable `Cipher`/`Mac`/`Signature` shared across threads?
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-**1. Authentication tag dùng để làm gì?** Kiểm tra toàn vẹn và xác thực dữ liệu theo key/thuật toán đã chọn.
+**1. What is an authentication tag used for?** Verifying data integrity and authenticity under the chosen key/algorithm.
 
-**2. AES-GCM cung cấp thuộc tính nào?** Mã hóa plaintext và xác thực ciphertext cùng AAD.
+**2. What properties does AES-GCM provide?** Plaintext encryption plus ciphertext and AAD authentication.
 
-**3. AAD có được mã hóa không?** Không; nó được xác thực nhưng vẫn công khai.
+**3. Is AAD encrypted?** No; it is authenticated while remaining public.
 
-**4. Tag GCM 128 bit dài bao nhiêu byte?** 16 byte.
+**4. How many bytes long is a 128-bit GCM tag?** 16 bytes.
 
-**5. Nonce GCM 96 bit dài bao nhiêu byte?** 12 byte.
+**5. How many bytes long is a 96-bit GCM nonce?** 12 bytes.
 
-**6. Có được reuse cùng key+nonce cho hai lần GCM encryption không?** Không; nonce phải unique theo key.
+**6. Can you reuse the same key+nonce for two GCM encryptions?** No; nonces must be unique per key.
 
-**7. `updateAAD` phải gọi lúc nào?** Sau init và trước khi bắt đầu xử lý ciphertext.
+**7. When must `updateAAD` be called?** After `init` and before starting to process ciphertext.
 
-**8. Java ném exception nào khi GCM tag không hợp lệ?** `AEADBadTagException`.
+**8. Which exception does Java throw when a GCM tag is invalid?** `AEADBadTagException`.
 
-**9. Có nên xử lý plaintext trước khi `doFinal` xác minh tag?** Không; output tạm thời chưa xác thực.
+**9. Should plaintext be processed before `doFinal` verifies the tag?** No; intermediate output is unauthenticated.
 
-**10. HMAC có mã hóa message không?** Không; HMAC chỉ xác thực với shared secret.
+**10. Does HMAC encrypt the message?** No; HMAC only authenticates using a shared secret.
 
-**11. SHA-256(message) có thay HMAC được không?** Không; attacker tự tính lại hash sau khi sửa message.
+**11. Can `SHA-256(message)` replace HMAC?** No; an attacker can recompute the hash after altering the message.
 
-**12. So sánh HMAC tag bằng API nào?** `MessageDigest.isEqual(expected, supplied)` sau khi kiểm tra độ dài.
+**12. Which API compares HMAC tags?** `MessageDigest.isEqual(expected, supplied)` after length validation.
 
-**13. Chữ ký số khác HMAC ở đâu?** Private key ký, public key xác minh; người chỉ có public key không tạo chữ ký mới.
+**13. How do digital signatures differ from HMAC?** A private key signs and a public key verifies; someone holding only the public key cannot forge new signatures.
 
-**14. Tag hợp lệ có chống replay không?** Không; cần sequence, request ID, replay store hoặc idempotency.
+**14. Does a valid tag prevent replay?** No; sequence numbers, request IDs, replay stores, or idempotency are needed.
 
-**15. Tag hợp lệ có chứng minh user được phép thanh toán không?** Không; authorization và business rules là bước riêng.
+**15. Does a valid tag prove a user is authorized to pay?** No; authorization and business rules are separate steps.
 
-**16. Nonce có cần giữ bí mật không?** Không; uniqueness là yêu cầu quan trọng.
+**16. Does a nonce need to be kept secret?** No; uniqueness is the critical requirement.
 
-**17. Có nên dùng một Cipher object cho nhiều threads?** Không chia sẻ instance có state giữa operations đồng thời.
+**17. Should one `Cipher` object be shared across threads?** Do not share stateful instances across concurrent operations.
 
-**18. Ed25519 có sẵn trong Java 8 không?** Không; JDK có built-in từ Java 15.
+**18. Is Ed25519 built into Java 8?** No; built into the JDK starting with Java 15.
 
-**19. HMAC-SHA-256 tag đầy đủ dài bao nhiêu?** 32 byte.
+**19. How long is a full HMAC-SHA-256 tag?** 32 bytes.
 
-**20. Nếu tag sai, có nên trả plaintext rỗng rồi tiếp tục không?** Không; phải reject và không tạo side effect.
+**20. If a tag fails, should you return empty plaintext and continue?** No; reject and create no side effects.
 
-## 35. Tổng kết
+## 35. Summary
 
-- **AES-GCM là AEAD**: cung cấp confidentiality và xác thực ciphertext/AAD bằng tag.
-- **`Cipher.doFinal` xác minh tag khi decrypt**; lỗi xác thực là `AEADBadTagException`.
-- **AAD không bí mật nhưng được bảo vệ toàn vẹn**; dùng để ràng buộc version, record ID, tenant và metadata.
-- **GCM nonce phải unique với mỗi key**; 96-bit nonce và 128-bit tag là cấu hình thông dụng. Random nonce vẫn cần quản lý collision risk/usage limits.
-- **Không dùng plaintext trước khi tag verification thành công**; fail closed, không tạo side effect.
-- **HMAC-SHA-256** xác thực message bằng shared secret nhưng không mã hóa; so sánh tag bằng `MessageDigest.isEqual`.
-- **Chữ ký số** dùng private/public key; public key phải được xác thực theo trust policy.
-- Tag hợp lệ **không chống replay, không cấp authorization và không chứng minh user identity** nếu key/trust model không gắn với danh tính đó.
-- Quản lý key, nonce, version, replay state, bounds, logging và rotation quan trọng ngang lời gọi crypto API.
-- AES-GCM, HMAC, `MessageDigest.isEqual` và `Signature` vẫn hiện hành; Ed25519/ChaCha20-Poly1305 có yêu cầu JDK mới hơn.
+- **AES-GCM is AEAD**: provides confidentiality and tag-based authentication of ciphertext/AAD.
+- **`Cipher.doFinal` verifies the tag on decryption**; authentication failure yields `AEADBadTagException`.
+- **AAD is not secret but is integrity-protected**; use it to bind version, record ID, tenant, and metadata.
+- **GCM nonces must be unique per key**; 96-bit nonces and 128-bit tags are standard configurations. Random nonces still require collision-risk/usage-limit management.
+- **Never use plaintext before tag verification succeeds**; fail closed with zero side effects.
+- **HMAC-SHA-256** authenticates messages via a shared secret without encrypting; compare tags with `MessageDigest.isEqual`.
+- **Digital signatures** use private/public keys; public keys must be validated per trust policy.
+- A valid tag **does not prevent replay, grant authorization, or prove user identity** unless the key/trust model binds that identity.
+- Key management, nonces, versioning, replay state, bounds, logging, and rotation matter as much as crypto API calls.
+- AES-GCM, HMAC, `MessageDigest.isEqual`, and `Signature` remain current; Ed25519/ChaCha20-Poly1305 require newer JDKs.
 
-### Tài liệu chính thức và tiêu chuẩn
+### Official Documentation and Standards
 
-- [Oracle Java SE 26 — Cipher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html): AEAD, AAD ordering, tag append/verify và `AEADBadTagException`.
-- [Oracle Java SE 8 — Cipher](https://docs.oracle.com/javase/8/docs/api/javax/crypto/Cipher.html): JCA AEAD/GCM, uniqueness của IV và `updateAAD`.
-- [Oracle Java SE 8 — GCMParameterSpec](https://docs.oracle.com/javase/8/docs/api/javax/crypto/spec/GCMParameterSpec.html): IV và độ dài tag theo bit.
-- [Oracle Java SE 26 — AEADBadTagException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/AEADBadTagException.html): exception khi AEAD tag không thể xác minh.
-- [Oracle Java SE 26 — Mac](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Mac.html): HMAC, `init`, `doFinal` và thuật toán hỗ trợ.
+- [Oracle Java SE 26 — Cipher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html): AEAD, AAD ordering, tag append/verify, and `AEADBadTagException`.
+- [Oracle Java SE 8 — Cipher](https://docs.oracle.com/javase/8/docs/api/javax/crypto/Cipher.html): JCA AEAD/GCM, IV uniqueness, and `updateAAD`.
+- [Oracle Java SE 8 — GCMParameterSpec](https://docs.oracle.com/javase/8/docs/api/javax/crypto/spec/GCMParameterSpec.html): IV and tag length in bits.
+- [Oracle Java SE 26 — AEADBadTagException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/AEADBadTagException.html): exception when AEAD tag verification fails.
+- [Oracle Java SE 26 — Mac](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Mac.html): HMAC, `init`, `doFinal`, and supported algorithms.
 - [Oracle Java SE 26 — MessageDigest](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/MessageDigest.html): `isEqual`.
-- [Oracle Java SE 26 — Signature](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): ký và xác minh chữ ký số.
-- [NIST SP 800-38D — GCM and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final): GCM, tag verification và uniqueness của IV; NIST ghi nhận publication đang được sửa đổi.
-- [RFC 5116 — Authenticated Encryption](https://www.rfc-editor.org/rfc/rfc5116.html): AEAD inputs, AAD và nonce uniqueness.
-- [RFC 9771 — Properties of AEAD Algorithms](https://www.rfc-editor.org/rfc/rfc9771.html): tính chất authenticated encryption hiện hành.
-- [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104.html): HMAC dựa trên hash và shared secret.
+- [Oracle Java SE 26 — Signature](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): signing and verifying digital signatures.
+- [NIST SP 800-38D — GCM and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final): GCM, tag verification, and IV uniqueness; NIST notes the publication is under revision.
+- [RFC 5116 — Authenticated Encryption](https://www.rfc-editor.org/rfc/rfc5116.html): AEAD inputs, AAD, and nonce uniqueness.
+- [RFC 9771 — Properties of AEAD Algorithms](https://www.rfc-editor.org/rfc/rfc9771.html): current authenticated encryption properties.
+- [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104.html): hash- and shared-secret-based HMAC.

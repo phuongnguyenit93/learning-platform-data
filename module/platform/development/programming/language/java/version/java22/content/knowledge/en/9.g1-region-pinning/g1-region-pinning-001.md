@@ -1,50 +1,50 @@
-# JEP 423: G1 region pinning và vấn đề khi mã native giữ vùng nhớ heap
+# JEP 423: G1 region pinning and the problem when native code holds heap memory
 
-JEP 423 được đưa vào JDK 22 để cải thiện cách Garbage-First Garbage Collector (G1) xử lý các vùng nhớ đang được mã native truy cập qua Java Native Interface (JNI). Trước đây, một JNI critical region có thể khiến G1 phải chờ trước khi thực hiện garbage collection (GC). Với region pinning, G1 có thể tiếp tục thu gom các vùng heap khác trong khi vẫn giữ nguyên vị trí của dữ liệu mà mã native đang sử dụng.
+JEP 423 was introduced in JDK 22 to improve how the Garbage-First Garbage Collector (G1) handles memory regions being accessed by native code through the Java Native Interface (JNI). Previously, a JNI critical region could force G1 to wait before performing garbage collection (GC). With region pinning, G1 can continue collecting other heap regions while keeping the data currently used by native code in place.
 
-Đây là cải tiến của bộ thu gom rác, không phải cú pháp Java mới hay API preview. Cơ chế vẫn được tài liệu GC của các JDK hiện hành mô tả; vì vậy kiến thức này tiếp tục hữu ích khi vận hành ứng dụng dùng G1 và thư viện native.
+This is a garbage collector improvement, not new Java syntax or a preview API. The mechanism is still described in the GC documentation of current JDKs; therefore, this knowledge remains useful when operating applications that use G1 and native libraries.
 
-## 1. Vì sao G1 cần biết một vùng nhớ đang được pin?
+## 1. Why does G1 need to know when a memory region is pinned?
 
-G1 chia Java heap thành nhiều region. Trong một lần thu gom, G1 chọn một tập region cần xử lý, thường gọi là *collection set*. G1 di chuyển các đối tượng còn sống từ những region này sang region khác. Sau khi di chuyển thành công, các region nguồn có thể được giải phóng và tái sử dụng. Quá trình di chuyển đối tượng này được gọi là *evacuation*.
+G1 divides the Java heap into many regions. During a collection, G1 selects a set of regions to process, often called the *collection set*. G1 moves live objects from these regions to other regions. After moving succeeds, the source regions can be freed and reused. This process of moving objects is called *evacuation*.
 
-Mã Java thông thường làm việc với tham chiếu đối tượng do JVM quản lý. JVM có thể cập nhật các tham chiếu khi GC di chuyển đối tượng. Mã native có thể làm việc trực tiếp với địa chỉ bộ nhớ. Chẳng hạn, JNI cung cấp `GetPrimitiveArrayCritical` để lấy con trỏ đến dữ liệu của một mảng primitive. Con trỏ này chỉ hợp lệ trong khoảng thời gian trước khi gọi hàm `ReleasePrimitiveArrayCritical` tương ứng.
+Regular Java code works with object references managed by the JVM. The JVM can update references when GC moves objects. Native code can work directly with memory addresses. For example, JNI provides `GetPrimitiveArrayCritical` to obtain a pointer to the data of a primitive array. This pointer is valid only for the period before calling the corresponding `ReleasePrimitiveArrayCritical` function.
 
-Khi có thể, JVM trả về con trỏ trực tiếp đến dữ liệu trong heap. Trong trường hợp khác, JVM có thể tạo một bản sao và trả về con trỏ đến vùng nhớ của bản sao đó. Nếu mã native đang giữ con trỏ trực tiếp mà GC di chuyển mảng, con trỏ native sẽ không còn trỏ đến vị trí dữ liệu hợp lệ. G1 vì thế phải bảo vệ dữ liệu đang được native truy cập.
+When possible, the JVM returns a direct pointer to the data in the heap. In other cases, the JVM may create a copy and return a pointer to the memory of that copy. If native code is holding a direct pointer while GC moves the array, the native pointer will no longer point to a valid data location. G1 must therefore protect data currently being accessed by native code.
 
-Trước JEP 423, cách bảo vệ này có thể buộc G1 chờ critical region kết thúc rồi mới thực hiện GC. Nếu mã native giữ critical region lâu hơn dự kiến, GC bị trì hoãn. Trong thời gian chờ, ứng dụng vẫn có thể tiếp tục cấp phát đối tượng và làm tăng áp lực lên heap.
+Before JEP 423, this protection could force G1 to wait for the critical region to end before performing GC. If native code held a critical region longer than expected, GC was delayed. While waiting, the application could still continue allocating objects and increase pressure on the heap.
 
-## 2. JEP 423 giải quyết vấn đề như thế nào?
+## 2. How does JEP 423 solve the problem?
 
-JEP 423 bổ sung cơ chế *region pinning* cho G1. Khi mã native lấy được con trỏ trực tiếp đến dữ liệu trong heap qua JNI critical API, G1 đánh dấu region chứa dữ liệu đó là đang được pin. G1 giữ đối tượng được native truy cập ở nguyên vị trí để con trỏ vẫn hợp lệ.
+JEP 423 adds a *region pinning* mechanism to G1. When native code obtains a direct pointer to data in the heap via a JNI critical API, G1 marks the region containing that data as pinned. G1 keeps the object accessed by native code in place so that the pointer remains valid.
 
-Trong lúc đó, G1 vẫn có thể thực hiện GC trên các region không bị pin. Nhờ vậy, một critical region không còn buộc toàn bộ hoạt động GC của G1 phải chờ kết thúc. Sau khi mã native gọi hàm release tương ứng, trạng thái pin được gỡ bỏ; region có thể được xem xét để evacuation trong các chu kỳ GC tiếp theo.
+Meanwhile, G1 can still perform GC on unpinned regions. As a result, a critical region no longer forces all G1 GC activity to wait for completion. After native code calls the corresponding release function, the pinned state is removed; the region can be considered for evacuation in subsequent GC cycles.
 
-Quy trình khái quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Mã Java truyền mảng primitive vào native method"] --> B["GetPrimitiveArrayCritical"]
-    B --> C{"JVM trả con trỏ trực tiếp?"}
-    C -->|"Có"| D["G1 pin region chứa dữ liệu"]
-    C -->|"Không, trả bản sao"| E["Native code thao tác trên bản sao"]
-    D --> F["G1 vẫn thu gom các region không bị pin"]
-    E --> G["G1 có thể quản lý region gốc bình thường"]
+    A["Java code passes primitive array to native method"] --> B["GetPrimitiveArrayCritical"]
+    B --> C{"Does JVM return a direct pointer?"}
+    C -->|"Yes"| D["G1 pins the region containing the data"]
+    C -->|"No, returns a copy"| E["Native code operates on the copy"]
+    D --> F["G1 still collects unpinned regions"]
+    E --> G["G1 can manage the original region normally"]
     F --> H["ReleasePrimitiveArrayCritical"]
     G --> H
-    H --> I["Gỡ pin hoặc giải phóng bản sao"]
-    I --> J["Region có thể được evacuation ở GC sau"]
+    H --> I["Unpin or free the copy"]
+    I --> J["Region can be evacuated in a later GC"]
 ```
 
-Điểm quan trọng là G1 pin ở cấp **region**, không chỉ khóa riêng một đối tượng. Region đang chứa dữ liệu được native truy cập phải được bảo vệ khỏi việc di chuyển hoặc thu hồi theo cách làm mất hiệu lực con trỏ. Vì thế, một region có thể tạm thời không được giải phóng hoàn toàn dù phần lớn dữ liệu trong đó không còn cần thiết. G1 có thể tiếp tục thu gom các vùng khác và thử evacuation lại khi điều kiện pin không còn.
+The key point is that G1 pins at the **region** level, not just locking a single object individually. The region containing data accessed by native code must be protected from being moved or reclaimed in a way that invalidates the pointer. Therefore, a region may temporarily fail to be completely freed even if most of the data in it is no longer needed. G1 can continue collecting other areas and retry evacuation once the pinning condition no longer holds.
 
-`GetPrimitiveArrayCritical` không đảm bảo lúc nào cũng trả về địa chỉ trực tiếp của mảng. JVM vẫn có thể trả về bản sao, ví dụ khi cách biểu diễn dữ liệu nội bộ không phù hợp để cung cấp con trỏ trực tiếp. Tham số `isCopy`, nếu được truyền vào, cho biết JVM có tạo bản sao hay không. Mã native không nên giả định rằng mọi lần gọi đều dẫn đến pin một region.
+`GetPrimitiveArrayCritical` does not guarantee that it will always return the direct address of the array. The JVM may still return a copy, for example when the internal data representation is not suitable for providing a direct pointer. The `isCopy` parameter, if passed, indicates whether the JVM made a copy. Native code should not assume that every call leads to pinning a region.
 
-## 3. Ví dụ sử dụng JNI critical region
+## 3. Example of using a JNI critical region
 
-Giả sử ứng dụng cần nhân từng phần tử của một mảng `double` với một hệ số trong native code.
+Suppose an application needs to multiply each element of a `double` array by a factor in native code.
 
-Phần khai báo Java:
+Java declaration:
 
 ```java
 package com.example;
@@ -56,7 +56,7 @@ public final class NativeScaler {
 }
 ```
 
-Phần triển khai JNI bằng C:
+JNI implementation in C:
 
 ```c
 #include <jni.h>
@@ -64,18 +64,18 @@ Phần triển khai JNI bằng C:
 JNIEXPORT void JNICALL
 Java_com_example_NativeScaler_multiply(JNIEnv *env, jclass clazz,
                                        jdoubleArray values, jdouble factor) {
-    /* Lấy độ dài trước khi vào critical region. */
+    /* Get the length before entering the critical region. */
     const jsize length = (*env)->GetArrayLength(env, values);
 
     jdouble *elements =
         (*env)->GetPrimitiveArrayCritical(env, values, NULL);
 
     if (elements == NULL) {
-        /* JVM có thể đã đặt một exception đang chờ xử lý. */
+        /* The JVM may have set a pending exception. */
         return;
     }
 
-    /* Chỉ thao tác trên con trỏ; không gọi JNI tùy ý hoặc thực hiện I/O. */
+    /* Operate only on the pointer; do not make arbitrary JNI calls or perform I/O. */
     for (jsize i = 0; i < length; ++i) {
         elements[i] *= factor;
     }
@@ -84,65 +84,65 @@ Java_com_example_NativeScaler_multiply(JNIEnv *env, jclass clazz,
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `GetArrayLength` được gọi trước khi vào critical region.
-- Nếu `GetPrimitiveArrayCritical` trả về `NULL`, hàm native kết thúc và để JVM xử lý exception đang chờ nếu có.
-- Trong khoảng giữa hàm lấy con trỏ và hàm release, mã native chỉ thao tác trên vùng dữ liệu đã nhận.
-- `ReleasePrimitiveArrayCritical` với mode `0` yêu cầu copy dữ liệu trở lại mảng Java nếu JVM đã tạo bản sao, đồng thời giải phóng bản sao đó. Nếu JVM trả về con trỏ trực tiếp, lời gọi này kết thúc việc truy cập critical region và cho phép G1 gỡ pin tương ứng.
+- `GetArrayLength` is called before entering the critical region.
+- If `GetPrimitiveArrayCritical` returns `NULL`, the native function exits and lets the JVM handle any pending exception.
+- Between the pointer-acquiring function and the release function, native code operates only on the received data region.
+- `ReleasePrimitiveArrayCritical` with mode `0` requests copying the data back to the Java array if the JVM created a copy, and frees that copy. If the JVM returned a direct pointer, this call ends the critical region access and allows G1 to unpin accordingly.
 
-Ví dụ này minh họa cách dùng JNI critical API có giới hạn thời gian ngắn. Region pinning không làm thay đổi hợp đồng sử dụng các hàm JNI này.
+This example illustrates short-lived usage of the JNI critical API. Region pinning does not change the contract for using these JNI functions.
 
-## 4. Những giới hạn vẫn phải tuân thủ
+## 4. Limitations that must still be observed
 
-Region pinning giúp G1 tiếp tục thu gom các region khác, nhưng không biến critical region thành một vùng thực thi native tùy ý. Theo JNI Specification, mã native trong cặp `GetPrimitiveArrayCritical` / `ReleasePrimitiveArrayCritical` cần tuân thủ các nguyên tắc sau:
+Region pinning allows G1 to continue collecting other regions, but it does not turn a critical region into an arbitrary native execution zone. According to the JNI Specification, native code within a `GetPrimitiveArrayCritical` / `ReleasePrimitiveArrayCritical` pair must obey the following rules:
 
-- Giữ critical region ngắn nhất có thể và gọi hàm release tương ứng ngay khi không còn cần con trỏ.
-- Không gọi các hàm JNI tùy ý trong critical region.
-- Không thực hiện system call có thể khiến thread hiện tại bị block và phải chờ một Java thread khác.
-- Không giữ hoặc tiếp tục sử dụng con trỏ sau khi đã gọi hàm release.
-- Kiểm tra con trỏ trả về; không giả định lời gọi luôn thành công hoặc luôn trả về dữ liệu trực tiếp trong heap.
+- Keep the critical region as short as possible and call the corresponding release function immediately when the pointer is no longer needed.
+- Do not call arbitrary JNI functions inside a critical region.
+- Do not make system calls that could cause the current thread to block and wait for another Java thread.
+- Do not retain or continue using the pointer after calling the release function.
+- Check the returned pointer; do not assume the call always succeeds or always returns direct heap data.
 
-Các giới hạn này giúp JVM quản lý an toàn vùng nhớ và tránh deadlock. JEP 423 thay đổi cách G1 phối hợp với critical region; nó không nới lỏng các quy tắc JNI.
+These restrictions help the JVM safely manage memory and avoid deadlocks. JEP 423 changes how G1 coordinates with critical regions; it does not relax the JNI rules.
 
-Ngoài ra, region pinning không loại bỏ mọi giới hạn của GC:
+In addition, region pinning does not eliminate all GC limitations:
 
-- Một đối tượng đang được native truy cập không thể được G1 di chuyển trong khi nó còn bị pin.
-- Nếu G1 gặp region có đối tượng pinned mà không thể evacuation hoàn toàn, lần GC đó có thể ghi nhận *evacuation failure* với nguyên nhân `Pinned`.
-- Region gặp evacuation failure có thể tạm thời chưa sẵn sàng cho cấp phát. G1 có thể xem xét evacuation lại trong các lần GC tiếp theo.
-- Pin quá nhiều region hoặc giữ pin quá lâu vẫn có thể làm tăng áp lực heap và ảnh hưởng đến khả năng thu hồi bộ nhớ.
-- JEP 423 là cải tiến dành cho G1. Không nên suy rộng hành vi này sang các garbage collector khác.
+- An object currently accessed by native code cannot be moved by G1 while it remains pinned.
+- If G1 encounters a region with a pinned object and cannot fully evacuate it, that GC may record an *evacuation failure* with the reason `Pinned`.
+- A region that experiences an evacuation failure may temporarily be unavailable for allocation. G1 can consider evacuating it again in subsequent GCs.
+- Pinning too many regions or holding pins for too long can still increase heap pressure and affect memory reclamation.
+- JEP 423 is an improvement for G1. This behavior should not be generalized to other garbage collectors.
 
-## 5. Quan sát khi vận hành
+## 5. Observations during operation
 
-Có thể chọn G1 và bật GC logging khi chạy ứng dụng để quan sát hoạt động của collector:
+You can select G1 and enable GC logging when running the application to observe the collector's behavior:
 
 ```bash
 java -XX:+UseG1GC -Xlog:gc -jar app.jar
 ```
 
-Khi G1 không thể evacuation một region do có đối tượng đang pinned, thông tin GC có thể hiển thị nguyên nhân `Pinned` trong phần evacuation failure. Đây là tín hiệu để kiểm tra các đường gọi JNI critical và thời gian native code giữ con trỏ. Bản thân tín hiệu này không chứng minh ứng dụng có lỗi; nó cho biết G1 đã phải giữ lại dữ liệu không thể di chuyển trong lần thu gom đó.
+When G1 cannot evacuate a region because of a pinned object, the GC log may show the reason `Pinned` in the evacuation failure section. This is a signal to inspect JNI critical call paths and how long native code holds pointers. This signal by itself does not prove the application has a bug; it indicates that G1 had to retain immovable data during that collection.
 
-Khi đánh giá tác động của JEP 423, nên đo trên workload thực tế có sử dụng JNI critical API. Theo dõi thời gian pause, tần suất GC, mức sử dụng heap và thời gian native code giữ con trỏ. Ứng dụng Java thuần không sử dụng JNI critical region thường không có thay đổi hiệu năng trực tiếp từ cơ chế này.
+When evaluating the impact of JEP 423, you should measure on a realistic workload that uses JNI critical APIs. Monitor pause times, GC frequency, heap usage, and how long native code holds pointers. Pure Java applications that do not use JNI critical regions typically see no direct performance change from this mechanism.
 
-## 6. Khi nào kiến thức này hữu ích?
+## 6. When is this knowledge useful?
 
-Region pinning đáng quan tâm khi ứng dụng dùng G1 và thư viện native cần truy cập dữ liệu mảng primitive trong Java heap. Một số ví dụ là xử lý ảnh, âm thanh, nén dữ liệu hoặc tính toán số có phần xử lý được triển khai bằng JNI.
+Region pinning is worth paying attention to when an application uses G1 and native libraries need to access primitive array data in the Java heap. Examples include image processing, audio, data compression, or numerical computation where part of the processing is implemented via JNI.
 
-Nếu ứng dụng không dùng JNI critical API, hoặc native library chỉ làm việc với vùng nhớ ngoài heap mà không lấy con trỏ đến dữ liệu Java heap theo cách này, JEP 423 có thể không tạo ra khác biệt trực tiếp. Trong mọi trường hợp, cần xác định collector đang chạy và đo trên workload thực tế thay vì mặc định rằng mọi lời gọi native đều được hưởng lợi như nhau.
+If the application does not use JNI critical APIs, or if the native library works only with off-heap memory without obtaining pointers to Java heap data in this way, JEP 423 may make no direct difference. In all cases, identify which collector is running and measure on a realistic workload instead of assuming all native calls benefit equally.
 
-| Khía cạnh | Trước JEP 423 | Với G1 có region pinning |
+| Aspect | Before JEP 423 | With G1 region pinning |
 |---|---|---|
-| Native code giữ con trỏ trực tiếp đến dữ liệu heap | G1 có thể phải chờ critical region kết thúc trước khi GC | G1 giữ region chứa dữ liệu ở nguyên vị trí và có thể thu gom region khác |
-| Phạm vi bị ảnh hưởng | GC có thể bị trì hoãn trong thời gian critical region | Region đang pin chịu giới hạn di chuyển; các region khác vẫn có thể được thu gom |
-| Sau khi native code release con trỏ | GC có thể tiếp tục sau thời gian chờ | Region được gỡ pin và có thể được evacuation ở các lần GC sau |
-| Quy tắc JNI | Critical region phải ngắn, không gọi JNI tùy ý và không block | Các quy tắc này vẫn giữ nguyên |
+| Native code holds a direct pointer to heap data | G1 might have to wait for the critical region to end before GC | G1 keeps the region containing the data in place and can collect other regions |
+| Scope affected | GC could be delayed for the duration of the critical region | The pinned region has movement restrictions; other regions can still be collected |
+| After native code releases the pointer | GC could resume after the wait | The region is unpinned and can be evacuated in subsequent GCs |
+| JNI rules | Critical regions must be short, make no arbitrary JNI calls, and must not block | These rules remain unchanged |
 
-## 7. Kết luận
+## 7. Conclusion
 
-JEP 423 cải thiện độ trễ của G1 khi mã native giữ con trỏ đến dữ liệu trong Java heap. G1 pin region chứa dữ liệu đó để bảo toàn con trỏ, đồng thời tiếp tục thu gom các region không bị pin. Cơ chế này hữu ích cho ứng dụng có JNI critical region, nhưng không thay thế việc quản lý con trỏ đúng cách: critical region vẫn cần ngắn, không block và luôn được kết thúc bằng hàm release tương ứng.
+JEP 423 improves G1 latency when native code holds pointers to data in the Java heap. G1 pins the region containing that data to preserve the pointer while continuing to collect unpinned regions. This mechanism is useful for applications with JNI critical regions, but it is no substitute for proper pointer management: critical regions still need to be short, non-blocking, and always ended with the corresponding release function.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423)
 - [Oracle JDK 22 Release Notes — Region Pinning for G1](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html)

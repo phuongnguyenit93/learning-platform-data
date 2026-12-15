@@ -1,103 +1,103 @@
-# Tùy biến `equals`, `hashCode` và `toString` theo cùng một hợp đồng trong Java record
+# Customizing `equals`, `hashCode`, and `toString` Under a Single Contract in Java Records
 
-> **Chủ đề:** Giá trị record – Java 14. `record` từng là tính năng preview trong Java 14–15 và **đã chính thức, ổn định từ Java 16**. Bài học dùng quy tắc và API vẫn được áp dụng trong Java hiện đại, với ví dụ chạy bằng JDK 17+; không dựa vào cú pháp preview. Trọng tâm là **tính nhất quán của giá trị record**, không chỉ là cách viết ba phương thức.
+> **Topic:** Record values – Java 14. `record` was a preview feature in Java 14–15 and **became official and stable in Java 16**. This lesson uses rules and APIs that still apply in modern Java, with examples runnable on JDK 17+; it does not rely on preview syntax. The focus is **consistency of a record's value**, not merely the syntax of writing the three methods.
 
-## 1. Vì sao ba phương thức này cần thống nhất?
+## 1. Why Must These Three Methods Agree?
 
-Với record đơn giản:
+For a simple record:
 
 ~~~java
 record OrderLine(String sku, int quantity) {}
 ~~~
 
-Java tự cung cấp constructor chuẩn, accessor `sku()`/`quantity()`, cùng ba phương thức:
+Java automatically provides a canonical constructor, `sku()`/`quantity()` accessors, and three methods:
 
-- `equals(Object)` xác định **hai record có cùng giá trị** hay không.
-- `hashCode()` tạo mã băm **phù hợp với cách định nghĩa bằng nhau**, để `HashSet`, `HashMap` và các cấu trúc dựa trên hash vận hành đúng.
-- `toString()` cung cấp **biểu diễn văn bản dễ đọc**, thường hữu ích khi xem log hoặc debug.
+- `equals(Object)` determines **whether two records represent the same value**.
+- `hashCode()` computes a hash code **consistent with the equality definition**, so `HashSet`, `HashMap`, and hash-based structures behave properly.
+- `toString()` provides a **human-readable text representation**, commonly helpful for logging or debugging.
 
-Trong record mặc định, giá trị được xét dựa trên **tất cả record components**. Với component tham chiếu, Java đánh giá tương đương ngữ nghĩa `Objects.equals`; với primitive, cách so sánh phù hợp với `compare` của wrapper tương ứng. Vì vậy, `double`/`float` có một số khác biệt so với phép `==` thông thường, chẳng hạn các giá trị NaN có thể được coi là bằng nhau theo so sánh của wrapper, còn `0.0` và `-0.0` là hai kết quả so sánh khác nhau theo `Double.compare`.
+In a default record, value is determined from **all record components**. For reference components, Java evaluates `Objects.equals`-equivalent semantics; for primitives, comparison matches the corresponding wrapper's `compare` method. Consequently, `double`/`float` behave slightly differently from ordinary `==`: for example, `NaN` values are treated as equal under wrapper comparison, while `0.0` and `-0.0` compare unequal under `Double.compare`.
 
-Điểm quan trọng: record diễn tả một **giá trị có cấu trúc** (*shallowly immutable data carrier*). Các trường component là `private final` nhưng một đối tượng mutable được component tham chiếu vẫn có thể thay đổi nội dung. Khi tự định nghĩa `equals`, `hashCode` hoặc `toString`, bạn đang xác lập ý nghĩa của giá trị ấy và phải duy trì tính nhất quán.
+Key point: a record expresses a **structured value** (*shallowly immutable data carrier*). Component fields are `private final`, yet a mutable object referenced by a component can still mutate its contents. When you define `equals`, `hashCode`, or `toString` yourself, you are defining that value's meaning and must preserve consistency.
 
-### Hợp đồng chung, ba mục đích khác nhau
+### One Contract, Three Distinct Purposes
 
-| Phương thức | Câu hỏi trả lời | Yêu cầu quan trọng |
+| Method | Question it answers | Key requirement |
 | --- | --- | --- |
-| `equals` | Hai instance có được xem là cùng một giá trị? | Quan hệ tương đương ổn định, phản xạ, đối xứng, bắc cầu; so với `null` là `false` |
-| `hashCode` | Giá trị này đi vào “nhóm băm” nào? | **Bằng nhau thì mã băm phải giống nhau**; không yêu cầu chiều ngược lại |
-| `toString` | Diễn tả giá trị này thế nào cho người đọc? | Ngắn, rõ, không lộ thông tin nhạy cảm; đối với `record`, **hai record bằng nhau phải có cùng biểu diễn chuỗi** trong trường hợp thông thường |
+| `equals` | Do two instances represent the same value? | Stable equivalence relation: reflexive, symmetric, transitive; `false` for `null` |
+| `hashCode` | Which "hash bucket" does this value go into? | **Equal values must produce equal hash codes**; converse is not required |
+| `toString` | How should this value be presented to readers? | Concise, clear, no sensitive leaks; for `record`, **equal records should normally have equal string representations** |
 
-`toString` **không phải hàm băm** và không cần biểu diễn duy nhất: hai record khác nhau vẫn có thể hiển thị cùng chuỗi nếu bạn chủ động rút gọn, ẩn dữ liệu. Ngược lại, nếu `a.equals(b) == true` mà `a.toString()` và `b.toString()` khác nhau do in những trường bị bỏ qua trong định nghĩa bằng nhau, cách tùy biến đó không phù hợp với invariant của `java.lang.Record`.
+`toString` is **not a hash function** and does not need to be unique: two unequal records may display the same string if you deliberately summarize or redact fields. Conversely, if `a.equals(b) == true` yet `a.toString()` and `b.toString()` differ because they print fields ignored by equality, that customization conflicts with `java.lang.Record`'s invariant.
 
-## 2. Nắm chính xác hợp đồng của `equals` và `hashCode`
+## 2. Understanding the Exact Contract of `equals` and `hashCode`
 
-### 2.1. `equals(Object)` là quan hệ tương đương
+### 2.1. `equals(Object)` Is an Equivalence Relation
 
-Khi `x`, `y`, `z` là các instance hợp lệ, cần duy trì:
+For valid instances `x`, `y`, and `z`, preserve:
 
-1. **Phản xạ (reflexive):** `x.equals(x)` là `true`.
-2. **Đối xứng (symmetric):** `x.equals(y)` và `y.equals(x)` cho cùng kết quả.
-3. **Bắc cầu (transitive):** nếu `x.equals(y)` và `y.equals(z)` thì `x.equals(z)`.
-4. **Nhất quán:** nếu dữ liệu dùng để so sánh không thay đổi, kết quả của những lần gọi liên tiếp không đổi.
-5. **Không bằng null:** `x.equals(null)` luôn là `false`.
+1. **Reflexive:** `x.equals(x)` is `true`.
+2. **Symmetric:** `x.equals(y)` and `y.equals(x)` return the same result.
+3. **Transitive:** if `x.equals(y)` and `y.equals(z)`, then `x.equals(z)`.
+4. **Consistent:** if comparison data does not mutate, consecutive calls return the same result.
+5. **Non-null:** `x.equals(null)` is always `false`.
 
-Record ngầm định là `final`; dùng kiểm tra `obj instanceof TenRecord other` là cách gọn để xác nhận cùng record class trong một phương thức override. Không thể có lớp con tùy ý làm mờ quan hệ bằng nhau như với nhiều class có kế thừa.
+Records are implicitly `final`; checking `obj instanceof RecordName other` is a concise way to verify the same record class inside an override. Arbitrary subclasses cannot blur the equality relation as happens with inheritable classes.
 
-**Chữ ký override đúng:**
+**Correct override signature:**
 
 ~~~java
 @Override
 public boolean equals(Object obj) {
-    // Trả true khi obj mang giá trị được xem là bằng record này.
+    // Return true when obj carries a value considered equal to this record.
 }
 ~~~
 
-Phải là `public boolean equals(Object)`. Phương thức `equals(TenRecord other)` chỉ là **overload**, không thay thế `equals(Object)`; đặt `@Override` sẽ giúp compiler phát hiện chữ ký viết sai.
+It must be `public boolean equals(Object)`. A method `equals(RecordName other)` is only an **overload**, not an override of `equals(Object)`; adding `@Override` lets the compiler catch an incorrect signature.
 
-### 2.2. `hashCode()` theo chính quy tắc bằng nhau
+### 2.2. `hashCode()` Follows the Same Equality Rule
 
-Nếu `x.equals(y)` thì **bắt buộc** `x.hashCode() == y.hashCode()`. Nếu hai hash code bằng nhau, **không được** kết luận hai đối tượng bằng nhau: va chạm hash là chuyện bình thường. Kết quả băm cần ổn định khi dữ liệu tham gia so sánh không thay đổi.
+If `x.equals(y)`, then **it is mandatory** that `x.hashCode() == y.hashCode()`. If two hash codes match, **never** conclude the objects are equal: hash collisions are normal. Hash results must stay stable whenever the data participating in equality does not change.
 
 ~~~java
 @Override
 public int hashCode() {
-    // Phải dùng đúng thông tin chi phối equals().
+    // Must use the exact same information that governs equals().
 }
 ~~~
 
-Không sử dụng `System.identityHashCode(this)`, mã ngẫu nhiên, thời gian hiện tại, hoặc các trường biến đổi tự do nếu `equals` so sánh theo giá trị. Với key trong `HashSet`/`HashMap`, thay đổi nội dung tham gia `hashCode` **sau khi thêm key** khiến tra cứu trở nên không đáng tin cậy.
+Do not use `System.identityHashCode(this)`, random numbers, current time, or freely mutating fields when `equals` compares by value. For keys in `HashSet`/`HashMap`, mutating data used by `hashCode` **after inserting the key** makes lookups unreliable.
 
-Java **không cam kết** thuật toán hash do compiler tạo cho record sẽ giữ nguyên qua mọi phiên bản JVM hoặc mọi lần chạy; đừng lưu `hashCode()` làm ID, chữ ký số, khóa database hay checksum ổn định.
+Java **does not guarantee** that the compiler-generated hash algorithm for records stays identical across JVM versions or runs; never store `hashCode()` as an ID, digital signature, database key, or stable checksum.
 
-### 2.3. Ràng buộc bổ sung của `java.lang.Record`
+### 2.3. Additional Invariants of `java.lang.Record`
 
-API `java.lang.Record` nêu hai invariant đáng nhớ:
+The `java.lang.Record` API notes two memorable invariants:
 
-- **Copy invariant:** với record `R` có components `c1, c2, ...`, bản sao `new R(r.c1(), r.c2(), ...)` phải `equals(r)`. Nếu accessor hoặc canonical constructor chuẩn hóa/sao chép, kết quả vẫn phải bảo toàn ý nghĩa giá trị.
-- **String invariant:** thông thường, hai record bằng nhau phải trả về **chuỗi `toString()` giống nhau**; ngoại lệ rất hiếm liên quan đến các component bằng nhau nhưng tự có biểu diễn chuỗi khác nhau. Khi bạn tự viết `toString` thì nên giữ invariant này một cách chủ động.
+- **Copy invariant:** for a record `R` with components `c1, c2, ...`, a copy `new R(r.c1(), r.c2(), ...)` must satisfy `equals(r)`. If an accessor or canonical constructor normalizes or copies, the result must still preserve value meaning.
+- **String invariant:** normally, two equal records should return **equal `toString()` strings**; rare exceptions involve equal components that themselves have distinct string representations. When writing `toString` yourself, proactively uphold this invariant.
 
-Điều này **không** có nghĩa `equals`, `hashCode` và `toString` phải có thuật toán giống nhau. Chúng phải **mô tả cùng một giá trị với các ràng buộc tương thích**, không phát sinh mâu thuẫn.
+This does **not** mean `equals`, `hashCode`, and `toString` share the same algorithm. They must **describe the same value under compatible constraints**, without contradictions.
 
-## 3. Khi nào nên giữ ba phương thức compiler sinh?
+## 3. When Should You Keep the Three Compiler-Generated Methods?
 
-Nếu components là các kiểu đã có ngữ nghĩa bằng nhau đúng với nghiệp vụ (ví dụ `String`, số nguyên, enum, một `List` không đổi) và không cần quy tắc đặc biệt, **giữ mặc định** thường dễ hiểu và an toàn hơn tự viết.
+If components are types whose equality semantics already fit your domain (such as `String`, integers, enums, or an unmodifiable `List`) and no special rules are needed, **keeping the defaults** is usually clearer and safer than writing them manually.
 
 ~~~java
 record OrderLine(String sku, int quantity) {}
 ~~~
 
-Với hai instance `new OrderLine("A-01", 3)`, `equals` là `true`, `hashCode` bằng nhau và `toString` mặc định thể hiện tên record cùng các component. Không nên **phụ thuộc vào chuỗi ký tự chính xác** của `toString` mặc định để parse hoặc làm định dạng trao đổi dữ liệu; cách hiển thị không được cam kết là schema ổn định.
+For two `new OrderLine("A-01", 3)` instances, `equals` is `true`, `hashCode` matches, and default `toString` includes the record name and components. Do not **rely on the exact character format** of default `toString` for parsing or data interchange; its display format is not guaranteed as a stable schema.
 
-Có hai tình huống khiến bạn nên xem xét kỹ hơn:
+Two situations call for closer inspection:
 
-**Trường hợp 1 – Component là mảng.**
+**Case 1 – Component is an array.**
 
 ~~~java
 record RawBytes(byte[] content) {}
 ~~~
 
-Hai mảng khác instance nhưng chứa `{1, 2, 3}` như nhau vẫn **không bằng nhau qua `Objects.equals`**; mảng Java kế thừa `equals` theo **identity**. Vì vậy:
+Two distinct array instances holding `{1, 2, 3}` are **not equal under `Objects.equals`**; Java arrays inherit **identity-based** `equals`. Thus:
 
 ~~~java
 var left = new RawBytes(new byte[] {1, 2, 3});
@@ -105,15 +105,15 @@ var right = new RawBytes(new byte[] {1, 2, 3});
 System.out.println(left.equals(right)); // false
 ~~~
 
-Đây là **đoạn minh họa**, đặt trong phương thức. Nếu bạn muốn “giá trị của byte[]” là **nội dung các byte**, cần tự xác định cách so sánh và hash phù hợp, rồi bảo vệ mảng khỏi bị sửa sau khi tạo.
+This is an **illustrative snippet** to place inside a method. If "the value of `byte[]`" is meant to be **the byte contents**, define appropriate comparison and hashing, and protect the array from post-construction mutation.
 
-**Trường hợp 2 – Component có thể bị thay đổi.** Ví dụ `record Group(List<String> members) {}` nhận vào `ArrayList` có thể thay đổi. Dù trường tham chiếu `members` là `final`, danh sách gốc vẫn mutable; `equals`/`hashCode` của record có thể thay đổi theo thời gian. Cân nhắc `List.copyOf` trong canonical constructor để có snapshot không sửa được; nếu phần tử danh sách mutable, đó mới là **bản sao nông**, chưa phải immutable sâu.
+**Case 2 – Component can be mutated.** For instance, `record Group(List<String> members) {}` accepts a mutable `ArrayList`. Even though the `members` reference field is `final`, the source list remains mutable; the record's `equals`/`hashCode` can shift over time. Consider `List.copyOf` in the canonical constructor for an unmodifiable snapshot; if list elements are mutable, that is still a **shallow copy**, not deeply immutable.
 
-## 4. Ví dụ hoàn chỉnh: tùy biến cả ba phương thức cho giá trị nhị phân
+## 4. Complete Example: Customizing All Three Methods for a Binary Value
 
-Yêu cầu nghiệp vụ: record `BinaryKey` được xem là bằng nhau nếu **các byte tương ứng bằng nhau**, không phụ thuộc việc hai mảng có cùng tham chiếu hay không. Hai instance bằng nhau phải có hash bằng nhau và `toString` thống nhất. Không để bên ngoài sửa nội dung giá trị sau khi khởi tạo.
+Business requirement: `BinaryKey` records are equal if their **corresponding bytes are equal**, regardless of whether two arrays share the same reference. Equal instances must share the same hash and consistent `toString`. External callers must not be able to mutate contents after initialization.
 
-Lưu chương trình dưới tên **`RecordValueDemo.java`**:
+Save the program as **`RecordValueDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -125,13 +125,13 @@ public class RecordValueDemo {
 
     public record BinaryKey(byte[] data) {
 
-        // Compact canonical constructor: phòng vệ lúc nhận dữ liệu.
+        // Compact canonical constructor: defend on input.
         public BinaryKey {
             Objects.requireNonNull(data, "data");
             data = data.clone();
         }
 
-        // Accessor tường minh: không để caller sửa mảng bên trong.
+        // Explicit accessor: prevent callers from mutating the internal array.
         @Override
         public byte[] data() {
             return data.clone();
@@ -160,9 +160,9 @@ public class RecordValueDemo {
         BinaryKey first = new BinaryKey(source);
         BinaryKey second = new BinaryKey(new byte[] {1, 2, 3});
 
-        source[0] = 99;          // thay đổi mảng nguồn
+        source[0] = 99;          // mutate source array
         byte[] exposed = first.data();
-        exposed[1] = 88;        // thay đổi mảng do accessor trả về
+        exposed[1] = 88;        // mutate array returned by accessor
 
         BinaryKey copy = new BinaryKey(first.data());
 
@@ -183,14 +183,14 @@ public class RecordValueDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+; `--release 17` xác nhận mã không cần tính năng ngôn ngữ mới hơn:
+Compile and run with JDK 17+; `--release 17` verifies that no newer language features are required:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RecordValueDemo.java
 java RecordValueDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -203,25 +203,25 @@ BinaryKey[data=[1, 2, 3]]
 false
 ~~~
 
-### Vì sao ví dụ này đáp ứng cùng một hợp đồng?
+### Why Does This Example Satisfy One Unified Contract?
 
-**1. Constructor và accessor bảo toàn dữ liệu.** `data = data.clone()` trong compact constructor tạo bản sao đầu vào; compiler gán trường `this.data` khi thân constructor kết thúc. Accessor `data()` cũng trả một bản sao. Do đó, sửa `source` hoặc `exposed` không làm thay đổi dữ liệu nội bộ và không làm `hashCode` đang dùng làm khóa bị đổi.
+**1. Constructor and accessor preserve data.** `data = data.clone()` inside the compact constructor copies the input; the compiler assigns `this.data` when the constructor body ends. The `data()` accessor also returns a clone. Consequently, mutating `source` or `exposed` cannot change internal data or alter the `hashCode` used for keys.
 
-**2. `equals` đúng theo nội dung.** `this == obj` là tối ưu hóa cho cùng instance; `instanceof BinaryKey other` bảo đảm đúng kiểu; `Arrays.equals(data, other.data)` so sánh từng byte theo thứ tự. Hai mảng có nội dung bằng nhau dù khác tham chiếu sẽ được xem là bằng nhau.
+**2. `equals` accurately compares content.** `this == obj` is a fast path for the same instance; `instanceof BinaryKey other` verifies exact type; `Arrays.equals(data, other.data)` compares bytes in order. Two arrays with matching contents are equal even with different references.
 
-**3. `hashCode` dùng cùng một quy tắc.** `Arrays.hashCode(data)` tạo hash dựa trên **các byte** trong mảng, tương thích với `Arrays.equals`. Không dùng `data.hashCode()` vì đó là hash theo identity của mảng.
+**3. `hashCode` follows the same rule.** `Arrays.hashCode(data)` computes a hash from the **bytes** in the array, matching `Arrays.equals`. Never use `data.hashCode()`, which is the array's identity hash.
 
-**4. `toString` thể hiện cùng nội dung giá trị.** `Arrays.toString(data)` hiển thị các byte theo thứ tự, nên hai `BinaryKey` có nội dung bằng nhau sẽ có chuỗi giống nhau. Trong ví dụ dữ liệu không nhạy cảm; **không in thẳng token, khóa mật mã, mật khẩu hay dữ liệu cá nhân** vào `toString` trong ứng dụng thật. Một biểu diễn rút gọn hoặc được che thông tin vẫn có thể hợp lệ, miễn không làm hai giá trị bằng nhau hiển thị khác nhau.
+**4. `toString` reflects the same value contents.** `Arrays.toString(data)` formats the bytes in order, so equal `BinaryKey` instances yield identical strings. The example uses non-sensitive data; **never print tokens, cryptographic keys, passwords, or personal data directly** in `toString` in real applications. A shortened or redacted representation is also valid as long as two equal values do not display differently.
 
-**5. Copy invariant giữ nguyên.** `new BinaryKey(first.data())` vẫn bằng `first` dù accessor trả bản sao mảng. `HashSet` chỉ có một phần tử sau khi thêm `first` và `second` vì chúng bằng nhau và hash nhất quán.
+**5. Copy invariant holds.** `new BinaryKey(first.data())` still equals `first` even though the accessor returns an array copy. `HashSet` holds only one element after adding `first` and `second` because they are equal and hash consistently.
 
-Các chương trình thực tế có thể tránh dùng mảng mutable như component nếu kiểu bất biến khác biểu diễn dữ liệu tốt hơn. Khi thật sự cần `byte[]`, thiết kế trên giúp record mang đúng ngữ nghĩa giá trị.
+Production code can avoid mutable array components altogether when a better immutable type exists. When `byte[]` is genuinely needed, this design gives the record proper value semantics.
 
-## 5. Một cách tốt hơn khi chỉ khác nhau về định dạng: chuẩn hóa trước khi lưu
+## 5. A Better Approach When Only Formatting Differs: Normalize Before Storing
 
-Không phải mọi yêu cầu bình đẳng “đặc biệt” đều bắt buộc override ba phương thức. Với mã định danh **được miền nghiệp vụ quy định không phân biệt chữ hoa/thường**, có thể chuẩn hóa trong canonical constructor, rồi **giữ `equals`/`hashCode`/`toString` mặc định** của record.
+Not every "special" equality requirement forces overriding all three methods. For identifiers **defined by the business domain as case-insensitive**, normalize inside the canonical constructor and **keep the record's default `equals`/`hashCode`/`toString`**.
 
-Ví dụ độc lập, lưu thành **`NormalizeDemo.java`**:
+Standalone example, saved as **`NormalizeDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -264,13 +264,13 @@ true
 AB-7
 ~~~
 
-**Vì sao đúng?** Hai giá trị đầu vào khác cách viết nhưng cùng được chuẩn hóa thành `"AB-7"` **trước khi lưu**, nên ba phương thức mặc định đã mô tả một giá trị thống nhất. `Locale.ROOT` tránh để quy tắc chữ hoa/thường phụ thuộc locale của máy chạy; tuy nhiên, **chỉ áp dụng chuẩn hóa này khi quy tắc của mã định danh cho phép**. Tên người, nội dung văn bản và định danh có phân biệt hoa/thường không nên tự tiện chuẩn hóa theo cách này. Nếu quy tắc chuẩn hóa thay đổi, cân nhắc tác động đến key và dữ liệu đã lưu.
+**Why is this right?** Two inputs with different formatting are normalized to `"AB-7"` **before storage**, so the three default methods already describe one unified value. `Locale.ROOT` prevents casing rules from depending on the host machine's locale; however, **apply this normalization only when identifier rules permit it**. Human names, text content, and case-sensitive identifiers must not be arbitrarily normalized this way. If normalization rules change later, evaluate the impact on keys and persisted data.
 
-Nguyên tắc thực hành: **thiết kế dữ liệu canonical trước**; chỉ override khi phép so sánh/hash mặc định **thật sự không thể** biểu diễn ý nghĩa giá trị cần thiết.
+Practical principle: **design canonical data first**; override only when default equality/hashing **truly cannot** express the required value semantics.
 
-## 6. Những quy tắc tùy biến cần nhớ
+## 6. Customization Rules to Remember
 
-### 6.1. Override đúng chữ ký và đúng mức truy cập
+### 6.1. Override with Exact Signatures and Visibility
 
 ~~~java
 record Token(String value) {
@@ -293,95 +293,95 @@ record Token(String value) {
 }
 ~~~
 
-Đây là **một khai báo record độc lập** minh họa bộ override hợp lệ. Với `String`, phép override này không cải thiện đáng kể so với ba phương thức mặc định; nó nhắc lại chính xác kiểu trả về, access modifier và cách các phương thức phải dùng cùng giá trị.
+This is a **standalone record declaration** illustrating a valid set of overrides. For `String`, this override adds no real benefit over the three defaults; it simply reinforces the exact return types, access modifiers, and how all three methods must operate on the same value.
 
-Nhầm lẫn phổ biến:
+Common mistake:
 
 ~~~java
-// Chỉ là overload, KHÔNG thay thế equals(Object):
+// Merely an overload, does NOT replace equals(Object):
 public boolean equals(Token other) {
     return other != null && value.equals(other.value);
 }
 ~~~
 
-Nếu khai báo trong `Token`, phương thức trên không làm thay đổi `equals(Object)` được compiler sinh. Đặt `@Override` vào một overload sai sẽ được compiler báo lỗi, vì vậy nên dùng annotation đó khi có chủ đích override.
+If declared in `Token`, that method does not replace the compiler-generated `equals(Object)`. Placing `@Override` on a bad overload triggers a compile error, so always use that annotation when intending to override.
 
-### 6.2. Không dùng khác kiểu so sánh ở hai phía
+### 6.2. Do Not Use Different Comparison Rules on Both Sides
 
-Ví dụ lỗi logic: `equals` dùng `equalsIgnoreCase` cho một `String`, nhưng `hashCode` lại gọi `String.hashCode` trên chuỗi gốc. Hai chuỗi `"ABC"` và `"abc"` có thể được xem là bằng nhau nhưng hash khác nhau ⇒ **vi phạm hợp đồng** và làm hỏng hành vi khi dùng trong `HashSet`/`HashMap`. Cách đơn giản và nhất quán hơn là chuẩn hóa theo quy tắc miền dữ liệu trước khi lưu (mục 5); nếu thực sự phải override, cả equality và hashing phải dùng **cùng quy tắc chuẩn hóa**.
+Logic error example: `equals` uses `equalsIgnoreCase` on a `String`, while `hashCode` calls `String.hashCode` on the raw string. `"ABC"` and `"abc"` compare equal yet produce different hashes ⇒ **breaks the contract** and corrupts `HashSet`/`HashMap` behavior. The simpler and more consistent approach is domain-appropriate normalization before storage (Section 5); if you genuinely must override, both equality and hashing must use **the same normalization rules**.
 
-Với số thập phân `BigDecimal`, `equals` **có xét scale** (`1.0` khác `1.00`), còn `compareTo` chỉ so sánh giá trị số. Nếu muốn coi hai giá trị đó tương đương, phải thiết kế rõ cách chuẩn hóa/so sánh và hash tương ứng. Đừng chuyển một phía sang `compareTo(...) == 0` nhưng vẫn dùng hash mặc định nếu giá trị scale khác nhau có thể bị coi là bằng nhau.
+For `BigDecimal`, `equals` **considers scale** (`1.0` differs from `1.00`), while `compareTo` compares numeric value only. If you want them treated as equivalent, explicitly design matching normalization/comparison and hashing. Do not switch one side to `compareTo(...) == 0` while keeping default hashing if differently scaled values can compare equal.
 
-Với component số thực nguyên thủy `double` hoặc `float`, tránh tùy tiện đổi equality mặc định của record thành `==`; `Double.compare`/`Float.compare` có cách xử lý NaN và signed zero cần được cân nhắc cùng với hash.
+For primitive `double` or `float` components, avoid arbitrarily changing default record equality to `==`; `Double.compare`/`Float.compare` handle `NaN` and signed zero in ways that must stay aligned with hashing.
 
-### 6.3. Mảng một chiều và mảng lồng nhau
+### 6.3. One-Dimensional vs. Nested Arrays
 
-- `byte[]`, `int[]` hoặc `String[]` **một chiều**: thường dùng bộ ba tương ứng `Arrays.equals`, `Arrays.hashCode` và `Arrays.toString`.
-- Mảng **lồng nhau** như `byte[][]`: nếu muốn so sánh **nội dung theo tầng**, dùng `Arrays.deepEquals`, `Arrays.deepHashCode` và `Arrays.deepToString` cho object-array phù hợp. Phải quyết định cả việc sao chép **các mảng con**, vì `outer.clone()` mới sao chép lớp ngoài.
-- Đừng mặc định `Objects.equals(a, b)` so sánh nội dung hai mảng; nó chỉ gọi `equals` của mảng, tức so sánh identity.
-- `Objects.hash(data)` với một array cũng dễ gây hiểu nhầm về varargs và không phải công cụ thay thế `Arrays.hashCode(data)` để bảo đảm cùng ngữ nghĩa với `Arrays.equals`.
+- **One-dimensional** `byte[]`, `int[]`, or `String[]`: typically use the trio `Arrays.equals`, `Arrays.hashCode`, and `Arrays.toString`.
+- **Nested** arrays such as `byte[][]`: to compare **contents recursively across levels**, use `Arrays.deepEquals`, `Arrays.deepHashCode`, and `Arrays.deepToString` for appropriate object arrays. Also handle copying **inner arrays**, because `outer.clone()` only copies the outer layer.
+- Do not assume `Objects.equals(a, b)` compares two arrays by contents; it invokes the array's `equals`, which compares identity.
+- `Objects.hash(data)` with a single array can also cause varargs confusion and is not a substitute for `Arrays.hashCode(data)` to stay consistent with `Arrays.equals`.
 
-### 6.4. Thiết kế `toString` cho người dùng, không dùng làm serialization
+### 6.4. Design `toString` for Humans, Not as Serialization
 
-- Nội dung nên **ổn định theo giá trị** và dễ đọc; nếu các record được xem là bằng nhau, không in kèm timestamp, identity hash hoặc trạng thái ngoài không ổn định khiến chuỗi của chúng khác nhau.
-- Có thể ẩn hoặc rút gọn dữ liệu nhạy cảm; không nhất thiết mọi record khác nhau phải có `toString` khác nhau.
-- Nếu record mang dữ liệu rất lớn, tránh xây chuỗi dài làm tốn RAM/log hoặc rò rỉ thông tin.
-- Không parse `toString` mặc định để khôi phục record, dùng định dạng serialization có schema thích hợp (JSON, binary format...) nếu cần trao đổi/lưu trữ.
-- `hashCode` cũng không phải định dạng lưu trữ ổn định, vì thuật toán có thể thay đổi giữa môi trường chạy và có va chạm.
+- Output should be **value-stable** and readable; if two records are considered equal, do not include timestamps, identity hashes, or unstable external state that makes their strings differ.
+- Sensitive data can be omitted or redacted; unequal records do not necessarily have to produce distinct `toString` strings.
+- If a record carries very large data, avoid building huge strings that waste memory/logs or leak data.
+- Never parse default `toString` to deserialize a record; use a proper schema-based serialization format (JSON, binary format, etc.) for interchange or persistence.
+- `hashCode` is likewise not a stable storage format, since algorithms can vary across runtimes and collisions exist.
 
-## 7. Những lỗi thường gặp và hậu quả thực tế
+## 7. Common Mistakes and Real-World Consequences
 
-| Sai sót | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Override `equals` nhưng giữ `hashCode` theo giá trị khác | `HashSet` có thể giữ hai phần tử được coi là bằng nhau | Định nghĩa equality/hash trên cùng thông tin |
-| `equals` bỏ qua component `label`, `toString` vẫn in `label` khác nhau | Hai record bằng nhau có thể cho hai chuỗi khác nhau | Thống nhất biểu diễn hoặc cân nhắc lại khái niệm value |
-| So sánh mảng bằng `==`/`Objects.equals` | Hai mảng nội dung giống nhau bị coi là khác | `Arrays.equals` hoặc `deepEquals` phù hợp |
-| Hash mảng bằng `data.hashCode()` nhưng equals bằng `Arrays.equals` | Equal records có thể có hash khác nhau | `Arrays.hashCode(data)` |
-| Chỉ clone mảng lúc tạo, accessor trả trực tiếp trường | Bên gọi sửa mảng bên trong, hash key thay đổi | Sao chép ở cả đầu vào và đầu ra |
-| Chỉ clone accessor, constructor giữ mảng đầu vào | Bên gọi sửa mảng gốc, giá trị record thay đổi | Copy trong constructor |
-| `List.copyOf` nhưng phần tử là mutable object | Có thể bị thay đổi sâu qua phần tử | Chọn phần tử immutable hoặc copy phù hợp |
-| Nhầm `equals(T)` với `equals(Object)` | Không override đúng phương thức | Dùng `@Override public boolean equals(Object)` |
-| Định nghĩa `toString` bằng dữ liệu nhạy cảm | Rò rỉ trong log và thông báo lỗi | Chỉ in thông tin an toàn, giới hạn |
-| Dùng `hashCode` làm ID hoặc checksum | Có va chạm, không ổn định giữa lần chạy | Dùng ID/checksum theo hợp đồng riêng |
+| Overriding `equals` while leaving `hashCode` based on different values | `HashSet` can retain two elements considered equal | Base equality and hash on the exact same data |
+| `equals` ignores `label`, while `toString` still prints differing `label`s | Two equal records can yield different strings | Align representation or reconsider the value concept |
+| Comparing arrays with `==`/`Objects.equals` | Two equal-content arrays appear unequal | Use `Arrays.equals` or `deepEquals` as appropriate |
+| Hashing an array with `data.hashCode()` while `equals` uses `Arrays.equals` | Equal records can produce different hashes | Use `Arrays.hashCode(data)` |
+| Cloning array only at creation while accessor returns field directly | Callers mutate internal array, shifting key hash | Copy on both input and output |
+| Cloning only in accessor while constructor retains input array | Callers mutate original array, altering record value | Copy inside the constructor |
+| Using `List.copyOf` when elements are mutable objects | Deep mutation can still occur via elements | Pick immutable elements or copy appropriately |
+| Confusing `equals(T)` with `equals(Object)` | Fails to override the right method | Use `@Override public boolean equals(Object)` |
+| Including sensitive data in `toString` | Leaks into logs and error messages | Print only safe, bounded metadata |
+| Using `hashCode` as an ID or checksum | Collides and lacks cross-run stability | Use dedicated IDs or specified checksums |
 
-### Một ví dụ vi phạm string invariant của record
+### Example Violating the Record String Invariant
 
-Giả sử có một record với components `id` và `displayName`. Nếu `equals` chỉ so sánh `id` nhưng `toString` giữ mặc định in **cả `id` và `displayName`**, thì hai record có cùng `id` nhưng tên hiển thị khác nhau sẽ **bằng nhau** mà có thể cho **hai chuỗi khác nhau**. Đây là lý do không nên tùy tiện biến record nhiều components thành “entity so sánh theo ID” bằng một override đơn lẻ.
+Suppose a record has components `id` and `displayName`. If `equals` compares only `id` while default `toString` prints **both `id` and `displayName`**, two records with the same `id` and different display names will be **equal** yet produce **different strings**. That is why you should not turn a multi-component record into an "ID-compared entity" via a single ad-hoc override.
 
-Nếu nghiệp vụ cần **entity identity** dựa trên ID nhưng các thuộc tính khác thay đổi trong vòng đời, một class/entity thiết kế theo identity và lifecycle có thể rõ ràng hơn record value carrier. Nếu thực sự muốn record, cần đặt hợp đồng equality, hash, string và copy rõ ràng.
+If your domain requires **entity identity** based on ID while other attributes evolve across a lifecycle, a regular class/entity modeled around identity and lifecycle is clearer than a record value carrier. If you genuinely use a record, establish clear equality, hash, string, and copy contracts.
 
-## 8. Cách kiểm tra ba phương thức trong mã thật
+## 8. How to Test All Three Methods in Real Code
 
-Các kiểm tra hữu ích gồm:
+Useful checks include:
 
 1. **Reflexive:** `a.equals(a)`.
 2. **Null:** `!a.equals(null)`.
 3. **Symmetric:** `a.equals(b) == b.equals(a)`.
-4. **Transitive:** với `a`, `b`, `c` cùng giá trị, nếu `a.equals(b)` và `b.equals(c)` thì `a.equals(c)`.
-5. **Equal ⇒ same hash:** `a.equals(b)` kéo theo `a.hashCode() == b.hashCode()`. Không kiểm tra chiều ngược.
-6. **Equal ⇒ same string** với record khi các component có biểu diễn chuẩn: `a.equals(b)` kéo theo `a.toString().equals(b.toString())`.
+4. **Transitive:** for equal-valued `a`, `b`, `c`, if `a.equals(b)` and `b.equals(c)` then `a.equals(c)`.
+5. **Equal ⇒ same hash:** `a.equals(b)` implies `a.hashCode() == b.hashCode()`. Do not assert the converse.
+6. **Equal ⇒ same string** for records whose components have canonical representations: `a.equals(b)` implies `a.toString().equals(b.toString())`.
 7. **Copy invariant:** `a.equals(new R(a.c1(), a.c2(), ...))`.
-8. **Defensive copying:** sửa dữ liệu nguồn và dữ liệu từ accessor; `equals` và `hashCode` của record gốc phải giữ nguyên khi yêu cầu giá trị immutable.
-9. **Hash-based collection:** đưa các instance equal vào `HashSet`; tập chỉ có một phần tử tương đương. Sau đó tra cứu bằng một instance mới equal.
-10. **Đầu vào bất thường:** kiểm tra null, mảng rỗng, giá trị lớn, đối tượng không cùng record class, mảng lồng nhau hoặc phần tử mutable nếu thuộc miền dữ liệu.
+8. **Defensive copying:** mutate source inputs and accessor outputs; the original record's `equals` and `hashCode` must remain unchanged when immutable value semantics are required.
+9. **Hash-based collections:** insert equal instances into a `HashSet`; the set must retain one equivalent entry. Then look up using a newly created equal instance.
+10. **Edge inputs:** test `null`, empty arrays, large payloads, instances of a different record class, nested arrays, or mutable elements if part of the domain.
 
-Không chỉ kiểm tra một ví dụ “đúng”: thử cả các cặp **không bằng nhau**, các bản sao được tái tạo từ accessor, và dữ liệu bị sửa ở ranh giới. Trong `RecordValueDemo`, các phép kiểm tra equality, hash, string, copy invariant và `HashSet` cho kết quả quan sát cụ thể.
+Do not test only one "positive" case: test **unequal** pairs, copies reconstructed from accessors, and mutations at boundaries. In `RecordValueDemo`, the checks for equality, hashing, string output, copy invariant, and `HashSet` demonstrate concrete observable behavior.
 
-## 9. Tự luyện
+## 9. Practice Exercises
 
-1. Chạy đoạn `RawBytes` ở mục 3, giải thích vì sao hai mảng khác tham chiếu nhưng cùng byte lại bị xem là khác. Thử truyền **cùng một mảng** vào hai instance để thấy sự khác biệt.
-2. Xóa riêng override `equals`, `hashCode` hoặc `toString` của `BinaryKey`. Dự đoán và quan sát điều gì không còn đúng trong ba phép kiểm tra consistency.
-3. Tạo `record Matrix(int[][] values)` có bản sao phòng vệ của cả outer và inner arrays, sau đó tùy biến `equals`/`hashCode`/`toString` theo nội dung. Kiểm tra bản sao từ accessor.
-4. Tạo `record ProductCode(String code)` với bất biến code không null/blank và không phân biệt hoa/thường theo **quy tắc nghiệp vụ**, áp dụng normalization trong canonical constructor, giữ ba phương thức mặc định.
-5. Tạo hai record bằng nhau theo `id` nhưng khác `description`, rồi chứng minh nếu `toString` in `description` thì string invariant bị vi phạm. Đề xuất lại mô hình giá trị.
-6. So sánh `BigDecimal("1.0")` và `BigDecimal("1.00")`: giải thích vì sao việc dùng `compareTo` cho equality nhưng giữ hash mặc định có thể sai.
-7. Tạo `HashSet<BinaryKey>`, thêm hai instance cùng nội dung, rồi kiểm tra `contains(new BinaryKey(...))`. Thử cố ý bỏ defensive copy để thấy rủi ro khi mảng bị thay đổi sau khi thêm vào tập.
+1. Run the `RawBytes` snippet from Section 3 and explain why two arrays with different references yet identical bytes are treated as unequal. Try passing **the same array** to both instances to see the difference.
+2. Temporarily remove the `equals`, `hashCode`, or `toString` override from `BinaryKey` one at a time. Predict and observe which consistency checks break.
+3. Create `record Matrix(int[][] values)` with defensive copying of both outer and inner arrays, then customize `equals`/`hashCode`/`toString` by content. Verify reconstructing from the accessor.
+4. Create `record ProductCode(String code)` with non-null/non-blank invariants and case-insensitivity per **business rules**, normalizing in the canonical constructor while keeping the three default methods.
+5. Create two records equal by `id` but differing in `description`, then show that if `toString` prints `description`, the string invariant breaks. Propose a better value model.
+6. Compare `BigDecimal("1.0")` and `BigDecimal("1.00")`: explain why using `compareTo` for equality while keeping default hashing is wrong.
+7. Create a `HashSet<BinaryKey>`, add two equal-content instances, and test `contains(new BinaryKey(...))`. Temporarily remove defensive copying to observe the risk when an array mutates after insertion.
 
-## 10. Tài liệu chính thống
+## 10. Official Documentation
 
-- [Oracle Java 25 – Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): cấu trúc record, các thành viên sinh tự động và các phương thức có thể khai báo tường minh.
-- [Java SE 21 API – java.lang.Record](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): hợp đồng `equals`, `hashCode`, `toString`, copy invariant và string invariant.
-- [Java SE 21 JLS `8.10 – Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): ngữ nghĩa Record trong ngôn ngữ Java.
-- [Java SE 21 API – java.util.Arrays](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): bộ phương thức `equals`, `hashCode`, `toString` và các biến thể `deep...`.
+- [Oracle Java 25 – Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): record structure, compiler-generated members, and explicitly declarable methods.
+- [Java SE 21 API – java.lang.Record](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): `equals`, `hashCode`, `toString` contracts, copy invariant, and string invariant.
+- [Java SE 21 JLS §8.10 – Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): Record semantics in the Java language.
+- [Java SE 21 API – java.util.Arrays](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `equals`, `hashCode`, `toString`, and `deep...` variants.
 
-**Điều cốt lõi:** Record mặc định đã có ngữ nghĩa giá trị dựa trên components. Khi cần tùy biến, hãy quyết định chính xác **thế nào là hai giá trị bằng nhau**, tạo hash đúng theo cùng tiêu chí, giữ chuỗi mô tả nhất quán, và bảo vệ dữ liệu mutable để kết quả không thay đổi sau khi tạo record.
+**Bottom line:** Default records already provide component-based value semantics. When customization is needed, decide precisely **what makes two values equal**, compute hashes from the exact same criteria, keep string output consistent, and protect mutable data so results never shift after record creation.

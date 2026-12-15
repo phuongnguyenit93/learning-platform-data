@@ -1,27 +1,27 @@
-# Cấp phát theo vùng của G1 (G1 Region-Based Allocation)
+# G1 Region-Based Allocation
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-**Garbage-First Garbage Collector (G1 GC)** tổ chức Java heap thành nhiều **heap regions** có kích thước bằng nhau, thay vì coi Eden, Survivor và Old như ba vùng vật lý lớn, liên tục và cố định. Khi ứng dụng tạo đối tượng, G1 sử dụng các vùng phù hợp để cấp phát; khi GC chạy, G1 lựa chọn những nhóm vùng cần thu hồi rồi **sao chép các đối tượng còn sống** sang vùng đích trước khi tái sử dụng vùng nguồn.
+The **Garbage-First Garbage Collector (G1 GC)** organizes the Java heap into many equal-sized **heap regions**, rather than treating Eden, Survivor, and Old as three large, contiguous, fixed physical areas. When the application creates objects, G1 uses suitable regions for allocation; when GC runs, G1 selects groups of regions to reclaim and **copies surviving objects** to destination regions before reusing the source regions.
 
-Bài học tập trung vào câu hỏi **“Cấp phát theo vùng của G1 diễn ra như thế nào?”** trong ngữ cảnh **G1 và NUMA**, bao gồm:
+This lesson focuses on the question **"How does G1 region-based allocation work?"** in the context of **G1 and NUMA**, including:
 
-- Heap region là gì? Vì sao region khác với một Java object hoặc một TLAB?
-- Mảng và object thông thường được cấp phát ở **Eden regions** ra sao?
-- Vai trò của **Thread-Local Allocation Buffer (TLAB)**, đường cấp phát nhanh và đường cấp phát khi TLAB không đủ chỗ.
-- Phân biệt **Free, Eden, Survivor, Old** và **Humongous regions**.
-- Điều gì xảy ra với các vùng khi **Young GC** hoặc **Mixed GC** chọn chúng để thu hồi?
-- Tại sao object lớn có đường cấp phát đặc biệt và liên quan tới **ngưỡng bằng nửa region**?
-- G1 sử dụng region để cải thiện khả năng quản lý **NUMA memory locality** như thế nào; tính năng này có điều kiện phần cứng/hệ điều hành gì?
-- Đọc **Unified GC Logging** để thấy số region thực tế và kiểm chứng bằng một chương trình Java 17+.
+- What is a heap region? Why is a region different from a Java object or a TLAB?
+- How are arrays and ordinary objects allocated in **Eden regions**?
+- The role of the **Thread-Local Allocation Buffer (TLAB)**, the fast allocation path, and the allocation path when the TLAB does not have enough space.
+- Distinguishing **Free, Eden, Survivor, Old**, and **Humongous regions**.
+- What happens to regions when **Young GC** or **Mixed GC** selects them for reclamation?
+- Why large objects have a special allocation path and how it relates to the **half-region threshold**?
+- How G1 uses regions to improve **NUMA memory locality** management; what hardware/OS conditions does this feature require?
+- Reading **Unified GC Logging** to see actual region counts and verifying with a Java 17+ program.
 
-**Phiên bản và tính hiện hành:** G1 đã là một garbage collector chuẩn từ lâu, đang được sử dụng trong các JDK hiện đại. Tối ưu **NUMA-aware memory allocation cho G1** xuất hiện trong **Java 14 (JEP 345)** và vẫn có ý nghĩa trên những hệ thống NUMA được hỗ trợ. Phần thực hành sử dụng **Java 17+ và các tùy chọn HotSpot đang được hỗ trợ**; không dạy cách ghi log `-XX:+PrintGCDetails` kiểu cũ như phương pháp chính, và không sử dụng các tính năng legacy/preview.
+**Versions and currency:** G1 has long been a standard garbage collector and is used in modern JDKs. The **NUMA-aware memory allocation optimization for G1** appeared in **Java 14 (JEP 345)** and remains relevant on supported NUMA systems. The hands-on section uses **Java 17+ and currently supported HotSpot options**; it does not teach legacy logging such as `-XX:+PrintGCDetails` as the primary approach, and does not use legacy/preview features.
 
-## 2. Khái niệm cốt lõi: heap region
+## 2. Core Concept: Heap Region
 
-Một **heap region** của G1 là một dải địa chỉ heap **liên tục trong không gian địa chỉ ảo**, có kích thước cố định trong một JVM đang chạy. G1 chia heap thành nhiều region bằng nhau và quản lý trạng thái của chúng.
+A G1 **heap region** is a **contiguous range in virtual address space** of the heap, with a fixed size within a running JVM. G1 divides the heap into many equal regions and manages their states.
 
-Sơ đồ đơn giản, **không phải ảnh chụp heap thực tế**:
+Simplified diagram, **not an actual heap snapshot**:
 
 ~~~text
 Java heap (virtual address space)
@@ -30,334 +30,334 @@ Java heap (virtual address space)
 +------+------+------+------+------+------+------+------+
    R0     R1     R2     R3     R4     R5     R6     R7
 
-R0 ... R7: mỗi region cùng một kích thước.
-Eden, Survivor, Old là các tập region theo vai trò.
-Các region cùng thế hệ không bắt buộc nằm cạnh nhau.
+R0 ... R7: each region has the same size.
+Eden, Survivor, Old are sets of regions by role.
+Regions of the same generation do not have to be adjacent.
 ~~~
 
-Các ý quan trọng:
+Key points:
 
-1. **Region là đơn vị cấp phát và thu hồi bộ nhớ ở cấp quản lý G1.** Một region thường chứa **nhiều object**, không phải “một object ứng với một region”.
-2. **Kích thước region được chọn khi JVM khởi động** tùy cấu hình và heap maximum, trừ khi được chỉ định bằng `-XX:G1HeapRegionSize=...`.
-3. Tại một thời điểm, một region có thể còn trống hoặc được phân công cho **young/old generation**.
-4. **Eden và Survivor là hai vai trò thuộc young generation**; Old thuộc old generation; Humongous dùng riêng cho object rất lớn và được tính trong old generation.
-5. Một region có thể **đổi vai trò qua các chu kỳ GC**, ví dụ từ Free thành Eden, sau đó được thu hồi để trở lại Free rồi được cấp lại dưới vai trò khác.
-6. **Phân vùng logic** khác với khái niệm các trang RAM vật lý của NUMA. Việc biết region thuộc Eden không cho phép suy ra mọi trang nhớ của region đó nằm trên NUMA node nào.
+1. **A region is the unit of memory allocation and reclamation at G1's management level.** One region typically holds **many objects**, not "one object per region."
+2. **Region size is chosen at JVM startup** based on configuration and maximum heap, unless explicitly specified with `-XX:G1HeapRegionSize=...`.
+3. At any given time, a region may be empty or assigned to the **young/old generation**.
+4. **Eden and Survivor are two roles belonging to the young generation**; Old belongs to the old generation; Humongous is dedicated to very large objects and is counted in the old generation.
+5. A region can **change roles across GC cycles**, for example from Free to Eden, then reclaimed back to Free and later reassigned under a different role.
+6. **Logical partitioning** is different from NUMA physical RAM pages. Knowing a region belongs to Eden does not allow you to deduce which NUMA node every memory page of that region resides on.
 
-### 2.1. Kích thước region có phải luôn là 1 MB hay 32 MB?
+### 2.1. Is Region Size Always 1 MB or 32 MB?
 
-**Không.** HotSpot dùng heuristic chọn kích thước dựa trên heap (hướng tới khoảng **2.048 regions** khi thuận lợi), và thông thường các giá trị **mặc định được lựa chọn tự động** ở cỡ MiB, với giá trị tối đa theo heuristic là 32 MiB trong tài liệu Oracle hiện hành. Tập giá trị **được phép cấu hình tường minh** có thể rộng hơn tùy bản JDK. Vì vậy không nên học thuộc cứng “G1 chỉ có thể có 1–32 MB” cho mọi Java hiện đại.
+**No.** HotSpot uses a heuristic to choose the size based on the heap (targeting around **2,048 regions** when favorable), and **automatically selected defaults** are typically in the MiB range, with a heuristic maximum of 32 MiB in current Oracle documentation. The set of **explicitly configurable** values may be wider depending on the JDK release. Therefore, do not memorize a rigid rule that "G1 can only have 1–32 MB" for all modern Java versions.
 
-Kích thước region có thể được yêu cầu bằng:
+Region size can be requested with:
 
 ~~~bash
 -XX:G1HeapRegionSize=2m
 ~~~
 
-Trong một lệnh `java`, đây là **tùy chọn JVM**, không phải lệnh chạy riêng. `2m` tương ứng **2 MiB = 2.097.152 bytes** theo cách hiểu dung lượng thông thường của HotSpot.
+In a `java` command, this is a **JVM option**, not a standalone command. `2m` corresponds to **2 MiB = 2,097,152 bytes** under HotSpot's standard size interpretation.
 
-- Giá trị phải phù hợp quy tắc của JDK đang sử dụng, thường ở dạng **lũy thừa của 2** trong khoảng mà JVM hỗ trợ.
-- Chọn quá nhỏ làm tăng số region và chi phí metadata/remembered sets.
-- Chọn quá lớn làm giảm độ linh hoạt khi lựa chọn region để GC, đồng thời **tăng ngưỡng humongous**.
-- **Không tối ưu `G1HeapRegionSize` chỉ vì thấy trong một bài hướng dẫn.** Hãy bắt đầu bằng giá trị ergonomic mặc định, đo workload thực, rồi mới thử thay đổi có kiểm soát.
+- The value must conform to the rules of the JDK in use, typically a **power of 2** within the range supported by the JVM.
+- Choosing too small increases the region count and metadata/remembered-set overhead.
+- Choosing too large reduces flexibility when selecting regions for GC and **increases the humongous threshold**.
+- **Do not tune `G1HeapRegionSize` just because you saw it in a tutorial.** Start with the ergonomic default, measure the real workload, and only then test controlled changes.
 
-Để biết JVM **thực sự** chọn region size bao nhiêu, đọc dòng `Heap Region Size` từ GC initialization log, không tự suy từ `-Xmx`.
+To know what region size the JVM **actually** selected, read the `Heap Region Size` line from the GC initialization log rather than inferring it from `-Xmx`.
 
-## 3. Vai trò của từng loại region
+## 3. Role of Each Region Type
 
-| Loại region | Chứa gì? | Khi nào được dùng? | Được tái sử dụng ra sao? |
+| Region Type | What Does It Hold? | When Is It Used? | How Is It Reused? |
 | --- | --- | --- | --- |
-| **Free** | Region chưa được dùng để chứa object sống theo vai trò hiện tại | G1 cần thêm không gian | Được phân công thành Eden, vùng đích GC, Old hoặc các mục đích khác |
-| **Eden** | Phần lớn object mới thông thường | Java mutator threads đang cấp phát | Young GC evacuate object sống, rồi giải phóng region nguồn |
-| **Survivor** | Object của young generation sống qua các lần GC | Khi Young GC sao chép object sống | Lần GC tiếp theo có thể sao chép tiếp sang Survivor mới hoặc promote lên Old |
-| **Old** | Object đã được promote hoặc object sống lâu | Khi tuổi/heuristic cho biết object nên ở old generation | Mixed GC/Full GC và các cơ chế dọn dẹp tương ứng |
-| **Humongous** | Object kích thước **lớn hoặc bằng một nửa region** | Có yêu cầu cấp phát object rất lớn | Thường được thu hồi theo cơ chế riêng; không evacuate như object thông thường |
+| **Free** | Region not currently used to hold live objects under an active role | G1 needs more space | Assigned as Eden, GC target region, Old, or other purposes |
+| **Eden** | Most ordinary new objects | Java mutator threads are allocating | Young GC evacuates live objects, then frees the source region |
+| **Survivor** | Young generation objects that survived GCs | When Young GC copies surviving objects | Subsequent GCs may copy them to a new Survivor or promote to Old |
+| **Old** | Promoted or long-lived objects | When age/heuristics indicate objects belong in old generation | Mixed GC/Full GC and corresponding cleanup mechanisms |
+| **Humongous** | Objects **greater than or equal to half a region** in size | Very large object allocation requested | Typically reclaimed via a separate mechanism; not evacuated like ordinary objects |
 
-### 3.1. Eden/Survivor/Old không phải ba dải địa chỉ cứng
+### 3.1. Eden/Survivor/Old Are Not Three Rigid Address Ranges
 
-Không nên hình dung:
+Do not picture:
 
 ~~~text
-[Tất cả Eden liên tục][Tất cả Survivor liên tục][Tất cả Old liên tục]
+[All Eden contiguous][All Survivor contiguous][All Old contiguous]
 ~~~
 
-Đó **không phải điều kiện G1 cần duy trì**. Eden, Survivor và Old là **tập hợp các regions** được gán vai trò tương ứng, có thể xen kẽ các vùng khác trong heap. Chính đặc điểm này giúp G1 điều chỉnh kích thước young generation linh hoạt bằng cách tăng/giảm **số region** mà không nhất thiết di chuyển ranh giới của một dải địa chỉ liên tục.
+That is **not a condition G1 needs to maintain**. Eden, Survivor, and Old are **sets of regions** assigned their respective roles, and can be interleaved with other regions in the heap. This property allows G1 to resize the young generation flexibly by increasing/decreasing the **number of regions** without having to shift the boundary of a contiguous address range.
 
-### 3.2. Free region không có nghĩa là Java object vừa tạo có nguyên một region riêng
+### 3.2. A Free Region Does Not Mean a Newly Created Java Object Gets an Entire Region to Itself
 
-G1 quản lý vùng cấp phát ở cấp region, còn việc tạo từng object thường xảy ra qua **TLAB** hoặc đường cấp phát tương ứng. Một region Eden có thể chứa nhiều TLAB thuộc các Java threads khác nhau cùng các object được cấp phát trực tiếp ngoài TLAB.
+G1 manages allocation space at the region level, while individual object creation typically happens through a **TLAB** or the corresponding allocation path. One Eden region can hold multiple TLABs belonging to different Java threads as well as objects allocated directly outside a TLAB.
 
-## 4. Luồng cấp phát của một object nhỏ
+## 4. Allocation Flow of a Small Object
 
-Ví dụ:
+Example:
 
 ~~~java
 StringBuilder builder = new StringBuilder();
 byte[] small = new byte[4096];
 ~~~
 
-Đây là **mã minh họa đặt trong một method**. Giả sử HotSpot G1 thông thường, các object nhỏ được tạo ở **young generation/Eden** trừ khi compiler tối ưu làm chúng không cần cấp phát trên heap.
+This is **illustrative code placed inside a method**. Assuming typical HotSpot G1, small objects are created in the **young generation/Eden** unless compiler optimizations eliminate the need to allocate them on the heap.
 
-Luồng logic:
+Logical flow:
 
 ~~~text
-Ứng dụng: new SomeObject()
+Application: new SomeObject()
        |
        v
-JIT / runtime xác định có cần cấp phát trên heap không?
+JIT / runtime determines whether heap allocation is needed?
        |
-       +-- Có thể loại qua escape analysis / scalar replacement:
-       |      không nhất thiết tạo object heap vật lý
+       +-- Can eliminate via escape analysis / scalar replacement:
+       |      does not necessarily create a physical heap object
        |
-       +-- Cần cấp phát thật:
+       +-- Real allocation needed:
                 |
                 v
-          Có chỗ trong TLAB của thread?
+          Space available in thread's TLAB?
                 |
        +--------+--------------------------+
        |                                   |
-      Có                                  Không
+      Yes                                  No
        |                                   |
        v                                   v
- Cấp phát nhanh                        Xin TLAB mới /
- trong TLAB                            cấp phát ngoài TLAB
+ Fast allocation                       Request new TLAB /
+ inside TLAB                           allocate outside TLAB
        |                                   |
        +---------------+-------------------+
                        |
                        v
-                  Object ở Eden
+                 Object in Eden
                        |
                        v
-              Young GC sau đó chọn
-              Eden regions để xử lý
+              Young GC later selects
+              Eden regions to process
 ~~~
 
-Đây là sơ đồ **mô tả khái niệm**, không phải trace bytecode chính xác của mọi máy. Cấp phát thực tế còn tùy C1/C2 JIT, kiến trúc CPU, object size, heap pressure và cấu hình JVM.
+This is a **conceptual diagram**, not an exact bytecode trace for every machine. Actual allocation also depends on the C1/C2 JIT, CPU architecture, object size, heap pressure, and JVM configuration.
 
-### 4.1. TLAB là gì?
+### 4.1. What Is a TLAB?
 
-**Thread-Local Allocation Buffer (TLAB)** là một phần không gian cấp phát dành cho một thread để nhanh chóng tạo object nhỏ với ít tranh chấp hơn. TLAB thường được lấy từ **Eden region**; khi hết chỗ, thread cần một vùng cấp phát mới hoặc phải đi qua đường cấp phát chậm hơn.
+A **Thread-Local Allocation Buffer (TLAB)** is a portion of allocation space reserved for a single thread so it can quickly create small objects with less contention. A TLAB is typically carved out of an **Eden region**; when it runs out of space, the thread needs a new allocation buffer or must take a slower allocation path.
 
-- TLAB **không phải một thế hệ GC**, cũng **không phải G1 region**.
-- Một Eden region có thể cấp phát chỗ cho **nhiều TLAB**.
-- Kích thước TLAB và khả năng phân phối thường được HotSpot tự điều chỉnh.
-- Các object lớn hơn mức thích hợp cho TLAB có thể được cấp phát **ngoài TLAB**, nhưng **không phải mọi object ngoài TLAB đều là Humongous**.
-- Để xem mức cấp phát và site tạo object, có thể sử dụng **JFR allocation events** hoặc GC/JVM profiling phù hợp; bản thân số lần `new` trong source không phải số allocation thực sự sau tối ưu JIT.
+- A TLAB is **not a GC generation**, nor is it a **G1 region**.
+- One Eden region can provide space for **multiple TLABs**.
+- TLAB sizing and distribution are usually auto-tuned by HotSpot.
+- Objects larger than what fits a TLAB may be allocated **outside a TLAB**, but **not every out-of-TLAB object is Humongous**.
+- To inspect allocation rates and object creation sites, you can use **JFR allocation events** or suitable GC/JVM profiling; the number of `new` expressions in source code is not the actual allocation count after JIT optimizations.
 
-**Cần tránh:** nói rằng “mỗi thread được cấp một region Eden riêng”. Chính xác hơn, thread có thể có **TLAB riêng**, còn G1 quản lý các **Eden regions** dùng làm nguồn cấp phát TLAB.
+**Avoid saying:** "each thread is given its own Eden region." More accurately, a thread can have its **own TLAB**, while G1 manages the **Eden regions** that serve as the backing supply for TLABs.
 
-### 4.2. Tại sao cấp phát tại Eden lại nhanh?
+### 4.2. Why Is Allocation in Eden Fast?
 
-Với đường nhanh thông thường, HotSpot có thể sử dụng thao tác tiến con trỏ trong phần bộ nhớ còn trống của TLAB. Vì vậy phần lớn object sống ngắn có thể được tạo nhanh, rồi **được thu hồi theo nhóm region** trong Young GC thay vì trả từng object về bộ cấp phát hệ điều hành ngay khi hết tham chiếu.
+On the typical fast path, HotSpot can advance a bump pointer within the remaining free space of the TLAB. Thus, most short-lived objects can be created quickly and later **reclaimed in batches by region** during Young GC instead of freeing each object back to an OS allocator as soon as it loses references.
 
-Một object như `new byte[4096]` **không có API Java chuẩn** cho biết region cụ thể chứa nó. Các log GC cho thấy thống kê theo vùng; JFR/diagnostics có thể giúp quan sát allocation pressure, nhưng không nên quảng cáo một method Java đơn giản như `getRegion(object)` khi nó không tồn tại.
+An object such as `new byte[4096]` **has no standard Java API** to report the specific region containing it. GC logs show region-level statistics; JFR/diagnostics can help observe allocation pressure, but you should not advertise a simple Java method like `getRegion(object)` when none exists.
 
-## 5. Khi Eden thiếu chỗ: G1 cấp thêm region và kích hoạt Young GC
+## 5. When Eden Runs Out of Space: G1 Assigns More Regions and Triggers Young GC
 
-Khi ứng dụng liên tục tạo object nhỏ:
+As the application continuously creates small objects:
 
-1. Java threads tiêu thụ các TLAB đang có trong Eden.
-2. Runtime tiếp tục cấp phát TLAB/đường ngoài TLAB từ không gian Eden sẵn có.
-3. Khi cần, G1 **gán thêm Free regions thành Eden regions** trong phạm vi chính sách quản lý young generation.
-4. Khi đến ngưỡng do G1 tính toán, GC có thể kích hoạt **Young GC** để giải phóng phần lớn Eden và chuẩn bị chỗ cho đợt cấp phát tiếp theo.
+1. Java threads consume their existing TLABs in Eden.
+2. The runtime continues allocating TLABs/out-of-TLAB paths from available Eden space.
+3. When needed, G1 **assigns additional Free regions as Eden regions** within the young generation management policy.
+4. When a G1-computed threshold is reached, GC can trigger a **Young GC** to reclaim most of Eden and prepare space for the next wave of allocations.
 
-**Không có quy tắc cứng** rằng cứ “đầy đúng 1 region” là phải chạy Young GC. Quyết định GC liên quan young-generation target, không gian trống, object allocation rate, dự báo chi phí pause và nhiều điều kiện khác.
+**There is no hard rule** that "filling exactly 1 region" must trigger Young GC. The GC decision involves young-generation targets, free space, object allocation rate, predicted pause cost, and other conditions.
 
-### 5.1. Kích thước young generation động
+### 5.1. Dynamic Young Generation Sizing
 
-G1 quan sát lịch sử pause và hoạt động ứng dụng để chọn lượng công việc GC phù hợp với **mục tiêu pause time**. Số Eden regions được dùng giữa hai GC có thể thay đổi qua các chu kỳ.
+G1 observes pause history and application activity to choose an amount of GC work aligned with the **pause time goal**. The number of Eden regions used between two GCs can vary across cycles.
 
-Ví dụ, lệnh:
+For example, the flag:
 
 ~~~bash
 -XX:MaxGCPauseMillis=200
 ~~~
 
-đặt **mục tiêu** pause time để G1 điều chỉnh heuristic. Nó **không phải giới hạn thời gian cứng**, không hứa mọi GC chắc chắn dưới 200 ms. Đây là tham số cấu hình tùy chọn, không nên thay nếu chưa có vấn đề đo được.
+sets a pause time **goal** for G1 to adjust its heuristics. It is **not a hard time limit** and does not promise every GC will stay under 200 ms. This is an optional configuration parameter that should not be changed without a measured problem.
 
-Tương tự, việc khóa young-generation size bằng các tùy chọn không phù hợp có thể làm giảm tính linh hoạt của G1. Trong vận hành thực tế, thông thường hãy ưu tiên **G1 defaults**, chỉ điều chỉnh sau khi đọc log và kiểm chứng tác động lên throughput/latency.
+Similarly, locking the young-generation size with inappropriate options can reduce G1's flexibility. In real operations, generally prefer **G1 defaults**, adjusting only after reading logs and verifying the impact on throughput/latency.
 
-## 6. Young GC xử lý vùng nguồn và vùng đích như thế nào?
+## 6. How Does Young GC Handle Source and Destination Regions?
 
-**Evacuation** là quá trình G1 sao chép **object còn sống** từ region thuộc **Collection Set (CSet)** sang region đích, cập nhật các reference, rồi giải phóng vùng nguồn khi đã chuyển thành công.
+**Evacuation** is the process by which G1 copies **live objects** from regions in the **Collection Set (CSet)** to destination regions, updates references, and then frees the source regions once successfully moved.
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ~~~text
-Trước Young GC:
+Before Young GC:
   Eden R1:    [live A][garbage][live B][garbage]
   Eden R2:    [garbage][live C][garbage]
   Survivor:   [live D]
   Free:       [                  ] [                ]
 
-Sau Young GC thành công:
-  Survivor mới: [A][B][C] (object phù hợp giữ ở young)
-  Old mới/cũ:   [D]       (nếu object đã đến điều kiện promote)
-  R1, R2 ...:   Free / tái sử dụng được
+After successful Young GC:
+  New Survivor: [A][B][C] (objects eligible to stay in young)
+  New/existing Old: [D]   (if object met promotion criteria)
+  R1, R2 ...:   Free / reusable
 ~~~
 
-Đây chỉ là **minh họa**, quyết định object nào vào Survivor hay Old tùy tuổi, chính sách tenuring, chỗ đích và heuristic tại thời điểm GC.
+This is only an **illustration**; whether an object goes to Survivor or Old depends on age, tenuring policy, destination space, and heuristics at GC time.
 
-Các điểm cần ghi nhớ:
+Points to remember:
 
-- G1 **không xóa từng object chết** trong Eden như thao tác `free(object)` của C. Nó xác định object sống cần giữ, **copy object sống**, rồi xử lý region nguồn.
-- Object đã sống qua một lần GC có thể đi tới Survivor; object sống đủ lâu hoặc do các điều kiện GC có thể được **promote** lên Old.
-- Sau khi vùng nguồn đã được xử lý thành công, vùng có thể trở về **Free** để G1 sử dụng cho các lần cấp phát sau.
-- Các thread GC có thể làm việc **song song** trong các stop-the-world pauses để evacuate nhiều vùng.
-- Bản thân object Java vẫn có danh tính logic theo ngữ nghĩa Java; GC chịu trách nhiệm cập nhật reference sau khi di chuyển object vật lý.
+- G1 **does not delete dead objects one by one** in Eden like C's `free(object)`. It identifies live objects to keep, **copies live objects**, and then reclaims the source region.
+- Objects surviving one GC may move to Survivor; objects surviving long enough or meeting GC criteria may be **promoted** to Old.
+- Once a source region has been processed successfully, it can return to **Free** for G1 to use in future allocations.
+- GC threads can work **in parallel** during stop-the-world pauses to evacuate multiple regions.
+- A Java object itself keeps its logical identity under Java semantics; GC is responsible for updating references after physically relocating the object.
 
-### 6.1. Collection Set là tập vùng **cần thu hồi**, không phải tập vùng để cấp phát mới
+### 6.1. The Collection Set Is the Set of Regions **to Reclaim**, Not the Set for New Allocations
 
-Trong Young GC, CSet gồm các young regions đang cần xử lý và một số điều kiện liên quan. Khi **Mixed GC** diễn ra, G1 còn lựa chọn các **old regions phù hợp** để thu hồi bên cạnh young regions.
+In Young GC, the CSet consists of the young regions needing processing and related conditions. When **Mixed GC** occurs, G1 also selects suitable **old regions** to reclaim alongside young regions.
 
-**Không nhầm `Collection Set` với tập Free regions**: CSet là **nguồn** để xử lý object sống và thu hồi chỗ; Free regions có thể được dùng làm **đích** cho object được copy và làm nguồn cấp phát sau đó.
+**Do not confuse `Collection Set` with the set of Free regions**: the CSet is the **source** for processing live objects and reclaiming space; Free regions can serve as the **destination** for copied objects and as future allocation supply.
 
-### 6.2. “Garbage-First” có nghĩa gì?
+### 6.2. What Does "Garbage-First" Mean?
 
-G1 ưu tiên những vùng mà theo ước lượng sẽ **thu hồi được nhiều bộ nhớ có hiệu quả**, đặc biệt trong Mixed GC, và cân đối lượng công việc theo pause target. Một old region chứa ít object sống có thể hấp dẫn để thu hồi vì chi phí copy object còn sống thấp hơn một vùng chứa gần đầy object sống.
+G1 prioritizes regions estimated to **reclaim the most memory efficiently**, especially in Mixed GC, while balancing the workload against the pause target. An old region containing few live objects can be attractive to collect because the cost of copying surviving objects is lower than for a region nearly full of live objects.
 
-Tuy nhiên, **không phải cứ chọn vùng nhiều rác nhất là toàn bộ CSet luôn chỉ có vùng đó**. G1 còn phải xử lý young regions, ràng buộc thời gian, kết nối references giữa các vùng và các điều kiện đặc biệt.
+However, **picking the most garbage-dense regions does not mean the entire CSet consists solely of those regions**. G1 must also process young regions, time constraints, inter-region reference connections, and special conditions.
 
-## 7. Remembered Set: vì sao có thể thu hồi từng nhóm region?
+## 7. Remembered Set: Why Can Region Groups Be Reclaimed Incrementally?
 
-Khi GC một phần heap, có thể có reference từ **vùng ngoài CSet** tới một object nằm trong CSet:
+When collecting part of the heap, there may be references from **regions outside the CSet** pointing to an object inside the CSet:
 
 ~~~text
-Old region O1                     Eden region E3 (được chọn GC)
+Old region O1                     Eden region E3 (selected for GC)
 +------------------+             +--------------------+
 | object A --------+------------>| object B (live)    |
 +------------------+             +--------------------+
 ~~~
 
-Nếu chỉ quét references bên trong vùng E3, GC có thể nhầm B là không còn ai dùng. Vì vậy G1 sử dụng **Remembered Set (RSet)** và các cơ chế write barrier/card tracking để theo dõi gần đúng các vị trí tham chiếu từ ngoài vào các vùng cần GC.
+If GC only scanned references within E3, it could mistakenly treat B as unused. Therefore, G1 uses **Remembered Sets (RSet)** and write barrier/card tracking mechanisms to approximately track incoming reference locations from outside into regions being collected.
 
-**Tính ứng dụng với region allocation:**
-- G1 có thể chọn **một phần heap** để thu hồi mà không phải quét toàn bộ object của old generation mỗi lần Young GC.
-- RSet có **chi phí bộ nhớ/CPU**, đặc biệt với ứng dụng tạo nhiều cross-region references.
-- Thời gian Merge Heap Roots / Scan Heap Roots / Object Copy có thể xuất hiện trong `-Xlog:gc+phases=debug` khi phân tích chi phí GC.
+**Relevance to region allocation:**
+- G1 can select a **subset of the heap** to reclaim without scanning every object in the old generation on every Young GC.
+- RSets carry **memory/CPU overhead**, especially for applications that create many cross-region references.
+- Merge Heap Roots / Scan Heap Roots / Object Copy timings can appear in `-Xlog:gc+phases=debug` when analyzing GC costs.
 
-**Không cần học cấu trúc RSet nội bộ theo một JDK cũ như API cố định**: cách G1 nhóm và quản lý RSet đã được tối ưu qua các phiên bản. Ở mức ứng dụng, điều cần hiểu là **các reference ngoài CSet vẫn được xét khi di chuyển object**.
+**Do not memorize internal RSet structures from an old JDK as a fixed API**: how G1 groups and manages RSets has been optimized across versions. At the application level, what matters is that **references from outside the CSet are still accounted for when moving objects**.
 
-## 8. Humongous object: trường hợp **ngoại lệ của cấp phát Eden**
+## 8. Humongous Objects: The **Exception to Eden Allocation**
 
-Một object có **kích thước thực tế lớn hơn hoặc bằng một nửa kích thước region** được G1 coi là **humongous**. “Kích thước object” ở đây là **kích thước trong heap sau tính toán layout** (header, alignment, phần tử mảng...), **không đơn giản là số phần tử** trong source.
+An object whose **actual size is greater than or equal to half the region size** is treated by G1 as **humongous**. "Object size" here means the **heap size after layout calculation** (header, alignment, array elements, etc.), **not simply the element count** in source code.
 
-Ví dụ khi `G1HeapRegionSize = 2 MiB`:
+Example when `G1HeapRegionSize = 2 MiB`:
 
 ~~~text
 Region size          = 2,097,152 bytes
-Nửa region           = 1,048,576 bytes
-byte[1,200,000]      = object vượt nửa region
+Half region          = 1,048,576 bytes
+byte[1,200,000]      = object exceeds half a region
 => humongous
 ~~~
 
-### 8.1. Humongous được đặt ở đâu?
+### 8.1. Where Are Humongous Objects Placed?
 
-Khác phần lớn object mới được cấp ở Eden:
-- Humongous objects được cấp **trực tiếp thuộc old generation**.
-- Mỗi object lớn dùng một **chuỗi vùng liên tiếp về địa chỉ**, thường gọi vùng mở đầu và vùng tiếp nối (*StartsHumongous* / *ContinuesHumongous* trong thuật ngữ VM).
-- Dung lượng không dùng hết ở **region cuối của chuỗi** có thể không dùng để cấp phát object khác cho tới khi cả humongous allocation được thu hồi.
-- G1 **thường không evacuate humongous** theo cơ chế copy thường xuyên như những object nhỏ; nó có cách xác định liveness và thu hồi riêng. Trong các bản JDK hiện đại có **trường hợp di chuyển last-resort khi Full GC đặc biệt**, vì vậy không được dạy câu lỗi thời “humongous object tuyệt đối không bao giờ di chuyển”.
+Unlike most new objects allocated in Eden:
+- Humongous objects are allocated **directly in the old generation**.
+- Each large object uses a **contiguous sequence of regions in address space**, often called the starting and continuing regions (*StartsHumongous* / *ContinuesHumongous* in VM terminology).
+- Unused space in the **last region of the sequence** cannot be used to allocate other objects until the entire humongous allocation is reclaimed.
+- G1 **usually does not evacuate humongous objects** via regular copying like small objects; it has its own liveness tracking and reclamation paths. Modern JDKs include **last-resort relocation cases during special Full GCs**, so do not teach the outdated claim "humongous objects can never move."
 
-### 8.2. Ví dụ tính số region cần dùng
+### 8.2. Example Calculating Required Regions
 
-Giả sử một humongous object có kích thước **khoảng 5 MiB** và region là **2 MiB**:
+Suppose a humongous object is **about 5 MiB** and the region size is **2 MiB**:
 
 ~~~text
 Object size ~5 MiB
 Region size 2 MiB
 ceil(5 / 2) = 3 regions
-Dùng khoảng 6 MiB địa chỉ vùng liên tiếp
-Phần cuối có thể dư khoảng 1 MiB
+Uses ~6 MiB of contiguous region address space
+The tail may have ~1 MiB unused
 ~~~
 
-Đây là **phép tính minh họa**, vì object size thực phải gồm overhead và alignment, có thể làm kết quả khác gần ranh giới. G1 cần một chuỗi vùng **liền nhau trong không gian địa chỉ vùng** cho một humongous allocation.
+This is an **illustrative calculation**, because actual object size includes overhead and alignment, which can change the result near boundaries. G1 needs a **contiguous sequence in region address space** for a single humongous allocation.
 
-### 8.3. Tại sao humongous quan trọng?
+### 8.3. Why Do Humongous Objects Matter?
 
-- Có thể làm tăng áp lực Old/Humongous regions dù nhiều object nhỏ vẫn chết nhanh ở Eden.
-- Cần vùng liên tiếp đủ lớn, có thể gặp **fragmentation** và phân bổ heap không hiệu quả.
-- Việc cấp phát humongous có thể thúc đẩy một chu kỳ concurrent mark sớm trong một số điều kiện.
-- Một vài kiểu humongous (chẳng hạn mảng primitive có điều kiện phù hợp) có thể được **eager reclaim** ở các lần GC; không đồng nghĩa toàn bộ humongous được thu hồi nhanh như Eden.
-- Thay đổi region size cũng thay đổi ngưỡng humongous, nhưng **không phải cứ tăng region size là chắc chắn cải thiện hiệu năng tổng thể**.
+- They can increase Old/Humongous region pressure even when many small objects die quickly in Eden.
+- Requiring sufficiently large contiguous regions can lead to **fragmentation** and inefficient heap utilization.
+- Humongous allocations can trigger an early concurrent mark cycle under certain conditions.
+- Certain kinds of humongous objects (such as primitive arrays meeting appropriate conditions) can be **eagerly reclaimed** during GCs; this does not mean all humongous objects are reclaimed as quickly as Eden.
+- Changing region size also shifts the humongous threshold, but **increasing region size does not automatically improve overall performance**.
 
-### 8.4. Phân biệt ba tình huống
+### 8.4. Distinguishing Three Scenarios
 
-| Tình huống | Đường cấp phát phổ biến | Có phải humongous? |
+| Scenario | Common Allocation Path | Is It Humongous? |
 | --- | --- | --- |
-| Object rất nhỏ | TLAB thuộc Eden | Không |
-| Object lớn hơn TLAB nhưng nhỏ hơn ngưỡng humongous | Có thể cấp ngoài TLAB trong Eden | **Không nhất thiết** |
-| Object có heap size ≥ nửa region | Humongous / old generation | **Có** |
+| Very small object | TLAB in Eden | No |
+| Object larger than TLAB but smaller than humongous threshold | May be allocated outside TLAB in Eden | **Not necessarily** |
+| Object with heap size ≥ half a region | Humongous / old generation | **Yes** |
 
-**Một sai lầm hay gặp:** “Không nằm trong TLAB tức là Humongous”. Hai ranh giới này **khác nhau**: TLAB phục vụ tốc độ cấp phát theo thread, còn ngưỡng humongous xác định đường cấp phát đặc biệt dựa trên region size.
+**A common mistake:** "Not inside a TLAB means Humongous." These two boundaries are **different**: TLAB serves per-thread allocation speed, whereas the humongous threshold determines a special allocation path based on region size.
 
-## 9. Cấp phát vùng và NUMA: hai tầng khác nhau
+## 9. Region Allocation and NUMA: Two Different Layers
 
-**NUMA (Non-Uniform Memory Access)** là kiến trúc trong đó CPU truy cập bộ nhớ gần node của nó với độ trễ/băng thông khác so với bộ nhớ trên node khác. Trên máy nhiều NUMA nodes, placement của các **trang nhớ vật lý** ảnh hưởng hiệu năng.
+**NUMA (Non-Uniform Memory Access)** is an architecture in which a CPU accesses memory near its own node with different latency/bandwidth than memory on another node. On multi-NUMA-node machines, the placement of **physical memory pages** affects performance.
 
-G1 region là dải **địa chỉ ảo** trong Java heap. CPU/OS quản lý ánh xạ các trang vật lý ở bên dưới. Vì vậy:
+A G1 region is a **virtual address** range in the Java heap. The CPU/OS manages the mapping of physical pages underneath. Therefore:
 
-- **Một region không đồng nghĩa một NUMA node.**
-- “Eden region” không có nghĩa mọi trang trong region luôn ở node của thread đang đọc nó.
-- GC có thể di chuyển các object trong heap, JVM threads có thể thay CPU/node, OS có thể thay memory placement.
-- Lợi ích NUMA **phụ thuộc hệ điều hành, topology, CPU affinity, JVM options, workload**, và phải được đo.
+- **A region does not equate to a NUMA node.**
+- "Eden region" does not mean every page in the region always sits on the node of the thread reading it.
+- GC can move objects within the heap, JVM threads can switch CPUs/nodes, and the OS can change memory placement.
+- NUMA benefits **depend on the OS, topology, CPU affinity, JVM options, and workload**, and must be measured.
 
-### 9.1. JEP 345 đã cải thiện điều gì?
+### 9.1. What Did JEP 345 Improve?
 
-**JEP 345: NUMA-Aware Memory Allocation for G1 (Java 14)** mở rộng khả năng G1 **ưu tiên phân phối Eden regions theo NUMA node** trên hệ thống được hỗ trợ. Khi Java thread yêu cầu thêm không gian cấp phát Eden, G1 có thể cố gắng lấy region gần node liên quan đến thread/CPU đang chạy, để tăng khả năng sử dụng bộ nhớ cục bộ.
+**JEP 345: NUMA-Aware Memory Allocation for G1 (Java 14)** extended G1's ability to **prefer distributing Eden regions by NUMA node** on supported systems. When a Java thread requests more Eden allocation space, G1 can try to pick a region near the node associated with the running thread/CPU to increase the likelihood of using local memory.
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ~~~text
              NUMA node 0                 NUMA node 1
           CPUs + local RAM            CPUs + local RAM
                 |                           |
-      Thread A đang chạy             Thread B đang chạy
+      Thread A running               Thread B running
                 |                           |
-       Yêu cầu Eden region           Yêu cầu Eden region
+       Requests Eden region          Requests Eden region
                 |                           |
-           G1 ưu tiên                    G1 ưu tiên
-          Eden gần node 0              Eden gần node 1
+           G1 prefers                    G1 prefers
+          Eden near node 0              Eden near node 1
                 |                           |
-         Cấp phát TLAB                  Cấp phát TLAB
+         Allocates TLAB                 Allocates TLAB
                 |                           |
-         Các object nhỏ               Các object nhỏ
+         Small objects                  Small objects
 
-Ưu tiên vị trí (best effort), KHÔNG phải bảo đảm cứng.
+Location preference (best effort), NOT a hard guarantee.
 ~~~
 
-**Giới hạn cần nhớ:**
-- Phạm vi ban đầu của cải tiến tập trung vào **Eden / young allocation locality**, **không hứa mọi old, survivor và humongous object đều luôn node-local**.
-- Khi một node thiếu free regions, G1 có thể chọn vùng khác để duy trì cấp phát.
-- NUMA placement do JVM đề nghị còn phụ thuộc chính sách/bố trí trang vật lý của OS.
-- Trên máy có **một NUMA node**, những kỹ thuật này không có chênh lệch “local vs remote” rõ ràng để tối ưu.
-- Không nên bật cấu hình NUMA hàng loạt khi chưa biết máy thực sự có nhiều nodes và workload hưởng lợi.
+**Limitations to remember:**
+- The initial scope of the enhancement focuses on **Eden / young allocation locality**, and **does not promise that all old, survivor, and humongous objects are always node-local**.
+- When a node runs short of free regions, G1 can choose another region to sustain allocation.
+- NUMA placement suggested by the JVM still depends on the OS's physical page policies/layout.
+- On a machine with **one NUMA node**, these techniques have no clear "local vs remote" gap to optimize.
+- Do not enable NUMA settings across the board without knowing that machines actually have multiple nodes and that the workload benefits.
 
-### 9.2. Cách kiểm tra trên Linux NUMA thật
+### 9.2. How to Check on Real NUMA Linux
 
-Trước hết, xem topology (nếu đã cài `numactl`):
+First, inspect the topology (if `numactl` is installed):
 
 ~~~bash
 numactl --hardware
 ~~~
 
-Sau đó, trong một môi trường **HotSpot/JDK hỗ trợ G1 NUMA** và có nhiều NUMA nodes, có thể chạy thử riêng:
+Then, in a **HotSpot/JDK environment supporting G1 NUMA** with multiple NUMA nodes, you can run a separate test:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xlog:gc+heap+numa=debug -Xms2g -Xmx2g -jar app.jar
 ~~~
 
-Đây là **lệnh cấu hình minh họa cho hệ thống có sẵn app.jar và RAM phù hợp**, **không phải lệnh demo đã benchmark**. `-XX:+UseNUMA` có thể bị vô hiệu/không mang lại lợi ích tùy platform và khả năng quan sát của JVM; mức `2g` chỉ là ví dụ heap, không phải con số chuẩn cho mọi hệ thống. Tag cụ thể có thể kiểm tra qua `java -Xlog:help` trên JDK đang chạy.
+This is an **illustrative configuration command for a system that already has `app.jar` and sufficient RAM**, **not a benchmarked demo command**. `-XX:+UseNUMA` may be disabled or provide no benefit depending on the platform and JVM observability; `2g` is just an example heap size, not a universal standard. Specific tags can be checked via `java -Xlog:help` on the running JDK.
 
-**Đừng dùng `-Xlog:gc+numa=debug` một cách máy móc:** trên OpenJDK 21 thử nghiệm, VM báo không có tag set `gc+numa` và gợi ý `gc+heap+numa`. Cần đối chiếu cú pháp logging thật của bản JDK.
+**Do not use `-Xlog:gc+numa=debug` blindly:** in tests on OpenJDK 21, the VM reported there is no `gc+numa` tag set and suggested `gc+heap+numa`. Always verify the actual logging syntax of your JDK version.
 
-**Phân biệt kiểm chứng:** Bài thực hành phần 10 đã chạy GC logs trên một môi trường Linux **một NUMA node**. Nó **chứng minh cấp phát theo G1 regions**, **không chứng minh cải thiện hiệu năng NUMA trên máy nhiều node**. Muốn kết luận NUMA có lợi, phải benchmark trên topology thật với workload/affinity nhất quán.
+**Distinguish verification:** The lab in section 10 ran GC logs on a **single-NUMA-node** Linux environment. It **proves G1 region allocation**, **not NUMA performance improvement on a multi-node machine**. To conclude NUMA helps, you must benchmark on a real topology with consistent workload/affinity.
 
-## 10. Ví dụ thực hành Java 17+: thấy Eden, Survivor, Old và Humongous trên GC log
+## 10. Java 17+ Hands-On Example: Seeing Eden, Survivor, Old, and Humongous in GC Logs
 
-Chương trình tạo nhiều **mảng nhỏ có vòng đời ngắn** và một số **mảng lớn được giữ lại**. Đặt heap nhỏ và region size rõ ràng để G1 có cơ hội thực hiện Young GC, đồng thời một số mảng lớn vượt ngưỡng humongous.
+The program creates many **short-lived small arrays** and several **retained large arrays**. Set a small heap and an explicit region size so G1 gets opportunities to perform Young GCs while some large arrays exceed the humongous threshold.
 
-**Tệp: `G1RegionAllocationDemo.java`**
+**File: `G1RegionAllocationDemo.java`**
 
 ~~~java
 import java.util.ArrayList;
@@ -393,18 +393,18 @@ public final class G1RegionAllocationDemo {
 }
 ~~~
 
-### 10.1. Giải thích workload
+### 10.1. Workload Explanation
 
-- Có **48 rounds**, mỗi round tạo **160 mảng kích thước 32 KiB**.
-- `temporary.clear()` đầu mỗi round bỏ các reference giữ từ round trước, nên nhiều mảng cũ có thể trở thành rác.
-- Mảng `32 KiB` nhỏ hơn ngưỡng humongous khi region size là 2 MiB, nên được cấp phát theo đường thông thường (có thể TLAB/ngoài TLAB tùy runtime).
-- Mỗi 8 rounds, chương trình giữ lại một mảng `new byte[1_200_000]` trong `large`. Tổng có **6 mảng lớn**, mỗi mảng vượt **nửa region 2 MiB**, là ứng viên humongous.
-- `verifiedBytes` cộng 32 KiB mỗi round, không phải tổng byte cấp phát. Kết quả là `48 * 32768 = 1_572_864` bytes.
-- Mục tiêu là **quan sát quản lý vùng và GC**, không phải benchmark production hoặc chứng minh tối ưu NUMA.
+- There are **48 rounds**, each creating **160 arrays of size 32 KiB**.
+- `temporary.clear()` at the start of each round drops references held from the previous round, so many old arrays can become garbage.
+- A `32 KiB` array is below the humongous threshold when the region size is 2 MiB, so it follows the normal allocation path (TLAB or out-of-TLAB depending on runtime).
+- Every 8 rounds, the program retains a `new byte[1_200_000]` array in `large`. There are **6 large arrays** in total, each exceeding **half of a 2 MiB region**, making them humongous candidates.
+- `verifiedBytes` adds 32 KiB per round, not total allocated bytes. The result is `48 * 32768 = 1_572_864` bytes.
+- The goal is **observing region management and GC**, not production benchmarking or proving NUMA optimization.
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and Run
 
-Sử dụng **JDK 17 trở lên**, hỗ trợ HotSpot Unified Logging:
+Use **JDK 17 or higher**, which supports HotSpot Unified Logging:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 G1RegionAllocationDemo.java
@@ -412,22 +412,22 @@ javac -encoding UTF-8 --release 17 G1RegionAllocationDemo.java
 java -XX:+UseG1GC -Xms128m -Xmx128m -XX:G1HeapRegionSize=2m -Xlog:gc+init=info,gc+heap=info:file=g1-regions.log:uptime,level,tags G1RegionAllocationDemo
 ~~~
 
-Giải nghĩa:
+Option breakdown:
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 | --- | --- |
-| `-XX:+UseG1GC` | Chọn G1 tường minh (trên nhiều HotSpot hiện đại G1 thường đã là mặc định) |
-| `-Xms128m -Xmx128m` | Đặt heap ban đầu và tối đa 128 MiB cho bài lab |
-| `-XX:G1HeapRegionSize=2m` | Yêu cầu region size bằng 2 MiB |
-| `-Xlog:gc+init=info,gc+heap=info:...` | Ghi kích thước region và các thống kê vùng GC ra file |
-| `file=g1-regions.log` | Tệp log được ghi tại **working directory** của lệnh |
-| `uptime,level,tags` | In elapsed time, cấp log, các tag để dễ đối chiếu |
+| `-XX:+UseG1GC` | Explicitly selects G1 (on many modern HotSpot builds G1 is already the default) |
+| `-Xms128m -Xmx128m` | Sets initial and maximum heap to 128 MiB for the lab |
+| `-XX:G1HeapRegionSize=2m` | Requests a 2 MiB region size |
+| `-Xlog:gc+init=info,gc+heap=info:...` | Writes region size and GC region statistics to a file |
+| `file=g1-regions.log` | Log file is written in the command's **working directory** |
+| `uptime,level,tags` | Prints elapsed time, log level, and tags for easy correlation |
 
-**Lưu ý an toàn:** Đặt `-Xmx128m` chỉ để dễ quan sát GC trong bài lab. Đừng sao chép nguyên heap nhỏ này vào hệ thống production. Lần chạy nào tạo ra bao nhiêu GC còn tùy máy, JIT, OS và version JDK; không nên viết test dựa trên chính xác số lần GC.
+**Safety note:** Setting `-Xmx128m` is only to make GC easy to observe in the lab. Do not copy this tiny heap into production systems. How many GCs a run produces depends on the machine, JIT, OS, and JDK version; do not write tests asserting an exact GC count.
 
-### 10.3. Stdout chương trình
+### 10.3. Program Stdout
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 21, biên dịch bằng `--release 17`:**
+**Exact stdout verified on OpenJDK 21, compiled with `--release 17`:**
 
 ~~~text
 Small arrays per round: 160
@@ -436,23 +436,23 @@ Retained large arrays: 6
 Verified bytes: 1572864
 ~~~
 
-Bốn dòng này được tính từ logic chương trình. Việc chương trình in ra `6` mảng lớn **không trực tiếp cho biết số Humongous regions luôn bằng 6**, vì số regions phụ thuộc kích thước object, trạng thái GC và cách JVM quản lý.
+These four lines are computed from program logic. The program printing `6` large arrays **does not directly imply the number of Humongous regions is always 6**, because region counts depend on object size, GC state, and how the JVM manages them.
 
-### 10.4. Tìm các dòng cần đọc trong log
+### 10.4. Finding the Relevant Lines in the Log
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 grep -E "Heap Region Size|Eden regions|Survivor regions|Old regions|Humongous regions" g1-regions.log
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Select-String -Path g1-regions.log -Pattern "Heap Region Size|Eden regions|Survivor regions|Old regions|Humongous regions"
 ~~~
 
-**Trích đoạn GC log đã được quan sát**, chỉ để minh họa; timestamp và số region có thể khác trên máy bạn:
+**Observed GC log excerpt**, for illustration only; timestamps and region counts may differ on your machine:
 
 ~~~text
 [0.009s][info][gc,init] Heap Region Size: 2M
@@ -466,284 +466,284 @@ Select-String -Path g1-regions.log -Pattern "Heap Region Size|Eden regions|Survi
 [0.170s][info][gc,heap] GC(1) Humongous regions: 2->2
 ~~~
 
-### 10.5. Cách đọc từng dòng
+### 10.5. How to Read Each Line
 
 **`Heap Region Size: 2M`**
 
-- Xác nhận yêu cầu region size được VM áp dụng.
-- Từ đây có thể suy ra ngưỡng object humongous **khoảng ≥1 MiB** cho chương trình thử nghiệm.
-- Không dựa vào số phần tử của `byte[]` để xác định đúng byte ngưỡng vì còn object header và alignment.
+- Confirms the requested region size was applied by the VM.
+- From this, you can deduce the humongous object threshold is **roughly ≥ 1 MiB** for the test program.
+- Do not rely solely on `byte[]` element count to determine the exact byte threshold, because object headers and alignment also apply.
 
 **`Eden regions: 6->0(37)`**
 
-- Trước pause có **6 Eden regions** trong thống kê này.
-- Sau evacuation của pause đó còn **0 Eden regions** ở thời điểm ghi log.
-- Phần số trong ngoặc **(37)** biểu thị **young/eden target sizing liên quan chu kỳ tiếp theo**, không phải kết luận “37 object được cấp phát”, “37 regions vừa được thu hồi” hay “37 regions còn trống”.
-- Số Eden regions có thể thay đổi qua các lần GC theo heuristic.
+- Before the pause, there were **6 Eden regions** in this statistic.
+- After evacuation of that pause, **0 Eden regions** remained at log time.
+- The number in parentheses **(37)** indicates **young/eden target sizing for the next cycle**, not "37 objects allocated," "37 regions just reclaimed," or "37 regions remaining free."
+- The Eden region count can change across GCs according to heuristics.
 
 **`Survivor regions: 0->1(1)`**
 
-- Có object sống được chuyển tới Survivor ở trạng thái sau GC (trong lần chạy quan sát).
-- Không phải mọi object sống đều được giữ ở Survivor mãi; một số có thể promote sang Old.
+- Surviving objects were moved to Survivor as of the post-GC state (in the observed run).
+- Not all surviving objects stay in Survivor forever; some may be promoted to Old.
 
 **`Old regions: 1->1`**
 
-- Ở pause đó số old regions không thay đổi.
-- Điều này **không chứng minh** old generation hoàn toàn không hoạt động, chỉ nói số region theo loại này giữ nguyên trong phép đo.
+- During that pause, the number of old regions did not change.
+- This **does not prove** the old generation is completely inactive; it only states the region count of this type remained unchanged in the measurement.
 
-**`Humongous regions: 1->1`**, rồi `2->2`
+**`Humongous regions: 1->1`**, then `2->2`
 
-- JVM đang dùng những Humongous regions cho object lớn.
-- Đây là **số region**, không phải một bảo đảm về **số Java objects**.
-- Nếu một object trải qua nhiều regions, chỉ một object cũng có thể làm con số này tăng nhiều đơn vị.
-- Lượng vùng thu hồi hoặc giữ lại tùy liveness, điểm GC, kích thước và heuristic.
+- The JVM is using Humongous regions for large objects.
+- This is a **region count**, not a guarantee of the **number of Java objects**.
+- If a single object spans multiple regions, even one object can raise this number by multiple units.
+- How many regions are reclaimed or retained depends on liveness, GC timing, size, and heuristics.
 
-### 10.6. Có thể dùng JFR để bổ sung
+### 10.6. JFR Can Be Used to Supplement
 
-Trong hệ thống thật, sau khi thấy humongous hoặc allocation pressure trên GC log, có thể dùng **Java Flight Recorder (JFR)** để tìm allocation sites/stack samples, lượng cấp phát theo class/thread và các GC pause đáng chú ý. JFR allocation events thường có **sampling/threshold**, không có nghĩa ghi lại từng phép cấp phát `new`.
+In real systems, after seeing humongous allocations or allocation pressure in GC logs, you can use **Java Flight Recorder (JFR)** to find allocation sites/stack samples, allocations by class/thread, and notable GC pauses. JFR allocation events are typically **sampled/threshold-based**, meaning they do not record every single `new` allocation.
 
-Các công cụ trả lời câu hỏi khác nhau:
-- **GC log**: heap region counts, GC phase và biến động sau pause.
-- **JFR**: allocation sites, GC pauses và hành vi JVM ở góc nhìn profiler.
-- **Application metrics**: RPS, latency, error rate, peak traffic và kết quả nghiệp vụ.
+Different tools answer different questions:
+- **GC log**: heap region counts, GC phases, and post-pause changes.
+- **JFR**: allocation sites, GC pauses, and JVM behavior from a profiler perspective.
+- **Application metrics**: RPS, latency, error rate, peak traffic, and business outcomes.
 
-Đừng kết luận “Humongous regions tăng chắc chắn do memory leak” khi chưa biết các object có còn sống, lượng cache, batch size và thời gian chúng được giữ.
+Do not conclude "increasing Humongous regions definitely means a memory leak" without knowing whether the objects are still live, cache sizes, batch sizes, and how long they are retained.
 
-## 11. Thử thay đổi region size và diễn giải đúng
+## 11. Trying a Different Region Size and Interpreting Properly
 
-Thực hành mở rộng: giữ nguyên source, thử region 4 MiB trên cùng máy:
+Extended exercise: keeping the source unchanged, try a 4 MiB region size on the same machine:
 
 ~~~bash
 java -XX:+UseG1GC -Xms128m -Xmx128m -XX:G1HeapRegionSize=4m -Xlog:gc+init=info,gc+heap=info:file=g1-regions-4m.log:uptime,level,tags G1RegionAllocationDemo
 ~~~
 
-Khi đó:
-- Region size là **4 MiB**.
-- Ngưỡng humongous xấp xỉ **2 MiB**, cao hơn kích thước mỗi mảng `1_200_000` bytes.
-- Vì vậy các mảng lớn trong demo này **không còn được phân loại humongous chỉ do kích thước**; chúng được xử lý theo đường object thường (có thể ngoài TLAB).
-- Tổng số regions của heap 128 MiB giảm so với lựa chọn 2 MiB.
+Then:
+- Region size is **4 MiB**.
+- The humongous threshold is approximately **2 MiB**, higher than each `1_200_000`-byte array.
+- Therefore, the large arrays in this demo are **no longer classified as humongous by size alone**; they are handled via the normal object path (possibly outside TLAB).
+- The total number of regions in the 128 MiB heap decreases compared to the 2 MiB choice.
 
-Đây là **dự đoán từ quy tắc G1**, không phải một lời hứa rằng toàn bộ GC log sẽ “tốt hơn” hoặc “nhanh hơn” với 4 MiB. Cần chạy và so sánh dưới cùng workload, lấy nhiều mẫu và kiểm tra hiệu năng thực.
+This is a **prediction from G1 rules**, not a promise that the entire GC log will be "better" or "faster" with 4 MiB. You must run and compare under the same workload, take multiple samples, and verify actual performance.
 
-### 11.1. Vì sao tùy chỉnh region size có tác động hai chiều?
+### 11.1. Why Tuning Region Size Has Two-Sided Effects
 
-| Region size nhỏ hơn | Region size lớn hơn |
+| Smaller Region Size | Larger Region Size |
 | --- | --- |
-| Có thể tăng độ linh hoạt chọn vùng để thu hồi | Có thể giảm số lượng region/metadata quản lý |
-| Ngưỡng humongous thấp hơn | Ngưỡng humongous cao hơn |
-| Một số object trung bình trở thành humongous | Một số object trước đó humongous có thể không còn |
-| Có thể tăng overhead theo số region | Có thể tăng độ hạt của một quyết định thu hồi/vùng nhớ |
-| Không tự đảm bảo pause ngắn hơn | Không tự đảm bảo throughput cao hơn |
+| May increase flexibility in selecting regions to reclaim | May reduce region count / management metadata |
+| Lower humongous threshold | Higher humongous threshold |
+| Some medium-sized objects become humongous | Some previously humongous objects may no longer be |
+| May increase per-region overhead | May increase the granularity of a reclamation/memory decision |
+| Does not automatically guarantee shorter pauses | Does not automatically guarantee higher throughput |
 
-Vì vậy, để tối ưu, đo **p95/p99 latency, pause distribution, throughput, allocation rate, số humongous allocations, GC CPU và mức nhớ**. Có thể region size lớn làm bớt humongous nhưng lại tăng chi phí ở chỗ khác.
+Thus, to optimize, measure **p95/p99 latency, pause distribution, throughput, allocation rate, humongous allocation count, GC CPU, and memory usage**. A larger region size may reduce humongous allocations while increasing costs elsewhere.
 
-## 12. Mối liên hệ giữa region allocation và các chỉ số GC
+## 12. Relationship Between Region Allocation and GC Metrics
 
-| Quan sát trên log/metrics | Có thể gợi ý điều gì? | Chưa đủ để kết luận điều gì? |
+| Observation in Logs/Metrics | What It May Suggest | What It Is Not Enough to Conclude |
 | --- | --- | --- |
-| Eden regions tăng nhanh giữa các pauses | Allocation rate cao hoặc young sizing thích ứng | Chắc chắn memory leak |
-| Survivor regions lớn hơn sau GC | Nhiều object sống vượt qua Young GC | Object sẽ tồn tại mãi |
-| Old regions tăng dần theo thời gian | Promotion hoặc cấp phát Old/humongous và áp lực heap | 100% do object leak |
-| Humongous regions nhiều | Có object rất lớn hoặc nhiều objects vượt ngưỡng | Chắc chắn cần tăng `G1HeapRegionSize` |
-| Pause Young GC xảy ra thường xuyên | Young generation quay vòng nhanh, allocation pressure | Mọi request đều bị pause dài |
-| Mixed GC xuất hiện | G1 đang thu hồi thêm các old regions được chọn | Toàn bộ Old được quét/compacted mỗi lần |
-| Evacuation Failure xuất hiện | Không di chuyển hết object từ CSet vì thiếu chỗ/pinning và điều kiện liên quan | Java heap chỉ còn 0 byte free |
-| Full GC xảy ra | Một đường fallback tốn kém khi điều kiện bình thường không đủ | Cứ thêm TLAB sẽ giải quyết được |
-| NUMA local/remote metrics khác nhau | Có thể có hiệu ứng placement/CPU affinity | Chắc chắn G1 lỗi nếu có remote access |
+| Eden regions grow quickly between pauses | High allocation rate or adaptive young sizing | Definitely a memory leak |
+| Larger Survivor regions after GC | Many objects survived Young GC | Objects will live forever |
+| Old regions grow steadily over time | Promotion or Old/humongous allocations and heap pressure | 100% caused by an object leak |
+| Many Humongous regions | Very large objects or many objects exceeding threshold | Definitely need to increase `G1HeapRegionSize` |
+| Frequent Young GC pauses | Fast young generation turnover, allocation pressure | Every request suffers long pauses |
+| Mixed GC appears | G1 is also reclaiming selected old regions | All of Old is scanned/compacted every time |
+| Evacuation Failure appears | Failed to move all objects from CSet due to lack of space/pinning and related conditions | Java heap has 0 bytes free |
+| Full GC occurs | An expensive fallback path when normal conditions are insufficient | Simply adding TLABs will fix it |
+| Differing NUMA local/remote metrics | Possible placement/CPU affinity effects | Definitely a G1 bug if remote accesses exist |
 
-### 12.1. Evacuation Failure có nghĩa là gì?
+### 12.1. What Does Evacuation Failure Mean?
 
-Thông thường G1 cần **to-space** để copy object còn sống ra khỏi source regions. Nếu không có đủ chỗ (hoặc có những tình huống object bị pin), việc evacuation có thể thất bại một phần. G1 có các cơ chế xử lý/retry và cuối cùng có thể phải Full GC nếu áp lực rất lớn.
+Normally G1 needs **to-space** to copy live objects out of source regions. If there is not enough space (or in situations where objects are pinned), evacuation can partially fail. G1 has handling/retry mechanisms and may eventually need a Full GC if pressure is very high.
 
-Trên các JDK hiện đại, cũng cần biết **pinning và xử lý humongous** đã có cải tiến theo thời gian. Không dạy những khẳng định tuyệt đối dựa trên bản HotSpot cũ như “G1 không thể giải phóng vùng có pinned object trong bất kỳ tình huống nào” hay “humongous không bao giờ di chuyển”.
+On modern JDKs, also note that **pinning and humongous handling** have evolved over time. Do not teach absolute claims based on older HotSpot releases such as "G1 can never reclaim a region with pinned objects under any circumstances" or "humongous objects never move."
 
-### 12.2. Khi nào cần xem thêm heap sizing?
+### 12.2. When Should You Also Check Heap Sizing?
 
-Nếu ứng dụng có throughput cao nhưng heap bị giới hạn quá nhỏ, có thể liên tục phải làm Young GC và promote nhiều object. Nhưng **tăng `-Xmx` cũng có chi phí** và không thay thế sửa thiết kế tạo quá nhiều object. Cần nhìn cả:
-- Live-set sau GC.
-- Allocation rate và promotion rate.
-- Pause target, pause thực tế và GC CPU.
-- Container memory limit / RSS, không chỉ Java heap.
-- Mức hoạt động của native/direct memory ngoài Java heap nếu ứng dụng sử dụng.
+If an application has high throughput but the heap is constrained too tightly, it may constantly trigger Young GCs and promote many objects. However, **increasing `-Xmx` also has costs** and is no substitute for fixing designs that create too many objects. Look at all of:
+- Live-set after GC.
+- Allocation rate and promotion rate.
+- Pause target, actual pauses, and GC CPU.
+- Container memory limit / RSS, not just Java heap.
+- Native/direct memory activity outside the Java heap if the application uses it.
 
-## 13. Cách tư duy về NUMA locality khi benchmark
+## 13. How to Think About NUMA Locality When Benchmarking
 
-Bài này không khuyên bật `UseNUMA` mặc định ở mọi nơi. Một phép benchmark đáng tin nên:
+This lesson does not recommend enabling `UseNUMA` by default everywhere. A credible benchmark should:
 
-1. **Xác nhận có nhiều NUMA nodes** và CPU/node topology phù hợp.
-2. Xác nhận JVM/hệ điều hành hỗ trợ **G1 NUMA-aware allocation** trong cấu hình thật.
-3. Giữ ổn định JDK version, G1, heap, workload, cấu hình GC và cách warm-up.
-4. Đặt cùng CPU affinity/thread placement nếu cần để tránh nhiễu.
-5. Chạy nhiều lần **baseline** và **candidate**, không chỉ một lần.
-6. Đọc throughput, p95/p99 latency, GC pauses, CPU utilization, memory bandwidth và dữ liệu node locality nếu thu được.
-7. Kiểm tra có thay đổi bất lợi về tải trên từng node hoặc remote memory accesses không.
-8. Chỉ kết luận có lợi khi kết quả **lặp lại ổn định** và phù hợp cả mục tiêu ứng dụng.
+1. **Verify multiple NUMA nodes exist** and CPU/node topology is suitable.
+2. Verify the JVM/OS supports **G1 NUMA-aware allocation** in the actual configuration.
+3. Keep JDK version, G1, heap, workload, GC configuration, and warm-up consistent.
+4. Set identical CPU affinity/thread placement if needed to reduce noise.
+5. Run multiple trials of **baseline** and **candidate**, not just once.
+6. Read throughput, p95/p99 latency, GC pauses, CPU utilization, memory bandwidth, and node locality data if available.
+7. Check whether load on individual nodes or remote memory accesses changed adversely.
+8. Only conclude there is a benefit when results are **consistently repeatable** and align with application goals.
 
-**Chú ý:** Bộ test trên máy chỉ có NUMA node 0 **không thể đo cải thiện locality giữa hai nodes**. Việc bật cờ `-XX:+UseNUMA` nhưng log không có sự kiện NUMA không có nghĩa mọi object đều local; cần kiểm tra khả năng hỗ trợ và topology.
+**Note:** Running tests on a machine with only NUMA node 0 **cannot measure locality improvements between two nodes**. Enabling `-XX:+UseNUMA` while seeing no NUMA events in logs does not mean all objects are local; check support and topology.
 
-## 14. Các lỗi phổ biến và cách sửa
+## 14. Common Mistakes and How to Fix Them
 
-### Lỗi 1 — “Một region chứa một object”
+### Mistake 1 — "One region holds one object"
 
-**Sai:** region là đơn vị quản lý của G1; object nhỏ có thể cùng nằm trong TLAB/Eden region. Một humongous object còn có thể chiếm **nhiều regions**.
+**Wrong:** a region is G1's management unit; small objects can share a TLAB/Eden region. One humongous object can also span **multiple regions**.
 
-**Sửa:** phân biệt ba cấp **object → TLAB/đường cấp phát → G1 region**.
+**Fix:** distinguish three levels: **object → TLAB/allocation path → G1 region**.
 
-### Lỗi 2 — “Eden là một dải bộ nhớ liên tục duy nhất”
+### Mistake 2 — "Eden is a single contiguous memory range"
 
-**Sai:** trong G1, Eden là một **tập regions**, thường không liên tiếp.
+**Wrong:** in G1, Eden is a **set of regions**, often non-contiguous.
 
-**Sửa:** khi đọc `Eden regions: N->M`, nghĩ đến **số lượng regions thuộc vai trò Eden**, không phải ranh giới duy nhất giữa Eden/Old.
+**Fix:** when reading `Eden regions: N->M`, think of the **number of regions serving the Eden role**, not a single boundary between Eden and Old.
 
-### Lỗi 3 — “Object mới luôn ở Eden”
+### Mistake 3 — "New objects are always in Eden"
 
-**Sai nếu hiểu tuyệt đối:** humongous objects được cấp **trực tiếp trong old generation**. Ngoài ra, JIT có thể loại bỏ cấp phát heap cho object không escape.
+**Wrong if taken as an absolute:** humongous objects are allocated **directly in the old generation**. Additionally, the JIT can eliminate heap allocation for non-escaping objects.
 
-**Sửa:** nói **phần lớn object thông thường cần heap** được cấp ở Eden, ngoại trừ humongous và những tối ưu/đường đặc biệt.
+**Fix:** say that **most ordinary objects requiring heap allocation** are allocated in Eden, except humongous objects and special optimizations/paths.
 
-### Lỗi 4 — “TLAB và region là cùng một thứ”
+### Mistake 4 — "TLAB and region are the same thing"
 
-**Sai:** TLAB là phần cấp phát cục bộ theo Java thread, thường lấy từ Eden regions.
+**Wrong:** a TLAB is a thread-local allocation buffer, usually carved from Eden regions.
 
-**Sửa:** đọc tài liệu về `UseTLAB` và GC TLAB diagnostics; đừng suy ra một TLAB đồng nghĩa một Eden region.
+**Fix:** read documentation on `UseTLAB` and GC TLAB diagnostics; do not equate one TLAB with one Eden region.
 
-### Lỗi 5 — “Ngoài TLAB tức là humongous”
+### Mistake 5 — "Out-of-TLAB means humongous"
 
-**Sai:** object có thể quá lớn cho TLAB nhưng **nhỏ hơn nửa region** và vẫn cấp qua đường thường.
+**Wrong:** an object can be too large for a TLAB yet **smaller than half a region** and still be allocated via the normal path.
 
-**Sửa:** kiểm tra **hai ngưỡng khác nhau**: TLAB-size policy và humongous half-region rule.
+**Fix:** check **two distinct thresholds**: TLAB-size policy and the humongous half-region rule.
 
-### Lỗi 6 — “Humongous được cấp ở Eden rồi promote như object nhỏ”
+### Mistake 6 — "Humongous objects are allocated in Eden and promoted like small objects"
 
-**Sai:** humongous có **đường cấp trực tiếp old/humongous**.
+**Wrong:** humongous objects have a **direct old/humongous allocation path**.
 
-**Sửa:** đọc `Humongous regions` trong GC log; cân nhắc đặc tính mảng lớn và cách lưu dữ liệu.
+**Fix:** inspect `Humongous regions` in GC logs; consider large-array characteristics and data layout.
 
-### Lỗi 7 — “Humongous không bao giờ di chuyển trên mọi JDK”
+### Mistake 7 — "Humongous objects never move on any JDK"
 
-**Không đúng với HotSpot hiện đại:** có tình huống **last-resort Full GC** liên quan khả năng di chuyển humongous objects.
+**Inaccurate for modern HotSpot:** there are **last-resort Full GC** scenarios involving moving humongous objects.
 
-**Sửa:** hiểu quy tắc thông thường (không evacuate như object nhỏ) và ngoại lệ hiện hành, tránh phát biểu tuyệt đối dựa trên tài liệu lịch sử.
+**Fix:** understand the general rule (not evacuated like small objects) and current exceptions, avoiding absolute statements based on historical docs.
 
-### Lỗi 8 — “Chọn CSet nghĩa là region được giải phóng ngay”
+### Mistake 8 — "Being chosen for the CSet means the region is freed immediately"
 
-**Sai:** các object sống phải được xử lý, copy và cập nhật references trước khi vùng nguồn có thể tái sử dụng.
+**Wrong:** live objects must be processed, copied, and have their references updated before the source region can be reused.
 
-**Sửa:** phân biệt **source regions của CSet** với **destination/to-space regions** và các trường hợp evacuation failure.
+**Fix:** distinguish **CSet source regions** from **destination/to-space regions** and evacuation failure cases.
 
-### Lỗi 9 — “G1 luôn đạt pause target”
+### Mistake 9 — "G1 always meets the pause target"
 
-**Sai:** `MaxGCPauseMillis` là **mục tiêu mềm**, phụ thuộc workload và áp lực bộ nhớ.
+**Wrong:** `MaxGCPauseMillis` is a **soft goal**, dependent on workload and memory pressure.
 
-**Sửa:** đo phân bố pause thực; cân nhắc concurrency, heap size, RSet, humongous và workload.
+**Fix:** measure actual pause distribution; consider concurrency, heap size, RSets, humongous objects, and workload.
 
-### Lỗi 10 — “Bật NUMA là mọi object nằm trên local node”
+### Mistake 10 — "Enabling NUMA puts every object on the local node"
 
-**Sai:** G1 NUMA-aware allocation là tối ưu ưu tiên placement khi có hỗ trợ; thread migration, memory pressure và OS có thể ảnh hưởng vị trí.
+**Wrong:** G1 NUMA-aware allocation is a placement-preferring optimization when supported; thread migration, memory pressure, and the OS can affect placement.
 
-**Sửa:** đo trên máy NUMA thật, không suy đoán từ một tùy chọn JVM.
+**Fix:** measure on a real NUMA machine rather than guessing from a single JVM option.
 
-### Lỗi 11 — “JVM logging cho biết chính xác vị trí mỗi Java object”
+### Mistake 11 — "JVM logging shows the exact location of every Java object"
 
-**Sai:** `gc+heap` cung cấp thống kê theo regions, không có map public đơn giản của object → region.
+**Wrong:** `gc+heap` provides region-level statistics, not a simple public object → region map.
 
-**Sửa:** phối hợp GC logs, JFR/heap profiling khi cần, và không làm rò rỉ dữ liệu production trong dump.
+**Fix:** combine GC logs with JFR/heap profiling when needed, without leaking production data in dumps.
 
-### Lỗi 12 — “Có 6 mảng humongous thì chắc chắn có đúng 6 Humongous regions”
+### Mistake 12 — "Having 6 humongous arrays means there are definitely 6 Humongous regions"
 
-**Sai:** số region phụ thuộc size và liveness; một object có thể chiếm nhiều regions.
+**Wrong:** region count depends on size and liveness; a single object can occupy multiple regions.
 
-**Sửa:** đọc con số log riêng biệt và tính theo **object heap size / region size** nếu cần dự đoán số vùng.
+**Fix:** read the log numbers separately and estimate via **object heap size / region size** if predicting region counts.
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-### Bài 1 — Phân loại region
+### Exercise 1 — Region Classification
 
-Bạn có các vùng `R0=Eden`, `R1=Old`, `R2=Free`, `R3=Survivor`. Thread tạo nhiều object nhỏ và cần thêm không gian Eden.
+You have regions `R0=Eden`, `R1=Old`, `R2=Free`, `R3=Survivor`. A thread creates many small objects and needs more Eden space.
 
-**Hỏi:** G1 có thể sử dụng `R2` vào việc gì?
+**Question:** What can G1 use `R2` for?
 
-**Đáp án:** G1 có thể **gán Free region R2 làm Eden** để cấp phát thêm chỗ, tùy chính sách và không gian hiện có. Không nên hiểu thread tạo một object và chiếm nguyên R2; R2 có thể chứa nhiều object/TLAB.
+**Answer:** G1 can **assign Free region R2 as Eden** to provide more allocation space, depending on policy and available space. Do not think of a thread creating one object and taking all of R2; R2 can hold many objects/TLABs.
 
-### Bài 2 — Tính ngưỡng humongous
+### Exercise 2 — Calculating the Humongous Threshold
 
-Nếu region size là **4 MiB**, một object có heap size **3 MiB** có phải humongous không?
+If the region size is **4 MiB**, is an object with a heap size of **3 MiB** humongous?
 
-**Đáp án:** **Có**, vì nửa region là **2 MiB** và `3 MiB ≥ 2 MiB`. Object được xử lý theo đường humongous/old chứ không phải cấp thông thường trong Eden.
+**Answer:** **Yes**, because half a region is **2 MiB** and `3 MiB ≥ 2 MiB`. The object is handled via the humongous/old path rather than normal allocation in Eden.
 
-### Bài 3 — Dự đoán số region
+### Exercise 3 — Predicting Region Count
 
-Một object có kích thước heap **9 MiB**, region size **4 MiB**. Cần tối thiểu bao nhiêu regions liên tiếp?
+An object has a heap size of **9 MiB**, and the region size is **4 MiB**. At least how many contiguous regions are needed?
 
-**Đáp án:** `ceil(9/4) = 3` regions, tổng dung lượng vùng 12 MiB; phần còn lại của chuỗi vùng có thể bị lãng phí cho đến lúc object được thu hồi.
+**Answer:** `ceil(9/4) = 3` regions, totaling 12 MiB of region capacity; the remainder of the region chain may remain wasted until the object is reclaimed.
 
-### Bài 4 — Giải thích log Eden
+### Exercise 4 — Explaining Eden Logs
 
 ~~~text
 Eden regions: 10->0(22)
 ~~~
 
-**Hỏi:** Có phải 22 object vừa được tạo không?
+**Question:** Were 22 objects just created?
 
-**Đáp án:** **Không**. Dòng này nói về **số Eden regions**: trước GC là 10, sau GC là 0, số 22 trong ngoặc liên quan mục tiêu/cấu hình young/eden cho giai đoạn kế tiếp, không phải object count.
+**Answer:** **No**. This line reports the **Eden region count**: 10 before GC, 0 after GC, and 22 in parentheses relates to the young/eden target/configuration for the next phase, not an object count.
 
-### Bài 5 — TLAB có lợi gì?
+### Exercise 5 — What Benefit Does a TLAB Provide?
 
-**Hỏi:** Vì sao G1/HotSpot không cần một global lock cho mọi lần tạo object nhỏ?
+**Question:** Why doesn't G1/HotSpot need a global lock for every small object creation?
 
-**Đáp án:** Các Java threads thường cấp phát nhanh trong **TLAB riêng**, giảm tranh chấp ở đường cấp phát thường gặp. Khi TLAB không còn chỗ, runtime phải xin thêm vùng cấp phát hoặc dùng đường thích hợp.
+**Answer:** Java threads typically allocate quickly in their **own TLAB**, reducing contention on the common allocation path. When a TLAB runs out of space, the runtime requests another allocation buffer or uses the appropriate fallback path.
 
-### Bài 6 — Tại sao Mixed GC không chỉ gom rác Eden?
+### Exercise 6 — Why Doesn't Mixed GC Only Collect Eden?
 
-**Đáp án:** Mixed GC vẫn xử lý young generation, đồng thời lựa chọn các **old regions** phù hợp dựa trên dữ liệu liveness/hiệu quả dự đoán. Điều này giúp G1 thu hồi old incrementally thay vì mỗi lần phải dọn toàn old generation.
+**Answer:** Mixed GC still processes the young generation while also selecting suitable **old regions** based on liveness data and predicted efficiency. This allows G1 to reclaim Old incrementally rather than cleaning the entire old generation every time.
 
-### Bài 7 — Phân biệt cải thiện NUMA và thay đổi region size
+### Exercise 7 — Distinguishing NUMA Improvements from Region Size Changes
 
-Bạn benchmark trên server **chỉ có một NUMA node**, bật `UseNUMA` và thấy throughput khác 1%.
+You benchmark on a server with **only one NUMA node**, enable `UseNUMA`, and see a 1% throughput difference.
 
-**Hỏi:** Có thể kết luận G1 đã tối ưu remote memory latency nhờ NUMA không?
+**Question:** Can you conclude G1 optimized remote memory latency via NUMA?
 
-**Đáp án:** **Không**. Một node không có sự phân biệt remote node để kiểm chứng. Cần khảo sát nhiễu benchmark, JIT, load, GC/heap settings; phải thử trên topology nhiều nodes phù hợp mới có căn cứ cho hiệu quả NUMA-local placement.
+**Answer:** **No**. A single node has no remote node distinction to test. You need to investigate benchmark noise, JIT, load, and GC/heap settings; testing on an appropriate multi-node topology is required to establish NUMA-local placement effects.
 
-### Bài 8 — Thiết kế thử nghiệm region size
+### Exercise 8 — Designing a Region Size Experiment
 
-Chương trình tạo nhiều `byte[1_200_000]`; khi region size 2 MiB có Humongous regions, khi thử 4 MiB chúng không còn vượt ngưỡng.
+A program creates many `byte[1_200_000]`; with a 2 MiB region size there are Humongous regions, while at 4 MiB they no longer exceed the threshold.
 
-**Hỏi:** Có nên kết luận chắc chắn ứng dụng nhanh hơn với 4 MiB không?
+**Question:** Should you conclude the application is definitely faster with 4 MiB?
 
-**Đáp án:** **Không**. Việc giảm humongous allocations có thể có lợi, nhưng region size lớn còn ảnh hưởng kích thước/chi phí thu hồi, số regions và memory waste. Phải đo throughput/latency/pause trên workload thật trước khi chọn.
+**Answer:** **No**. Reducing humongous allocations can help, but a larger region size also affects reclamation granularity/cost, region count, and memory waste. You must measure throughput/latency/pauses on a real workload before choosing.
 
-## 16. Checklist điều tra cấp phát G1
+## 16. G1 Allocation Investigation Checklist
 
-- [ ] Đã xác nhận JVM thật sự dùng **G1** (không suy từ mặc định của môi trường khác).
-- [ ] Đã xem **Heap Region Size** thực tế trong `gc+init` log.
-- [ ] Có số vùng **Eden/Survivor/Old/Humongous** qua vài lần GC.
-- [ ] Phân biệt **số regions** với **số Java objects**.
-- [ ] Biết allocation chủ yếu đi qua **Eden/TLAB**; object quá lớn dùng đường humongous.
-- [ ] Đã xem target pause thực tế, không coi đó là cam kết cứng.
-- [ ] Kiểm tra allocation rate, survivor occupancy, promotion và old live-set.
-- [ ] Phân biệt Young GC, Mixed GC, Full GC và evacuation failure.
-- [ ] Không tự chỉnh `G1HeapRegionSize` hoặc `-Xmx` chỉ từ một log đơn lẻ.
-- [ ] Với NUMA, đã kiểm tra **OS, CPU topology, JDK support và affinity**.
-- [ ] Chỉ so sánh hiệu năng NUMA với baseline/candidate đủ mẫu trên cùng workload.
-- [ ] Nếu cần root cause, phối hợp GC log với **JFR và ứng dụng metrics**, không chỉ nhìn region count.
+- [ ] Verified that the JVM actually uses **G1** (not inferred from defaults of another environment).
+- [ ] Checked actual **Heap Region Size** in the `gc+init` log.
+- [ ] Collected **Eden/Survivor/Old/Humongous** region counts across several GCs.
+- [ ] Distinguished **region counts** from **Java object counts**.
+- [ ] Understood that allocation mostly goes through **Eden/TLAB**, while oversized objects use the humongous path.
+- [ ] Checked actual pause targets without treating them as hard guarantees.
+- [ ] Inspected allocation rate, survivor occupancy, promotion, and old live-set.
+- [ ] Distinguished Young GC, Mixed GC, Full GC, and evacuation failure.
+- [ ] Did not tune `G1HeapRegionSize` or `-Xmx` based on a single log alone.
+- [ ] For NUMA, checked **OS, CPU topology, JDK support, and affinity**.
+- [ ] Compared NUMA performance only with sufficient baseline/candidate samples on the same workload.
+- [ ] For root cause analysis, combined GC logs with **JFR and application metrics**, not just region counts.
 
-## 17. Tóm tắt cần nhớ
+## 17. Key Takeaways
 
-- G1 chia Java heap thành **các regions bằng nhau**; các tập Eden, Survivor và Old **không bắt buộc liên tục** trong địa chỉ heap.
-- Phần lớn object mới cần heap được tạo ở **Eden**, thường qua **TLAB** giúp đường cấp phát theo thread nhanh.
-- Khi cần thêm Eden, G1 có thể gán Free regions cho young generation; quá trình quản lý dựa trên **số region** và **pause-time heuristics**.
-- Khi Young GC hoặc Mixed GC xảy ra, G1 **evacuate object sống**, xử lý references (có sự trợ giúp của RSet), rồi giải phóng **vùng nguồn**.
-- Object có kích thước heap **≥ một nửa region** được coi là **humongous** và cấp trực tiếp trong old/humongous regions, có thể trải nhiều vùng liên tiếp.
-- **TLAB threshold và humongous threshold là hai khái niệm khác nhau**. Không phải mọi object được cấp ngoài TLAB đều là humongous.
-- **JEP 345 (Java 14)** bổ sung khả năng NUMA-aware lựa chọn **Eden regions** trên hệ thống hỗ trợ, nhưng việc placement chỉ có tính ưu tiên, không phải một bảo đảm tuyệt đối cho từng object.
-- Có thể quan sát bằng **`-Xlog:gc+init=info,gc+heap=info`**, đọc `Eden regions`, `Survivor regions`, `Old regions`, `Humongous regions` và áp dụng đo đạc thực tế trước khi tuning.
+- G1 divides the Java heap into **equal-sized regions**; the Eden, Survivor, and Old sets are **not required to be contiguous** in heap addresses.
+- Most new objects requiring heap allocation are created in **Eden**, typically via a **TLAB** for fast thread-local allocation.
+- When more Eden is needed, G1 can assign Free regions to the young generation; management is based on **region counts** and **pause-time heuristics**.
+- When Young GC or Mixed GC occurs, G1 **evacuates live objects**, updates references (assisted by RSets), and frees the **source regions**.
+- Objects with a heap size **≥ half a region** are treated as **humongous** and allocated directly in old/humongous regions, potentially spanning multiple contiguous regions.
+- **The TLAB threshold and the humongous threshold are two different concepts**. Not every object allocated outside a TLAB is humongous.
+- **JEP 345 (Java 14)** added NUMA-aware selection of **Eden regions** on supported systems, though placement is only a preference, not an absolute guarantee for individual objects.
+- You can observe behavior using **`-Xlog:gc+init=info,gc+heap=info`**, reading `Eden regions`, `Survivor regions`, `Old regions`, `Humongous regions`, and applying real measurements before tuning.
 
-**Nguồn chính thức và đang còn áp dụng:**
+**Official, currently applicable sources:**
 - [Oracle JDK 25 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): heap layout, region allocation, collection set, humongous objects, ergonomic sizing.
-- [Oracle JDK 21 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html): định nghĩa regions, Young/Mixed GC và huấn luyện các thuật ngữ.
-- [Oracle JDK 24 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html): TLAB, object allocation và quan sát bằng JFR.
-- [JEP 345 — NUMA-Aware Memory Allocation for G1](https://openjdk.org/jeps/345): cơ chế NUMA-aware allocation cho G1 từ Java 14.
-- [Oracle Java 14 Release Notes](https://www.oracle.com/java/technologies/javase/14-relnote-issues.html): mô tả việc dùng `-XX:+UseNUMA` và ranh giới Eden/Old/Humongous.
-- [OpenJDK JEP 423 — Region Pinning for G1](https://openjdk.org/jeps/423): cải tiến liên quan pinning của G1 trên JDK hiện đại.
-- [Oracle JDK 21 — `java` launcher options](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): các JVM flags và Unified GC Logging.
+- [Oracle JDK 21 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html): region definitions, Young/Mixed GC, and terminology.
+- [Oracle JDK 24 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html): TLAB, object allocation, and observation with JFR.
+- [JEP 345 — NUMA-Aware Memory Allocation for G1](https://openjdk.org/jeps/345): NUMA-aware allocation mechanism for G1 since Java 14.
+- [Oracle Java 14 Release Notes](https://www.oracle.com/java/technologies/javase/14-relnote-issues.html): describes `-XX:+UseNUMA` usage and Eden/Old/Humongous boundaries.
+- [OpenJDK JEP 423 — Region Pinning for G1](https://openjdk.org/jeps/423): pinning improvements for G1 in modern JDKs.
+- [Oracle JDK 21 — `java` launcher options](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): JVM flags and Unified GC Logging.

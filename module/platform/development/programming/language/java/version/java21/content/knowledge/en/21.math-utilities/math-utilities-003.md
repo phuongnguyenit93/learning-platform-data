@@ -1,12 +1,12 @@
-# NaN, signed zero và kiểm tra biên min, max của clamp
+# NaN, Signed Zero, and min/max Bounds Checking in clamp
 
-Java 21 bổ sung các overload **Math.clamp** để giới hạn một giá trị trong khoảng từ **min** đến **max**. Với số nguyên, thao tác này khá trực tiếp: giá trị nhỏ hơn cận dưới được đưa lên min, giá trị lớn hơn cận trên được đưa xuống max, còn giá trị nằm trong khoảng được giữ nguyên.
+Java 21 adds **Math.clamp** overloads to clamp a value within the range from **min** to **max**. For integers, this operation is straightforward: a value smaller than the lower bound is raised to min, a value larger than the upper bound is lowered to max, and a value inside the range is preserved.
 
-Với **float** và **double**, cần chú ý thêm hai trường hợp đặc biệt của số dấu phẩy động IEEE 754: NaN (Not a Number) và signed zero (**+0.0**, **-0.0**). **Math.clamp** có quy tắc cụ thể cho chúng: NaN ở vị trí value được truyền qua kết quả, NaN ở cận bị từ chối, và -0.0 được xem là nhỏ hơn +0.0. Hiểu các quy tắc này giúp tránh lỗi khi kiểm tra dữ liệu đo lường, tọa độ, tỷ lệ, âm lượng hoặc giá trị số đến từ hệ thống bên ngoài.
+With **float** and **double**, two additional special cases of IEEE 754 floating-point numbers require attention: NaN (Not a Number) and signed zero (**+0.0**, **-0.0**). **Math.clamp** defines specific rules for them: NaN in the value position propagates to the result, NaN in a bound is rejected, and -0.0 is considered less than +0.0. Understanding these rules prevents bugs when validating measurements, coordinates, ratios, volume levels, or numeric values coming from external systems.
 
-## 1. Math.clamp trong Java 21
+## 1. Math.clamp in Java 21
 
-Các overload chính thức:
+The official overloads:
 
 ```java
 long Math.clamp(long value, long min, long max)
@@ -15,16 +15,16 @@ float Math.clamp(float value, float min, float max)
 double Math.clamp(double value, double min, double max)
 ```
 
-Java SE 21 không khai báo overload riêng có ba tham số int. Khi truyền ba đối số int, lời gọi được phân giải sang overload `clamp(long value, int min, int max)` bằng cách widening đối số value; kiểu trả về vẫn là int.
+Java SE 21 does not declare a separate overload with three int parameters. When three int arguments are passed, the call resolves to the `clamp(long value, int min, int max)` overload by widening the value argument; the return type remains int.
 
-Phương thức giới hạn value trong khoảng đóng [min, max]:
+The method clamps value to the closed interval [min, max]:
 
-- Nếu value nhỏ hơn min, trả về min.
-- Nếu value lớn hơn max, trả về max.
-- Nếu value nằm trong khoảng, trả về chính value.
-- Nếu min lớn hơn max, ném **IllegalArgumentException**.
+- If value is less than min, returns min.
+- If value is greater than max, returns max.
+- If value is within the interval, returns value itself.
+- If min is greater than max, throws **IllegalArgumentException**.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 int pageSize = Math.clamp(250, 1, 100);   // 100
@@ -32,13 +32,13 @@ int retries = Math.clamp(-3, 0, 5);      // 0
 int percentage = Math.clamp(75, 0, 100); // 75
 ```
 
-Hai cận đều được tính là hợp lệ. Nếu value bằng min hoặc max, giá trị đó được giữ nguyên. Nếu min bằng max, mọi giá trị số hợp lệ đều được đưa về cận duy nhất đó.
+Both bounds are considered inclusive. If value equals min or max, that value is preserved. If min equals max, every valid numeric value is clamped to that single bound.
 
-**Math.clamp** được bổ sung từ Java 21, vì vậy có thể sử dụng trực tiếp trong mã nguồn Java 21 mà không cần thư viện ngoài.
+**Math.clamp** was added in Java 21, so it can be used directly in Java 21 source code without external libraries.
 
-## 2. Kiểm tra biên min và max
+## 2. Checking min and max Bounds
 
-Hai cận cần tạo thành một khoảng hợp lệ trước khi áp dụng clamp. Với các kiểu số nguyên, điều kiện hợp lệ là min nhỏ hơn hoặc bằng max.
+The two bounds must form a valid range before applying clamp. For integer types, the validity condition is that min is less than or equal to max.
 
 ```java
 static int bounded(int value, int min, int max) {
@@ -46,25 +46,25 @@ static int bounded(int value, int min, int max) {
 }
 ```
 
-Nếu caller truyền min lớn hơn max, phương thức ném **IllegalArgumentException**; nó không tự hoán đổi hai cận.
+If the caller passes min greater than max, the method throws **IllegalArgumentException**; it does not swap the two bounds automatically.
 
 ```java
 int result = Math.clamp(10, 100, 0);
-// IllegalArgumentException vì min > max
+// IllegalArgumentException because min > max
 ```
 
-Không nên âm thầm đổi chỗ min và max nếu thứ tự cận phản ánh cấu hình nghiệp vụ. Ví dụ, min lớn hơn max có thể là lỗi cấu hình cần được phát hiện sớm thay vì bị che giấu.
+You should not silently swap min and max if bound order reflects business configuration. For example, min greater than max may be a configuration error that should be detected early rather than hidden.
 
-### 2.1. Kiểm tra khoảng trước khi xử lý nhiều giá trị
+### 2.1. Validating a range before processing multiple values
 
-Nếu một khoảng được dùng lặp lại, nên xác thực cận tại thời điểm tạo cấu hình:
+If a range is used repeatedly, validate the bounds when constructing the configuration:
 
 ```java
 record IntRange(int min, int max) {
     IntRange {
         if (min > max) {
             throw new IllegalArgumentException(
-                    "min phải nhỏ hơn hoặc bằng max");
+                    "min must be less than or equal to max");
         }
     }
 
@@ -74,13 +74,13 @@ record IntRange(int min, int max) {
 }
 ```
 
-Cách này đảm bảo đối tượng IntRange luôn đại diện cho một khoảng hợp lệ. Các đoạn code sử dụng range không cần lặp lại cùng một kiểm tra cấu hình.
+This approach guarantees that an IntRange object always represents a valid range. Code using the range does not need to repeat the same configuration check.
 
-Với float và double, xác thực cận cần thêm quy tắc NaN và signed zero, được trình bày ở các phần sau.
+For float and double, bound validation also requires the NaN and signed zero rules presented in the following sections.
 
-## 3. NaN là gì?
+## 3. What is NaN?
 
-NaN là giá trị dấu phẩy động biểu thị kết quả không phải một số thực có thứ tự thông thường. NaN có thể xuất hiện từ các phép toán không có kết quả số hợp lệ:
+NaN is a floating-point value representing a result that is not an ordinary ordered real number. NaN can arise from operations that have no valid numeric result:
 
 ```java
 double a = 0.0 / 0.0;
@@ -90,40 +90,40 @@ System.out.println(Double.isNaN(a)); // true
 System.out.println(Double.isNaN(b)); // true
 ```
 
-NaN có một số đặc điểm quan trọng:
+NaN has several important characteristics:
 
-- NaN == NaN trả về false.
-- Các phép so sánh <, >, <=, >= với NaN đều trả về false.
-- Double.isNaN(value) và Float.isNaN(value) là cách kiểm tra rõ ràng.
-- NaN không biểu diễn một giá trị nhỏ hơn hoặc lớn hơn các số khác; nó không có thứ tự số học thông thường.
+- NaN == NaN evaluates to false.
+- Comparisons `<`, `>`, `<=`, `>=` with NaN all evaluate to false.
+- Double.isNaN(value) and Float.isNaN(value) are the explicit ways to check for it.
+- NaN does not represent a value smaller or larger than other numbers; it has no ordinary arithmetic ordering.
 
-Vì vậy, không thể dùng các phép so sánh thông thường để kiểm tra NaN. Ví dụ:
+Therefore, normal comparison operators cannot be used to test for NaN. For example:
 
 ```java
 double value = Double.NaN;
 
 if (value < 0.0) {
-    // Không chạy
+    // Does not execute
 } else if (value > 1.0) {
-    // Cũng không chạy
+    // Also does not execute
 } else {
-    // Nhánh này chạy, nhưng value vẫn là NaN.
+    // This branch executes, yet value is still NaN.
 }
 ```
 
-Đây là lý do cần hiểu riêng quy tắc NaN của Math.clamp, thay vì tự suy luận kết quả chỉ từ các phép so sánh.
+This is why you need to understand the specific NaN rules of Math.clamp rather than inferring behavior solely from comparison operators.
 
-## 4. NaN ở value và NaN ở hai cận
+## 4. NaN in value vs. NaN in Bounds
 
-Với overload Math.clamp(float, float, float) và Math.clamp(double, double, double), Java quy định hai trường hợp khác nhau:
+For the Math.clamp(float, float, float) and Math.clamp(double, double, double) overloads, Java specifies two distinct cases:
 
-| Vị trí NaN | Hành vi |
+| NaN position | Behavior |
 |---|---|
-| value là NaN | Kết quả là NaN |
-| min là NaN | Ném IllegalArgumentException |
-| max là NaN | Ném IllegalArgumentException |
+| value is NaN | Result is NaN |
+| min is NaN | Throws IllegalArgumentException |
+| max is NaN | Throws IllegalArgumentException |
 
-Ví dụ NaN ở value:
+Example with NaN in value:
 
 ```java
 double result = Math.clamp(Double.NaN, 0.0, 1.0);
@@ -131,70 +131,70 @@ double result = Math.clamp(Double.NaN, 0.0, 1.0);
 System.out.println(Double.isNaN(result)); // true
 ```
 
-Phương thức không tự thay NaN bằng min hoặc max. Nếu NaN có nghĩa là dữ liệu đầu vào không hợp lệ hoặc bị thiếu, ứng dụng phải quyết định chính sách xử lý riêng.
+The method does not replace NaN with min or max. If NaN means invalid or missing input data, the application must decide its own handling policy.
 
-Ví dụ NaN ở cận:
+Example with NaN in a bound:
 
 ```java
 double result = Math.clamp(0.5, Double.NaN, 1.0);
 // IllegalArgumentException
 ```
 
-Cận NaN không xác định được khoảng số hợp lệ, nên bị từ chối. Tương tự, max = Double.NaN cũng ném IllegalArgumentException.
+A NaN bound cannot define a valid numeric interval, so it is rejected. Likewise, max = Double.NaN also throws IllegalArgumentException.
 
-### 4.1. Kiểm tra NaN trước hay để clamp xử lý?
+### 4.1. Check NaN beforehand or let clamp handle it?
 
-Nếu nghiệp vụ muốn giữ nguyên ý nghĩa “NaN là kết quả chưa xác định”, có thể để Math.clamp truyền NaN qua.
+If business logic wants to preserve the meaning "NaN is an undetermined result", you can let Math.clamp pass NaN through.
 
-Nếu nghiệp vụ yêu cầu dữ liệu phải là số hợp lệ, hãy kiểm tra trước:
+If business logic requires data to be a valid number, check beforehand:
 
 ```java
 static double clampMeasurement(double value) {
     if (Double.isNaN(value)) {
         throw new IllegalArgumentException(
-                "Giá trị đo không được là NaN");
+                "Measurement value must not be NaN");
     }
 
     return Math.clamp(value, 0.0, 100.0);
 }
 ```
 
-Nếu cần loại cả vô cực, dùng Double.isFinite(value):
+If you also need to exclude infinity, use Double.isFinite(value):
 
 ```java
 if (!Double.isFinite(value)) {
     throw new IllegalArgumentException(
-            "Giá trị phải hữu hạn");
+            "Value must be finite");
 }
 ```
 
-Math.clamp cho phép value là vô cực và sẽ đưa nó về cận hữu hạn nếu khoảng giới hạn hữu hạn. Việc có chấp nhận vô cực hay không là quyết định nghiệp vụ, không phải mặc định của clamp.
+Math.clamp allows value to be infinite and will clamp it to the finite bound if the clamping range is finite. Whether to accept infinity is a business decision, not a default enforced by clamp.
 
-## 5. Signed zero: +0.0 và -0.0
+## 5. Signed Zero: +0.0 and -0.0
 
-IEEE 754 có hai cách biểu diễn số 0:
+IEEE 754 has two representations of zero:
 
-- **+0.0**: zero mang dấu dương.
-- **-0.0**: zero mang dấu âm.
+- **+0.0**: zero with a positive sign.
+- **-0.0**: zero with a negative sign.
 
-Hai giá trị này bằng nhau theo toán tử ==:
+These two values are equal under the `==` operator:
 
 ```java
 System.out.println(+0.0 == -0.0); // true
 ```
 
-Tuy nhiên, chúng có thể tạo ra kết quả khác nhau trong một số phép toán:
+However, they can produce different results in certain operations:
 
 ```java
 System.out.println(1.0 / +0.0); // Infinity
 System.out.println(1.0 / -0.0); // -Infinity
 ```
 
-Vì vậy, không nên mặc định rằng hai signed zero luôn có thể thay thế cho nhau. Khi xử lý dấu phẩy động, dấu của zero có thể mang thông tin về hướng hoặc kết quả tính toán trước đó.
+Therefore, you should not assume that the two signed zeros are always interchangeable. In floating-point processing, the sign of zero can carry information about direction or the result of an earlier calculation.
 
-### 5.1. So sánh signed zero
+### 5.1. Comparing signed zeros
 
-Các phép so sánh số học cơ bản xem +0.0 và -0.0 bằng nhau:
+Basic arithmetic comparisons treat +0.0 and -0.0 as equal:
 
 ```java
 System.out.println(-0.0 == +0.0); // true
@@ -202,17 +202,17 @@ System.out.println(-0.0 < +0.0);  // false
 System.out.println(-0.0 > +0.0);  // false
 ```
 
-Nhưng Double.compare phân biệt thứ tự của chúng:
+However, Double.compare distinguishes their ordering:
 
 ```java
 System.out.println(Double.compare(-0.0, +0.0) < 0); // true
 ```
 
-Math.clamp cũng xem -0.0 nhỏ hơn +0.0, theo quy tắc được nêu trong API Java 21. Đây là điểm khác biệt quan trọng so với việc tự viết clamp bằng toán tử < và >.
+Math.clamp also treats -0.0 as less than +0.0, following the rule stated in the Java 21 API. This is an important difference compared to writing clamp manually with `<` and `>` operators.
 
-## 6. Signed zero ảnh hưởng đến kết quả clamp như thế nào?
+## 6. How Signed Zero Affects clamp Results
 
-Ví dụ trong Java API:
+Example from the Java API:
 
 ```java
 double result = Math.clamp(-0.0, 0.0, 1.0);
@@ -220,9 +220,9 @@ double result = Math.clamp(-0.0, 0.0, 1.0);
 System.out.println(result); // 0.0
 ```
 
-Mặc dù -0.0 == +0.0 là true, Math.clamp xem -0.0 nhỏ hơn cận dưới +0.0, nên trả về cận dưới +0.0.
+Even though `-0.0 == +0.0` is true, Math.clamp treats -0.0 as less than the lower bound +0.0, so it returns the lower bound +0.0.
 
-Ví dụ theo chiều ngược lại:
+Example in the opposite direction:
 
 ```java
 double result = Math.clamp(+0.0, -1.0, -0.0);
@@ -230,11 +230,11 @@ double result = Math.clamp(+0.0, -1.0, -0.0);
 System.out.println(result); // -0.0
 ```
 
-Ở đây +0.0 lớn hơn cận trên -0.0, nên kết quả là -0.0.
+Here +0.0 is greater than the upper bound -0.0, so the result is -0.0.
 
-Một số trường hợp tiêu biểu:
+Some representative cases:
 
-| Lời gọi | Kết quả |
+| Call | Result |
 |---|---|
 | Math.clamp(-0.0, -0.0, +0.0) | -0.0 |
 | Math.clamp(+0.0, -0.0, +0.0) | +0.0 |
@@ -242,11 +242,11 @@ Một số trường hợp tiêu biểu:
 | Math.clamp(+0.0, -1.0, -0.0) | -0.0 |
 | Math.clamp(-0.0, -0.0, -0.0) | -0.0 |
 
-Nếu min = +0.0 và max = -0.0, khoảng bị đảo theo thứ tự signed-zero của Math.clamp, do đó phương thức ném IllegalArgumentException. Điều này có thể gây bất ngờ nếu chỉ kiểm tra bằng toán tử min > max, vì phép so sánh primitive thông thường không xem +0.0 lớn hơn -0.0.
+If min = +0.0 and max = -0.0, the interval is inverted under Math.clamp's signed-zero ordering, so the method throws IllegalArgumentException. This can be surprising if you only check using `min > max`, because standard primitive comparison does not consider +0.0 greater than -0.0.
 
-## 7. Kiểm tra dấu của zero trong chương trình
+## 7. Checking the Sign of Zero in Code
 
-In giá trị bằng System.out.println có thể không đủ để kiểm tra chính xác mọi tình huống. Có thể dùng Double.doubleToRawLongBits để xem bit dấu của double.
+Printing values with System.out.println may not be sufficient to verify every case accurately. You can use Double.doubleToRawLongBits to inspect the sign bit of a double.
 
 ```java
 static void printZeroSign(double value) {
@@ -266,18 +266,18 @@ public static void main(String[] args) {
 }
 ```
 
-Bit cao nhất của biểu diễn double là bit dấu. Với zero:
+The highest bit of a double representation is the sign bit. For zero:
 
-- +0.0 có bit pattern 0x0000000000000000.
-- -0.0 có bit pattern 0x8000000000000000.
+- +0.0 has bit pattern 0x0000000000000000.
+- -0.0 has bit pattern 0x8000000000000000.
 
-Với float, dùng Float.floatToRawIntBits để kiểm tra bit dấu tương ứng. Cách kiểm tra bit phù hợp khi cần xác nhận việc bảo toàn dấu zero trong thuật toán hoặc khi viết test cho thư viện số học.
+For float, use Float.floatToRawIntBits to check the corresponding sign bit. Bit-level checking is appropriate when you need to verify zero-sign preservation in an algorithm or when writing tests for numerical libraries.
 
-## 8. Vô cực và các giá trị ở biên
+## 8. Infinity and Boundary Values
 
-Math.clamp cũng xử lý Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, và các giá trị vô cực của float.
+Math.clamp also handles Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, and float infinities.
 
-Nếu khoảng giới hạn hữu hạn:
+If the clamping range is finite:
 
 ```java
 double upper = Math.clamp(
@@ -287,7 +287,7 @@ double lower = Math.clamp(
         Double.NEGATIVE_INFINITY, -10.0, 10.0); // -10.0
 ```
 
-Nếu cận cũng là vô cực, chúng vẫn có thể tạo thành khoảng hợp lệ:
+If the bounds are also infinite, they can still form a valid range:
 
 ```java
 double value = Math.clamp(
@@ -297,18 +297,18 @@ double value = Math.clamp(
 ); // 5.0
 ```
 
-Điều cần phân biệt là NaN không có thứ tự số học để làm cận, còn vô cực là giá trị có thứ tự và có thể dùng làm cận. Nếu ứng dụng chỉ chấp nhận số hữu hạn, cần kiểm tra Double.isFinite hoặc Float.isFinite trước khi clamp.
+The distinction to keep in mind is that NaN has no arithmetic order to act as a bound, whereas infinity is an ordered value and can be used as a bound. If the application only accepts finite numbers, check Double.isFinite or Float.isFinite before clamping.
 
-## 9. Kiểm tra min/max đặc biệt với float và double
+## 9. Special min/max Checks for float and double
 
-Với kiểu dấu phẩy động, Math.clamp ném IllegalArgumentException nếu:
+For floating-point types, Math.clamp throws IllegalArgumentException if:
 
-- min là NaN.
-- max là NaN.
-- min lớn hơn max theo thứ tự mà Math.clamp áp dụng.
-- min là +0.0 và max là -0.0.
+- min is NaN.
+- max is NaN.
+- min is greater than max according to the ordering applied by Math.clamp.
+- min is +0.0 and max is -0.0.
 
-Ví dụ:
+Examples:
 
 ```java
 Math.clamp(0.5, Double.NaN, 1.0); // IllegalArgumentException
@@ -317,38 +317,38 @@ Math.clamp(0.5, 2.0, 1.0);        // IllegalArgumentException
 Math.clamp(0.0, +0.0, -0.0);      // IllegalArgumentException
 ```
 
-Các cận min và max nên được xác thực ngay khi nhận cấu hình. Đặc biệt, không nên chỉ dùng min > max để kiểm tra cặp signed zero, vì phép so sánh primitive coi hai zero bằng nhau.
+Bounds min and max should be validated as soon as configuration is received. In particular, do not rely solely on `min > max` to catch a signed zero pair, because primitive comparison treats the two zeros as equal.
 
-Ví dụ hàm xác thực:
+Example validation helper:
 
 ```java
 static void validateBounds(double min, double max) {
     if (Double.isNaN(min) || Double.isNaN(max)) {
         throw new IllegalArgumentException(
-                "Cận không được là NaN");
+                "Bounds must not be NaN");
     }
 
     if (Double.compare(min, max) > 0) {
         throw new IllegalArgumentException(
-                "min phải nhỏ hơn hoặc bằng max");
+                "min must be less than or equal to max");
     }
 }
 ```
 
-Double.compare phân biệt -0.0 và +0.0, nên phát hiện được cả trường hợp min = +0.0, max = -0.0. Dù vậy, nếu chỉ cần giới hạn giá trị, nên gọi trực tiếp Math.clamp để sử dụng đúng hợp đồng API; hàm xác thực riêng hữu ích khi muốn báo lỗi cấu hình sớm hoặc gắn thông tin nghiệp vụ vào thông báo lỗi.
+Double.compare distinguishes -0.0 and +0.0, so it detects the case where min = +0.0, max = -0.0. Even so, if you only need to clamp values, prefer calling Math.clamp directly to rely on the exact API contract; a separate validation helper is useful when you want to report configuration errors early or attach business context to the error message.
 
-## 10. Clamp số nguyên và biên MIN_VALUE, MAX_VALUE
+## 10. Integer Clamping and MIN_VALUE, MAX_VALUE Bounds
 
-Với int và long, các cận min/max được kiểm tra bằng thứ tự số nguyên thông thường. Một ứng dụng thường cần đưa một giá trị long về miền biểu diễn của int.
+For int and long, min/max bounds are checked using ordinary integer ordering. Applications often need to bring a long value into the representable range of int.
 
-Ép kiểu trực tiếp có thể làm tràn và đổi giá trị:
+Direct casting can overflow and change the value:
 
 ```java
 long raw = 5_000_000_000L;
-int narrowed = (int) raw; // Tràn theo quy tắc chuyển đổi narrowing
+int narrowed = (int) raw; // Overflows according to narrowing conversion rules
 ```
 
-Java 21 có overload Math.clamp(long value, int min, int max) để giới hạn và trả về int an toàn:
+Java 21 provides the Math.clamp(long value, int min, int max) overload to safely clamp and return an int:
 
 ```java
 long raw = 5_000_000_000L;
@@ -362,31 +362,31 @@ int safe = Math.clamp(
 System.out.println(safe); // Integer.MAX_VALUE
 ```
 
-Nếu raw nhỏ hơn Integer.MIN_VALUE, kết quả là Integer.MIN_VALUE. Nếu lớn hơn Integer.MAX_VALUE, kết quả là Integer.MAX_VALUE. Nếu nằm trong miền int, giá trị được giữ nguyên và chuyển thành int mà không mất dữ liệu.
+If raw is less than Integer.MIN_VALUE, the result is Integer.MIN_VALUE. If it is greater than Integer.MAX_VALUE, the result is Integer.MAX_VALUE. If it lies within the int range, the value is preserved and converted to int without data loss.
 
-Đây là saturating conversion (chuyển đổi bão hòa): giá trị ngoài miền được đưa về biên gần nhất. Nó khác với ép kiểu narrowing, vốn giữ các bit thấp và có thể tạo ra một số khác xa giá trị ban đầu.
+This is a saturating conversion: out-of-range values are brought to the nearest boundary. It differs from a narrowing cast, which keeps the low-order bits and can produce a number far from the original value.
 
-### 10.1. Clamp không thay thế kiểm tra overflow trong phép tính
+### 10.1. Clamp does not replace overflow checks in calculations
 
-Math.clamp giới hạn kết quả đã có; nó không tự phát hiện overflow xảy ra trước khi gọi.
+Math.clamp bounds an already computed result; it does not automatically detect overflow that happened before the call.
 
 ```java
 int total = current + increment;
 int bounded = Math.clamp(total, 0, 100);
 ```
 
-Nếu phép cộng current + increment đã overflow, clamp chỉ nhận giá trị int bị tràn đó và giới hạn nó. Khi cần phát hiện overflow, hãy dùng Math.addExact:
+If the addition `current + increment` has already overflowed, clamp only receives that overflowed int value and clamps it. When you need to detect overflow, use Math.addExact:
 
 ```java
 int total = Math.addExact(current, increment);
 int bounded = Math.clamp(total, 0, 100);
 ```
 
-Tách rõ hai nhiệm vụ: addExact kiểm tra phép tính có vượt miền biểu diễn hay không; clamp áp dụng giới hạn nghiệp vụ lên giá trị hợp lệ.
+Keep the two responsibilities separate: addExact checks whether an arithmetic operation exceeds the representable range; clamp applies a business boundary to a valid value.
 
-## 11. Vì sao không nên tự viết clamp bằng toán tử so sánh?
+## 11. Why Not Write clamp Manually Using Comparison Operators?
 
-Một cách viết thường gặp:
+A commonly seen pattern:
 
 ```java
 static double clampManually(
@@ -401,70 +401,70 @@ static double clampManually(
 }
 ```
 
-Cách viết này không tương đương hoàn toàn với Math.clamp:
+This implementation is not fully equivalent to Math.clamp:
 
-- Nếu value là NaN, hai phép so sánh đều false và hàm trả lại NaN; phần này có vẻ phù hợp.
-- Nếu min hoặc max là NaN, hàm không báo lỗi cấu hình như Math.clamp.
-- Nếu min = +0.0 và max = -0.0, phép so sánh thông thường không nhận ra khoảng đảo.
-- Khi value là signed zero, phép so sánh thông thường không thực hiện thứ tự đặc biệt của Math.clamp.
+- If value is NaN, both comparisons are false and the method returns NaN; this part appears to match.
+- If min or max is NaN, the method does not report a configuration error like Math.clamp does.
+- If min = +0.0 and max = -0.0, ordinary comparisons do not recognize the inverted range.
+- When value is a signed zero, ordinary comparisons do not enforce the special ordering of Math.clamp.
 
-Nếu thay bằng Math.max(min, Math.min(value, max)), vẫn cần tự xác thực cận. Math.min và Math.max có quy tắc NaN/signed-zero riêng, nhưng không thực hiện hợp đồng kiểm tra khoảng của Math.clamp.
+If you replace it with `Math.max(min, Math.min(value, max))`, you still need to validate the bounds yourself. Math.min and Math.max have their own NaN/signed-zero rules, but they do not enforce the interval validation contract of Math.clamp.
 
-Vì Java 21 đã có API chuẩn cho thao tác này, nên ưu tiên Math.clamp để mã nguồn thể hiện rõ ý định và tuân thủ chính xác các trường hợp biên.
+Since Java 21 already provides a standard API for this operation, prefer Math.clamp so the code expresses intent clearly and obeys every edge case accurately.
 
-## 12. Ví dụ tổng hợp: chuẩn hóa giá trị cảm biến
+## 12. Comprehensive Example: Normalizing Sensor Values
 
-Giả sử cảm biến trả về nhiệt độ dạng double. Ứng dụng chỉ hiển thị trong khoảng từ -40 đến 125 độ C. Có thể clamp các giá trị hữu hạn hoặc vô cực về khoảng đó, nhưng cần quyết định rõ cách xử lý NaN:
+Suppose a sensor returns a temperature as a double. The application only displays values from -40 to 125 degrees Celsius. Finite or infinite values can be clamped into that range, but how NaN is handled must be decided explicitly:
 
 ```java
 static double displayTemperature(double raw) {
     if (Double.isNaN(raw)) {
         throw new IllegalArgumentException(
-                "Cảm biến không trả về nhiệt độ hợp lệ");
+                "Sensor did not return a valid temperature");
     }
 
     return Math.clamp(raw, -40.0, 125.0);
 }
 ```
 
-Ở đây:
+Here:
 
-- Giá trị nhỏ hơn -40 được đưa về -40.
-- Giá trị lớn hơn 125 được đưa về 125.
-- Giá trị nằm trong khoảng được giữ nguyên.
-- NaN bị từ chối theo chính sách ứng dụng.
-- Nếu cần từ chối cả vô cực, thêm kiểm tra Double.isFinite(raw).
+- Values below -40 are brought to -40.
+- Values above 125 are brought to 125.
+- Values within the range are preserved.
+- NaN is rejected according to application policy.
+- If infinity must also be rejected, add a Double.isFinite(raw) check.
 
-Không phải mọi lĩnh vực đều nên clamp dữ liệu ngoài phạm vi. Trong hệ thống cảnh báo an toàn, giá trị vượt ngưỡng có thể là tín hiệu sự cố cần giữ nguyên hoặc phát cảnh báo, thay vì bị giới hạn để hiển thị như một giá trị bình thường. Hãy chọn clamp theo mục tiêu nghiệp vụ.
+Not every domain should clamp out-of-range data. In safety alert systems, an out-of-threshold value may be a fault signal that must be preserved or trigger an alert rather than being clamped to look like a normal value. Choose clamp according to your business goals.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Cho rằng NaN luôn bị clamp về min hoặc max | NaN không có thứ tự số học | Kiểm tra chính sách NaN; Math.clamp trả NaN nếu value là NaN |
-| Truyền NaN làm min hoặc max | Cận không xác định được khoảng hợp lệ | Xác thực cận và từ chối NaN |
-| Nghĩ -0.0 và +0.0 giống nhau trong mọi trường hợp | Primitive equality không phân biệt dấu zero, nhưng Math.clamp có thứ tự riêng | Dùng quy tắc signed zero của API; kiểm tra bit nếu cần |
-| Chỉ kiểm tra min > max bằng toán tử > | Không phát hiện cặp cận +0.0, -0.0 bị đảo | Dùng Math.clamp hoặc Double.compare khi xác thực |
-| Ép long sang int trước khi clamp | Narrowing conversion có thể làm tràn | Dùng Math.clamp(long, int, int) |
-| Nghĩ clamp phát hiện overflow của phép tính trước đó | Clamp chỉ nhận giá trị đã tính | Dùng Math.addExact, multiplyExact khi cần kiểm tra overflow |
-| Dùng clamp để che mọi dữ liệu ngoài miền | Có thể che giấu lỗi cảm biến hoặc lỗi nghiệp vụ | Quyết định rõ khi nào giới hạn và khi nào phải từ chối/cảnh báo |
+| Assuming NaN is always clamped to min or max | NaN has no arithmetic ordering | Check your NaN policy; Math.clamp returns NaN if value is NaN |
+| Passing NaN as min or max | A NaN bound cannot define a valid range | Validate bounds and reject NaN |
+| Assuming -0.0 and +0.0 behave identically in all cases | Primitive equality does not distinguish zero signs, but Math.clamp has a specific ordering | Follow the API's signed zero rules; inspect bits if needed |
+| Checking `min > max` only with the `>` operator | Misses the inverted `+0.0, -0.0` bound pair | Use Math.clamp or Double.compare when validating |
+| Casting long to int before clamping | Narrowing conversion can overflow | Use Math.clamp(long, int, int) |
+| Assuming clamp detects overflow in an earlier calculation | Clamp only receives the already computed value | Use Math.addExact, multiplyExact when overflow checking is needed |
+| Using clamp to hide all out-of-range data | Can mask sensor faults or business errors | Decide clearly when to clamp vs. when to reject or alert |
 
-## 14. Nguyên tắc sử dụng trong Java 21
+## 14. Usage Guidelines in Java 21
 
-Khi dùng Math.clamp, hãy kiểm tra lần lượt:
+When using Math.clamp, verify these points in order:
 
-1. Chọn đúng overload theo kiểu dữ liệu và kiểu kết quả cần nhận.
-2. Bảo đảm min <= max; với float/double, nhớ cả quy tắc signed zero.
-3. Xác định chính sách cho NaN ở value: truyền qua hay từ chối ở tầng nghiệp vụ.
-4. Không dùng NaN làm cận; API ném IllegalArgumentException.
-5. Quyết định có chấp nhận vô cực hay chỉ chấp nhận giá trị hữu hạn.
-6. Dùng overload clamp(long, int, int) khi cần giới hạn an toàn trước khi chuyển long sang int.
-7. Dùng Math.addExact hoặc API kiểm tra overflow riêng nếu phép tính tạo ra value có thể bị tràn trước khi clamp.
-8. Kiểm tra signed zero bằng Double.doubleToRawLongBits hoặc Float.floatToRawIntBits khi dấu của zero có ý nghĩa.
+1. Choose the right overload for your input types and required return type.
+2. Ensure min <= max; for float/double, remember the signed zero rules as well.
+3. Define the policy for NaN in value: pass it through or reject it at the business layer.
+4. Do not use NaN as a bound; the API throws IllegalArgumentException.
+5. Decide whether to allow infinity or restrict to finite values only.
+6. Use the clamp(long, int, int) overload when safely clamping before converting long to int.
+7. Use Math.addExact or dedicated overflow-checking APIs if the expression producing value can overflow before clamping.
+8. Inspect signed zero using Double.doubleToRawLongBits or Float.floatToRawIntBits when the sign of zero is significant.
 
-Math.clamp giúp giới hạn giá trị một cách nhất quán, nhưng NaN, signed zero và cận min/max vẫn cần được hiểu đúng. Với số nguyên, trọng tâm là khoảng hợp lệ và overflow trước khi clamp. Với float/double, cần thêm chính sách cho NaN, vô cực và thứ tự -0.0 < +0.0. Áp dụng đúng các quy tắc này giúp xử lý dữ liệu số ổn định hơn trong Java 21 và các JDK hiện hành.
+Math.clamp clamps values consistently, but NaN, signed zero, and min/max bounds still must be understood properly. For integers, the focus is on valid intervals and overflow prior to clamping. For float/double, you also need a policy for NaN, infinity, and the `-0.0 < +0.0` ordering. Applying these rules properly ensures reliable numeric handling in Java 21 and current JDKs.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — Math.clamp](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html#clamp(double,double,double))
 - [Oracle Java SE 21 API — Double: Floating-point Equality, Equivalence, and Comparison](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Double.html)

@@ -1,85 +1,85 @@
-# Phân biệt ngày lịch với 24 giờ trong Java: Period, Duration và múi giờ
+# Distinguishing Calendar Days from 24 Hours in Java: Period, Duration, and Time Zones
 
-## 1. Tư duy nền tảng: “một ngày” có ít nhất hai ý nghĩa
+## 1. Core Mental Model: "One Day" Has at Least Two Meanings
 
-Trong lập trình Java, câu “cộng một ngày” dễ bị hiểu theo hai cách khác nhau:
+In Java programming, the phrase "add one day" is easily interpreted in two different ways:
 
-1. **Một ngày lịch (calendar day)**: chuyển từ một ngày trên lịch địa phương sang **ngày kế tiếp**, thường giữ cùng giờ trên đồng hồ tại khu vực đó. Ví dụ nhân viên được hẹn **12:00 ngày mai theo giờ New York**, không phải “chính xác 86.400 giây nữa”.
-2. **Một khoảng đúng 24 giờ đã trôi (elapsed duration)**: cộng **24 × 60 × 60 = 86.400 giây** trên trục thời gian, bất kể đồng hồ địa phương có đổi UTC offset trong khoảng này hay không. Ví dụ token hết hạn **chính xác 24 giờ từ thời điểm phát hành**.
+1. **A calendar day**: moving from one day on the local calendar to **the next day**, typically keeping the same wall-clock time in that region. For example, an employee is scheduled for **12:00 tomorrow New York time**, not "exactly 86,400 seconds from now".
+2. **An exact 24-hour elapsed duration**: adding **24 × 60 × 60 = 86,400 seconds** along the timeline, regardless of whether local clocks change their UTC offset during that span. For example, a token expires **exactly 24 hours after issuance**.
 
-Trong khu vực áp dụng **daylight saving time (DST)**, một ngày lịch dân sự có thể dài **23 giờ** khi đồng hồ nhảy tới, **25 giờ** khi đồng hồ lùi lại. Một số thay đổi quy tắc vùng còn có bước nhảy không tròn một giờ. Vì vậy, **“ngày lịch” không luôn đồng nghĩa “24 giờ thực trôi qua”**.
+In regions observing **daylight saving time (DST)**, a civil calendar day can be **23 hours** long when clocks spring forward, or **25 hours** long when clocks fall back. Some regional rule changes also involve shifts that are not whole hours. Therefore, **"a calendar day" is not always synonymous with "24 real elapsed hours"**.
 
-Các lớp trong `java.time` giúp diễn đạt đúng ý nghĩa:
+Classes in `java.time` express the intended meaning cleanly:
 
-- `LocalDate`: **ngày trên lịch** (năm/tháng/ngày), không lưu giờ và múi giờ.
-- `Period`: lượng **năm/tháng/ngày lịch**, chẳng hạn `Period.ofDays(1)`.
-- `Duration`: lượng **giây và nano giây đã trôi**, chẳng hạn `Duration.ofHours(24)`.
-- `Instant`: **thời điểm trên timeline**, không gắn một giờ đồng hồ địa phương cố định.
-- `ZoneId`: **khu vực cùng quy tắc offset theo ngày**, ví dụ `America/New_York`.
-- `ZonedDateTime`: ngày và giờ cục bộ gắn với **quy tắc múi giờ khu vực**, nên phép cộng theo ngày và theo giờ có thể khác nhau.
-- `LocalDateTime`: ngày/giờ **không có ZoneId**, do đó không thể biết một ngày thực tế ở khu vực ấy dài 23 hay 25 giờ.
+- `LocalDate`: **calendar date** (year/month/day), storing neither time of day nor time zone.
+- `Period`: **calendar year/month/day** amount, such as `Period.ofDays(1)`.
+- `Duration`: **elapsed seconds and nanoseconds** amount, such as `Duration.ofHours(24)`.
+- `Instant`: **point on the timeline**, unattached to any fixed local wall clock.
+- `ZoneId`: **region with date-dependent offset rules**, e.g., `America/New_York`.
+- `ZonedDateTime`: local date and time bound to **regional time-zone rules**, so adding by days and adding by hours can differ.
+- `LocalDateTime`: date/time **without a `ZoneId`**, so it cannot know whether an actual day in that region is 23 or 25 hours long.
 
-Đây là API hiện hành kể từ Java 8, không phải kiến thức legacy. Toàn bộ chương trình chạy thử trong bài dùng **Java 17+**. Bài này giải quyết đúng trọng tâm **“Phân biệt ngày lịch với 24 giờ”** trong nhóm **“Khoảng thời gian”**, không biến thành một hướng dẫn chung về tất cả phương thức ngày giờ.
+These are current APIs since Java 8, not legacy knowledge. All runnable demo programs in this article use **Java 17+**. This article focuses specifically on **"Distinguishing Calendar Days from 24 Hours"** within the **"Time Intervals"** group, rather than becoming a general tutorial on every date-time method.
 
-### Sau bài học bạn sẽ làm được
+### After This Lesson You Will Be Able To
 
-- Chọn `Period.ofDays(1)` hoặc `Duration.ofDays(1)` đúng ý nghĩa.
-- Phân biệt `ZonedDateTime.plusDays(1)` với `plusHours(24)` và `plus(Duration.ofDays(1))`.
-- Tính một **ngày lịch địa phương thực sự dài bao lâu** bằng ranh giới hai ngày trong `ZoneId`, thay vì mặc định 24 giờ.
-- Biết `ChronoUnit.DAYS.between` tùy kiểu đầu vào, không đồng nhất kết quả với số lượng mốc 24 giờ.
-- Giải các trường hợp **DST gap** (giờ không tồn tại) và **overlap** (giờ bị lặp), hiểu chính sách mặc định.
-- Thiết kế thời hạn, giờ hẹn, kỳ tính phí, việc làm theo ngày và báo cáo theo lịch mà không nhầm với elapsed time.
-- Viết test ổn định bằng dữ liệu cố định và `Clock.fixed(...)`, thay vì chỉ test trong những ngày bình thường.
+- Choose `Period.ofDays(1)` or `Duration.ofDays(1)` according to the intended semantics.
+- Distinguish `ZonedDateTime.plusDays(1)` from `plusHours(24)` and `plus(Duration.ofDays(1))`.
+- Compute how long a **local calendar day actually lasts** using two day boundaries in a `ZoneId`, rather than assuming 24 hours.
+- Understand that `ChronoUnit.DAYS.between` depends on input types and is not identical to a count of 24-hour intervals.
+- Handle **DST gaps** (nonexistent local times) and **overlaps** (repeated local times), and understand default policies.
+- Design deadlines, appointments, billing cycles, daily jobs, and calendar reports without confusing them with elapsed time.
+- Write stable tests using fixed data and `Clock.fixed(...)`, rather than testing only on ordinary days.
 
-## 2. Vì sao có ngày 23 giờ hoặc 25 giờ?
+## 2. Why Are There 23-Hour or 25-Hour Days?
 
-Nhiều vùng địa lý thay đổi độ lệch UTC theo mùa:
+Many geographic regions shift their UTC offset seasonally:
 
-- **Khi bắt đầu giờ mùa hè (spring forward):** đồng hồ được đặt tiến lên. Một khoảng giờ địa phương bị bỏ qua; cùng một ngày lịch có thể chỉ dài **23 giờ**.
-- **Khi kết thúc giờ mùa hè (fall back):** đồng hồ được đặt lùi lại. Một khoảng giờ địa phương lặp hai lần; cùng một ngày lịch có thể dài **25 giờ**.
-- **Ngày không chuyển offset:** thường có **24 giờ** theo mô hình Java Time.
+- **At the start of daylight saving time (spring forward):** clocks are moved forward. A range of local wall-clock times is skipped; a single calendar day can be only **23 hours** long.
+- **At the end of daylight saving time (fall back):** clocks are moved backward. A range of local wall-clock times occurs twice; a single calendar day can be **25 hours** long.
+- **Days with no offset transition:** typically **24 hours** long in the Java Time model.
 
-Ví dụ thực tế từ quy tắc của `America/New_York`:
+Real examples from `America/New_York` rules:
 
-| Ngày địa phương | Tình huống | Độ dài từ đầu ngày tới đầu ngày kế tiếp |
+| Local Date | Situation | Length from Start of Day to Start of Next Day |
 | --- | --- | ---: |
-| 2024-03-09 | Trước khi nhảy giờ mùa xuân | 24 giờ |
-| **2024-03-10** | Chuyển từ UTC-05:00 sang UTC-04:00 | **23 giờ** |
-| 2024-03-11 | Sau thay đổi giờ | 24 giờ |
-| **2024-11-03** | Chuyển từ UTC-04:00 về UTC-05:00 | **25 giờ** |
-| 2024-11-04 | Sau thay đổi giờ | 24 giờ |
+| 2024-03-09 | Before spring forward | 24 hours |
+| **2024-03-10** | Transitions from UTC-05:00 to UTC-04:00 | **23 hours** |
+| 2024-03-11 | After clock change | 24 hours |
+| **2024-11-03** | Transitions from UTC-04:00 back to UTC-05:00 | **25 hours** |
+| 2024-11-04 | After clock change | 24 hours |
 
-Những ngày trên là **mốc lịch sử cụ thể đã xảy ra**, không cần dự đoán quy tắc DST tương lai. Các hệ thống dùng bản tzdb/JDK khác nhau có thể cập nhật quy tắc khu vực, vì vậy các bài toán về ngày tương lai nên dùng `ZoneId` và quy tắc hiện hành của runtime, không hardcode ngày đổi giờ cho mọi năm.
+These dates are **specific historical events that occurred**, requiring no prediction of future DST rules. Systems running different tzdb/JDK releases may update regional rules, so future-date logic should rely on `ZoneId` and current runtime rules rather than hardcoding transition dates for all years.
 
-Hình dung ngày chuyển xuân:
+Visualizing the spring transition day:
 
 ```text
 New York, 2024-03-10
 01:59:59 -05:00
-        ↓ đồng hồ nhảy tới
+        ↓ clocks spring forward
 03:00:00 -04:00
 
-Giờ địa phương 02:00..02:59 không tồn tại.
-Từ 00:00 của ngày 10 tới 00:00 ngày 11 = 23 giờ đã trôi.
+Local times 02:00..02:59 do not exist.
+From 00:00 on the 10th to 00:00 on the 11th = 23 elapsed hours.
 ```
 
-Và ngày chuyển thu:
+And the fall transition day:
 
 ```text
 New York, 2024-11-03
 01:59:59 -04:00
-        ↓ đồng hồ lùi lại
+        ↓ clocks fall back
 01:00:00 -05:00
 
-Dải 01:00..01:59 xuất hiện hai lần với hai offset khác nhau.
-Từ 00:00 ngày 3 tới 00:00 ngày 4 = 25 giờ đã trôi.
+The range 01:00..01:59 occurs twice with two different offsets.
+From 00:00 on the 3rd to 00:00 on the 4th = 25 elapsed hours.
 ```
 
-**Không suy diễn** mọi DST luôn lệch đúng một giờ. `java.time.zone.ZoneOffsetTransition` có thể mô tả chuyển đổi offset khác, và có vùng đã từng bỏ qua cả một ngày lịch. Kiến thức bền vững là: **độ dài ngày địa phương phải được tính từ quy tắc `ZoneId` và mốc cụ thể**.
+**Do not assume** every DST shift is always exactly one hour. `java.time.zone.ZoneOffsetTransition` can describe other offset shifts, and some regions have skipped an entire calendar date. The durable principle is: **the length of a local day must be calculated from `ZoneId` rules and the specific date**.
 
-## 3. `Period.ofDays(1)` không phải `Duration.ofDays(1)`
+## 3. `Period.ofDays(1)` Is Not `Duration.ofDays(1)`
 
-Hai biểu thức nhìn giống nhau nhưng diễn đạt **khác miền thời gian**:
+Two similar-looking expressions express **different time domains**:
 
 ```java
 Period calendarDay = Period.ofDays(1);
@@ -89,20 +89,20 @@ System.out.println(calendarDay); // P1D
 System.out.println(elapsedDay);  // PT24H
 ```
 
-Trong `java.time`:
+In `java.time`:
 
-| Thuộc tính | `Period` | `Duration` |
+| Property | `Period` | `Duration` |
 | --- | --- | --- |
-| Đơn vị nội bộ | Năm, tháng, ngày lịch | Giây và phần nano giây |
-| Một “ngày” | Một bước ngày theo lịch | **86.400 giây** |
-| Ví dụ | `Period.ofDays(1)` | `Duration.ofDays(1)`, tương đương `ofHours(24)` |
-| Phù hợp | Ngày mai cùng giờ địa phương, kỳ theo lịch | TTL, timeout, elapsed time |
-| Bị ảnh hưởng khi áp vào `ZonedDateTime` có DST | Có thể đổi UTC offset mà giữ ý nghĩa ngày địa phương | Giữ số giây đã trôi trên timeline |
-| Một tháng | `Period.ofMonths(1)` có ý nghĩa lịch | Không có độ dài 1 tháng cố định bằng giây |
+| Internal units | Calendar years, months, days | Seconds and nanosecond fraction |
+| One "day" | One calendar day step | **86,400 seconds** |
+| Example | `Period.ofDays(1)` | `Duration.ofDays(1)`, equivalent to `ofHours(24)` |
+| Suitable for | Tomorrow at the same local time, calendar terms | TTL, timeout, elapsed time |
+| Behavior when applied to `ZonedDateTime` across DST | May change UTC offset while keeping local day meaning | Preserves elapsed seconds on the timeline |
+| One month | `Period.ofMonths(1)` has calendar meaning | No fixed 1-month length in seconds |
 
-**Chi tiết API:** `Duration.ofDays(n)` được định nghĩa bằng **n × 86.400 giây**, không hỏi ngày địa phương nào đang xét. Ngược lại, `Period.ofDays(1)` chỉ mang ý nghĩa “1 ngày trong lịch”; để biết chính xác bao nhiêu giây trôi qua, cần áp nó vào một thời điểm có ngày và quy tắc múi giờ.
+**API detail:** `Duration.ofDays(n)` is defined as **n × 86,400 seconds**, without asking which local date is involved. Conversely, `Period.ofDays(1)` simply means "1 day in the calendar"; to know exactly how many seconds elapse, it must be applied to a point in time that has a date and time-zone rules.
 
-### 3.1. Cùng biểu diễn “1 ngày” nhưng khác kết quả khi áp vào ZonedDateTime
+### 3.1. Same Representation of "1 Day", Different Result on ZonedDateTime
 
 ```java
 ZoneId zone = ZoneId.of("America/New_York");
@@ -113,7 +113,7 @@ ZonedDateTime byCalendar = start.plus(Period.ofDays(1));
 ZonedDateTime byElapsed = start.plus(Duration.ofDays(1));
 ```
 
-Kết quả chính xác:
+Exact results:
 
 ```text
 start      = 2024-03-09T12:00-05:00[America/New_York]
@@ -121,24 +121,24 @@ byCalendar = 2024-03-10T12:00-04:00[America/New_York]
 byElapsed  = 2024-03-10T13:00-04:00[America/New_York]
 ```
 
-Cùng một ngày đích nhưng **giờ hiển thị khác nhau**. `byCalendar` giữ 12:00 ngày kế tiếp theo quy tắc vùng, nên chỉ cách start **23 giờ** trên timeline; `byElapsed` cách start đúng **24 giờ**, nên khi đồng hồ nhảy tới thì thành 13:00.
+Same target date, yet **different displayed times**. `byCalendar` preserves 12:00 on the next day per zone rules, so it is only **23 hours** after `start` on the timeline; `byElapsed` is exactly **24 hours** after `start`, so once clocks jump forward it lands on 13:00.
 
-### 3.2. Một ngày lịch được xác định bởi loại lịch và vùng hiển thị
+### 3.2. A Calendar Day Is Defined by Calendar System and Display Zone
 
-`Period` có ý nghĩa trong hệ lịch ISO (các class `LocalDate`, `ZonedDateTime` thông thường dùng lịch ISO). Một số lịch không ISO có kiểu ngày/lượng thời gian riêng trong `java.time.chrono`. Đừng coi “calendar day” là phép toán trên `Instant` không cần ngữ cảnh: `Instant` không mang ngày lịch địa phương.
+`Period` operates in the ISO calendar system (standard classes `LocalDate` and `ZonedDateTime` use the ISO calendar). Certain non-ISO calendars have their own date/amount types in `java.time.chrono`. Do not treat "calendar day" as an operation on `Instant` without context: `Instant` carries no local calendar date.
 
-Dùng `Period.ofDays(1)` không tự gắn múi giờ; chỉ khi cộng vào kiểu có ngày/giờ phù hợp mới có kết quả theo lịch.
+Using `Period.ofDays(1)` does not attach a time zone by itself; only when added to an appropriate date/time type does it produce a calendar result.
 
-## 4. `ZonedDateTime.plusDays(1)` và `plusHours(24)` là hai phép khác nhau
+## 4. `ZonedDateTime.plusDays(1)` and `plusHours(24)` Are Two Different Operations
 
-`ZonedDateTime` có hai “trục” quan trọng:
+`ZonedDateTime` has two important "timelines":
 
-- **Local timeline:** ngày và giờ mà người sống ở khu vực đó nhìn trên đồng hồ.
-- **Instant timeline:** thời gian tuyệt đối sau khi đã xét UTC offset.
+- **Local timeline:** the date and time someone living in that region sees on the clock.
+- **Instant timeline:** absolute time after accounting for UTC offset.
 
-Theo hợp đồng `ZonedDateTime`, các thao tác **theo ngày** như `plusDays` hoạt động trên local timeline; các thao tác **theo giờ** như `plusHours` hoạt động trên instant timeline.
+By the `ZonedDateTime` contract, **day-based** operations like `plusDays` operate on the local timeline; **hour-based** operations like `plusHours` operate on the instant timeline.
 
-Giả sử ở New York:
+Suppose in New York:
 
 ```java
 ZonedDateTime spring = ZonedDateTime.of(
@@ -149,7 +149,7 @@ ZonedDateTime calendarNext = spring.plusDays(1);
 ZonedDateTime exactly24h = spring.plusHours(24);
 ```
 
-Kết quả:
+Results:
 
 ```text
 spring       = 2024-03-09T12:00-05:00[America/New_York]
@@ -157,21 +157,21 @@ calendarNext = 2024-03-10T12:00-04:00[America/New_York]
 exactly24h   = 2024-03-10T13:00-04:00[America/New_York]
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Ý định | Câu lệnh nên dùng | Vì sao |
+| Intent | Recommended Call | Why |
 | --- | --- | --- |
-| “Ngày mai **cùng giờ đồng hồ** theo New York” | `spring.plusDays(1)` | Cộng ngày lịch theo zone |
-| “Chính xác **24 giờ nữa**” | `spring.plusHours(24)` | Giữ đúng elapsed 86.400 giây |
-| “Một `Period` theo ngày lịch” | `spring.plus(Period.ofDays(1))` | Tương đương ý nghĩa `plusDays(1)` |
-| “Một `Duration` 24 giờ” | `spring.plus(Duration.ofDays(1))` | Tương đương elapsed 24 giờ |
-| “Thời điểm tuyệt đối sau 24 giờ” | `spring.toInstant().plus(Duration.ofHours(24))` | Nêu rõ timeline tuyệt đối |
+| "Tomorrow **at the same wall-clock hour** in New York" | `spring.plusDays(1)` | Adds a calendar day in the zone |
+| "**Exactly 24 hours** from now" | `spring.plusHours(24)` | Keeps exact elapsed 86,400 seconds |
+| "One calendar-day `Period`" | `spring.plus(Period.ofDays(1))` | Equivalent in semantics to `plusDays(1)` |
+| "One 24-hour `Duration`" | `spring.plus(Duration.ofDays(1))` | Equivalent to 24 elapsed hours |
+| "Absolute instant 24 hours later" | `spring.toInstant().plus(Duration.ofHours(24))` | Explicitly states the absolute timeline |
 
-**Cảnh báo quan trọng:** `ZonedDateTime.plus(1, ChronoUnit.DAYS)` là cộng theo ngày lịch, còn `plus(24, ChronoUnit.HOURS)` là cộng thời lượng 24 giờ. Việc `ChronoUnit.DAYS.getDuration()` có giá trị ước lượng 24 giờ **không** biến ngày lịch thành 24 giờ ở mọi khu vực.
+**Important warning:** `ZonedDateTime.plus(1, ChronoUnit.DAYS)` adds a calendar day, whereas `plus(24, ChronoUnit.HOURS)` adds a 24-hour duration. The fact that `ChronoUnit.DAYS.getDuration()` has an estimated value of 24 hours **does not** turn calendar days into 24 hours in every region.
 
-### 4.1. Ngày chuyển thu: kết quả đảo chiều
+### 4.1. Fall Transition Day: The Effect Reverses
 
-Bắt đầu từ `2024-11-02 12:00` tại New York:
+Starting from `2024-11-02 12:00` in New York:
 
 ```java
 ZonedDateTime fall = ZonedDateTime.of(
@@ -182,7 +182,7 @@ ZonedDateTime calendarNext = fall.plusDays(1);
 ZonedDateTime exactly24h = fall.plusHours(24);
 ```
 
-Kết quả:
+Results:
 
 ```text
 fall         = 2024-11-02T12:00-04:00[America/New_York]
@@ -190,17 +190,17 @@ calendarNext = 2024-11-03T12:00-05:00[America/New_York]
 exactly24h   = 2024-11-03T11:00-05:00[America/New_York]
 ```
 
-Lần này `calendarNext` cách `fall` **25 giờ** vì đồng hồ địa phương lùi lại một giờ. Cộng **đúng 24 giờ** cho kết quả 11:00 ngày hôm sau, sớm hơn “cùng giờ đồng hồ” một tiếng.
+This time `calendarNext` is **25 hours** after `fall` because the local clock moved back one hour. Adding **exactly 24 hours** produces 11:00 the next day, one hour earlier than "same clock hour".
 
-### 4.2. Với giờ trong gap hoặc overlap, plusDays có thể điều chỉnh local time
+### 4.2. For Times in a Gap or Overlap, plusDays May Adjust Local Time
 
-Nói `plusDays(1)` “giữ nguyên giờ” là mô tả mục tiêu **thường gặp**, không phải lời hứa tuyệt đối khi giờ đích **không tồn tại**. Nếu cộng ngày khiến local time rơi vào gap, `ZonedDateTime` điều chỉnh tiến tới thời điểm hợp lệ; khi rơi vào overlap, nó cố giữ offset trước đó nếu hợp lệ, nếu không thường chọn offset sớm hơn theo hợp đồng.
+Saying `plusDays(1)` "preserves the time" describes the **common** goal, not an absolute guarantee when the target time **does not exist**. If adding days puts the local time into a gap, `ZonedDateTime` adjusts forward to a valid instant; if it falls into an overlap, it tries to retain the previous offset if valid, otherwise typically choosing the earlier offset per contract.
 
-Do đó, một cuộc hẹn “02:30 mỗi ngày” tại nơi có DST phải xác định **policy**: bỏ lượt, dời giờ, hoặc quy tắc giải khác. Chỉ gọi `plusDays(1)` rồi tin giờ luôn giữ được là chưa đủ cho mọi nghiệp vụ.
+Therefore, an appointment at "02:30 every day" in a DST region must define a **policy**: skip the occurrence, shift the time, or apply another resolution rule. Merely calling `plusDays(1)` and trusting the hour will always stay intact is insufficient for all business cases.
 
-## 5. Đếm ngày lịch khác tính số giờ đã trôi
+## 5. Counting Calendar Days Differs from Computing Elapsed Hours
 
-Đây là trường hợp rất dễ đánh lừa test:
+This case easily tricks tests:
 
 ```java
 ZonedDateTime start = ZonedDateTime.of(
@@ -212,20 +212,20 @@ long calendarDays = ChronoUnit.DAYS.between(start, next); // 1
 long elapsedHours = Duration.between(start, next).toHours(); // 23
 ```
 
-`ChronoUnit.DAYS.between(start, next)` trên hai `ZonedDateTime` cùng zone dùng quy tắc đơn vị ngày theo **local timeline**; `Duration.between(start, next)` tính thời gian đã trôi dựa trên instant.
+`ChronoUnit.DAYS.between(start, next)` on two `ZonedDateTime`s in the same zone uses the day-unit rule on the **local timeline**; `Duration.between(start, next)` computes elapsed time based on instants.
 
-Khi đổi cả hai về `Instant`:
+When converting both to `Instant`:
 
 ```java
 long complete24hDays = ChronoUnit.DAYS.between(
         start.toInstant(), next.toInstant()); // 0
 ```
 
-Vì mới trôi **23 giờ**, chưa đủ một đơn vị ngày 24h. Tên `DAYS` trong hai lời gọi giống nhau nhưng **temporal type khác nhau**, dẫn tới ngữ nghĩa khác khi có DST.
+Because only **23 hours** have elapsed, it has not yet reached one full 24-hour day unit. The name `DAYS` in both calls looks identical, yet **different temporal types** yield different semantics under DST.
 
 ### 5.1. `ChronoUnit.DAYS.between(LocalDate, LocalDate)`
 
-Với chỉ hai ngày, đếm ranh giới ngày là rõ nhất:
+With just two dates, counting date boundaries is clearest:
 
 ```java
 LocalDate first = LocalDate.of(2024, 3, 9);
@@ -233,11 +233,11 @@ LocalDate second = LocalDate.of(2024, 3, 10);
 long days = ChronoUnit.DAYS.between(first, second); // 1
 ```
 
-Kết quả này **không chịu ảnh hưởng trực tiếp của DST** vì `LocalDate` không có zone. Nó trả số ngày lịch ISO giữa hai mốc, không phải số giờ của người dùng trong hai ngày ấy.
+This result is **not directly affected by DST** because `LocalDate` has no zone. It returns the number of ISO calendar days between the two points, not how many hours the user experiences during those two days.
 
-**Cẩn thận với tính “bao gồm cả hai đầu”:** `ChronoUnit.DAYS.between(first, second)` là khoảng cách ngày theo **ranh giới**, không tự cộng 1 cho tính inclusive. Ví dụ từ ngày 9 đến ngày 10 là khoảng cách **1 ngày**, nhưng nếu báo cáo “bao gồm cả ngày 9 và ngày 10” có thể có **2 ngày được liệt kê**. Hãy định nghĩa chính sách rõ trước khi tính.
+**Watch out for "inclusive of both endpoints":** `ChronoUnit.DAYS.between(first, second)` measures day distance by **boundaries**, and does not add 1 for inclusivity. For example, from day 9 to day 10 is a distance of **1 day**, whereas a report saying "including both the 9th and the 10th" might list **2 days**. Define the policy clearly before calculating.
 
-### 5.2. Khi chỉ có LocalDateTime, không thể biết DST
+### 5.2. With Only LocalDateTime, DST Cannot Be Known
 
 ```java
 LocalDateTime first = LocalDateTime.of(2024, 3, 9, 12, 0);
@@ -246,17 +246,17 @@ LocalDateTime second = LocalDateTime.of(2024, 3, 10, 12, 0);
 long hoursWithoutZone = Duration.between(first, second).toHours(); // 24
 ```
 
-Kết quả là **24 giờ trong các trường ngày giờ cục bộ**, không chứng minh đã có 24 giờ trôi trên timeline New York. Sau khi gắn `ZoneId.of("America/New_York")` đúng theo quy tắc, cặp local time này tương ứng hai Instant cách nhau **23 giờ**.
+The result is **24 hours in local date-time fields**, not proof that 24 hours elapsed on the New York timeline. Once `ZoneId.of("America/New_York")` is properly attached per rules, that pair of local times corresponds to two `Instant`s **23 hours** apart.
 
-Đây là lý do không lưu `LocalDateTime` đơn lẻ làm **thời điểm tuyệt đối** để tính timeout, deadline và SLA liên múi giờ.
+This is why you should not store a bare `LocalDateTime` as an **absolute point in time** for cross-timezone timeouts, deadlines, and SLAs.
 
-### 5.3. `Duration.toDays()` không đếm ngày lịch
+### 5.3. `Duration.toDays()` Does Not Count Calendar Days
 
-`Duration.toDays()` chuyển duration sang **số đơn vị 24 giờ trọn vẹn** theo phép chia giây; với duration 23 giờ, nó trả 0, không phải 1 ngày lịch. Với 25 giờ, nó trả 1 (còn dư 1 giờ). Không dùng `duration.toDays()` để đếm số ngày trên hóa đơn hoặc số lần chuyển ngày tại khu vực người dùng.
+`Duration.toDays()` converts a duration into **whole 24-hour units** via division of seconds; for a 23-hour duration, it returns 0, not 1 calendar day. For 25 hours, it returns 1 (with 1 hour remaining). Do not use `duration.toDays()` to count days on an invoice or date transitions in a user's region.
 
-## 6. Tính độ dài thật của một ngày địa phương
+## 6. Computing the Actual Length of a Local Day
 
-Khi cần biết **ngày cụ thể ở một khu vực dài mấy giờ thực trôi**, cách dễ hiểu là tính từ **đầu ngày này** đến **đầu ngày kế tiếp** theo zone:
+When you need to know **how many real elapsed hours a specific date has in a region**, the clearest approach is measuring from **start of this day** to **start of the next day** in that zone:
 
 ```java
 static Duration actualCalendarDateLength(
@@ -267,9 +267,9 @@ static Duration actualCalendarDateLength(
 }
 ```
 
-Đây là **phương thức minh họa** cần `import java.time.*;`. Đầu vào phải là ngày/zone hợp lệ; nếu `date.plusDays(1)` vượt phạm vi `LocalDate` có thể ném `DateTimeException`.
+This is an **illustrative method** requiring `import java.time.*;`. Inputs must be a valid date/zone; if `date.plusDays(1)` exceeds `LocalDate` bounds, it can throw `DateTimeException`.
 
-Với các ngày 2024 đã nêu:
+For the 2024 dates discussed earlier:
 
 ```text
 actualCalendarDateLength(2024-03-10, America/New_York) = PT23H
@@ -277,28 +277,28 @@ actualCalendarDateLength(2024-11-03, America/New_York) = PT25H
 actualCalendarDateLength(2024-03-10, UTC)              = PT24H
 ```
 
-**Đừng chỉ tính** `Duration.between(date.atStartOfDay(), date.plusDays(1).atStartOfDay())` vì hai `LocalDateTime` đó **không có zone**, nên luôn mô tả 24 giờ theo đồng hồ cục bộ kể cả khi một giờ bị nhảy qua.
+**Do not simply compute** `Duration.between(date.atStartOfDay(), date.plusDays(1).atStartOfDay())` because those two `LocalDateTime` values **have no zone**, so they always describe 24 wall-clock hours even when an hour was skipped.
 
-### 6.1. `atStartOfDay(ZoneId)` không phải lúc nào cũng 00:00
+### 6.1. `atStartOfDay(ZoneId)` Is Not Always 00:00
 
-`LocalDate.atStartOfDay(zone)` trả **thời điểm đầu tiên hợp lệ của ngày theo zone**, vốn có thể không đúng `00:00` nếu múi giờ chuyển offset ngay tại nửa đêm. Trong những trường hợp lịch sử hiếm gặp còn có các ngày bị bỏ qua do thay đổi múi giờ lớn.
+`LocalDate.atStartOfDay(zone)` returns the **earliest valid time of the day in that zone**, which may not be `00:00` if the time zone shifts its offset right at midnight. In rare historical cases, entire dates were skipped due to major time-zone changes.
 
-Vì vậy, nếu yêu cầu lọc dữ liệu theo **ngày địa phương**, nên tính **hai ranh giới bằng zone rules**, không ghép chuỗi `"T00:00"` rồi áp một offset cố định một cách mù quáng.
+Therefore, when filtering data by **local date**, compute **both boundaries via zone rules**, rather than concatenating `"T00:00"` and blindly applying a fixed offset.
 
-### 6.2. Ranh giới ngày địa phương là một khoảng nửa mở
+### 6.2. Local Day Boundaries Form a Half-Open Interval
 
-Định nghĩa phù hợp cho nhiều truy vấn event:
+A suitable definition for many event queries:
 
 ```text
 [startOfDay(date, zone), startOfDay(date.plusDays(1), zone))
 ```
 
-- **Bao gồm** đầu ngày.
-- **Không bao gồm** đầu ngày kế tiếp.
-- Tránh việc cùng một event nằm trong hai ngày khi ghép các khoảng liên tiếp.
-- Không cần giả định “23:59:59.999999999” là điểm kết thúc hợp lệ trong mọi precision của DB.
+- **Includes** the start of the day.
+- **Excludes** the start of the next day.
+- Prevents the same event from falling into two days when chaining consecutive intervals.
+- Avoids assuming `"23:59:59.999999999"` is a valid endpoint across every DB precision.
 
-Ví dụ lọc `Instant event`:
+Example filtering an `Instant event`:
 
 ```java
 LocalDate day = LocalDate.of(2024, 3, 10);
@@ -309,17 +309,17 @@ Instant to = day.plusDays(1).atStartOfDay(zone).toInstant();
 boolean inDay = !event.isBefore(from) && event.isBefore(to);
 ```
 
-Đây là đoạn minh họa trong method với `Instant event` đã tồn tại. Không dùng `to = from.plus(Duration.ofDays(1))` để xác định ngày đích, vì vào ngày DST, `to` có thể là **01:00 của ngày sau** (ngày ngắn) hoặc **23:00 của cùng ngày** (ngày dài).
+This snippet is inside a method where `Instant event` already exists. Do not use `to = from.plus(Duration.ofDays(1))` to determine the end boundary, because on a DST day, `to` could be **01:00 of the following day** (short day) or **23:00 of the same day** (long day).
 
-**Trường hợp ngày bị bỏ qua:** Nếu một vùng đã từng bỏ qua toàn bộ ngày dân sự, hai đầu khoảng có thể trùng nhau: khoảng của ngày đó là rỗng theo chính sách interval. Hệ thống cần xác định rõ có chấp nhận ngày bị bỏ qua hay không, thay vì tự giả định mọi `LocalDate` ở mọi ZoneId luôn có 24 giờ event.
+**Skipped-date case:** If a region historically skipped an entire civil date, the two interval endpoints may coincide: the interval for that day is empty under the interval policy. Systems should clarify whether skipped dates are accepted rather than assuming every `LocalDate` in every `ZoneId` always contains 24 hours of events.
 
-## 7. Gap và overlap: một giờ địa phương có thể không tồn tại hoặc có hai Instant
+## 7. Gap and Overlap: A Local Time May Not Exist or May Have Two Instants
 
-`ZonedDateTime` và `ZoneId` phải xử lý các trường hợp khi giờ local không ánh xạ 1–1 tới Instant.
+`ZonedDateTime` and `ZoneId` must handle cases where local time does not map 1-to-1 to an `Instant`.
 
-### 7.1. DST gap: giờ nhảy tới
+### 7.1. DST Gap: Clocks Spring Forward
 
-Ở New York, `2024-03-10T02:30` không tồn tại. Kiểm tra:
+In New York, `2024-03-10T02:30` does not exist. Checking:
 
 ```java
 ZoneId ny = ZoneId.of("America/New_York");
@@ -329,27 +329,27 @@ int validOffsets = ny.getRules().getValidOffsets(missing).size();
 // 0
 ```
 
-Gọi:
+Calling:
 
 ```java
 ZonedDateTime adjusted = missing.atZone(ny);
 // 2024-03-10T03:30-04:00[America/New_York]
 ```
 
-`LocalDateTime.atZone` áp quy tắc mặc định: local time trong gap được dịch tới thời điểm hợp lệ bằng độ dài gap. Đây là **quyết định mặc định của API**, không có nghĩa lịch hẹn 02:30 đã thực sự diễn ra lúc 03:30. Nếu ứng dụng cần từ chối lịch bất khả thi, hãy kiểm tra `ZoneRules.getValidOffsets(...)` hoặc dùng chính sách tạo zoned date-time phù hợp thay vì chấp nhận chuyển đổi mặc định.
+`LocalDateTime.atZone` applies a default rule: a local time in a gap is shifted forward by the gap's duration to a valid instant. This is **the API's default decision**, not proof that a 02:30 appointment actually took place at 03:30. If the application needs to reject impossible schedules, inspect `ZoneRules.getValidOffsets(...)` or use an explicit zoned date-time creation policy instead of accepting the default shift.
 
-### 7.2. DST overlap: một giờ xuất hiện hai lần
+### 7.2. DST Overlap: One Hour Occurs Twice
 
-`2024-11-03T01:30` xảy ra hai lần:
+`2024-11-03T01:30` happens twice:
 
 ```java
 LocalDateTime repeated = LocalDateTime.of(2024, 11, 3, 1, 30);
 List<ZoneOffset> offsets =
         ny.getRules().getValidOffsets(repeated);
-// Có hai offset: -04:00 và -05:00
+// Two offsets: -04:00 and -05:00
 ```
 
-Tạo mặc định:
+Default creation:
 
 ```java
 ZonedDateTime earlier = repeated.atZone(ny);
@@ -359,22 +359,22 @@ ZonedDateTime later = earlier.withLaterOffsetAtOverlap();
 // 2024-11-03T01:30-05:00[America/New_York]
 ```
 
-Hai giá trị có **cùng LocalDateTime**, nhưng `earlier.toInstant()` sớm hơn `later.toInstant()` đúng một giờ. Nếu ứng dụng ghi log hoặc lập lịch tại thời điểm lặp lại, **phải quyết định chọn occurrence nào**, thay vì lưu mỗi chuỗi `"2024-11-03 01:30"`.
+Both values share the **same `LocalDateTime`**, yet `earlier.toInstant()` is one hour before `later.toInstant()`. If an application logs or schedules during a repeated hour, **it must decide which occurrence to choose**, rather than storing only the string `"2024-11-03 01:30"`.
 
-### 7.3. Khi nào dùng `ZoneOffset` cố định?
+### 7.3. When to Use a Fixed `ZoneOffset`?
 
-`ZoneOffset.ofHours(-5)` là offset cố định: không có quy tắc DST, do đó mỗi ngày theo mô hình đó thường dài đúng 24 giờ. Nhưng `America/New_York` có lúc dùng -05 và lúc dùng -04. Dùng fixed offset để biểu diễn lịch cửa hàng tại một thành phố có DST sẽ cho kết quả sai ngày đổi giờ.
+`ZoneOffset.ofHours(-5)` is a fixed offset: it has no DST rules, so every day in that model is typically 24 hours long. However, `America/New_York` uses `-05` at some times and `-04` at others. Using a fixed offset to represent a store's schedule in a DST city will produce wrong results on transition days.
 
-**Quy tắc chọn:**
-- Cần lịch dân sự theo **địa điểm** → `ZoneId` (region ID).
-- Cần elapsed 24h kể từ timestamp → `Instant` + `Duration`, sau đó hiển thị tại zone nếu cần.
-- Cần chuyển đổi một timestamp đã mang offset và không cần lịch khu vực → `OffsetDateTime` có thể phù hợp, nhưng offset cố định không thay thế ZoneId trong lịch tương lai.
+**Selection rule:**
+- Need civil calendar by **location** → `ZoneId` (region ID).
+- Need 24h elapsed from a timestamp → `Instant` + `Duration`, then format in a zone if needed.
+- Need to convert a timestamp that already carries an offset and needs no regional calendar → `OffsetDateTime` can be suitable, though fixed offsets do not replace `ZoneId` for future schedules.
 
-## 8. Một tháng lịch thậm chí không có số ngày cố định
+## 8. A Calendar Month Doesn't Even Have a Fixed Number of Days
 
-Sự khác biệt calendar period và elapsed duration không chỉ xảy ra ở DST. **Tháng có 28, 29, 30 hoặc 31 ngày**, vì vậy không thể viết “một tháng = 30 × 24 giờ” cho mọi tình huống.
+The difference between a calendar period and an elapsed duration is not limited to DST. **Months have 28, 29, 30, or 31 days**, so you cannot write "one month = 30 × 24 hours" for all cases.
 
-Ví dụ:
+Example:
 
 ```java
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
@@ -382,54 +382,54 @@ LocalDate nextMonth = jan31.plusMonths(1);
 // 2024-02-29
 ```
 
-Đây là hành vi hợp đồng của `LocalDate.plusMonths`: khi tháng đích không có ngày 31, kết quả được điều chỉnh về **ngày hợp lệ cuối cùng** của tháng. Trong năm không nhuận, tháng 2 thường kết thúc ngày 28.
+This is the contract behavior of `LocalDate.plusMonths`: when the target month has no 31st day, the result clamps to the **last valid day** of that month. In a non-leap year, February normally ends on the 28th.
 
-So sánh:
+Compare:
 
 ```java
 Period oneMonth = Period.ofMonths(1);
-// Không có Duration.ofMonths(1) trong API chuẩn.
+// No Duration.ofMonths(1) exists in the standard API.
 Duration thirtyDays = Duration.ofDays(30);
-// Chính xác 30 × 86.400 giây, không phải “thêm một tháng lịch”.
+// Exactly 30 × 86,400 seconds, not "add one calendar month".
 ```
 
-Tương tự:
+Similarly:
 
 ```java
 LocalDate.of(2024, 2, 28).plusDays(1); // 2024-02-29
 LocalDate.of(2025, 2, 28).plusDays(1); // 2025-03-01
 ```
 
-Đây là lý do billing theo tháng nên dựa trên **LocalDate + Period/YearMonth + chính sách tháng cuối**, không giả định mọi chu kỳ 30 ngày hay 720 giờ.
+This is why monthly billing should rely on **`LocalDate` + `Period`/`YearMonth` + end-of-month policy**, rather than assuming every cycle is 30 days or 720 hours.
 
-### 8.1. “Ngày làm việc” không tự có trong Period.ofDays(1)
+### 8.1. "Working Day" Is Not Built Into `Period.ofDays(1)`
 
-`Period.ofDays(1)` cộng **một ngày lịch** kể cả thứ Bảy, Chủ nhật và ngày nghỉ. Nó **không** có khái niệm “ngày làm việc của công ty”. Nếu nghiệp vụ yêu cầu “trước 2 ngày làm việc”, cần lịch ngày làm việc/ngày nghỉ riêng, kết hợp `LocalDate` và múi giờ liên quan.
+`Period.ofDays(1)` adds **one calendar day**, including Saturdays, Sundays, and holidays. It has **no** concept of a "company business day". If business logic asks for "2 business days before", you need a separate business/holiday calendar combined with `LocalDate` and the relevant time zone.
 
-Đừng tự chuyển “business day” thành một `Duration` 24h/48h — đó là khái niệm khác.
+Do not convert "business day" into a 24h/48h `Duration`—that is a different concept.
 
-## 9. Các tình huống nghiệp vụ: chọn “ngày” hay “24 giờ” như thế nào?
+## 9. Business Scenarios: How to Choose "Day" vs. "24 Hours"?
 
-| Tình huống | Ý nghĩa thường cần | Kiểu/thao tác gợi ý |
+| Scenario | Typically Intended Meaning | Suggested Type/Operation |
 | --- | --- | --- |
-| OTP/token hết hạn sau chính xác 24h | Elapsed time | `Instant issuedAt` + `Duration.ofHours(24)` |
-| SLA “phải phản hồi trong 24 giờ” | Elapsed 24h nếu điều khoản nói thời gian thực | `Instant` / `Duration` |
-| Lịch hẹn “12:00 ngày mai tại New York” | Ngày lịch và giờ địa phương | `ZonedDateTime.plusDays(1)` hoặc xây ngày đích bằng `LocalDate` |
-| Báo cáo doanh thu ngày 10/3 theo giờ New York | Mọi event thuộc ngày dân sự | `LocalDate.atStartOfDay(zone)` cho hai biên |
-| Hạn nộp “cuối ngày mai” ở địa điểm cụ thể | Ranh giới ngày lịch | Đầu ngày kế tiếp theo zone, dùng khoảng nửa mở |
-| Duy trì job mỗi ngày lúc 08:00 theo giờ cửa hàng | Đồng hồ địa phương lặp lại | `LocalDate` + `LocalTime` + `ZoneId` và DST policy |
-| Chạy job mỗi 24 giờ đều đặn | Elapsed 24h | `Instant`/`Duration` hoặc scheduler với fixed delay rõ |
-| Thuê phòng tính theo “đêm” | Ngày lịch/check-in/check-out theo thỏa thuận | Đếm LocalDate boundaries, chính sách riêng |
-| Thuê thiết bị tính theo số giờ thực | Elapsed seconds/hours | `Duration.between(instants)` |
-| Chu kỳ thanh toán mỗi tháng | Lịch tháng | `Period.ofMonths(1)`/`YearMonth`, quy tắc ngày cuối |
-| Cộng “7 ngày làm việc” | Ngày làm việc theo lịch riêng | `LocalDate` + business calendar |
-| Đo thời gian thực thi code | Elapsed monotonic clock | `System.nanoTime()` cho measurement, không phải timestamp |
+| OTP/token expires after exactly 24h | Elapsed time | `Instant issuedAt` + `Duration.ofHours(24)` |
+| SLA "must respond within 24 hours" | Elapsed 24h if terms mean real time | `Instant` / `Duration` |
+| Appointment "12:00 tomorrow in New York" | Calendar day and local time | `ZonedDateTime.plusDays(1)` or build target date with `LocalDate` |
+| Revenue report for Mar 10 New York time | All events in the civil day | `LocalDate.atStartOfDay(zone)` for both bounds |
+| Deadline "end of tomorrow" in a specific location | Calendar day boundary | Start of next day in zone, using half-open interval |
+| Maintain daily job at 08:00 store time | Recurring local wall clock | `LocalDate` + `LocalTime` + `ZoneId` and DST policy |
+| Run job steadily every 24 hours | Elapsed 24h | `Instant`/`Duration` or scheduler with explicit fixed delay |
+| Hotel booking charged per "night" | Calendar dates / check-in / check-out per agreement | Count `LocalDate` boundaries, explicit policy |
+| Equipment rental charged by actual hours | Elapsed seconds/hours | `Duration.between(instants)` |
+| Monthly billing cycle | Calendar month | `Period.ofMonths(1)`/`YearMonth`, month-end rule |
+| Add "7 working days" | Working days per custom calendar | `LocalDate` + business calendar |
+| Measure code execution time | Elapsed monotonic clock | `System.nanoTime()` for measurement, not timestamp |
 
-**Không có một lựa chọn đúng tuyệt đối cho chữ “ngày”.** Điều khoản hợp đồng/định nghĩa nghiệp vụ phải quyết định. Một dịch vụ có thể tính thời hạn đổi trả theo **ngày lịch** trong khi token xác thực của cùng dịch vụ hết hạn theo **24 giờ elapsed**.
+**There is no single universally right choice for the word "day".** Contract terms or business definitions must decide. One service can calculate return windows in **calendar days** while authentication tokens in the very same service expire after **24 elapsed hours**.
 
-### 9.1. Token TTL chính xác
+### 9.1. Exact Token TTL
 
-Nếu token có thời gian sống 24 giờ kể từ mốc phát hành:
+If a token has a 24-hour lifetime from issuance:
 
 ```java
 Instant issued = Instant.parse("2024-03-09T17:00:00Z");
@@ -437,11 +437,11 @@ Instant expires = issued.plus(Duration.ofHours(24));
 // 2024-03-10T17:00:00Z
 ```
 
-Đó là hai mốc Instant cách đúng 86.400 giây. Nếu hiển thị New York, issued là `2024-03-09 12:00 -05:00` và expires là `2024-03-10 13:00 -04:00`. **Không dùng `issued.atZone(ny).plusDays(1)`** để đặt TTL nếu hợp đồng yêu cầu 24 giờ.
+These are two `Instant`s exactly 86,400 seconds apart. If displayed in New York, `issued` is `2024-03-09 12:00 -05:00` and `expires` is `2024-03-10 13:00 -04:00`. **Do not use `issued.atZone(ny).plusDays(1)`** to set a TTL if the contract requires 24 hours.
 
-### 9.2. Lịch hẹn “cùng giờ ngày mai”
+### 9.2. Appointment "Same Time Tomorrow"
 
-Nếu muốn 12:00 ngày kế tiếp tại New York:
+If you want 12:00 the next day in New York:
 
 ```java
 ZoneId ny = ZoneId.of("America/New_York");
@@ -452,25 +452,25 @@ ZonedDateTime tomorrowSameLocalHour = meeting.plusDays(1);
 // 2024-03-10T12:00-04:00[America/New_York]
 ```
 
-Chênh lệch Instant 23 giờ **không phải bug**: đó là hành vi đúng của ngày lịch và giờ địa phương. Nếu giờ đích nằm trong gap/overlap, phải xác định giải pháp DST phù hợp.
+The 23-hour `Instant` difference **is not a bug**: it is the intended behavior of calendar days and local time. If the target hour falls in a gap/overlap, an appropriate DST resolution must be specified.
 
-### 9.3. Báo cáo theo ngày địa phương thay vì chia Unix time cho 86400
+### 9.3. Reporting by Local Day Instead of Dividing Unix Time by 86400
 
-Với một `Instant event`, xác định ngày mà user nhìn thấy:
+Given an `Instant event`, determine the day the user sees:
 
 ```java
 LocalDate localDay = event.atZone(zone).toLocalDate();
 ```
 
-Nếu cần truy vấn sự kiện theo một ngày địa phương, dùng hai `Instant` biên ngày như mục 6. Chia `event.getEpochSecond() / 86400` chỉ nhóm theo các block 24 giờ tính từ epoch, **không** đại diện ngày lịch ở mọi zone.
+If you need to query events for a local date, use two boundary `Instant`s as in Section 6. Dividing `event.getEpochSecond() / 86400` only groups by 24-hour blocks from the epoch, **not** by calendar days in every zone.
 
-**Cần thận trọng với số âm:** nếu tự chia epoch seconds âm bằng toán tử `/` của Java, phép làm tròn hướng về 0 có thể khác quy ước floor division cần dùng cho ngày trước epoch. Dùng API date-time/zone thay vì tự hiện thực phân nhóm bằng phép chia nguyên.
+**Caution with negative numbers:** if manually dividing negative epoch seconds with Java's `/` operator, truncation toward zero differs from the floor division needed for pre-epoch dates. Use the date-time/zone API instead of implementing grouping via integer division.
 
-### 9.4. Hạn “trước ngày D” và “hết ngày D”
+### 9.4. "Before Day D" and "End of Day D" Cutoffs
 
-Đừng tự tạo endpoint `23:59:59.999` khi database có thể lưu nanoseconds/microseconds khác nhau.
+Do not construct endpoints like `23:59:59.999` when databases may store different nanosecond/microsecond precisions.
 
-Ví dụ yêu cầu nhận tất cả event của ngày `D` theo múi giờ `zone`:
+Example requirement to retrieve all events on day `D` in time zone `zone`:
 
 ```java
 Instant includedFrom = D.atStartOfDay(zone).toInstant();
@@ -480,13 +480,13 @@ boolean belongs = !event.isBefore(includedFrom)
         && event.isBefore(excludedFrom);
 ```
 
-Đây là đoạn trong method có `LocalDate D`, `ZoneId zone` và `Instant event` đã định nghĩa. Hai biên được tính **theo zone rules**, không theo số 24 giờ cố định.
+This snippet is inside a method where `LocalDate D`, `ZoneId zone`, and `Instant event` are already defined. Both bounds are calculated **according to zone rules**, not a fixed 24-hour offset.
 
-## 10. Lỗi khi chỉ dùng `LocalDateTime` để tính elapsed time
+## 10. Mistake of Using Only `LocalDateTime` to Compute Elapsed Time
 
-`LocalDateTime` biểu diễn trường ngày và giờ **không có UTC offset**. Nó không thể xác định duy nhất Instant nếu có nhiều vùng hay overlap.
+`LocalDateTime` represents date and time fields **without a UTC offset**. It cannot uniquely identify an `Instant` across multiple zones or overlaps.
 
-Ví dụ:
+Example:
 
 ```java
 LocalDateTime a = LocalDateTime.of(2024, 3, 9, 12, 0);
@@ -495,7 +495,7 @@ LocalDateTime b = LocalDateTime.of(2024, 3, 10, 12, 0);
 long localHours = Duration.between(a, b).toHours(); // 24
 ```
 
-Tuy nhiên, khi biểu diễn hai giá trị này trong `America/New_York` tại những ngày tương ứng:
+However, when interpreting those same two values in `America/New_York` on those dates:
 
 ```java
 ZoneId zone = ZoneId.of("America/New_York");
@@ -504,20 +504,20 @@ long timelineHours = Duration.between(
         b.atZone(zone).toInstant()).toHours(); // 23
 ```
 
-Đây không phải lỗi của `Duration`: nguồn đầu tiên **không có thông tin zone**, trong khi nguồn thứ hai đã xác định hai Instant. Nếu mục tiêu là tính time-on-the-clock theo dữ liệu lịch, LocalDateTime có thể hữu ích; nếu mục tiêu là tính **thời gian thực**, cần kiểu biểu diễn đủ ngữ cảnh.
+This is not a `Duration` bug: the first source **has no zone information**, whereas the second establishes two `Instant`s. If the goal is measuring time-on-the-clock from wall-clock data, `LocalDateTime` can be useful; if the goal is measuring **real elapsed time**, a type with sufficient context is required.
 
-**Không thay toàn bộ hệ thống LocalDateTime bằng ZonedDateTime một cách vô tội vạ**: ứng dụng cần chọn kiểu theo ý nghĩa. Một cuộc hẹn **chưa biết vùng** vẫn có thể được mô hình bằng LocalDateTime và zone lưu riêng. Nhưng đừng biến LocalDateTime thành timestamp tuyệt đối khi chưa biết ZoneId/offset.
+**Do not blindly replace every `LocalDateTime` in a system with `ZonedDateTime`**: applications should select types by meaning. An appointment **whose zone is not yet known** can still be modeled as `LocalDateTime` with a zone stored separately. Just do not treat `LocalDateTime` as an absolute timestamp without a `ZoneId`/offset.
 
-## 11. `ChronoUnit.DAYS`: “một đơn vị ngày” không tự nói cách áp dụng
+## 11. `ChronoUnit.DAYS`: "One Day Unit" Does Not Dictate How It Applies
 
-Trong `java.time.temporal.ChronoUnit`:
+In `java.time.temporal.ChronoUnit`:
 
-- `DAYS` là một **date-based unit**.
-- `HOURS` là một **time-based unit**.
-- `DAYS.getDuration()` trả **ước lượng độ dài chuẩn** một ngày là 24h; đơn vị date-based là **estimated** khi xét timeline và zone.
-- `HOURS.getDuration()` là thời lượng chuẩn một giờ 3.600 giây trong ngữ nghĩa API.
+- `DAYS` is a **date-based unit**.
+- `HOURS` is a **time-based unit**.
+- `DAYS.getDuration()` returns an **estimated standard length** of 24h for a day; date-based units are **estimated** with respect to the timeline and zones.
+- `HOURS.getDuration()` is the exact standard 3,600-second duration of an hour in the API's semantics.
 
-Ví dụ:
+Example:
 
 ```java
 boolean daysEstimated = ChronoUnit.DAYS.isDurationEstimated();
@@ -527,15 +527,15 @@ Duration nominalDay = ChronoUnit.DAYS.getDuration();
 // PT24H
 ```
 
-Đây là lý do cần phân biệt **duration ước lượng của một đơn vị lịch** với **cách unit được áp dụng lên temporal cụ thể**. Ở `ZonedDateTime`, thêm một ChronoUnit.DAYS dùng local timeline; ở `Instant`, thêm một đơn vị DAYS được hiểu như lượng giây cố định theo API của Instant.
+This is why you must distinguish the **estimated duration of a calendar unit** from **how the unit is applied to a concrete temporal**. On `ZonedDateTime`, adding one `ChronoUnit.DAYS` uses the local timeline; on `Instant`, adding one `DAYS` unit is interpreted as a fixed amount of seconds per `Instant`'s API.
 
-**Đừng dùng `ChronoUnit.DAYS.getDuration().toHours() == 24` làm bằng chứng “mỗi ngày địa phương có 24 giờ”.** Con số đó là chuẩn tính toán của unit, không phản ánh mọi bước nhảy múi giờ lịch sử.
+**Do not use `ChronoUnit.DAYS.getDuration().toHours() == 24` as proof that "every local day has 24 hours".** That value is the unit's nominal computational duration, not a reflection of all historical time-zone shifts.
 
-### 11.1. `Period.between` và `ChronoUnit.DAYS.between`
+### 11.1. `Period.between` and `ChronoUnit.DAYS.between`
 
-`Period.between(LocalDate start, LocalDate end)` trả **số năm, tháng, ngày theo cấu trúc lịch**. `ChronoUnit.DAYS.between(start,end)` trả **tổng chênh lệch ngày lịch**. Hai số đo khác định dạng và mục đích.
+`Period.between(LocalDate start, LocalDate end)` returns **years, months, and days in calendar structure**. `ChronoUnit.DAYS.between(start, end)` returns **total calendar day difference**. The two measurements have different formats and purposes.
 
-Ví dụ:
+Example:
 
 ```java
 LocalDate from = LocalDate.of(2024, 1, 1);
@@ -545,34 +545,34 @@ Period calendarParts = Period.between(from, to); // P2M
 long totalCalendarDays = ChronoUnit.DAYS.between(from, to); // 60
 ```
 
-Năm 2024 nhuận nên hai tháng đó có 31 + 29 = 60 ngày. `Period` nói “2 tháng lịch”, còn chênh ngày là 60. Không quy đổi tùy tiện `P2M` thành 60 ngày cho **mọi** khoảng hai tháng.
+2024 is a leap year, so those two months have 31 + 29 = 60 days. `Period` says "2 calendar months", while the day difference is 60. Do not arbitrarily equate `P2M` to 60 days for **all** two-month intervals.
 
-## 12. DST không phải là vấn đề của mọi ZoneId
+## 12. DST Is Not an Issue for Every ZoneId
 
-Một số khu vực tại những giai đoạn nhất định không thay đổi offset trong năm. Ví dụ `Asia/Ho_Chi_Minh` hiện sử dụng UTC+07:00 và không có DST hằng năm; các ngày vận hành thông thường tại hiện tại được đo 24 giờ. Nhưng không nên suy ra **mọi vùng, mọi năm và mọi ngày** đều như vậy.
+Some regions during certain eras do not change offset within the year. For example, `Asia/Ho_Chi_Minh` currently uses UTC+07:00 and has no annual DST; normal operating days today measure 24 hours. However, you should not infer that **all regions, all years, and all days** behave that way.
 
-Mô hình đúng vẫn nên chọn:
+The right modeling choices remain:
 
-- Cửa hàng, người dùng và lịch dân sự: lưu ZoneId khu vực (khi cần).
-- Timestamp thời điểm đã xảy ra: lưu Instant.
-- Elapsed duration: dùng Duration.
-- Calendar period theo ngày/tháng/năm: dùng Period/LocalDate/YearMonth.
+- Stores, users, and civil schedules: store regional `ZoneId` (when relevant).
+- Timestamps of occurred events: store `Instant`.
+- Elapsed durations: use `Duration`.
+- Calendar periods in days/months/years: use `Period`/`LocalDate`/`YearMonth`.
 
-**Lưu ý về offset trong quá khứ:** Ngay cả nơi hiện không có DST vẫn có thể có lịch sử đổi UTC offset theo quyết định hành chính. Không tự hardcode “khu vực này lúc nào cũng +07:00” khi xử lý dữ liệu lịch sử.
+**Note on historical offsets:** Even places currently without DST may have had historical UTC offset changes due to administrative decisions. Do not hardcode "this region is always +07:00" when processing historical data.
 
-### 12.1. ZoneOffset cố định không thể mô phỏng DST
+### 12.1. Fixed ZoneOffset Cannot Model DST
 
-`ZoneOffset.ofHours(-5)` luôn là -05:00. Ngày 2024-03-10 tính bằng offset cố định dài 24 giờ, nhưng khi dùng `America/New_York`, ngày đó dài 23 giờ vì đổi sang -04:00. Nếu một ứng dụng chỉ lưu offset chụp tại một thời điểm mà không lưu ZoneId, nó có thể không đủ thông tin để suy ra **ngày mai lúc 12:00 theo giờ địa phương của khu vực**.
+`ZoneOffset.ofHours(-5)` is always -05:00. Calculating 2024-03-10 with a fixed offset yields 24 hours, whereas using `America/New_York` makes that day 23 hours long because it shifts to -04:00. If an application only stores a snapshot offset without storing the `ZoneId`, it may lack the information needed to deduce **12:00 tomorrow in that region's local time**.
 
-### 12.2. DST là vấn đề chính sách, không chỉ phép cộng
+### 12.2. DST Is a Policy Issue, Not Just Addition
 
-Với một lịch hẹn định kỳ vào 02:30, giờ có thể bị thiếu tại gap. Với lịch hẹn 01:30, giờ có thể xuất hiện hai lần tại overlap. **Phần mềm phải quyết định** có chuyển sang thời gian gần nhất, bỏ lượt, dùng occurrence sớm/muộn, hoặc yêu cầu người dùng xác nhận. Không có một mặc định phù hợp với mọi loại lịch và hợp đồng kinh doanh.
+For a recurring appointment at 02:30, that hour may be missing during a gap. For a 01:30 appointment, that hour may occur twice during an overlap. **Software must decide** whether to shift to the nearest valid time, skip the occurrence, pick the earlier/later occurrence, or prompt the user for confirmation. No single default fits every schedule and business contract.
 
-## 13. Chương trình Java 17+ đầy đủ: đo ngày 23/25 giờ, gap và overlap
+## 13. Complete Java 17+ Program: Measuring 23/25-Hour Days, Gaps, and Overlaps
 
-Chương trình này dùng mốc năm 2024 đã xảy ra ở New York và `Clock.fixed`. Nó kiểm tra trực tiếp bằng assertion tự định nghĩa, không phụ thuộc ngày/giờ máy chạy.
+This program uses actual 2024 dates in New York and `Clock.fixed`. It validates directly using custom assertions without depending on the host machine's current date or time.
 
-Tạo tệp **`CalendarDayVs24HoursDemo.java`**:
+Create file **`CalendarDayVs24HoursDemo.java`**:
 
 ```java
 import java.time.*;
@@ -695,14 +695,14 @@ public class CalendarDayVs24HoursDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CalendarDayVs24HoursDemo.java
 java CalendarDayVs24HoursDemo
 ```
 
-**Stdout kỳ vọng chính xác:**
+**Exact expected stdout:**
 
 ```text
 springStart=2024-03-09T12:00-05:00[America/New_York]
@@ -734,230 +734,230 @@ fixedClock=2024-03-10T01:30-05:00[America/New_York]
 ALL CHECKS PASSED
 ```
 
-### 13.1. Phân tích output theo từng nhóm
+### 13.1. Output Analysis by Group
 
-**Nhóm spring:**
+**Spring group:**
 
-- `springStart` ở `-05:00`; cùng giờ đồng hồ ngày kế tiếp đã chuyển thành `-04:00`. Tính elapsed bằng `Duration.between` cho **23 giờ**, dù `ChronoUnit.DAYS.between` trên hai ZonedDateTime cho **1 ngày lịch**.
-- Khi cộng đúng 24 giờ, `springPlus24Hours` thành **13:00**. Nếu chỉ quan sát local time mà không ghi offset, có thể nhầm đây là một giờ bị “cộng dư” — thực chất là kết quả bảo toàn 86.400 giây.
-- `springInstant24hDaysBetween=0` vì hai Instant chỉ cách nhau 23 giờ. `springLocalDateTimeHoursBetween=24` vì loại LocalDateTime không biết DST.
+- `springStart` is at `-05:00`; the same clock hour on the next day has switched to `-04:00`. Computing elapsed time with `Duration.between` gives **23 hours**, even though `ChronoUnit.DAYS.between` on the two `ZonedDateTime`s gives **1 calendar day**.
+- When adding an exact 24 hours, `springPlus24Hours` becomes **13:00**. Observing only local time without the offset can mislead someone into thinking an extra hour was added—in reality, it preserves 86,400 seconds.
+- `springInstant24hDaysBetween=0` because the two `Instant`s are only 23 hours apart. `springLocalDateTimeHoursBetween=24` because `LocalDateTime` has no awareness of DST.
 
-**Nhóm fall:**
+**Fall group:**
 
-- `fallStart` ở `-04:00`; sau một ngày lịch sang `-05:00` và tổng elapsed là **25 giờ**.
-- `fallPlus24Hours` thành **11:00** ngày hôm sau. Điều này trái trực giác nếu chỉ nghĩ “24 giờ = ngày mai cùng giờ”, nhưng hoàn toàn đúng theo timeline.
+- `fallStart` is at `-04:00`; after one calendar day it moves to `-05:00`, and total elapsed time is **25 hours**.
+- `fallPlus24Hours` becomes **11:00** the next day. This feels counterintuitive if you assume "24 hours = tomorrow same time", yet is completely accurate along the timeline.
 
-**Nhóm độ dài ngày và offset:**
+**Day length and offset group:**
 
-- Ngày xuân ở New York dài 23 giờ, ngày thu dài 25 giờ.
-- Cùng ngày xuân trong múi giờ UTC hoặc fixed offset `-05:00` dài **24 giờ**, chứng tỏ **ZoneId** và **ZoneOffset** không thể được coi tương đương cho lịch có DST.
+- Spring day in New York is 23 hours long; fall day is 25 hours long.
+- The same spring date in UTC or fixed offset `-05:00` is **24 hours** long, demonstrating that **`ZoneId`** and **`ZoneOffset`** cannot be treated as equivalent for schedules with DST.
 
-**Nhóm lịch:**
+**Calendar group:**
 
-- Năm 2024 nhuận, `2024-02-28.plusDays(1)` thành `2024-02-29`.
-- `2024-01-31.plusMonths(1)` điều chỉnh thành `2024-02-29`, khác phép cộng số ngày cố định.
-- `Period.ofDays(1)` in `P1D`; `Duration.ofDays(1)` in `PT24H`. Hai kiểu không có cùng ngữ nghĩa khi cộng vào zoned time qua DST.
+- 2024 is a leap year, so `2024-02-28.plusDays(1)` becomes `2024-02-29`.
+- `2024-01-31.plusMonths(1)` clamps to `2024-02-29`, unlike adding a fixed number of days.
+- `Period.ofDays(1)` prints `P1D`; `Duration.ofDays(1)` prints `PT24H`. The two types do not share semantics when added to zoned time across DST.
 
-**Nhóm gap/overlap:**
+**Gap/overlap group:**
 
-- `gapValidOffsets=0`: `02:30` vào ngày 10/3 không tồn tại; quy tắc mặc định `atZone` chuyển sang 03:30.
-- `overlapValidOffsets=2`: `01:30` vào ngày 3/11 tồn tại hai lần. `withLaterOffsetAtOverlap` chọn occurrence thứ hai, khác một giờ trên timeline.
-- `Clock.fixed` làm test ổn định: Instant UTC 06:30 ngày 10/3 ứng với local 01:30 -05:00 ở New York trước lúc nhảy giờ.
+- `gapValidOffsets=0`: `02:30` on Mar 10 does not exist; default `atZone` rules shift it to 03:30.
+- `overlapValidOffsets=2`: `01:30` on Nov 3 occurs twice. `withLaterOffsetAtOverlap` selects the second occurrence, one hour later on the timeline.
+- `Clock.fixed` keeps tests deterministic: UTC `06:30` on Mar 10 corresponds to local `01:30 -05:00` in New York prior to the clock jump.
 
-## 14. Các lỗi thường gặp trong ứng dụng
+## 14. Common Application Bugs
 
-### Lỗi 1: Dùng `Duration.ofDays(1)` cho lịch hẹn “ngày mai cùng giờ”
+### Bug 1: Using `Duration.ofDays(1)` for an Appointment "Tomorrow at the Same Time"
 
-Nếu có DST, phép cộng đúng 24 giờ có thể cho 11:00 hoặc 13:00 thay vì 12:00. **Sửa:** dùng ngày lịch `plusDays(1)` hoặc xây `LocalDate` đích + `LocalTime` + `ZoneId` theo chính sách gap/overlap.
+With DST, adding exactly 24 hours can yield 11:00 or 13:00 instead of 12:00. **Fix:** use calendar day `plusDays(1)` or build target `LocalDate` + `LocalTime` + `ZoneId` according to gap/overlap policies.
 
-### Lỗi 2: Dùng `plusDays(1)` cho token TTL 24 giờ
+### Bug 2: Using `plusDays(1)` for a 24-Hour Token TTL
 
-Vào ngày đổi DST, time-to-live có thể là 23h/25h. **Sửa:** lưu `Instant` và cộng `Duration.ofHours(24)` cho TTL.
+On DST transition days, the time-to-live becomes 23h or 25h. **Fix:** store `Instant` and add `Duration.ofHours(24)` for TTL.
 
-### Lỗi 3: Tính ngày báo cáo bằng `startInstant.plus(Duration.ofDays(1))`
+### Bug 3: Computing Report Days via `startInstant.plus(Duration.ofDays(1))`
 
-Khoảng báo cáo bị lệch ranh giới ngày địa phương vào ngày đổi offset. **Sửa:** tính biên `date.atStartOfDay(zone)` và `date.plusDays(1).atStartOfDay(zone)`, sau đó dùng khoảng [from,to).
+The report interval drifts past local day boundaries on offset-change days. **Fix:** compute boundaries `date.atStartOfDay(zone)` and `date.plusDays(1).atStartOfDay(zone)`, then use `[from, to)`.
 
-### Lỗi 4: Coi `LocalDateTime` là timestamp có zone
+### Bug 4: Treating `LocalDateTime` as a Zoned Timestamp
 
-`Duration.between(LocalDateTime,LocalDateTime)` không có DST; thậm chí LocalDateTime của gap/overlap có thể không ánh xạ duy nhất sang Instant. **Sửa:** bổ sung `ZoneId`/offset hợp lệ hoặc dùng `Instant` khi cần elapsed thực.
+`Duration.between(LocalDateTime, LocalDateTime)` lacks DST; a `LocalDateTime` in a gap/overlap may not map uniquely to an `Instant`. **Fix:** supply a valid `ZoneId`/offset or use `Instant` when real elapsed time is needed.
 
-### Lỗi 5: Phân nhóm theo `epochSecond / 86400`
+### Bug 5: Grouping by `epochSecond / 86400`
 
-Đây là block thời gian chuẩn 24 giờ từ epoch, không phải ngày tại khu vực. **Sửa:** `event.atZone(zone).toLocalDate()` hoặc các biên ngày địa phương.
+This produces standard 24-hour blocks from the epoch, not local dates in a region. **Fix:** use `event.atZone(zone).toLocalDate()` or local day boundaries.
 
-### Lỗi 6: Nghĩ `ChronoUnit.DAYS.getDuration() == PT24H` chứng minh ngày lịch luôn dài 24 giờ
+### Bug 6: Thinking `ChronoUnit.DAYS.getDuration() == PT24H` Proves Calendar Days Are Always 24 Hours
 
-`ChronoUnit.DAYS` là date-based unit với duration **ước lượng**. **Sửa:** phân biệt phép cộng lịch với phép cộng elapsed; tính bằng Instant ở hai đầu khi cần số giờ thật.
+`ChronoUnit.DAYS` is a date-based unit with an **estimated** duration. **Fix:** distinguish calendar addition from elapsed addition; convert endpoints to `Instant` when needing actual hours.
 
-### Lỗi 7: Không có chính sách DST gap/overlap
+### Bug 7: Lacking a DST Gap/Overlap Policy
 
-Lịch hẹn 02:30 có thể không tồn tại; 01:30 có thể diễn ra hai lần. **Sửa:** xác thực `ZoneRules.getValidOffsets`, xác định bỏ/dời lượt, chọn offset theo yêu cầu.
+A 02:30 appointment may not exist; 01:30 may happen twice. **Fix:** check `ZoneRules.getValidOffsets`, decide whether to reject/reschedule, and pick the offset per requirements.
 
-### Lỗi 8: Giả định tháng là 30 ngày
+### Bug 8: Assuming a Month Is 30 Days
 
-`Period.ofMonths(1)` không tương đương `Duration.ofDays(30)`. **Sửa:** dùng `LocalDate.plusMonths`/`YearMonth` và chính sách ngày cuối tháng.
+`Period.ofMonths(1)` is not equivalent to `Duration.ofDays(30)`. **Fix:** use `LocalDate.plusMonths`/`YearMonth` and end-of-month policies.
 
-### Lỗi 9: Coi “ngày làm việc” là ngày lịch
+### Bug 9: Treating "Working Day" as Calendar Day
 
-`plusDays(1)` vẫn cộng qua cuối tuần, ngày nghỉ. **Sửa:** tích hợp business calendar/holiday policy phù hợp. Không thay bằng một lượng giây cố định.
+`plusDays(1)` still steps across weekends and holidays. **Fix:** integrate an appropriate business calendar/holiday policy. Do not replace it with a fixed amount of seconds.
 
-### Lỗi 10: Cho rằng `ZoneOffset` fixed là tương đương `ZoneId` địa phương
+### Bug 10: Treating a Fixed `ZoneOffset` as Equivalent to a Regional `ZoneId`
 
-Offset cố định không biết DST hoặc đổi quy tắc lịch sử/tương lai. **Sửa:** lưu region ID khi lịch được gắn với một địa điểm.
+Fixed offsets know nothing of DST or historical/future rule changes. **Fix:** store the region ID when a schedule is tied to a location.
 
-### Lỗi 11: Test ngày giờ chỉ trên múi giờ UTC
+### Bug 11: Testing Dates and Times Only in UTC
 
-UTC che khuất lỗi DST. **Sửa:** có test cả vùng với gap và overlap, ví dụ New York tại các ngày lịch sử đã xác định.
+UTC hides DST bugs. **Fix:** include tests in regions with gaps and overlaps, such as New York on specific historical dates.
 
-### Lỗi 12: Test `now()` trực tiếp rồi kỳ vọng một giờ cụ thể
+### Bug 12: Testing `now()` Directly and Expecting a Fixed Hour
 
-Phụ thuộc máy và thời điểm chạy. **Sửa:** inject `Clock` và dùng `Clock.fixed` khi test business rule.
+Results depend on the host machine and execution time. **Fix:** inject `Clock` and use `Clock.fixed` when testing business rules.
 
-### Lỗi 13: Lưu “hết ngày” bằng 23:59:59.999
+### Bug 13: Storing "End of Day" as 23:59:59.999
 
-DB có thể hỗ trợ precision cao hơn; event sau mốc này vẫn cùng ngày. **Sửa:** dùng điều kiện `event < nextDayStart`, không hardcode maximum time trong ngày.
+Databases may support higher precision; events after that timestamp still belong to the same day. **Fix:** use `event < nextDayStart` rather than hardcoding a maximum time of day.
 
-### Lỗi 14: Tự bắt mọi exception rồi coi giờ điều chỉnh là hợp lệ nghiệp vụ
+### Bug 14: Catching Everything or Treating Adjusted Times as Business-Valid
 
-`atZone` có chính sách mặc định khi local time không tồn tại, nhưng điều đó không có nghĩa cuộc hẹn “02:30” nên được dời sang “03:30”. **Sửa:** xác thực và ghi rõ resolution policy, thông báo cho user nếu lịch bị thay đổi.
+`atZone` has a default policy when a local time does not exist, but that does not mean an appointment at "02:30" should silently become "03:30". **Fix:** validate and document the resolution policy, notifying users if a schedule is adjusted.
 
-## 15. Kiểm thử boundary và quy tắc ngày
+## 15. Testing Boundaries and Date Rules
 
 | Test | Input | Expected |
 | --- | --- | --- |
-| Cộng 1 ngày lịch trước DST xuân | New York 2024-03-09 12:00 | 2024-03-10 12:00 -04, elapsed 23h |
-| Cộng 24 giờ trước DST xuân | New York 2024-03-09 12:00 | 2024-03-10 13:00 -04 |
-| Cộng 1 ngày lịch trước DST thu | New York 2024-11-02 12:00 | 2024-11-03 12:00 -05, elapsed 25h |
-| Cộng 24 giờ trước DST thu | New York 2024-11-02 12:00 | 2024-11-03 11:00 -05 |
-| Độ dài ngày xuân | 2024-03-10, New York | 23h |
-| Độ dài ngày thu | 2024-11-03, New York | 25h |
-| Cùng ngày với fixed offset | 2024-03-10, -05:00 | 24h |
-| Cùng ngày với UTC | 2024-03-10, UTC | 24h |
-| LocalDate+1 ngày ở năm nhuận | 2024-02-28 | 2024-02-29 |
-| LocalDate+1 tháng cuối tháng | 2024-01-31 | 2024-02-29 |
-| `ChronoUnit.DAYS` trên ZonedDateTime | Hai mốc trưa cách một ngày lịch qua spring | 1 |
-| `ChronoUnit.DAYS` trên Instant | Hai Instant cách 23h | 0 |
-| `Duration.between` trên LocalDateTime | Hai LocalDateTime cùng giờ hai ngày liên tiếp | 24h (không biết DST) |
-| Gap | 2024-03-10 02:30, New York | 0 offset hợp lệ |
-| Overlap | 2024-11-03 01:30, New York | 2 offset hợp lệ |
-| Round-trip instant | `zdt.toInstant().atZone(zone)` | Giữ cùng một Instant |
-| Clock cố định | 2024-03-10T06:30Z tại New York | 01:30 -05 |
+| Add 1 calendar day before spring DST | New York 2024-03-09 12:00 | 2024-03-10 12:00 -04, elapsed 23h |
+| Add 24 hours before spring DST | New York 2024-03-09 12:00 | 2024-03-10 13:00 -04 |
+| Add 1 calendar day before fall DST | New York 2024-11-02 12:00 | 2024-11-03 12:00 -05, elapsed 25h |
+| Add 24 hours before fall DST | New York 2024-11-02 12:00 | 2024-11-03 11:00 -05 |
+| Spring day length | 2024-03-10, New York | 23h |
+| Fall day length | 2024-11-03, New York | 25h |
+| Same date with fixed offset | 2024-03-10, -05:00 | 24h |
+| Same date with UTC | 2024-03-10, UTC | 24h |
+| LocalDate + 1 day in leap year | 2024-02-28 | 2024-02-29 |
+| LocalDate + 1 month at month-end | 2024-01-31 | 2024-02-29 |
+| `ChronoUnit.DAYS` on ZonedDateTime | Two noon points 1 calendar day apart across spring | 1 |
+| `ChronoUnit.DAYS` on Instant | Two Instants 23h apart | 0 |
+| `Duration.between` on LocalDateTime | Two LocalDateTimes at the same time on consecutive days | 24h (unaware of DST) |
+| Gap | 2024-03-10 02:30, New York | 0 valid offsets |
+| Overlap | 2024-11-03 01:30, New York | 2 valid offsets |
+| Instant round-trip | `zdt.toInstant().atZone(zone)` | Preserves the same Instant |
+| Fixed clock | 2024-03-10T06:30Z in New York | 01:30 -05 |
 
-**Không test theo số thread của stream hoặc thời gian hiện tại**; ngày giờ cần expected từ dữ liệu cố định. Với hệ thống đa khu vực, nên bổ sung vùng không có DST hiện nay và vùng có quy tắc DST đặc biệt, tùy phạm vi kinh doanh thực tế.
+**Do not test against thread counts or current wall-clock time**; dates and times need deterministic expectations from fixed data. In multi-region systems, add regions without current DST and regions with special DST rules as dictated by real business scope.
 
-### 15.1. Bất biến quan trọng khi chuyển zone
+### 15.1. Crucial Invariant When Converting Zones
 
-`ZonedDateTime.withZoneSameInstant(newZone)` giữ nguyên Instant; `withZoneSameLocal(newZone)` cố giữ ngày giờ địa phương, có thể đổi Instant. Hai phương thức này cũng giống hai khái niệm “cùng thời điểm thực” và “cùng giờ đồng hồ”. Không đổi zone chỉ bằng cách sửa chuỗi ký tự offset.
+`ZonedDateTime.withZoneSameInstant(newZone)` preserves the `Instant`; `withZoneSameLocal(newZone)` tries to keep the local date-time, which may change the `Instant`. These two methods mirror the two concepts "same real point in time" and "same wall-clock time". Never change zones merely by editing offset string characters.
 
-## 16. Bài tập và đáp án
+## 16. Exercises and Answers
 
-**Bài 1.** `Duration.ofDays(1)` tương đương chính xác bao nhiêu giây?
+**Exercise 1.** How many seconds exactly is `Duration.ofDays(1)` equivalent to?
 
-**Đáp án:** **86.400 giây** (`Duration.ofHours(24)`). Điều đó không khẳng định mọi ngày địa phương cũng dài đúng 86.400 giây.
+**Answer:** **86,400 seconds** (`Duration.ofHours(24)`). This does not assert that every local day is also 86,400 seconds long.
 
-**Bài 2.** `Period.ofDays(1)` cộng vào `ZonedDateTime` ở New York trước ngày DST xuân có giữ giờ 12:00 không?
+**Exercise 2.** Does adding `Period.ofDays(1)` to a `ZonedDateTime` in New York before spring DST preserve 12:00?
 
-**Đáp án:** Trong ví dụ 2024-03-09 12:00, kết quả là 2024-03-10 12:00 -04:00, cách 23 giờ. Nhưng nếu giờ đích nằm trong gap, API có thể điều chỉnh giờ theo zone rules.
+**Answer:** In the 2024-03-09 12:00 example, the result is 2024-03-10 12:00 -04:00, 23 hours later. However, if the target hour falls inside a gap, the API may adjust the time per zone rules.
 
-**Bài 3.** Tại sao `plusHours(24)` từ trưa ngày 9/3/2024 ra 13:00 ngày 10/3 ở New York?
+**Exercise 3.** Why does `plusHours(24)` from noon on Mar 9, 2024 in New York give 13:00 on Mar 10?
 
-**Đáp án:** Đồng hồ địa phương đã nhảy tới một giờ. Cộng elapsed 24h giữ lượng giây trên timeline, nên giờ hiển thị muộn hơn một giờ.
+**Answer:** Local clocks sprang forward one hour. Adding 24 elapsed hours preserves seconds on the timeline, so the displayed hour is one hour later.
 
-**Bài 4.** Tại sao trưa ngày 2/11/2024 cộng `plusDays(1)` tại New York cách trưa ngày 3/11 tới 25 giờ?
+**Exercise 4.** Why is `plusDays(1)` from noon on Nov 2, 2024 in New York 25 hours earlier than noon on Nov 3?
 
-**Đáp án:** Đồng hồ lùi một giờ ngày 3/11; khoảng cùng giờ địa phương hai ngày liên tiếp dài 25 giờ.
+**Answer:** Clocks fell back one hour on Nov 3; the interval between the same local hour on two consecutive days is 25 hours.
 
-**Bài 5.** Một báo cáo theo ngày 10/3/2024 ở New York phải tính đến mốc kết thúc nào?
+**Exercise 5.** What end boundary should a daily report for Mar 10, 2024 in New York compute?
 
-**Đáp án:** Tính `2024-03-11.atStartOfDay(America/New_York)` rồi lấy `Instant` làm exclusive upper bound. Không dùng đầu ngày 10/3 cộng 24h.
+**Answer:** Compute `2024-03-11.atStartOfDay(America/New_York)` and take its `Instant` as the exclusive upper bound. Do not take the start of Mar 10 plus 24 hours.
 
-**Bài 6.** `ChronoUnit.DAYS.between` trên hai ZonedDateTime trưa liên tiếp qua ngày đổi DST cho 1, nhưng trên hai Instant đó cho 0. Có mâu thuẫn không?
+**Exercise 6.** `ChronoUnit.DAYS.between` on two consecutive noon `ZonedDateTime`s across DST returns 1, while on their two `Instant`s it returns 0. Is that contradictory?
 
-**Đáp án:** Không. Kiểu ZonedDateTime áp ngày trên local timeline, trong khi Instant đếm những đoạn thời lượng chuẩn 24h; hai Instant chỉ cách 23h.
+**Answer:** No. `ZonedDateTime` applies days on the local timeline, whereas `Instant` counts standard 24-hour blocks; the two `Instant`s are only 23h apart.
 
-**Bài 7.** `LocalDateTime.of(2024,3,10,2,30)` có hợp lệ không? Có xảy ra ở New York không?
+**Exercise 7.** Is `LocalDateTime.of(2024,3,10,2,30)` valid? Does it occur in New York?
 
-**Đáp án:** LocalDateTime hợp lệ vì không có zone. Nhưng tại New York, local time ấy nằm trong DST gap và không tương ứng một Instant hợp lệ theo giờ đồng hồ địa phương ngày đó.
+**Answer:** The `LocalDateTime` is valid because it has no zone. However, in New York, that local time lies in a DST gap and does not correspond to a valid `Instant` on that day's local clocks.
 
-**Bài 8.** `2024-11-03 01:30` tại New York chỉ định được duy nhất một Instant không?
+**Exercise 8.** Does `2024-11-03 01:30` in New York uniquely identify a single `Instant`?
 
-**Đáp án:** Không. Nó xuất hiện hai lần với -04:00 và -05:00; cần chọn offset/occurrence theo nghiệp vụ.
+**Answer:** No. It occurs twice, with -04:00 and -05:00; the business logic must choose the offset/occurrence.
 
-**Bài 9.** `LocalDate.of(2024,1,31).plusMonths(1)` là ngày nào?
+**Exercise 9.** What date is `LocalDate.of(2024,1,31).plusMonths(1)`?
 
-**Đáp án:** 2024-02-29 vì năm nhuận và Java điều chỉnh về ngày hợp lệ cuối tháng đích.
+**Answer:** `2024-02-29`, because it is a leap year and Java clamps to the last valid day of the target month.
 
-**Bài 10.** Muốn token hết hạn đúng 24h thì chọn `Period.ofDays(1)` hay `Duration.ofHours(24)`?
+**Exercise 10.** To make a token expire after exactly 24h, choose `Period.ofDays(1)` or `Duration.ofHours(24)`?
 
-**Đáp án:** `Duration.ofHours(24)` trên `Instant` của thời điểm phát hành.
+**Answer:** `Duration.ofHours(24)` on the issuance `Instant`.
 
-**Bài 11.** “Ngày nghỉ sau 2 ngày làm việc” có thể tính chỉ bằng `Period.ofDays(2)` không?
+**Exercise 11.** Can "a holiday after 2 working days" be computed with `Period.ofDays(2)` alone?
 
-**Đáp án:** Không. Business day đòi hỏi lịch làm việc, cuối tuần và ngày nghỉ cụ thể; `Period.ofDays` chỉ là ngày lịch.
+**Answer:** No. Business days require a working calendar, weekends, and specific holidays; `Period.ofDays` represents calendar days only.
 
-**Bài 12.** Một `LocalDate` ở vùng có thay đổi offset lịch sử có chắc ngày đó dài 24h không?
+**Exercise 12.** Is a `LocalDate` in a region with historical offset changes guaranteed to be 24h long?
 
-**Đáp án:** Không. Phải dùng `LocalDate.atStartOfDay(zone)` cho ngày ấy và ngày kế tiếp, so hai Instant. Một số thay đổi vùng không đi theo mẫu DST một giờ tiêu chuẩn.
+**Answer:** No. Use `LocalDate.atStartOfDay(zone)` for that day and the next, and compare the two `Instant`s. Some regional transitions do not follow the standard 1-hour DST pattern.
 
-**Bài 13.** Vì sao không nên lưu “cuối ngày” bằng 23:59:59.999?
+**Exercise 13.** Why should you avoid storing "end of day" as `23:59:59.999`?
 
-**Đáp án:** Có thể bỏ sót event ở precision micro/nano cao hơn và làm logic ranh giới khó kiểm tra. Dùng upper bound loại trừ là đầu ngày kế tiếp theo ZoneId.
+**Answer:** It can miss events at higher micro/nanosecond precision and complicates boundary logic. Use an exclusive upper bound at the start of the next day in the `ZoneId`.
 
-**Bài 14.** Khi chạy test giờ hiện tại, vì sao `Clock.fixed(...)` tốt hơn `ZonedDateTime.now()` mặc định?
+**Exercise 14.** When running tests involving the current time, why is `Clock.fixed(...)` better than default `ZonedDateTime.now()`?
 
-**Đáp án:** Nó tạo mốc thời gian và zone ổn định, không phụ thuộc môi trường, giúp kiểm thử chính xác trường hợp trước/sau DST hoặc ở ranh giới.
+**Answer:** It fixes the instant and zone deterministically, independent of the environment, enabling accurate testing before/after DST or on boundaries.
 
-## 17. Quy trình lựa chọn kiểu dữ liệu cho một yêu cầu có chữ “ngày”
+## 17. Decision Workflow for Any Requirement Containing the Word "Day"
 
-**Bước 1 — Hỏi “ngày trên lịch hay số giây?”.** Nếu cần một ngày người dùng nhìn thấy, chọn LocalDate/Period và ZoneId. Nếu cần chính xác 86.400 giây, chọn Instant/Duration.
+**Step 1 — Ask "calendar date or number of seconds?".** If you need a day seen by users, pick `LocalDate`/`Period` and `ZoneId`. If you need exact 86,400 seconds, pick `Instant`/`Duration`.
 
-**Bước 2 — Xác định địa điểm tính ngày.** Ngày 10/3 ở New York không có cùng ranh giới Instant như ngày 10/3 ở Hà Nội. Nếu yêu cầu theo địa điểm, lấy ZoneId của địa điểm đó.
+**Step 2 — Identify the location where the day is evaluated.** Mar 10 in New York does not share the same `Instant` boundaries as Mar 10 in Hanoi. If the requirement is location-based, obtain that location's `ZoneId`.
 
-**Bước 3 — Xác định giờ lặp lại.** “12:00 mỗi ngày” phải giữ LocalTime và quy tắc gap/overlap; “mỗi 24 giờ” không nhất thiết giữ cùng LocalTime qua DST.
+**Step 3 — Identify recurring clock times.** "12:00 every day" must preserve `LocalTime` plus gap/overlap rules; "every 24 hours" does not necessarily keep the same `LocalTime` across DST.
 
-**Bước 4 — Xác định biên khoảng.** Với truy vấn theo ngày, dùng `[startOfDay, nextStartOfDay)`. Với deadline, quy định rõ tính “trước ngày”, “trước giờ”, hay “sau đúng N giờ”.
+**Step 4 — Define interval bounds.** For daily queries, use `[startOfDay, nextStartOfDay)`. For deadlines, specify "before date", "before time", or "after exactly N hours".
 
-**Bước 5 — Áp business calendar khi cần.** Ngày lịch không phải ngày làm việc; lịch tháng cũng không cố định bằng số ngày.
+**Step 5 — Apply a business calendar when needed.** Calendar days are not working days; calendar months do not have a fixed number of days.
 
-**Bước 6 — Kiểm tra kiểu của toán hạng.** `ChronoUnit.DAYS.between` với LocalDate, ZonedDateTime và Instant có thể trả câu trả lời mang ngữ nghĩa khác nhau. Đừng chỉ nhìn tên đơn vị.
+**Step 6 — Check operand types.** `ChronoUnit.DAYS.between` on `LocalDate`, `ZonedDateTime`, and `Instant` can return answers with different semantics. Do not look only at the unit name.
 
-**Bước 7 — Kiểm tra vùng chuyển offset.** Nếu local date-time rơi vào gap/overlap, chọn policy để không âm thầm dịch lịch sai yêu cầu.
+**Step 7 — Check offset transition zones.** If local date-time lands in a gap/overlap, pick a policy so schedules are not silently shifted incorrectly.
 
-**Bước 8 — Viết test tại các ngày chuyển DST và ngày cuối tháng.** Test cả đơn vị lịch và elapsed bằng expected độc lập từ các mốc cố định, không chỉ các ngày bình thường.
+**Step 8 — Write tests on DST transition days and month-ends.** Test both calendar units and elapsed units with independent expectations from fixed timestamps, not just ordinary days.
 
-**Bước 9 — Lưu dữ liệu đủ tái hiện.** Event timestamp: Instant. Hẹn theo lịch địa phương: LocalDate + LocalTime + ZoneId (và rule resolution nếu cần). Tùy hệ thống, có thể lưu cả Instant đã resolve và zone để audit.
+**Step 9 — Store enough data to reconstruct.** Event timestamp: `Instant`. Local calendar appointment: `LocalDate` + `LocalTime` + `ZoneId` (plus resolution rule if needed). Depending on the system, store both the resolved `Instant` and the zone for auditing.
 
-**Bước 10 — Kiểm tra hệ thống ngoài Java.** Database/scheduler/API có thể dùng offset hoặc cấu hình timezone khác Java. Đảm bảo pipeline giữ đúng ý nghĩa calendar-vs-duration.
+**Step 10 — Verify systems outside Java.** Databases, schedulers, and external APIs may use different offsets or time-zone settings than Java. Ensure the full pipeline preserves calendar-vs-duration semantics.
 
-## 18. Checklist trước khi đưa vào production
+## 18. Pre-Production Checklist
 
-- [ ] Đã xác nhận “một ngày” trong yêu cầu là ngày lịch hay elapsed 86.400 giây?
-- [ ] Với lịch khu vực, dùng ZoneId của địa điểm, không thay bằng offset cố định nếu có quy tắc DST?
-- [ ] Với TTL, timeout và SLA theo giờ thực, dùng Instant/Duration?
-- [ ] Với ngày báo cáo, dùng LocalDate và **hai ranh giới zoned start-of-day**, không cộng 24h từ đầu ngày?
-- [ ] Hiểu `Period.ofDays(1)` và `Duration.ofDays(1)` khác nhau về ngữ nghĩa?
-- [ ] Hiểu `ZonedDateTime.plusDays(1)` và `plusHours(24)` có thể khác một giờ địa phương?
-- [ ] Kiểm thử ca DST spring/fall 23/25 giờ (hoặc chuyển đổi offset phù hợp vùng của ứng dụng)?
-- [ ] Đã xác định chính sách xử lý local time rơi vào gap/overlap?
-- [ ] Không dùng `LocalDateTime` thiếu zone để đo elapsed tuyệt đối?
-- [ ] Không đánh đồng `Duration.toDays()` với đếm ngày lịch?
-- [ ] Nếu yêu cầu tính tháng, dùng Period/LocalDate/YearMonth và chính sách cuối tháng?
-- [ ] Nếu yêu cầu business day, dùng lịch làm việc và ngày nghỉ thực tế?
-- [ ] Dùng điều kiện `[from,to)` thay cho “23:59:59.999” để lọc toàn bộ ngày?
-- [ ] Khi đổi zone, phân biệt giữ Instant với giữ local date-time?
-- [ ] Đã inject Clock/fixed data cho unit test thay vì phụ thuộc thời gian hệ thống?
+- [ ] Confirmed whether "one day" in the requirement means a calendar day or 86,400 elapsed seconds?
+- [ ] For regional schedules, using the location's `ZoneId` rather than substituting a fixed offset where DST rules exist?
+- [ ] For TTL, timeouts, and real-hour SLAs, using `Instant`/`Duration`?
+- [ ] For daily reports, using `LocalDate` and **two zoned start-of-day boundaries**, rather than adding 24h to the start of the day?
+- [ ] Understood that `Period.ofDays(1)` and `Duration.ofDays(1)` differ in semantics?
+- [ ] Understood that `ZonedDateTime.plusDays(1)` and `plusHours(24)` can differ by a local hour?
+- [ ] Tested 23h/25h spring/fall DST cases (or offset transitions relevant to the app's regions)?
+- [ ] Defined a policy for local times landing in a gap/overlap?
+- [ ] Avoided using zoneless `LocalDateTime` to measure absolute elapsed time?
+- [ ] Avoided equating `Duration.toDays()` with calendar day counting?
+- [ ] If month calculations are required, using `Period`/`LocalDate`/`YearMonth` and end-of-month policies?
+- [ ] If business days are required, using an actual working calendar and holidays?
+- [ ] Using `[from, to)` instead of `"23:59:59.999"` to filter full days?
+- [ ] When changing zones, distinguished preserving `Instant` vs. preserving local date-time?
+- [ ] Injected `Clock`/fixed data in unit tests instead of relying on system time?
 
-## Tài liệu tham khảo chính thức vẫn áp dụng
+## Official References Still Applicable
 
-1. [Oracle JDK 26 — ZonedDateTime: phép cộng date-based trên local timeline, time-based trên instant timeline và xử lý gap/overlap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
-2. [Oracle JDK 26 — Duration: ofDays là một ngày chuẩn 86.400 giây, không phải độ dài mọi ngày địa phương](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
-3. [Oracle JDK 26 — Period: năm, tháng, ngày theo lịch ISO](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Period.html)
-4. [Oracle JDK 26 — LocalDate.atStartOfDay(ZoneId): thời điểm hợp lệ đầu tiên của ngày theo quy tắc khu vực](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
-5. [Oracle JDK 26 — ChronoUnit: date-based units, estimated duration và phép between](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html)
-6. [Oracle JDK 26 — ZoneId và ZoneRules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
-7. [Oracle JDK 26 — ZoneOffsetTransition: gap/overlap khi offset thay đổi](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneOffsetTransition.html)
-8. [Oracle JDK 26 — Instant: mốc thời gian trên timeline](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
-9. [Oracle JDK 26 — Clock: fixed Clock cho kiểm thử đáng tin](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
+1. [Oracle JDK 26 — ZonedDateTime: date-based addition on local timeline, time-based on instant timeline, and gap/overlap handling](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
+2. [Oracle JDK 26 — Duration: ofDays is a standard 86,400-second day, not the length of every local day](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
+3. [Oracle JDK 26 — Period: ISO calendar years, months, and days](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Period.html)
+4. [Oracle JDK 26 — LocalDate.atStartOfDay(ZoneId): earliest valid time of day per regional rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
+5. [Oracle JDK 26 — ChronoUnit: date-based units, estimated duration, and between](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html)
+6. [Oracle JDK 26 — ZoneId and ZoneRules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
+7. [Oracle JDK 26 — ZoneOffsetTransition: gaps/overlaps during offset changes](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneOffsetTransition.html)
+8. [Oracle JDK 26 — Instant: points in time on the timeline](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
+9. [Oracle JDK 26 — Clock: fixed Clock for reliable testing](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
 
-**Ghi nhớ quan trọng nhất:** Một **ngày trên lịch** là bước chuyển của lịch địa phương theo **ZoneId**, còn **24 giờ** là một lượng thời gian cố định **86.400 giây**. Chúng thường trùng nhau nhưng **không phải một** ở các ranh giới thay đổi UTC offset. Khi yêu cầu có chữ “ngày”, hãy làm rõ ý nghĩa trước khi chọn `Period`, `Duration` và toán tử cộng.
+**Most important takeaway:** A **calendar day** is a step on the local calendar per **`ZoneId`**, whereas **24 hours** is a fixed amount of **86,400 seconds**. They often coincide, yet **they are not the same** across UTC offset transition boundaries. Whenever a requirement mentions "day", clarify the intended meaning before choosing `Period`, `Duration`, and the addition operator.

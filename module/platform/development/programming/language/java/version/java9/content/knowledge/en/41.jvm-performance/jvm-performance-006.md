@@ -1,365 +1,365 @@
-# G1: vùng heap, thu hồi ưu tiên và mục tiêu thời gian dừng
+# G1: Heap Regions, Prioritized Reclamation, and Pause-Time Goals
 
-G1 (Garbage-First Garbage Collector) là garbage collector theo vùng (*region-based collector*) của HotSpot. Thay vì chia heap thành các không gian generation có ranh giới cố định, G1 chia heap thành nhiều vùng có kích thước bằng nhau; mỗi vùng có thể được dùng làm Eden, Survivor, Old hoặc Humongous theo nhu cầu. Khi thu gom, G1 chọn một tập vùng cần xử lý (*collection set*) và ưu tiên những vùng có thể thu hồi nhiều bộ nhớ với chi phí dự đoán phù hợp.
+G1 (Garbage-First Garbage Collector) is HotSpot's region-based garbage collector (*region-based collector*). Instead of dividing the heap into generational spaces with fixed boundaries, G1 divides the heap into many equal-sized regions; each region can serve as Eden, Survivor, Old, or Humongous as needed. When collecting, G1 selects a set of regions to process (*collection set*) and prioritizes regions that can reclaim the most memory within a predictable cost.
 
-G1 hướng tới mục tiêu thời gian dừng do ứng dụng đặt ra bằng `-XX:MaxGCPauseMillis`. Đây là **mục tiêu mềm để JVM tối ưu**, không phải cam kết mọi pause đều nằm dưới con số đó. G1 dự đoán chi phí quét remembered set, sao chép object sống và xử lý vùng được chọn để quyết định lượng công việc có thể thực hiện trong một pause.
+G1 aims for a pause-time goal set by the application via `-XX:MaxGCPauseMillis`. This is a **soft goal for the JVM to optimize toward**, not a guarantee that every pause will stay below that number. G1 predicts the cost of scanning remembered sets, copying live objects, and processing selected regions to decide how much work can be performed in a single pause.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu cấu trúc heap region và vai trò động của từng vùng.
-- Phân biệt Young GC, Mixed GC và concurrent marking cycle.
-- Hiểu cách G1 chọn vùng có khả năng thu hồi cao.
-- Nắm remembered set, card table và write barrier ở mức cần thiết để đọc GC log.
-- Hiểu humongous object và tác động của kích thước region.
-- Hiểu `-XX:MaxGCPauseMillis` là mục tiêu mềm và các đánh đổi khi thay đổi.
-- Nhận biết evacuation failure, to-space exhaustion và Full GC.
-- Đọc Unified GC log và quan sát heap bằng `jcmd`.
-- Tuning G1 theo số liệu thực tế thay vì chỉnh nhiều flag cùng lúc.
+- Understand the heap region structure and the dynamic role of each region.
+- Distinguish Young GC, Mixed GC, and the concurrent marking cycle.
+- Understand how G1 selects regions with high reclaimable potential.
+- Grasp remembered sets, card tables, and write barriers at the level needed to read GC logs.
+- Understand humongous objects and the impact of region size.
+- Understand that `-XX:MaxGCPauseMillis` is a soft goal and the trade-offs of changing it.
+- Recognize evacuation failure, to-space exhaustion, and Full GC.
+- Read Unified GC logs and inspect the heap using `jcmd`.
+- Tune G1 based on actual metrics rather than adjusting multiple flags at once.
 
-## 1. G1 chia heap thành các region
+## 1. G1 divides the heap into regions
 
-G1 chia Java heap thành các region có kích thước bằng nhau. Kích thước thường được JVM chọn tự động theo dung lượng heap; giá trị hợp lệ là lũy thừa của hai trong khoảng 1 MB đến 32 MB. Mục tiêu là giữ số lượng region ở mức quản lý được trong nhiều cấu hình heap.
+G1 divides the Java heap into equal-sized regions. The size is typically chosen automatically by the JVM based on heap capacity; valid values are powers of two between 1 MB and 32 MB. The goal is to keep the region count at a manageable level across many heap configurations.
 
-Ví dụ, nếu region size là 1 MB và heap tối đa là 32 MB, heap có khoảng 32 region. Nếu region size là 16 MB và heap tối đa là 1 GB, heap có khoảng 64 region. Đây chỉ là phép chia dung lượng minh họa; một phần heap có thể chưa được commit tại một thời điểm.
+For example, if the region size is 1 MB and the maximum heap is 32 MB, the heap has about 32 regions. If the region size is 16 MB and the maximum heap is 1 GB, the heap has about 64 regions. This is only an illustrative capacity division; part of the heap may remain uncommitted at a given time.
 
-Flag liên quan:
+Related flag:
 
 ~~~text
 -XX:G1HeapRegionSize=<size>
 ~~~
 
-Thông thường nên để JVM chọn region size theo ergonomics. Chỉ thay đổi khi có số liệu cho thấy kích thước mặc định không phù hợp, vì thay đổi region size ảnh hưởng cả số region, ngưỡng humongous và chi phí remembered set.
+Normally, let the JVM choose the region size via ergonomics. Change it only when metrics show the default size is unsuitable, because changing region size affects region count, the humongous threshold, and remembered-set overhead.
 
-### 1.1. Các loại region
+### 1.1. Region types
 
-| Loại region | Vai trò |
+| Region type | Role |
 | --- | --- |
-| Free | Chưa chứa object đang sử dụng; có thể được cấp cho allocation hoặc evacuation |
-| Eden | Nơi cấp phát phần lớn object mới trong young generation |
-| Survivor | Giữ object sống sót qua một hoặc nhiều young collection |
-| Old | Giữ object sống lâu hơn sau khi được promote hoặc được cấp phát vào old |
-| Humongous | Dành cho object có kích thước lớn theo ngưỡng G1 |
+| Free | Contains no currently used objects; can be assigned for allocation or evacuation |
+| Eden | Where most new objects in the young generation are allocated |
+| Survivor | Holds objects surviving one or more young collections |
+| Old | Holds longer-lived objects after promotion or direct allocation into old |
+| Humongous | Reserved for large objects exceeding G1's threshold |
 
-Region không bị gắn cố định vào một generation suốt đời. Sau một collection, region được giải phóng có thể được tái sử dụng làm Eden, Survivor hoặc Old tùy quyết định của G1. Vì vậy không hình dung heap G1 như một dải Eden/Survivor/Old cố định.
+A region is not permanently bound to one generation for life. After a collection, freed regions can be reused as Eden, Survivor, or Old depending on G1's decisions. Therefore, do not picture the G1 heap as a fixed band of Eden/Survivor/Old spaces.
 
-### 1.2. Young, Survivor và Old trong G1
+### 1.2. Young, Survivor, and Old in G1
 
-- Object mới thường được cấp phát trong Eden region.
-- Object còn sống sau Young GC có thể được copy sang Survivor region.
-- Object sống lâu có thể được promote sang Old region.
-- G1 thay đổi số lượng region cho young/old theo áp lực cấp phát, số object sống và mục tiêu pause.
+- New objects are typically allocated in Eden regions.
+- Objects surviving a Young GC may be copied into Survivor regions.
+- Long-lived objects may be promoted to Old regions.
+- G1 adjusts the number of regions for young/old based on allocation pressure, live object count, and the pause target.
 
-Việc một object được promote không đồng nghĩa nó sẽ ở mãi trong cùng một region. Trong các collection sau, object sống có thể tiếp tục được copy sang region khác.
+Promoting an object does not mean it will remain in the same region forever. In subsequent collections, live objects may continue to be copied to other regions.
 
-## 2. Collection Set và evacuation
+## 2. Collection Set and evacuation
 
-Trong một pause, G1 chọn một tập region cần thu gom gọi là **Collection Set (CSet)**. G1 dừng các application thread cho phần evacuation pause, xác định object sống trong các region được chọn và copy chúng sang region đích.
+During a pause, G1 selects a set of regions to collect called the **Collection Set (CSet)**. G1 pauses application threads for the evacuation pause, identifies live objects in the selected regions, and copies them to target regions.
 
-Quy trình khái quát:
+General workflow:
 
 ~~~text
-Chọn các region vào CSet
+Select regions into CSet
           |
           v
-Xác định object sống trong CSet
+Identify live objects in CSet
           |
           v
-Copy object sống sang region đích
+Copy live objects to target regions
           |
           v
-Cập nhật reference và metadata
+Update references and metadata
           |
           v
-Giải phóng region nguồn
+Free source regions
 ~~~
 
-Evacuation cho phép G1 thu hồi region bằng cách chuyển object sống ra ngoài, sau đó giải phóng toàn bộ region nguồn. Điều này cũng giúp giảm phân mảnh so với việc chỉ quét và giữ lại object tại chỗ.
+Evacuation allows G1 to reclaim regions by moving live objects out and then freeing the entire source region. This also helps reduce fragmentation compared to merely sweeping and leaving objects in place.
 
-Chi phí pause phụ thuộc vào số object sống phải copy, số reference từ bên ngoài trỏ vào CSet, số region được chọn, tốc độ bộ nhớ và các công việc phụ trợ. Một CSet lớn có thể thu hồi nhiều bộ nhớ nhưng thường cần nhiều thời gian hơn.
+Pause cost depends on the number of live objects to copy, external references pointing into the CSet, number of selected regions, memory speed, and auxiliary work. A larger CSet can reclaim more memory but generally takes more time.
 
 ## 3. Young GC
 
-Young GC thu gom các Eden và Survivor region thuộc young generation. Đây là stop-the-world evacuation pause: application thread tạm dừng trong khi G1 xử lý CSet.
+Young GC collects Eden and Survivor regions belonging to the young generation. This is a stop-the-world evacuation pause: application threads pause while G1 processes the CSet.
 
-Trong một Young GC:
+During a Young GC:
 
-1. G1 xác định các young region cần thu gom.
-2. Tìm object sống, bao gồm object được tham chiếu từ ngoài CSet.
-3. Copy object sống sang Survivor hoặc Old region phù hợp.
-4. Cập nhật reference tới vị trí mới.
-5. Giải phóng các region nguồn.
+1. G1 identifies the young regions to collect.
+2. Finds live objects, including objects referenced from outside the CSet.
+3. Copies live objects to appropriate Survivor or Old regions.
+4. Updates references to their new locations.
+5. Frees the source regions.
 
-Young GC thường xảy ra khi Eden không còn đủ chỗ cho allocation mới. G1 có thể điều chỉnh kích thước young generation để đáp ứng pause-time goal và tốc độ cấp phát.
+Young GC typically occurs when Eden no longer has enough space for new allocations. G1 can resize the young generation to meet the pause-time goal and allocation rate.
 
-Log thường có dòng dạng:
+The log typically contains a line such as:
 
 ~~~text
 [info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) ...
 ~~~
 
-Chi tiết thời gian, dung lượng trước/sau và phase phụ thuộc runtime. Không suy luận hiệu năng chỉ từ số lần Young GC; cần xem pause duration, allocation rate, object sống và mức độ ứng dụng chịu được pause.
+Exact timing, before/after sizes, and phases depend on the runtime. Do not infer performance solely from Young GC frequency; examine pause duration, allocation rate, live objects, and the application's pause tolerance.
 
-## 4. Mixed GC và thu hồi Old region
+## 4. Mixed GC and reclaiming Old regions
 
-Young GC chỉ xử lý young regions. Sau khi concurrent marking xác định mức độ sống của object trong old generation, G1 có thể bắt đầu chuỗi **Mixed GC**.
+Young GC processes only young regions. After concurrent marking determines object liveness in the old generation, G1 may begin a series of **Mixed GCs**.
 
-Mỗi Mixed GC thường đưa vào CSet:
+Each Mixed GC typically includes in the CSet:
 
-- Các young region cần thu gom.
-- Một tập con các Old region đã được đánh giá là có thể thu hồi.
+- Young regions needing collection.
+- A subset of Old regions evaluated as reclaimable.
 
-G1 không nhất thiết thu gom toàn bộ Old region trong một pause. Nó chia công việc thành nhiều Mixed GC để cân bằng lượng bộ nhớ thu hồi và thời gian dừng. Sau khi hoàn thành chuỗi mixed collection, G1 quay lại chu kỳ young-only cho đến khi cần một chu kỳ marking khác.
+G1 does not necessarily collect all Old regions in a single pause. It splits the work across multiple Mixed GCs to balance reclaimed memory against pause duration. After completing the mixed collection cycle, G1 returns to a young-only cycle until another marking cycle is needed.
 
-Log có thể thể hiện pause như:
+The log may show a pause such as:
 
 ~~~text
 [info][gc] GC(n) Pause Young (Mixed) (G1 Evacuation Pause) ...
 ~~~
 
-Mixed GC là nơi ý nghĩa “Garbage-First” thể hiện rõ: G1 ưu tiên các Old region có lượng rác có thể thu hồi hấp dẫn so với chi phí xử lý dự đoán, đồng thời phải tuân theo giới hạn pause.
+Mixed GC is where the meaning of "Garbage-First" shines: G1 prioritizes Old regions with an attractive amount of reclaimable garbage relative to their predicted processing cost, while respecting the pause limit.
 
 ## 5. Concurrent marking cycle
 
-Để biết Old region có bao nhiêu object sống, G1 cần đánh dấu object reachable trong heap. Concurrent marking cycle có các phase chính:
+To know how many live objects exist in Old regions, G1 must mark reachable objects in the heap. The concurrent marking cycle has the following main phases:
 
-1. **Initial Mark:** bắt đầu đánh dấu; trong G1, phase này thường được piggyback lên một Young GC pause.
-2. **Root Region Scan:** quét các root region liên quan; phase này chạy concurrent nhưng cần hoàn tất trước Young GC tiếp theo.
-3. **Concurrent Mark:** đánh dấu object reachable trong khi application thread tiếp tục chạy.
-4. **Remark:** hoàn tất thông tin marking và xử lý các cập nhật còn lại trong một pause.
-5. **Cleanup:** tổng hợp kết quả, xác định vùng có thể thu hồi và chuẩn bị cho mixed collection.
-6. **Mixed collections:** thu gom young regions cùng các Old region được chọn.
+1. **Initial Mark:** initiates marking; in G1, this phase is usually piggybacked onto a Young GC pause.
+2. **Root Region Scan:** scans relevant root regions; this phase runs concurrently but must finish before the next Young GC.
+3. **Concurrent Mark:** marks reachable objects while application threads continue running.
+4. **Remark:** finalizes marking information and processes remaining updates during a pause.
+5. **Cleanup:** summarizes results, identifies reclaimable regions, and prepares for mixed collections.
+6. **Mixed collections:** collects young regions along with selected Old regions.
 
-Concurrent không có nghĩa toàn bộ chu kỳ không dừng ứng dụng. Initial Mark, Remark, Cleanup và các evacuation pause vẫn có phần stop-the-world; chỉ một số phase marking chạy đồng thời với application thread.
+Concurrent does not mean the entire cycle never pauses the application. Initial Mark, Remark, Cleanup, and evacuation pauses still have stop-the-world components; only certain marking phases run concurrently with application threads.
 
 ### 5.1. SATB — Snapshot-at-the-Beginning
 
-G1 dùng kỹ thuật marking dựa trên snapshot-at-the-beginning (SATB). Khi concurrent marking bắt đầu, G1 cần bảo toàn khả năng nhận diện các object đã reachable tại thời điểm snapshot, dù ứng dụng tiếp tục thay đổi reference.
+G1 uses a marking technique based on snapshot-at-the-beginning (SATB). When concurrent marking starts, G1 must preserve the ability to identify objects that were reachable at the time of the snapshot, even as the application continues mutating references.
 
-Write barrier trước khi ghi đè reference có thể lưu lại giá trị cũ vào buffer để marking xử lý sau. Nhờ vậy, một object từng reachable ở thời điểm snapshot không bị bỏ sót chỉ vì application thread xóa hoặc thay reference trong lúc marking chạy.
+A write barrier before overwriting a reference can record the old value into a buffer for marking to process later. Consequently, an object that was reachable at the snapshot point is not missed simply because an application thread clears or replaces a reference while marking is running.
 
-SATB là một phần của cơ chế bảo đảm tính đúng đắn của concurrent marking; không nên hiểu nó như một snapshot bất biến được copy toàn bộ heap tại một thời điểm.
+SATB is part of the correctness mechanism for concurrent marking; do not think of it as an immutable snapshot copying the entire heap at one point in time.
 
-### 5.2. Khi nào marking bắt đầu?
+### 5.2. When does marking start?
 
-G1 cần bắt đầu concurrent marking đủ sớm để thu hồi Old region trước khi heap cạn chỗ. Nó dựa trên ngưỡng occupancy và cơ chế adaptive IHOP (Initiating Heap Occupancy Percent) để dự đoán thời điểm bắt đầu.
+G1 must start concurrent marking early enough to reclaim Old regions before the heap runs out of space. It relies on an occupancy threshold and an adaptive IHOP (Initiating Heap Occupancy Percent) mechanism to predict when to begin.
 
-Flag liên quan:
+Related flags:
 
 ~~~text
 -XX:InitiatingHeapOccupancyPercent=<percent>
 -XX:+/-G1UseAdaptiveIHOP
 ~~~
 
-Trong các cấu hình hiện đại, adaptive IHOP được bật mặc định trên HotSpot; JVM dùng thông tin từ các chu kỳ trước để điều chỉnh ngưỡng. `InitiatingHeapOccupancyPercent` là giá trị ban đầu/đầu vào cho cơ chế này, vì vậy không nên giả định đặt một phần trăm cố định luôn kiểm soát trực tiếp thời điểm bắt đầu sau khi adaptive policy đã học được dữ liệu.
+In modern configurations, adaptive IHOP is enabled by default in HotSpot; the JVM uses information from prior cycles to adjust the threshold. `InitiatingHeapOccupancyPercent` serves as the initial/starting value for this mechanism, so do not assume setting a fixed percentage always directly controls start time once the adaptive policy has learned data.
 
-Chỉ tuning IHOP khi GC log cho thấy marking thường bắt đầu quá muộn hoặc quá sớm so với allocation rate và khả năng thu hồi.
+Tune IHOP only when GC logs show marking consistently starting too late or too early relative to allocation rate and reclaimability.
 
-## 6. Remembered set và card table
+## 6. Remembered set and card table
 
-Vì mỗi pause chỉ thu gom một tập region, G1 cần tìm các reference từ region bên ngoài trỏ vào object trong CSet mà không phải quét toàn bộ heap.
+Because each pause collects only a subset of regions, G1 must locate references from external regions pointing to objects inside the CSet without scanning the entire heap.
 
-Mỗi region có remembered set (RSet) lưu thông tin về các reference từ vùng khác trỏ vào region đó. G1 dùng card table và write barrier để theo dõi vùng nhớ có thể chứa reference đã thay đổi; thông tin được xử lý và cập nhật vào remembered set.
+Each region has a remembered set (RSet) storing information about references from other regions pointing into that region. G1 uses a card table and write barriers to track memory regions that may contain modified references; this information is processed and updated into the remembered set.
 
-Ví dụ:
+Example:
 
 ~~~text
-Region A (Old) ---- reference ----> Region B (Young, nằm trong CSet)
+Region A (Old) ---- reference ----> Region B (Young, in CSet)
         |                               |
-        +---- RSet của B ghi nhận ------+
+        +---- B's RSet records ---------+
 ~~~
 
-Khi G1 thu gom Region B, nó có thể dùng RSet để tìm các reference từ bên ngoài cần cập nhật sau khi object được copy. Không cần scan mọi object trong toàn bộ Region A.
+When G1 collects Region B, it can use the RSet to find external references that need updating after objects are copied. It does not need to scan every object across all of Region A.
 
-RSet giúp collection theo region khả thi, nhưng việc quét và cập nhật RSet cũng có chi phí. Một ứng dụng có nhiều reference chéo giữa các region có thể làm tăng chi phí remembered-set processing trong pause.
+RSets make region-based collection feasible, though scanning and updating RSets also carry overhead. An application with heavy cross-region references can increase remembered-set processing cost during pauses.
 
-Write barrier của G1 hỗ trợ cả hai nhu cầu:
+G1's write barriers support both needs:
 
-- Pre-write barrier phục vụ SATB marking bằng cách ghi nhận reference cũ khi cần.
-- Post-write barrier hỗ trợ theo dõi reference chéo region và cập nhật thông tin card/RSet.
+- Pre-write barrier supports SATB marking by recording old references when needed.
+- Post-write barrier supports tracking cross-region references and updating card/RSet metadata.
 
-Không nên cố loại bỏ write barrier bằng cách thay đổi code ứng dụng theo suy đoán. Trước tiên cần đo pause phase và allocation/reference pattern từ GC log.
+Do not try to eliminate write barriers by speculatively changing application code. First measure pause phases and allocation/reference patterns from GC logs.
 
-## 7. Garbage-First: ưu tiên region có khả năng thu hồi
+## 7. Garbage-First: prioritizing reclaimable regions
 
-G1 đánh giá Old region dựa trên lượng object chết có thể thu hồi và chi phí dự đoán để xử lý region đó. Region có nhiều garbage và chi phí thu gom tương đối thấp thường là ứng viên hấp dẫn.
+G1 evaluates Old regions based on the amount of dead objects that can be reclaimed and the predicted cost to process that region. Regions with lots of garbage and relatively low collection cost are typically attractive candidates.
 
-Việc lựa chọn không chỉ dựa trên tỷ lệ rác. G1 còn xét:
+Selection is not based solely on garbage ratio. G1 also considers:
 
-- Số byte dự kiến có thể thu hồi.
-- Số object sống phải copy.
-- Chi phí quét remembered set.
-- Chi phí xử lý và cập nhật reference.
-- Dự đoán thời gian pause còn có thể sử dụng.
-- Mục tiêu thời gian dừng và các giới hạn nội bộ của collector.
+- Expected reclaimable bytes.
+- Number of live objects to copy.
+- Remembered-set scanning cost.
+- Reference processing and updating cost.
+- Predicted remaining pause time available.
+- Pause-time goal and internal collector constraints.
 
-Vì vậy, “Garbage-First” không có nghĩa G1 luôn chọn region có tỷ lệ rác cao nhất một cách độc lập với chi phí. Nó tối ưu tập region theo mô hình dự đoán để thu hồi hiệu quả trong giới hạn pause.
+Thus, "Garbage-First" does not mean G1 always picks the region with the highest garbage ratio independently of cost. It optimizes the set of regions according to a predictive model to reclaim efficiently within the pause budget.
 
-### 7.1. Collection Set và pause budget
+### 7.1. Collection Set and pause budget
 
-Trong một pause, G1 dùng pause-time model để dự đoán có thể xử lý bao nhiêu region. Nếu mục tiêu pause ngắn, CSet có thể nhỏ hơn; nếu mục tiêu cho phép pause dài hơn, G1 có thể chọn nhiều region hơn.
+During a pause, G1 uses a pause-time model to predict how many regions it can process. With a shorter pause target, the CSet may be smaller; when the target permits longer pauses, G1 may select more regions.
 
-Điều này tạo ra sự cân bằng:
+This creates a trade-off:
 
-| Lựa chọn | Tác động thường gặp |
+| Choice | Common impact |
 | --- | --- |
-| CSet nhỏ | Pause ngắn hơn nhưng thu hồi ít region mỗi lần; có thể cần nhiều lần collection hơn |
-| CSet lớn | Thu hồi nhiều hơn trong một pause nhưng thời gian dừng có thể dài hơn |
-| Region có nhiều object sống | Chi phí copy cao, lượng bộ nhớ thu hồi thấp hơn |
-| Region nhiều garbage | Có thể thu hồi nhiều dung lượng, nhưng RSet/copy cost vẫn quan trọng |
+| Small CSet | Shorter pauses but fewer regions reclaimed per pause; may require more collections |
+| Large CSet | Reclaims more in one pause, though pause times may be longer |
+| Regions with many live objects | High copy cost, lower reclaimed memory |
+| Regions with lots of garbage | Can reclaim substantial space, though RSet/copy costs still matter |
 
-## 8. Humongous object
+## 8. Humongous objects
 
-G1 xem một object là **humongous** nếu kích thước của object bằng hoặc lớn hơn một nửa region size. Object như vậy được cấp phát trực tiếp vào một hoặc nhiều humongous region liền kề thay vì đi qua Eden như allocation thông thường.
+G1 treats an object as **humongous** if its size is greater than or equal to half the region size. Such objects are allocated directly into one or more contiguous humongous regions rather than going through Eden like ordinary allocations.
 
-Ví dụ với region size 1 MB, object từ khoảng 512 KB trở lên thuộc nhóm humongous. Object lớn hơn một region có thể chiếm nhiều region liền nhau.
+For example, with a 1 MB region size, objects of roughly 512 KB or larger are considered humongous. Objects larger than one region may occupy multiple contiguous regions.
 
-Humongous allocation có các đặc điểm:
+Humongous allocation characteristics:
 
-- Bắt đầu tại một humongous start region; các region kế tiếp có thể là continuation regions.
-- Cần các region liền kề, nên phân mảnh vùng trống có thể khiến allocation khó khăn dù tổng free space còn đáng kể.
-- Có thể tạo áp lực lên old generation và ảnh hưởng thời điểm marking/collection.
-- Các object humongous không được xử lý giống đường cấp phát Eden thông thường.
+- Starts in a humongous start region; subsequent regions may be continuation regions.
+- Requires contiguous regions, so free-space fragmentation can hinder allocation even when total free space remains substantial.
+- Can put pressure on the old generation and affect marking/collection timing.
+- Humongous objects are not handled via the normal Eden allocation path.
 
-GC log có thể hiển thị số `Humongous regions`. Theo dõi chỉ số này nếu ứng dụng thường xuyên tạo byte array lớn, buffer lớn hoặc object lớn khác.
+GC logs can display the `Humongous regions` count. Monitor this metric if the application frequently allocates large byte arrays, large buffers, or other large objects.
 
-Không nên tăng region size chỉ để làm giảm số object bị xem là humongous mà chưa đo tác động. Region lớn hơn làm thay đổi số region toàn heap, remembered set và độ chi tiết của collection.
+Do not increase region size solely to reduce the number of objects classified as humongous without measuring the impact. Larger regions alter the total region count across the heap, remembered sets, and collection granularity.
 
-## 9. Mục tiêu thời gian dừng với MaxGCPauseMillis
+## 9. Pause-time goal with MaxGCPauseMillis
 
-Flag chính:
+Key flag:
 
 ~~~text
 -XX:MaxGCPauseMillis=<milliseconds>
 ~~~
 
-Giá trị mặc định thường là 200 ms trong HotSpot. Đây là mục tiêu ergonomics: G1 dùng nó để điều chỉnh kích thước young generation và lượng region đưa vào CSet dựa trên dự đoán chi phí.
+The default value is typically 200 ms in HotSpot. This is an ergonomic goal: G1 uses it to adjust young generation sizing and the number of regions placed in the CSet based on cost predictions.
 
-**Đây không phải hard real-time deadline hoặc giới hạn cứng.** Một pause vẫn có thể vượt mục tiêu do live data lớn, remembered set lớn, object copy chậm, allocation pressure, thiếu vùng đích, hệ điều hành hoặc workload thay đổi.
+**This is not a hard real-time deadline or strict limit.** A pause can still exceed the goal due to large live data, large remembered sets, slow object copying, allocation pressure, lack of destination regions, OS scheduling, or workload changes.
 
-### 9.1. Hạ mục tiêu pause
+### 9.1. Lowering the pause target
 
-Ví dụ:
+Example:
 
 ~~~text
 -XX:MaxGCPauseMillis=100
 ~~~
 
-Giá trị thấp hơn yêu cầu G1 hướng tới pause ngắn hơn. Hệ quả có thể là:
+A lower value asks G1 to aim for shorter pauses. Potential consequences include:
 
-- Young generation nhỏ hơn.
-- CSet nhỏ hơn trong một số pause.
-- GC xảy ra thường xuyên hơn.
-- Nhiều chi phí GC/concurrent work hơn và throughput có thể giảm.
-- Nếu allocation rate cao, collector có thể chịu áp lực thu hồi liên tục.
+- Smaller young generation.
+- Smaller CSet in certain pauses.
+- More frequent GC pauses.
+- Higher GC/concurrent work overhead and potentially reduced throughput.
+- Under high allocation rates, the collector may experience continuous reclamation pressure.
 
-Giảm con số không tự động làm ứng dụng nhanh hơn. Hãy đo percentile pause và throughput trước/sau.
+Lowering the number does not automatically make the application faster. Measure pause percentiles and throughput before and after.
 
-### 9.2. Tăng mục tiêu pause
+### 9.2. Raising the pause target
 
-Ví dụ:
+Example:
 
 ~~~text
 -XX:MaxGCPauseMillis=300
 ~~~
 
-Mục tiêu cao hơn cho G1 nhiều khoảng thời gian hơn để xử lý region trong một pause. Điều này có thể giảm số lần collection hoặc tăng lượng Old region được thu hồi mỗi Mixed GC, nhưng pause có thể dài hơn và độ trễ người dùng tăng.
+A higher target gives G1 more time to process regions in a single pause. This can reduce collection frequency or increase the number of Old regions reclaimed per Mixed GC, though pauses may become longer and user-facing latency may increase.
 
-### 9.3. Chọn mục tiêu theo SLO
+### 9.3. Choosing a target based on SLO
 
-Chọn mục tiêu dựa trên latency budget của ứng dụng, không dựa vào giá trị càng thấp càng tốt:
+Choose the target based on the application's latency budget, rather than picking the lowest possible value:
 
-1. Xác định pause percentile đang ảnh hưởng tới request latency.
-2. Phân biệt pause do GC với thời gian chờ khác của ứng dụng.
-3. Đặt một mục tiêu thử nghiệm phù hợp với SLO.
-4. Chạy cùng workload và quan sát pause distribution, throughput, allocation rate và heap occupancy.
-5. Giữ thay đổi chỉ khi kết quả tổng thể tốt hơn.
+1. Identify the pause percentile affecting request latency.
+2. Distinguish GC pauses from other application wait times.
+3. Set a trial target aligned with the SLO.
+4. Run the same workload and observe pause distribution, throughput, allocation rate, and heap occupancy.
+5. Keep the change only if overall results improve.
 
-## 10. Evacuation failure và Full GC
+## 10. Evacuation failure and Full GC
 
-G1 cần đủ region trống làm nơi copy object sống ra khỏi CSet. Nếu không có đủ vùng đích, evacuation có thể thất bại hoặc xuất hiện tình trạng `to-space exhausted`.
+G1 needs enough free regions as destinations for copying live objects out of the CSet. If insufficient destination regions are available, evacuation can fail or result in `to-space exhausted`.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Heap quá nhỏ so với live set.
-- Allocation rate cao khiến free region bị tiêu thụ nhanh.
-- Object sống nhiều nên lượng cần copy lớn.
-- Humongous allocation chiếm vùng trống liền kề.
-- Concurrent marking bắt đầu quá muộn hoặc mixed collection chưa thu hồi đủ Old region.
+- Heap too small relative to the live set.
+- High allocation rate consuming free regions quickly.
+- Many live objects causing high copy volume.
+- Humongous allocations consuming contiguous free regions.
+- Concurrent marking starting too late or mixed collections not reclaiming enough Old regions.
 
-Khi evacuation không thể hoàn tất như dự kiến, G1 có thể cần một Full GC. Full GC là stop-the-world và thường rất tốn kém; G1 thực hiện compaction toàn heap như đường phục hồi.
+When evacuation cannot complete as planned, G1 may require a Full GC. Full GC is stop-the-world and typically very expensive; G1 performs whole-heap compaction as a recovery fallback.
 
-Không xem Full GC là một cách thu gom bình thường. Nếu log cho thấy Full GC hoặc to-space exhaustion, cần điều tra heap sizing, live set, allocation rate, humongous allocation và tiến độ marking.
+Do not treat Full GC as normal collection behavior. If logs show Full GC or to-space exhaustion, investigate heap sizing, live set, allocation rate, humongous allocations, and marking progress.
 
 ### 10.1. G1ReservePercent
 
-`-XX:G1ReservePercent` dành một phần heap làm vùng dự trữ để giảm nguy cơ thiếu to-space trong evacuation.
+`-XX:G1ReservePercent` reserves a portion of the heap to reduce the risk of running out of to-space during evacuation.
 
 ~~~text
 -XX:G1ReservePercent=<percent>
 ~~~
 
-Tăng reserve có thể giảm rủi ro evacuation failure trong một số workload nhưng cũng giảm phần heap còn lại cho ứng dụng. Không tăng tùy tiện nếu chưa có bằng chứng từ log; trước tiên xác định vì sao G1 thiếu region đích.
+Increasing the reserve can reduce evacuation failure risk in certain workloads, while also reducing the usable heap left for the application. Do not raise it arbitrarily without evidence in the logs; first determine why G1 is running short of destination regions.
 
-## 11. Các flag G1 thường dùng hiện nay
+## 11. Commonly used G1 flags today
 
-| Flag | Mục đích | Ghi chú |
+| Flag | Purpose | Notes |
 | --- | --- | --- |
-| `-XX:+UseG1GC` | Chọn G1 rõ ràng | Hữu ích để tái lập cấu hình; G1 là collector mặc định trong server configurations từ JDK 9 |
-| `-Xms<size>` | Heap initial/minimum | Có thể đặt cùng `-Xmx` nếu cần heap size ổn định |
-| `-Xmx<size>` | Heap maximum | Phải đủ cho live set và allocation pressure |
-| `-XX:MaxGCPauseMillis=<ms>` | Pause-time goal | Mục tiêu mềm, không phải hard bound |
-| `-XX:G1HeapRegionSize=<size>` | Chọn region size | Mặc định ergonomics; chỉ chỉnh khi có số liệu |
-| `-XX:G1ReservePercent=<percent>` | Reserve cho evacuation | Tăng reserve làm giảm heap hữu dụng |
-| `-XX:InitiatingHeapOccupancyPercent=<percent>` | Ngưỡng ban đầu cho concurrent marking | Adaptive IHOP có thể điều chỉnh sau các chu kỳ |
-| `-XX:+/-G1UseAdaptiveIHOP` | Bật/tắt adaptive IHOP | Thường nên giữ mặc định trừ khi có dữ liệu tuning |
+| `-XX:+UseG1GC` | Explicitly selects G1 | Useful for reproducible configurations; G1 is the default collector in server configurations since JDK 9 |
+| `-Xms<size>` | Initial/minimum heap | Can be set equal to `-Xmx` if a stable heap size is desired |
+| `-Xmx<size>` | Maximum heap | Must be sufficient for live set and allocation pressure |
+| `-XX:MaxGCPauseMillis=<ms>` | Pause-time goal | Soft goal, not a hard bound |
+| `-XX:G1HeapRegionSize=<size>` | Selects region size | Ergonomic default; change only with metrics |
+| `-XX:G1ReservePercent=<percent>` | Reserve for evacuation | Increasing reserve reduces usable heap |
+| `-XX:InitiatingHeapOccupancyPercent=<percent>` | Initial threshold for concurrent marking | Adaptive IHOP may adjust it after cycles |
+| `-XX:+/-G1UseAdaptiveIHOP` | Enables/disables adaptive IHOP | Usually kept at default unless tuning data indicates otherwise |
 
-Không nên chỉnh đồng thời nhiều flag. Thay một yếu tố, chạy cùng workload và so sánh GC log để biết tác động thực.
+Do not change multiple flags simultaneously. Change one factor, run the same workload, and compare GC logs to observe the real effect.
 
-### 11.1. Tránh cố định young generation một cách tùy tiện
+### 11.1. Avoid arbitrarily fixing the young generation size
 
-G1 cần tự điều chỉnh kích thước young generation để đáp ứng pause-time goal. Ép một kích thước cố định bằng các thiết lập như `-Xmn` hoặc `-XX:NewRatio` có thể hạn chế khả năng điều chỉnh của G1 và làm mục tiêu pause khó đạt hơn.
+G1 needs to dynamically resize the young generation to meet the pause-time goal. Forcing a fixed size with settings such as `-Xmn` or `-XX:NewRatio` can restrict G1's ability to adapt and make the pause goal harder to achieve.
 
-Chỉ cố định generation size khi có lý do đo đạc rõ ràng và hiểu tác động tới ergonomics của collector.
+Only fix generation sizes when there is a clear measured reason and you understand the impact on collector ergonomics.
 
-## 12. Đọc Unified GC log
+## 12. Reading Unified GC logs
 
-JDK 9 đưa vào Unified Logging. Để quan sát G1, có thể bắt đầu với:
+JDK 9 introduced Unified Logging. To observe G1, you can start with:
 
 ~~~text
 -Xlog:gc*:stdout:uptime,level,tags
 ~~~
 
-Muốn xem chi tiết heap region và các phase:
+To view detailed heap region and phase information:
 
 ~~~text
 -Xlog:gc*=info,gc+heap=debug,gc+phases=debug:stdout:uptime,level,tags
 ~~~
 
-Hoặc ghi vào file có rotation:
+Or write to rotating log files:
 
 ~~~text
 -Xlog:gc*=info,gc+heap=debug,gc+phases=debug:file=logs/gc-%p.log:uptime,level,tags:filecount=5,filesize=10M
 ~~~
 
-Các dấu hiệu nên tìm:
+Signals to look for:
 
-| Dòng log/phase | Câu hỏi cần trả lời |
+| Log line/phase | Question to answer |
 | --- | --- |
-| `Pause Young` | Tần suất và thời gian Young GC ra sao? |
-| `Pause Young (Mixed)` | G1 đang thu hồi Old region qua mixed collection? |
-| `Concurrent Mark` | Marking bắt đầu/kết thúc khi nào và kéo dài bao lâu? |
-| `Eden regions` | Eden thay đổi thế nào sau pause? |
-| `Survivor regions` | Có bao nhiêu region chứa object sống sót? |
-| `Old regions` | Old region tăng hay giảm sau collection? |
-| `Humongous regions` | Có áp lực từ object lớn không? |
-| `To-space exhausted` | Có thiếu region đích khi evacuation không? |
-| `Pause Full` | G1 đã phải dùng Full GC? Vì sao? |
+| `Pause Young` | What are the frequency and duration of Young GCs? |
+| `Pause Young (Mixed)` | Is G1 reclaiming Old regions via mixed collections? |
+| `Concurrent Mark` | When does marking start/finish and how long does it take? |
+| `Eden regions` | How does Eden change after pauses? |
+| `Survivor regions` | How many regions hold surviving objects? |
+| `Old regions` | Do Old regions increase or decrease after collections? |
+| `Humongous regions` | Is there pressure from large objects? |
+| `To-space exhausted` | Are destination regions lacking during evacuation? |
+| `Pause Full` | Did G1 have to fall back to a Full GC? Why? |
 
-Không đọc một dòng đơn lẻ rồi kết luận. Ghép pause duration, heap before/after, region count, marking cycle và allocation rate để hiểu nguyên nhân.
+Do not read a single line and jump to conclusions. Combine pause duration, before/after heap sizes, region counts, marking cycles, and allocation rates to understand root causes.
 
-## 13. Quan sát JVM bằng jcmd
+## 13. Inspecting the JVM with jcmd
 
-`jcmd` cho phép truy vấn process đang chạy:
+`jcmd` allows querying a running process:
 
 ~~~text
 jcmd -l
@@ -368,17 +368,17 @@ jcmd <pid> GC.heap_info
 jcmd <pid> VM.command_line
 ~~~
 
-- `VM.flags` cho biết các JVM flag đang có hiệu lực.
-- `GC.heap_info` hiển thị thông tin heap hiện tại theo collector.
-- `VM.command_line` giúp kiểm tra tùy chọn khởi chạy.
+- `VM.flags` shows the JVM flags currently in effect.
+- `GC.heap_info` displays current heap details according to the collector.
+- `VM.command_line` helps verify launch options.
 
-Chạy lệnh bằng user có quyền phù hợp và trên đúng host/container namespace. Các diagnostic command có chi phí khác nhau; tránh chạy các thao tác có thể gây dừng dài trên production khi chưa đánh giá.
+Run commands as a user with appropriate permissions and in the right host/container namespace. Diagnostic commands carry varying overhead; avoid running operations that could cause long pauses in production without prior evaluation.
 
-## 14. Ví dụ hoàn chỉnh chạy trên Java 9+
+## 14. Complete runnable example on Java 9+
 
-Chương trình sau tạo nhiều batch byte array ngắn hạn, giữ lại một số array sống lâu và tính checksum để xác nhận dữ liệu đã được sử dụng. Chạy với heap nhỏ để quan sát G1 young evacuation và thống kê region. Kích thước 1 MB trong ví dụ có thể được xem là humongous khi region size 1 MB, vì ngưỡng humongous là một nửa region.
+The following program allocates many short-lived batches of byte arrays, retains a few long-lived arrays, and computes a checksum to confirm the data is used. Run with a small heap to observe G1 young evacuations and region statistics. The 1 MB size in the example may be treated as humongous when the region size is 1 MB, since the humongous threshold is half a region.
 
-**Tệp:** `G1RegionPressureDemo.java`
+**File:** `G1RegionPressureDemo.java`
 
 ~~~java
 import java.util.ArrayList;
@@ -414,26 +414,26 @@ public class G1RegionPressureDemo {
 }
 ~~~
 
-Biên dịch với Java 9 API:
+Compile targeting Java 9 API:
 
 ~~~text
 javac --release 9 G1RegionPressureDemo.java
 ~~~
 
-Chạy với G1 và log chi tiết:
+Run with G1 and detailed logging:
 
 ~~~text
 java -Xms32m -Xmx32m -XX:+UseG1GC -XX:MaxGCPauseMillis=100 -Xlog:gc*=info,gc+heap=debug,gc+phases=debug:stdout:uptime,level,tags G1RegionPressureDemo
 ~~~
 
-Output ứng dụng:
+Application output:
 
 ~~~text
 retained arrays: 4
 checksum: 19712
 ~~~
 
-GC log sẽ có thêm các dòng thay đổi theo runtime, ví dụ:
+GC logs will include additional runtime-dependent lines, for example:
 
 ~~~text
 [info][gc] Using G1
@@ -444,77 +444,77 @@ GC log sẽ có thêm các dòng thay đổi theo runtime, ví dụ:
 [info][gc,heap] GC(0) Humongous regions: ...
 ~~~
 
-Trong lần chạy kiểm thử trên OpenJDK 24.0.2 với heap 32 MB, G1 region size được ergonomics chọn là 1 MB; log thể hiện Young evacuation pause và số Eden, Survivor, Old, Humongous region. Số pause và số region cụ thể phụ thuộc JDK build, máy và workload; không xem chúng là stdout cố định của ứng dụng.
+In a test run on OpenJDK 24.0.2 with a 32 MB heap, ergonomics selected a 1 MB G1 region size; the log showed Young evacuation pauses and counts of Eden, Survivor, Old, and Humongous regions. Exact pause counts and region counts depend on the JDK build, machine, and workload; do not treat them as fixed application stdout.
 
-## 15. Quy trình tuning G1 có kiểm soát
+## 15. Controlled G1 tuning workflow
 
-1. Đo baseline với workload đại diện: throughput, request latency, allocation rate và pause percentiles.
-2. Bật `-Xlog:gc*` và thu thập đủ một chu kỳ tải thực tế.
-3. Xác định vấn đề thuộc young allocation, old occupancy, marking, remembered set, humongous allocation hay evacuation.
-4. Kiểm tra live set và heap headroom trước khi tăng `-Xmx`.
-5. Nếu vấn đề là pause duration, thử điều chỉnh `MaxGCPauseMillis` từng bước và đo trade-off.
-6. Nếu marking bắt đầu quá muộn, kiểm tra adaptive IHOP và allocation rate trước khi chỉnh ngưỡng.
-7. Nếu có humongous pressure, xem lại kích thước object và cách quản lý buffer; chỉ đổi region size sau khi đo.
-8. Nếu evacuation failure, kiểm tra free regions, reserve, live set và tốc độ cấp phát.
-9. Chỉ thay một nhóm flag mỗi lần, ghi lại cấu hình và so sánh cùng workload.
-10. Tắt log debug/trace khi không còn cần chẩn đoán.
+1. Measure a baseline with a representative workload: throughput, request latency, allocation rate, and pause percentiles.
+2. Enable `-Xlog:gc*` and capture a full realistic load cycle.
+3. Identify whether the issue lies in young allocation, old occupancy, marking, remembered sets, humongous allocation, or evacuation.
+4. Check live set and heap headroom before increasing `-Xmx`.
+5. If pause duration is the issue, adjust `MaxGCPauseMillis` incrementally and measure trade-offs.
+6. If marking starts too late, examine adaptive IHOP and allocation rate before changing thresholds.
+7. If humongous pressure exists, review object sizes and buffer management; change region size only after measuring.
+8. If evacuation failure occurs, check free regions, reserve, live set, and allocation rate.
+9. Change only one group of flags at a time, record the configuration, and compare on the same workload.
+10. Disable debug/trace logging once diagnostics are no longer needed.
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | Resolution |
 | --- | --- | --- |
-| Nghĩ G1 có Eden/Survivor/Old là các vùng vật lý cố định | G1 dùng region có vai trò thay đổi | Theo dõi loại region trong GC log |
-| Nghĩ mọi Young GC thu gom Old region | Young GC tập trung vào young regions | Mixed GC mới bổ sung các Old region được chọn |
-| Nghĩ Mixed GC thu gom toàn bộ Old heap trong một pause | G1 chọn tập con để giữ pause budget | Theo dõi chuỗi mixed collections |
-| Nghĩ Garbage-First chỉ chọn tỷ lệ rác cao nhất | G1 còn xét cost và pause prediction | Đọc CSet/phase timing và reclaimable bytes |
-| Coi `MaxGCPauseMillis` là hard deadline | Đây chỉ là mục tiêu ergonomics | Đánh giá percentile thực tế; pause có thể vượt mục tiêu |
-| Giảm pause target càng thấp càng tốt | Có thể tăng tần suất GC và giảm throughput | Chọn theo SLO và đo cả latency lẫn throughput |
-| Bỏ qua humongous regions | Object lớn có thể cần vùng liền kề và gây áp lực | Kiểm tra kích thước buffer/object và region size |
-| Tăng `G1ReservePercent` quá cao | Làm giảm heap hữu dụng cho ứng dụng | Chỉ chỉnh khi log cho thấy thiếu to-space |
-| Chỉnh IHOP cố định khi adaptive IHOP đang hoạt động | Ngưỡng có thể được adaptive policy điều chỉnh | Xem trạng thái adaptive và marking cycle trước |
-| Ép young generation size | Giảm khả năng tự điều chỉnh của G1 | Để G1 ergonomics quản lý trừ khi có số liệu đặc biệt |
-| Bỏ qua `to-space exhausted` | Có thể dẫn tới evacuation failure và Full GC | Điều tra live set, free regions và allocation rate |
-| Kết luận từ một lần GC | Workload và GC timing thay đổi theo thời gian | Thu log đủ lâu và đối chiếu cùng workload |
+| Thinking G1 has physically fixed Eden/Survivor/Old areas | G1 uses regions with dynamic roles | Track region types in GC logs |
+| Thinking every Young GC collects Old regions | Young GC focuses on young regions | Mixed GC adds selected Old regions |
+| Thinking Mixed GC collects the entire Old heap in one pause | G1 picks a subset to stay within the pause budget | Monitor the sequence of mixed collections |
+| Thinking Garbage-First simply picks the highest garbage ratio | G1 also weighs cost and pause prediction | Read CSet/phase timings and reclaimable bytes |
+| Treating `MaxGCPauseMillis` as a hard deadline | It is only an ergonomic goal | Evaluate actual percentiles; pauses can exceed the goal |
+| Lowering the pause target as much as possible | Can increase GC frequency and lower throughput | Choose per SLO and measure both latency and throughput |
+| Ignoring humongous regions | Large objects may require contiguous regions and cause pressure | Inspect buffer/object sizes and region size |
+| Setting `G1ReservePercent` too high | Reduces usable heap for the application | Adjust only when logs indicate to-space exhaustion |
+| Setting a fixed IHOP while adaptive IHOP is active | Threshold may be overridden by the adaptive policy | Inspect adaptive state and marking cycles first |
+| Forcing a fixed young generation size | Restricts G1's ability to self-adjust | Let G1 ergonomics manage unless special metrics justify it |
+| Ignoring `to-space exhausted` | Can lead to evacuation failure and Full GC | Investigate live set, free regions, and allocation rate |
+| Concluding from a single GC event | Workload and GC timing vary over time | Collect logs long enough and compare under the same workload |
 
-## 17. Quy tắc thực hành
+## 17. Practical guidelines
 
-1. Để G1 tự chọn region size trong đa số trường hợp.
-2. Hiểu region có vai trò động; không coi generation là vùng cố định.
-3. Phân biệt Young GC, Mixed GC và concurrent marking.
-4. Nhớ Mixed GC chỉ thu gom tập Old region được chọn trong từng pause.
-5. Đọc remembered-set và evacuation phase khi pause cao.
-6. Theo dõi humongous regions nếu ứng dụng tạo object lớn.
-7. Xem `MaxGCPauseMillis` là mục tiêu mềm, không phải cam kết thời gian thực.
-8. Đo cả pause percentile và throughput khi thay đổi pause target.
-9. Giữ adaptive IHOP và các ergonomic defaults trừ khi log chỉ ra vấn đề cụ thể.
-10. Tránh cố định young generation bằng flag không cần thiết.
-11. Dùng Unified Logging để quan sát trước khi tuning.
-12. Điều tra to-space exhaustion/Full GC thay vì chỉ tăng heap theo cảm tính.
-13. Thử từng thay đổi một và giữ lại số liệu baseline.
+1. Let G1 choose the region size in most cases.
+2. Remember regions have dynamic roles; do not treat generations as fixed areas.
+3. Distinguish Young GC, Mixed GC, and concurrent marking.
+4. Remember Mixed GC only collects a chosen subset of Old regions per pause.
+5. Inspect remembered-set and evacuation phases when pauses are high.
+6. Monitor humongous regions if the application allocates large objects.
+7. Treat `MaxGCPauseMillis` as a soft goal, not a real-time guarantee.
+8. Measure both pause percentiles and throughput when changing the pause target.
+9. Keep adaptive IHOP and ergonomic defaults unless logs point to a specific issue.
+10. Avoid fixing the young generation with unnecessary flags.
+11. Use Unified Logging to observe before tuning.
+12. Investigate to-space exhaustion/Full GC instead of blindly increasing heap size.
+13. Test one change at a time and preserve baseline metrics.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-- G1 chia heap thành gì? Các region có kích thước bằng nhau.
-- Region có cố định là Eden/Survivor/Old không? Không; vai trò có thể thay đổi.
-- Young GC xử lý nhóm nào? Eden và Survivor region trong young generation.
-- Mixed GC thêm nhóm nào vào CSet? Một tập Old region được chọn cùng young regions.
-- G1 chọn Old region theo tiêu chí nào? Khả năng thu hồi so với chi phí dự đoán và pause budget.
-- Concurrent marking dùng để làm gì? Xác định object sống trong heap/Old regions để chuẩn bị thu hồi.
-- SATB là gì? Snapshot-at-the-Beginning, giúp marking bảo toàn liveness tại thời điểm snapshot.
-- Remembered set có vai trò gì? Theo dõi reference từ region khác trỏ vào một region.
-- Humongous object có ngưỡng thế nào? Kích thước bằng hoặc lớn hơn một nửa region size.
-- `MaxGCPauseMillis` có phải hard limit không? Không, đó là mục tiêu tối ưu mềm.
-- Hạ pause target có thể gây trade-off gì? GC thường xuyên hơn và throughput thấp hơn.
-- Evacuation failure thường liên quan điều gì? Không đủ region đích để copy object sống.
-- `G1ReservePercent` làm gì? Dành heap reserve để giảm nguy cơ thiếu to-space.
-- Vì sao cần `-Xlog:gc*`? Quan sát pause, region, marking, humongous và evacuation.
-- `jcmd <pid> GC.heap_info` dùng làm gì? Xem thông tin heap của JVM đang chạy.
+- What does G1 divide the heap into? Equal-sized regions.
+- Are regions permanently fixed as Eden/Survivor/Old? No; roles can change.
+- Which regions does Young GC handle? Eden and Survivor regions in the young generation.
+- Which regions does Mixed GC add to the CSet? A selected set of Old regions alongside young regions.
+- How does G1 select Old regions? Reclaimable potential relative to predicted cost and pause budget.
+- What is concurrent marking used for? Identifying live objects in the heap/Old regions in preparation for reclamation.
+- What is SATB? Snapshot-at-the-Beginning, helping marking preserve liveness as of the snapshot point.
+- What role does the remembered set play? Tracks references from other regions pointing into a region.
+- What is the threshold for a humongous object? Size greater than or equal to half the region size.
+- Is `MaxGCPauseMillis` a hard limit? No, it is a soft optimization goal.
+- What trade-offs can lowering the pause target cause? More frequent GCs and lower throughput.
+- What does evacuation failure usually relate to? Insufficient destination regions to copy live objects.
+- What does `G1ReservePercent` do? Reserves heap space to reduce the risk of running out of to-space.
+- Why use `-Xlog:gc*`? To observe pauses, regions, marking, humongous allocations, and evacuation.
+- What is `jcmd <pid> GC.heap_info` used for? Viewing heap information of a running JVM.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 248: Make G1 the Default Garbage Collector](https://openjdk.org/jeps/248)
 - [G1 Garbage Collector — Java 24 Tuning Guide](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-first-garbage-collector.html)
 - [G1 Garbage Collector Tuning — Java 24 Tuning Guide](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-first-garbage-collector-tuning.html)
 - [java command — Unified Logging](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html)
 
-Điểm cốt lõi: **G1 chia heap thành region, thu gom theo collection set và ưu tiên Old region có khả năng thu hồi tốt trong pause budget.** `MaxGCPauseMillis` giúp G1 điều chỉnh lượng công việc dự đoán, nhưng không phải cam kết hard real-time; cần đọc GC log và đo workload thực tế để tuning.
+Key takeaway: **G1 divides the heap into regions, collects via collection sets, and prioritizes Old regions with good reclaimability within the pause budget.** `MaxGCPauseMillis` helps G1 adjust predicted work volume, but is not a hard real-time guarantee; read GC logs and measure realistic workloads to tune effectively.

@@ -1,35 +1,35 @@
-# Giới hạn phạm vi trước khi chọn framework cho yêu cầu phức tạp
+# Scoping Requirements Before Choosing a Framework for Complex Demands
 
-**`com.sun.net.httpserver.HttpServer`** của module **`jdk.httpserver`** là một HTTP server nhỏ gọn có sẵn trong JDK. Nó hữu ích khi cần một endpoint kiểm thử, health check, tiện ích nhúng hoặc một dịch vụ HTTP nhỏ với yêu cầu đã biết. Tuy nhiên, **“có thể nhận HTTP request” không có nghĩa “đã có đầy đủ một nền tảng web cho sản phẩm phức tạp”**. Trước khi quyết định dùng JDK server thuần hay chuyển sang framework/server khác, hãy xác định **phạm vi**, **những trách nhiệm phải tự xây** và **tiêu chí có thể kiểm chứng**.
+**`com.sun.net.httpserver.HttpServer`** in the **`jdk.httpserver` module** is a compact HTTP server included in the JDK. It is useful when you need a test endpoint, health check, embedded utility, or a small HTTP service with well-understood requirements. However, **"being able to accept HTTP requests" does not mean "having a complete web platform for complex production systems"**. Before deciding between the plain JDK server and switching to another framework/server, define the **scope**, **responsibilities you must build yourself**, and **verifiable criteria**.
 
-Tài liệu chính thức của Oracle về `jdk.httpserver` xác nhận API/SPI và default implementation được thiết kế cho **HTTP semantics tối giản**, chủ yếu phục vụ **local testing, development và debugging**; thiết kế **không nhằm trở thành full-featured, high-performance HTTP server**. Điều này **không có nghĩa `HttpServer` đã bị legacy/deprecated**: nó vẫn là API công khai, được hỗ trợ trên Java 17+ và JDK 26. Cũng không có nghĩa mọi dự án thật đều bắt buộc dùng Spring, Quarkus hoặc framework khác.
+Oracle's official documentation for `jdk.httpserver` confirms the API/SPI and default implementation are designed for **minimal HTTP semantics**, primarily serving **local testing, development, and debugging**; it is **not intended to be a full-featured, high-performance HTTP server**. That **does not mean `HttpServer` is legacy or deprecated**: it remains a public API supported on Java 17+ and JDK 26. Nor does it mean every real project must use Spring, Quarkus, or another framework.
 
-**Thông điệp của bài học:**
+**Lesson takeaway:**
 
-> Hãy lựa chọn kiến trúc từ **yêu cầu chức năng, bảo mật, vận hành và tải thực tế**. Giữ `HttpServer` khi mục tiêu nhỏ và ràng buộc có thể kiểm soát; chỉ chọn framework khi nó loại bỏ được nhiều chi phí/rủi ro hơn phần phụ thuộc và độ phức tạp mà nó đem vào.
+> Choose architecture from **functional, security, operational, and real-load requirements**. Keep `HttpServer` when goals are small and constraints are controllable; choose a framework only when it eliminates more cost and risk than the dependencies and complexity it introduces.
 
-Bài thuộc nhóm **HTTP server gọn**, tập trung vào việc **giới hạn phạm vi trước khi chọn framework cho yêu cầu phức tạp**, không phải hướng dẫn sử dụng một framework cụ thể. Mọi API Java được giới thiệu đều còn áp dụng hiện nay. Hai demo Java 17+ độc lập cuối bài đã **biên dịch bằng `javac --release 17` và chạy trên JDK 24**: một bộ phân loại nhu cầu minh bạch (4/4 tình huống PASS) và một HTTP server loopback với 10 kiểm tra HTTP thực tế PASS.
+This lesson belongs to the **Lightweight HTTP Server** group, focusing on **scoping before choosing a framework for complex requirements**, not a tutorial for a specific framework. All Java APIs presented remain applicable today. Two standalone Java 17+ demos at the end **compiled with `javac --release 17` and ran on JDK 24**: a transparent needs classifier (4/4 cases PASS) and a loopback HTTP server with 10 real HTTP checks PASS.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu đúng những gì `HttpServer`, `HttpHandler`, `HttpExchange`, `HttpContext`, `Filter`, `Authenticator` và `HttpsServer` cung cấp.
-2. Phân biệt **khả năng có sẵn**, **khả năng tự triển khai với công sức hữu hạn** và **nhu cầu nên đánh giá một server/framework khác**.
-3. Nhận diện giới hạn của routing kiểu **literal longest-prefix**, method dispatch, path parameters, request parsing, body validation và response serialization.
-4. Đánh giá yêu cầu bảo mật: TLS, authentication, authorization, token/certificate lifecycle, CORS, CSRF, rate limits, request size và path normalization.
-5. Xây một bảng tiêu chí quyết định dựa trên **SLO, lưu lượng, số lượng endpoints, dữ liệu, phụ thuộc, giao thức và năng lực vận hành**.
-6. Biết khi nào **reverse proxy/API gateway** là một phần lời giải, và khi nào nó không thay thế vấn đề ở tầng business logic.
-7. Tránh giả định rằng cứ có `HttpServer` là có HTTP/2/WebSocket/REST validation/observability tích hợp.
-8. Tránh ngược lại: dùng framework lớn chỉ để có một localhost health endpoint.
-9. Giữ mã nghiệp vụ độc lập khỏi HTTP adapter để có thể đổi transport/framework sau này.
-10. Viết phép thử “scope gate” rõ ràng, đánh giá use case mà không dùng một con số magic như “hơn 10 routes = Spring”.
-11. Chạy demo HTTP có kiểm tra URI literal prefix, UTF-8 byte lengths, method 405, giới hạn request body 413 và resource cleanup.
-12. Tạo một quyết định kỹ thuật có **giả định, phương án thay thế, bằng chứng đo, điều kiện dừng và kế hoạch migration**.
+1. Accurately state what `HttpServer`, `HttpHandler`, `HttpExchange`, `HttpContext`, `Filter`, `Authenticator`, and `HttpsServer` provide.
+2. Distinguish **built-in capabilities**, **capabilities implementable with bounded effort**, and **needs that warrant evaluating another server/framework**.
+3. Identify the limits of **longest literal prefix** routing, method dispatch, path parameters, request parsing, body validation, and response serialization.
+4. Evaluate security requirements: TLS, authentication, authorization, token/certificate lifecycles, CORS, CSRF, rate limits, request sizes, and path normalization.
+5. Build a decision criteria table based on **SLOs, traffic, endpoint count, data sensitivity, dependencies, protocols, and operational capability**.
+6. Know when a **reverse proxy/API gateway** is part of the solution, and when it does not solve business-layer concerns.
+7. Avoid assuming that using `HttpServer` automatically includes HTTP/2, WebSockets, REST validation, or observability.
+8. Avoid the opposite mistake: pulling in a heavy framework just for a localhost health endpoint.
+9. Keep business logic decoupled from HTTP adapters so transports/frameworks can be swapped later.
+10. Write an explicit "scope gate" check evaluating use cases without relying on magic thresholds like "over 10 routes = Spring".
+11. Run an HTTP demo verifying URI literal prefixes, UTF-8 byte lengths, 405 methods, 413 request body limits, and resource cleanup.
+12. Produce an engineering decision containing **assumptions, alternatives, measured evidence, exit criteria, and a migration plan**.
 
-## 2. HttpServer thực sự cung cấp gì?
+## 2. What Does HttpServer Actually Provide?
 
-`HttpServer` nằm trong package `com.sun.net.httpserver` được module `jdk.httpserver` **export công khai**. Tên package `com.sun` ở đây không làm API trở thành internal unsupported package kiểu `sun.*`. Một chương trình Java 17+ có thể:
+`HttpServer` lives in package `com.sun.net.httpserver`, **publicly exported** by module `jdk.httpserver`. The `com.sun` prefix here does not make it an unsupported internal package like `sun.*`. A Java 17+ program can do:
 
 ```java
 HttpServer server = HttpServer.create(
@@ -48,141 +48,141 @@ server.createContext("/health", exchange -> {
 server.start();
 ```
 
-**Đây chỉ là mảnh code** minh họa API. Một ứng dụng hoàn chỉnh phải xử lý checked exceptions, quản lý `server.stop`, quản lý executor khi có, áp deadline và hạn chế request input. Các demo chạy độc lập được trình bày sau.
+**This is only a code snippet** illustrating the API. A complete application must handle checked exceptions, manage `server.stop`, manage any executor, enforce deadlines, and bound request input. Complete standalone demos appear below.
 
-### 2.1. Những khả năng cốt lõi
+### 2.1. Core Capabilities
 
-| Nhóm | JDK server cung cấp | Cần hiểu thêm |
+| Area | Provided by JDK Server | What Else to Understand |
 | --- | --- | --- |
-| Socket HTTP | `HttpServer.create/bind/start/stop`. | Chọn bind address, port, backlog, shutdown policy. |
-| Routing | `createContext(path, HttpHandler)`. | Literal prefix dài nhất, case-sensitive; không phải REST router. |
-| Handler | `HttpHandler.handle(HttpExchange)`. | Ứng dụng phải xử lý method, validation, errors và response. |
-| Request | `getRequestMethod`, `getRequestURI`, `getRequestHeaders`, `getRequestBody`. | Streams có thể lớn; path/raw encoding do ứng dụng kiểm tra. |
-| Response | `getResponseHeaders`, `sendResponseHeaders`, `getResponseBody`. | Fixed-length, chunked/no-body và đóng exchange đúng. |
-| Interception | `Filter`/`Filter.Chain`. | Không tự động có distributed tracing hay security filters hoàn chỉnh. |
-| Authentication hook | `HttpContext.setAuthenticator`, `BasicAuthenticator`. | Không tương đương OIDC/OAuth2/RBAC/multi-tenant policy. |
-| Concurrency | `setExecutor(Executor)`. | Thread pools, queue capacity, saturation và shutdown vẫn phải quản lý. |
-| HTTPS | `HttpsServer` + `HttpsConfigurator`/`SSLContext`. | TLS policy, certificate lifecycle và reverse proxy là trách nhiệm triển khai. |
-| Provider SPI | `HttpServerProvider`. | Provider mặc định là server đơn giản, không framework đầy đủ. |
+| HTTP socket | `HttpServer.create/bind/start/stop`. | Choose bind address, port, backlog, shutdown policy. |
+| Routing | `createContext(path, HttpHandler)`. | Longest literal prefix, case-sensitive; not a REST router. |
+| Handler | `HttpHandler.handle(HttpExchange)`. | App must handle methods, validation, errors, and responses. |
+| Request | `getRequestMethod`, `getRequestURI`, `getRequestHeaders`, `getRequestBody`. | Streams may be huge; app validates raw/encoded paths. |
+| Response | `getResponseHeaders`, `sendResponseHeaders`, `getResponseBody`. | Fixed-length, chunked/no-body, and closing exchange properly. |
+| Interception | `Filter`/`Filter.Chain`. | Does not automatically supply distributed tracing or full security filters. |
+| Authentication hook | `HttpContext.setAuthenticator`, `BasicAuthenticator`. | Not equivalent to OIDC/OAuth2/RBAC/multi-tenant policies. |
+| Concurrency | `setExecutor(Executor)`. | Thread pools, queue capacity, saturation, and shutdown still require management. |
+| HTTPS | `HttpsServer` + `HttpsConfigurator`/`SSLContext`. | TLS policy, cert lifecycle, and reverse proxies remain deployment duties. |
+| Provider SPI | `HttpServerProvider`. | Default provider is a simple server, not a full framework. |
 
-### 2.2. Những thứ không nên kỳ vọng “tự có”
+### 2.2. Things You Should Not Expect "Out of the Box"
 
-Không có lý do để tự cho rằng `HttpServer` sẽ cung cấp sẵn:
+There is no basis for assuming `HttpServer` provides:
 
-- Router khai báo `GET /users/{id}` với type conversion và route constraints.
-- Annotation-driven controllers, dependency injection, middleware ecosystem lớn.
-- JSON serialization/deserialization, schema validation, OpenAPI contract generation.
-- Request/response DTO binding và xử lý lỗi có cấu trúc nhất quán.
-- Session/cookie/CSRF/OIDC/RBAC policies dành cho ứng dụng người dùng.
-- HTTP/2 hoặc WebSocket endpoint API trong **default minimal server**.
-- Streaming multipart uploads, resumable transfers hoặc file storage pipeline bảo mật.
-- Structured logs/metrics/traces, dashboard readiness/liveness, graceful lifecycle của một production stack.
-- API versioning, pagination, idempotency policies, retries/circuit breakers và distributed transactions.
-- Giới hạn tải, chống DDoS, abuse detection, WAF, certificate rotation và observability tự động.
+- Declarative routers like `GET /users/{id}` with type conversion and route constraints.
+- Annotation-driven controllers, dependency injection, or a broad middleware ecosystem.
+- JSON serialization/deserialization, schema validation, or OpenAPI contract generation.
+- Request/response DTO binding and consistent structured error handling.
+- Session/cookie/CSRF/OIDC/RBAC policies for end-user applications.
+- HTTP/2 or WebSocket endpoint APIs in the **default minimal server**.
+- Streaming multipart uploads, resumable transfers, or secure file-storage pipelines.
+- Structured logs/metrics/traces, readiness/liveness dashboards, or production stack lifecycle management.
+- API versioning, pagination, idempotency policies, retries/circuit breakers, or distributed transactions.
+- Load shedding, DDoS mitigation, abuse detection, WAF, certificate rotation, or automated observability.
 
-**Không có sẵn ≠ không thể làm được.** Ứng dụng có thể bổ sung library, filter, gateway và custom code. Vấn đề cần quyết định là **chi phí phát triển, kiểm thử và vận hành phần bổ sung đó có còn hợp lý không?**
+**Not built-in ≠ impossible.** An application can add libraries, filters, gateways, and custom code. The real decision is whether **the cost of building, testing, and operating those additions remains justified**.
 
-## 3. Phân loại yêu cầu theo ba tầng
+## 3. Classifying Requirements into Three Tiers
 
-Trước khi so sánh framework, xếp yêu cầu vào ba tầng:
+Before comparing frameworks, classify requirements into three tiers:
 
-| Tầng | Mô tả | Ví dụ | Quyết định thường hợp lý |
+| Tier | Description | Examples | Typically Reasonable Decision |
 | --- | --- | --- | --- |
-| **A — đơn giản/cố định** | Ít endpoint, internal/loopback, không có sensitive workflows, xử lý ngắn. | `/health`, diagnostic endpoint, webhook test in isolated environment. | `HttpServer` có thể đủ với bảo vệ tối thiểu. |
-| **B — thêm guardrails nhưng còn kiểm soát được** | Có một số clients nội bộ, method/path validation, input quotas, log/metrics cơ bản. | Internal tool ít route sau gateway đáng tin. | Giữ JDK server **nếu** đã chứng minh được auth, limits, operability và ownership. |
-| **C — hệ thống ứng dụng phức tạp** | Nhiều giao thức, user identity/tenant isolation, public SLA, rich API, team lớn hoặc nhiều integrations. | Public CRUD API, realtime WebSocket, multi-tenant service có RBAC và tracing. | **Đánh giá** framework/server/gateway đầy đủ thay vì tự xây toàn bộ. |
+| **A — simple/fixed** | Few endpoints, internal/loopback, no sensitive workflows, short processing. | `/health`, diagnostic endpoint, test webhook in an isolated environment. | `HttpServer` may suffice with minimal guards. |
+| **B — added guardrails, still bounded** | Some internal clients, method/path validation, input quotas, basic logs/metrics. | Few-route internal tool behind a trusted gateway. | Keep JDK server **if** auth, limits, operability, and ownership are proven. |
+| **C — complex application system** | Multiple protocols, user identity/tenant isolation, public SLA, rich API, large team, or many integrations. | Public CRUD API, realtime WebSocket, multi-tenant service with RBAC and tracing. | **Evaluate** a full framework/server/gateway rather than building everything from scratch. |
 
-Đây là **heuristic thiết kế**, không phải tiêu chuẩn của Java hoặc quy tắc bắt buộc. Một ứng dụng rất ít routes nhưng xử lý dữ liệu tài chính/cá nhân nhạy cảm vẫn có thể thuộc tầng C. Một hệ thống có nhiều endpoints rất đơn giản nhưng được generate theo spec có thể vẫn gọn nếu dùng cách tiếp cận phù hợp.
+This is a **design heuristic**, not a Java standard or rigid rule. An application with very few routes handling sensitive financial or personal data can still fall into Tier C. A system with many very simple generated endpoints might remain compact with the right approach.
 
-### 3.1. Câu hỏi gốc cần trả lời trước lựa chọn công nghệ
+### 3.1. Root Questions to Answer Before Picking Technology
 
-Viết một bản scope ngắn:
+Write a brief scope document:
 
-1. Ai là client (localhost CLI, private service, browser, partner, Internet)?
-2. Dữ liệu gì (public test data, PII, token, payment data, file uploads)?
-3. API nào (GET/POST, JSON, streaming, multipart, WebSocket, SSE, HTTP/2)?
-4. Số requests, p95/p99 latency, concurrent connections và payload sizes là bao nhiêu?
-5. Có authN/authZ theo người dùng, role, tenant/resource không?
-6. Mục tiêu uptime, recovery, backup, rolling deploy và audit là gì?
-7. Ai chịu trách nhiệm cập nhật dependencies, certificates và security patches?
-8. Framework có giải quyết một tập lớn yêu cầu đã được xác nhận không, hay chỉ thêm abstraction không cần thiết?
+1. Who are the clients (localhost CLI, private service, browser, partner, Internet)?
+2. What is the data (public test data, PII, tokens, payment data, file uploads)?
+3. What APIs are needed (GET/POST, JSON, streaming, multipart, WebSocket, SSE, HTTP/2)?
+4. What are the request rates, p95/p99 latencies, concurrent connections, and payload sizes?
+5. Is authN/authZ needed per user, role, tenant, or resource?
+6. What are uptime, recovery, backup, rolling deploy, and audit targets?
+7. Who owns dependency updates, certificates, and security patches?
+8. Does a framework solve a large set of confirmed requirements, or merely add needless abstraction?
 
-Nếu chưa trả lời được, đừng bắt đầu bằng “dùng Spring cho chắc” hoặc “JDK thuần luôn nhẹ hơn”. Hãy đo và xác định những yêu cầu **bắt buộc** trước.
+If you cannot answer these yet, do not start with "just use Spring to be safe" or "plain JDK is always lighter." Measure and lock down **mandatory** requirements first.
 
-## 4. Giới hạn định tuyến và HTTP semantics
+## 4. Routing Limits and HTTP Semantics
 
-`HttpServer` chọn `HttpContext` theo **longest literal prefix** của request URI path, **phân biệt chữ hoa/thường** và **không giải mã percent-encoded path** trước bước so match. Nó **không** chọn context dựa trên HTTP method hoặc query string. Ví dụ:
+`HttpServer` picks an `HttpContext` by the **longest literal prefix** of the request URI path, **case-sensitively**, and **without percent-decoding the path** before matching. It does **not** select contexts by HTTP method or query string. For example:
 
-| Context đã đăng ký | HTTP request | Điều xảy ra |
+| Registered Context | HTTP Request | What Happens |
 | --- | --- | --- |
-| `"/api"` | `GET /api2` | Có thể match `"/api"` vì prefix, dù không cùng segment. |
-| `"/api/"` | `GET /api2` | Không match `"/api/"`. |
-| `"/users/"` | `GET /users/42` | Match prefix, nhưng phải tự parse `42`. |
-| `"/users/"` | `POST /users/42` | Vẫn match context; phải tự kiểm tra POST có được phép. |
-| `"/hello"` | `GET /helloworld` | Có thể match `"/hello"`; exact-path check cần nằm trong handler. |
-| `"/HELLO"` | `GET /hello` | Không match vì case-sensitive. |
-| `"/api/"` | `GET /api/items?x=1` | Query không tác động chọn context. |
-| `"/users/"` | `GET /users/%34%32` | Cần định nghĩa policy raw/decoded path, không tự coi suffix là số 42. |
+| `"/api"` | `GET /api2` | Matches `"/api"` by prefix despite differing segment. |
+| `"/api/"` | `GET /api2` | Does not match `"/api/"`. |
+| `"/users/"` | `GET /users/42` | Prefix matches, but you must parse `42` yourself. |
+| `"/users/"` | `POST /users/42` | Still matches context; you must verify whether POST is allowed. |
+| `"/hello"` | `GET /helloworld` | Matches `"/hello"`; exact-path check must live in the handler. |
+| `"/HELLO"` | `GET /hello` | Does not match due to case sensitivity. |
+| `"/api/"` | `GET /api/items?x=1` | Query string does not affect context selection. |
+| `"/users/"` | `GET /users/%34%32` | Needs explicit raw/decoded path policy; do not assume suffix is `42`. |
 
-### 4.1. Khi nào tự router là hợp lý?
+### 4.1. When Is a Hand-Written Router Reasonable?
 
-Nếu chỉ có `GET /health` và `POST /task`, việc viết điều kiện kiểm tra method và path có thể rất ngắn và minh bạch.
+If you only have `GET /health` and `POST /task`, writing method and path checks is brief and transparent.
 
-Nhưng khi xuất hiện:
+However, once you have:
 
-- Hàng chục route có path variables và constraints khác nhau.
-- Nhiều versions `/v1`, `/v2` có compatibility contract.
-- Content negotiation, validation DTO, pagination, error mapping đồng nhất.
-- Annotations, cross-cutting auth/tracing, API documentation.
-- Nhiều nhóm phát triển cùng thêm endpoints.
+- Dozens of routes with varying path variables and constraints.
+- Multiple versions `/v1`, `/v2` with compatibility contracts.
+- Content negotiation, DTO validation, pagination, and uniform error mapping.
+- Annotations, cross-cutting auth/tracing, and API documentation.
+- Multiple teams concurrently adding endpoints.
 
-…thì custom router có thể trở thành framework tự chế. Ngưỡng chuyển đổi không phải một số route cố định: hãy nhìn vào **độ phức tạp thay đổi và lỗi lặp lại**, cùng số giờ test/bảo trì.
+...a custom router quickly turns into a homegrown framework. The tipping point is not a fixed route count: look at **rate of change, recurring bugs**, and time spent testing and maintaining plumbing.
 
-### 4.2. Path và query cần policy thống nhất
+### 4.2. Path and Query Need a Unified Policy
 
-`exchange.getRequestURI().getRawPath()` giữ percent encoding; `getPath()` đã decode. Nếu reverse proxy match raw path còn application match decoded path, có thể xảy ra **route confusion** hoặc path traversal. Những lỗi dễ có:
+`exchange.getRequestURI().getRawPath()` preserves percent-encoding; `getPath()` is decoded. If a reverse proxy matches raw paths while the application matches decoded paths, **route confusion** or path traversal can arise. Common bugs include:
 
-- Decode hai lần.
-- Không thống nhất canonicalization dấu `/`, `..`, encoded separators.
-- Chỉ kiểm tra `startsWith("/admin")` nên nhận nhầm `/administrator`.
-- Dùng query parameter làm routing security flag.
-- Phân quyền theo decoded path khác với path được resource handler sử dụng.
+- Double decoding.
+- Inconsistent canonicalization of `/`, `..`, and encoded separators.
+- Checking only `startsWith("/admin")` and accidentally admitting `/administrator`.
+- Treating a query parameter as a routing security flag.
+- Authorizing against a decoded path different from the path passed to the resource handler.
 
-Một framework cũng cần cấu hình và kiểm thử các điểm này; không có gì “tự an toàn tuyệt đối” chỉ vì có router declarative.
+Even a framework requires configuring and testing these edges; nothing is "automatically 100% secure" just by using a declarative router.
 
-## 5. HTTP request/response lifecycle: trách nhiệm dễ bị đánh giá thấp
+## 5. HTTP Request/Response Lifecycle: Frequently Underestimated Responsibilities
 
-`HttpHandler` nhận một `HttpExchange` đại diện cho **một HTTP request và response**. Handler phải:
+An `HttpHandler` receives an `HttpExchange` representing **one HTTP request and response**. The handler must:
 
-1. Kiểm tra method/path, authentication và authorization.
-2. Kiểm tra headers, content type, size và format của request.
-3. Đọc `getRequestBody()` có giới hạn hoặc stream khi payload lớn.
-4. Xử lý dữ liệu nghiệp vụ qua service riêng.
-5. Đặt response headers trước `sendResponseHeaders`.
-6. Gửi status và response length đúng.
-7. Ghi output, đóng stream và exchange ngay cả khi gặp lỗi.
+1. Check method/path, authentication, and authorization.
+2. Validate headers, content type, size, and request format.
+3. Read `getRequestBody()` with bounds, or stream large payloads.
+4. Execute business logic through a separate service.
+5. Set response headers before `sendResponseHeaders`.
+6. Send the right status and response length.
+7. Write output and close streams and the exchange even on error.
 
-Đây là chi phí “ẩn” khi tự xử lý một endpoint. Nếu ứng dụng có nhiều endpoint, một middleware abstraction sẽ rất nhanh xuất hiện — đôi khi đó chính là dấu hiệu nên xem xét framework.
+This is the "hidden" cost of handling an endpoint manually. Across many endpoints, a middleware abstraction quickly emerges—sometimes signaling that a framework deserves evaluation.
 
-### 5.1. Response length là **số byte**, không phải số ký tự
+### 5.1. Response Length Is **Bytes**, Not Characters
 
-`sendResponseHeaders(int,long)` có ba chế độ:
+`sendResponseHeaders(int,long)` has three modes:
 
-| Giá trị responseLength | Ý nghĩa | Rủi ro nếu hiểu sai |
+| `responseLength` Value | Meaning | Risk If Misunderstood |
 | --- | --- | --- |
-| `>0` | Độ dài **chính xác** theo bytes. | Dùng `String.length()` với UTF-8 làm response sai hoặc connection abort. |
-| `0` | Chunked response (không biết trước độ dài). | Nhầm `0` là body rỗng. |
-| `-1` | Không có response body. | Ghi body dù status như 204. |
+| `>0` | **Exact** length in bytes. | Using `String.length()` with UTF-8 corrupts response or aborts connection. |
+| `0` | Chunked response (unknown upfront length). | Mistaking `0` for an empty body. |
+| `-1` | No response body. | Writing a body despite statuses like 204. |
 
-JDK 26 có các hằng `HttpExchange.RSPBODY_CHUNKED` và `RSPBODY_EMPTY` tương ứng, nhưng **demo Java 17+ sử dụng số 0/-1** để đảm bảo `--release 17` biên dịch được. Không giới thiệu hằng mới như một API Java 17.
+JDK 26 defines constants `HttpExchange.RSPBODY_CHUNKED` and `RSPBODY_EMPTY` respectively, while **Java 17+ demos use `0` and `-1`** so `--release 17` compiles cleanly. Never present the newer constants as Java 17 APIs.
 
-### 5.2. Một response đã bắt đầu không được viết lại status
+### 5.2. Once a Response Starts, Its Status Cannot Be Rewritten
 
-Sau `sendResponseHeaders(...)`, status đã được gửi. Nếu downstream operation lỗi giữa lúc stream body, bạn **không thể giả định** gửi thêm một HTTP 500 body mới thay thế response đang diễn ra. Cần dự liệu streaming error semantics, đóng stream, log/correlation ID và retry policy ở client (nếu có thể).
+After `sendResponseHeaders(...)`, the status has been sent. If a downstream operation fails mid-stream, you **cannot assume** you can send a fresh HTTP 500 body replacing the in-progress response. Plan for streaming error semantics, stream closing, correlation-ID logging, and client retries (where safe).
 
-### 5.3. Body quotas cần được thi hành **trong khi đọc**
+### 5.3. Body Quotas Must Be Enforced **While Reading**
 
-`Content-Length` có thể thiếu/sai theo input; đừng tin nó hoàn toàn. Ví dụ:
+`Content-Length` may be missing or inaccurate; never trust it blindly. Example:
 
 ```java
 final int maxBytes = 32;
@@ -191,142 +191,142 @@ try (var in = exchange.getRequestBody()) {
     received = in.readNBytes(maxBytes + 1);
 }
 if (received.length > maxBytes) {
-    // Gửi 413, không parse thêm.
+    // Send 413; do not parse further.
 }
 ```
 
-Đây là mảnh code cần `exchange` và xử lý I/O/response phù hợp. Nó minh họa cách phát hiện quá giới hạn cho body nhỏ, **không phải** chính sách production hoàn chỉnh: bạn vẫn cần HTTP header limits, deadline, streaming body parser, proxy quotas và chống request flooding.
+This snippet needs `exchange` and proper I/O/response handling. It illustrates detecting overflow for small bodies, **not** a full production policy: you still need HTTP header limits, deadlines, streaming body parsers, proxy quotas, and flood protection.
 
-## 6. Yêu cầu bảo mật nào làm phạm vi tăng mạnh?
+## 6. Which Security Requirements Rapidly Expand Scope?
 
-Một endpoint nhận từ Internet có attack surface khác hẳn localhost probe. Những yêu cầu sau thường đưa quyết định từ “viết vài handler” sang “đánh giá stack có tích hợp bảo mật”:
+An Internet-facing endpoint has a vastly different attack surface than a localhost probe. These requirements typically push the choice from "write a couple handlers" to "evaluate a stack with integrated security":
 
-| Yêu cầu | JDK server có sẵn đến đâu? | Phần phải chủ động đảm nhận |
+| Requirement | What JDK Server Offers | What You Must Own |
 | --- | --- | --- |
-| HTTPS | `HttpsServer`/`HttpsConfigurator`/`SSLContext`. | Chứng chỉ, rotation, TLS policy, cipher/certificate validation, termination. |
-| Authentication | `HttpContext.setAuthenticator`, basic hooks. | OIDC/OAuth2/JWT session/cookies, login flows, token introspection và revocation. |
-| Authorization | Không có RBAC/ABAC policy engine hoàn chỉnh mặc định. | Kiểm tra quyền theo user/role/tenant và từng resource. |
-| Rate limiting | Không có application quotas tự động. | Theo client/key/tenant, overload handling, distributed state nếu cần. |
-| CORS | Tự đặt/kiểm soát headers. | Origins/methods/credentials/preflight caching chính xác. |
-| CSRF | Không có bảo vệ tự động. | Nếu dùng cookies/browsers, token/SameSite/origin policy. |
-| Request validation | Có body InputStream. | JSON, schema, multipart, limits, validation errors. |
-| Secret management | Không do HttpServer xử lý. | Keystore/KMS, rotation, least privilege, audit. |
-| Access logs & tracing | Có Filter + custom code. | PII redaction, correlation IDs, trace propagation, metrics. |
-| Abuse prevention | Chỉ có socket/threads và settings provider. | Bot/DoS protections, IP/device/account quotas, egress/network policy. |
+| HTTPS | `HttpsServer`/`HttpsConfigurator`/`SSLContext`. | Certificates, rotation, TLS policies, cipher/cert verification, termination. |
+| Authentication | `HttpContext.setAuthenticator`, basic hooks. | OIDC/OAuth2/JWT sessions/cookies, login flows, token introspection/revocation. |
+| Authorization | No built-in RBAC/ABAC policy engine. | Per-user/role/tenant/resource permission checks. |
+| Rate limiting | No automatic application quotas. | Per-client/key/tenant limits, overload handling, distributed state if needed. |
+| CORS | Set/check headers manually. | Accurate origins/methods/credentials/preflight caching. |
+| CSRF | No automatic protection. | Token/SameSite/origin policies when using browser cookies. |
+| Request validation | Body `InputStream` only. | JSON, schemas, multipart, limits, validation errors. |
+| Secret management | Not handled by `HttpServer`. | Keystores/KMS, rotation, least privilege, audits. |
+| Access logs & tracing | `Filter` + custom code. | PII redaction, correlation IDs, trace propagation, metrics. |
+| Abuse prevention | Only sockets/threads and provider settings. | Bot/DoS defenses, IP/device/account quotas, egress/network policies. |
 
-**Framework cũng không tự cung cấp đầy đủ bảo mật chỉ nhờ thêm dependency.** Ví dụ Spring Security/Quarkus security hỗ trợ xây cơ chế auth, nhưng application vẫn phải cấu hình đúng provider, trust, resource-level authorization, token/audience/issuer, audit và secrets. Reverse proxy cũng không thay business authorization.
+**Frameworks do not magically secure an application merely by adding a dependency.** For example, Spring Security or Quarkus security assists with building auth, yet the app must still configure providers, trust boundaries, resource-level authorization, token audience/issuer checks, audits, and secrets. Reverse proxies do not replace business authorization either.
 
-### 6.1. CORS và CSRF không phải authentication
+### 6.1. CORS and CSRF Are Not Authentication
 
-- **CORS** chủ yếu là cơ chế browser hạn chế origin của JavaScript request/response; nó **không ngăn một HTTP client không phải browser gửi request**.
-- **CSRF** liên quan request lợi dụng credentials browser tự gửi (ví dụ cookie), phải có cơ chế chống riêng.
-- **Authentication** xác định ai là người dùng/client.
-- **Authorization** xác định client đó được phép thao tác **resource cụ thể nào**.
+- **CORS** is primarily a browser policy restricting cross-origin JavaScript requests/responses; it **does not stop non-browser HTTP clients from sending requests**.
+- **CSRF** exploits credentials automatically sent by browsers (e.g., cookies) and requires dedicated protection.
+- **Authentication** establishes who the user/client is.
+- **Authorization** decides which **specific resources** that client may access.
 
-Đừng bật `Access-Control-Allow-Origin: *` rồi cho rằng API đã an toàn. Ngược lại, không thêm CORS cũng không làm một public HTTP endpoint tự chặn người dùng ngoài browser.
+Never enable `Access-Control-Allow-Origin: *` and think an API is secured. Conversely, omitting CORS does not stop non-browser clients from calling a public HTTP endpoint.
 
-### 6.2. TLS kết thúc ở proxy có giải quyết mọi thứ?
+### 6.2. Does Proxy TLS Termination Solve Everything?
 
-Reverse proxy/gateway có thể đảm nhiệm edge TLS termination, HTTP/2 phía client, rate limiting, authentication ở một tầng hoặc request-size limits. Nhưng một backend HTTP server vẫn phải:
+A reverse proxy/gateway can handle edge TLS termination, client-side HTTP/2, rate limiting, coarse auth, or request-size caps. Still, a backend HTTP server must:
 
-- Kiểm tra business authorization.
-- Phân biệt trusted proxy headers với header client có thể giả.
-- Có connection/request timeouts riêng.
-- Giữ dữ liệu nhạy cảm an toàn trên mạng nội bộ nếu threat model yêu cầu mTLS.
-- Không giả định TLS termination giải quyết WebSocket/streaming protocol nếu backend API không hỗ trợ.
-- Bảo vệ các endpoint bypass gateway, ví dụ không bind thêm public port.
-- Có readiness, deployment/rollback và monitoring.
+- Enforce business authorization.
+- Separate trusted proxy headers from headers a client could spoof.
+- Maintain its own connection/request timeouts.
+- Protect sensitive traffic over internal networks via mTLS if required by the threat model.
+- Not assume edge TLS termination gives the backend WebSocket/streaming support if the backend API lacks it.
+- Protect against gateway bypasses, e.g., never exposing extra public backend ports.
+- Provide readiness, deployment/rollback, and monitoring.
 
-Nếu yêu cầu là **HTTP/2 end-to-end tới application**, edge HTTP/2 và backend HTTP/1.1 **không tương đương**. Nếu yêu cầu là WebSocket semantics phía backend, JDK minimal `HttpServer` API không có một WebSocket endpoint abstraction chỉ bằng `createContext`.
+If **end-to-end HTTP/2** to the application is required, edge HTTP/2 with backend HTTP/1.1 is **not equivalent**. If backend WebSocket semantics are needed, the minimal JDK `HttpServer` API has no WebSocket endpoint abstraction via `createContext` alone.
 
-## 7. Các yêu cầu giao thức/phương tiện cần đánh giá stack
+## 7. Protocol and Media Requirements That Call for Stack Evaluation
 
-| Nhóm | Ví dụ nhu cầu | Câu hỏi ra quyết định |
+| Category | Example Needs | Decision Question |
 | --- | --- | --- |
-| JSON REST API | DTO validation, content negotiation, OpenAPI, structured errors. | Tự xây middleware/DTO + tests ít hơn dùng một framework không? |
-| Multipart/file uploads | Streaming GB files, checksum, resume, antivirus scanning. | Parser/quota/timeout/streaming ownership ở đâu? |
-| Long-lived streaming | SSE hoặc responses dài. | Executor, cancellation, proxy buffering, keepalive, reconnection đã test? |
-| WebSocket | Bidirectional frames, ping/pong, subprotocols. | Cần WebSocket server implementation thực, không chỉ chunked HTTP body? |
-| HTTP/2 | Multiplexing/server push semantics theo use case. | Chỉ cần edge HTTP/2 hay backend phải native H2? |
-| gRPC | HTTP/2 framing, Protobuf, bi-directional streams. | Cần gRPC server stack thay vì một HttpHandler đơn giản? |
-| API gateways | Global auth/routing/rate limits. | Gateway độc lập có phù hợp hay quá nặng cho localhost app? |
-| Static files | Cache, ETag, Range, MIME, path security. | `SimpleFileServer`/`jwebserver` dùng cho dev/test; production cần giải pháp phù hợp? |
+| JSON REST API | DTO validation, content negotiation, OpenAPI, structured errors. | Is building custom middleware/DTOs + tests cheaper than using a framework? |
+| Multipart/file uploads | Streaming GB files, checksums, resume, antivirus scanning. | Where do parser/quota/timeout/streaming ownership live? |
+| Long-lived streaming | SSE or long responses. | Have executor, cancellation, proxy buffering, keep-alive, and reconnection been tested? |
+| WebSocket | Bidirectional frames, ping/pong, subprotocols. | Do you need a real WebSocket server rather than chunked HTTP bodies? |
+| HTTP/2 | Multiplexing/server push semantics per use case. | Is edge HTTP/2 enough, or does the backend need native H2? |
+| gRPC | HTTP/2 framing, Protobuf, bidirectional streams. | Do you need a gRPC server stack instead of a plain `HttpHandler`? |
+| API gateways | Global auth/routing/rate limits. | Does a standalone gateway fit, or is it overkill for a localhost app? |
+| Static files | Cache, ETag, Range, MIME, path security. | `SimpleFileServer`/`jwebserver` are for dev/test; does production need a dedicated solution? |
 
-`SimpleFileServer` và `jwebserver` trong module `jdk.httpserver` là công cụ phục vụ tệp đơn giản cho development/debugging. **Không nên tự suy ra đây là CDN hoặc hardened static asset server**.
+`SimpleFileServer` and `jwebserver` in `jdk.httpserver` are simple file-serving tools for development and debugging. **Never treat them as a CDN or hardened static asset server.**
 
-## 8. Khả năng chịu tải: đo trước khi chọn
+## 8. Load Capacity: Measure Before Choosing
 
-Một dự án có 2 endpoints cũng có thể nhận rất nhiều requests; một dự án 100 endpoints có thể gần như không có lưu lượng. Vì vậy, **số route không phải proxy đáng tin của tải**.
+A project with 2 endpoints can receive massive traffic; a project with 100 endpoints may receive almost none. Therefore, **route count is not a reliable proxy for load**.
 
-Các thông số phải biết:
+Metrics you must know:
 
-- **RPS/QPS mục tiêu**: trung bình, peak và burst.
-- **p50/p95/p99 latency**: bao gồm timeouts của backend dependencies.
-- **Concurrent requests/connections**: active, idle, streaming và keep-alive.
-- **Payload sizes**: p50/p99/max cho cả request và response.
-- **SLO/error budget**: availability, timeout ratio, error rate và recovery time.
-- **Backpressure**: khi executor/queue/connection limit chạm ngưỡng, trả gì thay vì làm nghẽn JVM?
-- **Heap/GC/CPU**: theo tải thực, không dựa vào “JDK server nhẹ” như một lời đảm bảo.
+- **Target RPS/QPS**: average, peak, and burst.
+- **p50/p95/p99 latency**: including backend dependency timeouts.
+- **Concurrent requests/connections**: active, idle, streaming, and keep-alive.
+- **Payload sizes**: p50/p99/max for both requests and responses.
+- **SLO/error budget**: availability, timeout ratio, error rate, and recovery time.
+- **Backpressure**: when executors/queues/connection caps saturate, what is returned instead of wedging the JVM?
+- **Heap/GC/CPU**: measured under real load, not assumed safe because "JDK server is lightweight."
 
-### 8.1. Backlog không phải giới hạn concurrency
+### 8.1. Backlog Is Not a Concurrency Cap
 
-`HttpServer.create(address, backlog)` dùng `backlog` cho **hàng đợi TCP connections chờ accept**. Nó không phải kích thước thread pool, giới hạn request body hay số HTTP requests tối đa.
+`HttpServer.create(address, backlog)` uses `backlog` for the **queue of TCP connections awaiting `accept`**. It is not thread pool size, request body limit, or max HTTP requests.
 
-`setExecutor(executor)` dispatch handler tasks. Với `Executors.newFixedThreadPool(4)`, số worker threads thường là 4 nhưng hàng đợi tasks của executor mặc định có thể **không giới hạn**. Nếu hệ thống cần overload policy nghiêm ngặt, hãy thiết kế bounded queue, rejection strategy và connection limits thay vì chỉ thay số thread.
+`setExecutor(executor)` dispatches handler tasks. With `Executors.newFixedThreadPool(4)`, worker threads are typically capped at 4 while the default task queue can grow **unboundedly**. If strict overload behavior is required, use a bounded queue, explicit rejection strategy, and connection caps rather than just tweaking thread counts.
 
-### 8.2. Little's law chỉ là công cụ ước lượng
+### 8.2. Little's Law Is Only an Estimation Tool
 
-Trong trạng thái tương đối ổn định, số requests đang hoạt động gần đúng:
+In steady state, concurrent active requests are roughly:
 
 ```text
 concurrency ≈ throughput (requests/second)
               × average response time (seconds)
 ```
 
-Ví dụ **giả định**: 200 requests/second với trung bình 0,25 giây thì có khoảng 50 requests concurrent trong hệ thống. Đây không phải phép đo thực tế của server demo; không dùng nó làm kích thước queue cuối cùng. Peak bursts, p99 latency, long-held connections và downstream blocking cần đo riêng.
+**Hypothetical example:** 200 requests/second averaging 0.25 seconds implies roughly 50 concurrent requests in flight. This is not a real measurement of the demo server; never use it alone as a final queue size. Peak bursts, p99 latency, long-held connections, and downstream blocking require separate measurement.
 
-### 8.3. Benchmark phải test công việc thật
+### 8.3. Benchmarks Must Test Real Work
 
-Đừng chỉ benchmark `GET /health` rồi tuyên bố server đủ cho upload lớn, database transactions hay OIDC security. So sánh phương án với **cùng application logic** và có:
+Do not benchmark `GET /health` and declare the server ready for large uploads, database transactions, or OIDC security. Compare alternatives running **identical application logic** with:
 
-1. Workload profiles (read/write, sizes, auth, dependencies).
-2. Ramp-up, steady state, peak and burst.
-3. p95/p99 latency và timeouts.
+1. Realistic workload profiles (reads/writes, sizes, auth, dependencies).
+2. Ramp-up, steady state, peak, and bursts.
+3. p95/p99 latency and timeouts.
 4. CPU/heap/GC/thread/connection metrics.
-5. Failure injection: downstream slow/unavailable, client disconnect, malformed bodies.
-6. Recovery time, resource cleanup và graceful stop.
-7. Reproducibility: JDK/provider version, host resources, server/gateway configuration.
+5. Failure injection: slow/unavailable downstream, client disconnects, malformed bodies.
+6. Recovery time, resource cleanup, and graceful stop.
+7. Reproducibility: JDK/provider version, host resources, server/gateway settings.
 
-Kết luận chỉ có giá trị cho **workload và môi trường được đo**. Không suy rộng một số benchmark trên máy tính cá nhân cho production.
+Conclusions apply **only to the measured workload and environment**. Never extrapolate laptop benchmarks directly to production.
 
-## 9. Observability, lifecycle và vận hành lâu dài
+## 9. Observability, Lifecycle, and Long-Term Operations
 
-Một service production cần hơn `System.out.println("request")`:
+A production service needs more than `System.out.println("request")`:
 
-| Khía cạnh | Việc cần đảm nhận | Tín hiệu nghiêng về ecosystem/framework |
+| Aspect | Responsibilities to Own | Signals Pointing Toward Ecosystem/Framework |
 | --- | --- | --- |
-| Structured logging | Request ID, outcome, status, redaction, sampling. | Nhiều teams/correlation xuyên services. |
-| Metrics | RPS, error rate, latency, saturation, JVM, queue. | SLO/alerting cần exporters và dashboards. |
-| Distributed tracing | Trace/span propagation, downstream timing. | Nhiều services/data stores. |
-| Health/readiness | Phân biệt app sống và sẵn sàng nhận traffic. | Orchestrator rolling deploy, traffic gating. |
-| Graceful shutdown | Stop accept, drain in-flight, close pools. | Zero-downtime rollout, long-lived requests. |
-| Security patching | JDK, framework, libraries, TLS, certificates. | Nhiều dependencies/cert rotation. |
-| Configuration | Typed config, secret injection, feature flags. | Nhiều environments/tenants. |
-| Error handling | Mapping exception → safe 4xx/5xx, retry IDs. | API contract và audit. |
+| Structured logging | Request ID, outcome, status, redaction, sampling. | Multiple teams / cross-service correlation. |
+| Metrics | RPS, error rates, latency, saturation, JVM, queues. | SLOs/alerting needing exporters and dashboards. |
+| Distributed tracing | Trace/span propagation, downstream timings. | Multiple services and data stores. |
+| Health/readiness | Separate liveness from traffic readiness. | Orchestrator rolling deploys, traffic gating. |
+| Graceful shutdown | Stop accepting, drain in-flight, close pools. | Zero-downtime rollouts, long-lived requests. |
+| Security patching | JDK, frameworks, libraries, TLS, certificates. | Many dependencies / certificate rotation. |
+| Configuration | Typed config, secret injection, feature flags. | Multiple environments/tenants. |
+| Error handling | Exception → safe 4xx/5xx mapping, retry IDs. | API contracts and auditing. |
 
-Spring Boot có **Actuator** cung cấp một hệ sinh thái health/metrics/management endpoints; đó là một **khả năng có điều kiện và phải cấu hình**, không phải bảo đảm tự động sau khi import Spring. Các endpoint quản trị có thể nhạy cảm nên phải hạn chế exposure/authorization. Quarkus có hệ sinh thái REST, security và observability khác; hãy đánh giá yêu cầu/skillset trước khi chọn.
+Spring Boot provides **Actuator** offering a health/metrics/management endpoint ecosystem; that is a **conditional, configurable capability**, not an automatic guarantee merely from importing Spring. Management endpoints can be sensitive and must restrict exposure and authorization. Quarkus offers a different REST, security, and observability ecosystem; evaluate against requirements and team skillset before choosing.
 
-### 9.1. JDK 26 thay đổi phạm vi HttpExchange attributes
+### 9.1. JDK 26 Changes HttpExchange Attribute Scoping
 
-Theo JDK 26 module docs, **trước JDK 26** trong default implementation, `HttpExchange` attributes được dùng chung với `HttpContext`. Từ JDK 26, **mặc định là per-exchange**. Dùng `exchange.getHttpContext().getAttributes()` nếu muốn config/state chia sẻ ở cấp context; dùng `exchange.setAttribute/getAttribute` cho metadata của từng exchange.
+Per JDK 26 module docs, **before JDK 26** in the default implementation, `HttpExchange` attributes were shared with `HttpContext`. Starting in JDK 26, **they are per-exchange by default**. Use `exchange.getHttpContext().getAttributes()` for context-shared config/state; use `exchange.setAttribute/getAttribute` for per-exchange metadata.
 
-System property `jdk.httpserver.attributes=context` khôi phục hành vi cũ trên default provider. Đây là compatibility switch, **không phải khuyến nghị cho code mới**. Một phần trong việc giới hạn scope là kiểm thử behavior khi nâng JDK/provider, thay vì vô tình chia sẻ trạng thái giữa các requests.
+System property `jdk.httpserver.attributes=context` restores the old behavior on the default provider. This is a compatibility switch, **not recommended for new code**. Part of scoping is verifying behavior across JDK/provider upgrades rather than accidentally sharing state across requests.
 
-## 10. Ba phương án kiến trúc đáng cân nhắc
+## 10. Three Architectural Options to Weigh
 
-Không nên đặt câu hỏi đơn giản “JDK hay Spring?” trước khi biết requirements. Có ít nhất ba phương án:
+Never ask simply "JDK or Spring?" before knowing the requirements. There are at least three options:
 
-### 10.1. Phương án A — JDK HttpServer tối giản
+### 10.1. Option A — Minimal JDK HttpServer
 
 ```text
 localhost / isolated internal client
@@ -341,11 +341,11 @@ localhost / isolated internal client
         domain service
 ```
 
-**Phù hợp khi:** ít endpoints cố định; mục đích internal/dev/test; không cần giao thức nâng cao; security surface giới hạn; nhóm sẵn sàng kiểm tra method/input/close/timeout.
+**Suitable when:** few fixed endpoints; internal/dev/test purpose; no advanced protocols; narrow security surface; team explicitly owns method/input/close/timeout checks.
 
-**Rủi ro:** team dần tự xây router, auth, tracing, body parsing, configs thành một framework không chính thức.
+**Risk:** the team gradually builds a custom router, auth, tracing, body parsing, and config into an informal homegrown framework.
 
-### 10.2. Phương án B — JDK HttpServer sau gateway
+### 10.2. Option B — JDK HttpServer Behind a Gateway
 
 ```text
 external clients
@@ -356,7 +356,7 @@ trusted gateway / reverse proxy
   rate limits, logging policies
       |
       v
-JDK HttpServer trên mạng/private interface
+JDK HttpServer on network/private interface
   exact paths, application authZ,
   bounded work, health/metrics
       |
@@ -364,11 +364,11 @@ JDK HttpServer trên mạng/private interface
 domain service
 ```
 
-**Phù hợp khi:** business logic còn đơn giản nhưng requirements của edge lớn hơn capabilities HTTP server. Cần **đánh giá thực tế** rằng gateway không để lộ backend port, chính sách header/trust nhất quán và back-end business authorization vẫn đúng.
+**Suitable when:** business logic stays simple while edge needs outgrow the minimal HTTP server. Must **verify in practice** that the gateway does not expose backend ports, header/trust policies are consistent, and backend business authorization remains sound.
 
-**Rủi ro:** tưởng gateway giải quyết hết; backend còn rủi ro với uploads, memory, deadlines, error handling hoặc bypass paths.
+**Risk:** assuming the gateway solves everything; the backend remains exposed to upload, memory, deadline, error-handling, or bypass-path risks.
 
-### 10.3. Phương án C — Framework hoặc server stack đầy đủ
+### 10.3. Option C — Full Framework or Server Stack
 
 ```text
 clients / gateway
@@ -386,84 +386,84 @@ domain/application services
 DB, queue, external APIs
 ```
 
-**Phù hợp khi:** API nhiều nghiệp vụ, OpenAPI/DTO validation, OIDC/RBAC, multi-tenant, message integrations, operational SLO cao, client protocol constraints, hoặc nhu cầu nhiều team cùng duy trì.
+**Suitable when:** business-rich APIs, OpenAPI/DTO validation, OIDC/RBAC, multi-tenancy, messaging integrations, strict operational SLOs, advanced client protocols, or multi-team maintenance.
 
-**Rủi ro:** dependency surface, framework upgrades, magic auto-configuration, startup/runtime footprint, training và security configuration complexity. **Một framework có nhiều tính năng không đồng nghĩa nó tự đạt SLO và security policy.**
+**Risk:** larger dependency surface, framework upgrades, auto-configuration magic, startup/runtime footprint, learning curve, and security configuration complexity. **A feature-rich framework does not guarantee SLOs or security policies automatically.**
 
-## 11. Chọn framework theo loại yêu cầu, không theo tên tuổi
+## 11. Choose Frameworks by Requirement Type, Not Brand Name
 
-Các ví dụ **hiện hành** trong Java ecosystem:
+**Current** examples in the Java ecosystem:
 
-| Hướng | Đặc điểm cần đánh giá | Không nên suy ra |
+| Option | Aspects to Evaluate | What NOT to Assume |
 | --- | --- | --- |
-| **Spring Boot MVC** | Web MVC, embedded server, ecosystem data/security, REST API, Actuator. | Mọi application đều cần Spring hoặc tự an toàn ngay. |
-| **Spring WebFlux** | Reactive HTTP model cho use cases phù hợp; ecosystem Spring. | Cứ cần hiệu năng cao là phải reactive hoặc mọi I/O đều nonblocking. |
-| **Quarkus REST** | Jakarta REST style, Vert.x-based REST layer, build-time integration. | Mọi code JDBC/blocking chạy trong event loop đều không ảnh hưởng throughput. |
-| **Jakarta REST trong server hỗ trợ** | Chuẩn API cho REST resources và provider integration. | Một API specification tự bao gồm HTTP server/operations. |
-| **Netty, Jetty và server libraries** | Cấu hình network/HTTP stack ở mức khác, có thể xây app tùy biến. | Có sẵn tất cả business validations, auth và metrics không cần tích hợp. |
-| **JDK HttpServer** | Dependency tối thiểu, controls hiển thị rõ. | Là drop-in replacement của enterprise web framework. |
+| **Spring Boot MVC** | Web MVC, embedded server, data/security ecosystem, REST API, Actuator. | Every app needs Spring or becomes secure automatically. |
+| **Spring WebFlux** | Reactive HTTP model for fitting use cases; Spring ecosystem. | High performance requires reactive, or all I/O is nonblocking. |
+| **Quarkus REST** | Jakarta REST style, Vert.x-based REST layer, build-time integration. | Blocking JDBC/code on the event loop won't hurt throughput. |
+| **Jakarta REST in a compliant server** | Standard API for REST resources and provider integration. | An API specification includes an HTTP server/ops stack by itself. |
+| **Netty, Jetty, and server libraries** | Lower-level/customizable network/HTTP stacks for tailored apps. | Business validation, auth, and metrics come pre-wired out of the box. |
+| **JDK HttpServer** | Minimal dependencies, explicit low-level control. | Drop-in replacement for an enterprise web framework. |
 
-Tại thời điểm đánh giá, hãy xem **tài liệu của đúng phiên bản hiện hành** tương thích với JDK mục tiêu, hệ sinh thái bảo mật/observability, lifecycle support và khả năng nâng cấp. Không pin một phiên bản framework trong README khi không có yêu cầu phiên bản hoặc môi trường triển khai cụ thể.
+At evaluation time, check **documentation for the current version** compatible with your target JDK, its security/observability ecosystem, support lifecycle, and upgrade path. Do not pin framework versions in docs without an explicit version requirement or deployment target.
 
-### 11.1. Spring Boot MVC vs WebFlux: đừng chọn reactive theo cảm tính
+### 11.1. Spring Boot MVC vs. WebFlux: Do Not Pick Reactive on Instinct
 
-Nếu service chủ yếu làm blocking JDBC/legacy SDK calls, một pipeline reactive không tự biến các operations đó thành nonblocking. Khi chọn WebFlux/Quarkus reactive cần hiểu event-loop vs worker threads, backpressure, request cancellation và blocking isolation.
+If a service mostly makes blocking JDBC or legacy SDK calls, a reactive pipeline does not turn those calls nonblocking. Choosing WebFlux/Quarkus reactive requires understanding event loops vs. worker threads, backpressure, request cancellation, and blocking isolation.
 
-Với một API CRUD có security/validation/transaction thông thường, Spring Boot MVC có thể là lựa chọn dễ quản lý hơn; với high-concurrency streaming và nonblocking dependencies, một reactive model có thể đáng benchmark. **Đây là giả thuyết kỹ thuật cần kiểm tra theo workload, không phải kết quả benchmark được công bố trong bài này.**
+For standard CRUD APIs with security/validation/transactions, Spring Boot MVC may be simpler to manage; for high-concurrency streaming with nonblocking dependencies, a reactive model may merit benchmarking. **This is an engineering hypothesis to test against your workload, not a benchmark result claimed by this article.**
 
-### 11.2. Gateway vs framework không cùng một bài toán
+### 11.2. Gateway vs. Framework Solve Different Problems
 
-Gateway có thể giúp:
+A gateway helps with:
 
-- TLS termination và coarse-grained edge policies.
-- HTTP/2 phía client trong khi backend dùng HTTP/1.1 nếu protocol requirement cho phép.
-- Routing nhiều services, basic rate limits, API keys và request budgets.
+- TLS termination and coarse-grained edge policies.
+- Client-side HTTP/2 with backend HTTP/1.1 when protocol rules allow.
+- Multi-service routing, basic rate limits, API keys, and request budgets.
 - Centralized access logs.
 
-Framework có thể giúp:
+A framework helps with:
 
-- Request/DTO validation, handler/controller structure.
-- Application authN/authZ, security policy integration.
-- Transaction boundaries, structured API errors.
-- Observability ở tầng business/dependencies.
+- Request/DTO validation and handler/controller structure.
+- Application authN/authZ and security policy integration.
+- Transaction boundaries and structured API errors.
+- Business- and dependency-level observability.
 
-Hai giải pháp có thể **bổ sung** nhau. Không chọn gateway để thay toàn bộ domain validation; không chọn framework để khỏi phải làm network security.
+Both can **complement** each other. Never use a gateway to replace domain validation; never use a framework as an excuse to skip network security.
 
-## 12. Quy trình quyết định trước khi viết framework dependency
+## 12. Seven-Step Decision Process Before Adding a Framework Dependency
 
-Một quyết định có thể lặp lại và review được nên có bảy bước:
+A repeatable, reviewable decision process:
 
-**Bước 1 — Định nghĩa ranh giới.** Viết danh sách endpoints, clients, dữ liệu nhạy cảm, protocol và deployment environment. Đừng mở rộng scope sang “chúng ta sẽ xây mọi thứ sau này” khi chưa có yêu cầu.
+**Step 1 — Define boundaries.** List endpoints, clients, sensitive data, protocols, and deployment environments. Avoid expanding scope to "we might build everything later" without concrete requirements.
 
-**Bước 2 — Xác định must-have.** Chọn rõ các hard requirements như HTTP/2 end-to-end, WebSocket, OIDC/RBAC, OpenAPI validation, multipart streaming, audit retention, SLO, compliance. Một hard requirement có thể khiến minimal server không phải lựa chọn tốt dù chỉ có một endpoint.
+**Step 2 — Identify must-haves.** Explicitly list hard requirements like end-to-end HTTP/2, WebSocket, OIDC/RBAC, OpenAPI validation, multipart streaming, audit retention, SLOs, and compliance. One hard requirement can rule out a minimal server even with a single endpoint.
 
-**Bước 3 — Phân tầng trách nhiệm.** Đánh dấu cái gì JDK có, cái gì gateway có thể cung cấp, cái gì application phải làm và cái gì framework tích hợp. Có một người/team làm owner cho từng phần.
+**Step 3 — Layer responsibilities.** Mark what the JDK provides, what a gateway can own, what the app must build, and what a framework supplies. Assign an owner/team to each layer.
 
-**Bước 4 — Chọn một baseline tối giản.** Tạo proof-of-concept bằng `HttpServer` với input/output tests thật. Không cần framework khi baseline đã thỏa requirements đã kiểm chứng.
+**Step 4 — Build a minimal baseline.** Write a proof-of-concept with `HttpServer` and real input/output tests. Skip a framework if the baseline already satisfies verified requirements.
 
-**Bước 5 — So sánh ít nhất một alternative.** Nếu scope vượt baseline, dựng một endpoint tương đương bằng framework/server candidate, giữ cùng domain logic. Đo complexity và failure modes, không chỉ hello-world latency.
+**Step 5 — Compare at least one alternative.** When scope exceeds the baseline, build an equivalent endpoint using a candidate framework/server while keeping domain logic identical. Measure complexity and failure modes, not just hello-world latency.
 
-**Bước 6 — Đặt exit criteria.** Ví dụ “p99 dưới X ms với Y RPS, 95% requests dưới Z bytes, authZ theo tenant được test, 0 unauthorized file reads, alerts có owner”; **X/Y/Z phải do sản phẩm xác định**, không dùng số giả định từ bài này.
+**Step 6 — Define exit criteria.** For example: "p99 under X ms at Y RPS, 95% of requests under Z bytes, per-tenant authZ tested, 0 unauthorized file reads, alerts have owners"; **X/Y/Z must come from product requirements**, not placeholder numbers here.
 
-**Bước 7 — Quyết định và lưu ADR.** Ghi scope, assumptions, options, bằng chứng, trade-offs, rollback, migration triggers và thời điểm đánh giá lại. Khi yêu cầu mới xuất hiện, update ADR thay vì vô hạn mở rộng server tự chế.
+**Step 7 — Decide and record an ADR.** Document scope, assumptions, options, evidence, trade-offs, rollback, migration triggers, and review date. When new requirements arrive, update the ADR rather than endlessly patching a homegrown server.
 
-### 12.1. Không dùng một điểm số giả để hợp thức hóa quyết định
+### 12.1. Never Use a Fake Score to Justify Decisions
 
-Không có một công thức `if (routes > 10) useFramework()` đáng tin cậy cho mọi dự án. Số route là một tín hiệu quản lý complexity, nhưng **dữ liệu, security, protocols và reliability** còn quan trọng hơn.
+No universal `if (routes > 10) useFramework()` formula holds for all projects. Route count is one complexity signal, while **data sensitivity, security, protocols, and reliability** matter even more.
 
-Bài demo đầu dùng **explicit needs** và đưa ra **một gợi ý đánh giá**, không phải kết luận framework bắt buộc. Đây là cách biến quyết định thành danh sách giả định kiểm thử được.
+The first demo turns **explicit needs** into an **evaluation recommendation**, not a mandatory framework decree. That turns architecture choices into testable assumptions.
 
-## 13. Chương trình 1: ScopeGateDemo.java — quyết định dựa trên yêu cầu rõ ràng
+## 13. Program 1: ScopeGateDemo.java — Requirement-Driven Decisions
 
-Chương trình này **không cần chạy HTTP server**. Nó dùng Java 17 `record` và `enum` để minh họa cách làm scope review thành dữ liệu rõ ràng. Không có external dependencies. Nó cố ý phân ra ba mức:
+This program **does not start an HTTP server**. It uses Java 17 `record` and `enum` to model turning a scope review into explicit data, with no external dependencies. It intentionally classifies into three outcomes:
 
-- `JDK_CANDIDATE`: use case local nhỏ, chưa có tín hiệu đòi hỏi stack lớn.
-- `JDK_WITH_EXPLICIT_GUARDS`: use case nằm trên trusted network; vẫn cần auth, network policies, limits và monitoring cụ thể.
-- `EVALUATE_STACK`: có yêu cầu mà team cần **đánh giá** framework/server/gateway tương ứng, **không có nghĩa Java minimal server không thể đáp ứng bằng custom code**.
+- `JDK_CANDIDATE`: small local use case with no signals demanding a larger stack.
+- `JDK_WITH_EXPLICIT_GUARDS`: runs on a trusted network; still needs explicit auth, network policies, limits, and monitoring.
+- `EVALUATE_STACK`: has requirements where the team should **evaluate** an appropriate framework/server/gateway—**not meaning the JDK minimal server is strictly incapable with custom code**.
 
-### 13.1. Source đầy đủ
+### 13.1. Full Source
 
-**Tệp: `ScopeGateDemo.java`**
+**File: `ScopeGateDemo.java`**
 
 ```java
 import java.util.EnumSet;
@@ -538,14 +538,14 @@ public final class ScopeGateDemo {
 }
 ```
 
-### 13.2. Biên dịch/chạy
+### 13.2. Compile/Run
 
 ```bash
 javac --release 17 -encoding UTF-8 ScopeGateDemo.java
 java ScopeGateDemo
 ```
 
-**Stdout chính xác đã kiểm chứng trên JDK 24:**
+**Exact stdout verified on JDK 24:**
 
 ```text
 local_probe=JDK_CANDIDATE
@@ -555,33 +555,33 @@ realtime_product=EVALUATE_STACK|HIGH_SLA,HTTP2_END_TO_END,WEBSOCKET
 scopeChecks=4/4
 ```
 
-### 13.3. Giải thích và giới hạn
+### 13.3. Explanation and Limitations
 
-**`local_probe`** chỉ dùng localhost và ít routes, là ứng viên cho JDK minimal server. Kết quả không đồng nghĩa service đã sẵn sàng phơi public Internet.
+**`local_probe`** uses localhost only with few routes, making it a candidate for the JDK minimal server. This verdict does not mean the service is ready for the public Internet.
 
-**`internal_tool`** vẫn có network clients (dù thuộc môi trường tin cậy) nên cần guardrails riêng: network access control, authentication phù hợp, body quotas, timeouts, logging. “Trusted network” **không có nghĩa “mọi request đáng tin”**.
+**`internal_tool`** still serves network clients (even inside a trusted network) and thus requires explicit guardrails: network access control, appropriate auth, body quotas, timeouts, and logging. "Trusted network" **does not mean "every request is trusted"**.
 
-**`public_api`** yêu cầu identity/RBAC, API contract và distributed tracing nên phải đánh giá stack hỗ trợ. Có thể chọn framework hoặc combination của gateway + application, nhưng không nên tự coi một handler ngắn đã hoàn thành ba requirements đó.
+**`public_api`** requires identity/RBAC, an API contract, and distributed tracing, warranting evaluation of a supporting stack. You might pick a framework or gateway + app combination, rather than claiming one short handler fulfills all three requirements.
 
-**`realtime_product`** có WebSocket, HTTP/2 end-to-end và SLO cao. Default JDK `HttpServer` không phải nơi có sẵn một protocol stack như thế, nên cần một evaluation cụ thể.
+**`realtime_product`** requires WebSockets, end-to-end HTTP/2, and a high SLA. Default JDK `HttpServer` does not offer that protocol stack out of the box, requiring explicit evaluation.
 
-**`EVALUATE_STACK` không tự chọn Spring/Quarkus/Netty hoặc kết luận benchmark.** Rule này chỉ là ví dụ về **scope-gating process**. Nếu sản phẩm thực có use case khác, thay `Need`/criteria và thêm cost/operational evidence; đừng copy classifier như một policy công ty bất biến.
+**`EVALUATE_STACK` does not automatically choose Spring/Quarkus/Netty or declare benchmark results.** This rule simply illustrates a **scope-gating process**. For real products, swap in your own `Need` values and criteria backed by cost and operational evidence rather than copying this classifier as an immutable company policy.
 
-## 14. Chương trình 2: HttpBoundaryProbeDemo.java — chứng minh phạm vi JDK bằng HTTP thật
+## 14. Program 2: HttpBoundaryProbeDemo.java — Proving JDK Scope via Real HTTP
 
-Chương trình này dùng **`HttpServer` và `HttpClient` đều có sẵn trong JDK 17+**. Nó chỉ mở HTTP socket ở **loopback**, OS tự chọn port, không kết nối Internet. Nó cố ý giới hạn business scope:
+This program uses **`HttpServer` and `HttpClient`, both built into JDK 17+**. It opens an HTTP socket on **loopback only**, lets the OS assign the port, and makes no Internet connections. It intentionally narrows business scope:
 
-- `GET /health` trả một plain-text UTF-8 status.
-- `POST /api/echo` nhận tối đa **32 bytes** cho demo và echo lại.
-- Các paths khác trả 404.
-- HTTP method sai trả 405 và header `Allow: POST`.
-- Chặn literal prefix trap như `/healthcheck` hoặc `/api/echoExtra` bằng exact raw path check.
-- Có timeout ở client, executor 2 threads, shutdown trong `finally`.
-- Không giả vờ có JSON mapping, auth, OpenAPI, WebSocket hoặc distributed tracing.
+- `GET /health` returns a plain-text UTF-8 status.
+- `POST /api/echo` accepts up to **32 bytes** for the demo and echoes them back.
+- All other paths return 404.
+- Wrong HTTP methods return 405 with `Allow: POST`.
+- Blocks literal-prefix traps like `/healthcheck` or `/api/echoExtra` via exact raw-path checks.
+- Sets client timeouts, a 2-thread executor, and `finally` shutdown.
+- Does not pretend to offer JSON mapping, auth, OpenAPI, WebSockets, or distributed tracing.
 
-### 14.1. Source đầy đủ
+### 14.1. Full Source
 
-**Tệp: `HttpBoundaryProbeDemo.java`**
+**File: `HttpBoundaryProbeDemo.java`**
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -728,14 +728,14 @@ public final class HttpBoundaryProbeDemo {
 }
 ```
 
-### 14.2. Biên dịch/chạy
+### 14.2. Compile/Run
 
 ```bash
 javac --release 17 -encoding UTF-8 HttpBoundaryProbeDemo.java
 java HttpBoundaryProbeDemo
 ```
 
-**Stdout chính xác đã kiểm chứng trên JDK 24:**
+**Exact stdout verified on JDK 24:**
 
 ```text
 health=200|sẵn-sàng
@@ -751,266 +751,266 @@ unknownRoute=404|path-not-found
 httpChecks=10/10
 ```
 
-**10 kiểm tra HTTP thực tế PASS** và một dòng tổng kết, tổng cộng **11 dòng stdout**. Client gửi HTTP requests qua loopback đến server cùng process; không có Internet traffic, database hoặc framework dependency. Đã biên dịch thành công `--release 17` và chạy trên JDK 24.
+**10 real HTTP checks PASS** plus a summary line, totaling **11 lines of stdout**. The client sends HTTP requests over loopback to the same-process server with no Internet traffic, database, or framework dependencies. Compiled cleanly with `--release 17` and executed on JDK 24.
 
-### 14.3. Kết quả này chứng minh điều gì — và không chứng minh điều gì?
+### 14.3. What Do These Results Prove — and NOT Prove?
 
-**Có chứng minh:**
+**Proven:**
 
-- JDK server tạo contexts và trả response thật.
-- Literal prefix trap cần exact-path validation.
-- Query không thay đổi context matching.
-- Path matching phân biệt hoa/thường.
-- HTTP response body Unicode được encode UTF-8 đúng số bytes.
-- Handler có thể chặn body quá 32 bytes và trả 413.
-- Method sai nhận 405 và header Allow.
-- Server/executor được dọn trong `finally`.
+- The JDK server creates contexts and returns real HTTP responses.
+- Literal prefix traps require exact-path validation.
+- Query strings do not alter context matching.
+- Path matching is case-sensitive.
+- Unicode HTTP response bodies encode cleanly to UTF-8 byte lengths.
+- Handlers can cap bodies at 32 bytes and return 413.
+- Disallowed methods receive 405 and an `Allow` header.
+- Server/executor clean up inside `finally`.
 
-**Không chứng minh:**
+**NOT proven:**
 
-- Đã có authentication/authorization an toàn.
-- Chống được mọi path normalization/encoded slash attack.
-- Hỗ trợ HTTP/2/WebSocket.
-- Thỏa p95/p99/SLO cụ thể.
-- Chống được DDoS, long-lived uploads, slowloris hoặc request smuggling.
-- Có comprehensive tracing, metrics, dashboards và alerting.
-- Đủ triển khai Internet-facing production system.
+- Secure authentication/authorization is in place.
+- Protection against all path normalization/encoded-slash attacks.
+- HTTP/2 or WebSocket support.
+- Meeting specific p95/p99/SLO targets.
+- Resistance to DDoS, long-lived uploads, Slowloris, or request smuggling.
+- Comprehensive tracing, metrics, dashboards, and alerting.
+- Readiness for an Internet-facing production deployment.
 
-Điểm giá trị của demo là **cho thấy sự chênh lệch giữa một endpoint hoạt động và một production-ready API**. Khi scope tăng, một tập hợp controls mới sẽ phải được thiết kế hoặc nhận từ ecosystem.
+The value of this demo is **highlighting the gap between a working endpoint and a production-ready API**. As scope expands, a new suite of controls must be built or adopted from an ecosystem.
 
-## 15. Kế hoạch nâng cấp mà không khóa chặt business logic
+## 15. Planning Upgrades Without Locking Business Logic
 
-Đừng đặt toàn bộ nghiệp vụ vào `HttpHandler.handle`:
+Never put all business logic inside `HttpHandler.handle`:
 
 ```java
-// Anti-pattern minh họa:
-// Handler vừa parse JSON, validate user, query database,
-// áp quy tắc giảm giá, gửi email, retry và serialize response.
+// Illustrative anti-pattern:
+// Handler parses JSON, authenticates user, queries DB,
+// applies discount rules, sends emails, retries, and serializes response.
 server.createContext("/orders", exchange -> {
-    // Hàng trăm dòng business + HTTP bị trộn lẫn.
+    // Hundreds of lines of business + HTTP mixed together.
 });
 ```
 
-Mảnh code trên là một anti-pattern minh họa, không phải chương trình chạy độc lập. Khi chuyển framework, bạn sẽ phải viết lại business logic hoặc giữ handler class phụ thuộc HTTP.
+This snippet is an illustrative anti-pattern, not a standalone program. When switching frameworks, you would have to rewrite business logic or keep HTTP-coupled handler classes.
 
-Thay vào đó, tổ chức:
+Instead, structure as:
 
 ```text
 domain/
   Order.java
   PriceRule.java
 application/
-  OrderService.java          <- không import com.sun.net.httpserver
+  OrderService.java          <- does not import com.sun.net.httpserver
   OrderRepository.java       <- interface
 adapters/
   http-jdk/
     OrderHttpHandler.java    <- decode/validate/request/response
   http-framework/
-    OrderController.java     <- adapter thay thế được về sau
+    OrderController.java     <- swappable adapter later
 infrastructure/
   OrderRepositoryJdbc.java   <- DB implementation
 ```
 
-Đây là **sơ đồ kiến trúc**, không phải danh sách tệp repo của người dùng. Hãy giữ domain/application methods nhận typed inputs và trả typed outputs hoặc results/errors độc lập khỏi `HttpExchange`. Khi chuyển sang Spring/Quarkus/Jakarta REST, phần adapter HTTP đổi nhưng quy tắc business có thể giữ lại.
+This is an **architectural diagram**, not a list of user repo files. Keep domain/application methods taking typed inputs and returning typed outputs or results/errors independent of `HttpExchange`. When migrating to Spring/Quarkus/Jakarta REST, the HTTP adapter changes while business rules remain intact.
 
-### 15.1. “Strangler” migration từng endpoint
+### 15.1. Endpoint-by-Endpoint "Strangler" Migration
 
-Nếu một server JDK hiện tại đã lớn hơn phạm vi:
+When an existing JDK server outgrows its scope:
 
-1. Đóng băng API contract và status/error semantics ở từng route.
-2. Viết integration tests bằng `HttpClient`/contract tests.
-3. Tách business service, repository và transport parsing.
-4. Dựng application mới cho route phức tạp trước.
-5. Gateway route một phần endpoints sang stack mới, phần còn lại tạm ở JDK server.
-6. Theo dõi latency/error rates, so sánh response semantics, có rollback.
-7. Chuyển thêm routes theo capability/owner, không big-bang rewrite khi không cần.
-8. Loại bỏ custom middleware khi framework đã thay thế, tránh hai nơi xác thực/log.
+1. Freeze the API contract and status/error semantics per route.
+2. Write integration/contract tests using `HttpClient`.
+3. Extract business services, repositories, and transport parsing.
+4. Stand up the new application starting with complex routes.
+5. Have a gateway route migrated endpoints to the new stack while keeping others temporarily on the JDK server.
+6. Monitor latency/error rates, compare response semantics, and keep rollback ready.
+7. Move additional routes by capability/owner without a needless big-bang rewrite.
+8. Retire custom middleware once replaced by the framework, avoiding duplicate auth/logging paths.
 
-Đừng duy trì hai hệ thống auth/permission với kết quả khác nhau khi migration: contract/authorization consistency phải được test trước khi chia traffic.
+Never maintain two auth/permission implementations yielding different results during migration: test contract and authorization consistency before shifting traffic.
 
-## 16. Ước tính chi phí sở hữu thay vì đoán “nhẹ” hay “nặng”
+## 16. Estimating Total Cost of Ownership Instead of Guessing "Light" vs. "Heavy"
 
-So sánh **total cost of ownership (TCO)**:
+Compare **total cost of ownership (TCO)**:
 
 ```text
-TCO = chi phí xây dựng
-    + chi phí kiểm thử bảo mật
-    + chi phí vận hành/quan sát
-    + chi phí nâng cấp dependencies
-    + chi phí đào tạo/team handoff
-    + chi phí sự cố và migration về sau
+TCO = build cost
+    + security testing cost
+    + operations/observability cost
+    + dependency upgrade cost
+    + onboarding/team handoff cost
+    + future incident and migration cost
 ```
 
-Trong project nhỏ, dependency tối thiểu của JDK HttpServer có thể làm TCO thấp. Trong project nhiều API/public clients, tự viết JWT/Jackson-style binding, RBAC, OpenAPI, validation, observability, retries và middleware có thể làm TCO rất cao.
+In small projects, JDK `HttpServer`'s minimal dependencies can keep TCO low. In multi-API/public-client projects, hand-rolling JWT/Jackson-style binding, RBAC, OpenAPI, validation, observability, retries, and middleware drives TCO sharply upward.
 
-Ngược lại, chọn framework lớn cho đúng một health check có thể thêm:
+Conversely, picking a large framework for a single health check adds:
 
-- Build plugins, BOM/dependency management.
-- Security/actuator/configuration defaults cần kiểm tra.
-- Framework upgrade cadence và vulnerability scans.
-- Memory/startup footprint (cần đo thực tế, không chỉ dự đoán).
+- Build plugins and BOM/dependency management.
+- Security/actuator/configuration defaults that must be audited.
+- Framework upgrade cadence and vulnerability scans.
+- Memory/startup footprint (measure empirically rather than guessing).
 - Team-specific operational knowledge.
 
-**Không có đáp án phổ quát.** Dùng một ADR nhỏ với giả định kiểm chứng được sẽ có giá trị hơn một danh sách “framework X nhanh nhất”.
+**There is no universal answer.** A short ADR with verifiable assumptions is far more valuable than a list claiming "framework X is fastest."
 
-## 17. Ma trận ra quyết định để copy vào ADR
+## 17. Decision Matrix to Copy into an ADR
 
-Đặt *mỗi hàng* thành một câu hỏi có owner và bằng chứng:
+Turn *each row* into a question with an owner and evidence:
 
-| Tiêu chí | Dữ liệu cần thu thập | Khi nào cần đánh giá framework/server? |
+| Criterion | Data to Gather | When to Evaluate a Framework/Server? |
 | --- | --- | --- |
-| Scope API | Số routes, phương thức, schema, versioning, contracts. | Nhiều route constraints/DTO/error rules và phát sinh duplication. |
-| Giao thức | HTTP/1.1, HTTP/2, WebSocket, SSE, gRPC. | Cần native protocol support mà JDK minimal API không cung cấp. |
-| Security | AuthN/authZ, tokens, tenant isolation, CORS/CSRF. | Security logic phức tạp, có compliance/audit/identity integration. |
-| Dữ liệu | JSON, multipart, large files, transaction boundaries. | Parser/validation/streaming tự viết lớn hoặc có nhiều edge cases. |
-| Tải | RPS, peak, p95/p99, concurrency, max payload. | PoC cho thấy saturation/latency vượt SLO. |
-| Vận hành | Metrics/tracing/probes/shutdown/deployment. | Đòi hỏi lifecycle và instrumentation chuẩn hóa. |
-| Nhân sự | Team skillset, on-call, số team đóng góp. | Ownership và review custom framework không bền vững. |
-| Phụ thuộc | Licenses, CVEs, support window, upgrade policy. | Chi phí tự quản lý hoặc framework candidates được đánh giá. |
-| Đường quay lại | Endpoint contract, migration/rollback. | Khi cần thay transport mà không viết lại domain. |
+| API Scope | Route count, methods, schemas, versioning, contracts. | Many route constraints/DTOs/error rules causing duplication. |
+| Protocols | HTTP/1.1, HTTP/2, WebSocket, SSE, gRPC. | Native protocol support required beyond JDK minimal APIs. |
+| Security | AuthN/authZ, tokens, tenant isolation, CORS/CSRF. | Complex security logic, compliance/audit/identity integrations. |
+| Data | JSON, multipart, large files, transaction boundaries. | Custom parser/validation/streaming grows large or edge-case heavy. |
+| Load | RPS, peak, p95/p99, concurrency, max payload. | PoC shows saturation/latency breaching SLOs. |
+| Operations | Metrics/tracing/probes/shutdown/deployment. | Standardized instrumentation and lifecycle needed. |
+| Staffing | Team skillset, on-call, number of contributing teams. | Ownership and review of a custom framework become unsustainable. |
+| Dependencies | Licenses, CVEs, support windows, upgrade policies. | Self-maintenance cost vs. evaluated framework candidates. |
+| Exit Path | Endpoint contracts, migration/rollback. | Need to swap transport without rewriting domain logic. |
 
-**Không mặc định đặt deadline hoặc một ngưỡng số liệu khi chưa có product context**. Trong ADR, ghi nguồn đo, sample size, load profile, cloud/VM spec và ngày review.
+**Do not set arbitrary deadlines or numeric thresholds without product context**. In the ADR, record measurement sources, sample sizes, load profiles, cloud/VM specs, and review dates.
 
-### 17.1. Ví dụ ADR ngắn
+### 17.1. Short ADR Example
 
 ```text
-Decision: GIỮ JDK HttpServer cho diagnostic loopback.
-Scope: GET /health và GET /info, không nhận dữ liệu người dùng.
-Constraints: bind loopback; giới hạn request length; không public.
-Security: no user credentials, no sensitive body; patch JDK định kỳ.
-Operations: log trạng thái, stop trong shutdown hook, test endpoint CI.
-Trigger evaluate: thêm public clients, user auth, uploads, WebSocket,
-                  OpenAPI contract hoặc SLO cần multi-replica operation.
+Decision: KEEP JDK HttpServer for loopback diagnostics.
+Scope: GET /health and GET /info; accepts no user data.
+Constraints: bind loopback; bounded request length; non-public.
+Security: no user credentials, no sensitive bodies; patch JDK regularly.
+Operations: status logging, stop in shutdown hook, CI endpoint tests.
+Re-evaluation triggers: adding public clients, user auth, uploads, WebSockets,
+                        OpenAPI contracts, or multi-replica SLOs.
 Alternatives: JDK + gateway; Spring Boot MVC; Quarkus REST.
-Evidence: JDK17 integration tests, threat model, measured peak load.
-Review: sau thay đổi scope hoặc security requirements.
+Evidence: JDK 17 integration tests, threat model, measured peak load.
+Review: upon scope or security requirement changes.
 ```
 
-Đây là **mẫu quyết định**, không phải một quyết định đã được thực hiện cho hệ thống cụ thể.
+This is a **decision template**, not a finalized decision for any specific system.
 
-## 18. Những lỗi tư duy thường gặp
+## 18. Common Conceptual Mistakes
 
-| Sai lầm | Tại sao sai | Phản ứng đúng |
+| Mistake | Why It Is Wrong | Correct Response |
 | --- | --- | --- |
-| “JDK có HttpServer nên chắc đủ production” | API tối giản, thiếu nhiều integration/default controls. | Xác định SLO/security/operability trước. |
-| “HttpServer bị legacy” | API công khai còn hỗ trợ trong JDK hiện hành. | Dùng đúng nơi nó phù hợp. |
-| “Ít endpoint nên an toàn” | Một endpoint upload/auth sai vẫn có thể rủi ro lớn. | Đánh giá data và trust boundaries. |
-| “Nhiều endpoint bắt buộc Spring” | Số endpoint không tự quyết định. | Đo complexity/ops và use case. |
-| “Đặt backlog=100 là nhận được 100 concurrent requests” | Backlog là TCP accept queue. | Thiết kế executor/backpressure riêng. |
-| “Sử dụng virtual threads sẽ tự hỗ trợ HTTP/2” | Threads và protocol implementation khác nhau. | Chọn protocol stack đúng yêu cầu. |
-| “Gateway có auth thì backend không cần kiểm tra quyền” | Resource/tenant authorization là business concern. | Kiểm tra ở backend đúng dữ liệu. |
-| “CORS đã chặn tất cả clients lạ” | CORS là browser policy, không phải auth. | Có authentication/network controls. |
-| “WebSocket chỉ là HTTP body stream” | Upgrade/framing/ping-pong/subprotocols riêng. | Server hỗ trợ WebSocket thật. |
-| “HttpClient có HTTP/2 nên HttpServer cũng có” | `java.net.http.HttpClient` là **client**, không chứng minh server stack. | Đọc server API/protocol support. |
-| “Router `/api` chỉ nhận `/api/...`” | Literal prefix cũng match `/api2`. | Segment boundary/exact validation. |
-| “HTTP framework tự xử lý input size và rate limit cho mọi endpoint” | Defaults/config thay đổi theo stack; có thể chưa đủ. | Kiểm chứng quotas và abuse tests. |
-| “Dùng Spring/Quarkus = không cần threat model” | Security misconfiguration vẫn xảy ra. | Threat model, tests, patches, audit. |
-| “Thấy benchmark hello-world nhanh thì đã đủ SLO” | Workload business khác. | Benchmark dữ liệu và failure modes thực. |
-| “Cần framework thì viết lại toàn bộ domain” | Transport không nên ràng buộc business logic. | Adapter boundary/migration từng route. |
-| “Đổi framework sẽ tự chữa DB bottleneck” | Bottleneck có thể ở DB/network/serialization. | Profile end-to-end trước. |
-| “Dùng OpenAPI nghĩa chỉ thêm file YAML” | Phải giữ contract validation/versioning thật. | Consumer-driven tests và schema ownership. |
-| “Dùng HTTPS là xong auth” | TLS encryption khác user identity/RBAC. | Xây authN/authZ theo business. |
-| “Health endpoint trả 200 nghĩa service ready” | Dependencies/state có thể chưa sẵn sàng. | Tách liveness/readiness theo SLO. |
-| “Framework startup nhiều RAM chắc chắn tệ hơn tự viết” | Chi phí phải đo theo constraints thực. | So benchmark/ops TCO. |
+| "JDK has `HttpServer` so it's production-ready." | Minimal API lacking many integrations and default controls. | Define SLOs/security/operability first. |
+| "`HttpServer` is legacy." | Public API still supported in current JDKs. | Use where it fits. |
+| "Few endpoints means secure." | Even one upload/auth endpoint can pose severe risk. | Assess data and trust boundaries. |
+| "Many endpoints require Spring." | Endpoint count alone is not decisive. | Measure complexity/ops and use cases. |
+| "Setting `backlog=100` allows 100 concurrent requests." | Backlog is the TCP accept queue. | Design executors/backpressure separately. |
+| "Virtual threads automatically add HTTP/2 support." | Threads and protocol stacks are separate. | Choose a protocol stack matching requirements. |
+| "Gateway auth means the backend needs no permission checks." | Resource/tenant authorization is a business concern. | Enforce on the backend against real data. |
+| "CORS blocks all unwanted clients." | CORS is a browser policy, not auth. | Implement authentication/network controls. |
+| "WebSocket is just a streamed HTTP body." | Has distinct upgrade/framing/ping-pong/subprotocols. | Use a real WebSocket-capable server. |
+| "`HttpClient` supports HTTP/2 so `HttpServer` must too." | `java.net.http.HttpClient` is a **client**, proving nothing about server support. | Read server API/protocol docs. |
+| "Router `/api` only matches `/api/...`." | Literal prefix also matches `/api2`. | Segment boundary / exact validation. |
+| "HTTP frameworks automatically bound input size and rate limits everywhere." | Defaults vary by stack and may be insufficient. | Verify quotas and run abuse tests. |
+| "Using Spring/Quarkus means no threat model is needed." | Security misconfigurations still happen. | Threat model, tests, patches, audits. |
+| "Fast hello-world benchmark means SLO is met." | Real business workloads differ. | Benchmark real data and failure modes. |
+| "Adopting a framework requires rewriting the whole domain." | Transport should not couple business logic. | Adapter boundaries / per-route migration. |
+| "Switching frameworks fixes DB bottlenecks." | Bottlenecks may lie in DB/network/serialization. | Profile end-to-end first. |
+| "Using OpenAPI just means adding a YAML file." | Must maintain real contract validation/versioning. | Consumer-driven tests and schema ownership. |
+| "Using HTTPS covers auth." | TLS encryption differs from user identity/RBAC. | Build authN/authZ per business rules. |
+| "Health endpoint returning 200 means service is ready." | Dependencies/state may not be ready. | Separate liveness and readiness per SLO. |
+| "Framework RAM overhead is always worse than DIY." | Costs must be measured against real constraints. | Compare benchmark and ops TCO. |
 
-## 19. Checklist cuối trước khi chốt công nghệ
+## 19. Final Checklist Before Locking In Technology
 
-- [ ] Đã viết rõ scope và out-of-scope?
-- [ ] Đã xác định clients/trust boundary và data classification?
-- [ ] Đã xác nhận protocol requirements: HTTP/1.1, HTTP/2, WebSocket, gRPC, SSE?
-- [ ] Đã có API contract, validation và error model?
-- [ ] Đã xác định authN/authZ, tenant isolation và TLS requirements?
-- [ ] Đã có request/response size budgets, timeouts và rate limits?
-- [ ] Đã chọn metrics/trace/logging/health/readiness cần thiết?
-- [ ] Đã đo expected workload và xác định SLO/p99/failure budget?
-- [ ] Đã chứng minh default JDK HttpServer phù hợp/không phù hợp cho use case đó?
-- [ ] Đã phân biệt edge-gateway responsibilities với app business responsibilities?
-- [ ] Đã xem khả năng của ít nhất một framework/server candidate nếu scope phức tạp?
-- [ ] Đã kiểm tra version compatibility/JDK/provider/security advisories?
-- [ ] Đã tránh dùng số routes làm quy tắc duy nhất?
-- [ ] Đã có PoC/benchmark với cùng domain workload và representative traffic?
-- [ ] Đã xử lý overload, graceful shutdown, client disconnect và IO cleanup?
-- [ ] Đã giữ business logic độc lập khỏi HttpExchange/framework controller?
-- [ ] Đã có owner và policy cho upgrades, certificates, CVE response?
-- [ ] Đã ghi ADR với risks, assumptions, alternatives, acceptance criteria?
-- [ ] Đã xác định trigger cần đánh giá lại khi scope mới xuất hiện?
+- [ ] Clearly documented in-scope and out-of-scope items?
+- [ ] Identified clients/trust boundaries and data classification?
+- [ ] Confirmed protocol requirements: HTTP/1.1, HTTP/2, WebSocket, gRPC, SSE?
+- [ ] Defined API contracts, validation, and error model?
+- [ ] Specified authN/authZ, tenant isolation, and TLS requirements?
+- [ ] Established request/response size budgets, timeouts, and rate limits?
+- [ ] Chosen needed metrics/tracing/logging/health/readiness probes?
+- [ ] Measured expected workload and defined SLO/p99/failure budgets?
+- [ ] Proven whether default JDK `HttpServer` fits or does not fit the use case?
+- [ ] Separated edge-gateway duties from application business duties?
+- [ ] Evaluated at least one framework/server candidate if scope is complex?
+- [ ] Checked version compatibility, JDK/providers, and security advisories?
+- [ ] Avoided using route count as the sole decision rule?
+- [ ] Run a PoC/benchmark with representative domain workloads and traffic?
+- [ ] Handled overload, graceful shutdown, client disconnects, and I/O cleanup?
+- [ ] Kept business logic independent of `HttpExchange`/framework controllers?
+- [ ] Assigned owners and policies for upgrades, certificates, and CVE response?
+- [ ] Recorded an ADR with risks, assumptions, alternatives, and acceptance criteria?
+- [ ] Defined re-evaluation triggers when new scope emerges?
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**A — Local probe.** Chọn use case có đúng một `GET /health` trên loopback. Liệt kê ba rủi ro nếu vô tình đổi bind address sang `0.0.0.0`.
+**A — Local probe.** Pick a use case with a single `GET /health` on loopback. List three risks if the bind address were accidentally changed to `0.0.0.0`.
 
-**B — Prefix trap.** Trong demo đổi `"/health"` thành một route `"/api"` rồi gửi `/api2`. Phân tích vì sao router match và tại sao handler phải kiểm tra exact path.
+**B — Prefix trap.** In the demo, change `"/health"` to route `"/api"` and request `/api2`. Analyze why the router matches and why the handler must check exact paths.
 
-**C — Phân biệt đường dẫn.** Gửi request có `%2F`, `%2e` hoặc encoded segment tới thử nghiệm localhost. Xác định policy raw/decoded path trước khi gắn resource ID.
+**C — Path distinction.** Send requests with `%2F`, `%2e`, or encoded segments to a localhost test. Define raw vs. decoded path policies before binding resource IDs.
 
-**D — Body quota.** Thay `MAX_INPUT_BYTES=32` thành 8. Test input ASCII 8/9 bytes và input tiếng Việt có bytes UTF-8 dài hơn số ký tự.
+**D — Body quota.** Change `MAX_INPUT_BYTES=32` to 8. Test 8/9 ASCII bytes and Vietnamese input whose UTF-8 byte length exceeds character length.
 
-**E — Method policy.** Thêm `PUT` cho một route mới. Nếu method không hỗ trợ, trả 405 và header `Allow`.
+**E — Method policy.** Add `PUT` for a new route. If unsupported, return 405 and an `Allow` header.
 
-**F — HTTPS.** Viết danh sách trách nhiệm của `HttpsServer + HttpsConfigurator` so với TLS termination ở reverse proxy, bao gồm certificate rotation và client trust.
+**F — HTTPS.** List the responsibilities of `HttpsServer + HttpsConfigurator` vs. reverse-proxy TLS termination, including certificate rotation and client trust.
 
-**G — Public API.** Đặt giả định sản phẩm có OIDC login, RBAC theo tenant, OpenAPI và tracing. Điền ma trận ADR: phần nào gateway hỗ trợ, phần nào application/framework phải xử lý?
+**G — Public API.** Assume a product requires OIDC login, per-tenant RBAC, OpenAPI, and tracing. Fill out an ADR matrix: what does the gateway handle vs. the application/framework?
 
-**H — WebSocket.** Nếu yêu cầu browser realtime bi-directional, so sánh SSE, WebSocket và polling; kết luận dựa trên transport semantics, không xem chunked output là WebSocket.
+**H — WebSocket.** If browsers require real-time bidirectional communication, compare SSE, WebSockets, and polling based on transport semantics rather than treating chunked output as WebSockets.
 
-**I — HTTP/2 end-to-end.** Một gateway nhận HTTP/2 rồi gọi backend HTTP/1.1. Trong tình huống nào đủ, tình huống nào yêu cầu ứng dụng thật sự hỗ trợ H2?
+**I — End-to-end HTTP/2.** A gateway accepts HTTP/2 and calls an HTTP/1.1 backend. When is that sufficient, and when must the application natively support H2?
 
-**J — Benchmark.** Chọn target RPS và p99 giả định của team; tạo test ramp-up + burst và profile CPU/heap/thread saturation, không dùng dữ liệu demo làm benchmark.
+**J — Benchmark.** Pick team target RPS and p99 figures; build ramp-up + burst tests and profile CPU/heap/thread saturation without using demo data as benchmarks.
 
-**K — Observability.** Bổ sung correlation ID, error histogram và /readyz riêng; không log Authorization headers hay request bodies chứa secrets.
+**K — Observability.** Add correlation IDs, error histograms, and a separate `/readyz`; never log `Authorization` headers or request bodies containing secrets.
 
-**L — Migration.** Tách method xử lý nghiệp vụ khỏi `HttpExchange`, tạo một adapter framework mới nhưng giữ domain tests, so sánh response contracts.
+**L — Migration.** Extract business methods out of `HttpExchange`, build a new framework adapter while keeping domain tests intact, and compare response contracts.
 
-**M — Security tests.** Với yêu cầu multi-tenant, thiết kế tests chứng minh user của tenant A không đọc/ghi resource của tenant B, bất kể gateway hay framework được chọn.
+**M — Security tests.** For multi-tenant requirements, design tests proving a user in tenant A cannot read/write tenant B's resources regardless of gateway or framework choice.
 
-**N — ADR.** Viết một quyết định kỹ thuật một trang cho ba phương án JDK-only, JDK+gateway, framework/server. Có assumptions, benchmarks, security ownership và rollback.
+**N — ADR.** Write a one-page engineering decision comparing JDK-only, JDK+gateway, and framework/server, including assumptions, benchmarks, security ownership, and rollback.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1. `HttpServer` có phải API legacy bị bỏ không?** — Không. Nó vẫn được hỗ trợ; phạm vi thiết kế là HTTP server tối giản.
+**1. Is `HttpServer` a deprecated legacy API?** — No. It remains supported; its design scope is a minimal HTTP server.
 
-**2. Tài liệu Oracle mô tả default JDK HttpServer thích hợp nhất cho gì?** — Simple usages như local testing, development, debugging; không nhằm một full-featured high-performance HTTP server.
+**2. What does Oracle documentation say the default JDK `HttpServer` suits best?** — Simple usages like local testing, development, and debugging; not intended as a full-featured high-performance HTTP server.
 
-**3. Khi nào một server tối giản vẫn hợp lý?** — Khi use case nhỏ/cố định, có ranh giới tin cậy rõ và guardrails có thể được kiểm chứng/bảo trì.
+**3. When does a minimal server still make sense?** — When the use case is small/fixed, trust boundaries are clear, and guardrails are verifiable and maintainable.
 
-**4. Có cần framework chỉ vì hơn 10 routes?** — Không. Số routes không phải quy tắc độc lập; phải xét security/protocol/ops/complexity.
+**4. Do you automatically need a framework just because there are over 10 routes?** — No. Route count is not an isolated rule; evaluate security, protocols, ops, and complexity.
 
-**5. Longest literal prefix có thể gây lỗi gì?** — `"/hello"` match `"/helloworld"`; cần exact-path hoặc segment-boundary check.
+**5. What bug can longest literal prefix cause?** — `"/hello"` matches `"/helloworld"`; exact-path or segment-boundary checks are needed.
 
-**6. HTTP method có quyết định context match không?** — Không. Handler/filter cần xác minh method.
+**6. Does the HTTP method determine context matching?** — No. Handlers/filters must verify the method.
 
-**7. ResponseLength `0` nghĩa là empty body?** — Không. Nó nghĩa chunked; `-1` cho no-body.
+**7. Does `responseLength` `0` mean empty body?** — No. It means chunked; `-1` means no body.
 
-**8. `String.length()` có dùng làm fixed response byte count với UTF-8 không?** — Không. Phải lấy `getBytes(UTF_8).length`.
+**8. Can `String.length()` serve as fixed response byte count for UTF-8?** — No. Use `getBytes(UTF_8).length`.
 
-**9. Gateway TLS có thay authorization theo resource không?** — Không. Business authZ vẫn thuộc ứng dụng hoặc policy engine được tích hợp đúng.
+**9. Does gateway TLS replace per-resource authorization?** — No. Business authZ still belongs to the application or an integrated policy engine.
 
-**10. Spring/Quarkus có tự đảm bảo ứng dụng an toàn?** — Không. Framework cung cấp công cụ nhưng phải cấu hình, test và cập nhật đúng.
+**10. Do Spring/Quarkus guarantee a secure app automatically?** — No. Frameworks supply tools that still must be configured, tested, and patched properly.
 
-**11. HTTP/2 trên HttpClient có chứng minh HttpServer hỗ trợ server-side HTTP/2 không?** — Không. Đây là hai API/roles khác nhau.
+**11. Does HTTP/2 in `HttpClient` prove `HttpServer` supports server-side HTTP/2?** — No. Those are two different APIs and roles.
 
-**12. Có thể xử lý streaming/multipart bằng custom code?** — Có thể, nhưng size/timeouts/limits/parser correctness có thể làm TCO tăng; phải đánh giá.
+**12. Can streaming/multipart be handled with custom code?** — Yes, though size/timeout/limit/parser correctness can raise TCO and requires evaluation.
 
-**13. Khi đổi framework, phần nào nên giữ lại?** — Domain/application logic và tests độc lập khỏi HTTP adapter.
+**13. When switching frameworks, which code should stay intact?** — Domain/application logic and tests decoupled from HTTP adapters.
 
-**14. Demo `ScopeGateDemo` có tự quyết định mua/dùng framework?** — Không. Nó chỉ đánh dấu cần đánh giá stack dựa trên explicit needs.
+**14. Does `ScopeGateDemo` automatically decide to buy/adopt a framework?** — No. It only flags when evaluating a stack is warranted based on explicit needs.
 
-**15. Demo HTTP có chứng minh production security/performance chưa?** — Không. Nó chứng minh 10 HTTP behaviors trên loopback JDK 24, không chứng minh SLO/security đầy đủ.
+**15. Does the HTTP demo prove production security/performance?** — No. It proves 10 HTTP behaviors on JDK 24 loopback, not full SLOs or production security.
 
-**16. Điều gì thay đổi với `HttpExchange` attributes từ JDK 26?** — Mặc định per-exchange trong provider JDK; context state dùng `getHttpContext().getAttributes()`.
+**16. What changes with `HttpExchange` attributes starting in JDK 26?** — Per-exchange by default in the JDK provider; context state uses `getHttpContext().getAttributes()`.
 
-## 22. Nguồn tham khảo chính thức hiện hành
+## 22. Current Official References
 
-- [Oracle — jdk.httpserver module, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): phạm vi minimal HTTP server, provider, cấu hình và thay đổi attributes.
-- [Oracle — HttpServer, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `createContext`, longest literal prefix, bind/backlog, executor và stop.
-- [Oracle — HttpExchange, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request-response lifecycle, byte length, chunked/no-body, close và headers.
-- [Oracle — HttpContext, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): context, filters/authenticator và attributes.
+- [Oracle — jdk.httpserver module, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): minimal HTTP server scope, provider, configuration, and attribute changes.
+- [Oracle — HttpServer, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `createContext`, longest literal prefix, bind/backlog, executor, and stop.
+- [Oracle — HttpExchange, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request-response lifecycle, byte length, chunked/no-body, close, and headers.
+- [Oracle — HttpContext, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): context, filters/authenticator, and attributes.
 - [Oracle — Filter, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html): `Filter.beforeHandler`/`afterHandler`, filter chains.
-- [Oracle — HttpsServer, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): HTTPS server và HttpsConfigurator.
-- [Oracle — HttpServer, Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): khả năng tương thích `--release 17` của ví dụ.
-- [Oracle — HttpClient, Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): client chuẩn JDK dùng kiểm thử loopback.
-- [Spring Boot — Web Applications](https://docs.spring.io/spring-boot/reference/web/index.html): MVC/WebFlux và embedded web servers, tài liệu hiện hành.
-- [Spring Boot — Production-ready Features/Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, metrics, management endpoints; cần cấu hình exposure/security.
-- [Quarkus — Writing REST services](https://quarkus.io/guides/rest/): Quarkus REST và execution model, tài liệu hiện hành.
+- [Oracle — HttpsServer, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): HTTPS server and `HttpsConfigurator`.
+- [Oracle — HttpServer, Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `--release 17` compatibility of examples.
+- [Oracle — HttpClient, Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): standard JDK client used for loopback testing.
+- [Spring Boot — Web Applications](https://docs.spring.io/spring-boot/reference/web/index.html): MVC/WebFlux and embedded web servers, current documentation.
+- [Spring Boot — Production-ready Features/Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, metrics, management endpoints; requires exposure/security configuration.
+- [Quarkus — Writing REST services](https://quarkus.io/guides/rest/): Quarkus REST and execution model, current documentation.
 
-**Kết luận:** Không chọn framework bằng cảm tính hoặc chỉ nhìn số dòng code. Xác định **nhu cầu thật, ranh giới bảo mật, protocol, SLO, vận hành và ownership**; dùng JDK `HttpServer` cho phạm vi đủ nhỏ và được kiểm soát, bổ sung gateway khi đúng tầng trách nhiệm, hoặc đánh giá framework/server đầy đủ khi scope thật sự phức tạp. Giữ mã nghiệp vụ tách khỏi `HttpHandler` để quyết định hôm nay không khóa chặt kiến trúc ngày mai.
+**Conclusion:** Do not choose a framework by intuition or line count alone. Establish **real needs, security boundaries, protocols, SLOs, operations, and ownership**; use JDK `HttpServer` when scope is small and controlled, add a gateway where layer boundaries fit, or evaluate a full framework/server when complexity genuinely warrants it. Keep business code decoupled from `HttpHandler` so today's choice never locks in tomorrow's architecture.

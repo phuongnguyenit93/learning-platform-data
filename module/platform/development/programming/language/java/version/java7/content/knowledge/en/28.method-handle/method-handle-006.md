@@ -1,29 +1,29 @@
-# Java 7 — MethodHandle: Phân biệt invokeExact với invoke
+# Java 7 — MethodHandle: Distinguishing invokeExact from invoke
 
-## 1. Vì sao cần phân biệt hai cách gọi?
+## 1. Why Distinguish Between These Two Ways to Invoke?
 
-`java.lang.invoke.MethodHandle` là tham chiếu có kiểu tới một thao tác có thể thực thi như static method, instance method, constructor, getter/setter hoặc một tổ hợp thao tác. API có từ Java 7 và **vẫn hiện hành trong Java 17+**. Bản thân MethodHandle có kiểu chính xác được biểu diễn bằng `MethodType`, ví dụ `(int,int)int`: nhận hai `int` và trả một `int`.
+`java.lang.invoke.MethodHandle` is a typed reference to an executable operation such as a static method, instance method, constructor, getter/setter, or composed operation. The API has existed since Java 7 and **remains current in Java 17+**. A MethodHandle itself carries an exact type represented by `MethodType`, such as `(int,int)int`: taking two `int` arguments and returning an `int`.
 
-Hai invokers được sử dụng nhiều nhất:
+The two most widely used invokers:
 
-- **`invokeExact(...)`:** Call site phải khớp **chính xác** với `handle.type()`: số lượng, thứ tự và kiểu tĩnh của mọi đối số, kể cả receiver; đồng thời kiểu **giá trị trả về** phải giống hệt. Không boxing/unboxing/widening/ref-cast chỉ để sửa type mismatch.
-- **`invoke(...)`:** Nếu call site đã khớp thì xử lý như `invokeExact`. Nếu khác, JVM thử điều chỉnh kiểu theo những chuyển đổi hợp lệ, tương đương `handle.asType(callSiteType)`. Có thể boxing, unboxing, primitive widening, reference casting và chuyển kiểu trả về; không phải mọi phép ép kiểu đều được chấp nhận.
+- **`invokeExact(...)`:** The call site must match `handle.type()` **exactly**: argument count, order, and static types of every argument including any receiver, and the **return value** type must also be identical. No boxing/unboxing/widening/reference-casting is performed to fix a type mismatch.
+- **`invoke(...)`:** If the call site already matches, it behaves like `invokeExact`. If it differs, the JVM attempts to adapt types via valid conversions equivalent to `handle.asType(callSiteType)`. It can perform boxing, unboxing, primitive widening, reference casting, and return-type adaptation; not every arbitrary cast is accepted.
 
-Khi `invokeExact` gặp mismatch hoặc `invoke` không thể thiết lập chuyển đổi, lỗi thường là `WrongMethodTypeException`. Nếu `invoke` tạo được adapter nhưng object thực tế không thể cast/unbox, có thể xảy ra `ClassCastException` hoặc `NullPointerException`.
+When `invokeExact` encounters a mismatch or `invoke` cannot establish a valid conversion, the error is typically `WrongMethodTypeException`. If `invoke` builds an adapter but the actual runtime object cannot be cast or unboxed, `ClassCastException` or `NullPointerException` can occur.
 
-**Khác biệt quan trọng nhất:** Kiểu trả về **tại call site** cũng là thành phần của chữ ký được kiểm tra. Hai biểu thức gọi cùng một handle và truyền cùng arguments vẫn có thể có kết quả khác nhau chỉ vì phép cast bao quanh khác nhau.
+**Most critical difference:** The return type **at the call site** is also part of the checked signature. Two expressions calling the same handle with identical arguments can behave differently simply because of differing surrounding casts.
 
 ```java
-int exact = (int) handle.invokeExact(3, 4);    // OK nếu type (int,int)int.
-long wrong = (long) handle.invokeExact(3, 4); // Sai kiểu trả về: WMT.
-long flexible = (long) handle.invoke(3, 4);   // Có thể đổi int -> long.
+int exact = (int) handle.invokeExact(3, 4);    // OK if type is (int,int)int.
+long wrong = (long) handle.invokeExact(3, 4); // Wrong return type: WMT.
+long flexible = (long) handle.invoke(3, 4);   // Can widen int -> long.
 ```
 
-Đây là snippet trong phương thức với `MethodHandle handle` có type `(int,int)int` và method khai báo `throws Throwable`. Chữ `WMT` trong comment là viết tắt `WrongMethodTypeException`; dòng thứ hai **cố ý sai ở runtime**, dù có thể biên dịch.
+This snippet assumes a method with `MethodHandle handle` of type `(int,int)int` and a method declaring `throws Throwable`. `WMT` in the comment abbreviates `WrongMethodTypeException`; the second line is **deliberately wrong at runtime**, even though it compiles.
 
-## 2. Từ MethodHandles.Lookup tới MethodType
+## 2. From MethodHandles.Lookup to MethodType
 
-Một ví dụ chuẩn:
+A standard example:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -32,7 +32,7 @@ MethodHandle handle = lookup.findStatic(
         MethodType.methodType(int.class, int.class, int.class));
 ```
 
-Đây là snippet, yêu cầu class `Example` có static method `int add(int,int)`. Import:
+This is a snippet requiring class `Example` with static method `int add(int,int)`. Imports:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -40,7 +40,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 ```
 
-`MethodType.methodType(returnType, parameterTypes...)` nhận **return type trước**, không phải ba tham số int. Handle được tạo ở ví dụ có:
+`MethodType.methodType(returnType, parameterTypes...)` takes the **return type first**, not three `int` parameters. The handle created in the example has:
 
 ```text
 handle.type() = (int,int)int
@@ -49,36 +49,36 @@ parameter[0]  = int
 parameter[1]  = int
 ```
 
-Đối với lời gọi `invokeExact`, **toàn bộ** descriptor này phải trùng descriptor mà Java compiler phát sinh cho điểm gọi. Không đủ nếu chỉ nói “tham số 3 và 4 đều là int”.
+For an `invokeExact` call, this **entire** descriptor must match the descriptor emitted by the Java compiler at the call site. It is not enough to merely note that "arguments 3 and 4 are both `int`."
 
-### 2.1. MethodHandle có kiểu; tên phương thức không quyết định kiểu cuối cùng
+### 2.1. A MethodHandle has a type; method name does not determine the final type
 
-Sau khi tạo handle, bạn có thể gọi `asType`, `bindTo`, `insertArguments` hoặc combinators khác để có **handle mới** với MethodType khác. Khi gọi exact, phải dùng **`type()` của handle hiện tại**, không nhất thiết dùng chữ ký method gốc.
+After creating a handle, you can apply `asType`, `bindTo`, `insertArguments`, or other combinators to obtain a **new handle** with a different `MethodType`. When calling with `invokeExact`, you must match **`type()` of the current handle**, not necessarily the original method's signature.
 
-### 2.2. Lookup cũng có thể thất bại trước khi invoke
+### 2.2. Lookup can also fail before invoke
 
-`findStatic`/`findVirtual` có thể ném `NoSuchMethodException` hoặc `IllegalAccessException` khi method signature không khớp hoặc lookup thiếu quyền. Đây là lỗi **giai đoạn tạo handle**, khác với `WrongMethodTypeException` ở giai đoạn gọi.
+`findStatic`/`findVirtual` can throw `NoSuchMethodException` or `IllegalAccessException` when the method signature does not match or the lookup lacks permission. These are **handle-creation phase** errors, distinct from `WrongMethodTypeException` at the invocation phase.
 
-### 2.3. MethodHandle có phải reflection không?
+### 2.3. Is MethodHandle reflection?
 
-MethodHandle thuộc package `java.lang.invoke`, thường được dùng ở runtime, framework và dynamic language support. Tuy có công dụng liên quan reflection, nó **không** giống `java.lang.reflect.Method.invoke` về liên kết, tham số, ngoại lệ và cách JVM gọi. MethodHandle có type cụ thể và các quy tắc signature-polymorphic riêng.
+`MethodHandle` belongs to the `java.lang.invoke` package and is commonly used in runtimes, frameworks, and dynamic language support. Although its purpose overlaps with reflection, it is **not** the same as `java.lang.reflect.Method.invoke` in terms of binding, arguments, exceptions, and how the JVM invokes it. `MethodHandle` carries concrete types and dedicated signature-polymorphic rules.
 
-## 3. Vì sao compiler xác định return type theo cast?
+## 3. Why Does the Compiler Determine Return Type from the Cast?
 
-Hai phương thức `MethodHandle.invokeExact` và `MethodHandle.invoke` thuộc nhóm **signature-polymorphic invokers**. Trong Java source, bạn có thể viết các lời gọi với danh sách tham số và kiểu kết quả khác nhau; compiler tạo *symbolic method descriptor* cụ thể cho từng call site.
+`MethodHandle.invokeExact` and `MethodHandle.invoke` are **signature-polymorphic invokers**. In Java source code, you can write invocations with varying argument lists and result types; the compiler emits a concrete *symbolic method descriptor* for each call site.
 
-Javadoc Java SE 17 mô tả cách xác định return type:
+Java SE 17 Javadoc describes how the return type is determined:
 
-1. **Có cast trực tiếp trên lời gọi**, ví dụ `(int)handle.invokeExact(...)` → return type call site là `int`.
-2. **Là biểu thức nhưng không cast**, ví dụ `Object result = handle.invokeExact(...)` → return type call site là `Object`.
-3. **Là statement không dùng kết quả**, ví dụ `handle.invokeExact(...)` → return type call site là `void`.
-4. Argument types được lấy từ **kiểu tĩnh của các biểu thức argument**, không tự chuyển đổi theo quy tắc gọi method thông thường.
-5. Literal `null` không ép kiểu là một góc cạnh đặc biệt: compiler có thể ghi descriptor argument là `Void`. Muốn exact với tham số String, nên viết `(String)null`.
+1. **Direct cast on the invocation**, e.g. `(int)handle.invokeExact(...)` → call-site return type is `int`.
+2. **Expression without a cast**, e.g. `Object result = handle.invokeExact(...)` → call-site return type is `Object`.
+3. **Statement discarding the result**, e.g. `handle.invokeExact(...)` → call-site return type is `void`.
+4. Argument types are taken from the **static types of the argument expressions**, without applying normal method-invocation conversions.
+5. Uncast `null` literals are a special edge case: the compiler may record the argument descriptor as `Void`. To pass `null` to `invokeExact` for a `String` parameter, write `(String)null`.
 
-Giả sử `handle.type() == (int,int)int`:
+Suppose `handle.type() == (int,int)int`:
 
 ```text
-Source                                         Call-site descriptor    Kết quả
+Source                                         Call-site descriptor    Result
 (int) handle.invokeExact(3, 4)               (int,int)int           OK
 (long) handle.invokeExact(3, 4)              (int,int)long          WMT
 Object x = handle.invokeExact(3, 4)          (int,int)Object        WMT
@@ -87,82 +87,82 @@ handle.invokeExact(3, 4)                     (int,int)void          WMT
 Object x = handle.invoke(3, 4)               (int,int)Object        OK, box result
 ```
 
-**WMT** = `WrongMethodTypeException`. Bảng diễn giải trường hợp handle gốc là static method không phải varargs collector, không có tác dụng phụ quan trọng.
+**WMT** = `WrongMethodTypeException`. The table illustrates a handle to a non-varargs-collector static method without significant side effects.
 
-### 3.1. Tại sao String có thể gán sang Object bình thường, nhưng exact lại sai?
+### 3.1. Why is String normally assignable to Object, yet exact fails?
 
-Trong Java thông thường, một `String` có thể gán sang `Object`. Với lời gọi signature-polymorphic, cú pháp:
+In ordinary Java, a `String` is assignable to `Object`. With a signature-polymorphic call, the syntax:
 
 ```java
 Object value = stringHandle.invokeExact("hello");
 ```
 
-làm call site mang return descriptor `Object`, trong khi `stringHandle.type()` có thể là `(String)String`. Đây là **mismatch của MethodType**, không phải Java assignment compatibility thông thường. Cách chính xác:
+gives the call site a return descriptor of `Object`, whereas `stringHandle.type()` might be `(String)String`. This is a **`MethodType` mismatch**, not ordinary Java assignment compatibility. The right approaches are:
 
 ```java
 String value = (String) stringHandle.invokeExact("hello");
 ```
 
-hoặc nếu muốn Object:
+or, if `Object` is desired:
 
 ```java
 Object value = stringHandle.invoke("hello");
 ```
 
-Trong trường hợp thứ ba, `invoke` có thể chuyển String result thành Object.
+In the third case, `invoke` can widen the `String` result to `Object`.
 
-### 3.2. Khi gọi không dùng result
+### 3.2. Invoking without using the result
 
 ```java
-int x = (int) handle.invokeExact(3, 4); // exact nếu return int.
-handle.invokeExact(3, 4);               // mismatch vì call site muốn void.
-handle.invoke(3, 4);                    // có thể bỏ kết quả qua adaptation.
+int x = (int) handle.invokeExact(3, 4); // exact if return is int.
+handle.invokeExact(3, 4);               // mismatch because call site expects void.
+handle.invoke(3, 4);                    // can drop the result via adaptation.
 ```
 
-Một handle thực sự trả `void`, như tới `PrintStream.println(String)`, có thể được gọi bằng `invokeExact` như statement nếu arguments và receiver cũng khớp.
+A handle that actually returns `void`, such as one for `PrintStream.println(String)`, can be called with `invokeExact` as a statement provided the arguments and receiver also match.
 
-## 4. So sánh chính xác từng loại chuyển đổi
+## 4. Exact Comparison of Each Conversion Kind
 
-| Call site so với target `(int,int)int` | `invokeExact` | `invoke` | Lý do |
+| Call site vs target `(int,int)int` | `invokeExact` | `invoke` | Reason |
 | --- | --- | --- | --- |
-| `(int,int)int` | OK | OK | Descriptor khớp hoàn toàn |
-| `(int,int)long` | WMT | OK | int → long result widening |
-| `(Integer,Integer)int` | WMT | OK | Unboxing sang int |
-| `(Object,Object)Object`, hai Objects chứa Integer | WMT | OK | Cast/unbox arguments, box result |
-| `(long,int)int` | WMT | WMT | Narrowing long → int không được asType ngầm cho phép |
-| `(Object,int)int`, Object thực là String | WMT | ClassCastException | Adapter tạo được nhưng cast/unbox runtime thất bại |
-| `(int,int)void` | WMT | OK | Return có thể bị bỏ qua |
-| `(int)int` | WMT | WMT | Sai arity đối với fixed-arity handle |
-| `(int,int)String` | WMT | WMT | Không chuyển int result thành String theo asType |
+| `(int,int)int` | OK | OK | Descriptors match completely |
+| `(int,int)long` | WMT | OK | `int → long` result widening |
+| `(Integer,Integer)int` | WMT | OK | Unboxing to `int` |
+| `(Object,Object)Object`, both Objects hold `Integer` | WMT | OK | Cast/unbox arguments, box result |
+| `(long,int)int` | WMT | WMT | Narrowing `long → int` is not implicitly permitted by `asType` |
+| `(Object,int)int`, actual Object is `String` | WMT | ClassCastException | Adapter is constructed, but runtime cast/unboxing fails |
+| `(int,int)void` | WMT | OK | Return value can be discarded |
+| `(int)int` | WMT | WMT | Wrong arity for a fixed-arity handle |
+| `(int,int)String` | WMT | WMT | Cannot convert `int` result to `String` via `asType` |
 
-Không xem bảng trên như cam kết tất cả `Throwable` từ target đều bị bắt. Các ngoại lệ do **phương thức đích** ném vẫn được truyền ra.
+Do not interpret the table as implying any `Throwable` from the target is caught. Exceptions thrown by the **target method** still propagate out.
 
-### 4.1. invoke cho phép gì?
+### 4.1. What does invoke allow?
 
-Một số conversion theo quy tắc `asType`:
+Conversions following `asType` rules:
 
 - **Primitive widening**: `byte→int`, `int→long`, `float→double`.
-- **Boxing**: target trả int, call site cần Object.
-- **Unboxing**: target cần int, call site có Integer hoặc Object chứa wrapper tương thích.
-- **Reference cast**: call site cung cấp Object, target cần String; việc cast được kiểm tra khi chạy.
-- **Drop result**: target trả giá trị nhưng call site muốn void.
+- **Boxing**: target returns `int`, call site expects `Object`.
+- **Unboxing**: target expects `int`, call site supplies `Integer` or an `Object` holding a compatible wrapper.
+- **Reference cast**: call site supplies `Object`, target expects `String`; the cast is checked at runtime.
+- **Drop result**: target returns a value, yet call site expects `void`.
 
-### 4.2. invoke không tự làm gì?
+### 4.2. What does invoke not do automatically?
 
-- Không tự ép hẹp `long→int` như một implicit conversion theo asType.
-- Không parse `"42"` thành int.
-- Không tự thêm hoặc loại arguments cho handle fixed arity.
-- Không làm StringBuilder trở thành String chỉ vì cả hai cùng implements CharSequence.
-- Không chặn ngoại lệ do target ném.
-- Không thay đổi MethodType của original handle tại chỗ.
+- Does not implicitly narrow `long→int` as an `asType` conversion.
+- Does not parse `"42"` into `int`.
+- Does not add or drop arguments for a fixed-arity handle.
+- Does not turn a `StringBuilder` into a `String` simply because both implement `CharSequence`.
+- Does not suppress exceptions thrown by the target.
+- Does not mutate the original handle's `MethodType` in place.
 
-Khi muốn chuyển kiểu **hẹp** có chủ ý, xem `MethodHandles.explicitCastArguments` và kiểm soát khả năng mất dữ liệu.
+When intentional **narrowing** conversions are required, see `MethodHandles.explicitCastArguments` and guard against data loss.
 
-## 5. Chương trình hoàn chỉnh 1: ExactVersusInvokeDemo
+## 5. Complete Program 1: ExactVersusInvokeDemo
 
-Chương trình Java 17+ lấy handle cho `static int add(int,int)`. Các lỗi được catch để tất cả stdout có kết quả xác định.
+A Java 17+ program obtaining a handle for `static int add(int,int)`. Errors are caught so that all stdout output is deterministic.
 
-**Tệp `ExactVersusInvokeDemo.java`:**
+**File `ExactVersusInvokeDemo.java`:**
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -229,14 +229,14 @@ public class ExactVersusInvokeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 ExactVersusInvokeDemo.java
 java ExactVersusInvokeDemo
 ```
 
-**Stdout đã xác minh trên Windows/JDK 24, tương thích Java 17:**
+**Stdout verified on Windows/JDK 24, Java 17 compatible:**
 
 ```text
 type = (int,int)int
@@ -251,23 +251,23 @@ invoke rejects narrowing long->int = true
 invoke bad reference cast = true
 ```
 
-### 5.1. Vì sao exact với Integer sai?
+### 5.1. Why does exact with Integer fail?
 
-`Integer.valueOf(3)` là biểu thức có static type `Integer`, trong khi target cần `int`. `invokeExact` không tự unbox. `invoke` có thể unbox và gọi target.
+`Integer.valueOf(3)` is an expression with static type `Integer`, whereas the target expects `int`. `invokeExact` does not unbox automatically. `invoke` can unbox and call the target.
 
-### 5.2. Vì sao invoke với long kết quả đúng, nhưng long argument sai?
+### 5.2. Why does invoke with a long result succeed, while a long argument fails?
 
-Ở `(long) mh.invoke(3,4)`, target trả int, call site muốn long: đó là **widening**, phù hợp.
+In `(long) mh.invoke(3,4)`, the target returns `int` and the call site expects `long`: that is **widening**, which is allowed.
 
-Ở `(int) mh.invoke(3L,4)`, call site cung cấp long cho target muốn int: đó là **narrowing**, không phải implicit asType conversion.
+In `(int) mh.invoke(3L,4)`, the call site supplies `long` to a target expecting `int`: that is **narrowing**, which is not an implicit `asType` conversion.
 
-### 5.3. Vì sao Object "bad" ném ClassCastException?
+### 5.3. Why does Object "bad" throw ClassCastException?
 
-Call site có type Object, nên JVM có thể xây adapter Object→int. Khi runtime object thực tế là String, nó không thể unbox thành int, vì vậy lỗi value cast/unboxing, không phải lỗi không thể định nghĩa adapter.
+The call site has type `Object`, so the JVM can construct an `Object→int` adapter. When the actual runtime object is `String`, it cannot be unboxed to `int`, producing a runtime value cast/unboxing failure rather than a failure to define the adapter.
 
-## 6. Receiver trong findVirtual: đừng quên đối số ẩn
+## 6. Receiver in findVirtual: Don't Forget the Hidden Argument
 
-Với `String.substring(int,int)`, ta tìm virtual method:
+For `String.substring(int,int)`, we look up the virtual method:
 
 ```java
 MethodHandle mh = MethodHandles.lookup().findVirtual(
@@ -275,42 +275,42 @@ MethodHandle mh = MethodHandles.lookup().findVirtual(
         MethodType.methodType(String.class, int.class, int.class));
 ```
 
-`MethodType` yêu cầu khi **lookup** là `(int,int)String`, vì nó mô tả chữ ký method `substring`. Nhưng type của **handle nhận được** là:
+The `MethodType` passed during **lookup** is `(int,int)String`, describing the `substring` method signature. Yet the type of the **resulting handle** is:
 
 ```text
 (String,int,int)String
  ^^^^^^
- receiver đứng ở vị trí đối số thứ nhất
+ receiver sits at the first argument position
 ```
 
-Lời gọi exact phải truyền String receiver, int start, int end và cast return String:
+An exact invocation must pass the `String` receiver, `int start`, `int end`, and cast the return to `String`:
 
 ```java
 String value = (String) mh.invokeExact("world", 1, 4);
 ```
 
-### 6.1. Static type quan trọng hơn runtime class với exact
+### 6.1. Static type matters more than runtime class for exact
 
-Nếu có:
+Given:
 
 ```java
 CharSequence cs = "world";
 String value = (String) mh.invokeExact(cs, 1, 4);
 ```
 
-thì receiver static type là `CharSequence`, không phải String: exact ném `WrongMethodTypeException` dù object thực là String.
+the receiver's static type is `CharSequence`, not `String`: `invokeExact` throws `WrongMethodTypeException` even though the runtime object is a `String`.
 
-Có thể đổi thành:
+You can change it to:
 
 ```java
 String value = (String) mh.invoke((Object) cs, 1, 4);
 ```
 
-nếu runtime object thực sự là String. Với một StringBuilder, cast sang String thất bại.
+if the runtime object is actually a `String`. With a `StringBuilder`, the runtime cast to `String` fails.
 
-### 6.2. Chương trình hoàn chỉnh 2: VirtualHandleDemo
+### 6.2. Complete Program 2: VirtualHandleDemo
 
-**Tệp `VirtualHandleDemo.java`:**
+**File `VirtualHandleDemo.java`:**
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -360,14 +360,14 @@ public class VirtualHandleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 VirtualHandleDemo.java
 java VirtualHandleDemo
 ```
 
-**Stdout đã xác minh:**
+**Verified stdout:**
 
 ```text
 virtual type = (String,int,int)String
@@ -380,21 +380,21 @@ bound type = (int,int)String
 bound exact result = orl
 ```
 
-### 6.3. bindTo thay đổi type và số lượng arguments
+### 6.3. bindTo changes the type and argument count
 
-`substring.bindTo("world")` cố định receiver, nên type của handle mới từ `(String,int,int)String` thành `(int,int)String`. Từ đó:
+`substring.bindTo("world")` binds the receiver, changing the new handle's type from `(String,int,int)String` to `(int,int)String`. Consequently:
 
 ```java
 String text = (String) bound.invokeExact(1, 4);
 ```
 
-là exact đúng. Nếu vẫn truyền thêm receiver vào bound handle, sẽ sai arity.
+is a valid exact call. Passing the receiver again to the bound handle would fail due to wrong arity.
 
-`bindTo` gắn một reference argument ở đầu handle. Để cố định primitive argument ở vị trí bất kỳ, cân nhắc `MethodHandles.insertArguments`.
+`bindTo` binds a leading reference argument on the handle. To fix a primitive argument or an argument at any position, consider `MethodHandles.insertArguments`.
 
-## 7. asType: adapter có chữ ký chính xác mới
+## 7. asType: An Adapter with a New Exact Signature
 
-Giả sử original handle có type `(int,int)int` nhưng caller cần result long. Có thể xây adapter một lần:
+Suppose the original handle has type `(int,int)int`, while the caller needs a `long` result. You can build an adapter once:
 
 ```java
 MethodHandle longReturn = original.asType(
@@ -402,7 +402,7 @@ MethodHandle longReturn = original.asType(
 long value = (long) longReturn.invokeExact(4, 9);
 ```
 
-Đây là snippet khi original target là method nhận hai int và trả int. `longReturn.type() == (int,int)long`, nên `invokeExact` **khớp với adapter**. Adapter sẽ widen kết quả int của target sang long.
+This snippet assumes `original` targets a method taking two `int`s and returning `int`. `longReturn.type() == (int,int)long`, so `invokeExact` **matches the adapter**. The adapter widens the target's `int` return value to `long`.
 
 ```text
 Caller:           (int,int)long
@@ -416,15 +416,15 @@ Adapter:          (int,int)long
 Original:         (int,int)int
 ```
 
-**Quan trọng:** `asType` không biến `invokeExact` thành `invoke`. Nó tạo **một handle mới mang type khác**. `invokeExact` vẫn yêu cầu khớp 100% với type của handle mà nó được gọi trên.
+**Important:** `asType` does not turn `invokeExact` into `invoke`. It creates **a new handle carrying a different type**. `invokeExact` still requires a 100% match against the type of the handle it is called on.
 
-### 7.1. asType có cho narrowing không?
+### 7.1. Does asType allow narrowing?
 
-Không phải mọi conversion đều hợp lệ. Nếu cần long→int ở argument, `asType` theo quy tắc bình thường từ chối và có thể ném `WrongMethodTypeException`. Đừng sử dụng `invoke` hoặc `asType` như một cơ chế tự động cắt bớt giá trị.
+Not every conversion is valid. If `long→int` is needed on an argument, standard `asType` rejects it and throws `WrongMethodTypeException`. Never rely on `invoke` or `asType` as an implicit truncation mechanism.
 
-### 7.2. Khi cần explicit narrowing
+### 7.2. When explicit narrowing is needed
 
-`MethodHandles.explicitCastArguments(target,newType)` có thể tạo adapter dùng explicit narrowing; cần kiểm tra miền giá trị vì long→int có thể mất dữ liệu. Ví dụ:
+`MethodHandles.explicitCastArguments(target,newType)` can build an adapter using explicit narrowing; validate value ranges because `long→int` can lose data. For example:
 
 ```java
 MethodHandle explicit = MethodHandles.explicitCastArguments(
@@ -432,20 +432,20 @@ MethodHandle explicit = MethodHandles.explicitCastArguments(
 int result = (int) explicit.invokeExact(4L, 9L);
 ```
 
-Đây là snippet với `maxHandle.type() == (int,int)int`. Result là 9, nhưng với các long vượt giới hạn int, semantics cast có thể làm giá trị thay đổi. Chỉ dùng nếu requirement thật sự cho phép narrowing.
+This snippet assumes `maxHandle.type() == (int,int)int`. The result is `9`, though for `long` values exceeding `int` range, cast semantics will alter the value. Use this only when requirements genuinely permit narrowing.
 
-### 7.3. insertArguments cố định các đối số
+### 7.3. insertArguments binds arguments
 
 ```java
 MethodHandle bound = MethodHandles.insertArguments(maxHandle, 0, 10);
 int result = (int) bound.invokeExact(9);
 ```
 
-Original có type `(int,int)int`, còn `bound.type()` là `(int)int`. Nếu target thực hiện max(10,9), kết quả 10. Sau khi biến đổi handle, luôn đọc `bound.type()` để biết chữ ký exact mới.
+The original has type `(int,int)int`, while `bound.type()` is `(int)int`. If the target computes `max(10,9)`, the result is `10`. After transforming a handle, always inspect `bound.type()` to confirm the new exact signature.
 
-## 8. Chương trình hoàn chỉnh 3: TypeAdapterDemo
+## 8. Complete Program 3: TypeAdapterDemo
 
-**Tệp `TypeAdapterDemo.java`:**
+**File `TypeAdapterDemo.java`:**
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -502,14 +502,14 @@ public class TypeAdapterDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 TypeAdapterDemo.java
 java TypeAdapterDemo
 ```
 
-**Stdout đã xác minh:**
+**Verified stdout:**
 
 ```text
 original type = (int,int)int
@@ -524,22 +524,22 @@ boxed adapter result = 9
 invokeWithArguments result = 9
 ```
 
-### 8.1. Bốn thay đổi trong ví dụ
+### 8.1. Four transformations in the example
 
-1. `asType` tạo adapted handle `(int,int)long` mà không sửa original.
-2. `explicitCastArguments` cho phép long arguments được cast về int.
-3. `insertArguments` rút arity từ hai int xuống một int.
-4. `asType((Object,Object)Object)` tạo một handle mà exact phải truyền **hai Object và nhận Object**.
+1. `asType` creates the adapted handle `(int,int)long` without modifying the original.
+2. `explicitCastArguments` allows `long` arguments to be cast down to `int`.
+3. `insertArguments` reduces arity from two `int`s to one `int`.
+4. `asType((Object,Object)Object)` creates a handle where `invokeExact` must pass **two Objects and receive Object**.
 
-Cụ thể, khi adapter yêu cầu Object, phải viết `(Object) Integer.valueOf(4)`; chỉ truyền `Integer.valueOf(4)` có static type Integer, khác Object, và exact vẫn sai.
+Specifically, when the adapter expects `Object`, you must write `(Object) Integer.valueOf(4)`; passing `Integer.valueOf(4)` directly has static type `Integer`, not `Object`, so `invokeExact` fails.
 
-### 8.2. invokeWithArguments khác invoke
+### 8.2. invokeWithArguments differs from invoke
 
-`invokeWithArguments(Object...)` là tiện ích cho danh sách arguments ở runtime, chuyển đổi từ các Object rồi trả Object. Nó không yêu cầu một call site có typed signature giống invokeExact, nhưng vẫn có thể throw khi số đối số hoặc conversion không hợp lệ. Không chọn nó trong hot loop chỉ để tránh suy nghĩ về MethodType nếu một typed invocation đã đủ rõ ràng.
+`invokeWithArguments(Object...)` is a convenience method for runtime argument lists, converting from `Object` elements and returning `Object`. It does not require a statically typed call site like `invokeExact`, yet it still throws if argument count or conversions are invalid. Avoid using it in hot loops merely to bypass thinking about `MethodType` when a typed invocation is already clear.
 
-## 9. Chương trình hoàn chỉnh 4: return type và statement context
+## 9. Complete Program 4: Return Type and Statement Context
 
-**Tệp `CallSiteReturnDemo.java`:**
+**File `CallSiteReturnDemo.java`:**
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -578,14 +578,14 @@ public class CallSiteReturnDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 CallSiteReturnDemo.java
 java CallSiteReturnDemo
 ```
 
-**Stdout đã xác minh:**
+**Verified stdout:**
 
 ```text
 type = (String)String
@@ -596,40 +596,40 @@ exact statement fails = true
 typed null exact = true
 ```
 
-### 9.1. Vì sao exact Object return fails?
+### 9.1. Why does exact Object return fail?
 
-Handle identity có type `(String)String`. Lệnh `Object ignored = identity.invokeExact("hello")` có call-site type `(String)Object`, không khớp return String. `invoke` lại có thể nâng String result lên Object.
+The `identity` handle has type `(String)String`. The statement `Object ignored = identity.invokeExact("hello")` produces a call-site type `(String)Object`, which mismatches the `String` return. `invoke`, by contrast, widens the `String` result to `Object`.
 
-### 9.2. Vì sao exact statement fails?
+### 9.2. Why does exact statement fail?
 
-Một lời gọi không dùng kết quả có return descriptor `void`. Nếu target thực tế trả String, exact thất bại. Với plain `invoke`, adapter có thể bỏ kết quả. Nếu handle trả void thật, exact statement vẫn hoàn toàn hợp lệ khi arguments khớp.
+An invocation that discards its result has return descriptor `void`. When the target returns `String`, `invokeExact` fails. With `invoke`, the adapter drops the result. If a handle truly returns `void`, an exact statement call is completely valid when arguments match.
 
-### 9.3. Tại sao phải cast null?
+### 9.3. Why cast null?
 
-`(String) identity.invokeExact((String)null)` bảo đảm static type String ở argument và return. Nếu literal null không cast, compiler có thể dùng descriptor khác, khiến exact mismatch dù giá trị runtime null gán được cho mọi reference.
+`(String) identity.invokeExact((String)null)` ensures static type `String` for both the argument and the return. If a `null` literal is left uncast, the compiler emits a different descriptor, causing an exact mismatch even though runtime `null` is assignable to any reference type.
 
-## 10. Exception: phân loại lỗi chính xác
+## 10. Exceptions: Classifying Errors Accurately
 
-| Exception | Thường xảy ra khi | Nên xử lý |
+| Exception | Typically occurs when | How to handle |
 | --- | --- | --- |
-| `WrongMethodTypeException` | Exact type mismatch hoặc invoke/asType adaptation không thực hiện được | So `handle.type()` và call-site signature |
-| `ClassCastException` | Adaptation reference được cho phép nhưng object runtime sai kiểu | Validate/cast input trước khi invoke |
-| `NullPointerException` | Thí dụ unboxing null thành primitive | Kiểm tra null và contract |
-| `NoSuchMethodException` | `Lookup.findXxx` không tìm thấy đúng method descriptor | Sửa lookup signature/name |
-| `IllegalAccessException` | Lookup thiếu quyền truy cập method/field | Tuân thủ access/module rules |
-| Ngoại lệ từ target | Business method tự ném, như `ArithmeticException` | Xử lý theo nghiệp vụ, không quy cho MethodType |
+| `WrongMethodTypeException` | Exact type mismatch, or `invoke`/`asType` adaptation cannot be formed | Compare `handle.type()` against call-site signature |
+| `ClassCastException` | Reference adaptation is valid structurally, but runtime object has wrong type | Validate/cast inputs before invoking |
+| `NullPointerException` | E.g., unboxing `null` into a primitive | Check nullability and contract |
+| `NoSuchMethodException` | `Lookup.findXxx` cannot find matching method descriptor | Fix lookup signature/name |
+| `IllegalAccessException` | Lookup lacks permission to access method/field | Respect access/module rules |
+| Exception from target | Business method throws, such as `ArithmeticException` | Handle per business logic; do not blame MethodType |
 
-`invokeExact` và `invoke` khai báo `throws Throwable` vì handle có thể gọi tới target ném bất kỳ Throwable nào. Trong demos có `main(String[] args) throws Throwable`. Trong production, thiết kế boundary exceptions có chủ đích thay vì catch `Throwable` và bỏ qua.
+`invokeExact` and `invoke` declare `throws Throwable` because a handle can invoke a target throwing any `Throwable`. Demos declare `main(String[] args) throws Throwable`. In production, design intentional exception boundaries rather than catching `Throwable` and ignoring it.
 
-### 10.1. Case narrowing: lỗi cấu hình, không phải lỗi dữ liệu ngẫu nhiên
+### 10.1. Narrowing case: configuration error, not random data error
 
-Nếu handle cần int nhưng caller truyền long, `invoke` không tự narrow. Sửa tốt nhất là **thống nhất API dùng int** khi đầu vào thực tế là int. Nếu caller thật sự quản lý long và nghiệp vụ cho phép thu hẹp, validate rồi tạo adapter `explicitCastArguments` có chủ đích.
+If a handle expects `int` yet the caller passes `long`, `invoke` will not narrow implicitly. The cleanest fix is **standardizing the API on `int`** when inputs are semantically `int`. If the caller genuinely manages `long` values and business rules allow narrowing, validate the range and intentionally create an `explicitCastArguments` adapter.
 
-### 10.2. ClassCastException là giai đoạn khác
+### 10.2. ClassCastException happens at a different stage
 
-Nếu caller đưa `(Object)"bad"` tới target cần int, JVM có thể tạo adapter Object→int về mặt descriptor. Khi chạy, String không thể unbox thành int nên ném ClassCastException. Điều này khác trường hợp `long→int` bị từ chối ngay bởi quy tắc chuyển type của adapter.
+If a caller passes `(Object)"bad"` to a target expecting `int`, the JVM can build an `Object→int` adapter at the descriptor level. At runtime, `String` cannot be unboxed to `int`, throwing `ClassCastException`. This differs from `long→int`, which is rejected immediately by adapter conversion rules.
 
-### 10.3. Không nuốt mọi lỗi
+### 10.3. Do not swallow all errors
 
 Anti-pattern:
 
@@ -637,313 +637,313 @@ Anti-pattern:
 try {
     mh.invokeExact(x, y);
 } catch (Throwable ignored) {
-    // Sai: có thể bỏ qua lỗi MethodType hoặc lỗi thật trong target.
+    // Wrong: can silently drop MethodType bugs or real target failures.
 }
 ```
 
-Đây là snippet cố ý sai về error handling. Hãy kiểm tra MethodType, sửa caller hoặc expose một exception rõ ràng. Không để lỗi type bị thay bằng kết quả null khiến phần còn lại của chương trình hiểu sai.
+This snippet is intentionally bad error handling. Check `MethodType`, fix the caller, or surface a clear exception. Never replace type errors with a `null` result that misleads the rest of the program.
 
-## 11. Reflection, invoker factories và convenience APIs
+## 11. Reflection, Invoker Factories, and Convenience APIs
 
-`java.lang.reflect.Method.invoke` khác với `MethodHandle.invoke`. Khi dùng reflection để gọi trực tiếp method placeholder mang tên `MethodHandle.invokeExact` trên đối tượng MethodHandle, đó **không phải** signature-polymorphic invocation và theo Javadoc Java 17 sẽ ném `UnsupportedOperationException`.
+`java.lang.reflect.Method.invoke` differs from `MethodHandle.invoke`. Using reflection to invoke the placeholder method named `MethodHandle.invokeExact` on a `MethodHandle` instance is **not** a signature-polymorphic invocation and, per Java 17 Javadoc, throws `UnsupportedOperationException`.
 
-Nếu thực sự cần một **MethodHandle đại diện cho invoker có type cụ thể**, API `MethodHandles.exactInvoker(type)` và `MethodHandles.invoker(type)` phục vụ bài toán này. Đây là kỹ thuật nâng cao trong framework/bytecode generation, không cần dùng để gọi một handle đơn giản trong code ứng dụng.
+If you genuinely need a **MethodHandle representing an invoker with a specific type**, `MethodHandles.exactInvoker(type)` and `MethodHandles.invoker(type)` serve that purpose. These are advanced tools for framework/bytecode generation and are unnecessary for calling a simple handle in application code.
 
-### 11.1. invokeWithArguments phù hợp khi nào?
+### 11.1. When is invokeWithArguments appropriate?
 
-- Bộ arguments được lưu trong `Object[]` hoặc được tạo lúc runtime.
-- Code bridge/framework muốn gọi handle có signature dynamic.
-- Test tools thử nhiều combinations của inputs.
-- Người viết chấp nhận boxing, kiểm tra kiểu runtime và chi phí bổ sung khi cần.
+- Arguments are stored in an `Object[]` or constructed at runtime.
+- Bridge/framework code must invoke handles with dynamic signatures.
+- Test harnesses exercise many input combinations.
+- You accept boxing, runtime type checks, and the extra overhead where warranted.
 
-Nhưng không xem invokeWithArguments là API “không có kiểu”. Nó vẫn có validation, exception semantics và variable arity rules.
+Still, do not treat `invokeWithArguments` as "untyped." It still enforces validation, exception semantics, and variable-arity rules.
 
-### 11.2. Varargs collector có quy tắc đặc biệt
+### 11.2. Varargs collectors have special rules
 
-Nếu `mh.isVarargsCollector() == true`, `invoke` có thể tự gom các trailing arguments theo quy tắc collector. Trái lại, với fixed-arity handle, số arguments sai thường dẫn tới WrongMethodTypeException. Trong bài, các demo dùng các handles fixed arity; không trộn lẫn varargs behavior vào kết luận cơ bản.
+If `mh.isVarargsCollector() == true`, `invoke` can automatically gather trailing arguments under collector rules. Conversely, for fixed-arity handles, a wrong argument count generally triggers `WrongMethodTypeException`. In this lesson, demos use fixed-arity handles; do not mix varargs behavior into baseline conclusions.
 
-## 12. Lookup, static/virtual/constructor và field handles
+## 12. Lookup, Static/Virtual/Constructor, and Field Handles
 
 ### 12.1. Static method
 
-`findStatic` tạo handle với parameters của static method, không có receiver. Ví dụ `static int add(int,int)` cho type `(int,int)int`.
+`findStatic` creates a handle with the static method's parameters and no receiver. For example, `static int add(int,int)` yields type `(int,int)int`.
 
 ### 12.2. Virtual method
 
-`findVirtual` tạo handle với receiver đầu tiên. Ví dụ `String.substring(int,int)` cho type `(String,int,int)String`.
+`findVirtual` creates a handle with a leading receiver. For example, `String.substring(int,int)` yields type `(String,int,int)String`.
 
 ### 12.3. Constructor
 
-`findConstructor` khi tìm constructor có những quy tắc type riêng; handle được tạo thường trả instance class. Kiểm tra `handle.type()` **sau lookup** trước khi exact invoke, không tự suy rằng constructor handle trả void chỉ vì constructor không có kiểu trả về trong cú pháp Java.
+`findConstructor` follows its own type rules during constructor lookup; the resulting handle typically returns an instance of the class. Check `handle.type()` **after lookup** before calling `invokeExact`, rather than assuming a constructor handle returns `void` just because constructors have no return type in Java syntax.
 
 ### 12.4. Field getter/setter
 
-Getter thường trả giá trị field, setter trả void; instance field handles có receiver, static field handles không có receiver. Các APIs `Lookup.findGetter/findSetter/findStaticGetter/findStaticSetter` có chữ ký khác nhau, nhưng vẫn tuân thủ quy tắc exact/invoke theo MethodType.
+Getters return the field value, setters return `void`; instance field handles take a receiver, static field handles do not. `Lookup.findGetter/findSetter/findStaticGetter/findStaticSetter` have distinct signatures, yet still obey exact/invoke rules per `MethodType`.
 
 ### 12.5. MethodHandles combinators
 
-`asType`, `bindTo`, `insertArguments`, `dropArguments`, `filterArguments`, `permuteArguments`, `asCollector`, `asSpreader` thay đổi hoặc điều phối arguments/results. Sau mỗi bước, có thể in `type()` của handle mới để kiểm tra. Không assume type của handle ban đầu vẫn được giữ nguyên.
+`asType`, `bindTo`, `insertArguments`, `dropArguments`, `filterArguments`, `permuteArguments`, `asCollector`, and `asSpreader` transform or coordinate arguments/results. After each step, print `type()` on the resulting handle to verify it. Never assume the original handle's type stays unchanged.
 
-## 13. Mẫu debug WrongMethodTypeException
+## 13. Pattern for Debugging WrongMethodTypeException
 
-Trình tự hữu ích:
+A useful sequence:
 
-1. **In `mh.type()`**.
-2. Xác nhận handle có phải fixed arity/varargs collector.
-3. Xem dùng `invokeExact` hay `invoke`.
-4. Đếm arguments, kể cả receiver của virtual handle.
-5. Kiểm tra static type từng argument, không chỉ runtime class.
-6. Kiểm tra cast trực tiếp trên kết quả.
-7. Nếu lời gọi là statement, kiểm tra return descriptor void.
-8. Nếu gọi trên adapter, xem **adapter.type()**, không type original.
-9. Nếu dùng invoke, phân loại chuyển đổi tương thích asType không.
-10. Nếu type có thể thích ứng nhưng object cast thất bại, xử lý `ClassCastException`/null.
-11. Nếu cần narrowing, kiểm tra business range rồi chọn explicit adapter.
-12. Nếu lỗi ở lookup, phân biệt `NoSuchMethodException`/`IllegalAccessException`.
-13. Sau khi sửa, chạy demo/unit tests kiểm tra cả success và failure cases.
+1. **Print `mh.type()`**.
+2. Confirm whether the handle is fixed arity or a varargs collector.
+3. Check whether `invokeExact` or `invoke` is used.
+4. Count arguments, including any receiver on a virtual handle.
+5. Check the static type of each argument, not just its runtime class.
+6. Check the direct cast on the return value.
+7. If invoked as a statement, check whether the return descriptor is `void`.
+8. If invoked on an adapter, check **`adapter.type()`**, not the original type.
+9. If using `invoke`, classify whether the conversion is `asType`-compatible.
+10. If the type is adaptable but object casting fails, handle `ClassCastException`/nulls.
+11. If narrowing is needed, validate business ranges before choosing an explicit adapter.
+12. If the error occurred during lookup, distinguish `NoSuchMethodException`/`IllegalAccessException`.
+13. After fixing, run demos/unit tests covering both success and failure cases.
 
-### 13.1. Một ví dụ debug nhanh
+### 13.1. A quick debugging example
 
 ```text
 Handle.type(): (String,int,int)String
 Call site:     (CharSequence,int,int)String
 Invoker:       invokeExact
-Lỗi:           WrongMethodTypeException
+Error:         WrongMethodTypeException
 
-Giải pháp 1: dùng receiver static String rồi exact.
-Giải pháp 2: dùng invoke nếu thật sự chấp nhận cast khi runtime.
-Giải pháp 3: tạo asType adapter có type mong muốn,
-             sau đó invokeExact đúng descriptor adapter.
+Solution 1: use a static String receiver, then invokeExact.
+Solution 2: use invoke if runtime cast checks are genuinely acceptable.
+Solution 3: create an asType adapter with the desired type,
+            then invokeExact matching the adapter's descriptor.
 ```
 
-Giải pháp 1 phù hợp khi code đã biết receiver là String. Giải pháp 2 mở ra khả năng runtime ClassCastException nếu receiver không phải String. Giải pháp 3 hữu ích trong một framework có API signature được chuẩn hóa.
+Solution 1 fits when code already knows the receiver is `String`. Solution 2 introduces the possibility of runtime `ClassCastException` if the receiver is not a `String`. Solution 3 is useful inside a framework with a standardized API signature.
 
-### 13.2. Không suy từ cách in value
+### 13.2. Do not infer types from printed values
 
-`Integer.valueOf(3)` và primitive `3` đều in là 3, nhưng static types khác nhau. Một kết quả `int 7` và `long 7L` cũng có display giống nhau; điều đó **không** làm descriptor giống nhau. Inspect source static types/casts.
+`Integer.valueOf(3)` and primitive `3` both print as `3`, yet their static types differ. An `int 7` and `long 7L` also print identically; that **does not** make their descriptors equal. Inspect source static types and casts.
 
-### 13.3. Kiểm tra ClassLoader
+### 13.3. Check ClassLoaders
 
-Các reference types trong MethodType là `Class<?>` objects. Hai class cùng tên nhưng do hai class loaders khác nhau nạp có thể là hai kiểu khác nhau. Khi debug framework/plugin runtime, đừng chỉ so chuỗi tên; type matching thực sự dùng resolved Class identity.
+Reference types in `MethodType` are `Class<?>` objects. Two classes with the same name loaded by different class loaders are **two distinct types**. When debugging plugin/framework runtimes, do not compare only class name strings; real type matching uses resolved `Class` identity.
 
-## 14. Thread safety và performance
+## 14. Thread Safety and Performance
 
-MethodHandle có tính **immutable**, nên object handle sau khi xây dựng có thể được chia sẻ. Nhưng một handle có thể gọi target sửa một `HashMap` mutable không được đồng bộ hoặc receiver đang có state. **MethodHandle immutable không tự làm target method thread-safe.**
+`MethodHandle` is **immutable**, so a constructed handle object can be shared. Yet a handle can invoke a target that mutates an unsynchronized `HashMap` or a stateful receiver. **An immutable MethodHandle does not make its target method thread-safe.**
 
-Về hiệu năng:
+On performance:
 
-- `invokeExact` gọi với descriptor chính xác.
-- `invoke` khi descriptor chính xác có hành vi như exact.
-- `invoke` khi descriptor khác có thể cần adaptation; JVM có thể tối ưu.
-- `asType` tạo adapter typed để nhiều call sites dùng lại khi hợp lý.
-- `invokeWithArguments` tiện cho dynamic use, nhưng có thể có chi phí boxing/array/adapter.
-- Lợi ích về tốc độ phụ thuộc JIT, stable call sites, method inlining, target complexity và workload.
+- `invokeExact` invokes with an exact descriptor.
+- `invoke` with an exact descriptor behaves like `invokeExact`.
+- `invoke` with a differing descriptor may require adaptation; the JVM may optimize it.
+- `asType` creates a typed adapter for reuse across multiple call sites where appropriate.
+- `invokeWithArguments` is convenient for dynamic use, though it can incur boxing/array/adapter overhead.
+- Speed depends on JIT, stable call sites, method inlining, target complexity, and workload.
 
-**Không** tuyên bố `invokeExact` nhanh hơn `invoke` một tỷ lệ cố định. Nếu thực sự cần benchmark, dùng JMH và so cả direct Java call, exact, invoke matching, invoke adapted, cached adapter exact và invokeWithArguments; tránh đo lookup/init trong vòng lặp nếu mục tiêu là invocation.
+**Never** claim `invokeExact` is faster than `invoke` by a fixed percentage. If you genuinely need benchmarks, use JMH and compare direct Java calls, exact calls, matching `invoke`, adapted `invoke`, cached `asType` exact calls, and `invokeWithArguments`; avoid measuring lookup/initialization inside the loop if invocation is the target.
 
-### 14.1. Ví dụ đo không công bằng
+### 14.1. Example of an unfair measurement
 
-Nếu vòng lặp exact đã giữ một MethodHandle, còn vòng lặp invoke tạo lookup mới mỗi iteration, kết quả đo chủ yếu là lookup/allocation. Tương tự, nếu chỉ một variant phải boxing và kết quả không được consume, benchmark không đo cùng công việc.
+If the `invokeExact` loop reuses a cached `MethodHandle` while the `invoke` loop performs a fresh lookup on every iteration, the benchmark mainly measures lookup and allocation. Likewise, if only one variant boxes values and results are not consumed, the benchmark is not measuring the same work.
 
-### 14.2. Chọn API theo độ rõ ràng trước
+### 14.2. Choose APIs for clarity first
 
-Với code biết type cố định và cần hiệu năng, `invokeExact` thể hiện hợp đồng rõ. Với input từ framework cần conversion hợp lệ, `invoke` hữu ích. Với arguments dạng array và dynamic arity, cân nhắc `invokeWithArguments`. Với public Java method thông thường đã biết tại compile time, direct Java call thường dễ đọc và dễ kiểm soát hơn; không phải mọi method call đều cần MethodHandle.
+For code with fixed types and performance needs, `invokeExact` expresses a strict contract. For framework inputs needing valid conversions, `invoke` is practical. For array arguments and dynamic arity, consider `invokeWithArguments`. For ordinary public Java methods known at compile time, direct Java calls are usually easier to read and maintain; not every method call needs `MethodHandle`.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Pitfalls
 
-**1.** “invokeExact chỉ kiểm tra arguments.” — Sai: có cả return type.
+**1.** "invokeExact only checks arguments." — False: it checks return type too.
 
-**2.** “Có thể exact gọi int target rồi cast kết quả thành long.” — Sai: cast quyết định return descriptor, dẫn tới mismatch.
+**2.** "I can call an `int` target with `invokeExact` and cast the result to `long`." — False: the cast sets the return descriptor, causing a mismatch.
 
-**3.** “Gán kết quả exact từ String target cho Object tự upcast.” — Sai nếu call-site return là Object.
+**3.** "Assigning an exact result from a `String` target to `Object` upcasts automatically." — False when the call-site return type becomes `Object`.
 
-**4.** “Bỏ kết quả exact khi target trả int vẫn hợp lệ.” — Sai: statement context dùng void.
+**4.** "Discarding the result of `invokeExact` on an `int`-returning target is valid." — False: statement context uses `void`.
 
-**5.** “invokeExact tự unbox Integer.” — Sai: static argument descriptor phải là int.
+**5.** "invokeExact unboxes `Integer` automatically." — False: static argument descriptor must be `int`.
 
-**6.** “invokeExact tự cast Object receiver thành String.” — Sai: cần exact String.
+**6.** "invokeExact casts an `Object` receiver to `String` automatically." — False: exact `String` is required.
 
-**7.** “invoke tự làm mọi conversion.” — Sai: chỉ các chuyển đổi tương thích asType.
+**7.** "invoke performs any conversion automatically." — False: only `asType`-compatible conversions.
 
-**8.** “invoke tự narrow long thành int.” — Sai: kiểu hẹp không được implicit adaptation cho phép.
+**8.** "invoke narrows `long` to `int` automatically." — False: narrowing is not allowed by implicit adaptation.
 
-**9.** “invoke tự parse chuỗi chứa số.” — Sai: không có parsing.
+**9.** "invoke parses numeric strings automatically." — False: no parsing occurs.
 
-**10.** “Sai arity sẽ được invoke tự thêm đối số.” — Sai với fixed-arity handles.
+**10.** "Wrong arity will be padded by `invoke`." — False for fixed-arity handles.
 
-**11.** “WrongMethodTypeException và ClassCastException là một.” — Sai: không tạo được adapter khác với adapter được tạo nhưng value runtime sai.
+**11.** "WrongMethodTypeException and ClassCastException are the same." — False: inability to build an adapter differs from a constructed adapter failing on a runtime value.
 
-**12.** “Unbox null luôn trả 0.” — Sai: có thể NullPointerException.
+**12.** "Unboxing null always yields 0." — False: throws `NullPointerException`.
 
-**13.** “Target throw ArithmeticException thì invoke đổi thành WrongMethodTypeException.” — Sai: target exception vẫn propagate.
+**13.** "If target throws ArithmeticException, `invoke` turns it into WrongMethodTypeException." — False: the target exception propagates.
 
-**14.** “MethodType.methodType(int,int,int) là ba đối số int.” — Sai: return type trước.
+**14.** "MethodType.methodType(int,int,int) means three `int` parameters." — False: return type comes first.
 
-**15.** “findVirtual type chỉ chứa declared args.” — Sai: có receiver.
+**15.** "findVirtual type includes only declared args in the resulting handle." — False: the resulting handle includes the receiver.
 
-**16.** “bindTo giữ nguyên type ban đầu.” — Sai: rút receiver argument.
+**16.** "bindTo preserves the original type." — False: it removes the leading reference argument.
 
-**17.** “asType sửa original handle tại chỗ.” — Sai: trả handle mới.
+**17.** "asType mutates the original handle in place." — False: it returns a new handle.
 
-**18.** “Exact trên adapted handle vẫn phải khớp original type.” — Sai: khớp adapter.type().
+**18.** "invokeExact on an adapted handle still matches the original type." — False: it must match `adapter.type()`.
 
-**19.** “explicitCastArguments giống hệt asType.” — Sai: hỗ trợ explicit conversions khác.
+**19.** "explicitCastArguments is identical to asType." — False: it supports different explicit conversions.
 
-**20.** “Long narrowing không bao giờ mất dữ liệu.” — Sai: phải validate input.
+**20.** "Long narrowing never loses data." — False: input ranges must be validated.
 
-**21.** “invokeWithArguments giống Method.invoke trong reflection.” — Sai: API và semantics khác.
+**21.** "invokeWithArguments is identical to reflection's Method.invoke." — False: different APIs and semantics.
 
-**22.** “Dùng reflection để gọi MethodHandle.invokeExact sẽ thực hiện normal exact invocation.” — Sai theo Javadoc.
+**22.** "Using reflection to invoke the placeholder MethodHandle.invokeExact executes a normal exact invocation." — False per Javadoc.
 
-**23.** “Không cần cast null khi exact reference type rõ ràng.” — Dễ sai: static descriptor cho null literal có thể là Void.
+**23.** "No need to cast `null` when the exact reference type is obvious." — Error-prone: static descriptor for an uncast `null` literal can be `Void`.
 
-**24.** “Một handle exact chạy ở call site này thì site khác luôn chạy.” — Sai: từng site có descriptor riêng.
+**24.** "If an exact handle works at one call site, it works at every call site." — False: each call site has its own descriptor.
 
-**25.** “MethodHandle immutable nghĩa target method thread-safe.” — Sai: state đích có thể mutable.
+**25.** "An immutable MethodHandle implies a thread-safe target method." — False: target state may be mutable.
 
-**26.** “Lookup.findStatic thiếu method ném WrongMethodTypeException.” — Không: lookup errors riêng.
+**26.** "Lookup.findStatic throws WrongMethodTypeException for a missing method." — False: lookup errors are separate.
 
-**27.** “MethodHandle vượt qua access/module restrictions.” — Sai: Lookup tuân thủ quyền truy cập.
+**27.** "MethodHandle bypasses access/module restrictions." — False: Lookup obeys access controls.
 
-**28.** “Tất cả handles đều có variable arity.” — Sai: phần lớn là fixed arity.
+**28.** "All handles have variable arity." — False: most have fixed arity.
 
-**29.** “invokeWithArguments không bao giờ thất bại do kiểu.” — Sai: conversion/arity vẫn bị kiểm tra.
+**29.** "invokeWithArguments never fails on type errors." — False: conversions and arity are still checked.
 
-**30.** “invokeExact luôn nhanh hơn N lần.” — Không có số N chung; cần benchmark.
+**30.** "invokeExact is always N times faster." — There is no universal factor N; benchmark properly.
 
-**31.** “Chỉ nhìn runtime class là biết exact signature.” — Sai: static type/cast tại call site quan trọng.
+**31.** "Looking at runtime class alone tells you the exact signature." — False: static types/casts at the call site matter.
 
-**32.** “Constructor handle phải trả void vì constructor khai báo không return.” — Sai: xem handle.type() thực tế.
+**32.** "A constructor handle must return void because constructors declare no return type." — False: inspect actual `handle.type()`.
 
-**33.** “Call-site return Object chắc chắn chạy exact với mọi reference.” — Sai: phải trùng return type.
+**33.** "Call-site return Object works with invokeExact for any reference." — False: return types must match.
 
-**34.** “MethodHandle.type() không bị ảnh hưởng bởi combinators.” — Sai: adapted handles có thể mang type khác.
+**34.** "MethodHandle.type() is unaffected by combinators." — False: adapted handles can have new types.
 
-**35.** “Catch(Throwable) rồi trả null là cách sửa lỗi typing.” — Sai: che cả lỗi runtime nghiêm trọng của target.
+**35.** "Catching Throwable and returning null fixes typing bugs." — False: it hides critical runtime failures from the target.
 
-## 16. Checklist cho code review
+## 16. Code Review Checklist
 
-- [ ] Đã kiểm tra `handle.type()`?
-- [ ] Đã phân biệt MethodType khi lookup và MethodType của handle nhận được?
-- [ ] Có đủ arguments theo arity?
-- [ ] Với virtual method, đã truyền receiver đúng kiểu chưa?
-- [ ] Với static method, đã tránh thêm receiver thừa?
-- [ ] Với bound handle, đã dùng type sau bindTo chưa?
-- [ ] Đối số exact có đúng static types, không chỉ runtime types?
-- [ ] Giá trị trả về exact có cast trực tiếp đúng kiểu?
-- [ ] Đã hiểu call site expression không cast thường có return Object?
-- [ ] Nếu không dùng result, handle có thật sự trả void để exact statement?
-- [ ] Null argument exact có ép về đúng reference type khi cần?
-- [ ] Khi dùng invoke, conversion có tương thích asType?
-- [ ] Không kỳ vọng invoke implicit primitive narrowing?
-- [ ] Không kỳ vọng invoke tự parse String thành int?
-- [ ] Đã phân biệt WrongMethodTypeException, ClassCastException, NPE?
-- [ ] Có xử lý ngoại lệ do chính target ném?
-- [ ] Nếu cần adaptation thường xuyên, có xem xét asType tại initialization?
-- [ ] Nếu cần narrowing, đã validate miền giá trị trước explicitCastArguments?
-- [ ] Có biết asType không sửa original MethodHandle?
-- [ ] Với Object arguments, có cân nhắc invokeWithArguments hoặc adapter rõ ràng?
-- [ ] Đã phân biệt invokeWithArguments với core reflection?
-- [ ] Có tuân thủ Lookup access/modules và không bypass bừa bãi?
-- [ ] Nếu target có mutable state, đã đảm bảo thread safety riêng?
-- [ ] Đã kiểm thử exact thành công lẫn exact mismatch return/args?
-- [ ] Đã kiểm thử invoke widening/unboxing và casting failure?
-- [ ] Đã kiểm thử virtual receiver và bound receiver?
-- [ ] Đã chạy Java 17+ demos, xác minh đúng output?
-- [ ] Khi benchmark, đã tách lookup creation khỏi invocation?
-- [ ] Không công bố speedup nếu chưa đo?
-- [ ] Không dùng API legacy hoặc assumptions về JDK implementation details?
+- [ ] Inspected `handle.type()`?
+- [ ] Distinguished lookup `MethodType` from resulting handle `MethodType`?
+- [ ] Supplied the right argument count for arity?
+- [ ] For virtual methods, passed the receiver with the exact type?
+- [ ] For static methods, avoided adding an extra receiver?
+- [ ] For bound handles, used the post-`bindTo` type?
+- [ ] Exact arguments have matching static types, not merely runtime types?
+- [ ] Exact return value has a matching direct cast?
+- [ ] Aware that uncast call-site expressions often have return type `Object`?
+- [ ] If discarding result, does the handle genuinely return `void` for an exact statement?
+- [ ] Exact `null` arguments are cast to the right reference type when needed?
+- [ ] When using `invoke`, conversions are `asType`-compatible?
+- [ ] Not expecting implicit primitive narrowing from `invoke`?
+- [ ] Not expecting `invoke` to parse `String` to `int`?
+- [ ] Distinguished `WrongMethodTypeException`, `ClassCastException`, and `NPE`?
+- [ ] Handled exceptions thrown by the target itself?
+- [ ] If frequent adaptation is needed, considered `asType` at initialization?
+- [ ] If narrowing is needed, validated value ranges before `explicitCastArguments`?
+- [ ] Aware that `asType` does not mutate the original `MethodHandle`?
+- [ ] For `Object` arguments, evaluated `invokeWithArguments` vs explicit adapters?
+- [ ] Distinguished `invokeWithArguments` from core reflection?
+- [ ] Respected `Lookup` access/module boundaries without arbitrary bypasses?
+- [ ] If target holds mutable state, ensured thread safety separately?
+- [ ] Tested exact success as well as exact return/argument mismatches?
+- [ ] Tested `invoke` widening/unboxing and casting failures?
+- [ ] Tested virtual receivers and bound receivers?
+- [ ] Run Java 17+ demos and verified exact output?
+- [ ] Separated lookup creation from invocation when benchmarking?
+- [ ] Avoided claiming unmeasured speedups?
+- [ ] Avoided legacy APIs or assumptions about JDK implementation internals?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1.** MethodHandle là gì? — Tham chiếu typed tới một hành vi có thể thực thi.
+**1.** What is a MethodHandle? — A typed reference to an executable behavior.
 
-**2.** MethodType gồm gì? — Return type và danh sách parameter types.
+**2.** What does MethodType contain? — A return type and an ordered list of parameter types.
 
-**3.** `MethodType.methodType(int.class,int.class,int.class)` nghĩa gì? — Return int, hai parameters int.
+**3.** What does `MethodType.methodType(int.class,int.class,int.class)` mean? — Returns `int`, takes two `int` parameters.
 
-**4.** invokeExact yêu cầu gì? — Call-site descriptor trùng toàn bộ MethodHandle.type().
+**4.** What does `invokeExact` require? — Call-site descriptor matching `MethodHandle.type()` completely.
 
-**5.** invoke xử lý thế nào khi descriptor khớp? — Như invokeExact.
+**5.** How does `invoke` behave when descriptors match? — Just like `invokeExact`.
 
-**6.** invoke xử lý thế nào khi descriptor không khớp? — Thử adaptation tương đương asType.
+**6.** How does `invoke` behave when descriptors differ? — Attempts adaptation equivalent to `asType`.
 
-**7.** Exact với return long nhưng handle trả int? — WrongMethodTypeException.
+**7.** Calling `invokeExact` expecting `long` when handle returns `int`? — `WrongMethodTypeException`.
 
-**8.** Invoke với return long và handle trả int? — Có thể widen int→long.
+**8.** Calling `invoke` expecting `long` when handle returns `int`? — Can widen `int→long`.
 
-**9.** Exact với Integer nhưng handle nhận int? — WrongMethodTypeException.
+**9.** Calling `invokeExact` with `Integer` when handle expects `int`? — `WrongMethodTypeException`.
 
-**10.** Invoke với Integer nhưng handle nhận int? — Có thể unbox.
+**10.** Calling `invoke` with `Integer` when handle expects `int`? — Can unbox.
 
-**11.** Invoke với long nhưng handle nhận int? — Implicit narrowing bị từ chối.
+**11.** Calling `invoke` with `long` when handle expects `int`? — Implicit narrowing is rejected.
 
-**12.** Invoke với Object chứa String nhưng target nhận int? — ClassCastException nếu cast/unbox runtime không thành công.
+**12.** Calling `invoke` with an `Object` holding `String` when target expects `int`? — `ClassCastException` when runtime cast/unboxing fails.
 
-**13.** Null unbox tới primitive gây gì? — NullPointerException.
+**13.** Unboxing `null` to a primitive causes what? — `NullPointerException`.
 
-**14.** Vì sao Object assignment với exact có thể fail? — Return descriptor Object khác return type của handle.
+**14.** Why can assigning an `invokeExact` result to `Object` fail? — The `Object` return descriptor differs from the handle's return type.
 
-**15.** Vì sao exact statement có thể fail khi target trả int? — Call-site return void mismatch.
+**15.** Why can an `invokeExact` statement fail when target returns `int`? — Call-site `void` return mismatch.
 
-**16.** findVirtual khác findStatic ở đâu? — Receiver nằm trong handle type của virtual call.
+**16.** How does `findVirtual` differ from `findStatic`? — The receiver appears in the virtual handle's type.
 
-**17.** String.substring(int,int) virtual handle type gì? — (String,int,int)String.
+**17.** What is the virtual handle type for `String.substring(int,int)`? — `(String,int,int)String`.
 
-**18.** bindTo receiver làm gì? — Cố định reference receiver, giảm arity.
+**18.** What does `bindTo` on a receiver do? — Fixes the reference receiver, reducing arity.
 
-**19.** asType có đổi original handle không? — Không, tạo adapter mới.
+**19.** Does `asType` mutate the original handle? — No, it creates a new adapter.
 
-**20.** Adapter (int,int)long exact được gọi thế nào? — Cast return long với hai int args.
+**20.** How is an `(int,int)long` adapter invoked with `invokeExact`? — Cast the return to `long` with two `int` args.
 
-**21.** explicitCastArguments dùng làm gì? — Tạo adapter với explicit conversions, có thể narrowing.
+**21.** What is `explicitCastArguments` for? — Creating an adapter with explicit conversions, potentially narrowing.
 
-**22.** Rủi ro narrowing là gì? — Mất bits/giá trị.
+**22.** What is the risk of narrowing? — Loss of bits or value truncation.
 
-**23.** insertArguments thay đổi gì? — Cố định một số đối số, thay đổi type handle.
+**23.** What does `insertArguments` change? — Fixes specific arguments, changing the handle's type.
 
-**24.** invokeWithArguments tiện với dạng input nào? — Object[]/danh sách runtime arguments.
+**24.** Which input forms suit `invokeWithArguments`? — `Object[]` or runtime argument lists.
 
-**25.** invokeWithArguments giống reflect Method.invoke không? — Không.
+**25.** Is `invokeWithArguments` identical to reflection `Method.invoke`? — No.
 
-**26.** WrongMethodTypeException đến từ đâu? — Mismatch exact hoặc asType adaptation thất bại.
+**26.** Where does `WrongMethodTypeException` come from? — Exact mismatch or failed `asType` adaptation.
 
-**27.** Target ném ArithmeticException thì sao? — Exception đó propagate.
+**27.** What happens if the target throws `ArithmeticException`? — That exception propagates.
 
-**28.** Tại sao main demos khai báo throws Throwable? — Invokers có khai báo throws Throwable.
+**28.** Why does `main` in demos declare `throws Throwable`? — Invokers declare `throws Throwable`.
 
-**29.** Lookup thiếu quyền thường báo lỗi gì? — IllegalAccessException.
+**29.** What error typically signals insufficient Lookup privilege? — `IllegalAccessException`.
 
-**30.** Lookup không tìm thấy signature? — NoSuchMethodException.
+**30.** What error signals a signature not found during lookup? — `NoSuchMethodException`.
 
-**31.** MethodHandle immutable có bảo đảm target thread-safe? — Không.
+**31.** Does an immutable `MethodHandle` guarantee the target is thread-safe? — No.
 
-**32.** Có thể exact gọi null mà không cast không? — Nên cast về target reference type để có static descriptor đúng.
+**32.** Can `invokeExact` pass uncast `null` for a clear reference type? — Cast it to the target reference type to produce the right static descriptor.
 
-**33.** invokeExact có luôn nhanh hơn invoke? — Không có bảo đảm định lượng.
+**33.** Is `invokeExact` always faster than `invoke`? — There is no quantitative guarantee.
 
-**34.** Khi nào dùng invokeExact? — Khi signature xác định, có thể đảm bảo toàn bộ call-site type khớp.
+**34.** When to use `invokeExact`? — When signatures are fixed and the entire call-site type can be matched strictly.
 
-**35.** Khi nào dùng invoke? — Khi cần conversions asType hợp lệ hoặc API dynamic.
+**35.** When to use `invoke`? — When valid `asType` conversions or dynamic call sites are needed.
 
-**36.** Muốn biết lý do WMT đầu tiên nên làm gì? — Đọc mh.type(), rồi kiểm tra argument/return static types và receiver.
+**36.** First step when diagnosing a WMT error? — Inspect `mh.type()`, then check argument/return static types and receiver.
 
-**37.** Constructor handle luôn có return void không? — Không, xem type của handle sau lookup.
+**37.** Does a constructor handle always return `void`? — No, inspect the handle's `type()` after lookup.
 
-**38.** Các combinators có thể thay đổi MethodType không? — Có.
+**38.** Can combinators change `MethodType`? — Yes.
 
-**39.** Reflective invoke của method placeholder MethodHandle.invokeExact có thay thế actual invocation được không? — Không.
+**39.** Can reflective `invoke` of the placeholder `MethodHandle.invokeExact` replace an actual invocation? — No.
 
-**40.** Quy tắc quan trọng nhất? — invokeExact **khớp tuyệt đối**; invoke **adapt được nếu tương thích asType**.
+**40.** Most important rule? — `invokeExact` **matches strictly**; `invoke` **adapts if `asType`-compatible**.
 
-## 18. Tài liệu chính thức Java SE 17
+## 18. Official Java SE 17 Documentation
 
-- [MethodHandle — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html): signature polymorphism, invokeExact, invoke, invokeWithArguments, asType và các lỗi runtime.
-- [MethodType — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodType.html): mô tả return/parameter types và các APIs tạo method descriptors.
-- [MethodHandles — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html): lookup, insertArguments, explicitCastArguments, invoker và combinators.
-- [MethodHandles.Lookup — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): findStatic, findVirtual, constructor/field và access rules.
-- [WrongMethodTypeException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): không khớp type giữa invocation và handle.
-- [JLS §15.12.3 — Java SE 17](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12.3): quy tắc compilation của signature-polymorphic calls.
-- [JVMS §5.4.3.3 — Java SE 17](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html#jvms-5.4.3.3): symbolic method reference resolution và signature-polymorphic invokers.
+- [MethodHandle — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html): signature polymorphism, `invokeExact`, `invoke`, `invokeWithArguments`, `asType`, and runtime errors.
+- [MethodType — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodType.html): describing return/parameter types and factories for method descriptors.
+- [MethodHandles — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html): lookup, `insertArguments`, `explicitCastArguments`, invokers, and combinators.
+- [MethodHandles.Lookup — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findStatic`, `findVirtual`, constructor/field lookups, and access rules.
+- [WrongMethodTypeException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): type mismatch between invocation and handle.
+- [JLS §15.12.3 — Java SE 17](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12.3): compilation rules for signature-polymorphic calls.
+- [JVMS §5.4.3.3 — Java SE 17](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html#jvms-5.4.3.3): symbolic method reference resolution and signature-polymorphic invokers.
 
-**Ghi nhớ:** `invokeExact` chỉ thành công nếu **cả arguments, receiver và kiểu trả về tại call site** giống hệt `MethodHandle.type()`. `invoke` có thể tạo adaptation tương đương `asType`, cho phép boxing, unboxing, widening và reference cast phù hợp nhưng **không tự thực hiện mọi phép chuyển kiểu**. Nếu muốn exact gọi với một chữ ký khác, hãy xây `asType` adapter mang đúng type rồi gọi exact trên adapter; nếu cần narrowing thì phải có explicit conversion và kiểm tra dữ liệu. Khi lỗi, hãy xem `type()`, static types và cast ở call site thay vì chỉ nhìn các giá trị in ra.
+**Takeaway:** `invokeExact` succeeds only if **arguments, receiver, and return type at the call site** match `MethodHandle.type()` identically. `invoke` can perform `asType`-equivalent adaptation, allowing valid boxing, unboxing, widening, and reference casts, yet **does not perform arbitrary conversions**. To use `invokeExact` with a different signature, build an `asType` adapter with the desired type and invoke `invokeExact` on that adapter; if narrowing is needed, use an explicit conversion and validate input values. When debugging errors, inspect `type()`, static types, and call-site casts rather than merely looking at printed runtime values.

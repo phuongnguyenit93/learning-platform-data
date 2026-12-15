@@ -1,52 +1,52 @@
-# Phân biệt class loader leak với bộ nhớ chưa được hệ điều hành thu hồi ngay
+# Distinguishing a Class Loader Leak from Memory Not Yet Reclaimed by the OS
 
 **Module:** JAVA_VERSION_JAVA16  
-**Chương:** Elastic Metaspace  
-**Áp dụng:** Java 16 trở lên; dùng các khái niệm class unloading, Metaspace và công cụ chẩn đoán còn phù hợp trong JDK hiện đại.
+**Chapter:** Elastic Metaspace  
+**Applies to:** Java 16 and later; uses class unloading, Metaspace concepts, and diagnostic tools that remain relevant in modern JDKs.
 
-Khi một ứng dụng Java nạp rồi dỡ plugin, redeploy ứng dụng hoặc tạo nhiều class động, bộ nhớ Metaspace có thể tăng. Sau khi dỡ plugin, số liệu bộ nhớ của process không nhất thiết giảm ngay. Điều này chưa đủ để kết luận có class loader leak.
+When a Java application loads and unloads plugins, redeploys applications, or generates many dynamic classes, Metaspace memory can grow. After unloading a plugin, process memory metrics do not necessarily drop right away. That alone is not enough to conclude a class loader leak.
 
-Cần tách ba câu hỏi:
+Three questions must be separated:
 
-1. **Class còn được giữ sống không?** Nếu class loader vẫn reachable từ GC roots, các class do loader định nghĩa chưa thể unload.
-2. **Metadata đã được giải phóng chưa?** Sau class unloading, phần Metaspace đã dùng có thể giảm và vùng trống được tái sử dụng.
-3. **Bộ nhớ đã được trả cho hệ điều hành chưa?** JVM có thể giữ một phần vùng đã commit để tái sử dụng; RSS của process cũng bao gồm nhiều loại bộ nhớ khác ngoài Metaspace.
+1. **Are classes still kept alive?** If the class loader remains reachable from GC roots, classes defined by that loader cannot unload yet.
+2. **Has metadata been freed?** After class unloading, used Metaspace can drop and free regions can be reused.
+3. **Has memory been returned to the operating system?** The JVM may retain part of committed regions for reuse; process RSS also encompasses many memory types beyond Metaspace.
 
-Hai tình huống có thể trông giống nhau ở Task Manager hoặc `ps`, nhưng cách xử lý khác nhau. Class loader leak cần tìm và loại bỏ tham chiếu giữ loader sống. Bộ nhớ đã có thể tái sử dụng nhưng chưa uncommit không nhất thiết là lỗi.
+The two situations can look similar in Task Manager or `ps`, yet their remedies differ. A class loader leak requires finding and removing references keeping the loader alive. Memory available for reuse that has not yet been uncommitted is not necessarily a bug.
 
-## 1. Ba trạng thái bộ nhớ cần phân biệt
+## 1. Three Memory States to Distinguish
 
-Trên HotSpot, class metadata được quản lý trong native memory của Metaspace. Elastic Metaspace từ Java 16 (JEP 387) cải thiện việc quản lý chunk và khả năng trả vùng nhớ không còn cần thiết. Để đọc số liệu, phân biệt:
+In HotSpot, class metadata is managed in Metaspace native memory. Elastic Metaspace from Java 16 (JEP 387) improves chunk management and the ability to return unneeded memory regions. To read metrics, distinguish:
 
-| Chỉ số | Ý nghĩa | Có thể giảm ngay sau class unloading không? |
+| Metric | Meaning | Can It Drop Immediately After Class Unloading? |
 | --- | --- | --- |
-| Metaspace used | Phần vùng Metaspace đang được metadata sử dụng | Thường giảm khi metadata của class đã unload; mức giảm phụ thuộc workload |
-| Metaspace committed | Vùng native memory JVM đã commit để allocator sử dụng | Có thể giữ nguyên để tái sử dụng rồi mới uncommit |
-| Metaspace reserved | Không gian địa chỉ JVM đã reserve cho Metaspace | Không đồng nghĩa với RAM vật lý đang dùng |
-| Process RSS | Các trang bộ nhớ của process hiện đang resident trong RAM | Không nhất thiết giảm cùng lúc với Metaspace used |
+| Metaspace used | Portion of Metaspace currently used by metadata | Usually drops when unloaded class metadata is freed; extent depends on workload |
+| Metaspace committed | Native memory region the JVM committed for allocator use | May stay unchanged for reuse before being uncommitted |
+| Metaspace reserved | Address space the JVM reserved for Metaspace | Not synonymous with physical RAM in use |
+| Process RSS | Memory pages of the process currently resident in RAM | Does not necessarily drop at the same time as Metaspace used |
 
-Các chỉ số này mô tả các lớp khác nhau. `Reserved` không phải lượng RAM đã tiêu thụ. `Committed` cũng không đồng nghĩa toàn bộ committed pages đang resident. RSS lại tính cả heap, thread stacks, code cache, direct buffers và các vùng native khác.
+These metrics describe different layers. `Reserved` is not consumed RAM. `Committed` also does not mean all committed pages are resident. Meanwhile, RSS counts heap, thread stacks, code cache, direct buffers, and other native regions.
 
-## 2. Class loader leak là gì?
+## 2. What Is a Class Loader Leak?
 
-Class loader leak xảy ra khi class loader lẽ ra đã kết thúc vòng đời vẫn còn reachable từ một đường tham chiếu sống. Vì defining class loader là một phần của danh tính class, JVM không thể unload các class do loader đó định nghĩa khi loader vẫn còn được giữ sống.
+A class loader leak occurs when a class loader whose lifecycle should have ended remains reachable via a live reference path. Because the defining class loader is part of class identity, the JVM cannot unload classes defined by that loader while the loader is still kept alive.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Static registry hoặc cache ở application/server class loader giữ instance, `Class<?>`, `Method` hoặc `MethodHandle` của plugin.
-- Thread do plugin tạo ra vẫn chạy sau khi plugin dừng.
-- Thread pool dùng chung giữ `ThreadLocal` hoặc thread context class loader (TCCL) trỏ tới plugin loader.
-- Event listener, scheduler, callback hoặc shutdown hook chưa được gỡ.
-- Native code giữ JNI global reference tới object được định nghĩa bởi plugin loader.
-- Một method của plugin vẫn đang chạy và stack frame còn giữ class/object liên quan.
+- A static registry or cache in the application/server class loader holds a plugin's instance, `Class<?>`, `Method`, or `MethodHandle`.
+- A thread created by the plugin keeps running after the plugin stops.
+- A shared thread pool retains a `ThreadLocal` or thread context class loader (TCCL) pointing to the plugin loader.
+- An event listener, scheduler, callback, or shutdown hook was not removed.
+- Native code holds a JNI global reference to an object defined by the plugin loader.
+- A plugin method is still running and its stack frame retains related classes/objects.
 
-Ví dụ đường tham chiếu:
+Example reference path:
 
 ```text
 GC Root
   |
   v
-Static registry trong application loader
+Static registry in application loader
   |
   v
 Plugin instance / Class<?> / Method
@@ -55,290 +55,290 @@ Plugin instance / Class<?> / Method
 Plugin defining class loader
   |
   v
-Class metadata trong Metaspace
+Class metadata in Metaspace
 ```
 
-Chỉ đóng JAR hoặc gọi `URLClassLoader.close()` không phá được các đường tham chiếu này. Cần dừng thành phần của plugin và gỡ các tham chiếu khỏi những đối tượng có vòng đời dài hơn plugin.
+Merely closing the JAR or calling `URLClassLoader.close()` does not break these reference paths. You must stop the plugin's components and remove references from objects with longer lifetimes than the plugin.
 
-## 3. Bộ nhớ chưa được trả về hệ điều hành là gì?
+## 3. What Is Memory Not Yet Returned to the Operating System?
 
-Khi class loader đã được thu hồi và class unloading diễn ra, metadata không còn cần thiết sẽ trở thành vùng trống trong bộ quản lý Metaspace. JVM có thể:
+Once the class loader has been reclaimed and class unloading takes place, unneeded metadata becomes free space in the Metaspace manager. The JVM can:
 
-1. Tái sử dụng vùng trống cho class metadata được nạp sau đó.
-2. Giữ một phần vùng đã commit để tránh phải xin lại native memory khi workload tiếp tục.
-3. Uncommit các vùng/chunk phù hợp khi chính sách quản lý Metaspace xác định chúng không còn cần giữ.
+1. Reuse free space for class metadata loaded later.
+2. Keep part of committed memory to avoid re-requesting native memory as workload continues.
+3. Uncommit eligible regions/chunks when Metaspace management policy determines they no longer need to be kept.
 
-Vì thế, có thể thấy Metaspace used giảm trong khi committed hoặc RSS thay đổi ít. Đây là tình huống có thể bình thường: dữ liệu class đã được giải phóng, nhưng JVM vẫn giữ một phần bộ nhớ để tái sử dụng.
+Therefore, you may see Metaspace used drop while committed or RSS changes little. This can be normal: class data was freed, yet the JVM retains part of the memory for reuse.
 
-Elastic Metaspace cải thiện khả năng thu hồi ở mức allocator; nó không cam kết RSS của process phải giảm ngay sau mỗi lần unload. Việc uncommit phụ thuộc kích thước vùng có thể trả, trạng thái allocator, thời điểm GC và chính sách runtime.
+Elastic Metaspace improves reclamation at the allocator level; it does not promise that process RSS drops immediately after every unload. Uncommitting depends on returnable region size, allocator state, GC timing, and runtime policy.
 
-## 4. Bảng so sánh dấu hiệu
+## 4. Symptom Comparison Table
 
-| Quan sát | Class loader leak có khả năng | Bộ nhớ được giữ để tái sử dụng có khả năng |
+| Observation | Likely Class Loader Leak | Likely Memory Retained for Reuse |
 | --- | --- | --- |
-| Số class loader sau mỗi lần redeploy | Tăng dần, loader cũ vẫn tồn tại | Ổn định hoặc quay về mức nền sau khi unload |
-| Số class đã load | Tăng liên tục qua các chu kỳ có cùng workload | Tăng khi tải, sau đó giảm hoặc ổn định |
-| Log class unloading | Không thấy unload của nhóm class cần dỡ; cần kiểm tra collector và reachability | Có log unload tương ứng với class loader đã dỡ |
-| Metaspace used | Tiếp tục tăng qua các chu kỳ tương đương | Giảm hoặc ổn định sau unload |
-| Metaspace committed | Có thể tăng cùng used | Có thể vẫn cao dù used đã giảm |
-| Process RSS | Có thể tăng nếu leak tiếp tục tích lũy | Có thể giữ cao vì JVM/native allocator còn giữ trang để tái sử dụng |
-| Heap dump | Có đường tham chiếu mạnh từ GC root tới loader cũ | Không thấy root giữ loader cũ; vùng native committed có thể vẫn còn |
+| Class loader count after each redeploy | Climbs steadily; old loaders remain | Stable or returns to baseline after unloading |
+| Loaded class count | Grows continuously across cycles with same workload | Grows under load, then drops or stabilizes |
+| Class unloading logs | No unloads seen for classes expected to drop; check collector and reachability | Unload logs appear matching the unloaded class loader |
+| Metaspace used | Continues climbing across equivalent cycles | Drops or stabilizes after unload |
+| Metaspace committed | May rise alongside used | May remain high even though used dropped |
+| Process RSS | May rise if leak keeps accumulating | May stay high because JVM/native allocator keeps pages for reuse |
+| Heap dump | Strong reference path from GC root to old loader | No root holding old loader; native committed regions may still remain |
 
-Không dùng riêng một hàng trong bảng để kết luận. Cần kết hợp class loader stats, log unload, Metaspace metrics và reference path trong heap dump.
+Do not conclude from a single row in the table. Combine class loader stats, unload logs, Metaspace metrics, and reference paths in a heap dump.
 
-## 5. Quy trình đo có kiểm soát
+## 5. Controlled Measurement Workflow
 
-Để phân biệt hai tình huống, hãy so sánh các lần load/unload có workload gần tương đương:
+To tell the two situations apart, compare load/unload runs with closely matched workloads:
 
-1. Ghi số liệu nền trước khi nạp plugin.
-2. Nạp plugin và thực hiện workload đại diện; ghi số class loader, class count và Metaspace.
-3. Dừng plugin theo đúng lifecycle: dừng task, thread, listener, scheduler; xóa cache/registry; khôi phục TCCL; đóng tài nguyên loader.
-4. Chờ chu kỳ GC phù hợp với collector để class unloading có cơ hội xảy ra.
-5. Ghi lại class loader stats, log unload, Metaspace used/committed và RSS.
-6. Lặp lại nhiều chu kỳ để xem số liệu có tích lũy hay trở về một vùng ổn định.
+1. Record baseline metrics before loading the plugin.
+2. Load the plugin and execute a representative workload; record class loader count, class count, and Metaspace.
+3. Stop the plugin following proper lifecycle: stop tasks, threads, listeners, schedulers; clear caches/registries; restore TCCL; close loader resources.
+4. Wait for GC cycles appropriate to the collector so class unloading has an opportunity to run.
+5. Record class loader stats, unload logs, Metaspace used/committed, and RSS.
+6. Repeat multiple cycles to see whether metrics accumulate or return to a stable range.
 
-Không so sánh một lần startup với một lần shutdown nếu tải class, số request hoặc số plugin đang hoạt động khác nhau. Hãy giữ workload, số plugin và thời gian quan sát tương đương.
+Do not compare a startup point against a shutdown point if class load, request count, or active plugin count differ. Keep workload, plugin count, and observation duration comparable.
 
-## 6. Bật log class loading và unloading
+## 6. Enabling Class Loading and Unloading Logs
 
-Unified logging là cách hiện hành để quan sát class load/unload của HotSpot:
+Unified logging is the current way to observe HotSpot class load/unload events:
 
 ```sh
 java -Xlog:class+load=info,class+unload=info -jar application.jar
 ```
 
-Nếu cần xem thêm thông tin GC liên quan đến Metaspace:
+If additional GC info related to Metaspace is needed:
 
 ```sh
 java -Xlog:gc+metaspace=info,class+unload=info -jar application.jar
 ```
 
-Đọc log theo hướng:
+Read logs looking to:
 
-- Xác định thời điểm plugin được nạp và nhóm class do loader đó định nghĩa.
-- Xác định thời điểm plugin được dừng.
-- Kiểm tra có sự kiện class unloading sau khi loader không còn reachable hay không.
-- Đối chiếu thời điểm unload với biến động Metaspace used/committed.
+- Identify when the plugin was loaded and which classes that loader defined.
+- Identify when the plugin was stopped.
+- Check whether class unloading events occur after the loader becomes unreachable.
+- Correlate unload timings with Metaspace used/committed changes.
 
-Không thấy log unload ngay sau khi gọi `close()` chưa chứng minh có leak. `close()` không yêu cầu GC; class unloading chỉ diễn ra khi loader đủ điều kiện thu hồi và collector thực hiện xử lý tương ứng. Một số collector/configuration có lịch và cơ chế class unloading khác nhau.
+Not seeing unload logs immediately after calling `close()` does not prove a leak. `close()` does not request GC; class unloading only happens when the loader is eligible for reclamation and the collector performs corresponding processing. Different collectors/configurations have different class unloading schedules and mechanisms.
 
-## 7. Xem thống kê class loader bằng jcmd
+## 7. Viewing Class Loader Statistics with jcmd
 
-Trên HotSpot, có thể xem thống kê class loader của process:
+On HotSpot, you can inspect process class loader statistics:
 
 ```sh
 jcmd <pid> VM.classloader_stats
 ```
 
-Lệnh này giúp quan sát các class loader, số class được định nghĩa và thống kê vùng metadata liên quan. Chụp số liệu ở các mốc:
+This command helps observe class loaders, number of defined classes, and related metadata region statistics. Capture metrics at milestones:
 
-- Sau startup ổn định.
-- Sau khi nạp plugin.
-- Sau khi dừng plugin và có cơ hội class unloading.
-- Sau mỗi chu kỳ redeploy tiếp theo.
+- After stable startup.
+- After loading the plugin.
+- After stopping the plugin and allowing class unloading opportunities.
+- After each subsequent redeploy cycle.
 
-Nếu số loader của plugin cũ tăng sau từng chu kỳ và không biến mất, cần tìm reference path giữ chúng. Nếu loader cũ không còn nhưng committed vẫn cao, hãy xem thêm Metaspace metrics và native memory trước khi kết luận.
+If old plugin loaders accumulate across cycles without disappearing, search for reference paths retaining them. If old loaders are gone yet committed remains high, inspect Metaspace metrics and native memory further before concluding.
 
-Một lệnh khác trên các HotSpot JDK hiện đại là:
+Another command on modern HotSpot JDKs is:
 
 ```sh
 jcmd <pid> VM.metaspace
 ```
 
-Lệnh này hiển thị thống kê chi tiết hơn về Metaspace theo khả năng của JDK đang dùng. Đầu ra và các trường chi tiết có thể thay đổi giữa phiên bản; dùng `jcmd <pid> help VM.metaspace` để xác nhận lệnh và tùy chọn được runtime hỗ trợ.
+This command shows more detailed Metaspace statistics as supported by the JDK in use. Exact output and fields can vary between versions; run `jcmd <pid> help VM.metaspace` to confirm commands and options supported by the runtime.
 
-Trên JDK có hỗ trợ các tùy chọn này, có thể xem mức dùng theo class loader:
+On JDKs supporting these options, you can inspect per-class-loader usage:
 
 ```sh
 jcmd <pid> VM.metaspace show-loaders=true scale=MB
 ```
 
-Lệnh chi tiết hơn có thể mất thời gian khi process có rất nhiều class. Chỉ bật liệt kê class khi cần truy vết một loader cụ thể:
+More detailed commands can take time when a process has very many classes. Only enable class listing when tracing a specific loader:
 
 ```sh
 jcmd <pid> VM.metaspace show-loaders=true show-classes=true scale=MB
 ```
 
-## 8. Dùng Native Memory Tracking để đối chiếu
+## 8. Using Native Memory Tracking to Cross-Check
 
-Native Memory Tracking (NMT) phải được bật khi JVM khởi động:
+Native Memory Tracking (NMT) must be enabled at JVM startup:
 
 ```sh
 java -XX:NativeMemoryTracking=summary -jar application.jar
 ```
 
-Chụp baseline sau khi ứng dụng ổn định:
+Capture a baseline after the application stabilizes:
 
 ```sh
 jcmd <pid> VM.native_memory baseline
 ```
 
-Sau một hoặc nhiều chu kỳ load/unload:
+After one or more load/unload cycles:
 
 ```sh
 jcmd <pid> VM.native_memory summary.diff scale=MB
 ```
 
-Hoặc xem snapshot hiện tại:
+Or view the current snapshot:
 
 ```sh
 jcmd <pid> VM.native_memory summary scale=MB
 ```
 
-NMT giúp xem biến động native memory theo nhóm, trong đó có nhóm Class/Metaspace. Nó có overhead, không theo dõi đầy đủ mọi allocation native của thư viện bên thứ ba và không thay thế số đo RSS của hệ điều hành. Hãy dùng NMT cùng `VM.classloader_stats` và log class unloading.
+NMT helps observe native memory fluctuations by category, including the Class/Metaspace category. It carries overhead, does not track all third-party library native allocations completely, and does not replace OS RSS measurements. Use NMT alongside `VM.classloader_stats` and class unloading logs.
 
-## 9. RSS không phải Metaspace
+## 9. RSS Is Not Metaspace
 
-RSS là lượng trang bộ nhớ của process hiện đang nằm trong RAM. Ngoài Metaspace, RSS có thể bao gồm:
+RSS is the amount of process memory pages currently in RAM. Besides Metaspace, RSS can include:
 
 - Java heap pages.
-- Thread stacks của các thread Java và native.
+- Thread stacks of Java and native threads.
 - JIT code cache.
-- Direct byte buffers và các native buffers.
+- Direct byte buffers and native buffers.
 - GC structures, compiler/runtime structures.
-- Native allocations từ JNI hoặc thư viện bên thứ ba.
+- Native allocations from JNI or third-party libraries.
 
-Vì vậy, RSS không giảm sau khi Metaspace used giảm không phải bằng chứng class loader leak. Ngược lại, RSS đứng yên cũng không chứng minh không có leak; Metaspace used và số class loader vẫn có thể tăng bên trong process.
+Therefore, RSS not dropping after Metaspace used drops is not proof of a class loader leak. Conversely, flat RSS does not prove there is no leak; Metaspace used and class loader count can still rise inside the process.
 
-Một số nguồn có thể giúp xem RSS và mapping theo hệ điều hành:
+Sources that help inspect RSS and mappings by operating system:
 
-| Hệ điều hành | Công cụ/thông tin |
+| Operating System | Tools/Information |
 | --- | --- |
 | Linux | `ps`, `/proc/<pid>/status`, `/proc/<pid>/smaps_rollup` |
-| Windows | Task Manager, Process Explorer hoặc VMMap |
-| macOS | Activity Monitor hoặc `vmmap <pid>` |
+| Windows | Task Manager, Process Explorer, or VMMap |
+| macOS | Activity Monitor or `vmmap <pid>` |
 
-Các công cụ OS cho biết góc nhìn resident/virtual memory; chúng không tự xác định class loader nào đang giữ metadata. Dùng profiler hoặc heap dump để tìm tham chiếu Java.
+OS tools provide a resident/virtual memory view; they do not identify which class loader holds metadata. Use a profiler or heap dump to find Java references.
 
-## 10. Tìm đường tham chiếu giữ loader trong heap dump
+## 10. Finding Reference Paths Holding Loaders in a Heap Dump
 
-Khi class loader cũ vẫn xuất hiện trong `VM.classloader_stats`, lấy heap dump trong môi trường có thể chấp nhận chi phí và dung lượng lưu trữ:
+When old class loaders continue appearing in `VM.classloader_stats`, take a heap dump in an environment that can tolerate the cost and storage space:
 
 ```sh
 jcmd <pid> GC.heap_dump /path/to/application-heap.hprof
 ```
 
-Heap dump có thể kích hoạt Full GC và tạo pause; thao tác cũng cần dung lượng đĩa đáng kể. Ưu tiên môi trường staging hoặc cửa sổ bảo trì nếu workload không cho phép pause. Mở dump bằng công cụ phân tích heap như Eclipse MAT hoặc profiler tương đương. Tìm instance của custom class loader hoặc object plugin rồi xem:
+Taking a heap dump can trigger a Full GC and cause pauses; the operation also requires substantial disk space. Prefer staging environments or maintenance windows if the workload cannot tolerate pauses. Open the dump in a heap analysis tool like Eclipse MAT or an equivalent profiler. Find instances of the custom class loader or plugin objects, then examine:
 
-1. **Path to GC Roots:** đường tham chiếu mạnh từ root tới loader.
-2. **Dominator tree:** object/cache nào giữ một vùng object lớn.
-3. **Thread và ThreadLocal:** worker nào còn giữ context loader hoặc object plugin.
-4. **Static fields và registry:** cache ở parent/application loader còn entry của plugin không.
-5. **Listener và executor:** callback/task có còn được đăng ký không.
+1. **Path to GC Roots:** strong reference paths from roots to the loader.
+2. **Dominator tree:** which object/cache retains a large region of objects.
+3. **Threads and ThreadLocals:** which worker still holds the context loader or plugin object.
+4. **Static fields and registries:** whether caches in parent/application loaders still hold plugin entries.
+5. **Listeners and executors:** whether callbacks/tasks remain registered.
 
-Heap dump có thể chứa dữ liệu nhạy cảm của ứng dụng. Lưu và phân tích nó theo chính sách bảo mật của hệ thống; không đưa dump production lên dịch vụ công cộng.
+Heap dumps can contain sensitive application data. Store and analyze them according to system security policies; do not upload production dumps to public services.
 
-## 11. Ví dụ: hai kết quả khác nhau sau khi dỡ plugin
+## 11. Example: Two Different Outcomes After Unloading a Plugin
 
-Giả sử mỗi plugin định nghĩa khoảng 300 class. Ứng dụng chạy cùng một workload và dỡ plugin sau mỗi chu kỳ.
+Suppose each plugin defines roughly 300 classes. The application runs the same workload and unloads the plugin after each cycle.
 
-**Trường hợp A — có khả năng class loader leak**
+**Case A — likely class loader leak**
 
-| Mốc đo | Số loader plugin cũ | Metaspace used |
+| Milestone | Old Plugin Loaders | Metaspace Used |
 | --- | ---: | ---: |
-| Sau startup | 0 | 48 MiB |
-| Sau lần nạp/dỡ thứ nhất | 1 | 61 MiB |
-| Sau lần nạp/dỡ thứ hai | 2 | 75 MiB |
-| Sau lần nạp/dỡ thứ ba | 3 | 89 MiB |
+| After startup | 0 | 48 MiB |
+| After 1st load/unload | 1 | 61 MiB |
+| After 2nd load/unload | 2 | 75 MiB |
+| After 3rd load/unload | 3 | 89 MiB |
 
-Nếu các loader cũ vẫn xuất hiện, log không có class unloading tương ứng và heap dump chỉ ra static registry giữ plugin instance, đây là bằng chứng mạnh của leak. Cần gỡ entry và hoàn tất shutdown lifecycle.
+If old loaders continue appearing, logs show no matching class unloading, and a heap dump points to a static registry holding plugin instances, that is strong evidence of a leak. Remove the entry and complete the shutdown lifecycle.
 
-**Trường hợp B — vùng native được giữ để tái sử dụng**
+**Case B — native regions retained for reuse**
 
-| Mốc đo | Loader plugin cũ | Metaspace used | Metaspace committed |
+| Milestone | Old Plugin Loaders | Metaspace Used | Metaspace Committed |
 | --- | ---: | ---: | ---: |
-| Sau startup | 0 | 48 MiB | 64 MiB |
-| Khi plugin hoạt động | 1 | 61 MiB | 72 MiB |
-| Sau unload | 0 | 49 MiB | 72 MiB |
-| Sau unload và thời gian ổn định | 0 | 49 MiB | 64 MiB |
+| After startup | 0 | 48 MiB | 64 MiB |
+| While plugin active | 1 | 61 MiB | 72 MiB |
+| After unload | 0 | 49 MiB | 72 MiB |
+| After unload and stabilization period | 0 | 49 MiB | 64 MiB |
 
-Trong ví dụ này, loader đã biến mất và used trở về gần mức nền; committed chưa giảm ngay nhưng có thể được tái sử dụng. Nếu RSS vẫn cao, cần xem các nhóm native memory khác và cách OS báo resident pages.
+In this example, the loader disappeared and used returned near baseline; committed did not drop immediately because it could be reused. If RSS remains high, inspect other native memory categories and how the OS reports resident pages.
 
-Các số liệu trên chỉ minh họa cách đọc xu hướng, không phải ngưỡng chuẩn cho mọi ứng dụng.
+The numbers above only illustrate how to read trends, not standard thresholds for every application.
 
-## 12. Không dùng System.gc() làm phép kiểm tra duy nhất
+## 12. Do Not Use System.gc() as the Sole Test
 
-Gọi `System.gc()` không phải cách xác nhận class loader leak:
+Calling `System.gc()` is not a way to confirm a class loader leak:
 
-- Đây chỉ là yêu cầu GC best-effort; JVM có thể bỏ qua hoặc xử lý theo chính sách runtime.
-- Nó không xóa static reference, ThreadLocal, TCCL, listener hoặc JNI global reference.
-- Nó không buộc JVM unload class nếu defining loader vẫn reachable.
-- Nó có thể gây pause hoặc làm thay đổi hành vi hiệu năng trong môi trường đang phục vụ request.
+- It is only a best-effort GC request; the JVM may ignore it or handle it according to runtime policy.
+- It does not clear static references, ThreadLocals, TCCLs, listeners, or JNI global references.
+- It does not force the JVM to unload classes if the defining loader remains reachable.
+- It can cause pauses or alter performance behavior in request-serving environments.
 
-Trong một thử nghiệm cô lập, có thể quan sát hành vi sau một GC cycle được kiểm soát, nhưng kết luận phải dựa trên reachability, log unloading và số liệu loader/Metaspace. Không đưa lời gọi `System.gc()` vào quy trình shutdown production để “giải phóng Metaspace”.
+In an isolated test, you can observe behavior after a controlled GC cycle, yet conclusions must rest on reachability, unloading logs, and loader/Metaspace metrics. Do not put `System.gc()` calls into production shutdown paths to “free Metaspace”.
 
-## 13. Khi nào nên điều chỉnh giới hạn Metaspace?
+## 13. When Should Metaspace Limits Be Tuned?
 
-`-XX:MaxMetaspaceSize` giới hạn dung lượng Metaspace trên HotSpot. Điều chỉnh giới hạn chỉ hợp lý sau khi đã đo nhu cầu class metadata của workload và xác định headroom phù hợp.
+`-XX:MaxMetaspaceSize` caps Metaspace capacity on HotSpot. Adjusting the cap only makes sense after measuring the workload's class metadata demand and sizing appropriate headroom.
 
-Không tăng giới hạn để che một loader leak. Nếu số loader và Metaspace used tăng sau từng lần redeploy, tăng giới hạn chỉ trì hoãn `OutOfMemoryError: Metaspace`.
+Do not raise the limit to mask a loader leak. If loader count and Metaspace used grow after every redeploy, raising the limit only delays `OutOfMemoryError: Metaspace`.
 
-Nếu loader đã unload, used trở về ổn định nhưng committed hoặc RSS vẫn cao, tăng `MaxMetaspaceSize` không giải quyết vấn đề vì không có bằng chứng giới hạn Metaspace đang gây lỗi. Trước hết xác định vùng nhớ nào đang tăng và liệu nó có thể tái sử dụng hay được uncommit.
+If loaders unload and used returns to a steady level while committed or RSS remains high, raising `MaxMetaspaceSize` does not solve the issue because there is no evidence a Metaspace cap is causing an error. First determine which memory region is growing and whether it is eligible for reuse or uncommitting.
 
-## 14. Cây quyết định chẩn đoán
+## 14. Diagnostic Decision Tree
 
 ```text
-RSS hoặc native memory không giảm sau khi dỡ plugin
+RSS or native memory does not drop after unloading plugin
                   |
                   v
-        Kiểm tra VM.classloader_stats
+        Check VM.classloader_stats
                   |
        +----------+-----------+
        |                      |
        v                      v
-Loader cũ vẫn còn       Loader cũ đã biến mất
+Old loader still present  Old loader disappeared
        |                      |
        v                      v
-Kiểm tra class unload   So sánh Metaspace used
-và heap reference path  và committed
+Check class unload and   Compare Metaspace used
+heap reference path      and committed
        |                      |
        v                +-----+------+
-Có root giữ loader?     |            |
+Root holding loader?    |            |
        |                v            v
-   +---+---+        Used vẫn cao  Used giảm,
-   |       |        hoặc tăng     committed cao
+   +---+---+        Used still   Used dropped,
+   |       |        high/rising  committed high
    v       v            |            |
-  Có     Không          v            v
-   |       |       Kiểm tra class   Có thể là
-   v       v       còn được dùng,   vùng giữ để
-Gỡ root  Kiểm tra  loader khác,    tái sử dụng;
-và lặp   collector  workload        đối chiếu RSS
-đo       và log     và leak          và NMT
+  Yes     No            v            v
+   |       |       Check classes   Likely region
+   v       v       still in use,   retained for
+Remove   Check     other loaders,  reuse; check
+root &   collector workload        RSS and NMT
+remeasure & logs   and leaks
 ```
 
-Nếu loader cũ không còn nhưng Metaspace used vẫn cao, điều đó chưa tự chứng minh leak: có thể class của ứng dụng khác vẫn đang hoạt động hoặc workload đã nạp thêm class hợp lệ. Tiếp tục so sánh class count, loader identity và baseline cùng tải.
+If old loaders are gone yet Metaspace used remains high, that does not by itself prove a leak: classes of another active application or legitimate additional classes loaded by the workload may remain in use. Continue comparing class counts, loader identities, and same-load baselines.
 
-## 15. Những nhầm lẫn cần tránh
+## 15. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| RSS không giảm nghĩa là class loader leak. | **Sai** | RSS bao gồm nhiều loại memory và không đồng bộ với Metaspace used. |
-| `URLClassLoader.close()` làm class unload ngay. | **Sai** | Nó đóng tài nguyên I/O; loader phải unreachable và GC phải xử lý unloading. |
-| Metaspace committed cao sau unload luôn là leak. | **Sai** | JVM có thể giữ vùng đã commit để tái sử dụng. |
-| Metaspace used giảm là bằng chứng hữu ích cho việc metadata đã được thu hồi. | **Đúng** | Cần kết hợp với class loader stats và log unload để xác nhận nhóm class tương ứng. |
-| Class loader cũ vẫn hiện diện sau nhiều chu kỳ là dấu hiệu cần điều tra. | **Đúng** | Tìm root path giữ loader trước khi thay đổi giới hạn bộ nhớ. |
-| `System.gc()` có thể xóa mọi tham chiếu giữ loader. | **Sai** | GC không xóa các tham chiếu còn sống trong ứng dụng. |
-| NMT thay thế được RSS và heap dump. | **Sai** | NMT theo dõi nhóm native memory của JVM; không cho biết mọi root path hay toàn bộ RSS. |
-| Tăng `MaxMetaspaceSize` sửa được leak. | **Sai** | Nó chỉ trì hoãn lỗi khi metadata tiếp tục tích lũy. |
+| RSS not dropping means a class loader leak. | **False** | RSS includes many memory types and does not track Metaspace used synchronously. |
+| `URLClassLoader.close()` immediately unloads classes. | **False** | It closes I/O resources; the loader must be unreachable and GC must process unloading. |
+| High Metaspace committed after unload is always a leak. | **False** | The JVM may keep committed regions for reuse. |
+| Decreasing Metaspace used is useful evidence that metadata was reclaimed. | **True** | Combine with class loader stats and unload logs to confirm the corresponding class group. |
+| Old class loaders still present across many cycles is a sign worth investigating. | **True** | Find root paths retaining loaders before altering memory limits. |
+| `System.gc()` can clear all references holding a loader. | **False** | GC does not remove live references inside the application. |
+| NMT can replace RSS and heap dumps. | **False** | NMT tracks JVM native memory categories; it does not show all root paths or full RSS. |
+| Raising `MaxMetaspaceSize` fixes leaks. | **False** | It only delays failure while metadata keeps accumulating. |
 
-## 16. Checklist phân biệt leak và bộ nhớ được giữ lại
+## 16. Checklist for Distinguishing Leaks from Retained Memory
 
-1. Đã đo số class loader trước và sau mỗi chu kỳ plugin/redeploy chưa?
-2. Loader cũ có còn trong `VM.classloader_stats` không?
-3. Log `class+unload` có ghi nhận các class thuộc loader đã dỡ không?
-4. Metaspace used có giảm hoặc trở về vùng ổn định không?
-5. Metaspace committed có cao hơn used vì vùng nhớ được giữ để tái sử dụng không?
-6. RSS đang tăng hay chỉ giữ nguyên? Các nhóm heap, stack, code cache và direct buffer thay đổi ra sao?
-7. Heap dump có đường tham chiếu từ GC roots tới loader cũ không?
-8. Static cache, ThreadLocal, TCCL, listener, executor và JNI reference đã được dọn chưa?
-9. NMT có được bật từ lúc JVM khởi động để so sánh native memory không?
-10. Các lần đo có cùng workload, số plugin và thời gian quan sát không?
-11. Có tránh dùng `System.gc()` hoặc tăng giới hạn như giải pháp mặc định không?
-12. Kết luận có dựa trên nhiều nguồn số liệu thay vì chỉ RSS không?
+1. Have class loader counts been measured before and after each plugin/redeploy cycle?
+2. Are old loaders still present in `VM.classloader_stats`?
+3. Do `class+unload` logs record classes belonging to the unloaded loader?
+4. Has Metaspace used dropped or returned to a stable range?
+5. Is Metaspace committed higher than used because memory regions are kept for reuse?
+6. Is RSS climbing or merely staying flat? How are heap, stacks, code cache, and direct buffers changing?
+7. Does a heap dump show reference paths from GC roots to old loaders?
+8. Have static caches, ThreadLocals, TCCLs, listeners, executors, and JNI references been cleaned up?
+9. Was NMT enabled at JVM startup to compare native memory?
+10. Do measurements share the same workload, plugin count, and observation window?
+11. Have `System.gc()` and raising limits been avoided as default fixes?
+12. Are conclusions based on multiple metric sources rather than RSS alone?
 
-**Ghi nhớ:** Class loader leak nghĩa là loader cũ vẫn reachable và ngăn class unloading; hãy tìm đường tham chiếu giữ nó sống. Nếu loader đã biến mất và Metaspace used giảm nhưng committed hoặc RSS vẫn cao, JVM có thể đang giữ vùng nhớ để tái sử dụng hoặc process còn các native allocation khác. Kết hợp `VM.classloader_stats`, log `class+unload`, `VM.metaspace`, NMT và heap dump để phân biệt. RSS không phải Metaspace, và `System.gc()` không phải cách sửa leak.
+**Key takeaway:** A class loader leak means an old loader remains reachable and prevents class unloading; find the reference path keeping it alive. If the loader has disappeared and Metaspace used drops while committed or RSS stays high, the JVM may be keeping memory for reuse or the process has other native allocations. Combine `VM.classloader_stats`, `class+unload` logs, `VM.metaspace`, NMT, and heap dumps to tell them apart. RSS is not Metaspace, and `System.gc()` is not a leak fix.
 
-## Tài liệu chính thức
+## Official References
 
 - [JEP 387 — Elastic Metaspace, delivered in Java 16](https://openjdk.org/jeps/387).
 - [Java SE 26 `jcmd` Tool — `VM.classloader_stats`, `VM.metaspace` and `VM.native_memory`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html).

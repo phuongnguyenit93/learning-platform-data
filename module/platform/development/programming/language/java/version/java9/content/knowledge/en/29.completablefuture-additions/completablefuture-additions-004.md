@@ -1,50 +1,50 @@
-# orTimeout và hoàn tất bằng TimeoutException trong Java
+# orTimeout and Completing with TimeoutException in Java
 
-Java 9 bổ sung `CompletableFuture.orTimeout(long, TimeUnit)` để đặt thời hạn cho một CompletableFuture. Nếu future chưa hoàn tất khi thời hạn trôi qua, chính future đó được hoàn tất bất thường với `TimeoutException`.
+Java 9 adds `CompletableFuture.orTimeout(long, TimeUnit)` to set a deadline on a CompletableFuture. If the future has not completed when the deadline elapses, that future itself is completed exceptionally with `TimeoutException`.
 
-Cần phân biệt ba cách đặt giới hạn thời gian thường gặp:
+It is important to distinguish three common ways of setting time limits:
 
-- `orTimeout(timeout, unit)`: thay đổi trạng thái của CompletableFuture; nếu hết hạn trước khi có kết quả, future hoàn tất bất thường với TimeoutException.
-- `completeOnTimeout(value, timeout, unit)`: nếu hết hạn trước khi có kết quả, future hoàn tất bình thường bằng giá trị dự phòng.
-- `get(timeout, unit)`: chỉ giới hạn thời gian luồng hiện tại chờ kết quả; bản thân future không bị hoàn tất hoặc hủy chỉ vì lần chờ này hết hạn.
+- `orTimeout(timeout, unit)`: changes the state of the CompletableFuture; if the deadline expires before a result arrives, the future completes exceptionally with TimeoutException.
+- `completeOnTimeout(value, timeout, unit)`: if the deadline expires before a result arrives, the future completes normally with a fallback value.
+- `get(timeout, unit)`: only limits how long the current thread waits for the result; the future itself is not completed or cancelled merely because this wait expires.
 
-Chọn đúng API giúp xác định rõ timeout thuộc về kết quả dùng chung, một người gọi cụ thể hay chỉ là thời gian chờ của một luồng.
+Choosing the right API clarifies whether the timeout belongs to the shared result, a specific caller, or only a single thread's wait time.
 
-## 1. CompletableFuture và trạng thái hoàn tất
+## 1. CompletableFuture and Completion State
 
-`CompletableFuture<T>` biểu diễn một kết quả có thể được cung cấp trong tương lai. Future có thể:
+`CompletableFuture<T>` represents a result that may be provided in the future. A future can be:
 
-- Chưa hoàn tất: chưa có kết quả hoặc ngoại lệ.
-- Hoàn tất bình thường: có giá trị kiểu T, kể cả null nếu API cho phép.
-- Hoàn tất bất thường: có ngoại lệ làm kết quả không thể được cung cấp bình thường.
+- Incomplete: has neither a result nor an exception yet.
+- Completed normally: has a value of type T, including null if the API allows it.
+- Completed exceptionally: has an exception preventing the result from being provided normally.
 
-Ví dụ tạo một future chưa có kết quả:
+Example of creating a future with no result yet:
 
 ~~~java
 CompletableFuture<String> response = new CompletableFuture<>();
 ~~~
 
-Future có thể được hoàn tất từ một luồng khác:
+The future can be completed from another thread:
 
 ~~~java
 response.complete("OK");
 ~~~
 
-Hoặc hoàn tất bất thường:
+Or completed exceptionally:
 
 ~~~java
 response.completeExceptionally(
-    new IllegalStateException("Không thể lấy dữ liệu")
+    new IllegalStateException("Unable to fetch data")
 );
 ~~~
 
-Các phương thức như `thenApply`, `thenCompose`, `thenAccept` và `whenComplete` cho phép nối các bước xử lý sau khi kết quả có mặt. Nếu một stage hoàn tất bất thường, trạng thái lỗi thường được truyền tiếp xuống các stage phụ thuộc cho tới khi có bước xử lý hoặc phục hồi lỗi.
+Methods such as `thenApply`, `thenCompose`, `thenAccept`, and `whenComplete` allow chaining processing steps once the result is available. If a stage completes exceptionally, the error state is normally propagated down dependent stages until a step handles or recovers from the error.
 
-Timeout là một cách để bảo đảm một future không ở trạng thái pending vô thời hạn. Nó không tự xác định nguyên nhân vì sao công việc chưa xong; nó chỉ áp đặt thời hạn cho việc hoàn tất kết quả.
+A timeout is a way to ensure a future does not remain pending indefinitely. It does not itself determine why the work has not finished; it only imposes a deadline on completing the result.
 
-## 2. orTimeout: hoàn tất bất thường khi quá hạn
+## 2. orTimeout: Completing Exceptionally on Expiration
 
-Chữ ký:
+Signature:
 
 ~~~java
 public CompletableFuture<T> orTimeout(
@@ -53,7 +53,7 @@ public CompletableFuture<T> orTimeout(
 )
 ~~~
 
-Phương thức được bổ sung từ Java 9. Nếu CompletableFuture chưa hoàn tất trước thời hạn, nó được hoàn tất bất thường với `TimeoutException`.
+This method was added in Java 9. If the CompletableFuture has not completed before the deadline, it is completed exceptionally with `TimeoutException`.
 
 ~~~java
 CompletableFuture<String> response = new CompletableFuture<>();
@@ -61,9 +61,9 @@ CompletableFuture<String> response = new CompletableFuture<>();
 response.orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Nếu không có luồng nào hoàn tất `response` trong khoảng thời gian đó, các thao tác chờ kết quả sẽ nhận lỗi timeout.
+If no thread completes `response` within that period, operations waiting on the result will receive a timeout error.
 
-Điểm quan trọng trong hợp đồng API là `orTimeout` trả về chính đối tượng CompletableFuture được gọi. Nó không tạo một future độc lập mới:
+An important detail of the API contract is that `orTimeout` returns the very same CompletableFuture object it was called on. It does not create a new independent future:
 
 ~~~java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -72,80 +72,80 @@ CompletableFuture<String> timed = source.orTimeout(1, TimeUnit.SECONDS);
 System.out.println(source == timed); // true
 ~~~
 
-Vì hai biến cùng tham chiếu một đối tượng, timeout tác động đến mọi nơi đang giữ tham chiếu tới future đó. Khi timeout thắng cuộc đua hoàn tất, future nguồn cũng đã ở trạng thái hoàn tất bất thường.
+Because both variables reference the same object, the timeout affects everywhere holding a reference to that future. When the timeout wins the completion race, the source future is also already in the exceptionally completed state.
 
-### Timeout và hoàn tất bình thường cạnh tranh
+### Timeout and normal completion racing
 
-Giả sử một luồng đang tải dữ liệu và một timeout được đăng ký:
+Suppose a thread is loading data and a timeout is registered:
 
 ~~~java
 CompletableFuture<String> result = loadAsync()
     .orTimeout(3, TimeUnit.SECONDS);
 ~~~
 
-Có hai khả năng:
+There are two possibilities:
 
-1. Tác vụ hoàn tất trước thời hạn: future giữ kết quả bình thường, timeout không còn thay đổi được trạng thái.
-2. Thời hạn đến trước khi tác vụ hoàn tất: future được hoàn tất bất thường với TimeoutException; kết quả đến sau không thể thay đổi trạng thái đã hoàn tất đó.
+1. The task completes before the deadline: the future holds the normal result, and the timeout can no longer change its state.
+2. The deadline arrives before the task completes: the future is completed exceptionally with TimeoutException; a result arriving later cannot change that already completed state.
 
-CompletableFuture chỉ được hoàn tất một lần. Khi kết quả và timeout xảy ra gần như đồng thời, thao tác hoàn tất thành công trước sẽ quyết định trạng thái cuối cùng. Không nên dựa vào một thứ tự thời gian chính xác đến từng mili giây để điều khiển logic nghiệp vụ.
+A CompletableFuture can only be completed once. When the result and the timeout happen nearly simultaneously, whichever completion operation succeeds first determines the final state. Do not rely on millisecond-level timing order to drive business logic.
 
-## 3. TimeoutException được quan sát như thế nào?
+## 3. How Is TimeoutException Observed?
 
-`orTimeout` không ném TimeoutException trực tiếp tại chỗ gọi phương thức. Nó đăng ký hành vi hoàn tất bất thường cho future. Ngoại lệ được quan sát khi chờ kết quả hoặc xử lý stage phụ thuộc.
+`orTimeout` does not throw TimeoutException directly at the method call site. It registers exceptional completion behavior for the future. The exception is observed when waiting for the result or processing dependent stages.
 
-### Dùng get()
+### Using get()
 
-`get()` ném `ExecutionException` khi future hoàn tất bất thường. Với timeout do `orTimeout`, nguyên nhân nằm trong `getCause()`:
+`get()` throws `ExecutionException` when the future completes exceptionally. For a timeout caused by `orTimeout`, the cause is in `getCause()`:
 
 ~~~java
 try {
     String value = future.get();
 } catch (ExecutionException ex) {
     if (ex.getCause() instanceof TimeoutException) {
-        System.out.println("Đã hết thời gian chờ");
+        System.out.println("Wait timed out");
     } else {
         throw ex;
     }
 }
 ~~~
 
-Cần phân biệt:
+Distinguish between:
 
-- `TimeoutException` là nguyên nhân khiến future hoàn tất bất thường do `orTimeout`.
-- `ExecutionException` là lớp bọc mà `get()` dùng để báo future đã hoàn tất bất thường.
+- `TimeoutException` is the cause for which the future completed exceptionally due to `orTimeout`.
+- `ExecutionException` is the wrapper that `get()` uses to report that the future completed exceptionally.
 
-### Dùng join()
+### Using join()
 
-`join()` không khai báo checked exception. Khi future hoàn tất bất thường, nó ném `CompletionException`; nguyên nhân có thể được lấy qua `getCause()`.
+`join()` declares no checked exceptions. When the future completes exceptionally, it throws `CompletionException`; the cause can be retrieved via `getCause()`.
 
 ~~~java
 try {
     String value = future.join();
 } catch (CompletionException ex) {
     if (ex.getCause() instanceof TimeoutException) {
-        System.out.println("Future đã timeout");
+        System.out.println("Future timed out");
     } else {
         throw ex;
     }
 }
 ~~~
 
-Không nên bắt mọi CompletionException rồi coi là timeout. Future cũng có thể lỗi do IOException, lỗi nghiệp vụ, lỗi lập trình hoặc một ngoại lệ khác.
+Do not catch every CompletionException and treat it as a timeout. A future can also fail due to IOException, a business error, a programming bug, or another exception.
 
-## 4. So sánh orTimeout, completeOnTimeout và get(timeout)
+## 4. Comparing orTimeout, completeOnTimeout, and get(timeout)
 
-Ba API đều có liên quan đến thời gian nhưng có tác động khác nhau:
+All three APIs relate to time limits, but they have different effects:
 
-| API | Khi hết hạn | Future có bị thay đổi không? | Kết quả quan sát |
+| API | On expiration | Is the future modified? | Observed outcome |
 |---|---|---|---|
-| `orTimeout(t, unit)` | Hoàn tất bất thường với TimeoutException | Có, trên chính future | Lỗi timeout |
-| `completeOnTimeout(value, t, unit)` | Hoàn tất bình thường bằng value | Có, trên chính future | Giá trị dự phòng |
-| `get(t, unit)` | Luồng gọi ngừng chờ và nhận TimeoutException | Không | Future vẫn có thể tiếp tục hoàn tất sau đó |
+| `orTimeout(t, unit)` | Completes exceptionally with TimeoutException | Yes, on the future itself | Timeout error |
+| `completeOnTimeout(value, t, unit)` | Completes normally with value | Yes, on the future itself | Fallback value |
+| `get(t, unit)` | Calling thread stops waiting and receives TimeoutException | No | The future may still complete later |
 
-### completeOnTimeout: dùng giá trị thay thế
+### completeOnTimeout: using a substitute value
 
-Chữ ký:
+Signature:
 
 ~~~java
 public CompletableFuture<T> completeOnTimeout(
@@ -155,34 +155,34 @@ public CompletableFuture<T> completeOnTimeout(
 )
 ~~~
 
-Phương thức này cũng có từ Java 9 và cũng trả về chính future được gọi. Nếu future chưa hoàn tất trước thời hạn, nó được hoàn tất bình thường bằng giá trị đã cung cấp.
+This method has also been available since Java 9 and also returns the same future it is called on. If the future has not completed before the deadline, it is completed normally with the provided value.
 
 ~~~java
 CompletableFuture<String> response = loadAsync()
-    .completeOnTimeout("Dữ liệu mặc định", 2, TimeUnit.SECONDS);
+    .completeOnTimeout("Default data", 2, TimeUnit.SECONDS);
 ~~~
 
-Đây là lựa chọn phù hợp khi ứng dụng chấp nhận một kết quả dự phòng, ví dụ dùng cấu hình mặc định hoặc hiển thị dữ liệu cache nếu dịch vụ phản hồi quá chậm.
+This is a good choice when the application accepts a fallback result, such as using default configuration or displaying cached data if a service responds too slowly.
 
-Chỉ dùng giá trị dự phòng khi nó có ý nghĩa nghiệp vụ. Nếu timeout phải được coi là lỗi để tầng gọi retry, báo lỗi hoặc ghi nhận sự cố, dùng `orTimeout` sẽ thể hiện đúng trạng thái hơn.
+Only use a fallback value when it is meaningful to the business logic. If a timeout should be treated as an error so the caller layer can retry, report failure, or record an incident, using `orTimeout` represents the state more accurately.
 
-### get(timeout, unit): chỉ giới hạn thời gian chờ của người gọi
+### get(timeout, unit): limiting only the caller's wait time
 
 ~~~java
 try {
     String value = future.get(2, TimeUnit.SECONDS);
 } catch (TimeoutException ex) {
-    System.out.println("Luồng hiện tại chờ quá thời hạn");
+    System.out.println("Current thread waited past the deadline");
 }
 ~~~
 
-Nếu `get(timeout, unit)` ném TimeoutException, điều đó không có nghĩa future đã hoàn tất bất thường. Future vẫn có thể đang pending và một luồng khác vẫn có thể gọi `complete(value)` sau đó.
+If `get(timeout, unit)` throws TimeoutException, that does not mean the future has completed exceptionally. The future may still be pending and another thread can still call `complete(value)` afterward.
 
-Dùng `get(timeout, unit)` khi chỉ cần giới hạn thời gian chờ của luồng hiện tại mà không muốn thay đổi kết quả dùng chung của future.
+Use `get(timeout, unit)` when you only need to bound the current thread's wait time without altering the shared result of the future.
 
-## 5. orTimeout không tự dừng công việc nền
+## 5. orTimeout Does Not Automatically Stop Background Work
 
-Đây là giới hạn quan trọng nhất khi dùng timeout với tác vụ bất đồng bộ.
+This is the most important limitation when using timeouts with asynchronous tasks.
 
 ~~~java
 CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
@@ -193,42 +193,42 @@ CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
 work.orTimeout(1, TimeUnit.SECONDS);
 ~~~
 
-Khi quá một giây, future có thể hoàn tất bất thường với TimeoutException trong khi `performSlowOperation()` vẫn đang chạy. Timeout thay đổi trạng thái của CompletableFuture; nó không tự gửi tín hiệu dừng tới mã đang thực thi bên trong Supplier, không tự đóng socket và không tự hủy truy vấn cơ sở dữ liệu.
+After one second elapses, the future may complete exceptionally with TimeoutException while `performSlowOperation()` is still running. The timeout changes the state of the CompletableFuture; it does not automatically send a stop signal to the code executing inside the Supplier, does not automatically close sockets, and does not automatically cancel database queries.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish between:
 
-- **Timeout của kết quả:** caller không còn chờ kết quả bình thường sau thời hạn.
-- **Hủy công việc:** yêu cầu tác vụ đang chạy dừng thực thi và giải phóng tài nguyên.
+- **Result timeout:** the caller stops waiting for a normal result after the deadline.
+- **Work cancellation:** requesting the running task to stop executing and release resources.
 
-Hai việc này không đồng nghĩa. Nếu cần hủy công việc thực sự, phải dùng cơ chế hủy của chính API nền, chẳng hạn hủy request HTTP, đóng tài nguyên đang chờ, truyền cancellation token hoặc quản lý một Future của ExecutorService có thể hủy theo chính sách của tác vụ.
+These two are not synonymous. If you need to actually cancel the work, you must use the cancellation mechanism of the underlying API itself, such as cancelling an HTTP request, closing an awaiting resource, passing a cancellation token, or managing an ExecutorService Future that can be cancelled according to the task's policy.
 
-Đối với `CompletableFuture.cancel(true)`, tham số `mayInterruptIfRunning` không được dùng để điều khiển việc thực thi trong implementation CompletableFuture. Không nên dựa vào `cancel(true)` để chắc chắn ngắt một Supplier đang chạy.
+As for `CompletableFuture.cancel(true)`, the `mayInterruptIfRunning` parameter is not used to control execution in the CompletableFuture implementation. You should not rely on `cancel(true)` to reliably interrupt a running Supplier.
 
-## 6. Đặt timeout cho future dùng chung và copy()
+## 6. Setting Timeouts on Shared Futures and copy()
 
-Vì `orTimeout` thay đổi chính future được gọi, hãy chú ý khi nhiều thành phần cùng giữ một tham chiếu:
+Because `orTimeout` modifies the very future it is called on, be careful when multiple components hold the same reference:
 
 ~~~java
 CompletableFuture<Response> shared = service.fetchAsync();
 
-// Lời gọi này cũng đặt timeout cho mọi nơi đang dùng shared.
+// This call also sets the timeout for everywhere using shared.
 shared.orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Nếu mỗi caller cần một thời hạn riêng, có thể tạo một future độc lập bằng `copy()` rồi đặt timeout lên bản sao:
+If each caller needs its own deadline, you can create an independent future with `copy()` and set the timeout on the copy:
 
 ~~~java
 CompletableFuture<Response> callerView = shared.copy()
     .orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-`copy()` cũng có từ Java 9. Bản sao sẽ phản ánh kết quả hoặc lỗi của future nguồn khi nguồn hoàn tất. Nếu callerView timeout, future nguồn không vì thế mà bị timeout; công việc nguồn vẫn có thể hoàn tất và cung cấp kết quả cho caller khác.
+`copy()` has also been available since Java 9. The copy will reflect the result or error of the source future when the source completes. If callerView times out, the source future does not time out because of it; the underlying work can still complete and deliver the result to other callers.
 
-Cách này tách trạng thái hoàn tất của future dành cho caller khỏi trạng thái của future nguồn. Nó vẫn không tự dừng tác vụ nền khi callerView hết hạn.
+This approach isolates the completion state of the caller's future from the state of the source future. It still does not automatically stop the background task when callerView expires.
 
-## 7. Xử lý timeout trong chuỗi CompletionStage
+## 7. Handling Timeouts in a CompletionStage Chain
 
-Có thể đặt timeout trước khi nối các bước xử lý:
+You can set a timeout before chaining processing steps:
 
 ~~~java
 CompletableFuture<User> user = loadUserAsync(userId)
@@ -236,11 +236,11 @@ CompletableFuture<User> user = loadUserAsync(userId)
     .thenApply(this::validateUser);
 ~~~
 
-Nếu tải người dùng timeout, bước `thenApply` không chạy với giá trị bình thường; stage kết quả hoàn tất bất thường và lỗi được truyền tiếp.
+If loading the user times out, the `thenApply` step does not run with a normal value; the resulting stage completes exceptionally and the error is propagated forward.
 
-### Phục hồi riêng trường hợp timeout bằng exceptionally
+### Recovering specifically from timeout with exceptionally
 
-`exceptionally` tạo một stage phụ thuộc và cho phép chuyển lỗi thành giá trị dự phòng:
+`exceptionally` creates a dependent stage and lets you turn an error into a fallback value:
 
 ~~~java
 CompletableFuture<String> response = loadAsync()
@@ -260,49 +260,49 @@ CompletableFuture<String> response = loadAsync()
     });
 ~~~
 
-Ví dụ này chỉ phục hồi TimeoutException. Các lỗi khác tiếp tục được truyền đi bằng CompletionException để không vô tình che giấu lỗi thật.
+This example recovers only from TimeoutException. Other errors continue to propagate wrapped in CompletionException so real errors are not accidentally hidden.
 
-### handle và whenComplete
+### handle and whenComplete
 
-- `handle((value, error) -> ...)` xử lý cả kết quả bình thường lẫn lỗi và có thể tạo giá trị thay thế.
-- `whenComplete((value, error) -> ...)` phù hợp để ghi log hoặc quan sát kết quả; nó không phải API chuyên dùng để phục hồi lỗi.
+- `handle((value, error) -> ...)` handles both normal results and errors and can produce a replacement value.
+- `whenComplete((value, error) -> ...)` is suited for logging or observing the outcome; it is not an API meant for error recovery.
 
-Nếu mục tiêu chỉ là ghi nhận timeout, có thể dùng whenComplete:
+If the goal is only to record the timeout, you can use whenComplete:
 
 ~~~java
 future.whenComplete((value, error) -> {
     if (error != null) {
-        System.err.println("Future hoàn tất với lỗi: " + error);
+        System.err.println("Future completed with error: " + error);
     }
 });
 ~~~
 
-Khi cần phân biệt timeout với các lỗi khác, hãy kiểm tra nguyên nhân sau khi xử lý lớp bọc CompletionException.
+When you need to distinguish a timeout from other errors, check the cause after unwrapping CompletionException.
 
-## 8. Chọn thời hạn và đặt timeout đúng vị trí
+## 8. Choosing Deadlines and Placing Timeouts Properly
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-1. Đặt timeout ở ranh giới của thao tác có thời hạn nghiệp vụ rõ ràng, chẳng hạn gọi dịch vụ, truy vấn hoặc xử lý một request.
-2. Chọn đơn vị phù hợp qua `TimeUnit`, ví dụ MILLISECONDS, SECONDS hoặc MINUTES.
-3. Đặt timeout của từng bước nhỏ hơn hoặc bằng thời hạn tổng của request nếu ứng dụng có deadline tổng.
-4. Không đặt một timeout quá ngắn cho công việc có thời gian xử lý dao động tự nhiên.
-5. Ghi nhận timeout riêng với lỗi nghiệp vụ và lỗi hạ tầng để theo dõi chính xác.
-6. Nếu có retry, tính thời gian còn lại trong deadline tổng; không để mỗi lần retry tự dùng toàn bộ thời hạn ban đầu.
-7. Nếu công việc cần dừng thật sự, kết hợp timeout với cơ chế cancellation của dịch vụ hoặc tác vụ nền.
+1. Place timeouts at the boundary of operations with a clear business deadline, such as service calls, queries, or request handling.
+2. Choose an appropriate unit via `TimeUnit`, such as MILLISECONDS, SECONDS, or MINUTES.
+3. Set each step's timeout less than or equal to the overall request deadline if the application has a total deadline.
+4. Do not set a timeout that is too short for work whose processing time naturally fluctuates.
+5. Record timeouts separately from business errors and infrastructure errors for accurate monitoring.
+6. If retrying, compute the remaining time within the overall deadline; do not let each retry consume the entire initial timeout.
+7. If work actually needs to stop, combine the timeout with the cancellation mechanism of the underlying service or background task.
 
-Thời điểm timeout là thời điểm hệ thống kích hoạt hành động hoàn tất bất thường. Việc callback hoặc luồng quan sát kết quả được chạy còn phụ thuộc lịch thực thi; không nên xem timeout là cam kết rằng mọi luồng đã dừng chính xác tại một mili giây cụ thể.
+The timeout instant is when the system triggers the exceptional completion action. When callbacks or result-observing threads actually run depends on execution scheduling; do not treat a timeout as a guarantee that all threads have stopped at an exact millisecond.
 
-## 9. Ví dụ Java chạy được
+## 9. Runnable Java Example
 
-Ví dụ sau kiểm tra:
+The following example verifies:
 
-- `orTimeout` trả về cùng đối tượng và hoàn tất bất thường.
-- `completeOnTimeout` cung cấp giá trị mặc định.
-- `get(timeout, unit)` hết thời gian chờ nhưng không thay đổi future.
-- `copy()` cho phép đặt timeout riêng lên future của caller.
-- `exceptionally` phục hồi riêng TimeoutException.
-- Supplier chạy nền vẫn hoàn tất sau khi future đã timeout.
+- `orTimeout` returns the same object and completes exceptionally.
+- `completeOnTimeout` provides a default value.
+- `get(timeout, unit)` times out waiting without modifying the future.
+- `copy()` allows setting an independent timeout on a caller's future.
+- `exceptionally` recovers specifically from TimeoutException.
+- A background Supplier still completes after the future has timed out.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -400,14 +400,14 @@ public class CompletableFutureTimeoutExample {
 }
 ~~~
 
-Lưu trong tệp `CompletableFutureTimeoutExample.java`, biên dịch và chạy với Java 9 trở lên:
+Save in the file `CompletableFutureTimeoutExample.java`, compile and run with Java 9 or later:
 
 ~~~shell
 javac --release 9 -Xlint:all CompletableFutureTimeoutExample.java
 java CompletableFutureTimeoutExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 orTimeout returns same future=true
@@ -426,32 +426,32 @@ supplier finished
 underlying supplier completed after timeout
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `orTimeout` trả về cùng đối tượng future và làm future hoàn tất bất thường khi hết hạn.
-2. `get()` nhận ExecutionException; nguyên nhân bên trong là TimeoutException.
-3. `completeOnTimeout` hoàn tất bình thường bằng chuỗi `fallback`.
-4. `get(timeout, unit)` ném TimeoutException cho lần chờ, nhưng `waitOnly.isDone()` vẫn false. Future có thể được hoàn tất sau đó bằng `complete("later")`.
-5. Timeout trên bản sao `callerView` không làm `sharedSource` hoàn tất. Future nguồn vẫn có thể nhận kết quả bình thường.
-6. `exceptionally` nhận lỗi timeout và chuyển thành giá trị dự phòng; các lỗi khác vẫn được truyền tiếp.
-7. Supplier của `supplyAsync` in `supplier finished` sau khi future đã timeout. Đây là bằng chứng timeout không tự dừng công việc nền.
+1. `orTimeout` returns the same future object and completes the future exceptionally when expired.
+2. `get()` receives ExecutionException; the underlying cause is TimeoutException.
+3. `completeOnTimeout` completes normally with the string `fallback`.
+4. `get(timeout, unit)` throws TimeoutException for the wait call, but `waitOnly.isDone()` remains false. The future can still be completed later with `complete("later")`.
+5. Timeout on the `callerView` copy does not complete `sharedSource`. The source future can still receive a normal result.
+6. `exceptionally` receives the timeout error and converts it into a fallback value; other errors continue propagating.
+7. The Supplier of `supplyAsync` prints `supplier finished` after the future has already timed out. This proves that timeout does not automatically stop background work.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-- **Nghĩ orTimeout chỉ làm luồng gọi ngừng chờ:** sai. Nó hoàn tất chính CompletableFuture bất thường.
-- **Nghĩ orTimeout tạo một future mới:** sai. Nó trả lại cùng đối tượng; các tham chiếu khác cũng thấy trạng thái timeout.
-- **Dùng get(timeout) rồi cho rằng future đã lỗi:** sai. Chỉ lần chờ bị timeout; future vẫn có thể hoàn tất sau đó.
-- **Dùng completeOnTimeout khi timeout phải là lỗi:** giá trị mặc định có thể che giấu sự cố dịch vụ nếu nghiệp vụ cần biết timeout.
-- **Cho rằng orTimeout tự hủy HTTP request hoặc truy vấn:** sai. Phải gọi cơ chế cancellation của API nền nếu muốn dừng công việc thật sự.
-- **Bắt mọi ExecutionException rồi coi là TimeoutException:** hãy kiểm tra `getCause()` để phân biệt timeout với lỗi khác.
-- **Bắt mọi CompletionException rồi trả fallback:** có thể che giấu lỗi lập trình hoặc lỗi nghiệp vụ; chỉ phục hồi các nguyên nhân đã xác định.
-- **Đặt timeout lên future dùng chung mà không để ý alias:** caller khác có thể bị ảnh hưởng vì orTimeout thay đổi chính future nguồn.
-- **Dùng timeout riêng cho từng caller nhưng sửa future nguồn:** dùng `copy().orTimeout(...)` nếu cần tách trạng thái timeout của caller.
-- **Dựa vào timeout để giải phóng tài nguyên:** timeout không thay thế finally, close, cancellation hoặc cơ chế dọn dẹp của tác vụ nền.
+- **Thinking orTimeout only makes the calling thread stop waiting:** false. It completes the CompletableFuture itself exceptionally.
+- **Thinking orTimeout creates a new future:** false. It returns the same object; other references also see the timeout state.
+- **Using get(timeout) and assuming the future has failed:** false. Only the wait timed out; the future can still complete later.
+- **Using completeOnTimeout when a timeout must be an error:** a default value can hide service outages if business logic needs to know about timeouts.
+- **Assuming orTimeout automatically cancels an HTTP request or query:** false. You must invoke the underlying API's cancellation mechanism if you want to actually stop the work.
+- **Catching every ExecutionException and treating it as TimeoutException:** check `getCause()` to distinguish timeouts from other errors.
+- **Catching every CompletionException and returning a fallback:** this can mask programming bugs or business errors; only recover from identified causes.
+- **Setting a timeout on a shared future without noticing aliasing:** other callers can be affected because orTimeout modifies the source future itself.
+- **Setting per-caller timeouts by modifying the source future:** use `copy().orTimeout(...)` if you need to isolate each caller's timeout state.
+- **Relying on timeout to release resources:** timeout does not replace finally, close, cancellation, or background task cleanup mechanisms.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [CompletableFuture — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): hợp đồng của `orTimeout`, `completeOnTimeout`, `copy`, `get`, `join`, `cancel` và các stage xử lý lỗi.
-- [CompletionStage — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): cách nối stage và truyền kết quả/lỗi.
-- [TimeUnit — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeUnit.html): các đơn vị thời gian dùng trong timeout.
-- [Future — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): hợp đồng chờ, timeout và hủy tác vụ.
+- [CompletableFuture — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): contracts of `orTimeout`, `completeOnTimeout`, `copy`, `get`, `join`, `cancel`, and error-handling stages.
+- [CompletionStage — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): stage chaining and result/error propagation.
+- [TimeUnit — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeUnit.html): time units used in timeouts.
+- [Future — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): waiting, timeout, and task cancellation contracts.

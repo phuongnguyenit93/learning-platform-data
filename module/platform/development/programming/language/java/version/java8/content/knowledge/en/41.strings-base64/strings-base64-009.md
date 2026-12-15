@@ -1,46 +1,46 @@
-# Charset, đầu vào sai và giới hạn bộ nhớ khi làm việc với chuỗi và Base64 trong Java
+# Charset, Invalid Input, and Memory Limits When Working with Strings and Base64 in Java
 
-> **Module:** Java 8 — **Chuỗi và Base64**. Bài trình bày cách chuyển đổi **Unicode String ↔ bytes ↔ Base64 text** đúng charset, phân biệt **dữ liệu Base64 sai cú pháp** với **bytes không hợp lệ theo charset**, chọn chính sách **REPORT/REPLACE/IGNORE**, và bảo vệ ứng dụng trước payload quá lớn bằng **kiểm tra kích thước + xử lý stream có giới hạn**. Các API trọng tâm thuộc Java 8 và còn sử dụng trong các JDK hiện hành.
+> **Module:** Java 8 — **Strings and Base64**. This lesson explains how to convert **Unicode String ↔ bytes ↔ Base64 text** with proper charsets, distinguish **syntactically invalid Base64** from **charset-invalid bytes**, choose among **REPORT/REPLACE/IGNORE** policies, and protect applications against oversized payloads via **size checks + bounded streaming**. Core APIs belong to Java 8 and remain used in current JDKs.
 
-## 1. Phân biệt ba tầng dữ liệu trước khi viết code
+## 1. Distinguish Three Data Layers Before Writing Code
 
-Một trong các lỗi phổ biến nhất là nghĩ rằng Base64 tự chứa thông tin Unicode. Thực tế luồng chuyển đổi là:
+One of the most common mistakes is assuming Base64 itself carries Unicode information. In reality, the conversion flow is:
 
 ~~~text
-Chuỗi Unicode của Java
+Java Unicode String
     String
        |
        | getBytes(StandardCharsets.UTF_8)
        v
-Dãy byte UTF-8
+UTF-8 byte sequence
     byte[]
        |
        | Base64.getEncoder().encodeToString(bytes)
        v
-Văn bản Base64 (ký tự ASCII)
+Base64 text (ASCII characters)
     String
        |
        | Base64.getDecoder().decode(base64)
        v
-Dãy byte ban đầu
+Original byte sequence
     byte[]
        |
-       | decode UTF-8: new String(bytes, UTF_8)
-       | hoặc CharsetDecoder nếu cần kiểm tra lỗi nghiêm ngặt
+       | UTF-8 decode: new String(bytes, UTF_8)
+       | or CharsetDecoder if strict error checking is required
        v
-Chuỗi Unicode được tái tạo
+Reconstructed Unicode String
     String
 ~~~
 
-Ở mỗi mũi tên, API giải quyết **một bài toán riêng**:
+At each arrow, the API solves **a separate problem**:
 
-1. **Charset:** cách ánh xạ ký tự Unicode thành bytes và ngược lại; ví dụ `UTF-8`, `US-ASCII`, `ISO-8859-1`.
-2. **Base64:** cách ánh xạ **bytes bất kỳ** thành các ký tự an toàn để truyền trong giao thức văn bản, sau đó khôi phục đúng bytes.
-3. **Kiểm soát tài nguyên:** giới hạn kích thước, thời gian, filesystem/network I/O, buffering và chính sách lỗi khi dữ liệu không đáng tin cậy.
+1. **Charset:** how Unicode characters map to bytes and back; e.g., `UTF-8`, `US-ASCII`, `ISO-8859-1`.
+2. **Base64:** how **arbitrary bytes** map to safe characters for transport in text protocols, and then recover the exact bytes.
+3. **Resource control:** limits on size, time, filesystem/network I/O, buffering, and error policies when data is untrusted.
 
-**Base64 không phải charset.** Nó không thay thế UTF-8; Base64 có thể biểu diễn ảnh, ZIP, encrypted bytes hoặc text bytes. Không thể suy ra dữ liệu giải mã là String hợp lệ chỉ vì Base64 đúng cú pháp.
+**Base64 is not a charset.** It does not replace UTF-8; Base64 can represent images, ZIPs, encrypted bytes, or text bytes. You cannot infer that decoded data is a valid String merely because the Base64 syntax is valid.
 
-### 1.1. Một đường round-trip đúng
+### 1.1. A Correct Round-Trip Path
 
 ~~~java
 String original = "Xin chào";
@@ -56,134 +56,134 @@ String restored = new String(decoded, StandardCharsets.UTF_8);
 // original.equals(restored) == true.
 ~~~
 
-Đây là **đoạn minh họa Java 8**, cần `import java.nio.charset.StandardCharsets;` và `import java.util.Base64;`. Nếu text chứa emoji hoặc ký tự ngoài ASCII, round-trip vẫn đúng khi bytes và charset được chọn thống nhất.
+This is an **illustrative Java 8 snippet**, requiring `import java.nio.charset.StandardCharsets;` and `import java.util.Base64;`. If text contains emojis or non-ASCII characters, the round-trip remains exact when bytes and charsets match consistently.
 
-### 1.2. Mẫu sai do chuyển trực tiếp qua default charset
+### 1.2. Buggy Pattern from Implicit Default Charset Conversion
 
 ~~~java
-// Không nên dùng ở ranh giới dữ liệu nếu charset chưa được thỏa thuận:
+// Do not use at data boundaries without an agreed charset:
 byte[] bytes = original.getBytes();
 String restored = new String(bytes);
 ~~~
 
-Hai lệnh trên dùng **default charset của môi trường**, mà giả định của code có thể thay đổi giữa phiên bản JDK, cấu hình chạy, hệ điều hành hoặc service khác. Trong Java 8, default charset chịu ảnh hưởng hệ thống. Java hiện đại có các thay đổi để ưu tiên UTF-8 trong nhiều trường hợp, nhưng vẫn nên **quy định charset tường minh khi trao đổi dữ liệu**.
+Both calls use **the environment's default charset**, whose implicit assumptions can vary across JDK versions, runtime configs, operating systems, or other services. In Java 8, the default charset is influenced by the system. Modern Java introduced changes favoring UTF-8 in many cases, yet you should still **specify charsets explicitly when exchanging data**.
 
-**Nguyên tắc:** nếu giao thức nói UTF-8, code Java phải dùng `StandardCharsets.UTF_8` ở cả hai chiều và ở tất cả nơi liên quan, không chỉ một nơi.
+**Rule:** if the protocol specifies UTF-8, Java code must use `StandardCharsets.UTF_8` in both directions and at every boundary, not just one.
 
-## 2. Charset là gì? String trong Java thực sự chứa gì?
+## 2. What Is a Charset? What Does a Java String Actually Hold?
 
-### 2.1. String không đồng nghĩa byte[]
+### 2.1. String Is Not Equivalent to `byte[]`
 
-`String` trong Java biểu diễn chuỗi ký tự Unicode ở mức abstraction công khai. Các API `length()` và `charAt()` làm việc theo **UTF-16 code units**. Một code point ngoài BMP (ví dụ emoji) thường cần **hai `char`** (surrogate pair).
+In Java, `String` represents a sequence of Unicode characters at the public abstraction level. `length()` and `charAt()` operate on **UTF-16 code units**. A non-BMP code point (such as an emoji) typically takes **two `char`s** (a surrogate pair).
 
 ~~~java
 String symbol = "\uD83D\uDE00";
 
-// symbol.length() == 2 (hai UTF-16 code units).
+// symbol.length() == 2 (two UTF-16 code units).
 // symbol.codePointCount(0, symbol.length()) == 1.
 // symbol.getBytes(StandardCharsets.UTF_8).length == 4.
 ~~~
 
-Đoạn minh họa ở Java 8. Do đó:
+Java 8 illustrative snippet. Consequently:
 
-- `String.length()` **không** là số bytes UTF-8.
-- `String.length()` **không luôn** bằng số Unicode code points.
-- Kích thước text khi truyền phụ thuộc charset.
-- Kích thước bộ nhớ String còn phụ thuộc cách runtime/JDK biểu diễn và overhead của object; không lấy `2*length` làm dự toán bộ nhớ chính xác cho mọi JVM hiện đại.
+- `String.length()` is **not** the UTF-8 byte count.
+- `String.length()` is **not always** the Unicode code point count.
+- Transmitted text size depends on the charset.
+- String memory footprint also depends on runtime/JDK internal representation and object overhead; do not take `2*length` as an exact memory estimate on modern JVMs.
 
-### 2.2. UTF-8 và các charset chuẩn
+### 2.2. UTF-8 and Standard Charsets
 
-`StandardCharsets` chứa các hằng số thường dùng có từ Java 7, hoàn toàn hợp lệ trong Java 8:
+`StandardCharsets` contains common constants available since Java 7 and fully valid in Java 8:
 
-| Charset | Ý nghĩa | Lưu ý thực tế |
+| Charset | Meaning | Practical Notes |
 | --- | --- | --- |
-| `UTF_8` | Unicode encoding dạng byte biến độ dài | Thường dùng cho JSON, API, text files |
-| `US_ASCII` | Bộ ký tự ASCII 7-bit | Không mã hóa đầy đủ tiếng Việt/emoji |
-| `ISO_8859_1` | Một bảng ký tự đơn byte | Không hỗ trợ Unicode đầy đủ |
-| `UTF_16` | UTF-16 charset | Byte order/BOM có ý nghĩa; không mặc định là UTF-8 |
-| `UTF_16BE` | UTF-16 big-endian | Cần biết rõ encoding format |
-| `UTF_16LE` | UTF-16 little-endian | Cần biết rõ encoding format |
+| `UTF_8` | Variable-length byte-oriented Unicode encoding | Standard for JSON, APIs, text files |
+| `US_ASCII` | 7-bit ASCII character set | Cannot encode full Vietnamese/emojis |
+| `ISO_8859_1` | Single-byte character table | Does not support full Unicode |
+| `UTF_16` | UTF-16 charset | Byte order/BOM matters; not UTF-8 by default |
+| `UTF_16BE` | UTF-16 big-endian | Requires explicit format agreement |
+| `UTF_16LE` | UTF-16 little-endian | Requires explicit format agreement |
 
-Hầu hết giao thức hiện đại sử dụng UTF-8 cho text. Nhưng việc quyết định charset phải đến từ **đặc tả giao thức hoặc metadata đáng tin**, không suy luận bằng cách đoán tên file hay áp dụng “chuẩn mới nhất” lên dữ liệu cũ.
+Most modern protocols use UTF-8 for text. However, charset choice must come from the **protocol specification or trusted metadata**, never from guessing filenames or applying "the newest standard" blindly to legacy data.
 
-### 2.3. Unicode, UTF-8 và Base64 không đổi nghĩa văn bản
+### 2.3. Unicode, UTF-8, and Base64 Do Not Alter Text Meaning
 
-Base64 chỉ giữ nguyên bytes. Nếu đã dùng **sai charset ở chiều encode**, Base64 vẫn có thể khôi phục **đúng các bytes sai**. Không có một bước Base64 “tự sửa” ký tự tiếng Việt hoặc emoji.
+Base64 merely preserves bytes. If the **wrong charset was used during encoding**, Base64 still faithfully recovers **the exact wrong bytes**. No Base64 step "auto-repairs" Vietnamese characters or emojis.
 
 ~~~text
 "Xin chào"
       |
-      | Sai charset -> bytes bị thay bằng '?' hoặc diễn giải lệch
+      | Wrong charset -> bytes replaced with '?' or misinterpreted
       v
-Bytes sai nhưng vẫn là bytes hợp lệ
+Wrong bytes that are still valid bytes
       |
-      | Encode Base64 hoàn toàn thành công
+      | Base64 encode succeeds completely
       v
-Chuỗi Base64 có cú pháp hợp lệ nhưng không thể phục hồi text gốc
+Syntactically valid Base64 string that cannot restore original text
 ~~~
 
-Vì vậy lỗi hiển thị `"chÃ o"` hoặc ký tự thay thế là vấn đề **charset/đọc dữ liệu**, không giải quyết chỉ bằng việc đổi `Base64.getEncoder()` sang encoder khác.
+Thus garbled display like `"chÃ o"` or replacement characters is a **charset/decoding issue**, not solved by switching `Base64.getEncoder()` to another encoder.
 
-## 3. Chọn charset tường minh trong Java 8
+## 3. Choosing an Explicit Charset in Java 8
 
-### 3.1. Với String.getBytes
+### 3.1. With String.getBytes
 
 ~~~java
 byte[] bytes = message.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Phương thức nhận `Charset` tạo byte[] theo charset đã chọn. Nếu có ký tự không mã hóa được, overload này dùng **replacement bytes** mặc định của charset; nó không tự ném `CharacterCodingException` để caller bắt.
+The overload accepting `Charset` produces a `byte[]` in the chosen charset. If unencodable characters occur, this overload uses the charset's default **replacement bytes**; it does not throw a checked `CharacterCodingException` for the caller to catch.
 
-Muốn **từ chối** thay vì thay thế khi text không thể encode, dùng `CharsetEncoder` với `CodingErrorAction.REPORT`, được trình bày ở mục 5.
+To **reject** rather than replace unencodable text, use `CharsetEncoder` with `CodingErrorAction.REPORT`, covered in Section 5.
 
-### 3.2. Với new String(byte[], Charset)
+### 3.2. With `new String(byte[], Charset)`
 
 ~~~java
 String message = new String(bytes, StandardCharsets.UTF_8);
 ~~~
 
-Overload nhận `Charset` có contract **thay thế các chuỗi byte malformed/unmappable bằng replacement string mặc định**. Nó thích hợp khi dữ liệu lỗi được phép hiển thị với ký tự thay thế; **không** thích hợp nếu dữ liệu phải hoàn toàn hợp lệ và tuyệt đối không mất thông tin.
+The `Charset` overload has a contract to **replace malformed/unmappable byte sequences with the default replacement string**. It suits cases where corrupted data may be displayed with replacement glyphs; it is **unsuitable** when data must be strictly valid with zero loss.
 
-### 3.3. Với file text
+### 3.3. With Text Files
 
-Trong Java 8:
+In Java 8:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(
         path, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng; tránh giữ toàn bộ file nếu rất lớn.
+        // Process line-by-line; avoid holding huge files in memory.
     }
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.io.BufferedReader`, `java.nio.file.Files`, `java.nio.file.Path` và `StandardCharsets`. `Files.newBufferedReader` nhận charset tường minh, có thể báo malformed/unmappable input qua I/O exception. Nhưng đọc một dòng quá dài vẫn có thể tiêu tốn bộ nhớ lớn; cần policy giới hạn số ký tự/dòng khi dữ liệu không đáng tin.
+This is an **illustrative snippet** requiring `java.io.BufferedReader`, `java.nio.file.Files`, `java.nio.file.Path`, and `StandardCharsets`. `Files.newBufferedReader` takes an explicit charset and can report malformed/unmappable input via an I/O exception. Note that reading a single huge line can still consume heavy memory; enforce per-line character limits when input is untrusted.
 
-### 3.4. Không dựa vào String(byte[]) khi xử lý payload API
+### 3.4. Do Not Rely on `String(byte[])` for API Payloads
 
 ~~~java
-// Phản ví dụ khi giao thức đã quy định UTF-8:
+// Counter-example when protocol specifies UTF-8:
 String decoded = new String(payloadBytes);
 ~~~
 
-Đoạn này phụ thuộc default charset; nếu service producer và consumer không cùng charset, dữ liệu có thể lệch. Dùng `new String(payloadBytes, StandardCharsets.UTF_8)` hoặc strict decoder theo contract.
+This depends on the default charset; if producer and consumer services differ, data diverges. Use `new String(payloadBytes, StandardCharsets.UTF_8)` or a strict decoder per contract.
 
-### 3.5. Charset bắt buộc phải thống nhất qua từng thành phần
+### 3.5. Charsets Must Agree Across Every Component
 
-Một hệ thống thường có nhiều chặng:
+A system often spans multiple hops:
 
 ~~~text
 HTTP client -> API Gateway -> Service -> Queue -> Consumer -> Database
 ~~~
 
-Nếu một chặng dùng UTF-8 nhưng một chặng dùng ISO-8859-1 hoặc xử lý bytes như text ASCII, Base64 payload ở giữa vẫn có thể chứa bytes nguyên vẹn nhưng **String sau cùng bị diễn giải sai**. Hãy định nghĩa encoding ở giao thức và truyền metadata cần thiết một cách đáng tin cậy.
+If one hop uses UTF-8 while another uses ISO-8859-1 or handles bytes as ASCII text, a Base64 payload in between may hold intact bytes yet the **final String gets misinterpreted**. Define encoding in the protocol and propagate required metadata reliably.
 
-## 4. Lỗi đầu vào loại một: Base64 sai cú pháp
+## 4. Input Error Type One: Syntactically Invalid Base64
 
-`java.util.Base64` có từ Java 8. Các decoder cho Basic, URL và MIME có **quy tắc chấp nhận ký tự khác nhau**.
+`java.util.Base64` exists since Java 8. Basic, URL, and MIME decoders have **different character acceptance rules**.
 
-### 4.1. Base64 Basic
+### 4.1. Basic Base64
 
 ~~~java
 byte[] data = Base64.getDecoder().decode("SGVsbG8=");
@@ -192,21 +192,21 @@ String text = new String(data, StandardCharsets.US_ASCII);
 // text.equals("Hello") == true.
 ~~~
 
-Basic decoder dùng alphabet Base64 chuẩn (chữ cái, số, `+`, `/`, `=` theo quy tắc padding); nó **từ chối ký tự ngoài alphabet**, ví dụ space giữa token.
+Basic decoder uses the standard Base64 alphabet (letters, digits, `+`, `/`, `=` per padding rules); it **rejects non-alphabet characters**, such as spaces inside a token.
 
 ~~~java
 try {
     Base64.getDecoder().decode("SGV sbG8=");
 } catch (IllegalArgumentException ex) {
-    // Sai cú pháp Base64 theo Basic decoder.
+    // Invalid Base64 syntax under Basic decoder.
 }
 ~~~
 
-`IllegalArgumentException` biểu diễn lỗi format, **không** phải lỗi charset của bytes sau giải mã. Với API không tin cậy, nên phân loại thành lỗi input rõ ràng thay vì trả HTTP 500 chung.
+`IllegalArgumentException` represents a format error, **not** a charset error on decoded bytes. For untrusted APIs, classify this as a clear input error rather than returning a generic HTTP 500.
 
-### 4.2. Base64 URL-safe
+### 4.2. URL-Safe Base64
 
-URL-safe thay hai ký tự alphabet:
+URL-safe replaces two alphabet characters:
 
 | Basic Base64 | URL-safe Base64 |
 | --- | --- |
@@ -226,11 +226,11 @@ String token = Base64.getUrlEncoder()
 // Arrays.equals(data, Base64.getUrlDecoder().decode(token)) == true.
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.util.Arrays`. Basic decoder **không** chấp nhận `-`/`_` của token này. Chọn đúng cặp encoder/decoder theo contract của giao thức (ví dụ một token URL-safe), không đoán từ “trông giống Base64”.
+This is an **illustrative snippet** requiring `import java.util.Arrays;`. Basic decoder **does not** accept `-`/`_` in this token. Match encoder/decoder pairs to the protocol contract (e.g., a URL-safe token), rather than guessing because something "looks like Base64."
 
-### 4.3. Base64 MIME
+### 4.3. MIME Base64
 
-`Base64.getMimeDecoder()` có chủ đích **bỏ qua line separators và các ký tự không thuộc Base64 alphabet** khi giải mã theo MIME. Đây là lựa chọn đúng cho dữ liệu MIME có format tương ứng, nhưng có thể **quá khoan dung** nếu API bảo mật mong muốn Basic/URL token với cú pháp nghiêm ngặt.
+`Base64.getMimeDecoder()` intentionally **ignores line separators and characters outside the Base64 alphabet** when decoding MIME data. That is the right choice for formatted MIME payloads, yet can be **too permissive** when security APIs expect Basic/URL tokens with strict syntax.
 
 ~~~java
 byte[] bytes = Base64.getMimeDecoder().decode("SGV sbG8=");
@@ -238,55 +238,55 @@ byte[] bytes = Base64.getMimeDecoder().decode("SGV sbG8=");
 // new String(bytes, StandardCharsets.US_ASCII).equals("Hello") == true.
 ~~~
 
-Nếu ứng dụng tự động dùng MIME decoder để “chữa” mọi token nhập sai, dữ liệu chứa ký tự bất thường có thể được chấp nhận ngoài ý muốn. **Dùng MIME chỉ khi format thực sự là MIME**, không mặc định như một bộ lọc xác thực đầu vào.
+If an application automatically uses the MIME decoder to "heal" malformed tokens, inputs with unexpected characters can be accepted unintentionally. **Use MIME only when the format is genuinely MIME**, not as a default forgiving input validator.
 
-### 4.4. Padding `=` và missing padding
+### 4.4. `=` Padding and Missing Padding
 
-Theo Javadoc Java 8, decoder chấp nhận Base64 unit cuối có 2 hoặc 3 ký tự **không kèm padding** và xử lý tương tự đã được thêm dấu `=` thích hợp. Nếu đã có padding, số dấu phải hợp lệ.
+Per Java 8 Javadoc, decoders accept a final Base64 unit of 2 or 3 characters **without padding**, treating it as if appropriate `=` padding were appended. When padding appears, the sign count must be valid.
 
 ~~~java
 String a = new String(
         Base64.getDecoder().decode("SGVsbG8"),
         StandardCharsets.US_ASCII);
 
-// a.equals("Hello") == true (thiếu '=' nhưng vẫn được nhận).
+// a.equals("Hello") == true (missing '=' still accepted).
 ~~~
 
-**Điểm dễ sai:** Không mặc định rằng `Base64.getDecoder()` “luôn từ chối chuỗi không có `=`”. Nếu giao thức đòi biểu diễn **canonical** có padding, caller có thể phải kiểm tra format **riêng** (ví dụ giải mã, mã hóa lại theo profile chuẩn rồi so sánh nguyên văn).
+**Common pitfall:** Do not assume `Base64.getDecoder()` "always rejects strings without `=`." If a protocol mandates **canonical** padded form, the caller may need a **separate format check** (e.g., decode, re-encode under the standard profile, and compare verbatim).
 
-### 4.5. Một số dấu bằng thừa không phải lúc nào hợp lệ
+### 4.5. Extra Equals Signs Are Not Always Valid
 
-`SGVsbG8=` là encoding hợp lệ cho “Hello”. Thêm `=` tùy tiện vào cuối hoặc đặt giữa token có thể làm decoder từ chối. Không viết logic “cứ bổ sung padding cho đến khi decode được” vì có thể làm mất kiểm soát format đầu vào.
+`SGVsbG8=` is the valid encoding for "Hello". Arbitrarily appending `=` or placing it mid-token causes the decoder to reject it. Never write logic that "keeps adding padding until decoding succeeds," as that destroys input format control.
 
-### 4.6. Decode(String) và vấn đề charset
+### 4.6. `decode(String)` and Charset Issues
 
-`Base64.Decoder.decode(String)` được định nghĩa tương đương việc decode bytes từ String theo `ISO_8859_1`. Nhưng ký tự Base64 Basic/URL chuẩn chỉ sử dụng ASCII. Với input text hợp lệ, đừng tưởng rằng decode(String) sẽ dùng UTF-8 rồi chuyển Unicode tùy ý.
+`Base64.Decoder.decode(String)` is defined equivalently to decoding bytes from the String via `ISO_8859_1`. Valid Basic/URL Base64 characters are strictly ASCII anyway. Do not imagine `decode(String)` uses UTF-8 to decode arbitrary Unicode directly.
 
-Nếu API nhận Base64 string, kiểm tra **profile alphabet và chiều dài** trước decode theo contract của endpoint. Với stream, decoder nhận bytes và không cần dựng String trung gian.
+If an API accepts a Base64 string, validate **alphabet profile and length** before decoding per endpoint contract. With streams, the decoder reads bytes directly without creating intermediate Strings.
 
-### 4.7. Base64 không phải kiểm tra nội dung
+### 4.7. Base64 Does Not Validate Payload Content
 
-Một chuỗi Base64 hoàn toàn hợp lệ có thể chứa:
+A completely valid Base64 string can contain:
 
-- Bytes không phải UTF-8.
-- File khác loại khai báo.
-- Dữ liệu nén rất lớn sau khi giải nén.
-- Nội dung đã bị thay đổi.
-- Nội dung nguy hiểm khi được parser khác xử lý.
+- Bytes that are not valid UTF-8.
+- A file of a different type than claimed.
+- Compressed data that expands massively upon decompression.
+- Tampered content.
+- Malicious content targeting downstream parsers.
 
-**Giải mã Base64 thành công chỉ chứng minh format Base64 hợp lệ theo decoder đã chọn**, không chứng minh nội dung an toàn, có chữ ký hợp lệ hay đáng tin.
+**Base64 decode success only proves valid Base64 syntax under the chosen decoder**, not that the content is safe, validly signed, or trustworthy.
 
-## 5. Lỗi đầu vào loại hai: bytes không đúng charset
+## 5. Input Error Type Two: Charset-Invalid Bytes
 
-### 5.1. Ví dụ UTF-8 malformed
+### 5.1. Malformed UTF-8 Example
 
-Hai bytes:
+Two bytes:
 
 ~~~text
 C3 28
 ~~~
 
-`0xC3` là byte mở đầu một chuỗi UTF-8 nhiều byte, nhưng `0x28` không phải continuation byte hợp lệ. Vì vậy toàn dãy không là UTF-8 hợp lệ.
+`0xC3` starts a multi-byte UTF-8 sequence, yet `0x28` is not a valid continuation byte. Thus the sequence is not valid UTF-8.
 
 ~~~java
 byte[] malformed = {
@@ -295,12 +295,12 @@ byte[] malformed = {
 
 String lenient = new String(malformed, StandardCharsets.UTF_8);
 
-// lenient có ký tự thay thế U+FFFD.
+// lenient contains the U+FFFD replacement character.
 ~~~
 
-Đoạn Java 8 minh họa cho **chế độ thay thế**, không phải phát hiện lỗi nghiêm ngặt. Tùy charset và dữ liệu, một hoặc nhiều input units có thể được thay bằng replacement character.
+This Java 8 snippet illustrates **replacement mode**, not strict error detection. Depending on charset and bytes, one or more input units may become replacement characters.
 
-### 5.2. CharsetDecoder REPORT: khi phải từ chối input không hợp lệ
+### 5.2. CharsetDecoder REPORT: When Invalid Input Must Be Rejected
 
 ~~~java
 static String decodeUtf8Strict(byte[] bytes)
@@ -313,42 +313,42 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ~~~
 
-Đây là **method minh họa** cần import `ByteBuffer`, `CharacterCodingException`, `CodingErrorAction`. Các method này có trong Java 8.
+This is an **illustrative method** requiring `ByteBuffer`, `CharacterCodingException`, and `CodingErrorAction`. These exist in Java 8.
 
-Khi gặp malformed UTF-8, `decode` ném `MalformedInputException` (một loại `CharacterCodingException`). Nếu gặp input hợp lệ theo charset nhưng không ánh xạ được thành ký tự, decoder có thể ném `UnmappableCharacterException`.
+On malformed UTF-8, `decode` throws `MalformedInputException` (a subclass of `CharacterCodingException`). On valid charset bytes that cannot map to a character, it can throw `UnmappableCharacterException`.
 
-### 5.3. CharsetDecoder mặc định khác String constructor
+### 5.3. Default CharsetDecoder Differs from String Constructor
 
-| Cách gọi | Khi bytes malformed/unmappable | Khi nên dùng |
+| Call | On malformed/unmappable bytes | When to Use |
 | --- | --- | --- |
-| `new String(bytes, UTF_8)` | **REPLACE** theo contract | UI hiển thị lỗi được phép thay thế |
-| `StandardCharsets.UTF_8.decode(ByteBuffer)` | Convenience method **REPLACE** | Chuyển ByteBuffer khi chấp nhận thay thế |
-| `UTF_8.newDecoder().decode(ByteBuffer)` | Decoder mặc định **REPORT** | Cần biết đầu vào có hợp lệ không |
-| `newDecoder().onMalformedInput(REPORT)...` | **REPORT** rõ ràng | API validation nghiêm ngặt |
-| `newDecoder().onMalformedInput(IGNORE)...` | Bỏ input sai | Chỉ khi nghiệp vụ chủ ý cho phép mất dữ liệu |
+| `new String(bytes, UTF_8)` | **REPLACE** per contract | UI display where substitution is acceptable |
+| `StandardCharsets.UTF_8.decode(ByteBuffer)` | Convenience method **REPLACE** | Converting `ByteBuffer` when replacement is fine |
+| `UTF_8.newDecoder().decode(ByteBuffer)` | Decoder defaults to **REPORT** | Need to know whether input is valid |
+| `newDecoder().onMalformedInput(REPORT)...` | Explicit **REPORT** | Strict API validation |
+| `newDecoder().onMalformedInput(IGNORE)...` | Drops invalid input | Only when business logic intentionally allows data loss |
 
-**Cẩn trọng:** Không phải mọi cách chuyển charset đều mặc định REPORT. `CharsetDecoder` mới tạo có default REPORT, nhưng `new String(bytes, Charset)` và `Charset.decode` convenience method đặt chính sách REPLACE.
+**Caution:** Not every charset conversion defaults to `REPORT`. A newly created `CharsetDecoder` defaults to `REPORT`, whereas `new String(bytes, Charset)` and `Charset.decode` convenience methods use `REPLACE`.
 
-### 5.4. CodingErrorAction: REPORT, REPLACE và IGNORE
+### 5.4. CodingErrorAction: REPORT, REPLACE, and IGNORE
 
-- `REPORT`: dừng với thông tin lỗi; phù hợp kiểm tra dữ liệu phải hợp lệ.
-- `REPLACE`: thay những đơn vị dữ liệu lỗi bằng replacement string/bytes; phù hợp hiển thị khoan dung khi mất dữ liệu được chấp nhận.
-- `IGNORE`: bỏ đơn vị lỗi; có thể làm mất thông tin hoặc bỏ qua ký tự theo cách không mong muốn, đặc biệt nguy hiểm nếu dùng để kiểm tra security identifiers.
+- `REPORT`: aborts with error details; fits validation where input must be clean.
+- `REPLACE`: substitutes faulty units with replacement strings/bytes; fits tolerant display when data loss is acceptable.
+- `IGNORE`: drops faulty units; risks losing data or silently stripping characters unexpectedly—especially dangerous in security identifier checks.
 
-**Không có chính sách “luôn đúng”.** Một log viewer có thể chấp nhận REPLACE để tiếp tục hiển thị; một API nhận tên người dùng, dữ liệu tài chính hoặc nội dung ký số thường phải có validation nghiêm ngặt.
+**No single policy is "always right."** A log viewer might use `REPLACE` to keep rendering; an API handling usernames, financial payloads, or signed content typically requires strict validation.
 
-### 5.5. Mã hóa ký tự không được hỗ trợ
+### 5.5. Unsupported Character Encoding
 
-Không chỉ chiều **bytes → String** mới có lỗi. Chiều **String → bytes** cũng có thể gặp ký tự không tồn tại trong charset mục tiêu.
+Errors happen not only in **bytes → String**, but also in **String → bytes** when characters do not exist in the target charset.
 
 ~~~java
 String name = "Tiếng Việt";
 
 byte[] replacement = name.getBytes(StandardCharsets.US_ASCII);
-// Một số ký tự không thể biểu diễn bằng US-ASCII sẽ bị thay thế.
+// Characters unrepresentable in US-ASCII get replaced.
 ~~~
 
-Nếu không cho phép mất dữ liệu, dùng `CharsetEncoder` với `REPORT`:
+If data loss is forbidden, use `CharsetEncoder` with `REPORT`:
 
 ~~~java
 CharsetEncoder encoder = StandardCharsets.US_ASCII.newEncoder()
@@ -358,102 +358,102 @@ CharsetEncoder encoder = StandardCharsets.US_ASCII.newEncoder()
 try {
     ByteBuffer data = encoder.encode(CharBuffer.wrap(name));
 } catch (CharacterCodingException ex) {
-    // Từ chối nội dung không mã hóa được bằng US-ASCII.
+    // Reject content unencodable in US-ASCII.
 }
 ~~~
 
-Đây là **đoạn minh họa** cần `CharsetEncoder`, `CharBuffer`. Không tự động chuyển mọi chuỗi tiếng Việt sang ASCII bằng cách silently thay bằng `?` nếu dữ liệu phải round-trip toàn vẹn.
+This is an **illustrative snippet** requiring `CharsetEncoder` and `CharBuffer`. Do not silently turn Vietnamese strings into ASCII with `?` substitutions when lossless round-tripping is needed.
 
-### 5.6. Không reuse CharsetDecoder giữa nhiều thread
+### 5.6. Do Not Reuse CharsetDecoder Across Threads
 
-`CharsetDecoder` và `CharsetEncoder` là stateful engines và **không thread-safe** theo hợp đồng. Với nhiều request song song, tạo decoder/encoder cho mỗi operation hoặc quản lý pooling với synchronization/reset đúng. Ngược lại, `StandardCharsets.UTF_8` là một Charset object dùng làm cấu hình, không cần mỗi request tự tạo Charset mới.
+`CharsetDecoder` and `CharsetEncoder` are stateful engines and are **not thread-safe** per contract. Across concurrent requests, create a decoder/encoder per operation or manage pooling with proper synchronization and `reset`. Conversely, `StandardCharsets.UTF_8` is a stateless `Charset` configuration object; no need to re-lookup it per request.
 
-### 5.7. Java String có thể chứa surrogate không ghép hợp lệ
+### 5.7. Java Strings Can Hold Unpaired Surrogates
 
-`String` dựa trên UTF-16 code units; về mặt kỹ thuật, code có thể tạo String với một surrogate không có cặp tương ứng. Khi encode sang UTF-8, đây là malformed character input. `getBytes(UTF_8)` có thể thay thế; `CharsetEncoder(REPORT)` phát hiện lỗi.
+`String` is backed by UTF-16 code units; technically, code can build a `String` with an unpaired surrogate. When encoding to UTF-8, that is malformed character input. `getBytes(UTF_8)` replaces it; `CharsetEncoder(REPORT)` catches it.
 
-Đừng đồng nhất “Java String object đã tạo” với “mọi ký tự đều chắc chắn có biểu diễn Unicode scalar hợp lệ để xuất UTF-8 mà không mất dữ liệu”.
+Do not equate "a Java `String` object exists" with "every character is a valid Unicode scalar ready for lossless UTF-8 export."
 
-## 6. Lỗi đầu vào loại ba: đúng Base64 nhưng không đúng loại nội dung
+## 6. Input Error Type Three: Valid Base64, Wrong Content Type
 
-Giả sử client gửi một field được mô tả là file PNG. Chuỗi Base64 của một PDF hoặc bytes ngẫu nhiên vẫn có thể decode thành công. Vì vậy ứng dụng cần một pipeline tách riêng:
+Suppose a client submits a field claimed to be a PNG file. Base64 of a PDF or random bytes can still decode cleanly. Therefore, the application needs a staged pipeline:
 
 ~~~text
 Base64 string / encoded byte stream
         |
-        | Kiểm tra input length / alphabet
+        | Check input length / alphabet
         v
-Base64 decoding (giới hạn output bytes)
+Base64 decoding (bounded output bytes)
         |
         | Validate decoded size
         v
-Chọn decoder/parser theo content contract
+Select decoder/parser per content contract
         |
         | MIME / magic bytes / schema / strict charset
         v
-Validation nghiệp vụ
+Business validation
         |
-        | Sau đó mới lưu trữ hoặc xử lý side effect
+        | Only then store or trigger side effects
         v
-Kết quả
+Result
 ~~~
 
-**Không** dùng Base64 làm bằng chứng file không có malware, không có payload parser, hay đã được xác thực. Base64 cũng **không mã hóa bảo mật**: ai có token đều có thể giải mã bytes nếu không có biện pháp bảo mật riêng.
+**Never** treat Base64 as proof that a file is malware-free, parser-safe, or authenticated. Base64 is also **not encryption**: anyone with the token can decode its bytes without separate security controls.
 
-### 6.1. Text field thì cần validate text
+### 6.1. Text Fields Must Validate Text
 
-Nếu endpoint quy định “payload là UTF-8 text”:
+If an endpoint specifies "payload is UTF-8 text":
 
-1. Decode Base64 theo profile.
-2. Áp dụng **giới hạn decoded bytes**.
-3. Decode UTF-8 bằng `CharsetDecoder(REPORT)` nếu yêu cầu tuyệt đối đúng.
-4. Kiểm tra độ dài và cấu trúc **String** theo business schema.
-5. Chỉ sau đó chuyển tiếp tới logic ứng dụng.
+1. Decode Base64 per profile.
+2. Enforce a **decoded byte limit**.
+3. Decode UTF-8 using `CharsetDecoder(REPORT)` if strictness is required.
+4. Check **String** length and structure against the business schema.
+5. Only then forward to application logic.
 
-### 6.2. File upload thì không mặc định decode thành String
+### 6.2. File Uploads Should Not Decode to String by Default
 
-Ảnh, ZIP, PDF và dữ liệu mã hóa nên được xử lý như **bytes**; không nên dùng:
+Images, ZIPs, PDFs, and encrypted payloads should be handled as **bytes**; avoid:
 
 ~~~java
-// PHẢN VÍ DỤ cho binary file:
+// COUNTER-EXAMPLE for binary files:
 String fileText = new String(
         Base64.getDecoder().decode(base64),
         StandardCharsets.UTF_8);
 ~~~
 
-Lệnh trên có thể thay thế byte sequences malformed bằng Unicode replacement, sau đó re-encode sẽ **làm đổi nội dung binary**. Với file upload, stream bytes ra vùng tạm có size limit, sau đó phân tích file type và kiểm tra an toàn bằng công cụ phù hợp.
+This replaces malformed byte sequences with Unicode replacement characters, so re-encoding **corrupts the binary content**. For uploads, stream bytes to a size-bounded temporary area, then inspect file types and run security checks with proper tools.
 
-### 6.3. Content-Type không phải bằng chứng an toàn
+### 6.3. Content-Type Is Not Security Proof
 
-Header `Content-Type: image/png` hoặc tên `photo.png` do client khai báo có thể sai. Sau Base64 decode, cần validate file signature/parser theo security policy; không chỉ dựa vào extension hoặc Content-Type.
+A client-declared `Content-Type: image/png` or filename `photo.png` can be spoofed. After Base64 decoding, validate file signatures/parsers per security policy rather than trusting extensions or `Content-Type`.
 
-### 6.4. Canonicalization không thay thế authentication
+### 6.4. Canonicalization Does Not Replace Authentication
 
-Một hệ thống cần token Base64 chuẩn có thể so sánh `reEncode(decode(input))` với input theo chính sách padding/alphabet. Nhưng **token canonical không chứng minh token do hệ thống đáng tin phát hành**. Cần chữ ký số, MAC hoặc cơ chế authentication phù hợp.
+A system requiring canonical Base64 tokens can compare `reEncode(decode(input))` with `input` per padding/alphabet policy. Yet **a canonical token does not prove it was issued by a trusted system**. Digital signatures, MACs, or proper authentication are required.
 
-## 7. Giới hạn bộ nhớ: tại sao một String Base64 lớn có thể gây OOM?
+## 7. Memory Limits: Why Can One Large Base64 String Cause OOM?
 
-### 7.1. Base64 làm tăng kích thước biểu diễn
+### 7.1. Base64 Expands Representation Size
 
-Với `n` bytes, Basic Base64 có padding và không xuống dòng thường tạo số ký tự:
+For `n` bytes, un-wrapped padded Basic Base64 typically produces:
 
 ~~~text
 encodedLength = 4 * ceil(n / 3)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Raw binary size: 10 MiB = 10,485,760 bytes
 Base64 Basic characters (with padding): 13,981,016
-Tăng xấp xỉ 33% về lượng ký tự truyền tải
+Roughly 33% expansion in transmitted character volume
 ~~~
 
-Số này **chưa kể JSON quotes, metadata, String/object overhead, arrays, wire framing hoặc lưu trữ**. MIME Base64 còn có thể thêm separators.
+This excludes **JSON quotes, metadata, String/object overhead, arrays, wire framing, or storage**. MIME Base64 also adds line separators.
 
-### 7.2. Array allocations xuất hiện ở từng chặng
+### 7.2. Array Allocations Appear at Every Stage
 
-Một implementation dễ viết:
+An easy-to-write implementation:
 
 ~~~java
 String encoded = obtainHugeString();
@@ -461,40 +461,40 @@ byte[] raw = Base64.getDecoder().decode(encoded);
 String text = new String(raw, StandardCharsets.UTF_8);
 ~~~
 
-Đoạn này là **phản ví dụ về memory safety**, với `obtainHugeString()` chỉ là tên giả. Nó có thể giữ đồng thời:
+This is a **memory-safety counter-example**, where `obtainHugeString()` is a placeholder name. It can simultaneously retain:
 
-- String Base64 rất lớn.
-- Temporary representation/byte[] dùng bởi decode.
-- Byte[] decoded lớn.
-- String mới từ bytes, có thể có internal storage thêm.
-- Các copies khác do JSON parser, HTTP stack hoặc application.
+- The huge Base64 `String`.
+- Temporary representation/`byte[]` used during decoding.
+- The large decoded `byte[]`.
+- The newly allocated `String` from those bytes.
+- Additional copies inside JSON parsers, HTTP stacks, or app code.
 
-**Không lấy công thức `4*ceil(n/3)` làm ước lượng bộ nhớ heap chính xác.** Nó chỉ là số ký tự Base64, không phải total live heap. Với payload lớn, các copies liên tiếp có thể làm tiêu tốn nhiều lần raw payload size.
+**Do not treat `4*ceil(n/3)` as an exact heap memory estimate.** It counts Base64 characters only, not total live heap. For huge payloads, stacked copies can consume multiples of the raw payload size.
 
-### 7.3. Bộ nhớ không chỉ tăng vì Base64
+### 7.3. Memory Does Not Grow Only Because of Base64
 
-Nếu bạn giải nén archive hoặc decode ảnh sau Base64, kích thước sau bước kế tiếp có thể lớn hơn rất nhiều. Giới hạn decoded Base64 bytes **chưa đủ** để ngăn một file nén nhỏ mở ra nhiều GB hoặc ảnh có dimensions quá lớn.
+If you decompress an archive or decode an image after Base64, the next stage can expand vastly further. Capping decoded Base64 bytes **is insufficient** to stop a small archive from expanding into gigabytes or an image with extreme dimensions.
 
-Áp dụng các ngân sách riêng:
+Enforce separate budgets for:
 
-- Input encoded size.
+- Encoded input size.
 - Decoded byte size.
 - Decompressed/parsed logical size.
 - Per-record/line size.
-- CPU time, recursion/depth, count.
-- Concurrent requests và tổng memory budget của service.
+- CPU time, recursion/depth, item count.
+- Concurrent requests and total service memory budget.
 
-## 8. Đặt giới hạn trước và trong quá trình decode
+## 8. Enforcing Limits Before and During Decoding
 
-### 8.1. Kiểm tra độ dài encoded input trước cấp phát lớn
+### 8.1. Check Encoded Input Length Before Large Allocations
 
-Nếu endpoint nhận String Base64, kiểm tra `input.length()` **ngay khi có String** để từ chối rõ ràng payload vượt policy. Nhưng lưu ý: khi `String` đã được tạo từ một HTTP/JSON body không giới hạn, ứng dụng **đã trả giá bộ nhớ trước khi tới kiểm tra**.
+If an endpoint receives a Base64 `String`, check `input.length()` **as soon as you have the String** to reject over-limit payloads cleanly. Still, note: once a `String` has already been materialized from an unbounded HTTP/JSON body, the app **already paid the memory cost before reaching your check**.
 
-Cần đặt request/body-size limit tại HTTP server, gateway hoặc streaming parser **trước** bước load toàn bộ thành String.
+Configure request/body size limits at the HTTP server, gateway, or streaming parser **before** loading the whole body into a `String`.
 
-### 8.2. Giới hạn decoded bytes trước xử lý nghiệp vụ
+### 8.2. Cap Decoded Bytes Before Business Processing
 
-Một ví dụ giới hạn 16 bytes sau decode:
+An example capping at 16 bytes after decoding:
 
 ~~~java
 if (raw.length > 16) {
@@ -502,39 +502,39 @@ if (raw.length > 16) {
 }
 ~~~
 
-Điểm yếu: nếu `raw` đã là một byte[] 2 GB, kiểm tra `raw.length` quá muộn để bảo vệ allocation. Chọn decoder streaming và **dừng khi vượt giới hạn**, như chương trình Java 8 runnable ở mục 12.
+Weakness: if `raw` is already a 2 GB `byte[]`, checking `raw.length` happens too late to prevent allocation. Prefer streaming decoding and **abort as soon as the limit is exceeded**, as in the runnable Java 8 program in Section 12.
 
-### 8.3. Ước lượng kích thước để reject sớm
+### 8.3. Estimate Size to Reject Early
 
-Với Basic Base64 có padding đúng profile, lượng decoded bytes thường xấp xỉ `3/4` độ dài encoded. Có thể dùng upper bound thận trọng như:
+For Basic Base64 with standard padding, decoded bytes are roughly `3/4` of encoded length. A conservative upper bound is:
 
 ~~~text
 max decoded bytes <= 3 * ceil(encodedChars / 4)
 ~~~
 
-Khi tính với giá trị không tin cậy:
+When computing with untrusted sizes:
 
-- Dùng `long` thay vì phép nhân `int` dễ tràn.
-- Tránh `encodedChars + 3` nếu có nguy cơ vượt miền số.
-- Nếu MIME cho phép bỏ qua nhiều ký tự, encoded input có thể dài hơn rất nhiều mà decoded output vẫn nhỏ.
-- Nếu input có padding hoặc thiếu padding được decoder chấp nhận, kích thước thật phụ thuộc số ký tự hợp lệ cuối.
-- Dù đã ước lượng, **vẫn cần kiểm tra giới hạn trong khi stream decode**, không dựa hoàn toàn vào công thức.
+- Use `long` instead of `int` multiplication that can overflow.
+- Avoid `encodedChars + 3` if near numeric limits.
+- If MIME skips many characters, encoded input can be huge while decoded output stays tiny.
+- If input uses padding or valid missing padding, exact size depends on valid trailing chars.
+- Even after estimating, **still enforce limits inside the decode stream loop**, rather than relying solely on formulas.
 
-### 8.4. Giới hạn encoded input và decoded output đều cần thiết
+### 8.4. Both Encoded Input Limits and Decoded Output Limits Are Needed
 
-Nếu chỉ giới hạn output bytes nhưng cho phép sender gửi chuỗi Base64 rất dài chỉ chứa kí tự bị MIME decoder bỏ qua, CPU/traffic vẫn có thể lớn. Nếu chỉ giới hạn encoded input nhưng sau đó giải nén dữ liệu, memory có thể nổ ở bước decompression.
+If you cap only output bytes while letting senders transmit giant Base64 payloads full of MIME-ignored characters, CPU/network bandwidth still gets exhausted. If you cap only encoded input yet decompress afterward, memory can explode during decompression.
 
-Một policy hoàn chỉnh cần cân đối cả **encoded**, **decoded**, **decompressed** và số request đồng thời. Với endpoint gửi file, ưu tiên cấu hình max request body size ở tầng nhận.
+A complete policy balances **encoded**, **decoded**, **decompressed** sizes, and concurrent request count. For file uploads, prefer enforcing max request body size at the ingress layer.
 
-### 8.5. Không dùng Base64.encodeToString cho file quá lớn
+### 8.5. Do Not Use Base64.encodeToString on Huge Files
 
-`Base64.getEncoder().encodeToString(bigArray)` cần một byte[] nguồn và một String đầu ra. Nếu nguồn là file nhiều GB, đọc hết file vào RAM rồi encode là không hợp lý. Dùng stream wrapper ghi ra file/socket/pipeline với giới hạn và backpressure thích hợp.
+`Base64.getEncoder().encodeToString(bigArray)` requires both a source `byte[]` and an output `String` in RAM. For multi-GB files, reading the entire file into RAM to encode is impractical. Use stream wrappers writing to files/sockets/pipelines with bounds and backpressure.
 
-### 8.6. Kiểm soát thời gian và hủy tác vụ
+### 8.6. Timeouts and Task Cancellation
 
-Ngay cả khi output dưới limit, một stream từ nguồn chậm vô hạn có thể giữ request thread quá lâu. Cần thiết kế timeout, request cancellation, bounded worker pools và giới hạn I/O ở tầng transport/storage. `Base64.Decoder.wrap(InputStream)` không tự đặt deadline network cho bạn.
+Even when output stays under byte limits, an infinitely slow stream can tie up request threads indefinitely. Enforce timeouts, request cancellation, bounded worker pools, and I/O limits at transport/storage layers. `Base64.Decoder.wrap(InputStream)` does not impose network deadlines for you.
 
-## 9. Base64 streaming trong Java 8
+## 9. Base64 Streaming in Java 8
 
 ### 9.1. Encoder.wrap(OutputStream)
 
@@ -552,9 +552,9 @@ try (InputStream source = Files.newInputStream(inputPath);
 }
 ~~~
 
-Đây là **đoạn minh họa** với paths có sẵn. `Base64.Encoder.wrap(OutputStream)` trả một output stream nhận bytes thô và ghi bytes Base64 sang destination. **Đóng wrapper** là cần thiết để flush các bytes còn lại của nhóm cuối và hoàn tất padding theo profile. `close()` của wrapper cũng đóng output stream nằm dưới.
+This is an **illustrative snippet** with existing paths. `Base64.Encoder.wrap(OutputStream)` returns an output stream accepting raw bytes and writing Base64 bytes to the destination. **Closing the wrapper** is required to flush remaining bytes of the final group and emit profile padding. Closing the wrapper also closes the underlying output stream.
 
-**Không** chỉ gọi `flush()` rồi nghĩ block cuối đã chắc được xuất ra: một encoder đang giữ 1–2 bytes để hoàn thành nhóm Base64 cần `close` khi kết thúc.
+**Never** call `flush()` alone thinking the last block is definitely written: an encoder holding 1–2 buffered bytes requires `close` at the end.
 
 ### 9.2. Decoder.wrap(InputStream)
 
@@ -572,23 +572,23 @@ try (InputStream encoded = Files.newInputStream(encodedPath);
 }
 ~~~
 
-Đây là **đoạn minh họa**, không thực hiện size limit; với dữ liệu untrusted, thêm bộ đếm `long total` và kiểm tra trước mỗi `output.write`. `Decoder.wrap` có thể báo bytes Base64 lỗi bằng `IOException` khi đọc.
+This is an **illustrative snippet** without a size limit; for untrusted data, track a `long total` counter and check before each `output.write`. `Decoder.wrap` can report malformed Base64 bytes via `IOException` on read.
 
-### 9.3. Đóng wrapper ảnh hưởng stream phía dưới
+### 9.3. Closing Wrappers Affects Underlying Streams
 
-Encoder wrapper đóng output stream gốc; decoder wrapper đóng input stream gốc. Nếu caller vẫn cần dùng underlying stream sau đó, phải thiết kế ownership hoặc wrapper không tự đóng phù hợp, không tùy tiện close chồng nhau trong pipeline dùng chung.
+Encoder wrappers close the underlying output stream; decoder wrappers close the underlying input stream. If the caller needs to keep using the underlying stream afterward, design explicit ownership or an appropriate non-closing wrapper rather than double-closing shared streams arbitrarily.
 
-### 9.4. Không cắt Base64 chunks rồi decode riêng tùy ý
+### 9.4. Do Not Slice Base64 Chunks and Decode Separately at Arbitrary Offsets
 
-Base64 encode nhóm mỗi 3 bytes thành 4 ký tự; một đoạn input cắt ngang nhóm có thể chứa sequence chưa đủ và tạo kết quả sai khi decode riêng.
+Base64 encodes every 3 bytes into 4 characters; splitting input mid-group yields incomplete sequences and corrupts results if decoded independently.
 
-**Đúng:** dùng một stream encoder/decoder xuyên suốt toàn bộ payload để giữ trạng thái nhóm giữa các lần đọc buffer. Nếu giao thức chủ đích chia thành nhiều thông điệp Base64 độc lập, mỗi chunk phải có ranh giới encoder riêng và contract riêng.
+**Right:** use one encoder/decoder stream across the entire payload to preserve group state across buffer reads. If a protocol intentionally splits into independent Base64 messages, each chunk needs its own encoder boundary and contract.
 
-### 9.5. Không coi Base64 Decoder stream là parser text
+### 9.5. Do Not Treat a Base64 Decoder Stream as a Text Parser
 
-`Base64.getDecoder().wrap(encodedInput)` trả **decoded bytes**, không trả Unicode chars. Nếu payload là text UTF-8, bên trên có thể dùng `InputStreamReader` với `CharsetDecoder(REPORT)` để xử lý ký tự, kèm giới hạn bytes/chars.
+`Base64.getDecoder().wrap(encodedInput)` yields **decoded bytes**, not Unicode chars. If the payload is UTF-8 text, layer an `InputStreamReader` with `CharsetDecoder(REPORT)` on top to decode characters, paired with byte/char limits.
 
-Ví dụ:
+Example:
 
 ~~~java
 CharsetDecoder strictUtf8 =
@@ -600,15 +600,15 @@ try (InputStream encoded = Files.newInputStream(path);
      InputStream decoded = Base64.getDecoder().wrap(encoded);
      Reader text = new InputStreamReader(decoded, strictUtf8);
      BufferedReader reader = new BufferedReader(text)) {
-    // Đọc nội dung text, kiểm soát size/dòng theo contract.
+    // Read text content, enforcing size/line limits per contract.
 }
 ~~~
 
-Đây là **đoạn minh họa**; cần import `Reader`, `InputStreamReader`, `BufferedReader`, `CharsetDecoder`, `CodingErrorAction`. Một `Reader` có thể đã buffer dữ liệu khi kiểm tra characters; do đó vẫn cần **giới hạn bytes ở trước** nếu payload không đáng tin.
+This is an **illustrative snippet** requiring `Reader`, `InputStreamReader`, `BufferedReader`, `CharsetDecoder`, and `CodingErrorAction`. A `Reader` may buffer ahead while decoding characters; therefore still enforce **byte limits upstream** when payloads are untrusted.
 
-## 10. Bounded streaming decoder: mẫu an toàn hơn cho đầu vào
+## 10. Bounded Streaming Decoder: Safer Pattern for Input
 
-Một helper đơn giản có thể trả byte[] **chỉ khi decoded output không vượt mức được cấp**:
+A simple helper can return `byte[]` **only if decoded output stays within the allowed budget**:
 
 ~~~java
 static byte[] decodeWithLimit(InputStream encoded, long maxBytes)
@@ -633,29 +633,29 @@ static byte[] decodeWithLimit(InputStream encoded, long maxBytes)
 }
 ~~~
 
-Đây là **method minh họa** và nằm trong chương trình hoàn chỉnh ở mục 12. Nó đặt giới hạn ngay trong lúc đọc decoded bytes, trước khi viết chunk mới vào output.
+This is an **illustrative method** included in the complete program in Section 12. It checks the limit as decoded bytes are read, before writing each new chunk to `output`.
 
-### 10.1. Mẫu này bảo vệ điều gì?
+### 10.1. What Does This Pattern Protect?
 
-- Mỗi vòng lặp chỉ đọc tối đa 1.024 decoded bytes.
-- Tổng `total` tính bằng `long`, được so với `maxBytes`.
-- Nếu vượt hạn mức, ném `IOException` và đóng stream.
-- Dùng `try-with-resources` để giải phóng wrapper.
-- Nếu thành công, trả byte[] chứa nội dung với độ dài không vượt policy.
+- Each loop iteration reads at most 1,024 decoded bytes.
+- Running `total` uses `long` and is checked against `maxBytes`.
+- Exceeding the limit throws `IOException` and closes the stream.
+- `try-with-resources` releases the wrapper.
+- On success, returns a `byte[]` guaranteed within policy size.
 
-### 10.2. Mẫu này chưa giải quyết điều gì?
+### 10.2. What Does This Pattern NOT Solve Yet?
 
-- Nó dùng `ByteArrayOutputStream`, nên **vẫn giữ decoded bytes trong memory**, nhưng được giới hạn bởi `maxBytes`; phù hợp **payload nhỏ/vừa** chứ không thay thế file streaming.
-- Nó **chưa giới hạn tổng encoded bytes** mà input stream tiêu thụ. Tầng HTTP/server phải đặt limit hoặc dùng bounded source wrapper.
-- Nó **chưa giải nén** nội dung. Với ZIP/GZIP, còn cần giới hạn sau giải nén.
-- Nó không phân biệt file text hay binary: kết quả là byte[].
-- Nó không tự xác thực dữ liệu, virus scan, signature, schema hoặc content type.
-- `maxBytes` quá lớn so với heap vẫn nguy hiểm. Limit phải tính theo memory budget thực tế và số requests đồng thời.
-- `ByteArrayOutputStream.toByteArray()` thường tạo một bản sao của dữ liệu để trả ra; phép copy cũng cần được tính vào memory plan.
+- It uses `ByteArrayOutputStream`, so it **still holds decoded bytes in memory**, bounded by `maxBytes`; suitable for **small/medium payloads**, not a substitute for file streaming.
+- It **does not cap total encoded bytes** consumed from `encoded`. The HTTP/server layer must enforce a limit or wrap the source in a bounded stream.
+- It **does not decompress** contents. For ZIP/GZIP, enforce decompressed limits too.
+- It does not distinguish text from binary: output is `byte[]`.
+- It does not perform data validation, virus scanning, signature verification, schema checks, or content-type checks.
+- Setting `maxBytes` too huge relative to heap remains dangerous. Compute limits from real memory budgets and concurrency.
+- `ByteArrayOutputStream.toByteArray()` normally allocates a copy of the data to return; include that copy in your memory plan.
 
-### 10.3. Khi payload lớn, không tạo byte[] kết quả
+### 10.3. For Large Payloads, Do Not Materialize a Result `byte[]`
 
-Nếu raw payload cho phép tới nhiều GB, tốt hơn là stream tới file tạm có quota:
+If raw payloads can reach gigabytes, stream into a quota-enforced temporary file:
 
 ~~~java
 long total = 0L;
@@ -674,72 +674,72 @@ try (InputStream source = obtainBoundedEncodedStream();
 }
 ~~~
 
-Đây là **đoạn minh họa**, `obtainBoundedEncodedStream()`, `tempPath`, `maxDecodedBytes` do ứng dụng cung cấp. Code production còn phải xử lý dọn file tạm **nếu đang ghi mà ném exception**, giới hạn số file đồng thời, atomic publish/rename nếu phù hợp và xác thực nội dung trước khi công bố.
+This is an **illustrative snippet** where `obtainBoundedEncodedStream()`, `tempPath`, and `maxDecodedBytes` are application-supplied. Production code must also clean up the temporary file **if an exception occurs mid-write**, limit concurrent temp files, publish/rename atomically where supported, and validate content before publishing.
 
-### 10.4. Định nghĩa hợp đồng khi vượt hạn mức
+### 10.4. Define the Contract When Limits Are Exceeded
 
-Với API, một kết quả hợp lý khi body quá lớn là trả lỗi request size theo tầng HTTP hoặc business error có mã rõ, **không tiếp tục giải mã**. Không chuyển `IOException` do size limit thành một “String rỗng” rồi cho nghiệp vụ xử lý như dữ liệu hợp lệ.
+For APIs, an appropriate response when a body is too large is an HTTP payload-size error or a coded business error, **stopping decoding immediately**. Never turn a size-limit `IOException` into an "empty String" and feed it downstream as valid data.
 
-### 10.5. Đặt tối đa số requests đồng thời
+### 10.5. Cap Concurrent Requests
 
-Giới hạn 10 MiB cho mỗi request **không tự** bảo đảm service an toàn nếu 1.000 requests cùng lúc giữ payload 10 MiB và nhiều bản sao. Hãy tính tổng memory concurrency budget, sử dụng queue/backpressure và streaming khi cần.
+A 10 MiB per-request cap **does not automatically** keep a service safe if 1,000 concurrent requests hold 10 MiB payloads and multiple copies. Budget total concurrent memory, using queues/backpressure and streaming where appropriate.
 
-## 11. Kiểm tra tính toàn vẹn và nội dung sau khi decode
+## 11. Verifying Integrity and Content After Decoding
 
-### 11.1. Base64 không có integrity check
+### 11.1. Base64 Has No Integrity Check
 
-Nếu một ký tự trong chuỗi Base64 thay đổi nhưng vẫn thuộc alphabet hợp lệ, decoder có thể trả **bytes khác** mà không ném exception. Do đó Base64 không phải checksum, MAC hoặc digital signature.
+If one character in a Base64 string changes to another valid alphabet character, the decoder returns **different bytes** without throwing an exception. Thus Base64 is neither a checksum, a MAC, nor a digital signature.
 
-Với dữ liệu cần integrity:
+When data needs integrity:
 
-- Xác định checksum/hash nếu chỉ cần phát hiện lỗi truyền không mang yếu tố đối kháng.
-- Dùng MAC/chữ ký được thiết kế đúng nếu cần chống giả mạo.
-- Dùng TLS bảo vệ kênh truyền; dữ liệu lưu lâu có thể cần thêm bảo vệ at-rest.
-- Không tự thiết kế thuật toán mật mã từ Base64.
+- Use a checksum/hash if only detecting non-adversarial transmission corruption.
+- Use a properly designed MAC/signature to defend against tampering.
+- Use TLS to protect transport; long-term stored data may also need at-rest protection.
+- Never invent cryptographic schemes out of Base64.
 
-### 11.2. MIME decoder quá khoan dung có thể che lỗi
+### 11.2. Overly Permissive MIME Decoder Can Mask Bugs
 
-Ví dụ Basic decoder bác bỏ whitespace, còn MIME decoder bỏ qua nó. Nếu endpoint token định nghĩa alphabet chặt chẽ, một attacker có thể thêm những ký tự bị bỏ qua mà ứng dụng vẫn coi token hợp lệ nếu dùng MIME. Đây là vấn đề **parser inconsistency** khi các hệ thống cùng xử lý token theo những quy tắc khác nhau.
+For example, Basic decoder rejects whitespace, while MIME decoder skips it. If a token endpoint specifies a strict alphabet, an attacker can inject skipped characters and still have the token accepted if MIME is used. This causes **parser inconsistency** when systems evaluate tokens under differing rules.
 
-### 11.3. Strict charset decode không chứng minh nội dung hợp lệ về ngữ nghĩa
+### 11.3. Strict Charset Decoding Does Not Prove Semantic Validity
 
-Dữ liệu UTF-8 có thể well-formed nhưng vẫn chứa:
+Valid well-formed UTF-8 can still contain:
 
-- Control characters không được endpoint cho phép.
-- String không thỏa regex/schema.
-- HTML/SQL đặc biệt cần escape/sanitize đúng context.
-- Unicode confusables hoặc các dạng normalization khác nhau.
+- Control characters disallowed by the endpoint.
+- Strings violating regex/schema rules.
+- Special HTML/SQL characters requiring context-appropriate escaping/sanitization.
+- Unicode confusables or differing normalization forms.
 
-**Đúng UTF-8 chỉ là điều kiện encoding**; validation nội dung cần chính sách riêng. Không tự dùng `String.trim()` hay lowercasing làm biện pháp security chung.
+**Valid UTF-8 is only an encoding condition**; content validation needs its own policy. Never rely on `String.trim()` or lowercasing as a general security control.
 
-### 11.4. Unicode normalization là bước riêng
+### 11.4. Unicode Normalization Is a Separate Step
 
-Hai chuỗi có thể hiển thị gần giống nhưng được biểu diễn bằng code points khác nhau. Nếu nghiệp vụ cần chuẩn hóa, cân nhắc `java.text.Normalizer` (ví dụ `Normalizer.Form.NFC`). **Base64 và charset decoder không mặc định thay thế bước normalization đó**. Với identifier an toàn, phải có policy chống spoofing đúng hơn chỉ NFC.
+Two strings can look almost identical while using different code points. If business rules require canonicalization, consider `java.text.Normalizer` (e.g., `Normalizer.Form.NFC`). **Base64 and charset decoders do not apply Unicode normalization automatically.** For secure identifiers, anti-spoofing policies require more than just NFC.
 
-### 11.5. BOM và tiền tố dữ liệu
+### 11.5. BOM and Data Prefixes
 
-Một file có UTF-8 BOM sẽ có ba bytes `EF BB BF` đầu tiên. Không mặc định mọi parser Java tự xóa BOM giống nhau. Hãy xác định protocol có cho BOM hay không, và nếu cho thì xử lý chủ động ở boundary trước khi parse schema nếu cần.
+A file with a UTF-8 BOM begins with the three bytes `EF BB BF`. Do not assume every Java parser strips BOM identically. Define whether the protocol allows a BOM and handle it explicitly at the boundary before schema parsing if needed.
 
-Với data URI, một String như `data:image/png;base64,...` **không phải token Base64 thuần**; phải parse và validate scheme/media type/prefix rồi mới đưa phần payload qua decoder. Không chỉ `replaceAll("data:.*base64,","")` bừa bãi trên input không tin cậy.
+For data URIs, a String like `data:image/png;base64,...` **is not a raw Base64 token**; parse and validate the scheme/media type/prefix before feeding the payload slice to the decoder. Never use careless `replaceAll("data:.*base64,","")` on untrusted input.
 
-## 12. Chương trình Java 8 hoàn chỉnh: charset, input lỗi và byte limit
+## 12. Complete Java 8 Program: Charset, Invalid Input, and Byte Limits
 
-Chương trình sau tự kiểm thử:
+The following program self-tests:
 
-1. Round-trip chuỗi có tiếng Việt và emoji qua UTF-8 + Base64.
-2. Byte length khác UTF-16 code-unit count.
-3. Dùng sai charset làm text khác gốc.
-4. `new String(bytes, UTF_8)` dùng replacement với input UTF-8 malformed.
-5. Strict `CharsetDecoder` bác bỏ malformed bytes.
-6. Strict ASCII `CharsetEncoder` bác bỏ text Unicode không biểu diễn được.
-7. Basic Base64 bác bỏ whitespace; MIME decoder chấp nhận theo profile.
-8. Java decoder chấp nhận một dạng Base64 thiếu padding hợp lệ.
-9. URL alphabet khác Basic và cần decoder tương ứng.
-10. Encoder stream chỉ hoàn tất block cuối khi đóng.
-11. Decode stream có limit 5 bytes hoạt động; vượt 16 bytes bị chặn.
-12. Công thức kích thước Base64 của 10 MiB raw.
+1. Round-trip of a Vietnamese + emoji string via UTF-8 + Base64.
+2. Byte length differing from UTF-16 code-unit count.
+3. Wrong charset corrupting original text.
+4. `new String(bytes, UTF_8)` using replacement on malformed UTF-8.
+5. Strict `CharsetDecoder` rejecting malformed bytes.
+6. Strict ASCII `CharsetEncoder` rejecting unrepresentable Unicode text.
+7. Basic Base64 rejecting whitespace; MIME decoder accepting per profile.
+8. Java decoder accepting valid unpadded Base64.
+9. URL alphabet differing from Basic and needing the matching decoder.
+10. Encoder stream finalizing the last block only when closed.
+11. Bounded decode stream succeeding at 5 bytes and blocking above 16 bytes.
+12. Size formula for 10 MiB raw Base64.
 
-Lưu toàn bộ thành **CharsetBase64LimitsDemo.java**:
+Save the whole file as **CharsetBase64LimitsDemo.java**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -877,16 +877,16 @@ public final class CharsetBase64LimitsDemo {
 }
 ~~~
 
-Biên dịch với JDK có hỗ trợ target Java 8:
+Compile with a JDK supporting Java 8 target:
 
 ~~~bash
 javac --release 8 CharsetBase64LimitsDemo.java
 java CharsetBase64LimitsDemo
 ~~~
 
-Trên JDK 8, dùng `javac CharsetBase64LimitsDemo.java`. Mã nguồn chỉ sử dụng APIs có trong Java 8. Nếu chạy trên một JDK mới, compiler có thể cảnh báo target 8 đã cũ; bản thân các API minh họa vẫn được hỗ trợ.
+On JDK 8, run `javac CharsetBase64LimitsDemo.java`. The source uses only APIs available in Java 8. On newer JDKs, the compiler may warn that target 8 is older; the demonstrated APIs themselves remain supported.
 
-**Stdout được chạy xác minh:**
+**Verified stdout:**
 
 ~~~text
 utf8 round trip = true
@@ -907,334 +907,334 @@ decoded size limit enforced = true
 10MiB encoded chars = 13981016
 ~~~
 
-### 12.1. Giải thích kết quả UTF-8
+### 12.1. Explaining the UTF-8 Results
 
-`original` chứa tiếng Việt và một emoji thông qua Unicode escapes, để source code có thể lưu dưới ASCII mà vẫn biên dịch/chạy được. `String.length()` đếm UTF-16 units, còn UTF-8 encode tạo số bytes khác. Khi dùng UTF-8 ở cả hai chiều và Base64 chỉ làm bước chuyển bytes, round-trip true.
+`original` contains Vietnamese text and an emoji via Unicode escapes so the source file can be saved as pure ASCII and still compile/run cleanly. `String.length()` counts UTF-16 units, while UTF-8 encoding yields a different byte count. Using UTF-8 in both directions with Base64 purely transporting bytes yields `true` for round-trip.
 
-Nếu dùng `ISO_8859_1` để giải mã các bytes UTF-8 của original, mỗi byte được ánh xạ khác và String tạo ra không bằng bản gốc; chương trình in `wrong charset changes text = true`.
+Using `ISO_8859_1` to decode `original`'s UTF-8 bytes maps each byte differently, yielding a String unequal to the original; the program prints `wrong charset changes text = true`.
 
-### 12.2. Giải thích malformed bytes
+### 12.2. Explaining Malformed Bytes
 
-Dãy `C3 28` không phải UTF-8 hợp lệ. Constructor `new String(malformed, UTF_8)` dùng replacement, nên kết quả có U+FFFD. Strict decoder với REPORT ném `CharacterCodingException`, chương trình in true khi bắt exception. Cách xử lý nào đúng phụ thuộc đặc tả dữ liệu nhập.
+Sequence `C3 28` is invalid UTF-8. Constructor `new String(malformed, UTF_8)` uses replacement, so the result contains U+FFFD. The strict decoder with `REPORT` throws `CharacterCodingException`, printing `true` when caught. Which behavior is appropriate depends on the input data specification.
 
-### 12.3. Giải thích ASCII encoder
+### 12.3. Explaining the ASCII Encoder
 
-Một text có tiếng Việt/emoji không thể được mã hóa đầy đủ bằng ASCII. Encoder với `REPORT` từ chối thay vì thay các ký tự không biểu diễn được, nên in `strict ASCII rejects Unicode = true`.
+Text with Vietnamese/emojis cannot be encoded completely in ASCII. An encoder configured with `REPORT` rejects it instead of substituting unrepresentable characters, printing `strict ASCII rejects Unicode = true`.
 
-### 12.4. Giải thích các Base64 variants
+### 12.4. Explaining Base64 Variants
 
-`"SGV sbG8="` có space nên Basic decoder từ chối, còn MIME decoder bỏ qua space và khôi phục “Hello”. `"SGVsbG8"` thiếu padding nhưng hợp lệ theo decoder Java 8 nên cũng tạo “Hello”.
+`"SGV sbG8="` contains a space, so Basic decoder rejects it while MIME decoder ignores the space and recovers "Hello". `"SGVsbG8"` omits padding yet is valid under Java 8's decoder and also yields "Hello".
 
-Ba bytes `FB FF EF` cho URL-safe token `-__v`. `Base64.getUrlDecoder` khôi phục đúng bytes; Basic decoder bác token này do chứa dấu `-`/`_`.
+The three bytes `FB FF EF` produce URL-safe token `-__v`. `Base64.getUrlDecoder` restores exact bytes; Basic decoder rejects the token due to `-`/`_`.
 
-### 12.5. Vì sao đóng encoder stream?
+### 12.5. Why Close the Encoder Stream?
 
-`Base64.getEncoder().wrap` có thể giữ bytes chưa đủ nhóm 3. Khi wrapper được đóng, nó phát output còn lại và padding; “Hello” được encode đúng thành `SGVsbG8=`. Nếu chỉ flush thay vì close ở cuối payload, code có thể không hoàn tất block cuối.
+`Base64.getEncoder().wrap` buffers incomplete 3-byte groups. When the wrapper is closed, it emits remaining output and padding; "Hello" encodes properly to `SGVsbG8=`. Calling only `flush` instead of `close` at the end of a payload can leave the final block incomplete.
 
-### 12.6. Giới hạn decoded bytes
+### 12.6. Capping Decoded Bytes
 
-`decodeWithLimit(...,5L)` chấp nhận “Hello” đúng 5 bytes. Khi decoder xử lý 17 bytes nhưng policy chỉ cho 16, helper ném IOException. Nó dừng khi vượt limit, thay vì tạo một byte[] 17 bytes ở **đầu ra helper**, dù bản thân test đã tạo dữ liệu 17 bytes trong memory để làm fixture.
+`decodeWithLimit(...,5L)` accepts "Hello" at exactly 5 bytes. When the decoder processes 17 bytes under a 16-byte policy, the helper throws `IOException`. It stops once the limit is exceeded rather than returning a 17-byte `byte[]` **from the helper**, even though the test itself allocated 17 bytes in memory as a test fixture.
 
-### 12.7. Base64 tăng size
+### 12.7. Base64 Size Expansion
 
-10 MiB = 10.485.760 raw bytes. `4 * ((n+2)/3)` với số học long cho `13.981.016` ký tự Base64 Basic có padding. Trong một HTTP JSON request, tổng memory/network footprint còn có metadata, quotes, parsing copies và concurrency overhead.
+10 MiB = 10,485,760 raw bytes. `4 * ((n+2)/3)` using `long` arithmetic yields `13,981,016` padded Basic Base64 characters. In an HTTP JSON request, total memory/network footprint also includes metadata, quotes, parser copies, and concurrency overhead.
 
-## 13. Những lỗi phổ biến và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-### Lỗi 1 — Nghĩ Base64 mã hóa ký tự
+### Mistake 1 — Thinking Base64 Encodes Characters
 
-Base64 chuyển **bytes ↔ ký tự Base64**, không biết text charset. **Sửa:** chọn UTF-8 trước khi encode String và sau khi decode bytes.
+Base64 maps **bytes ↔ Base64 characters**, knowing nothing of text charsets. **Fix:** choose UTF-8 before encoding Strings and after decoding bytes.
 
-### Lỗi 2 — Dùng default charset khi hệ thống trao đổi dữ liệu
+### Mistake 2 — Using Default Charset Across System Boundaries
 
-`getBytes()` và `new String(bytes)` không ghi rõ charset. **Sửa:** truyền `StandardCharsets.UTF_8` hoặc charset đã quy định.
+`getBytes()` and `new String(bytes)` without an explicit charset. **Fix:** pass `StandardCharsets.UTF_8` or the agreed protocol charset.
 
-### Lỗi 3 — Dùng new String(decodedBase64,UTF_8) cho ảnh/ZIP
+### Mistake 3 — Using `new String(decodedBase64,UTF_8)` for Images/ZIPs
 
-Binary có thể chứa bytes không hợp lệ UTF-8 và bị thay thế. **Sửa:** giữ binary bytes để parser/file writer xử lý.
+Binary payloads can contain invalid UTF-8 sequences that get replaced. **Fix:** keep binary bytes for parsers/file writers.
 
-### Lỗi 4 — Nghĩ Base64 hợp lệ là UTF-8 hợp lệ
+### Mistake 4 — Assuming Valid Base64 Means Valid UTF-8
 
-Không đúng. **Sửa:** kiểm tra strict UTF-8 riêng nếu content contract nói text UTF-8.
+False. **Fix:** run strict UTF-8 validation separately if the content contract specifies UTF-8 text.
 
-### Lỗi 5 — Nghĩ new String(bytes,Charset) tự ném lỗi malformed
+### Mistake 5 — Thinking `new String(bytes,Charset)` Throws on Malformed Input
 
-Nó dùng replacement theo contract. **Sửa:** dùng `CharsetDecoder(REPORT)` khi phải reject.
+It uses replacement per contract. **Fix:** use `CharsetDecoder(REPORT)` when rejection is required.
 
-### Lỗi 6 — Dùng REPLACE trong validation bảo mật
+### Mistake 6 — Using REPLACE in Security Validation
 
-Input lỗi có thể biến thành ký tự replacement và đi qua quy tắc không mong đợi. **Sửa:** reject bytes malformed/unmappable trước bước validation domain.
+Malformed input can turn into replacement characters and bypass unexpected checks. **Fix:** reject malformed/unmappable bytes before domain validation.
 
-### Lỗi 7 — Dùng IGNORE để “sửa” input sai
+### Mistake 7 — Using IGNORE to "Fix" Bad Input
 
-Bỏ bytes có thể làm text biến đổi và va chạm identity. **Sửa:** chỉ IGNORE khi business thực sự cho phép mất dữ liệu.
+Dropping bytes can silently mutate text and collide identities. **Fix:** use `IGNORE` only when business rules explicitly allow data loss.
 
-### Lỗi 8 — Mã hóa Unicode sang ASCII rồi nghĩ round-trip đúng
+### Mistake 8 — Encoding Unicode to ASCII Expecting Lossless Round-Trips
 
-ASCII không biểu diễn tiếng Việt/emoji. **Sửa:** dùng UTF-8 hoặc strict CharsetEncoder nếu charset bị cố định.
+ASCII cannot represent Vietnamese or emojis. **Fix:** use UTF-8, or a strict `CharsetEncoder` if the charset is fixed.
 
-### Lỗi 9 — Dùng chung CharsetDecoder instance giữa threads
+### Mistake 9 — Sharing a `CharsetDecoder` Instance Across Threads
 
-Decoder là stateful và không thread-safe. **Sửa:** tạo per-operation hoặc đồng bộ/pooling đúng.
+Decoders are stateful and not thread-safe. **Fix:** allocate per operation or synchronize/pool properly.
 
-### Lỗi 10 — Dùng Base64 MIME decoder cho token yêu cầu cú pháp chặt
+### Mistake 10 — Using Base64 MIME Decoder for Strict Token Syntax
 
-MIME bỏ qua ký tự không thuộc alphabet, có thể làm input sai vẫn được nhận. **Sửa:** dùng Basic/URL decoder phù hợp và thêm canonical validation khi cần.
+MIME ignores non-alphabet characters, potentially accepting bad tokens. **Fix:** use matching Basic/URL decoders and add canonical checks when required.
 
-### Lỗi 11 — Nghĩ Basic decoder luôn yêu cầu padding
+### Mistake 11 — Assuming Basic Decoder Always Requires Padding
 
-Java decoder cho phép một số unit cuối thiếu padding. **Sửa:** nếu contract đòi canonical padding, kiểm tra riêng.
+Java's decoder allows valid unpadded trailing units. **Fix:** if the contract demands canonical padding, validate separately.
 
-### Lỗi 12 — Dùng URL token với Basic decoder
+### Mistake 12 — Passing URL Tokens to the Basic Decoder
 
-`-` và `_` khác `+`/`/`. **Sửa:** ghép đúng encoder/decoder variant.
+`-` and `_` differ from `+`/`/`. **Fix:** pair matching encoder and decoder variants.
 
-### Lỗi 13 — Nhầm lỗi Base64 với lỗi charset
+### Mistake 13 — Confusing Base64 Errors with Charset Errors
 
-Base64 sai ném IllegalArgumentException; bytes hợp lệ Base64 có thể không decode được UTF-8 strict. **Sửa:** phân tầng lỗi và log đúng boundary.
+Invalid Base64 throws `IllegalArgumentException`; Base64-valid bytes may still fail strict UTF-8 decoding. **Fix:** separate error layers and log at the proper boundary.
 
-### Lỗi 14 — Dùng Base64 như encryption
+### Mistake 14 — Using Base64 as Encryption
 
-Ai có token có thể decode. **Sửa:** TLS, encryption, authentication/MAC/chữ ký nếu cần bảo mật.
+Anyone with the token can decode it. **Fix:** use TLS, encryption, and authentication/MAC/signatures for security.
 
-### Lỗi 15 — Tin token hợp lệ chứng minh file thuộc Content-Type khai báo
+### Mistake 15 — Trusting a Valid Token Proves Declared `Content-Type`
 
-Client có thể khai báo sai. **Sửa:** validate file signature/schema/parser sau decode.
+Clients can lie about media types. **Fix:** validate file signatures/schemas/parsers after decoding.
 
-### Lỗi 16 — Không giới hạn HTTP request body trước khi tạo String
+### Mistake 16 — Leaving HTTP Request Body Unbounded Before Materializing String
 
-Khi kiểm tra `String.length()`, memory đã bị dùng. **Sửa:** cấu hình max body tại transport/gateway.
+By the time `String.length()` is checked, memory is already consumed. **Fix:** configure max body limits at transport/gateway layers.
 
-### Lỗi 17 — Kiểm tra raw.length sau khi decode một payload khổng lồ
+### Mistake 17 — Checking `raw.length` After Decoding a Giant Payload
 
-Allocation đã xảy ra. **Sửa:** streaming decode, giới hạn trong vòng lặp, reject sớm.
+Allocation already happened. **Fix:** stream decode, check bounds inside the loop, reject early.
 
-### Lỗi 18 — Chỉ giới hạn decoded bytes, không giới hạn encoded bytes
+### Mistake 18 — Capping Only Decoded Bytes Without Capping Encoded Bytes
 
-MIME có thể bỏ qua nhiều ký tự; CPU và network vẫn bị tiêu tốn. **Sửa:** đặt cả hai limits ở các tầng đúng.
+MIME can skip vast amounts of junk; CPU and network still get burned. **Fix:** enforce both limits at the right layers.
 
-### Lỗi 19 — Giới hạn Base64 bytes nhưng không giới hạn giải nén
+### Mistake 19 — Capping Base64 Bytes Without Capping Decompression
 
-Một archive nhỏ có thể phình rất lớn. **Sửa:** giới hạn decompressed size/entry count/depth.
+A tiny archive can decompress massively. **Fix:** enforce limits on decompressed size, entry count, and depth.
 
-### Lỗi 20 — Đo memory bằng encodedLength * 1 rồi kết luận heap đủ
+### Mistake 20 — Measuring Heap Usage as `encodedLength * 1`
 
-String, arrays, copies, parser và object overhead khác nhau. **Sửa:** benchmark memory trên runtime thực và concurrency budget.
+Strings, arrays, copies, parsers, and object overhead multiply memory use. **Fix:** benchmark memory under realistic runtimes and concurrency budgets.
 
-### Lỗi 21 — Không đóng Base64 encoder stream
+### Mistake 21 — Failing to Close the Base64 Encoder Stream
 
-Phần 1–2 bytes cuối có thể chưa được emit/pad. **Sửa:** close wrapper ở cuối payload.
+The last 1–2 bytes may never be emitted or padded. **Fix:** close the wrapper at the end of the payload.
 
-### Lỗi 22 — Không đóng decoder InputStream
+### Mistake 22 — Failing to Close the Decoder InputStream
 
-Leak resources từ underlying stream. **Sửa:** try-with-resources và ownership rõ ràng.
+Leaks resources from the underlying stream. **Fix:** use `try-with-resources` and clear ownership.
 
-### Lỗi 23 — Tự encode/decode từng arbitrary chunk
+### Mistake 23 — Encoding/Decoding Arbitrary Chunks Independently
 
-Nhóm Base64 là 3 bytes ↔ 4 chars; cắt giữa nhóm có thể làm sai. **Sửa:** giữ một stream encoder/decoder xuyên suốt.
+Base64 groups 3 bytes ↔ 4 chars; slicing mid-group breaks output. **Fix:** keep one encoder/decoder stream end-to-end.
 
-### Lỗi 24 — Dùng ByteArrayOutputStream rồi gọi đó là hoàn toàn không tốn RAM
+### Mistake 24 — Using `ByteArrayOutputStream` and Calling It Zero-RAM
 
-ByteArrayOutputStream vẫn lưu bytes trong heap. **Sửa:** dùng bounded in-memory cho payload nhỏ, stream-to-file cho payload lớn.
+`ByteArrayOutputStream` keeps bytes on the heap. **Fix:** use bounded in-memory buffers for small payloads and stream-to-file for large ones.
 
-### Lỗi 25 — Dùng `InputStreamReader` nhưng không giới hạn decoded bytes
+### Mistake 25 — Wrapping `InputStreamReader` Without a Decoded Byte Limit
 
-Reader có thể buffer và tiêu tốn tài nguyên. **Sửa:** áp giới hạn bytes ở tầng decoded stream trước khi decode charset.
+Readers buffer internally and can consume excessive resources. **Fix:** enforce byte bounds on the decoded stream before charset decoding.
 
-### Lỗi 26 — Dựa vào UTF-8 decode để tự normalize Unicode
+### Mistake 26 — Relying on UTF-8 Decoding to Normalize Unicode
 
-Decoder ánh xạ bytes thành code points, không mặc định áp chuẩn NFC. **Sửa:** định nghĩa normalization/identifier policy riêng nếu cần.
+Decoders map bytes to code points without applying NFC automatically. **Fix:** define normalization/identifier policies separately if needed.
 
-### Lỗi 27 — Nghĩ Base64 có integrity check
+### Mistake 27 — Thinking Base64 Provides Integrity Checks
 
-Một token khác vẫn có thể decode. **Sửa:** dùng checksum/MAC/chữ ký theo mục tiêu.
+A modified token can still decode cleanly. **Fix:** use checksums/MACs/signatures per security goals.
 
-### Lỗi 28 — Nuốt mọi CharacterCodingException rồi trả String rỗng
+### Mistake 28 — Swallowing `CharacterCodingException` and Returning Empty String
 
-Điều đó biến input sai thành dữ liệu hợp lệ trống. **Sửa:** phân loại lỗi input và dừng xử lý domain.
+Turns invalid input into valid empty data. **Fix:** classify input errors and halt domain processing.
 
-### Lỗi 29 — Dùng int cho mọi phép ước lượng kích thước
+### Mistake 29 — Using `int` for All Size Estimations
 
-Phép nhân có thể overflow. **Sửa:** dùng long và kiểm tra ngưỡng với arithmetic an toàn.
+Multiplications can overflow. **Fix:** use `long` and overflow-safe threshold arithmetic.
 
-### Lỗi 30 — Không giới hạn concurrency
+### Mistake 30 — Leaving Concurrency Unbounded
 
-Mỗi request được phép 10 MiB nhưng 1.000 requests cùng lúc có thể dùng quá RAM. **Sửa:** backpressure/bounded concurrency và resource budget.
+10 MiB per request multiplied by 1,000 concurrent requests can exhaust RAM. **Fix:** enforce backpressure, bounded concurrency, and resource budgets.
 
-### Lỗi 31 — Dùng charset không đúng để đưa String Base64 vào bytes
+### Mistake 31 — Using the Wrong Charset to Convert Base64 Strings to Bytes
 
-Alphabet Base64 hợp lệ là ASCII. **Sửa:** với token text, dùng String decoder đúng profile hoặc US_ASCII sau validation, không phụ thuộc platform default.
+Valid Base64 alphabets are ASCII. **Fix:** for text tokens, use profile-appropriate String decoders or `US_ASCII` after validation, never platform defaults.
 
-### Lỗi 32 — Dùng `Base64.getMimeDecoder()` để giải “mọi input hơi bẩn”
+### Mistake 32 — Using `Base64.getMimeDecoder()` for "Slightly Dirty Inputs"
 
-Việc bỏ qua random chars có thể che dữ liệu bị sửa. **Sửa:** dùng MIME chỉ khi giao thức là MIME.
+Ignoring random characters can mask tampered data. **Fix:** use MIME only when the protocol is MIME.
 
-### Lỗi 33 — Không xử lý temporary file khi decode thất bại
+### Mistake 33 — Neglecting Temporary File Cleanup on Decode Failure
 
-Một upload quá lớn/invalid có thể để lại file rác. **Sửa:** xóa/quarantine trong catch/finally và chỉ atomic publish khi validation thành công.
+Oversized or invalid uploads leave orphaned files. **Fix:** delete/quarantine in catch/finally and publish atomically only after full validation.
 
-### Lỗi 34 — Tin Base64 encoded size là decoded size
+### Mistake 34 — Confusing Base64 Encoded Size with Decoded Size
 
-Base64 thường lớn hơn raw khoảng 33%; nếu chọn limit sai chiều, có thể reject/chấp nhận không đúng. **Sửa:** đặt limits với đơn vị và giai đoạn rõ ràng.
+Base64 is ~33% larger than raw bytes; picking the wrong limit direction wrongly accepts or rejects payloads. **Fix:** specify limits with explicit units and pipeline stages.
 
-### Lỗi 35 — Dùng String.length làm số Unicode code points
+### Mistake 35 — Using `String.length` as Unicode Code Point Count
 
-Emoji có thể dùng surrogate pair. **Sửa:** nếu cần đếm code points, dùng `codePointCount`; nếu cần bytes, encode đúng charset rồi kiểm tra bytes với limit phù hợp.
+Emojis can use surrogate pairs. **Fix:** use `codePointCount` for code points, or encode with the target charset and measure bytes when byte limits apply.
 
-## 14. Checklist thiết kế endpoint nhận Base64
+## 14. Checklist for Designing a Base64-Accepting Endpoint
 
-| Câu hỏi | Gợi ý đúng |
+| Question | Right Guidance |
 | --- | --- |
-| Đầu vào là binary hay UTF-8 text? | Xác định trước khi decode thành String |
-| Giao thức yêu cầu Basic, URL hay MIME? | Chọn đúng decoder |
-| Có yêu cầu padding/canonical form? | Kiểm tra riêng, đừng dựa vào decoder mặc định |
-| Request body tối đa bao nhiêu? | Giới hạn trước khi parse JSON/String |
-| Encoded Base64 tối đa bao nhiêu? | Giới hạn ký tự/bytes theo transport |
-| Decoded payload tối đa bao nhiêu? | Bounded streaming |
-| Có giải nén sau decode không? | Giới hạn decompressed bytes/entry count |
-| Cần UTF-8 well-formed không? | `CharsetDecoder(REPORT)` |
-| Có được thay ký tự lỗi không? | Policy REPLACE rõ ràng |
-| Có được bỏ bytes sai không? | Chỉ IGNORE khi nghiệp vụ cho phép |
-| Có Unicode normalization? | Định nghĩa riêng |
-| Có binary file type validation? | Kiểm tra parser/magic bytes |
-| Có checksum/signature/authentication? | Đặt đúng tầng security |
-| Có data URI prefix? | Parse prefix an toàn trước decode |
-| Có tạo temp file? | Cleanup và atomic publish |
-| Có nguy cơ giữ bytes nhiều lần? | Đo heap/allocation trên workload thật |
-| Có nhiều requests đồng thời? | Concurrency/backpressure budget |
-| Có timeout/network cancellation? | Áp ở transport/worker layer |
-| Có logged input nhạy cảm? | Không log nguyên token/payload |
-| Có cần phân loại lỗi? | Lỗi syntax vs charset vs size vs domain |
+| Is the payload binary or UTF-8 text? | Decide before decoding to String |
+| Does the protocol require Basic, URL, or MIME? | Pick the matching decoder |
+| Is padding or canonical form required? | Validate explicitly rather than relying on lenient defaults |
+| What is the maximum request body size? | Cap before parsing JSON/Strings |
+| What is the maximum encoded Base64 size? | Cap characters/bytes at transport |
+| What is the maximum decoded payload size? | Bounded streaming |
+| Is decompression performed after decoding? | Cap decompressed bytes and entry counts |
+| Is well-formed UTF-8 required? | `CharsetDecoder(REPORT)` |
+| Are replacement characters allowed? | Explicit `REPLACE` policy |
+| Is dropping invalid bytes allowed? | Use `IGNORE` only if domain allows it |
+| Is Unicode normalization needed? | Define separately |
+| Is binary file-type validation needed? | Inspect parser/magic bytes |
+| Are checksums, signatures, or authentication needed? | Enforce at proper security layer |
+| Is there a data URI prefix? | Parse prefix safely before decoding |
+| Are temp files created? | Clean up and publish atomically |
+| Is there risk of retaining multiple byte copies? | Measure heap/allocations on real workloads |
+| Are many requests concurrent? | Concurrency and backpressure budgets |
+| Are timeouts/network cancellations handled? | Enforce at transport/worker layers |
+| Are sensitive inputs logged? | Never log raw tokens or payloads |
+| Are errors categorized clearly? | Syntax vs. charset vs. size vs. domain |
 
-### 14.1. Ma trận kiểm thử tối thiểu
+### 14.1. Minimum Test Matrix
 
-1. Chuỗi ASCII round-trip UTF-8/Base64.
-2. Chuỗi tiếng Việt và emoji round-trip.
-3. Empty input và empty output theo contract.
-4. Invalid Base64 alphabet với Basic.
-5. URL-safe alphabet và đúng URL decoder.
-6. MIME line breaks trong trường hợp MIME hợp lệ.
-7. Missing padding và padding sai.
-8. Base64 hợp lệ nhưng bytes UTF-8 malformed.
-9. UTF-8 hợp lệ nhưng text vi phạm business schema.
-10. Ký tự Unicode không biểu diễn được trong ASCII, strict encoder reject.
-11. Malformed surrogate trong Java String.
-12. Encoded input bằng đúng ngưỡng và lớn hơn một ký tự.
-13. Decoded bytes bằng đúng ngưỡng và lớn hơn một byte.
-14. Input stream kết thúc ở ranh giới nhóm 3 bytes và dư 1–2 bytes.
-15. Encoder wrapper close hoàn tất padded output.
-16. Decoder wrapper đọc lỗi trả IOException đúng.
-17. Nguồn dữ liệu chậm hoặc hủy request.
-18. Số request đồng thời cao và memory budget.
-19. Decompression bomb/ảnh dimensions lớn trong parser sau decode.
-20. Cleanup sau khi size exceeded hoặc validation failed.
-21. Không log token raw hay thông tin nhạy cảm.
-22. Kiểm thử canonical representation nếu giao thức yêu cầu.
+1. ASCII string UTF-8/Base64 round-trip.
+2. Vietnamese and emoji string round-trip.
+3. Empty input and empty output per contract.
+4. Invalid Base64 alphabet characters under Basic.
+5. URL-safe alphabet with matching URL decoder.
+6. MIME line breaks in valid MIME cases.
+7. Missing padding and malformed padding.
+8. Valid Base64 containing malformed UTF-8 bytes.
+9. Valid UTF-8 text violating business schema.
+10. Unencodable Unicode rejected by strict ASCII encoder.
+11. Malformed surrogates in Java Strings.
+12. Encoded input at exact threshold and threshold + 1 char.
+13. Decoded bytes at exact threshold and threshold + 1 byte.
+14. Input stream ending on 3-byte boundary and with 1–2 trailing bytes.
+15. Encoder wrapper close finalizing padded output.
+16. Decoder wrapper throwing `IOException` on read errors.
+17. Slow data sources or request cancellations.
+18. High concurrency and memory budget tests.
+19. Decompression bombs / huge image dimensions downstream.
+20. Cleanup after size-limit exceeded or validation failure.
+21. Verifying raw tokens and secrets are not logged.
+22. Verifying canonical representation if mandated by protocol.
 
-## 15. Bài tập tự kiểm tra và đáp án
+## 15. Self-Test Exercises and Answers
 
-**Câu 1.** Base64 có phải UTF-8 không?
+**Q1.** Is Base64 the same as UTF-8?
 
-**Đáp án:** Không. Base64 chuyển bytes thành ký tự ASCII và ngược lại; UTF-8 chuyển Unicode String thành bytes và ngược lại.
+**Answer:** No. Base64 converts bytes to ASCII characters and back; UTF-8 converts Unicode Strings to bytes and back.
 
-**Câu 2.** Tại sao phải dùng `StandardCharsets.UTF_8` khi encode/decode text?
+**Q2.** Why must `StandardCharsets.UTF_8` be specified when encoding/decoding text?
 
-**Đáp án:** Để tránh lệ thuộc default charset và giữ contract giữa producer/consumer, nhất là với ký tự tiếng Việt/emoji.
+**Answer:** To avoid relying on default charsets and preserve consistency between producer and consumer, especially for Vietnamese characters and emojis.
 
-**Câu 3.** `String.length()` có bằng số bytes UTF-8 không?
+**Q3.** Does `String.length()` equal the number of UTF-8 bytes?
 
-**Đáp án:** Không. String.length đếm UTF-16 code units; UTF-8 bytes có độ dài khác tùy code point.
+**Answer:** No. `String.length` counts UTF-16 code units; UTF-8 byte lengths vary per code point.
 
-**Câu 4.** `Base64.getDecoder().decode("SGV sbG8=")` làm gì?
+**Q4.** What does `Base64.getDecoder().decode("SGV sbG8=")` do?
 
-**Đáp án:** Ném `IllegalArgumentException` vì Basic decoder từ chối space nằm ngoài alphabet.
+**Answer:** Throws `IllegalArgumentException`, because the Basic decoder rejects spaces outside its alphabet.
 
-**Câu 5.** `Base64.getMimeDecoder()` trên cùng String làm gì?
+**Q5.** What does `Base64.getMimeDecoder()` do on the same String?
 
-**Đáp án:** Bỏ qua space theo MIME decoder và giải ra “Hello”.
+**Answer:** Ignores the space per MIME decoder behavior and decodes to "Hello".
 
-**Câu 6.** `Base64.getDecoder()` có luôn từ chối input thiếu padding không?
+**Q6.** Does `Base64.getDecoder()` always reject input missing padding?
 
-**Đáp án:** Không. Javadoc cho phép unit cuối có 2/3 ký tự không padding theo quy tắc hợp lệ.
+**Answer:** No. Javadoc allows final units of 2 or 3 valid data characters without padding.
 
-**Câu 7.** Basic và URL Base64 khác alphabet ở đâu?
+**Q7.** Where do Basic and URL Base64 alphabets differ?
 
-**Đáp án:** Basic có `+` và `/`, URL-safe thay bằng `-` và `_`.
+**Answer:** Basic uses `+` and `/`, whereas URL-safe uses `-` and `_`.
 
-**Câu 8.** Base64 hợp lệ có đảm bảo bytes UTF-8 hợp lệ không?
+**Q8.** Does valid Base64 guarantee valid UTF-8 bytes?
 
-**Đáp án:** Không. Một payload binary tùy ý có thể encode/decode Base64 hợp lệ nhưng không thể giải thành UTF-8 strict.
+**Answer:** No. Arbitrary binary payloads can encode/decode cleanly as Base64 yet fail strict UTF-8 decoding.
 
-**Câu 9.** `new String(malformedBytes,UTF_8)` có luôn throw không?
+**Q9.** Does `new String(malformedBytes,UTF_8)` always throw?
 
-**Đáp án:** Không. Overload nhận Charset dùng replacement khi malformed/unmappable.
+**Answer:** No. The `Charset` overload uses replacement on malformed/unmappable bytes.
 
-**Câu 10.** Khi cần từ chối UTF-8 malformed phải làm gì?
+**Q10.** When malformed UTF-8 must be rejected, what should you use?
 
-**Đáp án:** Dùng `StandardCharsets.UTF_8.newDecoder().onMalformedInput(REPORT).onUnmappableCharacter(REPORT)` rồi decode ByteBuffer.
+**Answer:** `StandardCharsets.UTF_8.newDecoder().onMalformedInput(REPORT).onUnmappableCharacter(REPORT)` to decode a `ByteBuffer`.
 
-**Câu 11.** Mặc định `CharsetDecoder.newDecoder()` có REPORT hay REPLACE?
+**Q11.** Does `CharsetDecoder` created via `newDecoder()` default to `REPORT` or `REPLACE`?
 
-**Đáp án:** REPORT, khác một số convenience methods thay thế đầu vào lỗi.
+**Answer:** `REPORT`, unlike convenience methods that replace invalid input.
 
-**Câu 12.** Một text tiếng Việt được đưa sang US_ASCII thì sao?
+**Q12.** What happens when encoding Vietnamese text to `US_ASCII`?
 
-**Đáp án:** Không thể mã hóa đầy đủ; `getBytes(US_ASCII)` có thể thay thế, còn CharsetEncoder(REPORT) từ chối.
+**Answer:** It cannot be represented completely; `getBytes(US_ASCII)` replaces unsupported characters, while `CharsetEncoder(REPORT)` rejects it.
 
-**Câu 13.** Encoder/Decoder của charset có thread-safe để share không?
+**Q13.** Are charset encoders/decoders thread-safe to share?
 
-**Đáp án:** `CharsetDecoder`/`CharsetEncoder` là stateful engines, không thread-safe; không dùng một instance mutable chung không có synchronization.
+**Answer:** `CharsetDecoder`/`CharsetEncoder` are stateful engines and not thread-safe; never share one mutable instance without synchronization.
 
-**Câu 14.** Vì sao Base64 10 MiB raw thành khoảng 13,98 triệu ký tự?
+**Q14.** Why does 10 MiB raw data become ~13.98 million characters in Base64?
 
-**Đáp án:** Basic Base64 padded output có 4 ký tự cho mỗi nhóm 3 bytes, theo `4*ceil(n/3)`; 10 MiB ra 13.981.016 ký tự.
+**Answer:** Padded Basic Base64 emits 4 characters per 3-byte group via `4*ceil(n/3)`; 10 MiB yields 13,981,016 characters.
 
-**Câu 15.** Tại sao kiểm tra raw.length sau khi decode không đủ chống OOM?
+**Q15.** Why is checking `raw.length` after decoding insufficient to stop OOM?
 
-**Đáp án:** Vì byte[] quá lớn đã được cấp phát trước khi kiểm tra. Giải mã dạng stream và chặn ngay khi vượt limit.
+**Answer:** Because the oversized `byte[]` was already allocated before the check. Stream-decode and abort as soon as the limit is crossed.
 
-**Câu 16.** `ByteArrayOutputStream` trong bounded decode có giữ dữ liệu trên heap không?
+**Q16.** Does `ByteArrayOutputStream` in bounded decoding keep data on the heap?
 
-**Đáp án:** Có, nhưng nếu maxBytes nhỏ và hợp lý thì được chặn; với payload lớn nên stream-to-file.
+**Answer:** Yes, though bounded by a small, sensible `maxBytes`; for large payloads, stream to a file.
 
-**Câu 17.** `Base64.Encoder.wrap(OutputStream)` cần close để làm gì?
+**Q17.** Why must `Base64.Encoder.wrap(OutputStream)` be closed?
 
-**Đáp án:** Để flush các bytes cuối và tạo padding/chuỗi hoàn chỉnh, đồng thời giải phóng underlying stream.
+**Answer:** To flush trailing bytes, emit complete padding, and release the underlying stream.
 
-**Câu 18.** Có thể decode từng chunk Base64 bất kỳ bằng Decoder.decode rồi ghép bytes không?
+**Q18.** Can arbitrary Base64 chunks be decoded individually with `Decoder.decode` and concatenated?
 
-**Đáp án:** Không an toàn nếu cắt giữa nhóm 4 ký tự; dùng stream decoder duy trì trạng thái.
+**Answer:** Unsafe if cut mid-4-char-group; use a single stateful stream decoder.
 
-**Câu 19.** Giới hạn Base64 decoded bytes có đủ bảo vệ khỏi ZIP bomb không?
+**Q19.** Is capping Base64 decoded bytes enough to prevent ZIP bombs?
 
-**Đáp án:** Không. Cần giới hạn kích thước **sau giải nén** và số entry/depth/tài nguyên parser.
+**Answer:** No. You must also cap **decompressed** size, entry counts, depth, and parser resources.
 
-**Câu 20.** Base64 có chứng minh payload được xác thực không?
+**Q20.** Does Base64 prove a payload is authenticated?
 
-**Đáp án:** Không. Cần MAC/chữ ký hoặc authentication mechanism phù hợp.
+**Answer:** No. Use MACs, signatures, or proper authentication mechanisms.
 
-**Câu 21.** Một String hợp lệ UTF-8 có tự đạt chuẩn Unicode normalization NFC không?
+**Q21.** Does a valid UTF-8 String automatically satisfy Unicode NFC normalization?
 
-**Đáp án:** Không. Normalization là bước riêng theo policy ứng dụng.
+**Answer:** No. Normalization is a separate step per application policy.
 
-**Câu 22.** Khi dùng MIME decoder, có cần giới hạn encoded input không?
+**Q22.** When using the MIME decoder, do you still need to cap encoded input?
 
-**Đáp án:** Có. MIME có thể bỏ qua nhiều ký tự ngoài alphabet; decoded size nhỏ không loại trừ tiêu tốn CPU/network do input rất lớn.
+**Answer:** Yes. MIME skips non-alphabet characters; small decoded output does not prevent huge inputs from wasting CPU and network bandwidth.
 
-## 16. Tổng kết
+## 16. Summary
 
-- **Charset, Base64 và giới hạn tài nguyên là ba vấn đề khác nhau.** UTF-8 mã hóa Unicode String thành bytes; Base64 mã hóa bytes thành text ASCII; giới hạn memory/I/O áp ở cả hai chiều.
-- **`StandardCharsets.UTF_8` phải tường minh** khi giao thức quy định UTF-8. Default charset và charset mismatch là nguồn lỗi thường gặp, không phải lỗi của Base64.
-- **Basic, URL-safe, MIME Base64 có chính sách parser khác nhau.** Basic/URL từ chối ký tự ngoài alphabet; MIME bỏ qua nhiều ký tự. Java decoder có thể chấp nhận missing padding hợp lệ.
-- **Base64 decode thành công không chứng minh UTF-8 đúng.** Dùng strict `CharsetDecoder(REPORT)` khi input phải well-formed, thay vì mặc định `new String` cho phép replacement.
-- **Encoding cũng có lỗi:** với text không biểu diễn được trong ASCII hay charset hạn chế, strict `CharsetEncoder(REPORT)` có thể từ chối thay vì làm mất dữ liệu.
-- **Base64 làm tăng kích thước truyền tải khoảng một phần ba**, còn memory thực có thể lớn hơn do String, byte arrays và copies. Không đọc toàn bộ file lớn vào RAM khi có thể streaming.
-- **Giới hạn encoded body lẫn decoded bytes**, và giới hạn nội dung sau giải nén/parse; sử dụng streaming, backpressure và concurrency limits.
-- **Đóng Base64 streaming encoder** để phát phần output cuối; decoder stream cần try-with-resources để đóng đúng underlying resources.
-- **Base64 không phải encryption/integrity/authentication.** File type, Unicode normalization, schema, TOCTOU, security và trust boundaries phải xử lý riêng.
-- **Java 8 runnable demo đã kiểm chứng** round-trip, malformed UTF-8, strict encoder, Base64 variants, bounded streaming và tính kích thước. Những API này tiếp tục áp dụng trên JDK hiện đại.
+- **Charsets, Base64, and resource limits are three distinct concerns.** UTF-8 encodes Unicode Strings into bytes; Base64 encodes bytes into ASCII text; memory/I/O limits apply in both directions.
+- **`StandardCharsets.UTF_8` must be explicit** whenever protocols specify UTF-8. Default charsets and charset mismatches are common bug sources, not Base64 bugs.
+- **Basic, URL-safe, and MIME Base64 have different parser rules.** Basic/URL reject non-alphabet characters; MIME ignores many of them. Java decoders accept valid missing trailing padding.
+- **Base64 decode success does not prove valid UTF-8.** Use strict `CharsetDecoder(REPORT)` when input must be well-formed instead of relying on `new String`'s replacement behavior.
+- **Encoding can fail too:** when text cannot be represented in ASCII or restricted charsets, strict `CharsetEncoder(REPORT)` rejects it instead of silently losing data.
+- **Base64 expands transmitted size by roughly one third**, and actual memory footprint can be higher due to Strings, byte arrays, and copies. Avoid reading large files into RAM when streaming works.
+- **Cap both encoded bodies and decoded bytes**, plus decompressed/parsed outputs; apply streaming, backpressure, and concurrency limits.
+- **Close Base64 streaming encoders** to flush final output; decoder streams need `try-with-resources` to close underlying resources cleanly.
+- **Base64 is not encryption, integrity, or authentication.** File types, Unicode normalization, schemas, TOCTOU, security, and trust boundaries must be handled separately.
+- **The runnable Java 8 demo verified** round-trips, malformed UTF-8, strict encoders, Base64 variants, bounded streaming, and size calculations. These APIs continue to apply in modern JDKs.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Oracle Java SE 8 — Base64](https://docs.oracle.com/javase/8/docs/api/java/util/Base64.html)
 - [Oracle Java SE 8 — Base64.Decoder](https://docs.oracle.com/javase/8/docs/api/java/util/Base64.Decoder.html)

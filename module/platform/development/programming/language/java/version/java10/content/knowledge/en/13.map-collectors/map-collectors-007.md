@@ -1,31 +1,31 @@
-# Quy tắc `null` của khóa, giá trị và các hàm truyền vào `Collectors.toUnmodifiableMap` (Java 10+)
+# `null` Rules for Keys, Values, and Functions Passed to `Collectors.toUnmodifiableMap` (Java 10+)
 
-## 1. Mục tiêu: phân biệt ba loại `null`
+## 1. Objective: Distinguishing Three Kinds of `null`
 
-Từ **Java 10**, `java.util.stream.Collectors.toUnmodifiableMap(...)` tạo một `Collector` gom các phần tử của `Stream<T>` thành **`Map<K,V>` không sửa được**. Phương thức này có hai overload:
+Since **Java 10**, `java.util.stream.Collectors.toUnmodifiableMap(...)` creates a `Collector` that collects elements of a `Stream<T>` into an **unmodifiable `Map<K,V>`**. This method has two overloads:
 
-- `toUnmodifiableMap(keyMapper, valueMapper)`: không cho khóa trùng nhau.
-- `toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)`: cho phép đặt cách kết hợp giá trị khi khóa trùng.
+- `toUnmodifiableMap(keyMapper, valueMapper)`: disallows duplicate keys.
+- `toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)`: lets you specify how to combine values when keys collide.
 
-**Quy tắc quan trọng nhất:** cả hai overload đều **không cho kết quả cuối chứa khóa `null` hoặc giá trị `null`**. Hơn nữa, chính các hàm được truyền làm đối số cũng phải khác `null`. Hai loại điều kiện này được kiểm tra ở các thời điểm khác nhau.
+**The most important rule:** neither overload **allows the final result to contain a `null` key or a `null` value**. Furthermore, the functions passed as arguments themselves must also be non-`null`. These two kinds of conditions are checked at different times.
 
-Cần phân biệt bốn tình huống sau:
+Four situations must be distinguished:
 
-| Tình huống | Hành vi |
+| Situation | Behavior |
 | --- | --- |
-| Đối số `keyMapper` là `null` | Ném `NullPointerException` khi **tạo Collector** |
-| Đối số `valueMapper` là `null` | Ném `NullPointerException` khi **tạo Collector** |
-| Đối số `mergeFunction` là `null` ở overload ba đối số | Ném `NullPointerException` khi **tạo Collector** |
-| Hàm `keyMapper` hoặc `valueMapper` hợp lệ **trả về `null`** cho một phần tử | Ném `NullPointerException` trong quá trình **thu thập**; Map kết quả không được tạo thành công |
-| `mergeFunction` hợp lệ **trả về `null`** khi giải quyết khóa trùng | Theo ngữ nghĩa `Map.merge`, **bỏ ánh xạ của khóa đó**, không phải lưu giá trị `null` |
+| The `keyMapper` argument is `null` | Throws `NullPointerException` when **creating the Collector** |
+| The `valueMapper` argument is `null` | Throws `NullPointerException` when **creating the Collector** |
+| The `mergeFunction` argument is `null` in the three-argument overload | Throws `NullPointerException` when **creating the Collector** |
+| A valid `keyMapper` or `valueMapper` **returns `null`** for an element | Throws `NullPointerException` during **collection**; no resulting Map is created successfully |
+| A valid `mergeFunction` **returns `null`** when resolving a duplicate key | Under `Map.merge` semantics, **removes the mapping for that key** rather than storing a `null` value |
 
-Dòng cuối là một sắc thái rất dễ nhầm: **“hàm merge là `null`”** và **“hàm merge trả về `null`”** là hai sự kiện hoàn toàn khác nhau.
+The last row is a subtle nuance that is easy to confuse: **"the merge function is `null`"** and **"the merge function returns `null`"** are two completely different events.
 
-Đây là những quy tắc API vẫn áp dụng trong Java hiện đại, không phải mẹo của bản JDK cụ thể. Không suy luận rằng mọi Collector tạo map đều có chính xác cùng quy tắc null.
+These are API rules that still apply in modern Java, not quirks of a specific JDK release. Do not infer that every Map-producing Collector shares the exact same null rules.
 
-## 2. Hai chữ ký và vai trò của từng hàm
+## 2. The Two Signatures and the Role of Each Function
 
-API có chữ ký tổng quát, viết rút gọn:
+The API has the general signatures, written in abbreviated form:
 
 ~~~java
 static <T, K, U> Collector<T, ?, Map<K, U>> toUnmodifiableMap(
@@ -38,22 +38,22 @@ static <T, K, U> Collector<T, ?, Map<K, U>> toUnmodifiableMap(
         BinaryOperator<U> mergeFunction);
 ~~~
 
-Đây là **chữ ký tham khảo từ thư viện**, không phải hai phương thức cần tự định nghĩa trong lớp.
+These are **reference signatures from the library**, not two methods to define in your own class.
 
-`T` là kiểu phần tử của stream; `K` là kiểu khóa; `U` là kiểu giá trị. Các hàm:
+`T` is the stream element type; `K` is the key type; `U` is the value type. The functions:
 
-1. **`keyMapper`:** nhận một phần tử `T` và tính ra khóa `K`.
-2. **`valueMapper`:** nhận cùng phần tử `T` và tính ra giá trị `U`.
-3. **`mergeFunction`:** chỉ được cung cấp ở overload ba đối số, dùng để giải quyết nhiều giá trị cùng một khóa, theo ngữ nghĩa kết hợp được mô tả bởi `Map.merge`.
+1. **`keyMapper`:** takes an element `T` and computes key `K`.
+2. **`valueMapper`:** takes the same element `T` and computes value `U`.
+3. **`mergeFunction`:** provided only in the three-argument overload, used to resolve multiple values for the same key according to the combining semantics described by `Map.merge`.
 
-Ví dụ đúng với hai mapper không null và không trùng khóa:
+Valid example with two non-null mappers and no duplicate keys:
 
 ~~~java
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-// Các lệnh đặt trong phương thức:
+// Statements placed inside a method:
 Map<String, Integer> prices = Stream.of("A:2", "B:4")
         .collect(Collectors.toUnmodifiableMap(
                 s -> s.substring(0, 1),
@@ -63,22 +63,22 @@ System.out.println(prices.get("A")); // 2
 System.out.println(prices.get("B")); // 4
 ~~~
 
-Kết quả không sửa được: `prices.put("C", 5)` biên dịch được theo giao diện `Map` nhưng khi chạy sẽ ném `UnsupportedOperationException`.
+The result is unmodifiable: `prices.put("C", 5)` compiles under the `Map` interface, but throws `UnsupportedOperationException` at runtime.
 
-## 3. `keyMapper` là `null` — lỗi ngay khi xây dựng collector
+## 3. `keyMapper` Is `null` — Fails Immediately When Constructing the Collector
 
-Một **hàm** `keyMapper` là đối số kiểu `Function`. Nó không được phép là tham chiếu `null`:
+A **`keyMapper` function** is an argument of type `Function`. It must not be a `null` reference:
 
 ~~~java
-// Đoạn lỗi cố ý (đừng đưa vào chương trình chạy thành công):
+// Intentionally erroneous snippet (do not put in a succeeding program):
 var collector = Collectors.<String, String, Integer>
         toUnmodifiableMap(null, String::length);
-// Ném NullPointerException ngay tại lời gọi toUnmodifiableMap.
+// Throws NullPointerException right at the toUnmodifiableMap call.
 ~~~
 
-Điều quan trọng là **lỗi xảy ra trước khi duyệt stream**. Không cần có phần tử đầu vào, và không cần gọi `collect` rồi mới phát hiện đối số function không hợp lệ.
+Crucially, **the error occurs before iterating the stream**. No input element is needed, and `collect` does not need to be invoked to detect the invalid function argument.
 
-Một trường hợp thực tế:
+A realistic case:
 
 ~~~java
 java.util.function.Function<String, String> keyMapper = null;
@@ -87,27 +87,27 @@ var empty = java.util.stream.Stream.<String>empty();
 
 // empty.collect(Collectors.toUnmodifiableMap(
 //         keyMapper, String::length));
-// Vẫn không được: Collectors.toUnmodifiableMap nhận keyMapper null.
+// Still fails: Collectors.toUnmodifiableMap receives a null keyMapper.
 ~~~
 
-**Stream rỗng không miễn trừ việc kiểm tra chính tham số mapper.** Nếu cần truyền hàm có thể được cấu hình động, hãy kiểm tra nó đã được tạo đúng trước khi truyền vào `Collectors.toUnmodifiableMap`.
+**An empty stream does not bypass checking the mapper arguments themselves.** If passing a dynamically configured function, verify that it was created properly before passing it to `Collectors.toUnmodifiableMap`.
 
-## 4. `valueMapper` là `null` — cũng lỗi khi xây dựng collector
+## 4. `valueMapper` Is `null` — Also Fails When Constructing the Collector
 
-Tương tự:
+Similarly:
 
 ~~~java
-// Đoạn lỗi cố ý:
+// Intentionally erroneous snippet:
 var collector = Collectors.<String, String, Integer>
         toUnmodifiableMap(
                 java.util.function.Function.identity(),
                 null);
-// Ném NullPointerException: tham chiếu valueMapper là null.
+// Throws NullPointerException: the valueMapper reference is null.
 ~~~
 
-Ở đây, `null` là **đối tượng function** được truyền vào; nó không phải giá trị do function tính ra.
+Here, `null` is the **function object** passed in; it is not a value computed by the function.
 
-Nếu lập trình viên chỉ muốn biến đổi giá trị theo một công thức đơn giản, dùng một lambda hợp lệ:
+If a developer only wants to transform values with a simple expression, pass a valid lambda:
 
 ~~~java
 var collector = Collectors.toUnmodifiableMap(
@@ -115,94 +115,94 @@ var collector = Collectors.toUnmodifiableMap(
         (String s) -> s.length());
 ~~~
 
-Trong đoạn thứ hai, cả hai mapper đều là các đối tượng hàm hợp lệ. Việc chúng có trả về null hay không còn phải xét theo dữ liệu khi `collect` thực thi.
+In the second snippet, both mappers are valid function objects. Whether they return null or not depends on the data when `collect` executes.
 
-## 5. `mergeFunction` là `null` ở overload ba đối số
+## 5. `mergeFunction` Is `null` in the Three-Argument Overload
 
-Overload thứ ba yêu cầu đối số `mergeFunction` khác null ngay cả khi đầu vào **không có khóa trùng**:
+The third overload requires a non-null `mergeFunction` argument even when the input **has no duplicate keys**:
 
 ~~~java
-// Đoạn lỗi cố ý:
+// Intentionally erroneous snippet:
 var collector = Collectors.<String, String, Integer>
         toUnmodifiableMap(
                 java.util.function.Function.identity(),
                 String::length,
                 null);
-// Ném NullPointerException ngay khi tạo Collector.
+// Throws NullPointerException immediately when creating the Collector.
 ~~~
 
-Không thể dùng `null` với ý nghĩa “tôi không cần xử lý duplicate”. Nếu nguồn được bảo đảm không trùng khóa, hãy chọn **overload hai đối số**. Nếu nguồn có thể trùng, hãy truyền một `BinaryOperator<U>` hợp lệ, có chính sách xử lý rõ.
+You cannot pass `null` to mean "I don't need duplicate handling." If the source is guaranteed to have unique keys, choose the **two-argument overload**. If the source can have duplicates, pass a valid `BinaryOperator<U>` with an explicit handling policy.
 
 ~~~java
 var collector = Collectors.toUnmodifiableMap(
         (String s) -> s.substring(0, 1),
         (String s) -> Integer.parseInt(s.substring(2)),
-        Integer::sum); // mergeFunction là method reference hợp lệ
+        Integer::sum); // mergeFunction is a valid method reference
 ~~~
 
-**Lưu ý:** `mergeFunction` không thể là null khác với câu hỏi **kết quả trả về của merge function có thể là null không**. Chúng là hai vấn đề riêng; phần 8 giải thích kết quả null của hàm merge.
+**Note:** `mergeFunction` not being allowed to be null is different from the question **can the return value of the merge function be null**. Those are two separate issues; Section 8 explains null return values from the merge function.
 
-## 6. `keyMapper` hợp lệ nhưng **trả về `null`** — lỗi khi collect
+## 6. Valid `keyMapper` That **Returns `null`** — Fails During `collect`
 
-Giả sử mapper là lambda hợp lệ nhưng trả về null với một số dữ liệu:
+Suppose the mapper is a valid lambda, yet returns null for certain data:
 
 ~~~java
 var result = java.util.stream.Stream.of("A", "B")
         .collect(java.util.stream.Collectors.toUnmodifiableMap(
-                s -> s.equals("B") ? null : s, // B -> khóa null
+                s -> s.equals("B") ? null : s, // B -> null key
                 String::length));
-// Ném NullPointerException trong quá trình collect.
+// Throws NullPointerException during collect.
 ~~~
 
-Không có kết quả kiểu `Map` chứa ánh xạ `null -> 1`. `toUnmodifiableMap` không chấp nhận khóa null.
+There is no `Map` result containing a `null -> 1` mapping. `toUnmodifiableMap` does not accept null keys.
 
-Tại sao cần phân biệt thời điểm?
+Why distinguish the timing?
 
-- `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` nhận **hai đối tượng hàm khác null**, nên việc tạo collector thành công.
-- Khi stream được xử lý, `keyMapper.apply("B")` tạo **giá trị khóa null**.
-- Hợp đồng collector cấm khóa null và ném `NullPointerException`; không tạo một map unmodifiable chứa null.
+- `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` receives **two non-null function objects**, so creating the collector succeeds.
+- When the stream is processed, `keyMapper.apply("B")` produces a **null key value**.
+- The collector contract forbids null keys and throws `NullPointerException`; it does not produce an unmodifiable map containing null.
 
-Không nên dựa vào việc ngoại lệ xuất hiện trong accumulator hay finisher, vì chi tiết triển khai có thể thay đổi. Điều chắc chắn theo API là **kết quả có khóa null không được chấp nhận**.
+Do not rely on whether the exception happens in the accumulator or finisher, as implementation details can vary. What the API guarantees is that **a result with a null key is not accepted**.
 
-### Không nhầm với `Map` mutable
+### Do not confuse with mutable `Map`s
 
-Một số implementation như `HashMap` có thể chứa khóa null. Nhưng collector đang xét **không được định nghĩa là “cứ tạo một HashMap rồi giữ nguyên tất cả khả năng của nó”**. Đích của `toUnmodifiableMap` là map không sửa được **không có khóa/giá trị null**. Đừng suy luận quy tắc của `HashMap` sang API collector này.
+Some implementations such as `HashMap` can hold a null key. However, the collector under discussion **is not defined as "create a HashMap and keep all of its capabilities."** The target of `toUnmodifiableMap` is an unmodifiable map **with no null keys/values**. Do not extrapolate `HashMap` rules onto this collector API.
 
-## 7. `valueMapper` hợp lệ nhưng **trả về `null`** — cũng lỗi khi collect
+## 7. Valid `valueMapper` That **Returns `null`** — Also Fails During `collect`
 
 ~~~java
 var result = java.util.stream.Stream.of("A", "B")
         .collect(java.util.stream.Collectors.toUnmodifiableMap(
                 java.util.function.Function.identity(),
                 s -> s.equals("B") ? null : s.length()));
-// Ném NullPointerException vì valueMapper("B") là null.
+// Throws NullPointerException because valueMapper("B") is null.
 ~~~
 
-Trường hợp này độc lập với việc khóa có trùng hay không. Ví dụ trên có các khóa `"A"` và `"B"` khác nhau; nó vẫn thất bại vì giá trị cho `"B"` là null.
+This case is independent of whether keys collide. The example above has distinct keys `"A"` and `"B"`; it still fails because the value for `"B"` is null.
 
-Điểm cần nhớ:
+Points to remember:
 
-- **Giá trị `null` không phải một “ô trống hợp lệ”** trong map do `toUnmodifiableMap` tạo.
-- **Không được trông đợi collector tự loại bản ghi có value null.**
-- Không được chờ hàm merge xử lý các value null: `valueMapper` được yêu cầu trả về giá trị hợp lệ trước khi giải quyết khóa trùng.
+- **A `null` value is not a "valid empty slot"** in a map created by `toUnmodifiableMap`.
+- **Do not expect the collector to automatically drop records with null values.**
+- Do not expect the merge function to handle null values: `valueMapper` is required to return a valid non-null value before resolving duplicate keys.
 
-Một lỗi thực tế thường gặp là viết `record -> record.getOptionalField()` khi getter có thể trả null. Nếu dữ liệu không đầy đủ, cần chọn chính sách **báo lỗi, loại bản ghi, hoặc thay giá trị** trước khi gọi collector, thay vì tạo value null rồi mong nó tự xử lý.
+A common real-world bug is writing `record -> record.getOptionalField()` when the getter can return null. If data can be incomplete, pick a policy to **reject with an error, drop the record, or substitute a value** before calling the collector, rather than producing a null value and hoping it gets handled automatically.
 
-## 8. Khóa trùng, hàm merge và một trường hợp `null` rất đặc biệt
+## 8. Duplicate Keys, the Merge Function, and a Very Special `null` Case
 
-### Không có merge function: trùng khóa gây `IllegalStateException`
+### Without a merge function: duplicate keys cause `IllegalStateException`
 
 ~~~java
 var result = java.util.stream.Stream.of("A:2", "A:3")
         .collect(java.util.stream.Collectors.toUnmodifiableMap(
                 s -> s.substring(0, 1),
                 s -> Integer.parseInt(s.substring(2))));
-// Ném IllegalStateException vì hai phần tử cùng khóa "A".
+// Throws IllegalStateException because two elements share key "A".
 ~~~
 
-Đây là **lỗi trùng khóa**, không phải NPE. `toUnmodifiableMap(keyMapper, valueMapper)` hai đối số yêu cầu khóa kết quả là duy nhất theo `equals`.
+This is a **duplicate-key error**, not an NPE. Two-argument `toUnmodifiableMap(keyMapper, valueMapper)` requires resulting keys to be unique under `equals`.
 
-### Có merge function: giải quyết trùng theo chính sách
+### With a merge function: resolves duplicates by policy
 
 ~~~java
 var merged = java.util.stream.Stream.of("A:2", "A:3", "B:4")
@@ -215,11 +215,11 @@ System.out.println(merged.get("A")); // 5
 System.out.println(merged.get("B")); // 4
 ~~~
 
-`Integer::sum` là hàm hợp lệ không null; khi gặp hai giá trị `2` và `3` cùng khóa `A`, collector gộp thành `5`. Bản đồ kết quả vẫn không sửa được.
+`Integer::sum` is a valid non-null function; when encountering `2` and `3` for key `A`, the collector merges them into `5`. The resulting map remains unmodifiable.
 
-### `mergeFunction` **trả về `null`**: loại ánh xạ, không lưu null
+### `mergeFunction` **returning `null`**: removes the mapping, does not store null
 
-Theo API, merge function được dùng theo ngữ nghĩa của `Map.merge`. Với `Map.merge`, nếu hàm kết hợp trả về `null`, **ánh xạ của khóa liên quan được xóa**. Do vậy:
+According to the API, the merge function is used with the semantics of `Map.merge`. In `Map.merge`, if the combining function returns `null`, **the mapping for the corresponding key is removed**. Thus:
 
 ~~~java
 var removed = java.util.stream.Stream.of("A:2", "A:3")
@@ -231,25 +231,25 @@ var removed = java.util.stream.Stream.of("A:2", "A:3")
 System.out.println(removed.size()); // 0
 ~~~
 
-**Ví dụ đã được kiểm thử trên JDK 24.** Khi phần tử thứ hai có cùng khóa `"A"`, `mergeFunction` **được gọi và trả về null**, khiến ánh xạ `"A"` bị loại khỏi kết quả. Không có ánh xạ `A -> null`, nên không vi phạm quy tắc “map kết quả không chứa null”.
+**Example tested on JDK 24.** When the second element shares key `"A"`, `mergeFunction` **is called and returns null**, causing the `"A"` mapping to be removed from the result. There is no `A -> null` mapping, so it does not violate the "resulting map contains no nulls" rule.
 
-Phân biệt ba trường hợp:
+Distinguish the three cases:
 
-| Trường hợp | Hành vi |
+| Case | Behavior |
 | --- | --- |
-| Đối số `mergeFunction = null` | `NullPointerException` khi tạo collector |
-| `valueMapper` trả `null` | `NullPointerException` khi thu thập |
-| `mergeFunction` hợp lệ trả `null` khi khóa trùng | Xóa ánh xạ tương ứng theo `Map.merge` |
+| Argument `mergeFunction = null` | `NullPointerException` when creating the collector |
+| `valueMapper` returns `null` | `NullPointerException` during collection |
+| Valid `mergeFunction` returns `null` on duplicate key | Removes the corresponding mapping per `Map.merge` |
 
-**Cảnh báo:** dùng `null` từ merge function để xóa khóa là ngữ nghĩa của phép merge, **không phải cách tự động lọc mọi bản ghi có dữ liệu null**. Với một khóa xuất hiện thêm lần nữa sau khi bị xóa, ánh xạ có thể lại được bổ sung. Nếu bài toán cần “bỏ mọi bản ghi thiếu dữ liệu”, lọc bằng `Stream.filter` thường minh bạch hơn.
+**Warning:** using `null` from a merge function to delete a key is `Map.merge` semantics, **not a way to automatically filter out records with missing data**. If a key appears again after being removed, the mapping can be added back. If the problem requires "dropping all incomplete records," filtering with `Stream.filter` is usually much clearer.
 
-Không nên mô tả tất cả hàm trả về null đều bị từ chối, vì điều đó làm sai trường hợp đặc biệt của `mergeFunction`.
+Do not state that all functions returning null are rejected, as doing so misstates this special case of `mergeFunction`.
 
-## 9. Phần tử đầu vào của `Stream` là `null`: điều kiện khác với khóa/giá trị null
+## 9. `null` Input Elements in `Stream`: Different from Null Keys/Values
 
-`Stream<T>` có thể chứa một **phần tử null** nếu nguồn stream cho phép. `toUnmodifiableMap` không nói “cấm mọi phần tử đầu vào null” theo cách độc lập với mapper; điều nó yêu cầu là **khóa và giá trị được ánh xạ đều không null**.
+A `Stream<T>` can contain a **`null` element** if the stream source allows it. `toUnmodifiableMap` does not say "forbid every null input element" independently of the mappers; what it requires is that **mapped keys and mapped values are non-null**.
 
-Nếu mapper đủ an toàn với phần tử null và tạo ra khóa/giá trị khác null, phép thu thập có thể thành công:
+If the mappers safely handle a null element and produce non-null keys and values, collection can succeed:
 
 ~~~java
 var result = java.util.stream.Stream.<String>of("A", null)
@@ -260,11 +260,11 @@ var result = java.util.stream.Stream.<String>of("A", null)
 System.out.println(result.get("MISSING")); // 0
 ~~~
 
-Đây là ví dụ đã được chạy kiểm tra. Đối tượng nguồn `null` được mapper chuyển thành **khóa `"MISSING"` và giá trị `0`**, cả hai hợp lệ. Nếu thay bằng `String::length` mà nhận một phần tử null, bản thân lời gọi `length` sẽ gây NPE; đó là lỗi **bên trong mapper**, chứ không chứng minh một quy tắc mới rằng mọi stream null đều bị collector chặn ngay lúc nhận.
+This example has been tested and run. The `null` source object is transformed by the mappers into **key `"MISSING"` and value `0`**, both valid. If `String::length` were used instead on a null element, calling `length` itself would throw NPE; that is a failure **inside the mapper**, not proof of a new rule that every stream null is blocked immediately upon entry to the collector.
 
-Với dữ liệu nghiệp vụ, **không nên tự mã hóa mọi null thành cùng một khóa `"MISSING"`** nếu nhiều bản ghi thiếu có ý nghĩa khác nhau: chúng có thể gây **duplicate key**. Hãy xác định rõ chính sách trước khi chuyển null thành sentinel.
+In business data, **do not blindly encode all nulls into the same `"MISSING"` key** if multiple missing records represent distinct items: they can cause **duplicate key** collisions. Define the policy clearly before mapping null to a sentinel.
 
-Một lựa chọn rõ ràng hơn khi null nghĩa là “không có bản ghi”:
+A clearer option when null means "no record":
 
 ~~~java
 var result = java.util.stream.Stream.<String>of("A", null, "B")
@@ -274,11 +274,11 @@ var result = java.util.stream.Stream.<String>of("A", null, "B")
                 String::length));
 ~~~
 
-Lúc này `null` bị loại **trước khi chạy mapper**. Chỉ làm vậy khi hợp đồng nghiệp vụ thực sự cho phép bỏ bản ghi null.
+Here `null` is filtered out **before running the mappers**. Only do this when the business contract genuinely permits dropping null records.
 
-## 10. Chương trình hoàn chỉnh và `stdout` có thể kiểm chứng
+## 10. Complete Program and Verifiable `stdout`
 
-Lưu thành **`UnmodifiableMapNullRulesDemo.java`**:
+Save as **`UnmodifiableMapNullRulesDemo.java`**:
 
 ~~~java
 import java.util.Map;
@@ -315,7 +315,7 @@ public class UnmodifiableMapNullRulesDemo {
         System.out.println("okSize=" + ok.size());
         System.out.println("okA=" + ok.get("A"));
 
-        // Hai mapper hợp lệ nhưng sinh key hoặc value null.
+        // Two valid mappers that generate a null key or value.
         expectNpe("nullKey", () -> Stream.of("A", "B")
                 .collect(Collectors.toUnmodifiableMap(
                         s -> s.equals("B") ? null : s,
@@ -326,7 +326,7 @@ public class UnmodifiableMapNullRulesDemo {
                         Function.identity(),
                         s -> s.equals("B") ? null : s.length())));
 
-        // Chính các đối số hàm là null: lỗi khi tạo collector.
+        // The function arguments themselves are null: fails when creating the collector.
         expectNpe("nullKeyMapper", () ->
                 Collectors.<String, String, Integer>toUnmodifiableMap(
                         null, String::length));
@@ -339,13 +339,13 @@ public class UnmodifiableMapNullRulesDemo {
                 Collectors.<String, String, Integer>toUnmodifiableMap(
                         Function.identity(), String::length, null));
 
-        // Khóa trùng, không có merge function.
+        // Duplicate keys without a merge function.
         expectIse("duplicateKey", () -> Stream.of("A:2", "A:3")
                 .collect(Collectors.toUnmodifiableMap(
                         s -> s.substring(0, 1),
                         s -> Integer.parseInt(s.substring(2)))));
 
-        // Có merge function hợp lệ.
+        // With a valid merge function.
         Map<String, Integer> merged =
                 Stream.of("A:2", "A:3", "B:4")
                         .collect(Collectors.toUnmodifiableMap(
@@ -356,7 +356,7 @@ public class UnmodifiableMapNullRulesDemo {
         System.out.println("mergedA=" + merged.get("A"));
         System.out.println("mergedB=" + merged.get("B"));
 
-        // Kết quả hàm merge là null -> xóa ánh xạ A.
+        // Merge function result is null -> removes mapping A.
         var removed = Stream.of("A:2", "A:3")
                 .collect(Collectors.toUnmodifiableMap(
                         s -> s.substring(0, 1),
@@ -365,7 +365,7 @@ public class UnmodifiableMapNullRulesDemo {
 
         System.out.println("nullMergeResultSize=" + removed.size());
 
-        // Stream element null được mapper xử lý hợp lệ.
+        // Null stream element safely handled by mappers.
         var handledNullElement = Stream.<String>of("A", null)
                 .collect(Collectors.toUnmodifiableMap(
                         s -> s == null ? "MISSING" : s,
@@ -383,7 +383,7 @@ public class UnmodifiableMapNullRulesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**. Tất cả API và cú pháp chương trình đã có từ **Java 10**:
+Compile and run with **JDK 17+**. All APIs and syntax in the program have existed since **Java 10**:
 
 ~~~bash
 javac UnmodifiableMapNullRulesDemo.java
@@ -408,29 +408,29 @@ nullElementHandled=0
 put=blocked
 ~~~
 
-Cách đọc kết quả:
+How to read the output:
 
-1. `okSize=2`, `okA=2`: hai mapper tạo các khóa/giá trị hợp lệ.
-2. `nullKey=NPE` và `nullValue=NPE`: kết quả mapper trả null trong lúc collect bị từ chối.
-3. Ba dòng `null...Mapper=NPE` / `nullMergeFunction=NPE`: **đối số hàm là null** nên không thể tạo collector tương ứng.
-4. `duplicateKey=ISE`: overload hai đối số không chấp nhận khóa trùng theo `equals`.
-5. `mergedA=5`, `mergedB=4`: overload ba đối số giải quyết trùng khóa bằng `Integer::sum`.
-6. `nullMergeResultSize=0`: hàm merge trả null, ánh xạ đã bị xóa theo `Map.merge`.
-7. `nullElementHandled=0`: phần tử stream null được mapper xử lý thành khóa/giá trị hợp lệ.
-8. `put=blocked`: Map trả về không sửa được, gọi `put` gây `UnsupportedOperationException`.
+1. `okSize=2`, `okA=2`: both mappers produce valid keys and values.
+2. `nullKey=NPE` and `nullValue=NPE`: mappers returning null during collection are rejected.
+3. The three lines `null...Mapper=NPE` / `nullMergeFunction=NPE`: **the function arguments are null**, so the corresponding collectors cannot be created.
+4. `duplicateKey=ISE`: the two-argument overload does not accept duplicate keys according to `equals`.
+5. `mergedA=5`, `mergedB=4`: the three-argument overload resolves duplicate keys using `Integer::sum`.
+6. `nullMergeResultSize=0`: the merge function returned null, so the mapping was removed per `Map.merge`.
+7. `nullElementHandled=0`: a null stream element was mapped by mappers into a valid key and value.
+8. `put=blocked`: the returned Map is unmodifiable; calling `put` throws `UnsupportedOperationException`.
 
-Bài kiểm tra không in trực tiếp toàn bộ map, vì map do `toUnmodifiableMap` tạo **không cam kết thứ tự duyệt**. Các giá trị trên dùng `get`/`size` nên ổn định.
+The test does not print the entire map directly, because maps created by `toUnmodifiableMap` **do not guarantee iteration order**. The assertions above use `get`/`size`, so they remain deterministic.
 
-## 11. Thiết kế xử lý null trong ứng dụng
+## 11. Designing Null Handling in Applications
 
-### A. Báo lỗi rõ ràng khi nguồn thiếu trường bắt buộc
+### A. Fail clearly when the source is missing required fields
 
-Khi mỗi bản ghi buộc phải có khóa và giá trị, có thể chủ động kiểm tra trước hoặc ngay trong mapper:
+When every record must have a key and value, you can check upfront or right inside the mappers:
 
 ~~~java
 record UserRole(String userId, String role) {}
 
-// Đoạn minh họa bên trong phương thức:
+// Illustrative snippet inside a method:
 var result = users.stream()
         .collect(Collectors.toUnmodifiableMap(
                 user -> java.util.Objects.requireNonNull(
@@ -439,17 +439,17 @@ var result = users.stream()
                         user.role(), "role must not be null")));
 ~~~
 
-Ở đây `UserRole` là một kiểu record ví dụ; `users` được giả định có kiểu `Collection<UserRole>` hoặc kiểu hỗ trợ `stream()`. **Record là tính năng chuẩn từ Java 16**, nên đoạn minh họa này yêu cầu **JDK 17+**; phần API `toUnmodifiableMap` vẫn có từ Java 10.
+Here `UserRole` is an example record type; `users` is assumed to be `Collection<UserRole>` or a type supporting `stream()`. **Records are a standard feature since Java 16**, so this snippet requires **JDK 17+**; the `toUnmodifiableMap` API itself has existed since Java 10.
 
-Nếu muốn giữ khả năng biên dịch Java 10, dùng một lớp thông thường với getter tương ứng. Điều quan trọng không phải record, mà là **mapper phải cho ra khóa/giá trị khác null**. `Objects.requireNonNull` giúp tạo thông báo cụ thể khi dữ liệu vi phạm hợp đồng.
+To keep Java 10 compilation compatibility, use an ordinary class with corresponding getters. What matters is not the record syntax, but that **mappers must produce non-null keys/values**. `Objects.requireNonNull` provides a clear message when data violates the contract.
 
-### B. Bỏ bản ghi có khóa hoặc giá trị thiếu — chỉ khi được phép
+### B. Drop records with missing keys or values — only when permitted
 
-Giả sử dữ liệu có thể không đầy đủ và nghiệp vụ cho phép bỏ toàn bộ bản ghi thiếu:
+Suppose data may be incomplete and business rules allow dropping incomplete records altogether:
 
 ~~~java
-// Trong một phương thức, users là Stream<User> hoặc danh sách User.
-// User có phương thức userId() và role() trả String.
+// Inside a method, users is a Stream<User> or list of Users.
+// User has methods userId() and role() returning String.
 
 var result = users.stream()
         .filter(u -> u != null
@@ -460,11 +460,11 @@ var result = users.stream()
                 u -> u.role()));
 ~~~
 
-**Cảnh báo:** đây là **mã minh họa cần một lớp `User` tương ứng**, không phải chương trình độc lập. Điều kiện lọc có thể làm mất dữ liệu; chỉ sử dụng nếu "bỏ bản ghi thiếu" là yêu cầu nghiệp vụ thật. Sau lọc, **vẫn phải xử lý khả năng trùng khóa** (qua dữ liệu không trùng hoặc overload ba đối số).
+**Warning:** this is **illustrative code requiring a corresponding `User` class**, not a standalone program. Filtering can drop records; only use this when "skipping incomplete records" is a genuine business requirement. After filtering, **you must still handle potential duplicate keys** (either via unique data or the three-argument overload).
 
-Khi dữ liệu có thể thay đổi từ luồng khác, bước lọc và bước thu thập không tự bảo đảm snapshot nhất quán; cần thiết kế truy cập đồng thời phù hợp.
+When data can be mutated from another thread, the filtering step and collection step do not automatically guarantee a consistent snapshot; proper concurrent access design is required.
 
-### C. Thay `null` bằng một giá trị có nghĩa
+### C. Replace `null` with a meaningful value
 
 ~~~java
 var result = java.util.stream.Stream.<String>of("A", null)
@@ -473,19 +473,19 @@ var result = java.util.stream.Stream.<String>of("A", null)
                 s -> s == null ? 0 : s.length()));
 ~~~
 
-Cách này hợp lệ về kỹ thuật, nhưng **khóa `"<MISSING>"` có thể va chạm** với một giá trị thật hoặc với bản ghi thiếu khác. Cần thiết kế khóa đại diện không mơ hồ, hoặc dùng một kiểu khóa riêng mô tả thiếu dữ liệu.
+This is technically valid, but **the key `"<MISSING>"` could collide** with a real value or another missing record. Design an unambiguous sentinel key, or use a dedicated key type representing missing data.
 
-Không thay null thành chuỗi rỗng một cách tự động nếu chuỗi rỗng cũng là giá trị hợp lệ trong nghiệp vụ.
+Do not automatically turn null into an empty string if an empty string is also a valid domain value.
 
-## 12. So sánh với `toMap` và `Map.copyOf` để không áp nhầm quy tắc
+## 12. Comparing with `toMap` and `Map.copyOf` to Avoid Misapplying Rules
 
-**`Collectors.toUnmodifiableMap`** được bổ sung Java 10, trả về map không sửa được và yêu cầu không có khóa/giá trị null.
+**`Collectors.toUnmodifiableMap`** was added in Java 10, returns an unmodifiable map, and requires non-null keys and values.
 
-**`Collectors.toMap`** tạo map theo những overload có hợp đồng riêng; các overload không cung cấp `mapFactory` không cam kết kiểu triển khai map cụ thể. Không nên dựa vào việc bản JDK hiện tại tình cờ dùng một implementation hỗ trợ khóa null để kết luận mọi `toMap` đều cho null. Khi cần chính sách null cụ thể, hãy đọc hợp đồng API bạn thực sự sử dụng và lựa chọn/thiết kế map đích phù hợp.
+**`Collectors.toMap`** creates maps through overloads with their own contracts; overloads without a `mapFactory` do not guarantee a specific map implementation type. Do not rely on the current JDK happening to use an implementation supporting null keys to conclude every `toMap` accepts nulls. When a specific null policy is required, read the API contract you are actually using and pick/design the target map appropriately.
 
-**`Map.copyOf(existingMap)`** cũng từ Java 10 và cho kết quả không sửa được không chứa null, nhưng nhận **một map đã có**, thay vì nhận stream và hai mapper. Nếu map nguồn có khóa hoặc giá trị null, `Map.copyOf` ném `NullPointerException`. Nó không thay thế được việc xử lý mapper và duplicate trong `toUnmodifiableMap`.
+**`Map.copyOf(existingMap)`** is also from Java 10 and returns an unmodifiable result without nulls, but it takes **an existing map** rather than a stream and two mappers. If the source map contains a null key or null value, `Map.copyOf` throws `NullPointerException`. It does not replace mapper and duplicate handling in `toUnmodifiableMap`.
 
-Ví dụ:
+Example:
 
 ~~~java
 var built = java.util.stream.Stream.of("A", "B")
@@ -493,40 +493,40 @@ var built = java.util.stream.Stream.of("A", "B")
                 java.util.function.Function.identity(),
                 String::length));
 
-// built: Map<String, Integer>, không sửa được, không null.
+// built: Map<String, Integer>, unmodifiable, non-null.
 System.out.println(built.get("A")); // 1
 ~~~
 
-Nếu cần bản map **có thể sửa**, hãy tạo một `HashMap` hoặc loại map phù hợp **một cách có chủ đích**, và xử lý nullable key/value theo hợp đồng của loại đó. Không gọi `put` trên kết quả `toUnmodifiableMap` với mong đợi nó có thể sửa.
+If you need a **modifiable** map, intentionally construct a `HashMap` or suitable map type, and handle nullable keys/values per that type's contract. Do not call `put` on the result of `toUnmodifiableMap` expecting it to be mutable.
 
-## 13. Những lỗi phổ biến khi debug
+## 13. Common Errors When Debugging
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| NPE ngay tại `Collectors.toUnmodifiableMap(...)` | `keyMapper`, `valueMapper` hoặc `mergeFunction` được truyền **null** | Kiểm tra tham chiếu hàm trước khi xây collector |
-| NPE khi stream chạy đến một bản ghi | Mapper hợp lệ trả về khóa hoặc giá trị `null`, hoặc chính mapper dereference một input null | Kiểm tra dữ liệu và kết quả từng mapper; đặt thông báo lỗi rõ |
-| `IllegalStateException` | Hai phần tử tạo **khóa trùng**, đang dùng overload hai đối số | Kiểm tra unique key hoặc dùng overload có merge policy |
-| Không thấy NPE khi merge trả null | Theo `Map.merge`, kết quả null có thể **xóa ánh xạ** | Phân biệt với valueMapper trả null; đánh giá chính sách nghiệp vụ |
-| `UnsupportedOperationException` sau khi thu thập | Cố thay đổi map không sửa được bằng `put`/`remove`/... | Tạo map mutable mới nếu cần cập nhật, hoặc xây map trước khi công bố |
-| Kết quả khác do cách in map | Map không có cam kết thứ tự iteration | Kiểm tra `get`, `size`, `containsKey` thay vì thứ tự `toString()` |
+| NPE directly at `Collectors.toUnmodifiableMap(...)` | `keyMapper`, `valueMapper`, or `mergeFunction` was passed as **null** | Check function references before building the collector |
+| NPE when stream reaches a record | A valid mapper returned a `null` key or value, or the mapper itself dereferenced a null input | Inspect data and each mapper's output; add clear error messages |
+| `IllegalStateException` | Two elements produced **duplicate keys** while using the two-argument overload | Verify key uniqueness or use the overload with a merge policy |
+| No NPE seen when merge returns null | Under `Map.merge`, a null result can **remove the mapping** | Distinguish from `valueMapper` returning null; review business policy |
+| `UnsupportedOperationException` after collection | Trying to mutate an unmodifiable map via `put`/`remove`/... | Create a new mutable map if updates are needed, or build the map before publishing |
+| Different results due to printing the map | Map has no iteration order guarantee | Check `get`, `size`, `containsKey` instead of `toString()` order |
 
-Trong quá trình chẩn đoán, hãy tách các bước: **tạo collector → ánh xạ từng phần tử thành khóa/giá trị → giải quyết khóa trùng → hoàn tất map không sửa được**. Mỗi bước có một nhóm lỗi đặc trưng.
+During diagnosis, separate the steps: **creating the collector → mapping each element to key/value → resolving duplicate keys → finalizing the unmodifiable map**. Each stage has its own characteristic set of failures.
 
-**Không dùng thông điệp NPE làm hợp đồng:** loại ngoại lệ và điều kiện gây lỗi được API quy định, nhưng text chi tiết trong thông báo hoặc vị trí khung stack trace có thể khác giữa JDK.
+**Do not treat the NPE message text as a contract:** the exception type and error conditions are specified by the API, but exact message wording or stack frame locations can vary across JDKs.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Câu 1 — nguồn stream rỗng có miễn trừ mapper null?
+### Question 1 — Does an empty stream source exempt a null mapper?
 
 ~~~java
-// Đoạn lỗi cố ý:
+// Intentionally erroneous snippet:
 var collector = Collectors.<String, String, Integer>
         toUnmodifiableMap(null, String::length);
 ~~~
 
-**Đáp án:** Không. `keyMapper` là `null` nên NPE xảy ra ngay khi xây collector, kể cả định dùng nó cho stream rỗng.
+**Answer:** No. `keyMapper` is `null`, so NPE occurs immediately when building the collector, even if intended for an empty stream.
 
-### Câu 2 — mapper trả null thì làm sao?
+### Question 2 — What happens when a mapper returns null?
 
 ~~~java
 var result = java.util.stream.Stream.of("A", "B")
@@ -535,9 +535,9 @@ var result = java.util.stream.Stream.of("A", "B")
                 String::length));
 ~~~
 
-**Đáp án:** NPE khi collect vì khóa được ánh xạ từ `"B"` là null. Thay bằng khóa hợp lệ, lọc bản ghi trước đó, hoặc chủ động từ chối dữ liệu có thiếu khóa.
+**Answer:** NPE during `collect` because the key mapped from `"B"` is null. Replace with a valid key, filter records beforehand, or explicitly reject records missing keys.
 
-### Câu 3 — trùng khóa không có merge function?
+### Question 3 — Duplicate keys without a merge function?
 
 ~~~java
 var result = java.util.stream.Stream.of("A:2", "A:3")
@@ -546,9 +546,9 @@ var result = java.util.stream.Stream.of("A:2", "A:3")
                 s -> Integer.parseInt(s.substring(2))));
 ~~~
 
-**Đáp án:** `IllegalStateException` do hai khóa `"A"` bằng nhau. Không phải lỗi do null.
+**Answer:** `IllegalStateException` because the two `"A"` keys are equal. This is not a null error.
 
-### Câu 4 — merge function trả null có lưu value null?
+### Question 4 — Does a merge function returning null store a null value?
 
 ~~~java
 var result = java.util.stream.Stream.of("A:2", "A:3")
@@ -560,9 +560,9 @@ var result = java.util.stream.Stream.of("A:2", "A:3")
 System.out.println(result.size());
 ~~~
 
-**Đáp án:** In `0` trong ví dụ. Theo ngữ nghĩa `Map.merge`, ánh xạ `"A"` bị loại; không lưu `"A" -> null`.
+**Answer:** Prints `0` in this example. Under `Map.merge` semantics, the `"A"` mapping is removed; `"A" -> null` is not stored.
 
-### Câu 5 — stream có phần tử null có luôn bị từ chối?
+### Question 5 — Is a stream containing a null element always rejected?
 
 ~~~java
 var result = java.util.stream.Stream.<String>of(null)
@@ -572,20 +572,20 @@ var result = java.util.stream.Stream.<String>of(null)
 System.out.println(result.get("MISSING"));
 ~~~
 
-**Đáp án:** In `0`; cả hai mapper đều tạo đầu ra khác null. Nếu mapper dereference tham chiếu null hoặc trả về khóa/giá trị null, mới có thể phát sinh NPE trong trường hợp này.
+**Answer:** Prints `0`; both mappers produce non-null outputs. Only if a mapper dereferences the null reference or returns a null key/value can an NPE occur in this case.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- `Collectors.toUnmodifiableMap` (**Java 10+**) tạo map **không sửa được, không có khóa hoặc giá trị `null`**.
-- **`keyMapper` và `valueMapper` phải khác `null`**. Với overload ba đối số, **`mergeFunction` cũng phải khác `null`**; vi phạm gây NPE khi tạo collector.
-- **Kết quả `keyMapper` hoặc `valueMapper` trả null** gây NPE trong quá trình thu thập.
-- **Khóa trùng** ở overload hai đối số gây **`IllegalStateException`**; overload ba đối số giải quyết bằng chính sách merge.
-- **`mergeFunction` hợp lệ trả null** không lưu giá trị null: theo `Map.merge`, ánh xạ liên quan bị xóa.
-- **Phần tử stream `null` không đồng nghĩa ngay với khóa/value null**; mapper có thể xử lý nó thành đầu ra hợp lệ nếu nghiệp vụ cho phép.
-- Để xử lý dữ liệu thiếu, **kiểm tra, lọc hoặc chuyển đổi có chủ đích** trước khi thu thập; không dựa vào việc collector tự bỏ null.
+- `Collectors.toUnmodifiableMap` (**Java 10+**) creates an **unmodifiable map with no `null` keys or values**.
+- **`keyMapper` and `valueMapper` must be non-`null`**. For the three-argument overload, **`mergeFunction` must also be non-`null`**; violating this causes an NPE when creating the collector.
+- **Returning null from `keyMapper` or `valueMapper`** causes an NPE during collection.
+- **Duplicate keys** in the two-argument overload cause **`IllegalStateException`**; the three-argument overload resolves them via a merge policy.
+- **A valid `mergeFunction` returning null** does not store a null value: under `Map.merge`, the corresponding mapping is removed.
+- **A `null` stream element is not immediately equivalent to a null key/value**; mappers can transform it into valid outputs if business rules permit.
+- To handle missing data, **validate, filter, or convert intentionally** before collecting; do not rely on the collector silently dropping nulls.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Java SE 26 — `Collectors.toUnmodifiableMap(Function, Function)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableMap(java.util.function.Function,java.util.function.Function)): cấm null key/value, cấm tham số mapper null, duplicate gây `IllegalStateException`.
-- [Java SE 26 — `Collectors.toUnmodifiableMap(Function, Function, BinaryOperator)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableMap(java.util.function.Function,java.util.function.Function,java.util.function.BinaryOperator)): mergeFunction khác null, giải quyết duplicate theo `Map.merge`.
-- [Java SE 26 — `Map.merge`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#merge(K,V,java.util.function.BiFunction)): khi remapping function trả null, xóa ánh xạ.
+- [Java SE 26 — `Collectors.toUnmodifiableMap(Function, Function)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableMap(java.util.function.Function,java.util.function.Function)): forbids null keys/values, forbids null mapper arguments, duplicates cause `IllegalStateException`.
+- [Java SE 26 — `Collectors.toUnmodifiableMap(Function, Function, BinaryOperator)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableMap(java.util.function.Function,java.util.function.Function,java.util.function.BinaryOperator)): non-null `mergeFunction`, resolves duplicates per `Map.merge`.
+- [Java SE 26 — `Map.merge`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#merge(K,V,java.util.function.BiFunction)): when the remapping function returns null, removes the mapping.

@@ -1,36 +1,36 @@
-# Khoảng trắng cuối dòng và dữ liệu bị loại bỏ trong Java 15
+# Trailing Whitespace and Stripped Data in Java 15
 
-> **Phạm vi:** Bài học thuộc chủ đề **Khoảng trắng** của Java 15. Tập trung vào cách Java xử lý khoảng trắng cuối dòng khi tạo `String` bằng **text block** (`"""`), vì sao dữ liệu trông như có trong mã nguồn có thể không còn trong chuỗi thực tế, và cách bảo toàn dữ liệu khi khoảng trắng là một phần của yêu cầu. Chỉ sử dụng cú pháp/API vẫn còn áp dụng trên Java hiện đại (Java 17+); không cần tính năng preview hay API đã lỗi thời.
+> **Scope:** This lesson belongs to the **Whitespace** topic of Java 15. It focuses on how Java handles trailing whitespace when creating a `String` with a **text block** (`"""`), why data that appears present in source code may disappear from the actual string, and how to preserve data when whitespace is part of the requirements. Only syntax and APIs still applicable in modern Java (Java 17+) are used; no preview features or deprecated APIs are needed.
 
-## 1. Khoảng trắng cuối dòng là gì và vì sao nó có thể là dữ liệu?
+## 1. What Is Trailing Whitespace and Why Can It Be Data?
 
-**Trailing whitespace** là ký tự khoảng trắng xuất hiện **sau ký tự nội dung cuối cùng nhưng trước dấu xuống dòng**. Ví dụ: dấu cách U+0020 hoặc tab U+0009 nằm sau chữ `A` trong một dòng văn bản.
+**Trailing whitespace** consists of whitespace characters appearing **after the last content character but before the line terminator**. For example: a space U+0020 or tab U+0009 sitting after the letter `A` on a line of text.
 
-Để nhìn thấy thứ vốn vô hình, các sơ đồ trong bài dùng:
+To make what is normally invisible visible, diagrams in this lesson use:
 
-- `·`: một dấu cách U+0020 (ký hiệu minh họa, không phải ký tự thực của dữ liệu).
-- `⇥`: một tab.
-- `⏎`: kết thúc dòng (thường biểu diễn bằng ký tự LF, `\n`).
+- `·`: one space U+0020 (illustrative symbol, not an actual data character).
+- `⇥`: one tab.
+- `⏎`: line terminator (commonly represented by the LF character, `\n`).
 
 ~~~text
 A···⏎
 B⏎
 ~~~
 
-Chuỗi trên có **ba dấu cách sau A**. Nó khác với:
+The string above has **three spaces after A**. It differs from:
 
 ~~~text
 A⏎
 B⏎
 ~~~
 
-Dù trông gần giống nhau khi hiển thị, hai chuỗi khác nhau về độ dài, nội dung byte và kết quả `String.equals()`. Khi tính chữ ký số, so sánh dữ liệu nguyên văn, tạo nội dung theo độ rộng cố định hoặc Markdown sử dụng hai dấu cách trước xuống dòng để xuống hàng, việc mất trailing spaces có thể đổi ý nghĩa.
+Although they look nearly identical when displayed, the two strings differ in length, byte contents, and the result of `String.equals()`. When computing digital signatures, performing verbatim data comparisons, generating fixed-width records, or writing Markdown where two spaces before a line break signify a line break, losing trailing spaces can alter meaning.
 
-**Lưu ý phạm vi:** Java không tự động xóa khoảng trắng trong mọi `String`. Hiện tượng chính của bài là **quá trình biên dịch text block**; ngoài ra, một số phương thức xử lý chuỗi chỉ xóa khoảng trắng khi **chúng được gọi tường minh**.
+**Scope note:** Java does not automatically delete whitespace in every `String`. The main phenomenon in this lesson is **text block compilation**; in addition, certain string-processing methods strip whitespace only when **explicitly called**.
 
-## 2. Cơ chế chính thức của text block từ Java 15
+## 2. Official Text Block Mechanism Since Java 15
 
-JEP 378 chuẩn hóa text blocks trong **JDK 15**. Text block dùng dấu `"""` để viết chuỗi nhiều dòng mà không phải nối hàng loạt chuỗi con:
+JEP 378 standardized text blocks in **JDK 15**. Text blocks use `"""` delimiters to write multi-line strings without chaining concatenations:
 
 ~~~java
 String message = """
@@ -39,29 +39,29 @@ String message = """
         """;
 ~~~
 
-Giá trị là `"hello\nworld\n"`. Khoảng thụt lề để căn code ở bên trái đã bị loại bỏ; dấu xuống dòng sau `world` được giữ vì dấu đóng `"""` nằm ở dòng kế tiếp.
+The value is `"hello\nworld\n"`. The source indentation used to align code on the left has been stripped; the newline after `world` is preserved because the closing `"""` is on the next line.
 
-Java xử lý **nội dung của text block trong lúc biên dịch** theo thứ tự sau:
+Java processes **the content of a text block at compile time** in the following order:
 
-1. **Chuẩn hóa kết thúc dòng:** CRLF (`\r\n`) và CR (`\r`) trong phần nội dung nguồn được chuẩn hóa thành LF (`\n`).
-2. **Loại bỏ incidental whitespace:** Xóa phần thụt lề chung không cần thiết ở đầu các dòng và **xóa khoảng trắng cuối từng dòng**. Việc này có ý nghĩa để biên tập viên mã nguồn tự dọn khoảng trắng không âm thầm thay đổi nội dung `String`.
-3. **Diễn giải escape:** Sau khi hoàn thành hai bước trên, Java mới chuyển các escape như `\s`, `\t`, `\n`, `\r` hoặc `\040` thành ký tự thực.
+1. **Line terminator normalization:** CRLF (`\r\n`) and CR (`\r`) in the source content are normalized to LF (`\n`).
+2. **Incidental whitespace removal:** Common unnecessary indentation at the start of lines is removed, and **whitespace at the end of each line is removed**. This ensures that code editors automatically cleaning trailing whitespace do not silently change `String` content.
+3. **Escape translation:** Only after those two steps does Java convert escapes such as `\s`, `\t`, `\n`, `\r`, or `\040` into real characters.
 
-**Thứ tự là mấu chốt:** dấu cách bạn gõ trực tiếp ở cuối dòng nguồn text block có thể biến mất tại bước 2; còn `\s` vẫn tồn tại dưới dạng hai ký tự nguồn (backslash và `s`) đến bước 3, khi nó trở thành một dấu cách thật.
+**Order is key:** spaces you type directly at the end of a text block source line can vanish in step 2; whereas `\s` remains as two source characters (backslash and `s`) until step 3, when it becomes an actual space.
 
-| Viết trong text block | Giá trị cuối cùng | Giải thích |
+| Written in text block | Final value | Explanation |
 | --- | --- | --- |
-| `A` rồi xuống dòng | `"A\n"` | LF được giữ |
-| `A` rồi ba dấu cách nguồn, sau đó xuống dòng | `"A\n"` | Ba dấu cách cuối dòng bị loại |
-| `A\s\s\s` rồi xuống dòng | `"A   \n"` | Ba dấu cách được thêm sau bước loại bỏ whitespace |
-| `A\040` rồi xuống dòng | `"A \n"` | Escape bát phân biểu diễn dấu cách |
-| `A\` ngay trước xuống dòng | `"A"` nếu đây là dòng cuối | Escape nối dòng làm mất LF tại vị trí ấy |
+| `A` then newline | `"A\n"` | LF is kept |
+| `A` then three source spaces, then newline | `"A\n"` | Three trailing spaces are stripped |
+| `A\s\s\s` then newline | `"A   \n"` | Three spaces are added after the whitespace-stripping step |
+| `A\040` then newline | `"A \n"` | Octal escape representing a space |
+| `A\` right before newline | `"A"` if this is the last line | Line-continuation escape suppresses the LF at that position |
 
-**Phân biệt hai nhóm khác nhau:** *leading indentation* được xác định theo thụt lề chung/đóng delimiter; còn *trailing whitespace* bị xóa ở cuối **từng dòng**. Dịch vị trí `"""` đóng có thể đổi độ thụt lề được giữ, nhưng không phải cách đáng tin để bảo toàn dấu cách cuối dòng.
+**Distinguish two different categories:** *leading indentation* is determined by the common/closing delimiter indentation, whereas *trailing whitespace* is stripped at the end of **each line**. Moving the closing `"""` can change the preserved indentation, but it is not a reliable way to preserve trailing spaces.
 
-## 3. Ví dụ đầy đủ: ba dấu cách bị mất, rồi được giữ lại bằng `\s`
+## 3. Complete Example: Three Spaces Lost, Then Preserved with `\s`
 
-Tạo tệp **TrailingWhitespaceDemo.java** bằng UTF-8 và dùng Java 17+:
+Create the file **TrailingWhitespaceDemo.java** in UTF-8 and use Java 17+:
 
 ~~~java
 public class TrailingWhitespaceDemo {
@@ -105,16 +105,16 @@ public class TrailingWhitespaceDemo {
 }
 ~~~
 
-**Chi tiết quan trọng của ví dụ:** Ở dòng `A` bên trong text block `block`, mã nguồn cố ý có **ba dấu cách thật ngay sau chữ A**. Chúng vô hình trong nhiều giao diện đọc code; một số trình soạn thảo tự xóa chúng khi lưu. Dù còn trong tệp nguồn trước khi biên dịch, Java vẫn loại bỏ chúng. Trong `safe`, ba dấu `\s` thể hiện rõ ý định phải giữ ba dấu cách.
+**Important detail of the example:** On line `A` inside the `block` text block, the source code intentionally has **three literal spaces right after the letter A**. They are invisible in many code viewers; some editors strip them automatically on save. Even if they remain in the source file before compilation, Java removes them. In `safe`, the three `\s` escapes explicitly express the intent to keep three spaces.
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 TrailingWhitespaceDemo.java
 java TrailingWhitespaceDemo
 ~~~
 
-Kết quả (ký tự `\n` trong kết quả là **hai ký tự hiển thị**, không phải xuống dòng thật):
+Output (the `\n` characters in the output are **two visible characters**, not actual newlines):
 
 ~~~text
 block=A\nB\n
@@ -128,23 +128,23 @@ endsNewline=true
 exactSafe=true
 ~~~
 
-**Giải thích từng kết quả:**
+**Explanation of each output:**
 
-- `block`: không còn ba dấu cách cuối dòng `A`; text block vẫn có LF sau `A` và `B`.
-- `safe`: vẫn có đúng ba dấu cách sau `A` vì dùng `\s\s\s`. Vì vậy `safe.equals(regular)` trả về `true`.
-- `regular`: chuỗi thường `"A   \nB\n"` giữ các dấu cách thật trong literal; Java **không** áp dụng quy tắc strip incidental whitespace của text block cho chuỗi thường.
-- `external.stripIndent()`: xóa trailing spaces của từng dòng; tuy nhiên hai dấu cách **đầu dòng** vẫn còn trong ví dụ này vì chuỗi kết thúc bằng `\n` làm độ thụt lề chung được xét là 0. Không nên mặc định rằng `stripIndent()` luôn xóa hết leading spaces.
-- `external.stripTrailing()`: chỉ loại whitespace **ở cuối toàn bộ chuỗi**, gồm dấu xuống dòng cuối và dấu cách ngay trước nó nếu có; nó **không** xóa ba dấu cách ở dòng `A` nằm giữa chuỗi.
-- `singleLine` và `joined` minh họa escape nối dòng `\`. `Hello \` có một dấu cách nguồn ngay trước dấu `\` nên kết quả ghép là `Hello world\n`; escape nối dòng loại bỏ LF, còn dấu cách trước `\` không nằm cuối dòng theo quy tắc stripping.
-- `endsNewline=true`: text block có delimiter đóng ở dòng mới nên giá trị còn LF cuối.
+- `block`: no longer has the three spaces at the end of line `A`; the text block still has LF after `A` and `B`.
+- `safe`: still has exactly three spaces after `A` because `\s\s\s` was used. Thus `safe.equals(regular)` returns `true`.
+- `regular`: the ordinary string `"A   \nB\n"` retains literal spaces in the literal; Java does **not** apply text block incidental whitespace stripping rules to ordinary strings.
+- `external.stripIndent()`: removes trailing spaces on each line; however, the two **leading** spaces remain in this example because the string ends with `\n`, making the common indentation count as 0. Do not assume `stripIndent()` always removes all leading spaces.
+- `external.stripTrailing()`: removes whitespace **only at the very end of the entire string**, including the final newline and any spaces immediately before it; it does **not** remove the three spaces on line `A` in the middle of the string.
+- `singleLine` and `joined` illustrate the `\` line-continuation escape. `Hello \` has one source space right before `\`, so the joined result is `Hello world\n`; the line-continuation escape removes the LF, while the space before `\` is not at the end of the line under the stripping rules.
+- `endsNewline=true`: the text block has its closing delimiter on a new line, so the value retains the final LF.
 
-Hàm `show` chỉ phục vụ quan sát. Khi phải so sánh dữ liệu tùy ý, `replace(" ", "·")` không phải mã hóa không mất thông tin nếu chuỗi gốc đã chứa `·`; hãy kiểm tra độ dài, code point hoặc bytes khi cần độ chính xác tuyệt đối.
+The `show` method is purely for observation. When comparing arbitrary data, `replace(" ", "·")` is not lossless if the original string already contains `·`; inspect length, code points, or bytes when absolute precision is required.
 
-## 4. Cách giữ chính xác khoảng trắng cuối dòng
+## 4. How to Accurately Preserve Trailing Whitespace
 
-### 4.1. Ưu tiên `\s` để biểu diễn dấu cách có chủ đích
+### 4.1. Prefer `\s` to represent intentional spaces
 
-`\s` là escape hiện hành của ngôn ngữ Java, tạo ra **đúng một** dấu cách U+0020:
+`\s` is the standard Java escape that produces **exactly one** U+0020 space:
 
 ~~~java
 String padded = """
@@ -155,9 +155,9 @@ String padded = """
 boolean correct = padded.equals("code  \nnext\n"); // true
 ~~~
 
-Đây là cách dễ đọc, thể hiện rõ khoảng trắng có ý nghĩa và không phụ thuộc việc IDE tự dọn trailing whitespace.
+This is readable, makes meaningful whitespace explicit, and does not depend on whether an IDE automatically cleans trailing whitespace.
 
-Một dạng khác cũng hợp lệ:
+Another valid form:
 
 ~~~java
 String padded = """
@@ -166,9 +166,9 @@ String padded = """
         """;
 ~~~
 
-Ở dòng `code \s`, một dấu cách thật trước `\s` **không còn ở cuối dòng nguồn** vì ngay sau nó còn escape; vì vậy chuỗi kết quả có hai dấu cách. Dù hợp lệ, nhiều ký tự `\s` liên tiếp thường giúp người đọc kiểm tra số lượng dễ hơn.
+On the line `code \s`, the literal space before `\s` is **no longer at the end of the source line** because the escape follows it; hence the resulting string has two spaces. Although valid, consecutive `\s` escapes usually make it easier for readers to verify the exact count.
 
-### 4.2. Escape bát phân `\040` khi cần
+### 4.2. Octal escape `\040` when needed
 
 ~~~java
 String value = """
@@ -178,33 +178,33 @@ String value = """
 System.out.println(value.equals("A   \n")); // true
 ~~~
 
-`\040` là mã escape bát phân của U+0020. Nó vẫn được Java hỗ trợ; có thể gặp trong mã nguồn cũ hoặc khi cần xác định ký tự theo giá trị, nhưng `\s` thường dễ hiểu hơn khi mục đích chỉ là dấu cách.
+`\040` is the octal escape code for U+0020. It remains supported by Java; you may encounter it in older code or when specifying characters by value, though `\s` is usually clearer when the intent is simply a space.
 
-**Không dùng `\u0020` để né stripping trong text block.** Unicode escape được xử lý sớm hơn giai đoạn nhận diện string literal, nên cuối cùng nó có thể trở thành một dấu cách nguồn bị loại ở bước strip. `\s` và `\040` được diễn giải muộn hơn.
+**Do not use `\u0020` to bypass stripping in a text block.** Unicode escapes are processed earlier than string literal recognition, so it can ultimately turn into a source space that gets removed during the stripping step. `\s` and `\040` are translated later.
 
-### 4.3. Chuỗi thường hoặc dữ liệu ngoài mã nguồn khi cần đúng từng byte
+### 4.3. Ordinary strings or external data when byte-exactness is needed
 
-Nếu cần một payload tuyệt đối chính xác về dấu cách, dấu tab, LF/CRLF hoặc ký tự điều khiển, biểu diễn tường minh thường an toàn hơn:
+If you need a payload that is strictly exact regarding spaces, tabs, LF/CRLF, or control characters, an explicit representation is generally safer:
 
 ~~~java
 String payload = "A   \r\nB\t\r\n";
 ~~~
 
-Ở đây `\r\n` biểu diễn CRLF chủ đích, `\t` biểu diễn tab; không có bước chuẩn hóa ngầm của text block áp dụng cho phần nội dung này.
+Here `\r\n` denotes intentional CRLF, and `\t` denotes a tab; no implicit text block normalization step applies to this content.
 
-Đối với mẫu văn bản dài phải được giữ nguyên byte (test fixture, tệp ký số, bản tin giao thức, định dạng có dấu cách cột cố định), cân nhắc đặt nội dung trong **tệp tài nguyên** và đọc bytes qua `Files.readAllBytes(path)` thay vì nhúng vào text block. Khi chuyển bytes sang `String` hoặc ngược lại, chỉ định encoding phù hợp, thường là UTF-8.
+For long text samples that must be preserved byte-for-byte (test fixtures, digitally signed files, protocol messages, fixed-column-width space formats), consider placing the content in a **resource file** and reading bytes via `Files.readAllBytes(path)` instead of embedding it in a text block. When converting bytes to `String` or vice versa, specify the appropriate encoding, usually UTF-8.
 
-**Bảo toàn cuối dòng khác với bảo toàn byte:** text block luôn là `String` (chuỗi ký tự Java) và CRLF/CR nguồn được chuẩn hóa thành LF. Ngay cả khi đã bảo toàn mọi dấu cách bằng `\s`, text block vẫn không phải bản sao byte-for-byte của tệp nguồn CRLF.
+**Preserving line endings differs from preserving bytes:** a text block is always a `String` (a sequence of Java characters), and source CRLF/CR are normalized to LF. Even if all spaces are preserved with `\s`, a text block is still not a byte-for-byte copy of a CRLF source file.
 
-## 5. Dấu cách cuối dòng khác với ký tự xuống dòng cuối cùng
+## 5. Trailing Spaces vs. Final Newline Character
 
-Hai thứ này dễ bị nhầm:
+These two are easily confused:
 
-- `A···⏎`: ba **dấu cách** đứng ngay trước ký tự xuống dòng.
-- `A⏎`: có newline nhưng không có dấu cách cuối dòng.
-- `A`: không có newline cuối.
+- `A···⏎`: three **spaces** immediately before the newline character.
+- `A⏎`: has a newline but no trailing spaces on the line.
+- `A`: has no final newline.
 
-Text block có thể quyết định có giữ **newline cuối cùng** bằng vị trí dấu đóng `"""` hoặc escape nối dòng:
+A text block can control whether to keep the **final newline** via the position of the closing `"""` or the line-continuation escape:
 
 ~~~java
 String withFinalNewline = """
@@ -219,30 +219,30 @@ System.out.println(withFinalNewline.equals("done\n"));  // true
 System.out.println(withoutFinalNewline.equals("done"));  // true
 ~~~
 
-Cách đặt dấu đóng trên cùng dòng nội dung cũng có thể bỏ newline cuối:
+Placing the closing delimiter on the same line as the content can also omit the final newline:
 
 ~~~java
 String withoutFinalNewline = """
         done""";
 ~~~
 
-Tuy nhiên nên chọn cách dễ đọc, phù hợp style của dự án. `\` ngay trước line terminator làm **nối hai dòng**; đây là công cụ điều khiển newline, **không** phải escape thay thế cho `\s` dùng để giữ dấu cách.
+However, choose the style that is readable and matches the project's conventions. `\` immediately before a line terminator **joins two lines**; it is a newline-control tool, **not** an alternative escape for `\s` to preserve spaces.
 
-Trong một bản tin mạng hoặc một test có so sánh chính xác chuỗi, `"done"` và `"done\n"` khác nhau. Đừng tự thêm hoặc bỏ newline cuối mà chưa xác định yêu cầu dữ liệu.
+In a network message or a test performing exact string comparison, `"done"` and `"done\n"` differ. Do not add or remove a final newline without checking the data requirements.
 
-## 6. `stripIndent()` và `stripTrailing()`: mất dữ liệu khi gọi ở runtime
+## 6. `stripIndent()` and `stripTrailing()`: Data Loss When Called at Runtime
 
-Java hiện đại có những phương thức hữu ích nhưng phải hiểu tác dụng:
+Modern Java provides useful methods whose effects must be understood:
 
-| Phương thức | Tác động chính | Nguy cơ với dữ liệu cần bảo toàn |
+| Method | Primary effect | Risk to data that must be preserved |
 | --- | --- | --- |
-| `String.stripIndent()` (Java 15+) | Chuẩn hóa line terminators, bỏ incidental indentation và trailing whitespace trên **mỗi dòng** | Có thể xóa dấu cách có nghĩa ở dòng nằm giữa chuỗi; không sử dụng trên dữ liệu nguyên văn |
-| `String.stripTrailing()` (Java 11+) | Bỏ whitespace ở **cuối toàn bộ chuỗi** | Có thể làm mất newline cuối hoặc dấu cách cuối payload |
-| `String.stripLeading()` (Java 11+) | Bỏ whitespace ở **đầu toàn bộ chuỗi** | Có thể làm mất phần thụt lề bắt đầu tài liệu |
-| `String.strip()` (Java 11+) | Bỏ whitespace ở cả hai đầu toàn bộ chuỗi | Có thể làm mất khoảng trắng hoặc newline ở biên |
-| `String.lines()` (Java 11+) | Trả stream các dòng **không kèm ký tự kết thúc dòng** | Khi ghép lại phải chủ động quyết định newline; không phù hợp để bảo toàn nguyên trạng line endings |
+| `String.stripIndent()` (Java 15+) | Normalizes line terminators, strips incidental indentation and trailing whitespace on **each line** | Can remove meaningful spaces on lines in the middle of the string; do not use on verbatim data |
+| `String.stripTrailing()` (Java 11+) | Strips whitespace at the **end of the entire string** | Can lose the final newline or spaces at the end of a payload |
+| `String.stripLeading()` (Java 11+) | Strips whitespace at the **start of the entire string** | Can lose leading indentation at the beginning of a document |
+| `String.strip()` (Java 11+) | Strips whitespace at both ends of the entire string | Can lose boundary whitespace or newlines |
+| `String.lines()` (Java 11+) | Returns a stream of lines **without line terminators** | When rejoining, you must explicitly choose newlines; unsuitable for preserving original line endings verbatim |
 
-Ví dụ:
+Example:
 
 ~~~java
 String original = "A   \nB\n";
@@ -250,23 +250,23 @@ System.out.println(original.stripIndent().equals("A\nB\n"));  // true
 System.out.println(original.stripTrailing().equals("A   \nB")); // true
 ~~~
 
-Điểm dễ quên: sau khi dùng `\s` để giữ trailing spaces trong text block, nếu **tiếp tục gọi `stripIndent()` trên `String` đã tạo**, các dấu cách đó có thể lại bị xóa. Bảo toàn ở **thời điểm biên dịch** không đồng nghĩa bảo toàn qua mọi phép biến đổi **lúc chạy**.
+An easy-to-forget detail: after using `\s` to keep trailing spaces in a text block, if you **subsequently call `stripIndent()` on the resulting `String`**, those spaces can be stripped again. Compile-time preservation does not mean preservation across arbitrary **runtime** transformations.
 
-Với `stripIndent()`, số ký tự thụt lề bị bỏ phụ thuộc quy tắc tìm mức indent nhỏ nhất; dòng cuối trống cũng ảnh hưởng. Đặc biệt khi một chuỗi truyền vào kết thúc bằng line terminator, nó có dòng cuối trống với indent 0, nên thụt lề đầu các dòng không nhất thiết bị loại như bạn nghĩ. Đừng dùng phương thức này như một hàm “xóa mọi khoảng trắng” hoặc áp dụng bừa lên đầu vào cần giữ chính xác.
+With `stripIndent()`, the number of indentation characters removed depends on the rule for finding the minimum indent; an empty final line also affects it. Specifically, when an input string ends with a line terminator, it has a trailing empty line with indent 0, so leading indentation on lines is not necessarily removed as you might assume. Do not use this method as a "strip all whitespace" function or apply it indiscriminately to inputs that must be kept exact.
 
-## 7. Dấu tab, CRLF, Markdown và dữ liệu có độ rộng cố định
+## 7. Tabs, CRLF, Markdown, and Fixed-Width Data
 
-### Tab và space không tương đương
+### Tabs and spaces are not equivalent
 
-Ký tự tab `\t` chỉ là **một ký tự**, dù trình soạn thảo có thể vẽ nó rộng bằng nhiều cột. Trong phép tính incidental indentation của text blocks, Java không thay tab bằng tám dấu cách; trộn tab và space trong thụt lề có thể khiến nội dung căn cột ngoài dự kiến. Nếu định dạng yêu cầu độ rộng cột ổn định, hãy quy định cụ thể dấu cách và test giá trị đã tạo.
+A tab character `\t` is just **one character**, even though an editor may draw it spanning multiple columns. In the text block incidental indentation calculation, Java does not expand a tab into eight spaces; mixing tabs and spaces in indentation can cause content to misalign unexpectedly. If a format requires fixed column widths, explicitly specify spaces and test the resulting value.
 
-### CRLF bị chuẩn hóa trong phần nội dung text block
+### CRLF is normalized in text block content
 
-Một tệp `.java` lưu bằng CRLF có thể chứa text block mà tại runtime các dấu kết thúc dòng của text block là LF. Đây là hành vi có chủ đích của ngôn ngữ, không phải lỗi encoder. Nếu tích hợp yêu cầu CRLF, hãy tạo `\r\n` có chủ đích ở bước định dạng đầu ra và kiểm tra kết quả. Không suy ra định dạng byte trên disk từ giao diện text block trong editor.
+A `.java` file saved with CRLF can contain a text block whose line terminators at runtime are LF. This is intentional language behavior, not an encoder bug. If an integration requires CRLF, deliberately generate `\r\n` during output formatting and verify the result. Do not infer byte format on disk from how a text block looks in an editor.
 
-### Markdown, mẫu thư và nội dung ký số
+### Markdown, email templates, and digitally signed content
 
-Ví dụ trong nhiều biến thể Markdown, hai dấu cách cuối dòng thể hiện **hard line break**. Một text block ghi hai dấu cách nguồn ở cuối dòng sẽ mất chúng nếu không dùng escape:
+For example, in many Markdown variants, two trailing spaces at the end of a line indicate a **hard line break**. A text block with two literal source spaces at the end of a line will lose them unless an escape is used:
 
 ~~~java
 String markdown = """
@@ -275,23 +275,23 @@ String markdown = """
         """;
 ~~~
 
-Giá trị `markdown` chứa `"First line  \nSecond line\n"` như mong muốn. Khi dùng template để ký hoặc so sánh checksum, chỉ một dấu cách khác đi cũng làm dữ liệu không còn khớp. Nếu định dạng cho phép, nên xây dựng dữ liệu từ object bằng serializer có quy tắc rõ ràng, hoặc giữ fixture dưới dạng tài nguyên, thay vì phụ thuộc vào khoảng trắng không nhìn thấy trong nguồn.
+The value `markdown` contains `"First line  \nSecond line\n"` as intended. When using templates for signing or checksum comparison, even a single differing space breaks matching. Where the format allows, build data from objects using a serializer with explicit rules, or store fixtures as resources, rather than relying on invisible whitespace in source code.
 
-## 8. Phát hiện khoảng trắng bị loại bằng compiler và kiểm thử
+## 8. Detecting Stripped Whitespace with the Compiler and Tests
 
-### Cảnh báo ngay khi biên dịch
+### Compile-time warnings
 
-Trình biên dịch `javac` hỗ trợ cảnh báo cho text blocks:
+The `javac` compiler supports warnings for text blocks:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -Xlint:text-blocks TrailingWhitespaceDemo.java
 ~~~
 
-Ví dụ ở mục 3 với ba dấu cách thật sau `A` sẽ sinh cảnh báo thuộc nhóm `[text-blocks]`, nội dung tương tự **`trailing white space will be removed`**. Đây là dấu hiệu mạnh cho thấy các khoảng trắng có trong file nguồn sẽ bị bỏ đi, nhưng không thể thay thế test nội dung đích.
+The example in section 3 with three literal spaces after `A` triggers a warning in the `[text-blocks]` category with a message similar to **`trailing white space will be removed`**. This is a strong signal that whitespace present in the source file will be discarded, though it cannot replace tests on the target content.
 
-### Test nội dung thực, không chỉ nhìn code
+### Test actual content, not just source appearance
 
-Đối với khoảng trắng có ý nghĩa, hãy kiểm thử `String.equals()` với giá trị kỳ vọng tường minh; nếu cần byte chính xác, dùng phép so sánh `byte[]` theo encoding đã xác định:
+For significant whitespace, test using `String.equals()` with an explicit expected value; if exact bytes are required, compare `byte[]` using a defined encoding:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -314,54 +314,54 @@ if (!Arrays.equals(expectedBytes, actualBytes)) {
 }
 ~~~
 
-Đây là **đoạn code minh họa đặt trong phương thức**, với các `import` cần thiết; không phải chương trình độc lập chứa `main`. Trong dự án có JUnit, thay các phép `if` bằng assertion tương ứng. Đừng dựa vào `System.out.println` thông thường vì nó không làm hiện rõ những dấu cách ở cuối dòng. Có thể dùng hàm `show` như ví dụ ở mục 3 hoặc in giá trị từng byte bằng API phù hợp.
+This is an **illustrative snippet placed inside a method**, with the necessary `import` statements; it is not a standalone program with `main`. In a project using JUnit, replace the `if` checks with the corresponding assertions. Do not rely on plain `System.out.println` because it does not reveal trailing spaces at the end of lines. You can use a `show` helper as in section 3 or print byte-by-byte values using an appropriate API.
 
-**Một bẫy khác:** escape Java `\s` là **một dấu cách literal**, không phải mẫu regex “mọi whitespace”. Nếu viết regex Java để nhận diện khoảng trắng, cần truyền dấu backslash đến regex engine:
+**Another trap:** the Java escape `\s` is **a literal space**, not the regex pattern for "any whitespace." If writing a Java regex to match whitespace, you must pass the backslash to the regex engine:
 
 ~~~java
-String oneSpace = "\s";       // chuỗi chứa một U+0020
-String regexWhitespace = "\\s+"; // regex \s+ tới Pattern
+String oneSpace = "\s";       // string containing one U+0020
+String regexWhitespace = "\\s+"; // regex \s+ passed to Pattern
 ~~~
 
-Không nhầm hai cấp escape này khi kiểm tra hoặc làm sạch dữ liệu.
+Do not confuse these two levels of escaping when validating or cleaning data.
 
-## 9. Quy trình chọn giải pháp trong dự án
+## 9. Workflow for Choosing a Solution in Projects
 
-1. **Xác định hợp đồng dữ liệu:** khoảng trắng cuối dòng và newline cuối có được phép mất hay phải giữ nguyên? Với JSON/SQL để đọc trong code, whitespace cuối dòng thường không mang nghĩa; với fixed-width, chữ ký, Markdown hoặc fixture nguyên văn thì có thể mang nghĩa.
-2. **Chọn kiểu biểu diễn:** text block cho nội dung nhiều dòng dễ đọc; dùng `\s` tại chỗ cần trailing spaces; chuỗi thường/serializer/tệp tài nguyên khi cần kiểm soát byte chính xác.
-3. **Tránh biến đổi phá dữ liệu:** không gọi `stripIndent()`, `stripTrailing()` hoặc `strip()` nếu chưa chứng minh việc mất whitespace là hợp lệ. Không dựa vào editor giữ trailing spaces trong file nguồn.
-4. **Kiểm chứng kết quả:** so sánh chuỗi hoặc bytes bằng test có kỳ vọng tường minh; dùng `-Xlint:text-blocks` để phát hiện dấu cách nguồn sẽ bị loại, đo cả CRLF/LF và newline cuối khi có yêu cầu.
-5. **Ghi quy ước vào code review:** nếu hai dấu cách cuối dòng là thiết yếu, nên dùng `\s\s` và comment ngắn về mục đích, để người sửa sau không vô tình làm mất dữ liệu.
+1. **Define the data contract:** is losing trailing whitespace and the final newline allowed, or must they be preserved? For JSON/SQL read in code, trailing whitespace is usually insignificant; for fixed-width records, signatures, Markdown, or verbatim fixtures, it can be significant.
+2. **Choose the representation:** text blocks for readable multi-line content; `\s` wherever trailing spaces are needed; ordinary strings, serializers, or resource files when exact byte control is required.
+3. **Avoid destructive transformations:** do not call `stripIndent()`, `stripTrailing()`, or `strip()` unless you have verified that losing whitespace is valid. Do not rely on editors keeping trailing spaces in source files.
+4. **Verify results:** compare strings or bytes in tests with explicit expectations; use `-Xlint:text-blocks` to catch source spaces that will be stripped, and verify CRLF/LF and final newlines when required.
+5. **Document conventions in code review:** if two trailing spaces are essential, use `\s\s` with a brief comment explaining why so future edits do not accidentally strip the data.
 
-## 10. Những lỗi thường gặp cần tránh
+## 10. Common Pitfalls to Avoid
 
-- **“Text block giữ nguyên mọi ký tự như hình trong editor.”** Sai: Java chuẩn hóa line endings và loại incidental whitespace.
-- **“Không thấy dấu cách nên không thể có lỗi.”** Sai: dấu cách không hiển thị có thể ảnh hưởng equality, chữ ký, độ dài hoặc cách dựng tài liệu.
-- **“Thêm ba dấu cách ở cuối dòng text block là đủ.”** Sai: những dấu đó bị loại ở bước xử lý text block; dùng `\s\s\s`.
-- **“`\u0020` tương đương `\s` để giữ trailing spaces.”** Sai về thứ tự dịch escape của mã nguồn Java.
-- **“`stripIndent()` chỉ chỉnh thụt lề.”** Sai: phương thức này còn loại bỏ trailing whitespace của từng dòng.
-- **“`stripTrailing()` xóa trailing spaces trên mọi dòng.”** Sai: nó chỉ xóa từ cuối **toàn bộ chuỗi**.
-- **“`\` cuối dòng và `\s` là cùng một loại escape.”** Sai: một cái nối dòng, một cái tạo dấu cách.
-- **“Text block từ nguồn CRLF sẽ cho `\r\n` tại runtime.”** Sai: nội dung nguồn bị chuẩn hóa về LF; phải tạo CRLF có chủ đích nếu giao thức yêu cầu.
-- **“`\s` trong Java string literal luôn biểu diễn lớp ký tự whitespace của regex.”** Sai: nó là U+0020; muốn regex `\s+` dùng `"\\s+"`.
+- **"Text blocks keep every character exactly as shown in the editor."** False: Java normalizes line endings and removes incidental whitespace.
+- **"No spaces are visible, so there can't be a bug."** False: invisible spaces can affect equality, signatures, lengths, or document rendering.
+- **"Adding three spaces at the end of a text block line is enough."** False: those spaces are stripped during text block processing; use `\s\s\s`.
+- **"`\u0020` is equivalent to `\s` for keeping trailing spaces."** False due to the translation order of escapes in Java source code.
+- **"`stripIndent()` only adjusts indentation."** False: this method also removes trailing whitespace on every line.
+- **"`stripTrailing()` removes trailing spaces on every line."** False: it removes whitespace only from the end of **the entire string**.
+- **"Trailing `\` and `\s` are the same kind of escape."** False: one is line continuation, the other produces a space.
+- **"A text block in CRLF source produces `\r\n` at runtime."** False: source content is normalized to LF; generate CRLF deliberately if a protocol requires it.
+- **"`\s` in a Java string literal always means the regex whitespace character class."** False: it is U+0020; for regex `\s+`, write `"\\s+"`.
 
-## 11. Bài luyện tập có tiêu chí kiểm tra
+## 11. Practice Exercises with Verification Criteria
 
-**Bài 1 — Dữ liệu bị mất:** Viết text block hai dòng có ba dấu cách cuối dòng đầu tiên. Tạo một chuỗi thường `"A   \nB\n"` để so sánh với text block. Dự đoán `equals`, chạy chương trình và lý giải vì sao giá trị khác nhau. **Đạt** khi chỉ đúng giai đoạn loại bỏ trailing spaces trong text block.
+**Exercise 1 — Lost data:** Write a two-line text block with three trailing spaces at the end of the first line. Create an ordinary string `"A   \nB\n"` to compare against the text block. Predict `equals`, run the program, and explain why the values differ. **Pass** when you accurately pinpoint the trailing-whitespace stripping phase in text blocks.
 
-**Bài 2 — Bảo toàn:** Sửa text block của bài 1 bằng `\s\s\s` và so sánh lại bằng `equals`. **Đạt** khi hai chuỗi bằng nhau và không cần tính năng preview.
+**Exercise 2 — Preservation:** Update Exercise 1's text block using `\s\s\s` and compare again with `equals`. **Pass** when both strings are equal without using any preview features.
 
-**Bài 3 — Newline cuối:** Tạo một text block có LF cuối và một text block không có LF cuối (dùng `\`), rồi kiểm tra bằng `endsWith("\n")`. **Đạt** khi giải thích được sự khác biệt giữa “dấu cách cuối dòng” và “newline cuối chuỗi”.
+**Exercise 3 — Final newline:** Create one text block with a final LF and one without a final LF (using `\`), then check with `endsWith("\n")`. **Pass** when you can explain the difference between "trailing spaces on a line" and "final newline of a string."
 
-**Bài 4 — Mất dữ liệu ở runtime:** Gọi `stripIndent()` lên chuỗi đã giữ khoảng trắng bằng `\s`. **Đạt** khi phát hiện trailing spaces có thể mất lần nữa; đề xuất giữ nguyên chuỗi hoặc chuẩn hóa một cách có chủ đích tùy hợp đồng dữ liệu.
+**Exercise 4 — Runtime data loss:** Call `stripIndent()` on a string whose whitespace was preserved using `\s`. **Pass** when you observe that trailing spaces can be lost again, and propose keeping the original string or normalizing intentionally depending on the data contract.
 
-**Bài 5 — Dữ liệu đúng từng byte:** Xây dựng payload `"A   \r\nB\r\n"` và đối chiếu byte UTF-8 với một dữ liệu kỳ vọng cùng encoding. **Đạt** khi chỉ ra vì sao nhúng thẳng nội dung CRLF bằng text block không đủ để đảm bảo giữ nguyên line endings.
+**Exercise 5 — Byte-exact data:** Construct the payload `"A   \r\nB\r\n"` and compare its UTF-8 bytes against an expected value in the same encoding. **Pass** when you explain why embedding CRLF content directly in a text block is insufficient to guarantee preserved line endings.
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
-- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): tính năng text blocks được chuẩn hóa ở Java 15, ba giai đoạn xử lý nội dung và escape.
-- [Oracle Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): ví dụ chính thống về trailing whitespace, `\s`, `\040`, `-Xlint:text-blocks`, dấu xuống dòng cuối.
-- [Oracle Java Language Updates — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): cú pháp và quy tắc xử lý indentation/trailing whitespace hiện hành.
-- [Java SE 25 API — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): đặc tả `stripIndent()`, `stripTrailing()`, `stripLeading()`, `strip()` và `lines()`.
+- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks standardized in Java 15, three content-processing phases, and escapes.
+- [Oracle Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): authoritative examples of trailing whitespace, `\s`, `\040`, `-Xlint:text-blocks`, and trailing newlines.
+- [Oracle Java Language Updates — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): current syntax and indentation/trailing whitespace processing rules.
+- [Java SE 25 API — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): specification of `stripIndent()`, `stripTrailing()`, `stripLeading()`, `strip()`, and `lines()`.
 
-**Ghi nhớ:** Khoảng trắng chỉ “thừa” khi **hợp đồng dữ liệu** cho phép bỏ đi. Trong text block Java 15 trở đi, Java chủ động loại dấu cách cuối dòng nguồn để mã dễ bảo trì; khi dấu cách mang nghĩa, hãy biểu diễn nó tường minh bằng `\s`, chọn phương thức xử lý chuỗi đúng mục đích và kiểm thử giá trị thực tế.
+**Remember:** Whitespace is only "redundant" when the **data contract** permits discarding it. From Java 15 onward, Java intentionally strips source trailing spaces in text blocks to keep code maintainable; whenever spaces carry meaning, express them explicitly with `\s`, choose string-processing methods suited to the goal, and test actual values.

@@ -1,59 +1,59 @@
-# Tuần tự hóa tín hiệu cho từng Subscriber trong Java Flow
+# Per-Subscriber Signal Serialization in Java Flow
 
-## 1. Tuần tự hóa tín hiệu là gì?
+## 1. What Is Signal Serialization?
 
-Java Flow là API reactive streams được đưa vào JDK từ Java 9. Publisher phát dữ liệu, Subscriber nhận dữ liệu và Subscription điều phối nhu cầu nhận. Một Publisher có thể phát tín hiệu từ nhiều luồng hoặc sử dụng executor để gọi Subscriber bất đồng bộ.
+Java Flow is the reactive streams API introduced into the JDK in Java 9. Publisher emits data, Subscriber receives data, and Subscription coordinates reception demand. A Publisher can emit signals from multiple threads or use an executor to invoke Subscriber asynchronously.
 
-Dù callback có thể được thực thi trên nhiều thread, Publisher phải bảo đảm các lời gọi tín hiệu dành cho cùng một đăng ký Subscriber được tuần tự hóa. Các phương thức onSubscribe, onNext, onError và onComplete không được chồng lấn nhau; tín hiệu trước phải có quan hệ happens-before với tín hiệu sau.
+Even though callbacks may execute on multiple threads, the Publisher must ensure that signal invocations for the same Subscriber registration are serialized. The methods `onSubscribe`, `onNext`, `onError`, and `onComplete` must not overlap; a preceding signal must have a happens-before relationship with the subsequent signal.
 
-Điều này có nghĩa:
+This means:
 
-- onNext của cùng Subscriber không chạy đồng thời ở hai thread.
-- onError hoặc onComplete chỉ đến sau những onNext đã được phát trước đó.
-- Không có onNext mới sau tín hiệu kết thúc onError hoặc onComplete.
-- onSubscribe phải được gọi trước các tín hiệu còn lại của đăng ký đó.
-- Publisher có thể dùng các thread khác nhau cho các callback kế tiếp, miễn là chúng được gọi tuần tự.
+- `onNext` for the same Subscriber does not run concurrently on two threads.
+- `onError` or `onComplete` arrives only after previously emitted `onNext` calls.
+- No new `onNext` occurs after a terminal signal `onError` or `onComplete`.
+- `onSubscribe` must be called before the remaining signals of that registration.
+- Publisher can use different threads for consecutive callbacks, provided they are invoked sequentially.
 
-Tuần tự hóa là bảo đảm về thứ tự và việc không gọi chồng lấn. Nó không yêu cầu mọi callback phải chạy trên cùng một thread.
+Serialization is a guarantee about ordering and non-overlapping invocation. It does not require all callbacks to run on the same thread.
 
-## 2. Phạm vi bảo đảm: từng Subscriber, không phải toàn bộ Publisher
+## 2. Guarantee Scope: Per Subscriber, Not Whole Publisher
 
-Một Publisher có thể phục vụ nhiều Subscriber. Mỗi Subscriber có Subscription và nhu cầu nhận dữ liệu riêng. Publisher có thể xử lý hai Subscriber đồng thời để tận dụng nhiều thread.
+A Publisher can serve multiple Subscribers. Each Subscriber has its own Subscription and reception demand. A Publisher can process two Subscribers concurrently to utilize multiple threads.
 
-Ví dụ, trong cùng một thời điểm:
+For example, at the same point in time:
 
-- Subscriber A đang xử lý onNext trên thread thứ nhất.
-- Subscriber B đang xử lý onNext trên thread thứ hai.
-- Subscriber A không được nhận thêm một callback khác trước khi callback hiện tại của A kết thúc.
+- Subscriber A is processing `onNext` on the first thread.
+- Subscriber B is processing `onNext` on the second thread.
+- Subscriber A must not receive another callback before A's current callback finishes.
 
-Vì vậy, tuần tự hóa áp dụng riêng cho luồng tín hiệu của từng đăng ký Subscriber. Nó không tạo ra một hàng đợi callback toàn cục cho tất cả Subscriber.
+Therefore, serialization applies separately to the signal stream of each Subscriber registration. It does not create a global callback queue across all Subscribers.
 
-Nếu cùng một đối tượng Subscriber được đăng ký độc lập với nhiều Publisher, mỗi Publisher quản lý luồng tín hiệu của đăng ký riêng. Không nên giả định rằng các đăng ký độc lập đó có một thứ tự toàn cục chung. Nếu chúng cùng sửa một trạng thái dùng chung, Subscriber phải tự đồng bộ trạng thái đó.
+If the same Subscriber object is registered independently with multiple Publishers, each Publisher manages its own registration's signal stream. Do not assume those independent registrations share a global ordering. If they mutate shared state together, the Subscriber must synchronize that state itself.
 
-Cũng cần phân biệt tuần tự hóa callback với thứ tự dữ liệu đầu vào. Khi nhiều producer gọi submit đồng thời, thứ tự giữa các lần gửi cạnh tranh có thể không xác định. Publisher phải tuần tự hóa các tín hiệu đã chọn để gửi cho từng Subscriber, nhưng ứng dụng cần một điểm sắp thứ tự riêng nếu nghiệp vụ yêu cầu thứ tự toàn cục xác định.
+Also distinguish callback serialization from input data ordering. When multiple producers call `submit` concurrently, ordering among competing submissions may be indeterminate. Publisher must serialize the signals chosen for each Subscriber, but the application needs a dedicated ordering point if business logic requires a deterministic global order.
 
-## 3. Vòng đời tín hiệu của một đăng ký
+## 3. Signal Lifecycle of a Registration
 
-Một đăng ký Flow thông thường có trình tự:
+A typical Flow registration follows this sequence:
 
-1. Publisher gọi onSubscribe(subscription).
-2. Subscriber gọi request(n) để yêu cầu số phần tử muốn nhận.
-3. Publisher gọi onNext(item) theo nhu cầu đã được cấp.
-4. Publisher kết thúc bằng đúng một tín hiệu terminal: onComplete() hoặc onError(error).
+1. Publisher calls `onSubscribe(subscription)`.
+2. Subscriber calls `request(n)` to request the number of items it wants to receive.
+3. Publisher calls `onNext(item)` per granted demand.
+4. Publisher terminates with exactly one terminal signal: `onComplete()` or `onError(error)`.
 
-onSubscribe phải đến trước onNext, onError hoặc onComplete. Subscriber có thể gọi request ngay bên trong onSubscribe; Publisher phải xử lý yêu cầu đó mà vẫn giữ thứ tự tín hiệu.
+`onSubscribe` must precede `onNext`, `onError`, or `onComplete`. Subscriber can call `request` directly inside `onSubscribe`; Publisher must handle that request while preserving signal ordering.
 
-onComplete và onError là tín hiệu kết thúc. Sau khi một tín hiệu terminal được gửi, Publisher không được tiếp tục phát onNext cho đăng ký đó. Một đăng ký không được kết thúc bằng cả onComplete lẫn onError.
+`onComplete` and `onError` are terminal signals. Once a terminal signal is sent, Publisher must not continue emitting `onNext` for that registration. A registration must not terminate with both `onComplete` and `onError`.
 
-Các callback phải được tuần tự hóa ngay cả khi Publisher nhận yêu cầu từ nhiều thread. Ví dụ, một thread gọi request trong khi thread khác phát dữ liệu; Publisher phải phối hợp để không gọi onNext chồng lên onSubscribe hoặc một onNext đang chạy.
+Callbacks must be serialized even when Publisher receives requests from multiple threads. For instance, one thread calls `request` while another thread emits data; Publisher must coordinate so it does not call `onNext` overlapping with `onSubscribe` or a running `onNext`.
 
-## 4. Tuần tự hóa và backpressure
+## 4. Serialization and Backpressure
 
-Flow không chỉ quy định thứ tự callback mà còn quy định số lượng phần tử Subscriber đã yêu cầu.
+Flow specifies not only callback order, but also the number of items the Subscriber has requested.
 
-Subscription.request(n) biểu thị nhu cầu nhận thêm n phần tử. Publisher không được gửi nhiều onNext hơn nhu cầu còn lại. Subscriber có thể yêu cầu thêm trong onNext khi đã xử lý xong hoặc có khả năng tiếp nhận thêm dữ liệu.
+`Subscription.request(n)` expresses demand to receive n additional items. Publisher must not send more `onNext` calls than remaining demand. Subscriber can request more inside `onNext` once it finishes processing or is able to accept more data.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -69,20 +69,20 @@ public void onNext(Item item) {
 }
 ~~~
 
-Đây là cách yêu cầu ban đầu 10 phần tử rồi bổ sung một đơn vị sau mỗi lần xử lý. Trong ứng dụng thực tế, nên gom yêu cầu theo lô để giảm số lần gọi request.
+This requests 10 items initially and replenishes one unit after each processing step. In real applications, batch requests to reduce the number of `request` calls.
 
-request(n) phải nhận n dương. Nếu Subscriber gọi request với giá trị không hợp lệ, Publisher phải xử lý theo hợp đồng Flow, thông thường kết thúc đăng ký bằng IllegalArgumentException qua onError.
+`request(n)` must receive a positive n. If Subscriber calls `request` with an invalid value, Publisher must handle it per the Flow contract, typically terminating the registration with `IllegalArgumentException` via `onError`.
 
-Tuần tự hóa và backpressure giải quyết hai vấn đề khác nhau:
+Serialization and backpressure solve two different problems:
 
-- Tuần tự hóa bảo đảm các callback không chồng lấn và giữ thứ tự.
-- Backpressure giới hạn lượng dữ liệu Publisher được phép phát theo nhu cầu Subscriber.
+- Serialization ensures callbacks do not overlap and preserve ordering.
+- Backpressure limits the amount of data Publisher is permitted to emit per Subscriber demand.
 
-Một Publisher có thể tuần tự hóa hoàn hảo nhưng vẫn tiêu thụ quá nhiều bộ nhớ nếu xếp hàng vô hạn các phần tử trong khi Subscriber xử lý chậm. Cần giới hạn hàng đợi và xác định chính sách khi vượt dung lượng.
+A Publisher can serialize perfectly yet still consume too much memory if it queues items unboundedly while a Subscriber processes slowly. Bound queues and define overflow policies.
 
-## 5. Vì sao không được gọi onNext đồng thời?
+## 5. Why Must onNext Not Be Called Concurrently?
 
-Giả sử Subscriber cập nhật một bộ đếm và một danh sách:
+Suppose a Subscriber updates a counter and a list:
 
 ~~~java
 @Override
@@ -92,51 +92,51 @@ public void onNext(Event event) {
 }
 ~~~
 
-Nếu hai onNext chạy đồng thời, count có thể bị mất cập nhật và danh sách có thể bị truy cập không an toàn. Publisher tuần tự hóa callback giúp Subscriber xử lý lần lượt từng sự kiện mà không cần khóa riêng cho trạng thái chỉ được truy cập từ một đăng ký.
+If two `onNext` calls run concurrently, `count` can lose updates and the list can be accessed unsafely. Publisher callback serialization lets Subscriber process events one by one without separate locking for state accessed only by one registration.
 
-Tuy nhiên, Subscriber vẫn có thể cần đồng bộ nếu:
+However, Subscriber may still need synchronization if:
 
-- Cùng đối tượng Subscriber được nhiều đăng ký độc lập sử dụng.
-- Callback khởi chạy công việc bất đồng bộ rồi công việc đó sửa cùng trạng thái.
-- Trạng thái được đọc hoặc ghi từ thread bên ngoài Subscriber.
-- Subscriber chia sẻ tài nguyên với thành phần khác.
+- The same Subscriber object is used by multiple independent registrations.
+- Callbacks spawn asynchronous work that mutates the same state.
+- State is read or written from threads outside the Subscriber.
+- Subscriber shares resources with other components.
 
-Không nên hiểu tuần tự hóa callback là mọi dữ liệu bên trong ứng dụng đều tự động thread-safe.
+Do not interpret callback serialization to mean all data inside the application is automatically thread-safe.
 
-## 6. Callback tuần tự có thể chạy trên các thread khác nhau
+## 6. Serialized Callbacks Can Run on Different Threads
 
-Publisher có thể dùng executor để lập lịch tín hiệu. Callback onNext đầu tiên có thể chạy trên worker-1, callback kế tiếp chạy trên worker-3. Điều cần giữ là callback trước phải hoàn tất trước callback tiếp theo của cùng đăng ký.
+Publisher may use an executor to schedule signals. The first `onNext` callback might run on `worker-1`, and the next callback might run on `worker-3`. What must hold is that the previous callback finishes before the next callback for the same registration.
 
-Do đó, không nên lưu trạng thái phụ thuộc thread trong ThreadLocal với giả định mọi callback của một Subscriber luôn quay lại cùng thread. Nếu trạng thái cần tồn tại xuyên suốt các tín hiệu, hãy đặt nó trong đối tượng Subscriber hoặc một context riêng.
+Therefore, do not store thread-dependent state in `ThreadLocal` assuming every callback of a Subscriber always returns to the same thread. If state needs to persist across signals, place it inside the Subscriber object or a dedicated context.
 
-Hãy tránh giữ khóa nội bộ của Publisher trong lúc gọi callback của Subscriber. Callback là mã do bên ngoài cung cấp và có thể gọi ngược request(), cancel() hoặc kích hoạt thao tác khác. Gọi callback khi đang giữ khóa có thể tạo deadlock hoặc làm chậm toàn bộ hệ thống.
+Avoid holding internal Publisher locks while invoking a Subscriber callback. Callbacks are externally supplied code and may call back into `request()`, `cancel()`, or trigger other operations. Invoking callbacks while holding locks can cause deadlocks or stall the whole system.
 
-## 7. Xử lý request reentrant và callback gọi ngược
+## 7. Handling Reentrant Requests and Re-entrant Callbacks
 
-Subscriber thường gọi request() ngay trong onSubscribe hoặc onNext. Đây là hành vi hợp lệ và Publisher phải xử lý được yêu cầu phát sinh ngay trong callback.
+Subscriber frequently calls `request()` directly inside `onSubscribe` or `onNext`. This is valid behavior and Publisher must handle requests originating right inside callbacks.
 
-Một Publisher tự viết không nên triển khai request(n) bằng cách gọi onNext đệ quy ngay lập tức. Nếu onNext gọi request() lần nữa, Publisher có thể tạo chuỗi callback lồng nhau, làm tăng stack và phá vỡ tính tuần tự mà thiết kế mong muốn.
+A custom Publisher should not implement `request(n)` by immediately calling `onNext` recursively. If `onNext` calls `request()` again, Publisher can create nested callback chains, growing the stack and breaking the intended serialization.
 
-Một cách triển khai an toàn hơn là dùng hàng đợi và một vòng lặp drain cho mỗi Subscription:
+A safer implementation uses a queue and a drain loop per Subscription:
 
-- Producer thêm phần tử vào hàng đợi.
-- request(n) cập nhật bộ đếm demand.
-- Một cờ work-in-progress hoặc cơ chế tương đương bảo đảm chỉ có một drain loop hoạt động cho Subscription tại một thời điểm.
-- Drain loop lấy phần tử khi demand còn, sau đó gọi onNext tuần tự.
-- Yêu cầu mới trong callback chỉ cập nhật trạng thái; drain loop hiện tại sẽ xử lý tiếp sau khi callback trả về.
-- Khi queue đã rỗng và có tín hiệu terminal đang chờ, drain loop phát onComplete hoặc onError đúng một lần.
+- Producer adds items to the queue.
+- `request(n)` updates the demand counter.
+- A work-in-progress flag or equivalent mechanism guarantees only one drain loop is active per Subscription at a time.
+- The drain loop pulls items while demand remains, then invokes `onNext` sequentially.
+- New requests during callbacks only update state; the active drain loop handles them after the callback returns.
+- When the queue is empty and a terminal signal is pending, the drain loop emits `onComplete` or `onError` exactly once.
 
-Không giữ monitor hoặc khóa queue trong lúc gọi onNext. Hãy lấy trạng thái cần thiết dưới khóa, nhả khóa rồi mới gọi mã Subscriber. Sau callback, cập nhật trạng thái và tiếp tục vòng lặp.
+Do not hold monitors or queue locks while calling `onNext`. Grab needed state under lock, release the lock, and then invoke Subscriber code. After the callback, update state and continue the loop.
 
-## 8. Xử lý lỗi và tín hiệu kết thúc
+## 8. Error Handling and Terminal Signals
 
-Nếu Publisher gặp lỗi trong quá trình phát dữ liệu, nó gửi onError(error) cho Subscriber. Tín hiệu này phải được tuần tự hóa sau các onNext đã được phát trước đó và kết thúc luồng tín hiệu của đăng ký.
+If Publisher encounters an error while emitting data, it sends `onError(error)` to the Subscriber. This signal must be serialized after previously emitted `onNext` calls and terminates the registration's signal stream.
 
-onComplete biểu thị Publisher đã phát xong dữ liệu bình thường. Sau onComplete, không gửi thêm onNext hoặc onError cho đăng ký đó.
+`onComplete` signifies that Publisher finished emitting data normally. After `onComplete`, do not send further `onNext` or `onError` for that registration.
 
-Subscriber nên xử lý lỗi trong onError và giải phóng tài nguyên mà nó sở hữu. Không nên ném lỗi nghiệp vụ từ onNext rồi kỳ vọng Publisher tự chuyển lỗi đó thành onError theo một cách tùy ý. Hãy bắt lỗi có thể dự đoán và quyết định rõ việc tiếp tục, cancel hoặc báo lỗi.
+Subscriber should handle errors in `onError` and release resources it owns. Do not throw business exceptions out of `onNext` expecting Publisher to automatically convert that exception into `onError` in an arbitrary way. Catch predictable errors and decide explicitly whether to continue, cancel, or report an error.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -154,30 +154,30 @@ public void onComplete() {
 }
 ~~~
 
-Trong ứng dụng thực tế, releaseResources nên an toàn khi chỉ được gọi một lần hoặc có cơ chế bảo vệ để tránh đóng cùng tài nguyên nhiều lần.
+In real applications, `releaseResources` should be safe to call once or guarded to prevent closing the same resource multiple times.
 
-## 9. Hủy Subscription và các race condition
+## 9. Subscription Cancellation and Race Conditions
 
-Subscriber gọi Subscription.cancel() để thông báo không muốn nhận thêm dữ liệu. Publisher nên dừng việc phát thêm tín hiệu cho đăng ký đó và giải phóng hàng đợi hoặc tài nguyên liên quan.
+Subscriber calls `Subscription.cancel()` to signal it no longer wants to receive more data. Publisher should stop emitting further signals for that registration and release related queues or resources.
 
-Cancellation có thể xảy ra trong khi Publisher đang chuẩn bị onNext. Một callback đã bắt đầu có thể vẫn cần hoàn tất. Vì vậy, đừng thiết kế logic dựa trên giả định cancel() sẽ làm callback đang chạy biến mất tức thì.
+Cancellation can occur while Publisher is preparing `onNext`. A callback that has already started may still need to complete. Therefore, do not design logic assuming `cancel()` makes a running callback vanish instantaneously.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-- cancel() được gọi trong onNext.
-- cancel() xảy ra đồng thời với producer đang thêm phần tử.
-- onError cạnh tranh với việc đóng Publisher bình thường.
-- Subscriber yêu cầu thêm dữ liệu trong lúc tín hiệu terminal đang được chuẩn bị.
-- Subscriber xử lý chậm khiến hàng đợi tăng.
-- Executor từ chối tác vụ khi Publisher đang đóng.
+- `cancel()` called inside `onNext`.
+- `cancel()` occurring concurrently with a producer adding items.
+- `onError` racing with normal Publisher closing.
+- Subscriber requesting more data while a terminal signal is being prepared.
+- Slow Subscriber causing queues to grow.
+- Executor rejecting tasks while Publisher is closing.
 
-Mỗi Subscription cần một trạng thái terminal/cancelled rõ ràng và chỉ cho phép một đường đi phát tín hiệu kết thúc. Việc chuyển trạng thái phải có tính nguyên tử hoặc được bảo vệ bằng cơ chế đồng bộ thích hợp.
+Each Subscription needs a clear terminal/cancelled state and must allow only one path for emitting a terminal signal. State transitions must be atomic or protected by an appropriate synchronization mechanism.
 
-## 10. Dùng SubmissionPublisher để có triển khai chuẩn của JDK
+## 10. Using SubmissionPublisher for the JDK Standard Implementation
 
-SubmissionPublisher là một triển khai Flow.Publisher có sẵn từ Java 9. Nó quản lý buffer riêng cho từng Subscriber và lập lịch các tín hiệu bất đồng bộ thông qua Executor.
+`SubmissionPublisher` is a `Flow.Publisher` implementation available since Java 9. It manages separate buffers for each Subscriber and schedules asynchronous signals via an Executor.
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -185,7 +185,7 @@ SubmissionPublisher<String> publisher =
         new SubmissionPublisher<>(executor, 64);
 ~~~
 
-Sau đó đăng ký Subscriber và gửi dữ liệu:
+Then register Subscribers and submit data:
 
 ~~~java
 publisher.subscribe(subscriber);
@@ -194,29 +194,29 @@ publisher.submit("second");
 publisher.close();
 ~~~
 
-SubmissionPublisher quản lý việc phân phối tín hiệu theo hợp đồng Flow. Mỗi Subscriber nhận các callback theo thứ tự và không bị gọi chồng lấn trong cùng đăng ký, dù executor có nhiều worker.
+`SubmissionPublisher` manages signal delivery per the Flow contract. Each Subscriber receives callbacks in order without overlapping within the same registration, even when the executor has multiple workers.
 
-Một số thao tác chính:
+Key operations:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| subscribe(subscriber) | Đăng ký Subscriber |
-| submit(item) | Gửi phần tử; có thể chờ khi buffer đầy |
-| offer(item, handler) | Gửi phần tử với chính sách xử lý khi không thể xếp hàng ngay |
-| close() | Đóng Publisher bình thường sau các phần tử đã gửi |
-| closeExceptionally(error) | Đóng Publisher bằng lỗi |
-| estimateMaximumLag() | Ước lượng độ trễ lớn nhất của Subscriber |
-| estimateMinimumDemand() | Ước lượng nhu cầu nhỏ nhất của các Subscriber |
+| `subscribe(subscriber)` | Register a Subscriber |
+| `submit(item)` | Send an item; may block when buffer is full |
+| `offer(item, handler)` | Send an item with a handling policy when unable to enqueue immediately |
+| `close()` | Close Publisher normally after submitted items |
+| `closeExceptionally(error)` | Close Publisher with an error |
+| `estimateMaximumLag()` | Estimate maximum Subscriber lag |
+| `estimateMinimumDemand()` | Estimate minimum demand across Subscribers |
 
-submit có thể chặn producer khi buffer của Subscriber chậm đã đầy. offer cho phép định nghĩa cách xử lý khi không thể xếp hàng ngay, ví dụ bỏ phần tử hoặc thử lại theo chính sách của ứng dụng. Cần cân nhắc kỹ vì bỏ phần tử có thể làm mất dữ liệu nghiệp vụ.
+`submit` can block the producer when a slow Subscriber's buffer is full. `offer` lets you define how to handle items that cannot be queued immediately, such as dropping or retrying per application policy. Consider carefully because dropping items can lose business data.
 
-SubmissionPublisher phù hợp khi cần một Publisher bất đồng bộ có buffer và cơ chế phân phối được JDK cung cấp. Nếu cần quy tắc phát dữ liệu đặc thù, hãy kiểm tra kỹ hợp đồng Flow trước khi tự viết Publisher.
+`SubmissionPublisher` is suitable when an asynchronous buffered Publisher with JDK-provided delivery mechanics is needed. If specialized emission rules are required, verify the Flow contract thoroughly before writing a custom Publisher.
 
-## 11. Ví dụ hoàn chỉnh: nhiều producer, từng Subscriber vẫn tuần tự
+## 11. Complete Example: Multiple Producers, Each Subscriber Remains Sequential
 
-Ví dụ sau gửi 100 phần tử từ hai producer đồng thời đến hai Subscriber. Mỗi Subscriber đo số callback onNext đang chạy cùng lúc. Kết quả mong đợi là mỗi Subscriber nhận đủ 100 phần tử và số callback đồng thời lớn nhất luôn bằng 1.
+The example below sends 100 items from two concurrent producers to two Subscribers. Each Subscriber measures how many `onNext` callbacks run simultaneously. The expected result is that each Subscriber receives all 100 items and the maximum concurrent callbacks is always 1.
 
-**Tệp FlowSignalSerializationDemo.java:**
+**File FlowSignalSerializationDemo.java:**
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -345,7 +345,7 @@ public class FlowSignalSerializationDemo {
 }
 ~~~
 
-Biên dịch với API Java 9 và chạy trên JDK 17 trở lên:
+Compile with Java 9 API and run on JDK 17 or higher:
 
 ~~~bash
 javac --release 9 -Xlint:all FlowSignalSerializationDemo.java
@@ -361,38 +361,38 @@ subscriber B received: 100
 subscriber B max concurrent callbacks: 1
 ~~~
 
-Hai producer gửi dữ liệu đồng thời nên không nên dựa vào thứ tự xen kẽ giữa các giá trị của chúng. Điều ví dụ kiểm tra là mỗi Subscriber nhận đủ số phần tử và không có hai callback onNext chồng lấn trong cùng Subscriber.
+Two producers send data concurrently so you should not rely on interleaving order between their values. What the example verifies is that each Subscriber receives all items and no two `onNext` callbacks overlap within the same Subscriber.
 
-Executor có bốn worker để Publisher có khả năng xử lý các Subscriber độc lập trên những thread khác nhau. Bộ đếm active và maximumActive được đặt riêng trong từng Subscriber, vì thế kết quả bằng 1 chứng minh không có callback đồng thời trong mỗi đăng ký.
+The executor has four workers so the Publisher can handle independent Subscribers on different threads. The `active` and `maximumActive` counters are placed separately in each Subscriber, so a result of 1 proves there are no concurrent callbacks within each registration.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Cho rằng tuần tự hóa yêu cầu cùng một thread:** hợp đồng yêu cầu tín hiệu không chồng lấn và có thứ tự; thread thực thi có thể thay đổi.
-- **Dùng một khóa toàn cục cho tất cả Subscriber:** làm mất khả năng xử lý song song giữa các đăng ký độc lập và có thể gây nghẽn.
-- **Gọi onNext trực tiếp từ nhiều producer:** có thể tạo callback đồng thời. Hãy dùng queue và một drain loop cho mỗi Subscription.
-- **Gọi callback khi đang giữ khóa nội bộ:** callback có thể gọi ngược request hoặc cancel, dẫn đến deadlock.
-- **Gọi onNext đệ quy từ request:** dễ tạo callback lồng nhau và làm phức tạp thứ tự tín hiệu. Đưa yêu cầu vào drain loop.
-- **Bỏ qua demand:** Publisher không được phát vượt số phần tử Subscriber đã yêu cầu.
-- **Không giới hạn queue:** Subscriber chậm có thể khiến bộ nhớ tăng không giới hạn. Dùng buffer có giới hạn và chính sách backpressure.
-- **Cho rằng các producer đồng thời có thứ tự cố định:** thứ tự giữa các lần gửi cạnh tranh không được bảo đảm nếu ứng dụng không sắp thứ tự trước.
-- **Phát onNext sau onComplete hoặc onError:** terminal signal kết thúc đăng ký; không phát thêm tín hiệu dữ liệu.
-- **Giả định cancel dừng callback đang chạy ngay lập tức:** callback đã bắt đầu có thể vẫn hoàn tất; thiết kế trạng thái và cleanup an toàn với race.
-- **Dùng chung một Subscriber cho nhiều đăng ký mà không đồng bộ:** tuần tự hóa của từng đăng ký không tạo ra một thứ tự chung giữa các Publisher độc lập.
+- **Assuming serialization requires the same thread:** the contract requires non-overlapping and ordered signals; execution thread may vary.
+- **Using one global lock for all Subscribers:** eliminates parallelism across independent registrations and can cause contention.
+- **Calling onNext directly from multiple producers:** can create concurrent callbacks. Use a queue and a drain loop per Subscription.
+- **Calling callbacks while holding internal locks:** callbacks can call back into `request` or `cancel`, causing deadlock.
+- **Calling onNext recursively from request:** easily creates nested callbacks and complicates signal ordering. Feed requests into a drain loop.
+- **Ignoring demand:** Publisher must not emit beyond the number of items Subscriber requested.
+- **Unbounded queues:** a slow Subscriber can cause memory to grow unboundedly. Use bounded buffers and backpressure policies.
+- **Assuming concurrent producers have fixed order:** order among competing submissions is not guaranteed unless the application orders beforehand.
+- **Emitting onNext after onComplete or onError:** terminal signals end the registration; do not emit further data signals.
+- **Assuming cancel stops a running callback immediately:** an already-started callback may still finish; design state and cleanup to be race-safe.
+- **Sharing one Subscriber across multiple registrations without synchronization:** per-registration serialization does not establish a shared order across independent Publishers.
 
-## 13. Chọn cách triển khai
+## 13. Choosing an Implementation Approach
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Phát dữ liệu bất đồng bộ đến nhiều Subscriber | SubmissionPublisher |
-| Tuần tự hóa callback trong Publisher tự viết | Queue và drain loop riêng cho từng Subscription |
-| Phát theo nhu cầu Subscriber | Theo dõi demand từ request(n) |
-| Ngăn queue tăng không giới hạn | Buffer hữu hạn và backpressure |
-| Xử lý nhiều Subscriber song song | Executor nhiều worker, trạng thái độc lập từng Subscriber |
-| Giữ thứ tự khi nhiều producer cạnh tranh | Sắp thứ tự tại một điểm phát duy nhất hoặc gắn sequence number |
-| Kết thúc luồng bình thường | onComplete |
-| Kết thúc luồng do lỗi | onError |
-| Ngừng nhận dữ liệu | Subscription.cancel |
+| Emit data asynchronously to multiple Subscribers | `SubmissionPublisher` |
+| Serialize callbacks in a custom Publisher | Separate queue and drain loop per Subscription |
+| Emit according to Subscriber demand | Track demand from `request(n)` |
+| Prevent queues from growing unboundedly | Bounded buffers and backpressure |
+| Process multiple Subscribers in parallel | Multi-worker executor, independent per-Subscriber state |
+| Preserve order when multiple producers compete | Order at a single emission point or attach sequence numbers |
+| Complete stream normally | `onComplete` |
+| Terminate stream due to error | `onError` |
+| Stop receiving data | `Subscription.cancel` |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Flow yêu cầu Publisher tuần tự hóa onSubscribe, onNext, onError và onComplete cho từng đăng ký Subscriber. Các callback của cùng đăng ký không được chồng lấn và phải giữ quan hệ thứ tự, nhưng có thể chạy trên các thread khác nhau. Những Subscriber độc lập vẫn có thể được xử lý song song. Khi tự viết Publisher, hãy dùng queue và drain loop riêng cho từng Subscription, tôn trọng demand, không gọi callback khi giữ khóa và xử lý terminal/cancel an toàn. SubmissionPublisher là lựa chọn có sẵn trong JDK khi cần phân phối bất đồng bộ theo hợp đồng Flow.
+Flow requires Publishers to serialize `onSubscribe`, `onNext`, `onError`, and `onComplete` for each Subscriber registration. Callbacks of the same registration must not overlap and must preserve ordering, though they may execute on different threads. Independent Subscribers can still be processed in parallel. When writing a custom Publisher, use a separate queue and drain loop per Subscription, respect demand, do not invoke callbacks while holding locks, and handle terminal/cancel states safely. `SubmissionPublisher` is the built-in JDK choice when Flow-compliant asynchronous delivery is needed.

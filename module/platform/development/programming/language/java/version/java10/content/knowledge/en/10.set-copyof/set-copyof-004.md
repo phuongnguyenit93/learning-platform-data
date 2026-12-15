@@ -1,72 +1,72 @@
-# Khác biệt xử lý trùng giữa `Set.copyOf` và `Set.of` trong Java
+# Difference in Duplicate Handling Between `Set.copyOf` and `Set.of` in Java
 
-> **Trọng tâm Java 10:** `Set.copyOf(Collection)` được bổ sung ở Java 10, còn `Set.of(...)` đã có từ Java 9. Cả hai API vẫn được sử dụng trên JDK hiện đại được hỗ trợ. Khác biệt quan trọng nhất: **`Set.of` từ chối phần tử trùng bằng ngoại lệ; `Set.copyOf` chấp nhận collection đầu vào có phần tử trùng và chỉ giữ một đại diện của mỗi nhóm phần tử bằng nhau.**
+> **Java 10 Focus:** `Set.copyOf(Collection)` was added in Java 10, while `Set.of(...)` has existed since Java 9. Both APIs remain in use on supported modern JDKs. The most important difference: **`Set.of` rejects duplicate elements with an exception; `Set.copyOf` accepts an input collection containing duplicates and retains only one representative of each group of equal elements.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dự đoán chính xác khi nào `Set.of(...)` ném `IllegalArgumentException` và vì sao `Set.copyOf(...)` không làm vậy chỉ do đầu vào có phần tử trùng.
-2. Hiểu “trùng” trong `Set` theo `equals`/`hashCode`, không đơn thuần là cùng tham chiếu đối tượng hoặc trông giống nhau khi in ra.
-3. Giải thích vì sao `Set.copyOf` có thể giữ **bất kỳ** phần tử nào trong nhóm phần tử được coi là bằng nhau, nên không được dùng kết quả để chọn bản ghi “đầu tiên” hay “cuối cùng”.
-4. Dùng đúng overload: `Set.of(element1, element2, ...)` để khai báo tập phần tử xác định sẵn, `Set.copyOf(collection)` để chuyển collection đã có thành tập không cho sửa.
-5. Xử lý đúng `null`, thứ tự duyệt không được bảo đảm, biến đổi nguồn sau copy và giới hạn “unmodifiable” so với “deep immutable”.
-6. Chọn chiến lược **báo lỗi khi có trùng** hoặc **tự loại trùng** theo hợp đồng nghiệp vụ, kiểm thử bằng ví dụ Java hoàn chỉnh.
+1. Predict accurately when `Set.of(...)` throws `IllegalArgumentException` and why `Set.copyOf(...)` does not do so merely because the input has duplicates.
+2. Understand "duplicate" in a `Set` according to `equals`/`hashCode`, not simply having the same object reference or looking identical when printed.
+3. Explain why `Set.copyOf` may keep **any** element from a group of elements considered equal, so its result must not be used to pick the "first" or "last" record.
+4. Use the right method: `Set.of(element1, element2, ...)` to declare a fixed set of predetermined elements, `Set.copyOf(collection)` to convert an existing collection into an unmodifiable set.
+5. Properly handle `null`, unguaranteed iteration order, source mutation after copying, and the distinction between "unmodifiable" and "deeply immutable".
+6. Choose between a **fail-on-duplicates** strategy or a **deduplicate** strategy based on business contracts, verified with a complete Java example.
 
-## 2. Quy tắc cốt lõi trong 30 giây
+## 2. Core Rule in 30 Seconds
 
 ```java
-// Có ba phần tử trong List, nhưng giá trị "A" xuất hiện hai lần.
+// There are three elements in the List, but the value "A" appears twice.
 var source = java.util.List.of("A", "B", "A");
 
-// Java 10: cho phép nguồn có phần tử trùng và chỉ giữ các phần tử phân biệt.
+// Java 10: allows a source with duplicates and keeps only distinct elements.
 var copied = java.util.Set.copyOf(source);
 System.out.println(copied.size());      // 2
 System.out.println(copied.contains("A")); // true
 
-// Java 9+: việc chỉ định trùng ngay trong Set.of là lỗi runtime.
+// Java 9+: specifying duplicates directly in Set.of is a runtime error.
 var direct = java.util.Set.of("A", "B", "A");
-// Nếu thực thi dòng cuối: IllegalArgumentException.
+// If the last line executes: IllegalArgumentException.
 ```
 
-Đoạn trên cố ý đặt dòng `Set.of` có thể ném lỗi ở cuối để đối chiếu; không phải chương trình hoàn chỉnh có thể chạy hết mà không bắt exception. Chương trình lab ở phần 7 có xử lý các ngoại lệ và output xác định.
+The snippet above intentionally places the throwing `Set.of` line at the end for contrast; it is not a complete program that runs to completion without catching the exception. The lab program in section 7 handles the exceptions and produces deterministic output.
 
-**Không nhầm lẫn:** hai lời gọi đều **biên dịch hợp lệ**. `IllegalArgumentException` từ `Set.of("A", "B", "A")` xảy ra **khi chạy lời gọi tạo Set**, không phải lỗi cú pháp hay lỗi generic ở thời điểm `javac` biên dịch.
+**Do not confuse:** both calls **compile cleanly**. The `IllegalArgumentException` from `Set.of("A", "B", "A")` happens **at runtime when creating the Set**, not as a syntax error or generic error during `javac` compilation.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | `Set.of(e1, e2, ...)` | `Set.copyOf(collection)` |
+| Criterion | `Set.of(e1, e2, ...)` | `Set.copyOf(collection)` |
 | --- | --- | --- |
-| Ra đời | **Java 9** | **Java 10** |
-| Dạng đầu vào | Các phần tử riêng lẻ (hoặc mảng qua varargs) | Một `Collection<? extends E>` |
-| Hai phần tử bằng nhau theo `equals` | **Ném `IllegalArgumentException`** | **Không ném lỗi vì trùng; loại trùng** |
-| Một nhóm phần tử bằng nhau, khác identity/trạng thái ngoài `equals` | Không tạo kết quả: từ chối | Giữ **một phần tử bất kỳ** trong nhóm |
-| Phần tử `null` | **Ném `NullPointerException`** | **Ném `NullPointerException`** |
-| Collection/mảng truyền vào là `null` | Với mảng varargs null có thể ném `NullPointerException` | Ném `NullPointerException` khi `collection == null` |
-| Có thể `add`/`remove` trên kết quả? | Không: `UnsupportedOperationException` | Không: `UnsupportedOperationException` |
-| Thứ tự duyệt | Không được bảo đảm | Không được bảo đảm |
-| Nguồn mutable thay đổi sau khi tạo | Không áp dụng cho danh sách phần tử độc lập; các đối tượng phần tử vẫn có thể mutable | Thay đổi **cấu trúc** collection nguồn không phản ánh vào Set kết quả |
-| Khi nào nên dùng | Bộ phần tử khai báo rõ; trùng là sai cấu hình hoặc sai dữ liệu | Chuyển List/Collection sang tập giá trị duy nhất; trùng được chấp nhận |
+| Introduced | **Java 9** | **Java 10** |
+| Input form | Individual elements (or an array via varargs) | A `Collection<? extends E>` |
+| Two elements equal by `equals` | **Throws `IllegalArgumentException`** | **Does not throw for duplicates; deduplicates** |
+| Group of equal elements differing in identity/state outside `equals` | No result created: rejected | Retains **an arbitrary element** from the group |
+| `null` element | **Throws `NullPointerException`** | **Throws `NullPointerException`** |
+| Passed-in collection/array is `null` | With a null varargs array, may throw `NullPointerException` | Throws `NullPointerException` when `collection == null` |
+| Can `add`/`remove` on the result? | No: `UnsupportedOperationException` | No: `UnsupportedOperationException` |
+| Iteration order | Not guaranteed | Not guaranteed |
+| Mutable source changes after creation | Not applicable to standalone element list; element objects themselves can still be mutable | **Structural** changes to the source collection are not reflected in the resulting Set |
+| When to use | Explicitly declared set of elements; duplicates mean misconfiguration or bad data | Converting a List/Collection into a set of unique values; duplicates are acceptable |
 
-Lưu ý: `Set.copyOf` chỉ bảo đảm bản chụp **thành viên** của nguồn, không phải deep copy của chính các đối tượng thành viên.
+Note: `Set.copyOf` only guarantees a snapshot of the source's **membership**, not a deep copy of the member objects themselves.
 
-## 3. Vì sao `Set.of` từ chối, còn `Set.copyOf` tự loại trùng?
+## 3. Why Does `Set.of` Reject While `Set.copyOf` Deduplicates?
 
-### 3.1. `Set.of` dành cho việc tạo Set từ danh sách phần tử chỉ định tường minh
+### 3.1. `Set.of` Is Meant for Creating a Set from an Explicitly Specified List of Elements
 
 ```java
 var roles = java.util.Set.of("USER", "ADMIN", "EDITOR");
 ```
 
-Hợp đồng của lời gọi là “tạo một tập không cho sửa chứa đúng các phần tử chỉ định”. Nếu lập trình viên chỉ định cùng một phần tử hai lần, có thể đó là lỗi cấu hình, sai hằng số hoặc sao chép nhầm. `Set.of` chọn chiến lược **fail fast**: báo lỗi ngay bằng `IllegalArgumentException` thay vì âm thầm loại bớt.
+The contract of this call is "create an unmodifiable set containing exactly the specified elements." If a developer specifies the same element twice, it may be a configuration mistake, a wrong constant, or an accidental duplicate. `Set.of` chooses a **fail-fast** strategy: failing immediately with `IllegalArgumentException` rather than silently dropping items.
 
 ```java
-java.util.Set.of("USER", "USER"); // Biên dịch được; ném IllegalArgumentException khi chạy.
+java.util.Set.of("USER", "USER"); // Compiles; throws IllegalArgumentException at runtime.
 ```
 
-Quy tắc áp dụng với các overload 0–10 tham số và dạng varargs cho số phần tử bất kỳ; không phải chỉ trường hợp 2 hoặc 3 đối số. Với dữ liệu lấy từ mảng, `Set.of(array)` cũng từ chối phần tử trùng trong các phần tử của mảng.
+This rule applies across the 0–10 parameter overloads and the varargs form for any number of elements, not just 2 or 3 arguments. For data supplied from an array, `Set.of(array)` also rejects duplicate elements within the array.
 
-### 3.2. `Set.copyOf` nhận Collection — một nguồn có thể chứa trùng hợp lệ
+### 3.2. `Set.copyOf` Takes a Collection — A Source That May Validly Contain Duplicates
 
 ```java
 var requests = java.util.List.of("READ", "WRITE", "READ");
@@ -74,11 +74,11 @@ var permissions = java.util.Set.copyOf(requests);
 System.out.println(permissions.size()); // 2
 ```
 
-Một `List` cho phép phần tử trùng. Khi chuyển nó sang `Set`, mục tiêu thường là lấy **các giá trị phân biệt**. Theo hợp đồng của `Set.copyOf`, các phần tử trùng trong nguồn được thu gọn thành một đại diện, không phát sinh ngoại lệ chỉ vì trùng.
+A `List` permits duplicate elements. When converting it to a `Set`, the goal is usually to obtain the **distinct values**. Under the `Set.copyOf` contract, duplicate elements in the source are collapsed into a single representative without throwing an exception solely for duplicates.
 
-Điều này không có nghĩa `Set.copyOf` là công cụ **xác thực dữ liệu không trùng**. Nếu nghiệp vụ cấm nhập hai quyền giống nhau, sử dụng `Set.copyOf` một mình sẽ che mất dấu hiệu lỗi. Cần kiểm tra trùng và báo lỗi **trước khi** tạo snapshot, hoặc dùng một luồng tạo Set có chủ đích từ chối trùng.
+This does not mean `Set.copyOf` is a **uniqueness validation tool**. If business logic forbids entering two identical permissions, using `Set.copyOf` alone will hide the error signal. You must check for duplicates and report an error **before** creating the snapshot, or use a Set creation path that intentionally rejects duplicates.
 
-### 3.3. Khi nguồn đã là Set
+### 3.3. When the Source Is Already a Set
 
 ```java
 var mutable = new java.util.HashSet<>(java.util.List.of("A", "B", "A"));
@@ -87,27 +87,27 @@ System.out.println(mutable.size()); // 2
 System.out.println(result.size());  // 2
 ```
 
-`HashSet` đã khử trùng khi xây dựng; `Set.copyOf` không cần xử lý thêm giá trị trùng. Nhưng nó vẫn hữu ích để công bố một collection **không cho sửa**. Đừng dựa vào việc `copyOf` luôn tạo object mới: nếu nguồn đã là Set không cho sửa phù hợp, JVM/JDK có thể tái sử dụng instance. Hợp đồng cần dựa vào là giá trị, tính không cho sửa và snapshot của thành viên, **không phải so sánh `==`**.
+`HashSet` already deduplicated when constructed; `Set.copyOf` does not have extra duplicates to remove. Still, it remains useful for publishing an **unmodifiable** collection. Do not rely on `copyOf` always creating a new object: if the source is already a suitable unmodifiable Set, the JVM/JDK may reuse the instance. The contract to rely on is value equality, unmodifiability, and membership snapshot, **not `==` comparison**.
 
-## 4. “Trùng” được xác định bởi `equals` và `hashCode`
+## 4. "Duplicate" Is Determined by `equals` and `hashCode`
 
-### 4.1. Hai đối tượng khác nhau vẫn có thể trùng
+### 4.1. Two Distinct Objects Can Still Be Duplicates
 
 ```java
 var a = new String("Java");
 var b = new String("Java");
 
-System.out.println(a == b);      // false: hai object khác nhau
-System.out.println(a.equals(b));  // true: nội dung String bằng nhau
+System.out.println(a == b);      // false: two distinct objects
+System.out.println(a.equals(b));  // true: equal String content
 ```
 
-`Set.of(a, b)` ném `IllegalArgumentException` vì hai chuỗi **bằng nhau theo `equals`**, dù `a != b`. `Set.copyOf(List.of(a, b))` trả Set có `size() == 1`. Điều này là tính chất của `Set`, không phải Java chỉ so sánh tham chiếu.
+`Set.of(a, b)` throws `IllegalArgumentException` because the two strings are **equal according to `equals`**, even though `a != b`. `Set.copyOf(List.of(a, b))` returns a Set with `size() == 1`. This is a property of `Set`, not Java comparing references only.
 
-Một `Set` thông thường dùng `equals` để xác định phần tử trùng; các implementation dựa trên hashing cần `hashCode` tuân thủ hợp đồng: **nếu hai đối tượng bằng nhau theo `equals` thì hash code phải bằng nhau**.
+A typical `Set` uses `equals` to detect duplicate elements; hash-based implementations require `hashCode` to obey its contract: **if two objects are equal by `equals`, their hash codes must be equal**.
 
-### 4.2. Tùy domain object, “bằng nhau” có nghĩa khác nhau
+### 4.2. Depending on the Domain Object, "Equal" Has Different Meanings
 
-Giả sử class `Ticket` có hai trường `id` và `label`, nhưng `equals/hashCode` chỉ xét `id`:
+Suppose a `Ticket` class has two fields `id` and `label`, yet `equals`/`hashCode` inspect only `id`:
 
 ```java
 var first = new Ticket("T1", "first");
@@ -116,19 +116,19 @@ var second = new Ticket("T1", "second");
 System.out.println(first.equals(second)); // true
 ```
 
-Hai đối tượng khác nhau về `label` nhưng Set coi chúng trùng vì cùng `id`. Khi:
+The two objects differ in `label`, yet the Set considers them duplicates because they share `id`. When running:
 
 ```java
 var unique = java.util.Set.copyOf(java.util.List.of(first, second));
 ```
 
-`unique` có **một** phần tử; nhưng Javadoc cho phép nó giữ **bất kỳ phần tử nào** trong hai phần tử được coi là bằng nhau. Vì thế, việc in `unique.iterator().next().label` và chốt kỳ vọng chính xác `"first"` hoặc `"second"` là một bài test **không hợp đồng bảo đảm**.
+`unique` has **one** element; however, Javadoc allows it to retain **any** of the elements considered equal. Therefore, printing `unique.iterator().next().label` and asserting strictly `"first"` or `"second"` is a test **not guaranteed by the contract**.
 
-Trong chương trình lab bên dưới, chỉ kiểm tra `size` và `contains(new Ticket("T1", ...))` để giữ output đáng tin trên các JDK.
+In the lab program below, we only check `size` and `contains(new Ticket("T1", ...))` to keep output reliable across JDKs.
 
-### 4.3. Muốn chọn rõ bản ghi “đầu tiên” hoặc “cuối cùng” thì sao?
+### 4.3. What If You Need to Explicitly Pick the "First" or "Last" Record?
 
-Nếu nghiệp vụ muốn chọn bản ghi đầu tiên theo `id`, đừng phó mặc cho `Set.copyOf`:
+If business logic requires choosing the first record by `id`, do not leave it to `Set.copyOf`:
 
 ```java
 var firstById = new java.util.LinkedHashMap<String, Ticket>();
@@ -137,43 +137,43 @@ for (var ticket : ticketsInEncounterOrder) {
 }
 ```
 
-Đây là **đoạn minh họa bên trong một phương thức**, giả sử `ticketsInEncounterOrder` là `List<Ticket>` và `Ticket` được định nghĩa trong chương trình lab. `putIfAbsent` bảo toàn giá trị gắn với lần đầu gặp mỗi `id` nếu các giá trị không null; danh sách đầu vào có thứ tự rõ ràng.
+This is an **illustrative snippet inside a method**, assuming `ticketsInEncounterOrder` is a `List<Ticket>` and `Ticket` is defined as in the lab program. `putIfAbsent` preserves the value associated with the first encounter of each `id` provided values are non-`null`; the input list has a clear order.
 
-Nếu muốn ưu tiên bản ghi cuối, quy tắc có thể là `lastById.put(ticket.id, ticket)` khi duyệt theo thứ tự, nhưng phải xác nhận đó là chính sách nghiệp vụ. Có thể công bố `Map.copyOf(firstById)` khi dữ liệu đã ổn định (giá trị phần tử mutable vẫn cần cân nhắc). **Không dùng `Set.copyOf` để quyết định precedence.**
+If you want to prefer the last record, the rule can be `lastById.put(ticket.id, ticket)` while iterating in order, provided that matches the business policy. You can publish `Map.copyOf(firstById)` once data is settled (mutable element values still require consideration). **Do not use `Set.copyOf` to decide precedence.**
 
-### 4.4. Phân biệt `equals` với thứ tự sắp xếp
+### 4.4. Distinguishing `equals` from Sort Ordering
 
-Ví dụ `new BigDecimal("1.0")` và `new BigDecimal("1.00")` có thể so sánh số học bằng `compareTo` nhưng **không bằng nhau theo `equals`**, vì scale khác nhau. Một `Set.of` có thể chứa cả hai theo hợp đồng equality của `BigDecimal`.
+For example, `new BigDecimal("1.0")` and `new BigDecimal("1.00")` compare numerically equal via `compareTo`, yet are **not equal by `equals`** because their scales differ. A `Set.of` call can hold both under `BigDecimal`'s equality contract.
 
-Điểm này quan trọng khi khử trùng dữ liệu tài chính: cần định nghĩa rõ “trùng” là cùng đối tượng miền, cùng mã, hay cùng giá trị đã chuẩn hóa. Nếu cần so sánh theo quy tắc miền khác `equals`, hãy chuẩn hóa dữ liệu hoặc dùng một cấu trúc/khóa định danh phù hợp **trước** khi tạo Set.
+This matters when deduplicating financial data: you must clearly define "duplicate" as the same domain object, same code, or same normalized value. If comparisons must follow a domain rule different from `equals`, normalize the data or use an appropriate key/structure **before** building the Set.
 
-## 5. Đừng dùng `Set.of(collection)` để chuyển collection sang Set
+## 5. Do Not Use `Set.of(collection)` to Convert a Collection to a Set
 
-Lỗi rất dễ gặp:
+Very common mistake:
 
 ```java
 var list = java.util.List.of("A", "B", "A");
-var wrong = java.util.Set.of(list);      // Set<List<String>> có MỘT phần tử là list.
-var right = java.util.Set.copyOf(list);  // Set<String> có HAI phần tử A, B.
+var wrong = java.util.Set.of(list);      // Set<List<String>> with ONE element, which is list.
+var right = java.util.Set.copyOf(list);  // Set<String> with TWO elements A, B.
 
 System.out.println(wrong.size()); // 1
 System.out.println(right.size()); // 2
 ```
 
-`Set.of` nhận **các phần tử**, không có overload nhận `Collection` rồi tự phân rã thành các phần tử của collection đó. Khi truyền một `List` như **một đối số**, phần tử của Set chính là **List** ấy. `Set.copyOf(list)` mới là cách chuyển các phần tử trong List sang Set không cho sửa.
+`Set.of` accepts **elements**; it has no overload taking a `Collection` and unpacking its elements. When passing a `List` as a **single argument**, the element of the Set is the **List** itself. `Set.copyOf(list)` is the right way to convert elements of a List into an unmodifiable Set.
 
-Nếu bạn có **mảng** phần tử, `Set.of(array)` dùng overload varargs (mảng là các phần tử cần thêm) và **vẫn từ chối trùng**:
+If you have an **array** of elements, `Set.of(array)` uses the varargs overload (the array represents the elements to add) and **still rejects duplicates**:
 
 ```java
 String[] array = {"A", "B", "A"};
-java.util.Set.of(array); // Ném IllegalArgumentException.
+java.util.Set.of(array); // Throws IllegalArgumentException.
 ```
 
-Đây là khác biệt đáng nhớ giữa `Set.of(aCollection)` với `Set.of(anArray)`. Với mảng primitive, phải chú ý generic/varargs sẽ không tự boxing từng phần tử như một `String[]`; dùng kiểu phần tử tham chiếu phù hợp hoặc chuyển đổi có chủ đích.
+This is a memorable difference between `Set.of(aCollection)` and `Set.of(anArray)`. With primitive arrays, note that generics/varargs will not auto-box each element the way a `String[]` works; use a suitable reference element type or perform an explicit conversion.
 
-## 6. Những quy tắc chung vẫn phải tuân thủ
+## 6. Common Rules That Still Must Be Followed
 
-### 6.1. `null` bị từ chối ở cả hai API
+### 6.1. `null` Is Rejected by Both APIs
 
 ```java
 var nullable = new java.util.ArrayList<String>();
@@ -183,23 +183,23 @@ java.util.Set.copyOf(nullable);      // NullPointerException.
 java.util.Set.of("A", (String) null); // NullPointerException.
 ```
 
-`Set.copyOf` không biến `null` thành “một phần tử phân biệt hợp lệ”; nó từ chối. `Set.of` cũng vậy. Khi nguồn có thể thiếu dữ liệu, xác định chính sách: báo lỗi đầu vào, bỏ các phần tử null sau khi được phép, hay dùng một kiểu miền biểu diễn “không có giá trị”. Không che lỗi bằng cách âm thầm loại `null` nếu nghiệp vụ yêu cầu báo lỗi.
+`Set.copyOf` does not turn `null` into "a valid distinct element"; it rejects it. `Set.of` does the same. When a source may have missing data, decide on a policy: reject the input, drop `null` elements when allowed, or use a domain type representing "absent value". Do not hide errors by silently dropping `null` if business rules require reporting an error.
 
-Cũng phải phân biệt `Set.copyOf(null)` (collection nguồn là null) với `Set.copyOf(collectionContainingNull)` (có phần tử null); cả hai đều vi phạm hợp đồng và ném `NullPointerException`.
+Also distinguish `Set.copyOf(null)` (the source collection itself is `null`) from `Set.copyOf(collectionContainingNull)` (contains a `null` element); both violate the contract and throw `NullPointerException`.
 
-### 6.2. Kết quả của cả hai đều không cho sửa
+### 6.2. The Result of Both Is Unmodifiable
 
 ```java
 var copied = java.util.Set.copyOf(java.util.List.of("A", "B"));
-copied.add("C");   // Ném UnsupportedOperationException khi chạy.
-copied.remove("A"); // Cũng không được phép.
+copied.add("C");   // Throws UnsupportedOperationException at runtime.
+copied.remove("A"); // Also disallowed.
 ```
 
-Không nhầm “unmodifiable” với việc một tham chiếu `final Set<String>`: `final` chỉ ngăn gán lại tham chiếu, không quyết định collection có hỗ trợ `add/remove`.
+Do not confuse "unmodifiable" with a `final Set<String>` reference: `final` only prevents reassigning the reference; it does not determine whether the collection supports `add`/`remove`.
 
-Nếu cần Set mutable, dùng `new HashSet<>(source)`, hoặc `new LinkedHashSet<>(source)` khi hợp đồng cần thứ tự chèn. Chúng tự loại trùng theo quy tắc Set nhưng **cho phép thêm/xóa**.
+If a mutable Set is needed, use `new HashSet<>(source)`, or `new LinkedHashSet<>(source)` when the contract requires insertion order. They deduplicate according to Set rules while **allowing additions and removals**.
 
-### 6.3. Thứ tự duyệt không được bảo đảm
+### 6.3. Iteration Order Is Not Guaranteed
 
 ```java
 var letters = java.util.Set.copyOf(java.util.List.of("B", "A", "B"));
@@ -207,15 +207,15 @@ System.out.println(letters.size());        // 2
 System.out.println(letters.contains("A")); // true
 ```
 
-Đừng khẳng định `letters.iterator()` luôn trả `"B"` trước `"A"`. `Set.of` và `Set.copyOf` không cam kết thứ tự duyệt; output `Set.toString()` phụ thuộc vào iteration order nên cũng không thích hợp để snapshot-test theo thứ tự.
+Do not assert that `letters.iterator()` always returns `"B"` before `"A"`. `Set.of` and `Set.copyOf` do not promise an iteration order; `Set.toString()` output depends on iteration order and is therefore unsuitable for order-based snapshot tests.
 
-Khi cần kiểm thử:
+When testing:
 
-- Dùng `size()`, `contains(...)` hoặc `set.equals(expectedSet)`.
-- Không chốt kỳ vọng bằng `Set.toString()` hoặc vị trí phần tử.
-- Nếu thứ tự hiển thị là một yêu cầu, dùng `List` hoặc cấu trúc có contract thứ tự rõ ràng, sau đó chỉ chuyển thành Set khi ý nghĩa nghiệp vụ thực sự là tính duy nhất.
+- Use `size()`, `contains(...)`, or `set.equals(expectedSet)`.
+- Do not pin expectations to `Set.toString()` or element position.
+- If display order is a requirement, use a `List` or a structure with a clear ordering contract, and convert to a Set only when the business semantics is strictly uniqueness.
 
-### 6.4. `Set.copyOf` là snapshot cấu trúc, không phải deep copy
+### 6.4. `Set.copyOf` Is a Structural Snapshot, Not a Deep Copy
 
 ```java
 var source = new java.util.ArrayList<>(java.util.List.of("A", "B"));
@@ -225,28 +225,28 @@ source.add("C");
 System.out.println(snapshot.contains("C")); // false
 ```
 
-Khi thêm/xóa phần tử trong collection nguồn sau lúc tạo, tập kết quả không phản ánh thay đổi đó. Tuy nhiên, nếu một phần tử có trạng thái mutable, cùng đối tượng đó vẫn được giữ bởi bản chụp; việc thay đổi thuộc tính phần tử có thể quan sát và thậm chí gây hành vi bất nhất nếu `equals/hashCode` phụ thuộc vào thuộc tính bị sửa.
+When elements are added to or removed from the source collection after creation, the resulting set does not reflect those changes. However, if an element has mutable state, the same object is still held by the snapshot; mutating element properties can be observed and can even cause inconsistent behavior if `equals`/`hashCode` depend on the mutated property.
 
-Khuyến nghị: với phần tử được dùng làm khóa/định danh Set, ưu tiên **đối tượng bất biến về những trường tham gia `equals/hashCode`**. Khi cần deep immutable snapshot, thực hiện defensive copying hoặc ánh xạ sang value object bất biến trước khi gọi `Set.copyOf`.
+Recommendation: for elements used as Set keys/identifiers, prefer **objects immutable in the fields participating in `equals`/`hashCode`**. When a deeply immutable snapshot is needed, perform defensive copying or map to immutable value objects before calling `Set.copyOf`.
 
-### 6.5. Một lời gọi có thể trả lại cùng instance
+### 6.5. A Call May Return the Same Instance
 
-Nếu nguồn đã là một Set không cho sửa, `Set.copyOf` có thể tái sử dụng instance thay vì sao chép. Đừng kiểm tra `copy == source` như một yêu cầu nghiệp vụ; các instance từ `Set.of/copyOf` có ngữ nghĩa value-based và không nên dùng danh tính của chúng để làm khóa đồng bộ.
+If the source is already an unmodifiable Set, `Set.copyOf` may reuse the instance instead of copying. Do not test `copy == source` as a business requirement; instances from `Set.of`/`copyOf` have value-based semantics and their identity should not be used as synchronization locks.
 
-## 7. Lab Java chạy được: đối chiếu đầy đủ cả hai cách tạo
+## 7. Runnable Java Lab: Full Comparison of Both Creation Methods
 
-### 7.1. Chuẩn bị
+### 7.1. Setup
 
-Dùng một bản phân phối JDK hiện đại **đang được hỗ trợ và cập nhật bảo mật** (chẳng hạn JDK 21 hoặc 25 LTS của nhà cung cấp phù hợp). `Set.copyOf` đã có từ Java 10 và vẫn áp dụng ở hiện tại; `Set.of` đã có từ Java 9. Không yêu cầu cài đặt runtime Java 10 cũ.
+Use a modern JDK distribution **currently supported with security updates** (such as JDK 21 or 25 LTS from an appropriate vendor). `Set.copyOf` has been available since Java 10 and still applies today; `Set.of` has been available since Java 9. Installing an old Java 10 runtime is not required.
 
 ```bash
 java -version
 javac -version
 ```
 
-Lưu nguyên chương trình dưới đây thành **`DuplicateSetLab.java`**. Tên tệp khớp với tên `public class`.
+Save the entire program below as **`DuplicateSetLab.java`**. The filename matches the `public class` name.
 
-### 7.2. Mã nguồn đầy đủ
+### 7.2. Complete Source Code
 
 ```java
 import java.util.ArrayList;
@@ -265,7 +265,7 @@ public class DuplicateSetLab {
             this.label = label;
         }
 
-        // Theo hợp đồng miền, Ticket trùng khi có cùng id.
+        // Per domain contract, Tickets are duplicates when they have the same id.
         @Override
         public boolean equals(Object obj) {
             return obj instanceof Ticket && id.equals(((Ticket) obj).id);
@@ -303,7 +303,7 @@ public class DuplicateSetLab {
             System.out.println("copy add: UnsupportedOperationException");
         }
 
-        // Hai instance Ticket khác nhau nhưng equals/hashCode coi là trùng.
+        // Two distinct Ticket instances that equals/hashCode treat as duplicates.
         var candidates = List.of(
                 new Ticket("T1", "first"),
                 new Ticket("T1", "second"));
@@ -313,7 +313,7 @@ public class DuplicateSetLab {
         System.out.println("equal objects lookup: "
                 + selected.contains(new Ticket("T1", "lookup")));
 
-        // Nếu yêu cầu chọn phần tử đầu tiên, tự thiết kế quy tắc đó.
+        // If picking the first element is required, design that rule explicitly.
         var firstById = new LinkedHashMap<String, Ticket>();
         for (var candidate : candidates) {
             firstById.putIfAbsent(candidate.id, candidate);
@@ -342,14 +342,14 @@ public class DuplicateSetLab {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac DuplicateSetLab.java
 java DuplicateSetLab
 ```
 
-### 7.3. Stdout chính xác
+### 7.3. Exact Stdout
 
 ```text
 source size: 3
@@ -367,48 +367,48 @@ Set.of null: NullPointerException
 collector size: 2
 ```
 
-Đây là **13 dòng output có thể kiểm chứng** và không phụ thuộc vào thứ tự duyệt Set hoặc việc JDK chọn đối tượng đại diện nào trong một nhóm phần tử bằng nhau. Đoạn lab đã xử lý các ngoại lệ dự kiến bằng `try/catch` để chương trình chạy đến cuối.
+These are **13 verifiable output lines** independent of Set iteration order or which representative object the JDK picks in an equal-element group. The lab catches the expected exceptions with `try`/`catch` so the program runs to completion.
 
-### 7.4. Giải thích từng nhóm output
+### 7.4. Explanation of Each Output Group
 
-1. **Ba đầu vào → hai giá trị:** `source` chứa `"A","B","A"` nên `size()==3`. `Set.copyOf(source)` loại trùng theo `equals` và có `size()==2`; `contains("A")` là `true`.
-2. **`Set.of` fail fast:** cùng ba giá trị truyền trực tiếp đến `Set.of` gây `IllegalArgumentException`. Đây là lỗi **runtime**, không phải lỗi compiler.
-3. **Nội dung tập bằng nhau:** `copied.equals(Set.of("A","B"))` là `true` bất kể Set được triển khai hoặc duyệt theo thứ tự nào.
-4. **Snapshot của nguồn:** sau `source.add("C")`, `copied.contains("C")` vẫn là `false` vì Set copy không là live view của danh sách nguồn.
-5. **Không cho sửa:** `copied.add("D")` ném `UnsupportedOperationException`. Việc đầu vào từng là `ArrayList` mutable không khiến kết quả copy mutable.
-6. **Trùng theo đối tượng miền:** hai `Ticket` có cùng `id` nhưng khác `label` có `equals==true`, nên kết quả chỉ còn một; `contains(new Ticket("T1", "lookup"))` đúng nhờ cùng `id`. Không đoán đại diện giữ nhãn `"first"` hay `"second"`.
-7. **Thứ tự chọn bản ghi phải tường minh:** vòng lặp `LinkedHashMap.putIfAbsent` với nguồn `List` theo thứ tự làm `firstById.get("T1").label` luôn bằng `"first"` trong tình huống này. Nó **không** lấy từ đại diện mà `Set.copyOf` chọn.
-8. **`null`:** cả hai lời gọi riêng đều ném `NullPointerException`. Bắt exception theo kiểu đã dự kiến giúp kiểm tra hợp đồng, không dùng exception message vốn có thể khác giữa các JDK.
-9. **Collector Java 10:** `Collectors.toUnmodifiableSet` cũng chấp nhận phần tử trùng trong Stream, giữ tập các phần tử phân biệt, nên `size()==2`. Collector được bổ sung ở Java 10; khác với `toUnmodifiableMap` có quy tắc duplicate **key** riêng.
+1. **Three inputs → two values:** `source` contains `"A","B","A"`, so `size()==3`. `Set.copyOf(source)` deduplicates by `equals` and has `size()==2`; `contains("A")` is `true`.
+2. **`Set.of` fails fast:** passing the same three values directly to `Set.of` causes `IllegalArgumentException`. This is a **runtime** error, not a compiler error.
+3. **Equal set contents:** `copied.equals(Set.of("A","B"))` is `true` regardless of how the Set is implemented or iterated.
+4. **Snapshot of source:** after `source.add("C")`, `copied.contains("C")` remains `false` because the copied Set is not a live view of the source list.
+5. **Unmodifiable:** `copied.add("D")` throws `UnsupportedOperationException`. Having a mutable `ArrayList` as input does not make the copied result mutable.
+6. **Domain-object duplicates:** two `Ticket` instances with the same `id` and different `label` have `equals==true`, so only one remains in the result; `contains(new Ticket("T1", "lookup"))` returns `true` due to the same `id`. Do not guess whether the representative keeps `"first"` or `"second"`.
+7. **Record selection order must be explicit:** looping with `LinkedHashMap.putIfAbsent` over the ordered `List` ensures `firstById.get("T1").label` is always `"first"` in this scenario. It is **not** read from the representative chosen by `Set.copyOf`.
+8. **`null`:** both separate calls throw `NullPointerException`. Catching by the expected exception type verifies the contract without relying on exception message text, which can vary across JDKs.
+9. **Java 10 collector:** `Collectors.toUnmodifiableSet` also accepts duplicate elements in a Stream and keeps distinct elements, yielding `size()==2`. This collector was added in Java 10; unlike `toUnmodifiableMap`, which has its own duplicate **key** rules.
 
-## 8. Chọn đúng API theo hợp đồng nghiệp vụ
+## 8. Choosing the Right API for the Business Contract
 
-### Trường hợp A — tập hằng số/hằng quyền cấu hình phải không trùng
+### Case A — Set of Constants / Configured Permissions Must Not Duplicate
 
 ```java
 static final Set<String> SUPPORTED_STATES =
         Set.of("NEW", "READY", "DONE");
 ```
 
-Đoạn là **khai báo field trong một class**, không phải chương trình đầy đủ. Khi nhập nhầm một phần tử trùng vào literal, `Set.of` sẽ báo lỗi ngay lúc biểu thức được đánh giá. Điều này thích hợp khi **trùng phải là bug**.
+This snippet is a **field declaration inside a class**, not a full program. When a duplicate element is accidentally typed into the literal, `Set.of` fails immediately when the expression is evaluated. This fits when **duplicates must be treated as a bug**.
 
-Cẩn trọng: nếu field được khởi tạo lúc load class và lỗi không được xử lý, chương trình có thể không khởi tạo được class; đó vẫn là hậu quả tốt để phát hiện cấu hình sai, nhưng cần được kiểm thử.
+Caution: if a field is initialized during class loading and the error is unhandled, class initialization can fail; that is still a helpful outcome for catching bad configuration, though it should be tested.
 
-### Trường hợp B — đầu vào List có trùng nhưng nghiệp vụ muốn quyền duy nhất
+### Case B — Input List Has Duplicates, Business Wants Unique Permissions
 
 ```java
-// Trong một phương thức, requests là Collection<String> đã được xác thực.
+// Inside a method, requests is a validated Collection<String>.
 Set<String> unique = Set.copyOf(requests);
 ```
 
-Dùng `Set.copyOf` nếu việc gộp các giá trị bằng nhau là **mong muốn** (ví dụ tập quyền, mã tính năng, nhãn phân loại). Cần xét null và đảm bảo normalize đúng các giá trị trước khi gộp nếu quy tắc domain yêu cầu phân biệt hoa/thường hoặc khoảng trắng.
+Use `Set.copyOf` if collapsing equal values is **desired** (such as permission sets, feature flags, category tags). Consider `null` handling and ensure proper normalization before collapsing if domain rules care about case or whitespace.
 
-### Trường hợp C — đầu vào List có trùng và trùng phải gây lỗi
+### Case C — Input List Has Duplicates, and Duplicates Must Error
 
-Nếu nhận một `List<String> requests` mà hợp đồng yêu cầu mọi giá trị khác nhau, hãy xác thực **trước** khi chuyển sang tập:
+If receiving a `List<String> requests` whose contract requires every value to be distinct, validate **before** converting to a set:
 
 ```java
-// Minh họa bên trong một phương thức; requests có kiểu List<String>.
+// Illustrative snippet inside a method; requests has type List<String>.
 var seen = new java.util.HashSet<String>();
 for (var value : requests) {
     java.util.Objects.requireNonNull(value, "permission must not be null");
@@ -419,32 +419,32 @@ for (var value : requests) {
 var unique = Set.copyOf(seen);
 ```
 
-Cách này nêu rõ duplicate nào bị từ chối, có thể kèm thông tin dòng dữ liệu nếu ứng dụng cần. Trường hợp đầu vào là mảng chuỗi hoặc danh sách đã được kiểm tra null, một lối tắt là `Set.of(requests.toArray(new String[0]))` để áp dụng chính sách fail-fast của `Set.of`; khác với `Set.of(requests)` vốn tạo Set chứa **một List**.
+This explicitly states which duplicate was rejected, and can include line/item details if the application needs them. If the input is a string array or a null-checked list, a shortcut is `Set.of(requests.toArray(new String[0]))` to apply `Set.of`'s fail-fast policy; unlike `Set.of(requests)`, which creates a Set containing **a single List**.
 
-### Trường hợp D — muốn sửa Set sau khi tạo
+### Case D — Wanting to Modify the Set After Creation
 
 ```java
 var mutable = new java.util.HashSet<>(
         java.util.List.of("A", "B", "A")); // HashSet<String>, size == 2.
-mutable.add("C");                         // Hợp lệ.
+mutable.add("C");                         // Valid.
 ```
 
-`Set.copyOf` và `Set.of` không được thiết kế để thêm/xóa phần tử sau khi tạo. Nếu cần snapshot không cho sửa **sau** quá trình xây dựng, dùng `Set.copyOf(mutable)` tại thời điểm công bố. Đừng tạo `copyOf` sau mỗi lần `add` nếu không có yêu cầu phiên bản hóa rõ ràng.
+`Set.copyOf` and `Set.of` are not designed for adding/removing elements after creation. If an unmodifiable snapshot is needed **after** construction, use `Set.copyOf(mutable)` at publication time. Avoid calling `copyOf` after every single `add` unless there is an explicit versioning requirement.
 
-### Trường hợp E — cần giữ phần tử trùng và thứ tự
+### Case E — Need to Keep Duplicates and Order
 
-Khi “mỗi lần xuất hiện” đều có ý nghĩa (ví dụ dòng đơn hàng hoặc sự kiện), **không dùng Set**. Giữ `List`:
+When "every occurrence" has meaning (such as order line items or event logs), **do not use a Set**. Keep a `List`:
 
 ```java
 var events = java.util.List.of("LOGIN", "LOGIN", "LOGOUT");
 System.out.println(events.size()); // 3
 ```
 
-Nếu cần snapshot không cho sửa từ List nguồn, chọn `List.copyOf(source)`: giữ các lần xuất hiện, không loại trùng. Việc đổi List sang Set sẽ làm mất thông tin mà không thể khôi phục từ Set.
+If an unmodifiable snapshot of a source List is needed, choose `List.copyOf(source)`: it keeps occurrences and does not deduplicate. Converting a List to a Set discards information that cannot be recovered from the Set.
 
-## 9. Mối liên hệ với `Collectors.toUnmodifiableSet()`
+## 9. Relationship with `Collectors.toUnmodifiableSet()`
 
-Ngoài `Set.copyOf`, Java 10 còn có collector tạo tập không cho sửa:
+In addition to `Set.copyOf`, Java 10 introduced a collector producing an unmodifiable set:
 
 ```java
 var distinct = java.util.List.of("A", "A", "B").stream()
@@ -452,31 +452,31 @@ var distinct = java.util.List.of("A", "A", "B").stream()
 System.out.println(distinct.size()); // 2
 ```
 
-Giống `Set.copyOf`, collector này **không ném lỗi chỉ vì phần tử trùng**. Nếu các phần tử khác identity nhưng bằng nhau theo `equals`, việc giữ đại diện nào cũng **không được bảo đảm**. Nó phù hợp khi kết quả cần **tính duy nhất**, không cần audit nơi dữ liệu bị trùng.
+Like `Set.copyOf`, this collector **does not throw an error merely for duplicate elements**. If elements differ in identity yet are equal by `equals`, which representative is retained is **also not guaranteed**. It fits when the result needs **uniqueness** without needing to audit where duplicates came from.
 
-Ngược lại, `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` ném `IllegalStateException` khi duplicate keys mà không có hàm merge. Không suy rộng quy tắc duplicate-key của Map sang `Set.copyOf` hay `toUnmodifiableSet`.
+By contrast, `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` throws `IllegalStateException` on duplicate keys when no merge function is provided. Do not generalize Map's duplicate-key rules to `Set.copyOf` or `toUnmodifiableSet`.
 
-Nếu cần chính sách loại trùng có thứ tự ưu tiên xác định trên Stream, hãy tìm hiểu `distinct()` trên **ordered stream**, hoặc tự nhóm theo khóa với merge rule cụ thể. Đừng dùng `Set.copyOf` rồi cố suy ngược ra phần tử gốc nào được chọn.
+If you need a deterministic precedence policy for deduplication on a Stream, look into `distinct()` on an **ordered stream**, or group by key with an explicit merge rule. Do not call `Set.copyOf` and try to deduce which original element was selected.
 
-## 10. Các lỗi dễ gặp
+## 10. Common Mistakes
 
-| Nhận định / lỗi | Hệ quả | Cách sửa |
+| Claim / Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ `Set.of("A","A")` tự khử trùng | Lúc chạy ném `IllegalArgumentException` | Dùng `Set.copyOf(List.of("A","A"))` khi việc gộp trùng được phép. |
-| Nghĩ `Set.copyOf(list)` kiểm tra dữ liệu phải duy nhất | Dữ liệu trùng bị gộp nên dấu hiệu lỗi biến mất | Kiểm tra trùng và ném lỗi trước `copyOf` nếu nghiệp vụ cấm. |
-| Nghĩ `Set.of(list)` chuyển List thành Set giá trị | Tạo Set chứa **một đối tượng List** | Dùng `Set.copyOf(list)` hoặc chuyển thành mảng và chấp nhận chính sách của `Set.of`. |
-| Nghĩ hai đối tượng khác tham chiếu thì không trùng | `equals` có thể cho kết quả `true` | Hiểu và kiểm tra `equals/hashCode` của loại phần tử. |
-| Trông cậy `copyOf` giữ phần tử đầu tiên | Representative được chọn tùy implementation | Chọn first/last bằng quy tắc riêng rồi công bố kết quả. |
-| Trông cậy `Set.toString()` giữ thứ tự đầu vào | Thứ tự duyệt `Set.of/copyOf` không xác định | Test bằng `contains/size/equals`. |
-| Có null trong đầu vào | `NullPointerException` ở cả hai API | Kiểm tra hoặc chuẩn hóa null theo hợp đồng. |
-| Gọi `add/remove` trên kết quả | `UnsupportedOperationException` | Dùng `HashSet` hoặc `LinkedHashSet` khi cần mutable. |
-| Tưởng `Set.copyOf` deep-copy các phần tử | Phần tử mutable vẫn được chia sẻ | Dùng value objects bất biến hoặc defensive copying. |
-| Dùng `HashSet` để xác định phần tử nào “thắng” khi trùng | Hành vi chọn phần tử không phải hợp đồng nghiệp vụ | Duyệt List nguồn và tự chọn qua Map/merge. |
-| Gọi `Set.copyOf` với nguồn có `equals/hashCode` không nhất quán | Set có thể có hành vi khó đoán | Sửa hợp đồng equality, ưu tiên khóa/giá trị bất biến. |
+| Thinking `Set.of("A","A")` deduplicates automatically | Throws `IllegalArgumentException` at runtime | Use `Set.copyOf(List.of("A","A"))` when merging duplicates is allowed. |
+| Thinking `Set.copyOf(list)` validates that data is unique | Duplicate data is collapsed, hiding error signals | Check for duplicates and throw before `copyOf` if business rules forbid them. |
+| Thinking `Set.of(list)` converts a List into a Set of values | Creates a Set containing **one List object** | Use `Set.copyOf(list)`, or convert to an array if `Set.of` semantics is desired. |
+| Thinking two objects with different references cannot be duplicates | `equals` may return `true` | Understand and inspect `equals`/`hashCode` of the element type. |
+| Relying on `copyOf` to keep the first element | Representative selection varies by implementation | Choose first/last with your own rule before publishing the result. |
+| Relying on `Set.toString()` to preserve input order | Iteration order of `Set.of`/`copyOf` is unspecified | Test using `contains`/`size`/`equals`. |
+| `null` present in input | `NullPointerException` in both APIs | Validate or normalize `null` according to contract. |
+| Calling `add`/`remove` on the result | `UnsupportedOperationException` | Use `HashSet` or `LinkedHashSet` when mutability is needed. |
+| Assuming `Set.copyOf` deep-copies elements | Mutable elements remain shared | Use immutable value objects or defensive copying. |
+| Using `HashSet` to decide which element "wins" on duplicates | Selection behavior is not a business contract | Iterate the source List and select explicitly via Map/merge. |
+| Calling `Set.copyOf` on a source with inconsistent `equals`/`hashCode` | Set can behave unpredictably | Fix the equality contract and prefer immutable keys/values. |
 
-## 11. Bài tập tự luyện (có đáp án)
+## 11. Practice Exercises (with Answers)
 
-### Bài 1 — Dự đoán kết quả và ngoại lệ
+### Exercise 1 — Predict Results and Exceptions
 
 ```java
 var list = java.util.List.of("red", "blue", "red");
@@ -484,9 +484,9 @@ var a = java.util.Set.copyOf(list);
 var b = java.util.Set.of("red", "blue", "red");
 ```
 
-**Đáp án:** `a.size()==2`. Dòng tạo `b` ném `IllegalArgumentException` trong lúc chạy. Hai dòng đều có cú pháp hợp lệ khi biên dịch. Không dự đoán thứ tự `a`.
+**Answer:** `a.size()==2`. The line creating `b` throws `IllegalArgumentException` at runtime. Both lines are syntactically valid at compile time. Do not predict the order of `a`.
 
-### Bài 2 — `Set.of(list)` và `Set.copyOf(list)`
+### Exercise 2 — `Set.of(list)` vs `Set.copyOf(list)`
 
 ```java
 var list = java.util.List.of("A", "B", "A");
@@ -494,21 +494,21 @@ var a = java.util.Set.of(list);
 var b = java.util.Set.copyOf(list);
 ```
 
-**Đáp án:** `a` là `Set<List<String>>` có một phần tử `list`. `b` là `Set<String>` chứa hai giá trị phân biệt `A` và `B`. Không có exception từ `Set.of(list)` vì nó chỉ nhận **một phần tử**, dù List bên trong chứa trùng.
+**Answer:** `a` is a `Set<List<String>>` with one element `list`. `b` is a `Set<String>` containing two distinct values `A` and `B`. No exception is thrown by `Set.of(list)` because it only receives **one element**, even though the List inside contains duplicates.
 
-### Bài 3 — Phân biệt equality và identity
+### Exercise 3 — Distinguishing Equality and Identity
 
-Cho `a = new String("X")`, `b = new String("X")`. `a == b` là `false` nhưng `a.equals(b)` là `true`. `Set.of(a,b)` ra sao? `Set.copyOf(List.of(a,b))` ra sao?
+Given `a = new String("X")`, `b = new String("X")`. `a == b` is `false` while `a.equals(b)` is `true`. What happens with `Set.of(a,b)`? What happens with `Set.copyOf(List.of(a,b))`?
 
-**Đáp án:** `Set.of(a,b)` ném `IllegalArgumentException`. `Set.copyOf(...)` có `size()==1`. Không cần biết đại diện được giữ có identity là `a` hay `b`.
+**Answer:** `Set.of(a,b)` throws `IllegalArgumentException`. `Set.copyOf(...)` has `size()==1`. You do not need to care whether the retained representative has identity `a` or `b`.
 
-### Bài 4 — Khi trùng bị cấm về nghiệp vụ
+### Exercise 4 — When Duplicates Are Forbidden by Business Rules
 
-Đầu vào là `List.of("ADMIN","USER","ADMIN")` và contract yêu cầu **không trùng**. Dùng `Set.copyOf` là đúng hay sai?
+Input is `List.of("ADMIN","USER","ADMIN")` and the contract requires **no duplicates**. Is using `Set.copyOf` right or wrong?
 
-**Đáp án:** Không đủ, vì `Set.copyOf` sẽ âm thầm gộp trùng. Dùng vòng lặp `HashSet.add` kết hợp kiểm tra giá trị trả về (false khi trùng), ném lỗi và báo vị trí, rồi mới công bố snapshot.
+**Answer:** Insufficient, because `Set.copyOf` will silently collapse duplicates. Use a `HashSet.add` loop checking the return value (`false` on duplicate), throw an error reporting the issue, and only then publish a snapshot.
 
-### Bài 5 — Lỗi null
+### Exercise 5 — Null Error
 
 ```java
 var list = new java.util.ArrayList<String>();
@@ -517,47 +517,47 @@ list.add(null);
 java.util.Set.copyOf(list);
 ```
 
-**Đáp án:** `NullPointerException`. `Set.of("A", (String)null)` cũng ném `NullPointerException`. Không có hành vi “giữ một null” như một số implementation Set mutable có thể cho phép.
+**Answer:** `NullPointerException`. `Set.of("A", (String)null)` also throws `NullPointerException`. There is no "keep one null" behavior as some mutable Set implementations might permit.
 
-### Bài 6 — Kết quả có giữ thứ tự không?
+### Exercise 6 — Does the Result Preserve Order?
 
-`Set.copyOf(List.of("C","B","A","C"))` có thể được kiểm tra bằng `size()==3`, `contains("A")`, `contains("B")` và `contains("C")`. Có nên yêu cầu `toString()` đúng `[C, B, A]`?
+`Set.copyOf(List.of("C","B","A","C"))` can be tested with `size()==3`, `contains("A")`, `contains("B")`, and `contains("C")`. Should you assert `toString()` equals `[C, B, A]`?
 
-**Đáp án:** Không. `Set.copyOf` không cam kết iteration order. Nếu thứ tự quan trọng, giữ thêm mô hình List có thứ tự hoặc dùng cấu trúc có contract rõ.
+**Answer:** No. `Set.copyOf` does not guarantee iteration order. If ordering matters, also maintain an ordered List model or use a structure with an explicit ordering contract.
 
-### Bài 7 — Phần tử nào được chọn?
+### Exercise 7 — Which Element Is Selected?
 
-Hai `Ticket` có cùng `id` nhưng `label` khác. `Set.copyOf(List.of(first, second))` có thể dùng để lấy bản ghi có label `first` không?
+Two `Ticket` instances share the same `id` yet have different `label` values. Can `Set.copyOf(List.of(first, second))` be used to retrieve the record with label `first`?
 
-**Đáp án:** Không bảo đảm. Javadoc quy định một đại diện bất kỳ được giữ. Nếu yêu cầu “first wins”, dùng vòng lặp duyệt List theo thứ tự + `LinkedHashMap.putIfAbsent` như trong lab.
+**Answer:** Not guaranteed. Javadoc states an arbitrary representative is kept. If "first wins" is required, iterate the List in order + `LinkedHashMap.putIfAbsent` as shown in the lab.
 
-### Bài 8 — Chọn collector hay copy
+### Exercise 8 — Choosing a Collector or Copy
 
-Dữ liệu đến từ `Stream<String>` và cần một tập không cho sửa. Có thể dùng `Collectors.toUnmodifiableSet()`; nó loại trùng. Nếu kết quả đã là List/Collection và cần một Set không cho sửa, `Set.copyOf(collection)` diễn đạt trực tiếp hơn. Cả hai không phù hợp khi trùng bắt buộc phải báo lỗi mà chưa có bước kiểm tra.
+Data comes from a `Stream<String>` and an unmodifiable set is needed. `Collectors.toUnmodifiableSet()` can be used; it removes duplicates. If the result is already a List/Collection and an unmodifiable Set is needed, `Set.copyOf(collection)` expresses the intent more directly. Neither is appropriate when duplicates must trigger an error without an explicit validation step.
 
 ### Checklist
 
-- [ ] Nêu được sự khác biệt **`Set.of`: lỗi nếu trùng** và **`Set.copyOf`: chấp nhận rồi khử trùng**.
-- [ ] Phân biệt Java 9 (`Set.of`) và Java 10 (`Set.copyOf`) mà không dùng kiến thức legacy.
-- [ ] Phân biệt Set của **một List** với Set của **các phần tử trong List**.
-- [ ] Nắm vai trò `equals/hashCode`; không dùng `==` để định nghĩa trùng trong Set.
-- [ ] Không phụ thuộc đại diện trùng được giữ hoặc thứ tự duyệt của Set kết quả.
-- [ ] Biết cả hai API từ chối null và tạo tập không cho sửa.
-- [ ] Hiểu snapshot thành viên không phải deep copy phần tử.
-- [ ] Chọn `Set.copyOf` khi duplicate hợp lệ; kiểm tra riêng hoặc dùng `Set.of` khi duplicate là lỗi.
-- [ ] Chạy `DuplicateSetLab.java` và đối chiếu đúng **13 dòng stdout**.
-- [ ] Viết được test assertions dựa trên size/contains/equals thay vì thứ tự hiển thị.
+- [ ] State the difference between **`Set.of`: fails on duplicates** and **`Set.copyOf`: accepts and deduplicates**.
+- [ ] Distinguish Java 9 (`Set.of`) and Java 10 (`Set.copyOf`) without relying on legacy knowledge.
+- [ ] Distinguish a Set of **one List** from a Set of **the elements inside the List**.
+- [ ] Understand the role of `equals`/`hashCode`; do not use `==` to define duplicates in a Set.
+- [ ] Do not depend on which duplicate representative is kept or on the iteration order of the resulting Set.
+- [ ] Know both APIs reject `null` and produce an unmodifiable set.
+- [ ] Understand that a membership snapshot is not a deep copy of elements.
+- [ ] Choose `Set.copyOf` when duplicates are valid; validate separately or use `Set.of` when duplicates are errors.
+- [ ] Run `DuplicateSetLab.java` and verify the exact **13 lines of stdout**.
+- [ ] Write test assertions based on `size`/`contains`/`equals` rather than display order.
 
-## 12. Tóm tắt thực hành
+## 12. Practical Summary
 
-Chọn `Set.of(...)` khi muốn tạo ngay một tập nhỏ từ các phần tử **đã xác định**, và nếu chỉ định trùng là lỗi mà bạn muốn phát hiện sớm. Chọn `Set.copyOf(collection)` khi có một collection nguồn có thể chứa trùng và **ý nghĩa nghiệp vụ là giữ các phần tử phân biệt** dưới dạng không cho sửa. Nếu duplicate có ý nghĩa tiêu cực (nhập liệu bị lặp, lỗi phân quyền, trùng mã), đừng để `copyOf` che nó; kiểm tra và báo lỗi trước khi gộp.
+Choose `Set.of(...)` when you want to immediately build a small set from **predetermined** elements, and when specifying duplicates is an error you want to catch early. Choose `Set.copyOf(collection)` when you have a source collection that may contain duplicates and **the business meaning is to keep distinct elements** in an unmodifiable form. If duplicates indicate a problem (repeated input, misconfigured permissions, duplicate codes), do not let `copyOf` hide them; check and fail before merging.
 
-Phân biệt thêm ba ý: `null` vẫn bị cấm, `equals` quyết định thế nào là trùng, và `Set.copyOf` không được dùng như phép chọn “first wins”. Các hợp đồng này vẫn còn nguyên giá trị trên JDK hiện đại.
+Keep three additional points straight: `null` is still forbidden, `equals` defines what counts as a duplicate, and `Set.copyOf` must not be used as a "first wins" selector. These contracts remain fully intact on modern JDKs.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java 25 API — Set, mục `of` và `copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): mô tả exception khi trùng, null, đại diện bất kỳ và tính không cho sửa.
-- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): giải thích sự khác biệt khi chuyển `List` có trùng sang `Set.copyOf` và cách công bố collection không cho sửa.
-- [Oracle Java 25 API — Collectors.toUnmodifiableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): collector tạo unmodifiable Set từ Stream; xử lý phần tử trùng.
-- [Oracle Java 25 API — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List` cho phép phần tử trùng, phù hợp khi mọi lần xuất hiện đều mang ý nghĩa.
-- [Oracle Java 25 API — HashSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashSet.html): cấu trúc mutable có nguyên tắc phần tử duy nhất theo Set.
+- [Oracle Java 25 API — Set, `of` and `copyOf` sections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): describes exceptions on duplicates, `null`, arbitrary representative, and unmodifiability.
+- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): explains the behavior when converting a `List` with duplicates via `Set.copyOf` and how to publish unmodifiable collections.
+- [Oracle Java 25 API — Collectors.toUnmodifiableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): collector producing an unmodifiable Set from a Stream; duplicate element handling.
+- [Oracle Java 25 API — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List` permits duplicate elements, suited when every occurrence carries meaning.
+- [Oracle Java 25 API — HashSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashSet.html): mutable structure enforcing Set uniqueness rules.

@@ -1,16 +1,16 @@
-# Condition, semaphore và primitive đồng bộ tương thích với virtual thread
+# Conditions, Semaphores, and Virtual-Thread-Compatible Synchronization Primitives
 
-Virtual thread trong Java 21 có thể chờ trên nhiều primitive đồng bộ tiêu chuẩn mà không cần giữ một platform thread trong suốt thời gian chờ. Các API như `ReentrantLock` kết hợp `Condition`, `Semaphore`, `CountDownLatch` và `BlockingQueue` phù hợp để phối hợp tác vụ blocking. Khi virtual thread phải chờ, các primitive này thường park virtual thread để carrier thread có thể chạy virtual thread khác.
+Virtual threads in Java 21 can wait on many standard synchronization primitives without holding a platform thread for the entire wait duration. APIs such as `ReentrantLock` combined with `Condition`, `Semaphore`, `CountDownLatch`, and `BlockingQueue` are suitable for coordinating blocking tasks. When a virtual thread must wait, these primitives typically park the virtual thread so the carrier thread can run another virtual thread.
 
-Điều đó không có nghĩa mọi cách đồng bộ đều có hành vi giống nhau. Cần hiểu primitive nào phù hợp với bài toán, cách giải phóng tài nguyên, cách xử lý interruption và giới hạn pinning của runtime Java 21. Đặc biệt, không nên giữ monitor hoặc lock trong lúc thực hiện I/O lâu, vì điều đó có thể làm giảm khả năng mở rộng của ứng dụng.
+That does not mean every synchronization approach behaves identically. You need to understand which primitive fits the problem, how to release resources, how to handle interruption, and the pinning limits of the Java 21 runtime. In particular, do not hold a monitor or lock while performing long I/O, as doing so can reduce application scalability.
 
-## 1. Virtual thread chờ mà không chiếm carrier thread
+## 1. Virtual Threads Waiting Without Occupying a Carrier Thread
 
-Virtual thread được lập lịch trên các platform thread gọi là carrier thread. Khi virtual thread thực hiện một thao tác blocking được JDK hỗ trợ, runtime có thể park virtual thread và unmount nó khỏi carrier. Carrier thread sau đó có thể chạy một virtual thread khác.
+Virtual threads are scheduled on platform threads called carrier threads. When a virtual thread performs a JDK-supported blocking operation, the runtime can park the virtual thread and unmount it from its carrier. The carrier thread can then run another virtual thread.
 
-Các primitive trong `java.util.concurrent` như `Semaphore`, `CountDownLatch`, `BlockingQueue` và các lock dựa trên `AbstractQueuedSynchronizer` sử dụng cơ chế park/unpark để chờ và đánh thức thread. Vì vậy, khi virtual thread chờ permit, chờ latch, chờ queue hoặc chờ `Condition`, nó thường có thể nhường carrier thay vì giữ carrier trong trạng thái chờ.
+Primitives in `java.util.concurrent` such as `Semaphore`, `CountDownLatch`, `BlockingQueue`, and locks based on `AbstractQueuedSynchronizer` use the park/unpark mechanism to wait and wake threads. Therefore, when a virtual thread waits for a permit, a latch, a queue, or a `Condition`, it can typically yield its carrier rather than holding the carrier in a waiting state.
 
-Ví dụ, nhiều virtual thread có thể cùng chờ một semaphore:
+For example, many virtual threads can wait on a semaphore simultaneously:
 
 ```java
 Semaphore slots = new Semaphore(10);
@@ -25,29 +25,29 @@ void callService() throws InterruptedException {
 }
 ```
 
-Nếu đã có 10 task giữ permit, virtual thread tiếp theo chờ ở `acquire()`. Khi một task gọi `release()`, một thread đang chờ có thể được đánh thức để tiếp tục. Việc chờ này không đồng nghĩa với việc một platform thread phải nằm yên chờ permit.
+If 10 tasks already hold permits, the next virtual thread waits at `acquire()`. When a task calls `release()`, a waiting thread can be woken up to continue. This wait does not mean a platform thread must sit idle waiting for a permit.
 
-Dù vậy, các virtual thread đang chờ vẫn tồn tại và tiêu thụ bộ nhớ cùng trạng thái tác vụ. Nếu ứng dụng tạo lượng công việc không giới hạn, số virtual thread chờ vẫn có thể quá lớn. Khả năng unmount không thay thế giới hạn concurrency, admission control hoặc backpressure.
+Even so, waiting virtual threads still exist and consume memory along with task state. If an application creates unbounded work, the number of waiting virtual threads can still grow too large. The ability to unmount does not replace concurrency limits, admission control, or backpressure.
 
-## 2. Condition phối hợp dựa trên một điều kiện dùng chung
+## 2. Condition Coordinates Based on a Shared Condition
 
-`Condition` thuộc `java.util.concurrent.locks` và được tạo từ một đối tượng `Lock`. Nó cho phép một thread tạm dừng cho đến khi một điều kiện về trạng thái dùng chung có thể được thỏa mãn.
+`Condition` belongs to `java.util.concurrent.locks` and is created from a `Lock` object. It allows a thread to pause until a condition on shared state can be satisfied.
 
-Một lock có thể tạo nhiều condition riêng, ví dụ một condition cho biết buffer không rỗng và một condition cho biết buffer chưa đầy. Cách này giúp mô hình hóa producer-consumer rõ ràng hơn so với việc dùng một tín hiệu chung cho nhiều trạng thái.
+One lock can create multiple separate conditions—for instance, one condition indicating the buffer is not empty and another indicating the buffer is not full. This models producer-consumer patterns more clearly than using a single shared signal for multiple states.
 
-Các phương thức quan trọng:
+Important methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `await()` | Giải phóng lock và chờ được signal hoặc bị interrupt |
-| `awaitNanos(nanos)` | Chờ có giới hạn thời gian và trả về thời gian còn lại |
-| `await(timeout, unit)` | Chờ tối đa một khoảng thời gian, trả về kết quả có đạt tín hiệu trước timeout hay không |
-| `signal()` | Đánh thức một thread đang chờ trên condition |
-| `signalAll()` | Đánh thức tất cả thread đang chờ trên condition |
+| `await()` | Releases the lock and waits to be signaled or interrupted |
+| `awaitNanos(nanos)` | Waits with a time limit and returns the remaining time |
+| `await(timeout, unit)` | Waits up to a duration, returning whether a signal arrived before timeout |
+| `signal()` | Wakes one thread waiting on the condition |
+| `signalAll()` | Wakes all threads waiting on the condition |
 
-Thread phải giữ lock tương ứng khi gọi `await()`, `signal()` hoặc `signalAll()`. Nếu không sở hữu lock theo yêu cầu của implementation, thao tác có thể ném `IllegalMonitorStateException`.
+The thread must hold the corresponding lock when calling `await()`, `signal()`, or `signalAll()`. If it does not own the lock as required by the implementation, the operation may throw `IllegalMonitorStateException`.
 
-### Ví dụ buffer một phần tử
+### Single-Element Buffer Example
 
 ```java
 import java.util.concurrent.locks.Condition;
@@ -96,33 +96,33 @@ final class OneSlotBuffer<T> {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Producer gọi `put()`. Nếu buffer đang có dữ liệu, producer chờ trên `notFull`.
-- Consumer gọi `take()`. Nếu buffer rỗng, consumer chờ trên `notEmpty`.
-- Khi producer thêm dữ liệu, nó gọi `notEmpty.signal()` để đánh thức một consumer.
-- Khi consumer lấy dữ liệu, nó gọi `notFull.signal()` để đánh thức một producer.
+- Producer calls `put()`. If the buffer currently holds data, the producer waits on `notFull`.
+- Consumer calls `take()`. If the buffer is empty, the consumer waits on `notEmpty`.
+- When the producer adds data, it calls `notEmpty.signal()` to wake a consumer.
+- When the consumer removes data, it calls `notFull.signal()` to wake a producer.
 
-Vòng lặp `while` là bắt buộc về mặt thiết kế. Một thread có thể thức dậy do spurious wakeup, do một thread khác đã thay đổi trạng thái trước khi nó lấy lại lock, hoặc do nhiều thread cùng được đánh thức. Sau khi thức dậy và lấy lại lock, thread phải kiểm tra điều kiện một lần nữa.
+The `while` loop is mandatory by design. A thread may wake up due to a spurious wakeup, because another thread altered the state before it reacquired the lock, or because multiple threads were woken up together. After waking and reacquiring the lock, the thread must check the condition again.
 
-### await() nhả lock và lấy lại lock
+### await() Releases and Reacquires the Lock
 
-Khi gọi `await()`, thread giải phóng lock liên kết với condition và chuyển sang trạng thái chờ. Khi được signal hoặc bị interrupt, nó phải lấy lại lock trước khi `await()` trả về hoặc ném `InterruptedException`.
+When calling `await()`, the thread releases the lock associated with the condition and transitions to a waiting state. When signaled or interrupted, it must reacquire the lock before `await()` returns or throws `InterruptedException`.
 
-Với `ReentrantLock`, cơ chế chờ của condition dựa trên cơ chế park/unpark. Virtual thread đang chờ có thể unmount khỏi carrier. Đoạn code giữ lock trước khi gọi `await()` vẫn cần ngắn và không được giữ thêm lock không cần thiết.
+With `ReentrantLock`, condition waiting relies on the park/unpark mechanism. Waiting virtual threads can unmount from their carriers. The code holding the lock before calling `await()` must still be short and must not hold extra unnecessary locks.
 
-### signal() và signalAll()
+### signal() and signalAll()
 
-`signal()` đánh thức một thread chờ; `signalAll()` đánh thức tất cả thread đang chờ trên condition đó. Chọn phương thức nào phụ thuộc vào invariant và số lượng thread có thể tiếp tục:
+`signal()` wakes one waiting thread; `signalAll()` wakes all threads waiting on that condition. Which method to choose depends on invariants and how many threads can proceed:
 
-- Dùng `signal()` khi một thay đổi trạng thái chỉ cho phép một waiter tiến lên, và một waiter được đánh thức là đủ để tiếp tục tiến trình.
-- Dùng `signalAll()` khi nhiều waiter có thể đủ điều kiện sau một thay đổi hoặc khi cần để tất cả waiter tự kiểm tra lại điều kiện.
+- Use `signal()` when a state change allows only one waiter to advance, and waking one waiter is enough to continue progress.
+- Use `signalAll()` when multiple waiters may become eligible after a change or when all waiters need to recheck the condition themselves.
 
-Đánh thức thread không có nghĩa điều kiện đã chắc chắn đúng khi thread đó chạy tiếp. Thread phải lấy lại lock và kiểm tra predicate trong vòng lặp.
+Waking a thread does not mean the condition is guaranteed to be true when that thread resumes. The thread must reacquire the lock and check the predicate in a loop.
 
-## 3. Semaphore giới hạn số tác vụ đi vào vùng tài nguyên
+## 3. Semaphore Limits the Number of Tasks Entering a Resource Region
 
-`Semaphore` quản lý một số lượng permit. Task phải lấy permit trước khi vào vùng công việc bị giới hạn và trả permit sau khi hoàn thành. Đây là primitive phù hợp để giới hạn số thao tác đồng thời tới database, HTTP service hoặc tài nguyên có capacity hữu hạn.
+`Semaphore` manages a number of permits. Tasks must acquire a permit before entering the restricted work region and release the permit upon completion. This is the right primitive for limiting concurrent operations to a database, HTTP service, or resource with finite capacity.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -145,29 +145,29 @@ final class RemoteServiceGate {
 }
 ```
 
-Tối đa 20 task có thể giữ permit và gọi dịch vụ cùng lúc. Task không lấy được permit trong 100 ms có thể bị từ chối hoặc chuyển sang fallback theo chính sách ứng dụng.
+At most 20 tasks can hold permits and call the service concurrently. Tasks unable to acquire a permit within 100 ms can be rejected or routed to a fallback according to application policy.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-- `acquire()`: chờ đến khi lấy được permit hoặc bị interrupt.
-- `acquireUninterruptibly()`: chờ không phản hồi interruption; chỉ dùng khi hợp đồng tác vụ thực sự yêu cầu.
-- `tryAcquire()`: thử lấy permit ngay, không chờ.
-- `tryAcquire(timeout, unit)`: chờ có giới hạn thời gian.
-- `release()`: trả permit để task khác có thể tiếp tục.
+- `acquire()`: waits until a permit is acquired or interrupted.
+- `acquireUninterruptibly()`: waits without responding to interruption; use only when the task contract strictly requires it.
+- `tryAcquire()`: attempts to acquire a permit immediately without waiting.
+- `tryAcquire(timeout, unit)`: waits with a time limit.
+- `release()`: returns a permit so another task can proceed.
 
-Semaphore không theo dõi quyền sở hữu permit theo thread. Một thread khác vẫn có thể gọi `release()`. Vì vậy, ứng dụng phải tự bảo đảm mỗi permit được trả đúng số lần; trả thừa permit làm tăng capacity hiệu dụng ngoài dự kiến.
+`Semaphore` does not track permit ownership by thread. Another thread can still call `release()`. Therefore, the application must ensure each permit is returned the exact number of times; returning extra permits unexpectedly increases effective capacity.
 
-Có thể tạo semaphore công bằng bằng `new Semaphore(permits, true)`. Chế độ fair phục vụ waiter theo thứ tự FIFO trong các điểm chọn hàng đợi được semaphore bảo đảm, nhưng thường có chi phí throughput. `tryAcquire()` không có timeout không tuân thủ fairness và có thể lấy permit ngay cả khi waiter khác đang chờ. Chỉ bật fairness khi thứ tự chờ là yêu cầu thực tế.
+A fair semaphore can be created with `new Semaphore(permits, true)`. Fair mode serves waiters in FIFO order at semaphore-guaranteed queue selection points, though typically at a throughput cost. Zero-timeout `tryAcquire()` does not honor fairness and can grab a permit even if another waiter is queued. Only enable fairness when waiting order is an actual requirement.
 
-### Semaphore không phải rate limiter
+### Semaphore Is Not a Rate Limiter
 
-Semaphore giới hạn số tác vụ đang giữ permit cùng lúc. Nếu mỗi thao tác hoàn tất rất nhanh, một semaphore 10 permit vẫn có thể cho phép hàng nghìn request bắt đầu trong một giây. Muốn giới hạn số request theo thời gian, cần thêm rate limiter hoặc cơ chế quota.
+A semaphore limits how many tasks hold permits at the same time. If each operation completes very quickly, a 10-permit semaphore can still allow thousands of requests to start in one second. To limit request rate over time, add a rate limiter or quota mechanism.
 
-Không giữ permit trong lúc thực hiện công việc không thuộc dependency bị giới hạn. Hãy lấy permit ngay trước thao tác cần bảo vệ và trả permit ngay khi thao tác đó kết thúc.
+Do not hold permits while doing work that does not belong to the limited dependency. Acquire the permit right before the operation needing protection and release it as soon as that operation finishes.
 
-## 4. CountDownLatch chờ một nhóm tác vụ hoàn tất
+## 4. CountDownLatch Waits for a Group of Tasks to Complete
 
-`CountDownLatch` cho phép một hoặc nhiều thread chờ cho đến khi bộ đếm về 0. Mỗi task hoàn tất gọi `countDown()`; thread điều phối gọi `await()`.
+`CountDownLatch` allows one or more threads to wait until a counter reaches 0. Each task calls `countDown()` upon completion; the coordinating thread calls `await()`.
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -199,15 +199,15 @@ public class BatchExample {
 }
 ```
 
-`finally` bảo đảm bộ đếm giảm ngay cả khi task kết thúc do exception. Tuy nhiên, latch chỉ báo rằng task đã kết thúc phần xử lý được bọc; nó không tự truyền exception từ các Future về thread đang chờ. Nếu cần thu thập lỗi, hãy giữ Future và gọi `get()`, hoặc dùng một cơ chế kết hợp kết quả phù hợp.
+`finally` ensures the counter decrements even if the task terminates with an exception. However, a latch only signals that tasks finished their wrapped processing; it does not automatically propagate exceptions from `Future`s to the waiting thread. If you need to collect errors, retain the `Future`s and call `get()`, or use an appropriate result-combining mechanism.
 
-`CountDownLatch` là one-shot: sau khi bộ đếm về 0, nó không thể reset để dùng cho đợt công việc mới. Nếu cần đồng bộ nhiều vòng lặp, cân nhắc `CyclicBarrier` hoặc `Phaser`.
+`CountDownLatch` is one-shot: once the count reaches 0, it cannot be reset for a new batch of work. If you need multi-round synchronization, consider `CyclicBarrier` or `Phaser`.
 
-Virtual thread chờ ở `await()` có thể park và nhường carrier. Điều này giúp thread điều phối có thể chờ mà không chiếm một carrier chỉ để ngủ.
+A virtual thread waiting at `await()` can park and yield its carrier. This allows the coordinating thread to wait without occupying a carrier just to sleep.
 
-## 5. BlockingQueue và hàng đợi có capacity
+## 5. BlockingQueue and Capacity-Bounded Queues
 
-`BlockingQueue` cung cấp thao tác chờ khi queue rỗng hoặc đầy. Với queue có giới hạn, producer bị chặn khi không còn chỗ và consumer bị chặn khi chưa có phần tử. Đây là một cách tạo backpressure đơn giản giữa hai nhóm tác vụ.
+`BlockingQueue` provides blocking operations when the queue is empty or full. With a bounded queue, producers block when no space remains and consumers block when no element is available. This is a straightforward way to create backpressure between two groups of tasks.
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -226,22 +226,22 @@ Job nextJob() throws InterruptedException {
 }
 ```
 
-`put()` chờ cho đến khi có chỗ; `take()` chờ cho đến khi có phần tử. Các thao tác chờ này trong implementation chuẩn của JDK tương thích với virtual thread. Queue giới hạn 100 phần tử giúp lượng công việc đang chờ không tăng vô hạn.
+`put()` waits until space is available; `take()` waits until an element is available. These waiting operations in standard JDK implementations are compatible with virtual threads. A queue bounded to 100 elements prevents queued work from growing without bound.
 
-Khi không muốn chờ vô thời hạn, có thể dùng:
+When you do not want to wait indefinitely, you can use:
 
-- `offer(item)`: thử thêm ngay, trả `false` nếu queue đầy.
-- `offer(item, timeout, unit)`: chờ có giới hạn.
-- `poll()`: lấy ngay nếu có phần tử, nếu không trả `null`.
-- `poll(timeout, unit)`: chờ có giới hạn để lấy phần tử.
+- `offer(item)`: attempts to insert immediately, returning `false` if the queue is full.
+- `offer(item, timeout, unit)`: waits with a time limit.
+- `poll()`: retrieves immediately if an element is present, otherwise returns `null`.
+- `poll(timeout, unit)`: waits with a time limit to retrieve an element.
 
-Chọn chính sách khi queue đầy: từ chối request, trả lỗi overload, giảm tốc độ producer hoặc lưu vào hệ thống bền vững. Không nên chuyển sang một queue không giới hạn chỉ để tránh producer bị block, vì điều đó có thể chuyển overload thành vấn đề bộ nhớ.
+Choose a policy for when the queue is full: reject the request, return an overload error, slow down the producer, or persist to durable storage. Do not switch to an unbounded queue just to avoid blocking producers, as that can turn overload into a memory issue.
 
-## 6. CyclicBarrier và Phaser cho phối hợp theo pha
+## 6. CyclicBarrier and Phaser for Phase-Based Coordination
 
-Khi nhiều task cần chờ nhau tới cùng một điểm trước khi tiếp tục, có thể dùng barrier thay vì tự quản lý cờ trạng thái.
+When multiple tasks must wait for one another to reach the same point before continuing, a barrier can be used instead of manually managing state flags.
 
-`CyclicBarrier` cho phép một nhóm thread chờ tại barrier cho đến khi đủ số bên tham gia. Barrier có thể tái sử dụng cho các vòng tiếp theo.
+`CyclicBarrier` allows a group of threads to wait at a barrier until the required number of parties arrive. The barrier can be reused for subsequent rounds.
 
 ```java
 import java.util.concurrent.CyclicBarrier;
@@ -255,25 +255,25 @@ void runPhase() throws Exception {
 }
 ```
 
-Ví dụ, ba task tải ba phân vùng dữ liệu độc lập. Mỗi task chờ tại barrier; chỉ khi cả ba đến nơi, chúng mới tiếp tục tính toán giai đoạn kế tiếp. Nếu một thread đang chờ bị interrupt, hết timeout hoặc barrier action thất bại, barrier chuyển sang trạng thái broken và các bên chờ có thể nhận `BrokenBarrierException`. Nếu một task thất bại trước khi gọi `await()`, barrier không tự biết việc đó; các task còn lại có thể chờ mãi nếu không đặt timeout hoặc có cơ chế hủy phối hợp.
+For example, three tasks load three independent data partitions. Each task waits at the barrier; only once all three arrive do they proceed to the next phase of calculation. If a waiting thread is interrupted, times out, or the barrier action fails, the barrier enters a broken state and waiting parties can receive `BrokenBarrierException`. If one task fails before calling `await()`, the barrier does not automatically know; remaining tasks may wait forever unless a timeout or coordinated cancellation mechanism is in place.
 
-`Phaser` phù hợp hơn khi số bên tham gia thay đổi theo thời gian hoặc cần nhiều phase. Các task đăng ký tham gia, hoàn tất một phase bằng `arrive()` hoặc `arriveAndAwaitAdvance()`, rồi chuyển sang phase tiếp theo. Chọn barrier theo đúng cấu trúc phối hợp; không dùng chúng để thay thế semaphore giới hạn tài nguyên.
+`Phaser` is more suitable when the number of participants changes over time or multiple phases are needed. Tasks register, finish a phase via `arrive()` or `arriveAndAwaitAdvance()`, and move to the next phase. Choose barriers according to the exact coordination structure; do not use them to replace a resource-limiting semaphore.
 
-Các phương thức chờ của `CyclicBarrier` và `Phaser` dựa trên cơ chế đồng bộ của JDK và có thể được dùng từ virtual thread. Vẫn cần xác định timeout, interruption và cách xử lý khi một bên tham gia không bao giờ đến barrier.
+The wait methods of `CyclicBarrier` and `Phaser` rely on JDK synchronization mechanisms and can be used from virtual threads. You still must define timeouts, interruption handling, and how to handle a participant that never arrives at the barrier.
 
-## 7. ReentrantLock và synchronized trong Java 21
+## 7. ReentrantLock and synchronized in Java 21
 
-Cả `synchronized` và `ReentrantLock` đều bảo vệ vùng trạng thái dùng chung, nhưng có khác biệt về API và hành vi khi virtual thread bị block.
+Both `synchronized` and `ReentrantLock` protect shared state regions, but they differ in API and behavior when a virtual thread blocks.
 
-`ReentrantLock` cung cấp:
+`ReentrantLock` provides:
 
-- `lockInterruptibly()` để chờ lấy lock và có thể phản hồi interrupt.
-- `tryLock()` để thử lấy lock ngay.
-- `tryLock(timeout, unit)` để chờ lấy lock có giới hạn.
-- Nhiều `Condition` để chờ các predicate khác nhau.
-- `unlock()` tường minh, thường được đặt trong `finally`.
+- `lockInterruptibly()` to wait for the lock while responding to interrupts.
+- `tryLock()` to try acquiring the lock immediately.
+- `tryLock(timeout, unit)` to wait for the lock with a time limit.
+- Multiple `Condition`s to wait on different predicates.
+- Explicit `unlock()`, typically placed in `finally`.
 
-Ví dụ:
+Example:
 
 ```java
 Lock lock = new ReentrantLock();
@@ -288,66 +288,66 @@ void update() throws InterruptedException {
 }
 ```
 
-Trong Java 21, virtual thread bị pin vào carrier khi đang thực thi trong một vùng `synchronized` hoặc native method. Pinning trở thành vấn đề về khả năng mở rộng khi virtual thread thực hiện thao tác blocking trong lúc bị pin: nó không thể unmount khỏi carrier trong thời gian đó. Nếu vùng synchronized chứa I/O blocking hoặc thao tác chờ lâu, carrier có thể bị giữ lại.
+In Java 21, a virtual thread is pinned to its carrier when executing inside a `synchronized` region or native method. Pinning becomes a scalability issue when the virtual thread performs a blocking operation while pinned: it cannot unmount from the carrier during that time. If a `synchronized` region contains blocking I/O or long waits, the carrier can be held.
 
-Vì vậy, với runtime Java 21, nên giữ vùng `synchronized` ngắn và không thực hiện I/O hoặc chờ dependency bên trong monitor. Nếu cần chờ lock có thể bị tranh chấp hoặc chờ condition trong thời gian dài, `ReentrantLock` và `Condition` thường là lựa chọn phù hợp hơn vì cơ chế park/unpark cho phép virtual thread nhường carrier.
+Therefore, on the Java 21 runtime, keep `synchronized` regions short and do not perform I/O or wait on dependencies inside a monitor. When waiting on a potentially contended lock or waiting on a condition for a long time is required, `ReentrantLock` and `Condition` are typically better choices because park/unpark allows virtual threads to yield their carrier.
 
-Không cần thay tất cả `synchronized` bằng `ReentrantLock`. Các vùng synchronized ngắn, không block thường vẫn đơn giản và phù hợp. Chỉ chọn lock khác khi cần timeout, interruptible acquisition, nhiều condition hoặc cần tránh pinning trong workload Java 21.
+There is no need to replace all `synchronized` with `ReentrantLock`. Short, non-blocking `synchronized` regions remain simple and appropriate. Only choose another lock when timeouts, interruptible acquisition, multiple conditions, or avoiding pinning in Java 21 workloads are needed.
 
-Lưu ý về phiên bản: phần pinning ở đây mô tả runtime Java 21. JDK 24 đã cải thiện việc đồng bộ monitor để virtual thread không còn bị pin chỉ vì block trong synchronized theo cách của Java 21. Khi ứng dụng chạy trên JDK mới hơn, hãy kiểm tra hành vi theo phiên bản runtime thực tế thay vì áp dụng nguyên xi giới hạn pinning của Java 21.
+Version note: the pinning discussion here describes the Java 21 runtime. JDK 24 improved monitor synchronization so virtual threads are no longer pinned merely for blocking inside `synchronized` as in Java 21. When an application runs on a newer JDK, verify behavior against the actual runtime version instead of applying Java 21 pinning limits verbatim.
 
-## 8. Những thao tác cần tránh khi dùng virtual thread
+## 8. Practices to Avoid When Using Virtual Threads
 
-Một số thiết kế có thể làm mất lợi ích của virtual thread hoặc tạo contention:
+Certain designs can negate the benefits of virtual threads or create contention:
 
-- Giữ monitor hoặc lock trong lúc gọi HTTP, truy vấn database hoặc chờ một dịch vụ từ xa.
-- Dùng một lock toàn cục cho mọi request dù các request có thể xử lý độc lập.
-- Giữ semaphore permit trong toàn bộ request dù chỉ một đoạn ngắn cần truy cập dependency.
-- Dùng queue không giới hạn và tạo task nhanh hơn tốc độ consumer.
-- Gọi `await()` nhưng không kiểm tra lại predicate trong vòng `while`.
-- Bỏ qua `InterruptedException` hoặc không trả permit/unlock trong `finally`.
-- Dùng `CountDownLatch` như primitive tái sử dụng cho nhiều vòng.
-- Dùng `CyclicBarrier` hoặc `Phaser` cho bài toán chỉ cần giới hạn số thao tác đồng thời.
+- Holding a monitor or lock while calling HTTP, querying a database, or waiting on a remote service.
+- Using a single global lock for all requests even though requests can be processed independently.
+- Holding a semaphore permit for the entire request when only a short segment accesses the dependency.
+- Using an unbounded queue and generating tasks faster than consumers can drain them.
+- Calling `await()` without rechecking the predicate in a `while` loop.
+- Swallowing `InterruptedException` or failing to release permits/unlock in `finally`.
+- Using `CountDownLatch` as a reusable primitive across multiple rounds.
+- Using `CyclicBarrier` or `Phaser` for problems that only require limiting concurrent operations.
 
-Một virtual thread có thể bị park mà không giữ carrier, nhưng nếu nó đang giữ lock, permit, connection hoặc transaction thì tài nguyên đó vẫn bị giữ. Tối ưu đồng bộ không chỉ là giải phóng carrier; còn phải rút ngắn thời gian giữ tài nguyên dùng chung.
+A virtual thread can be parked without holding a carrier, but if it holds a lock, permit, connection, or transaction, that resource remains held. Optimizing synchronization is not just about freeing carriers; you must also shorten the hold duration of shared resources.
 
-## 9. Quan sát pinning và điểm nghẽn
+## 9. Observing Pinning and Bottlenecks
 
-Trong Java 21, Java Flight Recorder có event `jdk.VirtualThreadPinned` để ghi nhận trường hợp virtual thread bị pin trong một khoảng thời gian đủ dài theo ngưỡng cấu hình. Có thể dùng JFR để xác định stack trace và vị trí code gây pinning.
+In Java 21, Java Flight Recorder includes the `jdk.VirtualThreadPinned` event to record cases where a virtual thread is pinned longer than a configured threshold. JFR can be used to identify the stack trace and code location causing pinning.
 
-Khi điều tra hiệu năng, theo dõi đồng thời:
+When investigating performance, monitor simultaneously:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| Số virtual thread đang chạy/chờ | Phát hiện lượng task tích tụ |
-| Carrier utilization | Xem carrier có bị giữ bởi blocking hoặc pinning hay không |
-| Thời gian chờ lock | Xác định lock contention |
-| Semaphore permit usage | Kiểm tra giới hạn dependency có thường xuyên hết permit |
-| Queue depth | Đo lượng công việc đang chờ |
-| Request latency và timeout | Phát hiện ảnh hưởng đến người dùng |
-| Connection pool usage | Xác định tài nguyên ngoài JVM đang bị bão hòa |
+| Running/waiting virtual thread count | Detect task accumulation |
+| Carrier utilization | See whether carriers are held by blocking or pinning |
+| Lock wait time | Identify lock contention |
+| Semaphore permit usage | Check whether dependency limits frequently exhaust permits |
+| Queue depth | Measure queued work |
+| Request latency and timeouts | Detect user-facing impact |
+| Connection pool usage | Identify saturation of external JVM resources |
 
-Không tăng số carrier thread chỉ để che một vùng code bị pinning kéo dài. Trước hết, xác định đoạn blocking, rút ngắn vùng giữ monitor hoặc chuyển sang primitive phù hợp. Sau thay đổi, đo lại bằng workload đại diện.
+Do not increase carrier thread count just to mask a code region with prolonged pinning. First locate the blocking segment, shorten the monitor hold region, or switch to an appropriate primitive. After changes, re-measure with a representative workload.
 
-## 10. Chọn primitive theo bài toán
+## 10. Choosing a Primitive by Problem
 
-| Nhu cầu | Primitive phù hợp |
+| Need | Appropriate Primitive |
 |---|---|
-| Chờ một điều kiện về trạng thái dùng chung | `ReentrantLock` + `Condition` |
-| Giới hạn số thao tác đồng thời | `Semaphore` |
-| Chờ một nhóm task hoàn tất một lần | `CountDownLatch` |
-| Producer-consumer với hàng đợi có capacity | `BlockingQueue` |
-| Nhiều task đồng bộ tại cùng một phase | `CyclicBarrier` |
-| Nhiều phase với số bên tham gia có thể thay đổi | `Phaser` |
-| Bảo vệ vùng cập nhật ngắn và đơn giản | `synchronized` hoặc `Lock` |
+| Waiting on a shared state condition | `ReentrantLock` + `Condition` |
+| Limiting concurrent operations | `Semaphore` |
+| Waiting once for a group of tasks to finish | `CountDownLatch` |
+| Producer-consumer with bounded queue | `BlockingQueue` |
+| Multiple tasks synchronizing at the same phase | `CyclicBarrier` |
+| Multiple phases with changing participant count | `Phaser` |
+| Protecting short, simple update regions | `synchronized` or `Lock` |
 
-Hãy chọn primitive theo invariant cần bảo vệ, số lượng bên tham gia, khả năng hủy, timeout và nhu cầu tái sử dụng. Không chọn primitive chỉ vì nó “tương thích virtual thread”; điều quan trọng là nó thể hiện đúng mô hình phối hợp và không giữ tài nguyên lâu hơn cần thiết.
+Choose primitives based on the invariants to protect, participant count, cancellation capability, timeouts, and reusability needs. Do not pick a primitive merely because it is "virtual-thread compatible"; what matters is that it models the coordination accurately and does not hold resources longer than necessary.
 
-## Kết luận
+## Conclusion
 
-Trong Java 21, `Condition`, `Semaphore`, `CountDownLatch`, `BlockingQueue`, `CyclicBarrier` và `Phaser` là các primitive hữu ích để phối hợp virtual thread. Các thao tác chờ dựa trên cơ chế park/unpark của JDK thường cho phép virtual thread nhường carrier trong lúc chờ. Dùng `Condition` với predicate trong vòng `while`, trả semaphore permit và lock trong `finally`, giới hạn queue và xử lý interruption rõ ràng. Với Java 21, tránh blocking lâu trong vùng `synchronized` vì có thể pin carrier; khi cần chờ lâu, cân nhắc `ReentrantLock` và `Condition`.
+In Java 21, `Condition`, `Semaphore`, `CountDownLatch`, `BlockingQueue`, `CyclicBarrier`, and `Phaser` are useful primitives for coordinating virtual threads. Waiting operations backed by the JDK's park/unpark mechanism typically let virtual threads yield their carriers while waiting. Use `Condition` with predicates in `while` loops, release semaphore permits and locks in `finally`, bound queues, and handle interruption explicitly. With Java 21, avoid long blocking inside `synchronized` regions as it can pin carriers; when long waits are needed, consider `ReentrantLock` and `Condition`.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API — Condition](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/Condition.html)
 - [Java SE 21 API — ReentrantLock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html)

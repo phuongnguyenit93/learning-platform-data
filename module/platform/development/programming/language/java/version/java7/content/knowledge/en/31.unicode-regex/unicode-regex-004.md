@@ -1,33 +1,33 @@
-# Lớp ký tự theo script và thuộc tính Unicode trong Java Regex
+# Script-Based and Unicode Property Character Classes in Java Regex
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and Scope
 
-Khi xử lý tên người, văn bản đa ngôn ngữ, tìm kiếm hoặc kiểm tra một chuỗi, các khoảng ASCII như `[A-Za-z]` chỉ nhận chữ cái tiếng Anh không dấu. Java cung cấp các **lớp ký tự dựa trên thuộc tính Unicode** trong `java.util.regex.Pattern`, giúp diễn đạt rõ hơn “chữ thuộc hệ chữ Latin”, “một chữ cái bất kỳ”, “chữ số thập phân” hoặc “một ký tự trong khối Unicode”.
+When processing person names, multilingual text, or searching and validating strings, ASCII ranges such as `[A-Za-z]` only match unaccented English letters. Java provides **Unicode property-based character classes** in `java.util.regex.Pattern`, making it clearer to express "a letter in the Latin script", "any letter", "a decimal digit", or "a character in a Unicode block".
 
-Sau bài này, bạn có thể:
-- Phân biệt **script**, **block**, **general category** và **binary property**; chọn thuộc tính đúng với yêu cầu.
-- Viết và kết hợp `\p{...}`, `\P{...}`, lớp ký tự, phép giao/trừ trong regex Java.
-- Áp dụng các lớp đó qua `Pattern`/`Matcher`; hiểu ảnh hưởng của cờ Unicode và cách biểu diễn dấu tiếng Việt.
-- Nhận ra giới hạn của regex Unicode khi xử lý combining mark, ký tự ngoài BMP và dữ liệu cần bảo mật.
+After this lesson, you will be able to:
+- Distinguish **script**, **block**, **general category**, and **binary property**, and choose the right property for a requirement.
+- Write and combine `\p{...}`, `\P{...}`, character classes, and intersection/subtraction operations in Java regex.
+- Apply these classes via `Pattern`/`Matcher`, and understand the effect of Unicode flags and how Vietnamese diacritics are represented.
+- Recognize limitations of Unicode regex when handling combining marks, supplementary characters outside the BMP, and security-sensitive inputs.
 
-Các cú pháp cốt lõi này có từ Java 7 và **vẫn được hỗ trợ trong các JDK hiện đại**. Ví dụ bên dưới được viết cho Java 17+; tính tập hợp ký tự cụ thể phụ thuộc phiên bản dữ liệu Unicode đi kèm JDK đang chạy.
+These core syntaxes have existed since Java 7 and **remain supported in modern JDKs**. The examples below are written for Java 17+; exact character set membership depends on the Unicode data version bundled with the running JDK.
 
-## 2. Bốn cách phân loại ký tự Unicode
+## 2. Four Ways to Classify Unicode Characters
 
-Một ký tự Unicode có thể đồng thời mang nhiều thuộc tính. Ví dụ, `é` là một **chữ cái viết thường** (general category `Ll`), thuộc **script Latin**, và thuộc một **block** nhất định. Đây là các chiều phân loại khác nhau, không thay thế cho nhau.
+A single Unicode character can carry multiple properties simultaneously. For example, `é` is a **lowercase letter** (general category `Ll`), belongs to the **Latin script**, and resides in a specific **block**. These are orthogonal classification dimensions, not interchangeable substitutes.
 
-| Thuộc tính | Ý nghĩa | Cú pháp Java Regex | Khi nên dùng |
+| Property | Meaning | Java Regex Syntax | When to Use |
 | --- | --- | --- | --- |
-| **Script** | Hệ chữ mà mã ký tự được gán, ví dụ Latin, Han, Cyrillic, Hiragana | `\p{sc=Latin}`, `\p{IsHan}` | Lọc/nhận biết hệ chữ |
-| **Block** | Khoảng mã liên tiếp được đặt tên trong bảng Unicode | `\p{InGreek}`, `\p{blk=Basic_Latin}` | Xử lý một vùng mã cụ thể |
-| **General category** | Loại ký tự: letter, mark, number, punctuation, symbol… | `\p{L}`, `\p{gc=Lu}`, `\p{Nd}` | Kiểm tra loại ký tự không phụ thuộc ngôn ngữ |
-| **Binary property** | Thuộc tính đúng/sai: Alphabetic, White_Space, Uppercase… | `\p{IsAlphabetic}`, `\p{IsWhite_Space}` | Kiểm tra một đặc tính Unicode |
+| **Script** | Writing system assigned to the code point, e.g., Latin, Han, Cyrillic, Hiragana | `\p{sc=Latin}`, `\p{IsHan}` | Filtering/identifying writing systems |
+| **Block** | Contiguous named range of code points in the Unicode table | `\p{InGreek}`, `\p{blk=Basic_Latin}` | Targeting a specific code range |
+| **General category** | Character type: letter, mark, number, punctuation, symbol... | `\p{L}`, `\p{gc=Lu}`, `\p{Nd}` | Checking character type regardless of language |
+| **Binary property** | Boolean character property: Alphabetic, White_Space, Uppercase... | `\p{IsAlphabetic}`, `\p{IsWhite_Space}` | Checking a specific Unicode trait |
 
-**Đơn vị xét** là *Unicode code point*, không nhất thiết là một ký tự hiển thị hoàn chỉnh. Một chữ có dấu có thể gồm một code point đã ghép sẵn (ví dụ `é`) hoặc hai code point (`e` rồi đến dấu sắc kết hợp U+0301). Chúng có thể nhìn giống nhau nhưng được regex phân loại khác nhau.
+**The unit evaluated** is a *Unicode code point*, not necessarily a complete visible character. An accented letter may consist of one precomposed code point (e.g., `é`) or two code points (`e` followed by combining acute accent U+0301). They may look identical yet be classified differently by regex.
 
-### 2.1. Script: `\p{sc=...}` và `\p{Is...}`
+### 2.1. Script: `\p{sc=...}` and `\p{Is...}`
 
-Script mô tả hệ chữ. Java `Pattern` nhận tên script thông qua `Character.UnicodeScript`; hai kiểu viết sau tương đương:
+Script describes a writing system. Java `Pattern` resolves script names via `Character.UnicodeScript`; the following forms are equivalent:
 
 ~~~regex
 \p{sc=Latin}
@@ -35,20 +35,20 @@ Script mô tả hệ chữ. Java `Pattern` nhận tên script thông qua `Charac
 \p{IsLatin}
 ~~~
 
-Một số ví dụ đang hữu ích:
-- `\p{sc=Latin}`: chữ thuộc hệ Latin như `A`, `é`, `ắ` (ở dạng code point dựng sẵn).
-- `\p{sc=Han}` hoặc `\p{IsHan}`: chữ Hán.
-- `\p{sc=Hiragana}`: chữ Hiragana; `\p{sc=Katakana}`: Katakana.
-- `\p{sc=Arabic}`, `\p{sc=Cyrillic}`, `\p{sc=Greek}`: các hệ chữ tương ứng.
-- `\p{sc=Common}`: các ký tự dùng chung cho nhiều hệ chữ; `\p{sc=Inherited}`: nhiều dấu kết hợp có script kế thừa theo ngữ cảnh.
+Useful examples:
+- `\p{sc=Latin}`: Latin-script letters such as `A`, `é`, `ắ` (in precomposed code point form).
+- `\p{sc=Han}` or `\p{IsHan}`: Han (CJK ideograph) characters.
+- `\p{sc=Hiragana}`: Hiragana characters; `\p{sc=Katakana}`: Katakana.
+- `\p{sc=Arabic}`, `\p{sc=Cyrillic}`, `\p{sc=Greek}`: the respective writing systems.
+- `\p{sc=Common}`: characters shared across scripts; `\p{sc=Inherited}`: many combining marks whose script is inherited from context.
 
-Không được suy ra “mọi thứ xuất hiện trong một từ tiếng Việt đều có script Latin”: dấu kết hợp tách rời có thể thuộc `Inherited`; chữ số và nhiều dấu câu thuộc `Common`. Vì vậy `\p{sc=Latin}+` phù hợp để tìm **chuỗi liên tiếp các code point Latin**, nhưng có thể không nhận nguyên vẹn một từ ở dạng Unicode phân rã.
+Do not assume "everything appearing in a Vietnamese word has script Latin": standalone combining marks may belong to `Inherited`; digits and many punctuation marks belong to `Common`. Thus `\p{sc=Latin}+` is suited for finding **contiguous runs of Latin code points**, but may not match an entire word in decomposed Unicode form.
 
-Script là thuộc tính của code point, **không phải công cụ nhận diện ngôn ngữ**: tiếng Việt, tiếng Anh và nhiều ngôn ngữ khác cùng dùng chữ Latin; nhiều ngôn ngữ cũng dùng kết hợp nhiều hệ chữ.
+Script is a property of a code point, **not a language detector**: Vietnamese, English, and many other languages all use the Latin script; conversely, some languages mix multiple scripts.
 
-### 2.2. Block: `\p{In...}` và `\p{blk=...}`
+### 2.2. Block: `\p{In...}` and `\p{blk=...}`
 
-Block là vùng mã Unicode. Cú pháp:
+A block is a contiguous region of Unicode code points. Syntax:
 
 ~~~regex
 \p{InBasic_Latin}
@@ -57,33 +57,33 @@ Block là vùng mã Unicode. Cú pháp:
 \p{InGreek}
 ~~~
 
-**Script khác block.** Ký tự `7` thuộc block `Basic_Latin` (vùng ASCII) nhưng không thuộc script `Latin`. Ngược lại, nhiều chữ Latin có dấu ở các block khác `Basic_Latin`. Tương tự, lọc chữ Greek bằng block `Greek` có thể bỏ sót ký tự Greek trong các block khác như `Greek_Extended`.
+**Script is not block.** The character `7` belongs to the `Basic_Latin` block (the ASCII range) but does not belong to the `Latin` script. Conversely, many accented Latin letters reside in blocks outside `Basic_Latin`. Similarly, filtering Greek letters with the `Greek` block can miss Greek characters located in other blocks such as `Greek_Extended`.
 
-Nếu yêu cầu là “chữ viết hệ Latin”, thường chọn script; nếu yêu cầu thực sự gắn với một vùng mã Unicode, mới chọn block. Block không phải định nghĩa đầy đủ về một ngôn ngữ.
+If the requirement is "letters of the Latin writing system", choose script; only choose block when the requirement genuinely targets a Unicode code range. A block is not a complete definition of a language.
 
-### 2.3. General category: `\p{L}`, `\p{Nd}`, `\p{gc=...}`
+### 2.3. General Category: `\p{L}`, `\p{Nd}`, `\p{gc=...}`
 
-General category phân loại theo chức năng của **từng code point**, không theo hệ chữ.
+General category classifies **each code point** by function, independent of writing system.
 
-| Category | Nghĩa | Ví dụ mục đích |
+| Category | Meaning | Example Use Case |
 | --- | --- | --- |
-| `L` | Tất cả chữ cái (`Lu`, `Ll`, `Lt`, `Lm`, `Lo`) | Tên chứa chữ thuộc nhiều hệ chữ |
-| `Lu`, `Ll` | Chữ hoa, chữ thường | Kiểm tra kiểu chữ |
-| `Lo` | Chữ cái loại “other letter” | Chữ không có cặp hoa/thường |
-| `M` | Dấu kết hợp (`Mn`, `Mc`, `Me`) | Hỗ trợ văn bản Unicode phân rã |
-| `Nd` | Chữ số thập phân của nhiều hệ chữ | Nhận số 0–9 và chữ số thập phân Unicode |
-| `N` | Mọi loại số Unicode, rộng hơn `Nd` | Phân loại số, không nhất thiết dùng để nhập số |
-| `P` | Dấu câu | Phân tách dấu câu |
-| `Zs` | Ký tự khoảng cách dạng separator | Một số khoảng trắng Unicode |
-| `Sc` | Ký hiệu tiền tệ (currency symbol) | Nhận dấu tiền tệ |
+| `L` | All letters (`Lu`, `Ll`, `Lt`, `Lm`, `Lo`) | Names containing letters across scripts |
+| `Lu`, `Ll` | Uppercase letter, lowercase letter | Checking letter casing |
+| `Lo` | "Other letter" category | Letters without uppercase/lowercase pairs |
+| `M` | Combining marks (`Mn`, `Mc`, `Me`) | Supporting decomposed Unicode text |
+| `Nd` | Decimal digits across scripts | Matching `0–9` and Unicode decimal digits |
+| `N` | All Unicode numeric characters, broader than `Nd` | Numeric classification, not necessarily for numeric input parsing |
+| `P` | Punctuation | Separating punctuation |
+| `Zs` | Space separator characters | Certain Unicode space characters |
+| `Sc` | Currency symbol | Matching currency signs |
 
-Ví dụ `\p{L}+` nhận dãy chữ cái thuộc nhiều script, trong khi `\p{Lu}+` nhận chữ hoa; `\p{gc=Lu}` và `\p{general_category=Lu}` là các cách viết tương đương. **`\p{Sc}` (chữ S viết hoa)** là category *currency symbol*, không phải tên viết tắt `sc=` của thuộc tính script.
+For example, `\p{L}+` matches sequences of letters across scripts, while `\p{Lu}+` matches uppercase letters; `\p{gc=Lu}` and `\p{general_category=Lu}` are equivalent forms. **`\p{Sc}` (with an uppercase S)** is the *currency symbol* category, not the `sc=` shorthand for the script property.
 
-Để kiểm tra số thập phân theo Unicode dùng `\p{Nd}`; nếu giao diện, giao thức hoặc mã định danh yêu cầu đúng chữ số ASCII, dùng `[0-9]`. Đừng mặc định `\p{N}` là “chỉ các chữ số 0–9”.
+To validate Unicode decimal digits, use `\p{Nd}`; if an interface, protocol, or identifier requires strictly ASCII digits, use `[0-9]`. Never assume `\p{N}` means "only digits `0–9`".
 
-### 2.4. Binary property: `\p{Is...}`
+### 2.4. Binary Property: `\p{Is...}`
 
-Các thuộc tính đúng/sai được `Pattern` hỗ trợ gồm:
+Boolean properties supported by `Pattern` include:
 
 ~~~regex
 \p{IsAlphabetic}
@@ -93,29 +93,29 @@ Các thuộc tính đúng/sai được `Pattern` hỗ trợ gồm:
 \p{IsIdeographic}
 ~~~
 
-`\p{IsAlphabetic}` không hoàn toàn đồng nghĩa `\p{L}`: thuộc tính *Alphabetic* có thể bao gồm một số code point ngoài general category Letter. `\p{IsWhite_Space}` cũng không nên nhầm với việc chỉ dùng ký tự dấu cách ASCII `' '`.
+`\p{IsAlphabetic}` is not strictly synonymous with `\p{L}`: the *Alphabetic* property includes some code points outside the Letter general category. Likewise, `\p{IsWhite_Space}` must not be confused with only the ASCII space character `' '`.
 
-Chỉ dùng tên property được **`java.util.regex.Pattern` hỗ trợ trên JDK mục tiêu**. Cú pháp từ JavaScript, Python, ICU hoặc PCRE có thể khác; ví dụ `\p{scx=Latin}` (Script_Extensions) không phải cú pháp được `Pattern` Java 17/21 tài liệu hóa, nên không chuyển nguyên xi từ engine khác sang.
+Only use property names **supported by `java.util.regex.Pattern` on your target JDK**. Syntaxes from JavaScript, Python, ICU, or PCRE can differ; for example, `\p{scx=Latin}` (`Script_Extensions`) is not a documented syntax in Java 17/21 `Pattern`, so do not copy patterns verbatim from other engines.
 
-## 3. Cú pháp nhóm và phép toán trên lớp ký tự
+## 3. Grouping Syntax and Character Class Operations
 
-| Regex | Ý nghĩa |
+| Regex | Meaning |
 | --- | --- |
-| `\p{sc=Latin}` | Một code point có script Latin |
-| `\P{sc=Latin}` | Một code point **không** có script Latin |
-| `\p{L}+` | Một hoặc nhiều code point thuộc category Letter |
-| `[\p{sc=Latin}\p{M}]` | Một code point Latin **hoặc** Mark |
-| `[\p{sc=Latin}&&[\p{L}]]` | Một code point **vừa** thuộc script Latin **vừa** thuộc Letter |
-| `[\p{L}&&[^\p{Lu}]]` | Một Letter **trừ** những chữ có category Lu |
-| `(?:\p{sc=Latin}\p{M}*)+` | Nhiều cụm “code point Latin theo sau bởi 0+ Mark” |
+| `\p{sc=Latin}` | One code point with script Latin |
+| `\P{sc=Latin}` | One code point **without** script Latin |
+| `\p{L}+` | One or more code points in category Letter |
+| `[\p{sc=Latin}\p{M}]` | One code point that is Latin **or** Mark |
+| `[\p{sc=Latin}&&[\p{L}]]` | One code point that is **both** script Latin **and** Letter |
+| `[\p{L}&&[^\p{Lu}]]` | One Letter **excluding** characters with category Lu |
+| `(?:\p{sc=Latin}\p{M}*)+` | Multiple clusters of "Latin code point followed by 0+ Marks" |
 
-Lưu ý `\P{sc=Latin}` cũng có thể khớp số, khoảng trắng, emoji, dấu câu…; nó không có nghĩa “chữ thuộc script khác Latin”. Muốn **chữ** không phải Latin, có thể dùng phép giao `[\p{L}&&[^\p{sc=Latin}]]`.
+Note that `\P{sc=Latin}` also matches digits, whitespace, emoji, punctuation, etc.; it does not mean "letters of a non-Latin script". To match **letters** that are not Latin, you can use the intersection `[\p{L}&&[^\p{sc=Latin}]]`.
 
-Với regex Java, ký tự `&&` thực hiện **giao hai lớp**; lớp phủ định bên trong `[^...]` giúp thực hiện phép trừ. Có thể dùng thuộc tính trong hoặc ngoài ngoặc vuông `[...]`. Toán tử `+` lượng hóa lớp/cụm phía trước, chứ không tự biến thuộc tính thành điều kiện cho cả chuỗi.
+In Java regex, `&&` performs **class intersection**; a negated class inside `[...]` using `[^...]` performs subtraction. Properties can be used inside or outside square brackets `[...]`. The `+` quantifier repeats the preceding class or group; it does not turn a property into a condition on the whole string by itself.
 
-## 4. Viết đúng trong Java và chọn chế độ khớp
+## 4. Writing Correctly in Java and Choosing a Matching Mode
 
-Trong **ngôn ngữ regex**, bạn gõ `\p{sc=Latin}+` (một dấu `\\`). Nhưng khi viết regex dưới dạng **Java string literal**, dấu gạch chéo ngược phải được escape:
+In **regex syntax**, you write `\p{sc=Latin}+` (one backslash). When writing the regex as a **Java string literal**, the backslash must be escaped:
 
 ~~~java
 Pattern latin = Pattern.compile("\\p{sc=Latin}+");
@@ -126,16 +126,16 @@ while (matcher.find()) {
 }
 ~~~
 
-Đoạn trên là **trích đoạn minh họa**, cần import `Pattern` và `Matcher`; chương trình đầy đủ nằm ở mục 5.
+The code above is an **illustrative snippet** requiring imports for `Pattern` and `Matcher`; the complete runnable program is in Section 5.
 
-- `matches()` yêu cầu regex khớp **toàn bộ chuỗi**. Hợp với kiểm tra định dạng đầu vào.
-- `find()` tìm các **đoạn con** liên tiếp khớp biểu thức. Hợp với tìm/tô sáng văn bản.
-- Nếu viết regex có neo, `\A` và `\z` đánh dấu đầu/cuối tuyệt đối; `^`/`$` chịu ảnh hưởng quy tắc dòng và cờ `MULTILINE`.
-- Nên `Pattern.compile(...)` một lần rồi tái sử dụng `Pattern` khi xử lý nhiều chuỗi; tạo `Matcher` riêng cho từng lần khớp.
+- `matches()` requires the regex to match the **entire string**. Suitable for input format validation.
+- `find()` locates successive **subsequences** matching the expression. Suitable for searching or highlighting text.
+- When writing anchored regexes, `\A` and `\z` mark absolute start/end of input; `^`/`$` are affected by line-terminator rules and the `MULTILINE` flag.
+- Call `Pattern.compile(...)` once and reuse the `Pattern` when processing many strings; create a separate `Matcher` for each match operation.
 
-## 5. Ví dụ chạy được trên Java 17+
+## 5. Runnable Example on Java 17+
 
-Lưu tệp tên **`UnicodeRegexDemo.java`** (mã nguồn UTF-8). Chương trình minh họa script, block, category, Unicode decimal digit, chuẩn hóa và các đoạn văn bản tìm được.
+Save as **`UnicodeRegexDemo.java`** (UTF-8 source encoding). The program demonstrates scripts, blocks, categories, Unicode decimal digits, normalization, and extracted text runs.
 
 ~~~java
 import java.text.Normalizer;
@@ -178,14 +178,14 @@ public class UnicodeRegexDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 UnicodeRegexDemo.java
 java -Dfile.encoding=UTF-8 UnicodeRegexDemo
 ~~~
 
-Kết quả (trong terminal hiển thị UTF-8):
+Output (in a UTF-8 capable terminal):
 
 ~~~text
 Latin Café: true
@@ -205,31 +205,31 @@ Run: Java
 Run: Café
 ~~~
 
-Giải thích:
-1. `Café` chứa các chữ Latin dựng sẵn; `abc123` có chữ số nên không khớp `\p{sc=Latin}+`.
-2. `漢字` có script Han; `Việt` gồm các Letter nên `\p{L}+` khớp.
-3. Chữ số Ả Rập `٣` thuộc `Nd` nhưng không thuộc `[0-9]`.
-4. `Cafe\u0301` chứa dấu kết hợp riêng (thường mang script `Inherited`); sau `Normalizer.Form.NFC`, dạng này có thể ghép thành `Café`, khiến phép kiểm tra script Latin ở ví dụ trở thành đúng.
-5. `7` thuộc block `Basic_Latin`, nhưng không thuộc script `Latin`.
-6. Deseret U+10400 nằm ngoài BMP: Java `String.length()` đếm **hai đơn vị UTF-16**, còn `codePointCount` đếm **một code point**. `Pattern` vẫn so khớp thuộc tính script cho code point này.
-7. `find()` trả về hai đoạn Latin `Java` và `Café`, bỏ qua dấu câu, khoảng trắng và phần chữ Hán.
+Explanation:
+1. `Café` contains precomposed Latin letters; `abc123` contains digits so it does not match `\p{sc=Latin}+`.
+2. `漢字` has script Han; `Việt` consists of Letters so `\p{L}+` matches.
+3. The Arabic-Indic digit `٣` belongs to `Nd` but not to `[0-9]`.
+4. `Cafe\u0301` contains a separate combining mark (commonly script `Inherited`); after `Normalizer.Form.NFC`, it composes into `Café`, making the Latin script check in the example return true.
+5. `7` is in the `Basic_Latin` block, not the `Latin` script.
+6. Deseret U+10400 lies outside the BMP: Java `String.length()` counts **two UTF-16 code units**, while `codePointCount` counts **one code point**. `Pattern` still matches the script property for this code point.
+7. `find()` returns the two Latin runs `Java` and `Café`, skipping punctuation, whitespace, and Han characters.
 
-## 6. Unicode mode, case folding và chuẩn hóa
+## 6. Unicode Mode, Case Folding, and Normalization
 
 ### 6.1. `UNICODE_CHARACTER_CLASS` / `(?U)`
 
-Trong chế độ mặc định, các lớp dựng sẵn như `\w`, `\d`, `\s` và một số lớp POSIX có phạm vi ASCII theo tài liệu `Pattern`. Bật `Pattern.UNICODE_CHARACTER_CLASS` hoặc cờ nội tuyến `(?U)` để dùng định nghĩa Unicode của chúng:
+In default mode, predefined classes such as `\w`, `\d`, `\s`, and several POSIX classes are ASCII-scoped according to the `Pattern` specification. Enable `Pattern.UNICODE_CHARACTER_CLASS` or the inline flag `(?U)` to use their Unicode definitions:
 
 ~~~java
 Pattern word = Pattern.compile("(?U)\\w+");
 boolean ok = word.matcher("Việt").matches(); // true
 ~~~
 
-Cờ `(?U)` cũng hàm ý `UNICODE_CASE`. Tuy nhiên **`\w` ở chế độ Unicode không tương đương `\p{sc=Latin}`**: nó chấp nhận nhiều Letter, Mark, Digit, nối chữ… tùy định nghĩa; và `\p{sc=Latin}` đã là thuộc tính Unicode ngay cả khi không bật `(?U)`.
+The `(?U)` flag also implies `UNICODE_CASE`. However, **`\w` in Unicode mode is not equivalent to `\p{sc=Latin}`**: it accepts Letters, Marks, Digits, connector characters, and more depending on the definition; moreover, `\p{sc=Latin}` is already a Unicode property even without `(?U)`.
 
-Nếu yêu cầu là tập ký tự cụ thể, hãy viết trực tiếp `\p{L}`, `\p{Nd}`, `\p{sc=Latin}` hoặc một phép giao/trừ thay vì trông chờ `\w` có đúng chính sách.
+When a requirement calls for a specific character set, write `\p{L}`, `\p{Nd}`, `\p{sc=Latin}`, or an intersection/subtraction directly instead of relying on `\w` matching your policy.
 
-### 6.2. So khớp không phân biệt hoa/thường
+### 6.2. Case-Insensitive Matching
 
 ~~~java
 Pattern p = Pattern.compile(
@@ -237,63 +237,63 @@ Pattern p = Pattern.compile(
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 ~~~
 
-`CASE_INSENSITIVE` cho khớp không phân biệt hoa/thường; thêm `UNICODE_CASE` khi muốn xử lý Unicode-aware case folding. Điều này **không** phải phép kiểm tra ngôn ngữ, phát hiện ký tự gây nhầm lẫn hay chuẩn hóa Unicode. Không cần bật hai cờ trên chỉ để `\p{sc=Latin}` nhận chữ `A` và `a`; cả hai vốn thuộc cùng script.
+`CASE_INSENSITIVE` enables case-insensitive matching; add `UNICODE_CASE` when Unicode-aware case folding is needed. This is **not** language validation, confusable detection, or Unicode normalization. You do not need these flags just for `\p{sc=Latin}` to match both `A` and `a`; both already belong to the same script.
 
-### 6.3. Chữ có dấu và combining mark
+### 6.3. Accented Characters and Combining Marks
 
-Hai chuỗi nhìn giống nhau có thể có biểu diễn khác:
-- **NFC / composed:** `é` thường là một code point `U+00E9`.
-- **NFD / decomposed:** `e` (`U+0065`) + `◌́` (`U+0301`), code point sau thuộc category `Mn`.
+Two visually identical strings can have different representations:
+- **NFC / composed:** `é` is typically one code point `U+00E9`.
+- **NFD / decomposed:** `e` (`U+0065`) + `◌́` (`U+0301`), where the second code point has category `Mn`.
 
-Vì `\p{sc=Latin}` kiểm tra từng code point, nó không tự động “nuốt” combining mark. Có hai hướng theo yêu cầu:
+Because `\p{sc=Latin}` evaluates each code point individually, it does not automatically absorb combining marks. There are two approaches depending on requirements:
 
-1. **Đồng nhất biểu diễn trước khi so khớp:** `Normalizer.normalize(input, Normalizer.Form.NFC)`. Đây thường là cách dễ dự đoán khi cần so sánh/kiểm tra văn bản theo một dạng chuẩn.
-2. **Chủ động cho phép mark:** `(?:\p{sc=Latin}\p{M}*)+`. Cách này có thể nhận mark không mong muốn từ hệ chữ khác, vì `\p{M}` là category rộng. Cần xác định chính sách, chuẩn hóa và kiểm thử thực tế.
+1. **Unify representations before matching:** `Normalizer.normalize(input, Normalizer.Form.NFC)`. This is usually the most predictable approach when comparing or validating text against a canonical form.
+2. **Explicitly allow marks:** `(?:\p{sc=Latin}\p{M}*)+`. This may accept unwanted marks from other scripts because `\p{M}` is a broad category. Define your policy, normalize as needed, and test against real data.
 
-Java có cờ `CANON_EQ` để so khớp tương đương chính tắc, nhưng có chi phí lớn và rủi ro tài nguyên khi có quá nhiều dấu kết hợp; ưu tiên chuẩn hóa dữ liệu rõ ràng nếu bài toán cho phép.
+Java provides `Pattern.CANON_EQ` for canonical equivalence matching, but it incurs high cost and resource risk with many combining marks; prefer explicit input normalization when the problem allows it.
 
-## 7. Áp dụng vào các tình huống thực tế
+## 7. Applying to Real-World Scenarios
 
-**Tìm các đoạn thuộc script Latin trong văn bản hỗn hợp:** `Pattern.compile("\\p{sc=Latin}+")` kết hợp `matcher.find()`. Đây là một cách tìm những đoạn **code point** Latin để tô sáng hoặc thống kê; nó chưa phải thuật toán tách từ hay nhận diện ngôn ngữ.
+**Finding Latin-script runs in mixed text:** `Pattern.compile("\\p{sc=Latin}+")` combined with `matcher.find()`. This finds runs of Latin **code points** for highlighting or counting; it is not a word tokenizer or language detector.
 
-**Kiểm tra một chuỗi chỉ gồm chữ cái thuộc mọi script:** dùng `\p{L}+` cùng `matches()`, nhưng chuỗi dạng decomposed có thể chứa category `M`. Cần nêu rõ có cho phép dấu kết hợp, khoảng trắng, dấu nối hoặc tên nhiều từ hay không; nếu có, thiết kế regex tương ứng.
+**Validating that a string contains only letters of any script:** use `\p{L}+` with `matches()`, bearing in mind that decomposed strings may contain category `M`. Specify explicitly whether combining marks, spaces, hyphens, or multi-word names are allowed, and design the regex accordingly.
 
-**Kiểm tra trường số:** `\p{Nd}+` nhận số thập phân Unicode của nhiều hệ chữ; `[0-9]+` chỉ chấp nhận chữ số ASCII, thích hợp hơn với định dạng giao thức quy định `0`–`9`. Với dữ liệu có tác động kinh doanh, còn cần kiểm tra giá trị và quy tắc chuyển đổi số riêng.
+**Validating numeric fields:** `\p{Nd}+` accepts Unicode decimal digits from many writing systems; `[0-9]+` accepts only ASCII digits, which is better suited to protocol formats requiring `0`–`9`. For business-critical inputs, also validate numeric range and parsing rules separately.
 
-**Dữ liệu định danh hoặc an toàn:** cho phép script không đồng nghĩa chống giả mạo Unicode. Ký tự nhìn giống nhau (confusables), ký tự vô hình, hỗn hợp script, chuẩn hóa và chính sách của từng miền dữ liệu cần giải quyết ở tầng xác thực/nghiệp vụ. Không nên dựa **chỉ** vào `\p{sc=...}` để quyết định một định danh an toàn.
+**Identifiers or security-sensitive inputs:** allowing a script is not the same as preventing Unicode spoofing. Visually similar characters (confusables), invisible characters, mixed scripts, normalization, and domain-specific rules must be handled at the validation/business layer. Do not rely **solely** on `\p{sc=...}` to judge whether an identifier is safe.
 
-## 8. Lỗi thường gặp và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 | --- | --- | --- |
-| Dùng `[A-Za-z]` cho “mọi chữ Latin” | Bỏ chữ có dấu và nhiều chữ Latin ngoài ASCII | Dùng `\p{sc=Latin}` theo đúng policy |
-| Dùng `\p{InBasic_Latin}` thay `\p{sc=Latin}` | Block chứa cả số, dấu câu; script Latin ở nhiều block | Phân biệt mục tiêu script hay block |
-| Coi `\p{L}` và `\p{IsAlphabetic}` giống hệt | Hai thuộc tính Unicode có tập giá trị khác nhau | Chọn theo định nghĩa cần kiểm tra |
-| Coi `\p{Nd}` là `[0-9]` | `Nd` chứa chữ số thập phân nhiều hệ chữ | Dùng ASCII khi hợp đồng dữ liệu yêu cầu |
-| Dùng `\p{sc=Latin}+` trên mọi dạng NFD | Combining mark có thể không thuộc script Latin | Chuẩn hóa NFC hoặc hỗ trợ `\p{M}` có kiểm soát |
-| Quên escape dấu `\\` trong Java string | `"\p{L}"` không phải string literal Java hợp lệ | Viết `"\\p{L}"` trong Java |
-| Nghĩ `(?U)` bắt buộc để dùng `\p{...}` | Property Unicode hoạt động độc lập cờ này | Chỉ bật `(?U)` khi cần lớp dựng sẵn Unicode |
-| Dùng `find()` để xác nhận toàn input | `find()` chấp nhận chỉ một phần khớp | Dùng `matches()` cho toàn chuỗi |
-| Đếm `String.length()` như số ký tự Unicode | `length()` đếm đơn vị UTF-16 | Dùng `codePointCount` khi cần code point |
-| Sao chép cú pháp property từ engine khác | Các engine không hỗ trợ cùng mọi tên/alias | Kiểm tra Java `Pattern` trên đúng JDK |
-| Cho rằng property cố định mọi phiên bản | Dữ liệu Unicode và hỗ trợ property tiến hóa | Test với JDK và bộ dữ liệu triển khai |
+| Using `[A-Za-z]` for "all Latin letters" | Misses accented letters and non-ASCII Latin letters | Use `\p{sc=Latin}` according to policy |
+| Using `\p{InBasic_Latin}` instead of `\p{sc=Latin}` | The block includes digits and punctuation; Latin script spans multiple blocks | Distinguish script vs. block goals |
+| Treating `\p{L}` and `\p{IsAlphabetic}` as identical | The two Unicode properties define different character sets | Pick the one matching the exact requirement |
+| Treating `\p{Nd}` as `[0-9]` | `Nd` includes decimal digits from multiple scripts | Use ASCII `[0-9]` when the data contract requires it |
+| Using `\p{sc=Latin}+` on arbitrary NFD input | Combining marks may not belong to script Latin | Normalize to NFC or handle `\p{M}` intentionally |
+| Forgetting to escape `\\` in Java strings | `"\p{L}"` is not a valid Java string literal | Write `"\\p{L}"` in Java |
+| Assuming `(?U)` is required to use `\p{...}` | Unicode properties work independently of this flag | Enable `(?U)` only when Unicode predefined classes are needed |
+| Using `find()` to validate an entire input | `find()` succeeds on a partial match | Use `matches()` for whole-string checks |
+| Treating `String.length()` as Unicode character count | `length()` counts UTF-16 code units | Use `codePointCount` when counting code points |
+| Copying property syntax from another engine | Engines do not support all the same names/aliases | Verify against Java `Pattern` on your target JDK |
+| Assuming properties are frozen across all versions | Unicode data and property support evolve | Test with your deployment JDK and data set |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Với `\p{sc=Latin}+` và `matches()`, dự đoán kết quả cho `"Việt"`, `"Việt7"`, `"Cafe\u0301"`. Sau đó thử chuẩn hóa NFC trường hợp cuối.
-2. Viết regex nhận **chỉ những chữ cái** có script Latin, theo giao của hai thuộc tính. Gợi ý: `[\p{sc=Latin}&&[\p{L}]]+`.
-3. So sánh `\p{InBasic_Latin}+` với `\p{sc=Latin}+` trên `"42"` và `"Café"`. Giải thích vì sao block không thay được script.
-4. Nếu định dạng mã giao dịch chỉ cho phép chữ số ASCII, chọn `\p{Nd}+` hay `[0-9]+`? Vì sao?
-5. Dùng `Matcher.find()` và `\p{sc=Han}+` trên `"Java 和 漢字"` để tìm các đoạn Han; giải thích tại sao `matches()` trên cả câu sẽ là `false`.
+1. Using `\p{sc=Latin}+` with `matches()`, predict the result for `"Việt"`, `"Việt7"`, and `"Cafe\u0301"`. Then try NFC normalization on the last case.
+2. Write a regex matching **only letters** in the Latin script using the intersection of two properties. Hint: `[\p{sc=Latin}&&[\p{L}]]+`.
+3. Compare `\p{InBasic_Latin}+` with `\p{sc=Latin}+` on `"42"` and `"Café"`. Explain why a block cannot replace a script.
+4. If a transaction code format permits only ASCII digits, choose `\p{Nd}+` or `[0-9]+`? Why?
+5. Use `Matcher.find()` with `\p{sc=Han}+` on `"Java 和 漢字"` to locate Han runs; explain why `matches()` on the whole sentence returns `false`.
 
-**Đáp án gợi ý:** (1) `true`, `false`, `false`; sau NFC là `true`. (2) Giao script Latin với category `L`. (3) `"42"` thuộc `Basic_Latin` nhưng không có script Latin; `"Café"` thuộc script Latin nhưng không hoàn toàn thuộc block `Basic_Latin`. (4) `[0-9]+` vì đặc tả yêu cầu ASCII. (5) Các đoạn Han gồm `和` và `漢字`; toàn câu còn script Latin, dấu cách và dấu câu.
+**Suggested answers:** (1) `true`, `false`, `false`; after NFC, `true`. (2) Intersect Latin script with category `L`. (3) `"42"` is in `Basic_Latin` but has no Latin script letters; `"Café"` is in Latin script but not entirely within the `Basic_Latin` block. (4) `[0-9]+` because the specification requires ASCII. (5) The Han runs are `和` and `漢字`; the full sentence also contains Latin script, spaces, and punctuation.
 
-## 10. Tài liệu tra cứu hiện hành
+## 10. Current Reference Documentation
 
-- [Java SE 26 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html): cú pháp script/block/category/binary property, cờ `UNICODE_CHARACTER_CLASS`, các lớp ký tự và giới hạn.
-- [Java SE 26 — `Character.UnicodeScript`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Character.UnicodeScript.html): tên script và phương thức xác định script cho code point.
-- [Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): các dạng chuẩn hóa NFC/NFD/NFKC/NFKD.
-- [Unicode Standard Annex #24 — Unicode Script Property](https://www.unicode.org/reports/tr24/): ý nghĩa của Script và Script_Extensions.
-- [Unicode Standard Annex #29 — Text Segmentation](https://www.unicode.org/reports/tr29/): ký tự hiển thị (grapheme cluster) khác code point như thế nào.
+- [Java SE 26 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html): script/block/category/binary property syntax, `UNICODE_CHARACTER_CLASS` flag, character classes, and limitations.
+- [Java SE 26 — `Character.UnicodeScript`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Character.UnicodeScript.html): script names and methods to determine the script of a code point.
+- [Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD normalization forms.
+- [Unicode Standard Annex #24 — Unicode Script Property](https://www.unicode.org/reports/tr24/): meaning of Script and Script_Extensions.
+- [Unicode Standard Annex #29 — Text Segmentation](https://www.unicode.org/reports/tr29/): how visible characters (grapheme clusters) differ from code points.
 
-**Ghi nhớ:** chọn **script** để hỏi “thuộc hệ chữ nào”, **block** để hỏi “nằm trong vùng mã nào”, **category** để hỏi “là loại ký tự gì”, và **binary property** để hỏi “có đặc tính Unicode này hay không”. Regex là một lớp kiểm tra; chính sách dữ liệu, chuẩn hóa và thử nghiệm trên JDK thực tế quyết định kết quả đúng.
+**Key takeaway:** choose **script** to ask "which writing system does it belong to", **block** to ask "which code range does it fall in", **category** to ask "what kind of character is it", and **binary property** to ask "does it have this Unicode trait". Regex is one validation layer; data policy, normalization, and testing on the actual JDK determine correct results.

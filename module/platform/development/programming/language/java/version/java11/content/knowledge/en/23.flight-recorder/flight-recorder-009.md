@@ -1,27 +1,27 @@
-# Java Flight Recorder: Giới hạn chi phí, dữ liệu nhạy cảm và thời gian lưu (Java 11+)
+# Java Flight Recorder: Cost Limits, Sensitive Data, and Retention Time (Java 11+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Java Flight Recorder (JFR)** là bộ ghi nhận sự kiện chẩn đoán của JVM, cung cấp thông tin về CPU, thread, GC, I/O, allocation và những sự kiện do ứng dụng định nghĩa. Từ Java 11, module **`jdk.jfr`** và các công cụ quản trị JVM cho phép thu thập, cấu hình, xuất và đọc dữ liệu JFR bằng các API chuẩn đang còn được sử dụng hiện nay.
+**Java Flight Recorder (JFR)** is the JVM's diagnostic event recorder, providing information on CPU, threads, GC, I/O, allocations, and application-defined events. Since Java 11, the **`jdk.jfr`** module and JVM administration tools have allowed collecting, configuring, exporting, and reading JFR data with standard APIs that remain in use today.
 
-Mặc dù JFR thường có chi phí thấp hơn nhiều công cụ profiling liên tục khác, một hệ thống vận hành tốt phải trả lời ba câu hỏi độc lập:
+Although JFR generally incurs lower overhead than many other continuous profiling tools, a well-run system must answer three independent questions:
 
-1. **Chi phí:** ghi những sự kiện gì, tần suất bao nhiêu, có thu stack trace không, gây ảnh hưởng thế nào đến CPU/GC/latency và có chiếm hết disk không?
-2. **Dữ liệu nhạy cảm:** file `.jfr` có thể chứa tên phương thức, stack trace, đường dẫn, hostname, exception metadata, thông tin cấu hình hoặc dữ liệu ứng dụng tùy event. Ai được phép xem và có cần giảm/mask thông tin ngay khi tạo event không?
-3. **Thời gian lưu:** `maxAge`/`maxSize` giới hạn dữ liệu **trong disk repository của recording**, nhưng ai xóa **file dump**, bản sao đã upload và backup ngoài JFR?
+1. **Cost:** which events are recorded, at what frequency, are stack traces captured, how does it affect CPU/GC/latency, and could it fill the disk?
+2. **Sensitive data:** a `.jfr` file can contain method names, stack traces, file paths, hostnames, exception metadata, configuration info, or application data depending on the event. Who is allowed to view it, and do fields need minimizing/masking at event creation time?
+3. **Retention time:** `maxAge`/`maxSize` cap data **inside the recording's disk repository**, but who deletes **dump files**, uploaded copies, and backups outside JFR?
 
-**Trọng tâm:** tạo chính sách JFR an toàn và đo được. Không chạy mọi event chi tiết vô hạn; không ghi thông tin khách hàng hoặc credential không cần thiết; không nhầm retention của repository với retention của file xuất.
+**Core focus:** establish a safe and measurable JFR policy. Do not run every detailed event indefinitely; do not record customer data or credentials unnecessarily; and do not confuse repository retention with exported file retention.
 
-Bài gồm giải thích hiện hành của API Java 11, ví dụ `jcmd`, ví dụ Java 11 chạy được, output đã kiểm thử, checklist vận hành và bài tập.
+This lesson covers current Java 11 API explanations, `jcmd` examples, a runnable Java 11 program, verified output, an operational checklist, and exercises.
 
-## 2. Luồng dữ liệu: từ JVM đến repository và file .jfr
+## 2. Data Flow: From JVM to Repository and `.jfr` Files
 
 ```text
-             JVM và custom events
+             JVM and custom events
                        |
                   Event payload
-            (thời gian, thread, fields,
-                 tùy chọn stack)
+            (timestamp, thread, fields,
+                 optional stack)
                        |
                   JFR buffers
                        |
@@ -30,11 +30,11 @@ Bài gồm giải thích hiện hành của API Java 11, ví dụ `jcmd`, ví d�
      recording.disk=true    recording.disk=false
             |                     |
        Disk repository         Memory buffers
-          (chunks)           (lịch sử hữu hạn)
+          (chunks)           (bounded history)
             |
        maxAge / maxSize
-       giới hạn dữ liệu
-       còn lưu trong repo
+       limits data
+       kept in repo
             |
             +------------ dump(Path), JFR.dump
                                      |
@@ -43,57 +43,57 @@ Bài gồm giải thích hiện hành của API Java 11, ví dụ `jcmd`, ví d�
                                      |
                            +---------+---------+
                            |         |         |
-                       tải về     upload     backup
+                       download    upload    backup
                            |         |         |
                            +---------+---------+
                                      |
                           Retention & access
-                          phải quản lý riêng
+                          must be managed separately
 ```
 
-Các tầng thường bị nhầm:
+Commonly confused layers:
 
-| Tầng | JFR quản lý gì? | Điều JFR **không** tự bảo đảm |
+| Layer | What Does JFR Manage? | What Does JFR **Not** Guarantee Automatically? |
 | --- | --- | --- |
-| Buffer trong bộ nhớ | Tiếp nhận và xử lý event trước khi xuất | Không bảo đảm giữ đủ mọi event nếu buffer không đáp ứng |
-| JFR disk repository | Chứa những chunk của recording khi `disk=true`, có thể áp dụng `maxAge`/`maxSize` | Không phải quota tuyệt đối cho tổng dung lượng mọi file trên máy |
-| Dump `.jfr` | Snapshot/ghi dữ liệu còn giữ được ra file | Không tự xóa file dump theo `maxAge` của repository |
-| Storage thứ cấp | Tệp đã chuyển cho người phân tích, object storage, ticket, backup | JFR không điều khiển quyền và TTL của tất cả bản sao |
+| In-memory buffers | Receives and processes events prior to output | Does not guarantee keeping all events if buffers cannot keep up |
+| JFR disk repository | Stores recording chunks when `disk=true`; `maxAge`/`maxSize` can apply | Not a hard quota across total disk usage of all files on the machine |
+| `.jfr` dump | Snapshot/export of currently retained data to a file | Does not auto-delete dump files when repository `maxAge` expires |
+| Secondary storage | Files sent to analysts, object storage, tickets, backups | JFR does not control permissions or TTLs across all copies |
 
-**Kết luận quan trọng:** `recording.setMaxAge(Duration.ofMinutes(30))` không có nghĩa mọi file `.jfr` sẽ tự biến mất sau 30 phút. Nó là chính sách của **dữ liệu repository**, không phải chính sách quản trị dữ liệu toàn hệ thống.
+**Key takeaway:** `recording.setMaxAge(Duration.ofMinutes(30))` does not mean every `.jfr` file vanishes after 30 minutes. It is a policy for **repository data**, not system-wide data governance.
 
-## 3. Chi phí JFR: không áp một con số cho mọi ứng dụng
+## 3. JFR Cost: Never Apply One Number to Every Application
 
-JFR được thiết kế để thu event với overhead tương đối thấp, nhưng chi phí phụ thuộc workload và settings. Một chương trình phát event custom hàng trăm nghìn lần mỗi giây, thu stack trace hoặc payload lớn có thể gây overhead khác hẳn một ứng dụng chỉ ghi những event mẫu định kỳ.
+JFR is designed to collect events at relatively low overhead, yet cost depends on workload and settings. An application emitting custom events hundreds of thousands of times per second with stack traces or large payloads can incur completely different overhead from an app recording only periodic sampled events.
 
-### 3.1. Các loại chi phí cần đo
+### 3.1. Types of Costs to Measure
 
-| Nguồn | Tác động | Cách giảm |
+| Source | Impact | How to Reduce |
 | --- | --- | --- |
-| Tạo event và thu timestamp | CPU, allocation | Hạn số sự kiện và payload không cần thiết |
-| Stack traces | CPU, dung lượng, có thể lộ tên hàm | Chỉ bật stack khi thật sự cần |
-| Duration event threshold quá thấp | Nhiều sự kiện ngắn được ghi | Đặt threshold theo câu hỏi chẩn đoán |
-| Sampling/period dày | CPU/metadata/disk tăng | Nới chu kỳ lấy mẫu khi phù hợp |
-| Kết cấu event nhiều trường String | Format/serialize và độ nhạy cảm dữ liệu | Giữ schema tối giản, trường enum/bucket |
-| Memory buffers | Sử dụng bộ nhớ và áp lực vận hành | Chọn bộ đệm phù hợp, đo thực tế |
-| Disk chunks | Ghi đọc đĩa, tốn dung lượng | `setMaxAge`, `setMaxSize`, giám sát disk |
-| File dump/parse/upload | I/O, CPU, network, lưu nhiều bản sao | Giới hạn kích thước, tần suất dump, TTL |
-| Thu sự kiện phân tích rất sâu | Có thể tăng pause hoặc load đáng kể tùy event | Bật trong thời gian ngắn, có rollback |
+| Creating events and timestamps | CPU, allocation | Limit unnecessary events and payloads |
+| Stack traces | CPU, size, may expose method names | Enable stacks only when truly needed |
+| Too-low duration event threshold | Many short events recorded | Set threshold based on the diagnostic question |
+| Dense sampling/period | Higher CPU/metadata/disk usage | Widen sampling interval when appropriate |
+| Event schemas with many `String` fields | Formatting/serialization and data sensitivity | Keep schemas minimal, use enum/bucket fields |
+| Memory buffers | Memory usage and operational pressure | Pick suitable buffers, measure in practice |
+| Disk chunks | Disk read/write, storage usage | `setMaxAge`, `setMaxSize`, monitor disk |
+| Dumping/parsing/uploading files | I/O, CPU, network, multiple copies stored | Cap file size, dump frequency, and TTL |
+| Deep analytical events | Can noticeably increase pauses or load per event | Enable briefly with a rollback plan |
 
-Không có bảo đảm **“JFR luôn dưới X% CPU/latency”** cho mọi JDK và workload. Chọn **ngân sách quan sát** theo SLO của dịch vụ, kiểm thử trước và theo dõi sau khi triển khai.
+There is no guarantee that **"JFR is always under X% CPU/latency"** for every JDK and workload. Pick an **observability budget** aligned with service SLOs, test beforehand, and monitor after rollout.
 
-### 3.2. `default` và `profile` phục vụ mục đích khác nhau
+### 3.2. `default` and `profile` Serve Different Purposes
 
-JFR thường cung cấp hai cấu hình có sẵn:
+JFR generally supplies two built-in configurations:
 
-- **`default`:** phù hợp làm điểm bắt đầu cho ghi nhẹ hoặc ghi liên tục, nhưng vẫn phải kiểm tra danh mục sự kiện và đo overhead trên dịch vụ của mình.
-- **`profile`:** thu dữ liệu chi tiết hơn phục vụ điều tra performance; có thể tăng chi phí CPU/I/O và lộ nhiều metadata hơn, nên ưu tiên thời gian ghi có giới hạn và giám sát.
+- **`default`:** suitable starting point for lightweight or continuous capture, though you still must check event lists and measure overhead on your service.
+- **`profile`:** collects finer-grained data for performance investigations; can increase CPU/I/O cost and expose more metadata, so prefer bounded durations and monitoring.
 
-Có thể dùng `Configuration.getConfiguration("default")` trong API Java hoặc `settings=default` với `jcmd`. Không tự động dùng `profile` 24/7 chỉ vì thu nhiều thông tin hơn.
+You can use `Configuration.getConfiguration("default")` in the Java API or `settings=default` with `jcmd`. Do not leave `profile` running 24/7 just because it collects more information.
 
-### 3.3. Chỉ bật event cần trả lời câu hỏi
+### 3.3. Enable Only Events Needed to Answer the Question
 
-Ví dụ một đoạn cấu hình Java:
+Example Java configuration snippet:
 
 ```java
 recording.enable("jdk.CPULoad")
@@ -104,13 +104,13 @@ recording.enable("jdk.FileWrite")
          .withoutStackTrace();
 ```
 
-Đây là **mảnh mã minh họa bên trong phương thức**, giả định có `Recording recording` và import `java.time.Duration`. `withPeriod` phù hợp với sự kiện periodic, còn `withThreshold` áp dụng cho loại event duration hỗ trợ threshold. Không phải mọi event chấp nhận mọi setting với cùng ý nghĩa.
+This is an **illustrative snippet inside a method**, assuming an existing `Recording recording` and `java.time.Duration` import. `withPeriod` fits periodic events, whereas `withThreshold` applies to duration events supporting thresholds. Not every event accepts every setting with the same semantics.
 
-Nếu đang điều tra blocking, ngưỡng ghi của một event monitor có thể giúp giảm nhiễu: 20ms khác rất xa 1ms khi số lượng tương tác lớn. Việc thay đổi threshold phải đo lượng event/s, CPU và dung lượng file.
+When investigating blocking, a monitor event threshold helps cut noise: 20 ms behaves very differently from 1 ms under heavy contention. Any threshold adjustment should be verified against events/s, CPU, and file size.
 
-### 3.4. `shouldCommit()` tránh xây payload không dùng đến
+### 3.4. `shouldCommit()` Avoids Building Unused Payloads
 
-Một custom JFR event có thể có payload đắt như JSON, chuỗi stack, query, mapping phức tạp. Đừng thực hiện formatting tốn kém rồi mới phát hiện event không được ghi.
+A custom JFR event might involve expensive payloads such as JSON, stack strings, queries, or complex mappings. Do not perform costly formatting only to discover the event will not be recorded.
 
 ```java
 SafeWork event = new SafeWork();
@@ -126,87 +126,87 @@ if (event.shouldCommit()) {
 }
 ```
 
-Đoạn trên là **mảnh mã minh họa**, cần định nghĩa `SafeWork` và `doWork()` trong ứng dụng. Nó cho thấy nên tạo payload không nhạy cảm và đắt chi phí **sau** `shouldCommit()`, nếu có thể. Nhưng việc cấp phát event, gọi begin/end và làm việc thật vẫn tiêu tốn tài nguyên; `shouldCommit()` **không triệt tiêu toàn bộ overhead**. Có thể dùng `isEnabled()` để tránh công việc chuẩn bị sớm khi event bị tắt.
+This is an **illustrative snippet**, requiring definitions of `SafeWork` and `doWork()` in your app. It shows building non-sensitive, expensive payload fields **after** `shouldCommit()` whenever possible. Still, allocating the event, calling begin/end, and executing the real work consume resources; `shouldCommit()` **does not eliminate all overhead**. You can use `isEnabled()` to skip preparation work early when the event is disabled.
 
-## 4. Cách đo overhead có cơ sở
+## 4. How to Measure Overhead Methodically
 
-So sánh cùng ứng dụng trên workload gần production, đủ warm-up và nhiều lượt đo:
+Compare the exact same application under production-like load with sufficient warm-up and multiple runs:
 
-1. **Baseline:** không có recording trong pha đo, hoặc cấu hình đối chứng được xác định rõ.
-2. **Light JFR:** `default` + event quan trọng và giới hạn repository.
-3. **Detail JFR:** `profile` hoặc event bổ sung trong cửa sổ đo ngắn.
+1. **Baseline:** no recording during the measurement phase, or a clearly defined control config.
+2. **Light JFR:** `default` + essential events and repository bounds.
+3. **Detail JFR:** `profile` or additional events over a short measurement window.
 
-Chỉ số phải quan sát:
+Metrics to observe:
 
-- **CPU:** process CPU time và utilization trong cùng throughput.
-- **Latency:** p50, p95, p99, đặc biệt tail latency.
-- **Throughput:** request/s, batch jobs/s hoặc số tác vụ hoàn tất.
-- **GC/allocation:** pause, số GC, allocation rate, memory.
-- **I/O:** disk writes/s, IOPS, thời gian ghi/đọc dump.
-- **JFR event rate:** event/s, byte/phút, tốc độ tăng repository, file sizes.
-- **Độ ổn định:** timeout/error rate, back-pressure và tình trạng full disk.
+- **CPU:** process CPU time and utilization at the same throughput.
+- **Latency:** p50, p95, p99, especially tail latency.
+- **Throughput:** requests/s, batch jobs/s, or completed tasks.
+- **GC/allocation:** pauses, GC count, allocation rate, memory.
+- **I/O:** disk writes/s, IOPS, dump write/read duration.
+- **JFR event rate:** events/s, bytes/minute, repository growth rate, file sizes.
+- **Stability:** timeout/error rate, back-pressure, and disk-full behavior.
 
-Công thức chỉ để trình bày mức chênh:
+Formula simply to express relative delta:
 
 ```text
 relative_change_% = 100 * (observed_with_jfr - observed_baseline) / observed_baseline
 ```
 
-Với p99 latency và CPU, tăng thường là dấu hiệu cần đánh giá. Với throughput, giảm có thể là tác động xấu. **Không lấy một benchmark micro không có warm-up để kết luận JFR an toàn cho production.**
+For p99 latency and CPU, increases typically warrant evaluation. For throughput, drops indicate negative impact. **Never conclude JFR is safe for production from an unwarmed microbenchmark.**
 
-Quy trình kiểm tra hợp lý: so sánh cùng tải, nhiều lượt, cùng resources, cùng version JDK, tách giai đoạn startup và steady state; kiểm tra cả thời điểm `dump` vì dump cũng có thể tạo I/O burst.
+A sound test plan compares identical loads across multiple runs with identical resources and JDK version, separating startup from steady state, and also checks `dump` moments since dumping can cause I/O bursts.
 
-## 5. Dữ liệu nhạy cảm trong JFR đến từ đâu?
+## 5. Where Does Sensitive Data in JFR Come From?
 
-Sự kiện JFR có thể chứa tên class, package, method, thread, thời điểm, stack trace, duration, byte count, tên file, network endpoint, exception metadata, JVM arguments/system properties tùy event type và template. Với event tùy chỉnh, ứng dụng có thể ghi thêm bất kỳ trường nào JFR hỗ trợ.
+JFR events can contain class, package, method, and thread names, timestamps, stack traces, durations, byte counts, filenames, network endpoints, exception metadata, and JVM arguments/system properties depending on event type and template. With custom events, apps can add any JFR-supported field.
 
-**Không mặc định JFR tự ẩn thông tin người dùng hoặc bí mật**. Ngay cả khi không lưu raw request body, metadata cũng có thể tiết lộ:
-- Đường dẫn có username, tenant hoặc tên dự án.
-- Host/IP nội bộ, endpoint dịch vụ, topology.
-- Exception message chứa URL/query/customer identifier.
-- Thread names có request/customer ID.
-- Custom event fields như email, session ID, access token, cookie, số điện thoại.
-- Tên package/method thể hiện thông tin nghiệp vụ không muốn chia sẻ rộng rãi.
+**Do not assume JFR automatically masks user data or secrets.** Even without raw request bodies, metadata can still expose:
+- Paths containing usernames, tenants, or project names.
+- Internal hosts/IPs, service endpoints, topology.
+- Exception messages containing URLs/queries/customer identifiers.
+- Thread names containing request/customer IDs.
+- Custom event fields such as emails, session IDs, access tokens, cookies, phone numbers.
+- Package/method names revealing internal business details not meant for broad sharing.
 
-### 5.1. Data minimization phải bắt đầu từ schema
+### 5.1. Data Minimization Starts at the Schema
 
-| Trường thường an toàn hơn khi phù hợp | Trường nên tránh ghi raw |
+| Generally Safer Fields When Appropriate | Fields to Avoid Recording Raw |
 | --- | --- |
-| Nhóm thao tác được phép: `catalog-read`, `search` | Header `Authorization`, cookie, API key |
-| Kết quả `OK`/`ERROR` | Password, refresh token, session token |
-| Latency bucket `10-50ms` | Request/response body, thông tin đăng nhập |
-| Error code từ danh mục an toàn | `Throwable.getMessage()` nguyên văn |
-| Số lượng kết quả, kích thước dữ liệu đã tổng hợp | Email, số điện thoại, địa chỉ, số định danh |
-| Component name đã duyệt | URL đầy đủ có query nhạy cảm |
-| ID quan sát ngẫu nhiên, ngắn hạn có chính sách riêng | Customer ID/tenant ID lưu lâu không cần thiết |
+| Approved operation groups: `catalog-read`, `search` | `Authorization` headers, cookies, API keys |
+| Outcome `OK`/`ERROR` | Passwords, refresh tokens, session tokens |
+| Latency bucket `10-50ms` | Request/response bodies, credentials |
+| Error code from a safe catalog | Verbatim `Throwable.getMessage()` |
+| Result counts, aggregated data sizes | Emails, phone numbers, addresses, national IDs |
+| Approved component name | Full URLs with sensitive query strings |
+| Random, short-lived observation ID under dedicated policy | Long-lived customer IDs/tenant IDs unless required |
 
-Hãy ưu tiên **không thu** dữ liệu có rủi ro thay vì thu tất cả rồi cố redact sau. Một số dữ liệu tưởng không nhạy cảm vẫn có thể được kết hợp với nguồn khác để xác định người dùng.
+Prefer **not collecting** risky data at all rather than collecting everything and trying to redact afterward. Even seemingly benign fields can be joined with external datasets to identify users.
 
-Đặc biệt, **hash không salt** của email/ID không tự bảo đảm ẩn danh vì có thể bị dictionary attack. Khi cần correlation theo cá nhân hoặc tenant, hãy đánh giá chính sách pseudonymization, vòng đời khóa, TTL và quyền truy cập phù hợp, thay vì tự động coi mọi chuỗi hash là an toàn.
+In particular, **unsalted hashes** of emails/IDs do not guarantee anonymity because they are vulnerable to dictionary attacks. When correlation by user or tenant is required, evaluate formal pseudonymization policies, key lifecycles, TTLs, and access controls instead of treating any hashed string as safe.
 
-### 5.2. Stack trace là một thành phần, không phải toàn bộ privacy
+### 5.2. Stack Traces Are One Component, Not Complete Privacy
 
-`recording.enable(MyEvent.class).withoutStackTrace()` hoặc `@StackTrace(false)` **chỉ điều chỉnh stack trace của event tương ứng**. Nó không:
-- Xóa những trường String của event.
-- Tắt stack trace cho toàn bộ built-in JVM events.
-- Thay đổi quyền của file `.jfr`.
-- Mã hóa metadata hoặc xóa bản sao.
-- Bảo đảm không có dữ liệu nhạy cảm ở những event khác trong cùng recording.
+`recording.enable(MyEvent.class).withoutStackTrace()` or `@StackTrace(false)` **only adjusts stack traces for that specific event**. It does not:
+- Strip `String` fields from the event.
+- Turn off stack traces for all built-in JVM events.
+- Change `.jfr` file permissions.
+- Encrypt metadata or delete copies.
+- Guarantee other events in the same recording lack sensitive data.
 
-Nếu cần thu stack để điều tra, hãy giới hạn thời gian và người xem; nếu không cần, tắt cho những event có tần suất cao để giảm overhead và exposure.
+If stack traces are needed for investigation, limit capture time and viewer access; if not needed, disable them on high-frequency events to cut both overhead and exposure.
 
-### 5.3. Tránh ghi exception nguyên văn
+### 5.3. Avoid Recording Verbatim Exceptions
 
-**Không nên:**
+**Do not:**
 
 ```java
-// Phản ví dụ — không thêm những field này vào JFR event:
+// Anti-example — do not add these fields to a JFR event:
 // event.requestBody = rawBody;
 // event.accessToken = bearerToken;
 // event.errorText = exception.toString();
 ```
 
-**Nên dùng metadata được phân loại:**
+**Use categorized metadata instead:**
 
 ```java
 event.operationGroup = "catalog-read";
@@ -214,11 +214,11 @@ event.outcome = "ERROR";
 event.latencyBucket = "50-100ms";
 ```
 
-Đây là các mảnh mã minh họa, giả định đã định nghĩa event schema phù hợp. Nếu cần giải thích lỗi, dùng code/category từ danh mục đã xem xét. Chỉ cho phép thông điệp exception được lưu khi đã đánh giá khả năng chứa PII, credential hoặc dữ liệu doanh nghiệp.
+These are illustrative snippets assuming an appropriate event schema is defined. To explain errors, use codes/categories from a reviewed catalog. Allow exception messages only after evaluating the risk of leaking PII, credentials, or proprietary business data.
 
-## 6. Giới hạn thời gian lưu và dung lượng repository
+## 6. Bounding Repository Retention Time and Size
 
-`jdk.jfr.Recording` trong Java 11 có những API:
+`jdk.jfr.Recording` in Java 11 provides:
 
 ```java
 recording.setToDisk(true);
@@ -226,74 +226,74 @@ recording.setMaxAge(Duration.ofMinutes(30));
 recording.setMaxSize(128L * 1024 * 1024);
 ```
 
-Đây là mảnh mã minh họa trong phương thức, giả định `recording` còn hoạt động và đã import `Duration`. Mỗi cài đặt phục vụ một giới hạn khác nhau.
+This is an illustrative snippet inside a method, assuming an active `recording` and `Duration` imported. Each setting enforces a different bound.
 
-### 6.1. `setToDisk(true)` và `setToDisk(false)`
+### 6.1. `setToDisk(true)` and `setToDisk(false)`
 
-- **`true`:** JFR có thể ghi các chunk vào **disk repository**; có thể giữ một cửa sổ lịch sử để dump khi xảy ra sự cố.
-- **`false`:** dữ liệu bị giới hạn trong **memory buffers**, không liên tục ghi dữ liệu của recording xuống repository. Lịch sử có thể ngắn và dữ liệu cũ có thể bị ghi đè.
+- **`true`:** JFR can write chunks to the **disk repository**, preserving a history window ready to dump on incidents.
+- **`false`:** data stays bounded inside **memory buffers** without continuously writing recording data to the disk repository. History may be brief and old data can be overwritten.
 
-**Không hiểu `disk=false` là “JFR sẽ không bao giờ tạo file”**. Các thao tác dump khác và các công cụ quản trị có thể tạo hiện vật độc lập. `maxAge`/`maxSize` nói về disk repository và không thay thế chính sách memory buffer khi không dùng disk.
+**Do not interpret `disk=false` as "JFR will never create a file."** Explicit dumps and administrative tools can still create artifacts independently. `maxAge`/`maxSize` govern the disk repository and do not replace memory-buffer planning when disk is disabled.
 
 ### 6.2. `setMaxAge(Duration)`
 
-`setMaxAge(Duration.ofMinutes(30))` giới hạn độ tuổi dữ liệu còn được recording giữ **trong disk repository**; JFR loại dữ liệu cũ theo cơ chế quản lý chunk.
+`setMaxAge(Duration.ofMinutes(30))` limits the age of data retained by the recording **in the disk repository**; JFR discards older data via chunk management.
 
-- `getMaxAge()` trả cấu hình đang sử dụng.
-- `setMaxAge(null)` có nghĩa không đặt giới hạn tuổi ở cấp recording.
-- Không mặc định chunk bị xóa đúng đến từng mili giây, hoặc mọi byte cũ biến mất khỏi ổ đĩa vật lý ngay lập tức.
-- Nếu sự cố được phát hiện sau khi dữ liệu bị loại, có thể không còn đủ thông tin để dump.
+- `getMaxAge()` returns the active setting.
+- `setMaxAge(null)` means no age limit at the recording level.
+- Do not assume chunks are deleted to millisecond precision or that old bytes vanish immediately from physical storage.
+- If an incident is noticed after data has already been evicted, there may no longer be enough data left to dump.
 
-Giới hạn tuổi của repository **không áp dụng cho file dump đã copy ra đường dẫn khác**.
+Repository age limits **do not apply to dump files already copied to other paths**.
 
 ### 6.3. `setMaxSize(long)`
 
-`setMaxSize(128L * 1024 * 1024)` đặt mức dung lượng dữ liệu recording trong repository tính bằng **byte**, không phải số event.
+`setMaxSize(128L * 1024 * 1024)` sets the retained repository data size in **bytes**, not event count.
 
-- `getMaxSize()` trả số byte cấu hình.
-- `setMaxSize(0)` nghĩa **không giới hạn** dung lượng bằng tham số này.
-- `setMaxSize(-1)` không hợp lệ và ném `IllegalArgumentException`.
-- Khi vượt ngưỡng, JVM loại những **chunk cũ** để nhường chỗ cho dữ liệu mới.
-- Vì quản lý theo chunk, không nên coi `maxSize` là **hard quota tức thời** của toàn ổ đĩa; nhiều recording, dump, log, core/heap dumps vẫn làm disk đầy.
-- Với CLI/JVM options, `maxsize` phải phù hợp kích thước chunk tối đa được cấu hình (`maxchunksize`).
+- `getMaxSize()` returns the configured byte count.
+- `setMaxSize(0)` means **unlimited** size for this parameter.
+- `setMaxSize(-1)` is invalid and throws `IllegalArgumentException`.
+- When exceeded, the JVM drops older **chunks** to make room for new data.
+- Because retention works in chunks, do not treat `maxSize` as a **strict instantaneous quota** for the whole disk; multiple recordings, dumps, logs, and core/heap dumps can still fill the disk.
+- With CLI/JVM options, `maxsize` must satisfy the configured maximum chunk size (`maxchunksize`).
 
-Khi cả `maxAge` lẫn `maxSize` không đặt giới hạn hữu hạn, repository có thể tiếp tục tăng theo thời gian. Nên đặt cả **giới hạn tuổi** và **giới hạn dung lượng** cho ghi dài hạn, cùng cảnh báo filesystem/quota ở mức OS.
+When both `maxAge` and `maxSize` are unbounded, the repository can keep growing over time. Set both an **age limit** and a **size limit** for long-term capture, paired with OS-level filesystem/quota alerts.
 
-### 6.4. `setDuration(Duration)` không phải `setMaxAge(Duration)`
+### 6.4. `setDuration(Duration)` Is Not `setMaxAge(Duration)`
 
 ```java
 recording.setDuration(Duration.ofMinutes(5));
 ```
 
-**`duration`** trả lời “recording chạy trong bao lâu?”. **`maxAge`** trả lời “giữ bao xa về quá khứ trong repository?”. **`maxSize`** trả lời “giữ bao nhiêu byte dữ liệu repository?”. Chúng không thể thay thế nhau.
+**`duration`** answers "how long does the recording run?". **`maxAge`** answers "how far back in time does the repository retain?". **`maxSize`** answers "how many bytes of repository data are retained?". They are not interchangeable.
 
-Ví dụ:
-- Ghi 5 phút rồi tự dừng: `duration=5m`.
-- Ghi liên tục nhưng giữ khoảng 30 phút dữ liệu gần đây: `maxAge=30m`.
-- Giới hạn kích thước data repository: `maxSize=128m`.
+For example:
+- Record for 5 minutes then auto-stop: `duration=5m`.
+- Record continuously while keeping roughly the last 30 minutes: `maxAge=30m`.
+- Cap repository data size: `maxSize=128m`.
 
-Khi dump file ra ngoài, file `.jfr` vẫn có thể tồn tại nhiều ngày dù `duration=5m` hoặc `maxAge=30m`.
+Once dumped externally, a `.jfr` file can persist for days even if `duration=5m` or `maxAge=30m`.
 
-### 6.5. `setDumpOnExit(false)` không phải một chính sách chống dump
+### 6.5. `setDumpOnExit(false)` Is Not an Anti-Dump Policy
 
-`setDumpOnExit(false)` tránh tự động dump khi JVM thoát **cho recording được cấu hình**. Nó không ngăn người có quyền gọi `recording.dump(path)` hoặc `jcmd JFR.dump` trong lúc JVM đang chạy; cũng không thu hồi file đã tạo trước đó.
+`setDumpOnExit(false)` prevents automatic dumping on JVM exit **for that configured recording**. It does not block authorized users from calling `recording.dump(path)` or `jcmd JFR.dump` while the JVM is running, nor does it revoke previously created files.
 
-Trong môi trường phải hạn chế dữ liệu, cần quản trị ai được phép dùng diagnostic interface và theo dõi file xuất, thay vì chỉ đổi một boolean.
+In environments requiring strict data restriction, govern who can access diagnostic interfaces and monitor exported files rather than relying on a single boolean.
 
-## 7. Vòng đời Recording và vòng đời file
+## 7. Recording Lifecycle vs. File Lifecycle
 
-| API | Ý nghĩa | Lưu ý retention |
+| API | Meaning | Retention Notes |
 | --- | --- | --- |
-| `new Recording(Configuration...)` | Tạo recording với preset JFR | Chưa bắt đầu ghi cho recording này |
-| `enable/disable` | Chọn event types và settings | Bật event nhiều/chi tiết làm tăng cost/privacy |
-| `start()` | Bắt đầu thu dữ liệu | Tốt nhất cấu hình trước `start()` |
-| `stop()` | Dừng ghi recording | Không đồng nghĩa xóa mọi file |
-| `dump(Path)` | Ghi dữ liệu còn lưu vào file `.jfr` | File đầu ra phải có quyền/TTL riêng |
-| `setDestination(Path)` | Chọn nơi dump khi recording stop | Có thể tự close recording khi xuất thành công theo API |
-| `setDumpOnExit(boolean)` | Chính sách dump khi JVM thoát | Không cấm dump thủ công hoặc bởi công cụ khác |
-| `close()` | Giải phóng tài nguyên/data gắn recording | Không xóa toàn bộ file/copies ngoài repository |
+| `new Recording(Configuration...)` | Creates a recording with a JFR preset | Has not started capturing for this recording yet |
+| `enable/disable` | Selects event types and settings | Enabling many/detailed events raises cost/privacy exposure |
+| `start()` | Starts collecting data | Best configured before `start()` |
+| `stop()` | Stops the recording | Does not delete files |
+| `dump(Path)` | Writes retained data to a `.jfr` file | Output file needs its own permissions/TTL |
+| `setDestination(Path)` | Sets dump destination on stop | Auto-closes recording upon successful export per API |
+| `setDumpOnExit(boolean)` | Dump policy on JVM exit | Does not block manual dumps or external tools |
+| `close()` | Releases resources/data attached to recording | Does not delete external files/copies outside repository |
 
-**Phải tách ba trạng thái:**
+**Separate these three states:**
 
 ```text
 Recording RUNNING
@@ -301,21 +301,21 @@ Recording RUNNING
        v
 Recording STOPPED
        |
-       +---- dump(path) ----> file .jfr độc lập
+       +---- dump(path) ----> standalone .jfr file
        |
        v
-Recording CLOSED             file .jfr vẫn tồn tại
+Recording CLOSED             .jfr file still exists
                                    |
-                              TTL/cleanup riêng
+                              separate TTL/cleanup
 ```
 
-`Recording.dump(Path)` cũng có thể dùng khi recording **đã bắt đầu nhưng vẫn đang chạy**; không bắt buộc `stop()` trước khi dump. Cần tính chi phí dump và file size, tránh tạo file quá lớn hoặc dump tần suất cao.
+`Recording.dump(Path)` can also be called while the recording **has started and is still running**; `stop()` is not required beforehand. Factor in dump overhead and file size to avoid giant files or frequent dump bursts.
 
-**`close()` không có nghĩa xóa an toàn tất cả bản sao.** Nếu file đã upload lên object storage hoặc đính kèm vào ticket, Java Recording API không có quyền quản lý những nơi lưu đó.
+**`close()` does not securely wipe all copies.** If a file was uploaded to object storage or attached to a ticket, the Java Recording API has no control over those external copies.
 
-## 8. Dùng jcmd để ghi có giới hạn trên JVM đang chạy
+## 8. Using `jcmd` for Bounded Capture on a Running JVM
 
-Trước tiên phải có quyền vận hành với tiến trình Java tương ứng:
+First confirm you have operational permissions for the target Java process:
 
 ```bash
 jcmd -l
@@ -323,25 +323,25 @@ jcmd <PID> help JFR.start
 jcmd <PID> help JFR.dump
 ```
 
-`<PID>` chỉ là placeholder; cần thay PID thực của ứng dụng. `jcmd` chạy trong môi trường có quyền phù hợp, thường cùng host/user theo cơ chế attach của JVM.
+`<PID>` is only a placeholder; substitute the application's actual PID. `jcmd` runs in an environment with matching permissions, usually the same host/user per the JVM's attach mechanism.
 
-### 8.1. Ghi liên tục nhẹ, giữ cửa sổ gần đây
+### 8.1. Lightweight Continuous Capture Keeping a Recent Window
 
 ```bash
 jcmd <PID> JFR.start name=ops-window settings=default disk=true maxage=30m maxsize=128m dumponexit=false
 ```
 
-Ý nghĩa:
-- `name` cho phép chọn recording khi check/dump/stop.
-- `settings=default` là cấu hình phổ biến cho ghi nhẹ hơn, cần đo trên workload thật.
-- `disk=true` dùng disk repository.
-- `maxage=30m` chỉ giữ cửa sổ lịch sử phù hợp trong repository.
-- `maxsize=128m` giới hạn dữ liệu repository theo kích thước/chunk.
-- `dumponexit=false` tránh dump tự động của recording này lúc JVM exit.
+Meaning:
+- `name` identifies the recording for check/dump/stop.
+- `settings=default` is a common lighter-weight preset, still requiring measurement on real workloads.
+- `disk=true` enables the disk repository.
+- `maxage=30m` keeps only an appropriate history window in the repository.
+- `maxsize=128m` caps repository data by size/chunks.
+- `dumponexit=false` avoids auto-dumping this recording on JVM exit.
 
-Nếu dự định ghi liên tục, không cần `duration`. Với mỗi JVM/JDK, dùng `jcmd <PID> help JFR.start` để xác minh cú pháp và những giới hạn option đúng phiên bản. Không cố dùng giá trị `maxsize` nhỏ hơn yêu cầu chunk size.
+If continuous recording is intended, omit `duration`. On each JVM/JDK, run `jcmd <PID> help JFR.start` to check version-specific syntax and option limits. Do not attempt a `maxsize` smaller than the chunk size requirement.
 
-### 8.2. Kiểm tra, dump, dừng
+### 8.2. Check, Dump, Stop
 
 ```bash
 jcmd <PID> JFR.check
@@ -349,35 +349,35 @@ jcmd <PID> JFR.dump name=ops-window filename=/secure/jfr/ops-window.jfr
 jcmd <PID> JFR.stop name=ops-window
 ```
 
-`/secure/jfr` là **đường dẫn ví dụ trên Unix**. Với Windows cần dùng đường dẫn/quoting phù hợp và một thư mục có quyền truy cập hạn chế.
+`/secure/jfr` is an **illustrative Unix path**. On Windows, use appropriate path syntax/quoting and a directory with restricted permissions.
 
-**Sau khi `JFR.dump` tạo file**, nội dung đó **không tự bị xóa** khi recording mất dữ liệu cũ do `maxage`, khi `JFR.stop`, hoặc khi JVM thoát. Trước khi upload, xem file như một hiện vật có phân loại dữ liệu và TTL.
+**Once `JFR.dump` creates a file**, its contents **are not deleted** when the recording evicts older data due to `maxage`, when `JFR.stop` runs, or when the JVM exits. Before uploading, treat the file as a classified artifact with a TTL.
 
-### 8.3. Ghi `profile` ngắn hạn
+### 8.3. Short-Term `profile` Capture
 
 ```bash
 jcmd <PID> JFR.start name=incident-profile settings=profile disk=true duration=5m maxsize=128m dumponexit=false
 ```
 
-Đây là ví dụ profiling 5 phút để điều tra một sự cố cụ thể. Trước và trong thời gian ghi phải đo CPU, p95/p99 latency, disk I/O, JFR event rate. Khi xong phải dừng/giao file đúng nhóm và dọn theo retention.
+This is a 5-minute profiling example to investigate a specific incident. Before and during capture, monitor CPU, p95/p99 latency, disk I/O, and JFR event rate. Afterward, stop/hand off the file only to the right team and clean it up per retention policy.
 
-Đừng để việc “ghi cho chắc” trở thành một tiến trình lưu dữ liệu nhạy cảm vô hạn.
+Never turn "record just in case" into unbounded retention of sensitive data.
 
-## 9. Chương trình Java 11 đầy đủ: event tối giản, giới hạn repository, dump và đọc lại
+## 9. Complete Java 11 Program: Minimal Event, Bounded Repository, Dump, and Read Back
 
-Ví dụ tự chứa sau đây dùng **`jdk.jfr`** và **`jdk.jfr.consumer.RecordingFile`**, không kết nối Internet. Nó:
+The following self-contained example uses **`jdk.jfr`** and **`jdk.jfr.consumer.RecordingFile`** without Internet access. It:
 
-1. Tạo recording từ `Configuration.getConfiguration("default")`.
-2. Đặt `disk=true`, `maxAge=5 phút`, `maxSize=32 MiB`, `duration=1 phút` và `dumponexit=false`.
-3. Định nghĩa custom event chỉ với ba trường đã được duyệt: `operationGroup`, `latencyBucket`, `outcome`.
-4. Tắt stack trace **riêng custom event** và dùng threshold 1 ms.
-5. Phát ba event duration có thời gian thử nghiệm đủ vượt ngưỡng.
-6. Stop, dump ra file, đọc lại các event qua streaming API, kiểm tra schema và giá trị.
-7. In thông số và xóa file `.jfr` minh họa.
+1. Creates a recording from `Configuration.getConfiguration("default")`.
+2. Sets `disk=true`, `maxAge=5 minutes`, `maxSize=32 MiB`, `duration=1 minute`, and `dumponexit=false`.
+3. Defines a custom event with only three approved fields: `operationGroup`, `latencyBucket`, `outcome`.
+4. Disables stack traces **specifically on the custom event** and sets a 1 ms threshold.
+5. Emits three duration events long enough to exceed the threshold.
+6. Stops, dumps to a file, reads events back via the streaming API, and validates schema and values.
+7. Prints metrics and deletes the illustrative `.jfr` file.
 
-**Cảnh báo quan trọng:** chương trình kiểm tra schema của **custom event** và các trường đã ghi, không thực hiện kiểm toán bảo mật cho **mọi built-in event** trong file. Vì dùng cấu hình `default`, file vẫn có thể chứa những event JVM khác. `sensitiveFieldPresent=false` **không chứng minh toàn bộ file JFR không chứa dữ liệu nhạy cảm**.
+**Important warning:** the program checks the schema of the **custom event** and its recorded fields; it does not perform a security audit of **every built-in event** in the file. Because `default` is used, the file may still contain other JVM events. `sensitiveFieldPresent=false` **does not prove the entire JFR file contains zero sensitive data**.
 
-### 9.1. Tệp JfrRetentionPrivacyDemo.java
+### 9.1. File `JfrRetentionPrivacyDemo.java`
 
 ```java
 import java.nio.file.Files;
@@ -492,16 +492,16 @@ public class JfrRetentionPrivacyDemo {
 }
 ```
 
-### 9.2. Lệnh chạy
+### 9.2. Run Commands
 
-Chạy **trong thư mục test riêng** với file đích mới, không dùng đường dẫn file quan trọng vì ví dụ xóa `demo.jfr` sau khi xác minh:
+Run **in a separate test directory** with a fresh target filename; do not point at an important file because the example deletes `demo.jfr` after verification:
 
 ```bash
 javac -encoding UTF-8 --release 11 JfrRetentionPrivacyDemo.java
 java JfrRetentionPrivacyDemo demo.jfr
 ```
 
-**Đầu ra được kiểm chứng thực tế trên JDK 24 khi biên dịch bằng `--release 11`:**
+**Output verified on JDK 24 when compiled with `--release 11`:**
 
 ```text
 toDisk=true
@@ -514,243 +514,243 @@ dumpCreated=true
 demoDumpDeleted=true
 ```
 
-### 9.3. Phân tích kết quả
+### 9.3. Result Analysis
 
-- `toDisk=true`: recording được cấu hình sử dụng disk repository.
-- `maxAgeMinutes=5` và `maxSizeMiB=32`: JFR đã nhận các giá trị cấu hình; test ngắn **không chứng minh** việc loại các chunk cũ khi thật sự chạm giới hạn.
-- `dumpOnExit=false`: recording không bật tính năng dump tự động khi JVM thoát; program vẫn gọi `dump(output)` có chủ đích.
-- `safeEvents=3`: ba event `lesson.SafeWork` có payload phù hợp đã được ghi và đọc lại. Các event JVM khác không được đếm.
-- `sensitiveFieldPresent=false`: bốn tên trường `password`, `accessToken`, `customerId`, `requestBody` không xuất hiện trong schema custom event mà chương trình kiểm tra. Nó **không phải kết luận an toàn cho toàn file**.
-- `dumpCreated=true`: file đích có dữ liệu.
-- `demoDumpDeleted=true`: code xóa file dump thử nghiệm. `Files.delete` không đồng nghĩa secure erase trên disk vật lý, và không xóa các bản sao/backups khác.
+- `toDisk=true`: recording was configured to use the disk repository.
+- `maxAgeMinutes=5` and `maxSizeMiB=32`: JFR accepted the configuration values; this brief test **does not prove** old chunk eviction when limits are actually hit.
+- `dumpOnExit=false`: automatic JVM exit dump is disabled for this recording; the program calls `dump(output)` explicitly.
+- `safeEvents=3`: three `lesson.SafeWork` events with matching payloads were recorded and read back. Other JVM events are not counted.
+- `sensitiveFieldPresent=false`: the four field names `password`, `accessToken`, `customerId`, and `requestBody` do not appear in the inspected custom event schema. It is **not a safety proof for the entire file**.
+- `dumpCreated=true`: the target file contains data.
+- `demoDumpDeleted=true`: the code deletes the test dump file. `Files.delete` is not physical secure erasure on SSDs/disks and does not delete external copies/backups.
 
-Ở production, đường dẫn cần được cấp từ cấu hình tin cậy và kiểm tra ownership, file existence, ACL và chính sách cleanup. Ví dụ được thiết kế cho **một file tạm mới**, không cho nhập đường dẫn tùy ý rồi xóa.
+In production, paths should come from trusted configuration and enforce ownership, file existence checks, ACLs, and cleanup policies. The example is designed for **a fresh temporary file**, not arbitrary user-supplied paths to delete.
 
-### 9.4. Vì sao đọc event theo luồng?
+### 9.4. Why Read Events as a Stream?
 
-`RecordingFile.readAllEvents(path)` có thể tiện với một file nhỏ nhưng lưu danh sách event trong bộ nhớ. Với file lớn, ưu tiên:
+`RecordingFile.readAllEvents(path)` is handy for a small file, yet keeps the entire event list in memory. For large files, prefer:
 
 ```java
 try (RecordingFile rf = new RecordingFile(path)) {
     while (rf.hasMoreEvents()) {
         RecordedEvent event = rf.readEvent();
-        // Chỉ phân loại/đếm và giữ trường đã được cho phép.
+        // Only classify/count and retain approved fields.
     }
 }
 ```
 
-Đây là mảnh mã minh họa cần có `Path path` và import `RecordingFile`, `RecordedEvent`. Tài liệu Java 11 khuyến nghị chỉ đọc **recording từ nguồn tin cậy**. Không đưa file không rõ nguồn gốc vào hệ thống parser production mà thiếu giới hạn size và quy trình kiểm tra.
+This is an illustrative snippet requiring `Path path` and imports for `RecordingFile` and `RecordedEvent`. Java 11 documentation advises reading **recordings only from trusted sources**. Never feed untrusted files into a production parser without size limits and validation workflows.
 
-## 10. Giữ dữ liệu ngoài repository: TTL và bản sao
+## 10. Retaining Data Outside the Repository: TTLs and Copies
 
-Ngay khi file được dump, nơi lưu trữ bên ngoài phải có **chính sách riêng**:
+As soon as a file is dumped, external storage needs **its own policy**:
 
-| Nơi chứa | Việc phải thiết lập |
+| Storage Location | What Must Be Configured |
 | --- | --- |
-| JFR repository | `maxAge`, `maxSize`, monitor, quota disk |
-| Dump directory cục bộ | Hạn thời gian lưu, giới hạn số lượng/dung lượng, ACL, cleanup có audit |
-| Máy laptop phân tích | Chính sách lưu tạm, mã hóa, xóa khi xong, không đồng bộ cloud không kiểm soát |
-| Ticket/incident system | Quyền truy cập tối thiểu, hạn giữ attachment, log truy cập |
-| Object storage | Private bucket, encryption-at-rest, lifecycle/TTL, kiểm soát versioning |
-| Backup/snapshot | Backup retention và xử lý xóa khi dữ liệu hết hạn |
-| Nhóm bên ngoài | Thỏa thuận mục đích, phạm vi được gửi, hạn dùng và quy trình dọn dữ liệu |
+| JFR repository | `maxAge`, `maxSize`, monitoring, disk quota |
+| Local dump directory | Retention TTL, file count/size caps, ACLs, audited cleanup |
+| Analyst laptop | Temporary storage policy, encryption, delete on finish, disable uncontrolled cloud sync |
+| Ticket/incident system | Least-privilege access, attachment TTL, access logs |
+| Object storage | Private bucket, encryption-at-rest, lifecycle/TTL, versioning control |
+| Backups/snapshots | Backup retention and expiration handling when data ages out |
+| External teams | Purpose agreement, allowed scope, expiration date, and data deletion procedure |
 
-**Không xóa hàng loạt tất cả file `*.jfr` trên máy không rõ sở hữu**. Một tiến trình cleanup tốt cần thư mục riêng, metadata về người tạo/incident, TTL rõ và xử lý ngoại lệ có thẩm quyền.
+**Never bulk-delete all `*.jfr` files on a machine without clear ownership.** Good cleanup relies on dedicated directories, creator/incident metadata, explicit TTLs, and authorized exception handling.
 
-### 10.1. Retention không phải secure deletion
+### 10.1. Retention Is Not Secure Deletion
 
-Việc JFR loại chunk cũ, hoặc gọi `Files.delete(path)`, không chứng minh mọi dữ liệu đã bị xóa khỏi SSD, filesystem snapshot, backup hoặc bên nhận. Nếu có yêu cầu xóa dữ liệu theo quy định/tổ chức, phải áp dụng giải pháp retention và tiêu hủy **ở tầng lưu trữ thực tế**, có log xác nhận và quy trình xử lý backup.
+JFR evicting old chunks or calling `Files.delete(path)` does not prove all data was purged from SSDs, filesystem snapshots, backups, or recipients. If regulatory or organizational data deletion is required, apply retention and destruction **at the actual storage layer** with confirmation logs and backup handling.
 
-### 10.2. Điều gì xảy ra khi dữ liệu quá cũ?
+### 10.2. What Happens When Data Ages Out?
 
-Nếu recording liên tục giữ dữ liệu gần nhất 30 phút và lỗi chỉ được phát hiện sau nhiều giờ, dữ liệu trước đó có thể đã bị loại khỏi repository. Vì vậy phải đánh đổi **chiều sâu lịch sử** và **chi phí tài nguyên/dữ liệu nhạy cảm**. Có thể giảm sự kiện, giữ cửa sổ dài hơn theo budget, hoặc dùng nguồn telemetry đã được tổng hợp để hỗ trợ phát hiện sớm; không đơn giản đặt `maxsize=0` vô hạn.
+If a continuous recording retains the most recent 30 minutes and an error is noticed hours later, earlier data will already have been evicted from the repository. Thus you must balance **history depth** against **resource cost and sensitive data exposure**. You can cut unnecessary events, lengthen the window within budget, or use aggregated telemetry for early detection—never simply set unlimited `maxsize=0`.
 
-### 10.3. Disk đầy mặc dù maxSize đã được đặt?
+### 10.3. Disk Full Even With `maxSize` Set?
 
-Nguyên nhân có thể là:
-- Nhiều recordings dùng chung JVM hoặc repository.
-- Chunk granularity và cách quản lý repo.
-- File dump độc lập được tạo nhiều lần.
-- Heap dumps, logs, backups hoặc các file khác trên cùng volume.
-- Không có quota/alert ở cấp OS.
+Possible causes:
+- Multiple recordings sharing the same JVM or repository.
+- Chunk granularity and repository management.
+- Multiple standalone dump files created repeatedly.
+- Heap dumps, logs, backups, or other files on the same volume.
+- Missing OS-level quotas/alerts.
 
-Hãy đo **tổng dung lượng thực** theo directory và filesystem, không chỉ đọc `recording.getMaxSize()` rồi kết luận disk an toàn.
+Measure **actual total usage** per directory and filesystem rather than reading `recording.getMaxSize()` and assuming the disk is safe.
 
-## 11. Quyền truy cập và chia sẻ file JFR
+## 11. Access Permissions and Sharing `.jfr` Files
 
-JFR là công cụ chẩn đoán mạnh nên có rủi ro lộ dữ liệu nếu quyền quá rộng. Những kiểm soát còn phù hợp:
+JFR is a powerful diagnostic tool, carrying data-exposure risks if permissions are too broad. Sound controls include:
 
-- Chỉ cho tài khoản/vai trò được phép truy cập `jcmd`, JFR API, management endpoints hoặc remote tools của tiến trình.
-- Hạn quyền đọc thư mục repository và thư mục dump. Không đặt `.jfr` ở public webroot hoặc bucket public.
-- Áp dụng **encryption at rest** cho volume/storage và truyền file bằng kênh được bảo vệ; định dạng `.jfr` tự nó **không phải cơ chế mã hóa bảo mật**.
-- Chỉ lưu ở nơi đã được phê duyệt; không upload lên ticket/chat công khai.
-- Không dùng tên file mang email, customer ID, token hoặc query nhạy cảm.
-- Ghi nhận ai bắt đầu recording, ai dump, ai tải/xem và ai xóa file.
-- Đặt thời hạn xóa rõ, xử lý riêng bản copy, object versions và backup.
-- Không để người dùng cuối tự điều khiển toàn bộ tham số JFR hoặc đường dẫn dump của backend.
+- Grant `jcmd`, JFR APIs, management endpoints, or remote process tools only to authorized accounts/roles.
+- Restrict read access to repository and dump directories. Never place `.jfr` files in a public webroot or public bucket.
+- Use **encryption at rest** for volumes/storage and transfer files over protected channels; the `.jfr` format itself **is not a security encryption mechanism**.
+- Store files only in approved locations; never attach them to public tickets or chats.
+- Avoid putting emails, customer IDs, tokens, or sensitive queries in filenames.
+- Audit who starts recordings, who dumps, who downloads/views, and who deletes files.
+- Set explicit deletion deadlines, accounting for copies, object versions, and backups.
+- Never let end users arbitrarily control backend JFR parameters or dump paths.
 
-**Chỉ giảm retention không sửa được một rò rỉ đã xảy ra.** Nếu phát hiện credential trong recording đã được chia sẻ, phải xác định và hạn chế các bản sao, xử lý dữ liệu theo quy trình incident và có thể rotate/revoke secrets tương ứng.
+**Lowering retention afterward does not undo an exposure that already happened.** If credentials are discovered inside a shared recording, track down and restrict all copies, follow incident response procedures, and rotate/revoke affected secrets.
 
-## 12. Các kịch bản triển khai thực tế
+## 12. Practical Deployment Scenarios
 
-### 12.1. Dịch vụ 24/7 muốn điều tra 30 phút gần nhất
+### 12.1. 24/7 Service Wanting the Last 30 Minutes for Investigation
 
-Cấu hình khởi điểm:
-- `settings=default` và chỉ các built-in/custom events thực sự cần.
-- `disk=true`, `maxage=30m`, `maxsize=128m` hoặc giá trị từ benchmark.
-- Dump chỉ khi có sự cố/nhận diện bất thường, vào thư mục hạn chế.
-- Giới hạn số file và TTL từng file sau dump, có owner và audit.
-- CPU, p99 latency, disk I/O, disk free space, event rate có alert.
+Starting configuration:
+- `settings=default` with only truly needed built-in/custom events.
+- `disk=true`, `maxage=30m`, `maxsize=128m` or benchmark-derived values.
+- Dump only on incidents/anomalies into a restricted directory.
+- Cap dump file count and TTL per file, with clear ownership and audit logging.
+- Alert on CPU, p99 latency, disk I/O, free disk space, and event rate.
 
-Nếu throughput rất lớn, cửa sổ 30 phút có thể cần dung lượng cao hơn hoặc giảm mật độ event. Cần ưu tiên dữ liệu đủ giá trị chẩn đoán thay vì lưu toàn bộ.
+Under very high throughput, a 30-minute window may require higher capacity or lower event density. Prioritize diagnostically useful data over capturing everything.
 
-### 12.2. Phân tích allocation/lock contention trong 5 phút
+### 12.2. 5-Minute Allocation / Lock Contention Analysis
 
-- Chỉ bật `profile`/event chi tiết trong **thời gian có kiểm soát**, không chạy vô thời hạn.
-- Hạ threshold của event cần thiết sau khi xem tác động.
-- Ghi lại baseline p95/p99 và throughput; rollback nếu vượt budget.
-- Dump file vào vị trí an toàn; chỉ gửi đúng nhóm.
-- Sau điều tra, dừng chế độ chi tiết và dọn các file theo policy.
+- Enable `profile`/detailed events only for a **controlled window**, never indefinitely.
+- Lower thresholds on targeted events after reviewing overhead.
+- Record baseline p95/p99 and throughput; roll back if exceeding budget.
+- Dump to a secure location; share only with authorized responders.
+- Afterward, stop detailed capture and clean up files per policy.
 
-### 12.3. Phát hiện custom event chứa dữ liệu khách hàng
+### 12.3. Discovering Customer Data in a Custom Event
 
-- Dừng event có rủi ro và sửa schema **không phát** dữ liệu nhạy cảm.
-- Rà soát các recordings và file dump đã tồn tại, cả bản copy ngoài hệ thống.
-- Hạn quyền tải/xem, báo đội an toàn dữ liệu theo quy trình.
-- Nếu có credential, thực hiện đánh giá thu hồi/rotate.
-- Thêm kiểm thử/đánh giá schema để ngăn hồi quy.
+- Stop the risky event and fix the schema to **stop emitting** sensitive data.
+- Audit existing recordings and dump files, including external copies.
+- Restrict download/view access and notify data-security teams per process.
+- If credentials were present, assess revocation/rotation.
+- Add schema tests/reviews to prevent regressions.
 
-Không coi `withoutStackTrace()` hay rút `maxAge` xuống 5 phút là biện pháp đầy đủ nếu payload đã ghi raw token.
+Do not treat `withoutStackTrace()` or shortening `maxAge` to 5 minutes as adequate if the payload already logs raw tokens.
 
-## 13. Lỗi hiểu nhầm phổ biến
+## 13. Common Misconceptions
 
-| Hiểu nhầm | Vì sao sai | Cách làm đúng |
+| Misconception | Why It Is Wrong | Correct Practice |
 | --- | --- | --- |
-| “JFR luôn có overhead bằng 0.” | Vẫn phải tạo event, buffer, xử lý và ghi. | Đo CPU, p95/p99, throughput, GC, I/O. |
-| “Bật profile liên tục cho nhiều dữ liệu hơn.” | Có thể tăng load và dữ liệu nhạy cảm. | Chỉ profile trong cửa sổ cần điều tra. |
-| “Threshold càng nhỏ càng tốt.” | Có thể sinh số lượng event lớn. | Dựa trên nhu cầu và load test. |
-| “Tắt stack trace nghĩa là không có PII.” | Payload/host/path/event khác vẫn chứa thông tin. | Kiểm toán event schema và file. |
-| “Đã hash ID thì luôn ẩn danh.” | Có thể đoán/ngược/liên kết từ từ điển. | Không lưu ID nếu không cần, quản trị pseudonymization. |
-| “`maxAge` tự xóa file dump.” | Nó là retention repository. | TTL/cleanup cho mỗi nơi xuất file. |
-| “`maxSize` là quota tuyệt đối toàn máy.” | Chunk, nhiều recordings, file dump/log ngoài JFR. | Quota/monitor filesystem. |
-| “`duration` và `maxAge` giống nhau.” | Một bên thời gian chạy, bên kia chiều sâu lịch sử. | Đặt cả hai theo mục đích. |
-| “`disk=false` sẽ không xuất hiện `.jfr`.” | Vẫn có cơ chế dump/copy. | Kiểm soát quyền, file đích và retention. |
-| “`dumponexit=false` cấm mọi người dump.” | Nó chỉ tắt dump-on-exit của recording này. | Phân quyền các công cụ chẩn đoán. |
-| “`stop()`/`close()` xóa mọi file đã export.” | API không quản lý tất cả bản sao. | Theo dõi/xóa artifact từng nơi. |
-| “Demo `sensitiveFieldPresent=false` chứng minh toàn file không có secrets.” | Nó chỉ kiểm tra tên trường custom event đã định. | Audit tất cả event types/value theo policy. |
-| “File JFR ai gửi cũng đọc an toàn.” | File có thể không tin cậy/khổng lồ. | Chỉ parse nguồn tin cậy, có giới hạn. |
-| “`readAllEvents` luôn tốt hơn.” | Có thể gây memory spike với file lớn. | Đọc theo luồng bằng `RecordingFile`. |
-| “Hết hạn retention nghĩa là secure erase.” | Snapshot/backup có thể vẫn tồn tại. | Policy ở tầng storage và xác nhận cleanup. |
+| "JFR always has zero overhead." | Still creates events, buffers, processes, and writes | Measure CPU, p95/p99, throughput, GC, and I/O |
+| "Running `profile` continuously gives better visibility." | Raises load and sensitive data exposure | Run `profile` only in targeted diagnostic windows |
+| "Smaller thresholds are always better." | Can flood event volume | Base thresholds on need and load tests |
+| "Disabling stack traces means no PII." | Payloads/hosts/paths/other events still hold data | Audit event schemas and files |
+| "Hashed IDs are always anonymous." | Can be guessed or dictionary-reversed | Omit IDs if unneeded; govern pseudonymization properly |
+| "`maxAge` auto-deletes dump files." | It governs repository retention | Enforce TTL/cleanup at every export location |
+| "`maxSize` is a host-wide hard disk quota." | Chunks, multiple recordings, dumps/logs sit outside it | Set filesystem quotas and monitoring |
+| "`duration` and `maxAge` are the same." | One bounds runtime; the other bounds history depth | Configure both for their distinct purposes |
+| "`disk=false` prevents any `.jfr` files from existing." | Dumps/copies can still occur | Govern permissions, destinations, and retention |
+| "`dumponexit=false` blocks everyone from dumping." | It only disables auto-dump-on-exit for that recording | Enforce access control on diagnostic tools |
+| "`stop()`/`close()` deletes exported files." | The API does not track external copies | Track and clean up artifacts everywhere |
+| "`sensitiveFieldPresent=false` in the demo proves the whole file is secret-free." | It only checks specific custom event field names | Audit all event types/values per policy |
+| "Any JFR file sent by anyone is safe to parse." | Files can be untrusted or gigantic | Parse only trusted sources with resource limits |
+| "`readAllEvents` is always better." | Can spike memory on large files | Stream events with `RecordingFile` |
+| "Retention expiry means secure erasure." | Snapshots/backups may still remain | Enforce storage-layer policies and verified cleanup |
 
-## 14. Checklist trước, trong và sau khi thu thập
+## 14. Checklist Before, During, and After Capture
 
-**Trước khi bắt đầu**
-- [ ] Có mục đích chẩn đoán, owner và khung thời gian.
-- [ ] Chọn `default`/`profile`, event types, period và threshold hợp lý.
-- [ ] Review trường custom events và metadata có thể nhạy cảm.
-- [ ] Không ghi token/password/request body/email/ID không cần thiết.
-- [ ] Chọn `disk`, `maxAge`, `maxSize`, `duration` theo budget.
-- [ ] Repository và dump directory có ACL, encryption, quota/alert.
-- [ ] Có TTL, owner, xử lý backup và quy trình dọn file ngoài JFR.
-- [ ] Đã xác định cách đo p95/p99, CPU, GC và I/O so với baseline.
+**Before starting**
+- [ ] Clear diagnostic goal, owner, and timeframe.
+- [ ] Sensible `default`/`profile`, event types, periods, and thresholds.
+- [ ] Reviewed custom event fields and potentially sensitive metadata.
+- [ ] No unnecessary tokens/passwords/request bodies/emails/IDs.
+- [ ] Selected `disk`, `maxAge`, `maxSize`, `duration` within budget.
+- [ ] Repository and dump directories have ACLs, encryption, and quotas/alerts.
+- [ ] TTL, owner, backup handling, and external cleanup defined.
+- [ ] Defined how to measure p95/p99, CPU, GC, and I/O against baseline.
 
-**Khi đang ghi**
-- [ ] Theo dõi event rate, disk growth, latency và CPU.
-- [ ] Không tùy ý mở thêm mọi event có stack trace.
-- [ ] Kiểm tra `JFR.check` hoặc API recording state.
-- [ ] Hạn quyền dump và phân loại nơi lưu file.
-- [ ] Có kế hoạch dừng nếu overhead vượt ngưỡng.
+**While recording**
+- [ ] Monitor event rate, disk growth, latency, and CPU.
+- [ ] Do not casually turn on every event with stack traces.
+- [ ] Verify status with `JFR.check` or Recording API state.
+- [ ] Restrict dump permissions and classify output locations.
+- [ ] Have a stop trigger ready if overhead exceeds thresholds.
 
-**Sau khi phân tích**
-- [ ] Tắt/chuyển về cấu hình phù hợp.
-- [ ] Chỉ chia sẻ file cho người có quyền cần thiết.
-- [ ] Xóa local dump, bản sao và version ngoài hệ thống theo retention.
-- [ ] Lưu audit về tác vụ dump và cleanup.
-- [ ] Rút kinh nghiệm về cost, schema và chất lượng dữ liệu.
+**After analysis**
+- [ ] Stop or revert to baseline configuration.
+- [ ] Share files only with authorized personnel who need access.
+- [ ] Delete local dumps, copies, and external versions per retention.
+- [ ] Log audit records for dump and cleanup actions.
+- [ ] Capture lessons learned on cost, schemas, and data quality.
 
-## 15. Bài tập tự kiểm tra và đáp án
+## 15. Self-Check Exercises and Answers
 
-**Câu 1.** `setMaxAge(Duration.ofMinutes(30))` có tự xóa file `incident.jfr` đã upload lên cloud không?
+**Question 1.** Does `setMaxAge(Duration.ofMinutes(30))` automatically delete an `incident.jfr` uploaded to cloud storage?
 
-**Đáp án:** Không. Đây là giới hạn **dữ liệu trong disk repository** của recording. Object storage cần lifecycle/TTL riêng.
+**Answer:** No. That only bounds **data inside the recording's disk repository**. Object storage requires its own lifecycle/TTL policy.
 
-**Câu 2.** `setMaxSize(0)` có nghĩa không thu event?
+**Question 2.** Does `setMaxSize(0)` mean zero events are collected?
 
-**Đáp án:** Không. `0` nghĩa không đặt giới hạn dung lượng data repository ở mức option này.
+**Answer:** No. `0` means no size cap is set on the repository for that option.
 
-**Câu 3.** `duration=5m` khác `maxAge=5m` thế nào?
+**Question 3.** How does `duration=5m` differ from `maxAge=5m`?
 
-**Đáp án:** Duration giới hạn **thời gian ghi**; maxAge giới hạn **cửa sổ dữ liệu giữ trong repository**.
+**Answer:** `duration` limits **recording runtime**; `maxAge` limits **the history window retained in the repository**.
 
-**Câu 4.** Vì sao một file JFR có thể nhạy cảm dù không có trường `password`?
+**Question 4.** Why can a JFR file be sensitive even without a `password` field?
 
-**Đáp án:** Có thể chứa path, host, stack trace, exception messages, thread names và những dữ liệu khác đủ để nhận diện hệ thống hoặc người dùng.
+**Answer:** It can hold paths, hosts, stack traces, exception messages, thread names, and other metadata identifying systems or users.
 
-**Câu 5.** `@StackTrace(false)` có loại bỏ mọi thông tin nhạy cảm không?
+**Question 5.** Does `@StackTrace(false)` remove all sensitive information?
 
-**Đáp án:** Không. Nó chỉ điều chỉnh stack trace của event được gắn annotation.
+**Answer:** No. It only disables stack trace capture for the annotated event.
 
-**Câu 6.** Vì sao `shouldCommit()` hữu ích?
+**Question 6.** Why is `shouldCommit()` useful?
 
-**Đáp án:** Cho phép tránh tính payload đắt nếu event không được ghi, nhưng không xóa toàn bộ overhead tạo event hoặc công việc ứng dụng.
+**Answer:** It avoids computing expensive payload fields when the event won't be recorded, though it does not eliminate event allocation or business work overhead.
 
-**Câu 7.** Có nên dùng `profile` vô hạn để bắt mọi lỗi bất thường?
+**Question 7.** Should `profile` run indefinitely to catch every unusual error?
 
-**Đáp án:** Không nên mặc định. Phải xem cost/privacy, đặt thời gian ghi hữu hạn, kiểm tra SLO và lựa chọn event thật sự cần.
+**Answer:** Not by default. Weigh cost and privacy, use bounded recording times, protect SLOs, and enable only truly needed events.
 
-**Câu 8.** Vì sao một giới hạn 128 MiB không bảo đảm tổng disk dùng bởi JFR nhỏ hơn chính xác 128 MiB?
+**Question 8.** Why doesn't a 128 MiB limit guarantee total JFR disk usage stays strictly under 128 MiB?
 
-**Đáp án:** Vì có chunk granularity, nhiều recordings, disk repository, file dump và tài nguyên khác; cần monitor/quota cấp filesystem.
+**Answer:** Because of chunk granularity, multiple recordings, disk repository layout, dump files, and other resources; filesystem-level monitoring/quotas are required.
 
-**Câu 9.** Sau `recording.close()`, file `demo.jfr` mà `recording.dump` đã tạo có bị xóa không?
+**Question 9.** After `recording.close()`, is the `demo.jfr` created by `recording.dump` deleted?
 
-**Đáp án:** Không tự động. Code ví dụ gọi `Files.delete` riêng.
+**Answer:** Not automatically. The demo code calls `Files.delete` explicitly.
 
-**Câu 10.** Khi `disk=false` thì còn lưu được đủ 24 giờ dữ liệu không?
+**Question 10.** With `disk=false`, is 24 hours of data guaranteed to stay available?
 
-**Đáp án:** Không có bảo đảm; lịch sử bị giới hạn bởi memory buffers. Phải chọn chế độ phù hợp với yêu cầu điều tra.
+**Answer:** No guarantee; history is limited by memory buffers. Choose the mode fitting the investigation requirements.
 
-**Câu 11.** Tại sao demo in `sensitiveFieldPresent=false` không chứng minh toàn bộ recording đã sạch?
+**Question 11.** Why doesn't `sensitiveFieldPresent=false` in the demo prove the entire recording is clean?
 
-**Đáp án:** Vì phép kiểm tra chỉ xem một số **tên trường custom event**, không rà toàn bộ built-in event và giá trị metadata khác.
+**Answer:** Because the check inspects only specific **custom event field names**, not all built-in events or other metadata values.
 
-**Câu 12.** Các chỉ số nào cần đo để xác định overhead?
+**Question 12.** Which metrics must be measured to determine overhead?
 
-**Đáp án:** CPU, p95/p99 latency, throughput, allocation/GC, I/O, event rate và disk usage trên workload tương đương.
+**Answer:** CPU, p95/p99 latency, throughput, allocation/GC, I/O, event rate, and disk usage under an equivalent workload.
 
-**Câu 13.** Nên xử lý thế nào nếu dump chứa access token?
+**Question 13.** How should you respond if a dump contains an access token?
 
-**Đáp án:** Hạn chế quyền và bản sao, xử lý theo quy trình bảo mật, xem xét rotate/revoke token và sửa event schema để không thu token.
+**Answer:** Restrict permissions and copies, follow security incident procedures, evaluate rotating/revoking the token, and fix the event schema to stop collecting it.
 
-**Câu 14.** `RecordingFile.readAllEvents` có phù hợp file rất lớn?
+**Question 14.** Is `RecordingFile.readAllEvents` suitable for very large files?
 
-**Đáp án:** Không nên dùng mặc định vì giữ tất cả event trong memory; đọc bằng `hasMoreEvents()/readEvent()` theo luồng.
+**Answer:** Avoid it by default because it keeps all events in memory; stream sequentially with `hasMoreEvents()/readEvent()`.
 
-**Câu 15.** Cách nào tốt hơn: lưu raw user ID rồi hash sau hay chỉ lưu operation group không định danh?
+**Question 15.** Which is better: storing raw user IDs and hashing later, or storing only an anonymous operation group?
 
-**Đáp án:** Khi không cần identity, chỉ lưu operation group không định danh. Giảm dữ liệu ngay từ nguồn thường giảm rủi ro nhiều nhất.
+**Answer:** When identity is unneeded, store only the anonymous operation group. Minimizing data at the source lowers risk the most.
 
-**Câu 16.** `dumponexit=false` có bảo đảm không ai có thể xuất file JFR?
+**Question 16.** Does `dumponexit=false` guarantee nobody can export a JFR file?
 
-**Đáp án:** Không. Người có quyền dùng `JFR.dump` hoặc `Recording.dump(Path)` vẫn có thể xuất; cần phân quyền vận hành.
+**Answer:** No. Anyone permitted to run `JFR.dump` or `Recording.dump(Path)` can still export; enforce operational permissions.
 
-## 16. Tổng kết và tài liệu chính thức
+## 16. Summary and Official Documentation
 
-- JFR là công cụ chẩn đoán Java 11+ có chi phí thường tương đối thấp, nhưng chi phí thực phụ thuộc workload, event rate, sampling, threshold, stack traces và I/O. **Đo thay vì suy đoán.**
-- **Tối thiểu hóa dữ liệu**: không đưa credential/PII/raw body vào custom event; xem xét built-in events và stack traces. `withoutStackTrace()` không phải cơ chế redact toàn bộ file.
-- **`setMaxAge`, `setMaxSize`, `setToDisk`** điều khiển dữ liệu recording trong repository; **`setDuration`** điều khiển thời gian chạy recording.
-- `dump(Path)` tạo file độc lập. `stop()`, `close()` và repository retention **không tự quản lý mọi bản dump, bản sao và backup**.
-- Mọi file `.jfr` phải có ACL, encryption, owner, TTL, audit và quy trình xóa phù hợp với mục đích sử dụng.
-- Mẫu Java 11 đã kiểm thử tạo ba custom events tối giản, đọc file bằng `RecordingFile` và xóa file thử nghiệm. Đây không phải bằng chứng mọi built-in event đều không nhạy cảm hoặc giới hạn repository đã được chạm trong test ngắn.
+- JFR is a Java 11+ diagnostic tool with typically low overhead, yet real cost depends on workload, event rate, sampling, thresholds, stack traces, and I/O. **Measure rather than guess.**
+- **Data minimization:** keep credentials, PII, and raw bodies out of custom events; review built-in events and stack traces. `withoutStackTrace()` is not a file-wide redaction tool.
+- **`setMaxAge`, `setMaxSize`, `setToDisk`** govern recording data in the repository; **`setDuration`** governs recording runtime.
+- `dump(Path)` creates a standalone file. `stop()`, `close()`, and repository retention **do not manage external dumps, copies, or backups**.
+- Every `.jfr` file needs ACLs, encryption, an owner, a TTL, auditing, and a deletion workflow matching its use.
+- The tested Java 11 sample creates three minimal custom events, reads the file via `RecordingFile`, and deletes the test file. It does not prove every built-in event is non-sensitive or that repository bounds were hit during a short test.
 
-Tài liệu chính thức còn áp dụng:
+Current official documentation:
 - [Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html).
 - [Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html).
 - [Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html).
 - [Java SE 11 — Configuration](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html).
 - [Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html).
-- [Java SE 11 — Package jdk.jfr](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html).
-- [Java SE 11 — jcmd](https://docs.oracle.com/en/java/javase/11/tools/jcmd.html).
-- [Java SE 11 — java launcher, JFR options](https://docs.oracle.com/en/java/javase/11/tools/java.html).
-- [Java SE 11 — FlightRecorderMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.management.jfr/jdk/management/jfr/FlightRecorderMXBean.html).
+- [Java SE 11 — Package `jdk.jfr`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html).
+- [Java SE 11 — `jcmd`](https://docs.oracle.com/en/java/javase/11/tools/jcmd.html).
+- [Java SE 11 — `java` launcher, JFR options](https://docs.oracle.com/en/java/javase/11/tools/java.html).
+- [Java SE 11 — `FlightRecorderMXBean`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.management.jfr/jdk/management/jfr/FlightRecorderMXBean.html).
 - [JEP 328 — Flight Recorder](https://openjdk.org/jeps/328).

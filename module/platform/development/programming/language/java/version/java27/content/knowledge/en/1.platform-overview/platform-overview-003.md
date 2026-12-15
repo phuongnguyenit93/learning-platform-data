@@ -1,239 +1,239 @@
-# Xác định trạng thái phát hành và phạm vi tính năng của Java 27
+# Determining the Release Status and Feature Scope of Java 27
 
-*Cập nhật theo thông tin công khai đến ngày 27-11-2026.*
+*Updated with public information as of November 27, 2026.*
 
-Java 27 là bản phát hành tính năng đã hoàn tất (General Availability — GA) từ ngày 15-09-2026. Vì vậy, khi học hoặc đánh giá Java 27 ở thời điểm hiện tại, cần xem đây là một phiên bản JDK đã phát hành chính thức, không còn là bản Early Access. Tuy nhiên, Java 27 thuộc nhóm **non-LTS** theo lộ trình hỗ trợ của Oracle. Một số tính năng trong bản phát hành đã trở thành hành vi/API chuẩn, trong khi một số tính năng vẫn ở trạng thái Preview hoặc Incubator và cần được đánh giá riêng trước khi đưa vào sản phẩm.
+Java 27 is a finalized feature release (General Availability — GA) as of September 15, 2026. Therefore, when learning or evaluating Java 27 at this time, it should be treated as an officially released JDK version rather than an Early Access build. However, Java 27 falls into the **non-LTS** category on Oracle's support roadmap. Some features in the release have become standard behavior or APIs, while others remain in Preview or Incubator status and must be evaluated separately before being used in production.
 
-Bài này xác định mốc phát hành, vòng đời hỗ trợ và phạm vi thay đổi nổi bật của Java 27. Trọng tâm là phân biệt phần đã ổn định với phần còn thử nghiệm, để lựa chọn cách học, thử nghiệm, nâng cấp và triển khai phù hợp.
+This article establishes the release milestones, support lifecycle, and scope of notable changes in Java 27. The focus is on separating stabilized capabilities from experimental ones so you can choose the appropriate approach for learning, experimentation, upgrading, and deployment.
 
-## 1. Java 27, JDK 27 và Java SE 27 có nghĩa gì?
+## 1. What Do Java 27, JDK 27, and Java SE 27 Mean?
 
-Các tên gọi thường được dùng thay thế nhau trong hội thoại, nhưng chúng mô tả những lớp khác nhau:
+These names are often used interchangeably in conversation, but they describe different layers:
 
-- **Java SE 27** là phiên bản đặc tả nền tảng Java. Đặc tả mô tả ngôn ngữ, máy ảo và các API thuộc nền tảng chuẩn.
-- **JDK 27** là bộ công cụ phát triển triển khai phiên bản Java SE 27, gồm trình biên dịch **javac**, máy ảo và các công cụ phát triển, chẩn đoán.
-- **Java 27** là cách gọi ngắn thường dùng cho phiên bản nền tảng/JDK này.
+- **Java SE 27** is the Java platform specification version. The specification defines the language, virtual machine, and standard platform APIs.
+- **JDK 27** is the development kit implementing Java SE 27, containing the **javac** compiler, virtual machine, and development and diagnostic tools.
+- **Java 27** is the shorthand commonly used for this platform/JDK version.
 
-Một nhà cung cấp có thể đóng gói và phân phối JDK 27 theo cách riêng. Vì vậy, số phiên bản Java SE xác định nền tảng tương thích, còn lịch cập nhật, bản vá và điều khoản hỗ trợ cần được kiểm tra theo nhà cung cấp JDK đang sử dụng.
+Each vendor can package and distribute JDK 27 in its own way. Accordingly, the Java SE version number defines platform compatibility, while update schedules, patches, and support terms must be checked against the specific JDK vendor in use.
 
-## 2. Trạng thái phát hành tại ngày 27-11-2026
+## 2. Release Status as of November 27, 2026
 
-### 2.1. Java 27 đã GA
+### 2.1. Java 27 Is GA
 
-Oracle công bố JDK 27 General Availability vào ngày **15-09-2026**. Release Notes ghi phiên bản nền tảng là 27 và build GA ban đầu là **27+35**. Điều này có nghĩa JDK 27 đã qua giai đoạn phát triển Early Access và có thể được sử dụng làm nền tảng phát triển, kiểm thử hoặc vận hành theo chính sách hỗ trợ của tổ chức.
+Oracle announced JDK 27 General Availability on **September 15, 2026**. The Release Notes list the platform version as 27 and the initial GA build as **27+35**. This means JDK 27 has moved past Early Access development and can be used as a platform for development, testing, or operations in accordance with organizational support policies.
 
-Các mốc phiên bản Oracle đã công bố:
+Version milestones published by Oracle:
 
-| Mốc | Ngày | Ý nghĩa |
+| Milestone | Date | Meaning |
 |---|---|---|
-| JDK 27 GA | 15-09-2026 | Bản phát hành tính năng Java SE 27 chính thức |
-| JDK 27.0.1 | 20-10-2026 | Bản cập nhật cho dòng JDK 27 |
-| JDK 27.0.1.1 | 17-11-2026 | Bản cập nhật GA mới nhất được ghi trong Release Notes Oracle tại ngày cập nhật bài này |
+| JDK 27 GA | 15-09-2026 | Official Java SE 27 feature release |
+| JDK 27.0.1 | 20-10-2026 | Update release for the JDK 27 line |
+| JDK 27.0.1.1 | 17-11-2026 | Latest GA update listed in Oracle Release Notes as of this article's update date |
 
-Bản Oracle JDK 27.0.1.1 có full version string **27.0.1.1+4**, tuân theo đặc tả Java SE 27. Bản cập nhật này bao gồm dữ liệu múi giờ IANA 2026e và các bản sửa lỗi bảo mật. Đây là số phiên bản của bản phân phối Oracle; các nhà cung cấp OpenJDK khác có thể có lịch phát hành và cách đánh số bản cập nhật riêng.
+Oracle JDK 27.0.1.1 carries the full version string **27.0.1.1+4** and conforms to the Java SE 27 specification. This update includes IANA time-zone data 2026e and security fixes. These version numbers belong to Oracle's distribution; other OpenJDK vendors may have their own release schedules and update numbering.
 
-**GA và LTS là hai khái niệm khác nhau.** GA cho biết phiên bản đã được phát hành chính thức. LTS mô tả cam kết hỗ trợ dài hạn của nhà cung cấp. Một phiên bản có thể đã GA nhưng vẫn là non-LTS, như Java 27.
+**GA and LTS are two distinct concepts.** GA indicates that a version has been officially released. LTS describes a vendor's long-term support commitment. A release can be GA while still being non-LTS, as is the case with Java 27.
 
-### 2.2. Java 27 thuộc nhóm non-LTS
+### 2.2. Java 27 Is Non-LTS
 
-Theo Oracle Java SE Support Roadmap cập nhật ngày 20-10-2026:
+According to the Oracle Java SE Support Roadmap updated on October 20, 2026:
 
-- Java 25 là bản LTS.
-- Java 26 và Java 27 là các bản non-LTS.
-- Oracle ghi mốc Premier Support của Java 27 đến tháng 03-2027.
-- Java 28 được lên lịch vào tháng 03-2027.
-- Java 29 được dự kiến là bản LTS tiếp theo vào tháng 09-2027.
+- Java 25 is an LTS release.
+- Java 26 and Java 27 are non-LTS releases.
+- Oracle lists Java 27 Premier Support through March 2027.
+- Java 28 is scheduled for March 2027.
+- Java 29 is projected as the next LTS release in September 2027.
 
-Các mốc cho Java 28 và Java 29 là kế hoạch tại thời điểm công bố; Oracle lưu ý phân loại LTS và thời điểm có thể thay đổi. Bảng hỗ trợ này là chính sách của Oracle, không phải cam kết bắt buộc đối với mọi bản phân phối OpenJDK.
+The milestones for Java 28 and Java 29 reflect plans at the time of publication; Oracle notes that LTS designations and dates are subject to change. This support table reflects Oracle's policy, not a binding commitment for every OpenJDK distribution.
 
-Non-LTS không có nghĩa là phiên bản chưa ổn định hoặc không thể chạy production. Nó có nghĩa là thời hạn hỗ trợ thương mại của nhà cung cấp ngắn hơn so với bản LTS. Khi một bản feature release tiếp theo được phát hành, bản non-LTS trước đó có thể bị xem là đã được thay thế trong chính sách hỗ trợ của nhà cung cấp. Do đó, hệ thống cần thời gian bảo trì dài nên chọn bản Java dựa trên ma trận hỗ trợ thực tế của nhà cung cấp, thay vì chỉ dựa vào số phiên bản mới nhất.
+Non-LTS does not mean a release is unstable or unsuitable for production. It means the vendor's commercial support window is shorter than for an LTS release. When a subsequent feature release arrives, the preceding non-LTS release may be considered superseded under the vendor's support policy. Consequently, systems needing long maintenance windows should select a Java version based on the vendor's actual support matrix rather than simply picking the newest version number.
 
-### 2.3. Cách hiểu đúng về mốc hỗ trợ
+### 2.3. Interpreting Support Milestones Correctly
 
-Khi kiểm tra vòng đời Java 27, cần trả lời riêng ba câu hỏi:
+When checking the Java 27 lifecycle, answer three questions separately:
 
-1. **Phiên bản đã GA chưa?** Có. JDK 27 GA từ ngày 15-09-2026.
-2. **Phiên bản có phải LTS không?** Không theo lộ trình Oracle được công bố tại ngày cập nhật bài này.
-3. **Bản phân phối đang dùng được cập nhật và hỗ trợ đến khi nào?** Tra cứu trang hỗ trợ của đúng nhà cung cấp và đúng gói JDK. Không suy ra thời hạn hỗ trợ của Temurin, Oracle JDK, Corretto, Zulu hoặc bản phân phối khác từ bảng của Oracle.
+1. **Is the version GA?** Yes. JDK 27 reached GA on September 15, 2026.
+2. **Is it an LTS release?** No, according to Oracle's published roadmap as of this article's update date.
+3. **Until when is the distribution in use updated and supported?** Check the support page of the exact vendor and JDK package. Do not infer support durations for Temurin, Oracle JDK, Corretto, Zulu, or other distributions from Oracle's table.
 
-Khi ghi nhận phiên bản trong dự án, nên lưu cả nhà cung cấp và full version string. Chỉ ghi **Java 27** có thể chưa đủ để xác định chính xác bản vá đang chạy.
+When documenting the version in a project, record both the vendor and the full version string. Writing only **Java 27** may not be enough to identify which patches are running.
 
-## 3. Phạm vi tính năng nổi bật của JDK 27
+## 3. Notable Feature Scope of JDK 27
 
-Oracle công bố **9 JDK Enhancement Proposals (JEPs)** cho JDK 27. Trong đó có bốn tính năng Preview và một API Incubator. Bốn JEP còn lại được đưa vào bản phát hành mà không mang trạng thái Preview/Incubator.
+Oracle published **9 JDK Enhancement Proposals (JEPs)** for JDK 27. Among them are four Preview features and one Incubator API. The remaining four JEPs were delivered in the release without Preview or Incubator status.
 
-Bảng dưới đây tổng hợp trạng thái của chín JEP theo thông tin phát hành Java 27:
+The table below summarizes the status of the nine JEPs based on Java 27 release information:
 
-| JEP | Tính năng | Trạng thái trong JDK 27 | Phạm vi chính |
+| JEP | Feature | Status in JDK 27 | Primary Scope |
 |---|---|---|---|
-| [JEP 527](https://openjdk.org/jeps/527) | Post-Quantum Hybrid Key Exchange for TLS 1.3 | Chuẩn trong bản phát hành | Trao đổi khóa lai cho TLS 1.3, kết hợp thuật toán truyền thống và thuật toán kháng lượng tử |
-| [JEP 538](https://openjdk.org/jeps/538) | PEM Encodings of Cryptographic Objects | Preview lần 3 | API mã hóa/giải mã khóa, chứng chỉ và danh sách thu hồi chứng chỉ theo định dạng PEM |
-| [JEP 532](https://openjdk.org/jeps/532) | Primitive Types in Patterns, instanceof, and switch | Preview lần 5 | Mở rộng pattern matching và các cấu trúc instanceof, switch cho kiểu nguyên thủy |
-| [JEP 523](https://openjdk.org/jeps/523) | Make G1 the Default Garbage Collector in All Environments | Chuẩn trong bản phát hành | Chọn G1 làm garbage collector mặc định trong mọi môi trường HotSpot |
-| [JEP 534](https://openjdk.org/jeps/534) | Compact Object Headers by Default | Chuẩn trong bản phát hành | Dùng compact object headers làm bố cục header mặc định trên HotSpot |
-| [JEP 531](https://openjdk.org/jeps/531) | Lazy Constants | Preview lần 3 | API cho hằng số có thể khởi tạo trì hoãn |
-| [JEP 533](https://openjdk.org/jeps/533) | Structured Concurrency | Preview lần 7 | Tổ chức nhóm tác vụ đồng thời như một đơn vị để quản lý lỗi, hủy và quan sát |
-| [JEP 537](https://openjdk.org/jeps/537) | Vector API | Incubator lần 12 | Biểu diễn phép tính vector để tận dụng lệnh vector của CPU |
-| [JEP 536](https://openjdk.org/jeps/536) | JFR In-Process Data Redaction | Chuẩn trong bản phát hành | Che dữ liệu nhạy cảm trong bản ghi Java Flight Recorder ngay trong tiến trình |
+| [JEP 527](https://openjdk.org/jeps/527) | Post-Quantum Hybrid Key Exchange for TLS 1.3 | Standard in release | Hybrid key exchange for TLS 1.3 combining a traditional algorithm and a quantum-resistant algorithm |
+| [JEP 538](https://openjdk.org/jeps/538) | PEM Encodings of Cryptographic Objects | Third Preview | API for encoding/decoding cryptographic keys, certificates, and certificate revocation lists in PEM format |
+| [JEP 532](https://openjdk.org/jeps/532) | Primitive Types in Patterns, instanceof, and switch | Fifth Preview | Extends pattern matching and `instanceof`/`switch` constructs to primitive types |
+| [JEP 523](https://openjdk.org/jeps/523) | Make G1 the Default Garbage Collector in All Environments | Standard in release | Selects G1 as the default garbage collector across all HotSpot environments |
+| [JEP 534](https://openjdk.org/jeps/534) | Compact Object Headers by Default | Standard in release | Uses compact object headers as the default object header layout in HotSpot |
+| [JEP 531](https://openjdk.org/jeps/531) | Lazy Constants | Third Preview | API for constants that can be lazily initialized |
+| [JEP 533](https://openjdk.org/jeps/533) | Structured Concurrency | Seventh Preview | Organizes groups of concurrent tasks as a single unit for error handling, cancellation, and observability |
+| [JEP 537](https://openjdk.org/jeps/537) | Vector API | Twelfth Incubator | Expresses vector computations to leverage CPU vector instructions |
+| [JEP 536](https://openjdk.org/jeps/536) | JFR In-Process Data Redaction | Standard in release | Redacts sensitive data in Java Flight Recorder recordings directly inside the process |
 
-### 3.1. Ngôn ngữ Java: kiểu nguyên thủy trong pattern matching
+### 3.1. Java Language: Primitive Types in Pattern Matching
 
-**JEP 532 — Primitive Types in Patterns, instanceof, and switch** tiếp tục mở rộng pattern matching để hỗ trợ kiểu nguyên thủy trong các ngữ cảnh pattern, đồng thời cho phép instanceof và switch làm việc với các kiểu nguyên thủy.
+**JEP 532 — Primitive Types in Patterns, instanceof, and switch** continues extending pattern matching to support primitive types in pattern contexts, while allowing `instanceof` and `switch` to operate on primitive types.
 
-Điểm quan trọng là JEP này vẫn ở **Preview lần thứ năm** trong Java 27. Đây chưa phải cú pháp chuẩn có cam kết ổn định cho mọi phiên bản Java sau này. Khi thử nghiệm, cần bật Preview và kiểm tra lại mã nguồn khi chuyển sang JDK khác.
+Crucially, this JEP remains in **Fifth Preview** in Java 27. It is not yet standard syntax with a stability guarantee across future Java releases. When experimenting with it, Preview must be enabled and source code re-verified when moving to another JDK.
 
-### 3.2. Bảo mật: trao đổi khóa lai cho TLS 1.3 và định dạng PEM
+### 3.2. Security: Hybrid Key Exchange for TLS 1.3 and PEM Format
 
-Java 27 có hai thay đổi đáng chú ý trong thư viện bảo mật:
+Java 27 introduces two notable changes in the security libraries:
 
-- **JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3** bổ sung trao đổi khóa lai cho TLS 1.3. Cách tiếp cận này kết hợp một thuật toán trao đổi khóa truyền thống với một thuật toán hướng tới khả năng kháng tấn công từ máy tính lượng tử. Mục tiêu là giữ được tính bảo mật nếu ít nhất một thành phần trao đổi khóa vẫn an toàn. Ứng dụng sử dụng API **javax.net.ssl** có thể hưởng lợi từ các thuật toán được hỗ trợ mà không cần thay đổi mã nguồn trong trường hợp cấu hình và các đầu cuối TLS tương thích.
-- **JEP 538 — PEM Encodings of Cryptographic Objects** cung cấp API để mã hóa và giải mã các đối tượng khóa mật mã, chứng chỉ và danh sách thu hồi chứng chỉ theo định dạng PEM. Trong Java 27, API này vẫn là **Preview lần thứ ba**, vì vậy chưa nên xem nó là hợp đồng API ổn định.
+- **JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3** adds hybrid key exchange for TLS 1.3. This approach combines a traditional key-exchange algorithm with an algorithm designed for resistance against quantum-computer attacks. The goal is to preserve security as long as at least one key-exchange component remains secure. Applications using the **javax.net.ssl** API can benefit from the supported algorithms without source-code changes when configurations and TLS endpoints are compatible.
+- **JEP 538 — PEM Encodings of Cryptographic Objects** provides an API to encode and decode cryptographic keys, certificates, and certificate revocation lists in PEM format. In Java 27, this API remains in **Third Preview**, so it should not yet be treated as a stable API contract.
 
-Hai thay đổi này giải quyết hai lớp công việc khác nhau: JEP 527 tác động đến quá trình thương lượng khóa của kết nối TLS; JEP 538 giúp ứng dụng thao tác với dữ liệu và tệp chứa đối tượng mật mã.
+These two changes address different layers: JEP 527 affects the key negotiation process of TLS connections, whereas JEP 538 helps applications work with data and files containing cryptographic objects.
 
-### 3.3. Hiệu năng và bộ nhớ: G1 và compact object headers
+### 3.3. Performance and Memory: G1 and Compact Object Headers
 
-**JEP 523 — Make G1 the Default Garbage Collector in All Environments** đưa G1 thành garbage collector mặc định trong mọi môi trường HotSpot. Trước thay đổi này, một số môi trường có thể chọn Serial GC làm mặc định. Khi ứng dụng không chỉ định garbage collector trên dòng lệnh, JVM sẽ chọn G1.
+**JEP 523 — Make G1 the Default Garbage Collector in All Environments** makes G1 the default garbage collector in all HotSpot environments. Previously, some environments could select Serial GC by default. When an application does not specify a garbage collector on the command line, the JVM selects G1.
 
-Điều đó không có nghĩa G1 luôn là lựa chọn tối ưu cho mọi workload. Ứng dụng có yêu cầu đặc biệt về thông lượng, độ trễ, dung lượng bộ nhớ hoặc thời gian khởi động vẫn cần benchmark trên workload thực tế và xem xét cấu hình GC phù hợp.
+That does not mean G1 is always the optimal choice for every workload. Applications with specialized throughput, latency, memory footprint, or startup-time requirements should still benchmark on realistic workloads and evaluate appropriate GC configurations.
 
-**JEP 534 — Compact Object Headers by Default** đưa compact object headers thành bố cục header mặc định của đối tượng trong HotSpot. Trên kiến trúc 64-bit, kích thước header được giảm từ 96 bit xuống 64 bit. Mục tiêu là giảm mức tiêu thụ heap, tăng mật độ triển khai và cải thiện tính cục bộ dữ liệu.
+**JEP 534 — Compact Object Headers by Default** makes compact object headers the default object header layout in HotSpot. On 64-bit architectures, header size is reduced from 96 bits to 64 bits. The goal is to lower heap consumption, increase deployment density, and improve data locality.
 
-Đây là thay đổi ở cách JVM biểu diễn đối tượng trong bộ nhớ. Phần lớn ứng dụng Java thông thường không cần sửa mã nguồn chỉ để sử dụng mặc định này. Tuy vậy, khi nâng cấp JDK, hệ thống có sử dụng agent, công cụ chẩn đoán hoặc thành phần phụ thuộc sâu vào chi tiết nội bộ JVM cần được kiểm thử trên đúng bản JDK đích.
+This is a change in how the JVM represents objects in memory. Most ordinary Java applications do not need code changes just to use this new default. However, when upgrading the JDK, systems that use agents, diagnostic tools, or components deeply tied to JVM internals should be tested on the exact target JDK.
 
-### 3.4. Khởi tạo và đồng thời: Lazy Constants, Structured Concurrency
+### 3.4. Initialization and Concurrency: Lazy Constants and Structured Concurrency
 
-Hai API sau tiếp tục ở trạng thái Preview:
+The following two APIs remain in Preview status:
 
-- **JEP 531 — Lazy Constants (Preview lần 3)** giới thiệu API cho đối tượng chứa dữ liệu không thể thay đổi nhưng có thể được khởi tạo vào thời điểm cần thiết. JVM có thể xem lazy constant như hằng số thực sự để áp dụng các tối ưu hóa tương tự trường final. Tính năng này hữu ích khi việc tạo dữ liệu tốn chi phí nhưng không phải lúc nào cũng cần ngay khi ứng dụng khởi động.
-- **JEP 533 — Structured Concurrency (Preview lần 7)** tổ chức một nhóm tác vụ chạy trên nhiều luồng như một đơn vị công việc. Cách tổ chức này giúp quản lý vòng đời tác vụ, lỗi, hủy tác vụ và khả năng quan sát rõ ràng hơn so với việc quản lý nhiều tác vụ độc lập.
+- **JEP 531 — Lazy Constants (Third Preview)** introduces an API for an object holding immutable data that can be initialized when needed. The JVM can treat a lazy constant as a true constant to apply optimizations similar to `final` fields. This feature is useful when creating data is expensive and not always needed immediately at application startup.
+- **JEP 533 — Structured Concurrency (Seventh Preview)** organizes a group of tasks running across multiple threads as a single unit of work. This structure makes task lifecycles, errors, cancellation, and observability clearer than managing independent tasks.
 
-Cả hai API đều chưa được hoàn tất. Có thể dùng chúng để học và thử nghiệm trong môi trường kiểm soát, nhưng cần tránh tạo phụ thuộc production dài hạn vào chữ ký API Preview.
+Neither API is finalized yet. You can use them for learning and experimentation in controlled environments, but avoid creating long-term production dependencies on Preview API signatures.
 
-### 3.5. Tính toán vector: Vector API
+### 3.5. Vector Computation: Vector API
 
-**JEP 537 — Vector API (Incubator lần 12)** tiếp tục cung cấp API biểu diễn phép tính vector, cho phép JVM biên dịch phép tính thành các lệnh vector phù hợp trên CPU được hỗ trợ. API này hướng đến workload như xử lý dữ liệu số, phân tích dữ liệu, tính toán khoa học và suy luận AI.
+**JEP 537 — Vector API (Twelfth Incubator)** continues providing an API to express vector computations, enabling the JVM to compile operations into suitable vector instructions on supported CPUs. This API targets workloads such as numerical processing, data analytics, scientific computing, and AI inference.
 
-Vector API vẫn là **Incubator**, không phải API Java SE đã ổn định. Khi thử nghiệm, cần chủ động đưa module **jdk.incubator.vector** vào module graph, đồng thời kiểm tra khả năng hỗ trợ của JDK và CPU mục tiêu. Không nên coi mã sử dụng API incubator là giao diện tương thích lâu dài.
+The Vector API remains an **Incubator** feature, not a stabilized Java SE API. When experimenting with it, explicitly add the **jdk.incubator.vector** module to the module graph and verify support on the target JDK and CPU. Code using incubator APIs should not be treated as a long-term compatible interface.
 
-### 3.6. Quan sát và chẩn đoán: JFR In-Process Data Redaction
+### 3.6. Observability and Diagnostics: JFR In-Process Data Redaction
 
-**JEP 536 — JFR In-Process Data Redaction** mở rộng Java Flight Recorder để che các đối số dòng lệnh cùng giá trị ban đầu của biến môi trường và system properties trong bản ghi. Việc che dữ liệu diễn ra ngay trong tiến trình trước khi dữ liệu rời khỏi tiến trình, giúp giảm nguy cơ thông tin nhạy cảm bị lộ qua dữ liệu chẩn đoán.
+**JEP 536 — JFR In-Process Data Redaction** extends Java Flight Recorder to redact command-line arguments as well as initial values of environment variables and system properties in recordings. Redaction happens in-process before data leaves the process, reducing the risk of sensitive information leaking through diagnostic data.
 
-Tính năng này hỗ trợ an toàn hơn khi thu thập và chia sẻ JFR recording. Dù vậy, không nên suy luận rằng mọi loại bí mật trong mọi nguồn dữ liệu đều tự động được che. Nhóm vận hành vẫn cần kiểm tra cấu hình ghi, nội dung bản ghi và quy trình lưu trữ/chia sẻ dữ liệu chẩn đoán.
+This feature supports safer collection and sharing of JFR recordings. Even so, do not assume every kind of secret in every data source is automatically redacted. Operations teams still need to review recording configurations, recording contents, and diagnostic data storage/sharing procedures.
 
-## 4. Phân biệt tính năng chuẩn, Preview và Incubator
+## 4. Distinguishing Standard, Preview, and Incubator Features
 
-Đây là bước quan trọng nhất khi xác định phạm vi sử dụng của Java 27.
+This is the most critical step when determining the scope of Java 27 usage.
 
-| Trạng thái | Ý nghĩa | Cách sử dụng |
+| Status | Meaning | How to Use |
 |---|---|---|
-| Tính năng chuẩn trong bản phát hành | Đã được đưa vào JDK 27 mà không mang nhãn Preview hoặc Incubator | Có thể sử dụng theo đặc tả/API của Java 27; vẫn cần kiểm tra thay đổi tương thích trong Release Notes |
-| Preview | Được triển khai để nhận phản hồi thực tế nhưng chưa phải hợp đồng ổn định; có thể thay đổi hoặc bị loại bỏ ở bản sau | Phải chủ động bật Preview khi biên dịch và chạy |
-| Incubator | API hoặc công cụ đang được phát triển để thu thập phản hồi; có thể thay đổi đáng kể | Phải chủ động đưa module Incubator vào sử dụng và chấp nhận rủi ro thay đổi API |
+| Standard feature in the release | Included in JDK 27 without a Preview or Incubator label | Usable per Java 27 specifications/APIs; still check compatibility changes in the Release Notes |
+| Preview | Implemented to gather real-world feedback, not yet a permanent contract; may change or be removed in a future release | Must explicitly enable Preview at both compile time and runtime |
+| Incubator | An API or tool under development to gather feedback; may change significantly | Must explicitly add the Incubator module and accept API change risk |
 
-Trong Java 27:
+In Java 27:
 
-- **Bốn JEP Preview:** 531, 532, 533 và 538.
-- **Một JEP Incubator:** 537.
-- **Bốn JEP không mang trạng thái Preview/Incubator:** 523, 527, 534 và 536.
+- **Four Preview JEPs:** 531, 532, 533, and 538.
+- **One Incubator JEP:** 537.
+- **Four JEPs without Preview/Incubator status:** 523, 527, 534, and 536.
 
-### 4.1. Bật Preview khi thử nghiệm
+### 4.1. Enabling Preview During Experimentation
 
-Với mã nguồn sử dụng Preview feature của JDK 27, compiler và runtime đều cần bật Preview. Ví dụ:
+For source code using a JDK 27 Preview feature, both the compiler and runtime must enable Preview. For example:
 
 ~~~bash
 javac --release 27 --enable-preview Example.java
 java --enable-preview Example
 ~~~
 
-Cần biên dịch bằng JDK 27 tương ứng. Preview feature gắn với từng bản phát hành; việc bật Preview trên JDK khác không biến một tính năng Preview của Java 27 thành API ổn định.
+You must compile with the matching JDK 27. Preview features are tied to a specific release; enabling Preview on another JDK does not turn a Java 27 Preview feature into a stable API.
 
-### 4.2. Sử dụng API Incubator
+### 4.2. Using Incubator APIs
 
-Với Vector API, module **jdk.incubator.vector** phải được đưa vào module graph. Ví dụ khi chạy ứng dụng:
+For the Vector API, the **jdk.incubator.vector** module must be added to the module graph. For example, when running an application:
 
 ~~~bash
 java --add-modules jdk.incubator.vector -cp app.jar com.example.Main
 ~~~
 
-Lệnh cụ thể khi biên dịch hoặc chạy bằng Gradle/Maven phụ thuộc cách dự án cấu hình module và toolchain. Cần cấu hình cả môi trường biên dịch lẫn môi trường chạy, sau đó kiểm tra cảnh báo Incubator do JDK phát ra.
+The exact commands when compiling or running via Gradle or Maven depend on how the project configures modules and toolchains. Configure both the compile and runtime environments, then check the Incubator warnings emitted by the JDK.
 
-Không nên bỏ qua trạng thái Preview/Incubator khi ghi tài liệu kỹ thuật. Nếu một thư viện hoặc ứng dụng sử dụng các API này, cần ghi rõ phiên bản JDK yêu cầu và kế hoạch xử lý khi API thay đổi.
+Never omit Preview/Incubator status when writing technical documentation. If a library or application uses these APIs, explicitly document the required JDK version and the plan for handling API changes.
 
-## 5. Chín JEP không phải toàn bộ nội dung của Java 27
+## 5. Nine JEPs Are Not the Whole of Java 27
 
-Danh sách chín JEP chỉ bao gồm những thay đổi được tách thành các đề xuất JEP nổi bật. JDK 27 còn có nhiều cải tiến và bản sửa lỗi khác trong JVM, compiler, thư viện, bảo mật, I/O, dữ liệu múi giờ, công cụ chẩn đoán và các thành phần nền tảng.
+The list of nine JEPs covers only changes broken out as major JEP proposals. JDK 27 also contains many other enhancements and bug fixes across the JVM, compiler, libraries, security, I/O, time-zone data, diagnostic tools, and platform components.
 
-Một số ví dụ được nêu trong thông tin phát hành:
+Some examples noted in release documentation include:
 
-- Cập nhật các thành phần mật mã hậu lượng tử và cải thiện hiệu năng của một số thuật toán mật mã.
-- Bổ sung lệnh **jcmd VM.security_properties** để xem các security properties đang hoạt động.
-- Cải thiện tối ưu hóa của C2, G1 và các phép tính vector.
-- Cải thiện I/O, chẩn đoán file descriptor và khả năng đọc dữ liệu thread dump dạng JSON.
-- Cập nhật dữ liệu múi giờ IANA theo từng bản cập nhật JDK.
+- Updates to post-quantum cryptography components and performance improvements in several cryptographic algorithms.
+- Addition of the **jcmd VM.security_properties** command to inspect active security properties.
+- Optimization improvements in C2, G1, and vector operations.
+- Improvements to I/O, file descriptor diagnostics, and JSON-formatted thread dump readability.
+- IANA time-zone data updates across JDK update releases.
 
-Do đó, khi cần biết đầy đủ một bản JDK 27 cụ thể đã thay đổi những gì, phải đọc Release Notes của đúng bản cập nhật, không chỉ đọc danh sách JEP. Các bản cập nhật như 27.0.1 và 27.0.1.1 còn có thể bổ sung bản vá bảo mật, cập nhật dữ liệu múi giờ và điều chỉnh hành vi mà không tạo ra một feature release mới.
+Therefore, to know everything that changed in a specific JDK 27 build, read the Release Notes for that exact update rather than only the JEP list. Updates such as 27.0.1 and 27.0.1.1 can also add security patches, time-zone updates, and behavioral adjustments without creating a new feature release.
 
-Cũng cần phân biệt JDK với các sản phẩm trong hệ sinh thái. JavaFX 27 hoặc Helidon 27 có thể được phát hành cùng thời điểm với JDK 27, nhưng chúng là các sản phẩm/framework riêng; không nên cộng chúng vào danh sách tính năng Java SE chỉ vì cùng mang số phiên bản 27.
+Also distinguish the JDK from ecosystem products. JavaFX 27 or Helidon 27 may be released around the same time as JDK 27, but they are separate products/frameworks; do not fold them into the Java SE feature list simply because they share the version number 27.
 
-## 6. Cách xác định JDK đang dùng và đánh giá phạm vi nâng cấp
+## 6. Identifying the Active JDK and Assessing Upgrade Scope
 
-Khi kiểm tra một máy hoặc pipeline, trước hết xác minh phiên bản thực tế của runtime và compiler:
+When checking a machine or pipeline, first verify the actual runtime and compiler versions:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Hai lệnh có thể trả về phiên bản khác nhau nếu PATH, JAVA_HOME hoặc cấu hình toolchain trỏ đến các JDK khác nhau. Vì vậy, không nên chỉ nhìn tên thư mục cài đặt hoặc cấu hình IDE rồi kết luận ứng dụng đang chạy Java 27.
+The two commands can return different versions if `PATH`, `JAVA_HOME`, or toolchain settings point to different JDKs. Therefore, do not inspect only an installation directory name or IDE settings and conclude the application runs on Java 27.
 
-Một quy trình đánh giá nâng cấp có thể thực hiện theo thứ tự sau:
+An upgrade assessment can proceed in this order:
 
-1. **Xác định bản phân phối:** ghi lại vendor, full version string, kiến trúc và hệ điều hành của JDK.
-2. **Kiểm tra trạng thái hỗ trợ:** tra roadmap của nhà cung cấp để xác định bản cập nhật bảo mật, thời hạn hỗ trợ và phiên bản thay thế.
-3. **Đọc Release Notes:** tập trung vào mục New Features, Removed Features and Options, Deprecated APIs/Features và các ghi chú tương thích.
-4. **Phân loại API đang dùng:** xác định mã nguồn có dùng Preview API, Incubator API, API nội bộ hoặc tùy chọn JVM có hành vi thay đổi hay không.
-5. **Kiểm thử trên JDK đích:** biên dịch lại, chạy unit/integration test, kiểm tra TLS, GC, bộ nhớ, thời gian khởi động và công cụ quan sát.
-6. **Cập nhật bản vá:** chọn bản cập nhật mới nhất được nhà cung cấp hỗ trợ cho dòng JDK đã chọn; không dừng ở bản GA ban đầu nếu đã có bản vá mới hơn.
+1. **Identify the distribution:** record the vendor, full version string, architecture, and OS of the JDK.
+2. **Check support status:** consult the vendor's roadmap to determine security updates, support duration, and replacement versions.
+3. **Read the Release Notes:** focus on New Features, Removed Features and Options, Deprecated APIs/Features, and compatibility notes.
+4. **Classify APIs in use:** determine whether source code uses Preview APIs, Incubator APIs, internal APIs, or JVM options whose behavior changed.
+5. **Test on the target JDK:** recompile, run unit/integration tests, and check TLS, GC, memory, startup time, and observability tools.
+6. **Stay patched:** choose the latest vendor-supported update for the chosen JDK line; do not stop at the initial GA build when newer patches are available.
 
-Khi nâng cấp từ một bản Java trước đó, nên kiểm tra cả ba lớp tương thích:
+When upgrading from an earlier Java version, verify all three layers of compatibility:
 
-- **Tương thích mã nguồn:** mã nguồn hiện tại có biên dịch được hay không.
-- **Tương thích nhị phân:** thư viện và class đã biên dịch có liên kết/chạy được hay không.
-- **Tương thích hành vi:** chương trình có còn hoạt động đúng khi runtime, GC, bảo mật hoặc thư viện thay đổi hay không.
+- **Source compatibility:** whether existing source code still compiles.
+- **Binary compatibility:** whether compiled libraries and classes still link and run.
+- **Behavioral compatibility:** whether the program still behaves correctly when the runtime, GC, security, or libraries change.
 
-Release Notes JDK 27 có mô tả các loại vấn đề tương thích này và liệt kê những thay đổi có thể ảnh hưởng khi chuyển phiên bản.
+The JDK 27 Release Notes describe these categories of compatibility issues and list changes that may affect version transitions.
 
-## 7. Khi nào nên chọn Java 27?
+## 7. When Should You Choose Java 27?
 
-Java 27 phù hợp khi dự án cần đánh giá các cải tiến mới của nền tảng, muốn kiểm thử sớm những thay đổi về bảo mật, hiệu năng hoặc runtime, và có khả năng cập nhật JDK theo chu kỳ feature release. Đội ngũ cũng cần có pipeline kiểm thử đủ tốt để phát hiện thay đổi tương thích giữa các bản cập nhật.
+Java 27 fits when a project needs to evaluate recent platform improvements, wants early testing of security, performance, or runtime changes, and can update the JDK on a feature-release cycle. The team also needs a strong enough test pipeline to detect compatibility changes across updates.
 
-Nếu hệ thống cần thời hạn hỗ trợ dài, chu kỳ nâng cấp chậm hoặc chính sách vận hành yêu cầu một bản LTS, hãy đối chiếu các bản LTS còn được nhà cung cấp hỗ trợ. Tại thời điểm bài này được cập nhật, Java 25 là bản LTS hiện hành trong roadmap Oracle; Java 29 mới chỉ là kế hoạch LTS tiếp theo. Lựa chọn cuối cùng vẫn phụ thuộc vào nhà cung cấp JDK, nền tảng triển khai và chính sách hỗ trợ của tổ chức.
+If a system requires long support windows, slow upgrade cycles, or operational policies mandating an LTS release, review the LTS releases still supported by your vendor. As of this article's update, Java 25 is the current LTS on Oracle's roadmap; Java 29 is only planned as the next LTS. The final choice still depends on the JDK vendor, deployment platform, and organizational support policy.
 
-Có thể dùng quy tắc sau để ra quyết định:
+You can use the following guide to decide:
 
-| Nhu cầu | Hướng đánh giá |
+| Need | Evaluation Guidance |
 |---|---|
-| Học và thử nghiệm tính năng mới của Java 27 | Dùng JDK 27 GA hoặc bản cập nhật mới hơn được nhà cung cấp hỗ trợ |
-| Dùng tính năng Preview | Chỉ bật Preview trong môi trường thử nghiệm có kiểm soát; chuẩn bị khả năng sửa mã khi API thay đổi |
-| Thử Vector API | Chấp nhận trạng thái Incubator, kiểm tra CPU/JDK và không coi API là hợp đồng ổn định |
-| Vận hành hệ thống cần hỗ trợ dài hạn | Chọn bản LTS theo roadmap của nhà cung cấp và chính sách của tổ chức |
-| Nâng cấp ứng dụng hiện hữu | Đọc Release Notes, kiểm tra tương thích và benchmark workload thực tế trước khi triển khai |
+| Learning and testing new Java 27 features | Use JDK 27 GA or a newer vendor-supported update |
+| Using Preview features | Enable Preview only in controlled test environments; be ready to update code when APIs change |
+| Trying the Vector API | Accept Incubator status, verify CPU/JDK support, and do not treat the API as a stable contract |
+| Operating systems needing long-term support | Choose an LTS release per the vendor's roadmap and organizational policy |
+| Upgrading an existing application | Read Release Notes, test compatibility, and benchmark realistic workloads before rollout |
 
-## 8. Kết luận về trạng thái và phạm vi Java 27
+## 8. Conclusions on Java 27 Status and Scope
 
-Tại ngày 27-11-2026, Java 27 là một feature release đã GA từ tháng 09-2026; bản Oracle JDK 27.0.1.1 được phát hành ngày 17-11-2026. Java 27 thuộc nhóm non-LTS theo roadmap Oracle, với mốc Premier Support được ghi đến tháng 03-2027.
+As of November 27, 2026, Java 27 is a feature release that reached GA in September 2026; Oracle JDK 27.0.1.1 was released on November 17, 2026. Java 27 is a non-LTS release on Oracle's roadmap, with Premier Support listed through March 2027.
 
-Phạm vi nổi bật của bản phát hành gồm cải tiến ngôn ngữ, bảo mật TLS hậu lượng tử, garbage collection, bố cục object header, khởi tạo hằng số, đồng thời có cấu trúc, tính toán vector và chẩn đoán JFR. Trong chín JEP nổi bật, bốn JEP đã vào bản phát hành mà không mang nhãn Preview/Incubator; bốn JEP vẫn Preview và một JEP vẫn Incubator. Sự phân biệt này quyết định cách bật tính năng, mức độ ổn định của API và rủi ro khi nâng cấp.
+The release's headline scope spans language improvements, post-quantum TLS security, garbage collection, object header layout, constant initialization, structured concurrency, vector computation, and JFR diagnostics. Of the nine notable JEPs, four entered the release without Preview/Incubator labels, four remain Preview, and one remains Incubator. This distinction governs how features are enabled, API stability guarantees, and upgrade risk.
 
-Khi đánh giá Java 27, hãy kiểm tra đồng thời ba yếu tố: bản JDK cụ thể đang chạy, trạng thái của từng tính năng được sử dụng và chính sách hỗ trợ của nhà cung cấp. Cách kiểm tra này giúp tránh nhầm một bản GA với một bản LTS, hoặc nhầm một API Preview/Incubator với API chuẩn của nền tảng.
+When evaluating Java 27, verify three factors together: the exact JDK build running, the status of each feature used, and the vendor's support policy. Doing so prevents confusing a GA release with an LTS release, or confusing a Preview/Incubator API with a standard platform API.
 
-## 9. Nguồn tham khảo chính thức
+## 9. Official References
 
-- [The Arrival of Java 27 — Oracle, 15-09-2026](https://blogs.oracle.com/java/the-arrival-of-java-27): thông báo GA và tổng quan chín JEP.
-- [JDK 27 Release Notes — Oracle](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): mô tả tính năng, Preview/Incubator, thay đổi và vấn đề tương thích.
-- [JDK 27.0.1.1 Release Notes — Oracle, 17-11-2026](https://www.oracle.com/java/technologies/javase/27-0-1-1-relnotes.html): phiên bản cập nhật, dữ liệu múi giờ và bản vá bảo mật.
-- [Oracle Java SE Support Roadmap, cập nhật 20-10-2026](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): phân loại LTS/non-LTS và thời hạn hỗ trợ của Oracle.
-- [JEP Index — OpenJDK](https://openjdk.org/jeps/0): tra cứu đề xuất và trạng thái của từng JEP.
-- [RFC 9954 — Hybrid Key Exchange in TLS 1.3](https://www.rfc-editor.org/rfc/rfc9954): nền tảng giao thức cho trao đổi khóa lai trong TLS 1.3.
+- [The Arrival of Java 27 — Oracle, 15-09-2026](https://blogs.oracle.com/java/the-arrival-of-java-27): GA announcement and overview of the nine JEPs.
+- [JDK 27 Release Notes — Oracle](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): descriptions of features, Preview/Incubator status, changes, and compatibility issues.
+- [JDK 27.0.1.1 Release Notes — Oracle, 17-11-2026](https://www.oracle.com/java/technologies/javase/27-0-1-1-relnotes.html): update release, time-zone data, and security patches.
+- [Oracle Java SE Support Roadmap, updated 20-10-2026](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): Oracle's LTS/non-LTS classification and support timelines.
+- [JEP Index — OpenJDK](https://openjdk.org/jeps/0): lookup for proposals and the status of each JEP.
+- [RFC 9954 — Hybrid Key Exchange in TLS 1.3](https://www.rfc-editor.org/rfc/rfc9954): protocol foundation for hybrid key exchange in TLS 1.3.

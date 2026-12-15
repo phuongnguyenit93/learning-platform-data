@@ -1,33 +1,33 @@
-# Kiểm thử Collector theo luật đồng nhất và kết hợp trong Java Streams
+# Testing Collectors for Identity and Associativity Laws in Java Streams
 
-## 1. Vì sao custom Collector cần kiểm thử theo luật?
+## 1. Why do custom Collectors need law-based testing?
 
-Java Streams gom dữ liệu bằng `Stream.collect(Collector)`. Với collector có sẵn như `Collectors.toList()` hoặc `Collectors.groupingBy()`, hợp đồng đã được JDK triển khai. Khi tự viết `Collector<T, A, R>`, bạn phải bảo đảm việc tích lũy và ghép các phần kết quả vẫn đúng dù stream chạy tuần tự hay chia nhỏ để chạy song song.
+Java Streams aggregate data using `Stream.collect(Collector)`. For built-in collectors like `Collectors.toList()` or `Collectors.groupingBy()`, the contract is already implemented by the JDK. When writing a custom `Collector<T, A, R>`, you must ensure that accumulating and combining partial results remains correct whether the stream runs sequentially or splits for parallel execution.
 
-Hai luật đại số quan trọng nhất là:
+The two most important algebraic laws are:
 
-- **Luật đồng nhất (identity constraint):** ghép một trạng thái tích lũy với accumulator rỗng do supplier tạo ra phải cho kết quả tương đương trạng thái ban đầu.
-- **Luật kết hợp (associativity constraint):** chia input thành các phần, tích lũy riêng rồi ghép theo các cách đặt ngoặc khác nhau phải cho kết quả tương đương với tích lũy tuần tự.
+- **Identity constraint:** combining an accumulated state with an empty accumulator created by the supplier must produce a result equivalent to the original state.
+- **Associativity constraint:** splitting the input into parts, accumulating separately, and combining under different parenthesizations must produce a result equivalent to sequential accumulation.
 
-Đây là điều kiện đúng đắn của custom collector. Stream runtime có quyền chia dữ liệu thành nhiều phần và gọi combiner theo cấu trúc cây. Một collector chỉ đúng khi các cách phân hoạch hợp lệ đều giữ được ngữ nghĩa kết quả.
+These are correctness requirements for a custom collector. The Stream runtime is free to split data into multiple parts and invoke the combiner in a tree structure. A collector is only correct if every valid partitioning preserves the semantics of the result.
 
-Ví dụ, collector tính tổng phải ghép tổng của các partition thành tổng toàn bộ input. Collector gom chuỗi phải giữ encounter order nếu kết quả có thứ tự. Collector đếm hoặc tính min/max phải xử lý đúng cả partition rỗng.
+For example, a summing collector must combine partition sums into the sum of the entire input. A string-joining collector must preserve encounter order if the result is ordered. A counting or min/max collector must properly handle empty partitions as well.
 
-Bài này xây dựng quy trình kiểm thử luật cho custom collector: kiểm tra trạng thái qua finisher, thử nhiều điểm chia và parenthesization, xác minh characteristics, rồi đối chiếu sequential với parallel stream.
+This article builds a law-testing workflow for custom collectors: checking state through the finisher, testing multiple split points and parenthesizations, verifying characteristics, and comparing sequential against parallel streams.
 
-## 2. Cấu trúc của Collector
+## 2. Structure of a Collector
 
-Một collector gồm năm thành phần:
+A collector consists of five components:
 
-| Thành phần | Kiểu | Trách nhiệm |
+| Component | Type | Responsibility |
 | --- | --- | --- |
-| Supplier | `Supplier<A>` | Tạo accumulator rỗng mới |
-| Accumulator | `BiConsumer<A, T>` | Thêm phần tử T vào accumulator A |
-| Combiner | `BinaryOperator<A>` | Ghép hai accumulator thành một |
-| Finisher | `Function<A, R>` | Chuyển accumulator A thành kết quả R |
-| Characteristics | `Set<Collector.Characteristics>` | Khai báo đặc tính về concurrency, ordering và finishing |
+| Supplier | `Supplier<A>` | Creates a new empty accumulator |
+| Accumulator | `BiConsumer<A, T>` | Adds an element `T` into accumulator `A` |
+| Combiner | `BinaryOperator<A>` | Combines two accumulators into one |
+| Finisher | `Function<A, R>` | Transforms accumulator `A` into result `R` |
+| Characteristics | `Set<Collector.Characteristics>` | Declares properties regarding concurrency, ordering, and finishing |
 
-Chữ ký khái quát:
+General signature:
 
 ```java
 public interface Collector<T, A, R> {
@@ -39,21 +39,21 @@ public interface Collector<T, A, R> {
 }
 ```
 
-`T` là kiểu phần tử stream, `A` là kiểu trạng thái trung gian, còn `R` là kết quả cuối. Chúng có thể giống nhau nhưng không bắt buộc.
+`T` is the stream element type, `A` is the intermediate state type, and `R` is the final result type. They may be the same, though it is not required.
 
-Ví dụ collector thống kê:
+Statistics collector example:
 
-- `T = Integer`: mỗi phần tử đầu vào là số nguyên.
-- `A = Stats`: trạng thái mutable giữ count, sum, min, max.
-- `R = StatsResult`: kết quả immutable trả về sau khi finish.
+- `T = Integer`: each input element is an integer.
+- `A = Stats`: mutable state holding `count`, `sum`, `min`, `max`.
+- `R = StatsResult`: immutable result returned after finishing.
 
-Tách `A` và `R` giúp collector dùng cấu trúc mutable hiệu quả khi gom dữ liệu nhưng vẫn trả kết quả immutable cho caller.
+Separating `A` and `R` lets the collector use an efficient mutable structure while aggregating data yet still return an immutable result to callers.
 
-## 3. Luật đồng nhất (identity constraint)
+## 3. Identity law (identity constraint)
 
-### 3.1. Phát biểu của luật
+### 3.1. Statement of the law
 
-Với accumulator đã có dữ liệu `a`, gọi supplier để tạo trạng thái rỗng `e`. Khi kết hợp `a` với `e`, kết quả phải tương đương với `a`:
+Given an accumulator `a` that already holds data, call the supplier to create an empty state `e`. When combining `a` with `e`, the result must be equivalent to `a`:
 
 ```java
 A a = ...;
@@ -61,21 +61,21 @@ A empty = supplier.get();
 A combined = combiner.apply(a, empty);
 ```
 
-Điều kiện:
+Condition:
 
 ```text
 equivalent(combiner.apply(a, supplier.get()), a)
 ```
 
-Đây là **right identity** của combiner theo hợp đồng Collector. Với collector có phép ghép được thiết kế như monoid, nên kiểm tra thêm left identity:
+This is **right identity** of the combiner per the `Collector` contract. For collectors whose merge operation is designed as a monoid, you should also check left identity:
 
 ```java
 equivalent(combiner.apply(supplier.get(), a), a)
 ```
 
-Hợp đồng Collector nêu rõ phép ghép với accumulator rỗng ở phía phải. Kiểm tra cả hai phía là kiểm tra mạnh hơn cho collector có identity hai phía.
+The `Collector` contract explicitly specifies combining with an empty accumulator on the right. Checking both sides is a stronger check for collectors with a two-sided identity.
 
-### 3.2. Ví dụ accumulator thống kê
+### 3.2. Statistics accumulator example
 
 ```java
 final class Stats {
@@ -86,13 +86,13 @@ final class Stats {
 }
 ```
 
-Accumulator rỗng có `count = 0`, `sum = 0`. Khi ghép với accumulator rỗng, các trường của accumulator có dữ liệu phải không đổi. Khi accumulator bên trái rỗng và bên phải có dữ liệu, kết quả phải tương đương bên phải.
+An empty accumulator has `count = 0`, `sum = 0`. When combined with an empty accumulator, the fields of the populated accumulator must remain unchanged. When the left accumulator is empty and the right holds data, the result must be equivalent to the right side.
 
-Combiner sai có thể đặt min/max về giá trị mặc định hoặc cộng thêm giá trị khởi tạo không hợp lệ. Identity test phát hiện lỗi này ngay cả khi một vài stream không rỗng vẫn chạy qua.
+A buggy combiner might reset min/max to default values or add an invalid initial value. Identity tests catch this bug even when a few non-empty stream runs happen to pass.
 
-### 3.3. Supplier phải tạo container mới
+### 3.3. Supplier must create a fresh container
 
-Với accumulator mutable, mỗi lần gọi supplier phải tạo container độc lập:
+For a mutable accumulator, each call to `supplier` must produce an independent container:
 
 ```java
 A first = supplier.get();
@@ -103,11 +103,11 @@ if (first == second) {
 }
 ```
 
-Nếu supplier trả về cùng object dùng chung, các partition có thể ghi đè dữ liệu lẫn nhau. Đừng dùng mutable static singleton làm accumulator rỗng.
+If the supplier returns the same shared object, partitions can overwrite each other's data. Never use a mutable static singleton as the empty accumulator.
 
-### 3.4. Chụp kết quả trước khi combiner mutate
+### 3.4. Capture the result before the combiner mutates
 
-Nhiều combiner được phép mutate accumulator bên trái và trả lại nó. Vì vậy, khi test identity, hãy chụp kết quả kỳ vọng **trước khi gọi combiner**:
+Many combiners are allowed to mutate the left-hand accumulator and return it. Therefore, when testing identity, capture the expected result **before calling the combiner**:
 
 ```java
 R expected = finisher.apply(a);
@@ -117,53 +117,53 @@ R actual = finisher.apply(combined);
 assertEquivalent(expected, actual);
 ```
 
-Nếu giữ reference `a` rồi so sánh sau khi combiner mutate nó, bạn có thể vô tình so sánh cùng một object với chính nó và bỏ lọt lỗi.
+If you keep a reference to `a` and compare after the combiner mutates it, you may accidentally compare the same object against itself and miss bugs.
 
-## 4. Luật kết hợp (associativity constraint)
+## 4. Associativity law (associativity constraint)
 
-### 4.1. Phát biểu của luật
+### 4.1. Statement of the law
 
-Giả sử input được chia thành ba đoạn liên tiếp `P1`, `P2`, `P3`. Tích lũy từng đoạn tạo ra `a`, `b`, `c`. Hai cách đặt ngoặc phải cho kết quả tương đương:
+Suppose the input is split into three contiguous segments `P1`, `P2`, `P3`. Accumulating each segment produces `a`, `b`, `c`. Both parenthesizations must yield equivalent results:
 
 ```text
 left  = combine(combine(a, b), c)
 right = combine(a, combine(b, c))
 ```
 
-Cả hai phải tương đương với kết quả tích lũy tuần tự toàn bộ input:
+Both must be equivalent to sequentially accumulating the entire input:
 
 ```text
 sequential = accumulate(P1 + P2 + P3)
 ```
 
-Luật kết hợp cho phép runtime chọn cấu trúc cây ghép khác nhau. Nếu combiner chỉ đúng với một thứ tự ghép cụ thể, parallel reduction có thể trả kết quả sai.
+Associativity allows the runtime to choose different merge tree structures. If a combiner is only valid under one specific merge order, parallel reduction can return wrong results.
 
-### 4.2. Vì sao một lần parallelStream chưa đủ?
+### 4.2. Why is one parallelStream run not enough?
 
-Một lần gọi `input.parallelStream().collect(customCollector)` chỉ chạy một cách phân hoạch/ghép mà runtime chọn trong lần thực thi đó. Nó không bảo đảm đã thử mọi điểm chia, mọi cách đặt ngoặc hoặc partition rỗng.
+A single call to `input.parallelStream().collect(customCollector)` exercises only whichever partitioning and combining the runtime happens to pick during that execution. It does not guarantee every split point, every parenthesization, or empty partitions were tested.
 
-Một lỗi combiner có thể tình cờ không xuất hiện với kích thước input, số thread hoặc cách chia dữ liệu của test hiện tại. Vì vậy cần kiểm tra luật trực tiếp với partition có kiểm soát, sau đó vẫn chạy test parallel stream.
+A combiner bug might happen not to trigger with the current test's input size, thread count, or data split. Therefore, test the laws directly with controlled partitions, and still run parallel stream tests afterwards.
 
-### 4.3. Kiểm tra ba partition và hai parenthesization
+### 4.3. Testing three partitions and both parenthesizations
 
-Với mỗi cặp điểm chia `0 <= i <= j <= n`:
+For each pair of split points `0 <= i <= j <= n`:
 
 - `P1 = input[0, i)`.
 - `P2 = input[i, j)`.
 - `P3 = input[j, n)`.
 
-Tính ba accumulator độc lập rồi kiểm tra cả:
+Compute three independent accumulators and test both:
 
 ```java
 combine(combine(a, b), c)
 combine(a, combine(b, c))
 ```
 
-Cách lặp này bao gồm partition rỗng ở đầu, giữa hoặc cuối. Với input có `n` phần tử, số bộ ba đoạn liên tiếp theo hai điểm chia là `(n + 1)(n + 2) / 2`.
+This loop covers empty partitions at the beginning, middle, or end. For an input of `n` elements, the number of contiguous three-part splits across two cut points is `(n + 1)(n + 2) / 2`.
 
-### 4.4. Combiner có thể mutate bên trái
+### 4.4. Combiners may mutate the left side
 
-Mẫu phổ biến:
+Common pattern:
 
 ```java
 static Stats combine(Stats left, Stats right) {
@@ -175,13 +175,13 @@ static Stats combine(Stats left, Stats right) {
 }
 ```
 
-Mutation bên trái được chấp nhận. Nhưng không được phụ thuộc vào việc một accumulator luôn là bên trái hoặc được ghép đúng một lần theo thứ tự cố định. Tạo accumulator mới cho từng nhánh kiểm thử; không tái sử dụng trạng thái đã bị consume ở phép ghép khác.
+Mutating the left side is acceptable. However, you must not depend on an accumulator always being on the left or being combined once in a fixed order. Create fresh accumulators for each test branch; do not reuse state already consumed in another combine operation.
 
-## 5. Định nghĩa “tương đương” cho kết quả collector
+## 5. Defining "equivalence" for collector results
 
-Luật không yêu cầu mọi accumulator nội bộ có cùng object identity hoặc cùng bố trí bộ nhớ. Điều cần giữ là **ngữ nghĩa kết quả**.
+The laws do not require internal accumulators to share object identity or memory layout. What must be preserved is **result semantics**.
 
-Với collector có finisher, cách so sánh thường là:
+For a collector with a finisher, the usual comparison is:
 
 ```java
 R expected = finisher.apply(sequentialAccumulator);
@@ -190,60 +190,60 @@ R actual = finisher.apply(combinedAccumulator);
 assertEquivalent(expected, actual);
 ```
 
-Nếu `R` có `equals` đúng theo domain, có thể dùng `assertEquals`. Nếu kết quả là số thực, thứ tự cộng có thể tạo sai khác làm tròn; cần comparator/tolerance hoặc quy tắc số học phù hợp.
+If `R` implements domain-appropriate `equals`, `assertEquals` can be used. If results are floating-point numbers, addition order can introduce rounding differences; an appropriate comparator/tolerance or arithmetic rule is needed.
 
-Ví dụ:
+Examples:
 
-- Thống kê count/sum/min/max: so sánh từng trường.
-- Tập hợp không thứ tự: so sánh theo set equality.
-- Danh sách có thứ tự: so sánh chính xác phần tử và thứ tự.
-- Tổng tiền tệ: dùng kiểu số học phù hợp như `BigDecimal` và scale/rounding rule được xác định.
-- Tổng floating-point: xác định tolerance hoặc thuật toán cộng có độ ổn định số học.
+- Count/sum/min/max statistics: compare field by field.
+- Unordered set: compare using set equality.
+- Ordered list: compare exact elements and order.
+- Monetary totals: use an appropriate arithmetic type like `BigDecimal` with defined scale/rounding rules.
+- Floating-point sums: define a tolerance or numerically stable summation algorithm.
 
-Không dùng `toString()` cho mọi collector; equivalence phải phản ánh hợp đồng nghiệp vụ.
+Do not use `toString()` indiscriminately for every collector; equivalence must reflect the business contract.
 
-## 6. Ba Characteristics của Collector
+## 6. Three Characteristics of a Collector
 
-`Collector.Characteristics` có ba giá trị:
+`Collector.Characteristics` has three values:
 
-| Characteristic | Ý nghĩa | Chỉ khai báo khi |
+| Characteristic | Meaning | Declare only when |
 | --- | --- | --- |
-| `CONCURRENT` | Accumulator có thể được gọi đồng thời trên cùng một result container | Accumulator thực sự thread-safe |
-| `UNORDERED` | Collection operation không cam kết giữ encounter order | Kết quả không phụ thuộc thứ tự đầu vào |
-| `IDENTITY_FINISH` | Finisher là identity; A có thể cast sang R | A và R tương thích, không cần chuyển đổi |
+| `CONCURRENT` | Accumulator may be called concurrently on the same result container | Accumulator is genuinely thread-safe |
+| `UNORDERED` | Collection operation does not commit to preserving encounter order | Result does not depend on input order |
+| `IDENTITY_FINISH` | Finisher is identity; `A` can be cast to `R` | `A` and `R` are compatible, no transformation needed |
 
-### 6.1. CONCURRENT không đồng nghĩa “parallel được”
+### 6.1. CONCURRENT does not mean "parallel-capable"
 
-Collector không có `CONCURRENT` vẫn có thể dùng với parallel stream. Runtime thường tạo accumulator riêng cho partition rồi kết hợp bằng combiner.
+A collector without `CONCURRENT` can still be used with parallel streams. The runtime typically creates separate accumulators per partition and merges them via the combiner.
 
-`CONCURRENT` có nghĩa accumulator có thể được gọi từ nhiều thread trên **cùng một container**. Nếu mutable state là `ArrayList` hoặc object không đồng bộ, không được tự ý khai báo characteristic này.
+`CONCURRENT` means the accumulator may be called from multiple threads on **the exact same container**. If the mutable state is an `ArrayList` or an unsynchronized object, do not declare this characteristic arbitrarily.
 
-Với concurrent collector, phải test race condition và thread-safety riêng. Identity/associativity test đơn luồng không chứng minh accumulator an toàn khi nhiều thread cùng mutate.
+For a concurrent collector, test race conditions and thread safety separately. Single-threaded identity/associativity tests do not prove an accumulator is safe under concurrent mutation.
 
-### 6.2. UNORDERED chỉ đúng khi kết quả không phụ thuộc encounter order
+### 6.2. UNORDERED is valid only when results do not depend on encounter order
 
-Collector tính count, sum, min, max thường không phụ thuộc thứ tự, nên có thể đánh dấu `UNORDERED` nếu phép toán và kiểu số học thực sự giữ semantics đó.
+Collectors computing `count`, `sum`, `min`, `max` typically do not depend on order, so they can be marked `UNORDERED` provided the operations and numeric types genuinely preserve that semantics.
 
-Collector nối chuỗi thành danh sách hoặc tạo chuỗi theo thứ tự input thường **không** được đánh dấu `UNORDERED`. Phép ghép có thể associative nhưng không commutative:
+Collectors appending elements to a list or building a string in input order generally **must not** be marked `UNORDERED`. Combining can be associative without being commutative:
 
 ```text
 ("ab" + "c") == ("a" + "bc")  // true
 "ab" + "c" != "c" + "ab"      // true
 ```
 
-Luật kết hợp không đòi hỏi phép ghép giao hoán. Đừng thêm `UNORDERED` chỉ vì parallel test hiện tại cho kết quả trùng.
+Associativity does not require the combine operation to be commutative. Do not add `UNORDERED` just because a current parallel test happens to produce matching results.
 
-### 6.3. IDENTITY_FINISH chỉ dùng khi finisher thật sự là identity
+### 6.3. IDENTITY_FINISH is only for a genuine identity finisher
 
-Nếu accumulator `A` cũng chính là kết quả `R` và finisher chỉ trả nguyên object đó, có thể khai báo `IDENTITY_FINISH`. Nếu finisher tạo DTO mới, immutable result, string hoặc aggregate khác kiểu, không được khai báo.
+If accumulator `A` is itself the result `R` and the finisher merely returns that object unchanged, `IDENTITY_FINISH` may be declared. If the finisher creates a new DTO, immutable result, string, or different aggregate type, do not declare it.
 
-Khi có `IDENTITY_FINISH`, runtime được phép bỏ qua finisher và thực hiện unchecked cast từ A sang R. Khai báo sai có thể gây lỗi kiểu hoặc trả về trạng thái trung gian thay vì kết quả dự kiến.
+When `IDENTITY_FINISH` is present, the runtime is permitted to skip the finisher and perform an unchecked cast from `A` to `R`. Misdeclaring it can cause type errors or return intermediate state instead of the expected result.
 
-## 7. Ordered collector và unordered collector
+## 7. Ordered collectors vs. unordered collectors
 
-Một collector giữ encounter order cần bảo toàn thứ tự khi combiner ghép hai partition: partition bên trái phải đứng trước partition bên phải nếu stream có encounter order.
+A collector that preserves encounter order must keep ordering when the combiner merges two partitions: the left partition must precede the right partition if the stream has encounter order.
 
-Ví dụ collector gom danh sách:
+Example list-collecting collector:
 
 ```java
 List<String> left = new ArrayList<>(Arrays.asList("A", "B"));
@@ -251,29 +251,29 @@ List<String> right = new ArrayList<>(Arrays.asList("C", "D"));
 left.addAll(right);
 ```
 
-Kết quả `A, B, C, D` đúng khi left là đoạn input trước right. Nếu đảo thứ tự ghép, kết quả thay đổi.
+The result `A, B, C, D` is correct when `left` is the input segment preceding `right`. Reversing the combine operands changes the result.
 
-Không đổi vị trí hai operand rồi bắt buộc kết quả giống nhau nếu collector ordered. Associativity không cho phép hoán đổi thứ tự operand.
+Do not swap the two operands and require identical results if the collector is ordered. Associativity does not allow swapping operand order.
 
-Nếu collector được đánh dấu `UNORDERED`, hãy thử permutation đầu vào và xác nhận kết quả tương đương. Nếu không đánh dấu `UNORDERED`, không được bỏ qua thứ tự khi so sánh.
+If a collector is marked `UNORDERED`, try input permutations and verify equivalent results. If it is not marked `UNORDERED`, do not ignore order during comparison.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- **Associative:** thay đổi cách đặt ngoặc khi ghép không đổi kết quả.
-- **Commutative:** đổi vị trí hai toán hạng không đổi kết quả.
-- **Unordered collector:** kết quả không cam kết giữ encounter order.
+- **Associative:** changing grouping parentheses when combining does not change the result.
+- **Commutative:** swapping two operands does not change the result.
+- **Unordered collector:** result makes no promise to preserve encounter order.
 
-Associativity không kéo theo commutativity. Ordered collector hoàn toàn có thể associative nhưng không unordered.
+Associativity does not imply commutativity. An ordered collector can be completely associative without being unordered.
 
-## 8. Kiểm thử finisher
+## 8. Testing the finisher
 
-Finisher chuyển accumulator `A` thành kết quả `R`. Nó cũng là một phần của hợp đồng và phải được test.
+The finisher converts accumulator `A` into result `R`. It is also part of the contract and must be tested.
 
-### 8.1. Finisher không nên phụ thuộc số lần được gọi
+### 8.1. Finisher should not depend on invocation count
 
-Thông thường, finisher được gọi sau khi accumulation hoàn tất. Không viết finisher có side effect, ghi database hoặc tăng counter nghiệp vụ. Collector nên tạo kết quả từ trạng thái trung gian một cách rõ ràng.
+Normally, the finisher is invoked after accumulation completes. Do not write a finisher with side effects, database writes, or business counter increments. A collector should produce the result cleanly from intermediate state.
 
-### 8.2. Finisher có thể tạo snapshot immutable
+### 8.2. Finisher can produce an immutable snapshot
 
 ```java
 StatsResult finish(Stats stats) {
@@ -281,29 +281,29 @@ StatsResult finish(Stats stats) {
 }
 ```
 
-Cách này tách mutable accumulator khỏi result công khai. Test nên xác nhận kết quả không bị thay đổi khi accumulator tiếp tục bị mutate sau khi đã finish, nếu API result được kỳ vọng immutable.
+This separates the mutable accumulator from the public result. Tests should verify the result does not change if the accumulator is subsequently mutated after finishing, when the result API is expected to be immutable.
 
-### 8.3. Không khai báo IDENTITY_FINISH cho finisher chuyển kiểu
+### 8.3. Do not declare IDENTITY_FINISH for a type-converting finisher
 
-Nếu `Stats` được chuyển thành `StatsResult`, finisher không phải identity. Characteristics của collector phải bỏ `IDENTITY_FINISH`. Đây là lỗi cấu hình dễ bị bỏ qua vì test tuần tự vẫn có thể chạy trước khi runtime tối ưu reduction.
+If `Stats` is converted to `StatsResult`, the finisher is not identity. The collector's characteristics must omit `IDENTITY_FINISH`. This is an easy misconfiguration to overlook because sequential tests may still pass before the runtime optimizes the reduction.
 
-## 9. Thiết kế collector thống kê dùng trong bài kiểm thử
+## 9. Designing the statistics collector used in testing
 
-Ví dụ sẽ tạo collector nhận `Integer` và trả `StatsResult`:
+The example creates a collector accepting `Integer` and returning `StatsResult`:
 
-- `supplier` tạo `Stats` rỗng.
-- `accumulator` tăng count, cộng sum, cập nhật min/max.
-- `combiner` ghép count, sum, min/max vào trạng thái bên trái.
-- `finisher` tạo kết quả immutable.
-- `UNORDERED` được khai báo vì thống kê không phụ thuộc thứ tự.
-- Không khai báo `CONCURRENT` vì `Stats` mutable không thread-safe.
-- Không khai báo `IDENTITY_FINISH` vì `Stats` được chuyển thành `StatsResult`.
+- `supplier` creates an empty `Stats`.
+- `accumulator` increments `count`, adds to `sum`, updates `min`/`max`.
+- `combiner` merges `count`, `sum`, `min`/`max` into the left state.
+- `finisher` builds an immutable result.
+- `UNORDERED` is declared because statistics do not depend on order.
+- `CONCURRENT` is not declared because mutable `Stats` is not thread-safe.
+- `IDENTITY_FINISH` is not declared because `Stats` is converted to `StatsResult`.
 
-Để tránh overflow trong ví dụ, count và sum dùng `Math.addExact`. Với miền input lớn hơn, overflow sẽ báo lỗi rõ ràng thay vì wrap-around âm thầm.
+To avoid silent overflow in the example, `count` and `sum` use `Math.addExact`. For larger input ranges, overflow fails clearly rather than wrapping silently.
 
-## 10. Chương trình Java 8 hoàn chỉnh kiểm tra identity và associativity
+## 10. Complete Java 8 program testing identity and associativity
 
-Tạo file **CollectorLawDemo.java**. Chương trình chỉ dùng JDK, không cần database hoặc thư viện test ngoài.
+Create **`CollectorLawDemo.java`**. The program uses only the JDK, needing no database or external test library.
 
 ```java
 import java.util.Arrays;
@@ -547,21 +547,21 @@ public class CollectorLawDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK mới có hỗ trợ `--release`:
+Compile and run with a newer JDK supporting `--release`:
 
 ```bash
 javac --release 8 -encoding UTF-8 CollectorLawDemo.java
 java CollectorLawDemo
 ```
 
-Nếu chạy trực tiếp bằng JDK 8, bỏ cờ `--release 8`:
+If running directly on JDK 8, omit the `--release 8` flag:
 
 ```bash
 javac -encoding UTF-8 CollectorLawDemo.java
 java CollectorLawDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 fresh supplier containers: PASS
@@ -574,57 +574,57 @@ unordered permutation: PASS
 law checks: PASS
 ```
 
-## 11. Đọc kết quả kiểm thử
+## 11. Reading the test output
 
-### 11.1. Vì sao có 24 identity checks?
+### 11.1. Why are there 24 identity checks?
 
-Chương trình thử ba bộ input:
+The program tests three input sets:
 
-- Danh sách rỗng: 1 prefix.
-- Danh sách một phần tử: 2 prefix.
-- Danh sách tám phần tử: 9 prefix.
+- Empty list: 1 prefix.
+- Single-element list: 2 prefixes.
+- Eight-element list: 9 prefixes.
 
-Mỗi prefix kiểm tra right identity và left identity. Tổng số kiểm tra:
+Each prefix checks right identity and left identity. Total checks:
 
 ```text
 2 × (1 + 2 + 9) = 24
 ```
 
-Right identity là luật được Collector contract nêu rõ; left identity được thêm để xác minh phép ghép của collector ví dụ có identity hai phía.
+Right identity is the law explicitly stated by the `Collector` contract; left identity is added to verify the sample collector's merge has a two-sided identity.
 
-### 11.2. Vì sao có 49 associativity partitions?
+### 11.2. Why are there 49 associativity partitions?
 
-Với mỗi danh sách có `n` phần tử, chương trình thử mọi cặp điểm chia `0 <= i <= j <= n`. Số bộ partition là `(n + 1)(n + 2) / 2`:
+For each list of `n` elements, the program tests every pair of split points `0 <= i <= j <= n`. The number of partition triples is `(n + 1)(n + 2) / 2`:
 
-- Danh sách rỗng: 1 partition.
-- Danh sách một phần tử: 3 partition.
-- Danh sách tám phần tử: 45 partition.
+- Empty list: 1 partition.
+- Single-element list: 3 partitions.
+- Eight-element list: 45 partitions.
 
-Tổng là `1 + 3 + 45 = 49`. Mỗi partition được kiểm tra với cả left-associated và right-associated grouping, rồi so sánh với kết quả sequential baseline.
+The total is `1 + 3 + 45 = 49`. Each partition is checked under both left-associated and right-associated groupings, then compared against the sequential baseline.
 
-### 11.3. Vì sao dùng giá trị min/max biên?
+### 11.3. Why use boundary min/max values?
 
-Input có `Integer.MIN_VALUE` và `Integer.MAX_VALUE`. Điều này kiểm tra collector không khởi tạo min/max bằng giá trị giả định nằm ngoài miền số nguyên. Sum được giữ trong long nên tổng của bộ input này vẫn chính xác.
+The input includes `Integer.MIN_VALUE` and `Integer.MAX_VALUE`. This tests that the collector does not initialize min/max with assumed sentinel values outside the integer range. The sum is held in a `long`, so the sum of this input set remains exact.
 
-### 11.4. Vì sao sequential và parallel cho cùng kết quả?
+### 11.4. Why do sequential and parallel yield the same result?
 
-Stats là aggregate không phụ thuộc thứ tự, và combiner tuân theo luật identity/associativity trên bộ dữ liệu này. Parallel stream có thể chia container, tích lũy riêng rồi ghép mà không đổi kết quả.
+`Stats` is an order-independent aggregate, and the combiner obeys identity/associativity on this dataset. The parallel stream can split containers, accumulate separately, and combine without changing the result.
 
-Test này là bằng chứng hữu ích, nhưng không thay thế luật trực tiếp và test trên miền dữ liệu rộng hơn.
+This test is useful evidence, though it does not replace direct law tests and testing across a broader data range.
 
-## 12. Kiểm thử partition rỗng và input biên
+## 12. Testing empty partitions and boundary inputs
 
-Partition rỗng thường xuất hiện khi một nhánh của cây reduction không có phần tử. Vì vậy identity test nên luôn có:
+Empty partitions often arise when a branch of the reduction tree has zero elements. Therefore, identity tests should always include:
 
-- Input rỗng.
-- Prefix rỗng.
-- Middle partition rỗng.
-- Suffix rỗng.
-- Một phần tử.
-- Nhiều phần tử có giá trị trùng nhau.
-- Giá trị biên của kiểu dữ liệu.
+- Empty input.
+- Empty prefix.
+- Empty middle partition.
+- Empty suffix.
+- Single element.
+- Multiple elements with duplicate values.
+- Data-type boundary values.
 
-Ví dụ các split:
+Example splits:
 
 ```text
 [] | [1, 2, 3]
@@ -633,13 +633,13 @@ Ví dụ các split:
 [] | [] | []
 ```
 
-Một combiner có thể xử lý đúng khi cả hai phía có dữ liệu nhưng lỗi khi một phía rỗng. Những test này làm lỗi đó xuất hiện có chủ đích.
+A combiner may work properly when both sides contain data yet fail when one side is empty. These tests expose such bugs intentionally.
 
-Với collector nhóm dữ liệu, kiểm tra partition không có key, key chỉ xuất hiện ở một partition và key xuất hiện ở cả hai partition. Với collector đếm, kiểm tra count 0 và count lớn. Với collector tạo map, kiểm tra key collision và merge function.
+For grouping collectors, test partitions with no keys, keys appearing in only one partition, and keys appearing in both partitions. For counting collectors, test count 0 and large counts. For map-building collectors, test key collisions and merge functions.
 
-## 13. Kiểm thử collector ordered
+## 13. Testing ordered collectors
 
-Nếu collector cần giữ encounter order, hãy test các partition theo thứ tự:
+If a collector must preserve encounter order, test partitions in order:
 
 ```java
 List<String> first = Arrays.asList("A", "B");
@@ -649,15 +649,15 @@ List<String> combined = new ArrayList<>(first);
 combined.addAll(second);
 ```
 
-Kết quả `A, B, C, D` đúng khi left là đoạn input trước right. Nếu đảo thứ tự ghép, kết quả thay đổi.
+The result `A, B, C, D` is valid when `first` is the input segment preceding `second`. Reversing the merge order changes the result.
 
-Không đổi vị trí hai operand rồi bắt buộc kết quả giống nhau nếu collector ordered. Associativity không cho phép hoán đổi thứ tự operand.
+Do not swap the two operands and require identical results for an ordered collector. Associativity does not allow swapping operand order.
 
-Nếu collector được đánh dấu `UNORDERED`, hãy thử permutation đầu vào và xác nhận kết quả tương đương. Nếu không đánh dấu `UNORDERED`, không được bỏ qua thứ tự khi so sánh.
+If a collector is marked `UNORDERED`, test input permutations and verify equivalent results. If it is not marked `UNORDERED`, do not ignore order when comparing.
 
-## 14. Kiểm thử floating-point và phép toán không chính xác tuyệt đối
+## 14. Testing floating-point and non-exact operations
 
-Cộng `double` trong Java không associative theo bit pattern do làm tròn floating-point:
+`double` addition in Java is not bit-exact associative due to floating-point rounding:
 
 ```java
 double a = 1.0e16;
@@ -671,38 +671,38 @@ System.out.println(left);
 System.out.println(right);
 ```
 
-Hai cách đặt ngoặc có thể tạo kết quả khác nhau. Vì vậy collector sum double có thể có kết quả parallel khác tuần tự ở bit cuối, dù mỗi phép cộng tuân theo IEEE 754.
+Two parenthesizations can produce different results. Therefore, a `double`-summing collector can yield a parallel result differing from sequential in the last bits, even though each addition obeys IEEE 754.
 
-Khi test collector số thực:
+When testing floating-point collectors:
 
-- Chọn equivalence theo tolerance được nghiệp vụ chấp nhận.
-- Xác định cách xử lý NaN, infinity và signed zero.
-- Nếu cần kết quả deterministic chính xác, xem xét kiểu decimal hoặc thuật toán cộng bù phù hợp.
-- Không dùng exact equality như một phép kiểm tra chung nếu contract chấp nhận sai số.
-- Đừng đánh dấu `UNORDERED` nếu việc đổi thứ tự làm thay đổi kết quả vượt tolerance.
+- Choose equivalence within a business-acceptable tolerance.
+- Define handling for `NaN`, infinity, and signed zero.
+- If exact deterministic results are required, consider decimal types or compensated summation algorithms.
+- Do not use exact equality as a universal check if the contract permits error bounds.
+- Do not mark `UNORDERED` if reordering shifts results beyond tolerance.
 
-Với tiền tệ, không dùng `double` làm phép thử luật cộng tiền chính xác. Chọn `BigDecimal` với scale và rounding policy rõ ràng.
+For currency, never use `double` to test exact monetary addition laws. Choose `BigDecimal` with explicit scale and rounding rules.
 
-## 15. Kiểm thử CONCURRENT collector
+## 15. Testing CONCURRENT collectors
 
-Một collector có `CONCURRENT` cho phép accumulator được gọi đồng thời trên cùng một container. Đây là hợp đồng mạnh hơn collector mutable thông thường.
+A collector with `CONCURRENT` permits the accumulator to be called concurrently on the same container. This is a stronger contract than an ordinary mutable collector.
 
-Trước khi khai báo:
+Before declaring it:
 
-- Xác định accumulator thread-safe bằng cơ chế phù hợp.
-- Kiểm tra mọi field mutable, nested collection và counter.
-- Xác định có cần `UNORDERED` hay không.
-- Kiểm tra cách stream runtime có thể sử dụng concurrent reduction.
-- Test nhiều thread cùng tích lũy trên một container chia sẻ.
-- Kiểm tra memory visibility và tính nguyên tử của thao tác cập nhật.
+- Ensure the accumulator is thread-safe using an appropriate mechanism.
+- Check all mutable fields, nested collections, and counters.
+- Decide whether `UNORDERED` is also needed.
+- Verify how the stream runtime can use concurrent reduction.
+- Test multiple threads accumulating into a shared container simultaneously.
+- Check memory visibility and atomicity of update operations.
 
-Không thể kết luận concurrent-safe chỉ vì gọi `parallelStream()` không báo exception. Runtime có thể tạo nhiều container riêng và dùng combiner thay vì chia sẻ một container cho nhiều thread.
+You cannot conclude concurrent safety merely because calling `parallelStream()` throws no exception. The runtime may create separate containers and use the combiner instead of sharing one container across threads.
 
-Nếu collector dùng `LongAdder` hoặc concurrent map, kiểm tra kết quả sau khi tất cả worker hoàn tất và xác minh không mất update. Không khai báo `CONCURRENT` cho `ArrayList` hoặc `HashMap` mutable thông thường chỉ để tăng tốc.
+If a collector uses `LongAdder` or a concurrent map, check results after all workers finish and verify no updates are lost. Do not declare `CONCURRENT` for an ordinary mutable `ArrayList` or `HashMap` just for speed.
 
-## 16. Kiểm thử IDENTITY_FINISH
+## 16. Testing IDENTITY_FINISH
 
-Khi khai báo `IDENTITY_FINISH`, finisher được xem là identity. Ví dụ collector trả chính accumulator:
+When `IDENTITY_FINISH` is declared, the finisher is treated as identity. Example collector returning the accumulator itself:
 
 ```java
 Collector<String, List<String>, List<String>> collector =
@@ -716,27 +716,27 @@ Collector<String, List<String>, List<String>> collector =
         Collector.Characteristics.IDENTITY_FINISH);
 ```
 
-Với collector này, `A` và `R` đều là `List<String>`. Không có bước chuyển đổi sang result type khác.
+With this collector, `A` and `R` are both `List<String>`. There is no conversion step to a different result type.
 
-Nếu muốn trả một immutable copy:
+If you want to return an immutable copy:
 
 ```java
 list -> Collections.unmodifiableList(new ArrayList<>(list))
 ```
 
-thì finisher không còn identity; không được khai báo `IDENTITY_FINISH`. Hãy test result thực sự immutable nếu API cam kết điều đó, và test rằng accumulator nội bộ không bị lộ ngoài ý muốn.
+then the finisher is no longer identity; `IDENTITY_FINISH` must not be declared. Test that the result is genuinely immutable if promised by the API, and test that the internal accumulator is not unintentionally exposed.
 
-## 17. Property-based testing cho custom Collector
+## 17. Property-based testing for custom Collectors
 
-Kiểm tra mọi split của một vài fixture là bước đầu tốt. Với collector phức tạp, có thể sinh nhiều input để tìm tổ hợp mà test viết tay bỏ sót.
+Testing every split of a few fixtures is a good start. For complex collectors, generate many inputs to uncover combinations missed by hand-written tests.
 
-Một property test có thể tạo:
+A property test can generate:
 
-- Danh sách có độ dài ngẫu nhiên, bao gồm rỗng.
-- Giá trị âm/dương, trùng lặp và biên.
-- Các điểm chia ngẫu nhiên hoặc toàn bộ điểm chia với danh sách ngắn.
-- Các cây kết hợp ngẫu nhiên của accumulator.
-- Các permutation nếu collector khai báo unordered.
+- Lists of random lengths, including empty.
+- Negative/positive values, duplicates, and boundaries.
+- Random split points, or all split points for short lists.
+- Random combine trees over accumulators.
+- Permutations if the collector declares unordered.
 
 Pseudocode:
 
@@ -754,13 +754,13 @@ for (List<T> input : generatedInputs) {
 }
 ```
 
-Đây là pseudocode, cần định nghĩa `Partition`, `accumulate`, `finish` và `assertEquivalent` theo collector cụ thể. Có thể tích hợp với property-testing framework hiện hành mà project đã dùng; không cần đưa dependency vào code production chỉ để chạy law test.
+This is pseudocode; `Partition`, `accumulate`, `finish`, and `assertEquivalent` must be defined for the specific collector. You can integrate with whichever current property-testing framework the project already uses; do not pull test dependencies into production code just to run law tests.
 
-Dùng seed cố định khi tái hiện lỗi trong CI. Khi phát hiện input làm vi phạm luật, giữ input đó thành regression test rõ ràng.
+Use a fixed seed when reproducing failures in CI. When an input violates a law, preserve that input as an explicit regression test.
 
-## 18. Tích hợp kiểm thử với JUnit
+## 18. Integrating tests with JUnit
 
-Có thể tách law checks thành các test method:
+Law checks can be split into separate test methods:
 
 ```java
 @Test
@@ -791,120 +791,120 @@ public void sequentialAndParallelResultsAreEquivalent() {
 }
 ```
 
-Đây là snippet JUnit; cần import assertion/test APIs và khai báo fixture/helper tương ứng. Nên có test riêng cho associativity với nhiều partition, không chỉ một test parallel.
+This is a JUnit snippet; import the assertion/test APIs and declare the corresponding fixtures/helpers. Have dedicated tests for associativity across multiple partitions, not just a single parallel test.
 
-Tổ chức test theo contract giúp khi một law fail, thông báo chỉ ra rõ supplier, identity, associativity, ordering, finisher hay concurrency là nguồn lỗi.
+Organizing tests by contract ensures that when a law fails, the failure message clearly identifies supplier, identity, associativity, ordering, finisher, or concurrency as the culprit.
 
-## 19. Những lỗi thường gặp khi viết combiner
+## 19. Common mistakes when writing combiners
 
-1. **Combiner không xử lý accumulator rỗng.** Identity test sẽ phát hiện khi một phía không có dữ liệu.
-2. **Supplier trả về cùng mutable instance.** Các partition có thể ghi đè trạng thái nhau.
-3. **Combiner chỉ đúng khi luôn ghép trái trước.** Kiểm tra parenthesization và operand ordering đúng contract.
-4. **Nhầm associative với commutative.** Ordered collector có thể associative nhưng không commutative.
-5. **Đánh dấu UNORDERED quá sớm.** Kết quả có thể thay đổi khi input permutation.
-6. **Đánh dấu CONCURRENT cho container không thread-safe.** Có thể mất update hoặc race.
-7. **Đánh dấu IDENTITY_FINISH khi finisher chuyển kiểu.** Runtime có thể bỏ qua bước chuyển đổi.
-8. **So sánh accumulator sau khi combiner mutate.** Chụp expected result trước khi combine.
-9. **Dùng lại accumulator đã consume trong nhiều nhánh test.** Tạo state mới cho mỗi parenthesization.
-10. **Chỉ test một input không rỗng.** Bỏ sót empty/singleton/partition empty.
-11. **Chỉ test parallelStream một lần.** Không bao phủ mọi cách phân hoạch.
-12. **Dùng equals không đúng domain.** Chọn equivalence relation phù hợp kết quả.
-13. **Dùng exact equality cho floating-point.** Chọn tolerance hoặc arithmetic strategy.
-14. **Bỏ qua overflow.** Kiểm tra giới hạn kiểu số và chính sách overflow.
-15. **Finisher có side effect.** Kết quả có thể phụ thuộc số lần hoặc thời điểm gọi.
-16. **Accumulator giữ reference ngoài không kiểm soát.** Partition khác hoặc caller có thể làm thay đổi trạng thái đang gom.
-17. **Combiner mutate cả hai input rồi caller còn tái sử dụng.** Xác định ownership và không tái sử dụng accumulator đã ghép.
-18. **Giả định parallel stream luôn dùng concurrent reduction.** Runtime còn phụ thuộc characteristic và ordered/unordered stream.
-19. **Không test permutation cho unordered collector.** Có thể đã khai báo sai characteristic.
-20. **Chỉ test dữ liệu nhỏ, không có duplicate/extreme values.** Bổ sung biên và property-generated inputs.
+1. **Combiner fails on empty accumulators.** Identity tests catch this when one side has no data.
+2. **Supplier returns the same mutable instance.** Partitions overwrite each other's state.
+3. **Combiner only works when always left-associated.** Test parenthesizations and operand ordering per contract.
+4. **Confusing associative with commutative.** Ordered collectors can be associative without being commutative.
+5. **Marking UNORDERED too eagerly.** Results may change under input permutations.
+6. **Marking CONCURRENT for non-thread-safe containers.** Can lose updates or race.
+7. **Marking IDENTITY_FINISH when the finisher transforms types.** The runtime may skip the conversion step.
+8. **Comparing accumulators after the combiner mutates them.** Capture expected results before combining.
+9. **Reusing a consumed accumulator across multiple test branches.** Create fresh state per parenthesization.
+10. **Testing only a single non-empty input.** Misses empty/singleton/empty-partition cases.
+11. **Running parallelStream only once.** Does not cover all partitionings.
+12. **Using an equals method unsuitable for the domain.** Choose an equivalence relation matching the result.
+13. **Using exact equality for floating-point.** Choose tolerance or an appropriate arithmetic strategy.
+14. **Ignoring overflow.** Check numeric limits and overflow policy.
+15. **Finisher with side effects.** Results can depend on call count or timing.
+16. **Accumulator holding uncontrolled external references.** Another partition or caller could mutate state mid-collection.
+17. **Combiner mutating both inputs while the caller reuses them.** Define ownership and do not reuse combined accumulators.
+18. **Assuming parallel streams always use concurrent reduction.** The runtime also depends on characteristics and ordered/unordered streams.
+19. **Not testing permutations for unordered collectors.** The characteristic may have been misdeclared.
+20. **Testing only small datasets without duplicates or extreme values.** Add boundary and property-generated inputs.
 
-## 20. Quy trình review một custom Collector
+## 20. Checklist for reviewing a custom Collector
 
-1. Đọc rõ ý nghĩa domain của kết quả cuối `R`.
-2. Xác định accumulator `A` và invariant của trạng thái rỗng.
-3. Kiểm tra supplier luôn tạo container mới, độc lập.
-4. Kiểm tra accumulator thêm một phần tử mà không phá invariant.
-5. Kiểm tra combiner xử lý empty-left và empty-right.
-6. Kiểm tra identity và associativity qua finisher/equivalence.
-7. Kiểm tra encounter order hoặc unordered semantics.
-8. Chỉ khai báo characteristics có bằng chứng.
-9. Kiểm tra finisher và khả năng lộ mutable state.
-10. Chạy sequential, parallel, empty, singleton, partitioned và permutation tests.
-11. Kiểm tra concurrency riêng nếu có `CONCURRENT`.
-12. Kiểm tra overflow, floating-point, null policy và domain edge cases.
-13. Giữ regression tests cho mọi law violation từng được phát hiện.
+1. Understand the domain meaning of the final result `R`.
+2. Define accumulator `A` and the invariants of an empty state.
+3. Verify `supplier` always creates a fresh, independent container.
+4. Verify `accumulator` adds an element without breaking invariants.
+5. Verify `combiner` handles empty-left and empty-right.
+6. Verify identity and associativity through the finisher/equivalence.
+7. Verify encounter order or unordered semantics.
+8. Declare characteristics only when backed by evidence.
+9. Check the finisher and potential exposure of mutable state.
+10. Run sequential, parallel, empty, singleton, partitioned, and permutation tests.
+11. Test concurrency separately if `CONCURRENT` is present.
+12. Check overflow, floating-point, null policy, and domain edge cases.
+13. Keep regression tests for every law violation ever discovered.
 
-## 21. Câu hỏi ôn luyện và đáp án
+## 21. Review questions and answers
 
-**1. Collector có những thành phần nào?**  
-Supplier, accumulator, combiner, finisher và characteristics.
+**1. What components does a Collector have?**  
+Supplier, accumulator, combiner, finisher, and characteristics.
 
-**2. Luật identity yêu cầu điều gì?**  
-`combiner.apply(a, supplier.get())` phải tương đương accumulator `a` ban đầu.
+**2. What does the identity law require?**  
+`combiner.apply(a, supplier.get())` must be equivalent to the original accumulator `a`.
 
-**3. Vì sao cần gọi supplier để tạo empty state mới?**  
-Để không chia sẻ mutable accumulator giữa các lần kiểm thử hoặc partition.
+**3. Why call supplier to create a fresh empty state?**  
+To avoid sharing mutable accumulators across test checks or partitions.
 
-**4. Luật associativity yêu cầu điều gì?**  
-Các cách đặt ngoặc khác nhau khi ghép các phần tích lũy phải cho kết quả tương đương.
+**4. What does the associativity law require?**  
+Different parenthesizations when combining accumulated parts must yield equivalent results.
 
-**5. Associativity có đồng nghĩa commutativity không?**  
-Không. Ghép chuỗi có thể associative nhưng không commutative.
+**5. Does associativity imply commutativity?**  
+No. String concatenation is associative but not commutative.
 
-**6. Vì sao so sánh qua finisher?**  
-Vì accumulator nội bộ có thể khác object/state nhưng vẫn biểu diễn cùng kết quả nghiệp vụ.
+**6. Why compare through the finisher?**  
+Because internal accumulators may differ in object identity/state while still representing the same business result.
 
-**7. CONCURRENT có bắt buộc để parallel stream hoạt động không?**  
-Không. Collector thường có thể dùng parallel với các container riêng và combiner.
+**7. Is CONCURRENT required for parallel streams to work?**  
+No. Ordinary collectors can run in parallel using separate containers and the combiner.
 
-**8. Khi nào đánh dấu UNORDERED?**  
-Khi kết quả không cam kết encounter order và thực sự không phụ thuộc thứ tự input.
+**8. When should UNORDERED be marked?**  
+When the result does not promise encounter order and genuinely does not depend on input order.
 
-**9. Khi nào đánh dấu IDENTITY_FINISH?**  
-Khi finisher là identity và accumulator type có thể dùng trực tiếp làm result type.
+**9. When should IDENTITY_FINISH be marked?**  
+When the finisher is identity and the accumulator type can serve directly as the result type.
 
-**10. Vì sao một lần parallel test chưa đủ?**  
-Runtime có thể chọn một cách phân hoạch duy nhất; cần kiểm tra nhiều split và parenthesization.
+**10. Why is a single parallel test insufficient?**  
+The runtime may pick only one partitioning; multiple splits and parenthesizations must be checked.
 
-**11. Combiner có được mutate accumulator bên trái không?**  
-Có, đây là pattern phổ biến; test cần chụp expected trước mutation và không tái sử dụng state đã consume.
+**11. Can the combiner mutate the left accumulator?**  
+Yes, that is a common pattern; tests must capture expected values before mutation and avoid reusing consumed state.
 
-**12. Có cần kiểm tra partition rỗng không?**  
-Có. Identity law đặc biệt quan trọng khi partition không có phần tử.
+**12. Is it necessary to test empty partitions?**  
+Yes. The identity law is especially critical when a partition has zero elements.
 
-**13. Với collector ordered, có được đổi vị trí hai operand không?**  
-Không mặc định. Associativity không cho phép đổi thứ tự operand.
+**13. For an ordered collector, can two operands be swapped?**  
+Not by default. Associativity does not permit swapping operand order.
 
-**14. Vì sao double sum có thể khác khi parallel?**  
-Floating-point addition không associative tuyệt đối do làm tròn.
+**14. Why can a double sum differ when run in parallel?**  
+Floating-point addition is not strictly associative due to rounding.
 
-**15. Có nên dùng Double.equals để so sánh mọi phép cộng double?**  
-Không. Chọn tolerance hoặc phép toán phù hợp với yêu cầu độ chính xác.
+**15. Should Double.equals be used to compare all double additions?**  
+No. Choose a tolerance or arithmetic approach matching precision requirements.
 
-**16. Làm sao kiểm tra supplier độc lập?**  
-Gọi supplier hai lần và xác nhận hai mutable containers không phải cùng một object.
+**16. How do you verify an independent supplier?**  
+Call `supplier` twice and confirm the two mutable containers are not the same object.
 
-**17. Có thể test combiner bằng input rỗng, singleton và nhiều phần tử không?**  
-Nên làm. Đây là những trường hợp giúp lộ lỗi identity/partition boundary.
+**17. Should a combiner be tested with empty, singleton, and multi-element inputs?**  
+Yes. These cases expose identity and partition-boundary bugs.
 
-**18. UNORDERED có nghĩa combiner phải giao hoán không?**  
-Collector phải không phụ thuộc encounter order; thiết kế phép ghép phải phù hợp semantics đó. Không suy luận characteristic chỉ từ tên.
+**18. Does UNORDERED mean the combiner must be commutative?**  
+The collector must not depend on encounter order; the merge design must fit those semantics. Do not infer characteristics from the name alone.
 
-**19. Test law có thay thế integration test parallel không?**  
-Không. Nên có cả law tests trực tiếp lẫn kiểm tra kết quả qua stream tuần tự/song song.
+**19. Do law tests replace parallel integration tests?**  
+No. Keep both direct law tests and sequential/parallel stream checks.
 
-**20. Cách tổ chức law test dễ chẩn đoán nhất?**  
-Tách test supplier, identity, associativity, finisher, characteristics, ordering và concurrency thành các nhóm riêng.
+**20. What is the easiest-to-diagnose way to organize law tests?**  
+Separate tests for supplier, identity, associativity, finisher, characteristics, ordering, and concurrency into distinct groups.
 
-## 22. Tài liệu API chính thức
+## 22. Official API documentation
 
-- [Collector — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html): contract, identity constraint, associativity constraint, characteristics và Collector.of.
-- [Collector — Java 8](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collector.html): API và hợp đồng collector có từ Java 8.
-- [Stream.collect — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#collect(java.util.stream.Collector)): cách stream thực hiện mutable reduction.
-- [Collectors — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): các collector chuẩn và ví dụ về reduction.
-- [Java Language Specification — Evaluation Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html): thứ tự đánh giá biểu thức và lời gọi method.
-- [Java Tutorials — Reduction](https://docs.oracle.com/javase/tutorial/collections/streams/reduction.html): khái niệm reduction và cách dùng collect.
+- [Collector — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html): contract, identity constraint, associativity constraint, characteristics, and `Collector.of`.
+- [Collector — Java 8](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/Collector.html): API and collector contract available since Java 8.
+- [Stream.collect — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#collect(java.util.stream.Collector)): how streams perform mutable reduction.
+- [Collectors — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): standard collectors and reduction examples.
+- [Java Language Specification — Evaluation Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html): expression evaluation and method invocation order.
+- [Java Tutorials — Reduction](https://docs.oracle.com/javase/tutorial/collections/streams/reduction.html): reduction concepts and how to use `collect`.
 
-Các API được dùng trong chương trình mẫu thuộc Java 8. Không cần API deprecated hoặc collector implementation nội bộ của JDK để viết và kiểm thử custom collector.
+The APIs used in the sample program are from Java 8. No deprecated APIs or internal JDK collector implementations are needed to write and test custom collectors.
 
-**Nguyên tắc cuối:** kiểm thử collector bằng luật identity và associativity trực tiếp trên partition độc lập, so sánh kết quả sau finisher theo equivalence của domain, rồi mới đối chiếu stream tuần tự/song song. Chỉ khai báo CONCURRENT, UNORDERED và IDENTITY_FINISH khi implementation thực sự đáp ứng từng hợp đồng.
+**Final principle:** test collectors with identity and associativity laws directly over independent partitions, compare post-finisher results by domain equivalence, and then cross-check sequential against parallel streams. Only declare `CONCURRENT`, `UNORDERED`, and `IDENTITY_FINISH` when the implementation genuinely fulfills each contract.

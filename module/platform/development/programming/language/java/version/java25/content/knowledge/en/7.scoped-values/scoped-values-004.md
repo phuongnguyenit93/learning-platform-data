@@ -1,42 +1,42 @@
-# Đọc giá trị, kiểm tra ràng buộc và xử lý trường hợp chưa có giá trị
+# Reading Values, Checking Bindings, and Handling Missing Values
 
-Khi xử lý một yêu cầu trong ứng dụng Java, nhiều phương thức ở sâu trong call stack có thể cần cùng một thông tin như mã yêu cầu, locale hoặc tenant. Truyền tham số này qua tất cả các phương thức trung gian đôi khi khiến chữ ký khó đọc; lưu nó trong một biến toàn cục có thể gây lẫn dữ liệu giữa các yêu cầu. **`ScopedValue<T>`** cho phép ràng buộc một giá trị trong một *phạm vi thực thi động* (dynamic scope), rồi đọc nó từ các phương thức được gọi bên trong phạm vi đó.
+When handling a request in a Java application, many methods deep in the call stack may need the same information, such as a request ID, locale, or tenant. Passing this parameter through every intermediate method can make signatures hard to read; storing it in a global variable can mix data between requests. **`ScopedValue<T>`** lets you bind a value within a *dynamic scope*, and read it from methods invoked inside that scope.
 
-Tuy nhiên, một lỗi rất dễ gặp là đọc `REQUEST_ID.get()` khi chưa có binding. Chương trình sẽ không nhận `null` theo mặc định: **`get()` ném `NoSuchElementException` nếu scoped value chưa được ràng buộc trên thread hiện tại**. Java 25 cung cấp những cách xử lý rõ ràng hơn: `isBound()`, `orElse(…)` và `orElseThrow(…)`. Chọn cách nào tùy thuộc việc thiếu ngữ cảnh có được phép hay là vi phạm một điều kiện bắt buộc của ứng dụng.
+However, a very common mistake is calling `REQUEST_ID.get()` when no binding exists. The program will not return `null` by default: **`get()` throws `NoSuchElementException` if the scoped value is not bound on the current thread**. Java 25 provides clearer alternatives: `isBound()`, `orElse(…)`, and `orElseThrow(…)`. Which one to choose depends on whether missing context is permissible or violates a mandatory application invariant.
 
-Bài **“Đọc giá trị, kiểm tra ràng buộc và xử lý trường hợp chưa có giá trị”** thuộc chương **ScopedValue** của module **JAVA_VERSION_JAVA25**. Phạm vi bài là Java 25 hiện đại, liên hệ với cách viết chương trình gọn, quản lý ngữ cảnh ứng dụng, virtual threads, tracing và tương thích khi nâng JDK; không sử dụng ví dụ của những bản preview đã thay đổi. **JEP 506 — Scoped Values đã trở thành tính năng chính thức (final) trong Java 25**, nên các ví dụ cơ bản không cần `--enable-preview`. Structured Concurrency vẫn là preview ở JDK 25, chỉ được đề cập như một cơ chế truyền binding có giới hạn, không làm phụ thuộc bắt buộc cho các bài tập.
+The lesson **“Reading Values, Checking Bindings, and Handling Missing Values”** belongs to the **ScopedValue** chapter of the **JAVA_VERSION_JAVA25** module. Its scope is modern Java 25, relating to concise program design, application context management, virtual threads, tracing, and JDK upgrade compatibility; it avoids examples from changed preview releases. **JEP 506 — Scoped Values became a final feature in Java 25**, so the core examples do not require `--enable-preview`. Structured Concurrency remains in preview in JDK 25 and is mentioned only as a bounded binding-propagation mechanism, not as a required dependency for exercises.
 
-> **Lưu ý:** mã nguồn trong bài là các ví dụ độc lập cho **JDK 25**. Hãy tạo từng tệp đúng tên trước khi chạy. Đây là bài soạn nội dung kiến thức, chưa phải báo cáo biên dịch hay benchmark. Những ví dụ request ID, tenant và user trong bài là dữ liệu giả, không được dùng làm hệ thống xác thực thực tế.
+> **Note:** code listings in this lesson are standalone examples for **JDK 25**. Create each file with its exact name before running. This is a conceptual knowledge guide, not a compilation or benchmark report. The request ID, tenant, and user examples are placeholder data and must not be used as a real authentication system.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo `ScopedValue<T>` bằng `newInstance()` và bind qua `ScopedValue.where(key, value).run(…)` hoặc `call(…)`.
-2. Giải thích vì sao binding **chỉ có hiệu lực trong phạm vi động của thread hiện tại**, không phải một field được gán vĩnh viễn.
-3. Phân biệt chính xác bốn phương thức: `get()`, `isBound()`, `orElse(T)` và `orElseThrow(Supplier)`.
-4. Phân biệt ba trạng thái **unbound**, **bound với giá trị khác null** và **bound với null**.
-5. Chọn fallback cho ngữ cảnh tùy chọn và fail-fast cho ngữ cảnh bắt buộc, nhất là tenant hoặc principal liên quan an ninh.
-6. Hiểu nested binding, cách trả về binding cũ sau scope và hành vi khi một callback ném exception.
-7. Viết JUnit tests cho trường hợp có/không có binding, null binding, rebinding và cách dùng nhiều keys.
-8. Tránh nhầm lẫn với `ThreadLocal`, `Optional`, virtual threads hoặc context propagation của framework.
+1. Create a `ScopedValue<T>` with `newInstance()` and bind it via `ScopedValue.where(key, value).run(…)` or `call(…)`.
+2. Explain why a binding **is only active within the dynamic scope of the current thread**, rather than being a permanently assigned field.
+3. Accurately distinguish four methods: `get()`, `isBound()`, `orElse(T)`, and `orElseThrow(Supplier)`.
+4. Distinguish the three states: **unbound**, **bound to a non-null value**, and **bound to null**.
+5. Choose fallbacks for optional context and fail-fast behavior for mandatory context, especially security-relevant tenants or principals.
+6. Understand nested bindings, restoration of previous bindings on scope exit, and behavior when a callback throws an exception.
+7. Write JUnit tests covering bound/unbound states, null bindings, rebinding, and multiple keys.
+8. Avoid confusion with `ThreadLocal`, `Optional`, virtual threads, or framework context propagation.
 
-## 2. Tư duy đúng: key, binding và phạm vi động
+## 2. The Right Mental Model: Keys, Bindings, and Dynamic Scope
 
-Một `ScopedValue<T>` là **key** được dùng để tra cứu giá trị trong scope của một thread. Đối tượng key không phải là hộp chứa một biến có thể gán lại tùy ý.
+A `ScopedValue<T>` is a **key** used to look up a value within a thread's scope. The key object is not a box holding a freely reassignable variable.
 
 ```mermaid
 flowchart TD
-    K["ScopedValue<String> REQUEST_ID<br/>key duy nhất"] --> S["ScopedValue.where(REQUEST_ID, 'req-01')"]
+    K["ScopedValue<String> REQUEST_ID<br/>unique key"] --> S["ScopedValue.where(REQUEST_ID, 'req-01')"]
     S --> R["Carrier.run(callback)"]
     R --> A["service()"]
     A --> B["repository()"]
     B --> V["REQUEST_ID.get()<br/>→ req-01"]
-    R --> E["Callback kết thúc"]
-    E --> U["Binding được tháo<br/>REQUEST_ID.isBound() → false"]
+    R --> E["Callback finishes"]
+    E --> U["Binding is removed<br/>REQUEST_ID.isBound() → false"]
 ```
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 // File: BasicScopedValue.java
@@ -46,7 +46,7 @@ public class BasicScopedValue {
             ScopedValue.newInstance();
 
     static void saveOrder() {
-        System.out.println("Đang xử lý " + REQUEST_ID.get());
+        System.out.println("Processing " + REQUEST_ID.get());
     }
 
     static void handleRequest() {
@@ -66,46 +66,46 @@ public class BasicScopedValue {
 }
 ```
 
-Chạy với JDK 25:
+Run with JDK 25:
 
 ```bash
 javac --release 25 BasicScopedValue.java
 java BasicScopedValue
 ```
 
-Đầu ra:
+Output:
 
 ```text
 false
 true
-Đang xử lý req-01
+Processing req-01
 false
 ```
 
-Điều cần hiểu:
+Key takeaways:
 
-- `ScopedValue.newInstance()` tạo một key **chưa được bind** cho tất cả các threads.
-- `ScopedValue.where(REQUEST_ID, "req-01")` tạo một `ScopedValue.Carrier` mô tả mapping.
-- `Carrier.run(…)` **thực thi callback** với key đã bind trên thread hiện tại.
-- Method được callback gọi sâu hơn như `saveOrder()` tra ra cùng binding mà không cần nhận tham số.
-- Khi `run(…)` kết thúc, binding được tháo tự động. **Không gọi `remove()` như `ThreadLocal`**, và không có thao tác `set()` tương đương trên key.
+- `ScopedValue.newInstance()` creates a key that is **unbound** across all threads.
+- `ScopedValue.where(REQUEST_ID, "req-01")` creates a `ScopedValue.Carrier` describing the mapping.
+- `Carrier.run(…)` **executes the callback** with the key bound on the current thread.
+- Methods called deeper by the callback, such as `saveOrder()`, look up the same binding without receiving it as a parameter.
+- When `run(…)` finishes, the binding is automatically removed. **Do not call `remove()` as with `ThreadLocal`**, and there is no equivalent `set()` operation on the key.
 
-**Điểm kiểm soát quan trọng:** tạo `Carrier` thôi chưa làm thay đổi `REQUEST_ID.isBound()` của thread. Binding xảy ra khi chạy `run(…)` hoặc `call(…)`.
+**Important checkpoint:** creating a `Carrier` alone does not change `REQUEST_ID.isBound()` on the thread. Binding occurs when running `run(…)` or `call(…)`.
 
-## 3. Bốn phương thức đọc và kiểm tra trạng thái
+## 3. Four Methods for Reading and Checking State
 
-Bảng sau dựa trên API `java.lang.ScopedValue` của Java SE 25.
+The following table is based on the Java SE 25 `java.lang.ScopedValue` API.
 
-| API | Khi **bound** | Khi **unbound** | Nên sử dụng |
+| API | When **bound** | When **unbound** | When to use |
 |---|---|---|---|
-| `T get()` | Trả giá trị hiện tại | Ném `NoSuchElementException` | Ở đường xử lý **bắt buộc đã có** context |
-| `boolean isBound()` | `true` | `false` | Phân nhánh theo trạng thái binding |
-| `T orElse(T other)` | Trả giá trị đang bind | Trả `other` | Giá trị ngữ cảnh tùy chọn, có fallback hợp lệ |
-| `T orElseThrow(Supplier<? extends X>)` | Trả giá trị đang bind | Ném exception do supplier tạo | Context bắt buộc; muốn lỗi dễ chẩn đoán |
+| `T get()` | Returns current value | Throws `NoSuchElementException` | On execution paths where context **must already exist** |
+| `boolean isBound()` | `true` | `false` | Branching based on binding state |
+| `T orElse(T other)` | Returns bound value | Returns `other` | Optional context value with a valid fallback |
+| `T orElseThrow(Supplier<? extends X>)` | Returns bound value | Throws exception created by supplier | Mandatory context; clearer diagnostic errors |
 
-**Không có** instance method `getOrDefault(…)`, `set(…)`, `remove(…)` hoặc `orElseGet(…)` trong `ScopedValue` của Java 25. Cũng **không có `orElseThrow()` không tham số** như ở `java.util.Optional`: với `ScopedValue`, bạn phải truyền supplier để tạo exception.
+There are **no** instance methods `getOrDefault(…)`, `set(…)`, `remove(…)`, or `orElseGet(…)` on Java 25 `ScopedValue`. Nor is there a no-argument **`orElseThrow()`** like in `java.util.Optional`: with `ScopedValue`, you must pass an exception supplier.
 
-### 3.1. Tình huống có binding
+### 3.1. Bound Scenario
 
 ```java
 // File: BoundAccess.java
@@ -120,13 +120,13 @@ public class BoundAccess {
             System.out.println(LOCALE.get());
             System.out.println(LOCALE.orElse("en-US"));
             System.out.println(LOCALE.orElseThrow(
-                    () -> new IllegalStateException("Thiếu locale")));
+                    () -> new IllegalStateException("Missing locale")));
         });
     }
 }
 ```
 
-Đầu ra:
+Output:
 
 ```text
 true
@@ -135,9 +135,9 @@ vi-VN
 vi-VN
 ```
 
-Khi đã bound, `orElse("en-US")` **không lấy giá trị fallback**. `orElseThrow(…)` **không gọi exception supplier**. Nó trả giá trị hiện tại theo đúng contract.
+When bound, `orElse("en-US")` **does not return the fallback value**, and `orElseThrow(…)` **does not invoke the exception supplier**. It returns the active value per contract.
 
-### 3.2. Tình huống không có binding
+### 3.2. Unbound Scenario
 
 ```java
 // File: UnboundAccess.java
@@ -155,12 +155,12 @@ public class UnboundAccess {
         try {
             REQUEST_ID.get();
         } catch (NoSuchElementException ex) {
-            System.out.println("get(): chưa có binding");
+            System.out.println("get(): unbound");
         }
 
         try {
             REQUEST_ID.orElseThrow(() ->
-                    new IllegalStateException("Request context bắt buộc"));
+                    new IllegalStateException("Request context is required"));
         } catch (IllegalStateException ex) {
             System.out.println(ex.getMessage());
         }
@@ -168,46 +168,46 @@ public class UnboundAccess {
 }
 ```
 
-Đầu ra:
+Output:
 
 ```text
 false
 no-request
-get(): chưa có binding
-Request context bắt buộc
+get(): unbound
+Request context is required
 ```
 
-`NoSuchElementException` là unchecked exception. Nếu code dùng `get()` trong đường đi tùy chọn mà không xử lý, lỗi sẽ xuất hiện tại runtime. Để thiết kế rõ ràng, hãy quyết định **trước** liệu key là bắt buộc hay không.
+`NoSuchElementException` is an unchecked exception. If code calls `get()` on an optional path without handling it, an error will surface at runtime. For clean design, decide **upfront** whether a key is mandatory or optional.
 
-## 4. Quyết định dùng `get()`, `isBound()` hay fallback
+## 4. Deciding Between `get()`, `isBound()`, and Fallbacks
 
-Không phải cứ thấy `get()` có thể ném lỗi thì phải thay mọi lời gọi bằng `orElse(…)`. Nếu ngữ cảnh bắt buộc, fallback có thể che giấu bug.
+Just because `get()` can throw does not mean every call should be replaced with `orElse(…)`. If context is mandatory, a fallback can mask a bug.
 
 ```mermaid
 flowchart TD
-    A["Cần đọc ScopedValue"] --> B{"Context có bắt buộc?"}
-    B -- "Có" --> C{"Ưu tiên thông báo lỗi chuyên biệt?"}
-    C -- "Có" --> D["orElseThrow(() -> new IllegalStateException(...))"]
-    C -- "Không" --> E["get(); unbound → NoSuchElementException"]
-    B -- "Không" --> F{"Có fallback hợp lệ không?"}
-    F -- "Có" --> G["orElse(fallback)"]
-    F -- "Không / cần hành vi khác" --> H["isBound() → xử lý hai nhánh"]
+    A["Need to read ScopedValue"] --> B{"Is context mandatory?"}
+    B -- "Yes" --> C{"Prefer a custom error message?"}
+    C -- "Yes" --> D["orElseThrow(() -> new IllegalStateException(...))"]
+    C -- "No" --> E["get(); unbound → NoSuchElementException"]
+    B -- "No" --> F{"Is there a valid fallback?"}
+    F -- "Yes" --> G["orElse(fallback)"]
+    F -- "No / need different behavior" --> H["isBound() → handle two branches"]
 ```
 
-| Loại context | Cách chọn | Lý do |
+| Context Type | Choice | Reason |
 |---|---|---|
-| Locale mặc định cho CLI | `LOCALE.orElse("vi-VN")` | Không có locale vẫn có thể dùng mặc định |
-| Request ID phục vụ log phụ | `REQUEST_ID.orElse("standalone")` | Có thể log tác vụ chạy ngoài request |
-| Tenant được dùng để chọn dữ liệu khách hàng | `TENANT.orElseThrow(…)` | Thiếu tenant phải **dừng an toàn**, không dùng tenant ngẫu nhiên |
-| Principal/authorization context | `PRINCIPAL.orElseThrow(…)` | Không tự trao quyền bằng default |
-| Header correlation tùy chọn | `if (TRACE.isBound()) { … }` | Chọn nhánh instrument hoặc bỏ qua |
-| Phân tích trường hợp bound-null | `isBound()` + `get()` | Phải phân biệt “có binding chứa null” với unbound |
+| Default locale for CLI | `LOCALE.orElse("vi-VN")` | Missing locale can safely use a default |
+| Request ID for auxiliary logging | `REQUEST_ID.orElse("standalone")` | Tasks running outside a request can still be logged |
+| Tenant used to scope customer data | `TENANT.orElseThrow(…)` | Missing tenant must **fail safely**, never pick an arbitrary tenant |
+| Principal/authorization context | `PRINCIPAL.orElseThrow(…)` | Never grant privileges via a default |
+| Optional correlation header | `if (TRACE.isBound()) { … }` | Choose whether to instrument or skip |
+| Analyzing bound-null cases | `isBound()` + `get()` | Must distinguish “bound to null” from unbound |
 
-**Quy tắc bảo mật:** đối với tenant, identity hoặc quyền truy cập, “thiếu giá trị” không có nghĩa là quyền mặc định. Cần validate input ở biên hệ thống, tạo scope có chủ đích và **fail closed** khi scope bắt buộc không tồn tại.
+**Security rule:** for tenant, identity, or access permissions, “missing value” does not mean default access. Validate inputs at the system boundary, create scopes intentionally, and **fail closed** when a mandatory scope is absent.
 
-## 5. `get()`: đọc trực tiếp và hiểu lỗi thiếu binding
+## 5. `get()`: Direct Reading and Understanding Missing Binding Errors
 
-Nếu một method được thiết kế chỉ chạy **bên trong** một scope nhất định, dùng `get()` là cách diễn đạt hợp đồng ngắn gọn:
+If a method is designed to run strictly **inside** a specific scope, calling `get()` concisely expresses that contract:
 
 ```java
 // File: RequiredRead.java
@@ -225,47 +225,47 @@ public class RequiredRead {
             System.out.println(tablePartition()); // orders_shop-vn
         });
 
-        // Không gọi tablePartition() ngoài scope ở đường đi hợp lệ.
+        // Do not call tablePartition() outside the scope on valid paths.
     }
 }
 ```
 
-Ở đây `get()` cho biết *“method này yêu cầu có tenant context”*. Nếu ai đó gọi method ngoài scope, `NoSuchElementException` chỉ ra sai hợp đồng của caller.
+Here `get()` communicates *“this method requires a tenant context”*. If anyone calls the method outside the scope, `NoSuchElementException` indicates a caller contract violation.
 
-### 5.1. Vì sao không nên bắt lỗi rồi âm thầm tiếp tục?
+### 5.1. Why You Should Not Catch and Silently Continue
 
-Đoạn sau là **anti-pattern**, đặc biệt khi context ảnh hưởng tới phân quyền hoặc dữ liệu:
+The following snippet is an **anti-pattern**, especially when context affects authorization or data isolation:
 
 ```java
-// CHỈ minh họa cách KHÔNG nên viết cho tenant bảo mật:
+// ONLY illustrates how NOT to write a secure tenant check:
 static String unsafeTenant() {
     try {
         return TENANT.get();
     } catch (java.util.NoSuchElementException ex) {
-        return "public"; // Có thể truy cập sai vùng dữ liệu!
+        return "public"; // Could access the wrong data partition!
     }
 }
 ```
 
-Cách tốt hơn là quy định rõ:
+A better approach is to make the requirement explicit:
 
 ```java
 static String requiredTenant() {
     return TENANT.orElseThrow(() ->
             new IllegalStateException(
-                    "Tenant context chưa được thiết lập"));
+                    "Tenant context has not been established"));
 }
 ```
 
-Khi quan sát log/trace ở production, thông báo lỗi chuyên biệt dễ định vị đường đi thiếu bước bind hơn. Nhưng **không log token, mật khẩu hoặc dữ liệu nhạy cảm** trong exception message.
+When inspecting logs or traces in production, a specific error message makes it easier to locate the code path missing the bind step. However, **never log tokens, passwords, or sensitive data** in exception messages.
 
-### 5.2. Không dùng `get()` để kiểm tra tồn tại
+### 5.2. Do Not Use `get()` to Check Presence
 
-Viết `get()` rồi catch `NoSuchElementException` chỉ để biết key đã được bind hay chưa là không cần thiết. Java 25 có `isBound()`, rõ hơn và tránh dùng exceptions làm luồng điều khiển thông thường.
+Calling `get()` and catching `NoSuchElementException` solely to check whether a key is bound is unnecessary. Java 25 provides `isBound()`, which is clearer and avoids using exceptions for normal control flow.
 
-## 6. `isBound()`: phân nhánh khi giá trị có thể thiếu
+## 6. `isBound()`: Branching When a Value May Be Absent
 
-`isBound()` trả về boolean cho **thread đang gọi**, không phải trạng thái toàn hệ thống:
+`isBound()` returns a boolean for the **calling thread**, not system-wide state:
 
 ```java
 // File: ConditionalRead.java
@@ -294,30 +294,30 @@ public class ConditionalRead {
 }
 ```
 
-Đây là trường hợp phù hợp vì tác vụ có thể được chạy trong request hoặc ngoài request; thiếu label không làm hỏng tính đúng nghiệp vụ.
+This is a fitting use case because the task may run inside or outside a request, and lacking a label does not compromise business correctness.
 
-### 6.1. Có cần kiểm `isBound()` trước mỗi `get()`?
+### 6.1. Should You Check `isBound()` Before Every `get()`?
 
-**Không.** Với một key bắt buộc, việc chèn điều kiện ở mọi tầng làm lặp code và dễ che lỗi thiết kế. Có thể dùng `get()` hoặc `orElseThrow(…)` sau khi caller đã cam kết scope.
+**No.** For a mandatory key, inserting conditionals at every layer duplicates code and hides design errors. Use `get()` or `orElseThrow(…)` once the caller commits to providing the scope.
 
-Với context tùy chọn và cần xử lý khác nhau theo nhánh, `isBound()` là lựa chọn hợp lý. Nếu chỉ muốn fallback giá trị, `orElse(…)` ngắn và rõ hơn.
+For optional context requiring distinct branching logic, `isBound()` is appropriate. If you only want a fallback value, `orElse(…)` is shorter and clearer.
 
-### 6.2. Phạm vi và tính ổn định của kiểm tra
+### 6.2. Scope and Stability of the Check
 
-Trong cùng một đoạn thực thi đồng bộ không rời thread và không tạo nested binding khác, kiểm tra:
+Within a synchronous execution block that stays on the same thread and does not create another nested binding, checking:
 
 ```java
 if (REQUEST_ID.isBound()) {
     String id = REQUEST_ID.get();
-    // dùng id
+    // use id
 }
 ```
 
-là cách hợp lý. Tuy nhiên, `ScopedValue` không biến các objects bên trong binding thành immutable, và **không bảo đảm context tự được truyền sang thread khác**. Nếu phương thức chuyển sang executor riêng ở giữa, thread mới có thể không có binding dù thread ban đầu vừa kiểm `isBound()` là `true`.
+is reasonable. However, `ScopedValue` does not make objects inside the binding immutable, and **does not guarantee context automatically propagates to another thread**. If a method hands off work to a separate executor in between, the new thread might have no binding even though the original thread just observed `isBound()` as `true`.
 
-## 7. `orElse(T)`: fallback hợp lệ cho giá trị tùy chọn
+## 7. `orElse(T)`: Valid Fallbacks for Optional Values
 
-`orElse(other)` trả về giá trị đang bind; nếu unbound, nó trả `other`. Nó tương tự về ý tưởng với `Optional.orElse(…)` nhưng **không đồng nhất về kiểu dữ liệu và trạng thái**.
+`orElse(other)` returns the bound value; if unbound, it returns `other`. Conceptually it resembles `Optional.orElse(…)`, though it is **not identical in type or state semantics**.
 
 ```java
 // File: OptionalLocale.java
@@ -342,24 +342,24 @@ public class OptionalLocale {
 }
 ```
 
-Mức fallback phải theo hợp đồng của ứng dụng:
+Fallbacks must follow your application's contract:
 
-- **Được phép:** locale hiển thị mặc định, định dạng số, nhãn log cho batch job.
-- **Cần cân nhắc:** region/partition nếu nó ảnh hưởng kết quả nghiệp vụ.
-- **Không nên tự mặc định:** tenant, principal, quyền truy cập hoặc các thiết lập bảo mật bắt buộc.
+- **Allowed:** default display locale, number formatting, log labels for batch jobs.
+- **Evaluate carefully:** region/partition if it affects business outcomes.
+- **Should not be defaulted automatically:** tenant, principal, permissions, or mandatory security settings.
 
-### 7.1. Fallback được tính trước khi gọi `orElse(…)`
+### 7.1. The Fallback Is Evaluated Before Calling `orElse(…)`
 
-Biểu thức đối số Java được đánh giá **trước** lời gọi method:
+Java evaluates method arguments **before** invoking the method:
 
 ```java
-// Cách này luôn gọi expensiveDefault(), kể cả khi KEY đã bound:
+// This always calls expensiveDefault(), even when KEY is already bound:
 String value = KEY.orElse(expensiveDefault());
 ```
 
-Nếu việc tạo fallback tốn kém hoặc có side effect, không được kỳ vọng `orElse(…)` gọi nó một cách lazy.
+If constructing the fallback is expensive or has side effects, do not expect `orElse(…)` to evaluate it lazily.
 
-Java 25 **không có** `ScopedValue.orElseGet(Supplier)`. Nếu thật sự cần lazy fallback, có thể tự viết một nhánh:
+Java 25 **does not have** `ScopedValue.orElseGet(Supplier)`. If you genuinely need a lazy fallback, write an explicit branch:
 
 ```java
 String value = KEY.isBound()
@@ -367,11 +367,11 @@ String value = KEY.isBound()
         : expensiveDefault();
 ```
 
-Hoặc bao bọc logic đó trong một method thích hợp. Đừng tìm ví dụ `ScopedValue.orElseGet(…)` từ `Optional` rồi cho rằng API ScopedValue cũng có method này.
+Or wrap that logic in a helper method. Do not assume `ScopedValue.orElseGet(…)` exists just because `Optional` has it.
 
-### 7.2. Khi fallback là một record
+### 7.2. When the Fallback Is a Record
 
-Với nhiều thuộc tính của context, hãy gom vào một record có giá trị mặc định hợp lệ:
+For multi-attribute contexts, group them into a record with valid defaults:
 
 ```java
 record FormattingContext(String locale, String zone) {}
@@ -384,11 +384,11 @@ static FormattingContext currentFormat() {
 }
 ```
 
-Code trên là ví dụ về **context hiển thị**. Không dùng cùng kiểu fallback để giả lập tenant hoặc principal bảo mật. Khi cần tránh tạo record mỗi lần gọi, có thể lưu fallback immutable trong một hằng `private static final`.
+This snippet illustrates **display context**. Do not use the same fallback pattern to fake a tenant or security principal. To avoid allocating a record on every call, store the immutable fallback in a `private static final` constant.
 
-## 8. `orElseThrow(Supplier)`: bắt buộc có context, báo lỗi có ý nghĩa
+## 8. `orElseThrow(Supplier)`: Mandatory Context with Meaningful Errors
 
-Khi dữ liệu bắt buộc phải đến từ biên đã kiểm soát, `orElseThrow(…)` giúp diễn đạt rõ chính sách fail-fast:
+When data must come from a controlled boundary, `orElseThrow(…)` expresses a clear fail-fast policy:
 
 ```java
 // File: RequiredContext.java
@@ -400,12 +400,12 @@ public class RequiredContext {
     static String currentTenant() {
         return TENANT_ID.orElseThrow(() ->
                 new IllegalStateException(
-                        "Tenant scope bắt buộc trước khi đọc dữ liệu"));
+                        "Tenant scope is required before reading data"));
     }
 
     static void queryOrders() {
         String tenant = currentTenant();
-        System.out.println("Query theo tenant: " + tenant);
+        System.out.println("Querying for tenant: " + tenant);
     }
 
     public static void main(String[] args) {
@@ -416,32 +416,32 @@ public class RequiredContext {
 }
 ```
 
-Ở đây, exception supplier chỉ được sử dụng khi **chưa có binding**. Việc chọn `IllegalStateException` là hợp lý nếu method bị gọi sai ngữ cảnh, nhưng ứng dụng có thể định nghĩa exception riêng (ví dụ `MissingRequestContextException`) và chuyển nó thành log/response ở biên phù hợp.
+Here, the exception supplier is invoked only when **no binding exists**. Choosing `IllegalStateException` makes sense if a method is called out of context, or the application can define a custom exception (such as `MissingRequestContextException`) and translate it into a log/response at the boundary.
 
-### 8.1. Không nhầm với `Optional.orElseThrow()`
+### 8.1. Do Not Confuse with `Optional.orElseThrow()`
 
-`java.util.Optional` có overload không tham số `orElseThrow()`. Trong API `ScopedValue` của **Java 25**, hình thức đúng là:
+`java.util.Optional` has a no-argument `orElseThrow()` overload. In the **Java 25** `ScopedValue` API, the valid form is:
 
 ```java
-// Đúng với ScopedValue Java 25:
+// Valid in Java 25 ScopedValue:
 String value = TENANT_ID.orElseThrow(
         () -> new IllegalStateException("Missing tenant"));
 ```
 
-Không viết:
+Do not write:
 
 ```java
-// Sai: ScopedValue Java 25 không có overload không tham số này.
+// Invalid: Java 25 ScopedValue has no no-argument overload.
 String value = TENANT_ID.orElseThrow();
 ```
 
-Nếu bạn chỉ muốn `NoSuchElementException` mặc định, dùng `TENANT_ID.get()`. Khi muốn thông điệp lỗi phù hợp vận hành, dùng supplier.
+If you only want the default `NoSuchElementException`, call `TENANT_ID.get()`. When you want an operationally helpful error message, pass a supplier.
 
-### 8.2. Exception có thể mang loại tùy chọn
+### 8.2. Exceptions Can Be Any Custom Type
 
-Method `orElseThrow(Supplier<? extends X>)` có generic `X extends Throwable` và khai báo `throws X`. Nếu supplier tạo **checked exception**, phương thức gọi cũng phải catch hoặc khai báo throws tương ứng.
+`orElseThrow(Supplier<? extends X>)` is generic over `X extends Throwable` and declares `throws X`. If the supplier creates a **checked exception**, the calling method must catch it or declare `throws` accordingly.
 
-Ví dụ rút gọn:
+Short example:
 
 ```java
 import java.io.IOException;
@@ -450,23 +450,23 @@ static String tenantFromScope(ScopedValue<String> tenant)
         throws IOException {
 
     return tenant.orElseThrow(() ->
-            new IOException("Thiếu tenant context"));
+            new IOException("Missing tenant context"));
 }
 ```
 
-Chỉ dùng checked exception nếu đó là hợp đồng phù hợp cho caller. Đối với lỗi cấu hình lập trình hoặc thiếu scope bắt buộc trong code nội bộ, unchecked exception thường đơn giản hơn.
+Only use checked exceptions if that matches the caller's contract. For programming configuration errors or missing required internal scopes, unchecked exceptions are usually simpler.
 
-## 9. Ba trạng thái riêng: unbound, bound-null, bound-value
+## 9. Three Distinct States: Unbound, Bound-Null, and Bound-Value
 
-Đây là chi tiết **rất quan trọng** của API Java 25: `ScopedValue.where(key, value)` **cho phép `value` bằng `null`**. Khi đó key vẫn được coi là **bound**.
+This is a **very important** detail of the Java 25 API: `ScopedValue.where(key, value)` **allows `value` to be `null`**. When that happens, the key is still considered **bound**.
 
-| Trạng thái | `isBound()` | `get()` | `orElse("fallback")` | `orElseThrow(…)` |
+| State | `isBound()` | `get()` | `orElse("fallback")` | `orElseThrow(…)` |
 |---|---:|---|---|---|
-| Chưa có binding | `false` | Ném `NoSuchElementException` | `"fallback"` | Ném exception tùy chọn |
-| Bind với `"abc"` | `true` | `"abc"` | `"abc"` | `"abc"` |
-| Bind với `null` | `true` | `null` | **`null`** | **`null`**, không ném |
+| Unbound | `false` | Throws `NoSuchElementException` | `"fallback"` | Throws custom exception |
+| Bound to `"abc"` | `true` | `"abc"` | `"abc"` | `"abc"` |
+| Bound to `null` | `true` | `null` | **`null`** | **`null`**, does not throw |
 
-Thử nghiệm:
+Test it:
 
 ```java
 // File: BoundNull.java
@@ -483,10 +483,10 @@ public class BoundNull {
             System.out.println(NAME.isBound()); // true
             System.out.println(NAME.get() == null); // true
 
-            // Đã bound: không dùng "guest" dù giá trị là null.
+            // Already bound: does not use "guest" even though value is null.
             System.out.println(NAME.orElse("guest") == null); // true
 
-            // Không ném lỗi vì key có binding.
+            // Does not throw because the key has a binding.
             System.out.println(NAME.orElseThrow(
                     () -> new IllegalStateException()) == null); // true
         });
@@ -496,13 +496,13 @@ public class BoundNull {
 }
 ```
 
-**Ba trạng thái không nên bị nhập làm hai.** `isBound()` kiểm tra **sự tồn tại của binding**, không kiểm tra `get() != null`.
+**Three states must not be collapsed into two.** `isBound()` checks **whether a binding exists**, not whether `get() != null`.
 
-### 9.1. Cần giá trị khác null? Kiểm thêm
+### 9.1. Need a Non-Null Value? Add Explicit Checks
 
-Nếu contract yêu cầu non-null, có hai chỗ kiểm:
+If your contract requires non-null values, there are two places to enforce it:
 
-**Tại biên trước khi bind** (ưu tiên):
+**At the boundary before binding** (preferred):
 
 ```java
 String validatedTenant = java.util.Objects.requireNonNull(
@@ -513,27 +513,27 @@ ScopedValue.where(TENANT_ID, validatedTenant).run(() -> {
 });
 ```
 
-**Tại điểm đọc**, khi cần bảo vệ invariant:
+**At the read site**, to guard invariants:
 
 ```java
 static String currentTenant() {
     String tenant = TENANT_ID.orElseThrow(() ->
-            new IllegalStateException("Tenant chưa được bind"));
+            new IllegalStateException("Tenant is not bound"));
 
     return java.util.Objects.requireNonNull(
-            tenant, "Tenant đã bind nhưng là null");
+            tenant, "Tenant is bound but null");
 }
 ```
 
-Các đoạn này minh họa logic trong class có khai báo `TENANT_ID` và `service()`; chúng không phải file standalone khi đứng riêng. Đối với an ninh, tốt nhất là **validate đầy đủ** chuỗi tenant có giá trị hợp lệ và đã được xác thực, không chỉ kiểm khác null.
+These snippets illustrate logic inside a class declaring `TENANT_ID` and `service()`; they are not standalone files on their own. For security, **thoroughly validate** that the tenant string is valid and authenticated rather than merely non-null.
 
-### 9.2. Có nên bind null để biểu thị thiếu thông tin?
+### 9.2. Should You Bind `null` to Indicate Missing Information?
 
-Thường **không nên**, vì làm mờ nghĩa của scope. Nếu thiếu context là bình thường, để key **unbound** hoặc dùng record/kiểu giá trị có trạng thái rõ ràng. Nếu cần phân biệt “đã xác định không có dữ liệu” với “chưa tạo scope”, hãy thiết kế một domain type rõ ràng thay vì dựa vào null ngầm.
+Usually **no**, as it obscures the meaning of the scope. If missing context is normal, leave the key **unbound** or use a record/value type with an explicit state. If you need to distinguish “explicitly determined to have no data” from “scope not created”, design an explicit domain type rather than relying on implicit `null`.
 
-## 10. Nested binding: giá trị gần nhất thắng, sau đó được khôi phục
+## 10. Nested Binding: Closest Value Wins, Then Restores
 
-Một key có thể được bind lại trong một scope con. Java sẽ tìm binding **gần nhất trên dynamic call stack** của thread đó.
+A key can be rebound in an inner scope. Java resolves the **nearest binding on the dynamic call stack** of that thread.
 
 ```java
 // File: NestedBinding.java
@@ -564,7 +564,7 @@ public class NestedBinding {
 }
 ```
 
-Đầu ra:
+Output:
 
 ```text
 outside: unbound
@@ -576,17 +576,17 @@ after outer: unbound
 
 ```mermaid
 flowchart TD
-    A["Không có binding"] --> B["Outer run<br/>LANGUAGE = vi-VN"]
+    A["No binding"] --> B["Outer run<br/>LANGUAGE = vi-VN"]
     B --> C["Inner run<br/>LANGUAGE = en-US"]
-    C --> D["Inner kết thúc<br/>trở về vi-VN"]
-    D --> E["Outer kết thúc<br/>unbound"]
+    C --> D["Inner ends<br/>returns to vi-VN"]
+    D --> E["Outer ends<br/>unbound"]
 ```
 
-**Rebinding không giống với `set()`:** mã bên trong tạo một phạm vi mới; nó không sửa binding của scope ngoài. Khi callback inner kết thúc, binding cũ tự xuất hiện trở lại. Đây là một trong những đặc tính giúp tránh tình trạng quên phục hồi state khi dùng thread-local mutable data.
+**Rebinding is not `set()`:** inner code opens a new scope; it does not mutate the outer scope's binding. When the inner callback returns, the old binding automatically reappears. This property prevents forgetting to restore state as often happens with mutable thread-local data.
 
-### 10.1. Khi inner scope ném exception
+### 10.1. When the Inner Scope Throws an Exception
 
-Ngay cả khi callback ném lỗi, khi stack unwinds thì binding được khôi phục:
+Even if the callback throws an error, stack unwinding restores the binding:
 
 ```java
 // File: ExceptionRestoration.java
@@ -611,18 +611,18 @@ public class ExceptionRestoration {
 }
 ```
 
-Không cần gọi `MARKER.remove()` ở `finally`. Bản thân `run(…)` quản lý thời gian sống binding. Lỗi nghiệp vụ vẫn phải được xử lý theo chính sách ứng dụng; ScopedValue chỉ đảm nhận **vòng đời ngữ cảnh**.
+There is no need to call `MARKER.remove()` in a `finally` block. `run(…)` itself manages the binding's lifetime. Business errors still need handling according to application policy; `ScopedValue` only manages **context lifetime**.
 
-## 11. `Carrier.run()`, `Carrier.call()` và nhiều binding cùng lúc
+## 11. `Carrier.run()`, `Carrier.call()`, and Multiple Simultaneous Bindings
 
-`ScopedValue.where(key, value)` tạo một `ScopedValue.Carrier`. Từ đó:
+`ScopedValue.where(key, value)` creates a `ScopedValue.Carrier`. From there:
 
-- `run(Runnable)` chạy callback không trả kết quả với các bindings được áp dụng trên thread hiện tại.
-- `call(ScopedValue.CallableOp)` chạy callback trả kết quả; exception từ callback được propagate.
-- `where(otherKey, value)` trên Carrier tạo một **Carrier mới** với mapping bổ sung hoặc thay mapping của key hiện có.
-- `Carrier.get(key)` đọc **mapping của Carrier**, khác với `key.get()` đọc binding của thread. Hai lời gọi không nên bị đánh đồng.
+- `run(Runnable)` runs a non-returning callback with the bindings applied to the current thread.
+- `call(ScopedValue.CallableOp)` runs a value-returning callback; exceptions from the callback propagate out.
+- `where(otherKey, value)` on a Carrier creates a **new Carrier** with an additional or replaced mapping for an existing key.
+- `Carrier.get(key)` reads a **mapping on the Carrier**, unlike `key.get()` which reads the thread's binding. The two calls must not be conflated.
 
-### 11.1. Bind nhiều giá trị
+### 11.1. Binding Multiple Values
 
 ```java
 // File: MultipleBindings.java
@@ -651,9 +651,9 @@ public class MultipleBindings {
 }
 ```
 
-Đầu ra trong callback là `req-8 / vi-VN`. Nếu một key chưa có trong chain nhưng callback cố gọi `get()` của nó, nó vẫn có thể ném `NoSuchElementException`.
+Output inside the callback is `req-8 / vi-VN`. If a key was omitted from the chain and the callback attempts to call `get()` on it, it can still throw `NoSuchElementException`.
 
-### 11.2. Trả kết quả với `call(…)`
+### 11.2. Returning a Result with `call(…)`
 
 ```java
 // File: CallWithResult.java
@@ -676,9 +676,9 @@ public class CallWithResult {
 }
 ```
 
-Trong bài thực tế, `call(…)` phù hợp khi muốn bind tạm một context rồi **trả ra dữ liệu tính toán**, thay vì ghi một biến bên ngoài callback.
+In practice, `call(…)` fits when you want to temporarily bind context and **return computed data**, instead of mutating a variable outside the callback.
 
-### 11.3. Đọc Carrier không đồng nghĩa đã bind vào thread
+### 11.3. Reading a Carrier Does Not Mean It Is Bound to the Thread
 
 ```java
 // File: CarrierMapping.java
@@ -703,11 +703,11 @@ public class CarrierMapping {
 }
 ```
 
-Đây là điểm phân biệt rất quan trọng khi debug: mapping tồn tại trong `Carrier` nhưng **thread context chưa thay đổi trước khi chạy callback**. Các Carrier là immutable và thread-safe; gọi `where(…)` tạo một carrier mới, không sửa carrier cũ.
+This is a vital distinction when debugging: the mapping exists in the `Carrier`, yet **the thread context has not changed before running the callback**. Carriers are immutable and thread-safe; calling `where(…)` produces a new carrier without modifying the old one.
 
-## 12. Ca thực tế: request context có trường tùy chọn và trường bắt buộc
+## 12. Real-World Case: Request Context with Optional and Mandatory Fields
 
-Một ứng dụng nhiều tenant có thể cần cả request ID, tenant ID và locale. Thay vì tạo một key riêng cho từng thuộc tính rồi truyền đi qua nhiều method, có thể gom thành record immutable.
+A multi-tenant application may need request ID, tenant ID, and locale. Instead of creating a separate key for each attribute and passing them through many methods, group them into an immutable record.
 
 ```java
 // File: RequestContextDemo.java
@@ -724,7 +724,7 @@ public class RequestContextDemo {
             Objects.requireNonNull(tenantId, "tenantId");
             Objects.requireNonNull(locale, "locale");
             if (tenantId.isBlank()) {
-                throw new IllegalArgumentException("Tenant không hợp lệ");
+                throw new IllegalArgumentException("Invalid tenant");
             }
         }
     }
@@ -741,7 +741,7 @@ public class RequestContextDemo {
     static String requiredTenant() {
         return CURRENT.orElseThrow(() ->
                 new IllegalStateException(
-                        "Không có request context bắt buộc"))
+                        "Missing mandatory request context"))
                 .tenantId();
     }
 
@@ -766,7 +766,7 @@ public class RequestContextDemo {
 }
 ```
 
-Đầu ra:
+Output:
 
 ```text
 vi-VN
@@ -774,28 +774,28 @@ tenant=team-a, locale=en-US
 false
 ```
 
-**Tại sao nên dùng một record?**
+**Why use a record?**
 
-1. Context có danh sách thuộc tính và các invariant kiểm chứng được.
-2. Binding được thiết kế như dữ liệu chỉ đọc; record không có setters.
-3. Scope có số keys ít hơn và dễ bảo trì.
-4. `requiredTenant()` vẫn fail-fast nếu thiếu context thay vì tự dùng một tenant có thể gây lộ dữ liệu.
+1. The context has a clear set of properties and verifiable invariants.
+2. Bindings are designed as read-only data; records have no setters.
+3. Scopes have fewer keys and are easier to maintain.
+4. `requiredTenant()` still fails fast when context is missing rather than defaulting to a tenant that could expose data.
 
-**Nhưng** code này chỉ chứng minh cách truyền dữ liệu đã xác thực: nó **không** thực hiện authentication/authorization. Tenant ID phải được xác định và kiểm quyền ở biên ứng dụng. Bất kỳ tên tenant nào do client gửi cũng không được mặc nhiên tin cậy.
+**However**, this code only demonstrates passing already-verified data: it does **not** perform authentication or authorization. Tenant IDs must be determined and authorized at the application boundary. Any tenant name sent by a client must never be trusted blindly.
 
-### 12.1. Ngữ cảnh tùy chọn trong batch jobs
+### 12.1. Optional Context in Batch Jobs
 
-Một background job đôi khi không chạy trong HTTP request, nên `CURRENT.isBound()` có thể là `false`. Nếu job chỉ cần locale hiển thị, có thể dùng default. Nhưng nếu job đọc dữ liệu tenant, nó phải được bind với một tenant hợp lệ hoặc phải có một API riêng cho tác vụ quản trị đa tenant; đừng dùng một giá trị mặc định im lặng.
+A background job sometimes runs outside an HTTP request, so `CURRENT.isBound()` can be `false`. If the job only needs a display locale, a default is fine. But if the job reads tenant data, it must be bound to a valid tenant or have a separate API for multi-tenant administrative tasks; never fall back silently to a default value.
 
-### 12.2. Tránh “God context”
+### 12.2. Avoiding a “God Context”
 
-Không nhồi tất cả config, database connection, repository, transaction, token và mutable cache vào một `RequestContext` lớn. Dù dùng record, các thành phần bên trong có thể là objects mutable. ScopedValue chỉ đảm bảo binding không bị thay đổi trong cùng scope; **nó không biến object được bind thành bất biến hoặc thread-safe**.
+Do not stuff all configuration, database connections, repositories, transactions, tokens, and mutable caches into one huge `RequestContext`. Even in a record, nested components can be mutable objects. `ScopedValue` only guarantees that the binding does not change within the same scope; **it does not make bound objects immutable or thread-safe**.
 
-## 13. Thread hiện tại khác với mọi thread khác
+## 13. The Current Thread vs. Every Other Thread
 
-Java SE 25 mô tả binding của `ScopedValue` là **per-thread**. Điều này áp dụng cho platform threads và virtual threads theo ngữ nghĩa của ScopedValue.
+Java SE 25 defines `ScopedValue` bindings as **per-thread**. This applies to both platform threads and virtual threads according to `ScopedValue` semantics.
 
-Nếu một thread bind key rồi khởi tạo một thread khác bằng `Thread.ofVirtual().start(…)`, không nên kỳ vọng thread con tự nhìn thấy binding chỉ vì nó được tạo khi scope đang hoạt động.
+If a thread binds a key and starts another thread with `Thread.ofVirtual().start(…)`, do not expect the child thread to see the binding simply because it was started while the scope was active.
 
 ```java
 // File: ThreadBoundary.java
@@ -826,18 +826,18 @@ public class ThreadBoundary {
 }
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 parent=req-parent
 worker bound=false
 ```
 
-**Không có ngầm định inheritance** với `Thread.start()`, `Executors.newVirtualThreadPerTaskExecutor()` hoặc một `CompletableFuture.supplyAsync(…)` chạy trên executor bất kỳ. Tránh xem `ScopedValue` như một loại `InheritableThreadLocal`.
+**There is no implicit inheritance** with `Thread.start()`, `Executors.newVirtualThreadPerTaskExecutor()`, or a `CompletableFuture.supplyAsync(…)` running on an arbitrary executor. Avoid thinking of `ScopedValue` as a kind of `InheritableThreadLocal`.
 
-### 13.1. Khi cần truyền context rõ ràng sang một thread độc lập
+### 13.1. When You Need to Explicitly Pass Context to an Independent Thread
 
-Có thể truyền **giá trị immutable** qua parameter/capture rồi tạo một scope mới ở thread đích:
+Pass an **immutable value** via parameter or capture and open a new scope on the target thread:
 
 ```java
 // File: ExplicitPropagation.java
@@ -868,52 +868,52 @@ public class ExplicitPropagation {
 }
 ```
 
-Từ góc nhìn Java, đó là **binding mới trên thread đích**, không phải một cơ chế inheritance mặc định. Chỉ truyền context hợp lệ, theo nhu cầu, không đưa dữ liệu nhạy cảm hoặc mutable objects qua boundary thiếu kiểm soát.
+From Java's perspective, that is a **new binding on the target thread**, not a default inheritance mechanism. Pass only valid context as needed, and do not pass sensitive data or mutable objects across uncontrolled boundaries.
 
-### 13.2. Trường hợp đặc biệt: Structured Concurrency
+### 13.2. Special Case: Structured Concurrency
 
-API `StructuredTaskScope` hỗ trợ **thừa hưởng scoped value bindings** theo các điều kiện vòng đời có cấu trúc: scope được mở khi parent binding hoạt động, các child tasks được fork trong scope và join/close đúng quy tắc.
+The `StructuredTaskScope` API supports **inheriting scoped value bindings** under structured lifecycle conditions: the scope is opened while the parent binding is active, child tasks are forked inside the scope, and `join`/`close` follow API rules.
 
-Tuy nhiên, **Structured Concurrency vẫn là preview trong JDK 25**. Đối với nội dung tập trung vào những kiến thức ổn định, ta không yêu cầu người học bật preview hoặc dùng API đó để đọc `ScopedValue`. Hãy phân biệt:
+However, **Structured Concurrency is still in preview in JDK 25**. For content focused on stabilized knowledge, we do not require learners to enable preview flags or use that API to read `ScopedValue`. Keep the distinction clear:
 
-- **ScopedValue (JEP 506): final** trong JDK 25.
-- **StructuredTaskScope/Structured Concurrency:** preview ở JDK 25; nếu áp dụng trong một dự án hiện đại, phải xác minh trạng thái/API của **phiên bản JDK đích**.
+- **ScopedValue (JEP 506): final** in JDK 25.
+- **StructuredTaskScope / Structured Concurrency:** preview in JDK 25; if adopted in a modern project, verify the status and API of your **target JDK version**.
 
-Không suy rằng mọi child thread tự inherit ScopedValue chỉ vì StructuredTaskScope hỗ trợ nó trong **một trường hợp đặc biệt**.
+Do not assume every child thread inherits `ScopedValue` automatically just because `StructuredTaskScope` supports it in **one special case**.
 
-## 14. ScopedValue khác ThreadLocal và Optional ở đâu?
+## 14. How Does ScopedValue Differ from ThreadLocal and Optional?
 
-### 14.1. So với `ThreadLocal`
+### 14.1. Compared with `ThreadLocal`
 
-| Tiêu chí | `ScopedValue<T>` | `ThreadLocal<T>` |
+| Criterion | `ScopedValue<T>` | `ThreadLocal<T>` |
 |---|---|---|
-| Mục tiêu chính | Truyền dữ liệu theo một chiều trong dynamic scope | Lưu trạng thái theo thread |
-| Gán giá trị | `where(…).run/call` tạo binding giới hạn | `set(…)` có thể đổi giá trị |
-| Kết thúc phạm vi | Tự khôi phục/unbind | Phải quản lý `remove()`/restore |
-| Đọc khi chưa có | `get()` ném exception | `get()` thường là null nếu không có initial value |
-| Default khi thiếu | `orElse(…)` | Có thể dùng `withInitial(…)` |
-| Nested override | Rebinding tự phục hồi | Cần tự lưu/restore nếu dùng set |
-| Quan hệ với child threads | Per-thread, inheritance có cấu trúc khi API hỗ trợ | `InheritableThreadLocal` là một cơ chế khác |
-| Loại dữ liệu lý tưởng | Context chỉ đọc, immutable | State có nhu cầu cập nhật trong cùng thread |
+| Primary goal | Pass data unidirectionally in a dynamic scope | Store per-thread state |
+| Assigning a value | `where(…).run/call` creates a bounded binding | `set(…)` can change the value |
+| End of scope | Automatically restores/unbinds | Must manage `remove()`/restoration |
+| Reading when absent | `get()` throws an exception | `get()` typically returns `null` if there is no initial value |
+| Default when missing | `orElse(…)` | Can use `withInitial(…)` |
+| Nested override | Rebinding restores automatically | Must save/restore manually if using `set` |
+| Relation to child threads | Per-thread; structured inheritance when supported by API | `InheritableThreadLocal` is a separate mechanism |
+| Ideal data type | Read-only, immutable context | State requiring updates on the same thread |
 
-`ThreadLocal` **không tự trở thành legacy** chỉ vì ScopedValue đã final. Nó vẫn phù hợp với một số thư viện/framework cần mutable per-thread state và có quy trình cleanup chuẩn. ScopedValue tốt hơn trong bài toán **one-way transmission** của context không cần chỉnh sửa.
+`ThreadLocal` **does not automatically become legacy** just because `ScopedValue` is final. It still suits libraries and frameworks needing mutable per-thread state with proper cleanup routines. `ScopedValue` is better for **one-way transmission** of context that does not need mutation.
 
-### 14.2. So với `Optional<T>`
+### 14.2. Compared with `Optional<T>`
 
-`Optional` biểu diễn dữ liệu có hoặc không có giá trị như một object trong Java. `ScopedValue` biểu diễn một **binding theo thread và scope**, không phải một container mà bạn truyền/giữ tự do như `Optional`.
+`Optional` represents the presence or absence of a value as a regular Java object. `ScopedValue` represents a **per-thread, scoped binding**, not a container you pass around freely like `Optional`.
 
-Các bẫy quen thuộc:
+Familiar traps:
 
-- `Optional.orElseGet(Supplier)` có tồn tại, nhưng `ScopedValue.orElseGet` **không có**.
-- `Optional.orElseThrow()` không tham số có tồn tại, nhưng `ScopedValue.orElseThrow()` **không có** trong Java 25.
-- `Optional` không chứa giá trị null theo cách thông thường; `ScopedValue` **có thể được bind với null**.
-- `Optional.isPresent()` nói về giá trị bên trong Optional; `ScopedValue.isBound()` nói về sự tồn tại binding **trên thread hiện tại**.
+- `Optional.orElseGet(Supplier)` exists, whereas `ScopedValue.orElseGet` **does not**.
+- No-arg `Optional.orElseThrow()` exists, whereas `ScopedValue.orElseThrow()` **does not** in Java 25.
+- `Optional` does not normally contain `null`; `ScopedValue` **can be bound to `null`**.
+- `Optional.isPresent()` checks the value inside the Optional; `ScopedValue.isBound()` checks whether a binding exists **on the current thread**.
 
-Đừng chọn ScopedValue chỉ vì “giống Optional nhưng toàn cục hơn”. Đây là hai abstraction rất khác nhau.
+Do not pick `ScopedValue` thinking it is “like a more global Optional”. They are very different abstractions.
 
-## 15. JUnit tests cho trạng thái bound, unbound và fallback
+## 15. JUnit Tests for Bound, Unbound, and Fallback States
 
-Để kiểm các hợp đồng một cách độc lập, có thể dùng JUnit 5. Các test dưới đây không cần preview feature của JDK 25; chỉ cần source/target Java 25 và dependency JUnit của dự án.
+To verify these contracts independently, you can use JUnit 5. The tests below require no JDK 25 preview features; only Java 25 source/target and the project's JUnit dependency.
 
 ```java
 // File: ScopedValueAccessTest.java
@@ -992,19 +992,19 @@ class ScopedValueAccessTest {
 }
 ```
 
-### 15.1. Tại sao test tách các trường hợp?
+### 15.1. Why Separate These Test Cases?
 
-Test `unboundAccessors()` không chỉ kiểm exception mà còn kiểm **fallback đúng**. Test `nullBindingIsStillBound()` phân biệt null với unbound, điều nhiều người dễ sai nhất. Test `exceptionDoesNotLeakBinding()` kiểm vòng đời scope trong nhánh exception, một điểm mà cách lưu mutable thread-local thủ công dễ bỏ sót.
+`unboundAccessors()` verifies not only exceptions but also the **correct fallback**. `nullBindingIsStillBound()` distinguishes null from unbound—the detail people get wrong most often. `exceptionDoesNotLeakBinding()` verifies scope lifetime on exception paths, something manual mutable thread-local storage easily misses.
 
-### 15.2. Test nhiều thread
+### 15.2. Multi-Threaded Testing
 
-Nếu cần kiểm concurrency, hãy tạo hai threads riêng biệt, mỗi thread tự bind cùng key với một giá trị khác rồi kiểm kết quả của mình. **Không chia sẻ một object mutable làm giá trị** nếu không có đồng bộ hóa; một `ScopedValue` key có thread-specific bindings không tự đảm bảo thread-safety của object được bind.
+To test concurrency, start two separate threads, have each bind the same key to a different value, and assert each thread's result. **Do not share a mutable object as the value** without synchronization; a `ScopedValue` key having thread-specific bindings does not make the bound object itself thread-safe.
 
-## 16. Thiết kế API cho thư viện hoặc service
+## 16. Designing APIs for Libraries or Services
 
-Khi thiết kế reusable Java APIs, hãy **ghi rõ** context nào là bắt buộc, context nào tùy chọn. Không bắt client phải đoán bằng cách nhìn stack trace `NoSuchElementException`.
+When designing reusable Java APIs, **explicitly document** which context is mandatory and which is optional. Do not force clients to guess by inspecting `NoSuchElementException` stack traces.
 
-Ví dụ một API helper:
+Example helper API:
 
 ```java
 // File: ContextAccess.java
@@ -1039,7 +1039,7 @@ public final class ContextAccess {
 }
 ```
 
-Người gọi:
+Caller:
 
 ```java
 // File: ContextClient.java
@@ -1056,14 +1056,14 @@ public class ContextClient {
 }
 ```
 
-Chạy khi hai file cùng thư mục:
+Run when both files are in the same directory:
 
 ```bash
 javac --release 25 ContextAccess.java ContextClient.java
 java ContextClient
 ```
 
-Đầu ra:
+Output:
 
 ```text
 background
@@ -1071,98 +1071,98 @@ req-100
 background
 ```
 
-Cách thiết kế này giữ key `private static final` và chỉ công bố những operations được phép. Bất kỳ code nào có khả năng đọc key có thể truy cập giá trị trong binding của thread; do đó **key cũng mang ý nghĩa capability**, cần cân nhắc quyền truy cập và ranh giới API.
+This design keeps the key `private static final` and only exposes permitted operations. Any code able to read the key can access the value bound on the thread; hence **keys act as capabilities**, requiring careful consideration of access rights and API boundaries.
 
-### 16.1. Không dùng ScopedValue để thay xác thực
+### 16.1. Do Not Use ScopedValue to Replace Authentication
 
-Một context API tốt có thể truyền tenant/user đã được kiểm tra, nhưng **không tự xác thực** đối tượng. Đừng gắn `String userId` và coi nó chứng minh quyền. Tại biên HTTP/message, vẫn phải có authentication, authorization, validation và giới hạn chia sẻ dữ liệu theo chính sách.
+A well-designed context API can carry an already-verified tenant or user, but **does not authenticate** the entity itself. Never bind `String userId` and treat it as proof of authorization. At the HTTP/message boundary, you still need authentication, authorization, validation, and policy-driven data sharing limits.
 
-### 16.2. Chọn giá trị bất biến
+### 16.2. Prefer Immutable Values
 
-Bản thân binding không bị đổi bằng `set()`, nhưng nếu bạn bind một `ArrayList`, các method sâu vẫn có thể sửa danh sách. Với request context, ưu tiên `record`, immutable collections và các value objects. Nếu context thực sự được chia sẻ với child tasks, người dùng API phải bảo đảm giá trị immutable hoặc mọi access được đồng bộ hóa phù hợp.
+The binding itself cannot be changed with `set()`, but if you bind an `ArrayList`, deeper methods can still mutate the list. For request contexts, prefer `record`, immutable collections, and value objects. If a context is shared with child tasks, API users must ensure values are immutable or all accesses are properly synchronized.
 
-## 17. Lỗi thường gặp khi đọc ScopedValue
+## 17. Common Pitfalls When Reading ScopedValue
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `get()` ném `NoSuchElementException` | Chưa bind key trên thread hiện tại | Tạo scope đúng chỗ hoặc dùng fallback nếu được phép |
-| `isBound() == false` dù đã tạo Carrier | Carrier chỉ lưu mapping, chưa chạy `run/call` | Thực thi callback trong scope |
-| `get() == null` nhưng `isBound() == true` | Đã bind null | Validate non-null ở biên; không nhầm với unbound |
-| `orElse("x")` vẫn trả null | Key đã bound với null | Xử lý bound-null hoặc thay thiết kế |
-| `orElseThrow(…)` không ném khi giá trị null | Key đã bound | Kiểm `Objects.requireNonNull` nếu contract yêu cầu |
-| Không tìm thấy `orElseGet(…)` | ScopedValue không phải Optional | Dùng `isBound() ? get() : fallbackFactory()` |
-| Compiler báo sai ở `orElseThrow()` | Thiếu Supplier; API JDK 25 không có overload này | Truyền supplier hoặc dùng `get()` |
-| `where(…).run(…)` xong thì `get()` lỗi | Scope đã kết thúc | Chỉ đọc trong callback hoặc trả dữ liệu qua `call(…)` |
-| Nested scope đọc giá trị ngoài không đúng | Binding gần nhất được ưu tiên | Kiểm vị trí rebind và ranh giới callback |
-| Background worker không có context | Binding per-thread, executor không tự inherit | Truyền giá trị rõ ràng hoặc dùng context mechanism hỗ trợ |
-| Tracing thiếu correlation dù request ID bound | ScopedValue không tự thay MDC/OTel context | Cấu hình propagation của framework tracing |
-| Không compile `ScopedValue` | JDK/compiler source level quá cũ | Kiểm `javac -version` và `--release 25` |
-| Code JDK 24 preview không còn compile | API preview thay đổi ở final | Dùng `ScopedValue.where(…).run/call` từ Java 25 |
-| Test rò context sang case khác | Có thể code dùng ThreadLocal/runner ngoài scope, hoặc test gọi sai thread | Kiểm boundaries và cleanup framework; ScopedValue tự tháo scope đúng cách |
-| App có tenant default không rõ | Dùng fallback cho quyền truy cập | Thay bằng fail-fast và xác thực ở biên |
+| `get()` throws `NoSuchElementException` | Key is unbound on the current thread | Open a scope in the right place or use a fallback if allowed |
+| `isBound() == false` despite creating a Carrier | Carrier only stores mappings without running `run`/`call` | Execute the callback inside the scope |
+| `get() == null` while `isBound() == true` | Bound to null | Validate non-null at the boundary; do not confuse with unbound |
+| `orElse("x")` still returns null | Key is bound to null | Handle bound-null explicitly or adjust design |
+| `orElseThrow(…)` does not throw when value is null | Key is bound | Check `Objects.requireNonNull` if contract requires non-null |
+| Cannot find `orElseGet(…)` | `ScopedValue` is not `Optional` | Use `isBound() ? get() : fallbackFactory()` |
+| Compiler rejects `orElseThrow()` | Missing Supplier; JDK 25 API has no no-arg overload | Pass a supplier or use `get()` |
+| `get()` fails after `where(…).run(…)` finishes | Scope has ended | Read only inside the callback or return data via `call(…)` |
+| Nested scope reads unexpected outer value | Closest binding takes precedence | Verify rebind placement and callback boundaries |
+| Background worker lacks context | Bindings are per-thread; executors do not auto-inherit | Pass values explicitly or use a supported context mechanism |
+| Tracing lacks correlation despite bound request ID | `ScopedValue` does not replace MDC/OTel context | Configure your tracing framework's propagation |
+| `ScopedValue` fails to compile | JDK/compiler source level is too old | Check `javac -version` and `--release 25` |
+| JDK 24 preview code fails to compile | Preview API changed in final release | Use `ScopedValue.where(…).run/call` from Java 25 |
+| Tests leak context to other cases | Code may use `ThreadLocal`/runner outside scope, or tests run on wrong threads | Check boundaries and framework cleanup; `ScopedValue` cleans up its own scopes |
+| App gets an unclear default tenant | Using fallback for access control | Replace with fail-fast and boundary verification |
 
-### 17.1. Quy trình xử lý `NoSuchElementException`
+### 17.1. Troubleshooting `NoSuchElementException`
 
 ```mermaid
 flowchart TD
-    A["KEY.get() ném NoSuchElementException"] --> B{"KEY có bắt buộc?"}
-    B -- "Không" --> C["orElse(fallback) hoặc isBound()"]
-    B -- "Có" --> D["Kiểm caller tạo where(...).run/call chưa"]
-    D --> E{"Đọc trên cùng thread/scope?"}
-    E -- "Không" --> F["Xem executor, async boundary,<br/>context propagation"]
-    E -- "Có" --> G["Kiểm scope đã kết thúc,<br/>nhầm key instance hay không"]
-    G --> H["orElseThrow với thông báo rõ<br/>+ test hợp đồng"]
-    C --> I["Kiểm fallback có an toàn,<br/>không che lỗi an ninh"]
+    A["KEY.get() throws NoSuchElementException"] --> B{"Is KEY mandatory?"}
+    B -- "No" --> C["orElse(fallback) or isBound()"]
+    B -- "Yes" --> D["Check if caller invoked where(...).run/call"]
+    D --> E{"Reading on the same thread/scope?"}
+    E -- "No" --> F["Inspect executor, async boundary,<br/>context propagation"]
+    E -- "Yes" --> G["Check if scope ended,<br/>or wrong key instance"]
+    G --> H["orElseThrow with clear message<br/>+ contract tests"]
+    C --> I["Verify fallback is safe,<br/>not masking security bugs"]
 ```
 
-Một nguyên nhân khác thường bị bỏ sót là **tạo hai ScopedValue keys khác nhau** dù cùng kiểu và cùng tên biến ở hai lớp. Hai lần `ScopedValue.newInstance()` tạo hai keys độc lập. Bind key A không khiến `get()` của key B có giá trị. Hãy quản lý key tập trung qua API có quyền truy cập phù hợp, không khởi tạo lại ở mỗi lần đọc.
+Another often-overlooked cause is **creating two distinct `ScopedValue` keys** with the same type and variable name in two classes. Calling `ScopedValue.newInstance()` twice creates two independent keys. Binding key A does not give key B a value on `get()`. Manage keys centrally through an API with proper visibility instead of re-instantiating them on each read.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Quan sát trạng thái trước, trong và sau scope
+### Exercise 1 — Observe State Before, During, and After a Scope
 
-Tạo key `ScopedValue<String> CODE`. In `isBound()` và `orElse("none")` trước callback, trong `run(…)` được bind với `"A"` và sau callback. Ghi đúng ba kết quả mong đợi, giải thích vì sao không cần `remove()`.
+Create a key `ScopedValue<String> CODE`. Print `isBound()` and `orElse("none")` before the callback, inside `run(…)` bound to `"A"`, and after the callback. Record all three expected outputs and explain why `remove()` is unnecessary.
 
-### Bài 2 — Xử lý thiếu request ID
+### Exercise 2 — Handling a Missing Request ID
 
-Viết hai methods:
+Write two methods:
 
-- `optionalRequestId()` trả `"background"` khi không có binding.
-- `requiredRequestId()` ném `IllegalStateException` với thông báo rõ nếu chưa có binding.
+- `optionalRequestId()` returning `"background"` when unbound.
+- `requiredRequestId()` throwing `IllegalStateException` with a clear message when unbound.
 
-Chạy cả hai methods ở ngoài và trong scope, đối chiếu output/exception.
+Run both methods outside and inside a scope, comparing outputs and exceptions.
 
-### Bài 3 — Khác biệt bound-null
+### Exercise 3 — The Bound-Null Difference
 
-Bind `null` vào `ScopedValue<String>`, rồi kiểm `isBound()`, `get()`, `orElse("fallback")` và `orElseThrow(…)`. Sau đó thêm một lớp validation không cho phép null.
+Bind `null` to a `ScopedValue<String>`, then inspect `isBound()`, `get()`, `orElse("fallback")`, and `orElseThrow(…)`. Afterward, add a validation layer disallowing `null`.
 
-### Bài 4 — Nested scopes
+### Exercise 4 — Nested Scopes
 
-Bind `LOCALE = "vi-VN"` rồi vào scope con `LOCALE = "en-US"`. Tại ba thời điểm outer → inner → outer, in giá trị. Thử ném exception ở inner và bảo đảm outer vẫn được khôi phục.
+Bind `LOCALE = "vi-VN"`, then enter an inner scope with `LOCALE = "en-US"`. Print values at the three stages outer → inner → outer. Try throwing an exception in the inner scope and verify outer is still restored.
 
-### Bài 5 — Hai keys trong một Carrier
+### Exercise 5 — Two Keys in One Carrier
 
-Tạo `REQUEST_ID` và `TENANT_ID`. Dùng chain `ScopedValue.where(REQUEST_ID, …).where(TENANT_ID, …).call(…)` để trả về một chuỗi từ hai keys. Kiểm hai keys đều unbound sau `call(…)`.
+Create `REQUEST_ID` and `TENANT_ID`. Chain `ScopedValue.where(REQUEST_ID, …).where(TENANT_ID, …).call(…)` to return a string combining both keys. Verify both keys are unbound after `call(…)`.
 
-### Bài 6 — Carrier map so với thread binding
+### Exercise 6 — Carrier Map vs. Thread Binding
 
-Tạo `var carrier = ScopedValue.where(KEY, "x");`. Kiểm `carrier.get(KEY)` và `KEY.isBound()` **trước** khi gọi `carrier.run(…)`. Giải thích vì sao kết quả khác nhau.
+Create `var carrier = ScopedValue.where(KEY, "x");`. Check `carrier.get(KEY)` and `KEY.isBound()` **before** calling `carrier.run(…)`. Explain why the results differ.
 
-### Bài 7 — Truyền sang virtual thread
+### Exercise 7 — Passing to a Virtual Thread
 
-Bind key trên main thread rồi tạo thread bằng `Thread.ofVirtual().start(…)` và kiểm `isBound()`. Tiếp theo, capture giá trị immutable từ outer scope và bind lại trong child thread. Trình bày hai kết quả và ranh giới tin cậy cần lưu ý.
+Bind a key on the main thread, start a thread with `Thread.ofVirtual().start(…)`, and check `isBound()`. Next, capture an immutable value from the outer scope and rebind it in the child thread. Document both outcomes and the trust boundaries to keep in mind.
 
-### Bài 8 — Kiểm lỗi khi dùng Optional API nhầm
+### Exercise 8 — Fixing Misused Optional API Calls
 
-Sửa đoạn mã không hợp lệ:
+Fix the invalid code:
 
 ```java
-// Sai: không phải API ScopedValue trong Java 25.
+// Invalid: not Java 25 ScopedValue APIs.
 String value = REQUEST_ID.orElseGet(() -> "background");
 String required = REQUEST_ID.orElseThrow();
 ```
 
-Bản đúng:
+Corrected version:
 
 ```java
 String value = REQUEST_ID.orElse("background");
@@ -1171,47 +1171,47 @@ String required = REQUEST_ID.orElseThrow(() ->
         new IllegalStateException("Missing request scope"));
 ```
 
-### Bài 9 — Thiết kế tenant context an toàn
+### Exercise 9 — Designing a Safe Tenant Context
 
-Thiết kế một request context dạng record chứa tenant ID đã xác thực và locale tùy chọn. Khi không có scope, locale được phép dùng default nhưng tenant phải báo lỗi. Trình bày chỗ validate và tests bảo vệ ba trạng thái unbound/bound-null/bound-value.
+Design a record-based request context containing a verified tenant ID and an optional locale. When no scope exists, locale may use a default, while tenant must raise an error. Show where validation occurs and write tests covering unbound, bound-null, and bound-value states.
 
-### Bài 10 — Tách API khỏi framework tracing
+### Exercise 10 — Separating APIs from Framework Tracing
 
-Trong service có ScopedValue cho request ID, việc mở thread pool làm mất trace correlation. Đề xuất cách đoán nguyên nhân dựa trên thread boundary và giải thích vì sao chỉ thêm `ScopedValue` **không tự cấu hình OpenTelemetry/MDC**. Phân biệt chuyển request ID nghiệp vụ với propagation trace context của framework.
+In a service using `ScopedValue` for request IDs, introducing a thread pool breaks trace correlation. Diagnose the root cause using thread boundaries and explain why simply adding `ScopedValue` **does not automatically configure OpenTelemetry/MDC**. Distinguish passing business request IDs from framework trace context propagation.
 
-## 19. Checklist hoàn thành
+## 19. Completion Checklist
 
-- [ ] Dùng JDK 25 và xác nhận `ScopedValue` final, không cần `--enable-preview`.
-- [ ] Tạo key bằng `ScopedValue.newInstance()`, thường giữ `private static final`.
-- [ ] Bind bằng `ScopedValue.where(key, value).run/call`, không tìm `set()/remove()`.
-- [ ] Hiểu `get()` ném `NoSuchElementException` nếu key unbound.
-- [ ] Dùng `isBound()` để kiểm tra tồn tại binding trên **thread hiện tại**.
-- [ ] Dùng `orElse(T)` khi có fallback hợp lệ, hiểu đối số fallback được đánh giá sớm.
-- [ ] Dùng `orElseThrow(Supplier)` cho context bắt buộc và thông báo lỗi rõ.
-- [ ] Không nhầm `ScopedValue.orElseThrow()` với method không tham số của Optional.
-- [ ] Phân biệt unbound, bound-null và bound-value.
-- [ ] Validate non-null nếu contract yêu cầu, không dùng null như trạng thái ngầm.
-- [ ] Hiểu rebinding lồng nhau và khôi phục scope khi callback thành công hoặc ném lỗi.
-- [ ] Phân biệt `Carrier.get(key)` với `key.get()` trên thread.
-- [ ] Không kỳ vọng executor/virtual thread tự inherit binding.
-- [ ] Phân biệt ScopedValue final với Structured Concurrency preview trên JDK 25.
-- [ ] Không dùng fallback “public/default tenant” nếu ảnh hưởng phân quyền.
-- [ ] Ưu tiên immutable context và bảo vệ quyền truy cập key.
-- [ ] Có JUnit tests cho unbound, null binding, nested binding, exception restoration.
-- [ ] Không coi ScopedValue là giải pháp tự động cho tracing, logging MDC, authentication hay bảo mật.
+- [ ] Use JDK 25 and verify `ScopedValue` is final without `--enable-preview`.
+- [ ] Create keys with `ScopedValue.newInstance()`, typically kept `private static final`.
+- [ ] Bind using `ScopedValue.where(key, value).run/call`, never looking for `set()/remove()`.
+- [ ] Understand that `get()` throws `NoSuchElementException` when the key is unbound.
+- [ ] Use `isBound()` to check binding presence on the **current thread**.
+- [ ] Use `orElse(T)` when a valid fallback exists, knowing the fallback argument is eagerly evaluated.
+- [ ] Use `orElseThrow(Supplier)` for mandatory context with a clear error message.
+- [ ] Do not confuse `ScopedValue.orElseThrow(Supplier)` with `Optional`'s no-arg `orElseThrow()`.
+- [ ] Distinguish unbound, bound-null, and bound-value.
+- [ ] Validate non-null when the contract requires it; avoid using `null` as an implicit state.
+- [ ] Understand nested rebinding and scope restoration whether the callback succeeds or throws.
+- [ ] Distinguish `Carrier.get(key)` from `key.get()` on a thread.
+- [ ] Do not expect executors or standalone virtual threads to auto-inherit bindings.
+- [ ] Distinguish final `ScopedValue` from preview Structured Concurrency in JDK 25.
+- [ ] Never use a `"public"` or default tenant fallback if it affects authorization.
+- [ ] Prefer immutable contexts and protect key visibility.
+- [ ] Write JUnit tests for unbound, null binding, nested binding, and exception restoration.
+- [ ] Do not treat `ScopedValue` as an automatic solution for tracing, logging MDC, authentication, or security.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): mục tiêu, thiết kế và trạng thái chính thức của Scoped Values trong JDK 25.
-- [Java SE 25 — ScopedValue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance()`, `get()`, `isBound()`, `orElse()`, `orElseThrow()` và `where()`.
-- [Java SE 25 — ScopedValue.Carrier API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html): `run()`, `call()`, `where()`, `get(key)`, mapping bất biến và vòng đời.
-- [Java SE 25 — NoSuchElementException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NoSuchElementException.html): exception khi đọc key unbound.
-- [Java SE 25 — ThreadLocal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html): so sánh mục tiêu mutable per-thread state.
-- [Java SE 25 — Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): phân biệt `Optional.orElseGet()` và `Optional.orElseThrow()`.
-- [JDK 25 — Release Notes](https://openjdk.org/projects/jdk/25): bối cảnh các API ổn định và preview khi nâng JDK.
+- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): goals, design, and official status of Scoped Values in JDK 25.
+- [Java SE 25 — ScopedValue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance()`, `get()`, `isBound()`, `orElse()`, `orElseThrow()`, and `where()`.
+- [Java SE 25 — ScopedValue.Carrier API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html): `run()`, `call()`, `where()`, `get(key)`, immutable mappings, and lifecycle.
+- [Java SE 25 — NoSuchElementException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NoSuchElementException.html): exception thrown when reading an unbound key.
+- [Java SE 25 — ThreadLocal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html): comparison with mutable per-thread state goals.
+- [Java SE 25 — Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): contrasting `Optional.orElseGet()` and `Optional.orElseThrow()`.
+- [JDK 25 — Release Notes](https://openjdk.org/projects/jdk/25): context on stable vs. preview APIs when upgrading JDKs.
 
-## Kết luận
+## Conclusion
 
-**Đọc ScopedValue đúng không chỉ là gọi `get()`.** Cần hiểu binding có đang hiện diện trên thread và trong scope hay không, giá trị đã bind có thể là `null` hay không, và dữ liệu thiếu có được phép dùng mặc định hay phải coi là lỗi. Với Java 25, bốn công cụ cốt lõi là **`get()` cho đường xử lý bắt buộc**, **`isBound()` để phân nhánh**, **`orElse(…)` cho fallback hợp lệ** và **`orElseThrow(…)` để fail-fast có thông điệp rõ ràng**.
+**Reading a `ScopedValue` properly is more than just calling `get()`.** You must know whether a binding is active on the current thread and scope, whether a bound value can be `null`, and whether missing data allows a default or must be treated as an error. In Java 25, the four core tools are **`get()` for mandatory paths**, **`isBound()` for branching**, **`orElse(…)` for valid fallbacks**, and **`orElseThrow(…)` for fail-fast clarity**.
 
-Kết hợp chúng với `ScopedValue.where(…).run/call`, bạn có một cách truyền context không cần kéo dài danh sách tham số, có phạm vi sống ngắn và tự khôi phục sau callback. Nhưng context vẫn thuộc về thread/scope cụ thể, không tự đi qua mọi executor, không làm objects trở nên immutable và không thay thế authentication hay hệ thống tracing. Nắm chắc **unbound/bound-null/bound-value**, chọn fallback theo hợp đồng nghiệp vụ và kiểm thử cả nhánh lỗi là nền tảng để sử dụng ScopedValue an toàn trong ứng dụng Java hiện đại.
+Combined with `ScopedValue.where(…).run/call`, you get a way to pass context without lengthening parameter lists, with short lifetimes and automatic post-callback restoration. Still, context belongs to a specific thread and scope, does not cross arbitrary executors automatically, does not make objects immutable, and does not replace authentication or tracing systems. Mastering **unbound / bound-null / bound-value**, choosing fallbacks by business contract, and testing error paths form the foundation for using `ScopedValue` safely in modern Java applications.

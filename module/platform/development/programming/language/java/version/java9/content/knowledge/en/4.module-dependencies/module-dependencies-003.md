@@ -1,21 +1,21 @@
-# requires static cho phụ thuộc cần lúc biên dịch
+# requires static for Compile-Time-Only Dependencies
 
-## 1. Mục đích của requires static
+## 1. Purpose of requires static
 
-Trong Java Platform Module System (JPMS), directive **requires** khai báo một module phụ thuộc mà module hiện tại cần đọc. Mặc định, phụ thuộc đó phải được tìm thấy khi biên dịch và khi tạo cấu hình module lúc chạy.
+In the Java Platform Module System (JPMS), the **requires** directive declares a dependent module that the current module needs to read. By default, that dependency must be found at compile time and when creating the module configuration at runtime.
 
-Directive **requires static** biểu thị một phụ thuộc có hai yêu cầu khác nhau theo từng giai đoạn:
+The **requires static** directive expresses a dependency with different requirements across stages:
 
-- **Khi biên dịch:** module được khai báo vẫn bắt buộc phải có mặt trên module path để javac phân giải kiểu và kiểm tra mã nguồn.
-- **Khi chạy:** module đó là tùy chọn. JVM có thể khởi động module hiện tại dù module phụ thuộc không có mặt trên module path.
+- **At compile time:** the declared module must still be present on the module path so javac can resolve types and check the source code.
+- **At runtime:** the module is optional. The JVM can start the current module even if the dependent module is absent from the module path.
 
-Cú pháp này phù hợp khi mã nguồn cần biết một kiểu ở thời điểm biên dịch nhưng ứng dụng không cần kiểu đó để thực hiện luồng chạy thông thường. Ví dụ phổ biến là thư viện annotation có retention ở mức CLASS, hoặc một integration tùy chọn mà ứng dụng chỉ dùng khi thành phần đó được cài đặt.
+This syntax is suitable when the source code needs to know about a type at compile time, yet the application does not need that type to execute its normal flow. Common examples are annotation libraries with CLASS-level retention, or an optional integration that the application only uses when that component is installed.
 
-**requires static** là một phần của JPMS từ Java 9 và vẫn được hỗ trợ trong các JDK hiện hành.
+**requires static** has been part of JPMS since Java 9 and remains supported in current JDKs.
 
-## 2. Cú pháp và vị trí khai báo
+## 2. Syntax and Declaration Placement
 
-Directive được đặt trong thân file module-info.java:
+The directive is placed inside the body of the module-info.java file:
 
 ~~~java
 module com.example.application {
@@ -23,13 +23,13 @@ module com.example.application {
 }
 ~~~
 
-Trong đó:
+Where:
 
-- **requires** khai báo một quan hệ phụ thuộc giữa các module.
-- **static** đánh dấu phụ thuộc là bắt buộc ở thời điểm biên dịch nhưng tùy chọn ở thời điểm chạy.
-- **com.example.annotations** là tên module cần phụ thuộc.
+- **requires** declares a dependency relationship between modules.
+- **static** marks the dependency as mandatory at compile time but optional at runtime.
+- **com.example.annotations** is the name of the module to depend on.
 
-Có thể kết hợp với **transitive**:
+It can be combined with **transitive**:
 
 ~~~java
 module com.example.api {
@@ -37,33 +37,33 @@ module com.example.api {
 }
 ~~~
 
-Kết hợp này giữ hai ý nghĩa:
+This combination carries two meanings:
 
-1. Module hiện tại cần module được chỉ định khi biên dịch.
-2. Module đọc module hiện tại cũng được hưởng quan hệ readability bắc cầu đối với module được chỉ định khi module đó được phân giải.
+1. The current module requires the specified module at compile time.
+2. Modules that read the current module also gain transitive readability to the specified module when that module is resolved.
 
-Các modifier của requires có thể kết hợp theo cú pháp của module declaration. Mỗi module chỉ khai báo một directive requires cho một module đích; nếu cần nhiều thuộc tính, kết hợp modifier trong cùng directive.
+Modifiers of requires can be combined according to the syntax of module declarations. Each module declares only one requires directive per target module; if multiple attributes are needed, combine the modifiers in the same directive.
 
-Mọi named module thông thường đều có phụ thuộc ngầm định vào **java.base**. Không cần khai báo requires static java.base.
+Every normal named module has an implicit dependency on **java.base**. You do not need to declare requires static java.base.
 
-## 3. So sánh requires và requires static
+## 3. Comparing requires and requires static
 
-| Directive | Bắt buộc khi biên dịch | Bắt buộc khi chạy | Ý nghĩa chính |
+| Directive | Mandatory at Compile Time | Mandatory at Runtime | Primary Meaning |
 |---|---|---|---|
-| requires M | Có | Có | Phụ thuộc cần thiết ở cả hai giai đoạn |
-| requires static M | Có | Không | Phụ thuộc cần để biên dịch, có thể vắng mặt khi chạy |
-| requires transitive M | Có | Có | Phụ thuộc bắt buộc và được truyền readability cho module đọc module hiện tại |
-| requires static transitive M | Có | Không | Phụ thuộc cần khi biên dịch, tùy chọn khi chạy và có tính bắc cầu |
+| requires M | Yes | Yes | Dependency required in both phases |
+| requires static M | Yes | No | Dependency needed for compilation, may be absent at runtime |
+| requires transitive M | Yes | Yes | Mandatory dependency with readability propagated to modules reading the current module |
+| requires static transitive M | Yes | No | Dependency needed at compile time, optional at runtime, and transitive |
 
-**Readability** là quyền một module đọc các kiểu được module khác export. Nó không đồng nghĩa với quyền truy cập mọi package hoặc mọi thành viên; quyền truy cập vẫn tuân theo exports, opens và các quy tắc truy cập của Java.
+**Readability** is the right of a module to read types exported by another module. It does not equate to access to every package or every member; access still follows exports, opens, and Java access rules.
 
-Một điểm quan trọng: requires static không làm cho kiểu của module phụ thuộc tự biến mất khỏi bytecode. Nếu chương trình thực sự tải hoặc gọi một lớp thuộc module tùy chọn trong lúc module đó vắng mặt, thao tác đó vẫn có thể thất bại với lỗi liên kết hoặc lỗi nạp lớp. Tính tùy chọn chỉ có nghĩa là JPMS không bắt buộc module đó phải hiện diện để phân giải module hiện tại.
+An important point: requires static does not automatically make types from the dependent module disappear from bytecode. If the program actually loads or invokes a class belonging to the optional module while that module is absent, that operation can still fail with a linkage error or class-loading error. Optionality only means JPMS does not require that module to be present in order to resolve the current module.
 
-## 4. Vòng đời của phụ thuộc static
+## 4. Lifecycle of a static Dependency
 
-### 4.1. Khi biên dịch
+### 4.1. At Compile Time
 
-Giả sử module ứng dụng khai báo:
+Suppose the application module declares:
 
 ~~~java
 module com.example.application {
@@ -71,37 +71,37 @@ module com.example.application {
 }
 ~~~
 
-Khi biên dịch, javac phải tìm được module com.example.annotations trên module path hoặc trong module source path. Nếu không tìm thấy, compiler không thể phân giải module và sẽ báo lỗi.
+During compilation, javac must locate the com.example.annotations module on the module path or in the module source path. If it cannot be found, the compiler cannot resolve the module and will report an error.
 
-Lý do là mã nguồn ứng dụng có thể import và sử dụng kiểu do module phụ thuộc cung cấp. Compiler cần biết định nghĩa kiểu đó để kiểm tra tên, kiểu dữ liệu, annotation và chữ ký phương thức.
+The reason is that application source code may import and use types provided by the dependent module. The compiler needs those type definitions to verify names, data types, annotations, and method signatures.
 
-### 4.2. Khi chạy
+### 4.2. At Runtime
 
-Khi tạo cấu hình module, JVM không bắt buộc phải tìm thấy module được yêu cầu bằng requires static.
+When building the module configuration, the JVM does not require finding a module requested via requires static.
 
-Có hai tình huống:
+There are two scenarios:
 
-- **Module có mặt trên module path:** module đó có thể được phân giải và sử dụng theo quan hệ module đã khai báo.
-- **Module vắng mặt:** module hiện tại vẫn có thể được phân giải nếu các phụ thuộc bắt buộc khác đều hợp lệ. Mã chạy không được thực hiện thao tác cần nạp lớp từ module đã vắng mặt.
+- **The module is present on the module path:** that module can be resolved and used according to the declared module relationships.
+- **The module is absent:** the current module can still be resolved if all other mandatory dependencies are valid. Runtime code must not perform operations that require loading classes from the absent module.
 
-Ví dụ, một annotation có retention CLASS được ghi vào file class nhưng không được cung cấp qua Core Reflection API ở runtime. Ứng dụng có thể biên dịch với module annotation, sau đó chạy mà không cần đóng gói module annotation nếu chương trình không cần đọc annotation đó bằng reflection.
+For example, an annotation with CLASS retention is written into class files but is not exposed via the Core Reflection API at runtime. The application can compile against the annotation module, then run without packaging the annotation module if the program does not need to read that annotation via reflection.
 
-### 4.3. Khi mã chạy thật sự cần module tùy chọn
+### 4.3. When Runtime Code Actually Needs the Optional Module
 
-requires static không tự động thay thế implementation, không tạo lớp dự phòng và không xử lý lỗi thiếu dependency. Nếu chương trình gọi một lớp thuộc module đang vắng mặt, JVM có thể ném NoClassDefFoundError hoặc một lỗi liên kết tương ứng.
+requires static does not automatically supply a fallback implementation, generate stub classes, or handle missing dependency errors. If the program invokes a class belonging to an absent module, the JVM may throw NoClassDefFoundError or a corresponding linkage error.
 
-Vì vậy, mã sử dụng phụ thuộc tùy chọn cần được thiết kế để chỉ tải hoặc gọi lớp đó khi module đã được cung cấp. Có thể tách phần tích hợp tùy chọn thành module riêng, hoặc kiểm tra cấu hình triển khai trước khi kích hoạt tính năng.
+Therefore, code using an optional dependency must be designed to load or invoke that class only when the module has been provided. You can isolate the optional integration into a separate module or check the deployment configuration before activating the feature.
 
-## 5. Ví dụ hoàn chỉnh: annotation chỉ cần khi biên dịch
+## 5. Complete Example: Compile-Time-Only Annotation
 
-Ví dụ gồm hai module:
+The example consists of two modules:
 
-- **com.example.trace** cung cấp annotation BuildTrace.
-- **com.example.app** sử dụng annotation này và khai báo requires static.
+- **com.example.trace** provides the BuildTrace annotation.
+- **com.example.app** uses this annotation and declares requires static.
 
-Annotation được đặt retention là CLASS. Nó được lưu trong file class nhưng không cần được nạp để chạy chương trình thông thường.
+The annotation is given CLASS retention. It is stored in the class file but does not need to be loaded to run the normal program.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ~~~text
 src/
@@ -113,7 +113,7 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-### 5.2. Module annotation
+### 5.2. Annotation Module
 
 File src/com.example.trace/module-info.java:
 
@@ -140,9 +140,9 @@ public @interface BuildTrace {
 }
 ~~~
 
-Annotation này được compiler ghi vào metadata của class. Vì retention là CLASS, annotation không được trả về qua các API reflection thông thường tại runtime.
+This annotation is written by the compiler into class metadata. Because the retention is CLASS, the annotation is not returned by standard reflection APIs at runtime.
 
-### 5.3. Module ứng dụng
+### 5.3. Application Module
 
 File src/com.example.app/module-info.java:
 
@@ -167,17 +167,17 @@ public final class Main {
 }
 ~~~
 
-Ở đây, ứng dụng cần BuildTrace để biên dịch nên module com.example.trace phải có mặt trong giai đoạn javac. Khi chạy, annotation CLASS không cần được nạp để thực thi main.
+Here, the application needs BuildTrace to compile, so the com.example.trace module must be present during the javac phase. At runtime, the CLASS annotation does not need to be loaded to execute main.
 
-### 5.4. Biên dịch cả hai module
+### 5.4. Compiling Both Modules
 
-Chạy lệnh tại thư mục chứa src:
+Run the command from the directory containing src:
 
 ~~~bash
 javac --module-source-path src -d out -m com.example.trace,com.example.app
 ~~~
 
-Sau lệnh này, thư mục out có cấu trúc:
+After this command, the out directory has the structure:
 
 ~~~text
 out/
@@ -189,25 +189,25 @@ out/
     └── com/example/app/Main.class
 ~~~
 
-Module annotation có mặt trong out để javac phân giải kiểu BuildTrace. File module-info.class của ứng dụng ghi nhận quan hệ requires static.
+The annotation module is present in out so javac can resolve the BuildTrace type. The application's module-info.class file records the requires static relationship.
 
-### 5.5. Chạy khi module annotation có mặt
+### 5.5. Running When the Annotation Module Is Present
 
 ~~~bash
 java --module-path out -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Application runs without optional module.
 ~~~
 
-### 5.6. Chạy khi module annotation vắng mặt
+### 5.6. Running When the Annotation Module Is Absent
 
-Để kiểm chứng phụ thuộc thực sự tùy chọn ở runtime, tạo module path mới chỉ chứa output của ứng dụng.
+To verify that the dependency is genuinely optional at runtime, create a new module path containing only the application's output.
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 mkdir runtime
@@ -215,7 +215,7 @@ cp -R out/com.example.app runtime/
 java --module-path runtime -m com.example.app/com.example.app.Main
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory runtime
@@ -223,29 +223,29 @@ Copy-Item -Recurse out/com.example.app runtime/
 java --module-path runtime -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả vẫn là:
+The output is still:
 
 ~~~text
 Application runs without optional module.
 ~~~
 
-Module com.example.trace không có trong runtime nhưng JVM vẫn phân giải và chạy com.example.app. Đây là hành vi mà requires static cung cấp.
+The com.example.trace module is not present at runtime, yet the JVM still resolves and runs com.example.app. This is the behavior provided by requires static.
 
-Ví dụ đã được biên dịch và chạy thử với JDK 24.0.2 ở cả hai trường hợp: module annotation có mặt và module annotation vắng mặt.
+The example was compiled and tested with JDK 24.0.2 in both cases: with the annotation module present and with the annotation module absent.
 
-## 6. Khi nào nên dùng requires static?
+## 6. When Should You Use requires static?
 
-Nên cân nhắc directive này trong các trường hợp sau:
+Consider this directive in the following cases:
 
-- **Annotation chỉ phục vụ biên dịch:** mã nguồn dùng annotation để compiler hoặc công cụ build đọc metadata, nhưng ứng dụng không cần annotation ở runtime. Ví dụ cần retention CLASS.
-- **Tích hợp tùy chọn:** module có thể biên dịch với API của một integration, nhưng luồng chạy cơ bản không yêu cầu integration đó.
-- **API có phụ thuộc tùy chọn:** module công khai một API có kiểu liên quan đến module khác và muốn truyền readability ở thời điểm biên dịch bằng requires static transitive. Cần thiết kế rõ điều kiện runtime để người dùng API không vô tình gọi kiểu vắng mặt.
+- **Compile-time-only annotations:** source code uses annotations so the compiler or build tools can read metadata, while the application does not need the annotations at runtime. For example, CLASS retention is sufficient.
+- **Optional integrations:** a module can compile against an integration's API, while the basic execution flow does not require that integration.
+- **APIs with optional dependencies:** a module exposes an API with types related to another module and wants to propagate readability at compile time via requires static transitive. Runtime conditions must be designed clearly so API consumers do not accidentally call an absent type.
 
-Không nên dùng requires static cho module mà ứng dụng luôn cần để khởi động hoặc xử lý nghiệp vụ chính. Trường hợp đó nên dùng requires thông thường để hệ thống phát hiện thiếu dependency ngay khi phân giải module.
+Do not use requires static for modules that the application always needs to start up or handle core business logic. In that case, use regular requires so the system detects a missing dependency right at module resolution.
 
-## 7. requires static transitive trong API
+## 7. requires static transitive in APIs
 
-Giả sử module com.example.api công khai một API có sử dụng kiểu từ module com.example.annotations. Nếu các module tiêu thụ API cần đọc kiểu annotation đó trong lúc biên dịch, có thể khai báo:
+Suppose module com.example.api exposes an API that uses types from module com.example.annotations. If modules consuming the API need to read that annotation type during compilation, you can declare:
 
 ~~~java
 module com.example.api {
@@ -254,79 +254,79 @@ module com.example.api {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- com.example.api bắt buộc cần com.example.annotations khi biên dịch.
-- Module đọc com.example.api được truyền quan hệ readability tới com.example.annotations.
-- Ở runtime, com.example.annotations vẫn là phụ thuộc tùy chọn.
+- com.example.api strictly requires com.example.annotations at compile time.
+- Modules reading com.example.api are propagated readability to com.example.annotations.
+- At runtime, com.example.annotations remains an optional dependency.
 
-Không nên thêm transitive chỉ để làm cho tất cả module downstream nhìn thấy dependency. Modifier này ảnh hưởng tới module graph của các module tiêu thụ API và nên được dùng khi đó thực sự là một phần của hợp đồng API.
+Do not add transitive just to make a dependency visible to all downstream modules. This modifier affects the module graph of API-consuming modules and should only be used when it is genuinely part of the API contract.
 
-Nếu kiểu từ module tùy chọn xuất hiện trong chữ ký public, người dùng API cần hiểu rằng họ vẫn phải cung cấp module đó khi thực thi những thao tác cần kiểu này. Readability ở thời điểm biên dịch không bảo đảm lớp có mặt ở runtime.
+If a type from an optional module appears in public signatures, API consumers must understand that they still have to provide that module when executing operations that require that type. Compile-time readability does not guarantee the class is present at runtime.
 
-## 8. Phân biệt với cấu hình dependency của Maven và Gradle
+## 8. Distinguishing from Maven and Gradle Dependency Configurations
 
-requires static là directive của JPMS. Nó điều khiển quan hệ module và yêu cầu phân giải module ở compile time/runtime.
+requires static is a JPMS directive. It controls module relationships and module resolution requirements at compile time/runtime.
 
-Nó không tự quyết định thư viện có được đóng gói vào ứng dụng hay không. Việc tải, đóng gói hoặc loại dependency vẫn do công cụ build và cấu hình triển khai quyết định.
+It does not by itself decide whether a library is packaged into the application. Downloading, packaging, or excluding dependencies is still determined by the build tool and deployment configuration.
 
-Một số cấu hình như compileOnly trong Gradle hoặc dependency scope tương ứng trong công cụ build có mục tiêu gần giống về mặt vòng đời dependency, nhưng chúng không thay thế module-info.java. Cần cấu hình cả module graph và dependency của build khi dự án sử dụng JPMS.
+Some configurations such as compileOnly in Gradle or corresponding dependency scopes in build tools have similar goals regarding dependency lifecycle, but they do not replace module-info.java. Both the module graph and build dependencies must be configured when a project uses JPMS.
 
-Ví dụ: nếu module annotation cần cho javac nhưng không cần ở runtime, dự án phải bảo đảm compiler nhìn thấy annotation module trong lúc biên dịch. Đồng thời, gói runtime có thể loại module đó khi ứng dụng không cần nó. Chỉ viết requires static không tự động loại JAR khỏi thư mục phân phối.
+For example, if an annotation module is needed for javac but not at runtime, the project must ensure the compiler sees the annotation module during compilation. Meanwhile, the runtime package can exclude that module when the application does not need it. Simply writing requires static does not automatically exclude the JAR from the distribution directory.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| javac báo không tìm thấy module | Module phụ thuộc không có trên module path khi biên dịch | Bổ sung module vào module path hoặc module source path |
-| Biên dịch được nhưng chạy báo NoClassDefFoundError | Mã đã thực sự tải hoặc gọi kiểu thuộc module tùy chọn đang vắng mặt | Chỉ kích hoạt phần mã cần dependency khi dependency có mặt; hoặc chuyển sang requires thông thường nếu dependency là bắt buộc |
-| Ứng dụng chạy được nhưng reflection không tìm thấy annotation | Annotation dùng RetentionPolicy.CLASS nên không có trong dữ liệu annotation runtime | Nếu cần đọc annotation bằng reflection, dùng RetentionPolicy.RUNTIME và cung cấp module annotation ở runtime |
-| Dùng requires static cho thư viện cốt lõi | Phụ thuộc thực tế luôn cần khi chạy | Dùng requires để JVM phát hiện thiếu module khi phân giải |
-| Nhầm requires static với compileOnly | Cho rằng directive JPMS tự loại JAR khỏi gói triển khai | Cấu hình riêng dependency scope và packaging của công cụ build |
-| Khai báo transitive không cần thiết | Truyền readability cho mọi module tiêu thụ dù API không cần | Chỉ dùng transitive khi phụ thuộc là một phần của hợp đồng API |
-| Thiếu module khi chạy tính năng tùy chọn | Tính năng gọi trực tiếp lớp từ module không có mặt | Tách integration thành module riêng hoặc kiểm tra cấu hình trước khi tải lớp |
+| javac reports module not found | The dependent module is not on the module path during compilation | Add the module to the module path or module source path |
+| Compiles fine, but throws NoClassDefFoundError at runtime | Code actually loaded or invoked a type from the absent optional module | Only activate code needing the dependency when the dependency is present; or switch to regular requires if the dependency is mandatory |
+| Application runs, but reflection cannot find the annotation | The annotation uses RetentionPolicy.CLASS, so it is absent from runtime annotation data | If reading the annotation via reflection is required, use RetentionPolicy.RUNTIME and provide the annotation module at runtime |
+| Using requires static for core libraries | The dependency is actually always required at runtime | Use requires so the JVM detects the missing module during resolution |
+| Confusing requires static with compileOnly | Assuming the JPMS directive automatically excludes the JAR from deployment packages | Configure the build tool's dependency scope and packaging separately |
+| Declaring unnecessary transitive | Propagating readability to all consuming modules even though the API does not need it | Only use transitive when the dependency is part of the API contract |
+| Missing module when running an optional feature | The feature directly calls classes from an absent module | Separate the integration into its own module or check configuration before loading classes |
 
-Lưu ý riêng về annotation: RetentionPolicy.CLASS không làm annotation biến mất khỏi file class; nó chỉ không cung cấp annotation đó qua reflection ở runtime. Nếu công cụ hoặc framework cần đọc annotation sau khi ứng dụng chạy, module annotation và annotation type phải có mặt khi thực hiện thao tác đó.
+Special note on annotations: RetentionPolicy.CLASS does not remove the annotation from the class file; it simply does not expose that annotation via reflection at runtime. If a tool or framework needs to read the annotation after the application starts, the annotation module and annotation type must be present when that operation runs.
 
-## 10. Kiểm tra module descriptor
+## 10. Inspecting the Module Descriptor
 
-Sau khi biên dịch, có thể dùng công cụ JDK để kiểm tra khai báo requires static trong module-info.class.
+After compilation, you can use JDK tools to inspect the requires static declaration in module-info.class.
 
-Xem thông tin module trong output:
+View module information in the output:
 
 ~~~bash
 jar --describe-module --file out/com.example.app/module-info.class
 ~~~
 
-Để xem cấu trúc class file chi tiết:
+To view detailed class file structure:
 
 ~~~bash
 javap -v out/com.example.app/module-info.class
 ~~~
 
-Trong kết quả javap, phần Module attribute có thể hiển thị cờ **ACC_STATIC_PHASE** trên dependency com.example.trace. Đây là cách biểu diễn nhị phân của modifier static trong requires. Nếu kết hợp transitive, cờ **ACC_TRANSITIVE** cũng được ghi nhận.
+In the javap output, the Module attribute section may show the **ACC_STATIC_PHASE** flag on the com.example.trace dependency. This is the binary representation of the static modifier in requires. If combined with transitive, the **ACC_TRANSITIVE** flag is also recorded.
 
-Khi kiểm tra, cần xác nhận:
+When inspecting, verify:
 
-- Tên module đích đúng với tên được khai báo trong module-info.java.
-- Dependency có cờ static phase.
-- Dependency không bị khai báo nhầm thành requires thông thường.
-- Cấu hình chạy không chứa module tùy chọn nếu muốn kiểm tra trường hợp vắng mặt.
+- The target module name matches the name declared in module-info.java.
+- The dependency has the static phase flag.
+- The dependency was not mistakenly declared as a regular requires.
+- The runtime configuration does not contain the optional module if you intend to test the absent-module scenario.
 
-## 11. Checklist sử dụng
+## 11. Usage Checklist
 
-- Xác định dependency thực sự chỉ bắt buộc khi biên dịch.
-- Đưa module phụ thuộc lên module path khi chạy javac.
-- Khai báo requires static trong module-info.java.
-- Không dùng requires static cho dependency cốt lõi cần ở runtime.
-- Kiểm tra code path để bảo đảm không tải kiểu tùy chọn khi module vắng mặt.
-- Nếu dùng annotation, chọn retention phù hợp với nhu cầu compile time hay reflection runtime.
-- Chỉ thêm transitive khi phụ thuộc thuộc hợp đồng API.
-- Cấu hình packaging riêng trong Maven, Gradle hoặc công cụ build đang sử dụng.
-- Kiểm thử cả hai trường hợp: dependency có mặt và dependency vắng mặt ở runtime.
-- Dùng javap hoặc jar để kiểm tra descriptor nhị phân sau khi biên dịch.
+- Identify dependencies that are genuinely required only at compile time.
+- Place the dependent module on the module path when running javac.
+- Declare requires static in module-info.java.
+- Do not use requires static for core dependencies needed at runtime.
+- Check code paths to ensure optional types are not loaded when the module is absent.
+- When using annotations, choose retention matching compile-time needs vs. runtime reflection needs.
+- Add transitive only when the dependency belongs to the API contract.
+- Configure packaging separately in Maven, Gradle, or the build tool in use.
+- Test both cases: dependency present and dependency absent at runtime.
+- Use javap or jar to verify the binary descriptor after compilation.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification — Module Declarations](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html) — cú pháp module declaration và requires directive.
-- [Java Virtual Machine Specification — The Module Attribute](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html) — cách biểu diễn các modifier của requires trong module-info.class.
+- [Java Language Specification — Module Declarations](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html) — module declaration syntax and requires directives.
+- [Java Virtual Machine Specification — The Module Attribute](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html) — how requires modifiers are represented in module-info.class.

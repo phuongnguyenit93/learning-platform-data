@@ -1,26 +1,26 @@
-# Thread.ofPlatform khi cần cấu hình platform thread
+# Thread.ofPlatform When Configuring Platform Threads
 
-Java 21 cung cấp `Thread.ofPlatform()` để tạo platform thread bằng một builder. Builder cho phép đặt tên thread, cấu hình daemon, priority, thread group, stack size, chính sách kế thừa `InheritableThreadLocal` và bộ xử lý exception không được bắt. Từ cùng builder, có thể tạo và chạy thread ngay, tạo thread chưa chạy, hoặc tạo `ThreadFactory` để tích hợp với executor.
+Java 21 provides `Thread.ofPlatform()` to create platform threads using a builder. The builder allows setting the thread name, daemon status, priority, thread group, stack size, `InheritableThreadLocal` inheritance policy, and uncaught exception handler. From the same builder, you can create and run a thread immediately, create an unstarted thread, or create a `ThreadFactory` to integrate with an executor.
 
-Platform thread vẫn cần thiết khi ứng dụng cần một thread gắn với tài nguyên hoặc hành vi của hệ điều hành, cần cấu hình các thuộc tính riêng của platform thread, hoặc cần dùng một nhóm worker có số lượng được kiểm soát. API builder này là API chính thức trong Java 21, không phải preview feature.
+Platform threads remain necessary when an application needs a thread tied to operating system resources or behavior, needs to configure platform-thread-specific attributes, or needs a worker group with a controlled count. This builder API is a standard API in Java 21, not a preview feature.
 
-## 1. Platform thread là gì và khi nào nên dùng?
+## 1. What Is a Platform Thread and When Should You Use One?
 
-Platform thread là thread được JVM ánh xạ trực tiếp tới thread của hệ điều hành trong các triển khai JVM thông dụng. Hệ điều hành chịu trách nhiệm lập lịch thực thi platform thread. Mỗi platform thread thường cần tài nguyên native như stack và cấu trúc quản lý thread, vì vậy tạo số lượng rất lớn có thể tiêu tốn đáng kể bộ nhớ và tài nguyên hệ thống.
+A platform thread is a thread mapped directly by the JVM to an operating system thread in mainstream JVM implementations. The operating system is responsible for scheduling platform thread execution. Each platform thread typically requires native resources such as a stack and thread management structures, so creating a very large number of them can consume substantial memory and system resources.
 
-Các trường hợp phù hợp với platform thread:
+Cases well suited for platform threads:
 
-- Một số lượng worker hữu hạn, được kiểm soát, chẳng hạn pool xử lý tác vụ CPU-bound.
-- Tác vụ cần tương tác với API native hoặc thư viện phụ thuộc vào đặc tính của OS thread.
-- Tác vụ cần cấu hình priority, daemon, thread group hoặc stack size của platform thread.
-- Thread nền có vòng đời dài, có tên rõ ràng để theo dõi trong log, debugger và công cụ giám sát.
-- Tích hợp với API hiện có nhận `ThreadFactory` và cần factory tạo platform thread theo cấu hình riêng.
+- A finite, controlled number of workers, such as a pool handling CPU-bound tasks.
+- Tasks that need to interact with native APIs or libraries dependent on OS thread characteristics.
+- Tasks requiring configuration of platform thread priority, daemon status, thread group, or stack size.
+- Long-lived background threads with clear names for tracking in logs, debuggers, and monitoring tools.
+- Integration with existing APIs that accept a `ThreadFactory` and require a factory creating platform threads with specific settings.
 
-Nếu ứng dụng cần chạy hàng chục nghìn tác vụ chờ I/O đồng thời, virtual thread thường là lựa chọn phù hợp hơn vì chi phí mỗi thread thấp hơn. Với tác vụ CPU-bound, virtual thread không làm tăng số lõi xử lý; một pool platform thread có kích thước hợp lý thường dễ kiểm soát hơn. Việc chọn loại thread cần dựa trên đặc điểm workload và yêu cầu tích hợp, không chỉ dựa trên số lượng thread mong muốn.
+If an application needs to run tens of thousands of concurrent I/O-waiting tasks, virtual threads are usually a better choice because the per-thread overhead is lower. For CPU-bound tasks, virtual threads do not increase the number of processing cores; an appropriately sized platform thread pool is usually easier to control. Choosing the thread type should be based on workload characteristics and integration requirements, not solely on the desired thread count.
 
-## 2. Tạo platform thread bằng Thread.ofPlatform
+## 2. Creating Platform Threads with Thread.ofPlatform
 
-`Thread.ofPlatform()` trả về một `Thread.Builder.OfPlatform`. Có thể cấu hình builder rồi gọi `start(task)` để tạo và khởi chạy thread:
+`Thread.ofPlatform()` returns a `Thread.Builder.OfPlatform`. You can configure the builder and then call `start(task)` to create and start the thread:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -31,9 +31,9 @@ Thread worker = Thread.ofPlatform()
         });
 ```
 
-`start(Runnable)` tạo một thread mới và lập lịch để nó thực thi task. Phương thức trả về chính đối tượng `Thread` đã được khởi chạy; có thể dùng đối tượng này để gọi `join()`, `interrupt()`, kiểm tra trạng thái hoặc đọc tên thread.
+`start(Runnable)` creates a new thread and schedules it to execute the task. The method returns the started `Thread` object itself; you can use it to call `join()`, `interrupt()`, inspect state, or read the thread name.
 
-Nếu muốn tạo thread trước rồi tự quyết định thời điểm chạy, dùng `unstarted(task)`:
+If you want to create the thread first and decide when to run it yourself, use `unstarted(task)`:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -44,15 +44,15 @@ prepareResources();
 worker.start();
 ```
 
-`unstarted` chỉ tạo thread ở trạng thái chưa chạy. Task bắt đầu sau khi gọi `start()` trên đối tượng trả về. Một đối tượng `Thread` chỉ có thể được start một lần; nếu cần thực hiện task lần nữa, hãy tạo thread mới từ builder hoặc dùng executor.
+`unstarted` only creates the thread in an unstarted state. The task begins after calling `start()` on the returned object. A `Thread` object can only be started once; if you need to run the task again, create a new thread from the builder or use an executor.
 
-## 3. Cấu hình các thuộc tính của platform thread
+## 3. Configuring Platform Thread Properties
 
-`Thread.Builder.OfPlatform` mở rộng `Thread.Builder` và cung cấp các cấu hình riêng cho platform thread. Các lời gọi cấu hình trả lại builder để có thể nối chuỗi.
+`Thread.Builder.OfPlatform` extends `Thread.Builder` and provides configuration options specific to platform threads. Configuration calls return the builder so they can be chained.
 
-### Đặt tên thread
+### Naming Threads
 
-Có thể đặt một tên cố định:
+You can set a fixed name:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -60,7 +60,7 @@ Thread worker = Thread.ofPlatform()
         .start(() -> processImage());
 ```
 
-Khi tạo nhiều thread cùng vai trò, dùng tên có prefix và bộ đếm:
+When creating multiple threads for the same role, use a name with a prefix and counter:
 
 ```java
 Thread.Builder.OfPlatform builder = Thread.ofPlatform()
@@ -70,11 +70,11 @@ Thread first = builder.start(() -> processImage("one.png"));
 Thread second = builder.start(() -> processImage("two.png"));
 ```
 
-Tên được tạo bằng cách nối prefix với giá trị bộ đếm. Bộ đếm tăng sau mỗi lần builder tạo thread, giúp log dễ phân biệt worker. Với `ThreadFactory` được tạo từ builder này, factory có bản sao bộ đếm riêng bắt đầu từ giá trị hiện tại khi factory được tạo.
+Names are formed by appending the counter value to the prefix. The counter increments each time the builder creates a thread, making workers easy to distinguish in logs. For a `ThreadFactory` created from this builder, the factory has its own copy of the counter starting from the current value at the time the factory is created.
 
-### Cấu hình daemon
+### Configuring Daemon Status
 
-Platform thread mặc định kế thừa trạng thái daemon từ thread tạo ra nó. Có thể đặt rõ trạng thái:
+By default, a platform thread inherits its daemon status from the thread that creates it. You can set the status explicitly:
 
 ```java
 Thread background = Thread.ofPlatform()
@@ -83,13 +83,13 @@ Thread background = Thread.ofPlatform()
         .start(() -> reportMetrics());
 ```
 
-Thread daemon không giữ JVM tiếp tục chạy khi tất cả thread non-daemon đã kết thúc. Vì vậy, chỉ dùng daemon cho công việc nền có thể bị dừng khi tiến trình thoát, chẳng hạn tác vụ giám sát phụ trợ. Với công việc cần hoàn tất hoặc cần đóng tài nguyên có trật tự, hãy dùng non-daemon thread và cơ chế shutdown/join rõ ràng.
+Daemon threads do not keep the JVM running once all non-daemon threads have terminated. Therefore, only use daemon threads for background work that can safely stop when the process exits, such as auxiliary monitoring tasks. For work that must complete or close resources cleanly, use non-daemon threads and an explicit shutdown/join mechanism.
 
-`daemon()` không tham số là cách viết tắt của `daemon(true)`. Có thể dùng `daemon(false)` để yêu cầu thread non-daemon. Trạng thái daemon phải được thiết lập trước khi thread bắt đầu chạy.
+The no-argument `daemon()` is shorthand for `daemon(true)`. You can use `daemon(false)` to request a non-daemon thread. Daemon status must be configured before the thread starts running.
 
-### Cấu hình priority
+### Configuring Priority
 
-`priority(int)` đặt priority trong phạm vi từ `Thread.MIN_PRIORITY` đến `Thread.MAX_PRIORITY`:
+`priority(int)` sets priority in the range from `Thread.MIN_PRIORITY` to `Thread.MAX_PRIORITY`:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -98,11 +98,11 @@ Thread worker = Thread.ofPlatform()
         .start(() -> performMaintenance());
 ```
 
-Priority mặc định được kế thừa từ thread tạo ra thread mới. Giá trị priority có thể ảnh hưởng cách JVM và hệ điều hành lập lịch, nhưng mức độ ảnh hưởng phụ thuộc nền tảng và môi trường chạy. Không dùng priority để bảo đảm thứ tự thực thi, fairness hoặc đồng bộ dữ liệu. Nếu truyền giá trị ngoài phạm vi hợp lệ, builder ném `IllegalArgumentException`.
+The default priority is inherited from the creating thread. Priority values can influence how the JVM and operating system schedule threads, though the degree of impact depends on the platform and runtime environment. Do not use priority to guarantee execution order, fairness, or data synchronization. Passing a value outside the valid range causes the builder to throw `IllegalArgumentException`.
 
-### Chọn ThreadGroup
+### Selecting a ThreadGroup
 
-`group(ThreadGroup)` chỉ định nhóm cho platform thread:
+`group(ThreadGroup)` specifies a group for the platform thread:
 
 ```java
 ThreadGroup group = new ThreadGroup("batch-workers");
@@ -113,11 +113,11 @@ Thread worker = Thread.ofPlatform()
         .start(() -> runBatch());
 ```
 
-Nếu không chỉ định, thread thường kế thừa group từ thread tạo ra nó. `ThreadGroup` chủ yếu hữu ích khi tích hợp với hệ thống cũ hoặc công cụ quản lý thread đang dùng group; phần lớn ứng dụng hiện đại có thể quản lý worker bằng executor và `ThreadFactory` thay vì tự xây dựng cây group.
+If unspecified, the thread normally inherits the group from its creating thread. `ThreadGroup` is primarily useful when integrating with legacy systems or thread management tools that use groups; most modern applications can manage workers with executors and `ThreadFactory` instead of building a group hierarchy manually.
 
-### Điều chỉnh stack size
+### Adjusting Stack Size
 
-`stackSize(long)` truyền kích thước stack mong muốn cho JVM khi tạo platform thread:
+`stackSize(long)` passes a desired stack size hint to the JVM when creating the platform thread:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -126,11 +126,11 @@ Thread worker = Thread.ofPlatform()
         .start(() -> parseDeepStructure());
 ```
 
-Đơn vị là byte. Giá trị `0` được bỏ qua; giá trị âm gây `IllegalArgumentException`. Đây chỉ là gợi ý cho JVM: tác động phụ thuộc nền tảng, JVM có thể áp dụng giới hạn tối thiểu/tối đa hoặc không dùng đúng giá trị được yêu cầu. Không nên điều chỉnh stack size theo cảm tính; chỉ cân nhắc khi đã đo đạc workload, hiểu yêu cầu đệ quy và kiểm thử trên môi trường triển khai.
+The unit is bytes. A value of `0` is ignored; negative values throw `IllegalArgumentException`. This is only a hint to the JVM: its effect is platform-dependent, and the JVM may enforce minimum/maximum limits or not use the exact requested value. Do not adjust stack size by guesswork; only consider it after profiling the workload, understanding recursion requirements, and testing on the deployment environment.
 
-### Kiểm soát kế thừa InheritableThreadLocal
+### Controlling InheritableThreadLocal Inheritance
 
-Theo mặc định, thread mới kế thừa giá trị khởi tạo của các biến `InheritableThreadLocal` từ thread tạo ra nó. Có thể tắt việc kế thừa này:
+By default, a new thread inherits the initial values of `InheritableThreadLocal` variables from the creating thread. This inheritance can be disabled:
 
 ```java
 Thread isolatedWorker = Thread.ofPlatform()
@@ -139,11 +139,11 @@ Thread isolatedWorker = Thread.ofPlatform()
         .start(() -> performIsolatedWork());
 ```
 
-Tùy chọn này chỉ liên quan đến `InheritableThreadLocal`; nó không tự động sao chép hoặc xóa các `ThreadLocal` thông thường, cũng không phải cơ chế truyền context tổng quát. JDK mặc định kế thừa các giá trị ban đầu, bao gồm context class loader theo quy tắc kế thừa thread. Tắt kế thừa có thể ảnh hưởng thư viện đang trông đợi context được truyền xuống thread con, nên chỉ làm khi đã hiểu rõ context nào cần thiết.
+This option only affects `InheritableThreadLocal`; it does not automatically copy or clear ordinary `ThreadLocal` variables, nor is it a general context propagation mechanism. By default, the JDK inherits initial values, including the context class loader per thread inheritance rules. Disabling inheritance may affect libraries expecting context to be propagated to child threads, so only do so when you clearly understand what context is required.
 
-### Xử lý exception không được bắt
+### Handling Uncaught Exceptions
 
-`uncaughtExceptionHandler` đặt handler được gọi khi task kết thúc do một exception thoát khỏi `run()` mà không được bắt:
+`uncaughtExceptionHandler` sets the handler invoked when a task terminates due to an exception escaping `run()` without being caught:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -155,26 +155,26 @@ Thread worker = Thread.ofPlatform()
         .start(() -> importData());
 ```
 
-Handler này giúp ghi log hoặc phát tín hiệu giám sát cho lỗi không được xử lý. Nó không thay thế `try/catch` trong task, không xử lý exception đã được task bắt, và không tự khởi động lại công việc thất bại. Nếu cần retry hoặc quản lý kết quả tác vụ, hãy dùng cơ chế ở tầng ứng dụng hoặc `Future`/executor.
+This handler helps log or emit monitoring signals for unhandled errors. It does not replace `try/catch` inside the task, does not handle exceptions already caught by the task, and does not automatically restart failed work. If retries or task result management are needed, use an application-layer mechanism or `Future`/executor.
 
-## 4. Bảng tóm tắt cấu hình
+## 4. Configuration Summary Table
 
-| Phương thức builder | Công dụng | Ghi chú |
+| Builder Method | Purpose | Notes |
 |---|---|---|
-| `name(String)` | Đặt tên thread | Hữu ích cho log và giám sát |
-| `name(String, long)` | Đặt prefix và bộ đếm tên | Bộ đếm bắt đầu từ số không âm |
-| `daemon(boolean)` / `daemon()` | Đặt daemon status | Mặc định kế thừa từ thread tạo |
-| `priority(int)` | Đặt priority | Không bảo đảm thứ tự hoặc fairness |
-| `group(ThreadGroup)` | Chọn thread group | Thường chỉ cần khi tích hợp hệ thống dùng group |
-| `stackSize(long)` | Đưa ra gợi ý stack size | Phụ thuộc JVM và hệ điều hành |
-| `inheritInheritableThreadLocals(boolean)` | Bật/tắt kế thừa InheritableThreadLocal | Mặc định là `true` |
-| `uncaughtExceptionHandler(handler)` | Xử lý exception thoát khỏi task | Không thay thế xử lý lỗi nghiệp vụ |
+| `name(String)` | Set thread name | Useful for logs and monitoring |
+| `name(String, long)` | Set name prefix and counter | Counter starts from a non-negative number |
+| `daemon(boolean)` / `daemon()` | Set daemon status | Defaults to inheriting from creating thread |
+| `priority(int)` | Set priority | Does not guarantee ordering or fairness |
+| `group(ThreadGroup)` | Choose thread group | Usually only needed when integrating with group-based systems |
+| `stackSize(long)` | Provide stack size hint | JVM and OS dependent |
+| `inheritInheritableThreadLocals(boolean)` | Enable/disable `InheritableThreadLocal` inheritance | Defaults to `true` |
+| `uncaughtExceptionHandler(handler)` | Handle exceptions escaping a task | Does not replace business error handling |
 
-Các thuộc tính không được đặt tường minh thường kế thừa giá trị mặc định hoặc giá trị từ thread tạo theo hợp đồng của `Thread`. Nếu cần hành vi ổn định giữa các môi trường, hãy đặt rõ các thuộc tính có ý nghĩa với ứng dụng thay vì dựa vào ngữ cảnh tạo thread.
+Properties not set explicitly generally inherit defaults or values from the creating thread according to the `Thread` contract. If consistent behavior across environments is required, set application-relevant properties explicitly rather than relying on the thread creation context.
 
-## 5. Tạo ThreadFactory từ builder
+## 5. Creating a ThreadFactory from the Builder
 
-Khi cần tạo nhiều platform thread theo cùng một cấu hình, có thể gọi `factory()`:
+When you need to create multiple platform threads with the same configuration, call `factory()`:
 
 ```java
 import java.util.concurrent.ThreadFactory;
@@ -193,11 +193,11 @@ first.start();
 second.start();
 ```
 
-`factory()` tạo `ThreadFactory` áp dụng trạng thái builder tại thời điểm tạo factory. Factory trả về được thiết kế để có thể được nhiều thread gọi đồng thời. Mỗi lần `newThread(task)` tạo một thread mới nhưng chưa chạy; caller hoặc executor chịu trách nhiệm gọi `start()`.
+`factory()` creates a `ThreadFactory` that applies the builder's state at the time the factory is created. The returned factory is designed to be safe for concurrent calls from multiple threads. Each `newThread(task)` call creates a new unstarted thread; the caller or executor is responsible for calling `start()`.
 
-### Kết hợp với ExecutorService
+### Combining with ExecutorService
 
-Nhiều API executor nhận `ThreadFactory`, cho phép cấu hình platform thread ở một nơi rồi dùng lại:
+Many executor APIs accept a `ThreadFactory`, allowing platform thread settings to be configured in one place and reused:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -215,27 +215,27 @@ try (ExecutorService executor = Executors.newFixedThreadPool(4, factory)) {
 }
 ```
 
-Executor quản lý việc tái sử dụng worker, hàng đợi và vòng đời thực thi; `ThreadFactory` chỉ quyết định cách tạo thread. `newFixedThreadPool` giới hạn số worker platform thread ở mức đã cấu hình. Nếu cần giới hạn cả số task đang chờ, phải chọn executor hoặc cơ chế backpressure phù hợp; kích thước pool cố định không tự giới hạn kích thước hàng đợi mặc định.
+The executor manages worker reuse, queuing, and execution lifecycle; `ThreadFactory` only determines how threads are created. `newFixedThreadPool` bounds the number of platform worker threads to the configured level. If you also need to bound the number of queued tasks, you must choose an appropriate executor or backpressure mechanism; a fixed pool size does not automatically bound the default queue size.
 
-`ExecutorService` trong Java 21 hỗ trợ `AutoCloseable`, vì vậy có thể dùng try-with-resources để đóng executor và chờ các task đã được submit hoàn tất theo hợp đồng `close()`.
+`ExecutorService` in Java 21 supports `AutoCloseable`, so you can use try-with-resources to close the executor and wait for submitted tasks to finish according to the `close()` contract.
 
-## 6. Chọn platform thread hay virtual thread
+## 6. Choosing Platform Threads vs. Virtual Threads
 
-Java 21 cung cấp cả `Thread.ofPlatform()` và `Thread.ofVirtual()`. Hai builder có một số cấu hình chung như tên, `ThreadFactory`, uncaught exception handler và kế thừa `InheritableThreadLocal`, nhưng cấu hình riêng của platform thread không áp dụng cho virtual thread.
+Java 21 provides both `Thread.ofPlatform()` and `Thread.ofVirtual()`. The two builders share some common settings such as name, `ThreadFactory`, uncaught exception handler, and `InheritableThreadLocal` inheritance, but platform-thread-specific settings do not apply to virtual threads.
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Requirement | Typically Appropriate Choice |
 |---|---|
-| Cần thread gắn với OS thread hoặc tương tác native | Platform thread |
-| Cần đặt daemon, priority, thread group hoặc stack size | Platform thread |
-| Cần số worker hữu hạn cho CPU-bound workload | Platform thread kết hợp executor có giới hạn |
-| Cần rất nhiều task đồng thời, chủ yếu chờ I/O | Virtual thread |
-| Cần tích hợp API nhận `ThreadFactory` nhưng muốn tạo platform worker | `Thread.ofPlatform().factory()` |
+| Need a thread tied to an OS thread or native interaction | Platform thread |
+| Need to configure daemon, priority, thread group, or stack size | Platform thread |
+| Need a finite number of workers for CPU-bound workloads | Platform thread with a bounded executor |
+| Need very high concurrency for primarily I/O-waiting tasks | Virtual thread |
+| Need to integrate with an API accepting `ThreadFactory` while creating platform workers | `Thread.ofPlatform().factory()` |
 
-Không nên tạo một platform thread mới cho mọi request nếu lượng request có thể tăng không giới hạn. Khi cần concurrency cao cho tác vụ blocking, virtual thread thường giảm chi phí quản lý thread; khi cần giới hạn tài nguyên hoặc chạy tác vụ CPU-bound, executor có số worker hữu hạn giúp kiểm soát tải.
+Do not create a new platform thread per request if request volume can grow unbounded. When high concurrency for blocking tasks is needed, virtual threads typically reduce thread management overhead; when resource bounding or CPU-bound execution is needed, a bounded-worker executor helps control load.
 
-## 7. Vòng đời, interrupt và phối hợp kết thúc
+## 7. Lifecycle, Interrupts, and Coordinating Termination
 
-Platform thread được khởi chạy bằng `start()` và kết thúc khi task hoàn tất hoặc thread thoát khỏi `run()`. Để đợi thread hoàn tất, dùng `join()`:
+A platform thread is launched with `start()` and terminates when the task finishes or the thread exits `run()`. To wait for the thread to finish, use `join()`:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -246,44 +246,44 @@ try {
     worker.join();
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Chuyển yêu cầu hủy hoặc kết thúc lên tầng gọi.
+    // Propagate the cancellation or termination request to the caller.
 }
 ```
 
-Nếu cần yêu cầu task dừng, dùng `interrupt()` và thiết kế task kiểm tra/truyền tiếp trạng thái interrupt tại các điểm phù hợp. Interrupt là tín hiệu hợp tác, không phải lệnh buộc thread dừng ngay. Các thao tác như `Thread.stop`, `suspend` và `resume` không phải cách quản lý vòng đời thread hiện đại và không nên dùng.
+If you need to ask a task to stop, use `interrupt()` and design the task to check/propagate interrupt status at appropriate points. Interrupts are a cooperative signal, not a command forcing a thread to stop immediately. Operations such as `Thread.stop`, `suspend`, and `resume` are not modern thread lifecycle management practices and should not be used.
 
-Với tác vụ được quản lý bởi executor, ưu tiên dùng `Future`, `ExecutorService.shutdown()`/`shutdownNow()` và quy trình đóng executor phù hợp thay vì tự điều khiển từng worker thread.
+For tasks managed by an executor, prefer `Future`, `ExecutorService.shutdown()`/`shutdownNow()`, and proper executor shutdown procedures rather than controlling individual worker threads directly.
 
-## 8. Lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Remedy |
 |---|---|---|
-| JVM thoát trước khi task nền hoàn tất | Thread được đặt daemon trong khi công việc cần hoàn thành | Dùng non-daemon thread và đóng/join có kiểm soát |
-| Log khó xác định worker nào gây lỗi | Không đặt tên hoặc nhiều thread có tên khó phân biệt | Dùng `name(prefix, start)` |
-| Kỳ vọng priority quyết định thứ tự | Priority phụ thuộc scheduler và nền tảng | Dùng queue, lock, semaphore hoặc executor để biểu diễn thứ tự/đồng bộ |
-| Stack overflow vẫn xảy ra dù đã đặt stack size | JVM/OS có thể bỏ qua hoặc điều chỉnh gợi ý stack | Đo đạc và kiểm thử trên JVM/OS triển khai; giảm đệ quy khi có thể |
-| Context không xuất hiện trong thread mới | Đã tắt kế thừa `InheritableThreadLocal` hoặc context dùng cơ chế khác | Xác định loại context và truyền tường minh khi cần |
-| Exception task không được log như mong đợi | Exception đã bị bắt trong task hoặc handler chưa được gắn cho thread | Xử lý lỗi trong task hoặc cấu hình uncaught handler đúng nơi |
-| Tạo quá nhiều native thread | Tạo platform thread không giới hạn cho workload có concurrency cao | Dùng pool có giới hạn hoặc đánh giá virtual thread |
+| JVM exits before background task completes | Thread was marked daemon while work needed to finish | Use a non-daemon thread and controlled shutdown/join |
+| Logs make it hard to identify which worker failed | Unnamed or indistinguishable thread names | Use `name(prefix, start)` |
+| Expecting priority to dictate ordering | Priority depends on scheduler and platform | Use queues, locks, semaphores, or executors to express ordering/synchronization |
+| Stack overflow still occurs despite setting stack size | JVM/OS may ignore or adjust the stack hint | Profile and test on target JVM/OS; reduce recursion when possible |
+| Context missing in the new thread | `InheritableThreadLocal` inheritance disabled or context uses another mechanism | Identify context type and propagate explicitly if needed |
+| Task exception not logged as expected | Exception was caught in task or handler wasn't attached to thread | Handle errors inside task or attach uncaught handler in the right place |
+| Creating too many native threads | Unbounded platform thread creation for high-concurrency workloads | Use a bounded pool or evaluate virtual threads |
 
-## 9. Checklist cấu hình platform thread
+## 9. Platform Thread Configuration Checklist
 
-- [ ] Đã xác định yêu cầu thực sự cần platform thread thay vì virtual thread.
-- [ ] Đã dùng `Thread.ofPlatform()` để tạo builder.
-- [ ] Đặt tên thread rõ ràng, đặc biệt với nhiều worker cùng vai trò.
-- [ ] Đã chọn daemon/non-daemon theo yêu cầu vòng đời task.
-- [ ] Không dựa vào priority để bảo đảm thứ tự hoặc đồng bộ.
-- [ ] Chỉ điều chỉnh stack size khi đã đo đạc và kiểm thử trên nền tảng đích.
-- [ ] Đã hiểu tác động của việc kế thừa `InheritableThreadLocal`.
-- [ ] Đã cấu hình uncaught exception handler nếu cần giám sát lỗi thoát khỏi task.
-- [ ] Dùng `ThreadFactory` và executor khi cần tái sử dụng cấu hình hoặc quản lý nhiều worker.
-- [ ] Có quy trình interrupt, join hoặc shutdown để kết thúc task có trật tự.
+- [ ] Confirmed that the requirement genuinely calls for a platform thread rather than a virtual thread.
+- [ ] Used `Thread.ofPlatform()` to obtain the builder.
+- [ ] Assigned clear thread names, especially for multiple workers sharing a role.
+- [ ] Selected daemon/non-daemon according to task lifecycle requirements.
+- [ ] Avoided relying on priority to guarantee ordering or synchronization.
+- [ ] Adjusted stack size only after measuring and testing on the target platform.
+- [ ] Understood the impact of `InheritableThreadLocal` inheritance.
+- [ ] Configured an uncaught exception handler if monitoring exceptions escaping tasks is needed.
+- [ ] Used `ThreadFactory` and executors when reusing configuration or managing multiple workers.
+- [ ] Established interrupt, join, or shutdown procedures for orderly task termination.
 
-## Tài liệu tham khảo
+## References
 
-- [Thread — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `Thread.ofPlatform()`, vòng đời thread, platform thread và virtual thread.
-- [Thread.Builder — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): cấu hình tên, kế thừa `InheritableThreadLocal`, uncaught exception handler, `start`, `unstarted` và `factory`.
-- [Thread.Builder.OfPlatform — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.OfPlatform.html): cấu hình daemon, priority, group và stack size.
-- [ThreadFactory — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadFactory.html): hợp đồng tạo thread cho executor và các API concurrency.
-- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): quản lý vòng đời executor, submit task và đóng executor.
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): bối cảnh lựa chọn virtual thread và mối quan hệ với platform thread trong Java 21.
+- [Thread — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `Thread.ofPlatform()`, thread lifecycle, platform threads, and virtual threads.
+- [Thread.Builder — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): configuring name, `InheritableThreadLocal` inheritance, uncaught exception handler, `start`, `unstarted`, and `factory`.
+- [Thread.Builder.OfPlatform — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.OfPlatform.html): configuring daemon, priority, group, and stack size.
+- [ThreadFactory — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadFactory.html): thread creation contract for executors and concurrency APIs.
+- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): managing executor lifecycle, submitting tasks, and closing executors.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): context on choosing virtual threads and their relationship with platform threads in Java 21.

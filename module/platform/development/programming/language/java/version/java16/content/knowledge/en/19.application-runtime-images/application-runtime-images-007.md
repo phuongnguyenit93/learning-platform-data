@@ -1,56 +1,56 @@
-# Giới hạn của automatic module khi xây runtime bằng jlink
+# Limitations of Automatic Modules When Building a Runtime with jlink
 
-## 1. Automatic module là gì?
+## 1. What Is an Automatic Module?
 
-JPMS (Java Platform Module System) được giới thiệu từ Java 9. Để hỗ trợ quá trình chuyển đổi từ thư viện JAR truyền thống sang module, Java cho phép đặt một JAR chưa có module descriptor lên module path. Khi đó JAR được xem là một *automatic module*.
+JPMS (Java Platform Module System) was introduced in Java 9. To support migrating traditional JAR libraries to modules, Java allows placing a JAR without a module descriptor onto the module path. The JAR is then treated as an *automatic module*.
 
-Một automatic module có các đặc điểm:
+An automatic module has the following characteristics:
 
-- JAR không có `module-info.class` hợp lệ.
-- Nếu manifest có thuộc tính `Automatic-Module-Name`, giá trị đó được dùng làm tên module.
-- Nếu không có thuộc tính trên, tên module được suy ra từ tên file JAR.
-- Khi chạy trong module system, automatic module được xử lý đặc biệt: nó đọc các module quan sát được và các package của nó được xem như export/open.
+- The JAR does not have a valid `module-info.class`.
+- If the manifest has the `Automatic-Module-Name` attribute, that value is used as the module name.
+- Without that attribute, the module name is derived from the JAR filename.
+- When running in the module system, an automatic module is handled specially: it reads all observable modules and its packages are treated as exported/open.
 
-Automatic module giúp một ứng dụng đã module hóa có thể phụ thuộc vào thư viện cũ trong giai đoạn chuyển đổi. Đây vẫn là cơ chế tương thích của JPMS. Tuy nhiên, nó có giới hạn quan trọng khi tạo runtime image bằng `jlink`.
+Automatic modules allow a modularized application to depend on legacy libraries during migration. This remains a JPMS compatibility mechanism. However, it has an important limitation when creating a runtime image with `jlink`.
 
-## 2. Phân biệt classpath, automatic module và explicit module
+## 2. Distinguishing Classpath, Automatic Module, and Explicit Module
 
-Cùng một JAR không có module descriptor sẽ được xử lý khác nhau tùy vị trí triển khai:
+The same JAR without a module descriptor is handled differently depending on where it is placed:
 
-| Cách đặt JAR | Cách Java xem JAR | Có thể làm module root cho `jlink`? |
+| How the JAR is placed | How Java treats the JAR | Can it serve as a module root for `jlink`? |
 | --- | --- | --- |
-| Trên classpath | Thuộc unnamed module | Không |
-| Trên module path, không có `module-info.class` | Automatic module | Không |
-| Trên module path, có module descriptor hợp lệ | Explicit named module | Có |
+| On the classpath | Belongs to the unnamed module | No |
+| On the module path, without `module-info.class` | Automatic module | No |
+| On the module path, with a valid module descriptor | Explicit named module | Yes |
 
-Ví dụ:
+Example:
 
 ~~~powershell
-# Xem cách Java nhận diện một JAR
+# Inspect how Java identifies a JAR
 jar --describe-module --file lib\legacy-json.jar
 ~~~
 
-Nếu JAR không có module descriptor, đầu ra thường cho biết không tìm thấy module descriptor và tên automatic module được suy ra. Nếu JAR có explicit module descriptor, lệnh hiển thị tên module cùng các khai báo như `requires`, `exports`, `opens`, `uses` hoặc `provides`.
+If the JAR has no module descriptor, the output typically indicates that no module descriptor was found and shows the derived automatic module name. If the JAR has an explicit module descriptor, the command displays the module name along with declarations such as `requires`, `exports`, `opens`, `uses`, or `provides`.
 
-Một JAR có `Automatic-Module-Name` vẫn là automatic module nếu không có `module-info.class`. Thuộc tính này chỉ giúp giữ tên module ổn định khi JAR được đặt trên module path; nó không biến JAR thành explicit module.
+A JAR with `Automatic-Module-Name` is still an automatic module if it lacks `module-info.class`. That attribute only keeps the module name stable when the JAR is placed on the module path; it does not turn the JAR into an explicit module.
 
-## 3. Vì sao jlink không liên kết automatic module?
+## 3. Why Does jlink Not Link Automatic Modules?
 
-`jlink` tạo runtime image từ các module có thể liên kết, gồm:
+`jlink` creates a runtime image from linkable modules, consisting of:
 
-- Module JDK được cung cấp dưới dạng JMOD.
-- Modular JAR có module descriptor rõ ràng.
-- Exploded module có cấu trúc module hợp lệ.
+- JDK modules provided as JMODs.
+- Modular JARs with explicit module descriptors.
+- Exploded modules with a valid module structure.
 
-Automatic module không có module descriptor tường minh để mô tả đầy đủ dependency, package export và service contract theo cách `jlink` cần khi liên kết image. Vì vậy, automatic module không được hỗ trợ làm đầu vào của module graph dùng để tạo runtime image.
+An automatic module has no explicit module descriptor fully describing dependencies, exported packages, and service contracts in the way `jlink` needs when linking an image. Therefore, automatic modules are not supported as inputs in the module graph used to create a runtime image.
 
-Khi module path của `jlink` chứa automatic module thuộc graph cần liên kết, lệnh có thể dừng với lỗi dạng:
+When `jlink`'s module path contains an automatic module belonging to the graph to be linked, the command can fail with an error like:
 
 ~~~text
 Error: automatic module cannot be used with jlink: legacy.json
 ~~~
 
-Ví dụ, ứng dụng có module descriptor:
+For example, the application has the module descriptor:
 
 ~~~java
 module com.example.app {
@@ -58,20 +58,20 @@ module com.example.app {
 }
 ~~~
 
-Nếu `legacy-json.jar` chỉ là JAR thường và được nhận diện thành automatic module `legacy.json`, ứng dụng có thể chạy trên một JDK đầy đủ với module path phù hợp. Nhưng khi dùng `jlink` để liên kết module ứng dụng cùng dependency đó, quá trình liên kết thất bại.
+If `legacy-json.jar` is just a plain JAR recognized as automatic module `legacy.json`, the application can run on a full JDK with an appropriate module path. But when using `jlink` to link the application module along with that dependency, linking fails.
 
-Đây là giới hạn của bước tạo runtime image, không phải bằng chứng rằng automatic module không thể chạy trong Java module system.
+This is a limitation of the runtime image creation step, not evidence that automatic modules cannot run in the Java module system.
 
-## 4. Automatic-Module-Name không khắc phục giới hạn này
+## 4. Automatic-Module-Name Does Not Overcome This Limitation
 
-Một thư viện có thể khai báo tên module ổn định trong manifest:
+A library can declare a stable module name in its manifest:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.example.legacyjson
 ~~~
 
-Sau đó module ứng dụng có thể viết:
+Then the application module can write:
 
 ~~~java
 module com.example.app {
@@ -79,57 +79,57 @@ module com.example.app {
 }
 ~~~
 
-Điều này hữu ích để tránh tên module bị thay đổi theo tên file JAR. Nhưng nếu JAR vẫn không có module descriptor, Java vẫn xem nó là automatic module. `jlink` vẫn không thể liên kết module đó.
+This is useful to avoid having the module name change when the JAR filename changes. However, if the JAR still has no module descriptor, Java still treats it as an automatic module. `jlink` still cannot link that module.
 
-Không nên xử lý lỗi bằng cách chỉ thêm hoặc đổi `Automatic-Module-Name`. Muốn dùng dependency làm đầu vào cho `jlink`, cần một explicit module có module descriptor thực sự.
+Do not attempt to fix the error merely by adding or changing `Automatic-Module-Name`. To use a dependency as input to `jlink`, you need an explicit module with a real module descriptor.
 
-## 5. Cách nhận diện dependency đang chặn jlink
+## 5. How to Identify the Dependency Blocking jlink
 
-Khi `jlink` báo automatic module, hãy xác định JAR nào tạo ra module đó và kiểm tra toàn bộ dependency bắc cầu.
+When `jlink` reports an automatic module, identify which JAR produces that module and inspect all transitive dependencies.
 
-**Bước 1 — xem descriptor của từng JAR trên module path:**
+**Step 1 — inspect the descriptor of each JAR on the module path:**
 
 ~~~powershell
 jar --describe-module --file lib\legacy-json.jar
 jar --describe-module --file lib\legacy-http.jar
 ~~~
 
-**Bước 2 — phân tích dependency tĩnh:**
+**Step 2 — analyze static dependencies:**
 
 ~~~powershell
 jdeps --list-deps --module-path "mods;lib" --module com.example.app
 ~~~
 
-`jdeps` giúp xem các module được tham chiếu qua bytecode và module path. Kết quả cần được đối chiếu với cấu hình reflection, plugin và service vì những dependency được chọn bằng tên chuỗi có thể không xuất hiện trong phân tích tĩnh.
+`jdeps` helps inspect modules referenced through bytecode and the module path. The results should be cross-checked against reflection, plugin, and service configurations because dependencies selected by string name may not appear in static analysis.
 
-**Bước 3 — kiểm tra cả dependency bắc cầu.** Một thư viện explicit module có thể `requires` một automatic module khác. Dù module chính có descriptor hợp lệ, `jlink` vẫn không thể liên kết nếu module graph cần chứa automatic module.
+**Step 3 — check transitive dependencies as well.** An explicit module library might `requires` another automatic module. Even if the main module has a valid descriptor, `jlink` still cannot link if the required module graph contains an automatic module.
 
-Hãy lập danh sách theo từng dependency:
+Make a list for each dependency:
 
-| Thư viện | Loại module | Hành động |
+| Library | Module kind | Action |
 | --- | --- | --- |
-| Thư viện có `module-info.class` | Explicit module | Kiểm tra dependency và tiếp tục dùng với `jlink` |
-| JAR không có descriptor, có `Automatic-Module-Name` | Automatic module | Nâng cấp, modular hóa hoặc giữ trên classpath |
-| JAR không có descriptor và không có tên ổn định | Automatic module, tên suy ra từ file | Xác định đúng phiên bản, sau đó nâng cấp hoặc modular hóa |
-| JAR được đặt trên classpath | Unnamed module | Đóng gói như dependency classpath; không thêm vào module roots |
+| Library with `module-info.class` | Explicit module | Verify dependencies and continue using with `jlink` |
+| JAR without descriptor, with `Automatic-Module-Name` | Automatic module | Upgrade, modularize, or keep on classpath |
+| JAR without descriptor and without stable name | Automatic module, name derived from filename | Identify exact version, then upgrade or modularize |
+| JAR placed on classpath | Unnamed module | Package as a classpath dependency; do not add to module roots |
 
-## 6. Giải pháp ưu tiên: dùng phiên bản thư viện có explicit module
+## 6. Preferred Solution: Use a Library Version with an Explicit Module
 
-Nếu nhà cung cấp thư viện đã phát hành phiên bản modular, hãy nâng cấp dependency lên phiên bản có `module-info.class`. Một số thư viện cung cấp module descriptor trực tiếp trong JAR; một số thư viện dùng multi-release JAR với module descriptor trong thư mục phiên bản phù hợp.
+If the library vendor has released a modular version, upgrade the dependency to a version containing `module-info.class`. Some libraries provide the module descriptor directly in the JAR; others use a multi-release JAR with the module descriptor in the appropriate versioned directory.
 
-Sau khi nâng cấp:
+After upgrading:
 
-1. Kiểm tra descriptor bằng `jar --describe-module`.
-2. Xem các dependency mới bằng `jdeps`.
-3. Cập nhật `requires` trong module ứng dụng nếu tên module thay đổi.
-4. Kiểm tra các package API, service và quyền reflection.
-5. Chạy lại `jlink` và test runtime image.
+1. Check the descriptor with `jar --describe-module`.
+2. Inspect the new dependencies with `jdeps`.
+3. Update `requires` in the application module if the module name changed.
+4. Check API packages, services, and reflection permissions.
+5. Re-run `jlink` and test the runtime image.
 
-Một multi-release JAR có thể chứa `module-info.class` trong `META-INF/versions/9` hoặc thư mục phiên bản phù hợp. Vì vậy, không nên chỉ tìm file ở thư mục gốc bằng công cụ ZIP rồi kết luận JAR không modular; hãy dùng `jar --describe-module` để xem cách JDK nhận diện.
+A multi-release JAR can contain `module-info.class` under `META-INF/versions/9` or an appropriate version directory. Therefore, do not simply look in the root directory with a ZIP tool and conclude the JAR is non-modular; use `jar --describe-module` to see how the JDK identifies it.
 
-## 7. Nếu sở hữu mã nguồn thư viện, tạo explicit module descriptor
+## 7. If You Own the Library Source, Create an Explicit Module Descriptor
 
-Nếu bạn kiểm soát thư viện, có thể bổ sung `module-info.java` và build lại thành modular JAR:
+If you control the library, you can add `module-info.java` and rebuild it as a modular JAR:
 
 ~~~java
 module com.example.legacyjson {
@@ -139,47 +139,47 @@ module com.example.legacyjson {
 }
 ~~~
 
-Descriptor phải phản ánh đúng thiết kế:
+The descriptor must accurately reflect the design:
 
-- `requires` khai báo module mà thư viện cần đọc.
-- `exports` chỉ mở các package API cần cho module khác biên dịch và gọi.
-- `opens` chỉ dùng khi framework cần deep reflection vào package.
-- `uses` và `provides` mô tả service contract và provider nếu thư viện sử dụng SPI.
+- `requires` declares the modules the library needs to read.
+- `exports` exposes only the API packages needed by other modules to compile and call.
+- `opens` is used only when a framework needs deep reflection into a package.
+- `uses` and `provides` describe service contracts and providers if the library uses SPI.
 
-Sau khi build lại JAR, xác nhận module descriptor đã được đóng gói:
+After rebuilding the JAR, confirm the module descriptor was packaged:
 
 ~~~powershell
 jar --describe-module --file build\legacy-json-modular.jar
 ~~~
 
-Đầu ra phải cho thấy descriptor của explicit module, thay vì thông báo không có descriptor và suy ra automatic module.
+The output must show an explicit module descriptor rather than a message stating no descriptor was found and deriving an automatic module.
 
-Không nên tạo descriptor chỉ để làm cho `jlink` hết báo lỗi. Nếu khai báo thiếu `requires`, `exports` hoặc service, ứng dụng có thể biên dịch được nhưng lỗi khi chạy. Nếu xuất package quá rộng hoặc mở toàn module, ranh giới đóng gói bị suy yếu. Hãy thiết kế descriptor dựa trên API và dependency thực tế.
+Do not create a descriptor solely to silence `jlink` errors. If `requires`, `exports`, or services are missing, the application may compile yet fail at runtime. If packages are exported too broadly or the whole module is opened, encapsulation boundaries are weakened. Design the descriptor based on actual APIs and dependencies.
 
-## 8. Dùng jdeps --generate-module-info làm điểm khởi đầu
+## 8. Using jdeps --generate-module-info as a Starting Point
 
-Với thư viện cũ có nhiều package, `jdeps` có thể tạo một bản nháp module descriptor:
+For legacy libraries with many packages, `jdeps` can generate a draft module descriptor:
 
 ~~~powershell
 jdeps --generate-module-info generated lib\legacy-json.jar
 ~~~
 
-Công cụ phân tích JAR và sinh file `module-info.java` trong thư mục đầu ra. Đây chỉ là bản nháp để hỗ trợ chuyển đổi:
+The tool analyzes the JAR and generates a `module-info.java` file in the output directory. This is only a draft to assist migration:
 
-- Kiểm tra lại các dependency được đề xuất.
-- Xác nhận package nào thực sự cần `exports`.
-- Bổ sung hoặc điều chỉnh `opens` cho framework dùng reflection khi cần.
-- Kiểm tra service interface và provider.
-- Xử lý dependency khác vẫn là automatic module.
-- Biên dịch descriptor vào JAR và kiểm tra lại bằng `jar --describe-module`.
+- Review the suggested dependencies.
+- Confirm which packages actually need `exports`.
+- Add or adjust `opens` for frameworks using reflection when needed.
+- Verify service interfaces and providers.
+- Handle other dependencies that remain automatic modules.
+- Compile the descriptor into the JAR and re-verify with `jar --describe-module`.
 
-`jdeps --generate-module-info` không tự sửa JAR thành explicit module và không tự giải quyết toàn bộ vấn đề tương thích. Nó cũng không thay thế kiểm thử tích hợp sau khi modular hóa.
+`jdeps --generate-module-info` does not automatically convert the JAR into an explicit module and does not resolve all compatibility issues. It also does not replace integration testing after modularization.
 
-## 9. Nếu không thể modular hóa dependency, chuyển ứng dụng sang classpath packaging
+## 9. If Dependencies Cannot Be Modularized, Switch to Classpath Packaging
 
-Một lựa chọn thực tế là triển khai ứng dụng dưới dạng classpath application nếu kiến trúc ứng dụng cho phép. Khi JAR nằm trên classpath, nó thuộc unnamed module; nó không trở thành automatic module trên module path. `jlink` có thể tạo runtime chỉ từ các module JDK cần thiết, còn `jpackage` đóng gói JAR ứng dụng và các thư viện classpath.
+A practical option is to deploy the application as a classpath application if the application architecture allows it. When a JAR resides on the classpath, it belongs to the unnamed module; it does not become an automatic module on the module path. `jlink` can create a runtime from only the required JDK modules, while `jpackage` packages the application JAR and classpath libraries.
 
-Ví dụ thư mục đầu vào:
+Example input directory:
 
 ~~~text
 input/
@@ -188,67 +188,67 @@ input/
   legacy-http.jar
 ~~~
 
-Tạo runtime chứa các module JDK cần thiết:
+Create a runtime containing the required JDK modules:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods" --add-modules java.base,java.logging,java.net.http --output build\runtime
 ~~~
 
-Đóng gói ứng dụng classpath cùng runtime:
+Package the classpath application with the runtime:
 
 ~~~powershell
 jpackage --type app-image --name LegacyApp --input input --main-jar app.jar --main-class com.example.app.Main --runtime-image build\runtime --dest dist
 ~~~
 
-Trong cách này:
+In this approach:
 
-- Các JAR trong thư mục `input` được đưa vào application image.
-- `jpackage` tạo launcher cho `app.jar` và mặc định xây classpath từ các JAR trong thư mục input.
-- `legacy-json.jar` và `legacy-http.jar` chạy trên classpath, không phải automatic module.
-- Runtime image chỉ chứa các module JDK được chọn bằng `jlink`.
+- The JARs in the `input` directory are included in the application image.
+- `jpackage` creates a launcher for `app.jar` and by default builds the classpath from the JARs in the input directory.
+- `legacy-json.jar` and `legacy-http.jar` run on the classpath, not as automatic modules.
+- The runtime image contains only the JDK modules selected with `jlink`.
 
-Danh sách module JDK trong ví dụ chỉ minh họa. Hãy dùng `jdeps` để phân tích dependency nền tảng thực tế và kiểm thử các chức năng nạp động.
+The JDK module list in the example is illustrative. Use `jdeps` to analyze actual platform dependencies and test dynamic loading features.
 
-Nếu JAR ứng dụng có `module-info.class` nhưng được khởi chạy bằng `--main-jar`, descriptor đó không được dùng để tạo named module; các lớp chạy trong unnamed module trên classpath.
+If an application JAR contains `module-info.class` yet is launched with `--main-jar`, that descriptor is not used to create a named module; the classes run in the unnamed module on the classpath.
 
-Lưu ý quan trọng: không thể chỉ chuyển một dependency từ module path sang classpath mà giữ nguyên ứng dụng ở dạng explicit module nếu module đó vẫn khai báo `requires` dependency ấy. Named module không đọc unnamed module theo cách thông thường. Chuyển sang classpath packaging có thể yêu cầu thay đổi cách khởi chạy và cấu trúc module của chính ứng dụng.
+Important note: you cannot simply move a single dependency from the module path to the classpath while keeping the application as an explicit module if that module still declares `requires` for that dependency. A named module does not read the unnamed module in the usual way. Switching to classpath packaging may require changing how the application itself is launched and structured as modules.
 
-## 10. Nếu cần giữ ứng dụng modular và automatic module
+## 10. If You Must Keep Both Modular Application and Automatic Module
 
-Automatic module vẫn có thể được resolve khi chạy trên một JDK đầy đủ. Ví dụ, ứng dụng module hóa `com.example.app` có thể được chạy với JAR automatic module trên module path:
+Automatic modules can still be resolved when running on a full JDK. For example, the modularized application `com.example.app` can be run with the automatic module JAR on the module path:
 
 ~~~powershell
 java --module-path "mods;lib\legacy-json.jar" --module com.example.app/com.example.app.Main
 ~~~
 
-Điều này phù hợp khi cần duy trì module graph hiện tại và chấp nhận phân phối một Java runtime tiêu chuẩn có module system đầy đủ (chẳng hạn runtime đi cùng bản JDK) theo chính sách triển khai. Java launcher có thể resolve automatic module; giới hạn xuất hiện khi cố liên kết module đó vào runtime image bằng `jlink`.
+This is suitable when you need to maintain the current module graph and accept distributing a standard Java runtime with the full module system (such as the runtime accompanying a JDK release) in accordance with deployment policy. The Java launcher can resolve automatic modules; the limitation appears when attempting to link that module into a runtime image with `jlink`.
 
-Nếu mục tiêu bắt buộc là runtime image tối giản do `jlink` tạo, dependency trong module graph cần được chuyển thành explicit module hoặc thay thế bằng phiên bản modular. Chỉ truyền một runtime image dựng sẵn cho `jpackage` không biến automatic module thành explicit module.
+If a minimal runtime image created by `jlink` is a mandatory requirement, dependencies in the module graph must be converted to explicit modules or replaced with modular versions. Simply passing a pre-built runtime image to `jpackage` does not turn an automatic module into an explicit module.
 
-## 11. Những cách xử lý không giải quyết được vấn đề
+## 11. Approaches That Do Not Solve the Problem
 
-- **Chỉ thêm `Automatic-Module-Name`:** tên module ổn định hơn nhưng JAR vẫn là automatic module.
-- **Chỉ thêm tên vào `--add-modules`:** tùy chọn này chọn module roots; nó không tạo module descriptor hoặc biến automatic module thành explicit module.
-- **Đổi thứ tự module path:** không thay đổi loại module.
-- **Dùng `--bind-services`:** tùy chọn này liên kết service provider module; nó không chuyển automatic module thành explicit module.
-- **Dùng `--ignore-missing-deps`:** không giải quyết giới hạn automatic module và có thể che khuất dependency chưa được phân tích.
-- **Đưa JAR vào classpath nhưng vẫn giữ `requires`:** module descriptor của ứng dụng vẫn yêu cầu named module, trong khi JAR trên classpath thuộc unnamed module.
+- **Only adding `Automatic-Module-Name`:** the module name becomes more stable, but the JAR remains an automatic module.
+- **Only adding the name to `--add-modules`:** this option selects root modules; it does not create a module descriptor or turn an automatic module into an explicit module.
+- **Changing module path order:** does not change the module kind.
+- **Using `--bind-services`:** this option links service provider modules; it does not convert an automatic module into an explicit module.
+- **Using `--ignore-missing-deps`:** does not resolve the automatic module limitation and can hide unanalyzed dependencies.
+- **Putting the JAR on the classpath while keeping `requires`:** the application's module descriptor still demands a named module, whereas a JAR on the classpath belongs to the unnamed module.
 
-Hãy chọn một trong các hướng có thể kiểm soát: nâng cấp dependency, tạo explicit module descriptor, chuyển toàn bộ ứng dụng sang classpath nếu phù hợp, hoặc giữ runtime đầy đủ và không dùng `jlink` cho module graph có automatic module.
+Choose one of the controllable paths: upgrade the dependency, create an explicit module descriptor, switch the entire application to classpath if appropriate, or keep a full runtime and avoid using `jlink` on a module graph containing automatic modules.
 
-## 12. Quy trình quyết định
+## 12. Decision Workflow
 
-| Tình huống | Hướng xử lý |
+| Situation | Approach |
 | --- | --- |
-| Dependency đã có explicit module | Dùng module path và tiếp tục tạo runtime bằng `jlink` |
-| Dependency có phiên bản mới đã modular | Nâng cấp và kiểm tra tương thích |
-| Bạn kiểm soát mã nguồn thư viện | Bổ sung descriptor, build lại và test |
-| Thư viện cũ không thể modular hóa, ứng dụng có thể chạy classpath | Đóng gói classpath application với runtime JDK tùy chỉnh |
-| Ứng dụng phải giữ module graph có automatic module | Chạy với runtime đầy đủ, không liên kết graph đó bằng `jlink` |
+| Dependency already has an explicit module | Use the module path and continue building the runtime with `jlink` |
+| Dependency has a newer modularized release | Upgrade and verify compatibility |
+| You control the library source code | Add a descriptor, rebuild, and test |
+| Legacy library cannot be modularized, app can run on classpath | Package as a classpath application with a custom JDK runtime |
+| Application must keep a module graph containing automatic modules | Run with a full runtime; do not link that graph with `jlink` |
 
-**Ghi nhớ:** Automatic module là cầu nối tương thích khi đưa JAR cũ lên module path, nhưng `jlink` chỉ liên kết explicit modules, JMOD và exploded modules. `Automatic-Module-Name` không biến JAR thành explicit module. Hãy ưu tiên dependency đã modular, hoặc tạo descriptor có kiểm thử; nếu không thể, cân nhắc classpath packaging hay runtime đầy đủ phù hợp với cách ứng dụng được triển khai.
+**Remember:** Automatic modules are a compatibility bridge when placing legacy JARs on the module path, but `jlink` links only explicit modules, JMODs, and exploded modules. `Automatic-Module-Name` does not turn a JAR into an explicit module. Prefer modularized dependencies, or create tested descriptors; if not possible, consider classpath packaging or a full runtime suited to how the application is deployed.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [The jlink Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html)
 - [JAR File Specification — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html)

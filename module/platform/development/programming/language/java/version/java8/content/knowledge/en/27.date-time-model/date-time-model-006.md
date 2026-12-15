@@ -1,60 +1,60 @@
-# Độ chính xác nanosecond và giới hạn đồng hồ hệ thống trong Java
+# Nanosecond Precision and System Clock Limits in Java
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Java hỗ trợ biểu diễn một mốc thời gian hoặc khoảng thời gian với phần lẻ đến **nanosecond** nhờ `java.time.Instant` và `java.time.Duration`. Tuy nhiên, kiểu dữ liệu có chín chữ số phần giây không đồng nghĩa đồng hồ hệ thống thực sự đo chính xác đến từng nanosecond.
+Java supports representing a point in time or a duration with fractional seconds down to the **nanosecond** via `java.time.Instant` and `java.time.Duration`. However, a data type having nine sub-second digits does not mean the system clock actually measures time accurately to each nanosecond.
 
-Kết thúc bài học, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Phân biệt **độ chính xác biểu diễn** (precision), **độ phân giải** (resolution/granularity), **độ đúng so với thời gian chuẩn** (accuracy), và **độ ổn định của nguồn đo**.
-- Hiểu `Instant.getEpochSecond()`, `getNano()` và `Duration` đến cấp nanosecond.
-- Giải thích giới hạn của `Instant.now()` và `Clock.systemUTC()`.
-- Chọn `System.currentTimeMillis()` cho epoch milliseconds và `System.nanoTime()` cho đo thời gian trôi qua; tránh đổi lẫn hai API.
-- Chủ động giữ hoặc làm mất precision khi chuyển sang milliseconds/microseconds, format hoặc lưu database.
-- Dùng `Clock.fixed`, `Clock.offset`, `Clock.tick` để kiểm thử ranh giới nano một cách xác định.
-- Tránh giả định timestamp là duy nhất, luôn tăng hoặc có thể so sánh nguyên giá trị `nanoTime()` giữa các JVM.
+- Distinguish **representational precision**, **resolution/granularity**, **accuracy** relative to a standard reference, and **measurement source stability**.
+- Understand `Instant.getEpochSecond()`, `getNano()`, and `Duration` down to the nanosecond level.
+- Explain the limitations of `Instant.now()` and `Clock.systemUTC()`.
+- Choose `System.currentTimeMillis()` for epoch milliseconds and `System.nanoTime()` for measuring elapsed time, avoiding mixing up the two APIs.
+- Deliberately preserve or discard precision when converting to milliseconds/microseconds, formatting, or persisting to a database.
+- Use `Clock.fixed`, `Clock.offset`, and `Clock.tick` to test nanosecond boundaries deterministically.
+- Avoid assuming timestamps are unique, strictly monotonic, or that raw `nanoTime()` values can be compared across JVMs.
 
-`java.time`, `Clock` và các API thời gian trên vẫn được dùng trong JDK hiện hành. Nội dung chỉ sử dụng kiến thức còn áp dụng; những ví dụ yêu cầu `List.of`/`Stream.toList` sẽ ghi rõ Java 17+, còn khái niệm cốt lõi có từ Java 8.
+`java.time`, `Clock`, and the time APIs above remain in use in current JDKs. The content covers only still-applicable knowledge; examples requiring `List.of`/`Stream.toList` will note Java 17+, while the core concepts have existed since Java 8.
 
-## 2. Precision, resolution, accuracy là những khái niệm riêng
+## 2. Precision, Resolution, and Accuracy Are Distinct Concepts
 
-| Khái niệm | Câu hỏi mà nó trả lời | Ví dụ |
+| Concept | Question it answers | Example |
 | --- | --- | --- |
-| **Precision của biểu diễn** | Kiểu dữ liệu có thể phân biệt hai giá trị nhỏ đến mức nào? | `Instant` có thể giữ phần nanosecond trong giây |
-| **Resolution/granularity** | Nguồn đồng hồ thực tế thay đổi từng bước nhỏ cỡ nào? | Có máy chỉ trả timestamp khác nhau sau nhiều microsecond hoặc millisecond |
-| **Accuracy** | Đồng hồ đang lệch bao nhiêu so với chuẩn tham chiếu? | Có thể lệch mili giây dù timestamp chứa 9 chữ số phần lẻ |
-| **Latency/jitter** | Lệnh được thực thi trễ hoặc dao động thế nào? | Scheduler có thể hoãn thread giữa hai lần đo |
-| **Monotonic elapsed source** | Có phù hợp đo khoảng thực thi/timeout không? | `System.nanoTime()` được dành cho elapsed time, không phải UTC |
+| **Representational precision** | How small a difference can the data type distinguish? | `Instant` can hold the nanosecond fraction within a second |
+| **Resolution/granularity** | What is the smallest step by which the actual clock source advances? | Some machines only return distinct timestamps after several microseconds or milliseconds |
+| **Accuracy** | How far does the clock drift from the reference standard? | It can drift by milliseconds even when the timestamp has 9 fractional digits |
+| **Latency/jitter** | How much is execution delayed or fluctuating? | The OS scheduler may preempt a thread between two measurements |
+| **Monotonic elapsed source** | Is it suitable for measuring execution intervals/timeouts? | `System.nanoTime()` is dedicated to elapsed time, not UTC |
 
-Đơn vị:
+Units:
 
-| Đơn vị | Bằng bao nhiêu giây? | Nanosecond |
+| Unit | Equal to how many seconds? | Nanoseconds |
 | --- | --- | --- |
 | 1 second | `1` | `1_000_000_000 ns` |
 | 1 millisecond | `0.001` | `1_000_000 ns` |
 | 1 microsecond | `0.000001` | `1_000 ns` |
 | 1 nanosecond | `0.000000001` | `1 ns` |
 
-Giả sử một thời điểm được in:
+Suppose an instant is printed as:
 
 ```text
 2026-04-05T12:34:56.123456789Z
                     ^^^^^^^^^
-              Phần lẻ có 9 chữ số
+              9-digit fractional part
 ```
 
-Điều này chứng minh *giá trị* đã biểu diễn phần lẻ tới cấp ns, **không chứng minh** cảm biến hay đồng hồ vật lý đã xác định thời điểm đó với sai số nhỏ hơn 1 ns. Những chữ số cuối có thể có được từ số học trên một giá trị cố định, phép ngoại suy, việc định dạng hoặc thuật toán hệ thống. Nếu đang cần độ chính xác đo lường thực, phải nghiên cứu nguồn đồng hồ/thiết bị, đồng bộ thời gian và đo kiểm độc lập.
+This proves the *value* represents fractional seconds down to nanoseconds, **not** that a physical sensor or hardware clock determined that moment with error smaller than 1 ns. Those trailing digits may come from arithmetic on a fixed value, extrapolation, formatting, or system algorithms. If genuine physical measurement accuracy is required, investigate the clock/hardware source, time synchronization, and independent calibration.
 
-## 3. `Instant` lưu giây epoch và nano trong giây
+## 3. `Instant` Stores Epoch Seconds and Nanoseconds-of-Second
 
-`Instant` đại diện một điểm trên timeline, không phải một giờ địa phương không có zone. Hai thành phần quan trọng:
+`Instant` represents a point on the timeline, not a zoneless local time. Two key components:
 
-- `getEpochSecond()`: số giây từ mốc `1970-01-01T00:00:00Z`, có thể là số âm.
-- `getNano()`: phần nanosecond trong một giây, luôn từ **0 đến 999.999.999**.
+- `getEpochSecond()`: seconds since the epoch `1970-01-01T00:00:00Z`; may be negative.
+- `getNano()`: nanosecond fraction within the second, always from **0 to 999,999,999**.
 
-`Instant` là immutable; `plusNanos`, `minusNanos`, `truncatedTo` trả về giá trị mới. Một `Instant` có thể biểu diễn hai thời điểm lệch 1 ns trong phạm vi hỗ trợ, nhưng lấy `Instant.now()` hai lần không bảo đảm nhận được hai giá trị cách nhau ít nhất 1 ns.
+`Instant` is immutable; `plusNanos`, `minusNanos`, and `truncatedTo` return new values. An `Instant` can represent two moments 1 ns apart within its supported range, yet calling `Instant.now()` twice does not guarantee receiving two values separated by at least 1 ns.
 
-Lưu `InstantNanosecondDemo.java`:
+Save `InstantNanosecondDemo.java`:
 
 ```java
 import java.time.Instant;
@@ -92,15 +92,15 @@ millis = 123
 normalized = 1970-01-01T00:00:01.500000123Z
 ```
 
-`getNano()` trả phần lẻ nanosecond trong **giây hiện tại**, không phải tổng nanos từ epoch. Tương tự, `MICRO_OF_SECOND` và `MILLI_OF_SECOND` chỉ truy vấn những chữ số tương ứng từ giá trị đã lưu.
+`getNano()` returns the nanosecond fraction within **the current second**, not total nanoseconds since the epoch. Similarly, `MICRO_OF_SECOND` and `MILLI_OF_SECOND` merely query the corresponding digits from the stored value.
 
-Khi biểu diễn `Instant` bằng cặp `(epochSeconds, nanoOfSecond)`, phần nano không âm ngay cả với mốc trước 1970. Đừng xây dựng timestamp nanosecond toàn cục bằng `getEpochSecond() * 1_000_000_000L + getNano()` mà không kiểm tra phạm vi: phép nhân/cộng có thể vượt `long` với những instant hoàn toàn hợp lệ.
+When representing an `Instant` as the pair `(epochSeconds, nanoOfSecond)`, the nanosecond part is non-negative even for timestamps before 1970. Do not build a global nanosecond timestamp via `getEpochSecond() * 1_000_000_000L + getNano()` without checking range: the multiplication/addition can overflow `long` even for completely valid `Instant`s.
 
-## 4. `Duration` giữ thời lượng tới nanosecond
+## 4. `Duration` Holds Time Lengths Down to the Nanosecond
 
-`Duration` mô hình hóa **khoảng thời gian**, khác với `Instant` là **một thời điểm**. API hữu ích gồm `ofNanos`, `between`, `getSeconds`, `getNano`, `toNanos` và `toMillis`.
+`Duration` models **a length of time**, distinct from `Instant`, which is **a point in time**. Useful APIs include `ofNanos`, `between`, `getSeconds`, `getNano`, `toNanos`, and `toMillis`.
 
-Lưu `DurationNanosecondDemo.java`:
+Save `DurationNanosecondDemo.java`:
 
 ```java
 import java.time.Duration;
@@ -146,54 +146,54 @@ negativeSeconds = -1
 negativeNanoPart = 999999999
 ```
 
-Những điều cần nhớ:
+Points to remember:
 
-1. `getNano()` chỉ là thành phần nano-of-second, **không phải tổng nanosecond**. Nếu tổng vừa trong một `long`, dùng `toNanos()`.
-2. `toMillis()` bỏ phần nhỏ hơn 1 ms. `1.500000123 giây` thành `1500 ms`, mất phần `123 ns` nhỏ hơn millisecond còn lại.
-3. Với duration âm, Java chuẩn hóa cặp giây/nano. `Duration.ofNanos(-1)` biểu diễn bằng `-1 giây + 999_999_999 ns`. Không dựa vào `getNano() >= 0` để kết luận duration không âm.
-4. `Duration.toNanos()` có thể ném `ArithmeticException` với duration lớn vượt `long nanos`. Kiểu `Duration` không bị giới hạn chỉ trong ±292 năm vì nó lưu giây và nano tách biệt.
+1. `getNano()` is only the nano-of-second component, **not total nanoseconds**. If the total fits in a `long`, use `toNanos()`.
+2. `toMillis()` drops anything smaller than 1 ms. `1.500000123 seconds` becomes `1500 ms`, losing the remaining `123 ns` sub-millisecond part.
+3. For negative durations, Java normalizes the seconds/nanos pair. `Duration.ofNanos(-1)` is represented as `-1 second + 999_999_999 ns`. Do not rely on `getNano() >= 0` to conclude a duration is non-negative.
+4. `Duration.toNanos()` can throw `ArithmeticException` for large durations exceeding `long` nanoseconds. `Duration` itself is not restricted to ±292 years because it stores seconds and nanoseconds separately.
 
-**Phân biệt:** `Duration.between(a,b)` với hai `Instant` đã xác định là phép toán trên timeline. Nhưng nếu tạo `a = Instant.now()`, `b = Instant.now()` rồi xem chênh lệch này là đồng hồ elapsed chuẩn cho timeout, bạn vẫn đang dựa vào **wall clock có thể bị chỉnh**. Với elapsed time nội bộ, ưu tiên `System.nanoTime()`.
+**Distinction:** `Duration.between(a,b)` on two known `Instant`s is an operation on the timeline. However, if you take `a = Instant.now()`, `b = Instant.now()` and treat the difference as a reliable elapsed timer for a timeout, you are still relying on a **wall clock that can be adjusted**. For internal elapsed time, prefer `System.nanoTime()`.
 
-## 5. `Instant.now()` không hứa đo chính xác từng nanosecond
+## 5. `Instant.now()` Does Not Promise 1-Nanosecond Measurement Accuracy
 
-`Instant.now()` lấy giá trị từ đồng hồ hệ thống. `Clock.systemUTC()` dùng nguồn thời gian tốt nhất hiện có mà JDK/hệ điều hành cung cấp. Tài liệu Oracle nói nguồn này **có thể dùng `System.currentTimeMillis()` hoặc đồng hồ có resolution cao hơn nếu có**.
+`Instant.now()` reads from the system clock. `Clock.systemUTC()` uses the best available time source provided by the JDK/OS. Oracle documentation states this source **may use `System.currentTimeMillis()` or a higher-resolution clock if available**.
 
-Do đó:
+Consequently:
 
-- Hai lời gọi `Instant.now()` rất sát nhau **có thể bằng nhau**.
-- Phần nano có thể là bội của 1 triệu ns trên một môi trường, hoặc thay đổi ở bước nhỏ hơn trên môi trường khác.
-- Không có bảo đảm toàn cục rằng JDK luôn làm tròn về ms, hay luôn phân giải tới từng ns.
-- Resolution có thể thay đổi theo hệ điều hành, máy ảo, phần cứng, chính sách đồng bộ giờ và cài đặt JDK.
-- Đồng hồ lịch có thể được điều chỉnh để đồng bộ; việc đọc thời gian UTC không phải cơ chế cung cấp thứ tự tăng nghiêm ngặt giữa mọi sự kiện.
+- Two closely spaced calls to `Instant.now()` **may be equal**.
+- The nanosecond part may be a multiple of 1 million ns in one environment, or advance in finer steps in another.
+- There is no global guarantee that the JDK always rounds to ms, nor that it always resolves down to 1 ns.
+- Resolution can vary by operating system, virtual machine, hardware, clock-sync policy, and JDK build.
+- The calendar wall clock can be adjusted during synchronization; reading UTC time is not a mechanism that guarantees strict monotonic ordering across all events.
 
-Mẫu lấy timestamp:
+Timestamp capture pattern:
 
 ```java
 Instant createdAt = Instant.now();
 ```
 
-*Đoạn này cần `import java.time.Instant;`. Nó phụ thuộc thời gian thực nên không có stdout xác định.*
+*This snippet requires `import java.time.Instant;`. Because it depends on real time, there is no deterministic stdout.*
 
-**Không dùng độ dài chuỗi trả về làm phép đo resolution.** Ví dụ một formatter có thể in thêm các số 0 cuối, nhưng các số 0 đó không chứa thông tin đo mới.
+**Do not use printed string length to measure resolution.** For example, a formatter can print trailing zeros, yet those zeros carry no new measurement information.
 
-## 6. `Clock`: nguồn thời gian có thể thay thế và kiểm thử
+## 6. `Clock`: A Replaceable, Testable Time Source
 
-`java.time.Clock` có các factory hiện hành:
+`java.time.Clock` provides these current factories:
 
-| Factory | Công dụng |
+| Factory | Purpose |
 | --- | --- |
-| `Clock.systemUTC()` | Nguồn thời điểm thực theo đồng hồ hệ thống, UTC |
-| `Clock.system(ZoneId)` | Nguồn hệ thống với zone được chọn |
-| `Clock.fixed(Instant, ZoneId)` | Mốc cố định, giúp unit test không phụ thuộc thời gian thực |
-| `Clock.offset(base, Duration)` | Mô phỏng sớm hoặc muộn hơn base clock |
-| `Clock.tick(base, Duration)` | Cắt về các mốc tick |
-| `Clock.tickMillis(zone)` | Trả các mốc millisecond theo nguồn hệ thống |
-| `Clock.tickSeconds(zone)` / `tickMinutes(zone)` | Trả các mốc giây/phút |
+| `Clock.systemUTC()` | Real time source from system clock, UTC |
+| `Clock.system(ZoneId)` | System time source with chosen zone |
+| `Clock.fixed(Instant, ZoneId)` | Fixed point in time, keeping unit tests independent of real time |
+| `Clock.offset(base, Duration)` | Simulates earlier or later than a base clock |
+| `Clock.tick(base, Duration)` | Truncates to tick intervals |
+| `Clock.tickMillis(zone)` | Returns millisecond ticks from the system source |
+| `Clock.tickSeconds(zone)` / `tickMinutes(zone)` | Returns second/minute ticks |
 
-**`Clock.tick` không tăng độ phân giải của phần cứng.** Nó giới hạn mức thay đổi/hiển thị của giá trị. Javadoc còn cho phép implementation dùng cache, nên thời điểm quan sát tick mới có thể chậm hơn thời điểm base clock vượt qua mốc.
+**`Clock.tick` does not increase hardware resolution.** It limits the granularity at which values change or are observed. Javadoc also permits implementations to cache, so observing a new tick can lag behind when the base clock crosses the boundary.
 
-Lưu `ClockResolutionDemo.java`:
+Save `ClockResolutionDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -233,44 +233,44 @@ offset = 2026-03-04T05:06:07.373456789Z
 zone = Z
 ```
 
-`Clock.tick(base, Duration.ofMillis(10))` cắt phần lẻ về bội số của 10 ms. `Clock.offset` cộng 250 ms vào mô hình thời gian, **không đo thực tế**. `Clock.fixed` được xây dựng từ một `Instant` có chín chữ số, nên ví dụ cho đầu ra xác định kể cả khi máy thật chỉ có resolution millisecond.
+`Clock.tick(base, Duration.ofMillis(10))` truncates the fractional part to a multiple of 10 ms. `Clock.offset` adds 250 ms to the time model without performing real measurement. `Clock.fixed` is constructed from an `Instant` with nine fractional digits, so the example yields deterministic output even on machines that only have millisecond resolution.
 
-**Lưu ý:** `tickDuration` phải đáp ứng điều kiện API. Với duration có phần nhỏ hơn 1 ms, toàn duration phải chia hết một giây; không được dùng các giá trị lẻ tùy ý rồi suy ra đồng hồ sẽ chấp nhận. Các tick thông dụng như 1 ms, 10 ms, 1 giây, 1 phút là phù hợp.
+**Note:** `tickDuration` must satisfy the API preconditions. For durations with a sub-millisecond component, the whole duration must divide one second evenly; you cannot pass arbitrary fractional values and assume the clock accepts them. Common ticks like 1 ms, 10 ms, 1 second, or 1 minute are appropriate.
 
-### 6.1. Khi nào nên tiêm `Clock`?
+### 6.1. When Should You Inject `Clock`?
 
-Nên truyền `Clock` cho service phụ thuộc thời gian, thay vì hardcode `Instant.now()` trong mọi method. Production có thể tiêm `Clock.systemUTC()`; test dùng `Clock.fixed`/`offset` để kiểm tra deadline, TTL, khoảng hiệu lực hoặc bước qua ranh giới ngày giờ. Không dùng fixed clock để benchmark vì nó không chạy theo thời gian thật.
+Pass `Clock` to time-dependent services instead of hardcoding `Instant.now()` in every method. Production can inject `Clock.systemUTC()`; tests use `Clock.fixed`/`offset` to test deadlines, TTLs, validity windows, or date-time boundary crossings. Do not use a fixed clock for benchmarking because it does not advance in real time.
 
-## 7. `System.currentTimeMillis()`: đơn vị ms, resolution phụ thuộc OS
+## 7. `System.currentTimeMillis()`: Millisecond Units, OS-Dependent Resolution
 
-`System.currentTimeMillis()` trả một `long` biểu thị **millisecond kể từ epoch UTC 1970**. Điều này có ích cho API/giao thức yêu cầu epoch milliseconds, nhưng **đơn vị trả về** không đồng nghĩa đồng hồ cập nhật đúng mỗi 1 ms. Javadoc nói granularity phụ thuộc hệ điều hành và đôi khi lớn hơn một millisecond.
+`System.currentTimeMillis()` returns a `long` representing **milliseconds since the 1970 UTC epoch**. This is useful for APIs/protocols expecting epoch milliseconds, yet the **returned unit** does not mean the clock updates every 1 ms. Javadoc notes that granularity depends on the operating system and is sometimes larger than one millisecond.
 
-Đoạn minh họa:
+Illustrative snippet:
 
 ```java
 long epochMillis = System.currentTimeMillis();
 ```
 
-Không có stdout cố định vì giá trị phụ thuộc lúc chạy. Các kết luận sai cần tránh:
+There is no fixed stdout because the value depends on execution time. False conclusions to avoid:
 
-- “`currentTimeMillis()` luôn tăng sau mỗi millisecond” — không có bảo đảm.
-- “Hai sự kiện có cùng epochMilli chắc chắn đồng thời” — chúng có thể cách nhau một khoảng nhỏ hơn granularity của nguồn.
-- “`currentTimeMillis()` đo benchmark có độ chi tiết nanosecond” — sai về đơn vị và mục đích.
-- “Đồng hồ lịch không bao giờ bị điều chỉnh” — sai; cơ chế sync/sửa giờ hệ thống có thể tác động.
+- "`currentTimeMillis()` always increases after every millisecond" — no guarantee.
+- "Two events with the same `epochMilli` were definitely simultaneous" — they may simply fall within the source's granularity window.
+- "`currentTimeMillis()` measures benchmarks with nanosecond detail" — wrong unit and wrong purpose.
+- "The calendar clock is never adjusted" — false; time-sync or manual clock adjustments can affect it.
 
-Dùng `Instant.now(clock)` khi cần timestamp ở dạng mạnh về ngữ nghĩa hơn, có thể truyền và kiểm thử.
+Use `Instant.now(clock)` when you want a timestamp with stronger type semantics that can be injected and tested.
 
-## 8. `System.nanoTime()`: nguồn high-resolution để đo elapsed time
+## 8. `System.nanoTime()`: High-Resolution Source for Measuring Elapsed Time
 
-`System.nanoTime()` trả một `long` từ nguồn high-resolution của JVM, **theo đơn vị nanosecond**, nhưng mốc gốc **tùy ý** và không liên quan epoch UTC. Theo Javadoc:
+`System.nanoTime()` returns a `long` from the JVM's high-resolution time source, **in nanosecond units**, yet its origin is **arbitrary** and unrelated to the UTC epoch. According to Javadoc:
 
-- Mốc gốc có thể nằm “trong tương lai” với giá trị trả về, vì vậy số raw có thể âm.
-- Mọi lần gọi trong **một JVM** dùng cùng origin; JVM khác có thể dùng origin khác.
-- Chỉ **hiệu của hai lần đọc từ cùng JVM** mới có ý nghĩa đo duration.
-- Độ chính xác biểu diễn là nanosecond, **nhưng resolution chưa chắc nanosecond**.
-- Hiệu lớn hơn xấp xỉ 292 năm có thể overflow long; đa phần đo thời gian xử lý ứng dụng ngắn hơn rất nhiều.
+- The origin may lie "in the future" relative to the returned value, so raw numbers can be negative.
+- All calls within **the same JVM** share the same origin; another JVM may use a different origin.
+- Only **the difference between two readings from the same JVM** is meaningful for measuring duration.
+- Representational precision is nanoseconds, **but resolution is not guaranteed to be 1 nanosecond**.
+- Differences exceeding roughly 292 years can overflow `long`; most application measurements are vastly shorter.
 
-Mẫu đo:
+Measurement pattern:
 
 ```java
 long startNanos = System.nanoTime();
@@ -278,61 +278,61 @@ try {
     performWork();
 } finally {
     long elapsedNanos = System.nanoTime() - startNanos;
-    // Đưa duration vào metric có đơn vị ns.
+    // Record duration in a metric with unit ns.
 }
 ```
 
-*Đoạn snippet không độc lập: `performWork()` là nghiệp vụ được định nghĩa trong ứng dụng. Giá trị elapsed thực không có stdout cố định.*
+*This snippet is not standalone: `performWork()` is an application-defined operation. Real elapsed values have no fixed stdout.*
 
-**Tuyệt đối không lưu raw `System.nanoTime()` vào trường `createdAtUtc` hoặc chuyển nó thành `Instant.ofEpochSecond(...)`.** Vì raw value không phải thời gian UTC. Không so sánh raw nanoTime đến từ hai JVM, hai lần khởi động process hay hai máy khác nhau.
+**Never store raw `System.nanoTime()` in a `createdAtUtc` field or pass it to `Instant.ofEpochSecond(...)`.** Raw values are not UTC time. Never compare raw `nanoTime` values across two JVMs, two process restarts, or two machines.
 
-### 8.1. Cách kiểm tra timeout tránh cộng gây overflow
+### 8.1. Checking Timeouts Without Addition Overflow
 
-Javadoc `System.nanoTime()` khuyên so sánh **hiệu** thay vì tạo deadline bằng phép cộng raw nanoTime:
+The `System.nanoTime()` Javadoc recommends comparing the **difference** rather than computing a deadline by adding to raw `nanoTime`:
 
 ```java
 long start = System.nanoTime();
 long timeoutNanos = Duration.ofSeconds(2).toNanos();
 
-// Ở một lần kiểm tra về sau:
+// At a later check:
 if (System.nanoTime() - start >= timeoutNanos) {
-    // Đã vượt budget thời gian trôi qua.
+    // Elapsed time budget has been exceeded.
 }
 ```
 
-*Snippet dùng `import java.time.Duration;`. Timeout phải là giá trị hợp lệ biểu diễn trong long nanos.* Tránh mẫu `System.nanoTime() >= start + timeoutNanos` vì cả phép cộng và so sánh raw counter có thể lỗi tại biên overflow. `System.nanoTime()` cũng không phải bộ đo “thời điểm hẹn theo UTC”, nên deadline lịch (ngày thanh toán, giờ bắt đầu sự kiện) dùng logic trên `Instant`/`ZonedDateTime` phù hợp hơn.
+*Snippet uses `import java.time.Duration;`. Timeout must be a valid value representable in `long` nanoseconds.* Avoid `System.nanoTime() >= start + timeoutNanos` because both the addition and raw counter comparison can fail across numeric overflow boundaries. `System.nanoTime()` is also not a gauge of "scheduled UTC time," so calendar deadlines (due dates, event start times) belong on `Instant`/`ZonedDateTime`.
 
-### 8.2. Không đo benchmark bằng một lần chạy
+### 8.2. Do Not Benchmark with a Single Run
 
-`System.nanoTime()` là nguồn đo duration đúng ngữ nghĩa, nhưng phép đo đơn lẻ vẫn bao gồm nhiễu do JIT compilation, warm-up, GC, scheduler, cache, I/O và contention. Với benchmark nghiêm túc, dùng **JMH** và phương pháp thử đại diện. Đừng in giá trị đo thực rồi khẳng định đó là stdout “chính xác” có thể tái lập trên mọi máy.
+`System.nanoTime()` is the semantically right source for elapsed duration, yet a single measurement includes noise from JIT compilation, warm-up, GC, scheduler preemption, caching, I/O, and contention. For serious benchmarks, use **JMH** and representative methodology. Never print an observed measurement and claim it is "exact" reproducible stdout across all machines.
 
-## 9. Bảng chọn API đúng mục đích
+## 9. Table for Choosing the Right API for the Purpose
 
-| Nhu cầu | API phù hợp | Giới hạn cần nhớ |
+| Need | Appropriate API | Limit to remember |
 | --- | --- | --- |
-| Timestamp lúc tạo bản ghi | `Instant.now(clock)` | Accuracy/resolution của hệ thống không cố định |
-| Nhận epoch milliseconds | `System.currentTimeMillis()` hoặc `Instant.toEpochMilli()` | Mất mọi phần nhỏ hơn 1 ms |
-| Đo thời gian hàm chạy | Hiệu của `System.nanoTime()` trong cùng JVM | Không dùng raw value làm UTC |
-| So sánh hai instant đã có | `Instant.compareTo` hoặc `Duration.between` | Timestamp nguồn có thể sai lệch nếu đồng hồ chưa đồng bộ |
-| Test điều kiện hết hạn | `Clock.fixed`/`offset` | Mô phỏng giá trị chính xác, không đo resolution máy |
-| Giảm timestamp về bội 1 ms | `truncatedTo(MILLIS)` hoặc `Clock.tick` | Chủ động loại bỏ thông tin |
-| Sắp xếp event có timestamp trùng | Sequence/ID hoặc logic ordering riêng | Timestamp không bảo đảm duy nhất/tăng nghiêm ngặt |
-| Đo elapsed time giữa dịch vụ | Distributed tracing có đồng bộ/hiệu chỉnh phù hợp | Raw nanoTime giữa JVM không so sánh được |
+| Record creation timestamp | `Instant.now(clock)` | System accuracy/resolution is not fixed |
+| Obtain epoch milliseconds | `System.currentTimeMillis()` or `Instant.toEpochMilli()` | Drops everything smaller than 1 ms |
+| Measure method execution duration | Difference of `System.nanoTime()` in the same JVM | Never use raw value as UTC |
+| Compare two existing instants | `Instant.compareTo` or `Duration.between` | Source timestamps may skew if clocks are unsynchronized |
+| Test expiration conditions | `Clock.fixed`/`offset` | Simulates exact values; does not measure machine resolution |
+| Truncate timestamp to 1 ms multiples | `truncatedTo(MILLIS)` or `Clock.tick` | Intentionally discards information |
+| Order events with identical timestamps | Sequence/ID or separate ordering logic | Timestamps do not guarantee uniqueness/strict increase |
+| Measure elapsed time across services | Distributed tracing with proper sync/calibration | Raw `nanoTime` cannot be compared across JVMs |
 
-**Đặc biệt:** `Duration.between(Instant.now(), Instant.now())` vẫn dựa trên hai lần đọc wall clock. Với đo thời gian trôi qua cho timeout hoặc benchmark trong JVM, `nanoTime()` phù hợp hơn.
+**Specifically:** `Duration.between(Instant.now(), Instant.now())` still relies on two wall-clock reads. For measuring elapsed time in timeouts or benchmarks inside a JVM, `nanoTime()` is more appropriate.
 
-## 10. Chuyển về epoch milliseconds làm mất nanosecond
+## 10. Converting to Epoch Milliseconds Loses Nanoseconds
 
-Giả sử `Instant` có phần giây `.123456789`. Khi gọi `toEpochMilli()`, các chữ số sau millisecond bị loại. Chuyển ngược bằng `Instant.ofEpochMilli(...)` không thể khôi phục micro/nano đã mất.
+Suppose an `Instant` has sub-second part `.123456789`. When calling `toEpochMilli()`, digits beyond milliseconds are discarded. Converting back with `Instant.ofEpochMilli(...)` cannot recover the lost microseconds/nanoseconds.
 
-Các API thường gặp:
+Common APIs:
 
-- `Instant.truncatedTo(ChronoUnit.MILLIS)`: giữ bước millisecond.
-- `Instant.truncatedTo(ChronoUnit.MICROS)`: giữ bước microsecond.
-- `Instant.toEpochMilli()`: trả số `long` millisecond từ epoch.
-- `Instant.ofEpochMilli(long)`: tạo Instant có phần nano là bội của 1 triệu.
+- `Instant.truncatedTo(ChronoUnit.MILLIS)`: truncates to millisecond step.
+- `Instant.truncatedTo(ChronoUnit.MICROS)`: truncates to microsecond step.
+- `Instant.toEpochMilli()`: returns `long` milliseconds from epoch.
+- `Instant.ofEpochMilli(long)`: constructs an `Instant` whose nanosecond part is a multiple of 1 million.
 
-Lưu `EpochPrecisionLossDemo.java`:
+Save `EpochPrecisionLossDemo.java`:
 
 ```java
 import java.time.Instant;
@@ -373,15 +373,15 @@ restored = 2026-08-01T00:00:00.123Z
 equal = false
 ```
 
-`truncatedTo` là **cắt** về ranh giới đơn vị, không phải làm tròn tới đơn vị gần nhất. Ví dụ `.123789000` cắt thành `.123` ở cấp millisecond; quy tắc round-to-nearest lại có thể cho `.124`. Nếu nghiệp vụ yêu cầu rounding, hãy định nghĩa và kiểm thử quy tắc riêng, kể cả các giá trị âm/trước epoch.
+`truncatedTo` **truncates** toward the unit boundary, rather than rounding to the nearest unit. For instance, `.123789000` truncates to `.123` at millisecond precision; a round-to-nearest rule might yield `.124`. If business logic requires rounding, define and test explicit rules, including negative/pre-epoch values.
 
-Dữ liệu được chuyển qua database, JSON, message queue, log exporter hoặc REST API có thể bị giới hạn precision ở một trong các tầng này. `Instant` hỗ trợ nano không bảo đảm phía nhận hay cột DB lưu trọn 9 chữ số. Cần đọc contract của **database/driver/serializer thực dùng** và kiểm tra round-trip.
+Data passing through databases, JSON, message queues, log exporters, or REST APIs can lose precision at any of these layers. `Instant` supporting nanoseconds does not guarantee the receiver or DB column stores all 9 digits. Check the contract of the **actual database/driver/serializer** and run round-trip tests.
 
-### 10.1. Cẩn thận với mốc trước 1970
+### 10.1. Watch Out for Pre-1970 Timestamps
 
-`Instant.getEpochSecond()` có thể âm, nhưng `getNano()` luôn không âm. Tự tính `epochSecond * 1000 + nanoPart / 1_000_000` mà không xét quy tắc chuyển có thể sai ở ranh giới epoch. Hãy dùng API chuẩn.
+`Instant.getEpochSecond()` can be negative, yet `getNano()` is always non-negative. Manually computing `epochSecond * 1000 + nanoPart / 1_000_000` without considering conversion rules can produce errors around the epoch boundary. Use the standard API.
 
-Lưu `BeforeEpochDemo.java`:
+Save `BeforeEpochDemo.java`:
 
 ```java
 import java.time.Instant;
@@ -414,18 +414,18 @@ epochMilli = -1
 restored = 1969-12-31T23:59:59.999Z
 ```
 
-Mốc chỉ trước epoch 1 ns được biểu diễn bằng `-1 giây + 999999999 ns`. `toEpochMilli()` cho `-1`, không phải `0`. Ngoài ra, với instant rất xa trong quá khứ hoặc tương lai, `toEpochMilli()` có thể ném `ArithmeticException` nếu không vừa long.
+An instant just 1 ns before the epoch is represented as `-1 second + 999999999 ns`. `toEpochMilli()` returns `-1`, not `0`. In addition, for instants very far in the past or future, `toEpochMilli()` can throw `ArithmeticException` if the result does not fit in a `long`.
 
-## 11. Nanosecond trong LocalDateTime không tự bổ sung múi giờ
+## 11. Nanoseconds in LocalDateTime Do Not Supply a Time Zone
 
-`LocalTime`, `LocalDateTime`, `OffsetDateTime` và `ZonedDateTime` đều có thể mang phần nano, nhưng chúng biểu diễn những khái niệm khác nhau:
+`LocalTime`, `LocalDateTime`, `OffsetDateTime`, and `ZonedDateTime` can all carry nanosecond fractions, yet they represent different concepts:
 
-- `LocalDateTime` chỉ chứa ngày giờ **địa phương**, không có offset hoặc timezone; chưa chỉ ra duy nhất một instant UTC.
-- `OffsetDateTime` có UTC offset.
-- `ZonedDateTime` có zone cùng quy tắc lịch, có thể liên quan DST, overlap hoặc gap.
-- `Instant` mô tả thời điểm trên timeline UTC.
+- `LocalDateTime` holds only **local** date and time, without offset or time zone; it does not identify a unique UTC instant.
+- `OffsetDateTime` has a UTC offset.
+- `ZonedDateTime` has a zone with calendar rules, which can involve DST, overlap, or gap.
+- `Instant` describes a point on the UTC timeline.
 
-Lưu `ZoneNanosecondDemo.java`:
+Save `ZoneNanosecondDemo.java`:
 
 ```java
 import java.time.Instant;
@@ -462,13 +462,13 @@ nanoPart = 321
 sameInstant = true
 ```
 
-Ở đây đổi sang offset cố định `+07:00` để có kết quả ổn định; không làm thay đổi instant hay mất phần nano. Trong hệ thống thực có quy tắc giờ mùa hè, chọn `ZoneId` chính xác thay vì giả định một offset cố định quanh năm. Một `LocalDateTime` có chín chữ số nano vẫn **chưa phải UTC timestamp** nếu không có offset/zone.
+Here we convert to fixed offset `+07:00` for deterministic output; neither the `Instant` nor the nanosecond fraction is altered or lost. In real systems with daylight saving rules, choose the proper `ZoneId` rather than assuming a fixed year-round offset. A `LocalDateTime` with nine nanosecond digits is still **not a UTC timestamp** without an offset/zone.
 
-## 12. Chuyển `ChronoUnit`/`TimeUnit` và overflow
+## 12. Converting `ChronoUnit`/`TimeUnit` and Overflow
 
-`ChronoUnit.NANOS.between(start, end)` tính số nanos nguyên giữa hai mốc nếu vừa trong long; `Duration.between(start,end).toNanos()` cho cùng kết quả với khoảng nhỏ. `TimeUnit` hỗ trợ đổi nano/micro/milli/second khi giao tiếp với API `java.util.concurrent`.
+`ChronoUnit.NANOS.between(start, end)` computes whole nanoseconds between two points if it fits in `long`; `Duration.between(start,end).toNanos()` yields the same result for small intervals. `TimeUnit` supports converting nano/micro/milli/second when interoperating with `java.util.concurrent` APIs.
 
-Lưu `NanosecondUnitsDemo.java`:
+Save `NanosecondUnitsDemo.java`:
 
 ```java
 import java.time.Duration;
@@ -509,13 +509,13 @@ timeUnitMillis = 1
 fiveMillisNanos = 5000000
 ```
 
-Tổng `1.234.567 ns` chỉ gồm **1 millisecond nguyên**. Đừng giả định kết quả `toMillis()` vẫn giữ được các nanos dư. `Duration.toNanos()` có thể ném `ArithmeticException` do overflow; một số phép chuyển của `TimeUnit` lại có chính sách bão hòa tại biên `Long.MIN_VALUE/MAX_VALUE`. Hãy xem contract của API bạn đang dùng thay vì mặc định mọi cách chuyển đều giống nhau.
+A total of `1,234,567 ns` contains only **1 whole millisecond**. Do not assume `toMillis()` preserves the remaining nanoseconds. `Duration.toNanos()` can throw `ArithmeticException` on overflow; some `TimeUnit` conversions instead saturate at `Long.MIN_VALUE`/`MAX_VALUE`. Always check the contract of the API you are calling rather than assuming all conversions behave identically.
 
-## 13. Kiểm thử logic nanosecond với `Clock.fixed` và `offset`
+## 13. Testing Nanosecond Logic with `Clock.fixed` and `offset`
 
-Kiểm thử deadline, TTL, chu kỳ hiệu lực hay token expiry bằng `Thread.sleep(...)` dễ gây flaky test. Thay bằng nguồn đồng hồ được tiêm vào code.
+Testing deadlines, TTLs, validity windows, or token expiration with `Thread.sleep(...)` leads to flaky tests. Inject a clock source into the code instead.
 
-Lưu `FixedClockExpiryDemo.java`:
+Save `FixedClockExpiryDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -568,15 +568,15 @@ at = true
 after = true
 ```
 
-Bài test định nghĩa rõ quy tắc **hết hạn khi `now >= expiry`**. Ranh giới trước đúng 1 ns, đúng mốc và sau mốc 1 ns đều được kiểm chứng bằng **giá trị mô phỏng**, không phụ thuộc độ phân giải của đồng hồ thật. Không đánh đồng khả năng kiểm thử phép so sánh 1 ns với khả năng máy đo được hai sự kiện thực cách nhau chính xác 1 ns.
+The test clearly defines the rule **expires when `now >= expiry`**. The boundaries 1 ns before, exactly at, and 1 ns after the deadline are verified using **simulated values**, independent of real clock resolution. Do not conflate the ability to unit-test a 1 ns comparison with a machine's ability to measure two physical events 1 ns apart.
 
-Nếu cần test thuật toán timeout dựa trên `System.nanoTime()`, hãy cân nhắc abstraction riêng cho elapsed-time source (ví dụ `LongSupplier`) và điều khiển giá trị tick trong test. `Clock.fixed` là **đồng hồ lịch cố định**, không thay thế thích hợp cho đo elapsed time thực trong benchmark.
+If you need to test timeout algorithms based on `System.nanoTime()`, consider a separate abstraction for the elapsed-time source (such as `LongSupplier`) and control its ticks in tests. `Clock.fixed` is a **fixed calendar clock**, not an appropriate substitute for real elapsed-time measurement in benchmarks.
 
-## 14. Timestamp không bảo đảm ID duy nhất hoặc thứ tự tăng tuyệt đối
+## 14. Timestamps Do Not Guarantee Unique IDs or Strictly Increasing Order
 
-Hai lời gọi `Instant.now()` có thể trả cùng giá trị nếu độ phân giải của nguồn chưa đủ; việc cắt về milli càng tăng khả năng trùng. Wall clock cũng có thể bị chỉnh nên không phải nguồn thứ tự toàn phần giữa các server.
+Two calls to `Instant.now()` can return the same value if the source resolution is too coarse; truncating to milliseconds increases collisions further. Wall clocks can also be adjusted, so they are not a source of global total ordering across servers.
 
-Ví dụ chủ động tạo hai timestamp giống nhau bằng fixed clock, lưu `TimestampCollisionDemo.java`:
+Example intentionally creating two identical timestamps with a fixed clock, save `TimestampCollisionDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -612,65 +612,65 @@ second = 2026-03-04T05:06:07.123Z
 same = true
 ```
 
-Không dùng timestamp làm khóa duy nhất khi nghiệp vụ cần uniqueness tuyệt đối. Có thể sử dụng sequence của database, UUID hoặc một ID khác được tạo theo contract rõ ràng. Khi cần **thứ tự tổng quát** giữa nhiều máy, cần thêm sequence/logical ordering/transaction order; chỉ thêm 9 chữ số thập phân vào timestamp không giải được phân tán.
+Do not use timestamps as unique keys when the domain requires strict uniqueness. Use a database sequence, UUID, or another ID generated under an explicit contract. When **total ordering** across multiple machines is required, add sequences, logical clocks, or transaction ordering; merely printing 9 fractional digits on a timestamp does not solve distributed ordering.
 
-## 15. Lưu trữ, JSON và database: kiểm tra precision end-to-end
+## 15. Storage, JSON, and Databases: Verify Precision End-to-End
 
-Khi lưu timestamp có nanosecond, có thể mất dữ liệu ở nhiều chặng:
+When persisting timestamps with nanoseconds, data loss can occur at several hops:
 
-1. `Instant` trong Java giữ tối đa 9 chữ số phần giây.
-2. Serializer có thể ghi ISO-8601 theo số chữ số cần thiết, hoặc ép thành `long epochMillis`.
-3. Database timestamp column có thể giới hạn precision ở ms/µs/ns tùy engine, kiểu cột và khai báo schema.
-4. JDBC/ORM mapping có thể chuyển kiểu, đổi offset/zone hoặc áp dụng làm tròn/cắt.
-5. Bên tiêu thụ JSON có thể chỉ phân tích milliseconds rồi chuyển ngược thành Instant.
+1. `Instant` in Java holds up to 9 fractional digits.
+2. A serializer might write ISO-8601 with minimal digits, or coerce to `long epochMillis`.
+3. A database timestamp column might limit precision to ms/µs/ns depending on the engine, column type, and schema declaration.
+4. JDBC/ORM mappings might convert types, alter offsets/zones, or apply rounding/truncation.
+5. A JSON consumer might parse only milliseconds and convert back to `Instant`.
 
-**Không đoán độ chính xác của cột chỉ qua tên `TIMESTAMP` hoặc `DATETIME`.** Kiểm tra DB/driver cụ thể và chạy test round-trip với `.123456789`. Nếu một tầng chỉ giữ microsecond, so sánh raw `Instant` của trước và sau sẽ khác trừ khi chuẩn hóa cùng chính sách precision.
+**Never guess column precision from the name `TIMESTAMP` or `DATETIME` alone.** Check the specific DB/driver and run a round-trip test with `.123456789`. If one layer keeps only microseconds, raw `Instant` comparisons before and after will fail unless normalized under a shared precision policy.
 
-Tài liệu API cần quy định rõ:
+API documentation should clearly specify:
 
-- Dùng UTC epoch hay ngày giờ địa phương? Có offset/zone không?
-- Hỗ trợ tối đa bao nhiêu chữ số phần giây?
-- Khi dư chữ số, cắt hay làm tròn? Có xử lý số âm/trước epoch đúng không?
-- Cách parse/format có nhất quán không? Có bảo toàn thứ tự và thời điểm thực tế không?
-- Timestamp có phải khóa định danh không, hay chỉ là dữ liệu quan sát?
+- UTC epoch or local date-time? Is offset/zone included?
+- How many fractional-second digits are supported at most?
+- When digits exceed capacity, truncate or round? Are negative/pre-epoch values handled properly?
+- Are parse/format behaviors consistent? Do they preserve order and the actual point in time?
+- Is the timestamp an identifier key or merely observational metadata?
 
-`Instant.toString()` không bảo đảm luôn in đúng 9 chữ số: Java có thể dùng phần lẻ `.123Z`, `.123456Z` hoặc `.123456789Z` tùy giá trị. Nếu giao thức thực sự yêu cầu độ dài cố định, dùng `DateTimeFormatterBuilder.appendFraction(ChronoField.NANO_OF_SECOND, 9, 9, true)` cùng zone/offset hợp lệ. Việc định dạng với 9 chữ số vẫn **không tăng accuracy** của nguồn.
+`Instant.toString()` does not guarantee always printing 9 digits: Java may output `.123Z`, `.123456Z`, or `.123456789Z` depending on the value. If a protocol strictly requires fixed length, use `DateTimeFormatterBuilder.appendFraction(ChronoField.NANO_OF_SECOND, 9, 9, true)` with a valid zone/offset. Formatting with 9 digits still **does not increase the source's accuracy**.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Misconceptions
 
-| Hiểu lầm | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| `Instant.getNano()` là tổng nanos kể từ epoch | Chỉ là thành phần nano trong giây, từ 0 đến 999.999.999 |
-| Chuỗi timestamp có 9 chữ số ⇒ đồng hồ đo chính xác 1 ns | Chỉ chứng minh độ chi tiết biểu diễn |
-| `Instant.now()` mỗi lần đều cho giá trị khác | Không có bảo đảm |
-| `Clock.systemUTC()` luôn dùng nguồn có resolution 1 ns | Dùng nguồn tốt nhất hệ thống hỗ trợ, độ phân giải có thể thấp hơn |
-| `Clock.tickMillis` làm đồng hồ máy chính xác hơn | Chỉ cắt về mốc milli, có thể giảm độ chi tiết |
-| `System.currentTimeMillis()` luôn thay đổi mỗi 1 ms | Granularity phụ thuộc OS |
-| `System.nanoTime()` là UTC timestamp | Mốc gốc tùy ý; chỉ lấy hiệu trong một JVM |
-| So sánh raw nanoTime từ hai JVM | Không có origin chung được bảo đảm |
-| Đo timeout bằng `nowNano >= startNano + timeout` | Có rủi ro overflow; so sánh hiệu |
-| `Duration.getNano()` là tổng nanos | Chỉ là nano component; dùng `toNanos()` nếu phù hợp |
-| `Duration.toNanos()` luôn không overflow | Có thể ném `ArithmeticException` |
-| `Instant.toEpochMilli()` giữ nguyên nanosecond | Loại bỏ phần dưới millisecond |
-| `truncatedTo(MILLIS)` là làm tròn | Đây là cắt phần lẻ về ranh giới đơn vị |
-| `LocalDateTime` có 9 chữ số là UTC instant | Chưa có offset/zone để định nghĩa timeline |
-| Timestamp luôn tăng và duy nhất | Wall clock có thể chỉnh và giá trị có thể trùng |
-| Test sleep 1 ns đủ kiểm tra deadline 1 ns | Scheduler và timer resolution không hứa điều đó; dùng fixed/offset clock |
-| Một lần đo `nanoTime()` đủ cho benchmark | Cần phương pháp đo nhiều lần, warm-up và phân tích môi trường |
+| `Instant.getNano()` is total nanos since epoch | It is only the nano component within the second, 0 to 999,999,999 |
+| A timestamp string has 9 digits ⇒ clock measures to 1 ns accuracy | Only proves representational granularity |
+| Every call to `Instant.now()` returns a different value | Not guaranteed |
+| `Clock.systemUTC()` always uses a 1 ns resolution source | Uses the best source the system supports; resolution can be coarser |
+| `Clock.tickMillis` makes the machine clock more accurate | Only truncates to millisecond ticks, potentially reducing granularity |
+| `System.currentTimeMillis()` always updates every 1 ms | Granularity depends on the OS |
+| `System.nanoTime()` is a UTC timestamp | Origin is arbitrary; only take differences within one JVM |
+| Comparing raw `nanoTime` from two JVMs | No guaranteed shared origin |
+| Checking timeout with `nowNano >= startNano + timeout` | Risk of overflow; compare the difference instead |
+| `Duration.getNano()` is total nanos | Only the nano component; use `toNanos()` if appropriate |
+| `Duration.toNanos()` never overflows | Can throw `ArithmeticException` |
+| `Instant.toEpochMilli()` preserves nanoseconds | Drops anything below milliseconds |
+| `truncatedTo(MILLIS)` rounds | It truncates fractional parts toward the unit boundary |
+| A `LocalDateTime` with 9 digits is a UTC instant | Lacks offset/zone to define a timeline point |
+| Timestamps are always monotonic and unique | Wall clocks can be adjusted and values can collide |
+| A 1 ns sleep test suffices to test a 1 ns deadline | Scheduler and timer resolution do not guarantee this; use fixed/offset clocks |
+| A single `nanoTime()` measurement suffices for benchmarking | Requires multi-iteration methodology, warm-up, and environment analysis |
 
-## 17. Bài tập có lời giải
+## 17. Exercises with Solutions
 
-**Bài 1.** Có ba sự kiện trong cùng một giây, lần lượt cách mốc cố định `100 ns`, `500 ns`, `900 ns`. Sắp xếp tăng dần bằng `Instant` và tính độ lệch giữa hai sự kiện đầu.
+**Exercise 1.** Three events occur within the same second, offset from a fixed reference by `100 ns`, `500 ns`, and `900 ns`. Sort them ascending using `Instant` and compute the offset between the first two events.
 
-**Bài 2.** Đưa cả ba thời điểm sang `epoch milliseconds`. Vì sao số lượng giá trị `epochMillis` phân biệt có thể bằng 1 dù ba `Instant` khác nhau?
+**Exercise 2.** Convert all three points to `epoch milliseconds`. Why can the count of distinct `epochMillis` values be 1 even though all three `Instant`s differ?
 
-**Bài 3.** Cần đo thời gian chạy một đoạn code. Giải thích vì sao `System.nanoTime()` khác `Instant.now()` về ngữ nghĩa và vì sao không nên lưu raw nanoTime làm thời điểm tạo bản ghi.
+**Exercise 3.** You need to measure how long a block of code runs. Explain why `System.nanoTime()` differs semantically from `Instant.now()` and why raw `nanoTime` must not be stored as a record creation timestamp.
 
-**Bài 4.** Cần test một token hết hạn đúng tại timestamp có phần lẻ ns. Viết logic dùng `Clock.fixed`/`offset` thay vì `Thread.sleep`.
+**Exercise 4.** You need to test a token expiring right at a timestamp with nanosecond precision. Write logic using `Clock.fixed`/`offset` instead of `Thread.sleep`.
 
-**Bài 5.** Một API nhận `"2026-08-01T00:00:00.123456789Z"` nhưng trả `epochMillis`. Hãy mô tả thông tin không thể khôi phục và thiết kế hợp đồng lưu trữ rõ ràng nếu cần giữ nguyên nanos.
+**Exercise 5.** An API receives `"2026-08-01T00:00:00.123456789Z"` yet returns `epochMillis`. Describe the unrecoverable information and design a clear storage contract if nanoseconds must be preserved.
 
-Lưu lời giải bài 1–2 trong `NanosecondPractice.java`:
+Save solutions for exercises 1–2 in `NanosecondPractice.java`:
 
 ```java
 import java.time.Duration;
@@ -722,32 +722,32 @@ firstGap = 400
 uniqueEpochMillis = 1
 ```
 
-Ba `Instant` được sắp xếp đúng với độ lệch nano; sau khi đổi sang millisecond chúng cùng nằm trong **một mốc ms**. Bài 3 dùng `nanoTime` cho duration, `Instant` cho UTC timestamp. Bài 4 xem `FixedClockExpiryDemo`. Bài 5 cần giữ cặp seconds+nanos hoặc ISO-8601 string với precision contract, tránh ép tất cả giá trị về epoch milliseconds.
+The three `Instant`s sort accurately by nanosecond offset; after converting to milliseconds they all fall within **one millisecond bucket**. Exercise 3: use `nanoTime` for duration, `Instant` for UTC timestamps. Exercise 4: see `FixedClockExpiryDemo`. Exercise 5: store `(seconds, nanos)` pairs or an ISO-8601 string with a precision contract, avoiding coercing everything to epoch milliseconds.
 
-## 18. Checklist áp dụng
+## 18. Adoption Checklist
 
-- Tôi đang mô hình hóa một **instant**, một **local date-time** hay một **duration**?
-- Có nhầm precision của `Instant` với resolution/accuracy của clock không?
-- Tôi có kiểm chứng nguồn đồng hồ của môi trường thực và ghi rõ các giới hạn chưa?
-- Đo elapsed time trong JVM đã dùng hiệu `System.nanoTime()` chưa?
-- Đã tránh so sánh raw nanoTime giữa JVM hoặc dùng nó làm timestamp UTC?
-- Timeout có dùng `now - start >= timeout` thay vì so sánh với `start + timeout` có thể tràn?
-- Nếu convert xuống millis/micros, tôi đã ghi nhận việc mất phần lẻ nano và chính sách rounding/truncation?
-- Timestamp lưu trong database/JSON/API có cùng precision contract hai chiều không?
-- Có nhầm `Duration.getNano()` với `toNanos()` hoặc bỏ qua overflow không?
-- Nếu cần zone, tôi đã chọn `Instant`/`OffsetDateTime`/`ZonedDateTime` đúng semantics?
-- Nếu cần uniqueness/order, đã có ID/sequence/logical ordering độc lập chưa?
-- Unit test ranh giới nanosecond đã tiêm `Clock.fixed`/`offset` và có stdout/assert xác định?
-- Hiệu năng đã được đánh giá bằng phương pháp thích hợp thay vì một phép đo đơn lẻ?
+- Am I modeling an **instant**, a **local date-time**, or a **duration**?
+- Have I confused `Instant`'s representational precision with clock resolution or accuracy?
+- Have I verified the real environment's clock source and documented its limits?
+- Does elapsed-time measurement inside the JVM use differences of `System.nanoTime()`?
+- Have I avoided comparing raw `nanoTime` across JVMs or using it as a UTC timestamp?
+- Do timeouts use `now - start >= timeout` instead of comparing against `start + timeout`, which can overflow?
+- If converting down to millis/micros, have I documented the discarded nanosecond fraction and rounding/truncation policy?
+- Do timestamps stored across database/JSON/API layers share the same bidirectional precision contract?
+- Have I avoided confusing `Duration.getNano()` with `toNanos()` or overlooking overflow?
+- If a zone is needed, have I chosen `Instant`/`OffsetDateTime`/`ZonedDateTime` with the right semantics?
+- If uniqueness or ordering is needed, is there an independent ID/sequence/logical ordering?
+- Do nanosecond-boundary unit tests inject `Clock.fixed`/`offset` and assert deterministic output?
+- Is performance evaluated with proper methodology rather than a single ad-hoc measurement?
 
-## 19. Tài liệu Java hiện hành
+## 19. Current Java Documentation
 
 - Oracle Java SE 26 — `Instant`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html
 - Oracle Java SE 26 — `Duration`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html
 - Oracle Java SE 26 — `Clock`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html
-- Oracle Java SE 26 — `System.currentTimeMillis` và `System.nanoTime`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html
+- Oracle Java SE 26 — `System.currentTimeMillis` and `System.nanoTime`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html
 - Oracle Java SE 26 — `ChronoUnit`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html
 - Oracle Java SE 26 — `TimeUnit`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeUnit.html
 - Oracle Java SE 26 — `DateTimeFormatterBuilder`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html
 
-**Kết luận:** `Instant` và `Duration` có khả năng biểu diễn nanosecond nhưng **đồng hồ hệ thống không cam kết đo chính xác từng nanosecond**. `Instant.now(clock)` dành cho thời điểm UTC, `System.nanoTime()` dành cho đo khoảng thực thi trong một JVM. Khi chuyển sang milliseconds hoặc truyền qua storage/API, phải xác định độ chi tiết bị mất. Timestamp không thay thế một cơ chế ID hoặc thứ tự đáng tin cậy.
+**Conclusion:** `Instant` and `Duration` can represent nanoseconds, yet **the system clock does not promise 1-nanosecond measurement accuracy**. `Instant.now(clock)` is for UTC points in time, and `System.nanoTime()` is for measuring execution intervals within a single JVM. When converting to milliseconds or passing across storage/API boundaries, specify the lost granularity. Timestamps do not substitute for a reliable ID or ordering mechanism.

@@ -1,10 +1,10 @@
-# Java 7 — Duyệt cây tệp: Đọc thư mục theo DirectoryStream
+# Java 7 — Walking File Trees: Reading a Directory with DirectoryStream
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-`java.nio.file.DirectoryStream<Path>` là một giao diện trong NIO.2 dùng để **duyệt các mục trực tiếp của một thư mục**. Nó được cung cấp từ Java 7 và vẫn là API hiện hành, được dùng tốt với Java 17+. Thay vì yêu cầu chương trình lập tức tạo một danh sách tất cả file, `DirectoryStream` cho phép truy cập lần lượt các entry qua vòng lặp `for-each`.
+`java.nio.file.DirectoryStream<Path>` is an interface in NIO.2 used to **iterate over the direct entries of a directory**. It was introduced in Java 7 and remains a current API, well-suited for use with Java 17+. Instead of requiring the program to immediately build a list of all files, `DirectoryStream` allows accessing entries one by one via a `for-each` loop.
 
-Mẫu cơ bản:
+Basic pattern:
 
 ```java
 Path directory = Path.of("data", "incoming");
@@ -17,17 +17,17 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Đây là **snippet đặt bên trong một phương thức** với import `java.nio.file.Path`, `java.nio.file.Files`, `java.nio.file.DirectoryStream` và xử lý `IOException`. `Path.of` có từ Java 11; khi chạy JDK 17+ hoàn toàn hợp lệ. `DirectoryStream` và `Files.newDirectoryStream` đã tồn tại từ Java 7.
+This is a **snippet placed inside a method** with imports for `java.nio.file.Path`, `java.nio.file.Files`, `java.nio.file.DirectoryStream`, and `IOException` handling. `Path.of` was introduced in Java 11; when running on JDK 17+, it is completely valid. `DirectoryStream` and `Files.newDirectoryStream` have existed since Java 7.
 
-**Các vấn đề bài này giải quyết:** mở thư mục; duyệt Path trực tiếp; lọc theo glob; lọc với `DirectoryStream.Filter`; đóng tài nguyên; xử lý lỗi ở hai giai đoạn mở và duyệt; hiểu iterator chỉ dùng một lần; không dựa vào thứ tự; chọn giữa `DirectoryStream` và `Files.list/walk/walkFileTree`; và tránh sai sót liên quan symbolic link hoặc thay đổi thư mục đồng thời.
+**Problems this lesson solves:** opening a directory; iterating over direct `Path` entries; filtering with glob; filtering with `DirectoryStream.Filter`; closing resources; handling errors at both the opening and iteration stages; understanding single-use iterators; not relying on ordering; choosing between `DirectoryStream` and `Files.list/walk/walkFileTree`; and avoiding pitfalls related to symbolic links or concurrent directory modifications.
 
-**Cần nhớ ngay:** `DirectoryStream` **không đệ quy**. Nếu cấu trúc gồm `root/a.txt` và `root/sub/b.txt` thì mở stream của `root` chỉ trả entry `a.txt` và `sub`; nó không tự đi vào `sub` để trả `b.txt`.
+**Remember immediately:** `DirectoryStream` is **not recursive**. If the structure contains `root/a.txt` and `root/sub/b.txt`, opening a stream on `root` only returns the entries `a.txt` and `sub`; it does not automatically descend into `sub` to return `b.txt`.
 
-## 2. Cơ chế DirectoryStream hoạt động như thế nào?
+## 2. How Does DirectoryStream Work?
 
-`DirectoryStream<T>` mở rộng `Iterable<T>` và `Closeable`. Với overload thông dụng của `Files`, kiểu phần tử là `Path`. Những Path này được tạo như thể **tên entry được resolve vào Path của thư mục đang mở**.
+`DirectoryStream<T>` extends `Iterable<T>` and `Closeable`. With the common overloads of `Files`, the element type is `Path`. These `Path` objects are created as if **the entry name were resolved against the `Path` of the opened directory**.
 
-Giả sử cây thư mục:
+Suppose we have the directory tree:
 
 ```text
 demo/
@@ -38,7 +38,7 @@ demo/
     └── deep.txt
 ```
 
-Đọc một cấp:
+Reading one level:
 
 ```java
 try (DirectoryStream<Path> stream =
@@ -49,24 +49,24 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Kết quả bao gồm các đường dẫn tương ứng `demo/a.txt`, `demo/b.log`, `demo/c.txt` và `demo/sub`, **không bảo đảm thứ tự**. Nếu `demo` là relative Path, các entry cũng có thể là relative Path theo provider. Không có bước I/O tự động đi vào `demo/sub`.
+The output includes the corresponding paths `demo/a.txt`, `demo/b.log`, `demo/c.txt`, and `demo/sub`, with **no guaranteed order**. If `demo` is a relative `Path`, the entries may also be relative `Path` objects depending on the provider. There is no automatic I/O step that descends into `demo/sub`.
 
-### 2.1. DirectoryStream không phải List
+### 2.1. DirectoryStream Is Not a List
 
-Một `DirectoryStream` không phải snapshot danh sách tại thời điểm mở. Nó có những tính chất quan trọng:
+A `DirectoryStream` is not a snapshot list taken at the moment of opening. It has important properties:
 
-- **Chỉ cấp một Iterator:** gọi `stream.iterator()` lần thứ hai trên cùng stream ném `IllegalStateException`.
-- **Không có thứ tự bảo đảm:** không mặc định theo alphabet, ngày tạo hay kích thước.
-- **Weakly consistent:** thay đổi của thư mục trong khi duyệt có thể được nhìn thấy hoặc không.
-- **Cần đóng:** `close()` giải phóng tài nguyên liên quan tới việc mở thư mục.
-- **Iterator không hỗ trợ `remove()`:** không dùng iterator để xóa entry.
-- **Không duyệt con:** entry là thư mục con vẫn chỉ là một Path được trả về.
+- **Provides only one Iterator:** calling `stream.iterator()` a second time on the same stream throws `IllegalStateException`.
+- **No guaranteed order:** not sorted by alphabet, creation date, or size by default.
+- **Weakly consistent:** changes to the directory during iteration may or may not be visible.
+- **Must be closed:** `close()` releases resources associated with the open directory.
+- **Iterator does not support `remove()`:** you cannot use the iterator to delete entries.
+- **Does not traverse subdirectories:** an entry that is a subdirectory is still just returned as a `Path`.
 
-Do đó, không viết API nhận DirectoryStream rồi duyệt hai lần như với List; không để một stream mở vô thời hạn để chờ dữ liệu mới.
+Therefore, do not write an API that accepts a `DirectoryStream` and iterates over it twice like a `List`; and do not leave a stream open indefinitely waiting for new data.
 
-### 2.2. Path returned khác với tên file
+### 2.2. Returned Path Differs from File Name
 
-`entry` là một `Path` đầy đủ về cấu trúc (theo provider và Path thư mục), không phải một tên đơn:
+`entry` is a structurally complete `Path` (according to the provider and the directory `Path`), not a bare name:
 
 ```java
 Path fileName = entry.getFileName();
@@ -74,32 +74,32 @@ Path parent = entry.getParent();
 boolean isDirectory = Files.isDirectory(entry);
 ```
 
-Đây là **snippet minh họa** trong phương thức có biến `Path entry`. `getFileName()` lấy thành phần tên cuối, `getParent()` lấy parent theo cú pháp và `Files.isDirectory(entry)` kiểm tra kiểu entry trên filesystem. Phương thức kiểm tra thuộc tính có thể phải truy cập file system và kết quả có thể thay đổi ngay sau khi được đọc.
+This is an **illustrative snippet** inside a method that has a `Path entry` variable. `getFileName()` retrieves the last name element, `getParent()` retrieves the syntactic parent, and `Files.isDirectory(entry)` checks the entry type on the filesystem. Attribute-checking methods may need to access the file system, and the result can change immediately after being read.
 
-## 3. Những overload của Files.newDirectoryStream
+## 3. Overloads of Files.newDirectoryStream
 
-Trên Java 17 có ba cách gọi chính:
+On Java 17, there are three main ways to call it:
 
-| API | Kết quả |
+| API | Result |
 | --- | --- |
-| `Files.newDirectoryStream(dir)` | Duyệt các entry trực tiếp, không lọc bằng điều kiện ứng dụng |
-| `Files.newDirectoryStream(dir, "*.txt")` | Chỉ những entry trực tiếp **có tên khớp glob** |
-| `Files.newDirectoryStream(dir, filter)` | Chỉ những entry thỏa `DirectoryStream.Filter<? super Path>` |
+| `Files.newDirectoryStream(dir)` | Iterates over direct entries without application-level filtering |
+| `Files.newDirectoryStream(dir, "*.txt")` | Only direct entries **whose names match the glob** |
+| `Files.newDirectoryStream(dir, filter)` | Only entries accepted by `DirectoryStream.Filter<? super Path>` |
 
-Mọi overload trả một **DirectoryStream<Path> đang mở**, có thể ném `IOException` tại thời điểm mở và cần được đóng bằng try-with-resources. Nếu `dir` là một file thường chứ không phải thư mục, thao tác mở không tạo ra stream liệt kê hợp lệ.
+Every overload returns an **open `DirectoryStream<Path>`**, may throw `IOException` when opened, and must be closed using try-with-resources. If `dir` is a regular file rather than a directory, the open operation will not produce a valid listing stream.
 
-### 3.1. Dùng đúng nơi
+### 3.1. Using the Right Overload in the Right Place
 
-- Cần duyệt mọi entry của một folder: overload **không filter**.
-- Cần tìm một số đuôi tên: overload **glob**.
-- Cần kết hợp tên, loại file, size hoặc metadata: overload nhận **Filter<Path>**.
-- Cần duyệt toàn bộ cây: chuyển sang `Files.walk` hoặc `Files.walkFileTree` hay điều phối recursion có kiểm soát; không nhầm rằng `newDirectoryStream` tự đi sâu.
+- Need to iterate over every entry in a folder: use the **no-filter** overload.
+- Need to match filename extensions or patterns: use the **glob** overload.
+- Need to combine name, file type, size, or metadata: use the overload accepting **`Filter<Path>`**.
+- Need to traverse an entire tree: switch to `Files.walk`, `Files.walkFileTree`, or controlled recursion; do not mistakenly assume `newDirectoryStream` descends automatically.
 
-## 4. Chương trình Java 17+ hoàn chỉnh và đã kiểm thử
+## 4. Complete and Tested Java 17+ Program
 
-Chương trình tạo thư mục tạm riêng, ba file trực tiếp và một thư mục con chứa file sâu hơn. Nó thử duyệt không lọc, lọc glob, lọc có điều kiện, xin iterator lần thứ hai và tạo lỗi IOException trong Filter. Kết quả được **sort theo tên để stdout ổn định**; bản thân DirectoryStream không hứa thứ tự.
+The program creates a dedicated temporary directory, three direct files, and a subdirectory containing a deeper file. It tests unfiltered listing, glob filtering, conditional filtering, requesting a second iterator, and triggering an `IOException` inside a `Filter`. The results are **sorted by name for deterministic stdout**; `DirectoryStream` itself does not promise any order.
 
-Tạo file **`DirectoryStreamDemo.java`**:
+Create the file **`DirectoryStreamDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -192,14 +192,14 @@ public class DirectoryStreamDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 DirectoryStreamDemo.java
 java DirectoryStreamDemo
 ```
 
-**Stdout đã kiểm thử trên JDK 24:**
+**Stdout tested on JDK 24:**
 
 ```text
 direct = [a.txt, b.log, c.txt, sub]
@@ -210,22 +210,22 @@ second iterator = IllegalStateException
 filter error cause = IOException
 ```
 
-**Phân tích từng dòng:**
+**Line-by-line analysis:**
 
-1. `direct` có bốn entry trực tiếp và được sắp xếp theo tên. File `deep.txt` nằm trong `sub/` nên không có trong List.
-2. `includes nested file = false` xác nhận việc liệt kê **không recursive**.
-3. `glob = [a.txt, c.txt]` vì chỉ hai tên trực tiếp kết thúc bằng `.txt`.
-4. `filter = [a.txt]` vì filter yêu cầu regular file có size ≥ 4 byte; `a.txt` chứa `alpha` = 5 byte, hai file còn lại dài 3 byte và `sub` là thư mục.
-5. `second iterator` là `IllegalStateException`: mỗi DirectoryStream cấp **một Iterator**.
-6. Filter cuối ném `IOException` cố ý; lỗi trong quá trình duyệt được **bọc trong DirectoryIteratorException**. `getCause()` là `IOException`.
+1. `direct` has four direct entries and is sorted by name. The file `deep.txt` is inside `sub/`, so it is not in the `List`.
+2. `includes nested file = false` confirms that listing is **not recursive**.
+3. `glob = [a.txt, c.txt]` because only two direct names end with `.txt`.
+4. `filter = [a.txt]` because the filter requires a regular file with size ≥ 4 bytes; `a.txt` contains `alpha` = 5 bytes, the other two files are 3 bytes long, and `sub` is a directory.
+5. `second iterator` is `IllegalStateException`: each `DirectoryStream` provides **one Iterator**.
+6. The final filter intentionally throws an `IOException`; errors during iteration are **wrapped in `DirectoryIteratorException`**. `getCause()` is `IOException`.
 
-Ví dụ chỉ ghi trong thư mục tạm do chính chương trình tạo. Khối `finally` cố dọn file và thư mục. Nếu hệ điều hành từ chối tạo/xóa file tạm, chương trình có thể ném `IOException`; output trên được kiểm thử ở môi trường có quyền I/O bình thường. Đoạn mã dùng `Files.writeString` và `Path.of` có trên JDK 17, dù cơ chế `DirectoryStream` vốn đã có từ Java 7.
+The example only writes inside a temporary directory created by the program itself. The `finally` block attempts to clean up the files and directories. If the operating system denies creating/deleting temporary files, the program may throw `IOException`; the output above was tested in an environment with normal I/O permissions. The code uses `Files.writeString` and `Path.of`, available on JDK 17, although the `DirectoryStream` mechanism itself has existed since Java 7.
 
-## 5. Đọc thư mục với try-with-resources
+## 5. Reading a Directory with try-with-resources
 
-Một DirectoryStream là resource đang mở, có thể giữ handle hoặc descriptor. Nếu quên đóng, service chạy lâu có thể tích lũy tài nguyên và gặp lỗi I/O sau nhiều lượt xử lý.
+A `DirectoryStream` is an open resource that may hold a handle or file descriptor. If forgotten unclosed, a long-running service can accumulate resources and hit I/O errors after many processing rounds.
 
-Mẫu chuẩn:
+Standard pattern:
 
 ```java
 static void printEntries(Path dir) throws IOException {
@@ -237,11 +237,11 @@ static void printEntries(Path dir) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa trong một class có import `Path`, `Files`, `DirectoryStream` và `IOException`. TWR đóng stream dù vòng lặp kết thúc bình thường hay có exception. Đọc nhiều thư mục trong vòng lặp thì nên **mở/đóng theo phạm vi ngắn**, không giữ hàng trăm stream cùng lúc.
+This is an illustrative method inside a class with imports for `Path`, `Files`, `DirectoryStream`, and `IOException`. TWR closes the stream whether the loop completes normally or throws an exception. When reading many directories in a loop, **open and close them within a short scope**, rather than keeping hundreds of streams open simultaneously.
 
-### 5.1. Lấy dữ liệu để dùng sau khi đóng
+### 5.1. Collecting Data for Use After Closing
 
-Nếu caller cần nhiều lượt duyệt, hãy tạo một collection trong scope resource:
+If the caller needs multiple passes, build a collection inside the resource scope:
 
 ```java
 static List<Path> listDirectChildren(Path dir) throws IOException {
@@ -258,15 +258,15 @@ static List<Path> listDirectChildren(Path dir) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa; cần import các kiểu NIO, `ArrayList` và `List`. Stream đã đóng trước khi return; caller nhận List và có thể duyệt nhiều lần. Tuy nhiên List chỉ chứa **các Path đã nhìn thấy trong lượt liệt kê**. Nó không khóa file hoặc tạo snapshot nguyên tử của trạng thái thực.
+This is an illustrative method; it requires importing the NIO types, `ArrayList`, and `List`. The stream is closed before returning; the caller receives a `List` and can iterate over it multiple times. However, the `List` only contains **the `Path`s seen during that enumeration pass**. It does not lock files or create an atomic snapshot of the actual state.
 
-### 5.2. Vì sao không trả DirectoryStream trần cho mọi API?
+### 5.2. Why Not Return a Raw DirectoryStream for Every API?
 
-Nếu một method trả DirectoryStream, caller phải biết **đóng tài nguyên** và **không yêu cầu iterator lần hai**. Với API công khai, đây là hợp đồng dễ bị dùng sai. Có thể ưu tiên một callback xử lý entry trong try-with-resources, hoặc trả List sau khi đóng nếu kích thước vừa phải. Với thư mục cực lớn, xử lý từng entry sẽ tiết kiệm bộ nhớ hơn việc gom toàn bộ.
+If a method returns a `DirectoryStream`, the caller must know to **close the resource** and **never request a second iterator**. For a public API, this contract is easy to misuse. You can prefer passing a callback to process entries inside try-with-resources, or returning a `List` after closing if the size is moderate. For extremely large directories, processing each entry lazily uses less memory than collecting everything.
 
-## 6. Glob: lọc trực tiếp theo tên file
+## 6. Glob: Direct Filtering by File Name
 
-Cú pháp:
+Syntax:
 
 ```java
 try (DirectoryStream<Path> csv =
@@ -277,27 +277,27 @@ try (DirectoryStream<Path> csv =
 }
 ```
 
-Đây là snippet trong phương thức có `Path dir` và xử lý ngoại lệ. Overload nhận `String glob` sử dụng cú pháp glob của filesystem provider, tương tự cách `FileSystem.getPathMatcher("glob:...")` xử lý mẫu.
+This is a snippet inside a method with `Path dir` and exception handling. The overload accepting `String glob` uses the filesystem provider's glob syntax, similar to how `FileSystem.getPathMatcher("glob:...")` processes patterns.
 
-Một số mẫu thường gặp:
+Some common patterns:
 
-| Glob | Ý nghĩa minh họa |
+| Glob | Illustrative Meaning |
 | --- | --- |
-| `*.txt` | Tên có đuôi `.txt` |
-| `*.{java,kt}` | Tên kết thúc bằng `.java` hoặc `.kt` |
-| `report-??.csv` | Hai ký tự ở giữa `report-` và `.csv` |
-| `[ab]*.log` | Tên bắt đầu với a hoặc b, có đuôi `.log` |
-| `*` | Tất cả tên khớp theo provider |
+| `*.txt` | Name ending with `.txt` |
+| `*.{java,kt}` | Name ending with `.java` or `.kt` |
+| `report-??.csv` | Two characters between `report-` and `.csv` |
+| `[ab]*.log` | Name starting with `a` or `b`, ending with `.log` |
+| `*` | All names matched according to the provider |
 
-**Chú ý:** Glob ở đây so **tên entry trong một thư mục**, không bắt đầu traversal đệ quy. Dấu `**` trong pattern không tự làm `newDirectoryStream` đi vào subdirectory. Ngoài ra glob **không kiểm tra entry có thực sự là file thường**; một thư mục tên `old.txt` cũng có thể khớp `*.txt`.
+**Note:** Glob here matches **entry names within a single directory**; it does not start a recursive traversal. Using `**` in the pattern does not cause `newDirectoryStream` to descend into subdirectories. Furthermore, glob **does not check whether an entry is actually a regular file**; a directory named `old.txt` can also match `*.txt`.
 
-Cách xử lý chữ hoa/thường, escape và một số chi tiết pattern có thể khác theo provider/file system. Khi pattern đến từ người dùng, phải xác thực cú pháp (có thể phát sinh `PatternSyntaxException`) và giới hạn phạm vi nếu dữ liệu được dùng cho các thao tác nhạy cảm.
+Case sensitivity, escaping, and some pattern details may vary by provider/file system. When a pattern comes from user input, validate its syntax (which may throw `PatternSyntaxException`) and restrict its scope if the data is used for sensitive operations.
 
-## 7. Filter<Path>: lọc theo thuộc tính và logic ứng dụng
+## 7. Filter<Path>: Filtering by Attributes and Application Logic
 
-`DirectoryStream.Filter<T>` là giao diện có phương thức `boolean accept(T entry) throws IOException`. Với DirectoryStream thông dụng, `T` là Path. Lambda có thể thực hiện điều kiện bất kỳ phù hợp nghiệp vụ.
+`DirectoryStream.Filter<T>` is an interface with the method `boolean accept(T entry) throws IOException`. With a standard `DirectoryStream`, `T` is `Path`. A lambda can implement any condition appropriate for the business logic.
 
-### 7.1. Lấy regular file
+### 7.1. Getting Regular Files
 
 ```java
 DirectoryStream.Filter<Path> filesOnly =
@@ -311,9 +311,9 @@ try (DirectoryStream<Path> stream =
 }
 ```
 
-Đây là snippet trong phương thức với `Path dir`. `Files.isRegularFile(entry)` thường trả false khi entry không phải regular file **hoặc không thể xác định được thuộc tính**. Nếu cần phân biệt lỗi đọc metadata, dùng `Files.readAttributes`/API tương ứng và xử lý checked IOException.
+This is a snippet inside a method with `Path dir`. `Files.isRegularFile(entry)` typically returns `false` when the entry is not a regular file **or its attributes cannot be determined**. If you need to distinguish metadata read errors, use `Files.readAttributes`/the corresponding API and handle the checked `IOException`.
 
-### 7.2. Lấy file đủ lớn
+### 7.2. Getting Sufficiently Large Files
 
 ```java
 DirectoryStream.Filter<Path> bigFiles =
@@ -321,18 +321,18 @@ DirectoryStream.Filter<Path> bigFiles =
                 && Files.size(entry) >= 8 * 1024L;
 ```
 
-Đây là snippet minh họa. `Files.size` trả **số byte**, không phải số ký tự. Nếu entry bị xóa/đổi giữa hai lệnh, filter có thể quan sát kết quả khác hoặc gặp lỗi I/O. Dù filter có checked `IOException` trong chữ ký `accept`, khi iterator chạy, lỗi I/O đó có thể bị bọc thành `DirectoryIteratorException`.
+This is an illustrative snippet. `Files.size` returns **the number of bytes**, not the number of characters. If an entry is deleted or modified between the two calls, the filter may observe a different result or encounter an I/O error. Even though the filter declares checked `IOException` in the `accept` signature, when the iterator runs, that I/O error may be wrapped in `DirectoryIteratorException`.
 
-### 7.3. Chỉ thư mục con không theo symbolic link
+### 7.3. Subdirectories Only Without Following Symbolic Links
 
 ```java
 DirectoryStream.Filter<Path> folders =
         entry -> Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là snippet trong phương thức, cần import `java.nio.file.LinkOption`. `NOFOLLOW_LINKS` giúp phân biệt một symbolic link trỏ tới thư mục với chính directory entry, nhưng không tạo bảo đảm tránh race khi entry thay đổi sau khi kiểm tra.
+This is a snippet inside a method requiring `import java.nio.file.LinkOption`. `NOFOLLOW_LINKS` helps distinguish a symbolic link pointing to a directory from an actual directory entry, though it does not guarantee protection against races when the entry changes after the check.
 
-### 7.4. Lọc theo tên mà không dùng glob
+### 7.4. Filtering by Name Without Using Glob
 
 ```java
 DirectoryStream.Filter<Path> csvFiles =
@@ -340,28 +340,28 @@ DirectoryStream.Filter<Path> csvFiles =
                 && Files.isRegularFile(entry);
 ```
 
-Đây là snippet minh họa. `String.endsWith` phân biệt chữ hoa/thường theo String, **không theo chính sách case sensitivity của file system**. Nếu nghiệp vụ chấp nhận cả `.csv` và `.CSV`, cần thiết kế chính sách so sánh tên rõ ràng.
+This is an illustrative snippet. `String.endsWith` is case-sensitive at the `String` level, **not following the file system's case-sensitivity policy**. If the business logic accepts both `.csv` and `.CSV`, design an explicit name-comparison policy.
 
-### 7.5. Không dùng filter làm nơi thực hiện nghiệp vụ lâu dài
+### 7.5. Do Not Use a Filter for Long-Running Business Operations
 
-Filter nên chỉ quyết định **có chấp nhận một entry hay không**; tránh xóa file, đổi tên, gọi API mạng hoặc cập nhật database bên trong filter. Những side effect như vậy làm khó dự đoán kết quả khi iteration có read-ahead hoặc thư mục thay đổi. Tốt hơn là để filter chọn ứng viên rồi xử lý trong vòng for-each với error handling và ownership riêng.
+A filter should only decide **whether to accept an entry**; avoid deleting files, renaming, making network API calls, or updating a database inside a filter. Such side effects make results unpredictable when iteration uses read-ahead or when the directory changes. It is better to let the filter select candidates and then process them in the `for-each` loop with dedicated error handling and ownership.
 
-## 8. Ngoại lệ tại lúc mở và lúc duyệt: không giống nhau
+## 8. Exceptions at Open Time vs. Iteration Time: They Are Different
 
-### 8.1. Khi mở DirectoryStream
+### 8.1. When Opening a DirectoryStream
 
-`Files.newDirectoryStream(dir)` có thể ném `IOException` ngay khi mở:
+`Files.newDirectoryStream(dir)` may throw `IOException` immediately upon opening:
 
-- `dir` không tồn tại.
-- `dir` là file, không phải thư mục.
-- Không có quyền hoặc provider không thể mở directory handle.
-- File system gặp lỗi tạm thời.
+- `dir` does not exist.
+- `dir` is a file, not a directory.
+- Insufficient permissions or the provider cannot open a directory handle.
+- Temporary file system error.
 
-Một số hệ thống ném `NoSuchFileException` hoặc `NotDirectoryException`. Javadoc mô tả một số subclass là **optional specific exceptions**, nên đừng giả định mọi provider báo lỗi bằng cùng subclass. Khi cần, bắt `IOException` và giữ ngữ cảnh đường dẫn; không che lỗi thành “thư mục rỗng”.
+Some systems throw `NoSuchFileException` or `NotDirectoryException`. The Javadoc describes some subclasses as **optional specific exceptions**, so do not assume every provider reports errors with the exact same subclass. When needed, catch `IOException` and preserve the path context; do not mask the error as an "empty directory".
 
-### 8.2. Khi iterator đọc entry
+### 8.2. When the Iterator Reads Entries
 
-Nếu stream đã mở thành công nhưng iterator gặp lỗi I/O trong `hasNext` hoặc `next`, nó ném **`DirectoryIteratorException`**, là unchecked exception chứa `IOException` làm cause.
+If the stream opened successfully but the iterator encounters an I/O error in `hasNext` or `next`, it throws **`DirectoryIteratorException`**, an unchecked exception holding the `IOException` as its cause.
 
 ```java
 static List<Path> collect(Path dir) throws IOException {
@@ -377,37 +377,37 @@ static List<Path> collect(Path dir) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa đặt trong class với imports cần thiết. Nó chuyển exception khi duyệt về checked IOException của API caller. Catch nằm ngoài TWR để stream được đóng trước khi lỗi được truyền lên.
+This is an illustrative method placed in a class with the required imports. It translates the iteration exception back into the caller API's checked `IOException`. The `catch` block sits outside the TWR so that the stream is closed before the error propagates upward.
 
-### 8.3. Khi Filter.accept ném IOException
+### 8.3. When Filter.accept Throws IOException
 
-`Files.newDirectoryStream(dir, filter)` có thể gọi filter trong quá trình iterator. Nếu `filter.accept` ném IOException, API bọc IOException đó vào DirectoryIteratorException. Demo ở phần 4 minh họa:
+`Files.newDirectoryStream(dir, filter)` may invoke the filter during iteration. If `filter.accept` throws `IOException`, the API wraps that `IOException` in `DirectoryIteratorException`. The demo in Section 4 illustrates this:
 
 ```text
 filter error cause = IOException
 ```
 
-Không giả định `Files.newDirectoryStream(dir, filter)` sẽ thực thi toàn bộ filter ngay lúc mở. Những lỗi **RuntimeException** khác trong filter thường được truyền ra, không tự biến thành IOException.
+Do not assume `Files.newDirectoryStream(dir, filter)` executes the entire filter immediately upon opening. Other **`RuntimeException`** errors thrown inside a filter usually propagate directly rather than turning into `IOException`.
 
-### 8.4. Khi close gặp lỗi
+### 8.4. When close Encounters an Error
 
-`DirectoryStream.close()` có thể ném IOException. Try-with-resources đảm bảo gọi close; nếu thân try đã có exception và close cũng lỗi, lỗi close có thể xuất hiện trong `getSuppressed()` theo cơ chế Java. Không cố tránh TWR để “đỡ exception”; hãy xử lý nguyên nhân thật và bảo toàn thông tin lỗi.
+`DirectoryStream.close()` can throw `IOException`. Try-with-resources ensures `close` is called; if the `try` body already threw an exception and `close` also fails, the close error may appear in `getSuppressed()` according to Java's mechanism. Do not try to avoid TWR to "skip exceptions"; handle the real cause and preserve the error details.
 
-## 9. Quy tắc Iterator: một lần, read-ahead và trạng thái đóng
+## 9. Iterator Rules: Single-Use, Read-Ahead, and Closed State
 
-**Chỉ một Iterator:** `iterator()` chỉ được gọi một lần trên mỗi DirectoryStream. For-each ngầm gọi iterator, vì vậy lặp hai lần trên một stream không hợp lệ.
+**Single Iterator only:** `iterator()` may only be called once per `DirectoryStream`. A `for-each` loop implicitly calls `iterator()`, so iterating twice over the same stream is invalid.
 
-**Không hỗ trợ remove:** `Iterator.remove()` không được hỗ trợ; nó không xóa entry trên filesystem.
+**No remove support:** `Iterator.remove()` is not supported; it does not delete entries from the filesystem.
 
-**Read-ahead:** `hasNext()` đảm bảo đọc trước ít nhất một phần tử. Theo Javadoc, nếu `hasNext()` trả true rồi ngay sau đó gọi `next()`, `next()` không thất bại **vì lỗi I/O hoặc vì stream đã được đóng** giữa hai lời gọi. Đây là một cam kết hẹp của iterator, không phải bảo đảm toàn bộ traversal không có lỗi.
+**Read-ahead:** `hasNext()` ensures reading ahead by at least one element. According to the Javadoc, if `hasNext()` returns `true` and `next()` is called immediately afterward, `next()` will not fail **due to an I/O error or because the stream was closed** between the two calls. This is a narrow guarantee of the iterator, not a guarantee that the entire traversal is error-free.
 
-**Sau close:** iterator có thể trả một vài phần tử đã nằm trong buffer đọc trước, rồi hành xử như hết dữ liệu. Không dùng hành vi này để “duyệt thêm” sau khi đóng. Khi buffer đã hết, `hasNext()` trả false và `next()` ném `NoSuchElementException`.
+**After close:** the iterator may return a few elements already buffered by read-ahead, and then behave as if it has reached the end of the data. Do not rely on this behavior to "keep iterating" after closing. Once the buffer is exhausted, `hasNext()` returns `false` and `next()` throws `NoSuchElementException`.
 
-**Weakly consistent:** iterator có thể phản ánh hoặc không phản ánh thay đổi của thư mục sau thời điểm tạo stream. Nó không hứa một snapshot tĩnh, và tính thread-safe theo Javadoc **không** đồng nghĩa được phép tạo nhiều iterator hoặc biết trước thứ tự giữa các thread.
+**Weakly consistent:** the iterator may or may not reflect modifications to the directory made after the stream was created. It does not promise a static snapshot, and thread-safety according to the Javadoc does **not** mean allowing multiple iterators or deterministic ordering across threads.
 
-## 10. Không được phụ thuộc thứ tự thư mục
+## 10. Do Not Rely on Directory Ordering
 
-Duyệt directory không có thứ tự cụ thể. Nếu muốn xử lý file theo tên, thời điểm hoặc priority, phải **sort chủ động**.
+Directory iteration has no specific order. If you want to process files by name, timestamp, or priority, you must **actively sort** them.
 
 ```java
 static List<String> sortedFileNames(Path dir) throws IOException {
@@ -424,18 +424,18 @@ static List<String> sortedFileNames(Path dir) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa, cần imports `List`, `ArrayList`, `Collections` và NIO. Nó thu thập các tên thấy được trong lượt duyệt và sắp xếp theo so sánh String. Nếu muốn sort theo “thứ tự thân thiện người dùng” cần xác định locale/collator. Nếu thư mục thay đổi đồng thời, kết quả đã sort **không** trở thành một snapshot nguyên tử của toàn bộ filesystem.
+This is an illustrative method requiring `List`, `ArrayList`, `Collections`, and NIO imports. It collects the names observed during the pass and sorts them using `String` comparison. If you want sorting in a "user-friendly order", you need to specify a locale/collator. If the directory changes concurrently, the sorted result does **not** become an atomic snapshot of the entire filesystem.
 
-**Đánh đổi:** Sort cần gom dữ liệu vào RAM; nếu chỉ cần xử lý từng file và không quan tâm thứ tự, dùng for-each trực tiếp để không tăng bộ nhớ theo số entry.
+**Trade-off:** Sorting requires collecting data into RAM; if you only need to process each file individually and do not care about order, use `for-each` directly so memory usage does not grow with the number of entries.
 
-## 11. DirectoryStream, Files.list, Files.walk và walkFileTree khác nhau
+## 11. Differences Between DirectoryStream, Files.list, Files.walk, and walkFileTree
 
-| API | Phạm vi | Kiểu kết quả | Resource | Khi nên dùng |
+| API | Scope | Return Type | Resource | When to Use |
 | --- | --- | --- | --- | --- |
-| `Files.newDirectoryStream(dir)` | Một cấp | `DirectoryStream<Path>` | Đóng TWR | Liệt kê for-each, glob, filter NIO |
-| `Files.list(dir)` | Một cấp | `Stream<Path>` | Đóng Stream | Pipeline `filter/map/sorted` của Java 8+ |
-| `Files.walk(root)` | Nhiều cấp | `Stream<Path>` | Đóng Stream | Duyệt sâu dạng pipeline, giới hạn depth |
-| `Files.walkFileTree(root, visitor)` | Nhiều cấp | Callback FileVisitor | API quản lý lượt duyệt | Cần skip subtree, xử lý lỗi từng nhánh, xóa/copy cây |
+| `Files.newDirectoryStream(dir)` | Single level | `DirectoryStream<Path>` | Close with TWR | `for-each` listing, glob, NIO filter |
+| `Files.list(dir)` | Single level | `Stream<Path>` | Close `Stream` | Java 8+ `filter/map/sorted` pipelines |
+| `Files.walk(root)` | Multi-level | `Stream<Path>` | Close `Stream` | Pipeline-style deep traversal, depth limit |
+| `Files.walkFileTree(root, visitor)` | Multi-level | `FileVisitor` callbacks | API manages traversal | Skipping subtrees, per-branch error handling, deleting/copying trees |
 
 ### 11.1. Files.list (Java 8+)
 
@@ -449,7 +449,7 @@ try (var paths = Files.list(dir)) {
 }
 ```
 
-Đây là snippet Java 17+ trong phương thức có `Path dir` và xử lý IOException/UncheckedIOException. `Files.list` **không recursive**, cũng cần đóng do giữ directory resource. Lỗi I/O xảy ra khi terminal operation đọc có thể được đưa ra dưới dạng `UncheckedIOException`, khác DirectoryIteratorException của DirectoryStream. `Stream.toList()` có từ Java 16.
+This is a Java 17+ snippet inside a method with `Path dir` and `IOException`/`UncheckedIOException` handling. `Files.list` is **not recursive** and must also be closed because it holds a directory resource. An I/O error occurring when a terminal operation reads entries may be thrown as `UncheckedIOException`, unlike `DirectoryStream`'s `DirectoryIteratorException`. `Stream.toList()` was introduced in Java 16.
 
 ### 11.2. Files.walk (Java 8+)
 
@@ -460,39 +460,39 @@ try (var paths = Files.walk(root, 3)) {
 }
 ```
 
-Đây là snippet Java 17+ với `Path root`. `Files.walk` bắt đầu từ root và có thể duyệt nhiều cấp đến độ sâu chỉ định. Theo mặc định nó không theo symbolic link trừ khi chọn `FOLLOW_LINKS`. Phải đóng Stream sau sử dụng. Với cây rất lớn, giới hạn độ sâu và xử lý lỗi/cycle theo hợp đồng.
+This is a Java 17+ snippet with `Path root`. `Files.walk` starts from `root` and can traverse multiple levels up to a specified depth. By default it does not follow symbolic links unless `FOLLOW_LINKS` is specified. The `Stream` must be closed after use. For very large trees, limit the depth and handle errors/cycles according to your contract.
 
 ### 11.3. Files.walkFileTree (Java 7+)
 
-Nếu cần điều khiển trước/sau khi vào thư mục, bỏ qua một nhánh, hoặc xử lý lỗi `visitFileFailed`, `Files.walkFileTree` với `FileVisitor` thường phù hợp hơn tự viết recursion bằng DirectoryStream.
+If you need control before/after entering a directory, skipping a branch, or handling `visitFileFailed` errors, `Files.walkFileTree` with `FileVisitor` is usually better suited than writing manual recursion with `DirectoryStream`.
 
-**Không tự viết recursion** nếu chưa xử lý trường hợp symlink cycle, quyền đọc ở từng cấp, đường dẫn rất sâu, quá nhiều handle mở, và thay đổi đồng thời. DirectoryStream vẫn tốt cho **một lượt liệt kê của một thư mục riêng lẻ**.
+**Do not write manual recursion** unless you handle symlink cycles, read permissions at each level, very deep paths, too many open handles, and concurrent modifications. `DirectoryStream` remains great for **a single-pass listing of an individual directory**.
 
-## 12. Lỗi đồng thời, symlink và TOCTOU
+## 12. Concurrency Bugs, Symlinks, and TOCTOU
 
-Giả sử một ứng dụng:
+Suppose an application:
 
-1. Nhìn thấy `incoming/job.csv` từ DirectoryStream.
-2. Kiểm tra `Files.isRegularFile(entry)` và `Files.size(entry)`.
-3. Mở file bằng `Files.newBufferedReader(entry, UTF_8)`.
-4. Di chuyển file sau khi xử lý.
+1. Sees `incoming/job.csv` from a `DirectoryStream`.
+2. Checks `Files.isRegularFile(entry)` and `Files.size(entry)`.
+3. Opens the file with `Files.newBufferedReader(entry, UTF_8)`.
+4. Moves the file after processing.
 
-Giữa mỗi bước, tiến trình khác có thể xóa, đổi tên hoặc thay entry bằng symbolic link. Lọc một lần **không khóa file**. Ứng dụng phải xử lý IOException ở lúc mở/đọc/di chuyển thật và xây chính sách ownership/idempotency nếu cần “xử lý một file đúng một lần”.
+Between each step, another process can delete, rename, or replace the entry with a symbolic link. Filtering once **does not lock the file**. The application must handle `IOException` during the actual open/read/move operations and establish an ownership/idempotency policy if "process a file exactly once" is required.
 
-### 12.1. Theo hoặc không theo symbolic links
+### 12.1. Following or Not Following Symbolic Links
 
-`Files.isRegularFile(entry)` mặc định có thể theo link. Nếu muốn phân loại **entry tự thân** mà không theo symbolic link:
+`Files.isRegularFile(entry)` may follow links by default. If you want to classify **the entry itself** without following symbolic links:
 
 ```java
 boolean regularWithoutFollowing =
         Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là snippet với import `java.nio.file.LinkOption` và biến `Path entry`. Nó có ích để ra quyết định filter, nhưng không tự chống lại việc entry bị thay đổi giữa kiểm tra và mở.
+This is a snippet importing `java.nio.file.LinkOption` with a `Path entry` variable. It is useful for making filter decisions, though it does not by itself prevent the entry from changing between the check and opening it.
 
-### 12.2. SecureDirectoryStream (tùy provider)
+### 12.2. SecureDirectoryStream (Provider-Dependent)
 
-`SecureDirectoryStream<Path>` là subtype của DirectoryStream cung cấp một số thao tác tương đối với directory handle đang mở nhằm giảm nguy cơ race nếu provider hỗ trợ. Không giả định mọi hệ thống sẽ trả loại secure.
+`SecureDirectoryStream<Path>` is a subtype of `DirectoryStream` that provides operations relative to an open directory handle to reduce race risks if the provider supports it. Do not assume every system returns the secure subtype.
 
 ```java
 try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
@@ -502,19 +502,19 @@ try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
 }
 ```
 
-Đây là snippet trong phương thức có import `SecureDirectoryStream`. Output phụ thuộc provider. **Không** coi `normalize().startsWith(root)`, glob `*.csv` hoặc việc chỉ đọc DirectoryStream là sandbox bảo mật. Đối với thư mục không tin cậy, còn cần kiểm tra root, symlink policy, quyền filesystem và race.
+This is a snippet inside a method importing `SecureDirectoryStream`. The output depends on the provider. **Do not** treat `normalize().startsWith(root)`, a `*.csv` glob, or merely reading a `DirectoryStream` as a security sandbox. For untrusted directories, you also need to verify the root, symlink policy, filesystem permissions, and races.
 
-## 13. Hiệu năng và bộ nhớ
+## 13. Performance and Memory
 
-DirectoryStream phù hợp với các trường hợp muốn **đọc và xử lý lần lượt**. Với thư mục có nhiều entry, ứng dụng không cần tạo một List lớn chỉ để for-each. Nhưng cần nhớ:
+`DirectoryStream` fits cases where you want to **read and process entries sequentially**. For directories with many entries, the application does not have to allocate a large `List` just to `for-each`. Keep in mind, however:
 
-- Provider/OS có thể buffer và cache; không hứa toàn bộ đường đi dùng đúng O(1) RAM trong mọi triển khai.
-- `Filter<Path>` dùng `Files.size`, `Files.readAttributes` hoặc I/O khác có thể phát sinh nhiều lần truy cập metadata.
-- Nếu bạn gom mọi tên để sort, bộ nhớ do ứng dụng dùng tăng theo số entry.
-- Nếu xử lý từng file mất nhiều thời gian, việc giữ DirectoryStream mở quá lâu có thể tốn tài nguyên; cân nhắc batch và vòng đời resource.
-- Không dùng DirectoryStream như hệ thống polling sự kiện liên tục; nếu cần phát hiện thay đổi, có thể cân nhắc `WatchService` với cơ chế quét lại và xử lý khả năng mất sự kiện.
+- The provider/OS may buffer and cache; there is no guarantee that the entire path uses strictly O(1) RAM across all implementations.
+- A `Filter<Path>` calling `Files.size`, `Files.readAttributes`, or other I/O may incur multiple metadata accesses.
+- If you collect all names to sort them, application memory grows with the number of entries.
+- If processing each file takes a long time, keeping a `DirectoryStream` open too long can consume resources; consider batching and resource lifetimes.
+- Do not use `DirectoryStream` as a continuous event-polling system; if you need to detect changes, consider `WatchService` paired with rescanning and handling potential event loss.
 
-### 13.1. Đếm entry đã nhìn thấy
+### 13.1. Counting Observed Entries
 
 ```java
 long count = 0;
@@ -527,22 +527,22 @@ try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
 }
 ```
 
-Đây là snippet trong phương thức có `Path dir`. `count` chỉ đếm những entry được iterator nhìn thấy và thỏa filter tại thời điểm kiểm tra. Nó không chứng minh một con số cố định nếu thư mục thay đổi đồng thời.
+This is a snippet inside a method with `Path dir`. `count` only counts the entries seen by the iterator and matching the filter at check time. It does not prove a fixed count if the directory is modified concurrently.
 
-## 14. Thiết kế workflow xử lý file thực tế
+## 14. Designing a Practical File-Processing Workflow
 
-Một chương trình nhập file CSV từ folder có thể thực hiện theo hướng:
+A program importing CSV files from a folder can follow this approach:
 
-1. **Chọn nguồn tin cậy:** Path của thư mục intake phải được cấu hình và kiểm soát quyền.
-2. **Liệt kê một cấp:** `newDirectoryStream(dir, "*.csv")`.
-3. **Phân loại:** kiểm tra entry là file thường (và symlink policy).
-4. **Mở/validate dữ liệu thật:** xử lý I/O và các lỗi định dạng ngay tại lúc đọc.
-5. **Ghi nhận kết quả/di chuyển:** dùng file rename/move hoặc cơ chế nghiệp vụ đảm bảo idempotency và xử lý cạnh tranh.
-6. **Đóng resource:** stream đóng trước khi trả kết quả/thoát phương thức.
-7. **Không phụ thuộc thứ tự:** nếu có thứ tự ưu tiên, sort theo tiêu chí có chủ đích.
-8. **Không mặc định liệt kê là snapshot:** nếu mục có thể đổi/xóa, chuẩn bị retry/error handling riêng.
+1. **Choose a trusted source:** the intake directory `Path` must be configured and have controlled permissions.
+2. **List one level:** `newDirectoryStream(dir, "*.csv")`.
+3. **Classify:** verify the entry is a regular file (and apply your symlink policy).
+4. **Open/validate real data:** handle I/O and format errors directly at read time.
+5. **Record result/move:** use file rename/move or a business mechanism ensuring idempotency and handling contention.
+6. **Close resource:** close the stream before returning results or exiting the method.
+7. **Do not rely on order:** if priority ordering is required, sort by an explicit criterion.
+8. **Do not assume the listing is a snapshot:** if items may change or be deleted, prepare dedicated retry/error handling.
 
-Ví dụ minh họa **lấy tên các CSV**, không xử lý nội dung:
+Illustrative example **collecting CSV names** without processing contents:
 
 ```java
 static List<Path> csvCandidates(Path dir) throws IOException {
@@ -562,112 +562,112 @@ static List<Path> csvCandidates(Path dir) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa. Nó trả các Path, không copy nội dung hoặc “giành quyền” xử lý file; phải kiểm tra lại quyền và sự tồn tại ở bước mở thực. `Path::compareTo` hợp lý khi các entry thuộc cùng provider; không dùng comparator này một cách mù quáng với Path đến từ nhiều FileSystemProvider khác nhau.
+This is an illustrative method. It returns the `Path`s without copying contents or "claiming ownership" to process the files; permissions and existence must be rechecked at the actual open step. `Path::compareTo` makes sense when entries belong to the same provider; do not blindly use this comparator on `Path` objects from different `FileSystemProvider`s.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**1. Duyệt cùng stream hai lần.** DirectoryStream chỉ hỗ trợ một Iterator; lần hai ném IllegalStateException.
+**1. Iterating over the same stream twice.** `DirectoryStream` only supports one `Iterator`; the second call throws `IllegalStateException`.
 
-**2. Quên close.** Một stream có tài nguyên; dùng try-with-resources.
+**2. Forgetting to close.** A stream holds a resource; use try-with-resources.
 
-**3. Nghĩ newDirectoryStream tự duyệt toàn bộ cây.** Nó chỉ một cấp; muốn recursive dùng walk/walkFileTree.
+**3. Thinking `newDirectoryStream` automatically traverses the whole tree.** It only reads one level; for recursion use `walk`/`walkFileTree`.
 
-**4. Nghĩ glob chỉ trả regular files.** Glob so tên; một thư mục có đuôi `.txt` vẫn có thể khớp.
+**4. Thinking glob only returns regular files.** Glob matches names; a directory ending in `.txt` can still match.
 
-**5. Tin tưởng thứ tự iterator.** Không có bảo đảm thứ tự; muốn deterministic phải sort.
+**5. Trusting iterator order.** There is no ordering guarantee; if determinism is needed, sort explicitly.
 
-**6. Chỉ bắt IOException ở lúc mở.** I/O trong lúc duyệt có thể là DirectoryIteratorException.
+**6. Only catching `IOException` on open.** I/O errors during iteration can arrive as `DirectoryIteratorException`.
 
-**7. Không hiểu lỗi trong Filter.** Checked IOException từ filter có thể được bọc khi iterator xử lý.
+**7. Misunderstanding errors in Filter.** Checked `IOException` from a filter can be wrapped when the iterator executes.
 
-**8. Dùng iterator.remove() để xóa file.** Iterator không hỗ trợ remove; xóa là thao tác Files riêng có policy và IOException.
+**8. Using `iterator.remove()` to delete files.** The iterator does not support `remove`; deletion is a separate `Files` operation with its own policy and `IOException`.
 
-**9. Đóng stream rồi mong tiếp tục duyệt.** Có thể còn phần tử read-ahead nhưng không thể dùng như stream đang mở.
+**9. Closing the stream and expecting to continue iterating.** Read-ahead items may remain, but it cannot be used as an open stream.
 
-**10. Dùng `entry.toString()` như tên file đơn.** Đây là Path biểu diễn entry; `getFileName()` là tên cuối.
+**10. Using `entry.toString()` as a bare filename.** That is the `Path` representation of the entry; `getFileName()` is the final name component.
 
-**11. Nghĩ filter size xác nhận file sẽ giữ nguyên.** Entry có thể đổi sau kiểm tra; phải xử lý race tại lúc mở.
+**11. Thinking a size filter guarantees the file stays unchanged.** The entry can change after the check; handle races when opening it.
 
-**12. Cho rằng DirectoryStream là snapshot.** Weakly consistent, có thể hoặc không thấy thay đổi.
+**12. Assuming `DirectoryStream` is a snapshot.** It is weakly consistent and may or may not see changes.
 
-**13. Dùng `Files.list` rồi quên đóng Stream.** Files.list cũng giữ tài nguyên thư mục.
+**13. Using `Files.list` and forgetting to close the Stream.** `Files.list` also holds a directory resource.
 
-**14. Chỉ dùng `endsWith(".csv")` mà tin nội dung là CSV hợp lệ.** Tên file không chứng minh định dạng.
+**14. Relying solely on `endsWith(".csv")` to trust valid CSV content.** A filename does not prove file format.
 
-**15. Ghi log mọi Path nguyên bản mà không chú ý dữ liệu nhạy cảm.** Tên file có thể chứa thông tin riêng tư; log có kiểm soát.
+**15. Logging every raw `Path` without considering sensitive data.** Filenames may contain private information; log with control.
 
-**16. Mở quá nhiều thư mục cùng lúc.** Nên đóng mỗi DirectoryStream sau khi xong; file descriptors không vô hạn.
+**16. Opening too many directories simultaneously.** Close each `DirectoryStream` when finished; file descriptors are finite.
 
-**17. Xóa/move file dựa vào danh sách vừa đọc mà không xử lý FileNotFound/I/O.** Thư mục biến động có thể khiến entry không còn.
+**17. Deleting/moving files based on a just-read list without handling FileNotFound/I/O.** A changing directory can cause an entry to disappear.
 
-**18. Xem `SecureDirectoryStream` là mặc định trên mọi filesystem.** Đó là khả năng tùy provider, không phải guarantee phổ quát.
+**18. Treating `SecureDirectoryStream` as guaranteed on every filesystem.** It is a provider-dependent capability, not a universal guarantee.
 
-## 16. Checklist code review
+## 16. Code Review Checklist
 
-- [ ] Bài toán chỉ cần duyệt **một cấp**, hay thật ra cần duyệt **cây**?
-- [ ] Có dùng `try-with-resources` ở mọi lần mở DirectoryStream?
-- [ ] Có vô tình xin **iterator thứ hai** hoặc for-each lại cùng stream?
-- [ ] Có phụ thuộc vào **thứ tự** mà API không bảo đảm?
-- [ ] Filter glob có đang so **tên**, không phải xác thực loại/nội dung file?
-- [ ] Filter tùy chỉnh có xử lý đúng IOException và DirectoryIteratorException?
-- [ ] Có phân biệt lỗi mở directory với lỗi giữa quá trình đọc?
-- [ ] Có quyết định rõ khi `Files.isRegularFile` không xác định được thuộc tính?
-- [ ] Có chính sách symlink và `NOFOLLOW_LINKS` khi cần?
-- [ ] Có xử lý việc entry bị thay đổi/xóa giữa liệt kê và mở thật?
-- [ ] Có cần giữ nguyên bộ nhớ với thư mục cực lớn hay phải sort?
-- [ ] Có dùng đúng provider/Path semantics trên Windows/Linux/macOS?
-- [ ] Có test thư mục rỗng, file thường, thư mục con, glob, Filter lỗi và ngoại lệ khi đóng?
-- [ ] Nếu xử lý nhạy cảm, có kiểm soát quyền và không mặc định DirectoryStream tạo sandbox?
-- [ ] Nếu dùng `Files.list/walk`, có đóng Stream?
-- [ ] Nếu cần recursive, có chính sách depth, link cycle và lỗi từng nhánh?
-- [ ] Khi ghi/đổi/xóa file, có policy đồng thời, retry và idempotency?
-- [ ] Caller có biết ownership và lifetime nếu một API trả về resource trực tiếp?
+- [ ] Does the problem only need **single-level** listing, or does it actually need **tree** traversal?
+- [ ] Is `try-with-resources` used every time a `DirectoryStream` is opened?
+- [ ] Is there any accidental request for a **second iterator** or a second `for-each` over the same stream?
+- [ ] Is anything relying on an **order** the API does not guarantee?
+- [ ] Is a glob filter matching **names** rather than validating file type or content?
+- [ ] Does a custom filter properly handle `IOException` and `DirectoryIteratorException`?
+- [ ] Are directory-open errors distinguished from mid-iteration read errors?
+- [ ] Is there a clear decision when `Files.isRegularFile` cannot determine attributes?
+- [ ] Are a symlink policy and `NOFOLLOW_LINKS` applied where needed?
+- [ ] Is the case where an entry is modified or deleted between listing and opening handled?
+- [ ] Should memory stay bounded for huge directories, or is sorting required?
+- [ ] Are provider/`Path` semantics used properly across Windows/Linux/macOS?
+- [ ] Are empty directories, regular files, subdirectories, globs, failing Filters, and close exceptions tested?
+- [ ] For sensitive processing, are permissions controlled without assuming `DirectoryStream` creates a sandbox?
+- [ ] If using `Files.list/walk`, is the `Stream` closed?
+- [ ] If recursion is needed, are depth, link cycle, and per-branch error policies in place?
+- [ ] When writing/renaming/deleting files, are concurrency, retry, and idempotency policies defined?
+- [ ] Does the caller know ownership and lifetime if an API returns the resource directly?
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-**1.** `Files.newDirectoryStream(dir)` trả gì? — Một `DirectoryStream<Path>` đang mở cho **các entry trực tiếp**.
+**1.** What does `Files.newDirectoryStream(dir)` return? — An open `DirectoryStream<Path>` for **direct entries**.
 
-**2.** API này tự duyệt thư mục con không? — **Không**; nó duyệt một cấp.
+**2.** Does this API automatically traverse subdirectories? — **No**; it iterates over a single level.
 
-**3.** Vì sao phải dùng try-with-resources? — Để đóng directory resource ngay cả khi lỗi.
+**3.** Why must try-with-resources be used? — To close the directory resource even when errors occur.
 
-**4.** Có thể dùng hai for-each trên cùng DirectoryStream không? — **Không**; chỉ một iterator.
+**4.** Can you use two `for-each` loops on the same `DirectoryStream`? — **No**; only one iterator is allowed.
 
-**5.** Glob `*.txt` có luôn trả các file thường không? — **Không**; nó chỉ lọc tên entry.
+**5.** Does the glob `*.txt` always return regular files? — **No**; it only filters entry names.
 
-**6.** Thứ tự entry theo alphabet có được bảo đảm không? — **Không**, phải sort nếu cần.
+**6.** Is alphabetical ordering of entries guaranteed? — **No**; sort explicitly if needed.
 
-**7.** Lỗi I/O xảy ra khi iterator chạy được báo bằng gì? — **DirectoryIteratorException** có nguyên nhân IOException.
+**7.** How are I/O errors that occur while the iterator is running reported? — As **`DirectoryIteratorException`** with an `IOException` cause.
 
-**8.** Nếu Filter.accept ném IOException thì sao? — Khi iterator thực thi filter, lỗi có thể bị bọc trong DirectoryIteratorException.
+**8.** What happens if `Filter.accept` throws an `IOException`? — When the iterator executes the filter, the error can be wrapped in `DirectoryIteratorException`.
 
-**9.** `Files.size(entry)` đo gì? — **Số byte**, không phải số ký tự.
+**9.** What does `Files.size(entry)` measure? — **Bytes**, not characters.
 
-**10.** `Iterator.remove()` có xóa file được không? — **Không**, iterator của DirectoryStream không hỗ trợ remove.
+**10.** Can `Iterator.remove()` delete a file? — **No**, `DirectoryStream`'s iterator does not support `remove`.
 
-**11.** Sau close, `next()` có chắc ném ngay? — **Không**, có thể còn phần tử đã read-ahead; không vì thế mà được sử dụng stream đã đóng.
+**11.** After `close`, is `next()` guaranteed to throw immediately? — **No**, read-ahead elements may remain; that does not make it valid to use a closed stream.
 
-**12.** DirectoryStream có snapshot ổn định không? — **Không**, iterator weakly consistent.
+**12.** Does `DirectoryStream` provide a stable snapshot? — **No**, the iterator is weakly consistent.
 
-**13.** `Files.list` khác gì? — Trả Stream<Path> cho một cấp, phù hợp pipeline, vẫn phải đóng.
+**13.** How is `Files.list` different? — It returns a `Stream<Path>` for a single level, suitable for pipelines, and still must be closed.
 
-**14.** Muốn tìm file sâu nhiều cấp? — Dùng `Files.walk` hoặc `Files.walkFileTree`.
+**14.** Want to find files across multiple levels deep? — Use `Files.walk` or `Files.walkFileTree`.
 
-**15.** Vì sao `getFileName()` hữu ích? — Nó lấy **tên entry**, không phải toàn Path của entry.
+**15.** Why is `getFileName()` useful? — It gets the **entry name**, not the entire `Path` of the entry.
 
-**16.** Có thể hoàn toàn tin `Files.isRegularFile` sau khi lọc? — **Không**; có race nếu entry thay đổi giữa các thao tác.
+**16.** Can you completely trust `Files.isRegularFile` after filtering? — **No**; there is a race condition if the entry changes between operations.
 
-**17.** `SecureDirectoryStream` dùng khi nào? — Khi provider hỗ trợ và cần thao tác relative theo handle để giảm một số nguy cơ race.
+**17.** When is `SecureDirectoryStream` used? — When the provider supports it and you need handle-relative operations to reduce certain race risks.
 
-**18.** Muốn thống kê “tất cả file đã có đúng lúc bắt đầu” chỉ bằng DirectoryStream được không? — Không được bảo đảm; nó không snapshot thư mục.
+**18.** Can you reliably count "all files that existed at the exact start time" using only `DirectoryStream`? — Not guaranteed; it does not snapshot the directory.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 17 — DirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/DirectoryStream.html): Iterator chỉ một lần, read-ahead, close, weak consistency, thứ tự không xác định.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): newDirectoryStream overload, glob, filter, Files.list/walk/walkFileTree.
-- [Java SE 17 — DirectoryIteratorException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/DirectoryIteratorException.html): bọc IOException khi duyệt.
-- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác theo directory handle khi provider hỗ trợ.
-- [Java SE 17 — FileSystem.getPathMatcher](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)): cú pháp glob theo provider.
-- [Java SE 17 — FileVisitor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitor.html): callback khi cần duyệt cả cây tệp.
+- [Java SE 17 — DirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/DirectoryStream.html): Single-use iterator, read-ahead, close, weak consistency, unspecified order.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `newDirectoryStream` overloads, glob, filter, `Files.list/walk/walkFileTree`.
+- [Java SE 17 — DirectoryIteratorException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/DirectoryIteratorException.html): wraps `IOException` during iteration.
+- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-handle-relative operations when supported by the provider.
+- [Java SE 17 — FileSystem.getPathMatcher](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)): provider-specific glob syntax.
+- [Java SE 17 — FileVisitor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitor.html): callbacks when traversing an entire file tree.
 
-**Ghi nhớ:** `DirectoryStream` là một resource để **duyệt trực tiếp từng entry của một thư mục**. Dùng `try-with-resources`, chỉ tạo **một iterator**, không phụ thuộc thứ tự, hiểu rằng glob lọc tên và Filter có thể làm I/O, cũng như xử lý `DirectoryIteratorException` xảy ra trong quá trình duyệt. Nếu thật sự cần duyệt cả cây, chọn `Files.walk`/`Files.walkFileTree` và giải quyết riêng bài toán link, độ sâu và quyền truy cập.
+**Takeaway:** `DirectoryStream` is a resource for **iterating directly over each entry of a single directory**. Use `try-with-resources`, request only **one iterator**, do not rely on ordering, understand that globs filter names and a `Filter` can perform I/O, and handle `DirectoryIteratorException` occurring during iteration. If you truly need to traverse an entire tree, choose `Files.walk`/`Files.walkFileTree` and separately address links, depth, and access permissions.

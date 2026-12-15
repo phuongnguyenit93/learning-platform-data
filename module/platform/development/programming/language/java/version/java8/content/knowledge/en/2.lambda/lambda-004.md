@@ -1,15 +1,15 @@
-# Lambda trong Java: phần thân biểu thức và khối lệnh
+# Lambdas in Java: Expression Bodies and Block Bodies
 
-Khi viết lambda, phần nằm **sau dấu `->`** là *lambda body*: đoạn công việc chạy mỗi khi phương thức trừu tượng của functional interface được gọi. Java hỗ trợ hai hình thức thân lambda từ Java 8 đến các phiên bản Java hiện đại:
+When writing a lambda, the part **after the `->` token** is the *lambda body*: the work executed each time the functional interface's abstract method is invoked. Java supports two forms of lambda bodies from Java 8 through modern Java versions:
 
-1. **Expression body (thân biểu thức):** một biểu thức đơn, viết ngắn gọn và thường phù hợp với phép chuyển đổi, so sánh, kiểm tra hoặc lời gọi phương thức.
-2. **Block body (thân khối lệnh):** một khối trong cặp dấu `{ }`, chứa câu lệnh, khai báo biến cục bộ, điều kiện, xử lý ngoại lệ và `return` tường minh.
+1. **Expression body:** a single expression, written concisely and usually well-suited for transformations, comparisons, checks, or method invocations.
+2. **Block body:** a block enclosed in `{ }`, containing statements, local variable declarations, conditionals, exception handling, and explicit `return` statements.
 
-Hai dạng phục vụ cùng mô hình lambda. Việc chọn dạng nào phụ thuộc vào **hợp đồng trả về của functional interface** và độ phức tạp của hành vi, không phải quy định rằng mọi lambda chỉ được viết một dòng.
+Both forms serve the same lambda model. Which one to choose depends on the **return contract of the functional interface** and the complexity of the behavior, not a rule that every lambda must fit on one line.
 
-## 1. Nhìn vào vị trí và vai trò của body
+## 1. Looking at the Position and Role of the Body
 
-Cú pháp khái quát:
+General syntax:
 
 ```java
 (parameters) -> expression
@@ -18,7 +18,7 @@ Cú pháp khái quát:
 }
 ```
 
-Đây là **mẫu cú pháp minh họa**, không phải mã chạy độc lập. Phía trái `->` khai báo tham số; phía phải định nghĩa hành vi. Lambda cần một *target type* là functional interface, chẳng hạn `Function<T,R>`, `Predicate<T>`, `Consumer<T>`, `Supplier<T>` hoặc `Runnable`.
+This is an **illustrative syntax pattern**, not standalone runnable code. The left side of `->` declares parameters; the right side defines behavior. A lambda needs a *target type* that is a functional interface, such as `Function<T,R>`, `Predicate<T>`, `Consumer<T>`, `Supplier<T>`, or `Runnable`.
 
 ```java
 Function<Integer, Integer> square = n -> n * n;
@@ -28,18 +28,18 @@ Function<Integer, Integer> squareBlock = n -> {
 };
 ```
 
-Đây là **đoạn minh họa**, cần `import java.util.function.Function;` và đặt trong phương thức hoặc vị trí khai báo thích hợp. Cả hai đều có kiểu `Function<Integer,Integer>`: nhận một số nguyên, trả về bình phương. Thân lambda không chạy ngay khi gán cho biến; nó chạy khi gọi `square.apply(4)` hoặc `squareBlock.apply(4)`.
+These are **illustrative snippets** that require `import java.util.function.Function;` and placement in an appropriate method or declaration site. Both have type `Function<Integer,Integer>`: taking an integer and returning its square. A lambda body does not run immediately upon assignment to a variable; it runs when `square.apply(4)` or `squareBlock.apply(4)` is called.
 
-Một số chi tiết cú pháp dễ nhầm:
+Several easily confused syntax details:
 
-- `n -> n * n`: không có dấu `;` **bên trong** phần thân biểu thức; dấu `;` cuối dòng là dấu kết thúc câu lệnh khai báo/gán lambda.
-- `n -> { return n * n; }`: dấu `;` nằm **sau** `return` vì `return` là câu lệnh Java.
-- Một tham số suy luận kiểu có thể viết `n -> ...` hoặc `(n) -> ...`; nhiều tham số dùng ngoặc `(a, b) -> ...`; không có tham số dùng `() -> ...`.
-- Dấu ngoặc đơn bao quanh biểu thức như `n -> (n * n)` không biến biểu thức thành khối lệnh; chỉ cặp `{ }` mới tạo block body.
+- `n -> n * n`: there is no `;` **inside** the expression body; the `;` at the end of the line terminates the declaration/assignment statement.
+- `n -> { return n * n; }`: the `;` sits **after** `return` because `return` is a Java statement.
+- One inferred parameter may be written `n -> ...` or `(n) -> ...`; multiple parameters use parentheses `(a, b) -> ...`; zero parameters use `() -> ...`.
+- Parentheses around an expression like `n -> (n * n)` do not turn the expression into a block; only `{ }` creates a block body.
 
-## 2. Expression body: một biểu thức, kết quả có thể được trả về ngầm định
+## 2. Expression Body: One Expression, Implicitly Returned Result
 
-Expression body gồm **đúng một biểu thức** sau `->`. Khi functional interface yêu cầu trả về giá trị, kết quả biểu thức được dùng làm kết quả gọi lambda, vì vậy không viết từ khóa `return`.
+An expression body consists of **exactly one expression** after `->`. When the functional interface requires returning a value, the expression's value is used as the lambda call's result, so the `return` keyword is not written.
 
 ```java
 Function<String, Integer> length = text -> text.length();
@@ -48,22 +48,22 @@ Supplier<String> greeting = () -> "Xin chào";
 BinaryOperator<Integer> sum = (left, right) -> left + right;
 ```
 
-Đây là **đoạn minh họa**; cần `import java.util.function.*;`. `length.apply("Java")` trả `4`; `positive.test(5)` là `true`; `greeting.get()` trả chuỗi; `sum.apply(3, 4)` trả `7`. Target type cho biết giá trị biểu thức phải tương thích với kiểu kết quả nào.
+These are **illustrative snippets**; `import java.util.function.*;` is required. `length.apply("Java")` returns `4`; `positive.test(5)` is `true`; `greeting.get()` returns the string; `sum.apply(3, 4)` returns `7`. The target type specifies which result type the expression value must be compatible with.
 
-Expression body cũng có thể gọi phương thức trả về `void` trong một functional interface trả `void`:
+An expression body can also invoke a `void`-returning method in a functional interface that returns `void`:
 
 ```java
 Consumer<String> print = text -> System.out.println(text);
 Runnable task = () -> System.out.println("Đã chạy");
 ```
 
-Đây là **đoạn minh họa**; cần `import java.util.function.Consumer;`. Một điểm tinh tế: với target trả `void`, thân biểu thức còn có thể là *statement expression* có kết quả, như lời gọi phương thức trả `boolean`; giá trị đó sẽ bị bỏ qua. Ví dụ `Consumer<String> append = text -> list.add(text);` có thể hợp lệ nếu `list` là danh sách phù hợp. Khả năng này bắt nguồn từ quy tắc tương thích của lambda; **không** có nghĩa mọi biểu thức sinh giá trị đều dùng được cho `Consumer`.
+These are **illustrative snippets**; `import java.util.function.Consumer;` is required. A subtle point: for a `void` target, the expression body can also be a *statement expression* that produces a result, such as a method call returning `boolean`; that return value is discarded. For example, `Consumer<String> append = text -> list.add(text);` can be valid if `list` is a suitable list. This capability comes from lambda compatibility rules; it does **not** mean every value-producing expression can be used for `Consumer`.
 
-Expression body nên được ưu tiên khi hành vi đơn giản và tên hàm/biểu thức diễn đạt rõ mục đích. Nếu cần khai báo biến trung gian, nhiều bước hoặc nhánh `if` chứa các câu lệnh, đổi sang block body.
+Expression bodies should be preferred when the behavior is simple and the method/expression clearly conveys intent. If intermediate variables, multiple steps, or `if` branches containing statements are needed, switch to a block body.
 
-## 3. Block body: nhiều câu lệnh, phạm vi cục bộ và return tường minh
+## 3. Block Body: Multiple Statements, Local Scope, and Explicit Return
 
-Một block body cho phép dùng câu lệnh Java thông thường:
+A block body allows ordinary Java statements:
 
 ```java
 Predicate<String> nonBlank = value -> {
@@ -75,9 +75,9 @@ Predicate<String> nonBlank = value -> {
 };
 ```
 
-Đây là **đoạn minh họa**, cần `import java.util.function.Predicate;`. Khối này kiểm tra `null` trước, tạo biến trung gian `cleaned` rồi trả về kết quả. Biến khai báo trong khối có phạm vi bên trong khối; không thể truy cập biến đó từ ngoài lambda.
+This is an **illustrative snippet** requiring `import java.util.function.Predicate;`. The block checks `null` first, creates an intermediate variable `cleaned`, and returns the result. Variables declared inside the block are scoped to the block; they cannot be accessed outside the lambda.
 
-Một block chỉ cần một câu lệnh cũng hoàn toàn hợp lệ:
+A block with just a single statement is also completely valid:
 
 ```java
 Function<Integer, Integer> plusOne = n -> {
@@ -85,43 +85,43 @@ Function<Integer, Integer> plusOne = n -> {
 };
 ```
 
-**Quy tắc quan trọng:** Trong block body trả về giá trị, phải viết `return expression;` trên mọi đường thực thi có thể hoàn tất bình thường. Dấu ngoặc nhọn **không** biến biểu thức cuối thành giá trị trả về ngầm định. Vì thế, `n -> { n + 1; }` sai cả về việc dùng phép cộng như một statement độc lập lẫn thiếu `return`.
+**Important rule:** In a value-returning block body, you must write `return expression;` along every execution path that can complete normally. Curly braces do **not** turn the last expression into an implicit return value. Thus, `n -> { n + 1; }` fails both for using addition as a standalone statement and for missing a `return`.
 
-Block body hữu ích khi:
+A block body is useful when:
 
-- Cần nhiều câu lệnh để kiểm tra dữ liệu, chuẩn hóa rồi tính kết quả.
-- Có nhánh `if`/`else` hoặc `switch` để đưa ra các đường trả về khác nhau.
-- Cần `try`/`catch` để chuyển lỗi thành quy tắc xử lý có chủ đích.
-- Cần ghi log hay đo thời gian trước khi trả kết quả; tuy nhiên tác dụng phụ phải được kiểm soát.
+- Multiple statements are needed to validate data, normalize it, and compute a result.
+- `if`/`else` or `switch` branches produce different return paths.
+- `try`/`catch` is needed to translate errors into an intentional handling rule.
+- Logging or timing is needed before returning a result; however, side effects must be controlled.
 
-Không nên chuyển mọi lambda sang block chỉ để thêm dòng: thân dài bất thường có thể là dấu hiệu cần tách một phương thức đặt tên rõ ràng rồi truyền bằng method reference.
+Do not convert every lambda into a block just to add lines: an unusually long body may be a sign to extract a clearly named method and pass it via a method reference.
 
-## 4. Phân biệt lambda trả giá trị và lambda trả void
+## 4. Distinguishing Value-Returning Lambdas from Void-Returning Lambdas
 
-**Target type**, không phải chỉ hình dáng code, quyết định lambda phải trả `void` hay một giá trị. Đây là bảng quy tắc thực hành:
+The **target type**, not merely code appearance, decides whether a lambda must return `void` or a value. Here is a practical rules table:
 
-| Loại body | Functional interface trả giá trị | Functional interface trả `void` |
+| Body kind | Value-returning functional interface | `void`-returning functional interface |
 | --- | --- | --- |
-| Biểu thức | Biểu thức phải tạo giá trị phù hợp, như `n -> n + 1` | Chỉ hợp lệ nếu là *statement expression* phù hợp, như `x -> System.out.println(x)` |
-| Khối lệnh | Mọi đường đi hoàn tất cần trả bằng `return value;` | Có thể kết thúc tự nhiên hoặc dùng `return;`, không dùng `return value;` |
-| Khối chỉ `throw` | Có thể tương thích khi các đường đi không hoàn tất bình thường | Cũng có thể tương thích |
+| Expression | Expression must produce a compatible value, such as `n -> n + 1` | Only valid if it is a valid *statement expression*, such as `x -> System.out.println(x)` |
+| Block | Every completing path must return via `return value;` | May complete normally or use `return;`, never `return value;` |
+| Throw-only block | Can be compatible since no path completes normally | Can also be compatible |
 
-Các ví dụ độc lập về mặt cú pháp (chỉ minh họa, cần import và ngữ cảnh khai báo):
+Syntactically standalone examples (illustrative only; require imports and declaration context):
 
 ```java
-// Trả về giá trị: đúng
+// Returns a value: valid
 Function<Integer, Integer> f1 = n -> n + 1;
 Function<Integer, Integer> f2 = n -> { return n + 1; };
 
-// Trả về void: đúng
+// Returns void: valid
 Consumer<String> c1 = s -> System.out.println(s);
 Consumer<String> c2 = s -> {
     System.out.println(s);
-    return; // hợp lệ, nhưng không bắt buộc
+    return; // valid, though not required
 };
 ```
 
-Với block body trả giá trị, một `if` không có `else` chỉ hợp lệ nếu có đường trả giá trị cuối cùng:
+With a value-returning block body, an `if` without an `else` is valid only if there is a final return path:
 
 ```java
 Function<Integer, String> classify = score -> {
@@ -132,80 +132,80 @@ Function<Integer, String> classify = score -> {
 };
 ```
 
-Ví dụ trên là **đoạn minh họa**, cần `import java.util.function.Function;`. Nếu bỏ `return "Cần luyện tập";`, đường đi khi `score < 80` sẽ không trả giá trị. Trình biên dịch báo lỗi.
+The example above is an **illustrative snippet** requiring `import java.util.function.Function;`. Removing `return "Cần luyện tập";` leaves the `score < 80` path without a return value. The compiler reports an error.
 
-Theo Java Language Specification, một **void-compatible block** chỉ có các `return;` không kèm giá trị (nếu có); một **value-compatible block** phải không thể hoàn tất bình thường và mọi `return` phải kèm biểu thức. Một khối chỉ luôn ném ngoại lệ có thể tương thích cả hai kiểu; quy tắc này đặc biệt hữu ích khi giải thích lỗi biên dịch hoặc overload, nhưng không nên lạm dụng khối cố ý ném lỗi để thiết kế API.
+According to the Java Language Specification, a **void-compatible block** only has value-less `return;` statements (if any); a **value-compatible block** must not be able to complete normally and every `return` must have an expression. A block that always throws an exception can be compatible with both; this rule is especially useful when explaining compiler errors or overloads, though intentionally throwing-only blocks should not be abused in API design.
 
-## 5. Những lỗi biên dịch thường gặp và cách sửa
+## 5. Common Compilation Errors and Fixes
 
-Các đoạn đánh dấu **SAI** dưới đây chỉ để nhận diện lỗi, **không** đưa chung vào chương trình đang biên dịch.
+Snippets marked **INVALID** below are only for recognizing errors—do **not** put them into a compiling program.
 
-### Lỗi 1: Thêm return vào expression body
+### Error 1: Adding `return` to an Expression Body
 
 ```java
-// SAI: return là statement, không phải expression ở vị trí này
+// INVALID: return is a statement, not an expression here
 Function<Integer, Integer> f = n -> return n + 1;
 
-// ĐÚNG: biểu thức
+// VALID: expression
 Function<Integer, Integer> a = n -> n + 1;
 
-// ĐÚNG: khối có return
+// VALID: block with return
 Function<Integer, Integer> b = n -> { return n + 1; };
 ```
 
-### Lỗi 2: Có ngoặc khối nhưng không return giá trị
+### Error 2: Having Braces Without Returning a Value
 
 ```java
-// SAI: biểu thức cộng không được đứng độc lập như statement;
-// đồng thời không trả được Integer
+// INVALID: addition expression cannot stand alone as a statement;
+// also fails to return an Integer
 Function<Integer, Integer> f = n -> { n + 1; };
 
-// ĐÚNG
+// VALID
 Function<Integer, Integer> g = n -> {
     int result = n + 1;
     return result;
 };
 ```
 
-### Lỗi 3: Trả giá trị cho một target void
+### Error 3: Returning a Value for a `void` Target
 
 ```java
-// SAI: Consumer.accept trả void
+// INVALID: Consumer.accept returns void
 Consumer<String> c = s -> { return s.length(); };
 
-// ĐÚNG: thực hiện hành động mà không trả giá trị
+// VALID: perform an action without returning a value
 Consumer<String> a = s -> { System.out.println(s.length()); };
 
-// ĐÚNG: đổi target để có kết quả
+// VALID: change target to receive a result
 Function<String, Integer> f = s -> s.length();
 ```
 
-### Lỗi 4: Mọi biểu thức đều hợp lệ cho Consumer?
+### Error 4: Is Every Expression Valid for `Consumer`?
 
 ```java
-// SAI: phép cộng không phải một statement expression
+// INVALID: addition is not a statement expression
 Consumer<Integer> c = n -> n + 1;
 
-// ĐÚNG: dùng Function khi cần kết quả
+// VALID: use Function when a result is needed
 Function<Integer, Integer> f = n -> n + 1;
 
-// ĐÚNG: dùng một phương thức/hành động dưới Consumer
+// VALID: use a method/action under Consumer
 Consumer<Integer> print = n -> System.out.println(n + 1);
 ```
 
-Một *statement expression* là biểu thức Java có thể đứng thành câu lệnh, ví dụ lời gọi phương thức, phép gán, tăng/giảm hay tạo đối tượng. `n + 1` là biểu thức tính toán nhưng **không** phải statement expression, nên không thể dùng trực tiếp cho thân expression của target `void`.
+A *statement expression* is a Java expression that can stand as a statement, such as a method invocation, assignment, increment/decrement, or object creation. `n + 1` is a computation expression, **not** a statement expression, so it cannot be used directly as the expression body of a `void` target.
 
-### Lỗi 5: Thiếu return trên một nhánh
+### Error 5: Missing `return` on One Branch
 
 ```java
-// SAI: n <= 0 thì block kết thúc mà không trả giá trị
+// INVALID: when n <= 0 the block finishes without returning a value
 Function<Integer, Integer> f = n -> {
     if (n > 0) {
         return n;
     }
 };
 
-// ĐÚNG: mọi đường đi có kết quả
+// VALID: all paths produce a result
 Function<Integer, Integer> g = n -> {
     if (n > 0) {
         return n;
@@ -214,43 +214,43 @@ Function<Integer, Integer> g = n -> {
 };
 ```
 
-Ngoài ra, không trộn `return;` và `return value;` tùy tiện trong cùng block: chúng biểu thị hai loại hợp đồng trả về khác nhau.
+Additionally, do not arbitrarily mix `return;` and `return value;` in the same block: they represent two different return contracts.
 
-## 6. Phạm vi biến, return và tác dụng phụ trong lambda body
+## 6. Variable Scope, `return`, and Side Effects in a Lambda Body
 
-Block body có cú pháp gần giống thân phương thức, nhưng cần hiểu **đang trở về từ đâu**:
+A block body looks syntactically like a method body, so it is crucial to understand **what it returns from**:
 
-- `return` bên trong lambda trả về từ lần gọi lambda, **không** trả về từ phương thức bao ngoài đang tạo lambda.
-- `this` trong lambda chỉ cùng đối tượng như ở phạm vi bao ngoài; lambda không tạo một `this` mới như anonymous class.
-- Biến cục bộ ở phạm vi ngoài mà lambda sử dụng phải là `final` hoặc *effectively final*: được gán xong rồi không bị gán lại.
-- Có thể gọi phương thức trên object được tham chiếu từ biến effectively final, nhưng thao tác sửa trạng thái chia sẻ cần được đánh giá cẩn thận, đặc biệt khi callback chạy bất đồng bộ hoặc Stream song song.
-- Trong body có thể `throw` exception, nhưng checked exception phải được khai báo trong hợp đồng phương thức trừu tượng hoặc được bắt/chuyển xử lý phù hợp.
+- `return` inside a lambda returns from that lambda invocation, **not** from the enclosing method that created the lambda.
+- `this` inside a lambda refers to the same object as in the enclosing scope; a lambda does not create a new `this` like an anonymous class.
+- Local variables from the outer scope used by a lambda must be `final` or *effectively final*: assigned once and never reassigned.
+- Methods can be called on an object referenced by an effectively final variable, but mutating shared state must be evaluated carefully, especially when callbacks run asynchronously or in parallel Streams.
+- Exceptions can be thrown inside a body, but checked exceptions must be declared in the abstract method's contract or caught/translated appropriately.
 
-Ví dụ về capture (đoạn minh họa):
+Capture example (illustrative snippet):
 
 ```java
 int threshold = 10;
 Predicate<Integer> isLarge = n -> n > threshold;
-// threshold = 20; // nếu bỏ comment, biến không còn effectively final
+// threshold = 20; // if uncommented, the variable is no longer effectively final
 ```
 
-Ví dụ về biến nội bộ của block:
+Block-local variable example:
 
 ```java
 Function<String, String> normalize = input -> {
     String trimmed = input.trim();
     return trimmed.toLowerCase(java.util.Locale.ROOT);
 };
-// trimmed chỉ tồn tại bên trong lambda, không tồn tại ở đây
+// trimmed exists only inside the lambda, not here
 ```
 
-Cần phân biệt lambda trong ứng dụng với đoạn callback nặng tác động phụ. Khi một block vừa ghi dữ liệu, vừa thay đổi state, vừa tính kết quả, khó kiểm thử hơn là tách các trách nhiệm thành phương thức chuyên biệt.
+Distinguish application lambdas from side-effect-heavy callbacks. When a block writes data, mutates state, and computes a result all at once, it is harder to test than separating responsibilities into dedicated methods.
 
-## 7. Ví dụ chạy hoàn chỉnh: đặt hai body cạnh nhau
+## 7. Complete Runnable Example: Placing Both Bodies Side by Side
 
-Chương trình dùng một expression body tính gấp đôi, block body tính gấp đôi có biến trung gian, block kiểm tra điều kiện và hai Consumer thực hiện tác động. Đồng thời nó minh họa một method invocation trả `boolean` được dùng hợp lệ trong `Consumer` với kết quả bị bỏ qua.
+The program uses an expression body to double a number, a block body to double a number using an intermediate variable, a block checking a condition, and two Consumers performing actions. It also demonstrates a `boolean`-returning method invocation validly used in a `Consumer` with its result discarded.
 
-Lưu thành tệp **LambdaBodyDemo.java**:
+Save as **`LambdaBodyDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -299,7 +299,7 @@ public class LambdaBodyDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ```bash
 javac LambdaBodyDemo.java
@@ -318,47 +318,47 @@ block: world
 [Lambda]
 ```
 
-Giải thích:
+Explanation:
 
-1. `IntUnaryOperator` có phương thức `applyAsInt(int)` trả `int` nên expression body lấy kết quả `n * 2` và block body trả tường minh `result`.
-2. `Predicate<String>` có `test(String)` trả `boolean`; mỗi đường đi trong block `hasText` trả `true` hoặc `false`. Kiểm tra `null` ngăn lỗi gọi `trim()` trên giá trị vắng mặt.
-3. Cả hai `Consumer<String>` trả `void`; expression body gọi `println` còn block body có biến trung gian và câu lệnh in.
-4. `List.add` trả `boolean`, nhưng `tag -> tags.add(tag)` vẫn phù hợp cho `Consumer` vì lời gọi phương thức là *statement expression*; giá trị `boolean` bị bỏ qua. `tags` không bị gán lại, nên được lambda capture; danh sách bên trong có thể được sửa. Trong tình huống này chạy tuần tự, không có tranh chấp luồng.
+1. `IntUnaryOperator` has `applyAsInt(int)` returning `int`, so the expression body yields `n * 2` and the block body explicitly returns `result`.
+2. `Predicate<String>` has `test(String)` returning `boolean`; every path in the `hasText` block returns `true` or `false`. The `null` check prevents calling `trim()` on an absent value.
+3. Both `Consumer<String>` lambdas return `void`; the expression body calls `println` while the block body uses a local variable and a print statement.
+4. `List.add` returns `boolean`, yet `tag -> tags.add(tag)` still fits `Consumer` because a method invocation is a *statement expression*; the `boolean` value is ignored. `tags` is not reassigned, so it is captured by the lambda; the list contents can be mutated. In this scenario execution is sequential, so there is no thread contention.
 
-Có thể thay `showExpression` bằng method reference `System.out::println` nếu không cần tiền tố `expr: `. Chọn cách diễn đạt khiến ý định dễ hiểu nhất.
+You can replace `showExpression` with the method reference `System.out::println` if the `expr: ` prefix is not needed. Choose whichever expression makes intent clearest.
 
-## 8. Cách quyết định trong code thật
+## 8. How to Decide in Real Code
 
-| Cần làm | Nên chọn | Vì sao |
+| Need | Recommended Choice | Why |
 | --- | --- | --- |
-| Một phép toán hoặc một lời gọi rõ ý nghĩa | Expression body | Ngắn, ít thành phần cú pháp |
-| Kiểm tra `null` rồi tính toán với biến trung gian | Block body | Điều kiện và đường `return` tường minh |
-| Chỉ log/ghi một kết quả | Expression body với lời gọi phương thức, hoặc method reference | Phù hợp target `void` |
-| Có nhiều nhánh kết quả | Block body hoặc tách hàm | Giúp nhìn đủ các đường trả về |
-| Thân lambda dài, nhiều mức lồng, có nhiều trách nhiệm | Tách phương thức đặt tên rồi gọi/đưa method reference | Dễ đọc, tái sử dụng và kiểm thử |
-| Nhiều tác động phụ lên trạng thái dùng chung | Xem lại cấu trúc xử lý và đồng bộ | Tránh lỗi và khó dự đoán khi thực thi song song |
+| Single clear operation or call | Expression body | Concise, minimal syntax |
+| `null` check then computing with local variables | Block body | Explicit conditions and `return` paths |
+| Only logging/writing a result | Expression body with method call, or method reference | Fits `void` target |
+| Multiple result branches | Block body or extracted method | Makes all return paths visible |
+| Long lambda body, deep nesting, multiple responsibilities | Extract a named method and call/pass method reference | Readable, reusable, and testable |
+| Many side effects on shared state | Review processing structure and synchronization | Avoids bugs and unpredictability in parallel execution |
 
-**Checklist khi review một lambda body:**
+**Checklist when reviewing a lambda body:**
 
-- Functional interface cần `void` hay một kiểu kết quả? Body có tương thích không?
-- Nếu là expression body, có đúng một biểu thức và không có `return` không?
-- Nếu là block trả giá trị, mọi đường thực thi hợp lệ có `return expression;` không?
-- Nếu là block trả `void`, có tránh `return value;` không?
-- Những biến bao ngoài có effectively final? Body có thay đổi state chia sẻ ngoài dự kiến không?
-- Body có thực sự đơn giản, hay nên chuyển phần thân thành một phương thức có tên?
+- Does the functional interface expect `void` or a result type? Is the body compatible?
+- If it is an expression body, is there exactly one expression and no `return`?
+- If it is a value-returning block, does every valid execution path have `return expression;`?
+- If it is a `void`-returning block, does it avoid `return value;`?
+- Are outer variables effectively final? Does the body unexpectedly mutate shared state?
+- Is the body genuinely simple, or should it be extracted into a named method?
 
-### Thực hành ngắn
+### Quick Practice
 
-1. Chuyển `Function<Integer,Integer> increment = x -> x + 1;` sang block body, giữ nguyên hành vi.
-2. Viết `Predicate<String>` dùng block để trả `false` khi chuỗi là `null` và `true` khi chuỗi bắt đầu bằng `"J"`.
-3. Giải thích tại sao `Consumer<Integer> a = n -> n * 2;` không biên dịch, còn `Consumer<Integer> b = n -> System.out.println(n * 2);` lại hợp lệ.
-4. Giải thích khác biệt giữa `return` trong lambda và `return` của phương thức bao ngoài.
+1. Convert `Function<Integer,Integer> increment = x -> x + 1;` to a block body, preserving behavior.
+2. Write a `Predicate<String>` using a block to return `false` when the string is `null` and `true` when it starts with `"J"`.
+3. Explain why `Consumer<Integer> a = n -> n * 2;` does not compile, whereas `Consumer<Integer> b = n -> System.out.println(n * 2);` is valid.
+4. Explain the difference between `return` inside a lambda and `return` in the enclosing method.
 
-Lời giải gợi ý cho bài 1: `x -> { return x + 1; }`. Bài 2: `s -> { if (s == null) return false; return s.startsWith("J"); }`. Bài 3: phép nhân thuần túy không phải statement expression; lời gọi phương thức `println` là statement expression. Bài 4: `return` chỉ kết thúc lần thực thi của chính lambda.
+Suggested solutions: Exercise 1: `x -> { return x + 1; }`. Exercise 2: `s -> { if (s == null) return false; return s.startsWith("J"); }`. Exercise 3: pure multiplication is not a statement expression; the `println` method call is a statement expression. Exercise 4: `return` only ends the execution of the lambda itself.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java Language Specification, `15.27 Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27)
-- [Java Language Specification, `15.27.2 Lambda Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.2)
-- [Java Language Specification, `15.27.3 Type of a Lambda Expression](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.3)
+- [Java Language Specification, §15.27 Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27)
+- [Java Language Specification, §15.27.2 Lambda Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.2)
+- [Java Language Specification, §15.27.3 Type of a Lambda Expression](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.3)
 - [Java SE 25, java.util.function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html)

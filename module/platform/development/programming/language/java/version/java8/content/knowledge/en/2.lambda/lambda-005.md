@@ -1,36 +1,36 @@
-# Kiểu trả về, `return` và tương thích `void` trong Java Lambda
+# Return Types, `return`, and `void` Compatibility in Java Lambdas
 
-Lambda là một cách cài đặt hành vi cho **functional interface** (giao diện có một phương thức trừu tượng). Khi viết lambda, ta không khai báo kiểu trả về như một phương thức thông thường: **kiểu trả về được xác định bởi phương thức trừu tượng của functional interface đích**, còn phần thân lambda phải tương thích với kiểu đó. Vì vậy cùng một lời gọi phương thức trả về giá trị có thể dùng trong lambda của `Function` để **giữ** kết quả hoặc trong lambda của `Consumer` để **bỏ** kết quả, tùy cách viết.
+A lambda is a way of implementing behavior for a **functional interface** (an interface with a single abstract method). When writing a lambda, you do not declare a return type as you would in a regular method: **the return type is determined by the abstract method of the target functional interface**, and the lambda body must be compatible with that type. Consequently, the same value-returning method call can be used in a `Function` lambda to **keep** the result or in a `Consumer` lambda to **discard** the result, depending on how it is written.
 
-Bài này đi sâu vào ba điểm có quan hệ trực tiếp: (1) Java xác định kiểu trả về của lambda theo *target typing*; (2) dùng `return` trong phần thân biểu thức và phần thân khối thế nào; (3) thế nào là *void-compatible* và *value-compatible*, đặc biệt với các biểu thức vẫn trả về giá trị nhưng kết quả bị bỏ qua. Đây là những quy tắc của Java Language Specification (JLS) vẫn áp dụng cho các bản Java hiện đại.
+This lesson examines three directly related points: (1) how Java determines a lambda's return type via *target typing*; (2) how to use `return` in expression bodies and block bodies; and (3) what *void-compatible* and *value-compatible* mean, especially with expressions that return a value which gets discarded. These are rules from the Java Language Specification (JLS) that still apply in modern Java releases.
 
-## 1. Lambda không tự mang một kiểu trả về độc lập
+## 1. A Lambda Does Not Carry an Independent Return Type
 
-Định dạng tổng quát:
+General form:
 
 ~~~java
 (parameters) -> expression
 (parameters) -> { statements; }
 ~~~
 
-`parameters` mô tả tham số, còn phần sau dấu `->` là một biểu thức (*expression body*) hoặc một khối lệnh (*block body*). Lambda được gán hoặc truyền vào một **target type** là functional interface; chữ ký của phương thức trừu tượng trong giao diện đó quy định số tham số, kiểu tham số và kiểu kết quả mà lambda phải tương thích.
+`parameters` describes the parameters, while the part after `->` is either an expression (*expression body*) or a block of statements (*block body*). A lambda is assigned or passed to a **target type** that is a functional interface; the signature of the abstract method in that interface specifies the parameter count, parameter types, and result type that the lambda must match.
 
-Ví dụ các interface chuẩn còn được dùng rất phổ biến:
+Examples of standard interfaces still widely used today:
 
-| Target type | Phương thức chức năng | Kết quả mà lambda phải tương thích | Ví dụ sử dụng |
+| Target type | Functional method | Result the lambda must be compatible with | Usage example |
 | --- | --- | --- | --- |
-| `Runnable` | `void run()` | `void` | Thực thi công việc không trả kết quả |
-| `Consumer<T>` | `void accept(T value)` | `void` | Ghi log, gửi thông báo, cập nhật bộ gom |
-| `BiConsumer<T,U>` | `void accept(T t, U u)` | `void` | Nhận hai giá trị để thực hiện thao tác |
-| `Supplier<T>` | `T get()` | Giá trị `T` | Tạo/lấy một giá trị khi được gọi |
-| `Function<T,R>` | `R apply(T t)` | Giá trị `R` | Ánh xạ dữ liệu |
-| `BiFunction<T,U,R>` | `R apply(T t, U u)` | Giá trị `R` | Tính kết quả từ hai tham số |
-| `Predicate<T>` | `boolean test(T t)` | `boolean` | Điều kiện lọc |
-| `UnaryOperator<T>` | `T apply(T t)` | Giá trị cùng kiểu `T` | Biến đổi giá trị cùng kiểu |
-| `IntConsumer` | `void accept(int value)` | `void` | Nhận `int`, tránh boxing khi phù hợp |
-| `IntUnaryOperator` | `int applyAsInt(int value)` | `int` | Biến đổi `int` không cần boxing |
+| `Runnable` | `void run()` | `void` | Executing work without returning a result |
+| `Consumer<T>` | `void accept(T value)` | `void` | Logging, sending notifications, updating an accumulator |
+| `BiConsumer<T,U>` | `void accept(T t, U u)` | `void` | Accepting two values to perform an operation |
+| `Supplier<T>` | `T get()` | A `T` value | Producing/fetching a value when called |
+| `Function<T,R>` | `R apply(T t)` | An `R` value | Mapping data |
+| `BiFunction<T,U,R>` | `R apply(T t, U u)` | An `R` value | Computing a result from two arguments |
+| `Predicate<T>` | `boolean test(T t)` | `boolean` | Filter condition |
+| `UnaryOperator<T>` | `T apply(T t)` | A value of the same type `T` | Transforming a value keeping the same type |
+| `IntConsumer` | `void accept(int value)` | `void` | Accepting `int`, avoiding boxing when appropriate |
+| `IntUnaryOperator` | `int applyAsInt(int value)` | `int` | Transforming `int` without boxing |
 
-Các kiểu này chỉ là ví dụ; với functional interface tự định nghĩa, Java vẫn áp dụng cùng quy tắc. `@FunctionalInterface` là annotation giúp trình biên dịch kiểm tra giao diện thực sự đáp ứng hợp đồng, nhưng lambda tương thích với một giao diện chức năng hợp lệ dù annotation đó không được ghi.
+These types are merely examples; for custom functional interfaces, Java applies the exact same rules. `@FunctionalInterface` is an annotation that lets the compiler verify the interface satisfies the contract, though a lambda is compatible with any valid functional interface even if that annotation is omitted.
 
 ~~~java
 Function<Integer, Integer> doubleValue = n -> n * 2;
@@ -39,13 +39,13 @@ Supplier<String> status = () -> "READY";
 Predicate<Integer> positive = n -> n > 0;
 ~~~
 
-Đây là **đoạn code minh họa đặt bên trong phương thức**; cần import `java.util.function.*`. Ở dòng đầu, vì `Function<Integer,Integer>` có `apply` trả `Integer`, phép tính `n * 2` được quy đổi kết quả về `Integer` bằng boxing khi cần. Dòng thứ hai phải tương thích với `Consumer.accept` trả `void`; dòng thứ ba trả `String`; dòng cuối trả `boolean`.
+These are **illustrative snippets placed inside a method**; `import java.util.function.*` is required. On the first line, because `Function<Integer,Integer>` has `apply` returning `Integer`, `n * 2` is converted to `Integer` via boxing as needed. The second line must match `Consumer.accept` returning `void`; the third returns `String`; the last returns `boolean`.
 
-**Không có cú pháp khai báo kiểu trả về trên lambda** như `(int n) -> int { ... }`. Nếu muốn giao diện chức năng trả kiểu nào, hãy chọn/định nghĩa target type tương ứng. Tương tự, không thể viết `var f = n -> n * 2;` khi lambda đứng một mình vì `var` không cung cấp target functional interface để suy diễn.
+**There is no syntax for declaring a return type on a lambda** such as `(int n) -> int { ... }`. To return a particular type from the functional interface, choose or define the corresponding target type. Similarly, you cannot write `var f = n -> n * 2;` standalone because `var` does not supply a functional interface target for inference.
 
-## 2. Hai dạng thân lambda và cách dùng `return`
+## 2. Two Lambda Body Forms and How to Use `return`
 
-### 2.1. Expression body: kết quả là giá trị của biểu thức
+### 2.1. Expression Body: The Result Is the Expression's Value
 
 ~~~java
 Function<Integer, Integer> square = n -> n * n;
@@ -53,9 +53,9 @@ Predicate<String> notEmpty = s -> !s.isEmpty();
 Supplier<String> message = () -> "OK";
 ~~~
 
-Với target trả giá trị, biểu thức bên phải `->` chính là kết quả; **không viết `return` trong expression body**. Trong lambda `n -> n * n`, Java tự dùng giá trị tính được để đáp ứng phương thức `apply`.
+For a value-returning target, the expression to the right of `->` is the result; **do not write `return` in an expression body**. In `n -> n * n`, Java automatically uses the computed value to satisfy `apply`.
 
-Muốn dùng `return`, phải chuyển sang block body:
+To use `return`, switch to a block body:
 
 ~~~java
 Function<Integer, Integer> square = n -> {
@@ -63,11 +63,11 @@ Function<Integer, Integer> square = n -> {
 };
 ~~~
 
-Hai cách có cùng ý nghĩa ở ví dụ này. Dấu `;` sau dấu `}` đóng vai trò kết thúc câu lệnh gán biến, không phải dấu kết thúc một câu lệnh `return` ở ngoài lambda.
+Both ways have the same meaning in this example. The `;` after `}` terminates the variable assignment statement, not a `return` statement outside the lambda.
 
-### 2.2. Block body: phải trả về đúng cách theo target type
+### 2.2. Block Body: Must Return Properly According to the Target Type
 
-Với target trả **giá trị**, block có thể có nhiều câu lệnh và nhánh điều kiện, nhưng các đường đi có thể hoàn thành bình thường không được “rơi” ra cuối block mà không có kết quả. Nhánh có thể kết thúc bằng `return expression;` hoặc ném ngoại lệ theo nghiệp vụ.
+For a **value**-returning target, a block may contain multiple statements and conditional branches, but paths that can complete normally must not "fall off" the end of the block without a result. A branch may end with `return expression;` or throw an exception according to business logic.
 
 ~~~java
 Function<Integer, String> grade = score -> {
@@ -78,7 +78,7 @@ Function<Integer, String> grade = score -> {
 };
 ~~~
 
-Với target trả **void**, có thể để block kết thúc tự nhiên hoặc dùng `return;` nhằm thoát sớm khỏi lambda:
+For a **`void`** target, the block can end naturally or use `return;` to exit the lambda early:
 
 ~~~java
 Consumer<String> printIfPresent = input -> {
@@ -89,70 +89,70 @@ Consumer<String> printIfPresent = input -> {
 };
 ~~~
 
-Ở đây `return;` không trả dữ liệu. `isBlank()` là API Java 11+, nên đoạn minh họa này thích hợp với ứng dụng JDK 17+ hiện nay; nếu dự án bị ràng buộc Java 8 thì cần chọn cách kiểm tra chuỗi tương thích phiên bản. Quy tắc về `return;` và `return expression;` tự thân là quy tắc lambda của Java 8 và vẫn hiện hành.
+Here `return;` returns no data. `isBlank()` is a Java 11+ API, so this snippet suits modern JDK 17+ applications; if a project is constrained to Java 8, choose a version-compatible string check. The rules for `return;` and `return expression;` themselves are Java 8 lambda rules and remain current.
 
-**Quan trọng:** `return` bên trong lambda **chỉ kết thúc lần gọi lambda đó**, không thoát phương thức bao ngoài. Ví dụ trong `list.forEach(x -> { if (skip(x)) return; process(x); })`, `return;` bỏ qua phần xử lý còn lại của *một lần gọi lambda*; nó không thoát phương thức chứa `forEach`. Không dùng `return` của lambda để mô phỏng một `return` từ phương thức bao ngoài, và không thể dùng `break`/`continue` trong lambda để điều khiển vòng lặp ở ngoài thân lambda.
+**Important:** `return` inside a lambda **only ends that lambda invocation**, not the enclosing method. For example, in `list.forEach(x -> { if (skip(x)) return; process(x); })`, `return;` skips the remaining work of *one lambda invocation*; it does not return from the method containing `forEach`. Do not use a lambda's `return` to simulate a `return` from the enclosing method, and you cannot use `break`/`continue` inside a lambda to control a loop outside the lambda body.
 
-## 3. Quy tắc cốt lõi: `void-compatible` và `value-compatible`
+## 3. Core Rules: `void-compatible` and `value-compatible`
 
-JLS `15.27.2` phân loại **thân lambda** theo hình dạng, rồi `15.27.3` kiểm tra khả năng khớp với kiểu trả về của phương thức đích.
+JLS §15.27.2 classifies **lambda bodies** by shape, and §15.27.3 checks compatibility with the target method's return type.
 
-### 3.1. Lambda dạng biểu thức (expression body)
+### 3.1. Expression-Body Lambdas
 
-Nếu target trả **giá trị** `R`, thân biểu thức phải tạo được giá trị có thể chuyển đổi phù hợp với `R`. Ví dụ `n -> n + 1` phù hợp `Function<Integer,Integer>`, còn `() -> System.out.println("x")` không phù hợp `Supplier<String>` vì `println` trả `void`.
+If the target returns a **value** `R`, the expression body must produce a value convertible to `R`. For example, `n -> n + 1` fits `Function<Integer,Integer>`, while `() -> System.out.println("x")` does not fit `Supplier<String>` because `println` returns `void`.
 
-Nếu target trả **void**, thân biểu thức phải thuộc nhóm **statement expression** được Java cho phép đứng thành câu lệnh; khi một biểu thức trong nhóm này có kết quả, **giá trị kết quả bị bỏ đi**. Những dạng statement expression quan trọng gồm:
+If the target returns **`void`**, the expression body must be a **statement expression** permitted by Java to stand as a statement; when an expression in this group produces a result, **the result value is discarded**. Key statement expression forms include:
 
-- Gọi phương thức: `service.save(item)`, `list.add(item)`, `calculate(n)`.
-- Gán giá trị: `holder.value = n`.
-- Tăng/giảm: `counter.incrementAndGet()` là lời gọi phương thức; với biến phù hợp có thể dùng `n++` hoặc `--n`.
-- Tạo đối tượng bằng `new Type(...)`.
+- Method invocations: `service.save(item)`, `list.add(item)`, `calculate(n)`.
+- Assignments: `holder.value = n`.
+- Increments/decrements: `counter.incrementAndGet()` is a method invocation; on suitable variables, `n++` or `--n` can be used.
+- Object creation via `new Type(...)`.
 
-**Không phải mọi biểu thức trả ra giá trị đều là statement expression.** Ví dụ số literal `42`, phép cộng `n + 1`, phép so sánh `n > 0` không thuộc nhóm statement expression chỉ vì chúng sinh ra kết quả.
-
-~~~java
-Consumer<String> consumeA = s -> System.out.println(s); // Hợp lệ: method invocation, trả void
-Consumer<String> consumeB = s -> s.trim();              // Hợp lệ: method invocation, kết quả String bị bỏ
-Consumer<String> consumeC = s -> s.isEmpty();           // Hợp lệ: method invocation, kết quả boolean bị bỏ
-Function<String, String> mapA = s -> s.trim();           // Hợp lệ: giữ String
-Predicate<String> check = s -> s.isEmpty();             // Hợp lệ: giữ boolean
-~~~
-
-Đây là các khai báo minh họa trong phương thức (import `java.util.function.*`). Điểm dễ nhầm ở `consumeB` và `consumeC`: **trình biên dịch chấp nhận**, nhưng logic nghiệp vụ có thể không có tác dụng vì kết quả bị bỏ. Muốn dùng chuỗi đã trim, chọn `Function<String,String>` hoặc thực hiện hành động tường minh.
-
-Ví dụ sai, **không phải code chạy độc lập**:
+**Not every value-producing expression is a statement expression.** For instance, the numeric literal `42`, addition `n + 1`, and comparison `n > 0` are not statement expressions merely because they produce a value.
 
 ~~~java
-Consumer<Integer> wrong = n -> n + 1;      // SAI: phép cộng không là statement expression
-Runnable wrong2 = () -> 42;                // SAI: literal không là statement expression
-Supplier<String> wrong3 = () -> System.out.println("x"); // SAI: biểu thức trả void
+Consumer<String> consumeA = s -> System.out.println(s); // Valid: method invocation, returns void
+Consumer<String> consumeB = s -> s.trim();              // Valid: method invocation, String result discarded
+Consumer<String> consumeC = s -> s.isEmpty();           // Valid: method invocation, boolean result discarded
+Function<String, String> mapA = s -> s.trim();           // Valid: keeps String
+Predicate<String> check = s -> s.isEmpty();             // Valid: keeps boolean
 ~~~
 
-Nếu muốn tính và giữ `n + 1`, dùng `Function<Integer,Integer> f = n -> n + 1;`. Nếu thực sự cần một hành động, viết lời gọi phương thức có tác dụng phù hợp, ví dụ `Consumer<Integer> c = n -> System.out.println(n + 1);`. Đừng tạo thao tác vô nghĩa chỉ để hợp thức hóa chữ ký `void`.
+These are illustrative declarations inside a method (import `java.util.function.*`). The subtle trap in `consumeB` and `consumeC`: **the compiler accepts them**, yet the business logic may have no effect because the result is discarded. To use the trimmed string, choose `Function<String,String>` or perform an explicit action.
 
-### 3.2. Lambda dạng khối (block body)
+Invalid examples, **not standalone runnable code**:
 
-Phân loại theo JLS:
+~~~java
+Consumer<Integer> wrong = n -> n + 1;      // INVALID: addition is not a statement expression
+Runnable wrong2 = () -> 42;                // INVALID: literal is not a statement expression
+Supplier<String> wrong3 = () -> System.out.println("x"); // INVALID: expression returns void
+~~~
 
-| Loại thân khối | Điều kiện chính xác | Ví dụ |
+If you want to compute and keep `n + 1`, use `Function<Integer,Integer> f = n -> n + 1;`. If you truly need an action, write a method call with a meaningful effect, such as `Consumer<Integer> c = n -> System.out.println(n + 1);`. Do not invent meaningless operations just to satisfy a `void` signature.
+
+### 3.2. Block-Body Lambdas
+
+Classification according to the JLS:
+
+| Block body kind | Exact condition | Examples |
 | --- | --- | --- |
-| **Void-compatible** | Mọi câu lệnh `return` trong block đều có dạng `return;` (cũng có thể không có `return` nào). | `() -> { System.out.println("done"); }`, `() -> { return; }` |
-| **Value-compatible** | Block **không thể hoàn thành bình thường** (*cannot complete normally*) và mọi câu lệnh `return` bên trong đều có dạng `return expression;`. | `() -> { return 42; }`, `x -> { if (x > 0) return 1; return 0; }` |
-| **Cả hai** | Có thể thỏa đồng thời hai quy tắc, thường vì block luôn ném ngoại lệ hoặc không thể kết thúc. | `() -> { throw new IllegalStateException(); }` |
-| **Không thuộc loại nào** | Vừa có đường đi hoàn thành bình thường vừa có `return expression;`, hoặc trộn các kiểu `return` không hợp lệ. | `x -> { if (x > 0) return 1; System.out.println(x); }` |
+| **Void-compatible** | Every `return` statement in the block has the form `return;` (there may also be no `return` at all). | `() -> { System.out.println("done"); }`, `() -> { return; }` |
+| **Value-compatible** | The block **cannot complete normally** and every `return` statement inside it has the form `return expression;`. | `() -> { return 42; }`, `x -> { if (x > 0) return 1; return 0; }` |
+| **Both** | Can satisfy both rules simultaneously, usually because the block always throws an exception or cannot terminate. | `() -> { throw new IllegalStateException(); }` |
+| **Neither** | Both has a path that completes normally and has `return expression;`, or mixes invalid `return` forms. | `x -> { if (x > 0) return 1; System.out.println(x); }` |
 
-Giải thích chi tiết:
+Detailed explanation:
 
-- Một block `void` có thể kết thúc tự nhiên. Không có `return` nào cũng đáp ứng điều kiện “mọi return đều là `return;`”.
-- Block giá trị phải bảo đảm không đi hết thân khối mà thiếu kết quả. Một đường đi kết thúc bằng `throw` là được phép; không nhất thiết *mọi nhánh* phải có câu lệnh `return` nếu nhánh còn lại ném ngoại lệ hoặc không kết thúc.
-- Ví dụ `() -> { throw new IllegalStateException(); }` vừa void-compatible vừa value-compatible: nó không bao giờ hoàn thành bình thường và không có câu `return` sai dạng. **Điều này không có nghĩa lambda đã tạo được một giá trị ở runtime**; khi gọi nó, ngoại lệ được ném.
-- Với target trả giá trị, Java còn kiểm tra **kiểu của từng biểu thức `return`** có tương thích với kiểu trả về yêu cầu hay không. Chỉ đúng “hình dạng” block vẫn chưa đủ: `Supplier<Integer> f = () -> { return "text"; };` là lỗi kiểu dữ liệu.
+- A `void` block can complete normally. Having no `return` at all also satisfies "every return is `return;`".
+- A value block must ensure execution cannot reach the end of the block without a result. Ending a path with `throw` is allowed; *every branch* does not necessarily need a `return` statement if the remaining branch throws an exception or does not terminate.
+- For example, `() -> { throw new IllegalStateException(); }` is both void-compatible and value-compatible: it never completes normally and has no malformed `return`. **This does not mean the lambda produces a value at runtime**; when invoked, the exception is thrown.
+- For a value-returning target, Java also checks whether the **type of each `return` expression** is compatible with the required return type. Having only the right block "shape" is not enough: `Supplier<Integer> f = () -> { return "text"; };` is a data-type error.
 
-Nhớ phân biệt **khả năng tương thích hình dạng block** với **kết quả cuối cùng có thể biên dịch**. Chữ ký tham số, kiểu kết quả, checked exception và ngữ cảnh gọi vẫn phải hợp lệ.
+Remember to distinguish **block shape compatibility** from **overall compilability**. Parameter signatures, result types, checked exceptions, and call contexts must still be valid.
 
-## 4. Chọn giao diện theo ý nghĩa nghiệp vụ, không theo việc có dùng `return` hay không
+## 4. Choose Interfaces by Business Meaning, Not by Whether `return` Is Used
 
-Giả sử phương thức trả về số:
+Suppose a method returns a number:
 
 ~~~java
 static int twice(int n) {
@@ -160,35 +160,35 @@ static int twice(int n) {
 }
 ~~~
 
-Hai lambda sau đều hợp lệ về cú pháp và kiểu, nhưng có hợp đồng khác nhau:
+Both lambdas below are syntactically and type-wise valid, yet have different contracts:
 
 ~~~java
 Function<Integer, Integer> useResult = n -> twice(n);
 Consumer<Integer> ignoreResult = n -> twice(n);
 ~~~
 
-Với `useResult.apply(5)`, kết quả nhận được là `10`. Với `ignoreResult.accept(5)`, `twice(5)` vẫn được gọi nhưng kết quả `10` bị bỏ. Điều này bắt nguồn từ **statement expression** (lời gọi phương thức), không phải vì phương thức `twice` tự trở thành một phương thức `void`.
+With `useResult.apply(5)`, the returned result is `10`. With `ignoreResult.accept(5)`, `twice(5)` is still called, but the result `10` is discarded. This works because of **statement expressions** (method invocations), not because `twice` itself becomes a `void` method.
 
-Nếu chuyển `ignoreResult` sang dạng block, phải phân biệt rõ:
+If converting `ignoreResult` to a block form, distinguish carefully:
 
 ~~~java
 Consumer<Integer> valid = n -> {
-    twice(n);     // Kết quả bị bỏ dưới dạng expression statement
-    return;       // Hợp lệ cho void
+    twice(n);     // Result discarded as an expression statement
+    return;       // Valid for void
 };
 ~~~
 
-Ví dụ **sai**:
+**Invalid** example:
 
 ~~~java
 Consumer<Integer> invalid = n -> {
-    return twice(n); // SAI: target void không nhận return có biểu thức
+    return twice(n); // INVALID: void target rejects return with an expression
 };
 ~~~
 
-Nếu bỏ phần thân khối và viết `n -> twice(n)` thì lại hợp lệ vì nó là **expression body** thuộc nhóm statement expression. Hai hình dạng có quy tắc tương thích khác nhau; không thể chép máy móc `return` vào thân khối.
+Removing the block and writing `n -> twice(n)` becomes valid again because it is an **expression body** that is a statement expression. The two body shapes have different compatibility rules; you cannot mechanically copy `return` into a block body.
 
-Ngược lại, `Function<Integer,Integer>` cần kết quả:
+Conversely, `Function<Integer,Integer>` requires a result:
 
 ~~~java
 Function<Integer, Integer> valid = n -> {
@@ -196,21 +196,21 @@ Function<Integer, Integer> valid = n -> {
 };
 ~~~
 
-Ví dụ **sai**:
+**Invalid** example:
 
 ~~~java
 Function<Integer, Integer> invalid = n -> {
-    twice(n); // SAI: tính xong bỏ kết quả; khối hoàn thành mà không trả giá trị
+    twice(n); // INVALID: computes and discards result; block completes without returning a value
 };
 ~~~
 
-Khi viết API hoặc xử lý Stream, chọn `Consumer` nếu ý nghĩa là “nhận và thực hiện hành động”, chọn `Function`/`UnaryOperator` khi thực sự biến đổi dữ liệu, và `Predicate` khi yêu cầu một điều kiện boolean. Đừng dùng `Consumer` cho một phép tính có giá trị trả về cần giữ.
+When writing APIs or processing Streams, choose `Consumer` when the meaning is "accept and perform an action", `Function`/`UnaryOperator` when genuinely transforming data, and `Predicate` when a boolean condition is required. Never use `Consumer` for a computation whose return value needs to be kept.
 
-## 5. Chương trình đầy đủ có thể biên dịch/chạy: các kiểu `return` và `void`
+## 5. Complete Compilable/Runnable Program: `return` Forms and `void`
 
-Chương trình dưới đây chạy với **Java 17+**, đồng thời chỉ dùng các API lambda/function cơ bản đã có từ Java 8. Kết quả đã được kiểm tra bằng cách biên dịch và thực thi.
+The program below runs on **Java 17+**, while using only basic lambda/function APIs available since Java 8. Its output has been verified by compiling and executing.
 
-Lưu tệp **ReturnAndVoidDemo.java**:
+Save the file **`ReturnAndVoidDemo.java`**:
 
 ~~~java
 import java.util.*;
@@ -224,14 +224,14 @@ public class ReturnAndVoidDemo {
     }
 
     public static void main(String[] args) {
-        // Expression body trả về giá trị: Function.apply trả Integer
+        // Expression body returning a value: Function.apply returns Integer
         Function<Integer, Integer> calculate = n -> twice(n);
 
-        // Cùng lời gọi twice, nhưng Consumer.accept trả void
-        // nên kết quả từ twice(n) không được giữ lại.
+        // Same twice call, but Consumer.accept returns void
+        // so the result from twice(n) is not retained.
         Consumer<Integer> discardResult = n -> twice(n);
 
-        // Block body void-compatible với return; để thoát sớm
+        // Void-compatible block body with return; for early exit
         Consumer<Integer> log = n -> {
             if (n > 0) {
                 System.out.println("received=" + n);
@@ -240,7 +240,7 @@ public class ReturnAndVoidDemo {
             System.out.println("not-positive");
         };
 
-        // Block body value-compatible: mọi nhánh đều có kết quả
+        // Value-compatible block body: every branch yields a result
         Function<Integer, String> grade = n -> {
             if (n >= 60) {
                 return "PASS";
@@ -252,7 +252,7 @@ public class ReturnAndVoidDemo {
         Runnable task = () -> printMessage("task-run");
 
         List<String> names = new ArrayList<>();
-        // List.add(String) trả boolean, Consumer<String> bỏ kết quả đó.
+        // List.add(String) returns boolean, Consumer<String> discards that result.
         Consumer<String> addName = names::add;
 
         log.accept(10);
@@ -267,14 +267,14 @@ public class ReturnAndVoidDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac -encoding UTF-8 ReturnAndVoidDemo.java
 java ReturnAndVoidDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 received=10
@@ -285,33 +285,33 @@ task-run
 names=[Lan]
 ~~~
 
-**Vì sao các dòng đó xuất hiện?**
+**Why do those lines appear?**
 
-1. `log.accept(10)` chạy nhánh dương, in `received=10` rồi `return;` kết thúc chính lambda `log`.
-2. `discardResult.accept(10)` vẫn tính `twice(10)` nhưng không in gì và không trả `Integer` cho caller.
-3. `calculate.apply(10)` nhận lại `20` qua `Function`.
-4. `grade.apply(40)` chọn nhánh `"RETRY"`, cả hai nhánh của block đều trả `String`.
-5. `state.get()` trả `"READY"` và `task.run()` gọi hàm in thông báo.
-6. `names::add` là method reference có phương thức đích `List.add` trả `boolean`, nhưng được dùng qua `Consumer<String>` với return `void`; thao tác thêm `"Lan"` vẫn xảy ra, còn boolean bị bỏ. Đây là ví dụ thực tế cho **tương thích void có loại bỏ giá trị trả về**, không phải vì `add` trả void.
+1. `log.accept(10)` takes the positive branch, prints `received=10`, and `return;` exits only the `log` lambda.
+2. `discardResult.accept(10)` still computes `twice(10)` but prints nothing and returns no `Integer` to the caller.
+3. `calculate.apply(10)` receives `20` through `Function`.
+4. `grade.apply(40)` selects the `"RETRY"` branch; both branches of the block return `String`.
+5. `state.get()` returns `"READY"` and `task.run()` calls the message-printing method.
+6. `names::add` is a method reference targeting `List.add` which returns `boolean`, used as a `Consumer<String>` returning `void`; adding `"Lan"` still occurs, while the boolean is discarded. This is a practical example of **void compatibility discarding a return value**, not because `add` returns void.
 
-**Hành vi phụ:** `Consumer` thường có mục đích tạo side effect như in log hoặc thêm phần tử vào collection; hãy giới hạn side effect ở các chỗ có chủ đích. Với phép biến đổi dữ liệu cần test và tái sử dụng, `Function` thường thể hiện ý nghĩa rõ hơn.
+**Side effects:** `Consumer` is commonly intended to produce side effects such as logging or adding elements to a collection; keep side effects deliberate and scoped. For data transformations that need testing and reuse, `Function` usually expresses intent more clearly.
 
-## 6. `return`, điều kiện nhánh và ngoại lệ: những đường đi dễ mắc lỗi
+## 6. `return`, Branches, and Exceptions: Error-Prone Paths
 
-### 6.1. Lỗi thiếu `return` trong hàm trả giá trị
+### 6.1. Missing `return` in a Value-Returning Function
 
-Đoạn dưới **không biên dịch**:
+The snippet below **does not compile**:
 
 ~~~java
 Function<Integer, String> text = n -> {
     if (n > 0) {
         return "positive";
     }
-    // n <= 0: không trả gì, block có thể hoàn thành bình thường
+    // n <= 0: returns nothing, block can complete normally
 };
 ~~~
 
-Sửa bằng cách bao phủ nhánh còn lại:
+Fix by covering the remaining branch:
 
 ~~~java
 Function<Integer, String> text = n -> {
@@ -320,7 +320,7 @@ Function<Integer, String> text = n -> {
 };
 ~~~
 
-Hoặc nếu thực sự xem giá trị ngoài miền hợp lệ là lỗi:
+Or if out-of-domain values are genuinely considered errors:
 
 ~~~java
 Function<Integer, String> text = n -> {
@@ -329,47 +329,47 @@ Function<Integer, String> text = n -> {
 };
 ~~~
 
-Cả hai đoạn sửa là **minh họa trong phương thức**, cần import `java.util.function.Function`. Nhánh thứ hai có thể ném exception thay vì return, vì block không hoàn thành bình thường trên đường đi đó.
+Both fixes are **illustrative snippets inside a method**, requiring `import java.util.function.Function;`. The second branch can throw an exception instead of returning, because the block does not complete normally along that path.
 
-### 6.2. Phân biệt `return;` với `return expression;`
+### 6.2. Distinguishing `return;` from `return expression;`
 
-| Đoạn thân lambda | Target trả void | Target trả giá trị | Lý do |
+| Lambda body snippet | `void` target | Value target | Reason |
 | --- | --- | --- | --- |
-| `() -> { }` | Có | Không | Block có thể kết thúc bình thường |
-| `() -> { return; }` | Có | Không | Return rỗng |
-| `() -> { return 7; }` | Không | Có nếu kiểu phù hợp | Return có biểu thức |
-| `() -> { throw new IllegalStateException(); }` | Có | Có về mặt hình dạng | Luôn ném ngoại lệ |
-| `n -> n + 1` | Không | Có nếu kiểu phù hợp | Phép cộng không phải statement expression |
-| `n -> Math.abs(n)` | Có | Có nếu kiểu phù hợp | Lời gọi phương thức là statement expression, có kết quả |
-| `() -> System.out.println("hi")` | Có | Không | Lời gọi trả void, không tạo giá trị |
-| `n -> { if (n > 0) return 1; }` | Không | Không | Có return giá trị nhưng khối có thể kết thúc bình thường |
+| `() -> { }` | Yes | No | Block can complete normally |
+| `() -> { return; }` | Yes | No | Empty return |
+| `() -> { return 7; }` | No | Yes, if type matches | Return with expression |
+| `() -> { throw new IllegalStateException(); }` | Yes | Yes, by shape | Always throws an exception |
+| `n -> n + 1` | No | Yes, if type matches | Addition is not a statement expression |
+| `n -> Math.abs(n)` | Yes | Yes, if type matches | Method invocation is a statement expression and yields a result |
+| `() -> System.out.println("hi")` | Yes | No | Invocation returns void, produces no value |
+| `n -> { if (n > 0) return 1; }` | No | No | Has value return yet block can complete normally |
 
-“Có” trong cột giá trị còn phụ thuộc kiểu trả về của phép tính và các điều kiện gõ kiểu khác. Chẳng hạn `n -> n + 1` cần target có tham số số học tương thích; không thể vì bảng nói “có” mà gán vào một hàm trả `String`.
+"Yes" in the value column also depends on the expression's return type and other typing constraints. For instance, `n -> n + 1` needs a target with a compatible numeric parameter; you cannot assign it to a function returning `String` just because the table says "Yes".
 
-### 6.3. Ngoại lệ kiểm tra (checked exception) vẫn phải theo hợp đồng
+### 6.3. Checked Exceptions Must Still Follow the Contract
 
-Lambda không được tự ý phát sinh checked exception vượt quá khai báo `throws` của phương thức chức năng. Ví dụ `Runnable.run()` không khai báo `IOException`, nên không thể trực tiếp dùng lambda `() -> Files.readString(path)` trong `Runnable` nếu không bắt hoặc chuyển ngoại lệ. Các lựa chọn hiện hành là bắt lỗi ở ranh giới phù hợp, dùng `UncheckedIOException` khi chuyển `IOException` có ngữ cảnh, hoặc định nghĩa functional interface có `throws` phù hợp. Điều này là vấn đề hợp đồng ngoại lệ, không phải chỉ là `void` hay kiểu giá trị.
+A lambda cannot arbitrarily throw checked exceptions beyond the `throws` declaration of the functional method. For example, `Runnable.run()` does not declare `IOException`, so `() -> Files.readString(path)` cannot be used directly in a `Runnable` without catching or translating the exception. Current options are catching the error at an appropriate boundary, using `UncheckedIOException` when wrapping `IOException` with context, or defining a functional interface with an appropriate `throws` clause. This is an exception-contract issue, not merely `void` vs. value type.
 
-## 7. Tương thích kiểu kết quả, generic và boxing/unboxing
+## 7. Return Type Compatibility, Generics, and Boxing/Unboxing
 
-Ngay cả khi thân lambda **value-compatible**, kiểu thực tế của biểu thức `return` còn phải phù hợp với kiểu trả về của functional interface:
+Even when a lambda body is **value-compatible**, the actual type of each `return` expression must also be compatible with the functional interface's return type:
 
 ~~~java
 Supplier<String> a = () -> "READY";
-Supplier<Object> b = () -> "READY";    // String có thể gán cho Object
-IntSupplier c = () -> 42;              // Trả int nguyên thủy
+Supplier<Object> b = () -> "READY";    // String is assignable to Object
+IntSupplier c = () -> 42;              // Returns primitive int
 Function<Integer, Long> d = x -> x.longValue();
 ~~~
 
-Ví dụ `Supplier<Integer> s = () -> 42;` hợp lệ nhờ boxing từ `int` thành `Integer`. Nhưng `Supplier<String> s = () -> 42;` không hợp lệ vì không có chuyển đổi gán kiểu thích hợp từ `int` sang `String`. Một block với `return null;` có thể khớp kiểu tham chiếu nhưng không thể khớp target trả `int`; nếu cần mô tả một kết quả *có thể thiếu*, cân nhắc hợp đồng API rõ ràng như `Optional<T>` hoặc loại kết quả nghiệp vụ, thay vì dùng null tùy tiện.
+For example, `Supplier<Integer> s = () -> 42;` is valid thanks to boxing from `int` to `Integer`. However, `Supplier<String> s = () -> 42;` is invalid because there is no valid assignment conversion from `int` to `String`. A block with `return null;` can match a reference return type, but cannot match a target returning `int`; if an *optionally absent* result needs modeling, consider explicit API contracts like `Optional<T>` or a domain result type rather than arbitrary nulls.
 
-**Kiểu trả về không quyết định kiểu đối số.** Hai yếu tố được xét chung: arity (số tham số), kiểu tham số và kiểu trả về của phương thức chức năng. Ví dụ `Predicate<String>` nhận `String`, trả `boolean`; `Function<String,Boolean>` nhận `String`, trả `Boolean`. Cả hai có thể viết `s -> s.isEmpty()`, nhưng chúng là những target type khác nhau; chọn theo vai trò mong muốn (kiểm tra điều kiện hay ánh xạ thành đối tượng Boolean).
+**Return type does not dictate argument types.** Both are evaluated together: arity (parameter count), parameter types, and return type of the functional method. For example, `Predicate<String>` takes `String` and returns `boolean`; `Function<String,Boolean>` takes `String` and returns `Boolean`. Both can be written `s -> s.isEmpty()`, yet they are distinct target types; choose based on the intended role (testing a condition vs. mapping to a `Boolean` object).
 
-Đối với method reference, nguyên tắc tương tự: `Consumer<String> c = System.out::println;` thích hợp với lời gọi trả void; `Consumer<String> c = names::add;` có thể bỏ boolean do `add` trả. Trong các overload phức tạp, việc chọn target type có thể ảnh hưởng phương thức được chọn; viết rõ kiểu ở biến/đối số khi cần.
+For method references, the same principle holds: `Consumer<String> c = System.out::println;` fits a void-returning invocation; `Consumer<String> c = names::add;` can discard the boolean returned by `add`. In complex overloads, choosing the target type can influence which method is selected; write explicit types on variables/arguments when needed.
 
-## 8. Lambda khi truyền vào phương thức overload: nên làm cho kiểu đích rõ ràng
+## 8. Passing Lambdas to Overloaded Methods: Make the Target Type Clear
 
-Lambda có thể tham gia *overload resolution* (chọn phương thức cùng tên theo tham số), nên chỉ nhìn số tham số lambda chưa đủ kết luận nó phải trả giá trị hay void. Ví dụ có hai overload:
+Lambdas participate in *overload resolution* (selecting among same-named methods by parameter types), so looking only at parameter count is not enough to determine whether a lambda must return a value or void. Suppose there are two overloads:
 
 ~~~java
 static void execute(Runnable action) {
@@ -381,14 +381,14 @@ static void execute(Supplier<String> source) {
 }
 ~~~
 
-Những lời gọi minh họa trong một phương thức khác của cùng lớp:
+Illustrative calls inside another method of the same class:
 
 ~~~java
-execute(() -> { System.out.println("run"); }); // Block void-compatible
-execute(() -> { return "result"; });            // Block value-compatible
+execute(() -> { System.out.println("run"); }); // Void-compatible block
+execute(() -> { return "result"; });            // Value-compatible block
 ~~~
 
-Các thân block trên giúp phân biệt mục đích trả void và trả `String`. Khi body của lambda là một *method invocation* trả kết quả, hình dạng expression body có thể khớp cả target void và target giá trị, nên chọn overload có thể không rõ hoặc phụ thuộc quy tắc so sánh “most specific” của Java. Không nên dựa vào phỏng đoán kiểu trả về chỉ từ biểu thức; để API dễ gọi và bảo trì, có thể đặt tên phương thức khác nhau, khai báo biến trung gian có target type tường minh, hoặc dùng cast đến functional interface mong muốn ở đúng vị trí.
+The block bodies above distinguish void-returning intent from `String`-returning intent. When a lambda body is a value-returning *method invocation*, an expression body shape may match both a void target and a value target, making overload selection unclear or dependent on Java's "most specific" rules. Do not rely on guessing the return type from the expression alone; to keep APIs easy to call and maintain, use distinct method names, declare an intermediate variable with an explicit target type, or cast to the intended functional interface at the right spot.
 
 ~~~java
 Runnable sideEffect = () -> System.out.println("run");
@@ -397,67 +397,67 @@ execute(sideEffect);
 execute(valueSource);
 ~~~
 
-Một lambda có block `() -> { throw new IllegalStateException(); }` là ví dụ thân khối **vừa void-compatible vừa value-compatible**. Với những overload không được phân biệt đủ bằng các ràng buộc khác, code có thể thành không rõ nghĩa; nếu muốn chọn overload, biểu thị target type tường minh. Đừng hiểu “cả hai” là Java sẽ tự ý quyết định void hay trả một giá trị rỗng.
+A lambda with block `() -> { throw new IllegalStateException(); }` is an example of a block body that is **both void-compatible and value-compatible**. With overloads not otherwise disambiguated by other constraints, the code can become ambiguous; if you want to select a specific overload, express the target type explicitly. Do not read "both" as Java arbitrarily picking void or returning an empty value.
 
-## 9. Gặp trực tiếp trong Stream và callback
+## 9. Encountering This Directly in Streams and Callbacks
 
-Trong Stream API, target type của các operation đã rõ từ chữ ký phương thức:
+In the Stream API, the target types of operations are clear from their method signatures:
 
-| Thao tác | Functional interface được nhận | Điều gì cần trả? |
+| Operation | Accepted functional interface | What must be returned? |
 | --- | --- | --- |
-| `stream.filter(predicate)` | `Predicate<T>` | `boolean` để giữ/bỏ phần tử |
-| `stream.map(mapper)` | `Function<T,R>` | `R` là phần tử sau biến đổi |
-| `stream.flatMap(mapper)` | `Function<T,Stream<R>>` | Một `Stream<R>`; phải quản lý trường hợp rỗng đúng cách |
-| `stream.forEach(action)` | `Consumer<T>` | `void`; hành động, không có Stream kết quả |
-| `stream.peek(action)` | `Consumer<T>` | `void`; chủ yếu dùng để quan sát/debug có giới hạn |
-| `stream.sorted(comparator)` | `Comparator<T>` | `int` diễn tả thứ tự so sánh |
+| `stream.filter(predicate)` | `Predicate<T>` | `boolean` to keep/drop elements |
+| `stream.map(mapper)` | `Function<T,R>` | `R`, the transformed element |
+| `stream.flatMap(mapper)` | `Function<T,Stream<R>>` | A `Stream<R>`; empty cases must be handled properly |
+| `stream.forEach(action)` | `Consumer<T>` | `void`; action only, produces no result Stream |
+| `stream.peek(action)` | `Consumer<T>` | `void`; mainly for limited observation/debugging |
+| `stream.sorted(comparator)` | `Comparator<T>` | `int` expressing comparison order |
 
 ~~~java
 List<String> normalized = Arrays.asList(" Lan ", " ", " An ")
     .stream()
-    .map(String::trim)       // Function: GIỮ String đã trim
-    .filter(s -> !s.isEmpty()) // Predicate: TRẢ boolean
-    .toList();               // Java 16+, List không sửa được
+    .map(String::trim)       // Function: KEEPS trimmed String
+    .filter(s -> !s.isEmpty()) // Predicate: RETURNS boolean
+    .toList();               // Java 16+, unmodifiable List
 ~~~
 
-Đây là đoạn dùng bên trong một phương thức, cần import `java.util.*`. Kết quả là danh sách `["Lan", "An"]`. Nếu dùng `forEach(s -> s.trim())` thay cho `map(String::trim)`, thân lambda có thể **biên dịch** vì phương thức `trim` là statement expression, nhưng mọi kết quả chuỗi mới đều bị bỏ, và pipeline không tạo danh sách đã chuẩn hóa. Đây là lỗi **đúng cú pháp nhưng sai ý nghĩa**, đặc biệt phổ biến khi người học nhầm `Consumer` với `Function`.
+This snippet is used inside a method and requires `import java.util.*;`. The result is the list `["Lan", "An"]`. Using `forEach(s -> s.trim())` instead of `map(String::trim)` might **compile** because `trim` is a statement expression, yet every new string result is discarded and the pipeline produces no normalized list. This is a **syntactically valid but semantically wrong** error, especially common when learners confuse `Consumer` with `Function`.
 
-Với callback trả `void`, hãy diễn tả hành động có chủ đích. Với phép chuyển đổi dữ liệu, hãy chọn API nhận `Function` và dùng giá trị trả về. `forEach` không có ý nghĩa “map và trả danh sách”; terminal operation có thể thực hiện hành động nhưng không tạo Stream mới để tiếp tục.
+For `void`-returning callbacks, express intentional actions. For data transformations, choose APIs accepting `Function` and use the return value. `forEach` does not mean "map and return a list"; a terminal operation can perform actions but does not create a new Stream to continue.
 
-## 10. Lỗi thường gặp khi viết lambda và cách sửa
+## 10. Common Mistakes When Writing Lambdas and Fixes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `Consumer<Integer> c = n -> n * 2;` không biên dịch | Toán tử nhân không là statement expression | Dùng `Function<Integer,Integer>` để trả kết quả, hoặc hành động thực sự |
-| `Supplier<String> s = () -> System.out.println("x");` không biên dịch | `println` trả void, còn `Supplier.get` cần `String` | Chọn `Runnable`/`Consumer` cho hành động, hoặc trả chuỗi hợp lệ |
-| `Consumer<T> c = x -> { return f(x); };` không biên dịch | Block void không cho `return expression;` | Dùng `f(x); return;` nếu cố ý bỏ kết quả; hoặc đổi sang `Function` |
-| `Function<T,R> f = x -> { doWork(x); };` không biên dịch | Block có thể kết thúc mà không trả `R` | Trả `R` ở mọi đường hoàn thành, hoặc đổi sang target void |
-| `Function` có nhánh `if` trả, nhánh kia bỏ trống | Block không value-compatible | Thêm `return` nhánh còn lại hoặc xử lý bằng `throw` hợp lý |
-| `forEach(x -> transform(x))` chạy mà dữ liệu không đổi | Giá trị transform bị bỏ | Dùng `map` và terminal operation thích hợp |
-| Thấy phương thức trả `boolean` rồi nghĩ không dùng được với `Consumer` | Nhầm kiểu trả về của phương thức được gọi với kiểu trả về của functional interface | Gọi phương thức trong expression body/statement và bỏ giá trị nếu đúng ý định |
-| Dùng `return;` trong `Function` | Không cung cấp kết quả cho target trả giá trị | Dùng `return expression;` hoặc ném lỗi có chủ đích |
-| Dùng `return x;` trong `Runnable` | Target void không nhận giá trị | Bỏ biểu thức trả về, hoặc dùng `Supplier<T>` |
-| Một lambda khớp nhiều overload | Target type chưa rõ; đặc biệt với method invocation/throw-only body | Tách tên API hoặc khai báo/cast functional interface rõ ràng |
-| Nhầm `return` của lambda thành `return` của phương thức bao ngoài | Lambda là một invocation độc lập | Đưa logic cần thoát phương thức vào flow ngoài callback |
+| `Consumer<Integer> c = n -> n * 2;` fails to compile | Multiplication operator is not a statement expression | Use `Function<Integer,Integer>` to return the result, or perform a real action |
+| `Supplier<String> s = () -> System.out.println("x");` fails to compile | `println` returns void, while `Supplier.get` needs `String` | Choose `Runnable`/`Consumer` for actions, or return a valid string |
+| `Consumer<T> c = x -> { return f(x); };` fails to compile | Void block does not allow `return expression;` | Use `f(x); return;` if intentionally discarding, or switch to `Function` |
+| `Function<T,R> f = x -> { doWork(x); };` fails to compile | Block can finish without returning `R` | Return `R` on all completing paths, or switch to a void target |
+| `Function` has an `if` branch returning, other branch left empty | Block is not value-compatible | Add `return` for the remaining branch or handle with an appropriate `throw` |
+| `forEach(x -> transform(x))` runs but data is unchanged | Transformed value is discarded | Use `map` and an appropriate terminal operation |
+| Seeing a `boolean`-returning method and thinking it cannot work with `Consumer` | Confusing the callee's return type with the functional interface's return type | Call the method in an expression body/statement and discard the value if intended |
+| Using `return;` in `Function` | Fails to provide a result for a value-returning target | Use `return expression;` or throw an intentional error |
+| Using `return x;` in `Runnable` | Void target rejects returning a value | Omit the return expression, or use `Supplier<T>` |
+| One lambda matches multiple overloads | Ambiguous target type; especially with method invocations/throw-only bodies | Split API names or explicitly declare/cast the functional interface |
+| Mistaking a lambda's `return` for the enclosing method's `return` | A lambda is an independent invocation | Move enclosing-method exit logic into control flow outside the callback |
 
-Các điều kiện trên là ngữ nghĩa ngôn ngữ hiện hành, không dựa vào một cú pháp cũ đã bị loại bỏ. Khác biệt Java 8 so với các JDK mới hơn thường đến từ **API được dùng trong thân lambda** (ví dụ `String.isBlank()` từ Java 11, `Stream.toList()` từ Java 16), không phải do quy tắc void-compatible/value-compatible bị thay thế.
+These conditions are current language semantics, not based on deprecated syntax. Differences between Java 8 and newer JDKs typically come from **APIs used inside the lambda body** (such as `String.isBlank()` from Java 11 or `Stream.toList()` from Java 16), not because void-compatible/value-compatible rules were replaced.
 
-## 11. Câu hỏi tự luyện
+## 11. Self-Practice Questions
 
-1. Vì sao `Consumer<String> c = s -> s.trim();` hợp lệ về cú pháp nhưng có thể là lỗi logic? Hãy viết phiên bản trả về chuỗi đã trim.
-2. Đổi `Function<Integer,Integer> f = x -> x + 2;` thành block body tương đương, không đổi hành vi.
-3. Vì sao `Runnable r = () -> 10;` bị từ chối, trong khi `Runnable r = () -> Integer.valueOf(10);` lại phù hợp hình dạng lambda? Phân tích giá trị bị bỏ.
-4. Cho một `Function<Integer,String>` phân loại số âm, 0, dương bằng block, đảm bảo không thiếu `return` ở bất kỳ nhánh nào.
-5. So sánh `() -> { return; }`, `() -> { return 5; }` và `() -> { throw new RuntimeException(); }` theo hai khái niệm void-compatible/value-compatible.
-6. Vì sao `return;` bên trong `list.forEach` không thoát phương thức bên ngoài? Đưa ra cách viết hợp lý nếu thực sự cần dừng xử lý toàn bộ danh sách.
-7. Khi `list.add(item)` trả boolean nhưng được truyền qua `Consumer<T>`, điều gì xảy ra với giá trị boolean? Vì sao side effect thêm phần tử vẫn xảy ra?
-8. `Supplier<Integer>` có thể trả `"42"` hay `null` không? Giải thích theo tương thích kiểu và boxing.
+1. Why is `Consumer<String> c = s -> s.trim();` syntactically valid yet likely a logic bug? Write a version that returns the trimmed string.
+2. Convert `Function<Integer,Integer> f = x -> x + 2;` into an equivalent block body without changing behavior.
+3. Why is `Runnable r = () -> 10;` rejected, whereas `Runnable r = () -> Integer.valueOf(10);` fits the lambda shape? Analyze the discarded value.
+4. Write a `Function<Integer,String>` classifying negative, zero, and positive integers using a block, ensuring no branch misses a `return`.
+5. Compare `() -> { return; }`, `() -> { return 5; }`, and `() -> { throw new RuntimeException(); }` in terms of void-compatible and value-compatible.
+6. Why does `return;` inside `list.forEach` not exit the outer method? Give a reasonable way to write it if you truly need to stop processing the entire list.
+7. When `list.add(item)` returns boolean yet is passed as a `Consumer<T>`, what happens to the boolean value? Why does the side effect of adding the element still occur?
+8. Can `Supplier<Integer>` return `"42"` or `null`? Explain in terms of type compatibility and boxing.
 
-## Tham khảo chuẩn chính thức
+## Official References
 
-- **Java Language Specification `15.27.2 – Lambda Body**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.2
-- **Java Language Specification `15.27.3 – Type of a Lambda Expression**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.3
-- **Java Language Specification `14.8 – Expression Statements**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.8
+- **Java Language Specification §15.27.2 – Lambda Body**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.2
+- **Java Language Specification §15.27.3 – Type of a Lambda Expression**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.3
+- **Java Language Specification §14.8 – Expression Statements**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.8
 - **Java SE 17 `java.util.function`**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html
 
-Cần nhớ nhất: **target functional interface** quyết định phải nhận `void` hay một giá trị; **expression body** có thể bỏ kết quả khi nó là một statement expression; **block body** phải dùng đúng dạng `return;` hoặc `return expression;` và thỏa quy tắc về các đường hoàn thành. Hiểu ba điều này sẽ tránh được cả lỗi biên dịch lẫn những callback biên dịch được nhưng âm thầm bỏ kết quả cần dùng.
+Key takeaway: the **target functional interface** decides whether `void` or a value is expected; an **expression body** can discard a result when it is a statement expression; a **block body** must use the proper `return;` or `return expression;` form and satisfy the completion-path rules. Understanding these three points avoids both compilation errors and callbacks that compile yet silently discard needed results.

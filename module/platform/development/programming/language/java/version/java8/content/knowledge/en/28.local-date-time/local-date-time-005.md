@@ -1,33 +1,33 @@
-# Month, DayOfWeek và enum liên quan trong java.time (Java 8+)
+# Month, DayOfWeek, and Related Enums in java.time (Java 8+)
 
-**Chủ đề cha:** Ngày giờ cục bộ. **Mục tiêu:** hiểu `java.time.Month`, `java.time.DayOfWeek` và các enum hỗ trợ như `IsoEra`, `TextStyle`, `FormatStyle`, `ChronoField`, `ChronoUnit`; áp dụng đúng vào `LocalDate`, `MonthDay`, `YearMonth`, `WeekFields`, `TemporalAdjusters`; kiểm tra dữ liệu ngày nhuận, đầu/ cuối tuần, tuần giao năm, locale và lịch nghiệp vụ.
+**Parent topic:** Local Date and Time. **Goal:** understand `java.time.Month`, `java.time.DayOfWeek`, and supporting enums such as `IsoEra`, `TextStyle`, `FormatStyle`, `ChronoField`, and `ChronoUnit`; apply them properly with `LocalDate`, `MonthDay`, `YearMonth`, `WeekFields`, and `TemporalAdjusters`; validate leap-day data, start/end of week, year-boundary weeks, locales, and business calendars.
 
-Các enum `Month` và `DayOfWeek` có từ Java 8, **vẫn là API hiện hành**. Các chương trình hoàn chỉnh minh họa bằng Java 17+ với ngày cố định, không dựa vào thời gian hiện tại hoặc múi giờ của máy.
+The `Month` and `DayOfWeek` enums have been present since Java 8 and **remain current APIs**. The complete programs illustrate them in Java 17+ with fixed dates, without relying on current system time or machine time zones.
 
-> **Ý chính:** `Month.JANUARY.getValue() == 1`; `DayOfWeek.MONDAY.getValue() == 1`, `DayOfWeek.SUNDAY.getValue() == 7`. Đây là giá trị chuẩn ISO, **không phải** `ordinal()`. Enum cho biết **tháng** hoặc **thứ** chứ chưa phải một ngày cụ thể, không tự xác định ngày lễ hay “thứ Hai kế tiếp”.
+> **Key idea:** `Month.JANUARY.getValue() == 1`; `DayOfWeek.MONDAY.getValue() == 1`, `DayOfWeek.SUNDAY.getValue() == 7`. These are ISO standard values, **not** `ordinal()`. The enums express a **month** or **day of week** rather than a specific calendar date, and do not by themselves know holidays or "next Monday".
 
-## 1. Month và DayOfWeek giải quyết vấn đề gì?
+## 1. What Problem Do Month and DayOfWeek Solve?
 
-Trong ứng dụng, một con số `2` không tự cho biết nó là tháng 2 hay thứ Ba; một chuỗi `"Friday"` dễ bị gõ sai hoặc phụ thuộc ngôn ngữ. Enum cho kiểu dữ liệu có tập hằng hữu hạn:
+In applications, a bare number `2` does not tell you whether it means February or Tuesday; a string `"Friday"` is prone to typos or language dependence. Enums provide a data type with a finite set of constants:
 
 ```java
 Month month = Month.FEBRUARY;
 DayOfWeek day = DayOfWeek.FRIDAY;
 ```
 
-Đây là **đoạn trong phương thức**, cần import `java.time.Month` và `java.time.DayOfWeek`. Hai enum này bất biến và an toàn khi chia sẻ giữa các thread; có thể dùng trong `switch`, `EnumSet`, `EnumMap`, hoặc truyền cho các API thời gian khác.
+This is a **method-body snippet**; it requires importing `java.time.Month` and `java.time.DayOfWeek`. Both enums are immutable and safe to share across threads; they can be used in `switch`, `EnumSet`, `EnumMap`, or passed to other temporal APIs.
 
-**Chú ý ba cấp độ dữ liệu:**
+**Pay attention to three levels of data:**
 
-- `Month`: tháng trong năm, không có năm hay ngày. Ví dụ `Month.FEBRUARY`.
-- `DayOfWeek`: thứ trong tuần, không mang một ngày lịch cụ thể. Ví dụ `DayOfWeek.MONDAY`.
-- `LocalDate`: **một ngày đầy đủ** theo lịch ISO, gồm năm–tháng–ngày. Ví dụ `LocalDate.of(2024, 2, 29)`.
+- `Month`: month of the year, with no year or day. Example: `Month.FEBRUARY`.
+- `DayOfWeek`: day of the week, carrying no specific calendar date. Example: `DayOfWeek.MONDAY`.
+- `LocalDate`: **a complete date** in the ISO calendar, consisting of year–month–day. Example: `LocalDate.of(2024, 2, 29)`.
 
-`LocalDate`, `LocalTime` và `LocalDateTime` là các class bất biến, **không phải enum**. `LocalDateTime` còn không chứa zone/offset, nên không đủ để tự biểu diễn một instant toàn cầu.
+`LocalDate`, `LocalTime`, and `LocalDateTime` are immutable classes, **not enums**. `LocalDateTime` also contains no zone/offset, so it is insufficient by itself to represent a global instant.
 
-### 1.1. Số tháng và số thứ theo ISO
+### 1.1. ISO Month and Weekday Numbers
 
-| Month | Giá trị | Month | Giá trị |
+| Month | Value | Month | Value |
 | --- | ---: | --- | ---: |
 | `JANUARY` | 1 | `JULY` | 7 |
 | `FEBRUARY` | 2 | `AUGUST` | 8 |
@@ -36,7 +36,7 @@ DayOfWeek day = DayOfWeek.FRIDAY;
 | `MAY` | 5 | `NOVEMBER` | 11 |
 | `JUNE` | 6 | `DECEMBER` | 12 |
 
-| DayOfWeek | Giá trị ISO |
+| DayOfWeek | ISO Value |
 | --- | ---: |
 | `MONDAY` | 1 |
 | `TUESDAY` | 2 |
@@ -46,11 +46,11 @@ DayOfWeek day = DayOfWeek.FRIDAY;
 | `SATURDAY` | 6 |
 | `SUNDAY` | 7 |
 
-Đây là thứ tự ISO-8601: **thứ Hai = 1**, **Chủ nhật = 7**. Quy tắc đó không thay đổi khi bạn đổi locale hiển thị. Một số hệ thống khác, chẳng hạn các hằng của `java.util.Calendar`, đánh số Chủ nhật là 1; **không được chuyển số thẳng** nếu chưa xác nhận quy tắc của nguồn.
+This is the ISO-8601 ordering: **Monday = 1**, **Sunday = 7**. That rule does not change when you change the display locale. Some other systems, such as `java.util.Calendar` constants, number Sunday as 1; **never pass raw numbers across directly** without confirming the source's convention.
 
-## 2. Khởi tạo, chuyển đổi và kiểm tra enum
+## 2. Constructing, Converting, and Validating Enums
 
-Các phương thức thông dụng của Month:
+Common `Month` methods:
 
 ```java
 Month january = Month.of(1);               // JANUARY
@@ -60,9 +60,9 @@ Month fromDate = Month.from(
         LocalDate.of(2024, 2, 29));         // FEBRUARY
 ```
 
-Đây là **đoạn trong phương thức**, import `java.time.Month` và `LocalDate`. `Month.of(int)` nhận 1–12, còn `Month.valueOf(String)` nhận **tên hằng chính xác**, phân biệt chữ hoa/chữ thường. `Month.valueOf("february")` không tự đổi thành FEBRUARY; nó ném `IllegalArgumentException`.
+This is a **method-body snippet** importing `java.time.Month` and `LocalDate`. `Month.of(int)` accepts 1–12, whereas `Month.valueOf(String)` expects the **exact constant name**, case-sensitively. `Month.valueOf("february")` does not convert automatically to `FEBRUARY`; it throws `IllegalArgumentException`.
 
-DayOfWeek có cách dùng tương tự:
+`DayOfWeek` works similarly:
 
 ```java
 DayOfWeek monday = DayOfWeek.of(1); // MONDAY
@@ -71,15 +71,15 @@ DayOfWeek fromDate = DayOfWeek.from(
         LocalDate.of(2024, 2, 29)); // THURSDAY
 ```
 
-Đây là đoạn mã trong phương thức. `DayOfWeek.of(0)` hoặc `of(8)` ném `DateTimeException`; `Month.of(0)`, `Month.of(13)` cũng ném `DateTimeException`. `of` **không** cuộn giá trị ngoài khoảng; các phương thức `plus`/`minus` mới diễn đạt phép dịch tuần hoàn.
+This is a method-body snippet. `DayOfWeek.of(0)` or `of(8)` throws `DateTimeException`; `Month.of(0)` and `Month.of(13)` likewise throw `DateTimeException`. `of` does **not** wrap out-of-range values; `plus`/`minus` are the methods that express cyclic shifting.
 
-**Đừng dùng `ordinal()` làm số ISO.** `JANUARY.ordinal() == 0` trong khi `JANUARY.getValue() == 1`; `MONDAY.ordinal() == 0` trong khi `MONDAY.getValue() == 1`. `ordinal()` thuộc cơ chế của Enum và phản ánh chỉ số khai báo từ 0; `getValue()` là hợp đồng số tháng/thứ.
+**Do not use `ordinal()` as the ISO number.** `JANUARY.ordinal() == 0` whereas `JANUARY.getValue() == 1`; `MONDAY.ordinal() == 0` whereas `MONDAY.getValue() == 1`. `ordinal()` belongs to the Enum mechanism and reflects 0-based declaration index; `getValue()` is the month/weekday numbering contract.
 
-`Month.values()` trả một mảng chứa đủ 12 hằng theo thứ tự khai báo; `DayOfWeek.values()` trả đủ bảy thứ. Hai phương thức hữu ích cho liệt kê, test và cấu hình, nhưng không thể tự kiểm tra một ngày cụ thể có hợp lệ trong năm hay không.
+`Month.values()` returns an array containing all 12 constants in declaration order; `DayOfWeek.values()` returns all seven days. Both are useful for iteration, tests, and configuration, yet cannot check by themselves whether a specific date is valid in a given year.
 
-## 3. Cộng/trừ tháng và thứ: Phải phân biệt enum với ngày thật
+## 3. Adding/Subtracting Months and Weekdays: Distinguish Enums from Real Dates
 
-`Month.plus(long)` và `minus(long)` lặp lại theo chu kỳ 12 tháng; `DayOfWeek.plus(long)` và `minus(long)` lặp theo 7 ngày:
+`Month.plus(long)` and `minus(long)` wrap in a 12-month cycle; `DayOfWeek.plus(long)` and `minus(long)` wrap in a 7-day cycle:
 
 ```java
 Month m = Month.DECEMBER.plus(2);          // FEBRUARY
@@ -88,34 +88,34 @@ DayOfWeek next = DayOfWeek.SUNDAY.plus(1); // MONDAY
 DayOfWeek prev = DayOfWeek.MONDAY.minus(1); // SUNDAY
 ```
 
-Đây là đoạn trong phương thức. `Month.DECEMBER.plus(2)` **không cho biết năm mới là năm nào**; `DayOfWeek.SUNDAY.plus(1)` **không trả về LocalDate của ngày mai**. Enum chỉ chuyển hằng trong một vòng.
+This is a method-body snippet. `Month.DECEMBER.plus(2)` **does not tell you what the new year is**; `DayOfWeek.SUNDAY.plus(1)` **does not return tomorrow's LocalDate**. The enum only shifts constants around a cycle.
 
-Muốn cộng **tháng lên một ngày**, sử dụng `LocalDate.plusMonths`, vì phép tính còn phải xử lý ngày cuối tháng và chuyển năm:
+To add **months to a date**, use `LocalDate.plusMonths`, because the calculation must also handle end-of-month clamping and year transitions:
 
 ```java
 LocalDate result = LocalDate.of(2024, 1, 31)
         .plusMonths(1); // 2024-02-29
 ```
 
-Đoạn trên đặt trong một phương thức. Ngày 31 tháng 1 cộng một tháng chuyển thành 29 tháng 2 năm nhuận 2024 theo quy tắc điều chỉnh ngày hợp lệ. Trong năm thường 2023, kết quả tương ứng là 28/02/2023. `Month.JANUARY.plus(1)` không thể tự đưa ra kết quả này vì nó không chứa năm và ngày.
+This snippet is placed inside a method. January 31 plus one month adjusts to February 29 in leap year 2024 under valid-date adjustment rules. In common year 2023, the corresponding result is `2023-02-28`. `Month.JANUARY.plus(1)` cannot produce this result because it holds neither year nor day.
 
-## 4. Month: Số ngày, năm nhuận, ngày đầu năm và quý
+## 4. Month: Day Count, Leap Years, First Day of Year, and Quarters
 
-`Month` cung cấp các phương thức sau:
+`Month` provides the following methods:
 
-| Phương thức | Ý nghĩa | Ví dụ |
+| Method | Meaning | Example |
 | --- | --- | --- |
-| `length(boolean leapYear)` | Số ngày tháng theo cờ nhuận | `FEBRUARY.length(true) == 29` |
-| `minLength()` | Độ dài ngắn nhất của tháng | `FEBRUARY.minLength() == 28` |
-| `maxLength()` | Độ dài dài nhất của tháng | `FEBRUARY.maxLength() == 29` |
-| `firstDayOfYear(boolean leapYear)` | Số thứ tự ngày đầu tháng tính từ 1/1 | `MARCH.firstDayOfYear(true) == 61` |
-| `firstMonthOfQuarter()` | Tháng bắt đầu quý lịch của tháng hiện tại | `MAY.firstMonthOfQuarter() == APRIL` |
+| `length(boolean leapYear)` | Number of days in the month per leap flag | `FEBRUARY.length(true) == 29` |
+| `minLength()` | Shortest possible length of the month | `FEBRUARY.minLength() == 28` |
+| `maxLength()` | Longest possible length of the month | `FEBRUARY.maxLength() == 29` |
+| `firstDayOfYear(boolean leapYear)` | Day-of-year index of the 1st of the month from Jan 1 | `MARCH.firstDayOfYear(true) == 61` |
+| `firstMonthOfQuarter()` | First calendar month of the current month's quarter | `MAY.firstMonthOfQuarter() == APRIL` |
 
-**Cờ leapYear phải do bạn cung cấp chính xác.** `Month.FEBRUARY.length(true)` không tự biết năm hiện hành; nó chỉ trả 29 cho cờ true. Có thể dùng `Year.isLeap(year)` hoặc `Year.of(year).isLeap()` để xác định nhuận theo hệ lịch ISO.
+**The `leapYear` flag must be supplied accurately by you.** `Month.FEBRUARY.length(true)` does not know the current year; it simply returns 29 for `true`. You can use `Year.isLeap(year)` or `Year.of(year).isLeap()` to check leap status in the ISO calendar.
 
-Quy tắc năm nhuận Gregorian: chia hết 4, **trừ** chia hết 100 nếu không đồng thời chia hết 400. Ví dụ: **2024 và 2000 nhuận; 2023 và 1900 không nhuận**.
+Gregorian leap-year rule: divisible by 4, **except** divisible by 100 unless also divisible by 400. Example: **2024 and 2000 are leap years; 2023 and 1900 are not**.
 
-Khi có một **năm cụ thể**, thường nên dùng `YearMonth`:
+When you have a **specific year**, `YearMonth` is usually preferable:
 
 ```java
 YearMonth february = YearMonth.of(2024, Month.FEBRUARY);
@@ -123,13 +123,13 @@ int days = february.lengthOfMonth();     // 29
 LocalDate last = february.atEndOfMonth(); // 2024-02-29
 ```
 
-`YearMonth` là **class**, không phải enum. Nó giữ cả tháng lẫn năm, phù hợp với hóa đơn tháng, kỳ báo cáo, khóa sổ hoặc tính ngày cuối tháng. Nếu chỉ dùng `Month.FEBRUARY` trong một hóa đơn của năm 2024, bạn đã làm mất thông tin năm.
+`YearMonth` is a **class**, not an enum. It stores both month and year, making it suitable for monthly invoices, reporting periods, closing periods, or computing end-of-month dates. Using only `Month.FEBRUARY` for a 2024 invoice loses the year information.
 
-Quý lịch thường gồm ba tháng: JANUARY–MARCH, APRIL–JUNE, JULY–SEPTEMBER và OCTOBER–DECEMBER. `Month.firstMonthOfQuarter()` trả tháng đầu quý; một `LocalDate` có thể lấy số quý qua `date.get(IsoFields.QUARTER_OF_YEAR)`. `IsoFields` là **class chứa các trường**, không phải enum Quarter. **Năm tài chính** của công ty có thể có quy tắc khác quý lịch, nên không coi hàm này là đủ cho mọi nghiệp vụ kế toán.
+Calendar quarters consist of three months each: JANUARY–MARCH, APRIL–JUNE, JULY–SEPTEMBER, and OCTOBER–DECEMBER. `Month.firstMonthOfQuarter()` returns the first month of the quarter; a `LocalDate` can obtain the quarter number via `date.get(IsoFields.QUARTER_OF_YEAR)`. `IsoFields` is a **class containing fields**, not a `Quarter` enum. A company's **fiscal year** may follow rules different from calendar quarters, so do not assume this function covers all accounting needs.
 
-## 5. Java 17+ chạy được: Month và DayOfWeek cơ bản
+## 5. Runnable Java 17+: Month and DayOfWeek Basics
 
-Tạo file **`MonthAndDayOfWeekDemo.java`**:
+Create file **`MonthAndDayOfWeekDemo.java`**:
 
 ```java
 import java.time.DayOfWeek;
@@ -179,7 +179,7 @@ public class MonthAndDayOfWeekDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 MonthAndDayOfWeekDemo.java
@@ -204,23 +204,23 @@ Common Feb 29 valid: false
 YearMonth February days: 29
 ```
 
-Giải thích: năm 2024 nhuận, nên ngày `2024-02-29` hợp lệ và rơi vào THURSDAY (giá trị ISO 4). `Month.MARCH.firstDayOfYear(true)` = 61 vì hai tháng đầu năm có 31 + 29 ngày. `DECEMBER.plus(2)` vòng về FEBRUARY nhưng không tự cộng năm. `MonthDay` lưu tháng–ngày không có năm, nên phải dùng `isValidYear` khi áp dụng vào một năm cụ thể.
+Explanation: 2024 is a leap year, so `2024-02-29` is valid and falls on THURSDAY (ISO value 4). `Month.MARCH.firstDayOfYear(true)` = 61 because the first two months have 31 + 29 days. `DECEMBER.plus(2)` wraps to FEBRUARY without incrementing any year. `MonthDay` stores month–day without a year, so `isValidYear` must be used when applying it to a specific year.
 
-## 6. Tính ngày cụ thể: TemporalAdjusters khác phép plus của enum
+## 6. Computing Specific Dates: TemporalAdjusters vs. Enum plus
 
-Khi người dùng hỏi “**Thứ Hai tới** là ngày nào?”, `DayOfWeek.MONDAY` chưa đủ; bạn cần một ngày bắt đầu và quy tắc chọn ngày tiếp theo.
+When a user asks "What date is **next Monday**?", `DayOfWeek.MONDAY` is not enough; you need a starting date and a rule for picking the next date.
 
-Các bộ điều chỉnh được dùng phổ biến:
+Commonly used adjusters:
 
-- `TemporalAdjusters.next(DayOfWeek.MONDAY)`: tìm **thứ Hai sau ngày hiện tại**, không nhận chính ngày đang xét.
-- `TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)`: nhận **chính hôm nay nếu hôm nay là thứ Hai**, ngược lại tìm thứ Hai sau.
-- `TemporalAdjusters.previous(...)` và `previousOrSame(...)`: các biến thể theo chiều ngược lại.
-- `TemporalAdjusters.firstInMonth(DayOfWeek.MONDAY)`: thứ Hai đầu tiên trong tháng.
-- `TemporalAdjusters.lastInMonth(DayOfWeek.FRIDAY)`: thứ Sáu cuối cùng của tháng.
-- `TemporalAdjusters.firstDayOfNextMonth()`: ngày 1 của tháng kế tiếp.
-- `TemporalAdjusters.lastDayOfMonth()`: ngày cuối tháng hiện tại.
+- `TemporalAdjusters.next(DayOfWeek.MONDAY)`: finds the **Monday after the current date**, excluding the current date itself.
+- `TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)`: returns **today if today is Monday**, otherwise the next Monday.
+- `TemporalAdjusters.previous(...)` and `previousOrSame(...)`: variants going backward.
+- `TemporalAdjusters.firstInMonth(DayOfWeek.MONDAY)`: first Monday of the month.
+- `TemporalAdjusters.lastInMonth(DayOfWeek.FRIDAY)`: last Friday of the month.
+- `TemporalAdjusters.firstDayOfNextMonth()`: day 1 of the next month.
+- `TemporalAdjusters.lastDayOfMonth()`: last day of the current month.
 
-**Khác biệt cực quan trọng:**
+**Crucial difference:**
 
 ```java
 LocalDate friday = LocalDate.of(2026, 11, 6);
@@ -234,15 +234,15 @@ LocalDate nextMonday =
         // 2026-11-09
 ```
 
-Đây là đoạn trong phương thức. `DayOfWeek` cũng triển khai `TemporalAdjuster`; dùng trực tiếp `with(DayOfWeek.MONDAY)` sẽ đặt ngày vào **thứ Hai trong cùng tuần ISO**, chứ không nhất thiết là “thứ Hai sắp tới”. Dùng `next`/`nextOrSame` khi hợp đồng là tìm lần xuất hiện sau hôm nay.
+This is a method-body snippet. `DayOfWeek` also implements `TemporalAdjuster`; calling `with(DayOfWeek.MONDAY)` directly adjusts the date to **Monday of the same ISO week**, not necessarily "next Monday". Use `next`/`nextOrSame` when the contract is to find an occurrence after today.
 
-Trong logic lịch doanh nghiệp, phải phân biệt **lần xuất hiện sắp tới có cho phép hôm nay hay không**. Sự khác nhau giữa `next` và `nextOrSame` có thể làm chênh một tuần nếu ngày nguồn trùng thứ cần tìm.
+In enterprise calendar logic, always distinguish **whether the next occurrence may include today**. The difference between `next` and `nextOrSame` can cause a one-week discrepancy when the source date already matches the target weekday.
 
-## 7. Ngày làm việc không được mã hóa sẵn trong DayOfWeek
+## 7. Workdays Are Not Hard-Coded in DayOfWeek
 
-`DayOfWeek` không có phương thức chuẩn `isWeekend()`. Ngày nghỉ tùy quốc gia, tổ chức, lịch ca, ngày lễ và sự kiện ngoại lệ. Một doanh nghiệp có thể xem `SATURDAY` và `SUNDAY` là hai ngày nghỉ, nhưng **không nên suy rộng đó là luật toàn cầu**.
+`DayOfWeek` has no standard `isWeekend()` method. Non-working days depend on country, organization, shift schedules, holidays, and exceptions. One business may treat `SATURDAY` and `SUNDAY` as days off, yet **you should not generalize that as a universal rule**.
 
-Với lịch làm việc **thứ Hai đến thứ Sáu**, có thể dùng `EnumSet`:
+For a **Monday-to-Friday** work schedule, `EnumSet` can be used:
 
 ```java
 EnumSet<DayOfWeek> workdays =
@@ -250,13 +250,13 @@ EnumSet<DayOfWeek> workdays =
 boolean working = workdays.contains(date.getDayOfWeek());
 ```
 
-Đây là đoạn trong phương thức, import `java.util.EnumSet`, `java.time.DayOfWeek`; biến `date` là một `LocalDate`. Tập `EnumSet` được xây **từ chính sách**; nếu lịch tổ chức khác, dùng `EnumSet.of(...)` theo ngày được cấu hình.
+This is a method-body snippet importing `java.util.EnumSet` and `java.time.DayOfWeek`, where `date` is a `LocalDate`. The `EnumSet` is constructed **from policy**; if an organization's schedule differs, build it with `EnumSet.of(...)` according to configured days.
 
-**Cần phân biệt:** `EnumSet<DayOfWeek>` biểu diễn lịch *lặp lại mỗi tuần*, **không tự chứa dữ liệu ngày lễ theo từng năm**. Muốn tìm một ngày làm việc có xét nghỉ lễ, cần thêm nguồn holiday calendar, lịch doanh nghiệp và một cách xử lý ngoại lệ ngày/giờ rõ ràng.
+**Important distinction:** `EnumSet<DayOfWeek>` models a *weekly recurring* pattern and **does not contain year-specific holiday data**. To find a working day accounting for holidays, you need a holiday calendar source, business schedule, and explicit date/time exception handling.
 
-## 8. Ví dụ Java 17+: Lịch làm việc và thứ Hai tiếp theo
+## 8. Java 17+ Example: Work Schedule and Next Monday
 
-Tạo file **`WeekScheduleDemo.java`**:
+Create file **`WeekScheduleDemo.java`**:
 
 ```java
 import java.time.DayOfWeek;
@@ -311,14 +311,14 @@ public class WeekScheduleDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 WeekScheduleDemo.java
 java WeekScheduleDemo
 ```
 
-**Stdout xác định:**
+**Deterministic Stdout:**
 
 ```text
 Today: 2026-11-06 FRIDAY
@@ -332,20 +332,20 @@ Sunday ISO: 7
 Sunday Sunday-start: 1
 ```
 
-Đây là **lịch mẫu** với thứ Hai–thứ Sáu được coi là ngày làm việc. Hàm `nextWorkingDay` kiểm tra từ ngày *sau* tham số `date`, nên không trả lại ngày hiện tại; vòng lặp tối đa bảy ngày đủ để tìm ít nhất một ngày thuộc tập không rỗng trong một chu kỳ tuần. Nếu cần xét nghỉ lễ, phải bổ sung lịch ngoại lệ trước khi dùng logic trong sản phẩm thật.
+This is a **sample schedule** treating Monday–Friday as working days. `nextWorkingDay` searches starting *after* the `date` parameter so it never returns the current date; looping up to seven days guarantees finding at least one day in any non-empty subset within a weekly cycle. If holidays must be considered, add an exception calendar before using this logic in production.
 
-Kết quả `With Monday: 2026-11-02` cho thấy `with(DayOfWeek.MONDAY)` **không giống** `next(MONDAY)`. Hai kết quả Chủ nhật bằng 7 và 1 cùng đúng vì một giá trị là **ISO getValue**, một giá trị là **WeekFields Sunday-start**.
+The output `With Monday: 2026-11-02` demonstrates that `with(DayOfWeek.MONDAY)` is **not the same** as `next(MONDAY)`. Both Sunday results (7 and 1) are correct because one is **ISO getValue** and the other is **WeekFields Sunday-start**.
 
-## 9. WeekFields: ISO week khác tuần của locale
+## 9. WeekFields: ISO Weeks Differ from Locale Weeks
 
-Số `DayOfWeek.getValue()` luôn tuân theo ISO với Monday 1 – Sunday 7. Nhưng **tuần bắt đầu ngày nào**, **tuần 1 phải có ít nhất bao nhiêu ngày trong năm**, và **số tuần** có thể phụ thuộc chính sách:
+`DayOfWeek.getValue()` always follows ISO with Monday 1 – Sunday 7. However, **which day starts the week**, **how many days week 1 must have in the new year**, and **week numbers** can depend on policy:
 
-- `WeekFields.ISO`: tuần bắt đầu MONDAY và tuần đầu năm phải có **ít nhất bốn ngày** trong năm đó.
-- `WeekFields.SUNDAY_START`: tuần bắt đầu SUNDAY, tuần đầu năm có **ít nhất một ngày** trong năm.
-- `WeekFields.of(Locale locale)`: lấy quy tắc tương ứng dữ liệu locale được Java sử dụng.
-- `WeekFields.of(DayOfWeek firstDay, int minimalDays)`: khai báo chính xác hai tham số của quy tắc tuần.
+- `WeekFields.ISO`: week starts on MONDAY and week 1 must contain **at least four days** in that year.
+- `WeekFields.SUNDAY_START`: week starts on SUNDAY and week 1 has **at least one day** in that year.
+- `WeekFields.of(Locale locale)`: retrieves rules corresponding to the locale data used by Java.
+- `WeekFields.of(DayOfWeek firstDay, int minimalDays)`: explicitly specifies the two parameters of a week rule.
 
-**Không đánh đồng số thứ ISO với số thứ theo WeekFields.** Ví dụ Chủ nhật 08/11/2026:
+**Do not equate ISO weekday numbers with WeekFields weekday numbers.** For example, Sunday 2026-11-08:
 
 ```java
 LocalDate sunday = LocalDate.of(2026, 11, 8);
@@ -354,11 +354,11 @@ int local = sunday.get(
         WeekFields.SUNDAY_START.dayOfWeek()); // 1
 ```
 
-Đây là đoạn trong phương thức. Việc chọn quy tắc Sunday-start chỉ thay đổi **trường số thứ được suy ra**, không thay đổi enum `DayOfWeek.SUNDAY` hoặc kết quả `getValue()`.
+This is a method-body snippet. Choosing Sunday-start rules only changes the **derived day-of-week field**, not the `DayOfWeek.SUNDAY` enum constant or its `getValue()` result.
 
-### 9.1. Tuần giao năm rất dễ sai
+### 9.1. Year-Boundary Weeks Are Very Easy to Get Wrong
 
-Ngày `2021-01-01` thuộc **năm dương lịch 2021** nhưng theo ISO là **tuần 53 của week-based-year 2020**:
+`2021-01-01` belongs to **calendar year 2021**, yet in ISO it is **week 53 of week-based-year 2020**:
 
 ```java
 LocalDate boundary = LocalDate.of(2021, 1, 1);
@@ -369,24 +369,24 @@ int isoWeek = boundary.get(
         IsoFields.WEEK_OF_WEEK_BASED_YEAR); // 53
 ```
 
-Đây là đoạn trong phương thức với import `java.time.temporal.IsoFields`. Nếu làm báo cáo theo tuần, **không** ghép `getYear()` với `WEEK_OF_WEEK_BASED_YEAR` rồi coi đó là khóa tuần ISO. Hãy lấy **cả năm tuần và số tuần** theo cùng bộ quy tắc.
+This is a method-body snippet importing `java.time.temporal.IsoFields`. When generating weekly reports, **do not** combine `getYear()` with `WEEK_OF_WEEK_BASED_YEAR` as an ISO week key. Obtain **both the week-based year and the week number** under the same rule set.
 
-Với ứng dụng đa quốc gia hoặc theo lịch doanh nghiệp riêng, không dựa vào locale mặc định của server để tự quyết định năm–tuần; truyền locale hoặc `WeekFields` cố định theo hợp đồng. Điều này quan trọng khi dữ liệu cần tái lập giống nhau trên nhiều máy.
+In multinational apps or custom business calendars, do not rely on the server's default locale to determine year–week values; pass a locale or fixed `WeekFields` per contract. This is critical when results must be reproducible across machines.
 
-## 10. MonthDay và YearMonth: Chúng không phải enum
+## 10. MonthDay and YearMonth: They Are Not Enums
 
-`MonthDay` giữ **tháng + ngày**, không có năm; `YearMonth` giữ **năm + tháng**, không có ngày. Hai class bất biến này bổ sung cho enum Month:
+`MonthDay` holds **month + day** without a year; `YearMonth` holds **year + month** without a day. These two immutable classes complement the `Month` enum:
 
-| Kiểu | Lưu dữ liệu | Tình huống phù hợp |
+| Type | Data stored | Suitable scenario |
 | --- | --- | --- |
-| `Month` | Chỉ tháng | Phân nhóm dữ liệu theo 12 tháng lặp lại |
-| `MonthDay` | Tháng + ngày | Sinh nhật/kỷ niệm lặp qua các năm |
-| `YearMonth` | Năm + tháng | Hóa đơn theo tháng, kỳ báo cáo tháng |
-| `LocalDate` | Năm + tháng + ngày | Một ngày thật trên lịch ISO |
+| `Month` | Month only | Grouping data across 12 recurring months |
+| `MonthDay` | Month + day | Birthdays/anniversaries recurring across years |
+| `YearMonth` | Year + month | Monthly invoices, monthly reporting periods |
+| `LocalDate` | Year + month + day | A real date on the ISO calendar |
 
-### 10.1. Ngày 29/02 và điều chỉnh tự động
+### 10.1. Feb 29 and Automatic Adjustment
 
-`MonthDay.of(Month.FEBRUARY, 29)` hợp lệ vì có năm nhuận, nhưng nó **không có năm**. Khi áp vào năm cụ thể:
+`MonthDay.of(Month.FEBRUARY, 29)` is valid because leap years exist, yet it **has no year**. When applied to a specific year:
 
 ```java
 MonthDay leapDay = MonthDay.of(Month.FEBRUARY, 29);
@@ -395,25 +395,25 @@ boolean in2023 = leapDay.isValidYear(2023); // false
 LocalDate adjusted = leapDay.atYear(2023); // 2023-02-28
 ```
 
-Đây là đoạn trong phương thức. **Cần lưu ý:** `MonthDay.atYear(2023)` điều chỉnh 29/02 thành 28/02 theo hợp đồng API, chứ không nhất thiết ném lỗi. Nếu nghiệp vụ quy định ngày kỷ niệm chỉ tồn tại trong năm nhuận, phải kiểm tra `isValidYear` và xử lý riêng; không âm thầm coi 28/02 là ngày thay thế.
+This is a method-body snippet. **Note:** `MonthDay.atYear(2023)` adjusts Feb 29 to Feb 28 per the API contract instead of throwing an error. If business rules specify an anniversary exists only in leap years, check `isValidYear` and handle it separately; do not silently accept Feb 28 as a substitute.
 
-`LocalDate.of(2023, 2, 29)` thì **khác**: đây là yêu cầu tạo một ngày không hợp lệ, nên ném `DateTimeException`. `LocalDate.of(2024, 3, 31).with(Month.FEBRUARY)` cũng là phép **điều chỉnh một ngày có sẵn**, kết quả là 29/02/2024. Đừng trộn quy tắc tạo ngày với quy tắc dịch/điều chỉnh ngày.
+`LocalDate.of(2023, 2, 29)` is **different**: it requests creating an invalid date, so it throws `DateTimeException`. `LocalDate.of(2024, 3, 31).with(Month.FEBRUARY)` is also an **adjustment of an existing date**, yielding 2024-02-29. Do not conflate date creation rules with date shifting/adjustment rules.
 
-## 11. Các enum liên quan thật sự trong Java
+## 11. Actual Related Enums in Java
 
-| Enum | Hằng ví dụ | Dùng vào việc gì? |
+| Enum | Example constants | What is it used for? |
 | --- | --- | --- |
-| `IsoEra` | `BCE`, `CE` | Niên đại của ISO calendar |
-| `TextStyle` | `FULL`, `SHORT`, `NARROW` và các dạng `STANDALONE` | Phong cách tên tháng/thứ địa phương hóa |
-| `FormatStyle` | `FULL`, `LONG`, `MEDIUM`, `SHORT` | Phong cách định dạng ngày–giờ theo locale |
-| `ChronoField` | `MONTH_OF_YEAR`, `DAY_OF_WEEK`, `YEAR_OF_ERA` | Các trường dữ liệu thời gian |
-| `ChronoUnit` | `DAYS`, `WEEKS`, `MONTHS` | Các đơn vị cộng/trừ thời gian |
+| `IsoEra` | `BCE`, `CE` | Era of the ISO calendar |
+| `TextStyle` | `FULL`, `SHORT`, `NARROW` and `STANDALONE` forms | Localized formatting style for month/weekday names |
+| `FormatStyle` | `FULL`, `LONG`, `MEDIUM`, `SHORT` | Localized date–time formatting style |
+| `ChronoField` | `MONTH_OF_YEAR`, `DAY_OF_WEEK`, `YEAR_OF_ERA` | Temporal data fields |
+| `ChronoUnit` | `DAYS`, `WEEKS`, `MONTHS` | Temporal addition/subtraction units |
 
-**Không phải enum:** `WeekFields`, `IsoFields`, `TemporalAdjusters`, `MonthDay`, `YearMonth`, `LocalDate`, `DateTimeFormatter`. Ví dụ `IsoFields.QUARTER_OF_YEAR` là một `TemporalField` từ class `IsoFields`; Java không có enum chuẩn `Quarter` trong `java.time`.
+**Not enums:** `WeekFields`, `IsoFields`, `TemporalAdjusters`, `MonthDay`, `YearMonth`, `LocalDate`, `DateTimeFormatter`. For example, `IsoFields.QUARTER_OF_YEAR` is a `TemporalField` from the `IsoFields` class; Java has no standard `Quarter` enum in `java.time`.
 
-### 11.1. IsoEra: BCE và CE
+### 11.1. IsoEra: BCE and CE
 
-`IsoEra.BCE.getValue() == 0`; `IsoEra.CE.getValue() == 1`. `LocalDate` hỗ trợ **proleptic year** với **năm 0**: ngày `LocalDate.of(0,1,1)` là năm 1 BCE. Vì vậy:
+`IsoEra.BCE.getValue() == 0`; `IsoEra.CE.getValue() == 1`. `LocalDate` supports **proleptic years** including **year 0**: `LocalDate.of(0,1,1)` is year 1 BCE. Therefore:
 
 ```java
 LocalDate historic = LocalDate.of(0, 1, 1);
@@ -424,11 +424,11 @@ int yearOfEra = historic.get(
 int prolepticYear = historic.getYear(); // 0
 ```
 
-Đây là đoạn trong phương thức với import `IsoEra` và `ChronoField`. Khi hệ thống xử lý ngày lịch sử, cần phân biệt **YEAR** và **YEAR_OF_ERA**; nhưng với lịch làm việc hiện đại thông thường, Month và DayOfWeek là đủ, không cần gắn niên đại tùy tiện.
+This is a method-body snippet importing `IsoEra` and `ChronoField`. When handling historical dates, distinguish **YEAR** and **YEAR_OF_ERA**; for ordinary modern work schedules, `Month` and `DayOfWeek` suffice without arbitrarily attaching eras.
 
-### 11.2. TextStyle và tên hiển thị
+### 11.2. TextStyle and Display Names
 
-`Month.FEBRUARY.name()` trả hằng Java `"FEBRUARY"`, không phải tên hiển thị theo ngôn ngữ người dùng. Để hiển thị:
+`Month.FEBRUARY.name()` returns the Java constant `"FEBRUARY"`, not a localized display name for users. To display names:
 
 ```java
 String monthName = Month.FEBRUARY.getDisplayName(
@@ -437,15 +437,15 @@ String dayName = DayOfWeek.THURSDAY.getDisplayName(
         TextStyle.FULL, Locale.ENGLISH);
 ```
 
-Đây là đoạn trong phương thức, cần import `java.time.format.TextStyle` và `java.util.Locale`. Những tên hiển thị thường là `"Feb"` và `"Thursday"` với dữ liệu English, nhưng **dữ liệu locale** có thể khác theo runtime/provider; không nên coi chúng là ID ổn định.
+This is a method-body snippet requiring `java.time.format.TextStyle` and `java.util.Locale`. These display names are typically `"Feb"` and `"Thursday"` with English data, yet **locale data** can vary across runtimes/providers; do not treat them as stable IDs.
 
-`TextStyle` có các kích thước FULL/SHORT/NARROW và dạng STANDALONE. Một số ngôn ngữ dùng dạng tên tháng khác khi đứng riêng so với trong ngày đầy đủ. `NARROW` có thể không phân biệt được các tháng trùng chữ cái đầu. Không dùng tên rút gọn để làm khóa lưu trữ.
+`TextStyle` offers FULL/SHORT/NARROW sizes plus STANDALONE variants. Some languages use different forms for month names standing alone versus inside a full date. `NARROW` may fail to distinguish months sharing the same initial letter. Never use short names as storage keys.
 
-`Month.valueOf("FEBRUARY")` nhận **identifier enum** chính xác; `valueOf("February")` và các tên tháng địa phương hóa không được parse tự động. Nếu nhập ngày người dùng, dùng `DateTimeFormatter` có locale và pattern phù hợp hoặc parse ISO cho dữ liệu máy.
+`Month.valueOf("FEBRUARY")` accepts the exact **enum identifier**; `valueOf("February")` and localized month names are not automatically parsed. For user date entry, use `DateTimeFormatter` with a matching locale and pattern, or ISO parsing for machine data.
 
-### 11.3. FormatStyle, ChronoField và ChronoUnit
+### 11.3. FormatStyle, ChronoField, and ChronoUnit
 
-`FormatStyle.FULL` là lựa chọn mức độ chi tiết khi tạo formatter:
+`FormatStyle.FULL` selects the detail level when constructing a formatter:
 
 ```java
 DateTimeFormatter formatter =
@@ -454,9 +454,9 @@ DateTimeFormatter formatter =
 String display = LocalDate.of(2024, 2, 29).format(formatter);
 ```
 
-Đây là đoạn trong phương thức, import `DateTimeFormatter` và `FormatStyle`. Chuỗi hiển thị phụ thuộc locale/provider. Khi truyền dữ liệu giữa hệ thống, ưu tiên định dạng được đặc tả như `DateTimeFormatter.ISO_LOCAL_DATE`.
+This is a method-body snippet importing `DateTimeFormatter` and `FormatStyle`. Displayed strings depend on locale/provider. When transferring data between systems, prefer specified formats such as `DateTimeFormatter.ISO_LOCAL_DATE`.
 
-`ChronoField` diễn đạt một trường:
+`ChronoField` expresses a field:
 
 ```java
 int monthNumber = Month.MARCH.get(
@@ -465,18 +465,18 @@ int weekdayNumber = DayOfWeek.SUNDAY.get(
         ChronoField.DAY_OF_WEEK); // 7
 ```
 
-`ChronoUnit` diễn đạt **đơn vị** của phép cộng trên ngày:
+`ChronoUnit` expresses a **unit** for date arithmetic:
 
 ```java
 LocalDate nextWeek = LocalDate.of(2026, 11, 6)
         .plus(1, ChronoUnit.WEEKS); // 2026-11-13
 ```
 
-Đây là các đoạn trong phương thức. Không dùng `Month.get(ChronoField.DAY_OF_WEEK)` vì chỉ có Month enum thì không thể suy ra ngày trong tuần. Chọn đúng cấp độ dữ liệu trước khi truy vấn TemporalField.
+These are method-body snippets. Do not call `Month.get(ChronoField.DAY_OF_WEEK)`, because a `Month` enum alone cannot infer a day of the week. Choose the right level of data before querying a `TemporalField`.
 
-## 12. Java 17+: MonthDay, IsoEra và tuần giao năm
+## 12. Java 17+: MonthDay, IsoEra, and Year-Boundary Weeks
 
-Tạo file **`MonthCalendarFieldsDemo.java`**:
+Create file **`MonthCalendarFieldsDemo.java`**:
 
 ```java
 import java.time.LocalDate;
@@ -523,7 +523,7 @@ public class MonthCalendarFieldsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 MonthCalendarFieldsDemo.java
@@ -547,11 +547,11 @@ ISO first day: MONDAY
 Sunday first day: SUNDAY
 ```
 
-Ví dụ này khẳng định `MonthDay.atYear(2023)` điều chỉnh ngày 29/02, `IsoFields.WEEK_BASED_YEAR` có thể khác năm dương lịch, `IsoEra.BCE` dùng giá trị 0, còn `WeekFields.ISO` và `SUNDAY_START` đưa ra quy tắc ngày đầu tuần khác nhau.
+This example confirms that `MonthDay.atYear(2023)` adjusts Feb 29, `IsoFields.WEEK_BASED_YEAR` can differ from the calendar year, `IsoEra.BCE` uses value 0, and `WeekFields.ISO` and `SUNDAY_START` specify different first days of the week.
 
-## 13. EnumSet, EnumMap và switch với Month/DayOfWeek
+## 13. EnumSet, EnumMap, and switch with Month/DayOfWeek
 
-Vì hai kiểu này là enum, có thể dùng `EnumSet` cho một tập thứ và `EnumMap` cho dữ liệu theo enum:
+Because these two types are enums, you can use `EnumSet` for a set of weekdays and `EnumMap` for data keyed by enum:
 
 ```java
 EnumSet<DayOfWeek> serviceDays =
@@ -565,9 +565,9 @@ activities.put(DayOfWeek.MONDAY, "planning");
 activities.put(DayOfWeek.FRIDAY, "review");
 ```
 
-Đây là các dòng trong phương thức, import `java.util.EnumSet` và `EnumMap`. `EnumMap` lặp key theo thứ tự tự nhiên enum, phù hợp khi khóa chỉ có bảy thứ. Tuy nhiên `EnumMap` và `EnumSet` là các **collection mutable**, không mặc nhiên thread-safe; tính bất biến của enum không tự làm chúng an toàn khi nhiều thread sửa.
+These lines belong inside a method importing `java.util.EnumSet` and `EnumMap`. `EnumMap` iterates keys in the enum's natural order, making it ideal when keys are just the seven weekdays. However, `EnumMap` and `EnumSet` are **mutable collections**, not thread-safe by default; the immutability of the enum elements does not make the collections safe when modified across multiple threads.
 
-Trong Java 17+, `switch expression` có thể xử lý enum trực tiếp:
+In Java 17+, a `switch` expression can handle enums directly:
 
 ```java
 String label = switch (day) {
@@ -576,22 +576,22 @@ String label = switch (day) {
 };
 ```
 
-Đây là đoạn trong phương thức, `day` là `DayOfWeek` không null. Tên nhánh cố ý ghi `configured` để nhấn mạnh đây là **chính sách giả định**, không phải phân loại ngày nghỉ quốc tế.
+This is a method-body snippet where `day` is a non-null `DayOfWeek`. The branch names intentionally include `configured` to emphasize that this is a **hypothetical policy**, not an international holiday classification.
 
-Đối với một mốc tháng cụ thể như kỳ kế toán 11/2026, nên dùng `YearMonth` làm key; `Month.NOVEMBER` chỉ biểu diễn tháng 11 của **mọi năm**, vì thế không thể phân biệt dữ liệu năm 2025 và 2026.
+For a specific monthly point such as the November 2026 accounting period, use `YearMonth` as the key; `Month.NOVEMBER` represents November of **every year**, so it cannot distinguish 2025 data from 2026 data.
 
-## 14. Parse, locale và ngày “hôm nay”
+## 14. Parsing, Locales, and "Today"
 
-| Dữ liệu đầu vào | Cách xử lý đúng |
+| Input data | Correct handling |
 | --- | --- |
-| Số tháng ISO 1–12 | Parse/validate số rồi `Month.of(number)` |
-| Identifier enum, ví dụ FEBRUARY | `Month.valueOf("FEBRUARY")` nếu giao thức quy định đúng identifier |
-| Ngày ISO, ví dụ 2024-02-29 | `LocalDate.parse("2024-02-29")` |
-| Ngày theo mẫu/ngôn ngữ người dùng | `DateTimeFormatter` có pattern và locale xác định |
-| Số thứ 1–7 từ hệ ngoài | Phải biết quy ước Monday-first hay Sunday-first rồi chuyển rõ |
-| Ngày hiện tại ở khu vực cụ thể | `LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))` hoặc `Clock` của ứng dụng |
+| ISO month number 1–12 | Parse/validate integer then `Month.of(number)` |
+| Enum identifier, e.g., FEBRUARY | `Month.valueOf("FEBRUARY")` if the protocol specifies the exact identifier |
+| ISO date, e.g., 2024-02-29 | `LocalDate.parse("2024-02-29")` |
+| Date by user pattern/language | `DateTimeFormatter` with an explicit pattern and locale |
+| Weekday number 1–7 from an external system | Confirm Monday-first vs. Sunday-first convention and convert explicitly |
+| Current date in a specific region | `LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))` or the application's `Clock` |
 
-Một ví dụ ngày ISO:
+An ISO date example:
 
 ```java
 LocalDate parsed = LocalDate.parse("2024-02-29");
@@ -599,52 +599,52 @@ String machineValue = parsed.format(
         DateTimeFormatter.ISO_LOCAL_DATE); // "2024-02-29"
 ```
 
-Đây là đoạn trong phương thức, import `LocalDate` và `DateTimeFormatter`. Ngược lại, chuỗi nhập `"29/02/2024"` không được `LocalDate.parse(String)` mặc định hiểu vì không theo định dạng ISO.
+This is a method-body snippet importing `LocalDate` and `DateTimeFormatter`. Conversely, `"29/02/2024"` is not understood by default `LocalDate.parse(String)` because it is not ISO format.
 
-Dùng ngày hiện tại có rủi ro phụ thuộc timezone:
+Using the current date carries timezone-dependency risks:
 
 ```java
 LocalDate today = LocalDate.now(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-Đây là đoạn trong phương thức, import `ZoneId`. **Không có stdout xác định** vì ngày phụ thuộc thời điểm chạy. Với unit test, dùng `LocalDate.of(...)` hoặc `Clock.fixed(...)`/`Clock` được truyền vào service, không dùng `LocalDate.now()` trực tiếp rồi hard-code output.
+This is a method-body snippet importing `ZoneId`. **There is no deterministic stdout** because the date depends on execution time. In unit tests, use `LocalDate.of(...)` or `Clock.fixed(...)`/an injected `Clock` rather than calling `LocalDate.now()` directly and hard-coding output.
 
-Với ứng dụng đa khu vực, dữ liệu locale có thể quyết định tên tháng/thứ và cách đếm tuần, nhưng **không** thay đổi `Month.getValue` hoặc `DayOfWeek.getValue`. Giữ riêng format hiển thị và định dạng dữ liệu máy.
+In multi-region apps, locale data may govern month/weekday names and week numbering, yet it **never** changes `Month.getValue` or `DayOfWeek.getValue`. Keep display formatting separate from machine data formats.
 
-## 15. Các trường hợp biên và lỗi thường gặp
+## 15. Edge Cases and Common Mistakes
 
-1. **Dùng `Month.JANUARY.ordinal()` làm tháng 1:** sai vì ordinal là 0; dùng `getValue()`.
-2. **Nghĩ `DayOfWeek.SUNDAY.getValue() == 1`:** sai trong ISO, giá trị là 7.
-3. **Lấy số từ API ngày cũ và coi là số ISO:** các hệ có thể đánh số ngày đầu tuần khác nhau.
-4. **Nghĩ `Month.of(13)` tự quay về JANUARY:** `of` ném `DateTimeException`; chỉ `plus/minus` tuần hoàn.
-5. **Dùng `Month.valueOf("february")` cho chuỗi người dùng:** `valueOf` yêu cầu identifier chính xác.
-6. **Coi Month là một ngày cụ thể:** Month không có năm/ngày, cần `LocalDate`.
-7. **Coi `Month.FEBRUARY.length(true)` là ngày thực tế của mọi năm:** phải xác nhận năm nhuận.
-8. **Nghĩ `LocalDate.of(2023,2,29)` tự điều chỉnh:** nó báo ngày không hợp lệ.
-9. **Không kiểm tra `MonthDay.atYear`:** 29/02 có thể điều chỉnh về 28/02 khi năm không nhuận.
-10. **Dùng `Month.plus` thay cho `LocalDate.plusMonths`:** mất thông tin năm và ngày.
-11. **Nhầm `TemporalAdjusters.next` với `nextOrSame`:** next bỏ qua chính ngày nguồn.
-12. **Nhầm `date.with(DayOfWeek.MONDAY)` là thứ Hai sắp tới:** nó điều chỉnh về thứ Hai của tuần ISO chứa date.
-13. **Cho rằng ngày nghỉ luôn là SATURDAY/SUNDAY:** phải có chính sách tổ chức/địa phương.
-14. **Dùng `EnumSet<DayOfWeek>` rồi nghĩ đã loại mọi ngày lễ:** tập thứ trong tuần không đủ cho ngày nghỉ đặc biệt.
-15. **Dựa vào locale mặc định của máy để tính số tuần:** kết quả có thể thay đổi theo cấu hình, cần `WeekFields` nhất quán.
-16. **Ghép năm dương lịch với số tuần ISO:** tại đầu/cuối năm có thể sai week-based-year.
-17. **Nhầm `MonthDay` và `YearMonth` với enum:** chúng là class bất biến chứa những phần dữ liệu khác nhau.
-18. **Nghĩ `IsoEra.BCE.getValue() == -1`:** API dùng BCE 0, CE 1.
-19. **Coi năm proleptic 0 là không hợp lệ:** `LocalDate` cho phép năm 0 tương ứng năm 1 BCE.
-20. **Cho rằng `TextStyle` và `FormatStyle` là cùng loại:** TextStyle là kiểu tên trường, FormatStyle là mức định dạng ngày/giờ.
-21. **Lấy tên `NARROW` làm ID duy nhất:** nhiều tháng/thứ có thể trùng nhãn rút gọn.
-22. **Nghĩ `WeekFields` là enum:** đó là class cấu hình tuần.
-23. **Đọc DAY_OF_WEEK từ Month enum:** Month không có đủ dữ liệu để suy ra thứ.
-24. **Cho rằng enum field không thể null:** biến enum là reference và vẫn có thể null; dùng validation nếu không cho phép thiếu.
-25. **Nghĩ enum bất biến thì mọi Map/Set chứa enum đều thread-safe:** các collection mutable cần thiết kế đồng bộ riêng.
-26. **Dùng `LocalDate.now()` không timezone cho báo cáo xuyên khu vực:** ngày phụ thuộc default zone.
-27. **Dùng date formatter địa phương hóa làm định danh/khóa dữ liệu:** chuỗi hiển thị có thể khác giữa locale/providers; giao thức máy nên dùng chuẩn thống nhất.
+1. **Using `Month.JANUARY.ordinal()` as month 1:** wrong because ordinal is 0; use `getValue()`.
+2. **Assuming `DayOfWeek.SUNDAY.getValue() == 1`:** wrong in ISO, its value is 7.
+3. **Taking numbers from legacy date APIs and treating them as ISO numbers:** other systems may number the first day of the week differently.
+4. **Thinking `Month.of(13)` wraps back to JANUARY:** `of` throws `DateTimeException`; only `plus/minus` wrap cyclically.
+5. **Using `Month.valueOf("february")` on user strings:** `valueOf` requires the exact identifier.
+6. **Treating Month as a specific date:** Month has no year/day; use `LocalDate`.
+7. **Assuming `Month.FEBRUARY.length(true)` applies to every year:** you must verify leap status for the specific year.
+8. **Thinking `LocalDate.of(2023,2,29)` auto-adjusts:** it reports an invalid date.
+9. **Not checking `MonthDay.atYear`:** Feb 29 can clamp to Feb 28 in a non-leap year.
+10. **Using `Month.plus` instead of `LocalDate.plusMonths`:** loses year and day information.
+11. **Confusing `TemporalAdjusters.next` with `nextOrSame`:** `next` skips the source date itself.
+12. **Thinking `date.with(DayOfWeek.MONDAY)` gives next Monday:** it adjusts to Monday of the ISO week containing `date`.
+13. **Assuming non-working days are always SATURDAY/SUNDAY:** an organizational or regional policy is required.
+14. **Using `EnumSet<DayOfWeek>` and assuming holidays are excluded:** a set of weekdays cannot express special holiday dates.
+15. **Relying on the machine's default locale to count weeks:** results can vary by configuration; use consistent `WeekFields`.
+16. **Pairing calendar year with ISO week number:** near year start/end this can use the wrong week-based-year.
+17. **Confusing `MonthDay` and `YearMonth` with enums:** they are immutable classes holding different partial date fields.
+18. **Thinking `IsoEra.BCE.getValue() == -1`:** the API uses BCE = 0, CE = 1.
+19. **Considering proleptic year 0 invalid:** `LocalDate` allows year 0, corresponding to 1 BCE.
+20. **Thinking `TextStyle` and `FormatStyle` are the same kind of thing:** `TextStyle` formats field names, while `FormatStyle` selects overall date/time detail level.
+21. **Using `NARROW` names as unique IDs:** multiple months/weekdays can share the same narrow label.
+22. **Thinking `WeekFields` is an enum:** it is a week-configuration class.
+23. **Reading DAY_OF_WEEK from the Month enum:** Month lacks enough data to deduce a weekday.
+24. **Assuming an enum field cannot be null:** enum variables are references and can still be null; validate if missing values are disallowed.
+25. **Thinking immutable enums make every Map/Set containing them thread-safe:** mutable collections still require their own synchronization design.
+26. **Using timezone-free `LocalDate.now()` for cross-region reports:** the date depends on the default zone.
+27. **Using localized date formatters as data IDs/keys:** display strings can vary across locales/providers; machine protocols should use a unified standard.
 
-## 16. Chương trình Java 17+ kiểm thử các giá trị biên
+## 16. Java 17+ Program Testing Boundary Values
 
-Tạo file **`MonthWeekBoundaryChecks.java`**:
+Create file **`MonthWeekBoundaryChecks.java`**:
 
 ```java
 import java.time.DateTimeException;
@@ -723,7 +723,7 @@ public class MonthWeekBoundaryChecks {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 MonthWeekBoundaryChecks.java
@@ -741,63 +741,63 @@ ISO boundary week: PASS
 Invalid inputs: PASS
 ```
 
-Kiểm thử dùng `check` chủ động ném `AssertionError` khi thất bại, nên không cần bật JVM `-ea`. Vòng lặp kiểm tra round-trip số ISO trên đủ 12 tháng và 7 thứ; các dữ liệu biên còn thử 29/02, chu kỳ ngày/tháng, tuần giao năm và giá trị enum ngoài phạm vi.
+The checks use `check` to throw `AssertionError` explicitly on failure, so JVM `-ea` does not need to be enabled. The loops test ISO number round-trips across all 12 months and 7 weekdays; the boundary checks also exercise Feb 29, day/month wrap-around, year-boundary weeks, and out-of-range enum values.
 
-Bộ test có tính xác định nhưng **không thay thế** các test nghiệp vụ: ngày lễ, lịch ca làm việc, định dạng locale, chuyển đổi từ hệ số Sunday-first, input không hợp lệ, timezone và các quy tắc cập nhật dữ liệu.
+This test suite is deterministic, yet **does not replace** business tests for holidays, shift schedules, locale formatting, conversion from Sunday-first numbering, invalid inputs, timezones, and data-update rules.
 
-## 17. Bảng chọn kiểu dữ liệu nhanh
+## 17. Quick Data Type Selection Table
 
-| Bài toán | Giải pháp thường hợp lý |
+| Problem | Usually appropriate solution |
 | --- | --- |
-| Có tháng mà không cần năm | `Month` |
-| Có thứ mà không cần ngày cụ thể | `DayOfWeek` |
-| Cần ngày đầy đủ | `LocalDate` |
-| Cần năm–tháng của hóa đơn | `YearMonth` |
-| Cần ngày–tháng kỷ niệm lặp lại | `MonthDay` |
-| Muốn số ngày tháng 2 trong năm cụ thể | `YearMonth.lengthOfMonth` |
-| Muốn tháng đầu quý lịch | `Month.firstMonthOfQuarter` |
-| Muốn số quý từ ngày | `date.get(IsoFields.QUARTER_OF_YEAR)` |
-| Muốn thứ Hai tiếp theo | `TemporalAdjusters.next(MONDAY)` |
-| Muốn chấp nhận hôm nay nếu trùng thứ | `TemporalAdjusters.nextOrSame(...)` |
-| Muốn tuần ISO và năm tuần | `IsoFields.WEEK_OF_WEEK_BASED_YEAR` + `WEEK_BASED_YEAR` |
-| Muốn tuần theo chính sách locale | `WeekFields` |
-| Muốn tên tháng/thứ hiển thị | `getDisplayName(TextStyle, Locale)` |
-| Muốn ngày/giờ theo định dạng locale | `DateTimeFormatter` + `FormatStyle` |
-| Muốn niên đại BCE/CE | `IsoEra` |
-| Muốn lịch ngày làm việc của tổ chức | `EnumSet<DayOfWeek>` + lịch ngày lễ ngoại lệ |
+| Have a month without needing a year | `Month` |
+| Have a weekday without needing a specific date | `DayOfWeek` |
+| Need a full date | `LocalDate` |
+| Need an invoice year–month | `YearMonth` |
+| Need a recurring month–day anniversary | `MonthDay` |
+| Want the number of days in February for a specific year | `YearMonth.lengthOfMonth` |
+| Want the first month of a calendar quarter | `Month.firstMonthOfQuarter` |
+| Want the quarter number from a date | `date.get(IsoFields.QUARTER_OF_YEAR)` |
+| Want the next Monday | `TemporalAdjusters.next(MONDAY)` |
+| Want to include today if it matches the weekday | `TemporalAdjusters.nextOrSame(...)` |
+| Want the ISO week and week-based year | `IsoFields.WEEK_OF_WEEK_BASED_YEAR` + `WEEK_BASED_YEAR` |
+| Want weeks by locale policy | `WeekFields` |
+| Want localized month/weekday display names | `getDisplayName(TextStyle, Locale)` |
+| Want localized date/time formatting | `DateTimeFormatter` + `FormatStyle` |
+| Want BCE/CE era | `IsoEra` |
+| Want an organization's workday schedule | `EnumSet<DayOfWeek>` + holiday exception calendar |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. `Month.JANUARY.ordinal()` và `Month.JANUARY.getValue()` là bao nhiêu? Nên dùng phương thức nào khi lưu số tháng ISO?
-2. `DayOfWeek.SUNDAY.getValue()` trả mấy? Cùng ngày Chủ nhật khi đọc `WeekFields.SUNDAY_START.dayOfWeek()` thì trả mấy?
-3. `Month.DECEMBER.plus(2)` trả gì? Có tự cập nhật năm không?
-4. Vì sao `Month.FEBRUARY.length(true)` không tự chứng minh số ngày của tháng 2 năm 2023?
-5. `LocalDate.of(2024,1,31).plusMonths(1)` trả ngày nào? Vì sao Month enum không đủ?
-6. `TemporalAdjusters.next(MONDAY)` khác `nextOrSame(MONDAY)` thế nào?
-7. Với thứ Sáu 2026-11-06, `date.with(DayOfWeek.MONDAY)` và `date.with(TemporalAdjusters.next(MONDAY))` trả hai ngày nào?
-8. `MonthDay.of(FEBRUARY,29).atYear(2023)` có tự ném ngoại lệ không? Nếu nghiệp vụ cấm điều chỉnh ngày, phải kiểm tra gì?
-9. Vì sao thứ Sáu 2021-01-01 được tính vào tuần ISO 53 của week-based-year 2020?
-10. `IsoEra.BCE.getValue()` là 0 hay -1? `LocalDate.of(0,1,1)` thuộc era nào?
-11. `TextStyle` có nhiệm vụ gì khác `FormatStyle`?
-12. Vì sao không nên sử dụng `Month.valueOf("Tháng Hai")` để đọc tên tháng trong ngôn ngữ người dùng?
-13. `EnumSet<DayOfWeek>` có tự loại ngày nghỉ lễ khỏi lịch làm việc không?
-14. Cần nhập số thứ từ dịch vụ ngoài đánh số Chủ nhật bằng 1; có thể gọi `DayOfWeek.of(1)` trực tiếp để nhận Chủ nhật không?
+1. What are `Month.JANUARY.ordinal()` and `Month.JANUARY.getValue()`? Which method should be used when storing the ISO month number?
+2. What does `DayOfWeek.SUNDAY.getValue()` return? For the same Sunday, what does `WeekFields.SUNDAY_START.dayOfWeek()` return?
+3. What does `Month.DECEMBER.plus(2)` return? Does it automatically update a year?
+4. Why does `Month.FEBRUARY.length(true)` not prove the number of days in February 2023?
+5. What date does `LocalDate.of(2024,1,31).plusMonths(1)` return? Why is the `Month` enum insufficient?
+6. How does `TemporalAdjusters.next(MONDAY)` differ from `nextOrSame(MONDAY)`?
+7. Given Friday 2026-11-06, what two dates do `date.with(DayOfWeek.MONDAY)` and `date.with(TemporalAdjusters.next(MONDAY))` return?
+8. Does `MonthDay.of(FEBRUARY,29).atYear(2023)` throw an exception? If business rules forbid adjusting the date, what must you check?
+9. Why does Friday 2021-01-01 fall into ISO week 53 of week-based-year 2020?
+10. Is `IsoEra.BCE.getValue()` 0 or -1? Which era does `LocalDate.of(0,1,1)` belong to?
+11. How does `TextStyle`'s role differ from `FormatStyle`?
+12. Why shouldn't you use `Month.valueOf("February")` to parse month names in the user's language?
+13. Does `EnumSet<DayOfWeek>` automatically exclude public holidays from a work schedule?
+14. You need to import weekday numbers from an external service where Sunday is 1; can you call `DayOfWeek.of(1)` directly to get Sunday?
 
-**Đáp án gợi ý:** (1) 0 và 1, dùng getValue. (2) 7 và 1. (3) FEBRUARY, không có năm. (4) phải xác minh năm nhuận theo năm cụ thể. (5) 2024-02-29 vì điều chỉnh ngày cuối tháng. (6) next bỏ qua hôm nay, nextOrSame có thể giữ hôm nay. (7) 2026-11-02 và 2026-11-09. (8) atYear điều chỉnh về 2023-02-28, kiểm tra isValidYear. (9) tuần ISO đầu năm cần ít nhất bốn ngày thuộc năm mới. (10) 0, BCE. (11) TextStyle định kiểu tên tháng/thứ, FormatStyle định mức độ chi tiết của formatter. (12) valueOf chỉ đọc tên hằng enum. (13) không, cần holiday calendar. (14) không, theo ISO of(1) là MONDAY; phải đổi quy ước rõ ràng.
+**Suggested answers:** (1) 0 and 1; use `getValue`. (2) 7 and 1. (3) FEBRUARY, with no year. (4) You must verify leap status for the specific year. (5) 2024-02-29 due to end-of-month adjustment. (6) `next` skips today; `nextOrSame` can keep today. (7) 2026-11-02 and 2026-11-09. (8) `atYear` adjusts to 2023-02-28; check `isValidYear`. (9) The first ISO week of a year must contain at least four days of the new year. (10) 0, BCE. (11) `TextStyle` styles month/weekday names, whereas `FormatStyle` sets the formatter's detail level. (12) `valueOf` only reads enum constant identifiers. (13) No; a holiday calendar is needed. (14) No; in ISO `of(1)` is MONDAY; you must convert between conventions explicitly.
 
-**Kết luận:** `Month` và `DayOfWeek` là kiểu enum chuẩn, rõ nghĩa và bất biến. Để tránh lỗi lịch, luôn **dùng `getValue()` thay `ordinal()`**, phân biệt chu kỳ enum với tính ngày thật, kiểm tra năm nhuận, tách tuần ISO khỏi tuần theo locale, hiểu `next` và `nextOrSame`, và đặt quy tắc ngày làm việc ở tầng nghiệp vụ. `MonthDay`, `YearMonth`, `IsoEra`, `TextStyle`, `FormatStyle`, `ChronoField` và `ChronoUnit` là những kiểu liên quan nên chọn khi đúng phạm vi dữ liệu.
+**Conclusion:** `Month` and `DayOfWeek` are standard, expressive, immutable enum types. To avoid calendar bugs, always **use `getValue()` instead of `ordinal()`**, distinguish enum wrap-around from real date arithmetic, check leap years, separate ISO weeks from locale weeks, understand `next` vs. `nextOrSame`, and keep workday rules in the business layer. `MonthDay`, `YearMonth`, `IsoEra`, `TextStyle`, `FormatStyle`, `ChronoField`, and `ChronoUnit` are related types to choose when their data scope fits.
 
-## Tài liệu Java chính thức (các API còn được hỗ trợ)
+## Official Java Documentation (Still Supported APIs)
 
-- `Month` — 12 tháng, of, getValue, length, plus, firstDayOfYear: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Month.html
-- `DayOfWeek` — 7 thứ, giá trị ISO, plus/minus: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/DayOfWeek.html
-- `LocalDate` — ngày ISO, điều chỉnh tháng/thứ: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html
-- `MonthDay` — ngày/tháng không có năm, isValidYear/atYear: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/MonthDay.html
-- `YearMonth` — năm/tháng và ngày cuối tháng: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html
-- `TemporalAdjusters` — next/nextOrSame/lastDayOfMonth: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjusters.html
-- `WeekFields` — ISO và Sunday-start, quy tắc locale: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html
-- `IsoFields` — quý, tuần và week-based-year: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/IsoFields.html
+- `Month` — 12 months, `of`, `getValue`, `length`, `plus`, `firstDayOfYear`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Month.html
+- `DayOfWeek` — 7 weekdays, ISO values, `plus`/`minus`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/DayOfWeek.html
+- `LocalDate` — ISO date, month/weekday adjustments: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html
+- `MonthDay` — month/day without year, `isValidYear`/`atYear`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/MonthDay.html
+- `YearMonth` — year/month and end of month: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html
+- `TemporalAdjusters` — `next`/`nextOrSame`/`lastDayOfMonth`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjusters.html
+- `WeekFields` — ISO and Sunday-start, locale rules: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html
+- `IsoFields` — quarters, weeks, and week-based-year: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/IsoFields.html
 - `IsoEra` — BCE/CE: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/IsoEra.html
-- `TextStyle` — các kiểu tên ngày/tháng: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/TextStyle.html
-- `FormatStyle` và `DateTimeFormatter`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/FormatStyle.html
+- `TextStyle` — day/month name styles: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/TextStyle.html
+- `FormatStyle` and `DateTimeFormatter`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/FormatStyle.html
 - `ChronoField`, `ChronoUnit`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoField.html

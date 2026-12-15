@@ -1,63 +1,63 @@
-# Giữ hợp đồng API khi thay đổi cách triển khai (Java 8)
+# Preserving the API Contract When Changing Implementations (Java 8)
 
-## Mục tiêu và nguyên tắc
+## Goals and Principles
 
-Đổi thuật toán, cấu trúc dữ liệu, thư viện hay cách truy xuất dữ liệu có thể giúp code dễ bảo trì và hiệu quả hơn. Nhưng chương trình **gọi** API phải tiếp tục sử dụng được API và nhận đúng những hành vi đã cam kết. Đây là yêu cầu cốt lõi khi refactor và nâng cấp hệ thống.
+Changing an algorithm, data structure, library, or data access mechanism can make code easier to maintain and more efficient. However, programs **calling** the API must continue to use it seamlessly and receive the exact promised behaviors. This is a core requirement when refactoring and upgrading systems.
 
-Trong bài này, bạn sẽ biết cách: xác định API contract, phân biệt phần công khai và chi tiết nội bộ, giữ tương thích qua `interface`/functional interface của Java 8, dùng contract test để so sánh các implementation, và kiểm soát breaking change.
+In this lesson, you will learn how to: identify an API contract, distinguish public surface from internal details, preserve compatibility through Java 8 `interface`/functional interfaces, use contract tests to compare implementations, and manage breaking changes.
 
-> **Nguyên tắc:** Client phụ thuộc vào *hợp đồng* (contract), không phụ thuộc vào *cách thực thi* (implementation). Đổi implementation thành công chỉ khi những đảm bảo công khai quan trọng vẫn được giữ.
+> **Principle:** Clients depend on the *contract*, not on the *implementation*. Changing an implementation succeeds only when the important public guarantees are preserved.
 
-## 1. Hợp đồng API thực sự bao gồm gì?
+## 1. What Does an API Contract Actually Include?
 
-Đối với Java API, một contract không chỉ là chữ ký phương thức. Nó còn gồm hành vi mà caller có quyền kỳ vọng.
+For a Java API, a contract is more than just method signatures. It also encompasses the behavior callers are entitled to expect.
 
-| Khía cạnh | Điều cần bảo toàn | Ví dụ |
+| Aspect | What Must Be Preserved | Example |
 | --- | --- | --- |
-| Chữ ký | Tên, visibility, kiểu tham số/trả về, cấu trúc công khai | `total(List<Line>)` tiếp tục trả `BigDecimal`. |
-| Ngữ nghĩa | Kết quả, điều kiện lọc, thứ tự, quy tắc làm tròn | Cùng giỏ hàng có cùng tổng tiền. |
-| Biên dữ liệu | `null`, rỗng, dữ liệu sai, số âm | Giỏ rỗng trả 0. |
-| Lỗi | Điều kiện lỗi và kiểu exception được công bố | Giá âm ném `IllegalArgumentException`. |
-| Tác dụng phụ | Input có bị thay đổi, trạng thái có được cập nhật hay không | Phép tính không sửa danh sách đầu vào. |
-| Vận hành | Tính đồng thời, consistency, bảo mật hoặc SLO đã cam kết | Không rò dữ liệu qua cache giữa các principal. |
-| Giao thức (nếu có) | HTTP status, JSON schema, event payload, mã lỗi | Client HTTP vẫn đọc được cùng schema. |
+| Signature | Name, visibility, parameter/return types, public structure | `total(List<Line>)` continues to return `BigDecimal`. |
+| Semantics | Results, filtering rules, ordering, rounding rules | The same cart produces the same total amount. |
+| Data boundaries | `null`, empty inputs, malformed data, negative numbers | An empty cart returns 0. |
+| Errors | Error conditions and documented exception types | A negative price throws `IllegalArgumentException`. |
+| Side effects | Whether inputs are mutated or external state is updated | The calculation does not modify the input list. |
+| Operational guarantees | Concurrency, consistency, security, or promised SLOs | No data leakage across principals via caching. |
+| Protocol (if applicable) | HTTP status, JSON schema, event payload, error codes | HTTP clients can still parse the same schema. |
 
-**Cùng chữ ký không đủ.** Nếu `total(...)` trước đây chấp nhận `null`, sau refactor lại ném exception, đây là thay đổi hành vi dù compiler không báo lỗi. Tương tự, đổi thứ tự trả về hoặc đổi quy tắc làm tròn có thể làm hỏng client.
+**Matching signatures alone is not enough.** If `total(...)` previously accepted `null` and after refactoring throws an exception, that is a behavioral change even though the compiler reports no error. Similarly, changing return ordering or rounding rules can break clients.
 
-- **Public API:** interface, public method, DTO, endpoint hoặc sự kiện mà client sử dụng và quan sát.
-- **Implementation:** vòng lặp, Stream, repository, class nội bộ, thuật toán, cache, adapter hoặc thư viện phía sau API.
-- **Published contract:** những điều đã hứa qua tài liệu, JavaDoc, schema và test. Đừng coi mọi chi tiết tình cờ của implementation cũ là cam kết bắt buộc.
+- **Public API:** interfaces, public methods, DTOs, endpoints, or events that clients use and observe.
+- **Implementation:** loops, Streams, repositories, internal classes, algorithms, caches, adapters, or libraries behind the API.
+- **Published contract:** promises made through documentation, JavaDoc, schemas, and tests. Do not treat every accidental quirk of the old implementation as a binding guarantee.
 
-## 2. Phân biệt thay đổi tương thích và breaking change
+## 2. Distinguishing Compatible Changes from Breaking Changes
 
-| Thay đổi | Nhận định |
+| Change | Assessment |
 | --- | --- |
-| Thay vòng lặp bằng Stream nhưng giữ input/output, lỗi, thứ tự và side effect đã hứa | Có thể tương thích. |
-| Chuyển từ repository cũ sang repository mới, giữ dữ liệu và chính sách consistency | Có thể tương thích. |
-| Xóa, đổi tên public method hoặc thay tham số/return type | Thường phá vỡ source và có thể phá binary compatibility. |
-| Giữ chữ ký nhưng đổi xử lý `null` hoặc exception | Breaking change về hành vi nếu đã có cam kết. |
-| Đổi từ danh sách có thứ tự sang thứ tự không xác định | Breaking change nếu thứ tự được cam kết. |
-| Thêm abstract method vào interface có implementer bên ngoài | Rủi ro lớn; implementer hiện có không có method khi được gọi. |
-| Thêm `default method` của Java 8 | Có thể giúp mở rộng nhưng vẫn phải kiểm tra xung đột tên/default. |
-| Dùng `double` thay `BigDecimal` cho tiền | Rủi ro thay đổi tính chính xác và semantics. |
+| Replacing a loop with a Stream while keeping inputs/outputs, errors, ordering, and promised side effects | Potentially compatible. |
+| Migrating from an old repository to a new repository while preserving data and consistency policy | Potentially compatible. |
+| Removing, renaming a public method, or changing parameter/return types | Usually breaks source compatibility and may break binary compatibility. |
+| Keeping signature but changing `null` handling or exceptions | Behavioral breaking change if previously promised. |
+| Changing from an ordered list to an unspecified order | Breaking change if ordering was promised. |
+| Adding an abstract method to an interface with external implementers | High risk; existing implementers lack the method when invoked. |
+| Adding a Java 8 `default method` | Can help evolution, though name/default conflicts must still be checked. |
+| Using `double` instead of `BigDecimal` for money | Risk of altering precision and semantics. |
 
-Nên coi việc "có thể tương thích" là giả thuyết cần chứng minh bằng test, không phải sự bảo đảm chỉ từ việc code mới chạy.
+Treat "potentially compatible" as a hypothesis to prove with tests, not a guarantee derived merely from the new code running.
 
-## 3. Java 8: ổn định interface, thay implementation
+## 3. Java 8: Keep the Interface Stable, Swap the Implementation
 
-Java 8 vẫn đóng vai trò quan trọng trong cách viết Java hiện đại với `interface`, lambda, method reference, `@FunctionalInterface` và Stream. Ví dụ này dùng **hai implementation** cho cùng một contract tính tiền: cách cũ dùng `for`, cách mới dùng Stream.
+Java 8 continues to play an important role in modern Java through `interface`, lambdas, method references, `@FunctionalInterface`, and Streams. This example uses **two implementations** for the same billing contract: the old one uses a `for` loop, the new one uses a Stream.
 
-**Hợp đồng `TotalCalculator.total(lines)`:**
+**Contract of `TotalCalculator.total(lines)`:**
 
-1. Tổng bằng `price × quantity` của từng dòng, dùng `BigDecimal`.
-2. Danh sách rỗng trả tổng 0; không làm thay đổi input.
-3. `lines == null` hoặc một phần tử `null` gây `NullPointerException`.
-4. Giá hoặc số lượng âm gây `IllegalArgumentException`.
-5. Cùng dữ liệu hợp lệ cho cùng giá trị số; caller không phải biết thuật toán.
+1. Total equals `price × quantity` across each line, using `BigDecimal`.
+2. An empty list returns total 0; input is never mutated.
+3. `lines == null` or a `null` element throws `NullPointerException`.
+4. Negative price or quantity throws `IllegalArgumentException`.
+5. Identical valid inputs yield the same numerical value; callers do not need to know the algorithm.
 
-### Ví dụ Java hoàn chỉnh
+### Complete Java Example
 
-Lưu file **`ApiContractDemo.java`**:
+Save file **`ApiContractDemo.java`**:
 
 ```java
 import java.math.BigDecimal;
@@ -90,7 +90,7 @@ public class ApiContractDemo {
         return line.price.multiply(BigDecimal.valueOf(line.quantity));
     }
 
-    // Implementation cũ: vòng lặp.
+    // Old implementation: loop.
     static final class LoopCalculator implements TotalCalculator {
         @Override
         public BigDecimal total(List<Line> lines) {
@@ -103,7 +103,7 @@ public class ApiContractDemo {
         }
     }
 
-    // Implementation mới: Stream (Java 8).
+    // New implementation: Stream (Java 8).
     static final class StreamCalculator implements TotalCalculator {
         @Override
         public BigDecimal total(List<Line> lines) {
@@ -114,7 +114,7 @@ public class ApiContractDemo {
         }
     }
 
-    // Caller chỉ phụ thuộc TotalCalculator.
+    // Caller depends only on TotalCalculator.
     static final class CheckoutService {
         private final TotalCalculator calculator;
 
@@ -127,7 +127,7 @@ public class ApiContractDemo {
         }
     }
 
-    // Test qua interface, dùng lại cho cả hai implementation.
+    // Tests against the interface, reused for both implementations.
     static void verifyContract(TotalCalculator calculator) {
         List<Line> cart = Arrays.asList(
                 new Line("12.50", 2),
@@ -148,14 +148,14 @@ public class ApiContractDemo {
             calculator.total(Arrays.asList(new Line("-1.00", 1)));
             throw new AssertionError("negative price accepted");
         } catch (IllegalArgumentException expected) {
-            // Đúng kiểu lỗi theo contract.
+            // Expected error type per contract.
         }
 
         try {
             calculator.total(null);
             throw new AssertionError("null input accepted");
         } catch (NullPointerException expected) {
-            // Đúng kiểu lỗi theo contract.
+            // Expected error type per contract.
         }
     }
 
@@ -179,7 +179,7 @@ public class ApiContractDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+ (ví dụ chỉ dùng API đã tồn tại từ Java 8):
+Compile and run on JDK 17+ (the example uses only APIs available since Java 8):
 
 ```bash
 javac ApiContractDemo.java
@@ -194,36 +194,36 @@ Stream: 31.00
 Contract: PASS
 ```
 
-**Vì sao contract được giữ?** `CheckoutService` vẫn gọi `calculator.total(lines)`, không biết hoặc phụ thuộc loại implementation. Cả hai cách cộng đều giữ kết quả, validation, kiểu exception, hành vi với danh sách rỗng và không sửa `cart`. Hàm `lineTotal` thống nhất kiểm tra phần tử; `BigDecimal` phù hợp để biểu diễn giá trị thập phân chính xác trong phép cộng/nhân ở ví dụ.
+**Why is the contract preserved?** `CheckoutService` still calls `calculator.total(lines)` without knowing or depending on the implementation type. Both summation strategies preserve results, validation, exception types, empty-list behavior, and leave `cart` unmodified. `lineTotal` centralizes element validation; `BigDecimal` accurately represents decimal values during addition/multiplication in the example.
 
-`verifyContract` mô phỏng **contract test dùng chung**. Trong dự án thật, hãy đưa nó vào JUnit 5, bổ sung dữ liệu lớn, phần tử null, số lượng âm, trạng thái đồng thời, tác dụng phụ, quy tắc làm tròn và các trường hợp theo yêu cầu nghiệp vụ. Ví dụ trên chưa quy định thuế, tiền tệ, chiết khấu hay scale của kết quả; API thanh toán thực tế cần đặc tả những chính sách đó.
+`verifyContract` models a **shared contract test**. In a real project, move it to JUnit 5 and add tests for large datasets, `null` elements, negative quantities, concurrency, side effects, rounding rules, and business-specific edge cases. The example above does not specify tax, currency, discounts, or result scale; real payment APIs must specify those policies.
 
-### Lambda và method reference
+### Lambdas and Method References
 
-Do `TotalCalculator` chỉ có một abstract method, có thể tạo implementation bằng Java 8 lambda/method reference (các dòng sau đặt trong phạm vi `ApiContractDemo`):
+Because `TotalCalculator` has only one abstract method, implementations can be created via Java 8 lambdas or method references (place the lines below within `ApiContractDemo` scope):
 
 ```java
 TotalCalculator viaReference = new StreamCalculator()::total;
 TotalCalculator viaLambda = lines -> new LoopCalculator().total(lines);
 ```
 
-`@FunctionalInterface` giúp compiler phát hiện việc vô tình thêm abstract method làm lambda của client không còn phù hợp. Trong ứng dụng, có thể chọn implementation bằng factory hoặc dependency injection mà không thay đổi code gọi interface.
+`@FunctionalInterface` helps the compiler catch accidental additions of a second abstract method that would break client lambdas. In applications, implementations can be selected via factories or dependency injection without changing code that calls the interface.
 
-## 4. Bốn lớp tương thích phải phân biệt
+## 4. Four Layers of Compatibility to Distinguish
 
-**Source compatibility:** client có thể biên dịch lại không sửa code. Đổi tên/signature, thêm overload gây nhập nhằng hoặc đổi checked exception công bố có thể phá vỡ nguồn.
+**Source compatibility:** clients can recompile without code edits. Renaming/changing signatures, adding ambiguous overloads, or altering declared checked exceptions can break source compatibility.
 
-**Binary compatibility:** client đã biên dịch vẫn liên kết với phiên bản thư viện mới. Xóa method, đổi descriptor hoặc thu hẹp visibility có thể gây `NoSuchMethodError`, `IllegalAccessError` hoặc lỗi liên kết khác. Source mới biên dịch thành công không tự chứng minh JAR cũ chạy được.
+**Binary compatibility:** precompiled clients still link against the new library version. Removing methods, changing descriptors, or narrowing visibility can cause `NoSuchMethodError`, `IllegalAccessError`, or other linkage errors. Compiling new source cleanly does not prove existing JARs will still run.
 
-**Behavioral compatibility:** kết quả, lỗi, thứ tự, nullability, side effect và bảo đảm trạng thái/đồng thời đã hứa được giữ. Hai phiên bản có thể source/binary compatible nhưng behavior incompatible.
+**Behavioral compatibility:** promised results, errors, ordering, nullability, side effects, and state/concurrency guarantees are preserved. Two versions can be source- and binary-compatible yet behaviorally incompatible.
 
-**Wire/schema compatibility:** API qua HTTP, JSON, gRPC, event hoặc cơ sở dữ liệu có hợp đồng field, kiểu dữ liệu, error code, HTTP status, quyền truy cập và khả năng tương thích message. Giữ nguyên Java interface bên server không đủ để chứng minh HTTP client an toàn.
+**Wire/schema compatibility:** APIs over HTTP, JSON, gRPC, events, or databases have contracts on fields, types, error codes, HTTP statuses, permissions, and message compatibility. Keeping a server-side Java interface unchanged does not guarantee HTTP clients remain safe.
 
-Chọn loại tương thích dựa trên **client được hỗ trợ**; không phải API nào cũng cần kiểm tra cả bốn lớp.
+Select compatibility checks based on **which clients are supported**; not every API requires checking all four layers.
 
-## 5. Tiến hóa Java 8 interface đúng cách
+## 5. Evolving Java 8 Interfaces Properly
 
-Java 8 hỗ trợ `default method` và `static method` trong interface. Default method đôi khi giúp mở rộng API mà không yêu cầu mọi class triển khai viết code mới ngay:
+Java 8 supports `default` methods and `static` methods on interfaces. Default methods sometimes allow extending an API without requiring every implementing class to add new code immediately:
 
 ```java
 interface GreetingService {
@@ -235,42 +235,42 @@ interface GreetingService {
 }
 ```
 
-Interface trên vẫn có duy nhất một abstract method. Tuy nhiên, default method **không bảo đảm tương thích trong mọi tình huống**: class có thể gặp xung đột nếu triển khai hai interface cùng cung cấp default method trùng chữ ký; phương thức mới cũng có thể va chạm với member sẵn có. Khi thêm API, phải biên dịch các client/implementer thực tế và chạy test tương thích.
+The interface above still has only a single abstract method. However, a `default` method **does not guarantee compatibility in every scenario**: a class can hit a conflict if it implements two interfaces providing `default` methods with the same signature; the new method may also collide with an existing member. When adding APIs, compile real clients/implementers and run compatibility tests.
 
-Những cách mở rộng thường hợp lý: giữ method cũ và thêm method mới có contract riêng; dùng interface mở rộng hoặc API version mới khi thay đổi semantics không thể tránh; có migration guide và thời hạn hỗ trợ. `@Deprecated` chỉ thông báo API đang được thay thế, không tự đảm bảo backward compatibility.
+Sensible evolution strategies include: keeping old methods and adding new ones with distinct contracts; introducing an extended interface or new API version when semantic changes are unavoidable; and providing migration guides and support timelines. `@Deprecated` only signals that an API is being superseded and does not guarantee backward compatibility by itself.
 
-## 6. Quy trình refactor có bằng chứng
+## 6. Evidence-Based Refactoring Workflow
 
-1. **Xác định client**: module cùng repository, bên dùng thư viện đã biên dịch, ứng dụng HTTP hoặc event consumer.
-2. **Chụp hợp đồng hiện hành**: chữ ký, input hợp lệ, output, trường hợp biên, exception, thứ tự, mutation, auth, consistency, hiệu năng đã hứa.
-3. **Viết contract test trước refactor**: phải pass trên triển khai cũ, gồm cả lỗi và biên, để làm baseline đáng tin.
-4. **Đổi implementation sau abstraction**: interface, adapter, factory hoặc dependency injection; tránh sửa public signature chỉ để tiện thuật toán mới.
-5. **Chạy cùng test cho cũ/mới**: với `BigDecimal`, `compareTo` so giá trị số, `equals` phân biệt scale. Chọn phép so phù hợp với contract; đừng bỏ qua scale nếu caller đã được hứa scale.
-6. **Kiểm tra tính tương thích thực tế**: build client, thử JAR đã biên dịch nếu binary compatibility quan trọng; schema/consumer-driven contract test cho HTTP và event.
-7. **Triển khai có quan sát**: có thể rollout theo giai đoạn, theo dõi sai lệch kết quả, lỗi, độ trễ, hiệu năng và khả năng rollback.
-8. **Nếu phải phá hợp đồng**: công bố version mới, migration guide, lịch hỗ trợ và kế hoạch loại bỏ API cũ theo chính sách dự án.
+1. **Identify clients**: modules in the same repository, consumers of compiled library JARs, HTTP apps, or event consumers.
+2. **Capture the current contract**: signatures, valid inputs, outputs, edge cases, exceptions, ordering, mutation, auth, consistency, and promised performance.
+3. **Write contract tests before refactoring**: ensure they pass against the old implementation, including error and boundary cases, to establish a reliable baseline.
+4. **Swap the implementation behind an abstraction**: interface, adapter, factory, or dependency injection; avoid changing public signatures merely to suit a new algorithm.
+5. **Run the same tests against old and new**: for `BigDecimal`, `compareTo` compares numeric values while `equals` also distinguishes scale. Choose the comparison matching the contract; do not ignore scale if callers rely on it.
+6. **Verify real compatibility**: build clients, test against precompiled JARs if binary compatibility matters, and run schema/consumer-driven contract tests for HTTP and events.
+7. **Deploy with observability**: roll out in phases if possible, monitoring result discrepancies, errors, latency, performance, and rollback readiness.
+8. **If the contract must break**: publish a new version, migration guide, support schedule, and deprecation plan per project policy.
 
-Một refactor đạt yêu cầu khi client trong phạm vi hỗ trợ vẫn dùng được API, contract test pass, giao thức không sai khác ngoài thỏa thuận, và không phát hiện vi phạm ràng buộc khi quan sát.
+A refactoring succeeds when supported clients continue using the API, contract tests pass, protocols remain within agreed bounds, and observability shows no constraint violations.
 
-## 7. Lỗi phổ biến
+## 7. Common Mistakes
 
-- **Chỉ nhìn chữ ký.** Đổi cách xử lý null, validation, exception hoặc thứ tự là thay đổi đáng kể dù method signature giữ nguyên.
-- **Dùng `parallelStream()` vô điều kiện.** Lambda có side effect, chia sẻ trạng thái hoặc phụ thuộc encounter order có thể gây race hoặc kết quả bất định.
-- **Phụ thuộc thứ tự không cam kết.** Ví dụ, `HashMap` không bảo đảm iteration order.
-- **Giả định collection trả về luôn mutable.** Cần mô tả rõ khả năng sửa, ownership, nullability và ordering nếu client phụ thuộc.
-- **So sánh `BigDecimal` sai mục đích.** `new BigDecimal("2.0").equals(new BigDecimal("2.00"))` là `false`, còn `compareTo` trả 0. Đừng vô tình đổi luật so sánh.
-- **Cho rằng cache trong suốt.** Cache có thể làm sai consistency, staleness và ranh giới bảo mật.
-- **Test chi tiết private method thay cho contract.** Test implementation có thể pass trong khi public behavior bị phá vỡ.
-- **Bỏ qua client JAR cũ.** Unit test trong thư viện mới không chứng minh binary compatibility.
+- **Looking only at signatures.** Changing `null` handling, validation, exceptions, or ordering is a major change even when the method signature stays identical.
+- **Using `parallelStream()` unconditionally.** Lambdas with side effects, shared state, or encounter-order assumptions can introduce races or nondeterministic outputs.
+- **Relying on unspecified ordering.** For instance, `HashMap` does not guarantee iteration order.
+- **Assuming returned collections are always mutable.** Explicitly document mutability, ownership, nullability, and ordering if clients depend on them.
+- **Comparing `BigDecimal` inappropriately.** `new BigDecimal("2.0").equals(new BigDecimal("2.00"))` is `false`, whereas `compareTo` returns 0. Do not accidentally alter comparison semantics.
+- **Assuming caching is transparent.** Caches can affect consistency, staleness, and security boundaries.
+- **Testing private implementation details instead of the contract.** Implementation tests can pass while public behavior is broken.
+- **Ignoring precompiled client JARs.** Unit tests inside the new library do not prove binary compatibility.
 
-## 8. Tình huống tự kiểm tra
+## 8. Self-Check Scenarios
 
-**A.** Method `listNames()` giữ nguyên chữ ký; bản cũ luôn sắp xếp alphabet theo tài liệu, bản mới trả thứ tự bất kỳ. Đây là **behavioral breaking change**.
+**A.** Method `listNames()` keeps its signature; the old version always sorted alphabetically according to documentation, while the new version returns arbitrary order. This is a **behavioral breaking change**.
 
-**B.** `TotalCalculator` chuyển từ vòng lặp sang Stream, giữ giá trị, quy tắc lỗi, không sửa input, client không đổi và contract test pass. Đây là **thay implementation, giữ contract**.
+**B.** `TotalCalculator` switches from a loop to a Stream, preserves values, error rules, and input immutability, leaves clients unchanged, and passes contract tests. This is **changing the implementation while preserving the contract**.
 
-**C.** Một functional interface được nhiều client triển khai bằng lambda. Thêm abstract method thứ hai sẽ phá các lambda này; xem xét default method hoặc interface riêng, rồi kiểm tra xung đột.
+**C.** A functional interface is implemented by many clients using lambdas. Adding a second abstract method will break those lambdas; consider a `default` method or a separate interface, then check for conflicts.
 
-## 9. Ghi nhớ
+## 9. Key Takeaway
 
-Chỉ số quan trọng của việc thay implementation là **những lời hứa API được giữ bằng bằng chứng**, không phải code mới trông sạch hơn. Interface, lambda, method reference và Stream từ Java 8 vẫn là kỹ thuật hữu ích trong Java hiện đại. Xác định contract, kiểm thử qua public surface, cô lập chi tiết thực thi và quản lý breaking change có chủ đích.
+The true measure of replacing an implementation is **API promises verified with evidence**, not cleaner-looking new code. Interfaces, lambdas, method references, and Streams from Java 8 remain practical tools in modern Java. Define the contract, test through the public surface, isolate implementation details, and manage breaking changes deliberately.

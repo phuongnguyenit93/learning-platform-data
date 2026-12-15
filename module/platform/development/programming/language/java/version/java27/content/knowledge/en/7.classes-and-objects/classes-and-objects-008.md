@@ -1,14 +1,14 @@
-# Lớp lồng nhau, lớp cục bộ và lớp ẩn danh trong Java 27
+# Nested Classes, Local Classes, and Anonymous Classes in Java 27
 
-Trong chương **Lớp và đối tượng**, một câu hỏi thường gặp là: khi một kiểu chỉ phục vụ cho một lớp hoặc một phương thức, có nhất thiết phải khai báo nó thành một lớp riêng ở cấp package hay không? Java cho phép định nghĩa lớp bên trong lớp khác hoặc ngay trong một khối lệnh. Nhờ vậy, ta có thể đặt một kiểu gần nơi nó được sử dụng, giới hạn phạm vi truy cập và tổ chức mã theo quan hệ giữa các thành phần.
+In the **Classes and Objects** chapter, a common question arises: when a type serves only a single class or method, is it really necessary to declare it as a separate package-level class? Java allows defining a class inside another class or directly inside a block of statements. Doing so lets you place a type close to where it is used, restrict its access scope, and organize code around component relationships.
 
-Trong Java 27, các hình thức quan trọng gồm **lớp thành viên `static` (static nested class)**, **lớp thành viên không `static` (inner member class)**, **lớp cục bộ (local class)** và **lớp ẩn danh (anonymous class)**. Chúng khác nhau ở tên, vị trí khai báo, phạm vi truy cập, sự gắn kết với đối tượng bao ngoài và cách khởi tạo.
+In Java 27, the primary forms are **static nested classes**, **non-static member classes (inner member classes)**, **local classes**, and **anonymous classes**. They differ in name, declaration site, access scope, association with an enclosing object, and instantiation syntax.
 
-Bài viết tập trung vào các quy tắc vẫn áp dụng trong Java 27. Một số hướng dẫn cũ nói rằng inner class không được khai báo thành viên `static`; hạn chế đó đã thay đổi từ Java 16. Khi tra cứu, nên đối chiếu **Java Language Specification (JLS) phiên bản hiện hành** thay vì dựa vào các bài viết dành riêng cho Java 8.
+This article focuses on rules still applicable in Java 27. Some older guides state that inner classes cannot declare `static` members; that restriction changed in Java 16. When looking things up, cross-check against the **current Java Language Specification (JLS)** rather than relying on articles written specifically for Java 8.
 
-## 1. Tổng quan và thuật ngữ
+## 1. Overview and terminology
 
-Một **nested class** là lớp được khai báo bên trong phần thân của một lớp hoặc interface khác. Theo JLS, nested class có thể là lớp thành viên, lớp cục bộ hoặc lớp ẩn danh. Thuật ngữ **inner class** chỉ những nested class không được khai báo `static` một cách tường minh hay ngầm định.
+A **nested class** is a class declared inside the body of another class or interface. According to the JLS, a nested class can be a member class, a local class, or an anonymous class. The term **inner class** refers specifically to nested classes that are neither explicitly nor implicitly declared `static`.
 
 ```java
 class Workspace {
@@ -31,16 +31,16 @@ class Workspace {
 }
 ```
 
-| Loại | Có tên riêng? | Vị trí khai báo | Gắn ngầm với instance bao ngoài? |
+| Kind | Has its own name? | Declaration site | Implicitly bound to enclosing instance? |
 | --- | --- | --- | --- |
-| Static nested member class | Có | Thân lớp hoặc interface | Không |
-| Inner member class | Có | Thân lớp, không `static` | Có, khi được tạo với instance bao ngoài |
-| Local normal class | Có | Khối lệnh, chẳng hạn thân phương thức | Tùy ngữ cảnh tạo; không có enclosing instance khi khai báo trong static context |
-| Anonymous class | Không có tên khai báo | Biểu thức `new ... { ... }` | Tùy ngữ cảnh tạo; không có enclosing instance khi ở static context |
+| Static nested member class | Yes | Body of a class or interface | No |
+| Inner member class | Yes | Body of a class, non-`static` | Yes, when created with an enclosing instance |
+| Local normal class | Yes | Statement block, such as a method body | Depends on creation context; no enclosing instance when declared in a static context |
+| Anonymous class | No declared name | Expression `new ... { ... }` | Depends on creation context; no enclosing instance when in a static context |
 
-Một nested `record`, `enum`, hoặc lớp thành viên được khai báo trong interface có tính chất **ngầm định `static`** theo các quy tắc tương ứng. Đừng đồng nhất tất cả các loại lớp đặt bên trong lớp khác với inner class.
+A nested `record`, `enum`, or member class declared inside an interface is **implicitly `static`** under the corresponding rules. Do not equate every class placed inside another class with an inner class.
 
-### Quan hệ giữa các loại
+### Relationship between kinds
 
 ```text
 Nested class
@@ -54,11 +54,11 @@ Nested class
 └── Anonymous class (inner)
 ```
 
-Trong Java 27 còn có thể khai báo **local interface** trong một khối lệnh; local interface ngầm định `static` và không phải một inner class. Phần tiếp theo đi sâu vào bốn hình thức lớp thường gặp trong thiết kế ứng dụng.
+In Java 27 you can also declare a **local interface** inside a statement block; a local interface is implicitly `static` and is not an inner class. The sections below explore the four class forms commonly encountered in application design.
 
-## 2. Static nested class: nhóm kiểu hỗ trợ cùng lớp bao ngoài
+## 2. Static nested classes: grouping helper types with the enclosing class
 
-Một lớp thành viên khai báo với `static` là thành viên của kiểu bao ngoài. Nó **không tự giữ một tham chiếu đến đối tượng bao ngoài**. Có thể tạo đối tượng của nó mà không cần khởi tạo đối tượng lớp bao ngoài trước.
+A member class declared with `static` is a member of the enclosing type. It **does not automatically hold a reference to an enclosing object**. Objects of this class can be instantiated without first creating an object of the enclosing class.
 
 ```java
 public class ApiClient {
@@ -89,18 +89,18 @@ public class ApiClient {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 ApiClient.Options options = new ApiClient.Options(5_000);
 System.out.println(options.timeoutMillis()); // 5000
 ```
 
-Không có lệnh `new ApiClient(...)` nào cần được thực thi chỉ để tạo `Options`. Tên kiểu đầy đủ trong mã nguồn là `ApiClient.Options`. Trong phạm vi có thể truy cập, nested class tuân theo các quy tắc access modifier (`private`, `protected`, package-private, `public`) như các thành viên khác của lớp.
+No `new ApiClient(...)` call needs to execute just to instantiate `Options`. Its full type name in source code is `ApiClient.Options`. Within accessible scope, nested classes follow access modifier rules (`private`, `protected`, package-private, `public`) like other class members.
 
-### 2.1. Truy cập trạng thái bao ngoài
+### 2.1. Accessing enclosing state
 
-Lớp `static` lồng nhau có thể truy cập thành viên `static` của lớp bao ngoài trực tiếp và thành viên instance khi có một tham chiếu đến instance cụ thể. Mức truy cập `private` không ngăn hai lớp thuộc cùng nest truy cập thành viên của nhau theo quy tắc ngôn ngữ.
+A `static` nested class can access `static` members of the enclosing class directly, and instance members when given a reference to a concrete instance. `private` access does not prevent two classes in the same nest from accessing each other's members per language rules.
 
 ```java
 class Order {
@@ -119,23 +119,23 @@ class Order {
 }
 ```
 
-Ở đây, `Calculator` truy cập `order.total` qua một đối tượng `Order` được truyền vào. Viết `return total + DEFAULT_FEE` trong phương thức của `Calculator` sẽ không hợp lệ vì không có đối tượng `Order` ngầm định để lấy `total`.
+Here, `Calculator` accesses `order.total` through an `Order` object passed in. Writing `return total + DEFAULT_FEE` inside `Calculator`'s method would be invalid because there is no implicit `Order` object from which to read `total`.
 
-### 2.2. Khi nào nên dùng?
+### 2.2. When should you use it?
 
-Static nested class phù hợp khi kiểu hỗ trợ có quan hệ chặt với lớp bao ngoài nhưng không cần sống cùng một instance cụ thể, ví dụ:
+Static nested classes fit when a helper type is tightly related to the enclosing class yet does not need to live alongside a specific instance, for example:
 
-- `Request.Options` để mô tả cấu hình request.
-- `Graph.Node` khi node là chi tiết triển khai của một cấu trúc dữ liệu.
-- Lớp kết quả hoặc helper chỉ phục vụ một abstraction và cần giới hạn khả năng truy cập từ bên ngoài.
+- `Request.Options` to describe request configuration.
+- `Graph.Node` when a node is an implementation detail of a data structure.
+- Result or helper classes serving a single abstraction whose external accessibility should be restricted.
 
-Nếu kiểu không cần trạng thái của instance bao ngoài, `static nested class` thường là lựa chọn mặc định rõ ràng hơn inner member class.
+If the type does not need the enclosing instance's state, a `static nested class` is usually a clearer default choice than an inner member class.
 
-## 3. Inner member class: gắn với một instance bao ngoài
+## 3. Inner member classes: bound to an enclosing instance
 
-Inner member class là lớp thành viên **không khai báo `static`**. Khi khởi tạo, đối tượng inner member class có một enclosing instance tương ứng. Nhờ đó, mã trong inner class có thể truy cập thành viên instance của đối tượng bao ngoài, kể cả `private`, khi các quy tắc phạm vi cho phép.
+An inner member class is a member class **not declared `static`**. When instantiated, an inner member class object has a corresponding enclosing instance. Consequently, code inside the inner class can access instance members of the enclosing object, including `private` ones, as permitted by scope rules.
 
-Ví dụ một playlist có đối tượng con theo dõi vị trí đọc:
+Example of a playlist with a child object tracking the read position:
 
 ```java
 import java.util.List;
@@ -168,7 +168,7 @@ public class Playlist {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 Playlist playlist = new Playlist(List.of("Track A", "Track B"));
@@ -180,24 +180,24 @@ System.out.println(first.next());  // Track A
 System.out.println(second.next()); // Track A
 ```
 
-Hai đối tượng `Cursor` có vị trí `position` riêng nhưng cùng gắn với một playlist. Trong `Cursor`, biểu thức `tracks.size()` được phân giải đến trạng thái `tracks` của enclosing `Playlist`.
+Two `Cursor` objects have separate `position` values yet share the same playlist. Inside `Cursor`, the expression `tracks.size()` resolves to the `tracks` state of the enclosing `Playlist`.
 
-### 3.1. Cú pháp tạo inner member class
+### 3.1. Syntax for instantiating an inner member class
 
-Từ bên ngoài lớp bao ngoài, cần có một instance để gọi `new` theo cú pháp:
+From outside the enclosing class, you need an instance to call `new` using the syntax:
 
 ```java
 Playlist outer = new Playlist(List.of("A"));
 Playlist.Cursor cursor = outer.new Cursor();
 ```
 
-Bên trong phương thức instance của `Playlist`, có thể viết `new Cursor()` vì đã có enclosing instance là `this`. Trong một phương thức `static`, không có enclosing instance ngầm định; cần lấy hoặc tạo một đối tượng `Playlist` để khởi tạo `Cursor`.
+Inside an instance method of `Playlist`, you can write `new Cursor()` because the enclosing instance `this` is already available. Inside a `static` method, there is no implicit enclosing instance; you must obtain or create a `Playlist` object to instantiate `Cursor`.
 
-Không thể viết `new Playlist.Cursor()` như cách tạo static nested class. Đó là lỗi biên dịch vì một `Cursor` cần được liên kết với một `Playlist` cụ thể.
+You cannot write `new Playlist.Cursor()` as you would for a static nested class. That is a compile error because a `Cursor` must be associated with a concrete `Playlist`.
 
-### 3.2. `this` và `Outer.this`
+### 3.2. `this` and `Outer.this`
 
-Trong inner class, `this` chỉ **đối tượng inner hiện tại**. Muốn nêu rõ đối tượng bao ngoài, dùng `OuterClass.this`:
+Inside an inner class, `this` refers to the **current inner object**. To specify the enclosing object, use `OuterClass.this`:
 
 ```java
 class Counter {
@@ -207,24 +207,24 @@ class Counter {
         private int value = 1;
 
         void print() {
-            System.out.println(this.value);         // 1, của View
-            System.out.println(Counter.this.value); // 10, của Counter
+            System.out.println(this.value);         // 1, belonging to View
+            System.out.println(Counter.this.value); // 10, belonging to Counter
         }
     }
 }
 ```
 
-`Counter.this` chỉ hợp lệ khi tại vị trí đó thực sự có enclosing instance `Counter`. Trong static nested class, không có `Counter.this` ngầm định.
+`Counter.this` is valid only when an enclosing `Counter` instance actually exists at that point. In a static nested class, there is no implicit `Counter.this`.
 
-### 3.3. Vòng đời và giữ tham chiếu
+### 3.3. Lifecycles and retaining references
 
-Inner member class có liên hệ với đối tượng bao ngoài. Nếu một đối tượng inner được đưa vào cache, callback hoặc queue tồn tại lâu, nó có thể đồng thời giữ cho đối tượng bao ngoài còn reachable và chưa được thu hồi. Điều này cần được cân nhắc khi inner class nắm giữ những đối tượng lớn hoặc tài nguyên có vòng đời ngắn.
+An inner member class maintains a link to its enclosing object. If an inner object is stored in a long-lived cache, callback, or queue, it can simultaneously keep the enclosing object reachable and prevent garbage collection. Consider this carefully when the inner class encloses large objects or short-lived resources.
 
-Không phải tình huống nào cũng là memory leak: giữ đối tượng bao ngoài có thể chính là hành vi cần thiết. Nhưng nếu inner class chỉ cần một dữ liệu nhỏ, hãy cân nhắc static nested class và truyền đúng dữ liệu đó qua constructor.
+Not every case is a memory leak: retaining the enclosing object may be the exact behavior required. However, if the inner class only needs a small piece of data, consider a static nested class and pass just that data via its constructor.
 
-## 4. Lớp lồng nhau và generic
+## 4. Nested classes and generics
 
-Một inner member class có thể tham chiếu đến type parameter của lớp bao ngoài. Static nested class không thể dùng trực tiếp type parameter thuộc instance của lớp bao ngoài vì nó không phụ thuộc vào một cách tham số hóa cụ thể của enclosing class.
+An inner member class can reference the type parameters of its enclosing class. A static nested class cannot directly use instance-level type parameters of its enclosing class because it does not depend on any specific parameterization of the enclosing class.
 
 ```java
 class Box<T> {
@@ -254,7 +254,7 @@ class Box<T> {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Box<String> box = new Box<>("Java 27");
@@ -265,11 +265,11 @@ Box.Metadata<Integer> metadata = new Box.Metadata<>(27);
 System.out.println(metadata.tag()); // 27
 ```
 
-`View` gắn với `Box<String>` cụ thể nên có thể trả `T` (`String` trong ví dụ). `Metadata<U>` khai báo type parameter `U` riêng; không dùng trực tiếp `T` của `Box<T>`.
+`View` is bound to a specific `Box<String>`, so it can return `T` (`String` in the example). `Metadata<U>` declares its own type parameter `U`; it does not directly use `T` from `Box<T>`.
 
-## 5. Local class: lớp có tên chỉ dùng trong một khối lệnh
+## 5. Local classes: named classes used only within a block
 
-**Local class** được khai báo ngay trong một block, thường là thân phương thức, constructor hoặc initializer. Local normal class có tên nhưng phạm vi sử dụng của tên đó chỉ nằm trong block theo quy tắc scope. Local class hữu ích khi một thao tác cần một đối tượng có trạng thái, nhiều phương thức hoặc constructor riêng, nhưng kiểu triển khai không cần xuất hiện như một member class của lớp lớn.
+A **local class** is declared directly inside a block, typically a method body, constructor, or initializer. A local normal class has a name, yet that name's scope is confined to the block according to scoping rules. Local classes are helpful when an operation needs an object with state, multiple methods, or its own constructors, without exposing the implementation type as a member class of the larger class.
 
 ```java
 public class ReportService {
@@ -301,28 +301,28 @@ public class ReportService {
 }
 ```
 
-`PrefixFormatter` chỉ có tên ở trong phương thức `withPrefix`. Sau khi phương thức trả về, đối tượng vẫn có thể tiếp tục tồn tại vì kết quả được giữ trong biến kiểu `Formatter`. Việc kiểu triển khai có phạm vi tên cục bộ **không giới hạn vòng đời của đối tượng** vào thời điểm thực thi phương thức.
+`PrefixFormatter` is named only inside `withPrefix`. After the method returns, the object can continue to live because the result is held in a `Formatter`-typed variable. Having a locally scoped class name **does not limit the object's lifetime** to the method execution.
 
-### 5.1. Phạm vi và giới hạn khai báo
+### 5.1. Scope and declaration restrictions
 
-Tên local class chỉ nằm trong phạm vi được JLS quy định, bắt đầu từ vị trí khai báo và kéo dài trong block tương ứng. Không thể tham chiếu `PrefixFormatter` trực tiếp từ `main` trong ví dụ trên.
+A local class's name is in scope only as defined by the JLS, starting at its declaration point and extending through the corresponding block. `PrefixFormatter` cannot be referenced directly from `main` in the example above.
 
-Local class không được khai báo với modifier truy cập `public`, `protected`, `private`, cũng không được viết `static` trên chính khai báo local class. Theo Java 27, local class/interface cũng không được khai báo `sealed` hoặc `non-sealed`. Có thể dùng `final` hay `abstract` cho local normal class khi phù hợp.
+Local classes cannot be declared with access modifiers `public`, `protected`, or `private`, nor can `static` be written on the local class declaration itself. In Java 27, local classes/interfaces also cannot be declared `sealed` or `non-sealed`. You can use `final` or `abstract` on local normal classes when appropriate.
 
-Ví dụ không hợp lệ:
+Invalid examples:
 
 ```java
 void method() {
-    // private class Helper {} // Sai: local class không có access modifier
-    // static class Helper {}  // Sai: không khai báo local class là static
+    // private class Helper {} // Invalid: local classes have no access modifiers
+    // static class Helper {}  // Invalid: cannot declare a local class static
 }
 ```
 
-Local class **khác** static nested member class ở vị trí khai báo: `static class Helper` là cú pháp của lớp thành viên trong một lớp bao ngoài, không phải khai báo lớp cục bộ trong phương thức.
+A local class **differs** from a static nested member class by declaration site: `static class Helper` is member-class syntax inside an enclosing class, not a local class declaration inside a method.
 
-### 5.2. Truy cập biến cục bộ: `final` hoặc effectively final
+### 5.2. Accessing local variables: `final` or effectively final
 
-Local class có thể đọc biến cục bộ và tham số từ phạm vi bao quanh khi những biến đó là `final` hoặc **effectively final** (không bị gán lại sau khi đã được khởi tạo theo quy tắc ngôn ngữ).
+A local class can read local variables and parameters from its enclosing scope when those variables are `final` or **effectively final** (never reassigned after being initialized according to language rules).
 
 ```java
 static Runnable buildTask(String message) {
@@ -339,9 +339,9 @@ static Runnable buildTask(String message) {
 }
 ```
 
-Ở đây, `prefix` và tham số `message` đều không bị gán lại. Vì vậy chúng được phép được local class sử dụng. Nếu thêm `prefix = "DEBUG";` trong cùng phương thức sau khi khởi tạo, `prefix` không còn effectively final và đoạn local class tham chiếu nó sẽ gây lỗi biên dịch.
+Here, neither `prefix` nor parameter `message` is reassigned, so the local class is permitted to use them. Adding `prefix = "DEBUG";` in the same method after initialization makes `prefix` no longer effectively final, and the local class referencing it triggers a compile error.
 
-Quy tắc áp dụng cho **biến tham chiếu**, không biến đối tượng thành immutable. Ví dụ:
+The rule applies to the **reference variable**, without making the referenced object immutable. Example:
 
 ```java
 static Runnable taskWithBuffer() {
@@ -350,7 +350,7 @@ static Runnable taskWithBuffer() {
     class Task implements Runnable {
         @Override
         public void run() {
-            messages.add("Executed"); // Hợp lệ: không gán lại messages
+            messages.add("Executed"); // Valid: messages is not reassigned
         }
     }
 
@@ -358,11 +358,11 @@ static Runnable taskWithBuffer() {
 }
 ```
 
-`messages` vẫn effectively final vì không có phép gán tham chiếu mới cho biến. Đối tượng `ArrayList` mà nó trỏ tới vẫn có thể thay đổi. Nếu task chạy đồng thời trên nhiều thread, việc dùng collection mutable còn đòi hỏi thiết kế đồng bộ phù hợp; quy tắc effectively final tự nó không bảo đảm thread safety.
+`messages` remains effectively final because no new reference is assigned to the variable. The `ArrayList` object it points to can still be mutated. If the task runs concurrently across threads, using a mutable collection also demands appropriate synchronization; the effectively final rule alone does not guarantee thread safety.
 
-### 5.3. Local class trong static context
+### 5.3. Local classes in static contexts
 
-Local normal class cũng có thể được khai báo bên trong phương thức `static` như ví dụ `withPrefix`. Khi đó, lớp được khai báo không có enclosing instance của lớp bao ngoài tại vị trí đó. Nó vẫn có thể capture các biến cục bộ effectively final.
+A local normal class can also be declared inside a `static` method as in the `withPrefix` example. In that case, the declared class has no enclosing instance of the outer class at that site. It can still capture effectively final local variables.
 
 ```java
 class Processor {
@@ -374,8 +374,8 @@ class Processor {
         class Task implements Runnable {
             @Override
             public void run() {
-                System.out.println(localValue); // Hợp lệ
-                // System.out.println(instanceValue); // Sai: thiếu Processor instance
+                System.out.println(localValue); // Valid
+                // System.out.println(instanceValue); // Invalid: missing Processor instance
             }
         }
 
@@ -384,11 +384,11 @@ class Processor {
 }
 ```
 
-Không nên suy rằng mọi local class đều tự giữ đối tượng bao ngoài. Cần xem nó được khai báo và khởi tạo trong instance context hay static context.
+Do not assume every local class automatically retains an enclosing object. Check whether it is declared and instantiated in an instance context or a static context.
 
-### 5.4. Local record, enum và interface trong Java 27
+### 5.4. Local records, enums, and interfaces in Java 27
 
-Java còn hỗ trợ record, enum và normal interface được khai báo cục bộ. **Local record, local enum và local interface có tính `static` ngầm định**. Vì thế, chúng không tự capture biến cục bộ như một local normal class.
+Java also supports locally declared records, enums, and normal interfaces. **Local records, local enums, and local interfaces are implicitly `static`**. Therefore, they do not automatically capture local variables the way a local normal class does.
 
 ```java
 static void printResult(int quantity) {
@@ -399,13 +399,13 @@ static void printResult(int quantity) {
 }
 ```
 
-Giá trị `quantity` ở đây được **truyền tường minh vào constructor của record**. Phương thức được khai báo trong `Result` không thể tự đọc biến `quantity` bên ngoài bằng tên như local normal class capture biến. Khi chỉ cần một nhóm dữ liệu có tên và không cần trạng thái bao ngoài, local record là lựa chọn gọn và rõ nghĩa.
+Here `quantity` is **explicitly passed into the record constructor**. Methods declared in `Result` cannot directly read the outer `quantity` variable by name the way a local normal class captures variables. When you only need a named data bundle without enclosing state, a local record is concise and expressive.
 
-## 6. Anonymous class: khai báo kiểu và tạo đối tượng ngay tại chỗ
+## 6. Anonymous classes: declaring a type and creating an object inline
 
-Anonymous class không có tên khai báo và được tạo bởi một biểu thức khởi tạo đối tượng kèm class body. Nó có thể **triển khai một interface** hoặc **mở rộng một class cho phép kế thừa**. Đây là một lớp thực sự có thể có field, phương thức và instance initializer.
+An anonymous class has no declared name and is created by an object creation expression combined with a class body. It can **implement an interface** or **extend an inheritable class**. It is a real class that can contain fields, methods, and instance initializers.
 
-### 6.1. Triển khai interface
+### 6.1. Implementing an interface
 
 ```java
 public class AnonymousTaskDemo {
@@ -426,11 +426,11 @@ public class AnonymousTaskDemo {
 }
 ```
 
-`new Runnable() { ... }` không khởi tạo trực tiếp interface `Runnable`. Biểu thức này khai báo một **lớp vô danh mới triển khai `Runnable`** rồi tạo một instance của lớp đó. Mỗi lần biểu thức tạo đối tượng được đánh giá, nó tạo một instance mới với các field riêng.
+`new Runnable() { ... }` does not instantiate the `Runnable` interface directly. This expression declares a **new anonymous class implementing `Runnable`** and creates an instance of it. Each evaluation of the creation expression creates a new instance with its own fields.
 
-### 6.2. Mở rộng lớp có constructor
+### 6.2. Extending a class with a constructor
 
-Anonymous class cũng có thể kế thừa một class, truyền đối số cho constructor của class cha và override hành vi:
+An anonymous class can also extend a class, pass arguments to the superclass constructor, and override behavior:
 
 ```java
 abstract class Notification {
@@ -457,13 +457,13 @@ class NotificationDemo {
 }
 ```
 
-Anonymous class **không được khai báo constructor có tên**. Java tạo anonymous constructor theo quy tắc ngôn ngữ, trong đó constructor của lớp cha được gọi với các đối số thích hợp. Nếu cần khởi tạo field riêng, có thể dùng field initializer hoặc instance initializer. Với logic khởi tạo phức tạp, một lớp có tên thường dễ bảo trì hơn.
+An anonymous class **cannot declare a named constructor**. Java generates an anonymous constructor per language rules, calling the superclass constructor with the supplied arguments. To initialize custom fields, use field initializers or instance initializers. For complex initialization logic, a named class is usually easier to maintain.
 
-Không thể tạo anonymous subclass trực tiếp của một class `final` hoặc `record` (record là final), hay khai báo anonymous implementation trực tiếp của một `sealed` interface có danh sách lớp triển khai cho phép. Quy tắc kế thừa và `permits` vẫn có hiệu lực.
+You cannot directly create an anonymous subclass of a `final` class or `record` (records are final), nor declare an anonymous implementation directly from a `sealed` interface with a permitted implementations list. Inheritance and `permits` rules still apply.
 
-### 6.3. Dùng phương thức của kiểu tham chiếu
+### 6.3. Calling methods of the reference type
 
-Khi biến được khai báo bằng kiểu `Runnable`, chỉ các thành viên có thể truy cập từ kiểu đó mới gọi được thông qua biến, dù anonymous class có thêm field hoặc phương thức phụ:
+When a variable is declared with type `Runnable`, only members accessible through that type can be invoked via the variable, even if the anonymous class adds extra fields or methods:
 
 ```java
 Runnable job = new Runnable() {
@@ -480,14 +480,14 @@ Runnable job = new Runnable() {
 };
 
 job.run();
-// job.reset(); // Sai: Runnable không khai báo reset()
+// job.reset(); // Invalid: Runnable does not declare reset()
 ```
 
-Nếu cần API bổ sung có thể gọi từ nơi khác, hãy tạo interface hoặc class có tên rõ ràng thay vì giấu phương thức công khai bên trong anonymous class.
+If an expanded API callable from elsewhere is needed, create a clear named interface or class rather than hiding public methods inside an anonymous class.
 
-## 7. Capturing biến và ngữ nghĩa của `this`
+## 7. Variable capture and the semantics of `this`
 
-Anonymous class cũng tuân thủ quy tắc capture biến cục bộ và tham số: biến phải `final` hoặc effectively final. Nó có thể sử dụng các thành viên của enclosing instance khi được khai báo trong instance context.
+Anonymous classes also follow local-variable and parameter capture rules: captured variables must be `final` or effectively final. They can use members of the enclosing instance when declared in an instance context.
 
 ```java
 class Screen {
@@ -504,9 +504,9 @@ class Screen {
 }
 ```
 
-Trong đoạn trên, `prefix` được capture và `Screen.this` chỉ đối tượng `Screen` bao ngoài. Ở bên trong `run`, `this` nếu dùng đơn lẻ sẽ chỉ instance của **anonymous class**, không phải `Screen`.
+Above, `prefix` is captured and `Screen.this` refers to the enclosing `Screen` object. Inside `run`, bare `this` refers to the instance of the **anonymous class**, not `Screen`.
 
-Đặc điểm này khác với lambda. Một lambda expression **không tạo ngữ cảnh `this` mới**: nếu viết lambda trong phương thức instance của `Screen`, `this` bên trong lambda vẫn là `Screen`.
+This behavior differs from lambdas. A lambda expression **does not introduce a new `this` context**: if a lambda is written inside an instance method of `Screen`, `this` inside the lambda is still `Screen`.
 
 ```java
 class Screen {
@@ -527,11 +527,11 @@ class Screen {
 }
 ```
 
-Trong cả hai trường hợp, callback có thể dùng dữ liệu của `Screen`. Tuy nhiên, cách phân giải `this` là khác nhau. Điều này đáng lưu ý khi chuyển một anonymous class sang lambda để làm gọn mã.
+In both cases, the callback can access `Screen`'s data. However, `this` resolution differs. Keep this in mind when refactoring an anonymous class into a lambda for conciseness.
 
-## 8. Anonymous class và lambda: chọn công cụ phù hợp
+## 8. Anonymous classes vs. lambdas: choosing the right tool
 
-Lambda thường là cách ngắn gọn hơn để biểu diễn hành vi của **functional interface** (interface có đúng một abstract method theo quy tắc SAM), ví dụ `Runnable`, `Comparator<T>`, `Predicate<T>` hoặc `Function<T,R>`.
+Lambdas are usually a more concise way to express the behavior of a **functional interface** (an interface with exactly one abstract method under SAM rules), such as `Runnable`, `Comparator<T>`, `Predicate<T>`, or `Function<T,R>`.
 
 ```java
 Runnable anonymous = new Runnable() {
@@ -544,18 +544,18 @@ Runnable anonymous = new Runnable() {
 Runnable lambda = () -> System.out.println("Hello");
 ```
 
-Cả hai có thể được dùng như `Runnable`, nhưng chúng không hoàn toàn tương đương về mô hình ngôn ngữ. Anonymous class khai báo một lớp với instance riêng; lambda là một biểu thức dùng để cung cấp phần triển khai cho functional interface. Đừng dựa vào danh tính hay lớp runtime của đối tượng lambda để thiết kế giao thức ứng dụng.
+Both can be used as a `Runnable`, though they are not completely equivalent in the language model. An anonymous class declares a class with its own instance; a lambda is an expression supplying an implementation for a functional interface. Do not rely on the identity or runtime class of a lambda object when designing application protocols.
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Usually suitable choice |
 | --- | --- |
-| Triển khai nhanh một hành động của functional interface | Lambda hoặc method reference |
-| Cần ghi đè nhiều phương thức của một abstract class/interface | Anonymous class hoặc lớp có tên |
-| Cần field và trạng thái riêng gắn với implementation | Anonymous class hoặc lớp có tên |
-| Cần constructor riêng, tái sử dụng hoặc nhiều vị trí tạo instance | Local/member/top-level class có tên |
-| Cần `this` biểu diễn đối tượng triển khai callback riêng | Anonymous class |
-| Cần `this` của enclosing instance trong một functional interface | Lambda thường trực tiếp hơn |
+| Quickly implementing a single action for a functional interface | Lambda or method reference |
+| Overriding multiple methods of an abstract class/interface | Anonymous class or named class |
+| Needing fields and dedicated state tied to the implementation | Anonymous class or named class |
+| Needing custom constructors, reuse, or multiple instantiation sites | Named local/member/top-level class |
+| Needing `this` to represent the callback implementation object itself | Anonymous class |
+| Needing `this` of the enclosing instance inside a functional interface | Lambda is usually more direct |
 
-Một ví dụ với `Comparator`:
+An example with `Comparator`:
 
 ```java
 import java.util.Comparator;
@@ -568,15 +568,15 @@ class ProductSorting {
 }
 ```
 
-Đây là phương án thường dễ đọc hơn anonymous class chỉ dùng để so sánh một thuộc tính. Không cần tạo lớp cục bộ hoặc anonymous class chỉ vì API nhận một functional interface.
+This is generally more readable than an anonymous class used solely to compare one attribute. There is no need to create a local or anonymous class simply because an API accepts a functional interface.
 
-Nếu hành vi đủ phức tạp để có nhiều field, nhiều nhánh, vòng đời riêng hoặc cần kiểm thử độc lập, hãy cân nhắc lớp có tên. Việc chọn kiểu triển khai phụ thuộc độ rõ nghĩa và khả năng bảo trì, không chỉ số dòng mã.
+If behavior grows complex enough to involve multiple fields, multiple branches, its own lifecycle, or independent unit tests, consider a named class. Choosing an implementation style depends on clarity and maintainability, not line count alone.
 
-## 9. Quy tắc truy cập, scope và che khuất tên
+## 9. Access rules, scope, and name shadowing
 
-Mã trong nested class có thể truy cập các thành viên `private` của lớp bao ngoài theo quy tắc truy cập của Java. Điều đó không có nghĩa mọi tên đều được nhìn thấy hoặc mọi biến đều có thể được capture; còn phải xét **scope**, static context, shadowing và các quy tắc definite assignment.
+Code inside a nested class can access `private` members of the enclosing class according to Java access rules. That does not mean every name is visible or every variable can be captured; **scope**, static contexts, shadowing, and definite assignment rules still apply.
 
-Ví dụ có ba biến cùng tên:
+Example with three variables sharing the same name:
 
 ```java
 class Container {
@@ -586,27 +586,27 @@ class Container {
         private String name = "inner";
 
         void show(String name) {
-            System.out.println(name);                // tham số
-            System.out.println(this.name);           // field của Item
-            System.out.println(Container.this.name); // field của Container
+            System.out.println(name);                // parameter
+            System.out.println(this.name);           // Item's field
+            System.out.println(Container.this.name); // Container's field
         }
     }
 }
 ```
 
-Để tránh nhầm lẫn, đặt tên thể hiện vai trò của biến; chỉ dùng `Outer.this` khi cần phân biệt với `this` của inner class. Một static nested class không có `Outer.this`, nên nếu cần truy cập một outer instance thì phải giữ hoặc nhận tham chiếu tường minh.
+To avoid confusion, name variables to reflect their roles; use `Outer.this` only when disambiguating from the inner class's `this`. A static nested class has no `Outer.this`, so if it needs to access an outer instance, it must hold or receive a reference explicitly.
 
-### Những điều không nên giả định
+### What not to assume
 
-- Lớp lồng nhau có thể truy cập private member không có nghĩa kiểu đó luôn được phép sử dụng từ mọi package; bản thân nested type vẫn có access modifier.
-- Một local class có tên không có nghĩa tên đó khả dụng ở ngoài block khai báo.
-- Một anonymous class không có tên ở source không có nghĩa nó không phải là một lớp thực sự.
-- Một biến được capture là effectively final không có nghĩa đối tượng mà biến đó trỏ đến cũng bất biến.
-- Một inner class có thể khai báo thành viên `static` trong Java hiện đại; phân biệt **class không `static`** với **member `static` bên trong class**.
+- That a nested class can access private members does not mean the type itself is usable from every package; nested types still have access modifiers.
+- That a local class has a name does not mean that name is available outside its declaring block.
+- That an anonymous class lacks a source name does not mean it is not a real class.
+- That a captured variable is effectively final does not mean the object it points to is immutable.
+- An inner class can declare `static` members in modern Java; distinguish a **non-`static` class** from **`static` members inside a class**.
 
-## 10. Thay đổi về thành viên `static` trong inner class
+## 10. Changes regarding `static` members in inner classes
 
-Theo JLS 27 §8.1.3, inner class được khai báo và kế thừa thành viên `static`, kể cả static initializer. Quy tắc cấm thành viên `static` không phải hằng trong inner class đã được loại bỏ kể từ Java SE 16.
+According to JLS 27 §8.1.3, inner classes are allowed to declare and inherit `static` members, including static initializers. The rule forbidding non-constant `static` members inside inner classes was removed starting in Java SE 16.
 
 ```java
 class Outer {
@@ -624,13 +624,13 @@ class Outer {
 }
 ```
 
-Đoạn mã trên hợp lệ trong Java 27. Tuy nhiên, các thành viên `static` của `Inner` vẫn không có một enclosing instance ngầm định. Điều này không biến `Inner` thành static nested class: **mỗi đối tượng `Inner` vẫn cần một `Outer` tương ứng khi được tạo**.
+The snippet above is valid in Java 27. However, `static` members of `Inner` still have no implicit enclosing instance. Nor does this turn `Inner` into a static nested class: **every `Inner` object still requires a corresponding `Outer` when instantiated**.
 
-Nếu người học gặp bài viết nói rằng một inner class chỉ được khai báo `static final` constant, hãy kiểm tra phiên bản Java mà bài viết đang mô tả. Quy tắc đó không còn đúng với Java 27.
+If learners encounter articles stating that an inner class may declare only `static final` constants, check which Java version the article describes. That restriction no longer applies in Java 27.
 
-## 11. Lưu ý khi thiết kế callback và vòng đời đối tượng
+## 11. Notes on designing callbacks and object lifecycles
 
-Local class và anonymous class thường dùng làm callback, handler hoặc task. Khi một instance được đăng ký vào một service tồn tại lâu, hãy để ý những gì nó đang tham chiếu:
+Local classes and anonymous classes are commonly used as callbacks, handlers, or tasks. When an instance is registered with a long-lived service, pay attention to what it references:
 
 ```java
 class Controller {
@@ -651,9 +651,9 @@ class Controller {
 }
 ```
 
-Callback trên cần `Controller.this` nên có thể giữ `Controller` sống trong thời gian callback còn được giữ. Nếu callback được đăng ký mà không hủy đăng ký khi không còn cần, nó có thể kéo dài vòng đời các đối tượng liên quan. Với hệ thống xử lý event, hãy xác định lúc đăng ký, lúc đóng/hủy và trách nhiệm quản lý callback.
+The callback above needs `Controller.this`, so it can keep `Controller` alive for as long as the callback is retained. If a callback is registered without deregistering when no longer needed, it can prolong the lifetime of related objects. In event-handling systems, define registration timing, teardown/cancellation, and callback ownership clearly.
 
-Nếu callback chỉ cần một giá trị bất biến, có thể dùng lambda hoặc static nested class và truyền giá trị rõ ràng:
+If the callback needs only an immutable value, a lambda or static nested class can be used while passing the value explicitly:
 
 ```java
 static Runnable handlerFor(String id) {
@@ -661,15 +661,15 @@ static Runnable handlerFor(String id) {
 }
 ```
 
-Biến `id` được capture; nếu đối tượng cần giữ ít dữ liệu hơn một enclosing controller, kiểu thiết kế này có thể đơn giản hơn. Tuy nhiên, ngay cả lambda cũng có thể giữ tham chiếu đến đối tượng được capture, nên vẫn cần xem xét vòng đời thực tế.
+The `id` variable is captured; if the object needs to retain less data than an enclosing controller, this design can be simpler. Even so, lambdas can still retain references to captured objects, so actual lifecycles still require review.
 
-## 12. Ví dụ tổng hợp: ba kiểu triển khai cùng một yêu cầu
+## 12. Comprehensive example: three ways to implement the same requirement
 
-Giả sử ứng dụng cần tạo thao tác định dạng nhãn để in ra console. Ta có thể đặt helper thành static nested class, local class hoặc anonymous class. Ba cách dưới đây cùng triển khai `Runnable` nhưng thích hợp với phạm vi sử dụng khác nhau.
+Suppose an application needs a label-formatting task printed to the console. We can place the helper as a static nested class, local class, or anonymous class. The three approaches below all implement `Runnable`, yet suit different usage scopes.
 
 ```java
 public class LabelTasks {
-    // Kiểu hỗ trợ có tên, dùng được ở nhiều phương thức của LabelTasks.
+    // Named helper type, usable across multiple methods of LabelTasks.
     private static final class PrintTask implements Runnable {
         private final String label;
 
@@ -715,7 +715,7 @@ public class LabelTasks {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Nested
@@ -723,7 +723,7 @@ Local
 Anonymous
 ```
 
-Với trường hợp chỉ in một chuỗi, còn có cách ngắn hơn:
+For simply printing a string, there is an even shorter form:
 
 ```java
 static Runnable usingLambda(String label) {
@@ -731,58 +731,58 @@ static Runnable usingLambda(String label) {
 }
 ```
 
-Ví dụ tổng hợp cho thấy kiểu lồng nhau nên được chọn từ nhu cầu về tên, trạng thái, khả năng tái sử dụng và enclosing instance. Nếu chỉ truyền một hành động đơn giản vào API nhận functional interface, lambda thường dễ đọc nhất.
+This comprehensive example shows that the nested construct should be chosen based on needs for a name, state, reusability, and an enclosing instance. When simply passing a straightforward action into an API expecting a functional interface, a lambda is usually the most readable.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common errors and resolutions
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Scenario | Cause | Resolution |
 | --- | --- | --- |
-| `new Outer.Inner()` không biên dịch | `Inner` là inner member class, cần outer instance | Dùng `outer.new Inner()` hoặc factory của `Outer` |
-| Static nested class truy cập trực tiếp field instance của outer | Không có enclosing instance ngầm định | Truyền một outer instance vào method/constructor |
-| Local/anonymous class tham chiếu biến cục bộ bị gán lại | Biến không `final` hoặc effectively final | Không gán lại biến capture; thiết kế trạng thái rõ ràng |
-| Dùng `Outer.this` trong static context | Không có enclosing instance | Truyền tham chiếu một cách tường minh |
-| Gọi phương thức riêng của anonymous class qua biến kiểu interface | Kiểu của biến không khai báo phương thức đó | Dùng interface/lớp có tên chứa contract phù hợp |
-| Dùng anonymous class cho logic nhiều trạng thái, khó kiểm thử | Implementation bị giấu tại một biểu thức | Tách thành lớp có tên khi hành vi phức tạp |
-| Callback giữ đối tượng bao ngoài quá lâu | Instance lưu giữ enclosing instance hoặc capture tham chiếu | Quản lý đăng ký/hủy callback; cân nhắc static nested class hoặc dữ liệu tối thiểu |
-| Tưởng mọi inner class không được chứa thành viên `static` | Áp dụng quy tắc Java trước SE 16 | Dùng quy tắc JLS 27 hiện hành |
-| Dùng local record để truy cập ngầm biến cục bộ | Local record ngầm định `static`, không capture biến cục bộ như local normal class | Truyền dữ liệu qua constructor record |
-| Đặt class hỗ trợ rộng phạm vi hơn nhu cầu | Tăng khả năng phụ thuộc và làm rối API | Chọn phạm vi nhỏ nhất vẫn đủ rõ ràng và có thể bảo trì |
+| `new Outer.Inner()` fails to compile | `Inner` is an inner member class requiring an outer instance | Use `outer.new Inner()` or a factory on `Outer` |
+| Static nested class directly accesses an outer instance field | No implicit enclosing instance | Pass an outer instance into the method/constructor |
+| Local/anonymous class references a reassigned local variable | Variable is not `final` or effectively final | Do not reassign captured variables; model state cleanly |
+| Using `Outer.this` in a static context | No enclosing instance exists | Pass the reference explicitly |
+| Calling an anonymous class's own method via an interface-typed variable | The variable's type does not declare that method | Use an interface/named class containing the needed contract |
+| Using an anonymous class for stateful, hard-to-test logic | Implementation is buried inside an expression | Extract into a named class when behavior grows complex |
+| Callback retains the enclosing object too long | Instance holds the enclosing instance or captured references | Manage callback registration/deregistration; consider static nested classes or minimal data |
+| Assuming no inner class may contain `static` members | Applying pre-Java SE 16 rules | Follow current JLS 27 rules |
+| Using a local record to implicitly capture local variables | Local records are implicitly `static` and do not capture local variables like local normal classes | Pass data via the record constructor |
+| Giving a helper class broader scope than necessary | Increases coupling and clutters APIs | Pick the smallest scope that remains clear and maintainable |
 
-## 14. Hướng dẫn chọn loại lớp
+## 14. Guide to choosing a class kind
 
-Khi cần một kiểu bên trong lớp khác, có thể đặt các câu hỏi theo thứ tự:
+When you need a type inside another class, ask these questions in order:
 
-1. **Kiểu có cần truy cập trạng thái của một enclosing instance cụ thể không?** Nếu có, inner member class là một lựa chọn tự nhiên. Nếu không, ưu tiên static nested member class khi kiểu được dùng ở nhiều phương thức.
-2. **Kiểu chỉ cần trong một block và cần có tên, constructor hoặc nhiều phương thức?** Cân nhắc local class.
-3. **Chỉ cần một implementation nhỏ tại đúng nơi dùng?** Anonymous class phù hợp khi cần state/override; nếu là một functional interface đơn giản, ưu tiên lambda hoặc method reference.
-4. **Kiểu cần được tái sử dụng bởi nhiều phần khác nhau?** Xem xét member class hoặc top-level class tùy phạm vi API và trách nhiệm.
-5. **Đối tượng có thể được giữ lâu hơn enclosing context không?** Xem xét những tham chiếu bị giữ lại, đặc biệt với callback và event listener.
+1. **Does the type need access to the state of a specific enclosing instance?** If yes, an inner member class is a natural choice. If not, prefer a static nested member class when the type is used across multiple methods.
+2. **Is the type needed only within one block and requires a name, constructors, or multiple methods?** Consider a local class.
+3. **Do you only need a small implementation right at the usage site?** An anonymous class fits when state/multiple overrides are needed; for a simple functional interface, prefer a lambda or method reference.
+4. **Does the type need to be reused by multiple different components?** Consider a member class or top-level class depending on API scope and responsibility.
+5. **Could the object outlive its enclosing context?** Audit retained references, especially for callbacks and event listeners.
 
-Đặt tên và phạm vi phù hợp giúp tránh các class chỉ tồn tại vì thói quen tổ chức source. Một kiểu lồng nhau là chi tiết thiết kế, không phải cách thay thế bắt buộc cho top-level class hoặc lambda.
+Choosing appropriate names and scopes avoids classes that exist merely out of source-organization habit. A nested type is a design detail, not a mandatory replacement for top-level classes or lambdas.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Vì sao `Outer.Nested nested = new Outer.Nested()` hợp lệ với static nested class, còn `new Outer.Inner()` thường không hợp lệ với inner member class?
+**Question 1.** Why is `Outer.Nested nested = new Outer.Nested()` valid for a static nested class, whereas `new Outer.Inner()` is usually invalid for an inner member class?
 
-**Gợi ý:** Static nested class không cần enclosing instance; inner member class cần gắn với một instance của `Outer` khi khởi tạo.
+**Hint:** A static nested class needs no enclosing instance; an inner member class must be associated with an instance of `Outer` upon creation.
 
-**Câu 2.** Một local class được trả về dưới dạng interface có thể tiếp tục hoạt động sau khi phương thức tạo nó kết thúc không?
+**Question 2.** Can a local class returned via an interface continue working after the method that created it finishes?
 
-**Gợi ý:** Có. Giới hạn phạm vi của tên lớp khác với vòng đời của đối tượng. Giá trị capture có thể được giữ lại theo cơ chế của ngôn ngữ.
+**Hint:** Yes. The scope limit of the class name differs from the object's lifetime. Captured values can be retained under language mechanisms.
 
-**Câu 3.** Vì sao một local class dùng được `final String prefix`, nhưng không dùng được biến `prefix` bị gán lại trong phương thức?
+**Question 3.** Why can a local class use `final String prefix`, yet cannot use a `prefix` variable that gets reassigned inside the method?
 
-**Gợi ý:** Biến cục bộ được capture phải `final` hoặc effectively final.
+**Hint:** Captured local variables must be `final` or effectively final.
 
-**Câu 4.** Trong `new Runnable() { public void run() { ... } }`, `this` là đối tượng nào? So với `() -> { ... }` thì khác gì?
+**Question 4.** In `new Runnable() { public void run() { ... } }`, what object is `this`? How does that differ from `() -> { ... }`?
 
-**Gợi ý:** Anonymous class có `this` riêng; lambda kế thừa ngữ cảnh `this` từ nơi khai báo.
+**Hint:** An anonymous class has its own `this`; a lambda inherits the `this` context from its enclosing declaration site.
 
-**Câu 5.** Một inner class trong Java 27 có được khai báo phương thức `static` không?
+**Question 5.** Can an inner class in Java 27 declare a `static` method?
 
-**Gợi ý:** Có. Hãy dùng JLS 27 §8.1.3; hạn chế ở các bản Java cũ không còn áp dụng.
+**Hint:** Yes. Follow JLS 27 §8.1.3; restrictions from older Java versions no longer apply.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification 27 — §8.1.3 Inner Classes and Enclosing Instances](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.1.3)
 - [Java Language Specification 27 — §8.5 Member Class and Interface Declarations](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.5)

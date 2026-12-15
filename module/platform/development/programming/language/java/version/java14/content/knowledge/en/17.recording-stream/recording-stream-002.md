@@ -1,17 +1,17 @@
-# RecordingStream: bật hoặc tắt sự kiện JFR theo tên và theo lớp (Java 14+)
+# RecordingStream: Enabling or Disabling JFR Events by Name and by Class (Java 14+)
 
-## 1. Bài toán: chỉ nhận những JFR event thực sự cần thiết
+## 1. The Problem: Receiving Only the JFR Events You Actually Need
 
-**Java Flight Recorder (JFR)** là cơ chế quan sát hoạt động JVM bằng các **sự kiện (events)**. Sự kiện có thể phản ánh thu gom rác, hoạt động CPU, truy cập tệp, giao tiếp mạng hoặc thao tác nghiệp vụ do ứng dụng tự phát ra. Với `jdk.jfr.consumer.RecordingStream`, ứng dụng Java có thể **đăng ký xử lý các sự kiện được ghi trong chính JVM đang chạy** mà không cần tự đọc tệp `.jfr` sau khi chương trình kết thúc.
+**Java Flight Recorder (JFR)** is a mechanism for observing JVM activity via **events**. Events can reflect garbage collection, CPU activity, file access, network communication, or business operations emitted by the application itself. With `jdk.jfr.consumer.RecordingStream`, a Java application can **subscribe to process events recorded in the currently running JVM** without having to read a `.jfr` file after the program ends.
 
-Trong thực tế, ta thường chỉ muốn quan sát một số loại sự kiện:
+In practice, you usually only want to observe certain event types:
 
-- Khi điều tra hiệu năng: nhận `jdk.CPULoad` với chu kỳ cụ thể.
-- Khi điều tra tác động bộ nhớ: nhận `jdk.GarbageCollection`.
-- Khi theo dõi một hoạt động riêng: phát sự kiện tùy chỉnh `demo.OrderChecked`.
-- Khi không còn cần một loại sự kiện: **tắt việc ghi loại đó trong stream** để tránh ghi nhận thêm dữ liệu không hữu ích.
+- When investigating performance: receive `jdk.CPULoad` at a specific period.
+- When investigating memory impact: receive `jdk.GarbageCollection`.
+- When tracking a custom operation: emit the custom event `demo.OrderChecked`.
+- When an event type is no longer needed: **disable recording that type in the stream** to avoid capturing useless extra data.
 
-`RecordingStream` cung cấp **bốn overload** chính cho nhu cầu này:
+`RecordingStream` provides **four main overloads** for this need:
 
 ```java
 EventSettings enable(String name);
@@ -21,61 +21,61 @@ EventSettings disable(String name);
 EventSettings disable(Class<? extends Event> eventClass);
 ```
 
-Đây là **chữ ký API rút gọn để giải thích**, không phải một class Java độc lập. Các phương thức đều thuộc `RecordingStream`; `Event` và `EventSettings` thuộc `jdk.jfr`.
+These are **abbreviated API signatures for explanation**, not a standalone Java class. The methods belong to `RecordingStream`; `Event` and `EventSettings` belong to `jdk.jfr`.
 
-**Mục tiêu bài học:** chọn chính xác giữa **tên sự kiện (`String`)** và **lớp sự kiện (`Class<? extends Event>`)**, hiểu việc bật/tắt trong phạm vi stream, phối hợp với `onEvent`/`startAsync`, kiểm thử được một sự kiện thực tế, và tránh những kết luận sai về event bị buffer hoặc lớp trùng tên.
+**Lesson objectives:** choose accurately between **event name (`String`)** and **event class (`Class<? extends Event>`)**, understand enabling/disabling within the stream's scope, coordinate with `onEvent`/`startAsync`, test a real event, and avoid false conclusions about buffered events or same-named classes.
 
-### Phiên bản và tính ứng dụng hiện nay
+### Versions and Current Applicability
 
-`RecordingStream` có mặt từ **Java 14** và vẫn được hỗ trợ trong các JDK hiện đại. Cách sử dụng trong bài là **API chính thức**, không phải một preview feature. Các ví dụ có thể biên dịch bằng **Java 17+**; không cần `--enable-preview`. API thuộc **module `jdk.jfr`**, không phải một phần của `java.base`. Chạy trên một bản phân phối JDK/JVM **có hỗ trợ JFR**; nếu runtime không có JFR hoặc không tạo được JFR repository, constructor có thể ném `IllegalStateException`.
+`RecordingStream` has been available since **Java 14** and remains supported in modern JDKs. The usage in this lesson is an **official API**, not a preview feature. The examples can be compiled with **Java 17+**; `--enable-preview` is not required. The API belongs to the **`jdk.jfr` module**, not `java.base`. Run on a JDK/JVM distribution **with JFR support**; if the runtime lacks JFR or cannot create a JFR repository, the constructor may throw `IllegalStateException`.
 
-## 2. Hiểu ba khâu riêng: cấu hình ghi, phát sự kiện và nhận callback
+## 2. Understanding Three Separate Stages: Recording Configuration, Event Emission, and Callback Delivery
 
-Một sự kiện tùy chỉnh có thể được phát bằng `Event.commit()`, nhưng không có nghĩa mọi `RecordingStream` sẽ nhận nó. Đường đi tư duy là:
+A custom event can be emitted with `Event.commit()`, but that does not mean every `RecordingStream` will receive it. The mental model is:
 
 ```text
-Code phát event (Event.commit)
+Code emits event (Event.commit)
           |
           v
-JFR runtime kiểm tra các recording/event settings đang có
+JFR runtime checks active recording/event settings
           |
-          +--- loại event không được ghi / không đạt threshold
-          |        -> không có sự kiện ghi lại cho stream này
+          +--- event type disabled / threshold not met
+          |        -> no event recorded for this stream
           |
-          +--- event được ghi lại
+          +--- event recorded
                    |
                    v
-         RecordingStream đọc các event đã được ghi
+         RecordingStream reads recorded events
                    |
                    v
-         onEvent(...) chọn callback có tên phù hợp
+         onEvent(...) selects matching callback by name
                    |
                    v
             Consumer<RecordedEvent>
 ```
 
-**Bật/tắt và đăng ký callback là hai việc khác nhau**:
+**Enabling/disabling and registering callbacks are two different things**:
 
-- `stream.enable(...)`: cấu hình để một loại JFR event **được ghi** cho recording do stream quản lý.
-- `stream.disable(...)`: cấu hình để loại event **không còn được ghi** cho recording đó.
-- `stream.onEvent(name, handler)`: đăng ký **hành động xử lý** khi stream đọc được một event có tên khớp.
-- `stream.start()` hoặc `stream.startAsync()`: bắt đầu **tiêu thụ** các event từ recording.
-- `stream.close()`: giải phóng tài nguyên; dùng `try-with-resources` để đóng ngay cả khi phát sinh ngoại lệ.
+- `stream.enable(...)`: configures a JFR event type to **be recorded** for the recording managed by the stream.
+- `stream.disable(...)`: configures that event type to **no longer be recorded** for that recording.
+- `stream.onEvent(name, handler)`: registers a **processing action** when the stream reads an event with a matching name.
+- `stream.start()` or `stream.startAsync()`: begins **consuming** events from the recording.
+- `stream.close()`: releases resources; use `try-with-resources` to close even if an exception occurs.
 
-Chỉ gọi `enable` **không tự in sự kiện**; chỉ gọi `onEvent` **không tự bật sự kiện bị vô hiệu hóa**. Một ví dụ muốn vừa phát vừa quan sát event tùy chỉnh cần cả **enable**, **onEvent**, **start** và code **commit event**.
+Calling `enable` alone **does not print events automatically**; calling `onEvent` alone **does not automatically enable a disabled event**. An example that both emits and observes a custom event needs **enable**, **onEvent**, **start**, and code that **commits the event**.
 
-## 3. Bật/tắt theo tên: `enable(String)` và `disable(String)`
+## 3. Enabling/Disabling by Name: `enable(String)` and `disable(String)`
 
-Một số event tích hợp sẵn của JVM có tên như:
+Some built-in JVM events have names such as:
 
-- `jdk.CPULoad`: sự kiện CPU Load.
-- `jdk.GarbageCollection`: sự kiện GC.
-- `jdk.FileRead`, `jdk.FileWrite`: hoạt động I/O liên quan.
+- `jdk.CPULoad`: CPU load event.
+- `jdk.GarbageCollection`: GC event.
+- `jdk.FileRead`, `jdk.FileWrite`: related I/O operations.
 
-Dùng tên nếu code chỉ biết event dưới dạng chuỗi, nhất là các **event tích hợp sẵn của JDK** hoặc hệ thống cấu hình theo danh sách tên.
+Use a name when the code only knows the event as a string, especially for **built-in JDK events** or systems configured via lists of names.
 
 ```java
-// Snippet nằm trong try (RecordingStream stream = new RecordingStream()).
+// Snippet inside try (RecordingStream stream = new RecordingStream()).
 stream.enable("jdk.GarbageCollection");
 stream.enable("jdk.CPULoad")
       .withPeriod(java.time.Duration.ofSeconds(1));
@@ -85,16 +85,16 @@ stream.onEvent("jdk.CPULoad", event -> {
 });
 
 stream.startAsync();
-// ... ứng dụng thực hiện công việc ...
-// Khi không muốn ghi thêm CPULoad cho recording này:
+// ... application does work ...
+// When you no longer want to record more CPULoad for this recording:
 stream.disable("jdk.CPULoad");
 ```
 
-Đoạn này **không phải chương trình độc lập** và không hứa in được sự kiện trong một khoảng thời gian cố định; JVM cần tạo event, stream cần hoạt động và consumer cần nhận được sự kiện. Việc thay đổi cấu hình sau `startAsync()` có thể cần thời gian để có hiệu lực; sự kiện đã commit hoặc nằm trong buffer trước đó vẫn có thể tới callback sau khi gọi `disable`.
+This snippet is **not a standalone program** and does not promise to print events within a fixed interval; the JVM must emit events, the stream must be active, and the consumer must receive them. Configuration changes after `startAsync()` may take time to take effect; events previously committed or sitting in buffers may still reach the callback after calling `disable`.
 
-### Tên của event đến từ đâu?
+### Where Does an Event's Name Come From?
 
-Đối với event tùy chỉnh:
+For custom events:
 
 ```java
 import jdk.jfr.Event;
@@ -106,68 +106,68 @@ class OrderChecked extends Event {
 }
 ```
 
-Annotation `@Name` khai báo tên sự kiện **`demo.OrderChecked`**. Nếu không cung cấp `@Name`, JFR có cơ chế xác định tên từ lớp, nhưng **nên đặt tên ổn định rõ ràng** khi dùng tên làm hợp đồng trong config, dashboard hoặc handler.
+The `@Name` annotation declares the event name **`demo.OrderChecked`**. If `@Name` is omitted, JFR derives a name from the class, but **you should assign an explicit, stable name** when using the name as a contract in config, dashboards, or handlers.
 
-Có thể truy vấn tên thực thay vì đoán:
+You can query the actual name instead of guessing:
 
 ```java
 String eventName = jdk.jfr.EventType
         .getEventType(OrderChecked.class).getName();
 ```
 
-Ví dụ trên là snippet cần đặt sau khi khai báo `OrderChecked`. Nó giúp tránh sai chính tả hoặc sai tên khi class được đổi package.
+The above is a snippet placed after declaring `OrderChecked`. It avoids typos or name mismatches when the class is moved to another package.
 
-### Điểm tinh tế: tên có thể không chỉ một lớp
+### Subtlety: A Name Might Not Identify Only One Class
 
-Theo hợp đồng API, nếu **nhiều event có cùng tên**, chẳng hạn các lớp được nạp bởi **những class loader khác nhau**, `enable(String name)` và `disable(String name)` áp dụng cho **mọi event type có tên khớp** trong phạm vi recording liên quan. Do đó:
+By API contract, if **multiple events share the same name**, such as classes loaded by **different class loaders**, `enable(String name)` and `disable(String name)` apply to **all event types with a matching name** within the relevant recording scope. Thus:
 
-- `enable("demo.OrderChecked")` có thể bật nhiều event type trùng tên.
-- `disable("demo.OrderChecked")` có thể tắt nhiều event type trùng tên.
-- Nếu phải phân biệt chính xác một **lớp JFR event cụ thể**, ưu tiên overload nhận `Class`.
-- API còn chấp nhận **chuỗi biểu diễn event type ID** để nhắm một event type cụ thể khi chỉ có định danh đó; không nên nhầm type ID với một cái tên đẹp dành cho con người.
+- `enable("demo.OrderChecked")` can enable multiple same-named event types.
+- `disable("demo.OrderChecked")` can disable multiple same-named event types.
+- If you must distinguish one exact **specific JFR event class**, prefer the overload accepting `Class`.
+- The API also accepts **a string representation of an event type ID** to target a specific event type when only that identifier is available; do not confuse a type ID with a human-friendly name.
 
-Đây là lý do **bật/tắt theo tên** rất tiện cho quan sát JDK event, nhưng có thể rộng hơn mong muốn trong hệ thống plugin/class-loader phức tạp.
+This is why **enabling/disabling by name** is very convenient for observing JDK events, yet can be broader than intended in complex plugin/class-loader systems.
 
-## 4. Bật/tắt theo lớp: `enable(Class)` và `disable(Class)`
+## 4. Enabling/Disabling by Class: `enable(Class)` and `disable(Class)`
 
-Khi ứng dụng đã có một lớp kế thừa `jdk.jfr.Event`, dùng `Class` sẽ làm cấu hình rõ ràng và an toàn về kiểu:
+When the application already has a class extending `jdk.jfr.Event`, using `Class` makes configuration clear and type-safe:
 
 ```java
-// Snippet trong try-with-resources có biến stream.
+// Snippet inside try-with-resources with variable stream.
 stream.enable(OrderChecked.class).withoutThreshold();
 
-// ... cần ngừng ghi sự kiện của lớp này ...
+// ... need to stop recording events of this class ...
 stream.disable(OrderChecked.class);
 
-// ... bật lại nếu cần theo dõi tiếp ...
+// ... re-enable if continued monitoring is needed ...
 stream.enable(OrderChecked.class).withoutThreshold();
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-1. Tham số có kiểu `Class<? extends Event>`: compiler giúp bảo đảm loại truyền vào liên quan tới `Event`, không phải bất kỳ class thông thường nào.
-2. `enable(Class)` / `disable(Class)` nhắm **lớp event cụ thể**, không phải toàn bộ các lớp tình cờ mang cùng `@Name`.
-3. Class truyền vào phải là lớp event hợp lệ, **không trừu tượng**. API có thể ném `IllegalArgumentException` nếu đưa lớp trừu tượng hoặc lớp không kế thừa `Event` qua mã dùng raw type/unchecked.
-4. `null` không hợp lệ. Nếu class/tên đến từ config hay reflection, xác minh đầu vào trước khi truyền cho API.
-5. Đây là việc bật/tắt **một loại sự kiện** cho stream, không phải `close()` hoặc tắt toàn bộ JFR trong JVM.
+1. The parameter has type `Class<? extends Event>`: the compiler ensures the passed class relates to `Event`, not just any arbitrary class.
+2. `enable(Class)` / `disable(Class)` targets the **specific event class**, not all classes that happen to share the same `@Name`.
+3. The passed class must be a valid, **non-abstract** event class. The API may throw `IllegalArgumentException` if given an abstract class or a class not extending `Event` via raw/unchecked code.
+4. `null` is invalid. If the class/name comes from configuration or reflection, validate the input before passing it to the API.
+5. This enables/disables **one event type** for the stream, not `close()` or disabling all of JFR in the JVM.
 
-### Khi nào chọn tên, khi nào chọn lớp?
+### When to Choose Name, When to Choose Class?
 
-| Tiêu chí | `enable/disable(String)` | `enable/disable(Class<? extends Event>)` |
+| Criterion | `enable/disable(String)` | `enable/disable(Class<? extends Event>)` |
 | --- | --- | --- |
-| Biết event qua cấu hình văn bản | Rất phù hợp | Cần resolve class |
-| Sự kiện tích hợp như `jdk.CPULoad` | Thông thường dùng tên | Thường không có lớp `Event` công khai để truyền vào |
-| Sự kiện tùy chỉnh do ứng dụng định nghĩa | Có thể dùng tên `@Name` | Phù hợp khi có reference tới lớp |
-| Có nhiều event cùng tên từ class loaders khác nhau | Có thể cùng bị ảnh hưởng | Nhắm chính xác lớp đã truyền |
-| Lỗi chính tả trong tên | Có thể làm config không nhắm event dự tính | Compiler kiểm tra reference lớp |
-| Kết hợp `EventSettings` | Có | Có |
-| Tự nhận callback | Không | Không; vẫn cần `onEvent` và start |
+| Event known via text configuration | Very suitable | Requires resolving the class |
+| Built-in events like `jdk.CPULoad` | Usually use name | Typically no public `Event` class to pass |
+| Custom event defined by application | Can use `@Name` string | Suitable when a class reference is available |
+| Multiple events with same name from different class loaders | May affect all of them | Targets the exact passed class |
+| Typos in name | Can cause config to miss the intended event | Compiler checks class reference |
+| Combines with `EventSettings` | Yes | Yes |
+| Automatically receives callbacks | No | No; still requires `onEvent` and start |
 
-**Điểm chung:** cả hai overload là **API cấu hình của RecordingStream**, không phải công tắc chung cho tất cả recordings và không thay thế callback đăng ký nhận event.
+**Common ground:** both overloads are **RecordingStream configuration APIs**, not a global switch for all recordings and not a replacement for registering event callbacks.
 
-## 5. Cả bật và tắt đều trả `EventSettings`
+## 5. Both Enable and Disable Return `EventSettings`
 
-Chữ ký phương thức không phải `void` hoặc `boolean`; cả bốn overload đều trả **`jdk.jfr.EventSettings`**. Object này cho phép **tiếp tục đặt setting** cho loại event, ví dụ:
+The method signature is not `void` or `boolean`; all four overloads return **`jdk.jfr.EventSettings`**. This object lets you **chain further settings** for the event type, for example:
 
 ```java
 stream.enable("jdk.CPULoad")
@@ -178,41 +178,41 @@ stream.enable(OrderChecked.class)
       .withoutStackTrace();
 ```
 
-Với `withPeriod`, chọn khoảng thời gian cho **loại event có tính chu kỳ** như `jdk.CPULoad`. Với `withoutThreshold`, yêu cầu không dùng ngưỡng thời lượng để loại bỏ event; phù hợp nếu muốn thấy event nghiệp vụ tùy chỉnh rất ngắn. `withoutStackTrace` giảm dữ liệu stack trace khi không cần. Các setting được hỗ trợ và có ý nghĩa cụ thể tùy **loại event**.
+With `withPeriod`, you choose the interval for a **periodic event type** like `jdk.CPULoad`. With `withoutThreshold`, you request not dropping events based on a duration threshold; this fits very short custom business events. `withoutStackTrace` reduces stack trace data when unnecessary. Which settings are supported and their exact meanings depend on the **event type**.
 
-**Không được hiểu `EventSettings` trả về là “event đã được nhận”.** Nó là đối tượng cấu hình, không phải `RecordedEvent` và không phải trạng thái thành công/thất bại của một callback.
+**Do not interpret the returned `EventSettings` as “the event has been received”.** It is a configuration object, not a `RecordedEvent` and not a success/failure status of a callback.
 
-Ví dụ sai về nhận thức:
+Example of a conceptual mistake:
 
 ```java
-// Sai về kỳ vọng kiểu dữ liệu:
+// Wrong type expectation:
 // boolean enabled = stream.enable(OrderChecked.class);
 
-// Đúng: nhận object cấu hình.
+// Correct: receive the configuration object.
 jdk.jfr.EventSettings settings =
         stream.enable(OrderChecked.class);
 ```
 
-`disable(...)` cũng trả `EventSettings`, **không trả `false`** khi tắt. Để kiểm chứng event thật sự được stream nhận, cần một consumer như `onEvent` và kiểm tra dòng sự kiện xảy ra trong điều kiện chạy phù hợp.
+`disable(...)` also returns `EventSettings`, **not `false`** when disabling. To verify an event is actually received by the stream, you need a consumer like `onEvent` and must check that the event flow occurs under appropriate runtime conditions.
 
-### Một số setting liên quan
+### Related Settings
 
-| Cấu hình | Ví dụ | Ý nghĩa |
+| Configuration | Example | Meaning |
 | --- | --- | --- |
-| Không dùng ngưỡng thời lượng | `withoutThreshold()` | Không bỏ event chỉ vì ngắn hơn threshold |
-| Đặt ngưỡng | `withThreshold(Duration.ofMillis(10))` | Chỉ ghi những event duration đáp ứng ngưỡng theo semantics event |
-| Chu kỳ sự kiện | `withPeriod(Duration.ofSeconds(1))` | Áp dụng cho event định kỳ có hỗ trợ period |
-| Tắt stack trace | `withoutStackTrace()` | Không lưu stack trace cho event trong setting |
-| Bật stack trace | `withStackTrace()` | Đề nghị lưu stack trace, có overhead |
-| Setting mở rộng | `with("enabled", "true")` | Dùng cặp tên/giá trị setting theo hợp đồng của JFR |
+| No duration threshold | `withoutThreshold()` | Do not drop events just for being shorter than a threshold |
+| Set threshold | `withThreshold(Duration.ofMillis(10))` | Record only events whose duration meets the threshold per event semantics |
+| Event period | `withPeriod(Duration.ofSeconds(1))` | Applies to periodic events that support period |
+| Disable stack trace | `withoutStackTrace()` | Do not store stack traces for the event in this setting |
+| Enable stack trace | `withStackTrace()` | Requests storing stack traces, incurs overhead |
+| General setting | `with("enabled", "true")` | Uses a setting name/value pair per JFR contract |
 
-Chỉ dùng những setting cần thiết và phù hợp loại event. Bật nhiều event tần suất cao hoặc stack trace chi tiết có thể tạo chi phí CPU, bộ nhớ, lưu trữ và xử lý callback.
+Use only the settings that are necessary and valid for the event type. Enabling many high-frequency events or detailed stack traces can incur CPU, memory, storage, and callback-processing costs.
 
-## 6. Ví dụ hoàn chỉnh Java 17+: chuyển cấu hình theo tên/lớp và nhận một event thật
+## 6. Complete Java 17+ Example: Toggling Configuration by Name/Class and Receiving a Real Event
 
-Để có bài kiểm chứng không phụ thuộc số lượng GC hoặc nhịp phát CPU event của từng máy, ta tạo **event tùy chỉnh** và dùng `CountDownLatch` để đợi callback trong một thời hạn hữu hạn.
+To build a verification test independent of each machine's GC count or CPU event cadence, we create a **custom event** and use `CountDownLatch` to wait for the callback within a finite deadline.
 
-Tạo tệp **`JfrEventToggleDemo.java`**:
+Create file **`JfrEventToggleDemo.java`**:
 
 ```java
 import jdk.jfr.Event;
@@ -243,14 +243,14 @@ public class JfrEventToggleDemo {
         AtomicReference<Throwable> error = new AtomicReference<>();
 
         try (RecordingStream stream = new RecordingStream()) {
-            // Hai cách bật/tắt đều trả EventSettings.
+            // Both enable/disable forms return EventSettings.
             EventSettings byClass = stream.enable(OrderChecked.class)
                     .withoutThreshold();
             EventSettings offByName = stream.disable(name);
             EventSettings byName = stream.enable(name).withoutThreshold();
             EventSettings offByClass = stream.disable(OrderChecked.class);
 
-            // Trạng thái cấu hình cuối cùng: bật lớp event cụ thể.
+            // Final configuration state: enable the specific event class.
             stream.enable(OrderChecked.class).withoutThreshold();
 
             if (byClass == null || offByName == null
@@ -258,7 +258,7 @@ public class JfrEventToggleDemo {
                 throw new AssertionError("Missing EventSettings");
             }
 
-            // Đăng ký xử lý trước khi khởi động stream.
+            // Register handler before starting the stream.
             stream.onEvent(name, event -> {
                 if ("ORDER-42".equals(event.getString("orderId"))) {
                     observed.set(event.getString("orderId"));
@@ -268,7 +268,7 @@ public class JfrEventToggleDemo {
             stream.onError(error::set);
             stream.startAsync();
 
-            // Chờ JFR truyền được event với giới hạn thời gian.
+            // Wait for JFR to deliver the event with a time bound.
             long deadline = System.nanoTime()
                     + TimeUnit.SECONDS.toNanos(12);
             while (received.getCount() != 0
@@ -297,14 +297,14 @@ public class JfrEventToggleDemo {
 }
 ```
 
-**Biên dịch và chạy** trên một bản JDK 17+ có hỗ trợ JFR:
+**Compile and run** on a JDK 17+ build that supports JFR:
 
 ```bash
 javac --release 17 -encoding UTF-8 JfrEventToggleDemo.java
 java JfrEventToggleDemo
 ```
 
-**Kết quả khi chạy đạt trên môi trường kiểm thử có JFR:**
+**Output when passing in a test environment with JFR:**
 
 ```text
 eventName=demo.OrderChecked
@@ -313,45 +313,45 @@ received=ORDER-42
 byClassAndName=true
 ```
 
-Chương trình đã được kiểm thử với `javac --release 17` và `java` trong môi trường có JFR. **Đầu ra chỉ có những dòng trên khi các assert thành công**; nếu runtime không hỗ trợ JFR hoặc stream không nhận được event trước timeout, chương trình ném ngoại lệ thay vì giả vờ báo thành công. Thời điểm nhận callback JFR có thể khác nhau giữa máy và môi trường tải cao.
+The program was tested with `javac --release 17` and `java` in an environment with JFR. **The output contains those lines only when assertions succeed**; if the runtime lacks JFR support or the stream does not receive the event before timeout, the program throws an exception instead of pretending to succeed. JFR callback arrival timing may differ across machines and under heavy load.
 
-### 6.1. Vì sao đọc tên bằng `EventType`?
+### 6.1. Why Read the Name via `EventType`?
 
-`EventType.getEventType(OrderChecked.class).getName()` trả **tên JFR event thực tế** dựa trên `@Name("demo.OrderChecked")`. Đây là cách bảo đảm cùng một `String` được dùng ở:
+`EventType.getEventType(OrderChecked.class).getName()` returns the **actual JFR event name** based on `@Name("demo.OrderChecked")`. This guarantees the exact same `String` is used in:
 
 - `stream.disable(name)`;
 - `stream.enable(name)`;
 - `stream.onEvent(name, handler)`.
 
-Nếu vô tình gõ `"demo.OrderCheck"` thay vì `"demo.OrderChecked"`, handler sẽ không nhận event như kỳ vọng. Dùng `EventType` hoặc một hằng tên được quản lý tập trung giúp giảm lỗi chính tả.
+If you accidentally type `"demo.OrderCheck"` instead of `"demo.OrderChecked"`, the handler will not receive the event as expected. Using `EventType` or a centrally managed name constant reduces typos.
 
-### 6.2. Trình tự bật/tắt trong ví dụ
+### 6.2. Enable/Disable Sequence in the Example
 
-Mã lần lượt:
+The code sequentially calls:
 
-1. `enable(OrderChecked.class)`: bật **theo lớp**.
-2. `disable(name)`: tắt **theo tên**.
-3. `enable(name)`: bật lại **theo tên**.
-4. `disable(OrderChecked.class)`: tắt **theo lớp**.
-5. `enable(OrderChecked.class)`: bật lại **theo lớp** để chuẩn bị nhận event.
+1. `enable(OrderChecked.class)`: enable **by class**.
+2. `disable(name)`: disable **by name**.
+3. `enable(name)`: re-enable **by name**.
+4. `disable(OrderChecked.class)`: disable **by class**.
+5. `enable(OrderChecked.class)`: re-enable **by class** to prepare for receiving the event.
 
-Tất cả những thao tác trên được thực hiện **trước `startAsync()`**. Mục đích là minh họa rõ từng overload mà không phụ thuộc độ trễ cập nhật cấu hình khi stream đang chạy. **Cấu hình cuối cùng** bật event tùy chỉnh.
+All of these operations are performed **before `startAsync()`**. The goal is to clearly demonstrate each overload without depending on configuration update latency while the stream is running. **The final configuration** enables the custom event.
 
-Các biến `byClass`, `offByName`, `byName` và `offByClass` đều có kiểu `EventSettings` và không phải `null`. Điều đó xác nhận API trả object cấu hình, **không có nghĩa đã nhận event**.
+The variables `byClass`, `offByName`, `byName`, and `offByClass` all have type `EventSettings` and are non-null. That confirms the API returns a configuration object, **not that an event was already received**.
 
-### 6.3. Tại sao lại có `onEvent` và vòng lặp có giới hạn?
+### 6.3. Why Have `onEvent` and a Bounded Loop?
 
-`stream.onEvent(name, handler)` đăng ký callback chỉ cho event có tên `demo.OrderChecked`. Callback đọc trường dữ liệu `orderId` bằng `RecordedEvent.getString("orderId")`, lưu giá trị nhận được và giảm `CountDownLatch`.
+`stream.onEvent(name, handler)` registers a callback only for events named `demo.OrderChecked`. The callback reads the `orderId` data field using `RecordedEvent.getString("orderId")`, stores the received value, and decrements `CountDownLatch`.
 
-`startAsync()` chạy việc xử lý stream trên một thread riêng, để thread `main` có thể tiếp tục tạo và `commit()` sự kiện. Vòng lặp tạo các event cùng `orderId` cho đến khi nhận được một event hoặc hết **12 giây**. Nó không dựa vào việc JFR sẽ flush ngay lập tức sau một lần commit.
+`startAsync()` runs stream processing on a separate thread so the `main` thread can keep creating and calling `commit()` on events. The loop creates events with the same `orderId` until one event is received or **12 seconds** elapse. It does not assume JFR flushes immediately after a single commit.
 
-`AtomicReference` và `CountDownLatch` giúp truyền kết quả giữa callback thread và main thread an toàn. `onError(error::set)` lưu lỗi phát sinh trong quá trình xử lý stream để main thread kiểm tra.
+`AtomicReference` and `CountDownLatch` safely pass results between the callback thread and the main thread. `onError(error::set)` captures errors arising during stream processing so the main thread can check them.
 
-Khi nhận được một event, chương trình in `received=ORDER-42`. Nó **không khẳng định chỉ có đúng một event được commit**: trong vòng lặp có thể đã commit nhiều event trước khi consumer quan sát được event đầu tiên; đây là điều bình thường với xử lý bất đồng bộ.
+Upon receiving an event, the program prints `received=ORDER-42`. It **does not claim that only a single event was committed**: the loop may commit multiple events before the consumer observes the first one; this is normal with asynchronous processing.
 
-### 6.4. Vì sao dùng `try-with-resources`?
+### 6.4. Why Use `try-with-resources`?
 
-`RecordingStream` triển khai `AutoCloseable`. Khối:
+`RecordingStream` implements `AutoCloseable`. The block:
 
 ```java
 try (RecordingStream stream = new RecordingStream()) {
@@ -359,151 +359,151 @@ try (RecordingStream stream = new RecordingStream()) {
 }
 ```
 
-bảo đảm `close()` được gọi ngay cả khi có `AssertionError`/exception trong thân. Không để stream chạy vô hạn khi chương trình hoặc testcase đã kết thúc.
+ensures `close()` is called even if an `AssertionError`/exception occurs inside the body. It prevents the stream from running indefinitely once the program or test case finishes.
 
-## 7. Bật/tắt khi stream đang chạy: hiểu đúng tính chất bất đồng bộ
+## 7. Enabling/Disabling While the Stream Is Running: Understanding Asynchrony
 
-Các ứng dụng giám sát dài hạn có thể cần thay đổi cấu hình trong lúc stream còn hoạt động:
+Long-running monitoring applications may need to change configuration while the stream is still active:
 
 ```java
-// Snippet minh họa; đặt trong khối đã có RecordingStream stream.
-// Giả định đã đăng ký callback và gọi stream.startAsync().
+// Illustrative snippet; placed in a block that already has RecordingStream stream.
+// Assumes callbacks are registered and stream.startAsync() was called.
 stream.disable(OrderChecked.class);
 
-// ... một thời gian sau, cần quan sát lại event ...
+// ... some time later, need to observe the event again ...
 stream.enable(OrderChecked.class).withoutThreshold();
 ```
 
-Các lời gọi thay đổi **event settings** của stream đang sống. Tuy nhiên, không nên hiểu `disable(...)` như một “van chặn tuyệt đối” khiến mọi callback dừng ngay tại đúng nanosecond gọi hàm:
+These calls change the **event settings** of a live stream. However, `disable(...)` should not be treated as an “absolute cutoff valve” that stops every callback at the exact nanosecond of the call:
 
-- **Các event đã được ghi/commit** trước thời điểm vô hiệu hóa có thể vẫn nằm trong buffer và được dispatch về sau.
-- Việc cập nhật cấu hình recording, producer và consumer có thể có **độ trễ quan sát**.
-- Nếu có **recording khác** trong cùng JVM vẫn bật loại event đó, việc gọi `Event.isEnabled()` trên producer có thể phản ánh trạng thái tổng hợp của JVM chứ không chỉ trạng thái của một `RecordingStream`.
-- Nếu muốn kiểm tra “sau disable không nhận event nào”, phải thiết kế kiểm thử đồng bộ và ngữ nghĩa ranh giới thời gian rõ ràng; **không nên chỉ `sleep(100)` rồi assert count không đổi**.
+- **Events already recorded/committed** prior to disabling may still sit in buffers and be dispatched later.
+- Updating configuration across the recording, producer, and consumer can have **observable latency**.
+- If **another recording** in the same JVM still enables that event type, calling `Event.isEnabled()` on the producer may reflect the combined state of the JVM rather than the state of a single `RecordingStream`.
+- If you want to test “no events received after disable”, you must design synchronization tests with clear time-boundary semantics; **do not merely `sleep(100)` and assert the count did not change**.
 
-Vì vậy, khi cần **bật/tắt cấu hình chính xác** trong code không phụ thuộc thời gian, thiết lập trước `startAsync()` như ví dụ hoàn chỉnh là lựa chọn dễ kiểm thử. Khi cần bật/tắt động, giám sát theo khoảng thời gian và chấp nhận khả năng có event “đến muộn” do buffer.
+Therefore, when you need **exact enable/disable configuration** in time-independent code, configuring before `startAsync()` as in the complete example is easiest to test. When dynamic toggling is needed, monitor by time intervals and accept the possibility of “late-arriving” buffered events.
 
-## 8. `disable` không phải `remove`, `close` hay `stop`
+## 8. `disable` Is Not `remove`, `close`, or `stop`
 
-Những API sau có vai trò khác nhau:
+The following APIs play different roles:
 
-| API | Nó thay đổi điều gì? |
+| API | What does it change? |
 | --- | --- |
-| `stream.disable(name)` / `stream.disable(EventClass.class)` | Tắt ghi **loại event** tương ứng cho recording trong stream |
-| `stream.onEvent(name, action)` | Đăng ký callback nhận event có tên khớp |
-| `stream.remove(action)` | Gỡ bỏ action đã được đăng ký (theo hợp đồng `EventStream`) |
-| `stream.close()` | Đóng stream và giải phóng tài nguyên |
-| `stream.startAsync()` | Bắt đầu quá trình tiêu thụ event ở thread khác |
-| `stream.setSettings(map)` | Thay thế **toàn bộ** map setting của recording bằng cấu hình được cung cấp |
+| `stream.disable(name)` / `stream.disable(EventClass.class)` | Disables recording the corresponding **event type** for the stream's recording |
+| `stream.onEvent(name, action)` | Registers a callback to receive events with a matching name |
+| `stream.remove(action)` | Removes a previously registered action (per `EventStream` contract) |
+| `stream.close()` | Closes the stream and releases resources |
+| `stream.startAsync()` | Starts event consumption on another thread |
+| `stream.setSettings(map)` | Replaces **the entire** settings map of the recording with the supplied configuration |
 
-**Ví dụ:** Bạn tắt `demo.OrderChecked` rồi bật lại nhưng không hề đăng ký callback thì stream vẫn không biết phải thực thi hành động gì khi nhận event. Ngược lại, callback có thể còn đăng ký sau khi `disable`, nhưng sẽ không nhận **event mới do stream đó ghi khi event đã tắt**, trừ những dữ liệu đã được ghi/buffer trước thời điểm thay đổi.
+**Example:** If you disable `demo.OrderChecked` and then re-enable it without registering a callback, the stream still will not know what action to run when an event arrives. Conversely, a callback may stay registered after `disable`, yet will not receive **new events recorded by that stream while disabled**, except data already recorded/buffered before the change.
 
-`setSettings(Map<String,String>)` là API thay **toàn bộ** settings, không phải “chỉ thêm một event”. Vì thế, nếu gọi nó sau nhiều `enable/disable`, đừng mặc định tất cả cấu hình trước vẫn được giữ nguyên.
+`setSettings(Map<String,String>)` is an API that replaces **all** settings, not “just add one event”. Thus, if you call it after several `enable/disable` calls, do not assume all previous settings remain intact.
 
-**Lưu ý phiên bản:** `RecordingStream` có thêm một số phương thức ở các bản JDK mới hơn, nhưng bài này tập trung API **đã có và dùng được trên Java 17**. Với lifecycle, cách viết `try-with-resources`/`close()` là đủ và nhất quán cho các ví dụ.
+**Version note:** `RecordingStream` adds some methods in newer JDK releases, but this lesson focuses on APIs **already available and usable on Java 17**. For lifecycle management, `try-with-resources`/`close()` is sufficient and consistent across examples.
 
-## 9. Những vấn đề về event name, class loader, ID và phạm vi JVM
+## 9. Issues with Event Names, Class Loaders, IDs, and JVM Scope
 
-### 9.1. Tên khác `Class.getSimpleName()`
+### 9.1. Name Differs from `Class.getSimpleName()`
 
-Tên sự kiện JFR không phải chỉ là tên lớp ngắn:
+A JFR event name is not simply the short class name:
 
 ```java
 @Name("demo.OrderChecked")
 public static class OrderChecked extends Event { /* ... */ }
 ```
 
-`OrderChecked.class.getSimpleName()` là `OrderChecked`, còn tên JFR là `demo.OrderChecked`. Dùng `EventType.getEventType(OrderChecked.class).getName()` hoặc tên đã khai báo tường minh.
+`OrderChecked.class.getSimpleName()` is `OrderChecked`, whereas the JFR name is `demo.OrderChecked`. Use `EventType.getEventType(OrderChecked.class).getName()` or the explicitly declared name.
 
-### 9.2. Trùng tên event giữa class loader
+### 9.2. Duplicate Event Names Across Class Loaders
 
-Trong hệ thống plugin hoặc tải lớp động, hai lớp `Event` có thể được đăng ký cùng tên. Khi đó:
+In plugin systems or dynamic class-loading setups, two `Event` classes might be registered with the same name. In that case:
 
-- `enable(name)` và `disable(name)` chọn **mọi event type có tên đó** theo hợp đồng API.
-- `enable(theClass)` và `disable(theClass)` nhắm **lớp xác định**.
-- Nếu chỉ có type ID thay vì reference `Class`, API cho phép dùng dạng chuỗi của **event type ID** để nhắm một loại cụ thể.
+- `enable(name)` and `disable(name)` select **all event types with that name** per the API contract.
+- `enable(theClass)` and `disable(theClass)` target the **specific class**.
+- If you only have a type ID rather than a `Class` reference, the API allows passing the string form of the **event type ID** to target a specific type.
 
-**Không đánh đồng** “tên đúng” với “chắc chắn chỉ có một lớp”. Khi lựa chọn event type có rủi ro ảnh hưởng nhiều plugin, dùng tham chiếu `Class` hoặc event type ID đáng tin cậy.
+**Do not equate** “right name” with “guaranteed single class”. When choosing an event type risks affecting multiple plugins, use a `Class` reference or a reliable event type ID.
 
-### 9.3. RecordingStream chỉ nhận event từ JVM hiện tại
+### 9.3. RecordingStream Only Receives Events from the Current JVM
 
-`RecordingStream` theo hợp đồng tạo sự kiện từ **JVM hiện tại**. Nó không tự kết nối tới một JVM khác qua mạng; không nhầm với các giải pháp theo dõi JFR từ xa. Muốn giám sát nhiều process/JVM, cần kiến trúc tương ứng ngoài phạm vi `RecordingStream` cục bộ.
+By contract, `RecordingStream` consumes events from the **current JVM**. It does not automatically connect to another JVM over the network; do not confuse it with remote JFR monitoring solutions. Monitoring multiple processes/JVMs requires a corresponding architecture outside the scope of a local `RecordingStream`.
 
-### 9.4. Trạng thái của một stream khác trạng thái “toàn JVM”
+### 9.4. One Stream's State Differs from “JVM-Wide” State
 
-Một JVM có thể có nhiều recording. Nếu stream A tắt event, nhưng recording B vẫn bật, producer có thể tiếp tục ghi event cho B. Vì thế `event.isEnabled()` hoặc thống kê JVM không nhất thiết chứng minh **stream A đã bật hay tắt**. Cần kiểm thử trên consumer/recording mình quản lý và hiểu ảnh hưởng của các recording đồng thời.
+A JVM can have multiple recordings. If stream A disables an event while recording B still enables it, the producer may continue recording the event for B. Therefore `event.isEnabled()` or JVM-wide stats do not necessarily prove whether **stream A enabled or disabled it**. Test on the consumer/recording you manage and understand the effect of concurrent recordings.
 
-## 10. Lựa chọn thông số và chi phí khi bật event
+## 10. Choosing Parameters and Overhead When Enabling Events
 
-Khi bật nhiều JFR event, ta đang yêu cầu hệ thống **ghi thêm dữ liệu** và có thể tiêu thụ thêm tài nguyên. Những cân nhắc thường gặp:
+When enabling many JFR events, we are asking the system to **record more data**, which can consume additional resources. Common considerations:
 
-1. **Chỉ bật loại event cần điều tra.** `jdk.CPULoad` theo chu kỳ có thể phù hợp cho biểu đồ tải, nhưng theo dõi mọi `FileRead`/`FileWrite` trong ứng dụng I/O nặng có thể tạo rất nhiều event.
-2. **Dùng threshold hợp lý** với event đo thời lượng để bỏ những tác vụ rất ngắn không cần phân tích. `withoutThreshold()` hữu ích cho demo hoặc khi cần thấy mọi event, nhưng có thể tăng số lượng event thực tế.
-3. **Cân nhắc stack trace.** `withStackTrace()` giúp tìm nơi phát sinh hành vi nhưng tăng chi phí thu thập và kích thước dữ liệu.
-4. **Chọn period cho event định kỳ** khi loại event đó hỗ trợ, tránh đặt period quá dày chỉ vì có thể.
-5. **Giới hạn dữ liệu lưu.** Với luồng chạy lâu, xem `setMaxAge(Duration)` và `setMaxSize(long)` để tránh phần dữ liệu trên disk tăng vô hạn.
-6. **Tránh xử lý nặng trong callback.** Callback chạy trong tuyến tiêu thụ event; nếu làm I/O, gọi mạng hay phân tích lớn tại đây, tốc độ nhận event có thể bị ảnh hưởng. Có thể đưa dữ liệu sang queue bounded và tiêu thụ riêng, kèm chính sách bỏ tải.
-7. **Không log bí mật hoặc PII** trong trường event tùy chỉnh. Event JFR có thể được lưu và xem bằng công cụ chẩn đoán khác, nên cần cân nhắc độ nhạy của payload.
-8. **Đóng stream** khi kết thúc vòng đời task, kiểm thử hay ứng dụng.
+1. **Enable only the event types needed for investigation.** Periodic `jdk.CPULoad` may fit load charts, whereas tracing every `FileRead`/`FileWrite` in an I/O-heavy app can generate massive event volume.
+2. **Use reasonable thresholds** for duration events to ignore very short operations not needing analysis. `withoutThreshold()` is helpful for demos or when every event must be seen, but can increase actual event volume.
+3. **Consider stack traces.** `withStackTrace()` helps locate where behavior originates, yet increases collection cost and data size.
+4. **Choose a period for periodic events** when supported by that event type, avoiding excessively frequent intervals just because you can.
+5. **Bound retained data.** For long-running streams, check `setMaxAge(Duration)` and `setMaxSize(long)` to keep on-disk data from growing unbounded.
+6. **Avoid heavy work in callbacks.** Callbacks run in the event-consumption pipeline; performing I/O, network calls, or heavy analysis there can degrade event delivery speed. You can forward data to a bounded queue for separate consumption, along with a drop policy.
+7. **Do not log secrets or PII** in custom event fields. JFR events can be saved and inspected with other diagnostic tools, so consider payload sensitivity.
+8. **Close the stream** at the end of a task, test, or application lifecycle.
 
-Sự lựa chọn giữa **bật theo tên** và **bật theo lớp** ảnh hưởng *đối tượng được chọn*; các ngưỡng, stack trace, period và retention ảnh hưởng *lượng dữ liệu được thu thập*.
+Choosing between **enabling by name** and **enabling by class** affects *which target is selected*; thresholds, stack traces, periods, and retention affect *how much data is collected*.
 
-## 11. Lỗi phổ biến và cách khắc phục
+## 11. Common Mistakes and Fixes
 
-| Lỗi hoặc hiểu nhầm | Vấn đề | Cách làm đúng |
+| Mistake or Misconception | Issue | Correct Approach |
 | --- | --- | --- |
-| Chỉ gọi `onEvent(name, callback)` rồi chờ event | Callback không tự bật loại event đang bị tắt | Gọi `enable(name/class)` và start stream |
-| Chỉ gọi `enable` rồi chờ console in event | Không có callback hoặc consumer được bắt đầu | Đăng ký `onEvent` và gọi `start/startAsync` |
-| Cho `enable` trả `boolean` | API thực tế trả `EventSettings` | Dùng object để cấu hình thêm; test event bằng consumer |
-| Cho `disable` đóng stream | Chỉ tắt một loại event | Dùng `close()` để kết thúc stream |
-| Dùng `OrderChecked.class.getSimpleName()` để tìm event | Tên JFR có thể là `demo.OrderChecked` | Dùng `@Name`/`EventType.getName()` |
-| Chọn tên khi tồn tại nhiều class loader dùng chung event name | Có thể ảnh hưởng nhiều event type | Chọn `Class` hoặc type ID |
-| Truyền một class không phải `Event` qua raw reflection | Không hợp lệ về API, có thể gây exception | Giữ generic type `Class<? extends Event>` |
-| Đổi config sau `startAsync` rồi mong callback dừng ngay | Event cũ có thể nằm trong buffer | Thiết kế ranh giới thời gian và test đúng tính async |
-| Thấy `Event.isEnabled() == true` rồi suy ra riêng stream A bật | Recording khác có thể bật cùng event | Xem trạng thái ở đúng recording/consumer |
-| Bật `jdk.CPULoad` rồi mong có event ngay lập tức | Event định kỳ phụ thuộc thời gian và runtime | Cấu hình period, cho thời gian tạo event, xử lý timeout |
-| Quên `withoutThreshold` khi muốn thấy event cực ngắn | Event có thể không đạt ngưỡng | Chọn threshold phù hợp và test trên runtime thực |
-| Dùng `setSettings` tưởng chỉ thêm một setting | Có thể thay thế cấu hình đã có | Xây map đầy đủ hoặc chỉ dùng `enable/disable` có mục tiêu |
-| Không đóng stream trong worker/test | Rò rỉ tài nguyên, xử lý nền kéo dài | `try-with-resources` |
-| Dùng event chứa mật khẩu/token để debug | Dữ liệu nhạy cảm có thể bị ghi vào JFR | Chỉ thu thập trường thật sự cần |
+| Calling only `onEvent(name, callback)` and waiting for events | Callback does not automatically enable a disabled event type | Call `enable(name/class)` and start the stream |
+| Calling only `enable` and waiting for the console to print events | No callback registered or consumer started | Register `onEvent` and call `start/startAsync` |
+| Assuming `enable` returns `boolean` | API actually returns `EventSettings` | Use the object to configure further; test events with a consumer |
+| Assuming `disable` closes the stream | It only disables one event type | Use `close()` to end the stream |
+| Using `OrderChecked.class.getSimpleName()` to look up the event | JFR name may be `demo.OrderChecked` | Use `@Name`/`EventType.getName()` |
+| Selecting by name when multiple class loaders share an event name | May affect multiple event types | Choose `Class` or type ID |
+| Passing a non-`Event` class via raw reflection | Invalid per API, may throw exception | Keep generic type `Class<? extends Event>` |
+| Changing config after `startAsync` and expecting callbacks to stop immediately | Old events may still be in buffers | Design time boundaries and test async behavior properly |
+| Seeing `Event.isEnabled() == true` and inferring stream A alone enabled it | Another recording may enable the same event | Check status on the right recording/consumer |
+| Enabling `jdk.CPULoad` and expecting an event immediately | Periodic events depend on time and runtime | Configure period, allow time to emit, handle timeout |
+| Forgetting `withoutThreshold` when expecting ultra-short events | Events may fall below threshold | Pick an appropriate threshold and test on a real runtime |
+| Using `setSettings` thinking it only adds one setting | It can replace existing configuration | Build the full map or use targeted `enable/disable` |
+| Not closing the stream in workers/tests | Resource leaks, prolonged background processing | Use `try-with-resources` |
+| Using events containing passwords/tokens for debugging | Sensitive data can be written into JFR | Collect only truly necessary fields |
 
-## 12. Quy trình áp dụng trong dự án
+## 12. Project Adoption Workflow
 
-Khi cần thêm một loại event vào hệ thống quan sát JVM:
+When adding an event type to a JVM observability system:
 
-1. **Xác định nguồn sự kiện.** Là event JDK như `jdk.CPULoad` hay event tùy chỉnh kế thừa `jdk.jfr.Event`?
-2. **Chọn định danh phù hợp.** Có lớp trong code thì dùng `EventClass.class`; chỉ có tên từ cấu hình thì dùng `String`. Kiểm tra khả năng trùng tên trong ứng dụng có plugin/class loader.
-3. **Xác định vòng đời stream.** Dùng `try-with-resources` hoặc quản lý `close()` tại điểm dừng dịch vụ.
-4. **Bật một cách có mục đích.** Gọi `enable(...)`; chỉ thêm threshold, period, stack trace nếu có yêu cầu và event hỗ trợ.
-5. **Đăng ký callback đúng tên.** Đảm bảo `onEvent` khớp event định phát và thực hiện trước khi start.
-6. **Bắt đầu nhận event.** Dùng `start()` khi muốn chặn thread hiện tại; `startAsync()` khi ứng dụng vẫn phải tiếp tục xử lý.
-7. **Kiểm tra dữ liệu nhận được.** Với event tùy chỉnh, phát `Event.commit()` và dùng latch/timeout khi test; không dựa vào đoán thời điểm flush.
-8. **Tắt khi không cần.** Dùng `disable(name/class)` đúng loại, chấp nhận sự kiện đã nằm trong buffer có thể còn được dispatch.
-9. **Theo dõi chi phí.** Giới hạn retention và điều tiết callback; tắt nhóm event quá tốn kém.
-10. **Kiểm tra quyền/trang bị JVM.** Nếu tạo `RecordingStream` thất bại vì không hỗ trợ JFR hoặc repository, báo lỗi môi trường rõ ràng thay vì coi là lỗi do `enable`.
+1. **Identify the event source.** Is it a JDK event like `jdk.CPULoad` or a custom event extending `jdk.jfr.Event`?
+2. **Choose the right identifier.** If the class is in code, use `EventClass.class`; if only the name comes from config, use `String`. Check for potential name collisions in apps with plugins/class loaders.
+3. **Define the stream lifecycle.** Use `try-with-resources` or manage `close()` at service shutdown.
+4. **Enable purposefully.** Call `enable(...)`; add threshold, period, or stack trace only if required and supported by the event.
+5. **Register callbacks with the exact name.** Ensure `onEvent` matches the event to be emitted and happens before start.
+6. **Start receiving events.** Use `start()` when you want to block the current thread; `startAsync()` when the app must continue other work.
+7. **Verify received data.** For custom events, emit `Event.commit()` and use a latch/timeout in tests; do not guess flush timing.
+8. **Disable when no longer needed.** Use `disable(name/class)` for the right type, accepting that buffered events may still be dispatched.
+9. **Monitor cost.** Limit retention and keep callbacks lean; disable overly expensive event groups.
+10. **Check JVM permissions/capabilities.** If creating `RecordingStream` fails due to missing JFR support or repository access, report a clear environment error instead of blaming `enable`.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**1. Tên và lớp khác nhau thế nào khi bật event?** Theo tên có thể bật mọi event type có cùng name; theo lớp chỉ nhắm class event truyền vào.
+**1. How do name and class differ when enabling an event?** By name can enable all event types sharing that name; by class targets only the passed event class.
 
-**2. Gọi `stream.disable("demo.OrderChecked")` có gỡ callback `onEvent("demo.OrderChecked", ...)` không?** Không. Nó điều chỉnh việc ghi event, không hủy đăng ký action đã có.
+**2. Does calling `stream.disable("demo.OrderChecked")` remove the `onEvent("demo.OrderChecked", ...)` callback?** No. It adjusts event recording, without unregistering existing actions.
 
-**3. Vì sao `stream.enable(OrderChecked.class)` không thể gán vào `boolean`?** Vì API trả `EventSettings`, dùng để cấu hình bổ sung.
+**3. Why cannot `stream.enable(OrderChecked.class)` be assigned to a `boolean`?** Because the API returns `EventSettings`, used for additional configuration.
 
-**4. Bật lại event sau khi đã `startAsync()` có tác dụng ngay tại từng callback không?** Không thể coi đó là ranh giới tuyệt đối tức thời; các event đã ghi/buffer và việc xử lý bất đồng bộ cần được xét.
+**4. Does re-enabling an event after `startAsync()` take effect instantaneously at every callback?** It cannot be treated as an instantaneous absolute boundary; already-recorded/buffered events and asynchronous processing must be accounted for.
 
-**5. Sử dụng `EventType.getEventType(...).getName()` có lợi gì?** Lấy đúng tên event theo khai báo JFR, tránh đoán nhầm tên từ class hoặc package.
+**5. What is the benefit of `EventType.getEventType(...).getName()`?** It retrieves the exact event name declared to JFR, avoiding guessing from class or package names.
 
-**6. Khi nào dùng `withoutThreshold()`?** Khi muốn event ngắn cũng có thể được ghi; nhớ rằng điều này có thể tăng lượng dữ liệu cần xử lý.
+**6. When should you use `withoutThreshold()`?** When you want even short events to be recorded; keep in mind this can increase data volume to process.
 
-**7. Tại sao `event.isEnabled()` không luôn phản ánh riêng một `RecordingStream`?** Vì một JVM có thể có nhiều recording đang bật cùng loại event; trạng thái producer có thể bị ảnh hưởng bởi các recording đó.
+**7. Why does `event.isEnabled()` not always reflect a single `RecordingStream`?** Because a JVM can have multiple recordings enabling the same event type; producer state can be affected by those recordings.
 
-## 13. Tài liệu chính thức hiện còn áp dụng
+## 13. Current Official Documentation
 
-- [Oracle Java 25 API — RecordingStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): bốn overload `enable/disable`, cách ghi event, callback và vòng đời stream.
-- [Oracle Java 17 API — RecordingStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): đối chiếu API dùng được với JDK 17.
-- [Oracle Java 25 API — EventSettings](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withThreshold`, `withoutThreshold`, `withPeriod`, `withStackTrace` và `withoutStackTrace`.
-- [Oracle Java 25 API — EventType](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventType.html): truy vấn tên và định danh loại event.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): nền tảng streaming JFR được bổ sung trong Java 14.
+- [Oracle Java 25 API — RecordingStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): four `enable/disable` overloads, event recording, callbacks, and stream lifecycle.
+- [Oracle Java 17 API — RecordingStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): cross-reference for APIs usable with JDK 17.
+- [Oracle Java 25 API — EventSettings](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withThreshold`, `withoutThreshold`, `withPeriod`, `withStackTrace`, and `withoutStackTrace`.
+- [Oracle Java 25 API — EventType](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventType.html): querying event type names and identifiers.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): JFR streaming foundation added in Java 14.
 
-**Ghi nhớ:** `RecordingStream.enable(String/Class)` và `disable(String/Class)` là cách **bật hoặc tắt việc ghi một loại JFR event** trong stream theo **tên** hoặc **lớp**. Cả bốn trả `EventSettings`; còn việc xử lý event cần `onEvent` và `start/startAsync`. Chọn đúng phạm vi event, kiểm thử bất đồng bộ, giới hạn overhead và luôn đóng stream khi hoàn thành.
+**Takeaway:** `RecordingStream.enable(String/Class)` and `disable(String/Class)` are how you **enable or disable recording a JFR event type** in a stream by **name** or **class**. All four return `EventSettings`; handling events requires `onEvent` and `start/startAsync`. Pick the right event scope, test asynchronously, bound overhead, and always close the stream when done.

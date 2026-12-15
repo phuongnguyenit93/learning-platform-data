@@ -1,211 +1,211 @@
-# Giới hạn tương thích class file và vòng đời tính năng preview trong Java 27
+# Class File Compatibility Limits and Preview Feature Lifecycle in Java 27
 
-**Tính năng preview** cho phép nhà phát triển thử một thiết kế Java đã được mô tả và triển khai tương đối hoàn chỉnh nhưng **chưa trở thành phần vĩnh viễn của nền tảng**. Đổi lại, chương trình sử dụng preview phải chấp nhận **ràng buộc tương thích nghiêm ngặt với một bản phát hành Java cụ thể**, rủi ro thay đổi API/cú pháp và trách nhiệm cấu hình build/runtime rõ ràng.
+**Preview features** allow developers to test a Java design that is fairly completely specified and implemented, yet **has not become a permanent part of the platform**. In return, programs using preview must accept **strict compatibility constraints tied to a specific Java release**, the risk of API/syntax changes, and explicit build/runtime configuration responsibilities.
 
-Trong **Java 27** (phát hành ngày 15/09/2026), nguyên tắc đáng nhớ nhất là:
+In **Java 27** (released September 15, 2026), the key rules to remember are:
 
-- Class file thông thường biên dịch cho Java 27 có phiên bản **`71.0`** (*major.minor*).
-- Class file phụ thuộc tính năng preview **của Java 27** có phiên bản **`71.65535`**.
-- Một JVM Java 27 chỉ nạp class file `71.65535` khi **`--enable-preview` được bật**.
-- Class file preview của **Java 26 (`70.65535`)** không thể nạp bằng JVM Java 27, ngay cả khi bật `--enable-preview`.
-- Bật preview ở compiler **không đồng nghĩa** mọi class file trong bản build tự động mang minor version `65535`; cần kiểm tra **class thực sự phụ thuộc preview** và artifact cuối cùng.
-- Preview, incubator, experimental và final **là những trạng thái khác nhau** với cơ chế truy cập, vòng đời và rủi ro khác nhau.
+- Standard class files compiled for Java 27 have version **`71.0`** (*major.minor*).
+- Class files depending on preview features **of Java 27** have version **`71.65535`**.
+- A Java 27 JVM loads a `71.65535` class file only when **`--enable-preview` is enabled**.
+- A preview class file from **Java 26 (`70.65535`)** cannot be loaded by a Java 27 JVM, even with `--enable-preview` enabled.
+- Enabling preview in the compiler **does not mean** every class file in the build automatically gets minor version `65535`; you must inspect **classes that actually depend on preview** and the final artifact.
+- Preview, incubator, experimental, and final **are distinct statuses** with different access mechanisms, lifecycles, and risks.
 
-Bài thuộc chương **Tính năng thử nghiệm có kiểm soát**, trong module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung dùng quy tắc của đặc tả **Java SE 27** và các công cụ JDK vẫn được hỗ trợ. Ví dụ có sử dụng **JEP 532** như một trường hợp preview đang tồn tại trong Java 27; **không** áp dụng cú pháp preview đã lỗi thời từ những bản Java trước như thể nó vẫn là cú pháp hiện tại.
+This lesson belongs to the **Controlled Experimental Features** chapter in the **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge** module. The content follows the rules of the **Java SE 27** specification and currently supported JDK tools. Examples use **JEP 532** as a preview case currently existing in Java 27; **do not** apply outdated preview syntax from earlier Java releases as if it were still current syntax.
 
-## 1. Trước tiên: Java “preview” nghĩa là gì?
+## 1. First: what does Java "preview" mean?
 
-Một preview feature là tính năng có **thiết kế, đặc tả và triển khai hoàn chỉnh cho giai đoạn thử nghiệm công khai**, nhưng **chưa có cam kết duy trì nguyên dạng trong các bản phát hành tương lai**.
+A preview feature is a feature with a **complete design, specification, and implementation for public testing**, but **no commitment to remain unchanged in future releases**.
 
-Mục đích của vòng preview:
+Goals of the preview cycle:
 
-1. Thu nhận phản hồi từ ứng dụng thật, không chỉ từ prototype.
-2. Phát hiện lỗi về tính nhất quán ngôn ngữ, type system hoặc khả năng sử dụng API.
-3. Cho framework, IDE, analyzer và build tool có thời gian thích nghi.
-4. Điều chỉnh đặc tả trước khi quyết định trở thành tính năng ổn định.
-5. Có khả năng **tiếp tục preview, chuyển final hoặc bị loại bỏ** nếu không phù hợp.
+1. Gather feedback from real applications, not just prototypes.
+2. Uncover flaws in language consistency, the type system, or API usability.
+3. Give frameworks, IDEs, analyzers, and build tools time to adapt.
+4. Refine the specification before deciding whether it becomes a stable feature.
+5. Retain the option to **continue previewing, become final, or be removed** if unsuitable.
 
-Tính năng preview **không mặc định bật** khi build/chạy. Người dùng chấp nhận rủi ro qua cấu hình tường minh.
+Preview features are **not enabled by default** during build/execution. Users accept the risk through explicit configuration.
 
-Điều này không có nghĩa “preview chỉ là mã thử chưa chạy được”: nó được đưa vào **feature release** để thử nghiệm thực tế. Tuy nhiên, không nên đưa vào core API của thư viện lâu dài mà không công bố rõ **JDK yêu cầu và kế hoạch nâng cấp**.
+This does not mean "preview is just half-baked code that doesn't run": it is shipped in a **feature release** for real-world testing. However, it should not be placed into the core API of a long-lived library without clearly publishing **the required JDK and upgrade plan**.
 
-## 2. Phân loại: preview, incubator, experimental và final
+## 2. Classification: preview, incubator, experimental, and final
 
-| Trạng thái | Đặc điểm | Cách bật thường gặp | Rủi ro cần nhận diện |
+| Status | Characteristics | Typical enablement | Risks to recognize |
 | --- | --- | --- | --- |
-| **Preview language/VM feature** | Tính năng ngôn ngữ/VM chưa vĩnh viễn; được đặc tả cho release | `--enable-preview` khi biên dịch và chạy | Cú pháp/semantics có thể đổi; class file preview phụ thuộc release |
-| **Preview API** | API thư viện được cung cấp để thử nghiệm trước khi final | `--enable-preview` khi dùng preview API, theo contract JDK | API có thể đổi tên, hành vi, chữ ký |
-| **Incubator module** | Module chứa API chưa final, được phân phối để lấy phản hồi | Thường cần thêm module qua `--add-modules` | Module/API có thể thay đổi, thay thế, bị loại |
-| **Experimental VM feature** | Tùy chọn/runtime capability còn thử nghiệm ở mức JVM | Cấu hình tùy chọn VM tương ứng, đôi khi cần mở khóa experimental options | Hành vi/performance/flag có thể thay đổi theo JVM |
-| **Final/standard** | Được đưa vào chuẩn/API chính thức | Thường không cần preview flag | Vẫn phải xét release tối thiểu, API/dependency compatibility |
+| **Preview language/VM feature** | Non-permanent language/VM feature; specified for the release | `--enable-preview` at compile and run time | Syntax/semantics may change; preview class file is release-bound |
+| **Preview API** | Library API provided for trial before becoming final | `--enable-preview` when using the preview API, per JDK contract | API may change name, behavior, or signature |
+| **Incubator module** | Module containing non-final APIs, distributed for feedback | Usually requires adding module via `--add-modules` | Module/API may change, be replaced, or be removed |
+| **Experimental VM feature** | JVM-level experimental option/runtime capability | Configure corresponding VM option, sometimes unlocking experimental options | Behavior/performance/flags may change by JVM |
+| **Final/standard** | Included in the official standard/API | Typically requires no preview flag | Must still consider minimum release and API/dependency compatibility |
 
-**Không đồng nhất** các cờ sau:
+**Do not conflate** the following flags:
 
-- `--enable-preview`: chấp nhận các preview features của **release hiện hành**.
-- `--add-modules jdk.incubator.vector`: yêu cầu module incubator cụ thể được resolve nếu có mặt trong JDK đang chạy.
-- `-XX:+UnlockExperimentalVMOptions`: cho phép cấu hình một số tùy chọn VM mang trạng thái experimental; **không bật preview language feature**.
-- `--enable-native-access`: cấp quyền thực hiện native access cho các module chỉ định; **không phải cờ preview**.
+- `--enable-preview`: accepts preview features of the **current release**.
+- `--add-modules jdk.incubator.vector`: requests that the specific incubator module be resolved if present in the running JDK.
+- `-XX:+UnlockExperimentalVMOptions`: allows configuring certain VM options marked experimental; **does not enable preview language features**.
+- `--enable-native-access`: grants permission to perform native access to specified modules; **not a preview flag**.
 
-Với tính năng đã final, không nên tiếp tục hướng dẫn người học luôn bật `--enable-preview` theo thói quen của bản cũ.
+For features that are already final, stop instructing learners to always pass `--enable-preview` out of habit from older releases.
 
-## 3. Những tính năng vẫn ở giai đoạn thử nghiệm trong Java 27
+## 3. Features still in experimental stages in Java 27
 
-Theo thông tin phát hành JDK 27 ngày **15/09/2026**, các JEP liên quan gồm:
+According to the JDK 27 release details from **September 15, 2026**, the relevant JEPs include:
 
-| JEP | Tính năng | Trạng thái trong JDK 27 |
+| JEP | Feature | Status in JDK 27 |
 | --- | --- | --- |
-| **JEP 532** | Primitive Types in Patterns, `instanceof`, and `switch` | **Fifth Preview** — tính năng ngôn ngữ |
-| **JEP 531** | Lazy Constants | **Third Preview** — API thư viện |
-| **JEP 533** | Structured Concurrency | **Seventh Preview** — API thư viện |
-| **JEP 538** | PEM Encodings of Cryptographic Objects | **Third Preview** — API thư viện |
-| **JEP 537** | Vector API | **Twelfth Incubator** — module `jdk.incubator.vector` |
+| **JEP 532** | Primitive Types in Patterns, `instanceof`, and `switch` | **Fifth Preview** — language feature |
+| **JEP 531** | Lazy Constants | **Third Preview** — library API |
+| **JEP 533** | Structured Concurrency | **Seventh Preview** — library API |
+| **JEP 538** | PEM Encodings of Cryptographic Objects | **Third Preview** — library API |
+| **JEP 537** | Vector API | **Twelfth Incubator** — `jdk.incubator.vector` module |
 
-Đây là **tình trạng của riêng JDK 27**. Số vòng “Third/Fifth/Seventh/Twelfth” không phải số version của JAR, không bảo đảm release tiếp theo sẽ final và không có nghĩa người dùng cần cài nhiều bản API song song.
+This reflects the **status specifically in JDK 27**. Round numbers like "Third/Fifth/Seventh/Twelfth" are not JAR version numbers, do not guarantee the next release will be final, and do not mean users need to install multiple versions of the API side by side.
 
-Hai JEP khác của JDK 27 như **G1 là collector mặc định trong mọi môi trường (JEP 523)** và **Compact Object Headers by Default (JEP 534)** không được liệt kê như preview trong bảng này; không tự đánh dấu mọi tính năng mới là preview.
+Two other JDK 27 JEPs, such as **G1 as the default collector in all environments (JEP 523)** and **Compact Object Headers by Default (JEP 534)**, are not listed as preview in this table; do not automatically label every new feature as preview.
 
-**Phạm vi bài học:** chúng ta sử dụng JEP 532 để chứng minh **class file version và cờ preview**. Các API preview/incubator ở các JEP khác chỉ được nêu để phân loại trạng thái, không cố tái hiện cú pháp chưa final hoặc dùng chúng như phương án thiết kế ổn định.
+**Lesson scope:** we use JEP 532 to demonstrate **class file versions and preview flags**. Preview/incubator APIs from other JEPs are mentioned only for status classification, without attempting to reproduce unfinalized syntax or use them as stable design solutions.
 
-## 4. Cấu trúc phần đầu của một .class file
+## 4. Header structure of a .class file
 
-Theo Java Virtual Machine Specification (JVMS), một class file bắt đầu bằng các trường:
+According to the Java Virtual Machine Specification (JVMS), a class file starts with these fields:
 
 ```text
-Byte offset   Kích thước   Trường                Ví dụ Java 27
-0             4 byte       magic                 0xCAFEBABE
-4             2 byte       minor_version         0 hoặc 65535
-6             2 byte       major_version         71
-8             2 byte       constant_pool_count   Phụ thuộc class
-...           ...          phần còn lại           metadata, bytecode...
+Byte offset   Size         Field                 Java 27 example
+0             4 bytes      magic                 0xCAFEBABE
+4             2 bytes      minor_version         0 or 65535
+6             2 bytes      major_version         71
+8             2 bytes      constant_pool_count   Class-dependent
+...           ...          remaining bytes       metadata, bytecode...
 ```
 
-Các số nhiều byte trong class file được lưu ở dạng **big-endian**. Cặp `major_version` và `minor_version` quyết định phiên bản định dạng class file:
+Multi-byte numbers in a class file are stored in **big-endian** order. The pair `major_version` and `minor_version` determines the class file format version:
 
 ```text
 version = major_version.minor_version
-        = 71.0       (class Java 27 thông thường)
-        = 71.65535   (class phụ thuộc preview Java 27)
+        = 71.0       (regular Java 27 class)
+        = 71.65535   (Java 27 preview-dependent class)
 ```
 
-**Major version không phải phiên bản Maven/Gradle hoặc JAR manifest.** Nó thuộc từng class file riêng lẻ. Một JAR có thể chứa nhiều class file được biên dịch cho các release khác nhau, vì thế chỉ nhìn một class chưa bảo đảm cả JAR đều an toàn cho target runtime.
+**Major version is not a Maven/Gradle version or JAR manifest attribute.** It belongs to each individual class file. A JAR can contain multiple class files compiled for different releases, so inspecting a single class does not guarantee the entire JAR is safe for the target runtime.
 
-### 4.1. Không nhầm “class file version” với “Java version”
+### 4.1. Do not confuse "class file version" with "Java version"
 
-| Java SE release | Class file major thông thường | Preview class file |
+| Java SE release | Standard class file major | Preview class file |
 | --- | ---: | --- |
-| Java 17 | 61 | 61.65535 khi có preview của Java 17 |
-| Java 21 | 65 | 65.65535 khi có preview của Java 21 |
-| Java 23 | 67 | 67.65535 khi có preview của Java 23 |
-| Java 24 | 68 | 68.65535 khi có preview của Java 24 |
-| Java 25 | 69 | 69.65535 khi có preview của Java 25 |
-| Java 26 | 70 | 70.65535 khi có preview của Java 26 |
+| Java 17 | 61 | 61.65535 when using Java 17 preview |
+| Java 21 | 65 | 65.65535 when using Java 21 preview |
+| Java 23 | 67 | 67.65535 when using Java 23 preview |
+| Java 24 | 68 | 68.65535 when using Java 24 preview |
+| Java 25 | 69 | 69.65535 when using Java 25 preview |
+| Java 26 | 70 | 70.65535 when using Java 26 preview |
 | **Java 27** | **71** | **71.65535** |
 
-Với class file từ Java 12 trở về sau (major từ 56), JVMS quy định minor chỉ được là **0 hoặc 65535**. Các bản Java trước đó có lịch sử sử dụng minor khác, nhưng không phải kiểu class file cần tạo khi biên dịch ứng dụng Java 27 hiện đại.
+For class files from Java 12 onward (major 56 and up), the JVMS specifies that minor may only be **0 or 65535**. Earlier Java releases had historical uses for other minor values, but those are not the class file formats generated when compiling modern Java 27 applications.
 
-### 4.2. Phiên bản cho biết định dạng, không nói toàn bộ yêu cầu runtime
+### 4.2. Version indicates format, not all runtime requirements
 
-Class file `65.0` thường có thể được nạp trên JVM 27 vì JVM hiện hành hỗ trợ định dạng cũ; nhưng chương trình vẫn có thể thất bại nếu:
+A `65.0` class file can usually be loaded on JVM 27 because the current JVM supports older formats; however, the program may still fail if:
 
-- API cần dùng đã vắng mặt hoặc bị loại khỏi runtime.
-- Một dependency đi kèm chỉ hỗ trợ JDK mới hơn.
-- Module/service configuration sai.
-- Mã native hoặc OS dependency không tương thích.
-- Quy tắc bảo mật hoặc quyền truy cập thay đổi.
+- A required API is absent or was removed from the runtime.
+- An accompanying dependency only supports a newer JDK.
+- Module/service configuration is incorrect.
+- Native code or OS dependencies are incompatible.
+- Security rules or access permissions changed.
 
-Do đó **major/minor là điều kiện cần cho khả năng nạp class**, không phải chứng nhận mọi hành vi/ABI/API đều tương thích.
+Therefore, **major/minor is a necessary condition for class loading**, not a guarantee that all behaviors/ABIs/APIs are compatible.
 
-## 5. Quy tắc đặc biệt của minor version 65535
+## 5. Special rule for minor version 65535
 
-JVMS Java 27 xác định:
+Java SE 27 JVMS specifies:
 
-1. `71.0`: class file thông thường của Java 27.
-2. `71.65535`: class file phụ thuộc preview của **Java 27**; JVM 27 chỉ nạp khi bật `--enable-preview`.
-3. `70.65535`, `69.65535`, ...: class file preview **của những release cũ**; JVM 27 **không** nạp, ngay cả khi bật preview.
-4. `72.0` hoặc cao hơn: class file của một release mới hơn khả năng hỗ trợ của JVM 27; JVM 27 không nạp.
-5. Một class `71.0` không cần `--enable-preview` chỉ để vượt qua kiểm tra **class file version** (nhưng còn phải xét dependency/API mà nó sử dụng).
+1. `71.0`: standard Java 27 class file.
+2. `71.65535`: preview-dependent class file of **Java 27**; JVM 27 loads it only when `--enable-preview` is enabled.
+3. `70.65535`, `69.65535`, ...: preview class files **from older releases**; JVM 27 **will not** load them, even with preview enabled.
+4. `72.0` or higher: class file from a release newer than JVM 27 supports; JVM 27 will not load it.
+5. A `71.0` class does not need `--enable-preview` merely to pass the **class file version** check (though dependencies/APIs it uses must still be considered).
 
-Trong đó, 65535 = `0xFFFF` — một giá trị đặc biệt của trường `minor_version` dạng 16-bit unsigned. Nó không phải “số patch” và không có nghĩa “preview number 65535”.
+Here, 65535 = `0xFFFF` — a sentinel value in the 16-bit unsigned `minor_version` field. It is not a "patch number" and does not mean "preview number 65535".
 
-### 5.1. Vì sao preview bị khóa cứng theo release?
+### 5.1. Why is preview hard-locked to the release?
 
-Giả sử một class được biên dịch bằng JDK 26 và sử dụng cú pháp preview của Java 26. Khi JDK 27 được phát hành, cú pháp đó có thể:
+Suppose a class is compiled with JDK 26 and uses Java 26 preview syntax. When JDK 27 is released, that syntax may:
 
-- Tiếp tục preview nhưng **được điều chỉnh**.
-- Được chuyển thành cú pháp ổn định có khác biệt.
-- Không còn được hỗ trợ.
-- Giữ nguyên cú pháp nhưng thay quy tắc runtime/metadata liên quan.
+- Remain in preview but **be revised**.
+- Become final syntax with differences.
+- No longer be supported.
+- Keep the same syntax while changing related runtime/metadata rules.
 
-Cho phép Java 27 chạy class preview từ Java 26 theo cơ chế tương thích nhị phân thông thường có thể **âm thầm áp dụng ngữ nghĩa sai**. Quy tắc major/minor ép người duy trì phải **biên dịch lại và kiểm chứng** với Java 27.
+Allowing Java 27 to run a Java 26 preview class under normal binary compatibility could **silently apply the wrong semantics**. The major/minor rule forces maintainers to **recompile and verify** against Java 27.
 
-## 6. Bảng tương thích khi nạp class file
+## 6. Class file loading compatibility table
 
-Bảng tập trung vào **quy tắc class file version**, giả định class hợp lệ và các dependency cần thiết khác sẵn có:
+This table focuses on **class file version rules**, assuming the class is valid and other required dependencies are available:
 
-| Artifact/class file | JVM 26, preview tắt | JVM 27, preview tắt | JVM 27, preview bật |
+| Artifact/class file | JVM 26, preview off | JVM 27, preview off | JVM 27, preview on |
 | --- | --- | --- | --- |
-| `70.0` (ổn định Java 26) | Được về format | Được về format | Được về format |
-| `70.65535` (preview Java 26) | Không | **Không** | **Không** |
-| `71.0` (ổn định Java 27) | **Không**, major quá mới | Được về format | Được về format |
-| `71.65535` (preview Java 27) | **Không**, major quá mới | **Không** | **Được về format** |
-| `72.0` (biên dịch cho release sau 27) | Không | Không | Không |
+| `70.0` (Java 26 stable) | Format accepted | Format accepted | Format accepted |
+| `70.65535` (Java 26 preview) | No | **No** | **No** |
+| `71.0` (Java 27 stable) | **No**, major too new | Format accepted | Format accepted |
+| `71.65535` (Java 27 preview) | **No**, major too new | **No** | **Format accepted** |
+| `72.0` (compiled for release after 27) | No | No | No |
 
-Với một JVM **sau Java 27**, class `71.0` nhìn chung thuộc nhóm format đời trước và có thể được hỗ trợ. Nhưng **`71.65535` không tự trở nên hợp lệ trên release sau** dù runtime mới có `--enable-preview`: preview minor gắn với đúng Java 27.
+On a JVM **after Java 27**, a `71.0` class generally belongs to a prior format generation and can be supported. However, **`71.65535` does not automatically become valid on a subsequent release** even if the new runtime enables `--enable-preview`: the preview minor is bound strictly to Java 27.
 
-### 6.1. Bật preview không nâng cấp JVM
+### 6.1. Enabling preview does not upgrade the JVM
 
-`java --enable-preview` chỉ bật preview features của **JDK đang chạy**. Nó **không**:
+`java --enable-preview` only enables preview features of the **running JDK**. It **does not**:
 
-- Cho JVM 26 hiểu class file `71.0`.
-- Cho JVM 27 hiểu class file `72.0`.
-- Cho JVM 27 chạy class preview `70.65535` của Java 26.
-- Kích hoạt incubator module khi module chưa được resolve.
-- Sửa bytecode lỗi hoặc dependency thiếu.
+- Let JVM 26 understand `71.0` class files.
+- Let JVM 27 understand `72.0` class files.
+- Let JVM 27 run Java 26 preview class `70.65535`.
+- Activate an incubator module when that module is unresolved.
+- Repair broken bytecode or missing dependencies.
 
-Đây là sự khác biệt quan trọng giữa **quyền sử dụng preview** và **khả năng đọc một định dạng class file**.
+This is a critical distinction between **authorization to use preview** and **capability to read a class file format**.
 
-## 7. Biên dịch mã preview trong JDK 27
+## 7. Compiling preview code in JDK 27
 
-Để biên dịch **preview language feature của Java 27**, sử dụng compiler JDK 27 cùng:
+To compile a **Java 27 preview language feature**, invoke the JDK 27 compiler with:
 
 ```bash
 javac --enable-preview --release 27 -d out PreviewLongSwitch.java
 ```
 
-Hoặc:
+Or:
 
 ```bash
 javac --enable-preview -source 27 -d out PreviewLongSwitch.java
 ```
 
-Trong hai dạng, **`--enable-preview` phải đi cùng `--release 27` hoặc `-source 27`**. Khi cần giới hạn cả mức ngôn ngữ, API chuẩn và class-file target, `--release` thường thích hợp hơn.
+In both forms, **`--enable-preview` must accompany `--release 27` or `-source 27`**. When restricting language level, standard APIs, and class-file target simultaneously, `--release` is generally preferable.
 
-Không thể dùng JDK 27 để bật **preview language features của một release cũ** bằng lệnh:
+You cannot use JDK 27 to enable **preview language features of an older release** via:
 
 ```bash
-# Không phải quy trình hợp lệ để biên dịch preview của Java 26:
+# Not a valid workflow for compiling Java 26 preview features:
 javac --enable-preview --release 26 PreviewLongSwitch.java
 ```
 
-Quy tắc là **preview của bản JDK hiện tại**, không phải cơ chế “chọn mọi preview từ lịch sử”.
+The rule is **preview of the current JDK**, not a mechanism to "pick any preview from history".
 
-### 7.1. Biên dịch không đồng nghĩa chạy được
+### 7.1. Compiling does not guarantee running
 
-Sau khi tạo class phụ thuộc preview, runtime cũng cần:
+After generating a preview-dependent class, the runtime also requires:
 
 ```bash
 java --enable-preview -cp out PreviewLongSwitch
 ```
 
-Nếu bỏ `--enable-preview`, JVM 27 từ chối class preview; lỗi phát sinh ở khâu nạp class, không phải “chạy được nhưng tính năng tự tắt”.
+If `--enable-preview` is omitted, JVM 27 rejects the preview class; the error occurs at class loading time, rather than "running with the feature silently turned off".
 
-**Cờ compile và cờ runtime là hai việc tách biệt.** Maven/Gradle compile thành công với preview không đảm bảo JUnit, IDE launcher, ứng dụng trong Docker hay JavaExec cũng tự bật cờ này.
+**Compile flags and runtime flags are two separate steps.** Successful Maven/Gradle compilation with preview does not guarantee JUnit, the IDE launcher, the app inside Docker, or `JavaExec` also have it enabled.
 
-## 8. Ví dụ Java 27 thật: long trong switch (JEP 532)
+## 8. Real Java 27 example: long in switch (JEP 532)
 
-JEP 532 của Java 27 cho phép dùng các **primitive types** theo cách mới trong `switch` và pattern matching. Đoạn dưới dùng `long` làm selector của switch expression, là tình huống cần preview trong Java 27.
+Java 27 JEP 532 allows using **primitive types** in new ways in `switch` and pattern matching. The snippet below uses `long` as the selector of a switch expression, a case requiring preview in Java 27.
 
-Tạo file `PreviewLongSwitch.java`:
+Create `PreviewLongSwitch.java`:
 
 ```java
 public final class PreviewLongSwitch {
@@ -228,14 +228,14 @@ public final class PreviewLongSwitch {
 }
 ```
 
-Biên dịch/running bằng **JDK 27**:
+Compile and run with **JDK 27**:
 
 ```bash
 javac --enable-preview --release 27 -d out PreviewLongSwitch.java
 java --enable-preview -cp out PreviewLongSwitch
 ```
 
-Kết quả:
+Output:
 
 ```text
 negative
@@ -243,38 +243,38 @@ zero
 positive
 ```
 
-Phân tích:
+Analysis:
 
-- `switch (value)` có selector là `long`, chứ không phải `int`.
-- `case long n when n < 0L` tạo type pattern có guard.
-- `case 0L` xử lý chính xác trường hợp 0.
-- `default` trả về các giá trị dương.
-- Bài học ở đây là **vòng đời preview và class-file boundary**, không khuyến nghị dùng cú pháp này trong public library cần tương thích nhiều JDK.
+- `switch (value)` has a `long` selector rather than `int`.
+- `case long n when n < 0L` creates a guarded type pattern.
+- `case 0L` handles the exact 0 case.
+- `default` handles positive values.
+- The lesson here is **preview lifecycle and class-file boundaries**, not a recommendation to use this syntax in a public library needing multi-JDK compatibility.
 
-### 8.1. Cảnh báo compiler là tín hiệu review
+### 8.1. Compiler warnings are a review signal
 
-Khi dùng preview, `javac` có thể phát thông báo/cảnh báo để nhắc rằng mã dùng tính năng chưa final. Hướng dẫn JDK mô tả việc kiểm tra chi tiết thông báo bằng `-Xlint:preview` khi cần.
+When preview is used, `javac` may emit notices/warnings reminding you that the code uses an unfinalized feature. JDK guides describe inspecting detailed messages with `-Xlint:preview` when needed.
 
-Không nên mặc định **ẩn mọi warning preview** trong pipeline. Việc bật preview phải là quyết định rõ của nhóm, kèm tests và ghi nhận release support; nếu muốn áp `-Werror`, hãy thử trên đúng compiler Java 27 để hiểu warning nào được phân loại và cách toolchain tương tác.
+Do not **hide all preview warnings** in the pipeline by default. Enabling preview should be an explicit team decision, paired with tests and documented release support; if you want to enforce `-Werror`, test it on the exact Java 27 compiler to understand how warnings are categorized and how the toolchain interacts.
 
-## 9. Đọc class-file major/minor bằng javap
+## 9. Reading class-file major/minor with javap
 
-JDK cung cấp `javap -verbose` để xem metadata của class đã biên dịch:
+The JDK provides `javap -verbose` to inspect metadata of a compiled class:
 
 ```bash
 javap -verbose -classpath out PreviewLongSwitch
 ```
 
-Trong output, tìm:
+In the output, look for:
 
 ```text
 minor version: 65535
 major version: 71
 ```
 
-Đây là hai dòng minh họa giá trị dự kiến của class dùng preview Java 27; `javap -verbose` còn có nhiều metadata khác như constant pool, flags và bytecode.
+These are the two lines illustrating expected values for a Java 27 preview class; `javap -verbose` also displays plenty of other metadata such as constant pool, flags, and bytecode.
 
-Một ví dụ **không sử dụng preview**:
+An example **not using preview**:
 
 ```java
 public final class StableGreeting {
@@ -284,35 +284,35 @@ public final class StableGreeting {
 }
 ```
 
-Biên dịch bằng:
+Compile with:
 
 ```bash
 javac --release 27 -d out StableGreeting.java
 javap -verbose -classpath out StableGreeting
 ```
 
-Trường phiên bản dự kiến:
+Expected version fields:
 
 ```text
 minor version: 0
 major version: 71
 ```
 
-**Quan trọng:** hai class có thể cùng target Java 27 nhưng **chỉ class phụ thuộc preview** mới cần phiên bản preview. Không được suy ra cả output folder hoặc cả JAR là preview chỉ vì một compiler invocation có `--enable-preview`.
+**Important:** two classes can target the same Java 27 release yet **only classes depending on preview** require the preview version. Do not conclude that an entire output directory or JAR is preview just because a compiler invocation included `--enable-preview`.
 
-### 9.1. Kiểm tra file .class cụ thể
+### 9.1. Checking a specific .class file
 
 ```bash
 javap -verbose out/PreviewLongSwitch.class
 ```
 
-Cú pháp file path trực tiếp giúp phân tích artifact không nằm trong classpath runtime. Với multi-release JAR, cần chọn **đúng entry** theo version trước khi kết luận; `javap` khi truyền JAR qua classpath có thể chỉ lấy entry ở base version.
+Direct file path syntax helps analyze artifacts not on the runtime classpath. For multi-release JARs, select the **exact entry** by version before drawing conclusions; passing a JAR via `javap`'s classpath may inspect only the base version entry.
 
-## 10. Đọc chính xác header class file bằng API chuẩn
+## 10. Accurately reading class file headers with standard APIs
 
-Nếu muốn tự viết một công cụ quét class files, chỉ cần đọc 8 byte đầu để nhận diện magic/major/minor. Dùng `DataInputStream` là đủ cho mục đích này và **không phải tải class bằng JVM**.
+If you want to write your own class file scanner, you only need to read the first 8 bytes to identify magic/major/minor. Using `DataInputStream` suffices for this purpose and **does not load the class into the JVM**.
 
-Tạo file `ClassFileHeader.java`:
+Create `ClassFileHeader.java`:
 
 ```java
 import java.io.DataInputStream;
@@ -343,7 +343,7 @@ public final class ClassFileHeader {
 
             int magic = input.readInt();
             if (magic != CLASS_MAGIC) {
-                throw new IOException("Không phải .class: " + classFile);
+                throw new IOException("Not a .class file: " + classFile);
             }
 
             int minor = input.readUnsignedShort();
@@ -358,7 +358,7 @@ public final class ClassFileHeader {
 }
 ```
 
-Lệnh minh họa:
+Example commands:
 
 ```bash
 javac --release 27 -d out ClassFileHeader.java
@@ -367,22 +367,22 @@ java -cp out ClassFileHeader \
   out/PreviewLongSwitch.class
 ```
 
-Kết quả (đường dẫn tùy OS):
+Output (paths depend on OS):
 
 ```text
 out/StableGreeting.class: 71.0
 out/PreviewLongSwitch.class: 71.65535 (preview)
 ```
 
-Ưu điểm: chương trình **đọc header như dữ liệu**, nên không cần bật preview để **kiểm tra file đã có**. Nó không gọi `Class.forName` và không thực thi bytecode của class đang quét.
+Advantage: the program **reads the header as data**, so it does not need preview enabled to **inspect existing files**. It does not invoke `Class.forName` and does not execute bytecode of the scanned class.
 
-Giới hạn: ví dụ chỉ đọc 8 byte đầu, **không kiểm tra toàn bộ class format** và chưa xử lý quét JAR, ZIP entry, multi-release JAR hoặc xác minh chữ ký artifact. Khi xây scanner thật, cần giải nén/đọc từng class entry theo định dạng và kiểm tra input độc hại.
+Limitations: this example reads only the first 8 bytes, **does not validate the full class format**, and does not handle scanning JARs, ZIP entries, multi-release JARs, or artifact signature verification. When building a real scanner, extract/read each class entry according to format rules and validate against malicious inputs.
 
-### 10.1. Class-File API là lựa chọn hiện đại cho công cụ chuyên sâu
+### 10.1. Class-File API is the modern choice for deep tooling
 
-Java 27 còn cung cấp **`java.lang.classfile`** (*Class-File API*, đã trở thành API chuẩn trong JDK 24). Nó hỗ trợ parse và transform class files có cấu trúc, tiện hơn việc tự đọc constant pool và attributes nếu bạn cần phân tích ngoài header.
+Java 27 also provides **`java.lang.classfile`** (*Class-File API*, which became a standard API in JDK 24). It supports structured parsing and transformation of class files, more convenient than manually parsing constant pools and attributes if you need analysis beyond the header.
 
-Ví dụ fragment trong công cụ Java 27:
+Fragment inside a Java 27 tool:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -395,174 +395,174 @@ System.out.println(model.minorVersion()); // 0
 int previewMarker = ClassFile.PREVIEW_MINOR_VERSION; // 65535
 ```
 
-Đây là **fragment bên trong phương thức có xử lý IOException**, không phải file độc lập. Mục đích là chỉ ra API Java SE hiện hành, **không sử dụng API nội bộ `com.sun.tools.classfile`**.
+This is a **fragment inside a method handling `IOException`**, not a standalone file. Its goal is to point to the current Java SE API, **not using internal `com.sun.tools.classfile` APIs**.
 
-## 11. “UnsupportedClassVersionError” không phải lúc nào cũng do preview
+## 11. "UnsupportedClassVersionError" is not always caused by preview
 
-Khi JVM không thể nạp class file có version không hỗ trợ, bạn có thể thấy `UnsupportedClassVersionError`. Phải phân biệt:
+When the JVM cannot load a class file of an unsupported version, you may see `UnsupportedClassVersionError`. Distinguish:
 
-| Tình huống | Bản chất | Hướng xử lý |
+| Situation | Root cause | Handling |
 | --- | --- | --- |
-| JVM 26 nạp class `71.0` | Major quá mới | Dùng runtime 27 hoặc biên dịch về release được hỗ trợ nếu code/API cho phép |
-| JVM 27 nạp `71.65535` khi preview tắt | Class preview của đúng JDK nhưng chưa bật | Bật `--enable-preview` **theo policy** hoặc loại preview khỏi artifact |
-| JVM 27 nạp `70.65535` | Preview class của **JDK 26** | Biên dịch lại theo JDK 27, cập nhật cú pháp/API |
-| JVM 27 nạp `71.0` nhưng thư viện thiếu | Version class hợp lệ, dependency lỗi | Kiểm tra module path/classpath và thư viện |
-| JVM 27 không load class do bytecode malformed | Không phải chỉ vấn đề preview | Kiểm tra generator/bytecode transformer, build cache |
+| JVM 26 loads `71.0` class | Major too new | Use runtime 27 or compile for a supported release if code/APIs allow |
+| JVM 27 loads `71.65535` with preview off | Preview class of right JDK, not enabled | Enable `--enable-preview` **per policy** or remove preview from artifact |
+| JVM 27 loads `70.65535` | Preview class of **JDK 26** | Recompile under JDK 27, update syntax/APIs |
+| JVM 27 loads `71.0` but library missing | Class version valid, dependency issue | Inspect module path/classpath and libraries |
+| JVM 27 fails to load due to malformed bytecode | Not merely a preview issue | Inspect generators/bytecode transformers, build cache |
 
-Thông báo lỗi chính xác có thể khác theo JVM và điểm thất bại. Không sửa bằng cách thêm `--enable-preview` vào mọi command line khi **major quá mới** hoặc **preview major thuộc release khác**.
+Exact error messages vary by JVM and failure point. Do not fix by adding `--enable-preview` to every command line when **major is too new** or **preview major belongs to another release**.
 
-## 12. --release và khả năng tương thích với JDK thấp hơn
+## 12. --release and compatibility with lower JDKs
 
-`javac --release N` giúp biên dịch source theo **ngôn ngữ, class-file format và API công khai của release N** được compiler hỗ trợ.
+`javac --release N` compiles sources against the **language, class-file format, and public APIs of release N** supported by the compiler.
 
-Ví dụ thư viện cần chạy trên Java 21 nhưng build bằng JDK 27:
+For example, a library that must run on Java 21 while built with JDK 27:
 
 ```bash
 javac --release 21 -d out StableGreeting.java
 javap -verbose -classpath out StableGreeting
 ```
 
-Kết quả class file của bài ví dụ:
+Resulting class file in this example:
 
 ```text
 minor version: 0
 major version: 65
 ```
 
-Việc chọn `--release 21` không làm tất cả runtime dependencies tương thích với Java 21. Mỗi JAR, annotation-generated class, plugin và native dependency vẫn phải được kiểm tra riêng.
+Choosing `--release 21` does not automatically make all runtime dependencies compatible with Java 21. Every JAR, annotation-generated class, plugin, and native dependency must still be verified separately.
 
-**Không có chế độ hợp lệ “`--release 21 --enable-preview` trên JDK 27 để lấy preview Java 21”.** Preview language features được mở cho **JDK release đang chạy**, còn source cần biên dịch cho release cũ phải dùng giải pháp đã final trong release cũ.
+**There is no valid "`--release 21 --enable-preview` on JDK 27 to get Java 21 preview" mode.** Preview language features are enabled for the **running JDK release**, while sources compiled for older releases must use solutions finalized in those older releases.
 
-### 12.1. -source/-target không phải công cụ thay thế đầy đủ
+### 12.1. -source/-target is not a complete substitute
 
-`-source` đặt quy tắc ngôn ngữ; `-target` kiểm soát version class-file. Khi cần bảo đảm code không tham chiếu **API Java SE xuất hiện sau target release**, nên ưu tiên `--release` theo hợp đồng compiler.
+`-source` sets language rules; `-target` controls class-file version. When you need to ensure code does not reference **Java SE APIs introduced after the target release**, prefer `--release` per the compiler contract.
 
-Không tự sửa `major_version` bằng hex editor hoặc bytecode transformer chỉ để chạy class ở JDK cũ. Những instruction, constant pool entries, API hoặc semantics mới có thể không tương thích dù bạn đổi hai byte trong header.
+Do not manually edit `major_version` with a hex editor or bytecode transformer just to run a class on an older JDK. New instructions, constant pool entries, APIs, or semantics may still be incompatible even if you alter two bytes in the header.
 
-## 13. Preview language và preview API không nhất thiết có cùng dấu vết
+## 13. Preview language and preview API do not necessarily leave the same footprint
 
-Phải phân biệt **cú pháp nguồn**, **tham chiếu API** và **class-file version**:
+You must distinguish **source syntax**, **API references**, and **class-file version**:
 
-- Dùng một **preview language feature** khiến compiler có thể phải đánh dấu class file phụ thuộc preview của release đó.
-- Dùng một **preview API** có thể cần cấu hình compiler/runtime và version API tương ứng, dù source nhìn giống một lời gọi phương thức bình thường.
-- Không phải mọi call site liên quan preview đều có cùng kiểu metadata hay đường dẫn tải class; cần kiểm tra **artifact thực tế**, JEP và Javadoc.
-- Một class file `71.0` không tự chứng minh dự án hoàn toàn không phụ thuộc **preview API**, incubator module, library chưa final hoặc đặc quyền runtime. Vì vậy scanner header chỉ là **một quality gate**, không phải kiểm thử tương thích toàn diện.
+- Using a **preview language feature** may require the compiler to mark the class file as preview-dependent for that release.
+- Using a **preview API** may require matching compiler/runtime configuration and API version, even though the source looks like a normal method call.
+- Not every preview-related call site carries identical metadata or class-loading paths; inspect the **actual artifact**, JEP, and Javadoc.
+- A `71.0` class file alone does not prove a project has zero dependencies on **preview APIs**, incubator modules, unfinalized libraries, or runtime privileges. Therefore, a header scanner is **one quality gate**, not comprehensive compatibility testing.
 
-Ví dụ tên API preview của JDK 27 cần được kiểm tra qua JEP/Javadoc: **Structured Concurrency (JEP 533)** và **Lazy Constants (JEP 531)**. Bài không viết code gọi các API đó vì chúng vẫn thuộc preview; sử dụng chúng trong sản phẩm thật phải đánh giá riêng chính sách nâng cấp.
+Examples of JDK 27 preview API names to check via JEP/Javadoc: **Structured Concurrency (JEP 533)** and **Lazy Constants (JEP 531)**. This lesson does not write code calling those APIs because they remain in preview; using them in real products requires separate evaluation of upgrade policies.
 
-## 14. Vòng đời một tính năng preview: không có “tự động final”
+## 14. Lifecycle of a preview feature: no "automatic final"
 
-Một tính năng có thể đi qua nhiều vòng:
+A feature can go through multiple rounds:
 
 ```text
-Đề xuất JEP
+JEP Proposal
     │
     ▼
-Preview lần 1 (JDK N)
+Preview round 1 (JDK N)
     │
-    ├──► Preview lần 2 (JDK N+1)
+    ├──► Preview round 2 (JDK N+1)
     │           │
-    │           ├──► Preview lần 3, ... (có thể thay đổi)
+    │           ├──► Preview round 3, ... (subject to change)
     │           │
     │           └──► Final
     │
-    ├──► Final (nếu thiết kế đủ chín)
+    ├──► Final (if design is mature enough)
     │
-    └──► Removed/Withdrawn/Thay thiết kế (nếu không phù hợp)
+    └──► Removed/Withdrawn/Redesigned (if unsuitable)
 ```
 
-Mỗi vòng preview là một **cam kết theo release hiện tại**, không phải một lời hứa rằng preview của JDK N sẽ giữ nguyên ở JDK N+1.
+Each preview round is a **commitment for the current release**, not a promise that JDK N's preview will stay unchanged in JDK N+1.
 
-| Trạng thái | Điều người dùng cần làm |
+| Status | What users should do |
 | --- | --- |
-| Một JEP mới ở vòng preview đầu | Đọc JEP/đặc tả, thử trong nhánh thí nghiệm và ghi feedback |
-| JEP được preview lần tiếp theo | So sánh JEP mới với vòng trước, cập nhật source và test |
-| JEP được final | Chuyển sang API/cú pháp chuẩn của bản final, loại flag preview nếu không còn cần |
-| JEP bị loại hoặc thay thế | Viết lại phần phụ thuộc, loại import/cú pháp/tùy chọn không còn |
-| JDK ứng dụng đổi nhưng JEP vẫn preview | **Recompile** với release mới, không dùng class file preview cũ |
+| New JEP in first preview round | Read JEP/spec, try in experimental branch, and submit feedback |
+| JEP in a subsequent preview round | Compare new JEP with previous round, update source and tests |
+| JEP becomes final | Migrate to final standard API/syntax, remove preview flag if no longer needed |
+| JEP removed or replaced | Rewrite dependent parts, remove obsolete imports/syntax/options |
+| Application JDK changes while JEP remains preview | **Recompile** with new release; do not reuse old preview class files |
 
-**Đừng đoán vòng đời bằng số phiên bản preview:** “Seventh Preview” không có nghĩa là chắc chắn sẽ final ở vòng tám. JDK 27 có các API preview đã qua nhiều vòng, nhưng tình trạng vẫn là preview ở đúng release này.
+**Do not guess lifecycle from preview round counts:** "Seventh Preview" does not guarantee it will become final in the eighth round. JDK 27 has preview APIs that have gone through many rounds, yet their status remains preview in this exact release.
 
-### 14.1. JEP, đặc tả và release notes đóng vai trò khác nhau
+### 14.1. JEPs, specifications, and release notes play different roles
 
-- **JEP:** mục tiêu, động cơ, lịch sử thay đổi, trạng thái và lý do thiết kế.
-- **Java Language Specification / JVM Specification:** quy tắc ngôn ngữ hoặc class-file semantics có hiệu lực cho release.
-- **Javadoc Java SE:** API, exception, annotation và quyền sử dụng cụ thể.
-- **JDK release notes:** thay đổi khi phát hành, cảnh báo compatibility và những phần bị loại bỏ.
-- **Migration guide:** ảnh hưởng lên code cũ và các bước nâng cấp thực tế.
+- **JEP:** goals, motivation, change history, status, and design rationale.
+- **Java Language Specification / JVM Specification:** language rules or class-file semantics in force for the release.
+- **Java SE Javadoc:** specific APIs, exceptions, annotations, and usage permissions.
+- **JDK release notes:** release-time changes, compatibility warnings, and removals.
+- **Migration guide:** impact on legacy code and practical upgrade steps.
 
-Một hướng dẫn trên blog từ năm trước có thể dùng đúng cú pháp của **vòng preview trước** nhưng không còn đúng trong Java 27. Với mục tiêu “chỉ kiến thức vẫn áp dụng hiện giờ”, phải tra JEP/JLS của đúng phiên bản, không sao chép đoạn code cũ vô điều kiện.
+A blog tutorial from last year may use syntax valid for a **previous preview round** that is no longer valid in Java 27. Under the goal of "only knowledge still valid today", look up the JEP/JLS of the exact version rather than blindly copying old snippets.
 
-## 15. Nâng cấp mã preview từ Java 26 lên Java 27
+## 15. Upgrading preview code from Java 26 to Java 27
 
-Giả sử một ứng dụng dùng JEP ở trạng thái preview khi chạy Java 26, và nhóm muốn chuyển sang Java 27.
+Suppose an application uses a JEP that was in preview on Java 26, and the team wants to move to Java 27.
 
-**Không** chỉ thay image từ JDK 26 lên 27:
+**Do not** merely swap the image from JDK 26 to 27:
 
 ```text
-Artifact cũ:
+Old artifact:
   class file 70.65535
           │
           ▼
   JVM 27 --enable-preview
           │
-          └──► Không nạp: preview của release cũ
+          └──► Rejected: preview of an older release
 ```
 
-Quy trình thích hợp:
+Appropriate workflow:
 
-1. Xác định tính năng preview được dùng và **JEP tương ứng của Java 27**.
-2. So sánh thay đổi API, type rules, cú pháp, module và phạm vi feature.
-3. Kiểm tra build tool, IDE, formatter và static analyzer hỗ trợ Java 27.
-4. Biên dịch lại **từ source** bằng JDK 27 với `--enable-preview --release 27` nếu feature còn preview.
-5. Kiểm tra class files của artifact mới: phần phụ thuộc preview phải tương ứng **71.65535**.
-6. Chạy test, integration test và workload trên **JDK 27** cùng cờ runtime.
-7. Chạy canary/staging trước khi thay rollout production (nếu chính sách tổ chức cho phép preview).
-8. Cập nhật compatibility matrix và ghi rõ yêu cầu JDK 27 khi phát hành artifact.
+1. Identify the preview feature used and the **corresponding Java 27 JEP**.
+2. Compare changes in APIs, type rules, syntax, modules, and feature scope.
+3. Verify build tools, IDEs, formatters, and static analyzers support Java 27.
+4. Recompile **from source** using JDK 27 with `--enable-preview --release 27` if the feature is still in preview.
+5. Inspect the new artifact's class files: preview-dependent classes must correspond to **71.65535**.
+6. Run tests, integration tests, and workloads on **JDK 27** with runtime flags.
+7. Run canary/staging before replacing production rollout (if organizational policy permits preview).
+8. Update the compatibility matrix and explicitly state the JDK 27 requirement when releasing the artifact.
 
-Nếu cú pháp hoặc API thay đổi, cần **sửa source**, không thể mong recompile sẽ luôn thành công.
+If syntax or APIs changed, you must **fix the source**; do not expect a simple recompile to always succeed.
 
-### 15.1. Nếu tính năng đã final ở release mới thì sao?
+### 15.1. What if the feature became final in the new release?
 
-Khi một tính năng chuyển final:
+When a feature becomes final:
 
-- Tìm **cú pháp/API final thực tế**, không mặc nhiên giữ nguyên đoạn preview.
-- Sửa và biên dịch dưới release final **không cần `--enable-preview`** nếu code không dùng preview nào khác.
-- Xem lại bytecode/JAR, và thêm test so sánh semantics quan trọng.
-- Không kỳ vọng class file `70.65535` đã tạo trước đó tự tương thích với JVM 27 chỉ vì một đặc trưng có vẻ giống nay đã final.
+- Find the **actual final syntax/API**, do not assume the preview code stays identical.
+- Update and compile under the final release **without `--enable-preview`** if the code uses no other previews.
+- Re-inspect bytecode/JARs, and add tests comparing critical semantics.
+- Do not expect previously built `70.65535` class files to automatically work on JVM 27 just because a seemingly similar feature is now final.
 
-**Tương thích nguồn** và **tương thích class file** là hai vấn đề khác nhau. Việc feature trở thành final không làm các class preview của bản cũ tự đổi minor version về 0.
+**Source compatibility** and **class file compatibility** are two distinct matters. A feature becoming final does not change minor versions on older preview class files back to 0.
 
-## 16. Nâng từ Java 27 lên release tương lai
+## 16. Upgrading from Java 27 to a future release
 
-Giả sử sau này hệ thống chuyển từ Java 27 sang Java 28:
+Suppose the system later moves from Java 27 to Java 28:
 
-| Artifact | Kiểu compatibility nên kỳ vọng |
+| Artifact | Compatibility to expect |
 | --- | --- |
-| Class `71.0`, chỉ dùng API ổn định | Có thể vẫn tương thích ở mức class-file format, nhưng cần kiểm thử dependencies |
-| Class `71.65535` | **Không** thể nạp trực tiếp trên JVM phát hành sau Java 27 |
-| Source dùng JEP 532/JEP 531/JEP 533/JEP 538 | Cần kiểm tra trạng thái và thay đổi của từng JEP ở release mới |
-| Artifact chỉ chứa class ổn định nhưng runtime flags vẫn có `--enable-preview` | Không phải bằng chứng có preview dependency; có thể loại flag sau khi kiểm toán |
+| `71.0` class using only stable APIs | Likely still compatible at class-file format level, though dependencies must be tested |
+| `71.65535` class | **Cannot** be loaded directly on JVMs released after Java 27 |
+| Source using JEP 532/JEP 531/JEP 533/JEP 538 | Must check the status and changes of each JEP in the new release |
+| Artifact with only stable classes, yet runtime flags still pass `--enable-preview` | Not proof of preview dependency; flag can be removed after auditing |
 
-Không viết trước rằng Java 28 **chắc chắn** final hoặc giữ nguyên API nào: khi chuẩn bị nâng cấp, phải tra tài liệu Java 28 đã phát hành. Điều có thể khẳng định từ JVMS là **preview class file gắn với đúng release**.
+Do not predict in advance that Java 28 will **definitely** finalize or keep any given API unchanged: when preparing an upgrade, inspect the published Java 28 documentation. What can be stated from the JVMS is that **preview class files are tied to their exact release**.
 
-## 17. API boundary: vì sao preview nguy hiểm hơn khi xuất bản thư viện?
+## 17. API boundary: why is preview riskier when publishing a library?
 
-Với ứng dụng nội bộ, nhóm có thể khóa **source, compiler, container image và runtime** cùng JDK 27. Với **thư viện public**, consumer có thể dùng:
+For internal applications, a team can lock **source, compiler, container image, and runtime** to JDK 27. For a **public library**, consumers may run:
 
-- Java 21 hoặc 25 (không hiểu class-file major 71).
-- Java 27 nhưng không cho phép `--enable-preview`.
-- Một JDK sau Java 27, nơi preview class `71.65535` bị từ chối.
-- Một build tool hoặc analyzer chưa hỗ trợ cú pháp preview.
+- Java 21 or 25 (cannot understand class-file major 71).
+- Java 27, but without permitting `--enable-preview`.
+- A JDK after Java 27, where `71.65535` preview classes are rejected.
+- A build tool or analyzer that does not yet support preview syntax.
 
-Nếu public API của thư viện mang type hoặc contract của preview API, sự phụ thuộc có thể **lan sang mã nguồn consumer**, ngay cả khi consumer không trực tiếp dùng cú pháp preview.
+If the library's public API carries preview API types or contracts, the dependency can **bleed into consumer source code**, even when consumers do not use preview syntax directly.
 
-### 17.1. Phương án cô lập preview
+### 17.1. Strategy to isolate preview
 
 ```text
-            Ứng dụng/lõi ổn định
+            Stable application/core
                     │
-        API ổn định, contract rõ
+        Stable API, clear contract
                     │
                     ▼
           preview-adapter module
@@ -573,32 +573,32 @@ Nếu public API của thư viện mang type hoặc contract của preview API, 
              Preview feature
 ```
 
-Nguyên tắc:
+Principles:
 
-1. Tách preview khỏi public API lâu dài nếu có thể.
-2. Dùng interface ổn định cho ranh giới; giảm việc lộ preview types.
-3. Ghi rõ artifact nào chỉ dành cho **JDK 27 với preview bật**.
-4. Duy trì test của adapter theo đúng JDK và vòng preview hiện tại.
-5. Có đường fallback dựa trên API chuẩn khi preview bị loại/thay.
-6. Không vô tình kéo preview feature vào dependency graph chung của mọi consumer.
+1. Separate preview from long-term public APIs whenever possible.
+2. Use stable interfaces at the boundary; minimize exposing preview types.
+3. Clearly document which artifacts are solely for **JDK 27 with preview enabled**.
+4. Maintain adapter tests against the exact JDK and current preview round.
+5. Have a fallback path built on standard APIs if the preview is removed/changed.
+6. Do not accidentally pull preview features into the shared dependency graph of all consumers.
 
-Cách cô lập này không xóa giới hạn preview; nó **giới hạn phạm vi phải sửa** khi nâng JDK.
+This isolation does not remove preview limits; it **limits the scope of changes** needed when upgrading the JDK.
 
-### 17.2. Tài liệu phụ thuộc cần ghi rõ
+### 17.2. Dependency documentation must be explicit
 
-Nếu phải phân phối preview artifact, thông tin tối thiểu gồm:
+If a preview artifact must be distributed, minimum details include:
 
-- **JDK/Java SE release chính xác** (Java 27), không chỉ “Java 17+”.
-- Cờ compile/runtime cần thiết.
-- JEP và vòng preview đang dùng.
-- Module/JAR nào chứa class phụ thuộc preview.
-- Các tổ hợp JDK và ứng dụng đã kiểm thử.
-- Kế hoạch support/migration khi release Java tiếp theo xuất hiện.
-- Chính sách security updates và triển khai môi trường thử nghiệm.
+- **Exact JDK/Java SE release** (Java 27), not merely "Java 17+".
+- Required compile/runtime flags.
+- JEP and preview round in use.
+- Which modules/JARs contain preview-dependent classes.
+- Which JDK and application combinations were tested.
+- Support/migration plan when the next Java release arrives.
+- Security update policy and experimental environment deployment guidelines.
 
-## 18. Multi-release JAR không xóa ràng buộc preview
+## 18. Multi-release JARs do not eliminate preview constraints
 
-Một multi-release JAR có thể chứa các class cho nhiều bản Java:
+A multi-release JAR can contain classes for multiple Java versions:
 
 ```text
 library.jar
@@ -607,29 +607,29 @@ library.jar
   └── META-INF/versions/27/com/example/Api.class
 ```
 
-Khi được khai báo và đóng gói đúng theo **multi-release JAR specification**, runtime lựa chọn class phù hợp với phiên bản Java đang chạy. Nhưng:
+When declared and packaged according to the **multi-release JAR specification**, the runtime selects the class matching the running Java version. However:
 
-- Nếu entry `META-INF/versions/27/...` chứa **`71.65535`**, nó chỉ phù hợp với **JVM 27 có bật preview**.
-- Ở JVM sau 27, thuật toán multi-release có thể **vẫn chọn version 27** nếu không có override thích hợp, rồi gặp class preview của release cũ và bị từ chối.
-- Một base entry `65.0` không cứu được runtime nếu entry version cao hơn đã được chọn và không nạp được.
-- JAR manifest và đường dẫn entry không tự chuyển một class preview thành class stable.
+- If `META-INF/versions/27/...` contains **`71.65535`**, it is valid only on **JVM 27 with preview enabled**.
+- On a JVM after 27, the multi-release lookup algorithm may **still select version 27** if no higher override exists, encountering an older release's preview class and failing.
+- A `65.0` base entry cannot rescue the runtime once a higher versioned entry is selected and fails to load.
+- The JAR manifest and entry path do not magically turn a preview class into a stable class.
 
-Vì vậy không coi multi-release JAR là phương pháp đóng gói **preview API phổ quát cho mọi JDK**. Nếu cần cung cấp nhiều runtime, ưu tiên tách artifact hoặc đảm bảo các entry lựa chọn thực tế không mang preview class files ngoài môi trường thử nghiệm được kiểm soát.
+Therefore, do not view multi-release JARs as a way to package **universal preview APIs across all JDKs**. If multiple runtimes must be supported, prefer separate artifacts or ensure the entries actually selected never contain preview class files outside controlled test environments.
 
-### 18.1. jdeps/javap và entry multi-release
+### 18.1. jdeps/javap and multi-release entries
 
-Công cụ kiểm tra phải phân biệt **base version** và **versioned entries**. Dùng:
+Inspection tools must distinguish **base version** from **versioned entries**. Use:
 
 ```bash
 jar --list --file library.jar
 javap -verbose -classpath library.jar com.example.Api
 ```
 
-Các lệnh trên giúp kiểm kê nhưng **chỉ xem một kết quả class từ classpath chưa đủ** cho multi-release JAR. Với `javap`, có thể sử dụng `--multi-release 27` hoặc trỏ trực tiếp tới entry theo dạng URL được tài liệu `javap` hỗ trợ để kiểm tra đúng version. Với quá trình quét toàn diện, nên mở JAR như ZIP và xem **tất cả các .class entries**, kể cả bên dưới `META-INF/versions/`.
+These commands assist inventory, yet **checking a single class lookup from the classpath is insufficient** for a multi-release JAR. With `javap`, you can pass `--multi-release 27` or point directly to the entry via a URL format supported by `javap` docs to inspect the exact version. For comprehensive scanning, open the JAR as a ZIP and inspect **all `.class` entries**, including those under `META-INF/versions/`.
 
-## 19. Gradle: bật preview có kiểm soát
+## 19. Gradle: enabling preview in a controlled manner
 
-Với Gradle Kotlin DSL, ví dụ fragment trong `build.gradle.kts`:
+With Gradle Kotlin DSL, an example fragment in `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -656,31 +656,31 @@ tasks.withType<JavaExec>().configureEach {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Java toolchain chọn compiler JDK 27.
-2. `options.release.set(27)` kiểm soát source/API/bytecode target.
-3. `compilerArgs` bật preview cho các Java compile tasks trong phạm vi cấu hình.
-4. Test JVMs cần `--enable-preview` khi nạp class preview.
-5. Các `JavaExec` tasks cần cờ runtime tương ứng.
+1. Java toolchain selects the JDK 27 compiler.
+2. `options.release.set(27)` controls source/API/bytecode target.
+3. `compilerArgs` enables preview for Java compile tasks in scope.
+4. Test JVMs require `--enable-preview` when loading preview classes.
+5. `JavaExec` tasks require the corresponding runtime flag.
 
-**Đây là đoạn cấu hình để áp dụng có chủ đích**, không phải lời khuyên bật preview cho mọi project. Trong thực tế còn phải:
+**This configuration is for deliberate application**, not advice to enable preview in every project. In practice you must also:
 
-- Xác nhận Gradle wrapper **hỗ trợ JDK 27** ở chế độ chạy và toolchain provisioning.
-- Xác nhận JUnit engine, formatter, annotation processors và analyzer hỗ trợ source/class file Java 27.
-- Kiểm tra các task khác ngoài JavaCompile/Test/JavaExec (integrationTest custom tasks, shadow JAR, native image, IDE run configurations...).
-- Kiểm soát cờ ở **container launcher** nếu artifact được deploy.
-- Tách module preview khỏi những source sets/artifacts ổn định nếu có thể.
+- Confirm the Gradle wrapper **supports JDK 27** both for running Gradle and toolchain provisioning.
+- Confirm the JUnit engine, formatter, annotation processors, and analyzers support Java 27 sources/class files.
+- Check tasks beyond `JavaCompile`/`Test`/`JavaExec` (custom `integrationTest` tasks, shadow JARs, native image, IDE run configurations...).
+- Control flags in the **container launcher** if the artifact is deployed.
+- Separate preview modules from stable source sets/artifacts whenever possible.
 
-### 19.1. Bật ở đúng module cần thử nghiệm
+### 19.1. Enable only on the module needing experimentation
 
-Với monorepo có nhiều module, không áp dụng toàn bộ build `subprojects { ... --enable-preview ... }` nếu chỉ một module dùng preview. Giữ module production ổn định càng độc lập càng tốt, với quality gate chặn class `71.65535` trong artifact không được phép.
+In a multi-module monorepo, do not apply `subprojects { ... --enable-preview ... }` across the whole build if only one module uses preview. Keep stable production modules as independent as possible, with a quality gate blocking `71.65535` classes from disallowed artifacts.
 
-Nếu một source set có code ổn định và preview lẫn nhau, compiler có thể vẫn tạo class `71.0` cho những file không phụ thuộc preview; nhưng việc **chia module rõ ràng** vẫn giúp phạm vi dependency và runtime flags dễ kiểm soát hơn.
+If a single source set mixes stable and preview code, the compiler may still produce `71.0` classes for files not depending on preview; nevertheless, **explicit module separation** makes dependency scope and runtime flags much easier to govern.
 
-## 20. Maven: cấu hình compiler và test runtime cùng release
+## 20. Maven: configuring compiler and test runtime for the same release
 
-Trong Maven, một ví dụ cấu hình **rút gọn**:
+In Maven, a **condensed** configuration example:
 
 ```xml
 <properties>
@@ -712,62 +712,62 @@ Trong Maven, một ví dụ cấu hình **rút gọn**:
 </build>
 ```
 
-Đây chỉ là **phần tử bên trong POM**; một file `pom.xml` thực tế cần đầy đủ cấu trúc, dependency/test engine và bản plugin đã được xác minh trên dự án. Các version plugin được ghi **tường minh làm ví dụ cấu hình**, không phải khẳng định đó là version mới nhất hoặc mặc nhiên tương thích với mọi tính năng Java 27.
+These are only **elements inside a POM**; a real `pom.xml` needs complete structure, dependencies/test engine, and plugin versions verified on the project. Plugin versions are written **explicitly as configuration examples**, not as claims that they are the latest versions or guaranteed compatible with all Java 27 features.
 
-Những điểm phải xác minh:
+Items to verify:
 
-- Maven thực sự chạy bằng JDK/toolchain phù hợp.
-- Compiler plugin truyền `--enable-preview` tới đúng `javac 27`.
-- Surefire truyền cờ vào **test JVM được fork**.
-- Nếu dùng Failsafe, cần cấu hình riêng cho integration tests của plugin đó.
-- `exec:java`, IDE launcher, Docker `java -jar` hoặc framework run plugin có thể cần cách truyền preview flag **khác**.
-- Nếu JaCoCo hoặc bytecode analyzer báo lỗi class version, kiểm tra version hỗ trợ JDK 27; không tắt bytecode verification để che vấn đề.
+- Maven actually runs with the appropriate JDK/toolchain.
+- Compiler plugin passes `--enable-preview` to the right `javac 27`.
+- Surefire passes the flag to the **forked test JVM**.
+- If using Failsafe, configure its integration tests separately.
+- `exec:java`, IDE launchers, Docker `java -jar`, or framework run plugins may require **different** ways to pass preview flags.
+- If JaCoCo or bytecode analyzers report class version errors, verify versions supporting JDK 27; do not disable bytecode verification to mask the issue.
 
-### 20.1. Tách thử nghiệm khỏi build release
+### 20.1. Separating experiments from release builds
 
-Một chính sách an toàn hơn khi công ty phát hành thư viện phổ biến:
+A safer policy when an organization publishes widely used libraries:
 
-- Module chính: build không preview, dùng API ổn định.
-- Module thử nghiệm: cấu hình preview có điều kiện qua profile/project riêng.
-- Test của module thử nghiệm: chạy trên **đúng JDK 27**.
-- Publish: chặn hoặc phân loại rõ artifact preview; không vô tình đưa vào repository dùng chung.
-- CI: có job test chuyển từ Java 26 preview sang Java 27 preview khi được phân công nâng JDK.
+- Main modules: build without preview, using stable APIs.
+- Experimental modules: conditionally configure preview via a separate profile/project.
+- Tests of experimental modules: run on **exact JDK 27**.
+- Publishing: block or clearly classify preview artifacts; do not accidentally push to shared repositories.
+- CI: maintain a test job migrating from Java 26 preview to Java 27 preview when assigned to upgrade the JDK.
 
-## 21. Các công cụ khác: java, jshell, javadoc, IDE và container
+## 21. Other tools: java, jshell, javadoc, IDE, and containers
 
-| Công cụ/bối cảnh | Cấu hình cần cân nhắc |
+| Tool/context | Configuration to consider |
 | --- | --- |
 | `javac` | `--enable-preview --release 27` |
 | `java` classpath | `java --enable-preview -cp out Main` |
 | `java` JAR | `java --enable-preview -jar app.jar` |
 | `java` module | `java --enable-preview --module-path mods -m module/main.Class` |
 | `jshell` | `jshell --enable-preview` |
-| `javadoc` | `javadoc --enable-preview --source 27 ...` nếu tài liệu bao gồm preview constructs |
-| Unit/integration test | Cờ preview phải có trên **JVM test** nạp class preview |
-| IDE | Chọn JDK/language level phù hợp, bật preview trong compiler **và run configuration** |
-| Docker/Kubernetes | Image/runtime JDK 27 và java command line bật preview nếu artifact yêu cầu |
+| `javadoc` | `javadoc --enable-preview --source 27 ...` if docs include preview constructs |
+| Unit/integration tests | Preview flag must be on the **test JVM** loading preview classes |
+| IDE | Select matching JDK/language level, enable preview in compiler **and run configurations** |
+| Docker/Kubernetes | JDK 27 runtime image and `java` command line enabling preview if artifact requires it |
 
-**Không có bảo đảm** IDE tự truyền flags của Gradle cho mọi kiểu run configuration riêng, hoặc container dùng cùng Java runtime như máy phát triển.
+**There is no guarantee** that the IDE automatically passes Gradle flags to every custom run configuration, or that containers run the same Java runtime as the developer machine.
 
-### 21.1. Ví dụ Docker entrypoint
+### 21.1. Docker entrypoint example
 
 ```dockerfile
-# Bản minh họa: dùng base image JDK 27 đã được kiểm chứng của tổ chức.
+# Illustrative snippet: use an organization-verified JDK 27 base image.
 # FROM <trusted-java27-runtime-image>
 
 COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "--enable-preview", "-jar", "/app/app.jar"]
 ```
 
-Đây là fragment về **lệnh khởi chạy**, không phải Dockerfile build được ngay vì dòng `FROM` thực đã bị để ở dạng comment. Hệ thống thật phải chọn runtime image tin cậy, cập nhật security patches và kiểm tra cả dependency compatibility.
+This is a **launch command** fragment, not a directly buildable Dockerfile because the actual `FROM` line is commented out. Real systems must choose a trusted runtime image, apply security patches, and verify dependency compatibility as well.
 
-Nếu production không được phép dùng preview, phải **loại preview code khỏi artifact** và **loại cờ khỏi ENTRYPOINT**, không chỉ xóa `--enable-preview` và chờ JVM tự xử lý.
+If production is not allowed to use preview, you must **remove preview code from the artifact** and **remove the flag from `ENTRYPOINT`**, not merely delete `--enable-preview` and expect the JVM to cope.
 
-## 22. Quality gate: phát hiện class file preview trước khi phát hành
+## 22. Quality gate: detecting preview class files before release
 
-Một pipeline phát hành nên biết **release target và preview policy**.
+A release pipeline should know its **release target and preview policy**.
 
-Ví dụ quy trình:
+Example workflow:
 
 ```text
 Source + JDK 27 toolchain
@@ -778,14 +778,14 @@ Source + JDK 27 toolchain
 Generated .class / packaged .jar
        │
        ▼
-Scan major/minor version của TẤT CẢ .class entries
+Scan major/minor version of ALL .class entries
        │
-       ├─ major > supported target  ──► FAIL
-       ├─ minor = 65535, policy cấm ──► FAIL
-       ├─ minor = 65535, policy cho phép
+       ├─ major > supported target   ──► FAIL
+       ├─ minor = 65535, policy bans ──► FAIL
+       ├─ minor = 65535, policy allows
        │      ├─ major == target's class major? ──► continue
-       │      └─ khác? ───────────────────────────► FAIL
-       └─ class thường ────────────────────────────► continue
+       │      └─ other? ──────────────────────────► FAIL
+       └─ regular class ──────────────────────────► continue
                           │
                           ▼
                  Integration tests
@@ -794,16 +794,16 @@ Scan major/minor version của TẤT CẢ .class entries
                      Release/canary
 ```
 
-Khi xây scanner, lưu ý:
+When building a scanner, note:
 
-1. Quét **mọi JAR/class thuộc dependency runtime cuối cùng**, không chỉ class của source module.
-2. Quét cả multi-release entries.
-3. Phân biệt class files do annotation processors và bytecode generators tạo ra.
-4. Đọc đúng `u2 minor_version` ở offset 4 và `u2 major_version` ở offset 6; verify `CAFEBABE`.
-5. Kiểm tra policy của mỗi artifact; preview có thể được phép trong một test fixture nhưng cấm trong public library.
-6. Tách **class-file gate** khỏi **dependency/API gate**: không thể tìm mọi preview API chỉ bằng minor bit.
+1. Scan **all JARs/classes belonging to final runtime dependencies**, not just classes from source modules.
+2. Scan multi-release entries as well.
+3. Account for class files generated by annotation processors and bytecode generators.
+4. Read `u2 minor_version` at offset 4 and `u2 major_version` at offset 6 accurately; verify `CAFEBABE`.
+5. Enforce policy per artifact; preview might be allowed in a test fixture while banned in a public library.
+6. Separate the **class-file gate** from the **dependency/API gate**: not all preview API usages can be spotted solely via the minor version marker.
 
-### 22.1. Mẫu báo cáo CI
+### 22.1. CI report sample
 
 ```text
 Target runtime: Java 27
@@ -822,133 +822,133 @@ artifact: preview-adapter.jar
   decision: ISOLATED / NOT PUBLISHED TO STABLE REPOSITORY
 ```
 
-Đây là **dữ liệu báo cáo minh họa**, không phải kết quả chạy thực tế trên một repository. CI cần tạo báo cáo từ bytecode thật và lưu policy của release tương ứng.
+This is **illustrative report data**, not actual output from a repository run. CI must generate reports from real bytecode and store the policy for the corresponding release.
 
-## 23. Kiểm thử thực tế ở ranh giới phiên bản
+## 23. Practical testing at version boundaries
 
-Một test matrix hữu ích:
+A useful test matrix:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Biên dịch `StableGreeting.java` với `--release 27` | Thành công, `71.0` |
-| Biên dịch `PreviewLongSwitch.java` không có `--enable-preview` | Compiler từ chối cú pháp preview |
-| Biên dịch PreviewLongSwitch bằng `--enable-preview --release 27` | Thành công, `71.65535` |
-| Chạy PreviewLongSwitch trên JVM 27, preview tắt | JVM từ chối nạp preview class |
-| Chạy PreviewLongSwitch trên JVM 27, preview bật | Chạy và in ba dòng như ví dụ |
-| Chạy class `71.0` trên JVM 26 | Class version quá mới |
-| Đưa class `70.65535` vào JVM 27, preview bật | Không được nạp |
-| Biên dịch source ổn định với `--release 21` (nếu toolchain hỗ trợ) | Class `65.0` |
-| Test code preview trong Gradle/Maven | JVM test cũng nhận flag preview |
-| Scanner quét packaged JAR | Không bỏ sót generated/MR-JAR entries |
-| Nâng JDK 27 lên bản sau | Preview code được recompile và test lại, không dùng artifact cũ |
+| Compile `StableGreeting.java` with `--release 27` | Succeeds, `71.0` |
+| Compile `PreviewLongSwitch.java` without `--enable-preview` | Compiler rejects preview syntax |
+| Compile `PreviewLongSwitch` with `--enable-preview --release 27` | Succeeds, `71.65535` |
+| Run `PreviewLongSwitch` on JVM 27, preview off | JVM refuses to load preview class |
+| Run `PreviewLongSwitch` on JVM 27, preview on | Runs and prints three lines as shown |
+| Run `71.0` class on JVM 26 | Class version too new |
+| Feed `70.65535` class to JVM 27, preview on | Refused to load |
+| Compile stable source with `--release 21` (if toolchain supports) | `65.0` class |
+| Test preview code in Gradle/Maven | Test JVM also receives preview flag |
+| Scanner scans packaged JAR | Does not miss generated/MR-JAR entries |
+| Upgrade JDK 27 to next release | Preview code recompiled and retested, not reusing old artifacts |
 
-Không cần **cố tình sửa bytecode** để tạo class sai version cho test. Có thể dùng artifact hợp lệ được biên dịch bởi JDK tương ứng trong một môi trường thử nghiệm có kiểm soát.
+There is no need to **deliberately tamper with bytecode** to craft invalid-version classes for tests. You can use valid artifacts compiled by the corresponding JDKs inside a controlled test environment.
 
-## 24. Các lỗi và hiểu nhầm thường gặp
+## 24. Common errors and misconceptions
 
-| Hiểu nhầm | Thực tế | Cách xử lý |
+| Misconception | Reality | How to address |
 | --- | --- | --- |
-| “Java 27 nghĩa là class version 27” | Java 27 dùng major **71** | Kiểm tra JVMS/Javap |
-| “`--enable-preview` làm JVM đọc mọi class mới” | JVM 27 vẫn giới hạn major tối đa 71 | Dùng đúng runtime release |
-| “Java 27 có thể chạy preview Java 26” | `70.65535` bị từ chối ở Java 27 | Recompile/migrate source |
-| “Preview bật một lần thì không cần bật ở runtime” | Compile và run là hai quy trình | Cấu hình cả compiler lẫn launcher |
-| “`--release 21 --enable-preview` dùng preview cũ” | Preview chỉ dành cho JDK release hiện tại | Dùng API final của target cũ |
-| “Cả JAR là preview nếu compiler có flag” | Marker nằm **trên từng class file** | Scan artifact thực tế |
-| “Một class `71.0` không thể liên quan preview” | Có thể có dependency/API bất ổn ở runtime | Bổ sung dependency/API checks |
-| “Class `71.65535` dùng Java 28 nếu bật preview” | Preview gắn chặt với Java 27 | Recompile theo release mới |
-| “Final feature cho phép chạy preview bytecode cũ” | Old preview marker vẫn bị khóa version | Recompile theo cú pháp/API final |
-| “Incubator module cần `--enable-preview`” | Incubator có cơ chế module riêng | Dùng module path và add-modules đúng |
-| “Experimental VM option giống preview JEP” | Cờ experimental ở tầng VM khác preview class-file contract | Theo dõi tài liệu JVM flag |
-| “Thay header .class cho major thấp hơn là tương thích” | Bytecode, constant pool và API vẫn có thể mới | Build bằng `--release` hợp lệ |
-| “Multi-release JAR tự giải quyết preview” | JVM sau 27 vẫn có thể chọn class `71.65535` | Audit từng versioned entry |
-| “Chỉ cần compile thành công để publish library” | Consumer có thể dùng JDK khác/không bật preview | Khai báo compatibility matrix và CI |
-| “Mọi tính năng JDK 27 đều preview” | Có cả final/VM changes và incubator | Đọc JEP/release notes đúng từng tính năng |
-| “Preview thứ bảy tức sắp final chắc chắn” | Không có bảo đảm lịch chuyển final | Theo dõi JEP từng release |
-| “Các source trước đây chạy thì không cần đổi khi nâng JDK” | Preview language/API có thể thay đổi | Compile lại và chạy full tests |
-| “Chỉ JVM production cần cùng release, build tool có thể cũ tùy ý” | Compiler/build/analyzer cũng có compatibility constraints | Pin và kiểm tra toolchain |
+| "Java 27 means class version 27" | Java 27 uses major **71** | Check JVMS/javap |
+| "`--enable-preview` makes the JVM read any newer class" | JVM 27 still caps max major at 71 | Use the matching runtime release |
+| "Java 27 can run Java 26 preview" | `70.65535` is rejected on Java 27 | Recompile/migrate source |
+| "Enabling preview once avoids needing it at runtime" | Compile and run are two processes | Configure both compiler and launcher |
+| "`--release 21 --enable-preview` uses old preview" | Preview is only for the current JDK release | Use final APIs of the older target |
+| "The whole JAR is preview if the compiler had the flag" | Marker is **per class file** | Scan the actual artifact |
+| "A `71.0` class cannot relate to preview" | It may have unstable runtime dependencies/APIs | Add dependency/API checks |
+| "`71.65535` class works on Java 28 if preview is on" | Preview is bound strictly to Java 27 | Recompile for the new release |
+| "A finalized feature allows running old preview bytecode" | Old preview marker remains version-locked | Recompile using final syntax/API |
+| "Incubator module needs `--enable-preview`" | Incubator has its own module mechanism | Use proper module path and add-modules |
+| "Experimental VM option equals preview JEP" | VM-level experimental flags differ from preview class-file contracts | Track JVM flag docs |
+| "Changing `.class` header to a lower major creates compatibility" | Bytecode, constant pool, and APIs may still be new | Build with a valid `--release` |
+| "Multi-release JAR solves preview automatically" | JVMs after 27 can still pick the `71.65535` class | Audit every versioned entry |
+| "Compiling cleanly is enough to publish a library" | Consumers may use different JDKs or forbid preview | Document compatibility matrix and CI |
+| "Every JDK 27 feature is preview" | Includes final/VM changes and incubators | Read JEPs/release notes per feature |
+| "Seventh preview means definitely final next" | No guaranteed timeline to final | Track JEPs each release |
+| "Previously running sources need no changes on JDK upgrade" | Preview language/APIs can change | Recompile and run full tests |
+| "Only production JVM needs matching release; build tools can be arbitrarily old" | Compiler/build/analyzers also have compatibility constraints | Pin and verify toolchain |
 
-## 25. Chính sách nên dùng preview trong dự án nào?
+## 25. Policy on which projects should use preview
 
-**Không nên cấm tuyệt đối mọi thử nghiệm**; Java cần phản hồi từ ứng dụng thực tế để hoàn thiện tính năng. Nhưng mức độ chấp nhận cần khác nhau:
+**Do not issue a blanket ban on all experimentation**; Java needs feedback from real-world applications to mature features. However, acceptance levels should differ:
 
-| Bối cảnh | Hướng tiếp cận |
+| Context | Approach |
 | --- | --- |
-| Học tập/thử nghiệm một JEP Java 27 | Dùng nhánh/module riêng, ghi rõ JDK 27 và bật preview |
-| Prototype nội bộ có thể tái build thường xuyên | Cho phép có kiểm soát, ràng buộc toolchain/runtime và test |
-| Ứng dụng production nội bộ, nhóm chấp nhận upgrade | Phải có owner, test matrix, rollback và migration plan |
-| Public library hoặc SDK dùng cho nhiều JDK | Ưu tiên API final, **tránh public preview dependency** |
-| Runtime image không kiểm soát được (khách hàng tự chọn JDK) | Không phân phối class file preview như lựa chọn mặc định |
-| Plugin/framework ecosystem lớn | Đánh giá tooling, analyzer, bytecode transformer và dependency matrix |
-| Công việc cần bảo đảm vận hành dài hạn ít nâng JDK | Ưu tiên tính năng đã final trong release hỗ trợ |
+| Learning/testing a Java 27 JEP | Use a separate branch/module, state JDK 27, and enable preview |
+| Internal prototype rebuilt frequently | Allow in controlled manner, pin toolchain/runtime and tests |
+| Internal production app where team accepts upgrades | Must have owner, test matrix, rollback, and migration plan |
+| Public library or multi-JDK SDK | Prefer final APIs, **avoid public preview dependencies** |
+| Uncontrolled runtime image (customers pick JDK) | Do not distribute preview class files by default |
+| Large plugin/framework ecosystem | Evaluate tooling, analyzers, bytecode transformers, and dependency matrix |
+| Workloads requiring long-term stability with rare JDK upgrades | Prefer features finalized in the supported release |
 
-### 25.1. Tiêu chí “cho phép dùng preview” nên có bằng chứng
+### 25.1. Criteria to "authorize preview" should be evidence-based
 
-Một feature preview nên chỉ được chấp nhận khi đã xác định:
+A preview feature should be accepted only after establishing:
 
-1. **Lợi ích cụ thể** so với API chuẩn hiện tại.
-2. **JEP/vòng preview** đúng với JDK đang triển khai.
-3. **Owner của migration** khi release sau xuất hiện.
-4. **Phạm vi cô lập** (source set/module/artifact).
-5. **Bộ test có thể chạy lại** trên JDK mới.
-6. **Quy tắc CI/class file gate** rõ ràng.
-7. **Trách nhiệm cập nhật compiler, runtime, plugins và container image**.
-8. **Kế hoạch dừng dùng** nếu JEP đổi hoặc bị loại.
-9. **Cách thông báo cho consumer** nếu artifact phải publish.
-10. **Thời điểm review lại quyết định** ở mỗi lần nâng JDK.
+1. **Concrete benefit** over current standard APIs.
+2. **Exact JEP/preview round** matching the deployed JDK.
+3. **Migration owner** when the next release arrives.
+4. **Isolation scope** (source set/module/artifact).
+5. **Repeatable test suite** runnable on newer JDKs.
+6. **Clear CI/class file gate rules**.
+7. **Responsibility for updating compiler, runtime, plugins, and container images**.
+8. **Exit plan** if the JEP changes or is withdrawn.
+9. **Consumer communication plan** if artifacts must be published.
+10. **Scheduled review checkpoints** at each JDK upgrade.
 
-## 26. Checklist trước khi build hoặc phát hành
+## 26. Checklist before building or releasing
 
-1. Đang dùng **JDK 27 thật** hay chỉ khai báo target release 27?
-2. Feature là **preview language**, **preview API**, **incubator**, **experimental VM**, hay đã final?
-3. JEP cụ thể và vòng preview trong Java 27 đã được đối chiếu chưa?
-4. Cờ compiler `--enable-preview --release 27` chỉ được bật ở nơi cần?
-5. Runtime/test launcher có `--enable-preview` nếu phải nạp class preview không?
-6. JDK 27 build có tạo đúng class `71.0` hoặc `71.65535` như mong đợi không?
-7. Artifact có class mang **minor 65535 từ Java 26 hoặc cũ hơn** không?
-8. Các JAR trong runtime classpath/module path đã được quét phiên bản chưa?
-9. Multi-release JAR có versioned entries chứa preview class không?
-10. Annotation processor, code generator, instrumenter và formatter hỗ trợ Java 27 chưa?
-11. Nếu dùng incubator module, module đó được thêm đúng cách và còn tồn tại trên JDK 27 chưa?
-12. IDE, Gradle/Maven, JUnit, integration tests và container launcher dùng JDK tương thích chưa?
-13. Có preview types trong public API hoặc thư viện chia sẻ nhiều dự án không?
-14. Có test migration khi chuyển JDK 26 → 27 hoặc 27 → release tiếp theo không?
-15. Có sử dụng `--release` đúng mục tiêu tương thích cho code ổn định không?
-16. Có policy loại `--enable-preview` khỏi production image nếu không sử dụng preview không?
-17. Consumer đã được thông báo yêu cầu exact JDK/preview flags nếu cần chưa?
-18. Có kế hoạch sửa source/rebuild khi JEP final, thay đổi hoặc bị loại không?
-19. Đã phân biệt **class format compatibility** với **API/runtime behavior compatibility** chưa?
-20. Quality gate có tránh việc sửa header bytecode giả tạo hoặc tắt verifier để qua build không?
+1. Are you using **actual JDK 27** or merely declaring target release 27?
+2. Is the feature a **preview language**, **preview API**, **incubator**, **experimental VM** feature, or already final?
+3. Have the specific JEP and preview round in Java 27 been verified?
+4. Are compiler flags `--enable-preview --release 27` enabled only where needed?
+5. Do runtime/test launchers include `--enable-preview` if preview classes must be loaded?
+6. Does the JDK 27 build produce `71.0` or `71.65535` classes as expected?
+7. Does the artifact contain any classes with **minor 65535 from Java 26 or earlier**?
+8. Have JARs on the runtime classpath/module path been version-scanned?
+9. Do multi-release JARs have versioned entries containing preview classes?
+10. Do annotation processors, code generators, instrumenters, and formatters support Java 27?
+11. If using an incubator module, is it added properly and still present on JDK 27?
+12. Do IDE, Gradle/Maven, JUnit, integration tests, and container launchers use a compatible JDK?
+13. Are any preview types leaking into public APIs or cross-project shared libraries?
+14. Are migration tests in place for JDK 26 → 27 or 27 → next release?
+15. Is `--release` set to the proper compatibility target for stable code?
+16. Is there a policy removing `--enable-preview` from production images if preview is unused?
+17. Have consumers been notified of exact JDK/preview flag requirements if applicable?
+18. Is there a plan to update sources/rebuild when the JEP becomes final, changes, or is removed?
+19. Have you distinguished **class format compatibility** from **API/runtime behavior compatibility**?
+20. Do quality gates prevent artificially patching bytecode headers or disabling verifiers to pass builds?
 
-**Ghi nhớ:** `71.0` biểu thị class file thông thường Java 27; **`71.65535` biểu thị phụ thuộc preview Java 27**. Compiler và runtime đều phải bật preview **của đúng Java 27**, còn class file preview từ release trước **không được tương thích ngược tự động**. Quy trình đúng là **đọc JEP → thử ở phạm vi cô lập → pin JDK/build/runtime → quét artifact → kiểm thử → chủ động migration mỗi release**.
+**Remember:** `71.0` denotes a regular Java 27 class file; **`71.65535` denotes Java 27 preview dependence**. Both compiler and runtime must enable preview **for the exact Java 27 release**, and preview class files from earlier releases are **not automatically backward-compatible**. The proper workflow is **read JEP → test in isolation → pin JDK/build/runtime → scan artifacts → test → migrate proactively each release**.
 
-## 27. Nguồn tham khảo chính thức Java 27
+## 27. Official Java 27 references
 
-### 27.1. Đặc tả và JDK tools
+### 27.1. Specifications and JDK tools
 
-- [Java Virtual Machine Specification, Java SE 27 — §1.5 Preview Features](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-1.html#jvms-1.5): định nghĩa, cách bật và ràng buộc preview theo release.
-- [Java Virtual Machine Specification, Java SE 27 — §4.1 ClassFile](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html#jvms-4.1): magic, major/minor, `71.0` và `71.65535`.
-- [Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): cú pháp bật preview bằng `javac`/`java` và vòng đời của tính năng.
-- [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--enable-preview`, `--release`, `-source` và `-Xlint`.
-- [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--enable-preview` khi khởi chạy class, JAR và module.
-- [The javap Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html): `-verbose`, `--multi-release`, đọc class version.
-- [java.lang.classfile.ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): `JAVA_27_VERSION`, `PREVIEW_MINOR_VERSION` và Class-File API.
-- [java.lang.classfile.ClassFileVersion — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFileVersion.html): major/minor và khả năng nạp preview class.
+- [Java Virtual Machine Specification, Java SE 27 — §1.5 Preview Features](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-1.html#jvms-1.5): definition, enablement, and release-bound preview constraints.
+- [Java Virtual Machine Specification, Java SE 27 — §4.1 ClassFile](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html#jvms-4.1): magic, major/minor, `71.0`, and `71.65535`.
+- [Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): `javac`/`java` preview flags and feature lifecycle.
+- [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--enable-preview`, `--release`, `-source`, and `-Xlint`.
+- [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--enable-preview` when launching classes, JARs, and modules.
+- [The javap Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html): `-verbose`, `--multi-release`, reading class versions.
+- [java.lang.classfile.ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): `JAVA_27_VERSION`, `PREVIEW_MINOR_VERSION`, and Class-File API.
+- [java.lang.classfile.ClassFileVersion — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFileVersion.html): major/minor and preview class loading capability.
 
-### 27.2. JEP và trạng thái tính năng Java 27
+### 27.2. JEPs and Java 27 feature status
 
-- [JEP 12 — Preview Features](https://openjdk.org/jeps/12): mục đích, thiết kế và vòng đời feature preview.
-- [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): ví dụ preview language feature của JDK 27.
+- [JEP 12 — Preview Features](https://openjdk.org/jeps/12): purpose, design, and preview feature lifecycle.
+- [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): JDK 27 preview language feature example.
 - [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531): preview API.
 - [JEP 533 — Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): preview API.
 - [JEP 538 — PEM Encodings of Cryptographic Objects (Third Preview)](https://openjdk.org/jeps/538): preview API.
-- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): ví dụ về API incubator, không phải preview language feature.
-- [Oracle — The Arrival of Java 27 (15 September 2026)](https://blogs.oracle.com/java/the-arrival-of-java-27): danh sách JEP và phân biệt preview/incubator/experimental.
-- [Java SE 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): quy tắc ngôn ngữ preview hiện hành.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): thay đổi phát hành và kiểm tra compatibility.
+- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): example of an incubator API, not a preview language feature.
+- [Oracle — The Arrival of Java 27 (15 September 2026)](https://blogs.oracle.com/java/the-arrival-of-java-27): JEP list and distinction between preview/incubator/experimental.
+- [Java SE 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): current preview language rules.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): release changes and compatibility checks.
 
-### 27.3. Đóng gói và công cụ build
+### 27.3. Packaging and build tools
 
-- [JAR File Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/jar/jar.html): cấu trúc JAR/multi-release JAR.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): chọn compiler/runtime và kiểm tra tương thích.
-- [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): `release` và `compilerArgs`.
-- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): JVM arguments cho test forks.
+- [JAR File Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/jar/jar.html): JAR/multi-release JAR structure.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): selecting compiler/runtime and checking compatibility.
+- [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): `release` and `compilerArgs`.
+- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): JVM arguments for test forks.

@@ -1,81 +1,81 @@
-# Lựa chọn tính năng theo nhu cầu thay vì áp dụng đồng loạt
+# Choosing Features Based on Need Rather Than Blanket Adoption
 
-Java 9 đưa vào nền tảng nhiều công cụ mới, nhưng mỗi công cụ giải quyết một vấn đề cụ thể. Một dự án tốt không cần sử dụng tất cả tính năng chỉ vì chúng tồn tại. Chọn đúng tính năng giúp mã rõ ràng hơn, giảm lỗi và tiết kiệm chi phí vận hành; chọn sai có thể làm tăng độ phức tạp, gây khó cho build, triển khai hoặc bảo trì.
+Java 9 introduced many new tools into the platform, yet each tool solves a specific problem. A good project does not need to use every feature merely because it exists. Choosing the right feature makes code clearer, reduces bugs, and saves operational costs; choosing poorly can increase complexity and make builds, deployment, or maintenance harder.
 
-Cần phân biệt hai việc: **tính năng được giới thiệu trong Java 9** và **tính năng còn được hỗ trợ trong các JDK hiện đại**. Java 9 là bản phát hành ngắn hạn, không phải LTS, nên không nên chọn JDK 9 làm runtime mới. Khi phát triển hoặc triển khai hiện nay, hãy dùng một JDK còn được nhà cung cấp hỗ trợ, thường là bản LTS phù hợp với hệ thống. Những API Java 9 vẫn tồn tại trong JDK hiện đại có thể tiếp tục được sử dụng sau khi kiểm tra phiên bản đích và tương thích thư viện.
+Two things must be distinguished: **features introduced in Java 9** and **features still supported in modern JDKs**. Java 9 was a short-term release, not LTS, so you should not select JDK 9 as a new runtime. When developing or deploying today, use a vendor-supported JDK, typically an LTS release suited to the system. Java 9 APIs that still exist in modern JDKs can continue to be used after verifying target version and library compatibility.
 
-## 1. Quy trình quyết định trước khi áp dụng
+## 1. Decision Process Before Adoption
 
-1. **Nêu rõ vấn đề cần giải quyết.** Ví dụ: danh sách cấu hình bị sửa ngoài ý muốn, pipeline xử lý dữ liệu quá dài, tác vụ gọi dịch vụ bên ngoài không có giới hạn thời gian, hoặc ứng dụng cần ranh giới module rõ ràng.
-2. **Xác định runtime thực tế.** Kiểm tra JDK dùng trong máy phát triển, CI, môi trường kiểm thử và production. Tính năng chỉ có ích nếu phiên bản đích hỗ trợ nó.
-3. **Kiểm tra trạng thái API.** Đọc Javadoc của JDK mục tiêu và ghi chú migration. Không chọn API đã deprecated for removal, đã bị loại bỏ hoặc từng chỉ là incubator.
-4. **So sánh với cách đơn giản hơn.** Nếu vòng lặp, collection thông thường hoặc cấu hình hiện có đã giải quyết tốt vấn đề, không cần thêm abstraction chỉ để dùng API mới.
-5. **Đánh giá tác động.** Xem xét khả năng đọc mã, hiệu năng trên dữ liệu thực, tương thích dependency, khả năng debug, build và vận hành.
-6. **Thử trong phạm vi nhỏ.** Viết test cho trường hợp biên, đo khi có giả thuyết hiệu năng, chạy trên đúng JDK đích và chỉ mở rộng khi lợi ích được xác nhận.
-7. **Ghi lại lý do lựa chọn.** Nêu vấn đề, lợi ích, giới hạn và điều kiện cần xem xét lại. Điều này giúp người bảo trì hiểu vì sao tính năng được dùng.
+1. **State the problem to solve clearly.** For example: a configuration list being modified unintentionally, an overly long data-processing pipeline, external service calls lacking a time limit, or an application needing clear module boundaries.
+2. **Identify the actual runtime.** Check the JDK used in development machines, CI, test environments, and production. A feature is only useful if the target version supports it.
+3. **Check API status.** Read the target JDK's Javadoc and migration notes. Do not pick APIs that are deprecated for removal, removed, or were only incubator.
+4. **Compare with simpler approaches.** If loops, ordinary collections, or existing configuration already solve the problem well, do not add abstractions just to use a new API.
+5. **Evaluate impact.** Consider code readability, performance on real data, dependency compatibility, debuggability, build, and operations.
+6. **Trial on a small scope.** Write tests for edge cases, benchmark if there is a performance hypothesis, run on the exact target JDK, and expand only once the benefit is confirmed.
+7. **Document the rationale.** State the problem, benefits, limitations, and conditions for revisiting. This helps maintainers understand why the feature was used.
 
-## 2. Những tính năng Java 9 vẫn có giá trị trong JDK hiện đại
+## 2. Java 9 Features That Retain Value in Modern JDKs
 
-### 2.1. Factory method cho collection bất biến
+### 2.1. Factory Methods for Immutable Collections
 
-Các phương thức `List.of(...)`, `Set.of(...)` và `Map.of(...)` tạo collection không cho phép thêm, xóa hoặc thay thế phần tử. Chúng phù hợp với danh sách vai trò mặc định, tập trạng thái cố định, bảng ánh xạ nhỏ hoặc cấu hình được khởi tạo một lần.
+The `List.of(...)`, `Set.of(...)`, and `Map.of(...)` methods create collections that do not allow adding, removing, or replacing elements. They are suitable for default role lists, fixed state sets, small lookup maps, or one-time initialized configurations.
 
-Chọn chúng khi dữ liệu cần được công bố dưới dạng chỉ đọc và không chứa `null`. Các collection này từ chối `null`; `Set.of` cũng từ chối phần tử trùng, còn `Map.of` từ chối khóa trùng. Nếu nghiệp vụ cần thay đổi collection, hãy tạo bản sao có thể sửa, chẳng hạn `new ArrayList<>(List.of("READ", "WRITE"))`. Tính không sửa được của collection không đồng nghĩa các object bên trong cũng bất biến sâu.
+Choose them when data should be exposed as read-only and contains no `null`. These collections reject `null`; `Set.of` also rejects duplicate elements, and `Map.of` rejects duplicate keys. If business logic needs to modify the collection, create a mutable copy, such as `new ArrayList<>(List.of("READ", "WRITE"))`. Unmodifiability of the collection does not imply that the objects inside are deeply immutable.
 
-### 2.2. Các thao tác Stream bổ sung
+### 2.2. Additional Stream Operations
 
-Java 9 bổ sung `takeWhile`, `dropWhile`, `ofNullable` và overload `iterate` có điều kiện dừng. Chúng hữu ích khi xử lý dữ liệu theo pipeline:
+Java 9 added `takeWhile`, `dropWhile`, `ofNullable`, and a bounded `iterate` overload. They are helpful when processing data in pipelines:
 
-- `takeWhile(predicate)` lấy phần đầu liên tiếp còn thỏa điều kiện trên ordered stream.
-- `dropWhile(predicate)` bỏ phần đầu liên tiếp còn thỏa điều kiện.
-- `ofNullable(value)` tạo stream một phần tử nếu giá trị khác `null`, hoặc stream rỗng nếu giá trị là `null`.
-- `iterate(seed, hasNext, next)` tạo dãy có điều kiện dừng, tránh phải tự ghép vòng lặp vô hạn với thao tác giới hạn.
+- `takeWhile(predicate)` takes the leading contiguous prefix while the condition holds on an ordered stream.
+- `dropWhile(predicate)` drops the leading contiguous elements matching the condition.
+- `ofNullable(value)` creates a single-element stream if the value is non-`null`, or an empty stream if the value is `null`.
+- `iterate(seed, hasNext, next)` creates a sequence with a termination condition, avoiding manually combining an infinite loop with a limit operation.
 
-Không thay `filter` bằng `takeWhile` một cách máy móc: `filter` kiểm tra mọi phần tử, còn `takeWhile` dừng tại phần tử đầu tiên không thỏa điều kiện trên stream có thứ tự. Với ordered parallel stream, `takeWhile` hoặc `dropWhile` có thể tốn kém do phải giữ đúng thứ tự. Stream cũng nên dùng cho phép biến đổi dữ liệu rõ ràng, không dựa vào side effect trong các hàm trung gian.
+Do not mechanically replace `filter` with `takeWhile`: `filter` checks every element, whereas `takeWhile` stops at the first element failing the condition on an ordered stream. With ordered parallel streams, `takeWhile` or `dropWhile` can be expensive because order must be preserved. Streams should also be used for clear data transformations, not relying on side effects inside intermediate functions.
 
-### 2.3. Timeout và thực thi trễ với CompletableFuture
+### 2.3. Timeouts and Delayed Execution with CompletableFuture
 
-Các phương thức `orTimeout`, `completeOnTimeout` và `delayedExecutor` giúp mô tả giới hạn thời gian trong luồng xử lý bất đồng bộ:
+The `orTimeout`, `completeOnTimeout`, and `delayedExecutor` methods help express time limits in asynchronous processing flows:
 
-- Dùng `orTimeout` khi hết hạn phải được xem là lỗi và future hoàn tất ngoại lệ bằng `TimeoutException`.
-- Dùng `completeOnTimeout` khi nghiệp vụ có một giá trị mặc định hợp lệ để trả về khi quá hạn.
-- Dùng `delayedExecutor` khi cần gửi một tác vụ tới executor sau một khoảng trễ.
+- Use `orTimeout` when expiration must be treated as an error and the future completes exceptionally with `TimeoutException`.
+- Use `completeOnTimeout` when business logic has a valid default value to return upon expiration.
+- Use `delayedExecutor` when you need to submit a task to an executor after a delay.
 
-Ví dụ minh họa: `callRemoteService().orTimeout(2, TimeUnit.SECONDS)`. Đây là giới hạn thời gian hoàn tất của `CompletableFuture`; nó không tự bảo đảm thao tác I/O bên dưới đã dừng. Hãy cấu hình timeout hoặc cơ chế hủy ở HTTP client, database driver hay API thực thi tương ứng. Không dùng giá trị mặc định để che giấu lỗi nếu nghiệp vụ cần phân biệt timeout với kết quả hợp lệ.
+Illustrative example: `callRemoteService().orTimeout(2, TimeUnit.SECONDS)`. This is a completion time limit on the `CompletableFuture`; it does not automatically guarantee that the underlying I/O operation has stopped. Configure timeouts or cancellation mechanisms on the corresponding HTTP client, database driver, or execution API. Do not use a default value to hide errors if business logic needs to distinguish a timeout from a valid result.
 
 ### 2.4. Java Platform Module System (JPMS)
 
-Module system phù hợp khi ứng dụng hoặc thư viện có nhiều thành phần và cần khai báo rõ dependency, package được công khai và service được cung cấp. Tệp `module-info.java` mô tả các quan hệ như `requires`, `exports`, `opens` và `uses/provides`.
+The module system fits when an application or library has multiple components and needs to explicitly declare dependencies, exported packages, and provided services. The `module-info.java` file describes relationships such as `requires`, `exports`, `opens`, and `uses/provides`.
 
-Chỉ nên chuyển sang module khi nhóm có nhu cầu thực tế về ranh giới kiến trúc, đóng gói hoặc kiểm soát truy cập. Không thêm module descriptor chỉ để làm dự án trông hiện đại hơn. Ứng dụng đang dùng nhiều thư viện trên classpath, framework dựa vào reflection hoặc plugin động có thể cần cấu hình `opens` và kiểm tra tương thích kỹ hơn. Hãy thử một module nhỏ trước khi chuyển toàn bộ hệ thống.
+Migrate to modules only when the team has a real need for architectural boundaries, encapsulation, or access control. Do not add a module descriptor merely to make the project look newer. Applications using many libraries on the classpath, reflection-based frameworks, or dynamic plugins may require `opens` configuration and more thorough compatibility testing. Try a small module before converting the entire system.
 
-### 2.5. jlink để tạo runtime image riêng
+### 2.5. jlink to Create a Custom Runtime Image
 
-`jlink` kết hợp các module cần thiết và dependency bắc cầu để tạo một runtime image tùy chỉnh. Chọn nó khi nhóm phân phối ứng dụng kèm runtime, muốn kiểm soát tập module hoặc cần tối ưu image triển khai. Ví dụ dạng lệnh: `jlink --module-path <module-path> --add-modules <module-name> --output <runtime-dir>`.
+`jlink` combines required modules and transitive dependencies to produce a custom runtime image. Choose it when the team distributes the application bundled with a runtime, wants to control the module set, or needs to optimize the deployment image. Example command form: `jlink --module-path <module-path> --add-modules <module-name> --output <runtime-dir>`.
 
-Không cần dùng `jlink` nếu nền tảng triển khai đã cung cấp JRE/JDK phù hợp hoặc lợi ích về kích thước không đáng kể. Runtime image tùy chỉnh là một artifact phải được cập nhật khi có bản vá JDK; nhóm phát hành phải xây dựng và kiểm thử lại image thay vì xem nó là gói dùng một lần.
+There is no need to use `jlink` if the deployment platform already provides an appropriate JRE/JDK or if size savings are negligible. A custom runtime image is an artifact that must be updated whenever JDK patches are released; the release team must rebuild and retest the image rather than treating it as a one-off package.
 
-### 2.6. Flow API cho luồng dữ liệu có backpressure
+### 2.6. Flow API for Data Streams with Backpressure
 
-`java.util.concurrent.Flow` cung cấp các interface Publisher, Subscriber, Subscription và Processor theo mô hình Reactive Streams. Cơ chế request qua Subscription giúp subscriber kiểm soát lượng phần tử được phát, tránh đẩy dữ liệu không giới hạn vào bên nhận.
+`java.util.concurrent.Flow` provides the `Publisher`, `Subscriber`, `Subscription`, and `Processor` interfaces following the Reactive Streams model. Requesting via `Subscription` lets subscribers control how many items are emitted, avoiding pushing unbounded data to receivers.
 
-Dùng Flow khi cần tích hợp với thành phần đã giao tiếp bằng các interface này hoặc khi backpressure là yêu cầu thật. Nếu ứng dụng chỉ xử lý một danh sách nhỏ hoặc một tác vụ bất đồng bộ đơn giản, collection, iterator hoặc CompletableFuture thường dễ hiểu hơn. Với hệ thống reactive lớn, cân nhắc framework đang được dự án sử dụng để có operator, quản lý lỗi và tích hợp phù hợp; không tự viết một reactive framework nếu không có nhu cầu.
+Use `Flow` when you need to integrate with components already communicating via these interfaces or when backpressure is a genuine requirement. If the application only processes a small list or a simple asynchronous task, collections, iterators, or `CompletableFuture` are usually easier to understand. For large reactive systems, consider the framework already used by the project for suitable operators, error management, and integrations; do not write a custom reactive framework without need.
 
-### 2.7. Multi-release JAR cho thư viện hỗ trợ nhiều phiên bản Java
+### 2.7. Multi-Release JAR for Libraries Supporting Multiple Java Versions
 
-Multi-release JAR cho phép một file JAR chứa implementation chung và các class/resource riêng theo phiên bản trong `META-INF/versions/<N>`, được bật bằng manifest attribute `Multi-Release: true`. Cách này hữu ích cho tác giả thư viện cần giữ một artifact tương thích với nhiều major version nhưng vẫn tận dụng API mới ở runtime mới hơn.
+Multi-release JAR allows a single JAR file to contain a shared implementation alongside version-specific classes/resources in `META-INF/versions/<N>`, enabled by the `Multi-Release: true` manifest attribute. This helps library authors who need to keep a single artifact compatible across multiple major versions while still taking advantage of newer APIs on newer runtimes.
 
-Không nên dùng cho ứng dụng chỉ triển khai trên một phiên bản JDK. Mỗi nhánh phiên bản làm tăng số tổ hợp cần build, test và bảo trì; chỉ áp dụng khi có yêu cầu tương thích nhiều runtime rõ ràng.
+Do not use it for applications deployed on only a single JDK version. Each version branch increases the number of combinations to build, test, and maintain; apply it only when there is a clear multi-runtime compatibility requirement.
 
-### 2.8. JShell và private method trong interface
+### 2.8. JShell and Private Methods in Interfaces
 
-JShell hữu ích để thử nhanh biểu thức, API, chuyển đổi dữ liệu hoặc một ý tưởng nhỏ trước khi viết thành class và test chính thức. Kết quả thử nghiệm trong JShell không thay thế kiểm thử tự động, review hoặc kiểm tra build.
+JShell is useful for quickly trying out expressions, APIs, data transformations, or a small idea before writing formal classes and tests. Experiments in JShell do not replace automated tests, code review, or build verification.
 
-Private method trong interface hữu ích khi nhiều default method cần dùng chung một đoạn xử lý nhỏ. Dùng nó để loại bỏ lặp mã cục bộ; nếu logic nghiệp vụ lớn, cần state hoặc nhiều dependency, hãy đặt logic trong class/service thích hợp thay vì dồn vào interface.
+Private methods in interfaces are useful when multiple default methods need to share a small piece of logic. Use them to eliminate local code duplication; if business logic is large, requires state, or needs multiple dependencies, place the logic in an appropriate class/service instead of crowding the interface.
 
-## 3. Ví dụ: chọn collection bất biến nhưng vẫn cho phép chỉnh sửa khi cần
+## 3. Example: Choosing Immutable Collections While Allowing Edits When Needed
 
-Chương trình dưới đây dùng Java 9 API còn có trong JDK hiện đại. Danh sách vai trò mặc định được tạo bằng `List.of`; khi cần thêm vai trò, chương trình tạo một `ArrayList` riêng. Pipeline dùng `ofNullable` để bỏ giá trị `null` và `takeWhile` để lấy phần đầu trước mốc dừng.
+The program below uses Java 9 APIs still present in modern JDKs. The default roles list is created with `List.of`; when adding a role is needed, the program creates a separate `ArrayList`. The pipeline uses `ofNullable` to drop `null` values and `takeWhile` to take the prefix before the stop marker.
 
 ~~~java
 import java.util.ArrayList;
@@ -101,14 +101,14 @@ public class FeatureChoiceDemo {
 }
 ~~~
 
-Lưu thành `FeatureChoiceDemo.java`, sau đó biên dịch và chạy:
+Save as `FeatureChoiceDemo.java`, then compile and run:
 
 ~~~bash
 javac -encoding UTF-8 FeatureChoiceDemo.java
 java FeatureChoiceDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 Defaults: [READER, EDITOR]
@@ -116,43 +116,43 @@ Editable: [READER, EDITOR, AUDITOR]
 Users before bob: [alice]
 ~~~
 
-Ví dụ thể hiện việc chọn theo mục đích: dữ liệu mặc định không cần sửa thì dùng collection không sửa được; dữ liệu cần cập nhật thì dùng collection có thể sửa. Pipeline chỉ lấy phần đầu trước `bob`, nên `carol` không được giữ lại. Nếu yêu cầu là lấy tất cả người dùng khác `bob`, hãy dùng `filter` thay cho `takeWhile`.
+The example demonstrates choosing by purpose: default data that does not need modification uses an unmodifiable collection; data requiring updates uses a modifiable collection. The pipeline only takes the prefix before `bob`, so `carol` is not retained. If the requirement is to retrieve all users other than `bob`, use `filter` instead of `takeWhile`.
 
-## 4. Những thành phần cũ không nên đưa vào thiết kế mới
+## 4. Legacy Components That Should Not Enter New Designs
 
-Một số thành phần từng xuất hiện trong hoặc quanh Java 9 đã bị loại bỏ ở các bản sau. Không đưa chúng vào bài toán mới chỉ vì chúng có mặt trong tài liệu cũ:
+Several components that appeared in or around Java 9 were removed in later releases. Do not include them in new designs merely because they appear in older documentation:
 
-- Các module Java EE và CORBA như `java.xml.bind`, `java.xml.ws`, `java.corba` và module tổng hợp `java.se.ee` đã bị loại bỏ khỏi JDK 11. Khi cần chức năng tương ứng, chọn dependency được duy trì và quản lý rõ trong build.
-- Java Applet, Java Plug-in và Java Web Start thuộc deployment stack đã bị loại bỏ khỏi JDK 11. Không xây dựng cách phân phối ứng dụng mới dựa trên các công nghệ này.
-- Nashorn và công cụ `jjs` đã bị loại bỏ khỏi JDK 15. Không dùng chúng làm JavaScript runtime cho hệ thống mới.
-- CMS garbage collector và Pack200 tools/API đã bị loại bỏ khỏi JDK 14. Không cấu hình hoặc xây dựng pipeline phát hành mới dựa trên chúng.
-- HTTP Client ở dạng incubator của Java 9 không phải API ổn định để giữ trong thiết kế hiện tại. Dùng API chuẩn `java.net.http.HttpClient` được chuẩn hóa từ Java 11 nếu cần HTTP client tích hợp trong JDK.
+- Java EE and CORBA modules such as `java.xml.bind`, `java.xml.ws`, `java.corba`, and the aggregator module `java.se.ee` were removed in JDK 11. When equivalent functionality is needed, select maintained dependencies explicitly managed in the build.
+- Java Applet, Java Plug-in, and Java Web Start from the deployment stack were removed in JDK 11. Do not build new application distribution mechanisms based on these technologies.
+- Nashorn and the `jjs` tool were removed in JDK 15. Do not use them as a JavaScript runtime for new systems.
+- The CMS garbage collector and Pack200 tools/API were removed in JDK 14. Do not configure or build new release pipelines around them.
+- The incubator HTTP Client from Java 9 is not a stable API to keep in current designs. Use the standard `java.net.http.HttpClient` API standardized in Java 11 when a built-in JDK HTTP client is needed.
 
-Khi bảo trì hệ thống cũ, trước tiên kiểm tra phiên bản JDK, dependency và migration guide để xác định đường chuyển đổi. Không sao chép nguyên cấu hình JVM, công cụ đóng gói hoặc API từ một bài hướng dẫn Java 9 cũ sang môi trường hiện tại.
+When maintaining legacy systems, first check JDK versions, dependencies, and migration guides to determine the upgrade path. Do not copy JVM configurations, packaging tools, or APIs verbatim from an old Java 9 tutorial into a modern environment.
 
-## 5. Checklist trước khi đưa tính năng vào dự án
+## 5. Pre-Adoption Checklist for a Project
 
-- [ ] Vấn đề cụ thể và kết quả mong muốn đã được mô tả.
-- [ ] JDK mục tiêu còn được hỗ trợ và có API cần dùng.
-- [ ] API không ở trạng thái deprecated for removal, removed hoặc incubator.
-- [ ] Dependency, framework, build tool và môi trường triển khai tương thích.
-- [ ] Cách đơn giản hơn đã được cân nhắc.
-- [ ] Trường hợp biên, lỗi, timeout và khả năng hủy đã được kiểm thử khi liên quan.
-- [ ] Hiệu năng chỉ được kết luận sau khi đo trên workload đại diện.
-- [ ] Nhóm biết cách vận hành, cập nhật và bảo trì phần mới.
-- [ ] Lý do chọn và giới hạn của tính năng được ghi lại.
+- [ ] The specific problem and desired outcome have been described.
+- [ ] The target JDK is still supported and provides the needed API.
+- [ ] The API is not deprecated for removal, removed, or incubator.
+- [ ] Dependencies, frameworks, build tools, and deployment environment are compatible.
+- [ ] Simpler alternatives have been considered.
+- [ ] Edge cases, errors, timeouts, and cancellation have been tested where relevant.
+- [ ] Performance is concluded only after benchmarking on a representative workload.
+- [ ] The team knows how to operate, update, and maintain the new part.
+- [ ] Rationale for selection and feature limitations are documented.
 
-## 6. Lỗi thường gặp
+## 6. Common Mistakes
 
-- **Dùng mọi API mới cùng lúc:** làm thay đổi quá nhiều thứ, khó xác định lợi ích và nguyên nhân lỗi. Chọn từng vấn đề, triển khai từng bước.
-- **Nhầm collection không sửa được với bất biến sâu:** object bên trong vẫn có thể thay đổi. Nếu cần snapshot thực sự, phải kiểm soát cả object được chứa.
-- **Dùng takeWhile như filter:** có thể làm mất các phần tử hợp lệ nằm sau phần tử đầu tiên không thỏa điều kiện.
-- **Cho rằng timeout tự hủy tác vụ:** future có thể đã hoàn tất timeout trong khi thao tác I/O vẫn tiếp tục. Cấu hình timeout và cancellation ở tầng thực thi.
-- **Chuyển sang JPMS không kiểm tra dependency:** có thể phát sinh lỗi truy cập reflection hoặc module không được resolve.
-- **Tạo jlink image rồi quên cập nhật:** runtime image cần nhận các bản vá bảo mật như mọi runtime khác.
-- **Đánh giá hiệu năng bằng cảm giác:** cú pháp ngắn hơn không đồng nghĩa chạy nhanh hơn; hãy đo trước khi tối ưu.
+- **Using every new API at once:** changes too many things at once, making it hard to identify benefits and root causes of bugs. Pick one problem at a time and roll out incrementally.
+- **Confusing unmodifiable collections with deep immutability:** objects inside can still mutate. If a true snapshot is needed, control the contained objects as well.
+- **Using `takeWhile` like `filter`:** can drop valid elements located after the first element that fails the predicate.
+- **Assuming timeouts automatically cancel tasks:** the future may have completed with a timeout while the underlying I/O operation continues running. Configure timeouts and cancellation at the execution layer.
+- **Migrating to JPMS without checking dependencies:** can cause reflection access errors or unresolved modules.
+- **Building a `jlink` image and forgetting to update it:** runtime images must receive security patches just like any other runtime.
+- **Judging performance by intuition:** shorter syntax does not equate to faster execution; measure before optimizing.
 
-## 7. Tài liệu tham khảo
+## 7. References
 
 - [Java SE 25 API — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html)
 - [Java SE 25 API — Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)

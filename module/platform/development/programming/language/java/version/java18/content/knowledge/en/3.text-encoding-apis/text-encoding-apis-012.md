@@ -1,49 +1,49 @@
-# Properties.load(InputStream) và store(OutputStream): hợp đồng ISO-8859-1 vẫn cần được hiểu đúng
+# Properties.load(InputStream) and store(OutputStream): The ISO-8859-1 Contract Still Needs to Be Understood Correctly
 
-## 1. Vì sao Java Properties vẫn có quy tắc mã hóa riêng?
+## 1. Why Does Java Properties Still Have Its Own Encoding Rules?
 
-`java.util.Properties` là API lưu các cặp khóa–giá trị dạng chuỗi, thường dùng cho cấu hình ứng dụng. Hai phương thức `load(InputStream)` và `store(OutputStream, String)` làm việc trực tiếp với luồng byte, nhưng **hợp đồng của chúng quy định ISO-8859-1 (Latin-1)**.
+`java.util.Properties` is an API for storing string key–value pairs, commonly used for application configuration. The two methods `load(InputStream)` and `store(OutputStream, String)` work directly with byte streams, but **their contract specifies ISO-8859-1 (Latin-1)**.
 
-Điều này vẫn đúng trên Java 18 và các JDK hiện đại. JEP 400 đưa UTF-8 thành default charset thông thường cho nhiều API Java từ Java 18, nhưng không thay đổi hợp đồng riêng của `Properties.load(InputStream)` hoặc `Properties.store(OutputStream, ...)`.
+This remains true on Java 18 and modern JDKs. JEP 400 made UTF-8 the standard default charset for many Java APIs starting in Java 18, but it did not change the specific contract of `Properties.load(InputStream)` or `Properties.store(OutputStream, ...)`.
 
-```text
-Tệp .properties theo hợp đồng byte truyền thống
+````text
+.properties file following the traditional byte contract
         |
-        | byte được diễn giải theo ISO-8859-1
+        | bytes interpreted as ISO-8859-1
         v
 Properties.load(InputStream)
         |
-        | xử lý cú pháp, escape và Unicode escape
+        | process syntax, escapes, and Unicode escapes
         v
 Properties (String key -> String value)
 
 Properties
         |
-        | escape ký tự theo định dạng .properties
+        | escape characters per .properties format
         v
 Properties.store(OutputStream, comments)
         |
-        | byte theo ISO-8859-1
+        | bytes in ISO-8859-1
         v
-Tệp .properties
-```
+.properties file
+````
 
-Điểm quan trọng là phân biệt **charset của luồng byte** với **cú pháp của định dạng properties**. ISO-8859-1 xác định cách ánh xạ byte thành ký tự ở hai API này; cú pháp `\uXXXX`, dấu phân cách, comment và nối dòng xác định cách diễn giải các ký tự sau đó.
+The key point is to distinguish the **byte stream's charset** from the **syntax of the properties format**. ISO-8859-1 defines how bytes map to characters in these two APIs; `\uXXXX` syntax, delimiters, comments, and line continuations define how those characters are subsequently interpreted.
 
-Sau bài này, bạn có thể đọc/ghi đúng file properties theo hợp đồng ISO-8859-1, chọn cặp `InputStream` hoặc `Reader` theo encoding thực tế, xử lý Unicode escape, quản lý vòng đời stream và tránh nhầm lẫn do UTF-8 mặc định từ Java 18.
+After this lesson, you will be able to read and write properties files properly under the ISO-8859-1 contract, choose `InputStream` or `Reader` pairs according to the actual encoding, handle Unicode escapes, manage stream lifecycles, and avoid confusion from Java 18's default UTF-8.
 
-## 2. Hợp đồng chính xác của hai phương thức
+## 2. Exact Contract of the Two Methods
 
-| Phương thức | Đầu vào/đầu ra | Charset hoặc cách xử lý |
+| Method | Input / Output | Charset or Handling |
 | --- | --- | --- |
-| `Properties.load(InputStream)` | Luồng byte | Giả định ISO-8859-1; mỗi byte tương ứng một ký tự Latin-1 |
-| `Properties.store(OutputStream, String)` | Luồng byte | Ghi theo ISO-8859-1; các ký tự cần thiết được biểu diễn bằng Unicode escape |
-| `Properties.load(Reader)` | Luồng ký tự | Không tự chọn charset; Reader đã quyết định cách decode |
-| `Properties.store(Writer, String)` | Luồng ký tự | Không tự chọn charset; Writer đã quyết định cách encode |
+| `Properties.load(InputStream)` | Byte stream | Assumes ISO-8859-1; each byte maps to a Latin-1 character |
+| `Properties.store(OutputStream, String)` | Byte stream | Writes in ISO-8859-1; necessary characters are represented using Unicode escapes |
+| `Properties.load(Reader)` | Character stream | Does not select charset itself; the Reader has already decided how to decode |
+| `Properties.store(Writer, String)` | Character stream | Does not select charset itself; the Writer has already decided how to encode |
 
-Hai phương thức `InputStream`/`OutputStream` tạo thành một cặp phù hợp để đọc và ghi định dạng properties truyền thống:
+The `InputStream`/`OutputStream` pair fits reading and writing the traditional properties format:
 
-```java
+````java
 Properties properties = new Properties();
 
 try (InputStream input = Files.newInputStream(path)) {
@@ -53,55 +53,55 @@ try (InputStream input = Files.newInputStream(path)) {
 try (OutputStream output = Files.newOutputStream(path)) {
     properties.store(output, "Application settings");
 }
-```
+````
 
-`load(InputStream)` và `store(OutputStream, ...)` không hỏi `Charset.defaultCharset()`. Không cần thêm `InputStreamReader` hoặc `OutputStreamWriter` để ép UTF-8 vào cặp API này; việc đó sẽ thay đổi tầng chuyển mã và có thể làm lệch hợp đồng byte.
+`load(InputStream)` and `store(OutputStream, ...)` do not consult `Charset.defaultCharset()`. Do not insert `InputStreamReader` or `OutputStreamWriter` to force UTF-8 into this API pair; doing so changes the transcoding layer and can break the byte contract.
 
-## 3. Java 18 và JEP 400 không thay đổi ISO-8859-1 của Properties
+## 3. Java 18 and JEP 400 Do Not Change Properties' ISO-8859-1
 
-JEP 400 — UTF-8 by Default — quy định UTF-8 là default charset thông thường của Java SE từ Java 18. Thay đổi này áp dụng cho những API có hợp đồng sử dụng default charset.
+JEP 400 — UTF-8 by Default — sets UTF-8 as the standard default charset of Java SE starting in Java 18. This change applies to APIs whose contract uses the default charset.
 
-`Properties.load(InputStream)` và `Properties.store(OutputStream, ...)` có quy tắc encoding được ghi riêng trong Javadoc: ISO-8859-1. Do đó:
+`Properties.load(InputStream)` and `Properties.store(OutputStream, ...)` have an encoding rule explicitly documented in Javadoc: ISO-8859-1. Consequently:
 
-- `load(InputStream)` vẫn đọc byte theo Latin-1 trên JDK 18+.
-- `store(OutputStream, comments)` vẫn ghi luồng byte theo Latin-1 trên JDK 18+.
-- `Charset.defaultCharset()` không quyết định encoding của hai phương thức này.
-- Unicode nằm ngoài ASCII trong key/value được biểu diễn bằng `\uXXXX` khi `store(OutputStream, ...)` ghi ra.
+- `load(InputStream)` still reads bytes as Latin-1 on JDK 18+.
+- `store(OutputStream, comments)` still writes the byte stream as Latin-1 on JDK 18+.
+- `Charset.defaultCharset()` does not govern the encoding of these two methods.
+- Non-ASCII Unicode characters in keys/values are represented with `\uXXXX` when written by `store(OutputStream, ...)`.
 
-Ví dụ kiểm tra default charset:
+Example checking the default charset:
 
-```java
+````java
 import java.nio.charset.Charset;
 
 System.out.println(Charset.defaultCharset());
-```
+````
 
-Trong cấu hình thông thường của JDK 18+, kết quả thường là `UTF-8`. Nhưng điều đó không làm cho `Properties.load(InputStream)` tự chuyển sang UTF-8.
+In a standard JDK 18+ configuration, the output is usually `UTF-8`. However, that does not cause `Properties.load(InputStream)` to switch to UTF-8.
 
-Đây là khác biệt quan trọng khi nâng cấp ứng dụng: một file `.properties` được đọc trước đây bằng `load(InputStream)` vẫn phải được đọc theo cùng hợp đồng. Nếu file thực sự được lưu dưới dạng UTF-8 với ký tự Unicode trực tiếp, hãy dùng `Reader` được tạo bằng UTF-8 và gọi `load(Reader)`.
+This is an important distinction when upgrading an application: a `.properties` file previously read with `load(InputStream)` must still be read under the same contract. If the file is actually saved as UTF-8 with literal Unicode characters, use a `Reader` created with UTF-8 and call `load(Reader)`.
 
-## 4. Vì sao byte UTF-8 có thể thành ký tự sai khi gọi load(InputStream)?
+## 4. Why Can UTF-8 Bytes Become Wrong Characters When Calling load(InputStream)?
 
-Giả sử file UTF-8 chứa giá trị `café`. Trong UTF-8, chữ `é` được mã hóa thành hai byte `C3 A9`. Khi gọi `load(InputStream)`, mỗi byte được diễn giải như một ký tự ISO-8859-1:
+Suppose a UTF-8 file contains the value `café`. In UTF-8, the letter `é` is encoded as two bytes `C3 A9`. When calling `load(InputStream)`, each byte is interpreted as an ISO-8859-1 character:
 
-| Byte | Ký tự Latin-1 tương ứng |
+| Byte | Corresponding Latin-1 Character |
 | --- | --- |
 | `C3` | `Ã` |
 | `A9` | `©` |
 
-Kết quả có thể thành `cafÃ©`, dù byte ban đầu là UTF-8 hợp lệ. Đây là lỗi **đọc bằng sai hợp đồng charset**, không phải lỗi parser của `Properties`.
+The result can turn into `cafÃ©`, even though the original bytes were valid UTF-8. This is a **reading with the wrong charset contract** error, not a bug in the `Properties` parser.
 
-```java
-// Không phù hợp nếu file được lưu bằng UTF-8 với Unicode trực tiếp.
+````java
+// Unsuitable if the file is saved as UTF-8 with literal Unicode.
 Properties properties = new Properties();
 try (InputStream input = Files.newInputStream(path)) {
-    properties.load(input); // Luôn áp dụng ISO-8859-1 cho byte.
+    properties.load(input); // Always applies ISO-8859-1 to bytes.
 }
-```
+````
 
-Nếu file là UTF-8, hãy decode ở tầng Reader:
+If the file is UTF-8, decode at the Reader layer:
 
-```java
+````java
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -113,100 +113,100 @@ Properties properties = new Properties();
 try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     properties.load(reader);
 }
-```
+````
 
-`load(Reader)` nhận ký tự đã được Reader giải mã. `Properties` tiếp tục phân tích cùng cú pháp dòng và Unicode escape, nhưng không tự áp thêm ISO-8859-1 lên ký tự đó.
+`load(Reader)` receives characters already decoded by the Reader. `Properties` still parses the same line syntax and Unicode escapes, without re-applying ISO-8859-1 onto those characters.
 
-## 5. Unicode escape trong định dạng properties
+## 5. Unicode Escapes in the Properties Format
 
-Định dạng properties có thể biểu diễn ký tự ngoài Latin-1 bằng Unicode escape dạng `\uXXXX`, trong đó `XXXX` là bốn chữ số thập lục phân biểu diễn một đơn vị mã UTF-16.
+The properties format can represent characters outside Latin-1 using Unicode escapes of the form `\uXXXX`, where `XXXX` are four hexadecimal digits representing a UTF-16 code unit.
 
-Ví dụ nội dung file:
+Example file content:
 
-```properties
+````properties
 language=vi
 greeting=Ti\u1EBFng Vi\u1EC7t
 currency=\u20AC
-```
+````
 
-Sau khi gọi `load(InputStream)` hoặc `load(Reader)`, các giá trị tương ứng là:
+After calling `load(InputStream)` or `load(Reader)`, the corresponding values are:
 
 - `language` → `vi`
 - `greeting` → `Tiếng Việt`
 - `currency` → `€`
 
-`store(OutputStream, ...)` tự tạo Unicode escape cho ký tự ngoài vùng in ASCII trong key/value, nên ứng dụng không cần tự thay mọi ký tự tiếng Việt thành `\uXXXX`.
+`store(OutputStream, ...)` automatically generates Unicode escapes for characters outside printable ASCII in keys/values, so the application does not have to manually turn every Vietnamese character into `\uXXXX`.
 
-### 5.1. Unicode escape biểu diễn đơn vị mã UTF-16
+### 5.1. Unicode Escapes Represent UTF-16 Code Units
 
-Một Unicode escape `\uXXXX` chứa đúng bốn chữ số hex, biểu diễn một đơn vị mã UTF-16. Ký tự ngoài BMP như `🌍` được biểu diễn bằng cặp surrogate, vì vậy file properties có thể chứa hai Unicode escape liên tiếp thay vì một escape duy nhất.
+A Unicode escape `\uXXXX` contains exactly four hex digits representing one UTF-16 code unit. Non-BMP characters like `🌍` are represented by a surrogate pair, so a properties file can contain two consecutive Unicode escapes instead of a single escape.
 
-Không nhầm `\uXXXX` trong file properties với cách viết `\u{...}` của một số ngôn ngữ khác. Định dạng properties dùng đúng bốn chữ số hex và chỉ cho phép một chữ `u` trong escape.
+Do not confuse `\uXXXX` in properties files with `\u{...}` syntax from some other languages. The properties format uses exactly four hex digits and allows only a single `u` in the escape.
 
-### 5.2. Escape đặc biệt và dấu gạch chéo ngược
+### 5.2. Special Escapes and Backslashes
 
-Các escape thường gặp:
+Common escapes:
 
-| Escape | Ký tự sau khi load |
+| Escape | Character After Loading |
 | --- | --- |
 | `\t` | Tab |
 | `\n` | Line feed |
 | `\r` | Carriage return |
 | `\f` | Form feed |
-| `\\` | Dấu gạch chéo ngược `\` |
-| `\uXXXX` | Đơn vị mã UTF-16 được chỉ định |
+| `\\` | Backslash `\` |
+| `\uXXXX` | Specified UTF-16 code unit |
 
-Dấu `#`, `!`, `=`, `:` và khoảng trắng ở một số vị trí có ý nghĩa cú pháp. Khi cần đưa chúng vào key/value như ký tự thông thường, phải escape theo quy tắc của định dạng. `store(...)` thực hiện việc escape cần thiết khi ghi.
+`#`, `!`, `=`, `:`, and whitespace carry syntactic meaning in certain positions. When they must appear in a key/value as ordinary characters, they must be escaped per the format rules. `store(...)` performs the necessary escaping when writing.
 
-Một khác biệt dễ nhầm: `\b` không có nghĩa là backspace trong định dạng properties; dấu gạch chéo ngược trước một ký tự escape không hợp lệ có thể bị bỏ qua thay vì báo lỗi. Vì vậy, không áp dụng máy móc toàn bộ quy tắc escape của Java string literal vào file properties.
+One easy-to-confuse difference: `\b` does not mean backspace in the properties format; a backslash preceding an invalid escape character may simply be dropped rather than causing an error. Therefore, do not mechanically apply all Java string literal escape rules to properties files.
 
-## 6. Cú pháp dòng, comment và dấu phân cách
+## 6. Line Syntax, Comments, and Delimiters
 
-File properties là định dạng văn bản theo dòng. Các quy tắc quan trọng:
+Properties files are a line-oriented text format. Important rules:
 
-- Dòng trống bị bỏ qua.
-- Dòng comment bắt đầu bằng `#` hoặc `!` ở ký tự không phải whitespace đầu tiên.
-- Key bắt đầu từ ký tự không phải whitespace đầu tiên.
-- Key kết thúc tại dấu `=`, dấu `:`, hoặc whitespace đầu tiên chưa được escape.
-- Sau key, whitespace được bỏ qua; dấu `=` hoặc `:` tiếp theo cũng được bỏ qua.
-- Phần còn lại của dòng là value; nếu không còn nội dung, value là chuỗi rỗng.
+- Blank lines are ignored.
+- Comment lines start with `#` or `!` as the first non-whitespace character.
+- A key starts at the first non-whitespace character.
+- A key ends at the first unescaped `=`, `:`, or whitespace.
+- After the key, whitespace is skipped; a subsequent `=` or `:` is also skipped.
+- The rest of the line is the value; if nothing remains, the value is an empty string.
 
-Các dòng sau đều tạo cùng cặp key/value:
+All of the following lines produce the same key/value pair:
 
-```properties
+````properties
 Truth = Beauty
 Truth:Beauty
 Truth                    :Beauty
-```
+````
 
-Kết quả:
+Result:
 
-```text
+````text
 key   = Truth
 value = Beauty
-```
+````
 
-Dấu phân cách đầu tiên chưa escape quyết định ranh giới key/value. Nếu dấu `=`, `:` hoặc khoảng trắng cần nằm trong key, phải có dấu `\` đứng trước theo cú pháp properties.
+The first unescaped separator determines the key/value boundary. If `=`, `:`, or space must be part of a key, it must be preceded by `\` per properties syntax.
 
-### 6.1. Nối dòng bằng dấu gạch chéo ngược
+### 6.1. Line Continuation with Backslash
 
-Một logical line có thể trải qua nhiều natural line. Nếu một dòng kết thúc bằng số lẻ dấu gạch chéo ngược liên tiếp, dấu gạch chéo cuối cùng escape line terminator; dòng tiếp theo được nối vào. Whitespace đầu dòng tiếp theo bị bỏ qua.
+A logical line can span multiple natural lines. If a line ends with an odd number of consecutive backslashes, the final backslash escapes the line terminator; the next line is joined onto it. Leading whitespace on the next line is discarded.
 
-```properties
-message=Java Properties có thể \
-        nối nội dung qua nhiều dòng \
-        trong cùng một giá trị
-```
+````properties
+message=Java Properties can \
+        join content across multiple lines \
+        within a single value
+````
 
-Giá trị sau khi load là một chuỗi liên tục; dấu `\` dùng để nối dòng, line separator và whitespace đầu dòng tiếp theo không được giữ lại. Nếu có số chẵn dấu `\` liên tiếp trước line terminator, chúng được xử lý theo cặp và line terminator không được escape theo cách này.
+The loaded value is one continuous string; the continuation `\`, line separator, and leading whitespace on the next line are not retained. If there is an even number of consecutive `\` before the line terminator, they are processed in pairs and the line terminator is not escaped in this way.
 
-Comment không được nối tiếp bằng cơ chế continuation; mỗi natural line comment phải có dấu `#` hoặc `!` riêng.
+Comments cannot be continued via the line-continuation mechanism; each natural comment line must have its own `#` or `!`.
 
-## 7. Đọc file properties theo định dạng ISO-8859-1
+## 7. Reading Properties Files in ISO-8859-1 Format
 
-Khi file được tạo theo định dạng truyền thống của `Properties.store(OutputStream, ...)`, dùng `load(InputStream)`:
+When a file was created in the traditional format of `Properties.store(OutputStream, ...)`, use `load(InputStream)`:
 
-```java
+````java
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -223,25 +223,25 @@ try (InputStream input = Files.newInputStream(configPath)) {
 String host = properties.getProperty("server.host", "localhost");
 int port = Integer.parseInt(
         properties.getProperty("server.port", "8080"));
-```
+````
 
-`load(InputStream)` không đóng input stream. Ứng dụng sở hữu stream phải đóng nó, thường bằng try-with-resources như ví dụ trên.
+`load(InputStream)` does not close the input stream. The application owning the stream must close it, typically via try-with-resources as shown above.
 
-Các lỗi có thể gặp:
+Possible errors:
 
-- `IOException`: lỗi khi đọc nguồn.
-- `IllegalArgumentException`: gặp Unicode escape sai định dạng, ví dụ thiếu chữ số hex sau `\u`.
-- `NullPointerException`: truyền `null` làm input stream.
+- `IOException`: error reading the source.
+- `IllegalArgumentException`: malformed Unicode escape encountered, e.g., missing hex digits after `\u`.
+- `NullPointerException`: `null` passed as input stream.
 
-Vì ISO-8859-1 ánh xạ mọi giá trị byte từ `00` đến `FF` sang một ký tự Latin-1, byte bất kỳ không tạo ra lỗi malformed UTF-8 ở tầng charset. Lỗi có thể xuất hiện ở cú pháp Unicode escape hoặc ở thao tác I/O.
+Because ISO-8859-1 maps every byte value from `00` to `FF` to a Latin-1 character, arbitrary bytes do not produce malformed-UTF-8 errors at the charset layer. Errors can occur in Unicode escape syntax or during I/O operations.
 
-## 8. Ghi file bằng store(OutputStream, comments)
+## 8. Writing Files with store(OutputStream, comments)
 
-`store(OutputStream, comments)` ghi properties theo định dạng phù hợp để đọc lại bằng `load(InputStream)`. Luồng byte được mã hóa bằng ISO-8859-1.
+`store(OutputStream, comments)` writes properties in a format suitable for reading back with `load(InputStream)`. The byte stream is encoded in ISO-8859-1.
 
-Đối với key và value, các ký tự nhỏ hơn `U+0020` và lớn hơn `U+007E` được ghi dưới dạng Unicode escape `\uXXXX`. Như vậy, ký tự tiếng Việt và nhiều ký tự Unicode khác được biểu diễn bằng escape ASCII trong phần key/value.
+For keys and values, characters below `U+0020` and above `U+007E` are written as Unicode escapes `\uXXXX`. Thus, Vietnamese characters and many other Unicode characters are represented as ASCII escapes in the key/value portion.
 
-```java
+````java
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
@@ -258,29 +258,29 @@ Path path = Path.of("application.properties");
 try (OutputStream output = Files.newOutputStream(path)) {
     properties.store(output, "Application settings");
 }
-```
+````
 
-File được ghi theo định dạng ISO-8859-1. Giá trị `Tiếng Việt` được chuyển thành chuỗi Unicode escape; khi đọc lại bằng `load(InputStream)`, các escape được khôi phục thành Unicode ban đầu.
+The file is written in ISO-8859-1 format. The value `Tiếng Việt` is converted to Unicode escape sequences; when read back with `load(InputStream)`, the escapes are restored to the original Unicode.
 
-`store(OutputStream, ...)` flush output stream sau khi ghi xong nhưng **không đóng stream**. Try-with-resources ở ví dụ đóng tài nguyên do ứng dụng mở.
+`store(OutputStream, ...)` flushes the output stream after writing finishes, but **does not close the stream**. Try-with-resources in the example closes the resource opened by the application.
 
-### 8.1. Comment cũng có quy tắc encoding
+### 8.1. Comments Also Have Encoding Rules
 
-Nếu `comments` không phải `null`, nội dung comment được ghi ra đầu file. Ký tự trong comment không thuộc Latin-1 được biểu diễn bằng Unicode escape. Phần key/value có quy tắc riêng: ký tự nhỏ hơn `U+0020` hoặc lớn hơn `U+007E` được escape.
+If `comments` is not `null`, the comment content is written at the top of the file. Characters in comments outside Latin-1 are represented using Unicode escapes. The key/value portion has its own rule: characters below `U+0020` or above `U+007E` are escaped.
 
-Do đó, không nên giả định file do `store(OutputStream, ...)` tạo ra là UTF-8 chỉ vì phần lớn key/value nhìn như ASCII. Hãy đọc lại bằng `load(InputStream)` để khớp hợp đồng.
+Therefore, do not assume a file produced by `store(OutputStream, ...)` is UTF-8 just because most keys/values look like ASCII. Read it back with `load(InputStream)` to match the contract.
 
-### 8.2. Stream vẫn mở sau store
+### 8.2. Stream Remains Open After store
 
-Sau khi `store(OutputStream, ...)` hoàn tất, stream đã được flush nhưng vẫn mở. Nếu cần tiếp tục ghi byte khác vào cùng stream, có thể làm như vậy theo thiết kế của ứng dụng; thông thường, hãy đóng stream ở nơi sở hữu nó.
+After `store(OutputStream, ...)` finishes, the stream has been flushed but remains open. If you need to keep writing other bytes to the same stream, you can do so per application design; ordinarily, close the stream where it is owned.
 
-Không gọi `store()` rồi giả định phương thức đã tự đóng file. Việc bỏ quên close có thể giữ file handle hoặc làm chậm giải phóng tài nguyên.
+Do not call `store()` assuming the method closed the file itself. Forgetting to close can leak file handles or delay resource release.
 
-## 9. Cặp Reader/Writer cho file UTF-8 hiện đại
+## 9. Reader/Writer Pair for Modern UTF-8 Files
 
-Nếu định dạng file của ứng dụng quy định UTF-8 với Unicode trực tiếp, hãy dùng `Reader` và `Writer` có charset tường minh:
+If an application's file format specifies UTF-8 with literal Unicode, use `Reader` and `Writer` with an explicit charset:
 
-```java
+````java
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
@@ -290,45 +290,45 @@ import java.util.Properties;
 
 Path path = Path.of("application-utf8.properties");
 
-// Đọc: Files giải mã UTF-8, Properties xử lý ký tự đã decode.
+// Read: Files decodes UTF-8, Properties processes the decoded characters.
 Properties properties = new Properties();
 try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     properties.load(reader);
 }
 
-// Ghi: Properties ghi ký tự ra Writer, Writer mã hóa UTF-8.
+// Write: Properties writes characters to Writer, Writer encodes UTF-8.
 try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
     properties.store(writer, "UTF-8 properties");
 }
-```
+````
 
-Trong cặp này:
+In this pair:
 
-- `Files.newBufferedReader(..., UTF_8)` chịu trách nhiệm decode byte UTF-8 thành ký tự.
-- `Properties.load(Reader)` phân tích cú pháp properties từ ký tự.
-- `Properties.store(Writer, ...)` ghi ký tự properties ra Writer.
-- `Files.newBufferedWriter(..., UTF_8)` chịu trách nhiệm encode ký tự thành byte UTF-8.
+- `Files.newBufferedReader(..., UTF_8)` is responsible for decoding UTF-8 bytes to characters.
+- `Properties.load(Reader)` parses properties syntax from characters.
+- `Properties.store(Writer, ...)` writes properties characters to the Writer.
+- `Files.newBufferedWriter(..., UTF_8)` is responsible for encoding characters to UTF-8 bytes.
 
-`store(Writer, ...)` không tự ép Unicode thành `\uXXXX` chỉ vì ký tự nằm ngoài ASCII. Writer nhận ký tự và mã hóa theo charset của nó. Nếu Writer là UTF-8, các ký tự Unicode có thể được ghi trực tiếp bằng UTF-8.
+`store(Writer, ...)` does not force Unicode into `\uXXXX` merely because a character is non-ASCII. The Writer receives characters and encodes them according to its charset. If the Writer is UTF-8, Unicode characters can be written directly as UTF-8.
 
-Không dùng `load(InputStream)` cho file UTF-8 trực tiếp nếu muốn giữ đúng Unicode; hãy chọn `load(Reader)` cùng Reader đã decode UTF-8.
+Do not use `load(InputStream)` for literal-UTF-8 files if you want to preserve Unicode correctly; choose `load(Reader)` with a Reader decoding UTF-8.
 
-## 10. Chọn đúng API theo định dạng file
+## 10. Choosing the Right API by File Format
 
-| Định dạng byte của file | Cách đọc | Cách ghi |
+| File Byte Format | How to Read | How to Write |
 | --- | --- | --- |
-| `.properties` truyền thống theo ISO-8859-1 và Unicode escape | `load(InputStream)` | `store(OutputStream, comments)` |
-| `.properties` UTF-8 với Unicode trực tiếp | `load(Reader)` với Reader UTF-8 | `store(Writer, comments)` với Writer UTF-8 |
-| XML Properties UTF-8 | `loadFromXML(InputStream)` | `storeToXML(OutputStream, comments)` |
-| XML Properties cần charset cụ thể | `loadFromXML(InputStream)` theo encoding khai báo | `storeToXML(OutputStream, comments, charset)` |
+| Traditional `.properties` using ISO-8859-1 and Unicode escapes | `load(InputStream)` | `store(OutputStream, comments)` |
+| UTF-8 `.properties` with literal Unicode | `load(Reader)` with a UTF-8 Reader | `store(Writer, comments)` with a UTF-8 Writer |
+| UTF-8 XML Properties | `loadFromXML(InputStream)` | `storeToXML(OutputStream, comments)` |
+| XML Properties needing a specific charset | `loadFromXML(InputStream)` per declared encoding | `storeToXML(OutputStream, comments, charset)` |
 
-Nếu một file đã tồn tại và được nhiều chương trình dùng, hãy tuân thủ encoding mà các bên đã thống nhất. Không thay cặp `InputStream`/`OutputStream` bằng `Reader`/`Writer` UTF-8 chỉ vì JDK mới mặc định UTF-8; việc đổi encoding có thể làm ứng dụng cũ đọc sai file.
+If a file already exists and is shared across programs, adhere to the encoding agreed upon by all parties. Do not swap `InputStream`/`OutputStream` for UTF-8 `Reader`/`Writer` simply because newer JDKs default to UTF-8; changing the encoding can cause legacy applications to misread the file.
 
-## 11. XML Properties là định dạng khác, không phải cách đổi charset cho .properties
+## 11. XML Properties Is a Different Format, Not a Charset Switch for .properties
 
-`Properties` cũng có `storeToXML` và `loadFromXML`. Đây là định dạng XML có cấu trúc riêng, không phải file `.properties` dạng dòng.
+`Properties` also has `storeToXML` and `loadFromXML`. This is a structured XML format, not a line-based `.properties` file.
 
-```java
+````java
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -340,66 +340,66 @@ Path xml = Path.of("settings.xml");
 Properties properties = new Properties();
 properties.setProperty("greeting", "Tiếng Việt 🌍");
 
-// Ghi XML với UTF-8 rõ ràng.
+// Write XML with explicit UTF-8.
 try (OutputStream output = Files.newOutputStream(xml)) {
     properties.storeToXML(output, "Settings", StandardCharsets.UTF_8);
 }
 
-// Đọc lại XML Properties.
+// Read back XML Properties.
 Properties loaded = new Properties();
 try (InputStream input = Files.newInputStream(xml)) {
     loaded.loadFromXML(input);
 }
-```
+````
 
-Overload `storeToXML(OutputStream, String)` mặc định dùng UTF-8. Overload nhận `Charset` có từ Java 10 và cho phép chỉ rõ encoding. `loadFromXML(InputStream)` phải hỗ trợ UTF-8 và UTF-16 theo hợp đồng API.
+The `storeToXML(OutputStream, String)` overload defaults to UTF-8. The overload taking `Charset` has existed since Java 10 and lets you specify the encoding explicitly. `loadFromXML(InputStream)` must support UTF-8 and UTF-16 per the API contract.
 
-Một khác biệt về vòng đời: `loadFromXML(InputStream)` **đóng** input stream sau khi đọc; `load(InputStream)` thì để stream mở. Hãy đọc Javadoc của đúng phương thức trước khi quyết định ai sở hữu tài nguyên.
+A lifecycle difference: `loadFromXML(InputStream)` **closes** the input stream after reading; `load(InputStream)` leaves the stream open. Read the Javadoc of the exact method before deciding resource ownership.
 
-## 12. Những lỗi thường gặp khi đọc và ghi Properties
+## 12. Common Mistakes When Reading and Writing Properties
 
-### Lỗi 1: File UTF-8 nhưng dùng load(InputStream)
+### Mistake 1: File is UTF-8 but load(InputStream) is used
 
-Kết quả tiếng Việt bị biến thành dạng `Tiáº¿ng Viá»‡t` hoặc tương tự. Nguyên nhân là byte UTF-8 được diễn giải thành ký tự Latin-1. Sửa bằng `Files.newBufferedReader(path, UTF_8)` rồi `load(Reader)` nếu định dạng file thực sự là UTF-8 trực tiếp.
+Vietnamese output turns into `Tiáº¿ng Viá»‡t` or similar. The cause is UTF-8 bytes being interpreted as Latin-1 characters. Fix by using `Files.newBufferedReader(path, UTF_8)` then `load(Reader)` if the file format is genuinely literal UTF-8.
 
-### Lỗi 2: File ISO-8859-1 nhưng dùng Reader UTF-8
+### Mistake 2: File is ISO-8859-1 but a UTF-8 Reader is used
 
-Đây là lỗi ngược lại. Nếu file được tạo bởi `store(OutputStream, ...)`, hãy dùng `load(InputStream)`. Dùng Reader UTF-8 có thể gây ký tự sai hoặc lỗi decode với byte không hợp lệ theo UTF-8, đặc biệt trong comment chứa ký tự Latin-1.
+This is the opposite mistake. If the file was created by `store(OutputStream, ...)`, use `load(InputStream)`. Using a UTF-8 Reader can cause wrong characters or decode errors on bytes invalid in UTF-8, especially in comments containing Latin-1 characters.
 
-### Lỗi 3: Nghĩ store(OutputStream) ghi UTF-8 vì JDK 18+
+### Mistake 3: Thinking store(OutputStream) writes UTF-8 because of JDK 18+
 
-Sai. `store(OutputStream, ...)` có hợp đồng ISO-8859-1. Muốn file properties UTF-8 trực tiếp, dùng `store(Writer, ...)` với Writer được cấu hình UTF-8.
+False. `store(OutputStream, ...)` has an ISO-8859-1 contract. For a literal-UTF-8 properties file, use `store(Writer, ...)` with a Writer configured for UTF-8.
 
-### Lỗi 4: Tự escape Unicode trước khi gọi store
+### Mistake 4: Manually Unicode-escaping before calling store
 
-Nếu code tự đổi `Tiếng Việt` thành `Ti\u1EBFng Vi\u1EC7t`, sau đó `store(OutputStream, ...)` lại escape dấu gạch chéo ngược, file có thể lưu thành chuỗi chứa escape literal thay vì ký tự dự kiến. Hãy để `store` thực hiện escape theo hợp đồng của nó; chỉ tự escape khi định dạng hoặc yêu cầu nghiệp vụ đòi hỏi.
+If code converts `Tiếng Việt` to `Ti\u1EBFng Vi\u1EC7t` and then `store(OutputStream, ...)` escapes the backslashes again, the file may save strings containing literal escapes instead of the intended characters. Let `store` perform escaping per its contract; only escape manually when a format or business requirement demands it.
 
-### Lỗi 5: Quên đóng stream
+### Mistake 5: Forgetting to close the stream
 
-`load(InputStream)` và `store(OutputStream, ...)` không đóng stream. Dùng try-with-resources ở nơi mở stream. `store` có flush nhưng flush không thay thế close.
+`load(InputStream)` and `store(OutputStream, ...)` do not close the stream. Use try-with-resources where the stream is opened. `store` flushes, but flushing does not replace closing.
 
-### Lỗi 6: Dùng put thay cho setProperty
+### Mistake 6: Using put instead of setProperty
 
-`Properties` kế thừa `Hashtable<Object,Object>`, nên về mặt kế thừa có thể gọi `put`. Nhưng API khuyến nghị `setProperty(String, String)` để bảo đảm key/value là chuỗi. Nếu object chứa key hoặc value không phải `String`, `store` có thể ném `ClassCastException`.
+`Properties` extends `Hashtable<Object,Object>`, so via inheritance `put` can be called. However, the API recommends `setProperty(String, String)` to ensure keys/values are strings. If the object contains non-`String` keys or values, `store` may throw `ClassCastException`.
 
-## 13. Quản lý key/value, defaults và nội dung được ghi
+## 13. Managing Keys/Values, Defaults, and Written Content
 
-`Properties` lưu cặp key/value dạng chuỗi. Dùng API phù hợp:
+`Properties` stores string key/value pairs. Use the appropriate API:
 
-```java
+````java
 Properties properties = new Properties();
 properties.setProperty("server.host", "localhost");
 properties.setProperty("server.port", "8080");
 
 String host = properties.getProperty("server.host");
 String port = properties.getProperty("server.port", "8080");
-```
+````
 
-`getProperty(key, defaultValue)` trả giá trị mặc định nếu key không có trong properties hiện tại hoặc danh sách defaults.
+`getProperty(key, defaultValue)` returns the default value if the key is absent from the current properties and the defaults list.
 
-Có thể tạo `Properties` với một bảng defaults:
+You can construct `Properties` with a defaults table:
 
-```java
+````java
 Properties defaults = new Properties();
 defaults.setProperty("server.host", "localhost");
 defaults.setProperty("server.port", "8080");
@@ -409,31 +409,31 @@ application.setProperty("server.port", "9090");
 
 String host = application.getProperty("server.host"); // localhost
 String port = application.getProperty("server.port"); // 9090
-```
+````
 
-`getProperty` tìm trong bảng hiện tại rồi lần lượt tìm defaults. Tuy nhiên, `store(OutputStream, ...)` và `store(Writer, ...)` chỉ ghi các entry trong bảng hiện tại; giá trị kế thừa từ defaults không được ghi ra file.
+`getProperty` searches the current table first and then the defaults. However, `store(OutputStream, ...)` and `store(Writer, ...)` only write entries in the current table; values inherited from defaults are not written to the file.
 
-`stringPropertyNames()` trả về tập key có key/value là `String`, bao gồm cả key từ defaults nếu không bị ghi đè. Tập trả về không được backing trực tiếp bởi `Properties`.
+`stringPropertyNames()` returns the set of keys whose key/value are `String`, including keys from defaults if not overridden. The returned set is not backed directly by `Properties`.
 
-## 14. save() đã deprecated: dùng store() để không nuốt lỗi I/O
+## 14. save() Is Deprecated: Use store() to Avoid Swallowing I/O Errors
 
-Không dùng `Properties.save(OutputStream, String)` trong code mới. Phương thức này đã deprecated vì nó gọi `store(...)` nhưng **nuốt `IOException`** thay vì báo lỗi cho caller.
+Do not use `Properties.save(OutputStream, String)` in new code. This method is deprecated because it calls `store(...)` while **swallowing `IOException`** instead of reporting the error to the caller.
 
-Dùng:
+Use:
 
-```java
+````java
 try (OutputStream output = Files.newOutputStream(path)) {
     properties.store(output, "Application settings");
 }
-```
+````
 
-`store` khai báo `IOException`, giúp ứng dụng nhận biết khi không thể ghi file. Đây là khác biệt quan trọng khi lưu cấu hình quan trọng hoặc dữ liệu cần bảo toàn.
+`store` declares `IOException`, enabling the application to detect when a file cannot be written. This is an important distinction when saving critical configurations or data that must be preserved.
 
-## 15. Kiểm thử round-trip và byte thực tế
+## 15. Testing Round-Trip and Actual Bytes
 
-Một kiểm thử hữu ích là ghi properties ra byte theo hợp đồng ISO-8859-1, sau đó đọc lại bằng `load(InputStream)` và so sánh giá trị:
+A useful test writes properties to bytes under the ISO-8859-1 contract, then reads them back with `load(InputStream)` and compares values:
 
-```java
+````java
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -448,7 +448,7 @@ original.setProperty("currency", "€");
 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 original.store(bytes, "Round-trip test");
 
-// store(OutputStream) dùng ISO-8859-1; toString chỉ để quan sát byte.
+// store(OutputStream) uses ISO-8859-1; toString is only to observe bytes.
 String serialized = bytes.toString(StandardCharsets.ISO_8859_1);
 System.out.println(serialized);
 
@@ -461,15 +461,15 @@ try (ByteArrayInputStream input =
 if (!original.equals(restored)) {
     throw new AssertionError("Properties round-trip failed");
 }
-```
+````
 
-`ByteArrayOutputStream.toString(ISO_8859_1)` ở đây chỉ giúp quan sát byte đã ghi dưới dạng Latin-1. Nó không thay đổi hợp đồng của `Properties`. Giá trị tiếng Việt và ký hiệu euro được lưu bằng Unicode escape, rồi được khôi phục khi `load(InputStream)` phân tích.
+`ByteArrayOutputStream.toString(ISO_8859_1)` here simply inspects the written bytes as Latin-1. It does not change `Properties`' contract. Vietnamese values and the euro symbol are stored using Unicode escapes, then restored when `load(InputStream)` parses them.
 
-### Kiểm tra file UTF-8 trực tiếp
+### Testing Literal UTF-8 Files
 
-Nếu định dạng của ứng dụng là UTF-8 với Unicode trực tiếp, kiểm thử bằng cặp Reader/Writer:
+If the application's format is UTF-8 with literal Unicode, test with the Reader/Writer pair:
 
-```java
+````java
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
@@ -498,26 +498,25 @@ try {
 } finally {
     Files.deleteIfExists(file);
 }
-```
+````
 
-Hai bài kiểm thử xác nhận hai định dạng khác nhau. Không dùng lẫn hai cặp API trong cùng một file nếu chưa có kế hoạch chuyển đổi encoding.
+These two tests confirm two different formats. Do not mix the two API pairs on the same file without an encoding migration plan.
 
-## 16. Những nhận định dễ nhầm
+## 16. Common Misconceptions
 
-- **“Java 18 đổi Properties sang UTF-8.”** Sai. `load(InputStream)` và `store(OutputStream, ...)` vẫn dùng ISO-8859-1 theo hợp đồng API.
-- **“Không truyền charset thì Properties tự dùng Charset.defaultCharset().”** Sai. Hai overload byte này quy định ISO-8859-1.
-- **“Muốn đọc file UTF-8 phải gọi load(InputStream).”** Sai. Dùng Reader đã decode UTF-8 rồi gọi `load(Reader)`.
-- **“store(OutputStream) ghi Unicode trực tiếp dưới UTF-8.”** Sai. Nó ghi byte ISO-8859-1 và dùng Unicode escape cho ký tự cần escape trong key/value.
-- **“store(OutputStream) tự đóng stream.”** Sai. Nó flush nhưng để stream mở.
-- **“load(InputStream) tự đóng stream.”** Sai. Stream vẫn mở sau khi phương thức trả về.
-- **“Mọi escape trong file properties giống Java string literal.”** Sai. Cú pháp có khác biệt, bao gồm `\b`, escape không hợp lệ và Unicode escape.
-- **“store ghi cả các giá trị kế thừa từ defaults.”** Sai. Chỉ các entry trong bảng hiện tại được ghi.
-- **“save() tương đương store() nhưng tên ngắn hơn.”** Sai. `save()` deprecated và nuốt lỗi `IOException`; dùng `store()`.
+- **"Java 18 changed Properties to UTF-8."** False. `load(InputStream)` and `store(OutputStream, ...)` still use ISO-8859-1 per API contract.
+- **"When no charset is passed, Properties uses Charset.defaultCharset()."** False. These two byte overloads specify ISO-8859-1.
+- **"To read a UTF-8 file, you must call load(InputStream)."** False. Use a Reader decoded with UTF-8 and call `load(Reader)`.
+- **"store(OutputStream) writes literal Unicode in UTF-8."** False. It writes ISO-8859-1 bytes and uses Unicode escapes for characters requiring escaping in keys/values.
+- **"store(OutputStream) closes the stream automatically."** False. It flushes but leaves the stream open.
+- **"load(InputStream) closes the stream automatically."** False. The stream remains open after the method returns.
+- **"All escapes in properties files match Java string literals."** False. Syntax differs, including `\b`, invalid escapes, and Unicode escapes.
+- **"store writes values inherited from defaults too."** False. Only entries in the current table are written.
+- **"save() is equivalent to store() with a shorter name."** False. `save()` is deprecated and swallows `IOException`; use `store()`.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Properties.html): hợp đồng `load(InputStream)`, `store(OutputStream)`, Reader/Writer, cú pháp properties, Unicode escape và vòng đời stream.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset từ Java 18 và phạm vi tác động.
-- [StandardCharsets — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn như UTF-8 và ISO-8859-1.
-- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `newBufferedReader`, `newBufferedWriter` và lựa chọn charset rõ ràng.
-
+- [Properties — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Properties.html): contracts for `load(InputStream)`, `store(OutputStream)`, Reader/Writer, properties syntax, Unicode escapes, and stream lifecycle.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset from Java 18 and scope of impact.
+- [StandardCharsets — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets such as UTF-8 and ISO-8859-1.
+- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `newBufferedReader`, `newBufferedWriter`, and explicit charset selection.

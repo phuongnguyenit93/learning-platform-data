@@ -1,39 +1,39 @@
-# offer, thời hạn chờ và chính sách bỏ phần tử trong SubmissionPublisher
+# offer, Timeouts, and Drop Policies in SubmissionPublisher
 
-## 1. Bối cảnh: vì sao cần offer?
+## 1. Context: Why Is offer Needed?
 
-SubmissionPublisher là triển khai Flow.Publisher có sẵn từ Java 9. Publisher nhận item từ producer, lưu item vào buffer riêng của từng Subscriber rồi gửi callback bất đồng bộ qua Executor.
+SubmissionPublisher is the built-in Flow.Publisher implementation available since Java 9. The publisher accepts items from producers, stores them in each Subscriber's private buffer, and delivers callbacks asynchronously via an Executor.
 
-Producer và Subscriber có thể chạy với tốc độ khác nhau. Nếu Subscriber xử lý chậm, buffer của Subscriber đó có thể đầy. SubmissionPublisher cung cấp ba cách gửi với chính sách khác nhau:
+Producers and Subscribers can run at different speeds. If a Subscriber processes slowly, its buffer can fill up. SubmissionPublisher offers three submission methods with distinct policies:
 
-- submit(item): chờ cho đến khi có tài nguyên buffer. Đây là lựa chọn đơn giản khi không muốn bỏ item.
-- offer(item, onDrop): thử gửi ngay; nếu buffer không nhận được item, gọi handler và có thể thử lại một lần.
-- offer(item, timeout, unit, onDrop): chờ tài nguyên trong khoảng thời gian giới hạn; nếu hết thời gian hoặc thread gọi bị interrupt, gọi handler và có thể thử lại một lần.
+- submit(item): waits until buffer resources become available. This is the simple choice when you do not want to drop items.
+- offer(item, onDrop): attempts to send immediately; if the buffer cannot accept the item, invokes the handler and can retry once.
+- offer(item, timeout, unit, onDrop): waits for resources for a bounded time; if the timeout expires or the calling thread is interrupted, invokes the handler and can retry once.
 
-offer giúp producer kiểm soát phản ứng khi buffer đầy. Nó đặc biệt hữu ích cho telemetry, trạng thái cập nhật thường xuyên, dữ liệu giám sát hoặc luồng mà ứng dụng có chính sách xử lý mất dữ liệu rõ ràng.
+offer lets producers control how to react when buffers are full. It is particularly useful for telemetry, frequent state updates, monitoring data, or streams where the application has an explicit data-loss handling policy.
 
-Điểm cần nhớ: offer điều khiển việc đưa item vào buffer của Subscriber. Nó không chờ Subscriber xử lý xong onNext và cũng không phải xác nhận nghiệp vụ rằng người nhận đã hoàn thành công việc.
+Key reminder: offer controls placing items into the Subscriber's buffer. It does not wait for the Subscriber to finish processing onNext, nor is it a business acknowledgment that the receiver completed its work.
 
-## 2. Buffer riêng cho từng Subscriber
+## 2. Independent Buffers per Subscriber
 
-SubmissionPublisher duy trì buffer độc lập cho từng Subscriber. Một Subscriber chậm có thể làm buffer của chính nó đầy trong khi Subscriber khác vẫn tiếp tục nhận item.
+SubmissionPublisher maintains an independent buffer for each Subscriber. A slow Subscriber can fill its own buffer while other Subscribers continue receiving items.
 
-Ví dụ:
+For example:
 
-- Subscriber A xử lý nhanh nên buffer còn chỗ.
-- Subscriber B xử lý chậm và không request thêm dữ liệu nên buffer đầy.
-- Producer gọi offer(item, onDrop).
-- A có thể nhận item, còn B có thể bị drop nếu không còn chỗ và handler không yêu cầu retry thành công.
+- Subscriber A processes quickly, so its buffer has space.
+- Subscriber B processes slowly and does not request more items, so its buffer fills up.
+- The producer calls offer(item, onDrop).
+- A may receive the item, while B may experience a drop if there is no room and the handler does not request a successful retry.
 
-Vì vậy, một lần offer không nhất thiết có kết quả đồng nhất cho tất cả Subscriber. Nếu có một Subscriber bị drop, kết quả trả về là số âm dù những Subscriber khác đã nhận được item.
+Therefore, a single offer call does not necessarily produce the same outcome for all Subscribers. If one Subscriber experiences a drop, the return value is negative even though other Subscribers received the item.
 
-Không được hiểu kết quả âm là item chưa được gửi cho bất kỳ ai. Nếu nghiệp vụ cần tất cả Subscriber nhận cùng một sự kiện, phải thiết kế cơ chế xác nhận, lưu trữ và phát lại phù hợp; offer không cung cấp giao dịch broadcast all-or-nothing.
+Do not interpret a negative result as meaning the item was not delivered to anyone. If business logic requires all Subscribers to receive the exact same events, you must design appropriate acknowledgment, persistence, and replay mechanisms; offer does not provide an all-or-nothing broadcast transaction.
 
-Dung lượng buffer là giới hạn tối đa cho từng Subscriber. Implementation có thể làm tròn dung lượng được yêu cầu lên lũy thừa của hai hoặc giới hạn theo dung lượng lớn nhất hỗ trợ. Hãy coi tham số buffer là giới hạn cấu hình, không dựa vào một con số nội bộ ngoài hợp đồng API.
+Buffer capacity is the maximum limit per Subscriber. The implementation may round the requested capacity up to a power of two or cap it at the maximum supported capacity. Treat the buffer parameter as a configuration bound rather than relying on an internal number outside the API contract.
 
-## 3. offer(item, onDrop): thử gửi ngay và xử lý drop
+## 3. offer(item, onDrop): Immediate Attempt and Drop Handling
 
-Overload đơn giản:
+Simple overload:
 
 ~~~java
 int status = publisher.offer(item, (subscriber, droppedItem) -> {
@@ -42,23 +42,23 @@ int status = publisher.offer(item, (subscriber, droppedItem) -> {
 });
 ~~~
 
-Phương thức cố gắng gửi item đến các Subscriber hiện tại. Nếu buffer của một Subscriber không thể nhận item do giới hạn tài nguyên, handler onDrop được gọi với hai đối số:
+The method attempts to deliver the item to current Subscribers. If a Subscriber's buffer cannot accept the item due to resource limits, the onDrop handler is called with two arguments:
 
-- subscriber: Subscriber không nhận được item ở lần thử đó.
-- droppedItem: item đang được gửi nhưng chưa được chấp nhận vào buffer của Subscriber đó.
+- subscriber: the Subscriber that did not receive the item on that attempt.
+- droppedItem: the item being submitted that was not accepted into that Subscriber's buffer.
 
-Handler trả về boolean:
+The handler returns a boolean:
 
-- false: chấp nhận bỏ item đối với Subscriber này; không thử lại.
-- true: yêu cầu SubmissionPublisher thử gửi lại item một lần cho Subscriber đó.
+- false: accept the drop for this Subscriber; do not retry.
+- true: ask SubmissionPublisher to retry sending the item once for that Subscriber.
 
-Overload này không chờ một khoảng thời gian để buffer có chỗ. Nó phù hợp khi producer cần phản hồi nhanh và ứng dụng chấp nhận bỏ item theo chính sách đã chọn.
+This overload does not wait a period of time for buffer space. It fits when the producer needs fast responsiveness and the application accepts dropping items under the chosen policy.
 
-Handler là một phần của quá trình gọi offer. Giữ handler ngắn gọn: ghi metric, log có giới hạn hoặc quyết định retry. Không thực hiện công việc chậm trong handler. Trong lúc handler đang chạy, các lời gọi phương thức khác trên cùng SubmissionPublisher từ thread khác bị chặn.
+The handler executes as part of the offer call. Keep the handler concise: record metrics, rate-limited logs, or decide whether to retry. Do not perform slow work inside the handler. While the handler is running, other method calls on the same SubmissionPublisher from other threads are blocked.
 
-## 4. offer có timeout: chờ buffer trong thời gian giới hạn
+## 4. offer with Timeout: Waiting for Buffer Space for a Bounded Time
 
-Overload có thời hạn:
+Timed overload:
 
 ~~~java
 int status = publisher.offer(
@@ -72,26 +72,26 @@ int status = publisher.offer(
 );
 ~~~
 
-Phương thức chờ tài nguyên cho những Subscription chưa có chỗ trong buffer, tối đa bằng timeout và unit. Khi hết thời gian hoặc thread gọi bị interrupt, handler được gọi. Nếu handler trả về true, item được thử gửi lại một lần.
+The method waits for resources for Subscriptions that lack buffer space, up to the specified timeout and unit. When time expires or the calling thread is interrupted, the handler is invoked. If the handler returns true, the item is retried once.
 
-Tham số:
+Parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| item | Item không được null cần gửi |
-| timeout | Thời gian chờ tối đa |
-| unit | Đơn vị thời gian, ví dụ MILLISECONDS hoặc SECONDS |
-| onDrop | Handler quyết định bỏ item hay yêu cầu retry một lần |
+| item | Non-null item to deliver |
+| timeout | Maximum wait duration |
+| unit | Time unit, such as MILLISECONDS or SECONDS |
+| onDrop | Handler deciding whether to drop the item or request a single retry |
 
-Timeout ở đây là thời gian producer chờ tài nguyên buffer. Nó không phải deadline xử lý của Subscriber. Một item có thể được nhận vào buffer trong thời hạn nhưng callback onNext chỉ chạy sau đó.
+The timeout here is how long the producer waits for buffer resources. It is not a processing deadline for the Subscriber. An item may be accepted into the buffer within the timeout while the onNext callback runs only afterward.
 
-Timed offer vẫn có thể chặn thread gọi trong tối đa khoảng thời gian đã cấu hình. Không gọi nó trên UI thread hoặc event loop cần phản hồi nhanh nếu timeout có thể gây nghẽn.
+Timed offer can still block the calling thread for up to the configured duration. Do not call it on a UI thread or responsive event loop if the timeout could cause stalls.
 
-Nếu timeout bằng 0, phương thức không dành thời gian chờ tài nguyên; handler vẫn có thể được gọi khi không thể gửi item.
+If timeout is 0, the method spends no time waiting for resources; the handler can still be invoked when the item cannot be delivered.
 
-## 5. Phân biệt timeout và interrupt trong drop handler
+## 5. Distinguishing Timeout from Interrupt in the Drop Handler
 
-Timed offer cũng có thể dừng chờ khi thread gọi bị interrupt. Handler có thể phân biệt trường hợp interrupt với timeout bằng cách kiểm tra trạng thái interrupt của thread hiện tại:
+Timed offer can also stop waiting when the calling thread is interrupted. The handler can distinguish an interrupt from a timeout by checking the current thread's interrupt status:
 
 ~~~java
 int status = publisher.offer(
@@ -110,15 +110,15 @@ int status = publisher.offer(
 );
 ~~~
 
-Nếu thread bị interrupt, không nên mặc định retry. Hãy tuân theo chính sách hủy của tác vụ đang chạy, ghi nhận nguyên nhân và để tầng gọi quyết định có tiếp tục gửi hay không.
+If the thread was interrupted, you should not retry by default. Follow the cancellation policy of the running task, record the cause, and let the calling layer decide whether to continue publishing.
 
-Handler không nhận riêng một enum nguyên nhân timeout/interrupt. Nếu cần phân biệt, dùng trạng thái interrupt của thread tại thời điểm handler chạy.
+The handler does not receive a dedicated enum indicating timeout vs. interrupt. If you need to distinguish them, inspect the thread's interrupt status at the time the handler runs.
 
-Không dùng timeout của offer như một cách thay thế cho interrupt hoặc cancellation. Timeout giới hạn việc chờ buffer; interrupt thể hiện yêu cầu dừng hoặc hủy công việc của thread gọi.
+Do not use offer's timeout as a substitute for interruption or cancellation. The timeout bounds buffer waiting; an interrupt expresses a request to stop or cancel the calling thread's work.
 
-## 6. Handler trả về true chỉ retry một lần
+## 6. Returning true from the Handler Retries Only Once
 
-Giá trị true không có nghĩa SubmissionPublisher sẽ thử mãi đến khi thành công. Nó chỉ yêu cầu một lần thử lại sau khi handler xử lý tình huống drop.
+Returning true does not mean SubmissionPublisher will keep trying until it succeeds. It requests only a single retry after the handler handles the drop condition.
 
 ~~~java
 int status = publisher.offer(
@@ -137,20 +137,20 @@ int status = publisher.offer(
 );
 ~~~
 
-Nếu lần thử lại vẫn không có chỗ trong buffer, item vẫn có thể bị drop. Handler không được gọi lặp vô hạn cho cùng một lần offer.
+If the retry still finds no room in the buffer, the item can still be dropped. The handler is not called in an infinite loop for the same offer call.
 
-Chỉ trả về true khi có lý do hợp lý để lần thử lại có khả năng thành công, chẳng hạn một điều kiện bên ngoài vừa được giải quyết. Đừng trả về true một cách máy móc cho mọi drop vì nó không biến buffer đầy thành buffer có dung lượng vô hạn.
+Only return true when there is a reasonable basis that a retry can succeed, such as an external condition having just been resolved. Do not blindly return true for every drop, because it does not turn a full buffer into an unbounded buffer.
 
-Handler có thể được gọi cho nhiều Subscriber trong cùng một lần offer nếu nhiều buffer đều không nhận được item. Mỗi lần gọi cung cấp Subscriber và item tương ứng. Hãy tính metric theo từng lần drop thay vì giả định một item chỉ tạo tối đa một callback handler.
+The handler may be called for multiple Subscribers within a single offer call if multiple buffers cannot accept the item. Each invocation supplies the corresponding Subscriber and item. Count metrics per drop rather than assuming a single item produces at most one handler callback.
 
-## 7. Ý nghĩa giá trị trả về
+## 7. Meaning of the Return Value
 
-Cả hai overload offer trả về int với hai cách diễn giải:
+Both offer overloads return an int with two interpretations:
 
-- Giá trị âm: đối dấu của giá trị trả về là số lần không gửi được item tới Subscriber (số lần drop).
-- Giá trị không âm: ước lượng độ trễ lớn nhất, tức số item đã gửi nhưng chưa được tiêu thụ, trong các Subscriber hiện tại.
+- Negative value: the negated return value is the number of failed deliveries to Subscribers (drop count).
+- Non-negative value: estimated maximum lag, i.e., items submitted but not yet consumed, among current Subscribers.
 
-Ví dụ:
+For example:
 
 ~~~java
 int status = publisher.offer(item, onDrop);
@@ -164,65 +164,65 @@ if (status < 0) {
 }
 ~~~
 
-Nếu có Subscriber, giá trị lag không âm tối thiểu là 1 để tính item vừa gửi; nếu không có Subscriber thì có thể là 0.
+If there are Subscribers, the minimum non-negative lag value is 1 to account for the item just submitted; if there are no Subscribers, it may be 0.
 
-Giá trị lag chỉ là ước lượng tại thời điểm quan sát, không phải số liệu đồng bộ chính xác để quyết định thứ tự hay khóa tài nguyên. Dùng nó cho monitoring, dashboard và điều chỉnh tải theo xu hướng; không dùng nó như xác nhận rằng mọi Subscriber đã xử lý xong item.
+The lag value is only an estimate at the moment of observation, not an exact synchronization metric for ordering or locking resources. Use it for monitoring, dashboards, and trend-based load adjustment; do not use it as confirmation that all Subscribers have finished processing the item.
 
-Một kết quả âm cũng không có nghĩa toàn bộ lần gửi thất bại. Một số Subscriber có thể nhận item trong khi những Subscriber khác bị drop.
+A negative result also does not mean the entire delivery failed. Some Subscribers may have received the item while others experienced a drop.
 
-## 8. So sánh submit và hai overload offer
+## 8. Comparing submit and the Two offer Overloads
 
-| Phương thức | Khi buffer đầy | Có thể chờ? | Có drop handler? |
+| Method | When Buffer Is Full | Can Wait? | Has Drop Handler? |
 |---|---|---|---|
-| submit(item) | Chờ tài nguyên buffer | Có, chặn không giới hạn và không hủy chờ bằng interrupt | Không |
-| offer(item, onDrop) | Gọi handler ngay khi không thể gửi | Không chờ buffer có chỗ | Có |
-| offer(item, timeout, unit, onDrop) | Chờ tối đa timeout, sau đó gọi handler | Có, nhưng có giới hạn | Có |
+| submit(item) | Waits for buffer resources | Yes, blocks uninterruptibly without cancellation by interrupt | No |
+| offer(item, onDrop) | Calls handler immediately when unable to deliver | Does not wait for buffer space | Yes |
+| offer(item, timeout, unit, onDrop) | Waits up to timeout, then calls handler | Yes, but bounded | Yes |
 
-submit là lựa chọn dễ dùng khi không được phép mất item, nhưng nó chặn producer không thể hủy chờ bằng interrupt. Tránh gọi submit trên thread giao diện, event loop hoặc thread phục vụ nhiều request nếu buffer đầy có thể làm nghẽn hệ thống.
+submit is easy to use when losing items is not allowed, though it blocks the producer without interruptible cancellation while waiting. Avoid calling submit on UI threads, event loops, or multi-request threads if full buffers could stall the system.
 
-offer không timeout phù hợp khi cần phản hồi nhanh và có thể bỏ item. Timed offer là lựa chọn trung gian: chờ một khoảng ngắn để giảm drop, sau đó thực hiện chính sách bỏ hoặc retry.
+Non-timed offer fits when fast response is needed and items may be dropped. Timed offer is the middle ground: wait briefly to reduce drops, then apply a drop or retry policy.
 
-Không có phương thức nào tự bảo đảm mọi Subscriber đã xử lý xong dữ liệu. submit chỉ chờ tài nguyên buffer để gửi item; nó không đợi callback onNext hoàn tất.
+None of the methods inherently guarantee that all Subscribers have finished processing data. submit only waits for buffer resources to submit the item; it does not wait for onNext callbacks to complete.
 
-## 9. Chọn chính sách drop theo loại dữ liệu
+## 9. Choosing a Drop Policy by Data Kind
 
-Không có một chính sách drop đúng cho mọi ứng dụng. Quyết định phụ thuộc vào ý nghĩa của item.
+No single drop policy fits every application. The decision depends on what the item represents.
 
-### Telemetry và metric tần suất cao
+### High-Frequency Telemetry and Metrics
 
-Nếu một vài mẫu bị mất vẫn chấp nhận được, có thể dùng offer và đếm số lần drop. Giữ metric tổng hợp về số item gửi, số drop và lag để nhận biết Subscriber nào đang chậm.
+If losing a few samples is acceptable, you can use offer and count drops. Keep aggregate metrics for submitted items, drop counts, and lag to identify which Subscriber is falling behind.
 
-Không log từng item bị drop ở tải lớn vì log có thể tạo thêm áp lực lên hệ thống. Nên dùng counter, sampling hoặc log tổng hợp theo chu kỳ.
+Do not log every dropped item under heavy load because logging can add further pressure to the system. Use counters, sampling, or periodic aggregated logs instead.
 
-### Trạng thái mới nhất
+### Latest State
 
-Với dữ liệu biểu diễn trạng thái hiện tại, item cũ có thể ít giá trị hơn item mới. Ứng dụng có thể lưu trạng thái mới nhất bên ngoài Publisher và phát lại khi có khả năng. Handler của offer chỉ quyết định retry một lần; nó không cung cấp API để xóa tùy ý item cũ khỏi buffer của Subscriber.
+For data representing current state, older items may matter less than newer ones. The application can store the latest state outside the Publisher and re-emit when possible. offer's handler only decides whether to retry once; it does not provide an API to selectively evict older items from a Subscriber's buffer.
 
-Nếu cần chính sách drop-oldest hoặc coalesce nhiều bản cập nhật thành một, hãy xây dựng lớp buffer/coalescing riêng trước Publisher hoặc dùng một cấu trúc phù hợp với nghiệp vụ.
+If you need a drop-oldest policy or want to coalesce multiple updates into one, build a separate buffering/coalescing layer in front of the Publisher or use a data structure suited to the domain.
 
-### Sự kiện nghiệp vụ không được mất
+### Business Events That Must Not Be Lost
 
-Không nên âm thầm drop các sự kiện như thanh toán, thay đổi đơn hàng hoặc lệnh quan trọng. Hãy cân nhắc:
+Events such as payments, order changes, or critical commands should not be silently dropped. Consider:
 
-- Dùng submit nếu việc chờ producer là chấp nhận được.
-- Lưu sự kiện vào hàng đợi bền vững trước khi phát.
-- Retry ở tầng producer với giới hạn và backoff.
-- Theo dõi xác nhận xử lý ở tầng nghiệp vụ nếu cần biết Subscriber đã hoàn thành.
+- Using submit if waiting at the producer is acceptable.
+- Persisting events into a durable queue before publishing.
+- Retrying at the producer layer with bounds and backoff.
+- Tracking business-level processing acknowledgments if you need to know the Subscriber finished.
 
-offer không phải cơ chế lưu trữ bền vững và không thay thế xác nhận xử lý.
+offer is not a durable storage mechanism and does not replace processing acknowledgments.
 
-## 10. Handler cần ngắn và an toàn
+## 10. Handlers Must Be Short and Safe
 
-Drop handler chạy trong quá trình offer. Trong thời gian handler được gọi, các lời gọi phương thức khác trên cùng SubmissionPublisher từ thread khác bị chặn. Vì vậy:
+The drop handler runs during offer. While the handler is executing, other method calls on the same SubmissionPublisher from other threads are blocked. Therefore:
 
-- Không gọi dịch vụ mạng hoặc database chậm.
-- Không chờ vô thời hạn trong handler.
-- Không gọi ngược các phương thức publish của cùng Publisher.
-- Không giữ lock ứng dụng lâu hoặc chờ thread khác cần gọi Publisher.
-- Không ném exception tùy tiện; exception từ handler sẽ được truyền ra khỏi offer.
-- Không giả định handler chỉ chạy một lần cho toàn bộ item; nhiều Subscriber có thể bị drop độc lập.
+- Do not call slow network services or databases.
+- Do not wait indefinitely inside the handler.
+- Do not call back into publish methods on the same Publisher.
+- Do not hold application locks for long or wait on another thread that needs to call the Publisher.
+- Do not throw exceptions arbitrarily; exceptions from the handler propagate out of offer.
+- Do not assume the handler runs only once per item; multiple Subscribers may be dropped independently.
 
-Ví dụ handler gọn:
+Example of a concise handler:
 
 ~~~java
 AtomicLong droppedItems = new AtomicLong();
@@ -238,28 +238,28 @@ int status = publisher.offer(
 );
 ~~~
 
-Nếu cần xử lý phức tạp, handler nên ghi nhận sự kiện vào một hàng đợi metric riêng có giới hạn và để worker khác xử lý sau.
+If complex processing is needed, the handler should record the event into a separate bounded metrics queue and let another worker handle it later.
 
-## 11. Lỗi và giới hạn cần xử lý
+## 11. Errors and Limits to Handle
 
-Các trường hợp đáng chú ý:
+Notable cases:
 
-- IllegalStateException: Publisher đã đóng và không còn nhận item mới.
-- NullPointerException: item hoặc tham số bắt buộc là null.
-- RejectedExecutionException: Executor từ chối tác vụ thông báo Subscriber.
-- Exception từ onDrop: được truyền ra khỏi lời gọi offer.
+- IllegalStateException: the Publisher is closed and no longer accepts new items.
+- NullPointerException: the item or a required argument is null.
+- RejectedExecutionException: the Executor rejected the task notifying the Subscriber.
+- Exceptions from onDrop: propagated out of the offer call.
 
-Nếu Executor từ chối tác vụ khi đang thông báo Subscriber, exception có thể được ném ra và không phải mọi Subscriber đều đã nhận item. Đừng giả định một lần gọi offer có tính nguyên tử khi có lỗi từ Executor.
+If the Executor rejects a task while notifying Subscribers, an exception may be thrown and not every Subscriber may have received the item. Do not assume an offer call is atomic when Executor failures occur.
 
-SubmissionPublisher có thể được chia sẻ cho nhiều producer. Hãy quản lý vòng đời Executor và Publisher rõ ràng; đóng Publisher trước khi kết thúc Executor để các tín hiệu terminal còn cơ hội được lập lịch.
+SubmissionPublisher can be shared across multiple producers. Manage the Executor and Publisher lifecycles explicitly; close the Publisher before terminating the Executor so terminal signals still have a chance to be scheduled.
 
-close() gửi onComplete và không cho phép publish tiếp. Khi close() trả về, Subscriber chưa chắc đã chạy xong onComplete. Nếu ứng dụng phải đợi Subscriber kết thúc, dùng latch hoặc một cơ chế xác nhận terminal riêng.
+close() emits onComplete and disallows further publishing. When close() returns, Subscribers have not necessarily finished running onComplete. If the application must wait for Subscribers to finish, use a latch or a separate terminal confirmation mechanism.
 
-## 12. Ví dụ hoàn chỉnh: buffer đầy và timed offer drop item
+## 12. Complete Example: Full Buffer and Timed offer Dropping an Item
 
-Ví dụ tạo một Subscriber không request dữ liệu. Item đầu tiên được đưa vào buffer; item thứ hai phải chờ tối đa 50 ms. Khi buffer vẫn đầy, drop handler ghi nhận item bị drop và trả về false.
+The example creates a Subscriber that does not request data. The first item is placed into the buffer; the second item must wait up to 50 ms. When the buffer remains full, the drop handler records the dropped item and returns false.
 
-**Tệp SubmissionOfferDemo.java:**
+**File SubmissionOfferDemo.java:**
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -284,7 +284,7 @@ public class SubmissionOfferDemo {
 
         @Override
         public void onNext(Integer item) {
-            // Không request thêm: buffer sẽ giữ item chưa được tiêu thụ.
+            // Do not request more: the buffer will hold unconsumed items.
         }
 
         @Override
@@ -350,7 +350,7 @@ public class SubmissionOfferDemo {
 }
 ~~~
 
-Biên dịch với API Java 9 và chạy trên JDK 17 trở lên:
+Compile with Java 9 API and run on JDK 17 or later:
 
 ~~~bash
 javac --release 9 -Xlint:all SubmissionOfferDemo.java
@@ -366,45 +366,45 @@ second offer drop count: 1
 drop handler calls: 1
 ~~~
 
-Subscriber không gọi request nên item đầu tiên nằm trong buffer. Item thứ hai không có chỗ; timed offer chờ 50 ms rồi gọi handler. Handler trả về false nên item thứ hai bị drop đối với Subscriber đó. Cuối chương trình, Subscriber cancel để giải phóng đăng ký trước khi đóng Publisher và Executor.
+The Subscriber does not call request, so the first item stays in the buffer. The second item has no room; the timed offer waits 50 ms and then invokes the handler. The handler returns false, so the second item is dropped for that Subscriber. At the end of the program, the Subscriber cancels to release the subscription before closing the Publisher and Executor.
 
-Ví dụ kiểm tra chính sách drop ở cấp buffer. Trong ứng dụng thực tế, cần chọn dung lượng buffer, timeout và chính sách drop dựa trên tốc độ producer, tốc độ xử lý của Subscriber và mức độ quan trọng của dữ liệu.
+The example verifies drop policy at the buffer level. In real applications, choose buffer capacity, timeout, and drop policy based on producer speed, Subscriber processing speed, and data criticality.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-- **Coi offer là non-blocking trong mọi overload:** overload có timeout có thể chặn producer đến hết thời hạn.
-- **Coi timeout là thời gian Subscriber xử lý:** timeout chỉ chờ tài nguyên buffer, không chờ onNext hoàn tất.
-- **Bỏ qua giá trị âm:** giá trị âm biểu thị số lần drop; phải ghi nhận hoặc xử lý theo chính sách.
-- **Cho rằng giá trị âm nghĩa là không Subscriber nào nhận item:** một số Subscriber có thể nhận trong khi Subscriber khác bị drop.
-- **Cho rằng handler trả về true sẽ retry vô hạn:** SubmissionPublisher chỉ thử lại một lần.
-- **Trả về true cho mọi drop:** có thể tạo thêm công việc nhưng không giải quyết buffer đầy.
-- **Chặn lâu trong handler:** các lời gọi phương thức khác trên Publisher từ thread khác bị chặn khi handler đang chạy.
-- **Dùng offer cho sự kiện không được phép mất:** offer không phải hàng đợi bền vững; chọn submit hoặc lưu trữ/retry phù hợp.
-- **Dùng submit trên event loop:** buffer đầy có thể chặn thread quan trọng và gây nghẽn.
-- **Dùng lag estimate làm điều kiện đồng bộ:** lag và demand chỉ là ước lượng phục vụ giám sát.
-- **Không xử lý Executor rejection:** lỗi lập lịch có thể khiến một số Subscriber chưa nhận item.
-- **Cho rằng close() đợi mọi Subscriber xử lý xong:** close gửi tín hiệu terminal nhưng không bảo đảm callback đã hoàn tất khi phương thức trả về.
+- **Treating offer as non-blocking in all overloads:** the timed overload can block the producer until the timeout expires.
+- **Treating timeout as Subscriber processing time:** the timeout only waits for buffer resources, not for onNext to complete.
+- **Ignoring negative return values:** negative values indicate drop counts; they must be recorded or handled according to policy.
+- **Assuming a negative value means no Subscriber received the item:** some Subscribers may receive it while others experience drops.
+- **Assuming returning true from the handler retries indefinitely:** SubmissionPublisher retries only once.
+- **Returning true for every drop:** creates extra work without solving a full buffer.
+- **Blocking for long inside the handler:** other method calls on the Publisher from other threads are blocked while the handler runs.
+- **Using offer for events that must not be lost:** offer is not a durable queue; choose submit or proper persistence/retry.
+- **Using submit on an event loop:** full buffers can block critical threads and cause stalls.
+- **Using lag estimates as synchronization conditions:** lag and demand are only estimates for monitoring.
+- **Not handling Executor rejections:** scheduling failures can leave some Subscribers without the item.
+- **Assuming close() waits for all Subscribers to finish processing:** close sends the terminal signal without guaranteeing callbacks have finished when the method returns.
 
-## 14. Chọn API theo mục tiêu
+## 14. Choosing the API by Goal
 
-| Mục tiêu | API |
+| Goal | API |
 |---|---|
-| Không muốn bỏ item và chấp nhận producer chờ | submit(item) |
-| Thử gửi ngay, drop nếu buffer đầy | offer(item, onDrop) |
-| Chờ buffer trong thời gian giới hạn | offer(item, timeout, unit, onDrop) |
-| Ghi metric theo Subscriber bị drop | onDrop BiPredicate |
-| Yêu cầu thử lại đúng một lần | Handler trả về true |
-| Chấp nhận drop item hiện tại | Handler trả về false |
-| Kiểm tra số lần drop | Giá trị offer âm |
-| Theo dõi độ trễ ước lượng | Giá trị offer không âm |
-| Đóng Publisher bình thường | close() |
-| Đóng Publisher bằng lỗi | closeExceptionally(error) |
+| Must not drop items and producer can wait | submit(item) |
+| Try sending immediately, drop if buffer is full | offer(item, onDrop) |
+| Wait on buffer for a bounded duration | offer(item, timeout, unit, onDrop) |
+| Record metrics per dropped Subscriber | onDrop BiPredicate |
+| Request exactly one retry | Handler returns true |
+| Accept dropping the current item | Handler returns false |
+| Check number of drops | Negative offer return value |
+| Monitor estimated lag | Non-negative offer return value |
+| Close Publisher normally | close() |
+| Close Publisher with an error | closeExceptionally(error) |
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-offer của SubmissionPublisher cho phép chọn cách xử lý khi buffer của Subscriber đầy. Overload không timeout thử gửi ngay; overload có timeout chờ tài nguyên trong thời hạn rồi gọi onDrop khi hết thời gian hoặc thread bị interrupt. Handler nhận Subscriber và item, trả về true để retry đúng một lần hoặc false để drop. Giá trị trả về âm là số lần drop, còn giá trị không âm là ước lượng lag lớn nhất. Vì buffer độc lập, một item có thể được gửi tới Subscriber nhanh nhưng bị drop ở Subscriber chậm. Dùng submit hoặc hàng đợi bền vững cho sự kiện không được mất; dùng offer khi chính sách drop đã được xác định rõ.
+SubmissionPublisher's offer lets you choose how to handle full Subscriber buffers. The non-timed overload attempts immediate delivery; the timed overload waits for resources within the timeout and invokes onDrop upon expiration or thread interruption. The handler receives the Subscriber and item, returning true to retry once or false to drop. A negative return value is the drop count, while a non-negative value is the estimated maximum lag. Because buffers are independent, an item can be delivered to a fast Subscriber while being dropped for a slow Subscriber. Use submit or a durable queue for events that must not be lost; use offer when a clear drop policy is established.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [SubmissionPublisher – Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html)
 - [Flow – Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Flow.html)

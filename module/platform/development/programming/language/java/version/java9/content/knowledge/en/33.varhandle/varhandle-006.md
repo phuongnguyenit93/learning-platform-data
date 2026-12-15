@@ -1,24 +1,24 @@
-# Đọc ghi thường và đọc ghi volatile với VarHandle
+# Plain and Volatile Reads/Writes with VarHandle
 
-`VarHandle` được bổ sung trong Java 9 để cung cấp API thống nhất cho việc đọc, ghi và cập nhật biến của object hoặc class. Cùng một biến có thể được truy cập bằng nhiều *memory access mode*. Hai mode cơ bản cần phân biệt là **plain** (`get()` / `set()`) và **volatile** (`getVolatile()` / `setVolatile()`).
+`VarHandle` was added in Java 9 to provide a unified API for reading, writing, and updating object or class variables. The same variable can be accessed using multiple *memory access modes*. Two fundamental modes to distinguish are **plain** (`get()` / `set()`) and **volatile** (`getVolatile()` / `setVolatile()`).
 
-Plain access có ngữ nghĩa tương tự truy cập field thông thường không khai báo `volatile`. Volatile access có ngữ nghĩa bộ nhớ của thao tác volatile trong Java Memory Model: nó cung cấp visibility và ordering giữa các thread thông qua quan hệ *happens-before*. Chọn đúng mode quyết định liệu thao tác chỉ cần đọc/ghi giá trị hay còn phải phối hợp trạng thái giữa nhiều thread.
+Plain access has semantics similar to accessing a normal field not declared `volatile`. Volatile access has the memory semantics of a volatile operation in the Java Memory Model: it provides cross-thread visibility and ordering through the *happens-before* relationship. Choosing the right mode determines whether an operation only needs to read/write a value or must also coordinate state across multiple threads.
 
-## Mục tiêu
+## Objectives
 
-- Tạo `VarHandle` cho field instance hoặc static.
-- Phân biệt `get()` / `set()` với `getVolatile()` / `setVolatile()`.
-- Hiểu visibility, ordering và quan hệ happens-before.
-- Dùng volatile flag để publish dữ liệu an toàn giữa các thread.
-- Biết vì sao volatile không làm phép `counter++` trở thành atomic.
-- Chọn `compareAndSet()` hoặc `getAndAdd()` khi cần cập nhật nguyên tử.
-- Nhận biết các mode acquire/release và lỗi khi trộn memory mode.
+- Create a `VarHandle` for an instance or static field.
+- Distinguish `get()` / `set()` from `getVolatile()` / `setVolatile()`.
+- Understand visibility, ordering, and the happens-before relationship.
+- Use a volatile flag to safely publish data between threads.
+- Know why `volatile` does not make `counter++` atomic.
+- Choose `compareAndSet()` or `getAndAdd()` when atomic updates are needed.
+- Recognize acquire/release modes and errors from mixing memory modes.
 
-## 1. VarHandle và memory access mode
+## 1. VarHandle and memory access modes
 
-`VarHandle` là một handle có kiểu tới một biến. Biến có thể là field của object, field static hoặc phần tử của array. Sau khi lấy handle, chương trình gọi một access mode để thao tác trên biến đó.
+`VarHandle` is a typed handle to a variable. The variable can be an object field, a static field, or an array element. After obtaining the handle, the program calls an access mode to operate on that variable.
 
-Ví dụ khai báo field và lấy handle cho field static:
+Example of declaring a field and obtaining a handle for a static field:
 
 ~~~java
 private static int value;
@@ -34,26 +34,26 @@ static {
 }
 ~~~
 
-`findStaticVarHandle()` nhận class khai báo, tên field và kiểu field. Với field instance, dùng `findVarHandle()`; khi truy cập phải truyền thêm object receiver.
+`findStaticVarHandle()` takes the declaring class, field name, and field type. For an instance field, use `findVarHandle()`; when accessing, a receiver object must also be passed.
 
-`VarHandle` không tạo biến mới. Nó là cách truy cập biến đã tồn tại, với memory mode được chọn ở từng lời gọi. Thường lưu handle trong `static final` để dùng lại.
+`VarHandle` does not create a new variable. It is a way to access an existing variable, with the memory mode selected at each call site. Handles are typically stored in `static final` fields for reuse.
 
-## 2. Plain read/write: get() và set()
+## 2. Plain read/write: get() and set()
 
-`get()` và `set()` sử dụng plain memory mode:
+`get()` and `set()` use plain memory mode:
 
 ~~~java
 VALUE.set(10);
 int current = (int) VALUE.get();
 ~~~
 
-Plain mode có ngữ nghĩa giống truy cập field thông thường không có volatile ordering. Nó phù hợp khi biến chỉ được dùng trong một thread, khi mọi truy cập đã được bảo vệ bởi cùng một lock/cơ chế đồng bộ khác, hoặc khi ứng dụng không cần bảo đảm visibility/order liên thread từ chính thao tác này.
+Plain mode has the same semantics as normal field access without volatile ordering. It is appropriate when the variable is used within a single thread, when all accesses are already protected by the same lock or another synchronization mechanism, or when the application does not need cross-thread visibility/ordering guarantees from this operation itself.
 
-Plain mode **không tự tạo quan hệ happens-before** giữa hai thread. Nếu một thread ghi plain và thread khác đọc plain mà không có synchronization thích hợp, chương trình có data race. Thread đọc không được bảo đảm thấy giá trị mới hoặc quan sát các lần ghi theo thứ tự mà ứng dụng mong đợi.
+Plain mode **does not automatically establish a happens-before relationship** between two threads. If one thread performs a plain write and another thread performs a plain read without proper synchronization, the program has a data race. The reading thread is not guaranteed to see the new value or observe writes in the order the application expects.
 
-Điều này không có nghĩa plain access luôn đọc sai hoặc luôn bị reorder. Nó có nghĩa Java Memory Model không cung cấp bảo đảm đồng bộ liên thread mà volatile hoặc lock cung cấp.
+This does not mean plain access always reads stale data or is always reordered. It means the Java Memory Model does not provide the cross-thread synchronization guarantees that volatile or locks provide.
 
-### 2.1. Plain access không phải cơ chế publish
+### 2.1. Plain access is not a publication mechanism
 
 ~~~java
 // Thread A
@@ -66,39 +66,39 @@ if (ready) {
 }
 ~~~
 
-Nếu cả `data` và `ready` đều là field thường, hai đoạn truy cập không có synchronization. Thread B không có bảo đảm rằng khi thấy `ready == true` thì nó cũng thấy `data == 42`. Không dùng cặp plain read/write làm cờ báo sẵn sàng giữa các thread.
+If both `data` and `ready` are plain fields, these two access blocks have no synchronization. Thread B has no guarantee that upon seeing `ready == true` it will also see `data == 42`. Do not use a plain read/write pair as a readiness flag between threads.
 
-## 3. Volatile read/write: getVolatile() và setVolatile()
+## 3. Volatile read/write: getVolatile() and setVolatile()
 
-`getVolatile()` và `setVolatile()` thực hiện truy cập với volatile memory semantics:
+`getVolatile()` and `setVolatile()` perform accesses with volatile memory semantics:
 
 ~~~java
 VALUE.setVolatile(10);
 int current = (int) VALUE.getVolatile();
 ~~~
 
-Volatile access cung cấp hai thuộc tính quan trọng:
+Volatile access provides two important properties:
 
-- **Visibility:** một volatile write có quan hệ *synchronizes-with* với các volatile read tiếp theo của cùng biến trong synchronization order. Nhờ đó, các thao tác ghi trước volatile write có thể được thread đọc quan sát sau volatile read tương ứng.
-- **Ordering:** compiler và runtime phải tuân thủ ràng buộc thứ tự của volatile access theo Java Memory Model; các thao tác không được di chuyển qua volatile access theo cách phá vỡ semantics đã quy định.
+- **Visibility:** a volatile write *synchronizes-with* subsequent volatile reads of the same variable in synchronization order. As a result, writes performed before the volatile write can be observed by the reading thread after the corresponding volatile read.
+- **Ordering:** the compiler and runtime must obey volatile access ordering constraints under the Java Memory Model; operations cannot be moved across volatile accesses in ways that violate the specified semantics.
 
-Volatile read/write cũng là thao tác nguyên tử đối với chính lần đọc hoặc ghi biến. Tuy nhiên, tính nguyên tử của một lần truy cập không làm cho chuỗi nhiều thao tác trở thành một thao tác nguyên tử.
+A volatile read/write is also atomic with respect to that single read or write of the variable. However, the atomicity of a single access does not make a sequence of multiple operations atomic.
 
-### 3.1. So sánh plain và volatile
+### 3.1. Comparing plain and volatile
 
-| Tiêu chí | Plain: `get()` / `set()` | Volatile: `getVolatile()` / `setVolatile()` |
+| Criterion | Plain: `get()` / `set()` | Volatile: `getVolatile()` / `setVolatile()` |
 | --- | --- | --- |
 | Memory semantics | Plain | Volatile |
-| Visibility liên thread | Không tự bảo đảm | Có qua quan hệ volatile synchronizes-with |
-| Ordering liên thread | Không tạo ordering đồng bộ | Có ordering theo Java Memory Model |
-| Happens-before | Không tự tạo | Volatile write/read có thể tạo quan hệ happens-before |
-| Trường hợp dùng | Thread-confined hoặc đã có synchronization khác | Cờ trạng thái, publication và dữ liệu cần visibility liên thread |
+| Cross-thread visibility | Not automatically guaranteed | Yes, via volatile synchronizes-with relationship |
+| Cross-thread ordering | Does not establish synchronization ordering | Ordered under the Java Memory Model |
+| Happens-before | Not automatically created | Volatile write/read can establish happens-before |
+| Use case | Thread-confined or already protected by other synchronization | Status flags, publication, and data requiring cross-thread visibility |
 
-Không nên chọn mode dựa trên giả định volatile luôn chậm hơn theo một tỷ lệ cố định. Hiệu năng phụ thuộc kiến trúc, runtime, vị trí contention và workload; hãy đo trên ứng dụng thực tế.
+Do not choose a mode based on an assumption that volatile is always slower by a fixed ratio. Performance depends on architecture, runtime, contention points, and workload; measure on the actual application.
 
-### 3.2. Field khai báo volatile và VarHandle
+### 3.2. Volatile-declared fields and VarHandle
 
-Với Java field khai báo `volatile`, cách đọc/ghi trực tiếp cũng có volatile semantics:
+With a Java field declared `volatile`, direct reads and writes also carry volatile semantics:
 
 ~~~java
 private static volatile boolean ready;
@@ -112,31 +112,31 @@ if (ready) {
 }
 ~~~
 
-VarHandle cho phép biểu đạt mode ngay tại lời gọi bằng `setVolatile()` và `getVolatile()`. Trong ví dụ hoàn chỉnh, field `ready` được khai báo volatile để ý định dễ đọc; các lời gọi VarHandle vẫn thể hiện rõ mode đang dùng.
+VarHandle allows expressing the mode right at the call site using `setVolatile()` and `getVolatile()`. In the complete example, the `ready` field is declared `volatile` to make intent easy to read; the VarHandle calls still explicitly specify the mode being used.
 
-## 4. Happens-before và visibility
+## 4. Happens-before and visibility
 
-Java Memory Model định nghĩa quan hệ happens-before để xác định khi nào một thread phải quan sát được tác động của thread khác.
+The Java Memory Model defines the happens-before relationship to determine when one thread must observe the effects of another thread.
 
-Một volatile write vào biến `ready` synchronizes-with các volatile read tiếp theo của cùng biến trong synchronization order. Do đó, nếu thread A ghi dữ liệu trước volatile write, và thread B đọc được volatile write đó qua volatile read, các thao tác ghi dữ liệu trước đó happens-before các thao tác đọc sau đó.
+A volatile write to `ready` synchronizes-with subsequent volatile reads of the same variable in synchronization order. Therefore, if Thread A writes data before a volatile write, and Thread B reads that volatile write via a volatile read, the earlier data writes happen-before the subsequent reads.
 
 ~~~text
 Thread A (writer)                 Thread B (reader)
 -----------------                 -----------------
 PAYLOAD.set(42)                   while (!READY.getVolatile())
-READY.setVolatile(true)     --->  đọc READY thấy true
-                                  PAYLOAD.get() thấy 42
+READY.setVolatile(true)     --->  reads READY and sees true
+                                  PAYLOAD.get() sees 42
 
-  ghi payload
+  write payload
       happens-before
-  đọc payload sau volatile read
+  read payload after volatile read
 ~~~
 
-Volatile flag có thể publish một nhóm dữ liệu đã được ghi trước đó. Bản thân payload không cần là volatile nếu mọi lần đọc payload diễn ra sau volatile read bảo đảm publication và không có ghi cạnh tranh không được đồng bộ khác.
+A volatile flag can publish a group of data written prior to it. The payload itself does not need to be volatile if all payload reads occur after the volatile read guaranteeing publication and there are no other unsynchronized concurrent writes.
 
-## 5. Safe publication bằng volatile flag
+## 5. Safe publication with a volatile flag
 
-Ví dụ dưới đây dùng plain access cho `payload` và volatile access cho `ready`. Writer ghi payload trước, rồi đặt cờ `ready`. Reader lặp đến khi đọc được cờ bằng volatile mode, sau đó đọc payload bằng plain mode.
+The example below uses plain access for `payload` and volatile access for `ready`. The writer writes `payload` first, then sets the `ready` flag. The reader loops until it observes the flag via volatile mode, then reads `payload` using plain mode.
 
 ~~~java
 private static int payload;
@@ -153,67 +153,67 @@ while (!(boolean) READY.getVolatile()) {
 int observed = (int) PAYLOAD.get();
 ~~~
 
-Khi reader thấy `ready == true` từ volatile write của writer, ghi `payload = 42` trước đó được publish tới reader. `Thread.onSpinWait()` chỉ là gợi ý tối ưu vòng lặp chờ cho runtime/CPU; nó **không tạo synchronization**. Quan hệ visibility đến từ volatile write/read.
+When the reader observes `ready == true` from the writer's volatile write, the prior write `payload = 42` is published to the reader. `Thread.onSpinWait()` is only an optimization hint for the runtime/CPU spin loop; it **does not create synchronization**. The visibility relationship comes from the volatile write/read.
 
-Busy-spin chỉ phù hợp với một số trường hợp đặc thù. Với chờ lâu, cân nhắc `CountDownLatch`, `BlockingQueue`, lock/condition hoặc cơ chế phối hợp thread phù hợp.
+Busy-spinning is only suitable for certain specialized cases. For longer waits, consider `CountDownLatch`, `BlockingQueue`, locks/conditions, or an appropriate thread coordination mechanism.
 
-## 6. Volatile không làm phép đọc-sửa-ghi thành atomic
+## 6. Volatile does not make read-modify-write atomic
 
-Một lỗi phổ biến là cho rằng dùng volatile cho counter thì `counter++` sẽ an toàn giữa nhiều thread. Thực tế, phép tăng là một chuỗi thao tác:
+A common mistake is thinking that using `volatile` on a counter makes `counter++` safe across multiple threads. In reality, incrementing is a sequence of operations:
 
-1. Đọc giá trị hiện tại.
-2. Cộng thêm một.
-3. Ghi giá trị mới.
+1. Read the current value.
+2. Add one.
+3. Write the new value.
 
-Hai thread có thể cùng đọc `5`, cùng tính `6`, rồi cùng ghi `6`. Một lần tăng bị mất dù mỗi lần đọc và ghi riêng lẻ đều là volatile.
+Two threads can both read `5`, both compute `6`, and both write `6`. One increment is lost even though each individual read and write is volatile.
 
 ~~~java
 private static volatile int counter;
 
-// Không bảo đảm atomic khi nhiều thread cùng thực hiện
+// Not guaranteed to be atomic when executed concurrently by multiple threads
 counter++;
 ~~~
 
-Volatile phù hợp cho trạng thái đơn giản như `ready`, `closed`, `currentConfig` khi một lần đọc/ghi là đủ. Nó không thay thế lock hoặc atomic read-modify-write.
+Volatile is suitable for simple state such as `ready`, `closed`, or `currentConfig` when a single read or write is sufficient. It does not replace locks or atomic read-modify-write operations.
 
-### 6.1. Dùng getAndAdd()
+### 6.1. Using getAndAdd()
 
-Với VarHandle trỏ tới biến số nguyên, có thể dùng read-modify-write atomic:
+With a VarHandle pointing to an integer variable, you can use an atomic read-modify-write:
 
 ~~~java
 int previous = (int) COUNTER.getAndAdd(1);
 ~~~
 
-`getAndAdd(1)` thực hiện phép cộng và trả về giá trị trước cập nhật như một thao tác nguyên tử.
+`getAndAdd(1)` performs the addition and returns the pre-update value as a single atomic operation.
 
-### 6.2. Dùng compareAndSet()
+### 6.2. Using compareAndSet()
 
 ~~~java
 boolean updated = (boolean) COUNTER.compareAndSet(expected, replacement);
 ~~~
 
-`compareAndSet()` chỉ cập nhật nếu giá trị hiện tại bằng `expected`, và phép so sánh/cập nhật diễn ra nguyên tử. Nó là nền tảng cho thuật toán lock-free và các vòng lặp cập nhật có điều kiện.
+`compareAndSet()` updates only if the current value equals `expected`, and the comparison/update happens atomically. It is the foundation for lock-free algorithms and conditional update loops.
 
-Không tự viết vòng `get()` rồi `set()` khi cần atomic compare/update; dùng một access mode read-modify-write thích hợp.
+Do not write your own `get()` followed by `set()` sequence when atomic compare/update is needed; use an appropriate read-modify-write access mode.
 
-## 7. Các memory mode khác
+## 7. Other memory modes
 
-Ngoài plain và volatile, VarHandle còn cung cấp các mode hữu ích trong một số thuật toán đồng thời:
+In addition to plain and volatile, VarHandle provides other modes useful in certain concurrent algorithms:
 
-| Mode | Phương thức ví dụ | Ý nghĩa khái quát |
+| Mode | Example methods | General meaning |
 | --- | --- | --- |
-| Opaque | `getOpaque()` / `setOpaque()` | Bảo đảm tính nhất quán theo biến ở mức yếu hơn; không cung cấp đầy đủ ordering của volatile |
-| Acquire | `getAcquire()` | Các thao tác đọc sau acquire không được reorder vượt qua acquire theo hướng bị cấm |
-| Release | `setRelease()` | Các thao tác trước release không được reorder vượt qua release theo hướng bị cấm |
-| Volatile | `getVolatile()` / `setVolatile()` | Ordering và visibility theo semantics volatile |
+| Opaque | `getOpaque()` / `setOpaque()` | Guarantees per-variable coherence at a weaker level; does not provide full volatile ordering |
+| Acquire | `getAcquire()` | Reads/writes after acquire are not reordered before the acquire in forbidden directions |
+| Release | `setRelease()` | Operations before release are not reordered after the release in forbidden directions |
+| Volatile | `getVolatile()` / `setVolatile()` | Ordering and visibility according to volatile semantics |
 
-Acquire/release thường được dùng theo cặp: writer thực hiện `setRelease()`, reader dùng `getAcquire()` và đọc thấy giá trị được publish. Đây là công cụ chuyên biệt; nếu chưa có lý do hiệu năng và hiểu rõ Java Memory Model, volatile mode dễ đọc và ít sai sót hơn.
+Acquire/release is typically used in pairs: the writer performs `setRelease()`, and the reader uses `getAcquire()` and observes the published value. These are specialized tools; unless there is a performance reason and a solid understanding of the Java Memory Model, volatile mode is easier to read and less error-prone.
 
-Opaque không phải phiên bản volatile nhẹ hơn có thể thay thế tùy ý. Chỉ dùng opaque/acquire/release khi thuật toán được thiết kế theo đúng memory semantics của chúng.
+Opaque is not a lighter-weight version of volatile that can be substituted arbitrarily. Only use opaque/acquire/release when the algorithm is designed specifically around their memory semantics.
 
-## 8. Tạo VarHandle và kiểm tra access mode
+## 8. Creating a VarHandle and checking access modes
 
-### 8.1. Field static
+### 8.1. Static field
 
 ~~~java
 VarHandle handle = MethodHandles.lookup().findStaticVarHandle(
@@ -221,7 +221,7 @@ VarHandle handle = MethodHandles.lookup().findStaticVarHandle(
 );
 ~~~
 
-### 8.2. Field instance
+### 8.2. Instance field
 
 ~~~java
 VarHandle handle = MethodHandles.lookup().findVarHandle(
@@ -233,25 +233,25 @@ handle.set(user, true);
 boolean active = (boolean) handle.get(user);
 ~~~
 
-Với field instance, receiver object là đối số đầu tiên của mỗi access mode. Với field static, không truyền receiver.
+For an instance field, the receiver object is the first argument of every access mode. For a static field, no receiver is passed.
 
-### 8.3. Quyền truy cập và kiểu dữ liệu
+### 8.3. Access permissions and data types
 
-`MethodHandles.lookup()` áp dụng quy tắc truy cập Java. Lookup phải có quyền truy cập field; nếu không, việc tạo handle có thể thất bại với `IllegalAccessException` hoặc lỗi lookup tương ứng.
+`MethodHandles.lookup()` enforces Java access rules. The Lookup must have permission to access the field; otherwise, handle creation can fail with `IllegalAccessException` or the corresponding lookup error.
 
-Kiểu field phải khớp với kiểu được truyền khi tìm handle. Các lời gọi VarHandle là signature-polymorphic; truyền sai kiểu hoặc sai số lượng đối số có thể gây `WrongMethodTypeException` hoặc `ClassCastException`.
+The field type must match the type passed when looking up the handle. VarHandle invocations are signature-polymorphic; passing the wrong type or wrong number of arguments can throw `WrongMethodTypeException` or `ClassCastException`.
 
-Một số access mode không được hỗ trợ cho mọi kiểu biến hoặc mọi loại handle. Có thể kiểm tra trước bằng `handle.isAccessModeSupported(VarHandle.AccessMode.COMPARE_AND_SET)` khi thuật toán cần mode cụ thể.
+Some access modes are not supported for all variable types or all handle kinds. You can check beforehand using `handle.isAccessModeSupported(VarHandle.AccessMode.COMPARE_AND_SET)` when an algorithm requires a specific mode.
 
-## 9. Ví dụ hoàn chỉnh chạy trên Java 9
+## 9. Complete runnable example on Java 9
 
-Ví dụ gồm ba phần:
+The example consists of three parts:
 
-- Dùng plain `set()` / `get()` để đọc ghi một field thường trong cùng thread.
-- Dùng volatile `setVolatile()` / `getVolatile()` để đọc ghi field volatile.
-- Dùng volatile flag để publish một payload plain từ writer sang reader.
+- Using plain `set()` / `get()` to read and write a regular field in the same thread.
+- Using volatile `setVolatile()` / `getVolatile()` to read and write a volatile field.
+- Using a volatile flag to publish a plain payload from writer to reader.
 
-**Tệp:** `VarHandleReadWriteDemo.java`
+**File:** `VarHandleReadWriteDemo.java`
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -307,7 +307,7 @@ public class VarHandleReadWriteDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 VarHandleReadWriteDemo.java
@@ -322,46 +322,46 @@ volatile read: 9
 published payload: 42
 ~~~
 
-Output minh họa giá trị trong lần chạy. Điều cần kiểm chứng của phần publication là reader chỉ đọc payload sau khi volatile read quan sát được `ready == true`; quan hệ happens-before bảo đảm reader thấy payload được writer ghi trước volatile write.
+The output illustrates the values from a run. What the publication part verifies is that the reader only reads `payload` after the volatile read observes `ready == true`; the happens-before relationship ensures the reader sees the payload written by the writer before the volatile write.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to handle |
 | --- | --- | --- |
-| Dùng `get()` / `set()` cho cờ chia sẻ giữa thread | Plain access không tạo visibility/happens-before | Dùng volatile mode hoặc cơ chế đồng bộ khác |
-| Nghĩ plain access luôn đọc giá trị cũ | Plain mode không bảo đảm visibility, nhưng cũng không khẳng định luôn stale | Diễn đạt theo bảo đảm JMM; không dựa vào kết quả một lần chạy |
-| Nghĩ volatile chỉ bảo đảm visibility mà không có ordering | Volatile có cả memory ordering semantics | Hiểu quan hệ synchronizes-with/happens-before |
-| Nghĩ volatile làm `counter++` atomic | Increment là read-modify-write gồm nhiều bước | Dùng `getAndAdd()`, `compareAndSet()` hoặc lock |
-| Dùng volatile cho nhiều field cần cập nhật nhất quán cùng lúc | Volatile chỉ điều phối từng biến, không tạo transaction nhiều field | Dùng lock hoặc cấu trúc immutable được publish an toàn |
-| Nghĩ `Thread.onSpinWait()` tạo visibility | Đây chỉ là hint cho vòng spin | Dùng volatile/lock/latch/queue để đồng bộ |
-| Trộn plain và volatile access mà không có thiết kế | Mỗi mode có memory effects khác nhau | Ghi rõ protocol writer/reader và chọn mode nhất quán |
-| Nghĩ `setRelease()` tương đương hoàn toàn `setVolatile()` | Release có ordering yếu hơn volatile | Dùng volatile nếu cần semantics volatile; chỉ dùng release khi hiểu yêu cầu |
-| Tạo VarHandle với sai field/type hoặc thiếu quyền | Lookup không tìm được field hoặc call site sai kiểu | Kiểm tra class, tên, kiểu và quyền truy cập |
+| Using `get()` / `set()` for a flag shared across threads | Plain access does not create visibility/happens-before | Use volatile mode or another synchronization mechanism |
+| Thinking plain access always reads old values | Plain mode does not guarantee visibility, nor does it guarantee always reading stale values | Reason in terms of JMM guarantees; do not rely on the outcome of a single run |
+| Thinking volatile only guarantees visibility without ordering | Volatile has memory ordering semantics as well | Understand the synchronizes-with/happens-before relationship |
+| Thinking volatile makes `counter++` atomic | Increment is a multi-step read-modify-write | Use `getAndAdd()`, `compareAndSet()`, or a lock |
+| Using volatile for multiple fields that need consistent simultaneous updates | Volatile coordinates only one variable at a time, not multi-field transactions | Use a lock or an immutable structure published safely |
+| Thinking `Thread.onSpinWait()` creates visibility | It is only a hint for a spin loop | Use volatile/locks/latches/queues to synchronize |
+| Mixing plain and volatile accesses without a design | Each mode has different memory effects | Document the writer/reader protocol and choose modes consistently |
+| Thinking `setRelease()` is fully equivalent to `setVolatile()` | Release has weaker ordering than volatile | Use volatile if volatile semantics are needed; only use release when you understand the requirements |
+| Creating a VarHandle with the wrong field/type or lacking permissions | Lookup cannot find the field or the call site has wrong types | Verify class, name, type, and access permissions |
 
-## 11. Quy tắc thực hành
+## 11. Best practices
 
-1. Dùng `get()` / `set()` cho plain access khi thread confinement hoặc synchronization khác đã bảo vệ biến.
-2. Dùng `getVolatile()` / `setVolatile()` cho trạng thái chia sẻ cần visibility và ordering volatile.
-3. Dùng volatile flag để publish dữ liệu đã ghi trước đó; reader phải đọc flag bằng volatile mode trước khi đọc payload.
-4. Không suy luận bảo đảm đồng bộ từ việc test trên một máy thấy giá trị mới.
-5. Không dùng volatile thay cho atomic read-modify-write; dùng `getAndAdd()`, `compareAndSet()` hoặc lock.
-6. Phân biệt `Thread.onSpinWait()` với cơ chế đồng bộ thực sự.
-7. Chỉ dùng opaque/acquire/release khi đã hiểu memory semantics và có lý do cụ thể.
-8. Tạo handle một lần và lưu trong `static final` khi phù hợp.
-9. Kiểm tra access mode được hỗ trợ và quyền truy cập field.
-10. Đo hiệu năng trên workload thực tế thay vì mặc định một mode luôn nhanh hơn.
+1. Use `get()` / `set()` for plain access when thread confinement or other synchronization already protects the variable.
+2. Use `getVolatile()` / `setVolatile()` for shared state requiring volatile visibility and ordering.
+3. Use a volatile flag to publish previously written data; the reader must read the flag in volatile mode before reading the payload.
+4. Do not infer synchronization guarantees from observing fresh values during tests on a single machine.
+5. Do not use volatile as a substitute for atomic read-modify-write; use `getAndAdd()`, `compareAndSet()`, or a lock.
+6. Distinguish `Thread.onSpinWait()` from actual synchronization mechanisms.
+7. Only use opaque/acquire/release when you understand their memory semantics and have a specific reason.
+8. Create handles once and store them in `static final` fields when appropriate.
+9. Verify supported access modes and field access permissions.
+10. Benchmark performance on real workloads rather than assuming one mode is always faster.
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-- `VarHandle.get()` và `set()` dùng memory mode nào? Plain.
-- `getVolatile()` và `setVolatile()` dùng mode nào? Volatile.
-- Plain access có tự tạo happens-before giữa hai thread không? Không.
-- Volatile write/read có thể tạo quan hệ nào? Synchronizes-with và từ đó là happens-before cho các thao tác trước/sau tương ứng.
-- Vì sao volatile flag có thể publish một payload plain? Writer ghi payload trước volatile write; reader quan sát volatile write qua volatile read rồi đọc payload.
-- `Thread.onSpinWait()` có phải synchronization không? Không, đó là hint cho vòng lặp chờ.
-- Volatile có làm `counter++` atomic không? Không.
-- Cần dùng gì cho increment nguyên tử? `VarHandle.getAndAdd()` hoặc cơ chế atomic/lock phù hợp.
-- Khi nào dùng `compareAndSet()`? Khi cần so sánh và cập nhật trong một thao tác nguyên tử.
-- Khi nào dùng acquire/release? Khi thuật toán cần ordering một chiều và được thiết kế, kiểm thử theo đúng memory semantics.
+- Which memory mode do `VarHandle.get()` and `set()` use? Plain.
+- Which mode do `getVolatile()` and `setVolatile()` use? Volatile.
+- Does plain access automatically create happens-before between two threads? No.
+- What relationship can volatile write/read establish? Synchronizes-with, and from it happens-before for the corresponding prior/subsequent operations.
+- Why can a volatile flag publish a plain payload? The writer writes the payload before the volatile write; the reader observes the volatile write via a volatile read and then reads the payload.
+- Is `Thread.onSpinWait()` synchronization? No, it is a hint for a wait loop.
+- Does volatile make `counter++` atomic? No.
+- What should be used for an atomic increment? `VarHandle.getAndAdd()` or an appropriate atomic/locking mechanism.
+- When should `compareAndSet()` be used? When you need to compare and update in a single atomic operation.
+- When should acquire/release be used? When the algorithm needs one-way ordering and is designed and tested against its exact memory semantics.
 
-Điểm cốt lõi: **plain `get/set` chỉ đọc ghi theo ngữ nghĩa thường; volatile `getVolatile/setVolatile` bổ sung visibility và ordering giữa các thread.** Chọn mode theo protocol đồng bộ của ứng dụng, và dùng thao tác read-modify-write nguyên tử khi cần cập nhật kết hợp.
+Core takeaway: **plain `get`/`set` only reads and writes with normal semantics; volatile `getVolatile`/`setVolatile` adds cross-thread visibility and ordering.** Choose the mode according to your application's synchronization protocol, and use atomic read-modify-write operations when combined updates are required.

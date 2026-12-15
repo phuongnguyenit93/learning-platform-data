@@ -1,29 +1,29 @@
-# TemporalField, TemporalUnit và kiểm tra khả năng hỗ trợ trong Java
+# TemporalField, TemporalUnit, and Support Checks in Java
 
-**`TemporalField`** và **`TemporalUnit`** là hai interface của `java.time.temporal`, giúp chương trình Java trả lời hai câu hỏi khác nhau: **“Giá trị ngày giờ có trường nào?”** và **“Ta có thể tính toán với đơn vị nào?”**. Các interface được đưa vào cùng JSR 310 ở **Java 8** và vẫn là API chính thức hiện hành.
+**`TemporalField`** and **`TemporalUnit`** are two interfaces in `java.time.temporal` that help a Java program answer two distinct questions: **"Which fields does a date-time value have?"** and **"Which units can we calculate with?"**. These interfaces were introduced with JSR 310 in **Java 8** and remain the official current API.
 
-Ví dụ cùng là “thời gian” nhưng:
-- `LocalDate` có **YEAR**, **MONTH_OF_YEAR**, **DAY_OF_MONTH**; không có **HOUR_OF_DAY**.
-- `LocalTime` có **HOUR_OF_DAY**, **MINUTE_OF_HOUR**, **NANO_OF_DAY**; không có **DAY_OF_MONTH**.
-- `LocalDateTime` có trường ngày và giờ, nhưng **không có INSTANT_SECONDS** vì chưa chọn múi giờ/offset.
-- `Instant` có **INSTANT_SECONDS**, **NANO_OF_SECOND**, nhưng không tự chứa **YEAR** hay giờ địa phương khi chưa chọn `ZoneId`.
-- `LocalDate` hỗ trợ cộng **DAYS**, **MONTHS**, **YEARS**, nhưng **không hỗ trợ HOURS**; `LocalTime` thì ngược lại.
+For example, all of these represent "time", yet:
+- `LocalDate` has **YEAR**, **MONTH_OF_YEAR**, **DAY_OF_MONTH**; it does not have **HOUR_OF_DAY**.
+- `LocalTime` has **HOUR_OF_DAY**, **MINUTE_OF_HOUR**, **NANO_OF_DAY**; it does not have **DAY_OF_MONTH**.
+- `LocalDateTime` has date and time fields, yet **does not have INSTANT_SECONDS** because no time zone or offset has been chosen.
+- `Instant` has **INSTANT_SECONDS**, **NANO_OF_SECOND**, yet does not inherently hold **YEAR** or local time without choosing a `ZoneId`.
+- `LocalDate` supports adding **DAYS**, **MONTHS**, **YEARS**, yet **does not support HOURS**; `LocalTime` is the opposite.
 
-Bài học cung cấp mô hình type, API đọc/điều chỉnh/đo khoảng, cách kiểm tra khả năng hỗ trợ trước khi thao tác, ngoại lệ, các trường mở rộng `IsoFields`/`WeekFields`, quan hệ với `Clock` và các ví dụ **Java 17+ độc lập đã chạy kiểm thử**. Hầu hết API cốt lõi vẫn tương thích Java 8; các ví dụ không dùng kiến thức lỗi thời. Khi API nào có ngữ nghĩa đặc biệt hoặc phụ thuộc type, bài học nêu rõ thay vì suy diễn từ tên phương thức.
+This lesson covers the type model, APIs for reading/adjusting/measuring spans, how to check support before operating, exceptions, extended fields `IsoFields`/`WeekFields`, the relationship with `Clock`, and **tested standalone Java 17+ examples**. Most core APIs remain Java 8 compatible; the examples do not use obsolete patterns. Whenever an API has special or type-dependent semantics, this lesson states it explicitly rather than inferring from method names.
 
-## 1. Phân biệt field, unit và amount
+## 1. Distinguishing Field, Unit, and Amount
 
-Đây là ba khái niệm rất dễ bị gộp:
+These three concepts are easily conflated:
 
-| Khái niệm | Câu hỏi được trả lời | Interface / kiểu thường dùng | Ví dụ |
+| Concept | Question answered | Interface / common types | Example |
 | --- | --- | --- | --- |
-| **Field** | Thành phần nào nằm trong giá trị? | `TemporalField` / `ChronoField` | `DAY_OF_MONTH`, `HOUR_OF_DAY` |
-| **Unit** | Đơn vị nào dùng để cộng/trừ/đếm? | `TemporalUnit` / `ChronoUnit` | `DAYS`, `HOURS`, `MONTHS` |
-| **Amount** | Có **bao nhiêu** đơn vị? | `TemporalAmount`, `Duration`, `Period` | `Duration.ofMinutes(90)`, `Period.ofMonths(2)` |
+| **Field** | Which component is in the value? | `TemporalField` / `ChronoField` | `DAY_OF_MONTH`, `HOUR_OF_DAY` |
+| **Unit** | Which unit is used to add/subtract/count? | `TemporalUnit` / `ChronoUnit` | `DAYS`, `HOURS`, `MONTHS` |
+| **Amount** | **How many** units? | `TemporalAmount`, `Duration`, `Period` | `Duration.ofMinutes(90)`, `Period.ofMonths(2)` |
 
-`ChronoField.DAY_OF_MONTH` và `ChronoUnit.DAYS` **không cùng một thứ**. Field trả giá trị như **ngày 29 trong tháng**; unit DAYS cho phép **thêm 2 ngày** hoặc **đếm số ngày giữa hai date**.
+`ChronoField.DAY_OF_MONTH` and `ChronoUnit.DAYS` **are not the same thing**. The field returns a value such as **day 29 of the month**; the unit `DAYS` lets you **add 2 days** or **count the number of days between two dates**.
 
-Ví dụ (**đoạn mã bên trong một phương thức, đã import `java.time.*` và `java.time.temporal.*`**):
+Example (**code snippet inside a method, with `java.time.*` and `java.time.temporal.*` imported**):
 
 ```java
 LocalDate date = LocalDate.of(2024, 2, 29);
@@ -34,54 +34,54 @@ long days = ChronoUnit.DAYS.between(
         date, later);                           // 2
 ```
 
-Không dùng `ChronoField.DAY_OF_MONTH` ở nơi API yêu cầu `TemporalUnit`, hay dùng `ChronoUnit.DAYS` ở nơi API yêu cầu `TemporalField`: chúng mô tả hai chiều khác nhau của mô hình ngày giờ.
+Do not pass `ChronoField.DAY_OF_MONTH` where an API expects `TemporalUnit`, nor pass `ChronoUnit.DAYS` where an API expects `TemporalField`: they describe two different dimensions of the date-time model.
 
-## 2. `TemporalAccessor` và `Temporal`: đọc hay điều chỉnh?
+## 2. `TemporalAccessor` and `Temporal`: Reading vs. Adjusting?
 
-Hai interface nền:
+The two base interfaces:
 
-- **`TemporalAccessor`** cho phép **truy vấn** một giá trị ngày giờ: `isSupported(TemporalField)`, `range(TemporalField)`, `get(TemporalField)`, `getLong(TemporalField)` và `query(TemporalQuery)`.
-- **`Temporal`** **mở rộng `TemporalAccessor`**, bổ sung thao tác điều chỉnh và tính toán: `isSupported(TemporalUnit)`, `with(field,value)`, `plus(amount,unit)`, `minus(...)`, `until(end,unit)`.
+- **`TemporalAccessor`** allows **querying** a date-time value: `isSupported(TemporalField)`, `range(TemporalField)`, `get(TemporalField)`, `getLong(TemporalField)`, and `query(TemporalQuery)`.
+- **`Temporal`** **extends `TemporalAccessor`**, adding adjustment and arithmetic operations: `isSupported(TemporalUnit)`, `with(field,value)`, `plus(amount,unit)`, `minus(...)`, `until(end,unit)`.
 
-Các kiểu quen thuộc như `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `ZonedDateTime` triển khai `Temporal`. Một số kiểu chuyên biệt chỉ có những hợp đồng cần thiết: ví dụ `MonthDay` có thể đọc field nhưng không tự là một ngày hoàn chỉnh để cộng mọi unit.
+Familiar types such as `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, and `ZonedDateTime` implement `Temporal`. Some specialized types only implement the contracts they need: for instance, `MonthDay` can read fields but is not a complete date capable of adding every unit.
 
-Vì sao cần phân biệt?
-- Hàm chỉ cần đọc **một trường** có thể nhận `TemporalAccessor`, tránh yêu cầu khả năng sửa đổi không cần thiết.
-- Hàm cần `plus(1, ChronoUnit.DAYS)` phải nhận `Temporal` và **kiểm tra unit được hỗ trợ**.
-- Một `Temporal` có nhiều method nhưng **không có nghĩa mọi field và unit đều được hỗ trợ**.
-- Các lớp java.time chuẩn được thiết kế **immutable**: lời gọi `with`/`plus` tạo bản sao theo hợp đồng của type, không thay đổi giá trị gốc.
+Why distinguish them?
+- A function that only needs to read **a field** can accept `TemporalAccessor`, avoiding unnecessary requirements for mutating/adjusting capabilities.
+- A function that needs `plus(1, ChronoUnit.DAYS)` must accept `Temporal` and **check whether the unit is supported**.
+- Having many methods on a `Temporal` **does not mean every field and unit is supported**.
+- Standard `java.time` classes are designed to be **immutable**: calling `with`/`plus` creates a copy according to the type's contract without changing the original value.
 
-Ví dụ `LocalDate` là Temporal nhưng không có giờ; việc triển khai interface không biến nó thành “ngày + giờ đầy đủ”.
+For example, `LocalDate` is a `Temporal` yet has no hours; implementing the interface does not turn it into a "full date + time".
 
-## 3. `ChronoField`: tập trường tiêu chuẩn
+## 3. `ChronoField`: The Standard Set of Fields
 
-`ChronoField` là enum triển khai `TemporalField`, gồm nhiều trường của lịch ISO và trục thời gian. Một số nhóm quan trọng:
+`ChronoField` is an enum implementing `TemporalField`, comprising many fields of the ISO calendar and timeline. Important groups:
 
-| Nhóm | Trường | Ý nghĩa |
+| Group | Field | Meaning |
 | --- | --- | --- |
-| Lịch | `YEAR` | Năm theo proleptic calendar |
-| Lịch | `YEAR_OF_ERA`, `ERA` | Năm theo niên đại và era |
-| Lịch | `MONTH_OF_YEAR` | Tháng 1–12 |
-| Lịch | `DAY_OF_MONTH` | Ngày trong tháng đang xét |
-| Lịch | `DAY_OF_YEAR` | Ngày trong năm |
-| Lịch | `DAY_OF_WEEK` | Thứ 1–7 theo quy ước ISO |
-| Lịch | `EPOCH_DAY` | Số **ngày ISO** từ 1970-01-01 |
-| Giờ | `HOUR_OF_DAY` | Giờ 0–23 |
-| Giờ | `MINUTE_OF_HOUR` | Phút trong giờ |
-| Giờ | `SECOND_OF_MINUTE` | Giây trong phút |
-| Giờ | `SECOND_OF_DAY` | Số giây từ đầu ngày |
-| Giờ | `NANO_OF_SECOND` | Nano nằm trong giây |
-| Giờ | `NANO_OF_DAY` | Tổng nano từ đầu ngày |
-| Timeline | `INSTANT_SECONDS` | Epoch seconds của một instant |
-| Zone | `OFFSET_SECONDS` | Offset UTC ở đơn vị giây |
+| Calendar | `YEAR` | Proleptic calendar year |
+| Calendar | `YEAR_OF_ERA`, `ERA` | Year within an era and the era itself |
+| Calendar | `MONTH_OF_YEAR` | Month 1–12 |
+| Calendar | `DAY_OF_MONTH` | Day within the current month |
+| Calendar | `DAY_OF_YEAR` | Day within the year |
+| Calendar | `DAY_OF_WEEK` | Day of week 1–7 per ISO convention |
+| Calendar | `EPOCH_DAY` | Count of **ISO days** from 1970-01-01 |
+| Time | `HOUR_OF_DAY` | Hour 0–23 |
+| Time | `MINUTE_OF_HOUR` | Minute within the hour |
+| Time | `SECOND_OF_MINUTE` | Second within the minute |
+| Time | `SECOND_OF_DAY` | Seconds since start of day |
+| Time | `NANO_OF_SECOND` | Nanosecond within the second |
+| Time | `NANO_OF_DAY` | Total nanoseconds since start of day |
+| Timeline | `INSTANT_SECONDS` | Epoch seconds of an instant |
+| Zone | `OFFSET_SECONDS` | UTC offset in seconds |
 
-**Không phải kiểu nào cũng có tất cả trường.** `LocalDateTime` có thể đọc `HOUR_OF_DAY` nhưng không thể tự đọc `INSTANT_SECONDS` vì thiếu zone/offset. Một `Instant` có epoch seconds nhưng chưa có “ngày trong tháng” độc lập với khu vực được chọn.
+**Not every type has every field.** `LocalDateTime` can read `HOUR_OF_DAY` but cannot directly read `INSTANT_SECONDS` because it lacks a zone/offset. An `Instant` has epoch seconds but has no "day of month" independent of a chosen region.
 
-Nên ưu tiên getter chuyên biệt khi biết type, ví dụ `date.getYear()` rõ hơn `date.get(ChronoField.YEAR)`. Cách truy cập qua `ChronoField` hữu ích khi viết **thư viện/utility xử lý các TemporalAccessor khác nhau** hoặc cần chọn field động.
+Prefer specialized getters when the type is known—for instance, `date.getYear()` is clearer than `date.get(ChronoField.YEAR)`. Accessing via `ChronoField` is useful when writing **libraries/utilities that handle different `TemporalAccessor` types** or when selecting fields dynamically.
 
-## 4. Kiểm tra hỗ trợ field bằng `isSupported(TemporalField)`
+## 4. Checking Field Support with `isSupported(TemporalField)`
 
-Trước khi đọc field chưa chắc tồn tại:
+Before reading a field that might not exist:
 
 ```java
 TemporalAccessor value = LocalDate.of(2024, 2, 29);
@@ -94,9 +94,9 @@ boolean hasHour =
         value.isSupported(ChronoField.HOUR_OF_DAY); // false
 ```
 
-Đoạn minh họa trong phương thức có import `java.time.*` và `java.time.temporal.*`.
+Illustrative snippet inside a method importing `java.time.*` and `java.time.temporal.*`.
 
-Một số kết quả có ý nghĩa:
+Notable results:
 
 | Value | Field | `isSupported(field)` |
 | --- | --- | --- |
@@ -108,13 +108,13 @@ Một số kết quả có ý nghĩa:
 | `Instant.parse("2024-02-29T00:00:00Z")` | `INSTANT_SECONDS` | true |
 | `Instant.parse("2024-02-29T00:00:00Z")` | `YEAR` | **false** |
 
-**Field không hỗ trợ không có nghĩa giá trị bằng 0 hoặc null.** Nó có nghĩa field **không thuộc thông tin/khả năng mà type đang biểu diễn**. Nếu vẫn `get(...)` hoặc `getLong(...)`, API có thể ném `UnsupportedTemporalTypeException`.
+**An unsupported field does not mean its value is 0 or null.** It means the field **is not part of the information/capability that the type represents**. If you still call `get(...)` or `getLong(...)`, the API may throw `UnsupportedTemporalTypeException`.
 
-Khi biết luôn kiểu cụ thể, hãy dùng getter trực tiếp. Dùng `isSupported` khi field đến từ đối số, metadata, plugin hay API generic, không thêm kiểm tra thừa cho mọi getter của `LocalDate`.
+When you always know the concrete type, use direct getters. Use `isSupported` when the field comes from an argument, metadata, plugin, or generic API—do not add redundant checks around every `LocalDate` getter.
 
-## 5. Chương trình Java độc lập: các field được hỗ trợ
+## 5. Standalone Java Program: Supported Fields
 
-Tạo tệp `FieldSupportDemo.java`:
+Create file `FieldSupportDemo.java`:
 
 ```java
 import java.time.*;
@@ -154,14 +154,14 @@ public class FieldSupportDemo {
 }
 ```
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 FieldSupportDemo.java
 java FieldSupportDemo
 ```
 
-Đầu ra đã được kiểm tra:
+Verified output:
 
 ```text
 date year = 2024
@@ -176,41 +176,41 @@ instant seconds = 1709164800
 instant year supported = false
 ```
 
-Lưu ý về đơn vị:
-- `date epoch day = 19782` là **ngày lịch tính từ 1970-01-01**, không phải timestamp 19.782 giây.
-- `time nano-of-day` là số nanoseconds trong ngày theo clock time, nên cần `long`.
-- `instant seconds` là **epoch seconds** từ mốc UTC 1970-01-01T00:00:00Z.
-- `LocalDateTime` thiếu `INSTANT_SECONDS` dù đã có ngày và giờ: cần zone/offset để chọn thời điểm thực.
+Notes on units:
+- `date epoch day = 19782` is **calendar days counted from 1970-01-01**, not a timestamp of 19,782 seconds.
+- `time nano-of-day` is the number of nanoseconds in the day according to clock time, so it requires `long`.
+- `instant seconds` is **epoch seconds** from UTC `1970-01-01T00:00:00Z`.
+- `LocalDateTime` lacks `INSTANT_SECONDS` even though it has both date and time: a zone/offset is required to determine an actual instant.
 
-## 6. `get(field)` hay `getLong(field)`? Không phải chỉ xét giá trị hôm nay
+## 6. `get(field)` or `getLong(field)`? Don't Just Check Today's Value
 
-Hai cách đọc từ `TemporalAccessor`:
+Two ways to read from a `TemporalAccessor`:
 
 ```java
 int day = date.get(ChronoField.DAY_OF_MONTH);
 long epochDay = date.getLong(ChronoField.EPOCH_DAY);
 ```
 
-Cả hai đều đọc một `TemporalField` nhưng **không hoán đổi**:
-- `get(field)` trả `int`. Một số field có **miền giá trị có thể vượt int**, vì vậy phương thức từ chối field ấy với exception, dù **giá trị hiện tại** tình cờ đang nhỏ.
-- `getLong(field)` trả `long`, thích hợp với field như `EPOCH_DAY`, `NANO_OF_DAY`, `INSTANT_SECONDS`.
-- Với field không được hỗ trợ, **cả hai đều không hợp lệ**. `getLong` không tự bổ sung thông tin zone/offset.
+Both read a `TemporalField`, yet they **are not interchangeable**:
+- `get(field)` returns `int`. Some fields have a **value domain that can exceed `int`**, so the method rejects that field with an exception even if the **current value** happens to be small.
+- `getLong(field)` returns `long`, suitable for fields like `EPOCH_DAY`, `NANO_OF_DAY`, and `INSTANT_SECONDS`.
+- For unsupported fields, **both are invalid**. `getLong` does not synthesize missing zone/offset information.
 
-Ví dụ `date.get(ChronoField.EPOCH_DAY)` có thể ném `UnsupportedTemporalTypeException` mặc dù `date.getLong(EPOCH_DAY)` hiện chỉ trả 19782 (nằm trong miền int); nguyên nhân là **miền tổng thể của field**, không phải riêng giá trị này.
+For example, `date.get(ChronoField.EPOCH_DAY)` can throw `UnsupportedTemporalTypeException` even though `date.getLong(EPOCH_DAY)` currently returns only `19782` (within the `int` range); the reason is the **overall range of the field**, not this particular value.
 
-Tương tự, `time.get(ChronoField.NANO_OF_DAY)` không phải cách đọc đúng; dùng `getLong` hoặc `time.toNanoOfDay()`.
+Similarly, `time.get(ChronoField.NANO_OF_DAY)` is not the right way to read it; use `getLong` or `time.toNanoOfDay()`.
 
-Một số API có getter chuyên biệt dễ hiểu hơn:
-- `LocalDate.toEpochDay()` trả `long`.
-- `LocalTime.toNanoOfDay()` trả `long`.
-- `Instant.getEpochSecond()` trả `long`.
-- `Instant.getNano()` trả nano bên trong giây.
+Some APIs have clearer specialized getters:
+- `LocalDate.toEpochDay()` returns `long`.
+- `LocalTime.toNanoOfDay()` returns `long`.
+- `Instant.getEpochSecond()` returns `long`.
+- `Instant.getNano()` returns the nanoseconds within the second.
 
-Không viết ép kiểu `(int) date.getLong(EPOCH_DAY)` mà không biết miền dữ liệu có thể vượt int trong tương lai.
+Do not cast `(int) date.getLong(EPOCH_DAY)` without knowing whether the data range could exceed `int` in the future.
 
-## 7. `range(field)` và `ValueRange`: tính hợp lệ phụ thuộc ngữ cảnh
+## 7. `range(field)` and `ValueRange`: Context-Dependent Validity
 
-`TemporalField.range()` cung cấp **miền tổng quát** của field. `temporal.range(field)` cung cấp miền **được tinh chỉnh theo temporal cụ thể**, nếu type hỗ trợ.
+`TemporalField.range()` provides the **general range** of the field. `temporal.range(field)` provides the range **refined for the specific temporal**, if supported by the type.
 
 ```java
 ValueRange generic =
@@ -221,15 +221,15 @@ ValueRange feb2024 =
                  .range(ChronoField.DAY_OF_MONTH);
 ```
 
-Hai đối tượng có nội dung khác nhau:
-- `generic` trả `1 - 28/31`: tồn tại tháng có 28, 29, 30 hoặc 31 ngày.
-- `feb2024` trả `1 - 29`: tháng 2/2024 có 29 ngày.
-- `generic.isValidValue(31)` là `true`, vì một số tháng có ngày 31.
-- `feb2024.isValidValue(31)` là `false`, vì **tháng 2/2024 không có ngày 31**.
+The two objects contain different values:
+- `generic` returns `1 - 28/31`: there exist months with 28, 29, 30, or 31 days.
+- `feb2024` returns `1 - 29`: February 2024 has 29 days.
+- `generic.isValidValue(31)` is `true`, because some months have day 31.
+- `feb2024.isValidValue(31)` is `false`, because **February 2024 has no day 31**.
 
-`ValueRange` có các phương thức `isValidValue(long)`, `isValidIntValue(long)`, `checkValidValue(long, field)`, `checkValidIntValue(long, field)`. Kết quả phụ thuộc **range bạn lấy**.
+`ValueRange` has methods `isValidValue(long)`, `isValidIntValue(long)`, `checkValidValue(long, field)`, and `checkValidIntValue(long, field)`. The result depends on **which range you obtained**.
 
-Nếu bạn chưa có một `LocalDate` mà chỉ có năm/tháng từ form, dùng:
+If you do not yet have a `LocalDate` and only have year/month from a form, use:
 
 ```java
 YearMonth ym = YearMonth.of(2024, 2);
@@ -237,15 +237,15 @@ boolean valid29 = ym.isValidDay(29); // true
 boolean valid30 = ym.isValidDay(30); // false
 ```
 
-Đoạn minh họa trong phương thức có import `java.time.YearMonth`. **Không dùng range tổng quát để xác nhận 31/2 là ngày có thật**. Nếu year/month tự không hợp lệ (ví dụ tháng 13), `YearMonth.of(...)` ném `DateTimeException`.
+Illustrative snippet inside a method importing `java.time.YearMonth`. **Do not use the general range to validate Feb 31 as a real date**. If the year/month itself is invalid (e.g., month 13), `YearMonth.of(...)` throws `DateTimeException`.
 
-### `isSupported` khác `isValidValue`
+### `isSupported` vs. `isValidValue`
 
-`isSupported(field)` trả lời **kiểu temporal có field đó không**. `range(field).isValidValue(value)` kiểm tra **giá trị có nằm trong một miền cho field ấy không**. Hai phương thức không thay nhau được: một `LocalDate` hỗ trợ `DAY_OF_MONTH` nhưng không chấp nhận giá trị 30 nếu bản thân ngày thuộc tháng 2/2024.
+`isSupported(field)` answers **whether the temporal type has that field**. `range(field).isValidValue(value)` checks **whether a value falls within a range for that field**. The two methods are not interchangeable: a `LocalDate` supports `DAY_OF_MONTH` yet rejects the value `30` if the date itself is in February 2024.
 
-## 8. Chương trình Java: range tinh chỉnh và các ngoại lệ
+## 8. Java Program: Refined Ranges and Exceptions
 
-Tạo `RangeAndErrorDemo.java`:
+Create `RangeAndErrorDemo.java`:
 
 ```java
 import java.time.*;
@@ -326,37 +326,37 @@ get nano of day = UnsupportedTemporalTypeException
 range valid int = true
 ```
 
-**Giải thích thêm về `with(field,value)`:** `date.with(DAY_OF_MONTH, 30)` không hợp lệ cho tháng 2/2024 nên ném exception. Nhưng `date.with(MONTH_OF_YEAR, 4)` đổi sang tháng 4 và trả ngày **29/4** (vẫn tồn tại). Một số phép điều chỉnh tháng/năm khác còn có thể điều chỉnh về ngày cuối tháng nếu day-of-month cũ vượt miền tháng mới. Đừng dùng `with` thay cho xác thực input người dùng.
+**Further explanation of `with(field,value)`:** `date.with(DAY_OF_MONTH, 30)` is invalid for February 2024 and throws an exception. However, `date.with(MONTH_OF_YEAR, 4)` switches to April and returns **April 29** (which still exists). Other month/year adjustments may even adjust to the last day of the month if the old day-of-month exceeds the new month's range. Do not use `with` as a substitute for user input validation.
 
-## 9. `ChronoUnit`: các đơn vị cộng/trừ và đo khoảng
+## 9. `ChronoUnit`: Units for Addition/Subtraction and Span Measurement
 
-`ChronoUnit` là enum triển khai `TemporalUnit`. Các nhóm thường gặp:
+`ChronoUnit` is an enum implementing `TemporalUnit`. Common groups:
 
-| Nhóm | Unit | Ví dụ |
+| Group | Unit | Example |
 | --- | --- | --- |
-| Thời gian | `NANOS` | Cộng 100 nano |
-| Thời gian | `MICROS`, `MILLIS` | Cộng micro/milliseconds |
-| Thời gian | `SECONDS`, `MINUTES` | Cộng giây/phút |
-| Thời gian | `HOURS`, `HALF_DAYS` | Cộng giờ/nửa ngày |
-| Lịch | `DAYS`, `WEEKS` | Ngày/tuần lịch |
-| Lịch | `MONTHS`, `YEARS` | Tháng/năm lịch |
-| Lịch | `DECADES`, `CENTURIES`, `MILLENNIA` | Khoảng lịch lớn |
-| Lịch | `ERAS` | Chuyển era khi type hỗ trợ |
-| Không phải một lượng cộng bình thường | `FOREVER` | Unit vô hạn, thường không được type hỗ trợ cho `plus/until` |
+| Time | `NANOS` | Add 100 nanoseconds |
+| Time | `MICROS`, `MILLIS` | Add micro/milliseconds |
+| Time | `SECONDS`, `MINUTES` | Add seconds/minutes |
+| Time | `HOURS`, `HALF_DAYS` | Add hours/half-days |
+| Calendar | `DAYS`, `WEEKS` | Calendar days/weeks |
+| Calendar | `MONTHS`, `YEARS` | Calendar months/years |
+| Calendar | `DECADES`, `CENTURIES`, `MILLENNIA` | Large calendar spans |
+| Calendar | `ERAS` | Switch era when supported by the type |
+| Not a normal additive amount | `FOREVER` | Infinite unit, typically unsupported by types for `plus/until` |
 
-Không phải `ChronoUnit` nào cũng dùng được với mọi type.
+Not every `ChronoUnit` works with every type.
 
-**`ChronoUnit.DAYS` là một unit ngày; khi áp dụng với `LocalDate`, nó là ngày theo lịch.** Trên `Instant`, `DAYS` có nghĩa 86.400 giây vì Instant là timeline và không mang timezone. Với `ZonedDateTime`, cộng ngày dùng nghĩa lịch và có thể khác đúng 24 giờ elapsed qua DST. Vì vậy, **cùng tên unit có thể mang ý nghĩa calendar/timeline khác nhau tùy type**.
+**`ChronoUnit.DAYS` is a day unit; when applied to `LocalDate`, it means a calendar day.** On `Instant`, `DAYS` means 86,400 seconds because `Instant` is on the timeline and has no time zone. With `ZonedDateTime`, adding days uses calendar semantics and may differ from exact 24 elapsed hours across DST. Thus, **the same unit name can carry different calendar/timeline meanings depending on the type**.
 
-### Phân loại unit
+### Classifying Units
 
-`ChronoUnit.DAYS.isDateBased()` là true; `ChronoUnit.HOURS.isTimeBased()` là true. `isDurationEstimated()` cho biết độ dài unit là ước tính (điển hình những đơn vị date-based như tháng/năm/ngày trong bối cảnh lịch vùng), không khẳng định mỗi tháng có cùng số nanoseconds.
+`ChronoUnit.DAYS.isDateBased()` is true; `ChronoUnit.HOURS.isTimeBased()` is true. `isDurationEstimated()` indicates whether the unit's length is estimated (typically date-based units like months/years/days in a zoned calendar context), without asserting that every month has the exact same number of nanoseconds.
 
-`ChronoUnit.MONTHS.getDuration()` trả một **khoảng ước lượng** dùng trong API unit, **không** có nghĩa mọi tháng thật đều dài bằng duration ấy. Thời gian thực của “một tháng” phụ thuộc tháng/năm và zone. Không dùng duration ước lượng của MONTHS để tính ngày kết thúc kỳ kế toán.
+`ChronoUnit.MONTHS.getDuration()` returns an **estimated duration** used in the unit API; it does **not** mean every real month has that exact duration. The real duration of "one month" depends on month/year and zone. Do not use the estimated duration of `MONTHS` to compute accounting period end dates.
 
-## 10. Kiểm tra hỗ trợ unit bằng `isSupported(TemporalUnit)`
+## 10. Checking Unit Support with `isSupported(TemporalUnit)`
 
-`Temporal.isSupported(TemporalUnit)` kiểm tra **đơn vị có thể dùng để cộng/trừ với type đó**. Ví dụ:
+`Temporal.isSupported(TemporalUnit)` checks **whether a unit can be used for addition/subtraction on that type**. For example:
 
 ```java
 LocalDate date = LocalDate.of(2024, 2, 28);
@@ -369,29 +369,29 @@ time.isSupported(ChronoUnit.MINUTES); // true
 time.isSupported(ChronoUnit.DAYS);    // false
 ```
 
-Đoạn minh họa đã import `java.time.*` và `java.time.temporal.ChronoUnit`.
+Illustrative snippet importing `java.time.*` and `java.time.temporal.ChronoUnit`.
 
-Bảng minh họa:
+Summary table:
 
 | Temporal | `DAYS` | `HOURS` | `MONTHS` |
 | --- | --- | --- | --- |
 | `LocalDate` | true | **false** | true |
 | `LocalTime` | **false** | true | **false** |
 | `LocalDateTime` | true | true | true |
-| `Instant` | true (mỗi ngày = 24 giờ trên timeline) | true | **false** |
+| `Instant` | true (each day = 24 hours on timeline) | true | **false** |
 | `ZonedDateTime` | true | true | true |
 
-`LocalDate.plus(1, ChronoUnit.HOURS)` ném `UnsupportedTemporalTypeException`. Đây là lỗi **unit không thuộc khả năng type**, không phải “trường giờ có giá trị 0”. `LocalTime.plus(2, HOURS)` có thể wrap giờ đồng hồ sang ngày khác theo giờ trong ngày nhưng không lưu số ngày đã trôi qua.
+`LocalDate.plus(1, ChronoUnit.HOURS)` throws `UnsupportedTemporalTypeException`. This is an error because the **unit is outside the type's capabilities**, not because "the hour field is 0". `LocalTime.plus(2, HOURS)` wraps the clock hour past midnight into another day's time-of-day, but does not track elapsed days.
 
-**Đừng nhầm**:
-- `date.isSupported(ChronoField.DAY_OF_MONTH)` là **kiểm tra field**.
-- `date.isSupported(ChronoUnit.DAYS)` là **kiểm tra unit**.
+**Do not confuse**:
+- `date.isSupported(ChronoField.DAY_OF_MONTH)` is a **field check**.
+- `date.isSupported(ChronoUnit.DAYS)` is a **unit check**.
 
-Cùng tên method, nhưng **tham số là interface khác nhau**. Biến typed `TemporalAccessor` chỉ có overload cho `TemporalField`; để gọi overload cho `TemporalUnit`, cần đối tượng `Temporal`.
+Same method name, yet **the parameters are different interfaces**. A variable typed as `TemporalAccessor` only has the `TemporalField` overload; to call the `TemporalUnit` overload, you need a `Temporal` object.
 
-## 11. Đếm unit bằng `between` và thay đổi bằng `plus`
+## 11. Counting Units with `between` and Adjusting with `plus`
 
-Các cách viết có nghĩa tương đương cho unit được type hỗ trợ:
+Equivalent expressions for a unit supported by the type:
 
 ```java
 LocalDate start = LocalDate.of(2024, 2, 28);
@@ -402,26 +402,26 @@ long count2 = start.until(end, ChronoUnit.DAYS);
 // count1 == count2 == 2
 ```
 
-Đây là đoạn trong một phương thức với import `java.time.*` và `java.time.temporal.ChronoUnit`.
+This is a snippet inside a method importing `java.time.*` and `java.time.temporal.ChronoUnit`.
 
-Các operation tổng quát:
-- `temporal.plus(amount, unit)`: cộng một số unit, trả temporal mới theo type.
-- `temporal.minus(amount, unit)`: trừ một số unit.
-- `unit.addTo(temporal, amount)`: API chiều ngược (thường ưu tiên cách gọi trên temporal cho dễ đọc).
-- `unit.between(start, end)`: trả số unit hoàn chỉnh giữa hai temporal hợp lệ, theo hướng start → end.
-- `temporal.until(end, unit)`: biểu đạt tương ứng với `between`.
+General operations:
+- `temporal.plus(amount, unit)`: adds a number of units, returning a new temporal of that type.
+- `temporal.minus(amount, unit)`: subtracts a number of units.
+- `unit.addTo(temporal, amount)`: reverse-direction API (calling on the temporal is usually preferred for readability).
+- `unit.between(start, end)`: returns the number of whole units between two valid temporals, in the direction `start` → `end`.
+- `temporal.until(end, unit)`: equivalent expression to `between`.
 
-**`between` không làm tròn lên** khi thiếu một phần unit. Ví dụ từ `2024-03-01T10:00` tới `2024-03-02T09:59` chưa đủ 24 giờ nên `ChronoUnit.DAYS.between(LocalDateTime, LocalDateTime)` trả **0**, dù lịch đã sang ngày hôm sau. Nếu chỉ cần khoảng cách giữa **hai LocalDate**, hãy so `toLocalDate()` để có số ngày lịch; đừng dùng kết quả "0" mà kết luận hai timestamp có cùng ngày.
+**`between` does not round up** when part of a unit is missing. For example, from `2024-03-01T10:00` to `2024-03-02T09:59` is less than 24 hours, so `ChronoUnit.DAYS.between(LocalDateTime, LocalDateTime)` returns **0**, even though the calendar has moved to the next day. If you only want the distance between **two `LocalDate` values**, compare `toLocalDate()` to get calendar days; do not conclude from a `0` result that two timestamps fall on the same date.
 
-`ChronoUnit.HOURS.between(LocalDate, LocalDate)` không hợp lệ: LocalDate không có thông tin giờ. Kiểm tra `date.isSupported(ChronoUnit.HOURS)` trước khi tính nếu type có thể thay đổi.
+`ChronoUnit.HOURS.between(LocalDate, LocalDate)` is invalid: `LocalDate` has no hour information. Check `date.isSupported(ChronoUnit.HOURS)` before computing if the type can vary.
 
-### Unit là đơn vị hoàn chỉnh, không phải Duration/Period trả về
+### A Unit Count Is Whole Units, Not a Returned Duration/Period
 
-`ChronoUnit.DAYS.between(...)` trả `long` — số lượng đơn vị. Nó không trả `Duration` hay `Period`. `Duration.between(...)` và `Period.between(...)` là API khác với mục tiêu, phạm vi type và cách biểu diễn khác nhau. Đừng cho rằng số unit `DAYS` là một timestamp hoặc một lượng giây cố định trong mọi zone.
+`ChronoUnit.DAYS.between(...)` returns a `long` — a count of units. It does not return a `Duration` or `Period`. `Duration.between(...)` and `Period.between(...)` are separate APIs with different goals, type scopes, and representations. Do not assume a count of `DAYS` units is a timestamp or a fixed number of seconds in every zone.
 
-## 12. Chương trình Java: hỗ trợ unit, between, plus và lỗi
+## 12. Java Program: Unit Support, between, plus, and Errors
 
-Tạo `UnitSupportDemo.java`:
+Create `UnitSupportDemo.java`:
 
 ```java
 import java.time.*;
@@ -513,11 +513,11 @@ unsupported date hours = UnsupportedTemporalTypeException
 unsupported between hours = UnsupportedTemporalTypeException
 ```
 
-Đây là kết quả đã chạy trên JDK. `2024-02-28` cộng 2 ngày thành `2024-03-01` vì năm 2024 có 29/2. `partial days between = 0` cho biết **chưa hoàn thành đủ một ngày** khi hai LocalDateTime cách nhau 23 giờ 59 phút, chứ không bác bỏ việc chúng thuộc hai ngày lịch khác nhau.
+This is actual output run on the JDK. `2024-02-28` plus 2 days becomes `2024-03-01` because 2024 has Feb 29. `partial days between = 0` indicates **not enough elapsed time for one whole day** when two `LocalDateTime` values are 23 hours 59 minutes apart, rather than denying that they fall on two different calendar dates.
 
-## 13. `TemporalField` và `TemporalUnit` cùng dùng cơ chế double dispatch
+## 13. `TemporalField` and `TemporalUnit` Both Use Double Dispatch
 
-Hai interface không chỉ là enum. Khi bạn gọi:
+These two interfaces are not limited to enums. When you call:
 
 ```java
 temporal.isSupported(field);
@@ -525,9 +525,9 @@ temporal.getLong(field);
 temporal.with(field, newValue);
 ```
 
-Nếu field là `ChronoField`, các lớp java.time thường xử lý trực tiếp. Nếu field là implementation khác (ví dụ `WeekFields.ISO.weekOfWeekBasedYear()`), API có thể ủy quyền đến `TemporalField` để hỏi `isSupportedBy`, `getFrom`, `rangeRefinedBy` hoặc `adjustInto` theo hợp đồng.
+If `field` is a `ChronoField`, `java.time` classes usually handle it directly. If `field` is another implementation (e.g., `WeekFields.ISO.weekOfWeekBasedYear()`), the API can delegate to `TemporalField` to invoke `isSupportedBy`, `getFrom`, `rangeRefinedBy`, or `adjustInto` per the contract.
 
-Tương tự với unit:
+Similarly for units:
 
 ```java
 temporal.isSupported(unit);
@@ -535,31 +535,31 @@ temporal.plus(amount, unit);
 temporal.until(end, unit);
 ```
 
-Nếu unit là `ChronoUnit`, type có thể xử lý trực tiếp; nếu là unit khác, các phương thức của `TemporalUnit` như `isSupportedBy`, `addTo`, `between` có thể được gọi. Đây là **cơ chế mở rộng** hợp lệ của `java.time.temporal`.
+If `unit` is a `ChronoUnit`, the type may handle it directly; if it is another unit, methods of `TemporalUnit` such as `isSupportedBy`, `addTo`, and `between` may be called. This is a valid **extension mechanism** of `java.time.temporal`.
 
-Các ví dụ trên là **mã khái niệm có biến `temporal`, `field`, `unit`, `newValue`, `amount` và `end` đã tồn tại**, không phải class độc lập. Khi dùng code generic, kiểm tra hỗ trợ là bước cần thiết, đặc biệt nếu trường/đơn vị đến từ thư viện bên ngoài.
+The snippets above are **conceptual code assuming `temporal`, `field`, `unit`, `newValue`, `amount`, and `end` already exist**, not standalone classes. When writing generic code, checking support is a necessary step, especially if fields/units come from external libraries.
 
-### Một số method trên interface
+### Selected Interface Methods
 
 `TemporalField`:
-- `getBaseUnit()`: đơn vị cơ sở của field, ví dụ `DAY_OF_MONTH` thường dùng `DAYS`.
-- `getRangeUnit()`: đơn vị bao lấy field, ví dụ `DAY_OF_MONTH` có phạm vi `MONTHS`.
-- `isDateBased()` / `isTimeBased()`: phân loại field.
-- `range()` / `rangeRefinedBy(temporal)`: miền chung và miền cụ thể.
-- `isSupportedBy(temporal)` / `getFrom(temporal)`: kiểm tra/truy vấn.
-- `adjustInto(temporal, value)`: tạo temporal được điều chỉnh.
+- `getBaseUnit()`: the base unit of the field, e.g., `DAY_OF_MONTH` typically uses `DAYS`.
+- `getRangeUnit()`: the enclosing range unit of the field, e.g., `DAY_OF_MONTH` has range unit `MONTHS`.
+- `isDateBased()` / `isTimeBased()`: classifies the field.
+- `range()` / `rangeRefinedBy(temporal)`: general range and refined range.
+- `isSupportedBy(temporal)` / `getFrom(temporal)`: check/query.
+- `adjustInto(temporal, value)`: creates an adjusted temporal.
 
 `TemporalUnit`:
-- `getDuration()`: duration đại diện hoặc ước lượng của unit.
-- `isDurationEstimated()`, `isDateBased()`, `isTimeBased()`: mô tả đặc điểm.
-- `isSupportedBy(temporal)`: khả năng áp dụng unit.
-- `addTo(temporal, amount)` / `between(a,b)`: cộng và đếm.
+- `getDuration()`: representative or estimated duration of the unit.
+- `isDurationEstimated()`, `isDateBased()`, `isTimeBased()`: describe characteristics.
+- `isSupportedBy(temporal)`: applicability of the unit.
+- `addTo(temporal, amount)` / `between(a,b)`: addition and counting.
 
-**Nên gọi qua giá trị temporal** (ví dụ `date.isSupported(field)`, `date.getLong(field)`, `date.plus(2, unit)`) thay vì trực tiếp gọi ngược trên field/unit, trừ khi bạn đang triển khai abstraction.
+**Prefer calling via the temporal value** (e.g., `date.isSupported(field)`, `date.getLong(field)`, `date.plus(2, unit)`) instead of invoking the reverse methods directly on field/unit, unless you are implementing the abstraction itself.
 
-## 14. Viết hàm đọc field an toàn với `TemporalAccessor`
+## 14. Writing Safe Field-Reading Functions with `TemporalAccessor`
 
-Hàm generic nhận `TemporalAccessor` có thể mô tả giá trị mà không áp đặt rằng mỗi type có đủ ngày giờ:
+A generic function accepting `TemporalAccessor` can describe a value without enforcing that every type contains both date and time:
 
 ```java
 static String simpleSummary(TemporalAccessor value) {
@@ -582,30 +582,30 @@ static String simpleSummary(TemporalAccessor value) {
 }
 ```
 
-Đây là **method minh họa đặt trong class có import `java.time.temporal.*`**. Nó có thể được gọi với `LocalDate`, `LocalTime`, `LocalDateTime` hoặc `Instant`. Không dùng `get(ChronoField.INSTANT_SECONDS)` vì field này cần `long`.
+This is an **illustrative method inside a class importing `java.time.temporal.*`**. It can be called with `LocalDate`, `LocalTime`, `LocalDateTime`, or `Instant`. Do not use `get(ChronoField.INSTANT_SECONDS)` because that field requires `long`.
 
-**`isSupported(field)` là bước kiểm tra khả năng, không phải “bắt mọi lỗi”.** Các implementation custom của field có thể lỗi tính toán, overflow hoặc gặp trạng thái không hợp lệ dù hỗ trợ field. Đừng catch mọi exception rồi âm thầm dùng 0. Nếu việc thiếu field là hợp lệ, biểu diễn nó bằng kết quả tùy chọn (ví dụ `OptionalLong`) hoặc quyết định fallback theo domain.
+**`isSupported(field)` is a capability check, not a "catch-all error guard".** Custom field implementations can fail calculations, overflow, or encounter invalid states even when the field is supported. Do not catch every exception and silently return 0. If a missing field is valid, represent it with an optional result (such as `OptionalLong`) or choose a domain-appropriate fallback.
 
-Không nên tự gán `0` cho field không tồn tại, vì `HOUR_OF_DAY = 0` nghĩa là **giờ 00:00 thật** đối với temporal có giờ, khác hoàn toàn “không chứa thông tin giờ”.
+Do not default missing fields to `0`, because `HOUR_OF_DAY = 0` means **actual 00:00** for a temporal with hours, which is completely different from "contains no hour information".
 
-## 15. `TemporalQuery` và `TemporalQueries.precision()`
+## 15. `TemporalQuery` and `TemporalQueries.precision()`
 
-`TemporalAccessor.query(TemporalQuery<R>)` hỗ trợ các truy vấn chung về date-time. `TemporalQueries` cung cấp truy vấn có sẵn như `precision()`, `zone()`, `offset()`, `localDate()`, `localTime()` và chronology khi type hỗ trợ.
+`TemporalAccessor.query(TemporalQuery<R>)` supports general queries over date-time values. `TemporalQueries` provides built-in queries such as `precision()`, `zone()`, `offset()`, `localDate()`, `localTime()`, and `chronology()` when supported by the type.
 
-`TemporalQueries.precision()` trả **đơn vị chính xác nhỏ nhất mà type biểu diễn theo hợp đồng**, ví dụ:
+`TemporalQueries.precision()` returns the **smallest precision unit represented by the type per its contract**, for example:
 - `LocalDate` → `DAYS`.
 - `LocalTime` → `NANOS`.
 - `LocalDateTime` → `NANOS`.
 - `Instant` → `NANOS`.
 - `YearMonth` → `MONTHS`.
 
-Điều này **không có nghĩa Clock đang chạy đo đúng từng nanosecond**. Precision ở đây là đặc tính biểu diễn của type; resolution/accuracy vật lý của đồng hồ hệ thống là câu chuyện khác.
+This **does not mean a running `Clock` actually measures accurately to the nanosecond**. Precision here is a representational property of the type; physical resolution/accuracy of the system clock is a separate matter.
 
-Nếu truy vấn không có câu trả lời thích hợp, `query(...)` có thể trả `null` tùy query/type. Không coi mọi query là bắt buộc trả giá trị khác null. Khi chỉ muốn biết một field cụ thể được hỗ trợ, `isSupported(field)` rõ ràng hơn việc thử suy ra qua precision.
+If a query has no appropriate answer, `query(...)` may return `null` depending on the query/type. Do not treat every query as guaranteed to return a non-null value. When you only want to know whether a specific field is supported, `isSupported(field)` is clearer than trying to infer it from `precision`.
 
-## 16. Chương trình Java: đọc các TemporalAccessor khác nhau
+## 16. Java Program: Reading Different TemporalAccessors
 
-Tạo `GenericTemporalDemo.java`:
+Create `GenericTemporalDemo.java`:
 
 ```java
 import java.time.*;
@@ -668,27 +668,27 @@ Instant precision=Nanos epochSecond=1709164800
 Month precision = Months
 ```
 
-Kết quả cho thấy utility không hỏi `YEAR` của `Instant` hay `HOUR_OF_DAY` của `LocalDate`. Các trường khác nhau được đọc **có điều kiện**. `precision=Days` không biến `LocalDate` thành `Duration`, cũng không có nghĩa ngày lịch bằng đúng 86.400 giây trong mọi zone.
+The output shows that the utility does not ask `Instant` for `YEAR` or `LocalDate` for `HOUR_OF_DAY`. Different fields are read **conditionally**. `precision=Days` does not turn `LocalDate` into a `Duration`, nor does it mean a calendar day equals exactly 86,400 seconds in every zone.
 
-## 17. Các field và unit mở rộng: `IsoFields` và `WeekFields`
+## 17. Extended Fields and Units: `IsoFields` and `WeekFields`
 
-Không phải mọi field là `ChronoField`. Ví dụ:
-- `IsoFields.QUARTER_OF_YEAR`: quý ISO trong năm, từ 1 đến 4.
-- `IsoFields.DAY_OF_QUARTER`: ngày trong quý.
-- `IsoFields.WEEK_BASED_YEAR`: **năm theo tuần ISO**, khác calendar year.
-- `IsoFields.WEEK_OF_WEEK_BASED_YEAR`: số tuần của week-based-year.
-- `WeekFields.ISO.weekBasedYear()` và `weekOfWeekBasedYear()`: trường tuần theo quy tắc ISO.
-- `IsoFields.QUARTER_YEARS`: một `TemporalUnit` cho các quý năm.
+Not all fields belong to `ChronoField`. For example:
+- `IsoFields.QUARTER_OF_YEAR`: ISO quarter of the year, from 1 to 4.
+- `IsoFields.DAY_OF_QUARTER`: day within the quarter.
+- `IsoFields.WEEK_BASED_YEAR`: **ISO week-based year**, distinct from calendar year.
+- `IsoFields.WEEK_OF_WEEK_BASED_YEAR`: week number within the week-based year.
+- `WeekFields.ISO.weekBasedYear()` and `weekOfWeekBasedYear()`: week fields according to ISO rules.
+- `IsoFields.QUARTER_YEARS`: a `TemporalUnit` for quarter-years.
 
-Đây là các API còn dùng được trong Java 8+ và minh họa cơ chế mở rộng field/unit. `LocalDate` có thể hỗ trợ những field/unit này thông qua tính toán dựa trên các `ChronoField` cơ sở.
+These APIs remain available in Java 8+ and illustrate the field/unit extension mechanism. `LocalDate` can support these fields/units by computing them from its underlying `ChronoField` values.
 
-**Cẩn thận `YEAR` khác `WEEK_BASED_YEAR`.** Ngày `2019-12-30` thuộc calendar year **2019** nhưng ISO week-based-year **2020**, tuần 1. Nếu formatter dùng `YYYY` (week-based-year) thay vì `uuuu` (proleptic calendar year), kết quả tại cuối tháng 12 có thể trông “sang năm mới” quá sớm.
+**Be careful: `YEAR` differs from `WEEK_BASED_YEAR`.** The date `2019-12-30` belongs to calendar year **2019** yet ISO week-based year **2020**, week 1. If a formatter uses `YYYY` (week-based year) instead of `uuuu` (proleptic calendar year), dates at the end of December can appear to "roll into the new year" too early.
 
-`WeekFields.ISO` xác định tuần bắt đầu thứ Hai, tuần 1 cần ít nhất bốn ngày trong năm. Với các quốc gia hoặc quy định khác, tuần bắt đầu ngày nào và quy tắc tuần 1 có thể khác; không mặc định mọi hệ thống báo cáo dùng tuần ISO.
+`WeekFields.ISO` defines weeks starting on Monday, with week 1 requiring at least four days in the new year. For other countries or regulations, the week start day and week-1 rule may differ; do not assume every reporting system uses ISO weeks.
 
-## 18. Chương trình Java: field tuần/quý và unit QUARTER_YEARS
+## 18. Java Program: Week/Quarter Fields and the QUARTER_YEARS Unit
 
-Tạo `IsoWeekDemo.java`:
+Create `IsoWeekDemo.java`:
 
 ```java
 import java.time.*;
@@ -745,15 +745,15 @@ quarter years add = 2020-03-30
 date supports quarter years = true
 ```
 
-`LocalTime.NOON` không biết ngày nào trong tuần/năm nên không hỗ trợ field week-based-year. `LocalDate` đủ thông tin lịch để tính được. Cộng `1 QUARTER_YEARS` từ `2019-12-30` tương ứng ba tháng lịch cho kết quả `2020-03-30`, không phải một lượng giây cố định.
+`LocalTime.NOON` does not know the day of week or year, so it does not support week-based-year fields. `LocalDate` has sufficient calendar information to compute them. Adding `1 QUARTER_YEARS` from `2019-12-30` corresponds to three calendar months, yielding `2020-03-30`, rather than a fixed number of seconds.
 
-Đừng dùng field tuần của ISO trong dữ liệu report có **quy tắc tuần riêng** mà không xác nhận hợp đồng; chọn `WeekFields` phù hợp.
+Do not use ISO week fields in report data that follows **custom week rules** without verifying the contract; choose an appropriate `WeekFields`.
 
-## 19. Tình huống Unit có cùng tên nhưng semantics khác nhau theo Temporal
+## 19. Case Study: Same Unit Name, Different Semantics Across Temporals
 
-Đây là phần quan trọng khi xây API tổng quát:
+This is critical when building generic APIs:
 
-`ChronoUnit.DAYS` trong hai biểu thức:
+`ChronoUnit.DAYS` in these two expressions:
 
 ```java
 Instant instant = Instant.parse(
@@ -763,7 +763,7 @@ Instant nextInstant =
         instant.plus(1, ChronoUnit.DAYS);
 ```
 
-và:
+and:
 
 ```java
 ZonedDateTime ny = ZonedDateTime.of(
@@ -774,18 +774,18 @@ ZonedDateTime nextLocalDay =
         ny.plus(1, ChronoUnit.DAYS);
 ```
 
-**không có cùng ngữ nghĩa elapsed tại DST transition**:
-- Với `Instant`, cộng `DAYS` tương ứng 86.400 giây trên timeline.
-- Với `ZonedDateTime`, cộng `DAYS` làm phép cộng theo lịch địa phương rồi giải quyết offset; qua ngày New York đổi DST, từ trưa 09/03/2024 tới trưa 10/03/2024 chỉ trôi qua **23 giờ**.
-- `ZonedDateTime.plus(24, ChronoUnit.HOURS)` cộng 24 giờ timeline và có thể ra **13:00** địa phương.
+**does not have the same elapsed semantics across a DST transition**:
+- For `Instant`, adding `DAYS` corresponds to 86,400 seconds on the timeline.
+- For `ZonedDateTime`, adding `DAYS` performs local calendar addition and then resolves the offset; across New York's DST transition, from noon `2024-03-09` to noon `2024-03-10` only **23 hours** elapse.
+- `ZonedDateTime.plus(24, ChronoUnit.HOURS)` adds 24 timeline hours and can produce **13:00** local time.
 
-Vì vậy `isSupported(unit) == true` chỉ nói **có thể áp dụng unit**, không bảo đảm mọi type hiểu operation đó như một số giây cố định. Chọn kiểu temporal và unit phải dựa trên domain. Với timeout dùng elapsed timer/`Duration`; với chu kỳ ngày theo vùng dùng lịch/zone.
+Therefore, `isSupported(unit) == true` only states **the unit can be applied**; it does not guarantee every type interprets that operation as a fixed number of seconds. Choosing the temporal type and unit must be domain-driven. For timeouts use an elapsed timer/`Duration`; for regional daily schedules use calendar/zone types.
 
-Không tự đổi `Period.ofDays(1)` thành `Duration.ofDays(1)` trong ứng dụng đặt lịch ở vùng có DST. Một period ngày lịch và một duration 24 giờ có mục tiêu khác nhau.
+Do not swap `Period.ofDays(1)` for `Duration.ofDays(1)` in a scheduling application for a DST zone. A calendar-day period and a 24-hour duration serve different purposes.
 
-## 20. `Clock`: nguồn hiện tại không phải TemporalField hoặc TemporalUnit
+## 20. `Clock`: A Source of "Now", Not a TemporalField or TemporalUnit
 
-`java.time.Clock` là abstraction cung cấp **thời điểm hiện tại cùng ZoneId**. Nó **không** phải một `TemporalField` hay `TemporalUnit` và không được hỏi `clock.isSupported(ChronoUnit.HOURS)`. Bạn phải lấy giá trị ngày giờ từ Clock rồi hỏi kiểu đó:
+`java.time.Clock` is an abstraction providing **the current instant along with a ZoneId**. It is **not** a `TemporalField` or `TemporalUnit`, and you cannot ask `clock.isSupported(ChronoUnit.HOURS)`. You must obtain a date-time value from the `Clock` and then query that type:
 
 ```java
 Clock clock = Clock.fixed(
@@ -801,13 +801,13 @@ long epochSeconds =
         eventTime.getLong(ChronoField.INSTANT_SECONDS);
 ```
 
-Đoạn minh họa trong phương thức với import `java.time.*` và `java.time.temporal.*`. `Clock.fixed` hữu ích cho test tái lập; còn production có thể sử dụng `Clock.systemUTC()` hoặc `Clock.system(zone)` tùy nhu cầu. **Clock không biến LocalDate thành kiểu có giờ**, và việc lấy LocalDate từ Clock áp dụng zone của Clock.
+Illustrative snippet inside a method importing `java.time.*` and `java.time.temporal.*`. `Clock.fixed` is useful for reproducible tests; production can use `Clock.systemUTC()` or `Clock.system(zone)` as needed. **`Clock` does not turn `LocalDate` into a time-bearing type**, and obtaining a `LocalDate` from a `Clock` applies the Clock's zone.
 
-Tại `2024-06-15T18:30Z`, giờ Việt Nam là `01:30` ngày **16/6/2024**. Chỉ lấy `LocalDate` theo UTC và giả định là ngày Việt Nam sẽ sai ở mốc này.
+At `2024-06-15T18:30Z`, Vietnam time is `01:30` on **2024-06-16**. Taking only the UTC `LocalDate` and assuming it is Vietnam's date would be wrong at this boundary.
 
-## 21. Chương trình Java: Clock, TemporalField và TemporalUnit
+## 21. Java Program: Clock, TemporalField, and TemporalUnit
 
-Tạo `ClockTemporalDemo.java`:
+Create `ClockTemporalDemo.java`:
 
 ```java
 import java.time.*;
@@ -853,19 +853,19 @@ localDate month field = 6
 localDate supports HOURS = false
 ```
 
-Cùng một Clock có Instant xác định, `LocalDate.now(clock)` nhận ngày theo zone được gắn trên Clock. Sau đó khả năng đọc/cộng là của **LocalDate** chứ không phải của Clock.
+From the same `Clock` with a fixed `Instant`, `LocalDate.now(clock)` obtains the date in the zone attached to the `Clock`. Subsequent read/add capabilities belong to **`LocalDate`**, not to `Clock`.
 
-Đừng dùng `Clock.fixed` như giải pháp cho `System.nanoTime()` hay để mô phỏng độ trễ CPU; nó là abstraction thời điểm hiện tại, phù hợp với kiểm thử các trường ngày giờ theo zone. Một ticker elapsed giả lập là khái niệm khác.
+Do not use `Clock.fixed` as a replacement for `System.nanoTime()` or to simulate CPU latency; it is an abstraction of the current instant suitable for testing zoned date-time fields. A simulated elapsed ticker is a different concept.
 
-## 22. Exception và kiểm tra hỗ trợ: khi nào bắt lỗi, khi nào từ chối trước?
+## 22. Exceptions and Support Checks: When to Catch vs. Reject Upfront?
 
-Các ngoại lệ thường gặp:
-- **`UnsupportedTemporalTypeException`**: field/unit không được type hỗ trợ, ví dụ `date.get(HOUR_OF_DAY)`, `date.plus(1,HOURS)`.
-- **`DateTimeException`**: họ ngoại lệ ngày giờ, ví dụ đặt ngày trong tháng không tồn tại qua `date.with(DAY_OF_MONTH, 30)` ở tháng 2.
-- **`ArithmeticException`**: có thể xuất hiện nếu một phép toán temporal vượt miền số/hỗ trợ theo hợp đồng, ví dụ tính toán lớn.
-- **`NullPointerException`**: có thể xảy ra khi truyền một field/unit hoặc temporal null vào API yêu cầu non-null.
+Common exceptions:
+- **`UnsupportedTemporalTypeException`**: field/unit is unsupported by the type, e.g., `date.get(HOUR_OF_DAY)`, `date.plus(1,HOURS)`.
+- **`DateTimeException`**: date-time exception family, e.g., setting a nonexistent day of month via `date.with(DAY_OF_MONTH, 30)` in February.
+- **`ArithmeticException`**: may occur if a temporal calculation overflows numeric/supported bounds per contract, e.g., very large calculations.
+- **`NullPointerException`**: may occur when passing a null field/unit or temporal into an API requiring non-null.
 
-Không nên code generic theo kiểu:
+Do not write generic code like this:
 
 ```java
 try {
@@ -875,9 +875,9 @@ try {
 }
 ```
 
-Đây là **phản ví dụ bên trong phương thức** có `temporal` đã xác định. Kết quả `0` vừa có thể mang nghĩa **00:00** vừa có thể che việc **không hề có giờ**, gây bug nghiệp vụ. Nếu thiếu field là điều dự kiến, kiểm tra `isSupported` và có kiểu biểu diễn trạng thái rõ ràng.
+This is an **anti-pattern inside a method** with `temporal` already defined. A result of `0` could mean **00:00** while simultaneously masking **having no hour at all**, causing business bugs. If a missing field is expected, check `isSupported` and use a type that clearly represents the state.
 
-Ví dụ helper minh họa:
+Illustrative helper example:
 
 ```java
 static java.util.OptionalInt hourIfPresent(
@@ -891,140 +891,140 @@ static java.util.OptionalInt hourIfPresent(
 }
 ```
 
-Đoạn trên nằm trong class đã import `java.time.temporal.*`. `OptionalInt.empty()` khác một giờ có giá trị 0. Nếu hệ thống **bắt buộc có giờ**, một lỗi validation rõ ràng có thể tốt hơn Optional; điều đó phụ thuộc hợp đồng của caller.
+This snippet lives inside a class importing `java.time.temporal.*`. `OptionalInt.empty()` is distinct from an hour value of `0`. If the system **requires an hour**, a clear validation error may be better than `Optional`; that depends on the caller's contract.
 
-### Không over-check các getter đã biết type
+### Do Not Over-Check Known-Type Getters
 
-`LocalDate date` luôn có trường năm/tháng/ngày hợp lệ theo type; không cần mỗi lần gọi `date.getYear()` lại `isSupported(YEAR)`. Với utility generic nhận `TemporalAccessor`, mức kiểm tra khác vì kiểu đầu vào có thể là LocalDate, LocalTime hoặc Instant.
+A `LocalDate date` always has valid year/month/day fields by type; there is no need to call `isSupported(YEAR)` every time before `date.getYear()`. For generic utilities accepting `TemporalAccessor`, the check level differs because the input type might be `LocalDate`, `LocalTime`, or `Instant`.
 
-### isSupported có đủ để không bao giờ ném exception không?
+### Is `isSupported` Enough to Guarantee No Exception Is Ever Thrown?
 
-Không. Nó xác định khả năng type hỗ trợ field/unit; giá trị mới vẫn có thể sai miền, phép toán có thể overflow, dữ liệu custom `TemporalField` có thể có giới hạn riêng, hoặc parameter có thể không phù hợp. **isSupported ≠ validate mọi giá trị ≠ try/catch mọi lỗi**.
+No. It determines whether the type supports the field/unit; a new value can still be out of range, arithmetic can overflow, a custom `TemporalField` may have its own constraints, or a parameter may be inappropriate. **`isSupported` ≠ validating every value ≠ try/catching every error**.
 
-## 23. Sơ đồ quyết định API
+## 23. API Decision Chart
 
-| Bạn muốn làm gì? | API đúng | Điều cần kiểm tra |
+| What do you want to do? | Right API | What to check |
 | --- | --- | --- |
-| Đọc ngày trong tháng từ `LocalDate` | `getDayOfMonth()` | Type rõ, không cần lookup dynamic |
-| Đọc field được caller chọn | `isSupported(field)` rồi `get`/`getLong` | Field thuộc type không? Miền vượt int không? |
-| Kiểm tra ngày 29/2 trong năm cụ thể | `YearMonth.isValidDay` hoặc `LocalDate.of` | Năm nhuận, tháng có hợp lệ |
-| Xem field có thể nằm trong miền gì | `temporal.range(field)` | Range theo ngữ cảnh, không chỉ generic |
-| Cộng 2 ngày cho LocalDate | `plusDays(2)` hoặc `plus(2,DAYS)` | Unit là ngày lịch |
-| Cộng 2 giờ cho LocalTime | `plusHours(2)` hoặc `plus(2,HOURS)` | Type không lưu ngày |
-| Đếm ngày giữa hai LocalDate | `ChronoUnit.DAYS.between` | Hướng start/end, đơn vị |
-| Đếm giờ giữa hai Instants | `ChronoUnit.HOURS.between` / `Duration.between` | Timeline UTC |
-| Đếm ngày hoàn chỉnh giữa hai LocalDateTime | `ChronoUnit.DAYS.between` | Có thể trả 0 nếu chưa tròn ngày |
-| Lấy năm theo tuần ISO | `WeekFields.ISO.weekBasedYear()` | Khác calendar YEAR |
-| Thêm một quý lịch | `IsoFields.QUARTER_YEARS` khi hỗ trợ | Quy tắc tháng/ngày cuối |
-| Lấy ngày hiện tại theo Việt Nam | `LocalDate.now(Clock)` | Clock có ZoneId phù hợp |
-| Chuyển LocalDateTime sang Instant | Chọn `ZoneId`/`ZoneOffset` trước | DST gap/overlap policy |
+| Read day of month from `LocalDate` | `getDayOfMonth()` | Type is clear, no dynamic lookup needed |
+| Read a caller-selected field | `isSupported(field)` then `get`/`getLong` | Does type have field? Can range exceed `int`? |
+| Check Feb 29 validity in a specific year | `YearMonth.isValidDay` or `LocalDate.of` | Leap year, valid month |
+| Inspect valid range of a field | `temporal.range(field)` | Context-specific range, not just generic |
+| Add 2 days to `LocalDate` | `plusDays(2)` or `plus(2,DAYS)` | Unit is calendar days |
+| Add 2 hours to `LocalTime` | `plusHours(2)` or `plus(2,HOURS)` | Type does not store days |
+| Count days between two `LocalDate`s | `ChronoUnit.DAYS.between` | Start/end direction, unit |
+| Count hours between two `Instant`s | `ChronoUnit.HOURS.between` / `Duration.between` | UTC timeline |
+| Count whole days between two `LocalDateTime`s | `ChronoUnit.DAYS.between` | May return 0 if less than a full day |
+| Get ISO week-based year | `WeekFields.ISO.weekBasedYear()` | Differs from calendar `YEAR` |
+| Add a calendar quarter | `IsoFields.QUARTER_YEARS` when supported | Month/end-of-month rules |
+| Get current date in Vietnam | `LocalDate.now(Clock)` | `Clock` has appropriate `ZoneId` |
+| Convert `LocalDateTime` to `Instant` | Pick `ZoneId`/`ZoneOffset` first | DST gap/overlap policy |
 
-Nếu không cần generic, method chuyên biệt thường tốt hơn:
-- `date.plusDays(2)` ngắn và dễ hiểu hơn `date.plus(2,ChronoUnit.DAYS)`.
-- `instant.getEpochSecond()` rõ hơn `instant.getLong(ChronoField.INSTANT_SECONDS)`.
-- `date.lengthOfMonth()` hoặc `YearMonth.isValidDay(day)` rõ hơn tự suy ra ngày hợp lệ qua generic range.
+When generic handling is unnecessary, specialized methods are usually better:
+- `date.plusDays(2)` is shorter and easier to read than `date.plus(2,ChronoUnit.DAYS)`.
+- `instant.getEpochSecond()` is clearer than `instant.getLong(ChronoField.INSTANT_SECONDS)`.
+- `date.lengthOfMonth()` or `YearMonth.isValidDay(day)` is clearer than inferring valid dates via generic ranges.
 
-Generic temporal API hữu ích khi yêu cầu thay đổi field/unit **tại runtime** hoặc khi viết thư viện đa kiểu.
+Generic temporal APIs are useful when fields/units vary **at runtime** or when writing multi-type libraries.
 
-## 24. Kiểm thử tối thiểu và các bẫy thiết kế
+## 24. Minimum Test Matrix and Design Pitfalls
 
-**Trường hợp nên test cho field:**
-1. `LocalDate` có YEAR nhưng không có HOUR_OF_DAY.
-2. `LocalTime` có HOUR_OF_DAY nhưng không có DAY_OF_MONTH.
-3. `LocalDateTime` không có INSTANT_SECONDS nếu thiếu zone.
-4. `Instant` có INSTANT_SECONDS nhưng không có YEAR.
-5. `getLong(EPOCH_DAY)`/`getLong(NANO_OF_DAY)` thành công; `get(...)` cho hai field này ném exception theo contract.
-6. `ChronoField.DAY_OF_MONTH.range()` tổng quát khác `date.range(DAY_OF_MONTH)` khi tháng 2.
-7. `YearMonth.isValidDay(29)` đúng/sai theo năm nhuận.
-8. Các field mở rộng `IsoFields`, `WeekFields` cho ngày gần ranh giới năm.
+**Cases to test for fields:**
+1. `LocalDate` has `YEAR` but not `HOUR_OF_DAY`.
+2. `LocalTime` has `HOUR_OF_DAY` but not `DAY_OF_MONTH`.
+3. `LocalDateTime` does not have `INSTANT_SECONDS` without a zone.
+4. `Instant` has `INSTANT_SECONDS` but not `YEAR`.
+5. `getLong(EPOCH_DAY)`/`getLong(NANO_OF_DAY)` succeed; `get(...)` for these two fields throws per contract.
+6. Generic `ChronoField.DAY_OF_MONTH.range()` differs from `date.range(DAY_OF_MONTH)` in February.
+7. `YearMonth.isValidDay(29)` is true/false depending on leap year.
+8. Extended fields `IsoFields`, `WeekFields` for dates near year boundaries.
 
-**Trường hợp nên test cho unit:**
-1. LocalDate hỗ trợ DAYS, không hỗ trợ HOURS.
-2. LocalTime hỗ trợ MINUTES/HOURS, không hỗ trợ DAYS.
-3. Instant hỗ trợ DAYS nhưng không hỗ trợ MONTHS vì không có lịch tháng.
-4. `ChronoUnit.FOREVER` không phải một phép cộng hữu hạn vào LocalDate.
-5. `between` theo hướng âm/dương và số đơn vị hoàn chỉnh.
-6. `plus(1, DAYS)` cho ZonedDateTime qua DST có thể khác `plus(24,HOURS)`.
-7. Cộng lượng thời gian rất lớn có thể vượt miền type dù unit được hỗ trợ.
+**Cases to test for units:**
+1. `LocalDate` supports `DAYS`, does not support `HOURS`.
+2. `LocalTime` supports `MINUTES`/`HOURS`, does not support `DAYS`.
+3. `Instant` supports `DAYS` but not `MONTHS` because it has no calendar months.
+4. `ChronoUnit.FOREVER` is not a finite addition to `LocalDate`.
+5. `between` in negative/positive directions and whole-unit counts.
+6. `plus(1, DAYS)` on `ZonedDateTime` across DST can differ from `plus(24,HOURS)`.
+7. Adding very large amounts can overflow the type's bounds even if the unit is supported.
 
-**Các bẫy khi thiết kế:**
-- Gọi `isSupported(ChronoField.HOUR_OF_DAY)` rồi lấy `getLong(ChronoField.INSTANT_SECONDS)`: bạn kiểm tra **field khác** với field đọc, không bảo đảm gì.
-- Chỉ kiểm tra `ChronoField.DAY_OF_MONTH.range()` rồi cho phép ngày 31/2: range tổng quát **không biết năm/tháng**.
-- Tự coi `EPOCH_DAY` là milliseconds: sai unit ngay cả khi cả hai được lưu trong long.
-- Dùng `getLong` cho một field không được hỗ trợ rồi catch rộng: không giải quyết vấn đề dữ liệu thiếu field.
-- Lấy `Duration.ofDays(1)` thay cho chu kỳ **ngày lịch tại một vùng có DST**: có thể lệch giờ địa phương.
-- Dùng `ChronoUnit.MONTHS.getDuration()` để suy mọi tháng có cùng số giây: tháng có độ dài khác nhau.
-- Coi `TemporalQueries.precision()==NANOS` là đồng hồ vật lý chính xác từng nanosecond: precision type và resolution clock khác nhau.
-- Cho rằng `ChronoField` là toàn bộ danh sách field: `IsoFields`, `WeekFields` và custom implementations còn mở rộng.
-- Tự triển khai `TemporalField`/`TemporalUnit` khi built-in đã đáp ứng: tăng rủi ro vi phạm contract; chỉ làm khi thật sự cần domain-specific semantics.
+**Design pitfalls:**
+- Calling `isSupported(ChronoField.HOUR_OF_DAY)` and then reading `getLong(ChronoField.INSTANT_SECONDS)`: you checked a **different field** than the one you read, guaranteeing nothing.
+- Checking only `ChronoField.DAY_OF_MONTH.range()` and allowing Feb 31: the generic range **knows nothing of year/month**.
+- Treating `EPOCH_DAY` as milliseconds: wrong unit even though both are stored in `long`.
+- Calling `getLong` on an unsupported field and catching broadly: does not solve missing-field data issues.
+- Using `Duration.ofDays(1)` for a **calendar-day cycle in a DST zone**: can drift in local time.
+- Using `ChronoUnit.MONTHS.getDuration()` to assume every month has the same number of seconds: months have different lengths.
+- Treating `TemporalQueries.precision()==NANOS` as a physical clock accurate to the nanosecond: type precision and clock resolution differ.
+- Assuming `ChronoField` is the complete list of fields: `IsoFields`, `WeekFields`, and custom implementations extend it.
+- Implementing custom `TemporalField`/`TemporalUnit` when built-ins already suffice: increases risk of contract violations; only do so when domain-specific semantics are genuinely required.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-**Câu 1.** `ChronoField.DAY_OF_MONTH` và `ChronoUnit.DAYS` khác gì?  
-**Đáp án:** Một cái là field trả **ngày trong tháng**, một cái là unit cho phép cộng/trừ/đếm **số ngày**.
+**Q1.** How do `ChronoField.DAY_OF_MONTH` and `ChronoUnit.DAYS` differ?  
+**Answer:** One is a field returning the **day within the month**, while the other is a unit for adding/subtracting/counting **numbers of days**.
 
-**Câu 2.** `TemporalAccessor` có method `plus(amount,unit)` không?  
-**Đáp án:** Không. Interface đó cho truy vấn; `Temporal` mở rộng để hỗ trợ thao tác cộng/trừ và điều chỉnh.
+**Q2.** Does `TemporalAccessor` have a `plus(amount,unit)` method?  
+**Answer:** No. That interface is for querying; `Temporal` extends it to support addition/subtraction and adjustment operations.
 
-**Câu 3.** `LocalDate.isSupported(ChronoField.HOUR_OF_DAY)` là gì?  
-**Đáp án:** false. LocalDate không lưu giờ.
+**Q3.** What is `LocalDate.isSupported(ChronoField.HOUR_OF_DAY)`?  
+**Answer:** `false`. `LocalDate` does not store hours.
 
-**Câu 4.** `LocalDate.isSupported(ChronoUnit.HOURS)` là gì?  
-**Đáp án:** false. Không thể cộng đơn vị giờ vào một LocalDate như thể nó có giờ.
+**Q4.** What is `LocalDate.isSupported(ChronoUnit.HOURS)`?  
+**Answer:** `false`. You cannot add an hour unit to a `LocalDate` as if it had time-of-day.
 
-**Câu 5.** `LocalDateTime.isSupported(ChronoField.INSTANT_SECONDS)` có true không?  
-**Đáp án:** Không. Thiếu offset/zone để xác định một instant.
+**Q5.** Is `LocalDateTime.isSupported(ChronoField.INSTANT_SECONDS)` true?  
+**Answer:** No. It lacks an offset/zone to pinpoint an instant.
 
-**Câu 6.** `Instant.isSupported(ChronoUnit.MONTHS)` có true không?  
-**Đáp án:** Không. Instant không có khái niệm tháng lịch khi chưa chọn zone/calendar.
+**Q6.** Is `Instant.isSupported(ChronoUnit.MONTHS)` true?  
+**Answer:** No. `Instant` has no calendar-month concept without selecting a zone/calendar.
 
-**Câu 7.** Tại sao `date.get(ChronoField.EPOCH_DAY)` có thể ném exception dù epoch day hiện tại nhỏ hơn Integer.MAX_VALUE?  
-**Đáp án:** Miền **tổng thể** của field có thể vượt int; sử dụng `getLong(EPOCH_DAY)`.
+**Q7.** Why can `date.get(ChronoField.EPOCH_DAY)` throw an exception even when the current epoch day is smaller than `Integer.MAX_VALUE`?  
+**Answer:** The **overall** range of the field can exceed `int`; use `getLong(EPOCH_DAY)`.
 
-**Câu 8.** `ChronoField.DAY_OF_MONTH.range().isValidValue(31)` có xác nhận ngày 31 tháng 2 hợp lệ không?  
-**Đáp án:** Không. Range tổng quát chưa biết tháng/năm; dùng `YearMonth.isValidDay`.
+**Q8.** Does `ChronoField.DAY_OF_MONTH.range().isValidValue(31)` confirm that February 31 is valid?  
+**Answer:** No. The generic range does not know the month/year; use `YearMonth.isValidDay`.
 
-**Câu 9.** `ChronoUnit.DAYS.between(2024-03-01T10:00, 2024-03-02T09:59)` là bao nhiêu với hai LocalDateTime?  
-**Đáp án:** 0, vì chưa đủ một ngày hoàn chỉnh, dù hai giá trị nằm ở hai ngày lịch.
+**Q9.** What is `ChronoUnit.DAYS.between(2024-03-01T10:00, 2024-03-02T09:59)` for two `LocalDateTime` values?  
+**Answer:** `0`, because one whole day has not elapsed, even though the two values lie on different calendar dates.
 
-**Câu 10.** `2019-12-30` có `YEAR` và week-based-year bằng bao nhiêu?  
-**Đáp án:** Calendar YEAR = 2019; ISO week-based-year = 2020, tuần ISO 1.
+**Q10.** What are `YEAR` and week-based-year for `2019-12-30`?  
+**Answer:** Calendar `YEAR` = 2019; ISO week-based-year = 2020, ISO week 1.
 
-**Câu 11.** `IsoFields.QUARTER_YEARS` thuộc interface nào?  
-**Đáp án:** `TemporalUnit`; còn `IsoFields.QUARTER_OF_YEAR` là `TemporalField`.
+**Q11.** Which interface does `IsoFields.QUARTER_YEARS` implement?  
+**Answer:** `TemporalUnit`; whereas `IsoFields.QUARTER_OF_YEAR` is a `TemporalField`.
 
-**Câu 12.** `TemporalQueries.precision()` cho `LocalDate` trả gì?  
-**Đáp án:** `ChronoUnit.DAYS`, phản ánh độ chi tiết mà type biểu diễn.
+**Q12.** What does `TemporalQueries.precision()` return for `LocalDate`?  
+**Answer:** `ChronoUnit.DAYS`, reflecting the granularity represented by the type.
 
-**Câu 13.** Một Clock cố định cho `2024-06-15T18:30:00Z` với `Asia/Ho_Chi_Minh` cho `LocalDate.now(clock)` ngày nào?  
-**Đáp án:** `2024-06-16`, vì đã sang ngày mới ở Việt Nam.
+**Q13.** A fixed `Clock` at `2024-06-15T18:30:00Z` with `Asia/Ho_Chi_Minh` gives what date for `LocalDate.now(clock)`?  
+**Answer:** `2024-06-16`, because it has already rolled into the next day in Vietnam.
 
-**Câu 14.** `isSupported(unit) == true` có chứng minh cộng một ngày luôn bằng 24 giờ elapsed?  
-**Đáp án:** Không. Cần xét semantics của temporal; ZonedDateTime qua DST có thể khác 24 giờ.
+**Q14.** Does `isSupported(unit) == true` prove that adding one day always equals 24 elapsed hours?  
+**Answer:** No. You must consider the temporal's semantics; `ZonedDateTime` across DST can differ from 24 hours.
 
-**Câu 15.** Nếu utility cần đọc giờ nhưng TemporalAccessor có thể chỉ là LocalDate, nên làm gì?  
-**Đáp án:** Kiểm tra `isSupported(HOUR_OF_DAY)` rồi trả giá trị hoặc trạng thái thiếu field rõ ràng (ví dụ OptionalInt), không mặc định giờ bằng 0.
+**Q15.** If a utility needs to read the hour but the `TemporalAccessor` might just be a `LocalDate`, what should you do?  
+**Answer:** Check `isSupported(HOUR_OF_DAY)` and return either the value or a clear missing-field state (e.g., `OptionalInt`), without defaulting the hour to 0.
 
-## 26. Tổng kết
+## 26. Summary
 
-- **`TemporalField` và `TemporalUnit` là hai chiều khác nhau:** field đọc/điều chỉnh **thành phần**, unit cộng/trừ/đo **khoảng**.
-- **`TemporalAccessor`** phục vụ đọc field; **`Temporal`** mở rộng để cộng/trừ và tính khoảng với unit.
-- Với field chưa biết, **`isSupported(field)` trước `get`/`getLong`**. Với unit chưa biết, **`isSupported(unit)` trước `plus`/`until`**.
-- **`getLong` cần thiết** với field như EPOCH_DAY, NANO_OF_DAY, INSTANT_SECONDS; `get` có thể từ chối vì miền tổng thể vượt int.
-- **`range(field)` theo ngữ cảnh** khác `field.range()` tổng quát; kiểm tra ngày tồn tại bằng `YearMonth.isValidDay`/factory khi cần.
-- **`ChronoUnit` không đồng nghĩa Duration:** DAYS, MONTHS, HOURS có semantics tương ứng type, đặc biệt với vùng có DST.
-- **`IsoFields` và `WeekFields`** là phần mở rộng đang còn dùng, giải quyết quý, tuần ISO và năm theo tuần.
-- **`Clock`** tạo một temporal tại thời điểm/zone xác định; Clock không phải field hoặc unit. Kiểm thử bằng Clock.fixed khi bài toán cần thời gian “hiện tại”.
-- Dùng các API chính thức `java.time` đã tồn tại từ Java 8 và vẫn được duy trì, không cần dùng cách làm lỗi thời.
+- **`TemporalField` and `TemporalUnit` are two different dimensions:** fields read/adjust **components**, while units add/subtract/measure **spans**.
+- **`TemporalAccessor`** serves field reading; **`Temporal`** extends it for unit-based addition/subtraction and difference calculation.
+- For unknown fields, **call `isSupported(field)` before `get`/`getLong`**. For unknown units, **call `isSupported(unit)` before `plus`/`until`**.
+- **`getLong` is required** for fields like `EPOCH_DAY`, `NANO_OF_DAY`, and `INSTANT_SECONDS`; `get` may reject them because the overall range exceeds `int`.
+- **Context-refined `range(field)`** differs from generic `field.range()`; validate real date existence with `YearMonth.isValidDay`/factories when needed.
+- **`ChronoUnit` is not synonymous with `Duration`:** `DAYS`, `MONTHS`, and `HOURS` have semantics matching the type, especially in zones with DST.
+- **`IsoFields` and `WeekFields`** are active extensions handling quarters, ISO weeks, and week-based years.
+- **`Clock`** creates a temporal at a specific instant/zone; `Clock` is neither a field nor a unit. Test with `Clock.fixed` whenever logic needs "now".
+- Use the official `java.time` APIs present since Java 8 and actively maintained, without relying on obsolete approaches.
 
-### Tài liệu Oracle Java SE 26 (đang áp dụng)
+### Oracle Java SE 26 Documentation (Current)
 
-- [`TemporalField`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalField.html): hợp đồng field, `isSupportedBy`, `rangeRefinedBy` và `adjustInto`.
-- [`TemporalUnit`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalUnit.html): hợp đồng unit, `isSupportedBy`, `addTo`, `between`.
-- [`ChronoField`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoField.html): tập trường chuẩn và range.
-- [`ChronoUnit`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html): tập đơn vị chuẩn, `isDateBased`/`isTimeBased`/`getDuration`.
-- [`TemporalAccessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAccessor.html) và [`Temporal`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/Temporal.html): đọc/điều chỉnh và hỗ trợ field/unit.
-- [`ValueRange`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ValueRange.html): kiểm tra giá trị hợp lệ trong range.
-- [`TemporalQueries`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalQueries.html): precision, zone, date/time query.
-- [`IsoFields`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/IsoFields.html) và [`WeekFields`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html): field/unit tuần, quý.
+- [`TemporalField`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalField.html): field contract, `isSupportedBy`, `rangeRefinedBy`, and `adjustInto`.
+- [`TemporalUnit`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalUnit.html): unit contract, `isSupportedBy`, `addTo`, `between`.
+- [`ChronoField`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoField.html): standard fields and ranges.
+- [`ChronoUnit`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoUnit.html): standard units, `isDateBased`/`isTimeBased`/`getDuration`.
+- [`TemporalAccessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAccessor.html) and [`Temporal`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/Temporal.html): reading/adjusting and field/unit support.
+- [`ValueRange`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ValueRange.html): validating values within a range.
+- [`TemporalQueries`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalQueries.html): precision, zone, date/time queries.
+- [`IsoFields`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/IsoFields.html) and [`WeekFields`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html): week and quarter fields/units.
 - [`LocalDate`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html), [`LocalTime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalTime.html), [`Instant`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html), [`ZonedDateTime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html), [`Clock`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html).

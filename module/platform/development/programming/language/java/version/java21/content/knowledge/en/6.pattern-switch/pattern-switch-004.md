@@ -1,80 +1,80 @@
-# Type pattern cho class, interface, record và array
+# Type Patterns for Classes, Interfaces, Records, and Arrays
 
-## Mục tiêu
+## Objectives
 
-Trong Java 21, pattern matching for `switch` đã trở thành tính năng ổn định của ngôn ngữ và không cần bật preview để sử dụng. Một nhãn `case` có thể dùng **type pattern** để kiểm tra kiểu thực tế của giá trị selector và gắn giá trị đó vào một biến có kiểu cụ thể. Cách viết này giúp xử lý nhiều kiểu dữ liệu mà không cần chuỗi `instanceof`, ép kiểu thủ công và các nhánh `if` lồng nhau.
+In Java 21, pattern matching for `switch` became a stable language feature and does not require enabling preview to use. A `case` label can use a **type pattern** to test the runtime type of the selector value and bind that value to a variable of a concrete type. This style handles multiple data types without chains of `instanceof`, manual casts, and nested `if` branches.
 
-Type pattern dùng được với kiểu lớp, kiểu interface, kiểu record và kiểu mảng. Mỗi loại có một số điểm cần chú ý về quan hệ kế thừa, khả năng một đối tượng khớp nhiều pattern, generic, thứ tự nhãn `case` và xử lý `null`.
+Type patterns work with class types, interface types, record types, and array types. Each kind has points to note regarding inheritance relationships, the possibility of an object matching multiple patterns, generics, `case` label ordering, and `null` handling.
 
-## 1. Cú pháp cơ bản của type pattern trong switch
+## 1. Basic syntax of a type pattern in switch
 
-Cú pháp tổng quát của một nhãn type pattern là:
+The general syntax of a type pattern label is:
 
 ```java
 case Type variable -> expression;
 ```
 
-`Type` là kiểu tham chiếu cần kiểm tra, còn `variable` là pattern variable nhận chính giá trị selector sau khi matching thành công. Ví dụ:
+`Type` is the reference type to check, and `variable` is the pattern variable that receives the selector value upon a successful match. Example:
 
 ```java
 class BasicTypeSwitch {
     static String describe(Object value) {
         return switch (value) {
-            case String text -> "Chuỗi: " + text;
-            case Number number -> "Số: " + number;
-            case null -> "Không có giá trị";
-            default -> "Kiểu dữ liệu khác";
+            case String text -> "String: " + text;
+            case Number number -> "Number: " + number;
+            case null -> "No value";
+            default -> "Other data type";
         };
     }
 }
 ```
 
-Khi `value` là một `String`, nhãn `case String text` khớp và biến `text` có kiểu tĩnh `String`. Khi giá trị là một đối tượng thuộc `Number` như `Integer` hoặc `Double`, nhãn `case Number number` khớp và biến `number` có kiểu tĩnh `Number`.
+When `value` is a `String`, the label `case String text` matches and the variable `text` has static type `String`. When the value is an object of `Number` such as `Integer` or `Double`, the label `case Number number` matches and the variable `number` has static type `Number`.
 
-Sau khi một nhãn khớp, switch thực thi đúng rule tương ứng. Với switch expression, mỗi nhánh thường trả về một giá trị bằng `->`; với switch statement, nhánh có thể thực hiện một hoặc nhiều câu lệnh. Pattern variable chỉ được dùng trong guard và phần thân của rule đã khai báo nó.
+Once a label matches, the switch executes the corresponding rule. With a switch expression, each branch usually returns a value using `->`; with a switch statement, a branch can execute one or more statements. A pattern variable can only be used in the guard and body of the rule that declared it.
 
-## 2. Type pattern cho class
+## 2. Type patterns for classes
 
-Type pattern với class khớp khi đối tượng có kiểu thực tế tương thích với class được chỉ định. Quan hệ kế thừa được tính đến: một đối tượng của class con cũng khớp với pattern của class cha.
+A type pattern with a class matches when the object has a runtime type compatible with the specified class. Inheritance relationships are taken into account: an instance of a subclass also matches a pattern of its superclass.
 
 ```java
 class ClassPatternExample {
     static String describe(Object value) {
         return switch (value) {
-            case Integer integer -> "Số nguyên: " + integer;
-            case Number number -> "Một kiểu số: " + number;
-            case String text -> "Văn bản: " + text;
-            default -> "Đối tượng khác";
+            case Integer integer -> "Integer: " + integer;
+            case Number number -> "A numeric type: " + number;
+            case String text -> "Text: " + text;
+            default -> "Other object";
         };
     }
 }
 ```
 
-`Integer` là lớp con của `Number`, vì vậy một đối tượng `Integer` có thể khớp với cả hai pattern. Nhãn `Integer` được đặt trước `Number` để xử lý trường hợp cụ thể trước. Nếu đặt `case Number number` trước `case Integer integer`, nhãn `Integer` phía sau sẽ bị compiler báo lỗi vì mọi `Integer` đều đã khớp với `Number`.
+`Integer` is a subclass of `Number`, so an `Integer` object can match both patterns. The `Integer` label is placed before `Number` to handle the specific case first. If `case Number number` were placed before `case Integer integer`, the compiler would report an error on the later `Integer` label because every `Integer` already matches `Number`.
 
-Pattern variable có kiểu tĩnh đúng bằng kiểu được ghi trong pattern. Trong ví dụ, `integer` có kiểu `Integer`, còn `number` có kiểu `Number`. Có thể gọi các phương thức được khai báo trên kiểu đó mà không cần ép kiểu thêm.
+The pattern variable has the exact static type written in the pattern. In the example, `integer` has type `Integer`, while `number` has type `Number`. Methods declared on those types can be called without further casting.
 
-## 3. Type pattern cho interface
+## 3. Type patterns for interfaces
 
-Interface cũng là một kiểu tham chiếu nên có thể dùng trực tiếp trong type pattern. Pattern khớp với đối tượng có class thực tế triển khai interface đó:
+An interface is also a reference type and can be used directly in a type pattern. The pattern matches objects whose runtime class implements that interface:
 
 ```java
 class InterfacePatternExample {
     static String describe(Object value) {
         return switch (value) {
-            case CharSequence text -> "Độ dài văn bản: " + text.length();
-            case Runnable task -> "Một tác vụ có thể chạy";
-            default -> "Không thuộc các kiểu đã hỗ trợ";
+            case CharSequence text -> "Text length: " + text.length();
+            case Runnable task -> "A runnable task";
+            default -> "Not among supported types";
         };
     }
 }
 ```
 
-`String`, `StringBuilder` và nhiều kiểu khác triển khai `CharSequence`, nên đều có thể khớp với `case CharSequence text`. Biến `text` được nhìn nhận qua hợp đồng của interface; mã trong rule có thể gọi `length()` và những phương thức khác được khai báo trong `CharSequence`.
+`String`, `StringBuilder`, and many other types implement `CharSequence`, so all of them can match `case CharSequence text`. The variable `text` is viewed through the interface contract; code in the rule can call `length()` and other methods declared in `CharSequence`.
 
-### Một đối tượng có thể triển khai nhiều interface
+### An object can implement multiple interfaces
 
-Một class có thể triển khai nhiều interface không có quan hệ kế thừa với nhau. Vì vậy, một đối tượng đôi khi khớp với nhiều type pattern interface:
+A class can implement multiple interfaces that have no inheritance relationship with one another. Therefore, an object can sometimes match multiple interface type patterns:
 
 ```java
 import java.io.Serializable;
@@ -84,17 +84,17 @@ class OverlappingInterfacePatterns {
         return switch (value) {
             case Serializable serializable -> "Serializable";
             case Comparable<?> comparable -> "Comparable";
-            default -> "Không thuộc hai interface trên";
+            default -> "Neither of the two interfaces above";
         };
     }
 }
 ```
 
-`String` triển khai cả `Serializable` và `Comparable<String>`. Hai interface trong ví dụ không phải quan hệ cha-con, nên compiler không thể kết luận một pattern luôn bao phủ pattern kia. Nếu một đối tượng khớp cả hai, nhãn xuất hiện trước sẽ được chọn. Hãy đặt thứ tự theo hành vi mà ứng dụng muốn ưu tiên.
+`String` implements both `Serializable` and `Comparable<String>`. The two interfaces in the example do not have a parent-child relationship, so the compiler cannot conclude that one pattern always covers the other. If an object matches both, the label appearing first is chosen. Order them according to the behavior the application wants to prioritize.
 
-### Generic interface và kiểu có thể reify
+### Generic interfaces and reifiable types
 
-Do generic của Java sử dụng type erasure, chương trình không thể kiểm tra trực tiếp mọi tham số kiểu ở runtime. Vì vậy, type pattern phải dùng kiểu có thể reify. Ví dụ `List<?>` hợp lệ, còn `List<String>` không phải kiểu reifiable và không thể dùng làm type pattern thông thường:
+Because Java generics use type erasure, a program cannot directly check all type parameters at runtime. Thus, a type pattern must use a reifiable type. For instance, `List<?>` is valid, whereas `List<String>` is not a reifiable type and cannot be used as an ordinary type pattern:
 
 ```java
 import java.util.List;
@@ -102,18 +102,18 @@ import java.util.List;
 class GenericInterfacePattern {
     static String describe(Object value) {
         return switch (value) {
-            case List<?> items -> "Số phần tử: " + items.size();
-            default -> "Không phải List";
+            case List<?> items -> "Element count: " + items.size();
+            default -> "Not a List";
         };
     }
 }
 ```
 
-`List<?>` chỉ khẳng định đối tượng là một `List` với kiểu phần tử chưa biết. Nếu nghiệp vụ cần xác nhận tất cả phần tử đều là `String`, hãy kiểm tra từng phần tử sau khi matching, hoặc chuyển đổi dữ liệu qua một bước xác thực rõ ràng. Không nên giả định `List<?>` chứng minh được danh sách chứa riêng `String`.
+`List<?>` only asserts that the object is a `List` with an unknown element type. If business logic needs to confirm that all elements are `String`, check each element after matching, or convert the data through an explicit validation step. Do not assume `List<?>` proves the list contains only `String` elements.
 
-## 4. Type pattern cho record
+## 4. Type patterns for records
 
-Record là một dạng class, vì vậy có thể dùng type pattern để nhận toàn bộ đối tượng record vào một biến:
+A record is a kind of class, so a type pattern can be used to receive the entire record object into a variable:
 
 ```java
 record Point(int x, int y) {
@@ -123,39 +123,39 @@ class RecordTypePatternExample {
     static String describe(Object value) {
         return switch (value) {
             case Point point -> "Point(" + point.x() + ", " + point.y() + ")";
-            default -> "Không phải Point";
+            default -> "Not a Point";
         };
     }
 }
 ```
 
-Trong `case Point point`, compiler chỉ kiểm tra giá trị là một `Point` phù hợp và gán toàn bộ tham chiếu cho biến `point`. Muốn đọc component, mã gọi accessor như `point.x()` và `point.y()`.
+In `case Point point`, the compiler only checks that the value is a compatible `Point` and assigns the full reference to the variable `point`. To read components, the code calls accessors such as `point.x()` and `point.y()`.
 
-Nếu muốn lấy component ngay trong nhãn `case`, có thể dùng **record pattern**:
+If you want to extract components right inside the `case` label, you can use a **record pattern**:
 
 ```java
 class RecordPatternInSwitchExample {
     static String describe(Object value) {
         return switch (value) {
-            case Point(int x, int y) -> "Tọa độ: " + x + ", " + y;
-            default -> "Không phải Point";
+            case Point(int x, int y) -> "Coordinates: " + x + ", " + y;
+            default -> "Not a Point";
         };
     }
 }
 ```
 
-Hai cách có mục đích khác nhau:
+The two approaches serve different purposes:
 
-| Cách viết | Kết quả matching |
+| Syntax | Matching result |
 |---|---|
-| `case Point point` | Nhận toàn bộ đối tượng record qua biến `point` |
-| `case Point(int x, int y)` | Deconstruct record và lấy các component vào `x`, `y` |
+| `case Point point` | Receives the entire record object via variable `point` |
+| `case Point(int x, int y)` | Deconstructs the record and extracts components into `x`, `y` |
 
-Record pattern có thể lồng thêm pattern cho component. Ví dụ `case Rectangle(Point(int x1, int y1), Point(int x2, int y2))` kiểm tra cả record ngoài và các record con. Nếu chỉ cần xử lý toàn bộ record như một đối tượng, type pattern `Point point` thường đơn giản và dễ đọc hơn.
+Record patterns can nest additional patterns for components. For example, `case Rectangle(Point(int x1, int y1), Point(int x2, int y2))` checks both the outer record and the nested records. If you only need to handle the record as a whole object, the type pattern `Point point` is often simpler and easier to read.
 
-## 5. Type pattern cho array
+## 5. Type patterns for arrays
 
-Mảng trong Java là đối tượng, do đó có thể dùng kiểu mảng trong type pattern. Pattern kiểm tra kiểu runtime của mảng và gắn toàn bộ mảng vào biến:
+Arrays in Java are objects, so array types can be used in type patterns. The pattern checks the runtime type of the array and binds the entire array to a variable:
 
 ```java
 import java.util.Arrays;
@@ -163,31 +163,31 @@ import java.util.Arrays;
 class ArrayTypePatternExample {
     static String describe(Object value) {
         return switch (value) {
-            case String[] strings -> "Mảng String: " + Arrays.toString(strings);
-            case int[] numbers -> "Mảng int: " + Arrays.toString(numbers);
-            case Object[] objects -> "Mảng tham chiếu: " + Arrays.toString(objects);
-            case null -> "Không có mảng";
-            default -> "Không phải các kiểu mảng được hỗ trợ";
+            case String[] strings -> "String array: " + Arrays.toString(strings);
+            case int[] numbers -> "int array: " + Arrays.toString(numbers);
+            case Object[] objects -> "Reference array: " + Arrays.toString(objects);
+            case null -> "No array";
+            default -> "Not among supported array types";
         };
     }
 }
 ```
 
-Các pattern trong ví dụ có ý nghĩa như sau:
+The patterns in the example mean:
 
-- `String[] strings` khớp với mảng có kiểu runtime là `String[]`.
-- `int[] numbers` khớp với mảng nguyên thủy `int[]`.
-- `Object[] objects` khớp với mảng có kiểu phần tử tham chiếu tương thích với `Object`.
+- `String[] strings` matches an array whose runtime type is `String[]`.
+- `int[] numbers` matches a primitive `int[]` array.
+- `Object[] objects` matches an array with a reference element type compatible with `Object`.
 
-### Quan hệ giữa `String[]`, `Object[]` và mảng nguyên thủy
+### Relationship between `String[]`, `Object[]`, and primitive arrays
 
-Mảng tham chiếu có tính hiệp biến (covariant): `String[]` là subtype của `Object[]`. Vì vậy, `Object[]` có thể khớp với một đối tượng mảng `String[]`. Trong ví dụ, `String[]` được đặt trước `Object[]` để giữ nhánh xử lý riêng cho chuỗi; nếu đảo thứ tự, pattern `String[]` phía sau sẽ bị pattern `Object[]` bao phủ.
+Reference arrays are covariant: `String[]` is a subtype of `Object[]`. Therefore, `Object[]` can match a `String[]` array object. In the example, `String[]` is placed before `Object[]` to preserve dedicated handling for strings; if the order were reversed, the later `String[]` pattern would be covered by `Object[]`.
 
-Mảng nguyên thủy như `int[]` không phải subtype của `Object[]`, dù bản thân mọi mảng đều là một đối tượng và có thể được gán cho biến `Object`. Do đó, `int[]` cần một pattern riêng nếu muốn xử lý trực tiếp các phần tử kiểu `int`.
+Primitive arrays such as `int[]` are not subtypes of `Object[]`, even though every array itself is an object and can be assigned to an `Object` variable. Thus, `int[]` needs its own pattern if you want to work directly with `int` elements.
 
-Một pattern mảng chỉ kiểm tra kiểu runtime của toàn bộ mảng và bind tham chiếu mảng vào biến. Nó **không phải array destructuring pattern** và không tự lấy từng phần tử như record pattern lấy component. Sau matching, có thể truy cập phần tử bằng chỉ số, dùng vòng lặp hoặc các tiện ích trong `java.util.Arrays`.
+An array pattern only checks the runtime type of the entire array and binds the array reference to a variable. It is **not an array destructuring pattern** and does not automatically extract individual elements the way a record pattern extracts components. After matching, elements can be accessed by index, loops, or utilities in `java.util.Arrays`.
 
-Ví dụ, một biến có kiểu khai báo `Object[]` vẫn có thể tham chiếu đến mảng `String[]`:
+For example, a variable declared with type `Object[]` can still refer to a `String[]` array:
 
 ```java
 Object[] values = new String[] {"Java", "21"};
@@ -197,13 +197,13 @@ if (values instanceof String[] strings) {
 }
 ```
 
-Ngược lại, nếu `values` tham chiếu đến một mảng được tạo với kiểu runtime là `Object[]`, việc các phần tử hiện tại đều là chuỗi không làm cho mảng đó khớp với `String[]`.
+Conversely, if `values` refers to an array created with runtime type `Object[]`, the fact that its current elements are all strings does not make that array match `String[]`.
 
-## 6. Thứ tự nhãn `case` và quy tắc dominance
+## 6. `case` label ordering and dominance rules
 
-Trong pattern switch, thứ tự các nhãn rất quan trọng. Một pattern rộng hơn có thể bao phủ pattern hẹp hơn. Nếu một nhãn đứng trước chắc chắn khớp với mọi giá trị mà nhãn phía sau có thể khớp, nhãn phía sau bị **dominated** và compiler từ chối switch.
+In a pattern switch, the order of labels is crucial. A broader pattern can cover a narrower pattern. If an earlier label is guaranteed to match every value that a later label could match, the later label is **dominated** and the compiler rejects the switch.
 
-Ví dụ đúng:
+Valid example:
 
 ```java
 class DominanceExample {
@@ -219,85 +219,85 @@ class DominanceExample {
 }
 ```
 
-`Integer` được đặt trước `Number`, bởi mọi `Integer` đều là `Number`. `Object` nằm cuối vì mọi giá trị không-null đều là một đối tượng và có thể khớp với `Object`.
+`Integer` is placed before `Number`, because every `Integer` is a `Number`. `Object` comes last because every non-null value is an object and can match `Object`.
 
-Ví dụ sai do pattern rộng đứng trước:
+Invalid example due to a broad pattern appearing first:
 
 ```java
-// Không hợp lệ: Integer bị Number đứng trước bao phủ.
+// Invalid: Integer is covered by the preceding Number.
 case Number number -> "Number";
 case Integer integer -> "Integer";
 ```
 
-Tương tự, `case CharSequence text` đứng trước `case String value` sẽ khiến pattern `String` phía sau bị dominated vì `String` triển khai `CharSequence`.
+Similarly, `case CharSequence text` placed before `case String value` causes the later `String` pattern to be dominated because `String` implements `CharSequence`.
 
-Với các interface không có quan hệ subtype, compiler có thể không phát hiện chúng cùng khớp với một class cụ thể. Khi đó, thứ tự nhãn quyết định rule nào được chọn. Hãy đọc cả quan hệ kiểu lẫn các class thực tế trong miền dữ liệu để sắp xếp nhãn có chủ đích.
+With interfaces that have no subtype relationship, the compiler may not detect that they both match a specific class. In that case, label order determines which rule is selected. Consider both type relationships and the actual classes in the data domain to order labels intentionally.
 
-### Dùng guard `when` để phân nhánh trong cùng một kiểu
+### Using a `when` guard to branch within the same type
 
-Nếu cần phân biệt các giá trị cùng kiểu, có thể dùng guard `when`:
+If you need to distinguish values of the same type, you can use a `when` guard:
 
 ```java
 class GuardedTypePatternExample {
     static String classify(Object value) {
         return switch (value) {
-            case String text when text.isBlank() -> "Chuỗi rỗng hoặc chỉ có khoảng trắng";
-            case String text -> "Chuỗi có nội dung: " + text;
-            default -> "Kiểu khác";
+            case String text when text.isBlank() -> "Empty or whitespace-only string";
+            case String text -> "Non-blank string: " + text;
+            default -> "Other type";
         };
     }
 }
 ```
 
-Guard được đánh giá sau khi type pattern khớp, nên biến `text` có thể được sử dụng trong biểu thức `when`. Nếu guard trả về `false`, switch tiếp tục xét nhãn sau. Vì vậy, guarded pattern ở trên không bao phủ mọi `String`; nhãn `case String text` tiếp theo vẫn có thể được dùng.
+The guard is evaluated after the type pattern matches, so the variable `text` can be used in the `when` expression. If the guard returns `false`, the switch continues evaluating the next label. Hence, the guarded pattern above does not cover every `String`; the subsequent `case String text` label can still be used.
 
-## 7. Xử lý `null` trong pattern switch
+## 7. Handling `null` in pattern switch
 
-Type pattern không khớp với `null`. Nếu selector có thể là `null`, hãy xử lý tường minh bằng `case null`:
+Type patterns do not match `null`. If the selector can be `null`, handle it explicitly using `case null`:
 
 ```java
 class NullPatternSwitchExample {
     static String describe(Object value) {
         return switch (value) {
-            case null -> "Giá trị null";
-            case String text -> "Chuỗi: " + text;
-            case Object object -> "Đối tượng khác: " + object;
+            case null -> "Null value";
+            case String text -> "String: " + text;
+            case Object object -> "Other object: " + object;
         };
     }
 }
 ```
 
-`default` không tự động thay thế cho `case null`. Nếu selector là `null` và switch không có nhãn xử lý null, việc thực thi switch sẽ ném `NullPointerException`, kể cả khi switch có `default` hoặc một type pattern rộng. Điều này khác với việc một giá trị không-null không khớp bất kỳ pattern cụ thể nào.
+`default` does not automatically substitute for `case null`. If the selector is `null` and the switch has no null-handling label, executing the switch throws `NullPointerException`, even when the switch has `default` or a broad type pattern. This differs from a non-null value failing to match any specific pattern.
 
-Với switch expression, hãy bảo đảm các trường hợp hợp lệ của nghiệp vụ được xử lý. Có thể dùng `case null` khi null là một trạng thái cần biểu diễn; nếu null là đầu vào không được phép, có thể chủ động kiểm tra và từ chối nó trước switch.
+With switch expressions, ensure all valid business cases are handled. Use `case null` when null is a state that needs to be represented; if null is disallowed input, proactively check and reject it before the switch.
 
-## 8. Tổng hợp lựa chọn pattern theo loại dữ liệu
+## 8. Summary of pattern selection by data kind
 
-| Loại dữ liệu | Ví dụ pattern | Điều cần nhớ |
+| Data kind | Example pattern | Key point to remember |
 |---|---|---|
-| Class | `case Number number` | Đối tượng của class con cũng khớp với class cha |
-| Interface | `case CharSequence text` | Mọi class triển khai interface đều có thể khớp |
-| Generic interface | `case List<?> items` | Dùng kiểu reifiable; không kiểm tra được tham số generic cụ thể sau type erasure |
-| Record như một class | `case Point point` | Bind toàn bộ record vào một biến |
-| Record deconstruction | `case Point(int x, int y)` | Lấy component trực tiếp bằng record pattern |
-| Mảng tham chiếu | `case String[] strings` | Mảng tham chiếu có covariance; cần chú ý quan hệ subtype với `Object[]` |
-| Mảng nguyên thủy | `case int[] numbers` | Mỗi kiểu mảng nguyên thủy cần pattern tương ứng; không khớp `Object[]` |
+| Class | `case Number number` | Instances of a subclass also match the superclass |
+| Interface | `case CharSequence text` | Any class implementing the interface can match |
+| Generic interface | `case List<?> items` | Use reifiable types; specific generic arguments cannot be checked after type erasure |
+| Record as a class | `case Point point` | Binds the entire record to a variable |
+| Record deconstruction | `case Point(int x, int y)` | Extracts components directly using a record pattern |
+| Reference array | `case String[] strings` | Reference arrays are covariant; watch subtype relationship with `Object[]` |
+| Primitive array | `case int[] numbers` | Each primitive array type needs its own pattern; does not match `Object[]` |
 
-Pattern switch trong Java 21 làm việc với các kiểu tham chiếu. Một mảng như `int[]` là kiểu tham chiếu nên có thể dùng type pattern, trong khi `int` là kiểu nguyên thủy và không phải type pattern để khớp một selector `Object`.
+Pattern switch in Java 21 works with reference types. An array such as `int[]` is a reference type and can use a type pattern, whereas `int` is a primitive type and is not a type pattern to match an `Object` selector.
 
-## 9. Checklist khi viết type pattern trong switch
+## 9. Checklist when writing type patterns in switch
 
-Trước khi hoàn thành một pattern switch, hãy kiểm tra:
+Before finalizing a pattern switch, verify:
 
-1. Selector có kiểu tham chiếu và các kiểu pattern có tương thích với kiểu selector không?
-2. Với class, các subtype cụ thể đã được đặt trước supertype tổng quát chưa?
-3. Với interface, có class nào trong miền dữ liệu triển khai đồng thời nhiều interface được kiểm tra không, và thứ tự ưu tiên đã rõ chưa?
-4. Với generic, kiểu pattern có reifiable không, và có cần xác thực phần tử sau matching không?
-5. Với record, cần bind toàn bộ record hay cần deconstruct component bằng record pattern?
-6. Với array, đã phân biệt mảng tham chiếu với mảng nguyên thủy và sắp xếp `String[]` trước `Object[]` khi cần chưa?
-7. Các guarded pattern có đứng trước pattern không guard cùng kiểu không?
-8. Nếu selector có thể null, switch đã có `case null` hoặc có bước kiểm tra null trước đó chưa?
+1. Does the selector have a reference type, and are all pattern types compatible with the selector type?
+2. For classes, are specific subtypes placed before general supertypes?
+3. For interfaces, does any class in the data domain implement multiple checked interfaces at once, and is the priority order clear?
+4. For generics, is the pattern type reifiable, and do elements need validation after matching?
+5. For records, do you need to bind the entire record or deconstruct components with a record pattern?
+6. For arrays, have you distinguished reference arrays from primitive arrays and placed `String[]` before `Object[]` where needed?
+7. Do guarded patterns appear before unguarded patterns of the same type?
+8. If the selector can be null, does the switch have `case null` or a prior null check?
 
-## Kết luận
+## Conclusion
 
-Type pattern trong pattern switch Java 21 có thể kiểm tra class, interface, record và array, đồng thời bind giá trị đã khớp vào biến có kiểu tĩnh rõ ràng. Khi thiết kế switch, hãy xét quan hệ subtype để tránh dominance, chú ý các interface có thể giao nhau, dùng kiểu generic reifiable, phân biệt type pattern của record với record pattern deconstruction, và nhớ rằng array pattern chỉ bind toàn bộ mảng. Xử lý `null` tường minh khi đầu vào có thể chứa null để switch thể hiện đúng hợp đồng dữ liệu.
+Type patterns in Java 21 pattern switch can test classes, interfaces, records, and arrays while binding the matched value to a variable with a clear static type. When designing a switch, consider subtype relationships to avoid dominance, watch for overlapping interfaces, use reifiable generic types, distinguish record type patterns from record pattern deconstruction, and remember that array patterns only bind the whole array. Handle `null` explicitly when inputs may be null so the switch accurately reflects the data contract.

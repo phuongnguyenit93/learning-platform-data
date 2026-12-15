@@ -1,18 +1,18 @@
-# `canAccess` và `trySetAccessible` trong mã phản chiếu
+# `canAccess` and `trySetAccessible` in Reflective Code
 
-Từ Java 9, API Reflection có hai phương thức giúp kiểm tra và xử lý quyền truy cập thành viên một cách rõ ràng: `AccessibleObject.canAccess(Object)` và `AccessibleObject.trySetAccessible()`. Chúng đặc biệt quan trọng khi ứng dụng dùng Java Platform Module System (JPMS), vì quyền truy cập phản chiếu sâu vào thành viên `private` còn phụ thuộc vào ranh giới mô-đun và trạng thái `opens` của package.
+Since Java 9, the Reflection API has two methods that help check and handle member access rights explicitly: `AccessibleObject.canAccess(Object)` and `AccessibleObject.trySetAccessible()`. They are especially important when an application uses the Java Platform Module System (JPMS), because deep reflective access to `private` members also depends on module boundaries and the `opens` state of the package.
 
-`canAccess` trả lời câu hỏi **mã đang gọi có thể truy cập thành viên này ngay lúc hiện tại không?**. `trySetAccessible` thử bật cờ bỏ qua kiểm tra truy cập Java thông thường cho đối tượng phản chiếu; phương thức trả về `true` nếu thành công và `false` nếu quy tắc truy cập mô-đun không cho phép.
+`canAccess` answers the question **can the calling code access this member right now?**. `trySetAccessible` attempts to enable the flag to bypass standard Java access checks for the reflected object; the method returns `true` if successful and `false` if module access rules do not allow it.
 
-## 1. Vị trí của hai phương thức trong Reflection API
+## 1. Where the Two Methods Live in the Reflection API
 
-`AccessibleObject` là lớp cha của các đối tượng phản chiếu đại diện cho thành viên lớp, bao gồm:
+`AccessibleObject` is the superclass of reflective objects representing class members, including:
 
-- `Field`: trường dữ liệu.
-- `Method`: phương thức.
-- `Constructor`: hàm khởi tạo.
+- `Field`: data fields.
+- `Method`: methods.
+- `Constructor`: constructors.
 
-Vì vậy, `canAccess` và `trySetAccessible` có thể dùng với cả ba loại đối tượng trên.
+Thus, `canAccess` and `trySetAccessible` can be used with all three object types above.
 
 ```java
 Field field = Customer.class.getDeclaredField("name");
@@ -20,35 +20,35 @@ Method method = Customer.class.getDeclaredMethod("calculate");
 Constructor<?> constructor = Customer.class.getDeclaredConstructor(String.class);
 ```
 
-`getDeclaredField`, `getDeclaredMethod` và `getDeclaredConstructor` tìm thành viên được khai báo trực tiếp trong lớp, kể cả thành viên không `public`. Việc tìm thấy một thành viên không đồng nghĩa mã gọi đã có quyền đọc, ghi hoặc gọi thành viên đó.
+`getDeclaredField`, `getDeclaredMethod`, and `getDeclaredConstructor` look up members declared directly in the class, including non-`public` members. Finding a member does not mean the calling code already has permission to read, write, or invoke it.
 
-## 2. `canAccess(Object obj)` — kiểm tra quyền truy cập hiện tại
+## 2. `canAccess(Object obj)` — Checking Current Access Rights
 
-`canAccess` kiểm tra liệu lớp đang gọi có thể truy cập thành viên phản chiếu theo quy tắc truy cập Java hiện hành hay không. Phương thức chỉ kiểm tra; nó không bật quyền truy cập và không thay đổi trạng thái của đối tượng phản chiếu.
+`canAccess` checks whether the calling class can access the reflected member under current Java access rules. The method only checks; it does not enable access and does not change the state of the reflected object.
 
 ```java
 boolean accessible = field.canAccess(customer);
 ```
 
-Kết quả:
+Result:
 
-- `true`: lớp gọi có thể truy cập thành viên ở thời điểm kiểm tra. Điều này có thể do quyền truy cập thông thường cho phép hoặc cờ bỏ qua kiểm tra đã được bật trước đó.
-- `false`: quyền truy cập hiện tại không cho phép lớp gọi truy cập thành viên.
+- `true`: the calling class can access the member at the time of the check. This may be because normal access rules permit it or because the bypass-check flag was enabled previously.
+- `false`: current access rights do not allow the calling class to access the member.
 
-### Truyền đối tượng receiver đúng cách
+### Passing the Receiver Object Properly
 
-Tham số `obj` mô tả đối tượng mà thành viên instance sẽ được truy cập:
+The `obj` parameter describes the object on which an instance member would be accessed:
 
-| Thành viên phản chiếu | Giá trị truyền vào `canAccess` |
+| Reflected Member | Value Passed to `canAccess` |
 | --- | --- |
-| Field instance | Instance của lớp khai báo field |
-| Method instance | Instance của lớp khai báo method |
-| Field hoặc method `static` | `null` (tham số bị bỏ qua với thành viên static) |
+| Instance field | Instance of the class declaring the field |
+| Instance method | Instance of the class declaring the method |
+| `static` field or method | `null` (parameter is ignored for static members) |
 | Constructor | `null` |
 
-Nếu truyền `null` cho field hoặc method instance, hoặc truyền một đối tượng không tương thích với lớp khai báo thành viên, phương thức ném `IllegalArgumentException`. Với constructor, `obj` phải là `null`.
+If you pass `null` for an instance field or method, or pass an object incompatible with the member's declaring class, the method throws `IllegalArgumentException`. For constructors, `obj` must be `null`.
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = new Customer("Ada");
@@ -57,41 +57,41 @@ Method instanceMethod = Customer.class.getDeclaredMethod("display");
 Method staticMethod = Customer.class.getDeclaredMethod("createDefault");
 Constructor<?> constructor = Customer.class.getDeclaredConstructor(String.class);
 
-name.canAccess(customer);          // field instance
-instanceMethod.canAccess(customer); // method instance
-staticMethod.canAccess(null);       // method static
+name.canAccess(customer);          // instance field
+instanceMethod.canAccess(customer); // instance method
+staticMethod.canAccess(null);       // static method
 constructor.canAccess(null);        // constructor
 ```
 
-Các dòng trên minh họa cách truyền receiver; tên thành viên phải tồn tại trong lớp thực tế mà bạn kiểm tra.
+The lines above illustrate how to pass the receiver; the member names must exist in the actual class you inspect.
 
-## 3. `trySetAccessible()` — thử cho phép truy cập sâu
+## 3. `trySetAccessible()` — Attempting to Enable Deep Access
 
-`trySetAccessible()` thử bật cờ `accessible` để bỏ qua kiểm tra truy cập ngôn ngữ Java đối với đối tượng phản chiếu hiện tại.
+`trySetAccessible()` attempts to set the `accessible` flag to bypass Java language access checks for the current reflected object.
 
 ```java
 boolean enabled = field.trySetAccessible();
 ```
 
-- Trả về `true` nếu quyền bỏ qua kiểm tra truy cập được bật thành công.
-- Trả về `false` nếu quyền đó không thể được bật theo quy tắc đóng gói mô-đun.
+- Returns `true` if permission to bypass access checks was enabled successfully.
+- Returns `false` if that permission could not be enabled under module encapsulation rules.
 
-Khi trả về `true`, các thao tác phản chiếu tiếp theo trên đối tượng đó có thể truy cập thành viên theo cơ chế đã được cho phép. Khi trả về `false`, không được giả định rằng có thể đọc hoặc gọi thành viên; thao tác như `Field.get` hoặc `Method.invoke` vẫn có thể ném `IllegalAccessException`.
+When it returns `true`, subsequent reflective operations on that object can access the member through the permitted mechanism. When it returns `false`, do not assume the member can be read or invoked; operations like `Field.get` or `Method.invoke` can still throw `IllegalAccessException`.
 
-`trySetAccessible` chỉ thay đổi trạng thái của đối tượng `Field`, `Method` hoặc `Constructor` mà bạn gọi. Nó không thay đổi modifier của thành viên trong mã nguồn, không mở package cho mọi mô-đun và không cấp quyền cho các đối tượng phản chiếu khác.
+`trySetAccessible` changes only the state of the `Field`, `Method`, or `Constructor` instance you call it on. It does not alter the member's modifier in source code, does not open the package to all modules, and does not grant permission to other reflective objects.
 
-## 4. JPMS: `exports` và `opens` có vai trò khác nhau
+## 4. JPMS: `exports` and `opens` Have Different Roles
 
-Với các lớp thuộc những mô-đun khác nhau, quyền truy cập phản chiếu sâu chịu sự kiểm soát của JPMS:
+For classes belonging to different modules, deep reflective access is governed by JPMS:
 
-- `exports` cho phép mô-đun khác truy cập các kiểu `public` trong package được export theo quy tắc truy cập Java thông thường.
-- `opens` cho phép mã ở mô-đun được chỉ định truy cập phản chiếu sâu vào các kiểu và thành viên trong package ở runtime, kể cả thành viên không `public`.
+- `exports` allows other modules to access `public` types in the exported package under normal Java access rules.
+- `opens` allows code in specified modules deep reflective access to types and members in the package at runtime, including non-`public` members.
 
-Do đó, export một package không tự động cho phép `trySetAccessible()` thành công đối với field `private` trong package đó. Khi cần phản chiếu sâu giữa hai named module, package chứa lớp đích phải được mở cho mô-đun gọi.
+Therefore, exporting a package does not automatically make `trySetAccessible()` succeed for a `private` field in that package. When deep reflection between two named modules is needed, the package containing the target class must be opened to the calling module.
 
-### Mở package có phạm vi bằng `opens`
+### Scoped Package Opening with `opens`
 
-Ví dụ mô-đun chứa lớp dữ liệu:
+Example of a module containing data classes:
 
 ```java
 module com.example.model {
@@ -100,11 +100,11 @@ module com.example.model {
 }
 ```
 
-`exports` phục vụ việc sử dụng API công khai lúc biên dịch; `opens` cấp quyền phản chiếu sâu ở runtime cho `com.example.reflector`. Có thể chỉ định `opens` cho đúng package và đúng mô-đun cần quyền.
+`exports` serves compile-time public API usage; `opens` grants runtime deep reflection permission to `com.example.reflector`. You can specify `opens` for the exact package and exact module that needs permission.
 
-### Mở package khi khởi chạy bằng `--add-opens`
+### Opening a Package at Launch Time with `--add-opens`
 
-Nếu không thể sửa `module-info.java`, có thể cấu hình quyền mở package ở runtime:
+If `module-info.java` cannot be edited, you can configure package opening permissions at runtime:
 
 ```bash
 java --module-path out \
@@ -112,15 +112,15 @@ java --module-path out \
   --module com.example.reflector/com.example.reflector.Main
 ```
 
-Cú pháp là `--add-opens source.module/package=target.module`. Đây là cấu hình runtime; nó không sửa descriptor của JAR. Nên ưu tiên khai báo `opens` có phạm vi trong descriptor khi quyền phản chiếu là một phần thiết kế ổn định của ứng dụng. Dùng `--add-opens` cho tích hợp, kiểm thử hoặc cấu hình triển khai cần thiết.
+The syntax is `--add-opens source.module/package=target.module`. This is a runtime configuration; it does not edit the JAR's descriptor. Prefer declaring scoped `opens` in the descriptor when reflective access is a stable part of the application's design. Use `--add-opens` for integration, testing, or necessary deployment configuration.
 
-Không nên mở toàn bộ package hoặc toàn bộ mô-đun rộng hơn nhu cầu. Mở package làm tăng bề mặt truy cập phản chiếu và giảm mức đóng gói mà JPMS cung cấp.
+Do not open entire packages or entire modules more broadly than needed. Opening packages widens the reflective access surface and reduces the encapsulation JPMS provides.
 
-## 5. Ví dụ hoàn chỉnh: kiểm tra và bật truy cập field `private`
+## 5. Complete Example: Checking and Enabling Access to a `private` Field
 
-Ví dụ có hai mô-đun. `com.example.model` chứa lớp `Customer`; `com.example.reflector` tìm field `private name`, kiểm tra quyền và thử bật truy cập sâu.
+This example has two modules. `com.example.model` contains the `Customer` class; `com.example.reflector` looks up the `private name` field, checks access rights, and attempts to enable deep access.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 src/
@@ -188,9 +188,9 @@ public class Main {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Chạy từ thư mục gốc chứa `src/` bằng JDK 9 trở lên. Tạo thư mục output trước khi biên dịch:
+Run from the root directory containing `src/` using JDK 9 or later. Create the output directory before compiling:
 
 ```bash
 mkdir -p out
@@ -198,13 +198,13 @@ javac --module-source-path src -d out -m com.example.model,com.example.reflector
 java --module-path out --module com.example.reflector/com.example.reflector.Main
 ```
 
-Trên PowerShell, lệnh tạo thư mục tương đương là:
+On PowerShell, the equivalent command to create the directory is:
 
 ```powershell
 New-Item -ItemType Directory -Path out -Force | Out-Null
 ```
 
-Kết quả khi package đã được mở cho mô-đun gọi:
+Output when the package is opened to the calling module:
 
 ```text
 canAccess before = false
@@ -213,11 +213,11 @@ canAccess after = true
 name = Ada
 ```
 
-Ban đầu `canAccess` trả về `false` vì field là `private` và cờ bỏ qua kiểm tra chưa được bật. `trySetAccessible` thành công vì `com.example.model` mở package cho `com.example.reflector`. Sau đó `canAccess` trả về `true` và `Field.get` đọc được giá trị.
+Initially `canAccess` returns `false` because the field is `private` and the bypass-check flag has not been enabled. `trySetAccessible` succeeds because `com.example.model` opens the package to `com.example.reflector`. Afterward `canAccess` returns `true` and `Field.get` reads the value.
 
-### Khi package không được mở
+### When the Package Is Not Open
 
-Nếu bỏ dòng `opens com.example.model to com.example.reflector;` khỏi `module-info.java` của `com.example.model`, rồi biên dịch lại vào một thư mục output sạch, kết quả là:
+If you remove the line `opens com.example.model to com.example.reflector;` from `com.example.model`'s `module-info.java`, then recompile into a clean output directory, the output is:
 
 ```text
 canAccess before = false
@@ -225,9 +225,9 @@ trySetAccessible = false
 canAccess after = false
 ```
 
-Chương trình không gọi `Field.get` vì `enabled` là `false`. Đây là cách xử lý an toàn khi quyền truy cập sâu không được cấp.
+The program does not call `Field.get` because `enabled` is `false`. This is a safe way to handle situations where deep access is not granted.
 
-Nếu vẫn cần quyền truy cập cho lần chạy đó, giữ descriptor không có `opens` và chạy với tùy chọn:
+If access is still needed for that run, keep the descriptor without `opens` and run with the option:
 
 ```bash
 java --module-path out \
@@ -235,50 +235,50 @@ java --module-path out \
   --module com.example.reflector/com.example.reflector.Main
 ```
 
-Kết quả khi chạy với `--add-opens` giống trường hợp đã khai báo `opens`: `trySetAccessible = true` và giá trị `Ada` được đọc thành công.
+The output when running with `--add-opens` is identical to the case where `opens` was declared: `trySetAccessible = true` and the value `Ada` is read successfully.
 
-## 6. Xử lý kết quả và ngoại lệ
+## 6. Handling Results and Exceptions
 
-| Tình huống | Cách xử lý |
+| Situation | How to Handle |
 | --- | --- |
-| `canAccess` trả về `true` | Có thể truy cập thành viên theo trạng thái hiện tại; thực hiện thao tác phản chiếu phù hợp. |
-| `canAccess` trả về `false` | Kiểm tra modifier, receiver và ranh giới mô-đun trước khi truy cập. |
-| `trySetAccessible` trả về `true` | Tiếp tục thao tác phản chiếu; chỉ đối tượng phản chiếu hiện tại được bật cờ. |
-| `trySetAccessible` trả về `false` | Không thực hiện thao tác cần quyền sâu; xem xét `opens` hoặc `--add-opens` nếu thiết kế cho phép. |
-| `canAccess` nhận receiver không hợp lệ | Sửa đối tượng truyền vào; phương thức ném `IllegalArgumentException`. |
-| Thao tác `get`/`invoke` không được phép | Xử lý `IllegalAccessException`; kiểm tra lại quyền truy cập trước thao tác. |
+| `canAccess` returns `true` | The member can be accessed in its current state; perform the appropriate reflective operation. |
+| `canAccess` returns `false` | Check modifiers, receiver, and module boundaries before accessing. |
+| `trySetAccessible` returns `true` | Proceed with the reflective operation; only the current reflective object has the flag enabled. |
+| `trySetAccessible` returns `false` | Do not perform operations requiring deep access; consider `opens` or `--add-opens` if the design permits. |
+| `canAccess` receives an invalid receiver | Fix the passed object; the method throws `IllegalArgumentException`. |
+| `get`/`invoke` operation is not permitted | Handle `IllegalAccessException`; re-check access rights before the operation. |
 
-`trySetAccessible` cho phép xử lý trường hợp không được mở package bằng một nhánh điều kiện rõ ràng. Phương thức `setAccessible(true)` vẫn có trong API nhưng có thể ném `InaccessibleObjectException` nếu không thể bật quyền; chỉ dùng khi ứng dụng chủ động muốn xử lý ngoại lệ đó.
+`trySetAccessible` lets you handle an unopened package with an explicit conditional branch. The `setAccessible(true)` method still exists in the API, but it can throw `InaccessibleObjectException` if permission cannot be enabled; use it only when the application intentionally wants to handle that exception.
 
-## 7. Phân biệt `canAccess` với `isAccessible`
+## 7. Distinguishing `canAccess` from `isAccessible`
 
-`AccessibleObject.isAccessible()` đã deprecated từ Java 9. Tên phương thức dễ gây hiểu nhầm: nó phản ánh cờ bỏ qua kiểm tra truy cập đã được bật hay chưa, không trả lời câu hỏi lớp gọi có quyền truy cập thành viên theo quy tắc hiện tại hay không.
+`AccessibleObject.isAccessible()` has been deprecated since Java 9. The method name is misleading: it reflects whether the bypass-check flag has been enabled, not whether the calling class has permission to access the member under current rules.
 
-Với mã mới:
+For new code:
 
-- Dùng `canAccess(receiver)` để kiểm tra quyền truy cập hiện tại.
-- Dùng `trySetAccessible()` khi thực sự cần bật quyền truy cập sâu và muốn xử lý trường hợp thất bại bằng giá trị boolean.
+- Use `canAccess(receiver)` to check current access rights.
+- Use `trySetAccessible()` when you genuinely need to enable deep access and want to handle failure via a boolean return value.
 
-Không dùng `isAccessible()` thay cho `canAccess()`, và không gọi `trySetAccessible()` một cách máy móc cho mọi thành viên. API công khai nên được sử dụng theo quyền truy cập Java thông thường.
+Do not use `isAccessible()` instead of `canAccess()`, and do not call `trySetAccessible()` mechanically on every member. Public APIs should be used under normal Java access rules.
 
-## 8. Lưu ý thiết kế và bảo mật
+## 8. Design and Security Notes
 
-1. **Ưu tiên API công khai.** Reflection sâu nên dành cho framework, serializer, dependency injection hoặc tích hợp có yêu cầu cụ thể.
-2. **Mở đúng package và đúng mô-đun.** Qualified `opens` thu hẹp phạm vi quyền so với mở toàn bộ mô-đun.
-3. **Kiểm tra boolean trước khi đọc hoặc gọi.** Nếu `trySetAccessible()` trả về `false`, đừng tiếp tục thao tác cần quyền truy cập sâu.
-4. **Không nhầm readability với reflection access.** `requires` cho phép mô-đun đọc mô-đun khác; `exports` và `opens` kiểm soát quyền truy cập package theo từng mục đích.
-5. **Không dựa vào package nội bộ của JDK.** Các package nội bộ không phải API công khai ổn định; cơ chế đóng gói mô-đun hiện hành bảo vệ chúng khỏi truy cập trái phép.
-6. **Giữ quyền truy cập ở phạm vi tối thiểu.** Không mở package rộng chỉ để né một lỗi truy cập; xác định đúng mô-đun gọi và thành viên cần dùng.
+1. **Prefer public APIs.** Deep reflection should be reserved for frameworks, serializers, dependency injection, or integrations with specific requirements.
+2. **Open the right package and right module.** Qualified `opens` narrows the permission scope compared to opening an entire module.
+3. **Check the boolean before reading or invoking.** If `trySetAccessible()` returns `false`, do not proceed with operations that require deep access.
+4. **Do not confuse readability with reflection access.** `requires` allows a module to read another module; `exports` and `opens` control package access for their respective purposes.
+5. **Do not rely on internal JDK packages.** Internal packages are not stable public APIs; current module encapsulation protects them from unauthorized access.
+6. **Keep access permissions to the minimum scope.** Do not open packages broadly just to work around one access error; identify the exact calling module and required members.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- `canAccess(obj)` kiểm tra khả năng truy cập hiện tại và không thay đổi quyền.
-- `trySetAccessible()` thử bật quyền bỏ qua kiểm tra truy cập và trả về `true` hoặc `false`.
-- Với field/method instance, truyền receiver tương ứng; với thành viên static và constructor, truyền `null`.
-- Trong JPMS, `exports` phục vụ API công khai; `opens` phục vụ phản chiếu sâu ở runtime.
-- Nếu package chưa mở, cân nhắc qualified `opens` hoặc `--add-opens` có phạm vi rõ ràng.
+- `canAccess(obj)` checks current accessibility without modifying permissions.
+- `trySetAccessible()` attempts to enable bypassing access checks and returns `true` or `false`.
+- For instance fields/methods, pass the corresponding receiver; for static members and constructors, pass `null`.
+- In JPMS, `exports` serves public APIs; `opens` serves runtime deep reflection.
+- If a package is not open, consider qualified `opens` or a clearly scoped `--add-opens`.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 17 API — `AccessibleObject`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AccessibleObject.html)
 - [Java SE 17 API — `Field`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Field.html)

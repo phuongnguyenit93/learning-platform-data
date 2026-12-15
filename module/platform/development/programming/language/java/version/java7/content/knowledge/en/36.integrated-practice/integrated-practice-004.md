@@ -1,103 +1,103 @@
-# Thực hành tổng hợp: viết công cụ tìm kiếm, sao chép và thống kê cây tệp bằng Java
+# Integrated Practice: Writing a File Tree Search, Copy, and Statistics Tool in Java
 
-## 1. Mục tiêu và sản phẩm cuối bài
+## 1. Objectives and Final Deliverable
 
-Bạn sẽ xây dựng **một chương trình dòng lệnh Java 17+** thao tác trên một cây thư mục bằng API **NIO.2** trong `java.nio.file`. Chương trình nhận ba lệnh:
+You will build **a Java 17+ command-line program** that operates on a directory tree using the **NIO.2** API in `java.nio.file`. The program accepts three commands:
 
 ```text
-java TreeTool find  <thu-muc-goc> <glob-ten-tep>
-java TreeTool stats <thu-muc-goc>
-java TreeTool copy  <thu-muc-nguon> <thu-muc-dich-moi>
+java TreeTool find  <root-dir> <filename-glob>
+java TreeTool stats <root-dir>
+java TreeTool copy  <source-dir> <new-destination-dir>
 ```
 
-- **`find`:** tìm **tệp thông thường** trong cây thư mục theo mẫu tên (glob), in đường dẫn tương đối và số tệp tìm được.
-- **`stats`:** đếm thư mục, tệp thường, symbolic link, các loại entry khác và tính **tổng số byte logic** của những tệp thường.
-- **`copy`:** sao chép cấu trúc thư mục và nội dung tệp vào **một thư mục đích chưa tồn tại**, không tự ghi đè. Chương trình không đi theo symbolic link và **dừng nếu gặp link/entry đặc biệt** để người dùng biết bản sao chưa đầy đủ.
+- **`find`:** locates **regular files** in the directory tree matching a name pattern (glob), printing relative paths and the matched file count.
+- **`stats`:** counts directories, regular files, symbolic links, other entry types, and computes the **total logical byte size** of regular files.
+- **`copy`:** copies the directory structure and file contents into **a destination directory that does not yet exist**, without overwriting. The program does not follow symbolic links and **stops if it encounters a link or special entry** so the user knows the copy is incomplete.
 
-Bài này rèn luyện cách kết hợp `Path`, `Files`, `SimpleFileVisitor`, `BasicFileAttributes`, `FileVisitResult`, `PathMatcher` và xử lý `IOException`. Các API này được giới thiệu từ Java 7 nhưng **vẫn đang được hỗ trợ và dùng phổ biến trong Java 17+**. Ví dụ chạy bằng Java 17+ để có cú pháp `switch` hiện đại; không dùng `java.io.File` để tự viết đệ quy thủ công.
+This lesson practices combining `Path`, `Files`, `SimpleFileVisitor`, `BasicFileAttributes`, `FileVisitResult`, `PathMatcher`, and `IOException` handling. These APIs were introduced in Java 7 and **remain supported and widely used in Java 17+**. The example runs on Java 17+ to use modern `switch` syntax; it avoids writing manual recursion with `java.io.File`.
 
-Sau bài học bạn sẽ hiểu **vì sao phải quyết định chính sách theo dõi symbolic link, đường dẫn đích, lỗi từng entry và tác động của việc cây tệp thay đổi trong lúc duyệt**.
+After this lesson, you will understand **why you must decide policies on following symbolic links, destination paths, per-entry failures, and the impact of the file tree changing during traversal**.
 
-## 2. Tư duy thiết kế trước khi viết code
+## 2. Design Thinking Before Writing Code
 
-Một *cây tệp* có thư mục gốc, các thư mục con, tệp và có thể có symbolic link hoặc entry đặc biệt.
+A *file tree* has a root directory, subdirectories, files, and possibly symbolic links or special entries.
 
 ```text
 demo-tree/
 ├── docs/
-│   └── readme.txt       (6 byte)
-└── notes.txt            (5 byte)
+│   └── readme.txt       (6 bytes)
+└── notes.txt            (5 bytes)
 
-Kết quả thống kê:
-- thư mục: 2  (demo-tree và docs)
-- tệp thường: 2
-- symbolic link: 0
-- entry khác: 0
-- dung lượng tệp logic: 11 byte
+Statistics result:
+- directories: 2  (demo-tree and docs)
+- regular files: 2
+- symbolic links: 0
+- other entries: 0
+- logical file size: 11 bytes
 ```
 
-Chương trình cần đặt ra chính sách nhất quán:
+The program must establish consistent policies:
 
-| Quyết định | Phương án dùng trong bài | Lý do |
+| Decision | Approach used in lesson | Rationale |
 | --- | --- | --- |
-| Duyệt con | `Files.walkFileTree(root, visitor)` theo chiều sâu | Có callback trước/sau thư mục, tự đóng luồng duyệt thư mục và báo lỗi I/O |
-| Duyệt symbolic link | **Không bật** `FOLLOW_LINKS` | Không tự đi ra ngoài cây nguồn; tránh vòng lặp link |
-| Tìm kiếm | Chỉ tệp thường, glob khớp với **tên tệp cuối cùng** | Dễ dùng: `"*.txt"` hoặc `"App?.java"` |
-| Sao chép | Chỉ file thường và thư mục, báo lỗi khi gặp link/entry đặc biệt | Không vô tình biến link thành bản sao ngoài phạm vi hoặc âm thầm bỏ sót dữ liệu |
-| Ghi đè | Cấm đích tồn tại, không dùng `REPLACE_EXISTING` | Giảm nguy cơ phá hủy dữ liệu đang có |
-| Đích bên trong nguồn | Cấm | Tránh tự sao chép lặp vào chính cây đang duyệt |
-| Quyền truy cập/lỗi | Dừng và báo lỗi cụ thể | Không báo “thành công” nếu một nhánh chưa được đọc |
-| Metadata | Chỉ sao chép **nội dung tệp**, không cam kết giữ ACL, owner, timestamp | Chính sách rõ ràng, nhất quán giữa các hệ thống |
-| Thống kê kích thước | Cộng `BasicFileAttributes.size()` của file thường, dùng `long` | Đo kích thước logic, không suy ra dung lượng vật lý đĩa |
+| Tree traversal | Depth-first `Files.walkFileTree(root, visitor)` | Provides pre/post directory callbacks, auto-closes directory streams, and reports I/O errors |
+| Symbolic link traversal | **Do not enable** `FOLLOW_LINKS` | Avoids escaping the source tree; prevents symlink loops |
+| Search | Regular files only, glob matched against **final filename** | Simple to use: `"*.txt"` or `"App?.java"` |
+| Copy | Regular files and directories only; error on links/special entries | Prevents silently turning links into out-of-scope copies or quietly omitting data |
+| Overwrite | Forbid existing destination; no `REPLACE_EXISTING` | Reduces risk of destroying existing data |
+| Destination inside source | Forbidden | Prevents recursively copying into the tree being traversed |
+| Permissions/errors | Stop and report a specific error | Never report "success" if a branch could not be read |
+| Metadata | Copy **file contents** only; no promise to preserve ACL, owner, timestamps | Clear, cross-platform consistent policy |
+| Size stats | Sum `BasicFileAttributes.size()` of regular files using `long` | Measures logical size, does not infer physical disk allocation |
 
-**Lưu ý về tính nguyên tử:** công cụ thực hành không tạo snapshot nhất quán và không có rollback. Nếu file bị sửa lúc đang chạy hoặc sao chép gặp lỗi giữa chừng, kết quả có thể không đại diện cho một thời điểm duy nhất và thư mục đích có thể chứa bản sao dở dang. Phần mở rộng cho production sẽ giải quyết riêng.
+**Atomicity note:** this practice tool does not create a consistent snapshot and has no rollback. If a file is modified while running or copying fails midway, results may not represent a single point in time and the destination directory may hold a partial copy. Production extensions address this separately.
 
-## 3. Các API NIO.2 cần nắm
+## 3. Core NIO.2 APIs to Master
 
-### `Path` và `Files`
+### `Path` and `Files`
 
-- `Path.of("data", "docs")` tạo một đường dẫn theo quy tắc của hệ điều hành đang chạy.
-- `toAbsolutePath().normalize()` biến đường dẫn thành tuyệt đối và loại các đoạn từ vựng như `.`, `..`; thao tác này **không tự kiểm chứng symbolic link**.
-- `toRealPath()` yêu cầu đường dẫn tồn tại, kiểm tra thực tế trên filesystem và mặc định giải quyết symbolic link; hữu ích để xác định thư mục nguồn và phần cha đích.
-- `root.relativize(file)` tạo đường dẫn tương đối từ root đến file; `destination.resolve(relative)` ánh xạ sang cây đích.
-- `Files.createDirectory(path)` tạo **một** thư mục mới và lỗi nếu đã tồn tại. `Files.createDirectories(path)` tạo nhiều thư mục cha nếu cần; bài chọn `createDirectory` khi sao chép để phát hiện tình huống trùng tên.
-- `Files.copy(source, target, options...)` sao chép **một entry**; nếu truyền đường dẫn thư mục, lệnh **không tự sao chép đệ quy toàn bộ các con**.
-- `Files.isDirectory(path)` hoặc `Files.exists(path)` có thể kiểm tra nhanh, nhưng kết quả kiểm tra có thể hết đúng ngay khi filesystem bị tiến trình khác sửa (*time-of-check to time-of-use*, TOCTOU).
+- `Path.of("data", "docs")` constructs a path using the current OS conventions.
+- `toAbsolutePath().normalize()` converts a path to absolute form and eliminates lexical segments like `.` and `..`; this operation **does not verify symbolic links**.
+- `toRealPath()` requires the path to exist, inspects the actual filesystem, and resolves symbolic links by default; useful for resolving the source directory and the destination's parent.
+- `root.relativize(file)` builds a relative path from root to file; `destination.resolve(relative)` maps it onto the destination tree.
+- `Files.createDirectory(path)` creates **a single** new directory and fails if it already exists. `Files.createDirectories(path)` creates missing parent directories as needed; this lesson picks `createDirectory` during copy to catch collisions.
+- `Files.copy(source, target, options...)` copies **one entry**; if passed a directory path, it **does not recursively copy its children**.
+- `Files.isDirectory(path)` or `Files.exists(path)` performs a quick check, though the result can become stale immediately if another process modifies the filesystem (*time-of-check to time-of-use*, TOCTOU).
 
-### `FileVisitor` và `SimpleFileVisitor`
+### `FileVisitor` and `SimpleFileVisitor`
 
-`Files.walkFileTree(root, visitor)` duyệt cây theo chiều sâu, mặc định **không theo symbolic link**, và gọi các callback:
+`Files.walkFileTree(root, visitor)` traverses a tree depth-first, **not following symbolic links** by default, and invokes callbacks:
 
-| Callback | Khi nào được gọi | Ứng dụng trong bài |
+| Callback | When invoked | Use in this lesson |
 | --- | --- | --- |
-| `preVisitDirectory(dir, attrs)` | Trước khi thăm con của thư mục | Đếm thư mục; tạo thư mục tương ứng ở đích |
-| `visitFile(file, attrs)` | Khi gặp entry không được duyệt như thư mục | So glob, thống kê size/link, hoặc copy file |
-| `visitFileFailed(file, exc)` | Không đọc được thuộc tính hoặc không mở được entry | Báo lỗi kèm đường dẫn |
-| `postVisitDirectory(dir, exc)` | Sau khi duyệt xong các con hoặc khi phát sinh lỗi duyệt | Kiểm tra lỗi của lượt duyệt thư mục |
+| `preVisitDirectory(dir, attrs)` | Before visiting directory children | Count directories; create matching destination directory |
+| `visitFile(file, attrs)` | On entries not traversed as directories | Match glob, tally size/links, or copy file |
+| `visitFileFailed(file, exc)` | Unable to read attributes or open entry | Report error with path |
+| `postVisitDirectory(dir, exc)` | After finishing children or on traversal error | Check for directory iteration errors |
 
-**Kết quả callback:** `CONTINUE` tiếp tục; `SKIP_SUBTREE` bỏ các con của một thư mục trong `preVisitDirectory`; `SKIP_SIBLINGS` bỏ các entry anh em còn lại; `TERMINATE` dừng hẳn. Callback **không được trả `null`**. Trong bài, tất cả lượt thành công đều trả `CONTINUE`.
+**Callback results:** `CONTINUE` proceeds; `SKIP_SUBTREE` skips children of a directory in `preVisitDirectory`; `SKIP_SIBLINGS` skips remaining sibling entries; `TERMINATE` halts traversal. Callbacks **must not return `null`**. In this lesson, all successful steps return `CONTINUE`.
 
-**Tại sao dùng `SimpleFileVisitor<Path>`?** Đây là lớp cơ sở đã cài các callback mặc định phù hợp, giúp chỉ override những điểm cần thiết. Thay vì tự giữ một `Stream<Path>`, nó cho phép tạo thư mục đích đúng lúc trước khi thăm các tệp bên trong.
+**Why use `SimpleFileVisitor<Path>`?** It is a base class providing sensible default callbacks, allowing you to override only what is needed. Instead of manually holding a `Stream<Path>`, it lets you create destination directories at the exact moment before visiting the files inside them.
 
 ### `BasicFileAttributes`
 
-Trong callback, `attrs` cho biết:
+Inside callbacks, `attrs` provides:
 
 - `attrs.isDirectory()`, `attrs.isRegularFile()`, `attrs.isSymbolicLink()`, `attrs.isOther()`;
-- `attrs.size()`: độ dài logic báo bởi filesystem cho file;
-- `attrs.lastModifiedTime()`, `attrs.creationTime()`, `attrs.fileKey()` nếu cần mở rộng.
+- `attrs.size()`: logical file length reported by the filesystem;
+- `attrs.lastModifiedTime()`, `attrs.creationTime()`, `attrs.fileKey()` if extending further.
 
-Dùng dữ liệu thuộc tính **đã được cung cấp cho lần thăm đó**, tránh gọi `Files.size()` riêng cho từng tệp không cần thiết. Nhưng đó vẫn chỉ là thông tin tại một thời điểm; file có thể thay đổi giữa lúc đọc thuộc tính và copy.
+Use the attributes **already supplied for that visit**, avoiding unnecessary separate `Files.size()` calls per file. Still, this is point-in-time data; a file can change between attribute reading and copying.
 
-### `PathMatcher` và glob
+### `PathMatcher` and globs
 
-`FileSystems.getDefault().getPathMatcher("glob:" + pattern)` tạo bộ so khớp đường dẫn theo cú pháp glob trên filesystem provider hiện tại. Ví dụ `*.txt`, `Main?.java` và `report-*.csv`. Trong code ta áp bộ so khớp lên `file.getFileName()`: nó kiểm tra **tên file**, không kiểm tra toàn bộ đường dẫn con, vì vậy `**/*.txt` **không phải** lựa chọn thích hợp cho phiên bản công cụ này.
+`FileSystems.getDefault().getPathMatcher("glob:" + pattern)` creates a path matcher using glob syntax on the current filesystem provider. Examples: `*.txt`, `Main?.java`, and `report-*.csv`. In our code, the matcher is applied to `file.getFileName()`: it checks **the filename**, not the full subpath, so `**/*.txt` is **not** an appropriate choice for this version of the tool.
 
-Độ nhạy chữ hoa/thường, dấu phân cách đường dẫn và một số chi tiết glob phụ thuộc filesystem/provider; không mặc định Windows/Linux có cùng hành vi. Khi gõ trong shell, nên **đặt glob trong dấu nháy** để shell không tự mở rộng danh sách file trước khi Java xử lý.
+Case sensitivity, path separators, and certain glob details depend on the filesystem/provider; do not assume identical behavior across Windows and Linux. When typing in a shell, **quote the glob** so the shell does not expand filenames before Java processes them.
 
-## 4. Thiết kế giao diện lệnh và kết quả
+## 4. Command-Line Interface and Output Design
 
-Ba lệnh có ý nghĩa rõ ràng:
+The three commands have clear semantics:
 
 ```bash
 java TreeTool find demo-tree "*.txt"
@@ -105,17 +105,17 @@ java TreeTool stats demo-tree
 java TreeTool copy demo-tree copied-tree
 ```
 
-**`find`** in từng đường dẫn tương đối của tệp tìm thấy, rồi tổng số kết quả. Thứ tự file phụ thuộc thứ tự trả về từ filesystem, **không được bảo đảm sắp xếp**; các chương trình dùng output làm dữ liệu nên parse theo quy ước riêng, thay vì giả định thứ tự.
+**`find`** prints each matched file's relative path, then the total count. File order depends on the order returned by the filesystem and is **not guaranteed to be sorted**; programs consuming the output as data should parse it explicitly rather than assuming order.
 
-**`stats`** in các trường theo thứ tự cố định: `Directories`, `Files`, `Symlinks`, `Other`, `Bytes`. Số directory **tính cả root**. Số `Bytes` chỉ gồm file thường, không bao gồm overhead thư mục, allocated blocks, link hoặc metadata.
+**`stats`** prints fields in fixed order: `Directories`, `Files`, `Symlinks`, `Other`, `Bytes`. Directory count **includes the root**. `Bytes` covers regular files only, excluding directory overhead, allocated blocks, links, or metadata.
 
-**`copy`** đòi thư mục cha của đích đã tồn tại, còn **chính thư mục đích chưa tồn tại**. Ví dụ `copied-tree` chưa tồn tại nhưng thư mục làm việc hiện tại tồn tại. Sao chép vào `demo-tree/backup` bị từ chối vì đích nằm bên trong nguồn.
+**`copy`** requires the destination's parent directory to exist, while **the destination directory itself must not yet exist**. For example, `copied-tree` does not exist yet while the current working directory does. Copying into `demo-tree/backup` is rejected because the destination lies inside the source.
 
-Mỗi lần lỗi, chương trình in `Error: ...` sang stderr và trả exit code 1. Với tham số thiếu, chương trình cũng báo cách dùng. Một file tree có lỗi permission hoặc chứa symbolic link sẽ khiến `copy` báo thất bại thay vì âm thầm quảng cáo là sao chép đủ.
+On any error, the program prints `Error: ...` to stderr and exits with code 1. With missing arguments, it also prints usage instructions. A file tree with permission errors or symbolic links causes `copy` to fail rather than silently claiming a complete copy.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: `TreeTool.java`
+## 5. Complete Java 17+ Program: `TreeTool.java`
 
-Lưu **toàn bộ** mã sau trong file có tên chính xác **`TreeTool.java`**. Đây là chương trình độc lập, biên dịch được trên Java 17+ và sử dụng các API NIO.2 còn hiện hành.
+Save **all** of the following code in a file named exactly **`TreeTool.java`**. This is a standalone program that compiles on Java 17+ and uses current NIO.2 APIs.
 
 ```java
 import java.io.IOException;
@@ -294,8 +294,8 @@ public final class TreeTool {
                     "Destination parent must already exist: " + parent);
         }
 
-        // Giai quyet link o thu muc cha de phat hien dich
-        // thuc te nam trong chinh cay nguon.
+        // Resolve links on parent directory to detect if real
+        // destination lies inside the source tree itself.
         Path realDestination = parent.toRealPath()
                 .resolve(destination.getFileName());
 
@@ -308,7 +308,7 @@ public final class TreeTool {
                     "Destination already exists: " + destination);
         }
 
-        // CREATE_NEW theo nghia thu muc: neu da co thi bao loi.
+        // CREATE_NEW semantics for directory: fail if already present.
         Files.createDirectory(destination);
         long[] copied = {0};
 
@@ -342,8 +342,8 @@ public final class TreeTool {
                     Path relative = source.relativize(file);
                     Path target = destination.resolve(relative);
 
-                    // Khong REPLACE_EXISTING va khong dereference
-                    // symbolic link cua source trong lenh copy.
+                    // Neither REPLACE_EXISTING nor dereferencing
+                    // source symbolic links during copy.
                     Files.copy(file, target, LinkOption.NOFOLLOW_LINKS);
                     copied[0]++;
                     return FileVisitResult.CONTINUE;
@@ -376,13 +376,13 @@ public final class TreeTool {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac -encoding UTF-8 TreeTool.java
 ```
 
-Cách chạy tổng quát:
+General usage:
 
 ```bash
 java TreeTool find "path/to/source" "*.java"
@@ -390,27 +390,27 @@ java TreeTool stats "path/to/source"
 java TreeTool copy "path/to/source" "path/to/new-copy"
 ```
 
-Thay các đường dẫn bằng đường dẫn thực tế của bạn. Trong PowerShell, Command Prompt hay shell Unix, cách viết path và ký tự phân cách có thể khác nhau; dùng dấu nháy khi path có khoảng trắng. Đây là ví dụ CLI: không cần dependency bên ngoài Java SE và không sử dụng thư viện đã cũ.
+Replace the paths with your actual paths. In PowerShell, Command Prompt, or Unix shells, path syntax and separators may differ; quote paths containing spaces. This is a CLI example requiring no external dependencies beyond Java SE and using no legacy libraries.
 
-### Giải thích từng phần của chương trình
+### Explaining Each Part of the Program
 
-**(1) `existingRoot(...)` chuẩn hóa một điểm bắt đầu có thật.** `toRealPath()` xử lý phần path tồn tại, giải quyết symbolic link trên đường nguồn và báo lỗi nếu root không tồn tại. Sau đó `Files.isDirectory(...)` xác nhận đúng loại entry. Một symlink được chỉ định **ngay tại root** sẽ được giải quyết bởi `toRealPath()`; trong cây con, traversal mặc định không theo symlink.
+**(1) `existingRoot(...)` normalizes a real starting point.** `toRealPath()` resolves an existing path, resolves symbolic links along the source path, and fails if the root does not exist. `Files.isDirectory(...)` then confirms the entry type. A symlink passed **directly as the root** is resolved by `toRealPath()`; inside subtrees, traversal does not follow symlinks by default.
 
-**(2) `find(...)` duyệt một lần rồi in kết quả.** `PathMatcher` được tạo trước traversal, chỉ thử những entry có `attrs.isRegularFile()`. `root.relativize(file)` giữ tên và cấu trúc tương đối của file; không in path tuyệt đối khi không cần. Chương trình không lưu tất cả kết quả vào `List` nên thường không tốn heap tỷ lệ với tổng số tệp.
+**(2) `find(...)` traverses once and prints matches.** `PathMatcher` is constructed before traversal and only tested on entries where `attrs.isRegularFile()`. `root.relativize(file)` preserves relative filenames and structure without printing full absolute paths unnecessarily. The program does not buffer all results in a `List`, so heap usage generally does not scale with total matched file count.
 
-**(3) `StatsVisitor` gom số liệu bằng `long`.** Dùng `Math.addExact` để phát hiện tràn số khi cộng byte; thông thường dữ liệu thực tế không đến mức tràn `long` nhưng đây là cách tránh có tổng âm im lặng. `Symlinks` được đếm riêng, không lấy kích thước dữ liệu mà link trỏ tới. Thư mục được đếm trong `preVisitDirectory`, bao gồm root.
+**(3) `StatsVisitor` aggregates metrics using `long`.** `Math.addExact` catches integer overflow when summing bytes; real data rarely overflows `long`, yet this prevents silent negative totals. `Symlinks` are counted separately without adding the size of their targets. Directories are counted in `preVisitDirectory`, including the root.
 
-**(4) `copy(...)` dựa trên đường dẫn tương đối.** Trước khi copy, chương trình kiểm tra thư mục cha đích, chuẩn hóa vị trí đích thực tế và chặn đích nằm trong nguồn. Nó không cho ghi đè và chỉ tạo một root đích mới. Mỗi khi gặp directory con, `preVisitDirectory` tạo directory tương ứng. Khi gặp file thường, `visitFile` thực hiện `Files.copy` vào đúng vị trí tương đối.
+**(4) `copy(...)` relies on relative paths.** Before copying, the program checks the destination parent, resolves the real destination location, and blocks destinations inside the source. It forbids overwriting and creates a fresh destination root. Whenever a subdirectory is encountered, `preVisitDirectory` creates the matching directory. For regular files, `visitFile` invokes `Files.copy` at the corresponding relative path.
 
-**(5) Link và entry đặc biệt.** `walkFileTree` mặc định không theo symbolic link; vì vậy `visitFile` nhận link như một entry để quyết định xử lý. `find` bỏ qua link vì chỉ tìm file thường; `stats` đếm link; `copy` **báo lỗi** nếu xuất hiện link hoặc entry đặc biệt. Không có nội dung link nào được tự sao chép hoặc duyệt ra ngoài nguồn theo logic bình thường.
+**(5) Links and special entries.** `walkFileTree` does not follow symbolic links by default; thus `visitFile` receives links as entries to handle explicitly. `find` skips links because it looks only for regular files; `stats` counts links; `copy` **fails** if a link or special entry appears. No link target content is automatically copied or traversed outside the source under normal logic.
 
-**(6) Lỗi được đẩy lên thay vì che giấu.** `visitFileFailed` và `postVisitDirectory` ném `IOException` khi không thể đọc một nhánh. Nếu copy lỗi sau khi đã tạo một vài file, thông điệp nêu rõ **partial destination**. Chương trình **không xóa tự động** dữ liệu đích khi lỗi; hãy kiểm tra nó trước khi xóa thủ công.
+**(6) Errors propagate rather than being hidden.** `visitFileFailed` and `postVisitDirectory` throw `IOException` when a branch cannot be read. If copying fails after some files were already created, the message explicitly notes **partial destination**. The program **does not automatically delete** destination data on error; inspect it before manual removal.
 
-**(7) Hạn chế của bản thực hành.** Không giữ POSIX permissions, Windows ACL, owner, timestamp hay hard-link identity; không bảo đảm atomic snapshot; không tránh hoàn toàn symlink-race trong một filesystem bị bên thứ ba sửa ác ý; không hỗ trợ incremental sync, resume, exclude rules, checksum hay retry.
+**(7) Limitations of the practice version.** Does not preserve POSIX permissions, Windows ACLs, ownership, timestamps, or hard-link identity; does not guarantee an atomic snapshot; does not fully prevent symlink races in a filesystem maliciously modified by a third party; does not support incremental sync, resume, exclude rules, checksums, or retries.
 
-## 6. Tạo fixture để chạy thử và kiểm tra stdout
+## 6. Creating a Fixture to Test and Verify Stdout
 
-Để có đầu vào giống nhau trên Windows/Linux/macOS, tạo chương trình Java nhỏ **`MakeDemoTree.java`**. Chạy trong thư mục làm việc **chưa có** `demo-tree`; mỗi lệnh chỉ chạy một lần trừ khi bạn chủ động dùng thư mục làm việc mới.
+To obtain uniform inputs across Windows/Linux/macOS, create a small Java program **`MakeDemoTree.java`**. Run it in a working directory that **does not yet contain** `demo-tree`; each command runs once unless you intentionally switch to a fresh working directory.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -440,28 +440,28 @@ public class MakeDemoTree {
 }
 ```
 
-Biên dịch và khởi tạo:
+Compile and initialize:
 
 ```bash
 javac -encoding UTF-8 TreeTool.java MakeDemoTree.java
 java MakeDemoTree
 ```
 
-Stdout chính xác nếu tạo fixture thành công:
+Exact stdout when fixture creation succeeds:
 
 ```text
 Demo tree ready
 ```
 
-Đầu vào có **hai file UTF-8 chỉ chứa ASCII**: `hello\n` là 6 byte và `java\n` là 5 byte. Đây là lý do tổng kích thước logic chính xác là 11 byte. Nếu thư mục `demo-tree` đã tồn tại, `Files.createDirectory` sẽ lỗi; điều này có chủ đích để không ghi đè dữ liệu cũ.
+The input contains **two ASCII-only UTF-8 files**: `hello\n` is 6 bytes and `java\n` is 5 bytes. That is why the exact logical total size is 11 bytes. If `demo-tree` already exists, `Files.createDirectory` fails intentionally so existing data is not overwritten.
 
-### 6.1. Kiểm thử tìm kiếm
+### 6.1. Testing Search
 
 ```bash
 java TreeTool find demo-tree "*.txt"
 ```
 
-Output chứa **hai dòng đường dẫn tương đối** và một dòng tổng:
+Output contains **two relative path lines** and a summary line:
 
 ```text
 docs/readme.txt
@@ -469,27 +469,27 @@ notes.txt
 Matched files: 2
 ```
 
-Thứ tự hai đường dẫn **không được bảo đảm**, và Windows có thể in `docs\readme.txt` thay vì `docs/readme.txt`. Dòng tổng `Matched files: 2` luôn chính xác cho fixture đã tạo và không bị sửa.
+The order of the two paths is **not guaranteed**, and Windows may print `docs\readme.txt` instead of `docs/readme.txt`. The summary `Matched files: 2` is always exact for the unmodified fixture.
 
-Thử không khớp:
+Test a non-matching pattern:
 
 ```bash
 java TreeTool find demo-tree "*.csv"
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Matched files: 0
 ```
 
-### 6.2. Kiểm thử thống kê
+### 6.2. Testing Statistics
 
 ```bash
 java TreeTool stats demo-tree
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Directories: 2
@@ -499,16 +499,16 @@ Other: 0
 Bytes: 11
 ```
 
-**Giải thích:** root được tính là một thư mục, `docs` là thư mục thứ hai; hai file thường có 6 và 5 byte. Kết quả đo **kích thước logic**, không bao gồm dung lượng dành cho directory entries và metadata.
+**Explanation:** the root counts as one directory and `docs` is the second; the two regular files have 6 and 5 bytes. Output measures **logical size**, excluding space used for directory entries and metadata.
 
-### 6.3. Kiểm thử sao chép và đối chiếu kết quả
+### 6.3. Testing Copy and Cross-Checking Results
 
 ```bash
 java TreeTool copy demo-tree copied-tree
 java TreeTool stats copied-tree
 ```
 
-Khi `copied-tree` chưa tồn tại và không có lỗi I/O, stdout:
+When `copied-tree` does not exist yet and no I/O error occurs, stdout is:
 
 ```text
 Copied files: 2
@@ -519,217 +519,217 @@ Other: 0
 Bytes: 11
 ```
 
-Nếu chạy lại lệnh `copy` với cùng đích, chương trình báo `Destination already exists` và trả mã lỗi; nó **không** thay nội dung đích đã tạo. Bạn có thể mở `copied-tree/docs/readme.txt` và `copied-tree/notes.txt` để so sánh nội dung với nguồn.
+Re-running `copy` with the same destination reports `Destination already exists` and returns an error exit code; it **does not** alter the previously created destination contents. You can open `copied-tree/docs/readme.txt` and `copied-tree/notes.txt` to compare contents against the source.
 
-**Một kiểm chứng mạnh hơn:** dùng `Files.mismatch(source, target)` trong một công cụ kiểm tra riêng để so sánh nội dung byte của từng cặp file. Giá trị `-1` nghĩa là nội dung hai file khớp. `Files.mismatch` có từ Java 12 nên dùng được trên Java 17+. Việc số file và tổng byte bằng nhau **không tự chứng minh từng byte giống nhau**.
+**A stronger verification:** use `Files.mismatch(source, target)` in a separate verification tool to compare the byte contents of each file pair. A return value of `-1` means the two files match byte-for-byte. `Files.mismatch` has been available since Java 12 and works on Java 17+. Equal file counts and total byte counts **do not by themselves prove byte-for-byte equality**.
 
-## 7. Phân tích độ phức tạp và sử dụng bộ nhớ
+## 7. Complexity and Memory Usage Analysis
 
-Gọi `N` là tổng số entries được duyệt, `D` là độ sâu lớn nhất của cây, `M` là số file khớp tìm kiếm và `B` là tổng số byte nội dung file cần sao chép.
+Let `N` be the total entries traversed, `D` the maximum depth of the tree, `M` the number of matched files, and `B` the total bytes of file content to copy.
 
-| Lệnh | Thời gian xấp xỉ | Bộ nhớ phụ trợ | Điều ảnh hưởng nhiều |
+| Command | Approximate time | Auxiliary memory | Dominant factors |
 | --- | --- | --- | --- |
-| `find` | `O(N)` cộng chi phí so khớp từng tên | Khoảng `O(D)` để duyệt, không lưu `M` kết quả | Độ trễ filesystem, mạng, glob matching |
-| `stats` | `O(N)` | Khoảng `O(D)` | Đọc metadata, quyền truy cập, số entries |
-| `copy` | `O(N + B)` theo góc nhìn duyệt và truyền byte | Không lưu toàn bộ dữ liệu file trong heap ở API copy thông thường | I/O, tốc độ đĩa/mạng, dung lượng đích |
+| `find` | `O(N)` plus filename matching cost | Around `O(D)` for traversal, does not store `M` results | Filesystem/network latency, glob matching |
+| `stats` | `O(N)` | Around `O(D)` | Reading metadata, permissions, entry count |
+| `copy` | `O(N + B)` in terms of traversal and byte transfer | Does not hold entire file contents in heap in typical copy APIs | I/O, disk/network throughput, destination capacity |
 
-Đây là **ước lượng mô hình**, không phải cam kết chính xác về bộ nhớ nội bộ của từng filesystem provider hoặc bộ đệm native. Độ phức tạp quan trọng nhất: chương trình **không gọi `Files.readAllBytes` rồi giữ cả cây trong RAM**; `walkFileTree` duyệt lần lượt và `Files.copy` sao chép file theo cơ chế của provider.
+These are **model estimates**, not exact guarantees about internal memory of every filesystem provider or native buffers. The key complexity point: the program **does not call `Files.readAllBytes` to hold the entire tree in RAM**; `walkFileTree` streams entries sequentially and `Files.copy` copies files using provider mechanisms.
 
-Với hàng triệu entries, thời gian đọc metadata, số lần mở directory, permission checks và đường truyền mạng có thể trội hơn thời gian xử lý Java. Với file lớn, `Files.copy` có thể tận dụng cơ chế tối ưu của hệ điều hành/provider, nhưng không nên giả định zero-copy trong mọi môi trường.
+With millions of entries, metadata reads, directory opens, permission checks, and network round trips can outweigh Java processing time. For large files, `Files.copy` can leverage OS/provider optimizations, though zero-copy should not be assumed across all environments.
 
-## 8. Các tình huống lỗi quan trọng cần thử
+## 8. Important Error Scenarios to Test
 
-| Tình huống | Kết quả mong muốn của phiên bản này | Vì sao |
+| Scenario | Expected outcome in this version | Why |
 | --- | --- | --- |
-| Root không tồn tại | Lỗi từ `toRealPath()` | Không giả định cây rỗng |
-| Root là file thường | Báo `Not a directory` | Ba lệnh này yêu cầu root dạng thư mục |
-| Glob sai cú pháp | Báo `IllegalArgumentException`/glob error | Pattern được kiểm tra khi tạo `PathMatcher` |
-| Không đọc được một directory | `visitFileFailed`/`postVisitDirectory` báo lỗi | Tránh số liệu thiếu nhưng vẫn báo hoàn tất |
-| Đích đã tồn tại | Từ chối ngay trước khi tạo | Không ghi đè dữ liệu |
-| Đích nằm dưới nguồn | Từ chối khi kiểm tra path đã giải quyết cha đích | Tránh copy vào chính cây nguồn |
-| Đích có cha chưa tồn tại | Từ chối | Phiên bản này yêu cầu parent tồn tại |
-| Nguồn có symbolic link trong cây | `find` bỏ qua, `stats` đếm, `copy` báo lỗi | Chính sách riêng cho từng lệnh, không đi theo link |
-| Copy bị hết dung lượng/quyền | Báo lỗi, đích có thể một phần | Không được coi bản sao là hoàn chỉnh |
-| File bị xóa giữa khi thăm và copy | Báo lỗi I/O | Cây filesystem không được snapshot |
-| Tên trùng sau chuyển sang filesystem khác | Có thể báo `FileAlreadyExistsException` | Khác biệt case sensitivity/normalization giữa filesystem |
-| Chạy trên thư mục chứa nhiều mount points | Có thể đi vào cây trên filesystem khác | `walkFileTree` mặc định không giới hạn ở một `FileStore` |
+| Root does not exist | Error from `toRealPath()` | Does not assume an empty tree |
+| Root is a regular file | Reports `Not a directory` | These three commands require a directory root |
+| Malformed glob syntax | Reports `IllegalArgumentException`/glob error | Pattern is validated when creating `PathMatcher` |
+| Unreadable directory | `visitFileFailed`/`postVisitDirectory` fails | Avoids reporting incomplete stats as complete |
+| Destination already exists | Rejected before creation | Avoids overwriting data |
+| Destination lies under source | Rejected when checking resolved destination parent | Prevents copying into the source tree itself |
+| Destination parent does not exist | Rejected | This version requires an existing parent |
+| Source contains symbolic links | `find` skips, `stats` counts, `copy` fails | Explicit per-command policy, never follows links |
+| Out of disk space/permission during copy | Fails, destination may be partial | Never treats partial copy as complete |
+| File deleted between visit and copy | Reports I/O error | Filesystem tree is not snapshotted |
+| Name collision across filesystems | May throw `FileAlreadyExistsException` | Case sensitivity/normalization differences across filesystems |
+| Tree spans multiple mount points | May descend into another filesystem | `walkFileTree` is not restricted to a single `FileStore` by default |
 
-### Không theo symbolic link là một quyết định chủ động
+### Not following symbolic links is a deliberate choice
 
-Mặc định `Files.walkFileTree(root, visitor)` **không đi vào các thư mục tượng trưng trỏ tới nơi khác**. Điều này tránh rất nhiều vấn đề như đi lặp vòng hoặc kéo thêm dữ liệu ngoài phạm vi người dùng định sao chép.
+By default, `Files.walkFileTree(root, visitor)` **does not enter symbolic directories pointing elsewhere**. This prevents many issues such as infinite loops or pulling in data outside the scope the user intended to copy.
 
-Nếu cần theo link, có overload nhận `EnumSet.of(FileVisitOption.FOLLOW_LINKS)`. Khi đó cần thiết kế lại chính sách về vòng lặp và đường dẫn đích. Java có thể nhận diện một số chu trình và báo `FileSystemLoopException`, nhưng việc **cho phép theo link không tự biến thao tác sao chép thành an toàn**. Không tự bật cờ này trong công cụ tổng quát.
+If links must be followed, an overload accepts `EnumSet.of(FileVisitOption.FOLLOW_LINKS)`. Doing so requires redesigning policies for cycles and destination paths. Java can detect certain cycles and throw `FileSystemLoopException`, yet **enabling link following does not automatically make copying safe**. Do not enable this flag casually in general-purpose tools.
 
-### Vì sao copy nên từ chối link thay vì im lặng bỏ qua?
+### Why should `copy` reject links instead of silently skipping them?
 
-Một backup âm thầm bỏ qua các symbolic link có thể trông như đã sao chép đủ nhưng thực tế thiếu entry. Ngược lại, sao chép **nội dung đích của link** có thể vô tình lôi cả thư mục nằm ngoài cây nguồn. Trong bản thực hành, quyết định an toàn và dễ kiểm chứng là **báo lỗi** để người dùng xác định chính sách thích hợp. Hệ thống backup thật có thể hỗ trợ sao chép link như chính link đó, hoặc ghi link metadata vào manifest.
+A backup that silently skips symbolic links can look complete while actually missing entries. Conversely, copying **the target of a link** can accidentally pull in entire directories outside the source tree. In this practice tool, the safe, verifiable decision is to **fail explicitly** so the user chooses an appropriate policy. Real backup systems may support copying symlinks as symlinks or recording link metadata in a manifest.
 
-### Vì sao không dùng `REPLACE_EXISTING`?
+### Why avoid `REPLACE_EXISTING`?
 
-Nếu một nguồn chứa nhiều file và người dùng vô tình nhập nhầm đích là thư mục dữ liệu quan trọng, `REPLACE_EXISTING` có thể phá hủy dữ liệu. Bài học dùng `createDirectory` cho root đích và `Files.copy` không có `REPLACE_EXISTING`, nhờ đó việc trùng đích là lỗi có thể phát hiện. Đây là **bảo vệ ở mức thao tác thông thường**, không đủ để chống race hoặc filesystem bị sửa ác ý.
+If a source contains many files and a user accidentally passes an important data directory as the destination, `REPLACE_EXISTING` can destroy data. The lesson uses `createDirectory` for the destination root and `Files.copy` without `REPLACE_EXISTING`, making destination collisions a detectable error. This is **protection for normal operation**, not sufficient against races or maliciously altered filesystems.
 
-## 9. Những giới hạn bảo mật và tính đúng đắn cần biết
+## 9. Security and Correctness Limitations to Know
 
-### 9.1. TOCTOU và symbolic-link races
+### 9.1. TOCTOU and symbolic-link races
 
-Tổ hợp `toRealPath`, `normalize`, `exists` và `startsWith` kiểm tra trạng thái **tại thời điểm gọi**. Tiến trình khác vẫn có thể thay symbolic link, đổi directory hoặc chuyển file giữa lúc kiểm tra và sử dụng. Khi chạy trên cây chứa dữ liệu không tin cậy hoặc do attacker có quyền sửa đồng thời, bản ví dụ **chưa đủ mạnh để bảo đảm confinement tuyệt đối**.
+Combining `toRealPath`, `normalize`, `exists`, and `startsWith` checks state **at call time**. Another process can still swap a symbolic link, rename a directory, or move a file between check and use. When running over untrusted trees or directories an attacker can modify concurrently, this example is **not strong enough to guarantee strict confinement**.
 
-Để thiết kế công cụ production trong môi trường hostile:
+To design production tools in hostile environments:
 
-- cân nhắc `SecureDirectoryStream` khi filesystem provider có hỗ trợ để thao tác tương đối với directory handle, hạn chế một số race;
-- dùng vùng nguồn/đích do ứng dụng kiểm soát quyền ghi và cô lập khỏi actor không đáng tin;
-- kiểm tra identity/metadata khi thích hợp; tránh chỉ tin string path;
-- xác minh khả năng support và hành vi symlink của filesystem cụ thể;
-- triển khai theo nguyên tắc quyền tối thiểu.
+- consider `SecureDirectoryStream` where supported by the filesystem provider to operate relative to a directory handle, mitigating certain races;
+- place source/destination inside locations whose write permissions the application controls, isolated from untrusted actors;
+- verify file identity/metadata where appropriate rather than trusting path strings alone;
+- verify specific filesystem symlink support and behavior;
+- run with least privilege.
 
-Không tuyên bố “đã ngăn mọi kiểu path traversal” chỉ vì thấy `normalize()` và `startsWith()`.
+Never claim "all path traversal is prevented" merely because `normalize()` and `startsWith()` appear in code.
 
-### 9.2. Đầu ra có thể không nhất quán nếu cây đang thay đổi
+### 9.2. Output can be inconsistent if the tree is mutating
 
-Giả sử ứng dụng khác ghi vào `orders.log` trong lúc `copy` đang chạy. `stats` có thể đọc size trước khi file lớn lên; `Files.copy` có thể sao chép một trạng thái khác. Ngay cả khi copy không lỗi, tổng byte từ một lần stats trước đó có thể khác bản copy sau đó.
+Suppose another application writes to `orders.log` while `copy` runs. `stats` may read the size before the file grows; `Files.copy` may copy a different state. Even when `copy` succeeds without error, byte totals from an earlier `stats` run may differ from the copy made afterward.
 
-Đối với backup nghiêm túc, dùng snapshot filesystem/storage khi có, hoặc dừng nguồn ghi trong cửa sổ nhất quán. Cân nhắc manifest chứa path, length, hash, thời gian, trạng thái thao tác để đối chiếu sau. Giữa các hệ thống, timestamp không phải bằng chứng nội dung khớp.
+For serious backups, use filesystem/storage snapshots when available, or quiesce writers during a consistency window. Consider a manifest recording path, length, hash, timestamp, and operation status for post-copy verification. Across systems, timestamps are not proof of matching content.
 
-### 9.3. Sao chép dở và atomic publish
+### 9.3. Partial copies and atomic publish
 
-Ví dụ tạo thư mục đích ngay trước khi copy. Nếu ổ đầy sau 80%, chương trình để lại **partial destination** và báo lỗi. Công cụ sao chép thực tế thường:
+The example creates the destination directory before copying. If the disk fills up at 80%, the program leaves a **partial destination** and reports failure. Real-world copy tools typically:
 
-1. Tạo thư mục staging với tên mới ngoài vùng nguồn.
-2. Sao chép vào staging và thu thập các lỗi.
-3. Xác minh số file, bytes, hash hoặc manifest theo yêu cầu.
-4. Công bố staging thành đích chính thức bằng cách đổi tên/move phù hợp, nếu filesystem cho phép.
-5. Quản lý cleanup/retry một cách tường minh, tránh xóa nhầm dữ liệu người dùng.
+1. Create a staging directory with a fresh name outside the source tree.
+2. Copy into staging and collect errors.
+3. Verify file count, byte count, hashes, or manifest as required.
+4. Publish staging to the final destination via an appropriate rename/move if the filesystem permits.
+5. Manage cleanup/retries explicitly without accidentally deleting user data.
 
-**`StandardCopyOption.ATOMIC_MOVE` chỉ áp dụng cho thao tác move khi filesystem hỗ trợ**, không biến cả chuỗi copy dài thành một transaction. Nếu không hỗ trợ, có thể nhận `AtomicMoveNotSupportedException`; chương trình production phải thiết kế fallback có điều kiện rõ ràng.
+**`StandardCopyOption.ATOMIC_MOVE` applies only to the move operation when supported by the filesystem**; it does not turn a long copy sequence into a transaction. If unsupported, `AtomicMoveNotSupportedException` may be thrown; production programs must design explicit conditional fallbacks.
 
-### 9.4. Tệp đặc biệt và hard link
+### 9.4. Special files and hard links
 
-Trên Unix có FIFO, socket hoặc device entry; Java filesystem provider có thể phân loại chúng trong `isOther()`. Đọc/copy chúng như file thường có thể treo hoặc gây hậu quả ngoài mong muốn. Công cụ này dừng copy khi gặp loại không được hỗ trợ, `stats` đếm `Other`.
+Unix systems have FIFOs, sockets, or device entries; a Java filesystem provider may classify them under `isOther()`. Reading/copying them like regular files can hang or cause unintended side effects. This tool aborts copying on unsupported types, and `stats` counts them under `Other`.
 
-**Hard link** khác symbolic link: nhiều tên đường dẫn có thể tham chiếu cùng một nội dung vật lý. `BasicFileAttributes.fileKey()` có thể giúp phát hiện một số file identity, nhưng không bảo đảm luôn có hoặc có cùng ý nghĩa trên mọi provider. `stats` hiện đếm **mỗi đường dẫn file thường** và cộng logical bytes của nó, vì thế có thể tính cùng dữ liệu vật lý nhiều lần đối với hard links. `copy` tạo các file đích độc lập, không tái tạo quan hệ hard link.
+**Hard links** differ from symbolic links: multiple path names can reference the same physical content. `BasicFileAttributes.fileKey()` can help detect some file identities, though it is not guaranteed to exist or carry identical semantics across every provider. `stats` currently counts **each regular file path** and sums its logical bytes, so it may count the same physical data multiple times across hard links. `copy` produces independent destination files rather than recreating hard-link relationships.
 
-## 10. Mở rộng chức năng tìm kiếm
+## 10. Extending Search Functionality
 
-Một phiên bản thực tế có thể nhận thêm:
+A practical version might add:
 
-- `--max-depth=N`: giới hạn mức sâu bằng `Files.walkFileTree(root, options, maxDepth, visitor)`.
-- `--type=file|dir|link`: chọn loại entry muốn tìm.
-- `--min-size`/`--max-size`: lọc theo `BasicFileAttributes.size()` đối với file thường.
-- `--modified-after=<timestamp>`: so sánh `FileTime`.
-- `--relative-glob="**/*.java"`: áp `PathMatcher` lên `root.relativize(file)` thay vì `file.getFileName()`.
-- `--max-results=N`: khi đủ kết quả, trả `TERMINATE` để giảm thời gian duyệt.
-- `--json`: máy có thể parse ổn định, escape path và dùng metadata rõ ràng.
-- Sắp xếp: gom các kết quả rồi sort theo comparator xác định; đổi lại phải dùng RAM tỷ lệ số kết quả, hoặc có cách sort bên ngoài cho tập rất lớn.
+- `--max-depth=N`: limit depth using `Files.walkFileTree(root, options, maxDepth, visitor)`.
+- `--type=file|dir|link`: select entry kinds to match.
+- `--min-size`/`--max-size`: filter by `BasicFileAttributes.size()` for regular files.
+- `--modified-after=<timestamp>`: compare `FileTime`.
+- `--relative-glob="**/*.java"`: apply `PathMatcher` to `root.relativize(file)` instead of `file.getFileName()`.
+- `--max-results=N`: once enough results are found, return `TERMINATE` to shorten traversal.
+- `--json`: stable machine-parseable output with escaped paths and explicit metadata.
+- Sorting: collect results and sort with a deterministic comparator; the trade-off is RAM proportional to result count, or external sorting for very large sets.
 
-**Phân biệt tên file và nội dung file:** công cụ `find` này tìm **theo tên**, không đọc văn bản bên trong file. Nếu muốn grep nội dung, phải thêm bước đọc file với charset rõ ràng, xử lý binary file, giới hạn size và lỗi decode. Không nên gọi `Files.readAllBytes` với file quá lớn.
+**Distinguishing filename vs. file content:** this `find` tool searches **by name**, not by reading text inside files. To grep content, add file reading with an explicit charset, handle binary files, and enforce size limits and decoding errors. Never call `Files.readAllBytes` on arbitrarily large files.
 
-## 11. Mở rộng chức năng sao chép và thống kê
+## 11. Extending Copy and Statistics Functionality
 
-### Copy metadata
+### Copying metadata
 
-Nếu yêu cầu giữ một phần thuộc tính, `Files.copy` có tùy chọn `StandardCopyOption.COPY_ATTRIBUTES`. Tuy nhiên hỗ trợ owner, permission, DOS flags và ACL khác nhau tùy nền tảng; copy giữa filesystem khác nhau có thể không thể giữ mọi thuộc tính. Với directory timestamp, thường cần xử lý **sau khi đã sao chép xong con** (trong `postVisitDirectory`), vì thao tác tạo file có thể thay đổi modification time của directory đích.
+If some attributes must be preserved, `Files.copy` supports `StandardCopyOption.COPY_ATTRIBUTES`. However, support for owner, permissions, DOS flags, and ACLs varies by platform; copying across different filesystems may not preserve every attribute. For directory timestamps, they typically must be applied **after copying children** (in `postVisitDirectory`), since creating files inside updates the destination directory's modification time.
 
-Không nên mặc định nói `Files.copy` giữ đầy đủ ACL/timestamp; ví dụ đã cố ý chỉ cam kết **nội dung file thường và cấu trúc directory**.
+Do not assume `Files.copy` preserves full ACLs/timestamps by default; the example intentionally promises only **regular file content and directory structure**.
 
 ### Resume/incremental copy
 
-Một công cụ backup thực tế nên so sánh trạng thái nguồn/đích để chỉ sao chép file mới hoặc thay đổi, có policy riêng cho file bị xóa. Quyết định dựa duy nhất trên size/mtime có thể bỏ sót thay đổi; hash giúp kiểm tra nội dung nhưng tăng I/O. Nếu thao tác copy kéo dài, cần lưu manifest tiến độ và cơ chế retry idempotent thay vì ghi đè tùy tiện.
+A real backup tool should compare source and destination state to copy only new or changed files, with an explicit policy for deleted files. Relying solely on size/mtime can miss modifications; hashing verifies content at higher I/O cost. For long-running copies, persist a progress manifest and idempotent retry logic instead of blindly overwriting.
 
-### Báo cáo lỗi và thống kê sâu hơn
+### Deeper reporting and statistics
 
-Có thể thống kê theo extension, tổng byte theo thư mục, file lớn nhất, độ sâu lớn nhất, số lỗi quyền truy cập và thời gian thực hiện. Nếu chọn cơ chế “bỏ qua lỗi”, cần **đếm và báo rõ lỗi**, không in status “complete” khi thiếu dữ liệu.
+You can aggregate statistics by extension, byte totals per directory, largest file, maximum depth, permission error count, and elapsed time. If adopting a "skip errors" mode, **count and clearly report errors**—never print "complete" when data was missed.
 
-Khi thống kê theo extension, chú ý file không có dấu chấm, file bắt đầu bằng dấu chấm, tên chứa nhiều dấu chấm và case sensitivity. Đừng coi extension là cách kiểm tra MIME hay bảo mật nội dung.
+When grouping by extension, pay attention to files without dots, dotfiles, names with multiple dots, and case sensitivity. Never treat file extensions as MIME or content security checks.
 
-### Hủy thao tác và giới hạn tài nguyên
+### Cancellation and resource limits
 
-Nếu công cụ chạy trong service/API, cần hủy được khi user cancel, giới hạn số file/byte/thời gian, tránh scan các directory ngoài phạm vi, và không in đường dẫn bí mật vào log công khai. Với thư mục lớn qua network share, tính đến lỗi mạng tạm thời và connection throttling.
+If the tool runs inside a service/API, it must support cancellation, cap file/byte counts and execution time, prevent scanning out-of-scope directories, and avoid logging sensitive paths publicly. For large directories over network shares, account for transient network failures and connection throttling.
 
-## 12. Vì sao không nên giải quyết toàn bộ bằng một `Files.walk(...)`?
+## 12. Why Not Solve Everything with a Single `Files.walk(...)`?
 
-`Files.walk(root)` trả về `Stream<Path>`, rất tiện cho nhiều truy vấn ngắn; phải dùng `try (Stream<Path> s = Files.walk(root))` để đóng tài nguyên thư mục. Nó cũng không tự sao chép một cây.
+`Files.walk(root)` returns a `Stream<Path>`, very handy for short queries; it must be wrapped in `try (Stream<Path> s = Files.walk(root))` to close directory resources. It also does not copy a tree by itself.
 
-Trong bài này, `walkFileTree` được chọn vì:
+In this lesson, `walkFileTree` was chosen because:
 
-1. `preVisitDirectory` cho phép **tạo thư mục đích đúng thứ tự**;
-2. `postVisitDirectory` hữu ích khi bảo tồn metadata sau copy hoặc xử lý lỗi duyệt;
-3. `visitFileFailed` cung cấp đường xử lý lỗi I/O tường minh;
-4. có `FileVisitResult` để quyết định tiếp tục, bỏ nhánh hoặc dừng;
-5. không cần tích lũy toàn bộ các đường dẫn vào RAM.
+1. `preVisitDirectory` lets you **create destination directories in order**;
+2. `postVisitDirectory` is useful for preserving metadata after copying or handling traversal errors;
+3. `visitFileFailed` provides an explicit path for I/O error handling;
+4. `FileVisitResult` lets you decide whether to continue, skip a subtree, or terminate;
+5. there is no need to accumulate all paths in RAM.
 
-Cả hai API đều hiện hành. Chọn theo loại thao tác thay vì dựa vào việc API nào “mới hơn”.
+Both APIs are current. Choose based on the operation rather than which API feels "newer".
 
-## 13. Các lỗi phổ biến trong bài thực hành
+## 13. Common Mistakes in This Practice
 
-1. **Sao chép một directory bằng `Files.copy(sourceDir, targetDir)` rồi nghĩ nó copy toàn bộ cây.** Phải duyệt con nếu muốn copy đệ quy.
-2. **Đặt đích bên trong nguồn.** Có thể khiến kết quả lặp hoặc sinh thêm entries trong lúc duyệt; phải chặn trước thao tác.
-3. **Bật `FOLLOW_LINKS` mà không hiểu phạm vi.** Link có thể trỏ ra ngoài cây; vẫn có thể gặp vòng lặp và I/O error.
-4. **Không override `visitFileFailed`.** Một nhánh lỗi có thể bị xử lý không đúng với policy mong muốn.
-5. **Bỏ qua `postVisitDirectory(..., exc)`.** Lỗi phát sinh lúc lặp directory có thể bị bỏ sót.
-6. **Dùng `int` để cộng byte.** Dễ tràn khi dữ liệu lớn; dùng `long` và kiểm tra overflow nếu cần.
-7. **Cho rằng `size()` là số byte vật lý đã chiếm trên đĩa.** Nó là logical size của file theo filesystem provider.
-8. **Sắp xếp output theo cảm tính.** `walkFileTree` không cam kết thứ tự siblings.
-9. **Tin rằng normalize đã giải quyết mọi symbolic link.** `normalize` là thao tác từ vựng, không phải kiểm chứng filesystem và race.
-10. **Thêm `REPLACE_EXISTING` để tránh mọi exception.** Có thể phá hủy dữ liệu đích.
-11. **Không giải thích partial copy.** Nếu thất bại giữa chừng, không được báo thành công.
-12. **Giữ toàn bộ kết quả tìm kiếm trong `ArrayList` khi không cần sắp xếp.** Tốn memory khi có hàng triệu matches.
-13. **Giả định glob trên mọi OS giống nhau 100%.** Kiểm thử các mẫu và ký tự đặc biệt trên filesystem đích.
-14. **Chỉ kiểm tra tổng file và tổng bytes sau copy.** Có thể bằng nhau dù một số file có nội dung khác; cần checksum/byte comparison khi yêu cầu bảo đảm.
-15. **Chạy backup trên cây thay đổi liên tục rồi coi kết quả là snapshot.** Không có đảm bảo đồng bộ nếu không phối hợp filesystem/storage hoặc nguồn ghi.
+1. **Copying a directory with `Files.copy(sourceDir, targetDir)` thinking it copies the whole tree.** You must traverse children to copy recursively.
+2. **Placing the destination inside the source.** This can loop or generate extra entries mid-traversal; block it up front.
+3. **Enabling `FOLLOW_LINKS` without understanding scope.** Links may point outside the tree; loops and I/O errors remain possible.
+4. **Not overriding `visitFileFailed`.** A failing branch may be handled contrary to desired policy.
+5. **Ignoring `postVisitDirectory(..., exc)`.** Errors occurring while iterating a directory can be missed.
+6. **Using `int` to sum bytes.** Easily overflows on large datasets; use `long` and check overflow if needed.
+7. **Assuming `size()` is physical disk bytes occupied.** It is the logical file size reported by the filesystem provider.
+8. **Assuming output order.** `walkFileTree` makes no ordering guarantees among siblings.
+9. **Believing `normalize` resolves all symbolic links.** `normalize` is lexical, not a filesystem check or race protection.
+10. **Adding `REPLACE_EXISTING` just to avoid exceptions.** Can destroy destination data.
+11. **Leaving partial copies unexplained.** If copying fails midway, never report success.
+12. **Holding all search matches in an `ArrayList` when sorting is unnecessary.** Wastes memory when matching millions of files.
+13. **Assuming globs behave 100% identically across OSes.** Test patterns and special characters on target filesystems.
+14. **Verifying only file count and total bytes after copy.** Counts can match even if file contents differ; use checksums or byte comparisons when assurance is required.
+15. **Running backups on a continuously mutating tree and calling the result a snapshot.** There is no consistency guarantee without coordinating filesystem/storage or writers.
 
-## 14. Bài tập nâng cao có tiêu chí kiểm chứng
+## 14. Advanced Exercises with Verification Criteria
 
-### Bài A — thống kê theo phần mở rộng
+### Exercise A — Statistics by file extension
 
-Mở rộng `StatsVisitor` để in số file `.txt`, `.java`, `.csv` và các loại khác. Nên quyết định rõ có phân biệt `.TXT` và `.txt` không. **Đạt** khi kết quả tổng các nhóm khớp `Files`, và file không có extension được xếp đúng.
+Extend `StatsVisitor` to print counts of `.txt`, `.java`, `.csv`, and other types. Decide explicitly whether `.TXT` and `.txt` are distinct. **Pass** when the sum across groups equals `Files`, and files without extensions are categorized properly.
 
-### Bài B — tìm theo glob của đường dẫn tương đối
+### Exercise B — Searching by relative path glob
 
-Thêm `find-path` nhận pattern như `**/*.java` và sử dụng `matcher.matches(root.relativize(file))`. **Đạt** khi hai file có tên giống nhau ở hai thư mục khác nhau được xử lý theo đường dẫn tương đối, không chỉ phần basename.
+Add `find-path` accepting patterns like `**/*.java` and applying `matcher.matches(root.relativize(file))`. **Pass** when two identically named files in different folders are matched by relative path rather than basename alone.
 
-### Bài C — thống kê file lớn nhất
+### Exercise C — Largest file statistics
 
-Dùng `BasicFileAttributes.size()`, lưu cặp `Path` và `long` lớn nhất. **Đạt** khi cây rỗng không gây lỗi và file lớn nhất có size chính xác. Chú ý file có size bằng nhau cần quy định cách phá hòa nếu muốn output ổn định.
+Use `BasicFileAttributes.size()`, tracking the `Path` and largest `long` size. **Pass** when an empty tree causes no errors and the largest file size is accurate. Note that ties in size need a deterministic tie-breaker if stable output is desired.
 
-### Bài D — chạy lại copy an toàn
+### Exercise D — Safe resumable copy
 
-Thiết kế `copy --resume` có manifest ghi file đã hoàn thành, checksum, trạng thái copy. **Đạt** khi dừng giữa chừng rồi tiếp tục không ghi đè file sai và không báo hoàn tất khi còn file lỗi. Chỉ triển khai sau khi có chính sách xử lý những file nguồn bị thay đổi.
+Design `copy --resume` using a manifest recording completed files, checksums, and copy state. **Pass** when stopping midway and resuming neither overwrites wrong files nor reports completion while failed files remain. Implement only after defining a policy for source files modified in the meantime.
 
-### Bài E — copy dữ liệu có link
+### Exercise E — Copying trees containing links
 
-Thiết kế một chế độ rõ ràng: từ chối link, bỏ qua nhưng báo cáo, hoặc sao chép chính link nếu filesystem hỗ trợ. **Đạt** khi link trỏ ra ngoài cây không vô tình khiến chương trình copy toàn bộ dữ liệu phía ngoài; kiểm tra trên nền tảng cho phép tạo symlink.
+Design an explicit mode: reject links, skip and report them, or copy the link itself if the filesystem supports it. **Pass** when a link pointing outside the tree never causes the program to copy external data; test on a platform permitting symlink creation.
 
-## 15. Checklist trước khi dùng lại trong dự án
+## 15. Checklist Before Reusing in a Project
 
-- [ ] Xác định rõ root và phương án giải quyết symbolic link; không dùng glob không kiểm soát trên path nhạy cảm.
-- [ ] Tìm kiếm: biết đang lọc **basename** hay **relative path** và có cần kết quả sắp xếp không.
-- [ ] Thống kê: phân biệt logical bytes với allocated disk bytes, và hard link với symbolic link.
-- [ ] Sao chép: không ghi đè ngoài ý muốn, không copy vào trong nguồn, không giả định snapshot.
-- [ ] Có callback báo lỗi thay vì bỏ qua âm thầm; không coi partial destination là bản sao hợp lệ.
-- [ ] Không giữ tất cả file bytes trong heap; kiểm tra quyền, đĩa và tốc độ I/O khi dữ liệu lớn.
-- [ ] Có fixture kiểm tra: cây rỗng, tên Unicode, thư mục lồng nhiều cấp, link, denied directory, đích tồn tại, root không tồn tại.
-- [ ] Nếu dùng production: thêm staging/manifest/verification/atomic publish phù hợp và xử lý TOCTOU.
-- [ ] Chạy thử trên Windows/Linux/macOS hoặc những filesystem thực tế mà dự án hỗ trợ.
-- [ ] Dùng API Java SE hiện hành của `java.nio.file` thay vì phụ thuộc phương pháp đã lỗi thời.
+- [ ] Root and symbolic-link resolution strategy clearly defined; no unchecked globs on sensitive paths.
+- [ ] Search: clear whether filtering **basename** or **relative path**, and whether sorted output is needed.
+- [ ] Statistics: distinguishes logical bytes from allocated disk bytes, and hard links from symbolic links.
+- [ ] Copy: no unintended overwrites, no copying inside source, no assumed snapshots.
+- [ ] Error-reporting callbacks present instead of silent skipping; partial destinations never treated as valid copies.
+- [ ] Does not hold all file bytes in heap; checks permissions, disk space, and I/O speed for large datasets.
+- [ ] Test fixtures cover: empty tree, Unicode names, deeply nested directories, links, denied directory, existing destination, missing root.
+- [ ] For production: appropriate staging/manifest/verification/atomic publish and TOCTOU mitigations added.
+- [ ] Tested on Windows/Linux/macOS or actual target filesystems supported by the project.
+- [ ] Uses current Java SE `java.nio.file` APIs instead of relying on obsolete methods.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Tại sao `Files.copy(directory, target)` không đủ để clone một cây thư mục?
-2. Callback `preVisitDirectory` và `visitFile` đóng vai trò gì khi xây dựng cây đích?
-3. Vì sao công cụ `stats` đếm symlink nhưng không cộng dung lượng nội dung mà nó trỏ tới?
-4. Khi nào nên áp `PathMatcher` lên `getFileName()`, khi nào nên áp lên `root.relativize(file)`?
-5. Vì sao `normalize` và `startsWith` không phải bảo đảm an toàn tuyệt đối khi filesystem bị thay đổi đồng thời?
-6. Sao chép bị lỗi sau một nửa số file: vì sao không thể báo thành công hoặc âm thầm xóa mọi thứ trong đích?
-7. Vì sao hai file có cùng size và timestamp chưa chắc có cùng nội dung?
-8. Những thay đổi nào cần có nếu ứng dụng phải backup một cây tệp lớn đang được ghi liên tục?
+1. Why is `Files.copy(directory, target)` insufficient to clone a directory tree?
+2. What roles do `preVisitDirectory` and `visitFile` play when constructing the destination tree?
+3. Why does `stats` count symlinks without adding the size of the targets they point to?
+4. When should `PathMatcher` be applied to `getFileName()`, and when to `root.relativize(file)`?
+5. Why are `normalize` and `startsWith` not an absolute safety guarantee when the filesystem mutates concurrently?
+6. Copying fails after half the files: why can we neither report success nor silently delete everything in the destination?
+7. Why might two files with identical size and timestamp still differ in content?
+8. What changes are required if an application must back up a large file tree being continuously written?
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Oracle Java SE 26 — `Files`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `walkFileTree`, `copy`, `exists`, `createDirectory` và hành vi với symbolic link.
-- [Oracle Java SE 26 — `SimpleFileVisitor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): hành vi mặc định và callback xử lý file tree.
-- [Oracle Java SE 26 — `FileVisitor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitor.html): hợp đồng các callback và `FileVisitResult`.
+- [Oracle Java SE 26 — `Files`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `walkFileTree`, `copy`, `exists`, `createDirectory`, and symbolic link behavior.
+- [Oracle Java SE 26 — `SimpleFileVisitor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): default behavior and file tree callbacks.
+- [Oracle Java SE 26 — `FileVisitor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitor.html): callback contracts and `FileVisitResult`.
 - [Oracle Java SE 26 — `Path`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize`, `normalize`, `toRealPath`.
-- [Oracle Java SE 26 — `PathMatcher`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/PathMatcher.html): glob và tương tác filesystem provider.
-- [Oracle Java SE 26 — `BasicFileAttributes`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): thuộc tính file, kiểu và logical size.
+- [Oracle Java SE 26 — `PathMatcher`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/PathMatcher.html): glob matching and filesystem provider interaction.
+- [Oracle Java SE 26 — `BasicFileAttributes`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): file attributes, type predicates, and logical size.
 - [Oracle Java SE 26 — `LinkOption`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
-- [Oracle Java SE 26 — `SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác tương đối với directory handle khi cần xử lý race an toàn hơn.
+- [Oracle Java SE 26 — `SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-handle-relative operations when safer race mitigation is required.

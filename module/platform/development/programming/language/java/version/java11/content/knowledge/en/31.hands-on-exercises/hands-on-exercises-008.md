@@ -1,97 +1,97 @@
-# Thực hành: Trao đổi khóa và mã hóa xác thực trong giao thức thử nghiệm (Java 11)
+# Hands-on: Key Exchange and Authenticated Encryption in an Experimental Protocol (Java 11)
 
-> **Mục đích:** Hiểu và tự chạy một phiên giao tiếp thử nghiệm gồm trao đổi khóa phiên, xác thực máy chủ, mã hóa có kiểm tra toàn vẹn và phát hiện phát lại. Ví dụ chạy **trong một tiến trình**, mô phỏng hai đầu client/server và dữ liệu truyền qua mạng. Đây là bài thực hành về các khối mật mã; **không triển khai giao thức tự thiết kế lên hệ thống thật**. Với truyền thông mạng thực tế, ưu tiên **TLS 1.3 thông qua JSSE/SSLEngine/SSLSocket** và cơ chế xác thực danh tính đã được kiểm chứng.
+> **Purpose:** Understand and run an experimental communication session featuring session key exchange, server authentication, integrity-checked encryption, and replay detection. The example runs **in a single process**, simulating client/server endpoints and bytes over a network. This is a hands-on exercise on cryptographic building blocks; **never deploy a custom-designed protocol into production**. For real network communication, prefer **TLS 1.3 via JSSE/SSLEngine/SSLSocket** and verified identity authentication mechanisms.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo cặp khóa **X25519 tạm thời** ở mỗi phía và tính cùng một bí mật ECDH mà không truyền private key.
-2. Giải thích vì sao trao đổi khóa Diffie–Hellman **không tự xác thực đối tác**, và cách chữ ký **ECDSA P-256 với SHA-256** gắn danh tính máy chủ vào toàn bộ handshake.
-3. Dùng **HKDF-HMAC-SHA-256** để tách bí mật chung thành khóa/IV độc lập cho hai chiều.
-4. Mã hóa, giải mã bằng **AES-256-GCM** với nonce 96 bit, tag xác thực 128 bit và AAD.
-5. Tự kiểm tra tình huống handshake bị sửa, bản mã/tag bị sửa và bản tin bị phát lại; phân biệt được phạm vi bảo vệ của bản demo với những gì TLS 1.3 thực hiện.
+1. Generate **ephemeral X25519** key pairs on each side and compute the same ECDH shared secret without transmitting private keys.
+2. Explain why Diffie–Hellman key exchange **does not authenticate the peer by itself**, and how an **ECDSA P-256 with SHA-256** signature binds the server's identity to the entire handshake.
+3. Use **HKDF-HMAC-SHA-256** to split the shared secret into independent per-direction keys and IVs.
+4. Encrypt and decrypt with **AES-256-GCM** using a 96-bit nonce, 128-bit authentication tag, and AAD.
+5. Self-test scenarios with a tampered handshake, tampered ciphertext/tag, and replayed messages; distinguish the protection scope of this demo from what TLS 1.3 provides.
 
-**Điều kiện chạy:** JDK 11 hoặc mới hơn với nhà cung cấp JCA hỗ trợ X25519, EC/ECDSA và AES-GCM (các JDK thông dụng có sẵn). Mã chỉ dùng Java SE, không cần thư viện bên ngoài. Có thể biên dịch trên JDK mới bằng `javac --release 11`.
+**Prerequisites:** JDK 11 or later with a JCA provider supporting X25519, EC/ECDSA, and AES-GCM (standard JDK distributions include these). The code uses only Java SE with no external libraries. It can be compiled on newer JDKs with `javac --release 11`.
 
-## 2. Mô hình và yêu cầu an toàn
+## 2. Security Model and Requirements
 
-Hai bên là **Client** và **Server**. Kẻ tấn công giả định có thể quan sát, sửa, chèn và phát lại dữ liệu trên đường truyền. Bài thực hành cần đạt:
+The two parties are **Client** and **Server**. An attacker is assumed capable of observing, modifying, injecting, and replaying data in transit. The exercise aims to achieve:
 
-| Yêu cầu | Cách thực hiện trong demo | Giới hạn |
+| Requirement | How it is implemented in the demo | Limitations |
 | --- | --- | --- |
-| Bí mật khóa phiên | X25519 tạm thời mỗi kết nối; private key không truyền | Phụ thuộc vào chất lượng khóa ngẫu nhiên và bảo vệ private key |
-| Xác thực máy chủ | Server ký handshake bằng khóa danh tính ECDSA; client kiểm tra bằng public key đã tin cậy trước đó | **Chưa xác thực client**; pinning được mô phỏng trong cùng tiến trình |
-| Phân lập khóa | HKDF sinh khóa và IV riêng cho chiều C2S/S2C | Khóa chỉ có hiệu lực trong phiên demo |
-| Bí mật và toàn vẹn bản tin | AES-GCM kèm AAD; tag sai thì giải mã thất bại | Không che độ dài bản tin và metadata truyền thông |
-| Chống phát lại trong một phiên | Bộ đếm tuần tự 64 bit trên từng chiều; chỉ chấp nhận đúng số thứ tự dự kiến | Chỉ hỗ trợ bản tin **đúng thứ tự**; mất/đảo thứ tự sẽ bị từ chối |
-| Giới hạn sử dụng khóa | Tối đa 1.000.000 bản tin mỗi chiều trong demo | Hết giới hạn phải đóng phiên hoặc thương lượng **khóa phiên mới**; demo chưa xây rekey |
+| Session key secrecy | Ephemeral X25519 per connection; private keys are never transmitted | Depends on RNG quality and private key protection |
+| Server authentication | Server signs the handshake with an ECDSA identity key; client verifies using a previously trusted public key | **No client authentication**; pinning is simulated in the same process |
+| Key separation | HKDF derives separate keys and IVs for C2S/S2C directions | Keys are valid only for the demo session |
+| Message confidentiality and integrity | AES-GCM with AAD; decryption fails if the tag is invalid | Does not hide message lengths or traffic metadata |
+| In-session anti-replay | Per-direction 64-bit sequential counter; accepts only the exact expected sequence number | Supports **in-order** messages only; lost/reordered messages are rejected |
+| Key usage limit | At most 1,000,000 messages per direction in the demo | When exhausted, must close the session or negotiate a **new session key**; the demo does not implement rekeying |
 
-**Thuật ngữ:** C2S = client → server; S2C = server → client. **AEAD** (Authenticated Encryption with Associated Data) bảo vệ nội dung và xác thực cả dữ liệu phụ AAD, dù AAD không được mã hóa. **Transcript** là các byte handshake được hai bên xây dựng theo cùng một quy tắc. **Ephemeral** nghĩa là khóa trao đổi mới cho mỗi phiên; không dùng lại lâu dài.
+**Terminology:** C2S = client -> server; S2C = server -> client. **AEAD** (Authenticated Encryption with Associated Data) protects the payload and also authenticates auxiliary AAD even though AAD is not encrypted. **Transcript** refers to the handshake bytes constructed by both sides under identical rules. **Ephemeral** means fresh exchange keys generated per session, not reused long-term.
 
-## 3. Thiết kế giao thức thử nghiệm `demo-v1`
+## 3. Experimental Protocol Design `demo-v1`
 
-### 3.1. Handshake (mô phỏng)
+### 3.1. Handshake (Simulated)
 
 ```text
 CLIENT                                           SERVER
-Tạo ephemeral X25519 (C_priv, C_pub)
+Generate ephemeral X25519 (C_priv, C_pub)
 C_pub (X.509/SPKI encoded)  --------------------->
-                                   Tạo ephemeral X25519 (S_priv, S_pub)
+                                   Generate ephemeral X25519 (S_priv, S_pub)
                                    Transcript = encode(suite, serverName,
                                                        C_pub, S_pub)
                                    sig = ECDSA_sign(serverIdentityPriv,
                                                     Transcript)
                      <------------- S_pub + sig
-Tái tạo đúng Transcript từ C_pub, S_pub
-Kiểm tra sig bằng serverIdentityPub ĐÃ PIN
-Chỉ tiếp tục nếu verify == true
+Reconstruct exact Transcript from C_pub, S_pub
+Verify sig with PINNED serverIdentityPub
+Proceed only if verify == true
 K_C = X25519(C_priv, S_pub)        K_S = X25519(S_priv, C_pub)
 K_C == K_S
 HKDF(transcriptHash, K_C)          HKDF(transcriptHash, K_S)
 C2S: key + IV; S2C: key + IV      C2S: key + IV; S2C: key + IV
-          <==== Bản tin mã hóa AEAD từng chiều ====>
+          <==== Per-direction AEAD-encrypted messages ====>
 ```
 
-- **ClientHello** mang public key tạm thời C_pub; **ServerHello** mang S_pub và chữ ký. Public key không phải bí mật. Private key C_priv/S_priv phải giữ tại từng đầu và hủy sau khi kết thúc phiên theo cơ chế quản lý khóa của ứng dụng.
-- Transcript chứa theo thứ tự: **tên bộ thuật toán/phiên bản**, **danh tính server mong đợi**, **C_pub**, **S_pub**. Từng trường được mã hóa bằng `length (4 byte, big-endian) || value` để tránh mơ hồ khi ghép.
-- Server ký **toàn bộ transcript** (không chỉ ký S_pub); client xác minh với **public key danh tính server được cấp phát/pin trước qua kênh tin cậy**. Nếu một trường bị sửa, chữ ký không còn hợp lệ. Cả danh tính server, phiên bản và lựa chọn thuật toán đều nằm trong dữ liệu được ký để tránh tráo đổi ngữ cảnh.
-- **Khóa danh tính ECDSA** (dùng để ký) là một vai trò độc lập với **khóa trao đổi X25519 tạm thời** (dùng tạo bí mật chung). Không dùng private key ký làm private key ECDH.
-- Để demo tự chạy, chương trình tạo khóa danh tính và truyền trực tiếp public key vào biến `pinnedServerKey` **trước** khi mô phỏng handshake. Trong hệ thống thật, client phải nhận khóa tin cậy qua cấu hình được xác thực, PKI/chứng chỉ hoặc một cơ chế pinning có vòng đời xoay khóa an toàn; không được tin public key do chính đối tác chưa xác thực gửi kèm chữ ký.
-- Demo cung cấp **xác thực một chiều (server authentication)**. Muốn xác thực client, cần bước xác thực client riêng được gắn chặt vào transcript/khóa phiên (hoặc sử dụng mTLS/TLS có xác thực client).
+- **ClientHello** carries ephemeral public key C_pub; **ServerHello** carries S_pub and the signature. Public keys are not secrets. Private keys C_priv/S_priv must remain local to each endpoint and be destroyed when the session ends according to the application's key management policy.
+- The transcript contains in order: **cipher suite/version name**, **expected server identity**, **C_pub**, and **S_pub**. Each field is encoded as `length (4 bytes, big-endian) || value` to prevent concatenation ambiguity.
+- The server signs the **entire transcript** (not just S_pub); the client verifies it against the **server identity public key provisioned/pinned ahead of time over a trusted channel**. If any field is altered, the signature becomes invalid. Server identity, version, and algorithm choice are all included in the signed data to prevent context-switching attacks.
+- The **ECDSA identity key** (for signing) is an independent role from the **ephemeral X25519 exchange key** (for deriving the shared secret). Do not use a signing private key as an ECDH private key.
+- To make the demo self-contained, the program generates the identity key and passes the public key directly into `pinnedServerKey` **before** simulating the handshake. In a real system, the client must obtain the trusted key via authenticated configuration, PKI/certificates, or a pinning mechanism with a safe key-rotation lifecycle; never trust a public key sent alongside a signature by an unauthenticated peer.
+- The demo provides **one-way authentication (server authentication)**. Authenticating the client requires a separate client authentication step tightly bound into the transcript/session keys (or using mTLS/TLS with client auth).
 
-### 3.2. Dẫn xuất khóa theo RFC 5869
+### 3.2. Key Derivation per RFC 5869
 
-Gọi `T = SHA-256(transcript)` và `Z = X25519(privateLocal, publicPeer)`:
+Let `T = SHA-256(transcript)` and `Z = X25519(privateLocal, publicPeer)`:
 
 ```text
 PRK = HKDF-Extract(salt = T, IKM = Z)
-K_c2s  = HKDF-Expand(PRK, info = suite || "|c2s key", 32 byte)
-K_s2c  = HKDF-Expand(PRK, info = suite || "|s2c key", 32 byte)
-IV_c2s = HKDF-Expand(PRK, info = suite || "|c2s iv", 12 byte)
-IV_s2c = HKDF-Expand(PRK, info = suite || "|s2c iv", 12 byte)
+K_c2s  = HKDF-Expand(PRK, info = suite || "|c2s key", 32 bytes)
+K_s2c  = HKDF-Expand(PRK, info = suite || "|s2c key", 32 bytes)
+IV_c2s = HKDF-Expand(PRK, info = suite || "|c2s iv", 12 bytes)
+IV_s2c = HKDF-Expand(PRK, info = suite || "|s2c iv", 12 bytes)
 ```
 
-Trong đó `HKDF-Extract` dùng `HmacSHA256` và `Expand` theo dạng `T(i) = HMAC(PRK, T(i-1) || info || byte(i))`. **Không dùng trực tiếp Z làm khóa AES**, không sử dụng một khóa cho cả hai chiều, không lấy chuỗi mật khẩu/chuỗi mã hóa hex làm AES key. `salt` và `info` là ngữ cảnh công khai; chỉ Z và PRK phải được giữ bí mật.
+Here `HKDF-Extract` uses `HmacSHA256` and `Expand` follows `T(i) = HMAC(PRK, T(i-1) || info || byte(i))`. **Never use Z directly as an AES key**, never share a single key across both directions, and never use a password string or hex-encoded string as an AES key. `salt` and `info` are public context; only Z and PRK must be kept secret.
 
-### 3.3. Khung dữ liệu AEAD
+### 3.3. AEAD Record Framing
 
 ```text
-FRAME = sequence (8 byte, big-endian) || ciphertext || GCM_tag (16 byte)
+FRAME = sequence (8 bytes, big-endian) || ciphertext || GCM_tag (16 bytes)
 AAD   = SHA-256(transcript) || direction ("C2S"/"S2C") || sequence
 nonce = IV_direction XOR (0x00000000 || sequence_64_be)
 AES-256-GCM(key_direction, nonce, plaintext, AAD) -> ciphertext + tag
 ```
 
-- `sequence` bắt đầu từ 0 và tăng sau khi mã hóa/giải mã **thành công**. Hai chiều có bộ đếm, khóa và IV **riêng**. Trong cùng một khóa, **không bao giờ được lặp nonce**; việc tái sử dụng (key, nonce) làm hỏng bảo đảm an toàn của GCM.
-- IV cơ sở dài 12 byte được HKDF sinh mới cho **mỗi phiên**; phép XOR với bộ đếm 64 bit tạo nonce khác nhau cho từng bản tin, miễn là khóa/IV và số thứ tự không bị tái sử dụng.
-- AAD gắn thông điệp vào **đúng phiên, đúng hướng và đúng thứ tự**. Số thứ tự truyền rõ, nhưng không được sửa lén vì tag xác thực cả AAD; receiver còn kiểm tra thứ tự trước khi giải mã.
-- GCM tự cung cấp tag toàn vẹn: **không cần thêm HMAC trên bản mã** trong mô hình này. Khi `doFinal` báo `AEADBadTagException`, **loại bỏ toàn bộ plaintext**, không dùng dữ liệu chưa xác thực.
-- Bài thực hành giới hạn plaintext 16 KiB/record và 1.000.000 record/khóa để minh họa quản lý vòng đời khóa; vượt ngưỡng phải thương lượng lại hoặc ngắt kết nối, **không reset counter dưới cùng khóa**.
+- `sequence` starts at 0 and increments after **successful** encryption/decryption. Both directions maintain **separate** counters, keys, and IVs. Under the same key, **a nonce must never repeat**; reusing `(key, nonce)` breaks GCM's security guarantees.
+- The 12-byte base IV is freshly derived by HKDF for **each session**; XORing with the 64-bit counter yields a distinct nonce per message as long as the key/IV and sequence number are never reused.
+- AAD binds the message to the **exact session, direction, and sequence**. The sequence number is sent in cleartext, yet cannot be silently altered because the tag authenticates AAD; the receiver also checks the sequence before decrypting.
+- GCM provides its own integrity tag: **no separate HMAC over the ciphertext is needed** in this model. When `doFinal` throws `AEADBadTagException`, **discard all plaintext** and never use unauthenticated data.
+- This exercise caps plaintext at 16 KiB/record and 1,000,000 records/key to illustrate key-lifecycle management; exceeding the cap requires renegotiating or closing the connection—**never reset the counter under the same key**.
 
-## 4. Java SE 11: chương trình hoàn chỉnh
+## 4. Java SE 11: Complete Program
 
-Lưu nguyên đoạn mã sau thành **`ExperimentalProtocolDemo.java`**. Toàn bộ hai đầu giao tiếp, chức năng ký/xác minh, HKDF và lớp đóng gói AEAD được đặt trong một tệp để có thể tự biên dịch chạy. Giao tiếp qua byte array là mô phỏng lớp mạng; **chưa có socket, chứng chỉ, parser khung mạng, timeout hoặc bắt tay hoàn tất của TLS**.
+Save the code below verbatim as **`ExperimentalProtocolDemo.java`**. Both communication endpoints, signing/verification, HKDF, and AEAD framing are placed in a single file so it compiles and runs standalone. Passing byte arrays simulates the network layer; **it omits sockets, certificates, wire framing parsers, timeouts, and a full TLS state machine**.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -119,7 +119,7 @@ public final class ExperimentalProtocolDemo {
     private static final int TAG_BITS = 128;
 
     public static void main(String[] args) throws Exception {
-        // Chỉ demo: ở hệ thống thật, client phải biết trước public key đáng tin cậy.
+        // Demo only: in a real system, the client must already know the trusted public key.
         KeyPairGenerator signingGenerator = KeyPairGenerator.getInstance("EC");
         signingGenerator.initialize(new ECGenParameterSpec("secp256r1"));
         KeyPair serverIdentity = signingGenerator.generateKeyPair();
@@ -128,7 +128,7 @@ public final class ExperimentalProtocolDemo {
         KeyPair clientEphemeral = ephemeralX25519();
         KeyPair serverEphemeral = ephemeralX25519();
 
-        // Mô phỏng truyền public key dạng X.509/SPKI qua kênh chưa tin cậy.
+        // Simulate transmitting X.509/SPKI public keys over an untrusted channel.
         byte[] clientHello = clientEphemeral.getPublic().getEncoded();
         byte[] serverHello = serverEphemeral.getPublic().getEncoded();
         PublicKey clientSeenByServer = decodeX25519(clientHello);
@@ -387,14 +387,14 @@ public final class ExperimentalProtocolDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ```bash
 javac --release 11 ExperimentalProtocolDemo.java
 java ExperimentalProtocolDemo
 ```
 
-**Stdout mẫu (các dòng chính xác của chương trình, không chứa khóa hoặc bản mã ngẫu nhiên):**
+**Sample stdout (exact program lines, containing no random keys or ciphertexts):**
 
 ```text
 Chu ky may chu: hop le
@@ -407,70 +407,70 @@ Server nhan tiep: Noi dung xac thuc
 Phat lai: bi tu choi
 ```
 
-Chữ ký ECDSA và khóa phiên có thể thay đổi qua từng lần chạy, nhưng các dòng trạng thái bên trên **không đổi** nếu môi trường Java hỗ trợ các thuật toán đã chọn. Trong ví dụ, thông điệp dùng tiếng Việt **không dấu** để stdout dễ kiểm chứng; phần diễn giải vẫn dùng tiếng Việt có dấu.
+The ECDSA signature and session keys vary across runs, but the status lines above **remain invariant** when the Java environment supports the chosen algorithms. In the example, messages use **unaccented** Vietnamese so stdout is easy to verify; the prose uses standard accented Vietnamese.
 
-## 5. Đọc mã và giải thích kết quả
+## 5. Reading the Code and Explaining the Output
 
-**Bước 1 — Sinh khóa và vận chuyển public key.** `ephemeralX25519()` tạo cặp khóa riêng cho mỗi phía. `getEncoded()` lấy public key dạng X.509 SubjectPublicKeyInfo; phía nhận khôi phục bằng `KeyFactory.getInstance("X25519")` và `X509EncodedKeySpec`. Private key không có mặt trong byte truyền đi. Bản demo có thể dùng cùng tiến trình vì mục tiêu là kiểm chứng API mật mã và phân biệt dữ liệu công khai/bí mật.
+**Step 1 — Key generation and public key transport.** `ephemeralX25519()` creates a separate key pair for each party. `getEncoded()` produces the public key in X.509 SubjectPublicKeyInfo form; the receiver reconstructs it with `KeyFactory.getInstance("X25519")` and `X509EncodedKeySpec`. Private keys never appear in the transmitted bytes. The demo runs in a single process because the goal is to verify the cryptographic APIs and distinguish public vs. secret data.
 
-**Bước 2 — Xác thực handshake.** `transcript(...)` cố định thứ tự, độ dài từng trường và bộ thuật toán; server ký bằng `SHA256withECDSA`; client xác minh **trước khi chấp nhận khóa phiên**. Việc đảo một bit trong transcript cho `verify == false`, vì vậy dòng `Sua handshake bi tu choi: true` chứng minh tính ràng buộc chữ ký. Điều kiện thiết yếu là `pinnedServerKey` phải được tin từ **trước**, không được lấy từ kẻ tấn công.
+**Step 2 — Handshake authentication.** `transcript(...)` fixes the order, length of each field, and algorithm suite; the server signs with `SHA256withECDSA`; the client verifies **before accepting session keys**. Flipping one bit in the transcript produces `verify == false`, so `Sua handshake bi tu choi: true` proves signature binding. A critical prerequisite is that `pinnedServerKey` must be trusted **in advance**, not obtained from an attacker.
 
-**Bước 3 — Hai phía nhận cùng bí mật nhưng giữ khóa riêng.** `KeyAgreement("X25519")` gọi `init(private)`, `doPhase(peerPublic, true)`, `generateSecret()`; tính chất ECDH bảo đảm Z tại hai phía trùng nhau. Mỗi phía tự chạy HKDF trên Z với cùng transcript hash. Kiểm tra `K_c2s` và `K_s2c` trùng nhau giúp chứng minh tính đúng đắn của key schedule trong demo; **không log chính key/private key** trong hệ thống thật.
+**Step 3 — Both sides derive the same secret while keeping keys private.** `KeyAgreement("X25519")` calls `init(private)`, `doPhase(peerPublic, true)`, `generateSecret()`; ECDH mathematics ensures Z matches on both sides. Each side runs HKDF independently on Z with the same transcript hash. Checking that `K_c2s` and `K_s2c` match verifies the demo's key schedule; **never log actual keys or private keys** in real systems.
 
-**Bước 4 — Hai chiều dùng khóa khác nhau.** `RecordLayer(..., isClient=true)` dùng `K_c2s` để gửi và `K_s2c` để nhận; server đảo lại. Nhờ thế mỗi chiều có nonce space độc lập, và nhãn `C2S`/`S2C` trong AAD ngăn nhầm lẫn hướng.
+**Step 4 — Both directions use different keys.** `RecordLayer(..., isClient=true)` uses `K_c2s` to send and `K_s2c` to receive; the server swaps them. Thus each direction has an independent nonce space, and the `C2S`/`S2C` label in AAD prevents direction confusion.
 
-**Bước 5 — Mã hóa và kiểm tra tag.** `seal` tạo nonce, gọi `AES/GCM/NoPadding` với `GCMParameterSpec(128, nonce)`, nạp AAD **trước** `doFinal`, rồi đóng khung theo thứ tự. `open` phân tích sequence, kiểm tra bằng số thứ tự mong đợi, dựng lại nonce/AAD và chỉ trả plaintext sau khi tag hợp lệ. Byte cuối của frame bị đổi làm GCM từ chối, tạo dòng `Sua ban ma: bi tu choi`.
+**Step 5 — Encryption and tag verification.** `seal` constructs the nonce, invokes `AES/GCM/NoPadding` with `GCMParameterSpec(128, nonce)`, feeds AAD **before** `doFinal`, and frames the output in order. `open` parses the sequence, checks that it equals the expected sequence, rebuilds the nonce/AAD, and returns plaintext only after the tag validates. Flipping the final byte of the frame causes GCM to reject it, producing `Sua ban ma: bi tu choi`.
 
-**Bước 6 — Chặn phát lại.** Sau khi `open(genuine)` thành công, `receiveSequence` tăng. Lần `open(genuine)` thứ hai mang sequence cũ và bị từ chối. Đây là **bảo vệ phát lại trong một phiên theo mô hình in-order**: ứng dụng chạy trên luồng không đảm bảo thứ tự sẽ cần thiết kế chống phát lại khác (cửa sổ sequence, quản lý mất gói, timeout) và đánh giá an toàn độc lập.
+**Step 6 — Blocking replays.** After `open(genuine)` succeeds, `receiveSequence` increments. A second `open(genuine)` carries an old sequence number and is rejected. This is **in-session replay protection under an in-order model**: applications running over streams that do not guarantee ordering require a different anti-replay design (sliding sequence window, packet-loss handling, timeouts) and an independent security review.
 
-**Bước 7 — Xử lý lỗi dứt khoát.** Nếu chữ ký sai, chương trình dừng bằng `SecurityException` trước khi tạo RecordLayer. Nếu tag sai, `AEADBadTagException` xảy ra trước khi tăng số thứ tự nhận; bản tin hợp lệ với cùng số thứ tự sau đó vẫn có thể giải mã. Trên một giao thức mạng hoàn chỉnh, quy tắc xử lý lỗi, đóng kết nối và chính sách retry phải được thiết kế nhất quán để tránh việc một peer cố ý làm lệch trạng thái hai bên.
+**Step 7 — Decisive error handling.** If the signature is invalid, the program halts with `SecurityException` before creating `RecordLayer`. If the tag fails, `AEADBadTagException` is thrown before incrementing the receive sequence; a subsequent valid message with the same sequence can still decrypt. In a complete network protocol, error handling, connection closure, and retry policies must be designed consistently to prevent a peer from intentionally desynchronizing state between the two sides.
 
-## 6. Bài kiểm chứng bổ sung để tự thực hành
+## 6. Additional Self-Practice Verification Exercises
 
-1. **Kiểm tra MITM trên public key:** thay một byte trong `serverHello` trước khi client tạo `clientTranscript`. Nếu byte vẫn tạo thành một public key hợp lệ nhưng khác, transcript của client đổi và chữ ký sẽ không hợp lệ; nếu khóa mã hóa không giải được hoặc dữ liệu không thể parse, cũng phải từ chối. Điểm học: **ECDH đơn lẻ không ngăn MITM**, phải xác thực transcript/đối tác.
-2. **Kiểm tra thay đổi frame:** đổi một byte của ciphertext hoặc tag trong `tampered`. Kết quả kỳ vọng: `AEADBadTagException`. Đổi 8 byte sequence ở đầu frame thì bị chặn bởi kiểm tra thứ tự hoặc tag AAD.
-3. **Kiểm tra chống dùng lại nonce:** thử mã hóa hai thông điệp bằng **cùng một đối tượng RecordLayer**: sequence sẽ tăng và nonce khác. Không tự đặt lại `sendSequence` về 0 dưới cùng key/IV; với GCM, đó là lỗi mật mã nghiêm trọng.
-4. **Kiểm tra hai chiều:** đổi nhãn hướng `C2S` thành `S2C` ở bên gửi hoặc nhận. Tag sẽ không hợp lệ; key schedule và AAD phải thống nhất giữa hai phía.
-5. **Kiểm tra giới hạn:** gửi plaintext dài hơn 16.384 byte; chương trình từ chối trước khi mã hóa. Thiết kế thật cần kiểm soát cả kích thước frame, tài nguyên cấp phát và lưu lượng.
+1. **MITM test on the public key:** modify one byte of `serverHello` before the client builds `clientTranscript`. If the byte still yields a valid but different public key, the client's transcript changes and the signature fails verification; if the key fails decoding or cannot be parsed, it must also be rejected. Lesson learned: **ECDH alone does not prevent MITM**; the transcript/peer must be authenticated.
+2. **Frame tampering test:** change one byte of the ciphertext or tag in `tampered`. Expected result: `AEADBadTagException`. Modifying the 8-byte sequence header at the front of the frame is blocked by either the sequence check or AAD tag verification.
+3. **Nonce reuse prevention test:** try encrypting two messages using **the same `RecordLayer` instance**: the sequence increments and the nonce changes. Never reset `sendSequence` to 0 under the same key/IV; with GCM, that is a catastrophic cryptographic flaw.
+4. **Bidirectional direction test:** swap the `C2S` direction label to `S2C` on the sender or receiver. Tag validation will fail; key schedule and AAD must agree on both sides.
+5. **Size limit test:** send a plaintext longer than 16,384 bytes; the program rejects it before encrypting. Real designs must govern frame size, resource allocation, and traffic volume.
 
-**Tiêu chí hoàn thành:** lệnh `javac --release 11` biên dịch thành công; `java ExperimentalProtocolDemo` cho 8 dòng stdout nêu trên; bạn giải thích được vai trò khác nhau của khóa danh tính, khóa ephemeral, HKDF, AES-GCM, IV/nonce, AAD, sequence và giới hạn của xác thực một chiều.
+**Completion criteria:** `javac --release 11` compiles cleanly; `java ExperimentalProtocolDemo` produces the 8 stdout lines shown above; you can explain the distinct roles of identity keys, ephemeral keys, HKDF, AES-GCM, IV/nonce, AAD, sequence numbers, and the limitations of one-way authentication.
 
-## 7. Lỗi thường gặp và hướng xử lý
+## 7. Common Errors and Remedies
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | Check/remediation |
 | --- | --- | --- |
-| `NoSuchAlgorithmException: X25519` | JDK/provider không hỗ trợ X25519 | Dùng bản phân phối JDK 11+ có SunEC/nhà cung cấp thích hợp; kiểm tra `java -version` và danh sách provider |
-| `InvalidKeyException` trong key agreement hoặc signature | Trộn khóa EC/ECDSA với khóa X25519, hoặc public key bị hỏng | Dùng `KeyFactory("X25519")` cho public key ECDH; `EC` + P-256 cho chữ ký; xác định đúng vai trò |
-| `AEADBadTagException` | Sai key, nonce, AAD, ciphertext/tag, transcript, direction hoặc frame | So sánh cấu hình hai phía; xác thực handshake trước; không xuất plaintext chưa xác minh |
-| Client và server có key khác nhau | Hai phía mã hóa transcript khác, hoán vị C_pub/S_pub hoặc dùng sai private/public | Dùng cùng thứ tự và mã hóa trường có độ dài; chỉ log hash/transcript công khai khi cần debug |
-| Chấp nhận chữ ký nhưng vẫn bị giả mạo server | Client tự tin khóa ký do phía chưa được xác thực cung cấp | Cấp phát/pin trust anchor trước qua kênh tin cậy; thiết kế cơ chế xoay khóa |
-| Trùng nonce, đếm lại từ 0 | Reuse key/IV khi restart hoặc reconnect; chia sẻ counter sai | Khóa và IV **mới mỗi phiên**, state một chiều độc lập; giới hạn số record và không reset |
-| Packet hợp lệ bị từ chối vì sequence | Demo chỉ chấp nhận thứ tự liên tục | Đây là ràng buộc bài lab; thực tế cần tầng truyền tin đáng tin cậy hoặc cơ chế replay window phù hợp |
+| `NoSuchAlgorithmException: X25519` | JDK/provider lacks X25519 support | Use a JDK 11+ distribution with SunEC/appropriate provider; check `java -version` and provider list |
+| `InvalidKeyException` in key agreement or signature | Mixing EC/ECDSA keys with X25519 keys, or corrupted public key | Use `KeyFactory("X25519")` for ECDH public keys; `EC` + P-256 for signatures; separate key roles strictly |
+| `AEADBadTagException` | Wrong key, nonce, AAD, ciphertext/tag, transcript, direction, or frame | Compare both sides' parameters; authenticate handshake first; never emit unverified plaintext |
+| Client and server derive different keys | Sides encode transcript differently, swap C_pub/S_pub, or misuse private/public keys | Enforce identical field order and length-prefix encoding; log only public hashes/transcripts when debugging |
+| Signature verifies yet server is still spoofed | Client trusts a signing key supplied by an unauthenticated party | Pre-provision/pin trust anchor via trusted channel; design key rotation |
+| Repeated nonce, counter resets to 0 | Reusing key/IV across restart or reconnect; mis-sharing counters | Fresh key and IV **per session**, independent unidirectional state; enforce record caps and never reset |
+| Valid packet rejected due to sequence | Demo accepts only strictly contiguous order | This is a lab constraint; real usage needs reliable transport or a suitable replay window |
 
-**Điểm bảo mật cần giữ trong mọi triển khai:**
+**Security invariants to uphold in every implementation:**
 
-- Không tự xây protocol để thay thế TLS 1.3. Giao thức an toàn thực tế còn cần chứng chỉ/danh tính, state machine chống downgrade, alert, key confirmation đầy đủ, xác thực cả client khi cần, quản trị key rotation, parse không mơ hồ, chống DoS và kiểm thử chuyên sâu.
-- GCM cung cấp tính bí mật và toàn vẹn **chỉ khi** (key, nonce) là duy nhất và tag được kiểm tra thành công; sai tag phải loại bỏ bản tin.
-- Không nhúng private key hoặc khóa AES tĩnh vào source code; không in shared secret, PRK, khóa phiên hay nội dung nhạy cảm ra log. Demo cố gắng xóa mảng byte bí mật sau dẫn xuất, nhưng việc xóa object khóa do provider quản lý và bộ nhớ runtime cần chính sách vòng đời riêng.
-- Không dùng khóa phiên quá lâu; giới hạn 1.000.000 bản tin trong code là rào chắn giáo dục, **không phải định mức chung áp dụng cho mọi triển khai**. Cần tính giới hạn GCM theo kích thước record, lượng dữ liệu, tần suất gửi và khuyến nghị của giao thức chuẩn.
-- Bài dùng **các thành phần mật mã vẫn được áp dụng rộng rãi**: X25519, ECDSA-P256/SHA-256, HKDF-SHA-256, AES-GCM, TLS 1.3. Không đề xuất các chế độ mã hóa thiếu xác thực hay các giao thức đã bị thay thế.
+- Never roll your own protocol to replace TLS 1.3. A real secure protocol also needs certificates/identities, downgrade-resistant state machines, alerts, full key confirmation, client auth when needed, key rotation governance, unambiguous parsing, DoS resistance, and rigorous testing.
+- GCM provides confidentiality and integrity **only if** `(key, nonce)` is unique and tag verification succeeds; any tag failure must discard the message.
+- Never embed private keys or static AES keys in source code; never print shared secrets, PRKs, session keys, or sensitive content to logs. The demo attempts to zero secret byte arrays after derivation, though clearing provider-managed key objects and runtime memory requires dedicated lifecycle policies.
+- Never overuse session keys; the 1,000,000-message cap in code is an educational guardrail, **not a universal quota for all deployments**. Compute GCM limits based on record size, data volume, send rate, and standard protocol recommendations.
+- This lesson uses **widely adopted modern cryptographic primitives**: X25519, ECDSA-P256/SHA-256, HKDF-SHA-256, AES-GCM, and TLS 1.3. It avoids unauthenticated encryption modes or superseded protocols.
 
-## 8. Câu hỏi ôn tập
+## 8. Review Questions
 
-1. Vì sao người nghe lén biết C_pub/S_pub nhưng không thể tự tính bí mật chung nếu không biết private key tương ứng? Vì sao câu trả lời này **chưa đủ** để chống MITM?
-2. Nếu chữ ký chỉ bao phủ S_pub nhưng không bao phủ C_pub, serverName và bộ thuật toán, những kiểu thay thế/ngữ cảnh sai nào có thể xuất hiện?
-3. Vì sao phải có **hai** khóa AES riêng và **một sequence riêng cho từng chiều**? Điều gì xảy ra nếu hai bên sử dụng cùng key và nonce cho thông điệp khác nhau?
-4. Vai trò khác nhau của `salt`, `IKM`, `info` trong HKDF là gì? Vì sao khóa phiên không lấy thẳng từ `generateSecret()`?
-5. AAD xác thực phần nào của gói tin? Vì sao nó vẫn hữu ích dù bản thân AAD không được mã hóa?
-6. Điều gì được bảo đảm khi bắt được `AEADBadTagException`? Những điều gì **không** được bảo đảm nếu server public key chưa có trust anchor?
-7. Vì sao muốn sử dụng trên Internet nên chuyển sang **TLS 1.3 với Java JSSE** thay vì mở rộng giao thức thử nghiệm này thành production protocol?
+1. Why can an eavesdropper who knows C_pub and S_pub not compute the shared secret without the corresponding private key? Why is that answer **insufficient** to stop a MITM attack?
+2. If the signature covered only S_pub and omitted C_pub, `serverName`, and the cipher suite, what substitution or cross-context attacks could arise?
+3. Why must there be **two** separate AES keys and **a separate sequence per direction**? What happens if both sides use the same key and nonce for different messages?
+4. What are the distinct roles of `salt`, `IKM`, and `info` in HKDF? Why should session keys not be taken directly from `generateSecret()`?
+5. Which parts of a packet does AAD authenticate? Why is it still useful even though AAD itself is not encrypted?
+6. What is guaranteed when `AEADBadTagException` is caught? What is **not** guaranteed if the server public key has no trust anchor?
+7. Why should Internet-facing systems switch to **TLS 1.3 with Java JSSE** rather than extending this experimental protocol into production?
 
-## 9. Tài liệu chuẩn để đối chiếu
+## 9. Standard References
 
-- [Java SE 11 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/11/docs/specs/security/standard-names.html): tên thuật toán `KeyAgreement`, `KeyPairGenerator`, `Signature`, `Cipher`, `Mac`.
-- [Java SE 11 — SunEC Provider](https://docs.oracle.com/en/java/javase/11/security/oracle-providers.html): hỗ trợ X25519/XDH và ECDSA.
-- [RFC 7748 — Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748): định nghĩa X25519.
-- [RFC 5869 — HKDF](https://www.rfc-editor.org/rfc/rfc5869): quy tắc Extract/Expand.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): mô hình trao đổi khóa, xác thực handshake và AEAD của giao thức sử dụng thực tế.
+- [Java SE 11 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/11/docs/specs/security/standard-names.html): algorithm names for `KeyAgreement`, `KeyPairGenerator`, `Signature`, `Cipher`, `Mac`.
+- [Java SE 11 — SunEC Provider](https://docs.oracle.com/en/java/javase/11/security/oracle-providers.html): X25519/XDH and ECDSA support.
+- [RFC 7748 — Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748): X25519 specification.
+- [RFC 5869 — HKDF](https://www.rfc-editor.org/rfc/rfc5869): Extract/Expand rules.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): production key exchange, handshake authentication, and AEAD model.
 
-**Kết nối kiến thức với thực hành:** X25519 tạo bí mật chung; chữ ký với khóa tin cậy xác thực transcript; HKDF biến bí mật chung thành khóa dùng riêng theo ngữ cảnh; AES-GCM bảo vệ từng bản tin; sequence/AAD giúp phát hiện phát lại và sai phiên/hướng. Cần đồng thời đầy đủ các lớp này để hiểu vì sao mã hóa và xác thực là hai yêu cầu bổ sung cho nhau.
+**Connecting theory to practice:** X25519 establishes a shared secret; signatures with a trusted key authenticate the transcript; HKDF turns the shared secret into context-bound keys; AES-GCM protects each message; sequence numbers and AAD detect replays and session/direction mismatches. All of these layers must work together to show why encryption and authentication are complementary requirements.

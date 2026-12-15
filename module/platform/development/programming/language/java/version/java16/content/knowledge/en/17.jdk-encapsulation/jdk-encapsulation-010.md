@@ -1,73 +1,73 @@
-# Giới hạn của jdeps với reflection, cấu hình chuỗi và lớp sinh động
+# Limitations of jdeps with Reflection, String Configuration, and Dynamically Generated Classes
 
-**jdeps** là công cụ phân tích dependency tĩnh của JDK. Công cụ đọc các file class, thư mục class và JAR để tìm quan hệ phụ thuộc ở mức package, class hoặc module. Nó rất hữu ích khi rà soát JDK internal API, chuẩn bị module hóa và xác định các module cần cho một runtime image.
+**jdeps** is the JDK's static dependency analysis tool. It reads class files, class directories, and JARs to find dependency relationships at the package, class, or module level. It is very useful when auditing JDK internal APIs, preparing modularization, and determining modules needed for a runtime image.
 
-Tuy nhiên, jdeps không thực thi ứng dụng và không quan sát mọi cách một lớp có thể được tìm thấy trong lúc chạy. Những dependency chỉ xuất hiện qua reflection, tên lớp được lưu trong file cấu hình hoặc bytecode được sinh trong bộ nhớ có thể không xuất hiện trong báo cáo. Vì vậy, kết quả không phải danh sách đầy đủ mọi lớp mà ứng dụng có thể tải.
+However, jdeps does not execute the application and does not observe every way a class can be found at runtime. Dependencies that appear only through reflection, class names stored in configuration files, or bytecode generated in memory may not appear in the report. Therefore, the output is not a complete list of all classes an application might load.
 
-Bài học này giải thích ranh giới của phân tích tĩnh, minh họa các trường hợp jdeps bỏ sót và trình bày cách kết hợp quét bytecode, kiểm tra cấu hình, kiểm thử runtime và theo dõi class loading để đánh giá dependency đáng tin cậy hơn.
+This lesson explains the boundaries of static analysis, illustrates cases jdeps misses, and shows how to combine bytecode scanning, configuration inspection, runtime testing, and class loading monitoring to assess dependencies more reliably.
 
-## 1. jdeps phân tích điều gì?
+## 1. What does jdeps analyze?
 
-jdeps đọc các class file có trong đầu vào và xác định những dependency mà bytecode thể hiện. Đầu vào có thể là:
+jdeps reads the class files provided as input and identifies dependencies expressed in bytecode. Inputs can be:
 
-- Một file .class.
-- Một thư mục chứa class file.
-- Một JAR.
-- Một module hoặc các artifact được chỉ định qua class path và module path.
+- A `.class` file.
+- A directory containing class files.
+- A JAR.
+- A module or artifacts specified via class path and module path.
 
-Các kết quả thường được dùng để:
+Results are commonly used to:
 
-- Xem dependency ở mức package hoặc class.
-- Tìm tham chiếu tới JDK internal API.
-- Phát hiện dependency tĩnh còn thiếu.
-- Xem quan hệ phụ thuộc giữa các module.
-- Tạo danh sách module làm đầu vào cho jlink.
+- Inspect dependencies at the package or class level.
+- Find references to JDK internal APIs.
+- Detect missing static dependencies.
+- View dependency relationships between modules.
+- Generate module lists as input for jlink.
 
-Ví dụ kiểm tra dependency tới JDK internal API:
+Example checking dependencies on JDK internal APIs:
 
 ~~~bash
 jdeps --jdk-internals app.jar
 ~~~
 
-Ví dụ xem dependency class-level chi tiết, kể cả các dependency trong cùng archive:
+Example viewing detailed class-level dependencies, including dependencies within the same archive:
 
 ~~~bash
 jdeps -verbose:class -filter:none app.jar
 ~~~
 
-Ví dụ phân tích đệ quy và cung cấp các thư viện ngoài:
+Example analyzing recursively and supplying external libraries:
 
 ~~~bash
 jdeps --recursive --class-path "lib/*" app.jar
 ~~~
 
-Các lệnh trên phân tích những class file mà jdeps được cung cấp và có thể tìm thấy qua class path hoặc module path. Chúng không chạy ứng dụng để khám phá mọi lớp sẽ được tải trong runtime.
+These commands analyze the class files provided to jdeps and reachable via the class path or module path. They do not run the application to discover every class that will be loaded at runtime.
 
-## 2. Vì sao phân tích tĩnh không thể nhìn thấy mọi dependency?
+## 2. Why can static analysis not see every dependency?
 
-Một class file có thể chứa tham chiếu kiểu rõ ràng tới class khác, ví dụ kiểu của field, tham số, giá trị trả về, lệnh tạo object hoặc lời gọi method. Những tham chiếu này tạo ra dấu vết mà công cụ phân tích bytecode có thể đọc.
+A class file can contain explicit type references to other classes, such as field types, parameters, return values, object instantiation instructions, or method calls. These references leave traces that bytecode analysis tools can read.
 
-Nhưng ứng dụng Java còn có thể chọn lớp tại runtime. Tên lớp có thể đến từ:
+However, a Java application can also select classes at runtime. Class names can come from:
 
-- Một chuỗi được ghép từ nhiều giá trị.
-- File properties, YAML, JSON hoặc XML.
-- Cơ sở dữ liệu hoặc biến môi trường.
-- Danh sách plugin hoặc service provider.
-- Một class loader tùy chỉnh.
-- Một framework dùng reflection hoặc method handle.
-- Bytecode được sinh trong bộ nhớ từ dữ liệu runtime.
+- A string assembled from multiple values.
+- Properties, YAML, JSON, or XML files.
+- Databases or environment variables.
+- Plugin or service provider lists.
+- A custom class loader.
+- A framework using reflection or method handles.
+- Bytecode generated in memory from runtime data.
 
-Trong những trường hợp đó, class file của ứng dụng có thể chỉ chứa lời gọi tới API tổng quát như Class.forName, ClassLoader.loadClass hoặc MethodHandles.Lookup.findClass. Tên class đích không nhất thiết xuất hiện dưới dạng tham chiếu class trong bytecode.
+In those cases, the application's class file may contain only calls to general APIs like `Class.forName`, `ClassLoader.loadClass`, or `MethodHandles.Lookup.findClass`. The target class name does not necessarily appear as a class reference in bytecode.
 
-jdeps không thực thi những lời gọi này, không đọc và diễn giải mọi file cấu hình của ứng dụng, cũng không dự đoán được giá trị mà hệ thống bên ngoài sẽ cung cấp lúc chạy.
+jdeps does not execute these calls, does not read and interpret all application configuration files, and cannot predict values that external systems will supply at runtime.
 
-Oracle lưu ý rõ rằng jdeps là công cụ phân tích tĩnh và có thể không đưa ra danh sách dependency đầy đủ. Ví dụ, nếu code dùng reflection để gọi JDK internal API thì jdeps không cảnh báo dependency đó. Xem [hướng dẫn migration của Oracle](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html) và [tài liệu jdeps của JDK 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jdeps.html).
+Oracle explicitly notes that jdeps is a static analysis tool and may not provide a complete list of dependencies. For example, if code uses reflection to call a JDK internal API, jdeps does not warn about that dependency. See [Oracle's migration guide](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html) and [JDK 16 jdeps documentation](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jdeps.html).
 
-## 3. Giới hạn với reflection và Class.forName
+## 3. Limitations with reflection and Class.forName
 
-Reflection cho phép ứng dụng tìm lớp, constructor, field hoặc method khi chương trình đang chạy. Đây là kỹ thuật hợp lệ và vẫn được dùng trong framework, serializer, dependency injection và hệ thống plugin hiện đại.
+Reflection allows an application to look up classes, constructors, fields, or methods while the program is running. This is a valid technique and continues to be used in modern frameworks, serializers, dependency injection containers, and plugin systems.
 
-Ví dụ:
+Example:
 
 ~~~java
 String implementationName =
@@ -80,77 +80,77 @@ Object implementation =
     implementationClass.getDeclaredConstructor().newInstance();
 ~~~
 
-Bytecode của đoạn code trên có dependency trực tiếp tới các API như:
+The bytecode of this snippet has direct dependencies on APIs such as:
 
-- java.lang.System.
-- java.lang.Class.
-- java.lang.reflect.Constructor.
+- `java.lang.System`.
+- `java.lang.Class`.
+- `java.lang.reflect.Constructor`.
 
-Nhưng lớp được nạp phụ thuộc giá trị của property codec.implementation. Nếu cấu hình chứa tên com.example.codec.FastCodec, jdeps không thể suy ra rằng FastCodec chắc chắn sẽ được tải chỉ từ lời gọi Class.forName tổng quát.
+However, the class loaded depends on the value of property `codec.implementation`. If configuration contains the name `com.example.codec.FastCodec`, jdeps cannot infer that `FastCodec` will definitely be loaded solely from the generic `Class.forName` call.
 
-Ngay cả khi tên lớp được ghi trực tiếp thành string literal:
+Even when the class name is written directly as a string literal:
 
 ~~~java
 Class<?> type =
     Class.forName("com.example.codec.FastCodec");
 ~~~
 
-tên này vẫn là dữ liệu chuỗi. Không nên coi nó tương đương với một tham chiếu class tĩnh như:
+this name is still string data. It should not be treated as equivalent to a static class reference like:
 
 ~~~java
 Class<?> type = com.example.codec.FastCodec.class;
 ~~~
 
-Dạng class literal tạo tham chiếu class rõ ràng trong bytecode. Dạng chuỗi yêu cầu runtime diễn giải tên lớp, nên không cung cấp cho jdeps cùng một dấu vết dependency.
+The class literal form creates an explicit class reference in bytecode. The string form requires runtime interpretation of the class name, and thus does not give jdeps the same dependency trace.
 
-### Reflection tới JDK internal API
+### Reflection into JDK internal APIs
 
-Giới hạn này đặc biệt quan trọng khi kiểm tra việc đóng gói JDK:
+This limitation is especially important when auditing JDK encapsulation:
 
 ~~~java
 Class<?> type =
     Class.forName("sun.someinternal.InternalType");
 ~~~
 
-Lệnh sau rất hữu ích để tìm các tham chiếu tĩnh tới JDK internal API:
+The following command is very useful for finding static references to JDK internal APIs:
 
 ~~~bash
 jdeps --jdk-internals app.jar
 ~~~
 
-Nhưng nếu tên internal class chỉ xuất hiện trong chuỗi và được dùng qua reflection, kết quả có thể không cảnh báo. Vì vậy, báo cáo không có internal dependency không chứng minh ứng dụng không truy cập internal API bằng reflection. Đây cũng là giới hạn được nêu trong [hướng dẫn migration của Oracle](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html).
+However, if the internal class name appears only in a string and is used via reflection, the output may not warn. Therefore, a report with no internal dependencies does not prove the application does not access internal APIs via reflection. This limitation is also stated in [Oracle's migration guide](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html).
 
-## 4. Reflection có thể thất bại dù jdeps không báo lỗi
+## 4. Reflection can fail even when jdeps reports no errors
 
-Việc jdeps không tìm thấy dependency không có nghĩa runtime chắc chắn cho phép truy cập.
+The fact that jdeps finds no dependencies does not mean the runtime will definitely permit access.
 
-Từ JDK 17, strong encapsulation của JDK được áp dụng chặt hơn. Những truy cập reflective vào thành phần không công khai của các API JDK có thể thất bại với InaccessibleObjectException nếu package không được mở phù hợp. Các cơ chế mở package có chủ đích vẫn tồn tại, nhưng cần xem đó là quyết định cấu hình có phạm vi rõ ràng, không phải bằng chứng rằng dependency đã được phân tích đầy đủ. Xem [hướng dẫn migration về strong encapsulation](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html).
+Starting in JDK 17, strong encapsulation of the JDK is enforced more strictly. Reflective accesses to non-public members of JDK APIs may fail with `InaccessibleObjectException` if the package is not appropriately open. Deliberate package-opening mechanisms still exist, but they must be viewed as clearly scoped configuration decisions rather than proof that dependencies have been fully analyzed. See [the migration guide on strong encapsulation](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html).
 
-Ví dụ:
+Example:
 
 ~~~java
 Field field = SomeJdkType.class.getDeclaredField("internalState");
 field.setAccessible(true);
 ~~~
 
-jdeps có thể nhìn thấy tham chiếu tĩnh tới SomeJdkType nếu class được ghi trực tiếp trong bytecode. Nhưng việc truy cập field private bằng reflection là hành vi khác; báo cáo dependency class-level không xác nhận rằng thao tác setAccessible sẽ được phép trong runtime.
+jdeps can see the static reference to `SomeJdkType` if the class appears directly in bytecode. However, accessing a private field via reflection is a different behavior; a class-level dependency report does not confirm that `setAccessible` will be permitted at runtime.
 
-Nếu class và member đều được tìm qua chuỗi, cả class đích lẫn member đích có thể không được biểu diễn như dependency tĩnh.
+If both the class and member are looked up via strings, neither the target class nor the target member may be represented as a static dependency.
 
-Khi nâng cấp JDK, cần chạy integration test trên đúng runtime mục tiêu để phát hiện lỗi encapsulation. Không dùng kết quả jdeps thay cho kiểm thử quyền truy cập module.
+When upgrading the JDK, run integration tests on the exact target runtime to uncover encapsulation errors. Do not use jdeps results as a substitute for testing module access permissions.
 
-## 5. Giới hạn với tên lớp nằm trong cấu hình chuỗi
+## 5. Limitations with class names in string configuration
 
-Nhiều ứng dụng không ghi tên implementation trực tiếp trong source code. Thay vào đó, cấu hình chọn implementation theo môi trường hoặc tính năng.
+Many applications do not hardcode implementation names in source code. Instead, configuration selects implementations by environment or feature.
 
-Ví dụ file cấu hình:
+Example configuration file:
 
 ~~~yaml
 codec:
   implementation: com.example.codec.FastCodec
 ~~~
 
-Code đọc cấu hình:
+Code reading configuration:
 
 ~~~java
 String className = configuration.get("codec.implementation");
@@ -158,27 +158,27 @@ Class<?> type = Class.forName(className);
 Object codec = type.getDeclaredConstructor().newInstance();
 ~~~
 
-jdeps có thể tìm dependency tới thư viện cấu hình và reflection API, nhưng không tự hiểu rằng chuỗi trong YAML là tên class phải được đóng gói cùng ứng dụng.
+jdeps can find dependencies on the configuration library and reflection API, but cannot automatically know that a string in YAML is a class name that must be packaged with the application.
 
-Các nguồn cấu hình tương tự gồm:
+Similar configuration sources include:
 
-| Nguồn | Ví dụ giá trị chứa tên lớp | Vì sao dễ bị bỏ sót |
+| Source | Example Value Containing Class Name | Why Easily Missed |
 | --- | --- | --- |
-| Properties | codec.class=com.example.FastCodec | Tên lớp là nội dung text |
-| YAML | implementation: com.example.FastCodec | Không phải class reference trong bytecode |
-| JSON | {"handler":"com.example.JsonHandler"} | Giá trị chỉ được diễn giải lúc chạy |
-| XML | class="com.example.XmlHandler" | Tên lớp nằm trong resource |
-| Environment variable | APP_PLUGIN=com.example.NativePlugin | Giá trị có thể khác giữa các môi trường |
-| Database | Tên adapter được lưu trong bảng cấu hình | Dependency không nằm trong artifact được quét |
-| Script hoặc expression | Tên class được tạo từ input runtime | Tên đích có thể không tồn tại trước khi chạy |
+| Properties | codec.class=com.example.FastCodec | Class name is text content |
+| YAML | implementation: com.example.FastCodec | Not a class reference in bytecode |
+| JSON | {"handler":"com.example.JsonHandler"} | Value is only interpreted at runtime |
+| XML | class="com.example.XmlHandler" | Class name resides in a resource |
+| Environment variable | APP_PLUGIN=com.example.NativePlugin | Value can differ across environments |
+| Database | Adapter name stored in config table | Dependency is absent from scanned artifacts |
+| Script or expression | Class name constructed from runtime input | Target name may not exist before execution |
 
-Nếu ứng dụng hỗ trợ nhiều profile cấu hình, một lần quét bytecode không thể xác định tất cả implementation được chọn trong từng profile. Cần kiểm kê các cấu hình triển khai và kiểm thử những lựa chọn có thể xảy ra.
+If an application supports multiple configuration profiles, a single bytecode scan cannot identify all implementations selected across every profile. You must inventory deployment configurations and test possible selections.
 
-## 6. ServiceLoader và plugin provider
+## 6. ServiceLoader and plugin providers
 
-ServiceLoader là API chuẩn để tìm implementation của một service tại runtime. Ứng dụng chỉ tham chiếu service interface; provider có thể được triển khai và đóng gói riêng.
+`ServiceLoader` is the standard API for discovering implementations of a service at runtime. The application only references the service interface; providers can be implemented and packaged separately.
 
-Ví dụ:
+Example:
 
 ~~~java
 ServiceLoader<CodecProvider> providers =
@@ -189,24 +189,24 @@ for (CodecProvider provider : providers) {
 }
 ~~~
 
-Class file của ứng dụng thể hiện dependency tới CodecProvider và ServiceLoader. Tuy nhiên, provider thực tế có thể được tìm từ các artifact khác nhau.
+The application's class files show dependencies on `CodecProvider` and `ServiceLoader`. However, actual providers may be discovered from different artifacts.
 
-Trên class path, provider có thể được khai báo bằng resource:
+On the class path, providers can be declared via a resource:
 
 ~~~text
 META-INF/services/com.example.CodecProvider
 ~~~
 
-Nội dung file có thể liệt kê:
+The file contents may list:
 
 ~~~text
 com.example.codec.FastCodecProvider
 com.example.codec.LegacyFormatProvider
 ~~~
 
-Tên provider nằm trong resource chứ không nhất thiết xuất hiện dưới dạng tham chiếu class trong bytecode của ứng dụng. ServiceLoader đọc các provider-configuration file và tải provider một cách lazy khi cần. Chi tiết được mô tả trong [ServiceLoader API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html).
+Provider names reside in a resource and do not necessarily appear as class references in the application's bytecode. `ServiceLoader` reads provider-configuration files and loads providers lazily when needed. Details are described in the [ServiceLoader API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html).
 
-Với named module, module descriptor có thể khai báo:
+For named modules, the module descriptor can declare:
 
 ~~~java
 module com.example.codec.fast {
@@ -217,7 +217,7 @@ module com.example.codec.fast {
 }
 ~~~
 
-Ứng dụng tiêu thụ service khai báo:
+The service-consuming application declares:
 
 ~~~java
 module com.example.application {
@@ -227,19 +227,19 @@ module com.example.application {
 }
 ~~~
 
-Các directive uses và provides là metadata của module và cần được quản lý cùng module descriptor. Dù vậy, khi kiểm kê provider, vẫn cần kiểm tra module path, class path và các resource triển khai thực tế. Không suy ra rằng chỉ quét JAR ứng dụng đã bao phủ mọi provider có thể được nạp ở runtime. Xem [ServiceLoader API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html).
+The `uses` and `provides` directives are module metadata and must be managed alongside module descriptors. Even so, when inventorying providers, still inspect the module path, class path, and actual deployment resources. Do not infer that scanning only the application JAR covers every provider that can be loaded at runtime. See [ServiceLoader API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html).
 
-## 7. Lớp được sinh động trong runtime
+## 7. Dynamically generated classes at runtime
 
-Một số framework tạo class mới trong lúc chạy bằng bytecode generation. Ví dụ thường gặp:
+Some frameworks create new classes at runtime using bytecode generation. Common examples:
 
-- Dynamic proxy.
-- Bytecode enhancement cho ORM entity.
-- Proxy cho dependency injection hoặc interception.
-- Class được tạo bởi Byte Buddy, ASM hoặc framework tương tự.
-- Hidden class được định nghĩa từ bytecode trong bộ nhớ.
+- Dynamic proxies.
+- Bytecode enhancement for ORM entities.
+- Proxies for dependency injection or interception.
+- Classes generated by Byte Buddy, ASM, or similar frameworks.
+- Hidden classes defined from bytecode in memory.
 
-Ví dụ tạo dynamic proxy:
+Example creating a dynamic proxy:
 
 ~~~java
 Object proxy = Proxy.newProxyInstance(
@@ -249,205 +249,205 @@ Object proxy = Proxy.newProxyInstance(
 );
 ~~~
 
-jdeps có thể nhìn thấy dependency tới Proxy API và serviceInterface nếu interface được tham chiếu tĩnh. Nhưng class proxy được sinh ra khi gọi newProxyInstance không nhất thiết tồn tại trong JAR hoặc thư mục class file tại thời điểm quét.
+jdeps can see dependencies on the Proxy API and `serviceInterface` if the interface is statically referenced. However, the proxy class generated when calling `newProxyInstance` does not necessarily exist in a JAR or class file directory at scan time.
 
-Tương tự, framework có thể đọc metadata của một class, sinh subclass hoặc adapter rồi định nghĩa bytecode trong JVM. jdeps nhìn thấy dependency tới framework và những class reference đã có trong artifact; nó không thể phân tích một class chỉ được tạo sau đó trong heap.
+Similarly, a framework can read metadata from a class, generate a subclass or adapter, and define bytecode in the JVM. jdeps sees dependencies on the framework and class references already inside the artifact; it cannot analyze a class created only later on the heap.
 
-### Class sinh lúc build và class sinh lúc chạy
+### Build-time generated classes vs runtime generated classes
 
-Cần phân biệt hai trường hợp:
+Distinguish two cases:
 
-| Loại class | Có thể được jdeps phân tích? | Điều kiện |
+| Class Type | Can be analyzed by jdeps? | Condition |
 | --- | --- | --- |
-| Class được annotation processor sinh khi build | Có | File .class đã được biên dịch và nằm trong thư mục/JAR được quét |
-| Class được framework sinh và ghi ra đĩa | Có thể | Phải đưa artifact sinh ra vào đầu vào phân tích |
-| Proxy class chỉ tồn tại trong bộ nhớ | Không qua lần quét artifact ban đầu | Class chưa tồn tại trong đầu vào tĩnh |
-| Hidden class được định nghĩa từ bytecode runtime | Không qua lần quét artifact ban đầu | Không có class file tương ứng trong artifact được quét |
-| Plugin JAR được tải từ thư mục bên ngoài | Có thể | Phải quét cả plugin JAR đó |
+| Class generated by annotation processor at build time | Yes | `.class` file has been compiled and resides in scanned directory/JAR |
+| Class generated by framework and written to disk | Possibly | Generated artifact must be included in analysis input |
+| Proxy class existing only in memory | Not via initial artifact scan | Class does not yet exist in static inputs |
+| Hidden class defined from runtime bytecode | Not via initial artifact scan | No corresponding class file in scanned artifacts |
+| Plugin JAR loaded from external directory | Possibly | That plugin JAR must also be scanned |
 
-Nếu framework có chế độ dump generated class ra thư mục, có thể dùng jdeps quét thư mục đó sau khi chạy test. Cách này hữu ích để phân tích những class đã được sinh trong kịch bản kiểm thử; nó vẫn không bao phủ các class chỉ có thể được sinh trong cấu hình hoặc nhánh runtime khác.
+If a framework has a mode to dump generated classes to a directory, you can use jdeps to scan that directory after running tests. This is useful for analyzing classes generated during test scenarios; it still does not cover classes that can only be generated under other configurations or runtime branches.
 
-## 8. Những dependency khác nằm ngoài phạm vi phân tích bytecode
+## 8. Other dependencies outside the scope of bytecode analysis
 
-Reflection, cấu hình chuỗi và generated class không phải các trường hợp duy nhất cần chú ý.
+Reflection, string configuration, and generated classes are not the only cases requiring attention.
 
-jdeps phân tích dependency của class file. Do đó, một số thông tin không thể suy ra chỉ từ bytecode:
+jdeps analyzes class file dependencies. Consequently, certain information cannot be inferred solely from bytecode:
 
-- Native library được nạp qua System.load hoặc System.loadLibrary.
-- Tên file cấu hình hoặc tài nguyên chỉ được truy cập bằng tên chuỗi.
-- Class được tải từ plugin directory bên ngoài artifact chính.
-- Dependency được lấy từ database, remote registry hoặc network.
-- Class chỉ được tạo khi một feature flag hoặc profile cụ thể được bật.
-- Điều kiện quyền truy cập module, filesystem hoặc security policy tại runtime.
+- Native libraries loaded via `System.load` or `System.loadLibrary`.
+- Configuration file names or resources accessed only by string names.
+- Classes loaded from plugin directories outside the main artifact.
+- Dependencies fetched from a database, remote registry, or network.
+- Classes created only when a specific feature flag or profile is enabled.
+- Runtime module access, filesystem, or security policy conditions.
 
-Các trường hợp này cần công cụ và kiểm thử bổ sung. jdeps không phải runtime tracer, không phải scanner toàn bộ resource và cũng không phải bộ xác minh cấu hình triển khai.
+These cases require additional tooling and testing. jdeps is not a runtime tracer, not an all-resource scanner, and not a deployment configuration verifier.
 
-## 9. Các tùy chọn jdeps có thể làm phạm vi báo cáo hẹp hơn
+## 9. jdeps options that can narrow the report scope
 
-Ngay cả dependency tĩnh cũng có thể không xuất hiện trong báo cáo nếu phạm vi đầu vào hoặc filter chưa đúng.
+Even static dependencies can be missing from a report if the input scope or filters are off.
 
-| Tùy chọn | Tác dụng | Rủi ro khi diễn giải |
+| Option | Effect | Interpretation Risk |
 | --- | --- | --- |
-| **-apionly** | Chỉ phân tích dependency từ public/protected API signature | Có thể bỏ qua dependency trong phần triển khai private |
-| **--class-path** | Chỉ định vị trí tìm class ngoài | Thiếu thư viện ở đây có thể làm kết quả thiếu hoặc báo unresolved |
-| **--module-path** | Chỉ định module path | Không bao gồm module/plugin ở vị trí khác |
-| **--no-recursive** | Không đi sâu dependency bắc cầu | Chỉ thấy lớp dependency trực tiếp trong phạm vi đã chọn |
-| **-include** | Giới hạn class được phân tích bằng pattern | Class bị loại khỏi phạm vi sẽ không có trong báo cáo |
-| **-filter** | Lọc dependency theo pattern | Có thể ẩn các cạnh dependency cần xem |
-| **--multi-release** | Chọn phiên bản class trong multi-release JAR | Chọn sai target có thể phân tích nhầm implementation |
-| **--ignore-missing-deps** | Bỏ qua dependency bị thiếu | Có thể che khuất vấn đề cần xử lý |
+| **-apionly** | Analyzes only dependencies from public/protected API signatures | May omit dependencies in private implementations |
+| **--class-path** | Specifies where to find external classes | Missing libraries here can make results incomplete or report unresolved |
+| **--module-path** | Specifies the module path | Excludes modules/plugins located elsewhere |
+| **--no-recursive** | Does not traverse transitive dependencies | Sees only direct dependency layers in the chosen scope |
+| **-include** | Limits analyzed classes by pattern | Excluded classes will not appear in the report |
+| **-filter** | Filters dependencies by pattern | May hide dependency edges that need review |
+| **--multi-release** | Selects class version in multi-release JAR | Picking the wrong target may analyze the wrong implementation |
+| **--ignore-missing-deps** | Ignores missing dependencies | May mask issues that need attention |
 
-Các tùy chọn này hữu ích khi muốn trả lời một câu hỏi cụ thể. Nhưng khi rà soát toàn ứng dụng, cần ghi lại chính xác đầu vào, class path, module path, phiên bản multi-release và filter đã dùng. Đừng coi báo cáo rút gọn là toàn bộ dependency graph.
+These options are useful when answering a specific question. However, when auditing the entire application, record the exact inputs, class path, module path, multi-release version, and filters used. Do not mistake a filtered report for the full dependency graph.
 
-## 10. Quy trình quét tĩnh có phạm vi rõ ràng
+## 10. Well-scoped static scanning workflow
 
-Một quy trình cơ bản để rà soát dependency của ứng dụng:
+A basic workflow to audit an application's dependencies:
 
-### Bước 1: Xác định artifact sẽ triển khai
+### Step 1: Identify artifacts to be deployed
 
-Thu thập:
+Collect:
 
-- JAR ứng dụng hoặc thư mục class đã build.
-- Toàn bộ thư viện runtime.
-- Plugin JAR được phân phối cùng ứng dụng.
-- Module path nếu ứng dụng dùng named module.
-- Các multi-release JAR và phiên bản Java mục tiêu.
-- File module descriptor và resource service provider.
+- Application JAR or built class directories.
+- All runtime libraries.
+- Plugin JARs distributed with the application.
+- Module path if the application uses named modules.
+- Multi-release JARs and target Java version.
+- Module descriptor files and service provider resources.
 
-Không chỉ quét một JAR nếu ứng dụng thực tế chạy với nhiều thư viện hoặc plugin.
+Do not scan only one JAR if the application actually runs with multiple libraries or plugins.
 
-### Bước 2: Tìm JDK internal API
+### Step 2: Find JDK internal APIs
 
 ~~~bash
 jdeps --jdk-internals --recursive --class-path "lib/*" app.jar
 ~~~
 
-Kết quả giúp tìm các class reference tĩnh tới internal API trong đầu vào và class path đã chỉ định. Vẫn phải rà soát reflection và cấu hình chuỗi riêng.
+Results help find static class references to internal APIs within the specified inputs and class path. Reflection and string configuration must still be audited separately.
 
-### Bước 3: Tìm dependency class-level
+### Step 3: Find class-level dependencies
 
 ~~~bash
 jdeps -verbose:class -filter:none --recursive --class-path "lib/*" app.jar
 ~~~
 
-Dùng kết quả để hiểu quan hệ class-level và phát hiện dependency trong implementation. Đối với dự án lớn, có thể xuất DOT để xem graph:
+Use the output to understand class-level relationships and detect dependencies inside implementations. For large projects, you can export DOT to inspect the graph:
 
 ~~~bash
 jdeps --dot-output dependency-graph --recursive --class-path "lib/*" app.jar
 ~~~
 
-### Bước 4: Kiểm tra dependency bị thiếu
+### Step 4: Check missing dependencies
 
 ~~~bash
 jdeps --missing-deps --class-path "lib/*" app.jar
 ~~~
 
-Đây là kiểm tra các dependency tĩnh mà jdeps không phân giải được trong phạm vi đã cung cấp. Nó không phát hiện class name chỉ nằm trong cấu hình hoặc reflection.
+This checks static dependencies that jdeps cannot resolve within the supplied scope. It does not detect class names that exist only in configuration or reflection.
 
-### Bước 5: Xác định module cần cho runtime image
+### Step 5: Identify modules needed for a runtime image
 
 ~~~bash
 jdeps --print-module-deps --recursive --class-path "lib/*" app.jar
 ~~~
 
-Danh sách module có thể dùng làm đầu vào cho jlink. Trước khi tạo image tối giản, phải bổ sung những module cần thiết nhưng chỉ được tham chiếu động, ví dụ module của plugin được chọn từ cấu hình.
+The module list can serve as input to jlink. Before creating a minimal image, you must add modules that are required yet only referenced dynamically, such as plugin modules selected from configuration.
 
-Các option và đầu ra trên được mô tả trong [tài liệu jdeps của JDK 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jdeps.html) và [tài liệu jdeps của JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html).
+These options and outputs are described in the [JDK 16 jdeps documentation](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jdeps.html) and [JDK 26 jdeps documentation](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html).
 
-## 11. Rà soát tên lớp trong resource và cấu hình
+## 11. Auditing class names in resources and configurations
 
-Sau khi quét bytecode, kiểm tra những nơi chứa tên lớp hoặc tên module ở dạng dữ liệu.
+After scanning bytecode, inspect places containing class names or module names as data.
 
-Danh sách cần rà soát:
+Checklist to audit:
 
-- META-INF/services trong tất cả JAR.
-- application.properties và các file cấu hình theo profile.
+- `META-INF/services` in all JARs.
+- `application.properties` and profile-specific configuration files.
 - YAML, JSON, XML.
-- Script hoặc expression được ứng dụng thực thi.
-- Biến môi trường và tham số JVM.
-- Plugin directory và manifest.
-- File cấu hình framework, ORM, serializer và dependency injection.
-- Cơ sở dữ liệu hoặc registry lưu tên implementation.
+- Scripts or expressions executed by the application.
+- Environment variables and JVM arguments.
+- Plugin directories and manifests.
+- Framework, ORM, serializer, and dependency injection configuration files.
+- Databases or registries storing implementation names.
 
-Có thể tìm tên package của ứng dụng trong resource bằng công cụ tìm kiếm văn bản hoặc script kiểm kê. Nhưng tìm kiếm chuỗi chỉ hỗ trợ rà soát; tên lớp có thể được tạo từ nhiều mảnh, mã hóa hoặc lấy từ nguồn ngoài nên không thể bảo đảm tìm thấy tất cả.
+You can search for application package names in resources using text search tools or inventory scripts. However, string searching only assists auditing; class names can be built from pieces, encoded, or fetched from external sources, so finding every one cannot be guaranteed.
 
-Với hệ thống plugin, nên duy trì một danh sách provider được hỗ trợ và xác minh từng provider có mặt trong artifact triển khai. Nếu cấu hình cho phép nạp plugin tùy ý, cần thiết kế cơ chế phân phối và kiểm tra dependency cho plugin đó riêng.
+For plugin systems, maintain a list of supported providers and verify each provider is present in deployable artifacts. If configuration allows loading arbitrary plugins, design distribution and dependency checking separately for those plugins.
 
-## 12. Kiểm tra runtime để bổ sung những gì jdeps không thấy
+## 12. Runtime checks to supplement what jdeps does not see
 
-Sau quét tĩnh, hãy chạy ứng dụng trên JDK mục tiêu với các profile cấu hình quan trọng. Kiểm thử nên kích hoạt:
+After static scanning, run the application on the target JDK with critical configuration profiles. Testing should exercise:
 
-- Mỗi plugin hoặc provider được hỗ trợ.
-- Mỗi profile có thể chọn implementation khác nhau.
-- Các đường code dùng reflection.
-- Những tính năng tạo proxy hoặc generated class.
-- Các luồng xử lý phụ thuộc vào module hoặc native library.
-- Những cấu hình triển khai thực tế.
+- Every supported plugin or provider.
+- Every profile capable of selecting different implementations.
+- Code paths using reflection.
+- Features creating proxies or generated classes.
+- Processing flows depending on modules or native libraries.
+- Actual deployment configurations.
 
-Có thể bật unified logging để quan sát class loading trong môi trường kiểm thử:
+You can enable unified logging to observe class loading in a test environment:
 
 ~~~bash
 java -Xlog:class+load=info -jar app.jar
 ~~~
 
-Log cho biết các class đã được JVM nạp trong lần chạy đó và nguồn class tương ứng nếu runtime cung cấp. Đây là dữ liệu bổ sung để đối chiếu với danh sách class file đã quét.
+Logs show classes loaded by the JVM during that run and their class sources where provided by the runtime. This provides supplemental data to cross-check against scanned class file lists.
 
-Tuy nhiên, log runtime chỉ cho biết những class đã được tải trong kịch bản vừa chạy. Một plugin chưa được chọn, một nhánh hiếm hoặc một profile khác vẫn có thể chưa xuất hiện. Vì vậy, cần chạy đủ kịch bản kiểm thử và ghi nhận profile/configuration đã sử dụng.
+However, runtime logs only report classes loaded in the executed scenario. An unselected plugin, a rare branch, or another profile may still not appear. Therefore, run sufficient test scenarios and record the profiles/configurations used.
 
-## 13. Không dùng kết quả jdeps đơn lẻ để quyết định jlink
+## 13. Do not use standalone jdeps results to decide jlink
 
-**jlink** tạo custom runtime image từ các module JDK và dependency module của chúng. jdeps có thể tạo danh sách module qua **--print-module-deps**, nhưng danh sách đó dựa trên dependency tĩnh trong các artifact được phân tích.
+**jlink** creates a custom runtime image from JDK modules and their module dependencies. jdeps can generate a module list via **--print-module-deps**, but that list is based on static dependencies in the analyzed artifacts.
 
-Ví dụ:
+Example:
 
 ~~~bash
 jdeps --print-module-deps --recursive --class-path "lib/*" app.jar
 ~~~
 
-Giả sử kết quả có:
+Suppose the output is:
 
 ~~~text
 java.base,java.logging,java.sql
 ~~~
 
-Danh sách này có thể phù hợp với đường chạy đã được biểu diễn trong bytecode. Nhưng nếu ứng dụng tải provider JDBC, serializer hoặc plugin qua reflection và cấu hình, module cần cho provider đó có thể không xuất hiện trong kết quả tĩnh. Tài liệu jdeps mô tả đầu ra này là danh sách module dependency được suy ra từ phân tích dependency của artifact, có thể dùng làm đầu vào cho jlink.
+This list may fit execution paths represented in bytecode. However, if the application loads JDBC providers, serializers, or plugins via reflection and configuration, modules required by those providers may not appear in static results. jdeps documentation describes this output as a list of module dependencies inferred from analyzing artifact dependencies, usable as input to jlink.
 
-Trước khi tạo runtime image tối giản:
+Before creating a minimal runtime image:
 
-1. Quét tất cả class file và thư viện runtime.
-2. Kiểm kê provider và plugin trong module path, class path và resource.
-3. Kiểm tra tên lớp được cấu hình hoặc tải qua reflection.
-4. Xác định module JDK mà các plugin đó cần.
-5. Bổ sung module cần thiết vào danh sách jlink.
-6. Chạy integration test trên chính image vừa tạo, không chỉ trên JDK đầy đủ.
+1. Scan all class files and runtime libraries.
+2. Inventory providers and plugins across module path, class path, and resources.
+3. Check class names configured or loaded via reflection.
+4. Determine which JDK modules those plugins require.
+5. Add required modules to the jlink list.
+6. Run integration tests on the newly created image itself, not just on the full JDK.
 
-Nếu ứng dụng hỗ trợ plugin được cài sau khi đóng gói image, cần xác định rõ module runtime nào được phép mở rộng và kiểm thử quy trình đó. Không nên giả định một image chỉ chứa kết quả jdeps sẽ chạy được mọi plugin có thể được cấu hình sau này. Tham khảo [jdeps command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html) và [jlink command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html).
+If the application supports plugins installed after packaging the image, determine clearly which runtime modules are allowed to be extended and test that workflow. Do not assume an image containing only jdeps results will run every plugin that might be configured later. Refer to [jdeps command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html) and [jlink command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html).
 
-## 14. Checklist đánh giá mức độ đầy đủ của dependency report
+## 14. Checklist for assessing dependency report completeness
 
-| Câu hỏi | Nếu chưa xác nhận |
+| Question | If Unconfirmed |
 | --- | --- |
-| Đã quét tất cả JAR và thư mục class trong runtime chưa? | Dependency từ thư viện ngoài có thể bị bỏ sót |
-| Class path và module path có giống môi trường triển khai không? | jdeps có thể không phân giải đúng dependency |
-| Đã chọn đúng phiên bản cho multi-release JAR chưa? | Có thể phân tích sai class variant |
-| Đã kiểm tra reflection và Class.forName chưa? | Target class có thể không xuất hiện trong graph |
-| Đã kiểm tra class name trong properties, YAML, JSON, XML chưa? | Dependency từ cấu hình có thể bị bỏ sót |
-| Đã kiểm tra META-INF/services và module provides chưa? | Provider có thể chưa được kiểm kê |
-| Đã kiểm tra plugin được tải từ thư mục ngoài chưa? | Artifact plugin có thể nằm ngoài phạm vi scan |
-| Đã xem xét class được sinh trong runtime chưa? | Generated class có thể không tồn tại trong đầu vào tĩnh |
-| Đã kiểm tra native library chưa? | Dependency native không được biểu diễn đầy đủ bằng class graph |
-| Đã chạy các profile và plugin quan trọng chưa? | Đường tải lớp động có thể chưa được kích hoạt |
-| Đã thử chạy custom runtime image chưa? | Danh sách module có thể chưa đủ |
+| Were all JARs and class directories in runtime scanned? | Dependencies from external libraries may be missed |
+| Do class path and module path match the deployment environment? | jdeps may not resolve dependencies accurately |
+| Was the right version selected for multi-release JARs? | Wrong class variant may be analyzed |
+| Were reflection and Class.forName checked? | Target classes may not appear in the graph |
+| Were class names in properties, YAML, JSON, XML checked? | Dependencies from configuration may be missed |
+| Were META-INF/services and module provides checked? | Providers may remain uninventoried |
+| Were plugins loaded from external directories checked? | Plugin artifacts may fall outside scan scope |
+| Were classes generated at runtime considered? | Generated classes may not exist in static inputs |
+| Were native libraries checked? | Native dependencies are not fully represented by class graphs |
+| Were critical profiles and plugins executed? | Dynamic class-loading paths may remain untriggered |
+| Was the custom runtime image tested? | Module list may be incomplete |
 
-## 15. Kết luận
+## 15. Conclusion
 
-jdeps là công cụ phân tích dependency tĩnh quan trọng trong quy trình đóng gói JDK. Nó đọc class file, thư mục và JAR để phát hiện dependency class/package/module, tìm tham chiếu tĩnh tới JDK internal API và hỗ trợ tạo danh sách module cho jlink.
+jdeps is an essential static dependency analysis tool in the JDK encapsulation workflow. It reads class files, directories, and JARs to detect class/package/module dependencies, find static references to JDK internal APIs, and assist generating module lists for jlink.
 
-Giới hạn của công cụ nằm ở những dependency chỉ được xác định trong runtime: reflection với tên lớp dạng chuỗi, class name trong file cấu hình hoặc resource, provider được phát hiện động và bytecode được sinh trong bộ nhớ. Oracle cũng cảnh báo rằng phân tích tĩnh có thể không đầy đủ và jdeps không cảnh báo được một số trường hợp gọi internal API qua reflection.
+The tool's limitations lie in dependencies determined only at runtime: reflection with string class names, class names in configuration files or resources, dynamically discovered providers, and bytecode generated in memory. Oracle also warns that static analysis may be incomplete and jdeps cannot warn about certain cases calling internal APIs via reflection.
 
-Hãy kết hợp quét jdeps với kiểm kê resource/configuration, rà soát plugin, kiểm thử trên JDK mục tiêu và theo dõi class loading trong các kịch bản đại diện. Chỉ dùng kết quả sau khi đã kiểm tra các dependency động để quyết định module cần giữ trong custom runtime image. Cách làm này giúp tránh đóng gói thiếu module hoặc bỏ sót dependency chỉ xuất hiện trong một profile triển khai.
+Combine jdeps scanning with resource/configuration inventory, plugin audits, testing on the target JDK, and monitoring class loading across representative scenarios. Only use results after verifying dynamic dependencies to decide which modules to keep in a custom runtime image. This approach helps avoid packaging missing modules or overlooking dependencies that appear only in one deployment profile.
 
-## Tài liệu tham khảo
+## References
 
 - [The jdeps Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jdeps.html)
 - [The jdeps Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)
@@ -455,4 +455,3 @@ Hãy kết hợp quét jdeps với kiểm kê resource/configuration, rà soát 
 - [ServiceLoader — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html)
 - [JDK Migration Guide — Strong Encapsulation in the JDK](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html)
 - [The jlink Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html)
-

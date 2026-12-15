@@ -1,34 +1,34 @@
-# Thiết lập `javac --release 21` để kiểm soát ngôn ngữ, bytecode và API
+# Setting `javac --release 21` to Control Language, Bytecode, and APIs
 
-Khi một dự án cần chạy trên Java 21, cấu hình trình biên dịch phải giữ đồng bộ ba giới hạn: cú pháp và quy tắc ngôn ngữ Java 21, định dạng bytecode mà JVM Java 21 hiểu được, và tập API nền tảng có trong Java 21. Tùy chọn `javac --release 21` gom cả ba giới hạn đó vào một cấu hình rõ ràng.
+When a project needs to run on Java 21, compiler configuration must keep three constraints aligned: Java 21 syntax and language rules, the bytecode format understood by the Java 21 JVM, and the set of platform APIs available in Java 21. The `javac --release 21` option combines all three constraints into one explicit setting.
 
-Đây là cách nên dùng khi biên dịch mã Java hướng tới Java 21, kể cả khi máy build cài JDK mới hơn. Chẳng hạn, một JDK mới có thể cung cấp thêm API và tính năng ngôn ngữ; `--release 21` vẫn giữ dự án trong phạm vi Java SE 21.
+This is the recommended approach when compiling Java code targeting Java 21, even when the build machine has a newer JDK installed. For example, a newer JDK may provide additional APIs and language features; `--release 21` still keeps the project within the scope of Java SE 21.
 
-## 1. Ba giới hạn mà bản build cần kiểm soát
+## 1. Three Constraints a Build Must Control
 
-Một dự án Java có thể biên dịch thành công nhưng vẫn không chạy được trên phiên bản Java dự kiến nếu chỉ kiểm soát một phần cấu hình.
+A Java project can compile successfully yet still fail to run on the intended Java version if only part of the configuration is controlled.
 
-| Giới hạn | Điều cần bảo đảm với Java 21 | Cách kiểm soát |
+| Constraint | What Must Be Guaranteed for Java 21 | How to Control It |
 |---|---|---|
-| Ngôn ngữ nguồn | Chỉ dùng cú pháp và quy tắc ngôn ngữ thuộc Java 21 | Mức source 21 |
-| Bytecode | Tạo class file có định dạng Java 21 | Mức target 21; class file Java 21 có major version 65 |
-| API nền tảng | Chỉ tham chiếu API Java SE đã có trong Java 21 | Biên dịch dựa trên API của release 21 |
+| Source language | Only use syntax and language rules belonging to Java 21 | Source level 21 |
+| Bytecode | Emit class files in the Java 21 format | Target level 21; Java 21 class files have major version 65 |
+| Platform APIs | Only reference Java SE APIs already present in Java 21 | Compile against the APIs of release 21 |
 
-Ba giới hạn này có liên quan nhưng không thể thay thế cho nhau. Ví dụ, đặt mức source và target 21 khi dùng một JDK mới hơn vẫn có thể cho phép mã tham chiếu API được bổ sung sau Java 21. Mã đó có thể biên dịch thành công nhưng thất bại khi chạy trên Java 21 vì API không tồn tại ở runtime.
+These three constraints are related, not interchangeable. For example, setting source and target levels to 21 while using a newer JDK can still allow code to reference APIs added after Java 21. That code can compile cleanly yet fail at runtime on Java 21 because the API does not exist in that runtime.
 
-## 2. `--release 21` giải quyết điều gì?
+## 2. What Does `--release 21` Solve?
 
-Với JDK 9 trở lên, `javac --release N` yêu cầu trình biên dịch:
+In JDK 9 and later, `javac --release N` instructs the compiler to:
 
-1. Áp dụng quy tắc ngôn ngữ của phiên bản Java SE được chọn.
-2. Sinh class file tương thích với định dạng của phiên bản đó.
-3. Biên dịch dựa trên các API Java SE công khai, được hỗ trợ và được tài liệu hóa trong phiên bản đó.
+1. Apply the language rules of the selected Java SE version.
+2. Generate class files compatible with that version's format.
+3. Compile against the public, supported, and documented Java SE APIs of that version.
 
-Vì vậy, `javac --release 21` tương đương về mục tiêu với việc đặt source và target ở mức 21, đồng thời giới hạn API nền tảng theo Java 21. Đây là điểm quan trọng khiến `--release` phù hợp hơn việc chỉ đặt riêng `-source` và `-target`.
+Thus, `javac --release 21` aligns with setting both source and target to 21 while also restricting platform APIs to Java 21. That is the key reason `--release` is preferable to setting `-source` and `-target` separately.
 
-Không truyền thêm `-source` hoặc `-target` cùng với `--release`; nếu cần, có thể kết hợp các tùy chọn độc lập như `-encoding` hoặc `-Xlint`.
+Do not pass `-source` or `-target` alongside `--release`; if needed, you can combine independent options such as `-encoding` or `-Xlint`.
 
-Ví dụ, mã sau sử dụng virtual thread, một API ổn định được đưa vào Java 21:
+For example, the following code uses virtual threads, a stable API introduced in Java 21:
 
 ~~~java
 public class VirtualThreadExample {
@@ -41,56 +41,56 @@ public class VirtualThreadExample {
 }
 ~~~
 
-Mã này thuộc phạm vi API Java 21 nên có thể biên dịch với `--release 21`. Ngược lại, khi một dự án được đặt `--release 21`, trình biên dịch sẽ từ chối tham chiếu đến API Java SE chỉ xuất hiện sau Java 21, dù JDK đang chạy `javac` có cung cấp API mới đó.
+This code falls within Java 21's API surface, so it compiles with `--release 21`. Conversely, when a project sets `--release 21`, the compiler rejects references to Java SE APIs introduced after Java 21, even if the JDK running `javac` includes those newer APIs.
 
-### Yêu cầu đối với JDK
+### JDK Requirements
 
-Muốn biên dịch cho release 21, cần dùng JDK có trình biên dịch hỗ trợ release 21 — thông thường là JDK 21 hoặc JDK mới hơn còn hỗ trợ đích này. JDK 20 trở xuống không thể biên dịch mã Java 21 vì trình biên dịch của chúng không hiểu release 21.
+To compile for release 21, you must use a JDK whose compiler supports release 21—typically JDK 21 or a newer JDK that still supports this target. JDK 20 and earlier cannot compile Java 21 code because their compilers do not recognize release 21.
 
-JDK được dùng để chạy `javac` là môi trường biên dịch. Nó có thể khác phiên bản Java mà dự án nhắm tới. Ví dụ, một JDK mới hơn có thể biên dịch dự án Java 21 bằng `--release 21`; kết quả vẫn mang định dạng class file Java 21 và bị giới hạn theo API Java 21.
+The JDK used to run `javac` is the compilation environment. It can differ from the Java version the project targets. For example, a newer JDK can compile a Java 21 project using `--release 21`; the output still has the Java 21 class file format and remains restricted to Java 21 APIs.
 
-## 3. Biên dịch trực tiếp bằng javac
+## 3. Compiling Directly with `javac`
 
-Trước tiên, xác định trình biên dịch và runtime đang được tìm thấy qua `PATH`:
+First, identify the compiler and runtime found via `PATH`:
 
 ~~~shell
 javac --version
 java --version
 ~~~
 
-Hai lệnh này giúp nhận diện phiên bản công cụ, nhưng trong môi trường có nhiều JDK, cần kiểm tra thêm đường dẫn thực tế để chắc chắn `javac` và `java` đến từ bộ JDK mong muốn. Trên Windows có thể dùng `where.exe javac`; trên Linux hoặc macOS có thể dùng `which javac`.
+These two commands identify the tool versions, but in an environment with multiple JDKs, also check the actual executable paths to be sure `javac` and `java` come from the intended JDK. On Windows you can use `where.exe javac`; on Linux or macOS you can use `which javac`.
 
-Giả sử mã nguồn nằm tại `src/main/java/com/example/Main.java`, thư mục đích `out` đã tồn tại, và lớp chính khai báo package `com.example`. Có thể biên dịch như sau:
+Suppose the source code is at `src/main/java/com/example/Main.java`, the output directory `out` already exists, and the main class declares package `com.example`. You can compile as follows:
 
 ~~~shell
 javac --release 21 -encoding UTF-8 -d out src/main/java/com/example/Main.java
 java -cp out com.example.Main
 ~~~
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `--release 21`: cố định ngôn ngữ, bytecode và API nền tảng theo Java 21.
-- `-encoding UTF-8`: xác định bảng mã đọc file nguồn. Tùy chọn này độc lập với `--release`.
-- `-d out`: đặt nơi ghi class file; trình biên dịch tạo cấu trúc thư mục package bên dưới thư mục đích.
-- `-cp out`: đưa thư mục chứa class file vào classpath khi chạy chương trình.
+- `--release 21`: pins the language, bytecode, and platform APIs to Java 21.
+- `-encoding UTF-8`: specifies the character encoding for reading source files. This option is independent of `--release`.
+- `-d out`: specifies where to write class files; the compiler creates the package directory structure beneath the output directory.
+- `-cp out`: places the directory containing class files on the classpath when running the program.
 
-Nếu dự án có nhiều file nguồn, truyền tất cả file cần biên dịch hoặc dùng argument file của javac. Với dự án thực tế, nên để Maven hoặc Gradle quản lý danh sách nguồn, dependency và thứ tự các bước build.
+If the project has multiple source files, pass all files to compile or use a `javac` argument file. For real-world projects, let Maven or Gradle manage source lists, dependencies, and build step ordering.
 
-### Xác minh bytecode đầu ra
+### Verifying the Output Bytecode
 
-Có thể dùng `javap` đi kèm JDK để xem phiên bản class file:
+You can use `javap` included with the JDK to inspect the class file version:
 
 ~~~shell
 javap -verbose -classpath out com.example.Main
 ~~~
 
-Trong kết quả, tìm dòng `major version: 65`. Major version 65 là định dạng class file của Java 21. Đây là cách kiểm tra đầu ra hữu ích khi cần xác nhận cấu hình compiler thực sự được áp dụng.
+In the output, look for the line `major version: 65`. Major version 65 is the class file format for Java 21. This is a useful output check when you need to confirm that the compiler setting was actually applied.
 
-Việc thấy major version 65 xác nhận mức bytecode, nhưng không tự chứng minh mọi dependency đều chạy được trên Java 21. Các thư viện bên ngoài cũng cần có class file và yêu cầu runtime tương thích.
+Seeing major version 65 confirms the bytecode level, but it does not by itself prove that all dependencies can run on Java 21. External libraries must also have compatible class files and runtime requirements.
 
-## 4. Cấu hình trong Maven
+## 4. Configuration in Maven
 
-Với Maven, đặt thuộc tính `maven.compiler.release` để các lần biên dịch mã chính và mã kiểm thử dùng cùng release:
+With Maven, set the `maven.compiler.release` property so that both main source and test source compilations use the same release:
 
 ~~~xml
 <properties>
@@ -99,7 +99,7 @@ Với Maven, đặt thuộc tính `maven.compiler.release` để các lần biê
 </properties>
 ~~~
 
-Đảm bảo dự án khai báo một phiên bản Maven Compiler Plugin được duy trì và hỗ trợ tham số `release` (tham số này được hỗ trợ từ phiên bản 3.6.0). Ví dụ cấu hình plugin:
+Ensure the project declares a maintained version of the Maven Compiler Plugin that supports the `release` parameter (supported since version 3.6.0). Example plugin configuration:
 
 ~~~xml
 <build>
@@ -113,13 +113,13 @@ Với Maven, đặt thuộc tính `maven.compiler.release` để các lần biê
 </build>
 ~~~
 
-Phiên bản plugin trong ví dụ là một phiên bản cụ thể có hỗ trợ `release`; dự án mới nên chọn và khóa một phiên bản plugin còn được duy trì phù hợp với phiên bản Maven và JDK đang sử dụng. Không nên giả định Maven tự chọn compiler plugin mới nhất.
+The plugin version in the example is a concrete version that supports `release`; new projects should choose and pin a maintained plugin version compatible with the Maven and JDK versions in use. Do not assume Maven automatically selects the latest compiler plugin.
 
-Thuộc tính `maven.compiler.release` xác định release đích, nhưng không tự chọn JDK cài trên máy. Nếu cần kiểm soát chính xác JDK mà Maven dùng khi có nhiều JDK, hãy cấu hình Maven Toolchains và xác minh bằng `mvn -version`. Kết quả này cho biết Maven đang chạy bằng Java nào; cấu hình toolchain quyết định JDK được dùng cho compiler khi dự án khai báo toolchain tương ứng.
+The `maven.compiler.release` property specifies the target release, but it does not automatically pick a JDK installed on the machine. If you need exact control over which JDK Maven uses when multiple JDKs are present, configure Maven Toolchains and verify with `mvn -version`. That output indicates which Java Maven is running on; toolchain configuration determines which JDK is used for the compiler when the project declares a matching toolchain.
 
-## 5. Cấu hình trong Gradle
+## 5. Configuration in Gradle
 
-Với Gradle Groovy DSL, dùng Java toolchain để chọn JDK và đặt `options.release` để khóa phạm vi biên dịch:
+With Gradle Groovy DSL, use a Java toolchain to select the JDK and set `options.release` to lock the compilation scope:
 
 ~~~groovy
 java {
@@ -134,59 +134,59 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Java toolchain chọn JDK 21 cho các tác vụ Java được cấu hình sử dụng toolchain. `options.release = 21` thể hiện rõ mức ngôn ngữ, bytecode và API mà compiler phải tuân theo. `options.encoding` đặt bảng mã file nguồn.
+The Java toolchain selects JDK 21 for Java tasks configured to use the toolchain. `options.release = 21` explicitly states the language, bytecode, and API level the compiler must follow. `options.encoding` sets the source file encoding.
 
-Trong dự án nhiều module, đặt cấu hình dùng chung ở cấp phù hợp để mọi module Java đều nhận cùng toolchain và release. Kiểm tra các tác vụ biên dịch riêng của module, mã kiểm thử và tác vụ tạo mã nếu chúng có cấu hình compiler độc lập.
+In multi-module projects, place the shared configuration at an appropriate level so every Java module receives the same toolchain and release. Check module-specific compile tasks, test sources, and code generation tasks if they have independent compiler configurations.
 
-Toolchain và release giải quyết hai phần khác nhau: toolchain chọn bộ JDK thực thi compiler; release chọn nền tảng Java mà mã nguồn được phép nhắm tới. Cấu hình cả hai giúp build ổn định hơn giữa máy phát triển và CI.
+Toolchains and release solve two different parts: the toolchain chooses the JDK executing the compiler; release chooses the Java platform the source code is allowed to target. Configuring both makes builds more consistent between developer machines and CI.
 
-## 6. Phân biệt release đích với JDK chạy compiler
+## 6. Distinguishing Target Release from the Compiler Runtime JDK
 
-Hai khái niệm thường bị nhầm lẫn:
+Two concepts are frequently confused:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| JDK chạy compiler | Cung cấp `javac`, phiên bản compiler, công cụ và môi trường chạy các plugin xử lý annotation |
-| `--release 21` | Giới hạn mã nguồn, class file và API Java SE mà compiler sử dụng cho sản phẩm |
-| JDK chạy ứng dụng | JVM thực thi class file và cung cấp API tại thời điểm chạy |
+| Compiler runtime JDK | Provides `javac`, the compiler version, tooling, and the runtime environment for annotation-processing plugins |
+| `--release 21` | Restricts the source code, class files, and Java SE APIs the compiler exposes for the artifact |
+| Application runtime JDK | JVM that executes class files and provides APIs at runtime |
 
-Ví dụ, nếu dùng JDK 25 để chạy compiler với `--release 21`, mã nguồn vẫn được biên dịch theo Java 21. Tuy nhiên, compiler vẫn là compiler thuộc JDK 25; cảnh báo, sửa lỗi compiler và một số hành vi công cụ có thể khác so với JDK 21. Khi cần build có thể tái lập chặt chẽ, hãy cố định cả phiên bản JDK, Maven hoặc Gradle, plugin và dependency trong quy trình build.
+For example, if you use JDK 25 to run the compiler with `--release 21`, the source code is still compiled for Java 21. However, the compiler is still JDK 25's compiler; warnings, compiler bug fixes, and some tool behaviors may differ from JDK 21. When strict build reproducibility is required, pin the JDK version, Maven or Gradle version, plugins, and dependencies across the build process.
 
-Để chạy ứng dụng dùng class file Java 21, runtime cần là Java 21 hoặc mới hơn. `--release 21` không làm cho bytecode Java 21 chạy được trên JVM cũ hơn.
+To run an application using Java 21 class files, the runtime must be Java 21 or newer. `--release 21` does not make Java 21 bytecode runnable on an older JVM.
 
-## 7. Những giới hạn `--release 21` không xử lý
+## 7. Limitations That `--release 21` Does Not Address
 
-`--release` kiểm soát biên dịch đối với nền tảng Java SE. Nó không thay thế toàn bộ quản lý tương thích của dự án:
+`--release` controls compilation against the Java SE platform. It does not replace full compatibility management for the project:
 
-- **Dependency bên ngoài:** compiler vẫn cần đọc được class file của thư viện. Một thư viện yêu cầu Java mới hơn có thể không biên dịch hoặc không chạy được trên Java 21.
-- **Runtime và môi trường triển khai:** cấu hình release không cài đặt JVM, không chọn container image và không ép lệnh chạy ứng dụng dùng Java 21. Cần kiểm soát runtime trong môi trường test, CI và production.
-- **API nội bộ hoặc không được hỗ trợ:** không nên dựa vào API nội bộ của JDK. `--release` hướng tới API Java SE công khai, được hỗ trợ và được tài liệu hóa.
-- **Công cụ build và annotation processor:** plugin, compiler plugin, annotation processor và công cụ tạo mã có yêu cầu JDK riêng. Chúng có thể chạy trong môi trường JDK dùng để build, nên cần kiểm tra tương thích độc lập.
-- **Các yếu tố tái lập khác:** encoding, phiên bản dependency, plugin, biến môi trường và cấu hình CI vẫn cần được khóa hoặc quản lý rõ ràng.
+- **External dependencies:** the compiler still needs to read library class files. A library requiring a newer Java version may fail to compile against or run on Java 21.
+- **Runtime and deployment environment:** release configuration does not install a JVM, choose a container image, or force the application launch command to use Java 21. You must control the runtime in test, CI, and production environments.
+- **Internal or unsupported APIs:** do not rely on internal JDK APIs. `--release` targets public, supported, and documented Java SE APIs.
+- **Build tools and annotation processors:** plugins, compiler plugins, annotation processors, and code generators have their own JDK requirements. They may run inside the build's JDK environment, so compatibility must be checked independently.
+- **Other reproducibility factors:** encoding, dependency versions, plugins, environment variables, and CI configuration still need to be locked or explicitly managed.
 
-Nếu ứng dụng biên dịch thành công nhưng lỗi khi chạy, hãy kiểm tra cả runtime thực tế và dependency, thay vì chỉ nhìn vào giá trị release.
+If the application compiles successfully but fails at runtime, inspect both the actual runtime and the dependencies rather than looking only at the release value.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Resolutions
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 |---|---|---|
-| `release version 21 not supported` | `javac` đang chạy từ JDK cũ chưa hỗ trợ release 21 | Chọn JDK 21 hoặc JDK mới hơn có hỗ trợ release 21; kiểm tra lại đường dẫn compiler và toolchain |
-| `UnsupportedClassVersionError` | JVM chạy ứng dụng cũ hơn mức bytecode của class file | Chạy bằng Java 21 hoặc mới hơn, hoặc build lại cho release thấp hơn nếu mã nguồn và dependency cho phép |
-| Không tìm thấy một API khi biên dịch | API không thuộc Java SE 21 hoặc dependency chưa có trong compile classpath | Xác minh API xuất hiện từ phiên bản Java nào; kiểm tra dependency và cấu hình release |
-| Biên dịch được nhưng gặp `NoSuchMethodError` hoặc `NoClassDefFoundError` khi chạy | Runtime đang nạp phiên bản thư viện khác với lúc biên dịch, hoặc thư viện yêu cầu API không có ở runtime | Đồng bộ dependency giữa compile và runtime; kiểm tra classpath/module path và phiên bản Java thực tế |
-| Máy cá nhân build được nhưng CI thất bại | JDK, toolchain, plugin hoặc dependency giữa hai môi trường khác nhau | In phiên bản JDK và build tool trong CI; khóa toolchain, plugin và dependency |
+| `release version 21 not supported` | `javac` is running from an older JDK that does not support release 21 | Select JDK 21 or a newer JDK that supports release 21; re-check the compiler path and toolchain |
+| `UnsupportedClassVersionError` | The JVM running the application is older than the class file bytecode level | Run on Java 21 or newer, or rebuild for a lower release if source code and dependencies permit |
+| An API is not found during compilation | The API does not belong to Java SE 21, or the dependency is missing from the compile classpath | Verify which Java version introduced the API; check dependencies and release configuration |
+| Compiles cleanly, but fails with `NoSuchMethodError` or `NoClassDefFoundError` at runtime | The runtime loads a different library version than compile time, or a library requires an API missing at runtime | Align dependencies between compile and runtime; inspect classpath/module path and actual Java version |
+| Local machine builds cleanly, but CI fails | JDK, toolchain, plugins, or dependencies differ between the two environments | Print JDK and build tool versions in CI; pin toolchains, plugins, and dependencies |
 
-Khi chẩn đoán, kiểm tra theo thứ tự: JDK thực thi compiler, release được truyền vào tác vụ compile, class file đầu ra, runtime chạy ứng dụng và dependency được nạp tại runtime. Cách này giúp xác định đúng tầng gây lỗi.
+When diagnosing, check in order: the JDK executing the compiler, the release passed to the compile task, the output class files, the runtime executing the application, and the dependencies loaded at runtime. This helps isolate the exact layer causing the failure.
 
-## 9. Checklist cấu hình cho dự án Java 21
+## 9. Configuration Checklist for a Java 21 Project
 
-- [ ] Máy build hoặc CI có JDK với `javac` hỗ trợ release 21.
-- [ ] Tác vụ biên dịch dùng `--release 21` hoặc cấu hình tương đương của Maven/Gradle.
-- [ ] Encoding nguồn được đặt rõ ràng, thường là UTF-8.
-- [ ] Toolchain chọn JDK dự kiến; phiên bản Maven/Gradle và compiler plugin được khóa.
-- [ ] Mã kiểm thử và mọi module Java dùng cùng release đích.
-- [ ] Runtime trong test, CI và production là Java 21 hoặc mới hơn.
-- [ ] Dependency và annotation processor được xác nhận tương thích với JDK build và runtime Java 21.
-- [ ] Khi cần xác minh đầu ra, dùng `javap -verbose` để kiểm tra major version 65.
+- [ ] Build machines or CI have a JDK whose `javac` supports release 21.
+- [ ] Compilation tasks use `--release 21` or the equivalent Maven/Gradle configuration.
+- [ ] Source encoding is set explicitly, typically UTF-8.
+- [ ] Toolchains select the expected JDK; Maven/Gradle and compiler plugin versions are pinned.
+- [ ] Test code and all Java modules use the same target release.
+- [ ] The runtime in tests, CI, and production is Java 21 or newer.
+- [ ] Dependencies and annotation processors are verified to be compatible with the build JDK and Java 21 runtime.
+- [ ] When output verification is needed, use `javap -verbose` to confirm major version 65.
 
-Với dự án Java 21, cấu hình cốt lõi là chọn một JDK phù hợp, đặt `--release 21` cho mọi tác vụ biên dịch và chạy ứng dụng trên Java 21 trở lên. Cấu hình đó giúp giới hạn ngôn ngữ, bytecode và API nền tảng một cách nhất quán; việc kiểm soát dependency, plugin và runtime hoàn thiện phần tương thích còn lại.
+For a Java 21 project, the core configuration is choosing an appropriate JDK, setting `--release 21` for all compilation tasks, and running the application on Java 21 or later. That configuration enforces language, bytecode, and platform API constraints consistently; controlling dependencies, plugins, and runtimes completes the remaining compatibility picture.

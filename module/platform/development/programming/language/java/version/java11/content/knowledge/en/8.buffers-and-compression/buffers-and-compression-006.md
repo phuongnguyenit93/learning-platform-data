@@ -1,37 +1,37 @@
-# Inflater với ByteBuffer và cập nhật vị trí (Java 11 trở lên)
+# Inflater with ByteBuffer and Position Updates (Java 11+)
 
-## 1. Vấn đề cần hiểu: giải nén làm thay đổi cả vị trí đọc và vị trí ghi
+## 1. Core Concept: Decompression Advances Both Read and Write Positions
 
-`java.util.zip.Inflater` là bộ giải nén **DEFLATE** có trạng thái. Với cấu hình mặc định `new Inflater()`, đầu vào thường là luồng nén theo định dạng **zlib** (có header và checksum). Từ **Java 11**, có thể cấp dữ liệu nén trực tiếp bằng `ByteBuffer` và yêu cầu ghi kết quả giải nén vào `ByteBuffer`:
+`java.util.zip.Inflater` is a stateful **DEFLATE** decompressor. With the default constructor `new Inflater()`, input is expected to be a **zlib**-formatted compressed stream (including header and checksum). Starting in **Java 11**, you can supply compressed input directly via a `ByteBuffer` and write decompressed output into a `ByteBuffer`:
 
 ```java
 Inflater inflater = new Inflater();
 
-inflater.setInput(compressedBuffer);       // Đầu vào: ByteBuffer
-int produced = inflater.inflate(outputBuffer); // Đầu ra: ByteBuffer
+inflater.setInput(compressedBuffer);       // Input: ByteBuffer
+int produced = inflater.inflate(outputBuffer); // Output: ByteBuffer
 ```
 
-Điểm đặc biệt của hai overload này là **Inflater cập nhật `position()` của các buffer khi nó thực sự tiêu thụ/sinh dữ liệu**. Người học cần hiểu độc lập:
+A key detail of these two overloads is that **`Inflater` updates the `position()` of each buffer as it actually consumes or produces data**. You must understand independently:
 
-1. `compressedBuffer.position()` tăng khi Inflater tiêu thụ các **byte nén**, tối đa đến `compressedBuffer.limit()`.
-2. `outputBuffer.position()` tăng khi Inflater sinh **byte đã giải nén**, với số byte bằng giá trị trả về của `inflate(outputBuffer)` khi thành công.
-3. Không có quy tắc rằng mỗi byte nén sinh đúng một byte đầu ra. **Mức tăng hai vị trí thường khác nhau**.
-4. `inflate` là thao tác có trạng thái: nếu đầu ra đầy, có thể cần gọi tiếp với buffer đầu ra khác; nếu đầu vào đã hết, có thể phải cung cấp chunk nén kế tiếp.
-5. **Đã nhận đủ byte văn bản dự kiến chưa chắc là luồng nén đã hoàn chỉnh**: cần kiểm tra `inflater.finished()` để xác định bộ giải nén đã thấy kết thúc hợp lệ của luồng nén.
+1. `compressedBuffer.position()` increases as `Inflater` consumes **compressed bytes**, up to `compressedBuffer.limit()`.
+2. `outputBuffer.position()` increases as `Inflater` emits **decompressed bytes**, advancing by the return value of `inflate(outputBuffer)` on success.
+3. There is no rule that one compressed byte produces one output byte. **The two position increments generally differ**.
+4. `inflate` is stateful: if the output buffer fills up, you may need to call it again with additional output space; if the input runs out, you may need to supply the next compressed chunk.
+5. **Receiving all expected text bytes does not guarantee the compressed stream is complete**: check `inflater.finished()` to confirm the decompressor has reached a valid end of the compressed stream.
 
-Đây là các quy tắc API đã có từ Java 11 và tiếp tục được hỗ trợ trong Java hiện hành. Bài này tập trung vào quản lý `ByteBuffer`, trạng thái của `Inflater` và các lỗi dễ gặp khi xử lý dữ liệu nén.
+These API rules were introduced in Java 11 and remain supported in current Java releases. This lesson focuses on `ByteBuffer` management, `Inflater` state, and common mistakes when processing compressed data.
 
-## 2. Nhớ mô hình position, limit, capacity trước khi dùng Inflater
+## 2. Review position, limit, and capacity Before Using Inflater
 
-Với một `ByteBuffer`:
+For a `ByteBuffer`:
 
-- `capacity()`: kích thước vùng chứa, không thay đổi trong vòng đời của buffer.
-- `position()`: vị trí thao tác đọc/ghi tiếp theo theo ngữ cảnh sử dụng.
-- `limit()`: ranh giới **không được vượt qua** khi đọc/ghi.
-- `remaining()`: số phần tử từ `position` đến `limit`, bằng `limit - position`.
-- `hasRemaining()`: cho biết còn phần tử trong vùng `[position, limit)` hay không.
+- `capacity()`: size of the backing storage, constant over the buffer's lifetime.
+- `position()`: index of the next read or write depending on usage context.
+- `limit()`: boundary **not to be exceeded** during reads/writes.
+- `remaining()`: number of elements from `position` to `limit`, equal to `limit - position`.
+- `hasRemaining()`: indicates whether any elements remain in `[position, limit)`.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocate(16);
@@ -41,67 +41,67 @@ buffer.limit(10);
 System.out.println(buffer.remaining()); // 7
 ```
 
-Ở đây chỉ vùng index `3..9` đang được nhìn như dữ liệu có thể đọc/ghi; `capacity = 16` không khiến Inflater tự động đọc đến byte thứ 16.
+Here only indices `3..9` are treated as accessible data for reading or writing; `capacity = 16` does not make `Inflater` automatically read up to the 16th byte.
 
-Hai thao tác trạng thái rất quan trọng:
+Two essential state operations:
 
 ```java
-buffer.clear(); // position = 0, limit = capacity; chuẩn bị ghi đè dữ liệu
-buffer.flip();  // limit = position cũ, position = 0; chuẩn bị đọc dữ liệu đã ghi
+buffer.clear(); // position = 0, limit = capacity; prepare to overwrite with new data
+buffer.flip();  // limit = previous position, position = 0; prepare to read written data
 ```
 
-`clear()` **không xóa/zero hóa các byte vật lý**; nó chỉ đặt lại mốc position/limit. `flip()` cũng không chuyển đổi hay sao chép byte.
+`clear()` **does not erase or zero out physical bytes**; it only resets the position/limit cursors. `flip()` neither transforms nor copies bytes.
 
-Khi dùng `Inflater`, đầu vào thường ở **read mode**: buffer đã được `flip()` sau khi điền byte, có `position` trỏ tới byte nén đầu tiên và `limit` ở sau byte nén cuối. Buffer đầu ra thường ở **write mode**, có phần từ `position` đến `limit` để nhận byte giải nén.
+When using `Inflater`, input is normally in **read mode**: the buffer has been `flip()`ped after being filled, with `position` pointing to the first compressed byte and `limit` just past the last compressed byte. The output buffer is normally in **write mode**, with the region from `position` to `limit` available to receive decompressed bytes.
 
-### Minh họa từng bước
+### Step-by-step visualization
 
 ```text
-ĐẦU VÀO (byte nén)
+INPUT (compressed bytes)
             position          limit
                |                |
-[header...][ byte nén còn lại ][không truy cập]
+[header...][ remaining compressed ][inaccessible]
          -- Inflater.consume -->
-            position tăng dần
+            position advances
 
-ĐẦU RA (byte đã giải nén)
+OUTPUT (decompressed bytes)
            position                   limit
               |                         |
-[byte đã ghi][   vùng còn để ghi       ]
+[written bytes][   available write region   ]
            -- Inflater.produce -->
-              position tăng dần
+              position advances
 ```
 
-Đọc một đầu ra hoàn tất cho mỗi lượt thường theo thứ tự:
+Consuming a completed output pass typically follows this sequence:
 
 ```java
-output.flip();  // chuyển byte đã giải nén thành vùng để đọc
-// Tiêu thụ output.get(...) hoặc gửi đi nơi khác
-output.clear(); // chỉ sau khi đã tiêu thụ hết dữ liệu cần giữ
+output.flip();  // switch decompressed bytes into a readable window
+// Consume output.get(...) or forward elsewhere
+output.clear(); // only after all needed data has been consumed
 ```
 
-Nếu gọi `clear()` trước khi lấy dữ liệu đã giải nén, chương trình có thể ghi đè lên dữ liệu chưa xử lý.
+Calling `clear()` before extracting the decompressed bytes allows the next pass to overwrite unprocessed data.
 
-## 3. Hợp đồng chính xác của API ByteBuffer
+## 3. Exact Contract of the ByteBuffer API
 
-| API | Tác động đến buffer | Ý nghĩa |
+| API | Effect on buffer | Meaning |
 | --- | --- | --- |
-| `setInput(ByteBuffer input)` | **Chưa cần** tăng position ngay lúc gọi; các lượt `inflate(...)` sau sẽ đẩy `input.position` theo số byte nén đã tiêu thụ | Cung cấp vùng `[position,limit)` làm dữ liệu nén |
-| `inflate(ByteBuffer output)` | Ghi từ `output.position`, tăng vị trí đầu ra theo số byte giải nén thực sự sinh | Trả `int produced`; có thể trả 0 nếu chưa thể sinh thêm |
-| `inflate(byte[] output)` | Không có `ByteBuffer` đầu ra để tự cập nhật; vẫn có thể đẩy vị trí input nếu trước đó gọi `setInput(ByteBuffer)` | Thay loại vùng đích nhưng không thay cách theo dõi input |
-| `getRemaining()` | Không sửa buffer | Số byte đầu vào **chưa bị tiêu thụ** trong vùng đã cấp |
-| `needsInput()` | Không sửa buffer | `true` khi Inflater không còn dữ liệu đầu vào đã cấp để dùng |
-| `needsDictionary()` | Không sửa buffer | `true` khi luồng nén cần dictionary định trước |
-| `finished()` | Không sửa buffer | `true` khi đã đạt kết thúc của luồng nén theo định dạng |
-| `getBytesRead()` | Không sửa buffer | Tổng byte nén đã tiêu thụ từ lúc khởi tạo/reset |
-| `getBytesWritten()` | Không sửa buffer | Tổng byte giải nén đã sinh từ lúc khởi tạo/reset |
-| `end()` | Giải phóng tài nguyên của bộ giải nén | Phải gọi khi không còn sử dụng Inflater |
+| `setInput(ByteBuffer input)` | **Does not** advance position immediately on call; subsequent `inflate(...)` calls advance `input.position` by consumed compressed bytes | Supplies `[position,limit)` as compressed input |
+| `inflate(ByteBuffer output)` | Writes starting at `output.position`, advancing output position by actual decompressed bytes produced | Returns `int produced`; may return 0 if nothing can be emitted yet |
+| `inflate(byte[] output)` | No output `ByteBuffer` to update; still advances input position if `setInput(ByteBuffer)` was used | Changes destination buffer type without changing input tracking |
+| `getRemaining()` | Does not modify buffer | Number of **unconsumed** input bytes in the supplied region |
+| `needsInput()` | Does not modify buffer | `true` when `Inflater` has no supplied input left to process |
+| `needsDictionary()` | Does not modify buffer | `true` when the compressed stream requires a preset dictionary |
+| `finished()` | Does not modify buffer | `true` when the valid end of the compressed stream has been reached |
+| `getBytesRead()` | Does not modify buffer | Total compressed bytes consumed since creation/reset |
+| `getBytesWritten()` | Does not modify buffer | Total decompressed bytes produced since creation/reset |
+| `end()` | Releases decompressor resources | Must be called when `Inflater` is no longer needed |
 
-**Chú ý:** `inflate(ByteBuffer)` ném `DataFormatException` nếu dữ liệu nén không hợp lệ và ném `ReadOnlyBufferException` nếu buffer **đầu ra** là read-only. Buffer **đầu vào** có thể là read-only vì Inflater chỉ đọc từ nó. Heap buffer (`ByteBuffer.allocate`) và direct buffer (`ByteBuffer.allocateDirect`) đều dùng được.
+**Note:** `inflate(ByteBuffer)` throws `DataFormatException` if the compressed data is invalid and `ReadOnlyBufferException` if the **output** buffer is read-only. The **input** buffer may be read-only because `Inflater` only reads from it. Both heap buffers (`ByteBuffer.allocate`) and direct buffers (`ByteBuffer.allocateDirect`) are supported.
 
-Một chi tiết dễ bỏ sót trong hợp đồng API: nếu `DataFormatException` xảy ra, **position của input/output có thể đã được cập nhật** theo phần dữ liệu thực sự tiêu thụ/sinh ra **trước khi** exception xuất hiện; các bộ đếm byte cũng cập nhật. Không được giả định một lượt inflate là thao tác nguyên tử có thể rollback bằng cách dùng lại position cũ.
+An easily missed detail in the API contract: if `DataFormatException` is thrown, **input/output positions may already have been updated** for bytes consumed/produced **before** the exception occurred; byte counters update as well. Do not assume an inflate call is atomic or can be rolled back by restoring old positions.
 
-### Cách đo tiến độ trong một lần inflate
+### Measuring progress in a single inflate call
 
 ```java
 int beforeIn = input.position();
@@ -112,25 +112,25 @@ int produced = inflater.inflate(output);
 int consumedCompressed = input.position() - beforeIn;
 int producedUncompressed = output.position() - beforeOut;
 
-System.out.println(producedUncompressed == produced); // true khi thành công
+System.out.println(producedUncompressed == produced); // true on success
 ```
 
-Trong đoạn này, `input` chính là buffer đã truyền vào `setInput(input)`. `consumedCompressed` đo byte nén đã được tiêu thụ **trong lời gọi này**, còn `produced` đo byte giải nén vừa ghi. Thường `consumedCompressed != produced`. Nếu đầu vào được cấp bằng `setInput(byte[])` thì không có một input `ByteBuffer` tương ứng để tự đọc thay đổi position; thay vào đó dùng `getBytesRead()`/`getRemaining()` nếu cần theo dõi tiến độ.
+In this snippet, `input` is the buffer passed to `setInput(input)`. `consumedCompressed` measures compressed bytes consumed **during this call**, while `produced` measures decompressed bytes just written. Typically `consumedCompressed != produced`. If input was supplied via `setInput(byte[])`, there is no input `ByteBuffer` whose position updates automatically; use `getBytesRead()`/`getRemaining()` instead to track progress.
 
-Giá trị `produced == 0` **không mặc nhiên là EOF, không mặc nhiên là lỗi và không đủ để kết luận đã giải nén xong**. Cần kiểm tra trạng thái của Inflater.
+A return value of `produced == 0` **does not imply EOF, does not imply an error, and is not sufficient to conclude decompression is done**. You must inspect `Inflater`'s state.
 
-## 4. Chu kỳ chuẩn với một output buffer nhỏ
+## 4. Standard Loop with a Small Output Buffer
 
-Mỗi lần cấp buffer đầu ra, chương trình nên:
+On each pass with an output buffer, the program should:
 
-1. Đặt buffer đầu ra ở trạng thái có thể ghi, ví dụ `output.clear()` nếu dữ liệu cũ đã được chuyển đi.
-2. Gọi `int n = inflater.inflate(output)`.
-3. Với lượt thành công, kiểm tra `n` và `output.position()` (đã tăng `n` so với đầu lượt).
-4. Gọi `output.flip()` để đọc chính những byte vừa sinh; chỉ đọc đến `output.limit()`.
-5. Tiêu thụ/copy/gửi các byte đầu ra.
-6. Nếu chưa `finished()`, lặp lại. Khi `n == 0`, kiểm tra `needsDictionary()`, `needsInput()` và dấu hiệu không tiến triển để quyết định bước tiếp.
+1. Place the output buffer in a writable state, e.g., `output.clear()` once previous data has been drained.
+2. Call `int n = inflater.inflate(output)`.
+3. On a successful pass, check `n` and `output.position()` (which advanced by `n` from the start of the pass).
+4. Call `output.flip()` to read only the newly emitted bytes; read only up to `output.limit()`.
+5. Consume/copy/forward those output bytes.
+6. If not yet `finished()`, repeat. When `n == 0`, check `needsDictionary()`, `needsInput()`, and lack-of-progress conditions to decide the next step.
 
-Ví dụ **mã khung** (đặt trong phương thức có thể ném `DataFormatException`/`IOException`; giả định đã cấp đủ compressed input và có `ByteArrayOutputStream result`):
+**Skeleton example** (placed inside a method throwing `DataFormatException`/`IOException`; assumes complete compressed input was supplied and `ByteArrayOutputStream result` exists):
 
 ```java
 ByteBuffer output = ByteBuffer.allocate(1024);
@@ -151,32 +151,32 @@ while (!inflater.finished()) {
         if (inflater.needsInput()) {
             throw new EOFException("Compressed stream is incomplete");
         }
-        // Nếu không đầu ra, không hết input, không cần dictionary:
-        // kiểm tra tiến độ thực tế để tránh vòng lặp vô hạn.
+        // If no output, input not exhausted, and no dictionary needed:
+        // check actual progress to avoid an infinite loop.
     }
 }
 ```
 
-Đây là ví dụ **khung ý tưởng**, không thay thế kiểm tra tiến độ đầy đủ. Phần chương trình hoàn chỉnh ở dưới có kiểm tra `input.position()` và chặn tình huống lặp mà không đọc/ghi được dữ liệu.
+This is a **conceptual skeleton**, not a substitute for full progress checking. The complete program below checks `input.position()` and guards against looping without reading or writing any data.
 
-### Tại sao output buffer nhỏ vẫn hợp lệ?
+### Why is a small output buffer still valid?
 
-Bộ giải nén có thể tạo lượng byte đầu ra lớn hơn rất nhiều so với lượng byte đầu vào đã tiêu thụ. Nếu output buffer chỉ có 5 byte `remaining()`, mỗi `inflate(output)` có thể chỉ tạo tối đa 5 byte trong lượt ấy; dữ liệu chưa giải nén sẽ được xử lý ở lượt kế. Không phải tạo output buffer bằng kích thước đã giải nén ngay từ đầu, và **cũng không được giả định một lần `inflate` xuất toàn bộ payload**.
+A decompressor can emit far more output bytes than the compressed bytes it consumed. If the output buffer only has 5 bytes `remaining()`, each `inflate(output)` call can write at most 5 bytes in that pass; remaining decompressed data will be emitted on subsequent calls. You do not need to size the output buffer to the full decompressed payload upfront, and **you must not assume a single `inflate` call outputs the whole payload**.
 
-Nếu output có `remaining() == 0`, không còn chỗ ghi; lời gọi thường không tạo tiến độ. Phải `flip()` và giải phóng/chuyển dữ liệu cũ trước khi gọi tiếp, không spin trong vòng lặp với một buffer luôn đầy.
+If the output buffer has `remaining() == 0`, there is no room to write; calling `inflate` normally makes no progress. You must `flip()` and drain old data before calling again rather than spinning on a full buffer.
 
-## 5. Ví dụ hoàn chỉnh: cập nhật position, direct output và byte đuôi còn lại
+## 5. Complete Example: Position Updates, Direct Output, and Trailing Bytes
 
-Tình huống: một vùng byte gồm **2 byte tiền tố** không thuộc dữ liệu zlib, tiếp theo là **một luồng zlib**, rồi **2 byte marker** thuộc cấu trúc bao ngoài. Ta sẽ:
+Scenario: a byte region consists of a **2-byte prefix** not belonging to zlib data, followed by **a zlib stream**, followed by a **2-byte marker** belonging to the outer framing. We will:
 
-- Đặt `input.position(2)` để bắt đầu giải nén ngay sau tiền tố.
-- Cấp `input` cho `Inflater`.
-- Giải nén nhiều lượt vào `ByteBuffer.allocateDirect(5)`.
-- Theo dõi vị trí đầu vào/đầu ra và đối chiếu bộ đếm.
-- Sau khi `finished()`, giữ lại 2 byte marker chưa bị dùng trong quá trình giải nén.
-- Thử buffer input read-only, output read-only và một luồng bị cắt cụt.
+- Set `input.position(2)` to start decompression right after the prefix.
+- Pass `input` to `Inflater`.
+- Decompress in multiple passes into `ByteBuffer.allocateDirect(5)`.
+- Track input/output positions and cross-check counters.
+- Once `finished()`, preserve the 2 marker bytes untouched by decompression.
+- Test a read-only input buffer, a read-only output buffer, and a truncated stream.
 
-Lưu file **`InflaterByteBufferDemo.java`**:
+Save file **`InflaterByteBufferDemo.java`**:
 
 ```java
 import java.io.*;
@@ -201,7 +201,7 @@ public class InflaterByteBufferDemo {
         byte[] expected = text.getBytes(StandardCharsets.UTF_8);
         byte[] compressed = compress(text);
 
-        // [2 byte prefix][zlib stream][2 byte trailer]
+        // [2-byte prefix][zlib stream][2-byte trailer]
         ByteBuffer input =
                 ByteBuffer.allocate(2 + compressed.length + 2);
         input.put((byte) 0x11).put((byte) 0x22);
@@ -266,7 +266,7 @@ public class InflaterByteBufferDemo {
             inflater.end();
         }
 
-        // Input read-only: hợp lệ vì Inflater chỉ cần đọc.
+        // Read-only input: valid because Inflater only needs to read.
         Inflater readOnlyIn = new Inflater();
         try {
             ByteBuffer source = ByteBuffer.wrap(compressed)
@@ -280,7 +280,7 @@ public class InflaterByteBufferDemo {
             readOnlyIn.end();
         }
 
-        // Output read-only: không thể ghi kết quả giải nén.
+        // Read-only output: cannot write decompressed output.
         Inflater readOnlyOut = new Inflater();
         try {
             readOnlyOut.setInput(ByteBuffer.wrap(compressed));
@@ -295,7 +295,7 @@ public class InflaterByteBufferDemo {
             readOnlyOut.end();
         }
 
-        // Thiếu 2 byte checksum cuối của zlib stream.
+        // Missing last 2 checksum bytes of the zlib stream.
         Inflater truncated = new Inflater();
         try {
             ByteBuffer source = ByteBuffer.wrap(
@@ -318,14 +318,14 @@ public class InflaterByteBufferDemo {
 }
 ```
 
-Chạy với JDK 11 hoặc mới hơn:
+Run with JDK 11 or newer:
 
 ```bash
 javac --release 11 InflaterByteBufferDemo.java
 java InflaterByteBufferDemo
 ```
 
-Stdout với dữ liệu ví dụ:
+Stdout with the sample data:
 
 ```text
 start=2
@@ -345,24 +345,24 @@ truncatedFinished=false
 truncatedNeedsInput=true
 ```
 
-### Diễn giải kết quả
+### Interpretation of results
 
-- `start=2`: inflater bắt đầu đọc dữ liệu nén tại vị trí 2, đã bỏ qua hai byte tiền tố của cấu trúc bao ngoài.
-- `inputPositionOK=true`: sau khi luồng zlib hoàn tất, `input.position() - start` đúng bằng độ dài dữ liệu zlib nén.
-- `outputPositionsOK=true`: mỗi lần `inflate(output)` thành công, thay đổi `output.position()` đúng bằng số byte được trả về.
-- `bytesReadOK`/`bytesWrittenOK`: thống kê nội bộ Inflater khớp với tổng byte nén và tổng byte giải nén. Đây là **tổng tích lũy**, khác phép đo position riêng của một lời gọi.
-- `inputRemaining=2` và `inflaterRemaining=2`: Inflater gặp điểm kết thúc zlib trước hai byte marker. Cả hai marker vẫn còn trong `input`, được đọc ra sau đó là 51 (`0x33`) và 68 (`0x44`). Điều này minh họa việc **không đọc tràn qua phần cấu trúc tiếp theo**.
-- `roundTrip=true`: sau nhiều lượt giải nén với output buffer chỉ 5 byte, dữ liệu thu được vẫn giống dữ liệu gốc.
-- Input read-only được chấp nhận; output read-only bị từ chối bằng `ReadOnlyBufferException`.
-- Trường hợp bị cắt 2 byte checksum cuối có thể **đã sinh đủ byte payload**, nhưng `finished()==false` và `needsInput()==true`. Không được coi payload là hợp lệ chỉ vì số byte giải nén trông đủ; cần xác minh kết thúc hợp lệ của luồng nén.
+- `start=2`: the inflater begins reading compressed data at position 2, skipping the two-byte outer prefix.
+- `inputPositionOK=true`: once the zlib stream finishes, `input.position() - start` equals the exact compressed zlib length.
+- `outputPositionsOK=true`: on every successful `inflate(output)`, `output.position()` increases by the exact byte count returned.
+- `bytesReadOK`/`bytesWrittenOK`: Inflater's internal counters match total compressed bytes and total decompressed bytes. These are **cumulative totals**, unlike measuring position across a single call.
+- `inputRemaining=2` and `inflaterRemaining=2`: Inflater stops at the zlib stream end right before the two marker bytes. Both markers remain in `input` and are read afterward as 51 (`0x33`) and 68 (`0x44`). This demonstrates **not reading past into the next outer structure**.
+- `roundTrip=true`: after multiple decompression passes into a 5-byte output buffer, the recovered data matches the original.
+- Read-only input is accepted; read-only output is rejected with `ReadOnlyBufferException`.
+- The case missing the final 2 checksum bytes may **have already emitted all payload bytes**, yet `finished()==false` and `needsInput()==true`. Never treat a payload as valid merely because the expected byte count looks complete; verify valid termination of the compressed stream.
 
-Kích thước byte **nén** có thể thay đổi theo phiên bản thư viện zlib hoặc lựa chọn nén; chương trình chủ động in các so sánh boolean thay vì khẳng định một kích thước nén cố định. Dữ liệu giải nén và quan hệ vị trí vẫn có thể kiểm chứng độc lập.
+The **compressed** byte size can vary by zlib library version or compression options; the program deliberately prints boolean comparisons rather than asserting a fixed compressed size. Decompressed data and position relationships remain independently verifiable.
 
-## 6. Làm việc với input được cấp theo từng chunk
+## 6. Working with Chunked Input
 
-Trong ứng dụng đọc từ file, network hoặc `ReadableByteChannel`, dữ liệu nén có thể đến thành nhiều đoạn. Khi `inflater.needsInput()` trả `true`, chương trình mới cần cấp thêm một chunk bằng `setInput(...)`. Với `ByteBuffer`, phải bảo đảm `position` và `limit` bao trùm chính xác số byte thực sự vừa nhận.
+In applications reading from files, networks, or a `ReadableByteChannel`, compressed data can arrive in multiple segments. Only when `inflater.needsInput()` returns `true` should the program supply another chunk via `setInput(...)`. With `ByteBuffer`, ensure `position` and `limit` frame the exact number of bytes actually received.
 
-Đoạn mã dưới đây minh họa dữ liệu nén **đã có trong mảng** nhưng được cấp theo từng đoạn 3 byte, để mô phỏng nguồn chỉ cung cấp các mảnh nhỏ. Đây là **phương thức hỗ trợ đặt trong một lớp**, dùng cùng các import `java.io.*`, `java.nio.ByteBuffer` và `java.util.zip.*`.
+The code below simulates compressed data **already in an array** being fed in chunks of at most 3 bytes to model a source yielding small fragments. This is a **helper method inside a class**, using the same imports `java.io.*`, `java.nio.ByteBuffer`, and `java.util.zip.*`.
 
 ```java
 static byte[] inflateFragments(byte[] compressed, int maxOutputBytes)
@@ -419,46 +419,46 @@ static byte[] inflateFragments(byte[] compressed, int maxOutputBytes)
 }
 ```
 
-Một lời gọi minh họa (sau khi đã có `byte[] compressed` ở định dạng zlib):
+An illustrative call (once `byte[] compressed` in zlib format is available):
 
 ```java
 byte[] plain = inflateFragments(compressed, 1_000_000);
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `ByteBuffer.wrap(compressed, nextOffset, chunkLength)` tạo buffer view cho mảnh dữ liệu. Chú ý overload này có **`position = nextOffset` và `limit = nextOffset + chunkLength`**, không tạo vị trí 0.
-2. Sau khi `setInput(activeInput)`, mỗi lượt inflate làm tăng `activeInput.position()` theo lượng nén đã tiêu thụ.
-3. Chỉ khi `needsInput()` đúng mới cấp mảnh tiếp theo; không tự ý bỏ phần còn lại của mảnh hiện tại.
-4. Output buffer 16 byte được `clear()`, gọi `inflate`, `flip()` và tiêu thụ hết trước khi dùng tiếp.
-5. Kiểm tra `maxOutputBytes` **trước khi** thêm byte vào kết quả. Trong hệ thống thật, chọn giới hạn phù hợp để tránh payload nén nhỏ nhưng bung ra cực lớn.
-6. Nếu hết tất cả byte nguồn mà chưa `finished()`, phương thức báo `EOFException` thay vì trả thành công một payload có thể thiếu trailer hoặc checksum.
+1. `ByteBuffer.wrap(compressed, nextOffset, chunkLength)` creates a buffer view for the fragment. Note that this overload sets **`position = nextOffset` and `limit = nextOffset + chunkLength`**, not position 0.
+2. After `setInput(activeInput)`, each inflate call advances `activeInput.position()` by the compressed bytes consumed.
+3. Supply the next fragment only when `needsInput()` is true; never discard the unread remainder of the current fragment.
+4. The 16-byte output buffer is `clear()`ed, filled via `inflate`, `flip()`ped, and completely drained before reuse.
+5. Check `maxOutputBytes` **before** appending bytes to the result. In real systems, pick an appropriate limit to prevent small compressed payloads from expanding enormously.
+6. If all source bytes are exhausted before `finished()`, the method throws `EOFException` instead of returning success for a payload that may be missing its trailer or checksum.
 
-Đây là mô phỏng chunk trên mảng nén sẵn. Với `SocketChannel` ở chế độ không chặn, `read()` còn có thể trả 0; cần quản lý sự kiện đọc và tránh vòng lặp quay CPU khi chưa có byte mới. Với `InputStream` chặn, phải quản lý timeout và EOF theo giao thức bao ngoài.
+This simulates chunking over a preloaded array. With a non-blocking `SocketChannel`, `read()` can also return 0; manage read readiness events and avoid CPU-spinning loops when no new bytes are available. With a blocking `InputStream`, manage timeouts and EOF per the outer protocol.
 
-### Khi nào dùng clear, flip và compact cho input?
+### When to use clear, flip, and compact for input?
 
-Giả sử chương trình điền dữ liệu vào buffer bằng `channel.read(input)`:
+Suppose the program fills a buffer via `channel.read(input)`:
 
 ```java
 ByteBuffer input = ByteBuffer.allocate(4096);
 
-// Trong pha ghi từ channel:
+// During the channel write phase:
 input.clear();
 int n = channel.read(input);
 
-// Chỉ sau khi n > 0 và buffer chứa byte hợp lệ:
+// Only after n > 0 and the buffer holds valid bytes:
 input.flip();
 inflater.setInput(input);
 ```
 
-Sau đó **Inflater tự tăng `input.position()`** mỗi khi tiêu thụ dữ liệu nén. Nếu còn `input.hasRemaining()`, chưa được `clear()` buffer rồi ghi đè vùng chứa byte chưa sử dụng. Trong trường hợp muốn dồn byte chưa xử lý về đầu buffer để điền thêm, `compact()` giữ phần từ position đến limit; nhưng chỉ thao tác buffer **giữa các lượt inflate** và quản lý lại `setInput(...)` một cách có kiểm soát.
+Afterward, **`Inflater` advances `input.position()` automatically** whenever it consumes compressed data. While `input.hasRemaining()` is true, do not `clear()` the buffer and overwrite unconsumed bytes. If you want to shift unprocessed bytes to the front to read more data behind them, `compact()` preserves the region from position to limit; however, only manipulate the buffer **between inflate passes** and manage `setInput(...)` cleanly.
 
-Khi đọc nhiều frame từ cùng một kênh, dữ liệu dư sau `finished()` có thể thuộc frame tiếp theo. Phải giữ các byte dư hoặc trả chúng về parser của protocol; **không tự xóa chúng bằng `clear()`**.
+When reading multiple frames from the same channel, leftover bytes after `finished()` may belong to the next frame. Preserve those trailing bytes or hand them back to the protocol parser; **do not wipe them out with `clear()`**.
 
-## 7. Đọc position qua slice, duplicate và wrap
+## 7. Reading position with slice, duplicate, and wrap
 
-### `slice()` cho một view độc lập về position/limit
+### `slice()` yields an independent position/limit view
 
 ```java
 ByteBuffer source = ByteBuffer.wrap(new byte[]{10, 20, 30, 40, 50});
@@ -472,11 +472,11 @@ System.out.println(slice.limit());     // 3
 System.out.println(source.position()); // 1
 ```
 
-`slice` tạo view chia sẻ dữ liệu nhưng có position/limit riêng, nên sau khi gọi `inflater.setInput(slice)`, Inflater cập nhật **`slice.position()`**, không cập nhật `source.position()`. Điều này hữu ích khi parser bên ngoài cần giữ nguyên vị trí của buffer gốc, nhưng chính bạn phải tự cập nhật parser dựa trên số byte đã tiêu thụ từ view.
+`slice` creates a view sharing data but with its own `position/limit`, so after calling `inflater.setInput(slice)`, Inflater updates **`slice.position()`**, not `source.position()`. This is helpful when an outer parser wants to keep the original buffer's cursor unchanged, though you must advance the outer parser yourself based on bytes consumed from the view.
 
-`duplicate()` cũng chia sẻ dữ liệu nhưng có các mốc position/limit độc lập. Tránh dùng `duplicate()` rồi giả định Inflater đã di chuyển vị trí của buffer ban đầu.
+`duplicate()` also shares data with independent `position/limit` cursors. Avoid calling `duplicate()` and assuming Inflater moved the original buffer's position.
 
-### `ByteBuffer.wrap(byte[], offset, length)` không reset position về 0
+### `ByteBuffer.wrap(byte[], offset, length)` does not reset position to 0
 
 ```java
 byte[] bytes = {10, 20, 30, 40, 50};
@@ -487,25 +487,25 @@ System.out.println(view.limit());     // 4
 System.out.println(view.remaining()); // 2
 ```
 
-Muốn đọc vị trí tính từ 0, có thể tạo `view.slice()`; nếu không, cần nhớ position tính trên mảng gốc. Dù là heap hay direct buffer, chính `position/limit` của đối tượng **được truyền vào `setInput`** mới là các mốc mà Inflater cập nhật.
+If you want positions starting at 0, call `view.slice()`; otherwise remember that position is relative to the backing array. Whether heap or direct, the `position/limit` of the exact `ByteBuffer` instance **passed into `setInput`** are the cursors Inflater updates.
 
-## 8. Đọc đúng trạng thái: finished, needsInput, needsDictionary và return 0
+## 8. Reading State Properly: finished, needsInput, needsDictionary, and Returning 0
 
-`int produced = inflater.inflate(output)` có thể trả `0` trong nhiều tình huống khác nhau:
+`int produced = inflater.inflate(output)` can return `0` in several distinct situations:
 
-| Trạng thái sau lượt inflate | Ý nghĩa | Bước xử lý |
+| State after inflate pass | Meaning | Next step |
 | --- | --- | --- |
-| `finished() == true` | Đã đạt kết thúc hợp lệ của stream nén | Chốt payload, xử lý byte dư theo giao thức |
-| `needsInput() == true`, chưa finished | Hết chunk đầu vào đã cấp, nhưng stream nén có thể còn tiếp | Cấp chunk tiếp theo; nếu nguồn thực sự EOF, báo stream bị cắt |
-| `needsDictionary() == true` | Luồng zlib yêu cầu preset dictionary | Xác định đúng dictionary theo protocol, cấp bằng `setDictionary` |
-| Output có `remaining() == 0` | Không còn chỗ để xuất byte | Lấy dữ liệu cũ ra, `clear()`/chuẩn bị buffer mới |
-| Không thuộc các trạng thái trên và không có tiến độ | Có nguy cơ vòng lặp vô hạn hoặc giả định sai | Đo chênh lệch position/counters và báo lỗi khi thực sự không tiến triển |
+| `finished() == true` | Reached valid end of compressed stream | Finalize payload, handle trailing bytes per protocol |
+| `needsInput() == true`, not finished | Supplied input chunk exhausted, stream may continue | Supply next chunk; if source is truly EOF, report truncated stream |
+| `needsDictionary() == true` | zlib stream requires a preset dictionary | Identify the right dictionary per protocol and supply via `setDictionary` |
+| Output has `remaining() == 0` | No space left to emit bytes | Drain existing output, `clear()` or supply fresh buffer |
+| None of the above and no progress | Risk of infinite loop or broken assumption | Check position/counter deltas and error if truly stalled |
 
-`needsInput()` không đồng nghĩa `finished()`. Một luồng zlib bị cắt ngắn phần checksum có thể trả ra mọi byte giải nén nhưng vẫn `finished()==false`; coi `needsInput()` là dấu hiệu thành công sẽ âm thầm chấp nhận dữ liệu không hợp lệ.
+`needsInput()` is not synonymous with `finished()`. A zlib stream truncated at its checksum can emit every decompressed byte while `finished()==false`; treating `needsInput()` as success silently accepts invalid data.
 
-### Preset dictionary và vị trí của buffer dictionary
+### Preset dictionaries and dictionary buffer position
 
-Một số luồng zlib được tạo với *preset dictionary*. Khi `inflate(...)` trả 0 và `needsDictionary()` đúng, có thể dùng `getAdler()` để nhận mã Adler-32 của dictionary được yêu cầu (giúp nhận diện dictionary trong tập cấu hình đã được thống nhất), rồi cấp dictionary phù hợp:
+Some zlib streams are created with a *preset dictionary*. When `inflate(...)` returns 0 and `needsDictionary()` is true, `getAdler()` returns the Adler-32 checksum of the required dictionary (helping identify it within an agreed configuration set), and you supply the matching dictionary:
 
 ```java
 if (inflater.needsDictionary()) {
@@ -513,77 +513,77 @@ if (inflater.needsDictionary()) {
     inflater.setDictionary(dictionary);
 
     System.out.println(dictionary.position() == dictionary.limit());
-    // true: setDictionary(ByteBuffer) tiêu thụ toàn bộ vùng dictionary
+    // true: setDictionary(ByteBuffer) consumes the entire dictionary region
 }
 ```
 
-`setDictionary(ByteBuffer)` cũng được hỗ trợ từ Java 11, nhưng khác `setInput(ByteBuffer)` ở chỗ nó **tiêu thụ hết dictionary ngay khi gọi**, nên sau lời gọi `dictionary.position() == dictionary.limit()`. Chỉ dùng dictionary đã được protocol cung cấp/định nghĩa đúng; không đoán dictionary từ dữ liệu nhận được hoặc bỏ qua trạng thái `needsDictionary`.
+`setDictionary(ByteBuffer)` has also been supported since Java 11, but unlike `setInput(ByteBuffer)`, it **consumes the entire dictionary immediately upon invocation**, so afterward `dictionary.position() == dictionary.limit()`. Only use a dictionary provided/defined by the protocol; never guess a dictionary from received data or ignore `needsDictionary`.
 
-Nếu bộ giải nén không dùng preset dictionary, không cần thêm `setDictionary` theo thói quen.
+If the decompressor does not use a preset dictionary, do not call `setDictionary` out of habit.
 
-## 9. Lỗi, định dạng và quản lý tài nguyên
+## 9. Errors, Formats, and Resource Management
 
-### `DataFormatException`: dữ liệu nén sai không được xem là kết quả thành công
+### `DataFormatException`: malformed compressed data must not be treated as success
 
 ```java
 try {
     int count = inflater.inflate(output);
-    // Chỉ xử lý count byte nếu thành công và đúng chính sách giao thức.
+    // Process count bytes only on success and per protocol policy.
 } catch (DataFormatException ex) {
-    // Luồng nén không hợp lệ hoặc không khớp định dạng.
-    // Không sử dụng kết quả giải nén dở dang như một payload đã xác thực.
+    // Invalid compressed stream or format mismatch.
+    // Do not treat partial decompressed output as a verified payload.
     throw ex;
 }
 ```
 
-Theo hợp đồng API, input/output position và tổng byte có thể đã tiến sau khi một lỗi dữ liệu xảy ra. Nếu cần ghi log, lấy các mốc hiện tại và context parser; **không rollback bằng cách tự giảm position** hoặc gọi inflate tiếp như thể dữ liệu vẫn hợp lệ. Bộ giải nén có trạng thái và nội dung nén có thể đã không nhất quán. Kết thúc lỗi và hủy frame hoặc áp dụng chiến lược khôi phục được protocol định nghĩa rõ.
+Per the API contract, input/output positions and byte totals may already have advanced when a data format error occurs. When logging, capture the current cursors and parser context; **do not roll back by manually decrementing position** or continue calling `inflate` as if the stream were still valid. The decompressor is stateful and its compressed state may now be inconsistent. Fail the operation and discard the frame or apply a protocol-defined recovery strategy.
 
-### Chọn đúng container zlib, raw DEFLATE hay GZIP
+### Choosing the right container: zlib, raw DEFLATE, or GZIP
 
-| Dữ liệu đang có | Cách xử lý thông thường |
+| Input format | Typical handling |
 | --- | --- |
-| Một luồng **zlib** có header/checksum | `new Inflater()`; thường khớp với `new Deflater()`/`DeflaterOutputStream` mặc định |
-| **Raw DEFLATE** không có zlib wrapper | `new Inflater(true)` nếu định dạng quy định; chú ý đặc thù native zlib với tùy chọn `nowrap` |
-| Một file hoặc member **GZIP** đầy đủ | `GZIPInputStream` hoặc parser GZIP tương ứng |
-| Một file **ZIP** có entry, metadata, header | `ZipInputStream`/`ZipFile` hoặc parser ZIP phù hợp |
+| A **zlib** stream with header/checksum | `new Inflater()`; typically matches default `new Deflater()`/`DeflaterOutputStream` |
+| **Raw DEFLATE** without zlib wrapper | `new Inflater(true)` when specified by format; note native zlib behavior with `nowrap` |
+| A full **GZIP** file or member | `GZIPInputStream` or an appropriate GZIP parser |
+| A **ZIP** file with entries, metadata, headers | `ZipInputStream`/`ZipFile` or an appropriate ZIP parser |
 
-**`new Inflater(true)` không có nghĩa tự động hiểu toàn bộ container GZIP/ZIP.** Nó giải nén raw DEFLATE; header/trailer và metadata của container cần được xử lý riêng. Đọc toàn bộ bytes `.gz` rồi cấp thẳng vào `new Inflater()` thường dẫn đến `DataFormatException` vì wrapper không đúng.
+**`new Inflater(true)` does not automatically understand full GZIP/ZIP containers.** It decompresses raw DEFLATE; container headers, trailers, and metadata must be handled separately. Feeding raw `.gz` bytes straight into `new Inflater()` typically throws `DataFormatException` due to the wrapper mismatch.
 
-### `end()` và tái sử dụng `reset()`
+### `end()` and reusing with `reset()`
 
-`Inflater` sử dụng tài nguyên của bộ giải nén và cần `end()` khi xong:
+`Inflater` holds decompressor resources and requires `end()` when finished:
 
 ```java
 Inflater inflater = new Inflater();
 try {
-    // setInput(...), inflate(...), kiểm tra finished()...
+    // setInput(...), inflate(...), check finished()...
 } finally {
     inflater.end();
 }
 ```
 
-Nếu muốn tái sử dụng đối tượng cho một **luồng nén độc lập khác**, gọi `reset()` để đặt lại trạng thái trước khi cung cấp dữ liệu mới. Không tự `reset()` ở giữa một stream còn chưa hoàn tất: làm vậy bỏ mất trạng thái cần thiết để giải nén tiếp. Khi đã gọi `end()`, không tiếp tục dùng đối tượng ấy.
+To reuse the object for **another independent compressed stream**, call `reset()` to reinitialize state before supplying new data. Never call `reset()` mid-way through an unfinished stream: doing so discards state needed to continue decompressing. Once `end()` is called, do not use that instance again.
 
-Không chia sẻ một instance `Inflater` cho nhiều thread thao tác đồng thời. Ngoài vấn đề trạng thái nội bộ, tài liệu `setInput(ByteBuffer)` quy định thay đổi contents/position/limit của buffer **đồng thời với `inflate`** là hành vi không xác định, có thể cho kết quả sai hoặc thất bại.
+Do not share a single `Inflater` instance across multiple threads operating concurrently. Beyond internal state issues, the `setInput(ByteBuffer)` documentation specifies that modifying the buffer's contents, position, or limit **concurrently with `inflate`** yields undefined behavior, risking wrong output or crashes.
 
-## 10. Độ an toàn bộ nhớ và tính đúng đắn khi xử lý dữ liệu không tin cậy
+## 10. Memory Safety and Correctness on Untrusted Data
 
-Dữ liệu DEFLATE có thể bung thành số byte lớn hơn rất nhiều kích thước nén. Ngay cả khi gọi `inflate(ByteBuffer)` từng lượt nhỏ, nếu cứ cộng kết quả vào `ByteArrayOutputStream` không giới hạn thì vẫn có thể hết bộ nhớ.
+DEFLATE data can expand to many times its compressed size. Even when calling `inflate(ByteBuffer)` in small increments, blindly appending to an unbounded `ByteArrayOutputStream` can still exhaust memory.
 
-Để xử lý an toàn:
+To process safely:
 
-1. Áp dụng giới hạn **tổng byte giải nén** trước khi lưu/ghi thêm đầu ra. Nếu có header khai báo kích thước giải nén, xác thực nó và vẫn kiểm tra kích thước thực trong quá trình xử lý.
-2. Giới hạn tổng byte nén đầu vào, tỷ lệ nở, thời gian xử lý và số frame tùy nguồn dữ liệu; không tin tưởng tuyệt đối thông tin kích thước do peer gửi.
-3. Phân biệt **luồng nén hoàn chỉnh** (`finished()`) với **byte đầu ra tạm thời** (`inflate` sinh `n` byte). Dữ liệu chưa hoàn tất/không qua checksum không nên được coi là payload đã xác thực.
-4. Không lấy `output.capacity()` làm số byte thực ghi; dùng giá trị trả về `inflate` và `output.position()`.
-5. Giữ lại byte đầu vào chưa tiêu thụ cho phần tiếp theo của giao thức; kiểm tra `getRemaining()` và `input.remaining()` trước khi giải phóng hoặc tái sử dụng buffer.
-6. Chỉ mutate `ByteBuffer` giữa các lời gọi inflate theo quy tắc quản lý dữ liệu; không thay đổi đồng thời.
-7. Bảo đảm mỗi stream nén có vòng đời đúng: `finished`/lỗi, `reset` khi cần một stream mới, `end` khi kết thúc tài nguyên.
+1. Enforce a limit on **total decompressed bytes** before storing or writing more output. If a header declares an uncompressed size, validate it and still enforce the actual byte count during decompression.
+2. Cap total compressed input bytes, expansion ratio, processing time, and frame count based on the data source; never trust peer-declared sizes blindly.
+3. Distinguish a **complete compressed stream** (`finished()`) from **provisional output bytes** (`inflate` emitting `n` bytes). Incomplete or checksum-unverified output should not be treated as a validated payload.
+4. Never use `output.capacity()` as actual bytes written; use `inflate`'s return value and `output.position()`.
+5. Preserve unconsumed input bytes for subsequent protocol framing; check `getRemaining()` and `input.remaining()` before freeing or reusing buffers.
+6. Only mutate `ByteBuffer` between inflate calls under explicit ownership rules; never mutate concurrently.
+7. Ensure proper lifecycle per compressed stream: `finished`/error, `reset` when starting a new stream, and `end` when releasing resources.
 
-**Ví dụ giới hạn output** trong quá trình ghi:
+**Example output cap** while writing:
 
 ```java
-int allowed = 1_000_000; // Giới hạn minh họa, phải phù hợp nghiệp vụ
+int allowed = 1_000_000; // Illustrative cap, must match business rules
 int alreadyWritten = result.size();
 int justProduced = produced;
 
@@ -592,75 +592,75 @@ if (justProduced > allowed - alreadyWritten) {
 }
 ```
 
-Bài toán an toàn không kết thúc ở việc dùng direct buffer; direct buffer có thể giảm một số thao tác copy giữa heap/native trong những hệ thống nhất định, nhưng không tự kiểm soát khối lượng dữ liệu, kiểm chứng CRC/Adler hay chống payload nén độc hại.
+Safety does not end with direct buffers; direct buffers may reduce certain heap/native copies in specific setups, yet they do not cap data volume, verify CRC/Adler checksums, or defend against maliciously crafted compressed payloads.
 
-## 11. Các lỗi hay gặp liên quan đến position
+## 11. Common Position-Related Bugs
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `inflate(output)` ghi vào vị trí sai | Output `position` chưa được thiết lập đúng trước khi ghi | Kiểm tra `position/limit`, dùng `clear`/`compact` theo chính sách quản lý dữ liệu |
-| Lấy dữ liệu từ output thấy 0 byte | Chưa `flip()` trước khi đọc hoặc đã `clear()` làm mất mốc dữ liệu | `inflate -> flip -> đọc -> clear` |
-| Có byte nén nhưng `needsInput()` đúng | Chunk đã cấp bị tiêu thụ hết; còn byte ở nguồn khác | Cấp chunk mới bằng `setInput`, không chờ buffer tự nạp |
-| Lặp vô hạn khi `inflate` trả 0 | Không xét `finished`/`needsInput`/`needsDictionary` hoặc output đầy | Kiểm tra trạng thái và tiến độ, tạo output trống/cấp input đúng |
-| Đọc tràn sang frame kế tiếp | Không giữ `input.remaining()` sau khi `finished` | Dùng các byte dư cho parser tầng ngoài |
-| Input từ channel không giải nén | Buffer còn ở write mode, `position` sau dữ liệu và `limit=capacity` | Gọi `flip()` trước `setInput` |
-| Mất byte chưa đọc sau khi `clear()` input | Dùng lại vùng chứa khi vẫn có dữ liệu chưa tiêu thụ | Chỉ refill khi thích hợp; bảo toàn phần dư bằng `compact`/slice/ownership rõ ràng |
-| Dùng `slice()` nhưng buffer gốc không tăng vị trí | Slice có position riêng | Theo dõi `slice.position()` và tự cập nhật parser gốc khi cần |
-| Cấp sai byte nén vào `Inflater` | Nhầm zlib/raw DEFLATE/GZIP/ZIP | Chọn đúng wrapper/API theo định dạng |
-| Kết quả giải nén có đủ byte nhưng `finished=false` | Luồng nén thiếu phần kết thúc/checksum hoặc cần input thêm | Không chấp nhận payload; đọc tiếp hoặc báo truncated stream |
-| `ReadOnlyBufferException` | Output `ByteBuffer` không cho ghi | Cấp buffer writable; input read-only vẫn có thể hợp lệ |
-| `DataFormatException` và position đã thay đổi | Trạng thái cập nhật trước khi phát hiện dữ liệu sai | Hủy/khôi phục frame theo protocol; không giả định transaction rollback |
-| Nhiều bộ nhớ dù dùng buffer nhỏ | Kết quả được tích lũy không giới hạn | Áp dụng output cap, streaming sink và giới hạn tài nguyên |
+| `inflate(output)` writes at wrong offset | Output `position` was not positioned properly before writing | Check `position/limit`, use `clear`/`compact` per data policy |
+| Reading output sees 0 bytes | Forgot `flip()` before reading, or called `clear()` discarding bounds | `inflate -> flip -> read -> clear` |
+| Compressed bytes exist yet `needsInput()` is true | Supplied chunk was consumed; remaining bytes are still in the source | Supply next chunk with `setInput`; do not expect buffer to refill itself |
+| Infinite loop when `inflate` returns 0 | Ignored `finished`/`needsInput`/`needsDictionary` or output full | Check state and progress; empty output or supply input properly |
+| Overread into next frame | Failed to inspect `input.remaining()` after `finished` | Hand leftover bytes back to outer protocol parser |
+| Channel input does not decompress | Buffer still in write mode with `position` after data and `limit=capacity` | Call `flip()` before `setInput` |
+| Lost unread bytes after `clear()` on input | Reused storage while unconsumed data remained | Refill only appropriately; preserve remainder with `compact`/slice/clear ownership |
+| Used `slice()` yet original buffer's position didn't move | Slice maintains its own position | Track `slice.position()` and update outer parser if needed |
+| Fed wrong compressed bytes to `Inflater` | Confused zlib/raw DEFLATE/GZIP/ZIP | Choose matching wrapper/API for the format |
+| Output has expected byte count yet `finished=false` | Compressed stream lacks trailer/checksum or needs more input | Do not accept payload; keep reading or report truncated stream |
+| `ReadOnlyBufferException` | Output `ByteBuffer` is not writable | Provide a writable buffer; read-only input is still fine |
+| `DataFormatException` yet positions changed | State updated before invalid data was hit | Abort/recover frame per protocol; do not assume transactional rollback |
+| High memory usage despite small buffers | Output accumulated unboundedly | Enforce output caps, streaming sinks, and resource limits |
 
-## 12. Tự kiểm tra (kèm đáp án)
+## 12. Self-Check (with Answers)
 
-**Câu 1.** `input.position()` ban đầu là 7, sau `inflater.inflate(output)` thành 12, trong khi hàm trả `produced=30`. Điều này có sai không?
+**Question 1.** `input.position()` starts at 7 and becomes 12 after `inflater.inflate(output)`, while the call returns `produced=30`. Is anything wrong?
 
-**Đáp án:** Không. Inflater đã tiêu thụ 5 byte **nén** và sinh 30 byte **giải nén**. Hai con số đo các miền dữ liệu khác nhau.
+**Answer:** No. Inflater consumed 5 **compressed** bytes and produced 30 **decompressed** bytes. The two numbers measure different domains.
 
-**Câu 2.** `inflate(ByteBuffer)` thành công và trả `17`. Nếu `output.position()` ban đầu là 3, sau lời gọi hợp lệ nó bằng bao nhiêu?
+**Question 2.** `inflate(ByteBuffer)` succeeds and returns `17`. If `output.position()` was initially 3, what is it after the valid call?
 
-**Đáp án:** **20**, miễn còn đủ chỗ trống để sinh 17 byte; API tăng output position đúng bằng số byte thực ghi.
+**Answer:** **20**, provided enough space remained for 17 bytes; the API advances output position by the exact bytes written.
 
-**Câu 3.** Có thể gọi `output.clear()` ngay khi `inflate(output)` trả 5 để chuẩn bị lượt tiếp không?
+**Question 3.** Can you call `output.clear()` immediately after `inflate(output)` returns 5 to prepare the next pass?
 
-**Đáp án:** Chỉ khi 5 byte vừa sinh **đã được tiêu thụ hoặc chuyển đi**. Nếu chưa, clear đặt lại marker và lượt inflate mới có thể ghi đè dữ liệu cũ.
+**Answer:** Only if those 5 newly emitted bytes **have already been consumed or copied elsewhere**. Otherwise `clear` resets the cursors and the next inflate pass may overwrite old data.
 
-**Câu 4.** `inflater.needsInput() == true` thì chắc chắn stream nén đã hoàn tất chưa?
+**Question 4.** If `inflater.needsInput() == true`, is the compressed stream guaranteed finished?
 
-**Đáp án:** **Chưa.** Cần kiểm tra `finished()`. Nếu nguồn thật sự EOF nhưng chưa finished, luồng nén bị cắt cụt/không hoàn chỉnh.
+**Answer:** **No.** You must check `finished()`. If the source is truly at EOF without `finished()`, the compressed stream is truncated/incomplete.
 
-**Câu 5.** Với `ByteBuffer.wrap(data, 5, 3)`, `position` và `limit` ban đầu là bao nhiêu?
+**Question 5.** For `ByteBuffer.wrap(data, 5, 3)`, what are the initial `position` and `limit`?
 
-**Đáp án:** `position=5`, `limit=8`, `remaining=3`. Muốn view có position 0, dùng `slice()` trên vùng phù hợp.
+**Answer:** `position=5`, `limit=8`, `remaining=3`. To get a view starting at position 0, call `slice()` on that window.
 
-**Câu 6.** Khi Inflater đã giải nén xong và `getRemaining() == 2`, hai byte còn lại có bị mất không?
+**Question 6.** Once Inflater finishes and `getRemaining() == 2`, are those two remaining bytes lost?
 
-**Đáp án:** Chưa. Chúng là byte chưa tiêu thụ trong buffer đầu vào hiện tại; với `setInput(ByteBuffer)`, position phản ánh phần đã tiêu thụ, nên caller có thể truy cập phần còn lại để xử lý trailer/frame tiếp theo theo protocol.
+**Answer:** No. They are unconsumed bytes in the current input buffer; with `setInput(ByteBuffer)`, position reflects consumed bytes, so the caller can read the remainder to handle trailers or subsequent protocol frames.
 
-**Câu 7.** Buffer input là `asReadOnlyBuffer()`; output là `ByteBuffer.allocateDirect(1024)`. Có được không?
+**Question 7.** The input buffer is `asReadOnlyBuffer()`; the output is `ByteBuffer.allocateDirect(1024)`. Is this valid?
 
-**Đáp án:** Có. Inflater chỉ đọc từ input nên input read-only hợp lệ; output direct vẫn writable. Nếu output là read-only, `inflate(ByteBuffer)` sẽ ném `ReadOnlyBufferException`.
+**Answer:** Yes. Inflater only reads from input so read-only input is valid; direct output is writable. If the output were read-only, `inflate(ByteBuffer)` would throw `ReadOnlyBufferException`.
 
-**Câu 8.** `inflate(output)` ném `DataFormatException`. Có chắc `input.position()` và `output.position()` chưa đổi?
+**Question 8.** `inflate(output)` throws `DataFormatException`. Are `input.position()` and `output.position()` guaranteed unchanged?
 
-**Đáp án:** Không. Theo Javadoc, các vị trí có thể đã tiến theo byte được tiêu thụ/sinh trước khi lỗi xảy ra. Không được giả định rollback.
+**Answer:** No. Per the Javadoc, positions may have advanced for bytes consumed/produced before the error occurred. Do not assume rollback.
 
-**Câu 9.** Một stream zlib bị thiếu hai byte checksum cuối, nhưng đã giải nén đủ số byte nội dung được dự đoán. Có được coi là thành công không?
+**Question 9.** A zlib stream is missing its last two checksum bytes, yet it has already decompressed the expected number of content bytes. Can it be treated as a success?
 
-**Đáp án:** Không. Phải xác nhận `finished()`; thiếu phần kết thúc hợp lệ có thể khiến `finished=false` dù số byte đầu ra đã đủ.
+**Answer:** No. You must confirm `finished()`; missing a valid trailer can leave `finished=false` even when all payload bytes were emitted.
 
-**Câu 10.** `new Inflater(true)` có tự giải mã mọi file `.gz` không?
+**Question 10.** Does `new Inflater(true)` automatically decode any `.gz` file?
 
-**Đáp án:** Không. Chế độ `nowrap=true` nhắm tới raw DEFLATE; GZIP có thêm header/trailer và metadata riêng. Dùng `GZIPInputStream` hoặc parser phù hợp cho GZIP đầy đủ.
+**Answer:** No. `nowrap=true` targets raw DEFLATE; GZIP includes extra headers/trailers and metadata. Use `GZIPInputStream` or an appropriate parser for full GZIP.
 
-## Tài liệu chuẩn còn áp dụng
+## Authoritative References Still Applicable
 
-- [Oracle Java SE 11 — Inflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Inflater.html): `setInput(ByteBuffer)`, `inflate(ByteBuffer)`, cách cập nhật position, `needsInput`, `finished`, `needsDictionary`, `getRemaining`, `end`.
-- [Oracle Java SE 25 — Inflater](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/Inflater.html): xác nhận các overload `ByteBuffer` và quy tắc position tiếp tục được hỗ trợ.
-- [Oracle Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `remaining`, `flip`, `clear`, `compact`, `slice` và `duplicate`.
-- [Oracle Java SE 11 — DeflaterOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/DeflaterOutputStream.html): tạo luồng zlib/DEFLATE nén trong ví dụ.
-- [Oracle Java SE 11 — DataFormatException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/DataFormatException.html): báo lỗi định dạng dữ liệu nén.
-- [Oracle Java SE 11 — GZIPInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPInputStream.html): đọc GZIP với wrapper/header/trailer phù hợp.
+- [Oracle Java SE 11 — Inflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Inflater.html): `setInput(ByteBuffer)`, `inflate(ByteBuffer)`, position updates, `needsInput`, `finished`, `needsDictionary`, `getRemaining`, `end`.
+- [Oracle Java SE 25 — Inflater](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/Inflater.html): confirms `ByteBuffer` overloads and position rules remain supported.
+- [Oracle Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `remaining`, `flip`, `clear`, `compact`, `slice`, and `duplicate`.
+- [Oracle Java SE 11 — DeflaterOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/DeflaterOutputStream.html): generating compressed zlib/DEFLATE streams in examples.
+- [Oracle Java SE 11 — DataFormatException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/DataFormatException.html): reporting compressed data format errors.
+- [Oracle Java SE 11 — GZIPInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPInputStream.html): reading GZIP with proper wrapper/header/trailer handling.
 
-**Ghi nhớ:** Khi truyền `ByteBuffer` cho `Inflater`, **input position đếm byte nén đã tiêu thụ; output position đếm byte đã giải nén được ghi**. Dùng `flip/clear` đúng chu kỳ, chỉ cấp thêm input khi cần, xử lý dữ liệu dư và xác nhận `finished()` trước khi tin rằng luồng nén hợp lệ.
+**Takeaway:** When passing `ByteBuffer`s to `Inflater`, **input position tracks consumed compressed bytes; output position tracks written decompressed bytes**. Follow the `flip/clear` cycle, supply more input only when needed, preserve trailing bytes, and confirm `finished()` before trusting that a compressed stream is valid.

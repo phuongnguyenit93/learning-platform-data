@@ -1,23 +1,23 @@
-# Map, filter, flatMap và mapMulti
+# Map, filter, flatMap, and mapMulti
 
-Trong Java 27, **Stream API** cho phép mô tả luồng biến đổi dữ liệu bằng một chuỗi thao tác: chọn phần tử cần giữ, biến đổi từng giá trị, trải phẳng những cấu trúc lồng nhau rồi tổng hợp kết quả. Bốn thao tác **`map`, `filter`, `flatMap` và `mapMulti`** có những vai trò khác nhau nhưng thường xuất hiện cùng nhau trong một pipeline.
+In Java 27, the **Stream API** lets you describe a data-transformation pipeline as a sequence of operations: selecting elements to keep, transforming each value, flattening nested structures, and aggregating results. The four operations **`map`, `filter`, `flatMap`, and `mapMulti`** serve distinct roles yet frequently appear together in a pipeline.
 
-Câu hỏi quan trọng khi chọn thao tác là: **mỗi phần tử đầu vào tạo ra bao nhiêu phần tử đầu ra?**
+The key question when choosing an operation is: **how many output elements does each input element produce?**
 
-| Thao tác | Ý nghĩa | Số phần tử tạo ra cho một đầu vào | Kiểu hàm nhận vào |
+| Operation | Meaning | Elements produced per input | Functional interface accepted |
 |---|---|---|---|
-| `map` | Biến đổi một phần tử thành một giá trị khác | Đúng 1 (có thể là `null` nếu mapper trả `null`) | `Function<T, R>` |
-| `filter` | Chỉ giữ phần tử thỏa điều kiện | 0 hoặc 1 | `Predicate<T>` |
-| `flatMap` | Biến phần tử thành một Stream và nối các Stream con | 0, 1 hoặc nhiều | `Function<T, Stream<R>>` |
-| `mapMulti` | Chủ động phát ra 0, 1 hoặc nhiều giá trị qua consumer | 0, 1 hoặc nhiều | `BiConsumer<T, Consumer<R>>` về mặt ý tưởng |
+| `map` | Transforms one element into another value | Exactly 1 (can be `null` if the mapper returns `null`) | `Function<T, R>` |
+| `filter` | Keeps only elements matching a condition | 0 or 1 | `Predicate<T>` |
+| `flatMap` | Converts an element into a Stream and concatenates the sub-streams | 0, 1, or many | `Function<T, Stream<R>>` |
+| `mapMulti` | Actively emits 0, 1, or many values through a consumer | 0, 1, or many | `BiConsumer<T, Consumer<R>>` conceptually |
 
-Với `mapMulti`, chữ ký tổng quát thực tế của `Stream` có wildcard, nhưng ý tưởng rất dễ nhớ: **nhận một phần tử và một đầu ra `Consumer`; gọi `accept` bao nhiêu lần thì phát ra bấy nhiêu giá trị**.
+For `mapMulti`, the actual generic signature on `Stream` uses wildcards, but the idea is easy to remember: **receive an element and an output `Consumer`; however many times you call `accept`, that many values are emitted**.
 
-`mapMulti` được đưa vào Java từ phiên bản 16; các thao tác còn lại đã là thành phần ổn định của Stream API từ lâu. Bài này chỉ sử dụng những API đã ổn định và vẫn áp dụng cho Java 27, không cần tính năng preview.
+`mapMulti` was introduced in Java 16; the other operations have long been stable components of the Stream API. This lesson uses only stable APIs that remain applicable to Java 27, with no preview features required.
 
-## 1. Nền tảng: nguồn dữ liệu, thao tác trung gian, thao tác kết thúc
+## 1. Foundations: Data Source, Intermediate Operations, Terminal Operations
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 import java.util.List;
@@ -32,13 +32,13 @@ List<String> cleaned = names.stream()
 System.out.println(cleaned); // [An, Bình, Chi]
 ```
 
-Pipeline có ba phần:
+The pipeline has three parts:
 
-1. **Nguồn:** `names.stream()` tạo Stream với phần tử từ danh sách.
-2. **Thao tác trung gian (*intermediate operations*):** `map` và `filter` mô tả các biến đổi. Chúng thường **lazy**: mới khai báo pipeline chưa có nghĩa đã duyệt toàn bộ nguồn.
-3. **Thao tác kết thúc (*terminal operation*):** `toList()` kích hoạt quá trình tiêu thụ Stream và thu kết quả.
+1. **Source:** `names.stream()` creates a Stream with elements from the list.
+2. **Intermediate operations:** `map` and `filter` describe transformations. They are usually **lazy**: declaring a pipeline does not mean the entire source has already been traversed.
+3. **Terminal operation:** `toList()` triggers Stream consumption and collects the result.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -46,27 +46,27 @@ flowchart LR
     B --> C["map(String::strip)"]
     C --> D["filter(not empty)"]
     D --> E["toList()"]
-    E --> F["List<String> kết quả"]
+    E --> F["Result List<String>"]
 ```
 
-Một Stream **không phải** là collection lưu dữ liệu mới ở mỗi bước. Nó biểu diễn phép tính trên nguồn; quá trình chạy thường xử lý tuần tự theo từng phần tử và hợp nhất các bước khi terminal operation yêu cầu. Không nên giả định mỗi thao tác trung gian tạo ngay một danh sách trung gian.
+A Stream is **not** a collection that stores new data at every step. It represents a computation over a source; execution usually proceeds sequentially element-by-element and fuses steps when the terminal operation demands results. Do not assume each intermediate operation immediately creates an intermediate list.
 
-### Chú ý về kết quả `toList()`
+### Note on the `toList()` Result
 
-`Stream.toList()` trả về danh sách **không thể sửa qua các thao tác cập nhật của `List`**. Nếu cần danh sách mutable, tạo bản sao rõ ràng:
+`Stream.toList()` returns a list that **cannot be modified through `List` mutation operations**. If you need a mutable list, make an explicit copy:
 
 ```java
 var editable = new java.util.ArrayList<>(cleaned);
 editable.add("Dũng");
 ```
 
-Ngược lại, `Collectors.toList()` không bảo đảm cụ thể kiểu triển khai, khả năng chỉnh sửa hay tính thread-safe của kết quả. Hãy chọn API dựa trên hợp đồng mong muốn, không dựa vào chi tiết tình cờ của một phiên bản JDK.
+By contrast, `Collectors.toList()` makes no specific guarantees about the implementation type, mutability, or thread-safety of the result. Choose an API based on the desired contract, not on accidental details of a specific JDK version.
 
-## 2. Ví dụ xuyên suốt: xử lý các đơn hàng
+## 2. Running Example: Processing Orders
 
-Ta sẽ dùng một mô hình dữ liệu nhỏ, hợp lệ với Java 27: đơn hàng có trạng thái thanh toán và danh sách dòng hàng. Một dòng hàng có mã sản phẩm và số lượng.
+We will use a small data model valid in Java 27: an order has a payment status and a list of line items. A line item has a product SKU and a quantity.
 
-Đoạn dưới đây là ví dụ **độc lập, có thể biên dịch và chạy**. Lưu vào `StreamTransformDemo.java`:
+The code below is a **self-contained, compilable, runnable** example. Save it to `StreamTransformDemo.java`:
 
 ```java
 import java.util.List;
@@ -77,10 +77,10 @@ public class StreamTransformDemo {
         Line {
             Objects.requireNonNull(sku, "sku");
             if (sku.isBlank()) {
-                throw new IllegalArgumentException("sku không được rỗng");
+                throw new IllegalArgumentException("sku must not be blank");
             }
             if (units <= 0) {
-                throw new IllegalArgumentException("units phải dương");
+                throw new IllegalArgumentException("units must be positive");
             }
         }
     }
@@ -141,14 +141,14 @@ public class StreamTransformDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```bash
 javac --release 27 StreamTransformDemo.java
 java StreamTransformDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 paidIds = [A1, A3]
@@ -157,26 +157,26 @@ bulkSkus = [book, sticker, notebook]
 totalUnits = 8
 ```
 
-Bốn câu truy vấn biểu thị bốn ý định:
+The four queries express four intents:
 
-- `filter(Order::paid)`: chỉ giữ những đơn đã thanh toán.
-- `map(Order::id)`: từ **một đơn** lấy **một mã đơn**.
-- `flatMap(order -> order.lines().stream())`: từ **một đơn** lấy ra **nhiều dòng hàng**.
-- `mapMulti(...)`: từ **một đơn** phát ra **những mã sản phẩm có số lượng đạt ngưỡng** mà không phải tạo một Stream con cho từng đơn.
+- `filter(Order::paid)`: keeps only paid orders.
+- `map(Order::id)`: extracts **one order ID** from **one order**.
+- `flatMap(order -> order.lines().stream())`: extracts **multiple line items** from **one order**.
+- `mapMulti(...)`: emits **product SKUs whose quantity meets a threshold** from **one order** without creating a sub-stream per order.
 
-Hai record kiểm tra bất biến ở constructor để ví dụ không phải phòng vệ liên tục với `null` hoặc số lượng âm. `List.copyOf(lines)` bảo vệ cấu trúc danh sách khỏi việc sửa trực tiếp sau khi tạo `Order`; tuy nhiên bản sao này là **shallow copy** đối với phần tử tham chiếu.
+Both records validate invariants in their constructors so the example does not need constant defensive checks against `null` or negative quantities. `List.copyOf(lines)` protects the list structure from direct modification after creating an `Order`; however, this copy is a **shallow copy** with respect to referenced elements.
 
-## 3. `map`: một giá trị đầu vào thành một giá trị đầu ra
+## 3. `map`: One Input Value to One Output Value
 
-Chữ ký cơ bản:
+Basic signature:
 
 ```java
 <R> Stream<R> map(Function<? super T, ? extends R> mapper)
 ```
 
-`map` nhận một hàm biến đổi và áp dụng hàm đó cho từng phần tử được tiêu thụ từ upstream. Nếu đầu vào có `n` phần tử và pipeline chạy hết, `map` tạo tương ứng `n` kết quả (một kết quả cho mỗi đầu vào); nó **không tự loại phần tử**.
+`map` accepts a transformation function and applies it to each element consumed from upstream. If the input has `n` elements and the pipeline runs to completion, `map` produces `n` corresponding results (one result per input); it **does not filter out elements itself**.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> ids = orders.stream()
@@ -184,7 +184,7 @@ List<String> ids = orders.stream()
         .toList();
 ```
 
-Kiểu dữ liệu của pipeline:
+Pipeline data types:
 
 ```text
 Stream<Order>
@@ -194,7 +194,7 @@ Stream<String>
 List<String>
 ```
 
-`map` có thể biến đổi kiểu:
+`map` can change element types:
 
 ```java
 record Product(String sku, int price) { }
@@ -209,7 +209,7 @@ List<Integer> prices = products.stream()
         .toList(); // [70000, 5000]
 ```
 
-Nếu đầu ra là giá trị số và tiếp theo cần tính tổng, `mapToInt` có thể giảm nhu cầu boxing so với `map` ra `Integer`:
+If the output is numeric and you next need to sum it, `mapToInt` can reduce boxing compared to `map` producing `Integer`:
 
 ```java
 int totalPrice = products.stream()
@@ -217,7 +217,7 @@ int totalPrice = products.stream()
         .sum(); // 75000
 ```
 
-`map` cũng có thể đổi một chuỗi thành dạng chuẩn hóa:
+`map` can also convert a string into a normalized form:
 
 ```java
 List<String> normalized = List.of("  Java  ", " STREAM ")
@@ -227,28 +227,28 @@ List<String> normalized = List.of("  Java  ", " STREAM ")
         .toList(); // [java, stream]
 ```
 
-Nếu quy tắc chuẩn hóa chữ cần kết quả độc lập locale, hãy dùng overload có `Locale.ROOT` khi cần. Đây là quyết định nghiệp vụ, không phải thuộc tính tự động của `map`.
+If case-normalization rules require locale-independent results, use the overload taking `Locale.ROOT` when needed. That is a business decision, not an automatic property of `map`.
 
-### `map` không phải `flatMap`
+### `map` Is Not `flatMap`
 
-Nếu từ một đơn hàng, mapper trả về **cả danh sách dòng hàng**, ta sẽ có một Stream chứa **những danh sách**:
+If, from an order, the mapper returns **the entire list of line items**, you will get a Stream containing **lists**:
 
 ```java
 Stream<List<Line>> nested = orders.stream()
         .map(Order::lines);
 ```
 
-`Stream<List<Line>>` **khác** `Stream<Line>`. Nếu cần mỗi dòng hàng trở thành một phần tử riêng của pipeline, `flatMap` hoặc `mapMulti` sẽ phù hợp hơn.
+`Stream<List<Line>>` is **different from** `Stream<Line>`. If you need each line item to become an individual element of the pipeline, `flatMap` or `mapMulti` is more appropriate.
 
-## 4. `filter`: giữ lại phần tử đạt điều kiện
+## 4. `filter`: Keeping Elements That Satisfy a Condition
 
-Chữ ký:
+Signature:
 
 ```java
 Stream<T> filter(Predicate<? super T> predicate)
 ```
 
-`filter` không thay đổi kiểu phần tử. Với mỗi phần tử được kiểm tra, nếu predicate trả `true` thì phần tử đi tiếp; ngược lại, phần tử bị bỏ khỏi pipeline.
+`filter` does not change the element type. For each inspected element, if the predicate returns `true`, the element continues downstream; otherwise, it is dropped from the pipeline.
 
 ```java
 List<Order> paidOrders = orders.stream()
@@ -256,7 +256,7 @@ List<Order> paidOrders = orders.stream()
         .toList();
 ```
 
-Có thể kết hợp nhiều điều kiện:
+Multiple conditions can be combined:
 
 ```java
 List<Line> largeLines = orders.stream()
@@ -265,21 +265,21 @@ List<Line> largeLines = orders.stream()
         .toList();
 ```
 
-Hai kiểu viết sau tương đương về điều kiện logic khi các predicate không có side effect:
+The following two styles are logically equivalent when predicates have no side effects:
 
 ```java
 .filter(order -> order.paid() && !order.lines().isEmpty())
 
-// Hoặc:
+// Or:
 .filter(Order::paid)
 .filter(order -> !order.lines().isEmpty())
 ```
 
-Tách thành các `filter` riêng có thể dễ đọc hơn khi quy tắc nghiệp vụ có tên rõ ràng; hợp nhất có thể phù hợp nếu điều kiện ngắn và cùng một khái niệm.
+Splitting into separate `filter` calls can be easier to read when business rules have distinct names; combining them can be suitable when the condition is short and represents a single concept.
 
-### Thứ tự `filter` và `map`
+### Order of `filter` and `map`
 
-Lọc sớm có thể tránh tạo kết quả chuyển đổi không cần thiết:
+Filtering early can avoid producing unnecessary transformation results:
 
 ```java
 orders.stream()
@@ -288,26 +288,26 @@ orders.stream()
         .toList();
 ```
 
-Không phải lúc nào hoán đổi hai thao tác cũng giữ nguyên ý nghĩa:
+Swapping these two operations does not always preserve meaning:
 
-- Nếu lọc theo thuộc tính của **đơn hàng**, hãy `filter` trước khi `map` sang mã đơn.
-- Nếu lọc theo kết quả **đã chuẩn hóa**, thường phải `map` trước rồi mới `filter`.
-- Nếu mapper/predicate có side effect hoặc có thể ném exception, thay đổi thứ tự có thể thay đổi hành vi. Hãy tránh side effect trong intermediate operations.
+- If filtering by a property of the **order**, `filter` before `map`-ping to the order ID.
+- If filtering by the **normalized result**, you usually must `map` first and then `filter`.
+- If the mapper/predicate has side effects or can throw exceptions, changing the order can change behavior. Avoid side effects in intermediate operations.
 
-`filter` không phải phép kiểm tra/ép kiểu tổng quát. Ví dụ lọc bằng `instanceof String` rồi ép kiểu trong `map` đôi khi hợp lệ, nhưng hãy ưu tiên API kiểu rõ ràng và các pattern của Java khi mô hình cần phân loại biến thể.
+`filter` is not a general type-checking/casting construct. For instance, filtering with `instanceof String` and then casting in `map` is sometimes valid, but prefer strongly typed APIs and Java pattern matching when the model needs variant classification.
 
-## 5. `flatMap`: ánh xạ sang Stream và trải phẳng một cấp
+## 5. `flatMap`: Mapping to a Stream and Flattening One Level
 
-Chữ ký cho `Stream<T>`:
+Signature for `Stream<T>`:
 
 ```java
 <R> Stream<R> flatMap(
         Function<? super T, ? extends Stream<? extends R>> mapper)
 ```
 
-Mapper của `flatMap` trả về **một Stream con** cho từng phần tử upstream. `flatMap` nối nội dung các Stream con thành một pipeline kết quả. Số phần tử tạo ra từ một đầu vào có thể là **0, 1 hoặc nhiều**.
+`flatMap`'s mapper returns **a sub-stream** for each upstream element. `flatMap` concatenates the contents of the sub-streams into one result pipeline. The number of elements produced from one input can be **0, 1, or many**.
 
-Ví dụ cần lấy mọi mã sản phẩm từ các đơn:
+Example extracting all product SKUs from orders:
 
 ```java
 List<String> allSkus = orders.stream()
@@ -316,7 +316,7 @@ List<String> allSkus = orders.stream()
         .toList();
 ```
 
-So sánh trực quan:
+Visual comparison:
 
 ```text
 Order A1 -> [book, sticker, pen]
@@ -332,11 +332,11 @@ flatMap(order -> order.lines().stream()):
     [book, sticker, pen, eraser, notebook]
 ```
 
-`flatMap` **trải phẳng một cấp tại nơi áp dụng**, không phải một lời gọi tự động đệ quy qua mọi lớp lồng nhau. Với `List<List<List<String>>>`, có thể cần hai phép `flatMap` để tạo `Stream<String>`.
+`flatMap` **flattens one level where applied**, not automatically and recursively across all nested layers. For `List<List<List<String>>>`, two `flatMap` operations may be needed to produce a `Stream<String>`.
 
-### Một đầu vào không tạo phần tử nào
+### One Input Producing No Elements
 
-`flatMap` có thể trả `Stream.empty()`:
+`flatMap` can return `Stream.empty()`:
 
 ```java
 List<String> selected = orders.stream()
@@ -346,7 +346,7 @@ List<String> selected = orders.stream()
         .toList();
 ```
 
-Đoạn này hợp lệ nhưng trong trường hợp chỉ chọn hoặc loại một đơn rồi lấy mã, `filter` + `map` thường rõ ràng hơn:
+This snippet is valid, but when merely selecting or excluding an order and then taking its ID, `filter` + `map` is usually clearer:
 
 ```java
 List<String> selected = orders.stream()
@@ -355,11 +355,11 @@ List<String> selected = orders.stream()
         .toList();
 ```
 
-Dùng `flatMap` khi bản chất mỗi phần tử **thực sự chứa hoặc tạo ra một tập kết quả**: danh sách thành phần, các dòng sự kiện, các phần tử phân rã, v.v.
+Use `flatMap` when each element **genuinely contains or produces a collection of results**: component lists, event lines, decomposed elements, and so on.
 
-### Kết hợp với `Optional.stream()`
+### Combining with `Optional.stream()`
 
-Một mapper có thể trả `Optional<T>` cho trường hợp có hoặc không có giá trị. Từ Java 9, `Optional.stream()` cho phép đưa giá trị hiện diện vào Stream và bỏ qua trường hợp rỗng:
+A mapper may return `Optional<T>` when a value may or may not exist. Since Java 9, `Optional.stream()` lets you feed a present value into a Stream and skip empty cases:
 
 ```java
 import java.util.List;
@@ -387,26 +387,26 @@ public class OptionalParsingDemo {
 }
 ```
 
-Ví dụ này độc lập với `StreamTransformDemo`; lưu vào `OptionalParsingDemo.java` nếu muốn biên dịch riêng. Mỗi `Optional.empty()` trở thành Stream rỗng, còn mỗi `Optional.of(number)` tạo một phần tử trong kết quả.
+This example is independent of `StreamTransformDemo`; save it to `OptionalParsingDemo.java` if you want to compile it separately. Each `Optional.empty()` becomes an empty Stream, while each `Optional.of(number)` produces one element in the result.
 
-**Lưu ý:** `Optional.empty()` biểu thị không có giá trị. Nếu dữ liệu không hợp lệ là **lỗi cần báo ra**, đừng âm thầm đổi mọi lỗi thành Optional rỗng; chọn cách báo lỗi rõ ràng theo hợp đồng.
+**Note:** `Optional.empty()` represents absence of a value. If invalid data is an **error that needs to be reported**, do not silently turn every error into an empty Optional; choose explicit error reporting per your contract.
 
-### Vòng đời Stream con
+### Sub-Stream Lifecycle
 
-Theo hợp đồng `flatMap`, các Stream được mapper trả về sẽ được **đóng sau khi nội dung của chúng được đưa vào pipeline**. Không nên giữ hoặc tái sử dụng các Stream con đó ở nơi khác. Với nguồn chứa tài nguyên I/O, đóng Stream tổng đúng cách (ví dụ bằng `try`-with-resources) vẫn là trách nhiệm quan trọng của người gọi; việc tạo một Stream không có nghĩa tài nguyên tự động đóng ở mọi trường hợp.
+Under the `flatMap` contract, Streams returned by the mapper are **closed after their contents have been placed into the pipeline**. You should not retain or reuse those sub-streams elsewhere. For sources holding I/O resources, properly closing the outer Stream (for instance with `try`-with-resources) remains the caller's critical responsibility; creating a Stream does not mean resources are automatically closed in all cases.
 
-## 6. `mapMulti`: phát trực tiếp nhiều giá trị từ một phần tử
+## 6. `mapMulti`: Emitting Multiple Values Directly from One Element
 
-`mapMulti` là thao tác trung gian có thể phát ra **không, một hoặc nhiều giá trị** từ mỗi phần tử đầu vào, tương tự `flatMap` về số lượng đầu ra. Khác biệt nằm ở cách viết mapper:
+`mapMulti` is an intermediate operation that can emit **zero, one, or many values** from each input element, similar to `flatMap` in output cardinality. The difference lies in how the mapper is written:
 
 ```java
 <R> Stream<R> mapMulti(
         BiConsumer<? super T, ? super Consumer<R>> mapper)
 ```
 
-Ở mỗi lời gọi mapper, tham số thứ nhất là giá trị đầu vào; tham số thứ hai là một `Consumer<R>` để phát giá trị đầu ra. Gọi `out.accept(value)` một lần thì phát một giá trị. Không gọi `accept` thì không phát giá trị; gọi nhiều lần thì tạo nhiều giá trị.
+On each mapper invocation, the first parameter is the input value; the second parameter is a `Consumer<R>` for emitting output values. Calling `out.accept(value)` once emits one value. Not calling `accept` emits no value; calling it multiple times produces multiple values.
 
-Ví dụ chỉ phát mã sản phẩm có số lượng ít nhất 2:
+Example emitting only product SKUs with quantity at least 2:
 
 ```java
 List<String> bulkSkus = orders.stream()
@@ -421,13 +421,13 @@ List<String> bulkSkus = orders.stream()
         .toList();
 ```
 
-Với một đơn có ba dòng, mapper có thể gọi `accept` hai lần; đơn khác không có dòng đạt điều kiện có thể không phát giá trị nào.
+For an order with three lines, the mapper might call `accept` twice; another order with no qualifying lines might emit nothing at all.
 
-### So sánh trực tiếp với `flatMap`
+### Direct Comparison with `flatMap`
 
-Hai pipeline sau có cùng kết quả trên dữ liệu hợp lệ ở phần 2.
+The following two pipelines produce the same result on the valid data in Section 2.
 
-**Cách dùng `flatMap`:**
+**Using `flatMap`:**
 
 ```java
 List<String> result = orders.stream()
@@ -438,7 +438,7 @@ List<String> result = orders.stream()
         .toList();
 ```
 
-**Cách dùng `mapMulti`:**
+**Using `mapMulti`:**
 
 ```java
 List<String> result = orders.stream()
@@ -453,11 +453,11 @@ List<String> result = orders.stream()
         .toList();
 ```
 
-`flatMap` diễn đạt “một phần tử trở thành một Stream con”, rồi dùng thêm các thao tác Stream trên từng Stream con. `mapMulti` diễn đạt “một phần tử chủ động phát một số giá trị qua consumer”; không cần tạo Stream con trong mã ứng dụng.
+`flatMap` expresses "one element becomes a sub-stream," and then applies further Stream operations on each sub-stream. `mapMulti` expresses "one element actively emits some values through a consumer," without needing to construct a sub-stream in application code.
 
-`mapMulti` thường hữu ích khi từ mỗi phần tử có **rất ít hoặc không có** kết quả, hoặc thao tác phát kết quả gồm nhiều nhánh điều kiện. Đây không phải bảo đảm hiệu năng tuyệt đối: cách thực hiện mặc định của `mapMulti` trong một số implementation có thể sử dụng bộ đệm trung gian. Hãy đo trên workload thật nếu hiệu năng là lý do chính.
+`mapMulti` is often helpful when each element yields **very few or zero** results, or when emitting results involves multiple conditional branches. This is not an absolute performance guarantee: default `mapMulti` execution in some implementations may use an intermediate buffer. Benchmark on real workloads if performance is the primary motivation.
 
-### Ví dụ nhóm từ khóa: số lượng đầu ra thay đổi
+### Keyword Groups Example: Varying Output Counts
 
 ```java
 List<List<String>> groups = List.of(
@@ -478,15 +478,15 @@ System.out.println(words);
 // [java, stream, map, filter, flatMap]
 ```
 
-Một nhóm rỗng phát 0 phần tử, nhóm thứ nhất phát 2, nhóm thứ ba phát 3. Tuy nhiên, với mục tiêu **chỉ trải phẳng list lồng nhau**, `groups.stream().flatMap(List::stream)` ngắn gọn hơn và thường dễ đọc hơn.
+An empty group emits 0 elements, the first group emits 2, and the third emits 3. However, when the goal is **simply flattening nested lists**, `groups.stream().flatMap(List::stream)` is shorter and usually easier to read.
 
-### Không giữ lại consumer cho lần sử dụng sau
+### Do Not Retain the Consumer for Later Use
 
-Consumer được truyền vào mapper của `mapMulti` **chỉ được sử dụng trong thời gian mapper đang được gọi**. Không lưu `out` vào field hoặc collection để gọi `accept` từ tác vụ chạy sau, không gửi nó vào callback bất đồng bộ. `mapMulti` không phải một cơ chế publish/subscribe hay event emitter có vòng đời độc lập với Stream.
+The consumer passed into `mapMulti`'s mapper **must only be used while the mapper invocation is active**. Do not store `out` in a field or collection to call `accept` from a later task, and do not pass it into an asynchronous callback. `mapMulti` is not a publish/subscribe mechanism or an event emitter with a lifecycle independent of the Stream.
 
-## 7. Suy luận kiểu và pattern matching với `mapMulti`
+## 7. Type Inference and Pattern Matching with `mapMulti`
 
-Kiểu `R` của `mapMulti` có thể không được compiler suy luận như bạn muốn khi lambda không có kiểu rõ ràng. Cú pháp **type witness** giúp xác định kiểu kết quả:
+The `R` type of `mapMulti` may not be inferred by the compiler as desired when the lambda lacks explicit types. **Type witness** syntax helps specify the result type:
 
 ```java
 List<String> ids = orders.stream()
@@ -498,9 +498,9 @@ List<String> ids = orders.stream()
         .toList();
 ```
 
-`.<String>mapMulti` chỉ rõ Stream đầu ra là `Stream<String>`. Nếu thiếu thông tin này trong một số chuỗi biểu thức, compiler có thể suy luận kiểu quá rộng như `Object`, dẫn đến lỗi khi gán vào `List<String>` hoặc gọi phương thức dành riêng cho `String`.
+`.<String>mapMulti` explicitly specifies the output Stream as `Stream<String>`. Without this hint in some expression chains, the compiler may infer an overly broad type like `Object`, causing errors when assigning to `List<String>` or calling `String`-specific methods.
 
-Một cách khác là khai báo kiểu của các tham số lambda:
+An alternative is declaring explicit types on the lambda parameters:
 
 ```java
 List<String> ids = orders.stream()
@@ -512,11 +512,11 @@ List<String> ids = orders.stream()
         .toList();
 ```
 
-Không cần dùng cả hai kỹ thuật khi compiler đã suy luận đúng; chọn cách rõ ràng và phù hợp với quy ước dự án.
+You do not need both techniques when the compiler already infers properly; choose the clearer approach consistent with your project conventions.
 
-### Lọc theo kiểu và phát giá trị đã được kiểm tra
+### Type Filtering and Emitting Checked Values
 
-`mapMulti` kết hợp được với pattern matching for `instanceof`:
+`mapMulti` pairs nicely with pattern matching for `instanceof`:
 
 ```java
 List<Object> values = List.of("Java", 42, "  ", "Stream", 3.14);
@@ -532,21 +532,21 @@ List<String> words = values.stream()
 System.out.println(words); // [Java, Stream]
 ```
 
-Đoạn này trích đúng các chuỗi có nội dung từ nguồn hỗn hợp mà không cần cast thủ công. Trong ứng dụng thực tế, mô hình dữ liệu có kiểu rõ ràng vẫn nên được ưu tiên hơn lưu nhiều kiểu tùy ý trong `List<Object>`.
+This snippet extracts precisely non-blank strings from a mixed source without manual casting. In real applications, a strongly typed data model should still be preferred over storing arbitrary mixed types in `List<Object>`.
 
-## 8. Primitive Stream: `mapToInt`, `flatMapToInt` và `mapMultiToInt`
+## 8. Primitive Streams: `mapToInt`, `flatMapToInt`, and `mapMultiToInt`
 
-Khi cần tính tổng, trung bình hay thống kê dữ liệu số, Stream có các biến thể primitive: `IntStream`, `LongStream` và `DoubleStream`. Chúng giúp giảm boxing/unboxing so với việc đưa mọi số qua wrapper như `Integer`.
+When computing sums, averages, or numeric statistics, Stream provides primitive variants: `IntStream`, `LongStream`, and `DoubleStream`. They reduce boxing/unboxing compared to passing every number through wrappers like `Integer`.
 
-| Mục tiêu | API | Kết quả |
+| Goal | API | Result |
 |---|---|---|
-| Một đầu vào `T` thành đúng một `int` | `mapToInt(ToIntFunction<T>)` | `IntStream` |
-| Một `T` thành một Stream con chứa 0..n `int` | `flatMapToInt(...)` | `IntStream` |
-| Một `T` phát 0..n `int` qua `IntConsumer` | `mapMultiToInt(...)` | `IntStream` |
-| Cộng các giá trị | `IntStream.sum()` | `int` |
-| Lấy thống kê tổng hợp | `IntStream.summaryStatistics()` | `IntSummaryStatistics` |
+| One input `T` to exact one `int` | `mapToInt(ToIntFunction<T>)` | `IntStream` |
+| One `T` to a sub-stream of 0..n `int` | `flatMapToInt(...)` | `IntStream` |
+| One `T` emits 0..n `int` via `IntConsumer` | `mapMultiToInt(...)` | `IntStream` |
+| Sum values | `IntStream.sum()` | `int` |
+| Get summary statistics | `IntStream.summaryStatistics()` | `IntSummaryStatistics` |
 
-Từ ví dụ đơn hàng, có thể dùng `flatMap` và `mapToInt`:
+From the order example, you can use `flatMap` and `mapToInt`:
 
 ```java
 int totalUnits = orders.stream()
@@ -556,7 +556,7 @@ int totalUnits = orders.stream()
         .sum();
 ```
 
-Hoặc phát trực tiếp các số nguyên bằng `mapMultiToInt`:
+Or emit integers directly with `mapMultiToInt`:
 
 ```java
 int totalUnits = orders.stream()
@@ -569,13 +569,13 @@ int totalUnits = orders.stream()
         .sum();
 ```
 
-`mapMultiToInt` trả về `IntStream`; tương tự có `mapMultiToLong` và `mapMultiToDouble`. Không cần tạo `Stream<Integer>` trước khi cộng.
+`mapMultiToInt` returns `IntStream`; similarly there are `mapMultiToLong` and `mapMultiToDouble`. There is no need to create `Stream<Integer>` before summing.
 
-**Chú ý tràn số:** `IntStream.sum()` trả về `int`. Với số lượng có thể rất lớn, có thể chuyển sang `long` bằng `mapToLong`, nhưng `long` cũng có giới hạn. Khi yêu cầu phát hiện tràn số bắt buộc, cần chọn phép cộng có kiểm tra tràn hoặc kiểu số phù hợp. Ví dụ này tính **đơn vị sản phẩm**, không phải số tiền; hệ thống tiền tệ không nên dùng `double` khi cần tính chính xác thập phân.
+**Overflow note:** `IntStream.sum()` returns `int`. For potentially very large counts, you can switch to `long` using `mapToLong`, though `long` also has limits. When overflow detection is mandatory, choose checked addition or a suitable numeric type. This example counts **product units**, not monetary amounts; monetary systems should not use `double` when exact decimal precision is needed.
 
-## 9. Lazy evaluation, short-circuit và Stream dùng một lần
+## 9. Lazy Evaluation, Short-Circuiting, and Single-Use Streams
 
-`map`, `filter`, `flatMap` và `mapMulti` đều là **intermediate operations**: bản thân việc ghép pipeline không chạy toàn bộ nguồn.
+`map`, `filter`, `flatMap`, and `mapMulti` are all **intermediate operations**: composing the pipeline itself does not traverse the entire source.
 
 ```java
 List<String> source = List.of("java", "stream");
@@ -584,12 +584,12 @@ var pipeline = source.stream()
         .map(String::toUpperCase)
         .filter(word -> word.length() > 4);
 
-// Chưa có terminal operation.
+// No terminal operation yet.
 List<String> result = pipeline.toList();
 System.out.println(result); // [STREAM]
 ```
 
-Các terminal operations ngắt sớm như `anyMatch`, `findFirst` hoặc `limit` trong pipeline có thể chỉ cần tiêu thụ một phần nguồn:
+Short-circuiting terminal or pipeline operations like `anyMatch`, `findFirst`, or `limit` may consume only part of the source:
 
 ```java
 boolean hasLargeLine = orders.stream()
@@ -598,16 +598,16 @@ boolean hasLargeLine = orders.stream()
         .anyMatch(line -> line.units() >= 3);
 ```
 
-`anyMatch` có thể dừng khi đã tìm được dòng phù hợp; không nhất thiết xử lý toàn bộ danh sách đơn hàng.
+`anyMatch` can stop once a matching line is found; it does not necessarily process the entire list of orders.
 
-### Không dựa vào side effect của phép biến đổi
+### Do Not Rely on Transformation Side Effects
 
-Stream được phép thực hiện các tối ưu không làm thay đổi kết quả quan sát được theo hợp đồng. Một pipeline chỉ dùng `map` rồi `count()` trên nguồn có kích thước biết trước có thể được tối ưu để không cần gọi mapper:
+Streams are allowed to perform optimizations that do not change the observable result under the contract. A pipeline using only `map` followed by `count()` on a known-size source may be optimized so the mapper is never invoked:
 
 ```java
 long count = List.of("a", "b", "c").stream()
         .map(s -> {
-            // Không được dựa vào việc dòng này luôn chạy!
+            // Never rely on this line always executing!
             System.out.println("mapping " + s);
             return s.toUpperCase();
         })
@@ -616,31 +616,31 @@ long count = List.of("a", "b", "c").stream()
 System.out.println(count); // 3
 ```
 
-Vì `map` không làm thay đổi số lượng phần tử, trong trường hợp này việc đếm có thể không phải thực hiện phép biến đổi. Không đặt thao tác ghi database, gửi email, cập nhật trạng thái hay kiểm tra bảo mật **bắt buộc xảy ra** trong `map`/`filter`/`flatMap`.
+Because `map` does not change element count, in this case counting may not need to execute the transformation. Never place database writes, email sending, state updates, or security checks that **must happen** inside `map`/`filter`/`flatMap`.
 
-### Không tái sử dụng một Stream đã tiêu thụ
+### Do Not Reuse a Consumed Stream
 
 ```java
 var stream = orders.stream();
 
 long count = stream.count();
-// stream.map(Order::id).toList(); // Sai: stream đã tiêu thụ.
+// stream.map(Order::id).toList(); // Wrong: stream already consumed.
 ```
 
-Muốn truy vấn khác, hãy tạo Stream mới từ nguồn có thể duyệt lại:
+To run another query, create a new Stream from a re-traversable source:
 
 ```java
 long count = orders.stream().count();
 List<String> ids = orders.stream().map(Order::id).toList();
 ```
 
-Stream gắn với tài nguyên I/O có thể không thể tạo lại tùy ý; cần xét vòng đời và khả năng đọc lại của nguồn.
+Streams backed by I/O resources may not be arbitrarily recreatable; consider lifecycle and source re-readability.
 
-## 10. Encounter order, stateful operations và nguyên tắc non-interference
+## 10. Encounter Order, Stateful Operations, and Non-Interference
 
-Với nguồn `List` có thứ tự và stream tuần tự, những thao tác như `map`, `filter`, `flatMap` và `mapMulti` bảo toàn thứ tự gặp phù hợp với hợp đồng Stream. Các giá trị được mapper của `mapMulti` phát từ một phần tử xuất hiện theo trình tự `accept` tương ứng.
+With an ordered `List` source and sequential stream, operations such as `map`, `filter`, `flatMap`, and `mapMulti` preserve encounter order in accordance with the Stream contract. Values emitted by `mapMulti`'s mapper for a single element appear in the corresponding `accept` call order.
 
-Tuy nhiên, các thao tác như `sorted`, `distinct` hoặc `limit` thay đổi thứ tự, số lượng hoặc cách tiêu thụ dữ liệu. `sorted` và `distinct` là những intermediate operations **có trạng thái** (*stateful*), có thể cần giữ dữ liệu trung gian.
+However, operations such as `sorted`, `distinct`, or `limit` alter ordering, count, or consumption behavior. `sorted` and `distinct` are **stateful** intermediate operations and may need to retain intermediate data.
 
 ```java
 List<String> sortedSkus = orders.stream()
@@ -652,45 +652,45 @@ List<String> sortedSkus = orders.stream()
         .toList();
 ```
 
-Ở đây `distinct` loại trùng theo `equals`, `sorted` xếp theo thứ tự tự nhiên của `String`. Khi kết quả gửi ra người dùng hoặc dịch vụ khác, cần thống nhất có muốn giữ encounter order hay sắp xếp lại.
+Here `distinct` deduplicates using `equals`, and `sorted` orders by `String`'s natural ordering. When returning results to users or other services, agree on whether to preserve encounter order or re-sort.
 
-### Không sửa nguồn trong lúc thực thi Stream
+### Do Not Modify the Source While Executing a Stream
 
-Các hàm dùng trong Stream nói chung cần **non-interfering** (không làm thay đổi nguồn dữ liệu đang stream) và **stateless** (không phụ thuộc trạng thái mutable giữa các phần tử).
+Functions passed to a Stream generally must be **non-interfering** (do not modify the underlying stream source) and **stateless** (do not depend on mutable state shared across elements).
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 List<String> names = new java.util.ArrayList<>(
         List.of("An", "Bình", "Chi")
 );
 
-// Không đúng:
+// Incorrect:
 // names.stream().map(name -> {
-//     names.add(name + "!"); // sửa nguồn đang được duyệt
+//     names.add(name + "!"); // modifies the source being traversed
 //     return name;
 // }).toList();
 ```
 
-Việc sửa cấu trúc của collection nguồn từ mapper có thể gây lỗi hoặc kết quả không đáng tin cậy. Hãy tạo collection kết quả riêng, hoặc dùng vòng lặp có chủ đích nếu cần cập nhật trạng thái.
+Modifying the structure of the source collection from a mapper can cause errors or unreliable results. Create a separate result collection, or use an explicit loop if state updates are required.
 
-Khi cần tổng hợp, ưu tiên `sum`, `reduce` hoặc `collect` phù hợp thay vì thay đổi một biến đếm/list mutable dùng chung trong lambda; đặc biệt nếu định dùng parallel streams.
+When aggregating, prefer `sum`, `reduce`, or an appropriate `collect` instead of mutating a shared counter/mutable list inside lambdas—especially if planning to use parallel streams.
 
-## 11. `null`, dữ liệu rỗng và lỗi trong mapper
+## 11. `null`, Empty Data, and Mapper Errors
 
-Cách mỗi toán tử xử lý `null` là một điểm dễ nhầm.
+How each operator handles `null` is a common source of confusion.
 
-| Trường hợp | Hành vi quan trọng |
+| Case | Key Behavior |
 |---|---|
-| `map` trả về `null` | `null` có thể tiếp tục là một phần tử của Stream nếu các thao tác downstream chấp nhận |
-| `filter` gặp phần tử `null` | Predicate phải tự xử lý null nếu nguồn có thể chứa null |
-| Mapper của `flatMap` trả **Stream null** | Được xử lý như một Stream rỗng theo hợp đồng `Stream.flatMap` |
-| Stream con của `flatMap` chứa phần tử `null` | Phần tử null không tự động bị loại |
-| `mapMulti` phát `out.accept(null)` | Có thể đưa giá trị null xuống downstream; không nên làm nếu miền không chấp nhận null |
-| `Stream.toList()` | Danh sách kết quả không thể sửa; đừng giả định nó kiểm tra và loại null |
-| `List.copyOf(...)` và `List.of(...)` | Từ chối phần tử null; không tương đương `Stream.toList()` |
+| `map` returns `null` | `null` can continue as a Stream element if downstream operations accept it |
+| `filter` encounters a `null` element | The predicate must handle null itself if the source can contain null |
+| `flatMap` mapper returns a **null Stream** | Treated as an empty Stream under the `Stream.flatMap` contract |
+| `flatMap` sub-stream contains `null` elements | Null elements are not automatically removed |
+| `mapMulti` emits `out.accept(null)` | Can pass null downstream; avoid if the domain forbids null |
+| `Stream.toList()` | Result list is unmodifiable; do not assume it checks and removes null |
+| `List.copyOf(...)` and `List.of(...)` | Reject null elements; not equivalent to `Stream.toList()` |
 
-Nếu miền dữ liệu quy định “không có null”, nên kiểm tra tại ranh giới hoặc lọc rõ ràng trước khi gọi các phương thức như `String::strip`:
+If the data domain specifies "no nulls," validate at the boundary or filter explicitly before calling methods such as `String::strip`:
 
 ```java
 import java.util.ArrayList;
@@ -710,11 +710,11 @@ List<String> normalized = raw.stream()
 System.out.println(normalized); // [Java, Stream]
 ```
 
-`List.of` không thích hợp để dựng `raw` ở ví dụ này, vì nó cấm chứa null. Các nguồn bất biến và API mới nên ưu tiên ngăn null từ đầu thay vì đưa giá trị không rõ nghĩa sâu vào pipeline.
+`List.of` is not suitable for building `raw` in this example because it forbids null elements. Immutable sources and newer APIs should prefer preventing null upfront rather than passing ambiguous values deep into a pipeline.
 
-### Không dùng `flatMap` trả `null` như quy ước của ứng dụng
+### Do Not Return `null` from `flatMap` as an Application Convention
 
-Hợp đồng `flatMap` cho phép mapper trả Stream null và xem đó như Stream rỗng, nhưng cách viết rõ hơn là `Stream.empty()`:
+The `flatMap` contract allows the mapper to return a null Stream and treats it as an empty Stream, but the clearer style is `Stream.empty()`:
 
 ```java
 Stream<String> words = Stream.of("A B", "", "C")
@@ -723,13 +723,13 @@ Stream<String> words = Stream.of("A B", "", "C")
                 : java.util.Arrays.stream(s.split(" ")));
 ```
 
-Khi mỗi phần tử chỉ tạo 0 hoặc 1 giá trị, `filter` + `map` thường đơn giản hơn. Khi dữ liệu bị lỗi, hãy dùng exception hoặc một kiểu kết quả rõ ràng thay vì “nuốt” lỗi bằng Stream rỗng nếu bên gọi cần biết thao tác thất bại.
+When each element produces only 0 or 1 value, `filter` + `map` is usually simpler. When data is invalid, use an exception or an explicit result type rather than "swallowing" errors with an empty Stream if the caller needs to know the operation failed.
 
-## 12. Nguồn I/O: xử lý lazy nhưng vẫn phải đóng tài nguyên
+## 12. I/O Sources: Lazy Processing Still Requires Closing Resources
 
-Stream trên `List` hay mảng thường không nắm giữ tài nguyên ngoài. Ngược lại, một số Stream từ file, socket hoặc dịch vụ dữ liệu **cần đóng**.
+Streams over a `List` or array typically hold no external resources. Conversely, certain streams from files, sockets, or data services **must be closed**.
 
-Ví dụ phân tích các từ trong file:
+Example splitting words in a file:
 
 ```java
 import java.io.IOException;
@@ -752,30 +752,30 @@ public class FileWords {
 }
 ```
 
-`Files.lines(path)` tạo một Stream lazily đọc nội dung file. Khối `try`-with-resources bảo đảm đóng Stream, kể cả khi terminal operation hoàn tất hoặc phát sinh exception. Lưu kết quả đã được materialize bằng `toList()` bên trong khối `try` giúp không trả một pipeline còn gắn với file đã đóng.
+`Files.lines(path)` creates a Stream that lazily reads the file contents. The `try`-with-resources block guarantees closing the Stream, whether the terminal operation finishes normally or throws an exception. Materializing the result via `toList()` inside the `try` block avoids returning a pipeline still attached to a closed file.
 
-Nếu dữ liệu quá lớn để lưu hết trong bộ nhớ, đừng mặc định dùng `toList()`. Có thể thiết kế thuật toán reduction/aggregation thích hợp hoặc xử lý theo từng phần.
+If the data is too large to fit entirely in memory, do not default to `toList()`. Design a suitable reduction/aggregation algorithm or process in chunks.
 
-**Phân biệt:** `flatMap` đóng các Stream con do mapper tạo ra sau khi sử dụng; điều đó **không** thay thế trách nhiệm đóng Stream **nguồn** có tài nguyên, cũng không bảo đảm mọi nguồn I/O được quản lý đúng chỉ nhờ gọi terminal operation.
+**Distinction:** `flatMap` closes sub-streams returned by the mapper after use; that does **not** replace the responsibility to close a resource-backed **source** Stream, nor does it guarantee all I/O sources are properly managed solely by calling a terminal operation.
 
-## 13. `flatMap` hay `mapMulti`: chọn theo hình dạng dữ liệu, không theo trào lưu
+## 13. `flatMap` vs. `mapMulti`: Choose by Data Shape, Not Trends
 
-Hai toán tử này đều diễn đạt phép biến đổi **0..n**, nhưng có mức độ thuận tiện khác nhau:
+Both operators express **0..n** transformations, but differ in convenience:
 
-| Tiêu chí | `flatMap` | `mapMulti` |
+| Criterion | `flatMap` | `mapMulti` |
 |---|---|---|
-| Mapper trả gì? | Một `Stream<R>` | Gọi `Consumer<R>.accept` nhiều lần |
-| Trải phẳng `List<List<T>>` | Rất ngắn: `flatMap(List::stream)` | Cần lambda/vòng lặp |
-| Một input phát 0 hoặc vài output theo nhiều điều kiện | Có thể viết, thường cần Stream con | Rất trực tiếp bằng `if` + `accept` |
-| Trích xuất nested cấu trúc có điều kiện | Dùng pipeline lồng | Có thể dùng vòng lặp, pattern và guard |
-| Primitive specialization | `flatMapToInt`, `flatMapToLong`, `flatMapToDouble` | `mapMultiToInt`, `mapMultiToLong`, `mapMultiToDouble` |
-| Kiểu generic | Thường suy luận tốt từ Stream con | Đôi khi cần type witness `.<R>mapMulti` |
-| Hiệu năng | Phụ thuộc mapper, nguồn và pipeline | Có thể tránh tạo nhiều Stream con trong mã ứng dụng; cần benchmark |
-| Tính rõ ràng | Mạnh khi dữ liệu tự nhiên là các Stream/con collection | Mạnh khi cần tự quyết định lúc nào phát giá trị |
+| What does the mapper return? | A `Stream<R>` | Calls `Consumer<R>.accept` zero or more times |
+| Flattening `List<List<T>>` | Very concise: `flatMap(List::stream)` | Requires lambda/loop |
+| One input emits 0 or a few outputs across multiple conditions | Possible, often needs sub-streams | Very direct with `if` + `accept` |
+| Conditional extraction from nested structures | Uses nested pipelines | Can use loops, patterns, and guards |
+| Primitive specializations | `flatMapToInt`, `flatMapToLong`, `flatMapToDouble` | `mapMultiToInt`, `mapMultiToLong`, `mapMultiToDouble` |
+| Generic types | Usually inferred well from sub-stream | Sometimes needs type witness `.<R>mapMulti` |
+| Performance | Depends on mapper, source, and pipeline | Can avoid allocating many sub-streams in app code; benchmark needed |
+| Clarity | Strong when data naturally forms Streams/sub-collections | Strong when deciding imperatively when to emit values |
 
-### Khi nào `map` + `filter` đủ tốt?
+### When Is `map` + `filter` Good Enough?
 
-Đừng viết `flatMap` hay `mapMulti` chỉ để loại bỏ một phần tử duy nhất:
+Do not write `flatMap` or `mapMulti` just to discard a single element:
 
 ```java
 List<String> paidIds = orders.stream()
@@ -784,9 +784,9 @@ List<String> paidIds = orders.stream()
         .toList();
 ```
 
-Cách này truyền đạt rõ: kiểm tra một điều kiện, rồi biến đổi một đối tượng thành một kết quả.
+This clearly communicates: check one condition, then transform one object into one result.
 
-### Khi nào `flatMap` là lựa chọn tự nhiên?
+### When Is `flatMap` the Natural Choice?
 
 ```java
 List<String> allSkus = orders.stream()
@@ -795,9 +795,9 @@ List<String> allSkus = orders.stream()
         .toList();
 ```
 
-Mỗi đơn chứa một collection các dòng; việc trải phẳng là trực tiếp và dễ đọc.
+Each order contains a collection of lines; flattening is direct and readable.
 
-### Khi nào `mapMulti` đáng cân nhắc?
+### When Is `mapMulti` Worth Considering?
 
 ```java
 List<String> importantSkus = orders.stream()
@@ -814,13 +814,13 @@ List<String> importantSkus = orders.stream()
         .toList();
 ```
 
-Ở đây mỗi đơn có thể phát không, một hoặc nhiều mã theo quy tắc nghiệp vụ. `mapMulti` giữ toàn bộ quyết định phát trong cùng một mapper mà không cần tạo Stream con.
+Here each order can emit zero, one, or many SKUs per business rules. `mapMulti` keeps all emission decisions in one mapper without creating sub-streams.
 
-Nếu logic trở nên dài với nhiều cấp lồng nhau, hãy tách helper method có tên rõ, hoặc dùng vòng lặp thông thường. Stream API là công cụ tăng khả năng diễn đạt, không phải lý do biến mọi thuật toán thành lambda phức tạp.
+If the logic grows long with multiple nesting levels, extract a well-named helper method or use a regular loop. The Stream API is a tool for expressiveness, not a reason to turn every algorithm into a complex lambda.
 
-## 14. Đừng hiểu Stream là giải pháp tự động cho parallelism
+## 14. Do Not Mistake Stream as an Automatic Solution for Parallelism
 
-`stream()` tạo pipeline tuần tự theo mặc định. `parallelStream()` hoặc `parallel()` cho phép xử lý song song theo hợp đồng Stream, nhưng không có nghĩa chương trình luôn nhanh hơn.
+`stream()` creates a sequential pipeline by default. `parallelStream()` or `parallel()` enables parallel processing per the Stream contract, but does not mean the program is always faster.
 
 ```java
 List<String> ids = orders.parallelStream()
@@ -829,37 +829,37 @@ List<String> ids = orders.parallelStream()
         .toList();
 ```
 
-Với nguồn `List` có encounter order, `toList()` của ordered stream giữ encounter order của kết quả. Nhưng số lượng task, thứ tự gọi lambda trên thread, timing và chi phí điều phối **không** được dùng làm cơ sở cho logic nghiệp vụ.
+With an ordered `List` source, `toList()` on an ordered stream preserves encounter order in the result. However, task count, lambda execution order across threads, timing, and scheduling overhead must **not** be relied upon for business logic.
 
-Những điều cần cân nhắc:
+Considerations:
 
-- `map`, `filter`, `flatMap` và `mapMulti` cần mapper không can thiệp nguồn và, trong đa số trường hợp, không giữ trạng thái giữa các phần tử.
-- Một biến `ArrayList` hoặc `HashMap` dùng chung và bị cập nhật từ nhiều lambda có thể gây race condition.
-- `forEach` trên parallel stream không bảo đảm thứ tự thực thi; `forEachOrdered` bảo đảm encounter order cho phần tử được action xử lý theo hợp đồng, nhưng không biến side effect bất kỳ thành thread-safe.
-- Các thao tác stateful như `distinct` hoặc `sorted` có thể đòi hỏi đồng bộ hoặc giữ dữ liệu trung gian, làm thay đổi hiệu năng.
-- Các tập dữ liệu nhỏ hoặc mapper nhẹ thường không bù được chi phí song song.
-- I/O blocking, giới hạn kết nối và thứ tự nghiệp vụ cần cách thiết kế riêng, không nên thêm `parallel()` một cách máy móc.
+- `map`, `filter`, `flatMap`, and `mapMulti` require non-interfering mappers that, in most cases, hold no state across elements.
+- A shared `ArrayList` or `HashMap` updated from multiple lambdas can cause race conditions.
+- `forEach` on a parallel stream does not guarantee execution order; `forEachOrdered` preserves encounter order for action processing per contract, but does not make arbitrary side effects thread-safe.
+- Stateful operations like `distinct` or `sorted` may require synchronization or buffering, changing performance.
+- Small datasets or lightweight mappers often do not offset parallelism overhead.
+- Blocking I/O, connection limits, and business ordering require dedicated design rather than mechanically adding `parallel()`.
 
-Ưu tiên pipeline tuần tự dễ kiểm chứng trước. Khi nghi ngờ cần song song, dùng benchmark đại diện và kiểm tra các ràng buộc tài nguyên, tác dụng phụ và kết quả có thứ tự.
+Prefer easily verifiable sequential pipelines first. When suspecting parallelism is needed, use a representative benchmark and check resource constraints, side effects, and ordered results.
 
-## 15. Kiểm thử theo cardinality, dữ liệu biên và side effect
+## 15. Testing by Cardinality, Edge Data, and Side Effects
 
-Một bài kiểm thử cho Stream cần kiểm tra cả **số lượng và thứ tự kết quả**, không chỉ kết quả có phần tử mong muốn.
+A Stream test should verify both **element count and ordering**, not merely that a desired element is present.
 
-| Input | Toán tử | Kết quả mong đợi |
+| Input | Operator | Expected Result |
 |---|---|---|
 | `["a", "b"]` | `map(String::toUpperCase)` | `["A", "B"]` (2 → 2) |
 | `[1, 2, 3, 4]` | `filter(n -> n % 2 == 0)` | `[2, 4]` (4 → 2) |
-| `[[], ["x", "y"], ["z"]]` | `flatMap(List::stream)` | `["x", "y", "z"]` (3 nhóm → 3 giá trị) |
-| `[[], ["x", "y"], ["z"]]` | `mapMulti` phát từng phần tử | `["x", "y", "z"]` |
-| Đơn chưa thanh toán | `filter(Order::paid)` | Bị loại khỏi pipeline |
-| Đơn đã thanh toán có 0 dòng | `flatMap(Order::lines)` hoặc `mapMulti` | Không phát dòng nào |
-| Dòng hàng có `units == 1` | `mapMulti` với ngưỡng ≥ 2 | Không phát SKU |
-| Dòng hàng có `units == 2` | `mapMulti` với ngưỡng ≥ 2 | Phát đúng 1 SKU |
-| Nguồn rỗng | Cả bốn thao tác + `toList()` | Danh sách rỗng |
-| Nguồn có null | `map(String::strip)` | Cần xử lý null trước, nếu không có thể NPE |
+| `[[], ["x", "y"], ["z"]]` | `flatMap(List::stream)` | `["x", "y", "z"]` (3 groups → 3 values) |
+| `[[], ["x", "y"], ["z"]]` | `mapMulti` emitting each element | `["x", "y", "z"]` |
+| Unpaid order | `filter(Order::paid)` | Excluded from pipeline |
+| Paid order with 0 lines | `flatMap(Order::lines)` or `mapMulti` | Emits no lines |
+| Line with `units == 1` | `mapMulti` with threshold ≥ 2 | Emits no SKU |
+| Line with `units == 2` | `mapMulti` with threshold ≥ 2 | Emits exactly 1 SKU |
+| Empty source | All four operations + `toList()` | Empty list |
+| Source containing null | `map(String::strip)` | Needs prior null handling, otherwise NPE possible |
 
-**Cách viết kiểm tra đơn giản:** dùng lại các record trong `StreamTransformDemo`, có thể thêm phương thức test hoặc dùng framework kiểm thử được dự án chuẩn hóa:
+**Simple way to write a check:** reuse the records in `StreamTransformDemo`; you can add a test method or use your project's standard testing framework:
 
 ```java
 static void verifySkuMapping(List<Order> orders) {
@@ -875,114 +875,114 @@ static void verifySkuMapping(List<Order> orders) {
             .toList();
 
     if (!skus.equals(List.of("book", "sticker", "notebook"))) {
-        throw new AssertionError("Sai kết quả mapMulti: " + skus);
+        throw new AssertionError("Wrong mapMulti result: " + skus);
     }
 }
 ```
 
-Giá trị kỳ vọng trên áp dụng cho bộ dữ liệu mẫu cụ thể ở phần 2. Khi kiểm thử đơn vị, nên truyền đầu vào rõ ràng để mỗi test độc lập. Nếu có side effect ngoài ý muốn, thêm kiểm tra rằng pipeline không thay đổi danh sách nguồn hoặc đối tượng miền.
+The expected values above apply to the specific sample dataset in Section 2. In unit tests, pass explicit inputs so each test is independent. If unintended side effects are possible, also verify that the pipeline does not mutate the source list or domain objects.
 
-## 16. Lỗi hay gặp và cách sửa
+## 16. Common Mistakes and Fixes
 
-### 16.1. Dùng `map` nhưng mong Stream được trải phẳng
+### 16.1. Using `map` While Expecting a Flattened Stream
 
 ```java
-// Stream<Stream<Line>>: chưa trải phẳng.
+// Stream<Stream<Line>>: not flattened.
 var nested = orders.stream()
         .map(order -> order.lines().stream());
 
-// Stream<Line>: đã trải phẳng.
+// Stream<Line>: flattened.
 var flat = orders.stream()
         .flatMap(order -> order.lines().stream());
 ```
 
-Nếu downstream cần `Line` chứ không phải `Stream<Line>`, chọn `flatMap`.
+If downstream needs `Line` rather than `Stream<Line>`, choose `flatMap`.
 
-### 16.2. Bỏ qua `filter` rồi viết mọi thứ bằng `flatMap`
+### 16.2. Skipping `filter` and Writing Everything with `flatMap`
 
-`flatMap` có thể lọc bằng `Stream.empty()`, nhưng với tiêu chí chọn/loại từng đầu vào, `filter` diễn đạt tốt hơn. Sau đó `map` nếu kết quả là một-một.
+`flatMap` can filter via `Stream.empty()`, but for selecting/excluding individual inputs, `filter` expresses intent better. Follow with `map` if the output is one-to-one.
 
-### 16.3. Gọi `mapMulti` mà không rõ kiểu đầu ra
+### 16.3. Calling `mapMulti` Without Clear Output Type
 
-Nếu compiler suy luận `Object` hoặc báo type mismatch ở `toList()`, thử type witness `.<String>mapMulti(...)` hoặc khai báo rõ `Consumer<String>`.
+If the compiler infers `Object` or reports a type mismatch on `toList()`, try a type witness `.<String>mapMulti(...)` or explicitly declare `Consumer<String>`.
 
-### 16.4. Dùng một Stream hai lần
+### 16.4. Using a Stream Twice
 
-Sau terminal operation, Stream không thể được dùng lại. Tạo pipeline mới từ nguồn duyệt lại được; đừng lưu một Stream trong đối tượng rồi gọi `toList()` nhiều lần.
+After a terminal operation, a Stream cannot be reused. Create a new pipeline from a re-traversable source; do not store a Stream in an object and call `toList()` multiple times.
 
-### 16.5. Tin rằng lambda trung gian luôn được thực thi
+### 16.5. Believing Intermediate Lambdas Always Execute
 
-Laziness, short-circuit và tối ưu có thể khiến mapper không chạy cho một phần hoặc tất cả phần tử tùy terminal operation. Không đặt side effect bắt buộc trong `map`/`filter`.
+Laziness, short-circuiting, and optimizations can prevent mappers from running on some or all elements depending on the terminal operation. Do not put mandatory side effects in `map`/`filter`.
 
-### 16.6. Không kiểm tra `null`
+### 16.6. Not Checking for `null`
 
-`map` không tự loại null; `flatMap` và `mapMulti` cũng không bảo đảm các **phần tử** đưa xuống downstream là non-null. Định nghĩa hợp đồng null và dùng validation hoặc `filter(Objects::nonNull)` khi thích hợp.
+`map` does not remove nulls itself; `flatMap` and `mapMulti` also do not guarantee **elements** sent downstream are non-null. Define a null contract and use validation or `filter(Objects::nonNull)` as appropriate.
 
-### 16.7. Sử dụng Stream để cập nhật collection nguồn
+### 16.7. Using Stream to Mutate the Source Collection
 
-Không sửa `List`/`Set` nguồn trong mapper. Hãy tạo kết quả mới bằng terminal operation hoặc dùng vòng lặp có kiểm soát.
+Do not modify the source `List`/`Set` inside a mapper. Produce a new result with a terminal operation or use a controlled loop.
 
-### 16.8. Dùng `mapMulti` như API bất đồng bộ
+### 16.8. Using `mapMulti` as an Asynchronous API
 
-Consumer đầu ra chỉ hợp lệ trong lời gọi mapper. Không lưu lại và không gọi sau khi lambda kết thúc.
+The output consumer is valid only during the mapper invocation. Do not store it or invoke it after the lambda finishes.
 
-### 16.9. Kết luận `mapMulti` luôn nhanh hơn `flatMap`
+### 16.9. Concluding `mapMulti` Is Always Faster Than `flatMap`
 
-Khác biệt về cách viết không đảm bảo khác biệt hiệu năng ở mọi workload; benchmark JVM cần warm-up, dữ liệu đại diện và kiểm soát nhiễu. Đọc code dễ hiểu là yếu tố quan trọng không kém.
+Syntactic differences do not guarantee performance differences across every workload; JVM benchmarks require warm-up, representative data, and noise control. Code readability is equally important.
 
-### 16.10. Lạm dụng `parallel()`
+### 16.10. Overusing `parallel()`
 
-Không dùng parallel stream chỉ vì dữ liệu nhiều phần tử mà chưa kiểm tra chi phí xử lý mỗi phần tử, ordering, bộ nhớ, synchronization và các side effect.
+Do not use a parallel stream simply because data has many elements without checking per-element cost, ordering, memory, synchronization, and side effects.
 
-## 17. Checklist chọn thao tác
+## 17. Operation Selection Checklist
 
-Có thể dùng sơ đồ tư duy sau:
+You can use the following decision flowchart:
 
 ```mermaid
 flowchart TD
-    A["Với một phần tử đầu vào"] --> B{"Chỉ giữ hoặc bỏ?"}
-    B -- "Có" --> C["filter"]
-    B -- "Không" --> D{"Luôn tạo đúng 1 kết quả?"}
-    D -- "Có" --> E["map / mapToInt"]
-    D -- "Không, 0..n" --> F{"Có sẵn Stream/collection con?"}
-    F -- "Có" --> G["flatMap / flatMapToInt"]
-    F -- "Không hoặc phát theo điều kiện" --> H["Cân nhắc mapMulti / mapMultiToInt"]
+    A["For one input element"] --> B{"Keep or discard only?"}
+    B -- "Yes" --> C["filter"]
+    B -- "No" --> D{"Always produce exact 1 result?"}
+    D -- "Yes" --> E["map / mapToInt"]
+    D -- "No, 0..n" --> F{"Existing sub-Stream/collection?"}
+    F -- "Yes" --> G["flatMap / flatMapToInt"]
+    F -- "No or conditional emission" --> H["Consider mapMulti / mapMultiToInt"]
 ```
 
-Khi review code:
+When reviewing code:
 
-- [ ] Mapper/predicate có đúng số lượng đầu ra mong muốn không?
-- [ ] Kiểu đầu ra sau mỗi thao tác có được suy luận rõ ràng không?
-- [ ] Null, dữ liệu rỗng và trường hợp không match có được xử lý theo hợp đồng không?
-- [ ] Có cần giữ encounter order hay sắp xếp lại?
-- [ ] Có dùng primitive Stream nếu cần reduction lớn về số không?
-- [ ] Mapper có thể ném lỗi hoặc có side effect bắt buộc không?
-- [ ] Có dùng Stream nguồn đúng một lần và đóng khi giữ tài nguyên không?
-- [ ] `flatMap` và `mapMulti` có làm code dễ hiểu hơn một vòng lặp bình thường không?
+- [ ] Do the mapper/predicate produce the expected output cardinality?
+- [ ] Is the output type after each operation clearly inferred?
+- [ ] Are null, empty data, and non-matching cases handled per contract?
+- [ ] Do you need to preserve encounter order or re-sort?
+- [ ] Are primitive Streams used if large numeric reductions are needed?
+- [ ] Can the mapper throw errors or contain mandatory side effects?
+- [ ] Is the source Stream consumed exactly once and closed if holding resources?
+- [ ] Do `flatMap` and `mapMulti` make the code clearer than an ordinary loop?
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — `map` và `filter`.** Tạo danh sách tên người dùng có khoảng trắng đầu/cuối, loại tên trắng, chuẩn hóa tên bằng `String::strip` và chuyển về chữ thường. Hãy giải thích vì sao cần đổi thứ tự phép biến đổi và phép lọc trong một số trường hợp.
+**Exercise 1 — `map` and `filter`.** Create a list of usernames with leading/trailing whitespace, filter out blank names, normalize names with `String::strip`, and convert to lowercase. Explain why the order of transformation and filtering needs to swap in certain cases.
 
-**Bài 2 — `flatMap`.** Từ `List<List<String>>` gồm nhiều nhóm chủ đề, tạo một `List<String>` chứa tất cả từ khóa. Sau đó thêm `distinct` và `sorted`; giải thích kết quả thay đổi như thế nào.
+**Exercise 2 — `flatMap`.** From a `List<List<String>>` of topic groups, build a `List<String>` containing all keywords. Then add `distinct` and `sorted`; explain how the result changes.
 
-**Bài 3 — `mapMulti`.** Với danh sách `Order` có các dòng hàng, chỉ phát những SKU có `units >= 3`. Đảm bảo đơn không thanh toán và đơn không có dòng hàng không tạo output.
+**Exercise 3 — `mapMulti`.** Given a list of `Order` objects with line items, emit only SKUs with `units >= 3`. Ensure unpaid orders and orders with no line items produce no output.
 
-**Bài 4 — Primitive Stream.** Tính tổng `units` của các dòng được thanh toán bằng hai cách: `flatMap` + `mapToInt` và `mapMultiToInt`. Kiểm tra hai kết quả bằng nhau.
+**Exercise 4 — Primitive Stream.** Compute the total `units` of paid lines in two ways: `flatMap` + `mapToInt`, and `mapMultiToInt`. Verify that both results match.
 
-**Bài 5 — Pattern matching.** Cho `List<Object>` chứa `String`, `Integer` và `null` (dựng bằng `ArrayList` vì `List.of` không cho null). Dùng `mapMulti` và `instanceof` để chỉ phát chuỗi không blank. Giải thích cách xử lý null.
+**Exercise 5 — Pattern Matching.** Given a `List<Object>` containing `String`, `Integer`, and `null` (built with `ArrayList` since `List.of` forbids null), use `mapMulti` and `instanceof` to emit only non-blank strings. Explain how null is handled.
 
-**Bài 6 — Lazy evaluation.** Viết pipeline chứa `map` có log và terminal `findFirst` hoặc `count`. Quan sát thứ tự/lượng log, sau đó giải thích tại sao log trong mapper không phải cơ chế xử lý side effect đáng tin cậy.
+**Exercise 6 — Lazy Evaluation.** Write a pipeline containing a `map` with logging and a terminal `findFirst` or `count`. Observe log ordering/count, then explain why logging inside a mapper is not a reliable side-effect mechanism.
 
-**Bài 7 — Đọc file.** Dùng `Files.lines` để phân tách các từ trong file, loại chuỗi rỗng và đưa về chữ thường. Dùng `try`-with-resources và không để rò rỉ Stream gắn tài nguyên ra ngoài.
+**Exercise 7 — Reading a File.** Use `Files.lines` to split words in a file, remove empty strings, and convert to lowercase. Use `try`-with-resources and do not leak a resource-bound Stream outside.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Java SE 27 — `Stream<T>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): `map`, `filter`, `flatMap`, `mapMulti`, terminal operations và các quy tắc Stream.
-- [Java SE 27 — `IntStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/IntStream.html): primitive streams, `sum` và các phép reduction.
-- [Java SE 27 — `Optional<T>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Optional.html): `stream()` để đưa một optional present thành một phần tử hoặc optional empty thành Stream rỗng.
-- [Java SE 27 — `Collectors`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collectors.html): các chiến lược thu thập/tổng hợp kết quả.
-- [Java SE 27 — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): nguồn Stream từ file và yêu cầu quản lý tài nguyên.
-- [Java SE 27 — `Collection`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): hợp đồng collection nguồn cho Stream.
+- [Java SE 27 — `Stream<T>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): `map`, `filter`, `flatMap`, `mapMulti`, terminal operations, and Stream rules.
+- [Java SE 27 — `IntStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/IntStream.html): primitive streams, `sum`, and reductions.
+- [Java SE 27 — `Optional<T>`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Optional.html): `stream()` to turn a present optional into one element or an empty optional into an empty Stream.
+- [Java SE 27 — `Collectors`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collectors.html): strategies for collecting/aggregating results.
+- [Java SE 27 — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): file-backed Stream sources and resource management requirements.
+- [Java SE 27 — `Collection`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collection.html): collection source contracts for Streams.
 
-**Kết luận:** `map` biến đổi **1 → 1**, `filter` chọn **1 → 0 hoặc 1**, còn `flatMap` và `mapMulti` xử lý **1 → 0..n**. Dùng `flatMap` khi mỗi đầu vào tự nhiên ánh xạ sang một Stream con; cân nhắc `mapMulti` khi phát kết quả có điều kiện mà không cần tạo Stream con trong mã ứng dụng. Với Java 27, chất lượng pipeline còn phụ thuộc vào kiểu đầu ra, hành vi khi rỗng, `null`, tính lazy, tác dụng phụ, khả năng quản lý tài nguyên và mức độ dễ đọc của logic.
+**Conclusion:** `map` transforms **1 → 1**, `filter` selects **1 → 0 or 1**, and `flatMap` and `mapMulti` handle **1 → 0..n**. Use `flatMap` when each input naturally maps to a sub-stream; consider `mapMulti` when conditionally emitting results without constructing sub-streams in application code. In Java 27, pipeline quality also depends on output types, empty-input behavior, `null` handling, laziness, side effects, resource management, and logic readability.

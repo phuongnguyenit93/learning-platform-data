@@ -1,25 +1,25 @@
-# Locale.LanguageRange và thứ tự ưu tiên ngôn ngữ trong Java 8+
+# Locale.LanguageRange and Language Priority Order in Java 8+
 
-> **Chủ đề cha:** Ngôn ngữ và locale. Khi ứng dụng hỗ trợ nhiều bản dịch, người dùng có thể gửi danh sách ngôn ngữ theo độ ưu tiên (ví dụ HTTP `Accept-Language: vi-VN, en-US;q=0.8, en;q=0.6`). `java.util.Locale.LanguageRange` biểu diễn **một phạm vi ngôn ngữ có trọng số**. `Locale.LanguageRange.parse`, `Locale.filter`/`filterTags` và `Locale.lookup`/`lookupTag` so khớp các ưu tiên với những ngôn ngữ **ứng dụng thật sự hỗ trợ**. Đây là API từ Java 8, triển khai cơ chế language matching của RFC 4647 và vẫn còn áp dụng trên JDK hiện đại.
+> **Parent topic:** Languages and locales. When an application supports multiple translations, users can send a prioritized list of languages (for example, HTTP `Accept-Language: vi-VN, en-US;q=0.8, en;q=0.6`). `java.util.Locale.LanguageRange` represents **a weighted language range**. `Locale.LanguageRange.parse`, `Locale.filter`/`filterTags`, and `Locale.lookup`/`lookupTag` match those preferences against the languages **the application actually supports**. This is a Java 8+ API implementing the RFC 4647 language matching mechanism and still applies on modern JDKs.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Locale` với `Locale.LanguageRange` và BCP 47 language tags.
-2. Đọc một *Language Priority List* từ HTTP `Accept-Language` hoặc chuỗi tùy chọn, hiểu trọng số `q`.
-3. Tạo/đọc `LanguageRange` bằng constructor, `parse`, `getRange`, `getWeight`, `MIN_WEIGHT` và `MAX_WEIGHT`.
-4. Giải thích vì sao thứ tự ưu tiên **theo q giảm dần**, không nhất thiết bằng thứ tự xuất hiện trong header.
-5. Dùng `filter/filterTags` để lấy **nhiều** candidate và `lookup/lookupTag` để chọn **một** candidate tốt nhất.
-6. Phân biệt basic/extended ranges, `Locale.FilteringMode` và wildcard `*`.
-7. Xử lý `q=0`, danh sách không khớp, input sai cú pháp, duplicates và alias ranges.
-8. Thiết kế fallback rõ ràng dựa trên tập ngôn ngữ có sẵn, không dựa vào JVM default.
-9. Không nhầm language negotiation với quyền truy cập, timezone, quốc gia, resource loading hay định dạng tiền tệ.
-10. Chạy một chương trình Java 8 hoàn chỉnh có kiểm thử parse, filter, lookup, extended modes, custom equivalents và fallback.
+1. Distinguish `Locale` from `Locale.LanguageRange` and BCP 47 language tags.
+2. Read a *Language Priority List* from HTTP `Accept-Language` or a custom string, and understand the `q` weight.
+3. Create/read `LanguageRange` using constructors, `parse`, `getRange`, `getWeight`, `MIN_WEIGHT`, and `MAX_WEIGHT`.
+4. Explain why priority order follows **descending q**, not necessarily the order of appearance in the header.
+5. Use `filter/filterTags` to retrieve **multiple** candidates and `lookup/lookupTag` to select **one** best candidate.
+6. Distinguish basic/extended ranges, `Locale.FilteringMode`, and the `*` wildcard.
+7. Handle `q=0`, unmatched lists, malformed input, duplicates, and alias ranges.
+8. Design an explicit fallback based on the available language set, without relying on the JVM default.
+9. Avoid confusing language negotiation with access control, timezone, country, resource loading, or currency formatting.
+10. Run a complete Java 8 program that tests parse, filter, lookup, extended modes, custom equivalents, and fallback.
 
-## 2. Locale, language tag và language range
+## 2. Locale, language tag, and language range
 
-`Locale` đại diện cấu hình ngôn ngữ/vùng/script/extension để dùng cho internationalization. `Locale.toLanguageTag()` xuất một BCP 47 language tag như `vi-VN`, `en-US`, `en-GB` hoặc `zh-Hant-TW`.
+`Locale` represents a language/region/script/extension configuration for internationalization. `Locale.toLanguageTag()` outputs a BCP 47 language tag such as `vi-VN`, `en-US`, `en-GB`, or `zh-Hant-TW`.
 
 ```java
 Locale vn = Locale.forLanguageTag("vi-VN");
@@ -28,7 +28,7 @@ System.out.println(vn.toLanguageTag()); // vi-VN.
 System.out.println(uk.getLanguage());    // en.
 ```
 
-`Locale.LanguageRange` thì là **một pattern chọn ngôn ngữ**, có thể khớp nhiều tags. Ví dụ `"en"` khớp những tags tiếng Anh như `"en-US"`, `"en-GB"`. `"zh-*-TW"` chứa wildcard giữa các subtags, là extended range.
+`Locale.LanguageRange`, on the other hand, is **a language selection pattern** that can match multiple tags. For example, `"en"` matches English tags such as `"en-US"` and `"en-GB"`. `"zh-*-TW"` contains a wildcard between subtags and is an extended range.
 
 ```java
 Locale.LanguageRange wanted =
@@ -38,55 +38,55 @@ String range = wanted.getRange();  // "en".
 double weight = wanted.getWeight(); // 0.8.
 ```
 
-Các vai trò khác nhau:
+Different roles:
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 | --- | --- | --- |
-| BCP 47 language tag | `en-US` | Mô tả ngôn ngữ/vùng |
-| `Locale` | `Locale.forLanguageTag("en-US")` | Dùng ở formatter/resource API |
-| `Locale.LanguageRange` | `new LanguageRange("en",0.8)` | Pattern và mức ưu tiên |
-| Language Priority List | `en-GB,vi;q=0.7,en;q=0.5` | Nhiều ngôn ngữ muốn chọn theo thứ tự |
-| Supported tags | `[vi-VN,en-US,en-GB]` | Tập bản dịch thực có trong ứng dụng |
-| `lookup` | Trả một `Locale` hoặc `null` | Chọn best candidate |
-| `filter` | Trả danh sách `Locale` | Tìm tất cả candidate phù hợp |
+| BCP 47 language tag | `en-US` | Describes a language/region |
+| `Locale` | `Locale.forLanguageTag("en-US")` | Used by formatter/resource APIs |
+| `Locale.LanguageRange` | `new LanguageRange("en",0.8)` | Pattern and priority level |
+| Language Priority List | `en-GB,vi;q=0.7,en;q=0.5` | Multiple desired languages in priority order |
+| Supported tags | `[vi-VN,en-US,en-GB]` | Set of translations actually available in the application |
+| `lookup` | Returns one `Locale` or `null` | Selects the best candidate |
+| `filter` | Returns a list of `Locale` | Finds all matching candidates |
 
-Một `LanguageRange` **không chứng minh** ứng dụng có resource tương ứng. Quyền quyết định danh sách hỗ trợ thuộc server/app.
+A `LanguageRange` **does not prove** the application has the corresponding resource. Authority over the supported list belongs to the server/app.
 
-## 3. Danh sách ưu tiên và trọng số `q`
+## 3. Priority lists and the `q` weight
 
-Dạng HTTP ví dụ:
+Example HTTP format:
 
 ```http
 Accept-Language: vi-VN, en-US;q=0.8, en;q=0.6, fr;q=0.4
 ```
 
-| Range | Trọng số | Ý nghĩa |
+| Range | Weight | Meaning |
 | --- | ---: | --- |
-| `vi-VN` | 1.0 mặc định | Ưu tiên cao nhất |
-| `en-US;q=0.8` | 0.8 | Tiếng Anh/Mỹ sau vi-VN |
-| `en;q=0.6` | 0.6 | Chấp nhận nhiều locale tiếng Anh |
-| `fr;q=0.4` | 0.4 | Tiếng Pháp ưu tiên thấp hơn |
+| `vi-VN` | 1.0 default | Highest priority |
+| `en-US;q=0.8` | 0.8 | US English after vi-VN |
+| `en;q=0.6` | 0.6 | Accepts multiple English locales |
+| `fr;q=0.4` | 0.4 | French at lower priority |
 
-`Locale.LanguageRange.MAX_WEIGHT` là 1.0 và `MIN_WEIGHT` là 0.0. `q` nằm từ 0 đến 1; thiếu `q` tương đương 1.0. Trong matching, `q=0` thể hiện range **không được chấp nhận**. Giá trị lớn hơn được ưu tiên trước.
+`Locale.LanguageRange.MAX_WEIGHT` is 1.0 and `MIN_WEIGHT` is 0.0. `q` ranges from 0 to 1; omitting `q` is equivalent to 1.0. In matching, `q=0` indicates that the range is **not acceptable**. Higher values take precedence.
 
-Dù chuỗi input không xếp theo q, `Locale.LanguageRange.parse` trả priority list được sắp theo **trọng số giảm dần**:
+Even if the input string is not ordered by q, `Locale.LanguageRange.parse` returns a priority list sorted by **descending weight**:
 
 ```java
 List<Locale.LanguageRange> priorities =
         Locale.LanguageRange.parse(
                 "fr;q=0.2, vi;q=0.8, en;q=1.0");
-// Kết quả có thứ tự en (1.0), vi (0.8), fr (0.2).
+// Result is ordered en (1.0), vi (0.8), fr (0.2).
 ```
 
-Nếu nhiều items có q bằng nhau, đừng tùy tiện diễn giải chúng là một chính sách “đúng quốc gia” hoặc một ranking cố định vượt ngoài hợp đồng API. Nếu cần tie-break theo sản phẩm, quy định rõ ở tầng ứng dụng và dùng collection input ổn định.
+If multiple items have equal q, do not arbitrarily interpret them as a "correct country" policy or a fixed ranking beyond the API contract. If product-specific tie-breaking is needed, define it explicitly at the application layer and use a stable input collection.
 
-### 3.1. q không phải chất lượng bản dịch
+### 3.1. q is not translation quality
 
-`q=0.8` phản ánh **ý muốn** của người dùng, không có nghĩa bản dịch chính xác 80%, người dùng cư trú tại đó hoặc muốn dùng đồng tiền của quốc gia đó. Locale/region, currency, legal jurisdiction, timezone và authorization cần được model hóa riêng.
+`q=0.8` reflects the user's **preference**, not that the translation is 80% accurate, that the user resides there, or that they want to use that country's currency. Locale/region, currency, legal jurisdiction, timezone, and authorization must be modeled separately.
 
 ## 4. `Locale.LanguageRange.parse`
 
-Chữ ký được hỗ trợ:
+Supported signatures:
 
 ```java
 static List<Locale.LanguageRange> parse(String ranges);
@@ -95,7 +95,7 @@ static List<Locale.LanguageRange> parse(
         String ranges, Map<String,List<String>> map);
 ```
 
-Đầu vào chấp nhận chuỗi ranges phân cách bằng dấu phẩy hoặc dạng có tiền tố `Accept-Language:`:
+Input accepts a comma-separated ranges string or a form prefixed with `Accept-Language:`:
 
 ```java
 List<Locale.LanguageRange> a = Locale.LanguageRange.parse(
@@ -105,35 +105,35 @@ List<Locale.LanguageRange> b = Locale.LanguageRange.parse(
         "Accept-Language: vi-VN, en-US;q=0.8, en;q=0.6");
 ```
 
-Framework HTTP thường đã trả riêng **giá trị** header, không chứa prefix `Accept-Language:`. Khi đó chỉ cần đưa giá trị vào `parse`; không tự thêm tên header lần nữa.
+HTTP frameworks usually return only the header **value**, without the `Accept-Language:` prefix. In that case, simply pass the value to `parse`; do not prepend the header name again.
 
-### 4.1. Lấy range và q bằng getter
+### 4.1. Getting range and q via getters
 
 ```java
 for (Locale.LanguageRange r : a) {
     String normalizedRange = r.getRange();
     double q = r.getWeight();
-    // Sử dụng dữ liệu có kiểu.
+    // Use typed data.
 }
 ```
 
-`getRange()` thường trả range đã chuẩn hóa chữ thường, ví dụ `"en-gb"`. `getWeight()` trả trọng số số học. `toString()` có ích cho debug, nhưng không nên dùng chuỗi hiển thị rồi split thành một protocol riêng.
+`getRange()` usually returns the lowercase-normalized range, such as `"en-gb"`. `getWeight()` returns the numeric weight. `toString()` is useful for debugging, but you should not parse its display string by splitting it as a custom protocol.
 
-### 4.2. Syntax hợp lệ khác resource thực có
+### 4.2. Valid syntax differs from actual available resources
 
-`parse` kiểm tra cú pháp range/weight nhưng **không xác minh với toàn bộ IANA Language Subtag Registry** và không kiểm tra bản dịch trên server.
+`parse` checks range/weight syntax but **does not validate against the entire IANA Language Subtag Registry** and does not check translations on the server.
 
 ```java
 Locale.LanguageRange.parse("en;q=1.5");
-// IllegalArgumentException: weight ngoài [0,1].
+// IllegalArgumentException: weight outside [0,1].
 
 Locale.LanguageRange.parse("en_US");
-// IllegalArgumentException: underscore không hợp lệ.
+// IllegalArgumentException: underscore is invalid.
 ```
 
-BCP 47 và language range sử dụng dấu nối `-`; không biến kiểu hiển thị `Locale.toString()` có dấu underscore thành một HTTP language tag tùy tiện. Với dữ liệu trusted, `Locale.toLanguageTag()` giúp chuẩn hóa format BCP 47.
+BCP 47 and language ranges use hyphens `-`; do not turn the underscore display format of `Locale.toString()` into an HTTP language tag arbitrarily. For trusted data, `Locale.toLanguageTag()` produces normalized BCP 47 formatting.
 
-### 4.3. Constructor và constants
+### 4.3. Constructors and constants
 
 ```java
 Locale.LanguageRange english = new Locale.LanguageRange("en", 0.7);
@@ -143,17 +143,17 @@ double maxWeight = Locale.LanguageRange.MAX_WEIGHT; // 1.0.
 double minWeight = Locale.LanguageRange.MIN_WEIGHT; // 0.0.
 ```
 
-Constructor cũng kiểm tra range/weight. Không kỳ vọng `new LanguageRange("en",2.0)` tự kẹp thành 1.0. Trước khi parse input ngoài, nên áp dụng giới hạn kích thước và số mục theo chính sách API của ứng dụng.
+Constructors also validate range/weight. Do not expect `new LanguageRange("en",2.0)` to silently clamp to 1.0. Before parsing external input, apply length and item-count limits according to your application's API policy.
 
-### 4.4. Duplicate và equivalent language ranges
+### 4.4. Duplicate and equivalent language ranges
 
-`parse` loại trùng các range theo quy tắc API; thêm cùng range hai lần không phải là hai lá phiếu để cộng q. Java còn có cơ chế mở rộng các **equivalent ranges** được biết cho một số mã ngôn ngữ/alias. Do đó với một số input có mã cũ/tên mới, danh sách có thể có **nhiều phần tử hơn số mục ban đầu**; đừng hard-code size từ số dấu phẩy nếu input không bị giới hạn.
+`parse` deduplicates ranges according to API rules; adding the same range twice does not count as two votes that sum q. Java also has a mechanism to expand known **equivalent ranges** for certain language codes/aliases. Therefore, for some inputs with old codes/new names, the list may have **more items than the original count**; do not hard-code the size from the number of commas if the input is unconstrained.
 
-Sự tương đương của language ranges **không có nghĩa** chắc chắn có một bản dịch tương đương ở server. Bạn vẫn phải so khớp với tập supported tags thực tế.
+Equivalence of language ranges **does not mean** an equivalent translation is guaranteed to exist on the server. You must still match against the actual set of supported tags.
 
 ## 5. Filtering: `filterTags` / `filter`
 
-**Filtering** lấy **tất cả** candidate khớp các ranges trong priority list, theo độ ưu tiên. Ví dụ server hỗ trợ:
+**Filtering** retrieves **all** candidates matching the ranges in the priority list, in priority order. For example, suppose the server supports:
 
 ```java
 List<String> supported = Arrays.asList(
@@ -167,14 +167,14 @@ List<String> matching = Locale.filterTags(wanted, supported);
 // [en-GB, vi-VN, en-US, fr-FR].
 ```
 
-Giải thích:
-- `en-GB` có q=1.0 nên đứng đầu.
-- `vi-VN` q=0.9 đứng tiếp.
-- `en` q=0.7 khớp thêm `en-US`; `en-GB` đã có, không lặp lại.
-- `fr` q=0.4 khớp `fr-FR`.
-- `ja-JP` không có range khớp, nên không xuất hiện.
+Explanation:
+- `en-GB` has q=1.0, so it comes first.
+- `vi-VN` with q=0.9 comes next.
+- `en` with q=0.7 additionally matches `en-US`; `en-GB` is already present, so it is not repeated.
+- `fr` with q=0.4 matches `fr-FR`.
+- `ja-JP` has no matching range, so it does not appear.
 
-`Locale.filterTags` trả `List<String>`, giữ cách viết tag của các candidate được chọn và loại các kết quả trùng theo hợp đồng. `Locale.filter` làm điều tương đương trên `Collection<Locale>` và trả `List<Locale>`:
+`Locale.filterTags` returns a `List<String>`, preserving the original casing of the selected candidate tags and removing duplicate results per contract. `Locale.filter` does the equivalent over a `Collection<Locale>` and returns a `List<Locale>`:
 
 ```java
 List<Locale> supportedLocales = Arrays.asList(
@@ -187,15 +187,15 @@ List<Locale> matchingLocales =
         Locale.filter(wanted, supportedLocales);
 ```
 
-Nếu UI muốn hiển thị nhiều tùy chọn tương thích, hoặc ứng dụng muốn danh sách tags phù hợp, dùng `filter`. Nó **không** phải lựa chọn ngôn ngữ đơn duy nhất.
+If the UI needs to show multiple compatible options, or the application wants a list of suitable tags, use `filter`. It is **not** a single-language selection.
 
-### 5.1. Matching không phân biệt chữ hoa/thường
+### 5.1. Case-insensitive matching
 
-`"en-us"` có thể khớp `"en-US"`; kết quả `filterTags` vẫn có thể giữ cách viết từ input supported tag. Với các tags trùng chỉ khác case, collection có thứ tự không ổn định như `HashSet` có thể khiến biến thể case được giữ không dự đoán được. Hãy chuẩn hóa supported tags từ cấu hình trusted và ưu tiên danh sách `List` rõ thứ tự nếu muốn output/test ổn định.
+`"en-us"` can match `"en-US"`; `filterTags` results can still preserve the casing from the supported tags input. For duplicate tags differing only in case, a collection with unstable iteration order like `HashSet` can make the retained case variant unpredictable. Normalize supported tags from trusted configuration and prefer an ordered `List` if you want deterministic output/tests.
 
 ## 6. Lookup: `lookupTag` / `lookup`
 
-**Lookup** chọn một candidate tốt nhất theo ưu tiên RFC 4647:
+**Lookup** selects a single best candidate according to RFC 4647 priority:
 
 ```java
 String bestTag = Locale.lookupTag(wanted, supported);
@@ -203,18 +203,18 @@ String bestTag = Locale.lookupTag(wanted, supported);
 
 Locale bestLocale =
         Locale.lookup(wanted, supportedLocales);
-// Locale đại diện "en-GB".
+// Locale representing "en-GB".
 ```
 
-`lookupTag` trả `String`, `lookup` trả `Locale`; **cả hai có thể trả `null`** khi không khớp. Không nhầm `lookup` với `filter(...).get(0)`: filtering và lookup là hai thuật toán RFC 4647 khác nhau, có thể cho kết quả khác ở các tình huống đặc hiệu/script/region.
+`lookupTag` returns `String` and `lookup` returns `Locale`; **both can return `null`** when there is no match. Do not confuse `lookup` with `filter(...).get(0)`: filtering and lookup are two different RFC 4647 algorithms and can produce different results in specificity/script/region scenarios.
 
-### 6.1. Lookup giảm dần mức cụ thể
+### 6.1. Lookup reduces specificity step by step
 
-Nếu request là `zh-Hant-TW`, thuật toán lookup có thể tìm `zh-Hant-TW` trước, rồi các mức rút gọn như `zh-Hant`, `zh`, sau đó mới thử language range ưu tiên thấp hơn, theo quy tắc RFC 4647.
+If the request is `zh-Hant-TW`, the lookup algorithm can look for `zh-Hant-TW` first, then truncated levels such as `zh-Hant` and `zh`, and only then try lower-priority language ranges, per RFC 4647 rules.
 
-Matching dựa trên **subtag boundaries**, không phải so sánh `startsWith("en")` tùy tiện. `en` không phải mọi chuỗi bắt đầu bằng ba ký tự đó; sử dụng API thay vì tự viết thuật toán prefix.
+Matching is based on **subtag boundaries**, not arbitrary `startsWith("en")` comparisons. `en` does not match every string starting with those two letters; use the API instead of writing a custom prefix algorithm.
 
-### 6.2. Fallback phải rõ ràng
+### 6.2. Fallback must be explicit
 
 ```java
 String missing = Locale.lookupTag(
@@ -222,14 +222,14 @@ String missing = Locale.lookupTag(
 // null.
 
 String selected = missing != null ? missing : "en-US";
-// Chọn default của app; giả sử en-US có trong supported.
+// Choose app default; assuming en-US is in supported.
 ```
 
-Không suy đoán “người dùng chắc chắn muốn tiếng Anh” khi lookup thất bại. Server phải định nghĩa một default **có bản dịch thực**, phù hợp sản phẩm và hợp đồng HTTP. `Locale.getDefault()` của JVM không nhất thiết là default mong muốn và có thể khác giữa các môi trường triển khai.
+Do not assume "the user definitely wants English" when lookup fails. The server must define a default **that actually has translations**, fitting the product and HTTP contract. The JVM's `Locale.getDefault()` is not necessarily the desired default and can vary across deployment environments.
 
-### 6.3. Wildcard `*` khác nhau giữa hai thuật toán
+### 6.3. The `*` wildcard behaves differently in the two algorithms
 
-`*` là range đặc biệt: trong **lookup**, nó bị **bỏ qua**; nếu chỉ có wildcard, kết quả lookup có thể là `null`:
+`*` is a special range: in **lookup**, it is **ignored**; if only the wildcard is present, the lookup result can be `null`:
 
 ```java
 String selected = Locale.lookupTag(
@@ -237,25 +237,25 @@ String selected = Locale.lookupTag(
 // null.
 ```
 
-Trong **filtering**, wildcard có nghĩa chọn một tập matching rộng theo quy tắc filter. Không coi wildcard luôn đồng nghĩa “lấy language đầu tiên trong supported”. Chọn fallback explicit khi cần một kết quả đơn.
+In **filtering**, the wildcard means selecting a broad matching set according to filter rules. Do not treat the wildcard as always meaning "take the first language in supported". Choose an explicit fallback when a single result is needed.
 
 
-## 7. Basic, extended range và FilteringMode
+## 7. Basic, extended ranges, and FilteringMode
 
-| Kiểu | Ví dụ | Ý nghĩa |
+| Type | Examples | Meaning |
 | --- | --- | --- |
-| Basic range | `en`, `en-US`, `vi-VN`, `*` | Một dãy subtags cơ bản hoặc wildcard toàn phần |
-| Extended range | `zh-*-TW`, `zh-Hant-*`, `*-CH` | Wildcard có thể nằm giữa/vị trí subtag |
+| Basic range | `en`, `en-US`, `vi-VN`, `*` | A basic sequence of subtags or a full wildcard |
+| Extended range | `zh-*-TW`, `zh-Hant-*`, `*-CH` | Wildcard can appear in intermediate/subtag positions |
 
-Java cung cấp `Locale.FilteringMode`:
+Java provides `Locale.FilteringMode`:
 
-- `AUTOSELECT_FILTERING`: chế độ mặc định; dùng basic filtering nếu danh sách chỉ có basic ranges, nếu có extended ranges thì chọn extended filtering.
-- `EXTENDED_FILTERING`: luôn dùng extended filtering.
-- `IGNORE_EXTENDED_RANGES`: bỏ qua extended ranges trong danh sách.
-- `MAP_EXTENDED_RANGES`: ánh xạ extended ranges về dạng basic theo quy tắc của API.
-- `REJECT_EXTENDED_RANGES`: từ chối extended ranges bằng `IllegalArgumentException`.
+- `AUTOSELECT_FILTERING`: default mode; uses basic filtering if the list contains only basic ranges, and selects extended filtering if extended ranges are present.
+- `EXTENDED_FILTERING`: always uses extended filtering.
+- `IGNORE_EXTENDED_RANGES`: ignores extended ranges in the list.
+- `MAP_EXTENDED_RANGES`: maps extended ranges to basic form according to API rules.
+- `REJECT_EXTENDED_RANGES`: rejects extended ranges with `IllegalArgumentException`.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> chineseTags = Arrays.asList(
@@ -270,9 +270,9 @@ List<String> matches = Locale.filterTags(
 // [zh-Hant-TW, zh-TW].
 ```
 
-Ở đây range kết thúc bằng `TW` chấp nhận cả `zh-Hant-TW` và `zh-TW` theo extended filtering. `zh-Hans-CN` không khớp. Một cách tự kiểm tra `tag.startsWith("zh-")` sẽ không bảo toàn đầy đủ script/region constraints.
+Here, the range ending in `TW` accepts both `zh-Hant-TW` and `zh-TW` under extended filtering. `zh-Hans-CN` does not match. A manual `tag.startsWith("zh-")` check would not fully preserve script/region constraints.
 
-Nếu endpoint chỉ cho phép basic ranges:
+If an endpoint only allows basic ranges:
 
 ```java
 try {
@@ -281,15 +281,15 @@ try {
         Locale.FilteringMode.REJECT_EXTENDED_RANGES);
     throw new AssertionError("Expected exception");
 } catch (IllegalArgumentException expected) {
-    // Range extended bị từ chối theo policy.
+    // Extended range rejected by policy.
 }
 ```
 
-**Chú ý:** Những snippet có `wanted`, `supported`, `chineseTags`... là đoạn học độc lập trong ngữ cảnh đã mô tả, không phải tất cả đều là file biên dịch riêng. Chương trình `LanguagePriorityDemo.java` phía sau có class và import đầy đủ.
+**Note:** Snippets containing `wanted`, `supported`, `chineseTags`, etc. are standalone learning excerpts in the described context; not all of them are separate compilable files. The `LanguagePriorityDemo.java` program below includes full class and import declarations.
 
-## 8. `q=0`, duplicates và các góc cạnh
+## 8. `q=0`, duplicates, and edge cases
 
-### 8.1. q=0 không có nghĩa “ưu tiên thấp nhưng vẫn chấp nhận”
+### 8.1. q=0 does not mean "low priority but still acceptable"
 
 ```java
 List<Locale.LanguageRange> none =
@@ -301,25 +301,25 @@ List<String> filtered = Locale.filterTags(none, offered);
 // [].
 ```
 
-`q=0` là mức trọng số tối thiểu và kết quả filter mẫu không chọn `fr-FR`. Với HTTP clients, q=0 thường được dùng để nói “không chấp nhận ngôn ngữ này”. Không bỏ q=0 khi tự viết thuật toán matching.
+`q=0` is the minimum weight and the sample filter result does not select `fr-FR`. For HTTP clients, q=0 is typically used to indicate "this language is not acceptable". Do not ignore q=0 if you write matching logic.
 
-### 8.2. Duplicate range không phải một “phiếu bầu” mới
+### 8.2. A duplicate range is not a new "vote"
 
-`Locale.LanguageRange.parse("fr,fr;q=0.2,en")` không nên được tính như hai preferences tiếng Pháp khác nhau. API loại các range trùng theo chính sách parse. Nếu doanh nghiệp cần preference histories hay tie-break cụ thể, lưu riêng mô hình dữ liệu ấy.
+`Locale.LanguageRange.parse("fr,fr;q=0.2,en")` should not be counted as two separate French preferences. The API deduplicates ranges according to its parse policy. If the business requires preference histories or specific tie-breaking, store that data model separately.
 
-### 8.3. List rỗng, input null, invalid syntax
+### 8.3. Empty lists, null input, invalid syntax
 
-Các method `LanguageRange.parse` / `Locale.lookupTag` / `filterTags` có hợp đồng exception/return rõ. `parse(null)` dẫn tới `NullPointerException`, còn range/weight ill-formed dẫn tới `IllegalArgumentException`. Khi không có candidate khớp, `lookupTag` trả `null` và `filterTags` trả list rỗng. Kiểm tra null/empty header **trước** parse, rồi lựa chọn fallback hoặc phản hồi lỗi theo chính sách API.
+`LanguageRange.parse` / `Locale.lookupTag` / `filterTags` have clear exception/return contracts. `parse(null)` leads to `NullPointerException`, while an ill-formed range/weight leads to `IllegalArgumentException`. When no candidate matches, `lookupTag` returns `null` and `filterTags` returns an empty list. Check null/empty headers **before** parsing, then choose a fallback or error response according to the API policy.
 
-Đừng dùng `get(0)` trên danh sách filter không kiểm tra rỗng. Đừng lấy `Locale.forLanguageTag` làm công cụ xác thực đầy đủ mọi mã ngôn ngữ từ header: việc chọn `Locale` và việc parse/filter ranges có hợp đồng khác nhau.
+Do not call `get(0)` on a filter list without checking for emptiness. Do not use `Locale.forLanguageTag` as a complete validator for all language codes from a header: selecting a `Locale` and parsing/filtering ranges have different contracts.
 
-### 8.4. q không xác định country/timezone
+### 8.4. q does not determine country/timezone
 
-Một người dùng có thể yêu cầu `en-GB` trong khi đang dùng múi giờ Châu Á. `Accept-Language` không xác định đơn vị tiền, nơi cư trú, giờ địa phương, hay quyền truy cập. Không dùng preference header như một security boundary.
+A user might request `en-GB` while in an Asian timezone. `Accept-Language` does not determine currency, residency, local time, or access permissions. Do not use preference headers as a security boundary.
 
 ## 9. Custom language equivalents
 
-`Locale.LanguageRange.mapEquivalents` có thể tạo priority list mới từ một map tương đương theo **chính sách ứng dụng**.
+`Locale.LanguageRange.mapEquivalents` can build a new priority list from an equivalence map according to **application policy**.
 
 ```java
 Map<String, List<String>> equivalents = new LinkedHashMap<>();
@@ -329,14 +329,14 @@ List<Locale.LanguageRange> custom =
         Locale.LanguageRange.mapEquivalents(
                 Locale.LanguageRange.parse("es,en;q=0.8"),
                 equivalents);
-// Ranges trong ví dụ: es, es-mx, en.
+// Ranges in example: es, es-mx, en.
 ```
 
-Mapping `es → es/es-mx` là **ví dụ tùy biến** chứ không phải quy tắc bắt buộc mọi website. Có overload `parse(String, Map)` cũng áp dụng mapping trong quá trình parse. Đừng mở rộng range theo alias nội bộ mà chưa có sự đồng ý của product language policy.
+The `es → es/es-mx` mapping is a **customization example**, not a mandatory rule for every website. There is also a `parse(String, Map)` overload that applies the mapping during parsing. Do not expand ranges using internal aliases without approval from the product language policy.
 
-**Tương đương ngôn ngữ không tự tạo resource bundle.** Phạm vi mở rộng vẫn phải được khớp với tập supported locales của ứng dụng; việc có `es-mx` trong priority list không khiến file dịch tiếng Mexico tự xuất hiện.
+**Language equivalents do not automatically create resource bundles.** Expanded ranges must still be matched against the application's set of supported locales; having `es-mx` in the priority list does not make Mexican Spanish translation files appear automatically.
 
-## 10. Locale mặc định của JVM không đại diện user request
+## 10. JVM default Locale does not represent the user request
 
 ```java
 Locale jvmDefault = Locale.getDefault();
@@ -346,26 +346,26 @@ Locale formatDefault =
         Locale.getDefault(Locale.Category.FORMAT);
 ```
 
-Đây là cài đặt môi trường JVM, không phải preferences riêng của mỗi request. **Không gọi `Locale.setDefault` mỗi khi nhận một HTTP request** để đổi ngôn ngữ: đó là thiết lập dùng chung, có thể ảnh hưởng threads/requests khác.
+These are JVM environment settings, not per-request preferences. **Do not call `Locale.setDefault` on every HTTP request** to switch languages: it is shared state that can affect other threads/requests.
 
-Sau khi lookup chọn `selectedLocale`, truyền nó vào formatter/resource:
-- `DateTimeFormatter.ofLocalizedDate(...).withLocale(selectedLocale)` để hiển thị ngày.
-- `NumberFormat.getNumberInstance(selectedLocale)` để format số.
-- `ResourceBundle.getBundle(baseName, selectedLocale)` hoặc hệ thống message bundle của app để lấy chuỗi dịch.
+After lookup picks `selectedLocale`, pass it to formatters/resources:
+- `DateTimeFormatter.ofLocalizedDate(...).withLocale(selectedLocale)` to display dates.
+- `NumberFormat.getNumberInstance(selectedLocale)` to format numbers.
+- `ResourceBundle.getBundle(baseName, selectedLocale)` or the app's message bundle system to fetch translated strings.
 
-**ResourceBundle có cơ chế fallback khác**, không tự được `Locale.lookup` vận hành. Nếu translation key thiếu trong bundle đã chọn, app cần một fallback resource/key riêng. Locale cho ngôn ngữ cũng không tự đặt timezone cho từng người dùng.
+**`ResourceBundle` has its own fallback mechanism**, which is not driven by `Locale.lookup`. If a translation key is missing in the chosen bundle, the app needs a separate resource/key fallback. A language locale also does not automatically set each user's timezone.
 
-## 11. Chọn ngôn ngữ trong HTTP/API production
+## 11. Selecting a language in HTTP/API production
 
-Giả sử server quản trị bộ hỗ trợ:
+Suppose a server manages the supported set:
 `[vi-VN, en-US, en-GB, fr-FR, ja-JP]`.
-Một luồng lựa chọn rõ ràng là:
+A clear selection flow is:
 
 ```text
-HTTP Accept-Language (không tin cậy)
+HTTP Accept-Language (untrusted)
     |
     v
-Giới hạn độ dài header / số ranges
+Limit header length / range count
     |
     v
 Locale.LanguageRange.parse(header)
@@ -373,14 +373,14 @@ Locale.LanguageRange.parse(header)
     v
 Locale.lookupTag(priorityList, SUPPORTED_TAGS)
     |
-    +-- Có match => dùng supported tag đó
-    +-- Không match => explicit fallback của ứng dụng
+    +-- Match found => use that supported tag
+    +-- No match => explicit application fallback
     |
     v
-Chọn resource/formatter và response Content-Language
+Select resource/formatter and Content-Language response header
 ```
 
-### 11.1. Ví dụ negotiation có fallback
+### 11.1. Negotiation example with fallback
 
 ```java
 private static final List<String> SUPPORTED =
@@ -403,38 +403,38 @@ static String negotiate(String header) {
 }
 ```
 
-Snippet trên cần đặt trong một class với import `java.util.*`. Nó chỉ minh họa fallback: API strict có thể từ chối input lỗi bằng 400 thay vì fallback. **Giới hạn header length và số ranges trước khi parse** để tránh request quá lớn. Trong production, `DEFAULT_TAG` phải có trong supported tags và được tích hợp với chính sách profile/URL/header của ứng dụng.
+The snippet above must be placed inside a class with `import java.util.*;`. It only demonstrates fallback: a strict API may reject invalid input with 400 instead of falling back. **Limit header length and range count before parsing** to avoid oversized requests. In production, `DEFAULT_TAG` must be in supported tags and integrated with the application's profile/URL/header policy.
 
-### 11.2. Một số nguyên tắc vận hành
+### 11.2. Operational principles
 
-- **Tập supported** phải đến từ cấu hình có bản dịch thật; không cho user đưa một header bất kỳ rồi chọn file path/SQL resource trực tiếp từ raw input.
-- **Explicit preference** từ user profile/URL có thể ưu tiên hơn HTTP header, nếu product quy định như vậy. Định nghĩa thứ tự một lần thay vì mỗi endpoint làm khác nhau.
-- **Response metadata** nên phản ánh ngôn ngữ thực tế được chọn, có thể dùng HTTP `Content-Language`. Khi cache nội dung theo ngôn ngữ, cân nhắc `Vary: Accept-Language` và key cache được chuẩn hóa; tránh tạo key riêng cho mọi tổ hợp chuỗi header vô hạn.
-- **Privacy:** Không ghi toàn bộ Accept-Language header vào log nếu không cần; danh sách preferences có thể hé lộ thông tin không thiết yếu.
-- **Error handling:** Header ill-formed có thể báo lỗi hoặc fallback; không gây NPE hoặc 500 không kiểm soát. Khi không khớp, `lookupTag` trả null chứ không tự chọn một bản dịch.
-- **Kiểm thử bằng supported tags thực tế:** Đừng chỉ test en/vi nếu ứng dụng có nhiều script, region, aliases hoặc tags có extension.
+- **The supported set** must come from configuration that has real translations; do not let a user send an arbitrary header and select a file path/SQL resource directly from raw input.
+- **Explicit preference** from user profile/URL can take precedence over the HTTP header, if the product specifies so. Define the precedence order once rather than having each endpoint behave differently.
+- **Response metadata** should reflect the language actually selected, optionally using HTTP `Content-Language`. When caching content by language, consider `Vary: Accept-Language` and normalized cache keys; avoid creating separate cache keys for unbounded combinations of header strings.
+- **Privacy:** Do not log the entire `Accept-Language` header unnecessarily; preference lists can expose non-essential information.
+- **Error handling:** An ill-formed header can return an error or fall back; do not cause unhandled NPEs or 500s. When there is no match, `lookupTag` returns null rather than picking a translation automatically.
+- **Test with real supported tags:** Do not only test en/vi if your application has multiple scripts, regions, aliases, or tags with extensions.
 
-## 12. Bài toán thực tế và cách chọn API
+## 12. Real-world problems and choosing the right API
 
-| Nhu cầu | API/thiết kế phù hợp |
+| Need | Suitable API/design |
 | --- | --- |
-| Đọc chuỗi `Accept-Language` | `Locale.LanguageRange.parse` |
-| Chỉ một bản dịch tốt nhất | `Locale.lookup/lookupTag` + fallback |
-| Danh sách tất cả ngôn ngữ tương thích | `Locale.filter/filterTags` |
+| Read `Accept-Language` string | `Locale.LanguageRange.parse` |
+| Single best translation only | `Locale.lookup/lookupTag` + fallback |
+| List of all compatible languages | `Locale.filter/filterTags` |
 | BCP 47 string → Locale | `Locale.forLanguageTag` |
 | Locale → BCP 47 string | `Locale.toLanguageTag` |
-| Có `zh-*-TW` hoặc `*-CH` | `Locale.filter` với FilteringMode thích hợp |
-| Chỉ cho basic ranges | `REJECT_EXTENDED_RANGES` (hoặc policy xác thực) |
-| Mở rộng alias theo quy tắc riêng | `LanguageRange.mapEquivalents` |
-| Chọn resource đã dịch | ResourceBundle/app resource layer sau negotiation |
-| Chọn timezone/currency/business region | Nguồn dữ liệu riêng; không suy từ language weight |
-| Có header lỗi/không match | Validation và default đã được product quyết định |
+| Has `zh-*-TW` or `*-CH` | `Locale.filter` with appropriate FilteringMode |
+| Allow basic ranges only | `REJECT_EXTENDED_RANGES` (or validation policy) |
+| Expand aliases by custom rules | `LanguageRange.mapEquivalents` |
+| Load translated resources | ResourceBundle/app resource layer after negotiation |
+| Choose timezone/currency/business region | Separate data sources; do not infer from language weight |
+| Malformed/unmatched header | Validation and product-defined default |
 
-## 13. Chương trình Java 8 hoàn chỉnh
+## 13. Complete Java 8 program
 
-Chương trình bên dưới sử dụng **các supported tags có thứ tự cố định** để output xác định. Nó kiểm tra: parse prefix HTTP; q; filter và lookup; filter extended; reject extended; q=0; wildcard lookup; không khớp; fallback; custom equivalents; từ chối cú pháp sai. Không phụ thuộc máy chủ HTTP hay Locale mặc định của JVM.
+The program below uses **supported tags with a fixed order** for deterministic output. It tests: parsing HTTP prefix; q; filter and lookup; extended filter; reject extended; q=0; wildcard lookup; no match; fallback; custom equivalents; rejecting invalid syntax. It does not depend on an HTTP server or the JVM's default Locale.
 
-**Lưu vào `LanguagePriorityDemo.java`:**
+**Save as `LanguagePriorityDemo.java`:**
 
 
 ```java
@@ -577,14 +577,14 @@ public class LanguagePriorityDemo {
 }
 ```
 
-Biên dịch bằng JDK 17+ ở chế độ hỗ trợ Java 8 hoặc dùng compiler JDK 8:
+Compile with JDK 17+ targeting Java 8, or use a JDK 8 compiler:
 
 ```bash
 javac --release 8 LanguagePriorityDemo.java
 java LanguagePriorityDemo
 ```
 
-**Stdout đã chạy và kiểm chứng trên OpenJDK 24:**
+**Stdout run and verified on OpenJDK 24:**
 
 
 ```text
@@ -606,98 +606,98 @@ Invalid underscore rejected: true
 Checks passed.
 ```
 
-### 13.1. Giải thích stdout
+### 13.1. Explaining stdout
 
-- `Parsed` hiển thị thứ tự ranges và q sau parsing; `getRange()` chuẩn hóa chữ thường. `vi-vn` có q=0.9, `en-gb` có q=1.0 vì không khai báo.
-- `Filtered tags` trả bốn tags theo ưu tiên đã thử, trong đó `en-US` khớp range `en` chung; `ja-JP` không khớp.
-- `Lookup tag` và `Lookup locale` đều chọn `en-GB`, vì nó khớp range có q cao nhất.
-- `Sorted weights` chứng minh `parse` sắp theo q giảm dần ngay cả khi chuỗi gốc liệt kê `fr` trước.
-- `Extended filter` chọn `zh-Hant-TW` và `zh-TW`. `REJECT_EXTENDED_RANGES` ném `IllegalArgumentException` được chương trình kiểm tra.
-- `q=0 filter` rỗng; `Wildcard lookup` và `Missing lookup` là null. `Explicit fallback` chọn `en-US` theo rule do ứng dụng giả định.
-- `Custom equivalents` hiển thị list sau khi áp dụng mapping ứng dụng `es -> [es,es-mx]`.
-- Hai input `en;q=1.5` và `en_US` bị từ chối vì không hợp lệ. `Checks passed` chỉ in khi tất cả điều kiện được xác nhận qua `AssertionError` chủ động, không cần flag `-ea`.
+- `Parsed` shows the order of ranges and q after parsing; `getRange()` normalizes to lowercase. `vi-vn` has q=0.9, and `en-gb` has q=1.0 because none was declared.
+- `Filtered tags` returns four tags in the attempted priority order, where `en-US` matches the generic `en` range; `ja-JP` does not match.
+- `Lookup tag` and `Lookup locale` both choose `en-GB`, because it matches the range with the highest q.
+- `Sorted weights` proves `parse` sorts by descending q even when the original string lists `fr` first.
+- `Extended filter` selects `zh-Hant-TW` and `zh-TW`. `REJECT_EXTENDED_RANGES` throws `IllegalArgumentException`, which the program verifies.
+- `q=0 filter` is empty; `Wildcard lookup` and `Missing lookup` are null. `Explicit fallback` selects `en-US` per the assumed application rule.
+- `Custom equivalents` shows the list after applying the application mapping `es -> [es,es-mx]`.
+- Both `en;q=1.5` and `en_US` are rejected as invalid. `Checks passed` is printed only when all conditions are confirmed via an explicit `AssertionError`, without needing the `-ea` flag.
 
-Không dựa vào cài đặt locale/múi giờ/ngày giờ của máy chạy; supported tags và inputs cố định. Một số mã có aliases mặc định trong runtime có thể mở rộng range list, nhưng ví dụ dùng những mã ổn định và kiểm tra chính những trường hợp đã chọn.
+This does not rely on the host machine's locale/timezone/date-time settings; supported tags and inputs are fixed. Some codes have default aliases in the runtime that can expand the range list, but the example uses stable codes and checks those exact chosen cases.
 
-## 14. Sai lầm phổ biến
+## 14. Common mistakes
 
-| Sai lầm | Tại sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 | --- | --- | --- |
-| Coi `Locale` và `LanguageRange` là một | Locale là đối tượng địa phương hóa; Range là pattern có trọng số | Dùng đúng API |
-| Dùng `Locale.forLanguageTag` để parse cả Accept-Language header | Header chứa nhiều ranges và `;q=` | `LanguageRange.parse` |
-| Lấy mục đầu header mà bỏ q | Ưu tiên có thể khác vị trí | Dùng priority list đã parse |
-| Coi `q=0` vẫn chấp nhận | Mâu thuẫn mức preference tối thiểu | Tôn trọng q=0 |
-| Tự split `toString()` để lấy q | Format hiển thị không phải protocol | `getRange/getWeight` |
-| Tự so chuỗi `startsWith("en")` | Không xử lý đúng ranh giới subtags và RFC 4647 | `filter/lookup` |
-| Dùng `filter().get(0)` không kiểm tra empty | Có thể ném `IndexOutOfBoundsException` | Kiểm tra rỗng hoặc `lookup` |
-| Coi filtering và lookup giống hệt | Một trả nhiều, một chọn best theo thuật toán khác | Chọn API theo nhu cầu |
-| Nghĩ `lookupTag("*",...)` chọn mục đầu | Lookup bỏ qua wildcard | Fallback rõ ràng |
-| Nhầm `en_US` với BCP 47 range | Dấu underscore không phải separator hợp lệ | Dùng `en-US` |
-| Không xử lý extended range | Có thể match sai script/region | Chọn `FilteringMode` |
-| Coi alias mapping tạo bản dịch mới | Chỉ đổi priority list | Quản lý supported resources riêng |
-| Dùng default locale JVM để đại diện người dùng | Server global không phải request locale | Truyền selected locale explicit |
-| Gọi `Locale.setDefault` mỗi request | Race và ảnh hưởng toàn JVM | Không thay global state |
-| Dùng Accept-Language để cấp quyền/tính tiền | Header không đáng tin; không phải region pháp lý | Chính sách quyền/giá riêng |
-| Cache theo raw header không giới hạn | Rất nhiều key biến thể | Key theo selected tag/canonical policy |
-| Tin input HTTP không cần giới hạn | Header dài, nhiều ranges, parse error | Validation và input limits |
-| Coi matched locale bảo đảm mọi resource key tồn tại | Matching không load bản dịch | Resource fallback riêng |
+| Treating `Locale` and `LanguageRange` as the same | Locale is a localization object; Range is a weighted pattern | Use the right API |
+| Using `Locale.forLanguageTag` to parse an entire Accept-Language header | The header contains multiple ranges and `;q=` | `LanguageRange.parse` |
+| Taking the first header item and ignoring q | Priority can differ from position | Use the parsed priority list |
+| Treating `q=0` as still acceptable | Contradicts minimum preference semantics | Respect q=0 |
+| Splitting `toString()` manually to get q | Display format is not a protocol | `getRange/getWeight` |
+| Manual `startsWith("en")` matching | Does not handle subtag boundaries and RFC 4647 properly | `filter/lookup` |
+| Calling `filter().get(0)` without empty check | Can throw `IndexOutOfBoundsException` | Check emptiness or use `lookup` |
+| Treating filtering and lookup as identical | One returns many, the other picks best by a different algorithm | Pick API by need |
+| Thinking `lookupTag("*",...)` picks the first item | Lookup ignores wildcard | Explicit fallback |
+| Confusing `en_US` with a BCP 47 range | Underscore is not a valid separator | Use `en-US` |
+| Not handling extended ranges | May match wrong script/region | Choose `FilteringMode` |
+| Thinking alias mapping creates new translations | Only changes the priority list | Manage supported resources separately |
+| Using JVM default locale to represent the user | Server global is not the request locale | Pass selected locale explicitly |
+| Calling `Locale.setDefault` per request | Races and JVM-wide side effects | Do not mutate global state |
+| Using Accept-Language for permissions/pricing | Untrusted header; not a legal region | Separate permission/pricing policies |
+| Caching by raw header without limits | Too many key variants | Key by selected tag/canonical policy |
+| Trusting HTTP input without limits | Long headers, many ranges, parse errors | Validation and input limits |
+| Assuming matched locale guarantees all resource keys exist | Matching does not load translations | Separate resource fallback |
 
-## 15. Bài tập có đáp án
+## 15. Exercises with answers
 
-**1.** `new Locale.LanguageRange("en",0.8)` biểu diễn gì? — Phạm vi tiếng Anh có trọng số 0.8; nó không tự chọn `en-US` hoặc `en-GB`.
+**1.** What does `new Locale.LanguageRange("en",0.8)` represent? — An English range with weight 0.8; it does not automatically choose `en-US` or `en-GB`.
 
-**2.** Trong `"vi-VN,en;q=0.6"`, q của `vi-VN` là mấy? — 1.0 mặc định.
+**2.** In `"vi-VN,en;q=0.6"`, what is the q of `vi-VN`? — 1.0 by default.
 
-**3.** Với `"fr;q=0.2, vi;q=0.8, en;q=1"`, `parse` ưu tiên range nào? — `en`, sau đó `vi`, rồi `fr`.
+**3.** For `"fr;q=0.2, vi;q=0.8, en;q=1"`, which range does `parse` prioritize? — `en`, then `vi`, then `fr`.
 
-**4.** `filterTags` và `lookupTag` khác nhau thế nào? — Filter trả nhiều matching tags, lookup chỉ trả một tag tốt nhất hoặc null.
+**4.** How do `filterTags` and `lookupTag` differ? — Filter returns multiple matching tags; lookup returns only one best tag or null.
 
-**5.** `Locale.filterTags(parse("en"),["vi-VN","en-US","en-GB"])` trả gì? — `[en-US,en-GB]` trên candidates có thứ tự như đã đưa.
+**5.** What does `Locale.filterTags(parse("en"),["vi-VN","en-US","en-GB"])` return? — `[en-US,en-GB]` for the candidates in the given order.
 
-**6.** Vì sao `lookupTag(parse("*"),tags)` có thể trả null? — Wildcard bị bỏ qua trong lookup; cần fallback explicit.
+**6.** Why can `lookupTag(parse("*"),tags)` return null? — Wildcards are ignored in lookup; an explicit fallback is required.
 
-**7.** `Locale.LanguageRange.parse("en_US")` có hợp lệ không? — Không, dùng `en-US`.
+**7.** Is `Locale.LanguageRange.parse("en_US")` valid? — No, use `en-US`.
 
-**8.** `zh-*-TW` thuộc range nào? — Extended; dùng `EXTENDED_FILTERING` nếu muốn matching theo kiểu đó.
+**8.** What kind of range is `zh-*-TW`? — Extended; use `EXTENDED_FILTERING` if you want matching of that kind.
 
-**9.** `q=0` có nên dùng như một range ưu tiên thấp được chọn khi hết cách? — Không; xử lý ngôn ngữ bị loại và fallback theo policy riêng.
+**9.** Should `q=0` be used as a low-priority range selected as a last resort? — No; treat the language as excluded and fall back according to your own policy.
 
-**10.** Nếu lookup không khớp, có nên lấy `Locale.getDefault()` không? — Chỉ khi product **chủ đích** chọn đó; thường nên dùng default supported tag explicit.
+**10.** If lookup has no match, should you use `Locale.getDefault()`? — Only if the product **deliberately** chooses it; usually you should use an explicit supported default tag.
 
-**11.** Có thể gọi `Locale.setDefault(selected)` để phục vụ từng HTTP request không? — Không, vì thay đổi default có phạm vi JVM và ảnh hưởng request khác.
+**11.** Can you call `Locale.setDefault(selected)` to serve each HTTP request? — No, because changing the default is JVM-wide and affects other requests.
 
-**12.** Nếu server đã chọn `vi-VN` mà thiếu một translation key thì ai giải quyết? — Tầng resource/bundle và fallback key; `LanguageRange`/`lookup` không tải resource.
+**12.** If the server selects `vi-VN` but a translation key is missing, what handles it? — The resource/bundle layer and key fallback; `LanguageRange`/`lookup` does not load resources.
 
-**13.** Có thể coi `q=0.9` là bằng chứng người dùng đang sống ở Việt Nam không? — Không. Đó chỉ là trọng số preference.
+**13.** Can `q=0.9` be treated as proof that the user lives in Vietnam? — No. It is only a preference weight.
 
-**14.** Muốn dùng alias theo quy tắc sản phẩm, API nào? — `Locale.LanguageRange.mapEquivalents` hoặc `parse(String,Map)`, sau khi cân nhắc chính sách.
+**14.** If you want to apply aliases according to product rules, which API is used? — `Locale.LanguageRange.mapEquivalents` or `parse(String,Map)`, after reviewing policy.
 
-## 16. Ma trận QA gợi ý cho production
+## 16. Suggested QA matrix for production
 
-| Input header | Supported | Điều cần kiểm tra |
+| Input header | Supported | What to verify |
 | --- | --- | --- |
-| `vi-VN,en-US;q=0.8` | `vi-VN,en-US` | Chọn `vi-VN` |
-| `en-GB,en;q=0.8` | `en-US,en-GB` | Chọn `en-GB` |
-| `en;q=0.8,fr;q=0.5` | `en-US,fr-FR` | Chọn `en-US` |
-| `ko-KR` | `vi-VN,en-US` | Lookup null, fallback explicit |
-| `*` | `en-US,vi-VN` | Lookup null theo wildcard rule |
-| `fr;q=0` | `fr-FR,en-US` | Không chọn `fr-FR` qua q0 |
-| `zh-*-TW` | `zh-Hant-TW,zh-Hans-CN` | Extended mode chọn đúng TW |
-| `en;q=1.5` | Bất kỳ | Parse ném `IllegalArgumentException` |
-| `en_US` | Bất kỳ | Parse ném `IllegalArgumentException` |
-| Header cực dài | Bất kỳ | Giới hạn input trước parse |
-| Không có header | Bất kỳ | Dùng default supported |
-| Preference profile khác header | Bất kỳ | Thứ tự ưu tiên theo product |
+| `vi-VN,en-US;q=0.8` | `vi-VN,en-US` | Selects `vi-VN` |
+| `en-GB,en;q=0.8` | `en-US,en-GB` | Selects `en-GB` |
+| `en;q=0.8,fr;q=0.5` | `en-US,fr-FR` | Selects `en-US` |
+| `ko-KR` | `vi-VN,en-US` | Lookup null, explicit fallback |
+| `*` | `en-US,vi-VN` | Lookup null per wildcard rule |
+| `fr;q=0` | `fr-FR,en-US` | Does not select `fr-FR` due to q0 |
+| `zh-*-TW` | `zh-Hant-TW,zh-Hans-CN` | Extended mode picks TW properly |
+| `en;q=1.5` | Any | Parse throws `IllegalArgumentException` |
+| `en_US` | Any | Parse throws `IllegalArgumentException` |
+| Extremely long header | Any | Limit input before parsing |
+| Missing header | Any | Uses supported default |
+| Profile preference differs from header | Any | Priority order follows product policy |
 
-Bên cạnh unit tests, cần integration tests để bảo đảm **sau negotiation thật sự chọn đúng message bundle, số/ngày được format bằng selected locale, và fallback resource hoạt động**. Không coi unit test `lookup` thay thế toàn bộ kiểm thử i18n.
+In addition to unit tests, integration tests are needed to ensure that **after negotiation, the right message bundle is actually selected, numbers/dates are formatted with the selected locale, and resource fallback works**. Do not treat `lookup` unit tests as a substitute for full i18n testing.
 
-## 17. Tài liệu chuẩn còn áp dụng
+## 17. Still-applicable official references
 
-- [Oracle Java SE 27 — Locale.LanguageRange](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.LanguageRange.html): cú pháp basic/extended, q, parse, getters, alias mapping.
-- [Oracle Java SE 27 — Locale](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html): RFC 4647 filtering/lookup, return types, matching và wildcard.
+- [Oracle Java SE 27 — Locale.LanguageRange](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.LanguageRange.html): basic/extended syntax, q, parse, getters, alias mapping.
+- [Oracle Java SE 27 — Locale](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html): RFC 4647 filtering/lookup, return types, matching, and wildcard.
 - [Oracle Java SE 27 — Locale.FilteringMode](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.FilteringMode.html): AUTOSELECT, EXTENDED, IGNORE, MAP, REJECT.
-- [Oracle Java SE 8 — Locale.LanguageRange](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.LanguageRange.html): đối chiếu API đã có từ Java 8.
-- [RFC 4647 — Matching of Language Tags](https://www.rfc-editor.org/rfc/rfc4647): nguyên tắc language ranges, filtering và lookup.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa header `Accept-Language` trong HTTP hiện đại.
+- [Oracle Java SE 8 — Locale.LanguageRange](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.LanguageRange.html): reference for API available since Java 8.
+- [RFC 4647 — Matching of Language Tags](https://www.rfc-editor.org/rfc/rfc4647): rules for language ranges, filtering, and lookup.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): semantics of the `Accept-Language` header in modern HTTP.
 
-**Tóm tắt:** `Locale.LanguageRange` mô tả **ngôn ngữ mong muốn và trọng số `q`**; `parse` xây danh sách ưu tiên, `filter/filterTags` trả các ứng viên phù hợp, `lookup/lookupTag` chọn một ứng viên tốt nhất. Luôn so khớp với **supported languages thật**, xử lý `null` và q0/wildcard đúng hợp đồng, xác định fallback riêng, và không nhầm ngôn ngữ với authorization, timezone hay resource loading.
+**Summary:** `Locale.LanguageRange` describes **a desired language and its `q` weight**; `parse` builds a priority list, `filter/filterTags` returns all matching candidates, and `lookup/lookupTag` selects a single best candidate. Always match against **real supported languages**, handle `null` and q0/wildcards per contract, define an explicit fallback, and do not confuse language with authorization, timezone, or resource loading.

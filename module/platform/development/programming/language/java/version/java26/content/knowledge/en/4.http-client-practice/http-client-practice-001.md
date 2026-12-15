@@ -1,28 +1,28 @@
-# Tái sử dụng HttpClient và quản lý connection pool
+# Reusing HttpClient and Managing Connection Pools
 
-Trong ứng dụng Java, hãy tạo một HttpClient cho mỗi cấu hình giao tiếp cần dùng lâu dài và tái sử dụng nó cho nhiều request. Mỗi HttpClient của JDK thường quản lý các connection pool riêng; tạo client mới cho từng request thường làm mất cơ hội tái sử dụng kết nối và phát sinh thêm chi phí thiết lập TCP, TLS hoặc QUIC.
+In a Java application, create one HttpClient per long-lived communication configuration and reuse it across multiple requests. Each JDK HttpClient typically manages its own connection pools; creating a new client for every request usually forfeits connection reuse and incurs additional TCP, TLS, or QUIC setup overhead.
 
-Java 26 cung cấp API HttpClient chính thức trong module java.net.http. API cho phép gửi request đồng bộ hoặc bất đồng bộ, dùng HTTP/1.1, HTTP/2 và HTTP/3, đồng thời quản lý kết nối ở bên trong client. Ứng dụng cần hiểu vòng đời client, cách response body được tiêu thụ và phạm vi thật sự của các system property trước khi điều chỉnh connection pool.
+Java 26 provides the official HttpClient API in the java.net.http module. The API supports sending synchronous or asynchronous requests over HTTP/1.1, HTTP/2, and HTTP/3, while managing connections internally within the client. Applications need to understand the client lifecycle, how response bodies are consumed, and the actual scope of system properties before tuning connection pools.
 
-## 1. Vì sao cần tái sử dụng HttpClient?
+## 1. Why Reuse HttpClient?
 
-Thiết lập một kết nối HTTP mới có thể cần nhiều bước: phân giải DNS, mở TCP connection, thực hiện TLS handshake và thương lượng HTTP/2 qua ALPN. Với HTTP/3, client cần thiết lập QUIC connection và bắt tay TLS tích hợp trong QUIC. Những bước này tiêu tốn thời gian, CPU và tài nguyên mạng.
+Establishing a new HTTP connection can require multiple steps: DNS resolution, opening a TCP connection, performing a TLS handshake, and negotiating HTTP/2 via ALPN. With HTTP/3, the client must establish a QUIC connection and the integrated TLS handshake within QUIC. These steps consume time, CPU, and network resources.
 
-Khi dùng lại một HttpClient, triển khai có thể tái sử dụng kết nối còn hợp lệ đến cùng origin. Lợi ích thường thấy:
+When reusing a single HttpClient, the implementation can reuse valid existing connections to the same origin. Common benefits include:
 
-- Giảm số lần mở socket và thực hiện handshake.
-- Giảm độ trễ cho request tiếp theo đến cùng máy chủ.
-- Giảm chi phí CPU cho TLS và thiết lập giao thức.
-- Dùng lại connection HTTP/2 hoặc HTTP/3 để truyền nhiều stream đồng thời khi máy chủ và mạng cho phép.
-- Tập trung cấu hình proxy, TLS, authenticator, cookie và chính sách redirect tại một nơi.
-- Giảm số lượng client, executor và tài nguyên nền cần quản lý.
+- Fewer socket opens and handshakes.
+- Lower latency for subsequent requests to the same host.
+- Lower CPU cost for TLS and protocol setup.
+- Reuse of HTTP/2 or HTTP/3 connections to carry multiple concurrent streams when the server and network allow.
+- Centralized configuration of proxy, TLS, authenticator, cookies, and redirect policies in one place.
+- Fewer clients, executors, and background resources to manage.
 
-Một HttpClient đã được tạo là immutable: cấu hình của client không thay đổi sau khi build. Có thể dùng cùng instance để gửi nhiều request từ nhiều phần của ứng dụng. Mỗi client thường quản lý pool kết nối của chính nó; pool thường không được chia sẻ giữa các HttpClient khác nhau.
+Once created, an HttpClient is immutable: its configuration does not change after building. The same instance can be used to send multiple requests from different parts of the application. Each client typically manages its own connection pool; pools are generally not shared across different HttpClient instances.
 
-Vì vậy, cách tạo client mới trong mỗi lần gọi API thường không có lợi:
+Therefore, creating a new client on every API call is usually disadvantageous:
 
 ~~~java
-// Không nên tạo client mới trong mỗi request.
+// Do not create a new client for each request.
 HttpResponse<String> fetch(URI uri)
         throws IOException, InterruptedException {
 
@@ -38,35 +38,35 @@ HttpResponse<String> fetch(URI uri)
 }
 ~~~
 
-Client trong ví dụ trên chỉ được dùng một lần. Những request tiếp theo tạo ra client khác và thường không thể tái sử dụng pool của client trước. Ngoài ra, ứng dụng khó kiểm soát vòng đời các tài nguyên nền do nhiều client tạo ra.
+The client in the example above is used only once. Subsequent requests create another client and typically cannot reuse the previous client's pool. Furthermore, it becomes difficult for the application to control the lifecycle of background resources created by many clients.
 
-## 2. Connection pool hoạt động khác nhau theo phiên bản HTTP
+## 2. Connection Pools Behave Differently Across HTTP Versions
 
-Connection pool là cơ chế nội bộ giữ lại các kết nối có thể tái sử dụng. Java API không yêu cầu ứng dụng tự quản lý socket hoặc tự đưa connection vào pool.
+The connection pool is an internal mechanism that retains reusable connections. The Java API does not require the application to manage sockets manually or return connections to the pool itself.
 
-| Giao thức | Cách tái sử dụng thường gặp | Điều cần lưu ý |
+| Protocol | Typical Reuse Pattern | Key Considerations |
 |---|---|---|
-| HTTP/1.1 | Kết nối keep-alive có thể phục vụ các request nối tiếp đến cùng origin | Request đồng thời có thể cần nhiều kết nối; response body cần được tiêu thụ hoặc đóng để kết nối có cơ hội được tái sử dụng |
-| HTTP/2 | Một connection có nhiều stream, cho phép nhiều request/response cùng hoạt động | Số stream đồng thời chịu ảnh hưởng bởi giới hạn peer và triển khai; không mặc định một request luôn có một connection |
-| HTTP/3 | Một QUIC connection có thể mang nhiều stream HTTP/3 | Connection sử dụng UDP và QUIC; thời gian giữ connection nhàn rỗi có thể được cấu hình bằng property riêng của JDK |
+| HTTP/1.1 | Keep-alive connections can serve sequential requests to the same origin | Concurrent requests may require multiple connections; the response body must be consumed or closed for the connection to have a chance of being reused |
+| HTTP/2 | One connection has multiple streams, allowing multiple requests/responses to be active concurrently | Concurrent stream count is affected by peer limits and implementation; do not assume one request always gets its own connection |
+| HTTP/3 | One QUIC connection can carry multiple HTTP/3 streams | Connections use UDP and QUIC; idle connection retention time can be configured via dedicated JDK properties |
 
-**HTTP/1.1:** sau khi một response được đọc hết, connection keep-alive có thể quay lại cache để phục vụ request tiếp theo. Nếu ứng dụng giữ response body dạng stream mà không đọc hết hoặc đóng, kết nối có thể chưa sẵn sàng để tái sử dụng.
+**HTTP/1.1:** after a response is fully read, the keep-alive connection can return to the cache to serve the next request. If the application holds a streaming response body without reading it completely or closing it, the connection may not be ready for reuse.
 
-**HTTP/2:** multiplexing cho phép nhiều stream trên cùng một connection. Client có thể gửi nhiều request đồng thời mà không cần mở một TCP connection cho từng request. Tuy nhiên, server có thể giới hạn số stream đồng thời, và client có thể cần thêm connection trong những tình huống cụ thể.
+**HTTP/2:** multiplexing allows multiple streams over the same connection. The client can send multiple concurrent requests without opening a TCP connection per request. However, the server may limit the number of concurrent streams, and the client may need additional connections in specific situations.
 
-**HTTP/3:** nhiều stream có thể chạy trên cùng QUIC connection. Connection có thể được tái sử dụng cho các request tiếp theo khi còn hợp lệ. Cấu hình proxy, UDP, TLS và cơ chế phát hiện HTTP/3 vẫn ảnh hưởng việc giao thức có được sử dụng hay không.
+**HTTP/3:** multiple streams can run on the same QUIC connection. The connection can be reused for subsequent requests while still valid. Proxy configuration, UDP, TLS, and HTTP/3 discovery mechanisms still affect whether the protocol is used.
 
-Ứng dụng không được giả định rằng một origin luôn chỉ có đúng một connection, hoặc rằng mọi request sẽ luôn dùng cùng một connection. Quyết định cụ thể thuộc về HttpClient và phụ thuộc giao thức, trạng thái mạng, giới hạn server, thời gian nhàn rỗi và lỗi kết nối.
+Applications must not assume that an origin always has exactly one connection, or that every request will always use the same connection. The specific decision belongs to HttpClient and depends on the protocol, network conditions, server limits, idle time, and connection errors.
 
-## 3. Tạo một HttpClient dùng chung trong ứng dụng
+## 3. Creating a Shared HttpClient in an Application
 
-Một ứng dụng thường nên quản lý HttpClient ở phạm vi phù hợp với vòng đời ứng dụng:
+An application should generally manage HttpClient at a scope matching the application lifecycle:
 
-- Ứng dụng dòng lệnh: tạo client ở đầu chương trình, truyền vào các hàm cần gửi request và đóng khi chương trình hoàn tất.
-- Ứng dụng web hoặc dịch vụ: đăng ký client như một dependency dùng chung hoặc singleton do container quản lý.
-- Ứng dụng có nhiều nhóm endpoint cần cấu hình TLS, proxy hoặc xác thực khác nhau: tạo một client cho mỗi cấu hình cần cách ly và tái sử dụng từng client đó.
+- Command-line applications: create the client at program startup, pass it to functions that send requests, and close it when the program finishes.
+- Web applications or services: register the client as a shared dependency or container-managed singleton.
+- Applications with multiple endpoint groups requiring different TLS, proxy, or authentication settings: create one client per isolated configuration and reuse each of those clients.
 
-Ví dụ dưới đây tạo client một lần, sau đó dùng cho nhiều request:
+The example below creates a client once and uses it for multiple requests:
 
 ~~~java
 import java.io.IOException;
@@ -115,36 +115,36 @@ public class ReusedHttpClientDemo {
 }
 ~~~
 
-Đây là ví dụ minh họa cách truyền cùng client cho hai thao tác. Thay hai URI bằng endpoint HTTPS thực tế của ứng dụng. Nếu hai URI cùng origin và connection vẫn hợp lệ, HttpClient có thể tái sử dụng connection đã mở.
+This example illustrates passing the same client to two operations. Replace the two URIs with your application's actual HTTPS endpoints. If both URIs share the same origin and the connection remains valid, HttpClient can reuse the opened connection.
 
-Trong ứng dụng dùng dependency injection, không đặt việc build client bên trong phương thức xử lý từng request. Hãy đăng ký client ở tầng cấu hình ứng dụng và tiêm instance đó vào service cần gọi HTTP. Nếu cần nhiều client, phân biệt chúng bằng cấu hình và mục đích rõ ràng, chẳng hạn client gọi dịch vụ nội bộ và client gọi đối tác có truststore riêng.
+In applications using dependency injection, do not build the client inside per-request handler methods. Register the client at the application configuration layer and inject that instance into services that need to make HTTP calls. If multiple clients are needed, distinguish them by clear configuration and purpose—for example, a client for internal services and a client for a partner with a separate truststore.
 
-Không chia sẻ một client nếu các nhóm request cần cấu hình bảo mật hoặc proxy khác nhau mà không thể biểu diễn an toàn bằng cùng cấu hình client. Khi đó, tạo các client riêng theo ranh giới cấu hình và vẫn tái sử dụng từng instance.
+Do not share a single client if request groups require different security or proxy settings that cannot be safely represented by the same client configuration. In that case, create separate clients along configuration boundaries while still reusing each instance.
 
-## 4. Quản lý vòng đời: tạo một lần, đóng đúng lúc
+## 4. Lifecycle Management: Create Once, Close at the Right Time
 
-Từ Java 21, HttpClient triển khai AutoCloseable và cung cấp các phương thức quản lý vòng đời như close(), shutdown(), shutdownNow() và awaitTermination(). Đây là API có sẵn trong Java 26.
+Since Java 21, HttpClient implements AutoCloseable and provides lifecycle management methods such as close(), shutdown(), shutdownNow(), and awaitTermination(). These APIs are available in Java 26.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Tạo client khi thành phần ứng dụng bắt đầu hoạt động.
-2. Dùng client đó cho các request trong suốt vòng đời thành phần.
-3. Khi ứng dụng dừng, ngừng nhận công việc mới và đợi request đang chạy hoàn tất.
-4. Đóng client sau khi các tác vụ đã hoàn thành hoặc đã được xử lý theo chính sách shutdown.
+1. Create the client when the application component starts.
+2. Use that client for requests throughout the component's lifecycle.
+3. When the application stops, stop accepting new work and wait for in-flight requests to finish.
+4. Close the client after tasks have completed or been handled according to the shutdown policy.
 
-Ví dụ try-with-resources ở hàm main phù hợp với ứng dụng ngắn hạn:
+A try-with-resources block in main is suitable for short-lived applications:
 
 ~~~java
 try (HttpClient client = HttpClient.newHttpClient()) {
-    // Gửi các request cần thiết tại đây.
-    // Khi thoát khỏi khối, client được đóng.
+    // Send the required requests here.
+    // When exiting the block, the client is closed.
 }
 ~~~
 
-Không đặt try-with-resources quanh từng request trong một service chạy lâu dài:
+Do not wrap each individual request in try-with-resources inside a long-running service:
 
 ~~~java
-// Không nên: đóng client sau mỗi lần gọi.
+// Do not do this: closing the client after every call.
 HttpResponse<String> getOne(URI uri)
         throws IOException, InterruptedException {
 
@@ -157,35 +157,35 @@ HttpResponse<String> getOne(URI uri)
 }
 ~~~
 
-Việc đóng client ngay sau mỗi thao tác sẽ triệt tiêu lợi ích tái sử dụng connection và tạo thêm chu kỳ khởi tạo/đóng tài nguyên.
+Closing the client immediately after each operation negates the benefits of connection reuse and creates extra resource initialization/teardown cycles.
 
-### Các phương thức shutdown
+### Shutdown Methods
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| shutdown() | Ngừng nhận request mới và cho các request đã gửi tiếp tục hoàn tất; không tự chờ |
-| awaitTermination(Duration) | Chờ các hoạt động đã gửi hoàn tất trong khoảng thời gian chỉ định |
-| close() | Thực hiện shutdown có trật tự và chờ client kết thúc |
-| shutdownNow() | Yêu cầu dừng ngay; hoạt động đang chạy có thể bị gián đoạn và không có bảo đảm mọi thao tác kết thúc tức thì |
-| isTerminated() | Kiểm tra client đã kết thúc sau khi shutdown hay chưa |
+| shutdown() | Stops accepting new requests and allows already-submitted requests to complete; does not wait |
+| awaitTermination(Duration) | Waits for submitted operations to complete within the specified duration |
+| close() | Performs an orderly shutdown and waits for the client to terminate |
+| shutdownNow() | Requests immediate termination; in-flight operations may be interrupted and there is no guarantee all operations terminate immediately |
+| isTerminated() | Checks whether the client has terminated after shutdown |
 
-Với dịch vụ đang chạy, hãy đóng client trong hook dừng ứng dụng hoặc callback lifecycle của container. Đảm bảo không còn thành phần khác gửi request sau thời điểm bắt đầu shutdown.
+For running services, close the client in an application shutdown hook or container lifecycle callback. Ensure no other component submits requests after shutdown begins.
 
-Không cần gọi shutdownNow() theo thói quen sau mỗi request. Đây là lựa chọn dừng khẩn cấp, có thể làm gián đoạn hoạt động đang chạy. Ưu tiên shutdown có trật tự và close() khi cần chờ hoàn tất.
+Do not routinely call shutdownNow() after every request. It is an emergency stop option that can interrupt in-flight operations. Prefer an orderly shutdown and close() when waiting for completion.
 
-## 5. Tiêu thụ response body để giải phóng tài nguyên
+## 5. Consuming the Response Body to Release Resources
 
-Một request không chỉ kết thúc khi đã nhận status code hoặc header. Việc đọc response body cũng là một phần của vòng đời trao đổi HTTP.
+A request does not end simply when the status code or headers are received. Reading the response body is also part of the HTTP exchange lifecycle.
 
-Các BodyHandler phổ biến có cách quản lý khác nhau:
+Common BodyHandlers manage this differently:
 
-- BodyHandlers.ofString() đọc body thành chuỗi trước khi response hoàn tất.
-- BodyHandlers.ofByteArray() đọc body vào mảng byte.
-- BodyHandlers.ofFile() ghi body vào file.
-- BodyHandlers.ofInputStream() trả về InputStream để ứng dụng tự đọc và đóng.
-- BodyHandlers.ofPublisher() cung cấp body theo cơ chế reactive publisher; subscriber phải tuân thủ flow control và hoàn tất hoặc hủy subscription.
+- BodyHandlers.ofString() reads the body into a string before the response completes.
+- BodyHandlers.ofByteArray() reads the body into a byte array.
+- BodyHandlers.ofFile() writes the body to a file.
+- BodyHandlers.ofInputStream() returns an InputStream for the application to read and close itself.
+- BodyHandlers.ofPublisher() provides the body as a reactive publisher; the subscriber must follow flow control and complete or cancel the subscription.
 
-Ví dụ với BodyHandlers.ofInputStream():
+Example with BodyHandlers.ofInputStream():
 
 ~~~java
 import java.io.InputStream;
@@ -208,15 +208,15 @@ try (InputStream body = response.body()) {
 }
 ~~~
 
-Ví dụ này đọc hết body và đóng stream. Trong ứng dụng thật, thay null output bằng nơi lưu trữ hoặc bộ xử lý dữ liệu phù hợp. Nếu cần dừng giữa chừng, hãy đóng stream để báo cho client biết ứng dụng không tiếp tục đọc dữ liệu.
+This example reads the entire body and closes the stream. In a real application, replace the null output with appropriate storage or a data processor. If you need to stop midway, close the stream to signal to the client that the application is no longer reading data.
 
-Với custom BodySubscriber, phải yêu cầu dữ liệu cho đến khi nhận onComplete hoặc onError, hoặc hủy subscription khi không cần dữ liệu nữa. Nếu không đọc, đóng hoặc hủy body đúng cách, request có thể còn mở, làm chậm việc giải phóng tài nguyên và khiến close() phải chờ lâu.
+With a custom BodySubscriber, you must request data until receiving onComplete or onError, or cancel the subscription when data is no longer needed. Failing to read, close, or cancel the body properly can leave the request open, delay resource release, and cause close() to wait for a long time.
 
-Không giữ InputStream response trong cache hoặc trường đối tượng sau khi đã xử lý xong. Đóng stream ở đúng phạm vi sử dụng, kể cả khi việc xử lý phát sinh exception.
+Do not retain a response InputStream in a cache or object field after processing is complete. Close the stream in the exact scope where it is used, even if processing throws an exception.
 
-## 6. Dùng sendAsync và kiểm soát số request đồng thời
+## 6. Using sendAsync and Controlling Concurrent Requests
 
-sendAsync() cho phép gửi request mà không chặn luồng gọi. Nhiều request có thể dùng chung một HttpClient. Đây là cách hữu ích khi cần gọi nhiều endpoint độc lập hoặc xây dựng pipeline I/O.
+sendAsync() lets you send a request without blocking the calling thread. Multiple requests can share a single HttpClient. This is useful when calling multiple independent endpoints or building I/O pipelines.
 
 ~~~java
 import java.net.URI;
@@ -254,20 +254,20 @@ for (CompletableFuture<HttpResponse<String>> future : futures) {
 }
 ~~~
 
-allOf(...).join() hoàn tất khi mọi future hoàn tất, nhưng sẽ ném CompletionException nếu có request thất bại. Trong ứng dụng thực tế, hãy xử lý lỗi cho từng future hoặc dùng các nhánh exceptionally/handle phù hợp để một request lỗi không làm mất thông tin kết quả của những request còn lại.
+allOf(...).join() completes when all futures complete, but it throws CompletionException if any request fails. In real applications, handle errors per future or use appropriate exceptionally/handle branches so one failed request does not lose results from the remaining requests.
 
-Cùng một client được dùng cho tất cả request. Nếu các URI cùng origin và client đã thương lượng HTTP/2 hoặc HTTP/3 với server, chúng có thể được multiplex trên cùng connection. Với HTTP/1.1, nhiều request đồng thời có thể cần nhiều connection hơn.
+The same client is used for all requests. If the URIs share the same origin and the client has negotiated HTTP/2 or HTTP/3 with the server, they can be multiplexed over the same connection. With HTTP/1.1, multiple concurrent requests may require more connections.
 
-Không gửi một số lượng request không giới hạn chỉ vì sendAsync() không chặn. Một lượng lớn future đồng thời vẫn tiêu thụ bộ nhớ, băng thông, socket, luồng xử lý và hạn mức của server. Connection pool không phải cơ chế giới hạn tải nghiệp vụ.
+Do not dispatch an unbounded number of requests simply because sendAsync() is non-blocking. A large number of concurrent futures still consumes memory, bandwidth, sockets, processing threads, and server capacity. The connection pool is not a business-level load-limiting mechanism.
 
-Trong ứng dụng thực tế, nên đặt giới hạn đồng thời ở tầng ứng dụng bằng một hàng đợi có giới hạn, Semaphore hoặc cơ chế bulkhead của framework. Có thể phân loại giới hạn theo dịch vụ đích, độ ưu tiên hoặc loại thao tác. Khi đạt giới hạn, hệ thống cần chờ, từ chối có kiểm soát hoặc trả lỗi phù hợp thay vì tiếp tục tạo vô hạn request.
+In real applications, enforce concurrency limits at the application layer using a bounded queue, a Semaphore, or a framework bulkhead mechanism. Limits can be categorized by target service, priority, or operation type. When the limit is reached, the system should wait, reject in a controlled way, or return an appropriate error rather than continuing to create unlimited requests.
 
-Ví dụ ý tưởng dùng Semaphore:
+Conceptual example using Semaphore:
 
 ~~~java
 Semaphore permits = new Semaphore(32);
 
-// Trước khi gửi request:
+// Before sending a request:
 permits.acquire();
 
 CompletableFuture<HttpResponse<String>> future =
@@ -276,57 +276,57 @@ CompletableFuture<HttpResponse<String>> future =
 future.whenComplete((response, error) -> permits.release());
 ~~~
 
-Đoạn minh họa trên giới hạn tối đa 32 request đang chờ hoặc đang chạy trong phạm vi dùng chung Semaphore. Trong mã production, cần xử lý InterruptedException khi acquire, bảo đảm permit được giải phóng đúng một lần trong mọi nhánh lỗi, và không giữ permit quá thời gian xử lý cần thiết. Nếu có nhiều loại request, hãy chọn giới hạn theo tải thực tế thay vì mặc định 32.
+The snippet above limits the number of waiting or active requests within the scope sharing the Semaphore to at most 32. In production code, handle InterruptedException on acquire, ensure the permit is released exactly once across all error branches, and do not hold the permit longer than necessary for processing. If there are multiple request types, choose limits based on actual load rather than defaulting to 32.
 
-Giới hạn số stream mà server quảng bá qua HTTP/2 hoặc HTTP/3 và giới hạn đồng thời ở tầng ứng dụng là hai vấn đề khác nhau. Đừng dùng một system property về HTTP/2/HTTP/3 push stream để thay thế cơ chế kiểm soát số request nghiệp vụ.
+The stream limit advertised by a server over HTTP/2 or HTTP/3 and application-layer concurrency limits are two different concerns. Do not use an HTTP/2 or HTTP/3 push stream system property as a substitute for controlling business request concurrency.
 
-## 7. Những thuộc tính cấu hình connection pool trong JDK 26
+## 7. Connection Pool Configuration Properties in JDK 26
 
-API công khai của HttpClient không cung cấp phương thức kiểu setMaxConnections(), getPoolSize() hoặc lấy danh sách socket đang được giữ. Cơ chế pool là chi tiết triển khai. Tuy vậy, tài liệu module java.net.http của JDK 26 có công bố một số system property phục vụ cấu hình implementation tích hợp của JDK.
+The public HttpClient API does not expose methods such as setMaxConnections(), getPoolSize(), or retrieving the list of currently held sockets. Pool mechanics are an implementation detail. However, the JDK 26 java.net.http module documentation publishes several system properties for configuring the JDK's built-in implementation.
 
-Hai thuộc tính liên quan trực tiếp đến cache kết nối nhàn rỗi:
+Properties directly related to the idle connection cache:
 
-| System property | Mặc định trong JDK 26 | Phạm vi |
+| System property | Default in JDK 26 | Scope |
 |---|---:|---|
-| jdk.httpclient.connectionPoolSize | 0 | Số kết nối tối đa được giữ trong HTTP/1.1 keep-alive cache; 0 nghĩa là cache không giới hạn theo thuộc tính này |
-| jdk.httpclient.keepalive.timeout | 30 giây | Thời gian giữ kết nối HTTP nhàn rỗi trong keep-alive cache; mặc định áp dụng HTTP/1.1, HTTP/2 và HTTP/3 |
-| jdk.httpclient.keepalive.timeout.h2 | Theo keepalive.timeout | Thời gian giữ kết nối HTTP/2 nhàn rỗi; nếu không đặt thì dùng keepalive.timeout |
-| jdk.httpclient.keepalive.timeout.h3 | Theo keepalive.timeout.h2 | Thời gian giữ kết nối HTTP/3 nhàn rỗi; nếu không đặt thì dùng giá trị HTTP/2 |
+| jdk.httpclient.connectionPoolSize | 0 | Maximum number of connections kept in the HTTP/1.1 keep-alive cache; 0 means the cache is unbounded by this property |
+| jdk.httpclient.keepalive.timeout | 30 seconds | How long idle HTTP connections are kept in the keep-alive cache; by default applies to HTTP/1.1, HTTP/2, and HTTP/3 |
+| jdk.httpclient.keepalive.timeout.h2 | Follows keepalive.timeout | How long idle HTTP/2 connections are kept; if unset, uses keepalive.timeout |
+| jdk.httpclient.keepalive.timeout.h3 | Follows keepalive.timeout.h2 | How long idle HTTP/3 connections are kept; if unset, uses the HTTP/2 value |
 
-Cần hiểu đúng phạm vi:
+Understanding the exact scope:
 
-- connectionPoolSize chỉ mô tả số kết nối được giữ trong cache HTTP/1.1 keep-alive. Đây không phải giới hạn tổng số request đồng thời, cũng không phải giới hạn tổng số connection đang hoạt động của mọi giao thức.
-- HTTP/2 và HTTP/3 multiplex nhiều stream trên connection. Không dùng connectionPoolSize để suy ra số stream hoặc số request có thể chạy đồng thời.
-- keepalive.timeout điều khiển thời gian giữ kết nối nhàn rỗi trong cache. Đây không phải request timeout, connect timeout hoặc thời gian tối đa một request đang chạy.
-- Các property này áp dụng cho implementation HttpClient tích hợp trong JDK. Một implementation khác có thể không hỗ trợ.
-- Tài liệu JDK không bảo đảm thay đổi property bằng System.setProperty() trong lúc ứng dụng chạy sẽ có hiệu lực. Nên cấu hình từ đầu JVM hoặc trong conf/net.properties theo hướng dẫn của JDK.
+- connectionPoolSize only describes the number of connections kept in the HTTP/1.1 keep-alive cache. It is neither a limit on total concurrent requests nor a limit on total active connections across all protocols.
+- HTTP/2 and HTTP/3 multiplex multiple streams over a connection. Do not use connectionPoolSize to infer how many streams or requests can run concurrently.
+- keepalive.timeout controls how long idle connections are retained in the cache. It is not a request timeout, connect timeout, or maximum duration for an active request.
+- These properties apply to the JDK's built-in HttpClient implementation. Another implementation may not support them.
+- The JDK documentation does not guarantee that changing properties via System.setProperty() at runtime will take effect. Configure them at JVM startup or in conf/net.properties according to JDK guidance.
 
-Ví dụ cấu hình ở lúc khởi chạy JVM:
+Example configuration at JVM startup:
 
 ~~~powershell
 java -Djdk.httpclient.connectionPoolSize=32 -Djdk.httpclient.keepalive.timeout=20 -Djdk.httpclient.keepalive.timeout.h2=45 -Djdk.httpclient.keepalive.timeout.h3=45 -jar app.jar
 ~~~
 
-Trong ví dụ, cache HTTP/1.1 được giới hạn ở 32 kết nối nhàn rỗi; thời gian giữ mặc định là 20 giây, còn HTTP/2 và HTTP/3 được đặt riêng thành 45 giây. Các con số chỉ minh họa cách cấu hình, không phải giá trị tối ưu cho mọi ứng dụng. Đo tải và quan sát server trước khi thay đổi.
+In this example, the HTTP/1.1 cache is capped at 32 idle connections; the default retention time is 20 seconds, while HTTP/2 and HTTP/3 are set separately to 45 seconds. These numbers only illustrate configuration syntax, not optimal values for every application. Measure load and observe the server before changing them.
 
-Nếu muốn cấu hình cho một JDK cụ thể, có thể xem file conf/net.properties trong thư mục cài đặt JDK và thêm property theo tài liệu của phiên bản đó. Giá trị ở dòng lệnh JVM sẽ ghi đè cấu hình trong file. Ghi lại các giá trị đã thay đổi trong tài liệu vận hành để tránh khác biệt khó phát hiện giữa máy phát triển và production.
+If you want to configure a specific JDK installation, you can inspect conf/net.properties in the JDK installation directory and add properties according to that version's documentation. Values passed on the JVM command line override those in the file. Document any modified values in operational documentation to avoid hard-to-spot differences between development machines and production.
 
-Không nhầm các property của java.net.http với các thuộc tính cũ của URLConnection như http.keepAlive, http.maxConnections hoặc http.keepAlive.time.server. Chúng không phải API cấu hình connection pool được công bố cho java.net.http.HttpClient. Tránh sao chép cấu hình từ hướng dẫn HttpURLConnection cũ sang ứng dụng dùng HttpClient hiện đại.
+Do not confuse java.net.http properties with legacy URLConnection properties such as http.keepAlive, http.maxConnections, or http.keepAlive.time.server. Those are not published connection pool configuration APIs for java.net.http.HttpClient. Avoid copying configurations from old HttpURLConnection guides into applications using the modern HttpClient.
 
-Các property có tiền tố jdk.httpclient là cấu hình triển khai của JDK, không phải hợp đồng Java SE portable. Khi nâng cấp JDK hoặc đổi nhà cung cấp, hãy kiểm tra lại tài liệu module và đo kiểm trước khi dựa vào chúng.
+Properties prefixed with jdk.httpclient are JDK implementation configuration details, not a portable Java SE contract. When upgrading JDK versions or switching vendors, re-check the module documentation and benchmark before relying on them.
 
-## 8. Timeout và thời gian giữ kết nối là các khái niệm khác nhau
+## 8. Timeout and Connection Keep-Alive Duration Are Different Concepts
 
-Các giá trị thời gian thường bị nhầm lẫn:
+Time-related settings that are often confused:
 
-| Cấu hình | Mục đích | Nơi đặt |
+| Setting | Purpose | Where Configured |
 |---|---|---|
-| connectTimeout | Giới hạn thời gian thiết lập kết nối mới | HttpClient.Builder.connectTimeout() |
-| HttpRequest.timeout | Giới hạn thời gian thực hiện một request | HttpRequest.Builder.timeout() |
-| keepalive.timeout | Thời gian giữ connection nhàn rỗi trong cache | System property của JDK |
-| keepalive.timeout.h2 / keepalive.timeout.h3 | Thời gian giữ connection HTTP/2 hoặc HTTP/3 nhàn rỗi | System property của JDK |
+| connectTimeout | Limits time to establish a new connection | HttpClient.Builder.connectTimeout() |
+| HttpRequest.timeout | Limits execution time for a single request | HttpRequest.Builder.timeout() |
+| keepalive.timeout | How long an idle connection is kept in the cache | JDK system property |
+| keepalive.timeout.h2 / keepalive.timeout.h3 | How long an idle HTTP/2 or HTTP/3 connection is kept | JDK system property |
 
-Ví dụ cấu hình timeout:
+Timeout configuration example:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -340,86 +340,84 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ~~~
 
-Connect timeout chỉ liên quan đến việc thiết lập kết nối mới. Nếu client đã có connection phù hợp trong pool, request có thể không cần tạo connection mới. Request timeout áp dụng cho thao tác request theo API; nó không phải chính sách giữ connection nhàn rỗi.
+Connect timeout applies only to establishing a new connection. If the client already has a suitable connection in the pool, the request may not need to open a new connection. Request timeout applies to the request operation per the API; it is not an idle connection retention policy.
 
-Không giảm keepalive timeout để xử lý một API phản hồi chậm. Hãy tìm nguyên nhân bằng request timeout, log, thời gian xử lý server và trạng thái mạng. Tương tự, không tăng connect timeout để làm connection pool giữ socket lâu hơn.
+Do not shorten keepalive timeout to deal with a slow-responding API. Investigate the root cause using request timeout, logs, server processing time, and network conditions. Similarly, do not increase connect timeout to make the connection pool hold sockets longer.
 
-## 9. Quan sát việc tái sử dụng connection
+## 9. Observing Connection Reuse
 
-Không có API Java SE công khai để hỏi HttpClient hiện có bao nhiêu connection trong pool hoặc connection nào đang được tái sử dụng. Không nên dùng reflection vào lớp nội bộ của JDK để lấy thông tin này vì implementation có thể thay đổi giữa các bản cập nhật.
+There is no public Java SE API to query how many connections HttpClient currently holds in its pool or which connection is being reused. Do not use reflection on JDK internal classes to retrieve this information, because the implementation may change across updates.
 
-Có thể kiểm chứng bằng nhiều nguồn bằng chứng:
+Reuse can be verified using multiple sources of evidence:
 
-1. **HTTP Client logging:** bật log ở môi trường thử nghiệm để quan sát request, lỗi và hoạt động channel.
-2. **Server access/connection logs:** ghi nhận connection ID, peer port hoặc số lần handshake tại server nếu nền tảng server hỗ trợ.
-3. **Packet capture:** quan sát số lần mở TCP/TLS connection hoặc QUIC handshake bằng Wireshark.
-4. **Đo thời gian:** so sánh request đầu tiên và request tiếp theo trong cùng điều kiện; đây là chỉ báo hiệu năng, không phải bằng chứng duy nhất.
-5. **Response metadata:** ghi response.version() để biết request dùng HTTP/1.1, HTTP/2 hay HTTP/3; phiên bản HTTP không trực tiếp cho biết pool đã tái sử dụng connection nào.
+1. **HTTP Client logging:** enable logging in a test environment to observe requests, errors, and channel activity.
+2. **Server access/connection logs:** record connection IDs, peer ports, or handshake counts on the server if the server platform supports it.
+3. **Packet capture:** observe TCP/TLS connection opens or QUIC handshakes with Wireshark.
+4. **Timing measurements:** compare the first request and subsequent requests under the same conditions; this is a performance indicator, not standalone proof.
+5. **Response metadata:** log response.version() to see whether the request used HTTP/1.1, HTTP/2, or HTTP/3; the HTTP version alone does not directly tell you which connection the pool reused.
 
-JDK 26 công bố property jdk.httpclient.HttpClient.log cho implementation HttpClient tích hợp. Có thể bật các nhóm log như errors, requests, trace và channel bằng tùy chọn JVM:
+JDK 26 publishes the jdk.httpclient.HttpClient.log property for the built-in HttpClient implementation. You can enable log categories such as errors, requests, trace, and channel via a JVM option:
 
 ~~~powershell
 java -Djdk.httpclient.HttpClient.log=errors,requests,trace,channel -jar app.jar
 ~~~
 
-Logger được đặt tên jdk.httpclient.HttpClient và sử dụng Platform Logging API ở mức INFO. Cần cấu hình logging backend phù hợp để thu nhận log. Khi phân tích HTTP/3, JDK 26 còn hỗ trợ nhóm log http3 và quic; ví dụ quic:control:retransmit có thể giúp quan sát điều khiển QUIC và phục hồi packet.
+The logger is named jdk.httpclient.HttpClient and uses the Platform Logging API at INFO level. Configure an appropriate logging backend to capture the logs. When analyzing HTTP/3, JDK 26 also supports the http3 and quic log categories; for example, quic:control:retransmit can help observe QUIC control and packet recovery.
 
-Chỉ bật log chi tiết trong môi trường kiểm thử hoặc trong khoảng thời gian cần điều tra. Tránh bật headers hoặc content ở production nếu log có thể chứa access token, cookie, dữ liệu cá nhân hoặc nội dung nghiệp vụ nhạy cảm. Bảo vệ file log, giới hạn quyền truy cập và xóa dữ liệu theo chính sách lưu trữ.
+Enable detailed logging only in test environments or during active investigation windows. Avoid enabling headers or content logging in production if logs could contain access tokens, cookies, personal data, or sensitive business payloads. Protect log files, restrict access permissions, and purge data according to retention policies.
 
-Một phép thử cơ bản:
+A basic test:
 
-- Gửi 10 request tuần tự đến cùng origin bằng cùng một HttpClient.
-- Gửi lại 10 request bằng cách tạo client mới cho từng request trong một chương trình thử nghiệm riêng.
-- So sánh số lần thiết lập connection/handshake trên server hoặc packet capture.
-- Lặp lại với HTTP/1.1 và HTTP/2; nếu môi trường hỗ trợ, thử HTTP/3.
-- Đọc hết response body trong cả hai trường hợp để phép so sánh công bằng.
-- Lặp lại phép thử nhiều lần, bỏ qua ảnh hưởng của DNS, cache ứng dụng, tải server và kết nối đã tồn tại từ trước.
+- Send 10 sequential requests to the same origin using a single HttpClient.
+- Send 10 requests again by creating a new client for each request in a separate test program.
+- Compare the number of connection/handshake setups on the server or in packet capture.
+- Repeat with HTTP/1.1 and HTTP/2; if supported by the environment, test HTTP/3.
+- Read the full response body in both cases for a fair comparison.
+- Repeat the test multiple times, accounting for DNS caching, application caches, server load, and pre-existing connections.
 
-Kết quả có thể khác nhau theo server, proxy, giao thức và phiên bản JDK. Mục tiêu là xác nhận xu hướng tái sử dụng trong môi trường cụ thể, không suy ra một số lượng connection cố định từ một lần đo.
+Results can vary by server, proxy, protocol, and JDK version. The goal is to confirm reuse behavior in your specific environment, not to infer a fixed connection count from a single measurement.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Issues and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Mỗi request đều tạo kết nối mới | Ứng dụng tạo HttpClient mới cho từng request | Dùng lại cùng instance trong phạm vi cấu hình phù hợp |
-| Request tiếp theo vẫn không dùng connection cũ | Server đóng connection, connection hết thời gian nhàn rỗi, body chưa được đọc/đóng hoặc có lỗi mạng | Kiểm tra server log, body lifecycle, timeout và log HttpClient |
-| Số connection HTTP/1.1 tăng cao | Nhiều request đồng thời hoặc nhiều HttpClient độc lập | Tái sử dụng client; đặt giới hạn đồng thời ở tầng ứng dụng; xem lại pool size nếu có bằng chứng cần thiết |
-| Tăng connectionPoolSize nhưng số request đồng thời không đổi | Thuộc tính này chỉ giới hạn cache HTTP/1.1 keep-alive | Quản lý concurrency bằng hàng đợi hoặc Semaphore; không dùng cache size làm request limit |
-| HTTP/2 hoặc HTTP/3 không multiplex như kỳ vọng | Server giới hạn stream, kết nối không được thương lượng hoặc có proxy/network constraint | Kiểm tra response.version(), server settings và log giao thức |
-| Ứng dụng shutdown bị treo | Request chưa hoàn tất hoặc streaming body chưa được đóng/đọc hết | Ngừng nhận request mới, xử lý hoặc hủy body, chờ hoạt động hoàn tất rồi close client |
-| Property không có tác dụng | Đặt sai tên, sai JDK, đặt sau khi client đã khởi tạo hoặc dùng implementation khác | Kiểm tra module summary của đúng JDK; cấu hình từ lúc JVM khởi chạy |
-| Không tìm thấy API shutdown/close khi biên dịch | Compiler đang dùng JDK cũ hơn Java 21 | Kiểm tra toolchain; các phương thức quản lý vòng đời này có từ Java 21 |
-| Bật log nhưng không thấy output | Chưa cấu hình logging backend hoặc mức logger | Kiểm tra Platform Logging API và cấu hình logger jdk.httpclient.HttpClient |
+| Every request creates a new connection | Application creates a new HttpClient per request | Reuse the same instance within the appropriate configuration scope |
+| Subsequent requests still do not use old connections | Server closes connections, idle timeout expires, body was not read/closed, or network errors occurred | Check server logs, body lifecycle, timeouts, and HttpClient logs |
+| HTTP/1.1 connection count grows high | Many concurrent requests or multiple independent HttpClients | Reuse the client; enforce application-layer concurrency limits; review pool size if evidence supports it |
+| Increasing connectionPoolSize does not change concurrent requests | This property only limits the HTTP/1.1 keep-alive cache | Manage concurrency with a queue or Semaphore; do not treat cache size as a request limit |
+| HTTP/2 or HTTP/3 does not multiplex as expected | Server limits streams, protocol was not negotiated, or proxy/network constraints exist | Check response.version(), server settings, and protocol logs |
+| Application shutdown hangs | Requests have not completed or streaming bodies were not closed/drained | Stop accepting new requests, drain or cancel bodies, wait for operations to finish, then close the client |
+| Property has no effect | Wrong property name, wrong JDK, set after client initialization, or different implementation | Check the module summary of the exact JDK; configure at JVM startup |
+| Shutdown/close APIs not found at compile time | Compiler uses a JDK older than Java 21 | Check toolchain; these lifecycle methods were added in Java 21 |
+| Logging enabled but no output appears | Logging backend or logger level not configured | Check the Platform Logging API and configure the jdk.httpclient.HttpClient logger |
 
-## 11. Bài thực hành kiểm chứng
+## 11. Verification Exercise
 
-Tạo một chương trình Java 26 có thể gửi nhiều request đến cùng một server thử nghiệm. Ưu tiên endpoint do bạn kiểm soát để có thể xem log connection ở phía server.
+Create a Java 26 program that sends multiple requests to the same test server. Prefer an endpoint you control so you can inspect connection logs on the server side.
 
-1. Tạo một HttpClient bên ngoài phương thức gửi request và truyền cùng instance vào các lần gọi.
-2. Gửi 10 request tuần tự đến cùng origin bằng BodyHandlers.ofString(). Ghi status code, response.version() và thời gian từng request.
-3. Tạo chương trình thử nghiệm thứ hai, tạo HttpClient mới cho từng request. So sánh số lần mở connection và handshake.
-4. Chạy lại với HTTP/1.1 và HTTP/2. Xác định sự khác biệt giữa keep-alive connection và multiplexed streams.
-5. Nếu server và mạng hỗ trợ HTTP/3, thử HTTP_3 và xác nhận response.version() thực tế.
-6. Thử sendAsync() với một nhóm request độc lập. Sau đó đặt giới hạn concurrency bằng Semaphore hoặc hàng đợi có giới hạn.
-7. Thử response body dạng InputStream. Quan sát việc đóng stream và đọc hết dữ liệu ảnh hưởng thế nào đến khả năng hoàn tất request và shutdown.
-8. Trong môi trường thử nghiệm, cấu hình jdk.httpclient.keepalive.timeout và quan sát tác động đến connection nhàn rỗi.
-9. Nếu cần, đặt jdk.httpclient.connectionPoolSize và xác nhận nó tác động đến HTTP/1.1 keep-alive cache, không phải giới hạn tổng request đồng thời.
-10. Bật logging có chọn lọc và đối chiếu với log server hoặc Wireshark. Không bật log nội dung nhạy cảm.
-11. Đóng client ở cuối vòng đời ứng dụng và xác nhận các request đang chạy đã hoàn tất.
+1. Create a single HttpClient outside the request-sending method and pass the same instance across calls.
+2. Send 10 sequential requests to the same origin using BodyHandlers.ofString(). Record the status code, response.version(), and duration of each request.
+3. Create a second test program that creates a new HttpClient for every request. Compare the number of connection opens and handshakes.
+4. Re-run with HTTP/1.1 and HTTP/2. Identify the difference between keep-alive connections and multiplexed streams.
+5. If the server and network support HTTP/3, test HTTP_3 and verify the actual response.version().
+6. Try sendAsync() with a group of independent requests. Then apply a concurrency limit using a Semaphore or bounded queue.
+7. Test an InputStream response body. Observe how closing the stream and reading data completely affect request completion and shutdown.
+8. In a test environment, configure jdk.httpclient.keepalive.timeout and observe its effect on idle connections.
+9. If needed, set jdk.httpclient.connectionPoolSize and verify that it affects the HTTP/1.1 keep-alive cache rather than limiting total concurrent requests.
+10. Enable selective logging and correlate it with server logs or Wireshark. Do not log sensitive content.
+11. Close the client at the end of the application lifecycle and verify that in-flight requests have completed.
 
-**Tiêu chí hoàn thành:** giải thích được vì sao HttpClient nên được tái sử dụng; phân biệt được pool HTTP/1.1 với multiplexing HTTP/2 và HTTP/3; quản lý đúng vòng đời client và response body; sử dụng được sendAsync với giới hạn tải ở tầng ứng dụng; hiểu chính xác phạm vi của connectionPoolSize và keepalive.timeout; biết cách quan sát kết nối mà không phụ thuộc lớp nội bộ của JDK.
+**Completion criteria:** ability to explain why HttpClient should be reused; distinguish HTTP/1.1 pooling from HTTP/2 and HTTP/3 multiplexing; properly manage client and response body lifecycles; use sendAsync with application-layer load limiting; accurately understand the scope of connectionPoolSize and keepalive.timeout; and know how to observe connections without relying on internal JDK classes.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Java 26 HttpClient API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html) — tính immutable, tái sử dụng client, connection pools, gửi request đồng bộ/bất đồng bộ và quản lý vòng đời.
-- [Java 26 java.net.http module summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/module-summary.html) — danh sách system property của implementation JDK, phạm vi connectionPoolSize và keepalive timeout.
-- [Java 26 HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html) — cấu hình client, executor, timeout, proxy và phiên bản HTTP.
-- [Java 26 HttpRequest.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html) — timeout và cấu hình request.
-- [Java 26 HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — cách xử lý response body bằng String, byte array, file, InputStream và publisher.
-- [Java 26 System Properties](https://docs.oracle.com/en/java/javase/26/docs/api/system-properties.html) — danh mục property và module sử dụng.
-- [RFC 9113: HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) — multiplexing, stream và giới hạn giao thức HTTP/2.
-- [RFC 9114: HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html) — stream và kết nối HTTP/3 trên QUIC.
+- [Java 26 HttpClient API](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html) — immutability, client reuse, connection pools, synchronous/asynchronous requests, and lifecycle management.
+- [Java 26 java.net.http module summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/module-summary.html) — list of JDK implementation system properties, connectionPoolSize scope, and keepalive timeouts.
+- [Java 26 HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html) — client configuration, executor, timeouts, proxy, and HTTP version.
+- [Java 26 HttpRequest.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html) — request timeouts and configuration.
+- [Java 26 HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — handling response bodies via String, byte array, file, InputStream, and publisher.
+- [Java 26 System Properties](https://docs.oracle.com/en/java/javase/26/docs/api/system-properties.html) — catalog of properties and their modules.
+- [RFC 9113: HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) — multiplexing, streams, and HTTP/2 protocol limits.
+- [RFC 9114: HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html) — HTTP/3 streams and connections over QUIC.
 
-Các system property có tiền tố jdk.httpclient là chi tiết cấu hình của implementation JDK. Khi đổi phiên bản JDK hoặc nhà cung cấp, hãy kiểm tra tài liệu của đúng bản phát hành và đo kiểm lại trước khi áp dụng vào production.
-
-
+System properties prefixed with jdk.httpclient are JDK implementation configuration details, not a portable Java SE contract. When switching JDK versions or vendors, check the documentation for that exact release and re-test before applying to production.

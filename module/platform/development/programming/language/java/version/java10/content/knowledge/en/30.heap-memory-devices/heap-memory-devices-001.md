@@ -1,63 +1,63 @@
-# Mục tiêu đặt Java heap trên thiết bị có ngữ nghĩa bộ nhớ phù hợp
+# Goal of Placing the Java Heap on a Device with Suitable Memory Semantics
 
-## 1. Bài học giải quyết vấn đề gì?
+## 1. What problem does this lesson solve?
 
-**Java 10 — JEP 316, Heap Allocation on Alternative Memory Devices** bổ sung khả năng để **HotSpot JVM cấp phát Java object heap trên một thiết bị bộ nhớ thay thế DRAM** mà người vận hành chỉ định. Ví dụ ban đầu của JEP là một thiết bị **NV-DIMM** hoặc một loại bộ nhớ không phải DRAM có thể được ánh xạ trực tiếp vào không gian địa chỉ của tiến trình.
+**Java 10 — JEP 316, Heap Allocation on Alternative Memory Devices** adds the ability for the **HotSpot JVM to allocate the Java object heap on an alternative memory device to DRAM** specified by the operator. The original example in the JEP is an **NV-DIMM** device or another non-DRAM memory type that can be mapped directly into the process address space.
 
-Cờ JVM trọng tâm:
+Key JVM flag:
 
 ~~~text
--XX:AllocateHeapAt=<duong-dan-thu-muc>
+-XX:AllocateHeapAt=<directory-path>
 ~~~
 
-HotSpot dùng đường dẫn trên hệ thống tệp để tạo vùng **file-backed memory mapping** cho Java object heap. Khi hệ thống tệp/thiết bị hỗ trợ **DAX (Direct Access)**, các load/store của CPU có thể truy cập thẳng thiết bị bộ nhớ đã ánh xạ, không cần đi qua bản sao của page cache thông thường.
+HotSpot uses the filesystem path to create a **file-backed memory mapping** region for the Java object heap. When the filesystem/device supports **DAX (Direct Access)**, CPU loads/stores can access the mapped memory device directly without going through a regular page cache copy.
 
-**Vấn đề không phải** đặt Java heap lên một “ổ đĩa bất kỳ”. Thiết bị đích cần có **ngữ nghĩa truy cập bộ nhớ tương thích với DRAM**, bao gồm cả **ngữ nghĩa của thao tác nguyên tử (atomic operations)**. Từ góc nhìn của Java code, thao tác đọc, ghi, `volatile`, atomic update và đồng bộ hóa phải giữ đúng hành vi được JVM và Java Memory Model bảo đảm.
+**The point is not** to place the Java heap on "any arbitrary disk". The target device must have **memory access semantics compatible with DRAM**, including the **semantics of atomic operations**. From the perspective of Java code, reads, writes, `volatile`, atomic updates, and synchronization must preserve the exact behavior guaranteed by the JVM and the Java Memory Model.
 
-Điểm này vẫn có giá trị hiện nay: tài liệu lệnh `java` của Oracle **JDK 25 và JDK 26** tiếp tục mô tả `-XX:AllocateHeapAt`. Nhưng đây là **tùy chọn HotSpot phụ thuộc hệ điều hành, filesystem và thiết bị**, không phải tính năng Java SE mà mọi JVM bắt buộc hỗ trợ. Đừng khuyến nghị NV-DIMM của một nhà sản xuất cụ thể như một sản phẩm hiện còn phổ biến; NV-DIMM là **ví dụ kỹ thuật** trong JEP, còn thiết bị thực tế cần được xác minh.
+This point remains relevant today: Oracle's `java` command documentation for **JDK 25 and JDK 26** continues to describe `-XX:AllocateHeapAt`. However, this is a **HotSpot option dependent on the operating system, filesystem, and device**, not a Java SE feature required to be supported by every JVM. Do not recommend a specific vendor's NV-DIMM as a currently mainstream product; NV-DIMM is a **technical example** in the JEP, and any real device must be verified.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **vì sao mục tiêu là mở rộng lựa chọn vị trí heap**, không phải biến Java heap thành dữ liệu bền vững.
-2. Xác định **load/store, atomic semantics, DAX và mmap** khác nhau ở điểm nào.
-3. Phân biệt phần **Java object heap** với **metaspace, code heap, thread stacks, direct buffers và native memory**.
-4. Viết lệnh `-XX:AllocateHeapAt` cùng `-Xms`, `-Xmx`, GC flags đúng vị trí.
-5. Biết cách xác minh **thư mục/thiết bị có DAX thực sự**, thay vì chỉ nhìn một đường dẫn hoặc một chương trình chạy thành công.
-6. Hiểu giới hạn của tính **persistence**: đối tượng Java không tự được phục hồi sau restart, dù thiết bị có thể lưu dữ liệu khi mất điện.
-7. Kiểm tra bằng ví dụ **Java 17+ có thể biên dịch**, kết quả giống nhau khi dùng heap thường hoặc heap file-backed.
-8. Đánh giá rủi ro hiệu năng, vận hành, quyền tệp, container/NUMA và lập kế hoạch thử nghiệm có kiểm soát.
+1. Explain **why the goal is to expand heap placement options**, not to turn the Java heap into persistent data.
+2. Identify how **load/store, atomic semantics, DAX, and mmap** differ.
+3. Distinguish the **Java object heap** from **metaspace, code heap, thread stacks, direct buffers, and native memory**.
+4. Write the `-XX:AllocateHeapAt` command along with `-Xms`, `-Xmx`, and GC flags in the right positions.
+5. Know how to verify whether a **directory/device genuinely has DAX**, instead of only looking at a path or a successfully running program.
+6. Understand the limits of **persistence**: Java objects are not automatically recovered after a restart, even if the device can retain data across power loss.
+7. Verify with a **compilable Java 17+ example**, yielding the same result when using the regular heap or a file-backed heap.
+8. Evaluate performance, operational, file permission, and container/NUMA risks and plan controlled testing.
 
-## 2. Vì sao cần bộ nhớ thay thế DRAM?
+## 2. Why is alternative memory to DRAM needed?
 
-Các ứng dụng Java có thể có **heap rất lớn**, ví dụ để giữ dữ liệu phân tích, cache và nhiều cấu trúc trong bộ nhớ. DRAM có ưu điểm latency và bandwidth rất tốt, nhưng trong một số hệ thống, chi phí, mật độ dung lượng hoặc số khe cắm phần cứng giới hạn quy mô có thể dùng.
+Java applications can have **very large heaps**, for example to hold analytics data, caches, and many in-memory structures. DRAM has excellent latency and bandwidth advantages, but in some systems, cost, capacity density, or the number of hardware slots limits usable scale.
 
-Thiết bị bộ nhớ có khả năng **CPU-addressable, load/store trực tiếp** có thể tạo thêm một tầng dung lượng. Những hệ thống phù hợp có thể chọn:
+Memory devices capable of **CPU-addressable, direct load/store access** can provide an additional capacity tier. Suitable systems may choose to:
 
-- **Đặt Java object heap trên tầng bộ nhớ dung lượng lớn hơn**, khi thiết bị cung cấp đúng ngữ nghĩa cho CPU/JVM.
-- **Giữ những cấu trúc runtime khác trong DRAM** để tránh chuyển toàn bộ tiến trình tới một vùng nhớ có thể chậm hơn.
-- Giữ nguyên **mã ứng dụng Java** và các thuật toán GC thích hợp, thay vì viết lại một bộ allocator ở tầng Java.
+- **Place the Java object heap on a higher-capacity memory tier**, when the device provides the proper semantics for the CPU/JVM.
+- **Keep other runtime structures in DRAM** to avoid moving the entire process to a potentially slower memory region.
+- Keep **Java application code** and appropriate GC algorithms unchanged, instead of rewriting an allocator at the Java layer.
 
-Nhưng đây là **bài toán đánh đổi**, không phải cấu hình “mặc định tốt hơn”:
+However, this is a **trade-off problem**, not a "better by default" configuration:
 
-| Mục tiêu | Khả năng tiềm năng | Đánh đổi cần đo |
+| Goal | Potential capability | Trade-off to measure |
 | --- | --- | --- |
-| Heap dung lượng lớn | Có thể dùng tầng memory khác DRAM có capacity cao | Latency/bandwidth có thể kém DRAM |
-| Tách heap khỏi một phần DRAM | Một số object heap dùng thiết bị thay thế | Native/metaspace/stacks vẫn cần DRAM |
-| Giữ Java code không đổi | JVM tự xử lý heap placement | Phụ thuộc HotSpot/OS/device, phải kiểm thử |
-| GC vẫn sử dụng được | Heap vẫn chịu quản lý của collector | GC phải đọc/copy nhiều object trên thiết bị mới |
-| Đơn giản hóa ứng dụng | Không yêu cầu app chuyển sang native API | Deployment, monitoring, bảo mật trở nên phức tạp hơn |
+| Large-capacity heap | Can use a non-DRAM memory tier with high capacity | Latency/bandwidth may be worse than DRAM |
+| Offload heap from part of DRAM | Some object heap uses the alternative device | Native/metaspace/stacks still need DRAM |
+| Keep Java code unchanged | JVM handles heap placement itself | Depends on HotSpot/OS/device; must be tested |
+| GC remains usable | Heap remains managed by the collector | GC must read/copy many objects on the new device |
+| Simplify the application | Does not require the app to switch to native APIs | Deployment, monitoring, and security become more complex |
 
-**Không có lợi ích hiệu năng được bảo đảm cho mọi ứng dụng.** Một workload phụ thuộc latency truy cập object hoặc allocation/GC bandwidth có thể chạy chậm hơn khi heap nằm trên thiết bị có độ trễ cao. Mục tiêu thường là **capacity/cost trade-off** theo số đo, không phải bảo đảm tăng tốc.
+**There is no guaranteed performance benefit for every application.** A workload dependent on object access latency or allocation/GC bandwidth may run slower when the heap resides on a higher-latency device. The goal is typically a measured **capacity/cost trade-off**, not a guaranteed speedup.
 
-## 3. “Ngữ nghĩa bộ nhớ phù hợp” nghĩa là gì?
+## 3. What does "suitable memory semantics" mean?
 
-Điều kiện cốt lõi được Oracle mô tả: thiết bị thay thế phải có **cùng ngữ nghĩa như DRAM, bao gồm ngữ nghĩa của các thao tác nguyên tử**.
+The core condition described by Oracle: the alternative device must have the **same semantics as DRAM, including the semantics of atomic operations**.
 
-### 3.1. Truy cập theo địa chỉ bộ nhớ, không phải I/O từng block
+### 3.1. Access by memory address, not block I/O
 
-Thông thường Java object heap được JVM đặt trong một vùng **virtual address space**; CPU thực thi các thao tác load/store lên các địa chỉ mà JVM quản lý.
+Normally, the Java object heap is placed by the JVM in a **virtual address space** region; the CPU executes load/store operations on addresses managed by the JVM.
 
-Một thiết bị thích hợp phải hỗ trợ đường truy cập được OS/JVM ánh xạ như bộ nhớ:
+A suitable device must support an access path mapped as memory by the OS/JVM:
 
 ~~~text
 Java object reference
@@ -69,51 +69,51 @@ HotSpot object heap (virtual addresses)
 OS memory mapping
         |
         v
-CPU load/store tới physical backing memory
+CPU load/store to physical backing memory
 ~~~
 
-Đây **không** phải mô hình thông thường của:
+This is **not** the typical model of:
 
 ~~~text
-Ổ SSD thông thường → read()/write() block I/O → deserialize object
+Regular SSD → read()/write() block I/O → deserialize object
 ~~~
 
-SSD hoặc ổ đĩa thông thường có thể chứa một **file mmap**, nhưng việc dùng `mmap()` không tự chứng minh các trang của file được map trực tiếp lên một **memory-like device**. Nếu không có DAX, truy cập có thể qua **page cache của DRAM** và chịu I/O, page faults hoặc flush. Do đó, “mmap được” **chưa đủ** để kết luận “tương đương DRAM”.
+An SSD or regular disk can hold an **mmap file**, but using `mmap()` does not by itself prove that the file's pages are mapped directly onto a **memory-like device**. Without DAX, access may go through the **DRAM page cache** and incur I/O, page faults, or flushes. Therefore, "being mmap-able" is **not enough** to conclude "equivalent to DRAM".
 
-### 3.2. Tính nguyên tử (atomic operations) là yêu cầu bắt buộc
+### 3.2. Atomicity (atomic operations) is a mandatory requirement
 
-HotSpot và Java Memory Model phải dựa vào các hoạt động đồng bộ hóa thích hợp để thực thi Java code, ví dụ:
+HotSpot and the Java Memory Model must rely on proper synchronization operations to execute Java code, for example:
 
-- `AtomicInteger.incrementAndGet()` và các compare-and-set (CAS) phù hợp.
-- `volatile` read/write với các quy tắc visibility/ordering.
-- `synchronized`, locks và các mối quan hệ **happens-before**.
-- Các phép đọc/ghi object fields theo hợp đồng Java và kiến trúc JVM.
+- `AtomicInteger.incrementAndGet()` and appropriate compare-and-set (CAS) operations.
+- `volatile` reads/writes with visibility/ordering rules.
+- `synchronized`, locks, and **happens-before** relationships.
+- Object field reads/writes according to the Java contract and JVM architecture.
 
-Nếu thiết bị chỉ hỗ trợ **đọc/ghi theo block** mà không cung cấp cách OS/CPU duy trì những ngữ nghĩa trên qua mapping, nó **không phải** backing memory phù hợp cho Java object heap theo mục tiêu của JEP 316.
+If a device only supports **block reads/writes** without providing a way for the OS/CPU to uphold the above semantics via mapping, it is **not** suitable backing memory for the Java object heap under the goals of JEP 316.
 
-Cần phân biệt **atomic semantics** với **persistence**:
+It is necessary to distinguish **atomic semantics** from **persistence**:
 
-- **Atomicity/visibility/ordering của Java** giải quyết đúng đắn của những thao tác giữa các luồng đang chạy.
-- **Durability** giải quyết dữ liệu đã được ghi tới thiết bị có sống sót sau crash/power failure và có thể phục hồi hay không.
-- Một thao tác `volatile` hoặc CAS thành công **không phải lời cam kết dữ liệu đã durable sau mất điện**.
+- **Java atomicity/visibility/ordering** governs the correctness of operations among running threads.
+- **Durability** governs whether data written to a device survives a crash/power failure and can be recovered.
+- A successful `volatile` or CAS operation **is not a guarantee that data is durable after power loss**.
 
-### 3.3. DAX là một cơ chế backing, không phải chính Java API
+### 3.3. DAX is a backing mechanism, not the Java API itself
 
-Ở Linux, **filesystem DAX (fsdax)** cho phép một số filesystem ánh xạ file trên thiết bị memory-like **trực tiếp** vào không gian user, bỏ qua page cache ở đường truy cập phù hợp.
+On Linux, **filesystem DAX (fsdax)** allows certain filesystems to map files on a memory-like device **directly** into user space, bypassing the page cache on the appropriate access path.
 
-Cần đồng thời có:
+The following must all be present together:
 
-1. Thiết bị và driver/OS hỗ trợ.
-2. Filesystem/mount và **DAX state của file** phù hợp.
-3. Directory có khả năng tạo và mmap vùng lưu heap.
-4. Dung lượng, quyền, page alignment và các điều kiện liên quan.
-5. JDK/HotSpot build và collector hỗ trợ cấu hình được triển khai.
+1. Device and driver/OS support.
+2. Suitable filesystem/mount and file **DAX state**.
+3. A directory capable of creating and mmap-ing the heap backing region.
+4. Capacity, permissions, page alignment, and related conditions.
+5. A JDK/HotSpot build and collector that support the deployed configuration.
 
-**Một thư mục tên `/mnt/pmem` không chứng minh nó có PMEM hoặc DAX**; đó chỉ là tên do người quản trị đặt. `df -h`, `lsblk` và `findmnt` hỗ trợ nhận diện thiết bị/FS, nhưng muốn xác nhận DAX ở mức file trên filesystem hiện đại còn cần kiểm tra **trạng thái active DAX của inode** (`S_DAX` qua `statx` hoặc công cụ tương thích).
+**A directory named `/mnt/pmem` does not prove it has PMEM or DAX**; that is just a name chosen by an administrator. `df -h`, `lsblk`, and `findmnt` help identify the device/FS, but confirming DAX at the file level on modern filesystems also requires checking the **active DAX state of the inode** (`S_DAX` via `statx` or a compatible tool).
 
-## 4. Điều gì được đặt trên thiết bị thay thế, điều gì vẫn cần DRAM?
+## 4. What is placed on the alternative device, and what still needs DRAM?
 
-Theo tài liệu `java` hiện hành, `-XX:AllocateHeapAt` áp dụng cho **Java object heap**. Các cấu trúc khác như **code heap, metaspace và thread stacks** vẫn nằm ở DRAM theo mô hình mà JEP mô tả.
+According to current `java` documentation, `-XX:AllocateHeapAt` applies to the **Java object heap**. Other structures such as **code heap, metaspace, and thread stacks** remain in DRAM under the model described by the JEP.
 
 ~~~text
 +-------------------- JVM process --------------------+
@@ -132,132 +132,132 @@ Theo tài liệu `java` hiện hành, `-XX:AllocateHeapAt` áp dụng cho **Java
 +---------------------------------------------------+
 ~~~
 
-Đây là **sơ đồ khái niệm**, không diễn giải chi tiết mỗi page mapping/allocator trên mọi phiên bản HotSpot. Một số cấu trúc GC/native và file caches có thể có cơ chế memory riêng; không khẳng định một tỷ lệ byte vật lý chính xác chỉ từ hình minh họa.
+This is a **conceptual diagram**, not a detailed depiction of every page mapping/allocator across every HotSpot version. Some GC/native structures and file caches may have their own memory mechanisms; do not assert an exact physical byte ratio solely from the illustration.
 
-| Thành phần | Bản chất | Có phải toàn bộ được đưa vào alternative heap? |
+| Component | Nature | Is it all placed into the alternative heap? |
 | --- | --- | --- |
-| `new byte[1024]` | Java array object trên heap | **Thuộc Java object heap** |
-| `new MyObject()` | Java object bình thường | **Thuộc Java object heap** |
-| `AtomicInteger` object | Java object cùng trường dữ liệu | **Object thuộc heap**, nguyên tử do JVM bảo đảm |
-| `ByteBuffer.allocateDirect(1 << 20)` | Java wrapper trên heap, **payload direct memory** ngoài heap | **Không** chuyển toàn bộ direct payload theo `AllocateHeapAt` |
-| Class metadata | Metaspace | **Không** |
-| Mã máy JIT compile | Code cache/code heap | **Không** |
-| Java/native thread stacks | Stack memory | **Không** |
-| Native `malloc()` của thư viện JNI | Native memory | **Không** |
-| `MappedByteBuffer` ánh xạ file tùy ý | Mapping do Java/library yêu cầu | **Không phải** Java object heap được đặt bằng `AllocateHeapAt` |
+| `new byte[1024]` | Java array object on the heap | **Belongs to the Java object heap** |
+| `new MyObject()` | Regular Java object | **Belongs to the Java object heap** |
+| `AtomicInteger` object | Java object with data field | **Object belongs to heap**, atomicity guaranteed by JVM |
+| `ByteBuffer.allocateDirect(1 << 20)` | Java wrapper on heap, **direct memory payload** outside heap | Does **not** move the entire direct payload via `AllocateHeapAt` |
+| Class metadata | Metaspace | **No** |
+| JIT-compiled machine code | Code cache/code heap | **No** |
+| Java/native thread stacks | Stack memory | **No** |
+| Native `malloc()` from JNI library | Native memory | **No** |
+| `MappedByteBuffer` mapping an arbitrary file | Mapping requested by Java/library | **Not** the Java object heap placed via `AllocateHeapAt` |
 
-Vì vậy, một ứng dụng heap 16 GiB và direct buffers 4 GiB vẫn cần lập ngân sách cho **4 GiB direct memory và những chi phí native khác** ngay cả khi heap được đặt trên thiết bị thay thế.
+Therefore, an application with a 16 GiB heap and 4 GiB of direct buffers still needs to budget for **4 GiB of direct memory and other native overhead** even when the heap is placed on an alternative device.
 
-**Không** lấy `-Xmx` làm giới hạn RSS hay hard memory limit toàn tiến trình. Kernel/container có thể hạch toán những file-backed pages theo cách khác, tùy OS/cgroup; cần đo trên môi trường đích.
+Do **not** treat `-Xmx` as the RSS limit or hard memory limit for the entire process. The kernel/container may account for file-backed pages differently depending on the OS/cgroup; measure on the target environment.
 
-## 5. `-XX:AllocateHeapAt`: cú pháp và vòng đời mapping
+## 5. `-XX:AllocateHeapAt`: syntax and mapping lifecycle
 
-Dạng cờ:
+Flag form:
 
 ~~~text
 -XX:AllocateHeapAt=<path>
 ~~~
 
-Theo flag description của HotSpot, `path` là **đường dẫn tới thư mục** mà JVM có thể tạo **temporary backing file** cho Java heap. Trong tài liệu Oracle, nó được mô tả tổng quát là đường dẫn tới filesystem của thiết bị.
+According to HotSpot's flag description, `path` is the **path to a directory** where the JVM can create a **temporary backing file** for the Java heap. In Oracle documentation, it is described generally as a path to the device's filesystem.
 
-Ví dụ **chỉ dành cho Linux host đã được cấu hình backing device đúng**:
+Example **only for a Linux host properly configured with a backing device**:
 
 ~~~bash
 java -Xms512m -Xmx2g -XX:AllocateHeapAt=/mnt/dax-heap -cp app.jar com.example.Main
 ~~~
 
-Ở đây:
+Here:
 
-- `/mnt/dax-heap` **phải tồn tại** và là thư mục trên filesystem phù hợp. Đây **không phải** tên file `.jar`, `.jsa`, `.hprof` hay một Java heap dump mà bạn đặt trước.
-- JVM dùng filesystem này để tạo/mmap vùng backing cho **object heap**.
-- `-Xms512m` chỉ định **initial Java heap**.
-- `-Xmx2g` giới hạn **maximum Java heap**, không phải dung lượng tối đa của toàn tiến trình.
-- `-cp app.jar com.example.Main` xác định ứng dụng thực; ví dụ giả định class có `main` trong JAR.
-- Cờ JVM phải được đặt **trước main class** hoặc trước `-jar`.
+- `/mnt/dax-heap` **must exist** and be a directory on a suitable filesystem. This is **not** the name of a `.jar`, `.jsa`, `.hprof` file, or a Java heap dump you pre-create.
+- The JVM uses this filesystem to create/mmap the backing region for the **object heap**.
+- `-Xms512m` specifies the **initial Java heap**.
+- `-Xmx2g` limits the **maximum Java heap**, not the maximum size of the entire process.
+- `-cp app.jar com.example.Main` identifies the actual application; the example assumes a class with `main` inside the JAR.
+- JVM flags must be placed **before the main class** or before `-jar`.
 
-Đặt cờ sau main class là **sai vị trí**:
+Placing the flag after the main class is the **wrong position**:
 
 ~~~bash
-# JVM option hợp lệ về vị trí:
+# Valid JVM option position:
 java -XX:AllocateHeapAt=/mnt/dax-heap -cp app.jar com.example.Main
 
-# Không đúng ý nghĩa JVM option: đây chỉ là đối số truyền vào main()
+# Incorrect as a JVM option: this is only an argument passed to main()
 java -cp app.jar com.example.Main -XX:AllocateHeapAt=/mnt/dax-heap
 ~~~
 
-### 5.1. Không được coi backing file là nơi lưu dữ liệu bền vững
+### 5.1. Do not treat the backing file as persistent data storage
 
-Java object heap vẫn là **managed runtime memory**:
+The Java object heap remains **managed runtime memory**:
 
-- JVM có thể di chuyển object trong GC.
-- Địa chỉ và representation nội bộ của object không phải định dạng lưu trữ cố định cho nhiều lần khởi động.
-- Khi JVM kết thúc, không có hợp đồng Java SE nào cho phép “mở lại heap cũ và lấy Java object trước đó”.
-- Nếu backing device **về phần cứng** có khả năng giữ dữ liệu sau mất điện, điều đó **không tự biến object graph thành persistent database**.
+- The JVM may move objects during GC.
+- Object addresses and internal representations are not a fixed storage format across restarts.
+- When the JVM terminates, there is no Java SE contract allowing you to "reopen the old heap and retrieve previous Java objects".
+- If the backing device **in hardware** can retain data across power loss, that **does not automatically turn the object graph into a persistent database**.
 
-Không dùng `AllocateHeapAt` thay thế database, checkpoint, serialization, durable logging hoặc cơ chế transaction.
+Do not use `AllocateHeapAt` as a replacement for a database, checkpointing, serialization, durable logging, or a transaction mechanism.
 
-### 5.2. Không có bảo đảm mọi filesystem đều cấp được heap mong muốn
+### 5.2. There is no guarantee every filesystem can allocate the desired heap
 
-Một đường dẫn có thể thất bại vì:
+A path may fail because:
 
-- Thư mục không tồn tại, không ghi được hoặc bị mount read-only.
-- Device không đủ dung lượng/quota hoặc không hỗ trợ mapping phù hợp.
-- JVM/GC/OS không hỗ trợ yêu cầu cụ thể.
-- Các giới hạn hệ điều hành hoặc container chặn việc mmap/commit.
-- Các tùy chọn memory/huge pages không tương thích với cấu hình hiện tại.
+- The directory does not exist, is not writable, or is mounted read-only.
+- The device lacks sufficient space/quota or does not support suitable mapping.
+- The JVM/GC/OS does not support the specific request.
+- Operating system or container limits block mmap/commit.
+- Memory/huge page options are incompatible with the current configuration.
 
-Nếu JVM không thể tạo vùng heap như yêu cầu, việc khởi tạo có thể thất bại; không dựa vào giả định “JVM sẽ luôn tự fallback về DRAM” nếu chưa xác minh log và hành vi JDK.
+If the JVM cannot create the requested heap region, initialization may fail; do not rely on the assumption that "the JVM will always automatically fall back to DRAM" without verifying logs and JDK behavior.
 
-## 6. Phân biệt `AllocateHeapAt`, `AllocateDirect`, memory mapping và AOT/CDS
+## 6. Distinguishing `AllocateHeapAt`, `AllocateDirect`, memory mapping, and AOT/CDS
 
-Những từ “map”, “file”, “heap”, “device” rất dễ bị trộn.
+Terms like "map", "file", "heap", and "device" are very easy to mix up.
 
-| Kỹ thuật/cờ | Dùng để làm gì? | Không có nghĩa là |
+| Technique/flag | What is it used for? | What it does NOT mean |
 | --- | --- | --- |
-| `-XX:AllocateHeapAt=/mnt/dax-heap` | Đặt **Java object heap** bằng file-backed mapping | Tạo persistent Java objects hoặc heap dump |
-| `ByteBuffer.allocateDirect(...)` | Cấp phát **direct buffer memory** ngoài Java heap | Chuyển toàn bộ object heap sang thiết bị khác |
-| `FileChannel.map(...)` | Tạo mapping **file cụ thể** cho ứng dụng | JVM dùng file đó làm Java heap |
-| `-XX:SharedArchiveFile=...jsa` | Chỉ định **CDS/AppCDS class-data archive** | Chỉ định nơi toàn bộ object heap sống |
-| `-XX:AOTCache=...aot` (JDK mới) | Nạp cache tối ưu hóa khởi động AOT | Thay thế live object heap |
-| `-XX:HeapDumpPath=...hprof` | Chỉ định đường dẫn **heap dump** khi được bật | Di chuyển heap đang chạy |
-| `-Xmx2g` | Giới hạn dung lượng **Java heap** | Chọn thiết bị backing vật lý |
+| `-XX:AllocateHeapAt=/mnt/dax-heap` | Places the **Java object heap** using file-backed mapping | Creating persistent Java objects or a heap dump |
+| `ByteBuffer.allocateDirect(...)` | Allocates **direct buffer memory** outside the Java heap | Moving the entire object heap to another device |
+| `FileChannel.map(...)` | Creates a mapping of a **specific file** for the application | The JVM using that file as the Java heap |
+| `-XX:SharedArchiveFile=...jsa` | Specifies a **CDS/AppCDS class-data archive** | Specifying where the entire object heap lives |
+| `-XX:AOTCache=...aot` (newer JDKs) | Loads an AOT startup optimization cache | Replacing the live object heap |
+| `-XX:HeapDumpPath=...hprof` | Specifies the **heap dump** path when enabled | Moving the running heap |
+| `-Xmx2g` | Limits the **Java heap** capacity | Selecting the physical backing device |
 
-**Quan trọng:** `-XX:AllocateHeapAt` không phải phiên bản khác của **AppCDS**. AppCDS dùng archive metadata class để tối ưu khởi động; còn JEP 316 nhắm tới **vị trí vùng memory chứa Java objects đang hoạt động**.
+**Important:** `-XX:AllocateHeapAt` is not another version of **AppCDS**. AppCDS uses a class metadata archive to optimize startup; JEP 316 targets **where the memory region holding active Java objects is located**.
 
-### 6.1. MappedByteBuffer có thể hỗ trợ dữ liệu bền vững không?
+### 6.1. Can MappedByteBuffer support persistent data?
 
-Đó là **bài toán khác**. File mapping cho phép ứng dụng thao tác một vùng dữ liệu trực tiếp trên file; để có tính bền vững thực tế còn cần giao thức flush/synchronization, thứ tự ghi, consistency và recovery.
+That is a **different problem**. File mapping allows an application to manipulate a data region directly on a file; achieving practical durability also requires flush/synchronization protocols, write ordering, consistency, and recovery.
 
-Ngay cả khi có API file mapping hỗ trợ thao tác trên file bền vững, nó **không** tự biến Java object heap do GC quản lý thành một persistent object store. Không dùng `MappedByteBuffer.force()` với kỳ vọng nó “flush” toàn bộ Java heap của `AllocateHeapAt`.
+Even when a file mapping API supports operations on a persistent file, it does **not** automatically turn the GC-managed Java object heap into a persistent object store. Do not call `MappedByteBuffer.force()` expecting it to "flush" the entire `AllocateHeapAt` Java heap.
 
-## 7. Mục tiêu tương thích Java Memory Model
+## 7. Java Memory Model compatibility goal
 
-Java code phải thấy **cùng hành vi logic** khi có/không có `-XX:AllocateHeapAt` nếu cấu hình chạy thành công.
+Java code must observe the **same logical behavior** with and without `-XX:AllocateHeapAt` if the configuration runs successfully.
 
-Ví dụ:
+Example:
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
 counter.incrementAndGet();
 ~~~
 
-`AtomicInteger` phải cập nhật nguyên tử theo hợp đồng API. Việc đổi backing device không cho phép hai luồng vô tình mất increment.
+`AtomicInteger` must update atomically according to the API contract. Changing the backing device must not allow two threads to accidentally lose an increment.
 
-Các tình huống quan trọng:
+Key scenarios:
 
-1. **Atomic read-modify-write**: CAS, getAndAdd, incrementAndGet phải giữ hợp đồng.
-2. **Visibility/ordering**: `volatile`, locks, latches tạo quan hệ happens-before đúng như khi heap ở DRAM.
-3. **Garbage collection**: di chuyển/thu hồi object phải giữ tính đúng đắn của reference graph.
-4. **Không gian địa chỉ**: Java object references vẫn là tham chiếu hợp lệ do JVM quản lý; code ứng dụng không tự tính physical address.
-5. **Lỗi JVM/platform**: thiết bị/OS không thể đáp ứng những điều kiện này thì không nên chọn làm backing heap.
+1. **Atomic read-modify-write**: CAS, getAndAdd, and incrementAndGet must preserve their contracts.
+2. **Visibility/ordering**: `volatile`, locks, and latches establish happens-before relationships just as when the heap is in DRAM.
+3. **Garbage collection**: moving/reclaiming objects must preserve the correctness of the reference graph.
+4. **Address space**: Java object references remain valid JVM-managed references; application code does not compute physical addresses itself.
+5. **JVM/platform failure**: a device/OS unable to satisfy these conditions should not be chosen as heap backing.
 
-**Atomicity khác durability:** `AtomicInteger.incrementAndGet()` bảo đảm tính nguyên tử đối với các luồng trong cùng tiến trình theo API, không bảo đảm số tăng đã được flush bền vững tới media sau khi mất điện.
+**Atomicity differs from durability:** `AtomicInteger.incrementAndGet()` guarantees atomicity with respect to threads in the same process per the API, not that the incremented count has been durably flushed to media after power loss.
 
-## 8. Chương trình Java 17+ độc lập để kiểm chứng ngữ nghĩa
+## 8. Standalone Java 17+ program to verify semantics
 
-Chương trình sau cố ý không đọc một địa chỉ vật lý nào. Nó kiểm tra tính đúng đắn của **array object trên Java heap**, **atomic update qua nhiều thread**, và phân biệt **direct buffer memory** ngoài Java heap.
+The following program intentionally does not read any physical address. It tests the correctness of an **array object on the Java heap**, **atomic updates across multiple threads**, and distinguishes **direct buffer memory** outside the Java heap.
 
-Lưu toàn bộ vào file **HeapDeviceSemanticsDemo.java**:
+Save everything into the file **HeapDeviceSemanticsDemo.java**:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -318,14 +318,14 @@ public final class HeapDeviceSemanticsDemo {
 }
 ~~~
 
-### 8.1. Biên dịch và chạy với heap mặc định
+### 8.1. Compile and run with the default heap
 
 ~~~bash
 javac HeapDeviceSemanticsDemo.java
 java -Xms64m -Xmx64m HeapDeviceSemanticsDemo
 ~~~
 
-**Stdout đã xác minh trên OpenJDK 21:**
+**Verified stdout on OpenJDK 21:**
 
 ~~~text
 array sum: 60
@@ -334,17 +334,17 @@ count valid: true
 direct buffer: true
 ~~~
 
-Các giá trị này do logic chương trình quyết định, không phụ thuộc thứ tự thread hoàn thành trong điều kiện bình thường: mọi lần `incrementAndGet()` nguyên tử, và `finished.await()` đợi các thread kết thúc.
+These values are determined by program logic and do not depend on thread completion order under normal conditions: every `incrementAndGet()` is atomic, and `finished.await()` waits for the threads to finish.
 
-### 8.2. Chạy với file-backed heap để kiểm tra cờ
+### 8.2. Run with a file-backed heap to check the flag
 
-Trên Linux, có thể làm **smoke test cú pháp** với một thư mục **được phép ghi** trên filesystem thông thường:
+On Linux, you can run a **syntax smoke test** with a **writable** directory on a regular filesystem:
 
 ~~~bash
 java -Xms64m -Xmx64m -XX:AllocateHeapAt=/tmp HeapDeviceSemanticsDemo
 ~~~
 
-Với cấu hình được hệ điều hành/JVM chấp nhận, stdout chức năng vẫn là:
+With a configuration accepted by the OS/JVM, functional stdout remains:
 
 ~~~text
 array sum: 60
@@ -353,35 +353,35 @@ count valid: true
 direct buffer: true
 ~~~
 
-Lệnh này đã được kiểm tra thành công trên **OpenJDK 21/Linux** với `/tmp` làm backing.
+This command was verified successfully on **OpenJDK 21/Linux** using `/tmp` as backing.
 
-**CẢNH BÁO:** `/tmp` **không chứng minh JVM đang dùng NV-DIMM, DAX hay physical memory khác DRAM**. Nó chỉ kiểm tra rằng JVM trên máy thử nghiệm chấp nhận cờ và có thể sử dụng file-backed mapping tại directory đó. Không dùng kết quả này làm bằng chứng hardware placement.
+**WARNING:** `/tmp` **does not prove the JVM is using NV-DIMM, DAX, or non-DRAM physical memory**. It only checks that the JVM on the test machine accepts the flag and can use file-backed mapping at that directory. Do not use this result as proof of hardware placement.
 
-### 8.3. Chạy trên thiết bị memory-like thực sự
+### 8.3. Run on a real memory-like device
 
-**Chỉ sau khi đội vận hành đã cấu hình** filesystem/DAX phù hợp và xác minh đường dẫn, ví dụ `/mnt/dax-heap`:
+**Only after the operations team has configured** the appropriate filesystem/DAX and verified the path, for example `/mnt/dax-heap`:
 
 ~~~bash
 java -Xms64m -Xmx64m -XX:AllocateHeapAt=/mnt/dax-heap HeapDeviceSemanticsDemo
 ~~~
 
-Cả hai lần chạy cần có kết quả **logic** giống nhau. Nhưng việc đúng stdout **không đủ** để kết luận backing device đã được sử dụng như mong muốn; phải đối chiếu mount/device mapping và metrics/log của hệ điều hành.
+Both runs must produce the same **logical** results. However, getting the right stdout is **not enough** to conclude the backing device was used as intended; you must cross-check mount/device mappings and OS metrics/logs.
 
-### 8.4. Direct buffer không thuộc cùng bài toán
+### 8.4. Direct buffers belong to a different problem
 
-Chương trình tạo:
+The program creates:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocateDirect(32);
 ~~~
 
-`buffer.isDirect()` trả true. **Đối tượng Java wrapper `ByteBuffer`** là một Java object, nhưng **payload direct buffer** thường được cấp phát ngoài Java heap. `AllocateHeapAt` không phải một cờ để chuyển mọi native/direct allocation sang cùng thiết bị.
+`buffer.isDirect()` returns true. The **Java wrapper object `ByteBuffer`** is a Java object, but the **direct buffer payload** is typically allocated outside the Java heap. `AllocateHeapAt` is not a flag to move every native/direct allocation onto the same device.
 
-## 9. Quy trình chuẩn bị Linux filesystem và thiết bị
+## 9. Process for preparing a Linux filesystem and device
 
-**Không chạy lệnh định dạng ổ đĩa hoặc mount DAX một cách tùy tiện trên máy production.** Cần được quản trị viên hệ thống xác nhận thiết bị, tính tương thích và kế hoạch bảo toàn dữ liệu. Bài này chỉ sử dụng các lệnh **đọc/kiểm tra** và giả định một mount đã được cấu hình đúng.
+**Do not arbitrarily run disk formatting or DAX mount commands on production machines.** A system administrator must confirm the device, compatibility, and data preservation plan. This lesson only uses **read/inspection** commands and assumes an already properly configured mount.
 
-### 9.1. Nhận diện thiết bị và mount
+### 9.1. Identify the device and mount
 
 ~~~bash
 lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS
@@ -389,98 +389,98 @@ findmnt -T /mnt/dax-heap
 df -h /mnt/dax-heap
 ~~~
 
-- `lsblk`: xem các block devices/filesystem và mountpoint.
-- `findmnt`: xem filesystem chứa đường dẫn.
-- `df`: xem thông tin dung lượng filesystem tại thời điểm đọc.
+- `lsblk`: inspect block devices/filesystems and mountpoints.
+- `findmnt`: inspect the filesystem containing the path.
+- `df`: inspect filesystem capacity information at read time.
 
-Những lệnh này có giá trị ban đầu, nhưng **không tự chứng minh file mappings đang active DAX**. Filesystem có thể dùng `ext4`, `xfs` hoặc hình thức hỗ trợ DAX khác tùy kernel; tên filesystem **không đủ**.
+These commands provide initial information, but **do not by themselves prove that file mappings have DAX active**. The filesystem may use `ext4`, `xfs`, or another DAX-capable form depending on the kernel; the filesystem name **is not enough**.
 
-### 9.2. Kiểm tra trạng thái DAX thực
+### 9.2. Check the actual DAX state
 
-Theo tài liệu Linux kernel về **Direct Access for files**, cần phân biệt:
+According to Linux kernel documentation on **Direct Access for files**, distinguish:
 
-- **`FS_XFLAG_DAX`**: cờ persistent/configuration của inode hoặc directory, được kế thừa trong một số trường hợp.
-- **`S_DAX`**: trạng thái DAX **đang có hiệu lực** của file khi inode được nạp.
-- **`STATX_ATTR_DAX`**: thuộc tính mà `statx(2)` có thể trả để xác nhận **S_DAX**.
+- **`FS_XFLAG_DAX`**: a persistent/configuration flag on an inode or directory, inherited in certain cases.
+- **`S_DAX`**: the **currently active** DAX state of a file when the inode is loaded.
+- **`STATX_ATTR_DAX`**: an attribute that `statx(2)` can return to confirm **S_DAX**.
 
-Ví dụ trên hệ thống có tiện ích phù hợp (khả năng cụ thể tùy bản Linux/util-linux):
+Example on a system with an appropriate utility (exact availability depends on Linux distro/util-linux):
 
 ~~~bash
 statx /mnt/dax-heap/some-probe-file
 ~~~
 
-Dòng trên chỉ là **mẫu công cụ để kiểm tra**, không bảo đảm hệ Linux nào cũng có executable `statx` trong PATH. Nếu tiện ích không có, dùng `statx(2)` qua công cụ phù hợp, `xfs_io` khi filesystem là XFS, hoặc công cụ monitoring của filesystem/kernel. Quan trọng là **xác minh active DAX của file**, không chỉ một tùy chọn mount trên giấy.
+The line above is just an **example inspection tool**, not a guarantee that every Linux system has a `statx` executable in PATH. If the utility is unavailable, use `statx(2)` via a suitable tool, `xfs_io` when the filesystem is XFS, or filesystem/kernel monitoring tools. What matters is **verifying active DAX on the file**, not merely a mount option on paper.
 
-**Không tự tạo/ghi đè file quan trọng** để làm probe. Có thể dùng một file kiểm thử riêng trong directory được cấp phép, không đụng backing file mà JVM đang sử dụng. Khi đã kiểm chứng device layer, xem thêm log JVM và tài nguyên để xác định mapping heap.
+**Do not create/overwrite important files** to serve as a probe. You can use a separate test file in a permitted directory without touching the backing file used by the JVM. Once the device layer is verified, also inspect JVM logs and resources to verify heap mapping.
 
-### 9.3. Kiểm tra filesystem có đủ dung lượng và quyền
+### 9.3. Check that the filesystem has sufficient space and permissions
 
-Với cấu hình `-Xmx2g`, cần lập kế hoạch cho device backing capacity **đủ lớn** theo yêu cầu JVM/OS và overhead, không chỉ cho `-Xms512m`. Mức cần đặt chỗ/commit cụ thể phụ thuộc HotSpot, filesystem, sparse allocation, huge-page settings và chế độ map.
+With `-Xmx2g`, plan for device backing capacity **large enough** for JVM/OS requirements and overhead, not just `-Xms512m`. Exact reservation/commit needs depend on HotSpot, filesystem, sparse allocation, huge-page settings, and mapping mode.
 
-Kiểm tra:
+Check:
 
-- Directory tồn tại, writable đối với **user chạy JVM**.
-- Filesystem không read-only, không hết quota/free space.
-- Quyền mount/container không chặn mmap cần thiết.
-- Có kế hoạch giám sát dung lượng filesystem, health của thiết bị và lỗi media.
-- Không chia sẻ thư mục backing giữa các tiến trình theo cách khiến quyền/ownership hoặc dữ liệu nhạy cảm bị lộ.
+- The directory exists and is writable by the **user running the JVM**.
+- The filesystem is not read-only and has not run out of quota/free space.
+- Mount/container permissions do not block the required mmap.
+- There is a plan to monitor filesystem capacity, device health, and media errors.
+- Do not share the backing directory across processes in a way that exposes permissions/ownership or sensitive data.
 
-## 10. GC và heap flags vẫn giữ vai trò bình thường
+## 10. GC and heap flags retain their normal roles
 
-Oracle mô tả các cờ heap/GC quen thuộc như `-Xms`, `-Xmx` và GC-related flags **tiếp tục hoạt động** khi heap được đặt trên thiết bị thay thế.
+Oracle notes that familiar heap/GC flags such as `-Xms`, `-Xmx`, and GC-related flags **continue to operate** when the heap is placed on an alternative device.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xms1g -Xmx4g -XX:+UseG1GC -XX:AllocateHeapAt=/mnt/dax-heap -jar app.jar
 ~~~
 
-Ý nghĩa:
+Meaning:
 
 - `-Xms1g`: initial heap.
 - `-Xmx4g`: max heap.
-- `-XX:+UseG1GC`: dùng G1 nếu JVM/OS hỗ trợ cấu hình.
-- `-XX:AllocateHeapAt=...`: chọn backing directory cho object heap.
-- `-jar app.jar`: launch ứng dụng.
+- `-XX:+UseG1GC`: use G1 if the JVM/OS supports the configuration.
+- `-XX:AllocateHeapAt=...`: select backing directory for the object heap.
+- `-jar app.jar`: launch the application.
 
-Đừng kết luận tất cả các GC algorithms, modes, huge-page settings và flags **đều hỗ trợ mọi kết hợp** chỉ vì Oracle nói heap/GC flags tiếp tục hoạt động. Việc hỗ trợ cụ thể có thể khác theo JDK, OS và GC. **Kiểm tra collector được chọn, JVM start thành công và bộ nhớ thực tế.**
+Do not conclude that all GC algorithms, modes, huge-page settings, and flags **support every combination** merely because Oracle states heap/GC flags continue to work. Specific support can vary by JDK, OS, and GC. **Verify the selected collector, successful JVM startup, and actual memory.**
 
-### 10.1. Vì sao GC có thể nhạy cảm với thiết bị backing?
+### 10.1. Why can GC be sensitive to the backing device?
 
-GC phải:
+GC must:
 
-- Truy cập các object/headers/references trên heap.
-- Đánh dấu object còn sống.
-- Di chuyển/copy object trong nhiều collector.
-- Đọc/ghi dữ liệu metadata phục vụ heap management.
+- Access objects/headers/references on the heap.
+- Mark live objects.
+- Move/copy objects in many collectors.
+- Read/write metadata used for heap management.
 
-Một thiết bị có latency cao hơn DRAM hoặc bandwidth thấp hơn có thể làm các pha GC kéo dài. Khi live set lớn hoặc tỷ lệ copy cao, tác động có thể rõ hơn so với một workload truy cập dữ liệu tuần tự.
+A device with higher latency than DRAM or lower bandwidth can lengthen GC phases. When the live set is large or the copy rate is high, the impact can be more pronounced compared to a sequential data-access workload.
 
-**Không có số phần trăm slowdown/speedup chung**. GC thời gian thực tế cần được đo theo collector và workload, gồm pause p95/p99, total GC time, application throughput và CPU utilization.
+**There is no universal slowdown/speedup percentage.** Actual GC times must be measured per collector and workload, including p95/p99 pauses, total GC time, application throughput, and CPU utilization.
 
-### 10.2. `-XX:+AlwaysPreTouch` cần cân nhắc
+### 10.2. `-XX:+AlwaysPreTouch` requires consideration
 
 ~~~bash
 java -Xms2g -Xmx2g -XX:+AlwaysPreTouch -XX:AllocateHeapAt=/mnt/dax-heap -jar app.jar
 ~~~
 
-`AlwaysPreTouch` yêu cầu JVM truy cập các trang heap trong giai đoạn khởi tạo để chúng được hiện thực hóa sớm. Trên vùng backing rất lớn hoặc chậm, thao tác này có thể gây **chi phí startup đáng kể**, thêm pressure lên device capacity/commit. Nó không phải cờ bắt buộc của JEP 316.
+`AlwaysPreTouch` instructs the JVM to touch heap pages during initialization so they are materialized early. On a very large or slow backing region, this can cause **significant startup cost**, adding pressure on device capacity/commit. It is not a mandatory flag for JEP 316.
 
-Dùng chỉ khi muốn so sánh chiến lược pre-touch và hiểu tác động startup/steady-state; không tự bật cho mọi deployment.
+Use it only when you want to compare pre-touch strategies and understand startup/steady-state impact; do not enable it automatically for every deployment.
 
-## 11. Dữ liệu trên thiết bị không mất điện không đồng nghĩa Java object persistence
+## 11. Data on non-volatile devices does not mean Java object persistence
 
-Thiết bị **non-volatile memory** có thể giữ bit sau khi mất điện, nhưng **JVM heap là trạng thái thực thi tạm thời của tiến trình**.
+A **non-volatile memory** device may retain bits across power loss, but the **JVM heap is transient execution state of a process**.
 
-Một Java object không đơn thuần là các bytes dữ liệu:
+A Java object is not simply raw data bytes:
 
-- Nó có identity/reference được quản lý theo JVM run.
-- Header, layout, class metadata, GC card table/barriers và các thành phần hỗ trợ có phụ thuộc runtime.
-- Đối tượng có thể được **di chuyển** bởi collector.
-- Quan hệ tham chiếu và class loading graph không được định nghĩa như một định dạng lưu trữ độc lập cho lần chạy sau.
-- Các thao tác `volatile`, CAS và `synchronized` liên quan đến **memory ordering/atomicity**, không đặt ra durable commit protocol.
+- It has identity/references managed per JVM run.
+- Headers, layout, class metadata, GC card tables/barriers, and supporting structures have runtime dependencies.
+- Objects can be **moved** by the collector.
+- Reference relationships and the class loading graph are not defined as an independent storage format for subsequent runs.
+- `volatile`, CAS, and `synchronized` operations relate to **memory ordering/atomicity**, not a durable commit protocol.
 
-Ví dụ:
+Example:
 
 ~~~java
 static class Counter {
@@ -488,107 +488,107 @@ static class Counter {
 }
 ~~~
 
-Ngay cả khi instance `Counter` tồn tại trên một vùng persistent-memory-backed heap, Java SE **không định nghĩa** việc lần khởi động JVM tiếp theo tự lấy lại object `Counter` này và tiếp tục tăng `value` từ 10.
+Even if a `Counter` instance exists on a persistent-memory-backed heap, Java SE **does not define** that the next JVM startup automatically retrieves this `Counter` object and continues incrementing `value` from 10.
 
-**Muốn dữ liệu thật sự bền vững**, hãy dùng database, durable storage API, serialization/checkpoint hoặc giải pháp persistent-memory được thiết kế **rõ ràng cho persistence/consistency/recovery**. `AllocateHeapAt` không đáp ứng yêu cầu đó.
+**If you need genuinely durable data**, use a database, durable storage API, serialization/checkpointing, or a persistent-memory solution designed **explicitly for persistence/consistency/recovery**. `AllocateHeapAt` does not satisfy that requirement.
 
-### 11.1. Rủi ro dữ liệu còn tồn tại vật lý
+### 11.1. Risk of physical data remanence
 
-Bộ nhớ bền vững có thể giữ một số bytes của heap sau khi tiến trình kết thúc hoặc bị crash. Dù JVM không cung cấp object recovery API, dữ liệu nhạy cảm có thể vẫn tồn tại ở mức media hoặc các vùng lưu trữ tạm.
+Persistent memory can retain some heap bytes after a process terminates or crashes. Even though the JVM provides no object recovery API, sensitive data may persist at the media level or in temporary storage regions.
 
-Biện pháp vận hành:
+Operational measures:
 
-- Chỉ cho phép user đáng tin tạo/mmap backing files.
-- Cấu hình quyền thư mục và isolation phù hợp.
-- Kiểm soát lifecycle, khóa mount/device, encryption khi có chính sách.
-- Thiết kế cơ chế sanitization/decommission của thiết bị theo yêu cầu bảo mật.
-- Không coi việc **unlink/delete file** hoặc JVM exit là phương pháp **secure erase** thiết bị.
-- Không đặt dữ liệu nhạy cảm vào môi trường chia sẻ với principal không tin cậy chỉ vì đường dẫn là “temporary”.
+- Only allow trusted users to create/mmap backing files.
+- Configure proper directory permissions and isolation.
+- Control lifecycle, mount/device locking, and encryption when required by policy.
+- Design device sanitization/decommissioning mechanisms according to security requirements.
+- Do not treat **file unlink/deletion** or JVM exit as a **secure erase** method for the device.
+- Do not place sensitive data in an environment shared with untrusted principals just because the path is "temporary".
 
-Đây là rủi ro của **physical media/data remanence**, khác với tính bền vững có thể lập trình của Java objects.
+This is a **physical media/data remanence** risk, distinct from programmable persistence of Java objects.
 
-## 12. Allocation path phải đúng thiết bị, không phải chỉ đúng tên
+## 12. The allocation path must point to the right device, not just the right name
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~bash
 mkdir -p /mnt/pmem
 java -XX:AllocateHeapAt=/mnt/pmem -jar app.jar
 ~~~
 
-Lệnh tạo directory **không hề tạo NV-DIMM hay bật DAX**. Nếu `/mnt/pmem` nằm trên một filesystem thường, JVM có thể dùng file-backed mapping với **page cache/DRAM/I/O behavior khác**, hoặc không thành công vì ràng buộc nền tảng. Tên `pmem` chỉ là một nhãn.
+Creating a directory **neither creates an NV-DIMM nor enables DAX**. If `/mnt/pmem` resides on a regular filesystem, the JVM may use file-backed mapping with **different page cache/DRAM/I/O behavior**, or fail due to platform constraints. The name `pmem` is just a label.
 
-Một bài kiểm tra hợp lệ cần trả lời:
+A valid check must answer:
 
-1. `/mnt/dax-heap` thuộc **filesystem/device nào**?
-2. Thiết bị đó có CPU-addressable mapping và atomic semantics được OS hỗ trợ không?
-3. **Active DAX state** có hiệu lực cho backing file không?
-4. JVM đã **nhận option** và mapping heap tại directory mong đợi không?
-5. File-backed pages có đang dùng **thiết bị vật lý** mong muốn hay chỉ page cache?
-6. Dung lượng/độ trễ/bandwidth/GC overhead và quota có phù hợp workload không?
+1. Which **filesystem/device** does `/mnt/dax-heap` belong to?
+2. Does that device have OS-supported CPU-addressable mapping and atomic semantics?
+3. Is the **active DAX state** in effect for the backing file?
+4. Did the JVM **accept the option** and map the heap at the expected directory?
+5. Are file-backed pages using the desired **physical device** or just page cache?
+6. Are capacity/latency/bandwidth/GC overhead and quota suitable for the workload?
 
-Không có một API Java chuẩn đơn giản kiểu `System.out.println(heapOnNvdimm())` để xác nhận cả sáu điều kiện trên. Phải đối chiếu **HotSpot flags/logs, OS mapping, filesystem và device metrics**.
+There is no simple standard Java API like `System.out.println(heapOnNvdimm())` to confirm all six conditions. You must cross-check **HotSpot flags/logs, OS mappings, filesystem, and device metrics**.
 
-## 13. Vị trí vật lý: NUMA và thiết bị chậm hơn DRAM
+## 13. Physical location: NUMA and devices slower than DRAM
 
-Trên máy nhiều socket/NUMA node, locality và đường liên kết CPU-memory ảnh hưởng latency và bandwidth.
+On multi-socket/NUMA-node machines, locality and CPU-memory interconnects affect latency and bandwidth.
 
-Một thiết bị bộ nhớ thay thế có thể:
+An alternative memory device may:
 
-- Gắn gần một socket hơn socket khác.
-- Có bandwidth đọc/ghi không cân đối.
-- Có độ trễ cao hơn DRAM.
-- Chịu contention khi nhiều JVM cùng sử dụng.
-- Có giới hạn capacity, wear/lifespan hay tình trạng health tùy công nghệ.
+- Be attached closer to one socket than another.
+- Have asymmetric read/write bandwidth.
+- Have higher latency than DRAM.
+- Suffer contention when shared by multiple JVMs.
+- Have capacity limits, wear/lifespan, or health states depending on the technology.
 
-Do đó nên đo:
+Therefore, measure:
 
-- **Throughput** application và GC.
-- **Latency** p50/p95/p99, thời gian hoàn thành request.
-- **GC pause time** và % CPU của GC threads.
+- Application and GC **throughput**.
+- p50/p95/p99 **latency**, request completion time.
+- **GC pause time** and % CPU of GC threads.
 - **Page faults**, memory mapping, NUMA locality.
 - **Device utilization, read/write bandwidth**.
-- **RSS/cgroup memory usage** và host memory pressure.
-- **Startup time** với/không với pre-touch.
+- **RSS/cgroup memory usage** and host memory pressure.
+- **Startup time** with/without pre-touch.
 
-Với một ứng dụng nhỏ và ít đối tượng, lợi ích từ dung lượng lớn có thể không đáng chi phí triển khai. Với workload rất nhạy latency, heap chậm hơn có thể phản tác dụng; một chiến lược lưu **một phần dữ liệu trong cache ngoài heap/ngoài JVM** có thể cần cân nhắc nhưng thuộc thiết kế ứng dụng khác.
+For a small application with few objects, the benefit of large capacity may not justify deployment complexity. For latency-sensitive workloads, a slower heap can backfire; a strategy storing **some data in an off-heap/external cache** might be worth considering, though that belongs to a different application design.
 
-**Không tự suy ra** memory-like device nhanh hơn SSD trong mọi cách truy cập. DAX giảm đi một số đường I/O/page-cache overhead, nhưng hiệu năng tổng vẫn phụ thuộc công nghệ và truy cập thực.
+**Do not assume** a memory-like device is faster than an SSD in every access pattern. DAX reduces some I/O/page-cache overhead, but overall performance still depends on the technology and actual access patterns.
 
-## 14. Container và giới hạn bộ nhớ
+## 14. Containers and memory limits
 
-Đặt heap trên một alternative backing filesystem **không đồng nghĩa** có thể vượt `-Xmx`, cgroup hard limit hay toàn bộ ngân sách bộ nhớ của workload.
+Placing the heap on an alternative backing filesystem **does not mean** you can bypass `-Xmx`, cgroup hard limits, or the workload's total memory budget.
 
-Những điều cần kiểm tra:
+Things to check:
 
-- `-Xmx` vẫn giới hạn Java object heap.
-- Cgroup có thể hạch toán file-backed mappings và memory pages theo quy tắc kernel đang dùng.
-- CPU/NUMA/persistent-memory device có thể được mount vào container nhưng cần quyền và tính tương thích cụ thể.
-- Container memory limit và host accounting khác nhau; không dự đoán “đặt heap trên PMEM sẽ miễn toàn bộ container memory usage”.
-- Non-heap/native còn nằm trong ngân sách của process/container.
+- `-Xmx` still limits the Java object heap.
+- Cgroups may account for file-backed mappings and memory pages according to the active kernel rules.
+- CPU/NUMA/persistent-memory devices can be mounted into a container, but require specific permissions and compatibility.
+- Container memory limits and host accounting differ; do not assume "placing the heap on PMEM exempts all container memory usage".
+- Non-heap/native memory still counts against the process/container budget.
 
-Nếu deploy trên Kubernetes, hãy xem memory requests/limits, mount point, quyền đọc/ghi, access mode và node affinity cho thiết bị phù hợp. Không cho rằng mọi node trong cluster có cùng filesystem DAX chỉ vì `/mnt/dax-heap` được mount ở một node.
+If deploying on Kubernetes, check memory requests/limits, mount point, read/write permissions, access mode, and node affinity for the appropriate device. Do not assume every node in the cluster has the same DAX filesystem just because `/mnt/dax-heap` is mounted on one node.
 
-**Gợi ý vận hành:** workload dùng thiết bị đặc biệt cần scheduling tới node có đúng hardware/driver, bên cạnh memory capacity và permission. Nếu container được chuyển sang node không có device đó, startup với `AllocateHeapAt` có thể thất bại.
+**Operational tip:** workloads using special devices require scheduling to nodes with the right hardware/drivers, alongside memory capacity and permissions. If a container is moved to a node lacking that device, startup with `AllocateHeapAt` may fail.
 
-## 15. Chẩn đoán nhanh khi lệnh không chạy đúng
+## 15. Quick troubleshooting when commands do not run properly
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và hướng xử lý |
+| Symptom | Possible cause | Check and remediation |
 | --- | --- | --- |
-| JVM không nhận `AllocateHeapAt` | JVM không phải HotSpot hoặc bản JDK không hỗ trợ | `java -version`, `-XX:+PrintFlagsFinal`, đối chiếu tài liệu đúng build |
-| Không thể tạo heap backing | Directory thiếu, không có quyền ghi, read-only mount | Kiểm tra `findmnt`, quyền directory, quota và stderr |
-| Startup thất bại vì thiếu không gian | Device không đủ capacity cho heap mapping | Đo free space/quota và yêu cầu `-Xmx` |
-| Chạy được nhưng không thấy DAX | Chỉ là filesystem thường hoặc DAX chưa active | Xem `S_DAX`/`STATX_ATTR_DAX`, mapping/device |
-| Chạy được nhưng performance thấp | Thiết bị chậm hơn DRAM, page faults, GC copy bandwidth | Benchmark và đo NUMA/device/GC |
-| RSS cao dù heap đặt ngoài DRAM | Metaspace, native/direct buffers, page accounting | NMT + RSS/cgroup + device mapping |
-| GC pause tăng | Live set/copy/mark trên thiết bị latency cao | GC log `-Xlog:gc*`, JFR và workload |
-| Dữ liệu mất sau JVM restart | Heap không có hợp đồng persistence | Dùng durable storage/checkpoint được thiết kế đúng |
-| JVM chạy trên node A nhưng fail trên B | Hardware/filesystem/permission không đồng nhất | Scheduling/node affinity, kiểm tra mount và JDK |
-| Lệnh test `/tmp` thành công nhưng PMEM không hoạt động | Test chỉ chứng minh flag/mmap thông thường | Xác minh DAX active và hardware backing |
-| Có file còn lại sau crash | Lifecycle/sanitization và persistent media | Xem data-remanence policy, không coi file còn là heap phục hồi |
-| `AtomicInteger` hoạt động sai | Sai môi trường/JVM/hardware, bug hoặc concurrency khác | Không dùng thiết bị đó; kiểm thử đúng đắn trước benchmark |
+| JVM does not recognize `AllocateHeapAt` | JVM is not HotSpot or JDK build does not support it | `java -version`, `-XX:+PrintFlagsFinal`, check docs for the exact build |
+| Cannot create heap backing | Missing directory, lack of write permissions, read-only mount | Check `findmnt`, directory permissions, quota, and stderr |
+| Startup fails due to insufficient space | Device lacks capacity for heap mapping | Measure free space/quota and `-Xmx` requirement |
+| Runs but no DAX visible | Just a regular filesystem or DAX not active | Check `S_DAX`/`STATX_ATTR_DAX`, mapping/device |
+| Runs but low performance | Device slower than DRAM, page faults, GC copy bandwidth | Benchmark and measure NUMA/device/GC |
+| High RSS even with heap off DRAM | Metaspace, native/direct buffers, page accounting | NMT + RSS/cgroup + device mapping |
+| GC pauses increase | Live set/copy/mark on high-latency device | GC logs `-Xlog:gc*`, JFR, and workload |
+| Data lost after JVM restart | Heap has no persistence contract | Use properly designed durable storage/checkpointing |
+| JVM runs on node A but fails on B | Inconsistent hardware/filesystem/permissions | Scheduling/node affinity, check mount and JDK |
+| `/tmp` test succeeds but PMEM does not work | Test only proves flag/regular mmap | Verify active DAX and hardware backing |
+| Files remain after crash | Lifecycle/sanitization and persistent media | Review data-remanence policy; do not treat remaining files as recoverable heap |
+| `AtomicInteger` misbehaves | Wrong environment/JVM/hardware, bug, or other concurrency issue | Do not use that device; verify correctness before benchmarking |
 
-### Dùng những lệnh kiểm tra nào?
+### Which inspection commands to use?
 
 ~~~bash
 java -version
@@ -598,155 +598,155 @@ findmnt -T /mnt/dax-heap
 df -h /mnt/dax-heap
 ~~~
 
-Với Java app có sẵn, muốn xem thông tin GC:
+With an existing Java app, to view GC information:
 
 ~~~bash
 java -Xlog:gc*=info -Xms512m -Xmx2g -XX:AllocateHeapAt=/mnt/dax-heap -jar app.jar
 ~~~
 
-Dạng log tùy JDK/GC, không có một dòng stdout cố định. **Đừng dùng GC log thay cho kiểm tra DAX/device mapping**; GC log cho biết GC behavior, không chứng minh physical backing của mọi page.
+Log format varies by JDK/GC; there is no single fixed stdout line. **Do not substitute GC logs for DAX/device mapping checks**; GC logs show GC behavior, not proof of physical backing for every page.
 
-Để kiểm tra cờ `AllocateHeapAt` có trong build HotSpot, dùng `-XX:+PrintFlagsFinal` và tìm tên cờ. **Sự hiện diện của cờ chỉ xác nhận JVM hỗ trợ flag, không xác nhận thiết bị.**
+To check whether `AllocateHeapAt` is present in a HotSpot build, use `-XX:+PrintFlagsFinal` and search for the flag name. **Presence of the flag only confirms the JVM supports the flag, not the device.**
 
-## 16. Benchmark: đánh giá đúng mục tiêu đặt heap
+## 16. Benchmarking: properly evaluating heap placement goals
 
-Muốn biết alternative heap có phù hợp, so sánh hai cấu hình **trên cùng ứng dụng, cùng JDK, cùng CPU và tải tương đương**.
+To know whether an alternative heap is suitable, compare two configurations **on the same application, same JDK, same CPU, and equivalent load**.
 
-| Nhóm | Lệnh minh họa | Ý nghĩa |
+| Group | Illustrative command | Meaning |
 | --- | --- | --- |
-| A: Heap mặc định | `java -Xms2g -Xmx2g -jar app.jar` | Baseline thường trên DRAM |
-| B: Heap alternative | `java -Xms2g -Xmx2g -XX:AllocateHeapAt=/mnt/dax-heap -jar app.jar` | Dùng đường mapping tới device được xác minh |
-| C: Heap alternative + pre-touch | Như B, thêm `-XX:+AlwaysPreTouch` | Đo startup/commit khác biệt |
-| D: Heap nhỏ hơn trên DRAM | `java -Xms1g -Xmx1g -jar app.jar` | Đánh giá tác động capacity khác size, **không dùng thay so sánh A/B chính** |
+| A: Default heap | `java -Xms2g -Xmx2g -jar app.jar` | Regular baseline on DRAM |
+| B: Alternative heap | `java -Xms2g -Xmx2g -XX:AllocateHeapAt=/mnt/dax-heap -jar app.jar` | Uses mapping path to a verified device |
+| C: Alternative heap + pre-touch | Like B, plus `-XX:+AlwaysPreTouch` | Measures startup/commit difference |
+| D: Smaller heap on DRAM | `java -Xms1g -Xmx1g -jar app.jar` | Evaluates impact of different capacity size; **do not replace main A/B comparison** |
 
-Đo ít nhất:
+Measure at least:
 
-1. **Application throughput** và request latency p50/p95/p99.
-2. **Java heap committed/used** và live set behavior.
-3. **GC pause** p95/p99, số chu kỳ full/mixed/young, total GC time.
-4. **Device bandwidth, latency, faults** theo công cụ OS.
-5. **Host DRAM usage** của phần native/metaspace/stack.
-6. **Time to startup** khi dùng `AlwaysPreTouch` hoặc khi memory mappings lớn.
-7. **Capacity utilization/quotas** của device backing.
-8. **Failure behavior** khi storage/device gặp lỗi.
+1. **Application throughput** and request latency p50/p95/p99.
+2. **Java heap committed/used** and live set behavior.
+3. **GC pause** p95/p99, number of full/mixed/young cycles, total GC time.
+4. **Device bandwidth, latency, faults** using OS tools.
+5. **Host DRAM usage** of native/metaspace/stack components.
+6. **Time to startup** when using `AlwaysPreTouch` or large memory mappings.
+7. **Capacity utilization/quotas** of the backing device.
+8. **Failure behavior** when storage/device encounters errors.
 
-Nếu heap ở alternative device cho throughput kém hơn nhưng cho phép chạy workload **trước đây không đủ DRAM**, nó vẫn có thể hữu ích về năng lực hệ thống. Ngược lại, nếu bộ nhớ thay thế có cost/latency không tốt, giữ heap ở DRAM có thể là lựa chọn tốt nhất.
+If the heap on an alternative device yields lower throughput yet enables running a workload **that previously lacked enough DRAM**, it can still be valuable for system capability. Conversely, if the alternative memory has poor cost/latency, keeping the heap on DRAM may be the best choice.
 
-**Đừng so** 2 GiB heap alternative với 512 MiB heap DRAM rồi quy mọi khác biệt cho vị trí memory. Heap size thay đổi sẽ ảnh hưởng GC, số pause và khả năng sống của object.
+**Do not compare** a 2 GiB alternative heap against a 512 MiB DRAM heap and attribute all differences to memory placement. Changing heap size affects GC, pause counts, and object lifetimes.
 
-### Kịch bản thực nghiệm không đủ bằng chứng
+### Experimental scenario that is insufficient evidence
 
-Chạy một lần:
+Running once:
 
 ~~~bash
 java -XX:AllocateHeapAt=/tmp HeapDeviceSemanticsDemo
 ~~~
 
-rồi nhận `count valid: true`. Kết quả đó **chỉ xác minh đúng đắn chức năng và chấp nhận flag**. Nó không đo memory latency, không xác nhận DAX, không chứng minh JVM lưu đối tượng vào NVDIMM, không chứng minh performance tốt hơn DRAM.
+and getting `count valid: true`. That result **only verifies functional correctness and flag acceptance**. It does not measure memory latency, does not confirm DAX, does not prove the JVM stores objects in NVDIMM, and does not prove better performance than DRAM.
 
-## 17. An toàn, quyền truy cập và quản trị vòng đời
+## 17. Security, access permissions, and lifecycle governance
 
-Vì heap là nơi chứa dữ liệu nhạy cảm (chuỗi, token, thông tin người dùng, object caches), filesystem dùng làm backing cần các biện pháp phù hợp:
+Because the heap holds sensitive data (strings, tokens, user info, object caches), the backing filesystem requires appropriate safeguards:
 
-- Directory và mount chỉ cho **principal được cấp quyền** truy cập.
-- Không mở rộng write permission cho user không tin cậy.
-- Không coi tệp tạm của heap là cấu trúc được phép sao chép/phân tích tùy ý.
-- Bảo vệ crash artifacts, core dumps, heap dumps hoặc log chứa thông tin nhạy cảm.
-- Có chính sách xóa dữ liệu ở mức **media** khi decommission nếu thiết bị có khả năng lưu bytes qua mất điện.
-- Theo dõi sức khỏe thiết bị, lỗi mapping và capacity alerts.
-- Không chia sẻ device giữa nhiều JVM không tin cậy mà thiếu isolation.
-- Không tự chạy `mkfs`/`mount`/`ndctl` tác động phần cứng trên production khi chỉ cần chẩn đoán.
+- Only allow **authorized principals** to access the directory and mount.
+- Do not grant broad write permissions to untrusted users.
+- Do not treat temporary heap files as artifacts allowed to be arbitrarily copied/analyzed.
+- Protect crash artifacts, core dumps, heap dumps, or logs containing sensitive information.
+- Have a **media-level** data erasure policy at decommissioning if the device can retain bytes across power loss.
+- Monitor device health, mapping errors, and capacity alerts.
+- Do not share the device across untrusted JVMs without isolation.
+- Do not run `mkfs`/`mount`/`ndctl` that affect production hardware when only diagnostics are needed.
 
-Ngay cả khi backing file tạm được JVM unlink, **việc unlink không tương đương secure erase**. Phân biệt vòng đời file/mapping ở hệ điều hành với nhu cầu bảo mật dữ liệu vật lý của tổ chức.
+Even when temporary backing files are unlinked by the JVM, **unlinking is not equivalent to secure erase**. Distinguish OS file/mapping lifecycle from an organization's physical data security requirements.
 
-## 18. Câu hỏi và bài tập tự kiểm tra
+## 18. Self-check questions and exercises
 
-### Bài 1 — mục tiêu chính của JEP 316
+### Exercise 1 — primary goal of JEP 316
 
-**Hỏi:** JEP 316 ở Java 10 dùng để đặt phần nào của JVM trên alternative memory device?
+**Question:** What part of the JVM does JEP 316 in Java 10 place on an alternative memory device?
 
-**Đáp án:** Chủ yếu là **Java object heap**. Nó không đặt toàn bộ process, metaspace, code heap, native thread stacks hoặc mọi direct buffer payload lên thiết bị đó.
+**Answer:** Primarily the **Java object heap**. It does not place the entire process, metaspace, code heap, native thread stacks, or all direct buffer payloads on that device.
 
-### Bài 2 — ngữ nghĩa tối thiểu
+### Exercise 2 — minimum semantics
 
-**Hỏi:** Một ổ lưu trữ có thể `mmap` file nhưng không có cơ chế truy cập memory-like/atomic semantics tương thích DRAM. Có thể mặc định dùng nó làm backing Java heap phù hợp không?
+**Question:** A storage drive can `mmap` a file, but lacks memory-like access/atomic semantics compatible with DRAM. Can it be used by default as suitable Java heap backing?
 
-**Đáp án:** **Không.** `mmap` một file chỉ là cơ chế ánh xạ; cần kiểm tra device/OS/filesystem có cung cấp **load/store và atomic semantics** như yêu cầu.
+**Answer:** **No.** `mmap`-ing a file is just a mapping mechanism; you must verify that the device/OS/filesystem provides the required **load/store and atomic semantics**.
 
-### Bài 3 — `volatile` có đảm bảo persistence?
+### Exercise 3 — does `volatile` guarantee persistence?
 
-**Hỏi:** Thay DRAM bằng non-volatile memory rồi gọi `volatile` write. Có thể khẳng định sau power failure một JVM mới sẽ đọc lại object graph đó không?
+**Question:** Replace DRAM with non-volatile memory and perform a `volatile` write. Can you claim that after a power failure a new JVM will read back that object graph?
 
-**Đáp án:** **Không.** Java Memory Model đảm bảo visibility/ordering giữa các luồng đang chạy; JEP 316 không bổ sung hợp đồng phục hồi heap sau restart.
+**Answer:** **No.** The Java Memory Model guarantees visibility/ordering among running threads; JEP 316 adds no heap recovery contract across restarts.
 
-### Bài 4 — so output của Java code
+### Exercise 4 — comparing Java code output
 
-**Hỏi:** Ví dụ `HeapDeviceSemanticsDemo` chạy với heap thường và heap file-backed, trong điều kiện bình thường phải in `atomic count` bao nhiêu?
+**Question:** When `HeapDeviceSemanticsDemo` runs with a regular heap and a file-backed heap, what `atomic count` must it print under normal conditions?
 
-**Đáp án:** **4000**, vì 4 thread × 1000 lần `AtomicInteger.incrementAndGet()`; output đúng không chứng minh physical backing.
+**Answer:** **4000**, because 4 threads × 1000 `AtomicInteger.incrementAndGet()` calls; correct output does not prove physical backing.
 
-### Bài 5 — directory hay heap dump?
+### Exercise 5 — directory or heap dump?
 
-**Hỏi:** `-XX:AllocateHeapAt=/mnt/dax-heap` có giống `-XX:HeapDumpPath=/mnt/dax-heap/report.hprof` không?
+**Question:** Is `-XX:AllocateHeapAt=/mnt/dax-heap` the same as `-XX:HeapDumpPath=/mnt/dax-heap/report.hprof`?
 
-**Đáp án:** **Không.** `AllocateHeapAt` chọn filesystem directory/backing mapping cho **heap sống**; `HeapDumpPath` chọn đường dẫn lưu **snapshot heap dump** khi được bật.
+**Answer:** **No.** `AllocateHeapAt` chooses the filesystem directory/backing mapping for the **live heap**; `HeapDumpPath` chooses the path to save a **heap dump snapshot** when enabled.
 
-### Bài 6 — direct buffer
+### Exercise 6 — direct buffer
 
-**Hỏi:** `ByteBuffer.allocateDirect(1024)` có bảo đảm 1024 byte payload nằm cùng alternative Java object heap không?
+**Question:** Does `ByteBuffer.allocateDirect(1024)` guarantee the 1024-byte payload resides on the same alternative Java object heap?
 
-**Đáp án:** **Không.** Direct buffer payload thường nằm ngoài Java heap; chỉ wrapper object thuộc heap Java.
+**Answer:** **No.** Direct buffer payloads normally reside outside the Java heap; only the wrapper object belongs to the Java heap.
 
-### Bài 7 — kiểm tra DAX
+### Exercise 7 — checking DAX
 
-**Hỏi:** Directory `/mnt/pmem` dùng filesystem ext4. Có đủ chứng cứ rằng một file trong đó active DAX không?
+**Question:** Directory `/mnt/pmem` uses an ext4 filesystem. Is that sufficient evidence that a file inside it has DAX active?
 
-**Đáp án:** **Không.** Phải kiểm tra backing device, hỗ trợ/mount settings và **active `S_DAX`** của file theo hướng dẫn Linux kernel.
+**Answer:** **No.** You must check the backing device, support/mount settings, and the file's **active `S_DAX`** per Linux kernel guidance.
 
-### Bài 8 — `-Xmx` có còn hoạt động?
+### Exercise 8 — does `-Xmx` still apply?
 
-**Hỏi:** Đã dùng `-XX:AllocateHeapAt` thì `-Xmx4g` còn giới hạn heap không?
+**Question:** When using `-XX:AllocateHeapAt`, does `-Xmx4g` still limit the heap?
 
-**Đáp án:** **Có.** Các cờ heap và GC cơ bản tiếp tục dùng để điều khiển kích thước/collector; placement không có nghĩa heap vô hạn.
+**Answer:** **Yes.** Basic heap and GC flags continue to control sizing/collector behavior; placement does not mean an unlimited heap.
 
-### Bài 9 — tại sao GC có thể chậm hơn?
+### Exercise 9 — why might GC be slower?
 
-**Hỏi:** Thiết bị có bandwidth thấp hơn DRAM. G1 phải copy nhiều live objects. Hiệu năng có chắc tăng không?
+**Question:** A device has lower bandwidth than DRAM. G1 must copy many live objects. Is performance guaranteed to increase?
 
-**Đáp án:** **Không.** GC phải đọc/ghi objects trên thiết bị backing; độ trễ/bandwidth có thể làm pause hoặc throughput xấu hơn. Cần benchmark thật.
+**Answer:** **No.** GC must read/write objects on the backing device; latency/bandwidth can worsen pauses or throughput. Real benchmarks are required.
 
-### Bài 10 — lựa chọn nền tảng
+### Exercise 10 — platform choice
 
-**Hỏi:** Một người nói “Tôi có NVMe SSD, nên dùng `AllocateHeapAt` chắc chắn sẽ nhanh như RAM”. Điều gì chưa được chứng minh?
+**Question:** Someone says "I have an NVMe SSD, so using `AllocateHeapAt` will definitely be as fast as RAM". What has not been proven?
 
-**Đáp án:** **Khả năng memory-like CPU load/store, atomic semantics, filesystem DAX và physical backing**. Một SSD thông thường là **block storage**, không được coi là bộ nhớ DRAM chỉ vì có thể chứa file.
+**Answer:** **Memory-like CPU load/store capability, atomic semantics, filesystem DAX, and physical backing**. A regular SSD is **block storage** and must not be treated as DRAM memory simply because it can hold files.
 
-## 19. Checklist vận hành trước khi áp dụng
+## 19. Operational checklist before adoption
 
-- [ ] Đã xác minh JDK/HotSpot/OS hỗ trợ `-XX:AllocateHeapAt` trong đúng build.
-- [ ] Đã biết rõ thiết bị, driver, filesystem, mountpoint và quyền ghi.
-- [ ] Đã kiểm tra **ngữ nghĩa truy cập bộ nhớ và atomics** thích hợp.
-- [ ] Đã xác minh **active DAX** ở file/FS level nếu đây là yêu cầu deployment.
-- [ ] Đã xác định `-XX:AllocateHeapAt` trỏ tới **thư mục**, không phải heap dump.
-- [ ] Đã lập ngân sách device capacity theo `-Xms`, `-Xmx` và overhead.
-- [ ] Đã lập ngân sách DRAM cho metaspace, code cache, native/direct buffers và thread stacks.
-- [ ] Đã kiểm tra startup, GC, object allocations, concurrency/atomics và kết quả ứng dụng.
-- [ ] Đã ghi nhận benchmark A/B cùng JDK, heap size, workload và CPU.
-- [ ] Đã phân biệt **JMM atomicity** với **persistence/durability**.
-- [ ] Đã xác minh file/mapping permissions, data sanitization và device health.
-- [ ] Đã có phương án fallback hoặc loại bỏ cấu hình nếu device/mount không sẵn sàng.
-- [ ] Đã đánh giá container/node affinity nếu chạy nhiều máy.
-- [ ] Không sử dụng thành công của bài thử `/tmp` làm bằng chứng “đã dùng PMEM”.
+- [ ] Verified that JDK/HotSpot/OS supports `-XX:AllocateHeapAt` in the exact build.
+- [ ] Identified the exact device, driver, filesystem, mountpoint, and write permissions.
+- [ ] Verified appropriate **memory access and atomic semantics**.
+- [ ] Verified **active DAX** at the file/FS level if required by deployment.
+- [ ] Confirmed `-XX:AllocateHeapAt` points to a **directory**, not a heap dump.
+- [ ] Budgeted device capacity according to `-Xms`, `-Xmx`, and overhead.
+- [ ] Budgeted DRAM for metaspace, code cache, native/direct buffers, and thread stacks.
+- [ ] Verified startup, GC, object allocations, concurrency/atomics, and application results.
+- [ ] Recorded A/B benchmarks with the same JDK, heap size, workload, and CPU.
+- [ ] Distinguished **JMM atomicity** from **persistence/durability**.
+- [ ] Verified file/mapping permissions, data sanitization, and device health.
+- [ ] Prepared a fallback plan or configuration removal if the device/mount is unavailable.
+- [ ] Evaluated container/node affinity if running across multiple machines.
+- [ ] Did not use success of a `/tmp` test as proof of "using PMEM".
 
-## 20. Tóm tắt và tài liệu chính thức
+## 20. Summary and official documentation
 
-**Ghi nhớ theo ba tầng:**
+**Remember across three layers:**
 
-1. **Java/JVM layer:** `-XX:AllocateHeapAt` đặt **Java object heap** trên backing memory được chỉ định; `-Xmx`, `-Xms` và GC flags vẫn có vai trò.
-2. **Hardware/OS layer:** thiết bị phải cho phép CPU **load/store và atomic operations với ngữ nghĩa như DRAM**; DAX là cơ chế có thể bypass page cache và map trực tiếp physical device vào user address space.
-3. **Application/persistence layer:** Java objects vẫn là **heap do GC quản lý**, không tự sống lại qua JVM restart. **Atomicity/visibility ≠ durability**; persistence cần thiết kế storage/recovery riêng.
+1. **Java/JVM layer:** `-XX:AllocateHeapAt` places the **Java object heap** on specified backing memory; `-Xmx`, `-Xms`, and GC flags retain their roles.
+2. **Hardware/OS layer:** the device must allow CPU **load/store and atomic operations with DRAM-like semantics**; DAX is a mechanism that can bypass page cache and map the physical device directly into user address space.
+3. **Application/persistence layer:** Java objects remain a **GC-managed heap** and do not automatically survive a JVM restart. **Atomicity/visibility ≠ durability**; persistence requires separate storage/recovery design.
 
-Tài liệu vẫn có giá trị:
+Still-valid documentation:
 
 1. [OpenJDK — JEP 316: Heap Allocation on Alternative Memory Devices (JDK 10)](https://openjdk.org/jeps/316).
 2. [Oracle Java SE 17 — The java Command, `-XX:AllocateHeapAt`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html).
@@ -754,8 +754,8 @@ Tài liệu vẫn có giá trị:
 4. [Oracle Java SE 26 — The java Command, `-XX:AllocateHeapAt`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html).
 5. [Linux kernel — Direct Access for files (DAX)](https://docs.kernel.org/filesystems/dax.html).
 6. [NVDIMM kernel docs — Persistent Memory / Filesystems](https://nvdimm.docs.kernel.org/).
-7. [Java SE 17 — `AtomicInteger` và memory effects](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html).
+7. [Java SE 17 — `AtomicInteger` and memory effects](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html).
 8. [Java SE 17 — `ByteBuffer.allocateDirect`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html#allocateDirect(int)).
-9. [Linux kernel — Memory management và memory mappings](https://docs.kernel.org/admin-guide/mm/index.html).
+9. [Linux kernel — Memory management and memory mappings](https://docs.kernel.org/admin-guide/mm/index.html).
 
-**Kết luận:** Mục tiêu đặt Java heap trên thiết bị bộ nhớ thay thế từ Java 10 là **thêm lựa chọn về dung lượng và vị trí của object heap mà vẫn giữ đúng ngữ nghĩa bộ nhớ như DRAM**. Cờ `-XX:AllocateHeapAt` chỉ là bước cấu hình JVM; để dùng đúng, phải xác minh **thiết bị + OS/filesystem DAX + atomic semantics + JVM mapping + ngân sách DRAM còn lại**, rồi đo cả hiệu năng và tính đúng đắn. Không được nhầm **một file mmap thành công** với **PMEM/DAX thật**, hoặc nhầm **non-volatile hardware** với **persistent Java object graph**.
+**Conclusion:** The goal of placing the Java heap on alternative memory devices since Java 10 is to **add options for capacity and placement of the object heap while preserving DRAM-like memory semantics**. The `-XX:AllocateHeapAt` flag is only the JVM configuration step; to use it properly, you must verify **device + OS/filesystem DAX + atomic semantics + JVM mapping + remaining DRAM budget**, then measure both performance and correctness. Never confuse **a successful mmap file** with **real PMEM/DAX**, or confuse **non-volatile hardware** with a **persistent Java object graph**.

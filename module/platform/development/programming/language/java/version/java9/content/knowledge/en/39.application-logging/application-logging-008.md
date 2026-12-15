@@ -1,23 +1,23 @@
-# Phân biệt API ghi nhật ký với nơi lưu và chính sách vận hành
+# Distinguishing the Logging API from Storage Destinations and Operational Policies
 
-## Mục tiêu
+## Goal
 
-Logging trong ứng dụng Java gồm nhiều phần có trách nhiệm khác nhau. API ghi nhật ký cho phép code phát ra sự kiện; handler quyết định sự kiện được chuyển đến đâu; formatter quyết định cách biểu diễn; cấu hình và chính sách vận hành quyết định mức nào được ghi, dữ liệu được giữ bao lâu, ai được xem và hệ thống xử lý khi đích ghi gặp lỗi.
+Logging in a Java application consists of multiple parts with distinct responsibilities. The logging API lets code emit events; handlers decide where events are sent; formatters decide how they are represented; configuration and operational policies decide which levels are recorded, how long data is retained, who can view it, and how the system handles destination failures.
 
-Với Java, `java.util.logging` (JUL) là logging API có sẵn trong JDK. Nó cung cấp `Logger`, `LogRecord`, `Level`, `Filter`, `Handler`, `Formatter` và `LogManager`. API này không đồng nghĩa với một nơi lưu trữ cụ thể hoặc một chính sách vận hành hoàn chỉnh.
+In Java, `java.util.logging` (JUL) is the logging API built into the JDK. It provides `Logger`, `LogRecord`, `Level`, `Filter`, `Handler`, `Formatter`, and `LogManager`. This API is not synonymous with a specific storage destination or a complete operational policy.
 
-Cần tách biệt bốn câu hỏi:
+Four questions should be separated:
 
-1. **API:** Code phát ra sự kiện log bằng cách nào?
-2. **Destination (đích ghi):** Sự kiện được chuyển đến console, file, socket, collector hay hệ thống nào?
-3. **Format:** Sự kiện được trình bày thành text, XML, JSON hay định dạng có cấu trúc nào?
-4. **Operational policy (chính sách vận hành):** Mức log, lọc, bảo mật, rotation, retention, quyền truy cập, buffering và xử lý sự cố được quản lý ra sao?
+1. **API:** How does code emit log events?
+2. **Destination:** Where are events sent—console, file, socket, collector, or another system?
+3. **Format:** Are events presented as text, XML, JSON, or another structured format?
+4. **Operational policy:** How are log levels, filtering, security, rotation, retention, access control, buffering, and incident handling managed?
 
-Việc tách các trách nhiệm này giúp thay đổi nơi lưu hoặc chính sách mà không phải sửa từng câu lệnh logging trong business code.
+Separating these responsibilities lets you change storage destinations or policies without modifying every logging statement in business code.
 
-## 1. Kiến trúc logging trong Java
+## 1. Logging Architecture in Java
 
-Với JUL, đường đi phổ biến của một sự kiện là:
+With JUL, the typical path of an event is:
 
 ~~~text
 Business code
@@ -45,35 +45,35 @@ Destination
     +--> Custom handler / logging service
     |
     v
-Storage, indexing, alerting và retention do hệ thống vận hành quản lý
+Storage, indexing, alerting, and retention managed by operations systems
 ~~~
 
-Các thành phần không có cùng trách nhiệm:
+The components do not share the same responsibilities:
 
-| Thành phần | Trách nhiệm | Không quyết định |
+| Component | Responsibility | Does not decide |
 |---|---|---|
-| `Logger` | Nhận sự kiện từ code, đặt tên logger, kiểm tra level và chuyển record đến handler | Nơi lưu cuối cùng và thời gian giữ log |
-| `LogRecord` | Mang dữ liệu của một sự kiện: level, message, thời gian, logger, exception, tham số | Chính sách retention hoặc quyền truy cập |
-| `Level` | Phân loại mức độ quan trọng | Cấu hình vận hành của toàn hệ thống |
-| `Filter` | Cho phép hoặc loại bỏ record theo điều kiện | Đích lưu trữ |
-| `Handler` | Nhận record và chuyển đến đích ghi | Chính sách nghiệp vụ về thời gian lưu |
-| `Formatter` | Chuyển record thành dạng biểu diễn | Việc record được lưu bền vững hay không |
-| `LogManager` | Quản lý logger và cấu hình JUL | Hạ tầng lưu trữ bên ngoài JVM |
+| `Logger` | Receives events from code, names the logger, checks level, and forwards records to handlers | Final storage destination and retention period |
+| `LogRecord` | Carries data for one event: level, message, timestamp, logger, exception, parameters | Retention policy or access control |
+| `Level` | Classifies importance severity | System-wide operational configuration |
+| `Filter` | Permits or discards records based on conditions | Storage destination |
+| `Handler` | Receives records and forwards them to a destination | Business policy on retention duration |
+| `Formatter` | Converts records into a representation | Whether the record is durably persisted |
+| `LogManager` | Manages loggers and JUL configuration | External storage infrastructure outside the JVM |
 
-Một logger có thể gửi cùng một record đến nhiều handler. Một handler có thể được gắn vào logger con hoặc logger cha. Vì vậy, việc phát ra một log record không đồng nghĩa với việc nó chỉ được ghi một lần hoặc chỉ đến một đích.
+A logger can send the same record to multiple handlers. A handler can be attached to a child logger or a parent logger. Therefore, emitting a log record does not mean it is written only once or sent to only one destination.
 
-## 2. API ghi nhật ký: Logger, LogRecord và Level
+## 2. The Logging API: Logger, LogRecord, and Level
 
 ### Logger
 
-Code ứng dụng thường lấy logger theo tên lớp hoặc theo một namespace:
+Application code typically obtains a logger by class name or namespace:
 
 ~~~java
 private static final Logger LOGGER =
         Logger.getLogger(PaymentService.class.getName());
 ~~~
 
-Logger cho phép ghi theo mức:
+A logger allows recording by level:
 
 ~~~java
 LOGGER.severe("Payment provider is unavailable");
@@ -82,50 +82,50 @@ LOGGER.info("Payment accepted");
 LOGGER.fine("Internal diagnostic details");
 ~~~
 
-Tên logger thường theo cấu trúc package hoặc tên thành phần, ví dụ `app.payment`, `app.payment.gateway`, `app.storage`. JUL sử dụng quan hệ cha/con theo dấu chấm trong tên logger để kế thừa level và chuyển record lên handler của logger cha.
+Logger names usually follow package structure or component names, such as `app.payment`, `app.payment.gateway`, and `app.storage`. JUL uses dot-separated parent/child relationships in logger names to inherit levels and propagate records to parent logger handlers.
 
 ### LogRecord
 
-Mỗi lần ghi log, JUL tạo hoặc chuyển một `LogRecord` chứa thông tin sự kiện. Các dữ liệu thường dùng gồm:
+Each time a log is written, JUL creates or forwards a `LogRecord` containing the event data. Common fields include:
 
-- Level và message.
-- Thời điểm tạo record.
-- Tên logger.
-- Tên class và method nguồn nếu có thể xác định.
-- Tham số của message.
-- Throwable nếu log gắn với exception.
-- Resource bundle và mã message khi dùng localization.
+- Level and message.
+- Record creation timestamp.
+- Logger name.
+- Source class and method name if determinable.
+- Message parameters.
+- `Throwable` if the log is attached to an exception.
+- Resource bundle and message key when localization is used.
 
-Nên ghi thông tin có ý nghĩa chẩn đoán như request ID, order ID hoặc operation name. Tránh đưa password, access token, secret hoặc dữ liệu cá nhân không cần thiết vào message.
+Record diagnostically meaningful information such as request ID, order ID, or operation name. Avoid placing passwords, access tokens, secrets, or unnecessary personal data into messages.
 
 ### Level
 
-Các mức chuẩn của JUL, từ nghiêm trọng đến chi tiết, gồm:
+Standard JUL levels, from most severe to most detailed, include:
 
-| Level | Mục đích thường dùng |
+| Level | Common purpose |
 |---|---|
-| `SEVERE` | Lỗi nghiêm trọng làm một thao tác hoặc thành phần không thể tiếp tục |
-| `WARNING` | Tình huống bất thường cần chú ý nhưng ứng dụng có thể tiếp tục |
-| `INFO` | Sự kiện vận hành quan trọng, trạng thái nghiệp vụ cần theo dõi |
-| `CONFIG` | Thông tin cấu hình |
-| `FINE` | Thông tin debug ở mức chi tiết |
-| `FINER` | Trace chi tiết hơn |
-| `FINEST` | Trace rất chi tiết |
-| `OFF` | Tắt logging |
-| `ALL` | Cho phép mọi mức |
+| `SEVERE` | Serious error preventing an operation or component from continuing |
+| `WARNING` | Unusual situation requiring attention, though the application can continue |
+| `INFO` | Important operational event or business state worth tracking |
+| `CONFIG` | Configuration information |
+| `FINE` | Detailed debugging information |
+| `FINER` | More detailed trace |
+| `FINEST` | Very detailed trace |
+| `OFF` | Disable logging |
+| `ALL` | Allow all levels |
 
-Level là nhãn phân loại. Ý nghĩa cụ thể của `INFO` hay `WARNING` phải được đội phát triển và vận hành thống nhất. Không nên dùng `SEVERE` cho mọi exception hoặc dùng `INFO` cho từng bước nội bộ có tần suất rất cao.
+`Level` is a classification label. The exact meaning of `INFO` or `WARNING` must be agreed upon by development and operations teams. Do not use `SEVERE` for every exception or `INFO` for high-frequency internal steps.
 
-## 3. Handler quyết định đích ghi
+## 3. Handlers Decide the Destination
 
-`Handler` là điểm nối từ logging API sang destination. JUL có sẵn một số handler phổ biến:
+`Handler` is the bridge from the logging API to the destination. JUL includes several common handlers:
 
-| Handler | Đích ghi | Trường hợp sử dụng |
+| Handler | Destination | Use case |
 |---|---|---|
-| `ConsoleHandler` | Console, mặc định là stderr | Chạy local, CLI, container log qua stdout/stderr |
-| `FileHandler` | File trên máy chạy ứng dụng | Ứng dụng tự quản lý log file cục bộ |
-| `SocketHandler` | Kết nối socket đến hệ thống nhận log | Gửi record đến dịch vụ ở xa |
-| Custom `Handler` | Đích do ứng dụng hoặc thư viện tích hợp tự định nghĩa | Cloud logging client, queue hoặc collector riêng |
+| `ConsoleHandler` | Console, defaulting to stderr | Local runs, CLI tools, container logs via stdout/stderr |
+| `FileHandler` | File on the host running the application | Application manages local log files directly |
+| `SocketHandler` | Socket connection to a log-receiving system | Sending records to a remote service |
+| Custom `Handler` | Destination defined by the application or integration library | Cloud logging client, queue, or custom collector |
 
 ### ConsoleHandler
 
@@ -137,7 +137,7 @@ console.setFormatter(new SimpleFormatter());
 logger.addHandler(console);
 ~~~
 
-ConsoleHandler ghi ra console. Trong container, stdout/stderr thường được runtime nền tảng thu thập và chuyển tiếp đến hệ thống log tập trung. Việc lưu lâu dài do container platform hoặc log collector quản lý.
+`ConsoleHandler` writes to the console. In containers, `stdout`/`stderr` are typically collected by the underlying platform runtime and forwarded to a centralized logging system. Long-term storage is managed by the container platform or log collector.
 
 ### FileHandler
 
@@ -154,21 +154,21 @@ file.setFormatter(new SimpleFormatter());
 logger.addHandler(file);
 ~~~
 
-Ví dụ này ghi file trong thư mục home của user, giới hạn khoảng 5 MB mỗi file và giữ tối đa 5 file trong chu kỳ rotation của FileHandler. Tham số cuối bật append. Đây là cơ chế rotation theo kích thước và số file, không phải một chính sách retention hoàn chỉnh theo ngày hoặc theo yêu cầu tuân thủ.
+This example writes files in the user's home directory, limits each file to roughly 5 MB, and keeps at most 5 files in `FileHandler`'s rotation cycle. The last argument enables append mode. This is rotation by file size and file count, not a complete retention policy by days or compliance requirements.
 
-### SocketHandler và custom Handler
+### SocketHandler and Custom Handlers
 
-`SocketHandler` gửi log qua socket đến đầu nhận. Khi dùng destination từ xa, cần thiết kế timeout, bảo mật đường truyền, khả năng mất kết nối và cách xử lý lỗi.
+`SocketHandler` sends logs over a socket to a receiver. When using a remote destination, design timeouts, transport security, disconnection handling, and error handling.
 
-Custom `Handler` có thể chuyển record vào queue, gọi logging service hoặc xuất JSON. Tuy nhiên, một custom handler phải xác định rõ hành vi khi đích ghi chậm hoặc lỗi: block caller, buffer, drop record hay báo lỗi qua `ErrorManager`.
+A custom `Handler` can push records to a queue, call a logging service, or emit JSON. However, a custom handler must clearly define its behavior when the destination is slow or failing: block the caller, buffer, drop records, or report errors via `ErrorManager`.
 
-Handler là nơi tích hợp destination; nó không tự tạo ra cam kết lưu trữ bền vững nếu hệ thống nhận phía sau không có cam kết đó.
+A handler is the destination integration point; it does not by itself create a durable storage guarantee if the downstream receiver makes no such guarantee.
 
-## 4. Formatter quyết định hình dạng log
+## 4. Formatters Decide Log Shape
 
-Formatter chuyển `LogRecord` thành chuỗi hoặc dạng biểu diễn phù hợp với handler. JUL có `SimpleFormatter` và `XMLFormatter`; ứng dụng cũng có thể viết formatter riêng.
+A `Formatter` converts a `LogRecord` into a string or representation suited for the handler. JUL includes `SimpleFormatter` and `XMLFormatter`; applications can also write custom formatters.
 
-Ví dụ định dạng ngắn:
+Short formatting example:
 
 ~~~java
 public final class LineFormatter extends Formatter {
@@ -182,29 +182,29 @@ public final class LineFormatter extends Formatter {
 }
 ~~~
 
-Formatter có thể thêm timestamp, thread ID, request ID hoặc trường có cấu trúc. Nếu cần JSON, nên dùng serializer phù hợp để escape đúng chuỗi và tránh tự ghép JSON bằng nối chuỗi.
+A formatter can add timestamps, thread IDs, request IDs, or structured fields. If JSON is needed, use a proper serializer to escape strings correctly and avoid hand-building JSON via string concatenation.
 
-Không nhầm formatter với nơi lưu: đổi từ `SimpleFormatter` sang JSON formatter chỉ đổi cách biểu diễn record. Record vẫn được handler chuyển đến destination đã cấu hình.
+Do not confuse the formatter with the storage destination: switching from `SimpleFormatter` to a JSON formatter only changes how the record is represented. The record is still forwarded by the handler to the configured destination.
 
-## 5. Level và Filter có thể được áp dụng ở nhiều lớp
+## 5. Levels and Filters Can Be Applied at Multiple Layers
 
-Một record thường phải vượt qua nhiều điều kiện:
+A record typically must pass multiple conditions:
 
-1. Logger phải cho phép level đó.
-2. Filter của logger, nếu có, phải chấp nhận record.
-3. Handler nhận record phải cho phép level.
-4. Filter của handler, nếu có, phải chấp nhận record.
+1. The logger must allow that level.
+2. The logger's filter, if present, must accept the record.
+3. The receiving handler must allow that level.
+4. The handler's filter, if present, must accept the record.
 
-Ví dụ:
+Example:
 
 ~~~java
 logger.setLevel(Level.FINE);
 console.setLevel(Level.INFO);
 ~~~
 
-Logger nhận cả `INFO` và `FINE`, nhưng ConsoleHandler chỉ ghi từ `INFO` trở lên. Nếu FileHandler có level `FINE`, file có thể nhận thêm record debug trong khi console vẫn chỉ nhận log ít chi tiết hơn.
+The logger accepts both `INFO` and `FINE`, but `ConsoleHandler` writes only `INFO` and above. If a `FileHandler` has level `FINE`, the file can receive extra debug records while the console receives less detailed logs.
 
-Filter cho phép lọc theo nội dung hoặc metadata:
+A `Filter` lets you filter by content or metadata:
 
 ~~~java
 logger.setFilter(record ->
@@ -212,11 +212,11 @@ logger.setFilter(record ->
 );
 ~~~
 
-Filter ví dụ chỉ để minh họa; trong ứng dụng thật nên dùng field hoặc marker có cấu trúc thay vì phụ thuộc vào việc tìm chuỗi trong message.
+This filter example is illustrative; in real applications, use structured fields or markers rather than relying on substring searches in messages.
 
-## 6. Cấu hình JUL tách khỏi business code
+## 6. Separating JUL Configuration from Business Code
 
-Có thể cấu hình JUL qua file properties, thường là `logging.properties`:
+JUL can be configured through a properties file, typically `logging.properties`:
 
 ~~~properties
 handlers=java.util.logging.ConsoleHandler
@@ -227,32 +227,32 @@ java.util.logging.ConsoleHandler.level=INFO
 java.util.logging.ConsoleHandler.formatter=java.util.logging.SimpleFormatter
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Logger root mặc định ở `INFO`.
-- Logger `app.payment` nhận đến mức `FINE`.
-- ConsoleHandler vẫn chỉ ghi từ `INFO` trở lên.
-- Handler và formatter được chọn bằng cấu hình.
+- The root logger defaults to `INFO`.
+- Logger `app.payment` accepts down to `FINE`.
+- `ConsoleHandler` still writes only `INFO` and above.
+- The handler and formatter are selected via configuration.
 
-Chạy ứng dụng với file cấu hình riêng:
+Run the application with a dedicated configuration file:
 
 ~~~bash
 java -Djava.util.logging.config.file=/path/to/logging.properties -jar app.jar
 ~~~
 
-JUL cũng có thể được cấu hình trong quá trình khởi động bằng `LogManager.readConfiguration(InputStream)`. Nên nạp cấu hình trước khi các thành phần khởi tạo logger và handler, để tránh trạng thái cấu hình ban đầu đã được sử dụng.
+JUL can also be configured during startup via `LogManager.readConfiguration(InputStream)`. Load configuration before components initialize loggers and handlers so earlier default configuration state is not already in use.
 
-Có thể lấy LogManager hiện tại:
+You can obtain the current `LogManager`:
 
 ~~~java
 LogManager manager = LogManager.getLogManager();
 ~~~
 
-LogManager quản lý namespace và cấu hình logger trong JVM. Nó không phải hệ thống lưu log từ xa hoặc công cụ quản lý retention.
+`LogManager` manages the logger namespace and configuration inside the JVM. It is not a remote log storage system or a retention-management tool.
 
-## 7. Logger hierarchy và việc log bị lặp
+## 7. Logger Hierarchy and Duplicate Logging
 
-Tên logger tạo thành cây phân cấp. Ví dụ:
+Logger names form a hierarchy tree. Example:
 
 ~~~text
 app
@@ -264,23 +264,23 @@ app
  +-- app.storage
 ~~~
 
-Một logger có thể chuyển record lên logger cha khi `useParentHandlers` đang bật (mặc định). Nếu cùng một handler được gắn ở logger con và logger cha, một record có thể xuất hiện nhiều lần.
+A logger forwards records to its parent logger when `useParentHandlers` is enabled (the default). If the same handler is attached to both a child logger and a parent logger, a single record can appear multiple times.
 
-Có thể tắt propagation khi muốn logger tự quản lý handler:
+You can disable propagation when a logger should manage its own handlers exclusively:
 
 ~~~java
 logger.setUseParentHandlers(false);
 ~~~
 
-Chỉ nên tắt propagation khi đã cấu hình handler riêng cho logger đó. Nếu không, record có thể không có đích ghi nào.
+Only disable propagation after configuring dedicated handlers on that logger. Otherwise, records may have no destination at all.
 
-Khi debug log bị lặp, kiểm tra handler được gắn ở cả logger con và logger cha, cùng với `useParentHandlers`, trước khi thay đổi code ghi log.
+When debugging duplicate logs, check handlers attached to both child and parent loggers, along with `useParentHandlers`, before changing logging code.
 
-## 8. System.Logger trong Java 9
+## 8. System.Logger in Java 9
 
-Java 9 bổ sung `System.Logger` và `System.LoggerFinder` như một logging API cho các thành phần nền tảng và thư viện muốn tránh phụ thuộc trực tiếp vào một logging implementation cụ thể.
+Java 9 added `System.Logger` and `System.LoggerFinder` as a logging API for platform components and libraries that want to avoid depending directly on a specific logging implementation.
 
-Ví dụ:
+Example:
 
 ~~~java
 private static final System.Logger LOGGER =
@@ -289,74 +289,74 @@ private static final System.Logger LOGGER =
 LOGGER.log(System.Logger.Level.INFO, "Component started");
 ~~~
 
-`System.Logger` là API để phát log. `System.LoggerFinder` cho phép runtime/provider cung cấp implementation phù hợp. API này không quy định log phải ghi vào file nào, lưu bao lâu hoặc ai được quyền truy cập.
+`System.Logger` is the API for emitting logs. `System.LoggerFinder` lets the runtime or a provider supply an appropriate implementation. This API does not specify which file logs are written to, how long they are kept, or who is permitted to access them.
 
-Khi tích hợp với logging framework, cần hiểu provider/bridge đang được ứng dụng sử dụng và tránh cấu hình vòng lặp giữa các bridge. `System.Logger` không phải một hệ thống lưu trữ độc lập.
+When integrating with a logging framework, understand which provider or bridge the application uses and avoid circular bridge configurations. `System.Logger` is not a standalone storage system.
 
-## 9. API facade và backend trong hệ sinh thái Java
+## 9. API Facades and Backends in the Java Ecosystem
 
-Ngoài JUL, ứng dụng có thể sử dụng facade bên thứ ba như SLF4J. Cần phân biệt:
+Beyond JUL, applications may use a third-party facade such as SLF4J. Distinguish:
 
-- **Logging API/facade:** kiểu logger và phương thức mà business code gọi.
-- **Backend/implementation:** thành phần thực sự xử lý record và cung cấp appender/handler.
-- **Destination:** file, console, socket, collector hoặc dịch vụ lưu trữ phía sau backend.
+- **Logging API/facade:** the logger type and methods called by business code.
+- **Backend/implementation:** the component that actually processes records and provides appenders/handlers.
+- **Destination:** the file, console, socket, collector, or storage service behind the backend.
 
-Ví dụ, SLF4J là facade; Logback hoặc Log4j2 có thể là backend. Một ứng dụng cũng có thể dùng bridge để chuyển log từ JUL sang backend đã chọn.
+For example, SLF4J is a facade; Logback or Log4j2 can be the backend. An application may also use a bridge to route JUL logs to the chosen backend.
 
-Không nên thêm nhiều logging backend chỉ để giải quyết việc thay đổi destination. Chọn một kiến trúc rõ ràng, xác định facade và backend, rồi cấu hình handler/appender và bridge nhất quán. Tránh bridge theo vòng tròn khiến cùng record đi qua lại giữa các hệ thống.
+Do not add multiple logging backends just to solve changing destinations. Choose a clear architecture, identify the facade and backend, and configure handlers/appenders and bridges consistently. Avoid circular bridges where the same record bounces back and forth between systems.
 
-## 10. Chính sách vận hành không chỉ là cấu hình API
+## 10. Operational Policies Are More Than API Configuration
 
-Một hệ thống logging dùng được trong production cần chính sách rõ ràng cho các vấn đề sau:
+A production-ready logging system needs clear policies for the following concerns:
 
-| Chính sách | Câu hỏi cần trả lời |
+| Policy | Questions to answer |
 |---|---|
-| Level | Môi trường production ghi INFO/WARNING/SEVERE hay bật debug tạm thời? Ai được phép thay đổi? |
-| Destination | Log ở stdout, file cục bộ, socket hay collector tập trung? |
-| Rotation | Khi file đạt kích thước hoặc thời gian nhất định, hệ thống tạo file mới ra sao? |
-| Retention | Giữ log bao nhiêu ngày/tháng? Ai xóa và theo tiêu chí nào? |
-| Access control | Ai được xem, tải hoặc xóa log? |
-| Redaction | Token, password, cookie, secret và dữ liệu cá nhân được loại bỏ thế nào? |
-| Integrity | Audit log có cần chống sửa đổi, kiểm tra tính toàn vẹn hoặc lưu riêng không? |
-| Capacity | Giới hạn dung lượng, tốc độ ingest và chi phí lưu trữ là bao nhiêu? |
-| Failure handling | Khi disk đầy hoặc collector mất kết nối, ứng dụng block, buffer hay drop log? |
-| Monitoring | Theo dõi log pipeline bị trễ, mất record hoặc lỗi ghi như thế nào? |
+| Level | Does production log INFO/WARNING/SEVERE, or enable debug temporarily? Who is allowed to change it? |
+| Destination | Do logs go to stdout, local files, sockets, or a centralized collector? |
+| Rotation | When a file reaches a size or time limit, how does the system create a new file? |
+| Retention | How many days/months are logs kept? Who deletes them and by what criteria? |
+| Access control | Who can view, download, or delete logs? |
+| Redaction | How are tokens, passwords, cookies, secrets, and personal data removed? |
+| Integrity | Do audit logs need tamper resistance, integrity checks, or separate storage? |
+| Capacity | What are the storage limits, ingestion rate limits, and storage costs? |
+| Failure handling | When disk is full or the collector disconnects, does the application block, buffer, or drop logs? |
+| Monitoring | How are pipeline delays, dropped records, or write errors monitored? |
 
-### Rotation và retention là hai việc khác nhau
+### Rotation and Retention Are Two Different Things
 
-Rotation tạo file hoặc segment mới để một file không tăng vô hạn. Retention quyết định dữ liệu cũ được giữ bao lâu trước khi xóa hoặc chuyển archive.
+Rotation creates a new file or segment so a single file does not grow unbounded. Retention decides how long old data is kept before deletion or archival.
 
-`FileHandler` hỗ trợ rotation theo kích thước và số lượng file. Chính sách retention theo ngày, lưu trữ lâu dài, archive và xóa an toàn thường do hệ điều hành, log agent hoặc nền tảng lưu trữ quản lý.
+`FileHandler` supports rotation by file size and file count. Policies for time-based retention, long-term storage, archival, and secure deletion are typically managed by the OS, log agent, or storage platform.
 
-### Bảo mật nội dung
+### Content Security
 
-Không ghi password, access token, private key, session cookie hoặc dữ liệu cá nhân không cần thiết. Nếu cần định danh một giao dịch, dùng ID nghiệp vụ hoặc correlation ID đã được kiểm soát thay vì ghi toàn bộ payload.
+Do not log passwords, access tokens, private keys, session cookies, or unnecessary personal data. When a transaction needs to be identified, use controlled business IDs or correlation IDs instead of logging entire payloads.
 
-Cần tránh log injection: dữ liệu đầu vào có thể chứa newline hoặc ký tự điều khiển làm giả dòng log. Formatter/structured logger phải escape dữ liệu đúng cách.
+Prevent log injection: input data can contain newlines or control characters that forge log lines. Formatters and structured loggers must escape data properly.
 
-### Logging và audit
+### Logging and Auditing
 
-Log vận hành giúp chẩn đoán hệ thống. Audit trail phục vụ theo dõi hành động có ý nghĩa về bảo mật hoặc tuân thủ. Một dòng log thông thường không tự trở thành audit record đáng tin cậy.
+Operational logs help diagnose systems. Audit trails track actions that matter for security or compliance. An ordinary log line does not automatically become a trustworthy audit record.
 
-Nếu audit cần chống sửa đổi, quyền truy cập hạn chế, timestamp đáng tin cậy hoặc retention bắt buộc, hãy thiết kế pipeline và kho lưu trữ chuyên biệt cho yêu cầu đó.
+If auditing requires tamper resistance, restricted access, trustworthy timestamps, or mandatory retention, design a dedicated pipeline and storage for those requirements.
 
-### Logging bất đồng bộ và mất log
+### Asynchronous Logging and Log Loss
 
-Handler bất đồng bộ có thể giảm thời gian business thread chờ I/O, nhưng cần xác định:
+Asynchronous handlers can reduce the time business threads spend waiting on I/O, but you must define:
 
-- Dung lượng queue.
-- Chính sách khi queue đầy: block, drop, sampling hay fallback.
-- Thời gian flush khi shutdown.
-- Hành vi khi collector hoặc mạng không khả dụng.
-- Cách theo dõi record bị mất.
+- Queue capacity.
+- Policy when the queue is full: block, drop, sample, or fall back.
+- Flush timeout on shutdown.
+- Behavior when the collector or network is unavailable.
+- How dropped records are monitored.
 
-Không thể giả định log đã được ghi bền vững chỉ vì lệnh `logger.info()` đã trả về. Cam kết delivery phụ thuộc handler và destination.
+You cannot assume a log has been durably stored just because `logger.info()` returned. Delivery guarantees depend on the handler and destination.
 
-## 11. Ví dụ hoàn chỉnh: API tách biệt với destination
+## 11. Complete Example: Separating API from Destination
 
-Ví dụ dưới đây dùng JUL Logger để phát record, một Handler riêng để chọn đích stdout và một Formatter riêng để định dạng. Business code không trực tiếp nối chuỗi hoặc ghi file.
+The following example uses a JUL `Logger` to emit records, a separate `Handler` to choose `stdout` as the destination, and a separate `Formatter` for formatting. Business code does not directly build output formatting or write files.
 
-Tệp `LoggingSeparationDemo.java`:
+File `LoggingSeparationDemo.java`:
 
 ~~~java
 import java.util.logging.Formatter;
@@ -414,43 +414,43 @@ public class LoggingSeparationDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~bash
 javac --release 9 -Xlint:all LoggingSeparationDemo.java
 java LoggingSeparationDemo
 ~~~
 
-Stdout chính xác:
+Exact `stdout`:
 
 ~~~text
 INFO app.payment - payment accepted
 WARNING app.payment - retry for order ORD-42
 ~~~
 
-Dòng `FINE` không xuất hiện vì logger và handler đều đặt level `INFO`. Nếu đổi handler thành FileHandler, business code vẫn có thể giữ nguyên; chỉ cần thay destination và cấu hình phù hợp.
+The `FINE` line does not appear because both the logger and handler are set to `INFO`. If the handler is switched to `FileHandler`, business code can stay unchanged; only the destination and its configuration change.
 
-Ví dụ dùng custom handler để minh họa ranh giới API/destination. Trong ứng dụng thật, ưu tiên handler có sẵn hoặc backend đã được quản lý; custom handler cần tự xác định buffering, error handling và lifecycle.
+The example uses a custom handler to illustrate the API/destination boundary. In real applications, prefer built-in handlers or a managed backend; custom handlers must define buffering, error handling, and lifecycle management themselves.
 
-## 12. Cách ghi log có ích và tiết kiệm
+## 12. Useful and Cost-Effective Logging Practices
 
-### Dùng message có tham số
+### Use Parameterized Messages
 
 ~~~java
 logger.log(Level.INFO, "Order {0} accepted", orderId);
 ~~~
 
-JUL hỗ trợ tham số message để formatter xử lý. Cách này giúp message nhất quán và tránh tự ghép chuỗi ở mọi call site.
+JUL supports message parameters for the formatter to process. This keeps messages consistent and avoids manual string concatenation at every call site.
 
-### Trì hoãn tạo message debug tốn kém
+### Defer Expensive Debug Message Construction
 
 ~~~java
 logger.fine(() -> buildExpensiveDiagnosticMessage());
 ~~~
 
-Supplier chỉ được gọi khi logger cho phép level tương ứng, tránh tạo chuỗi debug tốn kém khi log đang tắt.
+The `Supplier` is called only when the logger permits the corresponding level, avoiding expensive debug string construction when logging is disabled.
 
-### Gắn exception đúng cách
+### Attach Exceptions Properly
 
 ~~~java
 try {
@@ -461,46 +461,46 @@ try {
 }
 ~~~
 
-Truyền Throwable giúp formatter/backend có thể ghi stack trace. Không chỉ log `error.getMessage()` nếu cần chẩn đoán nguyên nhân.
+Passing `Throwable` lets the formatter/backend record the stack trace. Do not log only `error.getMessage()` if root-cause diagnosis is needed.
 
-### Dùng correlation ID
+### Use Correlation IDs
 
-Khi một request đi qua nhiều service, log nên có request ID hoặc trace ID để ghép sự kiện. Tránh dựa vào thứ tự dòng log giữa nhiều thread như một cách chứng minh thứ tự nghiệp vụ.
+When a request spans multiple services, logs should include a request ID or trace ID to correlate events. Avoid relying on log line ordering across multiple threads as proof of business execution order.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Nghĩ Logger quyết định log lưu ở đâu | Logger chỉ phát và chuyển record đến handler | Cấu hình Handler/destination riêng |
-| Đổi formatter để cố chuyển log sang file | Formatter chỉ thay cách biểu diễn | Dùng FileHandler hoặc backend phù hợp |
-| Chỉ cấu hình logger level | Handler có level/filter riêng nên record vẫn có thể bị loại | Kiểm tra cả logger và handler |
-| Gắn handler ở logger con và logger cha | Record propagate lên cha và có thể được ghi lặp | Kiểm tra useParentHandlers và vị trí gắn handler |
-| Dùng FINE trong production mà không kiểm soát | Debug volume có thể tăng mạnh | Đặt level theo môi trường và có quy trình bật tạm |
-| Nghĩ FileHandler rotation đồng nghĩa retention | Rotation theo kích thước/count khác với thời gian lưu | Định nghĩa retention và archive riêng |
-| Ghi secret để tiện debug | Log thường được nhiều hệ thống và người dùng truy cập | Redact hoặc không ghi dữ liệu nhạy cảm |
-| Coi log vận hành là audit trail | Log thông thường không có cam kết chống sửa hoặc lưu bắt buộc | Thiết kế audit pipeline riêng |
-| Dùng async handler mà không có overflow policy | Queue đầy có thể làm block hoặc mất log | Định nghĩa capacity, backpressure và drop policy |
-| Cho rằng logger.info trả về nghĩa là log đã durable | Handler có thể buffer hoặc destination chưa xác nhận | Xác định delivery guarantee của pipeline |
-| Dùng nhiều bridge theo vòng tròn | Một record có thể bị lặp hoặc quay lại backend ban đầu | Chỉ định một luồng bridge rõ ràng |
-| Tạo message debug bằng nối chuỗi đắt tiền | Chuỗi vẫn được tạo dù level đã tắt | Dùng Supplier hoặc kiểm tra isLoggable |
+| Thinking Logger decides where logs are stored | Logger only emits and forwards records to handlers | Configure Handler/destination separately |
+| Changing formatter to try writing logs to a file | Formatter only changes representation | Use FileHandler or an appropriate backend |
+| Configuring only the logger level | Handler has its own level/filter so records can still be dropped | Check both logger and handler |
+| Attaching handlers on both child and parent loggers | Records propagate to parent and may be written twice | Check useParentHandlers and where handlers are attached |
+| Using FINE in production without control | Debug volume can surge sharply | Set levels per environment with a procedure for temporary enabling |
+| Thinking FileHandler rotation equals retention | Size/count rotation differs from retention duration | Define retention and archival separately |
+| Logging secrets for debugging convenience | Logs are often accessed by multiple systems and users | Redact or omit sensitive data |
+| Treating operational logs as audit trails | Ordinary logs lack tamper resistance or mandatory retention | Design a separate audit pipeline |
+| Using async handlers without an overflow policy | Full queues can block or drop logs | Define capacity, backpressure, and drop policies |
+| Assuming logger.info returning means log is durable | Handler may buffer or destination has not confirmed | Define the pipeline's delivery guarantees |
+| Creating circular bridges | A record can loop or return to the originating backend | Establish one clear bridge flow |
+| Building debug messages with expensive string concatenation | Strings are still built even when the level is off | Use Supplier or check isLoggable |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- Chọn API/facade rõ ràng: JUL, System.Logger hoặc facade của ứng dụng.
-- Xác định backend và Handler/Appender đang thực thi việc ghi.
-- Xác định destination thực tế: stdout, file, socket hay collector.
-- Tách Formatter khỏi destination.
-- Quy định level theo logger và handler cho từng môi trường.
-- Kiểm tra logger hierarchy để tránh mất log hoặc log trùng.
-- Cấu hình rotation, retention, archive và capacity riêng.
-- Redact secret, token và dữ liệu cá nhân.
-- Xác định quyền truy cập và yêu cầu integrity cho log/audit.
-- Có chính sách khi handler, disk, network hoặc collector gặp lỗi.
-- Nếu dùng async logging, định nghĩa queue, overflow và shutdown flush.
-- Theo dõi tình trạng pipeline và kiểm thử cả trường hợp destination bị lỗi.
-- Không coi việc gọi API logging là bằng chứng record đã được lưu bền vững.
+- Choose a clear API/facade: JUL, `System.Logger`, or the application's facade.
+- Identify the backend and `Handler`/`Appender` performing the writes.
+- Identify the actual destination: `stdout`, file, socket, or collector.
+- Separate `Formatter` from destination.
+- Specify logger and handler levels for each environment.
+- Inspect the logger hierarchy to avoid dropped or duplicate logs.
+- Configure rotation, retention, archival, and capacity separately.
+- Redact secrets, tokens, and personal data.
+- Define access permissions and integrity requirements for logs/audits.
+- Define policies for handler, disk, network, or collector failures.
+- If using async logging, define queue capacity, overflow behavior, and shutdown flush.
+- Monitor pipeline health and test destination-failure scenarios.
+- Do not treat calling a logging API as proof that a record was durably persisted.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [java.util.logging — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.logging/java/util/logging/package-summary.html)
 - [Logger — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.logging/java/util/logging/Logger.html)
@@ -509,4 +509,4 @@ Khi một request đi qua nhiều service, log nên có request ID hoặc trace 
 - [System.Logger — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.Logger.html)
 - [JEP 264 — Platform Logging API](https://openjdk.org/jeps/264)
 
-API ghi nhật ký xác định cách code phát ra sự kiện và cách record được chuyển qua handler. Destination quyết định log đi đâu; formatter quyết định log trông như thế nào; chính sách vận hành quyết định log được lọc, bảo vệ, lưu giữ và giám sát ra sao. Giữ rõ các ranh giới này giúp thay đổi hạ tầng logging mà không làm business code phụ thuộc vào một nơi lưu cụ thể.
+The logging API defines how code emits events and how records flow through handlers. The destination decides where logs go; the formatter decides how logs look; operational policies decide how logs are filtered, protected, retained, and monitored. Keeping these boundaries clear makes it possible to change logging infrastructure without coupling business code to a specific storage destination.

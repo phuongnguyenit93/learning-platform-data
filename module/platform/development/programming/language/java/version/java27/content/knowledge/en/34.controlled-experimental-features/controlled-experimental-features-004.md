@@ -1,181 +1,181 @@
-# Thêm incubator module và kiểm tra nền tảng được hỗ trợ trong Java 27
+# Adding an Incubator Module and Checking Supported Platforms in Java 27
 
-Không phải mọi API đi kèm một bản JDK đều có cùng cam kết tương thích. Một số tính năng đã được chuẩn hóa và có thể dùng trong ứng dụng thông thường; một số **preview** cần bật chế độ thử nghiệm của ngôn ngữ hoặc JVM; và một số API được phát hành trong **incubator modules** để cộng đồng thử nghiệm, đo hiệu năng và gửi phản hồi trước khi quyết định thiết kế cuối cùng.
+Not every API shipped with a JDK carries the same compatibility commitment. Some features are standardized and ready for ordinary applications; some **preview** features require enabling experimental language or JVM modes; and some APIs are released in **incubator modules** so the community can experiment, benchmark performance, and send feedback before deciding on a final design.
 
-Trong chương **Tính năng thử nghiệm có kiểm soát** của chương trình **Java 27**, bài học này giải thích cách **nhận diện, thêm và kiểm tra incubator module** trên đúng bản JDK, cách khai báo cho `javac`, `java`, Gradle/Maven và CI, cùng cách xác định **nền tảng nào thực sự có module và có thể được tăng tốc**. Việc nạp module thành công chỉ chứng minh một điều kiện kỹ thuật; nó không chứng minh API đã ổn định hoặc sẽ đạt hiệu năng tối ưu trên mọi CPU.
+In the **Controlled Experimental Features** chapter of the **Java 27** curriculum, this lesson explains how to **identify, add, and verify an incubator module** on the right JDK, how to declare it for `javac`, `java`, Gradle/Maven, and CI, and how to determine **which platforms actually include the module and can accelerate it**. Successfully loading the module proves only one technical condition; it does not prove that the API is stable or will achieve optimal performance on every CPU.
 
-**Tình trạng cụ thể của Java 27:** Vector API tiếp tục là **incubator lần thứ 12**, theo **JEP 537**, được phân phối dưới tên module `jdk.incubator.vector`. Tài liệu chính thức của module đánh dấu rõ API này **chưa ổn định và có thể bị loại bỏ ở phiên bản JDK tương lai**. Vì ràng buộc học thuật chỉ sử dụng kiến thức còn áp dụng hiện nay, bài dùng ví dụ **đúng Java 27**, đồng thời chủ động giới hạn chúng trong **thử nghiệm có kiểm soát**. Đường triển khai ổn định vẫn nên sử dụng API Java chính thức không incubating, trừ khi tổ chức chấp nhận, kiểm soát và kiểm thử rủi ro phụ thuộc incubator.
+**Java 27 specific status:** The Vector API remains in its **twelfth incubator**, under **JEP 537**, distributed under module name `jdk.incubator.vector`. Official module documentation clearly marks this API as **unstable and subject to removal in a future JDK release**. Under the academic constraint of using only currently applicable knowledge, this lesson uses **Java 27-accurate** examples while intentionally isolating them within **controlled experiments**. Stable implementation paths should still use official non-incubating Java APIs, unless the organization explicitly accepts, controls, and tests incubator dependency risk.
 
-Nguồn chính thức: [Oracle JDK 27 — Module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html), [Oracle — Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html), [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537).
+Official sources: [Oracle JDK 27 — Module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html), [Oracle — Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html), [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537).
 
-## 1. Incubator module là gì?
+## 1. What is an incubator module?
 
-**Incubator module** là một Java Platform Module System (JPMS) module được cung cấp cùng một bản JDK để nhà phát triển sử dụng API thử nghiệm. Khác với thư viện bên ngoài được đưa vào dependency repository, module `jdk.incubator.vector` của Java 27 nằm trong **JDK installation hoặc runtime image có chứa nó**.
+An **incubator module** is a Java Platform Module System (JPMS) module provided with a JDK distribution to let developers use experimental APIs. Unlike external libraries fetched from a dependency repository, Java 27's `jdk.incubator.vector` module resides inside **a JDK installation or runtime image that includes it**.
 
 ~~~~text
-JDK 27 (đầy đủ, có module Vector)
+JDK 27 (full, includes Vector module)
 │
-├── java.base                  API Java nền tảng
-├── java.logging               API Java chuẩn
+├── java.base                  Core Java APIs
+├── java.logging               Standard Java APIs
 ├── ...
-└── jdk.incubator.vector       API Vector đang incubating
+└── jdk.incubator.vector       Incubating Vector API
         │
         └── jdk.incubator.vector.IntVector,
             FloatVector, VectorSpecies, VectorMask ...
 ~~~~
 
-**Ba mệnh đề phải tách biệt:**
+**Three statements that must be kept separate:**
 
-1. **Module có trong JDK:** module system *quan sát được* `jdk.incubator.vector` từ system modules.
-2. **Module đã được resolve:** module nằm trong **module graph** của chương trình chạy, thông thường sau khi chỉ định `--add-modules` hoặc được module khác yêu cầu qua `requires`.
-3. **Tính năng có hiệu quả trên CPU hiện tại:** implementation có thể biên dịch vector operations thành SIMD instructions tối ưu; điều này phụ thuộc architecture, CPU flags, JIT compiler, đặc điểm dữ liệu và các điều kiện vận hành khác.
+1. **The module is present in the JDK:** the module system *observes* `jdk.incubator.vector` among system modules.
+2. **The module is resolved:** the module is in the running program's **module graph**, typically after specifying `--add-modules` or being required by another module via `requires`.
+3. **The feature is effective on the current CPU:** the implementation can compile vector operations into optimal SIMD instructions; this depends on architecture, CPU flags, the JIT compiler, data characteristics, and other operational conditions.
 
-Một module **có thể hiện diện nhưng chưa được resolve**. Một module **có thể đã được resolve nhưng không có lợi ích hiệu năng rõ ràng** trên thiết bị hiện tại. Không đồng nhất cả ba với “đã hỗ trợ tốt”.
+A module **can be present without being resolved**. A module **can be resolved without delivering clear performance gains** on the current hardware. Do not equate all three with "well supported".
 
-### 1.1. Incubator không phải API ổn định
+### 1.1. Incubator is not a stable API
 
-Vector API Java 27 vẫn được đánh dấu *Incubating Feature*. Code biên dịch trên Java 27 có thể cần thay đổi khi chuyển sang Java tương lai nếu module đổi signature, đổi tên, được chuẩn hóa trong module khác hoặc bị gỡ khỏi JDK.
+The Java 27 Vector API remains marked *Incubating Feature*. Code compiled on Java 27 may require changes when moving to a future Java version if the module changes signatures, renames, is standardized into another module, or is removed from the JDK.
 
-Những tính chất này cần ghi trong thiết kế:
+These properties must be accounted for in design:
 
-- **Không có cam kết tương thích lâu dài** tương đương API đã hoàn thiện của Java SE.
-- Tên module hoặc package có thể thay đổi; không “đóng băng” phụ thuộc này như một thư viện ổn định.
-- Runtime image thu gọn có thể **không chứa** module dù full JDK cùng major có nó.
-- Bộ cờ build, test, run và packaging phải **đồng nhất**.
-- Cần có chính sách bật thử nghiệm, đo lường, tương thích và cách **thoát khỏi phụ thuộc incubator**.
+- **No long-term compatibility commitment** equivalent to finalized Java SE APIs.
+- Module or package names may change; do not "freeze" this dependency like a stable library.
+- Stripped-down runtime images may **omit** the module even though a full JDK of the same major version includes it.
+- Build, test, run, and packaging flags must be **consistent**.
+- Policies are needed for enabling experiments, measurement, compatibility, and how to **exit the incubator dependency**.
 
-### 1.2. Đối chiếu stable, preview và incubator
+### 1.2. Comparing stable, preview, and incubator
 
-| Loại tính năng | Ví dụ Java 27 | Cách bật cơ bản | Mức cam kết |
+| Feature type | Java 27 example | Basic enablement | Commitment level |
 | --- | --- | --- | --- |
-| **Ổn định** | `java.util.concurrent.CompletableFuture`, `java.lang.foreign.Arena`, virtual threads | Dùng bình thường, không cần cờ preview/incubator | API đã hoàn thiện theo hợp đồng phiên bản |
-| **Preview** | Structured Concurrency theo JEP 533 ở Java 27 | `--enable-preview` cùng release compiler và runtime tương ứng | Đang thử nghiệm; có thể thay đổi |
-| **Incubator module** | `jdk.incubator.vector` — JEP 537 | `--add-modules jdk.incubator.vector` khi cần resolve module | API đang thử nghiệm, có thể đổi hoặc bị loại bỏ |
-| **JVM experimental flag** | Các cờ VM mang trạng thái experimental, nếu có | Cơ chế flag HotSpot riêng, khi được JVM hỗ trợ | Không đồng nghĩa với JPMS incubator module |
+| **Stable** | `java.util.concurrent.CompletableFuture`, `java.lang.foreign.Arena`, virtual threads | Use normally; no preview/incubator flags needed | Finalized API per release contract |
+| **Preview** | Structured Concurrency under JEP 533 in Java 27 | `--enable-preview` with matching compiler and runtime release | Experimental; subject to change |
+| **Incubator module** | `jdk.incubator.vector` — JEP 537 | `--add-modules jdk.incubator.vector` when resolving the module | Experimental API; may change or be removed |
+| **JVM experimental flag** | VM flags marked experimental, if any | HotSpot-specific flag mechanism, when supported by the JVM | Not synonymous with a JPMS incubator module |
 
-**Lưu ý quan trọng:** `--enable-preview` **không** phải cờ bật Vector API. Ngược lại, `--add-modules jdk.incubator.vector` **không** tự bật mọi tính năng preview của Java 27. Hai cơ chế có mục tiêu và điều kiện khác nhau.
+**Important note:** `--enable-preview` is **not** the flag to enable the Vector API. Conversely, `--add-modules jdk.incubator.vector` does **not** enable Java 27 preview features. The two mechanisms have different purposes and conditions.
 
-Ví dụ minh họa hai cách gọi **không thay thế nhau**:
+Illustrative example of two invocations that **do not substitute for each other**:
 
 ~~~~text
-# Incubator module; không cần --enable-preview chỉ để dùng Vector API:
+# Incubator module; --enable-preview is not needed just to use the Vector API:
 javac --release 27 --add-modules jdk.incubator.vector VectorExperiment.java
 java --add-modules jdk.incubator.vector VectorExperiment
 
-# Chỉ để đối chiếu cú pháp preview; KHÔNG dùng cho Vector API:
+# Only for comparing preview syntax; DO NOT use for the Vector API:
 # javac --enable-preview --release 27 PreviewDemo.java
 # java --enable-preview PreviewDemo
 ~~~~
 
-**Không tự bổ sung `--enable-preview` hoặc `--add-exports` khi gặp lỗi compile** nếu không hiểu nguyên nhân. `--add-exports` dùng cho các tình huống module encapsulation đặc biệt, **không phải đường hợp lệ để biến một module incubating thành API ổn định**.
+**Do not blindly add `--enable-preview` or `--add-exports` when hitting compile errors** without understanding the root cause. `--add-exports` addresses special module encapsulation cases and is **not a valid way to turn an incubating module into a stable API**.
 
-## 2. Xác nhận JDK 27 có module cần dùng
+## 2. Confirming JDK 27 has the required module
 
-### 2.1. Kiểm tra bản Java và bản compiler
+### 2.1. Checking Java and compiler versions
 
 ~~~~text
 java --version
 javac --version
 ~~~~
 
-Đầu ra phải thể hiện JDK/Java **27** nếu đang thực hiện ví dụ theo bài học. Nhưng `java --version` chỉ mô tả command `java` được gọi ở shell; trong dự án dùng Gradle, Maven, IDE hoặc custom runtime image, **JDK thực sự biên dịch và JVM thực sự chạy** có thể khác nhau.
+Output must show JDK/Java **27** if following the lesson examples. However, `java --version` only describes the `java` command invoked in the shell; in projects using Gradle, Maven, an IDE, or a custom runtime image, **the JDK actually compiling and the JVM actually running** may differ.
 
-Đừng suy luận “JDK major 27 = mọi vendor/installation đều chứa module giống hệt nhau” khi dùng runtime tùy chỉnh; cần kiểm tra **chính distribution hoặc image triển khai**.
+Do not assume "JDK major 27 = every vendor/installation contains the exact same modules" when using custom runtimes; check the **exact distribution or deployment image**.
 
-### 2.2. Liệt kê các module hiện diện
+### 2.2. Listing present modules
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~~text
 java --list-modules | grep '^jdk.incubator.vector@'
 ~~~~
 
-Với PowerShell:
+In PowerShell:
 
 ~~~~powershell
 java --list-modules | Select-String "^jdk\.incubator\.vector@"
 ~~~~
 
-Output minh họa:
+Sample output:
 
 ~~~~text
 jdk.incubator.vector@27
 ~~~~
 
-`--list-modules` cho biết các **module quan sát được** trong system module universe của Java launcher, không phải danh sách các module đã nằm trong **boot layer của application**. Nó cũng không xác nhận có SIMD instructions được sử dụng.
+`--list-modules` shows the **observable modules** in the Java launcher's system module universe, not the list of modules already present in the **application's boot layer**. Nor does it confirm that SIMD instructions are in use.
 
-Nếu kiểm tra không thấy module:
+If the check does not show the module:
 
-1. Xác nhận launcher đang trỏ đúng JDK/runtime image.
-2. Kiểm tra JDK distribution có module này không.
-3. Nếu dùng `jlink` image, kiểm tra danh sách module được đưa vào image.
-4. Đừng vội tải một JAR có tên `jdk.incubator.vector` từ nguồn không rõ để “thay thế” system module.
+1. Confirm the launcher points to the right JDK/runtime image.
+2. Check whether the JDK distribution includes this module.
+3. If using a `jlink` image, inspect the list of modules included in the image.
+4. Do not rush to download a JAR named `jdk.incubator.vector` from an unknown source to "replace" the system module.
 
-### 2.3. Xem mô tả JPMS module
+### 2.3. Inspecting the JPMS module descriptor
 
 ~~~~text
 java --describe-module jdk.incubator.vector
 ~~~~
 
-Tùy phiên bản/implementation, output có thể cho biết module, packages được export và những modules được yêu cầu. Đây là cách **đọc metadata runtime** thay vì đoán theo tên thư mục JDK.
+Depending on version/implementation, output can display the module, exported packages, and required modules. This is a way to **read runtime metadata** instead of guessing from JDK directory names.
 
-Nếu launcher báo không tìm thấy module, chưa nên bật cờ thử nghiệm ở CI production. Hãy xác định môi trường đang thiếu **module**, đang dùng **JDK sai**, hay có **custom image đã lược bớt module**.
+If the launcher reports the module is not found, do not enable experimental flags in production CI. Determine whether the environment is missing the **module**, using the **wrong JDK**, or running a **custom image that stripped the module**.
 
-### 2.4. `--validate-modules` và `--dry-run`
+### 2.4. `--validate-modules` and `--dry-run`
 
 ~~~~text
 java --validate-modules
 java --dry-run --add-modules jdk.incubator.vector -cp . VectorExperiment
 ~~~~
 
-`--validate-modules` kiểm tra những vấn đề module system như xung đột module trong universe được xét; nó không kiểm thử phép tính vector. `--dry-run` khởi tạo runtime và kiểm tra cấu hình launcher mà **không gọi `main`** — hữu ích để xác minh cờ module khi class đã tồn tại. Lệnh thứ hai giả định file `VectorExperiment.class` nằm trong classpath hiện hành.
+`--validate-modules` checks module system issues such as conflicting modules in the universe under consideration; it does not test vector calculations. `--dry-run` initializes the runtime and validates launcher configuration **without invoking `main`** — useful for verifying module flags once classes exist. The second command assumes `VectorExperiment.class` is on the current classpath.
 
-Không thay thế **unit tests** bằng `--dry-run`: nó chỉ kiểm chứng một phần đường khởi động.
+Do not replace **unit tests** with `--dry-run`: it only validates part of the startup path.
 
-## 3. Bật incubator module khi biên dịch và khi chạy
+## 3. Enabling an incubator module at compile time and runtime
 
-### 3.1. Classpath application: cần resolve module ở hai thời điểm
+### 3.1. Classpath applications: module resolution needed at two points
 
-Nếu application ở **unnamed module** (chưa có `module-info.java`), một ví dụ thông dụng là:
+If the application is in the **unnamed module** (no `module-info.java`), a common example is:
 
 ~~~~text
-# JDK 27, thư mục chứa VectorExperiment.java:
+# JDK 27, directory containing VectorExperiment.java:
 javac --release 27 --add-modules jdk.incubator.vector VectorExperiment.java
 
-# Dùng module của runtime JDK 27:
+# Using the JDK 27 runtime module:
 java --add-modules jdk.incubator.vector -cp . VectorExperiment
 ~~~~
 
-`--add-modules jdk.incubator.vector` yêu cầu module system **thêm module đó làm root khi resolve**. `javac` nhờ vậy thấy package được export; `java` nhờ vậy resolve module khi chương trình chạy.
+`--add-modules jdk.incubator.vector` instructs the module system to **add that module as a root during resolution**. `javac` can thus see the exported packages; `java` can thus resolve the module when the program runs.
 
-Trong các bản JDK có incubator module, compiler/runtime có thể thông báo **warning về incubating module(s)**. Đây là cảnh báo trạng thái API, **không phải lỗi SQL, lỗi dependency hoặc lỗi module không tồn tại**. Không nên cố ẩn cảnh báo để hợp thức hóa phụ thuộc bất ổn.
+In JDKs shipping incubator modules, the compiler/runtime may emit a **warning about using incubating module(s)**. This is an API-status warning, **not a SQL error, dependency error, or missing-module error**. Do not suppress warnings just to legitimize an unstable dependency.
 
-**Nếu chỉ thêm cờ lúc biên dịch** nhưng chạy mà thiếu cờ:
+**If the flag is added only at compile time** and omitted when running:
 
-- Module có thể không nằm trong boot layer.
-- Một class trực tiếp sử dụng Vector API có thể không được nạp hoặc liên kết thành công, ví dụ phát sinh `NoClassDefFoundError`, tùy thời điểm JVM cần class.
-- Không được suy đoán một ngoại lệ cụ thể trong mọi trường hợp; kiểm tra module graph và class loading.
+- The module may be absent from the boot layer.
+- A class directly using the Vector API may fail to load or link, for example throwing `NoClassDefFoundError`, depending on when the JVM needs the class.
+- Do not assume one exact exception in all scenarios; inspect the module graph and class loading.
 
-**Nếu chỉ thêm cờ lúc chạy** nhưng compiler không resolve được module, `javac` có thể báo package không visible hoặc module không nằm trong graph. Cần sửa compile invocation.
+**If the flag is added only at runtime** while the compiler could not resolve the module, `javac` may report the package is not visible or the module is missing from the graph. Fix the compile invocation.
 
-### 3.2. `--module-path` không phải nơi chép JAR giả của incubator
+### 3.2. `--module-path` is not a place to drop fake incubator JARs
 
-`jdk.incubator.vector` là **system module** trong full JDK 27 phù hợp. Bạn thường **không cần đưa module vào Maven dependency hoặc copy JMOD thành JAR**. `--module-path` dành cho những **application/library modules** ở ngoài system modules khi cần JPMS resolution.
+`jdk.incubator.vector` is a **system module** in an appropriate full JDK 27. You generally **do not need to add the module as a Maven dependency or repackage a JMOD as a JAR**. `--module-path` is for **application/library modules** outside system modules when JPMS resolution is required.
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `--add-modules jdk.incubator.vector` | Thêm system module làm root |
-| `--module-path /path/to/modules` | Chỉ nơi tìm các module của ứng dụng/thư viện |
-| `module-info.java: requires jdk.incubator.vector;` | Khai báo dependency tường minh của **named application module** |
-| `--enable-preview` | Bật ngôn ngữ/VM preview cho release hiện tại; không bật incubator |
+| `--add-modules jdk.incubator.vector` | Adds the system module as a root |
+| `--module-path /path/to/modules` | Specifies where to locate application/library modules |
+| `module-info.java: requires jdk.incubator.vector;` | Declares an explicit dependency from a **named application module** |
+| `--enable-preview` | Enables language/VM preview for the current release; does not enable incubator |
 
-Nếu đặt một `jdk.incubator.vector.jar` tải từ Internet vào classpath, đó **không phải cách chuẩn để bổ sung system incubator module**; còn tăng nguy cơ phụ thuộc không đáng tin và khác ABI.
+Placing a `jdk.incubator.vector.jar` downloaded from the Internet onto the classpath is **not the standard way to supply a system incubator module**; it also increases the risk of untrusted dependencies and ABI mismatches.
 
-### 3.3. Named module: dùng `requires` trong `module-info.java`
+### 3.3. Named modules: use `requires` in `module-info.java`
 
-Với ứng dụng JPMS có tên module `com.example.vectorlab`, khai báo:
+For a JPMS application named `com.example.vectorlab`, declare:
 
 ~~~~java
 // module-info.java
@@ -184,9 +184,9 @@ module com.example.vectorlab {
 }
 ~~~~
 
-Đường `requires` cho phép module graph biết dependency **từ module ứng dụng đến module incubator**. Lệnh chạy named module sẽ resolve các `requires` khi module ứng dụng là root, nên **không phải lúc nào cũng cần thêm `--add-modules` một lần nữa** cho chính module đã được `requires` trực tiếp.
+The `requires` directive informs the module graph of the dependency **from the application module to the incubator module**. Running the named module resolves its `requires` when the application module is a root, so **you do not always need to pass `--add-modules` again** for a module already directly `requires`-ed.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~~text
 src/
@@ -194,34 +194,34 @@ src/
   com/example/vectorlab/Main.java
 ~~~~
 
-Compile và chạy, giả sử mã `Main` có method `main` và JDK 27 thực sự chứa module:
+Compile and run, assuming `Main` has a `main` method and JDK 27 actually includes the module:
 
 ~~~~text
 javac --release 27 -d out src/module-info.java src/com/example/vectorlab/Main.java
 java --module-path out --module com.example.vectorlab/com.example.vectorlab.Main
 ~~~~
 
-Đây là **một cách cấu trúc source đơn-module**, không phải lệnh Gradle/Maven cho mọi project modular. Với multi-module build, các `--module-path`, `--module-source-path` và task settings có thể khác. Code ứng dụng khi dùng Vector API vẫn phụ thuộc trạng thái incubating của module ấy.
+This is **one single-module source layout**, not a Gradle/Maven command for every modular project. In multi-module builds, `--module-path`, `--module-source-path`, and task settings may differ. Application code using the Vector API still depends on that module's incubating status.
 
-### 3.4. Đọc đúng lỗi JPMS
+### 3.4. Reading JPMS errors accurately
 
-| Thông báo hoặc dấu hiệu | Nghi vấn chính | Hành động |
+| Message or symptom | Primary suspect | Action |
 | --- | --- | --- |
-| `package jdk.incubator.vector is not visible` | Module hiện diện nhưng chưa được resolve/đọc | Kiểm tra `--add-modules` hoặc `requires` |
-| `module jdk.incubator.vector not found` | Wrong JDK/custom runtime hoặc module bị lược bỏ | `java --list-modules` trên đúng launcher |
-| `package jdk.incubator.vector does not exist` | Compiler JDK không có API hoặc graph sai | Kiểm tra toolchain/flags |
-| Warning “using incubating module(s)” | API thử nghiệm đang được sử dụng | Ghi nhận rủi ro; không xem là lỗi compile |
-| `NoClassDefFoundError` khi chạy | Runtime graph thiếu module/class cần thiết | Kiểm tra launch flags/packaging |
-| `UnsupportedClassVersionError` | JVM quá cũ so với bytecode | Kiểm tra `javac --release` và runtime version |
-| Chương trình chạy nhưng không nhanh | CPU/JIT/workload không có lợi thế SIMD | Benchmark và kiểm tra vector shape |
+| `package jdk.incubator.vector is not visible` | Module present but not resolved/read | Check `--add-modules` or `requires` |
+| `module jdk.incubator.vector not found` | Wrong JDK/custom runtime or stripped module | Run `java --list-modules` on the exact launcher |
+| `package jdk.incubator.vector does not exist` | Compiler JDK lacks the API or graph is wrong | Check toolchain/flags |
+| Warning "using incubating module(s)" | Experimental API is in use | Record risk; do not treat as compile error |
+| `NoClassDefFoundError` at runtime | Runtime graph lacks required module/class | Check launch flags/packaging |
+| `UnsupportedClassVersionError` | JVM too old for bytecode | Check `javac --release` and runtime version |
+| Program runs but is not fast | CPU/JIT/workload lacks SIMD advantage | Benchmark and inspect vector shape |
 
-Thông báo chính xác có thể thay đổi theo JVM/version. Hãy đọc đầy đủ stack trace, compiler arguments và output module introspection trước khi sửa cờ.
+Exact messages may vary by JVM/version. Read the full stack trace, compiler arguments, and module introspection output before changing flags.
 
-## 4. Kiểm tra module bằng Java API, không chỉ bằng shell
+## 4. Checking modules via Java API, not only the shell
 
-Ứng dụng hoặc công cụ CI có thể tự kiểm tra **module hiện diện** và **module đã resolve**, sử dụng API ổn định `java.lang.module.ModuleFinder` và `java.lang.ModuleLayer`.
+Applications or CI tools can self-check **module presence** and **module resolution** using the stable APIs `java.lang.module.ModuleFinder` and `java.lang.ModuleLayer`.
 
-### 4.1. Chương trình `IncubatorPlatformProbe.java` hoàn chỉnh
+### 4.1. Complete `IncubatorPlatformProbe.java` program
 
 ~~~~java
 import java.lang.module.ModuleFinder;
@@ -267,7 +267,7 @@ public final class IncubatorPlatformProbe {
 }
 ~~~~
 
-Đoạn này **không import API incubator**, vì thế có thể biên dịch và chạy bằng Java 27 mà không cần `--add-modules`:
+This code **does not import any incubator API**, so it can be compiled and run on Java 27 without `--add-modules`:
 
 ~~~~text
 javac --release 27 IncubatorPlatformProbe.java
@@ -275,75 +275,75 @@ java IncubatorPlatformProbe
 java --add-modules jdk.incubator.vector IncubatorPlatformProbe
 ~~~~
 
-Trên bản JDK 27 đầy đủ có Vector API, kết quả của hai lần chạy có thể tương tự:
+On a full JDK 27 containing the Vector API, outputs from the two runs may look like:
 
 ~~~~text
-# Không truyền --add-modules:
+# Without --add-modules:
 Module present in runtime: true
 Module resolved in boot layer: false
 
-# Có truyền --add-modules:
+# With --add-modules:
 Module present in runtime: true
 Module resolved in boot layer: true
 ~~~~
 
-Những dòng là **ví dụ**, không phải cam kết output ở mọi cách launch: khi module được một **named module khác yêu cầu** hoặc cấu hình module graph khác, nó có thể đã resolve mà không cần thêm root theo cách minh họa. Nếu custom runtime không chứa `jdk.incubator.vector` thì `present=false`.
+These lines are **examples**, not a guaranteed output for every launch mode: when the module is required by another **named module** or under a different module graph configuration, it may already be resolved without adding it as a root in the illustrated way. If a custom runtime omits `jdk.incubator.vector`, `present=false`.
 
-### 4.2. Mỗi phép kiểm tra đo một khía cạnh riêng
+### 4.2. Each check measures a separate aspect
 
-| Phép kiểm tra | Có thể xác minh | Không chứng minh được |
+| Check | What it can verify | What it cannot prove |
 | --- | --- | --- |
-| `Runtime.version().feature() == 27` | JVM đang thực thi là Java 27 | Module incubator có được đóng trong image không |
-| `ModuleFinder.ofSystem().find(NAME)` | Module có thể được tìm từ system modules | Module đã được resolve |
-| `ModuleLayer.boot().findModule(NAME)` | Module có trong boot layer | SIMD được JIT tối ưu trên CPU này |
-| `System.getProperty("os.arch")` | Kiến trúc mà OS/JVM báo | Instruction flags thực tế hoặc hiệu năng |
-| `java --list-modules` | Tập modules được runtime công bố | API có ổn định hay không |
-| Unit tests so với scalar | Tính đúng của phép tính trong trường hợp đã kiểm tra | Lợi ích hiệu năng hoặc ổn định API tương lai |
-| Microbenchmark phù hợp | Hiệu năng theo workload/thiết bị đo | Hiệu năng trên mọi môi trường production |
+| `Runtime.version().feature() == 27` | Executing JVM is Java 27 | Whether the incubator module is packaged in the image |
+| `ModuleFinder.ofSystem().find(NAME)` | Module can be found among system modules | Whether the module is resolved |
+| `ModuleLayer.boot().findModule(NAME)` | Module is in the boot layer | Whether SIMD is JIT-optimized on this CPU |
+| `System.getProperty("os.arch")` | Architecture reported by OS/JVM | Actual instruction flags or performance |
+| `java --list-modules` | Set of modules advertised by the runtime | Whether the API is stable |
+| Unit tests against scalar | Correctness of computation on tested cases | Performance gains or future API stability |
+| Proper microbenchmark | Performance on measured workload/hardware | Performance in every production environment |
 
-**Không dùng `Class.forName("jdk.incubator.vector.IntVector")` làm cơ chế kiểm tra chính** mà không hiểu class loading/module resolution. Nó có thể thất bại vì module chưa resolve dù module đang được cài trong JDK, dẫn đến kết luận sai là “JDK thiếu Vector API”.
+**Do not use `Class.forName("jdk.incubator.vector.IntVector")` as the primary detection mechanism** without understanding class loading/module resolution. It can fail because the module is unresolved even when installed in the JDK, leading to the false conclusion that "the JDK lacks the Vector API".
 
-### 4.3. Không để phép kiểm tra tự gây lỗi class loading
+### 4.3. Do not let the check itself cause class loading failures
 
-Một chương trình kiểm tra môi trường nên **không import hoặc khởi tạo** class trong `jdk.incubator.vector` khi nó đang quyết định module có sẵn hay không. Chương trình `IncubatorPlatformProbe` chỉ dùng **API ổn định của `java.base`**, do đó an toàn về mặt dependency đối với chính incubator module.
+An environment probe must **not import or initialize** classes in `jdk.incubator.vector` while deciding whether the module is available. `IncubatorPlatformProbe` uses only **stable APIs from `java.base`**, making it dependency-safe with respect to the incubator module itself.
 
-Nếu lớp kiểm tra có một field/static initializer trực tiếp dùng `IntVector`, một JVM thiếu module có thể thất bại trong quá trình load/link/initialize **trước khi** code kịp báo rằng module không tồn tại.
+If the probe class has a field or static initializer directly referencing `IntVector`, a JVM lacking the module may fail during load/link/initialize **before** the code ever reports that the module is absent.
 
-## 5. Nền tảng được hỗ trợ: khả năng chạy và khả năng tăng tốc SIMD
+## 5. Supported platforms: execution capability vs. SIMD acceleration
 
-Vector API cho phép viết các phép toán theo **SIMD — Single Instruction, Multiple Data**: một vector chứa nhiều *lanes* cùng kiểu nguyên thủy, thao tác được áp dụng theo từng lane. Trong JDK 27, module hiện được mô tả là có thể chạy đúng cả trên nền tảng không có các SIMD instructions chuyên dụng, nhưng **lợi thế hiệu năng không được bảo đảm**.
+The Vector API lets you write operations in **SIMD — Single Instruction, Multiple Data**: a vector holds multiple *lanes* of the same primitive type, and operations apply lane-wise. In JDK 27, the module is documented to execute correctly even on platforms without dedicated SIMD instructions, though **performance benefits are not guaranteed**.
 
-### 5.1. Nền tảng tối ưu được ghi trong tài liệu Vector API
+### 5.1. Optimized platforms documented in Vector API Javadoc
 
-Javadoc của `Vector` Java 27 cho biết implementation hiện được tối ưu tốt nhất trên:
+Java 27's `Vector` Javadoc states that the implementation is currently best optimized on:
 
-| Kiến trúc | Hỗ trợ tăng tốc được tài liệu nêu | Lưu ý |
+| Architecture | Documented acceleration support | Notes |
 | --- | --- | --- |
-| **x64** | Các CPU có **AVX2** và tới **AVX-512** | Một số tính năng masking/instructions có giới hạn |
-| **AArch64** | **NEON** | API thiết kế hướng đến SVE nhưng các đường tối ưu SVE cụ thể chưa được triển khai đầy đủ theo mô tả hiện hành |
-| Nền tảng khác hoặc không có SIMD phù hợp | API vẫn có thể thực thi đúng | **Không kỳ vọng đặc biệt về hiệu năng** |
+| **x64** | CPUs supporting **AVX2** and up to **AVX-512** | Some masking/instruction features have limitations |
+| **AArch64** | **NEON** | API is designed with SVE in mind, though specific SVE optimization paths are not yet fully implemented per current docs |
+| Other platforms or no suitable SIMD | API can still execute accurately | **No special performance expectations** |
 
-Đây là **mô tả implementation tại Java 27**, không phải hợp đồng hardware acceleration cho mọi vendor/JVM/CPU. Thông tin chi tiết có thể thay đổi trong các bản JDK tiếp theo; không hardcode logic ứng dụng dựa trên giả định “ARM luôn dùng SVE” hoặc “x64 luôn có AVX-512”.
+This is an **implementation description as of Java 27**, not a hardware acceleration contract across every vendor/JVM/CPU. Specifics may change in subsequent JDK releases; do not hardcode application logic assuming "ARM always uses SVE" or "x64 always has AVX-512".
 
-### 5.2. CPU architecture không đủ để khẳng định instruction set
+### 5.2. CPU architecture is insufficient to confirm instruction sets
 
 ~~~~java
 System.out.println(System.getProperty("os.arch"));
 ~~~~
 
-`os.arch` có thể trả những giá trị như `amd64`, `x86_64` hoặc `aarch64` tùy môi trường. Nhưng giá trị này **không báo đủ CPU feature flags**. Ví dụ hai CPU x64 có thể khác nhau về hỗ trợ AVX2/AVX-512; môi trường ảo hóa/container còn có thể che bớt CPU features.
+`os.arch` may return values like `amd64`, `x86_64`, or `aarch64` depending on the environment. However, this value **does not report CPU feature flags**. For instance, two x64 CPUs may differ in AVX2/AVX-512 support; virtualization/container environments can also mask CPU features.
 
-Nếu performance là một điều kiện chấp nhận, cần:
+If performance is an acceptance criterion, you must:
 
-1. Ghi chính xác **JDK vendor/update và JVM implementation**.
-2. Ghi OS/architecture và CPU capabilities bằng công cụ hệ thống đáng tin.
-3. Chạy phép tính **đúng kết quả**.
-4. Chạy benchmark sau warm-up trên workload đại diện.
-5. Xác nhận kết quả trên từng môi trường mục tiêu, không suy từ tên CPU chung.
+1. Record the exact **JDK vendor/update and JVM implementation**.
+2. Record OS/architecture and CPU capabilities using reliable system tools.
+3. Verify **correctness of results**.
+4. Run benchmarks after warm-up on representative workloads.
+5. Verify results on each target environment rather than inferring from generic CPU names.
 
-### 5.3. Vector species là thông số do runtime lựa chọn
+### 5.3. Vector species is a runtime-selected parameter
 
-`VectorSpecies<E>` mô tả kiểu phần tử, số lanes và vector shape. Java 27 cung cấp:
+`VectorSpecies<E>` describes element type, lane count, and vector shape. Java 27 provides:
 
 ~~~~java
 import jdk.incubator.vector.IntVector;
@@ -356,21 +356,21 @@ System.out.println("Bits: " + species.vectorBitSize());
 System.out.println("Shape: " + species.vectorShape());
 ~~~~
 
-Đoạn này phải đặt trong một method/class được biên dịch với `--add-modules jdk.incubator.vector`. Giá trị của `SPECIES_PREFERRED` được chọn theo **nền tảng đang chạy**, không phải một hằng số số lanes có thể đoán trước trên mọi máy.
+This snippet must reside in a method/class compiled with `--add-modules jdk.incubator.vector`. The value of `SPECIES_PREFERRED` is chosen for the **running platform**, not a predictable constant lane count across every machine.
 
-Không cần ép tất cả máy dùng `SPECIES_512` để “tối ưu”. Khi phần cứng không có khả năng phù hợp, lựa chọn cố định có thể làm giảm hiệu quả hoặc tăng chi phí thực thi. Với ứng dụng thử nghiệm đa nền tảng, `SPECIES_PREFERRED` thường là điểm khởi đầu hợp lý để đánh giá.
+Do not force every machine to use `SPECIES_512` to "optimize". When hardware lacks matching capabilities, a hardcoded choice can hurt efficiency or add execution overhead. For cross-platform experiments, `SPECIES_PREFERRED` is usually a sensible starting point for evaluation.
 
-**Không viện dẫn phương thức `species.isSupported()` như một API chung**: interface `VectorSpecies` Java 27 được tài liệu hóa có `length`, `loopBound`, `vectorBitSize` và những API khác nhưng không có một phép kiểm tra boolean như vậy để quyết định toàn bộ khả năng chạy/tăng tốc trên CPU.
+**Do not cite `species.isSupported()` as a general API**: Java 27's `VectorSpecies` interface documents `length`, `loopBound`, `vectorBitSize`, and other APIs, but has no boolean check method like that to decide overall CPU run/acceleration capability.
 
-### 5.4. Benchmark mới xác nhận lợi ích thật
+### 5.4. Only benchmarking confirms real gains
 
-Một vòng lặp scalar có thể được HotSpot tự tối ưu/vectorize trong một số trường hợp. Ngược lại, dùng Vector API có thể tạo overhead cho dữ liệu nhỏ, phép toán nhiều nhánh hoặc trường hợp memory-bound. Không kết luận “sử dụng Vector API = luôn nhanh hơn”.
+A scalar loop may already be auto-optimized/vectorized by HotSpot in several cases. Conversely, using the Vector API can introduce overhead for small data, branch-heavy operations, or memory-bound workloads. Do not conclude "using Vector API = always faster".
 
-Đánh giá performance cần warm-up, tránh dead-code elimination, kiểm soát GC, dữ liệu và CPU frequency, đo latency/throughput phù hợp, cũng như so sánh với implementation scalar **đã tối ưu**. Một công cụ như **JMH** có thể giúp tổ chức microbenchmark; cần dùng phiên bản JMH được phê duyệt, không viết phép đo `System.nanoTime()` một lần rồi công bố hệ số tăng tốc.
+Performance evaluation requires warm-up, preventing dead-code elimination, controlling GC, data, and CPU frequency, measuring appropriate latency/throughput, and comparing against an **optimized scalar implementation**. Tools such as **JMH** help structure microbenchmarks; use an approved JMH version rather than writing a single `System.nanoTime()` measurement and announcing speedup factors.
 
-## 6. Ví dụ đầy đủ: cộng hai mảng bằng Vector API và scalar fallback
+## 6. Complete example: adding two arrays with Vector API and scalar fallback
 
-Code dưới đây chỉ dùng `jdk.incubator.vector.IntVector` và `VectorSpecies` theo JDK 27; **không dùng API preview**. Lưu thành `VectorExperiment.java` trong thư mục thử nghiệm riêng.
+The code below uses only `jdk.incubator.vector.IntVector` and `VectorSpecies` per JDK 27; **no preview APIs are used**. Save as `VectorExperiment.java` in a separate experiment directory.
 
 ~~~~java
 import java.util.Arrays;
@@ -409,7 +409,7 @@ public final class VectorExperiment {
             a.add(b).intoArray(result, i);
         }
 
-        // Xử lý những phần tử cuối không đủ một vector đầy.
+        // Handle trailing elements fewer than a full vector.
         for (; i < left.length; i++) {
             result[i] = left[i] + right[i];
         }
@@ -444,18 +444,18 @@ public final class VectorExperiment {
 }
 ~~~~
 
-Chạy bằng **JDK 27 có system module `jdk.incubator.vector`**:
+Run on **JDK 27 having system module `jdk.incubator.vector`**:
 
 ~~~~text
 javac --release 27 --add-modules jdk.incubator.vector VectorExperiment.java
 java --add-modules jdk.incubator.vector VectorExperiment
 ~~~~
 
-### 6.1. Vì sao ví dụ xử lý được kích thước mảng bất kỳ?
+### 6.1. Why does the example handle arbitrary array sizes?
 
-`SPECIES.loopBound(left.length)` trả chỉ số giới hạn lớn nhất là **bội số của số lanes** không lớn hơn chiều dài mảng. Vòng vector xử lý các block đầy đủ; vòng scalar sau đó xử lý những phần tử dư.
+`SPECIES.loopBound(left.length)` returns the largest index limit that is a **multiple of the lane count** not exceeding the array length. The vector loop processes full blocks; the scalar loop afterward processes remaining elements.
 
-Ví dụ khi số lanes là 4 và mảng có 7 phần tử:
+Example when the lane count is 4 and the array has 7 elements:
 
 ~~~~text
 Index:        0  1  2  3 | 4  5  6
@@ -464,25 +464,25 @@ Scalar tail:               [======]
 loopBound(7) = 4
 ~~~~
 
-Trên CPU chọn 8 lanes, một mảng 7 phần tử có thể không chạy vòng vector nào và được xử lý **hoàn toàn bằng scalar tail**. Kết quả vẫn đúng, chỉ lợi ích hiệu năng không chắc có.
+On a CPU selecting 8 lanes, a 7-element array will execute zero vector loop iterations and be processed **entirely by the scalar tail**. The result remains correct, though performance benefits are uncertain.
 
-### 6.2. Tính đúng trước tối ưu
+### 6.2. Correctness before optimization
 
-Cả hai phương thức dùng phép cộng `int` nên có cùng ngữ nghĩa **tràn số nguyên theo Java** cho từng phần tử; code không tự chuyển sang phép cộng bão hòa hoặc số lớn hơn. Nếu domain cần phát hiện overflow bằng `Math.addExact`, **không thể thay bằng `IntVector.add` rồi mặc định tính chất overflow vẫn giống**; phải thiết kế chính sách số học riêng.
+Both methods use `int` addition and thus share **Java integer overflow** semantics per element; the code does not automatically switch to saturating addition or wider integers. If a domain requires overflow detection via `Math.addExact`, **you cannot swap in `IntVector.add` and assume identical overflow behavior**; a dedicated arithmetic policy must be designed.
 
-Khi dùng `float` hoặc `double`, thứ tự phép tính, kết hợp các phép reduction và xử lý NaN/signed zero có thể ảnh hưởng đến so sánh; không mặc định mọi phép toán vector đều đồng nhất từng bit với mọi thứ tự tính scalar. Hãy định nghĩa độ chính xác cần thiết theo nghiệp vụ.
+When using `float` or `double`, operation ordering, reduction associativity, and NaN/signed zero handling can affect comparisons; do not assume every vector operation is bitwise identical to every scalar evaluation order. Define required precision according to business requirements.
 
-### 6.3. Một chương trình không tự chuyển thành portable chỉ vì có scalar method
+### 6.3. A program does not become portable just by having a scalar method
 
-`VectorExperiment` **import trực tiếp** incubator classes. Điều đó nghĩa là bản class này vẫn có **phụ thuộc nhị phân** vào module, dù chứa `addScalar`.
+`VectorExperiment` **directly imports** incubator classes. That means this class still has a **binary dependency** on the module, even though it contains `addScalar`.
 
-Để có bản stable thật sự chạy trên runtime **không có module**, hãy đặt scalar implementation vào một artifact/module **không phụ thuộc incubator**. Đưa code vector vào một module/thành phần *opt-in* riêng rồi chọn tải nó **chỉ sau khi** môi trường đã được kiểm tra.
+To achieve a truly stable build running on runtimes **without the module**, place the scalar implementation in an artifact/module **with no incubator dependency**. Put vector code into a separate *opt-in* module/component and load it **only after** verifying the environment.
 
-Không dựa vào một nhánh `if (vectorAvailable)` trong class có static initializer hoặc method signature tham chiếu Vector API rồi khẳng định sẽ tránh được mọi lỗi class loading. Phần phụ thuộc incubator nên được **cô lập ở ranh giới module/artifact**.
+Do not rely on an `if (vectorAvailable)` branch inside a class whose static initializers or method signatures reference the Vector API and claim it avoids all class-loading errors. Incubator dependencies should be **isolated at module/artifact boundaries**.
 
-## 7. Gradle: chuyển đúng cờ vào compiler, test JVM và launcher
+## 7. Gradle: passing the right flags to compiler, test JVM, and launcher
 
-Trong một build Java, có **nhiều tiến trình hoặc nhiệm vụ**:
+In a Java build, there are **multiple processes or tasks**:
 
 ~~~~text
 Gradle daemon JVM
@@ -496,11 +496,11 @@ Gradle daemon JVM
        +--> installDist scripts -> launcher JVM flags
 ~~~~
 
-Việc thêm `--add-modules` vào **Gradle daemon JVM** không có nghĩa task `JavaCompile` và application/test JVM tự động nhận cùng cờ. Đây là nguồn lỗi phổ biến khi code biên dịch được ở IDE nhưng không chạy qua CI.
+Adding `--add-modules` to the **Gradle daemon JVM** does not mean `JavaCompile` and the application/test JVMs automatically receive those flags. This is a common source of failures where code compiles in the IDE yet fails in CI.
 
-### 7.1. Cấu hình Kotlin DSL đầy đủ cho một lab Java 27
+### 7.1. Complete Kotlin DSL configuration for a Java 27 lab
 
-Ví dụ `build.gradle.kts` của một project thử nghiệm, dùng **Gradle có hỗ trợ Java 27 (từ Gradle 9.8.0)**:
+Example `build.gradle.kts` for an experimental project, using a **Gradle version supporting Java 27 (from Gradle 9.8.0)**:
 
 ~~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -536,23 +536,23 @@ application {
 }
 ~~~~
 
-**Chú giải theo đối tượng được cấu hình:**
+**Explanation by configured target:**
 
-| Cấu hình | Áp dụng lên | Lý do |
+| Configuration | Applies to | Reason |
 | --- | --- | --- |
-| `JavaLanguageVersion.of(27)` | Java toolchain được Gradle chọn | Có compiler/runtime Java 27 |
-| `options.release.set(27)` | `javac` | Khóa mức ngôn ngữ/class file/API theo 27 |
-| `options.compilerArgs` | `javac` | Resolve incubator module khi compile |
-| `Test.jvmArgs` | JVM mà Gradle Test dùng | Resolve module khi chạy test |
-| `applicationDefaultJvmArgs` | Task `run` và launch scripts được Application plugin tạo | Resolve module khi chạy ứng dụng thử nghiệm |
+| `JavaLanguageVersion.of(27)` | Java toolchain selected by Gradle | Provides Java 27 compiler/runtime |
+| `options.release.set(27)` | `javac` | Pins language/class file/API level to 27 |
+| `options.compilerArgs` | `javac` | Resolves incubator module at compile time |
+| `Test.jvmArgs` | JVM used by Gradle Test | Resolves module when running tests |
+| `applicationDefaultJvmArgs` | `run` task and launch scripts generated by the Application plugin | Resolves module when running the experimental app |
 
-Trong ví dụ, `mainClass` nằm ở unnamed module/classpath. Nếu sử dụng **named module**, cấu hình `application.mainModule` và `module-info.java` sẽ khác; không áp nguyên xi cách classpath lên mọi project modular.
+In this example, `mainClass` is in the unnamed module/classpath. If using a **named module**, `application.mainModule` and `module-info.java` configuration will differ; do not blindly apply classpath settings to every modular project.
 
-**Chú ý về Gradle:** `applicationDefaultJvmArgs` không phải một cơ chế toàn cục tự truyền vào mọi task Java do plugin bên thứ ba tạo ra. Nếu integration tests, benchmark hoặc code generator tạo JVM riêng, phải cấu hình **đúng task/JVM đó**.
+**Note on Gradle:** `applicationDefaultJvmArgs` is not a global mechanism automatically injected into every Java task created by third-party plugins. If integration tests, benchmarks, or code generators spawn separate JVMs, configure **those exact tasks/JVMs**.
 
-### 7.2. Gradle Groovy DSL tương đương
+### 7.2. Equivalent Gradle Groovy DSL
 
-Với project sử dụng `build.gradle`:
+For projects using `build.gradle`:
 
 ~~~~groovy
 plugins {
@@ -584,9 +584,9 @@ application {
 }
 ~~~~
 
-Đây là **lựa chọn thay thế** cho Kotlin DSL; không cần tạo cả hai file cùng lúc. Hãy giữ phiên bản Gradle đã được nhóm phê duyệt qua Gradle Wrapper và kiểm tra JDK 27 toolchain thực tế.
+This is an **alternative** to Kotlin DSL; do not create both files simultaneously. Keep the team-approved Gradle version via the Gradle Wrapper and verify the actual JDK 27 toolchain.
 
-### 7.3. Các lệnh kiểm tra Gradle
+### 7.3. Gradle verification commands
 
 ~~~~text
 ./gradlew --version
@@ -595,28 +595,28 @@ application {
 ./gradlew run
 ~~~~
 
-Trên Windows dùng `.\gradlew.bat`. `./gradlew --version` báo JVM chạy Gradle; `javaToolchains` liệt kê toolchains phát hiện được; log của `compileJava` và `test` giúp xác nhận JDK/flags thực tế.
+On Windows use `.\gradlew.bat`. `./gradlew --version` reports the JVM running Gradle; `javaToolchains` lists detected toolchains; logs from `compileJava` and `test` help confirm the actual JDK/flags used.
 
-Nếu một project chỉ thí nghiệm Vector API, nên đặt bài lab trong **source set hoặc subproject riêng** để tránh thêm `--add-modules` cho toàn bộ code production.
+If a project only experiments with the Vector API, place the lab in a **separate source set or subproject** to avoid adding `--add-modules` across all production code.
 
-### 7.4. Có nên chuyển cờ qua `org.gradle.jvmargs`?
+### 7.4. Should the flag be passed via `org.gradle.jvmargs`?
 
-`org.gradle.jvmargs` cấu hình JVM chạy **Gradle daemon**, không phải cách khuyến nghị để truyền incubator module cho mọi `JavaCompile`, `Test` và `JavaExec` task. Đừng ghi:
+`org.gradle.jvmargs` configures the JVM running the **Gradle daemon**, not a recommended way to pass an incubator module to every `JavaCompile`, `Test`, and `JavaExec` task. Do not write:
 
 ~~~~properties
-# Không dùng làm cách thay thế duy nhất cho các task JVM:
+# Do not use as the sole substitute for task JVMs:
 org.gradle.jvmargs=--add-modules jdk.incubator.vector
 ~~~~
 
-Nếu yêu cầu incubator chỉ cho một module lab, càng không nên gắn cờ cho toàn bộ daemon. Hãy cấu hình **nơi tiêu thụ module**: compile, test và runtime của đúng bài thử nghiệm.
+If the incubator requirement applies only to one lab module, you should definitely avoid attaching the flag to the entire daemon. Configure **where the module is consumed**: compile, test, and runtime of that specific experiment.
 
-## 8. Maven: compilerArgs và JVM của test runner
+## 8. Maven: compilerArgs and test runner JVM
 
-Maven Compiler Plugin **3.16.0** có `compilerArgs` để truyền những flag `javac` được hỗ trợ; Maven Surefire Plugin chạy unit tests và có thể cấu hình `argLine` cho JVM được fork.
+Maven Compiler Plugin **3.16.0** provides `compilerArgs` to pass supported `javac` flags; Maven Surefire Plugin runs unit tests and can configure `argLine` for the forked JVM.
 
-### 8.1. Ví dụ POM cho project thử nghiệm Java 27
+### 8.1. Example POM for a Java 27 experimental project
 
-Phần sau là các phần tử đặt trong một `pom.xml` Maven 3 hợp lệ; project vẫn cần `groupId`, `artifactId` và các trường POM cơ bản:
+The following are elements placed inside a valid Maven 3 `pom.xml`; the project still needs `groupId`, `artifactId`, and basic POM fields:
 
 ~~~~xml
 <properties>
@@ -651,32 +651,32 @@ Phần sau là các phần tử đặt trong một `pom.xml` Maven 3 hợp lệ;
 </build>
 ~~~~
 
-**Phân biệt:**
+**Distinctions:**
 
-- `<release>27</release>` thiết lập `javac --release 27`, **không tự chọn JDK 27**.
-- `<compilerArgs>` đưa incubator module vào **compiler invocation**.
-- `<argLine>` đưa cờ vào **forked JVM của Surefire**, không phải Maven JVM.
-- Project cần **JDK 27 compiler** qua Maven Toolchains Plugin hoặc môi trường Maven thích hợp; khi dùng toolchain, phải xác minh được selection.
+- `<release>27</release>` sets `javac --release 27`; it **does not select JDK 27 by itself**.
+- `<compilerArgs>` passes the incubator module to the **compiler invocation**.
+- `<argLine>` passes the flag to **Surefire's forked JVM**, not Maven's JVM.
+- The project needs a **JDK 27 compiler** via the Maven Toolchains Plugin or an appropriate Maven environment; when using toolchains, verify selection.
 
-Nếu có plugin coverage như JaCoCo cần gắn Java agent vào `argLine`, **không ghi đè vô tình** chuỗi agent arguments. Cần ghép các tham số theo hướng dẫn đúng version của Surefire/coverage plugin; không giả định một lần đặt `argLine` đã giữ mọi cờ JVM được tool khác thêm.
+If a coverage plugin such as JaCoCo needs to attach a Java agent to `argLine`, **do not accidentally overwrite** the agent arguments string. Merge parameters according to the exact Surefire/coverage plugin version docs; do not assume a plain `argLine` setting preserves every JVM flag added by other tools.
 
-### 8.2. Chạy ứng dụng sau khi Maven biên dịch
+### 8.2. Running the application after Maven compiles it
 
 ~~~~text
 mvn --version
 mvn clean test
 
-# Giả sử VectorExperiment là class không có package:
+# Assuming VectorExperiment is a package-less class:
 java --add-modules jdk.incubator.vector -cp target/classes VectorExperiment
 ~~~~
 
-Lệnh `java` cuối là **launcher bên ngoài Maven**; nó phải trỏ tới runtime Java 27 chứa module. Không suy ra Maven đã cấu hình `<argLine>` cho Surefire thì lệnh Java độc lập ở production tự động nhận flag.
+The final `java` command is a **launcher outside Maven**; it must point to a Java 27 runtime containing the module. Do not assume that because Maven configured `<argLine>` for Surefire, standalone production Java commands automatically receive the flag.
 
-Nếu dùng Maven Exec Plugin, cần kiểm tra goal và mode thực thi (trong hoặc ngoài Maven JVM) và tài liệu version tương ứng, thay vì tự suy rằng mọi JVM arguments sẽ được forward.
+If using Maven Exec Plugin, check the goal and execution mode (inside or outside Maven's JVM) and its version-specific docs rather than assuming all JVM arguments get forwarded.
 
-### 8.3. Named module Maven khác classpath Maven
+### 8.3. Modular Maven differs from classpath Maven
 
-Nếu application có `module-info.java` chứa:
+If the application has a `module-info.java` containing:
 
 ~~~~java
 module com.example.vectorlab {
@@ -684,14 +684,14 @@ module com.example.vectorlab {
 }
 ~~~~
 
-Maven Compiler Plugin có thể dùng modular compilation, trong đó dependency module được mô tả bằng `requires`. Cần kiểm tra cách plugin xử lý `module-path`/`classpath`, test runtime và module graph trong build thực tế. **Không** thêm mọi flag classpath chỉ vì đã thấy một hướng dẫn cho unnamed module.
+Maven Compiler Plugin can perform modular compilation, where module dependencies are described via `requires`. Check how the plugin handles `module-path`/`classpath`, test runtime, and the module graph in the actual build. **Do not** add every classpath flag just because you saw a guide for unnamed modules.
 
-### 8.4. Không khai báo system incubator module như Maven dependency bên thứ ba
+### 8.4. Do not declare a system incubator module as a third-party Maven dependency
 
-Phản ví dụ:
+Anti-pattern:
 
 ~~~~xml
-<!-- KHÔNG làm như này để 'cài' jdk.incubator.vector. -->
+<!-- DO NOT do this to 'install' jdk.incubator.vector. -->
 <!--
 <dependency>
     <groupId>jdk.incubator</groupId>
@@ -701,20 +701,20 @@ Phản ví dụ:
 -->
 ~~~~
 
-Trong Java 27, `jdk.incubator.vector` được phân phối bằng **JDK module image**. Phụ thuộc runtime bắt nguồn từ **JDK installation**, không phải tọa độ Maven Central mặc định.
+In Java 27, `jdk.incubator.vector` is distributed via the **JDK module image**. The runtime dependency comes from the **JDK installation**, not standard Maven Central coordinates.
 
-## 9. Kiểm tra nền tảng ở CI: điều kiện chạy, điều kiện hiệu năng
+## 9. Checking platforms in CI: run conditions vs. performance conditions
 
-Một pipeline kiểm thử thử nghiệm nên phân biệt hai cổng:
+An experimental test pipeline should separate two gates:
 
-1. **Functional gate:** module tồn tại, được resolve, code biên dịch, kết quả đúng.
-2. **Performance gate:** CPU/JVM mục tiêu thực sự mang lại cải thiện đủ lớn cho workload; các chỉ số này có thể chịu nhiễu và cần phương pháp đo nghiêm ngặt.
+1. **Functional gate:** module exists, resolves, code compiles, results are correct.
+2. **Performance gate:** target CPU/JVM actually yields sufficient improvement for the workload; these metrics are noisy and require rigorous measurement methodology.
 
-Không để việc “microbenchmark nhanh trên một laptop” thay thế ma trận tương thích JVM/OS/architecture hoặc test nghiệp vụ.
+Do not let "a fast microbenchmark on one laptop" replace the JVM/OS/architecture compatibility matrix or business tests.
 
-### 9.1. Preflight của job CI dùng JDK 27
+### 9.1. Preflight of a CI job using JDK 27
 
-Ví dụ shell POSIX trong **job thử nghiệm có quyền phù hợp**:
+POSIX shell example inside a **suitably authorized experimental job**:
 
 ~~~~sh
 set -eu
@@ -730,9 +730,9 @@ java --add-modules jdk.incubator.vector \
      VectorExperiment
 ~~~~
 
-Script dùng tên file có sẵn ở thư mục hiện hành. Nó **thất bại** nếu JDK không công bố module hoặc compile/run lỗi; đây là hành vi phù hợp cho một job bắt buộc phải kiểm thử Vector API.
+The script assumes the filename is present in the current directory. It **fails** if the JDK does not advertise the module or compile/run errors occur; this is appropriate behavior for a job dedicated to testing the Vector API.
 
-Trên Windows PowerShell, nên viết bước kiểm tra module rõ ràng thay vì chỉ dựa trên pipeline grep:
+On Windows PowerShell, write an explicit module check instead of relying solely on a grep pipeline:
 
 ~~~~powershell
 java --version
@@ -754,46 +754,46 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~~
 
-**Lưu ý:** PowerShell 5.1 không xử lý mọi chuỗi lệnh và lỗi native giống PowerShell mới hơn; kiểm tra `$LASTEXITCODE` giúp CI **không báo PASS khi javac/java thất bại**.
+**Note:** PowerShell 5.1 does not handle all command pipelines and native errors the same way newer PowerShell versions do; checking `$LASTEXITCODE` prevents CI from **reporting PASS when `javac`/`java` failed**.
 
-### 9.2. Ma trận nền tảng nên xem xét
+### 9.2. Platform matrix to consider
 
-| Môi trường | Kiểm tra bắt buộc | Kiểm tra hiệu năng nếu cần |
+| Environment | Mandatory checks | Performance checks if needed |
 | --- | --- | --- |
-| Linux x64 với JDK 27 chứa module | Compile/run, so kết quả scalar | CPU flags AVX2/AVX-512, JIT, benchmark |
-| Linux AArch64 với JDK 27 chứa module | Compile/run, dữ liệu biên | NEON, shape ưu tiên, benchmark |
-| Windows x64 dùng JDK 27 | Launcher flags, Gradle/Maven tests | Kiểm tra CPU/JIT/OS phiên bản thật |
-| macOS được vendor JDK 27 hỗ trợ | Đúng module/version, kết quả phép tính | Benchmark đúng architecture thiết bị |
-| Custom `jlink` runtime Java 27 | `--list-modules` trên **image cuối** | Quan sát JIT và performance sau đóng gói |
-| Runtime thiếu module hoặc JDK khác | Scalar baseline phải hoạt động độc lập | Không chạy phép thử incubator bắt buộc |
+| Linux x64 with JDK 27 containing module | Compile/run, compare against scalar results | CPU flags AVX2/AVX-512, JIT, benchmark |
+| Linux AArch64 with JDK 27 containing module | Compile/run, boundary data | NEON, preferred shape, benchmark |
+| Windows x64 using JDK 27 | Launcher flags, Gradle/Maven tests | Inspect actual CPU/JIT/OS version |
+| macOS supported by JDK 27 vendor | Right module/version, arithmetic results | Benchmark on exact device architecture |
+| Custom Java 27 `jlink` runtime | `--list-modules` on the **final image** | Observe JIT and performance after packaging |
+| Runtime lacking module or different JDK | Scalar baseline must work independently | Do not run mandatory incubator checks |
 
-Ma trận là **gợi ý thiết kế**, không cam kết mỗi ô đều có một JDK distribution được mọi vendor phát hành. Nếu target OS/CPU không được tổ chức hỗ trợ hoặc vendor không cung cấp JDK 27 cho nó, phải ghi rõ trạng thái **unsupported** thay vì chạy script trên máy khác rồi đánh dấu PASS.
+The matrix is a **design suggestion**, not a promise that every cell has a JDK distribution released by every vendor. If a target OS/CPU is unsupported by the organization or no vendor ships JDK 27 for it, mark its status explicitly as **unsupported** rather than running scripts on another machine and marking PASS.
 
-### 9.3. Khi nào nên SKIP, FAIL và FALLBACK?
+### 9.3. When to SKIP, FAIL, and FALLBACK?
 
-| Tình huống | Chính sách phù hợp |
+| Situation | Appropriate policy |
 | --- | --- |
-| Job dành riêng để kiểm tra Vector API Java 27, module không tồn tại | **FAIL** vì môi trường không đáp ứng điều kiện thử nghiệm |
-| Job compatibility baseline cho runtime không có module | **PASS** nếu scalar implementation hoạt động |
-| Một test benchmark tùy chọn chưa có hardware đo phù hợp | **SKIP có lý do**, ghi rõ hardware/metrics bị thiếu |
-| Tính năng incubator có thể bị vô hiệu hóa bằng feature flag | **FALLBACK** theo policy, không giấu exception không liên quan |
-| Bản build chính có dependency trực tiếp vào incubator dù sản phẩm yêu cầu stable runtime | **FAIL kiến trúc** hoặc yêu cầu review rủi ro chính thức |
+| Job dedicated to testing Java 27 Vector API, module missing | **FAIL** because environment violates experimental preconditions |
+| Compatibility baseline job for runtimes without the module | **PASS** if scalar implementation works |
+| Optional benchmark test lacking appropriate measurement hardware | **SKIP with reason**, explicitly recording missing hardware/metrics |
+| Incubator feature disabled via feature flag | **FALLBACK** per policy; do not swallow unrelated exceptions |
+| Main build has direct incubator dependency while product requires stable runtime | **Architecture FAIL** or require formal risk review |
 
-Không cho một job dùng cờ `continueOnError` hoặc `ignoreFailures` toàn cục rồi vẫn phát hành artifact chưa qua functional gate. Nếu phép thử incubator là optional, thể hiện **optional và lý do skip** công khai trong report.
+Do not let a job use a global `continueOnError` or `ignoreFailures` flag and still release an artifact that bypassed functional gates. If the incubator check is optional, surface **optional and skip reason** openly in reports.
 
-## 10. Custom runtime image: `jlink` có thể làm mất incubator module
+## 10. Custom runtime images: `jlink` can omit incubator modules
 
-Một build chạy trên full JDK 27 có thể thành công, nhưng artifact triển khai dùng **custom runtime image** tạo bởi `jlink` chỉ chứa một tập module tối giản. Nếu image không có `jdk.incubator.vector` thì nó **không thể resolve module ấy**, dù `java --version` trong image vẫn là Java 27.
+A build running on full JDK 27 may succeed, yet the deployment artifact uses a **custom runtime image** built by `jlink` containing only a minimal module set. If that image lacks `jdk.incubator.vector`, it **cannot resolve the module**, even though `java --version` in the image still reports Java 27.
 
-### 10.1. Tạo runtime image dành riêng cho lab
+### 10.1. Creating a dedicated runtime image for the lab
 
-Giả sử lệnh `jlink` đến từ **full JDK 27** có đủ JMODs:
+Assuming `jlink` comes from a **full JDK 27** with complete JMODs:
 
 ~~~~text
 jlink --add-modules java.base,jdk.incubator.vector --output vector-lab-runtime
 ~~~~
 
-Sau đó kiểm tra **bằng launcher của image vừa tạo**:
+Then verify **using the launcher of the newly created image**:
 
 ~~~~text
 vector-lab-runtime/bin/java --version
@@ -801,92 +801,92 @@ vector-lab-runtime/bin/java --list-modules
 vector-lab-runtime/bin/java --describe-module jdk.incubator.vector
 ~~~~
 
-Nếu `VectorExperiment.class` nằm trong thư mục hiện hành:
+If `VectorExperiment.class` is in the current directory:
 
 ~~~~text
 vector-lab-runtime/bin/java --add-modules jdk.incubator.vector \
     -cp . VectorExperiment
 ~~~~
 
-Lệnh có `\` là cú pháp tiếp dòng **POSIX shell**. Trên Windows PowerShell, hãy dùng một dòng hoặc cú pháp tiếp dòng phù hợp, ví dụ:
+The `\` line continuation is **POSIX shell** syntax. In Windows PowerShell, use a single line or appropriate continuation syntax, for example:
 
 ~~~~powershell
 .\vector-lab-runtime\bin\java.exe --add-modules jdk.incubator.vector -cp . VectorExperiment
 ~~~~
 
-**Lưu ý:** Image `jlink` mang tính **nền tảng cụ thể**: OS, architecture và các chi tiết distribution/runtime đi kèm. Không copy image Linux x64 sang Windows hoặc AArch64 rồi kỳ vọng chạy được. Vì Vector API có yếu tố tối ưu phần cứng, cần kiểm thử trên **nền tảng triển khai cuối**, không chỉ trên máy build.
+**Note:** A `jlink` image is **platform-specific**: tied to OS, architecture, and distribution/runtime details. Do not copy a Linux x64 image to Windows or AArch64 expecting it to run. Because the Vector API involves hardware optimizations, test on the **final deployment platform**, not only the build machine.
 
-### 10.2. Image thiếu module vẫn có thể báo Java 27
+### 10.2. An image missing the module can still report Java 27
 
-Ví dụ đối chiếu:
+Comparison example:
 
 ~~~~text
-# Image tối giản không bao gồm incubator:
+# Minimal image excluding incubator:
 jlink --add-modules java.base --output scalar-runtime
 
-# Lệnh sau vẫn có thể báo Java 27:
+# The following still reports Java 27:
 scalar-runtime/bin/java --version
 
-# Nhưng không có jdk.incubator.vector:
+# Yet jdk.incubator.vector is absent:
 scalar-runtime/bin/java --list-modules
 ~~~~
 
-Nếu cố chạy chương trình Vector trên image này bằng `--add-modules jdk.incubator.vector`, module resolution sẽ thất bại. **Không sửa bằng `--enable-preview`** vì tính năng đó không liên quan đến sự thiếu vắng system module.
+Attempting to run the Vector program on this image with `--add-modules jdk.incubator.vector` fails module resolution. **Do not try to fix it with `--enable-preview`**, as preview has nothing to do with an absent system module.
 
-### 10.3. Không coi `jdeps` là kiểm chứng duy nhất
+### 10.3. Do not treat `jdeps` as the sole verification
 
-`jdeps` hỗ trợ phân tích phụ thuộc lớp/module, hữu ích để tìm những module được tham chiếu tĩnh. Nhưng với reflection, `ServiceLoader`, native libraries hoặc class được tải động, đồ thị phụ thuộc runtime có thể rộng hơn kết quả phân tích tĩnh.
+`jdeps` assists with class/module dependency analysis and is useful for finding statically referenced modules. However, with reflection, `ServiceLoader`, native libraries, or dynamically loaded classes, the runtime dependency graph can be broader than static analysis results.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Dùng dependency analysis để lập danh sách module dự kiến.
-2. Khai báo `--add-modules` phù hợp khi tạo image.
-3. Đọc `--list-modules` trên **final runtime image**.
-4. Chạy integration tests/smoke tests **bằng launcher của image đó**.
-5. Nếu có plugin/vector implementation tùy chọn, test cả khi module **hiện diện** và **không hiện diện** theo hợp đồng.
+1. Use dependency analysis to draft the expected module list.
+2. Specify appropriate `--add-modules` when building the image.
+3. Read `--list-modules` on the **final runtime image**.
+4. Run integration tests/smoke tests **using that image's launcher**.
+5. If an optional plugin/vector implementation exists, test both when the module is **present** and **absent** per contract.
 
-Đừng chỉ kiểm tra `java --list-modules` trên JDK build host rồi suy đoán image cuối giống hệt.
+Do not check `java --list-modules` on the build host JDK alone and assume the final image is identical.
 
-### 10.4. `jpackage` và container cũng phải chuyển điều kiện module
+### 10.4. `jpackage` and containers must also carry module requirements
 
-Nếu `jpackage` tạo runtime image riêng cho ứng dụng, cần chắc rằng module incubator được đưa vào image theo cấu hình, và launcher có module graph đúng. Với container, kiểm tra runtime **bên trong final image** thay vì chỉ kiểm tra Docker builder stage.
+If `jpackage` creates a custom runtime image for an application, ensure the incubator module is included per configuration and the launcher has the proper module graph. For containers, inspect the runtime **inside the final image** rather than only checking the Docker builder stage.
 
-Một hệ thống có base image Java 27 nhưng sử dụng `jlink` để loại module thử nghiệm sẽ không tự có Vector API. Khi chuyển môi trường, đừng dùng tên tag image làm bằng chứng module có mặt: kiểm tra **digest, runtime module list và kết quả smoke test**.
+A system using a Java 27 base image that relies on `jlink` to strip experimental modules will not automatically include the Vector API. When moving between environments, do not treat an image tag name as proof the module is present: verify **digest, runtime module list, and smoke test results**.
 
-## 11. Thiết kế scalar baseline và tính năng opt-in
+## 11. Designing a scalar baseline and opt-in feature
 
-Nội dung này rất quan trọng với yêu cầu “chỉ dùng kiến thức hiện hành, không dùng API thử nghiệm như một phần ổn định mặc định”.
+This section is crucial for the requirement "use only current knowledge; do not treat experimental APIs as default stable components".
 
-### 11.1. Phân tách dependency ở ranh giới artifact
+### 11.1. Separating dependencies at artifact boundaries
 
-Một kiến trúc đơn giản:
+A simple architecture:
 
 ~~~~text
 stable-core/
     ArrayOperations.java
     ScalarArrayOperations.java
-       └── không import jdk.incubator.vector
+       └── does not import jdk.incubator.vector
 
 optional-vector-lab/
     VectorArrayOperations.java
-       └── phụ thuộc incubator, chỉ build/chạy với JDK 27 phù hợp
+       └── depends on incubator; built/run only on compatible JDK 27
 
 launcher / test harness
-    ├── kiểm tra Java version và system module
-    ├── chọn optional artifact theo cấu hình/kiểm tra
-    └── mặc định chạy stable scalar implementation
+    ├── checks Java version and system modules
+    ├── selects optional artifact per config/check
+    └── runs stable scalar implementation by default
 ~~~~
 
-**Lợi ích:**
+**Benefits:**
 
-- Stable core vẫn có thể chạy trong custom runtime image không có module incubator.
-- Optional implementation có vòng đời, dependency và CI job riêng.
-- Khi JDK tương lai thay đổi/gỡ module, có thể tạm thời **ngừng phân phối vector lab** mà không phá chức năng cốt lõi.
-- Benchmark có scalar baseline thật để so sánh.
+- Stable core continues running in custom runtime images lacking incubator modules.
+- Optional implementation has its own lifecycle, dependencies, and CI job.
+- When a future JDK alters/removes the module, you can temporarily **stop distributing the vector lab** without breaking core functionality.
+- Benchmarks have a genuine scalar baseline for comparison.
 
-### 11.2. Giao diện ổn định, không chứa incubator type trong public API
+### 11.2. Stable interface without incubator types in the public API
 
-Trong stable module, giữ contract là API Java bình thường:
+In the stable module, keep the contract in plain Java APIs:
 
 ~~~~java
 public interface ArrayOperations {
@@ -894,7 +894,7 @@ public interface ArrayOperations {
 }
 ~~~~
 
-Implementation ổn định:
+Stable implementation:
 
 ~~~~java
 import java.util.Objects;
@@ -917,74 +917,74 @@ public final class ScalarArrayOperations implements ArrayOperations {
 }
 ~~~~
 
-Hai đoạn trên là **hai tệp Java riêng** (`ArrayOperations.java` và `ScalarArrayOperations.java`), không phải một tệp duy nhất chứa cả hai public type. Cả hai có thể được biên dịch bằng Java 27 **không cần `--add-modules`**.
+These are **two separate Java files** (`ArrayOperations.java` and `ScalarArrayOperations.java`), not a single file containing two public types. Both compile on Java 27 **without `--add-modules`**.
 
-Trong `optional-vector-lab`, implementation Vector có thể triển khai cùng `ArrayOperations` nhưng được build/deploy **chỉ khi** runtime đáp ứng điều kiện thử nghiệm.
+In `optional-vector-lab`, the Vector implementation can implement the same `ArrayOperations` interface while being built/deployed **only when** the runtime meets experimental conditions.
 
-### 11.3. Chọn optional implementation bằng hợp đồng rõ ràng
+### 11.3. Selecting the optional implementation via an explicit contract
 
-Một số phương án:
+Several approaches:
 
-- **Chọn artifact lúc deploy:** bản stable chỉ chứa scalar; bản lab chứa cả scalar và vector.
-- **Chọn module lúc launch:** cung cấp optional Vector module sau preflight; cấu hình rõ module path và flags.
-- **Service provider/cơ chế plugin:** chỉ tải implementation sau khi có bằng chứng module và môi trường phù hợp; xử lý lỗi provider discovery theo chính sách.
+- **Artifact selection at deploy time:** stable build contains only scalar; lab build includes both scalar and vector.
+- **Module selection at launch time:** supply the optional Vector module after preflight; configure module path and flags explicitly.
+- **Service provider/plugin mechanism:** load implementation only after verifying module and environment suitability; handle provider discovery errors per policy.
 
-Không nên dùng:
+Avoid doing this:
 
 ~~~~java
-// Phản ví dụ: class ở đường chạy stable đã phụ thuộc Vector API.
+// Anti-pattern: class on the stable path already depends on Vector API.
 // import jdk.incubator.vector.IntVector;
 // private static final IntVector VALUE = ...;
 ~~~~
 
-Ngay cả khi có `if (featureEnabled)` ở sau, lớp chứa direct dependency có thể gây lỗi khi load/link/initialize trên môi trường thiếu module.
+Even with an `if (featureEnabled)` check later, a class containing direct dependencies can fail during load/link/initialization on environments lacking the module.
 
-**Ghi chú:** `ServiceLoader` hoặc reflection không tự bảo đảm không có dependency leak; optional provider phải được đóng gói và thử nghiệm thực sự trên runtime **không có incubator**. Đừng dùng `catch (Throwable)` rồi âm thầm bỏ qua mọi lỗi — cách đó có thể che cả bug nghiêm trọng không liên quan tới module.
+**Note:** `ServiceLoader` or reflection does not automatically prevent dependency leaks; optional providers must actually be packaged and tested on a runtime **without the incubator**. Do not use `catch (Throwable)` and silently swallow all errors — that can mask serious bugs unrelated to the module.
 
-### 11.4. Khi nào nên vô hiệu hóa thử nghiệm?
+### 11.4. When should the experiment be disabled?
 
-Ví dụ policy:
+Example policy:
 
 ~~~~text
-Vector lab enabled khi TẤT CẢ điều kiện sau đúng:
-  - Java feature == 27 (hoặc release được nhóm kiểm chứng riêng)
-  - system module jdk.incubator.vector hiện diện
-  - module được resolve theo launcher cấu hình
-  - optional implementation đã qua functional tests
-  - nền tảng thuộc test matrix được phép
-  - người vận hành/chủ sở hữu bật experimental feature flag
+Vector lab enabled when ALL conditions hold:
+  - Java feature == 27 (or a release separately verified by the team)
+  - system module jdk.incubator.vector is present
+  - module is resolved per launcher configuration
+  - optional implementation passes functional tests
+  - platform is within the allowed test matrix
+  - operator/owner enables the experimental feature flag
 
-Nếu một điều kiện không đạt:
-  - chuyển về stable scalar implementation
-  - ghi sự kiện và lý do nếu có ý nghĩa vận hành
-  - không ngụy tạo kết quả SIMD hoặc benchmark thành PASS
+If any condition fails:
+  - fall back to stable scalar implementation
+  - log event and reason if operationally meaningful
+  - do not fabricate SIMD results or mark benchmarks as PASS
 ~~~~
 
-Không phải mọi môi trường đều cần tự động fallback trong cùng process. Một ứng dụng có yêu cầu an toàn cao có thể chọn **không triển khai optional artifact** ở production, vừa đơn giản vừa giảm rủi ro tích hợp.
+Not every environment needs automatic in-process fallback. High-safety applications may choose **not to deploy the optional artifact** in production at all, keeping things simpler and reducing integration risk.
 
-## 12. Kiểm thử tính đúng theo số lanes và dữ liệu biên
+## 12. Testing correctness across lane counts and boundary data
 
-Test trên một mảng có đúng 8 phần tử thường không đủ. `SPECIES_PREFERRED.length()` có thể khác giữa CPU/JVM, và lỗi thường xuất hiện ở vòng xử lý **tail** hoặc khi mảng nhỏ hơn một vector.
+Testing only on an 8-element array is usually insufficient. `SPECIES_PREFERRED.length()` can vary across CPUs/JVMs, and bugs commonly appear in the **tail** loop or when arrays are smaller than one vector.
 
-### 12.1. Ma trận dữ liệu thử nghiệm
+### 12.1. Test data matrix
 
-| Nhóm | Kích thước / dữ liệu | Điều cần xác minh |
+| Group | Sizes / data | What to verify |
 | --- | --- | --- |
-| Input rỗng | `length = 0` | Không đọc vượt mảng; kết quả rỗng |
-| Ngắn hơn một vector | `1, 2, 3` | Scalar tail đúng |
-| Bằng số lanes | `species.length()` | Một vector đầy đủ |
-| Lớn hơn một vector một phần tử | `species.length() + 1` | Vector loop + một phần tail |
-| Không chia hết lanes | `7, 13, 31` | Không bỏ/ghi thừa phần tử |
-| Nhiều block | `1024` hoặc dữ liệu dài phù hợp | Kết quả đúng qua nhiều iteration |
-| Giá trị âm/zero | `-1, 0, 1` | Dấu và zero đúng |
-| Giá trị biên int | `Integer.MAX_VALUE`, `Integer.MIN_VALUE` | Ngữ nghĩa overflow phù hợp |
-| Độ dài hai input khác nhau | `[1,2]` và `[3]` | `IllegalArgumentException` theo contract |
-| Tham chiếu null | `null` | `NullPointerException` được báo rõ |
-| Nhiều platform | x64, AArch64, image khác nhau | Tính đúng không phụ thuộc vector shape |
+| Empty input | `length = 0` | No out-of-bounds reads; empty result |
+| Shorter than one vector | `1, 2, 3` | Scalar tail works properly |
+| Equal to lane count | `species.length()` | Exactly one full vector |
+| One element beyond a vector | `species.length() + 1` | Vector loop + single-element tail |
+| Not divisible by lanes | `7, 13, 31` | No skipped or over-written elements |
+| Multiple blocks | `1024` or suitably long data | Accuracy across many iterations |
+| Negative/zero values | `-1, 0, 1` | Signs and zero handled properly |
+| `int` boundary values | `Integer.MAX_VALUE`, `Integer.MIN_VALUE` | Appropriate overflow semantics |
+| Mismatched input lengths | `[1,2]` and `[3]` | `IllegalArgumentException` per contract |
+| Null references | `null` | `NullPointerException` thrown clearly |
+| Multiple platforms | x64, AArch64, different images | Correctness independent of vector shape |
 
-### 12.2. Đoạn kiểm thử bổ sung cho `VectorExperiment`
+### 12.2. Additional test snippet for `VectorExperiment`
 
-Đặt **method** sau vào trong class `VectorExperiment` (hoặc một test class cùng package truy cập được `addScalar` và `addVector`):
+Place the following **method** inside `VectorExperiment` (or a test class in the same package with access to `addScalar` and `addVector`):
 
 ~~~~java
 static void verifyManyLengths() {
@@ -1012,284 +1012,284 @@ static void verifyManyLengths() {
 }
 ~~~~
 
-Nếu thêm vào `main`:
+If added to `main`:
 
 ~~~~java
 verifyManyLengths();
 System.out.println("All vector/scalar comparisons passed");
 ~~~~
 
-Đoạn này là kiểm thử logic **không cần thread concurrency**, nhưng cần runtime có Vector module. Nên đưa các kích thước `SPECIES.length() - 1`, `SPECIES.length()` và `SPECIES.length() + 1` vào automated tests để kiểm tra trên từng platform.
+This logic test **does not require thread concurrency**, but does require a runtime with the Vector module. Include sizes `SPECIES.length() - 1`, `SPECIES.length()`, and `SPECIES.length() + 1` in automated tests to verify on each platform.
 
-### 12.3. Không dùng benchmark thay unit tests
+### 12.3. Do not substitute benchmarks for unit tests
 
-Các phương thức vector có thể cho kết quả đúng nhưng không nhanh hơn scalar, và ngược lại một benchmark có kết quả nhanh **không bảo đảm mọi dữ liệu biên đúng**. Tách:
+Vector methods can be accurate without being faster than scalar, and conversely a fast benchmark **does not guarantee all boundary inputs are correct**. Separate:
 
-- **Functional testing:** strict correctness theo inputs và số lanes.
+- **Functional testing:** strict correctness across inputs and lane counts.
 - **Compatibility testing:** JDK, modules, OS/CPU.
-- **Performance testing:** benchmark nhiều iteration có kiểm soát và thresholds phù hợp.
+- **Performance testing:** controlled multi-iteration benchmarks with appropriate thresholds.
 
-Nếu chức năng không thể đáp ứng correctness, không phát hành thử nghiệm chỉ vì benchmark đẹp.
+If a feature cannot meet correctness requirements, do not ship an experiment just because benchmarks look good.
 
-## 13. Nâng JDK và quản trị vòng đời incubator
+## 13. JDK upgrades and incubator lifecycle governance
 
-### 13.1. Không để incubator upgrade trôi tự động
+### 13.1. Do not let incubator upgrades drift automatically
 
-Một bản JDK update hoặc major release có thể thay đổi module được phân phối, hành vi tối ưu hoặc tính sẵn có của incubator API. Với tính năng thử nghiệm, nên giữ:
+A JDK update or major release can change packaged modules, optimization behavior, or incubator API availability. For experimental features, maintain:
 
-- **JDK major/update/vendor** đã được kiểm thử, không chỉ `"27"`.
-- Gradle/Maven/build plugin versions được phê duyệt.
-- Module name, JEP và link Javadoc của chính release đã sử dụng.
-- Danh sách CPU/OS/architecture đã qua kiểm thử.
-- Kết quả functional tests và benchmark baseline.
-- Mức độ rủi ro đã chấp nhận, owner và thời hạn rà soát.
+- Tested **JDK major/update/vendor**, not just `"27"`.
+- Approved Gradle/Maven/build plugin versions.
+- Module name, JEP, and Javadoc links for the exact release used.
+- List of tested CPU/OS/architectures.
+- Functional test and baseline benchmark results.
+- Accepted risk level, owner, and review expiry date.
 
-Không tự lấy một JVM mới rồi bật `--add-modules jdk.incubator.vector` trong production mà không kiểm tra API vẫn tồn tại.
+Do not pick up a new JVM and pass `--add-modules jdk.incubator.vector` in production without verifying the API still exists.
 
-### 13.2. Checklist khi nâng từ Java 27 lên bản JDK khác
+### 13.2. Checklist when upgrading from Java 27 to another JDK
 
-1. Đọc release notes và danh sách incubator modules của JDK mới.
-2. Chạy `java --list-modules` trên **JDK mới thực tế**.
-3. So sánh Javadoc/API signatures, JEP status và những giới hạn platform.
-4. Biên dịch lại optional Vector implementation bằng đúng compiler mới.
-5. Chạy cả scalar tests và vector comparison tests.
-6. Kiểm tra toolchain/CI/test/runtime flags và custom `jlink` images.
-7. Chạy performance benchmarks trên các CPU mục tiêu.
-8. Quyết định **tiếp tục thử nghiệm**, **sửa adapter**, **chuyển sang API ổn định khi có**, hoặc **ngừng sử dụng module**.
+1. Read release notes and the incubator module list of the new JDK.
+2. Run `java --list-modules` on the **actual new JDK**.
+3. Compare Javadoc/API signatures, JEP status, and platform limitations.
+4. Recompile the optional Vector implementation with the exact new compiler.
+5. Run both scalar tests and vector comparison tests.
+6. Check toolchain/CI/test/runtime flags and custom `jlink` images.
+7. Run performance benchmarks on target CPUs.
+8. Decide whether to **continue experimentation**, **update the adapter**, **migrate to a stabilized API if available**, or **retire module usage**.
 
-**Không** làm cách sau để che sự thay đổi API:
+**Do not** do the following to mask API changes:
 
-- Tự chép một `jdk.incubator.vector` JAR không rõ nguồn lên module path.
-- Sử dụng `--add-opens`/`--add-exports` để phá encapsulation và giả vờ API vẫn còn.
-- Tắt toàn bộ integration tests hoặc xóa cảnh báo mà không có review.
+- Manually copy an untrusted `jdk.incubator.vector` JAR onto the module path.
+- Use `--add-opens`/`--add-exports` to break encapsulation and pretend the API still exists.
+- Disable entire integration test suites or silence warnings without review.
 
-### 13.3. Theo dõi thay đổi API chứ không chỉ số JEP
+### 13.3. Track API changes, not just JEP numbers
 
-Tên JEP **537** xác định đợt **Vector API incubator thứ 12 trong JDK 27**, không phải một cam kết rằng mọi method/interface của Java 27 sẽ tiếp tục giữ nguyên trong các JDK sau.
+The JEP number **537** identifies the **12th Vector API incubator round in JDK 27**, not a promise that every Java 27 method/interface will remain unchanged in future JDKs.
 
-Vì vậy, khi một bản tương lai chính thức chuẩn hóa API, cần review **package name, module name, cách compile/run, semantics và migration path** trước khi cập nhật. Không suy đoán rằng chỉ cần xóa `jdk.incubator.` khỏi package name là xong.
+Therefore, when a future release officially standardizes the API, review **package names, module names, compile/run flags, semantics, and migration paths** before updating. Do not assume you can simply strip `jdk.incubator.` from package names and be done.
 
-## 14. Quy định thử nghiệm và rủi ro vận hành
+## 14. Experimentation rules and operational risks
 
-Chủ đề bài học là **thêm module có kiểm soát**, không phải tìm một thủ thuật để mang API thử nghiệm vào mọi hệ thống.
+The theme of this lesson is **controlled module addition**, not finding a trick to force experimental APIs into every system.
 
-### 14.1. Mẫu quyết định thử nghiệm
+### 14.1. Experiment decision template
 
-| Câu hỏi | Thông tin phải có |
+| Question | Required information |
 | --- | --- |
-| Vì sao cần incubator? | Bài toán cụ thể, baseline đã đo, lợi ích dự kiến |
-| API nào? | `jdk.incubator.vector`, **Java 27**, JEP 537 |
-| Tính ổn định? | Incubating, có thể đổi hoặc bị xóa |
-| Triển khai ở đâu? | Lab/test/staging có kiểm soát, hoặc phạm vi đã được chấp thuận riêng |
-| Nền tảng nào? | Danh sách JDK/OS/architecture/CPU mục tiêu |
-| Bật bằng gì? | `--add-modules` ở compile/runtime/test và module dependencies |
-| Fallback? | Stable scalar implementation độc lập với module |
-| Test cần đạt? | Correctness, boundary cases, runtime compatibility, performance nếu đặt mục tiêu |
-| Chủ sở hữu? | Team chịu trách nhiệm code, JDK upgrades và risk review |
-| Khi nào dừng? | Module không còn, performance kém, lỗi correctness hoặc policy không đạt |
+| Why is the incubator needed? | Concrete problem, measured baseline, expected gain |
+| Which API? | `jdk.incubator.vector`, **Java 27**, JEP 537 |
+| Stability? | Incubating, subject to change or removal |
+| Where deployed? | Controlled lab/test/staging, or separately approved scope |
+| Which platforms? | Target JDK/OS/architecture/CPU list |
+| How enabled? | `--add-modules` in compile/runtime/test and module dependencies |
+| Fallback? | Stable scalar implementation independent of the module |
+| Tests to pass? | Correctness, boundary cases, runtime compatibility, performance if targeted |
+| Owner? | Team accountable for code, JDK upgrades, and risk reviews |
+| Stop criteria? | Module removed, poor performance, correctness bugs, or policy violation |
 
-Nếu không trả lời được **fallback và owner**, việc mang incubator dependency vào đường xử lý dữ liệu quan trọng thường là quyết định quá rủi ro.
+If you cannot specify **fallback and owner**, bringing an incubator dependency into a critical data path is usually an unacceptable risk.
 
-### 14.2. Quyền triển khai và feature flag
+### 14.2. Deployment permissions and feature flags
 
-Một feature flag dùng để bật thử nghiệm có thể cần:
+A feature flag enabling an experiment may need:
 
-- Giá trị **mặc định tắt** trên production.
-- Quyền bật được giới hạn theo vai trò và có audit log.
-- Phạm vi thử nghiệm nhỏ, dữ liệu không nhạy cảm khi có thể.
-- Chỉ bật trên runtime có **preflight PASS**.
-- Có khả năng tắt mà **không cần sửa dữ liệu đang lưu**.
-- Có dashboard/metrics để phát hiện thay đổi hiệu năng hoặc lỗi tính toán.
+- Value **off by default** in production.
+- Role-restricted toggle permissions with an audit log.
+- Small experiment scope with non-sensitive data when possible.
+- Enabled only on runtimes passing **preflight**.
+- Ability to turn off **without altering stored data**.
+- Dashboards/metrics to catch performance regressions or computation errors.
 
-**Feature flag không giải quyết lỗi module bị thiếu trước khi code chạy**: nếu toàn bộ ứng dụng không link được vì dependency trực tiếp, một cờ trong file config không cứu được process. Cần thiết kế **module isolation** để stable path vẫn khởi động được.
+**Feature flags do not solve missing-module errors before code runs**: if the entire app fails to link due to a direct dependency, a flag in a config file cannot save the process. Design **module isolation** so the stable path can still start up.
 
-### 14.3. Không thay API incubator cho các cơ chế khác
+### 14.3. Do not substitute incubator APIs for other mechanisms
 
-Các cơ chế sau **khác nhau về mục đích**:
+These mechanisms **have different purposes**:
 
-| Cơ chế | Không phải |
+| Mechanism | What it is not |
 | --- | --- |
-| `--add-modules` | Không phải công cụ cấp quyền bảo mật cho OS/process |
-| `--enable-preview` | Không bật incubator system module |
-| `--add-opens` | Không tạo module bị thiếu; chủ yếu thay đổi khả năng reflective access |
-| `--add-exports` | Không biến internals thành stable API |
-| `--enable-native-access` | Dành cho kiểm soát native access trong các tình huống liên quan, không bật Vector API |
-| `-XX:+UnlockExperimentalVMOptions` | Không phải lựa chọn chung để resolve JPMS incubator module |
+| `--add-modules` | Not an OS/process security permission grant |
+| `--enable-preview` | Does not enable incubator system modules |
+| `--add-opens` | Does not conjure missing modules; primarily alters reflective access |
+| `--add-exports` | Does not turn internals into stable APIs |
+| `--enable-native-access` | Controls native access in relevant scenarios; does not enable Vector API |
+| `-XX:+UnlockExperimentalVMOptions` | Not a general option for resolving JPMS incubator modules |
 
-Hệ thống module JPMS kiểm soát cấu trúc module graph và khả năng truy cập package; nó **không thay** xác thực/phân quyền nghiệp vụ hoặc kiểm soát quyền hệ điều hành.
+JPMS controls module graph structure and package accessibility; it **does not replace** business authentication/authorization or OS-level permission controls.
 
-## 15. Bảng lỗi và cách chẩn đoán
+## 15. Troubleshooting table
 
-| Triệu chứng | Khả năng chính | Bước xác minh | Hướng sửa |
+| Symptom | Likely cause | Verification step | Fix |
 | --- | --- | --- | --- |
-| Compiler không tìm thấy package Vector | Compiler sai JDK hoặc module chưa resolve | `javac --version`; module list; flags | JDK 27 + `--add-modules` |
-| Runtime báo module không tìm thấy | JDK khác hoặc custom image thiếu module | Chạy `--list-modules` **trên runtime cuối** | Dùng image phù hợp hoặc disable optional lab |
-| Warning incubating module | Có API incubator được dùng | Xem warning và JEP status | Chấp nhận có ghi nhận trong lab; không coi là stable |
-| Compile OK, test fail `NoClassDefFoundError` | Test JVM không resolve module | Gradle Test JVM args/Surefire `argLine` | Thêm đúng runtime args |
-| Gradle `run` khác IDE behavior | Run JVM/IDE launcher không có cùng cờ | Run configuration, `applicationDefaultJvmArgs` | Đồng nhất launch flags |
-| Maven compile được, `mvn test` thất bại | Surefire JVM khác compiler JVM | Toolchains/JVM fork và `argLine` | Cấu hình test runner, kiểm tra JDK |
-| Named module không nhìn thấy Vector API | Thiếu `requires` hoặc module không quan sát được | `module-info.java`/JPMS graph | Khai báo requires và dùng JDK phù hợp |
-| `--enable-preview` không giúp | Đang nhầm preview với incubator | Kiểm tra feature state | Dùng `--add-modules` |
-| CPU chạy đúng nhưng chậm hơn scalar | Workload nhỏ, CPU/JIT/shape không tối ưu | JMH/benchmark trên CPU mục tiêu | Dùng scalar hoặc điều chỉnh thuật toán |
-| Kết quả sai khi array length lẻ | Quên tail/mask | Test length < lanes hoặc lanes+1 | `loopBound` + scalar tail/mask đúng |
-| `IndexOutOfBoundsException` từ `fromArray` | Đọc vector vượt cuối array | Loop bound và vector shape | Sửa loop/tail |
-| Build trên JDK 27, deploy runtime 27 nhưng lỗi | Runtime image bị thiếu module | Module list trên final image | Thêm module khi jlink hoặc dùng stable path |
-| Thêm module nhưng không có AVX-512 | CPU flags/JIT không có đường tối ưu đó | OS CPU capabilities, benchmark | Không giả định SIMD width; dùng preferred species |
-| Code sau upgrade không compile | Incubator API thay đổi/bị gỡ | JEP và Javadoc đúng JDK mới | Sửa adapter hoặc tắt lab |
-| Tất cả tests bị skip mà CI vẫn PASS | Policy skip quá rộng | CI matrix/test reports | Fail closed trên functional tests bắt buộc |
-| Code stable fail dù feature flag OFF | Stable core còn direct type dependency | Static imports/bytecode/module graph | Tách artifact optional thật sự |
+| Compiler cannot find Vector package | Wrong JDK or module unresolved | `javac --version`; module list; flags | JDK 27 + `--add-modules` |
+| Runtime reports module not found | Different JDK or custom image missing module | Run `--list-modules` **on final runtime** | Use proper image or disable optional lab |
+| Incubating module warning | Incubator API is in use | Inspect warning and JEP status | Acknowledge in lab; do not treat as stable |
+| Compiles OK, tests fail `NoClassDefFoundError` | Test JVM did not resolve module | Gradle Test JVM args / Surefire `argLine` | Add proper runtime args |
+| Gradle `run` behaves differently from IDE | Run JVM/IDE launcher lacks same flags | Run configuration, `applicationDefaultJvmArgs` | Synchronize launch flags |
+| Maven compiles, `mvn test` fails | Surefire JVM differs from compiler JVM | Toolchains / forked JVM and `argLine` | Configure test runner, check JDK |
+| Named module cannot see Vector API | Missing `requires` or module unobservable | `module-info.java` / JPMS graph | Declare `requires` and use right JDK |
+| `--enable-preview` doesn't help | Confusing preview with incubator | Check feature status | Use `--add-modules` |
+| Runs correctly on CPU but slower than scalar | Small workload, unoptimized CPU/JIT/shape | JMH/benchmark on target CPU | Use scalar or adjust algorithm |
+| Wrong results on odd array lengths | Forgot tail/mask | Test length < lanes or lanes+1 | `loopBound` + proper scalar tail/mask |
+| `IndexOutOfBoundsException` from `fromArray` | Vector read past array end | Loop bound and vector shape | Fix loop/tail |
+| Built on JDK 27, deployed on runtime 27, fails | Runtime image missing module | Module list on final image | Include module in `jlink` or use stable path |
+| Added module but no AVX-512 | CPU flags/JIT lack that optimization path | OS CPU capabilities, benchmark | Do not assume SIMD width; use preferred species |
+| Code fails to compile after upgrade | Incubator API changed/removed | JEP and Javadoc for new JDK | Update adapter or disable lab |
+| All tests skipped yet CI passes | Skip policy too broad | CI matrix/test reports | Fail closed on mandatory functional tests |
+| Stable code fails even with flag OFF | Stable core still has direct type dependency | Static imports/bytecode/module graph | Truly separate optional artifact |
 
-### 15.1. Chuỗi điều tra nhanh
+### 15.1. Quick investigation flow
 
 ~~~~text
-1. Xác nhận compiler JDK và runtime JDK
+1. Confirm compiler JDK and runtime JDK
         |
         v
-2. Module jdk.incubator.vector có ở system modules?
+2. Is jdk.incubator.vector in system modules?
        / \
       No Yes
       |   |
       |   v
-      | 3. Module đã resolve khi compile/run/test?
+      | 3. Is module resolved at compile/run/test?
       |      / \
       |     No Yes
       |     |   |
       |     |   v
-      |     | 4. Unit tests so với scalar có PASS?
+      |     | 4. Do unit tests against scalar PASS?
       |     |        / \
       |     |       No Yes
       |     |       |   |
       |     |       |   v
-      |     |       | 5. Benchmark có lợi ích thật?
+      |     |       | 5. Do benchmarks show real gain?
       |     |       |       / \
       |     |       |      No Yes
       |     |       |      |   |
       v     v       v      v   v
-   Stable  Sửa   Sửa    Stable  Có thể tiếp tục
-   fallback flag  logic  fallback lab theo policy
+   Stable  Fix    Fix    Stable  May continue
+   fallback flag  logic  fallback lab per policy
 ~~~~
 
-Đây là **quy trình ra quyết định**, không phải lời hứa rằng sửa cờ sẽ giải quyết mọi vấn đề hiệu năng.
+This is a **decision workflow**, not a promise that fixing a flag solves every performance issue.
 
-## 16. Ma trận lựa chọn: khi nào thêm incubator module?
+## 16. Decision matrix: when to add an incubator module?
 
-| Bối cảnh | Phương án đề xuất |
+| Context | Recommended approach |
 | --- | --- |
-| Học tập Vector API Java 27 trong sandbox | Bật `jdk.incubator.vector` theo hướng dẫn compile/run |
-| Nghiên cứu SIMD trên CPU cụ thể | Benchmark với preferred species + scalar baseline |
-| Ứng dụng production yêu cầu tương thích dài hạn | Ưu tiên API ổn định và scalar/JIT optimization |
-| Không có module trong JDK/runtime image | Không tự cài JAR giả; dùng stable path hoặc JDK được kiểm chứng |
-| Cần hỗ trợ nhiều JDK major | Tách optional incubator adapter theo version; test mỗi target |
-| CI test functionality module Vector | Bắt buộc có JDK 27 và module; fail nếu thiếu |
-| CI test compatibility khi không có incubator | Chạy stable core độc lập; có lý do SKIP với Vector lab |
-| Runtime có module nhưng CPU không tăng tốc | Cho phép correctness, nhưng benchmark có thể quyết định tắt opt-in |
-| Dự án sử dụng JPMS named module | Khai báo `requires jdk.incubator.vector` cho module thử nghiệm |
-| Project Gradle/Maven classpath | Truyền `--add-modules` cho compiler, test và launcher |
-| Dùng `jlink` hoặc `jpackage` | Kiểm tra modules của **image cuối** và chạy smoke test |
+| Learning Java 27 Vector API in a sandbox | Enable `jdk.incubator.vector` per compile/run instructions |
+| Studying SIMD on specific CPUs | Benchmark with preferred species + scalar baseline |
+| Production app needing long-term compatibility | Prefer stable APIs and scalar/JIT optimizations |
+| Module absent from JDK/runtime image | Do not install fake JARs; use stable path or verified JDK |
+| Need to support multiple JDK majors | Isolate optional versioned incubator adapter; test each target |
+| CI testing Vector module functionality | Require JDK 27 and module; fail if missing |
+| CI testing compatibility without incubator | Run stable core standalone; skip Vector lab with explicit reason |
+| Runtime has module, CPU does not accelerate | Correctness allowed, though benchmarks may decide to turn opt-in off |
+| Project uses JPMS named modules | Declare `requires jdk.incubator.vector` in experimental module |
+| Gradle/Maven classpath project | Pass `--add-modules` to compiler, tests, and launcher |
+| Using `jlink` or `jpackage` | Inspect modules of the **final image** and run smoke tests |
 
-## 17. Bài tập thực hành có thể kiểm chứng
+## 17. Verifiable hands-on exercises
 
-### Bài tập A — Hiện diện khác với resolve
+### Exercise A — Present vs. resolved
 
-1. Chạy `java --list-modules` trên full JDK 27.
-2. Xác nhận `jdk.incubator.vector` xuất hiện.
-3. Biên dịch `IncubatorPlatformProbe.java` không cần flag.
-4. Chạy probe không có `--add-modules`, ghi nhận `present` và `resolved`.
-5. Chạy lại với `--add-modules jdk.incubator.vector`.
+1. Run `java --list-modules` on a full JDK 27.
+2. Confirm `jdk.incubator.vector` appears.
+3. Compile `IncubatorPlatformProbe.java` without flags.
+4. Run the probe without `--add-modules`, recording `present` and `resolved`.
+5. Re-run with `--add-modules jdk.incubator.vector`.
 
-**Tiêu chí PASS:** giải thích được vì sao module hiện diện nhưng lần chạy đầu có thể chưa resolve. Không đòi hỏi một số lanes cụ thể.
+**PASS criterion:** explain why the module is present yet unresolved on the first run. No specific lane count is required.
 
-### Bài tập B — Cộng mảng nhiều kích thước
+### Exercise B — Adding arrays of multiple sizes
 
-1. Biên dịch `VectorExperiment.java` với JDK 27 và flag incubator.
-2. Chạy `main`, so kết quả scalar với vector.
-3. Thêm `verifyManyLengths()`.
-4. Kiểm thử mảng rỗng, kích thước nhỏ hơn/bằng/lớn hơn `SPECIES.length()`.
-5. Ghi nhận `SPECIES.length()` của máy đang chạy.
+1. Compile `VectorExperiment.java` with JDK 27 and the incubator flag.
+2. Run `main`, comparing scalar and vector outputs.
+3. Add `verifyManyLengths()`.
+4. Test empty arrays and sizes smaller than, equal to, and larger than `SPECIES.length()`.
+5. Record `SPECIES.length()` on the running machine.
 
-**Tiêu chí PASS:** kết quả trùng trên mọi input được kiểm thử, không đọc hoặc ghi vượt giới hạn mảng. Tốc độ không phải tiêu chí của bài tập này.
+**PASS criterion:** outputs match across all tested inputs without out-of-bounds reads or writes. Speed is not a criterion of this exercise.
 
-### Bài tập C — Gradle/Maven flags ở từng nơi
+### Exercise C — Gradle/Maven flags in every stage
 
-1. Đặt code Vector trong một project lab riêng.
-2. Khai báo **JDK toolchain Java 27** và `--release 27`.
-3. Thêm `--add-modules jdk.incubator.vector` cho compiler.
-4. Thêm flag tương ứng cho `Test`/Surefire.
-5. Chạy unit tests và launcher.
-6. Cố ý gỡ cờ **chỉ khỏi test JVM** trong môi trường thử nghiệm để quan sát sự khác biệt; khôi phục cấu hình sau bài tập.
+1. Place Vector code in a separate lab project.
+2. Declare a **Java 27 JDK toolchain** and `--release 27`.
+3. Add `--add-modules jdk.incubator.vector` to the compiler.
+4. Add the corresponding flag to `Test`/Surefire.
+5. Run unit tests and the launcher.
+6. Intentionally remove the flag **only from the test JVM** in a test environment to observe the resulting failure; restore the configuration afterward.
 
-**Tiêu chí PASS:** hiểu rằng compiler, Gradle/Maven daemon và test/application runtime không chia sẻ mọi cờ JVM một cách tự động.
+**PASS criterion:** understand that compiler, Gradle/Maven daemon, and test/application runtimes do not automatically share all JVM flags.
 
-### Bài tập D — Custom runtime thiếu module
+### Exercise D — Custom runtime missing the module
 
-1. Tạo một image `jlink` chỉ có `java.base`.
-2. Dùng launcher của image để xác nhận `jdk.incubator.vector` không có.
-3. Chạy `IncubatorPlatformProbe`, xác nhận `present=false`.
-4. Tạo image khác có cả `java.base,jdk.incubator.vector`.
-5. Chạy module probe và VectorExperiment trên image thứ hai.
+1. Build a `jlink` image containing only `java.base`.
+2. Use the image's launcher to confirm `jdk.incubator.vector` is absent.
+3. Run `IncubatorPlatformProbe`, confirming `present=false`.
+4. Build a second image containing both `java.base,jdk.incubator.vector`.
+5. Run the module probe and `VectorExperiment` on the second image.
 
-**Tiêu chí PASS:** kết quả phản ánh **runtime image đang chạy**, không dựa vào danh sách module của JDK ở máy build.
+**PASS criterion:** results reflect the **currently running runtime image**, not the build machine JDK's module list.
 
-### Bài tập E — Thiết kế fallback thực sự độc lập
+### Exercise E — Designing a truly independent fallback
 
-1. Viết `ArrayOperations` và `ScalarArrayOperations` không import incubator package.
-2. Biên dịch stable code mà không truyền `--add-modules`.
-3. Chạy nó trên image chỉ có `java.base`.
-4. Giữ implementation Vector trong optional artifact/subproject riêng.
-5. Chỉ đưa optional artifact vào môi trường đã qua preflight và được bật thử nghiệm.
+1. Write `ArrayOperations` and `ScalarArrayOperations` without importing incubator packages.
+2. Compile stable code without passing `--add-modules`.
+3. Run it on an image containing only `java.base`.
+4. Keep the Vector implementation in a separate optional artifact/subproject.
+5. Deploy the optional artifact only into environments passing preflight with experimentation enabled.
 
-**Tiêu chí PASS:** stable core chạy bình thường ngay cả khi module Vector không có; không dùng việc catch lỗi class loading một cách rộng làm cách thiết kế fallback chính.
+**PASS criterion:** stable core runs normally even when the Vector module is absent; do not use broad class-loading error catching as the primary fallback design.
 
-## 18. Checklist trước khi bật incubator module
+## 18. Checklist before enabling an incubator module
 
-### Trước khi biên dịch
+### Before compiling
 
-- [ ] Tính năng thực sự còn tồn tại trong JDK **đang dùng**, không lấy ví dụ từ phiên bản cũ.
-- [ ] Với Java 27, đã xác nhận **JEP 537 / Vector API (Twelfth Incubator)** và tên module `jdk.incubator.vector`.
-- [ ] Đã đọc trạng thái **incubating** trong Oracle Javadoc, không coi nó là stable Java SE API.
-- [ ] Đã chọn đúng JDK/compiler Java 27; không chỉ dựa vào `JAVA_HOME` chung.
-- [ ] Đã xác minh module có trong `java --list-modules` của runtime mục tiêu.
-- [ ] Có chính sách rõ về CPU/OS/JDK vendor và các cấu hình được phép thử nghiệm.
-- [ ] Có scalar/stable baseline độc lập, không trực tiếp import incubator type.
+- [ ] Feature genuinely still exists in the **JDK in use**, not copied from an older version.
+- [ ] For Java 27, confirmed **JEP 537 / Vector API (Twelfth Incubator)** and module name `jdk.incubator.vector`.
+- [ ] Read **incubating** status in Oracle Javadoc; not treated as a stable Java SE API.
+- [ ] Selected the right Java 27 JDK/compiler; not relying solely on a generic `JAVA_HOME`.
+- [ ] Verified module appears in `java --list-modules` of the target runtime.
+- [ ] Clear policy on CPU/OS/JDK vendor and permitted test configurations.
+- [ ] Independent scalar/stable baseline with no direct imports of incubator types.
 
-### Khi tích hợp
+### When integrating
 
-- [ ] Thêm `--add-modules jdk.incubator.vector` vào compiler khi cần.
-- [ ] Thêm cờ tương ứng cho **test JVM** và **launcher** hoặc khai báo JPMS `requires` khi phù hợp.
-- [ ] Không nhầm `--enable-preview`, `--add-opens` hoặc experimental VM flags với incubator resolution.
-- [ ] Nếu dùng Gradle, kiểm tra `JavaCompile`, `Test` và `Application/JavaExec` riêng.
-- [ ] Nếu dùng Maven, kiểm tra Compiler Plugin, Surefire/FailSafe và JVM chạy ứng dụng thực tế.
-- [ ] Không thêm incubator như một Maven dependency giả.
-- [ ] Nếu dùng `jlink`/`jpackage`/container, kiểm tra module ở **final image**.
-- [ ] Cảnh báo incubator được ghi nhận; không tự che bằng cấu hình thiếu kiểm soát.
+- [ ] Added `--add-modules jdk.incubator.vector` to compiler when needed.
+- [ ] Added matching flags for **test JVM** and **launcher**, or declared JPMS `requires` where appropriate.
+- [ ] Not confusing `--enable-preview`, `--add-opens`, or experimental VM flags with incubator resolution.
+- [ ] If using Gradle, checked `JavaCompile`, `Test`, and `Application/JavaExec` separately.
+- [ ] If using Maven, checked Compiler Plugin, Surefire/Failsafe, and the actual app runtime JVM.
+- [ ] Did not add the incubator as a fake Maven dependency.
+- [ ] If using `jlink`/`jpackage`/containers, verified modules inside the **final image**.
+- [ ] Incubator warnings recorded; not masked by uncontrolled configuration.
 
-### Trước khi kết luận thành công
+### Before concluding success
 
-- [ ] Chương trình thực sự **compile + run** bằng đúng JDK 27.
-- [ ] Functional tests so vector với scalar ở nhiều input và kích thước.
-- [ ] Đã kiểm tra tail/masks và trường hợp mảng rỗng/nhỏ.
-- [ ] Phân biệt module **present**, **resolved** và **CPU acceleration**.
-- [ ] Benchmark được chạy bằng phương pháp phù hợp nếu performance là mục tiêu.
-- [ ] Có các kết quả riêng cho x64/AArch64/OS và virtualized environments theo support matrix.
-- [ ] Không đưa phụ thuộc incubator vào public stable API ngoài phạm vi đã chấp thuận.
-- [ ] Có owner, feature flag, rollback/disable policy và kế hoạch nâng JDK.
-- [ ] Job CI bắt buộc **fail closed**, không bỏ qua lỗi module một cách âm thầm.
+- [ ] Program actually **compiles + runs** on the exact JDK 27.
+- [ ] Functional tests compare vector against scalar across diverse inputs and sizes.
+- [ ] Verified tail/masks and empty/small array cases.
+- [ ] Distinguished module **present**, **resolved**, and **CPU acceleration**.
+- [ ] Benchmarks executed using proper methodology if performance is a goal.
+- [ ] Separate results collected for x64/AArch64/OS and virtualized environments per support matrix.
+- [ ] No incubator dependencies leaked into public stable APIs outside approved scope.
+- [ ] Owner, feature flag, rollback/disable policy, and JDK upgrade plan established.
+- [ ] Mandatory CI jobs **fail closed**, never silently ignoring module errors.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official references
 
-- [Java SE 27 — Module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html): tên module, exported package và trạng thái incubating.
-- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): Vector API (twelfth incubator), các preview features và thay đổi Java 27.
-- [OpenJDK — JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): mục tiêu và tiến trình incubation trong JDK 27.
-- [Java SE 27 — Vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html): SIMD, lanes, hardware limitations và platform optimization.
+- [Java SE 27 — Module jdk.incubator.vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html): module name, exported package, and incubating status.
+- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): Vector API (twelfth incubator), preview features, and Java 27 changes.
+- [OpenJDK — JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537): goals and incubation progress in JDK 27.
+- [Java SE 27 — Vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html): SIMD, lanes, hardware limitations, and platform optimization.
 - [Java SE 27 — IntVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html): `SPECIES_PREFERRED`, `fromArray`, `add`, `intoArray`.
 - [Java SE 27 — VectorSpecies](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html): `length`, `loopBound`, `vectorBitSize`, `indexInRange`.
-- [Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release` và `--add-modules` khi biên dịch.
+- [Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release` and `--add-modules` at compile time.
 - [Java SE 27 — java launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--add-modules`, `--list-modules`, `--describe-module`, `--dry-run`.
-- [Java SE 27 — ModuleFinder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/ModuleFinder.html): tìm system modules bằng Java API ổn định.
-- [Java SE 27 — ModuleLayer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ModuleLayer.html): `boot()` và `findModule`.
-- [Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): tùy chỉnh runtime modules và kiểm tra image.
-- [Gradle — Java Compatibility](https://docs.gradle.org/current/userguide/compatibility.html) và [Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): toolchains Java 27 và runtime flags trong `run`/start scripts.
-- [Maven Compiler Plugin — Compiler Arguments](https://maven.apache.org/plugins/maven-compiler-plugin/examples/pass-compiler-arguments.html): truyền `--add-modules` khi biên dịch.
-- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): JVM của unit tests và `argLine`.
+- [Java SE 27 — ModuleFinder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/ModuleFinder.html): inspecting system modules via stable Java APIs.
+- [Java SE 27 — ModuleLayer](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ModuleLayer.html): `boot()` and `findModule`.
+- [Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): customizing runtime modules and inspecting images.
+- [Gradle — Java Compatibility](https://docs.gradle.org/current/userguide/compatibility.html) and [Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): Java 27 toolchains and runtime flags in `run`/start scripts.
+- [Maven Compiler Plugin — Compiler Arguments](https://maven.apache.org/plugins/maven-compiler-plugin/examples/pass-compiler-arguments.html): passing `--add-modules` during compilation.
+- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): unit test JVM and `argLine`.
 
-**Kết luận:** Trong **Java 27**, `jdk.incubator.vector` là module thử nghiệm **đang được phân phối**, không phải API ổn định. Để dùng đúng, cần **xác minh module có trong JDK/runtime image**, resolve bằng `--add-modules` hoặc `requires` phù hợp, truyền cờ đúng cho **compile, tests và runtime**, và kiểm tra kết quả thực tế trên mỗi **JVM/OS/CPU mục tiêu**. Module hiện diện hay đã resolve **không đồng nghĩa SIMD chạy nhanh**: `SPECIES_PREFERRED` và benchmark chỉ là công cụ đánh giá. Trong hệ thống cần ổn định dài hạn, nên **cô lập incubator sau một ranh giới opt-in**, giữ implementation scalar không phụ thuộc module, có CI fail-closed, quyết định fallback và kế hoạch nâng phiên bản rõ ràng.
+**Conclusion:** In **Java 27**, `jdk.incubator.vector` is a shipped **experimental module**, not a stable API. To use it properly, **verify the module exists in the JDK/runtime image**, resolve it with `--add-modules` or `requires`, pass the proper flags to **compile, tests, and runtime**, and verify actual results on each **target JVM/OS/CPU**. Module presence or resolution **does not guarantee fast SIMD execution**: `SPECIES_PREFERRED` and benchmarks are merely evaluation tools. In systems requiring long-term stability, **isolate the incubator behind an opt-in boundary**, keep a module-free scalar implementation, enforce fail-closed CI, and maintain clear fallback and version-upgrade plans.

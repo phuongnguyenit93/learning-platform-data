@@ -1,66 +1,66 @@
-# `List.copyOf`: Khả năng tái sử dụng một danh sách nguồn phù hợp (Java 10+)
+# `List.copyOf`: Possible Reuse of a Suitable Source List (Java 10+)
 
-## 1. Vấn đề: `copyOf` có bắt buộc tạo một object mới không?
+## 1. The Question: Must `copyOf` Allocate a New Object?
 
-Từ **Java 10**, `java.util.List.copyOf(Collection<? extends E> coll)` tạo một danh sách **không thể sửa qua API List** (*unmodifiable list*) chứa các phần tử của collection nguồn theo **thứ tự duyệt** của nguồn. Đây là API vẫn được hỗ trợ trong các bản Java hiện hành.
+Since **Java 10**, `java.util.List.copyOf(Collection<? extends E> coll)` creates a list **that cannot be modified via the List API** (*unmodifiable list*) containing the elements of the source collection in the source's **iteration order**. This API continues to be supported in current Java releases.
 
-Một cách viết điển hình:
+A typical call looks like:
 
 ```java
 var source = java.util.List.of("Java", "Kotlin");
 var result = java.util.List.copyOf(source);
 ```
 
-`source` vốn đã là danh sách không sửa được, vì được tạo bởi `List.of`. **`List.copyOf` được phép tái sử dụng một danh sách nguồn phù hợp**, thay vì cấp phát và sao chép một cấu trúc mới không cần thiết.
+`source` is already an unmodifiable list, because it was created by `List.of`. **`List.copyOf` is permitted to reuse a suitable source list**, rather than unnecessarily allocating and copying a new structure.
 
-Điều này thường dẫn đến hai câu hỏi:
+This commonly leads to two questions:
 
-1. “`result` có phải chính là `source` không?” — **Không có bảo đảm về định danh tham chiếu**. Một triển khai có thể tái sử dụng, triển khai khác có thể tạo object mới. Đừng dựa vào `==` để viết logic.
-2. “Nếu nguồn là danh sách có thể thay đổi thì sao?” — Kết quả `List.copyOf` vẫn phải **không phản ánh các thay đổi cấu trúc của nguồn sau đó**. Vì vậy không được nhầm nó với một *unmodifiable view* đang được backing bởi danh sách có thể thay đổi.
+1. "Is `result` the exact same object as `source`?" — **There is no guarantee on reference identity**. One implementation may reuse it, while another may create a new object. Do not use `==` to write program logic.
+2. "What if the source is a mutable list?" — The `List.copyOf` result must still **not reflect subsequent structural modifications to the source**. Therefore, do not confuse it with an *unmodifiable view* backed by a mutable list.
 
-**Hợp đồng cần nhớ:** `List.copyOf` bảo đảm một kết quả không sửa được với các phần tử phù hợp; nó **không hứa một lần cấp phát object mới**, không hứa cùng identity với nguồn, và không sao chép sâu từng phần tử.
+**Contract to remember:** `List.copyOf` guarantees an unmodifiable result with the matching elements; it **does not promise allocating a new object**, does not promise the same identity as the source, and does not deep-copy individual elements.
 
-### Vì sao có quyền tái sử dụng?
+### Why Is Reuse Permitted?
 
-Nếu danh sách nguồn đã không thể bị thay đổi theo đúng hợp đồng cần thiết, việc tạo một bản sao cấu trúc chỉ để trả lại cùng các phần tử có thể là công việc thừa. Tài liệu API Java SE 26 nêu trong *Implementation Note* của `List.copyOf` rằng, khi collection đầu vào là một unmodifiable List, thao tác `copyOf` **thông thường sẽ không tạo bản sao**.
+If the source list already cannot be modified under the required contract, creating a structural copy merely to return the exact same elements can be redundant work. The Java SE 26 API documentation notes in the *Implementation Note* of `List.copyOf` that if the given collection is an unmodifiable List, `copyOf` **will generally not create a copy**.
 
-Chú ý phân biệt từ **“thông thường”** với **“luôn luôn”**: đây là một ghi chú về cách triển khai có thể tối ưu, **không phải lời bảo đảm identity** trong API. Lập trình viên cần dựa trên nội dung và hành vi, không suy đoán cách JDK phân bổ bộ nhớ.
+Pay attention to the distinction between **"generally"** and **"always"**: this is an implementation note about a possible optimization, **not an identity guarantee** in the API. Programmers should rely on contents and behavior, not speculate on how the JDK allocates memory.
 
-## 2. Hợp đồng chính xác của `List.copyOf`
+## 2. The Exact Contract of `List.copyOf`
 
-Chữ ký API, viết gọn:
+API signature, written concisely:
 
 ```java
 static <E> List<E> copyOf(Collection<? extends E> coll)
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Đầu vào là `Collection<? extends E>`, nên **không bắt buộc phải là `List`**. Có thể tạo một List từ Set hoặc một loại Collection khác.
-- Kết quả là `List<E>` chứa các phần tử theo **thứ tự iterator của collection đầu vào** tại thời điểm tạo.
-- Kết quả là **unmodifiable**: không thể thêm, xóa, thay thế phần tử thông qua API List của kết quả; những mutator tương ứng ném `UnsupportedOperationException`.
-- Nếu collection đầu vào được thay đổi **sau khi tạo bản sao**, kết quả không phản ánh sự thay đổi đó.
-- Collection đầu vào **không được là `null`** và **không được chứa phần tử `null`**: nếu vi phạm, `copyOf` ném `NullPointerException`.
-- Kiểu tham số `E` là generic, được trình biên dịch suy luận từ ngữ cảnh và kiểu phần tử của đầu vào; `var` vẫn nhận kiểu tĩnh đầy đủ như `List<String>`.
+- The input is `Collection<? extends E>`, so **it does not have to be a `List`**. You can create a List from a Set or another kind of Collection.
+- The result is a `List<E>` containing elements in the **iteration order of the input collection** at creation time.
+- The result is **unmodifiable**: you cannot add, remove, or replace elements through the result's List API; corresponding mutators throw `UnsupportedOperationException`.
+- If the input collection is modified **after the copy is created**, the result does not reflect those changes.
+- The input collection **must not be `null`** and **must not contain `null` elements**: if violated, `copyOf` throws `NullPointerException`.
+- The type parameter `E` is generic, inferred by the compiler from context and the input's element type; `var` still receives the full static type such as `List<String>`.
 
-Trong các bảo đảm trên **không có** yêu cầu “mỗi lần gọi trả về một object hoàn toàn mới”. Cũng không có yêu cầu phải trả về lớp triển khai như `ArrayList` hoặc một tên lớp nội bộ cụ thể.
+Among the guarantees above, **there is no** requirement that "every call returns a brand-new object." Nor is there any requirement to return a concrete implementation class like `ArrayList` or a specific internal class name.
 
-### So sánh các trường hợp nguồn
+### Comparing Source Cases
 
-| Nguồn truyền vào `List.copyOf` | Tính chất nguồn | Điều có thể tin cậy về kết quả |
+| Source passed to `List.copyOf` | Source properties | What you can rely on about the result |
 | --- | --- | --- |
-| `List.of("A", "B")` | Danh sách không sửa được và không có `null` | Kết quả có `["A", "B"]`, không sửa được; **có thể tái sử dụng nguồn**, identity không được bảo đảm |
-| `List.copyOf(other)` | Bản thân đã không sửa được, không `null` | Copy tiếp thường không cần cấp phát lại; chỉ tin vào nội dung/hợp đồng |
-| `new ArrayList<>(List.of("A","B"))` | Danh sách có thể thêm, xóa, thay thế | Kết quả không phản ánh các sửa đổi cấu trúc sau đó; không được coi là view nguồn |
-| `Collections.unmodifiableList(mutable)` | **View không sửa được** nhưng backing list vẫn có thể bị sửa | Kết quả của `copyOf` phải độc lập trước những sửa đổi cấu trúc tiếp theo của backing list |
-| `LinkedHashSet` có thứ tự duyệt | Collection không phải List | Kết quả List giữ thứ tự duyệt của set tại thời điểm copy; không được dựa vào kiểu triển khai cụ thể |
-| Collection chứa `null` | Không hợp lệ với `List.copyOf` | `NullPointerException`; không có kết quả hợp lệ |
+| `List.of("A", "B")` | Unmodifiable list with no `null` | Result has `["A", "B"]`, unmodifiable; **may reuse the source**, identity not guaranteed |
+| `List.copyOf(other)` | Already unmodifiable, no `null` | Copying again generally needs no reallocation; rely only on content/contract |
+| `new ArrayList<>(List.of("A","B"))` | List supporting add, remove, replace | Result does not reflect subsequent structural edits; must not be a view of source |
+| `Collections.unmodifiableList(mutable)` | **Unmodifiable view** whose backing list can still be modified | The result of `copyOf` must be independent of subsequent structural edits to the backing list |
+| `LinkedHashSet` with iteration order | Non-List collection | Resulting List preserves the set's iteration order at copy time; do not rely on concrete implementation type |
+| Collection containing `null` | Invalid for `List.copyOf` | `NullPointerException`; no valid result |
 
-**Điểm quan trọng:** câu “unmodifiable List thì thường tái sử dụng” không có nghĩa ta được phép bỏ qua phần backing có thể thay đổi của một wrapper, hoặc áp dụng máy móc cho **mọi** class tự triển khai `List`.
+**Key point:** the statement "an unmodifiable List is generally reused" does not mean you may ignore the mutable backing behind a wrapper, or mechanically apply that assumption to **every** custom `List` implementation.
 
-## 3. Trường hợp nguồn phù hợp: `List.of` và kết quả `copyOf`
+## 3. Suitable Source Case: `List.of` and `copyOf` Results
 
-### 3.1. Danh sách được tạo bởi `List.of`
+### 3.1. A List Created by `List.of`
 
 ```java
 var original = java.util.List.of("A", "B");
@@ -70,29 +70,29 @@ System.out.println(again);                 // [A, B]
 System.out.println(original.equals(again)); // true
 ```
 
-Giải thích:
+Explanation:
 
-- `List.of` từ Java 9 tạo danh sách không sửa được, không cho `null`.
-- `List.copyOf` có từ Java 10; nhận nguồn đã phù hợp này và có thể trả lại cùng một object.
-- Dù JDK hiện tại thực tế tái sử dụng hay không, **`equals` phải trả về `true`** vì nội dung và thứ tự phần tử giống nhau.
-- Kết quả không cho `add` hoặc `set`, kể cả khi được tái sử dụng.
+- `List.of` from Java 9 creates an unmodifiable list that disallows `null`.
+- `List.copyOf` is from Java 10; it accepts this already-compliant source and may return the same object.
+- Whether the current JDK actually reuses it or not, **`equals` must return `true`** because content and element order match.
+- The result does not allow `add` or `set`, even when reused.
 
-Cách viết **không nên dùng để khẳng định hành vi API**:
+Style **not to use to assert API behavior**:
 
 ```java
 var original = java.util.List.of("A", "B");
 var again = java.util.List.copyOf(original);
 
-// Không dùng điều kiện này để xác nhận copy thành công:
+// Do not use this condition to confirm copying succeeded:
 // if (again == original) { ... }
 
-// Cũng không được giả định luôn đúng:
+// Nor assume this is always true:
 // if (again != original) { ... }
 ```
 
-`==` so sánh **identity tham chiếu**, không phải nội dung. Nó là biểu thức Java hợp lệ, nhưng việc nhận được `true` hay `false` trên một runtime cụ thể **không đại diện cho một bảo đảm API**.
+`==` compares **reference identity**, not content. It is a valid Java expression, but getting `true` or `false` on a particular runtime **does not represent an API guarantee**.
 
-### 3.2. Sao chép nhiều lần có làm biến đổi nội dung không?
+### 3.2. Does Copying Multiple Times Alter Content?
 
 ```java
 var first = java.util.List.of("A", "B");
@@ -103,13 +103,13 @@ System.out.println(first.equals(second)); // true
 System.out.println(second.equals(third)); // true
 ```
 
-Các lần sao chép liên tiếp giữ cùng nội dung. Về mặt **giá trị**, thao tác giống một lần lặp lại không làm đổi kết quả; về mặt **định danh và cấp phát**, tài liệu không buộc `first`, `second` và `third` là cùng một object hay ba object khác nhau.
+Consecutive copies retain the same content. In terms of **value**, repeating the operation does not change the result; in terms of **identity and allocation**, the documentation neither forces `first`, `second`, and `third` to be the same object nor three distinct objects.
 
-Vì vậy, không tạo test kiểu “`copyOf(copyOf(x))` phải trả cùng reference với `copyOf(x)`”. Hãy kiểm thử đúng **hành vi công khai**.
+Therefore, do not write tests like "`copyOf(copyOf(x))` must return the same reference as `copyOf(x)`." Test the **public contract behavior**.
 
-## 4. Nguồn có thể sửa: `List.copyOf` phải giữ một snapshot cấu trúc
+## 4. Mutable Source: `List.copyOf` Must Keep a Structural Snapshot
 
-Xem trường hợp nguồn `ArrayList`:
+Consider an `ArrayList` source:
 
 ```java
 var source = new java.util.ArrayList<>(
@@ -123,13 +123,13 @@ System.out.println(source);   // [A, B, C]
 System.out.println(snapshot); // [A, B]
 ```
 
-`snapshot` là kết quả không sửa được chứa hai phần tử của nguồn tại thời điểm copy. Dù `source` có thể được sửa sau đó, `snapshot` không thể đột nhiên có thêm `"C"`.
+`snapshot` is an unmodifiable result holding the two elements of the source at copy time. Even though `source` can be modified afterward, `snapshot` cannot suddenly gain `"C"`.
 
-Điều này giải thích **ranh giới của tối ưu tái sử dụng**: `copyOf` không thể trả về một alias cho danh sách mutable mà việc thay đổi nguồn về sau khiến kết quả thay đổi, vì như vậy vi phạm hợp đồng của `copyOf`.
+This explains **the boundary of the reuse optimization**: `copyOf` cannot return an alias to a mutable list where later source edits cause the result to change, because that would violate the `copyOf` contract.
 
-### Không nhầm snapshot với unmodifiable view
+### Do Not Confuse a Snapshot with an Unmodifiable View
 
-`Collections.unmodifiableList` có một vai trò khác: nó trả về **view không sửa được** của một List, nhưng view vẫn được **backing** bởi danh sách gốc.
+`Collections.unmodifiableList` serves a different role: it returns an **unmodifiable view** of a List, yet the view remains **backed** by the original list.
 
 ```java
 var source = new java.util.ArrayList<>(
@@ -144,16 +144,16 @@ System.out.println(view);     // [A, B, C]
 System.out.println(snapshot); // [A, B]
 ```
 
-Cả `view.add(...)` và `snapshot.add(...)` đều bị từ chối, nhưng:
+Both `view.add(...)` and `snapshot.add(...)` are rejected, yet:
 
-- `view` hiển thị `C` vì backing `source` đã thay đổi.
-- `snapshot` **không** hiển thị `C`; `copyOf` phải bảo toàn hành vi độc lập với sửa đổi cấu trúc nguồn sau đó.
+- `view` shows `C` because the backing `source` changed.
+- `snapshot` does **not** show `C`; `copyOf` must preserve behavior independent of subsequent structural source edits.
 
-Vì vậy, đừng viết quy tắc sai là **“hễ object nguồn từ chối add thì `copyOf` chắc chắn trả lại cùng tham chiếu”**. Một unmodifiable view có thể bị thay đổi nội dung gián tiếp; điều này khác với một danh sách vốn không có backing mutable được phép thay đổi.
+Therefore, do not invent the false rule **"whenever a source object rejects `add`, `copyOf` definitely returns the same reference."** An unmodifiable view can have its contents changed indirectly; that differs from a list that has no mutable backing permitted to change.
 
-## 5. Tái sử dụng object khác với sao chép sâu phần tử
+## 5. Reusing an Object Differs from Deep-Copying Elements
 
-Giả sử các phần tử của danh sách là object mutable:
+Suppose the list's elements are mutable objects:
 
 ```java
 class Note {
@@ -164,7 +164,7 @@ class Note {
 }
 ```
 
-Nếu có một object `Note` được lưu trong danh sách:
+If a `Note` object is stored in the list:
 
 ```java
 var note = new Note("old");
@@ -176,22 +176,22 @@ note.text = "new";
 System.out.println(result.get(0).text); // new
 ```
 
-Hai đoạn mã trên là **minh họa phải đặt trong ngữ cảnh Java hợp lệ** (ví dụ `Note` được khai báo trong lớp, các lệnh ở trong phương thức); chương trình độc lập đầy đủ ở phần 9.
+The two snippets above are **illustrative and must be placed in valid Java context** (e.g. `Note` declared inside a class, statements inside a method); the full standalone program is in section 9.
 
-`List.copyOf` **không thực hiện deep copy**. Nó giữ các **tham chiếu phần tử**, chứ không tự tạo clone cho mỗi `Note`. Vì vậy:
+`List.copyOf` **does not perform a deep copy**. It holds **element references**, rather than cloning each `Note`. Consequently:
 
-- Kết quả không cho thay thế phần tử tại vị trí bằng `set`.
-- Nhưng nếu có tham chiếu đến object phần tử và object đó cho phép thay đổi trạng thái, trạng thái mới vẫn quan sát được qua kết quả.
-- Dù `copyOf` **có tạo cấu trúc mới**, điều đó cũng **không** đồng nghĩa phần tử được nhân bản.
-- Tối ưu tái sử dụng cả object List (nếu nguồn phù hợp) là một vấn đề khác với việc chia sẻ reference của các **phần tử**.
+- The result forbids replacing an element at a position with `set`.
+- However, if a reference to the element object exists and that object permits state modification, the new state is still observed through the result.
+- Even if `copyOf` **allocates a new structure**, that still does **not** mean elements are cloned.
+- The optimization of reusing the whole List object (when the source is suitable) is a separate matter from sharing references to **elements**.
 
-Khi cần một snapshot **bất biến sâu về mặt nghiệp vụ**, hãy dùng phần tử bất biến hoặc chuyển từng phần tử thành một đại diện bất biến; `List.copyOf` một mình không bảo đảm điều đó.
+When a snapshot must be **deeply immutable for business logic**, use immutable elements or transform each element into an immutable representation; `List.copyOf` alone does not guarantee that.
 
-## 6. Kết quả là value-based: không dựa vào identity
+## 6. Results Are Value-Based: Do Not Rely on Identity
 
-Các danh sách do `List.of` và `List.copyOf` tạo ra là **value-based instances** theo tài liệu `List` hiện hành. Điều này cho phép nhà triển khai tạo mới hoặc tái sử dụng một instance tùy ý.
+Lists created by `List.of` and `List.copyOf` are **value-based instances** per current `List` documentation. This allows implementers to allocate a new instance or reuse an existing one at will.
 
-Những cách làm phù hợp:
+Appropriate usage:
 
 ```java
 var a = java.util.List.of("Java", "Kotlin");
@@ -202,37 +202,37 @@ int count = b.size();             // 2
 String first = b.get(0);          // "Java"
 ```
 
-Những giả định **không an toàn**:
+**Unsafe** assumptions:
 
-- Dùng `a == b` hoặc `a != b` như hợp đồng để kiểm tra `copyOf` đã hoạt động hay đã tạo bộ nhớ mới.
-- Dựa vào `System.identityHashCode(b)` để suy ra cache, tính duy nhất hay số lần cấp phát.
-- Sử dụng một instance value-based làm monitor khóa trong `synchronized (b)`. Tài liệu cảnh báo không dùng value-based objects cho đồng bộ, vì hành vi có thể không đoán trước.
-- Ép kiểu kết quả sang một lớp nội bộ hay so sánh `b.getClass().getName()` với tên triển khai cụ thể.
+- Using `a == b` or `a != b` as a contract to test whether `copyOf` worked or allocated new memory.
+- Relying on `System.identityHashCode(b)` to infer caching, uniqueness, or allocation counts.
+- Using a value-based instance as a lock monitor in `synchronized (b)`. Documentation warns against using value-based objects for synchronization, because behavior can be unpredictable.
+- Casting the result to an internal class or comparing `b.getClass().getName()` against a concrete implementation name.
 
-**Đúng mục đích:** `equals` và `hashCode` để so sánh nội dung, cùng `List` interface và các method chuẩn để truy cập dữ liệu. Lớp nội bộ, identity và cơ chế tối ưu không thuộc hợp đồng mà ứng dụng nên bám vào.
+**Intended use:** `equals` and `hashCode` for comparing contents, along with the `List` interface and standard methods for accessing data. Internal classes, identity, and optimization mechanisms are not part of the contract applications should depend on.
 
-Nếu thật sự cần một đối tượng khác có identity do ứng dụng kiểm soát, hãy xây dựng object riêng với vòng đời và quy ước rõ ràng; **đừng dựa vào `List.copyOf` để buộc tạo một tham chiếu mới**.
+If you truly need a distinct object with application-controlled identity, construct a dedicated object with explicit lifecycle and conventions; **do not rely on `List.copyOf` to force creating a new reference**.
 
-## 7. Điều kiện của một nguồn “phù hợp” và những ranh giới cần biết
+## 7. Conditions for a "Suitable" Source and Boundaries to Know
 
-### 7.1. Nguồn phải không có `null`
+### 7.1. Source Must Have No `null`
 
 ```java
-// java.util.List.copyOf(null); // Ném NullPointerException
+// java.util.List.copyOf(null); // Throws NullPointerException
 
 var source = java.util.Arrays.asList("A", null);
-// var result = java.util.List.copyOf(source); // Ném NullPointerException
+// var result = java.util.List.copyOf(source); // Throws NullPointerException
 ```
 
-Không nên cho rằng “nguồn không sửa được” sẽ vượt qua quy tắc `null`. Một số wrapper hoặc loại List khác có thể không cho sửa qua reference nhưng vẫn chứa `null`; `List.copyOf` vẫn phải áp dụng hợp đồng không chứa `null`.
+Do not assume an "unmodifiable source" bypasses the `null` rule. Some wrappers or other List types may disallow edits through a reference while still containing `null`; `List.copyOf` must still enforce the null-free contract.
 
-### 7.2. Không được suy luận từ tên class hoặc interface
+### 7.2. Do Not Infer from Class or Interface Names
 
-Ngay cả khi một object có kiểu tĩnh `List<String>` và không hỗ trợ `add`, lập trình viên vẫn không thể kết luận rằng Java **bắt buộc** trả lại cùng object từ `copyOf`. Quyền tối ưu là chi tiết của triển khai phù hợp với hợp đồng, không phải một phép kiểm tra dựa trên tên class.
+Even if an object has static type `List<String>` and does not support `add`, programmers still cannot conclude that Java **must** return the same object from `copyOf`. The permission to optimize is an implementation detail compliant with the contract, not a check based on class names.
 
-Không có yêu cầu rằng output phải là `ArrayList`, `LinkedList`, hay class nội bộ cụ thể. **Kiểu tĩnh** của `List.copyOf` là `List<E>`.
+There is no requirement that output be `ArrayList`, `LinkedList`, or a specific internal class. The **static type** of `List.copyOf` is `List<E>`.
 
-### 7.3. Thứ tự của kết quả đến từ iterator nguồn
+### 7.3. Order of the Result Comes from the Source Iterator
 
 ```java
 var orderedSet = new java.util.LinkedHashSet<>(
@@ -243,40 +243,40 @@ var list = java.util.List.copyOf(orderedSet);
 System.out.println(list); // [Z, A]
 ```
 
-`LinkedHashSet` bảo đảm thứ tự duyệt theo thứ tự thêm trong trường hợp minh họa này, nên `List.copyOf` giữ thứ tự đó.
+`LinkedHashSet` guarantees iteration order follows insertion order in this illustrative case, so `List.copyOf` preserves that order.
 
-Với một Set **không có bảo đảm thứ tự**, ví dụ `Set.of("Z", "A")`, `List.copyOf` sẽ lấy theo **thứ tự iterator tại thời điểm sao chép**, nhưng **không được hứa** kết quả luôn là `["Z", "A"]`. Nếu ứng dụng cần thứ tự cố định, sắp xếp hoặc dùng nguồn có thứ tự được đặc tả rõ.
+With a Set **that does not guarantee order**, such as `Set.of("Z", "A")`, `List.copyOf` takes **the iterator order at copy time**, without promising the result will always be `["Z", "A"]`. If the application needs a fixed order, sort or use a source with clearly specified ordering.
 
-### 7.4. Không phải phép sao chụp đồng bộ xuyên luồng
+### 7.4. Not a Cross-Thread Synchronized Snapshot
 
-`List.copyOf` không phải công cụ thực hiện một **atomic snapshot** của một collection đang bị luồng khác sửa đồng thời. Nếu dữ liệu nguồn có thể thay đổi trong khi copy, phải áp dụng quy tắc đồng bộ/thiết kế concurrency của nguồn, hoặc xây dựng một snapshot ổn định trước.
+`List.copyOf` is not a tool for performing an **atomic snapshot** of a collection being concurrently modified by another thread. If source data can change during copying, apply the source's synchronization/concurrency rules, or construct a stable snapshot beforehand.
 
-Hợp đồng “thay đổi nguồn **sau khi** tạo kết quả không ảnh hưởng kết quả” không có nghĩa “vừa đọc vừa bị sửa cũng tự động an toàn”. Đây là hai thời điểm khác nhau.
+The contract "source edits **after** creating the result do not affect the result" does not mean "concurrent reads and edits are automatically safe." Those are two different points in time.
 
-## 8. `var` và kiểu generic trong kết quả `List.copyOf`
+## 8. `var` and Generic Types in the `List.copyOf` Result
 
-`List.copyOf` trả về một `List<E>`; dùng `var` không biến nó thành kiểu động hay kiểu nội bộ của JDK.
+`List.copyOf` returns a `List<E>`; using `var` does not turn it into a dynamic type or an internal JDK type.
 
 ```java
 var source = java.util.List.of("Java", "Kotlin"); // List<String>
 var copied = java.util.List.copyOf(source);       // List<String>
 ```
 
-Trình biên dịch suy luận `E = String` từ `source`; `var copied` có kiểu tĩnh `List<String>`. Do đó:
+The compiler infers `E = String` from `source`; `var copied` has static type `List<String>`. Therefore:
 
 ```java
-String first = copied.get(0); // Hợp lệ, first là "Java"
-// copied.add(42);            // Sai kiểu generic tại compile time
-// copied.add("C");           // Biên dịch được, nhưng chạy sẽ ném UnsupportedOperationException
+String first = copied.get(0); // Valid, first is "Java"
+// copied.add(42);            // Generic type error at compile time
+// copied.add("C");           // Compiles, but throws UnsupportedOperationException at runtime
 ```
 
-Ở dòng `copied.add(42)`, Java bác bỏ vì `42` không phù hợp với `String`; ở dòng `copied.add("C")`, Java vẫn cho biên dịch vì phương thức `List.add` có trong interface, nhưng collection kết quả là unmodifiable nên thao tác khi chạy thất bại.
+On `copied.add(42)`, Java rejects it because `42` is incompatible with `String`; on `copied.add("C")`, Java still compiles it because `List.add` exists on the interface, yet the resulting collection is unmodifiable so the runtime operation fails.
 
-**Phân biệt compile-time với runtime:** generic kiểm tra **kiểu phần tử**, còn hợp đồng unmodifiable giới hạn **khả năng thay đổi**. Tối ưu tái sử dụng instance không tác động đến hai quy tắc này.
+**Distinguish compile-time from runtime:** generics check **element types**, whereas the unmodifiable contract restricts **mutability**. The instance-reuse optimization does not affect either rule.
 
-## 9. Ví dụ Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Example
 
-Lưu mã sau trong tệp **`ListCopyReuseDemo.java`**:
+Save the following code in **`ListCopyReuseDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -294,12 +294,12 @@ public class ListCopyReuseDemo {
     }
 
     public static void main(String[] args) {
-        // Nguồn đã không sửa được: copyOf có thể tái sử dụng.
+        // Source is already unmodifiable: copyOf may reuse it.
         var source = List.of("Java", "Kotlin");
         var copied = List.copyOf(source);
         System.out.println("sameContent=" + copied.equals(source));
 
-        // View không sửa được nhưng backing vẫn mutable.
+        // Unmodifiable view whose backing is still mutable.
         var mutable = new ArrayList<>(List.of("A", "B"));
         var view = Collections.unmodifiableList(mutable);
         var snapshot = List.copyOf(view);
@@ -307,13 +307,13 @@ public class ListCopyReuseDemo {
         System.out.println("snapshot=" + snapshot);
         System.out.println("view=" + view);
 
-        // Không copy sâu phần tử mutable.
+        // Does not deep-copy mutable elements.
         var originalNote = new Note("old");
         var noteCopy = List.copyOf(List.of(originalNote));
         originalNote.text = "new";
         System.out.println("shallowElement=" + noteCopy.get(0).text);
 
-        // copyOf lấy thứ tự theo iterator của Collection nguồn.
+        // copyOf takes order from the source Collection's iterator.
         var ordered = new LinkedHashSet<>(List.of("Z", "A"));
         var orderedCopy = List.copyOf(ordered);
         System.out.println("fromSet=" + orderedCopy);
@@ -333,14 +333,14 @@ public class ListCopyReuseDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ```bash
 javac --release 17 -encoding UTF-8 ListCopyReuseDemo.java
 java ListCopyReuseDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 sameContent=true
@@ -352,29 +352,29 @@ nullRejected=true
 addRejected=true
 ```
 
-Giải thích:
+Explanation:
 
-1. `source.equals(copied)` đúng vì danh sách có cùng nội dung và thứ tự. Chương trình **cố ý không in `source == copied`** vì identity không được API bảo đảm.
-2. `snapshot` giữ `[A, B]` sau khi backing list thêm `C`; `view` nhìn thấy `[A, B, C]`. Đây là minh chứng về sự khác nhau giữa copy độc lập cấu trúc và unmodifiable view.
-3. `shallowElement=new` vì object `Note` được chia sẻ qua tham chiếu phần tử, không được deep-copy.
-4. `fromSet=[Z, A]` do `LinkedHashSet` của ví dụ có thứ tự duyệt được quy định theo thứ tự thêm.
-5. `List.copyOf` từ chối `null` và kết quả không cho gọi `add`.
+1. `source.equals(copied)` is true because the lists have identical content and order. The program **intentionally does not print `source == copied`** because identity is not guaranteed by the API.
+2. `snapshot` keeps `[A, B]` after the backing list adds `C`; `view` sees `[A, B, C]`. This demonstrates the difference between a structurally independent copy and an unmodifiable view.
+3. `shallowElement=new` because the `Note` object is shared via element reference, not deep-copied.
+4. `fromSet=[Z, A]` because the `LinkedHashSet` in the example has an iteration order defined by insertion order.
+5. `List.copyOf` rejects `null`, and the result disallows calling `add`.
 
-Chương trình chỉ sử dụng API Java SE còn hiệu lực và các cú pháp chính thức, không cần preview feature.
+The program uses only active Java SE APIs and official syntax, requiring no preview features.
 
-## 10. Lựa chọn API theo yêu cầu thực tế
+## 10. Choosing an API Based on Real-World Needs
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Commonly appropriate choice | Reason |
 | --- | --- | --- |
-| Danh sách hằng, không có `null` | `List.of(...)` | Tạo trực tiếp unmodifiable List |
-| Trả snapshot không sửa được từ collection mutable | `List.copyOf(source)` | Tách cấu trúc kết quả khỏi những lần sửa nguồn sau đó |
-| Chuẩn hóa một List vốn đã unmodifiable | `List.copyOf(source)` | Đảm bảo hợp đồng output; triển khai có thể tối ưu tái sử dụng |
-| View không sửa được nhưng phản ánh thay đổi của nguồn | `Collections.unmodifiableList(source)` | Wrapper view backing bởi nguồn; không phải snapshot |
-| Danh sách cần thêm/xóa phần tử | `new ArrayList<>(source)` | Chủ động tạo danh sách có thể thay đổi |
-| Cần giữ bất biến cả trạng thái phần tử | Copy/biến đổi từng phần tử sang kiểu immutable thích hợp, rồi `List.copyOf` | `copyOf` không thực hiện deep copy |
-| Cần một object có identity riêng cho đồng bộ | Object/lock được thiết kế riêng | `List.copyOf` không phải công cụ tạo identity |
+| Constant list, no `null` | `List.of(...)` | Directly creates an unmodifiable List |
+| Return an unmodifiable snapshot from a mutable collection | `List.copyOf(source)` | Detaches result structure from later source edits |
+| Normalize a List that may already be unmodifiable | `List.copyOf(source)` | Guarantees output contract; implementation may optimize via reuse |
+| Unmodifiable view that reflects source changes | `Collections.unmodifiableList(source)` | View wrapper backed by source; not a snapshot |
+| List needing additions/removals | `new ArrayList<>(source)` | Explicitly creates a modifiable list |
+| Keep element state immutable too | Copy/transform each element to an appropriate immutable type, then `List.copyOf` | `copyOf` does not perform a deep copy |
+| Need an object with dedicated identity for synchronization | Dedicated object/lock | `List.copyOf` is not a tool for creating identity |
 
-Ví dụ khi trả kết quả cho nơi khác:
+Example when returning a result to another component:
 
 ```java
 public java.util.List<String> getSnapshot(java.util.Collection<String> source) {
@@ -382,73 +382,73 @@ public java.util.List<String> getSnapshot(java.util.Collection<String> source) {
 }
 ```
 
-Đây là một **phương thức Java hợp lệ trong một lớp**; chữ ký `List<String>` diễn đạt điều người dùng API được phép phụ thuộc. Nơi gọi không phải và không nên biết kết quả được tái sử dụng hay được cấp phát mới.
+This is a **valid Java method inside a class**; the `List<String>` signature states what API users are allowed to depend on. Callers do not need to—and should not—know whether the result was reused or newly allocated.
 
-### Có nên lo tối ưu cấp phát thủ công?
+### Should You Worry About Manual Allocation Optimization?
 
-Nếu nguồn đã không sửa được, dùng `List.copyOf(source)` có thể có lợi khi API muốn chuẩn hóa kết quả mà không nhất thiết sao chép dữ liệu. Tuy nhiên, **đừng tuyên bố số lần cấp phát, độ phức tạp thời gian hay hiệu quả bộ nhớ cụ thể trên mọi JDK** khi chưa có yêu cầu hiệu năng và phép đo đáng tin trên runtime mục tiêu.
+If the source is already unmodifiable, using `List.copyOf(source)` can be advantageous when an API wants to normalize the result without necessarily copying data. However, **do not claim specific allocation counts, time complexity, or memory efficiency across all JDKs** without performance requirements and reliable measurements on the target runtime.
 
-Đối với API công khai, ưu tiên đúng **hợp đồng nội dung, tính không sửa được, quy tắc `null` và chia sẻ reference phần tử**; mọi tối ưu bên trong là quyền của nhà triển khai Java.
+For public APIs, prioritize **content contract, unmodifiability, `null` rules, and element reference sharing**; any internal optimization is the prerogative of the Java implementer.
 
-## 11. Các lỗi tư duy phổ biến
+## 11. Common Mental Mistakes
 
-**Lỗi 1: “Tên là `copyOf`, vậy chắc chắn `result != source`.”**  
-Sai. `copyOf` có thể tái sử dụng danh sách nguồn phù hợp. Kiểm tra bằng `equals` hoặc dữ liệu mong muốn thay vì so tham chiếu.
+**Mistake 1: "The name is `copyOf`, so surely `result != source`."**  
+False. `copyOf` can reuse a suitable source list. Check using `equals` or expected data rather than comparing references.
 
-**Lỗi 2: “`result == source` đúng trên máy tôi, vậy luôn đúng.”**  
-Sai. Ghi chú tối ưu không phải hợp đồng identity. Kết quả `==` không nên quyết định nghiệp vụ hay test.
+**Mistake 2: "`result == source` passed on my machine, so it always holds."**  
+False. An optimization note is not an identity contract. `==` results should not drive business logic or tests.
 
-**Lỗi 3: “Bất cứ List nào không gọi được `add` đều có thể tái sử dụng trực tiếp.”**  
-Sai. `Collections.unmodifiableList(mutable)` là view backing bởi danh sách mutable; `List.copyOf` phải đảm bảo kết quả không phản ánh sửa đổi của nguồn sau khi copy.
+**Mistake 3: "Any List where `add` fails can be reused directly."**  
+False. `Collections.unmodifiableList(mutable)` is a view backed by a mutable list; `List.copyOf` must ensure the result does not reflect source modifications after copying.
 
-**Lỗi 4: “`copyOf` tạo bản sao sâu, nên thay đổi phần tử không thấy.”**  
-Sai. Nó chia sẻ tham chiếu phần tử; muốn bất biến sâu cần thiết kế riêng.
+**Mistake 4: "`copyOf` makes a deep copy, so element edits are hidden."**  
+False. It shares element references; deep immutability requires separate design.
 
-**Lỗi 5: “`copyOf` tự cho phép phần tử `null` vì đầu vào là List.”**  
-Sai. Nguồn hoặc phần tử `null` gây `NullPointerException`.
+**Mistake 5: "`copyOf` permits `null` elements because the input is a List."**  
+False. A `null` source or element causes `NullPointerException`.
 
-**Lỗi 6: “`var` suy ra class triển khai của `List.copyOf`.”**  
-Sai. Kiểu tĩnh của lời gọi là `List<E>`; `var` nhận đúng kiểu đó, không phải một lớp nội bộ cụ thể của JDK.
+**Mistake 6: "`var` infers the implementation class of `List.copyOf`."**  
+False. The static type of the call is `List<E>`; `var` receives that exact type, not a specific internal JDK class.
 
-**Lỗi 7: “`List.copyOf` từ Set luôn trả List theo thứ tự tôi viết literal Set.”**  
-Sai. Nó giữ thứ tự **iterator thực tế của nguồn**; nếu nguồn không bảo đảm thứ tự, kết quả cũng không hứa một thứ tự cố định giữa các lần gọi.
+**Mistake 7: "`List.copyOf` from a Set always returns a List in the order I wrote the Set literal."**  
+False. It preserves the **actual iterator order of the source**; if the source does not guarantee order, the result does not promise a fixed order across runs either.
 
-**Lỗi 8: “Có `copyOf` là an toàn khi nguồn đang bị sửa đồng thời.”**  
-Sai. API không biến việc duyệt collection đồng thời với sửa đổi thành snapshot nguyên tử; cần kiểm soát concurrency của nguồn.
+**Mistake 8: "Using `copyOf` makes it safe while the source is being edited concurrently."**  
+False. The API does not turn concurrent collection traversal and mutation into an atomic snapshot; source concurrency must be controlled.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Vì sao `List.copyOf(List.of("A"))` có thể không cần tạo một object List mới?  
-**Đáp án:** Nguồn vốn không sửa được và đáp ứng hợp đồng của kết quả. Có thể tái sử dụng nhưng API không bảo đảm identity.
+**Question 1.** Why might `List.copyOf(List.of("A"))` not need to create a new List object?  
+**Answer:** The source is already unmodifiable and satisfies the result contract. Reuse is possible, though the API does not guarantee identity.
 
-**Câu 2.** `var a = List.of("A"); var b = List.copyOf(a);` — có nên assert `a == b` không?  
-**Đáp án:** Không. Đó là kiểm tra identity mà factory không bảo đảm. Nên assert `a.equals(b)` và hành vi không sửa được nếu cần.
+**Question 2.** `var a = List.of("A"); var b = List.copyOf(a);` — should you assert `a == b`?  
+**Answer:** No. That tests identity, which the factory does not guarantee. Assert `a.equals(b)` and unmodifiable behavior if needed.
 
-**Câu 3.** `var view = Collections.unmodifiableList(mutable); var copy = List.copyOf(view);`; sau đó thêm phần tử vào `mutable`. `copy` có thấy phần tử mới không?  
-**Đáp án:** Không. `copyOf` phải bảo toàn cấu trúc kết quả khỏi sửa đổi nguồn sau khi copy; `view` thì có thể phản ánh vì là wrapper backing bởi nguồn.
+**Question 3.** `var view = Collections.unmodifiableList(mutable); var copy = List.copyOf(view);`; then an element is added to `mutable`. Does `copy` see the new element?  
+**Answer:** No. `copyOf` must preserve the resulting structure against post-copy source modifications; `view` can reflect them because it is a wrapper backed by the source.
 
-**Câu 4.** `List.copyOf` có tự clone các đối tượng mutable đang là phần tử không?  
-**Đáp án:** Không. Kết quả chứa các reference đến phần tử; thay đổi trạng thái object có thể nhìn thấy ở cả nguồn và kết quả.
+**Question 4.** Does `List.copyOf` automatically clone mutable objects that are elements?  
+**Answer:** No. The result holds references to elements; object state changes can be visible in both source and result.
 
-**Câu 5.** `List.copyOf(Arrays.asList("A", null))` có trả về một List mới không?  
-**Đáp án:** Không. Lời gọi ném `NullPointerException` vì `copyOf` không cho phép phần tử `null`.
+**Question 5.** Does `List.copyOf(Arrays.asList("A", null))` return a new List?  
+**Answer:** No. The call throws `NullPointerException` because `copyOf` does not allow `null` elements.
 
-**Câu 6.** `var result = List.copyOf(List.of("X"));` có kiểu tĩnh gì?  
-**Đáp án:** `List<String>`. `var` suy ra kiểu từ generic method; không suy ra tên lớp triển khai nội bộ.
+**Question 6.** What static type does `var result = List.copyOf(List.of("X"));` have?  
+**Answer:** `List<String>`. `var` infers the type from the generic method; it does not infer an internal implementation class name.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **`List.copyOf` (Java 10+)** tạo unmodifiable List chứa các phần tử theo thứ tự duyệt của nguồn.
-- Nếu nguồn là một **unmodifiable List phù hợp**, Java thường có thể **tái sử dụng** nó; điều này **không** hứa kết quả và nguồn luôn là cùng một tham chiếu.
-- Các kết quả `List.copyOf` là **value-based**: không dùng identity để so sánh nội dung, đồng bộ hay xác nhận số object đã cấp phát.
-- Nếu nguồn là mutable collection hoặc mutable-backed view, kết quả `copyOf` không được phản ánh sửa đổi cấu trúc nguồn **sau** khi tạo.
-- `Collections.unmodifiableList` là **view**, không giống snapshot `copyOf`.
-- `copyOf` **không deep-copy** phần tử, từ chối `null`, và không tự đồng bộ hóa khi nguồn bị sửa đồng thời.
-- Dùng `equals`/`hashCode`, các phương thức `List` và hợp đồng nội dung; tránh phụ thuộc tên class nội bộ hoặc kết quả `==`.
+- **`List.copyOf` (Java 10+)** creates an unmodifiable List containing elements in the source's iteration order.
+- If the source is a **suitable unmodifiable List**, Java can generally **reuse** it; this does **not** promise the result and source are always the same reference.
+- `List.copyOf` results are **value-based**: do not use identity to compare contents, synchronize, or verify how many objects were allocated.
+- If the source is a mutable collection or mutable-backed view, the `copyOf` result must not reflect structural source edits made **after** creation.
+- `Collections.unmodifiableList` is a **view**, unlike a `copyOf` snapshot.
+- `copyOf` **does not deep-copy** elements, rejects `null`, and does not automatically synchronize when the source is edited concurrently.
+- Use `equals`/`hashCode`, `List` methods, and the content contract; avoid relying on internal class names or `==` outcomes.
 
-## Tài liệu chính thức còn áp dụng
+## Official Currently Applicable References
 
-- Java SE 26 — `List.copyOf`: hợp đồng kết quả, quy tắc `null`, ghi chú về khả năng tái sử dụng unmodifiable List, value-based instances: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)
-- Java SE 26 — *Creating Unmodifiable Lists, Sets, and Maps*: so sánh `copyOf`, snapshot và unmodifiable view: https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html
-- Java SE 26 — `Collections.unmodifiableList`: view được backing bởi nguồn: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)
+- Java SE 26 — `List.copyOf`: result contract, `null` rules, note on possible reuse of unmodifiable Lists, value-based instances: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)
+- Java SE 26 — *Creating Unmodifiable Lists, Sets, and Maps*: comparing `copyOf`, snapshots, and unmodifiable views: https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html
+- Java SE 26 — `Collections.unmodifiableList`: view backed by the source: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)
 - OpenJDK JEP 269 — Convenience Factory Methods for Collections: https://openjdk.org/jeps/269

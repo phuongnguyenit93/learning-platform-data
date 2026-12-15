@@ -1,17 +1,17 @@
-# Đọc ghi byte stream và thiết kế ranh giới thông điệp
+# Reading/Writing Byte Streams and Designing Message Boundaries
 
-## 1. Unix-domain socket cung cấp byte stream
+## 1. Unix-Domain Sockets Provide a Byte Stream
 
-Unix-domain socket cho phép các tiến trình trên cùng một máy giao tiếp qua socket gắn với địa chỉ trong hệ thống tệp. Từ Java 16, Java NIO cung cấp API chuẩn để tạo địa chỉ và mở socket theo giao thức UNIX thông qua JEP 380.
+Unix-domain sockets enable processes on the same machine to communicate via sockets bound to addresses in the filesystem. Since Java 16, Java NIO provides standard APIs to create addresses and open sockets under the UNIX protocol family via JEP 380.
 
-Các lớp thường dùng:
+Commonly used classes:
 
-- `UnixDomainSocketAddress` biểu diễn địa chỉ socket từ một `Path`.
-- `ServerSocketChannel` lắng nghe kết nối đến.
-- `SocketChannel` đại diện kết nối hai chiều để đọc và ghi dữ liệu.
-- `StandardProtocolFamily.UNIX` chọn họ giao thức Unix-domain.
+- `UnixDomainSocketAddress` represents a socket address from a `Path`.
+- `ServerSocketChannel` listens for incoming connections.
+- `SocketChannel` represents a bidirectional connection for reading and writing data.
+- `StandardProtocolFamily.UNIX` selects the Unix-domain protocol family.
 
-Ví dụ tạo địa chỉ:
+Example creating an address:
 
 ~~~java
 import java.net.UnixDomainSocketAddress;
@@ -21,23 +21,23 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(Path.of("/tmp/orders.sock"));
 ~~~
 
-Khi kết nối đã được thiết lập, `SocketChannel` cung cấp luồng byte hai chiều. Ứng dụng có thể đọc và ghi byte bằng `ByteBuffer` tương tự cách làm với socket stream khác.
+Once the connection is established, `SocketChannel` provides a bidirectional byte stream. Applications can read and write bytes using `ByteBuffer` similarly to other stream sockets.
 
-Điểm quan trọng: byte stream không giữ ranh giới message. Nếu sender gọi write một lần để gửi một message, receiver có thể nhận dữ liệu qua nhiều lần read; ngược lại, một lần read có thể nhận dữ liệu thuộc nhiều lần write. Vì vậy, ứng dụng phải tự định nghĩa cách nhận biết điểm kết thúc của từng message.
+Key point: a byte stream does not preserve message boundaries. If the sender calls write once to send one message, the receiver may receive the data across multiple reads; conversely, a single read may receive data from multiple writes. Therefore, the application must define how to recognize the end of each message.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Mở và sử dụng Unix-domain socket bằng Java NIO.
-- Hiểu sự khác nhau giữa byte stream và message.
-- Nhận biết partial read và partial write.
-- Thiết kế framing để phân tách các message.
-- Dùng length-prefix, delimiter hoặc fixed-size message đúng trường hợp.
-- Xử lý EOF, message bị cắt cụt và kích thước không hợp lệ.
-- Xây dựng giao thức đọc ghi có giới hạn kích thước và xử lý trạng thái buffer chính xác.
+- Open and use Unix-domain sockets with Java NIO.
+- Understand the difference between a byte stream and a message.
+- Recognize partial reads and partial writes.
+- Design framing to separate messages.
+- Use length-prefix, delimiter, or fixed-size messages in the right scenarios.
+- Handle EOF, truncated messages, and invalid sizes.
+- Build a read/write protocol with size limits and proper buffer state management.
 
-## 2. Mở kết nối Unix-domain socket
+## 2. Opening a Unix-Domain Socket Connection
 
-Server tạo `ServerSocketChannel` với họ giao thức UNIX, bind vào một địa chỉ rồi chờ client:
+The server creates a `ServerSocketChannel` with the UNIX protocol family, binds to an address, and waits for a client:
 
 ~~~java
 import java.io.IOException;
@@ -57,14 +57,14 @@ class UnixServer {
             server.bind(address);
 
             try (SocketChannel client = server.accept()) {
-                // Đọc và ghi dữ liệu với client.
+                // Read and write data with the client.
             }
         }
     }
 }
 ~~~
 
-Client mở `SocketChannel` cùng họ giao thức và kết nối đến địa chỉ:
+The client opens a `SocketChannel` of the same protocol family and connects to the address:
 
 ~~~java
 import java.io.IOException;
@@ -82,30 +82,30 @@ class UnixClient {
                  SocketChannel.open(StandardProtocolFamily.UNIX)) {
             channel.connect(address);
 
-            // Gửi request và đọc response.
+            // Send requests and read responses.
         }
     }
 }
 ~~~
 
-Một số lưu ý khi triển khai:
+Implementation notes:
 
-- Đường dẫn socket phải phù hợp với hệ điều hành và quyền truy cập của tiến trình.
-- Họ giao thức UNIX chỉ hoạt động trên nền tảng hỗ trợ Unix-domain socket; nếu không được hỗ trợ, thao tác mở hoặc bind có thể thất bại.
-- Đường dẫn socket có thể còn lại sau khi server dừng bất thường. Chỉ xóa file socket cũ khi đã xác nhận không còn server đang sử dụng nó.
-- Unix-domain socket giao tiếp giữa các tiến trình trên cùng máy; nó không dùng địa chỉ IP hoặc port TCP.
-- Ví dụ mặc định dùng channel ở chế độ blocking. Nếu chuyển sang non-blocking, logic đọc ghi phải xử lý trường hợp thao tác trả về `0` và cần chờ readiness qua `Selector`.
+- The socket path must suit the operating system and the process's access permissions.
+- The UNIX protocol family only works on platforms supporting Unix-domain sockets; if unsupported, opening or binding may fail.
+- The socket path may remain after a server terminates abnormally. Only delete an old socket file after confirming no active server is using it.
+- Unix-domain sockets communicate between processes on the same machine; they do not use IP addresses or TCP ports.
+- The example defaults to channels in blocking mode. If switched to non-blocking, read/write logic must handle operations returning `0` and wait for readiness via `Selector`.
 
-## 3. Vì sao byte stream không có ranh giới message?
+## 3. Why Do Byte Streams Lack Message Boundaries?
 
-Giả sử client gửi hai message liên tiếp:
+Suppose a client sends two consecutive messages:
 
 ~~~text
 WRITE A: HELLO
 WRITE B: WORLD
 ~~~
 
-Server có thể nhận dữ liệu theo nhiều cách:
+The server might receive the data in various ways:
 
 ~~~text
 READ 1: HEL
@@ -113,54 +113,54 @@ READ 2: LOWO
 READ 3: RLD
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 READ 1: HELLOWORLD
 ~~~
 
-Cả hai cách đều hợp lệ với byte stream. Lệnh `write()` của sender không tương ứng một-một với lệnh `read()` của receiver.
+Both are valid for a byte stream. A sender's `write()` call does not correspond one-to-one with a receiver's `read()` call.
 
-Do đó, không được viết code giả định:
+Consequently, never write code assuming:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(1024);
 channel.read(buffer);
 
-// Sai về mặt giao thức nếu coi một lần read là một message hoàn chỉnh.
+// Protocol error if treating a single read as a complete message.
 processMessage(buffer);
 ~~~
 
-Lần read có thể nhận ít hơn message, nhận đúng một message hoặc nhận nhiều message ghép lại. Ứng dụng cần một quy tắc framing để xác định:
+A read may receive less than a message, exactly one message, or multiple concatenated messages. The application needs a framing rule to determine:
 
-- Message bắt đầu ở đâu.
-- Message kết thúc ở đâu.
-- Message có kích thước bao nhiêu.
-- Dữ liệu hiện có đã đủ để xử lý hay cần đọc tiếp.
+- Where a message begins.
+- Where a message ends.
+- How large the message is.
+- Whether currently available data is complete enough to process or requires further reading.
 
-Framing là một phần của giao thức ứng dụng, không tự được cung cấp bởi Unix-domain stream socket.
+Framing is part of the application protocol, not automatically provided by a Unix-domain stream socket.
 
-## 4. Ba cách thiết kế ranh giới thông điệp
+## 4. Three Ways to Design Message Boundaries
 
-Có ba cách phổ biến để phân tách message trong byte stream:
+There are three common ways to delimit messages in a byte stream:
 
-| Cách framing | Cách hoạt động | Phù hợp khi |
+| Framing method | How it works | Suitable when |
 | --- | --- | --- |
-| Fixed-size | Mọi message có kích thước cố định đã biết trước. | Bản ghi nhị phân có cấu trúc cố định. |
-| Delimiter-based | Dùng byte hoặc chuỗi ký tự đánh dấu kết thúc. | Dòng văn bản, giao thức line-oriented. |
-| Length-prefixed | Gửi trường độ dài trước payload. | Message nhị phân hoặc văn bản có kích thước thay đổi. |
+| Fixed-size | Every message has a known fixed size. | Fixed-structure binary records. |
+| Delimiter-based | Uses a byte or character sequence to mark the end. | Text lines, line-oriented protocols. |
+| Length-prefixed | Sends a length field before the payload. | Binary or text messages of variable size. |
 
-### Fixed-size message
+### Fixed-size messages
 
-Nếu mỗi bản tin luôn có đúng 32 byte, receiver chỉ cần tích lũy đủ 32 byte rồi xử lý. Cách này đơn giản nhưng kém linh hoạt khi dữ liệu có độ dài thay đổi.
+If every record is always exactly 32 bytes, the receiver simply accumulates 32 bytes and processes it. This approach is simple yet inflexible when data has variable length.
 
-### Delimiter-based message
+### Delimiter-based messages
 
-Một giao thức dòng lệnh có thể kết thúc mỗi message bằng byte newline (`\n`). Receiver tích lũy byte cho đến khi tìm thấy delimiter. Nếu payload có thể chứa delimiter, giao thức cần escaping hoặc một encoding bảo đảm delimiter không xuất hiện như dữ liệu thông thường.
+A command-line protocol might end each message with a newline byte (`\n`). The receiver accumulates bytes until it finds the delimiter. If the payload can contain the delimiter, the protocol needs escaping or an encoding that ensures the delimiter does not appear as ordinary data.
 
-### Length-prefixed message
+### Length-prefixed messages
 
-Sender gửi độ dài payload trước, sau đó gửi đúng số byte đã khai báo:
+The sender sends the payload length first, then sends the exact declared number of bytes:
 
 ~~~text
 +----------------------+----------------------+
@@ -168,41 +168,41 @@ Sender gửi độ dài payload trước, sau đó gửi đúng số byte đã k
 +----------------------+----------------------+
 ~~~
 
-Receiver đọc đủ header, giải mã độ dài, kiểm tra giới hạn, rồi đọc đủ payload. Đây là cách phù hợp cho ví dụ trong bài vì ranh giới message rõ ràng và payload có thể chứa bất kỳ byte nào.
+The receiver reads the full header, decodes the length, checks limits, and then reads the full payload. This fits the examples in this lesson well because message boundaries are unambiguous and the payload can contain arbitrary bytes.
 
-## 5. Thiết kế length-prefix an toàn
+## 5. Designing a Safe Length-Prefix
 
-Một giao thức đơn giản có thể dùng header 4 byte chứa số byte payload dưới dạng signed `int`, theo byte order big-endian mặc định của `ByteBuffer`.
+A simple protocol can use a 4-byte header containing the payload byte count as a signed `int`, in `ByteBuffer`'s default big-endian byte order.
 
 ~~~text
 Header: 4 bytes, integer N
 Body:   N bytes
 ~~~
 
-Ví dụ message văn bản `"Xin chao"` được mã hóa UTF-8:
+Example UTF-8 encoded text message `"Xin chao"`:
 
-1. Chuyển chuỗi thành byte bằng `StandardCharsets.UTF_8`.
-2. Tính độ dài từ `byte[].length`, không dùng `String.length()`.
-3. Gửi header chứa độ dài byte.
-4. Gửi payload.
-5. Receiver đọc header, xác thực `0 <= N <= MAX_MESSAGE_BYTES`.
-6. Receiver đọc chính xác N byte rồi mới giải mã hoặc xử lý.
+1. Convert the string to bytes using `StandardCharsets.UTF_8`.
+2. Compute the length from `byte[].length`, never `String.length()`.
+3. Send the header containing the byte length.
+4. Send the payload.
+5. The receiver reads the header and validates `0 <= N <= MAX_MESSAGE_BYTES`.
+6. The receiver reads exactly N bytes before decoding or processing.
 
-Giới hạn kích thước là bắt buộc khi độ dài đến từ peer. Không cấp phát buffer theo một giá trị chưa xác thực, vì peer có thể gửi một số rất lớn nhằm làm ứng dụng cấp phát quá nhiều bộ nhớ.
+Size limits are mandatory when the length comes from a peer. Never allocate a buffer directly from an unvalidated value, as a peer could send a huge number to force the application to allocate excessive memory.
 
-Ví dụ chọn giới hạn 1 MiB:
+Example choosing a 1 MiB limit:
 
 ~~~java
 private static final int MAX_MESSAGE_BYTES = 1024 * 1024;
 ~~~
 
-Đây là chính sách của giao thức mẫu, không phải giới hạn cố định của Java hoặc Unix-domain socket. Ứng dụng nên chọn giới hạn phù hợp với dữ liệu và ngân sách bộ nhớ.
+This is a sample protocol policy, not a fixed limit of Java or Unix-domain sockets. Applications should choose a limit fitting their data and memory budget.
 
-## 6. Đọc đủ byte: xử lý partial read
+## 6. Reading All Bytes: Handling Partial Reads
 
-`SocketChannel.read(ByteBuffer)` đọc tối đa số byte còn có thể ghi vào buffer. Một lần gọi có thể đọc ít hơn số byte được yêu cầu.
+`SocketChannel.read(ByteBuffer)` reads at most the number of bytes remaining in the buffer. A single call may read fewer bytes than requested.
 
-Với channel ở chế độ blocking, có thể lặp đến khi buffer đầy:
+With a channel in blocking mode, you can loop until the buffer is full:
 
 ~~~java
 import java.io.EOFException;
@@ -222,18 +222,18 @@ static void readFully(SocketChannel channel, ByteBuffer target)
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `target.hasRemaining()` cho biết vẫn còn byte cần nhận.
-- Mỗi lần `read()` cập nhật position của buffer.
-- Khi position đạt limit, buffer đã nhận đủ số byte yêu cầu.
-- Giá trị `-1` báo peer đã đóng đầu ra; nếu frame chưa đủ, đó là dữ liệu bị cắt cụt.
+- `target.hasRemaining()` indicates whether bytes are still needed.
+- Each `read()` advances the buffer's position.
+- When position reaches limit, the buffer has received the full requested byte count.
+- A return value of `-1` signals the peer closed its output; if the frame is incomplete, that constitutes truncated data.
 
-Helper này giả định channel ở chế độ blocking. Với non-blocking channel, `read()` có thể trả về `0`; khi đó không được lặp bận liên tục mà cần chờ sự kiện đọc bằng `Selector` rồi tiếp tục.
+This helper assumes the channel is in blocking mode. With a non-blocking channel, `read()` can return `0`; in that case do not busy-loop continuously—wait for a read event with `Selector` and continue.
 
-### Đọc header và payload là hai giai đoạn riêng
+### Reading header and payload as two separate phases
 
-Header luôn có 4 byte. Sau khi đọc đủ header, cần gọi `flip()` để chuyển buffer sang chế độ đọc:
+The header is always 4 bytes. After reading the full header, call `flip()` to switch the buffer to read mode:
 
 ~~~java
 ByteBuffer header = ByteBuffer.allocate(Integer.BYTES);
@@ -243,7 +243,7 @@ header.flip();
 int payloadLength = header.getInt();
 ~~~
 
-Sau khi lấy độ dài, kiểm tra nó trước khi cấp phát payload:
+After reading the length, validate it before allocating the payload:
 
 ~~~java
 if (payloadLength < 0 || payloadLength > MAX_MESSAGE_BYTES) {
@@ -255,11 +255,11 @@ readFully(channel, payload);
 payload.flip();
 ~~~
 
-`payload.flip()` đặt limit về số byte đã đọc và position về 0, để code sau có thể đọc payload.
+`payload.flip()` sets limit to the number of bytes read and position to 0, allowing subsequent code to read the payload.
 
-## 7. Ghi đủ byte: xử lý partial write
+## 7. Writing All Bytes: Handling Partial Writes
 
-Tương tự read, `SocketChannel.write(ByteBuffer)` có thể ghi ít byte hơn số byte còn lại trong buffer. Không giả định một lần write gửi hết payload.
+Similarly to read, `SocketChannel.write(ByteBuffer)` may write fewer bytes than remain in the buffer. Never assume a single write sends the entire payload.
 
 ~~~java
 import java.io.IOException;
@@ -274,13 +274,13 @@ static void writeFully(SocketChannel channel, ByteBuffer source)
 }
 ~~~
 
-Mỗi lần write thành công cập nhật position của `source`. Vòng lặp kết thúc khi toàn bộ byte đã được ghi.
+Each successful write advances `source`'s position. The loop finishes when all bytes have been written.
 
-Helper này cũng giả định channel ở chế độ blocking. Với non-blocking channel, khi write trả về `0`, cần giữ nguyên buffer còn dữ liệu và chờ channel sẵn sàng ghi trước khi thử lại.
+This helper also assumes a blocking channel. With a non-blocking channel, when write returns `0`, retain the buffer with remaining data and wait for the channel to become writable before retrying.
 
-## 8. Cài đặt helper gửi và nhận một frame
+## 8. Implementing Helpers to Send and Receive a Frame
 
-Ghép header và payload thành một buffer duy nhất để gửi:
+Combine header and payload into a single buffer for sending:
 
 ~~~java
 import java.io.EOFException;
@@ -325,20 +325,20 @@ static byte[] readFrame(SocketChannel channel) throws IOException {
 }
 ~~~
 
-Một số điểm cần hiểu:
+Key points:
 
-- `Integer.BYTES` là 4.
-- `putInt()` và `getInt()` dùng byte order big-endian mặc định của `ByteBuffer`.
-- `writeFully()` bảo đảm toàn bộ frame được gửi trong chế độ blocking.
-- `readFully()` bảo đảm đủ header và payload trước khi trả về.
-- `readFrame()` từ chối độ dài âm hoặc lớn hơn giới hạn.
-- Payload có độ dài 0 vẫn là một frame hợp lệ nếu giao thức cho phép message rỗng.
+- `Integer.BYTES` is 4.
+- `putInt()` and `getInt()` use `ByteBuffer`'s default big-endian byte order.
+- `writeFully()` ensures the entire frame is sent in blocking mode.
+- `readFully()` ensures the complete header and payload are read before returning.
+- `readFrame()` rejects negative lengths or lengths exceeding the limit.
+- A 0-length payload is still a valid frame if the protocol permits empty messages.
 
-Nếu giao thức được dùng bởi nhiều ngôn ngữ hoặc nhiều hệ thống, hãy tài liệu hóa byte order, độ dài header, giới hạn payload, encoding và ý nghĩa của từng message type.
+If the protocol is used by multiple languages or systems, document byte order, header length, payload limit, encoding, and the meaning of each message type.
 
-## 9. Ví dụ client/server trao đổi message UTF-8
+## 9. Client/Server Example Exchanging UTF-8 Messages
 
-Sau khi có `readFrame`, `writeFrame`, `readFully` và `writeFully`, có thể trao đổi message văn bản. Mã hóa chuỗi thành byte trước khi đóng khung:
+Once `readFrame`, `writeFrame`, `readFully`, and `writeFully` are in place, text messages can be exchanged. Encode strings into bytes before framing:
 
 ~~~java
 byte[] request = "Xin chao server".getBytes(StandardCharsets.UTF_8);
@@ -349,7 +349,7 @@ String text = new String(response, StandardCharsets.UTF_8);
 System.out.println(text);
 ~~~
 
-Ví dụ server xử lý một request rồi trả response:
+Server example processing one request and returning a response:
 
 ~~~java
 import java.io.IOException;
@@ -382,8 +382,8 @@ class EchoServer {
         }
     }
 
-    // Đặt các helper readFrame, writeFrame, readFully, writeFully
-    // trong class hoặc một utility class dùng chung.
+    // Place the readFrame, writeFrame, readFully, and writeFully helpers
+    // in this class or a shared utility class.
 }
 ~~~
 
@@ -418,23 +418,23 @@ class EchoClient {
         }
     }
 
-    // Dùng cùng định nghĩa helper framing với server.
+    // Use the same framing helper definitions as the server.
 }
 ~~~
 
-Hai đoạn trên minh họa phần xử lý kết nối và giao thức. Để chạy thành chương trình độc lập, đặt các helper framing vào một class dùng chung và import hoặc khai báo chúng trong từng class.
+These two snippets illustrate connection and protocol handling. To run as standalone programs, place the framing helpers in a shared class and import or declare them in each class.
 
-Lưu ý: `String.length()` đếm đơn vị UTF-16 code unit, không phải số byte UTF-8. Header phải ghi `payload.length` sau khi mã hóa, không ghi số ký tự của chuỗi.
+Note: `String.length()` counts UTF-16 code units, not UTF-8 bytes. The header must write `payload.length` after encoding, not the character count of the string.
 
-## 10. Một luồng có thể chứa nhiều frame liên tiếp
+## 10. A Stream Can Contain Multiple Consecutive Frames
 
-Sau khi đọc xong một frame, channel vẫn có thể còn dữ liệu của frame tiếp theo. Vì vậy, server có thể tiếp tục đọc trong vòng lặp cho đến khi peer đóng kết nối:
+After reading one frame, the channel may still carry data for the next frame. Thus, the server can keep reading in a loop until the peer closes the connection:
 
 ~~~java
 while (true) {
     byte[] request = readFrameOrNull(client);
     if (request == null) {
-        break; // EOF ngay tại ranh giới frame: peer đóng kết nối bình thường.
+        break; // EOF right at frame boundary: peer closed connection cleanly.
     }
 
     byte[] response = handle(request);
@@ -442,25 +442,25 @@ while (true) {
 }
 ~~~
 
-Trong ví dụ này, `readFrameOrNull` trả về `null` chỉ khi peer đóng kết nối trước khi gửi byte đầu tiên của frame kế tiếp. Nếu peer đóng sau khi đã gửi một phần header hoặc payload, helper ném `EOFException` để báo frame bị cắt cụt. Helper giả định channel ở chế độ blocking, giống các helper đọc ghi phía trên.
+In this example, `readFrameOrNull` returns `null` only when the peer closes the connection before sending the first byte of the next frame. If the peer closes after sending part of a header or payload, the helper throws `EOFException` to signal a truncated frame. The helper assumes a blocking channel, like the read/write helpers above.
 
-Triển khai helper phân biệt EOF sạch với frame chưa hoàn chỉnh:
+Helper implementation distinguishing clean EOF from an incomplete frame:
 
 ~~~java
 static byte[] readFrameOrNull(SocketChannel channel) throws IOException {
     ByteBuffer header = ByteBuffer.allocate(Integer.BYTES);
 
-    // Đọc byte đầu tiên riêng để phân biệt EOF sạch với header bị cắt cụt.
+    // Read the first byte separately to distinguish clean EOF from a truncated header.
     int first;
     do {
         first = channel.read(header);
     } while (first == 0);
 
     if (first < 0) {
-        return null; // Chưa nhận byte nào của frame mới.
+        return null; // No bytes received yet for a new frame.
     }
 
-    // Nếu peer đóng sau byte đầu tiên, readFully ném EOFException.
+    // If the peer closes after the first byte, readFully throws EOFException.
     readFully(channel, header);
     header.flip();
 
@@ -475,11 +475,11 @@ static byte[] readFrameOrNull(SocketChannel channel) throws IOException {
 }
 ~~~
 
-Không được bỏ qua phần dữ liệu còn lại của frame rồi tiếp tục parse byte tiếp theo như thể đó là đầu frame mới; điều đó làm mất đồng bộ giao thức.
+Never skip the rest of a frame and try to parse subsequent bytes as the start of a new frame; doing so desynchronizes the protocol.
 
-## 11. Thiết kế protocol: loại message, version và giới hạn
+## 11. Protocol Design: Message Type, Version, and Limits
 
-Length-prefix chỉ xác định độ dài, chưa xác định ý nghĩa của payload. Một giao thức ứng dụng thường cần thêm cấu trúc, chẳng hạn:
+A length-prefix determines only the length, not the meaning of the payload. An application protocol typically needs additional structure, such as:
 
 ~~~text
 +---------+---------+------------------+----------------+
@@ -489,47 +489,47 @@ Length-prefix chỉ xác định độ dài, chưa xác định ý nghĩa của 
 +---------+---------+------------------+----------------+
 ~~~
 
-Các trường có thể mang ý nghĩa:
+These fields can carry the following meanings:
 
-- `Version`: phiên bản giao thức để hai bên biết cách diễn giải frame.
-- `Type`: loại message như request, response, error hoặc event.
-- `Payload length`: số byte payload.
-- `Payload`: dữ liệu theo schema của message type.
+- `Version`: protocol version so both sides know how to interpret the frame.
+- `Type`: message kind such as request, response, error, or event.
+- `Payload length`: payload byte count.
+- `Payload`: data following the message type's schema.
 
-Khi thiết kế, cần quyết định:
+When designing, decide:
 
-1. Byte order của trường số.
-2. Kích thước tối đa của header và payload.
-3. Encoding văn bản, thường là UTF-8.
-4. Hành vi khi nhận version hoặc message type không hỗ trợ.
-5. Cách báo lỗi và kết thúc phiên khi frame không hợp lệ.
-6. Timeout hoặc chính sách hủy nếu peer gửi header rồi dừng lâu.
-7. Có cho phép nhiều request đồng thời trên cùng connection hay phải tuần tự.
-8. Cách serialize việc ghi nếu nhiều thread cùng gửi message.
+1. Byte order of numeric fields.
+2. Maximum header and payload sizes.
+3. Text encoding, typically UTF-8.
+4. Behavior upon receiving an unsupported version or message type.
+5. How to report errors and end the session on an invalid frame.
+6. Timeouts or cancellation policies if a peer sends a header and stalls.
+7. Whether concurrent requests are allowed on the same connection or must be sequential.
+8. How to serialize writes if multiple threads send messages concurrently.
 
-Giới hạn payload bảo vệ bộ nhớ. Timeout và giới hạn tốc độ giúp tránh giữ connection vô thời hạn khi peer gửi dữ liệu quá chậm. Với nhiều writer, cần khóa hoặc một hàng đợi ghi để header và payload của hai frame không bị xen kẽ byte.
+Payload limits protect memory. Timeouts and rate limits prevent holding connections indefinitely when a peer sends data too slowly. With multiple writers, a lock or write queue is required so headers and payloads of two frames do not interleave bytes.
 
-## 12. Buffer state khi đọc ghi stream
+## 12. Buffer State When Reading and Writing Streams
 
-`ByteBuffer` dùng ba thuộc tính quan trọng:
+`ByteBuffer` uses three key properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `capacity` | Dung lượng được cấp phát, không đổi sau khi tạo. |
-| `limit` | Biên mà thao tác đọc/ghi hiện tại không vượt qua. |
-| `position` | Vị trí thao tác tiếp theo. |
+| `capacity` | Allocated capacity, immutable after creation. |
+| `limit` | Boundary past which current reads/writes may not proceed. |
+| `position` | Index of the next operation. |
 
-Các thao tác thường gặp:
+Common operations:
 
-- `put(...)` ghi byte và tăng position.
-- `get(...)` đọc byte và tăng position.
-- `flip()` chuyển từ ghi sang đọc: limit nhận position cũ, position về 0.
-- `clear()` đặt position về 0 và limit về capacity; không xóa byte cũ.
-- `compact()` giữ phần byte chưa đọc, dồn chúng về đầu buffer rồi chuyển về chế độ ghi tiếp.
+- `put(...)` writes bytes and advances position.
+- `get(...)` reads bytes and advances position.
+- `flip()` switches from writing to reading: limit takes old position, position becomes 0.
+- `clear()` resets position to 0 and limit to capacity; does not erase old bytes.
+- `compact()` preserves unread bytes, shifts them to the start of the buffer, and switches back to writing mode.
 
-Khi đọc stream theo từng đợt vào một buffer dùng lại, `compact()` hữu ích nếu cuối buffer còn một phần header hoặc payload chưa đủ. Các byte chưa xử lý được giữ lại để ghép với dữ liệu nhận ở lần read sau.
+When reading a stream in batches into a reused buffer, `compact()` is helpful if an incomplete header or payload remains at the end of the buffer. Unprocessed bytes are retained to combine with data received in the next read.
 
-Ví dụ mô hình tích lũy:
+Accumulation model example:
 
 ~~~java
 ByteBuffer input = ByteBuffer.allocate(8192);
@@ -537,51 +537,51 @@ ByteBuffer input = ByteBuffer.allocate(8192);
 while (channel.read(input) >= 0) {
     input.flip();
 
-    // parseAvailable(input) chỉ tiêu thụ những frame đã đủ.
+    // parseAvailable(input) consumes only complete frames.
     parseAvailable(input);
 
-    // Giữ lại các byte chưa đủ thành frame.
+    // Keep bytes that do not yet form a complete frame.
     input.compact();
 }
 ~~~
 
-`parseAvailable()` phải cập nhật position đúng bằng số byte đã tiêu thụ. Nếu chưa đủ header hoặc payload, nó phải dừng mà không bỏ các byte còn thiếu. Ví dụ trên là mô hình cho parser tăng dần; cần xử lý riêng EOF và trường hợp buffer đầy nhưng parser vẫn không thể tiến triển, ví dụ frame lớn hơn dung lượng buffer.
+`parseAvailable()` must advance position by the exact number of bytes consumed. If a header or payload is not yet complete, it must stop without discarding the partial bytes. This snippet shows the pattern for an incremental parser; EOF and the case where the buffer is full yet the parser cannot make progress (e.g., a frame larger than buffer capacity) must be handled separately.
 
-Với giao thức có payload lớn hơn buffer làm việc, nên đọc header trước, xác thực length rồi xử lý payload theo từng chunk hoặc cấp phát buffer có giới hạn phù hợp. Không để một frame tùy ý làm buffer tăng vô hạn.
+For protocols with payloads larger than the working buffer, read the header first, validate length, and either process the payload in chunks or allocate a bounded buffer. Never let an arbitrary frame grow buffers without bound.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-1. **Coi một lần `read()` là một message:** stream không giữ ranh giới message; phải dùng framing.
-2. **Coi một lần `write()` gửi toàn bộ byte:** write có thể ghi một phần; lặp khi buffer còn dữ liệu.
-3. **Không xử lý EOF:** peer có thể đóng giữa header hoặc payload; xem đó là frame bị cắt cụt.
-4. **Cấp phát theo length chưa xác thực:** kiểm tra length âm và giới hạn tối đa trước khi allocate.
-5. **Dùng `String.length()` làm số byte:** mã hóa UTF-8 trước rồi lấy `byte[].length`.
-6. **Quên `flip()` trước khi đọc header hoặc payload:** sau khi ghi vào buffer, phải chuyển sang chế độ đọc.
-7. **Nhầm `clear()` với xóa nội dung:** clear chỉ đặt lại position và limit, không ghi zero vào buffer.
-8. **Không đồng bộ nhiều writer:** frame có thể bị xen kẽ; serialize toàn bộ header và payload của mỗi frame.
-9. **Dùng helper blocking cho channel non-blocking:** phải xử lý `read()`/`write()` trả về 0 và tích hợp Selector.
-10. **Bỏ qua phần frame còn thiếu:** parser phải giữ lại byte chưa tiêu thụ để tiếp tục khi có dữ liệu mới.
-11. **Không quản lý file socket:** đường dẫn cũ có thể khiến bind thất bại; chỉ dọn file đã xác định là stale.
-12. **Cho rằng Unix-domain socket là TCP trên localhost:** đây là họ địa chỉ và cơ chế IPC riêng, không dùng IP/port.
+1. **Treating one `read()` as one message:** streams do not preserve message boundaries; framing must be used.
+2. **Assuming one `write()` sends all bytes:** write may send a partial buffer; loop while bytes remain.
+3. **Not handling EOF:** a peer may close mid-header or mid-payload; treat that as a truncated frame.
+4. **Allocating from an unvalidated length:** check negative length and maximum limit before allocating.
+5. **Using `String.length()` as the byte count:** encode UTF-8 first and take `byte[].length`.
+6. **Forgetting `flip()` before reading header or payload:** after writing into a buffer, switch it to read mode.
+7. **Confusing `clear()` with erasing contents:** clear only resets position and limit, without zeroing bytes.
+8. **Not synchronizing multiple writers:** frames may interleave; serialize the entire header and payload of each frame.
+9. **Using blocking helpers on non-blocking channels:** you must handle `read()`/`write()` returning 0 and integrate Selector.
+10. **Discarding incomplete frame bytes:** parsers must retain unconsumed bytes to continue when new data arrives.
+11. **Not managing socket files:** stale paths can make bind fail; only clean up files verified to be stale.
+12. **Assuming Unix-domain sockets are TCP on localhost:** this is a distinct address family and IPC mechanism without IP/ports.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-1. Tạo một Unix-domain server và client bằng `ServerSocketChannel` và `SocketChannel` với `StandardProtocolFamily.UNIX`.
-2. Gửi chuỗi UTF-8 qua socket. Tính header bằng số byte sau mã hóa và giải thích vì sao không dùng `String.length()`.
-3. Viết `readFully()` để đọc đủ 4 byte header dù dữ liệu đến thành nhiều lần read.
-4. Viết `writeFully()` để xử lý trường hợp write chưa tiêu thụ hết buffer.
-5. Cài đặt length-prefix 4 byte big-endian và giới hạn payload tối đa 1 MiB.
-6. Gửi hai frame liên tiếp trong cùng connection. Chứng minh receiver không phụ thuộc vào ranh giới giữa các lần read.
-7. Thử đóng client giữa header hoặc payload và xử lý frame bị cắt cụt.
-8. Tạo buffer parser dùng `compact()` để giữ byte chưa đủ thành một frame.
-9. Mở hai writer trên cùng connection và thiết kế cơ chế serialize frame để tránh byte bị xen kẽ.
-10. So sánh fixed-size, delimiter-based và length-prefixed framing cho một giao thức nội bộ.
+1. Create a Unix-domain server and client using `ServerSocketChannel` and `SocketChannel` with `StandardProtocolFamily.UNIX`.
+2. Send a UTF-8 string over the socket. Compute the header using the encoded byte count and explain why `String.length()` is not used.
+3. Write `readFully()` to read the full 4-byte header even when data arrives across multiple reads.
+4. Write `writeFully()` to handle cases where write does not consume the entire buffer.
+5. Implement a 4-byte big-endian length prefix and a 1 MiB maximum payload limit.
+6. Send two consecutive frames over the same connection. Demonstrate the receiver does not depend on boundaries between reads.
+7. Try closing the client mid-header or mid-payload and handle the truncated frame.
+8. Build a buffer parser using `compact()` to retain bytes not yet forming a complete frame.
+9. Run two writers on the same connection and design frame serialization to prevent interleaved bytes.
+10. Compare fixed-size, delimiter-based, and length-prefixed framing for an internal protocol.
 
-## Ghi nhớ
+## Key Takeaways
 
-Unix-domain socket trong Java NIO cung cấp kết nối byte stream giữa các tiến trình trên cùng máy. Stream không bảo toàn ranh giới của các lần write, nên receiver không được coi một lần read là một message. Giao thức phải tự định nghĩa framing, chẳng hạn fixed-size, delimiter hoặc length-prefix. Với length-prefix, hãy đọc đủ header, xác thực độ dài và giới hạn payload trước khi cấp phát, rồi đọc đủ body. Cả read và write đều có thể xử lý ít byte hơn yêu cầu; dùng vòng lặp cho blocking channel và dùng Selector/state machine cho non-blocking channel. Quản lý đúng `position`, `limit`, `flip()` và `compact()` để không làm mất byte chưa xử lý. Những nguyên tắc này áp dụng cho Unix-domain socket và các byte stream khác trong Java hiện đại.
+Unix-domain sockets in Java NIO provide a byte-stream connection between processes on the same machine. Streams do not preserve write boundaries, so receivers must never assume one read equals one message. Protocols must define framing, such as fixed-size, delimiter, or length-prefix. With length-prefix, read the full header, validate length and payload limits before allocating, and then read the full body. Both read and write can process fewer bytes than requested; use loops for blocking channels and Selector/state machines for non-blocking channels. Manage `position`, `limit`, `flip()`, and `compact()` properly to avoid losing unprocessed bytes. These principles apply to Unix-domain sockets and other byte streams in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [JEP 380 – Unix-Domain Socket Channels](https://openjdk.org/jeps/380)
 - [Java 16 API – UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html)

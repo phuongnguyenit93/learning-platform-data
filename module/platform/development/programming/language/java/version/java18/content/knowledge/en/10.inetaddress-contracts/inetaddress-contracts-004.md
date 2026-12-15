@@ -1,38 +1,38 @@
-# Địa chỉ IPv4, IPv6 và thứ tự địa chỉ ảnh hưởng thế nào đến bên gọi
+# How IPv4, IPv6, and Address Ordering Affect Callers
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học giải thích cách JVM trả về địa chỉ IPv4/IPv6, ý nghĩa thứ tự trong mảng `InetAddress[]`, các cấu hình dual-stack còn dùng trên JDK hiện đại và cách bên gọi chọn địa chỉ để kết nối. Các API chính đều có từ Java 18; SPI resolver được giới thiệu ở Java 18 vẫn tiếp tục áp dụng.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson explains how the JVM returns IPv4/IPv6 addresses, the meaning of ordering in the `InetAddress[]` array, dual-stack configurations still used on modern JDKs, and how callers choose addresses to connect. All core APIs exist since Java 18; the resolver SPI introduced in Java 18 continues to apply.
 
-Một hostname có thể ánh xạ tới nhiều địa chỉ. Có thể có nhiều bản ghi IPv4 (A), nhiều bản ghi IPv6 (AAAA), hoặc cả hai họ. Khi ứng dụng chỉ nhìn thấy một địa chỉ hoặc luôn thử địa chỉ đầu tiên, thứ tự trả về có thể ảnh hưởng trực tiếp tới việc kết nối thành công, độ trễ và khả năng dự phòng.
+A hostname can map to multiple addresses. There may be multiple IPv4 (A) records, multiple IPv6 (AAAA) records, or both families. When an application sees only one address or always tries the first address, the returned order can directly affect connection success, latency, and fallback behavior.
 
-Điều cần nắm rõ là **họ địa chỉ**, **thứ tự địa chỉ** và **khả năng sử dụng socket** là ba vấn đề liên quan nhưng khác nhau. Ưu tiên IPv6 không chứng minh mạng IPv6 đang hoạt động tốt; ưu tiên IPv4 không làm cho dịch vụ chỉ có IPv6 trở nên truy cập được.
+What must be clearly understood is that **address family**, **address order**, and **socket usability** are three related but distinct issues. Preferring IPv6 does not prove the IPv6 network is functioning properly; preferring IPv4 does not make an IPv6-only service reachable.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt IPv4, IPv6, dual-stack và địa chỉ có scope.
-2. Đọc kết quả `InetAddress.getAllByName()` và hiểu thứ tự địa chỉ mà JVM trả về.
-3. Giải thích chính xác hai system properties `java.net.preferIPv6Addresses` và `java.net.preferIPv4Stack`.
-4. Hiểu `InetAddressResolver.LookupPolicy` và trách nhiệm của resolver tùy biến từ Java 18.
-5. Thiết kế lựa chọn/fallback địa chỉ có timeout, không phụ thuộc mù quáng vào phần tử `[0]`.
-6. Kiểm thử hành vi IPv4/IPv6 trên JDK và môi trường mạng đang triển khai.
+1. Distinguish IPv4, IPv6, dual-stack, and scoped addresses.
+2. Read the output of `InetAddress.getAllByName()` and understand the address ordering returned by the JVM.
+3. Accurately explain the two system properties `java.net.preferIPv6Addresses` and `java.net.preferIPv4Stack`.
+4. Understand `InetAddressResolver.LookupPolicy` and the responsibilities of a custom resolver since Java 18.
+5. Design address selection/fallback with timeouts without blindly depending on element `[0]`.
+6. Test IPv4/IPv6 behavior on your target JDK and deployment network environment.
 
-## 2. IPv4, IPv6 và dual-stack
+## 2. IPv4, IPv6, and Dual-Stack
 
-**IPv4** dùng địa chỉ 32 bit, thường được viết thành bốn số thập phân, ví dụ `192.0.2.10`. **IPv6** dùng địa chỉ 128 bit, thường được viết ở dạng hexadecimal có dấu hai chấm, ví dụ `2001:db8::10`.
+**IPv4** uses 32-bit addresses, typically written as four decimal numbers, e.g., `192.0.2.10`. **IPv6** uses 128-bit addresses, typically written in colon-separated hexadecimal format, e.g., `2001:db8::10`.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| IPv4 | Họ địa chỉ 32 bit | `192.0.2.10` |
-| IPv6 | Họ địa chỉ 128 bit | `2001:db8::10` |
-| Dual-stack | Máy/ứng dụng có thể sử dụng cả IPv4 và IPv6 | Một hostname trả cả A và AAAA |
-| IPv4-only | Chỉ dùng socket IPv4 | Không kết nối trực tiếp được tới đích chỉ có IPv6 |
-| IPv6-only | Môi trường chỉ có khả năng IPv6; có thể cần cơ chế chuyển tiếp như NAT64 để truy cập một số đích IPv4 | Mạng di động hoặc mạng doanh nghiệp được cấu hình IPv6-only |
-| Link-local IPv6 | Địa chỉ chỉ có ý nghĩa trên một liên kết mạng cụ thể | `fe80::1%<scope>` |
+| IPv4 | 32-bit address family | `192.0.2.10` |
+| IPv6 | 128-bit address family | `2001:db8::10` |
+| Dual-stack | Machine/application can use both IPv4 and IPv6 | A hostname returns both A and AAAA |
+| IPv4-only | Uses only IPv4 sockets | Cannot connect directly to IPv6-only targets |
+| IPv6-only | Environment with only IPv6 capability; may require transition mechanisms like NAT64 to reach some IPv4 targets | Mobile or enterprise networks configured as IPv6-only |
+| Link-local IPv6 | Address meaningful only on a specific network link | `fe80::1%<scope>` |
 
-Các địa chỉ `192.0.2.0/24` và `2001:db8::/32` là dải dành cho tài liệu, phù hợp để minh họa nhưng không phải IP máy chủ Internet có thể dùng để kết nối thật.
+The addresses `192.0.2.0/24` and `2001:db8::/32` are documentation ranges, suitable for illustration but not Internet server IPs usable for real connections.
 
-Một hostname có thể được phân giải thành nhiều địa chỉ:
+A hostname can resolve to multiple addresses:
 
 ```text
 service.example.test
@@ -42,40 +42,40 @@ service.example.test
     └── 2001:db8::11     IPv6
 ```
 
-Đây là ví dụ minh họa về số lượng và họ địa chỉ. DNS thực tế có thể trả ít hơn, nhiều hơn, chỉ một họ, hoặc tập địa chỉ thay đổi theo thời gian và vị trí truy vấn.
+This is an illustrative example of address count and families. Real DNS may return fewer, more, only one family, or an address set that changes over time and query location.
 
-### 2.1. Địa chỉ và socket là hai khái niệm khác nhau
+### 2.1. Address and Socket Are Two Different Concepts
 
-`InetAddress` biểu diễn địa chỉ IP. Nó không phải kết nối mạng, không đại diện cho cổng TCP và không chứng minh địa chỉ đó có thể truy cập.
+`InetAddress` represents an IP address. It is not a network connection, does not represent a TCP port, and does not prove that the address is reachable.
 
-- `Inet4Address` đại diện cho IPv4.
-- `Inet6Address` đại diện cho IPv6.
-- `InetAddress.getAddress()` trả byte của địa chỉ: 4 byte cho IPv4, 16 byte cho IPv6.
-- `InetAddress.getHostAddress()` trả chuỗi địa chỉ để quan sát.
-- `Socket` hoặc API client ở tầng cao hơn mới thực hiện kết nối tới một địa chỉ và cổng.
+- `Inet4Address` represents IPv4.
+- `Inet6Address` represents IPv6.
+- `InetAddress.getAddress()` returns the address bytes: 4 bytes for IPv4, 16 bytes for IPv6.
+- `InetAddress.getHostAddress()` returns the address string for observation.
+- `Socket` or a higher-level client API performs the actual connection to an address and port.
 
-Vì vậy, nhìn thấy một `Inet6Address` trong mảng kết quả không chứng minh máy đang có route IPv6 tới đích đó.
+Therefore, seeing an `Inet6Address` in the result array does not prove the machine has an IPv6 route to that destination.
 
-## 3. JVM trả về và sắp xếp địa chỉ như thế nào?
+## 3. How Does the JVM Return and Order Addresses?
 
-`InetAddress.getAllByName(host)` trả một mảng địa chỉ do resolver của JVM cung cấp. Với hostname, resolver có thể dựa trên cơ chế của hệ điều hành hoặc provider tùy biến. Từ Java 18, SPI `InetAddressResolverProvider` cho phép thay resolver mặc định.
+`InetAddress.getAllByName(host)` returns an address array supplied by the JVM's resolver. For hostnames, the resolver may rely on OS mechanisms or a custom provider. Starting in Java 18, the `InetAddressResolverProvider` SPI allows replacing the default resolver.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng gọi getAllByName(host)"] --> B["Resolver của JVM"]
-    B --> C["Áp dụng chính sách họ địa chỉ"]
-    C --> D["Tập địa chỉ IPv4 / IPv6"]
-    D --> E["Áp dụng thứ tự theo chính sách"]
-    E --> F["InetAddress[] theo thứ tự được trả về"]
-    F --> G["Bên gọi chọn một địa chỉ hoặc thử nhiều địa chỉ"]
-    G --> H["Socket / HTTP client kết nối tới đích"]
+    A["Application calls getAllByName(host)"] --> B["JVM's resolver"]
+    B --> C["Apply address family policy"]
+    C --> D["IPv4 / IPv6 address set"]
+    D --> E["Apply ordering per policy"]
+    E --> F["InetAddress[] in returned order"]
+    F --> G["Caller picks one address or tries multiple addresses"]
+    G --> H["Socket / HTTP client connects to target"]
 ```
 
-`getByName(host)` trả về một `InetAddress`. Khi ứng dụng cần quan sát toàn bộ kết quả và tự chọn cách sử dụng, hãy gọi `getAllByName(host)` một lần rồi xử lý mảng đó. Không nên gọi riêng hai phương thức rồi giả định kết quả của hai lần tra cứu luôn giống nhau.
+`getByName(host)` returns a single `InetAddress`. When an application needs to inspect all results and choose how to use them, call `getAllByName(host)` once and process that array. Do not call both methods separately and assume the results of the two lookups are always identical.
 
-### 3.1. Thứ tự là một phần quan trọng của kết quả
+### 3.1. Order Is an Important Part of the Result
 
-Giả sử resolver trả về:
+Suppose the resolver returns:
 
 ```text
 [
@@ -85,30 +85,30 @@ Giả sử resolver trả về:
 ]
 ```
 
-Nếu ứng dụng lấy `addresses[0]`, nó sẽ chọn IPv6. Nếu thứ tự được thay đổi để IPv4 đứng trước, cùng đoạn code sẽ chọn IPv4. Do đó, thứ tự ảnh hưởng tới **địa chỉ được thử đầu tiên**, nhưng không khẳng định địa chỉ đó nhanh nhất hoặc có thể kết nối.
+If the application takes `addresses[0]`, it chooses IPv6. If the order changes so IPv4 comes first, the same code chooses IPv4. Thus, ordering affects **which address is tried first**, without asserting that it is the fastest or even connectable.
 
-Không có một thứ tự IP bất biến cho mọi máy, mọi JVM và mọi lần phân giải. Thứ tự phụ thuộc chính sách lookup, khả năng của hệ điều hành, resolver đang dùng và cấu hình lúc JVM khởi động.
+There is no immutable IP order across all machines, JVMs, and resolutions. Order depends on lookup policy, OS capabilities, the active resolver, and JVM startup configuration.
 
-### 3.2. Hai system properties điều khiển hành vi IPv4/IPv6
+### 3.2. Two System Properties Controlling IPv4/IPv6 Behavior
 
-JDK cung cấp hai property quan trọng:
+The JDK provides two important properties:
 
-| Property | Mặc định | Ý nghĩa |
+| Property | Default | Meaning |
 |---|---|---|
-| `java.net.preferIPv6Addresses` | `false` | Khi cả hai họ có thể được sử dụng, chọn thứ tự ưu tiên địa chỉ IPv6 hoặc IPv4. |
-| `java.net.preferIPv4Stack` | `false` | Khi đặt `true`, yêu cầu dùng socket IPv4-only; ứng dụng không thể kết nối trực tiếp tới đích chỉ có IPv6. |
+| `java.net.preferIPv6Addresses` | `false` | When both families can be used, chooses whether to prioritize IPv6 or IPv4 addresses. |
+| `java.net.preferIPv4Stack` | `false` | When set to `true`, requests IPv4-only sockets; the application cannot connect directly to IPv6-only targets. |
 
-Các property này được kiểm tra **một lần khi JVM khởi động**. Đặt chúng bằng `-D` trên lệnh chạy Java để hành vi được xác định ngay từ đầu. Thay đổi bằng `System.setProperty()` sau khi các lớp networking đã khởi tạo không phải cách cấu hình đáng tin cậy.
+These properties are checked **once at JVM startup**. Set them with `-D` on the Java launch command so the behavior is determined from the beginning. Changing them via `System.setProperty()` after networking classes have initialized is not a reliable configuration method.
 
-`java.net.preferIPv6Addresses` chấp nhận ba giá trị:
+`java.net.preferIPv6Addresses` accepts three values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `false` | Ưu tiên IPv4 trước IPv6 khi cả hai họ có sẵn; đây là mặc định. |
-| `true` | Ưu tiên IPv6 trước IPv4 khi cả hai họ có sẵn. |
-| `system` | Giữ thứ tự mà resolver toàn hệ thống trả về. |
+| `false` | Prioritizes IPv4 before IPv6 when both families are available; this is the default. |
+| `true` | Prioritizes IPv6 before IPv4 when both families are available. |
+| `system` | Preserves the order returned by the system-wide resolver. |
 
-Ví dụ chạy cùng một chương trình trong các JVM riêng:
+Examples running the same program in separate JVMs:
 
 ```text
 java AddressOrder.java example.com
@@ -117,13 +117,13 @@ java -Djava.net.preferIPv6Addresses=system AddressOrder.java example.com
 java -Djava.net.preferIPv4Stack=true AddressOrder.java example.com
 ```
 
-Lệnh cuối cùng yêu cầu IPv4-only stack. Nếu hostname chỉ có IPv6, ứng dụng có thể không nhận được địa chỉ IPv6 phù hợp hoặc không thể kết nối bằng socket IPv4-only. Đừng đặt property này chỉ vì muốn IPv4 xuất hiện trước trong một danh sách.
+The last command requests an IPv4-only stack. If the hostname has only IPv6 addresses, the application may not receive suitable IPv6 addresses or be able to connect using IPv4-only sockets. Do not set this property merely because you want IPv4 to appear first in a list.
 
-**Giới hạn quan trọng:** nếu hệ điều hành không hỗ trợ IPv6, hostname chỉ có một họ địa chỉ, hoặc resolver chỉ trả một IP, thay đổi `preferIPv6Addresses` có thể không tạo ra khác biệt quan sát được. Property chỉ định chính sách ưu tiên; nó không bật IPv6 trên card mạng, không tạo route và không sửa firewall.
+**Important limitation:** if the OS does not support IPv6, the hostname has only one address family, or the resolver returns only one IP, changing `preferIPv6Addresses` may produce no observable difference. The property specifies a preference policy; it does not enable IPv6 on a network interface, create routes, or fix firewalls.
 
-## 4. Quan sát họ và thứ tự địa chỉ bằng Java
+## 4. Observing Address Families and Ordering in Java
 
-Tạo tệp `AddressOrder.java`:
+Create the file `AddressOrder.java`:
 
 ```java
 import java.net.Inet4Address;
@@ -135,7 +135,7 @@ public class AddressOrder {
     public static void main(String[] args) {
         String host = args.length > 0 ? args[0] : "localhost";
         if (host.isBlank()) {
-            throw new IllegalArgumentException("Hostname không được rỗng");
+            throw new IllegalArgumentException("Hostname must not be blank");
         }
 
         try {
@@ -162,38 +162,38 @@ public class AddressOrder {
                         i, family, address.getHostAddress());
             }
 
-            System.out.printf("Tổng: %d IPv4, %d IPv6%n",
+            System.out.printf("Total: %d IPv4, %d IPv6%n",
                     ipv4Count, ipv6Count);
         } catch (UnknownHostException e) {
-            System.err.println("Không phân giải được: " + host);
+            System.err.println("Could not resolve: " + host);
         }
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```text
 java AddressOrder.java localhost
 java AddressOrder.java example.com
 ```
 
-Để so sánh chính sách, chạy lại mỗi lệnh với một property ở mục 3.2. Mỗi lần chạy là một JVM mới, nhờ đó các property được đọc từ lúc khởi động.
+To compare policies, re-run each command with a property from section 3.2. Each run uses a new JVM, so properties are read at startup.
 
-Khi xem kết quả, hãy ghi nhận:
+When inspecting results, note:
 
-- Mảng có bao nhiêu địa chỉ.
-- Có cả IPv4 và IPv6 hay chỉ một họ.
-- Họ nào xuất hiện đầu tiên.
-- Cấu hình mạng và JDK đang dùng.
+- How many addresses are in the array.
+- Whether both IPv4 and IPv6 are present or only one family.
+- Which family appears first.
+- The active network configuration and JDK.
 
-Không chép một thứ tự quan sát được thành kỳ vọng cố định của bài kiểm thử. Một máy có thể chỉ trả loopback IPv4, máy khác có cả `::1` và `127.0.0.1`.
+Do not copy an observed order into a fixed test expectation. One machine may return only IPv4 loopback, while another has both `::1` and `127.0.0.1`.
 
-## 5. Thứ tự địa chỉ ảnh hưởng đến bên gọi ra sao?
+## 5. How Does Address Ordering Affect the Caller?
 
-### 5.1. Khi chỉ sử dụng `getByName`
+### 5.1. When Using Only `getByName`
 
-`getByName(host)` trả về một địa chỉ. Nếu ứng dụng dùng địa chỉ đó để tạo socket, kết nối sẽ phụ thuộc vào họ địa chỉ được chọn. Trong môi trường dual-stack, một địa chỉ IPv6 được chọn đầu tiên có thể gặp vấn đề nếu route IPv6 bị lỗi trong khi IPv4 vẫn hoạt động; tình huống ngược lại cũng có thể xảy ra.
+`getByName(host)` returns a single address. If the application uses that address to create a socket, the connection depends on the chosen address family. In a dual-stack environment, an IPv6 address chosen first may run into trouble if the IPv6 route is broken while IPv4 still works; the reverse situation can also happen.
 
 ```java
 InetAddress address = InetAddress.getByName("service.example.test");
@@ -201,11 +201,11 @@ Socket socket = new Socket();
 socket.connect(new InetSocketAddress(address, 443), 2_000);
 ```
 
-Đoạn code chỉ thử **một địa chỉ**. Nếu kết nối thất bại, ứng dụng không tự động biết các địa chỉ còn lại trong DNS để thử tiếp.
+This snippet tries only **one address**. If the connection fails, the application does not automatically know about remaining addresses in DNS to try next.
 
-### 5.2. Khi sử dụng `getAllByName`
+### 5.2. When Using `getAllByName`
 
-Ứng dụng có thể xem danh sách và thử từng địa chỉ theo một chính sách rõ ràng. Ví dụ sau thử tuần tự với timeout cho mỗi địa chỉ:
+The application can inspect the list and try each address according to an explicit policy. The following example tries sequentially with a timeout per address:
 
 ```java
 import java.io.IOException;
@@ -218,13 +218,13 @@ public class ConnectWithFallback {
     public static void main(String[] args) throws Exception {
         if (args.length != 2 || args[0].isBlank()) {
             throw new IllegalArgumentException(
-                    "Dùng: java ConnectWithFallback.java <host> <port>");
+                    "Usage: java ConnectWithFallback.java <host> <port>");
         }
 
         String host = args[0];
         int port = Integer.parseInt(args[1]);
         if (port < 1 || port > 65_535) {
-            throw new IllegalArgumentException("Port phải từ 1 đến 65535");
+            throw new IllegalArgumentException("Port must be from 1 to 65535");
         }
 
         InetAddress[] addresses = InetAddress.getAllByName(host);
@@ -233,76 +233,76 @@ public class ConnectWithFallback {
         for (InetAddress address : addresses) {
             try (Socket socket = new Socket()) {
                 socket.connect(new InetSocketAddress(address, port), 2_000);
-                System.out.printf("Kết nối thành công tới %s:%d%n",
+                System.out.printf("Connected successfully to %s:%d%n",
                         address.getHostAddress(), port);
                 return;
             } catch (IOException e) {
                 lastFailure = e;
-                System.err.printf("Không kết nối được %s: %s%n",
+                System.err.printf("Could not connect to %s: %s%n",
                         address.getHostAddress(), e.getClass().getSimpleName());
             }
         }
 
-        throw new IOException("Không địa chỉ nào kết nối được: " + host,
+        throw new IOException("No address could be connected: " + host,
                 lastFailure);
     }
 }
 ```
 
-Chạy với một máy chủ và cổng mà bạn được phép kiểm tra:
+Run against a server and port you are authorized to test:
 
 ```text
 java ConnectWithFallback.java localhost 8000
 java ConnectWithFallback.java example.com 443
 ```
 
-Đây là ví dụ fallback đơn giản, không phải thuật toán tối ưu cho mọi ứng dụng:
+This is a simple fallback example, not an optimal algorithm for every application:
 
-- Timeout 2 giây áp dụng **cho từng lần kết nối**. Nếu có nhiều địa chỉ, tổng thời gian chờ có thể lớn hơn 2 giây.
-- `getAllByName` có thể chặn trong khi phân giải tên và bản thân API không có tham số timeout DNS.
-- Kết nối tuần tự có thể chậm hơn chiến lược thử nhiều địa chỉ có kiểm soát song song.
-- Một lỗi kết nối có thể là timeout, từ chối kết nối, lỗi route hoặc chính sách mạng. Cần log nguyên nhân để chẩn đoán.
-- Khi đã kết nối được, đoạn code kết thúc; nó chưa thực hiện TLS hay giao thức ứng dụng.
+- The 2-second timeout applies **per connection attempt**. If there are multiple addresses, total wait time can exceed 2 seconds.
+- `getAllByName` can block during name resolution, and the API itself has no DNS timeout parameter.
+- Sequential connection attempts can be slower than a strategy that tries multiple addresses with controlled concurrency.
+- A connection error could be a timeout, connection refused, route failure, or network policy. Log the cause for diagnosis.
+- Once connected, the snippet exits; it has not yet performed TLS or an application protocol.
 
-Trong hệ thống có yêu cầu độ trễ nghiêm ngặt, hãy đặt **deadline tổng** cho toàn bộ thao tác và phân bổ thời gian còn lại cho mỗi lần thử. Có thể cân nhắc chiến lược kiểu Happy Eyeballs (RFC 8305), cho phép thử IPv6 và IPv4 lệch thời gian để tránh chờ một họ mạng bị lỗi quá lâu. Không nên tự triển khai race phức tạp nếu HTTP client hoặc thư viện networking đang dùng đã có cơ chế kết nối phù hợp và được kiểm thử.
+In systems with strict latency requirements, set an **overall deadline** for the entire operation and allocate remaining time to each attempt. You can consider a Happy Eyeballs style strategy (RFC 8305), which staggers IPv6 and IPv4 attempts to avoid waiting too long on a broken address family. Do not implement complex connection racing manually if the HTTP client or networking library you use already provides a suitable, tested connection mechanism.
 
-### 5.3. Đừng nhầm thứ tự phân giải với thứ tự kết nối
+### 5.3. Do Not Confuse Resolution Order with Connection Order
 
-Mảng từ `getAllByName` cho biết thứ tự địa chỉ mà resolver trả về. Bên gọi có thể:
+The array from `getAllByName` indicates the address order returned by the resolver. The caller can:
 
-1. Dùng địa chỉ đầu tiên.
-2. Thử tuần tự từng địa chỉ.
-3. Ưu tiên một họ địa chỉ theo cấu hình ứng dụng.
-4. Dùng client cấp cao có chiến lược kết nối riêng.
+1. Use the first address.
+2. Try each address sequentially.
+3. Prioritize one address family per application configuration.
+4. Use a high-level client with its own connection strategy.
 
-Do đó, hai ứng dụng chạy cùng JDK và nhận cùng mảng IP vẫn có thể có hành vi khác nhau vì cách chúng sử dụng mảng đó khác nhau. Với `Socket`, khi truyền trực tiếp một `InetAddress` vào `InetSocketAddress`, bạn đang chỉ định đúng một IP. Đừng giả định constructor `InetSocketAddress(host, port)` hay một lần `Socket.connect` sẽ tự thử toàn bộ mảng mà `getAllByName` có thể trả về.
+Therefore, two applications running on the same JDK and receiving the same IP array can still behave differently because they use that array differently. With `Socket`, passing an `InetAddress` directly into `InetSocketAddress` specifies exactly one IP. Do not assume the `InetSocketAddress(host, port)` constructor or a single `Socket.connect` call will automatically try the entire array that `getAllByName` might return.
 
-## 6. Resolver tùy biến và LookupPolicy từ Java 18
+## 6. Custom Resolvers and LookupPolicy Since Java 18
 
-Java 18 bổ sung SPI `java.net.spi.InetAddressResolverProvider` (JEP 418). Resolver được chọn cho JVM có thể nhận `InetAddressResolver.LookupPolicy` trong `lookupByName`.
+Java 18 added the `java.net.spi.InetAddressResolverProvider` SPI (JEP 418). The resolver selected for the JVM receives `InetAddressResolver.LookupPolicy` in `lookupByName`.
 
-`LookupPolicy` mô tả hai nhóm thông tin:
+`LookupPolicy` describes two groups of information:
 
-| Nhóm | Hằng số | Ý nghĩa |
+| Group | Constant | Meaning |
 |---|---|---|
-| Họ địa chỉ cần truy vấn | `IPV4` | Yêu cầu địa chỉ IPv4 |
-| Họ địa chỉ cần truy vấn | `IPV6` | Yêu cầu địa chỉ IPv6 |
-| Thứ tự kết quả | `IPV4_FIRST` | Đặt IPv4 trước IPv6 |
-| Thứ tự kết quả | `IPV6_FIRST` | Đặt IPv6 trước IPv4 |
+| Address family to query | `IPV4` | Request IPv4 addresses |
+| Address family to query | `IPV6` | Request IPv6 addresses |
+| Result order | `IPV4_FIRST` | Put IPv4 before IPv6 |
+| Result order | `IPV6_FIRST` | Put IPv6 before IPv4 |
 
-`IPV4` và `IPV6` có thể kết hợp để yêu cầu cả hai họ. Phải có ít nhất một bit họ địa chỉ. `IPV4_FIRST` và `IPV6_FIRST` là lựa chọn thứ tự; nếu không đặt bit FIRST thì dùng thứ tự hệ thống. Không được đặt đồng thời `IPV4_FIRST` và `IPV6_FIRST`.
+`IPV4` and `IPV6` can be combined to request both families. At least one address-family bit must be set. `IPV4_FIRST` and `IPV6_FIRST` are ordering choices; if neither FIRST bit is set, system order is used. `IPV4_FIRST` and `IPV6_FIRST` must not be set simultaneously.
 
-Một resolver tùy biến cần tôn trọng policy được truyền vào: lọc họ địa chỉ không được yêu cầu và trả kết quả theo thứ tự phù hợp. Vì vậy, nếu ứng dụng cài provider riêng, hành vi quan sát được có thể phụ thuộc cả logic provider chứ không chỉ resolver của hệ điều hành.
+A custom resolver must honor the passed policy: filter out unrequested address families and return results in the appropriate order. Thus, if an application installs a custom provider, the observed behavior depends on the provider logic as well as the OS resolver.
 
-Không nên triển khai provider chỉ để đảo vài phần tử trong mảng nếu system property hiện có đã đáp ứng. Provider là cấu hình phạm vi JVM, có ảnh hưởng rộng đến lookup trong tiến trình; hãy dùng khi thực sự cần một chính sách phân giải tên riêng và kiểm thử toàn bộ ứng dụng.
+Do not implement a provider just to reorder a few elements in an array if existing system properties suffice. A provider is a JVM-wide configuration with broad impact on lookups across the process; use it only when you genuinely need a custom name resolution policy and test the entire application.
 
-## 7. IPv6 scope: địa chỉ có thể cần thông tin giao diện
+## 7. IPv6 Scope: Addresses May Need Interface Information
 
-Một số địa chỉ IPv6, đặc biệt địa chỉ **link-local** thuộc dải `fe80::/10`, chỉ có ý nghĩa trên một interface hoặc link cụ thể. Khi dùng loại địa chỉ này, scope identifier (ví dụ tên hoặc chỉ số interface) có thể là phần thiết yếu để chọn đúng đường đi.
+Some IPv6 addresses, especially **link-local** addresses in `fe80::/10`, are only meaningful on a specific interface or link. When using this type of address, a scope identifier (such as an interface name or index) can be essential to select the right path.
 
-Đừng loại bỏ phần scope khi lưu hoặc tái tạo địa chỉ nếu ứng dụng cần giữ nguyên ngữ nghĩa. `Inet6Address` cung cấp `getScopeId()` và `getScopedInterface()` để quan sát scope của địa chỉ có phạm vi.
+Do not strip the scope when storing or reconstructing addresses if the application needs to preserve semantics. `Inet6Address` provides `getScopeId()` and `getScopedInterface()` to inspect the scope of a scoped address.
 
-Ví dụ kiểm tra:
+Inspection example:
 
 ```java
 import java.net.Inet6Address;
@@ -322,13 +322,13 @@ public class Ipv6ScopeInfo {
 }
 ```
 
-Không phải mọi IPv6 address đều có scope ID có ý nghĩa; địa chỉ global unicast thường không cần scope interface như link-local. Đừng coi một scope ID quan sát được trên máy này là chỉ số có thể chuyển nguyên sang máy khác.
+Not every IPv6 address has a meaningful scope ID; global unicast addresses generally do not require an interface scope like link-local ones. Do not treat a scope ID observed on one machine as an index portable across machines.
 
-## 8. Kiểm thử hành vi trên môi trường thật
+## 8. Testing Behavior in a Real Environment
 
-### 8.1. So sánh trong các JVM riêng
+### 8.1. Comparing Across Separate JVMs
 
-Chạy chương trình `AddressOrder` ở mục 4 trong bốn trường hợp:
+Run the `AddressOrder` program from section 4 in four cases:
 
 ```text
 java AddressOrder.java localhost
@@ -337,16 +337,16 @@ java -Djava.net.preferIPv6Addresses=system AddressOrder.java localhost
 java -Djava.net.preferIPv4Stack=true AddressOrder.java localhost
 ```
 
-Ghi lại họ địa chỉ và thứ tự. Nếu không thấy khác biệt, kiểm tra:
+Record the address families and order. If you see no difference, check:
 
-- Máy có hỗ trợ IPv6 và đã bật IPv6 trên interface đang dùng không?
-- Resolver có trả cả hai họ địa chỉ cho hostname không?
-- Có đang dùng `localhost`, tên có thể chỉ ánh xạ tới một họ trên máy hiện tại không?
-- Có provider tùy biến hoặc cấu hình hosts ảnh hưởng kết quả không?
+- Does the machine support IPv6 and is IPv6 enabled on the active interface?
+- Does the resolver return both address families for the hostname?
+- Are you using `localhost`, a name that may map to only one family on the current machine?
+- Is there a custom provider or hosts configuration affecting the result?
 
-### 8.2. Tạo dữ liệu kiểm thử cục bộ
+### 8.2. Creating Local Test Data
 
-Để quan sát nhiều mapping mà không phụ thuộc DNS công cộng, có thể dùng property `jdk.net.hosts.file` của JDK. Tạo tệp `lab-hosts`:
+To observe multiple mappings without relying on public DNS, you can use the JDK's `jdk.net.hosts.file` property. Create `lab-hosts`:
 
 ```text
 192.0.2.10       dual.example.test
@@ -355,62 +355,62 @@ Ghi lại họ địa chỉ và thứ tự. Nếu không thấy khác biệt, ki
 2001:db8::11     dual.example.test
 ```
 
-Chạy:
+Run:
 
 ```text
 java -Djdk.net.hosts.file=lab-hosts AddressOrder.java dual.example.test
 java -Djdk.net.hosts.file=lab-hosts -Djava.net.preferIPv6Addresses=true AddressOrder.java dual.example.test
 ```
 
-Property hosts file là cơ chế phục vụ kiểm thử của JDK. Khi bật, JDK sử dụng resolver tệp hosts tích hợp thay cho resolver hệ thống thông thường; không coi đây là cách cấu hình DNS cho môi trường sản xuất. Khi thử `InetAddressResolverProvider` tùy biến, hãy tách phép thử này ra vì `jdk.net.hosts.file` ảnh hưởng cơ chế chọn resolver.
+The hosts-file property is a JDK testing mechanism. When enabled, the JDK uses the built-in hosts-file resolver instead of the normal system resolver; do not treat this as a way to configure DNS for production. When testing a custom `InetAddressResolverProvider`, keep this test separate because `jdk.net.hosts.file` affects resolver selection.
 
-Các IP trong tệp chỉ là địa chỉ tài liệu, không thể dùng để chứng minh có route thật. Mục tiêu của bài thử là quan sát **lọc họ và thứ tự kết quả**.
+The IPs in the file are documentation addresses and cannot be used to prove real routing. The goal of this test is to observe **family filtering and result ordering**.
 
-### 8.3. Kiểm tra kết nối theo từng địa chỉ
+### 8.3. Testing Connectivity Address by Address
 
-Sau khi quan sát mảng, dùng `ConnectWithFallback` với hostname và cổng của dịch vụ bạn kiểm soát. Ghi nhận IP nào kết nối thành công, IP nào timeout hoặc bị từ chối. Không dùng một phép thử `ping` hoặc `InetAddress.isReachable()` để thay thế kiểm tra TCP tới đúng cổng ứng dụng.
+After observing the array, use `ConnectWithFallback` with a hostname and port of a service you control. Record which IPs connect successfully and which time out or are refused. Do not use a `ping` or `InetAddress.isReachable()` check to substitute for a TCP check to the actual application port.
 
-Kết quả có thể thay đổi giữa Wi-Fi, VPN, mạng di động, container và CI runner. Một địa chỉ IPv6 có mặt trong DNS nhưng không có route IPv6 khả dụng vẫn có thể thất bại khi kết nối; điều đó không làm bản ghi DNS trở thành sai.
+Results may differ across Wi-Fi, VPN, cellular, containers, and CI runners. An IPv6 address present in DNS without an available IPv6 route can still fail to connect; that does not make the DNS record wrong.
 
-## 9. Lựa chọn thiết kế cho bên gọi
+## 9. Design Choices for Callers
 
-| Yêu cầu | Hướng xử lý |
+| Requirement | Approach |
 |---|---|
-| Ứng dụng chỉ cần hiển thị IP | Dùng `getAllByName` để cho thấy các địa chỉ hiện có; không tuyên bố địa chỉ nào là duy nhất. |
-| Ứng dụng chỉ hỗ trợ IPv4 | Cân nhắc `java.net.preferIPv4Stack=true` khi khởi động nếu thực sự cần IPv4-only; ghi nhận giới hạn không truy cập được đích chỉ IPv6. |
-| Ứng dụng cần dual-stack | Giữ cấu hình mặc định khi phù hợp, kiểm thử cả IPv4 và IPv6 trên môi trường triển khai. |
-| Ứng dụng có chính sách ưu tiên IPv6 | Đặt `java.net.preferIPv6Addresses=true` lúc khởi động và xác minh đường IPv6 thực tế; chuẩn bị fallback nếu nghiệp vụ yêu cầu. |
-| Cần giữ thứ tự hệ thống | Đặt `java.net.preferIPv6Addresses=system` lúc khởi động và hiểu thứ tự hệ thống vẫn có thể khác theo môi trường. |
-| Dịch vụ có nhiều IP, cần chịu lỗi | Dùng toàn bộ kết quả, deadline tổng, timeout mỗi lần thử, logging và fallback có kiểm soát. |
-| Dùng HTTP(S) | Ưu tiên HTTP client phù hợp; không tự thay hostname bằng IP nếu điều đó làm mất SNI hoặc xác thực hostname TLS. |
+| Application only needs to display IPs | Use `getAllByName` to show available addresses; do not claim any single address is unique. |
+| Application only supports IPv4 | Consider `java.net.preferIPv4Stack=true` at startup if IPv4-only is truly needed; note the limitation of not reaching IPv6-only targets. |
+| Application needs dual-stack | Keep defaults where appropriate; test both IPv4 and IPv6 in the deployment environment. |
+| Application has an IPv6-first policy | Set `java.net.preferIPv6Addresses=true` at startup and verify actual IPv6 connectivity; prepare fallback if required by business logic. |
+| Need to preserve system order | Set `java.net.preferIPv6Addresses=system` at startup and understand that system order can still vary by environment. |
+| Service has multiple IPs and needs fault tolerance | Use the full result set, overall deadline, per-attempt timeout, logging, and controlled fallback. |
+| Using HTTP(S) | Prefer an appropriate HTTP client; do not manually replace the hostname with an IP if doing so breaks SNI or TLS hostname verification. |
 
-### Những lỗi thiết kế cần tránh
+### Design Mistakes to Avoid
 
-- Chỉ lấy `getAllByName(host)[0]` rồi coi đó là địa chỉ bền vững của dịch vụ.
-- Bật `preferIPv4Stack=true` để “sửa DNS” trong khi vấn đề thật là route, firewall hoặc dịch vụ IPv6.
-- Bật `preferIPv6Addresses=true` mà không kiểm tra mạng IPv6, rồi quy mọi timeout cho DNS.
-- Coi `preferIPv6Addresses=system` là thứ tự giống nhau trên tất cả máy; nó chỉ giữ thứ tự resolver toàn hệ thống cung cấp.
-- Thử tuần tự vô hạn với timeout dài, khiến request của người dùng bị kéo dài theo số địa chỉ.
-- Dùng IP lấy được từ DNS cho HTTPS nhưng quên xác thực hostname gốc trong TLS.
-- Ghi cứng địa chỉ IP công cộng vào kiểm thử tự động.
+- Taking only `getAllByName(host)[0]` and treating it as the service's permanent address.
+- Enabling `preferIPv4Stack=true` to "fix DNS" when the real issue is routing, firewall, or IPv6 service availability.
+- Enabling `preferIPv6Addresses=true` without checking IPv6 networking, then blaming DNS for all timeouts.
+- Assuming `preferIPv6Addresses=system` produces the same order on all machines; it only preserves the order supplied by the system-wide resolver.
+- Retrying sequentially with long timeouts, causing user requests to drag on proportional to the number of addresses.
+- Using an IP obtained from DNS for HTTPS while forgetting to verify the original hostname in TLS.
+- Hardcoding public IP addresses into automated tests.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Một hostname có hai A record và hai AAAA record. Vì sao `getByName` không đủ để hiển thị toàn bộ bốn địa chỉ?
-2. `java.net.preferIPv6Addresses=true` và `java.net.preferIPv4Stack=true` khác nhau như thế nào? Vì sao không thể xem chúng là hai cách viết cùng một lựa chọn?
-3. Khi đặt `java.net.preferIPv6Addresses=system`, ai quyết định thứ tự cuối cùng mà JVM nhận được?
-4. Nếu phần tử đầu tiên của mảng là IPv6 nhưng máy không có route IPv6 tới đích, điều gì có thể xảy ra? Ứng dụng cần làm gì để thử địa chỉ tiếp theo?
-5. Vì sao timeout 2 giây cho từng địa chỉ không đồng nghĩa tổng thời gian kết nối tối đa là 2 giây?
-6. `LookupPolicy.IPV4_FIRST` khác với `LookupPolicy.IPV4` ở điểm nào?
-7. Tại sao scope ID quan trọng với một số địa chỉ IPv6 link-local?
+1. A hostname has two A records and two AAAA records. Why is `getByName` insufficient to display all four addresses?
+2. How do `java.net.preferIPv6Addresses=true` and `java.net.preferIPv4Stack=true` differ? Why cannot they be treated as two ways of writing the same option?
+3. When `java.net.preferIPv6Addresses=system` is set, who determines the final order received by the JVM?
+4. If the first element of the array is IPv6 but the machine has no IPv6 route to the target, what can happen? What must the application do to try the next address?
+5. Why does a 2-second timeout per address not mean the maximum total connection time is 2 seconds?
+6. How does `LookupPolicy.IPV4_FIRST` differ from `LookupPolicy.IPV4`?
+7. Why is a scope ID important for some link-local IPv6 addresses?
 
-**Tiêu chí hoàn thành:** Bạn giải thích được vì sao cùng hostname có thể có nhiều địa chỉ, đọc đúng thứ tự do JVM trả về, phân biệt ưu tiên họ địa chỉ với giới hạn socket, và thiết kế cách kết nối có fallback phù hợp với deadline của ứng dụng.
+**Completion criteria:** You can explain why the same hostname can have multiple addresses, read the order returned by the JVM accurately, distinguish address family preference from socket restriction, and design connection fallback aligned with the application's deadline.
 
-## 11. Tài liệu chuẩn
+## 11. Authoritative References
 
-- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): hợp đồng trả về địa chỉ và các phương thức phân giải tên.
-- [Inet6Address — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/Inet6Address.html): scope ID và interface của địa chỉ IPv6.
-- [InetAddressResolver.LookupPolicy — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): lọc họ địa chỉ và thứ tự kết quả; có từ Java 18.
-- [Networking Properties — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/doc-files/net-properties.html): `java.net.preferIPv4Stack` và `java.net.preferIPv6Addresses`.
-- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): SPI resolver được bổ sung trong Java 18.
-- [RFC 8305 — Happy Eyeballs Version 2](https://www.rfc-editor.org/rfc/rfc8305): nguyên tắc giảm độ trễ khi thử kết nối trên nhiều họ địa chỉ.
+- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): contract for returning addresses and name resolution methods.
+- [Inet6Address — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/Inet6Address.html): scope ID and interface of IPv6 addresses.
+- [InetAddressResolver.LookupPolicy — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): address family filtering and result ordering; available since Java 18.
+- [Networking Properties — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/doc-files/net-properties.html): `java.net.preferIPv4Stack` and `java.net.preferIPv6Addresses`.
+- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver SPI added in Java 18.
+- [RFC 8305 — Happy Eyeballs Version 2](https://www.rfc-editor.org/rfc/rfc8305): principles for reducing latency when attempting connections across multiple address families.

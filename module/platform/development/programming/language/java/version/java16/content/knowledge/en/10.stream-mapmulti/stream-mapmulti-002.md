@@ -1,37 +1,37 @@
-# Vai trò BiConsumer, mapper và consumer phát phần tử
+# Roles of BiConsumer, Mapper, and the Emitting Consumer
 
-Trong `Stream.mapMulti`, mapper nhận hai đối số: phần tử nguồn hiện tại và một `Consumer` dùng để phát các phần tử kết quả xuống phần còn lại của pipeline. Kiểu hàm của mapper là `BiConsumer`, vì vậy mapper nhận hai đầu vào và không trả về giá trị trực tiếp. Mỗi lần gọi `Consumer.accept` sẽ phát thêm một phần tử; không gọi lần nào thì phần tử nguồn không tạo ra kết quả.
+In `Stream.mapMulti`, the mapper receives two arguments: the current source element and a `Consumer` used to emit resulting elements downstream to the rest of the pipeline. The functional type of the mapper is `BiConsumer`, so the mapper takes two inputs and returns no value directly. Each call to `Consumer.accept` emits one more element; calling it zero times means the source element produces no results.
 
-Hiểu đúng vai trò của ba thành phần này giúp viết `mapMulti` rõ ràng, kiểm soát được số kết quả và tránh nhầm lẫn với `map` hoặc `flatMap`.
+Understanding the roles of these three components helps write `mapMulti` clearly, control the number of results, and avoid confusion with `map` or `flatMap`.
 
-## 1. Ba thành phần phối hợp với nhau
+## 1. How the Three Components Work Together
 
-Một lời gọi `mapMulti` có ba thành phần:
+A `mapMulti` call has three components:
 
-- **Phần tử nguồn (`T`)**: giá trị hiện tại mà Stream đưa vào mapper.
-- **Mapper (`BiConsumer`)**: đoạn xử lý quyết định có phát kết quả nào và phát những giá trị nào.
-- **Consumer phát kết quả (`Consumer<R>`)**: kênh để mapper gửi từng giá trị kiểu `R` xuống pipeline.
+- **Source element (`T`)**: the current value that the Stream passes into the mapper.
+- **Mapper (`BiConsumer`)**: the processing logic that decides whether to emit any results and which values to emit.
+- **Emitting Consumer (`Consumer<R>`)**: the channel through which the mapper sends each value of type `R` downstream.
 
-Có thể hình dung luồng xử lý như sau:
+The processing flow can be visualized as follows:
 
 ```text
-Phần tử nguồn T
+Source element T
       |
       v
   mapper.accept(T, emit)
       |
-      +---- emit.accept(R1) ----> phần tử R1 xuống pipeline
+      +---- emit.accept(R1) ----> element R1 downstream
       |
-      +---- emit.accept(R2) ----> phần tử R2 xuống pipeline
+      +---- emit.accept(R2) ----> element R2 downstream
       |
-      +---- không gọi emit ------> không có kết quả từ T
+      +---- do not call emit ---> no result from T
 ```
 
-Mapper được gọi cho từng phần tử nguồn mà pipeline thực sự xử lý. Trong lần gọi đó, mapper có thể phát không, một hoặc nhiều giá trị. Những giá trị được phát tiếp tục đi qua các thao tác phía sau như `filter`, `map`, `sorted` hoặc terminal operation.
+The mapper is invoked for each source element that the pipeline actually processes. During that invocation, the mapper may emit zero, one, or many values. The emitted values continue through downstream operations such as `filter`, `map`, `sorted`, or the terminal operation.
 
-## 2. Vì sao mapper có kiểu BiConsumer?
+## 2. Why Is the Mapper of Type BiConsumer?
 
-`BiConsumer<T, U>` là functional interface trong `java.util.function`. Nó nhận hai đối số và thực hiện một hành động, không trả về kết quả:
+`BiConsumer<T, U>` is a functional interface in `java.util.function`. It accepts two arguments and performs an action without returning a result:
 
 ```java
 @FunctionalInterface
@@ -40,24 +40,24 @@ public interface BiConsumer<T, U> {
 }
 ```
 
-Với `mapMulti`, hai đối số lần lượt là phần tử nguồn và Consumer phát kết quả. Vì vậy mapper có thể viết dưới dạng lambda:
+With `mapMulti`, the two arguments are the source element and the emitting Consumer, respectively. Therefore, the mapper can be written as a lambda:
 
 ```java
 (source, emit) -> {
-    // đọc source
-    // gọi emit.accept(...) khi cần phát kết quả
+    // read source
+    // call emit.accept(...) when a result needs to be emitted
 }
 ```
 
-Tên `emit` chỉ là tên biến do người viết chọn. Có thể dùng `output`, `downstream` hoặc tên khác dễ hiểu hơn. Điều quan trọng là tham số thứ hai là Consumer nhận kiểu kết quả của Stream mới.
+The name `emit` is simply a variable name chosen by the author. You can use `output`, `downstream`, or another clearer name. What matters is that the second parameter is a Consumer that accepts the element type of the new Stream.
 
-Mapper không trả về `R` và cũng không trả về một `Stream<R>`. Giá trị đầu ra được gửi qua Consumer. Đây là điểm khác biệt cốt lõi giữa `mapMulti` với `map` và `flatMap`.
+The mapper returns neither `R` nor a `Stream<R>`. Output values are sent through the Consumer. This is the core difference between `mapMulti` and `map` or `flatMap`.
 
-## 3. Vai trò của phần tử nguồn
+## 3. Role of the Source Element
 
-Tham số đầu tiên của mapper là một phần tử kiểu `T` lấy từ Stream nguồn. Mapper đọc dữ liệu này để quyết định kết quả cần phát.
+The first parameter of the mapper is an element of type `T` taken from the source Stream. The mapper reads this data to decide which results to emit.
 
-Ví dụ, mỗi sự kiện hệ thống có tên dịch vụ, mức độ nghiêm trọng và trạng thái đã xử lý. Ta dùng kiểu dữ liệu sau trong các ví dụ tiếp theo:
+For example, each system event has a service name, a severity level, and a resolved status. We will use the following data type in the subsequent examples:
 
 ```java
 record SystemEvent(
@@ -67,13 +67,13 @@ record SystemEvent(
 ) {}
 ```
 
-Trong mapper, `event` là phần tử nguồn hiện tại. Ta có thể đọc các thuộc tính của nó, kiểm tra điều kiện và tạo chuỗi thông báo tương ứng.
+Inside the mapper, `event` is the current source element. We can read its properties, check conditions, and build corresponding message strings.
 
-Không cần tự duyệt lại Stream nguồn trong mapper. Pipeline chịu trách nhiệm đưa từng phần tử đến callback; mapper chỉ xử lý phần tử được truyền vào lần gọi hiện tại.
+There is no need to iterate over the source Stream yourself inside the mapper. The pipeline is responsible for delivering each element to the callback; the mapper only processes the element passed into the current invocation.
 
-## 4. Vai trò của Consumer phát kết quả
+## 4. Role of the Emitting Consumer
 
-`Consumer<R>` là functional interface nhận một giá trị kiểu `R` thông qua phương thức:
+`Consumer<R>` is a functional interface that accepts a single value of type `R` through the method:
 
 ```java
 @FunctionalInterface
@@ -82,9 +82,9 @@ public interface Consumer<T> {
 }
 ```
 
-Trong `mapMulti`, Consumer này đóng vai trò kênh phát kết quả. Mỗi lần gọi `accept`, mapper gửi một phần tử xuống pipeline.
+In `mapMulti`, this Consumer acts as the result-emitting channel. Each time `accept` is called, the mapper sends one element downstream.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 List<Integer> numbers = List.of(1, 2, 3);
@@ -97,27 +97,27 @@ List<Integer> duplicated = numbers.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [1, 2, 2, 4, 3, 6]
 ```
 
-Mỗi số nguồn phát hai giá trị: chính nó và giá trị gấp đôi. Hai lần gọi `accept` tạo ra hai phần tử kết quả theo đúng thứ tự gọi.
+Each source number emits two values: itself and its doubled value. The two calls to `accept` produce two output elements in the exact order they were called.
 
-Consumer không phải danh sách kết quả để mapper tự quản lý. Mapper chỉ gửi từng giá trị; Stream tiếp tục chuyển các giá trị đó qua những thao tác còn lại của pipeline.
+The Consumer is not a result list for the mapper to manage on its own. The mapper simply sends each value; the Stream continues passing those values through the remaining operations of the pipeline.
 
-## 5. Mapper quyết định số lượng và nội dung kết quả
+## 5. The Mapper Decides the Count and Content of Results
 
-Số lần gọi `accept` xác định một phần tử nguồn đóng góp bao nhiêu phần tử đầu ra:
+The number of `accept` calls determines how many output elements a source element contributes:
 
-| Cách mapper xử lý | Số kết quả từ phần tử nguồn |
+| How the mapper handles it | Number of results from the source element |
 |---|---:|
-| Không gọi `emit.accept(...)` | 0 |
-| Gọi `emit.accept(...)` một lần | 1 |
-| Gọi `emit.accept(...)` nhiều lần | Nhiều |
+| Do not call `emit.accept(...)` | 0 |
+| Call `emit.accept(...)` once | 1 |
+| Call `emit.accept(...)` multiple times | Multiple |
 
-Dùng kiểu `SystemEvent` đã khai báo ở trên, một sự kiện đã xử lý không tạo thông báo; sự kiện mức độ WARNING tạo một thông báo; sự kiện CRITICAL tạo hai thông báo:
+Using the `SystemEvent` type declared above, a resolved event produces no messages; a WARNING event produces one message; a CRITICAL event produces two messages:
 
 ```java
 import java.util.List;
@@ -143,7 +143,7 @@ List<String> messages = events.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [
@@ -153,11 +153,11 @@ Kết quả:
 ]
 ```
 
-Lệnh `return` trong lambda chỉ kết thúc lần gọi mapper hiện tại. Nó không kết thúc toàn bộ Stream. Vì sự kiện `catalog` đã được xử lý, mapper không phát kết quả cho phần tử đó và pipeline tiếp tục với các phần tử nguồn còn lại.
+The `return` statement inside the lambda only ends the current mapper invocation. It does not terminate the entire Stream. Because the `catalog` event is already resolved, the mapper emits no results for that element and the pipeline continues with the remaining source elements.
 
-## 6. Khai báo mapper thành biến BiConsumer
+## 6. Declaring the Mapper as a BiConsumer Variable
 
-Không bắt buộc phải viết toàn bộ logic ngay bên trong lời gọi `mapMulti`. Có thể tách mapper thành một biến có kiểu `BiConsumer` để đặt tên, tái sử dụng hoặc kiểm thử riêng:
+You do not have to write all the logic inline inside the `mapMulti` call. You can extract the mapper into a variable of type `BiConsumer` to give it a name, reuse it, or test it separately:
 
 ```java
 import java.util.function.BiConsumer;
@@ -181,18 +181,18 @@ List<String> messages = events.stream()
     .toList();
 ```
 
-Ở đây:
+Here:
 
-- `SystemEvent` là kiểu phần tử nguồn.
-- `Consumer<String>` là Consumer nhận các chuỗi đầu ra.
-- `toMessages` là mapper thực hiện quy tắc chuyển đổi.
-- `mapMulti(toMessages)` áp dụng mapper đó lên Stream.
+- `SystemEvent` is the source element type.
+- `Consumer<String>` is the Consumer accepting output strings.
+- `toMessages` is the mapper implementing the transformation rule.
+- `mapMulti(toMessages)` applies that mapper to the Stream.
 
-Cách tách này hữu ích khi quy tắc phát kết quả dài hoặc cần được đặt tên theo nghiệp vụ. Với logic ngắn và chỉ dùng một lần, lambda trực tiếp thường dễ đọc hơn.
+Extracting it like this is useful when the emission rule is long or needs a domain-specific name. For short, one-off logic, an inline lambda is usually easier to read.
 
-## 7. Hiểu chữ ký generic của mapMulti
+## 7. Understanding the Generic Signature of mapMulti
 
-Chữ ký tổng quát của phương thức trên `Stream<T>` là:
+The general signature of the method on `Stream<T>` is:
 
 ```java
 <R> Stream<R> mapMulti(
@@ -200,18 +200,18 @@ Chữ ký tổng quát của phương thức trên `Stream<T>` là:
 )
 ```
 
-Có thể đọc từng phần như sau:
+Each part can be read as follows:
 
-- `T`: kiểu phần tử của Stream hiện tại.
-- `R`: kiểu phần tử của Stream kết quả.
-- `BiConsumer`: mapper nhận hai đối số và không trả về giá trị.
-- `? super T`: mapper có thể nhận kiểu `T` hoặc một kiểu cha của `T`.
-- `? super Consumer<R>`: tham số thứ hai của mapper có thể nhận `Consumer<R>` hoặc một kiểu cha phù hợp của nó.
-- `Stream<R>`: kiểu Stream được trả về sau thao tác trung gian.
+- `T`: the element type of the current Stream.
+- `R`: the element type of the resulting Stream.
+- `BiConsumer`: the mapper takes two arguments and returns no value.
+- `? super T`: the mapper can accept type `T` or a supertype of `T`.
+- `? super Consumer<R>`: the second parameter of the mapper can accept `Consumer<R>` or a suitable supertype of it.
+- `Stream<R>`: the Stream type returned after the intermediate operation.
 
-Các wildcard `? super` cho phép truyền vào những mapper chấp nhận kiểu tổng quát hơn. Trong cách dùng thông thường, không cần tự khai báo wildcard ở lambda; trình biên dịch suy luận kiểu tham số từ Stream nguồn và kiểu kết quả.
+The `? super` wildcards allow passing mappers that accept more general types. In typical usage, you do not need to declare wildcards in the lambda yourself; the compiler infers parameter types from the source Stream and the result type.
 
-Khi kiểu đầu ra khó suy luận, có thể ghi rõ kiểu `R` ngay trên lời gọi:
+When the output type is hard to infer, you can specify `R` explicitly on the call:
 
 ```java
 Stream<String> labels = events.stream()
@@ -220,11 +220,11 @@ Stream<String> labels = events.stream()
     });
 ```
 
-Cách viết `.<String>mapMulti` là type witness: nó chỉ rõ kiểu phần tử của Stream kết quả là `String`.
+Writing `.<String>mapMulti` is a type witness: it explicitly specifies that the element type of the resulting Stream is `String`.
 
-## 8. Consumer phát kết quả và các thao tác phía sau
+## 8. The Emitting Consumer and Downstream Operations
 
-Giá trị được gửi qua Consumer trở thành đầu vào cho những thao tác tiếp theo trong pipeline. Ví dụ:
+Values sent through the Consumer become inputs to subsequent operations in the pipeline. For example:
 
 ```java
 List<String> criticalServices = events.stream()
@@ -237,26 +237,26 @@ List<String> criticalServices = events.stream()
     .toList();
 ```
 
-Trong pipeline này:
+In this pipeline:
 
-1. Mapper kiểm tra từng sự kiện.
-2. Consumer chỉ phát tên dịch vụ của sự kiện CRITICAL.
-3. `map(String::toUpperCase)` nhận từng tên dịch vụ đã phát và chuyển thành chữ hoa.
-4. `toList()` tiêu thụ pipeline và tạo danh sách kết quả.
+1. The mapper inspects each event.
+2. The Consumer emits only the service name of CRITICAL events.
+3. `map(String::toUpperCase)` receives each emitted service name and converts it to uppercase.
+4. `toList()` consumes the pipeline and produces the result list.
 
-Mapper chỉ chịu trách nhiệm phát các giá trị phù hợp. Những thao tác xử lý tiếp theo vẫn có thể được viết thành các bước Stream riêng để giữ pipeline dễ đọc.
+The mapper is only responsible for emitting the appropriate values. Subsequent processing operations can still be written as separate Stream steps to keep the pipeline readable.
 
-## 9. Các phiên bản Consumer cho kiểu nguyên thủy
+## 9. Consumer Variants for Primitive Types
 
-Ngoài `mapMulti`, Stream API có ba phương thức chuyên biệt cho kiểu nguyên thủy. Chúng dùng Consumer tương ứng để phát giá trị mà không cần đóng gói thành object:
+Besides `mapMulti`, the Stream API has three specialized methods for primitive types. They use the corresponding Consumer to emit values without boxing them into objects:
 
-| Phương thức | Consumer nhận giá trị | Stream kết quả |
+| Method | Consumer accepting values | Resulting Stream |
 |---|---|---|
 | `mapMultiToInt` | `IntConsumer` | `IntStream` |
 | `mapMultiToLong` | `LongConsumer` | `LongStream` |
 | `mapMultiToDouble` | `DoubleConsumer` | `DoubleStream` |
 
-Ví dụ dùng `mapMultiToInt` để phát các chữ số trong mã dạng chuỗi:
+Example using `mapMultiToInt` to emit the digits in string codes:
 
 ```java
 import java.util.List;
@@ -276,28 +276,28 @@ int digitSum = codes.stream()
     .sum();
 ```
 
-Mỗi chữ số hợp lệ được gửi qua `IntConsumer.accept(int)`. `sum()` tính tổng trực tiếp trên `IntStream`.
+Each valid digit is sent through `IntConsumer.accept(int)`. `sum()` computes the sum directly on the `IntStream`.
 
-Các Consumer chuyên biệt có cùng vai trò với `Consumer<R>`: nhận từng giá trị đầu ra. Khác biệt là chúng nhận kiểu nguyên thủy tương ứng, phù hợp với các phép toán số học tiếp theo.
+The specialized Consumers play the same role as `Consumer<R>`: accepting each output value. The difference is that they accept the corresponding primitive type, fitting subsequent arithmetic operations.
 
-## 10. Phạm vi sử dụng và tính an toàn của Consumer
+## 10. Usage Scope and Safety of the Consumer
 
-Consumer được truyền vào mapper để phát kết quả trong lần gọi mapper hiện tại. Hãy gọi `accept` ngay trong callback và không giữ tham chiếu để gọi sau khi callback đã kết thúc. Consumer là cơ chế nối mapper với pipeline, không phải đối tượng phát sự kiện tùy ý có vòng đời độc lập.
+The Consumer is passed into the mapper to emit results during the current mapper invocation. Call `accept` immediately inside the callback and do not keep a reference to call after the callback has finished. The Consumer is the mechanism connecting the mapper to the pipeline, not an arbitrary event emitter with an independent lifecycle.
 
-Với parallel Stream, mapper của các phần tử nguồn khác nhau có thể được thực thi đồng thời. Vì vậy:
+With parallel Streams, mappers for different source elements may run concurrently. Therefore:
 
-- Không lưu Consumer vào biến dùng chung giữa các lần gọi mapper.
-- Không gọi Consumer từ một tác vụ bất đồng bộ chạy sau callback.
-- Tránh cập nhật collection hoặc trạng thái mutable dùng chung trong mapper.
-- Nếu mapper cần dữ liệu phụ, ưu tiên dữ liệu bất biến hoặc trạng thái cục bộ của lần gọi.
+- Do not store the Consumer in a variable shared across mapper invocations.
+- Do not call the Consumer from an asynchronous task running after the callback.
+- Avoid updating shared mutable collections or state inside the mapper.
+- If the mapper needs auxiliary data, prefer immutable data or state local to the invocation.
 
-Mỗi lần mapper được gọi cần xử lý phần tử được truyền vào và phát các kết quả tương ứng. Điều này giúp pipeline hoạt động đúng khi chạy tuần tự hoặc song song.
+Each mapper invocation should process the element passed to it and emit the corresponding results. This keeps the pipeline working properly when running sequentially or in parallel.
 
-## 11. Lazy evaluation và thời điểm mapper được gọi
+## 11. Lazy Evaluation and When the Mapper Is Called
 
-`mapMulti` là thao tác trung gian. Việc gọi `mapMulti` chỉ thiết lập một bước trong pipeline; mapper được thực thi khi terminal operation bắt đầu tiêu thụ dữ liệu.
+`mapMulti` is an intermediate operation. Calling `mapMulti` only sets up a step in the pipeline; the mapper is executed when a terminal operation begins consuming data.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -309,35 +309,34 @@ Stream<String> labels = events.stream()
         emit.accept(event.service());
     });
 
-// Chưa có dòng "Processing ..." nào được in ra tại đây.
+// No "Processing ..." line has been printed here yet.
 
 List<String> result = labels.toList();
-// Mapper được thực thi khi toList() tiêu thụ Stream.
+// The mapper executes when toList() consumes the Stream.
 ```
 
-Nếu terminal operation có thể dừng sớm, chẳng hạn `findFirst()` hoặc `anyMatch(...)`, pipeline có thể không cần xử lý mọi phần tử nguồn. Vì thế không nên dựa vào mapper để thực hiện một tác dụng phụ bắt buộc phải xảy ra đúng một lần cho mọi phần tử.
+If the terminal operation can short-circuit, such as `findFirst()` or `anyMatch(...)`, the pipeline may not need to process every source element. Therefore, do not rely on the mapper to perform a side effect that must occur exactly once for every element.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Nghĩ rằng mapper phải return một giá trị.** Mapper của `mapMulti` là `BiConsumer`, nên không trả về kết quả. Hãy gọi Consumer để phát từng giá trị.
+**Thinking the mapper must return a value.** The mapper of `mapMulti` is a `BiConsumer`, so it returns no result. Call the Consumer to emit each value.
 
-**Nhầm Consumer với phần tử nguồn.** Tham số đầu tiên chứa dữ liệu đầu vào kiểu `T`; tham số thứ hai nhận dữ liệu đầu ra kiểu `R`. Hai tham số có vai trò và kiểu dữ liệu khác nhau.
+**Confusing the Consumer with the source element.** The first parameter holds the input data of type `T`; the second parameter receives the output data of type `R`. The two parameters have different roles and data types.
 
-**Chỉ gọi accept một lần vì nghĩ Consumer chỉ nhận được một giá trị.** Một Consumer có thể nhận nhiều lần gọi `accept` trong cùng lần mapper chạy. Mỗi lần gọi tạo thêm một phần tử đầu ra.
+**Calling accept only once thinking a Consumer can receive only one value.** A Consumer can receive multiple `accept` calls within the same mapper execution. Each call produces an additional output element.
 
-**Cho rằng không gọi accept là lỗi.** Không gọi Consumer là cách hợp lệ để phần tử nguồn tạo ra không phần tử đầu ra.
+**Assuming not calling accept is an error.** Not calling the Consumer is the valid way for a source element to produce zero output elements.
 
-**Tự thu thập kết quả vào danh sách dùng chung.** Việc phát kết quả đã được Consumer đảm nhiệm. Thu thập vào collection bên ngoài vừa trùng trách nhiệm với pipeline, vừa dễ gây lỗi khi Stream chạy song song.
+**Collecting results into a shared list yourself.** Emitting results is already handled by the Consumer. Collecting into an external collection both duplicates the pipeline's responsibility and easily causes bugs when the Stream runs in parallel.
 
-**Giữ Consumer để gọi sau.** Hãy dùng Consumer trong chính lần gọi mapper. Không xem nó như callback có thể lưu và sử dụng ở thời điểm khác.
+**Keeping the Consumer to call later.** Use the Consumer within the mapper invocation itself. Do not treat it as a callback that can be stored and used at another time.
 
-## 13. Ghi nhớ khi đọc và viết mapMulti
+## 13. Things to Remember When Reading and Writing mapMulti
 
-Khi gặp một lời gọi `mapMulti`, hãy xác định rõ ba điều:
+When you encounter a `mapMulti` call, clearly identify three things:
 
-1. Phần tử nguồn có kiểu gì và mapper đọc dữ liệu nào từ nó?
-2. Consumer nhận kiểu kết quả nào?
-3. Những nhánh nào gọi `accept`, và mỗi nhánh phát bao nhiêu phần tử?
+1. What type is the source element and what data does the mapper read from it?
+2. What result type does the Consumer accept?
+3. Which branches call `accept`, and how many elements does each branch emit?
 
-Mapper là nơi quyết định quy tắc biến đổi. `BiConsumer` mô tả callback nhận phần tử nguồn cùng Consumer phát kết quả. Consumer chuyển từng giá trị đầu ra xuống pipeline. Khi tách bạch được ba vai trò này, ta có thể đọc, viết và bảo trì các phép biến đổi một-nhiều bằng `mapMulti` một cách chính xác.
-
+The mapper is where transformation rules are decided. `BiConsumer` describes the callback taking the source element along with the emitting Consumer. The Consumer sends each output value downstream through the pipeline. Keeping these three roles distinct allows you to read, write, and maintain one-to-many transformations with `mapMulti` accurately.

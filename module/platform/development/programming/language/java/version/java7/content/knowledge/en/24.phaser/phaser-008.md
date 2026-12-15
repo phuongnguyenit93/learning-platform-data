@@ -1,53 +1,53 @@
-# Điều kiện kết thúc và tùy biến `onAdvance` trong Java `Phaser`
+# Termination Conditions and Customizing `onAdvance` in Java `Phaser`
 
-## 1. Tại sao Phaser cần điều kiện kết thúc?
+## 1. Why does Phaser need termination conditions?
 
-`java.util.concurrent.Phaser` là một rào chắn đồng bộ (**reusable synchronization barrier**) cho nhiều đợt công việc: các bên (**parties**) đăng ký, hoàn thành phần việc của một **phase**, báo đã đến, rồi đợi các bên khác trước khi chuyển sang phase tiếp theo. Khác một rào chắn chỉ dùng một lần, `Phaser` có thể được sử dụng qua nhiều vòng và có thể đăng ký/rút parties động.
+`java.util.concurrent.Phaser` is a **reusable synchronization barrier** for multiple rounds of work: participants (**parties**) register, complete their work for a **phase**, report arrival, and wait for other parties before advancing to the next phase. Unlike a single-use barrier, `Phaser` can be reused across many rounds and allows dynamically registering/deregistering parties.
 
-Nhưng không phải mọi quy trình đều cần chạy mãi. Có quy trình phải dừng sau **N vòng**; có quy trình dừng khi **không còn party**; có quy trình phải **hủy ngay khi một worker gặp lỗi**. Java cho hai cơ chế quan trọng:
+However, not every workflow should run forever. Some workflows must stop after **N rounds**; some stop when **no parties remain**; some must **abort immediately when a worker fails**. Java provides two key mechanisms:
 
-1. **Kết thúc khi chuẩn bị chuyển phase:** override `protected boolean onAdvance(int phase, int registeredParties)`. Nếu trả `true`, phaser chuyển sang trạng thái terminated; nếu trả `false`, nó tiếp tục sang phase kế tiếp.
-2. **Kết thúc cưỡng bức bất cứ lúc nào:** `forceTermination()`, thường dùng trong xử lý lỗi/hủy để giải phóng các bên đang chờ.
+1. **Terminating right before a phase transition:** override `protected boolean onAdvance(int phase, int registeredParties)`. If it returns `true`, the phaser transitions to the terminated state; if `false`, it continues to the next phase.
+2. **Forced termination at any time:** `forceTermination()`, commonly used in error/cancellation handling to unblock waiting parties.
 
-Phân biệt hai cơ chế rất quan trọng: `onAdvance` là **hook tại ranh giới phase**, không chạy ở mọi lời gọi arrival; còn `forceTermination` là **đường hủy không cần đợi đầy đủ arrivals**.
+Distinguishing these two mechanisms is important: `onAdvance` is a **hook at a phase boundary**, not run on every arrival call; whereas `forceTermination` is an **abort path without waiting for full arrivals**.
 
-**Chủ đề trực tiếp:** “Điều kiện kết thúc và tùy biến onAdvance”, nhóm cha “Phaser”.
+**Direct topic:** "Termination conditions and customizing onAdvance", parent group "Phaser".
 
-**Tính hiện hành / Special Note:** `Phaser`, `onAdvance`, `isTerminated` và `forceTermination` đều có từ Java 7, **vẫn là Java SE API hiện hành trên Java 17, 21 và JDK mới**. Mã thực hành dùng Java 21, không dùng API lỗi thời hoặc legacy. Những khuyến nghị về lỗi, deadline, dữ liệu và quản lý thread phản ánh cách dùng còn áp dụng hiện nay.
+**Currency / Special Note:** `Phaser`, `onAdvance`, `isTerminated`, and `forceTermination` have all existed since Java 7 and **remain current Java SE APIs on Java 17, 21, and newer JDKs**. Practical code uses Java 21 with no outdated or legacy APIs. Recommendations on errors, deadlines, data, and thread management reflect current best practices.
 
-### Sau bài học, bạn cần nắm
+### After this lesson, you should know
 
-- Tại sao implementation mặc định của `onAdvance` kết thúc khi một lượt `arriveAndDeregister` làm số registered parties về 0.
-- Thời điểm hook được gọi, ý nghĩa hai tham số và ý nghĩa `true`/`false`.
-- Cách kết thúc sau đúng một số vòng (tránh lỗi `off-by-one`).
-- Cách **không kết thúc khi về 0 party**, để cho phép `register` lại sau này.
-- Cách dùng `isTerminated()`, `getPhase()` âm và các giá trị trả về của `arrive`/`awaitAdvance`.
-- Cách giải phóng waiters khi lỗi bằng `forceTermination()`, và các việc **nó không làm**.
-- Các giới hạn quan trọng của hook: không gọi `register`, `arrive` hoặc phương thức chờ trên cùng phaser bên trong hook; không block lâu; không ném ngoại lệ không kiểm soát.
-- Cách xử lý nhiều threads, rút parties, callback, tiered phasers, timeout, recovery và dọn executor theo ownership.
-- Kiểm thử bằng chương trình Java 21 có cả termination mặc định, custom fixed rounds, giữ sống khi registered=0, abort và hook thất bại.
+- Why the default implementation of `onAdvance` terminates when an `arriveAndDeregister` brings registered parties to 0.
+- When the hook is invoked, the meaning of both parameters, and the meaning of `true`/`false`.
+- How to terminate after an exact number of rounds (avoiding `off-by-one` bugs).
+- How **not to terminate at 0 parties**, allowing re-registration later.
+- How to use `isTerminated()`, negative `getPhase()`, and the return values of `arrive`/`awaitAdvance`.
+- How to unblock waiters on error via `forceTermination()`, and what **it does not do**.
+- Important hook constraints: never call `register`, `arrive`, or wait methods on the same phaser inside the hook; never block for long; never throw unchecked exceptions.
+- How to handle multiple threads, party withdrawal, callbacks, tiered phasers, timeouts, recovery, and executor cleanup by ownership.
+- How to test with a Java 21 program covering default termination, custom fixed rounds, staying alive at `registered=0`, abort, and hook failure.
 
-## 2. Trước khi bàn termination: vòng đời một phase
+## 2. Before discussing termination: lifecycle of a phase
 
-Một phaser giữ các số liệu:
+A phaser tracks these metrics:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getPhase()` | Số hiệu phase hiện tại, bắt đầu từ 0, tăng sau các lần advance thành công; **âm khi terminated** |
-| `getRegisteredParties()` | Tổng số parties vẫn đăng ký tại phaser này |
-| `getArrivedParties()` | Số registered parties đã báo arrival trong phase hiện tại |
-| `getUnarrivedParties()` | Số registered parties chưa arrival trong phase hiện tại |
-| `isTerminated()` | Kiểm tra trạng thái kết thúc |
+| `getPhase()` | Current phase number, starting at 0, incrementing after successful advances; **negative when terminated** |
+| `getRegisteredParties()` | Total parties still registered at this phaser |
+| `getArrivedParties()` | Number of registered parties that have arrived in the current phase |
+| `getUnarrivedParties()` | Number of registered parties yet to arrive in the current phase |
+| `isTerminated()` | Checks termination state |
 
-Một trạng thái chưa bị thay đổi đồng thời thường có quan hệ:
+A state not undergoing concurrent modification normally satisfies:
 
 \[
 \text{registered}=\text{arrived}+\text{unarrived}.
 \]
 
-Các getters **không tạo một snapshot nguyên tử chung**; nếu nhiều threads cập nhật đúng lúc đọc, có thể đọc nhiều phase khác nhau. Chúng chủ yếu dành cho monitoring, không phải thay thế `arriveAndAwaitAdvance` hoặc `awaitAdvance`.
+Getters **do not form a single atomic snapshot**; if multiple threads update right during reading, you may read across different phases. They are primarily for monitoring, not a substitute for `arriveAndAwaitAdvance` or `awaitAdvance`.
 
-Ví dụ `new Phaser(2)` có trạng thái ban đầu:
+Example `new Phaser(2)` has initial state:
 
 ~~~text
 phase = 0
@@ -56,83 +56,83 @@ arrived = 0
 unarrived = 2
 
 Party A arrive() => arrived=1, unarrived=1, phase=0
-Party B arrive() => lượt cuối, chạy onAdvance(0, 2)
-                     nếu onAdvance trả false:
+Party B arrive() => final arrival, runs onAdvance(0, 2)
+                     if onAdvance returns false:
                        phase=1, arrived=0, unarrived=2
-                     nếu onAdvance trả true:
-                       trạng thái terminated, phase âm
+                     if onAdvance returns true:
+                       terminated state, negative phase
 ~~~
 
-*Đây là luồng khái niệm*, giả định hai parties vẫn đăng ký trong phase 0. Nếu một party rút đăng ký trong lúc arrival thì tham số `registeredParties` phản ánh trạng thái đang chuyển ngay thời điểm hook được gọi.
+*This is a conceptual flow*, assuming two parties stay registered during phase 0. If a party deregisters while arriving, the `registeredParties` parameter reflects the transitioning state right when the hook is invoked.
 
-### 2.1. Party không phải ID của thread
+### 2.1. A party is not a thread ID
 
-`Phaser` quản lý số lượng **parties logic**, không giữ danh sách xác thực thread hay task ID. Nếu tạo `Phaser(2)`, ứng dụng phải tổ chức để **đúng hai registered parties** arrival mỗi phase. Các lời gọi arrival/deregistration từ một party chưa đăng ký hoặc arrival hai lần một phase là lỗi dùng API, dù nó có thể không bị phát hiện ở đúng lời gọi gây lỗi.
+`Phaser` manages a count of **logical parties**, without maintaining a verification list of threads or task IDs. If you create `Phaser(2)`, the application must ensure **exactly two registered parties** arrive per phase. Arrival/deregistration calls from an unregistered party or arriving twice in one phase are API usage errors, even if not detected at the exact offending call.
 
-### 2.2. Một phase advance khác với một task hoàn tất
+### 2.2. A phase advance differs from business task completion
 
-Một party gọi `arrive()` nghĩa là nó đã đến barrier của phase đó. Nếu công việc nghiệp vụ còn I/O, transaction, response chưa thực sự hoàn tất nhưng code đã arrival sớm, phaser có thể advance **trước khi business work xong**. Hook chỉ biết tình trạng arrival, không xác nhận tất cả external systems đã commit.
+A party calling `arrive()` means it reached that phase's barrier. If business work still has unfinished I/O, transactions, or responses yet code arrived early, the phaser can advance **before business work is actually complete**. The hook only sees arrival status, not whether all external systems have committed.
 
-## 3. `onAdvance(int phase, int registeredParties)` chính xác là gì?
+## 3. What exactly is `onAdvance(int phase, int registeredParties)`?
 
-Chữ ký API:
+API signature:
 
 ~~~java
 protected boolean onAdvance(int phase, int registeredParties)
 ~~~
 
-Phương thức thuộc lớp `Phaser` và **được thiết kế để override** trong subclass hoặc anonymous subclass. Nó được gọi khi **bên cuối của một phase đến**, tức thời điểm chuẩn bị chuyển phase.
+This method belongs to `Phaser` and **is designed to be overridden** in a subclass or anonymous subclass. It is invoked when the **final party of a phase arrives**, i.e., right when preparing to advance phases.
 
-- `phase`: số hiệu **phase sắp hoàn tất**, trước khi advance; không phải số của phase mới.
-- `registeredParties`: số registered parties ở thời điểm chuyển phase, đã bao gồm ảnh hưởng của những lượt deregistration trước đó.
-- Trả `false`: cho phép đi tiếp tới phase sau.
-- Trả `true`: chuyển phaser sang trạng thái **terminated**.
-- Hook chạy trong thread của **party kích hoạt phase advance**, không phải một thread watcher được tạo tự động.
-- Khi có tiered phasers, hook được gọi trên **root phaser** cho mỗi lượt advance của cây; không giả định hook của mọi child đều chạy.
-- Nếu hook ném unchecked exception hoặc `Error`, nó được **truyền lên party kích hoạt advance**, và **không xảy ra phase advance** theo Javadoc; phải có recovery policy.
+- `phase`: the number of the **phase about to finish**, before advancing; not the new phase number.
+- `registeredParties`: the number of registered parties at the phase transition, already reflecting prior deregistrations.
+- Returning `false`: allows proceeding to the next phase.
+- Returning `true`: transitions the phaser to the **terminated** state.
+- The hook runs on the thread of **the party triggering the phase advance**, not an automatically spawned watcher thread.
+- With tiered phasers, the hook runs on the **root phaser** for each tree-wide advance; do not assume every child's hook runs.
+- If the hook throws an unchecked exception or `Error`, it **propagates to the party triggering the advance**, and **no phase advance occurs** per the Javadoc; a recovery policy is required.
 
-### 3.1. Phân biệt phase đang kết thúc và phase tiếp theo
+### 3.1. Distinguishing the ending phase from the next phase
 
-Một ví dụ muốn chạy **ba** vòng có các phase xử lý 0, 1, 2. Hook được gọi:
+An example wanting to run **three** rounds has processing phases 0, 1, 2. The hook is called:
 
 ~~~text
-onAdvance(phase=0, registered=R) -> false -> cho phép phase 1
-onAdvance(phase=1, registered=R) -> false -> cho phép phase 2
+onAdvance(phase=0, registered=R) -> false -> allows phase 1
+onAdvance(phase=1, registered=R) -> false -> allows phase 2
 onAdvance(phase=2, registered=R) -> true  -> TERMINATED
 ~~~
 
-Điều kiện đúng là:
+The right condition is:
 
 ~~~java
 return phase >= rounds - 1 || registeredParties == 0;
 ~~~
 
-khi `rounds` là số dương, phase bắt đầu ở 0, và nghiệp vụ muốn kết thúc ở ranh giới của vòng cuối. Nếu nhầm viết `phase >= rounds` thì quy trình có thể chạy **thêm một phase**, vì phase argument là số phase đang hoàn tất chứ không phải số phase kế tiếp.
+when `rounds` is positive, phases start at 0, and business logic wants to terminate at the final round's boundary. Mistakenly writing `phase >= rounds` can let the workflow run **one extra phase**, because the `phase` argument is the completing phase number rather than the next phase number.
 
-### 3.2. Vì sao không làm công việc chặn lâu trong hook?
+### 3.2. Why avoid long blocking work in the hook?
 
-Lượt arrival cuối cùng phải chạy `onAdvance` để hoàn tất chuyển phase, nên các bên khác có thể **tiếp tục chờ** cho tới khi hook xong. Nếu hook gọi HTTP, chờ database, `Thread.sleep` lâu, hoặc đợi một task chỉ có thể chạy **sau phase advance**, cả nhóm bị kẹt.
+The final arrival must execute `onAdvance` to finish the phase transition, so other parties may **keep waiting** until the hook finishes. If the hook makes HTTP calls, waits on a database, sleeps via `Thread.sleep`, or waits for a task that can only run **after the phase advance**, the whole group stalls.
 
-Nên giữ hook **nhanh, không chặn**: kiểm tra một điều kiện dừng, cập nhật một biến/metric đơn giản với synchronization phù hợp hoặc phát tín hiệu an toàn. Những bước business nặng nên được thiết kế **trước khi arrival** hoặc chuyển sang executor khác với lifecycle rõ ràng, không buộc hook đợi việc phụ thuộc vào advance.
+Keep the hook **fast and non-blocking**: check a stop condition, update a simple variable/metric with proper synchronization, or emit a safe signal. Heavy business steps should be structured **before arrival** or offloaded to another executor with an explicit lifecycle, never forcing the hook to wait on work depending on the advance.
 
-### 3.3. Không gọi những phương thức Phaser nào từ trong hook?
+### 3.3. Which Phaser methods must not be called from inside the hook?
 
-Javadoc Java SE 21 nêu rằng tác động của việc gọi các phương thức **arrival, registration hoặc waiting trên cùng phaser** bên trong `onAdvance` là **không được đặc tả**. Vì vậy không viết:
+The Java SE 21 Javadoc states that the effects of calling **arrival, registration, or waiting methods on the same phaser** inside `onAdvance` are **unspecified**. Therefore never write:
 
 ~~~java
 @Override
 protected boolean onAdvance(int phase, int parties) {
-    register();                // Không an toàn trong onAdvance.
-    arriveAndAwaitAdvance();   // Không an toàn; có thể tự kẹt.
+    register();                // Unsafe inside onAdvance.
+    arriveAndAwaitAdvance();   // Unsafe; can self-stall.
     return false;
 }
 ~~~
 
-Đây là **phản ví dụ**, không phải code để chạy. Tương tự, đừng làm `awaitAdvance(phase)` bên trong hook, vì hook đang giữ chính sự kiện cần xảy ra để lời chờ hoàn tất. Muốn thay đổi số parties, tổ chức `register/deregister` bên ngoài hook, có coordination với phase boundaries.
+This is a **counter-example**, not code to run. Similarly, never call `awaitAdvance(phase)` inside the hook, since the hook is holding back the very event required for the wait to finish. To change party counts, coordinate `register/deregister` outside the hook with phase boundaries.
 
-## 4. Điều kiện kết thúc mặc định: hết registered parties
+## 4. Default termination condition: no registered parties left
 
-Implementation mặc định của `Phaser.onAdvance` trả `true` **khi lượt deregistration làm số registered parties về 0**. Đây là một mặc định hợp lý: khi không còn ai tham gia, barrier không cần duy trì các phase nữa.
+The default `Phaser.onAdvance` implementation returns `true` **when a deregistration brings registered parties to 0**. This is a sensible default: when nobody participates anymore, the barrier does not need to keep advancing phases.
 
 ~~~java
 Phaser phaser = new Phaser(1);
@@ -140,39 +140,39 @@ int arrivedAtPhase = phaser.arriveAndDeregister();
 boolean done = phaser.isTerminated();
 ~~~
 
-Đây là đoạn minh họa (cần `import java.util.concurrent.Phaser;`). Với phaser mới có một party và không có hoạt động đồng thời:
+This is an illustrative snippet (requires `import java.util.concurrent.Phaser;`). With a new one-party phaser and no concurrent activity:
 
-- Trước thao tác: phase 0, registered 1, unarrived 1.
-- `arriveAndDeregister()` ghi nhận arrival và giảm registered xuống 0.
-- Vì đây cũng là arrival cuối, hook mặc định được gọi và trả true.
-- `isTerminated() == true` và `getPhase() < 0`.
-- `arrivedAtPhase == 0`, vì `arriveAndDeregister()` trả **phase của lượt arrival**, không phải phase âm sau termination.
+- Before operation: phase 0, registered 1, unarrived 1.
+- `arriveAndDeregister()` records arrival and drops registered to 0.
+- Since this is also the final arrival, the default hook is called and returns true.
+- `isTerminated() == true` and `getPhase() < 0`.
+- `arrivedAtPhase == 0`, because `arriveAndDeregister()` returns **the arrival phase**, not the negative post-termination phase.
 
-### 4.1. Vì sao `new Phaser()` không tự terminated ngay?
+### 4.1. Why doesn't `new Phaser()` terminate immediately?
 
 ~~~java
-Phaser phaser = new Phaser(); // 0 parties, phase = 0, chưa terminated.
-int p = phaser.register();   // Đăng ký một party, nếu chưa terminated.
+Phaser phaser = new Phaser(); // 0 parties, phase = 0, not terminated.
+int p = phaser.register();   // Registers one party, if not terminated.
 ~~~
 
-Constructor với 0 parties **không phải** một lượt `arriveAndDeregister()`, nên không kích hoạt mặc định `onAdvance`. Bạn có thể đăng ký thêm parties sau khi tạo. Không đánh đồng `getRegisteredParties()==0` với `isTerminated()==true` trong mọi trường hợp.
+The 0-party constructor is **not** an `arriveAndDeregister()` turn, so it does not trigger the default `onAdvance`. You can register parties after creation. Do not equate `getRegisteredParties()==0` with `isTerminated()==true` in all cases.
 
-### 4.2. Nếu vẫn còn party thì không tự kết thúc
+### 4.2. If any party remains, it does not auto-terminate
 
-Giả sử phaser ban đầu có ba parties, một party `arriveAndDeregister`, hai parties còn lại arrival đủ để advance. Khi hook mặc định thấy `registeredParties==2`, nó trả false và phaser sang vòng mới. Nó chỉ tự terminated khi kết quả của deregistration cuối cùng khiến số registered về 0 tại ranh giới phase.
+Suppose a phaser starts with three parties, one calls `arriveAndDeregister`, and the remaining two arrive to advance. When the default hook sees `registeredParties==2`, it returns false and the phaser enters a new round. It auto-terminates only when the last deregistration brings registered to 0 at a phase boundary.
 
-### 4.3. Nếu một party làm việc xong, dùng API nào?
+### 4.3. When a party finishes work, which API should it use?
 
-- Còn tham gia vòng sau: `arrive()` hoặc `arriveAndAwaitAdvance()` theo nhu cầu chờ.
-- Không tham gia vòng sau: `arriveAndDeregister()`.
-- Chỉ quan sát phase mà **không** là registered party: `awaitAdvance(phase)`, không gọi arrival.
-- Có lỗi/hủy cần giải phóng cả nhóm: phối hợp `forceTermination()` và cleanup, không chỉ để một party biến mất.
+- Still participating in future rounds: `arrive()` or `arriveAndAwaitAdvance()` depending on waiting needs.
+- Not participating in future rounds: `arriveAndDeregister()`.
+- Only observing phases **without** being a registered party: `awaitAdvance(phase)`, never calling arrival.
+- Error/cancellation needing to unblock the whole group: coordinate `forceTermination()` and cleanup, rather than simply letting one party disappear.
 
-**Một party không nên gọi `arrive()` rồi lại `arriveAndDeregister()` trong cùng phase**, vì đó là double arrival cho một registration; không dùng deregistration như một lệnh “gỡ bất kỳ lúc nào” tách hoàn toàn khỏi arrival.
+**A party should not call `arrive()` and then `arriveAndDeregister()` in the same phase**, as that is a double arrival for one registration; never use deregistration as an "arbitrary remove anytime" command divorced from arrival.
 
-## 5. Tùy biến kết thúc sau N vòng bằng subclass
+## 5. Customizing termination after N rounds with a subclass
 
-Muốn toàn bộ nhóm làm đúng **N phase hoàn chỉnh**, tạo subclass của `Phaser` và override `onAdvance`:
+To make the entire group execute **N complete phases**, subclass `Phaser` and override `onAdvance`:
 
 ~~~java
 final class FixedRoundsPhaser extends Phaser {
@@ -193,24 +193,24 @@ final class FixedRoundsPhaser extends Phaser {
 }
 ~~~
 
-Đây là **mã minh họa standalone class** cho logic hook (cần import `Phaser`). Lớp `FixedRoundsPhaser` trong chương trình chạy phần 9 còn thu thập log các transitions để dễ kiểm thử.
+This is an **illustrative standalone class** for hook logic (requires importing `Phaser`). The `FixedRoundsPhaser` class in the runnable program in section 9 also collects transition logs for easy verification.
 
-### 5.1. Tại sao cần kiểm tra `registeredParties == 0`?
+### 5.1. Why check `registeredParties == 0`?
 
-Nếu mọi party rút sớm và không còn ai ở barrier, điều kiện `registeredParties == 0` cho phép phaser kết thúc thay vì sống ở trạng thái không còn bên tham gia. Đây là chính sách **giữ hành vi mặc định** đồng thời thêm giới hạn số vòng. Nếu nghiệp vụ cố tình muốn duy trì phaser khi có 0 parties, xem phần 6.
+If every party withdraws early and nobody remains at the barrier, `registeredParties == 0` lets the phaser terminate instead of staying alive with zero participants. This policy **preserves default behavior** while adding a round cap. If business logic intentionally wants to keep the phaser alive with 0 parties, see section 6.
 
-### 5.2. Ý nghĩa `rounds - 1`
+### 5.2. Meaning of `rounds - 1`
 
-- `rounds=1` → khi phase 0 hoàn tất, trả true, dừng sau một vòng.
-- `rounds=2` → phase 0 trả false, phase 1 trả true.
-- `rounds=3` → phase 0,1 trả false; phase 2 trả true.
-- `rounds=5` → các phase 0..3 trả false; phase 4 trả true.
+- `rounds=1` → when phase 0 completes, returns true, stopping after one round.
+- `rounds=2` → phase 0 returns false, phase 1 returns true.
+- `rounds=3` → phases 0, 1 return false; phase 2 returns true.
+- `rounds=5` → phases 0..3 return false; phase 4 returns true.
 
-Đây là ví dụ với vòng đời ngắn, chưa xét việc phase number có thể wrap từ `Integer.MAX_VALUE` về 0 khi chạy cực lâu. Với số vòng lớn hơn phạm vi phase, dùng một counter/điều kiện nghiệp vụ khác được phối hợp an toàn, không giả định phase là một unique ID vô hạn.
+This is a short-lifecycle example not addressing phase number wraparound from `Integer.MAX_VALUE` to 0 on extremely long runs. For round counts exceeding the phase range, use a separate safely coordinated counter/business condition rather than assuming phase is an unbounded unique ID.
 
-### 5.3. Sử dụng `isTerminated()` để kết thúc vòng lặp
+### 5.3. Using `isTerminated()` to end the loop
 
-Cách an toàn là kiểm tra termination sau khi barrier trở về:
+A safe approach is checking termination after the barrier returns:
 
 ~~~java
 while (!phaser.isTerminated()) {
@@ -222,17 +222,17 @@ while (!phaser.isTerminated()) {
 }
 ~~~
 
-Đây là **mã minh họa**, `doWorkForCurrentRound()` là hàm nghiệp vụ do ứng dụng định nghĩa; từng party phải được đăng ký và có đủ khả năng tiến tới barrier. **Không chỉ dựa vào trị trả về của `arriveAndAwaitAdvance()` tại đúng lượt kích hoạt termination:** Javadoc phân biệt arrival phase và current phase âm khi terminated; code đúng cần xem **trạng thái phaser** và không xử lý thêm vòng sau termination.
+This is **illustrative code**; `doWorkForCurrentRound()` is an application-defined method; each party must be registered and able to reach the barrier. **Do not rely solely on the return value of `arriveAndAwaitAdvance()` on the exact turn that triggered termination:** the Javadoc distinguishes the arrival phase from the negative current phase after termination; proper code checks **phaser state** and avoids running extra rounds after termination.
 
-Trong ví dụ chạy, hai workers mỗi người hoàn tất đúng ba lần arrival. Kết quả `getPhase()` sau termination âm; chính hook đã quan sát các transition của phase 0,1,2.
+In the runnable example, two workers each complete exactly three arrivals. `getPhase()` after termination is negative; the hook itself observed transitions for phases 0, 1, 2.
 
-### 5.4. Tránh nhầm `onAdvance` với `onCompletion` của task
+### 5.4. Avoid confusing `onAdvance` with a task's `onCompletion`
 
-`Phaser.onAdvance` là hook của **rào chắn**, không phải callback hoàn tất của một `Future`, `CompletableFuture` hay `ForkJoinTask`. Nó chạy một lần khi **phase advance**; số lần hook chạy không nhất thiết bằng số task làm việc, cũng không biết chi tiết task nào lỗi nếu app chưa truyền trạng thái lỗi qua một cơ chế khác.
+`Phaser.onAdvance` is a **barrier** hook, not a completion callback of a `Future`, `CompletableFuture`, or `ForkJoinTask`. It runs once per **phase advance**; the number of hook invocations does not necessarily equal the number of worker tasks, nor does it know which task failed unless the app propagates error state through another mechanism.
 
-## 6. Override `onAdvance` luôn trả false: giữ Phaser khi 0 party
+## 6. Overriding `onAdvance` to always return false: keeping Phaser alive at 0 parties
 
-Có trường hợp một service cần “khởi động lại” các nhóm công việc theo từng đợt: một đợt kết thúc, không còn party; sau đó hệ thống sẽ đăng ký một nhóm mới trên **cùng phaser**. Mặc định phaser sẽ terminated nếu deregistration cuối làm registered về 0, nên bạn có thể override:
+Sometimes a service needs to "restart" worker groups in waves: one wave finishes, leaving zero parties; later the system registers a new group on **the same phaser**. By default a phaser terminates if the final deregistration drops registered to 0, so you can override:
 
 ~~~java
 Phaser reusable = new Phaser(1) {
@@ -243,68 +243,68 @@ Phaser reusable = new Phaser(1) {
 };
 ~~~
 
-Đây là một **anonymous subclass**. Trả false ngay cả khi `registeredParties==0` khiến phase advance tiếp mà **không terminated**, để có thể đăng ký lại sau đó.
+This is an **anonymous subclass**. Returning false even when `registeredParties==0` lets the phase advance **without terminating**, so new parties can register later.
 
 ~~~text
-Trước rút:              phase=0 registered=1 isTerminated=false
+Before leave:           phase=0 registered=1 isTerminated=false
 arriveAndDeregister()
-Sau rút:                phase=1 registered=0 isTerminated=false
-register()              trả 1, registered=1
+After leave:            phase=1 registered=0 isTerminated=false
+register()              returns 1, registered=1
 arriveAndDeregister()   phase=2 registered=0 isTerminated=false
 forceTermination()      isTerminated=true, getPhase()<0
 ~~~
 
-Kịch bản này được chương trình phần 9 kiểm thử với JDK 21. **Không có nghĩa phaser sẽ tự hoạt động khi registered=0**: nếu không ai register/arrive, không có transition mới. Bạn phải quản lý việc đăng ký đợt tiếp theo.
+This scenario is tested by the section 9 program on JDK 21. **It does not mean the phaser acts on its own when `registered=0`**: if nobody registers/arrives, no new transition occurs. You must manage registering the next wave.
 
-### 6.1. Đừng dùng `onAdvance(false)` để né cleanup
+### 6.1. Do not use `onAdvance(false)` to skip cleanup
 
-Một phaser giữ sống với 0 parties có thể hữu ích cho workflow tái sử dụng, nhưng nếu owner không còn cần nó, phải có **điểm kết thúc rõ ràng**; thông thường `forceTermination()` khi shutdown hoặc một điều kiện kết thúc khác trong hook.
+Keeping a phaser alive with 0 parties can help reusable workflows, yet when the owner no longer needs it there must be an **explicit termination point**; usually `forceTermination()` on shutdown or another stop condition inside the hook.
 
-Đừng giữ một phaser không terminating rồi dùng các thread daemon chờ vô hạn để mong “lúc nào đó” có party mới: việc đăng ký/arrival phải được điều phối từ một thành phần còn sống và có trách nhiệm.
+Never keep a non-terminating phaser around with daemon threads waiting forever hoping "someday" a new party shows up: registration/arrival must be coordinated by an active, responsible component.
 
-### 6.2. Trạng thái 0 parties không phải failure
+### 6.2. Having 0 parties is not a failure state
 
-`getRegisteredParties()==0` có thể đồng thời với `isTerminated()==false` nếu phaser mới tạo hoặc subclass ngăn default termination. **Dùng `isTerminated()` để kiểm tra termination**, không chỉ nhìn party count. Ngược lại, sau `forceTermination()`, registered parties **không tự biến thành 0**; đừng dùng count thay thế termination flag.
+`getRegisteredParties()==0` can coincide with `isTerminated()==false` if the phaser is newly created or a subclass prevents default termination. **Use `isTerminated()` to check termination**, not party count alone. Conversely, after `forceTermination()`, registered parties **do not automatically turn into 0**; never use the count in place of the termination flag.
 
-## 7. `forceTermination()`: đường hủy ngay, không cần chờ mọi party
+## 7. `forceTermination()`: immediate abort without waiting for every party
 
-Khi một worker lỗi trước khi báo arrival, những parties khác có thể **đang chờ vĩnh viễn**. `forceTermination()` buộc phaser sang trạng thái terminated ngay lập tức và **giải phóng các waiters** theo hợp đồng API, không cần chờ tất cả parties đến.
+When a worker fails before reporting arrival, other parties may be **waiting forever**. `forceTermination()` forces the phaser into the terminated state immediately and **releases waiters** per the API contract, without waiting for all parties to arrive.
 
 ~~~java
 phaser.forceTermination();
 if (phaser.isTerminated()) {
-    // Không tiếp tục thực hiện công việc của phase mới.
+    // Do not proceed with work for a new phase.
 }
 ~~~
 
-Đoạn trên là **minh họa**, cần quản lý job outcomes và cleanup của hệ thống. `forceTermination` rất phù hợp làm một phần của error-recovery path.
+The snippet above is **illustrative**; system job outcomes and cleanup must still be managed. `forceTermination` fits cleanly as part of an error-recovery path.
 
-### 7.1. Force termination không làm những việc gì?
+### 7.1. What does force termination NOT do?
 
-- Không tự **interrupt hoặc kill** mọi thread/task đang làm việc.
-- Không tự hủy network I/O, database transaction hoặc ghi file đang chạy.
-- Không tự rollback dữ liệu mà những task đã sửa.
-- **Không làm registered parties về 0**; các bộ đếm được giữ theo contract, còn arrived/unarrived sau termination không nên dùng làm số liệu tiến độ.
-- Không biến phaser terminated thành phaser có thể tái sử dụng; `register()` trên một phaser đã terminated **không có hiệu lực**.
-- Nếu thuộc nhóm tiered phasers, `forceTermination` làm **toàn bộ cây phasers** terminated, không chỉ một child tách biệt.
-- Nếu đã terminated, gọi `forceTermination()` lần nữa không tạo thêm thay đổi mới.
+- Does not automatically **interrupt or kill** running worker threads/tasks.
+- Does not automatically cancel network I/O, database transactions, or ongoing file writes.
+- Does not automatically roll back data that tasks have already modified.
+- **Does not drop registered parties to 0**; counts are preserved per contract, and post-termination arrived/unarrived values must not be used as progress metrics.
+- Does not turn a terminated phaser back into a reusable phaser; `register()` on a terminated phaser **has no effect**.
+- In tiered phasers, `forceTermination` terminates **the entire phaser tree**, not just one isolated child.
+- If already terminated, calling `forceTermination()` again produces no additional changes.
 
-Với một workflow nhiều vòng, người quản lý cần báo lỗi đầu tiên/termination reason ở một cấu trúc riêng (ví dụ `AtomicReference<Throwable>` hoặc result object) nếu cần biết **vì sao** dừng. `Phaser` chỉ biểu thị barrier state, không tự ghi một business exception/reason.
+In a multi-round workflow, the manager needs to record the first error/termination reason in a separate structure (such as `AtomicReference<Throwable>` or a result object) if it needs to know **why** it stopped. `Phaser` only represents barrier state and does not record a business exception/reason itself.
 
-### 7.2. Ví dụ một waiter đã đến nhưng bên khác không đến
+### 7.2. Example where one waiter arrived while the other side never arrives
 
 ~~~text
 Phaser(2): registered = 2
 Worker A: arrive() -> unarrived = 1
-Worker A: awaitAdvanceInterruptibly(phase, 5s) -> đang chờ
+Worker A: awaitAdvanceInterruptibly(phase, 5s) -> waiting
 Coordinator: forceTermination() -> phaser terminated
 Worker A: waiter returns negative phase
-Worker B: không cần arrival để mở barrier
+Worker B: does not need to arrive to open the barrier
 ~~~
 
-Đây là mô hình của phần code đầy đủ. Trong bài test, `CountDownLatch` bảo đảm coordinator chỉ gọi forceTermination **sau khi** worker đã ghi nhận `arrive()`, không dựa vào `Thread.sleep`. Dù worker thực sự vào trạng thái wait trước hay sau lực hủy, method `awaitAdvanceInterruptibly` nhận thấy phaser đã terminated và trả ngay với phase âm.
+This is the model of the full code section. In the test, `CountDownLatch` ensures the coordinator calls `forceTermination` **only after** the worker has recorded `arrive()`, without relying on `Thread.sleep`. Whether the worker enters the wait state before or after termination, `awaitAdvanceInterruptibly` observes the terminated phaser and returns immediately with a negative phase.
 
-### 7.3. `awaitAdvanceInterruptibly` với timeout không tự kết thúc Phaser
+### 7.3. `awaitAdvanceInterruptibly` with timeout does not auto-terminate Phaser
 
 ~~~java
 int arrivalPhase = phaser.arrive();
@@ -312,25 +312,25 @@ try {
     int next = phaser.awaitAdvanceInterruptibly(
             arrivalPhase, 5, TimeUnit.SECONDS);
     if (next < 0 || phaser.isTerminated()) {
-        // Recovery: pipeline đã dừng.
+        // Recovery: pipeline has stopped.
     }
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    phaser.forceTermination(); // Chính sách fail-fast của ví dụ.
+    phaser.forceTermination(); // Example fail-fast policy.
 } catch (TimeoutException e) {
-    phaser.forceTermination(); // Chủ động hủy theo policy.
+    phaser.forceTermination(); // Explicit abort per policy.
 }
 ~~~
 
-Đây là mã minh họa, cần imports và error propagation. **Timeout/interruption của một lời chờ không tự thay đổi trạng thái Phaser** theo Javadoc; `forceTermination()` ở đây là lựa chọn **do ứng dụng chủ động thực hiện**. Phải phối hợp cancellation, cleanup và shutdown executor theo ownership.
+This is illustrative code requiring imports and error propagation. **Timeout/interruption of a wait does not automatically alter Phaser state** per the Javadoc; `forceTermination()` here is an **explicit choice made by the application**. Cancellation, cleanup, and executor shutdown must still be coordinated by ownership.
 
-### 7.4. `awaitAdvance` không interruptible
+### 7.4. `awaitAdvance` is uninterruptible
 
-`awaitAdvance(phase)` không chấm dứt chờ chỉ vì thread bị interrupt; bản interruptible `awaitAdvanceInterruptibly(...)` mới đáp ứng interruption/timeout. Khi xây shutdown có deadline, chọn đúng overload và có đường `forceTermination` để các waiters không kẹt.
+`awaitAdvance(phase)` does not stop waiting solely because the thread is interrupted; the interruptible variant `awaitAdvanceInterruptibly(...)` responds to interruption/timeout. When building bounded-deadline shutdowns, pick the right overload and have a `forceTermination` path so waiters do not hang.
 
-## 8. Ngoại lệ trong `onAdvance`: vì sao đặc biệt nguy hiểm?
+## 8. Exceptions in `onAdvance`: why are they especially dangerous?
 
-Khi hook ném unchecked exception hoặc `Error`, Javadoc bảo đảm lỗi được truyền đến **party đang kích hoạt phase advance**, **và phase advance không xảy ra**. Một số parties khác có thể còn đợi phase ấy đổi.
+When the hook throws an unchecked exception or `Error`, the Javadoc guarantees the error propagates to **the party triggering the phase advance**, **and the phase advance does not occur**. Other parties may remain waiting for that phase to change.
 
 ~~~java
 Phaser faulty = new Phaser(1) {
@@ -341,41 +341,41 @@ Phaser faulty = new Phaser(1) {
 };
 ~~~
 
-Đây là **mã minh họa**. Nếu thread duy nhất gọi `faulty.arriveAndAwaitAdvance()`, nó nhận `IllegalStateException`, còn `faulty.getPhase()` có thể vẫn là phase 0. Trong bài demo thật, ta kiểm tra `faulty-phase-not-advanced=true`, rồi gọi `forceTermination()` trong `finally`.
+This is **illustrative code**. If the sole thread calls `faulty.arriveAndAwaitAdvance()`, it receives `IllegalStateException`, while `faulty.getPhase()` can still be phase 0. In the real demo program, we verify `faulty-phase-not-advanced=true`, then call `forceTermination()` in `finally`.
 
-**Cách thiết kế thực tế:**
+**Practical design rules:**
 
-1. Đảm bảo hook gọn, không gọi code ứng dụng tùy ý có thể lỗi.
-2. Nếu hook cần cập nhật metadata, giới hạn logic có thể ném exception.
-3. Nếu hook thực sự lỗi, **có cơ chế bắt lỗi ở boundary** của party kích hoạt advance, báo lỗi chung và `forceTermination()` để giải phóng waiters khác.
-4. Không coi việc ném trong hook là cách yêu cầu termination. Để kết thúc **bình thường**, trả `true`.
-5. Không tiếp tục gửi arrival vào cùng phaser đang ở trạng thái khó khôi phục như thể không có lỗi; thường terminate và tạo phaser mới sau khi khắc phục.
+1. Keep the hook concise; do not invoke arbitrary application code that might fail.
+2. If the hook must update metadata, restrict logic that could throw exceptions.
+3. If the hook actually fails, **catch errors at the boundary** of the advancing party, report the global error, and call `forceTermination()` to unblock other waiters.
+4. Never treat throwing inside the hook as a way to request termination. To end **normally**, return `true`.
+5. Never keep sending arrivals to the same phaser stuck in a broken state as if nothing went wrong; terminate and create a new phaser after recovering.
 
-### 8.1. Side effect ở hook cần cẩn trọng
+### 8.1. Side effects in the hook require care
 
-`onAdvance` có thể được gọi bởi worker bất kỳ là **bên đến cuối**, không có đảm bảo nó là coordinator/main. Nếu hook ghi log/metric hoặc cập nhật một `List`, cần chọn data structure và thời điểm đọc phù hợp. Trong chương trình, list transitions chỉ được hook ghi **một lần trên mỗi phase** và main chỉ đọc **sau khi Futures của workers đã hoàn tất**. Không dùng `ArrayList` đó làm bảng trạng thái live cho threads đọc song song mà thiếu synchronization.
+`onAdvance` can be invoked by whichever worker happens to be **the last arrival**, with no guarantee that it is the coordinator/main. If the hook writes logs/metrics or updates a `List`, choose an appropriate data structure and read timing. In the program below, the transitions list is written by the hook **once per phase** and read by main **only after all worker Futures finish**. Never expose such an `ArrayList` as a live status table for concurrent readers without synchronization.
 
-### 8.2. Hook không phải một callback “sau khi đã advance”
+### 8.2. The hook is not a "post-advance" callback
 
-`onAdvance(phase,R)` diễn ra **trước khi trạng thái phase mới được công bố**. Nó được gọi khi các parties khác đang chờ. Vì vậy code bên trong hook không được đòi “chờ tới phase tiếp theo” để rồi mới trả về, vì đó chính là sự kiện chỉ có thể hoàn tất **sau khi hook trả về**.
+`onAdvance(phase,R)` executes **before the new phase state is published**. It runs while other parties are waiting. Therefore code inside the hook must never ask to "wait until the next phase" before returning, since that event can only complete **after the hook returns**.
 
-### 8.3. Tương tác với thread interruption
+### 8.3. Interaction with thread interruption
 
-Không nên đặt lời đợi có timeout hoặc logic nhận `InterruptedException` trực tiếp trong hook như một cách điều phối với worker khác. Worker triggering advance có thể bị giữ lâu, khiến toàn bộ phaser không tiến. Nếu thực sự cần hoàn tất một bước nghiệp vụ trước khi cho các parties tới barrier, hãy tổ chức bước đó **trước khi báo arrival**.
+Do not place timed waits or `InterruptedException`-handling logic directly inside the hook to coordinate with another worker. The thread triggering the advance would be held up, stalling the entire phaser. If a business step genuinely must complete before letting parties reach the barrier, structure that step **before reporting arrival**.
 
-## 9. Chương trình Java 21 hoàn chỉnh: năm tình huống termination
+## 9. Complete Java 21 program: five termination scenarios
 
-Để quan sát chính xác kết quả mà **không cần mạng hay dữ liệu ngoài**, chương trình `PhaserTerminationExample` sau đây kiểm tra:
+To observe results deterministically **without needing network or external data**, `PhaserTerminationExample` tests:
 
-1. **Mặc định:** `new Phaser(1)`, party cuối `arriveAndDeregister` → terminated, getPhase âm.
-2. **Tùy biến số vòng:** `FixedRoundsPhaser(2,3)`, hai workers chạy ba phase qua `arriveAndAwaitAdvance`; hook ghi đúng các chuyển phase 0, 1, 2 và dừng.
-3. **Giữ sống khi 0 party:** anonymous subclass `onAdvance` luôn false; deregister cuối → phase 1 nhưng **không** terminated; `register()` lại thành công.
-4. **Hủy vì lỗi:** một worker đến và chờ trên `Phaser(2)`; coordinator `forceTermination()` khiến waiter nhận phase âm.
-5. **Hook ném lỗi:** subclass cố tình ném `IllegalStateException`; xác nhận exception được truyền và phase không advance; cleanup bằng `forceTermination()`.
+1. **Default:** `new Phaser(1)`, last party `arriveAndDeregister` → terminated, negative `getPhase`.
+2. **Custom round cap:** `FixedRoundsPhaser(2,3)`, two workers run three phases via `arriveAndAwaitAdvance`; hook logs transitions for phases 0, 1, 2 and stops.
+3. **Stay alive at 0 parties:** anonymous subclass with `onAdvance` always false; last deregister → phase 1 yet **not** terminated; `register()` succeeds again.
+4. **Abort on error:** one worker arrives and waits on `Phaser(2)`; coordinator calls `forceTermination()`, causing the waiter to receive a negative phase.
+5. **Hook throws error:** subclass intentionally throws `IllegalStateException`; verifies the exception propagates and the phase does not advance; cleanup via `forceTermination()`.
 
-Chương trình **không sử dụng sleep** để đoán thread scheduling. Hai workers cho fixed rounds có đúng hai thread pool workers để mỗi party có thể đến barrier. Results chỉ in **sau `Future.get(timeout)`**, nên thứ tự output quyết định. Những chuyển phase do hook ghi lại theo chính thứ tự các phase. Pool do chương trình sở hữu được dừng có thời hạn.
+The program **does not use sleep** to guess thread scheduling. The two workers for fixed rounds have a two-thread worker pool so every party can reach the barrier. Results print **only after `Future.get(timeout)`**, making output order deterministic. Hook transitions are recorded in exact phase order. The owned pool shuts down with a timeout.
 
-Tạo file `src/main/java/demo/PhaserTerminationExample.java`:
+Create file `src/main/java/demo/PhaserTerminationExample.java`:
 
 ~~~java
 package demo;
@@ -517,14 +517,14 @@ public final class PhaserTerminationExample {
 }
 ~~~
 
-**Biên dịch và chạy với JDK 21** từ thư mục chứa `src/`:
+**Compile and run with JDK 21** from the directory containing `src/`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/PhaserTerminationExample.java
 java -cp out demo.PhaserTerminationExample
 ~~~
 
-**Stdout chính xác đã kiểm thử trên Java 21:**
+**Exact verified stdout on Java 21:**
 
 ~~~text
 default-arrival=0
@@ -547,266 +547,266 @@ faulty-phase-not-advanced=true
 workers-terminated=true
 ~~~
 
-### 9.1. Đọc kết quả mặc định
+### 9.1. Reading the default result
 
-`default-arrival=0` là **phase của lượt `arriveAndDeregister`**; nó **không cần âm** dù phaser đã terminated ngay sau đó. `default-terminated=true` và `default-phase-negative=true` mới xác nhận trạng thái cuối. Cụ thể ở `new Phaser(1)`, party cuối rút khiến hook mặc định kết thúc phaser.
+`default-arrival=0` is **the phase of the `arriveAndDeregister` turn**; it **does not have to be negative** even though the phaser terminated right afterward. `default-terminated=true` and `default-phase-negative=true` confirm the final state. Specifically in `new Phaser(1)`, the final party withdrawing caused the default hook to terminate the phaser.
 
-### 9.2. Đọc kết quả fixed rounds
+### 9.2. Reading the fixed-rounds result
 
-- `fixed-worker-rounds=3,3`: hai workers mỗi bên hoàn tất ba vòng; mã không giả định thứ tự thread nào tới trước.
-- `fixed-hook-transitions=[phase=0,parties=2, phase=1,parties=2, phase=2,parties=2]`: hook chạy **một lần mỗi phase**, với phase **trước transition** và registered parties bằng 2.
-- `fixed-terminated=true`: hook trả true ở phase 2 cho giới hạn ba vòng.
-- `fixed-phase-negative=true`: `getPhase` âm sau termination.
-- `fixed-registered=2`: hai parties **vẫn registered**; termination do giới hạn vòng **không tự deregister** chúng. Điều này khác trường hợp mặc định “registered về 0”.
+- `fixed-worker-rounds=3,3`: both workers completed three rounds; code assumes no thread arrival order.
+- `fixed-hook-transitions=[phase=0,parties=2, phase=1,parties=2, phase=2,parties=2]`: hook ran **once per phase**, receiving the **pre-transition** phase and 2 registered parties.
+- `fixed-terminated=true`: hook returned true at phase 2 for the three-round limit.
+- `fixed-phase-negative=true`: `getPhase` is negative after termination.
+- `fixed-registered=2`: both parties **remain registered**; terminating via a round limit **does not auto-deregister** them. This differs from the default "registered drops to 0" case.
 
-Đây là điểm rất quan trọng: **termination không có nghĩa tất cả parties đã rút đăng ký**. `getRegisteredParties` là count đăng ký, còn `isTerminated` là lifecycle state. Sau termination, đừng dùng `getArrivedParties`/`getUnarrivedParties` để quản lý tiến độ, vì Javadoc không bảo đảm ý nghĩa các count ấy.
+This is a crucial point: **termination does not mean all parties have deregistered**. `getRegisteredParties` is a registration count, whereas `isTerminated` is lifecycle state. Post-termination, never use `getArrivedParties`/`getUnarrivedParties` to track progress, since the Javadoc gives no guarantee on their meaning.
 
-### 9.3. Đọc kết quả giữ sống với 0 party
+### 9.3. Reading the stay-alive-at-0-parties result
 
-`override-zero-registered=0` đồng thời `override-zero-terminated=false` chứng minh override `onAdvance` trả false cho phép phaser **còn sống dù không có party**. `override-next-phase=1`, `override-register-phase=1` chứng minh đăng ký lại ở phase 1 có tác dụng. Sau lần rút thứ hai, `forceTermination` chủ động dừng.
+`override-zero-registered=0` alongside `override-zero-terminated=false` proves overriding `onAdvance` to return false allows the phaser to **stay alive with zero parties**. `override-next-phase=1` and `override-register-phase=1` prove re-registering at phase 1 works. After the second withdrawal, `forceTermination` stops it explicitly.
 
-### 9.4. Đọc kết quả forceTermination
+### 9.4. Reading the forceTermination result
 
-`forced-waiter-negative=true` cho thấy waiter đang chờ một phase từ `Phaser(2)` nhận **phase âm** sau `forceTermination()`, mặc dù party thứ hai không báo arrival. Force termination không chờ đến barrier đầy đủ; nó báo ngừng đồng bộ để chương trình xử lý lỗi.
+`forced-waiter-negative=true` shows a waiter awaiting a phase on `Phaser(2)` receives a **negative phase** after `forceTermination()`, even though the second party never arrived. Force termination does not wait for a full barrier; it signals stopping synchronization so the program can handle errors.
 
-### 9.5. Đọc kết quả hook ném exception
+### 9.5. Reading the hook-throwing-exception result
 
-`faulty-hook-threw=true` chứng tỏ exception không được tự chuyển thành `onAdvance(true)`. `faulty-phase-not-advanced=true` chứng tỏ phase không advance sau hook lỗi. Do đó khi hook có nguy cơ throw, phải thiết kế error boundary/forceTermination thích hợp, không chờ các bên khác tự thoát.
+`faulty-hook-threw=true` proves the exception was not silently turned into `onAdvance(true)`. `faulty-phase-not-advanced=true` proves the phase did not advance after the hook failed. Hence whenever a hook can throw, design a proper error boundary/`forceTermination` instead of waiting for other sides to unblock on their own.
 
-### 9.6. Dọn tài nguyên
+### 9.6. Cleaning up resources
 
-`workers-terminated=true` xác nhận executor do demo sở hữu đã `shutdown` và `awaitTermination` thành công. `finally` cũng forceTerm các phasers thử nghiệm trước khi dừng executor để giải phóng waiter trong đường lỗi. Nếu production có nhiều tasks, không nên giả định `forceTermination` đã ngắt tất cả I/O hoặc làm code nghiệp vụ tự ngừng; tasks cần quan sát cancellation/termination state.
+`workers-terminated=true` confirms the demo-owned executor successfully `shutdown` and `awaitTermination`. `finally` also force-terminates test phasers before stopping the executor to release waiters on the error path. In production with many tasks, do not assume `forceTermination` interrupted all I/O or stopped business code automatically; tasks must observe cancellation/termination state.
 
-## 10. Phân biệt rõ các giá trị trả về
+## 10. Clearly distinguishing return values
 
-| API | Điều thực hiện | Giá trị trả về |
+| API | What it does | Return value |
 | --- | --- | --- |
-| `register()` | Đăng ký thêm party | Arrival phase được đăng ký; **âm nếu terminated** |
-| `bulkRegister(n)` | Đăng ký thêm n parties | Phase áp dụng hoặc âm nếu terminated |
-| `arrive()` | Báo arrival, không chờ | **Arrival phase** hoặc âm nếu terminated |
-| `arriveAndDeregister()` | Báo arrival và rút party | **Arrival phase** hoặc âm nếu terminated |
-| `arriveAndAwaitAdvance()` | Báo arrival và đợi phase tiếp | Kết quả theo contract arrival/advance; khi terminated trả phase âm theo semantics của API |
-| `awaitAdvance(int phase)` | Chờ phase argument không còn hiện hành | Phase sau transition, hoặc argument âm, hoặc phase âm khi terminated |
-| `awaitAdvanceInterruptibly(...)` | Chờ có interrupt/timeout | Phase/negative hoặc exception |
-| `isTerminated()` | Quan sát trạng thái kết thúc | `boolean` |
-| `getPhase()` | Quan sát phase hiện tại | Phase không âm, hoặc **âm khi terminated** |
-| `forceTermination()` | Buộc dừng | `void` |
+| `register()` | Registers an additional party | Arrival phase registered in; **negative if terminated** |
+| `bulkRegister(n)` | Registers `n` additional parties | Phase applied to, or negative if terminated |
+| `arrive()` | Reports arrival without waiting | **Arrival phase**, or negative if terminated |
+| `arriveAndDeregister()` | Reports arrival and removes party | **Arrival phase**, or negative if terminated |
+| `arriveAndAwaitAdvance()` | Reports arrival and waits for next phase | Result per arrival/advance contract; when terminated returns negative phase per API semantics |
+| `awaitAdvance(int phase)` | Waits until `phase` argument is no longer current | Post-transition phase, negative argument, or negative phase if terminated |
+| `awaitAdvanceInterruptibly(...)` | Waits with interrupt/timeout | Phase/negative or exception |
+| `isTerminated()` | Observes termination state | `boolean` |
+| `getPhase()` | Observes current phase | Non-negative phase, or **negative when terminated** |
+| `forceTermination()` | Forces stop | `void` |
 
-**Không dùng một dấu hiệu riêng lẻ để suy ra mọi kết quả:** callback/return của một arrival có thể không đủ làm dấu “shutdown đã hoàn tất” theo ý nghĩa nghiệp vụ. Hãy kiểm tra `isTerminated`, propagate lỗi và chờ executor/tasks với deadline riêng.
+**Do not rely on a single indicator to infer every outcome:** a single arrival callback/return may not suffice as a business-level "shutdown complete" signal. Check `isTerminated`, propagate errors, and await executors/tasks with explicit deadlines.
 
-### 10.1. Vì sao phase âm là dấu termination?
+### 10.1. Why is a negative phase the termination marker?
 
-Phase number bình thường bắt đầu từ 0 và tăng qua các transitions. Khi terminated, API dùng **một mã âm**. Không sử dụng mã âm đó như “phase -1” hay chỉ số vòng kinh doanh hợp lệ. Nếu cần biết phase gần nhất trước termination, Javadoc có cách mã hóa và phép trích xuất, nhưng trong code phổ biến chỉ cần `isTerminated()` và log phase cuối do ứng dụng ghi trước stop.
+Normal phase numbers start at 0 and increment across transitions. When terminated, the API uses **a negative encoding**. Never use that negative value as "phase -1" or a valid business round index. If you need the last phase before termination, the Javadoc describes the encoding and bit extraction, though typical code simply uses `isTerminated()` and logs the last phase recorded by the application prior to stopping.
 
-### 10.2. Phase number có wrap
+### 10.2. Phase numbers wrap around
 
-`getPhase()` có thể wrap về 0 sau `Integer.MAX_VALUE` khi phaser chạy qua rất nhiều phase. Vì vậy nếu dùng `phase >= rounds - 1` để giới hạn vòng, chỉ nên dùng cho quy trình **ngắn, bắt đầu phase 0 và không wrap**. Với quy trình kéo dài không giới hạn, dùng điều kiện lifecycle/đếm vòng riêng có contract overflow phù hợp và synchronization đúng.
+`getPhase()` can wrap back to 0 after `Integer.MAX_VALUE` if a phaser runs through huge numbers of phases. Thus using `phase >= rounds - 1` to cap rounds should only be used for **short workflows starting at phase 0 that do not wrap**. For unbounded long-running workflows, use a separate lifecycle condition/round counter with proper overflow handling and synchronization.
 
-## 11. Vòng đời party và sự khác nhau giữa kết thúc với rút đăng ký
+## 11. Party lifecycle and the difference between termination and deregistration
 
-Có ba tình huống mà ứng dụng dễ nhầm:
+There are three scenarios applications easily confuse:
 
 ~~~text
-A. Một party cuối cùng gọi arriveAndDeregister:
+A. Final party calls arriveAndDeregister:
    registered -> 0
-   onAdvance mặc định -> true
+   default onAdvance -> true
    isTerminated -> true
 
-B. Các parties vẫn registered nhưng onAdvance trả true ở phase cuối:
-   registered vẫn > 0
+B. Parties remain registered yet onAdvance returns true at the final phase:
+   registered stays > 0
    isTerminated -> true
-   getPhase -> âm
+   getPhase -> negative
 
-C. Ứng dụng forceTermination do lỗi:
-   registered không tự giảm
-   waiters được giải phóng
+C. Application calls forceTermination due to error:
+   registered does not auto-decrement
+   waiters are released
    isTerminated -> true
 ~~~
 
-Từ đó rút ra:
+From this it follows:
 
-- **Đăng ký** là nghĩa vụ tham gia barrier.
-- **Arrival** là báo hoàn tất một phase.
-- **Deregistration** là rút khỏi những nghĩa vụ ở các phase sau.
-- **Termination** là kết thúc vòng đời đồng bộ của phaser, không đồng nghĩa mọi task/party đã hoàn tất business work.
-- **Force termination** là abort synchronization, không đảm bảo mọi worker đã cleanup.
+- **Registration** is the obligation to participate in the barrier.
+- **Arrival** is reporting completion of one phase.
+- **Deregistration** is withdrawing from obligations in later phases.
+- **Termination** is the end of the phaser's synchronization lifecycle, not proof that every task/party finished business work.
+- **Force termination** is aborting synchronization, without guaranteeing every worker has cleaned up.
 
-Trong ứng dụng có nhiều workers, cần theo dõi job state/transaction/outbound data độc lập với trạng thái Phaser. `isTerminated()` không phải bằng chứng một file đã được ghi đủ hay một database transaction đã commit.
+In multi-worker applications, track job state, transactions, and outbound data independently of Phaser state. `isTerminated()` is not proof a file was completely flushed or a database transaction committed.
 
-### 11.1. Khi lỗi xảy ra trước khi arrival
+### 11.1. When an error occurs before arrival
 
-Nếu một registered party throw exception trước khi gọi `arrive`, những parties khác có thể **đợi mãi** nếu ứng dụng chỉ chờ barrier. Một recovery policy có thể bắt lỗi tại worker boundary, lưu nguyên nhân vào một `AtomicReference<Throwable>`, gọi `forceTermination()` và báo kết quả cho coordinator. Những workers được giải phóng phải thấy phaser đã terminated và thoát theo chính sách.
+If a registered party throws an exception before calling `arrive`, other parties may **wait forever** if the application only waits on the barrier. A recovery policy can catch errors at the worker boundary, store the cause in an `AtomicReference<Throwable>`, call `forceTermination()`, and report the result to the coordinator. Released workers must observe that the phaser is terminated and exit per policy.
 
-Không cố “sửa” bằng cách coordinator gọi `arrive()` thay party lỗi mà không có ownership rõ: Phaser không tự biết identity của party, nên arrival thay tùy tiện có thể khiến phase advance trước khi xử lý đúng.
+Never try to "fix" this by having the coordinator call `arrive()` on behalf of the failed party without explicit ownership: Phaser does not track party identity, so arbitrary proxy arrivals can advance the phase before valid processing finishes.
 
-### 11.2. Khi hết deadline
+### 11.2. When a deadline expires
 
-`awaitAdvanceInterruptibly(phase, timeout,unit)` có thể ném `TimeoutException`, nhưng **nó không tự deregister party, không tự force terminate**. Coordinator quyết định tiếp tục đợi, retry, hay abort cả nhóm. Nếu fail-fast, gọi forceTermination (có log lỗi/metrics) giúp các parties còn lại không bị treo.
+`awaitAdvanceInterruptibly(phase, timeout, unit)` can throw `TimeoutException`, yet **it does not auto-deregister the party or auto-force-terminate**. The coordinator decides whether to keep waiting, retry, or abort the whole group. For fail-fast behavior, calling `forceTermination` (with error logs/metrics) prevents remaining parties from hanging.
 
-Nếu timeout từ một task nhưng server muốn các parties khác tiếp tục, phải có mô hình thay party/deregister đúng phase, không tự giảm count khi party đã arrival trong phase ấy.
+If one task times out while the server wants other parties to continue, you must have a model to replace/deregister the party in the proper phase, never decrementing counts manually once the party already arrived in that phase.
 
-## 12. Những quy tắc để override `onAdvance` an toàn
+## 12. Rules for safely overriding `onAdvance`
 
-| Quy tắc | Giải thích |
+| Rule | Explanation |
 | --- | --- |
-| Return `true` để kết thúc, `false` để tiếp tục | Đây là contract trực tiếp của hook |
-| Phân biệt `phase` trước transition | Tránh off-by-one khi dừng sau N vòng |
-| Hiểu `registeredParties` ở thời điểm hook | Không phải tổng tasks đã từng đăng ký |
-| Hook chỉ chạy khi cuối phase advance | Không chạy ở mọi arrival |
-| Giữ hook nhanh, không block | Không trì hoãn mọi waiters |
-| Không gọi `register/arrive/await` trên cùng phaser trong hook | Kết quả không được đặc tả |
-| Không sử dụng phase getters thay barrier | Getter snapshots không phải cơ chế sync |
-| Không throw unchecked để “yêu cầu dừng” | Throw khiến phase không advance; dùng return true hoặc forceTermination |
-| Nếu hook có thể throw, có recovery | Bắt lỗi ở boundary, forceTerminate để giải phóng waiters |
-| Theo dõi lý do dừng riêng | Phaser chỉ chứa trạng thái đồng bộ, không phải business exception |
-| Sau termination đừng register lại | Đã terminated thì register không có hiệu lực |
-| Đừng nhầm forceTermination với cancel threads/I/O | Bắt buộc cleanup nghiệp vụ/executor riêng |
-| Với tiered phasers, hook ở root | Không mong mọi child hook được gọi |
-| Không giả định một thread cụ thể gọi hook | Party tới cuối có thể là bất kỳ worker |
-| Tránh công bố mutable log chưa đồng bộ | Đọc sau completion hoặc dùng synchronization |
-| Nếu cần dừng theo giờ, có coordinator | Hook chỉ chạy ở điểm advance; không tự tick theo đồng hồ |
+| Return `true` to terminate, `false` to continue | Direct contract of the hook |
+| Distinguish pre-transition `phase` | Avoid off-by-one when stopping after N rounds |
+| Understand `registeredParties` at hook invocation | Not total tasks ever registered |
+| Hook runs only when end of phase advances | Does not run on every arrival |
+| Keep hook fast and non-blocking | Avoid delaying all waiters |
+| Never call `register/arrive/await` on same phaser in hook | Effects are unspecified |
+| Never use phase getters instead of barrier | Getter snapshots are not sync mechanisms |
+| Never throw unchecked exceptions to "request stop" | Throwing prevents phase advance; use `return true` or `forceTermination` |
+| If hook can throw, have recovery | Catch at boundary, `forceTermination` to unblock waiters |
+| Track stop reason separately | Phaser only holds sync state, not business exceptions |
+| Do not re-register after termination | Once terminated, register has no effect |
+| Do not confuse `forceTermination` with canceling threads/I/O | Separate business/executor cleanup is mandatory |
+| With tiered phasers, hook runs on root | Do not expect every child hook to run |
+| Never assume a specific thread runs the hook | Final party can be any worker |
+| Avoid publishing unsynchronized mutable logs | Read after completion or synchronize |
+| If time-based stopping is needed, use a coordinator | Hook runs only at advance points; does not tick on a clock |
 
-### 12.1. Hạn chế khi triển khai tiered phasers
+### 12.1. Caveats when deploying tiered phasers
 
-`Phaser` có thể được tổ chức thành cây để giảm contention khi có nhiều parties. Đối với một **nhóm tiered**, `onAdvance` chỉ được gọi ở **root phaser** mỗi khi cả cây advance. Do đó subclass child rồi trông đợi `onAdvance` của nó quyết định termination từng vùng là một giả định không đúng contract. Thiết kế termination condition ở root hoặc chia thành các phasers độc lập nếu cần policy dừng riêng biệt.
+`Phaser` can be arranged in a tree to reduce contention with many parties. For a **tiered group**, `onAdvance` is only invoked on the **root phaser** whenever the whole tree advances. Subclassing a child and expecting its `onAdvance` to control per-region termination violates the contract. Design termination conditions at the root, or split into independent phasers if separate stop policies are needed.
 
-Nếu gọi `forceTermination()` trên một phaser thuộc cây, toàn bộ phasers liên quan cũng terminated. Đây là hành vi mạnh: phải bảo đảm việc abort một vùng không làm dừng nhầm workflow còn cần hoạt động.
+Calling `forceTermination()` on any phaser in a tree terminates all related phasers as well. This is strong behavior: make sure aborting one region does not inadvertently kill an unrelated workflow that should keep running.
 
-### 12.2. Không giữ phép đếm quá lớn trong `onAdvance`
+### 12.2. Do not keep oversized aggregations inside `onAdvance`
 
-Hook có thể cập nhật một counter nhỏ, nhưng không nên scan hàng triệu records hoặc merge cấu trúc lớn trong nó. Nếu cần tính tổng kết quả các workers sau từng phase, workers nên publish kết quả theo thread-safe ownership trước arrival; hook chỉ kích hoạt một bước rất nhẹ, còn phép xử lý nặng chạy ở phase tiếp theo hoặc một executor nghiệp vụ phù hợp.
+The hook can update a small counter, yet it should not scan millions of records or merge huge structures. To aggregate worker outputs after each phase, have workers publish results under thread-safe ownership prior to arrival; the hook triggers only a lightweight step, while heavy processing runs in the next phase or on an appropriate business executor.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi `onAdvance` chạy sau từng `arrive` | Đếm vòng sai | Nó chạy khi lượt arrival cuối gây advance |
-| Tưởng tham số `phase` là phase mới | Dừng sớm/trễ một vòng | Nó là phase **đang hoàn tất** |
-| Viết `phase >= rounds` thay vì `rounds-1` | Thường chạy dư một vòng | Tính 0-based phase |
-| Không giữ điều kiện `registeredParties==0` trong custom hook dù muốn default semantics | Phaser sống khi không còn party | Trả true nếu parties==0 |
-| Override luôn false rồi chờ phaser tự terminated | Có thể chờ vô hạn | Có `forceTermination`/điều kiện stop khác |
-| Tưởng `new Phaser()` 0 party là terminated | Nhầm lifecycle | Nó bắt đầu chưa terminated |
-| Tưởng `forceTermination` làm registered=0 | Metrics/state sai | Registered counts không tự giảm |
-| Tưởng hook true tự đóng thread/executor | Rò rỉ tài nguyên | Cleanup executor và worker state riêng |
-| Đọc arrived/unarrived sau termination để điều phối | Values không có bảo đảm | Dùng `isTerminated` và app state |
-| Register lại trên terminated phaser | Không có hiệu lực | Tạo phaser mới khi cần |
-| Hook gọi `arriveAndAwaitAdvance` trên chính mình | Có thể kẹt/kết quả không được đặc tả | Không gọi arrival/wait trong hook |
-| Hook gọi `register()` trong lúc advance | Hành vi không được đặc tả | Điều phối registration ngoài hook |
-| Hook ném lỗi để dừng | Phase không advance, waiters kẹt | Trả true hoặc forceTermination |
-| Làm blocking I/O trong hook | Chậm/tắc toàn barrier | Hook nhanh, xử lý I/O ngoài |
-| Dùng `Thread.sleep` để đợi phase | Race/flakiness | Dùng barrier, future, latch |
-| Register nhiều parties hơn thread pool có thể đưa tới barrier | Starvation | Đảm bảo thực thi/khả năng tiến triển |
-| Double-arrive cùng phase | Sai counts/lỗi dùng API | Một arrival mỗi party mỗi phase |
-| Timeout trong `awaitAdvanceInterruptibly` rồi quên cleanup | Waiters khác có thể treo | Recovery/forceTerminate theo policy |
-| Coi negative phase là business failure reason | Thiếu lý do lỗi | Lưu exception/reason riêng |
-| Dùng phase như monotonic ID vĩnh viễn | Wrap sau `Integer.MAX_VALUE` | Dùng generation business ID riêng |
-| Hook ghi `ArrayList` và thread khác đọc đồng thời | Race trên log | Read sau futures hoặc synchronize |
-| Hủy child trong tiered phaser tưởng chỉ một vùng dừng | Dừng cả cây | Quản lý root/ownership rõ |
+| Thinking `onAdvance` runs after every `arrive` | Wrong round counting | It runs when the final arrival causes an advance |
+| Thinking `phase` parameter is the new phase | Stops one round too early or too late | It is the phase **being completed** |
+| Writing `phase >= rounds` instead of `rounds-1` | Usually runs one extra round | Use 0-based phase math |
+| Dropping `registeredParties==0` in custom hook while wanting default semantics | Phaser stays alive with no parties | Return true if `parties==0` |
+| Overriding always false and waiting for auto-termination | Can wait forever | Have `forceTermination`/another stop condition |
+| Thinking 0-party `new Phaser()` is terminated | Lifecycle confusion | Starts unterminated |
+| Thinking `forceTermination` sets `registered=0` | Wrong metrics/state | Registered counts do not auto-decrement |
+| Thinking hook returning true closes threads/executors | Resource leaks | Clean up executor and worker state separately |
+| Reading arrived/unarrived after termination to coordinate | Values have no guarantees | Use `isTerminated` and app state |
+| Re-registering on a terminated phaser | No effect | Create a new phaser when needed |
+| Hook calling `arriveAndAwaitAdvance` on itself | Can hang / unspecified outcome | Never call arrival/wait inside hook |
+| Hook calling `register()` during advance | Unspecified behavior | Coordinate registration outside hook |
+| Hook throwing an error to stop | Phase does not advance, waiters hang | Return true or `forceTermination` |
+| Doing blocking I/O in hook | Slows/stalls entire barrier | Fast hook, I/O outside |
+| Using `Thread.sleep` to wait for phase | Races/flakiness | Use barrier, future, latch |
+| Registering more parties than thread pool can drive to barrier | Starvation | Guarantee execution/progress capacity |
+| Double-arriving in the same phase | Wrong counts / API usage error | One arrival per party per phase |
+| Timeout in `awaitAdvanceInterruptibly` without cleanup | Other waiters can hang | Recovery/`forceTermination` per policy |
+| Treating negative phase as business failure reason | Missing error details | Store exception/reason separately |
+| Using phase as permanent monotonic ID | Wraps after `Integer.MAX_VALUE` | Use separate business generation ID |
+| Hook writes `ArrayList` while another thread reads concurrently | Race on log | Read after futures or synchronize |
+| Canceling a child in tiered phaser thinking only one region stops | Stops entire tree | Manage root/ownership explicitly |
 
-## 14. Bài tập tự kiểm tra có đáp án
+## 14. Self-test exercises with answers
 
-**Câu 1.** `Phaser.onAdvance` được gọi sau mỗi registered party arrival đúng không?  
-**Đáp án:** Không. Hook được gọi khi party cuối làm phase chuẩn bị advance, một lần mỗi phase chuyển bình thường.
+**Q1.** Is `Phaser.onAdvance` called after every registered party arrival?  
+**Answer:** No. The hook is invoked when the last party prepares to advance the phase, once per normal phase transition.
 
-**Câu 2.** `onAdvance(2, 5)` trả true thì phaser có chạy phase 3 bình thường không?  
-**Đáp án:** Không. Nó chuyển sang trạng thái terminated tại ranh giới phase 2.
+**Q2.** If `onAdvance(2, 5)` returns true, does the phaser run phase 3 normally?  
+**Answer:** No. It transitions to the terminated state at the phase 2 boundary.
 
-**Câu 3.** Muốn chạy bốn vòng bắt đầu phase 0 thì điều kiện trong hook là gì?  
-**Đáp án:** `return phase >= 3 || registeredParties == 0;`, với `rounds=4`.
+**Q3.** To run four rounds starting at phase 0, what is the condition in the hook?  
+**Answer:** `return phase >= 3 || registeredParties == 0;`, with `rounds=4`.
 
-**Câu 4.** Vì sao kiểm tra `registeredParties==0` trong hook custom?  
-**Đáp án:** Để duy trì điều kiện dừng mặc định khi mọi party rút, không để phaser sống vô ích, nếu đó là policy mong muốn.
+**Q4.** Why check `registeredParties==0` in a custom hook?  
+**Answer:** To preserve the default stop condition when all parties leave, avoiding keeping a phaser alive pointlessly if that is the desired policy.
 
-**Câu 5.** `new Phaser(0)` có terminated ngay không?  
-**Đáp án:** Không. Nó khởi tạo phase 0, không có parties, vẫn có thể register.
+**Q5.** Does `new Phaser(0)` terminate immediately?  
+**Answer:** No. It initializes at phase 0 with no parties and can still register.
 
-**Câu 6.** `new Phaser(1)`, gọi `arriveAndDeregister`, trạng thái?  
-**Đáp án:** Registered về 0, hook mặc định trả true, `isTerminated()==true`, `getPhase()<0`; return arrival phase ban đầu bằng 0.
+**Q6.** `new Phaser(1)`, call `arriveAndDeregister`, what is the state?  
+**Answer:** Registered drops to 0, default hook returns true, `isTerminated()==true`, `getPhase()<0`; initial arrival return value is 0.
 
-**Câu 7.** Override `onAdvance` luôn trả false và deregister party cuối, phaser có tiếp tục cho register mới không?  
-**Đáp án:** Có. Nó có thể advance dù registered=0, không terminated, rồi nhận registration mới.
+**Q7.** Override `onAdvance` to always return false and deregister the last party; can the phaser still accept new registrations?  
+**Answer:** Yes. It can advance even with `registered=0` without terminating, then accept new registrations.
 
-**Câu 8.** Một phaser đã terminated rồi gọi `register` sẽ hồi sinh?  
-**Đáp án:** Không. Registration không có hiệu lực, nhận phase âm. Muốn workflow mới, tạo phaser mới hoặc thiết kế trước để không terminate tại 0.
+**Q8.** If a terminated phaser has `register` called on it, does it revive?  
+**Answer:** No. Registration has no effect and returns a negative phase. For a new workflow, create a new phaser or design beforehand not to terminate at 0.
 
-**Câu 9.** `forceTermination` có chờ mọi party đến trước khi kết thúc không?  
-**Đáp án:** Không. Nó kết thúc ngay và giải phóng waiters.
+**Q9.** Does `forceTermination` wait for all parties to arrive before terminating?  
+**Answer:** No. It terminates immediately and releases waiters.
 
-**Câu 10.** `forceTermination` có làm mọi thread dừng và tự rollback database không?  
-**Đáp án:** Không. Thread/task/transaction cleanup là trách nhiệm ứng dụng.
+**Q10.** Does `forceTermination` stop all threads and roll back the database automatically?  
+**Answer:** No. Thread/task/transaction cleanup is the application's responsibility.
 
-**Câu 11.** Khi hook ném `RuntimeException`, phase đã advance chưa?  
-**Đáp án:** Chưa theo Javadoc; exception truyền lên party kích hoạt advance. Phải có recovery (thường forceTerminate).
+**Q11.** When the hook throws `RuntimeException`, has the phase advanced?  
+**Answer:** Not yet per the Javadoc; the exception propagates to the advancing party. Recovery (usually `forceTermination`) is required.
 
-**Câu 12.** Trong hook có thể gọi `awaitAdvance(phase)` trên cùng phaser để đợi vòng mới?  
-**Đáp án:** Không nên; tác động không được đặc tả và có nguy cơ tự đợi sự kiện hook đang ngăn.
+**Q12.** Inside the hook, can you call `awaitAdvance(phase)` on the same phaser to wait for the new round?  
+**Answer:** No; effects are unspecified and risk waiting for the very event the hook is blocking.
 
-**Câu 13.** Có nên làm HTTP request chậm trong hook không?  
-**Đáp án:** Không. Hook chạy trong thread last-arrival, có thể trì hoãn mọi party.
+**Q13.** Should you make a slow HTTP request inside the hook?  
+**Answer:** No. The hook runs on the last-arrival thread and can delay all parties.
 
-**Câu 14.** Với tiered phasers, `onAdvance` của child nào cũng chạy mỗi phase?  
-**Đáp án:** Không. Hook ở root phaser theo contract.
+**Q14.** With tiered phasers, does every child's `onAdvance` run each phase?  
+**Answer:** No. The hook runs on the root phaser per contract.
 
-**Câu 15.** Vì sao example dùng hai workers với `FixedRoundsPhaser(2,3)`?  
-**Đáp án:** Để cả hai registered parties có thread chạy tới barrier và demo không bị executor starvation.
+**Q15.** Why did the example use two workers with `FixedRoundsPhaser(2,3)`?  
+**Answer:** So both registered parties have threads to reach the barrier and the demo avoids executor starvation.
 
-**Câu 16.** Tại sao sau custom termination số registered có thể vẫn bằng 2?  
-**Đáp án:** Hook trả true kết thúc phaser, không tự deregister các parties; registration count và termination là khái niệm khác nhau.
+**Q16.** Why can `registered` still equal 2 after custom termination?  
+**Answer:** Returning true from the hook terminates the phaser without auto-deregistering parties; registration count and termination are separate concepts.
 
-**Câu 17.** Vì sao cần xét `isTerminated()` ở vòng cuối thay vì tin mọi giá trị return của `arriveAndAwaitAdvance()` luôn âm?  
-**Đáp án:** Giá trị trả về theo semantics arrival/advance có sắc thái ở lượt gây kết thúc; `isTerminated` là kiểm tra trạng thái kết thúc rõ ràng.
+**Q17.** Why check `isTerminated()` in the final round instead of trusting `arriveAndAwaitAdvance()` always returns negative?  
+**Answer:** Return values per arrival/advance semantics have nuances on the turn causing termination; `isTerminated` is the explicit termination check.
 
-**Câu 18.** Timeout của `awaitAdvanceInterruptibly` có làm phaser tự terminated không?  
-**Đáp án:** Không. Chỉ ứng dụng gọi `forceTermination`/có custom policy thì phaser mới kết thúc.
+**Q18.** Does an `awaitAdvanceInterruptibly` timeout auto-terminate the phaser?  
+**Answer:** No. Only an application call to `forceTermination` or custom policy terminates it.
 
-**Câu 19.** `getPhase() < 0` cho biết gì?  
-**Đáp án:** Phaser đã terminated. Sử dụng `isTerminated()` để diễn đạt rõ mục đích.
+**Q19.** What does `getPhase() < 0` indicate?  
+**Answer:** The phaser is terminated. Use `isTerminated()` to express intent clearly.
 
-**Câu 20.** Hook có thể ghi danh sách transitions dùng chung mà caller đọc live không synchronization?  
-**Đáp án:** Không nên. Dùng synchronization/concurrent data structure hoặc đọc sau khi Future/join bảo đảm các hook đã hoàn tất.
+**Q20.** Can the hook write a shared transitions list while a caller reads it live without synchronization?  
+**Answer:** No. Use synchronization/concurrent data structures or read after `Future`/join guarantees hooks have finished.
 
-**Câu 21.** `forceTermination` một child tiered phaser chỉ ngừng child đó?  
-**Đáp án:** Không; theo contract cả nhóm tiered phasers có thể terminated.
+**Q21.** Does `forceTermination` on one child tiered phaser stop only that child?  
+**Answer:** No; per contract the entire tiered phaser group can terminate.
 
-**Câu 22.** Khi hook hoàn tất ba vòng, có nghĩa mọi requests đã lưu bền vững ở DB chưa?  
-**Đáp án:** Không. Phaser đảm bảo arrivals/happens-before giữa các phase, không phải kết quả transaction hay application ACK.
+**Q22.** Once the hook completes three rounds, does that mean all requests are durably saved in the DB?  
+**Answer:** No. Phaser guarantees arrivals/happens-before between phases, not transaction outcomes or application ACKs.
 
-## 15. Checklist review code
+## 15. Code review checklist
 
-- [ ] Xác định dừng mặc định, giới hạn vòng hay hủy vì lỗi là chính sách nào.
-- [ ] Hook override đúng `protected boolean onAdvance(int phase,int registeredParties)`.
-- [ ] Hiểu phase argument là **phase trước advance**, không bị off-by-one.
-- [ ] Kiểm tra `rounds > 0` và đơn vị vòng là gì.
-- [ ] Nếu muốn mặc định dừng khi không còn party, giữ `registeredParties == 0`.
-- [ ] Nếu muốn cho phép đăng ký lại khi count 0, override false có chủ đích và có đường shutdown.
-- [ ] Không coi `getRegisteredParties()==0` tương đương `isTerminated()`.
-- [ ] Không coi termination làm registered về 0.
-- [ ] Không gọi `register`/`arrive`/`await` trên cùng Phaser trong hook.
-- [ ] Hook không block, không thực hiện I/O lâu hoặc chờ task sau phase.
-- [ ] Có recovery khi hook throw unchecked; thường `forceTermination` giải phóng waiters.
-- [ ] Không dùng unchecked throw như cách dừng bình thường; return true.
-- [ ] Kiểm tra `isTerminated()`/negative phase sau lời chờ, không chạy thêm business round.
-- [ ] `forceTermination` được dùng đúng scope, đặc biệt khi có tiered phasers.
-- [ ] Sau forceTermination, propagate cancellation và cleanup jobs/executor riêng.
-- [ ] Chọn `awaitAdvanceInterruptibly` nếu cần interruption/timeout; xử lý timeout chủ động.
-- [ ] Không double arrival/deregister trong một phase.
-- [ ] Đăng ký parties trước khi submit tasks và đảm bảo đủ thread capacity để đến barrier.
-- [ ] Không dựa vào getters như cơ chế synchronization, vì snapshots có thể là transient.
-- [ ] Không đọc arrived/unarrived sau termination để đưa ra quyết định.
-- [ ] Test N=1, N=2, N=3, registered 0, forceTermination, hook throw và reregistration.
-- [ ] Với tiered phasers, thiết kế termination tại root.
-- [ ] Không dùng phase number làm unique ID vĩnh viễn vì có wrap.
-- [ ] Không cho nhiều threads đọc cùng một mutable hook log khi thiếu coordination.
-- [ ] Dọn tài nguyên/phát kết quả lỗi theo business protocol, không coi termination là rollback.
-- [ ] Không sử dụng kiến thức legacy; đối chiếu tài liệu Java SE hiện hành.
+- [ ] Clearly identified whether the policy is default stop, round cap, or abort on error.
+- [ ] Overrode `protected boolean onAdvance(int phase,int registeredParties)` correctly.
+- [ ] Understood `phase` argument is **pre-advance phase**, avoiding off-by-one.
+- [ ] Validated `rounds > 0` and what constitutes one round.
+- [ ] Preserved `registeredParties == 0` if default stop with no parties is desired.
+- [ ] If allowing re-registration at count 0, intentionally overrode false with a shutdown path.
+- [ ] Never equated `getRegisteredParties()==0` with `isTerminated()`.
+- [ ] Never assumed termination drops registered to 0.
+- [ ] Never called `register`/`arrive`/`await` on the same Phaser inside the hook.
+- [ ] Hook does not block, do long I/O, or wait for post-phase tasks.
+- [ ] Have recovery when the hook throws unchecked exceptions; typically `forceTermination` unblocks waiters.
+- [ ] Never used unchecked throws as a normal stop mechanism; return true instead.
+- [ ] Checked `isTerminated()`/negative phase after waiting, avoiding extra business rounds.
+- [ ] Used `forceTermination` in the right scope, especially with tiered phasers.
+- [ ] After `forceTermination`, separately propagated cancellation and cleaned up jobs/executor.
+- [ ] Chose `awaitAdvanceInterruptibly` when interruption/timeout is needed; handled timeouts proactively.
+- [ ] No double arrival/deregister in one phase.
+- [ ] Registered parties before submitting tasks and ensured enough thread capacity to reach the barrier.
+- [ ] Never relied on getters as synchronization mechanisms, since snapshots can be transient.
+- [ ] Never read arrived/unarrived after termination to make decisions.
+- [ ] Tested N=1, N=2, N=3, registered 0, `forceTermination`, hook throw, and reregistration.
+- [ ] For tiered phasers, designed termination at root.
+- [ ] Never used phase numbers as permanent unique IDs due to wraparound.
+- [ ] Prevented multiple threads from reading a mutable hook log concurrently without coordination.
+- [ ] Cleaned up resources/emitted error results per business protocol; never treated termination as rollback.
+- [ ] Avoided legacy knowledge; aligned with current Java SE documentation.
 
-## 16. Nguồn chính thức Java SE 21
+## 16. Official Java SE 21 sources
 
-- [Phaser](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Phaser.html): `onAdvance` default/custom, hook invocation constraints, termination, `forceTermination`, tiered phasers, returns, parties và phase.
-- [CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html): điều phối điểm quan sát ổn định của waiter trong demo.
-- [ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): executor lifecycle và trách nhiệm cleanup.
-- [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): chờ task result có timeout và lỗi.
-- [TimeUnit](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/TimeUnit.html): thời hạn chờ trong chương trình mẫu.
-- [Java Language Specification — Memory Model](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html): visibility/happens-before, bổ sung cho contract đồng bộ của Phaser.
+- [Phaser](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Phaser.html): default/custom `onAdvance`, hook invocation constraints, termination, `forceTermination`, tiered phasers, returns, parties, and phases.
+- [CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html): coordinating a stable observation point for the waiter in the demo.
+- [ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): executor lifecycle and cleanup responsibilities.
+- [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): waiting on task results with timeout and error handling.
+- [TimeUnit](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/TimeUnit.html): wait deadlines in sample programs.
+- [Java Language Specification — Memory Model](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html): visibility/happens-before, complementing Phaser's synchronization contract.
 
-**Kết luận:** `Phaser` có hai con đường kết thúc khác nhau: hook `onAdvance` quyết định **kết thúc tại ranh giới phase** bằng `true`, còn `forceTermination()` **buộc kết thúc ngay** để giải phóng waiters khi lỗi/hủy. Mặc định, deregistration làm registered về 0 kích hoạt termination; override có thể giới hạn số vòng hoặc cho phép đăng ký lại. Để đúng trên JDK hiện đại, cần hiểu tham số phase trước chuyển, tránh off-by-one, giữ hook nhanh/không tái nhập API Phaser, kiểm tra `isTerminated()`, và dọn các threads/transactions riêng.
+**Conclusion:** `Phaser` has two distinct termination paths: the `onAdvance` hook decides **termination at a phase boundary** by returning `true`, whereas `forceTermination()` **forces immediate termination** to release waiters on error/cancellation. By default, deregistration dropping registered to 0 triggers termination; overriding can cap rounds or allow re-registration. To be correct on modern JDKs, understand the pre-transition phase parameter, avoid off-by-one, keep the hook fast without re-entering Phaser APIs, check `isTerminated()`, and clean up threads/transactions separately.

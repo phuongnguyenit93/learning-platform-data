@@ -1,31 +1,31 @@
-# Rà soát reflection, annotation processing và bytecode generation
+# Auditing Reflection, Annotation Processing, and Bytecode Generation
 
-Khi nâng một ứng dụng lên Java 21, ba nhóm công nghệ cần được rà soát kỹ là reflection, annotation processing và bytecode generation. Chúng thường xuất hiện trong framework, thư viện dependency injection/serialization, ORM, mapper, compiler plugin, công cụ kiểm thử và agent quan sát runtime. Code ứng dụng có thể không gọi trực tiếp các API này nhưng vẫn bị ảnh hưởng khi một thư viện cố truy cập package nội bộ, chạy annotation processor hoặc phân tích class file được tạo bởi JDK mới.
+When upgrading an application to Java 21, three technology areas require thorough auditing: reflection, annotation processing, and bytecode generation. They commonly appear in frameworks, dependency injection/serialization libraries, ORMs, mappers, compiler plugins, testing tools, and runtime observability agents. Application code may not call these APIs directly and still be affected when a library attempts to access an internal package, run an annotation processor, or parse class files produced by the newer JDK.
 
-Java 21 tiếp tục áp dụng strong encapsulation của Java Platform Module System (JPMS), có class-file version 65 và hỗ trợ các API annotation processing chuẩn. Cách nâng cấp an toàn là xác định rõ package nào cần mở cho reflection, khai báo annotation processor một cách tường minh trong build, cập nhật thư viện đọc/ghi bytecode để hiểu class file Java 21 và loại bỏ phụ thuộc vào API nội bộ của JDK.
+Java 21 continues enforcing strong encapsulation under the Java Platform Module System (JPMS), uses class-file version 65, and supports standard annotation processing APIs. The safe upgrade path is to identify which packages must be opened for reflection, declare annotation processors explicitly in the build, update bytecode reading/writing libraries to understand Java 21 class files, and eliminate dependencies on JDK internal APIs.
 
-## 1. Xác định phạm vi cần rà soát
+## 1. Scoping What Needs Auditing
 
-Trước khi sửa code, lập danh sách các thành phần có sử dụng reflection hoặc sinh/đọc bytecode:
+Before changing code, list all components that use reflection or generate/read bytecode:
 
-| Thành phần | Rủi ro khi nâng cấp | Nội dung cần kiểm tra |
+| Component | Upgrade Risk | What to Check |
 |---|---|---|
-| Framework DI và cấu hình | Truy cập constructor, field hoặc method private | Module access, package cần mở |
-| JSON/XML serializer | Đọc/ghi field không public | Reflection access và module descriptor |
-| ORM hoặc persistence framework | Tạo proxy, truy cập entity field | Phiên bản thư viện, reflection và bytecode |
-| Annotation processor | Sinh source code trong compile | Processor path, JDK tương thích, source version |
-| Compiler plugin | Dựa vào API nội bộ của javac | Thay bằng API được hỗ trợ hoặc nâng phiên bản |
-| Bytecode generator | Phân tích hoặc sinh class file | Hỗ trợ class-file version 65 |
-| Java agent/profiler | Transform hoặc redefine class | Instrumentation API, class loader và module |
-| Test framework/mock library | Tạo proxy hoặc truy cập private member | Khả năng tương thích Java 21 và JPMS |
+| DI and configuration frameworks | Accessing private constructors, fields, or methods | Module access, packages needing `opens` |
+| JSON/XML serializers | Reading/writing non-public fields | Reflection access and module descriptors |
+| ORMs or persistence frameworks | Generating proxies, accessing entity fields | Library version, reflection, and bytecode |
+| Annotation processors | Generating source code during compilation | Processor path, JDK compatibility, source version |
+| Compiler plugins | Relying on internal javac APIs | Replace with supported APIs or upgrade versions |
+| Bytecode generators | Parsing or generating class files | Support for class-file version 65 |
+| Java agents/profilers | Transforming or redefining classes | Instrumentation API, class loaders, and modules |
+| Test frameworks/mocking libraries | Creating proxies or accessing private members | Java 21 and JPMS compatibility |
 
-Rà soát cả code trực tiếp lẫn dependency. Một ứng dụng có thể không chứa dòng `setAccessible(true)` nào nhưng ORM hoặc serializer vẫn gọi reflection trên class của ứng dụng. Tương tự, annotation processor có thể chỉ chạy ở build time nhưng làm compilation thất bại sau khi thay JDK.
+Audit both direct code and dependencies. An application may contain zero `setAccessible(true)` calls and still fail when an ORM or serializer reflects on application classes. Likewise, an annotation processor runs only at build time yet can break compilation after changing the JDK.
 
-## 2. Strong encapsulation và reflection từ Java 17 trở đi
+## 2. Strong Encapsulation and Reflection from Java 17 Onward
 
-Java 21 tiếp tục áp dụng strong encapsulation đối với các package nội bộ của JDK. Từ JDK 17, cơ chế nới lỏng truy cập nội bộ trước đây không còn là cách tương thích được hỗ trợ. Vì vậy, code dựa vào reflection để truy cập private member hoặc package nội bộ của JDK có thể ném `InaccessibleObjectException`.
+Java 21 continues enforcing strong encapsulation for internal JDK packages. Since JDK 17, legacy mechanisms for relaxing internal access are no longer supported compatibility paths. Consequently, code relying on reflection to access private members or internal JDK packages can throw `InaccessibleObjectException`.
 
-Ví dụ code cũ cố truy cập field nội bộ:
+Example legacy code attempting to access an internal field:
 
 ```java
 Field field = SomeJdkClass.class.getDeclaredField("internalState");
@@ -33,22 +33,22 @@ field.setAccessible(true);
 Object value = field.get(target);
 ```
 
-Nếu package chứa field không được mở cho module của ứng dụng, `setAccessible(true)` có thể thất bại. Đây thường là dấu hiệu dependency đang dựa vào implementation detail của JDK.
+If the package containing the field is not opened to the application's module, `setAccessible(true)` can fail. This usually indicates a dependency relies on JDK implementation details.
 
-Không nên xử lý bằng cách mở toàn bộ package của JDK hoặc dựa vào cờ tương thích đã lỗi thời. Hãy tìm API công khai thay thế, nâng thư viện hoặc chỉ mở đúng package của module ứng dụng khi deep reflection là yêu cầu hợp lệ.
+Do not resolve this by opening all JDK packages or relying on obsolete compatibility flags. Look for public replacement APIs, upgrade libraries, or open only the exact application module packages when deep reflection is a legitimate requirement.
 
-### 2.1. Phân biệt exports và opens trong JPMS
+### 2.1. Distinguishing exports and opens in JPMS
 
-Trong module descriptor, `exports` và `opens` phục vụ hai mục đích khác nhau:
+In a module descriptor, `exports` and `opens` serve two distinct purposes:
 
-| Khai báo | Mục đích | Trường hợp sử dụng |
+| Declaration | Purpose | Use Case |
 |---|---|---|
-| `exports package.name` | Cho module khác truy cập các kiểu public trong package theo quy tắc module | API public của module |
-| `opens package.name` | Cho phép deep reflection vào các member không public ở runtime | Framework cần đọc/ghi field private |
-| `opens package.name to module.name` | Chỉ mở package cho module được chỉ định | Giới hạn quyền reflection |
-| `open module name` | Mở tất cả package của module cho deep reflection | Chỉ dùng khi toàn module thực sự cần |
+| `exports package.name` | Allows other modules to access public types in the package per module rules | Public API of the module |
+| `opens package.name` | Permits deep reflection into non-public members at runtime | Frameworks needing to read/write private fields |
+| `opens package.name to module.name` | Opens the package only to the specified module | Limiting reflection permissions |
+| `open module name` | Opens all packages of the module for deep reflection | Use only when the entire module truly requires it |
 
-Ví dụ module ứng dụng có API public và một package entity cần mở cho serializer:
+Example of an application module with a public API and an entity package needing to be opened to a serializer:
 
 ```java
 module com.example.application {
@@ -59,13 +59,13 @@ module com.example.application {
 }
 ```
 
-Module `com.example.json` có thể deep-reflect vào package `com.example.domain`, còn các package khác vẫn được đóng theo mặc định của module.
+Module `com.example.json` can deep-reflect into `com.example.domain`, while other packages remain encapsulated by module defaults.
 
-Ưu tiên mở có mục tiêu bằng `opens package to module`. `open module` mở rộng quyền truy cập tới tất cả package, nên làm giảm tính đóng gói và chỉ nên dùng khi kiến trúc thực sự yêu cầu.
+Prefer targeted opening with `opens package to module`. `open module` widens access across every package, weakening encapsulation, and should be used only when the architecture genuinely requires it.
 
-### 2.2. Dùng --add-opens như giải pháp tương thích có kiểm soát
+### 2.2. Using --add-opens as a Controlled Compatibility Measure
 
-Nếu chưa thể thay dependency ngay, có thể mở một package cụ thể ở runtime:
+If a dependency cannot yet be replaced, you can open a specific package at runtime:
 
 ```bash
 java \
@@ -73,7 +73,7 @@ java \
   -jar application.jar
 ```
 
-Với một ứng dụng chạy trên classpath (unnamed module), target có thể là `ALL-UNNAMED`:
+For an application running on the classpath (unnamed module), the target can be `ALL-UNNAMED`:
 
 ```bash
 java \
@@ -81,23 +81,23 @@ java \
   -jar application.jar
 ```
 
-Cờ này chỉ mở package đã nêu cho module đích. Nó không biến API nội bộ thành API được hỗ trợ ổn định và không bảo đảm dependency sẽ tương thích với các JDK tương lai.
+This flag opens only the specified package to the target module. It does not turn an internal API into a stable supported API and does not guarantee compatibility with future JDKs.
 
-Khi dùng `--add-opens` để chuyển tiếp:
+When using `--add-opens` transitionally:
 
-1. Ghi lại module nguồn, package và module đích.
-2. Xác định thư viện nào cần quyền truy cập.
-3. Tạo issue nâng cấp hoặc thay thế thư viện.
-4. Thêm kiểm thử để xác nhận không còn cần cờ.
-5. Xóa cờ sau khi dependency đã dùng API được hỗ trợ.
+1. Record the source module, package, and target module.
+2. Identify which library requires the access.
+3. File an issue to upgrade or replace the library.
+4. Add tests confirming when the flag is no longer needed.
+5. Remove the flag once the dependency uses supported APIs.
 
-Không dùng `--illegal-access` như một giải pháp cho Java 21. Cơ chế này đã không còn mở lại quyền truy cập nội bộ từ JDK 17; dựa vào nó sẽ không sửa được lỗi strong encapsulation.
+Do not use `--illegal-access` as a solution for Java 21. This mechanism stopped reopening internal access in JDK 17; relying on it will not fix strong encapsulation errors.
 
-## 3. Dùng API reflection được hỗ trợ
+## 3. Using Supported Reflection APIs
 
-Các API reflection chuẩn vẫn nằm trong `java.lang.reflect`. Khi cần kiểm tra khả năng truy cập, ưu tiên `canAccess` và `trySetAccessible` thay vì giả định rằng mọi member đều có thể mở.
+Standard reflection APIs remain in `java.lang.reflect`. When checking accessibility, prefer `canAccess` and `trySetAccessible` instead of assuming every member can be opened.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.reflect.Field;
@@ -112,7 +112,7 @@ class ReflectionExample {
 
         if (!field.trySetAccessible()) {
             throw new IllegalAccessException(
-                    "Module chưa mở package chứa User");
+                    "Module has not opened the package containing User");
         }
 
         return field.get(user);
@@ -120,25 +120,25 @@ class ReflectionExample {
 }
 ```
 
-`trySetAccessible()` trả về `false` nếu không thể bật quyền truy cập. Nó giúp code xử lý trường hợp module chưa mở một cách tường minh. Việc gọi thành công vẫn phụ thuộc vào quy tắc truy cập và module chứa class.
+`trySetAccessible()` returns `false` if access cannot be enabled. It helps code handle unopened modules explicitly. Whether invocation succeeds still depends on access rules and the module containing the class.
 
-Với method hoặc constructor, cách kiểm tra tương tự:
+For methods or constructors, perform a similar check:
 
 ```java
 Method method = User.class.getDeclaredMethod("normalize");
 if (!method.trySetAccessible()) {
-    throw new IllegalAccessException("Không thể truy cập method");
+    throw new IllegalAccessException("Cannot access method");
 }
 method.invoke(user);
 ```
 
-Không nên mở quyền truy cập private một cách mặc định cho mọi member. Nếu chỉ cần gọi API public, hãy dùng method public hoặc interface công khai; deep reflection chỉ nên dành cho framework hoặc thành phần thực sự cần nó.
+Do not enable private access by default for every member. If only public APIs are needed, call public methods or interfaces; deep reflection should be reserved for frameworks or components that truly require it.
 
-### 3.1. Khi nào dùng MethodHandles?
+### 3.1. When to Use MethodHandles
 
-`MethodHandles` và `VarHandle` là API được hỗ trợ cho các trường hợp cần lời gọi động hoặc truy cập biến có ngữ nghĩa rõ ràng. Chúng không phải cách lách module access: `MethodHandles.privateLookupIn` vẫn phải tuân thủ readability và package openness của JPMS.
+`MethodHandles` and `VarHandle` are supported APIs for dynamic invocation or variable access with explicit semantics. They are not a way to bypass module access: `MethodHandles.privateLookupIn` still obeys JPMS readability and package openness.
 
-Ví dụ lấy `VarHandle` cho một field private trong package đã mở:
+Example obtaining a `VarHandle` for a private field in an opened package:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -164,39 +164,39 @@ class HandleExample {
 }
 ```
 
-Nếu `Counter` nằm trong named module khác với module của lookup, module đích phải mở package tương ứng cho module gọi `privateLookupIn`. Nếu không, việc tạo private lookup có thể thất bại với lỗi truy cập. Khi hai class thuộc cùng module, không cần thêm một chỉ thị `opens` chỉ vì lời gọi này.
+If `Counter` resides in a different named module from the lookup's module, the target module must open the corresponding package to the module calling `privateLookupIn`. Otherwise, obtaining the private lookup fails with an access error. When both classes belong to the same module, no extra `opens` directive is needed for this call.
 
-Dùng `MethodHandles` khi cần biểu diễn lời gọi hoặc truy cập field dưới dạng handle, cần hiệu năng phù hợp sau khi đo hoặc cần các thao tác như atomic access với `VarHandle`. Không thay toàn bộ reflection bằng MethodHandles chỉ vì nghĩ rằng chúng bỏ qua JPMS.
+Use `MethodHandles` when representing calls or field accesses as handles, when measured performance warrants it, or for operations like atomic access via `VarHandle`. Do not replace all reflection with `MethodHandles` under the mistaken belief that they bypass JPMS.
 
-## 4. Rà soát reflection trong framework và dependency
+## 4. Auditing Reflection in Frameworks and Dependencies
 
-Framework thường cần reflection để tạo object, inject dependency, ánh xạ JSON hoặc quản lý entity. Khi nâng lên Java 21, kiểm tra:
+Frameworks commonly rely on reflection to instantiate objects, inject dependencies, map JSON, or manage entities. When upgrading to Java 21, verify:
 
-- Phiên bản framework có công bố hỗ trợ Java 21 không.
-- Framework có dùng package nội bộ của JDK hay không.
-- Có cần `--add-opens` hoặc `--add-exports` nào trong script khởi chạy không.
-- Package của model/entity có cần `opens` trong module descriptor không.
-- Reflection có giả định constructor mặc định hoặc field cụ thể tồn tại không.
-- Test trên classpath có che giấu lỗi xuất hiện khi chạy bằng named module không.
+- Does the framework version declare Java 21 support?
+- Does the framework use internal JDK packages?
+- Are `--add-opens` or `--add-exports` flags required in launch scripts?
+- Do model/entity packages need `opens` in module descriptors?
+- Does reflection assume default constructors or specific fields exist?
+- Do classpath tests mask errors that appear when running with named modules?
 
-Nếu ứng dụng dùng classpath, các class thường thuộc unnamed module. Điều này có thể làm một số kiểm thử module access khác với cấu hình triển khai bằng named module. Nếu production dùng JPMS, hãy có ít nhất một integration test chạy theo module path thực tế.
+If the application runs on the classpath, classes normally belong to the unnamed module. This can make module-access tests behave differently from a deployment configured with named modules. If production uses JPMS, include at least one integration test running on the actual module path.
 
-Tạo danh sách các cờ mở module đang được sử dụng:
+Inventory all module-opening flags currently in use:
 
 ```bash
-# Ví dụ: tìm các cờ trong script hoặc cấu hình triển khai
+# Example: search for flags in scripts or deployment configs
 rg -- '--add-opens|--add-exports|--illegal-access' .
 ```
 
-Kết quả cần được phân loại theo mục đích. Cờ `--illegal-access` là dấu hiệu cấu hình cũ cần loại bỏ; `--add-opens` và `--add-exports` cần có owner và lý do cụ thể.
+Classify findings by purpose. `--illegal-access` indicates legacy configuration to remove; `--add-opens` and `--add-exports` require an owner and specific justification.
 
-## 5. Annotation processing trong Java 21
+## 5. Annotation Processing in Java 21
 
-Annotation processing là cơ chế chạy processor trong quá trình biên dịch để đọc annotation và có thể sinh source file, resource hoặc mã hỗ trợ. API chuẩn nằm trong module `java.compiler`, chủ yếu ở package `javax.annotation.processing`, `javax.lang.model` và `javax.tools`.
+Annotation processing runs processors during compilation to inspect annotations and optionally generate source files, resources, or supporting code. Standard APIs live in the `java.compiler` module, primarily in `javax.annotation.processing`, `javax.lang.model`, and `javax.tools`.
 
-Các processor thường được dùng để sinh mapper, metamodel, builder, adapter hoặc mã đăng ký. Chúng chạy trong môi trường build, không phải cơ chế reflection lúc ứng dụng đang chạy.
+Processors are commonly used to generate mappers, metamodels, builders, adapters, or registration code. They run in the build environment rather than as runtime reflection.
 
-Một processor tiêu biểu:
+A typical processor:
 
 ```java
 import java.util.Set;
@@ -215,7 +215,7 @@ public class AdapterProcessor extends AbstractProcessor {
 
         for (TypeElement annotation : annotations) {
             for (Element element : roundEnv.getElementsAnnotatedWith(annotation)) {
-                // Phân tích element và tích lũy dữ liệu cần sinh source.
+                // Analyze elements and accumulate data needed to generate sources.
             }
         }
 
@@ -224,11 +224,11 @@ public class AdapterProcessor extends AbstractProcessor {
 }
 ```
 
-Processor có thể được phát hiện qua cơ chế service provider hoặc được chỉ định trực tiếp bằng tùy chọn compiler. Khi nâng JDK, cần kiểm tra cả API mà processor sử dụng lẫn cách build tìm và chạy processor.
+Processors may be discovered via service providers or specified directly with compiler options. When upgrading the JDK, check both the APIs the processor uses and how the build discovers and invokes the processor.
 
-### 5.1. Khai báo processor tường minh trong build
+### 5.1. Declaring Processors Explicitly in the Build
 
-Để build có tính tái lập và tương thích với các JDK mới, hãy cấu hình processor riêng khỏi compile classpath của ứng dụng. Với `javac`, có thể dùng:
+For reproducible builds compatible with newer JDKs, configure processors separately from the application's compile classpath. With `javac`, use:
 
 ```bash
 javac --release 21 \
@@ -238,17 +238,17 @@ javac --release 21 \
   src/main/java/com/example/Customer.java
 ```
 
-Trên Windows, dấu phân tách các phần tử classpath/processor path là dấu chấm phẩy thay vì dấu hai chấm. Trong Maven hoặc Gradle, dùng cấu hình annotation processor chuyên biệt của build tool và khóa phiên bản processor cùng các dependency của nó.
+On Windows, the path separator for classpath/processor path entries is a semicolon instead of a colon. In Maven or Gradle, use the build tool's dedicated annotation processor configuration and pin the processor version and its dependencies.
 
-Nếu processor được đóng gói dưới dạng named module, có thể sử dụng `--processor-module-path`. Không đưa processor vào runtime classpath chỉ vì compiler cần nó; tách processor dependency giúp tránh kéo công cụ build vào ứng dụng production.
+If the processor is packaged as a named module, `--processor-module-path` can be used. Do not place processors on the runtime classpath simply because the compiler needs them; separating processor dependencies prevents pulling build tools into production applications.
 
-### 5.2. Lưu ý thay đổi mặc định javac từ JDK 23
+### 5.2. Note on javac Default Behavior Changes Since JDK 23
 
-Trên JDK 21, javac có thể tự dò processor trên classpath theo hành vi mặc định nếu tìm thấy processor. Từ JDK 23, việc chạy annotation processing cần được yêu cầu rõ ràng, chẳng hạn bằng cách chỉ định processor, processor path/module path hoặc chế độ `-proc:only`/`-proc:full`.
+On JDK 21, `javac` can automatically discover processors on the classpath by default if found. Starting in JDK 23, running annotation processing must be explicitly requested—for example, by specifying a processor, processor path/module path, or `-proc:only`/`-proc:full`.
 
-Do đó, build đang chạy được trên JDK 21 nhờ tự động phát hiện processor có thể không sinh mã khi chuyển sang JDK mới hơn nếu không khai báo processor rõ ràng.
+Consequently, a build that works on JDK 21 by relying on automatic processor discovery may fail to generate code on a newer JDK if processors are not explicitly declared.
 
-Để build tường minh:
+To make the build explicit:
 
 ```bash
 javac --release 21 \
@@ -259,24 +259,24 @@ javac --release 21 \
   src/main/java/com/example/Customer.java
 ```
 
-Nếu build không dùng annotation processing, có thể tắt rõ ràng bằng `-proc:none`. Tránh phụ thuộc vào việc compiler tình cờ tìm thấy processor nào đó trên compile classpath.
+If a build does not use annotation processing, disable it explicitly with `-proc:none`. Avoid relying on the compiler accidentally discovering a processor on the compile classpath.
 
-Đây là khác biệt giữa **source/target release** và **hành vi của compiler**: `--release 21` đặt ngôn ngữ, bytecode và API Java mục tiêu, nhưng không khôi phục mặc định dò processor của một JDK khác.
+This is the distinction between **source/target release** and **compiler behavior**: `--release 21` sets the target language, bytecode, and Java APIs, but does not restore another JDK's default processor discovery behavior.
 
-## 6. Rà soát processor và code được sinh
+## 6. Auditing Processors and Generated Code
 
-Khi nâng processor lên Java 21, kiểm tra các khía cạnh sau:
+When upgrading processors to Java 21, check:
 
-- Processor có hỗ trợ source model Java 21 và annotation mới trong codebase không.
-- Processor có khai báo `@SupportedSourceVersion` phù hợp không.
-- Có sử dụng API nội bộ `com.sun.tools.javac.*` hoặc class của compiler implementation không.
-- Có ghi file trực tiếp vào thư mục build thay vì dùng `Filer` không.
-- Có xử lý đúng nhiều processing round không.
-- Có tạo tên file ổn định và tránh sinh trùng file giữa các round không.
-- Processor có phụ thuộc vào thứ tự xử lý annotation hoặc thứ tự duyệt element không được bảo đảm không.
-- Generated source có compile được với `--release 21` không.
+- Does the processor support the Java 21 source model and new annotations in the codebase?
+- Does the processor declare an appropriate `@SupportedSourceVersion`?
+- Does it use internal `com.sun.tools.javac.*` APIs or compiler implementation classes?
+- Does it write files directly into the build directory instead of using `Filer`?
+- Does it handle multiple processing rounds properly?
+- Does it generate stable file names and avoid duplicate file generation across rounds?
+- Does the processor depend on unguaranteed annotation processing order or element iteration order?
+- Does the generated source compile with `--release 21`?
 
-Dùng `Filer` để tạo source hoặc resource thay vì tự ghi file vào thư mục build:
+Use `Filer` to create sources or resources instead of writing directly to build directories:
 
 ```java
 import java.io.IOException;
@@ -299,211 +299,211 @@ void generateAdapter() throws IOException {
 }
 ```
 
-`Filer` cho compiler biết file nào được tạo trong processing round và giúp phát hiện trường hợp processor cố tạo lại cùng một file. Nếu processor cần tổng hợp thông tin từ nhiều type, hãy tích lũy dữ liệu theo round và chỉ sinh file khi đã có đủ input.
+`Filer` informs the compiler which files are created in each processing round and detects attempts by a processor to recreate the same file. If a processor must aggregate information across multiple types, accumulate data per round and emit files only once all inputs are available.
 
-### 6.1. Không phụ thuộc API nội bộ của javac
+### 6.1. Avoid Depending on Internal javac APIs
 
-Các package như `com.sun.tools.javac.*` là implementation detail của compiler, không phải API ổn định cho processor. Code phụ thuộc chúng có thể hỏng khi đổi JDK hoặc phiên bản compiler.
+Packages like `com.sun.tools.javac.*` are compiler implementation details, not stable APIs for processors. Code depending on them can break when switching JDKs or compiler versions.
 
-Ưu tiên các API được hỗ trợ:
+Prefer supported APIs:
 
-- `javax.annotation.processing` cho vòng đời processor.
-- `javax.lang.model` để đọc element, type và annotation.
-- `javax.tools` và `Filer` để làm việc với source/resource.
-- `com.sun.source.tree` và `com.sun.source.util` khi cần compiler tree API được công bố trong module `jdk.compiler`, sau khi kiểm tra phạm vi API và module tương ứng.
+- `javax.annotation.processing` for processor lifecycle.
+- `javax.lang.model` to inspect elements, types, and annotations.
+- `javax.tools` and `Filer` for working with sources/resources.
+- `com.sun.source.tree` and `com.sun.source.util` when needing published compiler tree APIs in module `jdk.compiler`, after verifying API and module scope.
 
-Nếu processor hiện tại phụ thuộc sâu vào javac internals, hãy nâng thư viện hoặc chuyển sang API compiler được hỗ trợ trước khi đổi JDK. Không thêm hàng loạt `--add-exports` tới package nội bộ javac để giữ processor cũ hoạt động lâu dài.
+If an existing processor depends heavily on javac internals, upgrade the library or migrate to supported compiler APIs before changing the JDK. Do not add broad `--add-exports` flags to internal javac packages to keep a legacy processor running long-term.
 
-## 7. Java 21 và class-file version 65
+## 7. Java 21 and Class-File Version 65
 
-Java 21 sử dụng class-file major version **65**. Công cụ đọc, phân tích, sửa đổi hoặc sinh bytecode phải hiểu phiên bản class file này và các cấu trúc mà Java 21 sử dụng.
+Java 21 uses class-file major version **65**. Tools that read, analyze, modify, or generate bytecode must understand this class-file version and the structures Java 21 emits.
 
-Có thể kiểm tra class file bằng `javap`:
+Inspect class files with `javap`:
 
 ```bash
 javap -verbose -classpath build/classes com.example.Customer
 ```
 
-Trong phần đầu output, tìm:
+Near the top of the output, look for:
 
 ```text
 major version: 65
 ```
 
-Nếu bytecode tool cũ chỉ hiểu class file của JDK trước đó, nó có thể báo lỗi kiểu “unsupported class file major version 65”, bỏ qua attribute hoặc tạo bytecode không hợp lệ.
+If an older bytecode tool understands only earlier JDK class files, it may fail with messages like "unsupported class file major version 65", skip attributes, or emit invalid bytecode.
 
-Cần rà soát tất cả thành phần xử lý class file, không chỉ compiler:
+Audit every component that handles class files, not just the compiler:
 
-- Bytecode generator hoặc proxy generator.
-- Code coverage và mocking library.
-- Static analyzer và obfuscator.
-- Framework tạo subclass/runtime proxy.
-- Agent dùng `ClassFileTransformer`.
-- Build plugin phân tích bytecode dependency.
-- Công cụ đóng gói hoặc tối ưu class file.
+- Bytecode generators or proxy generators.
+- Code coverage and mocking libraries.
+- Static analyzers and obfuscators.
+- Frameworks creating subclasses/runtime proxies.
+- Agents using `ClassFileTransformer`.
+- Build plugins analyzing bytecode dependencies.
+- Class-file packaging or optimization tools.
 
-Nâng phiên bản thư viện tới bản công bố hỗ trợ Java 21, sau đó kiểm thử cả việc đọc class file lẫn việc sinh và nạp class được tạo.
+Upgrade libraries to versions declaring Java 21 support, then test both reading class files and generating/loading produced classes.
 
-## 8. Cập nhật bytecode library và generator
+## 8. Updating Bytecode Libraries and Generators
 
-Các thư viện như ASM hoặc Byte Buddy cung cấp API để đọc và sinh bytecode. Khi nâng lên Java 21:
+Libraries such as ASM or Byte Buddy provide APIs for reading and generating bytecode. When upgrading to Java 21:
 
-1. Kiểm tra release note của phiên bản thư viện đang dùng để xác nhận hỗ trợ class-file version 65.
-2. Cập nhật plugin hoặc framework đang mang theo bản bytecode library cũ.
-3. Tránh ép một dependency mới dùng lại bản ASM cũ qua dependency mediation.
-4. Kiểm tra code generator có xử lý đúng record, sealed class, nest-based access và các attribute class file mà ứng dụng sử dụng.
-5. Chạy test load class được sinh bằng đúng class loader và module của production.
-6. Nếu có agent, kiểm tra cả transformation và retransformation trên class của JDK 21.
+1. Check the library version's release notes to confirm support for class-file version 65.
+2. Update plugins or frameworks bundling older bytecode library versions.
+3. Avoid forcing a newer dependency to reuse an older ASM version via dependency mediation.
+4. Verify code generators properly handle records, sealed classes, nest-based access, and class-file attributes used by the application.
+5. Run tests loading generated classes with production class loaders and modules.
+6. If agents exist, test both transformation and retransformation on JDK 21 classes.
 
-Không chỉ kiểm tra compile thành công. Một generator có thể tạo class file mà compiler không trực tiếp nhìn thấy; lỗi chỉ xuất hiện lúc JVM định nghĩa class hoặc khi framework truy cập member được sinh.
+Do not rely only on compilation succeeding. A generator may produce class files the compiler never sees directly; failures appear only when the JVM defines the class or a framework accesses generated members.
 
-### 8.1. Kiểm tra tương thích ở cả hai chiều
+### 8.1. Verify Compatibility in Both Directions
 
-Một công cụ bytecode có thể cần:
+A bytecode tool may need to:
 
-- **Đọc class file Java 21:** parser phải nhận major version 65 và hiểu các constant pool entry/attribute liên quan.
-- **Sinh class file Java 21:** writer phải phát ra class file hợp lệ với version và stack map frame phù hợp.
-- **Giữ metadata:** annotation, generic signature, record component, nest host/member, permitted subclasses và debug information không bị mất ngoài ý muốn.
-- **Tương thích runtime:** class được sinh phải nạp và liên kết được trên JDK mục tiêu.
+- **Read Java 21 class files:** parsers must accept major version 65 and understand relevant constant pool entries and attributes.
+- **Emit Java 21 class files:** writers must emit valid class files with appropriate versions and stack map frames.
+- **Preserve metadata:** annotations, generic signatures, record components, nest hosts/members, permitted subclasses, and debug info must not be inadvertently stripped.
+- **Runtime compatibility:** generated classes must load and link on the target JDK.
 
-Nếu thư viện chỉ đọc class file nhưng không ghi, hoặc chỉ ghi một tập con bytecode, cần kiểm tra rõ giới hạn đó. Không giả định “hỗ trợ Java 21” đồng nghĩa hỗ trợ mọi thao tác transformation.
+If a library only reads class files without writing, or only writes a subset of bytecode, verify those limits explicitly. Do not assume "Java 21 support" implies support for every transformation operation.
 
-## 9. Chú ý preview class file
+## 9. Watch Out for Preview Class Files
 
-Nếu ứng dụng dùng preview feature của Java 21, compiler cần `--enable-preview --release 21`, và runtime Java 21 cũng phải được khởi chạy với `--enable-preview`.
+If an application uses Java 21 preview features, the compiler requires `--enable-preview --release 21`, and the Java 21 runtime must also be launched with `--enable-preview`.
 
-Class file được tạo từ preview feature có minor version đặc biệt và gắn với release tương ứng. Không nên dùng class file preview làm artifact lâu dài để chạy trên JDK khác release. Với thư viện hoặc bytecode generator, tránh phát sinh preview class file nếu sản phẩm không có chính sách triển khai cố định cùng JDK release.
+Class files produced from preview features carry a special minor version and are tied to that exact release. Preview class files should not be treated as long-lived artifacts to run across different JDK releases. For libraries or bytecode generators, avoid emitting preview class files unless the product maintains a strict deployment policy pinned to the same JDK release.
 
-Nếu không cần preview feature, hãy build với `--release 21` mà không bật `--enable-preview`. Điều này giúp artifact dễ triển khai và kiểm thử trên các runtime tương thích Java 21 hơn.
+If preview features are unnecessary, build with `--release 21` without `--enable-preview`. This makes artifacts easier to deploy and test across Java 21-compatible runtimes.
 
-## 10. Dùng --release 21 đúng mục đích
+## 10. Using --release 21 Appropriately
 
-Khi dùng JDK mới hơn để build ứng dụng nhắm Java 21, ưu tiên:
+When using a newer JDK to build an application targeting Java 21, prefer:
 
 ```bash
 javac --release 21 -d build/classes @sources.txt
 ```
 
-`--release 21` kết hợp source level, target class-file version và tập API Java SE được phép sử dụng cho release 21. Nó giúp phát hiện code vô tình gọi API chỉ xuất hiện ở JDK mới hơn.
+`--release 21` combines the source level, target class-file version, and allowed Java SE API set for release 21. It catches code accidentally calling APIs introduced only in newer JDKs.
 
-Không nên chỉ dùng:
+Avoid using only:
 
 ```bash
 javac -source 21 -target 21 ...
 ```
 
-Cặp tùy chọn này không tự giới hạn đầy đủ API platform theo Java 21 như `--release`. Khi dùng JDK 21 trực tiếp, vẫn có thể build bình thường, nhưng `--release` đặc biệt hữu ích khi build trên JDK mới hơn để tạo artifact Java 21.
+This pair of options does not fully restrict platform APIs to Java 21 the way `--release` does. When building directly on JDK 21, normal builds work, but `--release` is especially valuable when building on a newer JDK to produce Java 21 artifacts.
 
-Lưu ý `--release 21` không kiểm tra bytecode của mọi dependency bên thứ ba và không đảm bảo annotation processor tương thích. Cần kiểm tra riêng processor, plugin và bytecode tool chạy trong môi trường build.
+Note that `--release 21` does not verify the bytecode of third-party dependencies and does not guarantee annotation processor compatibility. Verify processors, plugins, and bytecode tools in the build environment separately.
 
-## 11. Rà soát Java agent và Instrumentation
+## 11. Auditing Java Agents and Instrumentation
 
-Một số công cụ sinh hoặc sửa bytecode thông qua `java.lang.instrument`, ví dụ profiler, coverage agent, tracing agent hoặc công cụ mock. Khi nâng lên Java 21, xác minh:
+Tools that generate or modify bytecode via `java.lang.instrument` include profilers, coverage agents, tracing agents, and mocking tools. When upgrading to Java 21, verify:
 
-- Agent có hỗ trợ class-file version 65 không.
-- `ClassFileTransformer` xử lý class loader và module khác nhau đúng cách không.
-- Transformation có giữ các attribute cần thiết không.
-- Agent có hoạt động với class được load sớm và class được load động không.
-- Retransformation/redefinition có tuân thủ giới hạn của JVM không.
-- Cấu hình khởi động có dùng `-javaagent` đúng manifest và thứ tự agent không.
+- Does the agent support class-file version 65?
+- Does `ClassFileTransformer` handle different class loaders and modules properly?
+- Does transformation preserve required attributes?
+- Does the agent work for both early-loaded and dynamically loaded classes?
+- Do retransformation and redefinition comply with JVM constraints?
+- Does the startup configuration use `-javaagent` with the proper manifest and agent ordering?
 
-Java 21 phát cảnh báo trong một số trường hợp dynamic loading agent nhằm chuẩn bị siết hành vi này trong các release tương lai. Nếu hệ thống cần agent, ưu tiên cấu hình agent ngay khi JVM khởi động bằng `-javaagent` khi có thể và kiểm tra hướng dẫn của JDK runtime triển khai. Không dựa vào cơ chế attach động như một giả định không đổi giữa mọi phiên bản.
+Java 21 emits warnings in certain dynamic agent loading scenarios in preparation for tightening this behavior in future releases. If the system requires an agent, prefer configuring it at JVM startup via `-javaagent` whenever possible and check the deployment JDK runtime's guidance. Do not assume dynamic attach behavior remains unchanged across all versions.
 
-## 12. Công cụ hỗ trợ rà soát migration
+## 12. Tools Supporting Migration Audits
 
-Một số công cụ có thể phát hiện dependency vào API nội bộ hoặc API đã deprecated:
+Several tools can uncover dependencies on internal or deprecated APIs:
 
 ### 12.1. jdeps
 
-`jdeps` phân tích dependency ở cấp class/package và có thể chỉ ra tham chiếu tới JDK internal API:
+`jdeps` analyzes dependencies at class/package granularity and can flag references to JDK internal APIs:
 
 ```bash
 jdeps --jdk-internals --multi-release 21 application.jar
 ```
 
-Kết quả giúp tìm tham chiếu bytecode trực tiếp tới API nội bộ. Tuy nhiên, `jdeps` không thể phát hiện mọi truy cập reflection được tạo từ tên class/field dạng chuỗi, JNI hoặc hành vi động trong runtime. Cần kết hợp tìm kiếm source, log và integration test.
+The output locates direct bytecode references to internal APIs. However, `jdeps` cannot detect all reflection constructed from string class/field names, JNI, or dynamic runtime behavior. Combine it with source searches, logs, and integration tests.
 
 ### 12.2. jdeprscan
 
-`jdeprscan` giúp rà soát việc sử dụng API đã deprecated trong class hoặc JAR:
+`jdeprscan` scans for deprecated API usage in classes or JARs:
 
 ```bash
 jdeprscan --release 21 application.jar
 ```
 
-Deprecated không đồng nghĩa API đã bị xóa, nhưng kết quả giúp lập kế hoạch thay thế trước khi nâng JDK tiếp theo. Kiểm tra release note và API docs để biết mức độ, phiên bản deprecated và hướng thay thế.
+Deprecated does not mean removed, but results help schedule replacements before the next JDK upgrade. Check release notes and API docs for severity, deprecation version, and suggested alternatives.
 
-### 12.3. Kiểm tra bytecode và module
+### 12.3. Inspecting Bytecode and Modules
 
 ```bash
 javap -verbose -classpath application.jar com.example.Customer
 jar --describe-module --file application.jar
 ```
 
-`javap` giúp xác nhận class-file version và cấu trúc class; `jar --describe-module` giúp xem module descriptor hoặc trạng thái automatic module. Kết quả này hữu ích khi điều tra lỗi reflection hoặc module resolution.
+`javap` confirms class-file versions and class structure; `jar --describe-module` displays module descriptors or automatic module status. This output is helpful when investigating reflection or module resolution errors.
 
-## 13. Quy trình migration thực tế
+## 13. Practical Migration Workflow
 
-Có thể thực hiện theo thứ tự sau:
+Proceed in the following order:
 
-1. **Lập inventory:** tìm reflection, annotation processor, compiler plugin, bytecode library và agent trong source lẫn dependency.
-2. **Quét JDK internals:** chạy `jdeps --jdk-internals`, tìm các cờ `--add-opens`/`--add-exports` và kiểm tra log `InaccessibleObjectException`.
-3. **Nâng dependency:** chọn phiên bản framework, processor và bytecode tool công bố hỗ trợ Java 21.
-4. **Sửa module access:** dùng API công khai; khai báo `opens` có mục tiêu cho package của ứng dụng khi deep reflection là yêu cầu thực.
-5. **Làm rõ annotation processing:** cấu hình processor path/module path và chỉ định processor; bảo đảm build mới hơn JDK 21 vẫn chạy processor theo cấu hình tường minh.
-6. **Kiểm tra generated source:** build sạch, xác minh file được sinh đúng, không trùng và compile với `--release 21`.
-7. **Kiểm tra bytecode:** xác nhận major version 65 và thử đọc/sinh/nạp class trên JDK 21.
-8. **Kiểm thử module và class loader:** chạy integration test theo cấu hình gần production, gồm named module nếu ứng dụng sử dụng JPMS.
-9. **Kiểm thử runtime agent:** kiểm tra transformation, startup flags và khả năng tương thích của agent.
-10. **Loại bỏ workaround:** xóa cờ mở module hoặc phụ thuộc nội bộ không còn cần thiết sau khi dependency được nâng cấp.
+1. **Build an inventory:** locate reflection, annotation processors, compiler plugins, bytecode libraries, and agents in both source and dependencies.
+2. **Scan JDK internals:** run `jdeps --jdk-internals`, search for `--add-opens`/`--add-exports` flags, and inspect `InaccessibleObjectException` logs.
+3. **Upgrade dependencies:** select framework, processor, and bytecode tool versions declaring Java 21 support.
+4. **Fix module access:** use public APIs; declare targeted `opens` for application packages when deep reflection is a genuine requirement.
+5. **Make annotation processing explicit:** configure processor paths/module paths and specify processors; ensure builds newer than JDK 21 still execute processors explicitly.
+6. **Verify generated sources:** run clean builds, verify generated files are accurate without duplicates, and compile with `--release 21`.
+7. **Verify bytecode:** confirm major version 65 and test reading/generating/loading classes on JDK 21.
+8. **Test modules and class loaders:** run integration tests matching production configurations, including named modules if using JPMS.
+9. **Test runtime agents:** verify transformation, startup flags, and agent compatibility.
+10. **Remove workarounds:** remove module-opening flags or internal dependencies that are no longer needed once dependencies are upgraded.
 
-## 14. Ma trận kiểm thử sau migration
+## 14. Post-Migration Testing Matrix
 
-| Khu vực | Test cần chạy | Điều kiện đạt |
+| Area | Tests to Run | Passing Criteria |
 |---|---|---|
-| Reflection public API | Tạo object, gọi method và đọc property | Không phát sinh lỗi truy cập |
-| Deep reflection | Serializer/ORM truy cập package đã mở | Chỉ package được phép mới truy cập thành công |
-| JPMS | Khởi chạy bằng module path | Module resolve và access đúng thiết kế |
-| Annotation processor | Build sạch với processor path rõ ràng | Processor được chạy và generated source đầy đủ |
-| JDK mới hơn | Build cùng cấu hình processor trên JDK mới hơn | Không phụ thuộc tự động scan processor |
-| Bytecode parser | Đọc class file major 65 | Không lỗi unsupported version hoặc mất metadata |
-| Bytecode generator | Sinh class và nạp bằng JVM Java 21 | Class verify, link và thực thi thành công |
-| Agent | Chạy với `-javaagent` trên JDK 21 | Transformer không làm hỏng class |
-| Dependency scan | Chạy jdeps/jdeprscan | Các cảnh báo được phân loại và có kế hoạch xử lý |
+| Reflection public APIs | Instantiate objects, invoke methods, and read properties | No access exceptions raised |
+| Deep reflection | Serializers/ORMs access opened packages | Only permitted packages succeed |
+| JPMS | Launch via module path | Modules resolve and access matches design |
+| Annotation processors | Clean build with explicit processor path | Processors run and generated sources are complete |
+| Newer JDKs | Build same processor config on newer JDKs | Does not depend on automatic processor scanning |
+| Bytecode parsers | Read major version 65 class files | No unsupported version errors or lost metadata |
+| Bytecode generators | Generate classes and load on Java 21 JVM | Classes verify, link, and execute cleanly |
+| Agents | Run with `-javaagent` on JDK 21 | Transformers do not corrupt classes |
+| Dependency scans | Run `jdeps`/`jdeprscan` | Warnings are triaged with a remediation plan |
 
-Test trên JDK 21 là bắt buộc nếu Java 21 là runtime mục tiêu. Nếu build cũng cần hỗ trợ JDK mới hơn, thêm job build trên JDK đó để phát hiện thay đổi hành vi compiler, đặc biệt với annotation processing.
+Testing on JDK 21 is mandatory if Java 21 is the target runtime. If builds must also support newer JDKs, add a build job on those JDKs to catch compiler behavior changes, especially around annotation processing.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Gọi `setAccessible(true)` trên package không mở | Strong encapsulation của JPMS | Dùng API công khai hoặc mở đúng package ứng dụng |
-| Thêm `--add-opens` cho toàn bộ JDK | Che giấu dependency vào implementation detail | Chỉ mở package cụ thể như workaround có thời hạn |
-| Dùng `--illegal-access` | Cơ chế này không còn khôi phục truy cập nội bộ từ JDK 17 | Xóa cờ và sửa dependency |
-| Processor chạy trên JDK 21 nhưng mất trên JDK 23+ | Dựa vào automatic discovery mặc định cũ | Khai báo processor/path hoặc `-proc:full` rõ ràng |
-| Processor dùng `com.sun.tools.javac.*` | Phụ thuộc implementation nội bộ | Chuyển sang annotation processing/language model API được hỗ trợ |
-| Bytecode tool báo major version 65 không hỗ trợ | Parser/generator chưa hiểu class file Java 21 | Nâng bytecode library và plugin |
-| Chỉ dùng `-source 21 -target 21` khi build bằng JDK mới | API platform không được giới hạn đầy đủ | Dùng `--release 21` |
-| Chỉ test trên classpath trong khi production dùng module path | Không phát hiện lỗi module access | Thêm integration test chạy named module |
-| Agent chỉ được attach động sau startup | Hành vi dynamic loading thay đổi theo JDK và có cảnh báo | Ưu tiên cấu hình `-javaagent` lúc khởi động |
+| Calling `setAccessible(true)` on an unopened package | JPMS strong encapsulation | Use public APIs or open the exact application package |
+| Adding `--add-opens` for the whole JDK | Masks dependencies on implementation details | Open only specific packages as time-boxed workarounds |
+| Using `--illegal-access` | No longer restores internal access since JDK 17 | Remove flag and fix dependencies |
+| Processor runs on JDK 21 but stops on JDK 23+ | Relied on legacy default automatic discovery | Explicitly declare processors/paths or `-proc:full` |
+| Processor uses `com.sun.tools.javac.*` | Relies on internal implementation | Switch to supported annotation processing/language model APIs |
+| Bytecode tool reports unsupported major version 65 | Parser/generator does not understand Java 21 class files | Upgrade bytecode libraries and plugins |
+| Using only `-source 21 -target 21` on a newer JDK | Platform APIs are not fully restricted | Use `--release 21` |
+| Testing only on classpath when production uses module path | Module access errors go undetected | Add integration tests running with named modules |
+| Agent only attached dynamically after startup | Dynamic loading behavior changes across JDKs and emits warnings | Prefer configuring `-javaagent` at startup |
 
-## 16. Nguyên tắc áp dụng khi nâng cấp lên Java 21
+## 16. Guiding Principles When Upgrading to Java 21
 
-Khi rà soát reflection, annotation processing và bytecode generation, hãy tập trung vào tính ổn định của API và khả năng tái lập build:
+When auditing reflection, annotation processing, and bytecode generation, focus on API stability and build reproducibility:
 
-1. Dùng reflection chuẩn và chỉ mở package ứng dụng thật sự cần deep access.
-2. Thay truy cập JDK internals bằng API công khai được hỗ trợ.
-3. Khai báo annotation processor và dependency build một cách tường minh.
-4. Không dựa vào automatic processor discovery vì hành vi javac đã thay đổi ở JDK mới hơn.
-5. Nâng parser/generator/agent để hỗ trợ class-file version 65.
-6. Dùng `--release 21` khi build artifact nhắm Java 21 trên JDK mới hơn.
-7. Kiểm thử cả classpath lẫn module path nếu ứng dụng hỗ trợ hai cách triển khai.
-8. Xóa dần workaround `--add-opens` và các tham chiếu internal API sau khi đã nâng dependency.
-9. Kiểm tra lại khi đổi JDK vendor, build hoặc major version; không giả định hành vi compiler và module luôn giống nhau.
+1. Use standard reflection and open only application packages that genuinely need deep access.
+2. Replace JDK internal access with supported public APIs.
+3. Declare annotation processors and build dependencies explicitly.
+4. Do not rely on automatic processor discovery because `javac` behavior changed in newer JDKs.
+5. Upgrade parsers, generators, and agents to support class-file version 65.
+6. Use `--release 21` when building Java 21 artifacts on a newer JDK.
+7. Test both classpath and module path if the application supports both deployment modes.
+8. Gradually remove `--add-opens` workarounds and internal API references as dependencies are upgraded.
+9. Re-verify when changing JDK vendors, builds, or major versions; never assume compiler and module behavior remain identical.
 
-Một migration hoàn chỉnh không chỉ dừng ở việc ứng dụng khởi động được trên Java 21. Các framework phải truy cập đúng package, processor phải sinh mã ổn định, bytecode tool phải đọc và tạo class hợp lệ, còn build phải tái lập được trên JDK mục tiêu và các JDK mới hơn mà dự án hỗ trợ.
+A complete migration goes beyond getting the application to start on Java 21. Frameworks must access the right packages, processors must generate code consistently, bytecode tools must read and emit valid classes, and builds must remain reproducible on both the target JDK and newer JDKs supported by the project.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Java Platform Module System](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Module.html)
 - [Oracle Java SE 21 — AccessibleObject](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/AccessibleObject.html)

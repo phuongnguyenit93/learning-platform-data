@@ -1,68 +1,68 @@
-# Vai trò jdk.dynalink trong ngôn ngữ có kiểu động
+# The Role of jdk.dynalink in Dynamically Typed Languages
 
-## Mục tiêu
+## Objectives
 
-- Giải thích vai trò của module \`jdk.dynalink\` trong runtime ngôn ngữ có kiểu động trên JVM.
-- Phân biệt Dynalink với \`invokedynamic\` và \`java.lang.invoke\`.
-- Mô tả cách call site được liên kết theo kiểu thực tế của receiver.
-- Hiểu \`DynamicLinkerFactory\`, \`DynamicLinker\`, \`CallSiteDescriptor\`, \`Operation\` và \`RelinkableCallSite\`.
-- Giải thích guard, relinking và inline cache đơn hình/đa hình.
-- Dùng linker mặc định để truy cập Java field và JavaBean property.
-- Xác định khi nào cần custom \`GuardingDynamicLinker\` và khi nào không cần Dynalink.
+- Explain the role of the `jdk.dynalink` module in a dynamically typed language runtime on the JVM.
+- Distinguish Dynalink from `invokedynamic` and `java.lang.invoke`.
+- Describe how a call site is linked based on the actual type of the receiver.
+- Understand `DynamicLinkerFactory`, `DynamicLinker`, `CallSiteDescriptor`, `Operation`, and `RelinkableCallSite`.
+- Explain guards, relinking, and monomorphic/polymorphic inline caches.
+- Use the default linker to access Java fields and JavaBean properties.
+- Determine when a custom `GuardingDynamicLinker` is needed and when Dynalink is not needed.
 
-## 1. Bài toán mà Dynalink giải quyết
+## 1. The Problem Dynalink Solves
 
-Trong Java thông thường, compiler biết kiểu receiver tại thời điểm biên dịch:
+In ordinary Java, the compiler knows the receiver type at compile time:
 
 ~~~java
 String color = car.getColor();
 ~~~
 
-Compiler tạo lời gọi phù hợp vì kiểu của \`car\` đã được xác định.
+The compiler generates the appropriate call because the type of `car` is already determined.
 
-Trong một ngôn ngữ có kiểu động, chương trình có thể viết:
+In a dynamically typed language, a program may write:
 
 ~~~text
 color = object.color
 ~~~
 
-Tại thời điểm biên dịch, runtime có thể chưa biết \`object\` thuộc class nào. Khi chạy, nó có thể lần lượt nhận object có public field \`color\`, JavaBean có \`getColor()\`, object theo mô hình riêng của ngôn ngữ hoặc object từ runtime khác.
+At compile time, the runtime may not yet know which class `object` belongs to. At runtime, it may successively receive an object with a public `color` field, a JavaBean with `getColor()`, an object from the language's own object model, or an object from another runtime.
 
-Runtime cần thực hiện cùng một thao tác ngữ nghĩa — đọc property \`color\` — trên từng object. Nếu tự viết logic reflection và dispatch, runtime phải tự quản lý lookup, method handle, cache, guard, chuyển đổi kiểu và việc liên kết lại khi receiver thay đổi.
+The runtime needs to perform the same semantic operation — reading the `color` property — on each object. If it writes reflection and dispatch logic manually, the runtime has to manage lookups, method handles, caching, guards, type conversions, and relinking when the receiver changes.
 
-\`jdk.dynalink\` cung cấp framework cho phần liên kết động cấp cao này. Runtime biểu diễn thao tác như GET property, SET property, truy cập element hoặc gọi method dưới dạng operation tại call site. Dynalink tìm method handle phù hợp dựa trên đối số thực tế, cài đặt nó vào call site và relink khi điều kiện liên kết không còn đúng.
+`jdk.dynalink` provides a framework for this high-level dynamic linking layer. The runtime represents operations such as GET property, SET property, element access, or method invocation as an operation at a call site. Dynalink finds the appropriate method handle based on the actual arguments, installs it into the call site, and relinks when the linkage conditions no longer hold.
 
-Dynalink không thay parser, type checker, interpreter, compiler hay bytecode generator. Các thành phần đó vẫn thuộc runtime của ngôn ngữ.
+Dynalink does not replace a parser, type checker, interpreter, compiler, or bytecode generator. Those components still belong to the language's runtime.
 
-## 2. Dynalink, invokedynamic và MethodHandle
+## 2. Dynalink, invokedynamic, and MethodHandle
 
-Ba thành phần liên quan nhưng giải quyết các tầng khác nhau:
+These three components are related but address different layers:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| \`invokedynamic\` | Lệnh bytecode JVM tạo call site được liên kết động qua bootstrap method |
-| \`java.lang.invoke\` | API cấp thấp để tạo, kết hợp và gọi \`MethodHandle\`, \`CallSite\` và bootstrap method |
-| \`jdk.dynalink\` | Framework cấp cao mô tả operation trên object, chọn linker và quản lý relinking |
+| `invokedynamic` | JVM bytecode instruction that creates a call site dynamically linked via a bootstrap method |
+| `java.lang.invoke` | Low-level API for creating, combining, and invoking `MethodHandle`, `CallSite`, and bootstrap methods |
+| `jdk.dynalink` | High-level framework for describing operations on objects, selecting linkers, and managing relinking |
 
-\`invokedynamic\` không tự hiểu biểu thức \`object.color\`. Nó tạo điểm gọi động và giao việc thiết lập call site cho bootstrap method.
+`invokedynamic` does not inherently understand the expression `object.color`. It creates a dynamic call point and delegates setting up the call site to a bootstrap method.
 
-\`MethodHandle\` biểu diễn lời gọi có kiểu đến method, constructor hoặc thao tác khác. API \`java.lang.invoke\` không tự định nghĩa ngữ nghĩa property, element, method namespace hay quy tắc chuyển đổi kiểu của một ngôn ngữ.
+`MethodHandle` represents a typed call to a method, constructor, or other operation. The `java.lang.invoke` API does not itself define property semantics, element semantics, method namespaces, or a language's type conversion rules.
 
-Dynalink bổ sung lớp ngữ nghĩa đó. Runtime mô tả ý định bằng \`Operation\`, rồi để \`DynamicLinker\` tìm method handle thực hiện operation trên receiver hiện tại.
+Dynalink adds that semantic layer. The runtime describes its intent using an `Operation`, and lets `DynamicLinker` find the method handle that performs the operation on the current receiver.
 
-## 3. Module jdk.dynalink
+## 3. The jdk.dynalink Module
 
-\`jdk.dynalink\` là module JDK có từ Java 9. Các package chính:
+`jdk.dynalink` is a JDK module available since Java 9. Main packages:
 
-| Package | Nội dung |
+| Package | Contents |
 |---|---|
-| \`jdk.dynalink\` | Operation, call site descriptor, dynamic linker và factory |
-| \`jdk.dynalink.beans\` | Linker cho Java object thông thường |
-| \`jdk.dynalink.linker\` | Interface để runtime triển khai linker và type conversion riêng |
-| \`jdk.dynalink.linker.support\` | Lớp hỗ trợ cho custom linker |
-| \`jdk.dynalink.support\` | Implementation và tiện ích cho call site |
+| `jdk.dynalink` | Operations, call site descriptors, dynamic linker, and factory |
+| `jdk.dynalink.beans` | Linker for ordinary Java objects |
+| `jdk.dynalink.linker` | Interfaces for runtimes to implement custom linkers and type conversions |
+| `jdk.dynalink.linker.support` | Support classes for custom linkers |
+| `jdk.dynalink.support` | Implementations and utilities for call sites |
 
-Với ứng dụng dùng classpath trên JDK có module này, có thể import API trực tiếp. Nếu ứng dụng là named module, khai báo dependency trong \`module-info.java\`:
+For applications using the classpath on a JDK that includes this module, the API can be imported directly. If the application is a named module, declare the dependency in `module-info.java`:
 
 ~~~java
 module example.dynamic.runtime {
@@ -70,27 +70,27 @@ module example.dynamic.runtime {
 }
 ~~~
 
-Dynalink là API liên kết động, không phải một ngôn ngữ hay script engine. Việc JDK cung cấp module này không đồng nghĩa JDK cung cấp sẵn parser hoặc runtime cho một ngôn ngữ động cụ thể.
+Dynalink is a dynamic linking API, not a language or script engine. The fact that the JDK provides this module does not mean the JDK provides a built-in parser or runtime for a specific dynamic language.
 
-## 4. Operation và namespace
+## 4. Operations and Namespaces
 
-Dynalink biểu diễn ý định thao tác bằng \`Operation\`. Các operation chuẩn nằm trong \`StandardOperation\`:
+Dynalink represents operation intent using `Operation`. The standard operations are in `StandardOperation`:
 
-- \`GET\`: đọc property, element hoặc method.
-- \`SET\`: ghi property hoặc element.
-- \`CALL\`: gọi function hoặc method đã lấy được.
-- \`NEW\`: tạo object qua constructor.
-- \`REMOVE\`: xóa element khi linker hỗ trợ.
+- `GET`: read a property, element, or method.
+- `SET`: write a property or element.
+- `CALL`: invoke a function or an obtained method.
+- `NEW`: create an object via a constructor.
+- `REMOVE`: remove an element when supported by the linker.
 
-GET/SET cần kết hợp với namespace để chỉ rõ loại thành phần đang truy cập:
+GET/SET must be combined with a namespace to specify the kind of member being accessed:
 
-| Namespace | Ý nghĩa |
+| Namespace | Meaning |
 |---|---|
-| \`PROPERTY\` | Property của object |
-| \`ELEMENT\` | Phần tử array, List, Map hoặc object model tương ứng |
-| \`METHOD\` | Method được lấy ra để gọi |
+| `PROPERTY` | Property of an object |
+| `ELEMENT` | Element of an array, `List`, `Map`, or corresponding object model |
+| `METHOD` | Method retrieved to be invoked |
 
-Ví dụ, biểu thức đọc property \`color\` được biểu diễn như sau:
+For example, an expression reading the `color` property is represented as follows:
 
 ~~~java
 Operation operation = StandardOperation.GET
@@ -98,103 +98,103 @@ Operation operation = StandardOperation.GET
         .named("color");
 ~~~
 
-\`named("color")\` tạo một \`NamedOperation\`, gắn tên property vào operation. Call site mô tả GET property có tên \`color\`.
+`named("color")` creates a `NamedOperation`, attaching the property name to the operation. The call site describes a GET property operation named `color`.
 
-Một ngôn ngữ có thể định nghĩa quy tắc phân giải riêng. Cú pháp \`object.name\` có thể thử property trước, rồi mới thử method hoặc namespace khác. Dynalink hỗ trợ \`NamespaceOperation\` để mô tả thao tác liên quan đến nhiều namespace.
+A language can define its own resolution rules. The syntax `object.name` might try property first, and then try method or another namespace. Dynalink supports `NamespaceOperation` to describe operations involving multiple namespaces.
 
-## 5. CallSiteDescriptor và RelinkableCallSite
+## 5. CallSiteDescriptor and RelinkableCallSite
 
-\`CallSiteDescriptor\` lưu thông tin cần thiết để linker xử lý và relink:
+`CallSiteDescriptor` stores the information needed for linkers to process and relink:
 
-1. \`MethodHandles.Lookup\`: lookup của class chứa call site, dùng cho quyền truy cập.
-2. \`Operation\`: thao tác động cần thực hiện.
-3. \`MethodType\`: kiểu tham số và kiểu trả về của call site.
+1. `MethodHandles.Lookup`: the lookup of the class containing the call site, used for access rights.
+2. `Operation`: the dynamic operation to perform.
+3. `MethodType`: the parameter types and return type of the call site.
 
-Ví dụ, property getter nhận receiver kiểu \`Object\` và trả về \`Object\`:
+For example, a property getter takes a receiver of type `Object` and returns `Object`:
 
 ~~~java
 MethodType type = MethodType.methodType(
         Object.class, Object.class);
 ~~~
 
-Dynalink quản lý các call site triển khai \`RelinkableCallSite\`. Hai implementation có sẵn:
+Dynalink manages call sites that implement `RelinkableCallSite`. Two built-in implementations are available:
 
-- \`SimpleRelinkableCallSite\`: giữ linkage gần nhất, thường gọi là monomorphic inline cache.
-- \`ChainedCallSite\`: giữ nhiều linkage cho các kiểu receiver khác nhau, thường gọi là polymorphic inline cache.
+- `SimpleRelinkableCallSite`: keeps the most recent linkage, commonly called a monomorphic inline cache.
+- `ChainedCallSite`: keeps multiple linkages for different receiver types, commonly called a polymorphic inline cache.
 
-Lựa chọn call site ảnh hưởng đến cache khi một điểm gọi nhận nhiều loại receiver. Không có lựa chọn tối ưu cho mọi workload; runtime nên đo trên phân bố kiểu dữ liệu thực tế.
+The choice of call site affects caching when a call point receives multiple receiver types. There is no single optimal choice for every workload; the runtime should measure against the actual distribution of data types.
 
-## 6. DynamicLinkerFactory và DynamicLinker
+## 6. DynamicLinkerFactory and DynamicLinker
 
-\`DynamicLinkerFactory\` cấu hình và tạo \`DynamicLinker\`:
+`DynamicLinkerFactory` configures and creates a `DynamicLinker`:
 
 ~~~java
 DynamicLinkerFactory factory = new DynamicLinkerFactory();
 DynamicLinker linker = factory.createLinker();
 ~~~
 
-Các cấu hình thường dùng:
+Commonly used configurations:
 
-- \`setPrioritizedLinkers(...)\`: linker của ngôn ngữ hiện tại được hỏi trước.
-- \`setFallbackLinkers(...)\`: linker dự phòng được hỏi sau.
-- \`setClassLoader(...)\`: class loader dùng để tìm linker exporter qua ServiceLoader.
-- \`setPrelinkTransformer(...)\`: biến đổi guarded invocation trước khi cài vào call site.
-- \`setSyncOnRelink(...)\`: cấu hình đồng bộ MutableCallSite sau khi relink.
+- `setPrioritizedLinkers(...)`: the current language's linkers are consulted first.
+- `setFallbackLinkers(...)`: fallback linkers are consulted afterward.
+- `setClassLoader(...)`: class loader used to discover linker exporters via `ServiceLoader`.
+- `setPrelinkTransformer(...)`: transforms a guarded invocation before it is installed into the call site.
+- `setSyncOnRelink(...)`: configures `MutableCallSite` synchronization after relinking.
 
-Nếu không thay đổi fallback mặc định, factory tạo linker có \`BeansLinker\` làm fallback cho Java object thông thường.
+If the default fallback is not changed, the factory creates a linker with `BeansLinker` as the fallback for ordinary Java objects.
 
-Sau khi tạo call site descriptor, runtime gọi:
+After creating a call site descriptor, the runtime calls:
 
 ~~~java
 CallSite linked = linker.link(relinkableCallSite);
 ~~~
 
-\`DynamicLinker.link()\` cài cơ chế relink vào call site. Khi call site được gọi với đối số thực tế, Dynalink tìm linker xử lý được operation và receiver, sau đó cài target method handle phù hợp.
+`DynamicLinker.link()` installs the relink mechanism into the call site. When the call site is invoked with actual arguments, Dynalink finds a linker that can handle the operation and receiver, then installs the appropriate target method handle.
 
-## 7. Guard, method handle và relinking
+## 7. Guards, Method Handles, and Relinking
 
-Một linkage thường gồm hai phần:
+A linkage typically consists of two parts:
 
-- **Target method handle:** thao tác thực tế, ví dụ đọc public field hoặc gọi getter.
-- **Guard:** điều kiện để target còn hợp lệ, ví dụ receiver phải thuộc một kiểu hoặc thỏa điều kiện cụ thể.
+- **Target method handle:** the actual operation, such as reading a public field or calling a getter.
+- **Guard:** the condition under which the target remains valid, such as the receiver belonging to a specific type or satisfying a specific condition.
 
-Linker có thể trả về \`GuardedInvocation\`, đại diện cho method handle có điều kiện.
+A linker can return a `GuardedInvocation`, which represents a conditional method handle.
 
-Luồng xử lý khái quát:
+General processing flow:
 
-1. Call site được gọi lần đầu và chưa có target phù hợp.
-2. Cơ chế relink nhận đối số thực tế và tạo \`LinkRequest\`.
-3. Các \`GuardingDynamicLinker\` được hỏi để tìm implementation.
-4. Linker phù hợp trả về \`GuardedInvocation\`.
-5. Dynalink cài target và guard vào call site.
-6. Lần gọi sau có receiver thỏa guard sẽ đi vào target đã liên kết.
-7. Nếu receiver mới không thỏa guard, call site được relink để tìm target khác.
+1. The call site is invoked for the first time and does not yet have a suitable target.
+2. The relink mechanism receives the actual arguments and creates a `LinkRequest`.
+3. Each `GuardingDynamicLinker` is consulted to find an implementation.
+4. A matching linker returns a `GuardedInvocation`.
+5. Dynalink installs the target and guard into the call site.
+6. Subsequent calls whose receivers satisfy the guard go to the linked target.
+7. If a new receiver fails the guard, the call site is relinked to find another target.
 
-Cùng biểu thức \`object.color\` có thể liên kết lần lượt với public field của class A và getter của class B. Runtime không cần tạo hai biểu thức nguồn khác nhau.
+The same expression `object.color` can link successively to a public field of class A and a getter of class B. The runtime does not need to generate two different source expressions.
 
-Guard giúp tái sử dụng linkage khi điều kiện còn đúng. Relinking giúp call site thích nghi khi kiểu hoặc đặc điểm receiver thay đổi.
+Guards allow reusing a linkage while conditions still hold. Relinking allows the call site to adapt when the receiver's type or characteristics change.
 
-## 8. BeansLinker và Java object
+## 8. BeansLinker and Java Objects
 
-\`DynamicLinkerFactory\` mặc định cung cấp \`BeansLinker\` làm fallback. Nhờ đó, runtime có thể truy cập Java object thông thường mà chưa cần custom linker cho mọi class.
+`DynamicLinkerFactory` provides `BeansLinker` as the default fallback. As a result, a runtime can access ordinary Java objects without needing a custom linker for every class.
 
-Các khả năng chính:
+Main capabilities:
 
-- Public field được biểu diễn như property.
-- Public \`getXxx()\`, \`isXxx()\` và \`setXxx()\` được biểu diễn như getter/setter property.
-- Record component accessor được biểu diễn như property getter.
-- Java array, \`List\` và \`Map\` được truy cập qua element namespace.
-- Collection, Map và array có property \`length\` theo quy tắc của linker.
-- Method có thể được lấy qua method namespace rồi gọi bằng CALL.
-- Constructor có thể được gọi qua NEW khi dùng biểu diễn \`StaticClass\` tương ứng.
+- Public fields are exposed as properties.
+- Public `getXxx()`, `isXxx()`, and `setXxx()` methods are exposed as property getters/setters.
+- Record component accessors are exposed as property getters.
+- Java arrays, `List`, and `Map` are accessed through the element namespace.
+- Collections, `Map`, and arrays have a `length` property according to the linker's rules.
+- Methods can be retrieved through the method namespace and then invoked using `CALL`.
+- Constructors can be invoked via `NEW` when using the corresponding `StaticClass` representation.
 
-BeansLinker dùng quy tắc Java thông thường. Nếu object model của ngôn ngữ có quy tắc khác — ví dụ prototype, dynamic conversion hoặc dispatch nhiều đối số — runtime cần cung cấp linker riêng.
+`BeansLinker` follows ordinary Java rules. If a language's object model has different rules — such as prototypes, dynamic conversions, or multi-argument dispatch — the runtime must provide its own linker.
 
-## 9. Ví dụ chạy được: một property trên hai kiểu Java object
+## 9. Runnable Example: One Property Across Two Java Object Types
 
-Ví dụ tạo call site GET property \`color\`. Call site đầu tiên đọc public field trên \`FieldObject\`, sau đó nhận \`BeanObject\` có private field và public getter. Cùng call site được Dynalink relink cho receiver thứ hai.
+This example creates a GET property `color` call site. The call site first reads a public field on `FieldObject`, and then receives a `BeanObject` with a private field and a public getter. The same call site is relinked by Dynalink for the second receiver.
 
-Tạo file **DynalinkPropertyDemo.java**:
+Create the file **DynalinkPropertyDemo.java**:
 
 ~~~java
 import java.lang.invoke.CallSite;
@@ -269,132 +269,131 @@ public class DynalinkPropertyDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out DynalinkPropertyDemo.java
 java -cp out DynalinkPropertyDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 field-backed property = red
 bean-backed property = green
 ~~~
 
-Ở lần gọi đầu, BeansLinker liên kết operation với public field \`FieldObject.color\`. Khi cùng call site nhận \`BeanObject\`, guard của linkage trước không còn phù hợp và Dynalink relink operation sang \`BeanObject.getColor()\`.
+On the first call, `BeansLinker` links the operation to the public field `FieldObject.color`. When the same call site receives `BeanObject`, the guard from the previous linkage no longer matches and Dynalink relinks the operation to `BeanObject.getColor()`.
 
-Ví dụ gọi bootstrap method trực tiếp để quan sát call site trong một chương trình Java thông thường. Trong runtime biên dịch ngôn ngữ động thành bytecode, JVM gọi bootstrap method này khi liên kết lệnh \`invokedynamic\`. Dynalink không tự sinh bytecode cho compiler.
+This example calls the bootstrap method directly to observe the call site in an ordinary Java program. In a runtime that compiles a dynamic language to bytecode, the JVM invokes this bootstrap method when linking an `invokedynamic` instruction. Dynalink does not generate bytecode for the compiler itself.
 
-Ví dụ tương thích Java 9 trở lên. Có thể kiểm tra API nền tảng bằng lệnh:
+The example is compatible with Java 9 and later. You can verify baseline API compatibility with:
 
 ~~~bash
 javac --release 9 -Xlint:all -d out9 DynalinkPropertyDemo.java
 ~~~
 
-## 10. Khi nào cần custom GuardingDynamicLinker?
+## 10. When Is a Custom GuardingDynamicLinker Needed?
 
-Nếu ngôn ngữ có object model riêng, BeansLinker có thể không đủ. Runtime có thể triển khai \`GuardingDynamicLinker\` hoặc \`TypeBasedGuardingDynamicLinker\`.
+If a language has its own object model, `BeansLinker` may not be sufficient. The runtime can implement `GuardingDynamicLinker` or `TypeBasedGuardingDynamicLinker`.
 
-Một custom linker thường cần:
+A custom linker typically needs to:
 
-- Nhận \`LinkRequest\` để biết operation, call site và đối số hiện tại.
-- Xác định object có thuộc object model mà linker quản lý hay không.
-- Tạo method handle thực hiện operation.
-- Tạo guard mô tả khi nào method handle còn hợp lệ.
-- Trả về \`GuardedInvocation\`, hoặc báo không xử lý operation để linker tiếp theo thử.
-- Dùng \`LinkerServices\` khi cần chuyển đổi kiểu hoặc phối hợp method handle.
+- Receive a `LinkRequest` to inspect the operation, call site, and current arguments.
+- Determine whether the object belongs to the object model managed by the linker.
+- Create a method handle that performs the operation.
+- Create a guard describing when the method handle remains valid.
+- Return a `GuardedInvocation`, or indicate it cannot handle the operation so the next linker can try.
+- Use `LinkerServices` when type conversion or method handle composition is needed.
 
-Runtime có thể cấu hình linker của ngôn ngữ mình là prioritized linker. Fallback linker xử lý operation mà linker chính không nhận diện hoặc đưa ra lỗi phù hợp với ngôn ngữ.
+The runtime can configure its language linker as a prioritized linker. Fallback linkers handle operations not recognized by the primary linker or throw an error appropriate for the language.
 
-Nếu nhiều runtime ngôn ngữ cần interoperability, runtime có thể xuất linker qua \`GuardingDynamicLinkerExporter\`. \`DynamicLinkerFactory\` dùng ServiceLoader và class loader đã cấu hình để tìm exporter. Object từ runtime B khi được truyền vào code runtime A có thể được linker của B giải thích.
+If multiple language runtimes need interoperability, a runtime can export its linker via `GuardingDynamicLinkerExporter`. `DynamicLinkerFactory` uses `ServiceLoader` and the configured class loader to discover exporters. An object from runtime B passed into runtime A's code can be interpreted by B's linker.
 
-## 11. Dynalink không làm thay runtime ngôn ngữ
+## 11. Dynalink Does Not Replace the Language Runtime
 
-Dynalink giải quyết liên kết operation với method handle. Runtime vẫn phải tự quyết định:
+Dynalink handles linking an operation to a method handle. The runtime must still decide:
 
-- Cú pháp và ý nghĩa của biểu thức nguồn.
-- Khi nào truy cập là property, element hay method.
-- Quy tắc tìm kiếm tên và xử lý property không tồn tại.
-- Quy tắc chuyển đổi kiểu và dispatch overload.
-- Cách biểu diễn object, function, class và module của ngôn ngữ.
-- Cách tạo bytecode hoặc cách interpreter gọi call site.
-- Cách báo lỗi cho người viết chương trình bằng ngôn ngữ đó.
+- The syntax and meaning of source expressions.
+- When an access is a property, element, or method.
+- Name lookup rules and handling of nonexistent properties.
+- Type conversion rules and overload dispatch.
+- How the language represents objects, functions, classes, and modules.
+- How to generate bytecode or how an interpreter invokes call sites.
+- How to report errors to programmers writing in that language.
 
-Một language runtime có thể dùng Dynalink cùng parser, AST, compiler, interpreter, \`MethodHandle\` và cấu trúc dữ liệu riêng. Dynalink là thành phần liên kết động trong kiến trúc đó.
+A language runtime can use Dynalink alongside its own parser, AST, compiler, interpreter, `MethodHandle`, and data structures. Dynalink is the dynamic linking component in that architecture.
 
-## 12. Khi nào nên dùng Dynalink?
+## 12. When Should You Use Dynalink?
 
-Dynalink phù hợp khi:
+Dynalink is suitable when:
 
-- Xây dựng ngôn ngữ hoặc DSL trên JVM cần truy cập object có kiểu chỉ xác định lúc runtime.
-- Một biểu thức nguồn có thể hoạt động trên nhiều loại receiver.
-- Cần cache method handle và relink call site khi kiểu thực tế thay đổi.
-- Cần interoperability giữa object model riêng và Java object.
-- Cần operation property, element, method hoặc constructor thống nhất.
+- Building a language or DSL on the JVM that needs to access objects whose types are only determined at runtime.
+- A single source expression can operate on multiple kinds of receivers.
+- Method handles need to be cached and call sites relinked when actual types change.
+- Interoperability between a custom object model and Java objects is required.
+- Unified property, element, method, or constructor operations are needed.
 
-Dynalink thường không cần thiết khi:
+Dynalink is usually unnecessary when:
 
-- Ứng dụng Java đã biết kiểu receiver tại compile time.
-- Chỉ cần gọi method cố định hoặc đọc field đã biết.
-- Chỉ cần một lần reflection đơn giản.
-- Không có dynamic dispatch, custom object model hoặc yêu cầu relinking.
+- A Java application already knows receiver types at compile time.
+- Only fixed methods need to be called or known fields read.
+- Only a single simple reflection call is needed.
+- There is no dynamic dispatch, custom object model, or relinking requirement.
 
-Dùng Dynalink khi lợi ích từ mô hình call site và linker đáng với độ phức tạp của runtime.
+Use Dynalink when the benefits of the call site and linker model outweigh the runtime complexity.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-### Nhầm Dynalink với invokedynamic
+### Confusing Dynalink with invokedynamic
 
-\`invokedynamic\` là bytecode call site; Dynalink là framework có thể quản lý call site đó. JVM không tự áp đặt operation property hay element.
+`invokedynamic` is a bytecode call site; Dynalink is a framework that can manage that call site. The JVM does not impose property or element operations on its own.
 
-### Nghĩ Dynalink là một ngôn ngữ hoặc script engine
+### Thinking Dynalink is a language or script engine
 
-Dynalink không cung cấp cú pháp, parser, interpreter hay compiler. Runtime ngôn ngữ phải xây dựng những thành phần đó.
+Dynalink does not provide syntax, a parser, an interpreter, or a compiler. The language runtime must build those components.
 
-### Chỉ dùng Java reflection rồi tự dispatch mọi lần gọi
+### Using only Java reflection and dispatching every call manually
 
-Reflection đủ cho một thao tác đơn giản, nhưng runtime lớn còn cần guard, cache, relink, type conversion và phối hợp nhiều object model. Dynalink cung cấp abstraction cho phần liên kết này.
+Reflection suffices for a simple operation, but a larger runtime also needs guards, caching, relinking, type conversions, and coordination across multiple object models. Dynalink provides the abstraction for this linking layer.
 
-### Nghĩ một call site chỉ gắn với một class mãi mãi
+### Assuming a call site stays bound to one class forever
 
-Receiver có thể đổi kiểu. Guard không phù hợp khiến call site relink. Cần chọn inline cache phù hợp với số lượng kiểu thường gặp.
+The receiver can change type. A failing guard causes the call site to relink. Choose an inline cache suitable for the typical number of types encountered.
 
-### Chọn SimpleRelinkableCallSite cho workload đa hình mà không đo
+### Choosing SimpleRelinkableCallSite for polymorphic workloads without measuring
 
-SimpleRelinkableCallSite chỉ giữ linkage gần nhất. ChainedCallSite có thể giữ nhiều linkage. Hãy đo phân bố receiver và hiệu năng thực tế.
+`SimpleRelinkableCallSite` keeps only the most recent linkage. `ChainedCallSite` can hold multiple linkages. Measure the actual receiver distribution and performance.
 
-### Bỏ qua MethodType
+### Ignoring MethodType
 
-Target method handle phải tương thích với kiểu call site. Sai kiểu tham số hoặc kiểu trả về có thể làm linkage thất bại hoặc cần chuyển đổi qua LinkerServices.
+The target method handle must be compatible with the call site type. Mismatched parameter or return types can cause linkage to fail or require conversion through `LinkerServices`.
 
-### Cho rằng BeansLinker hiểu object model riêng
+### Assuming BeansLinker understands custom object models
 
-BeansLinker áp dụng semantics Java. Object model khác cần custom GuardingDynamicLinker và quy tắc chuyển đổi tương ứng.
+`BeansLinker` applies Java semantics. A different object model needs a custom `GuardingDynamicLinker` and corresponding conversion rules.
 
-### Cho rằng Dynalink tự tạo bytecode
+### Assuming Dynalink generates bytecode automatically
 
-Dynalink quản lý linking của call site. Compiler vẫn phải tạo class và lệnh \`invokedynamic\`, trừ khi runtime chủ động tạo call site trong interpreter.
+Dynalink manages call site linking. The compiler must still emit classes and `invokedynamic` instructions, unless the runtime explicitly creates call sites in an interpreter.
 
 ## 14. Checklist
 
-- [ ] Đã phân biệt \`invokedynamic\`, \`MethodHandle\` và Dynalink.
-- [ ] Đã hiểu module \`jdk.dynalink\` có từ Java 9.
-- [ ] Đã biểu diễn thao tác bằng Operation, Namespace và NamedOperation.
-- [ ] Đã hiểu vai trò của CallSiteDescriptor và RelinkableCallSite.
-- [ ] Đã hiểu DynamicLinkerFactory và DynamicLinker.
-- [ ] Đã hiểu GuardedInvocation, guard và relinking.
-- [ ] Đã phân biệt SimpleRelinkableCallSite với ChainedCallSite.
-- [ ] Đã biết BeansLinker hỗ trợ Java field, JavaBean property và collection element.
-- [ ] Đã xác định khi nào cần custom GuardingDynamicLinker.
-- [ ] Đã kiểm tra interoperability qua linker exporter nếu kiến trúc cần.
-- [ ] Đã biên dịch và chạy ví dụ với Java 9+.
+- [ ] Distinguished `invokedynamic`, `MethodHandle`, and Dynalink.
+- [ ] Understood that the `jdk.dynalink` module has been available since Java 9.
+- [ ] Represented operations using `Operation`, `Namespace`, and `NamedOperation`.
+- [ ] Understood the roles of `CallSiteDescriptor` and `RelinkableCallSite`.
+- [ ] Understood `DynamicLinkerFactory` and `DynamicLinker`.
+- [ ] Understood `GuardedInvocation`, guards, and relinking.
+- [ ] Distinguished `SimpleRelinkableCallSite` from `ChainedCallSite`.
+- [ ] Learned that `BeansLinker` supports Java fields, JavaBean properties, and collection elements.
+- [ ] Identified when a custom `GuardingDynamicLinker` is needed.
+- [ ] Checked interoperability via linker exporters if the architecture requires it.
+- [ ] Compiled and run the example with Java 9+.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Java SE 24 API: Module jdk.dynalink](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.dynalink/module-summary.html)
 - [Java SE 24 API: DynamicLinker](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.dynalink/jdk/dynalink/DynamicLinker.html)
 - [Java SE 24 API: DynamicLinkerFactory](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.dynalink/jdk/dynalink/DynamicLinkerFactory.html)
 - [Java SE 24 API: BeansLinker](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.dynalink/jdk/dynalink/beans/BeansLinker.html)
-

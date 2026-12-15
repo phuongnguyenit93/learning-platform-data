@@ -1,18 +1,18 @@
-# CompletableFuture: thenApply, thenAccept và thenRun (Java 8+)
+# CompletableFuture: thenApply, thenAccept, and thenRun (Java 8+)
 
-## 1. Ba phương thức, ba vai trò trong pipeline bất đồng bộ
+## 1. Three Methods, Three Roles in an Asynchronous Pipeline
 
-Trong một ứng dụng Java, bạn có thể có một tác vụ trả về tên khách hàng, sau đó muốn chuẩn hóa tên, gửi tên cho thành phần ghi nhận kết quả và cuối cùng phát một tín hiệu cho biết chuỗi thao tác đã hoàn tất.
+In a Java application, you might have a task that returns a customer name, then want to normalize that name, send the name to a component that records the result, and finally emit a signal indicating the sequence of operations is finished.
 
-**CompletableFuture** cho phép mô tả các bước phụ thuộc bằng callback, thay vì tự gọi một tác vụ, chờ xong rồi mới viết lệnh cho tác vụ tiếp theo.
+**CompletableFuture** lets you describe dependent steps using callbacks, rather than calling one task, waiting for it to finish, and then writing the statement for the next task.
 
-Ba phương thức trọng tâm:
+Three core methods:
 
-- **thenApply**: nhận kết quả của stage trước, **biến đổi thành một giá trị khác** và tạo stage kiểu kết quả mới.
-- **thenAccept**: nhận kết quả của stage trước để **tiêu thụ hoặc thực hiện side effect**, nhưng **không tạo giá trị trả về**.
-- **thenRun**: **không nhận kết quả của stage trước**, chỉ thực hiện một tác vụ sau khi stage trước hoàn tất bình thường; cũng không tạo giá trị trả về.
+- **thenApply**: receives the result of the previous stage, **transforms it into another value**, and creates a stage with the new result type.
+- **thenAccept**: receives the result of the previous stage to **consume it or perform a side effect**, without **producing a return value**.
+- **thenRun**: **does not receive the result of the previous stage**, simply running an action after the previous stage completes normally; also produces no return value.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 CompletableFuture<String> name =
@@ -25,27 +25,27 @@ CompletableFuture<Void> displayed =
         normalized.thenAccept(System.out::println);
 
 CompletableFuture<Void> done =
-        displayed.thenRun(() -> System.out.println("Xong"));
+        displayed.thenRun(() -> System.out.println("Done"));
 
 done.join();
 ~~~
 
-Đây là đoạn minh họa **trong một method** đã import java.util.concurrent.CompletableFuture. Với input này, chương trình in lần lượt tên sau khi trim là **lan**, rồi **Xong**.
+This is an illustrative snippet **inside a method** with `java.util.concurrent.CompletableFuture` imported. With this input, the program prints the trimmed name **lan**, then **Done**.
 
-**Cốt lõi:** đuôi chuỗi **thenApply → thenAccept → thenRun** nói rằng bước sau phụ thuộc bước trước, nhưng không có nghĩa tất cả stage luôn chạy trên thread mới. Những khác biệt về thread và phiên bản Async được giải thích ở các phần sau.
+**Core takeaway:** the chain **thenApply → thenAccept → thenRun** states that each later step depends on the previous one, but does not mean all stages always run on new threads. Differences regarding threads and Async variants are explained in later sections.
 
-Tất cả ba phương thức này đã có từ Java 8, vẫn hiện diện trong Java SE hiện hành. Bài chỉ sử dụng API còn được hỗ trợ.
+All three methods have existed since Java 8 and remain present in current Java SE. This article only uses supported APIs.
 
-## 2. Mental model: CompletableFuture<T> là một stage có kết quả
+## 2. Mental Model: CompletableFuture<T> Is a Stage with a Result
 
-**CompletableFuture<T>** vừa là Future có thể được hoàn tất, vừa là một **CompletionStage<T>** cho phép tạo các stage phụ thuộc.
+**CompletableFuture<T>** is both a Future that can be completed and a **CompletionStage<T>** that allows creating dependent stages.
 
-- **T** là kiểu kết quả khi stage hoàn tất bình thường.
-- Stage có thể ở trạng thái **chưa hoàn tất**, **hoàn tất bình thường** (kể cả kết quả null), hoặc **hoàn tất ngoại lệ**.
-- Khi một stage nguồn hoàn tất bình thường, các phương thức **then...** đã đăng ký có cơ hội chạy.
-- Mỗi lời gọi **thenApply/thenAccept/thenRun** trả về **một stage phụ thuộc mới**. Không phải chỉ thực hiện một dòng lệnh rồi bỏ kết quả; stage mới còn mang trạng thái hoàn tất hoặc lỗi của callback.
+- **T** is the result type when the stage completes normally.
+- A stage can be **pending**, **normally completed** (including a null result), or **exceptionally completed**.
+- When a source stage completes normally, registered **then...** methods get a chance to run.
+- Each call to **thenApply/thenAccept/thenRun** returns **a new dependent stage**. It does not merely execute a statement and discard the result; the new stage also carries completion status or callback errors.
 
-Một hình dung:
+A mental picture:
 
 ~~~text
 CompletableFuture<T> (source)
@@ -57,19 +57,19 @@ CompletableFuture<T> (source)
        +-- thenRun(Runnable) ----------> CompletableFuture<Void>
 ~~~
 
-Ba nhánh trong sơ đồ là **ba cách gọi độc lập trên cùng một source**. Khi cần thứ tự bắt buộc, phải **nối chuỗi** từ stage trả về của bước trước, thay vì đăng ký ba nhánh rồi mặc định chúng chạy theo thứ tự xuất hiện trong source code.
+The three branches in the diagram represent **three independent calls on the same source**. When strict ordering is needed, you must **chain** from the stage returned by the preceding step, rather than registering three branches and assuming they run in source-code order.
 
-Một stage **Void** vẫn có ý nghĩa: nó biểu diễn **kết thúc công việc hoặc lỗi**, dù không chứa kết quả nghiệp vụ.
+A **Void** stage is still meaningful: it represents **the completion or failure of work**, even though it holds no business result.
 
-## 3. Bảng so sánh chính xác: Function, Consumer, Runnable
+## 3. Exact Comparison Table: Function, Consumer, Runnable
 
-| Phương thức | Callback nhận gì? | Callback trả gì? | Kiểu stage trả về | Dùng khi nào? |
+| Method | What does callback receive? | What does callback return? | Returned stage type | When to use? |
 | --- | --- | --- | --- | --- |
-| **thenApply(fn)** | Giá trị T | Một giá trị U | **CompletableFuture<U>** | Chuyển đổi, tính toán, chuẩn hóa, lập DTO |
-| **thenAccept(action)** | Giá trị T | Không có giá trị (void) | **CompletableFuture<Void>** | Hiển thị, cập nhật trạng thái, gửi dữ liệu đến một sink |
-| **thenRun(action)** | Không nhận giá trị T | Không có giá trị (void) | **CompletableFuture<Void>** | Tín hiệu hoặc việc phụ sau stage thành công |
+| **thenApply(fn)** | Value T | A value U | **CompletableFuture<U>** | Transformation, calculation, normalization, building DTOs |
+| **thenAccept(action)** | Value T | No value (void) | **CompletableFuture<Void>** | Displaying, updating state, sending data to a sink |
+| **thenRun(action)** | Does not receive value T | No value (void) | **CompletableFuture<Void>** | Signal or follow-up action after stage success |
 
-Chữ ký khái niệm, với đối tượng nguồn **CompletableFuture<T>**:
+Conceptual signatures, on a source object **CompletableFuture<T>**:
 
 ~~~java
 <U> CompletableFuture<U> thenApply(
@@ -82,19 +82,19 @@ CompletableFuture<Void> thenRun(
         Runnable action);
 ~~~
 
-Đây là **chữ ký API để đọc và hiểu**, không phải các method có thể tự khai báo lại bên ngoài CompletableFuture.
+These are **API signatures to read and understand**, not methods you can redeclare outside CompletableFuture.
 
-Các kiểu callback thuộc **java.util.function**:
+The callback types belong to **java.util.function**:
 
-- **Function<T,U>** có method **U apply(T value)**.
-- **Consumer<T>** có method **void accept(T value)**.
-- **Runnable** có method **void run()** (java.lang.Runnable).
+- **Function<T,U>** has method **U apply(T value)**.
+- **Consumer<T>** has method **void accept(T value)**.
+- **Runnable** has method **void run()** (java.lang.Runnable).
 
-**Dấu hiệu ghi nhớ:** Apply = **biến đổi**, Accept = **nhận và làm**, Run = **chạy không nhận dữ liệu**.
+**Mnemonic:** Apply = **transform**, Accept = **take and act**, Run = **run without receiving data**.
 
-## 4. thenApply: chuyển đổi giá trị và giữ được dữ liệu tiếp theo
+## 4. thenApply: Transforming a Value and Keeping Downstream Data
 
-Giả sử future trả một chuỗi có khoảng trắng:
+Suppose a future returns a string with spaces:
 
 ~~~java
 CompletableFuture<String> source =
@@ -107,7 +107,7 @@ CompletableFuture<Integer> length =
         trimmed.thenApply(String::length);
 ~~~
 
-Ta có chuỗi các kiểu:
+We get a chain of types:
 
 ~~~text
 CompletableFuture<String>  "  java 8  "
@@ -121,22 +121,22 @@ CompletableFuture<String>  "java 8"
 CompletableFuture<Integer>  6
 ~~~
 
-**thenApply** nhận giá trị T và trả U; T và U có thể giống hoặc khác nhau. Trong ví dụ đầu, String → String; sau đó String → Integer.
+**thenApply** takes a value T and returns U; T and U can be the same or different. In the first step, String → String; then String → Integer.
 
-**thenApply không thay đổi stage gốc.** Source vẫn biểu diễn chuỗi ban đầu. Các stage trimmed và length là những stage kết quả khác có thể được truyền đến phần khác của chương trình.
+**thenApply does not mutate the original stage.** Source still represents the original string. The `trimmed` and `length` stages are separate result stages that can be passed to other parts of the program.
 
-**Không cần gọi join giữa mỗi thenApply.** Việc gọi join quá sớm có thể chặn thread người gọi, làm mất lợi ích phối hợp bất đồng bộ. Thông thường nên **trả stage cuối** lên tầng gọi và chỉ chờ tại ranh giới khi thật sự cần.
+**No need to call join between each thenApply.** Calling join prematurely can block the calling thread, losing asynchronous coordination benefits. Usually you should **return the final stage** up to the caller and wait at a boundary only when truly necessary.
 
-### Khi nào nên ưu tiên thenApply?
+### When should you prefer thenApply?
 
-- Chuẩn hóa một giá trị đã có: trim, uppercase, map tên thành mã.
-- Chuyển đổi đối tượng: từ dữ liệu service thành DTO.
-- Thực hiện phép tính CPU nhỏ từ kết quả trước.
-- Parse hoặc validate kết quả của tác vụ trước và trả giá trị mới. Nếu callback ném exception, stage phụ thuộc sẽ hoàn tất ngoại lệ.
+- Normalizing an existing value: trim, uppercase, mapping names to codes.
+- Converting objects: from service data to a DTO.
+- Performing small CPU calculations from the previous result.
+- Parsing or validating the previous task's result and returning a new value. If the callback throws an exception, the dependent stage completes exceptionally.
 
-Nên viết function **rõ ràng, ít side effect** khi có thể; cách này dễ test và dễ nối pipeline hơn.
+Write functions that are **clear and low on side effects** when possible; this is easier to test and compose into pipelines.
 
-## 5. thenAccept: tiêu thụ kết quả mà không trả về giá trị mới
+## 5. thenAccept: Consuming a Result Without Returning a New Value
 
 ~~~java
 CompletableFuture<Integer> count =
@@ -149,28 +149,28 @@ CompletableFuture<Void> logged =
 logged.join();
 ~~~
 
-**thenAccept** là **Consumer<T>**: nhận n = 6 và chạy action, nhưng không trả thêm U cho stage sau.
+**thenAccept** is a **Consumer<T>**: it receives n = 6 and runs the action, but returns no U to later stages.
 
-**Không ghi**:
+**Do not write:**
 
 ~~~java
-// Không biên dịch: thenAccept trả CompletableFuture<Void>,
-// không phải CompletableFuture<Integer>.
+// Does not compile: thenAccept returns CompletableFuture<Void>,
+// not CompletableFuture<Integer>.
 // CompletableFuture<Integer> wrong =
 //         count.thenAccept(n -> System.out.println(n));
 ~~~
 
-Nếu bạn muốn **in và vẫn giữ kết quả** trong một pipeline, có thể dùng **whenComplete** để quan sát, hoặc dùng một thenApply có trả lại giá trị nếu quy tắc nghiệp vụ cho phép. Tuy nhiên khi chỉ làm side effect sau khi nhận một kết quả, **thenAccept** diễn đạt mục đích rõ nhất.
+If you want to **print and still preserve the result** in a pipeline, you can use **whenComplete** to observe, or a `thenApply` that returns the value if business rules permit. However, when only performing a side effect after receiving a result, **thenAccept** expresses the intent most clearly.
 
-**Lưu ý:** sau thenAccept, stage trả về mang **Void**, nên callback **thenApply** tiếp theo nếu có sẽ nhận giá trị **null** (nếu stage hoàn tất bình thường). Nó không còn tự nhận kết quả T ban đầu. Nếu bước sau cần giá trị T, hãy nối từ stage trước hoặc thiết kế lại pipeline.
+**Note:** after thenAccept, the returned stage carries **Void**, so any subsequent **thenApply** callback will receive **null** (if the stage completed normally). It no longer automatically receives the original T result. If the next step needs T, attach to the earlier stage or redesign the pipeline.
 
-### Side effect và độ tin cậy
+### Side effects and reliability
 
-Một Consumer ghi log, gửi email, ghi database hoặc cập nhật UI có thể ném exception. Khi đó **stage trả về của thenAccept hoàn tất ngoại lệ**. Không nên giả định "thao tác side effect không có kết quả nên có lỗi cũng không ảnh hưởng".
+A Consumer logging, sending email, writing to a database, or updating UI can throw an exception. When that happens, **the stage returned by thenAccept completes exceptionally**. Never assume “a side-effect operation has no return value so errors don't matter.”
 
-Nếu side effect là giao tiếp với hệ thống bên ngoài (gửi email, thanh toán), cần **timeout, retry có kiểm soát, idempotency** và xác định executor thích hợp. CompletableFuture cung cấp cơ chế composition, chứ không tự bảo đảm side effect chỉ xảy ra một lần trong mọi môi trường phân tán.
+If the side effect communicates with an external system (sending email, payment), you need **timeouts, controlled retries, idempotency**, and an appropriate executor. CompletableFuture provides composition mechanics, not a guarantee that side effects happen once in every distributed environment.
 
-## 6. thenRun: không nhận giá trị, chỉ chạy sau khi stage cha thành công
+## 6. thenRun: Receiving No Value, Running Only After Parent Stage Succeeds
 
 ~~~java
 CompletableFuture<String> source =
@@ -183,22 +183,22 @@ CompletableFuture<Void> done =
 done.join();
 ~~~
 
-**Runnable không có tham số**. thenRun không nhận "ready" mặc dù nó phụ thuộc vào việc source hoàn tất. Điều này hữu ích khi công việc chỉ cần biết **bước trước đã thành công**, chẳng hạn phát tín hiệu, đổi một cờ trạng thái hoặc giải phóng một bước workflow có chính sách phù hợp.
+**Runnable takes no parameters**. thenRun does not receive `"ready"` even though it depends on `source` completing. This is useful when work only needs to know **the previous step succeeded**, such as emitting a signal, flipping a status flag, or releasing a workflow step under an appropriate policy.
 
-**Quan trọng:** **thenRun KHÔNG phải finally**. Nó **không chạy** nếu stage cha hoàn tất ngoại lệ hoặc bị hủy; khi đó stage của thenRun hoàn tất ngoại lệ. Nếu cần logic kiểm tra kết quả cả khi thành công và khi lỗi, xem **whenComplete** hoặc **handle**.
+**Important:** **thenRun is NOT finally**. It **does not run** if the parent stage completes exceptionally or is cancelled; in that case, the `thenRun` stage completes exceptionally. If you need logic inspecting the outcome on both success and failure, see **whenComplete** or **handle**.
 
-Không cố lấy kết quả của source bằng cách viết:
+Do not try to read the source's result by writing:
 
 ~~~java
-// Không biên dịch: Runnable không có tham số.
+// Does not compile: Runnable takes no parameters.
 // source.thenRun(value -> System.out.println(value));
 ~~~
 
-Nếu cần dùng kết quả, chọn **thenAccept** hoặc **thenApply**.
+If you need the result, choose **thenAccept** or **thenApply**.
 
-## 7. Nối chuỗi và rẽ nhánh là hai ngữ nghĩa khác nhau
+## 7. Chaining and Branching Have Two Different Semantics
 
-### Nối chuỗi: đảm bảo phụ thuộc theo thứ tự
+### Chaining: guaranteeing ordered dependency
 
 ~~~java
 CompletableFuture<Void> done =
@@ -210,9 +210,9 @@ CompletableFuture<Void> done =
 done.join();
 ~~~
 
-Ở đây **thenRun** đợi stage **thenAccept** trước đó hoàn tất bình thường, chứ không chỉ đợi source ban đầu. Nếu Consumer ném exception, thenRun bị bỏ qua và stage done báo lỗi.
+Here **thenRun** waits for the preceding **thenAccept** stage to complete normally, not just the initial source. If the Consumer throws an exception, `thenRun` is skipped and the `done` stage reports an error.
 
-### Rẽ nhánh: không bảo đảm callback nào đến trước
+### Branching: no guarantee which callback arrives first
 
 ~~~java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -226,17 +226,17 @@ CompletableFuture<Void> metrics =
 source.complete("ok");
 ~~~
 
-Đây là **mã minh họa**: auditValue và incrementMetric là method giả định của ứng dụng, không có định nghĩa trong đoạn này.
+This is **illustrative code**: `auditValue` and `incrementMetric` are hypothetical application methods not defined here.
 
-Hai callback **đều phụ thuộc source**, nhưng **không có hợp đồng thứ tự** chỉ vì audit được đăng ký trước metrics. Không dùng thứ tự các dòng đăng ký để suy ra thứ tự side effect.
+Both callbacks **depend on source**, yet there is **no ordering contract** just because `audit` was registered before `metrics`. Do not use the order of registration lines to infer side-effect order.
 
-Nếu cần đảm bảo metrics chạy **sau audit**, dùng **audit.thenRun(...)**. Nếu chỉ cần cả hai hoàn tất, có thể dùng **CompletableFuture.allOf(audit, metrics)** để tạo stage chờ cả hai, nhưng thứ tự giữa audit/metrics vẫn không do allOf quyết định.
+If you need to guarantee `metrics` runs **after audit**, use **audit.thenRun(...)**. If you only need both to complete, you can use **CompletableFuture.allOf(audit, metrics)** to create a stage waiting for both, though the order between audit and metrics is still not enforced by `allOf`.
 
-**Một nguyên tắc hữu ích:** phụ thuộc thực → nối chuỗi; công việc độc lập → rẽ nhánh, rồi phối hợp bằng một stage kết hợp khi thật sự cần.
+**A useful rule of thumb:** real dependency → chain; independent work → branch, then coordinate with a combining stage when truly needed.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: giá trị, tiêu thụ, tín hiệu và lỗi
+## 8. Complete Java 17 Example: Value, Consumption, Signal, and Errors
 
-Tạo tệp **ThreeContinuationsDemo.java**:
+Create the file **ThreeContinuationsDemo.java**:
 
 ~~~java
 import java.util.concurrent.*;
@@ -303,14 +303,14 @@ public class ThreeContinuationsDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac ThreeContinuationsDemo.java
 java ThreeContinuationsDemo
 ~~~
 
-**Stdout đã chạy và kiểm chứng chính xác:**
+**Run and verified stdout:**
 
 ~~~text
 accepted length: 6
@@ -329,40 +329,40 @@ nested result: 21
 flat result: 21
 ~~~
 
-### Đọc kết quả
+### Reading the output
 
-- **thenApply** biến chuỗi thành **JAVA 8**, rồi tính length = 6.
-- **thenAccept** nhận số 6 và in nó; trả stage **Void**.
-- **thenRun** chạy sau accepted, in tín hiệu **audit completed**; cũng trả stage **Void**.
-- **join() của CompletableFuture<Void>** trả **null** khi hoàn tất bình thường. Đây không phải "stage chưa xong".
-- Một source được phép hoàn tất bình thường với **kết quả null**. Trong ví dụ, Function chủ động biến null thành chuỗi **missing**.
-- Khi source **broken** hoàn tất ngoại lệ, cả ba callback trực tiếp đều bị bỏ qua. Do vậy AtomicInteger vẫn bằng 0 và cả ba stage phụ thuộc báo hoàn tất ngoại lệ.
-- **exceptionally(ex -> -1)** tạo một stage phục hồi có kết quả -1, không tự viết lại kết quả lỗi của source.
-- **thenApply** với function trả CompletableFuture tạo future lồng nhau; **thenCompose** dùng khi cần "làm phẳng" stage của tác vụ kế tiếp.
+- **thenApply** transforms the string to **JAVA 8**, then computes length = 6.
+- **thenAccept** receives 6 and prints it; returns a **Void** stage.
+- **thenRun** runs after `accepted`, printing the **audit completed** signal; also returns a **Void** stage.
+- **`join()` of CompletableFuture<Void>** returns **null** on normal completion. This does not mean “stage not finished.”
+- A source is permitted to complete normally with a **null result**. In the example, the Function explicitly turns null into the string **missing**.
+- When the **broken** source completes exceptionally, all three direct callbacks are skipped. Hence `AtomicInteger` stays 0 and all three dependent stages report exceptional completion.
+- **exceptionally(ex -> -1)** creates a recovery stage yielding -1 without rewriting the source's error outcome.
+- **thenApply** with a function returning `CompletableFuture` produces a nested future; **thenCompose** is used when you need to “flatten” the stage of a follow-up task.
 
-Ví dụ chủ ý dùng **completedFuture** để kiểm thử deterministic thay vì dựa vào timing/thread ngẫu nhiên. Trong ứng dụng thật, source có thể được cung cấp bởi supplyAsync, một HTTP client bất đồng bộ hoặc một nguồn CompletionStage khác.
+The example intentionally uses **completedFuture** for deterministic testing rather than relying on random timing/threads. In real applications, sources may come from `supplyAsync`, an async HTTP client, or another `CompletionStage` producer.
 
-## 9. Tại sao thenAccept và thenRun trả CompletableFuture<Void>?
+## 9. Why Do thenAccept and thenRun Return CompletableFuture<Void>?
 
-**Void** ở đây nói rằng **không có giá trị dữ liệu đầu ra**; không có nghĩa không thể chờ hoặc kiểm tra lỗi.
+**Void** here states that **there is no output data value**; it does not mean you cannot wait on it or check for errors.
 
 ~~~java
 CompletableFuture<Void> stage =
         CompletableFuture.completedFuture(10)
             .thenAccept(System.out::println);
 
-stage.join(); // Hoàn tất bình thường: trả null.
+stage.join(); // Normal completion: returns null.
 ~~~
 
-Stage này vẫn có thể:
+This stage can still:
 
-- Hoàn tất bình thường sau khi Consumer hoàn tất.
-- Hoàn tất ngoại lệ nếu Consumer ném exception hoặc source lỗi.
-- Được dùng làm nguồn cho **thenRun** sau đó.
-- Được đưa vào **CompletableFuture.allOf(...)** để phối hợp hoàn tất.
-- Được trả ra từ một service dưới dạng **CompletionStage<Void>** nhằm báo "công việc đã xong".
+- Complete normally after the Consumer finishes.
+- Complete exceptionally if the Consumer throws an exception or the source fails.
+- Serve as the source for a subsequent **thenRun**.
+- Be passed into **CompletableFuture.allOf(...)** to coordinate completion.
+- Be returned from a service as **CompletionStage<Void>** to signal “work completed.”
 
-**Phân biệt với thenApply trả null:**
+**Distinguish from thenApply returning null:**
 
 ~~~java
 CompletableFuture<String> nullableResult =
@@ -370,20 +370,20 @@ CompletableFuture<String> nullableResult =
             .thenApply(value -> null);
 ~~~
 
-Đây vẫn là **CompletableFuture<String>** theo type inference/ngữ cảnh, nhưng kết quả bình thường có thể là null. Còn thenAccept/thenRun được khai báo kiểu **CompletableFuture<Void>**, không có kết quả nghiệp vụ để dùng tiếp.
+This is still **CompletableFuture<String>** by type inference/context, though its normal result can be null. By contrast, thenAccept/thenRun are statically typed as **CompletableFuture<Void>**, with no business result to pass onward.
 
-**Nếu bước sau cần T**, không chọn thenAccept chỉ vì muốn "truyền tiếp" T. Tiêu thụ giá trị và chuyển giá trị là hai vai trò khác nhau.
+**If the next step needs T**, do not pick `thenAccept` thinking it will “pass T forward.” Consuming a value and passing a value on are two different roles.
 
-## 10. Completion bình thường và completion ngoại lệ
+## 10. Normal Completion and Exceptional Completion
 
-Các phương thức **thenApply, thenAccept, thenRun** được kích hoạt khi stage cha **hoàn tất bình thường**. Nếu cha kết thúc lỗi:
+**thenApply, thenAccept, and thenRun** are triggered when the parent stage **completes normally**. If the parent ends with an error:
 
-- Function/Consumer/Runnable của những phương thức này **không được gọi**.
-- Stage phụ thuộc **hoàn tất ngoại lệ** theo quy tắc truyền lỗi của CompletionStage.
-- Nếu callback tự ném exception, stage do callback tạo ra cũng hoàn tất ngoại lệ.
-- Việc gọi join trên stage lỗi có thể ném **CompletionException**. Với get, người gọi có thể gặp **ExecutionException** theo hợp đồng Future.
+- The Function/Consumer/Runnable of these methods **is not invoked**.
+- The dependent stage **completes exceptionally** per CompletionStage error propagation rules.
+- If the callback itself throws an exception, the stage created by that callback also completes exceptionally.
+- Calling `join` on a failed stage may throw **CompletionException**. With `get`, callers may encounter **ExecutionException** per the Future contract.
 
-Ví dụ xử lý lỗi:
+Error handling example:
 
 ~~~java
 CompletableFuture<Integer> result =
@@ -394,31 +394,31 @@ CompletableFuture<Integer> result =
 System.out.println(result.join()); // -1
 ~~~
 
-Ở đây **Integer.parseInt** ném NumberFormatException. Nó làm stage chuyển đổi hoàn tất ngoại lệ; **exceptionally** xử lý và trả giá trị dự phòng -1.
+Here **Integer.parseInt** throws `NumberFormatException`. That causes the conversion stage to complete exceptionally; **exceptionally** handles it and returns the fallback value -1.
 
-**Không đặt thenRun để "dọn dẹp bất kể thành công hay thất bại"**:
+**Do not place thenRun to “clean up regardless of success or failure”**:
 
 ~~~java
-// Không phù hợp nếu bắt buộc chạy cả khi source lỗi:
+// Unsuitable if it must run even when source fails:
 source.thenRun(() -> cleanup());
 ~~~
 
-Đó là mã minh họa phụ thuộc biến source và method cleanup của ứng dụng. Muốn quan sát cả success/failure, cân nhắc **whenComplete((value,error) -> {...})**. Với tài nguyên phải đóng, vẫn cần quản lý vòng đời tài nguyên bằng cơ chế thích hợp, không giả định whenComplete tự tương đương mọi hành vi finally trong cấu trúc try-with-resources.
+That is illustrative code depending on the application's `source` variable and `cleanup` method. To observe both success and failure, consider **whenComplete((value,error) -> {...})**. For resources that must be closed, still manage resource lifecycles appropriately rather than assuming `whenComplete` equates to every `finally` behavior in `try-with-resources`.
 
-## 11. thenApply, thenAccept, thenRun không phải bộ xử lý lỗi
+## 11. thenApply, thenAccept, thenRun Are Not Error Handlers
 
-Ba callback này **chỉ thuộc đường thành công**. Java cung cấp các phương thức hiện hành cho nhánh lỗi và quan sát:
+These three callbacks **belong solely to the success path**. Java provides current methods for error branches and observation:
 
-| API | Khi chạy | Kết quả |
+| API | When it runs | Result |
 | --- | --- | --- |
-| **exceptionally(fn)** | Khi stage hoàn tất ngoại lệ | Trả giá trị fallback cùng kiểu T |
-| **handle((v,e) -> ...)** | Khi stage hoàn tất bình thường hoặc ngoại lệ | Có thể tạo giá trị mới U |
-| **whenComplete((v,e) -> ...)** | Khi stage hoàn tất bình thường hoặc ngoại lệ | Quan sát side effect, thường giữ kết quả/trạng thái của source |
-| **thenApply(fn)** | Chỉ khi hoàn tất bình thường | Biến đổi T thành U |
-| **thenAccept(action)** | Chỉ khi hoàn tất bình thường | Tiêu thụ T |
-| **thenRun(action)** | Chỉ khi hoàn tất bình thường | Runnable không nhận T |
+| **exceptionally(fn)** | When stage completes exceptionally | Returns fallback value of same type T |
+| **handle((v,e) -> ...)** | When stage completes normally or exceptionally | Can produce a new value U |
+| **whenComplete((v,e) -> ...)** | When stage completes normally or exceptionally | Observes side effects, typically preserves source result/state |
+| **thenApply(fn)** | Only on normal completion | Transforms T to U |
+| **thenAccept(action)** | Only on normal completion | Consumes T |
+| **thenRun(action)** | Only on normal completion | Runnable without receiving T |
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> safe =
@@ -430,25 +430,25 @@ CompletableFuture<String> safe =
 System.out.println(safe.join()); // OK:7
 ~~~
 
-**handle** có hai tham số để kiểm tra giá trị hoặc exception. **whenComplete** cũng nhận cả value/exception nhưng không có mục đích biến đổi kết quả; nếu chính action trong whenComplete ném lỗi thì quy tắc kết hợp ngoại lệ theo hợp đồng API phải được xem xét.
+**handle** takes two parameters to inspect either the value or the exception. **whenComplete** also receives both value/exception without intending to transform the result; if the action inside `whenComplete` itself throws an error, exception combination rules under the API contract must be accounted for.
 
-**Trình tự đặt handler có tác động:** đặt **exceptionally** trước một thenApply có thể phục hồi lỗi ở đoạn trước, khiến thenApply được chạy với giá trị fallback. Đặt exceptionally sau các bước chuyển đổi có thể xử lý lỗi của cả những bước đó.
+**Placement order matters:** placing **exceptionally** before a `thenApply` can recover earlier errors, causing `thenApply` to run with the fallback value. Placing `exceptionally` after transformation steps handles errors from those steps as well.
 
-## 12. thenRun khác runAsync, thenApply khác supplyAsync
+## 12. thenRun Differs from runAsync, thenApply Differs from supplyAsync
 
-Hai họ method thường bị nhầm:
+Two commonly confused method families:
 
-| Phương thức | Tạo stage bắt đầu công việc? | Phụ thuộc một stage khác? | Đầu ra |
+| Method | Creates a stage starting work? | Depends on another stage? | Output |
 | --- | --- | --- | --- |
-| **CompletableFuture.supplyAsync(supplier)** | Khởi tạo một tác vụ sản xuất kết quả | Không cần stage trước | CompletableFuture<U> |
-| **CompletableFuture.runAsync(runnable)** | Khởi tạo tác vụ không có kết quả | Không cần stage trước | CompletableFuture<Void> |
-| **source.thenApply(fn)** | Đăng ký bước phụ thuộc | Có | CompletableFuture<U> |
-| **source.thenAccept(action)** | Đăng ký bước phụ thuộc | Có | CompletableFuture<Void> |
-| **source.thenRun(action)** | Đăng ký bước phụ thuộc | Có | CompletableFuture<Void> |
+| **CompletableFuture.supplyAsync(supplier)** | Initiates a result-producing task | Needs no prior stage | CompletableFuture<U> |
+| **CompletableFuture.runAsync(runnable)** | Initiates a result-free task | Needs no prior stage | CompletableFuture<Void> |
+| **source.thenApply(fn)** | Registers dependent step | Yes | CompletableFuture<U> |
+| **source.thenAccept(action)** | Registers dependent step | Yes | CompletableFuture<Void> |
+| **source.thenRun(action)** | Registers dependent step | Yes | CompletableFuture<Void> |
 
-**runAsync** là phương thức **static** tạo một stage bắt đầu Runnable. **thenRun** là phương thức **instance** đăng ký Runnable chỉ chạy sau stage nguồn hoàn tất bình thường.
+**runAsync** is a **static** method creating a stage that starts a Runnable. **thenRun** is an **instance** method registering a Runnable that runs only after the source stage completes normally.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> load =
@@ -461,26 +461,26 @@ CompletableFuture<Void> done =
         uppercase.thenAccept(System.out::println);
 ~~~
 
-**Không kết luận rằng toàn bộ pipeline chạy bất đồng bộ chỉ vì một method có từ then.** Chỉ có nguồn ở đây được tạo bằng supplyAsync; các callback non-async có quy tắc thực thi riêng. Cần xem executor và tính chất của stage để biết thread nào thực hiện hành động.
+**Do not conclude the entire pipeline runs asynchronously just because a method name has `then`.** Only the source here was created via `supplyAsync`; non-async callbacks have their own execution rules. Inspect executors and stage characteristics to know which thread executes an action.
 
-## 13. Non-async: không bảo đảm một thread mới
+## 13. Non-Async: No Guarantee of a New Thread
 
-Các phương thức **thenApply**, **thenAccept** và **thenRun** không có hậu tố Async.
+**thenApply**, **thenAccept**, and **thenRun** have no `Async` suffix.
 
-Với một **CompletableFuture** thông thường, tài liệu Oracle cho biết callback non-async có thể được chạy bởi **thread hoàn tất stage trước**, hoặc bởi một thread đang thực hiện thao tác completion liên quan. Khi stage đã hoàn tất trước thời điểm đăng ký, callback có thể được thực thi ngay trong ngữ cảnh đăng ký. **Không có bảo đảm mọi callback được đưa sang một thread mới.**
+For a standard **CompletableFuture**, Oracle documentation specifies that a non-async callback may be executed by the **thread completing the previous stage**, or by a thread performing a related completion action. When the stage is already completed at registration time, the callback may execute immediately in the registering context. **There is no guarantee every callback is handed off to a new thread.**
 
-Do đó:
+Consequently:
 
-- Không đưa công việc **chặn lâu, gọi I/O chặn hoặc tính toán nặng** một cách vô thức vào callback non-async của stage được hoàn tất ở thread quan trọng.
-- Đừng dựa vào tên thread quan sát được trong một lần chạy làm hợp đồng chương trình.
-- Callback non-async nhỏ và nhanh thường phù hợp cho bước chuyển đổi đơn giản.
-- Nếu cần kiểm soát môi trường chạy, dùng **thenApplyAsync/thenAcceptAsync/thenRunAsync** với một Executor được cấp và quản lý rõ.
+- Do not casually put **long-blocking work, blocking I/O, or heavy computation** into non-async callbacks of stages completed on critical threads.
+- Never rely on thread names observed in a single run as a program contract.
+- Small, fast non-async callbacks are usually well suited for simple transformation steps.
+- If execution environment control is needed, use **thenApplyAsync/thenAcceptAsync/thenRunAsync** with a supplied and explicitly managed Executor.
 
-**Dùng CompletableFuture không biến lệnh blocking thành non-blocking.** Ví dụ, gọi I/O đồng bộ bên trong thenApply vẫn có thể chặn thread đang thực thi callback.
+**Using CompletableFuture does not turn blocking calls into non-blocking ones.** For example, calling synchronous I/O inside `thenApply` can still block the thread executing the callback.
 
-## 14. Ba biến thể Async và cách chọn Executor
+## 14. Three Async Variants and Choosing an Executor
 
-Mỗi phương thức có biến thể **Async**:
+Each method has **Async** variants:
 
 ~~~java
 stage.thenApplyAsync(fn);
@@ -493,13 +493,13 @@ stage.thenRunAsync(task);
 stage.thenRunAsync(task, executor);
 ~~~
 
-Đây là **chữ ký gọi minh họa**: biến stage/fn/action/task/executor do ứng dụng cung cấp và có kiểu phù hợp.
+These are **illustrative call signatures**: `stage`/`fn`/`action`/`task`/`executor` are provided by the application with matching types.
 
-Với **CompletableFuture mặc định**, các overload Async không truyền Executor thường sử dụng **ForkJoinPool.commonPool()** (hoặc cơ chế fallback được JDK quy định khi common pool không đủ parallelism). Tài liệu Java cho phép subclass thay đổi cơ sở thực thi Async mặc định.
+With a **default CompletableFuture**, Async overloads without an Executor generally use **ForkJoinPool.commonPool()** (or the JDK-defined fallback when the common pool lacks parallelism). Java documentation allows subclasses to alter the default Async execution facility.
 
-**Async không hứa mỗi callback có một thread mới**, và cũng không hứa task chạy ngay. Nó chỉ chỉ định cơ chế sắp lịch bất đồng bộ. Executor có thể dùng lại thread hoặc xếp hàng công việc; thứ tự hoàn tất của các nhánh độc lập không được bảo đảm.
+**Async does not promise a fresh thread per callback**, nor does it promise immediate execution. It simply specifies asynchronous scheduling. The executor may reuse threads or queue tasks; completion order across independent branches is not guaranteed.
 
-**Overload có Executor** là lựa chọn để kiểm soát tài nguyên, phân tách workload và quan sát dễ hơn.
+**The Executor overload** is the right choice for controlling resources, isolating workloads, and easier observability.
 
 ~~~java
 ExecutorService executor =
@@ -518,11 +518,11 @@ try {
 }
 ~~~
 
-**Lưu ý quản lý tài nguyên:** ExecutorService cần được đóng/chấm dứt phù hợp sau khi tác vụ đã hoàn tất. Đừng shutdown sớm nếu các callback tiếp theo vẫn cần executor. FixedThreadPool thông thường có hàng đợi có thể tích lũy nhiều tác vụ; với tải lớn cần chính sách backpressure/giới hạn lượng công việc, không coi một executor 4 thread là giới hạn luôn cả số công việc đang chờ.
+**Resource management note:** `ExecutorService` must be closed/terminated properly after tasks complete. Do not shut down early if downstream callbacks still need the executor. Standard `FixedThreadPool` uses a queue that can accumulate many tasks; under heavy load, configure backpressure/task limits rather than treating a 4-thread executor as bounding waiting tasks as well.
 
-## 15. Chương trình Java 17: Async rõ ràng với một Executor riêng
+## 15. Java 17 Program: Explicit Async with a Dedicated Executor
 
-Tạo tệp **ThreeContinuationsAsyncDemo.java**:
+Create the file **ThreeContinuationsAsyncDemo.java**:
 
 ~~~java
 import java.util.Locale;
@@ -565,14 +565,14 @@ public class ThreeContinuationsAsyncDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ThreeContinuationsAsyncDemo.java
 java ThreeContinuationsAsyncDemo
 ~~~
 
-**Stdout đã chạy và kiểm chứng:**
+**Run and verified stdout:**
 
 ~~~text
 apply thread: pipeline-worker
@@ -583,46 +583,46 @@ consumed result: null
 done result: null
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **Executor riêng** tạo một worker được đặt tên pipeline-worker để thuận tiện chứng minh tại đây.
-- Cả ba callback đều là Async và đều dùng executor này; chúng chạy **theo chuỗi phụ thuộc**, không phải được cho phép chạy song song tự do.
-- Do dùng executor một thread và join vào stage cuối, đầu ra deterministic: apply → accept → run, rồi các dòng kết quả.
-- Việc dùng **thenRunAsync** ở đây là sau stage **consumed**, không phải sau source; vì vậy được bảo đảm không chạy trước Consumer.
-- **join** ở main chỉ dùng để kiểm thử/chờ chương trình mẫu hoàn tất. Không cần gọi join sau mỗi callback trong một pipeline production.
+- **Dedicated executor** creates a worker named `pipeline-worker` for convenient demonstration here.
+- All three callbacks are Async and use this executor; they execute **in a dependency chain**, not allowed to run freely in parallel.
+- Because a single-thread executor and a join on the last stage are used, output is deterministic: apply → accept → run, followed by result lines.
+- **thenRunAsync** here follows the **consumed** stage, not `source`; thus it is guaranteed not to run before the Consumer.
+- **`join` in main** is purely for testing/awaiting sample program completion. You do not need to call `join` after every callback in a production pipeline.
 
-**Không khái quát tên thread**: đó là tên do ví dụ tự cấu hình. Với Executor khác, callback có thể chạy trong các thread khác nhau và có lịch thực thi khác.
+**Do not generalize the thread name**: that name was configured by the example itself. With a different Executor, callbacks may run on different threads with different execution schedules.
 
-## 16. Khi nào tránh common pool và công việc blocking?
+## 16. When to Avoid the Common Pool and Blocking Work?
 
-**ForkJoinPool.commonPool** thường được chia sẻ giữa nhiều phần của một JVM. Một callback Async không có Executor riêng có thể dùng common pool; nếu callback thực hiện I/O chặn lâu hoặc không kiểm soát số lượng tác vụ, có nguy cơ gây cạnh tranh tài nguyên với công việc khác.
+**ForkJoinPool.commonPool** is typically shared across many parts of a JVM. An Async callback without an explicit Executor may use the common pool; if the callback performs long blocking I/O or unbounded task counts, it risks causing resource contention with other work.
 
-Ví dụ kém an toàn nếu dùng tràn lan:
+An unsafe pattern if overused:
 
 ~~~java
 CompletableFuture<String> ready =
         CompletableFuture.completedFuture("id-42");
 
-// I/O chặn giả định, không nên cho mặc định vào common pool tải lớn:
+// Hypothetical blocking I/O, should not be pushed into common pool at high load:
 // CompletableFuture<String> loaded =
 //         ready.thenApplyAsync(id -> blockingNetworkCall(id));
 ~~~
 
-**blockingNetworkCall** là phương thức giả định; đoạn được comment để không thể bị hiểu lầm là chương trình runnable.
+**blockingNetworkCall** is a hypothetical method; the snippet is commented out so it cannot be mistaken for a runnable program.
 
-Hướng cải thiện:
+Ways to improve:
 
-1. Nếu thư viện cung cấp API **thực sự bất đồng bộ**, ưu tiên dùng nó và kết hợp các CompletionStage.
-2. Nếu buộc dùng blocking I/O, cân nhắc một **Executor được quản lý riêng**, cùng giới hạn số tác vụ, timeout và chính sách tải.
-3. Nếu cần xử lý tác vụ CPU ngắn, dùng executor phù hợp CPU thay vì trộn với tác vụ blocking không giới hạn.
-4. Kiểm tra metric: queue length, concurrency, latency, số stage hoàn tất lỗi và thời gian đợi.
-5. Không gọi join/get bên trong task của một pool nhỏ để chờ một task khác cũng phải chạy trên cùng pool, vì có thể gây thiếu tiến triển hoặc deadlock.
+1. If a library provides a **truly asynchronous** API, prefer using it and composing `CompletionStage`s.
+2. If blocking I/O is unavoidable, consider a **separately managed Executor**, along with task limits, timeouts, and load policies.
+3. For short CPU tasks, use a CPU-appropriate executor rather than mixing with unbounded blocking tasks.
+4. Monitor metrics: queue length, concurrency, latency, failed stage counts, and wait times.
+5. Never call `join/get` inside a task on a small pool to wait for another task that also needs that same pool, as this can cause lack of progress or deadlock.
 
-**Với Java 21+**, virtual threads là một lựa chọn hiện hành cho nhiều tác vụ blocking I/O; nhưng chúng không làm cho việc gọi I/O chặn trở thành API bất đồng bộ, và không tự giải quyết backpressure. Chủ đề chính ở đây vẫn là cách dùng thenApply/thenAccept/thenRun từ Java 8.
+**With Java 21+**, virtual threads are a current option for many blocking I/O tasks; however, they do not turn blocking I/O calls into asynchronous APIs, and do not solve backpressure on their own. The main focus here remains using `thenApply`/`thenAccept`/`thenRun` from Java 8.
 
-## 17. CompletableFuture<Void> là điểm kết thúc workflow hợp lệ
+## 17. CompletableFuture<Void> Is a Valid Workflow Endpoint
 
-Một service có thể định nghĩa:
+A service might define:
 
 ~~~java
 CompletionStage<Void> notifyAndAudit(String message) {
@@ -632,20 +632,20 @@ CompletionStage<Void> notifyAndAudit(String message) {
 }
 ~~~
 
-Đây là **mã minh họa**: sendNotification và markNotificationStageDone là các method cần hiện thực trong service.
+This is **illustrative code**: `sendNotification` and `markNotificationStageDone` are methods to be implemented in the service.
 
-Giá trị trả về **CompletionStage<Void>** cho phép tầng gọi:
+Returning **CompletionStage<Void>** allows callers to:
 
-- Tiếp tục đăng ký callback khi chuỗi thao tác hoàn tất.
-- Gắn xử lý lỗi cho cả bước notification và bước mark done.
-- Chờ/kiểm tra trạng thái khi ở ranh giới ứng dụng, không cần một giá trị trả về.
-- Kết hợp nhiều workflow bằng allOf sau khi chuyển sang CompletableFuture khi cần.
+- Keep registering callbacks when the sequence of operations finishes.
+- Attach error handling for both the notification step and the mark-done step.
+- Await/check status at the application boundary without needing a return value.
+- Combine multiple workflows using `allOf` after converting to `CompletableFuture` when needed.
 
-**Thực tế side effect:** nếu sendNotification thất bại, stage của thenAccept hoàn tất ngoại lệ; thenRun không chạy. Nhưng nếu hệ thống bên ngoài đã thực thi một phần trước khi throw, CompletableFuture không thể tự rollback. Thiết kế nghiệp vụ phải xác định retry/idempotency riêng.
+**Side-effect reality:** if `sendNotification` fails, the `thenAccept` stage completes exceptionally; `thenRun` does not run. Yet if an external system already executed partway before throwing, `CompletableFuture` cannot roll it back automatically. Business design must specify retries/idempotency separately.
 
-## 18. thenApply khác thenCompose: đừng tạo Future lồng nhau vô tình
+## 18. thenApply vs. thenCompose: Avoid Accidentally Nesting Futures
 
-Giả sử hàm biến đổi trả một **CompletableFuture<Integer>**, thay vì số nguyên trực tiếp.
+Suppose the transformation function returns a **CompletableFuture<Integer>** instead of an integer directly.
 
 ~~~java
 CompletableFuture<Integer> source =
@@ -660,15 +660,15 @@ CompletableFuture<Integer> flat =
                 CompletableFuture.completedFuture(n * 3));
 ~~~
 
-**thenApply** biến T thành U, nên U ở đây chính là **CompletableFuture<Integer>** và kết quả là stage lồng nhau. Để lấy 21 từ nested trong ví dụ, phải join hai lần.
+**thenApply** converts T to U, so U here is **CompletableFuture<Integer>**, resulting in a nested stage. To get 21 from `nested` in the example, you have to join twice.
 
-**thenCompose** được thiết kế khi callback tạo ra **một CompletionStage mới**, tự làm phẳng để nhận một stage có kết quả cuối.
+**thenCompose** is designed for when a callback creates **a new CompletionStage**, automatically flattening it so you receive a single stage with the final result.
 
-Đây là phân biệt có giá trị khi logic thực tế cần thêm một lời gọi service bất đồng bộ dựa trên kết quả trước. Đừng viết thenApply trả Future rồi chờ **join() ngay trong Function** chỉ để loại một lớp CompletableFuture; thường nên dùng thenCompose để giữ composition bất đồng bộ.
+This distinction is valuable when real logic requires another async service call based on the previous result. Never write `thenApply` returning a Future and immediately call **`join()` inside the Function** just to peel off a `CompletableFuture` layer; use `thenCompose` to keep composition asynchronous.
 
-## 19. Sau thenAccept có thể thenApply gì?
+## 19. What Can You thenApply After thenAccept?
 
-**thenAccept** trả **CompletableFuture<Void>**, vì vậy kiểu đầu vào của bước tiếp theo là Void:
+**thenAccept** returns **CompletableFuture<Void>**, so the input type of the next step is `Void`:
 
 ~~~java
 CompletableFuture<Void> afterAccept =
@@ -679,29 +679,29 @@ CompletableFuture<String> signal =
         afterAccept.thenApply(ignored -> "acknowledged");
 ~~~
 
-Ở đây callback thenApply nhận một tham số **Void**, có giá trị null khi stage trước hoàn tất bình thường. Nó tạo ra "acknowledged" **bất kể kết quả String ban đầu là gì**; đây là bước tạo tín hiệu mới từ completion, không phải cách lấy lại String gốc.
+Here the `thenApply` callback receives a **Void** parameter, which is `null` when the previous stage completes normally. It produces `"acknowledged"` **regardless of what the original String result was**; this creates a new signal upon completion, not a way to recover the original String.
 
-Với nhu cầu chỉ chạy tác vụ không cần đầu vào, **afterAccept.thenRun(...)** thường rõ ràng hơn. Với nhu cầu cần kết quả ban đầu, hãy giữ source hoặc stage chứa T.
+When you only need to run a task without input, **afterAccept.thenRun(...)** is usually clearer. When you need the original result, keep a reference to `source` or the stage holding T.
 
-### Tránh gán nhầm kiểu
+### Avoiding type assignment mistakes
 
 ~~~java
 CompletableFuture<Integer> f =
         CompletableFuture.completedFuture("abc")
-            .thenApply(String::length); // Đúng.
+            .thenApply(String::length); // Correct.
 
 CompletableFuture<Void> consumed =
-        f.thenAccept(System.out::println); // Đúng.
+        f.thenAccept(System.out::println); // Correct.
 
 CompletableFuture<Void> finished =
-        consumed.thenRun(() -> System.out.println("finish")); // Đúng.
+        consumed.thenRun(() -> System.out.println("finish")); // Correct.
 ~~~
 
-Các kiểu generic là một phần quan trọng của hợp đồng API. Trình biên dịch sẽ ngăn nhiều lỗi gán Void thành Integer hoặc dùng lambda có tham số cho Runnable.
+Generic types are an important part of the API contract. The compiler prevents many errors like assigning `Void` to `Integer` or passing a parameterized lambda to `Runnable`.
 
-## 20. Kết thúc lỗi, hủy và ném lỗi từ callback
+## 20. Error Termination, Cancellation, and Throwing Errors from Callbacks
 
-Xét một CompletableFuture chưa hoàn tất:
+Consider an uncompleted `CompletableFuture`:
 
 ~~~java
 CompletableFuture<Integer> broken = new CompletableFuture<>();
@@ -713,60 +713,60 @@ broken.completeExceptionally(
         new IllegalStateException("failed"));
 ~~~
 
-**thenApply** không chạy vì broken không hoàn tất bình thường, và next hoàn tất ngoại lệ. Với thenAccept và thenRun gắn trực tiếp vào broken, hành vi tương tự.
+**thenApply** does not run because `broken` did not complete normally, and `next` completes exceptionally. With `thenAccept` and `thenRun` attached directly to `broken`, the behavior is the same.
 
-**Cancellation** trong CompletableFuture được xem là một dạng hoàn tất ngoại lệ. Khi source bị cancel, các dependent thông thường sẽ không chạy callback thành công. Tuy nhiên **cancel của một dependent không phải một giao thức hủy ngược tác vụ upstream đang chạy**; phải thiết kế cancellation và giải phóng tài nguyên rõ ràng.
+**Cancellation** in `CompletableFuture` is treated as a form of exceptional completion. When the source is cancelled, normal dependents will not run their success callbacks. However, **cancelling a dependent is not a reverse-cancellation protocol for running upstream tasks**; explicit cancellation and resource release must be designed separately.
 
-**Nếu callback ném exception**, chỉ stage do callback đó tạo ra và các stage phụ thuộc vào nó chịu ảnh hưởng theo completion. Các nhánh độc lập đã bắt đầu không tự bị rollback.
+**If a callback throws an exception**, only the stage created by that callback and stages depending on it are affected in completion state. Independent branches already started are not automatically rolled back.
 
-### join và get
+### join and get
 
-- **join()** đợi khi cần, trả kết quả T hoặc ném exception không được kiểm tra (thường CompletionException).
-- **get()** đợi khi cần và có hợp đồng checked exceptions như InterruptedException, ExecutionException.
-- **get(timeout, unit)** cho phép một giới hạn đợi ở thread người gọi; giới hạn đợi không tự triển khai timeout của tất cả nghiệp vụ upstream.
-- Khi kết quả của **CompletableFuture<Void>** hoàn tất bình thường, join/get trả null.
+- **join()** waits when needed, returning T or throwing an unchecked exception (typically `CompletionException`).
+- **get()** waits when needed and follows checked exception contracts such as `InterruptedException`, `ExecutionException`.
+- **get(timeout, unit)** sets a wait bound on the calling thread; a wait limit does not automatically implement timeouts for all upstream business operations.
+- When a **CompletableFuture<Void>** completes normally, `join`/`get` returns `null`.
 
-Đừng gọi join/get trên thread UI/event-loop hoặc trong executor dễ deadlock. Trong chương trình console test, gọi ở main để chờ stage cuối là hợp lý.
+Never call `join`/`get` on UI/event-loop threads or inside executors prone to deadlock. In console test programs, calling it in `main` to await the final stage is reasonable.
 
-## 21. Test chính xác các continuation, không dựa vào timing
+## 21. Testing Continuations Accurately Without Relying on Timing
 
-Để kiểm thử ba phương thức:
+To test the three methods:
 
-**Kiểm thử biến đổi (thenApply)**
+**Testing transformations (thenApply)**
 
-- Dùng completedFuture có giá trị định trước.
-- Kiểm tra stage trả ra có kết quả và kiểu đúng.
-- Với lambda ném exception, kiểm tra stage trả ra hoàn tất ngoại lệ.
+- Use `completedFuture` with a predetermined value.
+- Verify the returned stage has the right result and type.
+- For lambdas throwing exceptions, verify the returned stage completes exceptionally.
 
-**Kiểm thử tiêu thụ (thenAccept)**
+**Testing consumption (thenAccept)**
 
-- Dùng AtomicReference/AtomicInteger hoặc một test double để ghi nhận giá trị đã nhận.
-- Join stage do thenAccept trả ra, rồi kiểm tra side effect.
-- Không dựa vào System.out nếu cần assert mạnh trong unit test.
+- Use `AtomicReference`/`AtomicInteger` or a test double to record the received value.
+- Join the stage returned by `thenAccept`, then assert the side effect.
+- Do not rely on `System.out` if strong assertions are needed in unit tests.
 
-**Kiểm thử tín hiệu (thenRun)**
+**Testing signals (thenRun)**
 
-- Dùng AtomicBoolean/AtomicInteger để xác nhận Runnable chạy sau stage cha thành công.
-- Thử source hoàn tất ngoại lệ và bảo đảm callback không chạy.
-- Đừng xác định thứ tự hai nhánh độc lập bằng sleep vài millisecond.
+- Use `AtomicBoolean`/`AtomicInteger` to confirm the Runnable ran after the parent stage succeeded.
+- Test an exceptionally completed source and ensure the callback does not run.
+- Do not assert order between two independent branches using millisecond sleeps.
 
-**Kiểm thử Async**
+**Testing Async**
 
-- Dùng Executor do test kiểm soát, có thể là single-thread executor đặt tên hoặc executor thủ công.
-- Đồng bộ bằng stage hoàn tất/latch thay vì Thread.sleep tùy ý.
-- Không khẳng định thread cụ thể với non-async methods vì contract không bảo đảm.
+- Use a test-controlled Executor, such as a named single-thread executor or manual executor.
+- Synchronize via completed stages/latches rather than arbitrary `Thread.sleep`.
+- Do not assert specific threads for non-async methods since the contract makes no such guarantee.
 
-**Kiểm thử lỗi và hủy**
+**Testing errors and cancellation**
 
-- Tạo source với **new CompletableFuture<>()**, rồi gọi completeExceptionally/cancel.
-- Kiểm tra callback không được gọi và stage phụ thuộc được đánh dấu lỗi.
-- Nếu có stage recovery, kiểm tra fallback được trả về và chỉ ảnh hưởng nhánh được nối.
+- Create a source with **new CompletableFuture<>()**, then call `completeExceptionally`/`cancel`.
+- Verify the callback is not called and dependent stages are marked failed.
+- If there is a recovery stage, verify the fallback is returned and only affects the attached branch.
 
-## 22. Java 8 thuần: ví dụ ngắn biên dịch được
+## 22. Pure Java 8: Short Compilable Example
 
-Hai ví dụ chính ở trên dùng các API đã có từ Java 8. Bài có thêm một ví dụ tối giản, đã được biên dịch bằng **javac --release 8** để kiểm tra tương thích cú pháp và API.
+The two main examples above use APIs present since Java 8. Here is an additional minimal example, compiled with **javac --release 8** to verify syntax and API compatibility.
 
-Tạo tệp **BasicContinuationsJava8.java**:
+Create the file **BasicContinuationsJava8.java**:
 
 ~~~java
 import java.util.Locale;
@@ -791,14 +791,14 @@ public class BasicContinuationsJava8 {
 }
 ~~~
 
-Lệnh với JDK có javac:
+Commands with a JDK having javac:
 
 ~~~bash
 javac BasicContinuationsJava8.java
 java BasicContinuationsJava8
 ~~~
 
-**Stdout kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 length: 5
@@ -807,132 +807,132 @@ value: 5
 void value: null
 ~~~
 
-Chương trình chỉ dùng CompletableFuture, lambda, method reference và các phương thức đã có từ Java 8; không cần thư viện bên ngoài.
+The program only uses `CompletableFuture`, lambdas, method references, and methods available since Java 8; no external libraries are needed.
 
-**Ghi chú về ngữ nghĩa:** stdout của ví dụ này cố định bởi quan hệ phụ thuộc. Đừng dùng kết quả chạy một lần để khẳng định callback không có Async luôn sử dụng thread main trong mọi tình huống.
+**Semantic note:** this example's stdout is fixed by dependency relationships. Do not use a single execution result to claim that non-Async callbacks always use the main thread in every situation.
 
-## 23. Chọn phương thức trong tình huống thực tế
+## 23. Choosing Methods in Real-World Scenarios
 
-| Nhu cầu | Cách thường hợp lý | Lưu ý |
+| Need | Usually appropriate approach | Note |
 | --- | --- | --- |
-| Chuẩn hóa tên khách hàng | thenApply(String::trim) | Trả dữ liệu String mới |
-| Tính tổng tiền từ danh sách đã tải | thenApply(items -> calculate(items)) | Trả kiểu tổng tiền |
-| Ghi một giá trị đã xử lý ra sink | thenAccept(value -> write(value)) | Trả stage Void; kiểm soát side effect |
-| Phát tín hiệu sau khi gửi dữ liệu thành công | sentStage.thenRun(() -> signal()) | Không nhận payload; chỉ đường thành công |
-| Dùng nguồn API bất đồng bộ thứ hai | thenCompose(value -> fetchAsync(value)) | Tránh CompletableFuture lồng |
-| Xử lý lỗi thành giá trị fallback | exceptionally(error -> fallback) | Đổi nhánh lỗi thành kết quả cùng kiểu |
-| Xem cả kết quả và lỗi | whenComplete((v,e) -> audit(v,e)) | Không dùng thenRun thay finally |
-| Điều khiển thread chạy callback | thenApplyAsync(fn, executor), ... | Quản lý Executor và tải |
-| Hai nhánh độc lập phải cùng xong | allOf(first, second) | Không tự áp thứ tự giữa hai nhánh |
+| Normalize customer name | `thenApply(String::trim)` | Returns new String data |
+| Sum total from loaded items | `thenApply(items -> calculate(items))` | Returns total type |
+| Write a processed value to a sink | `thenAccept(value -> write(value))` | Returns Void stage; control side effects |
+| Emit signal after sending data succeeds | `sentStage.thenRun(() -> signal())` | Receives no payload; success path only |
+| Call a second async API source | `thenCompose(value -> fetchAsync(value))` | Avoids nested CompletableFuture |
+| Turn error into fallback value | `exceptionally(error -> fallback)` | Converts error branch to result of same type |
+| Inspect both result and error | `whenComplete((v,e) -> audit(v,e))` | Do not use thenRun in place of finally |
+| Control callback execution thread | `thenApplyAsync(fn, executor)`, ... | Manage Executor and load |
+| Two independent branches must both finish | `allOf(first, second)` | Does not enforce order between the two branches |
 
-**Thực tế dự án:** sử dụng CompletableFuture để mô tả **chuỗi công việc có phụ thuộc**, không để thay thế mọi loại xử lý đồng bộ. Một phép toán nhỏ trên giá trị đã có có thể dùng thenApply không Async; một tác vụ I/O chặn cần lựa chọn môi trường thực thi phù hợp; một workflow side effect quan trọng cần giám sát completion/lỗi.
+**Project reality:** use `CompletableFuture` to describe **chains of dependent tasks**, not to replace every synchronous operation. A tiny operation on an existing value can use non-Async `thenApply`; a blocking I/O task needs an appropriate execution environment; a workflow with critical side effects needs completion/error monitoring.
 
-## 24. Những sai lầm cần tránh
+## 24. Mistakes to Avoid
 
-1. **Dùng thenAccept khi còn cần kết quả T:** nó trả CompletableFuture<Void>, không giữ T làm output.
-2. **Dùng thenRun rồi cố đọc T:** Runnable không có tham số.
-3. **Dùng thenApply chỉ để println mà không trả giá trị:** lambda của Function phải trả U; dùng thenAccept cho side effect.
-4. **Coi thenRun là finally:** nó chỉ chạy sau completion bình thường của stage cha.
-5. **Cho rằng non-async luôn chạy trên main thread:** không có bảo đảm đó.
-6. **Cho rằng Async luôn tạo thread mới:** thường chạy qua pool hoặc Executor được cấp.
-7. **Dựa vào thứ tự đăng ký callback trên cùng source:** các nhánh độc lập không có cam kết thứ tự.
-8. **Chặn bằng join sau mọi bước:** khiến luồng đáng lẽ bất đồng bộ trở thành chuỗi chờ đồng bộ.
-9. **Dùng thenApply với Function trả CompletionStage rồi join ở trong Function:** tạo thiết kế lồng hoặc blocking; cân nhắc thenCompose.
-10. **Nuốt ngoại lệ:** stage có thể lỗi; cần xử lý hoặc chuyển tiếp phù hợp.
-11. **Không join/quan sát stage của side effect ở ranh giới cần độ tin cậy:** có thể bỏ lỡ lỗi.
-12. **Dùng common pool cho I/O chặn nặng không kiểm soát:** gây cạnh tranh tài nguyên và độ trễ.
-13. **Quên shutdown ExecutorService riêng:** rò tài nguyên/giữ JVM không kết thúc.
-14. **Coi callback nhận null là lỗi completion:** CompletableFuture có thể hoàn tất bình thường với kết quả null; lambda cần chính sách null.
-15. **Coi hủy một stage chắc chắn hủy cả tác vụ gốc:** hủy và tiến triển cần chính sách phối hợp riêng.
-16. **Đưa side effect không idempotent vào các nhánh được retry tùy ý:** có thể thực thi nhiều lần theo điều phối ứng dụng.
+1. **Using `thenAccept` when result T is still needed:** it returns `CompletableFuture<Void>` and does not retain T as output.
+2. **Using `thenRun` and trying to read T:** Runnable takes no parameters.
+3. **Using `thenApply` just to println without returning a value:** Function's lambda must return U; use `thenAccept` for side effects.
+4. **Treating `thenRun` as `finally`:** it only runs after normal completion of the parent stage.
+5. **Assuming non-async always runs on the main thread:** there is no such guarantee.
+6. **Assuming Async always creates a new thread:** it usually runs via a pool or supplied Executor.
+7. **Relying on callback registration order on the same source:** independent branches have no order guarantee.
+8. **Blocking with `join` after every step:** turns what should be an async flow into a synchronous waiting chain.
+9. **Using `thenApply` with a Function returning `CompletionStage` and calling `join` inside the Function:** creates nested or blocking designs; consider `thenCompose`.
+10. **Swallowing exceptions:** stages can fail; handle or propagate them appropriately.
+11. **Not joining/observing a side-effect stage at boundaries requiring reliability:** errors can be missed.
+12. **Using the common pool for heavy, uncontrolled blocking I/O:** causes resource contention and latency.
+13. **Forgetting to shut down a dedicated `ExecutorService`:** leaks resources / prevents JVM exit.
+14. **Treating a callback receiving null as a completion error:** `CompletableFuture` can complete normally with null; lambdas need a null policy.
+15. **Assuming cancelling one stage guarantees cancelling the root task:** cancellation and progress need explicit coordination policies.
+16. **Putting non-idempotent side effects in branches retried arbitrarily:** may execute multiple times under application orchestration.
 
-## 25. Bài tập và đáp án
+## 25. Exercises and Answers
 
-### Bài 1 — Chọn phương thức
+### Exercise 1 — Choosing a method
 
-**Đề:** từ CompletableFuture<String> biến tên thành chữ hoa và tiếp tục dùng kết quả.
+**Prompt:** From `CompletableFuture<String>`, convert the name to uppercase and continue using the result.
 
-**Đáp án:** **thenApply(String::toUpperCase)**; kết quả là CompletableFuture<String>.
+**Answer:** **`thenApply(String::toUpperCase)`**; the result is `CompletableFuture<String>`.
 
-### Bài 2 — In dữ liệu
+### Exercise 2 — Printing data
 
-**Đề:** từ CompletableFuture<Integer> in giá trị ra console, không trả dữ liệu mới.
+**Prompt:** From `CompletableFuture<Integer>`, print the value to the console without returning new data.
 
-**Đáp án:** **thenAccept(System.out::println)**; kết quả là CompletableFuture<Void>.
+**Answer:** **`thenAccept(System.out::println)`**; the result is `CompletableFuture<Void>`.
 
-### Bài 3 — Tín hiệu hoàn thành
+### Exercise 3 — Completion signal
 
-**Đề:** sau khi một stage thành công, in "Xong", không cần giá trị stage trước.
+**Prompt:** After a stage succeeds, print `"Done"`, without needing the previous stage's value.
 
-**Đáp án:** **thenRun(() -> System.out.println("Xong"))**.
+**Answer:** **`thenRun(() -> System.out.println("Done"))`**.
 
-### Bài 4 — Có chạy khi source lỗi?
+### Exercise 4 — Does it run when source fails?
 
-**Đề:** stage source lỗi, rồi source.thenRun(() -> sendSignal()).
+**Prompt:** The `source` stage fails, then `source.thenRun(() -> sendSignal())`.
 
-**Đáp án:** **Không chạy Runnable**, stage thenRun hoàn tất ngoại lệ. Muốn quan sát cả thành công/thất bại, xem whenComplete/handle.
+**Answer:** **The Runnable does not run**; the `thenRun` stage completes exceptionally. To observe both success and failure, use `whenComplete`/`handle`.
 
-### Bài 5 — thenRun sau thenAccept hay cùng source?
+### Exercise 5 — `thenRun` after `thenAccept` or on the same `source`?
 
-**Đề:** bắt buộc thao tác cập nhật metric chỉ chạy sau gửi thông báo.
+**Prompt:** Require that updating a metric runs only after sending a notification.
 
-**Đáp án:** **source.thenAccept(send).thenRun(updateMetric)**, không đặt hai nhánh độc lập trên source rồi dựa vào thứ tự dòng code.
+**Answer:** **`source.thenAccept(send).thenRun(updateMetric)`**; do not attach two independent branches to `source` and rely on line order.
 
-### Bài 6 — Kiểu trả về
+### Exercise 6 — Return types
 
-**Đề:** CompletableFuture<String> gọi thenApply(String::length), rồi thenAccept(n -> ...), sau đó thenRun(...). Kiểu stage theo thứ tự?
+**Prompt:** `CompletableFuture<String>` calls `thenApply(String::length)`, then `thenAccept(n -> ...)`, then `thenRun(...)`. What are the stage types in order?
 
-**Đáp án:** CompletableFuture<Integer>, CompletableFuture<Void>, CompletableFuture<Void>.
+**Answer:** `CompletableFuture<Integer>`, `CompletableFuture<Void>`, `CompletableFuture<Void>`.
 
-### Bài 7 — Future lồng
+### Exercise 7 — Nested future
 
-**Đề:** callback trả CompletableFuture<User> từ một service bất đồng bộ.
+**Prompt:** Callback returns `CompletableFuture<User>` from an async service.
 
-**Đáp án:** cân nhắc **thenCompose** thay thenApply để tránh CompletableFuture<CompletableFuture<User>>.
+**Answer:** Consider **`thenCompose`** instead of `thenApply` to avoid `CompletableFuture<CompletableFuture<User>>`.
 
-### Bài 8 — Cần callback chạy trên Executor riêng?
+### Exercise 8 — Need callback to run on a dedicated Executor?
 
-**Đáp án:** dùng overload như **thenAcceptAsync(action, executor)**; executor cần do ứng dụng quản lý vòng đời và tài nguyên.
+**Answer:** Use an overload like **`thenAcceptAsync(action, executor)`**; the executor's lifecycle and resources must be managed by the application.
 
-### Bài 9 — thenAccept trả null nghĩa là chưa chạy?
+### Exercise 9 — Does `thenAccept` returning null mean it hasn't run?
 
-**Đáp án:** không. Stage kiểu Void hoàn tất bình thường không mang kết quả, vì vậy join trả null; kiểm tra hoàn tất/exception riêng.
+**Answer:** No. A `Void` stage completing normally carries no result, so `join` returns null; check completion/exceptions separately.
 
-### Bài 10 — Ba nhánh từ cùng một future có thứ tự?
+### Exercise 10 — Do three branches from the same future have an order?
 
-**Đáp án:** không bảo đảm thứ tự các callback độc lập. Muốn thứ tự thì nối stage; muốn tất cả hoàn tất thì dùng allOf.
+**Answer:** No ordering guarantee exists among independent callbacks. For ordering, chain stages; to wait for all to complete, use `allOf`.
 
-### Bài 11 — Callback của thenApply ném exception?
+### Exercise 11 — What if a `thenApply` callback throws an exception?
 
-**Đáp án:** stage phụ thuộc hoàn tất ngoại lệ; các stage then... thành công nối sau nó sẽ không chạy. Có thể dùng exceptionally/handle để xử lý theo chính sách.
+**Answer:** The dependent stage completes exceptionally; subsequent success-only `then...` stages attached to it will not run. `exceptionally`/`handle` can be used per policy.
 
-### Bài 12 — Có nên dùng thenApplyAsync để chạy I/O chặn dài mà không truyền Executor?
+### Exercise 12 — Should `thenApplyAsync` be used for long blocking I/O without passing an Executor?
 
-**Đáp án:** không nên mặc định; nó thường dùng common pool của CompletableFuture. Với blocking I/O, cân nhắc API bất đồng bộ hoặc Executor chuyên dụng, giới hạn tải, timeout và metric.
+**Answer:** Not by default; it typically uses `CompletableFuture`'s common pool. For blocking I/O, consider an async API or a dedicated Executor with load limits, timeouts, and metrics.
 
-## 26. Tổng kết và tham khảo chính thức
+## 26. Summary and Official References
 
-**Ghi nhớ 10 ý:**
+**10 points to remember:**
 
-1. **thenApply** nhận T, trả U, tạo CompletableFuture<U>.
-2. **thenAccept** nhận T để thực hiện action, tạo CompletableFuture<Void>.
-3. **thenRun** không nhận T, tạo CompletableFuture<Void>.
-4. Cả ba **chạy trên đường hoàn tất bình thường** của stage cha, không phải handler chạy bất kể lỗi.
-5. thenAccept/thenRun **không có kết quả nghiệp vụ**; join của stage Void hoàn tất bình thường trả null.
-6. **Nối chuỗi** tạo quan hệ phụ thuộc rõ; **rẽ nhánh** không mang bảo đảm thứ tự giữa callback độc lập.
-7. Non-async **không bảo đảm thread**; Async dùng cơ chế thực thi bất đồng bộ, có overload nhận Executor.
-8. Dùng **thenCompose** khi callback tạo CompletionStage mới; thenApply khi callback trả giá trị trực tiếp.
-9. **exceptionally, handle, whenComplete** có vai trò riêng trong xử lý và quan sát lỗi.
-10. Chọn Executor và side effect phù hợp, tránh blocking và bỏ quên stage lỗi.
+1. **thenApply** receives T, returns U, producing `CompletableFuture<U>`.
+2. **thenAccept** receives T to perform an action, producing `CompletableFuture<Void>`.
+3. **thenRun** does not receive T, producing `CompletableFuture<Void>`.
+4. All three **run on the normal completion path** of the parent stage, not as handlers running regardless of error.
+5. `thenAccept`/`thenRun` **have no business result**; `join` on a normally completed `Void` stage returns null.
+6. **Chaining** creates clear dependencies; **branching** carries no ordering guarantee between independent callbacks.
+7. Non-async **guarantees no specific thread**; Async uses the asynchronous execution mechanism and has an overload taking an Executor.
+8. Use **thenCompose** when the callback creates a new `CompletionStage`; `thenApply` when the callback returns a direct value.
+9. **exceptionally, handle, whenComplete** each have distinct roles in handling and observing errors.
+10. Choose appropriate Executors and side effects, avoiding blocking and forgotten failed stages.
 
-**Tài liệu chính thức Oracle Java SE 25 (API còn áp dụng):**
+**Oracle Java SE 25 Official Documentation (Current APIs):**
 
 - CompletableFuture: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html
 - CompletionStage: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletionStage.html
 - Function: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html
 - Consumer: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Consumer.html
 - Runnable: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runnable.html
-- Executor và ExecutorService: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executor.html và https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html
+- Executor and ExecutorService: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executor.html and https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html
 - ForkJoinPool: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
 
-**Phạm vi phiên bản:** các phương thức thenApply, thenAccept, thenRun và overload Async có từ Java 8 và vẫn được hỗ trợ. Các chương trình chính đã chạy trên JDK 17+; ví dụ ngắn đã được biên dịch bằng mục tiêu Java 8. Bài không sử dụng API legacy làm giải pháp chính.
+**Version scope:** `thenApply`, `thenAccept`, `thenRun`, and their `Async` overloads exist since Java 8 and remain supported. The main programs ran on JDK 17+; the short example was compiled targeting Java 8. This article does not use legacy APIs as primary solutions.

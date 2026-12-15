@@ -1,25 +1,25 @@
-# Executable và mô hình chung của method, constructor trong Java Reflection
+# Executable and the Common Model of Methods and Constructors in Java Reflection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Java Reflection, **`java.lang.reflect.Executable`** là lớp trừu tượng mô hình hóa phần chung của **method** và **constructor**. Hai lớp con quen thuộc của nó là **`java.lang.reflect.Method`** và **`java.lang.reflect.Constructor<T>`**. API này đặc biệt hữu ích khi cần đọc **metadata của tham số**: số lượng, kiểu, tên, annotation, varargs, tham số synthetic/implicit và thông tin generic/annotated types.
+In Java Reflection, **`java.lang.reflect.Executable`** is the abstract class that models the shared characteristics of **methods** and **constructors**. Its two familiar subclasses are **`java.lang.reflect.Method`** and **`java.lang.reflect.Constructor<T>`**. This API is especially useful when you need to inspect **parameter metadata**: count, types, names, annotations, varargs, synthetic/implicit parameters, and generic/annotated type information.
 
-`Executable` cùng hệ sinh thái `java.lang.reflect.Parameter` được giới thiệu từ Java 8; chúng **vẫn còn được dùng trong Java hiện đại** cho framework, dependency injection, routing, serialization, validation, công cụ phân tích API và test infrastructure. Java Reflection **không** tự bảo đảm rằng tên tham số luôn có mặt hoặc rằng mọi thành phần private có thể truy cập từ bất kỳ module nào.
+`Executable` and the `java.lang.reflect.Parameter` ecosystem were introduced in Java 8; they **are still used in modern Java** for frameworks, dependency injection, routing, serialization, validation, API analysis tools, and test infrastructure. Java Reflection **does not** guarantee by itself that parameter names are always present or that every private member is accessible from any module.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `Method` và `Constructor<?>` đều là `Executable`, nhưng **không hoàn toàn giống nhau**.
-- Lấy metadata dùng chung: `getParameterCount()`, `getParameters()`, `getParameterTypes()`, `getGenericParameterTypes()`, `getAnnotatedParameterTypes()`, `getParameterAnnotations()`.
-- Phân biệt **`Parameter` object** với **kiểu của parameter**, annotation trên declaration và annotation trên type use.
-- Hiểu ý nghĩa của cờ biên dịch **`-parameters`** và `Parameter.isNamePresent()`.
-- Kiểm tra `isVarArgs()`, `isSynthetic()`, `isImplicit()`, `getExceptionTypes()`, `getTypeParameters()`, `getAnnotatedReceiverType()`.
-- Chọn đúng API khi cần gọi method (`Method.invoke`) hoặc khởi tạo đối tượng (`Constructor.newInstance`).
-- Xử lý việc lookup, overload, erasure, checked exception và giới hạn accessibility của module.
-- Chạy một ví dụ Java 17+ trọn vẹn với kết quả xác định và hiểu những lỗi thường gặp.
+- Explain why `Method` and `Constructor<?>` are both `Executable`, yet **not completely identical**.
+- Retrieve shared metadata: `getParameterCount()`, `getParameters()`, `getParameterTypes()`, `getGenericParameterTypes()`, `getAnnotatedParameterTypes()`, and `getParameterAnnotations()`.
+- Distinguish a **`Parameter` object** from a **parameter's type**, as well as declaration annotations from type-use annotations.
+- Understand the meaning of the **`-parameters`** compiler flag and `Parameter.isNamePresent()`.
+- Check `isVarArgs()`, `isSynthetic()`, `isImplicit()`, `getExceptionTypes()`, `getTypeParameters()`, and `getAnnotatedReceiverType()`.
+- Choose the right API when invoking a method (`Method.invoke`) or instantiating an object (`Constructor.newInstance`).
+- Handle lookup, overloading, erasure, checked exceptions, and module accessibility restrictions.
+- Run a complete Java 17+ example with deterministic output and understand common pitfalls.
 
-## 1. Mối quan hệ giữa Executable, Method và Constructor
+## 1. Relationship Between Executable, Method, and Constructor
 
-Có thể hình dung kế thừa lớp như sau:
+You can visualize the class hierarchy as follows:
 
 ~~~text
 java.lang.reflect.AccessibleObject
@@ -28,13 +28,13 @@ java.lang.reflect.AccessibleObject
         └── java.lang.reflect.Constructor<T>
 ~~~
 
-**`Executable` là abstraction để đọc đặc điểm chung**, không phải một lớp bạn khởi tạo bằng `new Executable()`. Nó đại diện những thành phần **khai báo hành vi có danh sách tham số**:
+**`Executable` is an abstraction for reading shared characteristics**, not a class you instantiate with `new Executable()`. It represents members that **declare behavior with a parameter list**:
 
-- `Method`: phương thức được khai báo trong một class/interface. Có tên, kiểu trả về và có thể được thực thi bằng `invoke`.
-- `Constructor<T>`: constructor của một class. Dùng để tạo instance bằng `newInstance`; constructor **không có return type theo cú pháp khai báo Java** như method.
-- `Executable`: API dùng chung về tham số, generic type parameters, exception declarations, varargs, annotations trên tham số/kiểu, modifier và declaring class.
+- `Method`: a method declared in a class or interface. It has a name and a return type, and can be executed via `invoke`.
+- `Constructor<T>`: a constructor of a class. It is used to create an instance via `newInstance`; a constructor **does not have a return type in Java declaration syntax** like a method does.
+- `Executable`: the shared API for parameters, generic type parameters, exception declarations, varargs, parameter/type annotations, modifiers, and declaring class.
 
-Ví dụ method và constructor khác nhau:
+Example showing how a method and a constructor differ:
 
 ~~~java
 class Product {
@@ -50,7 +50,7 @@ class Product {
 }
 ~~~
 
-Khi phản chiếu:
+When reflecting:
 
 ~~~java
 Constructor<Product> ctor =
@@ -60,46 +60,46 @@ Method method =
         Product.class.getDeclaredMethod("code");
 ~~~
 
-Cả `ctor` và `method` đều có thể được tham chiếu bằng biến `Executable`:
+Both `ctor` and `method` can be referenced through an `Executable` variable:
 
 ~~~java
 Executable first = ctor;
 Executable second = method;
 ~~~
 
-Đây là **mã minh họa**, cần import `java.lang.reflect.*` và ngữ cảnh xử lý `NoSuchMethodException`. Bạn có thể áp dụng logic chung đọc tham số cho cả hai mà không cần tạo hai phương thức tiện ích gần giống nhau.
+This is **illustrative code** that requires importing `java.lang.reflect.*` and handling `NoSuchMethodException`. You can apply shared parameter-reading logic to both without creating two nearly identical utility methods.
 
-**Đừng nhầm `Executable` với `java.lang.Runnable` hay `java.util.concurrent.Executor`.** `Executable` là mô hình **reflection metadata** của method/constructor, không phải interface giao việc để một thread thực thi.
+**Do not confuse `Executable` with `java.lang.Runnable` or `java.util.concurrent.Executor`.** `Executable` is a **reflection metadata** model for methods and constructors, not an interface for submitting tasks to a thread for execution.
 
-## 2. Các API chung quan trọng nhất
+## 2. Most Important Shared APIs
 
-Dưới đây là nhóm phương thức đáng nhớ của `Executable`:
+Below are the key methods of `Executable`:
 
-| API | Thông tin | Chú ý |
+| API | Information | Notes |
 | --- | --- | --- |
-| `getName()` | Tên executable | Constructor thường có tên biểu diễn class, không phải tên method do người viết đặt |
-| `getDeclaringClass()` | Class/interface khai báo executable | Phân biệt declaring class với runtime class của đối tượng |
-| `getModifiers()` | Bitmask modifier | Dùng `Modifier.isPublic(...)`, `Modifier.isStatic(...)`, ... |
-| `getParameterCount()` | Số tham số ở cấp reflection | Có thể gồm các tham số implicit/synthetic trong trường hợp đặc biệt |
-| `getParameters()` | Mảng `Parameter[]` theo thứ tự khai báo/reflection | Tên có thể thiếu nếu biên dịch không bật `-parameters` |
-| `getParameterTypes()` | `Class<?>[]` sau erasure | Không giữ đầy đủ `List<String>` |
-| `getGenericParameterTypes()` | `Type[]` | Giữ cấu trúc generic declaration khi có metadata tương ứng |
-| `getAnnotatedParameterTypes()` | `AnnotatedType[]` | Cho annotation trên **kiểu** tham số |
-| `getParameterAnnotations()` | `Annotation[][]` | Cho annotation trên **khai báo** tham số |
-| `getTypeParameters()` | `TypeVariable<?>[]` | Generic type parameters được chính method/constructor khai báo |
-| `getExceptionTypes()` | `Class<?>[]` | Kiểu exception khai báo trong `throws` theo erasure |
-| `getGenericExceptionTypes()` | `Type[]` | Generic throws types khi áp dụng |
-| `getAnnotatedExceptionTypes()` | `AnnotatedType[]` | Type annotations trên exception types |
-| `isVarArgs()` | Có khai báo varargs hay không | Tham số cuối thường là một kiểu mảng ở reflection |
-| `isSynthetic()` | Executable có do compiler sinh ra hay không | Không đồng nghĩa với tham số synthetic |
-| `getAnnotatedReceiverType()` | Type use của receiver, nếu có | Có thể trả `null` tùy ngữ cảnh |
-| `toGenericString()` | Biểu diễn khai báo có thông tin generic | Hữu ích khi debug, không nên parse thay vì dùng API cấu trúc |
+| `getName()` | Executable name | Constructors typically use a name representing the class, not a method name chosen by the author |
+| `getDeclaringClass()` | Class/interface declaring the executable | Distinguish declaring class from the runtime class of an object |
+| `getModifiers()` | Modifier bitmask | Use `Modifier.isPublic(...)`, `Modifier.isStatic(...)`, etc. |
+| `getParameterCount()` | Parameter count at the reflection level | May include implicit/synthetic parameters in special cases |
+| `getParameters()` | `Parameter[]` array in declaration/reflection order | Names may be missing if compiled without `-parameters` |
+| `getParameterTypes()` | `Class<?>[]` after erasure | Does not preserve full `List<String>` information |
+| `getGenericParameterTypes()` | `Type[]` | Preserves generic declaration structure when corresponding metadata is present |
+| `getAnnotatedParameterTypes()` | `AnnotatedType[]` | Provides annotations on parameter **types** |
+| `getParameterAnnotations()` | `Annotation[][]` | Provides annotations on parameter **declarations** |
+| `getTypeParameters()` | `TypeVariable<?>[]` | Generic type parameters declared by the method/constructor itself |
+| `getExceptionTypes()` | `Class<?>[]` | Exception types declared in `throws` after erasure |
+| `getGenericExceptionTypes()` | `Type[]` | Generic `throws` types when applicable |
+| `getAnnotatedExceptionTypes()` | `AnnotatedType[]` | Type annotations on exception types |
+| `isVarArgs()` | Whether varargs is declared | The last parameter is typically an array type in reflection |
+| `isSynthetic()` | Whether the executable is compiler-generated | Not synonymous with synthetic parameters |
+| `getAnnotatedReceiverType()` | Type use of the receiver, if present | May return `null` depending on context |
+| `toGenericString()` | Declaration representation with generic info | Useful for debugging; do not parse instead of using structured APIs |
 
-Lưu ý `getParameterTypes()`, `getGenericParameterTypes()` và `getAnnotatedParameterTypes()` cùng quan sát danh sách tham số nhưng trả **ba cấp độ thông tin khác nhau**. Chọn đúng loại theo mục tiêu.
+Note that `getParameterTypes()`, `getGenericParameterTypes()`, and `getAnnotatedParameterTypes()` all inspect the parameter list, but return **three different levels of information**. Choose the right one for your goal.
 
-### Kiểu tham số qua erasure
+### Parameter Types Through Erasure
 
-Ví dụ:
+Example:
 
 ~~~java
 class Service {
@@ -108,17 +108,17 @@ class Service {
 }
 ~~~
 
-Với `Service.save`:
+For `Service.save`:
 
-- `getParameterTypes()[0]` là `java.util.List.class`.
-- `getGenericParameterTypes()[0]` có thể là `ParameterizedType` thể hiện `List<String>`.
-- `getAnnotatedParameterTypes()[0]` là node `AnnotatedType` mô tả type use của `List<String>`, bao gồm các annotation trên kiểu và các type arguments được khai báo nếu có.
+- `getParameterTypes()[0]` is `java.util.List.class`.
+- `getGenericParameterTypes()[0]` may be a `ParameterizedType` representing `List<String>`.
+- `getAnnotatedParameterTypes()[0]` is an `AnnotatedType` node describing the type use of `List<String>`, including type annotations and declared type arguments if any.
 
-Không nên lấy `getParameterTypes()[0]` rồi kỳ vọng nó là một đối tượng đặc biệt đại diện `List<String>`; **type erasure** là thuộc tính nền tảng của Java generics.
+Do not take `getParameterTypes()[0]` and expect it to be a special object representing `List<String>`; **type erasure** is a foundational property of Java generics.
 
-## 3. Cách lấy Executable từ Class
+## 3. How to Obtain an Executable from a Class
 
-Điểm khởi đầu thường là `Class<?>`. Bạn có thể tìm method hoặc constructor bằng tên/chữ ký:
+The usual starting point is `Class<?>`. You can look up a method or constructor by name/signature:
 
 ~~~java
 Method method =
@@ -133,26 +133,26 @@ Constructor<Service> ctor =
         Service.class.getDeclaredConstructor();
 ~~~
 
-Đây là ví dụ khi `Service` có constructor không tham số có thể tìm được. `getDeclaredMethod` và `getDeclaredConstructor` tìm thành phần **khai báo trực tiếp** trên class, bao gồm thành phần private (nhưng việc **invoke** vẫn chịu kiểm tra truy cập). Chúng không duyệt toàn bộ inherited methods theo cùng cách với `getMethod`.
+This is an example where `Service` has a discoverable no-arg constructor. `getDeclaredMethod` and `getDeclaredConstructor` look up members **declared directly** on the class, including private members (though **invocation** is still subject to access checks). They do not traverse all inherited methods the same way `getMethod` does.
 
-Phân biệt:
+Distinction:
 
-| API của `Class` | Đối tượng trả về | Phạm vi tra cứu chủ yếu |
+| `Class` API | Returned Object | Primary Lookup Scope |
 | --- | --- | --- |
-| `getMethod(name, types...)` | `Method` | Public method, kể cả thành phần kế thừa được API tra cứu |
-| `getDeclaredMethod(name, types...)` | `Method` | Method được khai báo trực tiếp, bất kể modifier |
-| `getMethods()` | `Method[]` | Những public methods được API liệt kê |
-| `getDeclaredMethods()` | `Method[]` | Các method khai báo trực tiếp |
-| `getConstructor(types...)` | `Constructor<T>` | Public constructor của class |
-| `getDeclaredConstructor(types...)` | `Constructor<T>` | Constructor khai báo trực tiếp, bất kể modifier |
+| `getMethod(name, types...)` | `Method` | Public methods, including inherited ones found by the API |
+| `getDeclaredMethod(name, types...)` | `Method` | Directly declared methods, regardless of modifier |
+| `getMethods()` | `Method[]` | Public methods listed by the API |
+| `getDeclaredMethods()` | `Method[]` | Directly declared methods |
+| `getConstructor(types...)` | `Constructor<T>` | Public constructors of the class |
+| `getDeclaredConstructor(types...)` | `Constructor<T>` | Directly declared constructors, regardless of modifier |
 | `getConstructors()` | `Constructor<?>[]` | Public constructors |
-| `getDeclaredConstructors()` | `Constructor<?>[]` | Constructors khai báo trực tiếp |
+| `getDeclaredConstructors()` | `Constructor<?>[]` | Directly declared constructors |
 
-**Không dựa vào thứ tự** `getDeclaredMethods()` hoặc `getDeclaredConstructors()` để suy luận method “đầu tiên” là method bạn muốn. Với overload, chọn đúng **tên và kiểu tham số**, hoặc lọc theo contract rõ ràng.
+**Do not rely on the order** of `getDeclaredMethods()` or `getDeclaredConstructors()` to assume the "first" method is the one you want. When overloads exist, select by exact **name and parameter types**, or filter by a clear contract.
 
-### Lookup dùng kiểu erasure, không dùng generic type arguments
+### Lookup Uses Erased Types, Not Generic Type Arguments
 
-Giả sử method:
+Suppose you have the method:
 
 ~~~java
 static <T extends Number> T identity(T value) {
@@ -160,82 +160,82 @@ static <T extends Number> T identity(T value) {
 }
 ~~~
 
-Khi tra cứu bằng reflection:
+When looking it up via reflection:
 
 ~~~java
 Method m = Example.class.getDeclaredMethod(
         "identity", Number.class);
 ~~~
 
-`T extends Number` có **erasure là `Number`**, nên parameter của reflective lookup là `Number.class`, không phải `Integer.class` hay một `Class<T>` tưởng tượng.
+`T extends Number` has an **erasure of `Number`**, so the parameter for reflective lookup is `Number.class`, not `Integer.class` or an imaginary `Class<T>`.
 
-Với varargs:
+For varargs:
 
 ~~~java
 void join(String... parts) {
 }
 ~~~
 
-kiểu tham số phản chiếu là **`String[].class`**:
+the reflective parameter type is **`String[].class`**:
 
 ~~~java
 Method m = Example.class.getDeclaredMethod(
         "join", String[].class);
 ~~~
 
-Với một phương thức có overload, nhập sai `Class<?>` trong `getDeclaredMethod` thường tạo `NoSuchMethodException`, không có “overload resolution runtime như code Java thông thường” tự lựa chọn phương thức gần nhất cho bạn.
+For an overloaded method, passing the wrong `Class<?>` to `getDeclaredMethod` usually throws `NoSuchMethodException`; there is no "runtime overload resolution like normal Java code" automatically picking the closest match for you.
 
-## 4. Parameter: mô hình một tham số phản chiếu
+## 4. Parameter: Modeling a Reflected Parameter
 
-`Executable.getParameters()` trả một mảng các `java.lang.reflect.Parameter`:
+`Executable.getParameters()` returns an array of `java.lang.reflect.Parameter`:
 
 ~~~java
 Executable executable = method;
 Parameter[] parameters = executable.getParameters();
 ~~~
 
-Mỗi `Parameter` cho biết:
+Each `Parameter` tells you:
 
-| API `Parameter` | Ý nghĩa |
+| `Parameter` API | Meaning |
 | --- | --- |
-| `getName()` | Tên tham số được lưu hoặc tên tổng hợp nếu thiếu metadata |
-| `isNamePresent()` | Metadata tên thực sự có trong class file theo cơ chế tương ứng hay không |
-| `getType()` | Class của kiểu tham số sau erasure |
-| `getParameterizedType()` | `Type` giữ thông tin generic |
-| `getAnnotatedType()` | `AnnotatedType` của kiểu tham số |
-| `getAnnotations()` / `getAnnotation(...)` | Annotation trên khai báo tham số |
-| `getModifiers()` | Các modifier của tham số ở cấp reflection |
-| `isVarArgs()` | Tham số có phải phần tử varargs cuối cùng hay không |
-| `isImplicit()` | Tham số implicit theo cơ chế ngôn ngữ/compiler |
-| `isSynthetic()` | Tham số do compiler tạo và được đánh dấu synthetic |
-| `getDeclaringExecutable()` | `Executable` sở hữu tham số |
+| `getName()` | Stored parameter name, or a synthesized name if metadata is missing |
+| `isNamePresent()` | Whether name metadata is actually present in the class file via the corresponding mechanism |
+| `getType()` | `Class` of the parameter type after erasure |
+| `getParameterizedType()` | `Type` preserving generic information |
+| `getAnnotatedType()` | `AnnotatedType` of the parameter type |
+| `getAnnotations()` / `getAnnotation(...)` | Annotations on the parameter declaration |
+| `getModifiers()` | Parameter modifiers at the reflection level |
+| `isVarArgs()` | Whether the parameter is the final varargs element |
+| `isImplicit()` | Implicit parameter according to language/compiler rules |
+| `isSynthetic()` | Compiler-generated parameter marked as synthetic |
+| `getDeclaringExecutable()` | The `Executable` that owns the parameter |
 
-`Parameter` là **metadata object**, không phải giá trị tham số được truyền trong một lần thực thi method. Reflection cho phép đọc **khai báo**; nó không tự giữ lịch sử những giá trị đã từng được caller truyền vào method.
+`Parameter` is a **metadata object**, not the argument value passed during a method execution. Reflection lets you read the **declaration**; it does not automatically keep a history of values passed by callers to the method.
 
-### Thứ tự các tham số
+### Parameter Order
 
-Các phần tử trong `getParameters()` tương ứng với danh sách tham số mà reflection nhìn thấy ở executable. Phần lớn methods thông thường phản ánh đúng danh sách trong source. Tuy nhiên, compiler có thể tạo tham số **implicit/synthetic** ở một số loại constructor hoặc cấu trúc ngôn ngữ, nên đừng áp đặt rằng mọi tham số đều được tác giả viết tường minh.
+The elements in `getParameters()` correspond to the parameter list that reflection sees on the executable. Most regular methods reflect the exact list in source. However, the compiler can generate **implicit/synthetic** parameters in certain constructors or language constructs, so do not assume every parameter was explicitly written by the author.
 
-Đặc biệt khi viết framework hỗ trợ nhiều dạng class, hãy kiểm tra `isImplicit()`, `isSynthetic()`, tên, modifier và cách compiler đã sinh class file. Không quyết định hành vi chỉ dựa vào chỉ số `0` nếu constructor còn có tham số compiler-generated.
+Especially when writing a framework that supports many kinds of classes, check `isImplicit()`, `isSynthetic()`, names, modifiers, and how the compiler generated the class file. Do not decide behavior based solely on index `0` if a constructor can have compiler-generated parameters.
 
-## 5. Tên tham số: vì sao cần javac -parameters?
+## 5. Parameter Names: Why Is `javac -parameters` Needed?
 
-Ví dụ source code:
+Example source code:
 
 ~~~java
 public void register(String username, int retries) {
 }
 ~~~
 
-Nếu muốn reflection lấy được tên **`username`** và **`retries`**, biên dịch bằng:
+If you want reflection to retrieve the names **`username`** and **`retries`**, compile with:
 
 ~~~bash
 javac -parameters --release 17 Sample.java
 ~~~
 
-Cờ `-parameters` yêu cầu javac ghi metadata tên tham số vào class file để `Parameter` có thể đọc khi chạy.
+The `-parameters` flag instructs `javac` to write parameter name metadata into the class file so `Parameter` can read it at runtime.
 
-Khi đọc:
+When reading:
 
 ~~~java
 for (Parameter p : method.getParameters()) {
@@ -243,25 +243,25 @@ for (Parameter p : method.getParameters()) {
 }
 ~~~
 
-Với build đã giữ metadata tên, tên phản chiếu có thể là `username` và `retries`, đồng thời `isNamePresent()` là `true` cho các tham số tương ứng.
+With a build that preserves name metadata, the reflected names can be `username` and `retries`, and `isNamePresent()` is `true` for the corresponding parameters.
 
-Nếu **không** có metadata tên, reflection có thể trả tên do runtime tổng hợp như `arg0`, `arg1` và `isNamePresent()` là `false`. Những tên tổng hợp này không phải API contract để xác định quy tắc nghiệp vụ.
+If name metadata is **not** present, reflection may return runtime-synthesized names such as `arg0` and `arg1`, and `isNamePresent()` is `false`. These synthesized names are not an API contract for determining business rules.
 
-**Cần phân biệt:**
-- `-parameters` lưu tên tham số cho reflection.
-- Thông tin debug như `-g` không thay thế `MethodParameters` metadata mà `Parameter.isNamePresent()` dùng. Đừng coi tên hiện trong IDE/debugger là bảo đảm tên cũng hiện qua API reflection.
-- Cờ `-parameters` phải được cấu hình **ở build thật**, bao gồm Maven/Gradle hoặc trình biên dịch dùng trên CI, không chỉ ở một lệnh chạy thử tại máy phát triển.
-- Nếu class được tạo bởi compiler khác, bytecode transformer hay code generation, cần kiểm tra metadata sau build; không mặc định trạng thái giống javac.
+**Important distinctions:**
+- `-parameters` stores parameter names for reflection.
+- Debug information such as `-g` does not replace the `MethodParameters` metadata used by `Parameter.isNamePresent()`. Do not treat names shown in an IDE/debugger as a guarantee that names also appear via the reflection API.
+- The `-parameters` flag must be configured **in the actual build**, including Maven/Gradle or the compiler used on CI, not just in a one-off test command on a developer machine.
+- If a class is produced by another compiler, bytecode transformer, or code generator, verify metadata after the build; do not assume identical behavior to `javac`.
 
-### Tên tham số không phải quy tắc xác thực
+### Parameter Names Are Not Validation Rules
 
-Có tên `username` không khiến Java tự yêu cầu dữ liệu phải là username hợp lệ; `retries` không tự kiểm tra lớn hơn 0. Tên tham số chỉ là **metadata**, còn validation phụ thuộc logic hoặc framework xử lý nó.
+Having a parameter named `username` does not make Java automatically require the data to be a valid username; `retries` does not automatically check that it is greater than 0. A parameter name is just **metadata**, while validation depends on the logic or framework processing it.
 
-Một API có thể chọn dựa vào annotation hoặc cấu hình rõ ràng thay vì tên tham số nếu cần ổn định trước việc refactor/obfuscation. Việc đổi tên `username` có thể làm hệ thống dựa vào tên bị ảnh hưởng, nên cần tài liệu hóa contract.
+An API may choose to rely on annotations or explicit configuration instead of parameter names if it needs stability against refactoring or obfuscation. Renaming `username` can affect name-based systems, so the contract should be documented.
 
-## 6. Ví dụ đơn giản: cùng một bộ đọc metadata cho Method và Constructor
+## 6. Simple Example: One Metadata Reader for Both Method and Constructor
 
-Thay vì hai hàm độc lập:
+Instead of two separate functions:
 
 ~~~java
 static void inspectMethod(Method method) {
@@ -273,7 +273,7 @@ static void inspectConstructor(Constructor<?> constructor) {
 }
 ~~~
 
-có thể dùng **một** hàm nhận `Executable`:
+you can use **one** function accepting `Executable`:
 
 ~~~java
 static void inspect(Executable executable) {
@@ -284,34 +284,34 @@ static void inspect(Executable executable) {
 }
 ~~~
 
-Gọi:
+Calling it:
 
 ~~~java
 inspect(SomeClass.class.getDeclaredMethod("run", String.class));
 inspect(SomeClass.class.getDeclaredConstructor(String.class));
 ~~~
 
-Các đoạn trên là **mã minh họa giả định `SomeClass` có đúng hai thành phần**, cần import và xử lý `NoSuchMethodException`. Ý chính là **polymorphism ở tầng reflection**: caller có thể đưa `Method` hoặc `Constructor<?>` và code dùng chung vẫn hoạt động.
+The snippets above are **illustrative code assuming `SomeClass` has those exact two members**, requiring imports and handling `NoSuchMethodException`. The key point is **polymorphism at the reflection layer**: a caller can pass either a `Method` or a `Constructor<?>` and the shared code still works.
 
-### Khi nào phải quay về lớp con cụ thể?
+### When Must You Drop Down to the Specific Subclass?
 
-`Executable` không cung cấp một thao tác chung tên `execute` để thay thế hai cơ chế khác nhau. Khi muốn gọi:
+`Executable` does not provide a common `execute` operation to replace two different mechanisms. When you want to call a method:
 
 ~~~java
 Object result = method.invoke(receiver, args);
 ~~~
 
-khi muốn tạo đối tượng:
+when you want to instantiate an object:
 
 ~~~java
 Object instance = constructor.newInstance(args);
 ~~~
 
-Hai API này **thuộc hai lớp con khác nhau**. Nếu code nhận một `Executable` bất kỳ và cần thực thi, nó phải phân biệt `instanceof Method` và `instanceof Constructor<?>`, kiểm tra quyền truy cập và xử lý exception theo đúng trường hợp.
+These two APIs **belong to two different subclasses**. If code receives an arbitrary `Executable` and needs to execute it, it must distinguish `instanceof Method` and `instanceof Constructor<?>`, check accessibility, and handle exceptions appropriately for each case.
 
-## 7. Annotation trên declaration khác annotation trên type use
+## 7. Declaration Annotations vs. Type-Use Annotations
 
-Đây là một phân biệt rất quan trọng của Java Reflection hiện đại. Xem hai annotation:
+This is a very important distinction in modern Java Reflection. Consider these two annotations:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -332,7 +332,7 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Một method có thể viết:
+A method can be written as:
 
 ~~~java
 void send(
@@ -341,7 +341,7 @@ void send(
 }
 ~~~
 
-`@NamedInput` nằm ở **parameter declaration**. `@TaggedType` nằm ở **type use `String`**. Hai loại metadata có thể được đọc qua các API khác nhau.
+`@NamedInput` is on the **parameter declaration**. `@TaggedType` is on the **type use `String`**. The two kinds of metadata can be read through different APIs.
 
 ~~~java
 Parameter parameter = method.getParameters()[0];
@@ -351,7 +351,7 @@ TaggedType tag = parameter.getAnnotatedType()
                           .getAnnotation(TaggedType.class);
 ~~~
 
-Tương đương ở cấp `Executable`:
+Equivalent at the `Executable` level:
 
 ~~~java
 java.lang.annotation.Annotation[][] declarations =
@@ -361,23 +361,23 @@ AnnotatedType[] annotatedTypes =
         executable.getAnnotatedParameterTypes();
 ~~~
 
-**Không giả định** annotation target `TYPE_USE` sẽ xuất hiện khi gọi `parameter.getAnnotation(...)` trên parameter declaration, hoặc annotation target `PARAMETER` sẽ xuất hiện trong `getAnnotatedType()`. Nếu framework hỗ trợ cả hai, nó cần đọc đúng vị trí.
+**Do not assume** an annotation targeting `TYPE_USE` will appear when calling `parameter.getAnnotation(...)` on the parameter declaration, or that an annotation targeting `PARAMETER` will appear in `getAnnotatedType()`. If a framework supports both, it needs to read the right location.
 
-### @Retention quyết định khả năng đọc runtime
+### `@Retention` Determines Runtime Visibility
 
-Nếu annotation cần được lấy qua `getAnnotation(...)` lúc chạy, nó thường phải có:
+If an annotation needs to be retrieved via `getAnnotation(...)` at runtime, it usually must have:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
 ~~~
 
-Mặc định retention là `CLASS` nếu không khai báo. `CLASS` không bảo đảm annotation xuất hiện qua reflection runtime chuẩn. `RUNTIME` cho phép đọc metadata nhưng **không tự chạy validation**.
+The default retention is `CLASS` if omitted. `CLASS` does not guarantee the annotation is exposed through standard runtime reflection. `RUNTIME` allows reading the metadata, but **does not automatically run validation**.
 
-Ví dụ một marker `@NonNull` chỉ được định nghĩa bằng `@Target(TYPE_USE)` không tự khiến javac cấm null; cần checker hoặc logic thực thi hợp đồng.
+For example, a marker `@NonNull` defined only with `@Target(TYPE_USE)` does not automatically make `javac` forbid null; a checker or contract-enforcing logic is needed.
 
-## 8. Kiểu tham số: raw, generic, annotated
+## 8. Parameter Types: Raw, Generic, and Annotated
 
-Giả sử:
+Suppose:
 
 ~~~java
 class Handler {
@@ -387,7 +387,7 @@ class Handler {
 }
 ~~~
 
-Với method `process`:
+For the method `process`:
 
 ~~~java
 Executable executable =
@@ -395,9 +395,9 @@ Executable executable =
                 "process", java.util.List.class);
 ~~~
 
-Ba góc nhìn:
+Three perspectives:
 
-**1. Kiểu Class sau erasure**
+**1. Class type after erasure**
 
 ~~~java
 Class<?> raw =
@@ -406,23 +406,23 @@ Class<?> raw =
 // raw == java.util.List.class
 ~~~
 
-**2. Kiểu generic**
+**2. Generic type**
 
 ~~~java
 java.lang.reflect.Type type =
         executable.getGenericParameterTypes()[0];
 
-// type có thể là ParameterizedType cho List<String>
+// type may be a ParameterizedType for List<String>
 ~~~
 
-**3. Kiểu có type annotations**
+**3. Type with type annotations**
 
 ~~~java
 AnnotatedType annotated =
         executable.getAnnotatedParameterTypes()[0];
 ~~~
 
-Nếu muốn đọc metadata bên trong `List<@TaggedType String>`, khi annotated type là `AnnotatedParameterizedType`:
+If you want to read metadata inside `List<@TaggedType String>`, when the annotated type is `AnnotatedParameterizedType`:
 
 ~~~java
 java.lang.reflect.AnnotatedParameterizedType listType =
@@ -432,13 +432,13 @@ AnnotatedType element =
         listType.getAnnotatedActualTypeArguments()[0];
 ~~~
 
-`element.getAnnotation(TaggedType.class)` lấy annotation ở **kiểu String** bên trong danh sách. Đây là lý do `AnnotatedType` không thể bị thay thế bằng `Class<?>` trong mọi tool.
+`element.getAnnotation(TaggedType.class)` retrieves the annotation on the **String type** inside the list. This is why `AnnotatedType` cannot be replaced by `Class<?>` in every tool.
 
-## 9. Generic method và type parameters của Executable
+## 9. Generic Methods and Type Parameters of an Executable
 
-`Executable.getTypeParameters()` trả về các **type parameters do chính method hoặc constructor khai báo**, chứ không mặc nhiên gồm mọi type parameter của class bao ngoài.
+`Executable.getTypeParameters()` returns the **type parameters declared by the method or constructor itself**, not automatically every type parameter of the enclosing class.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Tools {
@@ -459,19 +459,19 @@ java.lang.reflect.TypeVariable<?>[] vars =
         identity.getTypeParameters();
 ~~~
 
-`vars.length` là `1` và `vars[0].getName()` là `"T"`. `getParameterTypes()[0]` là `Number.class` do erasure của `T extends Number`.
+`vars.length` is `1` and `vars[0].getName()` is `"T"`. `getParameterTypes()[0]` is `Number.class` due to erasure of `T extends Number`.
 
-Nếu class `Box<T>` có method không khai báo generic type parameters riêng, `method.getTypeParameters()` có thể rỗng dù method dùng type variable `T` của class. Khi cần type parameters của **class**, hãy đọc `Box.class.getTypeParameters()`.
+If a class `Box<T>` has a method that does not declare its own generic type parameters, `method.getTypeParameters()` may be empty even though the method uses the class's type variable `T`. When you need the **class's** type parameters, read `Box.class.getTypeParameters()`.
 
-### Generic exception types
+### Generic Exception Types
 
-Generic methods có thể khai báo type variables trong throws clause khi phù hợp các giới hạn của Java. `getGenericExceptionTypes()` giữ cấu trúc `Type`, còn `getExceptionTypes()` đưa về `Class<?>` sau erasure. Nếu có annotation trên exception types, `getAnnotatedExceptionTypes()` cho truy cập type-use metadata.
+Generic methods can declare type variables in their `throws` clause within Java's rules. `getGenericExceptionTypes()` preserves the `Type` structure, while `getExceptionTypes()` reduces them to `Class<?>` after erasure. If there are annotations on exception types, `getAnnotatedExceptionTypes()` provides access to type-use metadata.
 
-**Tài liệu hóa** khác biệt này quan trọng nếu framework cần công bố generic API signatures thay vì chỉ xử lý runtime classes.
+**Documenting** this difference is important if a framework needs to publish generic API signatures rather than only processing runtime classes.
 
-## 10. Varargs: vẫn là array trong metadata
+## 10. Varargs: Still an Array in Metadata
 
-Ví dụ:
+Example:
 
 ~~~java
 public String combine(String... parts) {
@@ -479,13 +479,13 @@ public String combine(String... parts) {
 }
 ~~~
 
-Trong source, caller có thể gọi `combine("a", "b")`, nhưng ở reflection:
+In source, a caller can invoke `combine("a", "b")`, but in reflection:
 
-- `Executable.isVarArgs()` trả `true`.
-- `getParameterTypes()` chứa một kiểu tham số cuối là `String[].class`.
-- `getParameters()[lastIndex].isVarArgs()` cho biết tham số cuối ấy có là varargs parameter không.
+- `Executable.isVarArgs()` returns `true`.
+- `getParameterTypes()` contains a final parameter type of `String[].class`.
+- `getParameters()[lastIndex].isVarArgs()` indicates whether that final parameter is a varargs parameter.
 
-Để lookup:
+To look it up:
 
 ~~~java
 Method combine =
@@ -493,44 +493,44 @@ Method combine =
                 "combine", String[].class);
 ~~~
 
-Đừng viết `getDeclaredMethod("combine", String.class)` chỉ vì lúc gọi thường truyền một chuỗi. Phản chiếu dùng **chữ ký của phương thức sau biên dịch**.
+Do not write `getDeclaredMethod("combine", String.class)` just because callers usually pass a single string. Reflection uses the **post-compilation method signature**.
 
-### Gọi varargs method qua Method.invoke
+### Invoking a Varargs Method via `Method.invoke`
 
-`Method.invoke(Object receiver, Object... args)` bản thân nó có `Object... args`. Vì thế, để truyền một **mảng String như một đối số duy nhất của phương thức đích**, có thể viết:
+`Method.invoke(Object receiver, Object... args)` itself takes `Object... args`. Therefore, to pass a **`String` array as a single argument to the target method**, you can write:
 
 ~~~java
 Object result = combine.invoke(
         receiver, (Object) new String[]{"a", "b"});
 ~~~
 
-Đây là **mã minh họa** với `combine` là `Method` và `receiver` là đối tượng phù hợp. Cast mảng thành `Object` giúp phân biệt mảng cần truyền làm **một argument** cho target method với varargs của chính `Method.invoke`.
+This is **illustrative code** with `combine` as a `Method` and `receiver` as an appropriate target object. Casting the array to `Object` distinguishes the array meant as **one argument** for the target method from the varargs of `Method.invoke` itself.
 
-**Đừng coi reflective invoke là một overload resolver tự xử lý mọi varargs giống syntax Java bình thường**. Reflection dựa trên method đã được tìm và argument array; việc truyền sai hình dạng có thể gây `IllegalArgumentException`.
+**Do not treat reflective `invoke` as an overload resolver that automatically handles all varargs like normal Java syntax.** Reflection operates on an already-resolved method and argument array; passing the wrong shape can cause `IllegalArgumentException`.
 
-## 11. Tham số implicit và synthetic
+## 11. Implicit and Synthetic Parameters
 
-Đây là lý do một tool cần đọc metadata cẩn thận thay vì luôn tin rằng `getParameterCount()` bằng số tên tham số hiển thị trong source.
+This is why a tool needs to read metadata carefully instead of always assuming `getParameterCount()` equals the number of parameter names visible in source.
 
-- **Implicit parameter**: tham số được đưa vào trong mô hình method/constructor bởi cấu trúc ngôn ngữ, không nhất thiết được viết trong source như một formal parameter bình thường.
-- **Synthetic parameter**: tham số do compiler tạo, đánh dấu bằng thông tin synthetic.
-- `Parameter.isImplicit()`, `Parameter.isSynthetic()` được cung cấp để công cụ có thể phân biệt khi metadata thích hợp.
+- **Implicit parameter**: a parameter introduced into the method/constructor model by a language construct, not necessarily written in source as a normal formal parameter.
+- **Synthetic parameter**: a parameter generated by the compiler and marked with synthetic information.
+- `Parameter.isImplicit()` and `Parameter.isSynthetic()` are provided so tools can distinguish them when appropriate metadata is present.
 
-Các tình huống như **constructor của non-static inner class**, enum constructor hoặc lớp được compiler sinh ra có thể mang tham số không tương ứng 1-1 với danh sách source thông thường.
+Cases such as a **non-static inner class constructor**, enum constructors, or compiler-generated classes can carry parameters that do not correspond 1-to-1 with a normal source parameter list.
 
-Điểm thực tế:
+Practical points:
 
-1. Với constructor của **inner class không static**, compiler có thể phải truyền enclosing instance.
-2. Với **static nested class**, thường không có enclosing-instance argument như non-static inner class.
-3. Với **record**, tham số constructor có các quy tắc tên/modifier/metadata riêng từ các bản Java hỗ trợ records; cần kiểm tra API/bytecode cụ thể, không mặc định mọi constructor giống class thường.
-4. Các compiler, code generators và bytecode enhancers có thể thêm method/parameter synthetic.
-5. Nếu tool phụ thuộc vào **tên hoặc tính implicit/synthetic**, kiểm tra `isNamePresent()`, `isImplicit()`, `isSynthetic()` trên build thực tế.
+1. For a **non-static inner class** constructor, the compiler may need to pass the enclosing instance.
+2. For a **static nested class**, there is normally no enclosing-instance argument like a non-static inner class has.
+3. For a **record**, constructor parameters have their own name/modifier/metadata rules starting in Java versions that support records; inspect the specific API/bytecode rather than assuming every constructor behaves like a regular class.
+4. Compilers, code generators, and bytecode enhancers can add synthetic methods or parameters.
+5. If a tool depends on **names or implicit/synthetic status**, check `isNamePresent()`, `isImplicit()`, and `isSynthetic()` on the actual build.
 
-Không dùng ví dụ này để khuyến khích sửa bytecode theo giả định thủ công. Mục tiêu là đọc đúng dữ liệu thật do reflection báo về.
+Do not use this example as encouragement to manually patch bytecode based on assumptions. The goal is to accurately read the real data reported by reflection.
 
-## 12. Return type: điểm khác biệt giữa Method và Constructor
+## 12. Return Type: A Key Difference Between Method and Constructor
 
-`Method` có các API riêng:
+`Method` has its own APIs:
 
 ~~~java
 Class<?> returnType = method.getReturnType();
@@ -538,27 +538,27 @@ java.lang.reflect.Type genericResult =
         method.getGenericReturnType();
 ~~~
 
-`getReturnType()` trả `void.class` với method trả `void`; `getGenericReturnType()` phục vụ generic result types.
+`getReturnType()` returns `void.class` for a `void` method; `getGenericReturnType()` handles generic result types.
 
-Constructor **không** có return type theo cú pháp khai báo của Java, vì nhiệm vụ của nó là khởi tạo instance. Khi muốn nhận instance từ reflection:
+A constructor **does not** have a return type in Java declaration syntax, because its job is to initialize an instance. When you want to obtain an instance via reflection:
 
 ~~~java
 Object instance = constructor.newInstance(arguments);
 ~~~
 
-Không viết `constructor.getReturnType()` như cách gọi `Method.getReturnType()` vì đây **không** là API chung mà `Executable` cho phép.
+Do not write `constructor.getReturnType()` the way you call `Method.getReturnType()`, because that is **not** a common API exposed on `Executable`.
 
-`Executable` có các API annotated-type chung (ví dụ `getAnnotatedReturnType()`), nhưng **đừng vì có một phương thức tên chung mà suy ra constructor có return type khai báo như method**. Khi viết công cụ xử lý return-value contract, thường cần phân biệt `Method` và `Constructor<?>` theo ý nghĩa thực tế.
+`Executable` has common annotated-type APIs (such as `getAnnotatedReturnType()`), but **do not infer from the presence of a shared method name that a constructor has a declared return type like a method**. When writing tools that process return-value contracts, you usually need to distinguish `Method` and `Constructor<?>` semantically.
 
-### getAnnotatedReceiverType
+### `getAnnotatedReceiverType`
 
-`Executable.getAnnotatedReceiverType()` cho phép truy vấn type-use metadata của **receiver** khi có receiver phù hợp. Trong nhiều static methods, kết quả có thể là `null` vì không có receiver instance.
+`Executable.getAnnotatedReceiverType()` lets you query type-use metadata of the **receiver** when an applicable receiver exists. In many static methods, the result may be `null` because there is no receiver instance.
 
-Đây là góc cạnh hữu ích cho static analyzers. Không nhầm receiver type với **tham số đầu tiên thông thường** và không tự giả định mọi method đều có receiver annotation. Khi code cần xử lý receiver metadata, phải kiểm tra `null`.
+This is a useful corner case for static analyzers. Do not confuse the receiver type with the **first regular parameter**, and do not assume every method has receiver annotations. Code handling receiver metadata must check for `null`.
 
-## 13. Modifier, declaring class và tên executable
+## 13. Modifiers, Declaring Class, and Executable Name
 
-`Executable.getModifiers()` trả bitmask. Dùng `java.lang.reflect.Modifier` để diễn giải:
+`Executable.getModifiers()` returns a bitmask. Use `java.lang.reflect.Modifier` to interpret it:
 
 ~~~java
 int flags = executable.getModifiers();
@@ -567,25 +567,25 @@ boolean isPublic = Modifier.isPublic(flags);
 boolean isStatic = Modifier.isStatic(flags);
 ~~~
 
-Các phương thức này không phải validation của nghiệp vụ. Modifier chỉ cho biết thuộc tính của declaration theo ngôn ngữ/bytecode.
+These methods are not business validation. Modifiers only describe properties of the declaration according to the language/bytecode.
 
-`getDeclaringClass()` trả class/interface sở hữu declaration:
+`getDeclaringClass()` returns the class or interface that owns the declaration:
 
 ~~~java
 Class<?> owner = executable.getDeclaringClass();
 ~~~
 
-Nếu bạn lấy một inherited public method qua reflection trên lớp con, **declaring class có thể là superclass/interface**. Không mặc định owner luôn là class bạn gọi `getMethod(...)` trên đó.
+If you obtain an inherited public method via reflection on a subclass, **the declaring class may be a superclass or interface**. Do not assume the owner is always the class on which you called `getMethod(...)`.
 
-Đối với `getName()`:
-- `Method.getName()` là tên method, như `"save"`.
-- `Constructor.getName()` mô tả tên của declaring class theo hợp đồng reflection, không phải method tên `"<init>"` dùng như một public Java source identifier.
+For `getName()`:
+- `Method.getName()` is the method name, such as `"save"`.
+- `Constructor.getName()` describes the declaring class's name per the reflection contract, not a method named `"<init>"` used as a public Java source identifier.
 
-**Không parse `toString()` / `toGenericString()` để lấy parameter names, modifiers hay generic types.** Các API cấu trúc riêng ít lỗi hơn và rõ ràng hơn.
+**Do not parse `toString()` / `toGenericString()` to extract parameter names, modifiers, or generic types.** Dedicated structured APIs are less error-prone and clearer.
 
-## 14. Chương trình Java 17+ hoàn chỉnh: cùng API cho method và constructor
+## 14. Complete Java 17+ Program: Same API for Method and Constructor
 
-Tạo tệp **`ExecutableMetadataDemo.java`**:
+Create the file **`ExecutableMetadataDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -697,14 +697,14 @@ public class ExecutableMetadataDemo {
 }
 ~~~
 
-Biên dịch bằng JDK 17 hoặc bản mới hơn có hỗ trợ `--release 17` và **bật lưu tên tham số**:
+Compile with JDK 17 or newer supporting `--release 17` and **enable parameter name retention**:
 
 ~~~bash
 javac --release 17 -parameters ExecutableMetadataDemo.java
 java ExecutableMetadataDemo
 ~~~
 
-**Stdout chính xác khi biên dịch với `-parameters`:**
+**Exact stdout when compiled with `-parameters`:**
 
 ~~~text
 kind=constructor
@@ -724,30 +724,30 @@ last-varargs=true
 invoke=order=Lan:6
 ~~~
 
-### Kiểm tra vì sao ví dụ biên dịch/chạy đúng
+### Checking Why the Example Compiles and Runs Correctly
 
-1. `Order` là **static nested class**, nên constructor được khai báo `Order(String,int)` và có thể lookup bằng đúng hai `Class<?>`; không có enclosing-instance argument bắt buộc như non-static inner class.
-2. `@Label` có `RUNTIME` retention và `PARAMETER` target, vì vậy `Parameter.getAnnotation(Label.class)` trả marker ở hai tham số được đánh dấu.
-3. `-parameters` làm compiler ghi tên `customer`, `quantity`, `prefix`, `multiplier`; `isNamePresent()` là `true` khi metadata tên được giữ.
-4. `summarize(String,int)` trả `String`, nên `getReturnType().getSimpleName()` là `String`.
-5. `identity` khai báo type parameter `<T extends Number>`; `getTypeParameters()[0].getName()` là `T`. Khi dùng `getDeclaredMethod`, tham số bị erasure thành `Number.class`.
-6. `Modifier.isStatic(...)` trả `true` cho `identity`.
-7. `join(String... parts)` là varargs; reflection thấy một tham số mảng `String[]`. `join.isVarArgs()` và `getParameters()[0].isVarArgs()` đều `true`.
-8. `constructor.newInstance("Lan", 3)` tạo `Order`; `summarize.invoke(order, "order=", 2)` tạo chuỗi `"order=Lan:6"`.
-9. `main` khai báo `throws ReflectiveOperationException`, là superclass của các checked exceptions reflection phù hợp trong đoạn code (`NoSuchMethodException`, `InstantiationException`, `IllegalAccessException`, `InvocationTargetException`). `summarize` và constructor ở đây **không khai báo thêm checked exception nghiệp vụ** cần xử lý.
+1. `Order` is a **static nested class**, so its constructor is declared as `Order(String,int)` and can be looked up with those exact two `Class<?>` objects; there is no mandatory enclosing-instance argument as with a non-static inner class.
+2. `@Label` has `RUNTIME` retention and `PARAMETER` target, so `Parameter.getAnnotation(Label.class)` returns the marker on the two annotated parameters.
+3. `-parameters` causes the compiler to record the names `customer`, `quantity`, `prefix`, and `multiplier`; `isNamePresent()` is `true` when name metadata is retained.
+4. `summarize(String,int)` returns `String`, so `getReturnType().getSimpleName()` is `String`.
+5. `identity` declares the type parameter `<T extends Number>`; `getTypeParameters()[0].getName()` is `T`. When using `getDeclaredMethod`, the parameter is erased to `Number.class`.
+6. `Modifier.isStatic(...)` returns `true` for `identity`.
+7. `join(String... parts)` is varargs; reflection sees a single `String[]` array parameter. `join.isVarArgs()` and `getParameters()[0].isVarArgs()` are both `true`.
+8. `constructor.newInstance("Lan", 3)` creates an `Order`; `summarize.invoke(order, "order=", 2)` produces `"order=Lan:6"`.
+9. `main` declares `throws ReflectiveOperationException`, which is the superclass of the relevant checked reflection exceptions in this snippet (`NoSuchMethodException`, `InstantiationException`, `IllegalAccessException`, `InvocationTargetException`). Neither `summarize` nor the constructor here **declares any additional business checked exceptions** to handle.
 
-**Lưu ý:** Nếu bạn bỏ `-parameters` khi biên dịch, phần in **tên tham số** và `named` sẽ đổi theo metadata thực có; ví dụ không còn cam kết stdout bên trên. Dùng đúng lệnh biên dịch đã nêu khi muốn so sánh nguyên văn.
+**Note:** If you omit `-parameters` when compiling, the printed **parameter names** and `named` values will change according to the actual metadata present; the example no longer guarantees the stdout above. Use the exact compile command shown when comparing output verbatim.
 
-### Bài học từ ví dụ
+### Lessons from the Example
 
-`inspect(Executable executable)` dùng chung cho constructor và method, nhưng phần thực thi vẫn tách:
+`inspect(Executable executable)` is shared by both the constructor and the method, yet execution remains separate:
 
-- `constructor.newInstance(...)` tạo object.
-- `summarize.invoke(...)` gọi method đã tìm trên instance đó.
+- `constructor.newInstance(...)` creates an object.
+- `summarize.invoke(...)` invokes the looked-up method on that instance.
 
-Khi cần introspection, `Executable` giảm mã lặp; khi cần gọi cụ thể, phải dùng đúng loại `Method` hoặc `Constructor<?>`.
+For introspection, `Executable` reduces code duplication; for actual invocation, you must use the specific `Method` or `Constructor<?>` type.
 
-## 15. Invocation và xử lý ngoại lệ
+## 15. Invocation and Exception Handling
 
 Method invocation:
 
@@ -761,70 +761,70 @@ Constructor invocation:
 Object created = constructor.newInstance(arguments);
 ~~~
 
-Hai thao tác đều chịu kiểm tra kiểu, quyền truy cập và exception. Một số lỗi thường gặp:
+Both operations are subject to type checks, access checks, and exceptions. Common errors:
 
-| Tình huống | Ngoại lệ / ý nghĩa |
+| Situation | Exception / Meaning |
 | --- | --- |
-| Không tìm đúng chữ ký | `NoSuchMethodException` tại lookup |
-| Không được phép truy cập | `IllegalAccessException` trong những trường hợp tương ứng |
-| Truyền sai số lượng/kiểu argument | `IllegalArgumentException` |
-| Method/constructor được gọi ném exception | Có thể được bọc trong `InvocationTargetException` |
-| Constructor thuộc abstract class | Không thể tạo instance kiểu abstract; `InstantiationException` có thể phát sinh trong trường hợp phù hợp |
-| Cố mở truy cập thành phần bị module hạn chế | Có thể gặp `InaccessibleObjectException` hoặc không thể mở accessibility |
+| Signature not found | `NoSuchMethodException` during lookup |
+| Access not permitted | `IllegalAccessException` in applicable cases |
+| Wrong argument count or types | `IllegalArgumentException` |
+| Invoked method/constructor throws an exception | May be wrapped in `InvocationTargetException` |
+| Constructor belongs to an abstract class | Cannot instantiate an abstract type; `InstantiationException` may be thrown in applicable cases |
+| Attempting to open access to a module-restricted member | May throw `InaccessibleObjectException` or fail to open accessibility |
 
-**Quan trọng:** `InvocationTargetException` mang exception của code **bên trong method/constructor đang được gọi**. Một lệnh gọi thành công về mặt reflection có thể vẫn thất bại vì logic được gọi ném exception. Khi debug, kiểm tra `getCause()` của wrapper thay vì chỉ log tên `InvocationTargetException`.
+**Important:** `InvocationTargetException` carries the exception thrown by the code **inside the invoked method or constructor**. A call that succeeds at the reflection layer can still fail because the invoked logic threw an exception. When debugging, inspect `getCause()` on the wrapper instead of only logging `InvocationTargetException`.
 
-### Cẩn trọng với accessible members và Java modules
+### Caution with Accessible Members and Java Modules
 
-Kể từ Java 9, JPMS (Java Platform Module System) tạo thêm quy tắc đóng gói mạnh cho modules. Việc dùng `setAccessible(true)` hoặc `trySetAccessible()` không phải giấy phép vượt mọi ranh giới module. Truy cập sâu vào các thành phần non-public của thư viện/JDK có thể bị từ chối nếu package không được mở thích hợp.
+Since Java 9, JPMS (Java Platform Module System) enforces strong encapsulation rules for modules. Calling `setAccessible(true)` or `trySetAccessible()` is not a pass to cross every module boundary. Deep reflection into non-public members of libraries or the JDK can be rejected if the package is not appropriately opened.
 
-Trong framework hiện đại, nên:
-- Ưu tiên public API khi có thể.
-- Tránh dựa vào internal JDK APIs.
-- Nếu cần reflection sâu, hiểu `exports`/`opens` của module chứa package liên quan.
-- Hạn chế dùng các command-line flags mở toàn bộ modules mà không có lý do rõ ràng và biện pháp kiểm soát.
-- Dùng `MethodHandles` khi phù hợp kiến trúc/performance, nhưng vẫn tôn trọng quy tắc access control.
+In modern frameworks, you should:
+- Prefer public APIs whenever possible.
+- Avoid depending on internal JDK APIs.
+- If deep reflection is necessary, understand `exports`/`opens` for the module containing the relevant package.
+- Avoid using command-line flags that open all modules without clear justification and controls.
+- Use `MethodHandles` where appropriate for architecture/performance, while still respecting access control rules.
 
-Reflection cần quản lý quyền truy cập như một phần của API design, không phải một cơ chế mặc định bỏ kiểm tra bảo mật của Java.
+Reflection should manage access permissions as part of API design, not as a default mechanism to bypass Java's security checks.
 
-## 16. Executable metadata trong framework thực tế
+## 16. Executable Metadata in Real-World Frameworks
 
-### A. Router / dependency injection
+### A. Router / Dependency Injection
 
-Một framework cần:
-1. Tìm constructor phù hợp.
-2. Đọc `Parameter[]` của constructor.
-3. Kiểm tra annotation như `@Named`, `@Qualifier` trên **declarations**.
-4. Đọc kiểu/generic type của tham số để xác định dependency.
-5. Xác định chính sách khi tên param không có do thiếu `-parameters`.
-6. Tạo instance bằng một cơ chế invocation phù hợp, xử lý lỗi có ngữ cảnh.
+A framework needs to:
+1. Locate the appropriate constructor.
+2. Read `Parameter[]` of the constructor.
+3. Inspect annotations such as `@Named` or `@Qualifier` on **declarations**.
+4. Read the parameter's raw/generic type to determine the dependency.
+5. Define a policy when parameter names are absent due to missing `-parameters`.
+6. Create the instance via an appropriate invocation mechanism with contextual error handling.
 
-`Executable` giúp framework sử dụng một pipeline đọc tham số chung cho cả constructor injection và method injection, nhưng việc **resolve dependency** là hành vi của framework, không tự có trong JDK.
+`Executable` lets a framework use one shared parameter-reading pipeline for both constructor injection and method injection, while **dependency resolution** itself is framework behavior, not built into the JDK.
 
-### B. HTTP endpoint / RPC
+### B. HTTP Endpoint / RPC
 
-Một hệ thống có thể đọc metadata method parameters để ánh xạ route/query/body. Cần phân biệt:
-- Tên tham số source (có thể thiếu).
-- Annotation `@PathVariable`/`@RequestParam` của một framework cụ thể.
-- Type argument như `List<Order>`.
-- Validation annotation có được runtime processor xử lý không.
+A system may inspect method parameter metadata to map routes, query params, or bodies. You must distinguish:
+- Source parameter names (which may be missing).
+- Framework-specific annotations like `@PathVariable`/`@RequestParam`.
+- Type arguments such as `List<Order>`.
+- Whether validation annotations are actually processed by a runtime processor.
 
-Không tự suy rằng một annotation giống tên trong framework khác sẽ có cùng ý nghĩa; package, version và contract của thư viện mới quyết định điều đó.
+Do not assume an annotation with the same name in a different framework carries the same meaning; the library's package, version, and contract determine that.
 
-### C. Công cụ tài liệu hóa API
+### C. API Documentation Tools
 
-Một doc generator có thể in:
+A doc generator can output:
 - `getDeclaringClass()`, `getName()`.
-- Kiểu generic/annotation của tham số.
-- Modifier và exceptions.
-- Sự khác nhau giữa methods và constructors.
-- Tên tham số nếu đã lưu.
+- Generic types and annotations of parameters.
+- Modifiers and exceptions.
+- Differences between methods and constructors.
+- Parameter names if stored.
 
-Nếu chỉ in `toGenericString()` rồi dùng regex parse lại để tìm kiểu, bạn đã bỏ qua những API cấu trúc Java cung cấp.
+If you only print `toGenericString()` and use regex to parse out types, you are bypassing the structured APIs Java already provides.
 
-### D. Unit tests cho metadata
+### D. Unit Tests for Metadata
 
-Một test có thể xác nhận `-parameters` được bật:
+A test can verify `-parameters` is enabled:
 
 ~~~java
 Method method =
@@ -839,92 +839,92 @@ if (!p.isNamePresent()) {
 }
 ~~~
 
-Đây là **mã minh họa**: cần `Service.execute(String)` và xử lý lookup exception trong test. Nếu một framework phụ thuộc vào tên thật, test trên artifact/build thật giúp phát hiện sai cấu hình sớm.
+This is **illustrative code**: it requires `Service.execute(String)` and handling lookup exceptions in the test. If a framework relies on real names, testing the actual built artifact catches misconfigurations early.
 
-## 17. Những hiểu nhầm dễ gây lỗi
+## 17. Common Misconceptions That Cause Bugs
 
-1. **“Executable có phương thức invoke chung.”** Không; dùng `Method.invoke` hoặc `Constructor.newInstance`.
-2. **“Method và constructor giống hệt nhau vì cùng kế thừa Executable.”** Chúng có metadata chung, nhưng khác ý nghĩa, lookup và invocation.
-3. **“getParameterTypes trả đầy đủ generic.”** Không; nó trả `Class<?>[]` sau erasure. Xem `getGenericParameterTypes()` khi cần.
-4. **“Reflection luôn thấy tên tham số trong source.”** Không; phụ thuộc class file metadata, thường cần `javac -parameters`.
-5. **“Có debug symbols thì isNamePresent phải true.”** Không; debug local variable tables không thay thế `MethodParameters` metadata.
-6. **“Parameter là đối số runtime.”** Không; nó mô tả khai báo, không giữ giá trị đã truyền trong lời gọi.
-7. **“getParameterCount luôn bằng số tham số nhìn thấy trong source.”** Không tuyệt đối; có implicit/synthetic parameters ở một số trường hợp.
-8. **“Constructor non-static inner class không có tham số bổ sung.”** Có thể cần enclosing-instance argument.
-9. **“Method varargs nhận mỗi phần tử reflection như một tham số riêng.”** Không; tham số varargs biểu diễn thành mảng trong signature.
-10. **“getDeclaredMethod(..., String.class) tìm được method nhận List<String>.”** Không; lookup dùng `List.class` cho generic List parameter.
-11. **“Annotation trên kiểu tham số và annotation trên declaration là một.”** Không; API đọc khác nhau.
-12. **“@Retention(RUNTIME) tự chạy validation.”** Không; nó chỉ giữ metadata cho runtime đọc.
-13. **“setAccessible(true) vượt được mọi module boundary.”** Không; JPMS có ràng buộc truy cập.
-14. **“getDeclaredMethods có thứ tự như source.”** Không có bảo đảm sắp xếp như vậy.
-15. **“Đọc Method.getReturnType trực tiếp trên Executable.”** Không; `getReturnType()` là API của `Method`.
-16. **“getTypeParameters() của method luôn bao gồm type parameters của class.”** Không; hai tập khai báo khác nhau.
-17. **“Lỗi trong method được invoke đi ra nguyên dạng.”** Có thể bị bọc trong `InvocationTargetException`.
-18. **“Reflection tự kiểm tra nghiệp vụ dựa vào tên, annotation.”** Không; cần validation/checker/framework đã được triển khai.
+1. **"Executable has a shared `invoke` method."** No; use `Method.invoke` or `Constructor.newInstance`.
+2. **"Methods and constructors are identical because both extend `Executable`."** They share metadata, but differ in semantics, lookup, and invocation.
+3. **"`getParameterTypes` returns full generics."** No; it returns `Class<?>[]` after erasure. Use `getGenericParameterTypes()` when needed.
+4. **"Reflection always sees source parameter names."** No; it depends on class-file metadata, typically requiring `javac -parameters`.
+5. **"If debug symbols exist, `isNamePresent` must be true."** No; debug local variable tables do not replace `MethodParameters` metadata.
+6. **"`Parameter` is a runtime argument."** No; it describes the declaration, not values passed during a call.
+7. **"`getParameterCount` always equals the number of parameters visible in source."** Not strictly; implicit/synthetic parameters exist in some cases.
+8. **"A non-static inner class constructor has no extra parameters."** It may require an enclosing-instance argument.
+9. **"A varargs method receives each element in reflection as a separate parameter."** No; a varargs parameter is represented as an array in the signature.
+10. **"`getDeclaredMethod(..., String.class)` finds a method taking `List<String>`."** No; lookup uses `List.class` for a generic `List` parameter.
+11. **"An annotation on a parameter type and an annotation on the declaration are the same."** No; they use different reflection APIs.
+12. **"`@Retention(RUNTIME)` automatically runs validation."** No; it only keeps metadata readable at runtime.
+13. **"`setAccessible(true)` bypasses every module boundary."** No; JPMS enforces access restrictions.
+14. **"`getDeclaredMethods` is ordered like source code."** No such ordering guarantee exists.
+15. **"You can call `Method.getReturnType` directly on `Executable`."** No; `getReturnType()` is an API on `Method`.
+16. **"A method's `getTypeParameters()` always includes the class's type parameters."** No; those are two separate declaration scopes.
+17. **"Errors inside an invoked method propagate unwrapped."** They may be wrapped in `InvocationTargetException`.
+18. **"Reflection automatically validates business rules based on names and annotations."** No; an implemented validator/checker/framework is required.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Cùng một hàm inspect.** Tạo class `Account` có constructor `Account(String id)` và method `void rename(String label)`. Dùng một phương thức `inspect(Executable e)` in số tham số và kiểu tham số của cả hai.
+**Exercise 1 — One `inspect` function.** Create a class `Account` with constructor `Account(String id)` and method `void rename(String label)`. Use one `inspect(Executable e)` method to print the parameter count and parameter types of both.
 
-**Bài 2 — So sánh ba góc nhìn.** Viết method `void accept(List<String> values)`; từ reflection, dùng `getParameterTypes()`, `getGenericParameterTypes()` và `getAnnotatedParameterTypes()`. Giải thích vì sao cái đầu chỉ thấy `List.class`.
+**Exercise 2 — Comparing three views.** Write a method `void accept(List<String> values)`; via reflection, call `getParameterTypes()`, `getGenericParameterTypes()`, and `getAnnotatedParameterTypes()`. Explain why the first only sees `List.class`.
 
-**Bài 3 — Tên tham số.** Biên dịch cùng một class có method `void send(String address, int retries)` một lần với `-parameters` và một lần không có. Quan sát `getName()` và `isNamePresent()`; vì sao code production không nên dựa vào tên `arg0`?
+**Exercise 3 — Parameter names.** Compile the same class containing `void send(String address, int retries)` once with `-parameters` and once without. Observe `getName()` and `isNamePresent()`; why should production code not rely on `arg0` names?
 
-**Bài 4 — Annotation vị trí.** Tự định nghĩa `@Target(PARAMETER)` và `@Target(TYPE_USE)`. Đặt cả hai trên một tham số, rồi đọc lần lượt qua `Parameter.getAnnotation` và `Parameter.getAnnotatedType().getAnnotation`.
+**Exercise 4 — Annotation locations.** Define `@Target(PARAMETER)` and `@Target(TYPE_USE)` annotations. Place both on a single parameter, then read them via `Parameter.getAnnotation` and `Parameter.getAnnotatedType().getAnnotation`, respectively.
 
-**Bài 5 — Generic method.** Viết `static <T extends Number> T pass(T value)`. Vì sao `getDeclaredMethod("pass", Integer.class)` không tìm được chữ ký này, trong khi `Number.class` lại thích hợp?
+**Exercise 5 — Generic method.** Write `static <T extends Number> T pass(T value)`. Why does `getDeclaredMethod("pass", Integer.class)` fail to find this signature, whereas `Number.class` works?
 
-**Bài 6 — Varargs.** Với `String join(String... pieces)`, chỉ rõ kiểu `Class<?>` cần dùng trong reflective lookup và cách gọi `Method.invoke` truyền một mảng chuỗi làm đối số duy nhất.
+**Exercise 6 — Varargs.** Given `String join(String... pieces)`, specify the `Class<?>` needed for reflective lookup and how to call `Method.invoke` passing a `String` array as a single argument.
 
-**Bài 7 — Reflection invocation.** Dùng `Constructor.newInstance` để tạo instance, sau đó dùng `Method.invoke` gọi một method công khai. Bắt đúng exception cần thiết và giải thích vai trò của `InvocationTargetException.getCause()`.
+**Exercise 7 — Reflective invocation.** Use `Constructor.newInstance` to create an instance, then use `Method.invoke` to call a public method. Catch the appropriate exceptions and explain the role of `InvocationTargetException.getCause()`.
 
-**Bài 8 — Implicit/synthetic.** Phân biệt class lồng `static` và non-static inner class về enclosing instance. Giải thích vì sao công cụ đọc constructor metadata phải xem `Parameter.isImplicit()`/`isSynthetic()` và không chỉ đếm tham số source.
+**Exercise 8 — Implicit/synthetic.** Contrast a `static` nested class and a non-static inner class with respect to the enclosing instance. Explain why tools reading constructor metadata must check `Parameter.isImplicit()`/`isSynthetic()` rather than only counting source parameters.
 
-**Bài 9 — Overload.** Một class có `process(String)` và `process(Object)`. Bạn sẽ dùng `getDeclaredMethod` như thế nào để chọn đúng một signature? Vì sao chỉ truyền tên method là không đủ?
+**Exercise 9 — Overloading.** A class has `process(String)` and `process(Object)`. How do you use `getDeclaredMethod` to select one exact signature? Why is passing only the method name insufficient?
 
-**Bài 10 — Modules.** Nếu `setAccessible(true)` thất bại trên thành phần private của một module khác, điều gì cần kiểm tra trong `module-info.java`? Vì sao không nên bật mở toàn bộ module như giải pháp mặc định?
+**Exercise 10 — Modules.** If `setAccessible(true)` fails on a private member of another module, what should you inspect in `module-info.java`? Why should opening all modules not be the default solution?
 
-## 19. Checklist dùng Executable an toàn trong hệ thống hiện đại
+## 19. Checklist for Using Executable Safely in Modern Systems
 
-Khi phát triển thư viện/framework dùng Reflection:
+When building a library or framework that uses Reflection:
 
-1. **Chọn đúng phạm vi lookup**: public inherited hay declared members.
-2. **Định danh signature rõ ràng**: tên + kiểu tham số sau erasure.
-3. **Dùng Executable cho metadata chung**, phân biệt Method/Constructor khi invoke.
-4. **Không giả định thứ tự phản chiếu** của danh sách methods/constructors.
-5. **Kiểm tra metadata tên** bằng `isNamePresent()`; cấu hình `-parameters` ở build nếu cần.
-6. **Đọc kiểu theo mục đích**: `Class<?>` vs `Type` vs `AnnotatedType`.
-7. **Đọc annotation đúng vị trí**: parameter declaration vs type use.
-8. **Xem implicit/synthetic/varargs** khi mapping tham số phức tạp.
-9. **Không coi tên/annotation là validation tự động**.
-10. **Kiểm tra access rules** của visibility và JPMS modules.
-11. **Xử lý lỗi được gọi** qua `InvocationTargetException` và cause.
-12. **Test trên artifact thực tế** của build, nhất là metadata do compiler/plugin sinh ra.
-13. **Tránh phụ thuộc internal JDK APIs** hoặc giả định có thể phá đóng gói.
-14. **Ghi nhận giới hạn của generics erasure**, không suy type arguments của từng instance chỉ từ `getClass()`.
+1. **Choose the right lookup scope**: public inherited vs. directly declared members.
+2. **Identify signatures explicitly**: name + erased parameter types.
+3. **Use `Executable` for shared metadata**, and distinguish `Method`/`Constructor` when invoking.
+4. **Do not assume reflected ordering** of method/constructor lists.
+5. **Check name metadata** with `isNamePresent()`; configure `-parameters` in the build if needed.
+6. **Read types according to purpose**: `Class<?>` vs. `Type` vs. `AnnotatedType`.
+7. **Read annotations from the right location**: parameter declaration vs. type use.
+8. **Inspect `implicit`/`synthetic`/`varargs`** when mapping complex parameters.
+9. **Do not treat names or annotations as automatic validation**.
+10. **Check access rules** for visibility and JPMS modules.
+11. **Handle invoked errors** via `InvocationTargetException` and its cause.
+12. **Test on the actual built artifact**, especially metadata emitted by compilers/plugins.
+13. **Avoid relying on internal JDK APIs** or assumptions that break encapsulation.
+14. **Account for generic erasure limits**, and do not infer per-instance type arguments solely from `getClass()`.
 
-## 20. Tổng kết
+## 20. Summary
 
-- `Executable` là **lớp trừu tượng chung cho `Method` và `Constructor<T>`** trong Java Reflection, dùng để truy cập metadata về tham số và những đặc điểm chung của executable.
-- `getParameters()` trả `Parameter[]`; `Parameter` cho biết tên, kiểu, annotation, varargs, trạng thái implicit/synthetic và declaring executable.
-- **Tên tham số chỉ đáng tin khi metadata được lưu**, thường bằng `javac -parameters`; `isNamePresent()` là bước kiểm tra cần thiết.
-- **`getParameterTypes()` khác `getGenericParameterTypes()` và `getAnnotatedParameterTypes()`**, tương ứng raw/erased, generic, annotated type.
-- `Method.invoke` và `Constructor.newInstance` là **hai cách thực thi khác nhau**; `Executable` không hợp nhất chúng thành một lệnh gọi chung.
-- Reflection có thể ném lỗi lookup, access, invocation và module access; cần xử lý đúng bối cảnh.
-- Đọc metadata **không tự thực thi validation** và không vượt qua type erasure.
-- API này xuất hiện từ Java 8 và **vẫn được áp dụng trong Java 17+ và các bản Java hiện hành**; khi kết hợp tính năng hiện đại như JPMS hay records, nên đối chiếu Javadoc/JLS theo JDK mục tiêu.
+- `Executable` is the **common abstract class for `Method` and `Constructor<T>`** in Java Reflection, used to access parameter metadata and shared executable characteristics.
+- `getParameters()` returns `Parameter[]`; `Parameter` exposes name, type, annotations, varargs, implicit/synthetic status, and declaring executable.
+- **Parameter names are only reliable when metadata is stored**, typically via `javac -parameters`; `isNamePresent()` is a required check.
+- **`getParameterTypes()` differs from `getGenericParameterTypes()` and `getAnnotatedParameterTypes()`**, corresponding to raw/erased, generic, and annotated types.
+- `Method.invoke` and `Constructor.newInstance` are **two distinct execution mechanisms**; `Executable` does not unify them into a single call.
+- Reflection can throw lookup, access, invocation, and module-access errors; handle them in the appropriate context.
+- Reading metadata **does not automatically enforce validation** and does not bypass type erasure.
+- These APIs were introduced in Java 8 and **remain applicable in Java 17+ and current Java releases**; when combining them with modern features like JPMS or records, verify against the Javadoc/JLS for your target JDK.
 
-## 21. Tài liệu chuẩn
+## 21. Official References
 
 1. Java SE 17 API, **Executable**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Executable.html
 2. Java SE 17 API, **Parameter**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Parameter.html
 3. Java SE 17 API, **Method**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html
 4. Java SE 17 API, **Constructor**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Constructor.html
-5. Java SE 17 API, **Type** và **AnnotatedType**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Type.html và https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedType.html
+5. Java SE 17 API, **Type** and **AnnotatedType**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Type.html and https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedType.html
 6. Java SE 17 API, **Modifier**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Modifier.html
 7. Java SE 17 API, **InvocationTargetException**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationTargetException.html
 8. Java SE 17 API, **InaccessibleObjectException**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html
 9. JDK 17, **javac -parameters**: https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
-10. Java Language Specification, **`8.4 Method Declarations và `8.8 Constructor Declarations**: https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html
+10. Java Language Specification, **`8.4 Method Declarations` and `8.8 Constructor Declarations`**: https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html
 
-Khi dùng metadata tham số để tạo public contract trong framework, hãy xác minh annotation target/retention, cách compiler tạo class file, cờ `-parameters` và module access trên chính JDK được dự án sử dụng. Đó là các yếu tố quyết định một hệ thống Reflection có thể vận hành ổn định, không phải số lượng API mà code gọi được.
+When using parameter metadata to build a public contract in a framework, verify annotation targets/retention, how the compiler generates the class file, the `-parameters` flag, and module access on the exact JDK used by your project. Those are the factors that determine whether a Reflection-based system operates reliably—not the number of APIs the code calls.

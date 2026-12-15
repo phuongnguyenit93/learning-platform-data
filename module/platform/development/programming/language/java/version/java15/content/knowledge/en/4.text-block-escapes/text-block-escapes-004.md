@@ -1,19 +1,19 @@
-# Escape \s để giữ dấu cách cần thiết trong Java text block
+# The `\s` Escape to Preserve Meaningful Spaces in Java Text Blocks
 
-Trong Java, **text block** là cách khai báo một chuỗi `String` nhiều dòng bằng dấu mở và dấu đóng `"""`. Java tự bỏ phần thụt lề phụ và khoảng trắng thừa ở cuối dòng trong text block. Khi văn bản **thực sự cần một hoặc nhiều dấu cách ở vị trí đó**, escape `\s` giúp biểu diễn chúng một cách tường minh và ổn định.
+In Java, a **text block** is a way to declare a multiline `String` using opening and closing `"""` delimiters. Java automatically strips incidental indentation and trailing whitespace at the end of lines in a text block. When the text **genuinely needs one or more spaces at that position**, the `\s` escape represents them explicitly and reliably.
 
-Quy tắc này là một phần của Java 15 và vẫn áp dụng trong các phiên bản Java hiện đại. Bài học tập trung vào tác dụng thực tế của `\s`, thứ tự xử lý khoảng trắng và cách kiểm chứng giá trị chuỗi.
+This rule has been part of Java since Java 15 and continues to apply in modern Java versions. This lesson focuses on the practical effect of `\s`, whitespace processing order, and how to verify string values.
 
-## 1. Chính xác thì \s có nghĩa gì?
+## 1. What Exactly Does `\s` Mean?
 
-Trong mã nguồn Java, escape `\s` gồm hai ký tự viết liền nhau: dấu gạch chéo ngược `\${T} và chữ thường `s`. Khi trình biên dịch diễn giải escape, hai ký tự này trở thành **một dấu cách thông thường**:
+In Java source code, the `\s` escape consists of two adjacent characters: a backslash `\` and a lowercase `s`. When the compiler interprets escapes, these two characters become **a single ordinary space**:
 
-- Ký tự đầu ra là **SPACE**, mã Unicode `U+0020` (giá trị ASCII 32).
-- `\s` không tạo tab, không tạo xuống dòng và không tạo ký tự khoảng trắng đặc biệt như *non-breaking space* (`U+00A0`).
-- `\s\s\s` tạo **ba dấu cách**, vì mỗi `\s` tạo đúng một dấu cách.
-- Escape `\s` được hỗ trợ trong cả text block **và** string literal thông thường của Java 15+, nhưng đặc biệt có ích trong text block vì trình biên dịch tự xử lý khoảng trắng.
+- The resulting character is **SPACE**, Unicode code point `U+0020` (ASCII value 32).
+- `\s` does not produce a tab, a newline, or a special whitespace character such as a *non-breaking space* (`U+00A0`).
+- `\s\s\s` produces **three spaces**, because each `\s` produces exactly one space.
+- The `\s` escape is supported in both text blocks **and** ordinary string literals as of Java 15+, though it is especially useful in text blocks because the compiler strips whitespace automatically.
 
-Hai biểu thức Java sau có cùng nội dung:
+The following two Java expressions have identical content:
 
 ```java
 String a = "A\sB";
@@ -21,16 +21,16 @@ String b = "A B";
 System.out.println(a.equals(b)); // true
 ```
 
-Mỗi chuỗi là `"A B"`, có đúng một dấu cách giữa `A` và `B`. Trong trường hợp một dòng bình thường như thế này, viết dấu cách trực tiếp vẫn dễ đọc; mục đích chính của `\s` trong text block là làm **dấu cách cần giữ** trở nên rõ ràng, nhất là ở cuối dòng.
+Each string is `"A B"`, with exactly one space between `A` and `B`. In a normal single-line case like this, writing a literal space directly is still more readable; the main purpose of `\s` in a text block is to make **spaces that must be kept** explicit, especially at the end of a line.
 
-## 2. Vì sao phải dùng \s ở cuối dòng?
+## 2. Why Use `\s` at the End of a Line?
 
-Giả sử bạn muốn một dòng văn bản kết thúc bằng dấu cách ngay **trước** ký tự xuống dòng. Việc gõ dấu cách thật ở cuối dòng mã nguồn có hai vấn đề:
+Suppose you want a line of text to end with a space right **before** the newline character. Typing a literal space at the end of a source line has two problems:
 
-1. Trình biên dịch Java tự loại bỏ khoảng trắng *incidental* ở cuối mỗi dòng text block, nên các dấu cách gõ trực tiếp có thể không còn trong giá trị `String`.
-2. Nhiều trình soạn thảo tự xóa khoảng trắng cuối dòng; phần này cũng khó nhận biết bằng mắt.
+1. The Java compiler automatically removes *incidental* whitespace at the end of each text block line, so literal spaces typed directly may disappear from the `String` value.
+2. Many editors automatically strip trailing whitespace on save; it is also hard to spot visually.
 
-Ví dụ **đúng và dễ đọc**:
+A **correct and readable** example:
 
 ```java
 String message = """
@@ -39,37 +39,37 @@ String message = """
         """;
 ```
 
-Sau xử lý, giá trị chính xác của `message` là `"Hello \nWorld\n"`. Cụ thể:
+After processing, the exact value of `message` is `"Hello \nWorld\n"`. Specifically:
 
-- Sau `Hello` còn **một dấu cách thực** do `\s` tạo ra.
-- Sau dấu cách ấy là ký tự xuống dòng `\n` được giữ từ cuối dòng văn bản.
-- Dấu xuống dòng cuối chuỗi vẫn có vì dấu đóng `"""` nằm trên dòng riêng.
+- After `Hello`, there is **one literal space** produced by `\s`.
+- After that space is the `\n` newline character preserved from the end of the text line.
+- The final newline is still present because the closing `"""` is on its own line.
 
-Nếu bỏ `\s` trong ví dụ, dòng đầu sẽ có giá trị `"Hello\n"` khi ghép với phần còn lại. **`\s` không thay thế `\n` và không tự xóa dòng mới.**
+If `\s` were omitted from the example, the first line would become `"Hello\n"` when combined with the rest. **`\s` does not replace `\n` and does not remove newlines.**
 
-## 3. Vì sao \s không bị Java xóa như dấu cách thường?
+## 3. Why Doesn't Java Strip `\s` Like Ordinary Spaces?
 
-Giá trị text block trải qua các bước sau, theo đúng thứ tự của Java Language Specification:
+A text block value goes through the following steps, in the exact order defined by the Java Language Specification:
 
-1. **Chuẩn hóa ký tự kết thúc dòng:** những cách xuống dòng trong mã nguồn như CRLF và CR được chuẩn hóa về LF (`\n`).
-2. **Loại bỏ khoảng trắng phụ:** Java xử lý thụt lề chung và loại bỏ khoảng trắng ở cuối dòng. Ở giai đoạn này, đoạn mã `\s` **vẫn là hai ký tự** `\${T} và `s`; chữ `s` không phải khoảng trắng nên không bị cắt đi.
-3. **Diễn giải escape:** sau khi loại khoảng trắng phụ, Java mới chuyển `\s` thành **một dấu cách thật**. Vì bước loại khoảng trắng đã xong, dấu cách vừa tạo sẽ được giữ lại.
+1. **Line-terminator normalization:** source line breaks such as CRLF and CR are normalized to LF (`\n`).
+2. **Incidental whitespace removal:** Java handles common indentation and strips whitespace at the end of each line. At this stage, `\s` is **still two characters**, `\` and `s`; the letter `s` is not whitespace, so it is not trimmed away.
+3. **Escape translation:** after stripping incidental whitespace, Java converts `\s` into **one literal space**. Because whitespace stripping has already finished, the newly created space is preserved.
 
-Có thể hình dung dòng `Hello\s` như sau:
+You can picture the line `Hello\s` like this:
 
 ```text
-Mã nguồn (sau phần thụt lề):   Hello\s
-Sau bước loại khoảng trắng:   Hello\s
-Sau bước diễn giải escape:    Hello·
+Source (after indentation):      Hello\s
+After whitespace stripping:      Hello\s
+After escape translation:        Hello·
 ```
 
-Ở đây ký hiệu `·` chỉ dùng để **minh họa một dấu cách**; nó không xuất hiện trong `String` thực tế.
+Here the `·` symbol is only used to **illustrate one space**; it does not appear in the actual `String`.
 
-Điểm then chốt là `\s` được chuyển thành dấu cách **sau khi** Java hoàn tất quá trình xóa khoảng trắng ở cuối dòng. Đây cũng là lý do escape này giúp giữ khoảng trắng một cách đáng tin cậy.
+The key point is that `\s` is converted to a space **after** Java finishes stripping trailing whitespace at the end of lines. That is why this escape preserves whitespace reliably.
 
-## 4. Giữ một hoặc nhiều dấu cách
+## 4. Preserving One or More Spaces
 
-### Cách 1: Một \s cho một dấu cách
+### Approach 1: One `\s` for One Space
 
 ```java
 String one = """
@@ -78,9 +78,9 @@ String one = """
         """;
 ```
 
-Giá trị: `"red \ngreen\n"`. Sau `red` có đúng **một** dấu cách.
+Value: `"red \ngreen\n"`. There is exactly **one** space after `red`.
 
-### Cách 2: Lặp \s để giữ số dấu cách chính xác
+### Approach 2: Repeating `\s` to Keep an Exact Number of Spaces
 
 ```java
 String three = """
@@ -88,9 +88,9 @@ String three = """
         """;
 ```
 
-Giá trị: `"red   \n"`. Sau `red` có **ba** dấu cách trước `\n`. Cách này rất tường minh khi cần số lượng dấu cách cố định.
+Value: `"red   \n"`. There are **three** spaces after `red` before `\n`. This approach is very explicit when a fixed number of spaces is required.
 
-### Cách 3: Dùng \s làm điểm chặn (*fence*) ở cuối dòng
+### Approach 3: Using `\s` as a Fence at the End of a Line
 
 ```java
 String fenced = """
@@ -98,26 +98,26 @@ String fenced = """
         """;
 ```
 
-Giá trị cũng là `"red   \n"`. Trong mã nguồn có **hai dấu cách thông thường** giữa `red` và `\s`; chính `\s` tạo dấu cách thứ ba. Vì dòng kết thúc bằng chữ `s` của escape, hai dấu cách trước nó không còn nằm **cuối dòng mã nguồn** để bị xóa ở bước xử lý khoảng trắng.
+The value is also `"red   \n"`. In the source there are **two ordinary spaces** between `red` and `\s`; `\s` itself supplies the third space. Because the line ends with the `s` of the escape, the two spaces before it are no longer at the **end of the source line** to be removed during whitespace stripping.
 
-Điều này hữu ích khi muốn viết một vài dấu cách dễ nhìn bên cạnh dấu chặn `\s`. Tuy nhiên, nếu quy trình format mã nguồn có thể thay đổi độ rộng khoảng trắng bên trong text block, viết `\s\s\s` sẽ diễn đạt số lượng dấu cách một cách ít mơ hồ hơn.
+This is handy when you want to write a few visible spaces alongside a `\s` fence. However, if a source-formatting tool might alter whitespace widths inside a text block, writing `\s\s\s` expresses the space count less ambiguously.
 
-### So sánh ba biến
+### Comparing the Three Variants
 
-| Cách viết trước dấu xuống dòng | Số dấu cách sau `red` | Biểu diễn kết quả |
+| Written before the line break | Spaces after `red` | Resulting representation |
 | --- | ---: | --- |
 | `red` | 0 | `red\n` |
 | `red\s` | 1 | `red \n` |
 | `red\s\s\s` | 3 | `red   \n` |
-| `red  \s` (2 dấu cách thật + 1 escape) | 3 | `red   \n` |
+| `red  \s` (2 literal spaces + 1 escape) | 3 | `red   \n` |
 
-Trong bảng, đoạn `\n` biểu diễn **một ký tự xuống dòng**, không phải hai ký tự chữ `\${T} và `n` trong giá trị.
+In the table, `\n` represents **one newline character**, not the two literal characters `\` and `n` in the value.
 
-## 5. Dùng \s ở đầu dòng hoặc bên trong dòng
+## 5. Using `\s` at the Start or in the Middle of a Line
 
-Mặc dù bài toán phổ biến nhất là **giữ dấu cách cuối dòng**, `\s` cũng có thể dùng ở vị trí khác.
+Although the most common use case is **preserving trailing spaces**, `\s` can also be used elsewhere.
 
-Ví dụ dấu cách đầu nội dung:
+Example of a leading space in content:
 
 ```java
 String leading = """
@@ -125,9 +125,9 @@ String leading = """
         """;
 ```
 
-Giá trị: `" red\n"`. Java loại bỏ phần thụt lề phụ của mã nguồn, sau đó mới chuyển `\s` đứng trước chữ `r` thành **một dấu cách có ý nghĩa**.
+Value: `" red\n"`. Java strips the incidental source indentation and then converts the `\s` before `r` into **one meaningful space**.
 
-Với khoảng trắng giữa các từ:
+For spaces between words:
 
 ```java
 String middle = """
@@ -135,13 +135,13 @@ String middle = """
         """;
 ```
 
-Giá trị: `"red green\n"`. Viết `red green` trực tiếp cũng cho giá trị này và thường dễ đọc hơn. Chỉ dùng `\s` tại vị trí có lý do rõ ràng, ví dụ cần phân biệt chính xác ký tự khoảng trắng trong đoạn dữ liệu hoặc ở cuối dòng.
+Value: `"red green\n"`. Writing `red green` directly produces the same value and is usually easier to read. Use `\s` only where there is a clear reason, such as needing to explicitly distinguish whitespace characters in data or at the end of a line.
 
-**Phân biệt với điều chỉnh thụt lề:** `\s` có thể thêm dấu cách tường minh sau khi Java bỏ lề, nhưng nó không tự thay đổi thuật toán tính mức thụt lề chung của text block. Thụt lề chung vẫn được xác định từ các dòng nội dung và vị trí dấu đóng.
+**Distinguishing from indentation adjustment:** `\s` can insert explicit spaces after Java strips indentation, but it does not itself change the algorithm that computes a text block's common indentation. Common indentation is still determined by the content lines and the closing delimiter's position.
 
-## 6. Đặt dấu đóng ở đâu khi cần dấu cách cuối chuỗi?
+## 6. Where Should the Closing Delimiter Go When a Trailing Space Is Needed?
 
-Escape `\s` chỉ tạo dấu cách; dấu đóng text block quyết định có giữ ký tự xuống dòng cuối hay không.
+The `\s` escape only produces a space; the closing delimiter of the text block decides whether a final newline is kept.
 
 ```java
 String withFinalNewline = """
@@ -152,23 +152,23 @@ String withoutFinalNewline = """
         End\s""";
 ```
 
-Hai giá trị:
+The two values:
 
-- `withFinalNewline` = `"End \n"`, độ dài **5** (3 chữ, 1 dấu cách, 1 newline).
-- `withoutFinalNewline` = `"End "`, độ dài **4** (3 chữ, 1 dấu cách).
+- `withFinalNewline` = `"End \n"`, length **5** (3 letters, 1 space, 1 newline).
+- `withoutFinalNewline` = `"End "`, length **4** (3 letters, 1 space).
 
-Vì vậy, nếu cần chuỗi kết thúc bằng **dấu cách nhưng không có newline**, đặt dấu đóng sát sau escape `\s`. Nếu cần dấu cách trước một newline cuối, đặt dấu đóng trên dòng riêng.
+Therefore, if you need a string ending with **a space and no newline**, place the closing delimiter immediately after `\s`. If you need a space before a final newline, place the closing delimiter on its own line.
 
-Trong dữ liệu có yêu cầu số byte chính xác, hãy kiểm tra cả khoảng trắng **và** newline để tránh khác biệt do vị trí dấu đóng.
+When data requires an exact byte count, check both whitespace **and** newlines to avoid discrepancies caused by closing delimiter placement.
 
-## 7. Ví dụ Java 17+ đầy đủ và kết quả kiểm chứng
+## 7. Complete Java 17+ Example and Verification Output
 
-Lưu mã sau thành file `TextBlockSpaceEscapeDemo.java` với UTF-8:
+Save the following code as `TextBlockSpaceEscapeDemo.java` in UTF-8:
 
 ```java
 public class TextBlockSpaceEscapeDemo {
     private static String visible(String text) {
-        // Ký hiệu · thay một dấu cách và \n hiển thị ký tự xuống dòng.
+        // Symbol · stands for one space and \n displays a newline character.
         return text.replace(" ", "·").replace("\n", "\\n");
     }
 
@@ -198,10 +198,10 @@ public class TextBlockSpaceEscapeDemo {
         String inlineClosing = """
                 red\s""";
 
-        // \s cũng hợp lệ trong string literal Java thông thường.
+        // \s is also valid in an ordinary Java string literal.
         String regularString = "red\s";
 
-        // Hai dấu gạch chéo trong mã nguồn giữ lại một dấu \ thật.
+        // Two backslashes in source preserve one literal \.
         String literalBackslashS = "red\\s";
 
         System.out.println("plain=" + visible(plain));
@@ -217,14 +217,14 @@ public class TextBlockSpaceEscapeDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 TextBlockSpaceEscapeDemo.java
 java TextBlockSpaceEscapeDemo
 ```
 
-Đầu ra chính xác, trong đó `·` đại diện một dấu cách, còn `\n` được in thành hai ký tự để nhìn rõ:
+Exact output, where `·` represents one space and `\n` is printed as two characters for visibility:
 
 ```text
 plain=red\ngreen\n
@@ -238,35 +238,35 @@ literalBackslashS=red\s
 sameThreeSpaces=true
 ```
 
-Cách đọc kết quả:
+How to read the output:
 
-- `plain` không chứa dấu cách sau `red`.
-- `one` chứa một dấu cách trước newline; `three` và `fenced` cùng chứa ba dấu cách.
-- `leading` giữ dấu cách ở đầu nội dung.
-- `inlineClosing` chứa dấu cách cuối nhưng **không chứa newline cuối**.
-- `regularString` chứng minh `\s` không bị giới hạn ở text block.
-- `literalBackslashS` chứng minh `\\s` trong mã nguồn tạo ra dấu `\${T} và chữ `s`, không chuyển chúng thành dấu cách.
+- `plain` contains no space after `red`.
+- `one` contains one space before the newline; `three` and `fenced` both contain three spaces.
+- `leading` preserves a space at the beginning of the content.
+- `inlineClosing` contains a trailing space but **no trailing newline**.
+- `regularString` shows that `\s` is not restricted to text blocks.
+- `literalBackslashS` shows that `\\s` in source code produces `\` and `s`, without converting them to a space.
 
-Hàm `visible` chỉ để quan sát ký tự vô hình; nó không thuộc cách Java tự xử lý text block.
+The `visible` method is only for observing invisible characters; it is not part of how Java processes text blocks.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Giải thích đúng | Cách xử lý |
+| Misconception | Correct explanation | How to handle |
 | --- | --- | --- |
-| `\s` đại diện một tab | Escape này luôn biểu diễn **một dấu cách U+0020** | Dùng `\t` nếu thực sự cần tab |
-| `\s` tạo ra hai ký tự gạch chéo và chữ s trong chuỗi | `\s` được diễn giải thành **một dấu cách** | Nếu muốn giữ nguyên `\s` dạng chữ, viết `\\s` trong source |
-| Dấu cách thật gõ cuối dòng luôn được giữ | Java loại bỏ khoảng trắng cuối dòng của text block trước khi diễn giải escape | Đặt `\s` ở cuối dòng |
-| `\s\s\s` chỉ tạo một dấu cách | Mỗi escape tương ứng **một dấu cách** | Đếm số escape hoặc kiểm tra độ dài chuỗi |
-| Thêm `\s` là mất `\n` sau đó | Escape này không xóa newline | Xem vị trí dấu đóng, hoặc dùng escape nối dòng nếu thực sự muốn bỏ newline |
-| Dùng `\u0020` để tránh xóa khoảng trắng cuối dòng | Unicode escape được xử lý **sớm hơn** bước xử lý text block; dấu cách tạo ra có thể bị loại bỏ | Dùng `\s` (hoặc escape bát phân `\040` khi phù hợp) |
-| Escape `\s` làm thay đổi cách xác định lề chung | Lề chung được xử lý **trước** khi diễn giải `\s` | Phân biệt dấu cách thêm vào và lề mã nguồn |
-| Dùng `\s` mọi nơi cho đẹp | Khi vị trí không nhạy cảm, dấu cách thông thường dễ đọc hơn | Ưu tiên `\s` nơi cần cố định số dấu cách, đặc biệt cuối dòng |
+| `\s` represents a tab | This escape always represents **one space U+0020** | Use `\t` if you actually want a tab |
+| `\s` produces the two characters backslash and `s` in the string | `\s` is translated into **one space** | If you want literal `\s`, write `\\s` in source |
+| Literal spaces typed at the end of a line are always kept | Java strips trailing whitespace from text block lines before translating escapes | Place `\s` at the end of the line |
+| `\s\s\s` produces only one space | Each escape corresponds to **one space** | Count the escapes or check string length |
+| Adding `\s` removes the `\n` after it | This escape does not remove newlines | Check closing delimiter placement, or use a line-continuation escape if you want to remove the newline |
+| Using `\u0020` prevents trailing whitespace removal | Unicode escapes are processed **earlier** than text block processing; the resulting space may be stripped | Use `\s` (or octal escape `\040` where appropriate) |
+| `\s` changes how common indentation is determined | Common indentation is processed **before** `\s` is translated | Distinguish added spaces from source indentation |
+| Using `\s` everywhere for neatness | Where position is not sensitive, ordinary spaces are easier to read | Prefer `\s` where an exact space count must be preserved, especially at line ends |
 
-Không nên phụ thuộc vào dấu cách cuối dòng khi các bước xử lý dữ liệu về sau có thể dùng `trim()`, `strip()`, `stripTrailing()` hoặc chuẩn hóa văn bản: những thao tác ấy **có thể xóa dấu cách sau khi chuỗi đã được tạo**. `\s` đảm bảo dấu cách xuất hiện trong giá trị text block lúc biên dịch, không ngăn thao tác khác xóa nó về sau.
+Do not rely on trailing spaces when subsequent processing steps may call `trim()`, `strip()`, `stripTrailing()`, or normalize text: those operations **can remove spaces after the string is created**. `\s` ensures the space is present in the text block value at compile time; it does not stop other operations from removing it later.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-Xem hai text block sau:
+Look at the following two text blocks:
 
 ```java
 String first = """
@@ -278,12 +278,12 @@ String second = """
         """;
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Mỗi chuỗi có bao nhiêu dấu cách ngay sau chữ `A`?
-2. Cả hai có chứa ký tự xuống dòng cuối chuỗi không?
-3. `first.equals(second)` cho kết quả gì?
+1. How many spaces does each string have immediately after the letter `A`?
+2. Do both contain a trailing newline at the end of the string?
+3. What does `first.equals(second)` return?
 
-**Đáp án:** (1) Mỗi chuỗi có **hai dấu cách**: `first` có một dấu cách thường trước `\s` và một dấu cách do escape tạo ra; `second` có hai escape. (2) Có, vì cả hai đặt dấu đóng trên dòng riêng. (3) `true`, vì cả hai đều là `"A  \n"`.
+**Answers:** (1) Each string has **two spaces**: `first` has one ordinary space before `\s` and one space produced by the escape; `second` has two escapes. (2) Yes, because both place the closing delimiter on its own line. (3) `true`, because both equal `"A  \n"`.
 
-**Tài liệu tham khảo:** [Oracle — Programmer's Guide to Text Blocks: Trailing White Space và The \s Escape Sequence](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html); [Java Language Specification §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6); [Oracle — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html).
+**References:** [Oracle — Programmer's Guide to Text Blocks: Trailing White Space and The \s Escape Sequence](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html); [Java Language Specification §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6); [Oracle — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html).

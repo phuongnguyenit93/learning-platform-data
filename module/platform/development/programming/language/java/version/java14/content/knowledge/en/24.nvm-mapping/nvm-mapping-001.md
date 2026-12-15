@@ -1,53 +1,53 @@
-# Bộ nhớ không mất dữ liệu và tệp được ánh xạ (NVM / Memory-Mapped Files) trong Java
+# Non-Volatile Memory and Memory-Mapped Files (NVM / Memory-Mapped Files) in Java
 
-## Mục tiêu
+## Objectives
 
-**Bộ nhớ không mất dữ liệu** (non-volatile memory, NVM) giữ dữ liệu khi không còn nguồn điện. **Memory-mapped file** là kỹ thuật ánh xạ một vùng của **tệp** vào không gian địa chỉ của tiến trình để chương trình đọc/ghi qua buffer như một vùng bộ nhớ, thay vì phải gọi `read()` hoặc `write()` cho từng thao tác.
+**Non-volatile memory** (NVM) retains data when power is lost. A **memory-mapped file** is a technique that maps a region of a **file** into a process's address space so that the program reads/writes through a buffer like a memory region, instead of having to call `read()` or `write()` for each operation.
 
-Hai khái niệm liên quan nhưng **không đồng nhất**: Java có thể ánh xạ một file thường trên SSD/HDD mà **không sử dụng NVM dạng byte-addressable**. Chỉ trên phần cứng, hệ điều hành và filesystem tương thích, ánh xạ file mới tận dụng được đường truy cập persistent memory chuyên biệt.
+The two concepts are related but **not identical**: Java can map a regular file on an SSD/HDD **without using byte-addressable NVM**. Only on compatible hardware, operating systems, and filesystems does file mapping leverage a specialized persistent memory access path.
 
-Nền tảng Java NIO hiện hành là `FileChannel.map(...)` và `MappedByteBuffer`. Điểm gắn với **Java 14** là **JEP 352 — Non-Volatile Mapped Byte Buffers**, bổ sung `jdk.nio.mapmode.ExtendedMapMode.READ_ONLY_SYNC` và `READ_WRITE_SYNC` cho việc ánh xạ file được backing bởi non-volatile RAM.
+The current Java NIO foundation is `FileChannel.map(...)` and `MappedByteBuffer`. The connection to **Java 14** is **JEP 352 — Non-Volatile Mapped Byte Buffers**, which adds `jdk.nio.mapmode.ExtendedMapMode.READ_ONLY_SYNC` and `READ_WRITE_SYNC` for mapping files backed by non-volatile RAM.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **RAM dễ mất dữ liệu**, **NVM/persistent memory**, **SSD/NVMe/HDD** và **tệp được ánh xạ vào bộ nhớ**.
-- Hiểu cơ chế `FileChannel.map` và `MappedByteBuffer`, byte offset, size, endianness và ba chế độ `READ_ONLY`/`READ_WRITE`/`PRIVATE`.
-- Ghi/đọc dữ liệu nhị phân bằng `putInt`, `putLong`, `getInt`, `getLong`, chọn `ByteOrder` và biết lúc nào cần `force()`.
-- Giải thích ranh giới giữa **flush/persistence** và **atomicity/crash consistency**.
-- Phân biệt mapping bình thường với `ExtendedMapMode.READ_WRITE_SYNC`/`READ_ONLY_SYNC` và điều kiện DAX/persistent memory.
-- Hiểu giới hạn một `MappedByteBuffer`, vòng đời mapping, đồng bộ nhiều thread/process và nguy cơ file bị truncate.
-- Biên dịch/chạy ví dụ **Java 17+** trên tệp thông thường, rồi biết cách chuyển ý tưởng sang môi trường NVM thật.
+- Distinguish **volatile RAM**, **NVM/persistent memory**, **SSD/NVMe/HDD**, and **memory-mapped files**.
+- Understand the mechanism of `FileChannel.map` and `MappedByteBuffer`, byte offsets, size, endianness, and the three modes `READ_ONLY`/`READ_WRITE`/`PRIVATE`.
+- Write/read binary data using `putInt`, `putLong`, `getInt`, `getLong`, choose `ByteOrder`, and know when `force()` is needed.
+- Explain the boundary between **flush/persistence** and **atomicity/crash consistency**.
+- Distinguish regular mapping from `ExtendedMapMode.READ_WRITE_SYNC`/`READ_ONLY_SYNC` and DAX/persistent memory requirements.
+- Understand the size limit of a single `MappedByteBuffer`, mapping lifecycle, multi-thread/multi-process synchronization, and the risk of file truncation.
+- Compile/run **Java 17+** examples on regular files, and know how to adapt the concepts to a real NVM environment.
 
-**Phạm vi còn áp dụng:** `FileChannel` và `MappedByteBuffer` là các API hiện hành. `ExtendedMapMode` có từ **Java 14** và vẫn hiện diện trong tài liệu **JDK 25/26**. Đây là module **JDK-specific**, không bảo đảm mọi JVM/OS/filesystem đều hỗ trợ mode đồng bộ. Ví dụ Java dùng JDK 17+, không yêu cầu preview hoặc thư viện PMEM cũ.
+**Still-applicable scope:** `FileChannel` and `MappedByteBuffer` are current APIs. `ExtendedMapMode` has existed since **Java 14** and remains present in **JDK 25/26** documentation. This is a **JDK-specific** module; not every JVM/OS/filesystem is guaranteed to support synchronous modes. The Java examples use JDK 17+, requiring no preview features or legacy PMEM libraries.
 
-## 1. Ba tầng cần phân biệt: bộ nhớ, tệp, persistent storage
+## 1. Three layers to distinguish: memory, files, and persistent storage
 
-### 1.1. RAM, NVM và SSD
+### 1.1. RAM, NVM, and SSD
 
-| Thành phần | Cách hoạt động chính | Không được suy ra |
+| Component | Primary behavior | Do not infer |
 |---|---|---|
-| **DRAM/RAM thông thường** | Byte-addressable, truy cập nhanh, nội dung mất khi mất điện | Ghi vào RAM là đã lưu bền vững |
-| **NVM / persistent memory** | Có thể giữ dữ liệu qua mất điện; một số nền tảng cho truy cập dạng byte thông qua DAX | Mọi thiết bị “non-volatile” đều có cùng cơ chế mapping |
-| **SSD/NVMe/HDD** | Thiết bị lưu trữ theo khối hoặc giao thức lưu trữ; nội dung thường được bảo toàn | NVMe SSD chính là NVM byte-addressable của JEP 352 |
-| **Memory-mapped file** | Không gian địa chỉ ảo của tiến trình gắn với một vùng backing file | Chỉ cần gọi `map` là đã dùng đường truyền NVM SYNC |
+| **Standard DRAM/RAM** | Byte-addressable, fast access, contents lost on power loss | Writing to RAM means it is durably saved |
+| **NVM / persistent memory** | Can retain data across power loss; some platforms allow byte-level access via DAX | Every "non-volatile" device has the same mapping mechanism |
+| **SSD/NVMe/HDD** | Block-based storage device or storage protocol; contents are generally preserved | An NVMe SSD is the byte-addressable NVM of JEP 352 |
+| **Memory-mapped file** | Process virtual address space bound to a backing file region | Calling `map` alone uses the NVM SYNC path |
 
-Ví dụ trên một máy Windows có SSD, bạn thường vẫn có thể gọi `FileChannel.map(MapMode.READ_WRITE, ...)` để sửa file. Nhưng điều này **không chứng minh** máy có NVM/DAX phù hợp cho `ExtendedMapMode.READ_WRITE_SYNC`.
+For example, on a Windows machine with an SSD, you can typically still call `FileChannel.map(MapMode.READ_WRITE, ...)` to modify a file. However, this **does not prove** the machine has NVM/DAX suitable for `ExtendedMapMode.READ_WRITE_SYNC`.
 
-### 1.2. Khi nào memory mapping hữu ích?
+### 1.2. When is memory mapping useful?
 
-Một vùng mapping có thể giúp:
+A mapped region can help:
 
-1. Thao tác với dữ liệu tại byte offset theo cách gần với truy cập bộ nhớ.
-2. Hạn chế các lệnh I/O nhỏ lặp lại cho file lớn và truy cập ngẫu nhiên.
-3. Dựa vào quản lý trang bộ nhớ và caching của OS.
-4. Chỉ map từng cửa sổ cần thiết của file lớn.
-5. Với NVM thực sự, tận dụng cơ chế flush cache lines hiệu quả hơn đường đi qua block-device flush thông thường.
+1. Manipulate data at byte offsets in a way close to memory access.
+2. Reduce repeated small I/O calls for large files and random access.
+3. Rely on the OS's memory page management and caching.
+4. Map only the required windows of a large file.
+5. With true NVM, leverage cache-line flushing mechanisms that are more efficient than standard block-device flush paths.
 
-**Không phải mapping luôn nhanh hơn:** với file nhỏ, chỉ đọc một lần hoặc truy cập rất tuần tự, `FileChannel.read`, `InputStream` hay `Files.readAllBytes` có thể đơn giản và hiệu quả hơn. Cần đo trên workload và storage thực tế, tính cả page faults và chi phí setup/flush.
+**Mapping is not always faster:** for small files, single-pass reads, or strictly sequential access, `FileChannel.read`, `InputStream`, or `Files.readAllBytes` may be simpler and more efficient. You should benchmark on real workloads and storage, accounting for page faults and setup/flush costs.
 
-## 2. FileChannel.map tạo vùng MappedByteBuffer
+## 2. FileChannel.map creates a MappedByteBuffer region
 
-Các lớp phổ biến:
+Common classes:
 
 ~~~java
 import java.nio.ByteOrder;
@@ -56,159 +56,159 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 ~~~
 
-Lời gọi minh họa:
+Illustrative call:
 
 ~~~java
-// channel đã mở với cả quyền READ và WRITE.
+// channel is already opened with both READ and WRITE permissions.
 MappedByteBuffer buffer =
         channel.map(FileChannel.MapMode.READ_WRITE, 0, 4096);
 ~~~
 
-Tham số:
+Parameters:
 
-- `MapMode.READ_WRITE`: ánh xạ đọc/ghi.
-- `0`: **file offset** bắt đầu, tính bằng byte.
-- `4096`: kích thước vùng được ánh xạ, tính bằng byte.
+- `MapMode.READ_WRITE`: read/write mapping.
+- `0`: starting **file offset**, in bytes.
+- `4096`: size of the mapped region, in bytes.
 
-`MappedByteBuffer` là một `ByteBuffer` trực tiếp ánh xạ vào file, cho phép truy cập dữ liệu tại các offset mà không cần gọi `FileChannel.write(...)` cho mỗi trường.
+`MappedByteBuffer` is a `ByteBuffer` directly mapped to a file, allowing data access at offsets without calling `FileChannel.write(...)` for each field.
 
-### 2.1. Chỉ số là tương đối với cửa sổ map
+### 2.1. Indices are relative to the mapped window
 
 ~~~java
-// Đoạn minh họa: file lớn hơn 12 KiB và channel mở để đọc.
+// Illustrative snippet: file is larger than 12 KiB and channel is opened for reading.
 MappedByteBuffer window =
         channel.map(FileChannel.MapMode.READ_ONLY, 8192, 4096);
 byte first = window.get(0);
 ~~~
 
-`window.get(0)` tương ứng với byte của **file tại offset 8192**. Nếu dùng `window.getInt(4)`, vị trí bắt đầu trong file là `8192 + 4`, không phải offset 4 của toàn bộ file.
+`window.get(0)` corresponds to the byte of the **file at offset 8192**. If you use `window.getInt(4)`, the starting position in the file is `8192 + 4`, not offset 4 of the entire file.
 
-### 2.2. position, limit, capacity và byte order
+### 2.2. position, limit, capacity, and byte order
 
-Một buffer mới được map với `position=0`, `limit=size`, `capacity=size`. Hai cách thao tác:
+A newly mapped buffer has `position=0`, `limit=size`, `capacity=size`. Two ways to operate on it:
 
-- `buffer.putInt(4, 123)`: **absolute write** tại index 4, không thay position.
-- `buffer.putInt(123)`: **relative write** từ position, tăng position.
-- `flip()`: chuyển giới hạn sang position hiện tại và đặt position về 0, hữu ích khi vừa ghi tương đối rồi đọc tương đối.
-- `clear()`: đặt lại position/limit, **không xóa dữ liệu trong file**.
+- `buffer.putInt(4, 123)`: **absolute write** at index 4, without changing position.
+- `buffer.putInt(123)`: **relative write** from position, advancing position.
+- `flip()`: sets limit to the current position and sets position to 0, useful right after relative writes before relative reads.
+- `clear()`: resets position/limit; **does not erase data in the file**.
 
-Các số nhiều byte cần quy ước **endianness**:
+Multi-byte numbers require an **endianness** convention:
 
 ~~~java
-// Buffer đã được ánh xạ thành công.
+// Buffer has been successfully mapped.
 buffer.order(ByteOrder.LITTLE_ENDIAN);
 buffer.putInt(0, 1234);
 int sameValue = buffer.getInt(0);
 ~~~
 
-Khi định nghĩa định dạng bền vững, phải ghi rõ byte order, kích thước trường, offsets, magic header, version và encoding. Nếu viết little-endian nhưng đọc big-endian, giá trị có thể sai dù backing file không bị hỏng.
+When defining a persistent format, you must specify byte order, field sizes, offsets, magic header, version, and encoding. If written in little-endian but read in big-endian, values can be wrong even though the backing file is not corrupted.
 
-## 3. Ba MapMode chuẩn
+## 3. Three standard MapModes
 
-| Chế độ | Đọc | Ghi qua mapping | Thay đổi ghi về file gốc? |
+| Mode | Read | Write via mapping | Changes written back to original file? |
 |---|---|---|---|
-| `READ_ONLY` | Có | **Không** — `ReadOnlyBufferException` khi gọi `put` | Không |
-| `READ_WRITE` | Có | Có | **Có**, với việc lan truyền dữ liệu do OS quản lý; dùng `force()` khi cần flush có kiểm soát |
-| `PRIVATE` | Có | Có, trong private copy-on-write mapping | **Không**, dữ liệu sửa không được propagate về backing file |
+| `READ_ONLY` | Yes | **No** — `ReadOnlyBufferException` when calling `put` | No |
+| `READ_WRITE` | Yes | Yes | **Yes**, with data propagation managed by the OS; use `force()` when controlled flushing is needed |
+| `PRIVATE` | Yes | Yes, in a private copy-on-write mapping | **No**, modified data is not propagated to the backing file |
 
-Để map `READ_ONLY`, channel phải mở cho **READ**; để map `READ_WRITE` hay `PRIVATE`, channel phải có cả **READ và WRITE**.
+To map `READ_ONLY`, the channel must be opened for **READ**; to map `READ_WRITE` or `PRIVATE`, the channel must have both **READ and WRITE**.
 
-**`PRIVATE` không phải một chế độ lưu dữ liệu bền vững.** Đây là bản đồ copy-on-write: buffer có thể cho thấy nội dung đã sửa nhưng backing file không đổi. Không dùng `PRIVATE` để implement persistence.
+**`PRIVATE` is not a durable persistence mode.** It is a copy-on-write mapping: the buffer may show modified contents while the backing file remains unchanged. Do not use `PRIVATE` to implement persistence.
 
-## 4. force(): ghi thay đổi tới thiết bị lưu trữ
+## 4. force(): writing changes to the storage device
 
-Khi bạn sửa dữ liệu trong `READ_WRITE` mapping:
+When you modify data in a `READ_WRITE` mapping:
 
 ~~~java
-// Đoạn minh họa: mapped buffer có ít nhất 8 byte.
+// Illustrative snippet: mapped buffer has at least 8 bytes.
 buffer.putLong(0, 123456789L);
 ~~~
 
-nội dung vùng mapped được cập nhật, nhưng thời điểm OS thực sự đưa thay đổi xuống storage không nhất thiết trùng với lệnh `putLong`.
+the mapped region's contents are updated, but the moment the OS actually pushes the changes down to storage does not necessarily coincide with the `putLong` call.
 
-`MappedByteBuffer` cung cấp:
+`MappedByteBuffer` provides:
 
 ~~~java
-// Flush toàn vùng hoặc một vùng con của mapped buffer.
+// Flush the entire region or a sub-region of the mapped buffer.
 buffer.force();
 buffer.force(0, Long.BYTES);
 ~~~
 
-- `force()` flush thay đổi của vùng tương ứng với cả buffer.
-- `force(index, length)` flush vùng con, tính index/length theo byte trong buffer.
-- Triển khai có thể ghi thêm byte ngoài vùng yêu cầu để phù hợp granularity của storage.
-- Lỗi flush có thể xuất hiện dưới dạng `UncheckedIOException`.
+- `force()` flushes changes of the region corresponding to the entire buffer.
+- `force(index, length)` flushes a sub-region, with index/length measured in bytes within the buffer.
+- Implementations may write additional bytes outside the requested range to match storage granularity.
+- Flush errors may surface as `UncheckedIOException`.
 
-Theo Javadoc, với một **file nằm trên thiết bị lưu trữ cục bộ** và buffer được mapped `READ_WRITE`, khi `force()` trả thành công, các thay đổi của buffer tương ứng được bảo đảm ghi tới thiết bị. Với file trên **thiết bị không cục bộ**, Javadoc **không đưa ra** bảo đảm tương đương.
+According to the Javadoc, for a **file residing on a local storage device** and a buffer mapped `READ_WRITE`, when `force()` returns successfully, changes to the corresponding buffer are guaranteed to be written to the device. For files on a **non-local device**, the Javadoc **makes no** equivalent guarantee.
 
-### 4.1. FileChannel.force và MappedByteBuffer.force là hai API khác
+### 4.1. FileChannel.force and MappedByteBuffer.force are two different APIs
 
 ~~~java
-// Minh họa: channel và buffer đã tồn tại.
+// Illustrative: channel and buffer already exist.
 channel.force(true);
 buffer.force();
 ~~~
 
-`FileChannel.force(boolean metaData)` áp dụng cho các thay đổi theo hợp đồng thao tác I/O của channel; nó **có thể hoặc không** flush được thay đổi được tạo bằng cách sửa mapped buffer. Để flush **dữ liệu đã sửa qua mapping**, dùng `MappedByteBuffer.force()`.
+`FileChannel.force(boolean metaData)` applies to changes under the channel's I/O operations contract; it **may or may not** flush changes made by modifying a mapped buffer. To flush **data modified through a mapping**, use `MappedByteBuffer.force()`.
 
-Nếu còn cần đảm bảo metadata của file như kích thước, tên hay quyền, phải xem quy tắc của filesystem và các operations tương ứng. `force` của vùng mapped không tự có transaction cho toàn bộ metadata.
+If you also need to ensure file metadata such as size, name, or permissions, you must check filesystem rules and the corresponding operations. A mapped region's `force` does not itself provide a transaction for all metadata.
 
-### 4.2. force không phải một giao dịch nguyên tử
+### 4.2. force is not an atomic transaction
 
-Giả sử record lưu:
+Suppose a record stores:
 
 ~~~text
 [magic: 4 bytes][id: 4 bytes][amount: 8 bytes]
 ~~~
 
-Một chương trình ghi `id`, sau đó ghi `amount`. Nếu crash giữa hai bước, file có thể phản ánh **trạng thái trung gian**. `force` không tự bảo đảm nhiều field cùng commit atomically, không thay cho:
+A program writes `id`, then writes `amount`. If a crash occurs between the two steps, the file may reflect an **intermediate state**. `force` does not automatically guarantee multiple fields are committed atomically and does not replace:
 
-- Versioning/commit marker.
-- Checksum và kiểm tra torn writes.
-- Write-ahead log hoặc shadow copy/double buffering.
-- Transaction isolation khi nhiều writers hoạt động.
-- Kiểm tra recovery sau mất điện hoặc process crash.
+- Versioning/commit markers.
+- Checksums and torn-write detection.
+- Write-ahead logging or shadow copy/double buffering.
+- Transaction isolation when multiple writers are active.
+- Recovery testing after power loss or process crash.
 
-Phải phân biệt **durability/persistence** (“byte đã tới thiết bị theo hợp đồng”) với **crash consistency** (“định dạng dữ liệu còn hợp lệ sau khi dừng bất thường”). Dùng database/storage engine đã kiểm chứng nếu yêu cầu giao dịch phức tạp.
+You must distinguish **durability/persistence** ("bytes reached the device per the contract") from **crash consistency** ("data format remains valid after an abnormal stop"). Use a proven database/storage engine if complex transactions are required.
 
-## 5. Phần mới từ Java 14: JEP 352 và ExtendedMapMode
+## 5. New since Java 14: JEP 352 and ExtendedMapMode
 
-### 5.1. Các chế độ NVM
+### 5.1. NVM modes
 
-JEP 352 bổ sung lớp `jdk.nio.mapmode.ExtendedMapMode` trong module `jdk.nio.mapmode`:
+JEP 352 adds the class `jdk.nio.mapmode.ExtendedMapMode` in module `jdk.nio.mapmode`:
 
 ~~~java
 import jdk.nio.mapmode.ExtendedMapMode;
 ~~~
 
-| Mode | Mục đích |
+| Mode | Purpose |
 |---|---|
-| `ExtendedMapMode.READ_ONLY_SYNC` | Mapping **chỉ đọc** một file backing bởi non-volatile RAM |
-| `ExtendedMapMode.READ_WRITE_SYNC` | Mapping **đọc/ghi** file backing bởi non-volatile RAM, dùng đường flush chuyên biệt khi thực hiện `force()` |
+| `ExtendedMapMode.READ_ONLY_SYNC` | **Read-only** mapping of a file backed by non-volatile RAM |
+| `ExtendedMapMode.READ_WRITE_SYNC` | **Read/write** mapping of a file backed by non-volatile RAM, using a specialized flush path when `force()` is executed |
 
-Hai hằng số có kiểu `FileChannel.MapMode` nên được truyền cho `FileChannel.map(...)` hiện hành, không cần đổi toàn bộ API truy xuất buffer.
+Both constants have type `FileChannel.MapMode`, so they are passed directly to the existing `FileChannel.map(...)` without changing the entire buffer access API.
 
-Với `READ_WRITE_SYNC`, tài liệu JDK mô tả flush sử dụng **cache-line writeback** thay vì flush qua block device theo cách mapping thông thường. Đây là cơ chế tối ưu cho persistent memory trên nền tảng hỗ trợ, **không phải một cờ để tự động biến file trên SSD thành NVM**.
+With `READ_WRITE_SYNC`, JDK documentation describes `force` as using **cache-line writeback** instead of flushing through a block device as in regular mappings. This is an optimization for persistent memory on supported platforms, **not a flag that automatically turns an SSD file into NVM**.
 
-### 5.2. Điều kiện hệ thống
+### 5.2. System requirements
 
-Muốn `READ_WRITE_SYNC` thật sự hoạt động, cần đồng thời xem xét:
+For `READ_WRITE_SYNC` to actually work, all of the following must be considered together:
 
-1. Bản JDK có module `jdk.nio.mapmode` và implementation hỗ trợ mode đồng bộ.
-2. OS/kernel hỗ trợ cơ chế memory mapping đồng bộ.
-3. Filesystem và backing device hỗ trợ **DAX (Direct Access)** hoặc mô hình tương đương.
-4. File thực sự nằm trên filesystem/thiết bị đó, có quyền phù hợp và đủ kích thước.
-5. CPU/hardware có khả năng thực hiện flush đường cache line theo triển khai.
+1. A JDK build containing module `jdk.nio.mapmode` and an implementation supporting synchronous modes.
+2. OS/kernel support for synchronous memory mapping mechanisms.
+3. Filesystem and backing device support for **DAX (Direct Access)** or an equivalent model.
+4. The file actually resides on that filesystem/device, with appropriate permissions and sufficient size.
+5. CPU/hardware capable of executing the implementation's cache-line flush path.
 
-Ghi chú implementation của Oracle cho Linux nhắc hai flags `MAP_SYNC` và `MAP_SHARED_VALIDATE` của `mmap`.
+Oracle's implementation notes for Linux mention the two `mmap` flags `MAP_SYNC` and `MAP_SHARED_VALIDATE`.
 
-**Không kết luận một máy có SSD/NVMe thì hỗ trợ NVM SYNC.** Có thể biên dịch được `ExtendedMapMode` nhưng mapping trên file bình thường vẫn thất bại.
+**Do not conclude that a machine with an SSD/NVMe supports NVM SYNC.** Code using `ExtendedMapMode` may compile while mapping a regular file still fails.
 
-Javadoc nêu `UnsupportedOperationException` khi implementation không hỗ trợ mode. Trên filesystem không phù hợp cũng có thể gặp `IOException` khi thử map. Code phải phát hiện lỗi thật và không tự báo “NVM enabled” nếu đã fallback.
+The Javadoc mentions `UnsupportedOperationException` when the implementation does not support the mode. On an unsuitable filesystem, `IOException` may also occur when attempting to map. Code must detect actual errors and must not report "NVM enabled" if it fell back.
 
-### 5.3. Ví dụ NVM dành riêng cho hệ thống có DAX
+### 5.3. NVM example specific to systems with DAX
 
-Tạo tệp **`NvmModeProbe.java`**:
+Create file **`NvmModeProbe.java`**:
 
 ~~~java
 import java.nio.MappedByteBuffer;
@@ -243,42 +243,42 @@ public final class NvmModeProbe {
 }
 ~~~
 
-**Điều kiện chạy:** File **đã tồn tại**, dài ít nhất 16 byte và được hệ thống xác nhận nằm trên một filesystem NVM/DAX tương thích. Chương trình **sửa bốn byte đầu file**, vì vậy chỉ chạy với dữ liệu thử nghiệm bạn có quyền ghi.
+**Run prerequisites:** The file **already exists**, is at least 16 bytes long, and is verified by the system to reside on a compatible NVM/DAX filesystem. The program **modifies the first four bytes of the file**, so only run it on test data you have permission to write.
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 17 --add-modules jdk.nio.mapmode \
   -encoding UTF-8 NvmModeProbe.java
 ~~~
 
-Chạy trên host hỗ trợ:
+Run on a supported host:
 
 ~~~bash
 java --add-modules jdk.nio.mapmode \
   NvmModeProbe /path/to/validated-dax-file
 ~~~
 
-**Ranh giới kiểm chứng:** Cú pháp Java ở trên đã được **biên dịch thành công** với `javac --release 17 --add-modules jdk.nio.mapmode`. Không chạy `READ_WRITE_SYNC` vì máy thử không có cấu hình DAX/NVM được xác nhận. `syncMappingCommitted=true` chỉ là **stdout dự kiến sau một lần map/force thành công trên thiết bị phù hợp**, không phải kết quả đã đo trên thiết bị NVM.
+**Verification boundary:** The Java syntax above was **successfully compiled** with `javac --release 17 --add-modules jdk.nio.mapmode`. `READ_WRITE_SYNC` was not executed because the test machine lacked a verified DAX/NVM configuration. `syncMappingCommitted=true` is only the **expected stdout after a successful map/force on a suitable device**, not a result measured on an NVM device.
 
-`READ_ONLY_SYNC` dùng cho file NVM chỉ đọc và channel đọc tương ứng. Mã đã khai báo `requires jdk.nio.mapmode;` nếu đưa vào một ứng dụng JPMS có `module-info.java`; các classpath examples thường cần `--add-modules jdk.nio.mapmode` khi compile/run.
+`READ_ONLY_SYNC` is used for read-only NVM files and corresponding read channels. Code declares `requires jdk.nio.mapmode;` if placed in a JPMS application with `module-info.java`; classpath examples typically need `--add-modules jdk.nio.mapmode` when compiling/running.
 
-**Fallback có chủ đích:** Nếu mode đồng bộ bị từ chối, bạn có thể dừng app để bảo vệ một SLA yêu cầu NVM, hoặc chuyển sang `READ_WRITE` thông thường **chỉ khi** thiết kế cho phép, tài liệu đã phân biệt behavior, có test và telemetry chỉ rõ chế độ thực tế. Không được âm thầm đổi mode rồi vẫn tuyên bố kết quả là NVM SYNC.
+**Intentional fallback:** If synchronous mode is rejected, you may stop the app to protect an SLA requiring NVM, or switch to regular `READ_WRITE` **only if** the design permits it, documentation distinguishes the behavior, and tests and telemetry clearly indicate the actual mode. Never silently switch modes while still claiming the result is NVM SYNC.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: memory-mapped file bình thường
+## 6. Complete Java 17+ program: regular memory-mapped file
 
-Ví dụ thực hành dưới đây **không cần persistent-memory hardware**; nó minh họa mapping file tiêu chuẩn trên filesystem thông thường. Chương trình tạo một record 16 byte, flush, mở lại file để đọc, thử `READ_ONLY` và `PRIVATE`.
+The hands-on example below **does not require persistent-memory hardware**; it demonstrates standard file mapping on a regular filesystem. The program creates a 16-byte record, flushes it, reopens the file for reading, and tests `READ_ONLY` and `PRIVATE`.
 
-Định dạng record:
+Record format:
 
-| Offset | Độ dài | Giá trị |
+| Offset | Length | Value |
 |---|---:|---|
-| 0 | 4 byte | Magic number `0x4D415031` |
-| 4 | 4 byte | Record ID `7` |
-| 8 | 8 byte | Amount `123456789` |
-| **Tổng** | **16 byte** | Số viết theo little-endian |
+| 0 | 4 bytes | Magic number `0x4D415031` |
+| 4 | 4 bytes | Record ID `7` |
+| 8 | 8 bytes | Amount `123456789` |
+| **Total** | **16 bytes** | Numbers written in little-endian |
 
-### 6.1. Mã tệp MappedFileNvmIntro.java
+### 6.1. Code for MappedFileNvmIntro.java
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -305,7 +305,7 @@ public final class MappedFileNvmIntro {
         try (FileChannel ch = FileChannel.open(
                 file, CREATE_NEW, READ, WRITE)) {
 
-            // Tạo backing file dài 16 byte trước khi map.
+            // Create a 16-byte backing file before mapping.
             ch.write(ByteBuffer.wrap(new byte[]{0}), SIZE - 1L);
 
             MappedByteBuffer data =
@@ -358,18 +358,18 @@ public final class MappedFileNvmIntro {
 }
 ~~~
 
-### 6.2. Lệnh chạy
+### 6.2. Run commands
 
-Biên dịch bằng **JDK 17+**:
+Compile with **JDK 17+**:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 MappedFileNvmIntro.java
 java MappedFileNvmIntro mapped.bin
 ~~~
 
-**Lưu ý:** Đường dẫn `mapped.bin` phải **chưa tồn tại** vì ví dụ dùng `CREATE_NEW`. Muốn thử lại, chọn tên file thử khác hoặc xóa file thử an toàn khi không còn mapping nào sử dụng nó; không xóa/ghi đè dữ liệu quan trọng.
+**Note:** The path `mapped.bin` must **not already exist** because the example uses `CREATE_NEW`. To run it again, pick another test filename or safely delete the test file when no mapping is still using it; do not delete/overwrite important data.
 
-**Stdout đã được kiểm chứng bằng biên dịch và chạy Java:**
+**Stdout verified by compiling and running Java:**
 
 ~~~text
 writtenRecord=7,123456789
@@ -380,162 +380,162 @@ fileValueAfterPrivate=7
 fileSize=16
 ~~~
 
-### 6.3. Giải thích kết quả
+### 6.3. Explaining the output
 
-- `writtenRecord`: ghi ID và amount bằng `READ_WRITE` mapping, gọi `force(0, SIZE)`.
-- `reopenRecord`: mở channel mới và map `READ_ONLY`, đọc lại đúng giá trị. Điều này chỉ chứng minh **đọc lại thành công**, **không phải mô phỏng mất điện để xác nhận crash durability**.
-- `readOnlyRejected=true`: `putInt` trên read-only buffer ném `ReadOnlyBufferException`.
-- `privateValue=99`: `PRIVATE` cho phép thay đổi dữ liệu **trong private view**.
-- `fileValueAfterPrivate=7`: backing file vẫn giữ ID `7` do private mapping không propagate thay đổi vào file.
-- `fileSize=16`: file được tạo đủ 16 byte trước khi map.
+- `writtenRecord`: wrote ID and amount via a `READ_WRITE` mapping, called `force(0, SIZE)`.
+- `reopenRecord`: opened a new channel and mapped `READ_ONLY`, reading back the exact values. This only proves **successful read-back**, **not a power-loss simulation to confirm crash durability**.
+- `readOnlyRejected=true`: `putInt` on a read-only buffer throws `ReadOnlyBufferException`.
+- `privateValue=99`: `PRIVATE` allows modifying data **within the private view**.
+- `fileValueAfterPrivate=7`: the backing file still holds ID `7` because a private mapping does not propagate changes to the file.
+- `fileSize=16`: the file was created with a full 16 bytes before mapping.
 
-**Vì sao mở rộng file trước?** Theo `FileChannel.map`, chi tiết của việc map vùng vượt quá EOF phụ thuộc OS. Ví dụ ghi một byte ở offset `SIZE - 1` để tạo file đúng size rồi mới map, tránh dựa vào hành vi không được bảo đảm ngoài phạm vi file.
+**Why extend the file beforehand?** According to `FileChannel.map`, the details of mapping a region beyond EOF are OS-dependent. The example writes one byte at offset `SIZE - 1` to create the file at the exact size before mapping, avoiding reliance on unspecified behavior beyond the file's bounds.
 
-**Vì sao dùng LITTLE_ENDIAN?** Một định dạng binary phải chọn endianness có chủ đích. Người đọc khác process/ngôn ngữ/JDK phải biết layout và byte order để giải mã đúng.
+**Why use LITTLE_ENDIAN?** A binary format must choose an intentional endianness. Readers in other processes/languages/JDKs must know the layout and byte order to decode correctly.
 
-**Vì sao dùng putInt(offset,value)?** Truy cập tuyệt đối không tự sửa position của buffer; điều này giúp ví dụ thao tác trường ở fixed offsets dễ hiểu. Nó **không tự giải quyết data races** nếu nhiều threads đồng thời ghi.
+**Why use putInt(offset,value)?** Absolute access does not modify the buffer's position; this makes manipulating fields at fixed offsets easy to understand. It **does not automatically solve data races** if multiple threads write concurrently.
 
-## 7. Vòng đời mapping và việc unmap
+## 7. Mapping lifecycle and unmapping
 
-Một số điểm quan trọng của API:
+Several important API points:
 
-- `FileChannel.close()` đóng channel nhưng **không làm mapping vô hiệu ngay lập tức**.
-- Vùng mapped tồn tại độc lập với channel sau khi tạo và gắn với vòng đời của buffer/mapping; với `MappedByteBuffer`, việc giải phóng mapping liên quan đến garbage collection.
-- Không nên mặc định file có thể được xóa/đổi tên ngay sau khi đóng channel. Trên một số OS, đặc biệt Windows, file có thể vẫn còn tài nguyên mapping đang giữ.
-- Tránh dùng internal cleaner/reflection vào private JDK APIs để cưỡng ép unmap như một thiết kế portable.
+- `FileChannel.close()` closes the channel but **does not immediately invalidate the mapping**.
+- A mapped region exists independently of the channel after creation and is tied to the lifetime of the buffer/mapping; for `MappedByteBuffer`, releasing the mapping is tied to garbage collection.
+- Do not assume a file can be deleted/renamed immediately after closing the channel. On some OSes, especially Windows, the file may still have mapping resources holding it.
+- Avoid using internal cleaners/reflection into private JDK APIs to force unmapping as a portable design.
 
-Ứng dụng nên dừng mọi tác vụ đang dùng buffer trước khi thay file, quản lý phạm vi giữ tham chiếu và kiểm thử lifecycle theo OS.
+Applications should stop all tasks using the buffer before replacing a file, manage reference retention scopes, and test the lifecycle per target OS.
 
-### 7.1. Không truncate file trong khi còn mapped readers
+### 7.1. Do not truncate a file while mapped readers remain
 
-Theo `MappedByteBuffer` Javadoc, mapping có thể không còn truy cập được nếu backing file bị truncate hoặc thay đổi bởi process khác. Lỗi có thể biểu hiện ở thời điểm đọc/ghi và phụ thuộc OS.
+According to the `MappedByteBuffer` Javadoc, a mapping may become inaccessible if the backing file is truncated or modified by another process. Errors may manifest at read/write time and depend on the OS.
 
-Nếu nhiều process cùng truy cập một file, cần quy trình phối hợp: file lock khi phù hợp, versioning, tránh truncate khi còn readers, rename/swap theo quy tắc OS và kiểm tra recovery.
+If multiple processes access the same file, a coordination protocol is needed: file locks where appropriate, versioning, avoiding truncation while readers exist, OS-compliant rename/swap, and recovery testing.
 
-### 7.2. Mapping không tự có thread safety cho mọi thao tác
+### 7.2. Mapping is not inherently thread-safe for all operations
 
-- `position`, `limit`, `mark` là trạng thái mutable của buffer.
-- `duplicate()` tạo view có vị trí riêng nhưng vẫn dùng **cùng backing content**.
-- Nhiều thread/process sửa một vùng cần đồng bộ phù hợp.
-- Mapping không tự cung cấp semantic của `volatile`, atomic multi-field commit hoặc transaction isolation.
+- `position`, `limit`, and `mark` are mutable buffer state.
+- `duplicate()` creates a view with its own position while still sharing the **same backing content**.
+- Multiple threads/processes modifying a region need proper synchronization.
+- Mapping does not automatically provide `volatile` semantics, atomic multi-field commits, or transaction isolation.
 
-Với NVM, dữ liệu **tồn tại sau restart** nhưng có thể chứa một record dở dang nếu mất điện giữa các thao tác. Độ bền và tính nhất quán vẫn phải được thiết kế riêng.
+With NVM, data **survives restarts** but may contain an incomplete record if power fails between operations. Durability and consistency still must be designed explicitly.
 
-## 8. Giới hạn size, load/isLoaded và các lựa chọn API hiện hành
+## 8. Size limits, load/isLoaded, and current API options
 
-### 8.1. Một MappedByteBuffer bị giới hạn bởi int
+### 8.1. A single MappedByteBuffer is limited by int
 
-`FileChannel.map(MapMode,long,long)` trả về buffer có capacity kiểu `int`; size của một vùng mapped buffer theo overload này không thể vượt `Integer.MAX_VALUE` byte.
+`FileChannel.map(MapMode,long,long)` returns a buffer with an `int` capacity; the size of a single mapped buffer region via this overload cannot exceed `Integer.MAX_VALUE` bytes.
 
-File lớn hơn vẫn có thể được xử lý bằng **nhiều mapping windows**, mỗi cửa sổ có offset và size phù hợp. Đừng chia file vài chục GB thành một buffer duy nhất.
+Larger files can still be processed using **multiple mapping windows**, each with an appropriate offset and size. Do not try to fit a multi-tens-of-GB file into a single buffer.
 
-Trên **JDK 22+**, API `FileChannel.map(..., Arena)` với mapped `MemorySegment` là một lựa chọn hiện hành khác cho trường hợp cần vòng đời gắn với `Arena`, vùng lớn và thao tác có scope. Đây là API riêng có yêu cầu JDK mới hơn; không dùng nó như mã Java 17 trong ví dụ chính.
+On **JDK 22+**, the `FileChannel.map(..., Arena)` API returning a mapped `MemorySegment` is another current option when you need an `Arena`-bound lifecycle, large regions, and scoped access. This is a separate API with newer JDK requirements; do not treat it as Java 17 code in main examples.
 
-### 8.2. load/isLoaded không phải flush
+### 8.2. load/isLoaded is not flush
 
-- `MappedByteBuffer.load()` cố gắng đưa pages của mapping vào physical memory, **best effort**.
-- `isLoaded()` trả về **hint** về các pages có khả năng resident, không phải một bảo đảm.
-- `force()` là cơ chế flush các thay đổi của mapped buffer.
+- `MappedByteBuffer.load()` attempts to bring the mapping's pages into physical memory, **best effort**.
+- `isLoaded()` returns a **hint** about pages likely being resident, not a guarantee.
+- `force()` is the mechanism for flushing mapped buffer changes.
 
-Do đó, `isLoaded()==true` **không chứng minh** các byte đã persist, không cho biết backing là DAX và không bảo đảm crash recovery.
+Therefore, `isLoaded()==true` **does not prove** bytes are persisted, does not indicate DAX backing, and does not guarantee crash recovery.
 
-### 8.3. Khi nào mapping không phải giải pháp phù hợp?
+### 8.3. When is mapping not the right solution?
 
-Không ép dùng mapping nếu:
+Do not force mapping if:
 
-- File nhỏ hoặc chỉ đọc một lần, stream/channel đơn giản dễ bảo trì hơn.
-- File liên tục rotate/truncate và không thể quản lý lifetime.
-- Hệ thống đòi transaction, rollback, locking và recovery phức tạp; một database/storage engine phù hợp hơn.
-- Không thể kiểm soát OS/filesystem/hardware nhưng yêu cầu `READ_WRITE_SYNC` ở mọi môi trường.
-- Không có kiểm thử và đo đạc để chứng minh mapping cải thiện throughput/latency.
+- Files are small or read only once; simple streams/channels are easier to maintain.
+- Files are continuously rotated/truncated and lifetimes cannot be managed.
+- The system requires transactions, rollback, locking, and complex recovery; a database/storage engine is more suitable.
+- OS/filesystem/hardware cannot be controlled yet `READ_WRITE_SYNC` is required in every environment.
+- There are no tests and measurements proving mapping improves throughput/latency.
 
-Khi benchmark, đo **page faults, cache behavior, file size, thời gian `force`, chi phí mapping/unmapping, workload ngẫu nhiên/tuần tự** và tác động nhiều process đồng thời.
+When benchmarking, measure **page faults, cache behavior, file size, `force` time, mapping/unmapping overhead, random/sequential workloads**, and concurrent multi-process impact.
 
-## 9. Các lỗi thường gặp và cách sửa
+## 9. Common errors and how to fix them
 
-| Hiện tượng hoặc nhầm lẫn | Vì sao xảy ra | Hướng xử lý |
+| Symptom or misconception | Why it happens | Resolution |
 |---|---|---|
-| Tưởng SSD NVMe là NVM SYNC | NVMe SSD là storage theo block, không mặc định DAX | Kiểm tra backing file/FS/hardware và `ExtendedMapMode` |
-| `NonReadableChannelException` | Mode cần READ nhưng channel không có quyền | Mở channel với `READ` |
-| `NonWritableChannelException` | `READ_WRITE`/`PRIVATE` cần quyền WRITE | Mở cả `READ` và `WRITE` |
-| `ReadOnlyBufferException` | Ghi vào `READ_ONLY` buffer | Chọn writable mapping nếu hợp đồng và quyền cho phép |
-| `IllegalArgumentException` khi map | Offset/size âm, size vượt giới hạn hoặc args sai | Validate bounds trước khi gọi |
-| Map vượt EOF | Tùy OS, có thể lỗi hoặc hành vi không mong muốn | Chủ động tạo file đủ kích thước |
-| `UnsupportedOperationException` khi SYNC | Runtime/OS không hỗ trợ extended map mode | Xác minh platform; fallback tường minh hoặc fail |
-| `IOException` khi SYNC trên file thường | Backing FS không hỗ trợ MAP_SYNC/DAX hoặc lỗi I/O | Kiểm tra filesystem, quyền và cấu hình thực |
-| `BufferOverflowException` / `IndexOutOfBoundsException` | Đọc/ghi vượt capacity/limit | Tính layout và offsets chính xác |
-| `PRIVATE` put thành công nhưng file không đổi | Copy-on-write không cập nhật backing file | Dùng `READ_WRITE` nếu muốn persist |
-| Đóng channel nhưng file vẫn bị khóa | Mapping còn sống | Quản lý lifetime; đừng giả định channel close unmap |
-| Truncate file trong khi process khác đang map | Mapping có thể mất khả năng truy cập | Đồng bộ lifecycle và tránh thao tác rủi ro |
-| Dùng `channel.force(true)` thay cho `buffer.force()` | Channel force không bảo đảm flush mọi mapped changes | Dùng force của mapped buffer |
-| Đọc được dữ liệu sau reopen nên khẳng định crash safe | Reopen không kiểm thử mất điện; record có thể thiếu transaction | Test crash consistency, checksums/version |
-| `isLoaded()` được coi là persist | Chỉ là hint về pages resident | Dùng force và đánh giá contract storage |
-| Tưởng nhiều writers tự đồng bộ vì cùng map file | Cùng backing content không tự có atomicity/isolation | Định nghĩa locking/commit protocol |
-| Silent fallback từ SYNC sang READ_WRITE | Thay đổi storage path mà báo sai trạng thái | Ghi nhận mode và chỉ fallback có chủ đích |
+| Assuming NVMe SSD is NVM SYNC | NVMe SSD is block-based storage, not DAX by default | Check backing file/FS/hardware and `ExtendedMapMode` |
+| `NonReadableChannelException` | Mode needs READ but channel lacks permission | Open channel with `READ` |
+| `NonWritableChannelException` | `READ_WRITE`/`PRIVATE` requires WRITE permission | Open with both `READ` and `WRITE` |
+| `ReadOnlyBufferException` | Writing to a `READ_ONLY` buffer | Choose a writable mapping if contract and permissions allow |
+| `IllegalArgumentException` on map | Negative offset/size, size exceeding limit, or invalid args | Validate bounds before calling |
+| Mapping beyond EOF | OS-dependent; may error or cause unwanted behavior | Proactively create file with sufficient size |
+| `UnsupportedOperationException` on SYNC | Runtime/OS does not support extended map mode | Verify platform; explicitly fall back or fail |
+| `IOException` on SYNC over regular file | Backing FS does not support MAP_SYNC/DAX or I/O error | Check filesystem, permissions, and actual configuration |
+| `BufferOverflowException` / `IndexOutOfBoundsException` | Reading/writing past capacity/limit | Calculate layout and offsets accurately |
+| `PRIVATE` put succeeds but file is unchanged | Copy-on-write does not update the backing file | Use `READ_WRITE` if persistence is wanted |
+| Channel closed yet file remains locked | Mapping is still alive | Manage lifetime; do not assume channel close unmaps |
+| Truncating file while another process maps it | Mapping may lose accessibility | Coordinate lifecycle and avoid risky operations |
+| Using `channel.force(true)` instead of `buffer.force()` | Channel force does not guarantee flushing all mapped changes | Use the mapped buffer's force |
+| Claiming crash safety because data reads back after reopen | Reopen does not test power loss; records may lack transactions | Test crash consistency, checksums/versioning |
+| Treating `isLoaded()` as persisted | Only a hint about resident pages | Use force and evaluate the storage contract |
+| Assuming multiple writers auto-sync because they map the same file | Shared backing content lacks automatic atomicity/isolation | Define locking/commit protocol |
+| Silent fallback from SYNC to READ_WRITE | Changes storage path while misreporting status | Record mode and only fall back intentionally |
 
-## 10. Quy trình đưa mapping/NVM vào ứng dụng
+## 10. Workflow for adopting mapping/NVM in an application
 
-1. **Đặt mục tiêu:** cần hiệu năng random file access, hay cần NVM byte-addressable thật?
-2. **Kiểm tra file backing:** loại storage, filesystem, DAX, quyền, kích thước và cấu hình của host.
-3. **Chọn JDK:** Java 17+ cho ví dụ chuẩn; nếu dùng `ExtendedMapMode` phải có `jdk.nio.mapmode` và runtime phù hợp.
-4. **Thiết kế layout:** offsets, byte order, magic/version, alignment, checksum và expected endianness.
-5. **Chọn mode:** `READ_ONLY`, `READ_WRITE`, `PRIVATE` cho file thường; SYNC modes chỉ trên NVM hỗ trợ.
-6. **Kiểm thử errors:** thiếu quyền, file chưa đủ size, mode không hỗ trợ, IOException, truncate và concurrent access.
-7. **Xác định flush policy:** lúc nào `force`, commit marker và cách phục hồi nếu crash giữa nhiều thao tác.
-8. **Đồng bộ:** phối hợp read/write từ threads hoặc processes, tránh race với file lifecycle.
-9. **Benchmark:** không giả định mapping luôn nhanh hơn stream/channel I/O.
-10. **Bảo vệ dữ liệu:** không bỏ quên quyền file, backup, encryption và secrets trong vùng memory-mapped.
-11. **Giải phóng tài nguyên đúng:** đóng channel, ngừng dùng mapped buffers, không truncate/xóa khi còn active.
-12. **Quan sát lỗi thực tế:** log loại mode đang dùng, lỗi map/force, thời gian flush và kết quả recovery.
+1. **Set the goal:** do you need random file access performance, or true byte-addressable NVM?
+2. **Inspect backing:** storage type, filesystem, DAX, permissions, size, and host configuration.
+3. **Choose JDK:** Java 17+ for standard examples; if using `ExtendedMapMode`, ensure `jdk.nio.mapmode` and a suitable runtime.
+4. **Design layout:** offsets, byte order, magic/version, alignment, checksums, and expected endianness.
+5. **Select mode:** `READ_ONLY`, `READ_WRITE`, `PRIVATE` for regular files; SYNC modes only on supported NVM.
+6. **Test error cases:** missing permissions, insufficient file size, unsupported mode, IOException, truncation, and concurrent access.
+7. **Define flush policy:** when to `force`, commit markers, and how to recover from a crash mid-operation.
+8. **Synchronize:** coordinate reads/writes across threads or processes, avoiding races with file lifecycle.
+9. **Benchmark:** never assume mapping is always faster than stream/channel I/O.
+10. **Protect data:** do not overlook file permissions, backups, encryption, and secrets inside memory-mapped regions.
+11. **Release resources properly:** close channels, stop using mapped buffers, do not truncate/delete while active.
+12. **Observe real failures:** log the active mode, map/force errors, flush latency, and recovery results.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**Câu 1.** `FileChannel.map(READ_WRITE, ...)` trên SSD thông thường có nghĩa ứng dụng đang dùng NVM SYNC từ Java 14?
+**Question 1.** Does `FileChannel.map(READ_WRITE, ...)` on a regular SSD mean the application is using NVM SYNC from Java 14?
 
-**Đáp án:** Không. Đó là memory-mapped file thông thường. NVM SYNC dùng extended modes và chỉ hoạt động khi có backing DAX/non-volatile RAM phù hợp.
+**Answer:** No. That is a regular memory-mapped file. NVM SYNC uses extended modes and only works with compatible DAX/non-volatile RAM backing.
 
-**Câu 2.** `READ_WRITE_SYNC` khác `READ_WRITE` ở đâu?
+**Question 2.** How does `READ_WRITE_SYNC` differ from `READ_WRITE`?
 
-**Đáp án:** Đây là mode mở rộng trong `jdk.nio.mapmode` cho vùng file backed by NVM; `force` có đường cache-line writeback khi được triển khai hỗ trợ, chứ không phải một tối ưu luôn sẵn có trên mọi filesystem.
+**Answer:** It is an extended mode in `jdk.nio.mapmode` for NVM-backed file regions; `force` uses a cache-line writeback path when supported by the implementation, rather than being an optimization available on every filesystem.
 
-**Câu 3.** `force()` đã trả về có nghĩa một record nhiều trường được commit nguyên tử?
+**Question 3.** Does `force()` returning mean a multi-field record was committed atomically?
 
-**Đáp án:** Không. Flush và transaction atomicity khác nhau; vẫn cần thiết kế version/checksum/commit protocol khi yêu cầu crash consistency.
+**Answer:** No. Flush and transaction atomicity are different; you still need versioning/checksums/commit protocols when crash consistency is required.
 
-**Câu 4.** Đóng `FileChannel` có tự unmap buffer ngay không?
+**Question 4.** Does closing `FileChannel` immediately unmap the buffer?
 
-**Đáp án:** Không. Vùng mapping không phụ thuộc vào channel sau khi tạo, và `MappedByteBuffer` tồn tại gắn với vòng đời buffer/GC.
+**Answer:** No. The mapped region does not depend on the channel after creation, and `MappedByteBuffer` persists tied to the buffer/GC lifecycle.
 
-**Câu 5.** `MapMode.PRIVATE` có phù hợp để ghi thay đổi vào file gốc không?
+**Question 5.** Is `MapMode.PRIVATE` suitable for writing changes back to the original file?
 
-**Đáp án:** Không. Các sửa đổi thuộc private copy-on-write mapping, không propagate về backing file.
+**Answer:** No. Modifications belong to a private copy-on-write mapping and are not propagated to the backing file.
 
-**Câu 6.** `MappedByteBuffer.isLoaded()` trả `true` có nghĩa dữ liệu đã được flush vào NVM?
+**Question 6.** Does `MappedByteBuffer.isLoaded()` returning `true` mean data has been flushed to NVM?
 
-**Đáp án:** Không. Kết quả chỉ là hint về pages được load, không phải persistence guarantee.
+**Answer:** No. The result is only a hint about loaded pages, not a persistence guarantee.
 
-**Câu 7.** Vì sao ví dụ ghi một byte ở `SIZE-1` trước khi map một file mới?
+**Question 7.** Why did the example write one byte at `SIZE-1` before mapping a new file?
 
-**Đáp án:** Để file có đủ 16 byte trước khi ánh xạ, tránh phụ thuộc hành vi khi map vùng vượt EOF mà tài liệu để ngỏ theo OS.
+**Answer:** So the file has a full 16 bytes before mapping, avoiding reliance on mapping-beyond-EOF behavior that documentation leaves OS-dependent.
 
-**Câu 8.** Khi SYNC mode không được hỗ trợ, có nên âm thầm đổi sang `READ_WRITE` và giữ nhãn “NVM enabled”?
+**Question 8.** When SYNC mode is unsupported, should you silently switch to `READ_WRITE` and keep the "NVM enabled" label?
 
-**Đáp án:** Không. Chỉ fallback khi được cho phép về storage contract, có test và telemetry thể hiện đúng mode thực tế. Nếu yêu cầu NVM, báo lỗi và dừng hợp lý.
+**Answer:** No. Only fall back when permitted by the storage contract, with tests and telemetry reflecting the true active mode. If NVM is required, reporting an error and stopping is appropriate.
 
-**Câu 9.** Muốn xử lý một file 20 GB, có thể tạo một `MappedByteBuffer` duy nhất qua `map(MapMode,long,long)`?
+**Question 9.** To process a 20 GB file, can you create a single `MappedByteBuffer` via `map(MapMode,long,long)`?
 
-**Đáp án:** Không. Giới hạn kích thước một buffer theo `int`; map nhiều windows hoặc dùng API mapped `MemorySegment` ở JDK mới phù hợp.
+**Answer:** No. A single buffer's size is limited by `int`; mapping multiple windows or using the mapped `MemorySegment` API in newer JDKs is appropriate.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): động cơ và thiết kế NVM mapping từ Java 14.
-- [JDK 25 — `ExtendedMapMode`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_ONLY_SYNC`, `READ_WRITE_SYNC`, giới hạn support và `MAP_SYNC`.
-- [JDK 25 — `FileChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): `map`, `force(boolean)`, các MapMode và lifecycle.
-- [JDK 25 — `MappedByteBuffer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/MappedByteBuffer.html): `force()`, `force(index,length)`, `load`, `isLoaded` và truncation hazards.
-- [JDK 17 — `MappedByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/MappedByteBuffer.html): API baseline của ví dụ đã chạy.
-- [JDK 25 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): truy cập theo byte offset, primitive encoding, byte order.
-- [JDK 25 — `FileChannel.map(...,Arena)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): mapped MemorySegment trên JDK mới.
-- [Linux Kernel — Direct Access for Files](https://docs.kernel.org/filesystems/dax.html): điều kiện và trạng thái DAX trên Linux.
-- [OpenJDK JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): cơ sở của API `MemorySegment`/`Arena` từ Java 22.
+- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): motivation and design of NVM mapping since Java 14.
+- [JDK 25 — `ExtendedMapMode`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_ONLY_SYNC`, `READ_WRITE_SYNC`, support limits, and `MAP_SYNC`.
+- [JDK 25 — `FileChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): `map`, `force(boolean)`, MapModes, and lifecycle.
+- [JDK 25 — `MappedByteBuffer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/MappedByteBuffer.html): `force()`, `force(index,length)`, `load`, `isLoaded`, and truncation hazards.
+- [JDK 17 — `MappedByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/MappedByteBuffer.html): baseline API of the executed example.
+- [JDK 25 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): byte-offset access, primitive encoding, byte order.
+- [JDK 25 — `FileChannel.map(...,Arena)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): mapped MemorySegment on newer JDKs.
+- [Linux Kernel — Direct Access for Files](https://docs.kernel.org/filesystems/dax.html): DAX requirements and states on Linux.
+- [OpenJDK JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): foundation of the `MemorySegment`/`Arena` API since Java 22.
 
-**Ghi nhớ:** **Mapped file thường** và **NVM SYNC mapped file** đều có thể truy cập qua `MappedByteBuffer`, nhưng chúng khác storage backing, mapping mode và cơ chế flush. `force` không tự tạo transaction; đóng channel không unmap tức thời; thay đổi trên `PRIVATE` không ghi vào file; và `READ_WRITE_SYNC` chỉ áp dụng trên hệ thống có hạ tầng persistent memory hỗ trợ. Hãy kiểm chứng mode, backing file và storage contract trước khi đưa vào sản phẩm.
+**Key takeaway:** **Regular mapped files** and **NVM SYNC mapped files** can both be accessed via `MappedByteBuffer`, but they differ in storage backing, mapping mode, and flush mechanism. `force` does not create a transaction; closing a channel does not immediately unmap; changes on `PRIVATE` do not write to the file; and `READ_WRITE_SYNC` applies only on systems with supporting persistent-memory infrastructure. Verify the mode, backing file, and storage contract before deploying to production.

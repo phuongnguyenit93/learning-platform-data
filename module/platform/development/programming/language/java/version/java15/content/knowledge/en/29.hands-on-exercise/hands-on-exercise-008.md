@@ -1,98 +1,98 @@
-# Thiết kế thông điệp có chữ ký với context thống nhất trong Java
+# Designing Signed Messages with Unified Context in Java
 
-> **Thực hành Java 15+**: xây dựng thông điệp liên dịch vụ có chữ ký số, ràng buộc cùng một **context** giữa nơi ký và nơi xác minh; tránh dùng lại chữ ký cho mục đích, tenant hoặc dịch vụ nhận khác. Ví dụ dùng Ed25519 trong Java Cryptography Architecture (JCA), có mặt từ JDK 15 (JEP 339) và vẫn được hỗ trợ trong Java hiện hành. Chương trình chạy độc lập, không cần thư viện bên ngoài.
+> **Java 15+ Hands-on**: build digitally signed inter-service messages that bind the same **context** between signer and verifier, preventing signatures from being reused across different purposes, tenants, or receiving services. The example uses Ed25519 in the Java Cryptography Architecture (JCA), available since JDK 15 (JEP 339) and still supported in current Java. The program runs standalone without external libraries.
 
-## 1. Bài toán: cùng payload nhưng khác ngữ cảnh
+## 1. The Problem: Same Payload, Different Context
 
-Giả sử một dịch vụ tạo thông điệp `order=42;amount=100` cho thao tác **phê duyệt đơn hàng**. Nếu chỉ ký đúng payload, một hệ thống khác có thể diễn giải cùng các byte đó như yêu cầu **hủy đơn** hoặc gửi đến tenant khác. Chữ ký hợp lệ cho payload không tự nói thông điệp được phép dùng ở đâu.
+Suppose a service creates the message `order=42;amount=100` for an **order approval** action. If only the raw payload is signed, another system could interpret those exact same bytes as an **order cancellation** request or send them to a different tenant. A valid signature on a payload does not by itself state where that message is authorized to be used.
 
-Một **context thống nhất** là hợp đồng chung giữa bên ký và bên xác minh, mô tả rõ thông điệp thuộc **giao thức nào, phiên bản nào, mục đích nào, tenant nào, người phát hành nào, đích nhận nào**. Context phải trở thành **một phần của dữ liệu được ký**, và nơi xác minh phải so sánh nó với giá trị **được cấu hình/tin cậy tại điểm xử lý**.
+A **unified context** is a shared contract between signer and verifier explicitly stating which **protocol, version, purpose, tenant, issuer, and audience** a message belongs to. The context must become **part of the signed data**, and the verifier must compare it against a value **configured/trusted at the processing point**.
 
-Ví dụ context nghiệp vụ:
+Example business context:
 
-| Thuộc tính | Giá trị minh họa | Ý nghĩa bảo vệ |
+| Property | Illustrative Value | Protective Meaning |
 | --- | --- | --- |
-| Giao thức/format | `signed-message/v1` | Phân biệt với định dạng chữ ký khác, là dấu phân tách miền (domain separation) |
-| Thuật toán | `Ed25519` | Cố định phép ký/xác minh; không để bên gửi tự chọn thuật toán tùy ý |
-| `purpose` | `orders.approve.v1` | Chỉ dùng cho thao tác phê duyệt |
-| `tenant` | `tenant-42` | Ràng buộc vào một không gian dữ liệu |
-| `issuer` | `orders-service` | Tên chủ thể phát hành được ủy quyền |
-| `audience` | `fulfillment-service` | Chỉ dịch vụ đích tương ứng được xử lý |
-| `keyId` | `orders-2026-11` | Chỉ ra khóa công khai cần tra trong kho khóa **đã tin cậy** |
+| Protocol/format | `signed-message/v1` | Distinguishes from other signature formats; acts as domain separation |
+| Algorithm | `Ed25519` | Pins signing/verification algorithm; never let sender pick arbitrary algorithms |
+| `purpose` | `orders.approve.v1` | Valid only for the approval operation |
+| `tenant` | `tenant-42` | Scopes message to a single data space |
+| `issuer` | `orders-service` | Authorized issuing principal name |
+| `audience` | `fulfillment-service` | Only the intended target service may process it |
+| `keyId` | `orders-2026-11` | Identifies which public key to fetch from the **trusted** keystore |
 
-Một cùng payload và cùng chữ ký **không được** tự động chấp nhận khi chuyển `purpose` từ `orders.approve.v1` sang `orders.cancel.v1`; đổi `tenant`, `issuer` hoặc `audience` cũng phải bị từ chối. Đổi bất cứ trường nào đã được ký sẽ làm phép xác minh chữ ký thất bại, trừ khi người tấn công có khóa bí mật hợp lệ.
+The exact same payload and signature **must not** be accepted when `purpose` shifts from `orders.approve.v1` to `orders.cancel.v1`; changing `tenant`, `issuer`, or `audience` must also be rejected. Altering any signed field causes signature verification to fail unless an attacker possesses the valid private key.
 
-**Lưu ý về thuật ngữ:** context ở đây là **ngữ cảnh nghiệp vụ được ràng buộc bằng chữ ký**, không phải `ThreadLocal`, logging MDC hay biến môi trường. Ta dùng **Ed25519** chuẩn của JCA trên toàn bộ dữ liệu có context. Đây là kỹ thuật domain separation **ở tầng định dạng thông điệp ứng dụng**; không phải khai báo đang dùng biến thể thuật toán mật mã `Ed25519ctx`.
+**Terminology note:** "context" here means **cryptographically bound business context**, not `ThreadLocal`, logging MDC, or environment variables. We use standard JCA **Ed25519** over all context-bearing data. This is domain separation **at the application message-format layer**, not a claim of using the cryptographic `Ed25519ctx` algorithm variant.
 
-## 2. Những bảo đảm mà chữ ký thực sự cung cấp
+## 2. Guarantees a Signature Actually Provides
 
-Với chữ ký số bất đối xứng:
+With asymmetric digital signatures:
 
-1. Bên phát hành có **private key** ký lên chuỗi byte xác định.
-2. Bên nhận tra **public key tin cậy** tương ứng với `keyId`, tái tạo **đúng cùng chuỗi byte** rồi xác minh chữ ký.
-3. Khi thành công, có bằng chứng rằng dữ liệu đã ký không bị sửa và chữ ký được tạo bằng khóa bí mật tương ứng với khóa công khai đang tin cậy, theo giả định mật mã và an toàn khóa.
-4. Bên nhận vẫn phải đánh giá **ủy quyền**, context, thời hạn, chống replay và tính hợp lệ của dữ liệu nghiệp vụ **trước khi thực thi**.
+1. The issuer signs a deterministic byte sequence with its **private key**.
+2. The recipient looks up the **trusted public key** for `keyId`, reconstructs the **exact same byte sequence**, and verifies the signature.
+3. On success, there is evidence that the signed data was not modified and the signature was produced by the private key matching the trusted public key, under cryptographic and key-security assumptions.
+4. The recipient must still evaluate **authorization**, context, expiration, replay protection, and business-data validity **before execution**.
 
-Chữ ký **không mã hóa** dữ liệu: payload có chữ ký vẫn có thể bị đọc khi truyền. Khi truyền qua mạng nên dùng TLS/HTTPS hoặc transport bảo mật khác phù hợp. Chữ ký cũng **không tự chống phát lại**: kẻ có được một thông điệp hợp lệ có thể gửi nguyên vẹn lần nữa nếu bên nhận không chặn nonce trùng hoặc không bảo đảm idempotency.
+Signatures **do not encrypt** data: a signed payload can still be read in transit. Over a network, use TLS/HTTPS or another appropriate secure transport. Signatures also **do not inherently prevent replay**: an attacker capturing a valid message can re-send it verbatim unless the receiver blocks duplicate nonces or enforces idempotency.
 
-Phân biệt với HMAC: HMAC dùng **khóa bí mật dùng chung** (ví dụ `HmacSHA256`); mọi bên giữ khóa đều có thể tạo MAC. Chữ ký bất đối xứng cho phép bên nhận chỉ giữ public key, giảm việc phát tán khóa ký. Chọn theo mô hình tin cậy của hệ thống; bài này thực hành Ed25519 để bên xác minh không cần private key.
+Distinction from HMAC: HMAC uses a **shared secret key** (e.g., `HmacSHA256`); any party holding the key can forge a MAC. Asymmetric signatures allow recipients to hold only the public key, limiting signing-key exposure. Choose based on your trust model; this exercise uses Ed25519 so verifiers never need the private key.
 
-## 3. Hợp đồng thông điệp: những gì cần đưa vào chữ ký
+## 3. Message Contract: What Must Be Included in the Signature
 
-Một thông điệp được ký (envelope) nên có các trường được xác định rõ ràng:
+A signed message (envelope) should define its fields explicitly:
 
-| Thành phần | Cách bảo vệ | Quy tắc |
+| Component | How It Is Protected | Rules |
 | --- | --- | --- |
-| `format/version` | Đưa vào byte được ký | Thay đổi định dạng phải tăng version và có quy tắc tương thích rõ |
-| `algorithm` | Cố định bởi chính sách và gắn vào frame | Chặn thuật toán không được phép, đặc biệt không nhận “none” từ dữ liệu ngoài |
-| `keyId` | Đưa vào byte được ký; lookup ở trusted keyring | Không tự tải public key từ URL không tin cậy trong envelope |
-| `purpose,tenant,issuer,audience` | Đưa vào byte được ký; đối chiếu với context tin cậy | Từ chối thông điệp sai mục đích, không gian dữ liệu hoặc người nhận |
-| `issuedAt` | Đưa vào byte được ký | Epoch seconds UTC, kiểm tra lệch giờ cho phép |
-| `expiresAt` | Đưa vào byte được ký | Từ chối hết hạn; khống chế thời gian sống tối đa |
-| `nonce` | Đưa vào byte được ký | Ngẫu nhiên đủ mạnh và duy nhất cho mỗi thông điệp |
-| `payload` | Ký **đúng byte** ứng dụng sẽ xử lý | Không tự normalize hay sửa payload sau khi xác minh |
-| `signature` | Kết quả ký trên toàn bộ trường bên trên | Không đưa chữ ký vào chính dữ liệu đang được ký |
+| `format/version` | Included in signed bytes | Format changes must bump version with clear compatibility rules |
+| `algorithm` | Fixed by policy and bound in frame | Reject disallowed algorithms; especially never accept `"none"` from external data |
+| `keyId` | Included in signed bytes; looked up in trusted keyring | Never fetch public keys from untrusted URLs inside the envelope |
+| `purpose,tenant,issuer,audience` | Included in signed bytes; matched against trusted context | Reject messages with wrong purpose, tenant space, or recipient |
+| `issuedAt` | Included in signed bytes | UTC epoch seconds; enforce allowable clock skew |
+| `expiresAt` | Included in signed bytes | Reject expired messages; cap maximum TTL |
+| `nonce` | Included in signed bytes | Cryptographically random and unique per message |
+| `payload` | Sign the **exact bytes** the app will process | Do not normalize or alter payload after verification |
+| `signature` | Signature over all fields above | Never include the signature inside the signed data itself |
 
-Trong bài thực hành: `format = signed-message/v1`, thuật toán cố định `Ed25519`, nonce gồm 16 byte tạo bằng `SecureRandom`, thời gian sống mẫu 120 giây và mức TTL tối đa cho phép ở verifier là 300 giây. Đây là **chính sách minh họa**, không phải thời hạn dùng chung cho mọi hệ thống.
+In this exercise: `format = signed-message/v1`, algorithm fixed to `Ed25519`, nonce is 16 bytes from `SecureRandom`, sample lifetime is 120 seconds, and the verifier's maximum allowed TTL is 300 seconds. These are **illustrative policy numbers**, not universal lifetimes for all systems.
 
-### Thứ tự xử lý an toàn
+### Safe Processing Order
 
 ```text
-Bên ký:
-Context chuẩn + keyId + timestamps + nonce + payload bytes
-    -> encoder xác định duy nhất
-    -> Ed25519 ký bằng private key
-    -> gửi envelope có signature
+Signer:
+Canonical context + keyId + timestamps + nonce + payload bytes
+    -> single deterministic encoder
+    -> Ed25519 sign with private key
+    -> send envelope with signature
 
-Bên nhận:
-Đọc envelope với giới hạn kích thước
-    -> lấy expectedContext từ cấu hình/tuyến xử lý tin cậy
-    -> kiểm tra context, keyId, timestamp, kích thước
-    -> tra public key tin cậy
-    -> encode lại chính xác cùng frame
-    -> Ed25519 xác minh chữ ký
-    -> kiểm tra/ghi nhận nonce nguyên tử
-    -> kiểm tra schema & quyền nghiệp vụ
-    -> thực thi một lần, có idempotency khi cần
+Verifier:
+Read envelope with size limits
+    -> obtain expectedContext from trusted route/config
+    -> check context, keyId, timestamps, sizes
+    -> look up trusted public key
+    -> re-encode the exact same frame
+    -> Ed25519 verify signature
+    -> atomically check/record nonce
+    -> validate schema & business permissions
+    -> execute once, with idempotency where needed
 ```
 
-Không lấy `expectedContext` trực tiếp từ trường `context` do bên gửi cung cấp rồi coi đã xác minh đúng ngữ cảnh. Bên gửi phải khai báo context để được ký; **bên nhận tự biết context nào đang được phép** ở endpoint/job/handler và phải đối chiếu với khai báo đã ký.
+Never copy `expectedContext` directly from the sender's `context` field and consider the context verified. The sender declares context so it gets signed; **the receiver knows which context is permitted** at its endpoint/job/handler and compares against that signed declaration.
 
-## 4. “Ký cùng một thông điệp” nghĩa là ký cùng một dãy byte
+## 4. "Signing the Same Message" Means Signing the Exact Same Byte Sequence
 
-Hai chương trình không thể xác minh chữ ký của nhau nếu chúng tự chọn cách nối trường khác nhau. Các cách dễ sai:
+Two programs cannot verify each other's signatures if they concatenate fields differently. Common pitfalls:
 
-- Nối `"tenant=" + tenant + "|purpose=" + purpose + payload` mà không có framing: ký tự phân tách nằm trong dữ liệu có thể tạo nhập nhằng.
-- Dựa vào `Map.toString()`, thứ tự thuộc tính JSON bất định, `Object.hashCode()` hoặc biểu diễn mặc định của object.
-- Dùng `String.getBytes()` không chỉ định charset: có thể khác theo môi trường.
-- Ký JSON rồi parse/re-serialize trước khi verify mà không có cùng quy tắc canonicalization.
-- Ký chuỗi đã trim nhưng khi xử lý lại sử dụng chuỗi chưa trim; hai thành phần sẽ hiểu dữ liệu khác nhau.
+- Concatenating `"tenant=" + tenant + "|purpose=" + purpose + payload` without framing: delimiters inside values create ambiguity.
+- Relying on `Map.toString()`, nondeterministic JSON key order, `Object.hashCode()`, or default object representations.
+- Calling `String.getBytes()` without specifying a charset: varies by environment.
+- Signing JSON and then parsing/re-serializing before verification without identical canonicalization rules.
+- Signing a trimmed string while processing the untrimmed string; two components see different data.
 
-### Định dạng nhị phân xác định trong bài
+### Deterministic Binary Format Used Here
 
-Mỗi trường chuỗi được đổi sang UTF-8 bằng `StandardCharsets.UTF_8`; encoder ghi **4 byte độ dài** (`writeInt` của `DataOutputStream`, thứ tự big-endian) rồi ghi đúng từng byte nội dung. Hai timestamp là `long` 8 byte big-endian (epoch seconds UTC); nonce và payload cũng có tiền tố độ dài 4 byte.
+Each string field is encoded to UTF-8 via `StandardCharsets.UTF_8`; the encoder writes a **4-byte length** (`DataOutputStream.writeInt`, big-endian) followed by the exact content bytes. Both timestamps are 8-byte big-endian `long` values (UTC epoch seconds); nonce and payload also carry 4-byte length prefixes.
 
-Thứ tự trường trong `signedBytes` được **cố định**:
+The field order in `signedBytes` is **fixed**:
 
 ```text
 len("signed-message/v1") + bytes("signed-message/v1")
@@ -108,15 +108,15 @@ len(nonce)              + nonce bytes
 len(payload)            + payload bytes
 ```
 
-`len` ở đây luôn là số **byte UTF-8** hoặc byte nhị phân, không phải `String.length()`. Framing theo độ dài tránh nhập nhằng giữa `("ab","c")` và `("a","bc")`. Không dùng `DataOutputStream.writeUTF()` cho giao thức này vì phương thức đó dùng **modified UTF-8**, không phải chính xác UTF-8 thông thường.
+`len` here is always the count of **UTF-8 bytes** or binary bytes, never `String.length()`. Length-prefixed framing eliminates ambiguity between `("ab","c")` and `("a","bc")`. Do not use `DataOutputStream.writeUTF()` for this protocol because it uses **modified UTF-8**, not standard UTF-8.
 
-**Định dạng truyền qua mạng** có thể là JSON/CBOR/Protobuf gồm các trường envelope và chữ ký Base64url. Đây chỉ là lớp vận chuyển: **chuỗi byte được ký vẫn phải là output của encoder được đặc tả ở trên**, không phải JSON do serializer tùy ý tạo. Khi triển khai parser nhận dữ liệu bên ngoài, phải kiểm tra giới hạn số byte, chiều dài không âm, UTF-8 hợp lệ, trường bắt buộc, trường trùng và format version **trước khi cấp phát/copy**. Ví dụ Java dưới đây biểu diễn envelope **trong bộ nhớ để tập trung vào thiết kế chữ ký**, chưa phải thư viện parse wire protocol hoàn chỉnh.
+**The wire transport format** may be JSON/CBOR/Protobuf carrying the envelope fields and Base64url signature. That is only the transport layer: **the bytes signed must still be the output of the encoder specified above**, not arbitrary serializer JSON. When implementing an external parser, validate total byte limits, non-negative lengths, valid UTF-8, required fields, duplicate fields, and format version **before allocating/copying**. The Java example below models the envelope **in memory to focus on signature design**, not as a full wire-protocol parsing library.
 
-Nếu cần ký JSON văn bản liên hệ thống, nên chọn một chuẩn canonicalization đã được đặc tả (ví dụ JSON Canonicalization Scheme, RFC 8785), hoặc ký chính byte body truyền qua mạng và xử lý **đúng byte đó**; đừng tự thiết kế chuẩn hóa riêng mà không kiểm thử liên ngôn ngữ. Unicode normalization cũng phải là một phần của hợp đồng rõ ràng, không được âm thầm áp dụng ở một phía.
+If you need to sign textual JSON across systems, adopt a formal canonicalization standard (e.g., JSON Canonicalization Scheme, RFC 8785) or sign the exact wire body bytes and process **those exact bytes**; never invent custom canonicalization without cross-language testing. Unicode normalization must also be an explicit part of the contract, never silently applied on only one side.
 
-## 5. Ví dụ hoàn chỉnh: ký, xác minh và mười phép thử
+## 5. Complete Example: Signing, Verification, and Ten Checks
 
-Tạo tệp **`SignedContextDemo.java`**. Chương trình chỉ dùng API chuẩn có từ Java 15; biên dịch với Java 17+ cũng được. Mục tiêu là minh họa **một context đồng nhất và độc lập giữa bên ký/bên nhận**, cách đóng khung byte xác định, whitelist khóa/thuật toán, chống giả mạo trường và replay.
+Create **`SignedContextDemo.java`**. The program uses only standard APIs available since Java 15; compiling on Java 17+ also works. Its goal is to demonstrate **consistent, independent context between signer and verifier**, deterministic byte framing, key/algorithm allowlisting, and protection against field tampering and replay.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -255,7 +255,7 @@ public final class SignedContextDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        long now = 1_800_000_000L; // Đồng hồ cố định để test lặp lại được.
+        long now = 1_800_000_000L; // Fixed clock for repeatable tests.
         KeyPair pair = KeyPairGenerator.getInstance(ALG).generateKeyPair();
         Map<String, PublicKey> trusted = Map.of(KEY_ID, pair.getPublic());
 
@@ -321,14 +321,14 @@ public final class SignedContextDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 SignedContextDemo.java
 java SignedContextDemo
 ```
 
-**Đầu ra chính xác** của các phép thử (khóa và nonce ngẫu nhiên nên không in trực tiếp):
+**Exact output** of the checks (keys and nonces are random, so they are not printed):
 
 ```text
 PASS valid
@@ -344,140 +344,140 @@ PASS changed-nonce-rejected
 All 10 checks passed.
 ```
 
-Chương trình đã được kiểm tra trên OpenJDK 24. Các trường hợp dự kiến đều thành công, và các nhánh kiểm tra âm tính thực sự được xác minh là **trả về false**. Nếu có lỗi, `check` ném `AssertionError` thay vì âm thầm in `PASS`.
+The program was verified on OpenJDK 24. All expected positive checks passed, and all negative checks were confirmed to **return false**. On failure, `check` throws `AssertionError` instead of printing `PASS`.
 
-**Giải thích những điểm quyết định của code:**
+**Explanation of key code decisions:**
 
-1. `KeyPairGenerator.getInstance("Ed25519")` sinh khóa dùng cho demo; private key chỉ dùng tại bên ký, public key nằm trong `trusted` tại bên nhận. Trong môi trường thật, hai tiến trình không nên tạo keypair mới tùy ý mỗi lần chạy rồi tự coi khóa bất kỳ là đáng tin.
-2. `signedBytes` là định nghĩa **duy nhất** cho mọi bên tham gia giao thức. Nó ký cả `ALG`, `keyId`, bốn trường context, hai timestamp, nonce và payload. `signature` không được đưa vào input ký.
-3. `same(msg.context, expected)` buộc **context từ thông điệp** khớp **context do bên nhận mong đợi**. `expected` phải được xây dựng từ cấu hình/endpoint/route mà bên nhận kiểm soát.
-4. Ngay cả khi kẻ gửi đổi `msg.context` để khớp một endpoint khác (`retagged-context`), chữ ký vẫn sai vì `signedBytes` đã thay đổi. Đây là chốt bảo vệ chống dùng lại chữ ký **khác mục đích**.
-5. `trustedKeys.get(msg.keyId)` lấy khóa từ **keyring tin cậy**; `keyId` chỉ là tên tra cứu, không phải bằng chứng tin cậy. Trong ví dụ, mọi khóa không nằm trong map đều bị từ chối.
-6. Kiểm tra `issuedAt`, `expiresAt` và `ttl` chặn thông điệp quá hạn hoặc khai báo khoảng sống bất thường. Thí nghiệm dùng `now` cố định để kết quả lặp lại; production phải lấy đồng hồ UTC đáng tin cậy như `Instant.now().getEpochSecond()` và xác định chính sách clock skew.
-7. `SecureRandom` tạo nonce, rồi nonce được ký và dùng để chống gửi lại. Phương thức `usedNonces.add` trả `false` nếu đã có giá trị: ví dụ chỉ dùng một `HashSet` **trong một JVM**, chưa giải quyết replay giữa nhiều instance hoặc sau restart.
-8. Mảng byte được `clone()` khi tạo `Envelope` để code bên ngoài không thể thay nội dung thông qua chính mảng đầu vào sau khi ký. Parser/wire adapter thực tế còn phải kiểm tra đối tượng null, kiểu, độ dài và UTF-8 trước khi xây dựng envelope.
+1. `KeyPairGenerator.getInstance("Ed25519")` generates keys for the demo; only the signer uses the private key, while the receiver keeps the public key in `trusted`. In production, two processes should never generate ad-hoc key pairs on each run and blindly trust arbitrary keys.
+2. `signedBytes` is the **single** canonical definition across all protocol participants. It signs `ALG`, `keyId`, all four context fields, both timestamps, the nonce, and the payload. `signature` is excluded from the signed input.
+3. `same(msg.context, expected)` enforces that **the message's context** matches **the receiver's expected context**. `expected` must come from configuration/endpoints/routes controlled by the receiver.
+4. Even if an attacker mutates `msg.context` to match another endpoint (`retagged-context`), verification still fails because `signedBytes` changed. This prevents **cross-purpose** signature reuse.
+5. `trustedKeys.get(msg.keyId)` fetches the key from a **trusted keyring**; `keyId` is merely a lookup key, not proof of trust. Any key absent from the map is rejected.
+6. Checking `issuedAt`, `expiresAt`, and `ttl` blocks expired messages or absurd lifetimes. The demo fixes `now` for repeatability; production must read a reliable UTC clock like `Instant.now().getEpochSecond()` and define a clock-skew policy.
+7. `SecureRandom` generates the nonce, which is signed and used for replay protection. `usedNonces.add` returns `false` if already seen: the demo uses a single **in-JVM** `HashSet`, which does not prevent replay across multiple instances or restarts.
+8. Byte arrays are `clone()`d when constructing `Envelope` so external callers cannot mutate contents through input arrays after signing. A real parser/wire adapter must also validate nulls, types, lengths, and UTF-8 before building an envelope.
 
-### Vì sao phần ký và xác minh phải dùng chung context/encoder?
+### Why Must Signer and Verifier Share the Same Context and Encoder?
 
-Nếu nơi ký dùng `purpose = orders.approve.v1` còn nơi nhận tin là `orders.cancel.v1`, thì dù payload giống nhau, **giá trị cần xác minh phải khác**. Nếu hai ứng dụng ký chuỗi JSON có thứ tự field khác nhau hoặc một bên chuyển UTF-8 sang encoding khác, chữ ký sẽ không khớp dù dữ liệu nhìn bằng mắt giống nhau. Do đó cần một **hợp đồng định dạng phiên bản hóa**, code/test chung hoặc golden vectors chia sẻ cho các ngôn ngữ.
+If the signer uses `purpose = orders.approve.v1` while the verifier expects `orders.cancel.v1`, then even for identical payloads, **the values being verified must differ**. If two apps sign JSON with different field orderings or one converts UTF-8 to another encoding, signatures will not match even when data looks identical visually. Therefore, establish a **versioned format contract**, shared code/tests, or cross-language golden vectors.
 
-Không giải quyết lỗi mismatched signature bằng cách “bỏ context khỏi signedBytes”; như vậy sẽ mở đường cho chữ ký bị dùng sang mục đích khác.
+Never "fix" mismatched signatures by dropping context from `signedBytes`; doing so opens the door to cross-purpose signature reuse.
 
-## 6. Kiểm thử âm tính theo ma trận đe dọa
+## 6. Negative Testing Against a Threat Matrix
 
-| Tình huống | Thay đổi so với thông điệp đã ký | Kết quả đúng | Lý do |
+| Scenario | Change vs. Signed Message | Expected Result | Reason |
 | --- | --- | --- | --- |
-| Hợp lệ | Không thay đổi; context/khóa phù hợp | Chấp nhận lần đầu | Byte frame và chữ ký khớp |
-| Replay | Gửi lại nguyên thông điệp | Từ chối | Nonce đã được ghi nhận |
-| Sai endpoint/purpose | Verifier mong context khác | Từ chối | Context nhận được không bằng context tin cậy |
-| Retag context | Sửa purpose trong envelope và đưa đến endpoint mới | Từ chối | Byte được ký thay đổi, chữ ký không khớp |
-| Sửa số tiền | Sửa payload nhưng giữ chữ ký | Từ chối | Tính toàn vẹn bị phá |
-| Gia hạn trái phép | Sửa `expiresAt` | Từ chối | Timestamp được ký |
-| Gói quá hạn | Chữ ký nguyên vẹn, thời điểm hiện tại đã qua expiry | Từ chối | Chính sách thời gian độc lập với tính hợp lệ chữ ký |
-| Khóa lạ | `keyId` không thuộc keyring | Từ chối | Không có trust anchor |
-| Khóa sai | `keyId` hợp lệ nhưng public key không đúng | Từ chối | Chữ ký không verify được |
-| Sửa nonce | Thay nonce nhưng giữ chữ ký | Từ chối | Nonce cũng nằm trong dữ liệu được ký |
+| Valid | Unchanged; matching context/key | Accepted first time | Byte frame and signature match |
+| Replay | Exact message re-sent | Rejected | Nonce already recorded |
+| Wrong endpoint/purpose | Verifier expects different context | Rejected | Received context != trusted context |
+| Context retagging | Mutate purpose in envelope and send to new endpoint | Rejected | Signed bytes changed; signature fails |
+| Amount tampering | Modify payload while keeping signature | Rejected | Integrity violated |
+| Unauthorized extension | Modify `expiresAt` | Rejected | Timestamp is signed |
+| Expired packet | Signature intact, current time past expiry | Rejected | Time policy independent of signature validity |
+| Unknown key | `keyId` not in keyring | Rejected | No trust anchor |
+| Wrong key | Valid `keyId` with wrong public key | Rejected | Signature fails verification |
+| Modified nonce | Replace nonce while keeping signature | Rejected | Nonce is inside signed data |
 
-Có thể bổ sung test đổi `tenant`, `issuer`, `audience`, phiên bản, thứ tự trường, chuỗi Unicode có dấu, ký tự null, payload rỗng, payload vượt giới hạn, và key rotation. Với mỗi thay đổi **sau ký** của một trường đã được bảo vệ, kết quả xác minh phải thất bại, trừ trường hợp tạo thông điệp mới và ký lại hợp lệ.
+Additional tests can mutate `tenant`, `issuer`, `audience`, version, field order, accented Unicode strings, null bytes, empty payloads, oversized payloads, and key rotation. For any **post-signing** mutation of a protected field, verification must fail unless a new message is created and validly re-signed.
 
-Kiểm thử liên ngôn ngữ nên có golden vector: cùng một context, key test cố định, nonce, timestamps, payload chứa ký tự Unicode/byte nhị phân; các implement phải tạo **cùng một framed byte array**. Với Ed25519 trên cùng key và thông điệp, chữ ký cũng xác định; không đưa private key test vào sản phẩm. Các golden vectors giúp phát hiện khác biệt ở framing và UTF-8 trước khi xảy ra sự cố production.
+Cross-language testing should maintain golden vectors: fixed context, fixed test key, nonce, timestamps, and payloads containing Vietnamese Unicode and binary bytes; all implementations must produce the **exact same framed byte array**. With Ed25519 on the same key and message, the signature is also deterministic; never ship test private keys to production. Golden vectors catch framing and UTF-8 bugs before production incidents occur.
 
-## 7. Chống replay đúng trong hệ thống nhiều instance
+## 7. Proper Replay Prevention in Multi-Instance Systems
 
-Ví dụ `HashSet` chỉ phù hợp để minh họa. Trong triển khai thực:
+A `HashSet` is only for demonstration. In real deployments:
 
-1. Tạo nonce từ `SecureRandom` đủ dài; 16 byte là 128 bit ngẫu nhiên trong bài. Không dùng `Random` hoặc timestamp đơn lẻ để thay thế nonce.
-2. Khi nhận, xác minh chữ ký, context và thời gian trước khi chấp nhận nonce. Tra cứu nonce theo vùng tin cậy phù hợp, chẳng hạn namespace gồm `issuer`/`tenant`/`keyId` và nonce đã xác thực.
-3. Dùng thao tác **insert-if-absent nguyên tử** trong kho chia sẻ (ví dụ Redis với chế độ chỉ đặt khi chưa tồn tại và expiry, hoặc unique constraint trong database). Việc `contains` rồi `add` ở hai thao tác tách rời có race condition.
-4. Giữ bản ghi nonce ít nhất đủ lâu để các thông điệp còn hiệu lực không thể phát lại; tính đến lệch đồng hồ, timeout, retry và cơ chế hoạt động của hệ thống.
-5. Khi có retry hợp lệ của client, xác định idempotency key và chính sách trả lại cùng kết quả nghiệp vụ hoặc chặn trùng. **Replay prevention** và **business idempotency** có mục đích gần nhau nhưng không tương đương.
-6. Ràng buộc TTL ngắn phù hợp; không tích lũy nonce vô hạn. Nếu kho nonce không sẵn sàng ở thao tác nhạy cảm, phải định nghĩa rõ xử lý fail closed hay chiến lược an toàn được thiết kế.
+1. Generate nonces from `SecureRandom` with sufficient length; 16 bytes gives 128 bits of entropy here. Never substitute `Random` or timestamps alone for a nonce.
+2. On receipt, verify signature, context, and timestamps before accepting the nonce. Scope nonce lookups by an appropriate trust namespace, such as `issuer`/`tenant`/`keyId` plus the verified nonce.
+3. Use an **atomic insert-if-absent** operation in shared storage (e.g., Redis set-if-not-exists with expiration, or a database unique constraint). Separate `contains` followed by `add` introduces a race condition.
+4. Retain nonce records at least long enough that valid messages cannot be replayed; account for clock skew, timeouts, retries, and system behavior.
+5. For legitimate client retries, define an idempotency key and policy to return the same business result or block duplicates. **Replay prevention** and **business idempotency** are related but not identical.
+6. Enforce a reasonably short TTL; do not accumulate nonces indefinitely. If the nonce store is unavailable for sensitive operations, define explicit fail-closed handling or a designed safety strategy.
 
-Không nên dùng mỗi `issuedAt` để chống replay. Thông điệp cùng chữ ký vẫn có thể được gửi hàng trăm lần trong khoảng thời gian hợp lệ.
+Never rely solely on `issuedAt` for replay protection. The same signed message could still be replayed hundreds of times within its validity window.
 
-## 8. Quản lý khóa và context xuyên suốt hệ thống
+## 8. Managing Keys and Context Across the System
 
-**Đời sống của một keyId:**
+**Lifecycle of a `keyId`:**
 
-- Private key Ed25519 được giữ trong kho bí mật an toàn/KMS/HSM khi yêu cầu, quản lý quyền ký theo role; không đặt trong source, config public, log, query string hoặc file chia sẻ.
-- Public key được phát hành qua kênh có xác thực, gắn với issuer/tenant/purpose/audience được phép. Chỉ thấy `keyId` trong một gói không có nghĩa key đó đáng tin.
-- Khi đổi khóa, phát hành `keyId` mới, triển khai public key mới tới verifier trước, chuyển signer sang khóa mới, giữ khóa cũ chỉ trong thời gian cần để xác minh thông điệp chưa hết hạn; có phương án revoke khẩn cấp.
-- Khóa ký cho môi trường test, staging và production nên tách biệt. Nếu một public key được phép xác minh nhiều use case, **context đã ký và expected context** vẫn phải được thực thi ở từng handler.
-- Khi cần giấy chứng nhận hoặc cơ chế trust hierarchy, kiểm tra đúng certificate chain, hiệu lực, mục đích sử dụng và trust anchor; bản thân chữ ký trên payload không thay thế việc xác thực nguồn gốc khóa.
+- Keep Ed25519 private keys in a secure secret store/KMS/HSM as required, restricting signing permissions by role; never store them in source code, public configs, logs, query strings, or shared files.
+- Publish public keys over an authenticated channel bound to permitted `issuer`/`tenant`/`purpose`/`audience`. Simply seeing a `keyId` in a packet never makes that key trustworthy.
+- During key rotation, publish the new `keyId` and public key to verifiers first, switch signers to the new key, keep old keys only while unexpired messages remain valid, and maintain an emergency revocation procedure.
+- Separate signing keys across test, staging, and production environments. Even when a public key is permitted for multiple use cases, **signed context and expected context** must still be enforced at every handler.
+- When certificates or trust hierarchies are required, validate certificate chains, validity periods, key usage, and trust anchors; a payload signature itself does not replace verifying key provenance.
 
-**Đời sống của context:**
+**Lifecycle of a context:**
 
-- Đặt tên purpose có namespace và version ổn định (ví dụ `orders.approve.v1`) thay vì chuỗi mô tả tiếng Việt dễ thay đổi.
-- Cả producer và consumer có một đặc tả chung cho thuật toán, cách encode, field order, charset, policy thời gian và quy tắc context; mỗi phía có thể triển khai độc lập nhưng phải cùng hợp đồng.
-- Verifier giữ bảng route/job → expected context từ cấu hình tin cậy, không dựa vào bên gửi để chọn mọi quyền xử lý.
-- Khi thay đổi nghĩa nghiệp vụ, nên tăng purpose/version và triển khai tương thích có thời hạn, thay vì âm thầm tái sử dụng version cũ với nghĩa mới.
-- Ký thêm thông tin ảnh hưởng quyết định: HTTP method, path, content-type, resource ID, scopes hoặc version schema khi chúng ảnh hưởng xử lý. Với HTTP signatures, cân nhắc dùng chuẩn hiện hành RFC 9421 thay vì tự định nghĩa một hệ chữ ký tùy ý.
+- Name purposes with stable namespaces and versions (e.g., `orders.approve.v1`) rather than mutable human-language descriptions.
+- Both producer and consumer share one specification for algorithm, encoding, field order, charset, time policy, and context rules; each side may implement independently while honoring the same contract.
+- Verifiers maintain a route/job -> expected context mapping from trusted configuration rather than letting callers select all permissions.
+- When business semantics change, bump the purpose/version and run a time-bounded compatibility window instead of silently reusing an old version with new semantics.
+- Sign any additional fields affecting decisions: HTTP method, path, content-type, resource ID, scopes, or schema version when they govern handling. For HTTP signatures, consider the current RFC 9421 standard rather than inventing an ad-hoc HTTP signing scheme.
 
-## 9. Tính hợp lệ của payload và thứ tự xử lý
+## 9. Payload Validation and Processing Order
 
-Chữ ký xác minh đúng **không có nghĩa payload an toàn**. Sau khi xác minh cần:
+A valid signature **does not mean the payload is safe**. After verification:
 
-- Parse payload theo schema đã version hóa, có kiểm tra kích thước, kiểu, trường bắt buộc và giới hạn giá trị.
-- Xác nhận quyền nghiệp vụ của issuer đối với tenant/resource/action đã ký. Việc signer có private key không tự cấp quyền truy cập tất cả order hoặc tenant.
-- Kiểm tra rằng resource trong payload thuộc tenant và đối tượng hợp lệ, tránh cross-tenant/confused-deputy.
-- Dùng cùng **byte payload đã được xác minh** khi parse để xử lý; không tải lại payload từ URL ngoài, không dùng bản khác bị thay đổi sau verify.
-- Thiết kế thao tác nhận thông điệp theo transaction/idempotency để một lỗi mạng ở bước phản hồi không thực hiện thao tác nhạy cảm hai lần.
-- Không trả chi tiết “chữ ký sai ở byte nào” hoặc lộ key material qua lỗi/log. Log các thông tin đủ chẩn đoán như reason code, request ID, issuer/kid đã được kiểm soát và số lượng lỗi; tránh lưu bí mật hoặc payload nhạy cảm.
+- Parse the payload against a versioned schema, validating size, types, required fields, and value bounds.
+- Verify the issuer's business authorization for the signed tenant/resource/action. Holding a valid private key does not grant access to every order or tenant.
+- Confirm that resources referenced in the payload belong to the valid tenant and entity, preventing cross-tenant/confused-deputy bugs.
+- Parse and process **the exact verified payload bytes**; never re-fetch payload from an external URL or use another copy altered after verification.
+- Design message handling with transactions/idempotency so a network error on response does not execute sensitive operations twice.
+- Do not expose details like "signature failed at byte X" or leak key material in errors/logs. Log sufficient diagnostics such as reason codes, request IDs, sanitized issuer/kid, and failure counts; avoid logging secrets or sensitive payloads.
 
-Ví dụ thử nghiệm dùng text `order=42;amount=100` chỉ là các **byte payload mẫu**. Hệ thống thực nên dùng schema đã định nghĩa thay vì dựa vào chuỗi phân tách bằng dấu chấm phẩy; áp dụng whitelist giá trị và xác thực object sau bước verify.
+The demo's text `order=42;amount=100` is purely **sample payload bytes**. Real systems should use a defined schema rather than semicolon-delimited strings, enforcing allowlists and object validation after verification.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Mistakes and Fixes
 
-| Lỗi triển khai | Vì sao nguy hiểm | Cách sửa |
+| Implementation Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chỉ ký payload, bỏ purpose/tenant/audience | Dùng chữ ký đúng cho endpoint/tenant khác | Đưa context vào frame, verifier lấy expected context tin cậy |
-| Chữ ký không bao phủ keyId/timestamp/nonce | Metadata có thể bị thay đổi mà không mất hiệu lực chữ ký | Ký tất cả trường quyết định xử lý |
-| Verifier tin URL public key hoặc thuật toán do message cung cấp | Key substitution / algorithm confusion | Tra trusted keyring theo kid và whitelist thuật toán theo policy |
-| Nối chuỗi bằng dấu phân cách không được escape | Frame nhập nhằng | Dùng length-prefix, encoding xác định hoặc chuẩn canonicalization |
-| Dùng charset mặc định, thay đổi xuống dòng, normalize khác nhau | Các bên ký/xác minh byte khác nhau | Đặc tả UTF-8 và ký exact bytes |
-| Coi chữ ký hợp lệ là đã ủy quyền hành động | Confused deputy / thao tác trái phép | Kiểm tra issuer, audience, tenant, resource và permission |
-| Không kiểm tra nonce | Có thể replay thông điệp hợp lệ | Nonce ngẫu nhiên được ký + kho replay nguyên tử có TTL |
-| Cache nonce cục bộ trong cluster | Replay qua instance khác | Kho chia sẻ có khóa duy nhất và tính nguyên tử |
-| Không khống chế time-to-live và lệch giờ | Gói cũ hoặc gói có expiry rất xa được chấp nhận | Ký timestamps, kiểm tra TTL tối đa + clock skew |
-| Dùng `MessageDigest` để “ký” | Hash không chứng minh nguồn phát | Dùng `Signature` hoặc HMAC đúng với trust model |
-| Dùng RSA padding/MD5/SHA-1 đời cũ theo snippet cũ | Rủi ro kỹ thuật và thiếu chính sách bảo mật hiện hành | Dùng thuật toán/chế độ hiện hành đã được phê duyệt như Ed25519 hoặc RSASSA-PSS phù hợp |
-| Ký object rồi serialize khác đi trước khi gửi | Bên nhận xác minh sai hoặc xử lý dữ liệu khác | Đặc tả wire format; tái tạo canonical frame duy nhất |
-| Tự chế cơ chế chứng thực cho HTTP dù đã có chuẩn phù hợp | Khó interoperable và dễ thiếu signed components | Xem RFC 9421 (HTTP Message Signatures) và tiêu chuẩn giao thức cụ thể |
+| Signing only payload, omitting purpose/tenant/audience | Valid signature reused on another endpoint or tenant | Include context in frame; verifier supplies trusted expected context |
+| Signature omits keyId/timestamp/nonce | Metadata can be altered without invalidating signature | Sign every field influencing processing |
+| Verifier trusts public-key URL or algorithm from message | Key substitution / algorithm confusion | Look up `kid` in trusted keyring; allowlist algorithm by policy |
+| Joining strings with unescaped delimiters | Ambiguous framing | Use length-prefixes, deterministic encoding, or canonicalization |
+| Using default charset, altering line endings, mismatched normalization | Signer and verifier see different bytes | Mandate UTF-8 and sign exact bytes |
+| Treating valid signature as authorization for action | Confused deputy / unauthorized action | Check issuer, audience, tenant, resource, and permissions |
+| Not checking nonces | Valid messages can be replayed | Signed random nonce + atomic replay store with TTL |
+| Caching nonces locally in a cluster | Cross-instance replay | Shared store with unique keys and atomicity |
+| No cap on TTL or clock skew | Old messages or far-future expiries accepted | Sign timestamps; enforce max TTL + clock skew |
+| Using `MessageDigest` to "sign" | Hashes do not prove origin | Use `Signature` or HMAC appropriate to the trust model |
+| Using legacy RSA padding/MD5/SHA-1 from old snippets | Technical risks and violates current security policy | Use approved modern algorithms/modes like Ed25519 or appropriate RSASSA-PSS |
+| Signing an object then re-serializing differently before sending | Verifier fails or processes different data | Specify wire format; reconstruct single canonical frame |
+| Rolling custom HTTP auth when a standard exists | Poor interoperability and missing signed components | Review RFC 9421 (HTTP Message Signatures) and protocol standards |
 
-Một lưu ý crypto nữa: không tự tạo thuật toán kiểu “SHA-256(payload + secret)” để thay thế chữ ký/HMAC; không lấy `hashCode()` làm chữ ký. Không dùng `Random` thay `SecureRandom`. Đừng giả định chữ ký bao hàm confidentiality hoặc ngăn các bên sở hữu private key cố tình gửi thông điệp sai nghiệp vụ.
+Another cryptography rule: never invent schemes like `SHA-256(payload + secret)` instead of signatures/HMAC; never use `hashCode()` as a signature. Never use `Random` in place of `SecureRandom`. Do not assume signatures provide confidentiality or prevent a compromised key holder from sending maliciously valid business messages.
 
-## 11. Tự kiểm tra và mở rộng bài thực hành
+## 11. Self-Check and Hands-on Extensions
 
-**Câu 1.** Hai endpoint `orders.approve.v1` và `orders.cancel.v1` cùng nhận payload `order=42`. Nếu chỉ ký payload thì vấn đề gì?  
-**Đáp án:** Chữ ký của endpoint thứ nhất có thể hợp lệ về mặt mật mã khi đưa sang endpoint thứ hai nếu cùng khóa được tin cậy. Phải ký purpose và xác minh expected context.
+**Q1.** Two endpoints `orders.approve.v1` and `orders.cancel.v1` both accept `order=42`. What goes wrong if only the payload is signed?  
+**Answer:** A signature from the first endpoint remains cryptographically valid at the second if the same key is trusted. You must sign the purpose and verify expected context.
 
-**Câu 2.** Vì sao cần ký cả `expiresAt` và `nonce`?  
-**Đáp án:** Để không thể gia hạn expiry hoặc thay nonce mà giữ nguyên chữ ký. Verifier cần kiểm tra hạn dùng và dùng nonce để chống replay.
+**Q2.** Why sign both `expiresAt` and `nonce`?  
+**Answer:** So expiry cannot be extended and nonces cannot be swapped without invalidating the signature. Verifiers enforce expiration and use the nonce against replay.
 
-**Câu 3.** `keyId` xuất hiện trong envelope có thể tự chứng minh public key đó hợp lệ không?  
-**Đáp án:** Không. Nó chỉ là nhãn tra cứu; verifier phải có nguồn khóa tin cậy và chính sách issuer/audience/purpose.
+**Q3.** Does `keyId` inside an envelope prove that the public key is valid?  
+**Answer:** No. It is only a lookup label; the verifier needs a trusted key source and issuer/audience/purpose policy.
 
-**Câu 4.** Tại sao `"ab" + "c"` và `"a" + "bc"` minh họa nguy cơ serialization?  
-**Đáp án:** Cả hai cách nối không kèm độ dài đều tạo `"abc"` dù hai bộ trường khác nhau. Length-prefix khắc phục nhập nhằng đó.
+**Q4.** Why do `"ab" + "c"` and `"a" + "bc"` illustrate a serialization risk?  
+**Answer:** Both unframed concatenations yield `"abc"` despite representing different field tuples. Length-prefixing eliminates that ambiguity.
 
-**Câu 5.** Payload đã ký hợp lệ được gửi hai lần trong 5 giây. Vì sao lần thứ hai phải có thể bị từ chối?  
-**Đáp án:** Chữ ký vẫn đúng nhưng nghiệp vụ có thể bị thực hiện hai lần. Dùng nonce replay store, kết hợp idempotency/transaction khi cần.
+**Q5.** A validly signed payload arrives twice within 5 seconds. Why might the second delivery need rejection?  
+**Answer:** The signature is still valid, yet business side effects could run twice. Use a nonce replay store combined with idempotency/transactions as needed.
 
-**Bài tập mở rộng:**
+**Extension exercises:**
 
-1. Thêm test sửa `tenant`, `issuer`, `audience` và `keyId` sau khi ký; các test đều phải từ chối.
-2. Viết decoder cho frame length-prefix, từ chối trường có length âm, vượt giới hạn, UTF-8 không hợp lệ, field thiếu/thừa; test round-trip giữa hai tiến trình.
-3. Xây dựng golden vector byte-level cho payload UTF-8 tiếng Việt và binary; đối chiếu giữa Java và một ngôn ngữ khác.
-4. Thay `HashSet` bằng store dùng insert-if-absent + TTL phù hợp, test hai request đồng thời với cùng nonce và bảo đảm chỉ một request thành công.
-5. Viết policy key rotation với hai public keys cùng tồn tại trong thời gian ngắn; từ chối khóa bị revoke ngay cả khi chữ ký trước đây hợp lệ.
-6. Gắn signed context vào một handler thật, đảm bảo ký đủ resource ID, action, tenant, audience, expiry và phân quyền ở tầng ứng dụng.
+1. Add tests mutating `tenant`, `issuer`, `audience`, and `keyId` after signing; all must be rejected.
+2. Write a decoder for the length-prefixed frame that rejects negative lengths, oversized fields, invalid UTF-8, and missing/extra fields; test round-trip across two processes.
+3. Build byte-level golden vectors for Vietnamese UTF-8 and binary payloads; verify parity between Java and another language.
+4. Replace `HashSet` with an atomic insert-if-absent store with TTL and test two concurrent requests carrying the same nonce so only one succeeds.
+5. Implement key rotation with two coexisting public keys for a short window; reject a revoked key even when its prior signature is mathematically valid.
+6. Wire signed context into a real handler, ensuring resource ID, action, tenant, audience, expiry, and application-layer authorization are enforced.
 
-## 12. Tài liệu tham chiếu chính thức và hiện hành
+## 12. Official and Current References
 
-- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519 trong JDK 15.
-- [Oracle Java SE 25 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): tên thuật toán chuẩn của `KeyPairGenerator`, `Signature` và JCA.
-- [Oracle Java SE 25 — Signature API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign` và `verify`.
-- [Oracle Java SE 25 — KeyPairGenerator API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyPairGenerator.html): cách tạo cặp khóa bằng provider được cấu hình.
-- [Oracle Java SE 25 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): tổng quan engine class và JCA providers.
-- [IETF RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html): bao phủ trường có ảnh hưởng xử lý, chữ ký HTTP, chống replay, nonce và thời gian; dùng khi cần ký HTTP theo chuẩn.
-- [IETF RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): ví dụ chuẩn hóa JSON xác định để ký nội dung có cấu trúc.
+- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519 in JDK 15.
+- [Oracle Java SE 25 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): standard names for `KeyPairGenerator`, `Signature`, and JCA.
+- [Oracle Java SE 25 — Signature API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign`, and `verify`.
+- [Oracle Java SE 25 — KeyPairGenerator API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyPairGenerator.html): generating key pairs with configured providers.
+- [Oracle Java SE 25 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): overview of engine classes and JCA providers.
+- [IETF RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html): covers decision-affecting fields, HTTP signing, replay protection, nonces, and timestamps for standard HTTP signing.
+- [IETF RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): example of deterministic JSON canonicalization for signing structured content.

@@ -1,34 +1,34 @@
-# Comparator cho mảng đối tượng trong Java
+# Comparator for Object Arrays in Java
 
-## 1. Comparator dùng để làm gì?
+## 1. What Is a Comparator Used For?
 
-Comparator định nghĩa thứ tự tùy chỉnh giữa hai đối tượng. Khi cần sắp xếp mảng đối tượng theo một thuộc tính, nhiều thuộc tính hoặc một quy tắc nghiệp vụ, có thể truyền Comparator vào các phương thức của lớp Arrays.
+A Comparator defines a custom ordering between two objects. When you need to sort an object array by one property, multiple properties, or a business rule, you can pass a Comparator to methods of the Arrays class.
 
-Phương thức so sánh có dạng:
+The comparison method has the form:
 
 ~~~java
 int compare(T left, T right)
 ~~~
 
-Kết quả có ý nghĩa:
+Meaning of the result:
 
-- Số âm: left đứng trước right.
-- Số dương: left đứng sau right.
-- Số 0: hai đối tượng tương đương theo thứ tự do Comparator định nghĩa.
+- Negative number: left comes before right.
+- Positive number: left comes after right.
+- 0: the two objects are equivalent in the order defined by the Comparator.
 
-Comparator không thay đổi đối tượng và cũng không loại bỏ phần tử trùng. Nó chỉ xác định thứ tự khi sắp xếp hoặc quan hệ thứ tự mà một số cấu trúc dữ liệu có thứ tự sử dụng.
+A Comparator does not modify objects and does not remove duplicate elements. It only determines ordering during sorting or the ordering relationship used by certain ordered data structures.
 
-Trong Java hiện đại, nên ưu tiên các factory và phương thức kết hợp của Comparator như comparing, comparingInt, thenComparing, reversed, nullsFirst và nullsLast. Chúng giúp biểu diễn quy tắc sắp xếp rõ ràng, tránh lỗi so sánh thủ công.
+In modern Java, prefer Comparator factories and combinators such as comparing, comparingInt, thenComparing, reversed, nullsFirst, and nullsLast. They express sorting rules clearly and avoid manual comparison bugs.
 
-## 2. Sắp xếp mảng đối tượng bằng Arrays.sort
+## 2. Sorting Object Arrays with Arrays.sort
 
-Với mảng đối tượng, có thể truyền Comparator vào overload Arrays.sort:
+For object arrays, you can pass a Comparator to the Arrays.sort overload:
 
 ~~~java
 Arrays.sort(array, comparator);
 ~~~
 
-Ví dụ sắp xếp chuỗi theo độ dài:
+Example sorting strings by length:
 
 ~~~java
 String[] names = {"Minh", "An", "Binh", "Lan"};
@@ -38,26 +38,26 @@ Arrays.sort(names, Comparator.comparingInt(String::length));
 System.out.println(Arrays.toString(names));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [An, Lan, Minh, Binh]
 ~~~
 
-Các chuỗi có cùng độ dài giữ nguyên thứ tự tương đối ban đầu vì overload sort cho mảng đối tượng có tính ổn định. Tính ổn định có nghĩa là nếu Comparator trả về 0 cho hai phần tử, thứ tự trước đó của chúng được giữ nguyên trong kết quả.
+Strings with the same length preserve their original relative order because the sort overload for object arrays is stable. Stability means that if the Comparator returns 0 for two elements, their prior order is preserved in the result.
 
-Không phải mọi overload của Arrays.sort đều nhận Comparator. Các overload cho mảng nguyên thủy như int[], long[] hoặc double[] sử dụng thứ tự tự nhiên của kiểu số và không nhận Comparator. Nếu cần quy tắc tùy chỉnh cho dữ liệu số, hãy dùng mảng đối tượng như Integer[] hoặc tạo kiểu đối tượng phù hợp.
+Not every overload of Arrays.sort accepts a Comparator. Overloads for primitive arrays such as int[], long[], or double[] use the natural ordering of the numeric type and do not accept a Comparator. If you need custom rules for numeric data, use an object array such as Integer[] or create an appropriate object type.
 
-## 3. Tạo Comparator bằng comparing và comparingInt
+## 3. Creating Comparators with comparing and comparingInt
 
-Comparator.comparing nhận một hàm trích xuất khóa. Kiểu khóa phải có thứ tự tự nhiên hoặc cần truyền thêm Comparator để so sánh khóa:
+Comparator.comparing accepts a key extractor function. The key type must have a natural ordering, or you must pass an additional Comparator to compare the keys:
 
 ~~~java
 Comparator<Person> byName =
     Comparator.comparing(Person::name);
 ~~~
 
-Khi khóa là int, long hoặc double, nên dùng các biến thể chuyên biệt:
+When the key is int, long, or double, use the specialized variants:
 
 ~~~java
 Comparator<Person> byAge =
@@ -70,27 +70,27 @@ Comparator<Person> byScore =
     Comparator.comparingDouble(Person::score);
 ~~~
 
-Các phương thức chuyên biệt tránh việc đóng gói giá trị nguyên thủy thành wrapper chỉ để so sánh. Chúng cũng thể hiện rõ kiểu khóa mà quy tắc sắp xếp đang dùng.
+Specialized methods avoid boxing primitive values into wrappers just for comparison. They also clearly express the key type used by the sorting rule.
 
-Không nên tự viết phép trừ để tạo Comparator:
+Avoid writing subtraction manually to create a Comparator:
 
 ~~~java
-// Không nên dùng: có thể tràn số nguyên.
+// Avoid using: can cause integer overflow.
 (a, b) -> a.age() - b.age()
 ~~~
 
-Hãy dùng comparingInt hoặc Integer.compare:
+Use comparingInt or Integer.compare instead:
 
 ~~~java
 Comparator<Person> byAge =
     Comparator.comparingInt(Person::age);
 
-// Cách viết thủ công tương đương về mục đích:
+// Equivalent manual style in intent:
 Comparator<Person> byAgeManual =
     (a, b) -> Integer.compare(a.age(), b.age());
 ~~~
 
-Nếu khóa là một lớp không triển khai Comparable, hãy truyền Comparator cho overload comparing:
+If the key is a class that does not implement Comparable, pass a Comparator to the comparing overload:
 
 ~~~java
 Comparator<Person> byNameIgnoreCase =
@@ -100,9 +100,9 @@ Comparator<Person> byNameIgnoreCase =
     );
 ~~~
 
-## 4. Sắp xếp theo nhiều tiêu chí với thenComparing
+## 4. Sorting by Multiple Criteria with thenComparing
 
-thenComparing bổ sung tiêu chí khi tiêu chí trước trả về 0. Ví dụ, sắp xếp nhân viên theo tuổi tăng dần, sau đó theo tên:
+thenComparing adds a secondary criterion when the previous criterion returns 0. For example, sorting employees by ascending age, then by name:
 
 ~~~java
 Comparator<Person> byAgeThenName = Comparator
@@ -110,13 +110,13 @@ Comparator<Person> byAgeThenName = Comparator
     .thenComparing(Person::name);
 ~~~
 
-Quy tắc được áp dụng theo thứ tự:
+Rules are applied in order:
 
-1. So sánh tuổi.
-2. Nếu tuổi bằng nhau, so sánh tên.
-3. Nếu cả tuổi và tên đều bằng nhau theo các Comparator tương ứng, kết quả là 0.
+1. Compare age.
+2. If ages are equal, compare name.
+3. If both age and name are equal according to their respective Comparators, the result is 0.
 
-Có thể thêm nhiều tiêu chí:
+You can chain multiple criteria:
 
 ~~~java
 Comparator<Employee> order = Comparator
@@ -125,9 +125,9 @@ Comparator<Employee> order = Comparator
     .thenComparing(Employee::name);
 ~~~
 
-Thứ tự ưu tiên là phòng ban, cấp bậc, rồi tên. Chỉ khi hai đối tượng bằng nhau theo tiêu chí trước mới xét tiêu chí tiếp theo.
+The priority order is department, level, then name. Only when two objects are equal under the prior criterion is the next criterion evaluated.
 
-Nếu cần sắp xếp tên không phân biệt hoa thường:
+If you need case-insensitive name sorting:
 
 ~~~java
 Comparator<Person> byAgeThenName = Comparator
@@ -138,11 +138,11 @@ Comparator<Person> byAgeThenName = Comparator
     );
 ~~~
 
-Nếu Comparator kết thúc bằng 0 cho hai đối tượng có dữ liệu khác nhau, sort vẫn giữ cả hai đối tượng. Khi cần thứ tự xác định hoàn toàn, hãy thêm tiêu chí phân biệt phù hợp, chẳng hạn mã định danh duy nhất.
+If the Comparator ends up returning 0 for two objects with differing data, sort still keeps both objects. When a completely deterministic order is needed, add an appropriate tie-breaker criterion, such as a unique identifier.
 
-## 5. Đảo thứ tự với reversed
+## 5. Reversing Order with reversed
 
-reversed() tạo Comparator có thứ tự đảo ngược so với Comparator hiện tại:
+reversed() creates a Comparator with the reverse order of the current Comparator:
 
 ~~~java
 Comparator<Person> byAgeAscending =
@@ -152,7 +152,7 @@ Comparator<Person> byAgeDescending =
     byAgeAscending.reversed();
 ~~~
 
-Có một điểm dễ nhầm khi kết hợp với thenComparing. reversed() đảo toàn bộ Comparator đã xây dựng đến vị trí gọi nó:
+There is a common pitfall when combining with thenComparing. reversed() reverses the entire Comparator built up to the point where it is called:
 
 ~~~java
 Comparator<Person> reverseAgeAndName = Comparator
@@ -161,9 +161,9 @@ Comparator<Person> reverseAgeAndName = Comparator
     .reversed();
 ~~~
 
-Comparator trên sắp xếp tuổi giảm dần và tên giảm dần trong nhóm tuổi bằng nhau.
+The Comparator above sorts age descending and name descending within equal-age groups.
 
-Nếu yêu cầu là tuổi giảm dần nhưng tên vẫn tăng dần, hãy đảo tiêu chí tuổi trước khi thêm tiêu chí tên:
+If the requirement is age descending while name remains ascending, reverse the age criterion before adding the name criterion:
 
 ~~~java
 Comparator<Person> ageDescendingNameAscending = Comparator
@@ -172,20 +172,20 @@ Comparator<Person> ageDescendingNameAscending = Comparator
     .thenComparing(Person::name);
 ~~~
 
-Comparator này thường đúng với yêu cầu nghiệp vụ kiểu “mới nhất trước, tên theo alphabet”. Vị trí gọi reversed() quyết định tiêu chí nào bị đảo.
+This Comparator usually matches business requirements such as "newest first, alphabetical by name". Where reversed() is called determines which criteria are reversed.
 
-Các factory tiện ích cũng có sẵn:
+Utility factory methods are also available:
 
 ~~~java
 Comparator<Integer> ascending = Comparator.naturalOrder();
 Comparator<Integer> descending = Comparator.reverseOrder();
 ~~~
 
-naturalOrder và reverseOrder phù hợp khi kiểu phần tử đã triển khai Comparable.
+naturalOrder and reverseOrder are suitable when the element type already implements Comparable.
 
-## 6. Xử lý phần tử null và thuộc tính null
+## 6. Handling Null Elements and Null Properties
 
-Mặc định, nhiều Comparator tạo bởi comparing không chấp nhận khóa null. Nếu mảng có thể chứa null, hãy xác định chính sách rõ ràng bằng nullsFirst hoặc nullsLast:
+By default, many Comparators created by comparing do not accept null keys. If the array may contain null, define an explicit policy using nullsFirst or nullsLast:
 
 ~~~java
 Comparator<Person> byAge = Comparator
@@ -195,20 +195,20 @@ Comparator<Person> nullLast = Comparator.nullsLast(byAge);
 Comparator<Person> nullFirst = Comparator.nullsFirst(byAge);
 ~~~
 
-Khi truyền nullLast vào Arrays.sort, phần tử null được đặt ở cuối. nullFirst đặt chúng ở đầu.
+When passing nullLast to Arrays.sort, null elements are placed at the end. nullFirst places them at the beginning.
 
-Cần phân biệt hai tình huống:
+Distinguish between two situations:
 
-- Phần tử trong mảng là null.
-- Đối tượng không null nhưng thuộc tính dùng làm khóa là null.
+- An element in the array is null.
+- The object is non-null, but the property used as the key is null.
 
-Để xử lý phần tử mảng null, bọc Comparator của đối tượng bằng nullsFirst hoặc nullsLast:
+To handle null array elements, wrap the object's Comparator with nullsFirst or nullsLast:
 
 ~~~java
 Arrays.sort(people, Comparator.nullsLast(byAge));
 ~~~
 
-Để xử lý thuộc tính tên có thể null, truyền Comparator xử lý null cho khóa:
+To handle a nullable name property, pass a null-handling Comparator for the key:
 
 ~~~java
 Comparator<Person> byNameNullLast = Comparator.comparing(
@@ -217,7 +217,7 @@ Comparator<Person> byNameNullLast = Comparator.comparing(
 );
 ~~~
 
-Nếu cả phần tử Person và thuộc tính name đều có thể null, cần kết hợp hai lớp chính sách:
+If both the Person element and the name property can be null, combine both policy layers:
 
 ~~~java
 Comparator<Person> byNameNullLast = Comparator.nullsLast(
@@ -228,33 +228,33 @@ Comparator<Person> byNameNullLast = Comparator.nullsLast(
 );
 ~~~
 
-Không nên dùng nullsLast để che giấu dữ liệu null khi null thực sự là dữ liệu không hợp lệ. Hãy chọn một trong hai cách: từ chối dữ liệu ở ranh giới đầu vào hoặc quy định vị trí của null trong thứ tự sắp xếp.
+Do not use nullsLast to hide null data when null is actually invalid data. Choose one of two approaches: reject invalid data at the input boundary, or explicitly specify the placement of null in the sort order.
 
-## 7. Arrays.parallelSort và khi nào nên dùng
+## 7. Arrays.parallelSort and When to Use It
 
-Arrays.parallelSort có overload nhận Comparator cho mảng đối tượng:
+Arrays.parallelSort has an overload accepting a Comparator for object arrays:
 
 ~~~java
 Arrays.parallelSort(people, byAgeThenName);
 ~~~
 
-Phương thức này có từ Java 8 và chia công việc sắp xếp thành các tác vụ có thể thực hiện song song. Nó phù hợp để cân nhắc với mảng lớn trên môi trường có nhiều lõi xử lý.
+This method has existed since Java 8 and splits sorting work into tasks that can run in parallel. It is worth considering for large arrays on multi-core environments.
 
-Với mảng nhỏ, chi phí chia tác vụ và phối hợp có thể lớn hơn lợi ích. Không nên mặc định parallelSort luôn nhanh hơn sort. Hãy đo bằng dữ liệu đại diện nếu hiệu năng là yêu cầu quan trọng.
+For small arrays, the overhead of splitting tasks and coordinating them can outweigh the benefits. Do not assume parallelSort is always faster than sort. Measure with representative data if performance is a key requirement.
 
-Comparator được dùng trong sắp xếp song song phải an toàn khi được gọi đồng thời. Tránh Comparator có trạng thái thay đổi dùng chung, phụ thuộc vào thứ tự gọi hoặc tạo tác dụng phụ. Comparator thuần, chỉ đọc các thuộc tính của hai đối tượng, thường là lựa chọn tốt.
+A Comparator used in parallel sorting must be safe when called concurrently. Avoid Comparators with shared mutable state, call-order dependencies, or side effects. A pure Comparator that only reads properties of the two objects is usually a good choice.
 
-## 8. Tìm kiếm nhị phân sau khi sắp xếp
+## 8. Binary Search After Sorting
 
-Arrays.binarySearch có overload nhận Comparator:
+Arrays.binarySearch has an overload accepting a Comparator:
 
 ~~~java
 Arrays.binarySearch(array, key, comparator);
 ~~~
 
-Mảng phải được sắp xếp trước theo cùng quy tắc Comparator. Nếu dùng Comparator khác hoặc mảng chưa được sắp xếp theo Comparator đó, kết quả không được bảo đảm.
+The array must be sorted beforehand using the same Comparator rules. If a different Comparator is used or the array is not yet sorted by that Comparator, the result is undefined.
 
-Ví dụ:
+Example:
 
 ~~~java
 Comparator<Person> byAgeThenName = Comparator
@@ -270,37 +270,37 @@ int index = Arrays.binarySearch(
 );
 ~~~
 
-Nếu tìm thấy phần tử tương đương theo Comparator, phương thức trả về một chỉ số không âm. Nếu không tìm thấy, kết quả âm được tính theo công thức -(insertion point) - 1. Insertion point là vị trí mà khóa có thể được chèn để vẫn giữ thứ tự.
+If an element equivalent according to the Comparator is found, the method returns a non-negative index. If not found, a negative result is computed using the formula -(insertion point) - 1. The insertion point is the index at which the key could be inserted while maintaining order.
 
-Khi có nhiều phần tử so sánh bằng nhau, binarySearch không cam kết trả về phần tử đầu tiên hoặc cuối cùng trong nhóm. Nếu cần tìm toàn bộ nhóm, hãy xác định biên trái và biên phải bằng tìm kiếm riêng hoặc dùng cấu trúc dữ liệu phù hợp.
+When multiple elements compare equal, binarySearch does not guarantee returning the first or last element in the group. If you need to find the entire group, locate the left and right boundaries with separate searches or use a suitable data structure.
 
-## 9. Hợp đồng của Comparator
+## 9. The Comparator Contract
 
-Comparator cần tuân thủ các quy tắc nhất quán để thuật toán sắp xếp hoạt động đúng:
+A Comparator must obey consistency rules for sorting algorithms to work properly:
 
-- Đổi chỗ hai đối số phải đảo dấu kết quả so sánh.
-- Nếu a đứng trước b và b đứng trước c thì a phải đứng trước c.
-- Nếu a và b so sánh bằng nhau, chúng phải có quan hệ so sánh nhất quán với các phần tử khác.
-- Kết quả không nên thay đổi tùy tiện giữa các lần gọi với cùng dữ liệu.
+- Swapping the two arguments must invert the sign of the comparison result.
+- If a comes before b and b comes before c, then a must come before c.
+- If a and b compare equal, they must have consistent comparison relationships with other elements.
+- Results should not vary arbitrarily between calls with the same data.
 
-Comparator có thể không nhất quán với equals. Điều đó vẫn có thể dùng cho sắp xếp mảng, nhưng cần hiểu hệ quả: hai đối tượng khác nhau theo equals vẫn có thể nhận kết quả compare bằng 0. Arrays.sort vẫn giữ cả hai; TreeSet hoặc TreeMap có thể xem chúng là cùng một phần tử hoặc khóa theo Comparator.
+A Comparator may be inconsistent with equals. That is still usable for array sorting, but you must understand the consequence: two objects that differ by equals can still yield compare == 0. Arrays.sort keeps both; TreeSet or TreeMap may treat them as the same element or key according to the Comparator.
 
-Ví dụ Comparator theo độ tuổi:
+Example of a Comparator by age:
 
 ~~~java
 Comparator<Person> byAgeOnly =
     Comparator.comparingInt(Person::age);
 ~~~
 
-Hai người khác tên nhưng cùng tuổi sẽ so sánh bằng nhau theo Comparator này. Nếu chỉ sắp xếp và muốn giữ thứ tự ban đầu trong nhóm tuổi bằng nhau, đây là hành vi hợp lệ nhờ sort ổn định. Nếu cần phân biệt họ, thêm thenComparing(Person::name).
+Two people with different names but the same age will compare equal under this Comparator. If you are only sorting and want to preserve the original order within equal-age groups, this is valid behavior thanks to stable sorting. If you need to distinguish them, add thenComparing(Person::name).
 
-Tránh Comparator phụ thuộc vào thuộc tính thay đổi trong lúc sắp xếp. Nếu tuổi hoặc khóa sắp xếp thay đổi giữa các lần so sánh, quan hệ thứ tự có thể mất tính nhất quán và gây kết quả sai hoặc IllegalArgumentException trong một số trường hợp.
+Avoid Comparators that depend on properties mutated during sorting. If age or the sort key changes between comparisons, the ordering relation can lose consistency and cause wrong results or IllegalArgumentException in some cases.
 
-## 10. Ví dụ chạy được
+## 10. Runnable Example
 
-Chương trình sau minh họa sắp xếp mảng đối tượng theo nhiều tiêu chí, đảo một tiêu chí, xử lý phần tử null, tìm kiếm nhị phân và tính ổn định của sort.
+The following program illustrates sorting an object array by multiple criteria, reversing one criterion, handling null elements, binary search, and sort stability.
 
-**Tệp ComparatorArrayDemo.java:**
+**File ComparatorArrayDemo.java:**
 
 ~~~java
 import java.util.Arrays;
@@ -370,14 +370,14 @@ public class ComparatorArrayDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all ComparatorArrayDemo.java
 java ComparatorArrayDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 ascending: [An:25, Binh:25, Lan:30, Minh:35]
@@ -387,33 +387,33 @@ binary search Binh: 1
 stable age-only: [Binh:25, An:25, Lan:30]
 ~~~
 
-Ví dụ dùng record để giữ dữ liệu Person gọn. Record có từ Java 16; nếu dự án chạy Java 8 hoặc Java 11, có thể thay record bằng một class thông thường có constructor và accessor tương ứng. Các API Comparator và Arrays.sort dùng trong ví dụ đã có từ các phiên bản Java trước đó.
+The example uses a record to keep the Person data concise. Records were introduced in Java 16; if the project runs Java 8 or Java 11, you can replace the record with a regular class having a corresponding constructor and accessors. The Comparator and Arrays.sort APIs used in the example have been available since earlier Java versions.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Pitfalls and How to Fix Them
 
-- **Dùng phép trừ trong Comparator:** có thể tràn số. Dùng comparingInt hoặc Integer.compare.
-- **Quên tiêu chí phụ:** các đối tượng có cùng khóa chính có thể giữ thứ tự đầu vào. Thêm thenComparing nếu cần thứ tự xác định hơn.
-- **Gọi reversed() sai vị trí:** reversed() đảo toàn bộ Comparator đứng trước nó. Đảo riêng từng tiêu chí tại đúng vị trí.
-- **Không xử lý null:** so sánh phần tử hoặc khóa null có thể ném NullPointerException. Dùng nullsFirst/nullsLast hoặc xác thực dữ liệu trước.
-- **Dùng binarySearch trên mảng chưa sắp xếp:** phải sort bằng cùng Comparator trước khi tìm.
-- **Cho rằng Comparator loại bỏ phần tử trùng:** sort chỉ sắp xếp, không loại phần tử. Dùng Set hoặc xử lý riêng nếu muốn loại trùng.
-- **Dùng Comparator có tác dụng phụ hoặc trạng thái thay đổi:** có thể phá vỡ hợp đồng so sánh. Ưu tiên Comparator không trạng thái và nhất quán.
-- **Nhầm compare bằng 0 với equals:** compare bằng 0 chỉ nói hai phần tử tương đương theo thứ tự Comparator. Nó không tự khẳng định equals trả về true.
+- **Using subtraction in a Comparator:** can overflow integers. Use comparingInt or Integer.compare.
+- **Forgetting a secondary criterion:** objects sharing the same primary key may keep their input order. Add thenComparing if a more deterministic order is needed.
+- **Calling reversed() in the wrong place:** reversed() reverses the entire Comparator preceding it. Reverse individual criteria at the exact right position.
+- **Not handling null:** comparing null elements or null keys can throw NullPointerException. Use nullsFirst/nullsLast or validate data beforehand.
+- **Using binarySearch on an unsorted array:** you must sort using the same Comparator before searching.
+- **Thinking Comparator removes duplicate elements:** sort only orders elements; it does not remove them. Use a Set or handle separately if deduplication is desired.
+- **Using a Comparator with side effects or mutable state:** can violate the comparison contract. Prefer stateless and consistent Comparators.
+- **Confusing compare returning 0 with equals:** compare returning 0 only states that two elements are equivalent in Comparator order. It does not assert that equals returns true.
 
-## 12. Chọn API theo nhu cầu
+## 12. Choosing an API by Need
 
-| Nhu cầu | API |
+| Need | API |
 |---|---|
-| Sắp xếp mảng đối tượng theo quy tắc tùy chỉnh | Arrays.sort(array, comparator) |
-| Sắp xếp mảng đối tượng song song | Arrays.parallelSort(array, comparator) |
-| Lấy khóa số nguyên để so sánh | Comparator.comparingInt |
-| Sắp xếp theo nhiều tiêu chí | thenComparing |
-| Đảo toàn bộ thứ tự hiện tại | reversed |
-| Đưa null lên đầu hoặc xuống cuối | nullsFirst, nullsLast |
-| Tìm phần tử trong mảng đã sắp xếp | Arrays.binarySearch(array, key, comparator) |
-| Sắp xếp theo thứ tự tự nhiên | Comparator.naturalOrder |
-| Sắp xếp theo thứ tự tự nhiên đảo ngược | Comparator.reverseOrder |
+| Sort an object array by custom rules | Arrays.sort(array, comparator) |
+| Sort an object array in parallel | Arrays.parallelSort(array, comparator) |
+| Extract an integer key for comparison | Comparator.comparingInt |
+| Sort by multiple criteria | thenComparing |
+| Reverse the entire current order | reversed |
+| Put null first or last | nullsFirst, nullsLast |
+| Search for an element in a sorted array | Arrays.binarySearch(array, key, comparator) |
+| Sort by natural ordering | Comparator.naturalOrder |
+| Sort by reverse natural ordering | Comparator.reverseOrder |
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-Comparator mô tả thứ tự giữa hai đối tượng. Dùng Arrays.sort(array, comparator) để sắp xếp mảng đối tượng, comparing hoặc comparingInt để chọn khóa, thenComparing để thêm tiêu chí và reversed để đảo thứ tự. Dùng nullsFirst/nullsLast khi null là trường hợp hợp lệ. Khi tìm bằng binarySearch, mảng phải được sắp xếp bằng cùng Comparator. Giữ Comparator nhất quán, không dùng phép trừ có nguy cơ tràn và nhớ rằng compare bằng 0 không có nghĩa là sort loại bỏ một phần tử.
+A Comparator describes the ordering between two objects. Use Arrays.sort(array, comparator) to sort object arrays, comparing or comparingInt to select keys, thenComparing to add criteria, and reversed to reverse order. Use nullsFirst/nullsLast when null is a valid case. When searching with binarySearch, the array must be sorted with the same Comparator. Keep Comparators consistent, avoid overflow-prone subtraction, and remember that compare returning 0 does not mean sort removes an element.

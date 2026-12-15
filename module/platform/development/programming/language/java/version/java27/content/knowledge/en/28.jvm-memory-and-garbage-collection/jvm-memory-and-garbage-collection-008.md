@@ -1,156 +1,156 @@
-# Đánh giá ZGC, Shenandoah và collector có trong bản JDK được chọn
+# Evaluating ZGC, Shenandoah, and collectors included in the chosen JDK build
 
-**Garbage collector (GC)** quyết định cách JVM tìm và thu hồi những đối tượng Java không còn được sử dụng. Lựa chọn GC ảnh hưởng trực tiếp đến **độ trễ**, **thông lượng**, **CPU** và **dung lượng bộ nhớ** của ứng dụng. Không có một collector luôn tốt nhất cho mọi hệ thống: một dịch vụ giao dịch nhạy cảm với độ trễ khác xa một batch job chạy hết CPU, và một JVM trong container nhỏ khác với máy chủ có hàng chục GB heap.
+The **garbage collector (GC)** determines how the JVM locates and reclaims Java objects that are no longer in use. Collector choice directly affects application **latency**, **throughput**, **CPU**, and **memory footprint**. No single collector is always best for every system: a latency-sensitive transactional service differs sharply from a CPU-bound batch job, and a JVM inside a small container differs from a host with tens of gigabytes of heap.
 
-Trong **Java 27**, nếu đang sử dụng **HotSpot VM**, những lựa chọn quan trọng cần đánh giá gồm **G1**, **ZGC**, **Shenandoah** (nếu bản JDK có tích hợp), **Parallel GC** và **Serial GC**. Một số bản dựng còn cung cấp **Epsilon GC** dùng cho mục đích thử nghiệm chuyên biệt, nhưng Epsilon không thu gom rác và không phải lựa chọn bình thường cho dịch vụ dài hạn.
+In **Java 27**, when running on the **HotSpot VM**, the main options to evaluate are **G1**, **ZGC**, **Shenandoah** (if built into your JDK distribution), **Parallel GC**, and **Serial GC**. Some builds also ship **Epsilon GC** for specialized testing, though Epsilon performs no reclamation and is not a normal option for long-running services.
 
-Đặc biệt, bài này cập nhật ba thay đổi có ảnh hưởng thực tế:
+In particular, this lesson highlights three practical updates:
 
-1. **JDK 27 — JEP 523:** HotSpot chọn **G1 GC mặc định ở mọi môi trường**, kể cả môi trường tài nguyên hạn chế, khi không có collector khác được chỉ định.
-2. **JDK 24 — JEP 490:** ZGC chỉ còn **chế độ generational**; không dùng những tùy chọn lựa chọn non-generational ZGC từ các hướng dẫn cũ.
-3. **JDK 25 — JEP 521:** Generational Shenandoah trở thành tính năng product. Nhưng ở **JDK 27**, mặc định khi chọn Shenandoah vẫn là chế độ **`satb` một thế hệ**; nếu muốn dùng generational Shenandoah thì phải chọn rõ `-XX:ShenandoahGCMode=generational` trên bản JDK có hỗ trợ.
+1. **JDK 27 — JEP 523:** HotSpot selects **G1 GC by default in all environments**, including resource-constrained ones, when no other collector is specified.
+2. **JDK 24 — JEP 490:** ZGC operates exclusively in **generational mode**; do not use non-generational ZGC flags from older guides.
+3. **JDK 25 — JEP 521:** Generational Shenandoah became a product feature. However, in **JDK 27**, selecting Shenandoah still defaults to single-generation **`satb` mode**; to use generational Shenandoah, specify `-XX:ShenandoahGCMode=generational` explicitly on a supporting JDK build.
 
-Đối với bài học thuộc chương **JVM, bộ nhớ và thu gom rác** của Java 27, nguyên tắc thực hành xuyên suốt là: **kiểm tra đúng binary JDK đang chạy, bắt đầu với cấu hình đơn giản, đo trên workload đại diện rồi mới thay collector hoặc tuning**. Không suy đoán availability chỉ dựa trên một bài viết về “Java 27” nói chung.
+For this lesson in the Java 27 **JVM, memory, and garbage collection** chapter, the guiding rule is: **verify the exact running JDK binary, start with a simple configuration, measure on a representative workload, and only then switch collectors or tune**. Do not assume availability solely from generic articles about "Java 27."
 
-## 1. Vì sao không thể chọn GC chỉ theo tên thuật toán?
+## 1. Why can you not pick a GC by algorithm name alone?
 
-Chọn collector là một bài toán cân bằng nhiều mục tiêu:
+Choosing a collector is a multi-objective balancing problem:
 
-| Mục tiêu | Định nghĩa | Ví dụ câu hỏi |
+| Objective | Definition | Example question |
 |---|---|---|
-| **Latency** | Thời gian một yêu cầu/tác vụ hoàn thành | p99/p99.9 của API có vượt SLO không? |
-| **GC pause** | Thời gian ứng dụng phải tạm dừng do một pha GC hoặc safepoint | Có các pause dài bất thường không? |
-| **Throughput** | Công việc hoàn thành trong một đơn vị thời gian | Bao nhiêu request/s hoặc bản ghi/s? |
-| **CPU overhead** | CPU dành cho GC và các barrier của collector | GC cạnh tranh CPU với logic ứng dụng ra sao? |
-| **Memory footprint** | Java heap, native memory và RAM thực tế | RSS/container memory có vượt giới hạn không? |
-| **Headroom** | Phần bộ nhớ còn trống để hấp thụ allocation burst | Heap có đủ chỗ khi concurrent GC đang chạy? |
-| **Ổn định** | Độ biến thiên khi chạy lâu và dưới tải đột biến | Có Full GC, allocation stall, OOM hoặc timeout không? |
+| **Latency** | Time for a request/task to complete | Do API p99/p99.9 values violate SLOs? |
+| **GC pause** | Time the application pauses for a GC phase or safepoint | Are there abnormally long pauses? |
+| **Throughput** | Useful work completed per unit of time | How many requests/s or records/s? |
+| **CPU overhead** | CPU spent on GC and collector barriers | How does GC contend with business logic for CPU? |
+| **Memory footprint** | Java heap, native memory, and actual RAM | Do RSS/container memory approach limits? |
+| **Headroom** | Free space available to absorb allocation bursts | Does the heap have room while concurrent GC runs? |
+| **Stability** | Variance over long runs and traffic spikes | Are there Full GCs, allocation stalls, OOMs, or timeouts? |
 
-Một GC có pause rất ngắn **vẫn có thể** làm throughput giảm nếu phải thực hiện nhiều công việc concurrent hoặc tốn thêm CPU/barrier. Một GC có throughput cao **vẫn có thể** không đạt SLO khi có các pause dài. Heap lớn có thể giảm số lần thu gom rác nhưng làm tăng footprint và gây áp lực cho container hoặc các tiến trình khác.
+A GC with tiny pauses **can still** reduce throughput if it performs heavy concurrent work or incurs extra CPU/barrier costs. A high-throughput GC **can still** miss SLOs if pauses are long. A larger heap can reduce collection frequency while raising footprint and pressuring containers or neighboring processes.
 
-Vì vậy, câu hỏi đúng không phải là “GC nào hiện đại nhất?” mà là:
+Thus, the right question is not "which GC is most modern?" but:
 
-> Với cùng phiên bản JDK, cùng giới hạn tài nguyên và cùng tải nghiệp vụ, collector nào đáp ứng các SLO quan trọng nhất với chi phí chấp nhận được?
+> Given the same JDK version, resource limits, and business load, which collector meets the highest-priority SLOs at an acceptable cost?
 
-## 2. Phân biệt stop-the-world, concurrent và generational
+## 2. Distinguishing stop-the-world, concurrent, and generational
 
 ### Stop-the-world (STW)
 
-Trong một **STW pause**, các Java application thread liên quan tạm ngừng để JVM thực hiện một công việc nhất định. Đây là một trong các nguồn làm tăng thời gian phản hồi.
+During an **STW pause**, relevant Java application threads pause while the JVM performs a coordinated task. This is one potential source of increased response latency.
 
-- **Serial GC** chủ yếu thực hiện GC theo kiểu STW với một GC worker.
-- **Parallel GC** thực hiện các pha thu gom chủ yếu theo kiểu STW nhưng sử dụng nhiều GC worker.
-- **G1** có các pha STW và các pha concurrent.
-- **ZGC** và **Shenandoah** được thiết kế để phần lớn công việc tốn kém diễn ra **đồng thời với ứng dụng**, nhằm giữ pause thấp.
+- **Serial GC** performs GC primarily as STW with a single GC worker.
+- **Parallel GC** performs collection phases primarily as STW using multiple GC workers.
+- **G1** combines STW phases with concurrent phases.
+- **ZGC** and **Shenandoah** are designed to run most expensive work **concurrently with the application** to keep pauses short.
 
-“Concurrent” **không đồng nghĩa không bao giờ có STW**. Mọi collector vẫn phải phối hợp với JVM và có các pha hay tình huống cần tạm dừng. Các cơ chế thu hồi dự phòng khi thiếu bộ nhớ hoặc quá tải cũng có thể khác với đường xử lý thông thường.
+"Concurrent" **does not mean zero STW ever**. Every collector still coordinates with the JVM and has phases or conditions requiring pauses. Fallback reclamation under memory exhaustion or overload can also differ from the normal path.
 
 ### Generational GC
 
-Nhiều đối tượng Java có vòng đời ngắn. Một **generational collector** tận dụng quy luật này bằng cách phân biệt nhóm đối tượng trẻ và các đối tượng sống lâu:
+Many Java objects are short-lived. A **generational collector** exploits this property by separating young objects from long-lived objects:
 
 ```text
-Ứng dụng tạo object
+Application allocates objects
        |
        v
-Young generation  -- còn sống qua nhiều vòng --> Old generation
-       |                                           |
-       +--- phần lớn object chết sớm               +--- sống lâu hơn
+Young generation  -- survives multiple rounds --> Old generation
+       |                                               |
+       +--- most objects die early                     +--- lives longer
 ```
 
-Sơ đồ chỉ mô tả tư tưởng; cách tổ chức vùng nhớ, đánh dấu, di chuyển và cập nhật tham chiếu khác nhau giữa từng GC.
+This diagram conveys the concept only; memory organization, marking, relocation, and reference updates differ per GC.
 
-Trong Java 27:
+In Java 27:
 
-- **G1** là generational collector.
-- **ZGC** là **generational-only**.
-- **Shenandoah** có chế độ `satb` một thế hệ và chế độ `generational` do người dùng chọn khi bản dựng hỗ trợ.
-- **Serial** và **Parallel** sử dụng cơ chế phân thế hệ truyền thống.
+- **G1** is a generational collector.
+- **ZGC** is **generational-only**.
+- **Shenandoah** has single-generation `satb` mode and user-selectable `generational` mode when supported by the build.
+- **Serial** and **Parallel** use traditional generational layouts.
 
-Không kết luận “generational luôn nhanh hơn”: kết quả còn phụ thuộc tỷ lệ object sống lâu, allocation rate, kích thước heap, write barriers và CPU.
+Do not assume "generational is always faster": outcomes depend on object survival rates, allocation rates, heap size, write barriers, and CPU.
 
-## 3. Bảng so sánh collector cần đánh giá trên Java 27
+## 3. Collector comparison table for Java 27 evaluation
 
-| Collector | Mục tiêu điển hình | Kiểu thực thi nổi bật | Cờ chọn trên HotSpot | Điểm cần cân nhắc |
+| Collector | Typical target | Key execution style | HotSpot selection flag | Considerations |
 |---|---|---|---|---|
-| **G1** | Cân bằng latency và throughput | Generational, mostly concurrent, có STW evacuation | `-XX:+UseG1GC` | Mặc định JDK 27; nên là baseline |
-| **ZGC** | Latency rất thấp | Generational, phần lớn công việc concurrent | `-XX:+UseZGC` | Cần CPU và headroom phù hợp; theo dõi allocation stalls |
-| **Shenandoah** | Low-pause/concurrent GC | Concurrent evacuation; `satb` hoặc `generational` | `-XX:+UseShenandoahGC` | Phải xác nhận collector được build vào JDK và chọn mode rõ ràng |
-| **Parallel** | Thông lượng cao với STW chấp nhận được | Parallel stop-the-world | `-XX:+UseParallelGC` | Pause có thể dài hơn; thích hợp batch |
-| **Serial** | Đơn giản, ít GC worker | Serial stop-the-world | `-XX:+UseSerialGC` | Có thể phù hợp workload nhỏ; không còn là mặc định trong môi trường nhỏ của JDK 27 |
-| **Epsilon** | Thử nghiệm về allocation/GC overhead | Không thu gom rác | `-XX:+UseEpsilonGC` cùng điều kiện experimental nếu hỗ trợ | **Không** dùng như GC sản xuất thông thường |
+| **G1** | Balance latency and throughput | Generational, mostly concurrent, with STW evacuation | `-XX:+UseG1GC` | JDK 27 default; should be the baseline |
+| **ZGC** | Very low latency | Generational, mostly concurrent work | `-XX:+UseZGC` | Needs adequate CPU and headroom; watch allocation stalls |
+| **Shenandoah** | Low-pause/concurrent GC | Concurrent evacuation; `satb` or `generational` | `-XX:+UseShenandoahGC` | Verify collector is built into the JDK and choose mode explicitly |
+| **Parallel** | High throughput with tolerable STW | Parallel stop-the-world | `-XX:+UseParallelGC` | Pauses can be longer; fits batch workloads |
+| **Serial** | Simplicity, minimal GC worker overhead | Serial stop-the-world | `-XX:+UseSerialGC` | Can suit tiny workloads; no longer default in small JDK 27 envs |
+| **Epsilon** | Testing allocation/GC overhead | No garbage reclamation | `-XX:+UseEpsilonGC` plus experimental flag if supported | **Never** use as a general production GC |
 
-Các cờ trên là **những lựa chọn cần thử**, không có nghĩa mọi nhà cung cấp JDK/OS/kiến trúc đều cung cấp tất cả. Đặc biệt, bản dựng HotSpot có thể không đóng gói Shenandoah hay Epsilon. Hãy xác nhận trên **đúng runtime** được triển khai.
+These flags are **candidates to test**; not every JDK vendor/OS/architecture ships all of them. In particular, HotSpot builds may omit Shenandoah or Epsilon. Verify against **the exact runtime** deployed.
 
-Bảng cũng không hứa hẹn một khoảng pause tuyệt đối cho bất kỳ collector nào. Tính chất kỹ thuật và mục tiêu tối ưu chỉ là điểm khởi đầu; số liệu ứng dụng mới quyết định lựa chọn.
+Nor does the table promise an absolute pause bound for any collector. Technical traits and design goals are starting points; application measurements decide.
 
-## 4. G1: baseline mặc định của HotSpot JDK 27
+## 4. G1: the default baseline of HotSpot JDK 27
 
-**Garbage-First (G1)** quản lý heap thành nhiều **region**, ưu tiên thu hồi những region mang lại hiệu quả thu hồi tốt, kết hợp GC theo thế hệ với các pha concurrent. G1 tìm cách cân bằng thông lượng và pause time, phù hợp làm lựa chọn khởi đầu cho phần lớn ứng dụng.
+**Garbage-First (G1)** manages the heap as many **regions**, prioritizing regions with high reclamation yield while combining generational GC with concurrent phases. G1 balances throughput and pause time, making it a strong default starting choice for most apps.
 
-### Thay đổi riêng của JDK 27: JEP 523
+### JDK 27 change: JEP 523
 
-Trước JDK 27, trong một số môi trường bị hạn chế tài nguyên (ví dụ máy chỉ có một CPU hoặc ít RAM), HotSpot có thể chọn Serial thay vì G1 theo cơ chế ergonomic selection. Từ **JDK 27, HotSpot mặc định chọn G1 ở mọi môi trường có G1 được tích hợp**.
+Prior to JDK 27, in certain resource-constrained environments (such as 1-CPU or low-RAM machines), HotSpot ergonomics could pick Serial instead of G1. Starting in **JDK 27, HotSpot defaults to G1 in all environments where G1 is built in**.
 
-Hệ quả khi nâng cấp:
+Upgrade implications:
 
-- **Không cần thêm `-XX:+UseG1GC`** chỉ để dùng G1 trên bản HotSpot JDK 27 thông thường.
-- Một dịch vụ container rất nhỏ vốn trước đó chạy Serial do JVM tự chọn có thể **chuyển sang G1** khi nâng JDK mà không đổi command line.
-- **Serial vẫn tồn tại** và có thể được chọn tường minh nếu benchmark cho thấy phù hợp.
-- Nếu image JDK tùy biến không tích hợp G1 hoặc một JVM khác HotSpot, phải kiểm tra hành vi thực tế thay vì áp dụng kết luận mù quáng.
+- **No need to add `-XX:+UseG1GC`** merely to get G1 on standard HotSpot JDK 27.
+- A tiny containerized service that previously ran Serial via JVM ergonomics may **switch to G1** upon upgrading JDK without any command-line change.
+- **Serial still exists** and can be selected explicitly if benchmarks show it fits better.
+- If a custom JDK image excludes G1 or uses a non-HotSpot JVM, inspect actual behavior rather than assuming blindly.
 
-JEP 523 thay đổi **collector mặc định**, không làm G1 biến thành lựa chọn tốt nhất tuyệt đối.
+JEP 523 changes the **default collector**; it does not turn G1 into an absolute universal winner.
 
-### Cấu hình baseline
+### Baseline configuration
 
 ```shell
 java -Xms256m -Xmx1g -Xlog:gc -jar app.jar
 ```
 
-Ví dụ chỉ mang tính minh họa; hãy chọn `-Xmx` theo live set, giới hạn bộ nhớ tiến trình/container và tài nguyên còn lại. Nếu không chỉ định cờ GC, HotSpot JDK 27 sẽ chọn G1 theo mặc định.
+This example is illustrative; choose `-Xmx` based on live set, process/container memory limits, and remaining headroom. When no GC flag is supplied, HotSpot JDK 27 selects G1 by default.
 
-Có thể chọn tường minh:
+It can also be named explicitly:
 
 ```shell
 java -XX:+UseG1GC -Xms256m -Xmx1g -Xlog:gc -jar app.jar
 ```
 
-### MaxGCPauseMillis là **mục tiêu**, không phải cam kết
+### MaxGCPauseMillis is a **goal**, not a guarantee
 
 ```shell
 java -XX:+UseG1GC -XX:MaxGCPauseMillis=100 -Xmx1g -jar app.jar
 ```
 
-`MaxGCPauseMillis` cung cấp **mục tiêu** thời gian pause để G1 điều chỉnh các quyết định GC; nó không tạo giới hạn thời gian thực cứng (*hard real-time deadline*). Nếu live set, tốc độ cấp phát, heap hoặc các pha thu gom không cho phép đạt mục tiêu, pause vẫn có thể dài hơn.
+`MaxGCPauseMillis` provides a pause-time **target** guiding G1's collection choices; it does not establish a *hard real-time deadline*. If live set, allocation rate, heap size, or collection work prevent meeting the goal, pauses can still run longer.
 
-Tài liệu G1 khuyến nghị trước tiên để các thông số GC ở mức mặc định, chỉ điều chỉnh mục tiêu pause và heap size khi có số liệu. Đừng cố định young generation bằng các cờ riêng ngay từ đầu vì điều đó có thể cản trở cơ chế điều chỉnh pause của G1.
+G1 documentation recommends leaving GC settings at defaults first, tuning only pause target and heap size once data warrants it. Avoid pinning the young generation early with dedicated flags, as doing so hampers G1's pause adaptation.
 
-## 5. ZGC trên JDK 27: chỉ còn chế độ generational
+## 5. ZGC on JDK 27: generational-only
 
-**ZGC** được thiết kế cho ứng dụng có yêu cầu **low latency**. Phần lớn công việc tốn kém của ZGC được thực hiện concurrent với application threads, thay vì gom toàn bộ việc thu hồi vào các STW pause dài.
+**ZGC** is designed for applications with **low-latency** requirements. Most of ZGC's expensive work runs concurrently with application threads instead of concentrating reclamation into long STW pauses.
 
-Theo **Java SE 27 GC Tuning Guide**, ZGC nhắm tới các pause ngắn, phần lớn không tỷ lệ với kích thước heap, và điều chỉnh hành vi dựa trên workload. Nhưng “nhắm tới dưới một mili-giây” trong tài liệu **không phải SLA** rằng mọi request luôn phản hồi dưới một mili-giây hoặc hệ thống không thể có stall.
+Per the **Java SE 27 GC Tuning Guide**, ZGC targets short pauses that mostly do not scale with heap size and adapts to workload behavior. However, "targeting sub-millisecond pauses" in documentation **is not an SLA** promising every request responds under one millisecond or that stalls cannot happen.
 
-### Cấu hình tối thiểu
+### Minimal configuration
 
 ```shell
 java -XX:+UseZGC -Xms256m -Xmx1g -Xlog:gc -jar app.jar
 ```
 
-**Quan trọng với Java 27:** từ JDK 24, ZGC chỉ còn **generational mode**. Bạn **không cần và không nên** sao chép cờ `-XX:+ZGenerational` hoặc lựa chọn non-generational ZGC từ các bài hướng dẫn cho JDK đời trước. Tùy chọn đó đã bị loại khỏi cấu hình ZGC hiện hành.
+**Important for Java 27:** since JDK 24, ZGC is **generational-only**. You **do not need and should not** copy `-XX:+ZGenerational` or non-generational ZGC flags from older JDK guides. That option was removed from current ZGC configuration.
 
-### Headroom quan trọng hơn nhiều tinh chỉnh phụ
+### Headroom matters more than minor tweaks
 
-Vì ZGC thu hồi rác trong khi ứng dụng vẫn cấp phát object, heap cần đủ dung lượng cho:
+Because ZGC reclaims garbage while the app keeps allocating objects, the heap needs enough space for:
 
-- **Live set**: các object vẫn còn được tham chiếu.
-- **Dữ liệu được cấp phát mới** trong lúc GC đang chạy.
-- **Biến động tăng đột ngột** của allocation rate.
-- **Không gian cần cho relocation và các hoạt động GC**.
+- **Live set**: objects still referenced.
+- **New allocations** arriving while GC runs.
+- **Sudden spikes** in allocation rate.
+- **Relocation and GC operational space**.
 
-Nếu `-Xmx` quá thấp so với live set và tốc độ cấp phát, ZGC có thể bị **allocation stall** hoặc không thu hồi kịp. Cách xử lý không phải lúc nào cũng là giảm pause target; trước tiên hãy quan sát allocation rate, mức heap còn lại, CPU cho concurrent GC và khối lượng object còn sống.
+If `-Xmx` is too tight for the live set and allocation rate, ZGC can suffer **allocation stalls** or fall behind. The remedy is not always adjusting pause targets; first inspect allocation rate, remaining heap headroom, CPU available to concurrent GC, and live data volume.
 
-### SoftMaxHeapSize không thay thế Xmx
+### SoftMaxHeapSize does not replace Xmx
 
 ```shell
 java -XX:+UseZGC \
@@ -159,30 +159,30 @@ java -XX:+UseZGC \
   -Xlog:gc -jar app.jar
 ```
 
-`SoftMaxHeapSize` cho ZGC một **ngưỡng mềm** để heuristic cố gắng duy trì heap ở mức thấp hơn nếu tải cho phép. JVM vẫn có thể vượt ngưỡng mềm và sử dụng tới giới hạn `-Xmx` khi cần tránh allocation stall.
+`SoftMaxHeapSize` gives ZGC a **soft target** that heuristics try to stay below when load allows. The JVM can still exceed the soft target up to `-Xmx` when needed to avoid allocation stalls.
 
-Đừng hiểu `SoftMaxHeapSize=768m` là ràng buộc bộ nhớ thực tế tối đa 768 MB. Nếu container chỉ có đúng 768 MB cho toàn bộ tiến trình, còn phải tính native memory, thread stack, code cache, metaspace và các thành phần khác.
+Do not read `SoftMaxHeapSize=768m` as a hard 768 MB memory limit. If a container grants only 768 MB total for the whole process, you must still account for native memory, thread stacks, code cache, metaspace, and other components.
 
-### Trả lại bộ nhớ không dùng
+### Returning unused memory
 
-ZGC có cơ chế **uncommit** một phần heap đã commit mà không còn cần dùng, tùy cấu hình và workload. Tính năng này giúp giảm mức sử dụng bộ nhớ trong những giai đoạn ít tải nhưng có thể làm phát sinh chi phí commit/uncommit khi tải quay lại.
+ZGC can **uncommit** unused committed heap memory depending on configuration and workload. This reduces memory footprint during idle periods while potentially adding commit/uncommit costs when load returns.
 
-Nếu đặt `-Xms` bằng `-Xmx`, ZGC thường không còn vùng để uncommit xuống dưới mức heap tối thiểu. Đó có thể là lựa chọn khi ưu tiên độ ổn định latency, nhưng cần đánh đổi footprint và phải đo trong môi trường triển khai thật.
+Setting `-Xms` equal to `-Xmx` prevents ZGC from uncommitting below the minimum heap size. That can trade footprint for latency stability, and should be measured in the actual deployment environment.
 
-## 6. Shenandoah trên JDK 27: xác nhận bản dựng và **chế độ GC**
+## 6. Shenandoah on JDK 27: verifying build support and **GC mode**
 
-**Shenandoah** là collector hướng tới **pause thấp**, thực hiện phần đáng kể công việc đánh dấu và di chuyển object concurrent với application threads. Tuy nhiên, khác với việc chỉ đọc tên “Java 27”, cần kiểm tra **bản JDK thực tế có Shenandoah không**.
+**Shenandoah** is a **low-pause** collector performing substantial marking and object evacuation concurrently with application threads. However, unlike reading "Java 27" in the abstract, you must verify **whether your specific JDK build includes Shenandoah**.
 
-Một số bản dựng có thể không bao gồm Shenandoah do lựa chọn đóng gói, nền tảng hoặc cấu hình build. Nếu `-XX:+UseShenandoahGC` bị từ chối, đó là kết quả kiểm tra availability — không nên tự động tìm một cờ “mở khóa” không được tài liệu phiên bản đó hướng dẫn.
+Some builds omit Shenandoah due to packaging choices, platform, or build configuration. If `-XX:+UseShenandoahGC` is rejected, treat that as an availability check result—do not hunt for undocumented flags to "unlock" it.
 
-### Hai chế độ liên quan trong JDK 27
+### Two relevant modes in JDK 27
 
-| Chế độ | Cấu hình | Mục đích |
+| Mode | Configuration | Purpose |
 |---|---|---|
-| **`satb`** | `-XX:+UseShenandoahGC` (mặc định mode trên JDK 27) | Concurrent GC một thế hệ, snapshot-at-the-beginning |
-| **`generational`** | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational` | Concurrent GC phân thế hệ, phù hợp để đánh giá workload nhiều object ngắn hạn |
+| **`satb`** | `-XX:+UseShenandoahGC` (default mode on JDK 27) | Single-generation concurrent GC, snapshot-at-the-beginning |
+| **`generational`** | `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational` | Generational concurrent GC, suited for evaluating short-lived object workloads |
 
-Ví dụ chọn Shenandoah mặc định:
+Example selecting default Shenandoah:
 
 ```shell
 java -XX:+UseShenandoahGC \
@@ -190,7 +190,7 @@ java -XX:+UseShenandoahGC \
   -Xlog:gc -jar app.jar
 ```
 
-Ví dụ chọn **Generational Shenandoah**:
+Example selecting **Generational Shenandoah**:
 
 ```shell
 java -XX:+UseShenandoahGC \
@@ -199,23 +199,23 @@ java -XX:+UseShenandoahGC \
   -Xlog:gc -jar app.jar
 ```
 
-Ở Java 27, `ShenandoahGCMode=generational` **không còn là tính năng experimental cần bật theo hướng dẫn cũ**: Generational Shenandoah được đưa thành product feature trong **JDK 25 (JEP 521)**. Tuy vậy, chế độ mặc định khi chỉ chọn Shenandoah **vẫn là `satb` trong JDK 27**. Đừng nhầm với thay đổi dành cho JDK 28.
+In Java 27, `ShenandoahGCMode=generational` **is no longer an experimental feature requiring extra unlock flags per old guides**: Generational Shenandoah became a product feature in **JDK 25 (JEP 521)**. Nevertheless, the default mode when selecting Shenandoah **remains `satb` in JDK 27**. Do not confuse this with changes planned for JDK 28.
 
-### Khác biệt thực tế với ZGC
+### Practical differences from ZGC
 
-Cả ZGC lẫn Shenandoah đều hướng tới low latency, nhưng **không phải cùng một thuật toán**. Chúng khác về barrier, cách tổ chức heap, relocation, chiến lược scheduling và mức overhead. Generational Shenandoah cũng không phải bản sao của generational ZGC.
+Both ZGC and Shenandoah target low latency, yet **they are not the same algorithm**. They differ in barriers, heap organization, relocation mechanics, scheduling strategies, and overhead profiles. Generational Shenandoah is likewise not a clone of generational ZGC.
 
-Khi đánh giá Shenandoah, hãy theo dõi thêm:
+When evaluating Shenandoah, monitor:
 
-- **Concurrent cycle** có hoàn tất kịp tốc độ cấp phát hay không.
-- Có xuất hiện **Degenerated GC** hoặc **Full GC** khi không còn đủ chỗ để hoàn tất concurrent collection không.
-- CPU overhead và số byte object được tạo/move.
-- Mức ổn định khi load tăng đột ngột và live set lớn.
-- Chế độ `satb` và `generational` có tạo khác biệt trên cùng workload không.
+- Whether **concurrent cycles** finish fast enough for the allocation rate.
+- Whether **Degenerated GC** or **Full GC** occurs when space runs short for concurrent collection.
+- CPU overhead and bytes allocated/moved.
+- Stability under sudden load bursts and large live sets.
+- Whether `satb` vs. `generational` produces measurable differences on the same workload.
 
-Không có cơ sở để khẳng định Shenandoah luôn nhanh hơn hay luôn chậm hơn ZGC. Đo thực tế với **cùng bản JDK nếu cả hai collector đều được hỗ trợ**.
+There is no universal basis to claim Shenandoah is always faster or slower than ZGC. Measure directly on **the same JDK build if both collectors are supported**.
 
-## 7. Serial và Parallel GC: vẫn là lựa chọn hiện hành
+## 7. Serial and Parallel GC: still relevant options
 
 ### Serial GC
 
@@ -223,13 +223,13 @@ Không có cơ sở để khẳng định Shenandoah luôn nhanh hơn hay luôn 
 java -XX:+UseSerialGC -Xms128m -Xmx512m -jar app.jar
 ```
 
-Serial GC dùng ít GC worker, thực hiện các pha thu gom chủ yếu theo kiểu STW. Nó vẫn có thể phù hợp với:
+Serial GC uses minimal GC worker resources and executes collection phases mainly as STW. It can still fit:
 
-- Ứng dụng nhỏ, khối lượng làm việc ít.
-- Một số workload trong môi trường có CPU hạn chế.
-- Job ngắn hoặc tác vụ mà thời gian pause không phải chỉ tiêu quan trọng.
+- Small applications with light workloads.
+- Certain workloads on CPU-constrained hosts.
+- Short-lived jobs where pause duration is unimportant.
 
-Tuy nhiên, **JDK 27 không còn tự chọn Serial** chỉ vì phát hiện cấu hình nhỏ nếu G1 được tích hợp và không có cờ chọn collector khác. Nếu muốn giữ hành vi Serial sau khi nâng JDK, phải chọn nó tường minh và đo lại.
+However, **JDK 27 no longer selects Serial automatically** merely upon detecting small hardware when G1 is built in and no other collector flag is given. If you want to retain Serial behavior after upgrading the JDK, select it explicitly and re-measure.
 
 ### Parallel GC
 
@@ -237,15 +237,15 @@ Tuy nhiên, **JDK 27 không còn tự chọn Serial** chỉ vì phát hiện c�
 java -XX:+UseParallelGC -Xms256m -Xmx1g -jar app.jar
 ```
 
-Parallel GC thường phù hợp khi mục tiêu là **thông lượng và thời gian hoàn tất batch**, còn các STW pause dài hơn có thể chấp nhận được. Nó tận dụng nhiều GC worker để thu gom nhanh trong các pha dừng ứng dụng.
+Parallel GC typically fits workloads prioritizing **throughput and batch completion time**, where longer STW pauses are acceptable. It employs multiple GC workers to collect rapidly during pauses.
 
-Một chương trình xử lý hàng triệu bản ghi trong batch có thể ưu tiên tổng thời gian chạy, trong khi một API giao dịch quan tâm p99.9 latency có thể chọn G1/ZGC/Shenandoah. Không thể lấy benchmark batch để kết luận cho dịch vụ API hoặc ngược lại.
+A batch job processing millions of records may prioritize total elapsed runtime, while a transactional API caring about p99.9 latency chooses G1/ZGC/Shenandoah. Never extrapolate batch benchmark winners onto an API service or vice versa.
 
-### Epsilon không phải GC thu hồi rác thông thường
+### Epsilon is not a reclaiming garbage collector
 
-**Epsilon GC** là collector *no-op* dành cho thử nghiệm: cấp phát bộ nhớ nhưng **không thu hồi object**. Nếu chương trình tiếp tục cấp phát tới giới hạn heap, nó có thể hết bộ nhớ và dừng.
+**Epsilon GC** is a *no-op* collector for testing: it allocates memory but **reclaims no objects**. If a program keeps allocating past the heap limit, it runs out of memory and terminates.
 
-Một số bản OpenJDK cung cấp Epsilon với cấu hình experimental:
+Some OpenJDK builds provide Epsilon under experimental configuration:
 
 ```shell
 java -XX:+UnlockExperimentalVMOptions \
@@ -253,54 +253,54 @@ java -XX:+UnlockExperimentalVMOptions \
   -Xmx256m -jar short-lived-test.jar
 ```
 
-Không dùng Epsilon như phương án thay thế cho G1, ZGC hoặc Shenandoah trong server dài hạn. Nó chỉ hữu ích khi **chủ đích kiểm tra chi phí GC, hành vi allocation hoặc một tác vụ sống cực ngắn** và đã hiểu rằng không có reclamation.
+Never use Epsilon as a substitute for G1, ZGC, or Shenandoah in long-lived servers. It is useful only when **deliberately testing GC overhead, allocation behavior, or ultra-short tasks** where zero reclamation is understood.
 
-## 8. Kiểm tra collector **đang thực sự có** trong bản JDK
+## 8. Checking which collectors **actually exist** in the JDK build
 
-Đây là bước bắt buộc của đề bài “collector có trong bản JDK được chọn”.
+This step is mandatory for evaluating "collectors included in the chosen JDK build."
 
-### 8.1. Xác định binary và nhà cung cấp
+### 8.1. Identify binary and vendor
 
 ```shell
 java -version
 ```
 
-Ghi lại:
+Record:
 
-- **Version**: đúng Java 27 và patch level hiện hành.
-- **Vendor/distribution**: Oracle JDK, Temurin, Corretto, Red Hat, một bản OpenJDK tùy biến...
-- **JVM**: HotSpot hay implementation khác.
+- **Version**: exact Java 27 build and current patch level.
+- **Vendor/distribution**: Oracle JDK, Temurin, Corretto, Red Hat, custom OpenJDK build...
+- **JVM**: HotSpot or another implementation.
 - **OS/architecture**: Linux/macOS/Windows; x86-64/AArch64...
-- **Runtime image thực tế** trong container hoặc môi trường triển khai.
+- **Actual runtime image** inside containers or deployment environments.
 
-Nếu terminal của người phát triển dùng một `java` khác với service/container đang chạy, kết luận availability có thể sai. Khi kiểm tra CI/CD, hãy chạy lệnh **trong đúng runtime image** của ứng dụng.
+If a developer's terminal uses a different `java` binary than the deployed service/container, availability conclusions will be wrong. In CI/CD, run checks **inside the application's actual runtime image**.
 
-### 8.2. Xem collector mặc định
+### 8.2. Check the default collector
 
 ```shell
 java -Xlog:gc -version
 ```
 
-Log khởi tạo GC của HotSpot thường có dòng dạng:
+HotSpot GC startup logs normally include a line like:
 
 ```text
 [info][gc] Using G1
 ```
 
-Đây là **ví dụ hình thức log**, không phải kết quả kiểm tra bản JDK trong máy người học. Với HotSpot JDK 27 thông thường, G1 là mặc định nếu không có option chọn collector khác.
+This is a **log format example**, not an actual check of the reader's machine. On typical HotSpot JDK 27 builds, G1 is default when no other collector option is passed.
 
-Có thể xem thêm cấu hình VM:
+You can inspect additional VM settings:
 
 ```shell
 java -XX:+PrintCommandLineFlags -version
 java -XX:+PrintFlagsFinal -version
 ```
 
-`PrintFlagsFinal` xuất rất nhiều flag. Dùng để chẩn đoán giá trị sau khi JVM lựa chọn; không coi mọi flag nội bộ trong đó là giao diện cấu hình ổn định phải tinh chỉnh.
+`PrintFlagsFinal` prints many flags. Use it to inspect resolved JVM values; do not treat every internal flag listed as a stable configuration interface to tweak.
 
-### 8.3. Thử từng collector bằng một JVM ngắn hạn
+### 8.3. Probe each collector in a short-lived JVM
 
-Mỗi lệnh là **một lần chạy JVM riêng biệt**:
+Each command is a **separate JVM invocation**:
 
 ```shell
 java -XX:+UseG1GC -Xlog:gc -version
@@ -310,7 +310,7 @@ java -XX:+UseParallelGC -Xlog:gc -version
 java -XX:+UseSerialGC -Xlog:gc -version
 ```
 
-Để kiểm tra Generational Shenandoah riêng:
+To probe Generational Shenandoah separately:
 
 ```shell
 java -XX:+UseShenandoahGC \
@@ -318,15 +318,15 @@ java -XX:+UseShenandoahGC \
   -Xlog:gc -version
 ```
 
-Nếu cờ bị từ chối, JVM thông thường in lỗi và kết thúc với mã thoát khác 0. Không âm thầm chuyển sang collector khác trong benchmark mà vẫn gắn nhãn kết quả theo collector đã yêu cầu.
+If a flag is rejected, the JVM normally prints an error and exits non-zero. Never silently fall back to another collector in benchmarks while keeping the requested collector's label.
 
-**Không ghép nhiều cờ `-XX:+Use...GC` trong cùng một lần chạy** rồi hy vọng JVM tự chọn cái tốt nhất. Mỗi trial phải có một cấu hình không mâu thuẫn, được lưu cùng kết quả đo.
+**Never combine multiple `-XX:+Use...GC` flags in one command** hoping the JVM picks the best one. Every trial must specify a single unambiguous configuration saved alongside results.
 
-### 8.4. Phân biệt “hỗ trợ API” và “có thuật toán trong binary”
+### 8.4. Distinguish "documented in CLI" from "compiled into binary"
 
-Việc tài liệu lệnh `java` mô tả `-XX:+UseShenandoahGC` không có nghĩa **mọi** binary của JDK 27 đều phải build collector này. JVM, kiến trúc, cấu hình biên dịch và nhà cung cấp đều có thể ảnh hưởng availability.
+Seeing `-XX:+UseShenandoahGC` mentioned in `java` documentation does not mean **every** JDK 27 binary compiles that collector in. JVM, architecture, build flags, and vendor all affect availability.
 
-Do đó, kết quả đánh giá cần ghi:
+Therefore, evaluation records should list:
 
 ```text
 JDK version: ...
@@ -342,86 +342,86 @@ Serial: AVAILABLE/UNAVAILABLE
 Collector selected for test: ...
 ```
 
-Chỉ so sánh collector mà **binary và môi trường thử nghiệm thực sự hỗ trợ**.
+Compare only collectors **actually supported by the target binary and test environment**.
 
-## 9. Xác định tiêu chí thành công trước khi benchmark
+## 9. Define success criteria before benchmarking
 
-Bắt đầu bằng **SLO và ngân sách tài nguyên**. Ví dụ một dịch vụ thanh toán có thể đặt các điều kiện thử nghiệm:
+Begin with **SLOs and resource budgets**. For instance, a payment service might specify test criteria:
 
-- p99 latency của HTTP request không vượt ngưỡng SLO đã được đội vận hành thống nhất.
-- Không có timeout hay `OutOfMemoryError` dưới tải mục tiêu.
-- Throughput không giảm quá mức cho phép so với baseline.
-- Tổng RAM của JVM phải dưới giới hạn container, gồm **heap lẫn native memory**.
-- CPU tiêu thụ phải nằm trong CPU quota thực tế.
-- GC không được gây pause bất thường ảnh hưởng tới yêu cầu quan trọng.
+- HTTP request p99 latency stays within the operations-agreed SLO threshold.
+- Zero timeouts or `OutOfMemoryError` under target load.
+- Throughput does not drop beyond acceptable bounds versus baseline.
+- Total JVM RAM stays under the container limit, covering **both heap and native memory**.
+- CPU consumption stays within actual CPU quota.
+- GC causes no abnormal pauses disrupting critical requests.
 
-Đừng lấy **GC pause p99** làm đại diện duy nhất cho **request latency p99**. Request latency còn phụ thuộc mạng, lock, database, queue, CPU scheduling và các nguồn tạm dừng JVM khác. Hai số cần được thu thập **cùng thời gian** để xác định mối tương quan.
+Never treat **GC pause p99** as the sole proxy for **request latency p99**. Request latency also depends on network, locks, database, queues, CPU scheduling, and other JVM pauses. Collect both metrics **over the same time window** to check correlation.
 
-### Chỉ số nên ghi
+### Metrics to record
 
-| Nhóm | Chỉ số cần ghi | Vì sao quan trọng |
+| Group | Metrics to capture | Why it matters |
 |---|---|---|
-| Nghiệp vụ | Request/s, jobs/s, thời gian batch | Đo tác động người dùng nhận được |
-| Độ trễ | p50, p95, p99, p99.9 và timeout | Đo chất lượng ở phần đuôi phân bố |
-| GC | Số lần/cycle, thời gian pause, pause lớn nhất | Phát hiện gián đoạn ứng dụng |
-| Heap | Used/committed/max; occupancy sau GC | Đánh giá live set và headroom |
-| Allocation | Bytes/s, object churn, promotions | Đo áp lực tạo object |
-| CPU | CPU process, CPU GC, mức throttling | Concurrent GC cũng dùng CPU |
-| Bộ nhớ tiến trình | RSS/working set, native memory, metaspace | Tránh OOM do container dù heap chưa đầy |
-| Bất thường | Full GC, allocation stall, degenerated cycle | Dấu hiệu GC không theo kịp tải |
-| Môi trường | CPU quota, RAM limit, image, OS, JVM build | Bảo đảm các lần chạy có thể so sánh |
+| Business | Requests/s, jobs/s, batch duration | Measures user-facing impact |
+| Latency | p50, p95, p99, p99.9, and timeouts | Measures distribution tail quality |
+| GC | Count/cycles, pause durations, max pause | Detects application interruptions |
+| Heap | Used/committed/max; post-GC occupancy | Evaluates live set and headroom |
+| Allocation | Bytes/s, object churn, promotions | Measures object creation pressure |
+| CPU | Process CPU, GC CPU, throttling level | Concurrent GC also consumes CPU |
+| Process memory | RSS/working set, native memory, metaspace | Prevents container OOM even when heap is not full |
+| Anomalies | Full GC, allocation stalls, degenerated cycles | Signs GC cannot keep up with load |
+| Environment | CPU quota, RAM limit, image, OS, JVM build | Ensures runs remain comparable |
 
-Số liệu JFR hoặc `GarbageCollectorMXBean` có thể khác giữa các collector. Một collector có nhiều bean/cycle riêng (ví dụ vùng trẻ và già), trong khi collector khác báo số lần/thời gian theo cấu trúc khác; **không** so sánh máy móc số `collectionCount` giữa các thuật toán.
+JFR or `GarbageCollectorMXBean` figures can vary across collectors. One collector exposes multiple beans/cycles (e.g., young and old), while another structures counts/times differently; **do not** mechanically compare raw `collectionCount` across algorithms.
 
-## 10. Cấu hình heap và bộ nhớ tiến trình để phép so sánh công bằng
+## 10. Configuring heap and process memory for fair comparison
 
-### Xmx không phải giới hạn tổng RAM
+### Xmx is not a total RAM limit
 
 ```shell
 java -Xms256m -Xmx1g -jar app.jar
 ```
 
-`-Xmx1g` giới hạn **Java heap**, không giới hạn toàn bộ RSS. Ngoài heap còn có:
+`-Xmx1g` caps the **Java heap**, not total RSS. Outside the heap sit:
 
-- Metaspace và vùng metadata liên quan đến class.
-- Code cache/JIT.
-- Thread stack, kể cả các platform thread/carrier.
-- Direct buffers và vùng native/off-heap, FFM allocations.
-- Bộ nhớ của collector, JVM và thư viện native.
-- Một phần vùng mapped memory hoặc tài nguyên hệ điều hành liên quan.
+- Metaspace and class-related metadata regions.
+- JIT code cache.
+- Thread stacks, including platform/carrier threads.
+- Direct buffers and off-heap/native/FFM allocations.
+- Collector, JVM, and native library memory.
+- Mapped memory regions and related OS resources.
 
-Ví dụ, container có giới hạn RAM gần bằng `-Xmx` có thể bị OOM kill trước khi Java ném `OutOfMemoryError: Java heap space`.
+For example, a container whose memory limit sits near `-Xmx` can get OOM-killed before Java throws `OutOfMemoryError: Java heap space`.
 
-### Đặt ngân sách theo mục tiêu
+### Budgeting by evaluation goal
 
-Để benchmark hai collector tương đối công bằng, hãy:
+To benchmark two collectors fairly:
 
-1. Đặt cùng **ngưỡng heap tối đa** khi mục tiêu là so sánh latency/throughput trong cùng ngân sách heap.
-2. Giữ cùng CPU quota, memory limit, workload và kích thước live set.
-3. Ghi **RSS/native memory** vì các collector có chi phí native khác nhau.
-4. Nếu một collector thường xuyên stall do thiếu headroom, ghi nhận thất bại dưới ngân sách này trước khi thử heap lớn hơn.
-5. Có thể thực hiện **vòng thử thứ hai** cho phép mỗi collector dùng kích thước heap tối ưu trong một ngân sách **RAM tổng** cố định, để đánh giá triển khai thực tế.
+1. Use the same **maximum heap threshold** when comparing latency/throughput under an identical heap budget.
+2. Keep CPU quota, memory limit, workload, and live set size identical.
+3. Record **RSS/native memory**, because collectors have differing native overheads.
+4. If one collector stalls repeatedly from insufficient headroom, record that failure under this budget before testing a larger heap.
+5. Optionally run a **second round** allowing each collector its optimal heap size within a fixed **total RAM** budget to evaluate real deployment trade-offs.
 
-Không nhất thiết mọi collector đều tối ưu ở đúng một giá trị `-Xmx`. Vì thế báo cáo cần phân biệt:
+Not every collector peaks at the exact same `-Xmx`. Thus reports should distinguish:
 
-- **Equal-heap trial:** cùng `-Xmx`, nhìn rõ sự đánh đổi tại một mức heap.
-- **Equal-budget trial:** cùng giới hạn RAM tổng/container, cho phép các cấu hình dùng heap tối ưu khác nhau.
+- **Equal-heap trial:** identical `-Xmx`, exposing trade-offs at a fixed heap size.
+- **Equal-budget trial:** identical total RAM/container limit, letting configurations choose different optimal heaps.
 
-### Tránh tối ưu sớm bằng quá nhiều flag
+### Avoid premature tuning with excessive flags
 
-Khởi đầu bằng collector + heap size + log. Chỉ khi đã có log và vấn đề cụ thể mới thử thay đổi các flag sâu hơn. Ví dụ với G1, tài liệu khuyên không cố định young generation tùy tiện vì điều đó ảnh hưởng khả năng đáp ứng mục tiêu pause.
+Start with collector + heap size + logging. Only after logs reveal a concrete issue should you test deeper flags. With G1, for instance, docs advise against arbitrarily pinning the young generation because it disrupts pause-goal adaptation.
 
-Đặc biệt, không sao chép hàng loạt flag của một JDK cũ vào Java 27 mà chưa kiểm tra xem chúng đã đổi tên, bỏ hoặc thay đổi ngữ nghĩa chưa.
+In particular, never copy batches of flags from an older JDK into Java 27 without verifying whether they were renamed, removed, or changed in semantics.
 
-## 11. Ghi log GC bằng Unified Logging
+## 11. Recording GC logs with Unified Logging
 
-HotSpot JDK 27 dùng **Unified Logging**. Ví dụ tối thiểu:
+HotSpot JDK 27 uses **Unified Logging**. Minimal example:
 
 ```shell
 java -XX:+UseG1GC -Xmx1g -Xlog:gc -jar app.jar
 ```
 
-Ví dụ thu thập thông tin chi tiết hơn và xoay vòng file:
+Detailed logging with file rotation:
 
 ```shell
 java -XX:+UseG1GC -Xmx1g \
@@ -429,36 +429,36 @@ java -XX:+UseG1GC -Xmx1g \
   -jar app.jar
 ```
 
-Cách quote ở trên dành cho shell Unix-like. Trong Windows PowerShell hoặc cấu hình container, phải truyền **một JVM argument** hoàn chỉnh theo cú pháp shell tương ứng. File `gc-%p.log` được tạo trong working directory của tiến trình nếu không có đường dẫn khác.
+The quoting above targets Unix-like shells. In Windows PowerShell or container specs, pass **one complete JVM argument** per the environment's quoting rules. `gc-%p.log` is written in the process working directory unless another path is specified.
 
-Những yếu tố quan trọng:
+Key components:
 
-- `gc*`: thu thập thông tin GC cùng nhóm tag liên quan.
-- `safepoint`: giúp phân biệt một số JVM safepoint event ngoài GC.
-- `time,uptime,level,tags`: thêm thông tin hỗ trợ đối chiếu sự kiện.
-- `filecount=5,filesize=20M`: chính sách xoay vòng log; mức giới hạn là gần đúng.
-- `-Xlog:help`: hiển thị cú pháp và tag thực sự được binary hỗ trợ.
+- `gc*`: captures GC details and related tag sets.
+- `safepoint`: helps distinguish non-GC JVM safepoint pauses.
+- `time,uptime,level,tags`: adds decorators for event correlation.
+- `filecount=5,filesize=20M`: log rotation policy; limits are approximate.
+- `-Xlog:help`: prints syntax and tags supported by the exact binary.
 
-Bật logging quá chi tiết có chi phí CPU, I/O và dung lượng lưu trữ. Với benchmark, hãy dùng mức log tương đương trên mọi collector và không log ở mức `trace` vô hạn trong môi trường production.
+Overly verbose logging adds CPU, I/O, and disk cost. In benchmarks, keep logging verbosity comparable across collectors and avoid unbounded `trace` logging in production.
 
-### Đọc log theo triệu chứng, không theo tên dòng đơn lẻ
+### Read logs by symptom, not single line names
 
-| Dấu hiệu | Cách đọc |
+| Indicator | How to read it |
 |---|---|
-| Nhiều `Pause Young` ngắn | Có thể bình thường khi allocation rate cao |
-| `Pause Full` kéo dài | Cần điều tra live set, promotion, heap headroom hoặc lý do fallback |
-| ZGC `Allocation Stall` | Concurrent reclamation không theo kịp allocation tại headroom hiện có |
-| Shenandoah `Degenerated GC` / `Full GC` | Có thể là đường khôi phục khi concurrent collection không đủ tiến độ |
-| Heap occupancy sau mỗi GC tăng lâu dài | Cần phân biệt cache hợp lệ, retention tăng và memory leak |
-| GC CPU tăng mạnh | Có thể do allocation churn, live set lớn hoặc GC concurrency/barrier overhead |
+| Many short `Pause Young` events | Can be normal under high allocation rates |
+| Long `Pause Full` | Investigate live set, promotion, heap headroom, or fallback trigger |
+| ZGC `Allocation Stall` | Concurrent reclamation cannot keep up with allocation under current headroom |
+| Shenandoah `Degenerated GC` / `Full GC` | Recovery path when concurrent collection falls behind |
+| Post-GC heap occupancy climbs long-term | Distinguish legitimate cache growth, growing retention, and memory leaks |
+| Steep GC CPU rise | May come from allocation churn, large live set, or GC concurrency/barrier overhead |
 
-Không phải mọi collector dùng **cùng nhãn log**. Khi diễn giải, hãy lưu cả tên collector, JDK build và sample log; đừng chỉ grep từ khóa rồi kết luận.
+Not all collectors emit **the same log labels**. When interpreting results, save collector name, JDK build, and sample logs; do not just grep keywords and draw conclusions.
 
-## 12. JFR, jcmd và các công cụ quan sát
+## 12. JFR, jcmd, and observability tools
 
-**Java Flight Recorder (JFR)** giúp thu thập thời gian CPU, allocation, GC events, thread activity và các dấu hiệu liên quan đến latency, tùy cấu hình sự kiện.
+**Java Flight Recorder (JFR)** captures CPU time, allocations, GC events, thread activity, and latency indicators, depending on event configuration.
 
-Ví dụ đối với một JVM đang chạy (thay `12345` bằng PID thực):
+Examples against a running JVM (replace `12345` with the real PID):
 
 ```shell
 jcmd 12345 VM.version
@@ -467,77 +467,77 @@ jcmd 12345 GC.heap_info
 jcmd 12345 JFR.start name=gc-eval settings=profile duration=2m filename=gc-eval.jfr
 ```
 
-Có thể xem báo cáo qua Java Mission Control hoặc công cụ `jfr` tương thích. Việc gắn công cụ với tiến trình đang chạy phụ thuộc quyền hệ điều hành, cấu hình container và khả năng truy cập PID.
+Inspect reports in Java Mission Control or a compatible `jfr` tool. Attaching to a running process depends on OS permissions, container setup, and PID visibility.
 
-**Không** chạy các diagnostic command gây GC/heap dump lớn trên production chỉ để lấy một biểu đồ nếu chưa đánh giá chi phí. Heap dump có thể chứa dữ liệu nhạy cảm và tạo pause/dung lượng lưu trữ lớn.
+**Do not** run diagnostic commands that force large GCs/heap dumps in production just for a chart without assessing cost. Heap dumps can hold sensitive data and trigger large pauses and storage use.
 
 ### Native Memory Tracking (NMT)
 
-Nếu RSS tăng nhưng heap không tăng tương ứng, xem xét **native memory**. Có thể khởi động JVM với:
+If RSS climbs without matching heap growth, inspect **native memory**. Launch the JVM with:
 
 ```shell
 java -XX:NativeMemoryTracking=summary -Xmx1g -jar app.jar
 ```
 
-Sau đó:
+Then:
 
 ```shell
 jcmd 12345 VM.native_memory summary
 ```
 
-NMT có overhead và giới hạn phạm vi quan sát; không thể tự động quy mọi byte RSS của thư viện ngoài JVM cho một hạng mục JVM cụ thể. Chỉ bật khi cần để điều tra và nhớ giữ cấu hình đo nhất quán giữa các trial.
+NMT incurs overhead and has bounded visibility; it cannot automatically attribute every byte of non-JVM library RSS to a JVM category. Enable it only when investigating, and keep measurement settings identical across trials.
 
-**Lưu ý JDK 27:** nếu dùng Generational ZGC, sự kiện JFR `jdk.OldObjectSample` được tắt trong JDK 27 do overhead của implementation tương ứng. Không dựa vào việc “không thấy old object samples” để kết luận không có object retention hoặc memory leak; dùng các phương pháp phù hợp khác khi điều tra.
+**JDK 27 note:** when using Generational ZGC, the JFR event `jdk.OldObjectSample` is disabled in JDK 27 due to implementation overhead. Do not conclude "no old object samples = no object retention or memory leak"; use other appropriate methods when investigating.
 
-## 13. Quy trình A/B benchmark có thể tái lập
+## 13. Reproducible A/B benchmark workflow
 
-Một thử nghiệm so sánh collector nên được thiết kế như thí nghiệm kỹ thuật, không phải một cuộc chạy duy nhất.
+A collector comparison should be engineered as a controlled experiment, not a one-off run.
 
 ```mermaid
 flowchart TD
-    A["Chọn image JDK 27 + workload"] --> B["Xác nhận collector khả dụng"]
-    B --> C["Định nghĩa SLO, RAM và CPU budget"]
-    C --> D["Chạy baseline G1"]
+    A["Select JDK 27 image + workload"] --> B["Verify available collectors"]
+    B --> C["Define SLO, RAM, and CPU budgets"]
+    C --> D["Run baseline G1"]
     D --> E["Warm-up / steady-state / load bursts"]
-    E --> F["Thu latency, throughput, GC log, RSS, CPU"]
-    F --> G["Đổi đúng một collector hoặc mode"]
+    E --> F["Collect latency, throughput, GC log, RSS, CPU"]
+    F --> G["Change exactly one collector or mode"]
     G --> E
-    F --> H{"Đủ các lần lặp cho mỗi cấu hình?"}
-    H -- "Chưa" --> E
-    H -- "Rồi" --> I["So sánh phân bố và quyết định"]
+    F --> H{"Enough repetitions per config?"}
+    H -- "No" --> E
+    H -- "Yes" --> I["Compare distributions and decide"]
 ```
 
-### Checklist thử nghiệm
+### Testing checklist
 
-1. **Cùng JDK 27 build** và cùng bản ứng dụng, thư viện, tham số workload.
-2. **Cùng hardware/CPU quota**, memory/container limit và chính sách hệ điều hành.
-3. **Cùng data set** và tỷ lệ đọc/ghi, object allocation, response size, kết nối DB.
-4. **Warm-up đủ lâu** để JVM JIT và ứng dụng vào trạng thái đại diện, thay vì so sánh phút đầu với phút sau.
-5. **Steady-state** và **load burst** phải được đo tách biệt.
-6. **Chạy nhiều lần** và ghi phân bố/độ biến thiên, không dựa vào một số trung bình đẹp.
-7. **Không thay đồng thời** GC, số lượng thread, connection pool, heap, version JDK và caching rồi quy toàn bộ chênh lệch cho GC.
-8. **Ghi thất bại** như timeout, OOM, JVM startup rejection hoặc latency SLO violation; không bỏ qua trial thất bại.
-9. **Theo dõi bộ nhớ tiến trình**, không chỉ mức heap đã sử dụng.
-10. **Không chọn collector chỉ bằng synthetic allocation benchmark**; luôn xác nhận trên workload nghiệp vụ.
+1. **Identical JDK 27 build**, application build, libraries, and workload parameters.
+2. **Identical hardware/CPU quota**, memory/container limits, and OS settings.
+3. **Identical data set**, read/write mix, object allocations, response sizes, and DB connections.
+4. **Sufficient warm-up** so JVM JIT and app reach representative steady state, rather than comparing early minutes with late minutes.
+5. **Measure steady-state** and **load bursts** separately.
+6. **Run multiple trials** and record distributions/variance rather than picking a flattering average.
+7. **Never change simultaneously** GC, thread counts, connection pools, heap, JDK version, and caching while blaming the delta on GC.
+8. **Record failures** such as timeouts, OOMs, JVM startup rejections, or latency SLO misses; never discard failed trials.
+9. **Monitor full process memory**, not just heap used.
+10. **Never choose a collector from a synthetic allocation benchmark alone**; always confirm on business workloads.
 
-### Bảng kết quả đề xuất
+### Recommended results table
 
-| Cấu hình | Collector khả dụng? | p99 HTTP (ms) | p99.9 HTTP (ms) | Throughput (req/s) | GC pause max (ms) | RSS peak (MiB) | CPU (%) | SLO đạt? |
+| Configuration | Collector available? | p99 HTTP (ms) | p99.9 HTTP (ms) | Throughput (req/s) | GC pause max (ms) | RSS peak (MiB) | CPU (%) | SLO met? |
 |---|---|---|---|---|---|---|---|---|
-| Baseline G1 | Điền thực tế | — | — | — | — | — | — | — |
-| ZGC generational | Điền thực tế | — | — | — | — | — | — | — |
-| Shenandoah satb | Điền thực tế | — | — | — | — | — | — | — |
-| Shenandoah generational | Điền thực tế | — | — | — | — | — | — | — |
-| Parallel | Điền thực tế | — | — | — | — | — | — | — |
-| Serial | Điền thực tế | — | — | — | — | — | — | — |
+| Baseline G1 | Fill measured | — | — | — | — | — | — | — |
+| ZGC generational | Fill measured | — | — | — | — | — | — | — |
+| Shenandoah satb | Fill measured | — | — | — | — | — | — | — |
+| Shenandoah generational | Fill measured | — | — | — | — | — | — | — |
+| Parallel | Fill measured | — | — | — | — | — | — | — |
+| Serial | Fill measured | — | — | — | — | — | — | — |
 
-**Dấu `—` là ô chưa có số liệu, không phải số 0.** Không tự điền kết quả theo cảm nhận rằng ZGC “phải” có GC pause thấp hơn trong mọi điều kiện hoặc Parallel “phải” có throughput cao nhất.
+**A `—` marks unmeasured cells, not zero.** Never fill in numbers from gut feelings that ZGC "must" have lower GC pauses everywhere or Parallel "must" yield the highest throughput.
 
-## 14. Ví dụ thực hành Java 27: tạo áp lực cấp phát có kiểm soát
+## 14. Java 27 hands-on example: generating controlled allocation pressure
 
-Ví dụ sau tạo một số lượng lớn `byte[]` ngắn hạn, đồng thời giữ một nhóm mảng sống qua nhiều vòng. Nó giúp quan sát **cách GC hoạt động và cách lấy GC metrics**, nhưng **không đại diện hoàn toàn cho một ứng dụng server**.
+The example below creates a large number of short-lived `byte[]` arrays while keeping a small set alive across rounds. It demonstrates **how collectors behave and how to read GC metrics**, though it **does not fully represent a server application**.
 
-Lưu thành `GcComparisonDemo.java`:
+Save as `GcComparisonDemo.java`:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -546,7 +546,7 @@ import java.lang.management.MemoryUsage;
 
 public final class GcComparisonDemo {
 
-    // Giữ nhóm object còn được tham chiếu tới cuối chương trình.
+    // Retain object group through the end of the program.
     private static volatile Object retained;
 
     public static void main(String[] args) {
@@ -560,8 +560,8 @@ public final class GcComparisonDemo {
         if (rounds < 1 || rounds > 1_000_000
                 || keep < 1 || keep > 4096) {
             throw new IllegalArgumentException(
-                "demo.rounds phải thuộc [1, 1000000], "
-                + "demo.keep phải thuộc [1, 4096]"
+                "demo.rounds must be in [1, 1000000], "
+                + "demo.keep must be in [1, 4096]"
             );
         }
 
@@ -574,7 +574,7 @@ public final class GcComparisonDemo {
             data[0] = (byte) i;
             data[data.length - 1] = (byte) (i >>> 8);
 
-            // Thay thế một vị trí, khiến nhiều mảng cũ có thể trở thành rác.
+            // Overwrite one slot, letting older arrays become garbage.
             survivors[i % keep] = data;
             checksum += Byte.toUnsignedInt(data[0]);
         }
@@ -597,21 +597,21 @@ public final class GcComparisonDemo {
             );
         }
 
-        // Giữ tham chiếu qua bước in metrics.
+        // Keep reference alive past metric printing.
         if (retained == null) {
-            throw new AssertionError("Không có dữ liệu");
+            throw new AssertionError("Missing data");
         }
     }
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```shell
 javac --release 27 GcComparisonDemo.java
 ```
 
-Chạy từng collector trong **một JVM riêng**:
+Run each collector in **a separate JVM**:
 
 ```shell
 java -XX:+UseG1GC -Xms64m -Xmx256m -Xlog:gc GcComparisonDemo
@@ -620,7 +620,7 @@ java -XX:+UseParallelGC -Xms64m -Xmx256m -Xlog:gc GcComparisonDemo
 java -XX:+UseSerialGC -Xms64m -Xmx256m -Xlog:gc GcComparisonDemo
 ```
 
-Nếu bản JDK hỗ trợ Shenandoah:
+If your JDK build supports Shenandoah:
 
 ```shell
 java -XX:+UseShenandoahGC \
@@ -631,182 +631,182 @@ java -XX:+UseShenandoahGC \
   -Xms64m -Xmx256m -Xlog:gc GcComparisonDemo
 ```
 
-**Cần hiểu giới hạn của bài thực hành:**
+**Understand the limits of this exercise:**
 
-- JVM **không bảo đảm** số GC cycle hoặc GC time cố định trong từng lần chạy. Kết quả phụ thuộc JIT, kiến trúc, môi trường và heuristic GC.
-- `GarbageCollectorMXBean` có thể hiển thị các tên bean khác nhau theo collector; `getCollectionCount()` hoặc `getCollectionTime()` còn có thể trả `-1` nếu không hỗ trợ thông tin tương ứng.
-- Các số trong `GcComparisonDemo` **không phải request latency**. Muốn chọn GC cho hệ thống thực tế phải đo workload với giao dịch/response time.
-- Benchmark ngắn này không thể hiện đầy đủ JIT warm-up, CPU cạnh tranh, nhiều connection hay load burst ngoài thực tế.
-- Nếu một cấu hình không khởi động vì collector không được hỗ trợ, đánh dấu **UNAVAILABLE**, không tự sửa cờ rồi giữ nguyên nhãn trial.
+- The JVM **does not guarantee** fixed GC cycle counts or GC times across runs. Results depend on JIT, architecture, environment, and GC heuristics.
+- `GarbageCollectorMXBean` can report different bean names by collector; `getCollectionCount()` or `getCollectionTime()` may also return `-1` if unsupported.
+- Numbers from `GcComparisonDemo` **are not request latencies**. Selecting a production GC requires measuring a transactional/response-time workload.
+- This brief benchmark does not capture full JIT warm-up, CPU contention, many connections, or real load bursts.
+- If a configuration fails to start because a collector is unsupported, mark it **UNAVAILABLE**—never silently change flags while keeping the original trial label.
 
-Ví dụ cố ý không gọi `System.gc()` trong loop, vì ép GC thủ công làm sai bức tranh về hành vi của collector dưới allocation tự nhiên.
+The example intentionally avoids calling `System.gc()` in the loop, because forcing GC manually distorts natural collector behavior under allocation.
 
-## 15. Kịch bản chọn collector
+## 15. Collector selection scenarios
 
-### Kịch bản A — Dịch vụ HTTP thông thường
+### Scenario A — Standard HTTP service
 
-Đặc điểm: nhiều request, mức tải trung bình, cần cân bằng throughput và latency; chưa có dấu hiệu pause bất thường.
+Traits: moderate request load, balanced throughput and latency needs; no abnormal pause signs.
 
-**Lựa chọn xuất phát:** G1 mặc định của JDK 27, đặt heap phù hợp và theo dõi log/JFR. Nếu đạt SLO, không cần đổi GC chỉ để “nâng cấp thuật toán”.
+**Starting choice:** JDK 27's default G1, properly sized heap, monitored with logs/JFR. If it meets SLOs, do not switch GCs just to "upgrade algorithms."
 
-### Kịch bản B — API rất nhạy cảm với độ trễ đuôi
+### Scenario B — Tail-latency-sensitive API
 
-Đặc điểm: p99.9 bị ảnh hưởng rõ bởi GC pause; có đủ RAM headroom và CPU để dành cho concurrent GC.
+Traits: p99.9 visibly affected by GC pauses; sufficient RAM headroom and CPU available for concurrent GC.
 
-**Ứng viên:** ZGC. Shenandoah cũng cần được đưa vào so sánh nếu bản JDK hỗ trợ. Đánh giá cả latency, throughput, CPU, RSS, allocation stalls và các trường hợp fallback; không kết luận chỉ qua GC pause trung bình.
+**Candidates:** ZGC. Include Shenandoah in comparisons if supported by your JDK build. Evaluate latency, throughput, CPU, RSS, allocation stalls, and fallbacks together; never judge from mean GC pause alone.
 
-### Kịch bản C — Batch job ưu tiên thời gian hoàn tất
+### Scenario C — Batch job prioritizing completion time
 
-Đặc điểm: toàn bộ job mất vài phút, từng pause trong quá trình xử lý ít ảnh hưởng trực tiếp tới người dùng.
+Traits: total job runs for minutes; individual processing pauses barely impact end users directly.
 
-**Ứng viên:** Parallel GC; so với G1 baseline. Tập trung vào wall-clock duration, throughput, CPU và memory. Nếu batch đòi tail latency cho bước xử lý riêng thì vẫn phải đo yếu tố đó.
+**Candidates:** Parallel GC compared against a G1 baseline. Focus on wall-clock duration, throughput, CPU, and memory. If specific batch steps still require tail latency, measure that factor as well.
 
-### Kịch bản D — Dịch vụ nhỏ trong container hạn chế tài nguyên
+### Scenario D — Small service in a resource-constrained container
 
-Đặc điểm: 1 CPU, RAM hạn chế, ít request đồng thời.
+Traits: 1 CPU, limited RAM, low request concurrency.
 
-**Ứng viên:** G1 mặc định JDK 27 và Serial được chọn tường minh; xem collector nào phù hợp với footprint và độ trễ. **Không** mặc định rằng Serial đã được JVM tự chọn như trong một số bản JDK cũ.
+**Candidates:** JDK 27 default G1 and explicitly selected Serial; compare footprint and latency. **Do not** assume the JVM still selects Serial automatically as in some older JDKs.
 
-### Kịch bản E — Nhiều object sống ngắn, live set biến động mạnh
+### Scenario E — High short-lived object churn, fluctuating live set
 
-Đặc điểm: allocation churn cao, có burst, các object long-lived chiếm tỷ lệ không lớn.
+Traits: heavy allocation churn with bursts; long-lived objects form a modest fraction.
 
-**Ứng viên:** G1 baseline; ZGC generational; Shenandoah generational nếu bản dựng hỗ trợ. Đo allocation stalls, concurrent CPU, promotion và mức heap headroom cần thiết. Không giả định mọi thuật toán phân thế hệ đều cho kết quả giống nhau.
+**Candidates:** G1 baseline; generational ZGC; generational Shenandoah if supported by the build. Measure allocation stalls, concurrent CPU, promotions, and required heap headroom. Never assume all generational collectors behave identically.
 
-## 16. Playbook xử lý triệu chứng trước khi đổi GC
+## 16. Symptom playbook before changing GC
 
-| Triệu chứng | Điều cần kiểm tra trước | Hướng xử lý |
+| Symptom | Check first | Direction |
 |---|---|---|
-| Request p99 tăng nhưng GC pause thấp | DB, network, lock contention, CPU throttling, queue | Chẩn đoán toàn pipeline trước |
-| G1 có nhiều Full GC dài | Live set, heap headroom, humongous objects, allocation/promotion rate | Điều chỉnh workload, heap hoặc GC có căn cứ |
-| ZGC gặp allocation stalls | `-Xmx`, live set, tốc độ cấp phát, concurrent GC CPU | Tăng headroom, giảm allocation hoặc đánh giá tải |
-| Shenandoah có Degenerated/Full GC | CPU/headroom, allocation burst, mode đã chọn | Đo lại với ngân sách đúng; thử mode phù hợp |
-| Throughput thấp, CPU GC cao | Allocation churn, barriers, quá nhiều concurrent work | Giảm cấp phát, thử Parallel/G1 hoặc điều chỉnh có kiểm chứng |
-| Heap used không cao nhưng container OOM | RSS, direct buffer, native memory, metaspace, stacks | Điều tra ngoài heap; không chỉ tăng `-Xmx` |
-| Bộ nhớ sau mỗi GC tăng lâu dài | Cache/retention, leak, thay đổi tải, classloader | Phân tích object graph/heap, không chỉ đổi collector |
-| Collector không khởi động | Vendor, OS/arch, build flags, mode/cờ không hỗ trợ | Xác nhận runtime; không benchmark cấu hình không tồn tại |
+| Request p99 climbs yet GC pauses stay low | DB, network, lock contention, CPU throttling, queues | Diagnose the entire pipeline first |
+| G1 suffers long Full GCs | Live set, heap headroom, humongous objects, allocation/promotion rate | Tune workload, heap, or GC with evidence |
+| ZGC hits allocation stalls | `-Xmx`, live set, allocation rate, concurrent GC CPU | Add headroom, cut allocations, or reassess load |
+| Shenandoah hits Degenerated/Full GC | CPU/headroom, allocation bursts, selected mode | Re-measure under right budget; test suitable mode |
+| Low throughput, high GC CPU | Allocation churn, barriers, heavy concurrent work | Cut allocations, test Parallel/G1 or verified tuning |
+| Low heap used yet container OOM | RSS, direct buffers, native memory, metaspace, stacks | Investigate off-heap; do not just raise `-Xmx` |
+| Post-GC memory climbs long-term | Caches/retention, leaks, load shifts, classloaders | Analyze object graphs/heap rather than switching GC |
+| Collector fails to start | Vendor, OS/arch, build flags, unsupported mode/flag | Verify runtime; never benchmark nonexistent configs |
 
-Một collector khác có thể cải thiện triệu chứng, nhưng **không sửa được** object leak hay một truy vấn SQL chậm. Khi thấy heap tăng sau GC, cần phân biệt việc ứng dụng đang giữ đối tượng có chủ đích với retention không mong muốn.
+Another collector can ease symptoms, yet **it cannot fix** an object leak or a slow SQL query. When post-GC heap grows, distinguish intentional object caching from unintended retention.
 
-### Khi nào nên thử tăng heap?
+### When should you try increasing the heap?
 
-Nếu hệ thống liên tục bị áp lực thiếu headroom, tăng heap **trong ngân sách RAM cho phép** có thể giúp concurrent GC chạy ổn định hơn. Nhưng tăng heap không phải giải pháp cho mọi trường hợp: có thể nâng RSS, làm footprint vượt container hoặc che một leak cho tới khi nó tái diễn ở quy mô lớn hơn.
+If the system suffers recurring headroom starvation, raising heap **within the RAM budget** helps concurrent GC run smoothly. Yet enlarging the heap is no panacea: it can raise RSS, blow container budgets, or mask a leak until it fails at larger scale.
 
-### Khi nào nên giảm allocation?
+### When should you reduce allocations?
 
-Nếu log/JFR cho thấy GC phải xử lý lượng object ngắn hạn rất lớn, tối ưu cách cấp phát ở code có thể mang lại lợi ích **với mọi collector**. Ví dụ tránh tạo bản sao danh sách lớn không cần thiết, đọc dữ liệu theo lô hợp lý, không giữ các object tạm quá lâu, và tối ưu cấu trúc dữ liệu dựa trên profile thực.
+If logs/JFR show GC processing huge volumes of short-lived objects, optimizing allocations in code benefits **every collector**. Avoid needless copies of large lists, read data in reasonable batches, do not hold temporary objects overly long, and choose data structures guided by real profiles.
 
-Không tạo custom object pool cho mọi object Java như một tối ưu mặc định. Pool sai cách có thể làm tăng retention, contention và code complexity.
+Do not build custom object pools for ordinary Java objects as a default optimization. Poorly designed pooling extends retention, adds contention, and increases code complexity.
 
-## 17. Những hiểu lầm cần tránh
+## 17. Misconceptions to avoid
 
-**“JDK 27 mặc định dùng ZGC vì ZGC có pause thấp nhất.”**
+**"JDK 27 defaults to ZGC because ZGC has the lowest pauses."**
 
-Sai. Với HotSpot JDK 27, **G1 là mặc định** khi không chọn GC khác (JEP 523).
+False. On HotSpot JDK 27, **G1 is the default** when no other GC is selected (JEP 523).
 
-**“Shenandoah trên JDK 27 mặc định chạy generational mode.”**
+**"Shenandoah on JDK 27 defaults to generational mode."**
 
-Sai theo cấu hình `java` của JDK 27: mặc định mode là `satb`. Cần chọn `-XX:ShenandoahGCMode=generational` nếu muốn thử mode phân thế hệ.
+False per JDK 27 `java` configuration: the default mode is `satb`. Specify `-XX:ShenandoahGCMode=generational` explicitly to test generational mode.
 
-**“Cờ `ZGenerational` vẫn cần để bật generational ZGC.”**
+**"The `ZGenerational` flag is still required to enable generational ZGC."**
 
-Không còn phù hợp. Từ JDK 24 chỉ có generational ZGC; Java 27 không dùng cờ chọn mode cũ.
+No longer applicable. Since JDK 24, only generational ZGC exists; Java 27 does not use the old mode flag.
 
-**“Collector concurrent sẽ không bao giờ pause.”**
+**"Concurrent collectors never pause."**
 
-Sai. Concurrent GC vẫn có pha STW, sự kiện safepoint và khả năng stall/fallback khi tải vượt năng lực thu hồi.
+False. Concurrent GCs still have STW phases, safepoint events, and possible stalls/fallbacks when load outpaces reclamation.
 
-**“GC pause p99 thấp đồng nghĩa request p99 thấp.”**
+**"Low GC pause p99 guarantees low request p99."**
 
-Sai. Request còn phụ thuộc database, I/O, scheduling, lock, queue và runtime khác.
+False. Requests also depend on databases, I/O, scheduling, locks, queues, and other runtime work.
 
-**“Tăng `-Xmx` luôn giúp giảm RAM dùng.”**
+**"Raising `-Xmx` always reduces RAM usage."**
 
-Sai. `-Xmx` tăng giới hạn heap tối đa; RSS và tổng RAM tiến trình còn chịu nhiều thành phần khác.
+False. `-Xmx` raises the maximum heap limit; RSS and total process RAM depend on many additional components.
 
-**“Chỉ nhìn một lần chạy có GC nhanh nhất là đủ.”**
+**"Looking at a single fastest run per GC is enough."**
 
-Sai. Kết quả phải được đo nhiều lần, có warm-up, tải đại diện và cùng ngân sách tài nguyên.
+False. Results must be measured across repeated trials with warm-up, representative load, and identical resource budgets.
 
-**“Mọi bản JDK 27 đều tích hợp Shenandoah.”**
+**"Every JDK 27 build includes Shenandoah."**
 
-Không có bảo đảm đó. Cần kiểm tra trên bản JDK thực tế bằng cờ startup và log.
+No such guarantee exists. Verify on your actual JDK binary via startup flags and logs.
 
-## 18. Bài tập thực hành
+## 18. Hands-on exercises
 
-### Bài 1 — Collector mặc định
+### Exercise 1 — Default collector
 
-Một container có một CPU và 1 GB RAM, không có cờ chọn GC. Nếu chạy HotSpot JDK 27 tiêu chuẩn có G1, collector nào được chọn mặc định? Nó khác điều gì so với một số môi trường ở JDK trước đó?
+A container has 1 CPU and 1 GB RAM, with no GC flag. Running standard HotSpot JDK 27 with G1 included, which collector runs by default? How does this differ from some earlier JDK environments?
 
-### Bài 2 — Chọn ZGC đúng cách
+### Exercise 2 — Selecting ZGC properly
 
-Viết JVM command line để chạy ứng dụng `service.jar` với ZGC, heap tối đa 2 GB và GC log. Có cần cờ riêng bật generational ZGC trên Java 27 không?
+Write the JVM command line to run `service.jar` with ZGC, 2 GB max heap, and GC logging. Is a separate flag needed to enable generational ZGC on Java 27?
 
-### Bài 3 — Hai chế độ Shenandoah
+### Exercise 3 — Two Shenandoah modes
 
-Viết hai lệnh khởi động `app.jar`: một lệnh dùng Shenandoah mode mặc định của Java 27 và một lệnh dùng Generational Shenandoah. Điều kiện nào khiến cả hai lệnh không sử dụng được trên một bản JDK nhất định?
+Write two startup commands for `app.jar`: one using Java 27's default Shenandoah mode and one using Generational Shenandoah. Under what condition would both commands fail on a given JDK build?
 
-### Bài 4 — Heap và RSS
+### Exercise 4 — Heap and RSS
 
-Một JVM chạy với `-Xmx2g` trong container giới hạn 2 GB. Vì sao container vẫn có thể bị OOM kill khi heap mới dùng 1.6 GB? Hãy kể ít nhất ba thành phần ngoài heap.
+A JVM runs with `-Xmx2g` in a 2 GB container. Why can the container still be OOM-killed when heap usage is only 1.6 GB? Name at least three off-heap components.
 
-### Bài 5 — GC pause và request latency
+### Exercise 5 — GC pauses vs. request latency
 
-Một đợt tải cho thấy GC pause p99 thấp nhưng HTTP p99 cao. Vì sao chưa nên đổi collector ngay? Hãy nêu những dữ liệu cần thu thập thêm.
+A load test shows low GC pause p99 yet high HTTP p99. Why should you hold off on switching collectors right away? What additional data should you gather?
 
-### Bài 6 — Allocation stalls
+### Exercise 6 — Allocation stalls
 
-ZGC báo allocation stall khi peak load. Hãy liệt kê các giả thuyết ưu tiên kiểm tra và một kế hoạch đo để phân biệt nguyên nhân.
+ZGC reports allocation stalls at peak load. List priority hypotheses to investigate and a measurement plan to separate causes.
 
-### Bài 7 — Batch job
+### Exercise 7 — Batch job
 
-Cần chạy batch tính toán xử lý nhiều đối tượng, không có SLO pause ngặt nghèo. Bạn sẽ đặt Parallel cạnh collector nào trong thử nghiệm đầu tiên, và so sánh các chỉ số gì?
+You need to run a compute batch processing many objects with no strict pause SLO. Which collector will you pair Parallel against in the first experiment, and which metrics will you compare?
 
-### Bài 8 — Tính tái lập
+### Exercise 8 — Reproducibility
 
-Hai báo cáo benchmark khác nhau: lần A chạy Java 27 trên 4 CPU/1 GB heap, lần B chạy Java 26 trên 8 CPU/4 GB heap. Có thể quy chênh lệch throughput cho collector không? Tại sao?
+Two benchmark reports differ: Run A used Java 27 on 4 CPUs / 1 GB heap; Run B used Java 26 on 8 CPUs / 4 GB heap. Can you attribute the throughput delta to the collector? Why?
 
-### Bài 9 — Đánh giá availability
+### Exercise 9 — Checking availability
 
-Một lệnh `java -XX:+UseShenandoahGC -Xlog:gc -version` báo lỗi “not supported”. Cần ghi gì trong báo cáo và nên làm gì tiếp theo?
+`java -XX:+UseShenandoahGC -Xlog:gc -version` reports "not supported." What should you record in the report, and what next?
 
-### Bài 10 — Lập bảng quyết định
+### Exercise 10 — Building a decision table
 
-Tạo bảng kết quả có hàng G1, ZGC, Shenandoah `satb`, Shenandoah `generational`, Parallel và Serial. Với mỗi cấu hình, ghi trạng thái availability, `-Xmx`, p99.9 latency, throughput, RSS peak, CPU và số lỗi. Không dùng giá trị giả định chưa đo.
+Create a results table with rows for G1, ZGC, Shenandoah `satb`, Shenandoah `generational`, Parallel, and Serial. For each config, record availability, `-Xmx`, p99.9 latency, throughput, RSS peak, CPU, and error count. Do not insert unmeasured placeholder guesses.
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. **G1** theo JEP 523; JDK 27 không còn tự động fallback sang Serial chỉ vì môi trường tài nguyên hạn chế khi có G1 và không có lựa chọn tường minh khác.
-2. `java -XX:+UseZGC -Xmx2g -Xlog:gc -jar service.jar`. Không thêm `ZGenerational` trên Java 27.
-3. Mặc định: `-XX:+UseShenandoahGC`; generational: thêm `-XX:ShenandoahGCMode=generational`. Phải xác nhận binary hỗ trợ Shenandoah và mode tương ứng.
-4. Do metaspace, code cache, direct/native buffers, thread stacks, collector metadata, FFM allocations... đều tiêu thụ bộ nhớ ngoài heap.
-5. Cần theo dõi database/network, lock, CPU throttling, request queue và tương quan thời gian giữa pause và latency.
-6. Kiểm tra live set, `-Xmx` headroom, allocation burst, GC CPU, mức concurrent progress; so sánh thử nghiệm với heap/ngân sách được điều chỉnh.
-7. So **Parallel** với **G1 baseline**; tập trung wall-clock, throughput, CPU, RSS, các pause và số lỗi.
-8. Không. Nhiều biến cùng thay đổi: version JDK, số CPU, heap và có thể cấu hình collector khác.
-9. Ghi **UNAVAILABLE** cho build hiện tại; đối chiếu vendor, OS/arch và bản dựng. Không tự ghi kết quả giả dưới nhãn Shenandoah.
-10. Để trống số chưa đo và dùng một quy trình tải/đo thống nhất; chỉ kết luận sau khi dữ liệu đạt độ tin cậy đủ dùng.
+1. **G1** per JEP 523; JDK 27 no longer falls back automatically to Serial solely due to resource-constrained environments when G1 is present and no explicit choice is given.
+2. `java -XX:+UseZGC -Xmx2g -Xlog:gc -jar service.jar`. Do not add `ZGenerational` on Java 27.
+3. Default: `-XX:+UseShenandoahGC`; generational: add `-XX:ShenandoahGCMode=generational`. Must confirm the binary supports Shenandoah and that mode.
+4. Because metaspace, code cache, direct/native buffers, thread stacks, collector metadata, FFM allocations, and more all consume off-heap memory.
+5. Check database/network, locks, CPU throttling, request queues, and timestamp alignment between pauses and latency.
+6. Check live set, `-Xmx` headroom, allocation bursts, GC CPU, and concurrent progress; compare trials with adjusted heap/budgets.
+7. Compare **Parallel** against the **G1 baseline**; focus on wall-clock time, throughput, CPU, RSS, pauses, and errors.
+8. No. Multiple variables changed simultaneously: JDK version, CPU count, heap size, and possibly other collector settings.
+9. Record **UNAVAILABLE** for the current build; note vendor, OS/arch, and build. Never fabricate results under the Shenandoah label.
+10. Leave unmeasured cells blank and apply one uniform load/measurement protocol; conclude only once data reaches sufficient reliability.
 
-## 19. Tổng kết
+## 19. Summary
 
-Trong **Java 27**, việc đánh giá GC nên bắt đầu từ **G1 mặc định của HotSpot**. ZGC là ứng viên quan trọng khi độ trễ đuôi của ứng dụng thật sự bị ảnh hưởng bởi GC. Shenandoah là một lựa chọn low-pause cần kiểm tra **có trong bản JDK hay không** và xác định **`satb` hay `generational`**; tại JDK 27, generational mode được hỗ trợ khi có collector nhưng **không phải mode mặc định**. Parallel và Serial vẫn là những lựa chọn hợp lệ cho workload tương ứng.
+In **Java 27**, GC evaluation should start from **HotSpot's default G1**. ZGC is a prime candidate when application tail latency is genuinely impacted by GC. Shenandoah is a low-pause alternative requiring verification of **whether the JDK build includes it** and selection between **`satb` or `generational`**; in JDK 27, generational mode is supported where the collector exists, though **not the default mode**. Parallel and Serial remain valid options for matching workloads.
 
-Không chọn GC theo lời quảng bá “zero pause” hoặc bảng số liệu của một hệ thống không liên quan. Hãy xác định SLO, kiểm tra availability của runtime, giữ ngân sách heap/RAM/CPU nhất quán, ghi GC logs và JFR, đo p99/p99.9 response time lẫn throughput/RSS, rồi đánh giá các trial có thể tái lập.
+Never choose a GC based on "zero pause" marketing claims or charts from an unrelated system. Define SLOs, verify runtime availability, keep heap/RAM/CPU budgets consistent, capture GC logs and JFR, measure both p99/p99.9 response times and throughput/RSS, and evaluate reproducible trials.
 
-Bản chất của tuning GC là **tối ưu hệ thống dưới ràng buộc thực tế**, không phải sử dụng càng nhiều JVM flag càng tốt. Và khi vấn đề đến từ allocation churn, object retention, native memory hoặc downstream latency, đôi khi cách xử lý đúng nằm ở ứng dụng hoặc kiến trúc thay vì việc đổi collector.
+The essence of GC tuning is **optimizing a system under real constraints**, not stacking as many JVM flags as possible. And when the issue stems from allocation churn, object retention, native memory, or downstream latency, the right fix often lives in application code or architecture rather than swapping collectors.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE 27 — HotSpot VM Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/): hướng dẫn chính thức theo phiên bản Java 27.
-- [Oracle Java SE 27 — Available Collectors](https://docs.oracle.com/en/java/javase/27/gctuning/available-collectors.html): G1, Serial, Parallel, ZGC và điểm khởi đầu để chọn GC.
-- [Oracle Java SE 27 — G1 GC](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): thiết kế, region, generational, pause goal và mặc định.
-- [Oracle Java SE 27 — G1 GC Tuning](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): khuyến nghị bắt đầu với mặc định và đo trước khi tuning.
-- [Oracle Java SE 27 — ZGC](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html): chỉ còn generational từ JDK 24, heap headroom, SoftMaxHeapSize và uncommit.
-- [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): cờ UseG1GC, UseZGC, UseShenandoahGC, UseParallelGC, UseSerialGC, ShenandoahGCMode, unified logging.
-- [Oracle Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): jcmd, GC.heap_info, JFR và native memory diagnostics.
-- [Oracle Java SE 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): các thay đổi thực tế trên JDK 27, bao gồm JFR và flag GC.
-- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): G1 mặc định trong JDK 27 trên HotSpot.
-- [JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): loại chế độ non-generational ZGC trong JDK 24.
-- [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): đưa Generational Shenandoah thành product feature trong JDK 25.
-- [JEP 318 — Epsilon: A No-Op Garbage Collector](https://openjdk.org/jeps/318): collector chuyên dụng không thực hiện thu hồi rác.
-- [Inside Java — JDK 27: Default G1 in All Environments](https://inside.java/2026/07/20/quality-heads-up/): giải thích các tác động lên môi trường tài nguyên hạn chế.
+- [Oracle Java SE 27 — HotSpot VM Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/): official guide for Java 27.
+- [Oracle Java SE 27 — Available Collectors](https://docs.oracle.com/en/java/javase/27/gctuning/available-collectors.html): G1, Serial, Parallel, ZGC, and starting points for choosing a GC.
+- [Oracle Java SE 27 — G1 GC](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): design, regions, generational layout, pause goal, and default status.
+- [Oracle Java SE 27 — G1 GC Tuning](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): advice to start with defaults and measure before tuning.
+- [Oracle Java SE 27 — ZGC](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html): generational-only since JDK 24, heap headroom, SoftMaxHeapSize, and uncommitting.
+- [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): UseG1GC, UseZGC, UseShenandoahGC, UseParallelGC, UseSerialGC, ShenandoahGCMode, unified logging.
+- [Oracle Java SE 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): jcmd, GC.heap_info, JFR, and native memory diagnostics.
+- [Oracle Java SE 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): practical JDK 27 changes, including JFR and GC flags.
+- [JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523): G1 default in JDK 27 on HotSpot.
+- [JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): removal of non-generational ZGC in JDK 24.
+- [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): promoting Generational Shenandoah to a product feature in JDK 25.
+- [JEP 318 — Epsilon: A No-Op Garbage Collector](https://openjdk.org/jeps/318): specialized collector performing no reclamation.
+- [Inside Java — JDK 27: Default G1 in All Environments](https://inside.java/2026/07/20/quality-heads-up/): explains impacts on resource-constrained environments.

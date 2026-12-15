@@ -1,49 +1,49 @@
-# Giới hạn của kiểu suy luận có thể biểu diễn trong mã nguồn
+# Limits of Denotable Inferred Types in Source Code
 
-Java hỗ trợ trình biên dịch tự suy luận tham số kiểu của generic thay vì bắt người viết lặp lại cùng một kiểu ở nhiều vị trí. Toán tử kim cương `<>` là một cách dùng phổ biến: kiểu tham số được suy ra từ đối số constructor và ngữ cảnh đích, chẳng hạn kiểu biến nhận kết quả.
+Java allows the compiler to infer generic type parameters automatically instead of forcing the author to repeat the same type in multiple places. The diamond operator `<>` is a common example: type parameters are inferred from constructor arguments and the target context, such as the type of the receiving variable.
 
-Việc suy luận có giới hạn. Một số kiểu mà trình biên dịch tạo ra trong quá trình kiểm tra generic chỉ tồn tại nội bộ, không có cú pháp Java để viết tên trực tiếp. Java gọi kiểu có thể viết được trong mã nguồn là *denotable type*. Giới hạn này đặc biệt dễ thấy khi kết hợp `<>` với lớp vô danh (anonymous class), một khả năng được hỗ trợ từ Java 9.
+Inference has limits. Some types that the compiler creates during generic type checking exist only internally and have no Java syntax to name them directly. Java calls a type that can be written in source code a *denotable type*. This limitation becomes especially apparent when combining `<>` with an anonymous class, a capability supported since Java 9.
 
-## 1. Kiểu suy luận đến từ đâu?
+## 1. Where do inferred types come from?
 
-Khi gặp `new ArrayList<>()`, trình biên dịch dùng các ràng buộc kiểu có sẵn để xác định tham số `E` của `ArrayList<E>`. Hai nguồn thông tin thường gặp là:
+When encountering `new ArrayList<>()`, the compiler uses available type constraints to determine the parameter `E` of `ArrayList<E>`. Two common sources of information are:
 
-- **Ngữ cảnh đích (target type):** kiểu của biến nhận kết quả, kiểu trả về hoặc kiểu tham số mà biểu thức được truyền vào có thể giúp xác định tham số generic.
-- **Đối số constructor:** kiểu của các đối số được truyền cho constructor giúp suy ra kiểu phần tử phù hợp.
+- **Target type context:** the type of the receiving variable, return type, or parameter type into which the expression is passed can help determine the generic parameter.
+- **Constructor arguments:** the types of arguments passed to the constructor help infer a matching element type.
 
-Ví dụ, kiểu `String` được suy ra từ kiểu đích `List<String>`:
+For example, the type `String` is inferred from the target type `List<String>`:
 
 ```java
 List<String> names = new ArrayList<>();
 ```
 
-Trong ví dụ khác, kiểu `Integer` được suy ra từ collection truyền cho constructor:
+In another example, the type `Integer` is inferred from the collection passed to the constructor:
 
 ```java
 List<Integer> source = List.of(10, 20, 30);
 ArrayList<Integer> copy = new ArrayList<>(source);
 ```
 
-Trình biên dịch giải các ràng buộc theo quy tắc của hệ thống kiểu Java. Nó không đoán ý định của người viết và không thể tự tạo một kiểu có tên tùy ý để biểu diễn mọi kết quả suy luận.
+The compiler solves constraints according to the rules of the Java type system. It does not guess the author's intent and cannot invent an arbitrary named type to represent every inference result.
 
-## 2. Denotable type và kiểu capture
+## 2. Denotable types and capture types
 
-Một kiểu là *denotable* khi có thể biểu diễn nó bằng cú pháp kiểu hợp lệ trong mã nguồn Java. Ví dụ:
+A type is *denotable* when it can be expressed using valid type syntax in Java source code. Examples include:
 
 - `String`
 - `List<String>`
 - `ArrayList<Object>`
 - `List<?>`
 
-Wildcard `?` là cú pháp hợp lệ trong mã nguồn. Tuy nhiên, khi một biểu thức cần làm việc với `List<?>`, trình biên dịch thường tạo một **capture variable** nội bộ để đại diện cho kiểu thực tế bị ẩn sau wildcard. Thông báo lỗi có thể hiển thị tên như `CAP#1` hoặc `CAP#2`.
+The wildcard `?` is valid syntax in source code. However, when an expression needs to work with `List<?>`, the compiler often creates an internal **capture variable** to represent the actual type hidden behind the wildcard. Error messages may display names such as `CAP#1` or `CAP#2`.
 
-`CAP#1` không phải tên kiểu mà lập trình viên có thể khai báo hoặc viết trực tiếp trong mã nguồn. Nó đại diện cho một kiểu cụ thể nhưng chưa biết, có các giới hạn do wildcard quy định. Vì vậy, capture type không đồng nghĩa với `Object`: chương trình có thể đọc phần tử của `List<?>` dưới dạng `Object`, nhưng không thể tùy ý thêm một `Object` bất kỳ vào danh sách đó.
+`CAP#1` is not a type name that a developer can declare or write directly in source code. It represents a specific but unknown type, with bounds determined by the wildcard. Therefore, a capture type is not synonymous with `Object`: a program can read elements of `List<?>` as `Object`, but cannot arbitrarily add an arbitrary `Object` into that list.
 
-Phân biệt hai ý này rất quan trọng: `List<?>` là kiểu có thể viết trong source code; kiểu capture mà trình biên dịch tạo ra từ wildcard thì không thể được gọi tên như một type argument thông thường.
+Distinguishing these two ideas is essential: `List<?>` is a type that can be written in source code; the capture type that the compiler creates from the wildcard cannot be named like an ordinary type argument.
 
-## 3. Diamond operator với anonymous class
+## 3. Diamond operator with anonymous classes
 
-Từ Java 9, có thể dùng `<>` khi tạo một anonymous class, miễn là kiểu được suy ra có thể biểu diễn trong chữ ký generic của lớp được sinh ra. Ngữ cảnh đích có thể cung cấp kiểu cụ thể:
+Starting from Java 9, `<>` can be used when creating an anonymous class, provided the inferred type can be represented in the generic signature of the generated class. The target context can supply a concrete type:
 
 ```java
 List<String> names = new ArrayList<>() {
@@ -57,13 +57,13 @@ names.add("  Linh  ");
 System.out.println(names);
 ```
 
-Ở đây kiểu đích là `List<String>`, vì vậy kiểu superclass được suy ra là `ArrayList<String>`. Đây là kiểu có thể biểu diễn trong mã nguồn và trong generic signature của class file. Ví dụ dùng `String.strip()`, có từ Java 11; bản thân khả năng dùng diamond với anonymous class có từ Java 9 và vẫn được hỗ trợ trong Java hiện đại.
+Here the target type is `List<String>`, so the inferred superclass type is `ArrayList<String>`. This is a type that can be represented in source code and in the generic signature of the class file. The example uses `String.strip()`, available since Java 11; the ability to use diamond with anonymous classes itself dates from Java 9 and remains supported in modern Java.
 
-Với anonymous class, trình biên dịch phải tạo một class file cho lớp vô danh và ghi thông tin kiểu generic của superclass vào metadata chữ ký (`Signature` attribute) khi cần. Do đó, kiểu được suy ra phải có dạng có thể biểu diễn trong chữ ký này.
+With an anonymous class, the compiler must generate a class file for the anonymous class and record the generic type information of the superclass in signature metadata (`Signature` attribute) when needed. Consequently, the inferred type must have a form that can be represented in this signature.
 
-## 4. Trường hợp không thể suy luận thành kiểu biểu diễn được
+## 4. When inference cannot produce a denotable type
 
-Xét một phương thức trả về `List<?>`:
+Consider a method returning `List<?>`:
 
 ```java
 private static List<?> unknownValues() {
@@ -71,22 +71,22 @@ private static List<?> unknownValues() {
 }
 ```
 
-Nếu dùng diamond cùng anonymous class như sau, trình biên dịch không thể tạo kiểu superclass phù hợp:
+If diamond is used with an anonymous class as follows, the compiler cannot construct a valid superclass type:
 
 ```java
 ArrayList<?> copy = new ArrayList<>(unknownValues()) {
 };
 ```
 
-Constructor nhận `List<?>`. Để suy ra tham số phần tử, trình biên dịch phải dùng capture type, ví dụ `CAP#1`. Kiểu superclass của anonymous class khi đó cần trở thành `ArrayList<CAP#1>`. Vì `CAP#1` là kiểu capture nội bộ, không thể biểu diễn trong generic signature như một type argument thông thường, nên biểu thức này bị từ chối khi biên dịch.
+The constructor accepts `List<?>`. To infer the element parameter, the compiler must use a capture type, such as `CAP#1`. The superclass type of the anonymous class would then need to become `ArrayList<CAP#1>`. Because `CAP#1` is an internal capture type that cannot be represented in a generic signature as an ordinary type argument, this expression is rejected at compile time.
 
-Thông báo của `javac` có thể nêu rõ rằng type argument được suy ra không được phép trong ngữ cảnh này vì nó không thể biểu diễn trong `Signature` attribute. Câu chữ và tên capture (`CAP#1`, `CAP#2`...) có thể khác giữa phiên bản trình biên dịch, nhưng nguyên nhân vẫn là kiểu suy luận không denotable.
+The `javac` message may state that the inferred type argument is not allowed in this context because it cannot be represented in the `Signature` attribute. The exact wording and capture name (`CAP#1`, `CAP#2`...) may vary across compiler versions, but the cause remains a non-denotable inferred type.
 
-Đây là giới hạn ở thời điểm biên dịch. Trình biên dịch không thể biến một capture type nội bộ thành một kiểu tham số có tên hợp lệ chỉ để hoàn tất khai báo superclass của anonymous class.
+This is a compile-time limitation. The compiler cannot turn an internal capture type into a valid named parameter type merely to complete the superclass declaration of an anonymous class.
 
-## 5. Cách xử lý
+## 5. How to handle it
 
-**Cách 1: Chọn một kiểu tường minh có thể biểu diễn.** Nếu chương trình chỉ cần giữ các phần tử dưới dạng `Object`, có thể chỉ rõ type argument:
+**Approach 1: Choose an explicit denotable type.** If the program only needs to hold the elements as `Object`, you can specify the type argument explicitly:
 
 ```java
 ArrayList<Object> copy =
@@ -94,33 +94,33 @@ ArrayList<Object> copy =
 };
 ```
 
-Điều này an toàn vì mọi phần tử trong `List<?>` đều là object và có thể được lưu trong `ArrayList<Object>`. Tuy nhiên, lựa chọn `Object` làm mất thông tin kiểu phần tử cụ thể; chỉ dùng khi phần còn lại của chương trình chấp nhận làm việc với `Object`.
+This is safe because every element in `List<?>` is an object and can be stored in `ArrayList<Object>`. However, choosing `Object` loses specific element type information; only use this when the rest of the program accepts working with `Object`.
 
-**Cách 2: Bỏ anonymous class nếu không cần hành vi bổ sung.** Một biểu thức tạo đối tượng thông thường không cần khai báo superclass cho một lớp vô danh, nên có thể giữ diamond:
+**Approach 2: Drop the anonymous class if no extra behavior is needed.** A regular object creation expression does not need to declare a superclass for an anonymous class, so you can keep diamond:
 
 ```java
 List<?> copy = new ArrayList<>(unknownValues());
 ```
 
-**Cách 3: Đặt hành vi bổ sung vào một lớp hoặc phương thức generic có tên.** Nếu cần mở rộng hành vi, hãy thiết kế tham số kiểu tại API của lớp hoặc phương thức đó để kiểu đầu vào, kiểu đầu ra và giới hạn của nó được thể hiện rõ ràng. Chọn một kiểu cụ thể hoặc upper bound phù hợp khi gọi API.
+**Approach 3: Place extra behavior in a named generic class or method.** If you need to extend behavior, design the type parameter on that class or method's API so that the input type, output type, and its bounds are expressed clearly. Choose an appropriate concrete type or upper bound when calling the API.
 
-Không nên dùng raw type hoặc unchecked cast chỉ để làm cho biểu thức biên dịch. Cách đó che giấu ràng buộc kiểu và có thể đẩy lỗi sang thời điểm chạy.
+Do not use raw types or unchecked casts just to make the expression compile. Doing so hides type constraints and can push errors to runtime.
 
-## 6. Những điểm dễ nhầm
+## 6. Common misconceptions
 
-- `List<?>` là kiểu hợp lệ có thể viết trong source; capture type được tạo từ wildcard mới là phần không thể gọi tên trực tiếp.
-- Capture type không tự động trở thành `Object`. `Object` là kiểu cha mà mọi reference type có thể gán vào, còn capture type giữ ràng buộc của wildcard cụ thể.
-- Diamond operator không bỏ qua kiểm tra kiểu. `<>` chỉ yêu cầu trình biên dịch suy luận type argument từ các ràng buộc hợp lệ.
-- Việc gán kết quả cho `List<?>` không đảm bảo mọi biểu thức tạo anonymous class đều có thể dùng capture type làm superclass argument. Anonymous class còn cần một generic signature biểu diễn được.
-- Giới hạn này không có nghĩa là không thể sao chép một `List<?>`. Ví dụ `new ArrayList<>(unknownValues())` vẫn hợp lệ nếu không thêm anonymous class như trường hợp trên.
+- `List<?>` is a valid type that can be written in source code; the capture type created from the wildcard is the part that cannot be named directly.
+- A capture type does not automatically become `Object`. `Object` is the supertype to which every reference type can be assigned, whereas a capture type retains the bounds of the specific wildcard.
+- The diamond operator does not bypass type checking. `<>` only asks the compiler to infer type arguments from valid constraints.
+- Assigning the result to `List<?>` does not guarantee that every anonymous class creation expression can use a capture type as a superclass argument. An anonymous class also requires a denotable generic signature.
+- This limitation does not mean a `List<?>` cannot be copied. For example, `new ArrayList<>(unknownValues())` remains valid without adding an anonymous class as in the case above.
 
-## 7. Quy trình kiểm tra khi gặp lỗi suy luận kiểu
+## 7. Checklist when encountering a type inference error
 
-1. Xác định generic type nào đang được suy luận và các ràng buộc đến từ target type hay constructor arguments.
-2. Đọc phần `CAP#...` trong thông báo lỗi để nhận biết trình biên dịch đang dùng wildcard capture.
-3. Kiểm tra biểu thức có tạo anonymous class hay cần ghi một generic signature hay không.
-4. Nếu cần anonymous class, chọn một type argument tường minh có thể biểu diễn và vẫn an toàn về mặt kiểu.
-5. Nếu không cần anonymous class, bỏ phần thân lớp vô danh để giữ biểu thức tạo đối tượng thông thường.
-6. Biên dịch lại với phiên bản Java mục tiêu của dự án; không dùng raw type hoặc ép kiểu không kiểm tra để che lỗi.
+1. Identify which generic type is being inferred and whether the constraints come from the target type or constructor arguments.
+2. Read the `CAP#...` part of the error message to recognize that the compiler is using wildcard capture.
+3. Check whether the expression creates an anonymous class or needs to emit a generic signature.
+4. If an anonymous class is needed, choose an explicit denotable type argument that remains type-safe.
+5. If an anonymous class is not needed, remove the anonymous class body to keep a regular object creation expression.
+6. Recompile with the project's target Java version; do not use raw types or unchecked casts to mask the error.
 
-Kiểu suy luận giúp mã generic ngắn gọn nhưng luôn tuân theo những kiểu mà Java có thể biểu diễn và kiểm tra. Khi kết quả suy luận là một capture type không thể gọi tên, đặc biệt trong diamond operator với anonymous class, hãy chọn một kiểu tường minh an toàn hoặc thay đổi cấu trúc để không cần ghi kiểu đó vào generic signature.
+Type inference keeps generic code concise, yet it always follows the types that Java can represent and verify. When the inferred result is an unnameable capture type, especially in diamond operator usage with an anonymous class, choose a safe explicit type or change the structure so that the type does not need to be written into a generic signature.

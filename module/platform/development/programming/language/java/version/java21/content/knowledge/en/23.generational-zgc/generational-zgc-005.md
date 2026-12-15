@@ -1,78 +1,78 @@
-# Xác minh collector thực tế bằng startup log và GC log
+# Verifying the Actual Collector via Startup Logs and GC Logs
 
-Khi bật Generational ZGC, cần xác minh JVM đã khởi tạo đúng collector và đúng chế độ generational. Chỉ nhìn thấy cờ cấu hình trong file deploy hoặc dòng `Using The Z Garbage Collector` chưa đủ để kết luận cả hai điều đó: dòng startup này xác nhận ZGC được chọn, nhưng không phân biệt chế độ generational với non-generational trên Java 21.
+When enabling Generational ZGC, you must verify that the JVM initialized the right collector and the right generational mode. Merely seeing flags in a deployment file or the line `Using The Z Garbage Collector` is not enough to conclude both: that startup line confirms ZGC was chosen, yet does not distinguish generational from non-generational mode on Java 21.
 
-Với Java 21, cấu hình rõ ràng để bật Generational ZGC là `-XX:+UseZGC -XX:+ZGenerational`. Sau khi khởi động, kiểm tra startup log, giá trị flags thực tế của tiến trình và các GC events. GC log có `Minor Collection` và `Major Collection` là dấu hiệu runtime đang thực hiện thu gom theo hai thế hệ.
+With Java 21, the explicit configuration to enable Generational ZGC is `-XX:+UseZGC -XX:+ZGenerational`. After startup, inspect startup logs, actual process flag values, and GC events. GC logs containing `Minor Collection` and `Major Collection` indicate that the runtime is collecting across two generations.
 
-## 1. Xác định đúng chế độ theo phiên bản JDK
+## 1. Identifying the Right Mode by JDK Version
 
-Trong Java 21, ZGC có hai chế độ. `-XX:+UseZGC` chọn ZGC; để bật Generational ZGC phải thêm `-XX:+ZGenerational`:
+In Java 21, ZGC has two modes. `-XX:+UseZGC` selects ZGC; to enable Generational ZGC, `-XX:+ZGenerational` must be added:
 
 ```shell
 java -XX:+UseZGC -XX:+ZGenerational -jar application.jar
 ```
 
-Nếu chạy Java 21 chỉ với `-XX:+UseZGC`, JVM dùng ZGC non-generational. Vì vậy, không thể chỉ kiểm tra `UseZGC=true` rồi kết luận đang dùng Generational ZGC.
+If Java 21 is run with only `-XX:+UseZGC`, the JVM uses non-generational ZGC. Therefore, you cannot check `UseZGC=true` alone and conclude Generational ZGC is in use.
 
-| Runtime | Cách hiểu cấu hình ZGC |
+| Runtime | How to interpret ZGC configuration |
 | --- | --- |
-| JDK 21 | Dùng `-XX:+UseZGC -XX:+ZGenerational` để bật Generational ZGC. Chỉ `-XX:+UseZGC` là chế độ non-generational. |
-| JDK 23 | Generational ZGC trở thành mặc định khi bật ZGC; chế độ non-generational bị deprecated. |
-| JDK 24 trở lên | ZGC chỉ còn chế độ generational; cờ `ZGenerational` đã bị loại bỏ. Dùng `-XX:+UseZGC` và không truyền cờ cũ. |
+| JDK 21 | Use `-XX:+UseZGC -XX:+ZGenerational` to enable Generational ZGC. `-XX:+UseZGC` alone is non-generational mode. |
+| JDK 23 | Generational ZGC becomes the default when ZGC is enabled; non-generational mode is deprecated. |
+| JDK 24 and later | ZGC only has generational mode; the `ZGenerational` flag has been removed. Use `-XX:+UseZGC` and do not pass the old flag. |
 
-Đây là khác biệt theo phiên bản runtime, không phải khác biệt giữa các cấu hình ứng dụng. Khi điều tra môi trường, luôn xác định chính xác JDK mà tiến trình đang chạy; `java` trong terminal có thể không phải binary được service, container hoặc launcher sử dụng.
+This is a runtime version difference, not a difference between application configurations. When investigating an environment, always verify the exact JDK running the process; `java` in a terminal may not be the binary used by a service, container, or launcher.
 
-## 2. Bật startup log và GC log
+## 2. Enabling Startup Logs and GC Logs
 
-Trong Java 21, GC logging dùng Unified JVM Logging. Dùng `-Xlog:gc*` để ghi thông tin GC, gồm thông tin khởi tạo và các sự kiện thu gom:
+In Java 21, GC logging uses Unified JVM Logging. Use `-Xlog:gc*` to record GC information, including initialization details and collection events:
 
 ```shell
 java -XX:+UseZGC -XX:+ZGenerational -Xlog:gc* -jar application.jar
 ```
 
-Để lưu log ra file và xoay vòng file theo kích thước:
+To save logs to a file and rotate files by size:
 
 ```shell
 java -XX:+UseZGC -XX:+ZGenerational -Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=20M -jar application.jar
 ```
 
-Ví dụ này ghi log vào `gc.log`, kèm thời gian thực, uptime, level và tags; giữ tối đa năm file luân phiên với kích thước mục tiêu khoảng 20 MB mỗi file. Thư mục đích phải tồn tại và tài khoản chạy JVM phải có quyền ghi.
+This example writes logs to `gc.log`, including wall-clock time, uptime, level, and tags; it keeps up to five rotated files with a target size of roughly 20 MB per file. The destination directory must exist and the account running the JVM must have write permissions.
 
-Nếu cần chi tiết hơn để điều tra một vấn đề cụ thể, có thể tăng level:
+If more detail is needed to investigate a specific issue, you can raise the log level:
 
 ```shell
 -Xlog:gc*=debug,safepoint=info:file=gc-debug.log:time,uptime,level,tags:filecount=5,filesize=20M
 ```
 
-Không nên bật mức `trace` liên tục ở production nếu chưa đánh giá lượng log, I/O và dung lượng lưu trữ. Hãy bắt đầu với `-Xlog:gc*`, sau đó tăng mức chi tiết trong khoảng thời gian cần điều tra.
+Do not leave `trace` level enabled continuously in production without evaluating log volume, I/O, and storage capacity. Start with `-Xlog:gc*`, then increase verbosity for the window needed during investigation.
 
-## 3. Đọc startup banner: xác nhận ZGC đã được chọn
+## 3. Reading the Startup Banner: Confirming ZGC Was Selected
 
-Khi ZGC khởi tạo thành công, log thường có dòng tương tự:
+When ZGC initializes successfully, logs typically contain a line similar to:
 
 ```text
 [0.007s][info][gc] Using The Z Garbage Collector
 ```
 
-Dòng này cho biết JVM đã chọn ZGC. Nếu startup log cho thấy collector khác, hoặc JVM dừng vì `Unrecognized VM option`, cần kiểm tra lại runtime và JVM arguments.
+This line shows that the JVM selected ZGC. If startup logs indicate a different collector, or the JVM exits with `Unrecognized VM option`, re-check the runtime and JVM arguments.
 
-Tuy nhiên, banner không ghi rõ Generational hay non-generational. Trong Java 21, cả hai chế độ đều có thể in cùng dòng `Using The Z Garbage Collector`. Vì vậy, hãy dùng banner để xác nhận collector, sau đó xác minh `ZGenerational` và quan sát GC events.
+However, the banner does not explicitly state Generational or non-generational. In Java 21, both modes can print the same `Using The Z Garbage Collector` line. Therefore, use the banner to confirm the collector, then verify `ZGenerational` and observe GC events.
 
-## 4. Xác minh giá trị flags đang có hiệu lực
+## 4. Verifying Effective Flag Values
 
-### Kiểm tra lúc khởi động
+### Checking at startup
 
-Có thể yêu cầu JVM in giá trị cuối cùng của các flags:
+You can instruct the JVM to print the final values of flags:
 
 ```shell
 java -XX:+UseZGC -XX:+ZGenerational -XX:+PrintFlagsFinal -version
 ```
 
-Trong output, tìm `UseZGC` và `ZGenerational`. Với tiến trình Java 21 đang dùng Generational ZGC, giá trị cuối cùng của cả hai phải là `true`. Phần origin của flag cũng hữu ích để biết giá trị đến từ command line hay nguồn khác; chi tiết format có thể khác giữa các bản JDK.
+In the output, locate `UseZGC` and `ZGenerational`. For a Java 21 process using Generational ZGC, the final value of both must be `true`. The flag origin field is also useful to see whether the value came from the command line or another source; formatting details may vary across JDK releases.
 
-### Kiểm tra một tiến trình đang chạy
+### Checking a running process
 
-Nếu service đã chạy, dùng `jcmd` đi kèm JDK tương ứng:
+If the service is already running, use `jcmd` from the corresponding JDK:
 
 ```shell
 jcmd -l
@@ -81,13 +81,13 @@ jcmd <pid> VM.command_line
 jcmd <pid> VM.flags -all
 ```
 
-- `VM.version` xác nhận phiên bản JVM của đúng process.
-- `VM.command_line` cho biết lệnh và đối số khởi chạy.
-- `VM.flags -all` cho biết các giá trị flags hiện tại; tìm `UseZGC` và `ZGenerational`.
+- `VM.version` confirms the JVM version of that exact process.
+- `VM.command_line` shows the launch command and arguments.
+- `VM.flags -all` shows current flag values; look for `UseZGC` and `ZGenerational`.
 
-Với Java 21, muốn xác nhận Generational ZGC thì cần thấy `UseZGC = true` và `ZGenerational = true`. Nếu chỉ thấy `UseZGC = true` còn `ZGenerational = false`, tiến trình đang chạy ZGC non-generational.
+With Java 21, to confirm Generational ZGC you must see `UseZGC = true` and `ZGenerational = true`. If you only see `UseZGC = true` while `ZGenerational = false`, the process is running non-generational ZGC.
 
-Trên Linux/macOS có thể lọc output bằng `grep`; trên Windows có thể dùng `findstr`. Ví dụ:
+On Linux/macOS you can filter output with `grep`; on Windows you can use `findstr`. For example:
 
 ```shell
 jcmd <pid> VM.flags -all | grep -E 'UseZGC|ZGenerational'
@@ -97,11 +97,11 @@ jcmd <pid> VM.flags -all | grep -E 'UseZGC|ZGenerational'
 jcmd <pid> VM.flags -all | findstr /I "UseZGC ZGenerational"
 ```
 
-`VM.command_line` giúp tìm cấu hình được truyền lúc khởi chạy; `VM.flags -all` mới là nơi kiểm tra giá trị flag cuối cùng. Không dùng riêng file cấu hình hoặc biến môi trường làm bằng chứng runtime đã áp dụng cấu hình đó.
+`VM.command_line` helps inspect the configuration passed at launch; `VM.flags -all` is where to check final effective flag values. Do not rely solely on config files or environment variables as proof that the runtime applied that configuration.
 
-## 5. Nhận diện Generational ZGC qua GC events
+## 5. Identifying Generational ZGC via GC Events
 
-Sau startup, cần để ứng dụng chạy đủ workload để GC có cơ hội thực hiện collection. Trong log của Generational ZGC, các sự kiện thường được ghi rõ theo loại collection:
+After startup, let the application run under enough workload for GC to perform collections. In Generational ZGC logs, events are typically labeled by collection type:
 
 ```text
 [0.007s][info][gc] Using The Z Garbage Collector
@@ -111,85 +111,85 @@ Sau startup, cần để ứng dụng chạy đủ workload để GC có cơ h�
 [0.517s][info][gc] GC(1) Minor Collection (Allocation Rate) 162M(63%)->10M(4%) 0.005s
 ```
 
-Đây là output minh họa; thời điểm, GC ID, nguyên nhân và số liệu thay đổi theo workload, JDK update và môi trường. Cần đọc tên sự kiện:
+This is illustrative output; timestamps, GC IDs, causes, and numbers vary by workload, JDK update, and environment. Pay attention to event names:
 
-- `Minor Collection` thu gom young generation. Đây là collection thường xuyên để thu hồi các object ngắn hạn.
-- `Major Collection` xử lý cả young và old generation. Nó không đồng nghĩa với một stop-the-world full GC kéo dài như cách gọi ở một số collector khác; phần lớn công việc của ZGC diễn ra đồng thời với ứng dụng.
-- `Allocation Rate`, `Warmup` hoặc các nguyên nhân khác giải thích vì sao collection được khởi động. Không nên giả định mọi ứng dụng sẽ có cùng chuỗi nguyên nhân.
+- `Minor Collection` collects the young generation. This is a frequent collection to reclaim short-lived objects.
+- `Major Collection` processes both the young and old generations. It does not mean a long stop-the-world full GC as the term implies in some other collectors; most ZGC work runs concurrently with the application.
+- `Allocation Rate`, `Warmup`, or other causes explain why the collection was triggered. Do not assume every application will exhibit the exact same sequence of causes.
 
-Sự xuất hiện của `Minor Collection` cùng `Major Collection` là bằng chứng GC log đang thể hiện hai thế hệ. Nếu log chỉ có startup banner mà chưa có collection event, điều đó chưa đủ để kết luận chế độ generational chưa hoạt động: workload có thể chưa tạo đủ áp lực cấp phát để GC chạy.
+The presence of `Minor Collection` alongside `Major Collection` is evidence that GC logs reflect two generations. If the log only has the startup banner without collection events yet, that is not sufficient to conclude generational mode is inactive: the workload may not have generated enough allocation pressure to trigger GC.
 
-## 6. Dùng log chi tiết để hiểu từng thế hệ
+## 6. Using Detailed Logs to Understand Each Generation
 
-Khi cần phân tích sâu, `-Xlog:gc*` cung cấp các tag chi tiết hơn, ví dụ `gc,phases`, `gc,heap` và `gc,init`. Có thể tăng level cho toàn bộ nhóm GC:
+When deeper analysis is needed, `-Xlog:gc*` provides more granular tags, such as `gc,phases`, `gc,heap`, and `gc,init`. You can increase the level for the entire GC group:
 
 ```shell
 -Xlog:gc*=debug:file=gc-debug.log:uptime,level,tags:filecount=5,filesize=20M
 ```
 
-Trong log Generational ZGC, các phase có thể được gắn với young hoặc old generation. Hãy xem tag và nội dung phase cùng GC ID để biết phase thuộc collection nào. Đừng chỉ tìm từ `Young` hoặc `Old` trong một dòng rời rạc; đối chiếu GC ID, loại collection và các dòng bắt đầu/kết thúc tương ứng.
+In Generational ZGC logs, phases may be associated with either the young or old generation. Examine the tags and phase content together with the GC ID to tell which collection a phase belongs to. Do not just search for the word `Young` or `Old` in an isolated line; correlate the GC ID, collection type, and corresponding start/end lines.
 
-Các log phase rất hữu ích khi cần hiểu collection nào đang chiếm thời gian, nhưng format log là chi tiết triển khai và có thể thay đổi giữa các JDK update. Công cụ phân tích log nên chịu được thay đổi format và không nên phụ thuộc vào một chuỗi cố định duy nhất.
+Phase logs are very helpful for understanding which collection consumes time, yet log formatting is an implementation detail and may change across JDK updates. Log parsing tools should tolerate format changes and not depend on a single rigid string.
 
-## 7. Kiểm tra đúng JVM trong service, container và Kubernetes
+## 7. Checking the Right JVM in Services, Containers, and Kubernetes
 
-Một lỗi phổ biến là kiểm tra `java -version` trong terminal của người vận hành rồi suy ra service dùng cùng runtime. Service có thể chạy từ một JDK khác, nhận flags từ script hoặc cấu hình môi trường, hoặc chạy trong container riêng.
+A common mistake is running `java -version` in an operator's terminal and assuming the service uses the same runtime. A service may run from a different JDK, receive flags from scripts or environment configurations, or run inside a separate container.
 
-Quy trình thực tế:
+Practical procedure:
 
-1. Xác định PID của process Java trong đúng host hoặc container.
-2. Chạy `jcmd <pid> VM.version` để xác nhận JDK thực tế.
-3. Chạy `jcmd <pid> VM.command_line` để xem arguments của process.
-4. Chạy `jcmd <pid> VM.flags -all` để xác minh giá trị cuối cùng của `UseZGC` và `ZGenerational`.
-5. Đọc GC log của đúng process, kiểm tra startup banner và collection events.
+1. Identify the Java process PID on the exact host or container.
+2. Run `jcmd <pid> VM.version` to confirm the actual JDK.
+3. Run `jcmd <pid> VM.command_line` to view process arguments.
+4. Run `jcmd <pid> VM.flags -all` to verify the final values of `UseZGC` and `ZGenerational`.
+5. Read GC logs for that exact process, checking the startup banner and collection events.
 
-Với container, chạy `jcmd` bên trong cùng container hoặc môi trường process namespace có thể attach được. Nếu Java chạy ở PID 1 trong container, PID đó có thể là `1` bên trong container nhưng là PID khác trên host. Công cụ attach cũng cần quyền truy cập process và user phù hợp.
+With containers, run `jcmd` inside the same container or an attachable process namespace environment. If Java runs as PID 1 inside a container, that PID may be `1` inside the container yet a different PID on the host. Attach tools also require appropriate process access permissions and user context.
 
-Nếu không thể attach bằng `jcmd`, hãy bật `-Xlog:gc*` ngay từ cấu hình khởi động của service, sau đó restart theo quy trình triển khai và thu log từ đúng instance. Kiểm tra cả `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, script entrypoint và cấu hình JVM của application server nếu có.
+If attaching via `jcmd` is not possible, enable `-Xlog:gc*` directly in the service startup configuration, restart per deployment procedure, and collect logs from the exact instance. Also inspect `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, entrypoint scripts, and application server JVM configs if any.
 
-## 8. Những kết luận không nên rút ra từ GC log
+## 8. Conclusions You Should Not Draw from GC Logs
 
-| Quan sát | Kết luận có thể rút ra | Kết luận chưa thể rút ra |
+| Observation | Conclusion you can draw | Conclusion you cannot yet draw |
 | --- | --- | --- |
-| `Using The Z Garbage Collector` | JVM đã chọn ZGC. | Chưa chứng minh đó là Generational ZGC. |
-| `UseZGC = true` | Flag chọn ZGC đang bật. | Trên Java 21, chưa chứng minh `ZGenerational` đang bật. |
-| `UseZGC = true`, `ZGenerational = true` trên Java 21 | Các flags runtime xác nhận đã chọn chế độ Generational ZGC. | Chưa nói lên GC có đạt mục tiêu latency/throughput hay không. |
-| Có `Minor Collection` và `Major Collection` | Log đang thể hiện collection của young và cả hai thế hệ. | Chưa chứng minh cấu hình heap hoặc hiệu năng phù hợp workload. |
-| Chưa thấy `Minor Collection` | Chưa có event đó trong khoảng log đang quan sát. | Không chứng minh Generational ZGC không hoạt động; workload có thể chưa kích hoạt GC. |
-| Không thấy startup banner trong file | File đó không chứa dòng startup tương ứng. | Không chứng minh ZGC không được chọn; có thể log đang đi sang stdout/stderr hoặc file khác. |
+| `Using The Z Garbage Collector` | The JVM selected ZGC. | Does not prove it is Generational ZGC. |
+| `UseZGC = true` | The flag selecting ZGC is enabled. | On Java 21, does not prove `ZGenerational` is enabled. |
+| `UseZGC = true`, `ZGenerational = true` on Java 21 | Runtime flags confirm Generational ZGC mode was selected. | Does not indicate whether GC meets latency/throughput goals. |
+| `Minor Collection` and `Major Collection` appear | Logs reflect young and dual-generation collections. | Does not prove heap sizing or performance suits the workload. |
+| No `Minor Collection` seen yet | No such event occurred in the observed log window. | Does not prove Generational ZGC is inactive; the workload may not have triggered GC yet. |
+| Startup banner missing from file | That file does not contain the corresponding startup line. | Does not prove ZGC was not selected; logs may go to stdout/stderr or another file. |
 
-GC log là công cụ xác minh collector và phân tích hoạt động. Để đánh giá hiệu năng, cần xem thêm allocation rate, live set, heap headroom, CPU, thời gian pause, thời gian collection và latency của ứng dụng dưới workload đại diện.
+GC logs are a tool for collector verification and behavioral analysis. To evaluate performance, also inspect allocation rate, live set, heap headroom, CPU, pause times, collection durations, and application latency under a representative workload.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Có `Using The Z Garbage Collector` nhưng không thấy `Minor Collection` | Banner chỉ xác nhận ZGC; có thể thiếu `ZGenerational`, hoặc workload chưa kích hoạt GC. | Kiểm tra `ZGenerational` bằng `jcmd`; tiếp tục quan sát dưới workload phù hợp. |
-| `UseZGC=true`, `ZGenerational=false` trên Java 21 | Chỉ bật collector ZGC. | Thêm `-XX:+ZGenerational` vào JVM arguments và khởi động lại. |
-| Log không có startup banner | Logging được cấu hình muộn hoặc output nằm ở nơi khác. | Đặt `-Xlog:gc*` ngay từ startup và kiểm tra stdout, stderr, file log. |
-| Service chạy G1 dù cấu hình mong muốn ZGC | Service không nhận JVM arguments hoặc dùng runtime khác. | Kiểm tra `VM.version`, `VM.command_line`, `VM.flags -all` của đúng PID. |
-| `Unrecognized VM option: ZGenerational` | Runtime có thể cũ hơn Java 21 hoặc mới hơn Java 23 nơi flag đã bị loại bỏ ở JDK 24. | Xác định JDK thực tế; dùng đúng flags theo phiên bản. |
-| GC log bị thiếu đoạn đầu | File bị xoay vòng, bị ghi đè hoặc chỉ thu thập từ sau startup. | Kiểm tra log rotation và giữ file chứa startup của từng process. |
-| Không thể chạy `jcmd` | Sai PID/container, khác user hoặc attach bị giới hạn. | Chạy trong đúng process namespace với quyền phù hợp; bật GC log từ startup nếu không attach được. |
-| Có Minor/Major events nhưng ứng dụng vẫn chậm | Collector đang hoạt động không có nghĩa workload đã được tối ưu. | Phân tích pause, concurrent cycle, CPU, allocation, live set và latency ứng dụng. |
+| `Using The Z Garbage Collector` appears without `Minor Collection` | The banner only confirms ZGC; `ZGenerational` may be missing, or workload has not triggered GC yet. | Check `ZGenerational` with `jcmd`; continue observing under an appropriate workload. |
+| `UseZGC=true`, `ZGenerational=false` on Java 21 | Only the ZGC collector was enabled. | Add `-XX:+ZGenerational` to JVM arguments and restart. |
+| Logs lack startup banner | Logging was configured late or output goes elsewhere. | Set `-Xlog:gc*` from startup and inspect stdout, stderr, and log files. |
+| Service runs G1 despite expecting ZGC | Service did not receive JVM arguments or uses a different runtime. | Inspect `VM.version`, `VM.command_line`, and `VM.flags -all` for the exact PID. |
+| `Unrecognized VM option: ZGenerational` | Runtime may be older than Java 21 or newer than Java 23 where the flag was removed in JDK 24. | Verify the actual JDK; use version-appropriate flags. |
+| GC log is missing its beginning | File was rotated, overwritten, or collected only after startup. | Check log rotation and retain the file containing startup for each process. |
+| Cannot run `jcmd` | Wrong PID/container, different user, or attach restricted. | Run in the right process namespace with proper permissions; enable GC logs from startup if attach is unavailable. |
+| Minor/Major events exist yet application is still slow | An active collector does not mean the workload is optimized. | Analyze pauses, concurrent cycles, CPU, allocations, live set, and application latency. |
 
-## 10. Checklist xác minh
+## 10. Verification Checklist
 
-1. Xác nhận đúng JDK và đúng process đang chạy.
-2. Với Java 21, kiểm tra command line có `-XX:+UseZGC -XX:+ZGenerational`.
-3. Bật Unified GC logging bằng `-Xlog:gc*` từ lúc JVM khởi động.
-4. Kiểm tra startup banner `Using The Z Garbage Collector`.
-5. Dùng `jcmd <pid> VM.flags -all` hoặc `-XX:+PrintFlagsFinal` để xác nhận giá trị cuối cùng của hai flags.
-6. Quan sát workload đủ lâu để có collection events; tìm `Minor Collection` và `Major Collection`.
-7. Giữ GC log có rotation và gắn PID/thời gian nếu chạy nhiều instance.
-8. Đánh giá hiệu năng bằng metrics của ứng dụng, không chỉ dựa vào tên collector.
+1. Confirm the exact JDK and exact running process.
+2. On Java 21, check the command line for `-XX:+UseZGC -XX:+ZGenerational`.
+3. Enable Unified GC logging with `-Xlog:gc*` from JVM startup.
+4. Check for the startup banner `Using The Z Garbage Collector`.
+5. Use `jcmd <pid> VM.flags -all` or `-XX:+PrintFlagsFinal` to confirm final values of both flags.
+6. Observe the workload long enough to see collection events; look for `Minor Collection` and `Major Collection`.
+7. Keep GC logs rotated and include PID/timestamp if running multiple instances.
+8. Evaluate performance using application metrics, not solely by collector name.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [JEP 439 — Generational ZGC](https://openjdk.org/jeps/439): thiết kế Generational ZGC được đưa vào JDK 21.
-- [Java SE 21 — Available Collectors](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html): cách bật ZGC và Generational ZGC trong Java 21.
-- [Java SE 21 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html): hành vi và cấu hình ZGC.
-- [Java SE 21 — The `java` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): Unified Logging `-Xlog`, tag, level, output và log rotation.
-- [Java SE 21 — `jcmd`](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): gửi diagnostic command đến JVM đang chạy.
-- [Oracle JDK 21 Release Notes](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html): Generational ZGC và flags kích hoạt trong JDK 21.
-- [Java SE 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html): từ JDK 24 ZGC luôn generational và flag `ZGenerational` đã bị loại bỏ.
+- [JEP 439 — Generational ZGC](https://openjdk.org/jeps/439): Generational ZGC design introduced in JDK 21.
+- [Java SE 21 — Available Collectors](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html): how to enable ZGC and Generational ZGC in Java 21.
+- [Java SE 21 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html): ZGC behavior and configuration.
+- [Java SE 21 — The `java` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): Unified Logging `-Xlog`, tags, levels, output, and log rotation.
+- [Java SE 21 — `jcmd`](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): sending diagnostic commands to a running JVM.
+- [Oracle JDK 21 Release Notes](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html): Generational ZGC and activation flags in JDK 21.
+- [Java SE 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html): from JDK 24 onward ZGC is always generational and the `ZGenerational` flag is removed.

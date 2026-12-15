@@ -1,94 +1,94 @@
-# Load test đầu cuối cho virtual thread và giới hạn tài nguyên
+# End-to-End Load Testing for Virtual Threads and Resource Limits
 
-Virtual threads trong Java 21 giúp ứng dụng phục vụ nhiều tác vụ đồng thời khi phần lớn thời gian của mỗi tác vụ dành cho blocking I/O. Chúng không làm một phép tính CPU-bound chạy nhanh hơn và cũng không tạo thêm CPU, database connection, socket hoặc giới hạn rate của dịch vụ phụ thuộc. Vì vậy, load test phải đo toàn bộ đường đi của request và xác định tài nguyên nào trở thành nút thắt khi concurrency tăng.
+Virtual threads in Java 21 help applications serve many concurrent tasks when most of each task's time is spent in blocking I/O. They do not make CPU-bound computation run faster, nor do they create additional CPUs, database connections, sockets, or rate limits on dependent services. Therefore, a load test must measure the full request path and determine which resource becomes the bottleneck as concurrency increases.
 
-Một bài test đáng tin cậy cần giữ workload, dữ liệu, runtime và môi trường giống nhau khi so sánh platform threads với virtual threads; đo throughput, latency percentile, lỗi và mức sử dụng tài nguyên; sau đó tăng tải đến khi tìm được điểm bão hòa. Đặc biệt, phải giới hạn số request đang hoạt động và số lần truy cập đồng thời vào tài nguyên khan hiếm. Việc tạo virtual thread rẻ hơn platform thread không có nghĩa có thể chấp nhận số lượng công việc chờ không giới hạn.
+A reliable test must keep workload, data, runtime, and environment identical when comparing platform threads against virtual threads; measure throughput, latency percentiles, errors, and resource usage; and then increase load until the saturation point is found. In particular, you must bound active requests and concurrent access to scarce resources. Creating virtual threads being cheaper than platform threads does not mean an unbounded backlog of waiting work can be accepted.
 
-## 1. Xác định workload mà virtual threads phù hợp
+## 1. Identify Workloads Where Virtual Threads Fit
 
-Virtual threads phù hợp với mô hình thread-per-task khi nhiều tác vụ đồng thời thường xuyên chờ I/O như HTTP call, JDBC, socket hoặc file. Khi một virtual thread chờ ở thao tác blocking tương thích, JVM có thể unmount nó khỏi carrier để carrier thực thi virtual thread khác.
+Virtual threads fit the thread-per-task model when many concurrent tasks frequently wait on I/O such as HTTP calls, JDBC, sockets, or files. When a virtual thread waits on a compatible blocking operation, the JVM can unmount it from its carrier so the carrier can execute another virtual thread.
 
-Virtual threads không phải lựa chọn tăng tốc mặc định cho mọi workload:
+Virtual threads are not a default speedup choice for every workload:
 
-| Workload | Kỳ vọng khi dùng virtual threads |
+| Workload | Expectation when using virtual threads |
 | --- | --- |
-| Nhiều request chờ HTTP/database/socket | Có thể tăng concurrency và throughput nếu giới hạn tài nguyên phụ thuộc được thiết kế đúng. |
-| Tác vụ chờ I/O trong thời gian dài | Giảm nhu cầu duy trì một platform thread riêng cho mỗi tác vụ đang chờ. |
-| Tính toán CPU-bound liên tục | Thường không nhanh hơn; số tác vụ thực thi đồng thời vẫn bị giới hạn bởi CPU và scheduler. |
-| Công việc cần tài nguyên khan hiếm như DB connection | Chỉ tăng số task có thể chờ; cần pool, semaphore hoặc admission control để bảo vệ tài nguyên. |
-| Công việc giữ dữ liệu lớn trong mỗi task | Có thể tăng áp lực heap vì mỗi virtual thread và context vẫn cần bộ nhớ. |
+| Many requests waiting on HTTP/database/sockets | Can increase concurrency and throughput if dependent resource limits are designed properly. |
+| Tasks waiting on I/O for long durations | Reduces the need to maintain a dedicated platform thread for each waiting task. |
+| Continuous CPU-bound computation | Usually not faster; concurrently executing tasks remain limited by CPU and scheduler. |
+| Work needing scarce resources like DB connections | Only increases the number of tasks that can wait; needs pools, semaphores, or admission control to protect resources. |
+| Work holding large data per task | Can increase heap pressure because each virtual thread and context still consumes memory. |
 
-Không tạo một pool nhỏ các virtual threads để tái sử dụng như platform thread pool. Mô hình khuyến nghị là tạo một virtual thread cho mỗi task bằng `Executors.newVirtualThreadPerTaskExecutor()` hoặc virtual-thread-per-task executor tương ứng. Hãy giới hạn concurrency tại ranh giới công việc/tài nguyên, không dùng kích thước pool virtual thread để làm giới hạn giả tạo.
+Do not create a small pool of virtual threads to reuse like a platform thread pool. The recommended model is creating one virtual thread per task using `Executors.newVirtualThreadPerTaskExecutor()` or a corresponding virtual-thread-per-task executor. Bound concurrency at the work/resource boundary rather than using a virtual thread pool size as an artificial limit.
 
-## 2. Thiết kế phép so sánh công bằng
+## 2. Design a Fair Comparison
 
-Khi so sánh platform threads và virtual threads, thay đổi một biến tại một thời điểm. Giữ các điều kiện sau nhất quán:
+When comparing platform threads and virtual threads, change one variable at a time. Keep the following conditions consistent:
 
-- Cùng phiên bản JDK 21 và cùng bản cập nhật JDK.
-- Cùng heap, GC, CPU quota, memory limit và cấu hình container.
-- Cùng ứng dụng, logic nghiệp vụ, payload, dữ liệu và trạng thái cache.
-- Cùng timeout, retry, connection pool, rate limit và giới hạn downstream.
-- Cùng số request đồng thời hoặc cùng arrival rate, tùy mô hình load test.
-- Cùng máy tạo tải, đường mạng, TLS và cấu hình HTTP client/server.
-- Chạy nhiều lượt và ghi lại cả cấu hình lẫn kết quả, không chỉ giữ một con số tốt nhất.
+- Same JDK 21 version and JDK update build.
+- Same heap, GC, CPU quota, memory limit, and container configuration.
+- Same application, business logic, payload, data, and cache state.
+- Same timeouts, retries, connection pools, rate limits, and downstream limits.
+- Same number of concurrent requests or same arrival rate, depending on the load test model.
+- Same load-generating machine, network path, TLS, and HTTP client/server settings.
+- Run multiple trials and record both configuration and results rather than keeping only a single best number.
 
-Nếu client tạo tải và server chạy trên cùng máy, hai bên có thể tranh CPU, memory và network. Với phép đo đại diện production, nên tách load generator khỏi máy chạy service. Đồng thời kiểm tra chính load generator không trở thành nút thắt trước service.
+If the load-generating client and server run on the same machine, both sides can contend for CPU, memory, and network. For production-representative measurements, separate the load generator from the machine running the service. Also verify that the load generator itself does not become the bottleneck before the service.
 
-Nên đo ít nhất hai workload riêng:
+Measure at least two separate workloads:
 
-1. **I/O-bound:** mỗi request thực hiện một hoặc nhiều thao tác chờ có độ trễ thực tế, ví dụ gọi downstream HTTP hoặc database.
-2. **CPU-bound:** mỗi request thực hiện lượng tính toán xác định. Bài test này cho thấy virtual threads không tạo thêm năng lực CPU và giúp tránh kết luận sai từ workload chỉ có I/O.
+1. **I/O-bound:** each request performs one or more wait operations with realistic latency, such as calling a downstream HTTP service or database.
+2. **CPU-bound:** each request performs a defined amount of computation. This test demonstrates that virtual threads do not add CPU capacity and helps avoid false conclusions from I/O-only workloads.
 
-Một workload hỗn hợp gần production hơn có thể kết hợp CPU xử lý dữ liệu, gọi downstream, chờ connection pool và ghi response. Hãy bắt đầu từ từng phần riêng rồi mới tăng độ phức tạp.
+A more production-like mixed workload can combine CPU data processing, downstream calls, connection pool waits, and writing responses. Start from isolated parts before increasing complexity.
 
-## 3. Xây dựng chu kỳ load test đầu cuối
+## 3. Build an End-to-End Load Test Cycle
 
-Một lượt test nên có các giai đoạn rõ ràng:
+A test run should have clear phases:
 
-| Giai đoạn | Mục tiêu | Việc cần làm |
+| Phase | Goal | What to do |
 | --- | --- | --- |
-| Baseline | Biết hệ thống hoạt động thế nào ở tải thấp. | Ghi latency, throughput, lỗi và tài nguyên khi có ít request. |
-| Warm-up | Cho JIT, class loading, connection pool và cache ổn định. | Gửi tải tăng dần; không lấy đoạn này làm kết quả steady-state. |
-| Ramp-up | Tăng concurrency hoặc arrival rate theo từng bước. | Tìm điểm latency bắt đầu tăng nhanh và tài nguyên tiến gần giới hạn. |
-| Steady-state | Đo khi tải mục tiêu được duy trì. | Giữ đủ lâu để thấy GC, connection reuse, queueing và memory retention. |
-| Stress / overload | Xác định hành vi khi vượt công suất. | Tăng tải có kiểm soát, theo dõi timeout, rejection, queue và phục hồi. |
-| Ramp-down / recovery | Xác minh hệ thống trở lại trạng thái ổn định. | Giảm tải, chờ backlog tiêu hết và kiểm tra tài nguyên được giải phóng. |
+| Baseline | Understand how the system behaves under low load. | Record latency, throughput, errors, and resources with few requests. |
+| Warm-up | Let JIT, class loading, connection pools, and caches stabilize. | Send ramping load; exclude this phase from steady-state results. |
+| Ramp-up | Increase concurrency or arrival rate step by step. | Locate where latency begins climbing steeply and resources approach limits. |
+| Steady-state | Measure while target load is sustained. | Hold long enough to observe GC, connection reuse, queueing, and memory retention. |
+| Stress / overload | Determine behavior beyond capacity. | Increase load in a controlled way, monitoring timeouts, rejections, queues, and recovery. |
+| Ramp-down / recovery | Verify the system returns to a stable state. | Reduce load, wait for backlog to drain, and check that resources are released. |
 
-Không chỉ chạy một lần với concurrency rất cao. Hãy tăng tải theo các nấc, ví dụ 50, 100, 200, 400 và 800 request đang hoạt động, rồi điều chỉnh theo khả năng của hệ thống. Con số cụ thể phải dựa trên giới hạn môi trường và mục tiêu kiểm thử.
+Do not run only once at very high concurrency. Increase load in steps—for example, 50, 100, 200, 400, and 800 active requests—and adjust based on system capability. Specific numbers must reflect environment limits and test goals.
 
-Đặt trước tiêu chí dừng: error rate vượt ngưỡng, latency p99 vượt SLA, memory tiến gần giới hạn, số connection cạn hoặc CPU bị bão hòa kéo dài. Không tiếp tục tăng tải nếu hệ thống đã ở trạng thái không an toàn cho môi trường dùng chung.
+Define stop criteria upfront: error rate exceeding threshold, p99 latency exceeding SLA, memory approaching limits, connection exhaustion, or sustained CPU saturation. Do not keep raising load if the system enters an unsafe state for shared environments.
 
-## 4. Phân biệt closed-loop và open-loop load
+## 4. Distinguish Closed-Loop and Open-Loop Load
 
-Hai mô hình phát tải trả lời các câu hỏi khác nhau:
+The two load-generation models answer different questions:
 
-| Mô hình | Cách phát request | Điểm mạnh | Rủi ro khi diễn giải |
+| Model | How requests are issued | Strengths | Interpretation risks |
 | --- | --- | --- | --- |
-| Closed-loop / fixed concurrency | Mỗi worker gửi request tiếp theo sau khi request trước hoàn tất. | Dễ đặt số request đồng thời và mô phỏng số client đang hoạt động. | Khi server chậm, tốc độ phát tải tự giảm; có thể che khuất queueing và latency ở tải đến cố định. |
-| Open-loop / fixed arrival rate | Bộ phát tải gửi request theo lịch độc lập với thời gian phản hồi. | Đo được hệ thống dưới một arrival rate mục tiêu và bộc lộ backlog khi service chậm. | Cần load generator đủ mạnh; phải kiểm soát số request pending để tránh chính generator hết tài nguyên. |
+| Closed-loop / fixed concurrency | Each worker sends the next request after the previous one completes. | Easy to set concurrent request count and simulate active clients. | When the server slows down, emission rate drops automatically; can mask queueing and latency under a fixed arrival rate. |
+| Open-loop / fixed arrival rate | The generator sends requests on a schedule independent of response time. | Measures the system under a target arrival rate and exposes backlogs when the service slows down. | Requires a sufficiently powerful load generator; pending requests must be controlled so the generator itself does not exhaust resources. |
 
-Hiện tượng *coordinated omission* xảy ra khi load generator chỉ phát request mới sau khi request trước hoàn tất. Nếu service bị treo hoặc latency tăng, generator cũng ngừng phát trong khoảng đó; histogram có thể bỏ sót các request lẽ ra đã được gửi trong thời gian service chậm. Kết quả latency khi đó lạc quan hơn trải nghiệm của hệ thống nhận một arrival rate cố định.
+*Coordinated omission* occurs when the load generator only issues a new request after the previous request finishes. If the service stalls or latency rises, the generator stops issuing requests during that interval as well; the histogram may miss requests that should have been sent while the service was slow. Latency results then appear more optimistic than the experience of a system receiving a fixed arrival rate.
 
-Để kiểm tra SLA theo traffic thực tế, nên bổ sung open-loop test với arrival rate đã xác định. Nếu dùng closed-loop, hãy ghi rõ đây là fixed-concurrency test và không diễn giải nó như một bài kiểm tra fixed RPS.
+To test SLAs against real traffic, include an open-loop test with a defined arrival rate. If using closed-loop, explicitly state it is a fixed-concurrency test and do not interpret it as a fixed-RPS test.
 
-## 5. Đo throughput, latency và lỗi
+## 5. Measure Throughput, Latency, and Errors
 
-Không chỉ nhìn thời gian trung bình. Tối thiểu cần ghi:
+Do not look only at average duration. At a minimum, record:
 
-- **Offered rate:** số request được load generator dự định gửi mỗi giây.
-- **Completed throughput:** số request hoàn tất mỗi giây, tách success và error.
-- **Latency p50, p90, p95, p99 và max:** phân phối thời gian từ lúc bắt đầu gửi đến khi response hoàn tất.
-- **Error rate:** HTTP status không thành công, timeout, connection failure, exception và request bị từ chối.
-- **Queue/wait time:** thời gian chờ admission permit, connection pool, executor hoặc downstream.
-- **Saturation:** mức sử dụng CPU, heap, GC, số connection, file descriptor, network và giới hạn downstream.
+- **Offered rate:** requests per second the load generator intends to send.
+- **Completed throughput:** requests completed per second, separating successes and errors.
+- **Latency p50, p90, p95, p99, and max:** distribution of duration from send start to response completion.
+- **Error rate:** non-success HTTP statuses, timeouts, connection failures, exceptions, and rejected requests.
+- **Queue/wait time:** time spent waiting on admission permits, connection pools, executors, or downstreams.
+- **Saturation:** CPU utilization, heap, GC, connection counts, file descriptors, network, and downstream limits.
 
-P50 mô tả request điển hình, nhưng p95/p99 cho thấy trải nghiệm ở đuôi phân phối. Một hệ thống có p50 thấp nhưng p99 rất cao có thể đang bị queueing, pool exhaustion, GC hoặc downstream chậm. Hãy dùng histogram có đủ độ phân giải và cùng cách tính percentile giữa các lượt test.
+p50 describes the typical request, while p95/p99 reveal tail distribution experience. A system with low p50 yet very high p99 may be experiencing queueing, pool exhaustion, GC, or slow downstreams. Use histograms with sufficient resolution and identical percentile calculation methods across test runs.
 
-Throughput cần tính trên khoảng steady-state đã xác định. Không chia tổng request cho thời gian bao gồm cả thời gian khởi động và warm-up nếu mục tiêu là đo năng lực ổn định. Đồng thời đối chiếu offered rate với completed rate: nếu offered rate tăng nhưng completed throughput đứng yên và latency tăng, hệ thống đã tiến đến hoặc vượt điểm bão hòa.
+Throughput must be calculated over the defined steady-state interval. Do not divide total requests by duration including startup and warm-up if the goal is measuring steady-state capacity. Also compare offered rate against completed rate: if offered rate increases while completed throughput stays flat and latency rises, the system has reached or exceeded its saturation point.
 
-## 6. Ví dụ burst probe bằng HttpClient và virtual threads
+## 6. Burst Probe Example with HttpClient and Virtual Threads
 
-Đoạn code sau tạo một virtual thread cho mỗi request, dùng một `HttpClient` dùng chung và phát một đợt request đồng thời. Nó đo latency phía client, số response lỗi và các percentile cơ bản. Đây là một **burst/fixed-concurrency probe** hữu ích để kiểm tra nhanh endpoint; nó không thay thế open-loop load generator cho bài test SLA dài hạn.
+The following code creates one virtual thread per request, uses a shared `HttpClient`, and fires a concurrent burst of requests. It measures client-side latency, failed responses, and basic percentiles. This is a useful **burst/fixed-concurrency probe** for quick endpoint checks; it does not replace an open-loop load generator for long-running SLA testing.
 
 ```java
 import java.io.IOException;
@@ -197,21 +197,21 @@ public class VirtualThreadBurstProbe {
 }
 ```
 
-Chạy ví dụ với URL và số request đồng thời:
+Run the example with a URL and concurrent request count:
 
 ```shell
 java VirtualThreadBurstProbe https://service.example/api 200
 ```
 
-Load probe này có một request cho mỗi virtual thread, nên chỉ phù hợp với concurrency hữu hạn. Nó không có lịch arrival rate độc lập, không mô phỏng retry hoặc think time, và phần latency không bao gồm thời gian chờ trước barrier. `HttpClient` được dùng chung để tránh tạo client/connection pool mới cho từng request. Với phép so sánh platform thread, thay executor bằng fixed thread pool có cùng số worker và giữ nguyên mọi yếu tố còn lại.
+This load probe issues one request per virtual thread, so it is only suitable for bounded concurrency. It has no independent arrival-rate schedule, does not simulate retries or think time, and latency excludes the pre-barrier wait time. `HttpClient` is shared to avoid creating a new client/connection pool per request. For a platform-thread comparison, replace the executor with a fixed thread pool having the same worker count while keeping everything else unchanged.
 
-Trong production load test, ưu tiên công cụ chuyên dụng có open workload model, histogram, pacing, phân phối dữ liệu và báo cáo coordinated omission. Chạy load generator trên máy riêng và kiểm tra CPU/network của chính generator.
+In production load tests, prefer dedicated tools supporting open workload models, histograms, pacing, data distribution, and coordinated omission reporting. Run the load generator on a separate machine and monitor the generator's own CPU/network.
 
-## 7. Giới hạn số request đang hoạt động bằng admission control
+## 7. Limit Active Requests with Admission Control
 
-`Executors.newVirtualThreadPerTaskExecutor()` tạo một virtual thread cho mỗi task được submit. Executor này không phải bounded queue hoặc concurrency limiter. Nếu ingress gửi vô hạn task và mỗi task chờ một semaphore, số virtual thread đang đợi vẫn có thể tăng và giữ request data trong heap.
+`Executors.newVirtualThreadPerTaskExecutor()` creates a virtual thread for every submitted task. This executor is not a bounded queue or concurrency limiter. If ingress submits unbounded tasks and each task waits on a semaphore, the number of waiting virtual threads can still grow and hold request data in the heap.
 
-Đặt giới hạn ở ranh giới nhận công việc. Nếu đã đạt mức request đang xử lý, có thể từ chối sớm hoặc trả về trạng thái quá tải thay vì giữ một backlog không giới hạn:
+Place limits at the work-intake boundary. If active requests hit the limit, reject early or return an overload status instead of holding an unbounded backlog:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -232,19 +232,19 @@ public final class RequestAdmission {
     }
 
     private Response processRequest(Request request) throws Exception {
-        // Xử lý nghiệp vụ, có thể chờ I/O.
+        // Business processing, may block on I/O.
         return Response.ok();
     }
 }
 ```
 
-`Request`, `Response` ở đây là kiểu dữ liệu của ứng dụng; `Response.tooManyRequests()` biểu diễn phản hồi quá tải theo giao thức của service. Semaphore giới hạn số request đồng thời đi vào phần xử lý được bảo vệ; `tryAcquire()` từ chối ngay khi hết permit. Trong web framework, đặt admission gate càng sớm càng tốt tại ingress/handler boundary để tránh tạo backlog task lớn trước khi kiểm tra permit.
+Here `Request` and `Response` are application types; `Response.tooManyRequests()` represents an overload response according to the service protocol. The semaphore limits concurrent requests entering the protected processing section; `tryAcquire()` rejects immediately when permits are exhausted. In a web framework, place the admission gate as early as possible at the ingress/handler boundary to avoid building a large task backlog before checking permits.
 
-Semaphore giới hạn concurrency, không giới hạn số request mỗi giây. Nếu cần giới hạn arrival rate, dùng rate limiter (ví dụ token bucket) riêng. Nếu muốn chờ một khoảng ngắn trước khi từ chối, dùng `tryAcquire(timeout, unit)` và đặt timeout nhỏ, có đo queue wait; không chờ vô hạn.
+A semaphore limits concurrency, not requests per second. If you need to limit arrival rate, use a separate rate limiter (such as a token bucket). If waiting briefly before rejecting is desired, use `tryAcquire(timeout, unit)` with a small timeout and measure queue wait; do not wait indefinitely.
 
-## 8. Bảo vệ tài nguyên downstream riêng biệt
+## 8. Protect Downstream Resources Independently
 
-Giới hạn request tổng thể và giới hạn tài nguyên downstream là hai phạm vi khác nhau. Một service có thể xử lý 500 request đồng thời nhưng chỉ cho phép 40 request cùng lúc gọi một hệ thống thanh toán. Hãy dùng connection pool hoặc semaphore phù hợp với giới hạn thực của downstream.
+Overall request limits and downstream resource limits are two separate scopes. A service may handle 500 concurrent requests while allowing only 40 simultaneous requests to a payment system. Use a connection pool or semaphore matching the downstream's actual limit.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -266,137 +266,137 @@ public final class PaymentGateway {
     }
 
     private PaymentResult callRemoteGateway(Payment payment) {
-        // Gọi API downstream với connect/read/request timeout đã cấu hình.
+        // Call downstream API with configured connect/read/request timeouts.
         return PaymentResult.approved();
     }
 }
 ```
 
-`Payment`, `PaymentResult` và `DownstreamBusyException` là các kiểu do ứng dụng định nghĩa để biểu diễn request, kết quả và lỗi quá tải. Điểm cần giữ là permit luôn được trả trong `finally`, kể cả khi lời gọi downstream ném exception.
+`Payment`, `PaymentResult`, and `DownstreamBusyException` are application-defined types representing the request, outcome, and overload error. The essential rule is that the permit is always released in `finally`, even if the downstream call throws an exception.
 
-Nếu task chạy trên virtual thread, thời gian chờ permit có thể nhường carrier trong thao tác blocking phù hợp. Tuy nhiên, rất nhiều virtual threads cùng chờ permit vẫn tiêu thụ heap và giữ request context. Kết hợp admission control ở tầng request với giới hạn downstream để không tích lũy waiter vô hạn.
+If tasks run on virtual threads, waiting for a permit can yield the carrier in compatible blocking operations. However, many virtual threads waiting on a permit still consume heap and retain request context. Combine request-level admission control with downstream limits so waiters do not accumulate without bound.
 
-Không đặt semaphore thứ hai quanh JDBC nếu connection pool đã là cơ chế giới hạn connection duy nhất và pool cung cấp queue/timeout phù hợp. Hai lớp giới hạn không đồng bộ có thể làm giảm throughput hoặc tạo hai hàng chờ khó chẩn đoán. Chỉ thêm semaphore khi nó bảo vệ một giới hạn nghiệp vụ khác với giới hạn connection của pool.
+Do not wrap JDBC with a second semaphore if the connection pool is already the sole connection-limiting mechanism and provides suitable queueing and timeouts. Two unsynchronized limiting layers can reduce throughput or create two hard-to-diagnose queues. Add a semaphore only when it protects a business limit distinct from pool connection limits.
 
-## 9. Theo dõi điểm bão hòa của tài nguyên
+## 9. Monitor Resource Saturation Points
 
-Khi tăng concurrency, theo dõi ít nhất các nhóm sau:
+As concurrency rises, monitor at least these groups:
 
-| Tài nguyên | Chỉ số cần quan sát | Dấu hiệu bão hòa |
+| Resource | Metrics to observe | Saturation signs |
 | --- | --- | --- |
-| CPU | Process CPU, host CPU, CPU throttling trong container. | CPU gần quota liên tục, throughput không tăng dù arrival rate tăng. |
-| Heap/GC | Heap used/committed, allocation rate, GC frequency/duration, live set. | Heap tăng liên tục, GC dày hơn, pause/CPU GC tăng. |
-| Virtual tasks | In-flight request/task, số task chờ permit, task duration. | Số task pending tăng nhưng completed throughput không tăng. |
-| Platform/carrier threads | OS thread count, carrier utilization, thread dump/JFR. | Carrier bị block/pin hoặc số native thread tiến sát giới hạn. |
-| Database | Active/idle connections, pending borrowers, acquisition latency. | Pool cạn, thời gian chờ connection tăng, DB CPU/lock contention cao. |
-| HTTP/downstream | Connection pool, in-flight request, response latency, rate limit. | Connection chờ, timeout, 429/503 hoặc downstream latency tăng. |
-| OS/network | File descriptors, socket count, ephemeral ports, bandwidth, retransmits. | Lỗi mở socket, cạn FD/port, network saturation. |
-| Admission/queue | Permit đang dùng, rejected requests, queue depth và wait time. | Rejection tăng hoặc queue tăng liên tục. |
+| CPU | Process CPU, host CPU, container CPU throttling. | CPU continuously near quota, throughput flat despite rising arrival rate. |
+| Heap/GC | Heap used/committed, allocation rate, GC frequency/duration, live set. | Heap grows continuously, GC becomes more frequent, GC pause/CPU rises. |
+| Virtual tasks | In-flight requests/tasks, tasks waiting on permits, task duration. | Pending tasks grow while completed throughput stops rising. |
+| Platform/carrier threads | OS thread count, carrier utilization, thread dumps/JFR. | Carriers blocked/pinned or native threads approaching limits. |
+| Database | Active/idle connections, pending borrowers, acquisition latency. | Pool exhausted, connection wait time climbs, high DB CPU/lock contention. |
+| HTTP/downstream | Connection pools, in-flight requests, response latency, rate limits. | Connections waiting, timeouts, 429/503 responses, or rising downstream latency. |
+| OS/network | File descriptors, socket count, ephemeral ports, bandwidth, retransmits. | Socket open errors, FD/port exhaustion, network saturation. |
+| Admission/queues | Permits in use, rejected requests, queue depth, and wait time. | Rejections rise or queues grow continuously. |
 
-Số platform thread hoặc OS thread không cho biết số virtual thread. Virtual threads không có một native thread riêng trong suốt vòng đời; do đó cần metric ở tầng ứng dụng cho số request/task đang hoạt động, đang chờ và bị từ chối. `ThreadMXBean` và OS process metrics hữu ích để quan sát platform/native threads nhưng không thay thế metric in-flight virtual tasks.
+Platform thread count or OS thread count does not tell you the number of virtual threads. Virtual threads do not own a dedicated native thread throughout their lifecycle; therefore, application-level metrics are required for active, waiting, and rejected requests/tasks. `ThreadMXBean` and OS process metrics are useful for observing platform/native threads, but do not replace in-flight virtual task metrics.
 
-## 10. Phát hiện pinning trong Java 21
+## 10. Detecting Pinning in Java 21
 
-Trong JDK 21, virtual thread có thể bị *pinned* vào carrier khi nó thực hiện blocking trong một vùng `synchronized` hoặc khi đang ở native/foreign call. Khi bị pin, JVM không thể unmount virtual thread khỏi carrier trong thời gian đó; nhiều thao tác blocking bị pin có thể làm cạn carrier và giảm khả năng mở rộng.
+In JDK 21, a virtual thread can become *pinned* to its carrier when it performs a blocking operation inside a `synchronized` block or during a native/foreign call. When pinned, the JVM cannot unmount the virtual thread from its carrier during that time; frequent or long pinned blocking operations can exhaust carriers and limit scalability.
 
-Không cần thay mọi `synchronized` bằng lock khác. Hãy tìm các vùng đồng bộ có thể giữ lâu hoặc thực hiện blocking I/O bên trong; giữ critical section ngắn và tránh gọi dịch vụ mạng/database trong monitor. Khi cần lock quanh một đoạn xử lý có blocking, đánh giá `ReentrantLock` hoặc thay đổi ranh giới đồng bộ sau khi đã hiểu tính đúng đắn của code.
+You do not need to replace every `synchronized` block with another lock. Look for synchronized blocks that can be held for a long time or perform blocking I/O inside them; keep critical sections short and avoid calling network or database services inside a monitor. When a lock must span a blocking operation, evaluate `ReentrantLock` or refactor synchronization boundaries once code correctness is understood.
 
-Để chẩn đoán trên Java 21, có thể bật:
+To diagnose on Java 21, you can enable:
 
 ```shell
 -Djdk.tracePinnedThreads=full
 ```
 
-JVM có thể in stack trace khi virtual thread bị pin và cố thực hiện thao tác blocking. Dùng trong một khoảng chẩn đoán có kiểm soát vì output có thể nhiều.
+The JVM can print a stack trace when a virtual thread is pinned while attempting a blocking operation. Use this in a controlled diagnostic window since output can be voluminous.
 
-Java Flight Recorder có event `jdk.VirtualThreadPinned`. Có thể ghi recording khi khởi động:
+Java Flight Recorder provides the `jdk.VirtualThreadPinned` event. You can start recording at launch:
 
 ```shell
 java -XX:StartFlightRecording=filename=virtual-thread-load.jfr,settings=profile,dumponexit=true -jar application.jar
 ```
 
-Sau khi test kết thúc, lọc event:
+After the test finishes, filter events:
 
 ```shell
 jfr print --events jdk.VirtualThreadPinned virtual-thread-load.jfr
 ```
 
-Event này hữu ích để tìm các khoảng pin đáng chú ý; mặc định JDK 21 dùng duration threshold 20 ms nên không nhất thiết ghi mọi lần pin rất ngắn. Nếu không có event trong recording, không nên kết luận không có pinning nếu event bị tắt hoặc ngưỡng/recording không phù hợp.
+This event is helpful for finding notable pinning durations; JDK 21 uses a default duration threshold of 20 ms, so very short pins are not necessarily recorded. If no events appear in the recording, do not conclude there is zero pinning if the event was disabled or the threshold/recording was inappropriate.
 
-## 11. Dùng JFR, GC log và metrics để giải thích kết quả
+## 11. Using JFR, GC Logs, and Metrics to Explain Results
 
-Latency percentile cho biết hiện tượng, nhưng chưa giải thích nguyên nhân. Kết hợp nhiều nguồn dữ liệu trong cùng một khoảng thời gian:
+Latency percentiles show symptoms, not root causes. Combine multiple data sources over the same time interval:
 
 ```shell
 java -Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=20M -XX:StartFlightRecording=filename=load-test.jfr,settings=profile,dumponexit=true -jar application.jar
 ```
 
-Trong lúc load test, thu thập:
+During the load test, collect:
 
-- JFR: CPU hot methods, allocation, lock contention, socket/file I/O, thread scheduling và virtual-thread pinning.
-- GC log: allocation pressure, collection frequency, heap occupancy và thời gian GC.
-- Application metrics: request rate, p50/p95/p99, errors, active requests, semaphore wait/rejection, pool wait time.
-- Infrastructure metrics: CPU quota/throttling, memory, file descriptors, network và database saturation.
+- JFR: CPU hot methods, allocation, lock contention, socket/file I/O, thread scheduling, and virtual-thread pinning.
+- GC logs: allocation pressure, collection frequency, heap occupancy, and GC duration.
+- Application metrics: request rate, p50/p95/p99, errors, active requests, semaphore waits/rejections, and pool wait time.
+- Infrastructure metrics: CPU quota/throttling, memory, file descriptors, network, and database saturation.
 
-Đồng bộ timestamp hoặc dùng cùng một time window để đối chiếu. Ví dụ, nếu p99 tăng cùng lúc connection acquisition latency tăng nhưng CPU còn thấp, bottleneck có thể là database pool/downstream. Nếu p99 tăng cùng CPU throttling và CPU-bound spans kéo dài, tăng số virtual threads không giải quyết được nút thắt.
+Synchronize timestamps or use the same time window to correlate. For example, if p99 rises at the same time connection acquisition latency climbs while CPU remains low, the bottleneck may be the database pool or downstream. If p99 rises alongside CPU throttling and elongated CPU-bound spans, increasing virtual threads will not resolve the bottleneck.
 
-JFR profile có overhead; dùng cùng cấu hình recording khi so sánh hai mô hình hoặc chạy thêm lượt không recording để đánh giá overhead của công cụ. Không so sánh một lượt có profiler với một lượt không profiler rồi quy toàn bộ chênh lệch cho virtual threads.
+The JFR `profile` configuration has overhead; use identical recording configurations when comparing two models, or run an additional unrecorded pass to gauge tool overhead. Do not compare one run with a profiler against one run without a profiler and attribute the entire difference to virtual threads.
 
-## 12. Phân tích kết quả và tìm điểm bão hòa
+## 12. Analyzing Results and Finding the Saturation Point
 
-Với mỗi mức tải, ghi một dòng kết quả gồm offered rate, completed throughput, p50/p95/p99, error rate, CPU, heap, GC, in-flight tasks, pool wait và downstream latency.
+For each load level, record one row containing offered rate, completed throughput, p50/p95/p99, error rate, CPU, heap, GC, in-flight tasks, pool wait, and downstream latency.
 
-Một số mẫu diễn giải:
+Common interpretation patterns:
 
-- **Throughput tăng, latency ổn định, lỗi thấp:** còn headroom; tiếp tục tăng tải theo nấc.
-- **Throughput gần như đứng yên, p95/p99 tăng nhanh:** đã đến điểm bão hòa hoặc một queue đang tăng.
-- **CPU thấp nhưng pool wait cao:** có thể bị giới hạn bởi database, downstream, semaphore hoặc network.
-- **CPU cao và latency CPU-bound tăng:** năng lực tính toán đã bão hòa; cần tối ưu code/CPU hoặc tăng capacity, không chỉ đổi loại thread.
-- **Số in-flight task tăng liên tục:** arrival rate lớn hơn khả năng hoàn tất; cần admission control/backpressure và xác định downstream chậm ở đâu.
-- **Heap tăng theo số task chờ:** mỗi task giữ request/context/buffer; giảm backlog, giới hạn admission và kiểm tra object retention.
-- **Carrier bị pin trong blocking operation:** điều tra `synchronized` hoặc native/foreign call trên JDK 21.
+- **Throughput rising, latency stable, low errors:** headroom remains; keep stepping up load.
+- **Throughput nearly flat, p95/p99 rising fast:** saturation point reached or a queue is growing.
+- **Low CPU but high pool wait:** likely constrained by database, downstream, semaphore, or network.
+- **High CPU and CPU-bound latency rising:** compute capacity is saturated; optimize code/CPU or add capacity rather than just changing thread types.
+- **In-flight tasks growing continuously:** arrival rate exceeds completion capacity; add admission control/backpressure and locate the slow downstream.
+- **Heap growing with waiting tasks:** each task holds request/context/buffers; reduce backlog, bound admission, and inspect object retention.
+- **Carriers pinned during blocking operations:** investigate `synchronized` blocks or native/foreign calls on JDK 21.
 
-Điểm bão hòa không nhất thiết là thời điểm CPU đạt 100%. Một connection pool 40 kết nối có thể trở thành giới hạn trước khi CPU đáng kể; ngược lại, một tác vụ CPU-bound có thể bão hòa CPU khi concurrency còn thấp. Xác định tài nguyên đầu tiên chạm ngưỡng và liên kết nó với p99/error rate.
+The saturation point is not necessarily when CPU hits 100%. A 40-connection pool can become the limit before CPU becomes significant; conversely, a CPU-bound workload can saturate CPU even at low concurrency. Identify the first resource hitting its threshold and link it to p99/error rate.
 
-## 13. Các lỗi thường gặp khi load test virtual threads
+## 13. Common Mistakes When Load Testing Virtual Threads
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 | --- | --- | --- |
-| Chỉ đo số virtual thread tạo được | Không phản ánh latency hoặc giới hạn downstream. | Đo end-to-end request, throughput, errors và tài nguyên. |
-| So sánh workload hoặc cấu hình khác nhau | Không thể quy kết chênh lệch cho thread model. | Giữ môi trường, payload, pool và arrival model giống nhau. |
-| Chỉ dùng closed-loop rồi kết luận fixed RPS | Khi service chậm, load generator tự giảm tốc. | Bổ sung open-loop test và ghi offered rate. |
-| Chỉ báo cáo average latency | Che giấu tail latency. | Báo p50/p95/p99/max và histogram. |
-| Tạo task không giới hạn rồi chờ semaphore | Số virtual thread chờ và heap có thể tăng không giới hạn. | Admission control sớm, bounded queue hoặc reject/backpressure. |
-| Dùng virtual thread pool để giới hạn concurrency | Nhầm thread reuse với resource control. | Dùng thread-per-task; giới hạn bằng semaphore/pool/rate limiter. |
-| Nghĩ virtual threads tăng năng lực CPU | CPU-bound workload vẫn bị giới hạn bởi CPU. | Đo riêng CPU-bound và I/O-bound. |
-| Tạo HttpClient hoặc DB connection cho mỗi request | Đo chi phí khởi tạo và tạo áp lực tài nguyên không đại diện. | Tái sử dụng HttpClient; dùng DataSource/connection pool. |
-| Chỉ theo dõi OS thread count | Không thấy số virtual task đang hoạt động/chờ. | Thêm application-level in-flight metrics và JFR. |
-| Bỏ qua pinning trong JDK 21 | Carrier có thể bị giữ bởi blocking trong monitor/native call. | Dùng JFR `jdk.VirtualThreadPinned` và `jdk.tracePinnedThreads`. |
-| Chạy load generator trên cùng host rồi quy kết CPU | Client và server tranh tài nguyên. | Tách máy tạo tải và kiểm tra generator capacity. |
-| Dùng JMH để kết luận throughput HTTP end-to-end | Microbenchmark không mô phỏng hệ thống phân tán và queueing thực. | Dùng load test chuyên dụng; dùng JMH cho phép đo microbenchmark riêng. |
+| Measuring only how many virtual threads can be created | Does not reflect latency or downstream limits. | Measure end-to-end requests, throughput, errors, and resources. |
+| Comparing different workloads or configurations | Differences cannot be attributed to thread model. | Keep environment, payloads, pools, and arrival models identical. |
+| Using only closed-loop then concluding fixed RPS | When the service slows down, the generator throttles itself. | Add open-loop tests and record offered rate. |
+| Reporting only average latency | Hides tail latency. | Report p50/p95/p99/max and histograms. |
+| Creating unbounded tasks that wait on a semaphore | Waiting virtual threads and heap can grow unboundedly. | Early admission control, bounded queues, or reject/backpressure. |
+| Using a virtual thread pool to limit concurrency | Confuses thread reuse with resource control. | Use thread-per-task; limit via semaphores/pools/rate limiters. |
+| Assuming virtual threads increase CPU capacity | CPU-bound workloads remain CPU-limited. | Measure CPU-bound and I/O-bound workloads separately. |
+| Creating an HttpClient or DB connection per request | Measures initialization cost and creates unrepresentative pressure. | Reuse HttpClient; use DataSource/connection pools. |
+| Monitoring only OS thread count | Misses active/waiting virtual tasks. | Add application-level in-flight metrics and JFR. |
+| Ignoring pinning in JDK 21 | Carriers can be held by blocking inside monitors/native calls. | Use JFR `jdk.VirtualThreadPinned` and `jdk.tracePinnedThreads`. |
+| Running load generator on the same host then attributing CPU | Client and server compete for resources. | Separate the load-generating host and check generator capacity. |
+| Using JMH to conclude end-to-end HTTP throughput | Microbenchmarks do not simulate distributed systems and real queueing. | Use dedicated load tests; keep JMH for isolated microbenchmarks. |
 
-## 14. Checklist cho một lượt kiểm thử có thể lặp lại
+## 14. Checklist for a Repeatable Test Run
 
-1. Xác định mục tiêu: throughput, SLA latency, concurrency, capacity hay overload behavior.
-2. Tách workload I/O-bound, CPU-bound và workload hỗn hợp.
-3. Ghi rõ JDK build, JVM flags, heap/GC, CPU/memory quota và cấu hình connection pool.
-4. Giữ nguyên payload, dữ liệu, TLS, timeout, retry và downstream trong các lượt so sánh.
-5. Chọn closed-loop hoặc open-loop phù hợp; ghi rõ offered rate và concurrency.
-6. Thực hiện warm-up, ramp-up, steady-state, stress và recovery.
-7. Đo p50/p95/p99, completed throughput, error rate, queue wait và resource saturation.
-8. Giới hạn in-flight requests và concurrency của tài nguyên khan hiếm; không để waiter tăng không giới hạn.
-9. Thu JFR, GC log và infrastructure metrics trong cùng time window.
-10. Kiểm tra pinning, đặc biệt blocking bên trong `synchronized` hoặc native/foreign call trên Java 21.
-11. Lặp lại nhiều lần và báo cáo phân phối kết quả, không chọn một lượt tốt nhất.
-12. Lưu kịch bản, dữ liệu, cấu hình và tiêu chí dừng để lần sau có thể tái lập.
+1. Define the objective: throughput, latency SLA, concurrency, capacity, or overload behavior.
+2. Separate I/O-bound, CPU-bound, and mixed workloads.
+3. Document JDK build, JVM flags, heap/GC, CPU/memory quotas, and connection pool settings.
+4. Keep payloads, data, TLS, timeouts, retries, and downstreams constant across compared runs.
+5. Choose closed-loop or open-loop appropriately; record offered rate and concurrency.
+6. Execute warm-up, ramp-up, steady-state, stress, and recovery phases.
+7. Measure p50/p95/p99, completed throughput, error rate, queue wait, and resource saturation.
+8. Bound in-flight requests and concurrency on scarce resources; never allow waiters to grow unboundedly.
+9. Collect JFR, GC logs, and infrastructure metrics within the same time window.
+10. Check for pinning, especially blocking inside `synchronized` or native/foreign calls on Java 21.
+11. Repeat multiple times and report result distributions rather than picking one best run.
+12. Save scripts, datasets, configurations, and stop criteria so future runs are reproducible.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): mục tiêu, scheduler, blocking, pinning, thread-per-task và khuyến nghị không pool virtual threads.
-- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor()` và virtual-thread executor.
-- [Java SE 21 API — `Semaphore`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): giới hạn số hoạt động đồng thời bằng permits.
-- [Java SE 21 Guide — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): sử dụng và chẩn đoán virtual threads.
-- [Java SE 21 `java` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): cấu hình JFR và JVM options.
-- [Java SE 21 `jfr` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html): đọc và lọc Flight Recording.
-- [Java SE 21 `jcmd` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): diagnostic command cho tiến trình JVM đang chạy.
-- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): công cụ microbenchmark; không thay thế load test end-to-end.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): goals, scheduler, blocking, pinning, thread-per-task, and guidance against pooling virtual threads.
+- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor()` and virtual-thread executors.
+- [Java SE 21 API — `Semaphore`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): bounding concurrent operations using permits.
+- [Java SE 21 Guide — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html): using and diagnosing virtual threads.
+- [Java SE 21 `java` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): configuring JFR and JVM options.
+- [Java SE 21 `jfr` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html): reading and filtering Flight Recordings.
+- [Java SE 21 `jcmd` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): diagnostic commands for a running JVM process.
+- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): microbenchmarking tool; does not replace end-to-end load testing.

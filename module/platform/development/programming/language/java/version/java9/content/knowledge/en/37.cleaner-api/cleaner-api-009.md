@@ -1,16 +1,16 @@
-# Reference.reachabilityFence để giữ đối tượng sống đủ lâu
+# Reference.reachabilityFence to Keep an Object Alive Long Enough
 
-**Reference.reachabilityFence(Object)** là API của Java 9 dùng để bảo đảm một đối tượng vẫn **strongly reachable** cho tới sau điểm gọi phương thức. Nó xử lý một tình huống tinh tế: JVM có thể xác định đối tượng không còn cần thiết trước khi method đang chạy kết thúc, vì vậy Cleaner có thể bắt đầu cleanup trong lúc method vẫn đang sử dụng tài nguyên gắn với đối tượng.
+**Reference.reachabilityFence(Object)** is a Java 9 API used to ensure an object remains **strongly reachable** until after the method call point. It addresses a subtle situation: the JVM may determine that an object is no longer needed before a running method finishes, so Cleaner could begin cleanup while the method is still using the resource attached to the object.
 
-Trường hợp điển hình là wrapper Java quản lý tài nguyên ngoài heap như native handle, vùng nhớ off-heap hoặc tài nguyên hệ thống. Phần code dùng tài nguyên có thể vẫn đang chạy sau lần cuối cùng nó đọc field của wrapper. Gọi **Reference.reachabilityFence(this)** ở cuối vùng sử dụng giúp ngăn Cleaner xem wrapper là phantom reachable quá sớm.
+A typical case is a Java wrapper managing an off-heap resource such as a native handle, off-heap memory region, or system resource. Code using the resource may still be running after the last time it reads a field of the wrapper. Calling **Reference.reachabilityFence(this)** at the end of the usage region helps prevent Cleaner from treating the wrapper as phantom reachable too early.
 
-API này kiểm soát thời điểm object có thể được thu hồi. Nó không thay thế close(), try-with-resources, lock hay cơ chế đồng bộ vòng đời tài nguyên.
+This API controls when an object can be reclaimed. It does not replace `close()`, `try-with-resources`, locks, or resource lifecycle synchronization mechanisms.
 
-## 1. Reachability và vòng đời đối tượng
+## 1. Reachability and Object Lifetime
 
-Một đối tượng không nhất thiết còn sống chỉ vì một method được gọi trên nó chưa trả về. JVM được phép tối ưu dựa trên những lần sử dụng thực tế: khi không còn thao tác nào cần tham chiếu tới object, object có thể trở nên unreachable ngay cả khi stack frame của method vẫn tồn tại.
+An object is not necessarily still alive merely because a method invoked on it has not yet returned. The JVM is allowed to optimize based on actual uses: when no further operations require a reference to the object, the object can become unreachable even while the method's stack frame still exists.
 
-Ví dụ về hình dạng vấn đề:
+Example of the shape of the problem:
 
 ~~~java
 int read() {
@@ -19,62 +19,62 @@ int read() {
 }
 ~~~
 
-Sau khi lấy address, phần native call có thể vẫn đang sử dụng tài nguyên nhưng không còn đọc field nào của this. Nếu không còn strong reference nào khác tới wrapper, Cleaner có thể chạy cleanup và giải phóng native resource trước khi nativeRead hoàn tất.
+After obtaining `address`, the native call may still be using the resource without reading any fields of `this` anymore. If no other strong references to the wrapper remain, Cleaner can run cleanup and release the native resource before `nativeRead` finishes.
 
-Điểm quan trọng là **lexical scope không đồng nghĩa với object lifetime**. Biến cục bộ hoặc receiver chỉ được giữ sống tới lần sử dụng cuối cùng mà JVM cần, không nhất thiết tới dấu ngoặc đóng của method.
+The key point is that **lexical scope does not equal object lifetime**. Local variables or receivers are only kept alive until the last use the JVM needs, not necessarily until the closing brace of the method.
 
-### Các mức reachability liên quan
+### Relevant Reachability Levels
 
-Java phân biệt các mức reachability của đối tượng:
+Java distinguishes object reachability levels:
 
-- **Strongly reachable:** có thể được truy cập từ computation đang tiếp diễn mà không cần đi qua referent của một Reference.
-- **Softly reachable:** không còn strongly reachable nhưng vẫn được giữ bởi soft reference; GC có thể thu hồi tùy áp lực bộ nhớ.
-- **Weakly reachable:** không còn strong/soft reachability và có weak reference trỏ tới; GC có thể clear weak reference.
-- **Phantom reachable:** không còn strong, soft hoặc weak reachability và đã đủ điều kiện cho phantom reference/Cleaner xử lý.
+- **Strongly reachable:** can be reached from an ongoing computation without traversing a `Reference`'s referent.
+- **Softly reachable:** no longer strongly reachable, but still held by a soft reference; GC may reclaim depending on memory pressure.
+- **Weakly reachable:** no longer strong/soft reachable and has a weak reference pointing to it; GC may clear the weak reference.
+- **Phantom reachable:** no longer strong, soft, or weak reachable and eligible for phantom reference/Cleaner processing.
 
-Cleaner dựa trên phantom reachability. reachabilityFence(x) bảo đảm x vẫn strongly reachable cho tới sau lời gọi fence, do đó quá trình xử lý reference dựa trên việc x không còn reachable chưa thể xảy ra trước điểm đó.
+Cleaner relies on phantom reachability. `reachabilityFence(x)` guarantees `x` remains strongly reachable until after the fence call, so reference processing based on `x` no longer being reachable cannot occur before that point.
 
-## 2. Cú pháp và hợp đồng của reachabilityFence
+## 2. Syntax and Contract of reachabilityFence
 
-Cú pháp:
+Syntax:
 
 ~~~java
 Reference.reachabilityFence(object);
 ~~~
 
-Phương thức có kiểu trả về void, nhận một Object và được giới thiệu từ Java 9.
+The method has return type `void`, takes one `Object`, and was introduced in Java 9.
 
-Hợp đồng chính:
+Main contract:
 
-1. Đối tượng được truyền vào vẫn strongly reachable ít nhất cho tới sau khi lời gọi reachabilityFence hoàn tất.
-2. GC không thể thu hồi đối tượng hoặc clear/enqueue các reference tới nó trước điểm fence đó.
-3. Các hành động trong thread trước lời gọi fence happens-before GC clear reference tới đối tượng.
-4. Nếu đối số là null, phương thức không có tác dụng.
-5. Phương thức không khởi chạy GC, không xử lý reference và không gọi cleaning action.
+1. The passed object remains strongly reachable at least until after the `reachabilityFence` call completes.
+2. The GC cannot reclaim the object or clear/enqueue references to it before that fence point.
+3. Actions in the thread prior to the fence call happen-before the GC clears references to the object.
+4. If the argument is `null`, the method has no effect.
+5. The method does not trigger GC, does not process references, and does not invoke cleaning actions.
 
-Có thể hiểu fence như một mốc cuối cùng mà tại đó chương trình nói với JVM: “đối tượng này vẫn cần sống tới đây”.
+You can think of the fence as a final marker at which the program tells the JVM: "this object still needs to stay alive up to here."
 
 ~~~text
-đọc state / lấy native handle
+read state / get native handle
              |
              v
-       gọi native code
+       call native code
              |
              v
 Reference.reachabilityFence(this)
              |
              v
-method kết thúc; object mới có thể trở nên unreachable
-nếu không còn strong reference nào khác
+method finishes; object can now become unreachable
+if no other strong references remain
 ~~~
 
-Fence chỉ bảo đảm reachability tới điểm gọi. Nó không giữ object sống vô thời hạn và không tự ngăn object được thu hồi sau khi method kết thúc.
+The fence only guarantees reachability up to the call point. It does not keep the object alive indefinitely and does not prevent the object from being reclaimed after the method finishes.
 
-## 3. Vì sao JVM có thể thu hồi object khi method chưa kết thúc?
+## 3. Why Can the JVM Reclaim an Object Before a Method Finishes?
 
-JVM có thể tối ưu mã bằng cách nạp field sớm, lưu giá trị cần thiết vào biến cục bộ hoặc loại bỏ những lần sử dụng tham chiếu không còn cần thiết. Vì vậy, thời điểm object trở nên unreachable có thể sớm hơn điều mà người đọc suy ra từ phạm vi biến trong source code.
+The JVM can optimize code by eagerly loading fields, storing needed values in local variables, or eliminating reference uses that are no longer required. Consequently, the point at which an object becomes unreachable can be earlier than what a reader infers from variable scope in source code.
 
-Một tình huống phổ biến:
+A common scenario:
 
 ~~~java
 final class NativeBuffer {
@@ -93,9 +93,9 @@ final class NativeBuffer {
 }
 ~~~
 
-Sau khi lấy address, nativeRead chỉ nhận giá trị long. Nếu NativeBuffer là wrapper duy nhất giữ quyền sở hữu resource và không còn strong reference nào khác, object có thể trở nên unreachable trong lúc native call còn chạy.
+After reading `address`, `nativeRead` receives only a `long` value. If `NativeBuffer` is the sole wrapper holding ownership of the resource and no other strong references exist, the object can become unreachable while the native call is still executing.
 
-Nếu Cleaner của wrapper giải phóng native handle, cleanup có thể chạy quá sớm. Cách sửa là giữ receiver sống qua toàn bộ thao tác sử dụng resource:
+If the wrapper's Cleaner frees the native handle, cleanup could run prematurely. The fix is to keep the receiver alive across the entire resource-using operation:
 
 ~~~java
 int readByte(int index) {
@@ -108,27 +108,27 @@ int readByte(int index) {
 }
 ~~~
 
-finally bảo đảm fence vẫn được gọi khi native method trả về bình thường hoặc ném exception. Fence được đặt sau thao tác dùng resource; đặt trước native call sẽ không bảo vệ khoảng thời gian native call đang chạy.
+`finally` ensures the fence is still called whether the native method returns normally or throws an exception. The fence is placed after the resource-using operation; placing it before the native call will not protect the interval during which the native call is running.
 
-## 4. Kết hợp reachabilityFence với Cleaner
+## 4. Combining reachabilityFence with Cleaner
 
-Cleaner là API cleanup dự phòng hiện hành cho đối tượng quản lý tài nguyên cần giải phóng khi wrapper không còn được sử dụng. Cleaner theo dõi object đã đăng ký bằng phantom reference và chạy một Runnable khi object trở thành phantom reachable.
+Cleaner is the current fallback cleanup API for objects managing resources that need release when the wrapper is no longer used. Cleaner tracks registered objects with phantom references and runs a `Runnable` when an object becomes phantom reachable.
 
-Một thiết kế thường có ba phần:
+A design typically has three parts:
 
-- **Owner object:** API công khai mà ứng dụng sử dụng.
-- **Cleanup state:** trạng thái độc lập chứa native handle hoặc thông tin cần để giải phóng resource.
-- **Cleanable:** token do Cleaner.register(owner, state) trả về, cho phép cleanup tường minh.
+- **Owner object:** the public API used by the application.
+- **Cleanup state:** independent state containing the native handle or information needed to release the resource.
+- **Cleanable:** token returned by `Cleaner.register(owner, state)`, enabling explicit cleanup.
 
-Cleanup state không được giữ tham chiếu ngược tới owner. Nếu action hoặc lambda giữ owner, owner không bao giờ trở thành phantom reachable và cleanup tự động sẽ không xảy ra.
+The cleanup state must not hold a back-reference to the owner. If the action or lambda retains the owner, the owner never becomes phantom reachable and automatic cleanup will not occur.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~java
 private static final Cleaner CLEANER = Cleaner.create();
 
 private static final class State implements Runnable {
-    // Chỉ giữ native handle và dữ liệu cleanup cần thiết.
+    // Hold only the native handle and necessary cleanup data.
 }
 
 private final State state;
@@ -140,13 +140,13 @@ Resource() {
 }
 ~~~
 
-State là static nested class để không vô tình giữ tham chiếu tới instance bên ngoài. Với lambda, cần kiểm tra capture: chỉ cần lambda truy cập field của owner là có thể giữ owner sống mãi.
+`State` is a static nested class so it does not accidentally hold a reference to the outer instance. With lambdas, inspect captures carefully: merely having the lambda access a field of the owner can keep the owner alive forever.
 
-### Cleaner không thay thế close()
+### Cleaner Does Not Replace close()
 
-Cleanup do GC phát hiện phantom reachability là bất đồng bộ và không có thời hạn thực thi cố định. Không được dựa vào Cleaner để giải phóng file, socket, lock hoặc native memory đúng một thời điểm nghiệp vụ.
+Cleanup triggered when GC detects phantom reachability is asynchronous and has no fixed execution deadline. Do not rely on Cleaner to release files, sockets, locks, or native memory at a specific business time.
 
-Cách dùng chính vẫn là:
+The primary usage pattern remains:
 
 ~~~java
 try (Resource resource = new Resource()) {
@@ -154,11 +154,11 @@ try (Resource resource = new Resource()) {
 }
 ~~~
 
-close() nên gọi cleanable.clean() để giải phóng tường minh. Cleaner chỉ là lớp dự phòng nếu caller quên đóng. Cleaning action được gọi tối đa một lần; action nên ngắn, không block và xử lý lỗi nội bộ vì exception từ action bị bỏ qua bởi Cleaner.
+`close()` should call `cleanable.clean()` for explicit release. Cleaner is only a fallback layer if the caller forgets to close. The cleaning action is invoked at most once; actions should be short, non-blocking, and handle errors internally because exceptions from actions are ignored by Cleaner.
 
-## 5. Đặt fence ở đâu?
+## 5. Where Should the Fence Be Placed?
 
-Nguyên tắc là đặt fence **sau lần sử dụng cuối cùng của resource**, không phải ngay sau lần đọc field đầu tiên.
+The rule is to place the fence **after the last use of the resource**, not right after the first field read.
 
 ~~~java
 int perform() {
@@ -170,15 +170,15 @@ int perform() {
 }
 ~~~
 
-finally chạy trên cả đường trả về bình thường lẫn đường ném exception. Nếu method có nhiều nhánh return hoặc callback, phải bảo đảm mọi đường thực thi cần giữ object đều đi qua fence.
+`finally` runs on both normal return paths and exception paths. If a method has multiple return branches or callbacks, ensure every execution path that needs to retain the object passes through the fence.
 
-Nếu callback được gọi đồng bộ và callback đang dùng resource, fence phải nằm sau khi callback hoàn tất. Nếu callback được lên lịch bất đồng bộ rồi method trả về ngay, fence trong method hiện tại không giữ object sống tới lúc callback chạy; cần truyền một strong reference vào task hoặc dùng một cơ chế ownership/lifecycle riêng.
+If a callback is invoked synchronously and uses the resource, the fence must come after the callback finishes. If a callback is scheduled asynchronously and the method returns immediately, a fence in the current method does not keep the object alive until the callback runs; you must pass a strong reference into the task or use a separate ownership/lifecycle mechanism.
 
-Không cần gọi fence cho mọi object hoặc mọi method. Chỉ dùng khi việc object bị thu hồi sớm có thể gây hiệu ứng nhìn thấy được, chẳng hạn Cleaner đóng resource trong khi code còn đang dùng resource. Với object heap thông thường không quản lý resource bên ngoài, reachabilityFence thường không cần thiết.
+There is no need to call fence for every object or every method. Use it only when premature reclamation of the object could cause an observable effect, such as Cleaner closing the resource while code is still using it. For ordinary heap objects that do not manage external resources, `reachabilityFence` is usually unnecessary.
 
-## 6. Ví dụ Java chạy được: Cleaner và reachabilityFence
+## 6. Runnable Java Example: Cleaner and reachabilityFence
 
-Ví dụ dưới đây mô phỏng wrapper giữ một resource ngoài heap. State độc lập với owner, Cleaner đăng ký state làm cleanup action, read() đặt fence sau thao tác sử dụng và close() cho phép giải phóng tường minh.
+The example below simulates a wrapper holding an off-heap resource. `State` is independent of the owner, Cleaner registers `state` as the cleanup action, `read()` places a fence after the usage operation, and `close()` enables explicit release.
 
 ~~~java
 import java.lang.ref.Cleaner;
@@ -241,77 +241,77 @@ public final class ReachabilityFenceExample implements AutoCloseable {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~shell
 javac --release 17 -Xlint:all ReachabilityFenceExample.java
 java ReachabilityFenceExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 value=42
 resource released
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Constructor tạo NativeState, sau đó đăng ký owner cùng cleanup action với Cleaner.
-2. NativeState là static nested class và không tham chiếu tới ReachabilityFenceExample.
-3. read() dùng state trước, sau đó gọi Reference.reachabilityFence(this) trong finally.
-4. Fence bảo đảm owner chưa thể trở thành phantom reachable trong lúc state.read() đang chạy.
-5. Khi try-with-resources kết thúc, close() gọi cleanable.clean() và cleanup action chạy tường minh. Vì vậy output của ví dụ xác định, không phụ thuộc thời điểm GC.
+1. The constructor creates `NativeState`, then registers the owner along with the cleanup action with Cleaner.
+2. `NativeState` is a static nested class and does not reference `ReachabilityFenceExample`.
+3. `read()` uses `state` first, then calls `Reference.reachabilityFence(this)` in `finally`.
+4. The fence ensures the owner cannot yet become phantom reachable while `state.read()` is running.
+5. When `try-with-resources` finishes, `close()` calls `cleanable.clean()` and the cleanup action runs explicitly. Therefore the example's output is deterministic, independent of GC timing.
 
-NativeState ở đây mô phỏng trạng thái native resource bằng một số nguyên. Trong thư viện native thật, state thường giữ handle/pointer và action gọi hàm giải phóng tương ứng. Nếu API cho phép close() đồng thời với read() từ thread khác, cần thêm lock hoặc protocol lifecycle để phối hợp explicit close với thao tác đang sử dụng resource. reachabilityFence chỉ ngăn cleanup do object trở nên unreachable; nó không chặn một thread khác gọi cleanable.clean().
+`NativeState` here simulates native resource state with an integer. In a real native library, state typically holds a handle/pointer and the action invokes the corresponding release function. If the API allows `close()` concurrently with `read()` from another thread, locks or a lifecycle protocol must be added to coordinate explicit close with in-progress resource operations. `reachabilityFence` only prevents cleanup due to the object becoming unreachable; it does not block another thread from calling `cleanable.clean()`.
 
-Ví dụ dùng try-with-resources nên cleanup được gọi tường minh. Nó xác nhận cú pháp, thứ tự sử dụng và cleanup; không cố kiểm thử thời điểm GC tự chạy Cleaner vì thời điểm đó không được bảo đảm.
+The example uses `try-with-resources` so cleanup is invoked explicitly. It verifies syntax, usage order, and cleanup; it does not try to test when GC automatically runs Cleaner because that timing is not guaranteed.
 
-## 7. Quan hệ với happens-before và cleanup
+## 7. Relationship to happens-before and Cleanup
 
-reachabilityFence có memory consistency effect riêng: mọi hành động trong thread trước lời gọi fence happens-before GC clear reference tới đối tượng đó.
+`reachabilityFence` has its own memory consistency effect: all actions in a thread before the fence call happen-before the GC clears references to that object.
 
-Khi kết hợp với Cleaner, chuỗi ordering này giúp cleanup action nhìn thấy các cập nhật trạng thái đã xảy ra trước fence. Điều này hữu ích nếu cleanup state chứa bookkeeping được cập nhật trong lúc resource được sử dụng.
+When combined with Cleaner, this ordering chain helps the cleanup action observe state updates that occurred before the fence. This is useful if cleanup state contains bookkeeping updated while the resource was used.
 
-Tuy nhiên, fence không phải lock:
+However, a fence is not a lock:
 
-- Nó không bảo vệ một nhóm field khỏi cập nhật đồng thời.
-- Nó không làm thao tác read/modify/write trở thành nguyên tử.
-- Nó không đồng bộ explicit close() với một thao tác đang chạy.
-- Nó không thay thế volatile, synchronized, Lock hoặc Atomic class khi các thread cùng sửa trạng thái.
+- It does not protect a group of fields from concurrent updates.
+- It does not make read/modify/write operations atomic.
+- It does not synchronize explicit `close()` with an in-flight operation.
+- It does not replace `volatile`, `synchronized`, `Lock`, or `Atomic` classes when threads concurrently modify state.
 
-Nếu nhiều thread cùng sử dụng hoặc đóng resource, cần một giao thức concurrency riêng. Fence chỉ giải quyết thời điểm object có thể mất strong reachability do GC.
+If multiple threads use or close a resource concurrently, a separate concurrency protocol is required. The fence only addresses when an object can lose strong reachability for GC purposes.
 
-## 8. Khi nào cần và khi nào không cần?
+## 8. When Is It Needed and When Is It Not?
 
-| Tình huống | Cần reachabilityFence? |
+| Scenario | Need reachabilityFence? |
 |---|---|
-| Wrapper giữ native handle; method dùng handle sau lần đọc field cuối | Có thể cần |
-| Cleaner có thể giải phóng resource khi owner phantom reachable | Có thể cần |
-| Method đang dùng resource và có thể kết thúc bằng exception | Đặt trong finally nếu cần |
-| Object heap thông thường, không có cleanup/reference processing quan sát được | Thường không |
-| Object còn được sử dụng rõ ràng sau thao tác resource | Thường không cần thêm fence |
-| Muốn ngăn thread khác gọi close() trong lúc read() | Không; cần lock/lifecycle coordination |
-| Muốn kích hoạt GC hoặc Cleaner ngay lập tức | Không; fence không làm việc đó |
-| Muốn giữ object sống sau khi method kết thúc | Không; cần giữ một strong reference thực sự |
+| Wrapper holds a native handle; method uses handle after last field read | May be needed |
+| Cleaner may release the resource when owner becomes phantom reachable | May be needed |
+| Method using resource can terminate via exception | Place in `finally` if needed |
+| Ordinary heap object with no observable cleanup/reference processing | Usually not |
+| Object is still explicitly used after the resource operation | Usually no extra fence needed |
+| Want to prevent another thread from calling `close()` during `read()` | No; need lock/lifecycle coordination |
+| Want to trigger GC or Cleaner immediately | No; a fence does not do that |
+| Want to keep the object alive after the method finishes | No; need to hold an actual strong reference |
 
-## 9. Các lỗi thường gặp
+## 9. Common Pitfalls
 
-- **Nghĩ rằng object luôn sống tới khi method kết thúc:** JVM có thể xem object không còn cần thiết sau lần sử dụng cuối, dù method chưa return.
-- **Đặt fence trước native call:** object có thể trở nên unreachable trong chính khoảng native call đang sử dụng resource.
-- **Đặt fence sau một nhánh nhưng bỏ sót nhánh khác:** đường exception hoặc return khác có thể không đi qua fence.
-- **Dùng fence để giữ object sống mãi:** fence chỉ giữ tới sau invocation của nó.
-- **Nghĩ fence gọi GC hoặc Cleaner:** nó chỉ thiết lập reachability ordering; không khởi chạy cleanup.
-- **Cleanup action giữ owner:** Cleaner không thể quan sát owner phantom reachable nếu action giữ strong reference tới owner.
-- **Dùng non-static inner class làm cleanup state:** inner class giữ tham chiếu ngầm tới instance bên ngoài.
-- **Dùng Cleaner làm cơ chế đóng tài nguyên đúng hạn:** cleanup tự động không có deadline; ưu tiên AutoCloseable và try-with-resources.
-- **Cho rằng fence ngăn explicit close từ thread khác:** fence không thay thế lock hoặc protocol đóng tài nguyên.
-- **Giả định Cleaner action luôn chạy trước khi tiến trình thoát:** không có bảo đảm cleanup action hoàn tất khi System.exit xảy ra.
-- **Cho cleanup action block lâu:** một action block có thể trì hoãn các action khác của cùng Cleaner.
-- **Coi ví dụ gọi System.gc() là kiểm thử chắc chắn:** GC không được bảo đảm chạy ngay; kiểm thử đúng nên dùng close tường minh cho kết quả xác định.
+- **Thinking an object always stays alive until the method finishes:** the JVM may consider the object no longer needed after its last use, even though the method has not returned.
+- **Placing the fence before the native call:** the object may become unreachable during the exact interval the native call is using the resource.
+- **Placing the fence after one branch while missing another:** exception paths or other return paths might not pass through the fence.
+- **Using a fence to keep an object alive forever:** a fence only keeps it alive until after its invocation.
+- **Thinking a fence invokes GC or Cleaner:** it only establishes reachability ordering; it does not initiate cleanup.
+- **Cleaning action retains owner:** Cleaner cannot observe the owner as phantom reachable if the action holds a strong reference to the owner.
+- **Using a non-static inner class as cleanup state:** the inner class holds an implicit reference to the outer instance.
+- **Using Cleaner as a timely resource-closing mechanism:** automatic cleanup has no deadline; prefer `AutoCloseable` and `try-with-resources`.
+- **Assuming a fence blocks explicit close from another thread:** a fence does not replace locks or a resource-closing protocol.
+- **Assuming Cleaner actions always run before the process exits:** there is no guarantee cleanup actions complete when `System.exit` occurs.
+- **Letting a cleanup action block for a long time:** one blocking action can delay other actions of the same Cleaner.
+- **Treating examples calling `System.gc()` as reliable tests:** GC is not guaranteed to run immediately; proper testing should use explicit close for deterministic results.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Reference.reachabilityFence — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ref/Reference.html): hợp đồng strongly reachable, thời điểm clear/enqueue, memory consistency effects và ví dụ đặt fence trong finally.
-- [Cleaner — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ref/Cleaner.html): đăng ký cleanup action, phantom reachability, Cleanable.clean và yêu cầu không giữ tham chiếu owner.
-- [AutoCloseable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng đóng tài nguyên và tích hợp với try-with-resources.
+- [Reference.reachabilityFence — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ref/Reference.html): strongly reachable contract, clear/enqueue timing, memory consistency effects, and example placing the fence in `finally`.
+- [Cleaner — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ref/Cleaner.html): registering cleanup actions, phantom reachability, `Cleanable.clean`, and the requirement not to retain owner references.
+- [AutoCloseable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): resource-closing contract and integration with `try-with-resources`.

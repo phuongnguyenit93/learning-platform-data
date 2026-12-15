@@ -1,47 +1,47 @@
-# Chọn chờ chặn hoặc chờ bận theo kiểu tải thực tế trong Java
+# Choosing Blocking vs. Busy-Waiting Based on Real Workloads in Java
 
-Khi một thread cần chờ một điều kiện, có hai chiến lược phổ biến:
+When a thread must wait for a condition, there are two common strategies:
 
-- **Chờ chặn (blocking):** thread tạm ngừng thực thi cho tới khi có tín hiệu, dữ liệu hoặc tài nguyên. Scheduler có thể dành CPU cho thread khác.
-- **Chờ bận (busy waiting/spinning):** thread liên tục kiểm tra điều kiện trong một vòng lặp. Thread phản ứng nhanh khi điều kiện đổi nhưng tiêu thụ CPU trong suốt thời gian chờ.
+- **Blocking:** the thread suspends execution until a signal, data, or resource becomes available. The scheduler can allocate the CPU to other threads.
+- **Busy-waiting (spinning):** the thread repeatedly checks a condition in a loop. The thread reacts quickly when the condition changes, yet consumes CPU for the entire wait duration.
 
-Không có chiến lược tốt nhất cho mọi tải. Chờ chặn thường phù hợp với thời gian chờ dài, không xác định hoặc hệ thống đang bận. Spin chỉ đáng cân nhắc khi thời gian chờ rất ngắn, có thể dự đoán, độ trễ đánh thức quan trọng và CPU còn lõi để chạy thread tạo tín hiệu.
+There is no single best strategy for every workload. Blocking is generally suited to long, indeterminate waits or busy systems. Spinning is only worth considering when wait times are very short and predictable, wakeup latency is critical, and the CPU still has spare cores to run the signaling thread.
 
-Java cung cấp các primitive đồng bộ để chờ chặn và từ Java 9 có `Thread.onSpinWait()` làm gợi ý cho vòng spin. Phương thức này không tự đồng bộ dữ liệu, không nhường CPU như `yield()` và cũng không đưa thread vào trạng thái chờ chặn.
+Java provides synchronization primitives for blocking and, since Java 9, `Thread.onSpinWait()` as a hint for spin loops. This method does not synchronize data on its own, does not yield the CPU like `yield()`, and does not put a thread into a blocking wait state.
 
-## 1. Hai chiến lược chờ
+## 1. Two Waiting Strategies
 
-### Chờ chặn
+### Blocking
 
-Thread gọi một API chờ. Khi điều kiện chưa thỏa, API không tiếp tục chạy vòng lặp kiểm tra trong Java code. Thread có thể bị park hoặc chờ trên cơ chế đồng bộ của JVM/hệ điều hành.
+A thread invokes a waiting API. When the condition is not satisfied, the API does not keep running a polling loop in Java code. The thread may be parked or wait on a JVM/OS synchronization mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 BlockingQueue<Job> queue = new ArrayBlockingQueue<>(100);
 Job job = queue.take();
 ~~~
 
-Nếu queue rỗng, `take()` chờ cho tới khi có phần tử hoặc thread bị interrupt. Trong thời gian chờ, thread không liên tục đọc queue để kiểm tra.
+If the queue is empty, `take()` waits until an element arrives or the thread is interrupted. While waiting, the thread does not repeatedly poll the queue.
 
-Ưu điểm:
+Advantages:
 
-- Không đốt CPU liên tục khi chờ lâu.
-- Phù hợp với thời gian chờ không xác định hoặc phụ thuộc I/O, người dùng, mạng và công việc khác.
-- Cho phép scheduler dùng CPU cho thread đang có việc.
-- Thường giúp tăng thông lượng tổng thể khi số thread chờ lớn.
+- Does not burn CPU continuously during long waits.
+- Fits indeterminate wait durations or waits depending on I/O, users, network, and other work.
+- Lets the scheduler use the CPU for threads that have work to do.
+- Often improves overall throughput when the number of waiting threads is large.
 
-Chi phí:
+Costs:
 
-- Đánh thức thread có độ trễ do scheduler, runtime và cơ chế đồng bộ.
-- Chuyển trạng thái runnable/blocked có thể phát sinh chi phí lập lịch và chuyển ngữ cảnh.
-- Khi sự kiện đến cực nhanh, chi phí park rồi unpark có thể lớn hơn thời gian thực sự cần chờ.
+- Waking a thread incurs latency from the scheduler, runtime, and synchronization mechanism.
+- Transitions between runnable and blocked states can incur scheduling and context-switch overhead.
+- When events arrive extremely quickly, the cost of parking and unparking may exceed the actual wait duration.
 
-Không nên hiểu rằng mọi lần chờ chặn đều nhất thiết gây một system call hoặc context switch ngay lập tức. Chi tiết phụ thuộc JVM, hệ điều hành, primitive và trạng thái scheduler.
+Do not assume every blocking wait necessarily triggers an immediate system call or context switch. Details depend on the JVM, operating system, primitive, and scheduler state.
 
-### Chờ bận (spin)
+### Busy-Waiting (Spinning)
 
-Thread liên tục kiểm tra một điều kiện cho tới khi điều kiện đúng:
+A thread repeatedly checks a condition until the condition becomes true:
 
 ~~~java
 while (!ready) {
@@ -49,43 +49,43 @@ while (!ready) {
 }
 ~~~
 
-Thread vẫn chạy và tiêu thụ CPU trong vòng lặp. Khi điều kiện thay đổi, nó có thể nhận biết ngay ở lần đọc kế tiếp mà không cần chờ scheduler đánh thức.
+The thread keeps running and consuming CPU inside the loop. When the condition changes, it can detect it on the very next read without waiting for the scheduler to wake it.
 
-Ưu điểm:
+Advantages:
 
-- Có thể giảm độ trễ khi thời gian chờ rất ngắn.
-- Tránh chi phí park/unpark nếu điều kiện thay đổi gần như tức thời.
-- Có thể phù hợp với một số cấu trúc đồng bộ mức thấp, nơi thread giữ CPU trong một khoảng rất ngắn.
+- Can reduce latency when wait times are very short.
+- Avoids park/unpark overhead if the condition changes almost instantaneously.
+- Can fit certain low-level synchronization structures where threads hold the CPU for a very brief duration.
 
-Chi phí và rủi ro:
+Costs and risks:
 
-- Dùng CPU liên tục dù không có công việc hữu ích.
-- Có thể làm thread producer chậm hơn nếu spin chiếm lõi CPU mà producer cần.
-- Khi có nhiều thread spin, CPU contention làm tăng độ trễ của cả hệ thống.
-- Tăng điện năng, nhiệt và tải trong môi trường container/VM.
-- Không phù hợp với chờ lâu, chờ I/O hoặc điều kiện có thời điểm hoàn tất không dự đoán được.
+- Consumes CPU continuously while performing no useful work.
+- Can slow down the producer thread if spinning occupies a CPU core the producer needs.
+- When many threads spin, CPU contention increases latency across the whole system.
+- Increases power usage, heat, and load in container/VM environments.
+- Unsuitable for long waits, I/O waits, or conditions with unpredictable completion times.
 
-Spin không làm điều kiện xảy ra nhanh hơn. Nó chỉ đổi chi phí chờ từ thời gian ngủ/lập lịch sang thời gian CPU.
+Spinning does not make a condition occur sooner. It merely shifts waiting cost from sleep/scheduling time to CPU time.
 
-## 2. Thread.onSpinWait() có tác dụng gì?
+## 2. What Does Thread.onSpinWait() Do?
 
-Java 9 bổ sung:
+Java 9 added:
 
 ~~~java
 Thread.onSpinWait();
 ~~~
 
-Đây là một gợi ý cho runtime và processor rằng thread hiện tại đang ở trong vòng lặp spin. JVM có thể ánh xạ gợi ý này thành chỉ thị phù hợp với kiến trúc CPU hoặc tối ưu cho mẫu chờ bận.
+This is a hint to the runtime and processor that the current thread is inside a spin loop. The JVM can map this hint to an instruction suited to the CPU architecture or optimize for a busy-wait pattern.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Phương thức không có bảo đảm rằng thread sẽ yield, sleep, park hoặc nhường CPU cho thread khác.
-- Phương thức không tạo quan hệ happens-before và không cung cấp memory visibility.
-- Gọi hay không gọi phương thức không được làm thay đổi tính đúng đắn của thuật toán.
-- Có thể gọi trong vòng spin nhiều lần; nếu runtime không có tối ưu phù hợp, lời gọi vẫn có thể không tạo hiệu ứng đáng kể.
-- Chỉ dùng khi đã chọn chiến lược spin; không biến một vòng lặp chờ dài thành thiết kế hiệu quả.
+- The method does not guarantee the thread will yield, sleep, park, or give up the CPU to another thread.
+- The method does not establish a happens-before relationship and does not provide memory visibility.
+- Calling or not calling the method must not alter the correctness of the algorithm.
+- It can be called repeatedly inside a spin loop; if the runtime lacks a suitable optimization, the call may still have no noticeable effect.
+- Use it only after choosing a spin strategy; it does not turn a long wait loop into an efficient design.
 
-Ví dụ:
+Example:
 
 ~~~java
 while (!ready) {
@@ -93,39 +93,39 @@ while (!ready) {
 }
 ~~~
 
-`onSpinWait()` là hint. Điều kiện `ready` vẫn phải được đọc bằng cơ chế có memory semantics thích hợp, ví dụ volatile, AtomicBoolean hoặc VarHandle access mode.
+`onSpinWait()` is a hint. The `ready` condition must still be read using a mechanism with appropriate memory semantics, such as `volatile`, `AtomicBoolean`, or a `VarHandle` access mode.
 
-## 3. Điều kiện spin phải được công bố an toàn
+## 3. Spin Conditions Must Be Safely Published
 
-Một vòng spin đọc field thường có thể bị tối ưu theo cách không quan sát được thay đổi từ thread khác. Ví dụ sau không an toàn:
+A spin loop reading a plain field can be optimized in ways that never observe changes from another thread. The following example is unsafe:
 
 ~~~java
-boolean ready; // field thường, chia sẻ giữa hai thread
+boolean ready; // plain field shared between two threads
 
 while (!ready) {
     Thread.onSpinWait();
 }
 ~~~
 
-Nếu thread khác ghi ready mà không có quan hệ đồng bộ, chương trình có data race. Thread chờ không được bảo đảm nhìn thấy giá trị mới; compiler có thể tối ưu việc đọc theo quy tắc JMM.
+If another thread writes `ready` without a synchronization relationship, the program has a data race. The waiting thread is not guaranteed to see the new value; the compiler may optimize the read under JMM rules.
 
-Dùng volatile cho cờ đơn giản:
+Use `volatile` for a simple flag:
 
 ~~~java
 private static volatile boolean ready;
 
-// Thread producer
+// Producer thread
 ready = true;
 
-// Thread consumer
+// Consumer thread
 while (!ready) {
     Thread.onSpinWait();
 }
 ~~~
 
-Ghi volatile synchronizes-with lần đọc volatile quan sát giá trị đó. Các thao tác ghi trước lần ghi volatile được công bố cho thread đọc.
+A volatile write synchronizes-with a volatile read observing that value. Writes before the volatile write are published to the reading thread.
 
-Có thể dùng AtomicBoolean:
+You can use `AtomicBoolean`:
 
 ~~~java
 AtomicBoolean ready = new AtomicBoolean();
@@ -134,29 +134,29 @@ while (!ready.get()) {
     Thread.onSpinWait();
 }
 
-// Thread producer
+// Producer thread
 ready.set(true);
 ~~~
 
-Hoặc dùng VarHandle với access mode acquire/release nếu cần giao thức bộ nhớ cấp thấp. Không chọn plain access chỉ vì vòng lặp cần nhanh; tối ưu vi phạm JMM không phải là tối ưu hợp lệ.
+Or use `VarHandle` with acquire/release access modes if a low-level memory protocol is needed. Do not choose plain access just because a loop needs to be fast; optimizations violating the JMM are invalid optimizations.
 
-Cũng cần phân biệt visibility với atomicity. Một volatile flag có thể công bố dữ liệu đã ghi trước nó, nhưng không làm một thao tác compound như `count++` trở thành nguyên tử.
+Also distinguish visibility from atomicity. A volatile flag can publish data written before it, but does not make a compound operation like `count++` atomic.
 
-## 4. Các API chờ chặn thường dùng
+## 4. Commonly Used Blocking APIs
 
-Nên chọn primitive thể hiện trực tiếp điều kiện mà thread cần chờ.
+Choose the primitive that directly expresses the condition the thread must wait on.
 
-| Nhu cầu | API phù hợp | Hành vi |
+| Need | Suitable API | Behavior |
 |---|---|---|
-| Chờ phần tử trong hàng đợi | `BlockingQueue.take()` | Chờ tới khi queue có phần tử |
-| Chờ một điều kiện dưới lock | `Condition.await()` | Nhả lock và chờ tín hiệu, sau đó lấy lại lock |
-| Chờ monitor | `Object.wait()` | Nhả monitor và chờ `notify`/`notifyAll` hoặc điều kiện khác |
-| Chờ một tín hiệu hoàn tất | `CountDownLatch.await()` | Chờ latch về 0 |
-| Chờ permit | `Semaphore.acquire()` | Chờ có permit |
-| Chờ kết quả tác vụ | `Future.get()` | Chờ kết quả hoặc lỗi |
-| Park/unpark mức thấp | `LockSupport.park()` | Park thread cho tới khi được unpark, interrupt hoặc một lần trả về khác |
+| Waiting for an element in a queue | `BlockingQueue.take()` | Waits until the queue has an element |
+| Waiting for a condition under a lock | `Condition.await()` | Releases lock and waits for signal, then reacquires lock |
+| Waiting on a monitor | `Object.wait()` | Releases monitor and waits for `notify`/`notifyAll` or other condition |
+| Waiting for a completion signal | `CountDownLatch.await()` | Waits until the latch reaches 0 |
+| Waiting for a permit | `Semaphore.acquire()` | Waits until a permit is available |
+| Waiting for a task result | `Future.get()` | Waits for result or error |
+| Low-level park/unpark | `LockSupport.park()` | Parks thread until unparked, interrupted, or another return |
 
-Các API blocking thường có cơ chế interrupt. Nếu phương thức ném `InterruptedException`, hãy quyết định rõ tầng gọi sẽ truyền tiếp ngoại lệ hay khôi phục trạng thái interrupt:
+Blocking APIs typically support interruption. If a method throws `InterruptedException`, decide explicitly whether the caller propagates the exception or restores interrupt status:
 
 ~~~java
 try {
@@ -167,11 +167,11 @@ try {
 }
 ~~~
 
-Không nuốt interrupt rồi tiếp tục chờ vô hạn. Interrupt thường được dùng để yêu cầu worker dừng hoặc hủy công việc.
+Do not swallow interrupts and keep waiting indefinitely. Interrupts are commonly used to ask workers to stop or cancel work.
 
-### Chờ condition phải kiểm tra trong vòng lặp
+### Condition Waits Must Check in a Loop
 
-Với `Object.wait()` hoặc `Condition.await()`, luôn kiểm tra lại điều kiện trong vòng lặp:
+With `Object.wait()` or `Condition.await()`, always recheck the condition inside a loop:
 
 ~~~java
 synchronized (lock) {
@@ -182,9 +182,9 @@ synchronized (lock) {
 }
 ~~~
 
-`wait()` có thể trả về do spurious wakeup, notification dành cho nhiều waiter hoặc một tín hiệu không làm điều kiện mong muốn trở thành đúng. Vòng lặp bảo đảm thread chỉ tiếp tục khi predicate thật sự thỏa mãn.
+`wait()` can return due to spurious wakeups, notifications intended for multiple waiters, or a signal that does not make the desired condition true. The loop ensures the thread proceeds only when the predicate truly holds.
 
-Với Condition:
+With `Condition`:
 
 ~~~java
 lock.lock();
@@ -198,28 +198,28 @@ try {
 }
 ~~~
 
-Thread gọi `await()` nhả lock trong lúc chờ và lấy lại lock trước khi phương thức trả về. Bên phát tín hiệu phải cập nhật predicate dưới cùng lock rồi gọi `signal()` hoặc `signalAll()`.
+A thread calling `await()` releases the lock while waiting and reacquires it before the method returns. The signaling side must update the predicate under the same lock and then call `signal()` or `signalAll()`.
 
-### Không dùng sleep hoặc yield làm cơ chế đồng bộ
+### Do Not Use sleep or yield as a Synchronization Mechanism
 
-- `Thread.sleep()` tạm dừng thread trong một khoảng thời gian; nó không nhả monitor đang giữ và không tạo happens-before với thread khác.
-- `Thread.yield()` chỉ là gợi ý cho scheduler. Scheduler có thể bỏ qua gợi ý này.
-- Polling bằng `sleep()` có thể tăng độ trễ vì thread chỉ kiểm tra lại sau khoảng ngủ; polling vẫn cần cơ chế visibility đúng.
+- `Thread.sleep()` suspends the thread for a duration; it does not release held monitors and creates no happens-before relationship with other threads.
+- `Thread.yield()` is only a hint to the scheduler. The scheduler may ignore this hint.
+- Polling with `sleep()` can increase latency because the thread only rechecks after the sleep interval; polling still requires a proper visibility mechanism.
 
-Nếu có thể biểu diễn sự kiện bằng queue, latch, semaphore hoặc condition, hãy dùng primitive đó thay cho đoán thời gian bằng sleep.
+If an event can be expressed via a queue, latch, semaphore, or condition, use that primitive instead of guessing timings with `sleep`.
 
-## 5. Khi nào chọn blocking?
+## 5. When to Choose Blocking?
 
-Ưu tiên blocking khi:
+Prefer blocking when:
 
-- Thời gian chờ có thể kéo dài hoặc không dự đoán được.
-- Thread chờ thường xuyên hơn thread tạo tín hiệu.
-- Ứng dụng có nhiều thread chờ cùng lúc.
-- CPU đã bận hoặc cần dành lõi cho producer, request handler và công việc hữu ích.
-- Chờ I/O, dữ liệu từ queue, kết quả tác vụ hoặc tín hiệu từ người dùng.
-- Tiết kiệm CPU, điện năng và thông lượng tổng thể quan trọng hơn vài microsecond độ trễ đánh thức.
+- Wait durations can be long or unpredictable.
+- Waiting threads outnumber signaling threads.
+- The application has many threads waiting simultaneously.
+- The CPU is already busy or cores must be reserved for producers, request handlers, and useful work.
+- Waiting on I/O, data from a queue, task results, or user input.
+- Saving CPU, power, and overall throughput matters more than a few microseconds of wakeup latency.
 
-Ví dụ producer-consumer:
+Producer-consumer example:
 
 ~~~java
 BlockingQueue<Task> tasks = new ArrayBlockingQueue<>(256);
@@ -234,23 +234,23 @@ while (!Thread.currentThread().isInterrupted()) {
 tasks.put(nextTask);
 ~~~
 
-Queue tự điều phối việc chờ khi rỗng và áp lực ngược khi đầy. Producer có thể bị chặn ở `put()` khi queue đạt capacity, nhờ đó tốc độ gửi không vượt mãi khả năng tiêu thụ.
+The queue coordinates waiting when empty and backpressure when full. The producer can block at `put()` when the queue reaches capacity, preventing submission rate from outpacing consumption indefinitely.
 
-Với I/O, thường nên dùng API blocking phù hợp hoặc API bất đồng bộ. Không spin liên tục chờ socket, file hoặc phản hồi mạng: thời gian chờ có thể kéo dài nhiều bậc độ lớn so với chu kỳ CPU.
+For I/O, generally use appropriate blocking APIs or asynchronous APIs. Do not spin continuously waiting on sockets, files, or network responses: wait times can be orders of magnitude longer than CPU cycles.
 
-## 6. Khi nào cân nhắc busy waiting?
+## 6. When to Consider Busy-Waiting?
 
-Spin chỉ đáng cân nhắc khi phần lớn điều kiện sau đúng:
+Spinning is only worth considering when most of the following hold:
 
-- Thời gian chờ thường rất ngắn và có phân bố đo được.
-- Độ trễ đánh thức quan trọng hơn chi phí CPU.
-- Thread producer có thể chạy song song trên lõi khác.
-- Số thread spin nhỏ và được kiểm soát.
-- Điều kiện được đọc bằng volatile, atomic hoặc VarHandle với memory ordering đúng.
-- Vòng spin có đường thoát rõ ràng, kể cả interrupt hoặc timeout nếu cần.
-- Benchmark trên phần cứng và tải gần production cho thấy lợi ích thực.
+- Wait times are usually very short with a measurable distribution.
+- Wakeup latency matters more than CPU cost.
+- The producer thread can run concurrently on a different core.
+- The number of spinning threads is small and bounded.
+- The condition is read via `volatile`, atomic, or `VarHandle` with proper memory ordering.
+- The spin loop has a clear exit path, including interrupt or timeout if needed.
+- Benchmarks on production-like hardware and load demonstrate real benefit.
 
-Ví dụ một cờ báo sẵn sàng cho thao tác rất ngắn:
+Example of a readiness flag for a very short operation:
 
 ~~~java
 private static volatile boolean ready;
@@ -265,26 +265,26 @@ static void awaitReady() {
 }
 ~~~
 
-Nếu thời gian chờ kéo dài hơn dự kiến, vòng spin vẫn tiếp tục tiêu thụ CPU. Bản thân `onSpinWait()` không tự chuyển sang blocking.
+If the wait lasts longer than expected, the spin loop continues consuming CPU. `onSpinWait()` itself does not automatically switch to blocking.
 
-Không nên dùng spin chỉ vì muốn tránh synchronized. Lock hiện đại thường có tối ưu nội bộ; tự viết spin lock có thể kém công bằng, gây starvation và khó xử lý cancellation.
+Do not use spinning merely to avoid `synchronized`. Modern locks have internal optimizations; hand-written spin locks can be unfair, cause starvation, and make cancellation hard to handle.
 
-## 7. Chờ bận, chờ chặn và chiến lược lai
+## 7. Busy-Waiting, Blocking, and Hybrid Strategies
 
-Trong một số tải rất nhạy độ trễ, có thể spin trong một khoảng ngắn rồi chuyển sang blocking. Ý tưởng:
+In some very latency-sensitive workloads, you can spin briefly and then fall back to blocking. The idea:
 
-1. Thử kiểm tra condition một số lần giới hạn.
-2. Nếu condition đã đúng, tiếp tục ngay.
-3. Nếu vẫn chưa đúng, đăng ký chờ bằng primitive phù hợp.
-4. Sau khi được đánh thức, kiểm tra lại condition trong vòng lặp.
+1. Check the condition a bounded number of times.
+2. If the condition is already true, proceed immediately.
+3. If still false, register to wait using an appropriate primitive.
+4. After waking up, recheck the condition in a loop.
 
-Chiến lược lai chỉ có ích nếu phần lớn sự kiện đến trong khoảng spin ngắn và phần còn lại được xử lý bằng blocking an toàn. Nó phức tạp hơn vì phải tránh race giữa lần kiểm tra cuối và thời điểm đăng ký chờ.
+A hybrid strategy helps only if most events arrive during the short spin window and the rest are handled safely by blocking. It is more complex because you must avoid races between the final check and registering to wait.
 
-Không tự ghép spin và park bằng một protocol thiếu đồng bộ. Các cấu trúc đồng bộ của JDK thường đã xử lý các cuộc đua này. Nếu cần một thuật toán lai mức thấp, hãy dựa vào primitive có hợp đồng rõ ràng và kiểm thử concurrency chuyên biệt.
+Do not combine spinning and parking using an unsynchronized protocol. JDK synchronizers already handle these races. If a low-level hybrid algorithm is required, build on primitives with clear contracts and dedicated concurrency tests.
 
-### Bounded spin
+### Bounded Spin
 
-Nếu tự viết một vòng spin, đặt giới hạn rõ ràng:
+If writing a spin loop yourself, set an explicit bound:
 
 ~~~java
 for (int attempt = 0; attempt < MAX_SPINS; attempt++) {
@@ -294,68 +294,68 @@ for (int attempt = 0; attempt < MAX_SPINS; attempt++) {
     Thread.onSpinWait();
 }
 
-// Sau giới hạn, chuyển sang cơ chế chờ đã đồng bộ.
+// After the limit, transition to a synchronized waiting mechanism.
 awaitWithCondition();
 ~~~
 
-Đây chỉ là phác thảo: `awaitWithCondition()` phải phối hợp đúng với producer để không bỏ lỡ tín hiệu giữa lần kiểm tra cuối và lúc bắt đầu chờ. Không thể thay thế phần đồng bộ đó bằng một lời gọi sleep tùy ý.
+This is only a sketch: `awaitWithCondition()` must coordinate properly with the producer so no signal is missed between the last check and the start of waiting. That synchronization cannot be replaced by an arbitrary `sleep` call.
 
-## 8. Tác động của tải CPU và số lõi
+## 8. Impact of CPU Load and Core Count
 
-Cùng một vòng spin có thể tốt trên máy nhàn rỗi nhưng rất xấu khi CPU bão hòa.
+The same spin loop can perform well on an idle machine yet poorly when CPUs are saturated.
 
-### CPU còn lõi rảnh
+### CPU Has Spare Cores
 
-Nếu consumer spin trên một lõi và producer chạy trên lõi khác, producer có thể cập nhật condition mà không bị consumer lấy mất thời gian CPU của nó. Khi đó spin ngắn có thể giảm độ trễ nhận biết.
+If the consumer spins on one core while the producer runs on another core, the producer can update the condition without losing CPU time to the consumer. In that case, a short spin can reduce observed latency.
 
-### CPU chỉ có một lõi hoặc bị oversubscribe
+### Single-Core or Oversubscribed CPU
 
-Nếu consumer spin chiếm CPU, producer có thể không được scheduler chạy đủ sớm để cập nhật condition. Consumer vừa đốt CPU vừa trì hoãn chính sự kiện mà nó đang chờ.
+If the spinning consumer hogs the CPU, the producer may not get scheduled promptly enough to update the condition. The consumer burns CPU while delaying the very event it is waiting for.
 
-Trong container, số CPU được cấp có thể thấp hơn số logical processor của máy host. Trong VM, thời gian CPU có thể bị chia sẻ với workload khác. Không nên dựa vào số lõi vật lý nhìn thấy bên ngoài môi trường triển khai.
+In containers, allocated CPU quota may be lower than the host machine's logical processor count. In VMs, CPU time may be shared with other workloads. Do not rely on the physical core count visible outside the deployment environment.
 
-### Nhiều consumer cùng spin
+### Multiple Consumers Spinning Together
 
-Nhiều vòng lặp spin tạo áp lực lên cache coherence và memory subsystem. Nếu tất cả cùng đọc một biến được ghi thường xuyên, việc truyền cache line có thể làm producer và consumer chậm hơn.
+Multiple spin loops put pressure on cache coherence and the memory subsystem. If all read a frequently written variable, cache-line transfers can slow down both producer and consumers.
 
-Cần đo cả CPU utilization, throughput và latency; chỉ nhìn thời gian phản hồi của một thread có thể che giấu chi phí hệ thống.
+Measure CPU utilization, throughput, and latency together; looking only at one thread's response time can hide system-wide cost.
 
-## 9. Công bằng, starvation và cancellation
+## 9. Fairness, Starvation, and Cancellation
 
-Spin không tự tạo fairness. Thread có ưu tiên cao hoặc được scheduler cấp CPU nhiều hơn có thể tiếp tục chạy, trong khi thread tạo tín hiệu bị trì hoãn. Một vòng spin không có timeout cũng có thể chạy mãi nếu producer lỗi hoặc sự kiện không bao giờ đến.
+Spinning does not provide fairness on its own. High-priority threads or threads given more CPU by the scheduler can keep running while the signaling thread is delayed. A spin loop without a timeout can also run forever if the producer fails or the event never arrives.
 
-Đối với mọi cơ chế chờ, cần xác định:
+For every waiting mechanism, specify:
 
-- Điều kiện nào kết thúc chờ.
-- Có deadline hoặc timeout hay không.
-- Thread có thể bị interrupt/cancel không.
-- Khi producer kết thúc mà không phát tín hiệu, waiter được giải phóng thế nào.
-- Có giữ lock hoặc tài nguyên cần thiết cho producer trong lúc chờ không.
+- Which condition ends the wait.
+- Whether there is a deadline or timeout.
+- Whether the thread can be interrupted or cancelled.
+- How waiters are released if the producer terminates without signaling.
+- Whether any lock or resource needed by the producer is held while waiting.
 
-Với blocking API, xử lý `InterruptedException` đúng cách. Với spin, tự kiểm tra `Thread.currentThread().isInterrupted()` hoặc một cancellation flag có visibility phù hợp. `Thread.onSpinWait()` không kiểm tra interrupt thay cho ứng dụng.
+With blocking APIs, handle `InterruptedException` properly. With spinning, check `Thread.currentThread().isInterrupted()` or a cancellation flag with proper visibility yourself. `Thread.onSpinWait()` does not check for interrupts on the application's behalf.
 
-Không spin trong khi giữ một lock mà thread tạo tín hiệu cần lấy. Đây là cách dễ tự tạo deadlock hoặc starvation.
+Do not spin while holding a lock that the signaling thread needs to acquire. That is an easy way to cause deadlock or starvation.
 
-## 10. Đo lường trước khi chọn
+## 10. Measure Before Choosing
 
-Không chọn chiến lược chỉ dựa trên một lần chạy thử. So sánh bằng benchmark phù hợp với workload thực tế:
+Do not pick a strategy based on a single trial run. Compare using benchmarks representative of actual workloads:
 
-- **Wait duration:** phân bố thời gian từ lúc bắt đầu chờ đến khi condition đúng.
-- **Latency:** đặc biệt p95, p99 và tail latency.
-- **CPU utilization:** CPU time tiêu thụ trong lúc chờ.
-- **Throughput:** số công việc hoàn tất trên giây.
-- **Context switches và scheduling delay:** chi phí đánh thức và chờ được chạy.
-- **Power/thermal:** quan trọng với máy chủ mật độ cao, laptop và thiết bị nhúng.
-- **Contention:** số thread cùng chờ hoặc cùng cập nhật condition.
+- **Wait duration:** distribution of time from wait start until the condition holds.
+- **Latency:** especially p95, p99, and tail latency.
+- **CPU utilization:** CPU time consumed while waiting.
+- **Throughput:** work items completed per second.
+- **Context switches and scheduling delay:** cost of waking up and waiting to run.
+- **Power/thermal:** important on dense servers, laptops, and embedded devices.
+- **Contention:** number of threads simultaneously waiting or updating the condition.
 
-Dùng JMH hoặc một harness benchmark được kiểm soát để đo microbenchmark; sau đó xác nhận trong môi trường tích hợp với tải, CPU quota và số subscriber/thread thực tế. Tránh kết luận từ benchmark chỉ đo một thread trên máy rảnh.
+Use JMH or a controlled benchmark harness for microbenchmarks; then validate in an integration environment with realistic load, CPU quotas, and subscriber/thread counts. Avoid drawing conclusions from benchmarks measuring a single thread on an idle machine.
 
-## 11. Ví dụ Java chạy được: BlockingQueue và spin với volatile
+## 11. Runnable Java Example: BlockingQueue and Volatile Spin
 
-Chương trình sau minh họa hai kiểu chờ độc lập:
+The program below illustrates two independent waiting styles:
 
-- Consumer dùng `BlockingQueue.take()` để chờ một công việc.
-- Consumer khác spin trên cờ volatile; producer công bố payload trước khi đặt cờ. `Thread.onSpinWait()` chỉ là hint cho vòng spin.
+- A consumer uses `BlockingQueue.take()` to wait for a job.
+- Another consumer spins on a volatile flag; the producer publishes `payload` before setting the flag. `Thread.onSpinWait()` is only a hint for the spin loop.
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -404,49 +404,49 @@ public class WaitStrategyExample {
 }
 ~~~
 
-Lưu trong tệp `WaitStrategyExample.java`, biên dịch và chạy với Java 17 trở lên:
+Save in `WaitStrategyExample.java`, compile, and run with Java 17 or later:
 
 ~~~shell
 javac --release 17 -Xlint:all WaitStrategyExample.java
 java WaitStrategyExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 blocking received=job
 spin received=42
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Consumer đầu gọi `take()`. Nếu queue rỗng, nó chờ chặn cho tới khi producer đưa job vào queue.
-2. Consumer thứ hai đọc volatile `ready` liên tục. Trong lúc cờ false, `onSpinWait()` gợi ý runtime/CPU tối ưu vòng spin.
-3. Producer ghi payload trước rồi ghi volatile `ready = true`.
-4. Khi consumer đọc được true, volatile write/read tạo quan hệ synchronizes-with. Vì vậy, nó nhìn thấy payload bằng 42 dù payload là field thường.
-5. `join()` giúp main chờ cả hai thread kết thúc trước khi chương trình thoát.
+1. The first consumer calls `take()`. If the queue is empty, it blocks until the producer puts a job into the queue.
+2. The second consumer repeatedly reads the volatile `ready`. While the flag is false, `onSpinWait()` hints to the runtime/CPU to optimize the spin loop.
+3. The producer writes `payload` first and then writes volatile `ready = true`.
+4. When the consumer reads `true`, the volatile write/read establishes a synchronizes-with relationship. Thus, it sees `payload` equal to `42` even though `payload` is an ordinary field.
+5. `join()` makes `main` wait for both threads to terminate before the program exits.
 
-Ví dụ minh họa tính đúng đắn và cú pháp API; nó không chứng minh spin nhanh hơn blocking. Muốn so sánh hiệu năng, cần benchmark riêng với thời gian chờ, tải CPU và phần cứng phù hợp.
+This example demonstrates correctness and API syntax; it does not prove that spinning is faster than blocking. Comparing performance requires separate benchmarks with appropriate wait durations, CPU loads, and hardware.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Spin trên field thường được chia sẻ:** có data race và không bảo đảm nhìn thấy cập nhật; dùng volatile, atomic hoặc VarHandle.
-- **Cho rằng onSpinWait nhường CPU:** đây chỉ là hint, không phải yield, sleep hay park.
-- **Spin cho thời gian chờ không xác định:** CPU có thể bị tiêu thụ vô ích trong thời gian dài.
-- **Dùng sleep để thay thế tín hiệu:** sleep tạo độ trễ polling và không tự tạo happens-before.
-- **Dùng yield để chờ điều kiện:** scheduler có thể bỏ qua yield; không có bảo đảm waiter sẽ được đánh thức đúng lúc.
-- **Giữ lock trong lúc spin:** có thể ngăn producer lấy lock để cập nhật condition.
-- **Quên interrupt hoặc timeout:** vòng spin có thể chạy mãi khi sự kiện không bao giờ đến.
-- **Giả định volatile làm thao tác compound nguyên tử:** volatile bảo đảm visibility/ordering, không tự làm count++ nguyên tử.
-- **Dùng spin trên máy CPU bão hòa:** consumer có thể tranh CPU với producer và làm cả hai chậm hơn.
-- **Tăng số thread spin để giảm latency:** oversubscription có thể tăng contention, scheduling delay và tail latency.
-- **Dùng một benchmark nhỏ làm kết luận production:** cần đo trên tải, CPU quota và phần cứng gần môi trường thật.
-- **Tự viết hybrid wait thiếu protocol:** có thể bỏ lỡ tín hiệu giữa lần kiểm tra condition và lúc đăng ký blocking; dùng primitive JDK hoặc chứng minh đầy đủ thuật toán.
+- **Spinning on a plain shared field:** creates a data race and does not guarantee seeing updates; use `volatile`, atomics, or `VarHandle`.
+- **Thinking `onSpinWait` yields the CPU:** it is only a hint, not `yield`, `sleep`, or `park`.
+- **Spinning for indeterminate wait times:** CPU may be wasted over long periods.
+- **Using `sleep` to replace signals:** `sleep` adds polling latency and creates no happens-before relationship.
+- **Using `yield` to wait for a condition:** the scheduler may ignore `yield`; there is no guarantee the waiter will wake promptly.
+- **Holding a lock while spinning:** can prevent the producer from acquiring the lock to update the condition.
+- **Forgetting interrupts or timeouts:** spin loops can run forever when the event never arrives.
+- **Assuming `volatile` makes compound operations atomic:** `volatile` guarantees visibility/ordering, not automatic atomicity for `count++`.
+- **Spinning on a saturated CPU:** consumers can contend for CPU with producers and slow both down.
+- **Adding more spinning threads to reduce latency:** oversubscription can increase contention, scheduling delay, and tail latency.
+- **Using a tiny benchmark for production conclusions:** measure on production-like loads, CPU quotas, and hardware.
+- **Hand-rolling a hybrid wait without a protocol:** can miss signals between checking the condition and registering to block; use JDK primitives or fully prove the algorithm.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Thread — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html): `onSpinWait`, sleep, yield, interrupt, start và join.
-- [BlockingQueue — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/BlockingQueue.html): các thao tác chờ chặn và memory consistency effects.
-- [LockSupport — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): park/unpark và các lưu ý về spurious return.
-- [JEP 285: Spin-Wait Hints](https://openjdk.org/jeps/285): mục tiêu và thiết kế của Thread.onSpinWait trong Java 9.
-- [Java Language Specification — Chapter 17](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): Java Memory Model, volatile và happens-before.
+- [Thread — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html): `onSpinWait`, `sleep`, `yield`, `interrupt`, `start`, and `join`.
+- [BlockingQueue — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/BlockingQueue.html): blocking wait operations and memory consistency effects.
+- [LockSupport — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): `park`/`unpark` and notes on spurious returns.
+- [JEP 285: Spin-Wait Hints](https://openjdk.org/jeps/285): goals and design of `Thread.onSpinWait` in Java 9.
+- [Java Language Specification — Chapter 17](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): Java Memory Model, `volatile`, and happens-before.

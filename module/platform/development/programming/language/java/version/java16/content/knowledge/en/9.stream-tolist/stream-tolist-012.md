@@ -1,20 +1,20 @@
-# Không phụ thuộc lớp triển khai cụ thể của danh sách kết quả
+# Do Not Depend on a Specific Implementation Class of the Resulting List
 
-`Stream.toList()` trả về kiểu `List<T>` không sửa đổi được. Hợp đồng API không cam kết object kết quả là `ArrayList`, `LinkedList` hay bất kỳ lớp triển khai cụ thể nào. Vì vậy, hãy sử dụng kết quả thông qua interface `List` và dựa vào những hành vi được Java API bảo đảm.
+`Stream.toList()` returns an unmodifiable `List<T>`. The API contract does not promise that the resulting object is an `ArrayList`, `LinkedList`, or any particular implementation class. Therefore, use the result through the `List` interface and rely only on behaviors guaranteed by the Java API.
 
-Nếu chương trình thật sự cần một implementation cụ thể, chẳng hạn `ArrayList` mutable để thêm, xóa hoặc truy cập theo chỉ số thường xuyên, hãy yêu cầu loại collection đó ngay khi thu thập bằng `Collectors.toCollection(ArrayList::new)`. Không ép kiểu kết quả của `toList()` hoặc kiểm tra tên lớp nội bộ để điều khiển logic.
+If the program genuinely needs a concrete implementation—such as a mutable `ArrayList` for frequent additions, removals, or indexed access—request that collection type right at collection time using `Collectors.toCollection(ArrayList::new)`. Do not cast the result of `toList()` or inspect internal class names to control logic.
 
-## 1. Hợp đồng công khai là `List<T>`, không phải `ArrayList<T>`
+## 1. The public contract is `List<T>`, not `ArrayList<T>`
 
-Chữ ký của `Stream.toList()` là:
+The signature of `Stream.toList()` is:
 
 ```java
 default List<T> toList()
 ```
 
-Kiểu trả về công khai là `List<T>`. Javadoc quy định danh sách kết quả không sửa đổi được, nhưng không chỉ định lớp triển khai. Điều này cho phép JDK lựa chọn cách biểu diễn nội bộ phù hợp với pipeline, nguồn dữ liệu và các tối ưu hóa của từng phiên bản.
+The public return type is `List<T>`. The Javadoc specifies that the resulting list is unmodifiable, but does not specify an implementation class. This allows the JDK to choose an internal representation suited to the pipeline, data source, and optimizations of each version.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -28,13 +28,13 @@ System.out.println(names.get(0)); // An
 System.out.println(names.size()); // 3
 ```
 
-Đoạn mã chỉ sử dụng các thao tác mà interface `List` cung cấp. Đây là cách dùng ổn định vì chương trình phụ thuộc vào hợp đồng công khai thay vì chi tiết triển khai của một JDK cụ thể.
+This code only uses operations provided by the `List` interface. This is a stable usage pattern because the program depends on the public contract rather than implementation details of a particular JDK.
 
-Không nên suy luận rằng vì một phiên bản JDK hiện tại trả về một lớp nội bộ nào đó thì mọi phiên bản Java hoặc mọi implementation của Stream đều phải trả về cùng lớp đó.
+Do not infer that because one current JDK version returns a certain internal class, every Java version or every Stream implementation must return that same class.
 
-## 2. Không ép kiểu kết quả thành `ArrayList`
+## 2. Do not cast the result to `ArrayList`
 
-Đoạn mã sau không an toàn:
+The following code is unsafe:
 
 ```java
 import java.util.ArrayList;
@@ -43,14 +43,14 @@ import java.util.List;
 List<String> names = List.of("An", "Bình", "Chi").stream().toList();
 
 ArrayList<String> editableNames = (ArrayList<String>) names;
-// Có thể ném ClassCastException khi chạy
+// May throw ClassCastException at runtime
 ```
 
-Compiler cho phép cast từ `List<String>` sang `ArrayList<String>` vì hai kiểu có quan hệ kế thừa/interface phù hợp để thực hiện phép kiểm tra lúc chạy. Tuy nhiên, object thực tế được trả về không được API cam kết là `ArrayList`. Nếu lớp thực tế không phải `ArrayList`, cast sẽ ném `ClassCastException`.
+The compiler allows casting from `List<String>` to `ArrayList<String>` because the two types have a compatible inheritance/interface relationship for a runtime check. However, the actual object returned is not guaranteed by the API to be an `ArrayList`. If the runtime class is not `ArrayList`, the cast throws `ClassCastException`.
 
-Ngay cả khi phép cast tình cờ chạy được trên một JDK, đoạn mã vẫn phụ thuộc vào implementation detail. Thay đổi JDK, cách tối ưu pipeline hoặc implementation Stream có thể làm giả định đó không còn đúng.
+Even if the cast happens to succeed on one JDK, the code still depends on an implementation detail. Changing JDKs, pipeline optimizations, or Stream implementations can invalidate that assumption.
 
-Hãy giữ kiểu khai báo là `List<T>` nếu chương trình chỉ cần hợp đồng `List`:
+Keep the declared type as `List<T>` if the program only needs the `List` contract:
 
 ```java
 import java.util.List;
@@ -60,11 +60,11 @@ List<String> source = List.of("An", "Bình", "Chi");
 List<String> names = source.stream().toList();
 ```
 
-Nếu cần `ArrayList`, hãy tạo `ArrayList` một cách tường minh như phần 6.
+If an `ArrayList` is needed, create an `ArrayList` explicitly as shown in section 6.
 
-## 3. Không dùng tên lớp hoặc `getClass()` để quyết định nghiệp vụ
+## 3. Do not use class names or `getClass()` for business decisions
 
-Không nên viết logic phụ thuộc vào tên lớp nội bộ hoặc lớp thực tế của danh sách:
+Do not write logic depending on the internal class name or runtime class of the list:
 
 ```java
 import java.util.List;
@@ -73,18 +73,18 @@ List<String> source = List.of("An", "Bình", "Chi");
 
 List<String> names = source.stream().toList();
 
-// Không dùng các điều kiện kiểu này để quyết định cách xử lý:
+// Do not use conditions like these to decide processing logic:
 // if (names instanceof ArrayList<?>) { ... }
 // if (names.getClass().getName().contains("Immutable")) { ... }
 ```
 
-Những kiểm tra đó không diễn đạt yêu cầu nghiệp vụ. Chúng chỉ nhận diện một implementation cụ thể hoặc một tên lớp có thể thay đổi. Nếu cần danh sách mutable, hãy yêu cầu mutable collection ngay từ nơi tạo ra nó. Nếu cần danh sách không sửa đổi được, hãy dựa vào hợp đồng của API đã chọn.
+Such checks do not express business requirements. They merely identify a specific implementation or a class name that may change. If a mutable list is needed, request a mutable collection right where it is created. If an unmodifiable list is needed, rely on the contract of the chosen API.
 
-Trong trường hợp hiếm hoi chương trình thực sự cần một đặc tính bổ sung, hãy thể hiện đặc tính đó qua kiểu hoặc hợp đồng phù hợp. Ví dụ, `RandomAccess` là marker interface dành cho các danh sách hỗ trợ truy cập ngẫu nhiên hiệu quả; `List` nói chung không cam kết mọi implementation có cùng đặc tính hiệu năng. Nếu thuật toán phụ thuộc mạnh vào truy cập theo chỉ số, chọn `ArrayList` tường minh hoặc thiết kế lại thuật toán theo yêu cầu dữ liệu.
+In the rare case where the program genuinely needs an additional property, express that property through an appropriate type or contract. For example, `RandomAccess` is a marker interface for lists supporting efficient random access; `List` in general does not promise that every implementation shares the same performance profile. If an algorithm relies heavily on indexed access, explicitly choose `ArrayList` or redesign the algorithm for the data requirements.
 
-## 4. Dùng interface trong biến, tham số và kiểu trả về
+## 4. Use interfaces in variables, parameters, and return types
 
-Khi không cần implementation cụ thể, nên khai báo theo interface:
+When a concrete implementation is not needed, declare using the interface:
 
 ```java
 import java.util.List;
@@ -99,37 +99,37 @@ class NameService {
 }
 ```
 
-Phương thức công bố rằng kết quả là `List<String>`. Người gọi có thể đọc, duyệt, lấy kích thước hoặc tạo stream tiếp theo mà không cần biết lớp triển khai.
+The method advertises that the result is `List<String>`. Callers can read, iterate, get the size, or create subsequent streams without knowing the implementation class.
 
-Việc dùng interface giúp giảm phụ thuộc giữa các thành phần:
+Using interfaces reduces coupling between components:
 
-- Bên tạo dữ liệu có thể thay đổi cách thu thập hoặc implementation nội bộ mà không buộc caller đổi mã.
-- Bên sử dụng chỉ cần hiểu hợp đồng `List`.
-- Các test có thể kiểm tra nội dung và hành vi được công bố, không phải một tên lớp cụ thể.
-- Mã nguồn ít bị ràng buộc với một phiên bản JDK hoặc một implementation Stream.
+- The data producer can change its collection strategy or internal implementation without forcing callers to change code.
+- Consumers only need to understand the `List` contract.
+- Tests can verify published contents and behavior rather than a specific class name.
+- Source code is less tied to a specific JDK version or Stream implementation.
 
-Nếu API cần trả về collection mutable, hãy ghi rõ điều đó trong Javadoc. Kiểu trả về `List<T>` tự nó không nói lên mutability, nên hợp đồng phương thức cần mô tả phần này.
+If the API needs to return a mutable collection, document that clearly in Javadoc. The return type `List<T>` by itself does not communicate mutability, so the method contract must describe that part.
 
-## 5. Phân biệt hợp đồng `List` với đặc tính của object kết quả
+## 5. Distinguishing the `List` contract from properties of the result object
 
-Không phụ thuộc implementation không có nghĩa mọi hành vi đều không xác định. Những đặc tính được API quy định vẫn có thể được sử dụng:
+Not depending on implementation does not mean every behavior is unspecified. Properties defined by the API can still be relied upon:
 
-| Đặc tính | Có thể dựa vào? | Giải thích |
+| Property | Can be relied on? | Explanation |
 | --- | --- | --- |
-| Kiểu trả về là `List<T>` | Có | Đây là kiểu được công bố trong chữ ký phương thức. |
-| Danh sách không sửa đổi được | Có | Mutator method ném `UnsupportedOperationException`. |
-| Encounter order | Có điều kiện | Nếu stream có encounter order, danh sách giữ thứ tự đó. |
-| Lớp thực tế là `ArrayList` | Không | API không cam kết implementation cụ thể. |
-| Có thể ép kiểu sang `ArrayList` | Không | Phụ thuộc lớp thực tế và có thể ném `ClassCastException`. |
-| Có thể tuần tự hóa | Không được bảo đảm | Không suy ra khả năng serializable từ kiểu `List`. |
-| Identity của object kết quả | Không nên dựa vào | Kết quả có thể là value-based; thao tác phụ thuộc identity không đáng tin cậy. |
-| Tốc độ truy cập chỉ số giống `ArrayList` | Không | `List` không cam kết mọi implementation có cùng đặc tính hiệu năng. |
+| Return type is `List<T>` | Yes | This is the type declared in the method signature. |
+| List is unmodifiable | Yes | Mutator methods throw `UnsupportedOperationException`. |
+| Encounter order | Conditionally | If the stream has an encounter order, the list preserves that order. |
+| Actual class is `ArrayList` | No | The API does not promise a concrete implementation. |
+| Can be cast to `ArrayList` | No | Depends on the runtime class and may throw `ClassCastException`. |
+| Serializable | Not guaranteed | Do not infer serializability from the `List` type. |
+| Identity of result object | Should not rely on | The result may be value-based; identity-dependent operations are unreliable. |
+| Index access speed like `ArrayList` | No | `List` does not guarantee all implementations have the same performance characteristics. |
 
-Các thuộc tính này độc lập với nhau. Chẳng hạn, danh sách có thể không sửa đổi được nhưng vẫn cho phép phần tử `null`; unmodifiable không có nghĩa là lớp triển khai phải là một immutable collection class cụ thể.
+These properties are independent of one another. For example, a list can be unmodifiable yet still allow `null` elements; unmodifiable does not mean the implementation class must be a specific immutable collection class.
 
-## 6. Khi thật sự cần `ArrayList`, hãy tạo đúng loại collection
+## 6. When you genuinely need `ArrayList`, create the right collection type
 
-Nếu yêu cầu của chương trình là có một `ArrayList` mutable, dùng `Collectors.toCollection(ArrayList::new)`:
+If the program requires a mutable `ArrayList`, use `Collectors.toCollection(ArrayList::new)`:
 
 ```java
 import java.util.ArrayList;
@@ -142,13 +142,13 @@ ArrayList<String> names = source.stream()
     .filter(name -> !name.isBlank())
     .collect(Collectors.toCollection(ArrayList::new));
 
-names.add("Dung"); // Hợp lệ
-names.set(0, "Anh"); // Hợp lệ
+names.add("Dung"); // Valid
+names.set(0, "Anh"); // Valid
 ```
 
-Supplier `ArrayList::new` chỉ định rõ implementation cần tạo. Kết quả có kiểu `ArrayList<String>` và có thể sử dụng các đặc tính được `ArrayList` công bố.
+The supplier `ArrayList::new` explicitly specifies the implementation to create. The result has type `ArrayList<String>` and can use the properties published by `ArrayList`.
 
-Nếu đã có danh sách từ `toList()` và muốn tạo một bản làm việc mutable, dùng copy constructor:
+If you already have a list from `toList()` and want to create a mutable working copy, use the copy constructor:
 
 ```java
 import java.util.ArrayList;
@@ -160,16 +160,16 @@ ArrayList<String> editableNames = new ArrayList<>(readOnlyNames);
 editableNames.add("Dung");
 ```
 
-Hai cách khác nhau ở thời điểm tạo collection:
+The two approaches differ in when the collection is created:
 
-- `toCollection(ArrayList::new)` thu thập trực tiếp pipeline vào `ArrayList`.
-- `new ArrayList<>(readOnlyNames)` sao chép một collection đã có thành danh sách mutable mới.
+- `toCollection(ArrayList::new)` collects the pipeline directly into an `ArrayList`.
+- `new ArrayList<>(readOnlyNames)` copies an existing collection into a new mutable list.
 
-Copy constructor chỉ tạo bản sao nông. Nếu phần tử là object mutable, các danh sách vẫn có thể cùng tham chiếu tới object đó.
+The copy constructor only creates a shallow copy. If elements are mutable objects, both lists can still reference those same objects.
 
-## 7. `Collectors.toList()` cũng không bảo đảm `ArrayList`
+## 7. `Collectors.toList()` also does not guarantee `ArrayList`
 
-Không nên xem `Collectors.toList()` là cách thay thế để yêu cầu `ArrayList`. Hợp đồng của collector này không bảo đảm kiểu triển khai, khả năng sửa đổi, khả năng tuần tự hóa hoặc thread-safety của kết quả.
+Do not treat `Collectors.toList()` as an alternative way to request an `ArrayList`. That collector's contract does not guarantee implementation type, mutability, serializability, or thread-safety of the result.
 
 ```java
 import java.util.List;
@@ -181,13 +181,13 @@ List<String> names = source.stream()
     .collect(Collectors.toList());
 ```
 
-Kiểu kết quả vẫn là `List<String>`. Một số implementation JDK có thể thường trả về `ArrayList`, nhưng đó không phải cam kết của API. Nếu code cần dựa vào mutability hoặc lớp collection cụ thể, hãy chọn `toCollection(...)`.
+The result type is still `List<String>`. Some JDK implementations may commonly return `ArrayList`, but that is not an API promise. If code needs to rely on mutability or a specific collection class, choose `toCollection(...)`.
 
-Tương tự, `Stream.toList()` cũng không nên được xem là cách yêu cầu một lớp immutable cụ thể. API chỉ cam kết danh sách không sửa đổi được và các hành vi được mô tả trong Javadoc.
+Similarly, `Stream.toList()` should not be treated as a way to request a specific immutable class. The API only promises an unmodifiable list and the behaviors described in the Javadoc.
 
-## 8. Không dựa vào identity của danh sách
+## 8. Do not rely on list identity
 
-Javadoc hiện hành cho biết kết quả từ `Stream.toList()` có thể là *value-based*. Vì vậy, không sử dụng identity của danh sách làm một phần của logic chương trình:
+The current Javadoc notes that the result from `Stream.toList()` may be *value-based*. Therefore, do not use the list's identity as part of program logic:
 
 ```java
 import java.util.List;
@@ -197,12 +197,12 @@ List<String> source = List.of("An", "Bình", "Chi");
 List<String> first = source.stream().toList();
 List<String> second = source.stream().toList();
 
-// Không dùng first == second để so sánh nội dung.
-// Không dùng System.identityHashCode(first) làm mã định danh nghiệp vụ.
-// Không dùng synchronized (first) làm khóa đồng bộ hóa.
+// Do not use first == second to compare contents.
+// Do not use System.identityHashCode(first) as a business identifier.
+// Do not use synchronized (first) as a synchronization lock.
 ```
 
-Nếu cần so sánh nội dung, hãy dùng `equals()`:
+If you need to compare contents, use `equals()`:
 
 ```java
 import java.util.List;
@@ -214,13 +214,13 @@ List<String> second = source.stream().toList();
 boolean sameContents = first.equals(second);
 ```
 
-Nếu cần một khóa đồng bộ hóa, tạo một object khóa riêng có identity ổn định và được quản lý rõ ràng. Không dùng một danh sách value-based làm monitor.
+If a synchronization lock is needed, create a dedicated lock object with a stable, explicitly managed identity. Do not use a value-based list as a monitor.
 
-## 9. Kiểm thử hợp đồng, không kiểm thử implementation detail
+## 9. Test the contract, not implementation details
 
-Test nên xác minh điều API cam kết: nội dung, thứ tự khi nguồn có encounter order và việc không cho phép sửa đổi. Không nên kiểm tra lớp thực tế hoặc tên lớp nội bộ.
+Tests should verify what the API guarantees: contents, ordering when the source has an encounter order, and disallowing modification. They should not check the runtime class or internal class names.
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -243,35 +243,35 @@ class StreamToListTest {
 }
 ```
 
-Test này không quan tâm danh sách bên trong được triển khai bằng lớp nào. Nếu JDK thay đổi implementation nhưng vẫn đáp ứng hợp đồng, test tiếp tục hợp lệ.
+This test does not care what class implements the list internally. If the JDK changes the implementation while still meeting the contract, the test remains valid.
 
-Tránh các assertion kiểu `assertInstanceOf(ArrayList.class, result)` hoặc so sánh `result.getClass().getName()`. Chúng biến một chi tiết nội bộ thành yêu cầu giả tạo của ứng dụng.
+Avoid assertions like `assertInstanceOf(ArrayList.class, result)` or comparing `result.getClass().getName()`. They turn an internal detail into an artificial application requirement.
 
-## 10. Cách chọn API theo yêu cầu
+## 10. Choosing an API by requirement
 
-| Yêu cầu | Cách làm | Hợp đồng nhận được |
+| Requirement | Approach | Contract obtained |
 | --- | --- | --- |
-| Chỉ cần danh sách để đọc | `stream.toList()` | `List<T>` unmodifiable. |
-| Cần một `ArrayList` mutable | `collect(Collectors.toCollection(ArrayList::new))` | `ArrayList<T>` cụ thể, có thể sửa đổi. |
-| Đã có kết quả và cần bản làm việc mutable | `new ArrayList<>(result)` | `ArrayList` mới với cấu trúc độc lập. |
-| Chỉ cần một `List`, không phụ thuộc mutability cụ thể | Khai báo `List<T>` và mô tả hợp đồng phương thức | Caller không bị ràng buộc vào implementation. |
-| Cần thứ tự sắp xếp | Dùng `sorted(comparator)` trước `toList()` | Kết quả theo comparator, danh sách vẫn unmodifiable. |
+| Only need a list for reading | `stream.toList()` | Unmodifiable `List<T>`. |
+| Need a mutable `ArrayList` | `collect(Collectors.toCollection(ArrayList::new))` | Specific `ArrayList<T>`, modifiable. |
+| Already have a result and need a mutable working copy | `new ArrayList<>(result)` | New `ArrayList` with an independent structure. |
+| Only need a `List`, without depending on specific mutability | Declare `List<T>` and document the method contract | Callers are not coupled to an implementation. |
+| Need sorted order | Use `sorted(comparator)` before `toList()` | Result ordered by comparator; list remains unmodifiable. |
 
-## 11. Những điểm cần nhớ
+## 11. Key takeaways
 
-- `Stream.toList()` trả `List<T>`; không có bảo đảm kết quả là `ArrayList` hay lớp cụ thể nào.
-- Dùng các phương thức được `List` công bố và dựa vào hợp đồng unmodifiable của `toList()`.
-- Không ép kiểu, kiểm tra tên lớp hoặc viết test phụ thuộc implementation nội bộ.
-- Không giả định kết quả có thể tuần tự hóa hoặc có đặc tính hiệu năng như `ArrayList`.
-- Tránh thao tác phụ thuộc identity vì kết quả có thể là value-based.
-- Nếu cần implementation cụ thể, yêu cầu nó bằng `Collectors.toCollection(factory)` hoặc tạo bản sao phù hợp.
+- `Stream.toList()` returns `List<T>`; there is no guarantee that the result is an `ArrayList` or any specific class.
+- Use methods published by `List` and rely on the unmodifiable contract of `toList()`.
+- Do not cast, inspect class names, or write tests that depend on internal implementations.
+- Do not assume the result is serializable or has `ArrayList` performance characteristics.
+- Avoid identity-dependent operations because the result may be value-based.
+- If a concrete implementation is required, request it via `Collectors.toCollection(factory)` or create an appropriate copy.
 
-Hãy để API công khai quyết định mức độ phụ thuộc của mã nguồn. Khi chỉ cần một danh sách, làm việc qua `List<T>` giúp chương trình linh hoạt với thay đổi implementation. Khi cần đặc tính riêng của `ArrayList` hoặc collection khác, hãy yêu cầu loại đó một cách tường minh ở nơi tạo dữ liệu.
+Let the public API determine the level of coupling in your source code. When only a list is needed, working through `List<T>` keeps the program resilient to implementation changes. When specific features of `ArrayList` or another collection are needed, request that type explicitly where the data is created.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [List – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html)
 - [ArrayList – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html)
-- [Collectors.toCollection() và Collectors.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Collectors.toCollection() and Collectors.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)

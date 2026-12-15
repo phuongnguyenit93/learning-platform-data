@@ -1,76 +1,76 @@
-# Dùng JFR, GC log và metaspace metrics để phân tích một workload thống nhất
+# Using JFR, GC Logs, and Metaspace Metrics to Analyze a Unified Workload
 
-Muốn tìm nguyên nhân một workload Java chậm hoặc tăng bộ nhớ, cần đọc JFR, GC log và số liệu Metaspace trên cùng tiến trình và cùng khoảng thời gian. JFR cho biết JVM và ứng dụng đang làm gì; GC log cho biết các chu kỳ thu gom, pause và safepoint; Metaspace metrics cho biết class metadata đang dùng bao nhiêu native memory và class loader nào đang giữ metadata. Ba nguồn bổ sung cho nhau, nhưng chỉ có giá trị khi có thể đối chiếu theo cùng một workload, cùng mốc thời gian và cùng giai đoạn tải.
+To diagnose why a Java workload is slow or growing in memory, you must inspect JFR, GC logs, and Metaspace metrics from the same process over the same time window. JFR reveals what the JVM and application are doing; GC logs reveal collection cycles, pauses, and safepoints; Metaspace metrics reveal how much native memory class metadata consumes and which class loaders hold that metadata. These three sources complement each other, but only have value when correlated against the same workload, timeline, and load phase.
 
-Một snapshot Metaspace tại thời điểm cuối không đủ để kết luận có leak; một GC pause dài không tự chứng minh đó là nguyên nhân p99 tăng; một JFR recording không có allocation events cũng không chứng minh ứng dụng không cấp phát nhiều object. Cần thiết kế phép đo có baseline, warm-up, steady state, peak/burst và cooldown; sau đó ghép timeline, kiểm tra xu hướng và xác minh giả thuyết bằng một lần chạy có kiểm soát.
+A single Metaspace snapshot at the end is not enough to prove a leak; a long GC pause alone does not prove it caused p99 latency spikes; a JFR recording without allocation events does not prove the app allocates few objects. You must design measurements with baseline, warm-up, steady state, peak/burst, and cooldown phases, then align timelines, inspect trends, and verify hypotheses with controlled runs.
 
-Bài học thuộc chương **Thực hành tổng hợp** của module **JAVA_VERSION_JAVA16**. Nội dung kết hợp các công cụ chuẩn của JDK như Java Flight Recorder, Unified Logging, jcmd và jfr; các công cụ này vẫn được dùng trong JDK hiện đại. Trọng tâm là phân tích một workload nhất quán, tránh các cách đo lỗi thời hoặc gây nhiễu như dựa vào một snapshot đơn lẻ hay ép GC trong lúc benchmark.
+This lesson belongs to the **Integrated Practice** chapter of the **JAVA_VERSION_JAVA16** module. It combines standard JDK tools such as Java Flight Recorder, Unified Logging, jcmd, and jfr, all of which remain standard in modern JDKs. The focus is analyzing a coherent workload while avoiding outdated or distorting practices such as relying on a single snapshot or forcing GC during benchmarks.
 
-## 1. Vai trò của ba nguồn dữ liệu
+## 1. Roles of the Three Data Sources
 
-| Nguồn | Cung cấp dữ liệu | Câu hỏi có thể trả lời |
+| Source | Data Provided | Questions Answered |
 | --- | --- | --- |
-| JFR | Sự kiện có timestamp về GC, CPU, thread, allocation, lock, I/O, class loading và hoạt động JVM | Trong lúc workload chậm, thread đang chạy, chờ lock, chờ I/O hay chịu ảnh hưởng của GC? |
-| GC log | Chu kỳ GC, nguyên nhân kích hoạt, pause duration, heap trước/sau GC, safepoint và thông tin GC theo collector | GC xảy ra khi nào, pause dài bao lâu, có thu hồi được bộ nhớ không? |
-| Metaspace metrics | Used, committed, reserved, chunk/free-space và thống kê class loader | Class metadata tăng hay giảm? Loader nào giữ nhiều metadata? |
+| JFR | Timestamped events for GC, CPU, threads, allocation, locks, I/O, class loading, and JVM activity | While the workload was slow, were threads running, waiting on locks, waiting on I/O, or impacted by GC? |
+| GC log | GC cycles, trigger causes, pause durations, heap before/after GC, safepoints, and collector-specific details | When did GC occur, how long were pauses, and was memory reclaimed? |
+| Metaspace metrics | Used, committed, reserved, chunk/free-space, and class loader statistics | Is class metadata growing or shrinking? Which loader holds the most metadata? |
 
-Không nguồn nào thay thế được hai nguồn còn lại:
+None of the three sources replaces the other two:
 
-- JFR cho bối cảnh ứng dụng và JVM nhưng event nào được ghi còn phụ thuộc cấu hình recording.
-- GC log là nguồn trực tiếp để xem chu kỳ GC và pause; nó không giải thích đầy đủ request đang chờ database hoặc lock.
-- jcmd VM.metaspace cho snapshot chi tiết Metaspace, nhưng một snapshot không cho biết xu hướng theo thời gian.
+- JFR gives application and JVM context, though which events are recorded depends on the recording configuration.
+- GC logs are the direct source for GC cycles and pauses; they do not fully explain requests waiting on a database or lock.
+- jcmd VM.metaspace gives a detailed Metaspace snapshot, but one snapshot does not show trends over time.
 
-Để điều tra một vấn đề cụ thể, cần đối chiếu cả ba nguồn với request latency, throughput, error rate, CPU và memory metrics của hệ thống.
+To investigate a specific issue, correlate all three sources with request latency, throughput, error rate, CPU, and system memory metrics.
 
-## 2. Thiết kế một workload thống nhất
+## 2. Designing a Unified Workload
 
-Trước khi thu thập dữ liệu, định nghĩa một workload có thể lặp lại:
+Before collecting data, define a repeatable workload:
 
-1. **Request mix:** endpoint hoặc tác vụ nào được gọi, tỷ lệ từng loại và kích thước dữ liệu.
-2. **Concurrency:** số request đồng thời, worker pool, active thread và queue depth.
-3. **Allocation profile:** workload tạo nhiều object ngắn hạn, object sống lâu, proxy hay class động.
-4. **Class loader lifecycle:** có plugin, hot reload, application redeploy hoặc framework tạo class động không?
-5. **Dependency:** database, cache, filesystem, network và các dịch vụ ngoài.
-6. **Resource budget:** cùng JDK build, heap, CPU quota, RAM/container limit và cấu hình GC.
-7. **Thời gian:** thời lượng warm-up, steady state, peak/burst và cooldown.
+1. **Request mix:** which endpoints or operations are called, their proportions, and payload sizes.
+2. **Concurrency:** concurrent requests, worker pools, active threads, and queue depths.
+3. **Allocation profile:** whether the workload creates many short-lived objects, long-lived objects, proxies, or dynamic classes.
+4. **Class loader lifecycle:** whether plugins, hot reloads, application redeploys, or dynamic class generation occur.
+5. **Dependencies:** databases, caches, filesystems, networks, and external services.
+6. **Resource budget:** identical JDK build, heap, CPU quota, RAM/container limits, and GC configuration.
+7. **Timing:** durations for warm-up, steady state, peak/burst, and cooldown.
 
-Ví dụ kế hoạch một lần chạy:
+Example run plan:
 
-| Giai đoạn | Thời lượng ví dụ | Hoạt động | Mục đích |
+| Phase | Example Duration | Activity | Purpose |
 | --- | ---: | --- | --- |
-| Startup | 2 phút | Khởi động ứng dụng, mở connection pool | Quan sát class loading và khởi tạo |
-| Warm-up | 5 phút | Tăng tải từ từ tới mức bình thường | Ổn định JIT, cache và connection pool |
-| Steady state | 10 phút | Giữ request rate và concurrency cố định | Lấy baseline ổn định |
-| Peak | 5 phút | Tăng tải tới mức peak production | Quan sát GC, CPU và Metaspace dưới tải cao |
-| Cooldown | 5 phút | Giảm tải về mức thấp | Kiểm tra xu hướng reclaim và class unloading |
+| Startup | 2 minutes | Boot application, initialize connection pools | Observe class loading and initialization |
+| Warm-up | 5 minutes | Ramp load gradually to normal traffic | Stabilize JIT, caches, and connection pools |
+| Steady state | 10 minutes | Hold request rate and concurrency constant | Capture stable baseline |
+| Peak | 5 minutes | Increase load to production peak levels | Observe GC, CPU, and Metaspace under high load |
+| Cooldown | 5 minutes | Drop load back down to low levels | Check memory reclamation and class unloading trends |
 
-Thời lượng chỉ là ví dụ. Chọn theo chu kỳ hoạt động thực tế của ứng dụng. Nếu vấn đề chỉ xuất hiện sau vài giờ hoặc sau nhiều lần redeploy, recording và workload phải đủ dài để bao phủ chu kỳ đó.
+Durations are illustrative. Choose them according to the application's actual operational cycle. If an issue only appears after several hours or multiple redeploys, the recording and workload must span that cycle.
 
-Giữ các yếu tố sau giống nhau giữa các lần chạy:
+Keep the following factors identical across runs:
 
-- Cùng application artifact và dependency.
-- Cùng JDK vendor, version và build.
-- Cùng heap, collector, CPU quota, RAM limit và container settings.
-- Cùng dataset, request mix, arrival rate và số worker.
-- Cùng cấu hình database/cache hoặc cùng môi trường phụ thuộc.
-- Cùng cách bật JFR, GC logging và NMT nếu sử dụng.
+- Same application artifact and dependencies.
+- Same JDK vendor, version, and build.
+- Same heap, collector, CPU quota, RAM limit, and container settings.
+- Same dataset, request mix, arrival rate, and worker counts.
+- Same database/cache setup or dependent environment.
+- Same JFR, GC logging, and NMT flags if enabled.
 
-Không thay collector, heap size, số worker và request mix cùng lúc. Khi cần so sánh hai cấu hình, thay một yếu tố mỗi lần để biết yếu tố nào tạo ra khác biệt.
+Do not change collector, heap size, worker count, and request mix all at once. When comparing two configurations, change one variable at a time to isolate what caused the difference.
 
-## 3. Đồng bộ timeline giữa JFR, GC log và Metaspace
+## 3. Synchronizing Timelines Across JFR, GC Logs, and Metaspace
 
-Đây là điều kiện quan trọng nhất để phân tích đúng. GC log có thể ghi cả wall-clock time và JVM uptime; JFR lưu timestamp cho từng event; snapshot jcmd cần được đánh dấu thời điểm thu thập.
+This is the single most critical requirement for accurate analysis. GC logs can record both wall-clock time and JVM uptime; JFR timestamps every event; jcmd snapshots must be tagged with collection timestamps.
 
-Nên làm như sau:
+Follow these practices:
 
-- Bật GC log với decorator time và uptime.
-- Bắt đầu JFR từ lúc JVM khởi động nếu cần quan sát startup; nếu attach sau đó, ghi rõ thời điểm recording bắt đầu.
-- Ghi timestamp ISO-8601 trước mỗi lần chạy jcmd VM.metaspace.
-- Ghi mốc bắt đầu/kết thúc warm-up, steady state, peak và cooldown.
-- Đồng bộ đồng hồ máy chạy ứng dụng, load generator và hệ thống giám sát.
-- Nếu ứng dụng có thể sửa code, phát một application log marker hoặc custom JFR event cho từng giai đoạn workload.
+- Enable GC logging with time and uptime decorators.
+- Start JFR at JVM startup if startup needs observation; if attaching later, record the exact start timestamp.
+- Record an ISO-8601 timestamp before each jcmd VM.metaspace call.
+- Record start/end timestamps for warm-up, steady state, peak, and cooldown.
+- Synchronize clocks across the application host, load generator, and monitoring system.
+- If application code can be modified, emit an application log marker or custom JFR event at each workload phase.
 
-Ví dụ marker JFR cho giai đoạn:
+Example JFR phase marker:
 
 ```java
 import jdk.jfr.Category;
@@ -103,20 +103,20 @@ public final class WorkloadPhase extends Event {
 }
 ```
 
-Gọi WorkloadPhase.mark(...) tại ranh giới các giai đoạn, ví dụ warmup, steady-state, peak và cooldown. Marker là instant event; nó giúp lọc timeline trong JFR, còn timestamp log của load generator vẫn cần được giữ để đối chiếu request metrics.
+Invoke WorkloadPhase.mark(...) at phase boundaries such as warmup, steady-state, peak, and cooldown. The marker is an instant event; it helps filter the JFR timeline, while load-generator timestamp logs should still be kept to correlate request metrics.
 
-Nếu không thể thay đổi code, ghi cùng một runId và phase marker vào log ứng dụng/load generator với timestamp rõ ràng. Không dựa vào thời điểm người vận hành nhớ đã bấm nút bắt đầu.
+If code cannot be modified, log the same runId and phase marker in application or load-generator logs with clear timestamps. Never rely on the operator's memory of when they started the test.
 
-## 4. Bật JFR từ lúc khởi động
+## 4. Enabling JFR from Startup
 
-JFR tích hợp trong JDK và ghi các event có timestamp. Có hai cấu hình dựng sẵn thường dùng:
+JFR is built into the JDK and records timestamped events. Two built-in configurations are commonly used:
 
-| Cấu hình | Mục đích | Cách dùng |
+| Configuration | Purpose | Usage |
 | --- | --- | --- |
-| default.jfc / settings=default | Recording liên tục với mức dữ liệu và overhead thấp | Theo dõi lâu dài, lưu dữ liệu để điều tra sau |
-| profile.jfc / settings=profile | Thu thập nhiều sự kiện hơn, hữu ích khi profiling | Điều tra ngắn hạn hoặc workload thử nghiệm có kiểm soát |
+| default.jfc / settings=default | Continuous recording with low data volume and low overhead | Long-term monitoring, capturing data for post-incident investigation |
+| profile.jfc / settings=profile | Collects more events, useful for profiling | Short-term investigations or controlled test workloads |
 
-Ví dụ khởi chạy workload với recording profile trong 30 phút, đủ bao phủ kế hoạch minh họa ở phần workload:
+Example launching a workload with a 30-minute profile recording, covering the sample workload plan above:
 
 ```bash
 java \
@@ -126,106 +126,106 @@ java \
   -jar service.jar
 ```
 
-Lệnh trên:
+This command:
 
-- Bắt đầu JFR từ khi JVM khởi động và ghi ra workload.jfr.
-- Ghi GC event và safepoint vào gc.log, có cả wall-clock time và uptime.
-- Bật Native Memory Tracking ở mức summary để có thể lấy số liệu native memory bổ sung bằng jcmd.
+- Starts JFR at JVM launch and writes to workload.jfr.
+- Logs GC events and safepoints to gc.log with both wall-clock time and uptime.
+- Enables Native Memory Tracking at summary level so additional native memory metrics can be collected via jcmd.
 
-profile.jfc thu thập nhiều dữ liệu hơn và có thể tạo overhead lớn hơn default.jfc. Dùng recording ngắn và đo overhead trước khi áp dụng cho production. Với recording liên tục, ưu tiên default.jfc; khi cần allocation profiling hoặc event chi tiết hơn, tạo recording profile ngắn hoặc custom JFC có phạm vi phù hợp.
+profile.jfc collects more data and can add higher overhead than default.jfc. Use short recordings and measure overhead before enabling in production. For continuous recording, prefer default.jfc; when allocation profiling or detailed events are required, take short profile recordings or use a scoped custom JFC.
 
-Lưu ý: recording dùng default.jfc không mặc định cung cấp đầy đủ heap statistics hoặc allocation profiling. Nếu cần phân tích nơi cấp phát object, xác nhận event cần thiết đã bật trong cấu hình recording. Không kết luận “không có allocation” chỉ vì file JFR không chứa allocation event.
+Note: recordings using default.jfc do not enable full heap statistics or allocation profiling by default. If analyzing where objects are allocated, verify the necessary events are enabled in the recording configuration. Do not conclude "there is no allocation" merely because the JFR file lacks allocation events.
 
-## 5. Bắt đầu JFR trên JVM đang chạy
+## 5. Starting JFR on a Running JVM
 
-Nếu không thể khởi động lại ứng dụng, có thể attach bằng jcmd. Trước tiên tìm PID:
+If the application cannot be restarted, attach via jcmd. First find the PID:
 
 ```bash
 jcmd -l
 ```
 
-Bắt đầu recording có thời lượng:
+Start a timed recording:
 
 ```bash
 jcmd <pid> JFR.start name=workload settings=profile duration=10m filename=workload.jfr
 ```
 
-Kiểm tra trạng thái recording:
+Check recording status:
 
 ```bash
 jcmd <pid> JFR.check
 ```
 
-Nếu cần dump dữ liệu trước khi recording kết thúc:
+To dump data before the recording ends:
 
 ```bash
 jcmd <pid> JFR.dump name=workload filename=workload-partial.jfr
 ```
 
-Hoặc dừng recording:
+Or stop the recording:
 
 ```bash
 jcmd <pid> JFR.stop name=workload
 ```
 
-Khi attach vào JVM đang chạy, dữ liệu trước thời điểm JFR.start không có trong recording mới. Nếu vấn đề nằm ở startup, class loading ban đầu hoặc warm-up, hãy khởi động recording cùng JVM hoặc dùng một continuous recording đã chạy từ trước.
+When attaching to a running JVM, events prior to JFR.start are absent from the new recording. If the issue happens during startup, initial class loading, or warm-up, start the recording with the JVM or dump from an already running continuous recording.
 
-jcmd cần chạy trên cùng máy và dưới cùng effective user/group đã khởi chạy JVM. Trong container, cần xác định PID trong đúng PID namespace và dùng JDK/tool phù hợp với tiến trình đích.
+jcmd must run on the same host under the same effective user/group that launched the JVM. Inside containers, resolve the PID within the proper PID namespace and use a JDK/tool compatible with the target process.
 
-## 6. Cấu hình GC log bằng Unified Logging
+## 6. Configuring GC Logs with Unified Logging
 
-Unified Logging là cách hiện hành để thu thập GC log trên JDK hiện đại:
+Unified Logging is the standard way to collect GC logs on modern JDKs:
 
 ```bash
 java -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags -jar service.jar
 ```
 
-Có thể bật thêm chi tiết Metaspace trong một lần điều tra ngắn:
+You can enable extra Metaspace detail during a short investigation:
 
 ```bash
 java -Xlog:gc*,gc+metaspace=debug,safepoint:file=gc-metaspace.log:time,uptime,level,tags -jar service.jar
 ```
 
-Tag gc+metaspace giúp xem chi tiết liên quan Metaspace; mức debug có thể tạo nhiều log hơn, nên chỉ bật khi cần và theo dõi dung lượng file. Có thể giới hạn file bằng filecount và filesize như ví dụ trên.
+The gc+metaspace tag shows Metaspace-related details; debug level can produce heavy output, so enable it only when needed and monitor file sizes. Limit log rotation with filecount and filesize as shown earlier.
 
-Khi đọc GC log, thu thập:
+When reading GC logs, gather:
 
-- Thời điểm và duration của từng pause.
-- Loại collector/event và nguyên nhân kích hoạt.
-- Heap occupancy trước/sau GC.
-- Khoảng cách giữa các chu kỳ và tần suất pause.
-- Thời gian concurrent phase nếu collector ghi nhận.
-- Safepoint synchronization và VM operation liên quan.
-- Thông tin Metaspace nếu đã bật tag tương ứng.
+- Timestamp and duration of each pause.
+- Collector/event type and trigger cause.
+- Heap occupancy before/after GC.
+- Interval between cycles and pause frequency.
+- Concurrent phase durations if logged by the collector.
+- Safepoint synchronization and associated VM operations.
+- Metaspace details if that tag was enabled.
 
-Không chỉ đọc dòng pause dài nhất. Hãy đối chiếu toàn bộ cửa sổ thời gian với request latency và JFR để xác định pause có thực sự trùng với spike hay không.
+Do not look only at the longest pause line. Correlate the entire time window against request latencies and JFR to see whether pauses actually align with spikes.
 
-## 7. Thu thập Metaspace metrics bằng jcmd
+## 7. Collecting Metaspace Metrics with jcmd
 
-jcmd VM.metaspace cung cấp snapshot về Metaspace:
+jcmd VM.metaspace provides a Metaspace snapshot:
 
 ```bash
 jcmd <pid> VM.metaspace basic=true scale=MB
 ```
 
-Để xem phân bố theo class loader:
+To inspect breakdown by class loader:
 
 ```bash
 jcmd <pid> VM.metaspace show-loaders=true scale=MB
 jcmd <pid> VM.classloader_stats
 ```
 
-Các lệnh này giúp kiểm tra:
+These commands inspect:
 
-- used: phần metadata đang được sử dụng.
-- committed: bộ nhớ đã commit và có thể được dùng để cấp phát.
-- reserved: vùng địa chỉ ảo đã reserve, không đồng nghĩa với RAM vật lý đang sử dụng.
-- Số lượng loader và lượng metadata gắn với từng loader.
-- Chunk/free-list và khả năng tái sử dụng vùng nhớ khi cần xem sâu hơn.
+- used: metadata currently in use.
+- committed: memory committed and available for allocation.
+- reserved: reserved virtual address space, not physical RAM in use.
+- Number of loaders and metadata associated with each loader.
+- Chunk/free-list state and memory reuse when deeper inspection is needed.
 
-VM.metaspace basic=true tạo bản tóm tắt cơ bản mà không cần safepoint. show-loaders=true và VM.classloader_stats hữu ích khi nghi ngờ loader tăng liên tục; output có thể lớn hơn khi ứng dụng có nhiều loader/class.
+VM.metaspace basic=true produces a basic summary without requiring a safepoint. show-loaders=true and VM.classloader_stats are useful when suspecting continuous loader growth; output can be large in apps with many loaders/classes.
 
-Đánh dấu thời điểm từng snapshot. Ví dụ trên PowerShell:
+Timestamp every snapshot. Example on PowerShell:
 
 ```powershell
 Get-Date -Format o
@@ -235,59 +235,59 @@ jcmd 12345 VM.metaspace show-loaders=true scale=MB
 jcmd 12345 VM.classloader_stats
 ```
 
-Thay 12345 bằng PID thực tế. Lặp lại ở các mốc startup, sau warm-up, cuối steady state, giữa peak và sau cooldown. Nếu output quá lớn, chỉ lấy basic=true thường xuyên và lấy thống kê loader ở các mốc chẩn đoán đã định.
+Replace 12345 with the actual PID. Repeat at startup, post-warm-up, end of steady state, mid-peak, and post-cooldown. If output is too large, collect basic=true frequently and loader statistics at planned diagnostic checkpoints.
 
-## 8. Bổ sung Native Memory Tracking khi cần
+## 8. Adding Native Memory Tracking When Needed
 
-Metaspace là một phần native memory của JVM. Native Memory Tracking (NMT) giúp đối chiếu Metaspace với tổng native memory theo subsystem. NMT phải được bật khi JVM khởi động:
+Metaspace is part of JVM native memory. Native Memory Tracking (NMT) helps correlate Metaspace against total native memory by subsystem. NMT must be enabled at JVM startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar service.jar
 ```
 
-Lấy snapshot:
+Take a snapshot:
 
 ```bash
 jcmd <pid> VM.native_memory summary
 ```
 
-Đặt baseline và xem chênh lệch:
+Set a baseline and view diffs:
 
 ```bash
 jcmd <pid> VM.native_memory baseline
 jcmd <pid> VM.native_memory summary.diff
 ```
 
-NMT không thay thế VM.metaspace; nó cung cấp góc nhìn tổng thể native memory. NMT có overhead, vì vậy chỉ bật khi phép đo cần nó và ghi nhận việc bật NMT trong báo cáo. Không so sánh lượt chạy có NMT với lượt không NMT rồi quy mọi chênh lệch memory cho collector.
+NMT does not replace VM.metaspace; it provides an overall view of native memory. NMT adds overhead, so enable it only when needed for measurement and note it in the report. Do not compare an NMT-enabled run against a non-NMT run and blame the collector for memory differences.
 
-## 9. Phân tích JFR recording
+## 9. Analyzing the JFR Recording
 
-Sau khi recording hoàn tất, xem tổng quan:
+Once recording finishes, view the summary:
 
 ```bash
 jfr summary workload.jfr
 ```
 
-Lệnh này cho biết số lượng event theo loại và giúp xác nhận event cần thiết đã được ghi. Có thể in một số nhóm event:
+This shows event counts by type and confirms required events were captured. You can print specific event groups:
 
 ```bash
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause,jdk.GCHeapSummary,jdk.ClassLoadingStatistics,jdk.ThreadAllocationStatistics workload.jfr
 ```
 
-Các event hữu ích khi phân tích workload:
+Useful events when analyzing a workload:
 
-| Nhóm | Event thường gặp | Câu hỏi |
+| Category | Common Events | Question |
 | --- | --- | --- |
-| GC | jdk.GarbageCollection, jdk.GCPhasePause, jdk.GCHeapSummary | GC xảy ra lúc nào, pause bao lâu, heap thay đổi thế nào? |
-| Class loading | jdk.ClassLoadingStatistics, jdk.ClassLoad, jdk.ClassUnload nếu có trong recording | Số class được nạp/unload có thay đổi theo workload không? |
-| Allocation | jdk.ObjectAllocationSample, jdk.ObjectAllocationInNewTLAB, jdk.ObjectAllocationOutsideTLAB, jdk.ThreadAllocationStatistics khi được bật | Class/method nào tạo nhiều object? |
-| CPU | jdk.CPULoad, jdk.ThreadCPULoad, jdk.ExecutionSample | JVM hoặc thread nào đang dùng CPU? |
-| Synchronization | jdk.JavaMonitorEnter, jdk.JavaMonitorWait, jdk.ThreadPark | Thread chờ lock/park bao lâu? |
-| I/O | jdk.SocketRead, jdk.SocketWrite, jdk.FileRead, jdk.FileWrite | Có thời gian chờ network hoặc filesystem đáng kể không? |
+| GC | jdk.GarbageCollection, jdk.GCPhasePause, jdk.GCHeapSummary | When did GC run, how long were pauses, and how did the heap change? |
+| Class loading | jdk.ClassLoadingStatistics, jdk.ClassLoad, jdk.ClassUnload if present in recording | Did loaded/unloaded class counts shift with the workload? |
+| Allocation | jdk.ObjectAllocationSample, jdk.ObjectAllocationInNewTLAB, jdk.ObjectAllocationOutsideTLAB, jdk.ThreadAllocationStatistics when enabled | Which classes/methods allocate the most objects? |
+| CPU | jdk.CPULoad, jdk.ThreadCPULoad, jdk.ExecutionSample | Which JVM processes or threads are consuming CPU? |
+| Synchronization | jdk.JavaMonitorEnter, jdk.JavaMonitorWait, jdk.ThreadPark | How long do threads wait on locks/parks? |
+| I/O | jdk.SocketRead, jdk.SocketWrite, jdk.FileRead, jdk.FileWrite | Is there significant network or filesystem wait time? |
 
-Event thực tế phụ thuộc JDK build và JFR settings. Dùng Event Browser trong JDK Mission Control hoặc jfr metadata workload.jfr để kiểm tra event có trong recording. Không giả định một event chắc chắn tồn tại hoặc được bật trong mọi cấu hình.
+Actual events depend on JDK build and JFR settings. Use Event Browser in JDK Mission Control or jfr metadata workload.jfr to verify which events exist in the recording. Do not assume an event is always present or enabled in every configuration.
 
-Nếu cần lọc event:
+To filter events:
 
 ```bash
 jfr print --events jdk.GCPhasePause workload.jfr
@@ -295,129 +295,129 @@ jfr print --events jdk.ThreadAllocationStatistics workload.jfr
 jfr print --events jdk.JavaMonitorWait,jdk.ThreadPark workload.jfr
 ```
 
-Với event duration, xem cả start time, duration, thread và stack trace. Một event không xuất hiện có thể do nó không được bật, ngưỡng duration cao hơn sự kiện thực tế hoặc workload không tạo ra tình huống đó.
+For duration events, examine start time, duration, thread, and stack trace. A missing event may mean it was disabled, its duration threshold exceeded the actual event duration, or the workload did not trigger that condition.
 
-## 10. Ghép ba nguồn theo một timeline
+## 10. Aligning All Three Sources on One Timeline
 
-Sau khi thu thập, lập bảng timeline theo cùng runId và phase:
+After collection, build a timeline table by matching runId and phase:
 
-| Giai đoạn | Request metrics | JFR | GC log | Metaspace |
+| Phase | Request Metrics | JFR | GC Log | Metaspace |
 | --- | --- | --- | --- | --- |
-| Startup | Thời gian khởi động, request chưa ổn định | Class loading, JIT, thread start | GC đầu tiên và heap init | Baseline used/committed/reserved |
-| Warm-up | Latency và throughput đang ổn định dần | CPU, allocation, compilation | Tần suất GC và pause | Metadata tăng khi framework nạp class |
-| Steady state | p50/p95/p99, throughput, error | Allocation, CPU, lock, I/O | Pause và reclaim | Used/committed và loader distribution |
-| Peak | Tail latency và queue depth | CPU contention, allocation và thread stalls | GC cycle/pause khi tải cao | Metadata tăng thêm hay giữ ổn định |
-| Cooldown | Latency sau khi giảm tải | Class unload và hoạt động thread | GC sau peak nếu tự nhiên xảy ra | Used có giảm không, committed có uncommit không |
+| Startup | Boot time, unstable requests | Class loading, JIT, thread starts | Initial GCs and heap init | Baseline used/committed/reserved |
+| Warm-up | Latency and throughput stabilizing | CPU, allocation, compilation | GC frequency and pauses | Metadata grows as framework loads classes |
+| Steady state | p50/p95/p99, throughput, errors | Allocation, CPU, locks, I/O | Pauses and reclamation | Used/committed and loader distribution |
+| Peak | Tail latency and queue depth | CPU contention, allocation, thread stalls | GC cycles/pauses under heavy load | Additional metadata growth or stability |
+| Cooldown | Latency after load drops | Class unloading and thread activity | Post-peak GCs if occurring naturally | Does used drop, does committed uncommit? |
 
-Không cộng máy móc tổng duration của mọi event JFR với GC pause. Nhiều event có thể chồng lấp theo thời gian hoặc mô tả cùng một hoạt động ở mức chi tiết khác nhau. Hãy dùng timestamp và thread context để xác định quan hệ nhân quả.
+Do not mechanically add up durations of all JFR events and GC pauses. Many events overlap in time or describe the same activity at different levels of granularity. Use timestamps and thread context to establish cause and effect.
 
-## 11. Diễn giải Metaspace theo xu hướng
+## 11. Interpreting Metaspace Trends
 
-Một ví dụ snapshot minh họa:
+An illustrative snapshot series:
 
-| Mốc | Used | Committed | Reserved | Class loaders |
+| Checkpoint | Used | Committed | Reserved | Class loaders |
 | --- | ---: | ---: | ---: | ---: |
-| Sau startup | 80 MB | 112 MB | 256 MB | 45 |
-| Sau warm-up | 105 MB | 144 MB | 256 MB | 48 |
-| Cuối steady state | 108 MB | 144 MB | 256 MB | 48 |
-| Cuối peak | 116 MB | 160 MB | 256 MB | 49 |
-| Sau cooldown | 109 MB | 144 MB | 256 MB | 48 |
+| After startup | 80 MB | 112 MB | 256 MB | 45 |
+| After warm-up | 105 MB | 144 MB | 256 MB | 48 |
+| End of steady state | 108 MB | 144 MB | 256 MB | 48 |
+| End of peak | 116 MB | 160 MB | 256 MB | 49 |
+| After cooldown | 109 MB | 144 MB | 256 MB | 48 |
 
-Các số liệu trên chỉ minh họa cách đọc xu hướng, không phải ngưỡng chuẩn cho ứng dụng. Ở ví dụ này, used tăng trong warm-up rồi tương đối ổn định; sau peak, metadata giảm một phần. Đây có thể là hành vi bình thường của ứng dụng nạp class theo nhu cầu.
+These numbers illustrate how to read trends, not standard thresholds for an application. In this example, used rises during warm-up and then stabilizes; after peak, some metadata is reclaimed. This can be normal behavior for an app loading classes on demand.
 
-Một tình huống đáng điều tra hơn là số loader và used tăng qua mỗi chu kỳ deploy/plugin reload mà không trở về mức ổn định. Hãy dùng VM.metaspace show-loaders=true và VM.classloader_stats để xác định loader nào tồn tại lâu. Sau đó kiểm tra thread context class loader, thread còn sống, ThreadLocal, static reference, cache và callback có giữ loader hay không.
+A more concerning pattern is loader count and used memory growing across every deploy/plugin reload cycle without returning to baseline. Use VM.metaspace show-loaders=true and VM.classloader_stats to pinpoint lingering loaders. Then inspect thread context class loaders, live threads, ThreadLocals, static references, caches, and callbacks retaining those loaders.
 
-Không yêu cầu committed hoặc RSS phải giảm ngay khi used giảm. Elastic Metaspace có thể giữ chunk trống để tái sử dụng rồi uncommit theo cơ chế quản lý bộ nhớ. reserved là vùng địa chỉ ảo, không phải số RAM vật lý đang tiêu thụ.
+Do not expect committed memory or RSS to drop immediately whenever used drops. Elastic Metaspace may retain empty chunks for reuse before uncommitting them per memory management policies. reserved is virtual address space, not physical RAM currently consumed.
 
-## 12. Đọc dấu hiệu GC cùng allocation và heap
+## 12. Reading GC Signals Alongside Allocation and Heap
 
-| Quan sát | Khả năng | Kiểm tra tiếp |
+| Observation | Possibility | Next Check |
 | --- | --- | --- |
-| GC pause trùng với request latency spike | Stop-the-world pause có thể góp phần làm chậm request | Đối chiếu timestamp, duration và số request bị ảnh hưởng |
-| Pause thấp nhưng request p99 cao | Queue, CPU, lock, I/O hoặc downstream có thể là bottleneck | JFR thread stall, CPU, socket/database và application metrics |
-| Allocation rate tăng mạnh trước GC dày | Workload tạo nhiều temporary object | JFR allocation events và stack trace |
-| Heap sau GC vẫn tăng qua nhiều chu kỳ | Live set tăng hoặc object bị giữ tham chiếu | Heap analysis khi cần, object retention và cache |
-| Metaspace used tăng cùng class loader count | Nạp class/loader mới theo workload hoặc loader leak | Class loading/unloading và loader statistics |
-| Metaspace used giảm nhưng committed chưa giảm | Chunk trống được giữ để tái sử dụng hoặc chưa uncommit | Theo dõi nhiều snapshot và NMT |
-| GC log cho thấy reclaim ít, JFR thấy allocation cao | Allocation pressure hoặc live set lớn | Allocation site, object lifetime và heap sizing |
+| GC pause aligns with request latency spike | Stop-the-world pause may contribute to slow requests | Correlate timestamp, duration, and affected requests |
+| Low pauses but high request p99 | Queuing, CPU, locks, I/O, or downstream may be the bottleneck | JFR thread stalls, CPU, socket/database, and app metrics |
+| Allocation rate spikes before frequent GCs | Workload generates many temporary objects | JFR allocation events and stack traces |
+| Post-GC heap keeps rising across cycles | Live set growing or objects retained | Heap analysis when needed, object retention, and caches |
+| Metaspace used grows with class loader count | New classes/loaders per workload or loader leak | Class loading/unloading and loader statistics |
+| Metaspace used drops but committed does not | Free chunks held for reuse or not yet uncommitted | Track multiple snapshots and NMT |
+| GC log shows little reclamation, JFR shows high allocation | Allocation pressure or large live set | Allocation sites, object lifetimes, and heap sizing |
 
-Không dùng riêng một dấu hiệu để kết luận leak. Ví dụ, class count tăng trong startup/warm-up là bình thường; chỉ khi tăng không giới hạn qua các chu kỳ workload hoặc redeploy mới cần điều tra sâu.
+Never declare a leak from a single indicator. For instance, rising class count during startup/warm-up is normal; unbounded growth across workload cycles or redeploys warrants deeper investigation.
 
-## 13. Case study: workload chậm sau nhiều lần reload plugin
+## 13. Case Study: Workload Slowing Down After Repeated Plugin Reloads
 
-Một service xử lý request bình thường trong vài phút đầu. Sau mỗi lần reload plugin, Metaspace used tăng và p99 bắt đầu xấu đi. Nhóm vận hành thu thập JFR, GC log và Metaspace snapshots trong cùng một run.
+A service handles requests normally for the first few minutes. After each plugin reload, Metaspace used increases and p99 begins degrading. Operations collects JFR, GC logs, and Metaspace snapshots in the same run.
 
-Kết quả giả định:
+Hypothetical findings:
 
-- JFR cho thấy số class load tăng sau mỗi lần reload; class unload thấp hơn nhiều.
-- VM.metaspace show-loaders=true cho thấy nhiều loader cũ vẫn tồn tại.
-- GC log không cho thấy pause dài đủ để giải thích toàn bộ p99 increase.
-- Request trace cho thấy một số worker giữ context class loader cũ sau khi plugin đã đóng.
+- JFR shows class loads increasing after each reload; class unloads are much lower.
+- VM.metaspace show-loaders=true shows multiple old loaders still alive.
+- GC logs do not show pauses long enough to explain the full p99 increase.
+- Request traces show some workers holding the old context class loader after the plugin closed.
 
-Hướng xử lý:
+Remediation:
 
-1. Xác định thread hoặc object còn tham chiếu loader cũ.
-2. Sửa lifecycle plugin để khôi phục/reset thread context class loader và dừng thread do plugin tạo.
-3. Gỡ ThreadLocal, listener, callback và cache giữ class/plugin instance.
-4. Chạy lại cùng workload và cùng số lần reload.
-5. Xác nhận class unload tăng, loader count không tăng vô hạn và Metaspace used ổn định sau cooldown.
+1. Identify threads or objects still referencing old loaders.
+2. Fix plugin lifecycle to restore/reset thread context class loaders and stop threads spawned by the plugin.
+3. Clear ThreadLocals, listeners, callbacks, and caches holding plugin classes/instances.
+4. Re-run the exact same workload with the same number of reloads.
+5. Confirm class unloads increase, loader count stays bounded, and Metaspace used stabilizes after cooldown.
 
-Case study này cho thấy GC log có thể xác nhận pause không phải nguyên nhân chính; JFR và Metaspace metrics giúp chuyển điều tra sang class loader lifecycle. Không tăng MaxMetaspaceSize trước khi kiểm tra nguyên nhân giữ loader.
+This case study shows GC logs can rule out pauses as the primary cause, while JFR and Metaspace metrics steer the investigation toward class loader lifecycles. Do not raise MaxMetaspaceSize before investigating why loaders are retained.
 
-## 14. Quy trình điều tra có thể lặp lại
+## 14. Repeatable Investigation Workflow
 
-1. **Ghi giả thuyết:** latency, allocation pressure, GC pause hay Metaspace/class loader tăng?
-2. **Chốt workload:** request mix, concurrency, worker, dataset, dependency và thời gian.
-3. **Bật công cụ:** JFR, GC/safepoint log và NMT nếu cần.
-4. **Đánh dấu phase:** startup, warm-up, steady state, peak và cooldown.
-5. **Lấy snapshots:** VM.metaspace và class loader stats tại các mốc đã định.
-6. **Đọc recording:** kiểm tra jfr summary, GC, allocation, CPU, lock, I/O và class loading events.
-7. **Ghép timeline:** đối chiếu JFR, GC log, Metaspace, request metrics và timestamp.
-8. **Kiểm tra giả thuyết:** chỉ thay một yếu tố trong lần chạy tiếp theo.
-9. **Xác nhận:** chạy lại cùng workload và kiểm tra p99, throughput, error rate, memory và xu hướng loader.
+1. **State hypothesis:** latency, allocation pressure, GC pauses, or Metaspace/class loader growth?
+2. **Lock workload:** request mix, concurrency, workers, dataset, dependencies, and durations.
+3. **Enable tooling:** JFR, GC/safepoint logs, and NMT if needed.
+4. **Mark phases:** startup, warm-up, steady state, peak, and cooldown.
+5. **Capture snapshots:** VM.metaspace and class loader stats at scheduled checkpoints.
+6. **Inspect recording:** review jfr summary, GC, allocation, CPU, locks, I/O, and class loading events.
+7. **Align timeline:** correlate JFR, GC logs, Metaspace, request metrics, and timestamps.
+8. **Test hypothesis:** change only one variable in the next run.
+9. **Verify:** re-run the same workload and check p99, throughput, error rate, memory, and loader trends.
 
-Giữ lại cấu hình JVM, JDK build, workload definition, log và recording cùng runId. Nhờ đó, một lần chạy sau có thể so sánh được với baseline.
+Preserve JVM configs, JDK build, workload definition, logs, and recordings under the same runId. That allows future runs to be compared reliably against the baseline.
 
-## 15. Những lỗi đo lường cần tránh
+## 15. Measurement Mistakes to Avoid
 
-- Thu JFR, GC log và Metaspace ở các tiến trình hoặc các lần chạy khác nhau rồi ghép như một timeline.
-- So sánh snapshot trước warm-up của lần này với steady state của lần khác.
-- Chỉ chụp một lần VM.metaspace rồi kết luận có memory leak.
-- Dùng profile.jfc liên tục trong thời gian dài mà không đo overhead và dung lượng recording.
-- Dùng default.jfc nhưng giả định đã có đầy đủ allocation/heap statistics.
-- Gọi jcmd <pid> GC.run hoặc System.gc() trong workload benchmark, làm thay đổi hành vi cần quan sát.
-- Dùng heap histogram/heap dump không đúng thời điểm mà không cân nhắc impact và pause.
-- Nhầm reserved với RAM vật lý hoặc yêu cầu committed giảm ngay sau class unloading.
-- Kết luận GC gây p99 tăng chỉ vì hai sự kiện xảy ra gần nhau mà chưa kiểm tra queue, lock, CPU và I/O.
-- Bỏ qua timestamp, uptime, timezone hoặc clock skew giữa application và load generator.
+- Collecting JFR, GC logs, and Metaspace from different processes or runs and merging them as one timeline.
+- Comparing a pre-warm-up snapshot from one run with steady state from another.
+- Taking a single VM.metaspace snapshot and declaring a memory leak.
+- Running profile.jfc continuously for long periods without measuring overhead and disk growth.
+- Using default.jfc and assuming full allocation/heap statistics were captured.
+- Calling jcmd <pid> GC.run or System.gc() during a workload benchmark, distorting the observed behavior.
+- Taking untimely heap histograms/heap dumps without considering pause impact.
+- Confusing reserved memory with physical RAM or expecting committed memory to drop immediately after class unloading.
+- Concluding GC caused p99 spikes merely because two events occurred nearby without checking queues, locks, CPU, and I/O.
+- Ignoring timestamps, uptime, timezones, or clock skew between application and load generator.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercise
 
-Một service chạy workload cố định 30 phút. Sau warm-up, request p99 tăng dần. GC log cho thấy pause tương đối ổn định; JFR cho thấy class load tăng sau mỗi lần reload plugin; Metaspace snapshots cho thấy used và class loader count tiếp tục tăng qua ba chu kỳ reload. Sau cooldown, used chỉ giảm rất ít.
+A service runs a fixed 30-minute workload. After warm-up, request p99 gradually climbs. GC logs show relatively stable pauses; JFR shows class loads increasing after each plugin reload; Metaspace snapshots show used and class loader count keep climbing across three reload cycles. After cooldown, used drops very little.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao chưa thể kết luận GC pause là nguyên nhân chính của p99 tăng?
-2. JFR cần xem những nhóm event nào để xác định thread hoặc code giữ plugin loader?
-3. Lệnh jcmd nào giúp xem Metaspace theo class loader?
-4. Vì sao cần nhiều snapshot thay vì một lần đo?
-5. Nếu used giảm nhưng committed không giảm ngay, có thể kết luận leak không?
-6. Cần giữ những yếu tố nào giống nhau khi chạy lại sau khi sửa lifecycle plugin?
+1. Why can you not conclude GC pauses are the primary cause of the p99 increase?
+2. Which JFR event groups help identify threads or code retaining plugin loaders?
+3. Which jcmd commands show Metaspace broken down by class loader?
+4. Why are multiple snapshots needed instead of a single measurement?
+5. If used drops but committed does not drop immediately, can you conclude a leak?
+6. Which factors must remain identical when re-running after fixing plugin lifecycle management?
 
-**Đáp án:**
+**Answers:**
 
-1. GC pause ổn định không tương quan rõ với p99; cần kiểm tra CPU, lock, I/O, queue và plugin lifecycle.
-2. Class loading/unloading, thread start/end, ThreadPark, monitor contention, allocation và execution samples; xem stack/thread context trong JFR.
-3. jcmd <pid> VM.metaspace show-loaders=true scale=MB và jcmd <pid> VM.classloader_stats.
-4. Nhiều snapshot cho thấy xu hướng theo warm-up, reload, peak và cooldown; một snapshot không chứng minh metadata có tiếp tục tăng hay không.
-5. Không. Chunk trống có thể được giữ lại để tái sử dụng; cần xem used, committed, reserved và xu hướng qua thời gian.
-6. Cùng JDK build, artifact, request mix, số lần reload, worker/concurrency, CPU/RAM, heap, dependency và cách bật JFR/GC/NMT.
+1. Stable GC pauses do not clearly correlate with rising p99; check CPU, locks, I/O, queuing, and plugin lifecycle.
+2. Class loading/unloading, thread start/end, ThreadPark, monitor contention, allocation, and execution samples; examine stack/thread context in JFR.
+3. jcmd <pid> VM.metaspace show-loaders=true scale=MB and jcmd <pid> VM.classloader_stats.
+4. Multiple snapshots show trends across warm-up, reloads, peak, and cooldown; one snapshot cannot prove whether metadata continues growing.
+5. No. Empty chunks may be retained for reuse; inspect used, committed, reserved, and trends over time.
+6. Same JDK build, artifact, request mix, reload count, workers/concurrency, CPU/RAM, heap, dependencies, and JFR/GC/NMT settings.
 
-## Ghi nhớ
+## Key Takeaways
 
-**JFR, GC log và Metaspace metrics phải được thu thập trên cùng JVM và cùng workload timeline.** JFR giải thích hoạt động thread, allocation, class loading, lock và I/O; GC log xác định pause/cycle/safepoint; jcmd VM.metaspace và VM.classloader_stats cho biết xu hướng native class metadata và loader. Đồng bộ bằng timestamp, uptime và phase marker; đo từ startup qua warm-up, steady state, peak đến cooldown. Dựa trên nhiều snapshot và request metrics để kiểm chứng giả thuyết, không kết luận từ một pause hoặc một giá trị memory đơn lẻ.
+**JFR, GC logs, and Metaspace metrics must be collected from the same JVM and the same workload timeline.** JFR explains thread activity, allocation, class loading, locks, and I/O; GC logs pinpoint pauses, cycles, and safepoints; jcmd VM.metaspace and VM.classloader_stats reveal native class metadata and loader trends. Synchronize using timestamps, uptime, and phase markers; measure from startup through warm-up, steady state, peak, and cooldown. Rely on multiple snapshots and request metrics to verify hypotheses rather than concluding from a single pause or memory reading.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html)
 - [Oracle Java SE 26 — Flight Recorder Configurations](https://docs.oracle.com/en/java/javase/26/jfapi/flight-recorder-configurations.html)

@@ -1,8 +1,8 @@
-# Tránh coi text block hoặc `String.formatted()` là cơ chế chống chèn dữ liệu
+# Avoiding Treating Text Blocks or `String.formatted()` as Data-Injection Prevention
 
-> **Chủ đề:** Java 14 → *Escape và chuỗi* → **Tránh coi text block hoặc formatted là cơ chế chống chèn dữ liệu**. Text blocks từng được giới thiệu ở Java 13–14 dưới dạng preview, nhưng **đã ổn định từ Java 15 (JEP 378)**. Phương thức `String.formatted(Object...)` có từ Java 15. Bài học dùng Java 17+ và các quy tắc bảo mật vẫn áp dụng hiện nay, không yêu cầu preview.
+> **Topic:** Java 14 → *Escapes and Strings* → **Avoiding treating text blocks or formatted as data-injection prevention**. Text blocks were introduced as preview features in Java 13–14, but **became stable in Java 15 (JEP 378)**. `String.formatted(Object...)` dates from Java 15. This lesson uses Java 17+, and the security rules still apply today without requiring preview mode.
 
-## 1. Vấn đề: biểu diễn một chuỗi khác với bảo vệ nơi sử dụng chuỗi
+## 1. The Problem: Representing a String vs. Protecting Where It Is Used
 
 ~~~java
 String username = "An";
@@ -13,71 +13,71 @@ String sql = """
         """.formatted(username);
 ~~~
 
-Đây là một đoạn Java hợp lệ (đặt trong phương thức), nhưng **không an toàn nếu `username` đến từ nguồn bên ngoài và chuỗi này được thực thi dưới dạng SQL**. Cú pháp dễ đọc không biến giá trị thành dữ liệu được cách ly với SQL.
+This is valid Java (placed inside a method), yet **unsafe if `username` comes from an external source and the string is executed as SQL**. Readable syntax does not isolate values from SQL syntax.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Text block (`"""`)** là cách viết `String` nhiều dòng. Java xử lý newline, indentation và escape sequences của **mã nguồn Java**, không tự phân tích SQL/HTML/JSON nằm trong chuỗi.
-- **`String.formatted(args)`** định dạng đối số theo các dấu `%s`, `%d`... trong format string. Nó tạo ra một `String` mới, **không biết** kết quả sẽ dùng ở đâu và không tự thực hiện SQL binding, HTML output encoding, JSON serialization hay shell quoting.
-- **Injection** có thể xảy ra khi dữ liệu không đáng tin cậy được đưa vào **vị trí có ý nghĩa cú pháp đối với bộ phân tích của ngữ cảnh đích** (SQL engine, browser, shell...), khiến dữ liệu bị hiểu là lệnh, toán tử, thẻ hoặc cấu trúc thay vì giá trị thông thường.
+- **Text block (`"""`)** is a multiline `String` literal syntax. Java processes newlines, indentation, and escape sequences of **Java source code**; it does not parse embedded SQL/HTML/JSON inside the string.
+- **`String.formatted(args)`** formats arguments according to `%s`, `%d`, etc. in the format string. It returns a new `String`, **has no idea** where the output will be used, and does not perform SQL binding, HTML output encoding, JSON serialization, or shell quoting.
+- **Injection** occurs when untrusted data enters a **syntactically meaningful position for the target context's parser** (SQL engine, browser, shell, etc.), causing data to be interpreted as commands, operators, tags, or structure rather than ordinary values.
 
-Ví dụ, `"<p>%s</p>".formatted(value)` chỉ ghép HTML source; nếu `value` chứa thẻ HTML và kết quả được parse như HTML, các thẻ đó có thể thay đổi DOM. Tương tự, dấu nháy đơn trong input SQL có thể kết thúc chuỗi literal SQL khi bạn nối trực tiếp.
+For example, `"<p>%s</p>".formatted(value)` merely builds HTML text; if `value` contains HTML tags and the result is parsed as HTML, those tags can alter the DOM. Similarly, single quotes in SQL input can break out of an SQL string literal when concatenated directly.
 
-**Rủi ro phụ thuộc vào điểm tiêu thụ (sink), không phụ thuộc vào toán tử tạo chuỗi (`+`, `StringBuilder`, text block hay `formatted`).**
+**Risk depends on the consumption point (sink), not on the string-construction operator (`+`, `StringBuilder`, text block, or `formatted`).**
 
-### Sơ đồ tư duy
+### Mental Model
 
 ~~~text
-INPUT chưa được tin cậy
+UNTRUSTED INPUT
        |
-       +--> Kiểm tra hợp lệ: kiểu, độ dài, miền giá trị, quyền (cần thiết)
+       +--> Validate: type, length, domain range, permissions (as needed)
        |
-       +--> KHI ĐƯA ĐẾN MỘT SINK:
-              SQL:       PreparedStatement + bind parameter values
+       +--> WHEN PASSING TO A SINK:
+              SQL:       PreparedStatement + bound parameter values
               HTML:      autoescape / context-specific output encoder
-              JSON:      serializer đúng định dạng JSON
-              OS shell:  executable và argument list tách biệt; hạn chế shell
-              URL:       encode đúng thành phần và kiểm tra đích
-              Logs:      structured logging và xử lý ký tự điều khiển
+              JSON:      spec-compliant JSON serializer
+              OS shell:  separate executable and argument list; avoid shell
+              URL:       encode the right component and validate destination
+              Logs:      structured logging and control-character handling
 ~~~
 
-**Input validation không thay thế binding hoặc output encoding**; cả hai có nhiệm vụ khác nhau. Một tên người dùng hợp lệ vẫn có thể chứa dấu nháy hoặc ký tự Unicode đặc biệt.
+**Input validation does not replace binding or output encoding**; both serve distinct roles. A valid username may still contain apostrophes or special Unicode characters.
 
-## 2. Ba loại escape hoàn toàn khác nhau
+## 2. Three Completely Different Types of Escaping
 
-| Công cụ/biến đổi | Tác dụng thực sự | Không bảo đảm |
+| Tool / transformation | Actual effect | What it does NOT guarantee |
 | --- | --- | --- |
-| Java `"\n"`, `"\\""`, `"\\"`, `\s` trong text block | Biểu diễn ký tự trong **`String` Java** sau bước biên dịch | Chống SQL injection, XSS, JSON injection |
-| `"Hi %s".formatted(name)` | Thay `%s` bằng biểu diễn chuỗi của đối số | Escape đúng dấu nháy SQL/HTML/JSON/shell |
-| `String.stripIndent()`, `translateEscapes()` | Xử lý thụt lề, escape Java ở mức chuỗi | Thực thi chính sách bảo mật của hệ thống đích |
-| JDBC `PreparedStatement` + `setString` | Bind **giá trị** tách khỏi SQL structure | Tự kiểm tra quyền truy cập, mọi SQL identifier động |
-| HTML text-node output encoding | Để dấu đặc biệt được hiển thị như **văn bản** ở HTML text context | An toàn trong JavaScript, CSS, URL hoặc event attributes |
-| JSON serializer | Escape chuỗi theo **cú pháp JSON** và xuất value model | Xác thực mọi quy tắc nghiệp vụ, an toàn nếu đưa lại vào script tùy ý |
+| Java `"\n"`, `"\\""`, `"\\"`, `\s` in text blocks | Represents characters in a **Java `String`** after compilation | Preventing SQL injection, XSS, or JSON injection |
+| `"Hi %s".formatted(name)` | Replaces `%s` with the string representation of an argument | Proper SQL/HTML/JSON/shell quote escaping |
+| `String.stripIndent()`, `translateEscapes()` | Processes indentation and Java escapes at the string level | Enforcing target system security policies |
+| JDBC `PreparedStatement` + `setString` | Binds **values** separate from SQL structure | Access control checks or arbitrary dynamic SQL identifiers |
+| HTML text-node output encoding | Ensures special characters render as **text** in HTML text context | Safety inside JavaScript, CSS, URLs, or event attributes |
+| JSON serializer | Escapes strings per **JSON syntax** and emits a value model | Validating business rules or safety if injected verbatim into arbitrary scripts |
 
-Không có hàm `escape(String)` chung dùng được cho mọi ngôn ngữ. Chuỗi đã encode cho HTML text có thể sai khi dùng làm giá trị database hoặc URL. Giữ dữ liệu **ở dạng dữ liệu** càng lâu càng tốt và xử lý đúng ngữ cảnh **ngay tại sink**.
+There is no universal `escape(String)` function that works for every language. A string encoded for HTML text can be wrong as a database value or URL. Keep data **as raw data** as long as possible and apply context-appropriate handling **right at the sink**.
 
-## 3. SQL injection: không đưa dữ liệu vào text block SQL bằng `formatted`
+## 3. SQL Injection: Do Not Substitute Data into SQL Text Blocks with `formatted`
 
-### 3.1. Mẫu ghép chuỗi không an toàn
+### 3.1. Unsafe String-Substitution Pattern
 
 ~~~java
-String username = requestUserName; // lấy từ request, chỉ minh họa
+String username = requestUserName; // from request, illustrative only
 String sql = """
         SELECT id
         FROM users
         WHERE username = '%s'
         """.formatted(username);
 
-// Không chuyển SQL này cho Statement.executeQuery(sql).
+// Do not pass this SQL to Statement.executeQuery(sql).
 ~~~
 
-Nếu input bằng:
+If the input is:
 
 ~~~text
 ' OR '1'='1
 ~~~
 
-thì kết quả là:
+then the result is:
 
 ~~~sql
 SELECT id
@@ -85,11 +85,11 @@ FROM users
 WHERE username = '' OR '1'='1'
 ~~~
 
-Ở đây `OR` và các dấu nháy từ dữ liệu đã trở thành **cú pháp câu SQL**. Tùy database, quyền và câu truy vấn, điều kiện lọc có thể bị thay đổi. Bài chỉ **in chuỗi**, không thực thi câu truy vấn nguy hiểm.
+Here `OR` and the quotes from the data have become **SQL query syntax**. Depending on the database, privileges, and query, the filter condition can be altered. This lesson only **prints the string**, without executing the dangerous query.
 
-Đổi sang `"WHERE username = '" + username + "'"` hoặc `StringBuilder.append(username)` **không khắc phục lỗi**. Cách kết hợp Java String khác nhau nhưng điểm mất ranh giới dữ liệu vẫn vậy.
+Switching to `"WHERE username = '" + username + "'"` or `StringBuilder.append(username)` **does not fix the flaw**. The Java string-building API changed, while the loss of data boundary stays identical.
 
-### 3.2. Cách đúng: text block chứa **`?`**, dữ liệu đi qua JDBC
+### 3.2. The Right Approach: Text Block Containing **`?`**, Data Sent via JDBC
 
 ~~~java
 static boolean usernameExists(
@@ -113,22 +113,22 @@ static boolean usernameExists(
 }
 ~~~
 
-Đây là **phương thức** đặt trong một lớp Java, dùng được trên JDK 17+ khi dự án có JDBC driver/`Connection` và bảng `users` phù hợp. Không thể chạy nó với database thực mà không cung cấp `Connection`.
+This is a **method** inside a Java class, usable on JDK 17+ when the project has a JDBC driver/`Connection` and matching `users` table. It cannot run against a real database without providing a `Connection`.
 
-Cơ chế an toàn nằm ở việc **tách SQL structure khỏi SQL value**:
+Safety comes from **separating SQL structure from SQL values**:
 
-1. `?` là parameter marker ở vị trí dữ liệu của câu SQL.
-2. `ps.setString(1, username)` bind giá trị vào parameter đầu tiên. Dấu nháy và toán tử có trong `username` được xử lý như **dữ liệu**, không phải phần mở rộng câu SQL.
-3. `executeQuery()` mới thực thi truy vấn theo cấu trúc đã chỉ định.
-4. `try-with-resources` đóng tài nguyên đúng vòng đời.
+1. `?` is a parameter marker at a data position in the SQL statement.
+2. `ps.setString(1, username)` binds the value to the first parameter. Quotes and operators inside `username` are treated as **data**, not extensions of the SQL statement.
+3. `executeQuery()` executes the query using the fixed structure.
+4. `try-with-resources` closes resources properly across their lifecycle.
 
-Đừng viết `WHERE username = '?'`: dấu `?` nằm trong cặp nháy là nội dung literal trong SQL, không phải marker cần bind. Đừng viết `WHERE username = '%s'` rồi gọi `setString` sau đó: `setString` chỉ bind các marker thực có.
+Do not write `WHERE username = '?'`: a `?` inside quotes is a literal string in SQL, not a bindable parameter marker. Do not write `WHERE username = '%s'` and call `setString` afterward: `setString` only binds actual parameter markers.
 
-**PreparedStatement không xóa bỏ nhu cầu phân quyền:** cần bảo đảm chỉ truy xuất dữ liệu mà caller được phép xem; nếu ứng dụng đa tenant vẫn phải có điều kiện tenant và authorization.
+**`PreparedStatement` does not eliminate authorization checks:** ensure queries only return records the caller is permitted to see; multi-tenant apps still require tenant filtering and authorization.
 
-### 3.3. Trường hợp SQL structure thực sự phải thay đổi
+### 3.3. When SQL Structure Itself Must Vary
 
-Không thể dùng một parameter marker để thay tùy ý **tên cột, tên bảng hoặc từ khóa SQL** như `ASC`/`DESC`. Khi người dùng chọn một chế độ sắp xếp, map lựa chọn đó sang token cố định do lập trình viên quy định:
+You cannot use a parameter marker to arbitrarily substitute **column names, table names, or SQL keywords** like `ASC`/`DESC`. When a user selects a sort mode, map that choice to a programmer-defined fixed token:
 
 ~~~java
 static String safeSortColumn(String userOption) {
@@ -141,46 +141,46 @@ static String safeSortColumn(String userOption) {
 }
 ~~~
 
-Đây là phương thức Java 17+ độc lập; nó không ghép trực tiếp input chưa tin cậy. Khi tạo SQL từ các tên cột cố định được allowlist, phần giá trị tìm kiếm vẫn phải được bind.
+This is a standalone Java 17+ method; it never concatenates untrusted input directly. When building SQL from allowlisted column names, search values must still be bound.
 
-Lưu ý quan trọng khác: `LIKE ?` ngăn người dùng thêm **cú pháp SQL**, nhưng các ký tự `%` và `_` có thể vẫn là **wildcard** trong giá trị LIKE; nếu yêu cầu tìm kiếm ký tự chính xác, cần xử lý wildcard theo dialect. Khi dùng danh sách `IN` dài thay đổi, tạo số marker phù hợp hoặc dùng công cụ hỗ trợ bind danh sách, **không nối trực tiếp các phần tử vào SQL**. Tránh tự chế “escape dấu `'` bằng `replace`” để thay thế prepared statements: cú pháp và chế độ escape thay đổi theo database.
+Another important note: `LIKE ?` prevents users from injecting **SQL syntax**, yet `%` and `_` still act as **wildcards** inside LIKE values; if literal character matching is needed, escape wildcards per your database dialect. For variable-length `IN` lists, generate the matching number of markers or use a list-binding helper—**never concatenate elements directly into SQL**. Avoid rolling your own "escape `'` with `replace`" instead of prepared statements: syntax and escape modes vary by database.
 
-## 4. XSS/HTML injection: `.formatted()` không encode HTML
+## 4. XSS/HTML Injection: `.formatted()` Does Not Encode HTML
 
-### 4.1. Ví dụ dễ gây hiểu lầm
+### 4.1. Misleading Example
 
 ~~~java
 String userText = "<script>alert('x')</script>";
 String html = "<p>%s</p>".formatted(userText);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~html
 <p><script>alert('x')</script></p>
 ~~~
 
-Nếu chuỗi được đưa vào browser như **HTML source**, browser có thể parse thẻ `script` thay vì coi toàn bộ input là chữ. Việc HTML được khai báo bằng text block hay literal `"<p>..."` không khác nhau về điểm yếu này.
+If this string is sent to a browser as **HTML source**, the browser can parse the `script` tag instead of treating the entire input as text. Whether the HTML is declared with a text block or a `"<p>..."` literal makes no difference to this vulnerability.
 
-Một bản ghi đã lưu trong database **không tự trở thành trusted data**: nội dung do người dùng nhập từ trước vẫn có thể gây *stored XSS* khi hiển thị về sau.
+A record already stored in a database **does not automatically become trusted data**: previously submitted user content can still cause *stored XSS* when rendered later.
 
-### 4.2. Biện pháp tùy theo ngữ cảnh đích
+### 4.2. Protections by Target Context
 
-| Ngữ cảnh đầu ra | Cách bảo vệ phù hợp |
+| Output context | Appropriate protection |
 | --- | --- |
-| **Text giữa các thẻ HTML thường**, ví dụ `<p>...` | Template engine **autoescape** mặc định, HTML text encoder, hoặc tạo DOM text node |
-| Giá trị một **HTML attribute** được quote | HTML **attribute** encoding, thuộc tính cố định; quy tắc bổ sung nếu attribute là URL |
-| JavaScript string bên trong `<script>` | Tránh nối động; nếu bắt buộc, sử dụng encoder được thiết kế cho **JavaScript-in-HTML context** |
-| Event handler attribute như `onclick` | Tránh đặt dữ liệu vào mã executable; dùng handler do ứng dụng kiểm soát |
-| URL trong `href`/`src` | Validate scheme/host đích, encoding thích hợp cho URL và attribute |
-| CSS hoặc raw HTML người dùng nhập | Không dùng HTML text encoder chung; CSS context handling hoặc HTML sanitizer có chính sách rõ |
-| JavaScript DOM manipulation | Dùng `element.textContent = data` cho dữ liệu văn bản, tránh `innerHTML` khi chưa bảo vệ |
+| **Text between standard HTML tags**, e.g. `<p>...` | Template engine default **autoescape**, HTML text encoder, or creating a DOM text node |
+| Value of a quoted **HTML attribute** | HTML **attribute** encoding, fixed attribute names; additional rules if the attribute is a URL |
+| JavaScript string inside `<script>` | Avoid dynamic concatenation; if unavoidable, use an encoder built for **JavaScript-in-HTML context** |
+| Event handler attributes like `onclick` | Avoid placing data in executable code; use application-controlled handlers |
+| URL in `href`/`src` | Validate target scheme/host, apply proper URL and attribute encoding |
+| CSS or user-authored raw HTML | Do not use a generic HTML text encoder; use CSS context handling or an HTML sanitizer with a strict policy |
+| JavaScript DOM manipulation | Use `element.textContent = data` for text data; avoid unprotected `innerHTML` |
 
-**Một bộ HTML escaping duy nhất không đủ cho tất cả các context.** Ví dụ encoder dành cho text node không có hợp đồng tự bảo vệ dữ liệu trong `onclick` hay một JavaScript literal.
+**A single HTML escaping function is not enough for all contexts.** For instance, a text-node encoder has no contract to protect data inside `onclick` or a JavaScript literal.
 
-### 4.3. Ví dụ học tập giới hạn ở HTML text node
+### 4.3. Learning Example Limited to HTML Text Nodes
 
-Hàm dưới đây minh họa cách ký tự đặc biệt không còn được hiểu thành thẻ trong **văn bản nằm giữa `<p>` và `</p>`**:
+The function below illustrates how special characters stop being parsed as tags inside **text between `<p>` and `</p>`**:
 
 ~~~java
 static String escapeHtmlText(String value) {
@@ -190,27 +190,27 @@ static String escapeHtmlText(String value) {
 }
 ~~~
 
-Hàm này **chỉ nhằm minh họa**, không phải HTML sanitizer hay một bộ encoder đầy đủ cho mọi vị trí. Nó chưa giải quyết thuộc tính, URL, JS, CSS hay raw HTML. Trong ứng dụng thực tế, dùng **autoescaping của framework** hoặc thư viện như **OWASP Java Encoder** với hàm phù hợp đúng context; nếu cần chấp nhận HTML do người dùng viết, hãy dùng **HTML sanitizer** đáng tin cậy thay vì HTML text encoding.
+This function is **for illustration only**, not an HTML sanitizer or complete encoder for all positions. It does not handle attributes, URLs, JS, CSS, or raw HTML. In real applications, use your **framework's autoescaping** or a library like **OWASP Java Encoder** with the context-specific method; if accepting user-written HTML, use a trusted **HTML sanitizer** instead of HTML text encoding.
 
-Khi tạo DOM bằng JavaScript, API `textContent` có thể đưa dữ liệu trực tiếp vào text node mà **không cần tự chuyển thành HTML entity trước**. Nếu sau đó lại lấy dữ liệu và chèn vào `innerHTML`, cần xét lại rủi ro tại sink mới.
+When manipulating the DOM in JavaScript, `textContent` inserts data straight into a text node **without manually converting it to HTML entities first**. If that data is later read and passed into `innerHTML`, reassess the risk at that new sink.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: quan sát ranh giới
+## 5. Complete Java 17+ Program: Observing Boundaries
 
-Chương trình này **không kết nối database và không hiển thị HTML trong browser**; nó chỉ in chuỗi để minh họa sự khác biệt. Nhờ đó, người học không cần triển khai server hoặc driver JDBC.
+This program **does not connect to a database and does not render HTML in a browser**; it only prints strings to illustrate the differences. Thus learners do not need to set up a server or JDBC driver.
 
 **File: `StringBoundaryDemo.java`**
 
 ~~~java
 public class StringBoundaryDemo {
 
-    // Chỉ minh họa HTML text-node encoding.
+    // Illustrates HTML text-node encoding only.
     static String escapeHtmlText(String value) {
         return value.replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;");
     }
 
-    // Thấy rõ cả ký tự xuống dòng trong chuỗi.
+    // Makes line breaks clearly visible in the string.
     static String visible(String value) {
         return value.replace("\n", "\\n");
     }
@@ -218,14 +218,14 @@ public class StringBoundaryDemo {
     public static void main(String[] args) {
         String username = "' OR '1'='1";
 
-        // KHÔNG AN TOÀN nếu thực thi chuỗi này như SQL.
+        // UNSAFE if executed as SQL.
         String unsafeSql = """
                 SELECT id
                 FROM users
                 WHERE username = '%s'
                 """.formatted(username);
 
-        // Đây mới là SQL template; cần bind value bằng JDBC.
+        // Proper SQL template; value must be bound via JDBC.
         String parameterSql = """
                 SELECT id
                 FROM users
@@ -234,11 +234,11 @@ public class StringBoundaryDemo {
 
         String suppliedMarkup = "<script>alert('x')</script>";
 
-        // Không được render trực tiếp chuỗi này như HTML.
+        // Must NOT be rendered directly as HTML.
         String unsafeHtml =
                 "<p>%s</p>".formatted(suppliedMarkup);
 
-        // Chỉ minh họa HTML text context, KHÔNG dùng cho mọi context.
+        // Illustrates HTML text context ONLY; DO NOT use for all contexts.
         String encodedTextHtml =
                 "<p>%s</p>".formatted(escapeHtmlText(suppliedMarkup));
 
@@ -266,19 +266,19 @@ unsafeHTML=<p><script>alert('x')</script></p>
 encodedTextHTML=<p>&lt;script&gt;alert('x')&lt;/script&gt;</p>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `visible` biến ký tự xuống dòng thành hai ký tự `\n` để minh họa rõ kết quả trên một dòng console.
-2. `unsafeSQL` đã thay `%s` bằng chuỗi chứa SQL operator, cho thấy việc nội suy có thể làm thay đổi cấu trúc.
-3. `safeSQL` mới **chỉ là chuỗi SQL có parameter marker `?`**, chưa bind dữ liệu hay chạy truy vấn. Muốn thật sự an toàn ở truy vấn, cần `connection.prepareStatement(parameterSql)` và `ps.setString(1, username)`.
-4. `unsafeHTML` chứa một thẻ có thể được browser phân tích nếu xuất dưới dạng HTML.
-5. `encodedTextHTML` chỉ biểu diễn cách mã hóa ký tự cho **HTML text node**; đây là demo có giới hạn, không phải một hàm dùng chung cho tất cả đầu ra HTML.
+1. `visible` turns newline characters into two characters `\n` to display the result clearly on one console line.
+2. `unsafeSQL` replaced `%s` with a string containing SQL operators, showing how interpolation alters query structure.
+3. `safeSQL` is **only the SQL string with parameter marker `?`**, without binding data or running a query. To make the query genuinely safe, call `connection.prepareStatement(parameterSql)` and `ps.setString(1, username)`.
+4. `unsafeHTML` contains a tag that a browser can parse if emitted as HTML.
+5. `encodedTextHTML` demonstrates character encoding only for an **HTML text node**; this is a scoped demo, not a universal helper for all HTML outputs.
 
-Một chuỗi riêng lẻ có thể được **in ra console tương đối vô hại**, nhưng lại nguy hiểm khi cùng chuỗi ấy được đưa vào SQL statement hoặc HTML parser. Đó là lý do phải theo dõi **data flow tới sink**, chứ không đánh giá an toàn chỉ theo biểu thức tạo chuỗi.
+An isolated string may print **harmlessly to the console**, yet become dangerous when that exact string reaches an SQL statement or HTML parser. That is why you must trace **data flow to the sink**, rather than judging safety from the string expression alone.
 
-## 6. JSON: `formatted` không phải serializer
+## 6. JSON: `formatted` Is Not a Serializer
 
-Ví dụ:
+Example:
 
 ~~~java
 String json = """
@@ -286,130 +286,130 @@ String json = """
         """.formatted(untrustedName);
 ~~~
 
-Đây là **đoạn minh họa** có biến `untrustedName` đã tồn tại; không phải chương trình Java độc lập. Với input chứa dấu nháy kép, dấu backslash, xuống dòng hoặc control characters, chuỗi kết quả có thể **không phải JSON hợp lệ** hoặc có cấu trúc ngoài mong muốn.
+This is an **illustrative snippet** assuming `untrustedName` already exists; not a standalone Java program. With input containing double quotes, backslashes, newlines, or control characters, the resulting string can be **invalid JSON** or have an unintended structure.
 
-**Cách đúng:** tạo một object/value model và dùng JSON serializer được bảo trì, đã chốt phiên bản và cấu hình, thay vì tự ghép phần giá trị vào JSON source. Với HTTP JSON, gửi header `Content-Type: application/json` phù hợp và vẫn validate schema, kiểu, kích thước, quyền truy cập.
+**Right approach:** build an object/value model and use a maintained JSON serializer with a pinned version and configuration, rather than manually formatting values into JSON source. For HTTP JSON, send the appropriate `Content-Type: application/json` header while still validating schema, types, sizes, and access control.
 
-**Không được nhầm “đúng JSON” với “an toàn khi chèn nguyên vào JavaScript bên trong HTML”.** Đó là hai sink khác nhau. Nếu server muốn truyền dữ liệu cho browser, ưu tiên endpoint JSON được parse bằng JSON parser hoặc cách nhúng dữ liệu được framework bảo vệ đúng ngữ cảnh.
+**Never confuse "valid JSON" with "safe to embed verbatim into JavaScript inside HTML".** Those are two distinct sinks. When a server passes data to a browser, prefer a JSON endpoint parsed by a JSON parser or framework-protected embedding suited to the exact context.
 
-Lưu ý nếu dữ liệu đã bị HTML encoded trước khi serialize JSON, kết quả có thể sai về nội dung do **double encoding**. Giữ nguyên dữ liệu logic và mã hóa chỉ khi đến ngữ cảnh đầu ra thực.
+Note that if data was already HTML-encoded before JSON serialization, content can become corrupted due to **double encoding**. Keep data in logical form and encode only at the actual output context.
 
-## 7. Shell, URL và log cũng có điểm yếu tương tự
+## 7. Shell, URLs, and Logs Share Similar Risks
 
-### 7.1. Shell command
+### 7.1. Shell Commands
 
 ~~~java
-// Ví dụ lỗi; KHÔNG thực thi với dữ liệu chưa tin cậy.
+// Buggy example; DO NOT run with untrusted data.
 String command = "grep '%s' logfile.txt".formatted(userPattern);
 new ProcessBuilder("sh", "-c", command).start();
 ~~~
 
-Khi dùng `sh -c` hoặc một shell tương tự, chuỗi sẽ tiếp tục được **shell parser** phân tích. Text block, `formatted` hoặc nối chuỗi không tạo được ranh giới giữa input và các toán tử shell.
+When invoking `sh -c` or a similar shell, the string is parsed further by the **shell parser**. Text blocks, `formatted`, or concatenation cannot establish a boundary between input and shell operators.
 
-Khi có thể, truyền **từng đối số tách biệt** mà không gọi shell:
+Whenever possible, pass **each argument separately** without invoking a shell:
 
 ~~~java
-// Ví dụ minh họa, chỉ chạy khi môi trường có grep
-// và ứng dụng đã kiểm soát executable, options, file path.
+// Illustrative example; run only when the environment has grep
+// and the application controls the executable, options, and file path.
 ProcessBuilder builder =
         new ProcessBuilder("grep", "--", userPattern, "logfile.txt");
 Process process = builder.start();
 int exitCode = process.waitFor();
 ~~~
 
-Hai đoạn trên là **minh họa**, không phải mã bắt buộc chạy trong bài. Lệnh `grep` và option `--` phụ thuộc executable/nền tảng. Bỏ shell parser tránh **shell injection** theo cách này, nhưng không tự ngăn **option injection** của công cụ, path traversal hoặc việc cho phép người dùng chọn tùy ý chương trình được thực thi. Nên kiểm soát executable và các đối số theo hợp đồng của chương trình cụ thể.
+Both snippets above are **illustrative**, not required runnable code for this lesson. `grep` and the `--` option depend on the executable/platform. Bypassing the shell parser prevents **shell injection** this way, though it does not automatically stop tool **option injection**, path traversal, or letting users pick arbitrary executables. Control executables and arguments according to the target tool's contract.
 
-### 7.2. URL
+### 7.2. URLs
 
 ~~~java
 String url = "https://example.test/search?q=%s"
         .formatted(searchTerm);
 ~~~
 
-Ký tự `&`, `#` và các ký tự đặc biệt có ý nghĩa trong URL. Với API dùng query parameter kiểu `application/x-www-form-urlencoded`, `URLEncoder.encode(searchTerm, StandardCharsets.UTF_8)` là một công cụ **cho giá trị query parameter**, không phải giải pháp encode toàn bộ URL, path segment hoặc mọi loại URL.
+Characters like `&`, `#`, and special symbols have syntactic meaning in URLs. For APIs using `application/x-www-form-urlencoded` query parameters, `URLEncoder.encode(searchTerm, StandardCharsets.UTF_8)` is a tool **for query parameter values**, not a solution for encoding full URLs, path segments, or all URL parts.
 
-Ngoài encode đúng thành phần, khi URL đích do người dùng cung cấp, vẫn cần kiểm tra scheme, host, port và chính sách truy cập mạng để tránh các rủi ro như SSRF/open redirect. Việc tạo URL bằng `formatted` không tự đặt các hạn chế này.
+Beyond encoding each component properly, when a destination URL comes from a user, still validate scheme, host, port, and network access policies to avoid risks such as SSRF or open redirects. Building a URL with `formatted` enforces none of these checks.
 
-### 7.3. Log
+### 7.3. Logs
 
 ~~~java
 String message = "User=%s".formatted(userName);
 ~~~
 
-Nếu `userName` chứa newline hoặc control characters, một hệ thống log lưu text thuần có thể bị **log forging** hoặc rối cấu trúc. Ưu tiên structured logging, giới hạn dữ liệu và xử lý control chars theo quy tắc log; không log mật khẩu, token hoặc dữ liệu nhạy cảm. Placeholder của logging framework **không phải SQL parameter binding**.
+If `userName` contains newlines or control characters, a plain-text log system can suffer **log forging** or scrambled structure. Prefer structured logging, bound data lengths, and sanitize control characters per log policy; never log passwords, tokens, or sensitive secrets. Logging framework placeholders are **not SQL parameter binding**.
 
-Một tinh tế của `formatted`: với `"%s".formatted(untrusted)`, dấu `%` **nằm trong đối số** không bị xử lý đệ quy như format string. Nhưng nếu chính **format string** được cung cấp từ bên ngoài, các conversion/flags bất thường có thể ném `IllegalFormatException` hoặc tạo đầu ra không mong đợi. Nên giữ format string do ứng dụng kiểm soát. Đây là lỗi định dạng, **khác** với vấn đề SQL/XSS.
+A subtle detail of `formatted`: in `"%s".formatted(untrusted)`, a `%` **inside the argument** is not recursively parsed as a format string. However, if **the format string itself** comes from external input, unexpected conversions or flags can throw `IllegalFormatException` or produce unwanted output. Keep format strings controlled by the application. That is a formatting error, **distinct** from SQL/XSS issues.
 
-## 8. Thiết kế ứng dụng: bảo vệ theo sink và quyền truy cập
+## 8. Application Design: Sink-Specific Protections and Access Control
 
-Bản chất của một biện pháp phòng ngừa hiệu quả:
+Core principles of effective prevention:
 
-- **SQL values:** luôn bind. Dùng text block để lưu **SQL template cố định** là một lựa chọn tốt.
-- **SQL identifiers/keywords:** lấy từ allowlist cố định, không từ chuỗi user tùy ý.
-- **HTML:** autoescaping và encoding **đúng context**; hạn chế hoặc sanitize raw HTML.
-- **JSON:** serializer chuẩn, không thay `%s` thủ công vào JSON source.
-- **Shell:** tránh `sh -c`; dùng API argument list; validate option/executable.
-- **URL:** encode đúng thành phần; validate destination khi phù hợp.
-- **Logs:** structured logging và giới hạn ký tự/nội dung.
-- **Mọi tầng:** xác thực, authorization, kiểm tra tenant, kích thước dữ liệu, rate limiting và các bất biến nghiệp vụ vẫn cần tách biệt.
+- **SQL values:** always bind. Using text blocks to store **fixed SQL templates** is a good choice.
+- **SQL identifiers/keywords:** pick from fixed allowlists, never arbitrary user strings.
+- **HTML:** autoescaping and **context-appropriate** encoding; avoid or sanitize raw HTML.
+- **JSON:** standard serializer, never manually substitute `%s` into JSON source.
+- **Shell:** avoid `sh -c`; use argument-list APIs; validate options/executables.
+- **URL:** encode the right component; validate destinations where appropriate.
+- **Logs:** structured logging and character/content limits.
+- **Every layer:** authentication, authorization, tenant checks, size limits, rate limiting, and business invariants remain separately required.
 
-Không thể “sanitize một lần rồi dùng ở tất cả nơi”. Một chuỗi `O'Reilly & Sons <VIP>` cần được truyền **nguyên vẹn** đến JDBC parameter, nhưng cần **HTML text encoding** khi hiển thị giữa thẻ `p`, cần **JSON serializer** khi đưa vào response JSON, và cần **query value encoding** khi đưa vào URL. Đó là bốn cách tiêu thụ khác nhau.
+You cannot "sanitize once and reuse everywhere". A string `O'Reilly & Sons <VIP>` must be passed **verbatim** to a JDBC parameter, yet requires **HTML text encoding** inside a `p` tag, a **JSON serializer** in a JSON response, and **query value encoding** inside a URL. Those are four distinct consumption contexts.
 
-Tránh blacklist các chữ như `SELECT`, `OR` hoặc các dấu `'`, `"`: nó vừa chặn dữ liệu hợp lệ vừa không bao phủ mọi cách biểu diễn tấn công. Validate theo **quy tắc miền nghiệp vụ**, còn injection prevention theo **ngữ cảnh diễn giải cú pháp**.
+Avoid blacklisting words like `SELECT`, `OR`, or characters `'`, `"`: it both blocks legitimate data and fails to cover every attack encoding. Validate against **business domain rules**, and prevent injection according to the **syntax interpretation context**.
 
-## 9. Bảng lỗi phổ biến
+## 9. Common Mistakes Table
 
-| Hiểu sai | Hậu quả | Cách khắc phục |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| “`"""` khiến SQL an toàn hơn.” | Văn bản SQL vẫn có thể chứa input nối trực tiếp | Dùng text block với `?` rồi `PreparedStatement.setXxx` |
-| “`.formatted()` escape các dấu nháy.” | `%s` chỉ định dạng thành văn bản | Parameter binding / context output encoding |
-| “Đổi từ `+` sang `StringBuilder` là sửa injection.” | Chỉ thay API tạo String, không đổi sink | Sửa điểm thực thi/trình bày dữ liệu |
-| “Thay `'` bằng `''` cho mọi database là đủ.” | Dialect/encoding/cấu trúc khác nhau | Dùng prepared statements |
-| “PreparedStatement thay được tên cột trong `ORDER BY`.” | Parameter markers không dành cho SQL identifiers | Map allowlist sang identifier cố định |
-| “`LIKE ?` nghĩa là so khớp literal.” | `%` và `_` có thể có ý nghĩa wildcard | Dùng escape wildcard hợp dialect khi cần |
-| “HTML text escape đủ cho `onclick` hoặc `href`.” | Event handlers và URL có cú pháp riêng | Tránh đưa input vào executable context, validate URL |
-| “Java text block là JSON serializer.” | JSON không được escape cho input tùy ý | Dùng JSON serialization library |
-| “`ProcessBuilder("sh", "-c", ...)` tách dữ liệu khỏi shell.” | Shell vẫn parse chuỗi | Không đi qua shell, chia executable/arguments |
-| “Dữ liệu đọc từ DB chắc chắn an toàn khi đưa vào HTML.” | Có thể tạo stored XSS | Bảo vệ tại điểm render |
-| “Đã bind query thì không cần phân quyền.” | Injection và authorization là hai bài toán | Kiểm tra quyền và phạm vi dữ liệu |
-| “Giá trị có ký tự `%` sẽ được `formatted` định dạng lại.” | Đối số `%s` không phải format string mới | Phân biệt format string và đối số |
+| "`"""` makes SQL safer." | SQL text can still contain directly concatenated input | Use a text block with `?` and `PreparedStatement.setXxx` |
+| "`.formatted()` escapes quotes." | `%s` merely formats as text | Parameter binding / contextual output encoding |
+| "Switching `+` to `StringBuilder` fixes injection." | Only changes string builder API, not the sink | Fix how data is executed or rendered |
+| "Replacing `'` with `''` works for every database." | Dialects, encodings, and structures differ | Use prepared statements |
+| "`PreparedStatement` can substitute column names in `ORDER BY`." | Parameter markers are not for SQL identifiers | Map allowlists to fixed identifiers |
+| "`LIKE ?` means literal matching." | `%` and `_` still act as wildcards | Escape wildcards per dialect when needed |
+| "HTML text escaping suffices for `onclick` or `href`." | Event handlers and URLs have separate grammars | Keep input out of executable contexts; validate URLs |
+| "Java text blocks are JSON serializers." | JSON lacks escaping for arbitrary input | Use a JSON serialization library |
+| "`ProcessBuilder("sh", "-c", ...)` separates data from shell." | The shell still parses the command string | Bypass the shell; pass executable and separate arguments |
+| "Data read from DB is guaranteed safe in HTML." | Can cause stored XSS | Encode/protect at render time |
+| "Once a query is bound, authorization isn't needed." | Injection and authorization are separate problems | Enforce permissions and data scoping |
+| "Arguments containing `%` get re-formatted by `formatted`." | `%s` arguments are not new format strings | Distinguish the format string from arguments |
 
-## 10. Checklist kiểm tra một đoạn code dùng text block/formatted
+## 10. Checklist for Reviewing Code Using Text Blocks / `formatted`
 
-- [ ] Mình có biết chính xác **giá trị đầu vào đến từ đâu** và **chuỗi sẽ đi vào sink nào** không?
-- [ ] Không ngầm coi dữ liệu đã an toàn vì cách viết chuỗi đẹp hoặc có escape Java.
-- [ ] Trong SQL, dữ liệu nằm ở **bind parameters**, không phải được nối vào câu SQL.
-- [ ] `?` thực sự được chuẩn bị và bind trước `executeQuery()`/`executeUpdate()`.
-- [ ] SQL identifier/keyword động được chọn từ allowlist do code sở hữu.
-- [ ] Trong HTML, có encoder **đúng vị trí**, autoescape hoặc API tạo text node.
-- [ ] Nếu có raw HTML, đã dùng sanitizer và policy đáng tin cậy.
-- [ ] JSON được tạo bằng serializer; không chèn trực tiếp các chuỗi chưa escape.
-- [ ] OS command không sử dụng shell parser với input chưa tin cậy; executable/option/path được kiểm soát.
-- [ ] URL được encode đúng thành phần và kiểm soát đích khi cần.
-- [ ] Log không chứa secrets hoặc control chars gây làm giả dòng.
-- [ ] Có test với input chứa `'`, `"`, `&`, `<`, `%`, newline, whitespace và Unicode.
-- [ ] Mã không làm mất các kiểm tra **authorization, tenant và invariant nghiệp vụ**.
+- [ ] Do I know exactly **where input values originate** and **which sink the string enters**?
+- [ ] Not implicitly treating data as safe just because the string looks tidy or uses Java escapes.
+- [ ] In SQL, data goes through **bind parameters**, never interpolated into the SQL query.
+- [ ] `?` markers are actually prepared and bound before `executeQuery()`/`executeUpdate()`.
+- [ ] Dynamic SQL identifiers/keywords are chosen from code-owned allowlists.
+- [ ] In HTML, there is **context-appropriate** encoding, autoescaping, or DOM text-node APIs.
+- [ ] If raw HTML is allowed, a trusted sanitizer and policy are applied.
+- [ ] JSON is produced via a serializer; unescaped strings are never inserted directly.
+- [ ] OS commands avoid shell parsers for untrusted input; executables/options/paths are controlled.
+- [ ] URLs are encoded per component and destinations validated when applicable.
+- [ ] Logs exclude secrets and control characters that forge entries.
+- [ ] Tests cover inputs containing `'`, `"`, `&`, `<`, `%`, newlines, whitespace, and Unicode.
+- [ ] Code preserves **authorization, tenant isolation, and business invariant** checks.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-1. Với input `' OR '1'='1`, giải thích vì sao câu `WHERE username = '%s'` sau `formatted` không còn giữ ý nghĩa ban đầu. Đổi sang `WHERE username = ?` và viết `ps.setString(1, value)`.
-2. Sửa một JDBC method đang dùng text block và nối string thành method dùng `PreparedStatement`, `try-with-resources` và `ResultSet`.
-3. Viết một allowlist sắp xếp cho hai cột `created_at` và `display_name`; đầu vào khác phải bị từ chối.
-4. So sánh HTML output khi render `<b>hello</b>` như **text node** và như **raw HTML source**; giải thích vì sao không dùng một encoder cho `onclick`.
-5. Viết mã dùng serializer của dự án để tạo JSON có giá trị chứa `"`, `\` và newline. So sánh với cách ghép `"%s"` trực tiếp.
-6. Giải thích giới hạn của `ProcessBuilder` truyền argument list: vì sao vẫn cần kiểm tra executable, option và path?
-7. Nếu người dùng nhập `O'Reilly`, tại sao cấm dấu nháy không phải chiến lược chung để bảo vệ truy vấn SQL?
-8. Phân biệt `String.format("%s", value)`, `"%s".formatted(value)` và việc cho người dùng **tự cung cấp format string**.
-9. Review một đoạn code ghép `.formatted(request.getParameter("id"))` vào SQL text block. Viết đề xuất thay đổi cụ thể, giữ text block nhưng dùng `?` và bind value.
-10. Thiết kế test cho ba sink: SQL (không thay đổi structure), HTML text (không biến input thành tag), JSON (serializer tạo JSON parse được).
+1. Given input `' OR '1'='1`, explain why `WHERE username = '%s'` after `formatted` loses its original meaning. Rewrite it using `WHERE username = ?` and write `ps.setString(1, value)`.
+2. Refactor a JDBC method that uses a text block with string concatenation into one using `PreparedStatement`, `try-with-resources`, and `ResultSet`.
+3. Write a sorting allowlist for two columns `created_at` and `display_name`; reject any other input.
+4. Compare HTML output when rendering `<b>hello</b>` as a **text node** vs. as **raw HTML source**; explain why a text encoder must not be used inside `onclick`.
+5. Write code using your project's serializer to produce JSON containing `"`, `\`, and newlines. Compare with substituting `"%s"` directly.
+6. Explain the limits of `ProcessBuilder` with an argument list: why must you still validate executables, options, and paths?
+7. If a user enters `O'Reilly`, why is banning apostrophes a poor general strategy for protecting SQL queries?
+8. Distinguish `String.format("%s", value)`, `"%s".formatted(value)`, and letting users **supply the format string**.
+9. Review code passing `.formatted(request.getParameter("id"))` into an SQL text block. Propose a concrete fix keeping the text block while using `?` and value binding.
+10. Design tests for three sinks: SQL (structure unchanged), HTML text (input does not become tags), JSON (serializer produces parseable JSON).
 
-## 12. Tài liệu đối chiếu
+## 12. Reference Documentation
 
-- [Oracle – Programmer's Guide to Text Blocks, JDK 25](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): text block là cách biểu diễn String, với xử lý indentation/escape theo Java.
-- [Oracle – String.formatted, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)): format string và các đối số, không có tác dụng tự động chống injection.
-- [Oracle – Formatter, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): ý nghĩa conversion, flags và format exceptions.
-- [Oracle – PreparedStatement, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): bind values bằng `setString`/`setXxx`.
-- [OWASP – SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet/): parameterized queries, allowlisting cấu trúc SQL và giới hạn của escaping thủ công.
-- [OWASP – Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet/): HTML/attribute/JavaScript/URL contexts, autoescape và output encoding.
+- [Oracle – Programmer's Guide to Text Blocks, JDK 25](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): text blocks are a `String` representation with Java indentation/escape rules.
+- [Oracle – String.formatted, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#formatted(java.lang.Object...)): format strings and arguments; provides no automatic injection defense.
+- [Oracle – Formatter, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): conversion semantics, flags, and format exceptions.
+- [Oracle – PreparedStatement, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): binding values with `setString`/`setXxx`.
+- [OWASP – SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet/): parameterized queries, SQL structure allowlisting, and limits of manual escaping.
+- [OWASP – Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet/): HTML/attribute/JavaScript/URL contexts, autoescaping, and output encoding.
 
-**Ghi nhớ:** Text block và `String.formatted()` giải quyết **cách tạo String trong Java**, không giải quyết **cách xử lý dữ liệu chưa tin cậy tại hệ thống đích**. SQL cần **parameter binding**; HTML cần **encoding đúng ngữ cảnh hoặc safe rendering**; JSON cần **serializer**; shell cần **tách các đối số và kiểm soát executable**. An toàn đến từ kiến trúc dữ liệu, điểm tiêu thụ và kiểm tra quyền, chứ không từ dấu `"""` hay `%s`.
+**Remember:** Text blocks and `String.formatted()` solve **how `String`s are constructed in Java**, not **how untrusted data is handled at target systems**. SQL needs **parameter binding**; HTML needs **context-aware encoding or safe rendering**; JSON needs a **serializer**; shells need **separated arguments and executable control**. Security comes from data architecture, consumption boundaries, and access checks, not from `"""` or `%s`.

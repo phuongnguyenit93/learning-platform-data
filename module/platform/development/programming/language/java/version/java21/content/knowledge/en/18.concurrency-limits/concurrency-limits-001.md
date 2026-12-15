@@ -1,54 +1,54 @@
-# Tách số lượng task khỏi giới hạn tài nguyên đang sử dụng
+# Decoupling Task Count from Active Resource Limits
 
-## Mục tiêu
+## Objective
 
-Java 21 virtual threads cho phép tạo một thread nhẹ cho mỗi task, kể cả khi có rất nhiều task đang chờ I/O. Khả năng tạo nhiều task không có nghĩa ứng dụng nên cho phép tất cả cùng truy cập database, dịch vụ HTTP hoặc một tài nguyên hữu hạn. Mỗi dependency vẫn có giới hạn kết nối, số request đồng thời và năng lực xử lý riêng.
+Java 21 virtual threads allow creating a lightweight thread per task, even when many tasks are waiting on I/O. The ability to create many tasks does not mean an application should allow all of them to access a database, HTTP service, or a finite resource simultaneously. Every dependency still has its own connection limits, concurrent request limits, and processing capacity.
 
-Vì vậy cần tách hai câu hỏi:
+Therefore, two questions must be separated:
 
-- Ứng dụng có bao nhiêu task đang được tiếp nhận hoặc chờ xử lý?
-- Có bao nhiêu task được phép đồng thời sử dụng một tài nguyên cụ thể?
+- How many tasks is the application accepting or holding pending?
+- How many tasks are allowed to use a specific resource concurrently?
 
-Bài học này trình bày cách giới hạn số thao tác đang ở trong vùng sử dụng tài nguyên bằng `Semaphore`, kết hợp với connection pool, timeout, admission control và backpressure. Các API được dùng là API ổn định trong Java 21; không cần bật preview feature.
+This lesson shows how to limit the number of operations inside a resource-usage region using `Semaphore`, combined with connection pools, timeouts, admission control, and backpressure. The APIs used are stable in Java 21; no preview features need to be enabled.
 
-## 1. Số lượng task không phải là số lượng tài nguyên đang được dùng
+## 1. Task count is not the number of resources in use
 
-Một request có thể tạo nhiều task độc lập. Với `Executors.newVirtualThreadPerTaskExecutor()`, mỗi task được submit có thể chạy trên một virtual thread riêng. Executor này thuận tiện cho mô hình một task một virtual thread, nhưng không phải một pool có giới hạn số worker.
+One request can spawn multiple independent tasks. With `Executors.newVirtualThreadPerTaskExecutor()`, each submitted task can run on its own virtual thread. This executor is convenient for the one-task-per-virtual-thread model, but it is not a pool with a bounded number of workers.
 
-Ví dụ, một service nhận 1.000 request cùng lúc. Mỗi request gọi một API đối tác. Ứng dụng có thể tạo 1.000 virtual thread, nhưng đối tác chỉ cho phép tối đa 30 request đang xử lý. Nếu tất cả 1.000 task cùng gửi request ra ngoài, ứng dụng có thể nhận lỗi quá tải, timeout hoặc bị đối tác giới hạn lưu lượng.
+For example, a service receives 1,000 requests at the same time. Each request calls a partner API. The application can create 1,000 virtual threads, but the partner only allows up to 30 in-flight requests. If all 1,000 tasks send outbound requests together, the application may receive overload errors, timeouts, or get rate-limited by the partner.
 
-Hãy phân biệt các khái niệm:
+Distinguish these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Task concurrency | Số task đang thực thi hoặc chờ hoàn tất | 1.000 request đang được xử lý |
-| Resource concurrency | Số task đang giữ hoặc sử dụng một tài nguyên cụ thể | Tối đa 30 lời gọi API đối tác đang in-flight |
-| Admission limit | Số công việc được phép đi vào hệ thống hoặc một vùng xử lý | Tối đa 200 request đang được nhận |
-| Rate limit | Số lần gọi được phép trong một khoảng thời gian | Tối đa 100 request mỗi giây |
+| Task concurrency | Number of tasks executing or waiting to complete | 1,000 requests being processed |
+| Resource concurrency | Number of tasks holding or using a specific resource | At most 30 in-flight partner API calls |
+| Admission limit | Amount of work allowed to enter the system or a processing region | At most 200 accepted requests |
+| Rate limit | Number of calls allowed within a time interval | At most 100 requests per second |
 
-Các giới hạn này giải quyết những vấn đề khác nhau. Giới hạn resource concurrency không tự giới hạn tổng số task đang chờ; giới hạn rate không nhất thiết giới hạn số request đang đồng thời chạy; và số virtual thread không phải ngân sách kết nối database.
+These limits solve different problems. A resource concurrency limit does not automatically bound the total number of waiting tasks; a rate limit does not necessarily bound the number of concurrently running requests; and the number of virtual threads is not a database connection budget.
 
-## 2. Vì sao virtual threads vẫn cần giới hạn tài nguyên?
+## 2. Why do virtual threads still need resource limits?
 
-Virtual thread giảm chi phí duy trì thread trong lúc chờ. Khi một virtual thread thực hiện thao tác blocking được JVM hỗ trợ, nó có thể nhường carrier thread để carrier phục vụ virtual thread khác. Điều đó giúp tăng khả năng xử lý đồng thời, nhưng không làm tăng năng lực của dependency.
+Virtual threads reduce the cost of maintaining threads while waiting. When a virtual thread performs a JVM-supported blocking operation, it can yield its carrier thread so the carrier can serve another virtual thread. That improves concurrency, but does not increase a dependency's capacity.
 
-Ví dụ, nếu database chỉ có 40 connection trong pool, 500 virtual thread không thể đồng thời sử dụng 500 connection từ pool đó. Các task còn lại phải chờ lấy connection. Nếu thời gian chờ không được kiểm soát, số task chờ có thể tăng, giữ bộ nhớ và kéo dài latency của request.
+For example, if a database only has 40 connections in its pool, 500 virtual threads cannot simultaneously use 500 connections from that pool. The remaining tasks must wait to acquire a connection. If wait time is uncontrolled, the number of waiting tasks can grow, retaining memory and increasing request latency.
 
-Các tài nguyên thường cần giới hạn riêng:
+Resources that commonly need separate limits:
 
-- Connection đến database hoặc message broker.
-- Số request đồng thời gửi đến một API đối tác.
-- Số tác vụ truy cập một dịch vụ có quota hoặc năng lực xử lý cố định.
-- Số thao tác đọc/ghi vào một hệ thống file hoặc thiết bị có giới hạn.
-- Số tác vụ sử dụng một tài nguyên trong tiến trình mà không thể chia sẻ an toàn.
+- Connections to a database or message broker.
+- Concurrent requests sent to a partner API.
+- Tasks accessing a service with a fixed quota or processing capacity.
+- Read/write operations against a file system or device with limits.
+- Tasks using an in-process resource that cannot be safely shared.
 
-Không nên giải quyết tất cả bằng cách giảm số virtual thread. Hãy xác định tài nguyên nào là nút thắt và đặt giới hạn ngay tại ranh giới sử dụng tài nguyên đó.
+Do not solve everything by reducing the number of virtual threads. Identify which resource is the bottleneck and place a limit directly at the boundary where that resource is used.
 
-## 3. Dùng `Semaphore` để giới hạn số thao tác đồng thời
+## 3. Using `Semaphore` to limit concurrent operations
 
-`Semaphore` quản lý một số lượng permit. Task phải lấy permit trước khi đi vào vùng sử dụng tài nguyên; khi hoàn tất, task trả permit để task khác có thể tiếp tục.
+`Semaphore` manages a number of permits. A task must acquire a permit before entering the resource-usage region; when finished, the task releases the permit so another task can proceed.
 
-Ví dụ giới hạn tối đa 20 lời gọi đến một dịch vụ:
+Example limiting up to 20 calls to a service:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -66,21 +66,21 @@ class PartnerService {
     }
 
     private static String invokePartner(String request) {
-        // Thay bằng lời gọi dịch vụ thực tế.
+        // Replace with actual service call.
         return "Processed: " + request;
     }
 }
 ```
 
-Với 20 permit, tối đa 20 task có thể cùng nằm trong `invokePartner()`. Task thứ 21 trở đi phải chờ `acquire()` cho đến khi có permit được trả lại.
+With 20 permits, at most 20 tasks can be inside `invokePartner()` at the same time. The 21st task onward must wait on `acquire()` until a permit is returned.
 
-Khối `try/finally` rất quan trọng. Permit phải được trả dù thao tác thành công hay ném exception. Nếu chỉ gọi `release()` ở cuối nhánh thành công, một lỗi có thể làm mất permit vĩnh viễn và giảm dần năng lực xử lý của service.
+The `try/finally` block is critical. A permit must be released whether the operation succeeds or throws an exception. If `release()` is only called at the end of the success path, an error can permanently leak a permit and gradually reduce the service's processing capacity.
 
-Chỉ gọi `release()` sau khi đã lấy được permit. Nếu `acquire()` bị interrupt trước khi lấy permit, không được trả một permit mà task chưa sở hữu.
+Only call `release()` after acquiring a permit. If `acquire()` is interrupted before obtaining a permit, you must not release a permit that the task does not own.
 
-## 4. Dùng `tryAcquire()` để giới hạn thời gian chờ
+## 4. Using `tryAcquire()` to bound wait time
 
-`acquire()` có thể chờ không thời hạn. Trong request xử lý trực tuyến, thường cần giới hạn cả thời gian chờ permit. `tryAcquire(timeout, unit)` chờ tối đa khoảng thời gian chỉ định và trả `false` nếu không lấy được permit.
+`acquire()` can wait indefinitely. In online request handling, you usually also need to bound the time spent waiting for a permit. `tryAcquire(timeout, unit)` waits at most the specified duration and returns `false` if no permit is obtained.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -94,7 +94,7 @@ class TimedPartnerService {
             throws InterruptedException, TimeoutException {
         boolean acquired = CALL_LIMIT.tryAcquire(250, TimeUnit.MILLISECONDS);
         if (!acquired) {
-            throw new TimeoutException("Dịch vụ đang quá tải");
+            throw new TimeoutException("Service is overloaded");
         }
 
         try {
@@ -110,13 +110,13 @@ class TimedPartnerService {
 }
 ```
 
-Nếu không lấy được permit trong 250 ms, task rời khỏi luồng gọi dependency và có thể chuyển thành response phù hợp, chẳng hạn HTTP `503 Service Unavailable` hoặc một lỗi quá tải theo hợp đồng API. Không nên để request chờ vô hạn chỉ để được phép bắt đầu một thao tác vốn đã quá tải.
+If a permit is not acquired within 250 ms, the task exits the dependency-calling flow and can be mapped to an appropriate response, such as HTTP `503 Service Unavailable` or an overload error per the API contract. Do not let a request wait indefinitely just for permission to start an operation that is already overloaded.
 
-`tryAcquire()` không thay thế timeout của lời gọi mạng hoặc database sau khi permit đã được cấp. Cần cấu hình timeout cho chính thao tác I/O và luôn trả permit trong `finally` khi thao tác kết thúc.
+`tryAcquire()` does not replace timeouts on the network or database call once the permit has been granted. Configure timeouts for the I/O operation itself and always release the permit in `finally` when the operation ends.
 
-## 5. Giới hạn đúng vùng sử dụng tài nguyên
+## 5. Scoping the exact resource-usage region
 
-Permit nên được giữ trong đúng khoảng thời gian tài nguyên thực sự đang được sử dụng. Không nên lấy permit quá sớm rồi thực hiện nhiều bước chuẩn bị không liên quan, vì điều đó làm giảm năng lực phục vụ của dependency.
+Permits should be held for the exact duration that the resource is actually in use. Do not acquire a permit too early and then perform unrelated preparation steps, as that reduces the dependency's serving capacity.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -151,13 +151,13 @@ class ResourceBoundaryExample {
 }
 ```
 
-Trong ví dụ, xác thực và chuẩn bị request diễn ra trước khi lấy permit. Permit chỉ được giữ trong đoạn thao tác cần bảo vệ. Nếu việc xử lý sau truy vấn không còn sử dụng database, có thể trả permit ngay sau khi lấy xong dữ liệu thay vì giữ nó trong toàn bộ quá trình tạo response.
+In the example, request validation and preparation happen before acquiring the permit. The permit is only held during the section that needs protection. If post-query processing no longer uses the database, release the permit right after fetching the data instead of holding it throughout the entire response-building process.
 
-Với connection pool, bản thân thao tác lấy connection đã là một cơ chế giới hạn số connection vật lý. Không nên thêm semaphore cùng kích thước một cách máy móc nếu nó không giải quyết thêm một giới hạn thực tế; giới hạn kép có thể làm giảm throughput và gây khó hiểu khi phân tích thời gian chờ.
+With a connection pool, acquiring a connection is itself a mechanism that limits the number of physical connections. Do not mechanically add a semaphore of the same size if it does not enforce an additional real constraint; double limiting can reduce throughput and make wait-time analysis confusing.
 
-## 6. Kết hợp virtual threads với giới hạn tài nguyên
+## 6. Combining virtual threads with resource limits
 
-Một mô hình phổ biến là tạo một virtual thread cho mỗi request hoặc task, nhưng dùng semaphore để giới hạn số thao tác được phép đi vào dependency:
+A common pattern is to create a virtual thread per request or task, while using a semaphore to limit the number of operations allowed into a dependency:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -183,7 +183,7 @@ class VirtualThreadsWithBulkhead {
         try {
             acquired = PARTNER_LIMIT.tryAcquire(500, TimeUnit.MILLISECONDS);
             if (!acquired) {
-                System.out.println("Từ chối request " + requestId + " do quá tải");
+                System.out.println("Rejected request " + requestId + " due to overload");
                 return;
             }
 
@@ -198,51 +198,51 @@ class VirtualThreadsWithBulkhead {
     }
 
     private static void callPartner(int requestId) throws InterruptedException {
-        // Mô phỏng thời gian sử dụng dịch vụ đối tác.
+        // Simulate partner service usage duration.
         Thread.sleep(200);
-        System.out.println("Hoàn tất request " + requestId);
+        System.out.println("Completed request " + requestId);
     }
 }
 ```
 
-Trong ví dụ, có thể có nhiều virtual thread tồn tại, nhưng tối đa 25 task cùng ở trong `callPartner()`. Virtual thread chờ permit không cần giữ một platform thread riêng trong suốt thời gian chờ khi dùng các thao tác đồng bộ được JVM hỗ trợ.
+In this example, many virtual threads can exist, but at most 25 tasks are inside `callPartner()` simultaneously. A virtual thread waiting for a permit does not need to hold a dedicated platform thread for the entire wait when using JVM-supported synchronization operations.
 
-Đây là một dạng *bulkhead*: giới hạn sự cố hoặc quá tải của một dependency trong phạm vi riêng, giúp các phần khác của ứng dụng tiếp tục hoạt động. Có thể tạo semaphore riêng cho từng dịch vụ để một đối tác chậm không chiếm hết năng lực gọi các dependency khác.
+This is a form of *bulkhead*: containing a dependency's failure or overload to its own scope, allowing other parts of the application to keep working. You can create separate semaphores for each service so one slow partner does not exhaust the capacity for calling other dependencies.
 
-Ví dụ chỉ minh họa cơ chế giới hạn tại dependency. Trong server thực tế, không nên submit vô hạn task từ một vòng lặp hoặc nhận vô hạn request; cần thêm admission control và giới hạn số công việc được giữ trong hệ thống.
+This example only illustrates the limiting mechanism at the dependency. In a real server, you should not submit unbounded tasks from a loop or accept unbounded requests; you need admission control and a limit on the amount of work held in the system.
 
-## 7. Phân biệt giới hạn in-flight với rate limit
+## 7. Distinguishing in-flight limits from rate limits
 
-Semaphore giới hạn số thao tác đang diễn ra tại cùng một thời điểm. Nó không trực tiếp giới hạn số lần gọi trong một giây.
+A semaphore limits the number of operations occurring at the same point in time. It does not directly limit the number of calls per second.
 
-Ví dụ, nếu một API phản hồi trong 10 ms và semaphore có 10 permit, hệ thống có thể hoàn tất nhiều đợt 10 request trong một giây. Tổng số request mỗi giây có thể cao hơn nhiều so với 10.
+For example, if an API responds in 10 ms and a semaphore has 10 permits, the system can complete many batches of 10 requests in one second. The total requests per second can be much higher than 10.
 
-| Cơ chế | Giới hạn | Ví dụ |
+| Mechanism | Limit | Example |
 |---|---|---|
-| `Semaphore` | Số thao tác đang in-flight | Tối đa 20 lời gọi đồng thời |
-| Rate limiter | Số lần gọi trong một đơn vị thời gian | Tối đa 100 lần gọi mỗi giây |
-| Connection pool | Số connection được cấp đồng thời | Tối đa 30 database connection |
-| Admission control | Số request/task được nhận vào hệ thống | Tối đa 200 request đang hoạt động hoặc chờ |
+| `Semaphore` | Number of in-flight operations | At most 20 concurrent calls |
+| Rate limiter | Number of calls within a unit of time | At most 100 calls per second |
+| Connection pool | Number of concurrently leased connections | At most 30 database connections |
+| Admission control | Number of requests/tasks accepted into the system | At most 200 active or waiting requests |
 
-Nếu đối tác quy định cả “không quá 20 request đồng thời” và “không quá 100 request mỗi giây”, cần hai cơ chế riêng: semaphore cho concurrency và rate limiter cho tốc độ. Một semaphore không thay thế được quota theo thời gian.
+If a partner enforces both "no more than 20 concurrent requests" and "no more than 100 requests per second," two separate mechanisms are needed: a semaphore for concurrency and a rate limiter for rate. A semaphore cannot replace a time-based quota.
 
-## 8. Giới hạn số task được nhận và backpressure
+## 8. Limiting accepted tasks and backpressure
 
-Semaphore đặt quanh lời gọi dependency chỉ giới hạn số task đang sử dụng dependency. Những task còn lại vẫn có thể tồn tại và chờ permit. Nếu lượng request đầu vào tăng liên tục, số virtual thread đang chờ cũng có thể tăng và tiêu thụ bộ nhớ.
+A semaphore placed around a dependency call only limits the tasks actively using the dependency. Remaining tasks can still exist and wait for a permit. If incoming request volume rises continuously, the number of waiting virtual threads can also grow and consume memory.
 
-Do đó, hệ thống cần thêm giới hạn ở điểm tiếp nhận công việc:
+Therefore, the system also needs limits at the work-admission boundary:
 
-- Đặt giới hạn số request đang hoạt động ở server hoặc gateway.
-- Dùng hàng đợi có dung lượng hữu hạn khi cần xếp hàng task.
-- Từ chối sớm hoặc trả trạng thái quá tải khi hệ thống đã đạt giới hạn.
-- Dùng timeout cho thời gian chờ queue và permit.
-- Điều tiết tốc độ nhận request nếu upstream có thể gửi nhanh hơn khả năng xử lý.
+- Limit the number of active requests at the server or gateway.
+- Use a bounded-capacity queue when tasks must be queued.
+- Reject early or return an overload status when the system reaches its limit.
+- Apply timeouts for queue wait and permit wait times.
+- Throttle request acceptance rate if upstream can send faster than processing capacity.
 
-Không nên dùng một hàng đợi không giới hạn để che giấu tình trạng dependency quá tải. Hàng đợi chỉ làm tăng thời gian chờ và bộ nhớ sử dụng; nó không làm tăng năng lực xử lý của hệ thống phía sau.
+Do not use an unbounded queue to hide an overloaded dependency. A queue only increases wait time and memory usage; it does not increase the processing capacity of the backend system.
 
-### Ví dụ giới hạn admission bằng semaphore
+### Example of admission limiting with a semaphore
 
-Một semaphore ở ranh giới tiếp nhận có thể giới hạn số request đang được ứng dụng giữ cùng lúc. `tryAcquire()` không chờ và cho phép từ chối ngay khi hết chỗ:
+A semaphore at the ingress boundary can limit how many requests the application holds at once. `tryAcquire()` does not wait and lets you reject immediately when capacity is full:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -252,7 +252,7 @@ class RequestAdmission {
 
     static boolean tryHandle(Runnable requestWork) {
         if (!REQUEST_SLOTS.tryAcquire()) {
-            return false; // Caller có thể trả HTTP 503 hoặc 429 theo hợp đồng.
+            return false; // Caller can return HTTP 503 or 429 per contract.
         }
 
         try {
@@ -265,62 +265,62 @@ class RequestAdmission {
 }
 ```
 
-Trong ví dụ, tối đa 200 request được nhận vào vùng xử lý. Permit được giữ đến khi phần xử lý request kết thúc. Với server bất đồng bộ, cần gắn thời điểm trả permit với callback hoàn tất thực sự của request, không trả ngay khi method chỉ mới đăng ký công việc nền.
+In this example, at most 200 requests are admitted into the processing region. The permit is held until request handling finishes. With an asynchronous server, tie the permit release to the actual completion callback of the request, not right when a method merely registers background work.
 
-Giới hạn admission và giới hạn dependency thường có giá trị khác nhau. Ví dụ ứng dụng có thể nhận tối đa 200 request, trong đó chỉ cho phép 25 request cùng gọi một API đối tác.
+Admission limits and dependency limits typically have different values. For instance, an application might accept up to 200 requests while allowing only 25 requests to call a partner API simultaneously.
 
-## 9. Connection pool là giới hạn tài nguyên chuyên biệt
+## 9. Connection pools as specialized resource limits
 
-Với database, connection pool thường là nơi kiểm soát số connection đồng thời. Cấu hình maximum pool size cần dựa trên năng lực database và tổng số ứng dụng cùng sử dụng database đó.
+For databases, the connection pool is normally where concurrent connections are controlled. Maximum pool size configuration must be based on database capacity and the total number of applications sharing that database.
 
-Nếu mỗi instance ứng dụng có pool tối đa 30 connection và hệ thống chạy 5 instance, tổng số connection có thể lên đến 150, chưa tính các service khác, tác vụ batch và kết nối quản trị. Cần tính tổng số kết nối trên toàn hệ thống trước khi chọn pool size.
+If each application instance has a pool of up to 30 connections and the system runs 5 instances, the total number of connections can reach 150, excluding other services, batch jobs, and administrative connections. Calculate the system-wide connection total before choosing pool size.
 
-Một semaphore cục bộ quanh truy vấn có thể hữu ích nếu cần giới hạn số truy vấn nặng thấp hơn số connection trong pool, nhưng nó không thay thế connection pool. Connection pool vẫn quản lý việc cấp phát, tái sử dụng và đóng connection; semaphore chỉ kiểm soát số tác vụ đi vào vùng nghiệp vụ được bảo vệ.
+A local semaphore around queries can be helpful if you need to cap heavy queries below the pool's connection count, but it does not replace the connection pool. The connection pool still manages allocating, reusing, and closing connections; the semaphore only controls how many tasks enter the protected business region.
 
-Tránh giữ connection trong lúc thực hiện công việc không cần database, chẳng hạn gọi API đối tác hoặc chờ người dùng. Hãy lấy connection ngay trước truy vấn, kết thúc transaction và trả connection sớm nhất có thể.
+Avoid holding a connection while doing work that does not need the database, such as calling a partner API or waiting on a user. Acquire the connection right before the query, finish the transaction, and return the connection as soon as possible.
 
-## 10. Giới hạn cục bộ và giới hạn toàn cụm
+## 10. Local limits vs. cluster-wide limits
 
-`Semaphore` trong ví dụ là đối tượng trong một JVM. Nếu service có nhiều instance, mỗi instance có semaphore riêng. Ví dụ 4 instance, mỗi instance cho phép 25 lời gọi đồng thời, có thể tạo tổng cộng 100 lời gọi đến dependency.
+The `Semaphore` in the examples is an object within a single JVM. If a service has multiple instances, each instance has its own semaphore. For example, 4 instances each allowing 25 concurrent calls can generate 100 total calls to the dependency.
 
-Vì vậy:
+Therefore:
 
-- Nếu giới hạn của dependency là giới hạn theo từng client instance, semaphore cục bộ có thể phù hợp.
-- Nếu dependency có quota tổng cho toàn bộ service hoặc toàn bộ tenant, cần tính ngân sách permit trên tất cả instance.
-- Có thể chia quota tổng thành ngân sách cố định cho từng instance, hoặc dùng cơ chế điều phối/quota tập trung nếu cần bảo đảm giới hạn toàn cụm khi scale động.
-- Khi tăng số replica, phải tính lại tổng connection và số request in-flight có thể phát sinh.
+- If the dependency's limit is per client instance, a local semaphore may be appropriate.
+- If the dependency has a total quota across the entire service or tenant, budget permits across all instances.
+- You can divide the total quota into a fixed budget per instance, or use centralized coordination/quota management if you need to enforce cluster-wide limits under dynamic scaling.
+- When increasing the replica count, recalculate the total connections and in-flight requests that may be generated.
 
-Không nên tuyên bố một semaphore cục bộ bảo vệ được quota toàn hệ thống. Phạm vi hiệu lực của giới hạn phải khớp với phạm vi quota mà dependency áp dụng.
+Do not claim a local semaphore protects a system-wide quota. The scope of enforcement must match the scope of the quota enforced by the dependency.
 
-## 11. Chọn số permit như thế nào?
+## 11. How to choose the permit count?
 
-Không có một con số phù hợp cho mọi ứng dụng. Giá trị ban đầu nên dựa trên:
+There is no single number that fits every application. Initial values should be based on:
 
-1. Giới hạn concurrency hoặc connection do dependency công bố.
-2. Tổng số instance và các client khác đang sử dụng cùng dependency.
-3. Thời gian phản hồi thực tế và biến động latency.
-4. Throughput mục tiêu và mức tải đỉnh.
-5. Phần dung lượng dự phòng để xử lý burst, retry hoặc tác vụ vận hành.
+1. Concurrency or connection limits published by the dependency.
+2. Total number of instances and other clients sharing the same dependency.
+3. Actual response time and latency variance.
+4. Target throughput and peak load.
+5. Headroom for handling bursts, retries, or operational tasks.
 
-Định luật Little thường được dùng để ước tính số công việc trung bình đang in-flight:
+Little's Law is commonly used to estimate the average number of in-flight items:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số công việc trung bình đang ở trong hệ thống.
-- `λ` là throughput trung bình, tính bằng số công việc mỗi giây.
-- `W` là thời gian trung bình một công việc ở trong hệ thống, tính bằng giây.
+- `L` is the average number of work items in the system.
+- `λ` is the average throughput, in work items per second.
+- `W` is the average time a work item spends in the system, in seconds.
 
-Ví dụ, nếu dependency xử lý trung bình 40 request mỗi giây và thời gian xử lý trung bình là 0,5 giây, số request in-flight trung bình theo mô hình ổn định là khoảng 20. Đây chỉ là điểm tham khảo; cần đo p95/p99 latency, burst, giới hạn thực tế của dependency và tải từ các client khác trước khi đặt permit.
+For example, if a dependency handles an average of 40 requests per second and average processing time is 0.5 seconds, the average number of in-flight requests under steady state is around 20. This is only a reference point; measure p95/p99 latency, bursts, actual dependency limits, and load from other clients before setting permits.
 
-Hãy theo dõi số permit đang dùng, số task chờ, thời gian chờ permit, số lần từ chối, timeout, lỗi dependency và latency. Thay đổi giới hạn dựa trên dữ liệu tải thực tế, không chỉ dựa vào số core CPU hoặc số virtual thread.
+Monitor active permits, waiting tasks, permit wait times, rejection counts, timeouts, dependency errors, and latency. Adjust limits based on real load data, not solely on CPU core count or virtual thread count.
 
-## 12. Fairness và permit theo trọng số
+## 12. Fairness and weighted permits
 
-Mặc định, `Semaphore` không bảo đảm thứ tự FIFO giữa các task chờ permit. Nếu cần chính sách công bằng hơn, có thể tạo semaphore với chế độ fair:
+By default, `Semaphore` does not guarantee FIFO ordering among tasks waiting for a permit. If a fairer policy is required, you can create a semaphore in fair mode:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -330,38 +330,38 @@ class FairSemaphoreExample {
 }
 ```
 
-Fair semaphore ưu tiên các thread chờ lâu hơn khi cấp permit theo hàng đợi. Điều này có thể giảm nguy cơ một số task liên tục bị vượt qua, nhưng có thể làm giảm throughput trong một số workload. Chỉ bật fairness khi yêu cầu nghiệp vụ cần thứ tự chờ rõ ràng và đã đo tác động.
+A fair semaphore prioritizes longer-waiting threads when granting permits in queue order. This can reduce the risk of some tasks being repeatedly bypassed, though it may reduce throughput under certain workloads. Enable fairness only when business requirements demand strict wait ordering and you have measured its impact.
 
-Một semaphore cũng có thể cấp nhiều permit cho một tác vụ bằng `acquire(n)` và `release(n)`. Cách này hữu ích khi mỗi tác vụ tiêu thụ lượng tài nguyên khác nhau, nhưng cần bảo đảm số permit được trả đúng bằng số đã lấy và luôn trả trong `finally`. Với giới hạn connection thông thường, một thao tác thường chỉ cần một permit.
+A semaphore can also grant multiple permits to one operation using `acquire(n)` and `release(n)`. This is useful when tasks consume varying amounts of a resource, provided you ensure the exact number of permits released matches the number acquired and is always released in `finally`. For typical connection limiting, one operation usually needs only one permit.
 
-## 13. Những lỗi thường gặp
+## 13. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ virtual-thread-per-task executor tự giới hạn concurrency | Có thể tạo nhiều lời gọi cùng lúc đến dependency | Đặt giới hạn riêng bằng semaphore hoặc pool tài nguyên |
-| Lấy permit nhưng quên `release()` khi có exception | Permit bị giữ mãi, năng lực giảm dần | Đặt thao tác trong `try/finally` |
-| Gọi `release()` dù chưa lấy được permit | Số permit tăng ngoài dự kiến | Chỉ release khi việc acquire thành công |
-| Chờ `acquire()` vô hạn trong request | Request có thể giữ task chờ quá lâu | Dùng `tryAcquire(timeout, unit)` và deadline |
-| Giữ permit trong lúc làm việc không liên quan | Giảm throughput của dependency | Thu hẹp vùng được bảo vệ |
-| Dùng semaphore thay connection pool | Không quản lý được vòng đời connection | Dùng connection pool cho connection; semaphore chỉ cho giới hạn nghiệp vụ bổ sung |
-| Nhầm concurrency limit với rate limit | Vẫn có thể vượt quota request/giây | Kết hợp rate limiter khi dependency có quota theo thời gian |
-| Dùng semaphore cục bộ cho quota toàn cụm | Tổng tải từ nhiều instance vượt giới hạn | Phân bổ quota toàn cụm hoặc dùng điều phối tập trung |
-| Chỉ giới hạn dependency mà không giới hạn admission | Nhiều task vẫn xếp hàng và tiêu thụ bộ nhớ | Thêm giới hạn request, hàng đợi hữu hạn và backpressure |
+| Assuming virtual-thread-per-task executor limits concurrency | Can trigger too many simultaneous calls to a dependency | Set an explicit limit with a semaphore or resource pool |
+| Acquiring a permit but forgetting `release()` on exception | Permits are leaked permanently, capacity shrinks over time | Wrap the operation in `try/finally` |
+| Calling `release()` without having acquired a permit | Permit count grows beyond the intended limit | Only release when acquisition succeeded |
+| Waiting indefinitely with `acquire()` in requests | Requests may hold waiting tasks for too long | Use `tryAcquire(timeout, unit)` and deadlines |
+| Holding a permit while doing unrelated work | Reduces dependency throughput | Narrow the protected region |
+| Using a semaphore instead of a connection pool | Fails to manage connection lifecycle | Use a connection pool for connections; semaphores only for extra application-level limits |
+| Confusing concurrency limits with rate limits | Can still exceed requests-per-second quotas | Combine with a rate limiter when the dependency has time-based quotas |
+| Using a local semaphore for a cluster-wide quota | Aggregate load across instances exceeds the limit | Partition quota across instances or use centralized coordination |
+| Limiting only the dependency without limiting admission | Many tasks still queue up and consume memory | Add request limits, bounded queues, and backpressure |
 
-## 14. Checklist thiết kế concurrency limit
+## 14. Concurrency limit design checklist
 
-Trước khi đưa giới hạn vào production, hãy xác nhận:
+Before deploying limits to production, verify:
 
-1. Đã xác định đúng tài nguyên cần bảo vệ và phạm vi quota của nó chưa?
-2. Giới hạn đang kiểm soát số task in-flight, số request được nhận hay tốc độ request?
-3. Semaphore hoặc connection pool có số permit/connection phù hợp với tổng số instance không?
-4. Mọi đường thoát khỏi vùng sử dụng tài nguyên đều trả permit đúng một lần chưa?
-5. Có timeout khi chờ permit và timeout cho thao tác I/O không?
-6. Có giới hạn số task đang chờ hoặc cơ chế từ chối sớm không?
-7. Có metric cho permit đang dùng, thời gian chờ, số lần từ chối và dependency latency không?
-8. Khi scale số instance, tổng ngân sách concurrency có còn nằm trong quota không?
-9. Giới hạn có được kiểm chứng bằng tải thực tế và có đủ headroom cho burst không?
+1. Have you identified the exact resource to protect and the scope of its quota?
+2. Is the limit controlling in-flight tasks, accepted requests, or request rate?
+3. Does the semaphore or connection pool permit/connection count account for the total number of instances?
+4. Do all exit paths from the resource-usage region release the permit exactly once?
+5. Are there timeouts both for waiting on a permit and for the I/O operation itself?
+6. Is there a limit on waiting tasks or an early-rejection mechanism?
+7. Are there metrics for permits in use, wait time, rejections, and dependency latency?
+8. When scaling instances, does the total concurrency budget still stay within quota?
+9. Have limits been validated under realistic load with sufficient headroom for bursts?
 
-## Kết luận
+## Conclusion
 
-Số virtual thread hoặc số task được tạo không nên quyết định trực tiếp số thao tác được phép sử dụng một dependency. Dùng `Semaphore` để giới hạn vùng in-flight, connection pool để quản lý connection, rate limiter để kiểm soát số lần gọi theo thời gian và admission control để giới hạn công việc được nhận. Kết hợp timeout, backpressure và metric để task không chờ vô hạn. Cuối cùng, phải xác định giới hạn áp dụng trong một JVM hay toàn cụm; một semaphore cục bộ không thể tự bảo đảm quota của toàn bộ hệ thống.
+The number of virtual threads or created tasks should not directly dictate how many operations are allowed to use a dependency. Use `Semaphore` to bound in-flight regions, connection pools to manage connections, rate limiters to control call rates over time, and admission control to bound accepted work. Combine timeouts, backpressure, and metrics so tasks do not wait indefinitely. Finally, determine whether a limit applies within a single JVM or cluster-wide; a local semaphore alone cannot enforce a system-wide quota.

@@ -1,36 +1,36 @@
-# dropArguments() và permuteArguments(): bổ sung hoặc sắp xếp lại chữ ký mà vẫn kiểm soát MethodType
+# `dropArguments()` and `permuteArguments()`: Adding or Reordering Signatures While Keeping `MethodType` Under Control
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi dùng `java.lang.invoke.MethodHandle`, mỗi handle có một **`MethodType` xác định**: kiểu trả về và danh sách kiểu tham số theo đúng thứ tự. Điều này giúp xây dựng bộ định tuyến lời gọi, callback, adapter cho framework hoặc pipeline xử lý dữ liệu mà không cần tạo một method trung gian cho mọi biến thể chữ ký.
+When using `java.lang.invoke.MethodHandle`, every handle has a **fixed `MethodType`**: a return type and an ordered list of parameter types. This enables building call routers, callbacks, framework adapters, or data-processing pipelines without writing a dedicated wrapper method for every signature variant.
 
-Hai combinator trong `java.lang.invoke.MethodHandles` giải quyết hai tình huống thường gặp:
+Two combinators in `java.lang.invoke.MethodHandles` address two common scenarios:
 
-- `dropArguments(target, pos, types...)`: tạo handle mới **nhận thêm các tham số không sử dụng**, sau đó gọi `target` với những tham số gốc.
-- `permuteArguments(target, newType, reorder...)`: tạo handle mới **sắp xếp lại, nhân bản hoặc bỏ qua** đối số đầu vào trước khi gọi `target`, theo bản đồ chỉ số `reorder`.
+- `dropArguments(target, pos, types...)`: creates a new handle that **accepts additional unused parameters**, then invokes `target` with the original parameters.
+- `permuteArguments(target, newType, reorder...)`: creates a new handle that **reorders, duplicates, or discards** incoming arguments before invoking `target`, according to the index map `reorder`.
 
-Bài thuộc chương **Lookup và adapter** của module `JAVA_VERSION_JAVA18`. Module khám phá các thay đổi từ Java 18 còn hữu ích trên JDK hiện đại, gồm UTF-8 mặc định, Simple Web Server, Javadoc snippets, reflection và MethodHandle. JEP 416 trong Java 18 đổi cách triển khai Core Reflection dựa trên method handles, nhưng hai combinator trong bài là **public API vẫn được hỗ trợ**, không phải cách truy cập chi tiết triển khai đã lỗi thời.
+This lesson belongs to the **Lookup and Adapters** chapter of module `JAVA_VERSION_JAVA18`. The module explores Java 18 changes that remain useful on modern JDKs, including default UTF-8, the Simple Web Server, Javadoc snippets, reflection, and `MethodHandle`. JEP 416 in Java 18 changed Core Reflection's implementation to build on method handles, yet both combinators in this lesson are **supported public APIs**, not access to deprecated implementation details.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tham số **đầu vào adapter** với tham số **đầu vào target**.
-2. Tính kiểu handle mới sau `dropArguments` ở đầu, giữa hoặc cuối danh sách.
-3. Đọc `reorder` theo chiều từ mỗi tham số **target** về một tham số **adapter**.
-4. Thiết kế `permuteArguments` để đổi thứ tự, dùng một đối số hai lần hoặc bỏ đối số thừa.
-5. Phân biệt ràng buộc **khớp kiểu chính xác** lúc tạo adapter với `invokeExact`/`invoke` lúc gọi.
-6. Kết hợp cả hai combinator và kiểm tra `MethodType` cuối cùng.
-7. Chẩn đoán `IllegalArgumentException`, `WrongMethodTypeException` và các lỗi adapter.
-8. Tự kiểm chứng chương trình Java độc lập trên JDK hiện hành.
+1. Distinguish **adapter input** parameters from **target input** parameters.
+2. Compute the new handle type after `dropArguments` at the front, middle, or end of the parameter list.
+3. Read `reorder` in the direction from each **target** parameter back to an **adapter** parameter.
+4. Design `permuteArguments` to swap parameter order, use one argument twice, or drop excess arguments.
+5. Distinguish **exact type matching** constraints at adapter creation from `invokeExact`/`invoke` at invocation time.
+6. Combine both combinators and verify the resulting `MethodType`.
+7. Diagnose `IllegalArgumentException`, `WrongMethodTypeException`, and adapter mistakes.
+8. Independently verify standalone Java programs on the current JDK.
 
-## 2. Nền tảng: target, adapter và MethodType
+## 2. Foundations: Target, Adapter, and `MethodType`
 
-Một `MethodHandle` có kiểu cố định, ví dụ:
+A `MethodHandle` has a fixed type, for instance:
 
 ~~~text
 (int, int)int
 ~~~
 
-Nghĩa là handle nhận hai `int` và trả một `int`. Có thể đọc kiểu của nó:
+This means the handle takes two `int`s and returns one `int`. You can inspect its type:
 
 ~~~java
 MethodType signature = handle.type();
@@ -39,7 +39,7 @@ Class<?> returnClass = signature.returnType();
 Class<?> firstParameter = signature.parameterType(0);
 ~~~
 
-Trong `MethodType.methodType`, truyền **return type trước**, các parameter types sau:
+In `MethodType.methodType`, pass the **return type first**, followed by parameter types:
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -47,34 +47,34 @@ MethodType type = MethodType.methodType(
 System.out.println(type); // (int,int)int
 ~~~
 
-Khi tạo adapter, dòng dữ liệu có dạng:
+When creating an adapter, the data flow looks like:
 
 ~~~text
 Caller
-   │   Các đối số theo MethodType của adapter
+   │   Arguments matching the adapter's MethodType
    ▼
-Adapter ─── biến đổi danh sách đối số ───► Target
-                                             │
-                                             ▼
-                                       Kết quả trả về
+Adapter ─── transforms argument list ───► Target
+                                            │
+                                            ▼
+                                      Return value
 ~~~
 
-Combinator **không sửa `target`**. Nó trả về một handle mới. Có thể dùng cùng target để tạo nhiều adapter cho những ngữ cảnh khác nhau.
+Combinators **do not modify `target`**. They return a new handle. You can reuse the same target to create multiple adapters for different contexts.
 
-### 2.1. Hai phía của phép biến đổi
+### 2.1. Two Sides of the Transformation
 
-Ta đặt tên:
+Let us name them:
 
-- **Incoming (I):** các tham số caller truyền cho **handle mới**.
-- **Outgoing (O):** các tham số adapter cung cấp cho **target gốc**.
+- **Incoming (I):** parameters the caller passes to the **new handle**.
+- **Outgoing (O):** parameters the adapter supplies to the **original target**.
 
-Ví dụ target:
+Example target:
 
 ~~~text
 target.type() = (String, int)String
 ~~~
 
-Một adapter có thể nhận thêm `boolean`:
+An adapter might accept an extra `boolean`:
 
 ~~~text
 adapter.type() = (boolean, String, int)String
@@ -84,11 +84,11 @@ incoming: [boolean, String, int]
 outgoing:          [String, int]
 ~~~
 
-Giá trị `boolean` được nhận ở call site nhưng không được chuyển tới target.
+The `boolean` value is accepted at the call site yet not forwarded to the target.
 
-**Nguyên tắc:** đọc `target.type()`, tính `adapter.type()` rồi kiểm tra trước khi gọi `invokeExact`.
+**Rule:** read `target.type()`, compute `adapter.type()`, and verify it before calling `invokeExact`.
 
-## 3. Chữ ký API của hai combinator
+## 3. API Signatures of the Two Combinators
 
 ~~~java
 public static MethodHandle dropArguments(
@@ -107,73 +107,73 @@ public static MethodHandle permuteArguments(
         int... reorder);
 ~~~
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `target` | Handle sẽ được gọi sau khi adapter xử lý các tham số đầu vào |
-| `pos` của `dropArguments` | Vị trí **chèn các tham số mới vào chữ ký**, chỉ số từ `0` |
-| `valueTypes` | Kiểu những đối số adapter nhận nhưng không truyền tới target |
-| `newType` của `permuteArguments` | `MethodType` mong muốn của handle mới, gồm return type |
-| `reorder` | Với từng tham số của target, chỉ rõ **chỉ số đối số incoming** được lấy |
+| `target` | Handle invoked after the adapter processes incoming arguments |
+| `pos` of `dropArguments` | Position where **new parameters are inserted into the signature**, zero-based |
+| `valueTypes` | Types of arguments the adapter accepts yet does not pass to `target` |
+| `newType` of `permuteArguments` | Desired `MethodType` of the new handle, including return type |
+| `reorder` | For each parameter of `target`, specifies the **incoming argument index** to take |
 
-`dropArguments` có overload nhận varargs `Class<?>...` hoặc `List<Class<?>>`. `permuteArguments` bắt buộc khai báo `newType`; nó không tự suy ra toàn bộ kiểu từ mảng `reorder`.
+`dropArguments` has overloads taking varargs `Class<?>...` or `List<Class<?>>`. `permuteArguments` requires declaring `newType` explicitly; it does not infer all types solely from `reorder`.
 
-Đây là adapter của `MethodHandle`, không phải cách sửa khai báo Java source. Đừng nhầm `dropArguments` với `insertArguments` (gắn sẵn giá trị rồi giảm số tham số) hoặc `dropReturn` (bỏ giá trị trả về).
+These are `MethodHandle` adapters, not a way to modify Java source declarations. Do not confuse `dropArguments` with `insertArguments` (pre-binding values and reducing parameter count) or `dropReturn` (discarding a return value).
 
-## 4. dropArguments(): thêm tham số nhưng bỏ qua giá trị của chúng
+## 4. `dropArguments()`: Adding Parameters While Discarding Their Values
 
-Giả sử target là phép cộng:
+Suppose the target is addition:
 
 ~~~text
 target.type() = (int, int)int
 ~~~
 
-Một framework muốn callback nhận thêm metadata `String requestId` đứng trước hai số, trong khi target chỉ cần hai số đó:
+A framework wants a callback accepting extra metadata `String requestId` before the two integers, while the target needs only those two integers:
 
 ~~~java
 MethodHandle withRequestId =
         MethodHandles.dropArguments(add, 0, String.class);
 ~~~
 
-Chữ ký mới:
+New signature:
 
 ~~~text
 add.type()           = (int, int)int
 withRequestId.type() = (String, int, int)int
                         ──────
-                        bỏ qua
+                        dropped
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~java
 int result = (int) withRequestId.invokeExact("REQ-123", 2, 3);
 System.out.println(result); // 5
 ~~~
 
-Target `add` vẫn nhận `2` và `3`, không thấy `"REQ-123"`.
+The target `add` still receives `2` and `3`, never seeing `"REQ-123"`.
 
-### 4.1. Quy tắc pos
+### 4.1. Rules for `pos`
 
-Nếu target có `N` formal parameters, `pos` hợp lệ từ **0 đến N, bao gồm cả hai đầu**. Toàn bộ `valueTypes` được chèn liên tục tại vị trí `pos`.
+If the target has `N` formal parameters, valid `pos` ranges from **0 to N inclusive**. All `valueTypes` are inserted contiguously at `pos`.
 
-Với một target nối hai chuỗi có kiểu `(String,String)String` (ví dụ handle lấy bằng `findVirtual(String.class, "concat", MethodType.methodType(String.class, String.class))`, trong đó tham số đầu là receiver):
+For a target concatenating two strings with type `(String,String)String` (for instance a handle obtained via `findVirtual(String.class, "concat", MethodType.methodType(String.class, String.class))`, where the first parameter is the receiver):
 
-| Adapter | Chữ ký mới | Cách truyền ba giá trị `"x", "y", "z"` |
+| Adapter | New Signature | Passing Three Values `"x", "y", "z"` |
 | --- | --- | --- |
-| `dropArguments(cat, 0, String.class)` | `(String,String,String)String` | Bỏ `"x"`, target nhận `"y","z"` |
-| `dropArguments(cat, 1, String.class)` | `(String,String,String)String` | Bỏ `"y"`, target nhận `"x","z"` |
-| `dropArguments(cat, 2, String.class)` | `(String,String,String)String` | Bỏ `"z"`, target nhận `"x","y"` |
+| `dropArguments(cat, 0, String.class)` | `(String,String,String)String` | Drops `"x"`, target receives `"y","z"` |
+| `dropArguments(cat, 1, String.class)` | `(String,String,String)String` | Drops `"y"`, target receives `"x","z"` |
+| `dropArguments(cat, 2, String.class)` | `(String,String,String)String` | Drops `"z"`, target receives `"x","y"` |
 
-Vì cả ba tham số đều là `String`, `MethodType` của ba adapter này **trông giống nhau**. Chính `pos` quyết định giá trị nào bị bỏ, vì vậy khi kiểm chứng cần xem cả **hành vi**, không chỉ kiểu.
+Because all three parameters are `String`, the `MethodType` of these three adapters **looks identical**. `pos` determines which value is dropped, so verification must test **behavior**, not just types.
 
-### 4.2. Chèn nhiều tham số một lần
+### 4.2. Inserting Multiple Parameters at Once
 
 ~~~java
 MethodHandle withContext = MethodHandles.dropArguments(
         add, 1, long.class, String.class);
 ~~~
 
-Với `add.type() == (int,int)int`:
+Given `add.type() == (int,int)int`:
 
 ~~~text
 withContext.type() = (int, long, String, int)int
@@ -182,58 +182,58 @@ incoming: [ 7, 123L, "trace", 5 ]
 target:   [ 7,                 5 ]  -> 12
 ~~~
 
-Cách gọi:
+Invocation:
 
 ~~~java
 int total = (int) withContext.invokeExact(
         7, 123L, "trace", 5);
 ~~~
 
-Hai đối số `123L` và `"trace"` không được chuyển tiếp tới target.
+The two arguments `123L` and `"trace"` are not forwarded to the target.
 
-### 4.3. Chèn ở cuối
+### 4.3. Inserting at the End
 
-Vì `N == 2` với target `add`, `pos == 2` hợp lệ:
+Since `N == 2` for `add`, `pos == 2` is valid:
 
 ~~~java
 MethodHandle trailing = MethodHandles.dropArguments(
         add, 2, boolean.class);
 ~~~
 
-Chữ ký mới là `(int,int,boolean)int`. Đối số boolean cuối bị bỏ.
+The new signature is `(int,int,boolean)int`. The trailing boolean argument is discarded.
 
-### 4.4. Ràng buộc và lỗi lúc tạo dropArguments
+### 4.4. Constraints and Errors When Creating `dropArguments`
 
-- `pos` âm hoặc lớn hơn `target.type().parameterCount()`: `IllegalArgumentException`.
-- Một `valueTypes` là `void.class`: `IllegalArgumentException`, vì `void` không thể làm kiểu tham số.
-- `target`, danh sách/mảng `valueTypes` hoặc phần tử của chúng là `null`: `NullPointerException`.
-- Kiểu mới vượt giới hạn số slot tham số MethodHandle/JVM: `IllegalArgumentException`.
-- **Return type giữ nguyên**; chỉ danh sách parameter types được mở rộng.
+- `pos` negative or greater than `target.type().parameterCount()`: `IllegalArgumentException`.
+- Any element of `valueTypes` is `void.class`: `IllegalArgumentException`, because `void` cannot be a parameter type.
+- `target`, the `valueTypes` array/list, or any of its elements is `null`: `NullPointerException`.
+- The new type exceeds `MethodHandle`/JVM parameter slot limits: `IllegalArgumentException`.
+- **The return type stays unchanged**; only the parameter type list is expanded.
 
-Cần phân biệt “bỏ qua đối số” với “không đánh giá biểu thức ở caller”. Trong lời gọi Java, biểu thức `expensive()` vẫn được đánh giá để tạo giá trị truyền vào adapter, dù giá trị đó sau cùng bị bỏ trước khi gọi target. Combinator không loại bỏ side effects của biểu thức đầu vào.
+Distinguish "discarding an argument" from "not evaluating an expression at the caller." In a Java call, an expression like `expensive()` is still evaluated to produce the value passed into the adapter, even though that value is later discarded before calling the target. Combinators do not eliminate side effects of input expressions.
 
-## 5. permuteArguments(): sắp xếp theo bản đồ chỉ số
+## 5. `permuteArguments()`: Reordering via an Index Map
 
-`permuteArguments` nhận một `newType` và mảng `reorder`. Quy tắc:
+`permuteArguments` takes a `newType` and a `reorder` array. The rule:
 
-> Với tham số thứ `k` của target, adapter lấy đối số incoming ở chỉ số `reorder[k]`.
+> For the `k`-th target parameter, the adapter pulls the incoming argument at index `reorder[k]`.
 
-**`reorder` dài bằng số tham số target**, không nhất thiết bằng số tham số adapter.
+**`reorder` has length equal to the target's parameter count**, not necessarily the adapter's parameter count.
 
-Gọi:
+Let:
 
-- `I = newType.parameterCount()`: số incoming parameters.
-- `O = target.type().parameterCount()`: số outgoing parameters.
+- `I = newType.parameterCount()`: number of incoming parameters.
+- `O = target.type().parameterCount()`: number of outgoing parameters.
 
-Điều kiện:
+Conditions:
 
 1. `reorder.length == O`.
-2. Mỗi `reorder[k]` là chỉ số hợp lệ: `0 <= reorder[k] < I`.
-3. `newType.parameterType(reorder[k])` phải **giống hệt** `target.type().parameterType(k)`.
-4. `newType.returnType()` phải **giống hệt** `target.type().returnType()`.
-5. Adapter không thực hiện chuyển đổi kiểu đối số hoặc return value.
+2. Every `reorder[k]` is a valid index: `0 <= reorder[k] < I`.
+3. `newType.parameterType(reorder[k])` must be **identical** to `target.type().parameterType(k)`.
+4. `newType.returnType()` must be **identical** to `target.type().returnType()`.
+5. The adapter performs no type conversions on arguments or return values.
 
-### 5.1. Đảo thứ tự ba tham số
+### 5.1. Reordering Three Parameters
 
 Target:
 
@@ -243,13 +243,13 @@ static String describe(String user, int count, boolean urgent) {
 }
 ~~~
 
-Chữ ký gốc:
+Original signature:
 
 ~~~text
 target.type() = (String,int,boolean)String
 ~~~
 
-Caller muốn truyền theo thứ tự `(boolean,String,int)String`:
+Caller wants to pass arguments in order `(boolean,String,int)String`:
 
 ~~~java
 MethodType newType = MethodType.methodType(
@@ -259,10 +259,10 @@ MethodHandle reordered = MethodHandles.permuteArguments(
         target, newType, 1, 2, 0);
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-incoming theo newType:
+incoming per newType:
 index:        0        1        2
 type:      boolean   String    int
 value:      true     "Mai"      4
@@ -274,11 +274,11 @@ target slot 2 (boolean) <- incoming[0] = true
 reorder = [1, 2, 0]
 ~~~
 
-Đọc từng phần tử:
+Reading each entry:
 
-- `reorder[0]=1`: tham số target `String user` lấy incoming index `1`.
-- `reorder[1]=2`: tham số target `int count` lấy incoming index `2`.
-- `reorder[2]=0`: tham số target `boolean urgent` lấy incoming index `0`.
+- `reorder[0]=1`: target parameter `String user` takes incoming index `1`.
+- `reorder[1]=2`: target parameter `int count` takes incoming index `2`.
+- `reorder[2]=0`: target parameter `boolean urgent` takes incoming index `0`.
 
 ~~~java
 String result = (String) reordered.invokeExact(
@@ -286,15 +286,15 @@ String result = (String) reordered.invokeExact(
 // result: "Mai:4:true"
 ~~~
 
-`reordered.type()` bằng `newType`. `target.type()` giữ nguyên.
+`reordered.type()` equals `newType`. `target.type()` stays unchanged.
 
-**Mẹo tránh đảo ngược:** hãy lập bảng “target slot ← incoming index” trước khi viết `reorder`. Đừng viết mảng theo chiều “incoming sẽ đi đâu”; đó là chiều ngược với hợp đồng API.
+**Tip to avoid reversing:** write down a "target slot ← incoming index" table before writing `reorder`. Do not write the array in the direction "where does incoming go"; that is the opposite of the API contract.
 
-## 6. permuteArguments() không chỉ hoán vị đơn thuần
+## 6. `permuteArguments()` Is More Than Simple Permutation
 
-Tên `permuteArguments` dễ khiến người học nghĩ rằng `reorder` bắt buộc chứa mỗi chỉ số đúng một lần, chẳng hạn `[2,0,1]`. Thực tế, **đây không nhất thiết là một permutation toán học**: chỉ số có thể lặp và có thể thiếu.
+The name `permuteArguments` easily leads learners to think `reorder` must contain every index exactly once, like `[2,0,1]`. In reality, **it need not be a mathematical permutation**: indices can repeat and can be omitted.
 
-### 6.1. Lặp chỉ số: dùng một incoming argument nhiều lần
+### 6.1. Repeating Indices: Using One Incoming Argument Multiple Times
 
 Target:
 
@@ -304,7 +304,7 @@ static int add(int left, int right) {
 }
 ~~~
 
-`add.type() = (int,int)int`. Ta muốn một handle nhận **một `int`**, nhưng gửi giá trị này cho cả hai tham số target:
+`add.type() = (int,int)int`. Suppose we want a handle accepting **one `int`** and sending that value to both target parameters:
 
 ~~~java
 MethodHandle twice = MethodHandles.permuteArguments(
@@ -316,7 +316,7 @@ int result = (int) twice.invokeExact(21);
 System.out.println(result); // 42
 ~~~
 
-Phân tích:
+Analysis:
 
 ~~~text
 incoming: index 0 -> 21
@@ -328,13 +328,13 @@ reorder = [0, 0]
 target: add(21, 21)
 ~~~
 
-Chữ ký adapter là `(int)int`, **ít tham số hơn** target `(int,int)int`. Không có phép tạo giá trị mặc định: cùng một giá trị incoming được dùng ở hai vị trí outgoing.
+The adapter signature is `(int)int`, **fewer parameters** than the target `(int,int)int`. No default value is synthesized: the same incoming value is supplied to two outgoing slots.
 
-Nếu incoming argument là kết quả một biểu thức có side effect, biểu thức được đánh giá **một lần** tại call site, rồi giá trị đó được sao chép tới hai slot của target; combinator không tự gọi lại biểu thức.
+If the incoming argument comes from an expression with a side effect, the expression is evaluated **once** at the call site, and that value is copied to both target slots; the combinator does not re-evaluate the expression.
 
-### 6.2. Bỏ chỉ số: incoming argument không được dùng
+### 6.2. Omitting Indices: Unused Incoming Arguments
 
-Vẫn với target `add(int,int)`, caller có ba tham số `(String,int,int)`, trong đó `String` là mã trace và không được dùng bởi target:
+Still with target `add(int,int)`, suppose the caller has three parameters `(String,int,int)` where `String` is a trace ID unused by the target:
 
 ~~~java
 MethodHandle withUnusedTrace = MethodHandles.permuteArguments(
@@ -348,39 +348,39 @@ int result = (int) withUnusedTrace.invokeExact(
 System.out.println(result); // 12
 ~~~
 
-`reorder = [1,2]` không nhắc incoming index `0`, vì vậy incoming `String` bị bỏ qua.
+`reorder = [1,2]` never mentions incoming index `0`, so the incoming `String` is ignored.
 
 ~~~text
-incoming[0]: "trace-1"  (không dùng)
+incoming[0]: "trace-1"  (unused)
 incoming[1]: 7          -> target argument 0
 incoming[2]: 5          -> target argument 1
 ~~~
 
-Chữ ký mới là `(String,int,int)int`, **nhiều tham số hơn** target.
+The new signature is `(String,int,int)int`, **more parameters** than the target.
 
-### 6.3. Số tham số incoming và outgoing có thể khác
+### 6.3. Incoming and Outgoing Parameter Counts Can Differ
 
-| Target arity | NewType arity | Ví dụ reorder | Kết quả |
+| Target Arity | NewType Arity | Example `reorder` | Effect |
 | ---: | ---: | --- | --- |
-| 3 | 3 | `[1,2,0]` | Hoán đổi thứ tự |
-| 2 | 1 | `[0,0]` | Dùng một incoming hai lần |
-| 2 | 3 | `[1,2]` | Bỏ incoming index `0` |
-| 2 | 2 | `[1,0]` | Đảo hai tham số |
-| 0 | 1 | `[]` | Bỏ incoming argument khi target không cần tham số |
+| 3 | 3 | `[1,2,0]` | Reorder parameters |
+| 2 | 1 | `[0,0]` | Reuse one incoming argument twice |
+| 2 | 3 | `[1,2]` | Drop incoming index `0` |
+| 2 | 2 | `[1,0]` | Swap two parameters |
+| 0 | 1 | `[]` | Drop incoming argument when target takes no parameters |
 
-Tuy vậy, mọi `reorder` vẫn phải thỏa quy tắc **độ dài bằng target arity, chỉ số hợp lệ và kiểu chính xác**.
+Even so, every `reorder` must satisfy **length equal to target arity, valid indices, and exact type matches**.
 
-### 6.4. Không thực hiện conversion
+### 6.4. No Conversions Are Performed
 
-Target nhận `String` thì incoming slot được chỉ định cũng phải có kiểu `String.class` trong `newType`. Ngay cả khi `Object` có thể chứa một `String` lúc chạy, adapter **không** cho phép truyền `Object.class` thay `String.class` ở bước `permuteArguments`.
+If the target expects `String`, the selected incoming slot in `newType` must also have type `String.class`. Even though `Object` could hold a `String` at runtime, the adapter **does not** permit passing `Object.class` instead of `String.class` at the `permuteArguments` step.
 
-Muốn chuyển đổi kiểu theo một hợp đồng rõ ràng, phải dùng API adapter khác, ví dụ `asType` hoặc `filterArguments` nếu phù hợp; `permuteArguments` không tự thêm cast/boxing/unboxing.
+To perform type conversions under a clear contract, use another adapter API such as `asType` or `filterArguments` where suitable; `permuteArguments` does not insert casts, boxing, or unboxing.
 
-Một trường hợp cần lưu ý: `permuteArguments` trả về một handle **không có chế độ variable arity**, kể cả khi target ban đầu là một varargs collector. Việc sắp xếp tham số không đồng thời bảo tồn mọi đặc điểm của chế độ thu gom varargs.
+One caveat to note: `permuteArguments` returns a handle **without variable-arity mode**, even if the original target was a varargs collector. Reordering parameters does not preserve all characteristics of varargs collection mode.
 
-## 7. Khi nào dùng dropArguments thay vì permuteArguments?
+## 7. When to Use `dropArguments` Instead of `permuteArguments`?
 
-Cả hai đều có thể tạo handle nhận tham số không dùng. So sánh:
+Both can build a handle taking unused parameters. Compare:
 
 ~~~java
 // add.type() = (int,int)int
@@ -395,59 +395,59 @@ MethodHandle byPermute = MethodHandles.permuteArguments(
         1, 2);
 ~~~
 
-Hai handle có cùng `MethodType`:
+Both handles share the same `MethodType`:
 
 ~~~text
 (String,int,int)int
 ~~~
 
-Với `"trace",7,5`, cả hai đều tính `7+5`. Nhưng ý định được diễn đạt khác nhau:
+With `"trace",7,5`, both compute `7+5`. Yet the expressed intent differs:
 
-- `dropArguments` nói rõ: “giữ nguyên thứ tự các tham số target, **chèn** một tham số không dùng tại vị trí `0`”.
-- `permuteArguments` nói rõ: “target nhận incoming index `1` rồi index `2`”.
+- `dropArguments` clearly states: "keep target parameters in order, **insert** an unused parameter at position `0`."
+- `permuteArguments` clearly states: "target receives incoming index `1`, then index `2`."
 
-| Mục tiêu | Ưu tiên |
+| Goal | Preference |
 | --- | --- |
-| Thêm một số tham số metadata/callback mà target không cần | `dropArguments` vì đơn giản, trực tiếp |
-| Đổi thứ tự tham số | `permuteArguments` |
-| Nhân bản một incoming argument sang nhiều target parameters | `permuteArguments` |
-| Sắp xếp lại đồng thời bỏ vài incoming arguments | `permuteArguments` hoặc kết hợp hai combinator |
-| Muốn ràng buộc một tham số vào giá trị cố định | `insertArguments`, không phải hai combinator này |
-| Muốn biến đổi kiểu hoặc giá trị tham số | `asType` / `filterArguments` khi phù hợp |
+| Add metadata/callback parameters not needed by target | `dropArguments` for simplicity and directness |
+| Change parameter ordering | `permuteArguments` |
+| Duplicate one incoming argument to multiple target parameters | `permuteArguments` |
+| Reorder while dropping some incoming arguments | `permuteArguments` or combining both combinators |
+| Bind a parameter to a fixed value | `insertArguments`, neither of these combinators |
+| Transform argument types or values | `asType` / `filterArguments` where appropriate |
 
-`dropArguments` không giảm số tham số **đầu vào adapter**: trái lại, nó tăng số tham số nhận vào. Tên gọi “drop” nói về việc **loại đối số trước khi chuyển cho target**.
+`dropArguments` does not shrink **adapter input** parameter count: on the contrary, it increases the number of parameters accepted. The name "drop" refers to **dropping arguments before forwarding to the target**.
 
-## 8. Kết hợp hai combinator trong một chuỗi adapter
+## 8. Combining Both Combinators in One Adapter Chain
 
-Một callback nhận chữ ký theo thứ tự:
+Suppose a callback requires the signature:
 
 ~~~text
 (boolean urgent, Context context, String user, int count) -> String
 ~~~
 
-Nhưng target gốc chỉ chấp nhận:
+Yet the original target accepts only:
 
 ~~~text
 (String user, int count, boolean urgent) -> String
 ~~~
 
-Với `Context` chỉ dùng để tương thích với giao diện callback, không chuyển cho target, có thể làm hai bước.
+If `Context` exists solely for callback interface compatibility and is not passed to the target, we can do this in two steps.
 
-### Bước 1: thêm Context vào đầu chữ ký target
+### Step 1: Add `Context` to the Front of the Target Signature
 
 ~~~java
 MethodHandle withContext = MethodHandles.dropArguments(
         describe, 0, Context.class);
 ~~~
 
-Kiểu:
+Types:
 
 ~~~text
 describe.type()    = (String,int,boolean)String
 withContext.type() = (Context,String,int,boolean)String
 ~~~
 
-### Bước 2: chuyển thứ tự sang chữ ký callback
+### Step 2: Reorder Into the Callback Signature
 
 ~~~java
 MethodType callbackType = MethodType.methodType(
@@ -458,13 +458,13 @@ MethodHandle callback = MethodHandles.permuteArguments(
         withContext, callbackType, 1, 2, 3, 0);
 ~~~
 
-Bản đồ:
+Mapping:
 
 ~~~text
 Incoming callback: (boolean, Context, String, int)
 index:                 0         1        2    3
 
-Target của permute = withContext:
+Target of permute = withContext:
 slot 0 Context <- incoming[1]
 slot 1 String  <- incoming[2]
 slot 2 int     <- incoming[3]
@@ -472,11 +472,11 @@ slot 3 boolean <- incoming[0]
 
 reorder = [1, 2, 3, 0]
 
-withContext bỏ slot Context:
+withContext drops Context slot:
 describe(String, int, boolean)
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~java
 String result = (String) callback.invokeExact(
@@ -484,9 +484,9 @@ String result = (String) callback.invokeExact(
 // "Mai:4:true"
 ~~~
 
-Dù `Context` được đưa vào `withContext`, nó bị bỏ trước khi gọi `describe`.
+Although `Context` enters `withContext`, it is discarded before calling `describe`.
 
-### 8.1. Kiểm tra type ở từng bước
+### 8.1. Check Types at Every Step
 
 ~~~java
 System.out.println(describe.type());
@@ -494,7 +494,7 @@ System.out.println(withContext.type());
 System.out.println(callback.type());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 (String,int,boolean)String
@@ -502,21 +502,21 @@ Kết quả:
 (boolean,Context,String,int)String
 ~~~
 
-`callback.type()` chính xác bằng `callbackType` đã yêu cầu. Nếu dự định dùng `Context` làm thông tin thật sự để tính kết quả, **không thể chỉ drop nó**: cần target hoặc filter/combiner khác biết xử lý `Context`.
+`callback.type()` matches the requested `callbackType` exactly. If you intend to actually use `Context` to compute the result, **you cannot merely drop it**: you need a target or another filter/combiner that knows how to process `Context`.
 
-### 8.2. Thứ tự ghép combinator quan trọng
+### 8.2. Combinator Composition Order Matters
 
-Về nguyên tắc có thể `permuteArguments` trước rồi `dropArguments` sau, nhưng vị trí chèn và mảng `reorder` sẽ thay đổi. Khi ghép nhiều adapter:
+In principle, you could call `permuteArguments` first and `dropArguments` second, though insertion positions and the `reorder` array would change. When chaining multiple adapters:
 
-1. Ghi `MethodType` trước/sau từng bước.
-2. Đánh số incoming và target slots riêng.
-3. Suy từng chỉ số `reorder` bằng bảng.
-4. Dùng `handle.type().equals(expectedType)` để kiểm chứng.
-5. Chạy thử với các giá trị **dễ phân biệt**; đừng chỉ dùng toàn số `0` hoặc các chuỗi giống nhau vì có thể che lỗi đảo thứ tự.
+1. Record `MethodType` before and after each step.
+2. Number incoming and target slots separately.
+3. Derive every `reorder` index using a mapping table.
+4. Assert `handle.type().equals(expectedType)`.
+5. Test with **easily distinguishable** values; avoid using all `0`s or identical strings that can hide index-swap bugs.
 
-## 9. Ví dụ Java hoàn chỉnh: các trường hợp đúng và sai
+## 9. Complete Java Example: Valid and Invalid Cases
 
-Tạo một file duy nhất `ArgumentAdaptersDemo.java`:
+Create a single file `ArgumentAdaptersDemo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -569,7 +569,7 @@ public final class ArgumentAdaptersDemo {
                 MethodType.methodType(
                         String.class, String.class, String.class));
 
-        // 1. Cùng MethodType mới nhưng bỏ các vị trí khác nhau.
+        // 1. Same new MethodType, yet dropping different positions.
         MethodHandle dropHead =
                 MethodHandles.dropArguments(
                         pair, 0, String.class);
@@ -590,14 +590,14 @@ public final class ArgumentAdaptersDemo {
         System.out.println(
                 "drop: " + head + ", " + middle + ", " + tail);
 
-        // 2. Bỏ hai tham số được chèn ở giữa.
+        // 2. Drop two parameters inserted in the middle.
         MethodHandle extra = MethodHandles.dropArguments(
                 add, 1, long.class, String.class);
         int extraResult = (int) extra.invokeExact(
                 7, 123L, "trace", 5);
         System.out.println("middle extras: " + extraResult);
 
-        // 3. Thay đổi thứ tự (boolean,String,int) -> target.
+        // 3. Reorder (boolean,String,int) -> target.
         MethodType reorderedType = MethodType.methodType(
                 String.class,
                 boolean.class, String.class, int.class);
@@ -612,7 +612,7 @@ public final class ArgumentAdaptersDemo {
         System.out.println("type matches: "
                 + reordered.type().equals(reorderedType));
 
-        // 4. Một incoming int phục vụ hai tham số target.
+        // 4. One incoming int feeds two target parameters.
         MethodHandle twice = MethodHandles.permuteArguments(
                 add,
                 MethodType.methodType(int.class, int.class),
@@ -621,7 +621,7 @@ public final class ArgumentAdaptersDemo {
         int doubled = (int) twice.invokeExact(21);
         System.out.println("duplicate: " + doubled);
 
-        // 5. Bỏ incoming index 0 theo hai cách.
+        // 5. Drop incoming index 0 in two ways.
         MethodType traceType = MethodType.methodType(
                 int.class,
                 String.class, int.class, int.class);
@@ -640,7 +640,7 @@ public final class ArgumentAdaptersDemo {
         System.out.println("ignore: "
                 + viaPermute + ", " + viaDrop);
 
-        // 6. Ghép dropArguments và permuteArguments.
+        // 6. Combine dropArguments and permuteArguments.
         MethodHandle withContext = MethodHandles.dropArguments(
                 describe, 0, Context.class);
 
@@ -669,14 +669,14 @@ public final class ArgumentAdaptersDemo {
             System.out.println("drop invalid position");
         }
 
-        // 8. void không thể là kiểu của một tham số.
+        // 8. void cannot be a parameter type.
         try {
             MethodHandles.dropArguments(add, 0, void.class);
         } catch (IllegalArgumentException expected) {
             System.out.println("drop void parameter");
         }
 
-        // 9. Mảng reorder phải có đúng target arity.
+        // 9. reorder array must match target arity.
         try {
             MethodHandles.permuteArguments(
                     add,
@@ -687,7 +687,7 @@ public final class ArgumentAdaptersDemo {
             System.out.println("permute wrong reorder length");
         }
 
-        // 10. Parameter types phải giống hệt nhau.
+        // 10. Parameter types must be identical.
         try {
             MethodHandles.permuteArguments(
                     add,
@@ -698,7 +698,7 @@ public final class ArgumentAdaptersDemo {
             System.out.println("permute type mismatch");
         }
 
-        // 11. Kiểu trả về của newType phải đúng bằng target.
+        // 11. newType return type must match target exactly.
         try {
             MethodHandles.permuteArguments(
                     add,
@@ -709,7 +709,7 @@ public final class ArgumentAdaptersDemo {
             System.out.println("permute return mismatch");
         }
 
-        // 12. invokeExact không tự đảo thứ tự cho call site.
+        // 12. invokeExact does not reorder at the call site.
         try {
             String impossible = (String) reordered.invokeExact(
                     "Mai", 4, true);
@@ -721,14 +721,14 @@ public final class ArgumentAdaptersDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ArgumentAdaptersDemo.java
 java ArgumentAdaptersDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 drop: y|z, x|z, x|y
@@ -747,34 +747,34 @@ permute return mismatch
 invokeExact wrong signature
 ~~~
 
-### 9.1. Vì sao ví dụ không cần mở private member cho framework?
+### 9.1. Why Did the Example Not Need to Open Private Members to a Framework?
 
-`describe`, `add`, `pair` là static methods private của **chính class đang gọi `MethodHandles.lookup()`**. Caller lookup trong `ArgumentAdaptersDemo` có quyền tra các method ấy, nên có thể tạo handle bằng `findStatic`.
+`describe`, `add`, and `pair` are private static methods of **the very class calling `MethodHandles.lookup()`**. The caller lookup in `ArgumentAdaptersDemo` has permission to look up those methods, so it can create handles with `findStatic`.
 
-Nếu thay target bằng member private thuộc module khác, việc tạo **target handle** phải tuân thủ quyền của `Lookup` và JPMS. Hai combinator chỉ xử lý một handle đã tồn tại; chúng **không** giúp vượt qua access checks của lookup.
+If you replace the target with a private member in another module, creating the **target handle** must obey `Lookup` privileges and JPMS. Both combinators only transform an existing handle; they **do not** bypass lookup access checks.
 
-### 9.2. Kết quả “type matches” chứng minh điều gì?
+### 9.2. What Does `"type matches"` Prove?
 
 ~~~java
 reordered.type().equals(reorderedType)
 ~~~
 
-So sánh này chứng minh adapter có **`MethodType` đã yêu cầu**, không chứng minh mảng `reorder` diễn đạt đúng nghiệp vụ. Ví dụ nếu tất cả tham số đều `String`, đảo nhầm chỉ số có thể vẫn tạo adapter hợp lệ nhưng cho kết quả sai.
+This comparison proves the adapter has the **requested `MethodType`**, not that the `reorder` array captures the right business semantics. For instance, if all parameters are `String`, swapping indices mistakenly can still produce a valid adapter that yields wrong results.
 
-Vì vậy cần ít nhất hai lớp kiểm tra:
+Therefore you need at least two verification layers:
 
-1. **Kiểu:** `handle.type().equals(expectedType)`.
-2. **Hành vi:** truyền các giá trị dễ phân biệt và kiểm tra thứ tự target thực sự nhận.
+1. **Types:** `handle.type().equals(expectedType)`.
+2. **Behavior:** pass distinguishable values and verify the exact order the target receives.
 
-### 9.3. Bắt lỗi đúng giai đoạn
+### 9.3. Catching Errors at the Right Stage
 
-`IllegalArgumentException` trong các khối `dropArguments`/`permuteArguments` thuộc **giai đoạn tạo adapter**. `WrongMethodTypeException` của `invokeExact` thuộc **giai đoạn gọi adapter**. Phân loại lỗi này rất quan trọng khi phát triển dispatcher: sai sơ đồ chữ ký khác với caller gọi sai chữ ký đã xác lập.
+`IllegalArgumentException` inside `dropArguments`/`permuteArguments` blocks belongs to **adapter creation time**. `WrongMethodTypeException` from `invokeExact` belongs to **adapter invocation time**. Separating these error classes is vital when building dispatchers: a broken signature mapping differs from a caller invoking an established signature incorrectly.
 
-## 10. Target là virtual method: receiver cũng nằm trong MethodType
+## 10. Virtual Method Targets: The Receiver Is Also in `MethodType`
 
-Không phải target nào cũng là static method. Với `Lookup.findVirtual`, `MethodHandle` thu được có **receiver ở tham số đầu tiên**.
+Not every target is a static method. With `Lookup.findVirtual`, the resulting `MethodHandle` has **the receiver as its first parameter**.
 
-Ví dụ:
+For example:
 
 ~~~java
 MethodHandle concat = MethodHandles.lookup().findVirtual(
@@ -783,15 +783,15 @@ MethodHandle concat = MethodHandles.lookup().findVirtual(
         MethodType.methodType(String.class, String.class));
 ~~~
 
-Dù khai báo Java của `String.concat` có một parameter `String str`, handle cho method ảo có kiểu:
+Even though `String.concat` in Java declares one parameter `String str`, the virtual method handle has type:
 
 ~~~text
 (String receiver, String argument)String
 ~~~
 
-Vì vậy cả hai chuỗi đều tham gia danh sách mà `permuteArguments` có thể sắp xếp.
+Both strings therefore participate in the parameter list that `permuteArguments` can reorder.
 
-### 10.1. Đổi vị trí receiver và argument
+### 10.1. Swapping Receiver and Argument Positions
 
 ~~~java
 MethodHandle reversedConcat = MethodHandles.permuteArguments(
@@ -804,7 +804,7 @@ String result = (String) reversedConcat.invokeExact("A", "B");
 System.out.println(result); // BA
 ~~~
 
-Phân tích:
+Analysis:
 
 ~~~text
 incoming: ["A", "B"]
@@ -813,45 +813,45 @@ target argument <- incoming[0] = "A"
 target executes "B".concat("A") -> "BA"
 ~~~
 
-Đây là **receiver được đưa qua adapter**, không phải receiver được tìm lại theo tên khi chạy. Có thể đảo vị trí receiver trong chữ ký mới khi các kiểu khớp, nhưng target vẫn là method `Lookup` đã phân giải.
+This is **a receiver routed through the adapter**, not a receiver re-resolved by name at runtime. You can move the receiver's position in the new signature when types match, while the target remains the method resolved by `Lookup`.
 
-### 10.2. Chèn tham số trước receiver
+### 10.2. Inserting a Parameter Before the Receiver
 
 ~~~java
 MethodHandle tracedConcat = MethodHandles.dropArguments(
         concat, 0, long.class);
 ~~~
 
-Chữ ký mới là `(long,String,String)String`, gồm một `long` trace bị bỏ qua, receiver `String` và argument `String`.
+The new signature is `(long,String,String)String`, consisting of an ignored `long` trace, the `String` receiver, and the `String` argument.
 
-Đừng quên tính receiver trong `target.type().parameterCount()`. Lỗi phổ biến là đếm một virtual method chỉ có một tham số và dự đoán `reorder.length == 1`, trong khi target handle thực tế có **hai tham số gồm receiver**.
+Remember to count the receiver in `target.type().parameterCount()`. A common mistake is counting one parameter on a virtual method and assuming `reorder.length == 1`, when the target handle actually has **two parameters including the receiver**.
 
-### 10.3. Adapter không vượt quyền Lookup
+### 10.3. Adapters Do Not Bypass Lookup Privileges
 
-`findVirtual`, `findStatic`, `findGetter` hoặc các factory khác phải tạo được target handle theo quyền của `MethodHandles.Lookup`. `dropArguments` và `permuteArguments` không tra cứu member mới và không mở private access trái phép.
+`findVirtual`, `findStatic`, `findGetter`, or other factories must first create the target handle under `MethodHandles.Lookup` permissions. `dropArguments` and `permuteArguments` neither look up new members nor grant unauthorized private access.
 
-Một handle đã tạo có thể mang quyền thực thi member tương ứng như một capability. Khi chia sẻ nó cho module/plugin khác, cân nhắc phạm vi quyền; adapter không phải cách sandbox hay ủy quyền an toàn mặc định.
+An already-created handle can carry the capability to execute that member. When sharing it with another module or plugin, assess its privilege scope; adapters are not a default sandbox or safe delegation mechanism.
 
-## 11. Bảng lỗi: tạo adapter và gọi adapter là hai giai đoạn
+## 11. Error Table: Adapter Creation and Adapter Invocation Are Two Stages
 
-| Trường hợp | Giai đoạn | Kết quả | Cách xử lý |
+| Case | Stage | Result | How to Handle |
 | --- | --- | --- | --- |
-| `dropArguments` có `pos=-1` | Tạo adapter | `IllegalArgumentException` | `pos` thuộc `[0,N]` |
-| `dropArguments` có `pos>N` | Tạo adapter | `IllegalArgumentException` | Đếm đúng số tham số của target |
-| `valueTypes` chứa `void.class` | Tạo adapter | `IllegalArgumentException` | Chỉ dùng kiểu tham số hợp lệ |
-| `target` hoặc tham số bắt buộc là `null` | Tạo adapter | `NullPointerException` | Cung cấp handle/type đầy đủ |
-| `reorder.length` khác target arity | Tạo adapter | `IllegalArgumentException` | Một index cho **mỗi tham số target** |
-| `reorder[k]` âm hoặc ngoài incoming arity | Tạo adapter | `IllegalArgumentException` | Chỉ số thuộc `[0,I)` |
-| Kiểu incoming được chọn khác kiểu target slot `k` | Tạo adapter | `IllegalArgumentException` | `Class` ở hai vị trí phải giống hệt |
-| `newType.returnType()` khác return type target | Tạo adapter | `IllegalArgumentException` | Giữ nguyên return type hoặc dùng adapter conversion khác |
-| Chèn quá nhiều tham số, vượt giới hạn JVM | Tạo adapter | `IllegalArgumentException` | Giảm arity, đóng gói dữ liệu |
-| `invokeExact` dùng sai kiểu hoặc thứ tự tại call site | Gọi adapter | `WrongMethodTypeException` | Dùng đúng `handle.type()` |
-| `invoke` yêu cầu conversion không hợp lệ | Gọi adapter | `WrongMethodTypeException` hoặc lỗi conversion liên quan | Xem `asType` và runtime type |
-| Target tự ném exception | Gọi adapter | Exception từ target | Xử lý theo hợp đồng target |
+| `dropArguments` with `pos=-1` | Adapter creation | `IllegalArgumentException` | `pos` must be in `[0,N]` |
+| `dropArguments` with `pos>N` | Adapter creation | `IllegalArgumentException` | Count target parameters accurately |
+| `valueTypes` contains `void.class` | Adapter creation | `IllegalArgumentException` | Use only valid parameter types |
+| `target` or required argument is `null` | Adapter creation | `NullPointerException` | Supply non-null handles and types |
+| `reorder.length` differs from target arity | Adapter creation | `IllegalArgumentException` | One index for **each target parameter** |
+| `reorder[k]` is negative or outside incoming arity | Adapter creation | `IllegalArgumentException` | Indices must be in `[0,I)` |
+| Selected incoming type differs from target slot `k` | Adapter creation | `IllegalArgumentException` | `Class` at both positions must match identically |
+| `newType.returnType()` differs from target return type | Adapter creation | `IllegalArgumentException` | Keep return type or use another conversion adapter |
+| Inserting too many parameters, exceeding JVM limits | Adapter creation | `IllegalArgumentException` | Reduce arity, pack data into objects/arrays |
+| `invokeExact` uses wrong types or order at call site | Adapter invocation | `WrongMethodTypeException` | Match `handle.type()` |
+| `invoke` requests an unsupported conversion | Adapter invocation | `WrongMethodTypeException` or related conversion error | Check `asType` and runtime types |
+| Target throws an exception itself | Adapter invocation | Target's exception | Handle per target contract |
 
-### 11.1. Sai kiểu dù Java có thể boxing
+### 11.1. Type Mismatch Even Though Java Can Box
 
-Target `add` nhận `int`, nhưng newType lại dùng `Integer.class`:
+Target `add` takes `int`, yet `newType` uses `Integer.class`:
 
 ~~~java
 // add.type() = (int,int)int
@@ -862,9 +862,9 @@ MethodHandle invalid = MethodHandles.permuteArguments(
         add, wrong, 0, 1);
 ~~~
 
-`Integer.class` không đồng nhất với `int.class`, vì vậy adapter bị từ chối. Java có boxing/unboxing trong những ngữ cảnh khác không làm `permuteArguments` có thêm quyền chuyển đổi.
+`Integer.class` is not identical to `int.class`, so the adapter is rejected. Java having boxing/unboxing in other contexts does not give `permuteArguments` conversion capabilities.
 
-Nếu thực sự muốn một handle nhận `Integer` và chuyển thành `int`, hãy cân nhắc `asType` ở một bước riêng:
+If you genuinely want a handle taking `Integer` and converting it to `int`, consider `asType` in a separate step:
 
 ~~~java
 MethodHandle converted = add.asType(
@@ -872,66 +872,66 @@ MethodHandle converted = add.asType(
                 int.class, Integer.class, int.class));
 ~~~
 
-`asType` có hợp đồng conversion riêng; nó không làm thay đổi yêu cầu strict type equality của `permuteArguments`.
+`asType` has its own conversion contract; it does not relax `permuteArguments`'s strict type-equality requirement.
 
-### 11.2. Sai chiều reorder
+### 11.2. Reversed `reorder` Direction
 
-Target `describe(String,int,boolean)String` và incoming `(boolean,String,int)String`. Mảng đúng là `[1,2,0]`. Nếu viết `[0,1,2]`, target yêu cầu `String` ở slot 0 nhưng incoming index 0 lại là `boolean`, nên thất bại **ngay lúc tạo adapter**.
+Target `describe(String,int,boolean)String` and incoming `(boolean,String,int)String`. The right array is `[1,2,0]`. Writing `[0,1,2]` has target slot 0 expecting `String` while incoming index 0 is `boolean`, so it fails **immediately at adapter creation**.
 
-Nhưng nếu các tham số cùng kiểu, một mảng đảo sai vẫn có thể vượt type checks và tạo kết quả sai. Vì vậy cần kiểm thử giá trị để phát hiện lỗi logic.
+However, when parameters share the same type, a wrongly ordered array still passes type checks and computes wrong results. Value-based testing is therefore essential to catch logic bugs.
 
-### 11.3. Kiểu trả về là một phần của hợp đồng
+### 11.3. The Return Type Is Part of the Contract
 
-Hai chữ ký:
+These two signatures:
 
 ~~~text
 (String,int)String
 (String,int)Object
 ~~~
 
-khác nhau. `permuteArguments` không cho đổi return type từ `String` sang `Object`. Nếu cần thích ứng kết quả, dùng `asType` hoặc `filterReturnValue` khi phù hợp, không thay `newType.returnType()` rồi kỳ vọng combinator tự chuyển.
+are different. `permuteArguments` does not allow changing the return type from `String` to `Object`. To adapt the result, use `asType` or `filterReturnValue` where appropriate rather than changing `newType.returnType()` and expecting the combinator to convert it.
 
-## 12. Chọn adapter nào cho yêu cầu thực tế?
+## 12. Which Adapter Fits Your Practical Requirement?
 
-| Nhu cầu | API phù hợp | Điểm cần nhớ |
+| Need | Appropriate API | Key Point to Remember |
 | --- | --- | --- |
-| Thêm metadata không sử dụng trước/sau tham số | `dropArguments` | Chèn tại `pos`, giữ nguyên return type |
-| Đảo thứ tự argument để khớp callback | `permuteArguments` | `reorder[k]` là incoming index cho target slot `k` |
-| Dùng một argument cho hai target slots | `permuteArguments` | Lặp chỉ số nếu các kiểu tương ứng bằng nhau |
-| Bỏ incoming argument và đổi thứ tự phần còn lại | `permuteArguments` | Incoming index không xuất hiện sẽ bị bỏ |
-| Gắn một giá trị cố định vào tham số | `insertArguments` | Khác với chèn dummy argument |
-| Chuyển đổi kiểu tham số hoặc return type | `MethodHandle.asType` | Chỉ conversion mà hợp đồng cho phép |
-| Biến đổi từng tham số bằng một hàm khác | `filterArguments` | Khác với chỉ di chuyển chỉ số |
-| Xử lý kết quả trước khi trả cho caller | `filterReturnValue` | Hai combinator chính giữ nguyên return type |
-| Khớp một đoạn danh sách kiểu, thêm dummy ở vị trí thích hợp | `dropArgumentsToMatch` | Có hợp đồng riêng về `skip`/`pos` |
-| Sắp xếp lại tọa độ của `VarHandle` | `permuteCoordinates` | Không phải `permuteArguments` của MethodHandle |
+| Add unused metadata before/after parameters | `dropArguments` | Inserts at `pos`, preserves return type |
+| Reorder arguments to match a callback | `permuteArguments` | `reorder[k]` is the incoming index for target slot `k` |
+| Reuse one argument for two target slots | `permuteArguments` | Repeat the index if corresponding types are identical |
+| Drop incoming arguments and reorder remaining ones | `permuteArguments` | Omitted incoming indices are dropped |
+| Bind a parameter to a constant value | `insertArguments` | Differs from inserting a dummy argument |
+| Convert parameter or return types | `MethodHandle.asType` | Only conversions permitted by the contract |
+| Transform each parameter via another function | `filterArguments` | Differs from merely shifting indices |
+| Process the result before returning to caller | `filterReturnValue` | Both main combinators preserve return type |
+| Align a type sublist by inserting dummies at matching spots | `dropArgumentsToMatch` | Has its own `skip`/`pos` contract |
+| Reorder `VarHandle` coordinates | `permuteCoordinates` | Not `MethodHandle`'s `permuteArguments` |
 
-Khi thiết kế pipeline, **mỗi bước nên có một nhiệm vụ rõ**: `dropArguments` biểu diễn tham số không dùng, `permuteArguments` biểu diễn thứ tự vị trí, `asType` biểu diễn chuyển đổi kiểu. Sự tách biệt này giúp review và chẩn đoán lỗi chính xác.
+When designing pipelines, **each step should have one clear responsibility**: `dropArguments` models unused parameters, `permuteArguments` models positional mapping, and `asType` models type conversion. That separation keeps code reviews and diagnostics crisp.
 
-## 13. Checklist kiểm chứng MethodType
+## 13. `MethodType` Verification Checklist
 
-Khi viết adapter, kiểm tra:
+When writing adapters, verify:
 
-- [ ] Đã đọc `target.type()`, không suy chỉ từ chữ ký method trong source.
-- [ ] Với virtual target, đã tính receiver trong danh sách tham số.
-- [ ] `dropArguments`: `pos` nằm từ `0` đến `N`; không có `void.class` hoặc `null` trong `valueTypes`.
-- [ ] `dropArguments`: thứ tự các tham số gốc không đổi, return type không đổi.
+- [ ] Read `target.type()`, rather than inferring solely from source method signatures.
+- [ ] For virtual targets, counted the receiver in the parameter list.
+- [ ] `dropArguments`: `pos` is between `0` and `N`; no `void.class` or `null` in `valueTypes`.
+- [ ] `dropArguments`: original parameter order and return type stay unchanged.
 - [ ] `permuteArguments`: `reorder.length == target.type().parameterCount()`.
-- [ ] Mỗi `reorder[k]` là index hợp lệ của `newType`.
+- [ ] Every `reorder[k]` is a valid index of `newType`.
 - [ ] `newType.parameterType(reorder[k]) == target.type().parameterType(k)`.
 - [ ] `newType.returnType() == target.type().returnType()`.
-- [ ] Nếu lặp index, đó là **chủ ý dùng cùng incoming value nhiều lần**.
-- [ ] Nếu thiếu index, đó là **chủ ý bỏ incoming value**.
-- [ ] Đã so `adapter.type().equals(expectedType)`.
-- [ ] `invokeExact` dùng đúng compile-time types, gồm return type của call site.
-- [ ] Đã thử những giá trị phân biệt để phát hiện sai thứ tự.
-- [ ] Phân biệt exception lúc **tạo** và lúc **gọi** adapter.
-- [ ] Không dùng combinator như cách vượt quyền Lookup hoặc module boundary.
-- [ ] Khi source hoặc callback signature thay đổi, chạy lại phép kiểm tra `MethodType` và hành vi.
+- [ ] If an index repeats, that is an **intentional reuse of the same incoming value**.
+- [ ] If an index is omitted, that is an **intentional drop of the incoming value**.
+- [ ] Checked `adapter.type().equals(expectedType)`.
+- [ ] `invokeExact` uses matching compile-time types, including the call-site return type.
+- [ ] Tested with distinguishable values to catch ordering mistakes.
+- [ ] Separated exceptions at adapter **creation** from adapter **invocation**.
+- [ ] Did not use combinators to bypass `Lookup` permissions or module boundaries.
+- [ ] Whenever source or callback signatures change, re-ran `MethodType` and behavioral checks.
 
-### 13.1. Kiểm tra tự động với assert
+### 13.1. Automated Checking With `assert`
 
-Trong method có `throws Throwable`:
+In a method declaring `throws Throwable`:
 
 ~~~java
 MethodType expected = MethodType.methodType(
@@ -948,51 +948,51 @@ String result = (String) reordered.invokeExact(
 assert result.equals("Mai:4:true");
 ~~~
 
-Để bật Java assertions:
+To enable Java assertions:
 
 ~~~bash
 java -ea ArgumentAdaptersDemo
 ~~~
 
-Không truyền `-ea` thì `assert` thường bị vô hiệu hóa. Với dự án thực tế, nên bổ sung unit tests vì chúng kiểm tra kết quả bất kể cấu hình assertions của launcher.
+Without `-ea`, `assert` statements are normally disabled. In real projects, add unit tests so results are checked regardless of launcher assertion flags.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Check Exercises
 
-### Bài 1 — Chèn một tham số đầu
+### Exercise 1 — Insert a Leading Parameter
 
-Target có kiểu `(String,int)String`. `dropArguments(target,0,long.class)` tạo kiểu nào?
+Target has type `(String,int)String`. What type does `dropArguments(target,0,long.class)` produce?
 
-**Đáp án:** `(long,String,int)String`. `long` mới ở vị trí đầu bị loại trước khi target nhận hai tham số gốc.
+**Answer:** `(long,String,int)String`. The new leading `long` is discarded before the target receives its two original parameters.
 
-### Bài 2 — Chèn hai tham số ở giữa
+### Exercise 2 — Insert Two Middle Parameters
 
-Target `(int,int)int`. `dropArguments(target,1,boolean.class,String.class)` trả handle kiểu gì?
+Target `(int,int)int`. What handle type does `dropArguments(target,1,boolean.class,String.class)` return?
 
-**Đáp án:** `(int,boolean,String,int)int`. Boolean và String ở giữa được bỏ qua.
+**Answer:** `(int,boolean,String,int)int`. The middle `boolean` and `String` are ignored.
 
-### Bài 3 — Vị trí pos cuối cùng
+### Exercise 3 — Trailing `pos`
 
-Target có ba tham số. `dropArguments(target,3,String.class)` hợp lệ không?
+Target has three parameters. Is `dropArguments(target,3,String.class)` valid?
 
-**Đáp án:** Có. `pos == N` hợp lệ và chèn `String` vào cuối chữ ký adapter.
+**Answer:** Yes. `pos == N` is valid and appends `String` at the end of the adapter signature.
 
-### Bài 4 — Tính reorder
+### Exercise 4 — Compute `reorder`
 
-Target `(String,int,boolean)String`, nhưng caller muốn `(boolean,String,int)String`. Mảng `reorder` nào đúng?
+Target is `(String,int,boolean)String`, yet caller wants `(boolean,String,int)String`. What is the right `reorder` array?
 
-**Đáp án:** `[1,2,0]`, vì target String từ incoming 1, target int từ incoming 2, target boolean từ incoming 0.
+**Answer:** `[1,2,0]`, because target `String` comes from incoming 1, target `int` from incoming 2, and target `boolean` from incoming 0.
 
-### Bài 5 — Đảo chiều khiến lỗi
+### Exercise 5 — Reversed Direction Causes Error
 
-Với bài 4, nếu dùng `[0,1,2]` thì điều gì xảy ra?
+In Exercise 4, what happens if `[0,1,2]` is used?
 
-**Đáp án:** `IllegalArgumentException` ngay khi tạo adapter vì target slot 0 cần String, nhưng incoming slot 0 có kiểu boolean.
+**Answer:** `IllegalArgumentException` immediately at adapter creation because target slot 0 expects `String`, whereas incoming slot 0 has type `boolean`.
 
-### Bài 6 — Nhân bản một giá trị
+### Exercise 6 — Duplicate a Value
 
-Target `subtract(int,int)int` trả `a-b`. Muốn handle mới nhận một `int` rồi truyền giá trị ấy vào cả hai tham số target, viết thế nào?
+Target `subtract(int,int)int` returns `a-b`. How do you build a new handle taking one `int` and passing that value to both target parameters?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 MethodHandle sameValue = MethodHandles.permuteArguments(
@@ -1001,13 +1001,13 @@ MethodHandle sameValue = MethodHandles.permuteArguments(
         0, 0);
 ~~~
 
-Handle mới `(int)int` luôn trả `0` nếu target chỉ thực hiện phép trừ số học thông thường (bỏ qua các tác động ngoại lệ hay hành vi phụ khác).
+The new `(int)int` handle always returns `0` if the target performs ordinary arithmetic subtraction (ignoring exceptional effects or side behaviors).
 
-### Bài 7 — Bỏ một incoming argument
+### Exercise 7 — Drop an Incoming Argument
 
-Target `(int,int)int`; incoming `(String,int,int)int`. Làm thế nào bỏ String bằng `permuteArguments`?
+Target `(int,int)int`; incoming `(String,int,int)int`. How do you drop `String` using `permuteArguments`?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 MethodHandle adapted = MethodHandles.permuteArguments(
@@ -1017,73 +1017,73 @@ MethodHandle adapted = MethodHandles.permuteArguments(
         1, 2);
 ~~~
 
-Incoming index 0 không có trong `reorder` nên bị bỏ.
+Incoming index 0 is absent from `reorder` and is therefore dropped.
 
-### Bài 8 — Hai cách bỏ argument có tương đương?
+### Exercise 8 — Are Two Ways of Dropping Equivalent?
 
-Với `add(int,int)`, so `dropArguments(add,0,String.class)` và `permuteArguments(add,(String,int,int)int,1,2)`.
+For `add(int,int)`, compare `dropArguments(add,0,String.class)` and `permuteArguments(add,(String,int,int)int,1,2)`.
 
-**Đáp án:** Cả hai cho `(String,int,int)int` và chuyển hai số cho `add`. Nhưng combinator thứ nhất mô tả vị trí chèn, còn thứ hai mô tả mapping index.
+**Answer:** Both yield `(String,int,int)int` and forward the two integers to `add`. However, the first combinator expresses the insertion position, while the second expresses an index mapping.
 
-### Bài 9 — Sai kiểu do boxing
+### Exercise 9 — Type Mismatch From Boxing
 
-Target `(int,int)int`; newType `(Integer,int)int` và reorder `[0,1]`. `permuteArguments` có tự unbox `Integer` không?
+Target `(int,int)int`; `newType` `(Integer,int)int` and `reorder` `[0,1]`. Does `permuteArguments` auto-unbox `Integer`?
 
-**Đáp án:** Không. Factory yêu cầu kiểu parameter ở mỗi mapping phải giống hệt nhau. Có thể dùng `asType` ở một bước riêng nếu cần conversion hợp lệ.
+**Answer:** No. The factory requires parameter types in every mapping pair to be identical. You can use `asType` in a separate step if a valid conversion is desired.
 
-### Bài 10 — Sai return type
+### Exercise 10 — Return Type Mismatch
 
-Target trả `String`; `newType` trả `Object`, còn các parameter types và reorder đều đúng. Có hợp lệ không?
+Target returns `String`; `newType` returns `Object`, while all parameter types and `reorder` match. Is this valid?
 
-**Đáp án:** Không. `newType.returnType()` phải đồng nhất với return type của target. `permuteArguments` không thực hiện return conversion.
+**Answer:** No. `newType.returnType()` must be identical to the target's return type. `permuteArguments` performs no return conversion.
 
-### Bài 11 — Receiver của virtual handle
+### Exercise 11 — Virtual Handle Receiver
 
-`lookup.findVirtual(String.class,"concat",methodType(String.class,String.class))` có bao nhiêu tham số trong `handle.type()`?
+How many parameters does `lookup.findVirtual(String.class,"concat",methodType(String.class,String.class))` have in `handle.type()`?
 
-**Đáp án:** Hai: receiver `String` và tham số `String` của method. Chữ ký là `(String,String)String`.
+**Answer:** Two: the `String` receiver and the method's `String` parameter. The signature is `(String,String)String`.
 
-### Bài 12 — Chữ ký bị đảo lúc invokeExact
+### Exercise 12 — Swapped Signature at `invokeExact`
 
-Adapter có kiểu `(boolean,String,int)String`. Caller gọi `(String)adapter.invokeExact("Mai",4,true)`. Có thể xảy ra gì?
+Adapter has type `(boolean,String,int)String`. Caller invokes `(String)adapter.invokeExact("Mai",4,true)`. What can happen?
 
-**Đáp án:** `WrongMethodTypeException` vì kiểu và thứ tự ở call site khác chữ ký handle. Combinator đã sắp xếp bên trong adapter, nhưng caller phải gọi đúng **kiểu adapter**, không phải kiểu target.
+**Answer:** `WrongMethodTypeException`, because the call-site types and order differ from the handle signature. The combinator reorders inside the adapter, yet the caller must invoke using the **adapter's type**, not the target's type.
 
-### Bài 13 — Bỏ qua argument có bỏ luôn side effect?
+### Exercise 13 — Does Dropping an Argument Skip Side Effects?
 
-Caller gọi một adapter đã được `dropArguments` thêm tham số và truyền vào kết quả của `expensive()`. Liệu `expensive()` không được đánh giá?
+A caller invokes a `dropArguments`-adapted handle and passes the result of `expensive()`. Will `expensive()` be skipped?
 
-**Đáp án:** Không. Java đánh giá argument expression trước khi gọi handle. Giá trị trả về của `expensive()` bị adapter bỏ trước khi gọi target, nhưng side effect đã xảy ra.
+**Answer:** No. Java evaluates argument expressions before invoking the handle. The return value of `expensive()` is discarded by the adapter before calling the target, yet its side effects already occurred.
 
-### Bài 14 — Kết hợp hai combinator
+### Exercise 14 — Combining Both Combinators
 
-Target `(String,int,boolean)String`. Thêm một `Context` không dùng ở đầu, rồi tạo callback `(boolean,Context,String,int)String`. Mảng `reorder` ở bước thứ hai là gì?
+Target `(String,int,boolean)String`. Insert an unused `Context` at the front, then create a `(boolean,Context,String,int)String` callback. What is the `reorder` array in the second step?
 
-**Đáp án:** `[1,2,3,0]` vì target của `permuteArguments` lúc đó là `(Context,String,int,boolean)String`.
+**Answer:** `[1,2,3,0]`, because `permuteArguments`'s target at that point is `(Context,String,int,boolean)String`.
 
-### Bài 15 — Khi source thay đổi
+### Exercise 15 — When Source Changes
 
-Một method `describe` đổi tham số `int` thành `long`. Có thể giữ nguyên `newType` và `reorder` cũ vì tên method không đổi không?
+A `describe` method changes an `int` parameter to `long`. Can you keep the old `newType` and `reorder` because the method name stayed the same?
 
-**Đáp án:** Không nên. Target handle mới có parameter type khác, nên các vị trí tương ứng trong `newType` cũng phải đổi thành `long.class`, hoặc cần adaptation type có chủ đích. Hãy kiểm tra `target.type()` và chạy lại unit tests.
+**Answer:** No. The new target handle has a different parameter type, so corresponding slots in `newType` must also change to `long.class`, or an explicit type adaptation is needed. Re-check `target.type()` and re-run unit tests.
 
-## Tổng kết
+## Summary
 
-- `dropArguments` tạo handle mới nhận **thêm** tham số bị bỏ trước khi gọi target; `pos` nằm trong `[0,N]` và return type giữ nguyên.
-- `permuteArguments` tạo handle mới theo `newType`; với mỗi target slot `k`, lấy incoming index `reorder[k]`.
-- `reorder.length` phải bằng số tham số **target**, mọi index hợp lệ, các parameter types và return type phải **khớp chính xác**; combinator không thực hiện conversion.
-- `permuteArguments` có thể lặp index để nhân bản giá trị hoặc bỏ index để loại incoming argument, không chỉ hoán vị một-một.
-- Hai combinator có thể ghép để thích ứng chữ ký callback, nhưng cần vẽ bản đồ kiểu sau mỗi bước.
-- Với virtual method handle, **receiver cũng là một tham số**, nên phải được tính vào arity và mapping.
-- `handle.type()` kiểm tra hợp đồng kiểu; test bằng giá trị phân biệt kiểm tra cả hợp đồng **hành vi**.
-- `IllegalArgumentException` thường xuất hiện khi tạo adapter sai; `WrongMethodTypeException` thường do call site `invokeExact` không khớp.
-- Các combinator không thay đổi quyền của `Lookup` và không làm target chuyển thành method khác.
-- Kiến thức này vẫn áp dụng trên JDK hiện đại; có thể kết hợp với `asType`, `insertArguments` và các adapter khác theo đúng hợp đồng công khai.
+- `dropArguments` creates a new handle accepting **extra** parameters that are discarded before calling the target; `pos` lies in `[0,N]` and the return type stays unchanged.
+- `permuteArguments` creates a new handle matching `newType`; for each target slot `k`, it takes incoming index `reorder[k]`.
+- `reorder.length` must equal the **target** parameter count, every index must be valid, parameter types and return type must **match identically**; the combinator performs no conversions.
+- `permuteArguments` can repeat indices to duplicate values or omit indices to discard incoming arguments, not merely permute one-to-one.
+- Both combinators can be chained to adapt callback signatures, provided you map types after each step.
+- For virtual method handles, **the receiver is also a parameter**, so it must be included in arity and mappings.
+- `handle.type()` verifies the type contract; testing with distinguishable values verifies the **behavioral** contract.
+- `IllegalArgumentException` typically occurs on invalid adapter creation; `WrongMethodTypeException` typically comes from a mismatched `invokeExact` call site.
+- Combinators do not alter `Lookup` privileges or switch a target to a different method.
+- This knowledge remains applicable on modern JDKs and composes cleanly with `asType`, `insertArguments`, and other adapters under public API contracts.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — MethodHandles, Java SE 26: dropArguments và permuteArguments](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): cú pháp, quy tắc vị trí, bản đồ reorder, nhân bản/bỏ tham số, lỗi và ví dụ.
-2. [Oracle — MethodType, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html): kiểu trả về, thứ tự parameter types và việc xây dựng `MethodType`.
-3. [Oracle — MethodHandle, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type()`, `invokeExact()`, `invoke()` và `WrongMethodTypeException`.
-4. [Oracle — MethodHandles.Lookup, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findStatic`, `findVirtual`, quyền truy cập và receiver của virtual handle.
-5. [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 tái triển khai Core Reflection dựa trên MethodHandle, không yêu cầu phụ thuộc chi tiết triển khai.
+1. [Oracle — MethodHandles, Java SE 26: dropArguments and permuteArguments](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): syntax, position rules, reorder map, duplicating/dropping parameters, errors, and examples.
+2. [Oracle — MethodType, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodType.html): return type, parameter type order, and constructing `MethodType`.
+3. [Oracle — MethodHandle, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type()`, `invokeExact()`, `invoke()`, and `WrongMethodTypeException`.
+4. [Oracle — MethodHandles.Lookup, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findStatic`, `findVirtual`, access permissions, and virtual handle receiver.
+5. [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 reimplementation of Core Reflection on `MethodHandle`, without requiring dependence on implementation details.

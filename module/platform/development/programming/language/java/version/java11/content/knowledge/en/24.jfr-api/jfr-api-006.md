@@ -1,33 +1,33 @@
-# JFR API: `@Name`, `@Label`, `@Description` và `@Category` (Java 11)
+# JFR API: `@Name`, `@Label`, `@Description`, and `@Category` (Java 11)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**JDK Flight Recorder (JFR)** thu thập các sự kiện (*events*) có cấu trúc từ JVM, JDK và ứng dụng. Khi bạn tự tạo event bằng cách kế thừa `jdk.jfr.Event`, những field Java chỉ nói lên **dữ liệu**; để công cụ phân tích hiểu **sự kiện là gì, được hiển thị ra sao và thuộc nhóm nào**, JFR cung cấp các annotation metadata như **`@Name`, `@Label`, `@Description`, `@Category`**.
+**JDK Flight Recorder (JFR)** collects structured events from the JVM, JDK, and applications. When creating your own event by extending `jdk.jfr.Event`, Java fields alone only express **data**; for analysis tools to understand **what the event is, how it should be displayed, and which group it belongs to**, JFR provides metadata annotations such as **`@Name`, `@Label`, `@Description`, `@Category`**.
 
-Bốn annotation này phục vụ những nhu cầu khác nhau:
+These four annotations serve distinct purposes:
 
-- **`@Name`:** định danh có cấu trúc để cấu hình, lọc và đọc event ổn định qua nhiều lần build.
-- **`@Label`:** tên dễ đọc, hiển thị cho người vận hành trong công cụ JFR.
-- **`@Description`:** giải thích ý nghĩa nghiệp vụ/kỹ thuật và cách diễn giải event hoặc field.
-- **`@Category`:** đường dẫn nhóm nhiều cấp để sắp xếp event trong giao diện phân tích.
+- **`@Name`:** structured identifier for stable configuration, filtering, and reading across builds.
+- **`@Label`:** human-readable name displayed to operators in JFR tools.
+- **`@Description`:** explains the business/technical meaning and how to interpret the event or field.
+- **`@Category`:** multi-level group path for organizing events in analysis UIs.
 
-Từ **Java 11**, các annotation này đều thuộc module **`jdk.jfr`**. Đây là API JFR còn được sử dụng trên các JDK hiện đại, không phải workaround dành cho công nghệ đã lỗi thời.
+Since **Java 11**, all of these annotations belong to the **`jdk.jfr`** module. This is the current JFR API still used in modern JDKs, not a workaround for obsolete technology.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Khai báo đủ bốn annotation trên một custom JFR event, áp annotation lên field phù hợp.
-2. Phân biệt **định danh event** với **nhãn hiển thị**, **mô tả** và **nhóm trong công cụ**.
-3. Hiểu vì sao đổi `@Name` có thể làm hỏng filter, cấu hình `.jfc` và consumer, trong khi đổi `@Label` thường chỉ ảnh hưởng cách trình bày.
-4. Dùng `EventType` và `ValueDescriptor` để xác minh metadata bằng API Java 11.
-5. Ghi event thật vào `Recording` rồi dùng `RecordingFile` kiểm tra event name và tên field đã được `@Name` đổi.
-6. Thiết kế một taxonomy event dễ mở rộng, chi phí hợp lý và tránh đưa secret/dữ liệu cá nhân vào event.
-7. Phân biệt metadata annotation với những cơ chế khác như `@Enabled`, `@Threshold`, `@StackTrace` hay `Recording.enable`.
+1. Declare all four annotations on a custom JFR event and apply annotations to appropriate fields.
+2. Distinguish **event identifier** from **display label**, **description**, and **tool grouping**.
+3. Understand why changing `@Name` can break filters, `.jfc` configs, and consumers, whereas changing `@Label` generally affects only presentation.
+4. Use `EventType` and `ValueDescriptor` to verify metadata via the Java 11 API.
+5. Record real events into a `Recording` and use `RecordingFile` to verify the event name and a field name changed via `@Name`.
+6. Design an extensible, cost-effective event taxonomy while avoiding putting secrets or personal data into events.
+7. Distinguish metadata annotations from other mechanisms like `@Enabled`, `@Threshold`, `@StackTrace`, or `Recording.enable`.
 
-**Phạm vi trực tiếp:** bốn annotation metadata trong Java 11. Bài có một chương trình chạy độc lập và các ví dụ minh họa việc đặt tên, phân loại, tương thích schema và vận hành. JFR Event Streaming API (`RecordingStream`) chỉ ra đời từ JDK 14; bài dùng `Recording`/`RecordingFile` có sẵn ở Java 11.
+**Direct scope:** four metadata annotations in Java 11. The lesson includes a standalone runnable program and examples illustrating naming, categorization, schema compatibility, and operations. The JFR Event Streaming API (`RecordingStream`) arrived in JDK 14; this lesson uses `Recording`/`RecordingFile` available in Java 11.
 
-## 2. Mô hình event và metadata trong JFR
+## 2. Event Model and Metadata in JFR
 
-Trong Java, một custom JFR event thường được khai báo như sau:
+In Java, a custom JFR event is typically declared as follows:
 
 ```java
 import jdk.jfr.*;
@@ -45,19 +45,19 @@ class OrderOperation extends Event {
 }
 ```
 
-Đây là **trích đoạn khai báo class**, không có `main`; muốn ghi sự kiện cần tạo đối tượng, gán field, gọi `commit()` trong khi recording phù hợp đang chạy. Annotation gắn **metadata cố định của event type** chứ không thay thế việc ghi giá trị cụ thể của một event instance.
+This is a **class declaration excerpt** without `main`; to record events, instantiate the object, assign fields, and call `commit()` while a matching recording is running. Annotations attach **static metadata to the event type**, not per-instance values.
 
-Có ba tầng cần hiểu:
+There are three layers to understand:
 
-| Tầng | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 | --- | --- | --- |
-| **Event type** | `com.example.orders.Operation` | Định nghĩa chung: tên, nhãn, category, field schema, settings |
-| **Event instance** | Một lần `new OrderOperation().commit()` | Một bản ghi có thời gian, thread, field values |
-| **Recording** | `Recording.enable(OrderOperation.class)` | Quyết định khi nào/những event nào thực sự được lưu |
+| **Event type** | `com.example.orders.Operation` | Shared definition: name, label, category, field schema, settings |
+| **Event instance** | One `new OrderOperation().commit()` | One record with timestamp, thread, field values |
+| **Recording** | `Recording.enable(OrderOperation.class)` | Decides when and which events are actually saved |
 
-Cùng một `EventType` có thể sinh hàng nghìn `RecordedEvent` khác nhau. Các instance **không có nhãn riêng tùy biến theo từng request**: nhãn và nhóm là metadata được khai báo trên **type**, còn field values có thể thay đổi theo từng lần phát sự kiện.
+One `EventType` can produce thousands of distinct `RecordedEvent` instances. Instances **do not have custom per-request labels**: labels and categories are metadata declared on the **type**, while field values vary per emitted event.
 
-Ví dụ một event type có:
+For example, an event type has:
 
 ```text
 Name        = com.example.orders.Operation
@@ -67,42 +67,42 @@ Category    = Application / Orders
 Field       = units (int), outcome (String)
 ```
 
-Một instance có thể có `units=2` và `outcome="OK"`, instance khác `units=5` và `outcome="RETRY"`. Không tạo mỗi user/order một event type riêng chỉ để có tên hiển thị động; dùng cùng schema và **field có giá trị an toàn**.
+One instance may have `units=2` and `outcome="OK"`, another `units=5` and `outcome="RETRY"`. Never create a separate event type per user or order just to get dynamic display names; use one shared schema and **safe field values**.
 
-## 3. Bảng so sánh bốn annotation
+## 3. Comparison of the Four Annotations
 
-| Annotation | Target Java 11 | Kiểu đối số | Vai trò | API để đọc |
+| Annotation | Java 11 Target | Argument Type | Role | API to Read |
 | --- | --- | --- | --- | --- |
-| `@Name` | `TYPE`, `FIELD`, `METHOD` | `String` | Định danh kỹ thuật của event/field/setting | `EventType.getName()`; `ValueDescriptor.getName()` |
-| `@Label` | `TYPE`, `FIELD`, `METHOD` | `String` | Tên ngắn, dễ đọc trong UI | `EventType.getLabel()`; `ValueDescriptor.getLabel()` |
-| `@Description` | `TYPE`, `FIELD`, `METHOD` | `String` | Một hoặc hai câu giải thích ý nghĩa | `EventType.getDescription()`; `ValueDescriptor.getDescription()` |
-| `@Category` | **`TYPE`** | **`String[]`** | Đường dẫn phân loại event theo cấp | `EventType.getCategoryNames()` |
+| `@Name` | `TYPE`, `FIELD`, `METHOD` | `String` | Technical identifier for event/field/setting | `EventType.getName()`; `ValueDescriptor.getName()` |
+| `@Label` | `TYPE`, `FIELD`, `METHOD` | `String` | Short, human-readable UI name | `EventType.getLabel()`; `ValueDescriptor.getLabel()` |
+| `@Description` | `TYPE`, `FIELD`, `METHOD` | `String` | One or two sentences explaining meaning | `EventType.getDescription()`; `ValueDescriptor.getDescription()` |
+| `@Category` | **`TYPE`** | **`String[]`** | Hierarchical category path for the event | `EventType.getCategoryNames()` |
 
-**Cần phân biệt:** `TYPE/FIELD/METHOD` là phạm vi `@Target` của annotation trong Java SE 11. `@Name`, `@Label` và `@Description` dùng được cho event type và event fields; `METHOD` chủ yếu hữu ích khi định nghĩa event settings bằng cơ chế phù hợp như `@SettingDefinition`, **không** có nghĩa JFR tự biến một method Java bất kỳ thành field.
+**Important distinction:** `TYPE/FIELD/METHOD` is the annotation's `@Target` scope in Java SE 11. `@Name`, `@Label`, and `@Description` apply to event types and event fields; `METHOD` is mainly useful when defining event settings via mechanisms like `@SettingDefinition` and **does not** mean JFR turns an arbitrary Java method into a field.
 
-`@Category` chỉ áp ở **cấp event class**, không phải field. Mã này **không biên dịch**:
+`@Category` applies only at the **event class level**, not on fields. This code **will not compile**:
 
 ```java
 class InvalidCategoryEvent extends Event {
-    @Category({"Application", "Orders"}) // Sai target: FIELD.
+    @Category({"Application", "Orders"}) // Wrong target: FIELD.
     public int units;
 }
 ```
 
-Đây là **mẫu lỗi để nhận diện**, không chạy. Với trường `units`, nếu cần văn bản rõ nghĩa hãy dùng `@Label` và `@Description`; nếu cần thể hiện đơn vị đo còn có annotation khác như `@DataAmount`/`@Timespan` tùy kiểu dữ liệu.
+This is an **error pattern to recognize**, not runnable code. For the `units` field, use `@Label` and `@Description` for clarity; to express measurement units, other annotations exist such as `@DataAmount`/`@Timespan` depending on the data type.
 
-### Metadata không phải quy tắc bảo mật hoặc filtering
+### Metadata Is Not a Security or Filtering Rule
 
-- `@Name` **không** cho phép/từ chối quyền xem.
-- `@Label` **không** biến `outcome="OK"` thành secret-safe.
-- `@Description` **không** validate field values.
-- `@Category` **không** giới hạn event frequency, độ dài field, tốc độ ghi hay quyền đọc file `.jfr`.
-- Muốn bật/tắt/ngưỡng ghi, dùng `Recording`/`EventSettings` và các annotation settings tương ứng.
-- Muốn bảo vệ dữ liệu, **thiết kế schema allowlist** và kiểm soát truy cập/retention file JFR.
+- `@Name` **does not** grant or deny view permissions.
+- `@Label` **does not** make `outcome="OK"` secret-safe.
+- `@Description` **does not** validate field values.
+- `@Category` **does not** restrict event frequency, field length, write speed, or `.jfr` file read permissions.
+- To enable/disable/threshold recording, use `Recording`/`EventSettings` and corresponding settings annotations.
+- To protect data, **design an allowlisted schema** and enforce access/retention controls on JFR files.
 
-## 4. `@Name`: định danh kỹ thuật cần ổn định
+## 4. `@Name`: A Technical Identifier That Must Remain Stable
 
-### 4.1. Gắn trên event class
+### 4.1. Applied to an Event Class
 
 ```java
 @Name("com.example.orders.Operation")
@@ -111,9 +111,9 @@ public static class OrderOperation extends Event {
 }
 ```
 
-Đây là **trích đoạn lớp lồng** (đặt trong một lớp Java khác), không phải file chạy độc lập. Chuỗi `"com.example.orders.Operation"` là **event type name**. Nó giúp người vận hành, `jfr print`, JFR configuration và các consumer lọc chính xác loại event cần quan sát.
+This is a **nested class excerpt** (placed inside another Java class), not a standalone runnable file. The string `"com.example.orders.Operation"` is the **event type name**. It lets operators, `jfr print`, JFR configurations, and consumers filter for the exact event type to observe.
 
-Trong Java SE 11, `@Name` phải là một tên hợp lệ theo quy tắc identifier Java tương ứng: với event class, có thể là tên gồm các thành phần phân tách bằng dấu chấm; với field hoặc event setting, là identifier hợp lệ. Ví dụ hợp lệ:
+In Java SE 11, `@Name` must be a valid name according to Java identifier rules: for an event class, it can consist of dot-separated components; for a field or event setting, a valid identifier. Valid examples:
 
 ```text
 com.example.orders.Operation
@@ -121,20 +121,20 @@ com.example.storage.FileSync
 com.example.http.ClientCall
 ```
 
-Những chuỗi sau **không nên dùng** làm `@Name`:
+The following strings **should not be used** as `@Name`:
 
 ```text
-Order Operation      (chứa khoảng trắng)
-Application / Orders (dạng đường dẫn hiển thị, không phải identifier)
-request?id=123       (giá trị biến đổi theo request)
-HTTP-Call            (dấu '-' không phải ký tự identifier Java hợp lệ)
+Order Operation      (contains spaces)
+Application / Orders (display path format, not an identifier)
+request?id=123       (per-request dynamic value)
+HTTP-Call            ('-' is not a valid Java identifier character)
 ```
 
-Tên event nên **ổn định, ngắn, có namespace**, không chứa ID người dùng, URL, token, random UUID hoặc timestamp. `@Name` cũng không phải một kênh localization: bản địa hóa trình bày thì dùng `@Label`/`@Description`, **đừng** biến định danh thành chuỗi dịch.
+Event names should be **stable, concise, and namespaced**, containing no user IDs, URLs, tokens, random UUIDs, or timestamps. `@Name` is also not a localization channel: localize presentation via `@Label`/`@Description` and **never** translate identifiers.
 
-Nếu **không** có `@Name`, tên event mặc định đến từ **fully qualified Java class name**. Điều đó phù hợp lúc thử nghiệm, nhưng việc đổi package/refactor tên class có thể đổi event ID. Dùng `@Name` ổn định cho event được consumer/config ngoài source code sử dụng.
+If `@Name` is **omitted**, the default event name comes from the **fully qualified Java class name**. While fine for quick experiments, renaming packages or refactoring classes can change the event ID. Use a stable `@Name` for events consumed by configs/consumers outside source code.
 
-### 4.2. `@Name` trên field thay đổi tên ở bản ghi
+### 4.2. `@Name` on a Field Changes Its Name in Recordings
 
 ```java
 @Name("units")
@@ -143,32 +143,32 @@ Nếu **không** có `@Name`, tên event mặc định đến từ **fully quali
 int processedUnits;
 ```
 
-Đây là **trích đoạn field trong lớp `extends Event`**. Trong Java source bạn gán:
+This is a **field excerpt inside a class that `extends Event`**. In Java source you assign:
 
 ```java
 event.processedUnits = 3;
 ```
 
-Nhưng trong **JFR schema** field được lưu dưới tên `units`. Consumer đọc:
+However, in the **JFR schema** the field is stored under the name `units`. Consumers read:
 
 ```java
-RecordedEvent recorded = /* event đã đọc từ RecordingFile */;
+RecordedEvent recorded = /* event read from RecordingFile */;
 int count = recorded.getInt("units");
 ```
 
-Đây là **trích đoạn**, không phải chương trình tự chạy. Không gọi `recorded.getInt("processedUnits")` chỉ vì Java field mang tên ấy; `@Name("units")` đã thay đổi **JFR field name**. Ví dụ chạy đầy đủ ở mục 8 kiểm chứng trực tiếp điểm này.
+This is an **excerpt**, not a runnable program. Do not call `recorded.getInt("processedUnits")` just because the Java field has that name; `@Name("units")` changed the **JFR field name**. The full runnable example in Section 8 directly verifies this.
 
-**Hệ quả khi đổi tên field:** nếu đã xuất recording và tool/report đọc field `units`, đổi `@Name("units")` thành `@Name("quantity")` là thay đổi **schema**. Nếu cần tương thích dữ liệu cũ, cần versioning/migration consumer hoặc hỗ trợ cả hai schema. Đổi `@Label("Processed Units")` thành `@Label("Units Processed")` thường không buộc code đọc field đổi tên.
+**Consequence of renaming a field:** if recordings are already exported and tools/reports read `units`, changing `@Name("units")` to `@Name("quantity")` is a **schema** change. To keep compatibility with old data, implement consumer versioning/migration or support both schemas. Changing `@Label("Processed Units")` to `@Label("Units Processed")` normally does not require changing field getter names in consumer code.
 
-### 4.3. Tên event liên quan `.jfc` và cấu hình
+### 4.3. Event Names in `.jfc` and Configuration
 
-JFR setting key thường có dạng:
+JFR setting keys typically take the form:
 
 ```text
 <event-name>#<setting-name>
 ```
 
-Ví dụ event name cố định:
+Example with a fixed event name:
 
 ```text
 com.example.orders.Operation#enabled
@@ -176,20 +176,20 @@ com.example.orders.Operation#threshold
 com.example.orders.Operation#stackTrace
 ```
 
-Một `Recording` có thể enable trực tiếp theo class hoặc name:
+A `Recording` can enable directly by class or by name:
 
 ```java
 recording.enable(OrderOperation.class).withoutThreshold();
 recording.enable("com.example.orders.Operation").withoutStackTrace();
 ```
 
-Đây là **hai trích đoạn lựa chọn**, trong thực tế bạn có thể kết hợp setting trên **cùng một instance EventSettings**, không cần gọi enable hai lần chỉ để chứng minh nguyên tắc. Sự khác biệt: dùng class reference thuận tiện trong code biên dịch cùng event; dùng **tên ổn định** phù hợp khi cấu hình ngoài source, trong `.jfc`, CLI hoặc consumer cần lựa chọn theo type name.
+These are **two alternative excerpts**; in practice you can chain settings on the **same `EventSettings` instance**, without calling enable twice just to prove a point. The difference: class references are convenient in code compiled alongside the event; **stable names** fit external configs, `.jfc` files, CLIs, or consumers filtering by type name.
 
-**Không coi `EventType.getId()` là định danh ổn định qua JVM restart**: ID này là định danh trong một JVM instance. Nếu cần filter/persist contract qua lần triển khai, ưu tiên `EventType.getName()` đã thiết kế ổn định. Khi nhiều classloader cùng định nghĩa một event type name, cần giải quyết việc phân biệt schema/ID theo điều kiện runtime; không tự cho rằng chỉ chuỗi name là đủ để tránh collision.
+**Do not treat `EventType.getId()` as a stable identifier across JVM restarts**: this ID is scoped to a single JVM instance. To filter or persist contracts across deployments, prefer a well-designed, stable `EventType.getName()`. When multiple class loaders define the same event type name, resolve schema/ID disambiguation per runtime conditions; never assume the name string alone avoids collisions.
 
-## 5. `@Label`: văn bản hiển thị, không phải định danh
+## 5. `@Label`: Display Text, Not an Identifier
 
-### 5.1. Trên event class
+### 5.1. On an Event Class
 
 ```java
 @Name("com.example.orders.Operation")
@@ -198,39 +198,39 @@ class OrderOperation extends Event {
 }
 ```
 
-`@Label` định nghĩa **human-readable name**. Oracle Java 11 hướng dẫn dùng kiểu viết **headline-style capitalization** cho nhãn và không thêm dấu câu cuối. Ví dụ:
+`@Label` defines a **human-readable name**. Oracle Java 11 guidelines recommend **headline-style capitalization** for labels without trailing punctuation. Examples:
 
 - `Order Operation`
 - `Processed Units`
 - `Socket Read Duration`
 - `Request Outcome`
 
-Nhãn thường ngắn, thuận lợi để JDK Mission Control hoặc các công cụ JFR hiển thị danh sách sự kiện, biểu đồ và lời giải thích bên cạnh dữ liệu.
+Labels are typically short so JDK Mission Control or JFR tools can display event lists, charts, and explanations cleanly alongside data.
 
-Một nhãn `Order Operation` **không** thay thế định danh `com.example.orders.Operation`. Vì thế đừng lọc sự kiện bằng label khi `getName()` có sẵn.
+A label `Order Operation` **does not** replace the identifier `com.example.orders.Operation`. Therefore, never filter events by label when `getName()` is available.
 
-### 5.2. Trên field
+### 5.2. On a Field
 
 ```java
 @Label("Processed Units")
 public int units;
 ```
 
-Trong source, field tên `units`; JFR schema cũng tên `units` nếu không có `@Name` khác; nhãn giúp người dùng hiểu đó là **số đơn vị đã xử lý**, chứ không chỉ một biến `units` chung chung.
+In source, the field is named `units`; the JFR schema also uses `units` unless overridden by `@Name`; the label helps users understand it represents **processed units**, rather than a generic `units` variable.
 
-Khi hệ thống mở rộng sang nhiều nhóm vận hành, nhãn phải dễ hiểu **mà không cần đọc code Java**. Tuy nhiên, label nên đủ ngắn để không lấn bảng và không chứa dữ liệu biến động như ID request.
+As systems scale across operations teams, labels should be clear **without reading Java code**. Still, keep labels short enough not to clutter tables and free of dynamic data like request IDs.
 
-**Đổi label có an toàn?** Thường an toàn cho consumer sử dụng `EventType.getName()` và `ValueDescriptor.getName()`, nhưng vẫn có thể ảnh hưởng dashboard/rule nào đang dựa vào text hiển thị. Hãy kiểm tra dependency trước khi thay metadata trong thư viện dùng chung.
+**Is changing a label safe?** Usually safe for consumers relying on `EventType.getName()` and `ValueDescriptor.getName()`, though it can affect dashboards or rules relying on display text. Check dependencies before changing metadata in shared libraries.
 
-### 5.3. `@Label` không phải bản dịch động theo locale
+### 5.3. `@Label` Is Not Dynamic Per-Locale Translation
 
-`@Label("Order Operation")` được khai báo cố định trong classfile. Nó **không tự bản địa hóa** theo ngôn ngữ của người xem, không thay theo user locale và không sinh thêm event type theo quốc gia. Công cụ hiển thị có thể có logic trình bày riêng, nhưng đừng thiết kế contract dựa trên một hành vi localization JFR chưa xác nhận.
+`@Label("Order Operation")` is declared statically in the classfile. It **does not auto-localize** to the viewer's language, change with user locale, or generate country-specific event types. Visualization tools may have their own presentation logic, but never build contracts around unverified JFR localization behavior.
 
-## 6. `@Description`: giải thích ý nghĩa và đơn vị của dữ liệu
+## 6. `@Description`: Explaining Data Meaning and Units
 
-`@Description` cung cấp **một hoặc hai câu mô tả** event/field để người đọc phân tích hiểu **event đo gì, khi nào được tạo, field đại diện cho cái gì**.
+`@Description` provides **one or two sentences describing** an event/field so analysts understand **what the event measures, when it is emitted, and what the field represents**.
 
-Trên event:
+On an event:
 
 ```java
 @Description("Measures a synthetic order operation")
@@ -238,26 +238,26 @@ class OrderOperation extends Event {
 }
 ```
 
-Trên field:
+On a field:
 
 ```java
 @Description("Number of synthetic units processed")
 public int units;
 ```
 
-Oracle Java 11 khuyên viết theo **sentence-style capitalization** và nếu chỉ một câu thì không cần dấu chấm cuối. Mô tả cần chính xác nhưng không nên biến thành một bài hướng dẫn quá dài.
+Oracle Java 11 recommends **sentence-style capitalization** and omitting a trailing period when writing a single sentence. Descriptions should be accurate without turning into an entire tutorial.
 
-### 6.1. Description tốt nên trả lời câu hỏi nào?
+### 6.1. What Questions Should a Good Description Answer?
 
-- Event thể hiện **thời điểm** hay **duration**?
-- Nó xảy ra khi **bắt đầu**, **kết thúc** hay **đạt một điều kiện**?
-- `units` đếm **item**, **byte**, **request** hay **lần thử**?
-- `duration` đo từ lúc chờ queue hay chỉ thời gian chạy phương thức?
-- `resultCode` có thể có những giá trị cố định nào?
-- Có **threshold**/sampling khiến một số event bị bỏ qua không?
-- Các giá trị có phải là **metadata giả lập**, không phải dữ liệu nghiệp vụ nhạy cảm?
+- Does the event represent a **point in time** or a **duration**?
+- Does it occur at **start**, **completion**, or when a **condition is met**?
+- Does `units` count **items**, **bytes**, **requests**, or **attempts**?
+- Does `duration` measure from queue wait or only method execution time?
+- What fixed values can `resultCode` take?
+- Is there a **threshold**/sampling setting that may drop some events?
+- Are values **synthetic metadata** rather than sensitive business data?
 
-Ví dụ mô tả rõ hơn:
+A clearer description example:
 
 ```java
 @Description(
@@ -268,21 +268,21 @@ class BatchProcessing extends Event {
 }
 ```
 
-Đây là **trích đoạn**, có thể kèm `@Name`, `@Label` và `@Category` khi tích hợp thật.
+This is an **excerpt**; it can be combined with `@Name`, `@Label`, and `@Category` when integrated.
 
-### 6.2. Description không thay đơn vị đo có kiểu
+### 6.2. Description Does Not Replace Typed Measurement Units
 
-Mặc dù mô tả `"Elapsed duration in milliseconds"` giúp người đọc, JFR còn cung cấp các annotation metadata chuyên biệt như `@Timespan`, `@Timestamp`, `@DataAmount`, `@Percentage` cho những kiểu field phù hợp. Khi đã có metadata kiểu/đơn vị chính xác, công cụ có thể hiển thị tốt hơn. Không dùng `@Description` để “đánh lừa” parser rằng một `String` chứa `"12ms"` là duration number.
+Although a description like `"Elapsed duration in milliseconds"` helps human readers, JFR also provides dedicated unit metadata annotations such as `@Timespan`, `@Timestamp`, `@DataAmount`, and `@Percentage` for appropriate field types. When accurate type/unit metadata is present, tools display values better. Do not use `@Description` to "trick" a parser into treating a `String` containing `"12ms"` as a numeric duration.
 
-Mô tả phải đúng với cách code tạo data. Nếu `units` thực tế là số item **được yêu cầu** chứ không phải **đã xử lý**, mô tả `"Number of ... processed"` là sai, dù chương trình vẫn biên dịch và ghi được event.
+The description must match how the code produces data. If `units` is actually the number of **requested** items rather than **processed** items, describing it as `"Number of ... processed"` is wrong even though the program compiles and records events.
 
-### 6.3. Description không được chứa bí mật
+### 6.3. Descriptions Must Not Contain Secrets
 
-Annotation tồn tại trong metadata, có thể được đọc bởi JFR tools và phân phối theo classfile/recording. Đừng đưa URL nội bộ chứa credential, private key, token, thông tin khách hàng, connection string có mật khẩu hoặc ID phiên cụ thể vào `@Description`. Chỉ nên mô tả **ý nghĩa field**, không đưa **giá trị dữ liệu thực**.
+Annotations reside in metadata, readable by JFR tools and distributed with classfiles/recordings. Never embed internal URLs with credentials, private keys, tokens, customer details, connection strings with passwords, or specific session IDs inside `@Description`. Describe only the **meaning of the field**, never **actual data values**.
 
-## 7. `@Category`: sắp xếp event theo đường dẫn nhóm
+## 7. `@Category`: Organizing Events by Group Path
 
-`@Category` của Java 11 là annotation dành cho **event TYPE**, có đối số **`String[]`** theo thứ tự từ gốc đến cấp con:
+Java 11 `@Category` is an annotation for **event TYPEs**, taking a **`String[]`** ordered from root to sub-level:
 
 ```java
 @Category({"Application", "Orders"})
@@ -290,18 +290,18 @@ class OrderOperation extends Event {
 }
 ```
 
-Tại runtime:
+At runtime:
 
 ```java
 EventType type = EventType.getEventType(OrderOperation.class);
 String path = String.join(" / ", type.getCategoryNames());
 ```
 
-Kết quả tương ứng: `Application / Orders`.
+Corresponding result: `Application / Orders`.
 
-### 7.1. Mỗi phần tử mảng là một cấp
+### 7.1. Each Array Element Is One Level
 
-Ví dụ các nhóm:
+Example groups:
 
 ```java
 @Category({"Application", "Orders"})
@@ -314,9 +314,9 @@ class PaymentOperation extends Event {}
 class UploadOperation extends Event {}
 ```
 
-Đây là các **khai báo trích đoạn** để minh họa taxonomy, không có method `main`.
+These are **excerpt declarations** illustrating taxonomy, without a `main` method.
 
-Công cụ trực quan có thể dựng cây:
+Visualization tools can build a tree:
 
 ```text
 Application
@@ -329,25 +329,25 @@ Application
         └── Upload Operation
 ```
 
-Không nhầm `@Category({"Application", "Orders"})` với `@Category("Application / Orders")`: trường hợp sau chỉ có **một chuỗi trong một cấp**, nên không đại diện cùng đường dẫn hai phần tử. Java hỗ trợ cú pháp ngắn `@Category("Application")` cho một phần tử mảng, nhưng với nhiều cấp nên viết rõ dấu ngoặc nhọn.
+Do not confuse `@Category({"Application", "Orders"})` with `@Category("Application / Orders")`: the latter has **a single string at one level**, so it does not represent the same two-element path. Java allows shorthand `@Category("Application")` for a single-element array, but for multiple levels write the curly braces explicitly.
 
-### 7.2. Category hỗ trợ giao diện/timeline, không phải security boundary
+### 7.2. Category Aids UI/Timeline Display, Not Security Boundaries
 
-Theo Oracle Java 11, category quyết định cách event được trình bày và thường giúp nhóm các event cùng chủ đề trên đồ thị và dạng cây. Khi thiết kế các event **duration lồng nhau**, nên cân nhắc các category tách biệt để tránh việc hiển thị chồng nhau khó hiểu trong một số biểu đồ.
+Per Oracle Java 11, category controls how events are presented and typically groups related events in charts and trees. When designing **nested duration events**, consider distinct categories to prevent confusing visual overlap in certain graphs.
 
-Tuy nhiên:
+However:
 
-- Hai event trong cùng category **không** nhất thiết liên quan về class inheritance.
-- Category **không** tạo quan hệ cha-con giữa các **event instances** trên timeline.
-- Category **không** định nghĩa transaction boundary và **không** quyết định sampling, enabled, threshold hoặc thứ tự recording.
-- Category **không** ngăn user có quyền xem recording đọc các event khác.
-- Category **không** phải cách nhận diện duy nhất một event khi đọc `RecordedEvent`.
+- Two events in the same category **do not** have to share class inheritance.
+- Category **does not** create parent-child relationships between **event instances** on a timeline.
+- Category **does not** define transaction boundaries and **does not** control sampling, enablement, thresholds, or recording order.
+- Category **does not** stop users authorized to read a recording from reading other events.
+- Category **is not** a unique identifier when reading `RecordedEvent`.
 
-Nếu không chỉ định category, Java 11 `EventType.getCategoryNames()` trả danh sách gồm `"Uncategorized"`. Đây là **trạng thái mặc định cho trình bày**, không phải lỗi ghi event.
+If no category is specified, Java 11 `EventType.getCategoryNames()` returns a list containing `"Uncategorized"`. This is a **default presentation state**, not an event recording error.
 
-### 7.3. Thiết kế taxonomy bền vững
+### 7.3. Designing a Sustainable Taxonomy
 
-Một mô hình dễ quản lý:
+A manageable model:
 
 ```text
 Application / HTTP
@@ -356,30 +356,30 @@ Application / Storage
 Application / Background Jobs
 ```
 
-Nên dùng một vài nhóm **ổn định theo lĩnh vực kỹ thuật/nghiệp vụ**, không dùng category theo:
+Use a few **stable groups by technical/business domain**; never create categories per:
 
-- Mỗi user ID, email hoặc session ID.
-- Mỗi URL với query string.
-- Mỗi tên file chứa thông tin nhạy cảm.
-- Mỗi lần retry, request ID hoặc timestamp.
-- Mỗi node/pod thay đổi liên tục trong hạ tầng.
+- user ID, email, or session ID;
+- URL with query string;
+- filename containing sensitive information;
+- retry attempt, request ID, or timestamp;
+- ephemeral node/pod in infrastructure.
 
-**Phân nhóm cho người xem** và **định danh máy đọc** là hai việc khác nhau. Nếu cần đổi category để cải thiện JMC visualization, giữ `@Name` nếu consumer vẫn phụ thuộc vào event ID.
+**Human grouping** and **machine-readable identification** are separate concerns. If you change a category to improve JMC visualization, keep `@Name` intact if consumers still depend on the event ID.
 
-## 8. Chương trình Java 11 hoàn chỉnh: kiểm tra đủ bốn annotation và đọc file JFR
+## 8. Complete Java 11 Program: Verifying All Four Annotations and Reading a JFR File
 
-Chương trình dưới đây sử dụng **tất cả bốn annotation**, bao gồm `@Name` trên event **và** trên field. Nó:
+The program below uses **all four annotations**, including `@Name` on the event **and** on a field. It:
 
-1. Đọc metadata bằng `EventType.getEventType(...)` và `ValueDescriptor`.
-2. Tạo một `Recording` chỉ bật custom event được quan tâm.
-3. Ghi hai event dùng **dữ liệu tổng hợp**.
-4. Dừng recording, dump ra file `.jfr` tạm.
-5. Đọc từng `RecordedEvent` bằng `RecordingFile`, filter theo event name và field name **`"units"`**.
-6. Đối chiếu số event và tổng đơn vị, rồi xóa file tạm.
+1. Reads metadata using `EventType.getEventType(...)` and `ValueDescriptor`.
+2. Creates a `Recording` enabling only the custom event of interest.
+3. Records two events using **synthetic data**.
+4. Stops the recording and dumps to a temporary `.jfr` file.
+5. Reads each `RecordedEvent` using `RecordingFile`, filtering by event name and field name **`"units"`**.
+6. Verifies the event count and total units, then deletes the temp file.
 
-**Ví dụ đã được biên dịch với `javac --release 11` và chạy trên OpenJDK 24**. Nó không cần server/network, không in timestamp, đường dẫn hay secret.
+**The example was compiled with `javac --release 11` and run on OpenJDK 24**. It needs no server/network and prints no timestamps, paths, or secrets.
 
-Tạo file **`JfrEventMetadataDemo.java`**:
+Create file **`JfrEventMetadataDemo.java`**:
 
 ```java
 import jdk.jfr.*;
@@ -468,14 +468,14 @@ public class JfrEventMetadataDemo {
 }
 ```
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ```bash
 javac --release 11 -encoding UTF-8 JfrEventMetadataDemo.java
 java JfrEventMetadataDemo
 ```
 
-**Output khi module JFR khả dụng (đã đối chiếu thực tế):**
+**Output when the JFR module is available (actually verified):**
 
 ```text
 event_name=com.example.orders.Operation
@@ -490,44 +490,44 @@ total_units=3
 verified=true
 ```
 
-Các event chứa `units=1` và `units=2` nên có hai bản ghi, tổng `3`. Chú ý dòng `field_name=units`: ở Java source field tên `processedUnits`, nhưng JFR schema đã nhận `@Name("units")` nên `e.getInt("units")` trả đúng dữ liệu.
+The events carry `units=1` and `units=2`, yielding two records totaling `3`. Notice `field_name=units`: in Java source the field is `processedUnits`, but the JFR schema picked up `@Name("units")`, so `e.getInt("units")` returns the right value.
 
-### 8.1. Giải thích các API được dùng
+### 8.1. Explanation of APIs Used
 
-| API | Vì sao dùng |
+| API | Why It Is Used |
 | --- | --- |
-| `EventType.getEventType(OrderOperation.class)` | Lấy mô tả một event type đã định nghĩa |
-| `EventType.getName()` | Lấy định danh kỹ thuật sau `@Name` |
-| `EventType.getLabel()` | Lấy nhãn từ `@Label` |
-| `EventType.getDescription()` | Lấy mô tả từ `@Description` |
-| `EventType.getCategoryNames()` | Lấy category path thành `List<String>` |
-| `EventType.getField("units")` | Lấy field descriptor theo **JFR field name** |
-| `ValueDescriptor.getName()/getLabel()/getDescription()` | Đọc metadata field |
-| `Recording.enable(OrderOperation.class)` | Bật event này cho recording |
-| `withoutThreshold()` | Đảm bảo event demo cực ngắn không bị lọc bởi duration threshold |
-| `withoutStackTrace()` | Không ghi stack trace khi chỉ cần kiểm tra metadata/field |
-| `Event.commit()` | Gửi giá trị của event instance vào JFR khi đủ điều kiện |
-| `Recording.dump(output)` | Xuất recording ra file `.jfr` |
-| `RecordingFile.hasMoreEvents()/readEvent()` | Đọc từng event, tránh nạp file lớn một lần |
-| `RecordedEvent.getInt("units")` | Đọc giá trị field với tên **đã đổi bởi @Name** |
+| `EventType.getEventType(OrderOperation.class)` | Retrieves descriptor of a defined event type |
+| `EventType.getName()` | Retrieves technical identifier from `@Name` |
+| `EventType.getLabel()` | Retrieves label from `@Label` |
+| `EventType.getDescription()` | Retrieves description from `@Description` |
+| `EventType.getCategoryNames()` | Retrieves category path as `List<String>` |
+| `EventType.getField("units")` | Retrieves field descriptor by **JFR field name** |
+| `ValueDescriptor.getName()/getLabel()/getDescription()` | Reads field metadata |
+| `Recording.enable(OrderOperation.class)` | Enables this event for the recording |
+| `withoutThreshold()` | Ensures ultra-short demo events are not filtered by duration threshold |
+| `withoutStackTrace()` | Omits stack traces when only metadata/fields need testing |
+| `Event.commit()` | Submits the event instance's values to JFR when eligible |
+| `Recording.dump(output)` | Exports the recording to a `.jfr` file |
+| `RecordingFile.hasMoreEvents()/readEvent()` | Reads one event at a time, avoiding loading large files at once |
+| `RecordedEvent.getInt("units")` | Reads the field value using the name **changed by `@Name`** |
 
-**Không nhầm metadata của type với field values.** `type.getField("units").getLabel()` trả **`Processed Units`**, còn `e.getInt("units")` trả giá trị của **event instance** là 1 hoặc 2. Một là mô tả schema, một là dữ liệu đo.
+**Do not confuse type metadata with field values.** `type.getField("units").getLabel()` returns **`Processed Units`**, whereas `e.getInt("units")` returns the **event instance** value of 1 or 2. One is schema description; the other is measured data.
 
-### 8.2. Vì sao ví dụ có `FlightRecorder.isAvailable()`?
+### 8.2. Why Does the Example Check `FlightRecorder.isAvailable()`?
 
-Code dùng module `jdk.jfr`. Nếu module có mặt nhưng JFR không khả dụng trên runtime, chương trình in `jfr_available=false` và kết thúc. Trong một custom runtime `jlink` **không chứa module `jdk.jfr`**, việc load các lớp import JFR có thể thất bại trước cả guard; muốn chạy ví dụ phải có module phù hợp.
+The code uses the `jdk.jfr` module. If the module is present but JFR is unavailable on the runtime, the program prints `jfr_available=false` and exits. In a custom `jlink` runtime **lacking the `jdk.jfr` module**, loading classes that import JFR can fail even before the guard; running the example requires the module to be present.
 
-Do metadata/runtime có thể khác giữa JDK vendors, ví dụ ghi rõ cần **môi trường có JFR hoạt động**. Không kỳ vọng kết quả cố định nếu JFR bị tắt, recording thất bại vì quyền/disk hoặc process bị dừng giữa lúc ghi.
+Because metadata/runtimes can differ across JDK vendors, the example explicitly notes it needs an **environment with active JFR**. Do not expect fixed results if JFR is disabled, recording fails due to permissions/disk, or the process is killed mid-recording.
 
-### 8.3. Vì sao `try-with-resources` và file tạm?
+### 8.3. Why `try-with-resources` and a Temp File?
 
-`Recording` và `RecordingFile` cần đóng để giải phóng tài nguyên; file JFR cũng cần xóa trong bài test. `Files.deleteIfExists(output)` được đặt ở `finally` nên thường dọn được file tạm ngay cả khi có exception; nếu bị process khác khóa trên Windows, xóa có thể thất bại và test báo lỗi.
+`Recording` and `RecordingFile` must be closed to release resources; the JFR file also needs cleanup in tests. `Files.deleteIfExists(output)` is placed in `finally` so the temp file is normally removed even on exceptions; if locked by another process on Windows, deletion may fail and the test reports an error.
 
-Trong hệ thống production, file JFR dùng điều tra sự cố **không nhất thiết xóa ngay**. Phải có nơi lưu, phân quyền, mã hóa, quota, hạn lưu và quy trình chia sẻ an toàn riêng.
+In production systems, JFR files used for incident investigation **should not necessarily be deleted immediately**. Maintain a dedicated storage location, access controls, encryption, quotas, retention limits, and secure sharing procedures.
 
-## 9. Trình tự từ khai báo annotation đến công cụ phân tích
+## 9. Flow from Annotation Declaration to Analysis Tools
 
-Luồng hoạt động:
+Execution flow:
 
 ```text
 Java source
@@ -543,7 +543,7 @@ EventType metadata
       +--------------------+
       |                    |
   Recording              Analyzer/consumer
-  enable + commit           lấy schema
+  enable + commit           reads schema
       |
       v
   JFR repository
@@ -554,16 +554,16 @@ EventType metadata
       v
 RecordingFile / JMC / jfr print
       |
-      +-- filter theo event name
-      +-- đọc field theo field name
-      +-- trình bày label/description/category
+      +-- filter by event name
+      +-- read fields by field name
+      +-- render label/description/category
 ```
 
-**Không phải tất cả metadata đều là dữ liệu biến đổi theo record.** Metadata định nghĩa cách một *type* được mô tả. Event instance có time, thread, duration, field values. `@Label` không đổi code/byte dữ liệu field; `@Category` không tự quyết định event nào cần thu thập.
+**Not all metadata is per-record varying data.** Metadata defines how a *type* is described. Event instances carry timestamps, threads, durations, and field values. `@Label` does not alter field data bytes; `@Category` does not decide which events to collect.
 
-### 9.1. Xem event metadata bằng Java API
+### 9.1. Viewing Event Metadata via Java API
 
-Lấy danh sách event types đã đăng ký:
+Listing registered event types:
 
 ```java
 FlightRecorder.getFlightRecorder().getEventTypes()
@@ -573,77 +573,77 @@ FlightRecorder.getFlightRecorder().getEventTypes()
                 t.getName() + " : " + t.getLabel()));
 ```
 
-Đây là **trích đoạn**, cần module JFR, import `jdk.jfr.FlightRecorder` và chạy trên JVM có quyền sử dụng. Nếu event class chưa được đăng ký/load, nó có thể chưa có trong danh sách; có thể chủ động lấy `EventType.getEventType(OrderOperation.class)` như demo. Dùng tên loại để filter **không** phụ thuộc vào nhãn hiển thị.
+This is an **excerpt** requiring the JFR module, `jdk.jfr.FlightRecorder` import, and an authorized JVM. If an event class has not been registered/loaded yet, it may be missing from the list; you can explicitly call `EventType.getEventType(OrderOperation.class)` as in the demo. Filtering by type name **does not** depend on display labels.
 
-### 9.2. Xem file bằng `jfr` CLI
+### 9.2. Inspecting Files with the `jfr` CLI
 
-Với một file `.jfr` **được giữ lại**:
+With a **retained** `.jfr` file:
 
 ```bash
 jfr summary /secure/path/example.jfr
 jfr print --events com.example.orders.Operation /secure/path/example.jfr
 ```
 
-Đây là **lệnh vận hành minh họa**; `/secure/path/example.jfr` cần được thay bằng đường dẫn file có thật và quyền đọc tương ứng. Lệnh `jfr print --events` dùng **event name** chứ không phải label `Order Operation`.
+These are **illustrative operational commands**; `/secure/path/example.jfr` must be replaced with a real file path with read permission. `jfr print --events` uses the **event name**, not the `Order Operation` label.
 
-**Trong demo, file tạm được xóa ngay**, vì vậy muốn thử CLI với file demo, phải **chủ động giữ một bản dump an toàn trong môi trường test** và đổi bước cleanup phù hợp. Đừng dùng `/secure/path/example.jfr` theo nghĩa một file đã được tạo sẵn.
+**In the demo, the temp file is deleted immediately**, so to test the CLI on the demo file, you must **explicitly keep a dump in a safe test environment** and adjust cleanup accordingly. Never treat `/secure/path/example.jfr` as a pre-created file.
 
-JDK Mission Control có thể nhóm event theo `@Category` và hiển thị `@Label`/`@Description`, nhưng JMC là công cụ có vòng đời/phân phối riêng; không giả định GUI JMC có sẵn trong mọi JDK server image.
+JDK Mission Control can group events by `@Category` and display `@Label`/`@Description`, though JMC has its own distribution/lifecycle; do not assume the JMC GUI is installed on every server JDK image.
 
-## 10. Thay đổi metadata: cái gì ổn định, cái gì gây breaking change?
+## 10. Changing Metadata: What Is Safe vs. Breaking?
 
-Một hệ thống production thường có những consumer khác nhau: CLI `jfr print`, công cụ đọc `RecordingFile`, JMC plugin, dashboard, cấu hình `.jfc` và rule/alert. Cần quản lý metadata như một **schema contract**.
+A production system often has varied consumers: `jfr print` CLI, `RecordingFile` readers, JMC plugins, dashboards, `.jfc` configs, and rules/alerts. Manage metadata like a **schema contract**.
 
-| Thay đổi | Ảnh hưởng thường gặp | Độ rủi ro |
+| Change | Typical Impact | Risk Level |
 | --- | --- | --- |
-| Đổi Java class name nhưng **giữ `@Name`** | Event type name ổn định; code consumer theo name không đổi | Thường thấp, nhưng vẫn test classloading |
-| Đổi `@Name` của event | Filter name, `.jfc` settings, consumer theo name có thể mất event | **Breaking** |
-| Bỏ `@Name` | Quay về fully-qualified class name; có thể đổi event ID | **Breaking** |
-| Đổi `@Name` của field | `getInt("oldName")`/`getString("oldName")` không còn đọc được dữ liệu mới | **Breaking** |
-| Đổi field Java name nhưng **giữ @Name** | JFR field name có thể giữ nguyên | Thường dễ tương thích hơn |
-| Đổi `@Label` | Thay tên hiển thị trong UI/report | Thường không breaking đối với consumer theo name |
-| Đổi `@Description` | Thay giải thích, có thể đổi rule/documentation | Không đổi tên/giá trị, vẫn cần review |
-| Đổi `@Category` | Event di chuyển vị trí trong cây/biểu đồ | Không đổi event name, nhưng UI/dashboard grouping có thể đổi |
-| Thêm field tương thích | Consumer cũ có thể bỏ qua field mới | Cần review size/privacy và format |
-| Đổi type của field | Consumer getters có thể lỗi, kết quả bị diễn giải sai | **Breaking** |
-| Bỏ field | Consumer đọc field cũ thất bại | **Breaking** |
+| Rename Java class while **keeping `@Name`** | Event type name stays stable; name-based consumers unchanged | Usually low, still test classloading |
+| Change event `@Name` | Name filters, `.jfc` settings, name-based consumers may lose events | **Breaking** |
+| Remove `@Name` | Falls back to fully-qualified class name; may change event ID | **Breaking** |
+| Change field `@Name` | `getInt("oldName")`/`getString("oldName")` can no longer read new data | **Breaking** |
+| Rename Java field while **keeping `@Name`** | JFR field name can remain unchanged | Usually easier to keep compatible |
+| Change `@Label` | Changes display text in UI/reports | Usually non-breaking for name-based consumers |
+| Change `@Description` | Changes explanation, may affect doc/rule expectations | Does not change name/value, still review |
+| Change `@Category` | Event moves in tree/chart views | Event name unchanged, UI/dashboard grouping may change |
+| Add compatible field | Old consumers can ignore the new field | Review size/privacy and format |
+| Change field type | Consumer getters may fail or misinterpret values | **Breaking** |
+| Remove field | Consumers reading old field fail | **Breaking** |
 
-### 10.1. Phiên bản hóa event type
+### 10.1. Event Type Versioning
 
-Nếu thật sự đổi **ý nghĩa** của một event không thể giữ tương thích, nên cân nhắc **event name phiên bản mới** có chính sách rõ ràng:
+If an event's **meaning** truly changes incompatibly, consider a **versioned event name** with a clear policy:
 
 ```text
 com.example.orders.OperationV1
 com.example.orders.OperationV2
 ```
 
-Đây là ví dụ về **quản trị schema**, không phải yêu cầu phải thêm V1/V2 vào mọi tên ngay từ đầu. Nếu ý nghĩa không đổi, đừng đổi tên chỉ vì refactor Java package. Với một bản ghi gồm nhiều phiên bản event, consumer cần nhận diện theo event type name và field descriptors phù hợp, không chỉ dựa vào UI labels.
+This is an example of **schema governance**, not a requirement to append V1/V2 to every name from day one. If the semantics are unchanged, do not rename the event just because a Java package was refactored. For recordings containing multiple event versions, consumers should identify records by event type name and field descriptors rather than UI labels.
 
-### 10.2. Hỗ trợ nhiều classloader
+### 10.2. Supporting Multiple Class Loaders
 
-JFR `EventType.getId()` cung cấp ID riêng trong JVM instance. Khi cùng tên event xuất hiện ở nhiều classloaders khác nhau, dùng name có thể gây nhập nhằng một số tác vụ cấu hình/consumer. Java SE 11 cho phép setting key dùng event **ID** khi cần phân biệt trong cùng JVM.
+JFR `EventType.getId()` provides a unique ID within a JVM instance. When the same event name appears across multiple class loaders, using the name can be ambiguous for certain config/consumer tasks. Java SE 11 allows setting keys to use the event **ID** when disambiguating within the same JVM.
 
-Không cố tạo `@Name` chứa classloader identity hoặc UUID ngẫu nhiên để “giải quyết” vấn đề, vì sẽ mất ổn định qua restart. Với plugin architecture, cần naming convention, classloader policy, và test recording thực tế, hoặc sử dụng ID runtime cho tình huống đã được kiểm soát.
+Do not try to embed classloader identities or random UUIDs inside `@Name` to "solve" this, as stability across restarts will be lost. In plugin architectures, define naming conventions, classloader policies, and real recording tests, or use runtime IDs in controlled scenarios.
 
-## 11. Quy tắc đặt tên cho thư viện và ứng dụng lớn
+## 11. Naming Conventions for Libraries and Large Applications
 
-Một bộ quy ước có thể dùng:
+A usable set of conventions:
 
-| Thành phần | Quy tắc | Ví dụ |
+| Component | Rule | Example |
 | --- | --- | --- |
-| Namespace event | Bắt đầu bằng tên tổ chức/product, ổn định | `com.example.orders` |
-| Event type name | Danh từ chỉ loại hoạt động/điểm quan sát | `com.example.orders.Operation` |
-| Event label | Nhan đề ngắn, human-readable | `Order Operation` |
-| Event description | Giải thích chính xác loại sự kiện và ý nghĩa | `Measures duration of an order operation` |
-| Category cấp 1 | Phần lớn theo ứng dụng/nhóm rộng | `Application` |
-| Category cấp 2 | Theo lĩnh vực | `Orders`, `Storage`, `Networking` |
-| Field name | Identifier ngắn, ổn định, có kiểu | `units`, `outcome` |
-| Field label | Nhãn thân thiện | `Processed Units`, `Outcome` |
-| Field description | Giải thích đơn vị/phạm vi/giá trị | `Number of synthetic units processed` |
+| Event namespace | Start with stable org/product prefix | `com.example.orders` |
+| Event type name | Noun phrase naming the operation/observation point | `com.example.orders.Operation` |
+| Event label | Short, human-readable title | `Order Operation` |
+| Event description | Accurate explanation of event kind and meaning | `Measures duration of an order operation` |
+| Level-1 category | Broad application/group name | `Application` |
+| Level-2 category | Domain area | `Orders`, `Storage`, `Networking` |
+| Field name | Short, stable, typed identifier | `units`, `outcome` |
+| Field label | Friendly label | `Processed Units`, `Outcome` |
+| Field description | Explains unit/range/values | `Number of synthetic units processed` |
 
-### 11.1. Khi nào nên dùng `@Name` trên field?
+### 11.1. When Should You Use `@Name` on a Field?
 
-Nếu tên Java field phù hợp và đã ổn định, **không nhất thiết** phải thêm `@Name` cho từng field:
+If the Java field name is already suitable and stable, you **do not need** `@Name` on every field:
 
 ```java
 @Label("Result Code")
@@ -651,11 +651,11 @@ Nếu tên Java field phù hợp và đã ổn định, **không nhất thiết*
 public String resultCode;
 ```
 
-JFR field name mặc định sẽ là `resultCode`. Thêm `@Name("result")` khi bạn muốn **schema name khác Java field name**, ví dụ để giữ tương thích qua refactor hoặc phối hợp định dạng consumer hiện hữu. Cần test byte-level/event getter như ở demo.
+The default JFR field name will be `resultCode`. Add `@Name("result")` when you want the **schema name to differ from the Java field name**, e.g. to preserve compatibility across refactors or match an existing consumer format. Test byte-level/event getters as shown in the demo.
 
-### 11.2. Khi nào category chỉ một cấp là đủ?
+### 11.2. When Is a Single-Level Category Enough?
 
-Một ứng dụng nhỏ có thể dùng:
+A small application can use:
 
 ```java
 @Category("Application")
@@ -663,11 +663,11 @@ class BackgroundJobEvent extends Event {
 }
 ```
 
-Không bắt buộc mọi ứng dụng phải có bốn cấp. Cây phân loại quá sâu làm JMC khó duyệt, đặc biệt khi các nhóm chỉ có một event. Chọn độ sâu giúp phân biệt **nhóm để điều tra**, không phải phản ánh mọi package trong source.
+Not every application needs four levels. Overly deep category trees make JMC harder to browse, especially when branches hold a single event. Pick a depth that distinguishes **diagnostic groups**, rather than mirroring every Java source package.
 
-### 11.3. Dùng description để ngăn diễn giải sai
+### 11.3. Using Description to Prevent Misinterpretation
 
-Tên `Order Operation` có thể chưa đủ rõ: event được phát sau khi order đã **commit** hay khi bắt đầu **xử lý**? `@Description` nên giải thích, chẳng hạn:
+The name `Order Operation` may be ambiguous: is the event emitted after the order **commits** or when **processing** begins? `@Description` should clarify, for instance:
 
 ```java
 @Description(
@@ -676,11 +676,11 @@ class OrderOperation extends Event {
 }
 ```
 
-Nếu thay đổi vị trí instrument từ trước commit sang sau commit, phải **cập nhật mô tả** và xem xét thay đổi ý nghĩa schema. Một description lỗi thời khiến người vận hành kết luận sai dù dữ liệu vẫn được ghi đúng.
+If instrumentation moves from before commit to after commit, you must **update the description** and evaluate schema semantics. An outdated description misleads operators even when data is recorded faithfully.
 
-## 12. Annotation metadata không làm event tự xuất hiện
+## 12. Metadata Annotations Do Not Make Events Appear Automatically
 
-Đây là một trong những hiểu nhầm lớn khi mới dùng JFR:
+This is one of the biggest misconceptions when starting with JFR:
 
 ```java
 @Name("com.example.jobs.Sync")
@@ -692,23 +692,23 @@ class SyncEvent extends Event {
 }
 ```
 
-Chỉ khai báo annotation **không** tự tạo bản ghi. Bạn phải tạo instance, gán field, commit, và có một recording tương ứng:
+Declaring annotations alone **does not** create records. You must instantiate it, set fields, commit, and have a matching recording running:
 
 ```java
 SyncEvent event = new SyncEvent();
 event.outcome = "SUCCESS";
 event.begin();
-// Thực hiện công việc cần đo ...
+// Perform the work to measure ...
 event.commit();
 ```
 
-Đây là hai **trích đoạn**, không có `main` độc lập. Dấu `...` chỉ là phần giải thích nằm trong comment, không phải code đã kiểm chứng. `commit()` sau `begin()` tự kết thúc interval ở thời điểm commit theo Javadoc Java 11. Nếu muốn đo chính xác thời điểm kết thúc độc lập với xử lý field, có thể gọi `end()` trước `commit()`.
+These are two **excerpts** without a standalone `main`. The `...` is only an explanatory comment, not verified code. Per Java 11 Javadoc, `commit()` after `begin()` automatically ends the interval at commit time. To separate the end timestamp from field preparation, call `end()` before `commit()`.
 
-Phải có recording đang chạy và event enabled, đạt điều kiện threshold/setting thì event mới thực sự được lưu. `@Name`, `@Label`, `@Description`, `@Category` **không thay thế** `Recording.enable`, `Event.shouldCommit()` hoặc `Event.commit()`.
+A recording must be running with the event enabled and meeting threshold/setting conditions for the event to actually be saved. `@Name`, `@Label`, `@Description`, and `@Category` **do not replace** `Recording.enable`, `Event.shouldCommit()`, or `Event.commit()`.
 
-### 12.1. Cấu hình default và overhead
+### 12.1. Default Configuration and Overhead
 
-Nếu custom event phát cực nhiều lần, chỉ trang trí bằng metadata không giải quyết overhead. Hãy đặt settings phù hợp:
+If a custom event fires very frequently, decorating it with metadata alone does not solve overhead. Set appropriate settings:
 
 ```java
 recording.enable(OrderOperation.class)
@@ -716,9 +716,9 @@ recording.enable(OrderOperation.class)
         .withoutStackTrace();
 ```
 
-Đây là **trích đoạn**; chỉ có ý nghĩa với một **duration event** được `begin()/end()` hoặc `begin()/commit()` đúng. Ví dụ full chương trình cố ý gọi `withoutThreshold()` vì muốn ghi đúng hai event ngắn cho mục đích test, **không phải** cấu hình production áp cho mọi thao tác.
+This is an **excerpt**; it is only meaningful for a **duration event** properly using `begin()/end()` or `begin()/commit()`. The full demo program deliberately calls `withoutThreshold()` to capture two short test events, **not** as a production configuration for every operation.
 
-Nếu thu thập field cần tính toán đắt đỏ, có thể dùng:
+If collecting a field requires expensive computation, use:
 
 ```java
 OrderOperation event = new OrderOperation();
@@ -728,118 +728,118 @@ try {
 } finally {
     event.end();
     if (event.shouldCommit()) {
-        event.outcome = "OK"; // Mã an toàn; thực tế cần phản ánh đúng kết quả.
+        event.outcome = "OK"; // Safe code; real code should reflect actual outcome.
         event.commit();
     }
 }
 ```
 
-Đây là **trích đoạn**, cần định nghĩa `doBusinessWork()` và phân loại outcome đúng trên cả nhánh lỗi; không gán `OK` cứng cho thao tác lỗi. `shouldCommit()` giúp tránh thu thập metadata đắt khi event disabled hoặc dưới ngưỡng. Không sử dụng JFR để thay thế exception handling hoặc audit nghiệp vụ.
+This is an **excerpt** requiring `doBusinessWork()` and proper outcome classification on failure paths; never hardcode `OK` for failing operations. `shouldCommit()` avoids computing expensive metadata when the event is disabled or below threshold. Never use JFR to replace exception handling or business auditing.
 
-## 13. Field schema và kiểu dữ liệu được JFR hỗ trợ
+## 13. Field Schema and Data Types Supported by JFR
 
-Javadoc Java SE 11 của `jdk.jfr.Event` chỉ rõ những kiểu được JFR hỗ trợ làm event field:
+The Java SE 11 Javadoc for `jdk.jfr.Event` specifies the types JFR supports as event fields:
 
 - Primitives: `boolean`, `char`, `byte`, `short`, `int`, `long`, `float`, `double`.
 - Reference types: **`String`, `Thread`, `Class`**.
-- `static` fields không được lưu như dữ liệu event.
-- `transient` fields được loại khỏi schema.
-- Arrays, enum và các reference types khác **không** tự động trở thành JFR event fields; JFR có thể bỏ qua chúng.
+- `static` fields are not stored as event data.
+- `transient` fields are excluded from the schema.
+- Arrays, enums, and other reference types **do not** automatically become JFR event fields; JFR may ignore them.
 
-Ví dụ **không nên suy ra từ code**:
+An example **not to infer from code**:
 
 ```java
 @Label("Items")
-public java.util.List<String> items;  // Không phải JFR field type được hỗ trợ.
+public java.util.List<String> items;  // Not a supported JFR field type.
 
 @Label("Status")
-public Status status; // Enum không được tự ghi như JFR field.
+public Status status; // Enum is not automatically recorded as a JFR field.
 ```
 
-Đây là **trích đoạn minh họa** trong event class, với `Status` là enum do ứng dụng định nghĩa. `@Label` không thể ép `List`/enum thành event value. Khi cần trạng thái, chuyển thành một **String code** đã được allowlist hoặc một primitive field đúng nghĩa; tránh dùng `toString()` trên object bất kỳ vì có thể chứa bí mật và dữ liệu rất lớn.
+This is an **illustrative excerpt** in an event class, where `Status` is an app-defined enum. `@Label` cannot force `List`/enums to become event values. When status is needed, convert it to an allowlisted **String code** or an appropriate primitive field; avoid `toString()` on arbitrary objects since it may leak secrets or huge strings.
 
-### Tên và kiểu field không phải là một
+### Field Name and Field Type Are Not the Same
 
-`@Name("units")` ảnh hưởng **tên trường**. `@Label("Processed Units")` ảnh hưởng **nhãn**. `@Description(...)` ảnh hưởng **giải thích**. Còn `int` mới quyết định data type và getter phù hợp `RecordedEvent.getInt("units")`.
+`@Name("units")` affects the **field name**. `@Label("Processed Units")` affects the **label**. `@Description(...)` affects the **explanation**. Meanwhile, `int` determines the data type and matching getter `RecordedEvent.getInt("units")`.
 
-Đừng dùng `@Name("long")`, `@Label("Number")` rồi nghĩ có thể đọc một `String` như `long`. Consumer cần kiểm tra đúng field type/schema và xử lý phiên bản tương ứng.
+Do not write `@Name("long")`, `@Label("Number")` and expect to read a `String` as `long`. Consumers must check the proper field type/schema and handle versions accordingly.
 
-## 14. Bảo vệ dữ liệu nhạy cảm trong custom events
+## 14. Protecting Sensitive Data in Custom Events
 
-Một custom JFR event **không phải nơi ghi log tùy ý**. File `.jfr` có thể được dump, sao chép, lưu trong kho chung và mở bởi người vận hành với tool đọc metadata. Nếu field chứa credential, token, địa chỉ cá nhân, full URL hoặc request body, các giá trị đó vẫn có thể rò rỉ dù nằm trong định dạng nhị phân.
+A custom JFR event is **not a place for arbitrary logging**. `.jfr` files can be dumped, copied, stored in shared buckets, and opened by operators with metadata readers. If a field contains credentials, tokens, personal addresses, full URLs, or request bodies, those values can still leak even inside a binary format.
 
-**Chính sách đề xuất:**
+**Recommended policy:**
 
-| Trường | Có nên ghi mặc định? | Ghi chú |
+| Field | Record by Default? | Notes |
 | --- | --- | --- |
-| `operationCode` từ enum/danh mục cố định | Thường được, nếu được phép | Không ghi nguyên request |
-| `durationMs` hoặc duration của event | Có thể hữu ích | Định nghĩa thời điểm bắt đầu/kết thúc |
-| `units`, `byteCount` | Có điều kiện | Độ chi tiết có thể tiết lộ hành vi, cần review |
-| `outcome` là mã lỗi cố định | Thường được | Không dùng raw exception message |
-| `userEmail`, `phone` | Không mặc định | Dữ liệu cá nhân, có thể không cần cho chẩn đoán |
-| `accessToken`, `sessionCookie` | **Không** | Bí mật có thể dùng lại |
-| `rawUrl`, `query`, `requestBody` | **Không** | Có thể chứa token/PII |
-| `orderId` thực hoặc correlation bền vững | Có điều kiện chặt | Có thể định danh; ưu tiên ID ngắn hạn phi bí mật |
-| `Throwable.getMessage()` | Không ghi tự động | Message có thể chứa URL/token/PII |
-| `Class` và `Thread` metadata | Theo chính sách | Có thể tiết lộ tên nội bộ |
+| `operationCode` from fixed enum/catalog | Usually yes, if permitted | Do not log raw requests |
+| `durationMs` or event duration | May be useful | Define exact start/end points |
+| `units`, `byteCount` | Conditional | Granularity might reveal behavior; review |
+| `outcome` as fixed error code | Usually fine | Do not use raw exception messages |
+| `userEmail`, `phone` | Not by default | Personal data, often unnecessary for diagnostics |
+| `accessToken`, `sessionCookie` | **No** | Reusable secrets |
+| `rawUrl`, `query`, `requestBody` | **No** | May contain tokens/PII |
+| Real `orderId` or durable correlation | Strict conditions | Can identify entities; prefer short-lived non-secret IDs |
+| `Throwable.getMessage()` | Do not log automatically | Message can contain URLs/tokens/PII |
+| `Class` and `Thread` metadata | Per policy | Can reveal internal names |
 
-**Cũng phải rà annotation values.** Không nên viết:
+**Also audit annotation values.** Never write:
 
 ```java
 @Description("Connects to https://api.example.test?token=REAL_SECRET")
 class UnsafeEvent extends Event {}
 ```
 
-Đây là **anti-pattern**, chuỗi chỉ là minh họa, không phải secret thật. Metadata type có thể tồn tại trong classfile và recordings; annotation không phải chỗ lưu config runtime có credential.
+This is an **anti-pattern**; the string is only illustrative, not a real secret. Type metadata can reside in classfiles and recordings; annotations are not the place to store runtime configs with credentials.
 
-Với các event có thể phát hàng nghìn lần/giây, ngoài privacy còn phải xét **tần suất**, kích thước file, retention, chi phí field creation và stack trace. Bốn annotation metadata không tự giới hạn volume; dùng threshold/setting/recording policy riêng.
+For events emitted thousands of times per second, besides privacy consider **frequency**, file size, retention, field creation cost, and stack traces. The four metadata annotations do not throttle volume themselves; use thresholds/settings/recording policies separately.
 
-## 15. Lỗi phổ biến khi sử dụng `@Name`, `@Label`, `@Description`, `@Category`
+## 15. Common Mistakes When Using `@Name`, `@Label`, `@Description`, `@Category`
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Practice |
 | --- | --- | --- |
-| Lọc event bằng `@Label` | Label có thể đổi; không phải identifier | Filter theo `EventType.getName()` |
-| Dùng `@Name("Order Operation")` | Dấu cách không hợp lệ với event name | Dùng dotted identifier hợp lệ |
-| Đổi event `@Name` khi refactor mà không migrate | `.jfc`/consumer mất event | Giữ tên ổn định hoặc version/migrate |
-| Không dùng `@Name` cho library event công khai | FQCN thay khi rename package | Chọn namespace ổn định |
-| Gọi `getInt("processedUnits")` sau `@Name("units")` | Field name không khớp schema | Đọc `getInt("units")` |
-| Nghĩ `@Name` thay đổi tên Java field | Source Java vẫn dùng `processedUnits` | Phân biệt source vs JFR schema |
-| Áp `@Category` vào field | **Compile error** do sai `@Target` | Category trên event TYPE |
-| Dùng chuỗi `"Application / Orders"` làm một category cấp đơn | Không tạo cây 2 cấp | `@Category({"Application","Orders"})` |
-| Dùng category chứa user ID | Taxonomy nổ lớn, lộ dữ liệu | Nhóm kỹ thuật cố định |
-| Nghĩ category cấp quyền xem | Không có security boundary | Phân quyền file/JFR tooling riêng |
-| Đưa bí mật vào `@Description` | Rò trong metadata | Chỉ mô tả ý nghĩa chung |
-| Trông chờ annotation tự ghi event | Không có `commit`/recording | Tạo event, enable và commit |
-| Nghĩ `@Label` tự đổi kiểu/đơn vị | Getter vẫn theo field type | Dùng đúng primitive và metadata đơn vị |
-| Ghi enum/array vào field và nghĩ sẽ có dữ liệu | Unsupported reference types có thể bị bỏ qua | Dùng primitive/String code phù hợp |
-| Dùng `EventType.getId()` như persistent key xuyên JVM restart | ID là runtime-scoped | Dùng event name ổn định |
-| Đổi label nhưng không kiểm tra UI dashboard | Dashboard hiển thị/group có thể thay | Review presentation dependency |
-| Ghi mọi object bằng `toString()` vào event | Rò secret, tăng heap/bytes | Allowlist field ngắn, có kiểu |
-| Dùng `withoutThreshold` cho hot path liên tục | Có thể phát quá nhiều event | Đặt threshold/sampling theo workload |
-| Kỳ vọng `RecordingStream` trong Java 11 | API chỉ có từ JDK 14 | Dùng `RecordingFile` trên Java 11 |
+| Filtering events by `@Label` | Labels can change; not an identifier | Filter by `EventType.getName()` |
+| Using `@Name("Order Operation")` | Spaces are invalid in event names | Use valid dotted identifiers |
+| Changing event `@Name` during refactor without migrating | `.jfc`/consumers lose the event | Keep names stable or version/migrate |
+| Omitting `@Name` on public library events | FQCN changes when renaming packages | Pick a stable namespace |
+| Calling `getInt("processedUnits")` after `@Name("units")` | Field name mismatches schema | Read `getInt("units")` |
+| Thinking `@Name` renames the Java field | Java source still uses `processedUnits` | Distinguish source vs JFR schema |
+| Applying `@Category` to a field | **Compile error** from wrong `@Target` | Put Category on the event TYPE |
+| Using `"Application / Orders"` as a single-string category | Does not create a 2-level tree | `@Category({"Application","Orders"})` |
+| Putting user IDs into categories | Taxonomy explodes, leaks data | Fixed technical groupings |
+| Thinking category grants view permissions | Not a security boundary | Manage file/JFR tool permissions separately |
+| Putting secrets into `@Description` | Leaks inside metadata | Describe general meaning only |
+| Expecting annotations to auto-emit events | Missing `commit`/recording | Create event, enable, and commit |
+| Thinking `@Label` changes type/unit | Getters still follow field type | Use proper primitives and unit metadata |
+| Putting enums/arrays in fields expecting data | Unsupported reference types may be ignored | Use suitable primitive/String codes |
+| Using `EventType.getId()` as a persistent key across restarts | ID is runtime-scoped | Use a stable event name |
+| Changing labels without checking UI dashboards | Display/grouping in dashboards may break | Review presentation dependencies |
+| Using `toString()` on arbitrary objects in events | Secret leaks, heap/byte bloat | Allowlist short, typed fields |
+| Using `withoutThreshold` on continuous hot paths | Can emit excessive events | Set threshold/sampling per workload |
+| Expecting `RecordingStream` in Java 11 | API added in JDK 14 | Use `RecordingFile` on Java 11 |
 
-## 16. Kiểm thử schema và metadata để tránh thay đổi ngoài ý muốn
+## 16. Testing Schema and Metadata to Prevent Unintended Changes
 
-Khi một custom event được nhiều service/công cụ dùng, nên có test xác minh **contract**:
+When a custom event is used across multiple services/tools, include tests verifying the **contract**:
 
-1. `EventType.getName()` đúng chuỗi định danh đã công bố.
-2. `getLabel()` và `getDescription()` có thông điệp rõ, không chứa giá trị bí mật.
-3. `getCategoryNames()` đúng danh sách các cấp.
-4. `getField("units")` tồn tại sau `@Name("units")`, type/getter phù hợp.
-5. `getField("processedUnits")` không được dùng như một fallback tên schema nếu `@Name` đã đổi.
-6. Bản ghi tạo bởi recording thực đọc được theo event name và field name.
-7. Không có field arrays/enum/object bị tưởng nhầm là serialized tự động.
-8. Kết quả consumer trên file đã lưu từ phiên bản cũ vẫn được giải thích theo schema của file đó.
-9. Đổi Java package không làm tên event công khai thay đổi nếu giữ `@Name`.
-10. Đổi category/label đã được kiểm tra với JMC/dashboard cần hỗ trợ.
-11. Test chạy với đúng `--release 11` nếu triển khai Java 11.
-12. Có test không rò secret sentinel vào fields và metadata.
+1. `EventType.getName()` matches the published identifier string.
+2. `getLabel()` and `getDescription()` have clear messages with no secret values.
+3. `getCategoryNames()` matches the exact level list.
+4. `getField("units")` exists after `@Name("units")` with matching type/getter.
+5. `getField("processedUnits")` is not relied upon as a schema fallback if `@Name` changed it.
+6. Recordings created by real runs are readable by event name and field name.
+7. No array/enum/object fields are mistakenly assumed to be auto-serialized.
+8. Consumer results on files saved from older versions are still interpreted per that file's schema.
+9. Refactoring Java packages does not alter public event names if `@Name` is preserved.
+10. Category/label changes are verified against JMC/dashboards that must support them.
+11. Tests compile/run with `--release 11` when targeting Java 11.
+12. Tests verify no secret sentinels leak into fields and metadata.
 
-### 16.1. Kiểm thử không dựa vào thời gian hoặc event ID
+### 16.1. Testing Without Relying on Time or Event IDs
 
-`EventType.getId()` có thể khác giữa các JVM, thời gian và thread ID cũng thay đổi. Trong bài tập, chương trình **in metadata ổn định và số đếm**, không in event ID, timestamp hay path. Đây là cách tạo test có output tin cậy mà vẫn kiểm chứng việc ghi/đọc thực.
+`EventType.getId()` can vary across JVMs, and timestamps/thread IDs change too. In the exercise, the program **prints stable metadata and counts**, without printing event IDs, timestamps, or paths. This yields deterministic output while still verifying real write/readback.
 
-Nếu muốn dùng unit test JUnit, assertion nên kiểm đúng các giá trị quan trọng:
+For JUnit unit tests, assertions should check the exact critical values:
 
 ```java
 EventType type = EventType.getEventType(OrderOperation.class);
@@ -856,101 +856,101 @@ if (type.getField("units") == null) {
 }
 ```
 
-Đây là **trích đoạn có thể đặt vào test method**, cần `OrderOperation` đã khai báo. Nó minh họa kiểm tra schema mà không phụ thuộc thứ tự event records khác loại hay JFR JVM-assigned type ID.
+This is an **excerpt suitable for a test method**, requiring `OrderOperation` to be declared. It illustrates schema verification without depending on unrelated event ordering or JVM-assigned JFR type IDs.
 
-### 16.2. Test schema nhiều phiên bản
+### 16.2. Testing Multi-Version Schemas
 
-Nếu bạn phải đọc file `.jfr` được tạo từ các bản ứng dụng khác nhau, hãy lưu fixture/test vector với những event names/fields tiêu biểu và kiểm tra consumer xử lý tương thích. Không tự giả định JFR tự “rename field cũ sang field mới” khi bạn thay `@Name`; việc migration là trách nhiệm ứng dụng phân tích hoặc phiên bản hóa schema.
+If you must read `.jfr` files produced by different application versions, store fixtures/test vectors with representative event names/fields and test consumer compatibility. Do not assume JFR automatically "renames old fields to new fields" when you change `@Name`; migration is the responsibility of the analyzer app or schema versioning.
 
-## 17. Bài luyện tập và đáp án
+## 17. Practice Exercises and Answers
 
-**Bài 1.** Muốn filter event bằng `jfr print --events ...`, nên dùng `"Order Operation"` hay `"com.example.orders.Operation"`?
+**Exercise 1.** When filtering events with `jfr print --events ...`, should you pass `"Order Operation"` or `"com.example.orders.Operation"`?
 
-**Đáp án:** Dùng **`com.example.orders.Operation`**, tức `@Name`/`EventType.getName()`. `Order Operation` là label cho người xem.
+**Answer:** Use **`com.example.orders.Operation`**, i.e., `@Name`/`EventType.getName()`. `Order Operation` is the display label for humans.
 
-**Bài 2.** Event field được khai báo `@Name("units") int processedUnits`. Java code gán giá trị bằng thuộc tính nào, consumer đọc bằng tên nào?
+**Exercise 2.** An event field is declared as `@Name("units") int processedUnits`. Which property does Java code assign, and which name does the consumer read?
 
-**Đáp án:** Code Java gán `event.processedUnits`; JFR consumer dùng `recordedEvent.getInt("units")` vì `@Name` đổi field name trong metadata/schema.
+**Answer:** Java code assigns `event.processedUnits`; JFR consumers use `recordedEvent.getInt("units")` because `@Name` changes the field name in metadata/schema.
 
-**Bài 3.** `@Category({"Application","Orders"})` có nghĩa giống `@Category("Application / Orders")`?
+**Exercise 3.** Does `@Category({"Application","Orders"})` mean the same as `@Category("Application / Orders")`?
 
-**Đáp án:** Không. Mảng hai chuỗi tạo **hai cấp** trong category path, một chuỗi có dấu `/` là **một phần tử**.
+**Answer:** No. A two-string array creates **two levels** in the category path; a single string with `/` is **one element**.
 
-**Bài 4.** Có thể gắn `@Category` vào từng `String outcome` để nó hiện trong nhóm `Success` hay `Failure` không?
+**Exercise 4.** Can you attach `@Category` to a `String outcome` field so it appears under `Success` or `Failure` groups?
 
-**Đáp án:** Không. `@Category` có target `TYPE` và phân loại **event type**, không phân loại riêng mỗi field value. Dùng field `outcome` đã allowlist để filter bản ghi; không tạo event category động theo dữ liệu.
+**Answer:** No. `@Category` targets `TYPE` and categorizes the **event type**, not individual field values. Use an allowlisted `outcome` field to filter records; never generate dynamic event categories from data.
 
-**Bài 5.** Đổi `@Label("Order Operation")` thành `@Label("Order Processing")` có buộc consumer `getEventType().getName()` đổi theo không?
+**Exercise 5.** Does changing `@Label("Order Operation")` to `@Label("Order Processing")` force consumers using `getEventType().getName()` to change?
 
-**Đáp án:** Không. `@Label` và `@Name` độc lập. Tuy vậy, dashboard hiển thị có thể cần cập nhật nếu dựa vào label cũ.
+**Answer:** No. `@Label` and `@Name` are independent. However, visual dashboards relying on the old label might need updates.
 
-**Bài 6.** Vì sao cần `@Description` nếu đã có `@Label`?
+**Exercise 6.** Why is `@Description` needed if `@Label` is already present?
 
-**Đáp án:** Label giúp nhận diện nhanh, Description giải thích ý nghĩa, phạm vi đo và đơn vị/diễn giải. Một nhãn `Processed Units` có thể chưa rõ tính trước/sau khi commit, còn description làm rõ semantics.
+**Answer:** Label aids quick recognition, while Description explains meaning, measurement scope, and units/interpretation. A label `Processed Units` might not clarify pre-commit vs post-commit counting, whereas description clarifies semantics.
 
-**Bài 7.** Nếu bỏ `@Name` trên event, JFR sử dụng tên nào?
+**Exercise 7.** If `@Name` is omitted on an event, what name does JFR use?
 
-**Đáp án:** Mặc định dùng tên class Java đầy đủ (*fully qualified class name*). Refactor package/class có thể đổi tên event, nên public event thường đặt `@Name` ổn định.
+**Answer:** By default it uses the fully qualified Java class name. Refactoring packages/classes can change the event name, so public events usually set a stable `@Name`.
 
-**Bài 8.** Có thể dùng một `@Name` tên `order-12345` cho mỗi đơn hàng để tra cứu dễ không?
+**Exercise 8.** Can you use a `@Name` like `order-12345` per order for easy lookup?
 
-**Đáp án:** Không nên. `@Name` phải hợp lệ theo identifier Java và phải ổn định ở **event type level**; ID đơn hàng còn có nguy cơ nhạy cảm. Dùng một event type cố định và field code/correlation được kiểm soát nếu thật sự cần.
+**Answer:** No. `@Name` must be a valid Java identifier and stable at the **event type level**; order IDs can also be sensitive. Use one fixed event type and controlled code/correlation fields if truly needed.
 
-**Bài 9.** Chỉ cần bốn annotation là recording đã chứa event chưa?
+**Exercise 9.** Are the four annotations alone enough for a recording to contain events?
 
-**Đáp án:** Chưa. Cần tạo event instance, gán field, gọi `commit()` và có recording đang chạy bật loại event, đáp ứng threshold/settings.
+**Answer:** No. You must instantiate the event, set fields, call `commit()`, and have an active recording enabling that event type and satisfying thresholds/settings.
 
-**Bài 10.** Mã Java thêm `@Label` vào một field `List<String>`. JFR có tự serialize list không?
+**Exercise 10.** Java code adds `@Label` to a `List<String>` field. Does JFR automatically serialize the list?
 
-**Đáp án:** Không. Theo Javadoc Java 11, mảng và các reference types khác ngoài `String`/`Thread`/`Class` không phải event field types hỗ trợ, có thể bị bỏ qua. Chuyển thành primitive hoặc String code phù hợp, không ghi object tùy ý.
+**Answer:** No. Per Java 11 Javadoc, arrays and reference types other than `String`/`Thread`/`Class` are unsupported event field types and may be ignored. Convert to suitable primitives or String codes; do not record arbitrary objects.
 
-**Bài 11.** Một JMC view chuyển `Order Operation` sang nhóm `Storage` sau khi đổi `@Category`. Điều đó có thay khả năng `RecordedEvent.getInt("units")` không?
+**Exercise 11.** A JMC view moves `Order Operation` into `Storage` after changing `@Category`. Does that affect `RecordedEvent.getInt("units")`?
 
-**Đáp án:** Không, nếu event/field name và type giữ nguyên. Category thay cách nhóm trong UI, không thay field name và data type.
+**Answer:** No, if event/field names and types stay the same. Category changes UI grouping, not field names or data types.
 
-**Bài 12.** Làm sao tránh test flaky vì event ID và timestamp thay đổi giữa các lần chạy?
+**Exercise 12.** How do you prevent flaky tests when event IDs and timestamps vary across runs?
 
-**Đáp án:** Assert định danh `getName()`, label/description/category, tồn tại field name, số lượng và tổng giá trị từ file thật; không hardcode `getId()`, timestamp hay file path.
+**Answer:** Assert `getName()`, label/description/category, field name presence, counts, and sums from real files; never hardcode `getId()`, timestamps, or file paths.
 
-## 18. Checklist code review
+## 18. Code Review Checklist
 
-- [ ] Event có **`@Name` ổn định, hợp lệ và có namespace** khi là public/consumer-facing event?
-- [ ] `@Label` ngắn, dễ đọc, không bị dùng làm key cấu hình?
-- [ ] `@Description` giải thích event/field đúng nghĩa, không chứa dữ liệu nhạy cảm?
-- [ ] `@Category` được gắn trên **event TYPE**, phân cấp đúng bằng `String[]`?
-- [ ] Taxonomy không tạo category theo user/request/URL động?
-- [ ] Tên field do `@Name` override đã được consumer đọc đúng không?
-- [ ] Schema field types phù hợp với các kiểu JFR hỗ trợ?
-- [ ] Không ghi secret, token, session ID, PII hoặc object serialization tùy ý?
-- [ ] Recording enabled và event commit đúng lifecycle?
-- [ ] Threshold/stackTrace/retention đã được chọn theo workload, không giả định metadata miễn phí?
-- [ ] Có test với `EventType`/`ValueDescriptor` và một `RecordingFile` thật?
-- [ ] Việc đổi event name/field name có kế hoạch tương thích hoặc versioning?
-- [ ] Dự án Java 11 không sử dụng `RecordingStream` JDK 14+?
-- [ ] Quyền truy cập và retention file `.jfr` đã được quản lý?
+- [ ] Does the event have a **stable, valid, namespaced `@Name`** when it is public/consumer-facing?
+- [ ] Is `@Label` short and readable, and not used as a configuration key?
+- [ ] Does `@Description` accurately explain the event/field without sensitive data?
+- [ ] Is `@Category` applied on the **event TYPE**, properly structured via `String[]`?
+- [ ] Does the taxonomy avoid creating dynamic categories per user/request/URL?
+- [ ] Are field names overridden by `@Name` read accurately by consumers?
+- [ ] Do schema field types conform to JFR-supported types?
+- [ ] Are secrets, tokens, session IDs, PII, and arbitrary object serialization avoided?
+- [ ] Is the recording enabled and the event committed with a proper lifecycle?
+- [ ] Are threshold/stackTrace/retention tuned for the workload rather than assuming metadata is free?
+- [ ] Are there tests checking `EventType`/`ValueDescriptor` and a real `RecordingFile`?
+- [ ] Do event/field name changes have a compatibility or versioning plan?
+- [ ] Does a Java 11 project avoid JDK 14+ `RecordingStream`?
+- [ ] Are `.jfr` file access permissions and retention managed?
 
-## 19. Tóm tắt và nguồn tham khảo
+## 19. Summary and References
 
-**Bốn vai trò cần nhớ:**
+**Four roles to remember:**
 
-- **`@Name` = identifier:** dùng để cấu hình và đọc dữ liệu ổn định; đổi tên event/field có thể là breaking change.
-- **`@Label` = display name:** đặt tên ngắn cho người vận hành; không dùng làm machine key.
-- **`@Description` = giải thích:** giúp diễn giải đúng điều được đo; không thay validation, field types hay data security.
-- **`@Category` = đường dẫn phân loại:** nhóm event trong UI, **chỉ áp trên event type**, không dùng để kiểm soát tần suất hay phân quyền.
+- **`@Name` = identifier:** used for stable configuration and reading; renaming an event/field can be a breaking change.
+- **`@Label` = display name:** gives operators a short name; never use as a machine key.
+- **`@Description` = explanation:** clarifies what is measured; does not replace validation, field types, or data security.
+- **`@Category` = grouping path:** organizes events in UIs, **applies only to event types**, and does not control frequency or permissions.
 
-Metadata ở **event type** giúp công cụ hiểu schema; các **event instances** mang giá trị dữ liệu và thời gian; **recording/settings** quyết định việc thu thập. Thiết kế tốt cần giữ tên ổn định, mô tả rõ, phân nhóm dễ hiểu, tránh field nhạy cảm và test được file JFR thật.
+Metadata at the **event type** helps tools understand the schema; **event instances** carry data values and timing; **recordings/settings** control capture. Good design keeps names stable, descriptions accurate, groupings intuitive, avoids sensitive fields, and validates against real JFR files.
 
-**Tài liệu chính thức, tiếp tục áp dụng trên Java hiện đại:**
+**Official documentation, still applicable on modern Java:**
 
-- [Oracle Java SE 11 — `jdk.jfr.Name`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Name.html): định danh event/field/setting.
-- [Oracle Java SE 11 — `jdk.jfr.Label`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Label.html): human-readable label, quy tắc viết nhãn.
-- [Oracle Java SE 11 — `jdk.jfr.Description`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Description.html): mô tả event/field.
-- [Oracle Java SE 11 — `jdk.jfr.Category`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Category.html): nhóm và category path trong công cụ.
+- [Oracle Java SE 11 — `jdk.jfr.Name`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Name.html): event/field/setting identifier.
+- [Oracle Java SE 11 — `jdk.jfr.Label`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Label.html): human-readable label and capitalization guidelines.
+- [Oracle Java SE 11 — `jdk.jfr.Description`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Description.html): event/field descriptions.
+- [Oracle Java SE 11 — `jdk.jfr.Category`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Category.html): groups and category paths in tools.
 - [Oracle Java SE 11 — `jdk.jfr.EventType`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html): `getName`, `getLabel`, `getDescription`, `getCategoryNames`, `getField`.
-- [Oracle Java SE 11 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): types của event field, `commit` và `shouldCommit`.
+- [Oracle Java SE 11 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): event field types, `commit`, and `shouldCommit`.
 - [Oracle Java SE 11 — package `jdk.jfr`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): metadata, recording settings, dynamic event factory.
-- [Oracle Java SE 11 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): điều khiển recording.
-- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc bản ghi.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): tích hợp JFR trong OpenJDK 11.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): phân biệt API streaming JDK 14+ với API recording Java 11.
-- [Oracle Java SE 25 — `EventType`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventType.html): đối chiếu API metadata còn được sử dụng trên JDK hiện đại.
+- [Oracle Java SE 11 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): recording control.
+- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading recordings.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): integrating JFR into OpenJDK 11.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): distinguishing JDK 14+ streaming APIs from Java 11 recording APIs.
+- [Oracle Java SE 25 — `EventType`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventType.html): verifying metadata APIs still used on modern JDKs.

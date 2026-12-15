@@ -1,20 +1,20 @@
-# Fan-out nhiều tác vụ bằng các API ExecutorService đã ổn định
+# Fanning Out Multiple Tasks with Stable ExecutorService APIs
 
-Fan-out là cách chia một yêu cầu thành nhiều tác vụ độc lập để thực hiện đồng thời; fan-in là bước thu thập và tổng hợp kết quả. Trong Java 21, có thể xây dựng mô hình này bằng các API ổn định của `ExecutorService`, `Callable`, `Future`, `invokeAll()` và `invokeAny()`. Khi cần xử lý kết quả theo thứ tự hoàn thành, kết hợp `ExecutorCompletionService`.
+Fan-out is the pattern of splitting a single request into multiple independent tasks to run concurrently; fan-in is the step of collecting and aggregating the results. In Java 21, this pattern can be built using the stable APIs of `ExecutorService`, `Callable`, `Future`, `invokeAll()`, and `invokeAny()`. When results must be processed in completion order, combine with `ExecutorCompletionService`.
 
-Chọn executor theo đặc điểm công việc: virtual-thread-per-task executor phù hợp với nhiều tác vụ thường xuyên chờ I/O; fixed-size platform-thread executor phù hợp với tác vụ CPU-bound hoặc khi cần giới hạn số worker. Dù chọn loại nào, fan-out vẫn cần giới hạn số công việc đang hoạt động, xử lý lỗi và hủy tác vụ đúng cách.
+Choose an executor based on workload characteristics: a virtual-thread-per-task executor fits many tasks that frequently wait on I/O; a fixed-size platform-thread executor fits CPU-bound tasks or when worker counts must be bounded. Regardless of the choice, fan-out still requires bounding active work, handling errors, and cancelling tasks properly.
 
-## 1. Mô hình fan-out/fan-in
+## 1. The Fan-Out/Fan-In Pattern
 
-Một request tổng hợp dữ liệu từ nhiều nguồn thường có các bước:
+A request aggregating data from multiple sources typically follows these steps:
 
-1. Nhận đầu vào chung.
-2. Tạo một tác vụ cho mỗi nguồn dữ liệu hoặc phần việc độc lập.
-3. Gửi các tác vụ vào executor.
-4. Chờ kết quả, xử lý lỗi và timeout.
-5. Tổng hợp kết quả thành phản hồi chung.
+1. Receive the common input.
+2. Create a task for each data source or independent unit of work.
+3. Submit the tasks to the executor.
+4. Wait for results, handling errors and timeouts.
+5. Aggregate the results into a combined response.
 
-Ví dụ, một trang tổng quan có thể gọi đồng thời dịch vụ đơn hàng, thanh toán và giao vận rồi ghép kết quả thành một `Dashboard`.
+For example, a dashboard page may call order, payment, and shipping services concurrently and then assemble the results into a `Dashboard`.
 
 ```text
                          Request
@@ -28,30 +28,30 @@ Ví dụ, một trang tổng quan có thể gọi đồng thời dịch vụ đ�
                         Dashboard
 ```
 
-Các tác vụ chỉ nên chạy song song khi chúng không phụ thuộc kết quả của nhau. Nếu tác vụ B cần kết quả A, hãy thể hiện quan hệ phụ thuộc rõ ràng thay vì gửi cả hai như các công việc độc lập.
+Tasks should run in parallel only when they do not depend on each other's results. If task B needs task A's result, express that dependency explicitly rather than submitting both as independent jobs.
 
-## 2. Chọn ExecutorService phù hợp
+## 2. Choosing the Right ExecutorService
 
-`ExecutorService` tách việc gửi tác vụ khỏi cách executor tổ chức thread và lập lịch. Java 21 cung cấp các factory phổ biến:
+`ExecutorService` separates task submission from how the executor organizes threads and scheduling. Java 21 provides common factories:
 
-| Executor | Phù hợp với | Đặc điểm cần nhớ |
+| Executor | Suitable for | Key characteristics |
 |---|---|---|
-| `Executors.newVirtualThreadPerTaskExecutor()` | Nhiều tác vụ I/O có thời gian chờ lớn | Mỗi task chạy trên virtual thread riêng; số task không được giới hạn bởi executor |
-| `Executors.newFixedThreadPool(n)` | Tác vụ CPU-bound hoặc workload cần số worker cố định | Số worker cố định nhưng hàng đợi mặc định không giới hạn |
-| `Executors.newWorkStealingPool()` | Công việc chia nhỏ thành nhiều task CPU có thể lấy cắp | Dựa trên work-stealing; không phải giới hạn tải đầu vào |
-| `ThreadPoolExecutor` với bounded queue | Hệ thống cần giới hạn worker và backlog | Có thể cấu hình queue hữu hạn và chính sách từ chối |
+| `Executors.newVirtualThreadPerTaskExecutor()` | Many I/O tasks with significant wait time | Each task runs on its own virtual thread; task count is not bounded by the executor |
+| `Executors.newFixedThreadPool(n)` | CPU-bound tasks or workloads needing a fixed worker count | Fixed number of workers, though the default queue is unbounded |
+| `Executors.newWorkStealingPool()` | Work split into many CPU tasks eligible for work-stealing | Based on work-stealing; not an input load limiter |
+| `ThreadPoolExecutor` with bounded queue | Systems needing limits on both workers and backlog | Configurable bounded queue and rejection policy |
 
-Với tác vụ chờ HTTP hoặc JDBC, virtual thread giúp tăng khả năng phục vụ đồng thời. Với phép tính CPU-bound kéo dài, tăng số virtual thread không làm tăng năng lực CPU; nên giới hạn worker theo năng lực máy và đo đạc thực tế.
+For tasks waiting on HTTP or JDBC, virtual threads increase concurrent serving capacity. For sustained CPU-bound calculations, increasing virtual threads does not increase CPU capacity; bound workers to machine capacity and measure empirically.
 
-## 3. Gửi từng tác vụ bằng submit() và nhận Future
+## 3. Submitting Individual Tasks with submit() and Receiving Future
 
-`submit()` nhận `Runnable` hoặc `Callable` và trả về `Future`. `Runnable` không trả kết quả; `Callable<V>` trả về giá trị kiểu `V` và có thể ném checked exception.
+`submit()` accepts a `Runnable` or `Callable` and returns a `Future`. `Runnable` returns no result; `Callable<V>` returns a value of type `V` and can throw checked exceptions.
 
 ```java
 record Quote(String supplier, BigDecimal price) { }
 
 static Quote fetchQuote(String supplier) throws IOException {
-    // Gọi dịch vụ báo giá của supplier.
+    // Call the supplier's quoting service.
     return new Quote(supplier, remotePrice(supplier));
 }
 
@@ -75,15 +75,15 @@ static List<Quote> loadQuotes(List<String> suppliers)
 }
 ```
 
-Các lời gọi `submit()` gửi task để executor thực thi. `future.get()` chờ task tương ứng hoàn tất và trả kết quả. Nếu task ném exception, `get()` ném `ExecutionException` và exception gốc nằm trong `getCause()`.
+The `submit()` calls dispatch tasks for executor execution. `future.get()` waits for the corresponding task to finish and returns its result. If a task throws an exception, `get()` throws `ExecutionException` with the original exception in `getCause()`.
 
-Danh sách `Future` trong ví dụ được duyệt theo thứ tự gửi task. Nếu task cuối hoàn tất trước task đầu, code vẫn chờ `Future` đầu tiên trước khi đọc kết quả tiếp theo. Đây có thể tạo head-of-line waiting ở bước fan-in, dù các task vẫn chạy đồng thời.
+The `Future` list in the example is iterated in task submission order. If the last task finishes before the first, the code still waits on the first `Future` before reading the next result. This can introduce head-of-line waiting at the fan-in step, even though the tasks run concurrently.
 
-`submit()` không ném exception của task trực tiếp tại thời điểm gửi. Exception được giữ trong `Future` và chỉ quan sát được khi gọi `get()`. Vì vậy, không bỏ qua Future nếu kết quả hoặc lỗi của task quan trọng.
+`submit()` does not throw task exceptions directly at submission time. Exceptions are stored in the `Future` and only observed when calling `get()`. Do not discard the `Future` if task results or errors matter.
 
-## 4. Dùng invokeAll() khi cần mọi kết quả
+## 4. Using invokeAll() When All Results Are Needed
 
-`invokeAll()` nhận một collection `Callable` và trả về danh sách `Future` sau khi tất cả task hoàn tất hoặc bị hủy. Danh sách Future có thứ tự tương ứng với thứ tự iterator của collection task đầu vào.
+`invokeAll()` accepts a collection of `Callable` instances and returns a list of `Future` objects after all tasks have completed or been cancelled. The `Future` list matches the iteration order of the input task collection.
 
 ```java
 static List<Quote> loadAllQuotes(List<String> suppliers)
@@ -115,24 +115,24 @@ static List<Quote> loadAllQuotes(List<String> suppliers)
 }
 ```
 
-`QuoteAggregationException` trong ví dụ là exception của ứng dụng, có thể giữ từng nguyên nhân dưới dạng suppressed exception:
+`QuoteAggregationException` in the example is an application exception that can preserve each cause as a suppressed exception:
 
 ```java
 static final class QuoteAggregationException extends RuntimeException {
     QuoteAggregationException(List<Throwable> failures) {
-        super("Không lấy được đầy đủ báo giá từ các nguồn");
+        super("Failed to retrieve complete quotes from all sources");
         failures.forEach(this::addSuppressed);
     }
 }
 ```
 
-Trong ví dụ, `invokeAll()` đợi mọi task kết thúc. Một task thất bại không làm `invokeAll()` ném ngay exception của task đó; Future tương ứng sẽ ở trạng thái completed exceptionally và `get()` ném `ExecutionException`. Vì vậy, fan-in có thể thu thập nhiều lỗi thay vì dừng ở lỗi đầu tiên.
+In this example, `invokeAll()` waits for all tasks to finish. A single failing task does not cause `invokeAll()` to immediately throw that task's exception; the corresponding `Future` enters an exceptionally completed state, and `get()` throws `ExecutionException`. This lets fan-in collect multiple failures instead of stopping at the first error.
 
-Nếu thread gọi `invokeAll()` bị interrupt, phương thức ném `InterruptedException` và hủy các task chưa hoàn tất. Caller nên truyền tiếp exception hoặc khôi phục interrupt status nếu bắt rồi xử lý tại chỗ.
+If the thread calling `invokeAll()` is interrupted, the method throws `InterruptedException` and cancels incomplete tasks. The caller should propagate the exception or restore the interrupt status if catching and handling it locally.
 
-### invokeAll() có timeout
+### invokeAll() with Timeout
 
-Overload có timeout chỉ chờ trong khoảng thời gian được chỉ định:
+The timeout overload waits only for the specified duration:
 
 ```java
 List<Future<Quote>> futures = executor.invokeAll(
@@ -143,7 +143,7 @@ List<Future<Quote>> futures = executor.invokeAll(
 
 for (Future<Quote> future : futures) {
     if (future.isCancelled()) {
-        System.out.println("Task chưa hoàn tất trước deadline");
+        System.out.println("Task did not complete before deadline");
         continue;
     }
 
@@ -151,20 +151,20 @@ for (Future<Quote> future : futures) {
         Quote quote = future.get();
         System.out.println(quote);
     } catch (ExecutionException failure) {
-        System.err.println("Task thất bại: " + failure.getCause());
+        System.err.println("Task failed: " + failure.getCause());
     }
 }
 ```
 
-Khi hết thời gian, các task chưa hoàn tất bị cancel. Future của chúng thường có `isCancelled() == true`. Timeout tính cho toàn bộ lời gọi `invokeAll`, bao gồm thời gian task chờ được chạy và thời gian thực thi.
+When time expires, incomplete tasks are cancelled. Their `Future` objects typically have `isCancelled() == true`. The timeout covers the entire `invokeAll` call, including both queue wait time and execution time.
 
-Hủy task là yêu cầu dừng, không phải bằng chứng code đã dừng tức thì. Task cần phản ứng với interrupt hoặc dùng API I/O có cơ chế timeout/cancellation phù hợp.
+Cancelling tasks is a stop request, not proof that code stopped instantaneously. Tasks must react to interrupts or use I/O APIs with proper timeout/cancellation support.
 
-## 5. Dùng invokeAny() khi chỉ cần một kết quả thành công
+## 5. Using invokeAny() When Only One Successful Result Is Needed
 
-`invokeAny()` chạy các `Callable` và trả kết quả của một task hoàn thành thành công. Khi có kết quả thành công, các task còn lại chưa hoàn tất sẽ bị hủy. Nếu tất cả task đều thất bại, phương thức ném `ExecutionException`.
+`invokeAny()` runs the `Callable` tasks and returns the result of one task that completes successfully. Once a successful result is obtained, remaining incomplete tasks are cancelled. If all tasks fail, the method throws `ExecutionException`.
 
-Trường hợp phù hợp là gọi một trong nhiều replica có thể trả cùng một dữ liệu:
+A suitable use case is querying one of several replicas capable of returning the same data:
 
 ```java
 static Product loadFromAnyReplica(String productId)
@@ -182,15 +182,15 @@ static Product loadFromAnyReplica(String productId)
 }
 ```
 
-Phương thức trả về kết quả thành công đầu tiên theo thời gian hoàn tất, không nhất thiết là task đầu tiên trong danh sách. Một task thất bại sớm không ngăn task khác tiếp tục; chỉ khi không task nào thành công thì caller mới nhận `ExecutionException`.
+The method returns the first successful result by completion time, not necessarily the first task in the list. An early failure in one task does not stop others from continuing; only when no task succeeds does the caller receive `ExecutionException`.
 
-Overload `invokeAny(tasks, timeout, unit)` ném `TimeoutException` nếu không có task nào thành công trong thời gian cho phép. Khi phương thức kết thúc, các task còn lại bị hủy.
+The `invokeAny(tasks, timeout, unit)` overload throws `TimeoutException` if no task succeeds within the allotted time. When the method finishes, remaining tasks are cancelled.
 
-Chỉ dùng `invokeAny()` khi các tác vụ có thể chạy độc lập và việc có một kết quả bất kỳ là đúng về nghiệp vụ. Không dùng cho thao tác ghi có side effect như trừ tiền, tạo đơn hoặc gửi email nếu các bản sao cùng chạy có thể thực hiện hành động nhiều lần. Cancellation không đảm bảo tác vụ đã gửi request tới dịch vụ bên ngoài có thể thu hồi side effect đó.
+Only use `invokeAny()` when tasks can execute independently and obtaining any single result is business-valid. Do not use it for write operations with side effects—such as debiting funds, creating orders, or sending emails—if concurrent replicas could perform the action multiple times. Cancellation does not guarantee a task that already sent a request to an external service can retract that side effect.
 
-## 6. Xử lý kết quả theo thứ tự hoàn thành
+## 6. Processing Results in Completion Order
 
-Nếu muốn xử lý task nào xong trước thì nhận trước, dùng `ExecutorCompletionService`. Nó bọc một `ExecutorService`, gửi task qua `submit()` và đưa Future hoàn tất vào completion queue.
+If you want to handle whichever task finishes first as soon as it finishes, use `ExecutorCompletionService`. It wraps an `ExecutorService`, submits tasks via `submit()`, and places completed `Future` instances into a completion queue.
 
 ```java
 static List<Quote> loadInCompletionOrder(List<String> suppliers)
@@ -224,18 +224,18 @@ static List<Quote> loadInCompletionOrder(List<String> suppliers)
 }
 ```
 
-`take()` chờ Future tiếp theo hoàn tất; `poll()` kiểm tra ngay mà không chờ; `poll(timeout, unit)` chờ tối đa khoảng thời gian chỉ định. Thứ tự nhận không phụ thuộc thứ tự submit mà phụ thuộc thời điểm task hoàn tất.
+`take()` waits for the next `Future` to complete; `poll()` checks immediately without waiting; `poll(timeout, unit)` waits up to the specified duration. Retrieval order depends on task completion time rather than submission order.
 
-`ExecutorCompletionService` hữu ích khi có thể xử lý và lưu từng kết quả ngay khi nó sẵn sàng, ví dụ hiển thị kết quả tìm kiếm từng nguồn hoặc cập nhật tiến độ. Nếu cần giữ thứ tự đầu vào, hãy gắn index với mỗi task rồi sắp xếp kết quả sau khi thu thập.
+`ExecutorCompletionService` is useful when you can process and persist each result as soon as it becomes ready, such as displaying search results from individual sources or updating progress. If input order must be preserved, attach an index to each task and sort results after collection.
 
-## 7. Giới hạn số tác vụ đang hoạt động
+## 7. Limiting the Number of Active Tasks
 
-Fan-out không đồng nghĩa gửi tất cả công việc vào executor cùng một lúc. Hai factory phổ biến đều có thể tạo backlog lớn:
+Fan-out does not mean dumping all work into an executor at once. Both common factories can accumulate large backlogs:
 
-- `newVirtualThreadPerTaskExecutor()` tạo một virtual thread cho mỗi task và không giới hạn số thread.
-- `newFixedThreadPool(n)` giới hạn số worker nhưng dùng hàng đợi chia sẻ không giới hạn.
+- `newVirtualThreadPerTaskExecutor()` creates one virtual thread per task without bounding thread counts.
+- `newFixedThreadPool(n)` bounds the worker count yet uses an unbounded shared queue.
 
-Nếu danh sách đầu vào rất lớn, gửi tất cả task có thể tiêu thụ nhiều bộ nhớ, giữ quá nhiều request chờ và làm quá tải dịch vụ phía sau. Có thể xử lý theo batch để giới hạn số task được gửi trong mỗi lượt:
+If the input list is huge, submitting every task can consume excessive memory, hold too many pending requests, and overload downstream services. You can process in batches to cap how many tasks are submitted per round:
 
 ```java
 static List<Quote> loadInBatches(List<String> suppliers, int batchSize)
@@ -264,11 +264,11 @@ static List<Quote> loadInBatches(List<String> suppliers, int batchSize)
 }
 ```
 
-Batch giới hạn số task trong một đợt và chỉ gửi đợt kế tiếp sau khi đợt hiện tại hoàn tất. Đổi lại, một task chậm trong batch sẽ làm chậm thời điểm bắt đầu batch tiếp theo. Nếu cần sử dụng tài nguyên liên tục và xử lý kết quả ngay khi hoàn tất, có thể kết hợp `ExecutorCompletionService` với một giới hạn số task đang in-flight.
+Batching bounds tasks per round and only submits the next round once the current round finishes. The trade-off is that one slow task in a batch delays starting the next batch. If you need continuous resource utilization and immediate processing on completion, combine `ExecutorCompletionService` with an in-flight task limit.
 
-### Dùng ThreadPoolExecutor với bounded queue
+### Using ThreadPoolExecutor with a Bounded Queue
 
-Khi cần giới hạn cả số worker lẫn backlog, tạo `ThreadPoolExecutor` với queue hữu hạn:
+When you need to cap both workers and backlog, create a `ThreadPoolExecutor` with a bounded queue:
 
 ```java
 ThreadPoolExecutor executor = new ThreadPoolExecutor(
@@ -287,25 +287,25 @@ try (executor) {
 }
 ```
 
-Khi cả 8 worker đang bận và queue đã đầy, `AbortPolicy` từ chối task mới bằng `RejectedExecutionException`. Caller cần chuyển tình trạng quá tải thành phản hồi phù hợp, retry có giới hạn hoặc đẩy công việc sang hệ thống queue bên ngoài. Không retry vô hạn vì điều đó có thể làm hệ thống quá tải nặng hơn.
+When all 8 workers are busy and the queue is full, `AbortPolicy` rejects new tasks with `RejectedExecutionException`. The caller must translate overload into an appropriate response, bounded retry, or offload work to an external queuing system. Do not retry infinitely, as that can worsen system overload.
 
-`CallerRunsPolicy` là một lựa chọn backpressure khác: khi executor còn hoạt động nhưng đã đầy, task được chạy trên thread gọi `execute()`. Điều này làm chậm bên gửi nhưng cũng có thể khiến thread xử lý request phải chạy công việc nặng; chỉ dùng khi hành vi đó phù hợp với kiến trúc.
+`CallerRunsPolicy` is another backpressure option: while the executor is still active yet saturated, the task runs on the thread calling `execute()`. This slows down the submitter, though it can force request-handling threads to run heavy work; use it only when that behavior aligns with your architecture.
 
-## 8. Timeout, cancellation và interrupt
+## 8. Timeouts, Cancellation, and Interruption
 
-`Future` cung cấp các phương thức quan trọng:
+`Future` provides essential methods:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| `get()` | Chờ hoàn tất và nhận kết quả |
-| `get(timeout, unit)` | Chờ có giới hạn; ném `TimeoutException` khi hết thời gian |
-| `cancel(true)` | Yêu cầu hủy và cho phép interrupt thread đang chạy |
-| `isDone()` | Kiểm tra Future đã hoàn tất, thất bại hoặc bị hủy |
-| `isCancelled()` | Kiểm tra Future đã bị hủy |
+| `get()` | Waits for completion and retrieves the result |
+| `get(timeout, unit)` | Bounded wait; throws `TimeoutException` on expiration |
+| `cancel(true)` | Requests cancellation and permits interrupting the running thread |
+| `isDone()` | Checks whether the `Future` completed, failed, or was cancelled |
+| `isCancelled()` | Checks whether the `Future` was cancelled |
 
-Khi một task bị interrupt, code nên dừng hợp tác và giải phóng tài nguyên bằng try-with-resources. Không bắt `InterruptedException` rồi bỏ qua; nếu không thể truyền exception lên, khôi phục cờ interrupt bằng `Thread.currentThread().interrupt()`.
+When a task is interrupted, code should stop cooperatively and release resources using `try-with-resources`. Do not catch `InterruptedException` and ignore it; if you cannot propagate the exception, restore the interrupt flag via `Thread.currentThread().interrupt()`.
 
-Ví dụ chờ có deadline:
+Example waiting with a deadline:
 
 ```java
 try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -323,13 +323,13 @@ try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-`get(timeout)` chỉ giới hạn thời gian caller chờ kết quả. Khi timeout, task vẫn có thể chạy nếu chưa gọi `cancel(true)`. Ngay cả sau khi gọi cancel, task hoặc thư viện I/O có thể cần thời gian để phản ứng với interrupt. Đặt timeout ở API I/O cụ thể và dùng deadline tổng cho request; đừng dựa riêng vào timeout của Future.
+`get(timeout)` only limits how long the caller waits for the result. Upon timeout, the task can keep running unless `cancel(true)` is called. Even after calling cancel, the task or I/O library may need time to react to the interrupt. Configure timeouts on specific I/O APIs and use an overall request deadline; do not rely solely on `Future` timeouts.
 
-Nếu thread đang chờ `invokeAll`, `invokeAny` hoặc `CompletionService.take()` bị interrupt, truyền tiếp `InterruptedException` khi có thể. Đây là tín hiệu hủy từ caller và không nên bị biến thành một lỗi nghiệp vụ thông thường.
+If the thread waiting on `invokeAll`, `invokeAny`, or `CompletionService.take()` is interrupted, propagate `InterruptedException` whenever possible. This is a cancellation signal from the caller and should not be converted into a routine business error.
 
-## 9. Quản lý vòng đời ExecutorService trong Java 21
+## 9. Managing ExecutorService Lifecycle in Java 21
 
-Trong Java 21, `ExecutorService` triển khai `AutoCloseable`, vì vậy có thể dùng try-with-resources:
+In Java 21, `ExecutorService` implements `AutoCloseable`, allowing `try-with-resources`:
 
 ```java
 try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -338,33 +338,33 @@ try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Khi thoát khỏi khối, `close()` khởi tạo orderly shutdown và chờ các task đã submit hoàn tất. Sau khi shutdown, executor không nhận task mới. Do đó, không đóng executor ngay sau khi gửi task nếu caller vẫn cần submit thêm công việc.
+Upon exiting the block, `close()` initiates an orderly shutdown and waits for submitted tasks to finish. Once shut down, the executor accepts no new tasks. Therefore, do not close the executor right after submitting a task if the caller still needs to submit further work.
 
-Các phương thức vòng đời:
+Lifecycle methods:
 
-- `shutdown()` ngừng nhận task mới nhưng tiếp tục chạy các task đã submit.
-- `shutdownNow()` cố gắng dừng task đang chạy bằng interrupt và trả về danh sách task chưa bắt đầu; đây là nỗ lực best-effort.
-- `awaitTermination(timeout, unit)` chờ executor kết thúc trong thời gian giới hạn.
-- `close()` thực hiện shutdown có trật tự và chờ executor kết thúc. Nếu thread gọi bị interrupt trong lúc chờ, `close()` gọi hành vi tương đương `shutdownNow()`, tiếp tục chờ các task đang hoạt động kết thúc rồi khôi phục interrupt status trước khi trả về.
+- `shutdown()` stops accepting new tasks while continuing to run already submitted tasks.
+- `shutdownNow()` attempts to stop running tasks via interruption and returns a list of unstarted tasks; this is a best-effort attempt.
+- `awaitTermination(timeout, unit)` waits for the executor to terminate within a bounded time.
+- `close()` performs an orderly shutdown and waits for the executor to terminate. If the calling thread is interrupted while waiting, `close()` invokes behavior equivalent to `shutdownNow()`, continues waiting for active tasks to finish, and restores the interrupt status before returning.
 
-`close()` có thể chờ lâu nếu task không kết thúc. Vì vậy, task I/O cần timeout, cancellation và cleanup đúng cách. Đóng executor không tự đóng socket hoặc connection do task sở hữu; task vẫn phải giải phóng resource của mình.
+`close()` can wait a long time if tasks fail to terminate. Thus, I/O tasks need proper timeouts, cancellation, and cleanup. Closing the executor does not automatically close sockets or connections owned by tasks; tasks must still release their own resources.
 
-## 10. Phối hợp kết quả và xử lý lỗi
+## 10. Coordinating Results and Error Handling
 
-Trong một fan-out, có thể chọn một trong ba chính sách:
+In a fan-out, you can choose one of three policies:
 
-| Chính sách | Cách triển khai | Khi phù hợp |
+| Policy | Implementation approach | When appropriate |
 |---|---|---|
-| All-or-nothing | Nếu một task lỗi, hủy các task còn lại và trả lỗi chung | Tất cả dữ liệu đều bắt buộc để tạo kết quả |
-| Partial result | Thu thập kết quả thành công và ghi nhận từng lỗi | Dashboard có thể hiển thị dữ liệu thiếu một phần |
-| First successful | Dùng `invokeAny()` và lấy kết quả thành công đầu tiên | Nhiều replica cung cấp cùng một dữ liệu |
+| All-or-nothing | If one task fails, cancel remaining tasks and return an overall failure | Every piece of data is mandatory to build the response |
+| Partial result | Collect successful results and record individual errors | A dashboard can display partially missing data |
+| First successful | Use `invokeAny()` and take the first successful outcome | Multiple replicas serve identical data |
 
-Không nên mặc định task lỗi nào cũng có thể bỏ qua. Ví dụ, thiếu dữ liệu giao vận có thể chấp nhận được trên dashboard, nhưng thiếu kết quả kiểm tra hạn mức tín dụng có thể phải từ chối giao dịch.
+Do not assume every failing task can simply be ignored. For instance, missing shipping details might be acceptable on a dashboard, whereas a failed credit-limit check may require rejecting the transaction.
 
-Khi gom nhiều lỗi, giữ lại exception gốc để phục vụ log và truy vết. Có thể dùng một exception tổng hợp và gắn các lỗi thành suppressed exception:
+When aggregating multiple failures, preserve the original exceptions for logging and tracing. You can use an aggregate exception and attach individual failures as suppressed exceptions:
 
 ```java
-RuntimeException aggregate = new RuntimeException("Một số nguồn không phản hồi");
+RuntimeException aggregate = new RuntimeException("Some sources did not respond");
 
 for (Throwable failure : failures) {
     aggregate.addSuppressed(failure);
@@ -373,33 +373,33 @@ for (Throwable failure : failures) {
 throw aggregate;
 ```
 
-Nếu kết quả của các task được ghi vào collection dùng chung, hãy bảo vệ dữ liệu bằng cấu trúc concurrent hoặc chỉ tổng hợp ở thread điều phối sau khi Future hoàn tất. Không thêm vào `ArrayList` dùng chung từ nhiều task mà không có đồng bộ hóa.
+If task outputs are written into a shared collection, protect the data with concurrent structures or aggregate only on the coordinating thread after Futures finish. Do not append to a shared `ArrayList` from multiple tasks without synchronization.
 
-## 11. Các lỗi thường gặp khi fan-out
+## 11. Common Mistakes in Fan-Out
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Gửi quá nhiều task cùng lúc | Tăng bộ nhớ, queue và tải downstream | Batch, giới hạn in-flight hoặc bounded queue |
-| Gọi `Future.get()` ngay sau từng `submit()` | Vô tình tuần tự hóa việc chờ kết quả | Submit toàn bộ nhóm trước, rồi thu thập; hoặc dùng CompletionService |
-| Không gọi `get()` hoặc không kiểm tra Future | Bỏ sót exception của task | Thu kết quả và xử lý `ExecutionException` |
-| Dùng `invokeAny()` cho task có side effect | Nhiều bản sao có thể thực hiện hành động dù chỉ nhận một kết quả | Chỉ dùng cho thao tác an toàn/idempotent hoặc có idempotency key |
-| Cho rằng `cancel(true)` dừng task ngay lập tức | Task vẫn có thể chạy và giữ resource | Thiết kế task phản ứng với interrupt và timeout I/O |
-| Không xử lý `InterruptedException` | Caller mất khả năng hủy fan-out | Truyền tiếp hoặc khôi phục interrupt status |
-| Đóng executor trước khi submit xong | Task mới bị từ chối | Đặt executor ở phạm vi bao trùm toàn bộ fan-out/fan-in |
-| Chờ task con trong cùng fixed pool đã hết worker | Có thể deadlock/starvation | Tránh nested blocking dependency hoặc dùng executor phù hợp |
+| Submitting too many tasks at once | Increases memory, queue size, and downstream load | Batch, cap in-flight work, or use a bounded queue |
+| Calling `Future.get()` right after every `submit()` | Accidentally serializes waiting for results | Submit the entire group first, then collect; or use `CompletionService` |
+| Never calling `get()` or checking the `Future` | Misses task exceptions | Collect results and handle `ExecutionException` |
+| Using `invokeAny()` for tasks with side effects | Multiple copies may perform the action even though only one result is returned | Use only for safe/idempotent operations or with an idempotency key |
+| Assuming `cancel(true)` stops tasks instantly | Tasks may keep running and holding resources | Design tasks to react to interrupts and I/O timeouts |
+| Ignoring `InterruptedException` | Caller loses the ability to cancel the fan-out | Propagate or restore interrupt status |
+| Closing the executor before finishing submissions | New tasks get rejected | Scope the executor around the entire fan-out/fan-in |
+| Waiting on child tasks inside the same saturated fixed pool | Can cause deadlock/starvation | Avoid nested blocking dependencies or choose an appropriate executor |
 
-## 12. Quy trình thiết kế fan-out an toàn
+## 12. Safe Fan-Out Design Workflow
 
-1. Xác định task nào độc lập và task nào phụ thuộc kết quả của task khác.
-2. Chọn executor theo workload: virtual thread cho I/O, worker hữu hạn cho CPU hoặc ThreadPoolExecutor với bounded queue khi cần giới hạn backlog.
-3. Chọn API điều phối: `submit()` cho từng Future, `invokeAll()` khi cần tất cả, `invokeAny()` khi chỉ cần một thành công, CompletionService khi cần kết quả theo thứ tự hoàn tất.
-4. Đặt deadline tổng và timeout cho từng thao tác I/O; xác định task nào phải hủy khi quá hạn.
-5. Chọn chính sách lỗi: all-or-nothing, partial result hoặc first successful.
-6. Giới hạn số task đang hoạt động và tải lên database/dịch vụ bên ngoài.
-7. Thu thập kết quả, xử lý exception và interrupt; không nuốt lỗi hoặc giả định cancellation đã hoàn tất.
-8. Đóng executor ở phạm vi điều phối bằng try-with-resources và theo dõi latency, queue depth, rejection cùng lỗi downstream.
+1. Identify which tasks are independent and which depend on another task's output.
+2. Choose the executor for the workload: virtual threads for I/O, bounded workers for CPU, or `ThreadPoolExecutor` with a bounded queue when backlog limits are needed.
+3. Choose the orchestration API: `submit()` per `Future`, `invokeAll()` when all are needed, `invokeAny()` when one success suffices, or `CompletionService` when completion order is needed.
+4. Set an overall deadline and per-I/O timeouts; define which tasks must be cancelled upon expiration.
+5. Choose an error policy: all-or-nothing, partial result, or first successful.
+6. Bound active task counts and load placed on databases/external services.
+7. Collect results, handle exceptions and interrupts; never swallow errors or assume cancellation has already completed.
+8. Close the executor at the orchestration scope using `try-with-resources` and monitor latency, queue depth, rejections, and downstream errors.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html)
 - [Java SE 21 API — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html)

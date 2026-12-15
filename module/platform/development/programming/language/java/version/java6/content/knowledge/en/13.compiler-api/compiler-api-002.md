@@ -1,8 +1,8 @@
-# ToolProvider.getSystemJavaCompiler và môi trường có compiler
+# ToolProvider.getSystemJavaCompiler and Compiler-Capable Environments
 
-## 1. Phương thức này trả về gì?
+## 1. What Does This Method Return?
 
-`javax.tools.ToolProvider.getSystemJavaCompiler()` là điểm vào của **Java Compiler API**. Phương thức tĩnh này trả về một `javax.tools.JavaCompiler` nếu **môi trường Java đang chạy ứng dụng** cung cấp một trình biên dịch Java hệ thống; nếu không có trình biên dịch như vậy, phương thức **trả về `null`**.
+`javax.tools.ToolProvider.getSystemJavaCompiler()` is the entry point of the **Java Compiler API**. This static method returns a `javax.tools.JavaCompiler` if the **Java environment running the application** provides a system Java compiler; if no such compiler is available, the method **returns `null`**.
 
 ~~~java
 import javax.tools.JavaCompiler;
@@ -10,43 +10,43 @@ import javax.tools.ToolProvider;
 
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
 if (compiler == null) {
-    // Runtime hiện tại không cung cấp system Java compiler.
+    // The current runtime does not provide a system Java compiler.
 } else {
-    // Có thể sử dụng JavaCompiler API để biên dịch mã Java.
+    // The JavaCompiler API can be used to compile Java code.
 }
 ~~~
 
-Đây là **đoạn mã minh họa đặt trong một phương thức**, không phải chương trình Java độc lập. Nó mô tả đúng hợp đồng quan trọng nhất: **luôn kiểm tra `null` trước khi gọi `compiler.getTask(...)` hoặc `compiler.run(...)`**.
+This is an **illustrative snippet placed inside a method**, not a standalone Java program. It captures the most important contract: **always check for `null` before calling `compiler.getTask(...)` or `compiler.run(...)`**.
 
-Điểm dễ nhầm: ứng dụng **chạy được bytecode Java** không có nghĩa môi trường đó **biên dịch được mã Java**. JVM cần để chạy ứng dụng có thể được đóng gói tối giản; compiler chỉ cần thiết khi chương trình thật sự phải biên dịch nguồn Java tại runtime.
+Common misconception: just because an application **can run Java bytecode** does not mean that environment **can compile Java code**. The JVM needed to run an application can be packaged minimally; a compiler is only needed when the program actually has to compile Java sources at runtime.
 
-Đối tượng `JavaCompiler` là API gọi compiler **trực tiếp từ chương trình Java hiện tại**, với hỗ trợ diagnostic, file manager và compilation task. Nó không tự động cấp quyền tải hoặc thực thi mã tùy ý, không tự cung cấp công cụ build hoàn chỉnh và cũng không tự làm xuất hiện compiler nếu runtime không đóng gói compiler.
+The `JavaCompiler` object is the API for invoking the compiler **directly from the current Java program**, with support for diagnostics, a file manager, and compilation tasks. It does not automatically grant permission to load or execute arbitrary code, does not provide a full build tool by itself, and cannot conjure up a compiler if the runtime does not package one.
 
-## 2. Vì sao có Java chạy được nhưng `getSystemJavaCompiler() == null`?
+## 2. Why Can Java Run While `getSystemJavaCompiler() == null`?
 
-Từ Java 9, JDK sử dụng hệ thống module. Cần phân biệt hai thành phần hiện hành:
+Since Java 9, the JDK uses the module system. Two active components must be distinguished:
 
-| Module | Vai trò | Điều gì xảy ra nếu chỉ có module này? |
+| Module | Role | What happens if only this module is present? |
 | --- | --- | --- |
-| `java.compiler` | Định nghĩa các API `javax.tools.JavaCompiler`, `javax.tools.ToolProvider`, `DiagnosticCollector`, `JavaFileManager`... | Mã có thể biên dịch và gọi API; **chưa chắc có compiler implementation** |
-| `jdk.compiler` | Cung cấp implementation compiler hệ thống (javac) trong các bản JDK thông dụng | Khi module này có mặt và khả dụng, `getSystemJavaCompiler()` có thể trả về compiler thực |
+| `java.compiler` | Defines APIs such as `javax.tools.JavaCompiler`, `javax.tools.ToolProvider`, `DiagnosticCollector`, `JavaFileManager`... | Code can compile against and call the API; **no guarantee a compiler implementation exists** |
+| `jdk.compiler` | Provides the system compiler implementation (`javac`) in standard JDK distributions | When this module is present and available, `getSystemJavaCompiler()` can return a real compiler |
 
-**Đừng đánh đồng `java.compiler` với `jdk.compiler`.** Module thứ nhất chứa *hợp đồng lập trình*; module thứ hai cung cấp *triển khai hệ thống*. Với OpenJDK/Oracle JDK hiện hành, `getSystemJavaCompiler()` sử dụng compiler do `jdk.compiler` cung cấp khi sẵn có và trả `null` trong trường hợp không có system compiler.
+**Do not equate `java.compiler` with `jdk.compiler`.** The first module contains the *programming contract*; the second provides the *system implementation*. In current OpenJDK/Oracle JDK builds, `getSystemJavaCompiler()` uses the compiler provided by `jdk.compiler` when available and returns `null` when no system compiler is present.
 
-Các môi trường điển hình:
+Typical environments:
 
-- **Chạy bằng JDK đầy đủ** có `jdk.compiler`: thường trả về đối tượng `JavaCompiler` khác `null`.
-- **Runtime image tự tạo bằng `jlink`** chỉ mang các module ứng dụng cần để chạy, không có `jdk.compiler`: mã dùng API có thể chạy nếu có `java.compiler`, nhưng `getSystemJavaCompiler()` trả `null`.
-- **Container image / runtime tối giản:** kết quả phụ thuộc chính xác image và module thực tế, không phụ thuộc nhãn “Java 17”, “Java 21” hoặc tên image.
-- **Hệ thống có nhiều JDK:** lệnh `javac` trên `PATH` có thể trỏ tới một bộ JDK khác với lệnh `java` khởi chạy ứng dụng. Compiler trên `PATH` **không được dùng làm tiêu chí** để kết luận JavaCompiler API sẽ hoạt động.
+- **Running on a full JDK** containing `jdk.compiler`: typically returns a non-null `JavaCompiler` object.
+- **Custom runtime image built with `jlink`** carrying only the modules the application needs to run, without `jdk.compiler`: code using the API can run if `java.compiler` is present, but `getSystemJavaCompiler()` returns `null`.
+- **Container images / minimal runtimes:** the result depends on the exact image and actual modules, not on labels like "Java 17", "Java 21", or the image name.
+- **Systems with multiple JDKs:** the `javac` command on `PATH` may point to a different JDK installation than the `java` command launching the application. The compiler on `PATH` **must not be used as a criterion** to conclude that the `JavaCompiler` API will work.
 
-Trên Java hiện đại, thay vì dựa vào mô hình JRE/JDK cũ để phỏng đoán, hãy **kiểm tra runtime image thực tế**: nó có cung cấp `jdk.compiler` không và API có trả về compiler không?
+In modern Java, instead of guessing based on the old JRE/JDK model, **inspect the actual runtime image**: does it provide `jdk.compiler`, and does the API return a compiler?
 
-## 3. Cách kiểm tra compiler tại runtime
+## 3. How to Check for the Compiler at Runtime
 
-### 3.1. Kiểm tra trực tiếp bằng Java
+### 3.1. Checking Directly in Java
 
-Mẫu kiểm tra tối thiểu:
+Minimal check pattern:
 
 ~~~java
 boolean available =
@@ -54,11 +54,11 @@ boolean available =
 System.out.println("Compiler available: " + available);
 ~~~
 
-Khi chạy trên JDK có compiler, kết quả là `Compiler available: true`; khi chạy trên runtime không có compiler, kết quả là `Compiler available: false`. Kiểm tra tại chỗ này đáng tin cậy hơn việc chỉ xem tên biến `JAVA_HOME` hoặc sự tồn tại của lệnh `javac` trên máy.
+When run on a JDK with a compiler, the output is `Compiler available: true`; when run on a runtime without a compiler, the output is `Compiler available: false`. This in-process check is more reliable than merely checking the `JAVA_HOME` variable name or the presence of the `javac` command on the machine.
 
-### 3.2. Lệnh kiểm tra môi trường
+### 3.2. Environment Inspection Commands
 
-Trên terminal của **môi trường triển khai thật**, có thể chạy:
+In a terminal on the **actual deployment environment**, you can run:
 
 ~~~sh
 java -version
@@ -66,27 +66,27 @@ javac -version
 java --list-modules
 ~~~
 
-Xem trong kết quả `java --list-modules` có `java.compiler` và `jdk.compiler` hay không. `javac -version` chỉ chứng minh **shell tìm được lệnh javac**; nó không tự chứng minh tiến trình `java` của ứng dụng dùng cùng runtime image. Để chắc chắn, kiểm tra `java.home` **từ chính tiến trình**:
+Check whether `java --list-modules` lists both `java.compiler` and `jdk.compiler`. `javac -version` only proves that **the shell found a `javac` command**; it does not prove that the application's `java` process uses the same runtime image. To be sure, check `java.home` **from the process itself**:
 
 ~~~java
 System.out.println(System.getProperty("java.home"));
 ~~~
 
-Hai đoạn Java trong phần này là **snippet**, có thể đặt trong `main`. Trên máy có nhiều bản Java, công cụ IDE, build runner, container hoặc service manager có thể chọn runtime khác với terminal. Vì vậy, hãy ưu tiên kết quả `getSystemJavaCompiler()` **trong tiến trình cần biên dịch**, không suy đoán từ terminal của máy phát triển.
+Both Java snippets in this section are **snippets** that can be placed inside `main`. On a machine with multiple Java installations, an IDE, build runner, container, or service manager may pick a different runtime than your terminal. Therefore, rely on the result of `getSystemJavaCompiler()` **inside the process that needs to compile**, rather than inferring from a development machine's terminal.
 
-Nếu ứng dụng chạy bằng named module, module chứa mã gọi `javax.tools` cần khai báo:
+If the application runs as a named module, the module containing code that calls `javax.tools` must declare:
 
 ~~~java
 requires java.compiler;
 ~~~
 
-Đây là **một directive nằm bên trong `module-info.java`**, không phải tệp `module-info.java` đầy đủ. Nó cho phép truy cập API; muốn biên dịch thành công ở runtime vẫn phải đóng gói một system compiler phù hợp.
+This is **a directive inside `module-info.java`**, not a complete `module-info.java` file. It grants access to the API; to compile successfully at runtime, an appropriate system compiler must still be packaged.
 
-## 4. Ví dụ Java 17+ hoàn chỉnh: kiểm tra và thực sự biên dịch mã nguồn
+## 4. Complete Java 17+ Example: Checking and Actually Compiling Source Code
 
-Ví dụ này cho thấy cả hai nhánh **có compiler** và **không có compiler**. Khi có compiler, chương trình tạo nguồn `Generated.java` **trong bộ nhớ**, biên dịch thành `Generated.class` bằng `JavaCompiler.getTask()` và kiểm tra file class đã được ghi. Khi không có compiler, chương trình in trạng thái rồi kết thúc có kiểm soát, không phát sinh `NullPointerException`.
+This example demonstrates both branches: **with a compiler** and **without a compiler**. When a compiler is present, the program creates `Generated.java` source **in memory**, compiles it into `Generated.class` using `JavaCompiler.getTask()`, and verifies that the class file was written. When no compiler is present, the program prints the status and exits gracefully without throwing a `NullPointerException`.
 
-Lưu chương trình sau thành tệp **`CompilerApiDemo.java`**:
+Save the following program as **`CompilerApiDemo.java`**:
 
 ~~~java
 import java.net.URI;
@@ -175,16 +175,16 @@ public class CompilerApiDemo {
 }
 ~~~
 
-### 4.1. Biên dịch và chạy trên JDK đầy đủ
+### 4.1. Compiling and Running on a Full JDK
 
-Trong thư mục chứa `CompilerApiDemo.java`, dùng JDK 17+:
+In the directory containing `CompilerApiDemo.java`, using JDK 17+:
 
 ~~~sh
 javac --release 17 CompilerApiDemo.java
 java CompilerApiDemo
 ~~~
 
-Kết quả chính xác khi chạy bằng JDK có system compiler (đã kiểm tra bằng JDK):
+Exact output when run with a JDK containing a system compiler (verified with a JDK):
 
 ~~~text
 Compiler available: true
@@ -192,74 +192,74 @@ Compilation success: true
 Class file exists: true
 ~~~
 
-Lúc này `generated-classes/Generated.class` đã được tạo. Chương trình **chỉ biên dịch mã nguồn**; nó **chưa tải lớp `Generated` bằng class loader và chưa gọi phương thức `answer()`**. Biên dịch và thực thi là hai bước độc lập.
+At this point `generated-classes/Generated.class` has been created. The program **only compiled the source code**; it **has not loaded the `Generated` class via a class loader and has not called `answer()`**. Compilation and execution are two independent steps.
 
-Nếu một file `Generated.class` cũ đã có trong thư mục đầu ra, kiểm tra `Files.isRegularFile(...)` một mình không đủ xác nhận nó vừa được tạo. Trong chương trình, kiểm tra quan trọng nhất vẫn là `Boolean.TRUE.equals(ok)`; với pipeline thực tế nên biên dịch vào một thư mục output sạch hoặc quản lý artifact theo build ID.
+If an old `Generated.class` file already existed in the output directory, checking `Files.isRegularFile(...)` alone is not enough to confirm it was just produced. In the program, the most important check remains `Boolean.TRUE.equals(ok)`; in a real pipeline, you should compile into a clean output directory or manage artifacts by build ID.
 
-### 4.2. Chạy chương trình trong runtime tối giản không có compiler
+### 4.2. Running the Program in a Minimal Runtime Without a Compiler
 
-Với JDK có `jlink`, có thể tạo một runtime chỉ chứa `java.base` và `java.compiler` (cùng các phụ thuộc module bắt buộc được `jlink` thêm theo đồ thị module):
+With a JDK that includes `jlink`, you can create a runtime containing only `java.base` and `java.compiler` (along with any required module dependencies added by `jlink` according to the module graph):
 
 ~~~sh
 jlink --add-modules java.base,java.compiler --output runtime-no-compiler
 ~~~
 
-Trên Linux/macOS, dùng class đã biên dịch từ mục 4.1:
+On Linux/macOS, using the class compiled in section 4.1:
 
 ~~~sh
 ./runtime-no-compiler/bin/java -cp . CompilerApiDemo
 ~~~
 
-Trên Windows PowerShell, lệnh chạy tương đương:
+On Windows PowerShell, the equivalent command is:
 
 ~~~powershell
 .\runtime-no-compiler\bin\java.exe -cp . CompilerApiDemo
 ~~~
 
-Kết quả đã kiểm tra với runtime tạo bằng `jlink`:
+Verified output with the `jlink`-created runtime:
 
 ~~~text
 Compiler available: false
 ~~~
 
-**Giải thích:** runtime này có `java.compiler` nên JVM nạp được lớp `CompilerApiDemo` vốn tham chiếu `javax.tools`, nhưng **không có `jdk.compiler` để cung cấp implementation**. Vì vậy API trả `null`, chương trình in trạng thái và thoát bình thường.
+**Explanation:** this runtime includes `java.compiler`, so the JVM can load `CompilerApiDemo` which references `javax.tools`, but it **lacks `jdk.compiler` to supply the implementation**. Consequently, the API returns `null`, and the program prints the status and exits normally.
 
-Đây là minh họa thực tế rằng **một chương trình cùng bytecode** có thể thấy compiler trên một Java runtime và không thấy compiler trên runtime khác. Nếu muốn runtime tự biên dịch, phải bảo đảm image đóng gói `jdk.compiler` và các thành phần phụ thuộc cần thiết. Không chỉnh sửa các API trong ví dụ chỉ để “đánh lừa” kiểm tra `null`.
+This is a practical demonstration that **a program with the exact same bytecode** can see a compiler on one Java runtime and not see a compiler on another runtime. If you want the runtime to compile on its own, you must ensure the image packages `jdk.compiler` and its required dependencies. Do not alter the APIs in the example just to "bypass" the `null` check.
 
-## 5. Diễn giải các đối tượng và tùy chọn trong chương trình
+## 5. Explaining the Objects and Options in the Program
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ToolProvider.getSystemJavaCompiler()` | Yêu cầu system Java compiler; kiểm tra `null` trước khi dùng |
-| `JavaCompiler` | Giao diện compiler cho phép gọi `getTask(...)` hoặc `run(...)` |
-| `SimpleJavaFileObject` | Mô tả một tệp Java ảo; ở đây trả về mã nguồn từ `String` |
-| `JavaCompiler.CompilationTask` | Một tác vụ biên dịch; gọi `call()` để thực hiện và nhận trạng thái thành công/thất bại |
-| `StandardJavaFileManager` | Quản lý nguồn/đầu ra dạng file và location thông dụng |
-| `StandardLocation.CLASS_OUTPUT` | Xác định thư mục chứa class file được tạo ra |
-| `DiagnosticCollector<JavaFileObject>` | Thu thập các diagnostic để ứng dụng xử lý lỗi và cảnh báo |
-| `--release 17` | Yêu cầu compiler nhắm tới nền tảng Java 17, gồm API chuẩn khả dụng và bytecode tương ứng |
-| `-proc:none` | Tắt annotation processing trong ví dụ |
+| `ToolProvider.getSystemJavaCompiler()` | Requests the system Java compiler; check for `null` before using |
+| `JavaCompiler` | The compiler interface enabling `getTask(...)` or `run(...)` |
+| `SimpleJavaFileObject` | Describes a virtual Java file; here it returns source code from a `String` |
+| `JavaCompiler.CompilationTask` | A compilation task; call `call()` to execute and obtain success/failure status |
+| `StandardJavaFileManager` | Manages file-based sources/outputs and standard locations |
+| `StandardLocation.CLASS_OUTPUT` | Specifies the directory containing generated class files |
+| `DiagnosticCollector<JavaFileObject>` | Collects diagnostics so the application can handle errors and warnings |
+| `--release 17` | Instructs the compiler to target the Java 17 platform, including available standard APIs and corresponding bytecode |
+| `-proc:none` | Disables annotation processing in the example |
 
-Phương thức `getTask(writer, fileManager, listener, options, classes, compilationUnits)` trong ví dụ nhận:
+The `getTask(writer, fileManager, listener, options, classes, compilationUnits)` method in the example receives:
 
-1. `writer = null`: không tùy biến writer mặc định cho phần output không chuyển thành diagnostic.
-2. `fileManager = files`: biết vị trí ghi class file vào `generated-classes`.
-3. `listener = diagnostics`: thu thập lỗi biên dịch để có thể kiểm tra.
-4. `options`: đặt `--release 17`, tắt annotation processing bằng `-proc:none`.
-5. `classes = null`: không chỉ định tên lớp riêng để annotation processing.
-6. `compilationUnits = List.of(source)`: đúng một nguồn Java trong bộ nhớ.
+1. `writer = null`: does not customize the default writer for output not turned into diagnostics.
+2. `fileManager = files`: knows to write class files into `generated-classes`.
+3. `listener = diagnostics`: collects compilation errors so they can be inspected.
+4. `options`: sets `--release 17` and disables annotation processing with `-proc:none`.
+5. `classes = null`: specifies no separate class names for annotation processing.
+6. `compilationUnits = List.of(source)`: exactly one in-memory Java source.
 
-`getTask(...)` **tạo tác vụ**, còn `call()` **thực thi biên dịch**. Tùy phiên bản compiler, không phải mọi option CLI đều hợp lệ qua API. Với `jdk.compiler` hiện hành, không truyền tùy chọn launcher như `-J...`, argument file `@file` hoặc wildcard classpath kiểu launcher; cần đưa giá trị option thực tế và classpath/module path rõ ràng vào compiler/file manager. Trong ví dụ dùng tập option thông dụng, phù hợp Java 17+.
+`getTask(...)` **creates the task**, whereas `call()` **executes the compilation**. Depending on the compiler version, not every CLI option is valid through the API. With current `jdk.compiler`, do not pass launcher options such as `-J...`, `@file` argument files, or launcher-style classpath wildcards; pass actual option values and explicit classpath/module path entries to the compiler/file manager. The example uses common options suitable for Java 17+.
 
-Chú ý không nhầm **`javax.tools.ToolProvider`** với **`java.util.spi.ToolProvider`** (API cho các công cụ kiểu dòng lệnh). Bài này dùng `javax.tools.ToolProvider.getSystemJavaCompiler()` vì cần một đối tượng `JavaCompiler` và `CompilationTask`. Nếu mục đích chỉ là gọi công cụ tên `javac` với cú pháp gần CLI, `java.util.spi.ToolProvider.findFirst("javac")` là một hướng khác trong JDK có công cụ, nhưng không thay thế phần xử lý diagnostics/file manager của ví dụ.
+Be careful not to confuse **`javax.tools.ToolProvider`** with **`java.util.spi.ToolProvider`** (the API for command-line style tools). This lesson uses `javax.tools.ToolProvider.getSystemJavaCompiler()` because it needs a `JavaCompiler` instance and `CompilationTask`. If the goal is simply to invoke the tool named `javac` with CLI-like syntax, `java.util.spi.ToolProvider.findFirst("javac")` is another approach in a JDK with tools, though it does not replace the diagnostic/file manager handling of this example.
 
-## 6. Xử lý trường hợp không có compiler trong ứng dụng thật
+## 6. Handling Missing Compiler Cases in Real Applications
 
-Một ứng dụng chạy ở nhiều môi trường nên có chính sách rõ ràng nếu compiler là **tính năng bắt buộc** hay **tùy chọn**.
+An application that runs across multiple environments should have a clear policy on whether the compiler is a **required feature** or an **optional feature**.
 
-### Compiler bắt buộc
+### Required Compiler
 
-Nếu sản phẩm phải biên dịch plugin/source động tại runtime, thất bại nên được báo **sớm khi khởi động**, cùng gợi ý runtime phải đóng gói compiler:
+If the product must compile dynamic plugins/sources at runtime, failure should be reported **early at startup**, with a hint that the runtime must package the compiler:
 
 ~~~java
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
@@ -269,43 +269,43 @@ if (compiler == null) {
 }
 ~~~
 
-Đây là snippet đặt trong một phương thức Java. Nó chỉ thông báo cấu hình môi trường thiếu thành phần; việc khắc phục là đổi runtime image/module deployment, không phải chỉ thêm một `import`.
+This is a snippet placed inside a Java method. It merely reports an environment configuration missing a component; the fix is changing the runtime image/module deployment, not merely adding an `import`.
 
-Nếu build custom runtime, có thể yêu cầu module compiler khi tạo image:
+If building a custom runtime, you can include the compiler module when creating the image:
 
 ~~~sh
 jlink --add-modules java.base,java.compiler,jdk.compiler --output runtime-with-compiler
 ~~~
 
-Lệnh này dành cho công đoạn **đóng gói bằng JDK có `jlink`**. Khi chạy trên image được tạo đúng cách, `jdk.compiler` cung cấp compiler. Với dự án có module hoặc phụ thuộc khác, `--add-modules` phải chứa các module ứng dụng cần; compiler cũng có thể cần thêm nhà cung cấp filesystem phù hợp, chẳng hạn `jdk.zipfs` khi phải đọc các JAR. Không mặc định coi chỉ ba module ở ví dụ là đủ cho mọi ứng dụng sản xuất.
+This command is for the **packaging step using a JDK with `jlink`**. When run on a properly built image, `jdk.compiler` supplies the compiler. For projects with other modules or dependencies, `--add-modules` must include the modules the application requires; the compiler may also need appropriate filesystem providers, such as `jdk.zipfs` when reading JAR files. Do not assume that just the three modules in the example are sufficient for every production application.
 
-### Compiler chỉ là tính năng tùy chọn
+### Optional Compiler Feature
 
-Nếu mã Java được biên dịch **trong CI/build**, còn ứng dụng production chỉ tải `.class` hoặc JAR đã tạo, **runtime không nhất thiết phải chứa `jdk.compiler`**. Khi đó tránh gọi Compiler API cho đường chạy thông thường, hoặc tắt riêng chức năng biên dịch động nếu `getSystemJavaCompiler() == null`.
+If Java code is compiled **in CI/build**, and the production application only loads pre-built `.class` files or JARs, **the runtime does not necessarily need to contain `jdk.compiler`**. In that case, avoid calling the Compiler API on the regular execution path, or disable the dynamic compilation feature when `getSystemJavaCompiler() == null`.
 
-Có thể dùng môi trường build/compiler riêng để xử lý những yêu cầu cần biên dịch rồi chuyển artifact đã kiểm tra cho runtime. Thiết kế này giúp giảm kích thước runtime và tách quyền biên dịch ra khỏi tiến trình xử lý yêu cầu sản xuất.
+You can use a separate build/compiler environment to handle requests that need compilation and then transfer verified artifacts to the runtime. This design reduces runtime size and separates compilation privileges from the process handling production requests.
 
-## 7. Chẩn đoán khi `getSystemJavaCompiler()` bất ngờ trả `null`
+## 7. Diagnosing Unexpected `getSystemJavaCompiler() == null`
 
-Làm lần lượt theo **môi trường thực sự chạy ứng dụng**:
+Check step-by-step in the **actual environment running the application**:
 
-1. **In `System.getProperty("java.home")`** ngay trong tiến trình để biết runtime image mà JVM hiện tại đang dùng. Đừng chỉ dựa vào biến môi trường hoặc IDE.
-2. **Xác minh runtime image có `jdk.compiler`** bằng `<đường-dẫn-runtime>/bin/java --list-modules`. Nếu chỉ có `java.compiler` mà không có `jdk.compiler`, API có thể tồn tại nhưng không có system compiler.
-3. **So sánh lệnh `java` và `javac`** đang được shell/IDE/CI sử dụng: chúng có thể đến từ hai bản cài khác nhau. Sự hiện diện của lệnh `javac` trên `PATH` không sửa được một tiến trình Java đang chạy bằng image thiếu compiler.
-4. **Kiểm tra cách đóng gói container hoặc `jlink`**: module `jdk.compiler` có được thêm vào runtime không? Việc thu nhỏ image có thể đã loại module đó.
-5. **Nếu runtime có compiler nhưng compile thất bại**, ngừng chẩn đoán như thể kết quả `null`. Khi đó cần kiểm tra diagnostic, option, classpath, module path, thư mục đầu ra, permission và source code.
+1. **Print `System.getProperty("java.home")`** inside the process to find out which runtime image the current JVM is actually using. Do not rely solely on environment variables or the IDE.
+2. **Verify the runtime image contains `jdk.compiler`** using `<runtime-path>/bin/java --list-modules`. If only `java.compiler` is present without `jdk.compiler`, the API exists but there is no system compiler.
+3. **Compare the `java` and `javac` commands** used by your shell/IDE/CI: they may come from two different installations. The presence of `javac` on `PATH` cannot fix a Java process running on an image without a compiler.
+4. **Check container or `jlink` packaging**: was the `jdk.compiler` module added to the runtime? Image minimization may have stripped that module.
+5. **If the runtime has a compiler but compilation fails**, stop diagnosing it as a `null` result. Instead, inspect diagnostics, options, classpath, module path, output directory, permissions, and source code.
 
-Không nên “giải quyết” lỗi bằng việc chuyển sang API nội bộ không ổn định. Hãy bổ sung đúng module implementation cần thiết hoặc điều chỉnh kiến trúc để thực hiện biên dịch tại giai đoạn build.
+Do not "solve" the error by switching to unstable internal APIs. Add the required implementation module or adjust the architecture to perform compilation at build time.
 
-## 8. Có compiler nhưng biên dịch vẫn thất bại: phân biệt ba loại vấn đề
+## 8. Compiler Present Yet Compilation Fails: Distinguishing Three Problem Categories
 
-**A. Compiler vắng mặt (`compiler == null`).** Không thể gọi `getTask` trên đối tượng không tồn tại. Đây là vấn đề **runtime image hoặc deployment**.
+**A. Compiler absent (`compiler == null`).** You cannot call `getTask` on an object that does not exist. This is a **runtime image or deployment** issue.
 
-**B. Compiler sẵn có nhưng nguồn/option bị lỗi (`task.call() == false`).** Nguyên nhân có thể là sai cú pháp Java, source version không hỗ trợ, thiếu dependency, package/module không tìm thấy, thư mục đầu ra không hợp lệ hoặc processor lỗi. Cần đọc `DiagnosticCollector` để biết loại lỗi, file, dòng và thông điệp thay vì trả về một lỗi chung chung.
+**B. Compiler available but source/options have errors (`task.call() == false`).** Causes may include invalid Java syntax, unsupported source version, missing dependencies, package/module not found, invalid output directory, or processor failures. Read `DiagnosticCollector` to determine the error kind, file, line, and message instead of returning a generic error.
 
-**C. Tác vụ ném ngoại lệ:** tùy tình huống có thể gặp `IllegalArgumentException` do option không hợp lệ, `IOException` khi thao tác với file manager hoặc runtime exception do môi trường. Những lỗi cấu hình này cần được ghi nhận/khắc phục; không nên chuyển tất cả thành “compiler not found”.
+**C. Task throws an exception:** depending on the situation, you may encounter `IllegalArgumentException` from invalid options, `IOException` when interacting with the file manager, or a runtime exception from the environment. These configuration errors should be logged/fixed rather than all being lumped into "compiler not found".
 
-Ví dụ xử lý một diagnostic bất kỳ (snippet minh họa trong phạm vi có biến `diagnostics`):
+Example of handling any diagnostic (illustrative snippet within a scope that has the `diagnostics` variable):
 
 ~~~java
 for (Diagnostic<? extends JavaFileObject> d
@@ -318,41 +318,41 @@ for (Diagnostic<? extends JavaFileObject> d
 }
 ~~~
 
-Thông điệp diagnostic có thể khác giữa compiler, locale và phiên bản JDK. Để viết kiểm thử vững, so sánh `task.call()`, `Diagnostic.Kind`, mã lỗi hoặc vị trí nguồn khi phù hợp; **không buộc toàn bộ câu chữ thông điệp phải giống nhau trên mọi JDK**.
+Diagnostic messages can vary by compiler, locale, and JDK version. To write resilient tests, compare `task.call()`, `Diagnostic.Kind`, error codes, or source locations where appropriate; **do not require the exact wording of messages to match across every JDK**.
 
-Compiler API cho phép sử dụng file manager chuẩn hoặc tùy biến. Khi source phụ thuộc thư viện bên ngoài, cần cấu hình classpath/module path tương ứng. Tương tự khi build bằng CLI, **khả năng tìm được compiler** không đồng nghĩa **tìm được mọi dependency của chương trình được biên dịch**.
+The Compiler API allows using either the standard file manager or a custom one. When sources depend on external libraries, you must configure the corresponding classpath/module path intentionally. Just as with CLI builds, **being able to find the compiler** does not mean **finding every dependency of the compiled program**.
 
-## 9. Lưu ý cho hệ thống thực tế
+## 9. Production Considerations
 
-- **Tính bảo mật:** biên dịch mã không tin cậy **không phải** thao tác an toàn chỉ vì được gọi qua `JavaCompiler`. Compiler/processor/plugin có thể dùng tài nguyên và chạy mã trong tiến trình. `-proc:none` giúp tắt annotation processing trong ví dụ, **không phải cơ chế sandbox**. Với source không tin cậy, ưu tiên môi trường biên dịch được cô lập với giới hạn CPU, RAM, I/O, thời gian và quyền truy cập; thiết kế thêm kiểm tra artifact trước khi sử dụng.
-- **Vòng đời tài nguyên:** đóng `StandardJavaFileManager` bằng `try-with-resources`; dùng thư mục đầu ra rõ ràng, tránh dùng chung file output giữa các tác vụ cạnh tranh, dọn artifact tạm theo chính sách.
-- **Hiệu năng:** tạo compiler task cho từng yêu cầu có chi phí. Nếu có nhiều tác vụ độc lập, cân nhắc quản lý hàng đợi, giới hạn số biên dịch đồng thời và tái sử dụng file manager **theo các tác vụ tuần tự** khi phù hợp; không giả định `JavaCompiler` hoặc file manager tùy ý là thread-safe.
-- **Tính tái lập:** cố định JDK/toolchain, option `--release`, dependency, module path, locale và cách xử lý annotation processor. Một JDK mới có thể phát hiện lỗi mới hoặc tạo bytecode khác; cần kiểm thử với môi trường triển khai mục tiêu.
-- **Triển khai module:** named module cần `requires java.compiler` để dùng API, còn runtime image cần `jdk.compiler` nếu phải thực sự biên dịch bằng compiler hệ thống. Các dependency thêm của compiler/ứng dụng phải được đóng gói đầy đủ.
-- **Không chạy mã vừa biên dịch mặc định:** compiler tạo artifact; việc nạp hoặc thực thi bytecode cần chính sách class loader/module layer và cơ chế kiểm soát riêng. Thành công khi biên dịch không đồng nghĩa mã được chấp nhận để thực thi trong production.
+- **Security:** compiling untrusted code is **not** a safe operation simply because it is invoked through `JavaCompiler`. The compiler/processors/plugins can consume resources and execute code in-process. `-proc:none` disables annotation processing in the example, **not a sandbox mechanism**. For untrusted sources, prefer an isolated compilation environment with CPU, RAM, I/O, time, and permission limits; also design artifact checks before use.
+- **Resource lifecycle:** close `StandardJavaFileManager` using `try-with-resources`; use an explicit output directory, avoid sharing output files across competing tasks, and clean up temporary artifacts according to policy.
+- **Performance:** creating a compiler task per request has overhead. If you have many independent tasks, consider queue management, limiting concurrent compilations, and reusing a file manager **across sequential tasks** when appropriate; do not assume `JavaCompiler` or an arbitrary file manager is thread-safe.
+- **Reproducibility:** pin the JDK/toolchain, `--release` option, dependencies, module path, locale, and annotation processor handling. A newer JDK may detect new errors or produce different bytecode; test against the target deployment environment.
+- **Module deployment:** a named module needs `requires java.compiler` to use the API, while the runtime image needs `jdk.compiler` if it must actually compile with the system compiler. Additional compiler/application dependencies must be fully packaged.
+- **Do not execute compiled code by default:** the compiler produces artifacts; loading or executing bytecode requires a separate class loader/module layer policy and access controls. Compilation success does not mean the code is approved for execution in production.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Tình huống 1.** Một runtime `jlink` có `java.base` và `java.compiler` nhưng không có `jdk.compiler`. Chương trình chứa `import javax.tools.JavaCompiler` có chạy được không, và `getSystemJavaCompiler()` trả gì?
+**Scenario 1.** A `jlink` runtime includes `java.base` and `java.compiler` but not `jdk.compiler`. Can a program containing `import javax.tools.JavaCompiler` run, and what does `getSystemJavaCompiler()` return?
 
-**Đáp án:** Có thể chạy chương trình vì API đã có; phương thức trả **`null`** do image thiếu system compiler implementation.
+**Answer:** The program can run because the API is present; the method returns **`null`** because the image lacks the system compiler implementation.
 
-**Tình huống 2.** Lệnh `javac -version` chạy bình thường trên terminal nhưng ứng dụng trong container nhận `null`. Có mâu thuẫn không?
+**Scenario 2.** The `javac -version` command runs normally in the terminal, yet the application inside a container receives `null`. Is there a contradiction?
 
-**Đáp án:** Không. Hai lệnh có thể dùng các runtime/image khác nhau. Cần kiểm tra `java.home` và module của **tiến trình trong container**.
+**Answer:** No. The two commands can use different runtimes/images. Check `java.home` and the modules of the **process inside the container**.
 
-**Tình huống 3.** `getSystemJavaCompiler()` trả về khác `null`, nhưng `CompilationTask.call()` trả `false`. Có phải nên thêm `jdk.compiler`?
+**Scenario 3.** `getSystemJavaCompiler()` returns non-null, yet `CompilationTask.call()` returns `false`. Should you add `jdk.compiler`?
 
-**Đáp án:** Không. Compiler đã tồn tại; đây là lỗi **biên dịch hoặc cấu hình đầu vào**. Đọc diagnostics và rà soát source, dependency, option, output path.
+**Answer:** No. The compiler already exists; this is a **compilation or input configuration error**. Read the diagnostics and review the source, dependencies, options, and output path.
 
-**Tình huống 4.** Việc bật `-proc:none` đã bảo đảm có thể biên dịch bất kỳ mã Java chưa được kiểm duyệt trong production chưa?
+**Scenario 4.** Does enabling `-proc:none` guarantee that any unreviewed Java code can be safely compiled in production?
 
-**Đáp án:** Chưa. Nó chỉ vô hiệu hóa annotation processing; compilation và artifact vẫn cần cô lập, giới hạn tài nguyên và chính sách tin cậy phù hợp.
+**Answer:** No. It only disables annotation processing; compilation and artifacts still require isolation, resource limits, and an appropriate trust policy.
 
-**Ghi nhớ:** `ToolProvider.getSystemJavaCompiler()` là **phép kiểm tra system compiler ở chính runtime đang chạy**. Kết quả `null` phản ánh thiếu compiler implementation; compiler khác `null` mới cho phép tiếp tục biên dịch qua `JavaCompiler`, nhưng thành công còn phụ thuộc source, option, file manager và môi trường.
+**Key takeaway:** `ToolProvider.getSystemJavaCompiler()` is **the check for a system compiler in the currently running runtime**. A `null` result reflects a missing compiler implementation; only a non-null compiler lets you proceed with compilation via `JavaCompiler`, while success still depends on the source, options, file manager, and environment.
 
-### Tham khảo API hiện hành
+### Current API References
 
-- [`javax.tools.ToolProvider` — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ToolProvider.html): hợp đồng `getSystemJavaCompiler()`.
+- [`javax.tools.ToolProvider` — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ToolProvider.html): the `getSystemJavaCompiler()` contract.
 - [`javax.tools.JavaCompiler` — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, `getStandardFileManager`, diagnostics.
-- [Module `jdk.compiler` — JDK API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/module-summary.html): implementation compiler hệ thống, module/tool và giới hạn API.
+- [`jdk.compiler` Module — JDK API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/module-summary.html): system compiler implementation, modules/tools, and API boundaries.

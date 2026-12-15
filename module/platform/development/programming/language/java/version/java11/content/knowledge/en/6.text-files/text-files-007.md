@@ -1,55 +1,55 @@
-# Chọn đọc toàn bộ hoặc xử lý từng phần theo kích thước dữ liệu (Java 11+)
+# Choosing Whole-File Reading or Incremental Processing by Data Size (Java 11+)
 
-## Mục tiêu
+## Objectives
 
-Khi xử lý **tệp văn bản**, chọn sai cách đọc có thể làm chương trình dùng bộ nhớ quá lớn, chậm khi gặp tệp dài hoặc không giải phóng tài nguyên đúng lúc. Java 11 đã cung cấp các API vẫn được hỗ trợ trong Java hiện đại: `Files.readString`, `Files.readAllLines`, `Files.lines`, `Files.newBufferedReader` và các phương thức `Reader.read(...)`.
+When processing **text files**, choosing the wrong reading approach can cause a program to use excessive memory, slow down on long files, or fail to release resources on time. Java 11 provided APIs that remain supported in modern Java: `Files.readString`, `Files.readAllLines`, `Files.lines`, `Files.newBufferedReader`, and `Reader.read(...)` methods.
 
-Sau bài này, bạn sẽ biết **khi nào nên đọc toàn bộ**, **khi nào đọc từng dòng**, **khi nào cần đọc từng khối ký tự**; hiểu độ phức tạp bộ nhớ, ý nghĩa charset/line ending, và chạy được một chương trình minh họa cả ba chiến lược.
+After this lesson, you will know **when to read the whole file**, **when to read line by line**, and **when to read in character chunks**; understand memory complexity and the role of charsets/line endings; and be able to run a program demonstrating all three strategies.
 
-**Phạm vi:** tệp **văn bản** được mã hóa bằng UTF-8, đọc tuần tự bằng Java 11 trở lên. Một số API dành cho Java mới sẽ được ghi rõ phiên bản. Không sử dụng cách đọc đã lỗi thời hoặc phụ thuộc charset mặc định của máy.
+**Scope:** UTF-8 encoded **text** files read sequentially with Java 11 or later. Any APIs specific to newer Java versions will be marked with their version. Do not use obsolete reading approaches or rely on the machine's default charset.
 
-## 1. Phân biệt kích thước tệp, bộ nhớ và đơn vị dữ liệu
+## 1. Distinguishing File Size, Memory, and Data Units
 
-Trước khi chọn API, cần phân biệt ba đại lượng:
+Before choosing an API, distinguish three quantities:
 
-- **Byte trên đĩa:** `Files.size(path)` cho kích thước tệp theo byte tại thời điểm kiểm tra.
-- **Ký tự Java:** `String.length()` và `Reader.read(char[])` tính **đơn vị mã UTF-16** (`char`). Một ký tự Unicode nằm ngoài BMP có thể chiếm hai `char`.
-- **Bộ nhớ trong JVM:** phụ thuộc cách lưu chuỗi, số object, collection, bộ đệm, phần mềm đang chạy và bộ nhớ heap cho phép. Không suy ra chính xác RAM chỉ từ `Files.size(path)`.
+- **Bytes on disk:** `Files.size(path)` gives the file size in bytes at the time of inspection.
+- **Java characters:** `String.length()` and `Reader.read(char[])` count **UTF-16 code units** (`char`). A Unicode character outside the BMP can occupy two `char`s.
+- **Memory in the JVM:** depends on string representation, object counts, collections, buffers, other running code, and allowed heap size. Do not deduce exact RAM usage from `Files.size(path)` alone.
 
-Ví dụ tệp UTF-8 chứa chữ ASCII `A`, emoji `🙂` và dấu xuống dòng LF: phần nội dung đó có **6 byte UTF-8**, nhưng khi đọc thành `String` có **4 đơn vị UTF-16** (`A` = 1, emoji = 2, LF = 1). Vì vậy không dùng `text.length()` làm “kích thước tệp theo byte”.
+For example, a UTF-8 file containing the ASCII letter `A`, the emoji `🙂`, and an LF newline has **6 UTF-8 bytes**, yet when read into a `String` it has **4 UTF-16 units** (`A` = 1, emoji = 2, LF = 1). Therefore, never treat `text.length()` as "file size in bytes."
 
-Việc đọc **toàn bộ tệp** thành một `String` hoặc `List<String>` giữ dữ liệu trong bộ nhớ và có thể phát sinh cấp phát tạm khi giải mã. Ngược lại, xử lý **từng dòng hoặc từng khối** cho phép chỉ giữ phần dữ liệu đang cần cùng kết quả tổng hợp, nếu thuật toán không tự tích lũy lại toàn bộ nội dung.
+Reading the **entire file** into a single `String` or `List<String>` retains the data in memory and may incur temporary allocations during decoding. Conversely, processing **line by line or chunk by chunk** lets you keep only the currently needed slice along with aggregated results, provided the algorithm itself does not accumulate all content.
 
-## 2. Bốn cách đọc phổ biến và chi phí của chúng
+## 2. Four Common Reading Approaches and Their Costs
 
-| API | Đầu ra | Cách xử lý | Bộ nhớ cần lưu ý | Khi dùng |
+| API | Output | How It Processes | Memory to Watch | When to Use |
 | --- | --- | --- | --- | --- |
-| `Files.readString(path, UTF_8)` | Một `String` chứa toàn bộ nội dung, **giữ ký tự xuống dòng** | Đọc hết trước khi trả kết quả | Tăng theo toàn bộ kích thước văn bản | Tệp nhỏ, cần xử lý xuyên nhiều dòng hoặc giữ nguyên định dạng |
-| `Files.readAllLines(path, UTF_8)` | `List<String>` chứa mọi dòng, **bỏ ký tự kết thúc dòng** | Đọc hết trước khi trả kết quả | Tăng theo nội dung và số dòng/list element | Tệp nhỏ, cần truy cập/sửa/so sánh các dòng nhiều lần |
-| `Files.lines(path, UTF_8)` | `Stream<String>`, lấy dòng **theo nhu cầu** | Pipeline Stream được tiêu thụ bởi terminal operation | Có thể thấp nếu chỉ filter/map/count; tăng nếu collect/sort/group | File lớn, lọc và tổng hợp theo dòng với Stream |
-| `Files.newBufferedReader(path, UTF_8)` | `BufferedReader` | Đọc lần lượt bằng `readLine()` hoặc `read(char[])` | Bộ đệm và dữ liệu đang xử lý; phụ thuộc độ dài dòng hoặc cỡ khối | File lớn, cần vòng lặp, kiểm soát lỗi/tiến độ và bộ nhớ |
+| `Files.readString(path, UTF_8)` | A single `String` with full content, **preserving newlines** | Reads everything before returning | Scales with total text size | Small files needing multi-line processing or exact formatting preserved |
+| `Files.readAllLines(path, UTF_8)` | `List<String>` containing all lines, **stripping line terminators** | Reads everything before returning | Scales with content and line/list element count | Small files needing indexed access, edits, or repeated comparisons of lines |
+| `Files.lines(path, UTF_8)` | `Stream<String>`, fetching lines **on demand** | Stream pipeline consumed by a terminal operation | Can be low if only filter/map/count; grows if collect/sort/group | Large files, line-by-line filtering and aggregation with Streams |
+| `Files.newBufferedReader(path, UTF_8)` | `BufferedReader` | Reads sequentially via `readLine()` or `read(char[])` | Buffer plus active data; depends on line length or chunk size | Large files needing loops, fine-grained error/progress control, and bounded memory |
 
-Cả bốn API còn hữu ích ở Java hiện đại. Tên `readAllLines` và `readString` diễn tả **đọc toàn bộ**, còn `lines` có dạng Stream nhưng không có nghĩa mọi phép toán trên Stream đều tiết kiệm bộ nhớ.
+All four APIs remain useful in modern Java. The names `readAllLines` and `readString` indicate **whole-file reading**, while `lines` is Stream-based—though not every Stream operation saves memory.
 
-### Quy tắc chọn nhanh
+### Quick selection rules
 
-1. **Tệp chắc chắn nhỏ, cần nguyên văn kể cả xuống dòng:** chọn `Files.readString`.
-2. **Tệp chắc chắn nhỏ, cần danh sách dòng để truy cập theo vị trí hoặc duyệt lại nhiều lần:** chọn `Files.readAllLines`.
-3. **Tệp có thể rất lớn hoặc kích thước chưa biết, xử lý độc lập từng dòng:** chọn `Files.lines` với pipeline không tích lũy, hoặc `BufferedReader.readLine()`.
-4. **Tệp có dòng cực dài, không có xuống dòng, hoặc cần xử lý theo luồng ký tự mà không tạo cả một dòng String:** đọc thành các khối bằng `Reader.read(char[])` và giữ trạng thái xử lý giữa các khối.
-5. **Dữ liệu thực ra là nhị phân:** không giải mã bừa thành `String`; dùng API byte như `Files.newInputStream`/`InputStream.read(byte[])` cùng quy tắc định dạng thích hợp.
+1. **File is guaranteed small and verbatim content including newlines is needed:** choose `Files.readString`.
+2. **File is guaranteed small and a list of lines is needed for indexed access or multiple passes:** choose `Files.readAllLines`.
+3. **File may be very large or size is unknown, and lines are processed independently:** choose `Files.lines` with a non-accumulating pipeline, or `BufferedReader.readLine()`.
+4. **File has extremely long lines, no newlines, or needs character-stream processing without materializing an entire line String:** read in chunks with `Reader.read(char[])` and maintain processing state across chunks.
+5. **Data is actually binary:** do not blindly decode into `String`; use byte APIs like `Files.newInputStream`/`InputStream.read(byte[])` with appropriate format rules.
 
-**Không có ngưỡng MB cố định áp dụng cho mọi ứng dụng.** Một tệp 20 MB có thể nhỏ với tiến trình có heap lớn nhưng quá sức với ứng dụng nhiều tác vụ đồng thời; một tệp hàng GB không nên được xử lý bằng cách giữ toàn bộ trong RAM khi chỉ cần đếm/lọc. Đánh giá kích thước tối đa thực tế, heap còn trống, số yêu cầu đồng thời, độ dài dòng và bộ nhớ cho kết quả.
+**There is no fixed MB threshold applicable to every application.** A 20 MB file may be small for a process with a large heap, yet overwhelming for a service with high concurrency; a multi-GB file should not be loaded whole into RAM just to count or filter. Evaluate realistic maximum size, free heap, concurrent request count, line length, and result memory.
 
-## 3. Chương trình chạy được: chọn chế độ đọc theo mục đích
+## 3. Runnable Program: Choosing a Reading Mode by Goal
 
-Chương trình sau thực hiện cùng một tệp văn bản ở ba chế độ:
+The following program processes the same text file in three modes:
 
-- `all`: gọi `readString` và `readAllLines` để **so sánh** toàn văn với danh sách dòng; chỉ phù hợp cho **tệp nhỏ**.
-- `lines`: duyệt tuần tự bằng `BufferedReader.readLine()`, đếm tổng số dòng, dòng không trắng, độ dài dòng lớn nhất mà không giữ danh sách mọi dòng.
-- `chunks`: đọc từng khối `char[4096]` và đếm tổng số đơn vị UTF-16, kể cả các ký tự xuống dòng, không tạo một chuỗi lớn.
+- `all`: calls `readString` and `readAllLines` to **compare** full text with a line list; suitable only for **small files**.
+- `lines`: iterates sequentially with `BufferedReader.readLine()`, counting total lines, non-blank lines, and longest line length without retaining a list of all lines.
+- `chunks`: reads `char[4096]` chunks and counts total UTF-16 code units, including newline characters, without creating one huge string.
 
-**Tệp: `TextReadDemo.java`** (Java 11+).
+**File: `TextReadDemo.java`** (Java 11+).
 
 ```java
 import java.io.BufferedReader;
@@ -133,7 +133,7 @@ public class TextReadDemo {
 }
 ```
 
-**Chuẩn bị tệp `sample.txt` (UTF-8):** nhập ba dòng dưới đây, với dòng giữa trống, rồi lưu bằng kiểu xuống dòng **LF**, có LF sau `beta`:
+**Prepare `sample.txt` (UTF-8):** enter the three lines below, with an empty middle line, and save using **LF** line endings, including an LF after `beta`:
 
 ```text
 alpha
@@ -141,9 +141,9 @@ alpha
 beta
 ```
 
-Với nội dung chính xác dưới dạng ký hiệu `"alpha\n\nbeta\n"`, tệp chứa **12 byte ASCII/UTF-8**. Nếu trình soạn thảo tự chuyển sang `CRLF` (Windows), kết quả đếm *dòng* không đổi, nhưng số ký tự bao gồm xuống dòng sẽ thành **15** thay vì 12.
+With exact content represented as `"alpha\n\nbeta\n"`, the file contains **12 ASCII/UTF-8 bytes**. If an editor converts it to `CRLF` (Windows), the *line* count stays the same, but the character count including newlines becomes **15** instead of 12.
 
-Chạy trực tiếp từ tệp nguồn, JDK 11+:
+Run directly from the source file, JDK 11+:
 
 ```bash
 java TextReadDemo.java all sample.txt
@@ -151,7 +151,7 @@ java TextReadDemo.java lines sample.txt
 java TextReadDemo.java chunks sample.txt
 ```
 
-Hoặc biên dịch rồi chạy thông thường:
+Or compile and run normally:
 
 ```bash
 javac TextReadDemo.java
@@ -160,47 +160,47 @@ java TextReadDemo lines sample.txt
 java TextReadDemo chunks sample.txt
 ```
 
-**Kết quả chính xác với tệp mẫu dùng LF:**
+**Exact output with the LF sample file:**
 
-| Lệnh / chế độ | Stdout |
+| Command / Mode | Stdout |
 | --- | --- |
 | `all` | `characters=12, lines=3` |
 | `lines` | `lines=3, nonblank=2, maxLineChars=5` |
 | `chunks` | `characters=12` |
 
-Chương trình đã được kiểm tra bằng cách **biên dịch với `javac --release 11`** và chạy ba chế độ trên JDK hiện đại. Những giá trị ở bảng chỉ đúng với nội dung mẫu, không phải đầu ra cố định của mọi tệp.
+The program has been verified by **compiling with `javac --release 11`** and running all three modes on a modern JDK. The values in the table apply only to the sample content, not as fixed output for arbitrary files.
 
-### Giải thích kết quả và chi phí
+### Explaining results and costs
 
-**Chế độ `all`:**
+**`all` mode:**
 
 ```java
 String content = Files.readString(path, StandardCharsets.UTF_8);
 List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
 ```
 
-- `content` giữ **mọi ký tự**, gồm ba LF, nên `content.length() == 12`.
-- `lines` gồm `["alpha", "", "beta"]`, vì đọc theo dòng **loại bỏ dấu kết thúc dòng**; LF cuối tệp không tạo một dòng thứ tư.
-- Ví dụ chủ ý gọi **cả hai API** trên cùng một tệp nhỏ để thấy khác biệt; trong chương trình thật, nếu chỉ cần một cách biểu diễn, hãy **chọn một** để tránh đọc tệp và giữ dữ liệu hai lần.
-- `Files.readString` được giới thiệu từ Java 11, giữ nguyên dấu ngắt dòng, tự đóng tài nguyên đọc khi hàm hoàn thành. `readAllLines` cũng tự đóng file khi hoàn thành; cả hai có thể thất bại nếu file quá lớn hoặc nội dung giải mã không hợp lệ.
+- `content` preserves **all characters**, including three LFs, so `content.length() == 12`.
+- `lines` holds `["alpha", "", "beta"]`, because line-based reading **strips line terminators**; the trailing LF does not create a fourth line.
+- The example intentionally calls **both APIs** on the same small file to show the difference; in a real program, if you only need one representation, **choose one** to avoid reading the file and holding the data twice.
+- `Files.readString` was introduced in Java 11, preserves line breaks, and closes the reading resource automatically when finished. `readAllLines` also closes the file upon completion; both can fail if the file is too large or decoding fails.
 
-**Chế độ `lines`:**
+**`lines` mode:**
 
 ```java
 try (BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng, không lưu toàn bộ.
+        // Process each line without storing all of them.
     }
 }
 ```
 
-Đoạn rút gọn này **chỉ minh họa mô hình đọc**, không phải chương trình độc lập; chương trình hoàn chỉnh ở trên có đủ biến đếm. `readLine()` trả về nội dung của một dòng **không có CR/LF**. Với mẫu, các dòng có độ dài 5, 0, 4; dòng dài nhất là 5, có hai dòng không trắng.
+This shortened snippet **only illustrates the reading pattern**, not a standalone program; the full program above includes all counters. `readLine()` returns the contents of one line **without CR/LF**. With the sample, the lines have lengths 5, 0, and 4; the longest line is 5, and there are two non-blank lines.
 
-`try-with-resources` đóng reader khi kết thúc hoặc gặp lỗi. Bộ đọc có bộ đệm nên giảm số thao tác I/O nhỏ lẻ, đồng thời vòng lặp chỉ giữ dòng hiện tại và vài biến thống kê.
+`try-with-resources` closes the reader on completion or error. The buffered reader reduces small scattered I/O operations, while the loop holds only the current line and a few summary variables.
 
-**Chế độ `chunks`:**
+**`chunks` mode:**
 
 ```java
 char[] block = new char[4096];
@@ -208,22 +208,22 @@ try (Reader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     int count;
     while ((count = reader.read(block)) != -1) {
-        // Chỉ xử lý block[0] ... block[count - 1].
+        // Only process block[0] ... block[count - 1].
     }
 }
 ```
 
-Mẫu rút gọn cần import `Reader`, `Files`, `StandardCharsets` và một biến `path` đã khai báo. Mỗi lần `read(block)` chỉ trả về số đơn vị `char` **thực sự đọc được** (có thể ít hơn 4096), và `-1` là kết thúc luồng. Không được mặc định toàn bộ buffer luôn có dữ liệu mới.
+This shortened snippet requires importing `Reader`, `Files`, `StandardCharsets`, and having a declared `path` variable. Each `read(block)` returns only the number of `char` units **actually read** (which can be less than 4096), and `-1` indicates end of stream. Never assume the entire buffer always holds fresh data.
 
-Lợi thế: bạn không cần tạo cả một `String` dài tương đương với **dòng dài nhất**. Đổi lại, nếu muốn nhận biết các ký tự xuống dòng, dấu phân cách hoặc Unicode code point, bạn phải xử lý trường hợp chúng nằm **giữa hai khối liên tiếp**. Trong UTF-16, cặp surrogate cũng có thể nằm ở ranh giới khối; đếm `char` như ví dụ vẫn đúng, nhưng phân tích Unicode code point cần giữ trạng thái phù hợp.
+Advantage: you do not have to allocate a `String` as long as the **longest line**. In exchange, if you need to detect newlines, delimiters, or Unicode code points, you must handle cases where they span **two consecutive chunks**. In UTF-16, surrogate pairs can also cross chunk boundaries; counting `char` units as in the example remains accurate, whereas analyzing Unicode code points requires carrying state across chunks.
 
-## 4. Khi tệp lớn: `Files.lines` hay `BufferedReader`?
+## 4. For Large Files: `Files.lines` or `BufferedReader`?
 
-Cả hai đều được hỗ trợ và hữu ích trong Java hiện đại.
+Both are supported and useful in modern Java.
 
-### `Files.lines` cho pipeline lọc/tổng hợp
+### `Files.lines` for filter/aggregation pipelines
 
-Nếu muốn đếm các dòng có nội dung, thay vì lưu một `List`:
+If you want to count non-blank lines instead of storing a `List`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -248,22 +248,22 @@ public class CountNonblankLines {
 }
 ```
 
-Lưu thành `CountNonblankLines.java`, biên dịch và chạy:
+Save as `CountNonblankLines.java`, compile, and run:
 
 ```bash
 javac CountNonblankLines.java
 java CountNonblankLines sample.txt
 ```
 
-Stdout với tệp mẫu có LF:
+Stdout with the LF sample file:
 
 ```text
 nonblank=2
 ```
 
-`Files.lines(path, charset)` trả về Stream đọc lười (*lazy*) khi có terminal operation, chẳng hạn `count()`. Tuy nhiên Stream này **giữ file mở**; phải sử dụng `try-with-resources`. Ngoài `IOException` lúc mở file, lỗi I/O phát sinh **trong quá trình duyệt Stream** có thể được ném dưới dạng `UncheckedIOException`. Khi viết công cụ CLI cần báo lỗi có kiểm soát, xử lý cả hai loại lỗi tại ranh giới phù hợp.
+`Files.lines(path, charset)` returns a Stream that reads *lazily* upon a terminal operation such as `count()`. However, this Stream **keeps the file open**; you must use `try-with-resources`. Besides `IOException` when opening the file, I/O errors occurring **while traversing the Stream** can be thrown wrapped in `UncheckedIOException`. When writing a CLI tool that must report errors cleanly, handle both exception types at an appropriate boundary.
 
-Có thể thay lambda bằng `Predicate.not(String::isBlank)` (Java 11+) khi đã import `java.util.function.Predicate`:
+You can replace the lambda with `Predicate.not(String::isBlank)` (Java 11+) once `java.util.function.Predicate` is imported:
 
 ```java
 long count = lines
@@ -271,31 +271,31 @@ long count = lines
         .count();
 ```
 
-Đây là **đoạn thay thế** cho câu lệnh tính `count` trong `try` ở ví dụ trên; không phải khối độc lập.
+This is a **drop-in replacement** for the `count` calculation inside the `try` block above; it is not a standalone block.
 
-Một Stream chỉ dùng được một lần. Nếu muốn vừa đếm, vừa liệt kê dòng theo điều kiện khác, hãy thiết kế một lần duyệt kết hợp hoặc **mở stream mới** nếu cần nhiều lần duyệt file.
+A Stream can only be consumed once. If you want to both count and list lines under another condition, design a combined single pass or **open a new stream** if multiple passes over the file are required.
 
-### `BufferedReader.readLine()` cho điều khiển rõ ràng
+### `BufferedReader.readLine()` for explicit control
 
-Chọn vòng lặp khi cần:
-- Đếm chính xác số dòng gốc để thông báo lỗi vị trí.
-- Ghi ra kết quả ngay khi xử lý được từng dòng.
-- Dừng sớm theo quy tắc ứng dụng, quản lý tiến độ hoặc tích lũy một vài bộ đếm/trạng thái.
-- Xử lý ngoại lệ `IOException` trực tiếp tại thời điểm đọc.
+Choose a loop when you need to:
+- Track exact original line numbers for error location reporting.
+- Write out results incrementally as each line is processed.
+- Stop early based on application rules, manage progress, or accumulate several counters/states.
+- Handle `IOException` directly at the point of reading.
 
-Với tệp rất lớn, một vòng lặp qua reader thường dễ theo dõi mức sử dụng bộ nhớ: mỗi lần chỉ giữ một dòng cộng dữ liệu nhỏ đang xử lý. Tuy nhiên nếu một dòng dài hàng trăm MB, chính việc tạo `String` cho dòng đó vẫn gây áp lực bộ nhớ; đó là lý do có chiến lược đọc theo khối.
+For very large files, a reader loop makes memory usage easy to follow: each step holds only one line plus small working state. However, if a single line is hundreds of MB long, creating the `String` for that line still puts pressure on memory; that is why chunked reading exists.
 
-## 5. Lợi ích bộ nhớ của Stream có thể bị mất ở bước cuối
+## 5. Stream Memory Benefits Can Be Lost at the Final Step
 
-Cú pháp Stream **không tự bảo đảm** bộ nhớ thấp. So sánh:
+Stream syntax **does not automatically guarantee** low memory. Compare:
 
 ```java
-// Đếm: chỉ giữ kết quả là một số, không tích trữ mọi dòng.
+// Counting: keeps only a numeric result, without storing every line.
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     long count = lines.filter(line -> !line.isBlank()).count();
 }
 
-// Tạo List: giữ tất cả dòng được chọn trong bộ nhớ.
+// Building a List: retains all matching lines in memory.
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     List<String> result = lines
             .filter(line -> !line.isBlank())
@@ -303,115 +303,115 @@ try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Các đoạn trên là **minh họa trong phương thức có xử lý `IOException`**, cần import cho `Stream`, `List`, `Files`, `Path` và `StandardCharsets`. Ví dụ thứ hai có `List` chứa các dòng được chọn, nên khi tỷ lệ lọc cao, chi phí có thể tiến gần đọc toàn bộ.
+The snippets above are **illustrations inside a method handling `IOException`**, requiring imports for `Stream`, `List`, `Files`, `Path`, and `StandardCharsets`. The second example produces a `List` holding all selected lines, so when the match rate is high, its cost can approach reading the entire file.
 
-Các thao tác `sorted()`, `distinct()`, `groupingBy(...)` hoặc thu gom mọi dòng cũng có thể giữ trạng thái/bộ đệm tăng theo dữ liệu. Muốn bộ nhớ giới hạn, hãy chọn thuật toán streaming thật sự: đếm, tổng hợp một ít thống kê, lọc rồi ghi dần, hoặc tổng hợp theo cửa sổ có giới hạn.
+Operations like `sorted()`, `distinct()`, `groupingBy(...)`, or collecting every line can also retain state/buffers that grow with the data. To keep memory bounded, choose genuinely streaming algorithms: counting, aggregating a small set of statistics, filtering and writing incrementally, or aggregating over bounded windows.
 
-Không mặc định `parallel()` giúp đọc file nhanh hơn: hiệu quả phụ thuộc charset, cách chia nguồn, tốc độ đĩa, thuật toán và chi phí đồng bộ. Thử đo hiệu năng với dữ liệu thực tế trước khi thay đổi.
+Do not assume `parallel()` speeds up file reading: effectiveness depends on charset, splittability, disk speed, algorithm, and synchronization overhead. Benchmark on realistic data before changing it.
 
-## 6. Đọc “theo khối” đúng nghĩa và ranh giới dữ liệu
+## 6. True "Chunked" Reading and Data Boundaries
 
-Khi một record có thể dài hơn cả bộ nhớ mong muốn hoặc tệp là một khối văn bản rất dài không có newline, `BufferedReader.readLine()` vẫn phải tạo `String` cho **trọn một dòng**. Khi đó `Reader.read(char[])` giới hạn kích thước dữ liệu đầu vào **mỗi lần đọc**.
+When a single record can be larger than desired memory or a file is one huge block of text with no newlines, `BufferedReader.readLine()` still has to build a `String` for **an entire line**. In such cases, `Reader.read(char[])` bounds the input data size **per read**.
 
-Ví dụ thống kê đơn giản trong chương trình chính chỉ cộng số lượng `char`, vì vậy không cần ghép khối. Nhưng nếu muốn tìm chuỗi `ERROR`, cắt token hoặc parse định dạng:
+The simple statistics example in the main program only sums `char` counts, so it does not need to stitch chunks together. But if you want to search for `"ERROR"`, split tokens, or parse a format:
 
-1. Giữ phần ký tự cuối khối trước có thể là tiền tố token.
-2. Đọc khối tiếp theo, ghép hoặc xử lý trạng thái tiếp diễn.
-3. Tính đúng khi ký tự Unicode nằm ở ranh giới `char`, đặc biệt surrogate pair.
-4. Không giả định một lần `read(...)` luôn trả đầy buffer.
-5. Đóng reader trong `try-with-resources`.
+1. Retain the trailing characters from the previous chunk that could be a token prefix.
+2. Read the next chunk, combine or continue stateful processing.
+3. Handle Unicode characters split across `char` boundaries properly, especially surrogate pairs.
+4. Never assume a single `read(...)` call always fills the entire buffer.
+5. Close the reader inside `try-with-resources`.
 
-Nếu phải xử lý byte thô hoặc giao thức nhị phân, dùng `InputStream.read(byte[])`; **đừng** chuyển từng khối byte UTF-8 độc lập thành `String` bằng cách giải mã thiếu trạng thái, vì một ký tự UTF-8 có thể bị chia giữa hai khối. Với văn bản, `InputStreamReader`/`BufferedReader` đảm nhiệm việc giải mã charset xuyên các lần đọc.
+If you must process raw bytes or a binary protocol, use `InputStream.read(byte[])`; **do not** convert each independent UTF-8 byte chunk into a `String` with stateless decoding, because a UTF-8 character can be split across two chunks. For text, `InputStreamReader`/`BufferedReader` handles charset decoding across read calls.
 
-## 7. Khi nào nên quyết định bằng kích thước file?
+## 7. When Should You Decide Using File Size?
 
-Có thể lấy kích thước làm tín hiệu:
+You can inspect size as a signal:
 
 ```java
 long bytes = Files.size(path);
 ```
 
-Đây là **đoạn minh họa** trong ngữ cảnh có `Path path` và xử lý `IOException`. Nhưng kích thước tệp chỉ là một dữ kiện, không phải công thức RAM chính xác; hơn nữa file có thể thay đổi giữa lần kiểm tra kích thước và lúc đọc.
+This is an **illustrative snippet** in a context with `Path path` and `IOException` handling. Yet file size is only one data point, not an exact RAM formula; moreover, the file can change between the size check and the read.
 
-Một quy trình chọn thực tế:
+A practical selection workflow:
 
-- **Biết chắc file nhỏ, có giới hạn kích thước rõ trong hợp đồng** và cần nguyên văn: `readString` giúp code ngắn.
-- **Biết chắc file nhỏ, cần truy cập từng dòng nhiều lần:** `readAllLines`.
-- **Không kiểm soát được kích thước do người dùng/tổ chức khác cung cấp** hoặc file có thể tăng liên tục: ưu tiên `lines`/`BufferedReader`, đồng thời đặt giới hạn đầu vào hợp lý nếu cần.
-- **Đường truyền tệp dữ liệu rất dài, không có newline hoặc một record có thể khổng lồ:** xử lý `Reader.read(char[])` và kiểm soát thuật toán ghép dữ liệu.
-- **Cần thay đổi một vài dòng trong file lớn:** đọc/ghi streaming sang **tệp đầu ra riêng** rồi thay thế có kiểm soát nếu cần; tránh đọc toàn bộ và ghi đè ngay file nguồn.
+- **Known small file with a clear size limit in the contract** and verbatim text needed: `readString` keeps code concise.
+- **Known small file needing repeated access to individual lines:** `readAllLines`.
+- **Uncontrolled size supplied by users/external systems** or a file that may grow continuously: prefer `lines`/`BufferedReader`, and enforce a sensible input cap when needed.
+- **Very long data stream with no newlines or potentially huge single records:** process with `Reader.read(char[])` and control data assembly algorithms.
+- **Need to modify a few lines in a large file:** stream read/write to a **separate output file**, then replace safely if needed; avoid loading everything and immediately overwriting the source file.
 
-Ví dụ định hướng: file vài KB để đọc mẫu cấu hình thường phù hợp `readString`. File log nhiều GB để đếm lỗi thường phù hợp đọc tuần tự. Không suy ra kết quả chỉ từ hai ví dụ; bộ nhớ heap, số tác vụ chạy đồng thời, dòng lớn nhất và cách tính toán kết quả mới quyết định giới hạn thực.
+Guiding example: a file of a few KB for reading a config template usually suits `readString`. A multi-GB log file for counting errors usually suits sequential reading. Do not generalize from just two examples; available heap, concurrent tasks, maximum line length, and result calculation determine the real limits.
 
-## 8. Charset, xuống dòng, ngoại lệ và tính toàn vẹn
+## 8. Charsets, Line Endings, Exceptions, and Integrity
 
 ### Charset
 
-Nên chỉ rõ `StandardCharsets.UTF_8` khi hợp đồng dữ liệu là UTF-8. Từ Java 11, `Files.readString(path)` mặc định dùng UTF-8, nhưng viết charset tường minh giúp người học nhận biết việc giải mã. Không chọn `Charset.defaultCharset()` một cách vô thức khi đọc file từ hệ thống khác.
+Specify `StandardCharsets.UTF_8` explicitly whenever the data contract is UTF-8. Since Java 11, `Files.readString(path)` defaults to UTF-8, yet writing the charset explicitly helps learners recognize decoding. Do not unconsciously fall back on `Charset.defaultCharset()` when reading files from other systems.
 
-Nếu file dùng charset khác, hãy dùng đúng `Charset` đã được xác định; không coi lỗi ký tự là lý do để “đoán thử” nhiều charset mà không có hợp đồng rõ ràng.
+If a file uses a different charset, use the exact `Charset` specified; do not treat garbled characters as a reason to "trial-guess" multiple charsets without an explicit contract.
 
-### Line ending và dòng cuối
+### Line endings and the final line
 
-- `readString` giữ các dấu xuống dòng của văn bản.
-- `readAllLines`, `Files.lines` và `BufferedReader.readLine` trả về nội dung dòng không có dấu kết thúc `LF`, `CR` hoặc `CRLF`.
-- Với `"alpha\n\nbeta\n"`, các thao tác theo dòng tạo đúng **ba** dòng: `"alpha"`, `""`, `"beta"`.
-- Với `CRLF`, `readString`/đọc khối giữ cả `\r` và `\n`, còn thao tác theo dòng loại dấu kết thúc đó.
+- `readString` preserves the text's newline characters.
+- `readAllLines`, `Files.lines`, and `BufferedReader.readLine` return line content without `LF`, `CR`, or `CRLF` terminators.
+- For `"alpha\n\nbeta\n"`, line-based operations yield exactly **three** lines: `"alpha"`, `""`, `"beta"`.
+- With `CRLF`, `readString`/chunked reading preserves both `\r` and `\n`, whereas line-based operations strip those terminators.
 
-Đọc theo dòng không thích hợp nếu cần bảo toàn **nguyên xi** kiểu xuống dòng để tạo byte-for-byte copy; khi đó phải chọn chiến lược giữ nguyên nội dung/binary phù hợp.
+Line-based reading is unsuitable if you need to preserve **exact** line ending styles for a byte-for-byte copy; in that case, choose an approach that preserves raw content or binary bytes.
 
-### Ngoại lệ và đóng tài nguyên
+### Exceptions and closing resources
 
-- `Files.readString` và `readAllLines` có thể ném `IOException` hoặc `OutOfMemoryError` nếu file cực lớn; tránh dùng chúng cho dữ liệu không kiểm soát.
-- `Files.lines` và `Files.newBufferedReader` cần được đóng sau khi dùng; `try-with-resources` là cơ chế hiện đại.
-- Sai đường dẫn, file không tồn tại, không đủ quyền đọc, lỗi I/O hoặc UTF-8 không hợp lệ có thể làm thao tác thất bại.
-- `Path.of(...)` còn có thể ném `InvalidPathException` (unchecked) với chuỗi đường dẫn không hợp lệ. Ví dụ chính tập trung vào đọc file, vì vậy công cụ sản xuất nên bổ sung xử lý đầu vào này và báo lỗi phù hợp.
-- `Files.lines` có thể bọc lỗi đọc phát sinh sau khi mở file trong `UncheckedIOException`; hãy phân biệt với `IOException` xảy ra khi mở file.
-- Tệp có thể bị thay đổi đồng thời trong quá trình duyệt, nên không giả định streaming là một bản snapshot nhất quán. Nếu tính nhất quán là yêu cầu nghiệp vụ, hãy có quy trình quản lý nguồn dữ liệu tương ứng.
+- `Files.readString` and `readAllLines` can throw `IOException` or `OutOfMemoryError` on huge files; avoid using them on uncontrolled data.
+- `Files.lines` and `Files.newBufferedReader` must be closed after use; `try-with-resources` is the modern mechanism.
+- Invalid paths, missing files, insufficient read permissions, I/O errors, or invalid UTF-8 can all cause the operation to fail.
+- `Path.of(...)` can also throw `InvalidPathException` (unchecked) on invalid path strings. The main example focuses on file reading, so production tools should add handling for this input error and report appropriately.
+- `Files.lines` can wrap read errors occurring after opening the file in `UncheckedIOException`; distinguish this from `IOException` occurring when opening the file.
+- Files can be modified concurrently during traversal, so do not assume streaming sees a consistent snapshot. If consistency is a business requirement, establish an appropriate source-data management workflow.
 
-**Lưu ý:** `OutOfMemoryError` là dấu hiệu dữ liệu/chiến lược vượt ngân sách bộ nhớ; bắt lỗi này để tiếp tục xử lý bình thường không thay thế thiết kế đọc theo luồng.
+**Note:** `OutOfMemoryError` signals that data or strategy exceeded the memory budget; catching this error to resume normal processing is no substitute for a streaming design.
 
-## 9. Sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hệ quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `readString` với file tùy ý, rất lớn | Có thể tăng heap đột biến, lỗi bộ nhớ | Ưu tiên đọc từng dòng/khối và giới hạn dữ liệu |
-| Dùng `Files.lines(...).toList()` và nghĩ là streaming tiết kiệm RAM | Danh sách được thu gom trong RAM | Dùng terminal operation tổng hợp hoặc ghi dần, không giữ toàn bộ |
-| Gọi `Files.lines` nhưng không đóng Stream | File descriptor/tài nguyên có thể còn mở | `try-with-resources` |
-| Đọc dòng khi cần giữ đúng dấu `CRLF`/`LF` | Mất thông tin kết thúc dòng | `readString` cho file nhỏ hoặc xử lý theo khối có giữ dấu |
-| Đọc file lớn có một dòng cực dài qua `readLine` | Bộ nhớ vẫn tăng theo độ dài dòng | `Reader.read(char[])` và parser có trạng thái |
-| Dùng `Files.size` làm số `char`/RAM chính xác | Sai với UTF-8, Unicode và overhead | Phân biệt byte, UTF-16 và object allocation |
-| Xử lý toàn bộ buffer dù `read(char[])` trả về ít ký tự | Dùng lại dữ liệu cũ trong phần buffer chưa được cập nhật | Chỉ xử lý từ chỉ số `0` đến `count - 1` |
-| Giải mã riêng từng block byte của tệp UTF-8 | Có thể làm hỏng ký tự khi bị cắt giữa block | Dùng `Reader`/bộ giải mã có trạng thái |
-| Dùng chung một Stream cho nhiều terminal operation | Lỗi do Stream đã được tiêu thụ | Thiết kế một lần duyệt hoặc mở Stream mới |
-| Thử với file bé rồi kết luận chương trình chạy an toàn với file GB | Bỏ qua line length, overhead, concurrency, heap | Đo trên dữ liệu đại diện và theo dõi RAM/GC |
+| Using `readString` on arbitrary, very large files | Can cause heap spikes and out-of-memory errors | Prefer line/chunk reading and enforce data limits |
+| Using `Files.lines(...).toList()` thinking it is RAM-saving streaming | The list is collected in RAM | Use aggregating terminal operations or write incrementally without holding everything |
+| Calling `Files.lines` without closing the Stream | File descriptors/resources can remain open | `try-with-resources` |
+| Reading line by line when exact `CRLF`/`LF` must be preserved | Loses line terminator information | `readString` for small files or chunked processing preserving terminators |
+| Reading a large file with one huge line via `readLine` | Memory still grows with line length | `Reader.read(char[])` and a stateful parser |
+| Using `Files.size` as an exact `char`/RAM count | Wrong for UTF-8, Unicode, and object overhead | Distinguish bytes, UTF-16 units, and object allocations |
+| Processing the full buffer even when `read(char[])` returns fewer characters | Reuses stale data in the unrefreshed buffer tail | Process only indices `0` through `count - 1` |
+| Decoding each byte block of a UTF-8 file independently | Can corrupt characters split across block boundaries | Use `Reader`/stateful decoder |
+| Reusing a single Stream across multiple terminal operations | Error because the Stream has already been consumed | Design a single pass or open a new Stream |
+| Testing with a tiny file and concluding the program is safe for GB files | Ignores line length, overhead, concurrency, heap | Benchmark on representative data and monitor RAM/GC |
 
-## 10. Thực hành áp dụng
+## 10. Practical Exercises
 
-**Bài 1 — Dự đoán.** File có nội dung `"A\n\nB\n"` và dùng LF. Hãy dự đoán `readString(...).length()` và số phần tử `readAllLines(...)`. Đáp án: **5** đơn vị UTF-16 và **3** dòng.
+**Exercise 1 — Predict.** A file has content `"A\n\nB\n"` and uses LF. Predict `readString(...).length()` and the element count of `readAllLines(...)`. Answer: **5** UTF-16 units and **3** lines.
 
-**Bài 2 — Chọn API.** Với file ghi chú 8 KB cần hiển thị nguyên văn, chọn `readString`. Với file log 5 GB chỉ cần đếm dòng có chứa `"ERROR"`, ưu tiên `Files.lines`/`BufferedReader` để không tạo danh sách toàn bộ.
+**Exercise 2 — Choose API.** For an 8 KB note file that must be displayed verbatim, choose `readString`. For a 5 GB log file where you only need to count lines containing `"ERROR"`, prefer `Files.lines`/`BufferedReader` so you do not build a full list.
 
-**Bài 3 — Quan sát line ending.** Chạy ví dụ chính với `sample.txt` lưu LF rồi CRLF. So sánh kết quả `all`, `lines` và `chunks`. Giải thích tại sao đếm dòng vẫn là 3 trong cả hai trường hợp nhưng kết quả ký tự khác nhau.
+**Exercise 3 — Observe line endings.** Run the main example with `sample.txt` saved as LF and then CRLF. Compare the results of `all`, `lines`, and `chunks`. Explain why the line count remains 3 in both cases while the character count differs.
 
-**Bài 4 — Kiểm tra dòng dài.** Tạo một file chỉ có một dòng rất dài; giải thích vì sao `readLine()` cần bộ nhớ theo độ dài dòng, còn cách đọc `char[]` có thể xử lý mỗi khối với buffer cố định nếu thuật toán không tích lũy lại toàn bộ nội dung.
+**Exercise 4 — Test a long line.** Create a file containing only one very long line; explain why `readLine()` needs memory proportional to line length, whereas `char[]` reading can process each chunk with a fixed buffer provided the algorithm does not accumulate the entire content.
 
-**Bài 5 — Củng cố.** Chỉnh chế độ `lines` để đếm các dòng chứa từ khóa được truyền từ command line, giữ nguyên cấu trúc `try-with-resources`. Thử tệp rỗng, dòng trắng, Unicode, đường dẫn có dấu cách và file không tồn tại.
+**Exercise 5 — Reinforce.** Modify `lines` mode to count lines containing a keyword passed from the command line, keeping the `try-with-resources` structure. Test with an empty file, blank lines, Unicode, a path with spaces, and a non-existent file.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `Files.readAllLines` có phải “đọc từng phần” vì trả `List<String>` không? **Không**, nó đọc hết và lưu danh sách.
-2. `Files.lines` có luôn giữ bộ nhớ cố định không? **Không**, các thao tác như thu gom/sắp xếp vẫn có thể tích lũy dữ liệu.
-3. Tại sao `Reader.read(char[])` hữu ích khi một dòng cực dài? Vì không bắt buộc tạo một `String` cho cả dòng trước khi xử lý.
-4. Tại sao phải đóng `Files.lines`? Vì Stream nắm tài nguyên file cho tới khi được đóng.
-5. Có ngưỡng “nhỏ hơn 100 MB thì luôn dùng `readString`” không? **Không**, phải cân nhắc ngân sách heap, concurrency, dữ liệu và thuật toán thực tế.
+1. Is `Files.readAllLines` "incremental reading" because it returns `List<String>`? **No**, it reads everything and stores the list.
+2. Does `Files.lines` always use constant memory? **No**, operations like collecting or sorting can still accumulate data.
+3. Why is `Reader.read(char[])` useful when a single line is extremely long? Because it does not force allocating a `String` for the entire line before processing.
+4. Why must `Files.lines` be closed? Because the Stream holds the file resource until it is closed.
+5. Is there a rule that "under 100 MB you should always use `readString`"? **No**, you must consider heap budget, concurrency, data shape, and the actual algorithm.
 
-## Tài liệu chính thức (các API vẫn hiện hành)
+## Official Documentation (APIs Still Current)
 
-- [Oracle Java SE 11 — `Files`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `readString` (từ Java 11), `readAllLines`, `lines` và `newBufferedReader`.
-- [Oracle Java SE 25 — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): tài liệu hiện đại về lựa chọn đọc toàn bộ, Stream theo dòng, charset và yêu cầu đóng tài nguyên.
-- [Oracle Java SE 25 — `Reader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html): `read(char[])`, giá trị trả về và vòng đời reader.
-- [Oracle Java SE 25 — `BufferedReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): `readLine()`, cách duyệt dòng và bộ đệm.
-- [Oracle Java SE 25 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 và các charset chuẩn.
+- [Oracle Java SE 11 — `Files`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `readString` (since Java 11), `readAllLines`, `lines`, and `newBufferedReader`.
+- [Oracle Java SE 25 — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): modern documentation on choosing whole-file reading, line Streams, charsets, and resource closing requirements.
+- [Oracle Java SE 25 — `Reader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html): `read(char[])`, return values, and reader lifecycle.
+- [Oracle Java SE 25 — `BufferedReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): `readLine()`, line iteration, and buffering.
+- [Oracle Java SE 25 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 and standard charsets.
 
-**Nguyên tắc thực hành:** chọn dữ liệu giữ trong RAM dựa trên **bộ nhớ thực tế cần dùng**, không đơn thuần tên API. Đọc toàn bộ khi vừa nhỏ vừa cần toàn bộ; đọc từng dòng khi xử lý theo dòng; đọc từng khối khi một dòng hoặc record có thể quá lớn.
+**Rule of practice:** choose what to keep in RAM based on **actual memory required**, not merely the API name. Read the whole file when it is both small and needed in full; read line by line when processing by lines; read in chunks when a single line or record may be huge.

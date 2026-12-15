@@ -1,51 +1,51 @@
-# Giới hạn phạm vi --add-exports hoặc --add-opens khi tích hợp
+# Scoping `--add-exports` or `--add-opens` During Integration
 
-JPMS đóng gói các package trong named module. Một kiểu có modifier **public** vẫn có thể không truy cập được từ mô-đun khác nếu package chứa kiểu đó chưa được export. Tương tự, một framework có thể nhìn thấy kiểu public nhưng vẫn không được phép dùng reflection để truy cập trường hoặc phương thức private nếu package chưa được mở.
+JPMS encapsulates packages inside named modules. A type with the **public** modifier can still be inaccessible from another module if the package containing that type has not been exported. Similarly, a framework may see a public type yet still not be allowed to use reflection to access private fields or methods if the package has not been opened.
 
-Khi tích hợp một thư viện hoặc framework chưa thể sửa module descriptor, Java cung cấp hai tùy chọn dòng lệnh để cấp quyền truy cập có phạm vi rõ ràng:
+When integrating a library or framework whose module descriptor cannot yet be modified, Java provides two command-line options to grant access with a clear scope:
 
-- **--add-exports** bổ sung quyền truy cập thông thường vào một package cho mô-đun đích.
-- **--add-opens** mở một package cho deep reflection từ mô-đun đích tại thời điểm chạy.
+- **--add-exports** adds regular access to a package for a target module.
+- **--add-opens** opens a package for deep reflection from a target module at runtime.
 
-Hai tùy chọn này giải quyết hai loại truy cập khác nhau. Chọn đúng loại, đúng package và đúng mô-đun đích giúp ứng dụng tương thích với thư viện cần tích hợp mà vẫn giữ ranh giới JPMS ở phạm vi nhỏ nhất.
+These two options address two different kinds of access. Choosing the right option, the right package, and the right target module keeps the application compatible with the integrated library while holding JPMS boundaries to the smallest possible scope.
 
-## 1. Cú pháp và phạm vi áp dụng
+## 1. Syntax and Applicability
 
-Cả hai tùy chọn đều chỉ rõ mô-đun nguồn, package cần cấp quyền và mô-đun nhận quyền:
+Both options specify the source module, the package to grant access to, and the receiving module:
 
 ~~~text
 --add-exports <source-module>/<package>=<target-module>
 --add-opens   <source-module>/<package>=<target-module>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~bash
 --add-exports com.example.lib/com.example.internal=com.example.app
 --add-opens com.example.lib/com.example.model=com.example.orm
 ~~~
 
-Trong đó:
+Where:
 
-- **source-module** là tên mô-đun đang sở hữu package.
-- **package** là tên package đầy đủ, không phải tên lớp.
-- **target-module** là mô-đun được cấp quyền truy cập.
+- **source-module** is the name of the module owning the package.
+- **package** is the full package name, not a class name.
+- **target-module** is the module granted access.
 
-Có thể chỉ định nhiều mô-đun đích bằng cách phân tách tên bằng dấu phẩy. Nếu mã cần quyền truy cập thuộc classpath và unnamed module, có thể dùng **ALL-UNNAMED** làm mô-đun đích:
+Multiple target modules can be specified by separating names with commas. If the code needing access belongs to the classpath and the unnamed module, **ALL-UNNAMED** can be used as the target module:
 
 ~~~bash
 --add-opens com.example.lib/com.example.model=ALL-UNNAMED
 ~~~
 
-**ALL-UNNAMED** áp dụng cho các unnamed module, thường là mã được nạp từ classpath. Đây là giá trị đặc biệt ở phía mô-đun đích; không dùng nó thay cho tên mô-đun nguồn.
+**ALL-UNNAMED** applies to unnamed modules, typically code loaded from the classpath. It is a special value on the target-module side; do not use it in place of a source module name.
 
-Tên mô-đun và package phải khớp chính xác với module descriptor. Tùy chọn cấp quyền cho một package cụ thể; nó không tự mở mọi package con. Nếu framework cần nhiều package, hãy khai báo từng package cần thiết.
+Module and package names must match the module descriptor exactly. The option grants permission for one specific package; it does not automatically open subpackages. If a framework needs multiple packages, declare each required package individually.
 
-## 2. --add-exports: cấp quyền truy cập thông thường
+## 2. `--add-exports`: Granting Regular Access
 
-**--add-exports** bổ sung một qualified export từ mô-đun nguồn tới mô-đun đích. Nó cho phép mã của mô-đun đích truy cập các kiểu và thành viên public trong package được chỉ định, theo quy tắc truy cập Java thông thường.
+**--add-exports** adds a qualified export from the source module to the target module. It allows code in the target module to access public types and members in the specified package according to regular Java access rules.
 
-Giả sử mô-đun **com.example.lib** có cấu trúc:
+Suppose module **com.example.lib** has the structure:
 
 ~~~java
 module com.example.lib {
@@ -53,7 +53,7 @@ module com.example.lib {
 }
 ~~~
 
-Package **com.example.internal** tồn tại nhưng không được export:
+The **com.example.internal** package exists but is not exported:
 
 ~~~java
 package com.example.internal;
@@ -67,7 +67,7 @@ public final class InternalApi {
 }
 ~~~
 
-Mô-đun ứng dụng khai báo:
+The application module declares:
 
 ~~~java
 module com.example.app {
@@ -75,7 +75,7 @@ module com.example.app {
 }
 ~~~
 
-Nếu mã nguồn ứng dụng import **com.example.internal.InternalApi**, trình biên dịch sẽ báo package không được export. Có thể cấp quyền ở bước biên dịch bằng:
+If the application source code imports **com.example.internal.InternalApi**, the compiler reports that the package is not exported. Permission can be granted at the compilation step with:
 
 ~~~bash
 javac -d out --module-source-path src ^
@@ -83,7 +83,7 @@ javac -d out --module-source-path src ^
   -m com.example.lib,com.example.app
 ~~~
 
-Vì quyền truy cập mô-đun cũng được kiểm tra lúc chạy, lệnh **java** cần nhận tùy chọn tương ứng:
+Because module access is also checked at runtime, the **java** command must receive the corresponding option:
 
 ~~~bash
 java --module-path out ^
@@ -91,29 +91,29 @@ java --module-path out ^
   -m com.example.app/com.example.app.Main
 ~~~
 
-Trong các ví dụ trên, dấu **^** là ký tự nối dòng của Windows Command Prompt. Nếu chạy trong Bash hoặc shell không dùng cú pháp đó, viết toàn bộ lệnh trên một dòng hoặc dùng ký tự nối dòng tương ứng của shell.
+In the examples above, the **^** character is the line-continuation character for Windows Command Prompt. If running in Bash or a shell that does not use that syntax, write the entire command on one line or use your shell's line-continuation character.
 
-### 2.1. Khi nào cần --add-exports?
+### 2.1. When Is `--add-exports` Needed?
 
-Dùng tùy chọn này khi mã nguồn hoặc bytecode của mô-đun đích cần truy cập kiểu public thuộc package chưa được mô-đun nguồn export cho nó. Ví dụ:
+Use this option when source code or bytecode in the target module needs to access public types belonging to a package that the source module has not exported to it. For example:
 
-- Một thư viện cũ đặt API cần tích hợp trong package nội bộ chưa export.
-- Một ứng dụng phải gọi kiểu public trong package mà nhà cung cấp chưa công khai cho mô-đun ứng dụng.
-- Một công cụ kiểm thử cần truy cập API public trong package được giữ kín khi chạy production.
+- A legacy library places an API needed for integration in an unexported internal package.
+- An application must call a public type in a package that the provider has not exposed to the application module.
+- A testing tool needs to access public APIs in a package kept hidden in production runs.
 
-**--add-exports không cấp quyền truy cập private hoặc package-private.** Các modifier truy cập của ngôn ngữ Java vẫn có hiệu lực. Tùy chọn này cũng không tự cấp quyền deep reflection.
+**--add-exports does not grant `private` or package-private access.** Java language access modifiers remain in force. Nor does this option automatically grant deep reflection permissions.
 
-### 2.2. --add-exports dùng với javac và java
+### 2.2. Using `--add-exports` with `javac` and `java`
 
-Nếu mã nguồn tham chiếu package chưa export, cần cấp quyền cho **javac** để biên dịch. Khi chạy ứng dụng, cần cấp quyền tương ứng cho **java**.
+If source code references an unexported package, permission must be passed to **javac** to compile. When running the application, the corresponding permission must be passed to **java**.
 
-Chỉ thêm tùy chọn ở bước biên dịch không có nghĩa là mô-đun đã được export khi chạy. Nếu thiếu tùy chọn runtime, ứng dụng có thể gặp **IllegalAccessError** khi thực thi lệnh truy cập lớp hoặc thành viên của package đó.
+Adding the option only at compile time does not mean the module is exported at runtime. If the runtime option is missing, the application may encounter **IllegalAccessError** when executing instructions that access classes or members in that package.
 
-## 3. --add-opens: cấp quyền deep reflection
+## 3. `--add-opens`: Granting Deep Reflection Permission
 
-**--add-opens** mở package của mô-đun nguồn cho reflection sâu từ mô-đun đích tại thời điểm chạy. Nó cho phép các API reflection truy cập những thành viên không public khi các điều kiện truy cập khác được đáp ứng.
+**--add-opens** opens a source module's package for deep reflection from a target module at runtime. It allows reflection APIs to access non-public members when other access conditions are satisfied.
 
-Ví dụ, package **com.example.publicapi** đã được export và có một lớp public chứa trường private:
+For example, package **com.example.publicapi** is exported and has a public class containing a private field:
 
 ~~~java
 package com.example.publicapi;
@@ -123,16 +123,16 @@ public final class RecordView {
 }
 ~~~
 
-Ứng dụng có thể biên dịch vì package đã được export. Tuy nhiên, nếu ứng dụng hoặc framework gọi:
+The application can compile because the package is exported. However, if the application or a framework calls:
 
 ~~~java
 Field field = RecordView.class.getDeclaredField("secret");
 field.setAccessible(true);
 ~~~
 
-thì việc truy cập sâu có thể bị từ chối nếu package chưa mở cho mô-đun ứng dụng. Lỗi thường gặp là **InaccessibleObjectException**.
+deep access can be denied if the package has not been opened to the application module. A common error is **InaccessibleObjectException**.
 
-Có thể mở riêng package cho mô-đun ứng dụng bằng:
+You can open the package specifically to the application module with:
 
 ~~~bash
 java --module-path out ^
@@ -140,44 +140,44 @@ java --module-path out ^
   -m com.example.app/com.example.app.Main
 ~~~
 
-Tùy chọn **--add-opens** được áp dụng ở runtime. Nó không làm cho package trở nên có thể import khi biên dịch. Nếu mã nguồn cần tham chiếu trực tiếp một kiểu public trong package chưa export, vẫn cần xử lý quyền export riêng.
+The **--add-opens** option is applied at runtime. It does not make a package importable at compile time. If source code needs to reference a public type directly in an unexported package, export permission must still be handled separately.
 
-### 3.1. Khi nào cần --add-opens?
+### 3.1. When Is `--add-opens` Needed?
 
-Thường gặp khi tích hợp:
+Commonly encountered when integrating:
 
-- ORM hoặc thư viện ánh xạ đối tượng cần đọc/ghi trường private.
-- Dependency injection framework cần tạo hoặc gán giá trị qua reflection.
-- Framework serialization cần truy cập trạng thái nội bộ của đối tượng.
-- Công cụ kiểm thử cần kiểm tra thành viên không public trong một package cụ thể.
+- ORMs or object-mapping libraries that need to read/write private fields.
+- Dependency injection frameworks that need to instantiate objects or assign values via reflection.
+- Serialization frameworks that need to access an object's internal state.
+- Testing tools that need to inspect non-public members in a specific package.
 
-Chỉ mở package mà framework thực sự cần. Nếu framework chỉ cần gọi phương thức public, hãy kiểm tra xem **exports** đã đủ hay chưa trước khi cấp thêm quyền deep reflection.
+Open only the packages that the framework genuinely needs. If a framework only needs to call public methods, check whether **exports** is already sufficient before granting additional deep reflection permissions.
 
-## 4. Phân biệt hai tùy chọn
+## 4. Distinguishing the Two Options
 
-| Tiêu chí | --add-exports | --add-opens |
+| Criterion | --add-exports | --add-opens |
 |---|---|---|
-| Mục đích | Truy cập thông thường vào package | Deep reflection vào package |
-| Trường hợp chính | Import/gọi kiểu và thành viên public | Reflection vào thành viên không public |
-| Dùng ở bước biên dịch javac | Có | Không |
-| Dùng ở runtime java | Có | Có |
-| Cấp quyền private qua reflection | Không | Có, theo quy tắc reflection |
-| Thay đổi module-info.class | Không | Không |
-| Phạm vi | Một package và mô-đun đích | Một package và mô-đun đích |
+| Purpose | Regular access to a package | Deep reflection into a package |
+| Primary case | Importing/calling public types and members | Reflection on non-public members |
+| Used at `javac` compile step | Yes | No |
+| Used at `java` runtime | Yes | Yes |
+| Grants private access via reflection | No | Yes, subject to reflection rules |
+| Modifies `module-info.class` | No | No |
+| Scope | One package and target module | One package and target module |
 
-Hãy xác định loại lỗi trước khi chọn:
+Identify the type of error before choosing:
 
-- **package is not visible** hoặc lỗi truy cập kiểu public trong package chưa export: xem xét **--add-exports**.
-- **InaccessibleObjectException** khi framework gọi **setAccessible** hoặc truy cập thành viên private: xem xét **--add-opens**.
-- **IllegalAccessError** lúc chạy sau khi biên dịch bằng **--add-exports**: kiểm tra xem tùy chọn export đã được truyền vào đúng tiến trình JVM hay chưa.
+- **package is not visible** or error accessing a public type in an unexported package: consider **--add-exports**.
+- **InaccessibleObjectException** when a framework calls **setAccessible** or accesses non-public members: consider **--add-opens**.
+- **IllegalAccessError** at runtime after compiling with **--add-exports**: check whether the export option was passed to the right JVM process.
 
-Một package có thể vừa cần export vừa cần open. Ví dụ ứng dụng gọi API public của package và ORM cần reflection sâu vào cùng package. Khi đó, hai quyền có thể được cấp riêng cho đúng mô-đun đích.
+A package can need both exporting and opening. For example, an application calls a package's public API and an ORM needs deep reflection into the same package. In that case, both permissions can be granted separately to the appropriate target modules.
 
-## 5. Ví dụ hoàn chỉnh: tích hợp một thư viện có package nội bộ
+## 5. Complete Example: Integrating a Library with an Internal Package
 
-Ví dụ sau minh họa đồng thời hai trường hợp: ứng dụng gọi một kiểu public trong package chưa export và dùng reflection để đọc trường private trong package đã export.
+The following example illustrates both cases simultaneously: the application calls a public type in an unexported package and uses reflection to read a private field in an exported package.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 src/
@@ -190,9 +190,9 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-### 5.1. Mô-đun thư viện
+### 5.1. Library Module
 
-Tệp **src/com.example.lib/module-info.java**:
+File **src/com.example.lib/module-info.java**:
 
 ~~~java
 module com.example.lib {
@@ -200,7 +200,7 @@ module com.example.lib {
 }
 ~~~
 
-Tệp **src/com.example.lib/com/example/publicapi/RecordView.java**:
+File **src/com.example.lib/com/example/publicapi/RecordView.java**:
 
 ~~~java
 package com.example.publicapi;
@@ -210,7 +210,7 @@ public final class RecordView {
 }
 ~~~
 
-Tệp **src/com.example.lib/com/example/internal/InternalApi.java**:
+File **src/com.example.lib/com/example/internal/InternalApi.java**:
 
 ~~~java
 package com.example.internal;
@@ -224,11 +224,11 @@ public final class InternalApi {
 }
 ~~~
 
-Mô-đun chỉ export **com.example.publicapi**. Package **com.example.internal** vẫn nằm trong mô-đun và chưa được export.
+The module only exports **com.example.publicapi**. The **com.example.internal** package stays inside the module and is not exported.
 
-### 5.2. Mô-đun ứng dụng
+### 5.2. Application Module
 
-Tệp **src/com.example.app/module-info.java**:
+File **src/com.example.app/module-info.java**:
 
 ~~~java
 module com.example.app {
@@ -236,7 +236,7 @@ module com.example.app {
 }
 ~~~
 
-Tệp **src/com.example.app/com/example/app/Main.java**:
+File **src/com.example.app/com/example/app/Main.java**:
 
 ~~~java
 package com.example.app;
@@ -256,11 +256,11 @@ public final class Main {
 }
 ~~~
 
-Ứng dụng gọi trực tiếp **InternalApi.message()**, vì vậy package internal cần được export cho **com.example.app**. Ứng dụng cũng dùng reflection để đọc trường private **secret**, vì vậy package publicapi cần được mở cho deep reflection.
+The application calls **InternalApi.message()** directly, so the `internal` package must be exported to **com.example.app**. The application also uses reflection to read the private **secret** field, so the `publicapi` package must be opened for deep reflection.
 
-### 5.3. Biên dịch và chạy
+### 5.3. Compiling and Running
 
-Biên dịch với quyền export có phạm vi cụ thể:
+Compile with scoped export permission:
 
 ~~~bash
 javac -d out --module-source-path src ^
@@ -268,7 +268,7 @@ javac -d out --module-source-path src ^
   -m com.example.lib,com.example.app
 ~~~
 
-Chạy với cả quyền export và open:
+Run with both export and open permissions:
 
 ~~~bash
 java --module-path out ^
@@ -277,63 +277,63 @@ java --module-path out ^
   -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 exported-access=ok
 reflective-secret=classified
 ~~~
 
-Hai tùy chọn giải quyết hai quyền riêng biệt:
+The two options address two separate permissions:
 
-- **--add-exports** cho phép ứng dụng gọi API public thuộc package **com.example.internal**.
-- **--add-opens** cho phép reflection của ứng dụng truy cập trường private trong **com.example.publicapi**.
+- **--add-exports** allows the application to call the public API belonging to **com.example.internal**.
+- **--add-opens** allows the application's reflection to access the private field in **com.example.publicapi**.
 
-Nếu bỏ **--add-exports** khỏi lệnh biên dịch, compiler báo package **com.example.internal** không được export. Nếu biên dịch thành công nhưng bỏ tùy chọn export khi chạy, ứng dụng có thể gặp **IllegalAccessError**. Nếu vẫn giữ export nhưng bỏ **--add-opens**, phần reflection sâu có thể gặp **InaccessibleObjectException**.
+If you omit **--add-exports** from the compile command, the compiler reports that package **com.example.internal** is not exported. If compilation succeeds but the export option is omitted at runtime, the application may encounter **IllegalAccessError**. If the export is kept but **--add-opens** is omitted, the deep reflection part may encounter **InaccessibleObjectException**.
 
-## 6. Giới hạn và cách chọn phạm vi an toàn
+## 6. Limitations and How to Choose a Safe Scope
 
-### 6.1. Quyền được cấp không thay đổi module descriptor
+### 6.1. Granted Permissions Do Not Modify the Module Descriptor
 
-Các tùy chọn dòng lệnh chỉ thay đổi module graph của tiến trình được khởi chạy. Chúng không sửa **module-info.java**, không ghi thay đổi vào **module-info.class** và không biến package thành API công khai lâu dài của thư viện.
+Command-line options only alter the module graph of the launched process. They do not edit **module-info.java**, do not write changes to **module-info.class**, and do not turn a package into a permanent public API of the library.
 
-Khi ứng dụng được khởi chạy lại, phải truyền lại các tùy chọn cần thiết. Nếu ứng dụng có nhiều tiến trình JVM, mỗi tiến trình cần cấu hình phù hợp.
+Whenever the application is launched again, the required options must be passed again. If the application has multiple JVM processes, each process needs the appropriate configuration.
 
-### 6.2. Mô-đun đích phải có khả năng đọc mô-đun nguồn
+### 6.2. The Target Module Must Be Able to Read the Source Module
 
-Export và readability là hai điều kiện riêng. Thông thường mô-đun đích đã khai báo **requires** tới mô-đun nguồn. Nếu mô-đun đích chưa đọc mô-đun nguồn, cần xem lại quan hệ readability; **--add-exports** và **--add-opens** không thay thế một phụ thuộc đọc mô-đun bị thiếu.
+Exporting and readability are two separate conditions. Typically, the target module has already declared **requires** for the source module. If the target module does not yet read the source module, revisit the readability relationship; **--add-exports** and **--add-opens** do not replace a missing module read dependency.
 
-### 6.3. Không mở rộng phạm vi hơn mức cần thiết
+### 6.3. Do Not Widen Scope Beyond What Is Needed
 
-Ưu tiên một mô-đun đích cụ thể:
+Prefer a specific target module:
 
 ~~~bash
 --add-opens com.example.lib/com.example.model=com.example.orm
 ~~~
 
-Chỉ dùng **ALL-UNNAMED** khi thành phần cần quyền nằm trong unnamed module, thường là thư viện chạy từ classpath:
+Use **ALL-UNNAMED** only when the component needing access resides in the unnamed module, typically a library running from the classpath:
 
 ~~~bash
 --add-opens com.example.lib/com.example.model=ALL-UNNAMED
 ~~~
 
-Nếu dùng **ALL-UNNAMED**, mọi unnamed module có thể nhận quyền truy cập package đó. Phạm vi này rộng hơn một mô-đun đích cụ thể, vì vậy chỉ chọn khi kiến trúc classpath thực sự yêu cầu.
+If **ALL-UNNAMED** is used, every unnamed module can receive access to that package. This scope is broader than a specific target module, so choose it only when a classpath architecture truly requires it.
 
-Không dùng cách mở toàn bộ mô-đun hoặc cấp quyền cho mọi bên nếu chỉ một package và một framework cần truy cập. Mỗi package mở thêm làm giảm mức đóng gói mà JPMS đang cung cấp.
+Avoid opening an entire module or granting access to all parties if only one package and one framework need access. Every additional opened package reduces the encapsulation JPMS provides.
 
-### 6.4. Không nhầm với --add-reads
+### 6.4. Do Not Confuse with `--add-reads`
 
-**--add-reads** bổ sung quan hệ readability giữa các mô-đun. **--add-exports** và **--add-opens** điều chỉnh quyền truy cập package. Nếu thông báo lỗi nói mô-đun không đọc mô-đun khác, hãy kiểm tra readability; nếu lỗi nói package chưa được export hoặc chưa mở cho reflection, hãy kiểm tra đúng tùy chọn export/open.
+**--add-reads** adds a readability relationship between modules. **--add-exports** and **--add-opens** adjust package access permissions. If an error message states that a module does not read another module, check readability; if the error states that a package is not exported or not open for reflection, check the appropriate export/open option.
 
-### 6.5. Không dựa vào cơ chế nới lỏng cũ
+### 6.5. Do Not Rely on Legacy Relaxation Mechanisms
 
-Không dựa vào tùy chọn **--illegal-access** để mở các package nội bộ. Các JDK hiện đại áp dụng strong encapsulation; giải pháp tích hợp cần dùng quyền export/open có mục tiêu hoặc cập nhật thư viện để dùng API được hỗ trợ.
+Do not rely on the **--illegal-access** option to open internal packages. Modern JDKs enforce strong encapsulation; integration solutions must use targeted export/open permissions or update libraries to use supported APIs.
 
-## 7. Cấu hình khi triển khai
+## 7. Deployment Configuration
 
-Các tùy chọn phải được truyền tới đúng JVM chạy ứng dụng hoặc framework. Đặt chúng ở tham số JVM của script khởi chạy, cấu hình service/container hoặc cấu hình test runner tương ứng.
+Options must be passed to the exact JVM running the application or framework. Place them in the JVM arguments of the corresponding launch script, service/container configuration, or test runner configuration.
 
-Ví dụ một tiến trình chạy ứng dụng dạng module:
+Example of a process running a modular application:
 
 ~~~bash
 java --module-path lib ^
@@ -342,22 +342,22 @@ java --module-path lib ^
   -m com.example.app/com.example.app.Main
 ~~~
 
-Khi dùng build tool, cần phân biệt JVM chạy build tool với JVM fork để chạy ứng dụng hoặc test. Tùy chọn đặt cho tiến trình build không nhất thiết tự động truyền sang tiến trình fork. Hãy kiểm tra command line thực tế của tiến trình cần truy cập package.
+When using a build tool, distinguish the JVM running the build tool from the JVM forked to run the application or tests. Options placed on the build process are not necessarily forwarded automatically to forked processes. Check the actual command line of the process that needs package access.
 
-Sau khi tích hợp, ghi lại lý do, package nguồn, mô-đun đích và thành phần phụ thuộc cần quyền. Khi nâng cấp framework hoặc thư viện, thử bỏ từng tùy chọn để xem quyền đó còn cần thiết hay không.
+After integrating, document the reason, source package, target module, and the dependent component requiring the permission. When upgrading a framework or library, try removing each option one by one to see whether that permission is still required.
 
-## 8. Checklist trước khi thêm --add-exports hoặc --add-opens
+## 8. Checklist Before Adding `--add-exports` or `--add-opens`
 
-- Xác định chính xác mô-đun sở hữu package và tên package cần truy cập.
-- Xác định mô-đun đích; dùng tên mô-đun cụ thể nếu có thể.
-- Xác định lỗi là truy cập kiểu public hay deep reflection.
-- Dùng **--add-exports** khi cần truy cập thông thường vào package chưa export.
-- Dùng **--add-opens** khi framework cần reflection vào thành viên không public.
-- Thêm **--add-exports** ở bước biên dịch nếu mã nguồn cần import package đó, và thêm ở runtime nếu ứng dụng thực thi quyền truy cập.
-- Chỉ thêm **--add-opens** vào runtime.
-- Kiểm tra readability riêng nếu mô-đun đích chưa đọc mô-đun nguồn.
-- Ưu tiên package và mô-đun đích cụ thể; chỉ dùng **ALL-UNNAMED** cho mã thuộc unnamed module.
-- Tránh mở package không liên quan hoặc toàn bộ mô-đun khi không cần.
-- Kiểm tra lại sau mỗi lần nâng cấp thư viện hoặc framework.
+- Identify the exact module owning the package and the package name needing access.
+- Identify the target module; use a specific module name whenever possible.
+- Determine whether the error is public type access or deep reflection.
+- Use **--add-exports** when regular access to an unexported package is needed.
+- Use **--add-opens** when a framework needs reflection on non-public members.
+- Add **--add-exports** at compile time if source code needs to import that package, and at runtime if the application executes that access.
+- Add **--add-opens** only at runtime.
+- Check readability separately if the target module does not yet read the source module.
+- Prefer specific packages and target modules; use **ALL-UNNAMED** only for code in the unnamed module.
+- Avoid opening unrelated packages or entire modules when unnecessary.
+- Re-check after every library or framework upgrade.
 
-**Nguyên tắc áp dụng:** dùng **--add-exports** cho truy cập API thông thường và **--add-opens** cho deep reflection. Cấp quyền ở phạm vi nhỏ nhất, truyền vào đúng JVM và xem đây là cấu hình tích hợp có chủ đích. Nếu kiểm soát được thư viện, hãy cân nhắc sửa module descriptor hoặc thiết kế lại API để không cần dựa lâu dài vào các tùy chọn mở quyền từ dòng lệnh.
+**Guiding rule:** use **--add-exports** for regular API access and **--add-opens** for deep reflection. Grant permissions at the smallest scope, pass them to the right JVM, and treat them as intentional integration configuration. If you control the library, consider updating the module descriptor or redesigning the API so you do not have to rely long-term on command-line opening options.

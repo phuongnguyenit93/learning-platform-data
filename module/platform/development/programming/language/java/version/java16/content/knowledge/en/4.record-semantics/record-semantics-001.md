@@ -1,17 +1,17 @@
-# `equals` của record và yêu cầu cùng chính xác kiểu record
+# Record `equals` and the Requirement for the Exact Same Record Type
 
-**Chuyên đề:** `JAVA_VERSION_JAVA16` · **Chương:** Ngữ nghĩa record · **Nền tảng:** Java 16 trở lên.
+**Topic:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Semantics · **Platform:** Java 16 and later.
 
-Record trở thành tính năng chính thức từ Java 16 và vẫn là cách biểu diễn dữ liệu gọn, rõ nghĩa trong Java hiện đại. Khi khai báo `record`, compiler tạo sẵn `equals(Object)`, `hashCode()` và `toString()` dựa trên các **record component**. Vì vậy, hiểu chính xác quy tắc so sánh bằng nhau giúp tránh lỗi khi dùng record làm khóa của `Map`, phần tử của `Set` hoặc giá trị trao đổi giữa các lớp trong ứng dụng.
+Records became a standard feature in Java 16 and remain a concise, expressive way to represent data in modern Java. When declaring a `record`, the compiler generates `equals(Object)`, `hashCode()`, and `toString()` based on the **record components**. Therefore, understanding the exact equality comparison rules helps avoid bugs when using records as `Map` keys, `Set` elements, or data transfer values between layers in an application.
 
-## 1. Quy tắc cốt lõi
+## 1. Core Rule
 
-Với **`equals(Object)` được compiler sinh tự động**, hai đối tượng record bằng nhau khi và chỉ khi **đồng thời** thỏa mãn:
+With the **compiler-generated `equals(Object)`**, two record objects are equal if and only if they **simultaneously** satisfy:
 
-1. Đối tượng được so sánh thuộc **chính xác cùng lớp record tại runtime** (không chỉ có các component giống nhau, không chỉ cùng interface).
-2. Mọi cặp component tương ứng có giá trị bằng nhau theo quy tắc so sánh của kiểu component đó.
+1. The object being compared belongs to the **exact same record class at runtime** (not merely having the same components, and not merely implementing the same interface).
+2. Every corresponding pair of components has equal values according to the comparison rules of that component's type.
 
-`null` không bằng một record khác `null`. Hai biến trỏ đến đúng cùng một đối tượng record đương nhiên bằng nhau; quan trọng hơn, hai **đối tượng khác nhau** vẫn có thể bằng nhau nếu cùng kiểu record và có các component bằng nhau.
+`null` is not equal to any non-`null` record. Two variables pointing to the exact same record object are naturally equal; more importantly, two **different objects** can still be equal if they have the same record type and equal components.
 
 ```java
 record CustomerId(long value) {}
@@ -21,17 +21,17 @@ CustomerId a = new CustomerId(42);
 CustomerId b = new CustomerId(42);
 OrderId order = new OrderId(42);
 
-System.out.println(a == b);          // false: hai đối tượng khác nhau
-System.out.println(a.equals(b));     // true: cùng CustomerId, cùng value
-System.out.println(a.equals(order)); // false: CustomerId khác OrderId
+System.out.println(a == b);          // false: two different objects
+System.out.println(a.equals(b));     // true: same CustomerId, same value
+System.out.println(a.equals(order)); // false: CustomerId is different from OrderId
 System.out.println(a.equals(null));  // false
 ```
 
-Điểm quan trọng nhất: `CustomerId(42)` và `OrderId(42)` **không bằng nhau** dù đều chứa một giá trị `long` bằng `42`. Điều này giúp tránh nhầm mã khách hàng với mã đơn hàng, ngay cả khi dữ liệu cơ bản của hai mã trùng nhau.
+The most important point: `CustomerId(42)` and `OrderId(42)` are **not equal** even though both hold a `long` value equal to `42`. This prevents confusing a customer ID with an order ID, even when their underlying values coincide.
 
-### Ví dụ đầy đủ có thể chạy từ Java 16
+### Complete Runnable Example from Java 16
 
-Lưu đoạn sau thành `RecordEqualityDemo.java`, biên dịch bằng `javac RecordEqualityDemo.java` rồi chạy `java RecordEqualityDemo`.
+Save the following snippet as `RecordEqualityDemo.java`, compile with `javac RecordEqualityDemo.java`, and run `java RecordEqualityDemo`.
 
 ```java
 public class RecordEqualityDemo {
@@ -58,11 +58,11 @@ public class RecordEqualityDemo {
 }
 ```
 
-Hai khai báo `record Point(int x, int y)` và `record Position(int x, int y)` có cùng số lượng, tên và kiểu component nhưng vẫn tạo **hai lớp record độc lập**. `equals` mặc định không áp dụng *structural equality* giữa các lớp record khác nhau.
+The two declarations `record Point(int x, int y)` and `record Position(int x, int y)` have the same component count, names, and types, yet still create **two independent record classes**. The default `equals` does not apply *structural equality* across different record classes.
 
-## 2. Vì sao phải cùng chính xác lớp record?
+## 2. Why Must It Be the Exact Same Record Class?
 
-Record là lớp **ngầm định `final`**: không thể kế thừa một record để tạo một lớp con. Một record có thể `implements` interface, nhưng việc cùng triển khai một interface không làm các record trở thành cùng kiểu để so sánh bằng nhau.
+A record class is **implicitly `final`**: a record cannot be extended to create a subclass. A record can `implements` interfaces, but implementing the same interface does not make different records the same type for equality comparison.
 
 ```java
 interface HasCode {
@@ -78,22 +78,22 @@ HasCode product = new ProductCode("VN");
 System.out.println(country.equals(product)); // false
 ```
 
-Ở đây, kiểu khai báo của biến là `HasCode`; lời gọi `equals` vẫn chạy trên đối tượng thật (`CountryCode` hoặc `ProductCode`). Quy tắc của `equals` mặc định xét **lớp record tại runtime**, không xét kiểu biến tham chiếu.
+Here, the declared type of the variables is `HasCode`; the `equals` call still executes on the actual object (`CountryCode` or `ProductCode`). The default `equals` rule checks the **runtime record class**, not the declared type of the reference variable.
 
-Có thể hình dung sơ bộ bước kiểm tra kiểu là so sánh `this.getClass()` với `other.getClass()`. Đây chỉ là **mô hình giải thích**; đặc tả Java không bắt buộc compiler phải tạo mã `equals` theo đúng thuật toán hay thứ tự kiểm tra đó.
+You can roughly picture the type-checking step as comparing `this.getClass()` with `other.getClass()`. This is only an **explanatory model**; the Java specification does not require the compiler to generate `equals` code using that exact algorithm or check order.
 
-## 3. Component được so sánh như thế nào?
+## 3. How Are Components Compared?
 
-Sau khi vượt qua kiểm tra cùng lớp record, `equals` mặc định dùng quy tắc tương ứng với **kiểu đã khai báo của từng component**:
+After passing the same-record-class check, the default `equals` uses the rule corresponding to the **declared type of each component**:
 
-| Kiểu component | Quy tắc bằng nhau | Hệ quả cần nhớ |
+| Component type | Equality rule | Consequence to remember |
 | --- | --- | --- |
-| Kiểu nguyên thủy (`int`, `long`, `boolean`, v.v.) | Tương đương kết quả `compare(a, b) == 0` của lớp wrapper tương ứng. | Giá trị nguyên thủy giống nhau được xem là bằng nhau. |
-| `float`, `double` | Tương đương `Float.compare` / `Double.compare` trả về `0`. | Hai `NaN` được xem là bằng nhau; `+0.0` và `-0.0` **không** bằng nhau. |
-| Kiểu tham chiếu (`String`, record khác, `List`, ...) | Tương đương `Objects.equals(a, b)`. | Cùng `null` thì bằng nhau; khác `null` thì phụ thuộc `equals` của đối tượng thành phần. |
-| Mảng (`int[]`, `String[]`, ...) | Là kiểu tham chiếu, nên dùng ngữ nghĩa `Objects.equals`. | Hai mảng khác đối tượng nhưng có cùng nội dung **không** tự động bằng nhau. |
+| Primitive types (`int`, `long`, `boolean`, etc.) | Equivalent to `compare(a, b) == 0` of the corresponding wrapper class. | Equal primitive values are considered equal. |
+| `float`, `double` | Equivalent to `Float.compare` / `Double.compare` returning `0`. | Two `NaN` values are considered equal; `+0.0` and `-0.0` are **not** equal. |
+| Reference types (`String`, another record, `List`, ...) | Equivalent to `Objects.equals(a, b)`. | Both `null` are equal; non-`null` depends on the component object's `equals`. |
+| Arrays (`int[]`, `String[]`, ...) | Reference type, so it uses `Objects.equals` semantics. | Two distinct array objects with the same contents are **not** automatically equal. |
 
-Chẳng hạn, với record lồng record, việc so sánh lan đến `equals` của component:
+For example, with nested records, the comparison propagates to the component's `equals`:
 
 ```java
 record Address(String city, String street) {}
@@ -105,9 +105,9 @@ Customer c2 = new Customer("An", new Address("Hà Nội", "Tràng Tiền"));
 System.out.println(c1.equals(c2)); // true
 ```
 
-Hai đối tượng `Address` riêng biệt vẫn bằng nhau vì bản thân `Address` cũng là record có các component bằng nhau.
+Two separate `Address` objects are still equal because `Address` itself is a record with equal components.
 
-### Lưu ý về số thực
+### Note on Floating-Point Numbers
 
 ```java
 record Measurement(double value) {}
@@ -121,11 +121,11 @@ System.out.println(
 ); // false
 ```
 
-Đây là hành vi có chủ ý và ổn định của `equals` mặc định: khác với việc so sánh hai giá trị `double` bằng toán tử `==` trong một số tình huống. Tránh tự viết lại `equals` bằng phép `==` cho `double` hoặc `float` nếu không hiểu tác động lên tính phản xạ và `hashCode`.
+This is intentional and stable behavior of the default `equals`: it differs from comparing two `double` values with the `==` operator in certain situations. Avoid writing custom `equals` using `==` for `double` or `float` without understanding its impact on reflexivity and `hashCode`.
 
-## 4. “Cùng chính xác kiểu record” và generic: phân biệt kiểu runtime với tham số kiểu
+## 4. "Exact Same Record Type" and Generics: Distinguishing Runtime Type from Type Arguments
 
-Một record có thể là generic. Tuy nhiên, Java dùng *type erasure*: tham số kiểu như `String` và `Object` không được lưu như hai lớp record khác nhau tại runtime.
+A record can be generic. However, Java uses *type erasure*: type arguments such as `String` and `Object` are not preserved as two distinct record classes at runtime.
 
 ```java
 record Box<T>(T value) {}
@@ -136,19 +136,19 @@ Box<Object> object = new Box<>((Object) "hello");
 System.out.println(text.equals(object)); // true
 ```
 
-Kết quả là `true` vì cả hai đều là instance của **cùng lớp runtime `Box`**, và hai component đều chứa chuỗi `"hello"`. Do đó:
+The result is `true` because both are instances of the **same runtime class `Box`**, and both components hold the string `"hello"`. Therefore:
 
-- **Bắt buộc:** cùng lớp record tại runtime, ví dụ `Box` với `Box`.
-- **Không bắt buộc:** các tham số generic được viết trong mã nguồn phải giống nhau (`Box<String>` và `Box<Object>` vẫn có thể bằng nhau).
-- **Vẫn bắt buộc:** các component phải bằng nhau; `new Box<>("1")` không bằng `new Box<>(1)` vì `String.equals(Integer)` trả về `false`.
+- **Required:** the same runtime record class, for example `Box` with `Box`.
+- **Not required:** matching generic type arguments written in source code (`Box<String>` and `Box<Object>` can still be equal).
+- **Still required:** the components must be equal; `new Box<>("1")` is not equal to `new Box<>(1)` because `String.equals(Integer)` returns `false`.
 
-Không đồng nhất cụm từ “chính xác kiểu record” với việc so sánh toàn bộ tham số generic trong mã nguồn.
+Do not equate the phrase "exact same record type" with comparing all generic type arguments in source code.
 
-## 5. Bẫy thường gặp: mảng và dữ liệu có thể thay đổi
+## 5. Common Pitfalls: Arrays and Mutable Data
 
-Record đảm bảo các **trường component là `final`**, nhưng không tự biến những đối tượng được tham chiếu thành bất biến (*deeply immutable*). Điều này ảnh hưởng trực tiếp đến `equals` và `hashCode`.
+Records guarantee that **component fields are `final`**, but do not automatically make referenced objects immutable (*deeply immutable*). This directly affects `equals` and `hashCode`.
 
-### Mảng có cùng phần tử vẫn có thể khác nhau
+### Arrays with the Same Elements Can Still Differ
 
 ```java
 record Numbers(int[] values) {}
@@ -159,9 +159,9 @@ Numbers n2 = new Numbers(new int[] {1, 2, 3});
 System.out.println(n1.equals(n2)); // false
 ```
 
-Mỗi lần `new int[]` tạo một mảng riêng. Mảng không ghi đè `Object.equals`, nên `Objects.equals` so sánh danh tính của hai mảng, không duyệt từng phần tử.
+Each `new int[]` creates a separate array. Arrays do not override `Object.equals`, so `Objects.equals` compares the identity of the two arrays without iterating over elements.
 
-Nếu cần bình đẳng theo nội dung mảng, có thể dùng kiểu dữ liệu có `equals` theo phần tử, ví dụ `List`, và sao chép để tránh thay đổi ngoài ý muốn:
+If content-based array equality is needed, you can use a type with element-based `equals`, such as `List`, and copy it to avoid unintended mutation:
 
 ```java
 import java.util.List;
@@ -177,11 +177,11 @@ Numbers n2 = new Numbers(List.of(1, 2, 3));
 System.out.println(n1.equals(n2)); // true
 ```
 
-`List.copyOf` tạo một danh sách không thể sửa qua API của `List`; với `Integer` là kiểu bất biến, giá trị các phần tử cũng ổn định. Nếu component chứa đối tượng con có thể thay đổi, phải đánh giá khả năng thay đổi ở cấp sâu hơn.
+`List.copyOf` creates a list that cannot be modified through the `List` API; since `Integer` is immutable, element values are also stable. If a component contains mutable sub-objects, mutability at deeper levels must be evaluated.
 
-Với mảng bắt buộc phải giữ nguyên, có thể tự triển khai `equals` bằng `Arrays.equals`, `hashCode` bằng `Arrays.hashCode`, đồng thời sao chép phòng vệ trong constructor và accessor. Khi tùy biến, hai phương thức này phải giữ nhất quán với nhau; không nên chỉ sửa riêng `equals`.
+When an array must be kept as-is, you can implement `equals` using `Arrays.equals` and `hashCode` using `Arrays.hashCode`, while defensively copying in the constructor and accessor. When customizing, these two methods must stay consistent with each other; do not modify `equals` alone.
 
-### Component có thể thay đổi sau khi làm khóa `Map`
+### Mutable Component After Being Used as a `Map` Key
 
 ```java
 import java.util.ArrayList;
@@ -196,11 +196,11 @@ QueryKey key = new QueryKey(filters);
 Map<QueryKey, String> cache = new HashMap<>();
 cache.put(key, "cached result");
 
-filters.add("premium"); // Thay đổi dữ liệu tham gia equals/hashCode
-// Tra cứu key từ HashMap sau thay đổi có thể không còn tìm thấy giá trị.
+filters.add("premium"); // Mutates data participating in equals/hashCode
+// Looking up key in HashMap after mutation may no longer find the value.
 ```
 
-Record ở ví dụ trên giữ nguyên tham chiếu `filters`, nhưng nội dung của danh sách vẫn thay đổi được. Vì `List.hashCode` phụ thuộc vào các phần tử, `hashCode` của `QueryKey` cũng có thể thay đổi sau khi đã chèn vào `HashMap`. Giải pháp phù hợp là bảo vệ dữ liệu ngay lúc xây dựng record:
+The record in the example above keeps the same `filters` reference, yet the contents of the list can still change. Because `List.hashCode` depends on its elements, `QueryKey`'s `hashCode` can also change after insertion into `HashMap`. The right solution is to protect the data when constructing the record:
 
 ```java
 record QueryKey(List<String> filters) {
@@ -210,13 +210,13 @@ record QueryKey(List<String> filters) {
 }
 ```
 
-## 6. Quan hệ giữa `equals`, `hashCode` và các collection
+## 6. Relationship Between `equals`, `hashCode`, and Collections
 
-Record mặc định sinh cả `equals` lẫn `hashCode` từ các component. Cần nhớ hợp đồng chung của Java:
+By default, a record generates both `equals` and `hashCode` from its components. Keep Java's general contract in mind:
 
-- Nếu `a.equals(b)` là `true` thì **bắt buộc** `a.hashCode() == b.hashCode()`.
-- Nếu `a.hashCode() == b.hashCode()` thì **không suy ra** `a.equals(b)`; đụng độ hash (*hash collision*) là hợp lệ.
-- Không dựa vào công thức hoặc giá trị số nguyên cụ thể mà compiler/JDK tạo ra cho `hashCode` của record; đặc tả không cố định thuật toán kết hợp component.
+- If `a.equals(b)` is `true`, then `a.hashCode() == b.hashCode()` **must** hold.
+- If `a.hashCode() == b.hashCode()`, it does **not imply** `a.equals(b)`; *hash collisions* are valid.
+- Do not rely on any specific formula or integer value produced by a compiler/JDK for a record's `hashCode`; the specification does not fix the algorithm for combining components.
 
 ```java
 import java.util.HashSet;
@@ -227,19 +227,19 @@ record OrderId(long value) {}
 
 Set<Object> ids = new HashSet<>();
 ids.add(new CustomerId(10));
-ids.add(new CustomerId(10)); // Trùng cùng lớp record + cùng value
-ids.add(new OrderId(10));    // Khác lớp record
+ids.add(new CustomerId(10)); // Duplicate: same record class + same value
+ids.add(new OrderId(10));    // Different record class
 
 System.out.println(ids.size()); // 2
 ```
 
-Khi dùng record làm khóa `Map` hoặc phần tử `Set`, quy tắc cùng lớp record tạo ra ranh giới kiểu rõ ràng: khóa `CustomerId(10)` không thể vô tình được coi là khóa `OrderId(10)` chỉ vì có cùng số `10`.
+When using records as `Map` keys or `Set` elements, the same-record-class rule establishes a clear type boundary: a `CustomerId(10)` key cannot accidentally be treated as an `OrderId(10)` key just because both share the number `10`.
 
-## 7. Khi nào cần tự viết `equals`?
+## 7. When Should You Write `equals` Manually?
 
-Với record chỉ chứa các giá trị ổn định có `equals` phù hợp (`String`, số nguyên, enum, record khác, danh sách bất biến...), thông thường **giữ `equals`/`hashCode` do compiler sinh** là lựa chọn rõ ràng và an toàn.
+For records containing only stable values with suitable `equals` (`String`, integers, enums, other records, immutable lists, ...), **keeping the compiler-generated `equals`/`hashCode`** is usually the clearest and safest choice.
 
-Nếu yêu cầu nghiệp vụ muốn hai cách viết khác nhau được coi là một giá trị, thường nên **chuẩn hóa dữ liệu trong canonical constructor** rồi tận dụng `equals` mặc định:
+If business requirements dictate that two different input forms should be treated as the same value, it is usually best to **normalize the data in the canonical constructor** and rely on the default `equals`:
 
 ```java
 import java.util.Locale;
@@ -257,34 +257,34 @@ System.out.println(
 ); // true
 ```
 
-Hai record này bằng nhau vì sau chuẩn hóa chúng chứa **cùng giá trị** `"VIP"`, đồng thời vẫn là cùng lớp `CategoryCode`. Cách này giúp mọi đối tượng giữ một biểu diễn thống nhất, thay vì tạo logic so sánh đặc biệt trong `equals`.
+These two records are equal because after normalization they hold the **same value** `"VIP"` while still being the same `CategoryCode` class. This approach ensures all instances maintain a canonical representation instead of introducing special comparison logic into `equals`.
 
-Java vẫn cho phép khai báo tường minh `equals(Object)` trong record. Khi làm vậy, lập trình viên phải bảo đảm hợp đồng `Object.equals`, sự nhất quán với `hashCode` và bất biến đặc thù của record: tạo một record mới bằng cách truyền kết quả các accessor của record cũ vào canonical constructor phải tạo ra một giá trị bằng record cũ. Quy tắc **cùng lớp record + mọi component bằng nhau** ở phần đầu là quy tắc của **phương thức được sinh tự động**; không nên khẳng định rằng Java cấm mọi cách tùy biến `equals`.
+Java still allows explicitly declaring `equals(Object)` in a record. When doing so, the developer must uphold the `Object.equals` contract, consistency with `hashCode`, and the record-specific copy invariant: creating a new record by passing the results of the old record's accessors to the canonical constructor must produce a value equal to the old record. The **same record class + all components equal** rule at the beginning is the rule of the **automatically generated method**; do not claim that Java forbids all customization of `equals`.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| Hai record khác tên nhưng có cùng component sẽ `equals` nhau. | **Sai** | Khác lớp record tại runtime. |
-| Hai đối tượng khác địa chỉ bộ nhớ thì không thể `equals` nhau. | **Sai** | Record so sánh giá trị component, không chỉ danh tính đối tượng. |
-| Hai record cùng triển khai một interface thì có thể mặc định `equals` nhau. | **Sai** | Cùng interface chưa phải cùng lớp record. |
-| `Box<String>` và `Box<Object>` luôn không bằng nhau. | **Sai** | Cùng runtime class `Box`; phải xem component. |
-| `record Data(byte[] bytes)` so sánh sâu nội dung hai mảng theo mặc định. | **Sai** | Mảng dùng so sánh tham chiếu qua `Objects.equals`. |
-| Record có các trường `final` nên mọi component chắc chắn bất biến. | **Sai** | Bản thân đối tượng tham chiếu có thể thay đổi. |
-| Cùng lớp record và mọi component bằng nhau thì `equals` mặc định trả về `true`. | **Đúng** | Đây là hợp đồng của implementation tự động. |
+| Two records with different names but the same components are `equals`. | **False** | Different record classes at runtime. |
+| Two objects at different memory addresses cannot be `equals`. | **False** | Records compare component values, not just object identity. |
+| Two records implementing the same interface can be `equals` by default. | **False** | Sharing an interface is not the same record class. |
+| `Box<String>` and `Box<Object>` are never equal. | **False** | Same runtime class `Box`; depends on the component. |
+| `record Data(byte[] bytes)` deeply compares two arrays' contents by default. | **False** | Arrays use reference comparison via `Objects.equals`. |
+| Records have `final` fields so all components are definitely immutable. | **False** | The referenced object itself may be mutable. |
+| Same record class and all components equal means default `equals` returns `true`. | **True** | This is the contract of the generated implementation. |
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Vì sao `new CustomerId(5).equals(new OrderId(5))` trả về `false` dù cả hai record chỉ chứa số `5`?
-2. Tại sao `new Box<String>("A")` có thể bằng `new Box<Object>("A")` dù hai kiểu generic viết khác nhau?
-3. Vì sao record có component `int[]` cần xử lý riêng nếu bài toán yêu cầu so sánh theo nội dung mảng?
-4. Điều gì có thể xảy ra khi thay đổi nội dung `List` trong component sau khi dùng record làm khóa của `HashMap`?
-5. Khi cần loại bỏ khoảng trắng thừa và chuẩn hóa chữ hoa của mã danh mục, vì sao chuẩn hóa trong canonical constructor thường hợp lý hơn việc ghi đè `equals`?
+1. Why does `new CustomerId(5).equals(new OrderId(5))` return `false` even though both records only hold the number `5`?
+2. Why can `new Box<String>("A")` be equal to `new Box<Object>("A")` even though their generic types are written differently?
+3. Why does a record with an `int[]` component require special handling if the problem requires comparison by array contents?
+4. What can happen when mutating the contents of a `List` component after using the record as a `HashMap` key?
+5. When needing to trim whitespace and normalize a category code to uppercase, why is normalizing in the canonical constructor usually preferable to overriding `equals`?
 
-**Ghi nhớ:** Với `equals(Object)` mặc định, **bình đẳng của record = cùng chính xác lớp record tại runtime + bình đẳng của từng component**. Đây là ngữ nghĩa đã ổn định từ Java 16 và tiếp tục áp dụng trong các phiên bản Java hiện đại.
+**Key Takeaway:** With the default `equals(Object)`, **record equality = exact same runtime record class + equality of each component**. This semantics has been stable since Java 16 and continues to apply in modern Java versions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 25 API — `java.lang.Record`, hợp đồng của `equals` và `hashCode`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html)
+- [Java SE 25 API — `java.lang.Record`, `equals` and `hashCode` contracts](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html)
 - [Java Language Specification, §8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10)
-- [JEP 395 — Records, hoàn thiện trong Java 16](https://openjdk.org/jeps/395)
+- [JEP 395 — Records, finalized in Java 16](https://openjdk.org/jeps/395)

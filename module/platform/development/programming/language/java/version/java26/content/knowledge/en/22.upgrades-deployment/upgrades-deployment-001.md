@@ -1,15 +1,15 @@
-# Kiểm kê runtime, thư viện, plugin và cấu hình JVM
+# Inventorying Runtime, Libraries, Plugins, and JVM Configuration
 
-Nâng cấp Java thành công bắt đầu từ việc biết chính xác ứng dụng đang chạy bằng JDK nào, được build bằng công cụ nào, nạp những thư viện và plugin nào, và JVM nhận cấu hình từ đâu. Chỉ đọc pom.xml hoặc build.gradle chưa đủ: JDK dùng để chạy service có thể khác JDK dùng để build; dependency khai báo trực tiếp có thể kéo theo nhiều dependency bắc cầu; plugin có thể được nạp từ parent build, settings, init script hoặc môi trường triển khai; JVM options có thể đến từ command line, biến môi trường, service manager và container.
+A successful Java upgrade begins with knowing exactly which JDK the application is running on, which tools build it, which libraries and plugins it loads, and where the JVM gets its configuration. Reading `pom.xml` or `build.gradle` alone is not enough: the JDK running the service may differ from the JDK used to build it; directly declared dependencies may pull in many transitive dependencies; plugins may be loaded from a parent build, settings, init script, or deployment environment; and JVM options may come from the command line, environment variables, service managers, and containers.
 
-Bài học này xây dựng quy trình kiểm kê trước khi nâng cấp lên JDK 26. Mục tiêu là tạo được một bản kê có bằng chứng, xác định rủi ro tương thích và chuẩn bị bộ kiểm thử cho đúng runtime sẽ triển khai. Nội dung ưu tiên công cụ JDK và lệnh Maven/Gradle còn được dùng hiện nay; không dựa vào các cơ chế triển khai Java đã bị loại bỏ như Applet hoặc Java Web Start.
+This lesson establishes an inventory process before upgrading to JDK 26. The goal is to produce an evidence-backed inventory, identify compatibility risks, and prepare a test suite for the exact runtime that will be deployed. The content prioritizes JDK tools and Maven/Gradle commands still used today, and does not rely on removed Java deployment mechanisms such as Applet or Java Web Start.
 
-## 1. Vì sao phải kiểm kê trước khi nâng cấp?
+## 1. Why inventory before upgrading?
 
-Một ứng dụng Java thực tế là tổ hợp nhiều lớp:
+A real-world Java application is a combination of multiple layers:
 
 ~~~text
-Máy / Container / OS / CPU
+Machine / Container / OS / CPU
           |
           v
 JDK runtime + JVM options + security properties
@@ -35,46 +35,46 @@ Source code + annotation processors + dependencies
 JAR / module / custom runtime image / container image
 ~~~
 
-Một thay đổi ở bất kỳ lớp nào cũng có thể làm ứng dụng không khởi động, không liên kết được class, thay đổi hành vi hoặc suy giảm hiệu năng. Ví dụ:
+A change in any layer can prevent the application from starting, break class linking, alter behavior, or degrade performance. For example:
 
-- Build thành công bằng JDK 26 nhưng service vẫn chạy JDK cũ do PATH hoặc service definition trỏ sang runtime khác.
-- Thư viện trực tiếp hỗ trợ JDK 26 nhưng một dependency bắc cầu vẫn gọi API đã bị loại bỏ.
-- Maven compiler plugin hoặc Gradle plugin quá cũ không hiểu JDK mới.
-- Một agent APM hoặc profiler không tương thích với bytecode/JVM mới.
-- Ứng dụng phụ thuộc sun.*, jdk.internal.*, reflection vào package không mở hoặc các tùy chọn --add-opens tồn tại từ nhiều năm trước.
-- Container có JDK đúng version nhưng thiếu module, native library, CA certificate hoặc cấu hình timezone mà ứng dụng cần.
+- The build succeeds on JDK 26, but the service still runs on an older JDK because `PATH` or the service definition points to a different runtime.
+- Direct libraries support JDK 26, but a transitive dependency still calls a removed API.
+- A Maven compiler plugin or Gradle plugin is too old to understand the new JDK.
+- An APM agent or profiler is incompatible with the new bytecode/JVM.
+- The application depends on `sun.*`, `jdk.internal.*`, reflection into unopened packages, or `--add-opens` options that have existed for years.
+- The container has the right JDK version, but lacks modules, native libraries, CA certificates, or timezone configuration required by the application.
 
-Kiểm kê tạo ra đường cơ sở để so sánh trước/sau. Không chỉ ghi “Java 26”; cần ghi vendor, full build, runtime image, toolchain, dependency graph, plugin version và các JVM options thực tế.
+An inventory establishes a baseline for before/after comparison. Do not simply record "Java 26"; record the vendor, full build, runtime image, toolchain, dependency graph, plugin versions, and actual JVM options.
 
-## 2. Chốt phạm vi và phiên bản đích
+## 2. Lock down scope and target version
 
-Trước khi thu thập dữ liệu, xác định các ứng dụng, service, batch job, worker, migration tool và môi trường nằm trong đợt nâng cấp. Một repository có thể chứa nhiều module chạy trên các JDK khác nhau.
+Before collecting data, identify the applications, services, batch jobs, workers, migration tools, and environments included in the upgrade. A single repository may contain multiple modules running on different JDKs.
 
-Tạo phạm vi rõ ràng:
+Define a clear scope:
 
-| Phạm vi | Cần xác định |
+| Scope | What to identify |
 |---|---|
-| Ứng dụng | Tên service, entry point, module/repository và chủ sở hữu |
-| Môi trường | Local, CI, test, staging, production, container hoặc máy ảo |
-| Build | JDK dùng để chạy Maven/Gradle và JDK compiler toolchain |
-| Runtime | JDK thực tế của từng tiến trình đang chạy |
-| Target | JDK/vendor/build sẽ được kiểm thử và triển khai |
-| Packaging | JAR, WAR, application server, jlink image, jpackage hoặc container |
-| Ngoại vi | Database, message broker, HTTP service, HSM, native library và hệ điều hành |
+| Application | Service name, entry point, module/repository, and owner |
+| Environment | Local, CI, test, staging, production, container, or VM |
+| Build | JDK used to run Maven/Gradle and the JDK compiler toolchain |
+| Runtime | Actual JDK of each running process |
+| Target | JDK/vendor/build to be tested and deployed |
+| Packaging | JAR, WAR, application server, `jlink` image, `jpackage`, or container |
+| External systems | Database, message broker, HTTP service, HSM, native library, and operating system |
 
-Phân biệt ba lựa chọn thường bị gộp làm một:
+Distinguish three choices that are often conflated:
 
-1. **Build JDK:** chạy Maven/Gradle và compiler.
-2. **Compile target:** mức Java API và bytecode mà ứng dụng yêu cầu.
-3. **Runtime JDK:** JDK thực sự chạy ứng dụng ở môi trường triển khai.
+1. **Build JDK:** runs Maven/Gradle and the compiler.
+2. **Compile target:** the Java API level and bytecode version required by the application.
+3. **Runtime JDK:** the JDK that actually runs the application in the deployment environment.
 
-Chúng có thể khác nhau. Ví dụ, build bằng JDK 26 với --release 25 vẫn tạo ứng dụng nhắm tới Java 25; runtime JDK 26 có thể chạy bytecode đó. Ngược lại, biên dịch bằng JDK 26 và dùng API chỉ có từ Java 26 thì runtime Java 25 không thể chạy ứng dụng đó.
+These can differ. For example, building with JDK 26 using `--release 25` still produces an application targeting Java 25; a JDK 26 runtime can run that bytecode. Conversely, compiling with JDK 26 and using an API introduced in Java 26 means a Java 25 runtime cannot run that application.
 
-## 3. Kiểm kê JDK, JVM và môi trường hệ điều hành
+## 3. Inventorying JDK, JVM, and OS environment
 
-### 3.1. Kiểm tra JDK được tìm thấy qua PATH
+### 3.1. Check the JDK found via PATH
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-Command java -All
@@ -88,7 +88,7 @@ java -XshowSettings:properties -version
 java --list-modules
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 command -v java
@@ -100,25 +100,25 @@ java -XshowSettings:properties -version
 java --list-modules
 ~~~
 
-Ghi nhận ít nhất:
+Record at least:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| java.version | Phiên bản Java runtime |
-| java.runtime.version | Full runtime version/build string |
-| java.vendor | Nhà cung cấp JDK |
-| java.vm.name | Tên implementation JVM |
-| java.vm.version | Phiên bản VM |
-| java.home | Thư mục runtime thực tế |
-| os.name, os.version | Hệ điều hành |
-| os.arch | Kiến trúc CPU |
-| file.encoding | Charset mặc định |
-| user.timezone | Timezone hiệu lực nếu được thiết lập |
-| java.class.path | Classpath mà process nhận được |
+| `java.version` | Java runtime version |
+| `java.runtime.version` | Full runtime version/build string |
+| `java.vendor` | JDK vendor |
+| `java.vm.name` | JVM implementation name |
+| `java.vm.version` | VM version |
+| `java.home` | Actual runtime directory |
+| `os.name`, `os.version` | Operating system |
+| `os.arch` | CPU architecture |
+| `file.encoding` | Default charset |
+| `user.timezone` | Effective timezone if set |
+| `java.class.path` | Classpath received by the process |
 
-Get-Command, where.exe hoặc command -v chỉ cho biết executable tìm thấy trong shell hiện tại. Nó không chứng minh service đang chạy dùng cùng executable. Service manager, IDE, container entrypoint, CI runner hoặc wrapper script có thể đặt JAVA_HOME và PATH khác.
+`Get-Command`, `where.exe`, or `command -v` only tells you which executable is found in the current shell. It does not prove the running service uses the same executable. A service manager, IDE, container entrypoint, CI runner, or wrapper script may set a different `JAVA_HOME` and `PATH`.
 
-### 3.2. Kiểm tra JDK của build tool
+### 3.2. Check the build tool's JDK
 
 Maven:
 
@@ -132,22 +132,22 @@ Gradle:
 .\gradlew.bat --version
 ~~~
 
-Lệnh trên cho biết JVM mà Maven hoặc Gradle launcher đang dùng. Build tool có thể tiếp tục chọn compiler toolchain riêng theo cấu hình dự án. Vì vậy, cần kiểm tra cả toolchain trong pom.xml, settings.xml, build.gradle và gradle.properties.
+The commands above show the JVM that the Maven or Gradle launcher is using. The build tool can still select a separate compiler toolchain based on project configuration. Therefore, also check the toolchain in `pom.xml`, `settings.xml`, `build.gradle`, and `gradle.properties`.
 
-Ghi lại:
+Record:
 
-- JDK vendor và full version.
+- JDK vendor and full version.
 - Maven/Gradle version.
-- Maven Wrapper hoặc Gradle Wrapper version.
-- Compiler toolchain và release target.
-- JDK được CI runner và IDE sử dụng.
-- JDK trong image triển khai.
+- Maven Wrapper or Gradle Wrapper version.
+- Compiler toolchain and release target.
+- JDK used by CI runners and IDEs.
+- JDK in the deployment image.
 
-Không kết luận build tương thích chỉ vì java --version trong terminal trả về 26.
+Do not conclude that the build is compatible just because `java --version` in the terminal returns 26.
 
-### 3.3. Kiểm tra tiến trình đang chạy
+### 3.3. Inspect running processes
 
-Dùng công cụ JDK cùng máy với JVM đích:
+Use the JDK tools on the same machine as the target JVM:
 
 ~~~powershell
 jcmd -l
@@ -158,32 +158,32 @@ jcmd <pid> VM.system_properties
 jcmd <pid> VM.info
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Lệnh | Dữ liệu thu được |
+| Command | Data collected |
 |---|---|
-| jcmd -l | Các JVM process mà công cụ có thể nhìn thấy |
-| VM.version | Runtime/VM version của process |
-| VM.command_line | Main class/JAR và command-line arguments |
-| VM.flags -all | Các VM flags và giá trị hiện tại |
-| VM.system_properties | System properties của process |
-| VM.info | Thông tin môi trường và trạng thái JVM |
+| `jcmd -l` | JVM processes visible to the tool |
+| `VM.version` | Runtime/VM version of the process |
+| `VM.command_line` | Main class/JAR and command-line arguments |
+| `VM.flags -all` | VM flags and their current values |
+| `VM.system_properties` | System properties of the process |
+| `VM.info` | Environment information and JVM state |
 
-Chạy jcmd trên cùng máy với JVM và bằng effective user/group phù hợp với process. Trong container riêng, chạy công cụ trong đúng container hoặc dùng cách quản trị được nền tảng hỗ trợ; jcmd -l trên host có thể không liệt kê process nằm trong một Docker namespace riêng.
+Run `jcmd` on the same machine as the JVM and with an effective user/group matching the process. Inside a separate container, run the tool inside that exact container or use the management approach supported by the platform; `jcmd -l` on the host may not list processes inside an isolated Docker namespace.
 
-Các kết quả VM.command_line và VM.system_properties có thể chứa password, token, URL có credential, đường dẫn nội bộ hoặc thông tin nhạy cảm. Chỉ lưu bản đã rà soát và che giá trị bí mật trước khi đưa vào ticket, artifact CI hoặc tài liệu chia sẻ.
+Outputs from `VM.command_line` and `VM.system_properties` may contain passwords, tokens, URLs with credentials, internal paths, or sensitive information. Only store reviewed outputs and redact secret values before placing them into tickets, CI artifacts, or shared documents.
 
-### 3.4. Kiểm tra runtime image và module
+### 3.4. Inspect runtime images and modules
 
-Với runtime image chuẩn:
+For a standard runtime image:
 
 ~~~powershell
 java --list-modules
 ~~~
 
-Nếu ứng dụng được đóng gói bằng jlink, kiểm tra danh sách module thực tế trong image đó, không suy ra từ JDK đầy đủ ở máy build. Có thể dùng jdeps --print-module-deps để tìm module cần thiết từ bytecode và dependency đã cung cấp.
+If the application is packaged with `jlink`, inspect the actual module list inside that image rather than inferring it from the full JDK on the build machine. You can use `jdeps --print-module-deps` to find required modules from the provided bytecode and dependencies.
 
-Với JAR/module:
+For a JAR/module:
 
 ~~~powershell
 jar --describe-module --file .\app.jar
@@ -191,26 +191,26 @@ jdeps --multi-release 26 --list-deps .\app.jar
 jdeps --multi-release 26 --print-module-deps .\app.jar
 ~~~
 
-Một JAR không có module descriptor có thể trở thành automatic module khi đặt trên module path. Ghi nhận module name, automatic module name, multi-release entries và các requires, uses, provides nếu có. Không chỉ nhìn tên file JAR để xác định module.
+A JAR without a module descriptor can become an automatic module when placed on the module path. Record the module name, automatic module name, multi-release entries, and any `requires`, `uses`, and `provides` if present. Do not determine module identity solely by looking at the JAR filename.
 
-## 4. Kiểm kê dependency trực tiếp và bắc cầu
+## 4. Inventorying direct and transitive dependencies
 
-Dependency inventory phải phản ánh dependency đã được resolve, không chỉ danh sách khai báo. Một thư viện có thể xuất hiện do framework, BOM, plugin hoặc dependency bắc cầu; phiên bản thực tế có thể khác phiên bản người viết build file tưởng rằng đang dùng.
+The dependency inventory must reflect resolved dependencies, not just the declared list. A library may appear via a framework, BOM, plugin, or transitive dependency; the actual version may differ from what the build file author thought was being used.
 
-Mỗi dependency cần có các trường:
+Each dependency should include the following fields:
 
-- Group/artifact/name và version đã resolve.
-- Scope/configuration: compile, runtime, test, provided hoặc tương đương.
-- Nguồn khai báo: module, BOM, version catalog, parent build hoặc plugin.
-- Quan hệ direct/transitive.
-- Module name và multi-release JAR nếu có.
-- Native component hoặc service provider đi kèm.
-- Trạng thái hỗ trợ JDK 26 theo tài liệu nhà cung cấp.
-- Lỗ hổng bảo mật, license và người chịu trách nhiệm nâng cấp.
+- Group/artifact/name and resolved version.
+- Scope/configuration: compile, runtime, test, provided, or equivalent.
+- Declaration source: module, BOM, version catalog, parent build, or plugin.
+- Direct/transitive relationship.
+- Module name and multi-release JAR status if applicable.
+- Included native components or service providers.
+- JDK 26 support status according to vendor documentation.
+- Security vulnerabilities, license, and owner responsible for upgrading.
 
 ### 4.1. Maven
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~powershell
 mvn -version
@@ -220,22 +220,22 @@ mvn dependency:tree -Dverbose
 mvn dependency:resolve-plugins
 ~~~
 
-Dùng kết quả để kiểm tra:
+Use the output to check:
 
-- Dependency trực tiếp và bắc cầu đã resolve.
-- Phiên bản được chọn sau dependency mediation.
-- BOM và dependencyManagement.
-- Plugin build, plugin reporting và dependency của plugin.
-- Profile kích hoạt theo môi trường.
-- Parent POM và cấu hình compiler/surefire/failsafe.
+- Resolved direct and transitive dependencies.
+- Versions selected after dependency mediation.
+- BOMs and `dependencyManagement`.
+- Build plugins, reporting plugins, and plugin dependencies.
+- Profiles activated by environment.
+- Parent POM and compiler/surefire/failsafe configuration.
 
-dependency:tree tập trung vào dependency của project. dependency:resolve-plugins giúp kiểm kê plugin và dependency của plugin. Để kiểm tra plugin khai báo, hãy đọc effective POM, bao gồm build/plugins, pluginManagement, reporting và các extension. Cũng kiểm tra .mvn/extensions.xml, Maven Wrapper, parent POM và settings/profile áp dụng từ môi trường build.
+`dependency:tree` focuses on project dependencies. `dependency:resolve-plugins` helps inventory plugins and plugin dependencies. To check declared plugins, read the effective POM, including `build/plugins`, `pluginManagement`, `reporting`, and extensions. Also check `.mvn/extensions.xml`, Maven Wrapper, parent POMs, and settings/profiles applied from the build environment.
 
-Không chỉ kiểm tra POM con. Một plugin hoặc version có thể được kế thừa từ parent POM hoặc profile; một extension có thể thay đổi hành vi Maven trước khi project model được xử lý.
+Do not inspect only the child POM. A plugin or version may be inherited from a parent POM or profile; an extension can alter Maven behavior before the project model is processed.
 
 ### 4.2. Gradle
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~powershell
 .\gradlew.bat --version
@@ -246,56 +246,56 @@ Các lệnh hữu ích:
 .\gradlew.bat buildEnvironment
 ~~~
 
-Thay :app bằng project path thật. Dùng dependencyInsight để xác định vì sao một version được chọn, ví dụ do constraint, conflict resolution, platform/BOM hoặc dependency bắc cầu.
+Replace `:app` with the actual project path. Use `dependencyInsight` to determine why a version was selected, such as via constraint, conflict resolution, platform/BOM, or transitive dependency.
 
-Kiểm tra các vị trí sau:
+Check the following locations:
 
-- Khối plugins {} trong build.gradle/build.gradle.kts.
-- pluginManagement {} và plugins {} trong settings.gradle/settings.gradle.kts.
-- buildscript { dependencies { classpath(...) } }.
-- buildSrc, included builds và convention plugins.
-- Version catalogs như gradle/libs.versions.toml.
-- Gradle Wrapper và các file gradle.properties.
-- Init scripts trong môi trường CI hoặc máy build.
-- Annotation processor và compiler plugin configurations.
+- The `plugins {}` block in `build.gradle`/`build.gradle.kts`.
+- `pluginManagement {}` and `plugins {}` in `settings.gradle`/`settings.gradle.kts`.
+- `buildscript { dependencies { classpath(...) } }`.
+- `buildSrc`, included builds, and convention plugins.
+- Version catalogs such as `gradle/libs.versions.toml`.
+- Gradle Wrapper and `gradle.properties` files.
+- Init scripts in CI environments or build machines.
+- Annotation processor and compiler plugin configurations.
 
-buildEnvironment cho biết buildscript classpath; nó không thay thế việc kiểm tra plugin DSL và plugin resolution trong settings. Cần ghi cả repository plugin, version và cơ chế quản lý version.
+`buildEnvironment` shows the buildscript classpath; it does not replace checking the plugin DSL and plugin resolution in `settings`. Record plugin repositories, versions, and version management mechanisms as well.
 
-### 4.3. Nhóm thư viện cần kiểm tra riêng
+### 4.3. Library categories requiring dedicated review
 
-| Nhóm | Ví dụ thành phần cần kiểm kê | Rủi ro khi đổi JDK |
+| Category | Example components to inventory | Risks when changing JDK |
 |---|---|---|
-| Framework ứng dụng | Web framework, dependency injection, ORM | Reflection, proxy, bytecode generation, module access |
-| Logging/observability | Logging API/backend, bridge, tracing, APM | Agent instrumentation, classloader và module access |
-| HTTP/network | HTTP client, Netty, native transport | TLS, ALPN, native library và protocol |
-| Database | JDBC driver, connection pool, ORM | Driver compatibility, TLS, LOB, module loading |
+| Application frameworks | Web framework, dependency injection, ORM | Reflection, proxies, bytecode generation, module access |
+| Logging/observability | Logging API/backend, bridges, tracing, APM | Agent instrumentation, classloader, and module access |
+| HTTP/network | HTTP client, Netty, native transport | TLS, ALPN, native libraries, and protocols |
+| Database | JDBC driver, connection pool, ORM | Driver compatibility, TLS, LOBs, module loading |
 | Serialization | JSON, XML, Avro, Protobuf | Reflection, annotation processing, generated code |
-| Security/crypto | Provider, PKCS#11, HSM integration | Algorithm policy, provider, native library, key format |
-| Messaging | Kafka/RabbitMQ client, JMS | TLS, serialization và dependency bắc cầu |
-| Testing | JUnit, Mockito, test engine, coverage | Agent, instrumentation và module access |
-| Build/compiler | Compiler plugin, annotation processor, Kotlin/Scala plugin | JDK toolchain, bytecode target, compiler internals |
-| Native integration | JNI/JNA, compression, image, database native client | OS, CPU architecture, ABI và shared library |
+| Security/crypto | Providers, PKCS#11, HSM integration | Algorithm policy, providers, native libraries, key formats |
+| Messaging | Kafka/RabbitMQ client, JMS | TLS, serialization, and transitive dependencies |
+| Testing | JUnit, Mockito, test engines, coverage | Agents, instrumentation, and module access |
+| Build/compiler | Compiler plugins, annotation processors, Kotlin/Scala plugins | JDK toolchain, bytecode target, compiler internals |
+| Native integration | JNI/JNA, compression, image, database native clients | OS, CPU architecture, ABI, and shared libraries |
 
-Đối với từng thư viện quan trọng, tra tài liệu hỗ trợ của đúng phiên bản và kiểm thử trên đúng JDK vendor/build. Câu “hỗ trợ Java 17+” không luôn chứng minh tương thích với mọi thay đổi ở Java 26, đặc biệt với agent, framework sử dụng reflection sâu hoặc thư viện có native code.
+For each critical library, check the support documentation for that exact version and test on the exact JDK vendor/build. A statement like "supports Java 17+" does not always prove compatibility with every change in Java 26, especially for agents, frameworks using deep reflection, or libraries with native code.
 
-## 5. Kiểm kê build plugin, annotation processor và runtime plugin
+## 5. Inventorying build plugins, annotation processors, and runtime plugins
 
-Từ “plugin” có thể chỉ nhiều cơ chế khác nhau. Hãy chia nhóm để tránh bỏ sót:
+The word "plugin" can refer to several different mechanisms. Group them to avoid missing anything:
 
-| Nhóm | Thời điểm hoạt động | Ví dụ vị trí cần kiểm tra |
+| Group | When active | Example locations to check |
 |---|---|---|
-| Maven/Gradle build plugin | Trong build | pom.xml, build.gradle, settings, parent POM |
-| Compiler plugin | Khi biên dịch | Compiler plugin config, Kotlin/Scala compiler |
-| Annotation processor | Khi biên dịch | annotationProcessor, annotationProcessorPaths, processor path |
-| Test plugin/engine | Khi test | Surefire/Failsafe, JUnit Platform engine, test runtime |
-| Java agent | Khi JVM khởi động/chạy | -javaagent, manifest Premain-Class, Agent-Class |
-| Native agent | Khi JVM khởi động | -agentlib, -agentpath |
-| Runtime plugin | Khi ứng dụng chạy | SPI, ServiceLoader, module provides/uses, thư mục plugin |
-| IDE plugin | Trên máy phát triển | IDE extension, compiler integration, formatter |
+| Maven/Gradle build plugin | During build | `pom.xml`, `build.gradle`, settings, parent POM |
+| Compiler plugin | During compilation | Compiler plugin config, Kotlin/Scala compiler |
+| Annotation processor | During compilation | `annotationProcessor`, `annotationProcessorPaths`, processor path |
+| Test plugin/engine | During testing | Surefire/Failsafe, JUnit Platform engine, test runtime |
+| Java agent | At JVM startup/runtime | `-javaagent`, manifest `Premain-Class`, `Agent-Class` |
+| Native agent | At JVM startup | `-agentlib`, `-agentpath` |
+| Runtime plugin | At application runtime | SPI, `ServiceLoader`, module `provides`/`uses`, plugin directories |
+| IDE plugin | On developer machines | IDE extensions, compiler integration, formatters |
 
-### 5.1. Java agent và native agent
+### 5.1. Java agents and native agents
 
-Tìm các tham số:
+Look for the following parameters:
 
 ~~~text
 -javaagent:<path>[=<options>]
@@ -303,154 +303,154 @@ Tìm các tham số:
 -agentpath:<path>[=<options>]
 ~~~
 
-Các agent thường gặp gồm APM, tracing, profiler, coverage, security instrumentation và bytecode enhancement. Ghi lại tên, version, checksum, nguồn tải, cách cấu hình, thứ tự nạp và môi trường nào bật agent.
+Common agents include APM, tracing, profilers, coverage, security instrumentation, and bytecode enhancement. Record the name, version, checksum, download source, configuration method, load order, and which environments enable the agent.
 
-Agent có thể biến đổi bytecode hoặc phụ thuộc API nội bộ của JVM. Một ứng dụng khởi chạy thành công khi không có agent chưa đủ để xác nhận production tương thích nếu production luôn bật agent.
+Agents can transform bytecode or depend on internal JVM APIs. An application starting successfully without an agent is not enough to confirm production compatibility if production always enables the agent.
 
-### 5.2. Annotation processor và compiler extension
+### 5.2. Annotation processors and compiler extensions
 
-Annotation processor chạy trong quá trình compile, có thể sinh source/class hoặc kiểm tra code. Ghi lại:
+Annotation processors run during compilation and may generate source/classes or check code. Record:
 
-- Tên và version processor.
-- Compiler JDK được dùng.
-- Processor path và thứ tự xử lý nếu có.
-- Generated sources có được commit hay tạo lại trong build.
-- Plugin compiler và cấu hình incremental compilation.
-- Processor có phụ thuộc com.sun.tools.javac.* hoặc API nội bộ hay không.
+- Processor name and version.
+- Compiler JDK used.
+- Processor path and processing order if applicable.
+- Whether generated sources are committed or regenerated during build.
+- Compiler plugins and incremental compilation settings.
+- Whether the processor depends on `com.sun.tools.javac.*` or internal APIs.
 
-Không nhầm annotation processor với dependency runtime. Một processor có thể không được đóng gói trong ứng dụng nhưng vẫn là thành phần bắt buộc để build tái lập được.
+Do not confuse annotation processors with runtime dependencies. A processor might not be packaged into the application yet still be mandatory for a reproducible build.
 
-### 5.3. Runtime plugin và Java SPI
+### 5.3. Runtime plugins and Java SPI
 
-Ứng dụng có thể nạp provider qua ServiceLoader, META-INF/services, module descriptor uses/provides, classloader tùy chỉnh hoặc thư mục plugin. Hãy kiểm tra:
+An application may load providers via `ServiceLoader`, `META-INF/services`, module descriptor `uses`/`provides`, custom classloaders, or a plugin directory. Check:
 
-- Service interface và implementation provider.
-- Module nào khai báo uses/provides.
-- JAR nào chứa META-INF/services.
-- Quy tắc classloader và thứ tự nạp.
-- Cấu hình bật/tắt plugin theo môi trường.
-- Plugin có nạp native library hoặc reflection vào package nội bộ không.
+- Service interfaces and provider implementations.
+- Which modules declare `uses`/`provides`.
+- Which JARs contain `META-INF/services`.
+- Classloader rules and load order.
+- Configuration enabling/disabling plugins per environment.
+- Whether plugins load native libraries or use reflection into internal packages.
 
-Nếu plugin được tải động từ thư mục ngoài artifact chính, phải kiểm kê cả nội dung thư mục đó, version và checksum. Chỉ ghi dependency trong pom.xml/build.gradle sẽ bỏ sót nhóm plugin này.
+If plugins are loaded dynamically from a directory outside the main artifact, you must inventory that directory's contents, versions, and checksums as well. Recording only dependencies in `pom.xml`/`build.gradle` will miss this group of plugins.
 
-## 6. Kiểm tra phụ thuộc JDK internal API và API đã deprecated
+## 6. Checking JDK internal API and deprecated API dependencies
 
-### 6.1. Dùng jdeps để tìm internal API
+### 6.1. Using jdeps to find internal APIs
 
-jdeps phân tích dependency ở mức package/class. Ví dụ:
+`jdeps` analyzes dependencies at the package/class level. For example:
 
 ~~~powershell
 jdeps --multi-release 26 --jdk-internals --recursive --class-path "lib/*" .\target\app.jar
 ~~~
 
---jdk-internals tìm dependency tới API nội bộ JDK. --multi-release 26 chọn view phù hợp khi phân tích multi-release JAR. Cung cấp classpath/module path đủ để phân giải dependency; nếu thiếu thư viện, kết quả có thể báo missing dependencies.
+`--jdk-internals` finds dependencies on JDK internal APIs. `--multi-release 26` selects the appropriate view when analyzing multi-release JARs. Provide a complete classpath/module path to resolve dependencies; if libraries are missing, the output may report missing dependencies.
 
-Có thể xem module dependencies:
+You can view module dependencies:
 
 ~~~powershell
 jdeps --multi-release 26 --list-deps .\target\app.jar
 jdeps --multi-release 26 --print-module-deps .\target\app.jar
 ~~~
 
---print-module-deps hữu ích khi chuẩn bị custom runtime image bằng jlink.
+`--print-module-deps` is useful when preparing a custom runtime image with `jlink`.
 
-Giới hạn của jdeps:
+Limitations of `jdeps`:
 
-- Phân tích tĩnh bytecode, không thực thi mọi nhánh.
-- Có thể không phát hiện tên class/method được tạo động qua reflection.
-- Không thay thế kiểm thử runtime, JNI/native analysis hoặc kiểm tra plugin được tải từ ngoài.
-- Cần phân tích cả JAR của ứng dụng và các thư viện quan trọng, không chỉ một JAR đầu ra.
+- Static bytecode analysis; it does not execute every branch.
+- May not detect class/method names constructed dynamically via reflection.
+- Does not replace runtime testing, JNI/native analysis, or inspecting externally loaded plugins.
+- Must analyze both the application JAR and key libraries, not just a single output JAR.
 
-Nếu phát hiện sun.*, jdk.internal.* hoặc package nội bộ khác, ưu tiên thay bằng API Java SE được hỗ trợ hoặc nâng thư viện sở hữu dependency. Các tùy chọn --add-exports và --add-opens có thể là giải pháp chuyển tiếp trong trường hợp có lý do kỹ thuật, nhưng cần ghi rõ package, module, caller, chủ sở hữu và thời hạn loại bỏ. Không biến danh sách mở package thành cấu hình mặc định lâu dài.
+If `sun.*`, `jdk.internal.*`, or other internal packages are found, prioritize replacing them with supported Java SE APIs or upgrading the library that owns the dependency. `--add-exports` and `--add-opens` can serve as transitional workarounds when technically justified, but document the package, module, caller, owner, and removal deadline. Do not turn package-opening lists into a permanent default configuration.
 
-### 6.2. Dùng jdeprscan để tìm Java SE API deprecated
+### 6.2. Using jdeprscan to find deprecated Java SE APIs
 
-Ví dụ:
+For example:
 
 ~~~powershell
 jdeprscan --for-removal .\target\app.jar
 jdeprscan --class-path "lib/*" --for-removal .\target\app.jar
 ~~~
 
-jdeprscan quét việc sử dụng API deprecated thuộc Java SE. Nó không báo API deprecated của thư viện bên thứ ba. Khi quét JAR có dependency, cung cấp classpath phù hợp để công cụ phân giải class.
+`jdeprscan` scans for usage of deprecated Java SE APIs. It does not report deprecated APIs from third-party libraries. When scanning JARs with dependencies, provide the appropriate classpath so the tool can resolve classes.
 
-Để xem cú pháp được JDK đang dùng hỗ trợ:
+To check syntax supported by the JDK in use:
 
 ~~~powershell
 jdeprscan --help
 ~~~
 
-Lưu ý --release của jdeprscan dùng để so sánh các bộ API lịch sử được công cụ hỗ trợ; không tự thêm --release 26 vào lệnh quét nếu help của bản JDK hiện tại không liệt kê giá trị đó. Khi cần kiểm tra API bị loại bỏ trong JDK 26, đối chiếu Migration Guide và Removed APIs của đúng release, sau đó quét artifact bằng công cụ tương thích.
+Note that `--release` in `jdeprscan` compares historical API sets supported by the tool; do not blindly add `--release 26` to a scan command if the current JDK's help output does not list that value. When checking APIs removed in JDK 26, cross-reference the Migration Guide and Removed APIs of the exact release, then scan the artifact with a compatible tool.
 
-### 6.3. Các thay đổi cần đưa vào checklist JDK 26
+### 6.3. Changes to include in the JDK 26 checklist
 
-JDK 26 đã loại bỏ một số API cũ. Ví dụ đáng chú ý:
+JDK 26 removed several legacy APIs. Notable examples include:
 
-- Package java.applet, bao gồm Applet và các kiểu liên quan.
-- javax.swing.JApplet.
-- java.lang.Thread.stop().
-- Một số method cũ liên quan TTL/multicast socket và finalization.
+- The `java.applet` package, including `Applet` and related types.
+- `javax.swing.JApplet`.
+- `java.lang.Thread.stop()`.
+- Several legacy methods related to multicast socket TTL and finalization.
 
-Danh sách đầy đủ nằm trong phần Removed APIs của Oracle JDK 26 Migration Guide. Không dựa vào ví dụ trong bài để thay thế danh sách chính thức; hãy kiểm tra toàn bộ API mà ứng dụng và dependency sử dụng.
+The complete list is in the Removed APIs section of the Oracle JDK 26 Migration Guide. Do not rely on examples in this lesson as a substitute for the official list; check all APIs used by the application and its dependencies.
 
-Ngoài API bị loại bỏ, hãy kiểm tra API deprecated for removal, các API thay đổi hành vi và các tùy chọn JVM đã obsolete. Một chương trình có thể biên dịch nhưng vẫn thất bại khi reflection, class loading hoặc đường chạy ít được test được kích hoạt.
+In addition to removed APIs, check APIs deprecated for removal, APIs with behavioral changes, and obsolete JVM options. A program may compile yet still fail when reflection, class loading, or rarely tested execution paths are triggered.
 
-## 7. Kiểm kê toàn bộ cấu hình JVM
+## 7. Inventorying all JVM configurations
 
-Không phải mọi JVM option đều nằm trong command line mà developer nhìn thấy. Nguồn cấu hình có thể gồm:
+Not every JVM option is on the command line that developers look at. Configuration sources may include:
 
-- Command line của service hoặc container entrypoint.
-- Biến môi trường JDK_JAVA_OPTIONS và JAVA_TOOL_OPTIONS.
-- Script khởi động, systemd, Windows service wrapper hoặc application server.
-- Dockerfile, Compose, Kubernetes Deployment/StatefulSet, Helm chart.
-- File cấu hình JVM options do nền tảng triển khai nạp.
-- Application properties và system properties truyền bằng -D.
-- Security properties trong JDK.
-- Runtime management thay đổi một số flag qua diagnostic command.
+- Service command line or container entrypoint.
+- `JDK_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS` environment variables.
+- Startup scripts, systemd units, Windows service wrappers, or application servers.
+- Dockerfiles, Compose files, Kubernetes Deployments/StatefulSets, and Helm charts.
+- JVM options config files loaded by the deployment platform.
+- Application properties and system properties passed via `-D`.
+- Security properties inside the JDK.
+- Runtime management changing certain flags via diagnostic commands.
 
-JAVA_OPTS thường là biến do script hoặc build/deploy wrapper tự quy ước; Java launcher không tự đọc biến này như một biến chuẩn. Phải kiểm tra script thực tế để biết nó được truyền vào lệnh java hay không.
+`JAVA_OPTS` is typically a convention defined by scripts or build/deploy wrappers; the Java launcher does not read this variable automatically as a standard variable. You must inspect the actual script to see whether it is passed into the `java` command.
 
-### 7.1. Nhóm JVM options cần ghi nhận
+### 7.1. Categories of JVM options to record
 
-| Nhóm | Ví dụ | Câu hỏi cần trả lời |
+| Category | Examples | Questions to answer |
 |---|---|---|
-| Heap | -Xms, -Xmx, -XX:MaxRAMPercentage | Giới hạn heap có phù hợp container memory không? |
-| Garbage collector | -XX:+UseG1GC, -XX:+UseZGC | Collector nào được chọn và có chủ đích không? |
-| Thread/stack | -Xss, giới hạn thread | Native memory và số thread có phù hợp không? |
-| JIT/compiler | -XX:TieredCompilation, compiler directives | Có override mặc định hoặc dùng flag không còn hỗ trợ không? |
-| Module/access | --add-modules, --add-opens, --add-exports | Module/package nào đang được mở và vì sao? |
-| Preview/incubator | --enable-preview, --add-modules jdk.incubator.* | Có phụ thuộc API chưa ổn định không? |
-| Agent | -javaagent, -agentlib, -agentpath | Agent nào instrument process? |
-| Logging/diagnostics | -Xlog, JFR, heap dump options | Log và dump được ghi ở đâu, dung lượng/retention ra sao? |
-| Security | Truststore, keystore, provider và security properties | TLS/crypto có cùng cấu hình ở mọi môi trường không? |
-| Locale/time | -Duser.language, -Duser.country, -Duser.timezone | Format ngày, số, tiền tệ và timezone có nhất quán không? |
-| Encoding | -Dfile.encoding và cấu hình giao thức | Các hệ thống trao đổi dữ liệu có dùng cùng encoding không? |
+| Heap | `-Xms`, `-Xmx`, `-XX:MaxRAMPercentage` | Are heap limits appropriate for container memory? |
+| Garbage collector | `-XX:+UseG1GC`, `-XX:+UseZGC` | Which collector is selected and is it intentional? |
+| Thread/stack | `-Xss`, thread limits | Are native memory and thread counts appropriate? |
+| JIT/compiler | `-XX:TieredCompilation`, compiler directives | Are defaults overridden or unsupported flags used? |
+| Module/access | `--add-modules`, `--add-opens`, `--add-exports` | Which modules/packages are opened and why? |
+| Preview/incubator | `--enable-preview`, `--add-modules jdk.incubator.*` | Is there a dependency on unstable APIs? |
+| Agent | `-javaagent`, `-agentlib`, `-agentpath` | Which agents instrument the process? |
+| Logging/diagnostics | `-Xlog`, JFR, heap dump options | Where are logs and dumps written, and what are size/retention limits? |
+| Security | Truststore, keystore, providers, and security properties | Are TLS/crypto configured identically across all environments? |
+| Locale/time | `-Duser.language`, `-Duser.country`, `-Duser.timezone` | Are date, number, currency formats, and timezones consistent? |
+| Encoding | `-Dfile.encoding` and protocol settings | Do exchanging systems use the same encoding? |
 
-Ghi cả giá trị cấu hình lẫn nguồn của giá trị. Một giá trị trong Dockerfile có thể bị ghi đè bởi Helm chart; một biến môi trường trong production có thể khác staging.
+Record both the configuration value and the source of that value. A value in a Dockerfile can be overridden by a Helm chart; an environment variable in production may differ from staging.
 
-### 7.2. Thu thập VM flags
+### 7.2. Collecting VM flags
 
-Đối với process đang chạy:
+For a running process:
 
 ~~~powershell
 jcmd <pid> VM.flags -all
 jcmd <pid> VM.command_line
 ~~~
 
-Đối với một lần khởi động thử:
+For a test startup run:
 
 ~~~powershell
 java -XX:+PrintCommandLineFlags -version
 java -XX:+PrintFlagsFinal -version
 ~~~
 
-PrintCommandLineFlags giúp quan sát các flag JVM chọn theo ergonomics. PrintFlagsFinal hiển thị giá trị flag cuối cùng của lần khởi chạy kiểm tra. Các giá trị ergonomics phụ thuộc phần cứng, container limits và build JDK; không sao chép nguyên cấu hình từ máy phát triển sang production mà không đo lại.
+`PrintCommandLineFlags` helps observe flags selected by JVM ergonomics. `PrintFlagsFinal` displays the final flag values for that test launch. Ergonomic values depend on hardware, container limits, and the JDK build; do not copy configuration verbatim from a development machine to production without re-measuring.
 
-Khi nâng JDK, xem cảnh báo startup về VM options obsolete/unsupported. Nếu JVM không khởi động, kiểm tra option bị loại bỏ, GC option cũ, flag không còn tồn tại hoặc giá trị vượt phạm vi. Không giữ một flag chỉ vì nó từng xuất hiện trong cấu hình nhiều năm trước.
+When upgrading the JDK, watch startup warnings about obsolete/unsupported VM options. If the JVM fails to start, check for removed options, legacy GC options, nonexistent flags, or out-of-range values. Do not keep a flag merely because it appeared in configuration years ago.
 
-### 7.3. Các tùy chọn module access cần rà soát
+### 7.3. Module access options to review
 
-Tìm trong toàn bộ startup configuration:
+Search across all startup configurations:
 
 ~~~text
 --add-opens
@@ -461,292 +461,291 @@ Tìm trong toàn bộ startup configuration:
 --enable-preview
 ~~~
 
-Với từng option, ghi:
+For each option, record:
 
-- Module/package được tác động.
-- Module hoặc thư viện caller.
-- Lý do cần quyền truy cập.
-- Có thể nâng thư viện hoặc chuyển sang API public hay không.
-- Phiên bản nào dự kiến loại bỏ workaround.
-- Test nào chứng minh có thể bỏ option.
+- Affected module/package.
+- Calling module or library.
+- Reason access is needed.
+- Whether the library can be upgraded or switched to a public API.
+- Target version to remove the workaround.
+- Tests proving the option can be removed.
 
-Không dựa vào --illegal-access như cách mở toàn bộ package nội bộ. Đây là tùy chọn cũ đã obsolete/ignored trên các JDK hiện đại và không phải giải pháp tương thích cho JDK 26.
+Do not rely on `--illegal-access` as a way to open all internal packages. It is a legacy option that is obsolete/ignored on modern JDKs and is not a compatibility solution for JDK 26.
 
-## 8. Kiểm tra preview feature và incubator module
+## 8. Checking preview features and incubator modules
 
-Một bản inventory cần phân biệt API chính thức với API đang preview hoặc incubator. Việc code biên dịch được trên máy developer không chứng minh production runtime đã được cấu hình đúng.
+An inventory must distinguish official stable APIs from preview or incubator APIs. Code compiling on a developer's machine does not prove the production runtime is configured properly.
 
-### Ví dụ feature Java 26 cần ghi trong inventory
+### Example Java 26 features to record in the inventory
 
-| Feature | JEP | Trạng thái ở JDK 26 | Điều cần ghi nhận |
+| Feature | JEP | Status in JDK 26 | What to record |
 |---|---|---|---|
-| HTTP/3 cho HTTP Client | 517 | API chuẩn, không phải preview | Client implementation, protocol negotiation, proxy, TLS và server tương thích |
-| Primitive types trong pattern, instanceof và switch | 530 | Fourth Preview | Source set dùng feature, compiler/runtime flags và kế hoạch theo dõi JDK 27 |
-| Structured Concurrency | 525 | Sixth Preview | API preview, cancellation/error semantics và `--enable-preview` ở compile/runtime |
-| Vector API | 529 | Eleventh Incubator | Module `jdk.incubator.vector`, CPU architecture và fallback khi không có vector instruction phù hợp |
-| Lazy Constants | 526 | Second Preview | API preview, thời điểm khởi tạo và khả năng thay đổi giữa các release |
-| PEM Encodings of Cryptographic Objects | 524 | Second Preview | API preview, loại key/certificate và chính sách bảo mật |
-| AOT Object Caching with Any GC | 516 | Cải tiến HotSpot runtime | JDK build, GC, quy trình tạo cache và tính tương thích của artifact |
-| G1 giảm đồng bộ hóa | 522 | Cải tiến HotSpot runtime | Collector thực tế, workload và benchmark trước/sau |
+| HTTP/3 for the HTTP Client | 517 | Standard API, not preview | Client implementation, protocol negotiation, proxy, TLS, and compatible servers |
+| Primitive types in patterns, `instanceof`, and `switch` | 530 | Fourth Preview | Source sets using the feature, compiler/runtime flags, and tracking plan for JDK 27 |
+| Structured Concurrency | 525 | Sixth Preview | Preview API, cancellation/error semantics, and `--enable-preview` at compile/runtime |
+| Vector API | 529 | Eleventh Incubator | `jdk.incubator.vector` module, CPU architecture, and fallback when suitable vector instructions are absent |
+| Lazy Constants | 526 | Second Preview | Preview API, initialization timing, and potential changes across releases |
+| PEM Encodings of Cryptographic Objects | 524 | Second Preview | Preview API, key/certificate types, and security policy |
+| AOT Object Caching with Any GC | 516 | HotSpot runtime enhancement | JDK build, GC, cache creation process, and artifact compatibility |
+| G1 reduced synchronization | 522 | HotSpot runtime enhancement | Actual collector, workload, and before/after benchmarks |
 
-Trạng thái ở bảng là của JDK 26 GA. Không suy luận trạng thái ở JDK 27 từ bảng này; tra JEP/release notes của target runtime và biên dịch, kiểm thử lại theo release đó.
+The statuses in this table are for JDK 26 GA. Do not infer JDK 27 status from this table; check the JEPs/release notes of the target runtime and recompile and retest for that release.
 
-### Preview feature
+### Preview features
 
-Nếu code dùng preview feature của JDK 26:
+If code uses a JDK 26 preview feature:
 
-- Compile với --enable-preview --release 26.
-- Chạy bằng JDK 26 với --enable-preview.
-- Ghi nhận JEP, feature, source set và module sử dụng.
-- Xác định kế hoạch bỏ preview hoặc nâng cấp theo release tiếp theo.
+- Compile with `--enable-preview --release 26`.
+- Run on JDK 26 with `--enable-preview`.
+- Record the JEP, feature, source set, and module using it.
+- Define a plan to remove preview usage or upgrade with the next release.
 
-Preview feature có thể thay đổi hoặc bị loại bỏ giữa các release. Khi chuyển sang JDK 27, phải đọc trạng thái JEP ở JDK 27 và biên dịch/test lại theo release mới. Không coi preview class file của JDK 26 là artifact dùng lâu dài cho các runtime tương lai.
+Preview features can change or be removed between releases. When moving to JDK 27, you must read the JEP status in JDK 27 and recompile/retest for the new release. Do not treat JDK 26 preview class files as long-term artifacts for future runtimes.
 
-### Incubator module
+### Incubator modules
 
-Incubator API có thể nằm trong module riêng và cần khai báo module khi compile/runtime. Ví dụ Vector API ở JDK 26 vẫn là incubator:
+Incubator APIs may reside in separate modules and require module declarations at compile/runtime. For example, the Vector API in JDK 26 remains an incubator:
 
 ~~~powershell
 javac --add-modules jdk.incubator.vector --release 26 App.java
 java --add-modules jdk.incubator.vector App
 ~~~
 
-Kiểm kê module incubator, tên module, JEP, flags và dependency cụ thể. Không đưa incubator API vào public contract hoặc thư viện dùng chung nếu chưa chấp nhận chi phí thay đổi API khi nâng JDK.
+Inventory incubator modules, module names, JEPs, flags, and specific dependencies. Do not expose incubator APIs in public contracts or shared libraries unless you accept the cost of API changes across JDK upgrades.
 
-### Mẫu ghi nhận
+### Recording template
 
-| Feature/API | JEP | Trạng thái ở target JDK | Module/flag | Người sở hữu | Kế hoạch |
+| Feature/API | JEP | Status in target JDK | Module/flag | Owner | Plan |
 |---|---|---|---|---|---|
-| API chuẩn | JEP nếu có | Final | Không cần preview | Team ứng dụng | Có thể dùng theo API contract |
-| Preview | JEP | Preview lần N | --enable-preview | Team ứng dụng | Đánh giá mỗi release |
-| Incubator | JEP | Incubator lần N | --add-modules ... | Team ứng dụng | Theo dõi thay đổi và giới hạn phạm vi |
+| Standard API | JEP if applicable | Final | No preview needed | Application team | Usable under API contract |
+| Preview | JEP | Nth Preview | `--enable-preview` | Application team | Evaluate each release |
+| Incubator | JEP | Nth Incubator | `--add-modules ...` | Application team | Track changes and limit scope |
 
-## 9. Kiểm kê native library, JNI và runtime dependency bên ngoài
+## 9. Inventorying native libraries, JNI, and external runtime dependencies
 
-Các thư viện native không được thể hiện đầy đủ trong Maven/Gradle dependency tree. Chúng có thể được tải bằng System.loadLibrary(), JNA, JNI, provider mật mã, Netty native transport, compression library hoặc thư viện do vendor cài trên máy.
+Native libraries are not fully represented in Maven/Gradle dependency trees. They may be loaded via `System.loadLibrary()`, JNA, JNI, cryptographic providers, Netty native transport, compression libraries, or vendor-installed host libraries.
 
-Ghi nhận:
+Record:
 
-- Tên file native (.dll, .so, .dylib) và version.
-- Nguồn đóng gói: trong JAR, trong container image hay cài trên host.
-- CPU architecture và ABI.
-- OS version, libc và các shared library phụ thuộc.
-- Cách xác định đường dẫn (java.library.path, biến môi trường, absolute path).
-- Quyền đọc/ghi và yêu cầu hệ thống.
-- Hỗ trợ của nhà cung cấp đối với JDK 26 và OS đích.
+- Native filenames (`.dll`, `.so`, `.dylib`) and versions.
+- Packaging source: inside a JAR, in a container image, or installed on the host.
+- CPU architecture and ABI.
+- OS version, libc, and dependent shared libraries.
+- Path resolution method (`java.library.path`, environment variables, absolute path).
+- Read/write permissions and system requirements.
+- Vendor support for JDK 26 and the target OS.
 
-Không giả định một native binary chạy được trên mọi JDK chỉ vì Java wrapper compile thành công. Đổi CPU architecture, base image hoặc libc có thể làm native component lỗi ngay khi load.
+Do not assume a native binary runs on every JDK merely because the Java wrapper compiles cleanly. Changing CPU architecture, base image, or libc can cause the native component to fail immediately on load.
 
-## 10. Kiểm kê container và cấu hình triển khai
+## 10. Inventorying containers and deployment configurations
 
-Nếu ứng dụng chạy trong container, runtime thật là JDK và hệ điều hành bên trong image. JDK trên host không đại diện cho JDK trong container.
+If the application runs in a container, the true runtime is the JDK and OS inside the image. The host JDK does not represent the JDK inside the container.
 
-Kiểm tra:
+Check:
 
-- Base image và immutable digest.
-- JDK distribution, vendor, full build và module list.
-- OS distribution/version, architecture, libc.
-- CA certificates, timezone database và locale packages.
-- Native libraries, fonts hoặc package hệ thống mà ứng dụng cần.
-- Container memory/CPU limits và JVM container awareness.
-- Entrypoint, command, environment variables và mounted configuration.
-- Read-only filesystem, user ID, file permissions và thư mục ghi heap dump/JFR/log.
-- Health check, graceful shutdown và signal handling.
-- Helm values, Kubernetes resource requests/limits và rollout strategy.
+- Base image and immutable digest.
+- JDK distribution, vendor, full build, and module list.
+- OS distribution/version, architecture, and libc.
+- CA certificates, timezone database, and locale packages.
+- Native libraries, fonts, or system packages required by the application.
+- Container memory/CPU limits and JVM container awareness.
+- Entrypoint, command, environment variables, and mounted configurations.
+- Read-only filesystem, user ID, file permissions, and directories for writing heap dumps/JFR/logs.
+- Health checks, graceful shutdown, and signal handling.
+- Helm values, Kubernetes resource requests/limits, and rollout strategy.
 
-Nếu dùng custom runtime image, kiểm tra module list và service provider được giữ lại. Image được tạo bằng jlink có thể thiếu module mà một plugin hoặc driver chỉ nạp động ở production.
+If using a custom runtime image, check the retained module list and service providers. An image built with `jlink` may lack modules that a plugin or driver only loads dynamically in production.
 
-Không lưu secret thật trong inventory. Chỉ ghi tên secret/config key, nguồn quản lý và người sở hữu.
+Do not store actual secrets in the inventory. Only record secret/config key names, management sources, and owners.
 
-## 11. Kiểm kê security provider, TLS và trust material
+## 11. Inventorying security providers, TLS, and trust material
 
-Runtime JDK mới có thể đi kèm thay đổi provider, thuật toán bị disabled, TLS protocol/cipher support, certificate validation hoặc truststore. Hãy ghi nhận:
+A new JDK runtime may bring changes to providers, disabled algorithms, TLS protocol/cipher support, certificate validation, or truststores. Record:
 
-- Security providers đã đăng ký và provider được ứng dụng chọn.
+- Registered security providers and providers selected by the application.
 - JDBC/HTTP client TLS configuration.
-- Truststore/keystore type, vị trí và cơ chế cấp phát.
-- CA certificates và chu kỳ cập nhật.
-- Custom provider, PKCS#11, HSM và native library.
-- Security properties được override.
-- Thuật toán/cipher/protocol được ứng dụng cấu hình tường minh.
-- Certificate chain, hostname verification và mutual TLS.
-- Cách xoay vòng key/certificate và cách triển khai secret.
+- Truststore/keystore type, location, and provisioning mechanism.
+- CA certificates and renewal cycle.
+- Custom providers, PKCS#11, HSM, and native libraries.
+- Overridden security properties.
+- Explicitly configured algorithms/ciphers/protocols in the application.
+- Certificate chains, hostname verification, and mutual TLS.
+- Key/certificate rotation procedures and secret deployment methods.
 
-Với Oracle JDK 26, kiểm tra thêm security property `jdk.crypto.disabledAlgorithms` ở tầng JCA/JCE. Phân biệt nó với `jdk.tls.disabledAlgorithms` (TLS/DTLS), `jdk.certpath.disabledAlgorithms` (kiểm tra certificate path) và `crypto.policy` (giới hạn độ mạnh/key size theo jurisdiction policy). Đây là các lớp chính sách khác nhau; provider hỗ trợ một thuật toán không đồng nghĩa runtime cho phép dùng thuật toán đó. Với JDK distribution khác, xác minh property và hành vi theo tài liệu của vendor.
+With Oracle JDK 26, also check the `jdk.crypto.disabledAlgorithms` security property at the JCA/JCE layer. Distinguish it from `jdk.tls.disabledAlgorithms` (TLS/DTLS), `jdk.certpath.disabledAlgorithms` (certificate path checking), and `crypto.policy` (strength/key size limits by jurisdiction policy). These are separate policy layers; a provider supporting an algorithm does not mean the runtime allows using that algorithm. For other JDK distributions, verify properties and behavior against vendor documentation.
 
-Kiểm tra các file security configuration được runtime sử dụng và mọi override qua system property. Không copy toàn bộ java.security từ JDK cũ sang JDK mới; file đó có thể bỏ lỡ property mới hoặc giữ lại cấu hình không còn phù hợp. Ưu tiên override tối thiểu và có lý do.
+Inspect the security configuration files used by the runtime and any overrides via system properties. Do not copy the entire `java.security` file from an old JDK to a new JDK; doing so may omit new properties or retain outdated configurations. Prefer minimal, justified overrides.
 
-Một kết nối TLS thành công trong staging chỉ có ý nghĩa nếu staging dùng cùng loại truststore, provider, certificate chain và security properties với production.
+A successful TLS connection in staging is only meaningful if staging uses the same truststore type, provider, certificate chain, and security properties as production.
 
-## 12. Kiểm tra compiler target và bytecode
+## 12. Checking compiler target and bytecode
 
-Compiler target cần được ghi riêng với runtime JDK. Với JDK 11 trở lên, ưu tiên --release thay vì ghép -source và -target, vì --release giới hạn cả ngôn ngữ, bytecode và Java SE API theo release đích.
+The compiler target should be recorded separately from the runtime JDK. For JDK 11 and later, prefer `--release` instead of combining `-source` and `-target`, because `--release` constrains the language, bytecode, and Java SE APIs to the target release.
 
-Ví dụ compile code nhắm Java 26:
+Example compiling code targeting Java 26:
 
 ~~~powershell
 javac --release 26 -d out .\src\Main.java
 ~~~
 
-Ví dụ build bằng JDK 26 nhưng vẫn nhắm Java 25:
+Example building with JDK 26 while still targeting Java 25:
 
 ~~~powershell
 javac --release 25 -d out .\src\Main.java
 ~~~
 
-Trong Maven, kiểm tra cấu hình compiler plugin và maven.compiler.release. Trong Gradle, kiểm tra Java toolchain và options.release. Ghi rõ cấu hình cho main, test, generated source, integration test và các module con.
+In Maven, check the compiler plugin configuration and `maven.compiler.release`. In Gradle, check the Java toolchain and `options.release`. Document settings explicitly for main, test, generated sources, integration tests, and submodules.
 
-Nếu cần xác định bytecode target của một class:
+If you need to check the bytecode target of a class:
 
 ~~~powershell
 javap -verbose -classpath .\target\classes example.Main
 ~~~
 
-Tìm major version trong output. Đối với multi-release JAR, kiểm tra cả base entries và các thư mục META-INF/versions/. Một JAR có thể chứa bytecode khác nhau cho các runtime khác nhau; phải phân tích với jdeps --multi-release phù hợp.
+Look for the major version in the output. For multi-release JARs, check both base entries and `META-INF/versions/` directories. A single JAR can contain different bytecode for different runtimes; analyze it with the appropriate `jdeps --multi-release` flag.
 
-## 13. Xác định rủi ro theo mức ưu tiên
+## 13. Prioritizing risks
 
-Không phải mọi khác biệt đều là blocker. Phân loại theo tác động và khả năng phát hiện:
+Not every difference is a blocker. Classify by impact and detectability:
 
-| Mức | Dấu hiệu | Hành động |
+| Level | Indicators | Action |
 |---|---|---|
-| Critical | API đã bị loại bỏ, JVM không khởi động, agent/native binary không load, security policy chặn chức năng thiết yếu | Phải xử lý trước khi triển khai |
-| High | JDK internal API, reflection phụ thuộc --add-opens, plugin chưa xác nhận hỗ trợ, dependency thiếu bản tương thích | Có kế hoạch nâng cấp và integration test |
-| Medium | Deprecated API, option obsolete, warning từ compiler/runtime, khác biệt locale/timezone | Sửa hoặc ghi nhận quyết định và test hồi quy |
-| Low | Công cụ phát triển hoặc IDE plugin không ảnh hưởng artifact/runtime | Cập nhật theo lịch công cụ |
+| Critical | Removed API, JVM fails to start, agent/native binary fails to load, security policy blocks essential function | Must resolve before deployment |
+| High | JDK internal API, reflection depending on `--add-opens`, plugin without confirmed support, dependency missing compatible release | Plan upgrade and integration tests |
+| Medium | Deprecated API, obsolete option, compiler/runtime warning, locale/timezone difference | Fix or document decision and run regression tests |
+| Low | Developer tools or IDE plugins not affecting artifacts/runtime | Update on tooling schedule |
 
-Một dòng inventory chỉ được coi là đã kiểm tra khi có bằng chứng: tài liệu hỗ trợ, issue tracker/vendor statement, test trên đúng runtime hoặc kết quả phân tích tĩnh. Không đánh dấu “compatible” chỉ dựa trên suy đoán từ số version.
+An inventory row is only considered verified when backed by evidence: support documentation, issue tracker/vendor statement, tests on the exact runtime, or static analysis results. Do not mark an item "compatible" by guessing from version numbers.
 
-## 14. Quy trình kiểm kê trước và trong đợt nâng cấp
+## 14. Inventory workflow before and during the upgrade
 
-Thực hiện theo thứ tự sau để kết quả có thể so sánh:
+Execute in the following order so results remain comparable:
 
-1. **Chụp baseline:** lưu phiên bản JDK, vendor, build, OS/CPU, container digest và build tool trước khi thay đổi.
-2. **Xác định runtime thật:** kiểm tra process bằng jcmd và môi trường deploy, không chỉ shell developer.
-3. **Thu dependency graph:** lấy direct/transitive dependencies theo từng configuration.
-4. **Thu plugin graph:** build plugins, compiler plugins, processors, agents và runtime plugins.
-5. **Kiểm tra API:** chạy jdeps, jdeprscan và đối chiếu Removed APIs/Deprecated APIs.
-6. **Thu JVM options:** command line, flags, system properties, environment variables và module access options.
-7. **Kiểm tra native/security:** provider, TLS, truststore, JNI và HSM.
-8. **Đối chiếu target:** xác nhận mọi component có version hỗ trợ JDK đích.
-9. **Lập danh sách blocker:** gán người sở hữu, mức độ, giải pháp và test xác nhận.
-10. **Chạy thử có kiểm soát:** build, test, start service, smoke test và quan sát log trên đúng runtime image.
-11. **Chụp baseline mới:** lặp lại inventory sau nâng cấp và so sánh khác biệt.
-12. **Phê duyệt triển khai:** chỉ chuyển bước khi blocker critical/high đã được xử lý hoặc có chấp thuận rủi ro rõ ràng.
+1. **Capture baseline:** record JDK version, vendor, build, OS/CPU, container digest, and build tools before making changes.
+2. **Identify true runtime:** inspect processes with `jcmd` and deployment environments, not just the developer shell.
+3. **Collect dependency graph:** capture direct/transitive dependencies per configuration.
+4. **Collect plugin graph:** build plugins, compiler plugins, processors, agents, and runtime plugins.
+5. **Analyze APIs:** run `jdeps`, `jdeprscan`, and cross-check Removed APIs/Deprecated APIs.
+6. **Collect JVM options:** command line, flags, system properties, environment variables, and module access options.
+7. **Check native/security:** providers, TLS, truststores, JNI, and HSM.
+8. **Cross-check target:** confirm every component has a version supporting the target JDK.
+9. **Create blocker list:** assign owners, severity, remediation, and verification tests.
+10. **Run controlled trial:** build, test, start the service, run smoke tests, and inspect logs on the exact runtime image.
+11. **Capture new baseline:** repeat the inventory after upgrading and diff the changes.
+12. **Approve deployment:** advance only after critical/high blockers are resolved or explicitly risk-accepted.
 
-Oracle Migration Guide cũng khuyến nghị thử chạy ứng dụng trên JDK mới trước, sau đó cập nhật thư viện/công cụ, compile lại khi cần và phân tích dependency bằng jdeps. Đây là quy trình lặp; một lần khởi động thành công không thay thế các bước kiểm tra còn lại.
+The Oracle Migration Guide also recommends trying to run the application on the new JDK first, then updating libraries/tools, recompiling as needed, and analyzing dependencies with `jdeps`. This is an iterative process; a single successful startup does not replace the remaining verification steps.
 
-## 15. Ma trận kiểm thử sau khi kiểm kê
+## 15. Post-inventory test matrix
 
-Sau khi lập inventory, tạo test matrix gắn với thành phần có rủi ro:
+After building the inventory, create a test matrix tied to risky components:
 
-| Khu vực | Kiểm thử cần có | Bằng chứng |
+| Area | Required testing | Evidence |
 |---|---|---|
-| Runtime startup | Khởi động bằng đúng JDK/vendor/image và JVM options | Startup log, process version |
-| Build | Build sạch bằng wrapper/toolchain đã chốt | Build log, compiler release |
-| Dependency | Unit/integration test với dependency đã resolve | Test report, dependency lock |
-| Plugin/agent | Khởi động cùng agent và runtime plugin như production | Agent log, plugin load log |
-| Reflection/module | Test proxy, DI, serializer, ORM và các package access | Không còn illegal-access workaround ngoài danh sách |
-| Database | Kết nối, transaction, migration, pool và driver | Integration test |
-| TLS/security | HTTPS, mTLS, truststore, provider và key operation | TLS test, provider inventory |
-| Native | Load native library trên đúng OS/CPU | Native load test |
-| Performance | Startup, heap, GC, throughput và latency | Benchmark có baseline |
-| Container | Resource limit, signal, filesystem và health check | Container smoke test |
-| Locale/time | Ngày giờ, số, tiền tệ, encoding và timezone | Regression fixtures |
-| Observability | Log, metrics, tracing, JFR/APM | Agent/telemetry verification |
+| Runtime startup | Start with the exact JDK/vendor/image and JVM options | Startup logs, process version |
+| Build | Clean build with locked wrapper/toolchain | Build logs, compiler release |
+| Dependency | Unit/integration tests with resolved dependencies | Test reports, dependency lock |
+| Plugin/agent | Start with production agents and runtime plugins | Agent logs, plugin load logs |
+| Reflection/module | Test proxies, DI, serializers, ORM, and package access | No unlisted illegal-access workarounds |
+| Database | Connections, transactions, migrations, pools, and drivers | Integration tests |
+| TLS/security | HTTPS, mTLS, truststore, providers, and key operations | TLS tests, provider inventory |
+| Native | Load native libraries on exact OS/CPU | Native load tests |
+| Performance | Startup, heap, GC, throughput, and latency | Benchmarks with baseline |
+| Container | Resource limits, signals, filesystem, and health checks | Container smoke tests |
+| Locale/time | Dates/times, numbers, currency, encoding, and timezone | Regression fixtures |
+| Observability | Logs, metrics, tracing, JFR/APM | Agent/telemetry verification |
 
-Với production-like test, giữ cùng JVM options, environment variables, resource limits, secret mounting method và startup command. Nếu test bỏ agent hoặc chạy ngoài container, hãy ghi rõ phần đó chưa được xác minh.
+For production-like tests, keep the same JVM options, environment variables, resource limits, secret mounting methods, and startup commands. If tests omit agents or run outside a container, explicitly note what remains unverified.
 
-## 16. Mẫu inventory có thể dùng trong dự án
+## 16. Project inventory template
 
-Mỗi thành phần nên có một dòng trong bảng kiểm kê hoặc SBOM liên kết với hồ sơ triển khai:
+Each component should have a row in an inventory sheet or SBOM linked to the deployment record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Component | Tên JDK, thư viện, plugin, agent hoặc native binary |
+| Component | Name of JDK, library, plugin, agent, or native binary |
 | Type | Runtime, dependency, build plugin, processor, agent, provider, native |
-| Current version | Version/build hiện tại |
-| Target version | Version dự kiến sau nâng cấp |
-| Source | Repository, image, vendor download hoặc hệ thống quản lý |
-| Scope | Build, compile, test, runtime, production hoặc nhiều môi trường |
-| Configuration | JVM option, module, profile, environment key hoặc plugin config |
-| JDK support evidence | Tài liệu vendor, release note, test hoặc issue đã xác nhận |
+| Current version | Current version/build |
+| Target version | Planned version after upgrade |
+| Source | Repository, image, vendor download, or management system |
+| Scope | Build, compile, test, runtime, production, or multiple environments |
+| Configuration | JVM option, module, profile, environment key, or plugin config |
+| JDK support evidence | Vendor docs, release notes, tests, or confirmed issues |
 | Risk | Critical/High/Medium/Low |
-| Owner | Team hoặc người chịu trách nhiệm |
-| Action | Upgrade, replace, remove, retain hoặc investigate |
-| Validation | Lệnh/test/report chứng minh kết quả |
+| Owner | Responsible team or person |
+| Action | Upgrade, replace, remove, retain, or investigate |
+| Validation | Command/test/report proving the outcome |
 | Status | Not checked, Investigating, Blocked, Verified |
 
-Một inventory hữu ích phải trả lời được: “Process production đang chạy JDK nào?”, “Dependency này được đưa vào từ đâu?”, “Plugin này chạy ở build hay runtime?”, “Option này được cấu hình ở file nào?” và “Bằng chứng nào xác nhận nó tương thích với JDK đích?”.
+A useful inventory must answer: "Which JDK is the production process running?", "Where was this dependency pulled in from?", "Does this plugin run at build time or runtime?", "Which file configures this option?", and "What evidence confirms compatibility with the target JDK?".
 
-## 17. Chọn phiên bản JDK và support horizon
+## 17. Choosing a JDK version and support horizon
 
-Không chọn JDK chỉ vì đó là số version mới nhất. Cần xét thời gian hỗ trợ của nhà cung cấp, nhịp phát hành, khả năng vá bảo mật, hỗ trợ framework/driver và chu kỳ nâng cấp của tổ chức.
+Do not pick a JDK merely because it has the highest version number. Consider vendor support duration, release cadence, security patching availability, framework/driver support, and your organization's upgrade cycle.
 
-Theo Oracle Java SE Support Roadmap cập nhật ngày 20-10-2026:
+According to the Oracle Java SE Support Roadmap updated on 20-10-2026:
 
-| Release | Phân loại theo roadmap Oracle | Mốc Premier Support của Oracle |
+| Release | Classification under Oracle roadmap | Oracle Premier Support milestone |
 |---|---|---|
-| JDK 25 | LTS | Đến tháng 9-2030 |
-| JDK 26 | Non-LTS | Đến tháng 9-2026 |
-| JDK 27 | Non-LTS | Đến tháng 3-2027 |
+| JDK 25 | LTS | Until September 2030 |
+| JDK 26 | Non-LTS | Until September 2026 |
+| JDK 27 | Non-LTS | Until March 2027 |
 
-Tại thời điểm cuối tháng 11-2026, mốc Premier Support Oracle cho JDK 26 đã qua. Điều này không có nghĩa mọi bản phân phối JDK 26 đều ngừng cập nhật cùng ngày; lịch hỗ trợ, điều khoản license và patch cadence phụ thuộc nhà cung cấp JDK và hợp đồng của tổ chức.
+As of late November 2026, Oracle's Premier Support milestone for JDK 26 has passed. That does not mean every JDK 26 distribution stopped receiving updates on the same date; support schedules, licensing terms, and patch cadences depend on the JDK vendor and your organization's contracts.
 
-Vì vậy, inventory phải ghi vendor + distribution + exact build + support channel, không chỉ ghi “Java 26”. Nếu mục tiêu là production dài hạn, đánh giá JDK LTS mà nhà cung cấp của tổ chức hỗ trợ; nếu cần tính năng ở feature release, phải chấp nhận chu kỳ nâng cấp ngắn và có lịch cập nhật rõ ràng.
+Therefore, the inventory must record vendor + distribution + exact build + support channel, rather than just "Java 26". If the goal is long-term production stability, evaluate an LTS JDK supported by your organization's vendor; if you need features from a feature release, accept a shorter upgrade cycle and maintain a clear update schedule.
 
-Không dùng bảng Oracle làm lịch hỗ trợ chung cho Temurin, Corretto, Azul, Red Hat hoặc các vendor khác. Kiểm tra roadmap chính thức của đúng nhà cung cấp đang triển khai.
+Do not use Oracle's table as a universal support schedule for Temurin, Corretto, Azul, Red Hat, or other vendors. Check the official roadmap of the exact vendor you deploy.
 
-## 18. Các lỗi thường gặp khi kiểm kê
+## 18. Common inventory mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| java --version đúng nhưng service chạy JDK khác | PATH/JAVA_HOME của shell khác service/container | Kiểm tra process bằng jcmd và startup definition |
-| Maven/Gradle chạy JDK khác compiler | Toolchain hoặc compiler plugin chọn JDK riêng | Kiểm tra wrapper version, toolchain và compiler release |
-| Dependency tree thiếu một số thư viện | Chỉ xem direct dependencies hoặc sai configuration | Xuất compile/runtime/test graph và dependency bắc cầu |
-| Plugin không xuất hiện trong dependency tree | Plugin được resolve theo cơ chế build plugin riêng | Kiểm tra effective POM, Gradle plugin DSL, settings và extensions |
-| Build thành công nhưng runtime lỗi class | Classpath/module path hoặc multi-release JAR khác | Kiểm tra artifact cuối, jdeps và runtime command |
-| Chỉ chạy test không agent rồi kết luận đạt | Production bật javaagent/native agent | Chạy test với đúng agent/version |
-| jdeps không báo reflection access | Phân tích tĩnh không thấy đường gọi động | Rà soát reflection, ServiceLoader và runtime logs |
-| JAR chạy ở máy dev nhưng lỗi container | Thiếu module, native lib, CA cert hoặc OS dependency | Kiểm tra image thực tế và runtime image |
-| JVM không khởi động sau nâng cấp | Flag cũ/không hợp lệ hoặc GC option đã bị loại bỏ | Đọc lỗi startup, đối chiếu java command của target JDK |
-| Security provider khác giữa môi trường | Provider order, module, native library hoặc config khác nhau | Kiểm tra provider thực tế và security properties |
-| Inventory ghi “JDK 26” nhưng không tái lập được | Thiếu vendor, build, image digest hoặc flags | Ghi exact build và nguồn cấu hình |
-| Cấu hình có quá nhiều --add-opens | Workaround cũ không có owner hoặc thời hạn | Gắn từng option với dependency và kế hoạch loại bỏ |
+| `java --version` is correct, but the service runs another JDK | Shell `PATH`/`JAVA_HOME` differs from service/container | Inspect the process with `jcmd` and startup definitions |
+| Maven/Gradle runs a different JDK than the compiler | Toolchain or compiler plugin selects a separate JDK | Check wrapper versions, toolchain, and compiler release |
+| Dependency tree misses some libraries | Viewing only direct dependencies or wrong configuration | Export compile/runtime/test graphs and transitive dependencies |
+| Plugins do not appear in the dependency tree | Plugins resolve via a separate build plugin mechanism | Check effective POM, Gradle plugin DSL, settings, and extensions |
+| Build passes, but runtime fails to find classes | Different classpath/module path or multi-release JAR | Inspect final artifact, `jdeps`, and runtime command |
+| Passing tests without agents treated as sufficient | Production enables `javaagent`/native agents | Run tests with the exact agents/versions |
+| `jdeps` reports no reflection access | Static analysis misses dynamic call paths | Audit reflection, `ServiceLoader`, and runtime logs |
+| JAR works on dev machine, fails in container | Missing modules, native libs, CA certs, or OS dependencies | Inspect the actual container image and runtime image |
+| JVM fails to start after upgrade | Obsolete/invalid flags or removed GC options | Read startup errors and check against the target JDK's `java` command |
+| Security providers differ across environments | Different provider order, modules, native libs, or configs | Inspect active providers and security properties |
+| Inventory says "JDK 26" without reproducibility | Missing vendor, build, image digest, or flags | Record exact build and configuration sources |
+| Configuration has excessive `--add-opens` | Legacy workarounds without owners or deadlines | Tie each option to a dependency and a removal plan |
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive hands-on exercise
 
-Thực hiện trên một ứng dụng Java có Maven hoặc Gradle:
+Perform the following on a Java application built with Maven or Gradle:
 
-1. Ghi lại java --version, javac --version, java.home, vendor, VM version, OS và architecture.
-2. Ghi lại JDK mà Maven/Gradle launcher sử dụng và compiler toolchain.
-3. Chạy ứng dụng trong môi trường test; dùng jcmd -l tìm PID và thu VM.version, VM.command_line, VM.flags -all, VM.system_properties.
-4. Xuất effective POM và dependency tree của Maven, hoặc dependency graph compile/runtime và build environment của Gradle.
-5. Liệt kê build plugins, annotation processors, test engines, Java agents và runtime plugins.
-6. Chạy jdeps --jdk-internals trên artifact và dependency quan trọng.
-7. Chạy jdeprscan --for-removal và đối chiếu Removed APIs của JDK 26.
-8. Tìm --add-opens, --add-exports, --patch-module, --enable-preview, incubator modules và native agent.
-9. Kiểm tra security provider, TLS/truststore, JDBC driver và native libraries.
-10. Ghi lại container image digest, resource limits, startup command và environment variables.
-11. Điền inventory table, gán owner và xếp hạng risk.
-12. Chạy smoke/integration/performance test bằng đúng JDK đích và cùng cấu hình production.
-13. Lập báo cáo khác biệt trước/sau và xác nhận từng blocker có bằng chứng xử lý.
+1. Record `java --version`, `javac --version`, `java.home`, vendor, VM version, OS, and architecture.
+2. Record the JDK used by the Maven/Gradle launcher and the compiler toolchain.
+3. Run the application in a test environment; use `jcmd -l` to find the PID and capture `VM.version`, `VM.command_line`, `VM.flags -all`, and `VM.system_properties`.
+4. Export the Maven effective POM and dependency tree, or Gradle compile/runtime dependency graphs and build environment.
+5. List build plugins, annotation processors, test engines, Java agents, and runtime plugins.
+6. Run `jdeps --jdk-internals` on the artifact and critical dependencies.
+7. Run `jdeprscan --for-removal` and cross-check against JDK 26 Removed APIs.
+8. Locate `--add-opens`, `--add-exports`, `--patch-module`, `--enable-preview`, incubator modules, and native agents.
+9. Check security providers, TLS/truststores, JDBC drivers, and native libraries.
+10. Record container image digests, resource limits, startup commands, and environment variables.
+11. Fill in the inventory table, assign owners, and rate risks.
+12. Run smoke/integration/performance tests using the exact target JDK and production configuration.
+13. Create a before/after diff report and verify every blocker has resolution evidence.
 
-**Tiêu chí hoàn thành:** xác định được JDK thực tế của build và runtime; biết compiler release; xuất được dependency graph và plugin inventory; nhận diện annotation processor, agent, SPI và native library; tìm được JDK internal/deprecated/removed API; liệt kê JVM options và nguồn cấu hình; phân biệt preview/incubator với API final; kiểm tra container, TLS và provider; đánh giá support horizon của đúng vendor; tạo được bảng rủi ro có owner và test xác nhận.
+**Completion criteria:** identify the actual build and runtime JDKs; know the compiler release; export the dependency graph and plugin inventory; identify annotation processors, agents, SPIs, and native libraries; find JDK internal/deprecated/removed APIs; list JVM options and config sources; distinguish preview/incubator features from final APIs; inspect containers, TLS, and providers; evaluate the exact vendor's support horizon; and produce a risk table with owners and validation tests.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official references
 
-- [Oracle JDK 26 Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/index.html) — quy trình nâng cấp JDK, thay đổi đáng chú ý và các bước chuẩn bị migration.
-- [Preparing for Migration – JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html) — chạy ứng dụng trên JDK mới, cập nhật thư viện, dùng --release và phân tích jdeps.
-- [Removed APIs – JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/removed-apis.html) — API đã bị loại bỏ và API được đề xuất loại bỏ.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — thay đổi tương thích, tính năng mới, API và tùy chọn bị loại bỏ/deprecated.
-- [The java Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — launcher options, VM flags, preview và môi trường runtime.
-- [The jcmd Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html) — chẩn đoán JVM process, command line, VM flags và system properties.
-- [The jdeps Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html) — phân tích class/package/module dependency và JDK internal API.
-- [The jdeprscan Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeprscan.html) — quét việc sử dụng Java SE deprecated APIs.
-- [Java SE Support Roadmap – Oracle](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — phân loại LTS/non-LTS và mốc hỗ trợ của Oracle; không thay thế roadmap của vendor khác.
-- [Maven Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/) — dependency tree, resolve dependencies và resolve build plugins.
-- [Gradle: Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — dependencies, dependencyInsight và build environment.
+- [Oracle JDK 26 Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/index.html) — JDK upgrade process, significant changes, and migration preparation steps.
+- [Preparing for Migration – JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/preparing-migration.html) — running applications on the new JDK, updating libraries, using `--release`, and `jdeps` analysis.
+- [Removed APIs – JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/removed-apis.html) — removed APIs and APIs proposed for removal.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — compatibility changes, new features, and removed/deprecated APIs and options.
+- [The java Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — launcher options, VM flags, preview, and runtime environment.
+- [The jcmd Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html) — diagnosing JVM processes, command lines, VM flags, and system properties.
+- [The jdeps Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html) — analyzing class/package/module dependencies and JDK internal APIs.
+- [The jdeprscan Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeprscan.html) — scanning for Java SE deprecated API usage.
+- [Java SE Support Roadmap – Oracle](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — Oracle's LTS/non-LTS classification and support milestones; does not replace other vendors' roadmaps.
+- [Maven Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/) — dependency tree, resolving dependencies, and resolving build plugins.
+- [Gradle: Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — dependencies, `dependencyInsight`, and build environment.
 
-Kiểm kê hoàn chỉnh phải phản ánh runtime đang chạy, build graph đã resolve và cấu hình thực tế của môi trường triển khai. Hãy lưu version/build, nguồn cấu hình, dependency/plugin owner và bằng chứng kiểm thử cùng nhau; đó là cơ sở để nâng JDK có thể lặp lại, điều tra được và duy trì được sau khi phát hành.
-
+A complete inventory must reflect the running runtime, the resolved build graph, and the actual deployment configuration. Store versions/builds, configuration sources, dependency/plugin owners, and test evidence together; that is the foundation for a repeatable, diagnosable, and maintainable JDK upgrade after release.

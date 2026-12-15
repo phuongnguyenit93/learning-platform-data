@@ -1,134 +1,134 @@
-# Đánh giá ảnh hưởng của instrumentation tới độ trễ và kết quả đo
+# Evaluating the Impact of Instrumentation on Latency and Measurement Results
 
-> **Chương:** Đo và truy vết JFR  
-> **Phạm vi module:** `JAVA_VERSION_JAVA25` — sử dụng JDK Flight Recorder (JFR) để quan sát hiệu năng và hành vi runtime trong Java hiện đại; học cách đo method có chọn lọc bằng bytecode instrumentation, kết hợp sampling và đánh giá tác động lên độ trễ, throughput, CPU cùng độ tin cậy của kết quả.  
-> **Mục tiêu:** Thiết kế phép thử có baseline; chọn `jdk.MethodTiming` hay `jdk.MethodTrace`; giới hạn method được instrument; đọc kết quả đúng và lượng hóa observer effect trước khi áp dụng vào staging/production.  
-> **Mốc phiên bản:** JEP 520 — JFR Method Timing & Tracing đã final trong JDK 25. Các ví dụ dùng lệnh và event của JDK 25; không cần `--enable-preview`. Đến JDK 27, JFR vẫn hỗ trợ các event này; hãy kiểm tra JDK runtime thực tế trước khi dùng filter/cấu hình riêng.
+> **Chapter:** JFR Method Timing and Tracing  
+> **Module Scope:** `JAVA_VERSION_JAVA25` — using JDK Flight Recorder (JFR) to observe performance and runtime behavior in modern Java; learning how to selectively measure methods via bytecode instrumentation, combine sampling, and evaluate effects on latency, throughput, CPU, and result reliability.  
+> **Objective:** Design experiments with a baseline; choose between `jdk.MethodTiming` and `jdk.MethodTrace`; restrict which methods are instrumented; read results accurately; and quantify the observer effect before applying configurations in staging/production.  
+> **Version Milestone:** JEP 520 — JFR Method Timing & Tracing became final in JDK 25. Examples use JDK 25 commands and events; `--enable-preview` is not required. Through JDK 27, JFR continues to support these events; verify the actual JDK runtime before relying on specific filters or settings.
 
-Một profiler không chỉ quan sát ứng dụng: bản thân cách đo cũng có thể làm thay đổi ứng dụng. Đây là **observer effect**. Với JFR sampling, JVM định kỳ lấy stack snapshot; với JEP 520, JFR **instrument bytecode của các method được chọn** để ghi nhận từng lần gọi hoặc thống kê thời gian. Cách thứ hai cung cấp dữ liệu chi tiết hơn, nhưng có thể thêm công việc ở đường vào/ra method, tạo thêm event và làm thay đổi tối ưu hóa JIT.
+A profiler does not merely observe an application: the act of measuring can alter the application itself. This is the **observer effect**. With JFR sampling, the JVM periodically captures stack snapshots; with JEP 520, JFR **instruments the bytecode of selected methods** to record individual invocations or timing statistics. The latter delivers richer detail, yet can add entry/exit work, produce extra events, and alter JIT optimizations.
 
-Vì vậy, câu hỏi cần trả lời không chỉ là “method nào mất nhiều thời gian?” mà còn là:
+Therefore, the questions to answer are not only “which method spends the most time?” but also:
 
-- Dữ liệu được ghi nhận theo sampling hay instrumentation?
-- Có bao nhiêu method và bao nhiêu invocation bị instrument?
-- Độ trễ đo được có bị chính công cụ đo làm tăng không?
-- Kết quả có đại diện cho workload thật và có thể lặp lại không?
-- Mức overhead có chấp nhận được với mục tiêu chẩn đoán hay vận hành không?
+- Was the data captured via sampling or instrumentation?
+- How many methods and how many invocations were instrumented?
+- Was measured latency inflated by the measurement tool itself?
+- Are the results representative of real workloads and repeatable?
+- Is the overhead acceptable for diagnostic or operational goals?
 
-## 1. JEP 520 thêm hai loại event khác nhau
+## 1. JEP 520 Adds Two Distinct Event Types
 
-JDK 25 bổ sung hai event JFR qua **JEP 520 — JFR Method Timing & Tracing**:
+JDK 25 introduces two JFR events via **JEP 520 — JFR Method Timing & Tracing**:
 
-| Event | Cơ chế | Dữ liệu chính | Câu hỏi phù hợp |
+| Event | Mechanism | Primary Data | Appropriate Questions |
 |---|---|---|---|
-| `jdk.MethodTiming` | Bytecode instrumentation; tổng hợp kết quả method được lọc | Method, số invocation, thời gian min/average/max gần đúng | Method được gọi bao nhiêu lần và thời gian thực thi trung bình/biên độ ra sao? |
-| `jdk.MethodTrace` | Bytecode instrumentation; ghi event cho từng invocation được chọn | Method, thời điểm bắt đầu, duration, thread, stack trace | Invocation cụ thể đi từ đâu tới, mất bao lâu và xảy ra trên thread nào? |
+| `jdk.MethodTiming` | Bytecode instrumentation; aggregates filtered method results | Method, invocation count, approximate min/average/max times | How many times was the method called, and what are its average and range of execution times? |
+| `jdk.MethodTrace` | Bytecode instrumentation; emits an event for each selected invocation | Method, start time, duration, thread, stack trace | Where did a specific invocation come from, how long did it take, and on which thread did it run? |
 
-Cả hai đều dùng filter để chọn method. JFR instrument method khi class được nạp và tạo bytecode event ở điểm thích hợp; không cần sửa source code của method được quan sát hoặc cài một Java agent riêng chỉ để bật tính năng này.
+Both use filters to select methods. JFR instruments methods when classes load and inserts event bytecode at appropriate points; no edits to observed method source code or separate Java agents are needed solely to enable this feature.
 
-### MethodTiming: thống kê theo method
+### MethodTiming: Per-Method Statistics
 
-`jdk.MethodTiming` không tạo một event lớn cho mỗi lần gọi. Nó tổng hợp số invocation và thời gian thực thi gần đúng của method theo chu kỳ ghi nhận. Các trường quan trọng:
+`jdk.MethodTiming` does not emit a large event per invocation. It aggregates invocation counts and approximate method execution times over reporting intervals. Key fields:
 
-- `method`: method được đo.
-- `invocations`: số lần gọi được tính trong kỳ thống kê.
-- `minimum`, `average`, `maximum`: thời gian thực thi gần đúng của method.
-- `startTime`: thời điểm tạo event thống kê.
+- `method`: measured method.
+- `invocations`: number of calls counted in the statistics interval.
+- `minimum`, `average`, `maximum`: approximate method execution times.
+- `startTime`: timestamp when the statistics event was created.
 
-Khi cần biết method có thực sự được gọi quá thường xuyên hay mỗi lần chạy quá lâu, đây thường là điểm bắt đầu hợp lý hơn trace từng invocation.
+When you need to check whether a method is truly called too frequently or each call runs too long, this is usually a more sensible starting point than tracing every call.
 
-### MethodTrace: chi tiết từng invocation
+### MethodTrace: Per-Invocation Detail
 
-`jdk.MethodTrace` ghi lại mỗi lần gọi method đã chọn, với:
+`jdk.MethodTrace` records each invocation of selected methods, including:
 
-- `method`: method được trace.
-- `startTime` và `duration`: thời điểm bắt đầu và thời gian thực thi gần đúng.
-- `eventThread`: thread thực thi.
-- `stackTrace`: stack tại nơi gọi vào method được trace.
+- `method`: traced method.
+- `startTime` and `duration`: start timestamp and approximate execution duration.
+- `eventThread`: executing thread.
+- `stackTrace`: stack at the call site entering the traced method.
 
-MethodTrace phù hợp khi cần biết **caller cụ thể** của một method, xác định đường gọi tạo ra invocation chậm hoặc kiểm tra một số lần gọi bất thường. Nếu method được gọi hàng trăm nghìn lần mỗi giây, trace mọi invocation có thể tạo lượng event rất lớn.
+MethodTrace is suitable when you need a method's **specific caller**, want to identify which call path generates slow invocations, or want to inspect abnormal calls. If a method is invoked hundreds of thousands of times per second, tracing every call can produce massive event volumes.
 
-### Không phải mọi method đều instrument được
+### Not Every Method Can Be Instrumented
 
-JEP 520 không đặt mục tiêu đo method không có bytecode body như abstract method, native method hoặc non-static interface method không phải default method. Không giả định filter sẽ làm mọi invocation trong JVM xuất hiện. Trước khi phân tích kết quả, kiểm tra method có bytecode thực thi phù hợp và có nằm trong phạm vi instrumentation hay không.
+JEP 520 does not aim to measure methods without a bytecode body, such as abstract methods, native methods, or non-static, non-default interface methods. Do not assume a filter will make every invocation in the JVM appear. Before analyzing results, verify that target methods have executable bytecode and fall within instrumentation scope.
 
-JEP cũng không đặt mục tiêu instrument số lượng method rất lớn cùng lúc, vì điều đó có thể làm giảm hiệu năng đáng kể. Mục tiêu chung JFR thường là overhead thấp, nhưng **không có cam kết overhead dưới 1% cho Method Timing/Tracing**.
+Nor does the JEP aim to instrument a very large number of methods simultaneously, as doing so can degrade performance significantly. JFR's general goal is low overhead, yet **there is no sub-1% overhead guarantee for Method Timing/Tracing**.
 
-## 2. Instrumentation thay đổi điều gì trong quá trình thực thi?
+## 2. What Does Instrumentation Change During Execution?
 
-Với một method bình thường, JVM thực hiện bytecode của ứng dụng. Khi method được instrument, bytecode có thêm logic phục vụ ghi nhận thời điểm vào/ra, cập nhật thống kê hoặc tạo JFR event.
+For an ordinary method, the JVM executes the application bytecode. When a method is instrumented, its bytecode includes extra logic to record entry/exit timestamps, update statistics, or emit JFR events.
 
 ```mermaid
 flowchart TD
-    A[Method bytecode gốc] --> B{Được filter chọn?}
-    B -- Không --> C[Chạy theo đường bình thường]
-    B -- Có --> D[Instrument bytecode]
+    A[Original method bytecode] --> B{Selected by filter?}
+    B -- No --> C[Run normal execution path]
+    B -- Yes --> D[Instrument bytecode]
     D --> E[Method entry]
-    E --> F[Thực thi business logic]
+    E --> F[Execute business logic]
     F --> G[Method exit]
-    G --> H[Timing aggregate hoặc Trace event]
+    G --> H[Timing aggregate or Trace event]
 ```
 
-Những chi phí có thể phát sinh:
+Potential costs introduced:
 
-1. **Entry/exit work:** thêm thao tác khi method bắt đầu và kết thúc.
-2. **Timestamp/counter:** lấy thời gian, tăng bộ đếm hoặc cập nhật dữ liệu thống kê.
-3. **Event volume:** MethodTrace tạo event theo invocation; nhiều lần gọi có thể làm tăng buffer, recording size và công việc xử lý.
-4. **Stack capture:** MethodTrace có thể ghi stack trace; stack càng sâu thì dữ liệu và chi phí càng lớn.
-5. **JIT effects:** bytecode đã được instrument có thể làm thay đổi điều kiện tối ưu, profile và quyết định inlining của JIT.
-6. **Cache/CPU effects:** thêm mã và ghi dữ liệu có thể làm thay đổi instruction count, memory traffic và lịch chạy thread.
+1. **Entry/exit work:** extra operations when entering and leaving the method.
+2. **Timestamps/counters:** reading clocks, incrementing counters, or updating statistics.
+3. **Event volume:** MethodTrace emits events per invocation; high call counts increase buffer usage, recording size, and processing work.
+4. **Stack capture:** MethodTrace can capture stack traces; deeper stacks increase data size and cost.
+5. **JIT effects:** instrumented bytecode can alter JIT optimization conditions, profiles, and inlining decisions.
+6. **Cache/CPU effects:** extra code and data writes can alter instruction counts, memory traffic, and thread scheduling.
 
-Mức ảnh hưởng phụ thuộc method, tần suất gọi, số thread, cấu hình JFR, phần cứng và tải ứng dụng. Không có một hệ số overhead chung có thể nhân vào mọi kết quả.
+The degree of impact depends on the method, call frequency, thread count, JFR configuration, hardware, and application load. There is no universal overhead multiplier to apply across all results.
 
-### Thời gian method không đồng nghĩa CPU time
+### Method Duration Does Not Equal CPU Time
 
-JEP 520 mô tả thời gian method là **thời gian thực gần đúng**, gồm thời gian ở các method được gọi bên trong và các delay xảy ra trong lúc method chạy. Ví dụ:
+JEP 520 describes method duration as **approximate elapsed time**, including time spent in nested calls and delays encountered while the method runs. For example:
 
 ```java
 Receipt createOrder(Order order) {
     validate(order);          // CPU
-    Inventory stock = load(); // có thể chờ I/O
+    Inventory stock = load(); // may wait on I/O
     return calculate(order, stock);
 }
 ```
 
-Nếu `createOrder` gọi `load` và `load` chờ database 100 ms, thời gian của `createOrder` có thể bao gồm phần chờ đó. Không được đọc MethodTiming rồi kết luận toàn bộ thời gian là CPU. Dùng JFR CPU/Execution sampling, socket/file I/O events, thread state và GC events để phân loại nguồn thời gian.
+If `createOrder` calls `load` and `load` waits on a database for 100 ms, `createOrder`'s duration can include that wait. You must not read MethodTiming and conclude all of that time was CPU. Use JFR CPU/Execution sampling, socket/file I/O events, thread states, and GC events to break down time sources.
 
-### Nested method có thể đếm chồng thời gian
+### Nested Methods Can Double-Count Time
 
-Nếu đo cả `createOrder` và `load`, thời gian của `load` nằm bên trong thời gian của `createOrder`. Cộng hai số lại như hai chi phí độc lập sẽ **đếm trùng** phần thời gian lồng nhau. Hãy xem quan hệ caller/callee và xác định semantics của từng event.
+If you measure both `createOrder` and `load`, `load`'s duration lies inside `createOrder`'s duration. Adding the two figures together as independent costs **double-counts** the nested interval. Inspect caller/callee relationships and distinguish the exact semantics of each event.
 
-## 3. Sampling và instrumentation trả lời hai loại câu hỏi
+## 3. Sampling and Instrumentation Answer Two Different Questions
 
-| Tiêu chí | JFR Execution Sampling | JFR MethodTiming | JFR MethodTrace |
+| Criterion | JFR Execution Sampling | JFR MethodTiming | JFR MethodTrace |
 |---|---|---|---|
-| Ghi nhận | Snapshot stack theo thời gian | Aggregate cho method được lọc | Event từng invocation được lọc |
-| Có instrument bytecode method được chọn? | Không dùng cơ chế method instrumentation của JEP 520 | Có | Có |
-| Đếm invocation | Không chính xác theo sample | Có số invocation theo thống kê | Có thể đếm event invocation đã ghi |
-| Thời gian method | Ước lượng theo tỷ lệ sample | Min/average/max gần đúng | Duration từng invocation gần đúng |
-| Stack/caller | Stack snapshot thống kê | Không phải mục tiêu chính | Stack của invocation |
-| Event volume | Theo sampling period | Thường nhỏ hơn trace từng lần gọi | Có thể rất lớn với method tần suất cao |
-| Dùng đầu tiên? | Có, để tìm vùng code nóng tổng quan | Có, sau khi khoanh vùng | Chỉ khi cần điều tra một số method cụ thể |
+| Data captured | Periodic stack snapshots | Aggregate for filtered methods | Event per filtered invocation |
+| Instruments selected method bytecode? | Does not use JEP 520 method instrumentation | Yes | Yes |
+| Invocation counting | Inaccurate from samples | Statistical invocation count | Can count recorded invocation events |
+| Method timing | Estimated by sample proportion | Approximate min/average/max | Approximate per-invocation duration |
+| Stack/caller | Statistical stack snapshots | Not the primary goal | Invocation's stack |
+| Event volume | Driven by sampling period | Typically smaller than per-call tracing | Can be very large for high-frequency methods |
+| Use first? | Yes, to locate broad hot code areas | Yes, after narrowing down | Only when investigating specific methods |
 
-Quy trình thực tế thường bắt đầu với sampling vì nó cho biết nơi tiêu tốn CPU trên diện rộng. Sau khi xác định một class/method đáng nghi, mới bật MethodTiming để đo số lần gọi và thời gian, hoặc MethodTrace để thấy từng call path.
+Practical workflows usually start with sampling because it shows where CPU is spent broadly. After identifying a suspect class/method, enable MethodTiming to measure call counts and durations, or MethodTrace to reveal individual call paths.
 
-**Không dùng MethodTrace thay sampling cho toàn ứng dụng.** JEP 520 nêu rõ việc instrument nhiều method cùng lúc có thể làm giảm performance đáng kể; sampling phù hợp hơn khi chưa biết điểm nóng ở đâu.
+**Do not use MethodTrace in place of sampling for the whole application.** JEP 520 explicitly notes that instrumenting many methods at once can noticeably degrade performance; sampling is much better suited when hotspots are still unknown.
 
-## 4. Chọn đúng filter để giới hạn instrumentation
+## 4. Choosing the Right Filter to Bound Instrumentation
 
-JFR hỗ trợ filter cho `jdk.MethodTiming` và `jdk.MethodTrace`. Các dạng chính:
+JFR supports filters for `jdk.MethodTiming` and `jdk.MethodTrace`. Main forms:
 
-| Dạng filter | Ý nghĩa | Ví dụ |
+| Filter Form | Meaning | Example |
 |---|---|---|
-| Tên class | Chọn các method trong class | `com.acme.checkout.PricingService` |
-| Class + method | Chọn method cụ thể của class | `com.acme.checkout.PricingService::calculateTotal` |
-| Tên method | Chọn method cùng tên trong các class | `::calculateTotal` |
-| Annotation | Chọn method/class mang annotation | `@com.acme.ObservedOperation` |
-| Nhiều target | Kết hợp nhiều filter bằng dấu chấm phẩy | `com.acme.A::open;com.acme.B::close` |
+| Class name | Selects methods inside the class | `com.acme.checkout.PricingService` |
+| Class + method | Selects a specific method of the class | `com.acme.checkout.PricingService::calculateTotal` |
+| Method name | Selects methods with the same name across classes | `::calculateTotal` |
+| Annotation | Selects annotated methods/classes | `@com.acme.ObservedOperation` |
+| Multiple targets | Combines multiple filters via semicolons | `com.acme.A::open;com.acme.B::close` |
 
-Filter có thể chỉ rõ `<init>` để chọn constructor hoặc `<clinit>` để chọn static initializer. Nếu method bị overload, filter theo tên method sẽ khớp các overload cùng tên trong class; JFR filter không yêu cầu khai báo toàn bộ kiểu tham số.
+Filters can specify `<init>` to target constructors or `<clinit>` to target static initializers. If a method is overloaded, filtering by method name matches all overloads with that name in the class; JFR filters do not require specifying full parameter types.
 
-### Ví dụ chọn đúng một method
+### Example Selecting Exactly One Method
 
 ```java
 package com.acme.checkout;
@@ -153,23 +153,23 @@ public class PricingService {
 }
 ```
 
-Để chỉ đo `calculateTotal`, filter:
+To measure only `calculateTotal`, filter:
 
 ```text
 com.acme.checkout.PricingService::calculateTotal
 ```
 
-Để trace tất cả method trong class, dùng filter class:
+To trace all methods in the class, use a class filter:
 
 ```text
 com.acme.checkout.PricingService
 ```
 
-Filter class tiện cho một class nhỏ, nhưng nếu class có nhiều method hot, instrumentation rộng hơn và overhead cũng có thể lớn hơn. Ưu tiên class-method filter khi câu hỏi chỉ liên quan một method.
+A class filter is handy for a small class, though if the class has many hot methods, instrumentation is broader and overhead can be higher. Prefer a class-method filter when the question targets a single method.
 
-### Annotation filter
+### Annotation Filters
 
-Có thể đánh dấu các operation cần quan sát bằng annotation:
+You can mark operations to observe with a dedicated annotation:
 
 ```java
 package com.acme.observability;
@@ -185,7 +185,7 @@ public @interface ObservedOperation {
 }
 ```
 
-Dùng annotation:
+Apply the annotation:
 
 ```java
 @ObservedOperation
@@ -200,25 +200,25 @@ Filter:
 @com.acme.observability.ObservedOperation
 ```
 
-Annotation giúp chọn method theo nhóm nghiệp vụ mà không phải ghi từng class name. Chỉ dùng annotation trên phạm vi hẹp; nếu đánh dấu cả package/lớp chứa nhiều method tần suất cao, số method được instrument có thể tăng đáng kể.
+Annotations select methods by business group without listing every class name manually. Apply annotations narrowly; annotating an entire package or class containing many high-frequency methods can sharply inflate the number of instrumented methods.
 
-## 5. Bật MethodTiming trên JDK 25
+## 5. Enabling MethodTiming in JDK 25
 
-JEP 520 bổ sung tùy chọn tiện dụng cho `-XX:StartFlightRecording`. Ví dụ chạy ứng dụng executable JAR và chỉ đo method `calculateTotal`:
+JEP 520 adds a convenient option to `-XX:StartFlightRecording`. For example, running an executable JAR and measuring only `calculateTotal`:
 
 ```bash
 java '-XX:StartFlightRecording:method-timing=com.acme.checkout.PricingService::calculateTotal,filename=method-timing.jfr' -jar checkout-service.jar
 ```
 
-Khi ứng dụng chạy, JFR instrument method được chọn và ghi thống kê. Khi cần giới hạn recording, thêm `duration`:
+As the application runs, JFR instruments the selected method and records statistics. To bound the recording, add `duration`:
 
 ```bash
 java '-XX:StartFlightRecording:method-timing=com.acme.checkout.PricingService::calculateTotal,duration=60s,filename=method-timing.jfr' -jar checkout-service.jar
 ```
 
-Lệnh trên là cú pháp cho JDK 25. Không cần `--enable-preview`. Đường dẫn JAR và class filter phải khớp với ứng dụng thật.
+The commands above use JDK 25 syntax. `--enable-preview` is not needed. The JAR path and class filter must match the actual application.
 
-### Đọc kết quả
+### Reading Results
 
 ```bash
 jfr summary method-timing.jfr
@@ -226,11 +226,11 @@ jfr view method-timing method-timing.jfr
 jfr print --events jdk.MethodTiming method-timing.jfr
 ```
 
-- `jfr summary` cho biết số event và kích thước recording.
-- `jfr view method-timing` hiển thị view tổng hợp nếu view có trong bản JDK đang dùng.
-- `jfr print --events jdk.MethodTiming` in event và trường dữ liệu ở dạng dễ đọc.
+- `jfr summary` reports event counts and recording size.
+- `jfr view method-timing` displays the aggregate view if supported in the active JDK.
+- `jfr print --events jdk.MethodTiming` prints events and fields in human-readable form.
 
-Ví dụ kết quả minh họa:
+Illustrative result example:
 
 ```text
 Method Timing
@@ -239,24 +239,24 @@ Method                                      Invocations  Average Time
 com.acme.checkout.PricingService.calculateTotal()  12000      2.40 ms
 ```
 
-Các con số trên chỉ minh họa định dạng, không phải benchmark thực tế. Dùng số invocation và thời gian gần đúng để tìm method có tần suất cao hoặc thời gian trung bình bất thường; sau đó đối chiếu latency request và workload.
+These numbers only illustrate format, not real benchmarks. Use invocation counts and approximate times to spot high-frequency methods or unusual average times; then correlate with request latency and workload.
 
-## 6. Bật MethodTrace cho một method cụ thể
+## 6. Enabling MethodTrace for a Specific Method
 
-Khi cần biết ai gọi method và invocation mất bao lâu, bật MethodTrace cho **một method đã khoanh vùng**:
+When you need to know who called a method and how long an invocation took, enable MethodTrace for **a narrowed-down method**:
 
 ```bash
 java '-XX:StartFlightRecording:method-trace=com.acme.checkout.PricingService::calculateTotal,duration=30s,filename=method-trace.jfr' -jar checkout-service.jar
 ```
 
-Đọc event:
+Inspect events:
 
 ```bash
 jfr print --events jdk.MethodTrace --stack-depth 20 method-trace.jfr
 jfr view MethodTrace method-trace.jfr
 ```
 
-Ví dụ một event minh họa:
+Illustrative event example:
 
 ```text
 jdk.MethodTrace {
@@ -272,105 +272,105 @@ jdk.MethodTrace {
 }
 ```
 
-Đây là ví dụ mô phỏng cấu trúc event. Dùng stack trace để tìm caller và xác định invocation xảy ra trên thread nào. Với method có tần suất cao, thời gian ghi trace và kích thước file có thể tăng nhanh; bắt đầu bằng recording ngắn và filter hẹp.
+This example simulates event structure. Use the stack trace to find callers and see which thread ran the invocation. For high-frequency methods, trace recording time and file size can escalate quickly; start with short recordings and narrow filters.
 
-### Nhiều method trong một filter
+### Multiple Methods in One Filter
 
-JFR filter hỗ trợ nhiều target phân cách bằng dấu chấm phẩy:
+JFR filters support multiple targets separated by semicolons:
 
 ```bash
 java '-XX:StartFlightRecording:method-trace=com.acme.checkout.OrderService::create;com.acme.payment.PaymentService::charge,duration=20s,filename=selected-traces.jfr' -jar checkout-service.jar
 ```
 
-Dấu chấm phẩy cũng có ý nghĩa đặc biệt với một số shell; đặt toàn bộ option trong dấu nháy để shell không tách nó thành lệnh khác. Trên Windows PowerShell, cũng nên giữ cả JVM option trong một argument.
+Semicolons also have special meaning in some shells; quote the entire option so the shell does not split it into separate commands. On Windows PowerShell, also keep the entire JVM option as a single argument.
 
-**Đừng thêm tất cả method nghi ngờ vào một filter ngay lần đầu.** Bắt đầu với một method; nếu cần mở rộng, tăng từng bước và đo overhead sau mỗi lần.
+**Do not put every suspect method into one filter on the first try.** Start with a single method; if expansion is needed, add targets incrementally and measure overhead after each step.
 
-## 7. Thay đổi cấu hình khi JVM đang chạy
+## 7. Changing Configuration While the JVM Is Running
 
-JEP 520 hỗ trợ điều khiển qua `jcmd`/JFR recording, phù hợp khi không thể khởi động lại ứng dụng chỉ để bật tracing.
+JEP 520 supports control via `jcmd`/JFR recordings, suited for situations where restarting the application just to enable tracing is not feasible.
 
-Ví dụ bắt đầu MethodTiming cho method đã chọn:
+Example starting MethodTiming for a selected method:
 
 ```bash
 jcmd <pid> JFR.start name=method-timing method-timing=com.acme.checkout.PricingService::calculateTotal
 ```
 
-Bắt đầu MethodTrace:
+Starting MethodTrace:
 
 ```bash
 jcmd <pid> JFR.start name=method-trace method-trace=com.acme.checkout.PricingService::calculateTotal
 ```
 
-`<pid>` là process ID của JVM đích. Lấy PID từ process manager hoặc công cụ vận hành; chỉ người có quyền attach phù hợp mới có thể điều khiển JVM.
+`<pid>` is the target JVM's process ID. Obtain the PID from a process manager or operations tooling; only users with appropriate attach permissions can control the JVM.
 
-Kiểm tra recording đang hoạt động:
+Check active recordings:
 
 ```bash
 jcmd <pid> JFR.check
 ```
 
-Dừng và lưu recording theo tên:
+Stop and save a recording by name:
 
 ```bash
 jcmd <pid> JFR.stop name=method-trace filename=method-trace.jfr
 ```
 
-Tên recording phải khớp giá trị `name` đã truyền cho `JFR.start`; có thể xem tên qua `JFR.check`. Đối với production, tuân thủ chính sách attach/diagnostic của runtime và lưu file recording ở vị trí có quyền truy cập hạn chế.
+The recording name must match the `name` passed to `JFR.start`; you can list names via `JFR.check`. In production, follow runtime attach/diagnostic policies and store recording files in access-restricted locations.
 
-## 8. Thiết kế phép thử để đo observer effect
+## 8. Designing an Experiment to Measure the Observer Effect
 
-Để đánh giá ảnh hưởng của instrumentation, không so hai lần chạy khác workload hoặc hai máy khác cấu hình. Dùng một ma trận thí nghiệm có kiểm soát.
+To evaluate instrumentation impact, never compare two runs with different workloads or different hardware configurations. Use a controlled experiment matrix.
 
-### Ba cấu hình cần so sánh
+### Three Configurations to Compare
 
-| Run | Cấu hình | Mục đích |
+| Run | Configuration | Purpose |
 |---|---|---|
-| **A — Baseline** | Không bật recording hoặc chỉ dùng cấu hình quan sát nền đã xác định | Đo hiệu năng gốc |
-| **B — Sampling** | JFR `profile.jfc`/execution sampling, không instrument method | Đánh giá overhead của profiling tổng quan |
-| **C — MethodTiming** | Instrument một hoặc vài method bằng filter hẹp | Đo chi phí của timing instrumentation |
-| **D — MethodTrace** | Trace một method có tần suất thấp/vừa trong thời gian ngắn | Đo chi phí ghi từng invocation và stack |
+| **A — Baseline** | No recording or only an established baseline observation config | Measure baseline performance |
+| **B — Sampling** | JFR `profile.jfc`/execution sampling, no method instrumentation | Evaluate overhead of general profiling |
+| **C — MethodTiming** | Instrument one or a few methods with a narrow filter | Measure cost of timing instrumentation |
+| **D — MethodTrace** | Trace one low/moderate-frequency method for a short window | Measure cost of recording per-call events and stacks |
 
-Không nhất thiết chạy cả B, C, D trong mọi lần điều tra. Mục tiêu là tách chi phí của từng cơ chế để biết kết quả đo thay đổi vì ứng dụng hay vì profiler.
+You do not need to run all of B, C, and D in every investigation. The goal is isolating each mechanism's cost to tell whether measured changes come from the application or the profiler.
 
-### Giữ các biến thử nghiệm giống nhau
+### Keep Experimental Variables Constant
 
-- Cùng JDK vendor/build và cùng JVM flags.
-- Cùng artifact, dependency, heap, GC và cấu hình ứng dụng.
-- Cùng máy hoặc cùng loại CPU/OS; tránh tải nền khác biệt.
-- Cùng dữ liệu đầu vào và phân bố request.
-- Có warmup trước khi đo; tách startup khỏi steady state.
-- Chạy mỗi cấu hình nhiều lần và so median/p95/p99 thay vì một lần duy nhất.
-- Ghi rõ filter, recording duration, event settings và file JFR tương ứng.
+- Same JDK vendor/build and same JVM flags.
+- Same artifact, dependencies, heap, GC, and application settings.
+- Same host or identical CPU/OS class; avoid varying background load.
+- Same input data and request distribution.
+- Warm up before measuring; separate startup from steady state.
+- Run each configuration multiple times and compare median/p95/p99 instead of a single run.
+- Document filter, recording duration, event settings, and corresponding JFR files.
 
-### Các metric nên ghi lại
+### Metrics to Record
 
-| Metric | Lý do |
+| Metric | Reason |
 |---|---|
-| Throughput (requests/s) | Instrumentation có làm giảm khả năng xử lý không? |
-| p50/p95/p99 latency | Độ trễ trung tâm và tail latency có thay đổi không? |
-| CPU utilization / process CPU time | Thêm bytecode/event có làm tăng CPU không? |
-| Allocation rate và GC pause | Recording/stack/event có làm tăng allocation hoặc áp lực GC không? |
-| JFR file size và event count | MethodTrace có tạo dữ liệu quá lớn không? |
-| MethodTiming invocation count | Có bao nhiêu lần method được đo trong kỳ? |
-| Error rate/timeouts | Instrumentation có gây quá tải hoặc timeout không? |
+| Throughput (requests/s) | Did instrumentation reduce processing capacity? |
+| p50/p95/p99 latency | Did central and tail latencies shift? |
+| CPU utilization / process CPU time | Did extra bytecode/events increase CPU? |
+| Allocation rate and GC pauses | Did recordings/stacks/events increase allocation or GC pressure? |
+| JFR file size and event count | Did MethodTrace create excessive data? |
+| MethodTiming invocation count | How many times was the method measured in the interval? |
+| Error rate/timeouts | Did instrumentation trigger overload or timeouts? |
 
-### Ví dụ bảng kết quả
+### Example Results Table
 
-Các số dưới đây **chỉ minh họa cách lập bảng**, không phải kết quả đo của JDK:
+The figures below **only illustrate table formatting**, not actual JDK benchmark numbers:
 
-| Cấu hình | Throughput | p95 latency | CPU | JFR size |
+| Configuration | Throughput | p95 latency | CPU | JFR size |
 |---|---:|---:|---:|---:|
 | Baseline | 10.000 req/s | 42 ms | 55% | 0 MB |
 | Sampling | 9.950 req/s | 43 ms | 56% | 18 MB |
-| MethodTiming hẹp | 9.700 req/s | 45 ms | 59% | 21 MB |
-| MethodTrace hẹp | 8.900 req/s | 52 ms | 66% | 140 MB |
+| Narrow MethodTiming | 9.700 req/s | 45 ms | 59% | 21 MB |
+| Narrow MethodTrace | 8.900 req/s | 52 ms | 66% | 140 MB |
 
-Nếu MethodTrace làm p95 tăng 20%, đó là một dấu hiệu observer effect đáng kể. Không được trừ 20% khỏi thời gian event rồi tuyên bố đã tìm ra “thời gian thật”; hãy thu hẹp filter, giảm thời lượng hoặc dùng sampling nếu mục tiêu là đo xu hướng tổng quan.
+If MethodTrace raises p95 by 20%, that is a clear sign of significant observer effect. Never subtract 20% from event durations and claim you found the “true time”; instead, narrow the filter, shorten the duration, or use sampling if your goal is measuring overall trends.
 
-## 9. Cách đọc thời gian đo mà không đếm trùng
+## 9. Reading Measured Times Without Double-Counting
 
-Giả sử:
+Suppose:
 
 ```text
 OrderService.createOrder        30 ms
@@ -379,40 +379,40 @@ OrderService.createOrder        30 ms
   AuditService.write             5 ms
 ```
 
-Nếu MethodTiming đo cả parent và child:
+If MethodTiming measures both parent and children:
 
-- `createOrder` có thể bao gồm thời gian các method con.
-- `calculate`, `reserve` và `write` nằm trong khoảng thời gian của `createOrder`.
-- Không cộng 30 + 12 + 10 + 5 để tính tổng latency.
-- Cũng không lấy 30 - 12 - 10 - 5 rồi coi là chính xác thời gian self-time, vì các method có thể chạy lồng nhau, có overlap concurrency hoặc delay khác.
+- `createOrder` may include the time of child methods.
+- `calculate`, `reserve`, and `write` lie within `createOrder`'s execution window.
+- Do not add 30 + 12 + 10 + 5 to compute total latency.
+- Nor should you compute 30 - 12 - 10 - 5 and treat it as exact self-time, because methods may nest, overlap concurrently, or include other delays.
 
-Để hiểu chi phí độc lập, hãy kết hợp call tree/sampling với method timing, và xác định chính xác semantics của từng event. JEP 520 không biến các thời gian inclusive thành exclusive time tự động.
+To understand independent costs, combine call trees/sampling with method timing, and verify the exact semantics of each event. JEP 520 does not automatically convert inclusive durations into exclusive self-times.
 
-### Timing là gần đúng, không phải benchmark vi mô
+### Timing Is Approximate, Not a Microbenchmark
 
-MethodTiming có thể hữu ích để nhận diện method chậm trong ứng dụng đang chạy, nhưng không thay JMH cho microbenchmark. Nếu cần so sánh hai thuật toán với độ chính xác cao, kiểm soát warmup/JIT/dead-code elimination và đo trong môi trường benchmark chuyên dụng. JFR timing là công cụ chẩn đoán trong workload ứng dụng, nơi method chạy cùng framework, I/O và các hoạt động khác.
+MethodTiming is useful for spotting slow methods in running applications, yet it does not replace JMH for microbenchmarking. When comparing two algorithms with high precision, control warmup/JIT/dead-code elimination and measure in a dedicated benchmark harness. JFR timing is a diagnostic tool inside application workloads where methods run alongside frameworks, I/O, and other activity.
 
-## 10. Những giới hạn của bytecode instrumentation
+## 10. Limitations of Bytecode Instrumentation
 
-JEP 520 có các giới hạn thiết kế cần biết:
+JEP 520 has deliberate design limitations to keep in mind:
 
-1. **Không ghi method arguments hoặc instance fields.** Điều này tránh biến method tracing thành cơ chế trích xuất payload/secret.
-2. **Không instrument được method không có bytecode body** như abstract method, native method hoặc non-default interface method.
-3. **Không nhắm tới instrument số lượng method rất lớn cùng lúc.** Sampling phù hợp hơn khi muốn quan sát toàn ứng dụng.
-4. **Không cam kết overhead thấp như JFR sampling.** Mức tác động tùy số invocation và method được chọn.
-5. **Method duration gồm các method con và delay.** Không diễn giải nó như CPU time thuần.
-6. **JIT có thể bị ảnh hưởng bởi bytecode đã instrument.** Kết quả timing có thể khác run không instrument.
-7. **Stack trace và event volume có thể làm recording lớn.** Cần giới hạn duration và filter.
+1. **Does not record method arguments or instance fields.** This prevents method tracing from turning into a payload/secret extraction mechanism.
+2. **Cannot instrument methods without a bytecode body**, such as abstract methods, native methods, or non-default interface methods.
+3. **Does not target instrumenting huge numbers of methods simultaneously.** Sampling fits better for whole-application observation.
+4. **Does not guarantee overhead as low as JFR sampling.** Impact depends on invocation counts and selected methods.
+5. **Method duration includes child methods and delays.** Do not interpret it as pure CPU time.
+6. **JIT compilation may be affected by instrumented bytecode.** Timed results may differ from uninstrumented runs.
+7. **Stack traces and event volume can make recordings large.** Duration and filters must be bounded.
 
-### Rủi ro khi instrument chính JDK methods
+### Risk When Instrumenting Core JDK Methods
 
-JEP 520 lưu ý việc chọn method JDK được dùng bởi chính mã instrumentation có thể gây recursion không mong muốn. JFR cố gắng tránh điều đó nhưng cơ chế không đảm bảo tuyệt đối. Nếu gặp recursion hoặc hành vi bất thường, thu hẹp filter khỏi các method JDK liên quan và báo lỗi theo quy trình của runtime/vendor.
+JEP 520 notes that selecting JDK methods used by instrumentation code itself can trigger unintended recursion. JFR attempts to avoid this, though the safeguard is not guaranteed in all cases. If you encounter recursion or abnormal behavior, narrow the filter away from the involved JDK methods and report the issue per your runtime/vendor process.
 
-Với điều tra ứng dụng, ưu tiên instrument method nghiệp vụ thuộc namespace của ứng dụng trước; chỉ chọn method JDK khi có lý do cụ thể và hiểu rõ rủi ro.
+For application investigations, prefer instrumenting business methods within the application namespace first; select JDK methods only with a concrete reason and clear awareness of the risk.
 
-## 11. Dùng annotation để tạo vùng đo có chủ đích
+## 11. Using Annotations to Define Targeted Measurement Zones
 
-Một team có thể định nghĩa annotation riêng để đánh dấu method cần quan sát trong các đợt điều tra:
+A team can define a custom annotation to mark methods for observation during investigations:
 
 ```java
 package com.acme.observability;
@@ -428,7 +428,7 @@ public @interface DiagnoseMethod {
 }
 ```
 
-Đánh dấu một số method:
+Annotate selected methods:
 
 ```java
 @DiagnoseMethod
@@ -443,141 +443,141 @@ Filter:
 @com.acme.observability.DiagnoseMethod
 ```
 
-Chạy MethodTiming cho nhóm method mang annotation:
+Run MethodTiming on the annotated group:
 
 ```bash
 java '-XX:StartFlightRecording:method-timing=@com.acme.observability.DiagnoseMethod,duration=60s,filename=annotated-timing.jfr' -jar checkout-service.jar
 ```
 
-Annotation phải được giữ ở runtime (`RetentionPolicy.RUNTIME`). Hãy kiểm tra annotation được áp dụng trên class hay method, vì filter có thể chọn tất cả method của class có annotation. Nếu dùng annotation ở cấp class, số method được instrument có thể tăng đáng kể.
+The annotation must have runtime retention (`RetentionPolicy.RUNTIME`). Check whether the annotation is placed on a class or a method, because filtering may select all methods of an annotated class. Using the annotation at class level can substantially increase the number of instrumented methods.
 
-## 12. Bảo vệ dữ liệu trong recording
+## 12. Protecting Data in Recordings
 
-JEP 520 không ghi method arguments hoặc instance fields, nhưng recording vẫn có thể tiết lộ:
+JEP 520 does not record method arguments or instance fields, yet a recording can still expose:
 
-- Tên package/class/method nội bộ.
-- Cấu trúc call path, tên thread và thời điểm xử lý.
-- Thông tin môi trường qua các event JFR khác.
-- Tên tenant hoặc thông tin nhạy cảm nếu chúng bị đưa vào custom event/label/thread name.
+- Internal package/class/method names.
+- Call path structure, thread names, and execution timestamps.
+- Environment information via other JFR events.
+- Tenant names or sensitive details if placed into custom events/labels/thread names.
 
-Không ghi token, password, session data hoặc payload nghiệp vụ vào custom JFR event. Hạn chế quyền đọc file `.jfr`, thời gian lưu và cách chia sẻ. Khi cần chia sẻ, có thể lọc event trước bằng `jfr scrub` nhưng phải kiểm tra file sau scrub để chắc rằng dữ liệu cần chẩn đoán vẫn còn.
+Never write tokens, passwords, session data, or sensitive business payloads into custom JFR events. Restrict `.jfr` read permissions, retention periods, and sharing channels. When sharing is required, strip unneeded events first with `jfr scrub`, then verify the scrubbed file still retains the data needed for diagnosis.
 
-JDK 27 bổ sung JFR in-process redaction cho command-line arguments và giá trị ban đầu của environment variables/system properties. Điều đó giúp giảm rủi ro rò rỉ một số dữ liệu, nhưng không làm sạch mọi custom event hoặc stack trace. Không coi redaction là lý do để đưa secret vào command line.
+JDK 27 adds in-process JFR redaction for command-line arguments and initial environment variable/system property values. That reduces leak risks for certain metadata, yet does not sanitize every custom event or stack trace. Never treat redaction as an excuse to pass secrets on the command line.
 
-## 13. Quy trình điều tra khuyến nghị
+## 13. Recommended Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A[Latency / throughput bất thường] --> B[Baseline và JFR sampling]
-    B --> C{Đã xác định method nghi ngờ?}
-    C -- Chưa --> D[Phân tích hot methods, I/O, locks, GC]
+    A[Abnormal latency / throughput] --> B[Baseline and JFR sampling]
+    B --> C{Suspect method identified?}
+    C -- No --> D[Analyze hot methods, I/O, locks, GC]
     D --> B
-    C -- Rồi --> E[MethodTiming với filter hẹp]
-    E --> F{Cần biết caller từng invocation?}
-    F -- Không --> G[Đối chiếu timing với endpoint metrics]
-    F -- Có --> H[MethodTrace ngắn, một số method]
-    H --> I[Đọc stack và event volume]
-    G --> J[So sánh A/B và đánh giá observer effect]
+    C -- Yes --> E[MethodTiming with narrow filter]
+    E --> F{Need per-call callers?}
+    F -- No --> G[Correlate timing with endpoint metrics]
+    F -- Yes --> H[Short MethodTrace, few methods]
+    H --> I[Inspect stacks and event volume]
+    G --> J[A/B compare and evaluate observer effect]
     I --> J
-    J --> K[Thu hẹp phạm vi / sửa code / đo lại]
+    J --> K[Narrow scope / fix code / re-measure]
 ```
 
-Một quy trình ngắn gọn:
+A concise workflow:
 
-1. Thu baseline latency, throughput, CPU và error rate.
-2. Bật JFR sampling để tìm khu vực nóng.
-3. Chọn một method cụ thể và bật MethodTiming trong khoảng thời gian giới hạn.
-4. Nếu cần caller/invocation stack, bật MethodTrace cho một method và recording ngắn.
-5. Đọc `jfr summary`, `jfr view`, `jfr print`; kiểm tra số event và kích thước file.
-6. So sánh cùng workload với baseline để lượng hóa overhead.
-7. Tắt instrumentation, lưu recording theo chính sách và đo lại sau khi sửa code.
+1. Capture baseline latency, throughput, CPU, and error rate.
+2. Enable JFR sampling to locate hot areas.
+3. Pick one specific method and enable MethodTiming for a bounded interval.
+4. If caller/invocation stacks are needed, enable MethodTrace for one method in a short recording.
+5. Inspect with `jfr summary`, `jfr view`, and `jfr print`; verify event count and file size.
+6. Compare against baseline on the same workload to quantify overhead.
+7. Disable instrumentation, archive the recording per policy, and re-measure after code fixes.
 
-## 14. Các lỗi phổ biến khi đo method
+## 14. Common Pitfalls When Measuring Methods
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Method không xuất hiện | Filter sai tên class/method, method không có bytecode body hoặc chưa được gọi | Kiểm tra filter, workload và method eligibility |
-| Không có `jdk.MethodTiming` | Chưa bật method-timing/filter hoặc recording kết thúc trước khi có dữ liệu aggregate | Kiểm tra cấu hình và thời gian chạy |
-| MethodTrace file rất lớn | Trace method tần suất cao hoặc chọn cả class | Thu hẹp filter, giảm duration |
-| p95 tăng mạnh khi bật MethodTrace | Instrumentation/event stack làm tăng overhead | Chuyển sang MethodTiming hoặc sampling, giới hạn method |
-| Thời gian parent và child không cộng khớp | Duration lồng nhau/inclusive | Không cộng các duration như chi phí độc lập |
-| MethodTiming cao nhưng CPU thấp | Method duration gồm I/O/wait/delay | Đối chiếu socket/file/lock/thread events |
-| Kết quả giữa các lần chạy khác nhau | Workload, warmup, JIT, tải nền hoặc dữ liệu khác | Chuẩn hóa thí nghiệm và lặp lại |
-| Method không có stack | Stack trace setting tắt hoặc event không hỗ trợ stack theo cấu hình | Kiểm tra `stackTrace` setting và loại event |
-| Lỗi recursion khi instrument JDK methods | Filter chọn method dùng bởi instrumentation runtime | Loại method JDK khỏi filter và báo lỗi runtime |
-| Kết quả instrument khác hẳn baseline | Observer effect hoặc JIT optimization thay đổi | Dùng sampling để đối chiếu và thu hẹp instrumentation |
+| Method does not appear | Wrong class/method filter, method lacks bytecode body, or never called | Check filter, workload, and method eligibility |
+| No `jdk.MethodTiming` | method-timing/filter not enabled or recording ended before aggregate data emitted | Check configuration and run duration |
+| Huge MethodTrace file | Tracing high-frequency method or entire class | Narrow filter, reduce duration |
+| p95 spikes when MethodTrace enabled | Instrumentation/event stacks adding overhead | Switch to MethodTiming or sampling, limit methods |
+| Parent and child times do not add up | Nested/inclusive durations | Do not sum durations as independent costs |
+| High MethodTiming yet low CPU | Method duration includes I/O/wait/delays | Correlate socket/file/lock/thread events |
+| Results vary across runs | Different workload, warmup, JIT, background load, or data | Standardize experiment and repeat runs |
+| Method lacks stack trace | Stack trace setting disabled or event does not store stacks per config | Check `stackTrace` setting and event type |
+| Recursion error when instrumenting JDK methods | Filter selected methods used by instrumentation runtime | Exclude JDK methods from filter and report runtime bug |
+| Instrumented result diverges sharply from baseline | Observer effect or altered JIT optimizations | Cross-check with sampling and narrow instrumentation |
 
-## 15. Bài tập thực hành
+## 15. Practice Labs
 
-**Bối cảnh:** API `POST /orders` tăng p95 latency sau khi thêm quy tắc tính thuế. Nhóm nghi ngờ `PricingService.calculateTotal` và `TaxCalculator.compute`.
+**Context:** The `POST /orders` API saw p95 latency increase after adding tax calculation rules. The team suspects `PricingService.calculateTotal` and `TaxCalculator.compute`.
 
-### Bài A — Baseline
+### Lab A — Baseline
 
-1. Chạy workload cố định với dữ liệu đại diện.
-2. Thu p50/p95/p99, throughput, CPU, allocation và error rate.
-3. Ghi rõ warmup và số lần lặp.
-4. Lưu kết quả baseline.
+1. Run a fixed workload with representative data.
+2. Collect p50/p95/p99, throughput, CPU, allocation, and error rate.
+3. Record warmup duration and iteration count.
+4. Save baseline results.
 
-### Bài B — MethodTiming
+### Lab B — MethodTiming
 
-1. Bật MethodTiming chỉ cho `PricingService::calculateTotal`.
-2. Chạy lại cùng workload.
-3. Ghi invocation count và average/min/max.
-4. So sánh throughput, p95, CPU với baseline.
-5. Giải thích nếu số invocation tăng hoặc timing thay đổi.
+1. Enable MethodTiming only for `PricingService::calculateTotal`.
+2. Re-run the exact same workload.
+3. Record invocation count and average/min/max.
+4. Compare throughput, p95, and CPU with baseline.
+5. Explain any change in invocation count or timing.
 
-### Bài C — MethodTrace
+### Lab C — MethodTrace
 
-1. Chỉ trace `TaxCalculator::compute` trong recording 20–30 giây.
-2. Xem event thread và stack trace.
-3. Tìm caller nào gọi method thường xuyên.
-4. Kiểm tra số event và kích thước file.
-5. Tắt tracing và xác nhận hiệu năng trở lại gần baseline.
+1. Trace only `TaxCalculator::compute` in a 20–30 second recording.
+2. Inspect event threads and stack traces.
+3. Identify which caller invokes the method frequently.
+4. Check event count and file size.
+5. Disable tracing and confirm performance returns near baseline.
 
-### Bài D — Annotation filter
+### Lab D — Annotation Filter
 
-1. Đánh dấu một số method nghiệp vụ bằng `@DiagnoseMethod`.
-2. Dùng annotation filter để bật MethodTiming.
-3. So sánh với filter class-level.
-4. Giải thích vì sao annotation trên cả class có thể instrument nhiều method hơn dự kiến.
+1. Mark several business methods with `@DiagnoseMethod`.
+2. Use an annotation filter to enable MethodTiming.
+3. Compare against a class-level filter.
+4. Explain why placing the annotation on an entire class can instrument more methods than intended.
 
-### Bài E — Đánh giá observer effect
+### Lab E — Evaluating the Observer Effect
 
-Lập bảng A/B/C gồm baseline, MethodTiming và MethodTrace. Kết luận:
+Build an A/B/C comparison table covering baseline, MethodTiming, and MethodTrace. Conclude:
 
-- Cấu hình nào đủ để trả lời câu hỏi?
-- Cấu hình nào gây overhead lớn nhất?
-- Có cần ghi trace toàn bộ method không?
-- Khi nào nên quay về sampling?
-- Kết quả timing có thể dùng để dự đoán production latency ở mức nào?
+- Which configuration suffices to answer the question?
+- Which configuration produces the highest overhead?
+- Is tracing every method necessary?
+- When should you fall back to sampling?
+- To what extent can timed results predict production latency?
 
-**Tiêu chí đạt:** học viên phân biệt được event sampling và instrumentation, biết chọn filter hẹp, giải thích được thời gian inclusive, định lượng overhead và không coi số liệu instrument là thời gian “thật” không bị ảnh hưởng.
+**Passing Criteria:** learners distinguish event sampling from instrumentation, choose narrow filters, explain inclusive time, quantify overhead, and do not treat instrumented measurements as unperturbed “true” times.
 
-## 16. Checklist review trước khi bật instrumentation
+## 16. Pre-Instrumentation Review Checklist
 
-- [ ] Có baseline cùng workload và cùng JDK/hardware.
-- [ ] Đã dùng sampling để khoanh vùng trước nếu chưa biết điểm nóng.
-- [ ] Filter chỉ gồm method/class cần điều tra.
-- [ ] Chọn MethodTiming cho aggregate; MethodTrace cho invocation stack.
-- [ ] Recording có thời lượng giới hạn và event volume được giám sát.
-- [ ] Đã xác nhận method có bytecode body phù hợp.
-- [ ] Không instrument diện rộng hoặc toàn bộ JDK khi chưa có lý do.
-- [ ] Đọc duration như thời gian thực gần đúng, không phải CPU time.
-- [ ] Không cộng parent/child durations như hai phần độc lập.
-- [ ] So sánh p95/throughput/CPU/allocation với baseline.
-- [ ] Kiểm tra JIT/warmup và tải nền trước khi kết luận.
-- [ ] File recording được bảo vệ và chia sẻ theo chính sách dữ liệu.
-- [ ] Tắt instrumentation sau khi hoàn tất chẩn đoán.
-- [ ] Lặp lại benchmark sau khi sửa code bằng cùng workload.
+- [ ] Baseline captured with identical workload and JDK/hardware.
+- [ ] Sampling already used to narrow scope if hotspots were unknown.
+- [ ] Filter includes only methods/classes under investigation.
+- [ ] MethodTiming chosen for aggregates; MethodTrace for invocation stacks.
+- [ ] Recording duration bounded and event volume monitored.
+- [ ] Verified target methods have eligible bytecode bodies.
+- [ ] Not instrumenting broadly or across the whole JDK without justification.
+- [ ] Interpreting duration as approximate elapsed time, not CPU time.
+- [ ] Not summing parent/child durations as independent components.
+- [ ] Comparing p95/throughput/CPU/allocation against baseline.
+- [ ] Checking JIT/warmup and background load before concluding.
+- [ ] Recording files protected and shared per data policy.
+- [ ] Instrumentation disabled once diagnosis finishes.
+- [ ] Benchmark repeated with the same workload after code fixes.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. [JEP 520 — JFR Method Timing & Tracing](https://openjdk.org/jeps/520): thiết kế bytecode instrumentation, hai event `jdk.MethodTiming`/`jdk.MethodTrace`, filter grammar, giới hạn và các trường dữ liệu.
-2. [Oracle — Significant Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): xác nhận JFR Method Timing & Tracing là tính năng JDK 25.
-3. [Java SE 25 — `jdk.jfr` Package Summary](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event settings `enabled`, `filter`, `period`, `threshold`, `stackTrace` và grammar filter.
-4. [Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:StartFlightRecording` và các tùy chọn ghi JFR.
-5. [Java SE 25 — The `jcmd` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): bắt đầu, kiểm tra và dừng recording trên JVM đang chạy.
-6. [Java SE 25 — The `jfr` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `jfr print`, `jfr view`, `jfr summary`, `jfr configure` và `jfr scrub`.
-7. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): thay đổi JFR redaction và lưu ý bảo vệ dữ liệu khi nâng JDK.
+1. [JEP 520 — JFR Method Timing & Tracing](https://openjdk.org/jeps/520): bytecode instrumentation design, `jdk.MethodTiming`/`jdk.MethodTrace` events, filter grammar, limitations, and data fields.
+2. [Oracle — Significant Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): confirms JFR Method Timing & Tracing as a JDK 25 feature.
+3. [Java SE 25 — `jdk.jfr` Package Summary](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event settings `enabled`, `filter`, `period`, `threshold`, `stackTrace`, and filter grammar.
+4. [Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:StartFlightRecording` and JFR recording options.
+5. [Java SE 25 — The `jcmd` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): starting, checking, and stopping recordings on a running JVM.
+6. [Java SE 25 — The `jfr` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `jfr print`, `jfr view`, `jfr summary`, `jfr configure`, and `jfr scrub`.
+7. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): JFR redaction changes and data protection notes when upgrading JDKs.
 
-**Điểm mấu chốt:** JEP 520 cung cấp timing/tracing chi tiết bằng cách instrument bytecode của method được chọn. Đổi lại, instrumentation có thể làm tăng latency, CPU và event volume, đồng thời ảnh hưởng JIT. Hãy dùng sampling để tìm vùng nóng, MethodTiming để đo aggregate, MethodTrace để điều tra một số invocation, rồi luôn so sánh với baseline cùng workload trước khi diễn giải kết quả hoặc áp dụng cấu hình vào production.
+**Key Takeaway:** JEP 520 provides detailed timing/tracing by instrumenting bytecode of selected methods. In return, instrumentation can increase latency, CPU, and event volume while affecting JIT optimization. Use sampling to locate hot areas, MethodTiming to measure aggregates, and MethodTrace to investigate specific invocations, and always compare against a same-workload baseline before interpreting results or applying settings in production.

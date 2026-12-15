@@ -1,27 +1,27 @@
-# Truyền request context bằng tham số hoặc wrapper tường minh
+# Passing Request Context via Explicit Parameters or Wrappers
 
-Request context là tập thông tin đi cùng một request trong suốt quá trình xử lý, chẳng hạn request ID, tenant, người dùng đã xác thực, deadline, locale hoặc trace metadata. Khi một request chuyển qua service, executor, virtual thread hoặc `CompletableFuture`, các thông tin cần thiết phải tiếp tục đến đúng tác vụ.
+A request context is the set of metadata that accompanies a request throughout its processing, such as a request ID, tenant, authenticated user, deadline, locale, or trace metadata. When a request moves across services, executors, virtual threads, or `CompletableFuture`, the required information must continue reaching the right tasks.
 
-Một cách rõ ràng để thực hiện việc đó là truyền context qua tham số phương thức hoặc đóng gói nó trong một `Runnable`/`Callable` wrapper. Cách làm này khiến luồng dữ liệu có thể nhìn thấy ngay trong chữ ký API, không phụ thuộc vào thread đang chạy task. Trong Java 21, đây là lựa chọn phù hợp khi muốn giữ request context nhất quán qua nhiều ranh giới thực thi.
+A clear way to accomplish this is to pass the context through method parameters or wrap it inside a `Runnable`/`Callable` wrapper. This approach makes data flow visible right in the API signatures and independent of which thread runs the task. In Java 21, this is a fitting choice when you want to keep request context consistent across multiple execution boundaries.
 
-## 1. Request context là gì?
+## 1. What Is a Request Context?
 
-Request context là dữ liệu mô tả môi trường của một request, không phải dữ liệu nghiệp vụ chính của request. Tùy ứng dụng, context có thể chứa:
+A request context is data describing the environment of a request, not the primary business payload of the request. Depending on the application, the context may include:
 
-- **Request ID hoặc correlation ID:** liên kết log và các thao tác phát sinh từ cùng một request.
-- **Tenant ID:** xác định phạm vi dữ liệu của khách hàng trong hệ thống multi-tenant.
-- **Principal hoặc subject ID:** định danh người dùng đã được xác thực.
-- **Deadline:** thời điểm request cần hoàn tất hoặc dừng xử lý.
-- **Locale hoặc timezone:** phục vụ định dạng và xử lý theo vùng.
-- **Trace metadata:** thông tin cần thiết để liên kết các span hoặc bước xử lý.
+- **Request ID or correlation ID:** links logs and operations originating from the same request.
+- **Tenant ID:** scopes customer data in a multi-tenant system.
+- **Principal or subject ID:** identifies the authenticated user.
+- **Deadline:** the time by which the request must finish or stop processing.
+- **Locale or timezone:** used for regional formatting and processing.
+- **Trace metadata:** information needed to link spans or processing steps.
 
-Java 21 không định nghĩa một kiểu `RequestContext` dùng chung cho mọi ứng dụng. Đây thường là kiểu do ứng dụng tự thiết kế dựa trên dữ liệu thực sự cần truyền qua các tầng xử lý.
+Java 21 does not define a universal `RequestContext` type for all applications. This is typically an application-designed type based on the data that genuinely needs to flow across processing layers.
 
-Context nên nhỏ, có ý nghĩa ổn định và chỉ chứa dữ liệu cần thiết. Không nên đưa toàn bộ HTTP request/response, connection, entity mutable lớn hoặc access token vào context chỉ để tiện truy cập ở mọi nơi.
+The context should be small, semantically stable, and contain only necessary data. Avoid putting entire HTTP request/response objects, connections, large mutable entities, or access tokens into the context merely for global convenience.
 
-## 2. Thiết kế RequestContext bất biến
+## 2. Designing an Immutable RequestContext
 
-Một `record` là cách phù hợp để biểu diễn context dạng dữ liệu. Các thành phần của record được khai báo `final`, accessor được sinh tự động và giá trị có thể được truyền qua nhiều tầng mà không cần setter.
+A `record` is a suitable way to represent a data-oriented context. Record components are declared `final`, accessors are generated automatically, and values can be passed across layers without setters.
 
 ```java
 import java.time.Instant;
@@ -45,11 +45,11 @@ public record RequestContext(
 }
 ```
 
-Compact constructor xác thực các thành phần bắt buộc và tạo bản sao không thể sửa đổi của `attributes`. `Instant` và `String` là các kiểu bất biến; việc sao chép map giúp tránh việc bên gọi sửa cấu trúc map sau khi context được tạo.
+The compact constructor validates required components and creates an unmodifiable copy of `attributes`. `Instant` and `String` are immutable types; copying the map prevents callers from mutating the map structure after the context is created.
 
-Record chỉ bất biến nông. Nếu context chứa một object mutable, tham chiếu đến object đó vẫn có thể được dùng để thay đổi trạng thái bên trong. Ưu tiên các kiểu bất biến, collection được sao chép hoặc giá trị đơn giản để context có thể được chia sẻ an toàn giữa các task.
+Records are only shallowly immutable. If a context holds a mutable object, a reference to that object could still be used to mutate its internal state. Prefer immutable types, copied collections, or simple values so the context can be safely shared across tasks.
 
-Tạo context tại ranh giới tiếp nhận request, sau khi đã xác thực thông tin đáng tin cậy:
+Create the context at the request ingress boundary after verifying trusted information:
 
 ```java
 RequestContext context = new RequestContext(
@@ -60,11 +60,11 @@ RequestContext context = new RequestContext(
         Map.of("source", "web"));
 ```
 
-Không lấy `tenantId` hoặc `subjectId` từ header do client tự khai báo rồi xem đó là danh tính đã xác thực. Hãy tạo context từ kết quả xác thực và phân quyền của hệ thống. Context giúp truyền thông tin, nhưng bản thân nó không thay thế kiểm tra authorization ở những thao tác cần bảo vệ.
+Do not take `tenantId` or `subjectId` from self-asserted client headers and treat them as authenticated identities. Build the context from the system's authentication and authorization results. Context helps carry information, but it does not replace authorization checks on protected operations.
 
-## 3. Truyền context trực tiếp qua tham số phương thức
+## 3. Passing Context Directly via Method Parameters
 
-Cách đơn giản và minh bạch nhất là đưa context vào chữ ký của những phương thức cần nó:
+The simplest and most transparent approach is to include the context in the signature of methods that need it:
 
 ```java
 public OrderReceipt createOrder(
@@ -81,11 +81,11 @@ public OrderReceipt createOrder(
 }
 ```
 
-Caller nhìn thấy ngay phương thức cần những thông tin nào. Khi đọc code, có thể lần theo context từ điểm nhận request đến service, repository hoặc client bên ngoài.
+Callers immediately see what information the method requires. When reading the code, you can trace the context from request entry through services, repositories, or external clients.
 
-Không nhất thiết truyền toàn bộ `RequestContext` đến mọi lớp. Nếu một lớp chỉ cần `tenantId`, hãy cân nhắc truyền riêng `tenantId`; nếu nhiều thao tác cần request ID, deadline và tenant cùng lúc, truyền context có thể giúp chữ ký gọn và thống nhất. Chọn mức trừu tượng theo trách nhiệm của từng lớp.
+You do not necessarily need to pass the entire `RequestContext` to every class. If a class only needs `tenantId`, consider passing `tenantId` alone; if multiple operations need request ID, deadline, and tenant together, passing the context keeps signatures concise and uniform. Choose the abstraction level according to each class's responsibility.
 
-### Truyền context xuyên qua nhiều tầng
+### Passing Context Across Multiple Layers
 
 ```java
 public final class OrderService {
@@ -104,22 +104,22 @@ public final class OrderService {
 }
 ```
 
-Mỗi lời gọi thể hiện rõ phần context mà tầng tiếp theo cần. Nếu `InventoryService` chỉ cần tenant ID thì không cần nhận toàn bộ context; repository có thể nhận context nếu cần thêm request ID hoặc thông tin audit.
+Each call shows clearly which slice of context the next layer needs. If `InventoryService` only needs the tenant ID, it does not need to receive the whole context; the repository can take the context if it also needs the request ID or audit information.
 
-Ưu điểm của truyền tham số là dễ kiểm thử, dễ đọc, không phụ thuộc thread và không có trạng thái ẩn cần dọn dẹp. Nhược điểm là các phương thức cần context phải khai báo nó trong chữ ký; khi có quá nhiều tham số rời rạc, một record context có thể gom các metadata liên quan thành một đơn vị rõ ràng.
+The advantages of parameter passing are ease of testing, readability, thread independence, and no hidden state to clean up. The trade-off is that methods needing context must declare it in their signatures; when there are too many scattered parameters, a context record groups related metadata into a clear unit.
 
-## 4. Truyền context qua executor bằng lambda
+## 4. Passing Context Through an Executor Using Lambdas
 
-Khi submit một lambda, lambda có thể capture biến context từ phạm vi bên ngoài. Nếu context là bất biến, task có thể dùng cùng giá trị đó dù executor chạy task trên thread khác:
+When submitting a lambda, the lambda can capture the context variable from the enclosing scope. If the context is immutable, the task can use that same value even if the executor runs the task on a different thread:
 
 ```java
 Future<Report> future = executor.submit(
         () -> reportService.generate(context, reportId));
 ```
 
-Đây là truyền context tường minh: lambda đóng gói tham chiếu đến `context`, còn service nhận context như một tham số thông thường. Không cần giả định worker thread đã kế thừa dữ liệu từ thread submit.
+This is explicit context passing: the lambda encapsulates a reference to `context`, and the service receives the context as a normal parameter. There is no need to assume the worker thread inherited data from the submitting thread.
 
-Khi dùng `CompletableFuture`, cần capture context ở từng stage cần nó:
+When using `CompletableFuture`, capture the context in each stage that needs it:
 
 ```java
 CompletableFuture<Invoice> invoice = CompletableFuture
@@ -131,11 +131,11 @@ CompletableFuture<InvoiceView> view = invoice.thenApply(
         loaded -> invoiceMapper.toView(context, loaded));
 ```
 
-Các callback có thể chạy trên những thread khác nhau, tùy loại stage và executor. Context vẫn được truyền vì mỗi lambda giữ tham chiếu đến biến context đã capture. Với stage không có hậu tố `Async`, callback có thể chạy trên thread hoàn tất stage trước đó hoặc thread gọi; không nên dựa vào thread cụ thể để tìm request context.
+Callbacks can run on different threads depending on the stage type and executor. The context still propagates because each lambda holds a reference to the captured context variable. For stages without the `Async` suffix, the callback may execute on the thread that completed the previous stage or on the calling thread; do not rely on a specific thread to locate request context.
 
-## 5. Dùng wrapper Callable và Runnable
+## 5. Using Callable and Runnable Wrappers
 
-Khi cần áp dụng cùng một cách truyền context cho nhiều task, có thể tạo wrapper rõ ràng. Wrapper nhận context và một hành động có tham số context; khi executor chạy wrapper, nó gọi hành động với context đã đóng gói.
+When applying the same context-passing convention across many tasks, you can create explicit wrappers. A wrapper accepts a context and an action parameterized by that context; when the executor runs the wrapper, it invokes the action with the encapsulated context.
 
 ```java
 import java.util.Objects;
@@ -161,7 +161,7 @@ final class ContextTasks {
 }
 ```
 
-Sử dụng wrapper với `ExecutorService.submit()`:
+Using the wrapper with `ExecutorService.submit()`:
 
 ```java
 Future<Report> future = executor.submit(
@@ -170,9 +170,9 @@ Future<Report> future = executor.submit(
                 ctx -> reportService.generate(ctx, reportId)));
 ```
 
-`ContextTasks.callable` trả về `Callable<Report>` chuẩn. Executor không cần biết `RequestContext`; context được chuyển vào hành động ngay bên trong wrapper.
+`ContextTasks.callable` returns a standard `Callable<Report>`. The executor does not need to know about `RequestContext`; the context is passed into the action directly inside the wrapper.
 
-Với task không trả kết quả, có thể tạo wrapper `Runnable` tương tự:
+For tasks without a return value, you can create an analogous `Runnable` wrapper:
 
 ```java
 import java.util.Objects;
@@ -192,7 +192,7 @@ static Runnable contextualRunnable(
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 executor.execute(contextualRunnable(context, ctx -> {
@@ -200,11 +200,11 @@ executor.execute(contextualRunnable(context, ctx -> {
 }));
 ```
 
-Wrapper không sửa thread, không ghi dữ liệu vào `ThreadLocal` và không yêu cầu executor đặc biệt. Nó chỉ gói context cùng hành động để việc truyền dữ liệu có thể nhìn thấy trong code.
+The wrapper does not mutate threads, write to `ThreadLocal`, or require a special executor. It simply bundles the context with the action so data propagation is visible in the code.
 
-## 6. Tạo ContextualExecutor cho API nội bộ
+## 6. Creating ContextualExecutor for Internal APIs
 
-Nếu nhiều nơi trong ứng dụng cần submit task có context, có thể xây một adapter có API nhận context trực tiếp:
+If many places in the application submit tasks with context, you can build an adapter whose API accepts the context directly:
 
 ```java
 import java.util.Objects;
@@ -229,7 +229,7 @@ public final class ContextualExecutor {
 }
 ```
 
-Caller sử dụng:
+Caller usage:
 
 ```java
 contextualExecutor.execute(context, ctx -> {
@@ -237,13 +237,13 @@ contextualExecutor.execute(context, ctx -> {
 });
 ```
 
-Adapter vẫn sử dụng executor được truyền vào để quyết định nơi chạy. Phần khác biệt là chữ ký `execute(context, action)` buộc caller cung cấp context ngay tại điểm submit.
+The adapter still relies on the injected executor to decide where execution happens. The difference is that the `execute(context, action)` signature requires callers to supply the context right at the submission site.
 
-Đây là API nội bộ của ứng dụng, không phải lớp thay thế cho `java.util.concurrent.Executor`. Khi cần kết quả hoặc checked exception, dùng wrapper `Callable` và `ExecutorService.submit()` thay vì ép mọi công việc vào `Consumer`/`Runnable`.
+This is an internal application API, not a replacement for `java.util.concurrent.Executor`. When a return value or checked exceptions are needed, use a `Callable` wrapper and `ExecutorService.submit()` rather than forcing all work into `Consumer`/`Runnable`.
 
-## 7. Truyền context qua nhiều ranh giới bất đồng bộ
+## 7. Passing Context Across Multiple Asynchronous Boundaries
 
-Context phải được truyền ở mỗi lần tạo task mới. Nếu một task nhận context rồi submit task con, task con cũng cần nhận context tường minh:
+Context must be forwarded every time a new task is created. If a task receives a context and submits a child task, the child task must also receive the context explicitly:
 
 ```java
 Future<?> parent = executor.submit(
@@ -258,15 +258,15 @@ Future<?> parent = executor.submit(
         }));
 ```
 
-Task con không tự động lấy context từ worker chạy task cha. Wrapper đóng gói cùng context đã nhận ở task cha và chuyển tiếp nó sang task con.
+The child task does not automatically obtain context from the worker running the parent task. The wrapper bundles the same context received by the parent task and forwards it to the child task.
 
-Với pipeline `CompletableFuture`, hãy capture context trong từng callback cần dùng. Nếu tách một stage thành phương thức riêng, truyền context thành tham số của phương thức đó thay vì giả định stage mới chạy trên cùng thread.
+In `CompletableFuture` pipelines, capture the context in each callback that needs it. If you extract a stage into a separate method, pass the context as a parameter to that method rather than assuming the new stage runs on the same thread.
 
-## 8. Virtual thread không thay đổi nguyên tắc truyền context
+## 8. Virtual Threads Do Not Change Context-Passing Principles
 
-Virtual thread là một `Thread`, nhưng task có thể được mount lên các carrier khác nhau trong suốt vòng đời. Context gắn với biến hoặc wrapper của task vẫn đi cùng task, không phụ thuộc carrier.
+A virtual thread is a `Thread`, yet a task can be mounted onto different carriers over its lifetime. Context bound to the task's variables or wrapper stays with the task, independent of the carrier.
 
-Ví dụ:
+Example:
 
 ```java
 Thread task = Thread.ofVirtual().start(() -> {
@@ -276,9 +276,9 @@ Thread task = Thread.ofVirtual().start(() -> {
 task.join();
 ```
 
-Lambda capture context giống như khi dùng platform thread. Nếu virtual thread thực hiện thao tác blocking và unmount, tham chiếu đến context vẫn nằm trong trạng thái thực thi của virtual thread. Khi task tiếp tục trên carrier khác, nó vẫn dùng cùng context.
+The lambda captures the context just as with platform threads. If the virtual thread performs a blocking operation and unmounts, the reference to the context remains inside the virtual thread's execution state. When the task resumes on another carrier, it still uses the same context.
 
-Với `Executors.newVirtualThreadPerTaskExecutor()`, mỗi task có thể chạy trên virtual thread riêng, nhưng executor không tự định nghĩa một request context của ứng dụng. Hãy truyền context vào task khi submit:
+With `Executors.newVirtualThreadPerTaskExecutor()`, each task can run on its own virtual thread, but the executor does not define an application request context on its own. Pass the context into the task upon submission:
 
 ```java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -289,26 +289,26 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-## 9. So sánh truyền tham số, wrapper và ThreadLocal
+## 9. Comparing Parameter Passing, Wrappers, and ThreadLocal
 
-| Cách làm | Context được lưu ở đâu? | Ưu điểm | Điểm cần chú ý |
+| Approach | Where Is Context Stored? | Advantages | Points to Note |
 |---|---|---|---|
-| Tham số phương thức | Trong lời gọi và call stack | Rõ ràng, dễ kiểm thử, phụ thuộc ít | Chữ ký phương thức phải thể hiện context |
-| Lambda capture | Trong closure của task | Ngắn gọn, tự nhiên với executor và future | Phải capture đúng context cho từng task |
-| `Runnable`/`Callable` wrapper | Trong object task | Chuẩn hóa cách truyền qua executor | Phải tạo wrapper ở mọi ranh giới async |
-| `ThreadLocal` | Gắn với thread hiện tại | Hữu ích khi tích hợp API yêu cầu ambient context | Executor tái sử dụng thread; cần quản lý set/remove và tránh rò rỉ giữa task |
+| Method parameter | On the call and call stack | Explicit, easy to test, low coupling | Method signatures must expose the context |
+| Lambda capture | In the task's closure | Concise, natural with executors and futures | Must capture the right context for each task |
+| `Runnable`/`Callable` wrapper | In the task object | Standardizes passing across executors | Must wrap at every async boundary |
+| `ThreadLocal` | Bound to the current thread | Useful when integrating APIs requiring ambient context | Executors reuse threads; requires managing set/remove and preventing cross-task leaks |
 
-`ThreadLocal` không tự biến thành request context theo task. Khi dùng thread pool, cùng một worker có thể chạy nhiều request nối tiếp; nếu không xóa giá trị đúng cách, request sau có thể nhìn thấy dữ liệu của request trước. Ngược lại, nếu task chuyển sang worker khác, dữ liệu `ThreadLocal` của worker ban đầu không tự đi theo task.
+`ThreadLocal` does not automatically turn into a task-scoped request context. When using a thread pool, the same worker can run many sequential requests; without proper deletion, a later request can see an earlier request's data. Conversely, if a task moves to a different worker, the original worker's `ThreadLocal` data does not follow the task.
 
-`InheritableThreadLocal` cũng không phải giải pháp tổng quát cho executor: giá trị được kế thừa khi tạo thread con, không phải mỗi lần submit task. Worker của thread pool thường được tạo một lần rồi tái sử dụng cho nhiều task. Với virtual thread, việc kế thừa khi tạo thread có thể diễn ra, nhưng điều đó vẫn không thay thế hợp đồng truyền context rõ ràng giữa các thành phần và các task lồng nhau.
+`InheritableThreadLocal` is also not a general solution for executors: values are inherited when a child thread is created, not on every task submission. Thread pool workers are usually created once and reused across many tasks. With virtual threads, creation-time inheritance may occur, yet it still does not replace an explicit context-passing contract between components and nested tasks.
 
-Nếu một thư viện logging hoặc tracing yêu cầu ambient context, có thể cần adapter ở ranh giới tích hợp. Hãy giữ mô hình nghiệp vụ dựa trên tham số hoặc wrapper tường minh; adapter chịu trách nhiệm thiết lập và dọn dẹp context cho đúng phạm vi task, thay vì để mọi lớp tự đọc trạng thái ẩn.
+If a logging or tracing library requires ambient context, an adapter may be needed at the integration boundary. Keep the business model based on explicit parameters or wrappers; the adapter is responsible for setting up and cleaning up the context for the task's exact scope, rather than letting every class read hidden state.
 
-## 10. Deadline và cancellation cần được truyền riêng
+## 10. Deadlines and Cancellation Must Be Propagated Separately
 
-Có request ID trong context không có nghĩa task tự động bị hủy khi request gốc kết thúc. Tương tự, lưu deadline không tự đặt timeout cho các API gọi bên ngoài. Mỗi tầng cần sử dụng thông tin đó để áp dụng timeout phù hợp.
+Having a request ID in the context does not mean the task is automatically cancelled when the original request ends. Similarly, storing a deadline does not automatically apply timeouts to outbound API calls. Each layer must use that information to enforce appropriate timeouts.
 
-Ví dụ tính thời gian còn lại trước khi gọi một HTTP service:
+Example computing remaining time before calling an HTTP service:
 
 ```java
 import java.time.Duration;
@@ -323,27 +323,27 @@ static Duration remaining(RequestContext context) {
 }
 ```
 
-Tầng gọi có thể dùng thời gian còn lại làm request timeout. Cần cân nhắc clock và deadline khi truyền giữa nhiều máy; với hệ thống phân tán, nên truyền deadline tuyệt đối hoặc ngân sách thời gian theo một quy ước rõ ràng, đồng thời dự phòng sai lệch đồng hồ.
+The calling layer can use the remaining time as the request timeout. Consider clocks and deadlines when propagating across machines; in distributed systems, pass absolute deadlines or time budgets under a clear convention while accounting for clock skew.
 
-Nếu cần hủy task, hãy dùng cơ chế cancellation phù hợp như `Future.cancel(true)`, interrupt hoặc API cancellation của thư viện. Context chỉ mang metadata và deadline; nó không tự interrupt thread hoặc hủy I/O.
+If task cancellation is needed, use an appropriate cancellation mechanism such as `Future.cancel(true)`, interruption, or the library's cancellation API. Context carries metadata and deadlines only; it does not automatically interrupt threads or abort I/O.
 
-## 11. Bảo mật và vòng đời context
+## 11. Security and Context Lifecycle
 
-Request context thường đi qua nhiều tầng, vì vậy cần giới hạn nội dung và thời gian sống:
+Request context often traverses many layers, so limit both its contents and lifetime:
 
-- Chỉ đưa vào context các định danh và metadata thật sự cần thiết.
-- Tạo tenant/principal từ thông tin đã xác thực; không tin giá trị do client tự gửi.
-- Không lưu password, access token, session secret hoặc dữ liệu nhạy cảm không cần thiết.
-- Không dùng context thay cho kiểm tra quyền ở thao tác đọc/ghi dữ liệu.
-- Dùng collection bất biến hoặc defensive copy để tránh thay đổi sau khi submit task.
-- Không giữ context lâu hơn task hoặc workflow cần nó; task bị treo có thể giữ toàn bộ object graph mà context tham chiếu.
-- Khi log, ưu tiên request ID và định danh đã được phép ghi; tránh đưa payload nhạy cảm vào log.
+- Include only genuinely required identifiers and metadata in the context.
+- Derive tenant/principal from authenticated data; do not trust client-supplied values.
+- Do not store passwords, access tokens, session secrets, or unnecessary sensitive data.
+- Do not use context as a substitute for permission checks on data reads/writes.
+- Use immutable collections or defensive copies to prevent mutation after task submission.
+- Do not retain context longer than the task or workflow needs it; a hung task can pin the entire object graph referenced by the context.
+- When logging, prefer request IDs and approved identifiers; avoid writing sensitive payloads to logs.
 
-Context có thể được chia sẻ giữa các task nếu bất biến. Nếu cần bổ sung metadata, tạo context mới thay vì sửa object dùng chung. Điều này giúp tránh race condition và làm rõ task nào nhận phiên bản context nào.
+Context can be shared across tasks if it is immutable. If metadata needs to be added, create a new context rather than mutating a shared object. This prevents race conditions and clarifies which task received which version of the context.
 
-## 12. Kiểm thử việc truyền context
+## 12. Testing Context Propagation
 
-Kiểm thử nên xác nhận context đến đúng task, kể cả khi task chạy trên executor khác hoặc hoàn tất bất đồng bộ. Có thể dùng một context với request ID cố định và kiểm tra kết quả được tạo từ chính context đó.
+Tests should verify that context reaches the right task, even when the task runs on another executor or completes asynchronously. You can use a context with a fixed request ID and verify that the output was produced using that exact context.
 
 ```java
 RequestContext context = new RequestContext(
@@ -357,36 +357,36 @@ Future<String> future = executor.submit(
 assertEquals("req-123:tenant-a", future.get());
 ```
 
-Các trường hợp đáng kiểm tra:
+Cases worth testing:
 
-1. Hai request đồng thời có request ID và tenant khác nhau, không bị trộn context.
-2. Task con nhận đúng context của task cha đã submit.
-3. Callback `CompletableFuture` dùng đúng context dù callback chạy trên thread khác.
-4. Context không bị thay đổi sau khi task đã được submit.
-5. Deadline hết hạn được xử lý rõ ràng ở tầng gọi I/O hoặc tầng nghiệp vụ.
+1. Two concurrent requests with distinct request IDs and tenants do not mix contexts.
+2. Child tasks receive the exact context of the submitting parent task.
+3. `CompletableFuture` callbacks use the right context even when callbacks run on different threads.
+4. Context is not mutated after the task has been submitted.
+5. Expired deadlines are handled explicitly at the I/O or business layer.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-1. Tạo context tại ranh giới request sau khi xác thực danh tính và tenant.
-2. Dùng record hoặc kiểu bất biến để biểu diễn metadata cần chia sẻ.
-3. Truyền context thành tham số ở các phương thức thực sự cần nó.
-4. Dùng lambda capture hoặc `Runnable`/`Callable` wrapper để chuyển context qua executor.
-5. Truyền lại context tường minh cho task con và từng callback bất đồng bộ.
-6. Không giả định executor, platform thread hoặc virtual thread tự kế thừa request context theo từng task.
-7. Giữ context nhỏ, tránh secret và không dùng nó thay cho authorization.
-8. Truyền deadline và cancellation bằng cơ chế có hiệu lực; chỉ lưu metadata là chưa đủ.
+1. Create context at the request boundary after authenticating identity and tenant.
+2. Use records or immutable types to represent shared metadata.
+3. Pass context as a parameter to methods that genuinely need it.
+4. Use lambda capture or `Runnable`/`Callable` wrappers to pass context across executors.
+5. Re-pass context explicitly to child tasks and each asynchronous callback.
+6. Do not assume executors, platform threads, or virtual threads automatically inherit request context per task.
+7. Keep context small, avoid secrets, and never use it in place of authorization.
+8. Propagate deadlines and cancellation with enforceable mechanisms; merely storing metadata is not enough.
 
-## 14. Tổng kết
+## 14. Summary
 
-Truyền request context bằng tham số hoặc wrapper tường minh giúp dữ liệu request đi cùng tác vụ thay vì phụ thuộc vào thread đang chạy. Một `RequestContext` bất biến có thể được truyền qua chữ ký phương thức, capture trong lambda, đóng gói trong `Callable`/`Runnable` hoặc chuyển qua các stage của `CompletableFuture`.
+Passing request context via explicit parameters or wrappers keeps request data tied to the task rather than depending on whichever thread runs it. An immutable `RequestContext` can be passed through method signatures, captured in lambdas, wrapped in `Callable`/`Runnable`, or carried across `CompletableFuture` stages.
 
-Cách làm này hoạt động nhất quán với platform thread, executor và virtual thread vì context được gắn với task bằng tham chiếu rõ ràng. Hãy tạo context từ dữ liệu đáng tin cậy, giữ nó nhỏ và bất biến, truyền lại tại mọi ranh giới bất đồng bộ, đồng thời quản lý deadline, cancellation và bảo mật riêng. `ThreadLocal` vẫn có thể hữu ích ở ranh giới tích hợp cần ambient context, nhưng không nên là cơ chế ngầm duy nhất để truyền request context qua executor.
+This approach works consistently with platform threads, executors, and virtual threads because context is attached to the task by explicit reference. Build context from trusted data, keep it small and immutable, re-pass it at every asynchronous boundary, and manage deadlines, cancellation, and security separately. `ThreadLocal` can still be useful at integration boundaries requiring ambient context, but it should not be the sole implicit mechanism for propagating request context across executors.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — Executor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html) — hợp đồng thực thi task và ranh giới submit.
-- [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html) — submit, task lifecycle và quản lý executor.
-- [Java SE 21 API — Callable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Callable.html) và [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html) — biểu diễn task có kết quả và quan sát completion.
-- [Java SE 21 API — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — truyền xử lý qua completion stages và executor.
-- [Java SE 21 API — ThreadLocal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html) — trạng thái gắn với thread và các lưu ý khi thread được tái sử dụng.
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — mô hình thực thi virtual thread và sự khác biệt giữa task với carrier thread.
+- [Java SE 21 API — Executor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html) — task execution contract and submission boundary.
+- [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html) — submission, task lifecycle, and executor management.
+- [Java SE 21 API — Callable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Callable.html) and [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html) — representing value-returning tasks and observing completion.
+- [Java SE 21 API — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — passing execution across completion stages and executors.
+- [Java SE 21 API — ThreadLocal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html) — thread-bound state and considerations when threads are reused.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — the virtual thread execution model and the distinction between tasks and carrier threads.

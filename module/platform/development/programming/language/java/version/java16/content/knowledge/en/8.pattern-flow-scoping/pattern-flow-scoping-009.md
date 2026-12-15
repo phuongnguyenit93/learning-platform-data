@@ -1,14 +1,14 @@
-# Đặt tên, khai báo lại và tránh che khuất pattern variable
+# Naming, redeclaring, and avoiding shadowing of pattern variables
 
-Pattern matching cho `instanceof` được hoàn thiện trong Java 16. Cú pháp như `value instanceof String text` kiểm tra kiểu runtime và khai báo biến pattern `text` ngay trong biểu thức. Biến này là biến cục bộ; tên của nó tuân theo các quy tắc phạm vi và khai báo biến cục bộ của Java.
+Pattern matching for `instanceof` was finalized in Java 16. Syntax such as `value instanceof String text` checks the runtime type and declares the pattern variable `text` right inside the expression. This variable is a local variable; its name follows Java's local variable scoping and declaration rules.
 
-Điểm dễ gây nhầm lẫn là phạm vi của pattern variable được xác định theo luồng điều khiển. Nó có thể chỉ tồn tại trong thân `if`, có thể dùng ở vế phải của `&&`, hoặc có thể tiếp tục nằm trong phạm vi sau `if` nếu nhánh không khớp kết thúc bằng `return` hay `throw`. Vì vậy, một tên tưởng như đã hết phạm vi ở cuối dấu ngoặc nhọn đôi khi vẫn còn được sử dụng ở phần tiếp theo của phương thức.
+A common point of confusion is that a pattern variable's scope is determined by control flow. It might exist only in the `if` body, be usable on the right-hand side of `&&`, or remain in scope after `if` if the non-matching branch ends with `return` or `throw`. Consequently, a name that seems to have gone out of scope at a closing curly brace can sometimes still be in use in the remainder of the method.
 
-Trong module Java 16, pattern matching cho `instanceof` là cải tiến ngôn ngữ vẫn hữu ích bên cạnh `record` và các API Stream. Bài này tập trung vào cách đặt tên có ý nghĩa, trường hợp khai báo trùng tên bị compiler từ chối, tái sử dụng tên trong các phạm vi tách biệt và tránh che khuất field. Các ví dụ dùng cú pháp đã được chuẩn hóa, tiếp tục áp dụng trong Java hiện đại.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement that remains useful alongside `record` and the Stream APIs. This lesson focuses on choosing meaningful names, cases where duplicate declarations are rejected by the compiler, reusing names in disjoint scopes, and avoiding field shadowing. The examples use standardized syntax and continue to apply in modern Java.
 
-## 1. Pattern variable là biến cục bộ
+## 1. A pattern variable is a local variable
 
-Trong ví dụ sau, `text` là tên biến pattern và có kiểu tĩnh `String` sau khi phép kiểm tra khớp:
+In the following example, `text` is the pattern variable name and has static type `String` once the check matches:
 
 ```java
 static void printValue(Object value) {
@@ -18,18 +18,18 @@ static void printValue(Object value) {
 }
 ```
 
-Vì là biến cục bộ, pattern variable phải tuân theo các quy tắc đặt tên và phạm vi của biến cục bộ:
+Because it is a local variable, a pattern variable must obey local variable naming and scoping rules:
 
-- Không thể khai báo một biến cục bộ khác cùng tên trong một phạm vi đang nhìn thấy pattern variable.
-- Không thể dùng lại tên tham số phương thức làm tên pattern variable trong cùng phương thức.
-- Có thể dùng cùng một tên ở các phạm vi tách biệt, không chồng lấn.
-- Pattern variable có thể che khuất một field cùng tên; khi cần truy cập field, dùng `this.fieldName`.
+- You cannot declare another local variable with the same name in a scope where the pattern variable is visible.
+- You cannot reuse a method parameter name as a pattern variable name within the same method.
+- You can use the same name in disjoint, non-overlapping scopes.
+- A pattern variable can shadow a field of the same name; when you need to access the field, use `this.fieldName`.
 
-Compiler xét phạm vi thực tế của pattern variable theo flow scoping, nên cần đọc cả điều kiện và các nhánh điều khiển trước khi quyết định một tên đã được dùng hay chưa.
+The compiler evaluates the effective scope of a pattern variable according to flow scoping, so you must read both the condition and control-flow branches before deciding whether a name is already in use.
 
-## 2. Chọn tên theo ý nghĩa dữ liệu
+## 2. Choosing names based on data meaning
 
-Tên biến pattern nên mô tả vai trò của giá trị sau khi kiểm tra kiểu. Điều này giúp người đọc hiểu dữ liệu đang được xử lý mà không phải suy luận từ kiểu Java.
+A pattern variable name should describe the value's role after the type check. This helps readers understand the data being processed without inferring it from the Java type.
 
 ```java
 if (value instanceof String command) {
@@ -45,31 +45,31 @@ if (value instanceof Integer retryCount) {
 }
 ```
 
-Một số gợi ý:
+Some suggestions:
 
-- Dùng `command`, `userName`, `message` hoặc `path` khi giá trị có ý nghĩa nghiệp vụ cụ thể.
-- Dùng tên phản ánh abstraction khi kiểm tra interface, ví dụ `sequence` cho `CharSequence`.
-- Tránh các tên quá chung như `x`, `obj`, `s` khi có nhiều điều kiện hoặc nhiều pattern trong cùng phương thức.
-- Không lặp lại tên kiểu một cách dư thừa như `stringValue` nếu một tên miền nghiệp vụ rõ ràng hơn.
+- Use `command`, `userName`, `message`, or `path` when the value has a specific domain meaning.
+- Use a name reflecting the abstraction when checking an interface, such as `sequence` for `CharSequence`.
+- Avoid overly generic names like `x`, `obj`, or `s` when there are multiple conditions or patterns in the same method.
+- Do not redundantly repeat the type name such as `stringValue` if a domain name is clearer.
 
-Ví dụ, `value instanceof String command` dễ hiểu hơn `value instanceof String s` khi giá trị đại diện cho lệnh cần xử lý.
+For example, `value instanceof String command` is easier to understand than `value instanceof String s` when the value represents a command to process.
 
-## 3. Không khai báo lại tên trong phạm vi đang chồng lấn
+## 3. Do not redeclare a name in an overlapping scope
 
-Khi pattern variable đang nằm trong phạm vi, không thể khai báo một biến cục bộ khác cùng tên trong khối lồng bên trong:
+While a pattern variable is in scope, you cannot declare another local variable with the same name in a nested inner block:
 
 ```java
 static void normalize(Object value) {
     if (value instanceof String text) {
-        String text = text.strip(); // Lỗi biên dịch: tên text đã được khai báo.
+        String text = text.strip(); // Compile error: name text is already declared.
         System.out.println(text);
     }
 }
 ```
 
-Lý do là `text` đã là biến cục bộ trong phạm vi của thân `if`. Khai báo `String text` thứ hai sẽ tạo ra hai biến cục bộ cùng tên trong các phạm vi chồng lấn. Java không cho phép cách khai báo này.
+The reason is that `text` is already a local variable in scope inside the `if` body. A second `String text` declaration would create two local variables with the same name in overlapping scopes. Java does not allow this declaration.
 
-Hãy đặt tên khác cho kết quả đã xử lý:
+Use a different name for the processed result:
 
 ```java
 static void normalize(Object value) {
@@ -80,21 +80,21 @@ static void normalize(Object value) {
 }
 ```
 
-Tên `normalized` cũng làm rõ rằng đây là giá trị đã được chuẩn hóa từ `text`, không phải một biến đại diện cho đối tượng đầu vào ban đầu.
+The name `normalized` also clarifies that this is the value normalized from `text`, rather than a variable representing the original input object.
 
-## 4. Không dùng lại tên tham số phương thức
+## 4. Do not reuse a method parameter name
 
-Pattern variable không thể trùng tên với tham số đã được khai báo trong cùng phương thức:
+A pattern variable cannot have the same name as a parameter already declared in the same method:
 
 ```java
 static void print(Object text) {
-    if (text instanceof String text) { // Lỗi biên dịch: trùng tên tham số.
+    if (text instanceof String text) { // Compile error: collides with parameter name.
         System.out.println(text.strip());
     }
 }
 ```
 
-Tham số `text` đã nằm trong phạm vi phương thức. Hãy đặt tên pattern variable theo vai trò cụ thể hoặc đổi tên tham số:
+The parameter `text` is already in method scope. Name the pattern variable after its specific role or rename the parameter:
 
 ```java
 static void print(Object value) {
@@ -104,11 +104,11 @@ static void print(Object value) {
 }
 ```
 
-Cách đặt tên `value` cho đầu vào chưa được xác nhận và `text` cho giá trị đã khớp kiểu giúp thể hiện rõ trạng thái của dữ liệu.
+Naming the unverified input `value` and the type-matched value `text` clearly conveys the state of the data.
 
-## 5. Phạm vi flow scoping có thể kéo dài sau `if`
+## 5. Flow scoping can extend past `if`
 
-Một trường hợp dễ bị bỏ sót là guard clause. Pattern variable có thể tiếp tục nằm trong phạm vi sau `if` nếu nhánh pattern chưa khớp kết thúc bằng `return` hoặc `throw`:
+An easy case to overlook is a guard clause. A pattern variable can remain in scope after `if` if the non-matching branch ends with `return` or `throw`:
 
 ```java
 static String normalize(Object value) {
@@ -116,14 +116,14 @@ static String normalize(Object value) {
         return "(empty)";
     }
 
-    // text vẫn nằm trong phạm vi sau if.
+    // text is still in scope after if.
     return text.strip();
 }
 ```
 
-Trong đoạn mã này, nếu pattern không khớp, phương thức kết thúc bằng `return`. Nếu luồng thực thi đi đến câu lệnh cuối, pattern chắc chắn đã khớp và `text` vẫn nằm trong phạm vi.
+In this snippet, if the pattern does not match, the method ends with `return`. If execution reaches the final statement, the pattern definitely matched and `text` remains in scope.
 
-Do đó, khai báo lại tên `text` sau guard cũng không hợp lệ:
+Consequently, redeclaring `text` after the guard is also invalid:
 
 ```java
 static String normalize(Object value) {
@@ -131,12 +131,12 @@ static String normalize(Object value) {
         return "(empty)";
     }
 
-    String text = "default"; // Lỗi biên dịch: text vẫn trong phạm vi.
+    String text = "default"; // Compile error: text is still in scope.
     return text;
 }
 ```
 
-Hãy dùng tên khác như `normalized`, `fallback` hoặc `displayText`, tùy ý nghĩa thực tế:
+Use another name such as `normalized`, `fallback`, or `displayText`, depending on the actual meaning:
 
 ```java
 static String normalize(Object value) {
@@ -149,52 +149,52 @@ static String normalize(Object value) {
 }
 ```
 
-Không nên xác định phạm vi chỉ bằng cách nhìn dấu ngoặc nhọn. Hãy xem nhánh nào có thể đi tiếp và điều kiện nào đã chứng minh pattern khớp.
+Do not determine scope merely by looking at curly braces. Check which branch can continue and which condition proved the pattern matched.
 
-## 6. Có thể tái sử dụng tên ở các phạm vi tách biệt
+## 6. Names can be reused in disjoint scopes
 
-Khi hai pattern variable có các phạm vi không chồng lấn, Java cho phép dùng lại cùng tên. Ví dụ, hai câu lệnh `if` độc lập có thể khai báo cùng tên trong từng thân riêng:
+When two pattern variables have non-overlapping scopes, Java allows reusing the same name. For example, two independent `if` statements can declare the same name in their respective bodies:
 
 ```java
 static void describe(Object value) {
     if (value instanceof String candidate) {
-        System.out.println("Chuỗi: " + candidate.strip());
+        System.out.println("String: " + candidate.strip());
     }
 
     if (value instanceof Integer candidate) {
-        System.out.println("Số nguyên: " + candidate);
+        System.out.println("Integer: " + candidate);
     }
 }
 ```
 
-`candidate` trong thân `if` thứ nhất và `candidate` trong thân `if` thứ hai thuộc hai phạm vi tách biệt. Pattern variable thứ nhất không còn trong phạm vi khi đến thân `if` thứ hai, nên không có khai báo trùng trong vùng chồng lấn.
+`candidate` in the first `if` body and `candidate` in the second `if` body belong to two disjoint scopes. The first pattern variable is no longer in scope upon reaching the second `if` body, so there is no duplicate declaration in an overlapping region.
 
-Tuy vậy, nếu hai kiểu đại diện cho vai trò khác nhau, tên riêng như `text` và `number` có thể giúp mã dễ đọc hơn. Tái sử dụng tên là hợp lệ khi phạm vi tách biệt, nhưng không phải lúc nào cũng là lựa chọn dễ hiểu nhất.
+Even so, if two types represent different roles, distinct names like `text` and `number` can make the code easier to read. Reusing names is valid when scopes are disjoint, though not always the clearest choice.
 
-## 7. Phân biệt khai báo trùng tên với che khuất field
+## 7. Distinguishing duplicate declaration from field shadowing
 
-Java không cho phép khai báo lại một biến cục bộ trong phạm vi cục bộ đang chồng lấn. Tuy nhiên, biến cục bộ có thể che khuất (*shadow*) field cùng tên:
+Java does not allow redeclaring a local variable in an overlapping local scope. However, a local variable can shadow a field of the same name:
 
 ```java
 class UserProfile {
-    private final String name = "Tên lưu trong hồ sơ";
+    private final String name = "Name stored in profile";
 
     void print(Object value) {
         if (value instanceof String name) {
             System.out.println(name);      // Pattern variable.
-            System.out.println(this.name); // Field của đối tượng hiện tại.
+            System.out.println(this.name); // Field of the current object.
         }
     }
 }
 ```
 
-Trong thân `if`, tên `name` tham chiếu đến pattern variable. Field `name` bị che khuất trong cách truy cập không định danh. Dùng `this.name` để truy cập field của đối tượng hiện tại.
+Inside the `if` body, the name `name` refers to the pattern variable. The field `name` is shadowed for unqualified access. Use `this.name` to access the current object's field.
 
-Mặc dù hợp lệ, đặt tên pattern variable trùng với field thường khiến người đọc phải phân biệt hai nguồn dữ liệu. Có thể chọn tên cụ thể hơn:
+Although valid, giving a pattern variable the same name as a field often forces readers to distinguish between two data sources. You can choose a more specific name:
 
 ```java
 class UserProfile {
-    private final String name = "Tên lưu trong hồ sơ";
+    private final String name = "Name stored in profile";
 
     void print(Object value) {
         if (value instanceof String suppliedName) {
@@ -205,11 +205,11 @@ class UserProfile {
 }
 ```
 
-Tên `suppliedName` làm rõ chuỗi được truyền vào khác với tên được lưu trong hồ sơ.
+The name `suppliedName` clarifies that the passed-in string differs from the name stored in the profile.
 
-## 8. Chú ý tên biến trong điều kiện kết hợp
+## 8. Watching variable names in compound conditions
 
-Flow scoping cho phép sử dụng pattern variable ở vế phải của `&&` khi vế trái khớp:
+Flow scoping allows using a pattern variable on the right-hand side of `&&` when the left-hand side matches:
 
 ```java
 if (value instanceof String text && !text.isBlank()) {
@@ -217,7 +217,7 @@ if (value instanceof String text && !text.isBlank()) {
 }
 ```
 
-Không khai báo một pattern variable khác cùng tên ở vế phải. Hãy dùng một tên khác nếu cần kiểm tra một đối tượng khác:
+Do not declare another pattern variable with the same name on the right-hand side. Use a different name if you need to check another object:
 
 ```java
 if (value instanceof String text
@@ -228,7 +228,7 @@ if (value instanceof String text
 }
 ```
 
-Với `||`, pattern dương ở vế trái không được bảo đảm đã khớp khi vế phải được đánh giá. Trường hợp phủ định pattern có thể đảo quy tắc đó:
+With `||`, a positive pattern on the left-hand side is not guaranteed to have matched when the right-hand side is evaluated. Negating the pattern can invert that rule:
 
 ```java
 if (!(value instanceof String text) || text.isBlank()) {
@@ -238,23 +238,23 @@ if (!(value instanceof String text) || text.isBlank()) {
 System.out.println(text.strip());
 ```
 
-Ở đây, `text` có thể dùng trong vế phải vì vế phải chỉ chạy khi phép phủ định sai, tức pattern gốc đã khớp. Sau `if`, biến vẫn nằm trong phạm vi vì nhánh không hợp lệ kết thúc bằng `return`. Vì vậy, không thể khai báo lại `text` trong phần còn lại của phương thức.
+Here, `text` can be used on the right-hand side because the right-hand side runs only when the negation is false, meaning the original pattern matched. After `if`, the variable remains in scope because the invalid branch ends with `return`. Therefore, `text` cannot be redeclared in the rest of the method.
 
-## 9. Các lỗi đặt tên thường gặp và cách sửa
+## 9. Common naming mistakes and how to fix them
 
-| Trường hợp | Vì sao có vấn đề | Cách sửa |
+| Case | Why it is a problem | Fix |
 |---|---|---|
-| Khai báo biến cục bộ cùng tên bên trong thân chứa pattern variable | Hai phạm vi chồng lấn | Đặt tên cho kết quả như `normalized`. |
-| Pattern variable trùng tên tham số | Tham số đã nằm trong phạm vi phương thức | Dùng `value` cho đầu vào và tên theo kiểu/ý nghĩa cho pattern. |
-| Khai báo lại tên sau guard clause | Flow scoping có thể kéo dài qua câu lệnh `if` | Dùng tên khác hoặc bỏ khai báo không cần thiết. |
-| Pattern variable trùng tên field | Hợp lệ nhưng field bị che khuất | Dùng tên rõ nghĩa như `suppliedName` hoặc truy cập field bằng `this.name`. |
-| Dùng tên quá chung cho nhiều pattern | Khó nhận biết giá trị nào đang được xử lý | Đặt tên theo vai trò như `command`, `sequence`, `retryCount`. |
+| Declaring a local variable with the same name inside a body containing a pattern variable | Two overlapping scopes | Name the result differently, such as `normalized`. |
+| Pattern variable matches a parameter name | The parameter is already in method scope | Use `value` for the input and a type/domain-meaningful name for the pattern. |
+| Redeclaring a name after a guard clause | Flow scoping can extend past the `if` statement | Use a different name or remove the unnecessary declaration. |
+| Pattern variable matches a field name | Valid, but the field is shadowed | Use a descriptive name like `suppliedName` or access the field with `this.name`. |
+| Using overly generic names for multiple patterns | Hard to tell which value is being processed | Name by role, such as `command`, `sequence`, `retryCount`. |
 
-## 10. Ví dụ hoàn chỉnh
+## 10. Complete example
 
 ```java
 class PatternVariableNamingDemo {
-    private final String name = "Tên hồ sơ";
+    private final String name = "Profile name";
 
     void describe(Object value, Object details) {
         if (value instanceof String suppliedName
@@ -268,23 +268,23 @@ class PatternVariableNamingDemo {
         }
 
         if (value instanceof Integer retryCount) {
-            System.out.println("Số lần thử: " + retryCount);
+            System.out.println("Retry count: " + retryCount);
         }
 
         if (value instanceof String profileName) {
-            System.out.println("Tên truyền vào: " + profileName);
-            System.out.println("Tên hồ sơ: " + this.name);
+            System.out.println("Supplied name: " + profileName);
+            System.out.println("Profile name: " + this.name);
         }
     }
 
     String requireText(Object value) {
         if (!(value instanceof String text)) {
-            throw new IllegalArgumentException("value phải là String");
+            throw new IllegalArgumentException("value must be a String");
         }
 
         String normalized = text.strip();
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("value không được để trống");
+            throw new IllegalArgumentException("value must not be empty");
         }
 
         return normalized;
@@ -292,15 +292,15 @@ class PatternVariableNamingDemo {
 }
 ```
 
-Các tên như `suppliedName`, `description`, `retryCount`, `profileName` và `normalized` cho biết vai trò cụ thể của từng biến. Pattern variable có phạm vi riêng theo từng điều kiện; biến `text` trong phương thức `requireText` vẫn nằm trong phạm vi sau guard, nên kết quả xử lý được đặt tên là `normalized`.
+Names such as `suppliedName`, `description`, `retryCount`, `profileName`, and `normalized` indicate the specific role of each variable. Each pattern variable has its own scope per condition; the variable `text` in `requireText` remains in scope after the guard, so the processed result is named `normalized`.
 
-## 11. Cách áp dụng trong mã Java hiện đại
+## 11. How to apply this in modern Java code
 
-- Đặt tên pattern variable theo vai trò của dữ liệu sau khi xác nhận kiểu.
-- Xem pattern variable như biến cục bộ khi kiểm tra xung đột tên với tham số và biến cục bộ khác.
-- Tính đến flow scoping khi dùng guard clause; tên có thể vẫn nằm trong phạm vi sau `if`.
-- Chỉ tái sử dụng tên khi các phạm vi không chồng lấn và cách viết vẫn dễ đọc.
-- Tránh che khuất field nếu nó làm người đọc khó phân biệt dữ liệu đầu vào và trạng thái đối tượng; dùng `this.fieldName` khi cần truy cập field.
-- Đặt tên mới cho giá trị đã biến đổi thay vì khai báo lại tên pattern variable.
+- Name a pattern variable after the role of the data once its type is confirmed.
+- Treat a pattern variable as a local variable when checking for name conflicts with parameters and other local variables.
+- Account for flow scoping when using guard clauses; the name may remain in scope after `if`.
+- Reuse names only when scopes are disjoint and the code remains easy to read.
+- Avoid field shadowing if it makes it hard for readers to distinguish input data from object state; use `this.fieldName` when accessing fields.
+- Choose a new name for a transformed value instead of redeclaring the pattern variable's name.
 
-Đặt tên rõ ràng và hiểu đúng phạm vi giúp tránh lỗi khai báo trùng, giảm nhầm lẫn khi đọc điều kiện phức hợp và giữ mã Java dễ bảo trì. Những quy tắc này tiếp tục áp dụng cho pattern matching `instanceof` trong Java hiện đại.
+Clear naming and accurate understanding of scope help avoid duplicate declaration errors, reduce confusion when reading compound conditions, and keep Java code maintainable. These rules continue to apply to `instanceof` pattern matching in modern Java.

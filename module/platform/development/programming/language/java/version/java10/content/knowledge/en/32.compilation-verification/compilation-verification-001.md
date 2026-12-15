@@ -1,56 +1,56 @@
-# Java 10 – Biên dịch và kiểm chứng: Xác định phiên bản công cụ java, javac và javap
+# Java 10 – Compilation and Verification: Determining the Version of java, javac, and javap Tools
 
-> **Chủ đề:** Java 10 → **Biên dịch và kiểm chứng** → **Xác định phiên bản công cụ `java`, `javac` và `javap`**. Bài học trình bày cách kiểm đúng **phiên bản, đường dẫn và chức năng** của ba công cụ Java; cách phân biệt **JDK compiler, JVM runtime, disassembler, bytecode target**; và cách kiểm trong PowerShell, CMD, Linux, macOS, IDE, Maven, Gradle, Docker/CI. Cú pháp chính vẫn áp dụng trên **Java 17+ và các bản JDK hiện đại**. Các ví dụ đã được kiểm thử trên **Azul Zulu OpenJDK 24.0.2**; Java 10 là mốc của nội dung học, **không phải khuyến nghị triển khai JDK 10 đã hết vòng đời hỗ trợ**.
+> **Topic:** Java 10 → **Compilation and Verification** → **Determining the Version of `java`, `javac`, and `javap` Tools**. This lesson presents how to accurately check the **version, path, and role** of the three Java tools; how to distinguish **JDK compiler, JVM runtime, disassembler, bytecode target**; and how to verify them in PowerShell, CMD, Linux, macOS, IDEs, Maven, Gradle, and Docker/CI. The core syntax still applies to **Java 17+ and modern JDK releases**. The examples were tested on **Azul Zulu OpenJDK 24.0.2**; Java 10 is the milestone of this learning topic, **not a recommendation to deploy an end-of-life JDK 10**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-1. Nói chính xác `java`, `javac` và `javap` thực hiện những nhiệm vụ khác nhau.
-2. Sử dụng đúng lệnh `java -version` hoặc `java --version` để kiểm phiên bản **runtime launcher**.
-3. Sử dụng `javac -version` hoặc `javac --version` để kiểm phiên bản **compiler**.
-4. Sử dụng đúng **`javap -version`** để kiểm phiên bản **class-file disassembler**.
-5. Biết vì sao không thể mặc định `javap --version` hợp lệ: phiên bản JDK24 được thử đã từ chối option này.
-6. Phân biệt output `java -version` trên **stderr** với `java --version` trên **stdout**.
-7. Xác định executable thực bằng `Get-Command`/`where.exe` trên Windows, `command -v`/`type -a` trên Unix.
-8. So sánh `JAVA_HOME`, `PATH`, alias, symlink và JDK toolchains để tìm trường hợp ba công cụ không cùng JDK.
-9. Đọc `java.home`, `java.version`, `java.vendor` và `Runtime.version().feature()`.
-10. Biên dịch và chạy ví dụ Java 17+, dùng `javap -verbose` kiểm `major version: 61`.
-11. Giải thích vì sao Java 10 class file có **major version 54**, dù compiler được cài trên máy có thể là bản mới hơn.
-12. Hiểu `javac --release` kiểm nguồn/API/bytecode target khác với `--source`, `--target`, nhưng không giả lập toàn bộ runtime.
-13. Chẩn đoán `UnsupportedClassVersionError` và trường hợp tool không tồn tại.
-14. Biết Maven/Gradle/IDE và container image có thể chọn JDK khác so với terminal.
-15. Chuẩn hóa một checklist kiểm thử **tool versions + paths + artifact target + runtime thực** cho dự án.
+1. State accurately that `java`, `javac`, and `javap` perform different tasks.
+2. Correctly use `java -version` or `java --version` to check the **runtime launcher** version.
+3. Use `javac -version` or `javac --version` to check the **compiler** version.
+4. Correctly use **`javap -version`** to check the **class-file disassembler** version.
+5. Know why you cannot assume `javap --version` is valid: the tested JDK 24 release rejected this option.
+6. Distinguish `java -version` output on **stderr** from `java --version` output on **stdout**.
+7. Locate the actual executable using `Get-Command`/`where.exe` on Windows and `command -v`/`type -a` on Unix.
+8. Compare `JAVA_HOME`, `PATH`, aliases, symlinks, and JDK toolchains to find cases where the three tools do not belong to the same JDK.
+9. Read `java.home`, `java.version`, `java.vendor`, and `Runtime.version().feature()`.
+10. Compile and run a Java 17+ example, and use `javap -verbose` to inspect `major version: 61`.
+11. Explain why a Java 10 class file has **major version 54**, even though the compiler installed on the machine may be a newer version.
+12. Understand that `javac --release` checks source/API/bytecode target differently from `--source` and `--target`, but does not emulate the entire runtime.
+13. Diagnose `UnsupportedClassVersionError` and cases where a tool does not exist.
+14. Know that Maven/Gradle/IDEs and container images may select a different JDK than the terminal.
+15. Standardize a verification checklist covering **tool versions + paths + artifact target + actual runtime** for a project.
 
-**Kết luận:** `java -version`, `javac -version`, `javap -version` cho biết **công cụ nào được gọi**, còn `javap -verbose` cho biết **class file đã biên dịch ra định dạng nào**. Hai loại thông tin này không đồng nhất và không được sử dụng thay cho nhau.
+**Conclusion:** `java -version`, `javac -version`, and `javap -version` tell you **which tool is being invoked**, whereas `javap -verbose` tells you **which format a class file was compiled into**. These two kinds of information are not the same and must not be used interchangeably.
 
-## 2. Phân biệt ba công cụ và đầu ra
+## 2. Distinguishing the Three Tools and Their Outputs
 
-| Công cụ | Vai trò | Đầu vào thường gặp | Đầu ra | Cú pháp version được tài liệu hóa |
+| Tool | Role | Common Input | Output | Documented Version Syntax |
 | --- | --- | --- | --- | --- |
-| **`java`** | Java launcher khởi chạy JVM, class, JAR hoặc module | Main class, `-jar`, Java options | Chạy ứng dụng/VM information | `java -version`, `java --version` |
-| **`javac`** | Java compiler | Source `.java`, class/module paths, compiler flags | `.class` và compiler diagnostics | `javac -version`, `javac --version` |
+| **`java`** | Java launcher that starts the JVM, a class, a JAR, or a module | Main class, `-jar`, Java options | Runs the application / VM information | `java -version`, `java --version` |
+| **`javac`** | Java compiler | `.java` source, class/module paths, compiler flags | `.class` files and compiler diagnostics | `javac -version`, `javac --version` |
 | **`javap`** | Class-file disassembler/inspector | Class name, `.class`, classpath | Fields, methods, bytecode, class metadata | **`javap -version`** |
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Toolchain/JDK được chọn
+Selected Toolchain/JDK
    |
-   +-- java  -> chạy Java program trên runtime được chọn
+   +-- java  -> runs the Java program on the selected runtime
    |
-   +-- javac -> biên dịch Source.java
+   +-- javac -> compiles Source.java
    |                 |
    |                 v
    |              Source.class
    |              (major/minor version)
    |
-   +-- javap -> đọc/giải mã Source.class
+   +-- javap -> reads/disassembles Source.class
 ~~~
 
-**Điểm dễ nhầm:** `javap -version` không “phân tích file .class”. Nó chỉ in release của chính `javap`. Để biết Java target của file class, dùng `javap -verbose` hoặc đọc đúng class-file header theo Java Virtual Machine Specification.
+**Common point of confusion:** `javap -version` does not "analyze the `.class` file." It only prints the release of `javap` itself. To find the Java target of a class file, use `javap -verbose` or read the class-file header directly according to the Java Virtual Machine Specification.
 
-## 3. Năm lệnh kiểm phiên bản cơ bản
+## 3. Five Basic Version-Check Commands
 
 ~~~bash
 java -version
@@ -60,23 +60,23 @@ javac --version
 javap -version
 ~~~
 
-Cả `java` và `javac` có thể dùng `-version` hoặc `--version` trên các JDK hiện đại theo Oracle manuals. Riêng manual `javap` công bố option **`-version`**, không phải mặc định `--version`. Trên **JDK 24.0.2** đã thử, lệnh:
+Both `java` and `javac` can use `-version` or `--version` on modern JDKs according to the Oracle manuals. However, the `javap` manual specifies **`-version`**, not `--version` by default. On **JDK 24.0.2** as tested, the command:
 
 ~~~text
 javap --version
 Error: unknown option: --version
 ~~~
 
-đã thất bại. Bởi vậy đoạn shell sau **không đúng** với tất cả các công cụ:
+failed. Therefore, the following shell snippet is **not valid** for all tools:
 
 ~~~bash
-# Không nên áp cùng --version cho javap:
+# Do not apply the same --version flag to javap:
 for tool in java javac javap; do
     "$tool" --version
 done
 ~~~
 
-Lệnh kiểm đúng:
+Correct check commands:
 
 ~~~bash
 java --version
@@ -84,11 +84,11 @@ javac --version
 javap -version
 ~~~
 
-Khi viết script CI, luôn kiểm **exit code**. Một công cụ in “unknown option” vẫn có output text, nhưng đó không phải kết quả thành công.
+When writing CI scripts, always check the **exit code**. A tool that prints "unknown option" still produces output text, but that is not a successful result.
 
-### 3.1. Kết quả thực tế từ JDK được thử
+### 3.1. Actual Output from the Tested JDK
 
-Trên Windows với Zulu OpenJDK 24.0.2:
+On Windows with Zulu OpenJDK 24.0.2:
 
 ~~~text
 > java -version
@@ -103,71 +103,71 @@ javac 24.0.2
 24.0.2
 ~~~
 
-Các dấu `>` ở đầu transcript là ký hiệu minh họa command prompt, **không phải ký tự nhập thêm**. Những dòng trên là **kết quả tại máy thử**, không phải version mới nhất hoặc expected value của mọi máy. Đọc output trên hệ thống của bạn thay vì sao chép chuỗi “24.0.2”.
+The `>` markers at the start of the transcript are command prompt indicators, **not extra characters to type**. Those lines are the **results on the test machine**, not the latest version or the expected value on every machine. Read the output on your own system instead of copying the string "24.0.2".
 
-### 3.2. Vì sao `javap` chỉ in số phiên bản?
+### 3.2. Why Does `javap` Print Only the Version Number?
 
-Trong bản thử, `javap -version` chỉ in `24.0.2`, không có tiền tố `javap`. Đây là output hợp lệ: tài liệu chỉ cam kết tùy chọn này in release information. Một parser tự yêu cầu `^javap ` có thể báo lỗi dù lệnh thành công.
+In the tested build, `javap -version` prints only `24.0.2`, without a `javap` prefix. This is valid output: the documentation only guarantees that this option prints release information. A parser that requires `^javap ` may report an error even though the command succeeded.
 
-## 4. `java -version` và `java --version`: khác luồng stdout/stderr
+## 4. `java -version` vs. `java --version`: Different stdout/stderr Streams
 
-Theo Java launcher manual hiện hành:
+According to the current Java launcher manual:
 
-- `java -version`: in product version vào **stderr**, rồi thoát.
-- `java --version`: in product version vào **stdout**, rồi thoát.
-- `java -showversion` / `--show-version`: in version nhưng còn tiếp tục xử lý lệnh khởi chạy nếu có ứng dụng.
+- `java -version`: prints the product version to **stderr**, then exits.
+- `java --version`: prints the product version to **stdout**, then exits.
+- `java -showversion` / `--show-version`: prints the version and then continues processing the launch command if an application is specified.
 
-Ví dụ POSIX shell:
+POSIX shell example:
 
 ~~~bash
 java --version > java-version.txt
 ~~~
 
-thường ghi phần version vào file qua stdout. Nhưng:
+normally writes the version text to the file via stdout. However:
 
 ~~~bash
 java -version > java-version.txt
 ~~~
 
-có thể tạo file rỗng bởi version được in vào stderr. Nếu bắt buộc ghi `-version` vào cùng file:
+may produce an empty file because the version is printed to stderr. If you must capture `-version` in the same file:
 
 ~~~bash
 java -version > java-version.txt 2>&1
 ~~~
 
-**Không suy một file log rỗng là không cài Java.** Trước tiên xem command exit code, stderr và hành vi redirection.
+**Do not conclude that an empty log file means Java is not installed.** First inspect the command exit code, stderr, and redirection behavior.
 
-### 4.1. Version có thể được thêm dòng cảnh báo
+### 4.1. Version Output May Include Extra Warning Lines
 
-Ví dụ các biến môi trường như `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` hoặc các launcher wrappers có thể tác động Java startup hoặc in thêm thông tin. Không parse version bằng cách giả định nó **luôn nằm ở đúng dòng thứ nhất** hoặc output chỉ gồm một dòng; thay vào đó kiểm đúng command, exit code và format theo JDK vendor/build được hỗ trợ.
+For example, environment variables such as `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, or launcher wrappers can affect Java startup or print additional information. Do not parse the version by assuming it is **always on the exact first line** or that the output consists of only a single line; instead, check the exact command, exit code, and format for the supported JDK vendor/build.
 
-### 4.2. “Java installed” không có nghĩa ba tools đều installed
+### 4.2. "Java Installed" Does Not Mean All Three Tools Are Installed
 
-Một **runtime-only**/custom `jlink` image có thể có `java` nhưng không cung cấp `javac`, `javap`. Đây là thiết kế hợp lệ khi môi trường chỉ chạy ứng dụng. Nếu build cần compiler, dùng JDK/toolchain phù hợp; không tự cài trình biên dịch vào production image chỉ để làm lệnh version.
+A **runtime-only** or custom `jlink` image may include `java` without providing `javac` or `javap`. This is a valid design when an environment only runs applications. If a build requires a compiler, use an appropriate JDK/toolchain; do not install a compiler into a production image just to run a version command.
 
-## 5. Cách đọc version number và vendor information
+## 5. How to Read Version Numbers and Vendor Information
 
-Ví dụ:
+Example:
 
 ~~~text
 openjdk version "24.0.2" 2025-07-15
 OpenJDK Runtime Environment Zulu24.32+13-CA (build 24.0.2+12)
 ~~~
 
-- `24` là **feature version** của runtime được thử.
-- `0.2` là phần phát hành/update của version string; đừng đọc thành một Java language feature riêng.
-- `2025-07-15` là mốc release được runtime thử in.
-- `Zulu...` là metadata của distribution/vendor build.
-- `64-Bit Server VM` nói về triển khai VM/kiến trúc.
-- Một distribution khác có thể in tên `java`, `openjdk`, vendor hoặc build string khác.
+- `24` is the **feature version** of the tested runtime.
+- `0.2` is the release/update portion of the version string; do not read it as a separate Java language feature.
+- `2025-07-15` is the release date printed by the tested runtime.
+- `Zulu...` is distribution/vendor build metadata.
+- `64-Bit Server VM` describes the VM implementation/architecture.
+- A different distribution may print a different `java`/`openjdk` name, vendor, or build string.
 
-Java 9+ dùng version scheme hiện đại theo JEP 223; JEP 322 bổ sung time-based release versioning từ Java 10. Khi kiểm môi trường thật, thường cần **feature release + exact update/build/vendor**, chứ không chỉ “đây là Java 17”.
+Java 9+ uses the modern version scheme defined by JEP 223; JEP 322 introduced time-based release versioning starting in Java 10. When verifying a real environment, you usually need the **feature release + exact update/build/vendor**, not just "this is Java 17".
 
-### 5.1. Runtime feature khác compiler target
+### 5.1. Runtime Feature Differs from Compiler Target
 
-Một JVM Java 24 có thể chạy một class file target Java 17 (major 61). Tương tự, một javac version 24 có thể biên dịch `--release 10` nếu compiler đó hỗ trợ release 10. **Compiler vẫn là 24**; `--release` không thay đổi tool version.
+A Java 24 JVM can run a class file targeting Java 17 (major 61). Similarly, a `javac` version 24 can compile with `--release 10` if that compiler supports release 10. **The compiler is still 24**; `--release` does not change the tool version.
 
-## 6. Công cụ `javac`: biết compiler version chưa đủ
+## 6. The `javac` Tool: Knowing the Compiler Version Is Not Enough
 
 ~~~bash
 javac -version
@@ -175,33 +175,33 @@ javac --version
 javac --help
 ~~~
 
-`--help` liệt kê các giá trị `--release`, `--source` và `--target` mà **JDK thực đang chạy** hỗ trợ. Không ghi cứng giả định rằng mọi JDK tương lai vẫn hỗ trợ compile tới Java 10.
+`--help` lists the `--release`, `--source`, and `--target` values supported by the **actual running JDK**. Do not hardcode an assumption that every future JDK will continue supporting compilation targeting Java 10.
 
-### 6.1. `--release`, `--source`, `--target` khác nhau
+### 6.1. `--release`, `--source`, and `--target` Differ
 
-| Option | Điều khiển | Giới hạn cần nhớ |
+| Option | Controls | Limitations to Remember |
 | --- | --- | --- |
-| `--source N` | Quy tắc Java source/language syntax cho release N | Không tự hạn chế toàn bộ API tới N |
-| `--target N` | Định dạng class file target N | Chỉ format không bảo đảm API compatibility |
-| **`--release N`** | Source/target cùng API surface của release N mà compiler hỗ trợ | Không giả lập mọi behavior runtime, vẫn cần test |
+| `--source N` | Java source/language syntax rules for release N | Does not automatically restrict all APIs to N |
+| `--target N` | Class file format targeting N | Format alone does not guarantee API compatibility |
+| **`--release N`** | Source/target together with the API surface of release N supported by the compiler | Does not emulate all runtime behavior; testing is still required |
 
-Đối với mục tiêu chạy Java 17, ưu tiên:
+When targeting Java 17 at runtime, prefer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out ToolchainEvidence.java
 ~~~
 
-thay vì chỉ:
+instead of only:
 
 ~~~bash
 javac --source 17 --target 17 -d out ToolchainEvidence.java
 ~~~
 
-Với source/target, bạn vẫn có thể vô tình tham chiếu đến APIs chỉ có ở JDK mới hơn nếu không thiết lập system/boot platform phù hợp. `--release` giúp kiểm compile-time API compatibility với N; tuy nhiên **không thay thế integration tests chạy trên JVM N**. Không được kết hợp `--release` với `--source`/`--target` trong cùng lệnh như thể chúng cộng dồn.
+With source/target alone, you can still accidentally reference APIs that exist only in a newer JDK if you do not configure the proper system/boot platform. `--release` helps verify compile-time API compatibility with N; however, it **does not replace integration tests running on JVM N**. Do not combine `--release` with `--source`/`--target` in the same command as if they stack.
 
-### 6.2. `--release` không phải “phiên bản JDK đang chạy”
+### 6.2. `--release` Is Not "The Running JDK Version"
 
-Ví dụ:
+Example:
 
 ~~~text
 javac executable version: 24.0.2
@@ -210,97 +210,97 @@ generated class major:   61
 runtime used to test:    24.0.2
 ~~~
 
-Bốn thông tin trên có thể cùng đúng. Biên dịch target 17 và chạy trên 24 **chưa chứng minh** ứng dụng chạy đúng trên 17; nếu dự án cần hỗ trợ Java 17, hãy kiểm trên runtime 17 thật. Đồng thời các dependencies phải hỗ trợ target runtime đó.
+All four facts above can be true at the same time. Compiling for target 17 and running on 24 **does not prove** the application runs correctly on 17; if the project must support Java 17, verify it on an actual Java 17 runtime. Dependencies must also support that target runtime.
 
-## 7. Công cụ `javap`: hai kiểu kiểm tra riêng
+## 7. The `javap` Tool: Two Separate Kinds of Checks
 
-**Kiểm phiên bản công cụ:**
+**Checking the tool version:**
 
 ~~~bash
 javap -version
 ~~~
 
-**Kiểm metadata của class file:**
+**Inspecting class-file metadata:**
 
 ~~~bash
 javap -verbose -classpath out ToolchainEvidence
 ~~~
 
-Tùy output class, có các dòng:
+Depending on the class output, it contains lines such as:
 
 ~~~text
 minor version: 0
 major version: 61
 ~~~
 
-Ý nghĩa: file có target **Java 17**, không phải “javap version 61”. Trong bài thử, `javap -version` in `24.0.2` và `javap -verbose` cho `major version: 61` — hoàn toàn bình thường.
+Meaning: the file targets **Java 17**, not "javap version 61". In the test, `javap -version` printed `24.0.2` and `javap -verbose` showed `major version: 61` — completely normal.
 
-### 7.1. Các option inspector hữu ích hiện nay
+### 7.1. Useful Inspector Options Today
 
-- `-verbose` hoặc `-v`: xem detailed class file info, constant pool và major/minor.
-- `-c`: in disassembled Java bytecode instructions.
-- `-p` hoặc `-private`: in các thành viên private.
-- `-sysinfo`: thông tin path, size, date và SHA-256 hash khi hỗ trợ.
-- `--class-path`/`-classpath`: chỉ định nơi tìm class, tránh đọc nhầm class cũ.
-- `--multi-release`: chọn versioned entry khi đọc multi-release JAR theo đường tham chiếu tương ứng.
+- `-verbose` or `-v`: view detailed class-file info, constant pool, and major/minor versions.
+- `-c`: print disassembled Java bytecode instructions.
+- `-p` or `-private`: print private members.
+- `-sysinfo`: path, size, date, and SHA-256 hash information when supported.
+- `--class-path`/`-classpath`: specify where to look for classes to avoid reading stale classes.
+- `--multi-release`: select the versioned entry when inspecting a multi-release JAR with the corresponding reference.
 
-**Không dùng `javap` để tự tạo file class mới.** Nó là công cụ quan sát class đã biên dịch. Khi gặp bytecode lạ, phải kiểm **đúng file build output**, không vô thức chạy inspector ở thư mục khác.
+**Do not use `javap` to generate new class files.** It is a tool for observing compiled classes. When encountering unexpected bytecode, verify **the exact build output file** rather than inadvertently running the inspector in another directory.
 
-### 7.2. Kiểm file class trực tiếp để tránh CLASSPATH sai
+### 7.2. Inspecting the Class File Directly to Avoid a Wrong CLASSPATH
 
 ~~~bash
 javap -verbose out/ToolchainEvidence.class
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 javap -verbose -classpath out ToolchainEvidence
 ~~~
 
-Trên Windows, có thể dùng `out\ToolchainEvidence.class`. Nếu thư mục build chứa nhiều bản class khác nhau, lệnh thiếu `-classpath` có thể hiển thị một file từ CLASSPATH khác; khi debug hãy chọn artifact/path tường minh.
+On Windows, you can use `out\ToolchainEvidence.class`. If build directories contain multiple versions of a class, a command without `-classpath` might display a file from another CLASSPATH; when debugging, specify the artifact/path explicitly.
 
-## 8. Đọc class-file major/minor theo Java Virtual Machine Specification
+## 8. Reading Class-File Major/Minor Versions per the Java Virtual Machine Specification
 
-Theo JVMS, file `.class` bắt đầu bằng **magic 0xCAFEBABE**, rồi có `minor_version` và `major_version`. Một số bản Java hay gặp:
+According to the JVMS, a `.class` file begins with the **magic `0xCAFEBABE`**, followed by `minor_version` and `major_version`. Several common Java releases:
 
-| Java SE | `major version` | Bối cảnh |
+| Java SE | `major version` | Context |
 | --- | ---: | --- |
-| Java 8 | 52 | Artifact cũ |
-| Java 9 | 53 | Modules xuất hiện |
-| **Java 10** | **54** | Nội dung module đang học |
-| Java 11 | 55 | Target của nhiều hệ thống cũ |
-| Java 17 | 61 | Target ví dụ trong bài |
+| Java 8 | 52 | Legacy artifact |
+| Java 9 | 53 | Modules introduced |
+| **Java 10** | **54** | Current module topic |
+| Java 11 | 55 | Target of many older systems |
+| Java 17 | 61 | Example target in this lesson |
 | Java 21 | 65 | JDK 21 |
-| Java 24 | 68 | Phiên bản compiler/inspector trong lần thử |
-| Java 25 | 69 | Theo JVMS Java SE 25 |
+| Java 24 | 68 | Compiler/inspector version in this test |
+| Java 25 | 69 | Per JVMS Java SE 25 |
 
-Bảng này giúp **đọc artifact**, không phải khuyến nghị bắt đầu dự án mới bằng JDK 8/9/10. Chọn runtime có hỗ trợ bảo mật còn hiệu lực và phù hợp requirement của dự án.
+This table is for **reading artifacts**, not a recommendation to start new projects on JDK 8/9/10. Choose a runtime with active security support that matches project requirements.
 
-### 8.1. `minor 65535` và preview features
+### 8.1. `minor 65535` and Preview Features
 
-Với class format Java 12+, theo JVMS, minor thường là **0** hoặc **65535**; 65535 gắn với preview-dependent class format và có điều kiện chạy trên **đúng Java release với preview enabled**, không tự cho chạy trên mọi JDK cao hơn. Vì vậy major version một mình là thông tin quan trọng nhưng chưa chứng minh được toàn bộ runtime compatibility.
+In Java 12+ class formats, according to the JVMS, the minor version is normally **0** or **65535**; `65535` is associated with a preview-dependent class format and requires running on **the exact matching Java release with preview enabled**, rather than running automatically on any higher JDK. Therefore, the major version alone is important information, but it does not prove full runtime compatibility.
 
-### 8.2. Khi class mới hơn runtime
+### 8.2. When a Class Is Newer Than the Runtime
 
-Một JVM cũ hơn class target có thể ném:
+A JVM older than the class target can throw:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
   ... has been compiled by a more recent version of the Java Runtime
 ~~~
 
-Đây là dạng thông báo điển hình **đã lược phần cụ thể tùy class/runtime**, không phải output chính xác của mọi JDK. Quy trình xử lý:
+This is a typical message pattern **with class/runtime specifics omitted**, not the exact output of every JDK. Troubleshooting workflow:
 
-1. Xác định runtime thực: `java -version` **ở nơi chạy ứng dụng**.
-2. Kiểm đúng file class: `javap -verbose`.
-3. Đối chiếu major/minor với Java release đích.
-4. Rebuild bằng `--release N` nếu compiler hỗ trợ và source/dependencies tương thích, hoặc nâng runtime lên bản phù hợp.
-5. Chạy tests trên runtime target. **Không** sửa hai bytes class header để ép tương thích.
+1. Identify the actual runtime: `java -version` **where the application runs**.
+2. Inspect the exact class file: `javap -verbose`.
+3. Match major/minor against the target Java release.
+4. Rebuild using `--release N` if the compiler supports it and source/dependencies are compatible, or upgrade the runtime to a suitable version.
+5. Run tests on the target runtime. **Do not** edit two bytes in the class header to force compatibility.
 
-## 9. Ví dụ Java 17+ độc lập đã biên dịch và chạy
+## 9. Standalone Compiled and Runnable Java 17+ Example
 
-Chương trình `ToolchainEvidence.java` đọc class header của chính nó qua resource stream, kiểm magic, minor/major, runtime feature và compiler API có trong runtime image không. Đây là bài tập về **bytecode target**, bổ sung cho các lệnh CLI kiểm tool version.
+The program `ToolchainEvidence.java` reads its own class header via a resource stream and checks the magic number, minor/major version, runtime feature version, and whether the compiler API is present in the runtime image. This is a **bytecode target** exercise complementing the CLI tool-version commands.
 
 ~~~java
 import java.io.DataInputStream;
@@ -332,7 +332,7 @@ public final class ToolchainEvidence {
 }
 ~~~
 
-### 9.1. Biên dịch và chạy trên Linux/macOS
+### 9.1. Compiling and Running on Linux/macOS
 
 ~~~bash
 mkdir -p out
@@ -341,7 +341,7 @@ java -cp out ToolchainEvidence
 javap -verbose -classpath out ToolchainEvidence
 ~~~
 
-### 9.2. Biên dịch và chạy trên PowerShell
+### 9.2. Compiling and Running on PowerShell
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -350,7 +350,7 @@ java -cp out ToolchainEvidence
 javap -verbose -classpath out ToolchainEvidence
 ~~~
 
-### 9.3. Stdout chính xác đã kiểm chứng trên OpenJDK 24
+### 9.3. Exact Stdout Verified on OpenJDK 24
 
 ~~~text
 class-magic-ok=true
@@ -361,20 +361,20 @@ runtime-at-least-17=true
 compiler-in-image=true
 ~~~
 
-**Cơ sở:** code được biên dịch bằng `javac --release 17` và chạy trên bản **JDK đầy đủ OpenJDK 24.0.2**. Trong runtime-only image không chứa compiler API, dòng `compiler-in-image` có thể là `false`; trong runtime cũ hơn 17, file major 61 có thể bị từ chối tải trước khi chạy `main`.
+**Basis:** the code was compiled with `javac --release 17` and run on the **full JDK OpenJDK 24.0.2**. In a runtime-only image without the compiler API, `compiler-in-image` may be `false`; on a runtime older than 17, a major 61 file may fail to load before `main` executes.
 
-### 9.4. Giải thích từng dòng
+### 9.4. Line-by-Line Explanation
 
-- `class-magic-ok=true`: đọc đúng magic bytes `CAFEBABE`.
-- `class-minor=0`: file demo không sử dụng preview class marker.
-- `class-major=61`: target class file Java 17.
-- `compiled-for-java-17=true`: so đúng với constant 61 của Java 17.
-- `runtime-at-least-17=true`: runtime thực có feature version ≥17.
-- `compiler-in-image=true`: compiler API hiện diện trong runtime image thử; **không phải** chứng minh CLI `javac` từ PATH cùng installation.
+- `class-magic-ok=true`: correctly read the magic bytes `CAFEBABE`.
+- `class-minor=0`: the demo file does not use a preview class marker.
+- `class-major=61`: Java 17 target class file.
+- `compiled-for-java-17=true`: matches Java 17's constant `61`.
+- `runtime-at-least-17=true`: the actual runtime has feature version ≥17.
+- `compiler-in-image=true`: the compiler API is present in the tested runtime image; **it does not** prove that the `javac` CLI on `PATH` comes from the same installation.
 
-### 9.5. Vì sao chương trình không in cứng `Runtime.version()`?
+### 9.5. Why Doesn't the Program Print `Runtime.version()` Directly?
 
-Exact version sẽ thay theo người chạy (17/21/24/25, update, vendor). Bài dùng điều kiện boolean để stdout ổn định trên JDK đầy đủ ≥17. Khi cần audit, có thể in:
+The exact version varies depending on who runs it (17/21/24/25, update, vendor). The lesson uses boolean checks so stdout stays stable across full JDKs ≥17. When auditing is needed, you can print:
 
 ~~~java
 System.out.println(Runtime.version());
@@ -382,11 +382,11 @@ System.out.println(System.getProperty("java.home"));
 System.out.println(System.getProperty("java.vendor"));
 ~~~
 
-Đây chỉ là **snippet thêm vào method**, không phải chương trình chạy độc lập. Đừng lấy version string của môi trường người viết làm expected output của toàn bộ CI.
+This is only a **snippet to add inside a method**, not a standalone runnable program. Do not treat the author's environment version string as the expected output for the entire CI.
 
-## 10. Ví dụ riêng: compiler mới tạo bytecode Java 10
+## 10. Separate Example: Newer Compiler Producing Java 10 Bytecode
 
-Lưu source `TargetTen.java`:
+Save source `TargetTen.java`:
 
 ~~~java
 public class TargetTen {
@@ -396,7 +396,7 @@ public class TargetTen {
 }
 ~~~
 
-Với một JDK **còn hỗ trợ target 10** (đã kiểm trên javac24):
+With a JDK that **still supports target 10** (tested on `javac` 24):
 
 ~~~bash
 mkdir -p out10
@@ -405,26 +405,26 @@ javap -verbose -classpath out10 TargetTen
 java -cp out10 TargetTen
 ~~~
 
-Kết quả class header đã thử:
+Observed class header output:
 
 ~~~text
 minor version: 0
 major version: 54
 ~~~
 
-Stdout chương trình:
+Program stdout:
 
 ~~~text
 release10-ok
 ~~~
 
-**Điều chứng minh:** `javac` 24 trong thí nghiệm đã tạo class target Java 10 với `--release 10`; `javap` báo major 54; Java 24 runtime chạy class thành công. **Chưa chứng minh** ứng dụng đã được test trên một runtime Java 10 thật. Để đảm bảo chạy trên target legacy khi dự án bắt buộc, cần test runtime đích và dependency compatibility theo chính sách, không khuyến khích dùng JDK 10 EOL cho môi trường mới.
+**What this proves:** `javac` 24 in the experiment produced a Java 10 target class with `--release 10`; `javap` reported major 54; the Java 24 runtime executed the class successfully. **It does not prove** that the application was tested on an actual Java 10 runtime. To ensure execution on a legacy target when required by a project, test on the target runtime and verify dependency compatibility per policy; using EOL JDK 10 for new environments is not recommended.
 
-Không phải mọi compiler bản mới hỗ trợ `--release 10`: Oracle `javac` chỉ cam kết tập release còn hỗ trợ được liệt kê trong `javac --help`.
+Not every newer compiler supports `--release 10`: Oracle `javac` only guarantees the supported release set listed in `javac --help`.
 
-## 11. Xác định đường dẫn trên Windows: PowerShell và CMD
+## 11. Locating Paths on Windows: PowerShell and CMD
 
-Trong **PowerShell**:
+In **PowerShell**:
 
 ~~~powershell
 Get-Command java,javac,javap -All |
@@ -435,19 +435,19 @@ where.exe javac
 where.exe javap
 ~~~
 
-`Get-Command -All` cho phép xem aliases/functions/applications và nguồn command; `where.exe` tìm executable theo PATH Windows. Trong PowerShell, `where` có thể là alias `Where-Object`, nên hãy gọi rõ **`where.exe`**. Trong CMD, `where java` cũng được.
+`Get-Command -All` shows aliases/functions/applications and command sources; `where.exe` searches executables along the Windows `PATH`. In PowerShell, `where` can be an alias for `Where-Object`, so invoke **`where.exe`** explicitly. In CMD, `where java` also works.
 
-Trên máy thử Zulu OpenJDK24, ba executables được tìm thấy tại cùng thư mục `bin` thuộc JDK 24.0.2. Đây là quan sát local, không phải bảo đảm người học cũng có cùng đường dẫn.
+On the Zulu OpenJDK 24 test machine, all three executables were found in the same `bin` directory under JDK 24.0.2. That is a local observation, not a guarantee that learners have the same path.
 
-### 11.1. Vì sao PATH khác JAVA_HOME?
+### 11.1. Why Can `PATH` Differ from `JAVA_HOME`?
 
-`JAVA_HOME` là một **environment variable** thường trỏ tới **thư mục gốc JDK**, còn `PATH` quyết định lệnh `java`/`javac`/`javap` nào được terminal resolve trước.
+`JAVA_HOME` is an **environment variable** typically pointing to the **JDK root directory**, whereas `PATH` determines which `java`/`javac`/`javap` command the terminal resolves first.
 
-Giả sử `JAVA_HOME` trỏ JDK 17 nhưng PATH đưa `bin` của JDK 24 lên trước, `java --version` có thể in 24. Đây không tự là JVM bug. Một IDE/build plugin còn có thể chọn JDK thứ ba bằng cấu hình riêng.
+Suppose `JAVA_HOME` points to JDK 17, but `PATH` puts JDK 24's `bin` earlier; `java --version` may print 24. This is not inherently a JVM bug. An IDE or build plugin may also select a third JDK via its own configuration.
 
-### 11.2. Chạy trực tiếp công cụ từ JAVA_HOME
+### 11.2. Running Tools Directly from `JAVA_HOME`
 
-Với `JAVA_HOME` hợp lệ:
+With a valid `JAVA_HOME`:
 
 ~~~powershell
 $env:JAVA_HOME
@@ -457,13 +457,13 @@ $env:JAVA_HOME
 & (Join-Path $env:JAVA_HOME 'bin\javap.exe') -version
 ~~~
 
-PowerShell call operator `&` quan trọng khi path có khoảng trắng. So sánh các kết quả này với lệnh gọi qua PATH; nếu khác, nguồn lệch là **resolution/configuration**, không phải “một chương trình Java có hai phiên bản”.
+The PowerShell call operator `&` is important when paths contain spaces. Compare these results with invoking via `PATH`; if they differ, the discrepancy comes from **resolution/configuration**, not "a single Java program having two versions."
 
-### 11.3. Khi PATH có nhiều candidates
+### 11.3. When `PATH` Has Multiple Candidates
 
-Kiểm `Get-Command ... -All`, `where.exe`, sự tồn tại của shims, Windows App Execution Aliases khi có, shell đã mở trước khi sửa environment, Java home do IDE cấu hình. Đừng sửa system-wide PATH nếu chỉ một dự án cần chọn JDK cụ thể; ưu tiên project/toolchain selection.
+Check `Get-Command ... -All`, `where.exe`, the presence of shims, Windows App Execution Aliases if any, shells opened before editing environment variables, and IDE-configured Java homes. Do not modify the system-wide `PATH` if only one project needs a specific JDK; prefer project/toolchain selection.
 
-## 12. Kiểm đường dẫn trên Linux
+## 12. Checking Paths on Linux
 
 ~~~bash
 command -v java
@@ -472,9 +472,9 @@ command -v javap
 type -a java javac javap
 ~~~
 
-`command -v` cho cách shell resolve tên lệnh; `type -a` (trên shells hỗ trợ) liệt kê candidates. `which` là utility ngoài shell, không luôn phản ánh aliases/functions; dùng kèm chứ không coi là nguồn duy nhất.
+`command -v` shows how the shell resolves a command name; `type -a` (on supported shells) lists candidates. `which` is an external utility and does not always reflect shell aliases/functions; use it alongside rather than as the sole source of truth.
 
-Một Linux distribution có thể dùng symlinks/alternatives. Nếu có GNU coreutils:
+A Linux distribution may use symlinks/alternatives. If GNU coreutils is available:
 
 ~~~bash
 readlink -f "$(command -v java)"
@@ -482,46 +482,46 @@ readlink -f "$(command -v javac)"
 readlink -f "$(command -v javap)"
 ~~~
 
-`readlink -f` là tùy chọn phổ biến trên Linux/GNU, không coi nó là cú pháp di động mặc định cho mọi macOS. So sánh đích của cả ba symlinks để thấy có thuộc cùng JDK root hay không.
+`readlink -f` is common on Linux/GNU; do not assume it is portable default syntax on every macOS version. Compare the targets of all three symlinks to see whether they belong to the same JDK root.
 
-### 12.1. Xem biến môi trường
+### 12.1. Inspecting Environment Variables
 
 ~~~bash
 printf '%s\n' "$JAVA_HOME"
 printf '%s\n' "$PATH"
 ~~~
 
-`JAVA_HOME` có thể rỗng dù Java được cài và tìm bằng PATH. Nếu đang sử dụng SDKMAN!, jenv, asdf hoặc công cụ quản lý phiên bản, shims có thể thay đổi JDK theo shell/project; kiểm kết quả thực thay vì chỉ nhìn file cấu hình.
+`JAVA_HOME` can be empty even when Java is installed and found via `PATH`. If using SDKMAN!, jenv, asdf, or a version manager, shims can switch the JDK per shell/project; inspect the actual resolved output rather than only reading config files.
 
-## 13. Kiểm đường dẫn JDK trên macOS
+## 13. Checking JDK Paths on macOS
 
 ~~~bash
 /usr/libexec/java_home -V
 ~~~
 
-Lệnh này giúp liệt kê JDK/JVM mà macOS utility nhận biết. Nếu JDK17 được cài phù hợp:
+This command lists JDKs/JVMs recognized by the macOS utility. If a matching JDK 17 is installed:
 
 ~~~bash
 /usr/libexec/java_home -v 17
 ~~~
 
-có thể trả đường dẫn JDK home được chọn. Không cam kết máy nào cũng cài JDK17 hoặc utility sẽ luôn trả phiên bản đó. Cũng cần chạy `command -v java` và `java --version` để biết terminal đang thực sự chọn executable nào; Homebrew/SDK managers có thể đặt symlink/shim trên PATH.
+can return the selected JDK home path. There is no guarantee every machine has JDK 17 installed or that the utility will always return that version. You still need to run `command -v java` and `java --version` to see which executable the terminal actually picks; Homebrew/SDK managers may place symlinks/shims on `PATH`.
 
-## 14. Kiểm runtime thật từ Java process
+## 14. Checking the Actual Runtime from a Java Process
 
 ~~~bash
 java -XshowSettings:properties -version
 ~~~
 
-Trên JDK hỗ trợ, tìm những giá trị:
+On supported JDKs, look for these values:
 
-- `java.home`: nơi runtime thực thấy Java home, không nhất thiết giống `JAVA_HOME` trong shell.
-- `java.version`: version string của runtime.
-- `java.vendor`: nhà cung cấp.
+- `java.home`: where the running JVM actually sees Java home, not necessarily identical to `JAVA_HOME` in the shell.
+- `java.version`: the runtime version string.
+- `java.vendor`: the vendor.
 - `java.vm.name`/`java.vm.version`: VM implementation/build.
-- `os.arch`/`os.name`: nền tảng runtime.
+- `os.arch`/`os.name`: runtime platform.
 
-Trong Java code:
+In Java code:
 
 ~~~java
 System.out.println(System.getProperty("java.version"));
@@ -530,21 +530,21 @@ System.out.println(System.getProperty("java.home"));
 System.out.println(Runtime.version().feature());
 ~~~
 
-Đây là **snippet cần đặt trong một method**. Nó xác minh JVM **đang chạy những dòng code đó**, không phải `javac`/`javap` CLI mà terminal hoặc build tool có thể chọn.
+This is a **snippet to place inside a method**. It verifies the JVM **running those lines of code**, not the `javac`/`javap` CLI that a terminal or build tool might choose.
 
-### 14.1. Đừng hiểu `java.home` là đường dẫn compiler
+### 14.1. Do Not Treat `java.home` as the Compiler Path
 
-Runtime-only image có thể báo `java.home` hợp lệ mà thiếu compiler/disassembler. Chạy `javac --version`/`javap -version` hoặc kiểm toolchain image thực tế nếu cần biên dịch/disassemble; không tự suy từ property path.
+A runtime-only image can report a valid `java.home` while lacking a compiler/disassembler. Run `javac --version`/`javap -version` or inspect the actual toolchain image if compiling or disassembling is needed; do not infer tool availability from the property path alone.
 
-## 15. Maven có thể chọn compiler khác JVM chạy Maven
+## 15. Maven May Choose a Compiler Different from the JVM Running Maven
 
 ~~~bash
 mvn -version
 ~~~
 
-Thông thường lệnh này cho **Maven version** và **Java runtime mà Maven process sử dụng**. Nhưng Maven Compiler Plugin có thể dùng toolchains hoặc external executable khác cho build task.
+Typically this reports the **Maven version** and **the Java runtime used by the Maven process**. However, the Maven Compiler Plugin can use toolchains or another external executable for build tasks.
 
-Ví dụ POM property:
+Example POM property:
 
 ~~~xml
 <properties>
@@ -552,31 +552,31 @@ Ví dụ POM property:
 </properties>
 ~~~
 
-Đây chỉ là **một đoạn cấu hình đặt trong POM hợp lệ**, không phải XML document đầy đủ. Giá trị release cần phản ánh target production/support matrix.
+This is only **a configuration snippet placed inside a valid POM**, not a complete XML document. The release value should reflect the production target/support matrix.
 
-Khi nghi Maven dùng sai JDK, kiểm:
+When you suspect Maven is using the wrong JDK, check:
 
-1. `mvn -version`: runtime của Maven.
-2. Maven Compiler Plugin version/effective POM.
-3. Maven toolchains settings khi có.
-4. `maven.compiler.release`/plugin args được profile/CI override không.
-5. Build logs và class files thực bằng `javap -verbose`.
-6. Runtime chạy integration tests thực.
+1. `mvn -version`: Maven's runtime.
+2. Maven Compiler Plugin version / effective POM.
+3. Maven toolchains settings if present.
+4. Whether `maven.compiler.release`/plugin args are overridden by a profile or CI.
+5. Build logs and the actual class files via `javap -verbose`.
+6. The runtime executing actual integration tests.
 
-**Sai lầm:** kết luận “mvn -version in 21 nên mọi class là Java 21”. Toolchain có thể compile thành target17 hoặc dùng compiler khác; cuối cùng phải kiểm artifact.
+**Mistake:** concluding "since `mvn -version` prints 21, every class is Java 21." A toolchain can compile to target 17 or use another compiler; ultimately you must inspect the artifact.
 
-## 16. Gradle có Java toolchains riêng
+## 16. Gradle Has Its Own Java Toolchains
 
-Trong project có Gradle Wrapper, trên Linux/macOS:
+In a project using the Gradle Wrapper, on Linux/macOS:
 
 ~~~bash
 ./gradlew --version
 ./gradlew -q javaToolchains
 ~~~
 
-Trên Windows PowerShell có thể dùng `.\gradlew.bat --version` và `.\gradlew.bat -q javaToolchains`. Lệnh `--version` nói về Gradle và JVM launcher/daemon, **không bảo đảm** compiler của mọi task là cùng JDK.
+On Windows PowerShell, you can use `.\gradlew.bat --version` and `.\gradlew.bat -q javaToolchains`. `--version` reports Gradle and the launcher/daemon JVM; it **does not guarantee** that every task's compiler uses the same JDK.
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ~~~kotlin
 plugins {
@@ -590,41 +590,41 @@ java {
 }
 ~~~
 
-Với toolchain này, Gradle có thể chọn JDK17 cho compilation dù `javac --version` của terminal in JDK24. Đó có thể là lựa chọn đúng theo project target. Khi debug, xem `javaToolchains` và task/log/output artifact; không chỉ dựa `./gradlew --version`. Trường hợp test task dùng một JavaLauncher khác compiler cần được xác minh riêng.
+With this toolchain, Gradle can choose JDK 17 for compilation even if the terminal's `javac --version` prints JDK 24. That may be the intended choice for the project target. When debugging, inspect `javaToolchains`, task configuration/logs, and output artifacts; do not rely solely on `./gradlew --version`. If a test task uses a different `JavaLauncher` than the compiler, verify it separately.
 
-Nguồn chính thức: Gradle User Guide – Toolchains for JVM Projects.
+Official source: Gradle User Guide – Toolchains for JVM Projects.
 
-## 17. IDE có thể có nhiều Java versions đồng thời
+## 17. IDEs Can Have Multiple Java Versions Simultaneously
 
-IDE như IntelliJ IDEA, Eclipse hoặc VS Code Java thường có một số lựa chọn riêng:
+IDEs such as IntelliJ IDEA, Eclipse, or VS Code Java often have several separate selections:
 
 - Project SDK/JDK.
 - Module language level.
 - Compiler bytecode target.
 - Maven runner runtime.
 - Gradle JVM/daemon.
-- Gradle toolchain cho JavaCompile/Test tasks.
+- Gradle toolchain for `JavaCompile`/`Test` tasks.
 - Run/test configuration runtime.
 
-Ví dụ tình huống hợp lệ:
+Example valid scenario:
 
 ~~~text
 Terminal java --version:         Java 24
 Terminal javac --version:        Java 24
 Gradle Java compile toolchain:   Java 17
-IDE run configuration:          Java 21
-Compiled class major:           61 (Java 17)
+IDE run configuration:           Java 21
+Compiled class major:            61 (Java 17)
 ~~~
 
-Không có mâu thuẫn nếu dự án chủ đích compile target17 và run trên21; **nhưng** muốn cam kết chạy trên Java17, tests cần chạy trên Java17 thật. Đọc JDK selection của từng tác vụ, không lấy một ô “Project SDK 17” làm bằng chứng cho toàn hệ thống.
+There is no contradiction if the project intentionally compiles for target 17 and runs on 21; **however**, to guarantee execution on Java 17, tests must run on an actual Java 17 runtime. Check the JDK selection for each task instead of treating a single "Project SDK 17" field as proof for the entire system.
 
-### 17.1. Vì sao clean/rebuild có lúc cần thiết?
+### 17.1. Why Is a Clean/Rebuild Sometimes Necessary?
 
-Nếu `javap` đọc một class cũ còn nằm trong output directory, header major không phản ánh compiler flags mới nhất. Khi có quyền và muốn chẩn đoán, clean build rồi kiểm đường dẫn class output mới. Không tự xóa caches/prod artifacts nếu chỉ được yêu cầu kiểm version.
+If `javap` reads a stale class still sitting in the output directory, the major header will not reflect the latest compiler flags. When permitted and diagnosing, run a clean build and inspect the new class output path. Do not delete caches or production artifacts when asked only to check versions.
 
-## 18. Docker: build stage và runtime stage có thể khác JDK
+## 18. Docker: Build Stage and Runtime Stage Can Use Different JDKs
 
-Một Dockerfile mô phỏng:
+A sample Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk AS build
@@ -639,9 +639,9 @@ COPY --from=build /app/out /app/out
 CMD ["java", "-cp", "out", "ToolchainEvidence"]
 ~~~
 
-Đây là **mẫu kỹ thuật**, không phải một production Dockerfile tối ưu hoặc đã được chạy trong bài. Runtime stage vẫn dùng JDK đầy đủ để code sample `compiler-in-image=true` hoạt động. Trong production có thể dùng runtime-only image được hardened; lúc đó compiler có thể không tồn tại.
+This is a **technical example**, not an optimized production Dockerfile or one executed in this lesson. The runtime stage still uses a full JDK so `compiler-in-image=true` in the sample works. In production, a hardened runtime-only image may be used; in that case, the compiler may not exist.
 
-Đối chiếu versions bên trong đúng image:
+Verify versions inside the exact image:
 
 ~~~bash
 docker run --rm eclipse-temurin:21-jdk java --version
@@ -649,15 +649,15 @@ docker run --rm eclipse-temurin:21-jdk javac --version
 docker run --rm eclipse-temurin:21-jdk javap -version
 ~~~
 
-Các lệnh trên phụ thuộc Docker/image availability và chính sách truy cập. Image tag có thể thay build theo thời gian; pin digest trong CI khi cần reproducibility. Không lấy `java -version` **của host** để kết luận container đang chạy Java nào.
+These commands depend on Docker/image availability and access policies. Image tags can change builds over time; pin digests in CI when reproducibility is required. Do not use the **host's** `java -version` to conclude which Java version a container runs.
 
-### 18.1. Khi container không có shell/javap
+### 18.1. When a Container Lacks a Shell or `javap`
 
-Distroless hoặc image tối giản có thể không có `sh`, `javac`, `javap`. Đây chưa chắc là lỗi. Có thể ghi runtime metadata lúc startup, chạy inspection trong build stage hoặc dùng công cụ debug đã được phê duyệt. Không thêm full JDK vào runtime image chỉ để xem version nếu không cần.
+Distroless or minimal images may lack `sh`, `javac`, and `javap`. This is not necessarily an error. You can log runtime metadata at startup, run inspection during the build stage, or use approved debugging tools. Do not add a full JDK to a runtime image solely to inspect versions if unnecessary.
 
-## 19. CI: mẫu kiểm phiên bản không nhầm option
+## 19. CI: Version-Check Pattern Without Option Mistakes
 
-Một script POSIX chạy trong **build environment có JDK đầy đủ**:
+A POSIX script running in a **build environment with a full JDK**:
 
 ~~~bash
 set -eu
@@ -674,7 +674,7 @@ command -v javap
 javap -version
 ~~~
 
-Sử dụng `set -e` để dừng khi tool có exit code lỗi và `-u` để tránh biến chưa định nghĩa. Tránh vòng lặp dùng `--version` cho javap.
+Use `set -e` to stop when a tool returns a non-zero exit code and `-u` to catch undefined variables. Avoid looping with `--version` over `javap`.
 
 PowerShell:
 
@@ -694,58 +694,58 @@ if ($LASTEXITCODE -ne 0) { throw 'javac version failed' }
 if ($LASTEXITCODE -ne 0) { throw 'javap version failed' }
 ~~~
 
-Báo cáo CI nên ghi **exact version strings, paths, target release, class major/minor, build JDK và runtime test JDK**. Không đưa secrets từ environment variables/command line vào public logs.
+CI reports should record **exact version strings, paths, target release, class major/minor, build JDK, and runtime test JDK**. Do not leak secrets from environment variables or command lines into public logs.
 
-## 20. Các tình huống lỗi thường gặp
+## 20. Common Failure Scenarios
 
-| Biểu hiện | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `java` chạy, `javac` không có | Runtime-only image, PATH thiếu compiler | Dùng JDK/build toolchain phù hợp |
-| `javap --version` báo unknown option | `javap` không hỗ trợ long option đó | Dùng `javap -version` |
-| `java -version` khác `javac -version` | PATH, toolchains, alias/shim, nhiều JDK | Resolve từng path, xác minh mục đích |
-| `JAVA_HOME` khác `java --version` | JAVA_HOME không tự thay PATH | Kiểm PATH order, gọi explicit JDK bin |
-| `javap` in class major mới hơn runtime | Artifact build target quá cao | Sửa target/build hoặc dùng runtime phù hợp |
-| `UnsupportedClassVersionError` | Class version không được JVM hỗ trợ | Kiểm class major + Java runtime |
-| `--release 10` không được javac chấp nhận | JDK không còn hỗ trợ target cũ | Xem `javac --help`, dùng compiler phù hợp nếu bắt buộc |
-| IDE Java17 nhưng terminal Java24 | IDE cấu hình JVM riêng | Kiểm IDE project/build/run settings |
-| Gradle/Maven build sai dù shell javac đúng | Plugin toolchain override | Kiểm toolchain/task/effective build |
-| `javap -verbose` không cho major như dự kiến | Đọc class cũ hoặc sai classpath | Chỉ đúng compiled artifact, rebuild nếu cần |
-| Class major 61 chạy trên Java21 | Compatibility hợp lệ | Nhưng vẫn test business behavior |
-| Tool version text khác vendor | Distribution/update/build khác | Xác minh exact JDK, API target, runtime |
-| Container image khác laptop | Isolated filesystem/PATH/runtime | Kiểm inside container/build stage |
-| `java -version > file` tạo file rỗng | Version được in stderr | Dùng `java --version` hoặc `2>&1` |
+| `java` runs, `javac` missing | Runtime-only image, `PATH` missing compiler | Use an appropriate JDK/build toolchain |
+| `javap --version` reports unknown option | `javap` does not support that long option | Use `javap -version` |
+| `java -version` differs from `javac -version` | `PATH`, toolchains, alias/shim, multiple JDKs | Resolve each path and verify intent |
+| `JAVA_HOME` differs from `java --version` | `JAVA_HOME` does not automatically update `PATH` | Check `PATH` order, invoke explicit JDK bin |
+| `javap` shows class major newer than runtime | Artifact build target is too high | Fix target/build or use a suitable runtime |
+| `UnsupportedClassVersionError` | Class version not supported by the JVM | Check class major + Java runtime |
+| `--release 10` rejected by `javac` | JDK no longer supports the old target | Check `javac --help`, use a compatible compiler if required |
+| IDE uses Java 17 but terminal uses Java 24 | IDE configures its own JVM | Check IDE project/build/run settings |
+| Gradle/Maven builds wrong version despite correct shell `javac` | Plugin toolchain override | Check toolchain/task/effective build |
+| `javap -verbose` does not show expected major | Reading stale class or wrong classpath | Point directly to the compiled artifact, rebuild if needed |
+| Class major 61 runs on Java 21 | Valid compatibility | Still test business behavior |
+| Tool version text differs by vendor | Different distribution/update/build | Verify exact JDK, API target, and runtime |
+| Container image differs from laptop | Isolated filesystem/PATH/runtime | Inspect inside container/build stage |
+| `java -version > file` creates empty file | Version is printed to stderr | Use `java --version` or `2>&1` |
 
-### 20.1. Một compiler không nhất thiết “giống” một runtime là lỗi
+### 20.1. A Compiler Differing from a Runtime Is Not Necessarily a Bug
 
-Nếu compiler 24, runtime 17 và `--release 17`, setup có thể được thiết kế để giữ code compatible 17. Nhưng **phải** kiểm dependencies, release flags và tests trên runtime 17. Nếu dùng Java24 features mà compile target17 sẽ không được javac chấp nhận, đó là bảo vệ đúng.
+If the compiler is 24, the runtime is 17, and `--release 17` is used, the setup may be intentionally designed to keep code Java 17 compatible. However, you **must** verify dependencies, release flags, and tests on a Java 17 runtime. If Java 24 features are used while compiling for target 17, `javac` will reject them — that is proper protection.
 
-### 20.2. “javap đọc được file” không đồng nghĩa runtime chạy được file
+### 20.2. "`javap` Can Read the File" Does Not Mean the Runtime Can Run It
 
-Inspector có thể hỗ trợ phân tích metadata/bytecode trong khi JVM đích không hỗ trợ class target, có dependency thiếu hoặc runtime behavior không tương thích. `javap` phục vụ chẩn đoán, còn **runtime test** là kiểm chứng thực thi.
+The inspector may support analyzing metadata/bytecode while the target JVM does not support the class target, lacks a dependency, or has incompatible runtime behavior. `javap` serves diagnostics, whereas **runtime tests** verify execution.
 
-### 20.3. Không chỉnh sửa raw major version bằng hex editor
+### 20.3. Do Not Edit Raw Major Version Bytes with a Hex Editor
 
-Sửa 61 → 54 trong header chỉ thay **nhãn định dạng**, không làm Java17 bytecode, language features hoặc API references trở nên tương thích Java10. Hướng đúng là **biên dịch lại với target phù hợp** và chạy tests.
+Changing `61` → `54` in the header only alters the **format label**; it does not make Java 17 bytecode, language features, or API references compatible with Java 10. The right approach is to **recompile with the appropriate target** and run tests.
 
-## 21. Quy trình kiểm chứng chuẩn trong dự án
+## 21. Standard Project Verification Workflow
 
-1. Chạy `java --version`, `javac --version` và **`javap -version`**.
-2. Ghi exit code của mỗi lệnh.
-3. Resolve **đường dẫn executable** của cả ba tools.
-4. Ghi `JAVA_HOME`, PATH order (đã loại secrets) và toolchain manager nếu dùng.
-5. Kiểm `java.home`/`java.version` bằng runtime properties khi cần.
-6. Xem `javac --help` để chắc target `--release N` được hỗ trợ.
-7. Compile với `--release N` khi cần compatibility với N.
-8. Dùng `javap -verbose` kiểm class major/minor từ **đúng output path**.
-9. Đối chiếu dependencies/JAR class targets, không chỉ một class.
-10. Kiểm Maven/Gradle compiler task/JDK toolchain nếu build không trực tiếp gọi javac CLI.
-11. Kiểm runtime trong **image/pod/production environment** thật.
-12. Chạy unit/integration tests trên runtime đích.
-13. Ghi version/build/vendor/architecture, target release và test output.
-14. Không dùng lỗi stdout/stderr để kết luận thiếu tool.
-15. Giữ JDK được hỗ trợ, tránh dùng JDK10 EOL chỉ vì bài học nói về Java10.
+1. Run `java --version`, `javac --version`, and **`javap -version`**.
+2. Record the exit code of each command.
+3. Resolve the **executable path** of all three tools.
+4. Record `JAVA_HOME`, `PATH` order (with secrets redacted), and any toolchain manager in use.
+5. Inspect `java.home`/`java.version` via runtime properties when needed.
+6. Check `javac --help` to confirm the target `--release N` is supported.
+7. Compile with `--release N` when compatibility with N is required.
+8. Use `javap -verbose` to inspect class major/minor from **the exact output path**.
+9. Check dependencies/JAR class targets, not just a single class.
+10. Check Maven/Gradle compiler tasks/JDK toolchains if the build does not invoke the `javac` CLI directly.
+11. Verify the runtime inside the actual **image/pod/production environment**.
+12. Run unit/integration tests on the target runtime.
+13. Record version/build/vendor/architecture, target release, and test output.
+14. Do not misread stdout/stderr behavior as a missing tool.
+15. Keep JDKs supported, and avoid using EOL JDK 10 just because the lesson discusses Java 10.
 
-### 21.1. Một định dạng báo cáo hữu ích
+### 21.1. A Useful Report Format
 
 ~~~text
 java executable:       absolute path resolved by shell
@@ -761,83 +761,83 @@ class file major:      61
 runtime used in tests: exact deployed/test JDK version
 ~~~
 
-Các dòng là **tên trường cần điền từ dữ liệu thật**, không phải một bộ kết quả đã đo của mọi máy. Không log full file paths/usernames ra kênh công khai nếu chúng chứa thông tin nhạy cảm.
+These lines are **field names to populate from real data**, not a set of measurements expected on every machine. Do not log full file paths or usernames to public channels if they contain sensitive information.
 
-## 22. Câu hỏi tự kiểm tra có đáp án
+## 22. Self-Check Questions with Answers
 
-**Câu 1.** `java` làm gì? — Khởi chạy Java application/JVM trong runtime được chọn.
+**Q1.** What does `java` do? — Launches a Java application/JVM in the selected runtime.
 
-**Câu 2.** `javac` làm gì? — Biên dịch Java source sang class files.
+**Q2.** What does `javac` do? — Compiles Java source into class files.
 
-**Câu 3.** `javap` làm gì? — Phân tích/disassemble class files, không chạy hoặc compile source.
+**Q3.** What does `javap` do? — Inspects/disassembles class files; it does not run or compile source code.
 
-**Câu 4.** Lệnh kiểm javap version chuẩn là gì? — **`javap -version`**.
+**Q4.** What is the standard command to check the `javap` version? — **`javap -version`**.
 
-**Câu 5.** `javap --version` nên dùng mặc định? — Không; JDK24 thử báo unknown option, manual liệt kê `-version`.
+**Q5.** Should `javap --version` be assumed to work by default? — No; the tested JDK 24 reported unknown option, and the manual documents `-version`.
 
-**Câu 6.** `java -version` khác `java --version` về output stream? — `-version` stderr, `--version` stdout trên Java launcher hiện hành.
+**Q6.** How do `java -version` and `java --version` differ in output stream? — `-version` uses stderr, and `--version` uses stdout on the current Java launcher.
 
-**Câu 7.** `javac --version` in 24 mà class major 61 có sai? — Không; compiler 24 có thể dùng `--release 17`.
+**Q7.** Is it wrong if `javac --version` prints 24 while the class major is 61? — No; compiler 24 can use `--release 17`.
 
-**Câu 8.** Class major 54 nghĩa gì? — Target class file Java 10.
+**Q8.** What does class major 54 mean? — Class file targeting Java 10.
 
-**Câu 9.** Class major 61 nghĩa gì? — Target class file Java 17.
+**Q9.** What does class major 61 mean? — Class file targeting Java 17.
 
-**Câu 10.** Class major 65 nghĩa gì? — Target class file Java 21.
+**Q10.** What does class major 65 mean? — Class file targeting Java 21.
 
-**Câu 11.** `javap -version` in 24 nghĩa class nó đọc target 24? — Không; tool version khác class target.
+**Q11.** Does `javap -version` printing 24 mean the class it reads targets 24? — No; tool version differs from class target.
 
-**Câu 12.** Vì sao `JAVA_HOME` có thể khác `java --version`? — Vì PATH/alias/shim/toolchain có thể chọn executable khác.
+**Q12.** Why can `JAVA_HOME` differ from `java --version`? — Because `PATH`/aliases/shims/toolchains can select a different executable.
 
-**Câu 13.** PowerShell dùng `where` hay `where.exe`? — Dùng **`where.exe`** để gọi Windows tool, tránh alias Where-Object.
+**Q13.** In PowerShell, should you use `where` or `where.exe`? — Use **`where.exe`** to invoke the Windows tool and avoid the `Where-Object` alias.
 
-**Câu 14.** Linux dùng gì để tìm Java executable? — `command -v java`, `type -a java`; khi cần resolve symlink bằng công cụ phù hợp OS.
+**Q14.** What is used on Linux to find Java executables? — `command -v java`, `type -a java`; resolve symlinks when needed with the OS-appropriate tool.
 
-**Câu 15.** `--release` tốt hơn `--target` đơn lẻ khi nào? — Khi cần kiểm cả language/API compatibility với release đích trong phạm vi javac hỗ trợ.
+**Q15.** When is `--release` better than `--target` alone? — When you need to check both language and API compatibility with the target release within what `javac` supports.
 
-**Câu 16.** `--release 17` bảo đảm mọi behavior Java17? — Không; cần runtime17 integration tests/dependency checks.
+**Q16.** Does `--release 17` guarantee all Java 17 runtime behavior? — No; Java 17 runtime integration tests and dependency checks are still required.
 
-**Câu 17.** JDK nào cũng hỗ trợ `--release 10`? — Không, xem supported releases của compiler thật; thử thành công trên JDK24 không phải cam kết cho mọi JDK.
+**Q17.** Does every JDK support `--release 10`? — No; check the supported releases of the actual compiler; success on JDK 24 is not a guarantee for every JDK.
 
-**Câu 18.** Java run được nhưng javac không tồn tại có bất thường? — Không nhất thiết; có thể custom runtime image.
+**Q18.** Is it abnormal if `java` runs but `javac` does not exist? — Not necessarily; it may be a custom runtime image.
 
-**Câu 19.** `ToolProvider.getSystemJavaCompiler()` true chứng minh shell javac cùng JDK? — Không; chỉ compiler API hiện diện trong runtime image.
+**Q19.** Does `ToolProvider.getSystemJavaCompiler()` returning true prove the shell `javac` belongs to the same JDK? — No; it only shows the compiler API is present in the runtime image.
 
-**Câu 20.** `UnsupportedClassVersionError` xử lý thế nào? — So runtime version và class major, rebuild target phù hợp hoặc chạy runtime hỗ trợ, rồi test.
+**Q20.** How should `UnsupportedClassVersionError` be resolved? — Compare the runtime version and class major, rebuild for the appropriate target or run on a supported runtime, and test.
 
-**Câu 21.** Maven `mvn -version` là compiler version? — Không, thường nói Maven process JVM; plugin/toolchains có thể chọn compiler khác.
+**Q21.** Is Maven `mvn -version` the compiler version? — No; it usually reports the Maven process JVM; plugins/toolchains can select another compiler.
 
-**Câu 22.** Gradle `--version` là compiler target? — Không; kiểm Java toolchains, compiler task và artifact.
+**Q22.** Is Gradle `--version` the compiler target? — No; check Java toolchains, compiler tasks, and the produced artifact.
 
-**Câu 23.** Docker build JDK21 và runtime JDK17 có thể đúng? — Có nếu target/dependencies tương thích và đã test runtime17.
+**Q23.** Can Docker build with JDK 21 and runtime with JDK 17 be valid? — Yes, if target/dependencies are compatible and tested on runtime 17.
 
-**Câu 24.** Vì sao chỉ định `-classpath out` khi dùng javap? — Tránh đọc nhầm class cũ/khác từ classpath.
+**Q24.** Why specify `-classpath out` when using `javap`? — To avoid reading stale or unintended classes from the classpath.
 
-**Câu 25.** Có nên sửa major bytes thủ công để chạy trên JVM cũ? — Không; phải rebuild bằng target phù hợp.
+**Q25.** Should you manually edit major bytes to run on an older JVM? — No; rebuild with the appropriate target.
 
-**Câu 26.** `minor version 65535` có thể ám chỉ gì ở Java hiện đại? — Class phụ thuộc preview features, với ràng buộc runtime/release.
+**Q26.** What can `minor version 65535` indicate in modern Java? — A class depending on preview features, with corresponding runtime/release constraints.
 
-**Câu 27.** Tại sao cần ghi vendor/build? — Cùng feature release có thể khác update, security patches và implementation details.
+**Q27.** Why record vendor/build? — The same feature release can differ in updates, security patches, and implementation details.
 
-**Câu 28.** Report toolchain đáng tin cần gì? — Tool versions, executable paths, compiler target, class major/minor và runtime test version.
+**Q28.** What does a trustworthy toolchain report require? — Tool versions, executable paths, compiler target, class major/minor, and runtime test version.
 
-## 23. Tài liệu chính thức, còn áp dụng
+## 23. Official, Currently Applicable Documentation
 
 1. [Oracle Java SE 25 – The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `java -version` (stderr), `java --version` (stdout), Java launcher options.
-2. [Oracle Java SE 25 – The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-version`/`--version`, `--release` và API compatibility.
-3. [Oracle Java SE 25 – The javap Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): `-version`, `-verbose`, `-c` và classpath/inspection.
-4. [Java SE 25 JVMS – Chapter 4, Class File Format](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): magic, major/minor và class-file version compatibility.
-5. [Java SE 17 JVMS – Chapter 4](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): bảng Java 10 major54 và Java 17 major61.
-6. [Oracle Java SE 17 – java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): runtime launcher và version command trên Java17.
+2. [Oracle Java SE 25 – The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-version`/`--version`, `--release`, and API compatibility.
+3. [Oracle Java SE 25 – The javap Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): `-version`, `-verbose`, `-c`, and classpath/inspection.
+4. [Java SE 25 JVMS – Chapter 4, Class File Format](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): magic, major/minor, and class-file version compatibility.
+5. [Java SE 17 JVMS – Chapter 4](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): table with Java 10 major 54 and Java 17 major 61.
+6. [Oracle Java SE 17 – java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): runtime launcher and version command on Java 17.
 7. [Oracle Java SE 17 – javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release`, `--source`, `--target`.
-8. [Oracle Java SE 17 – javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): disassembler options còn áp dụng.
-9. [Gradle User Guide – Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): phân biệt Gradle JVM với JavaCompiler/JavaLauncher.
+8. [Oracle Java SE 17 – javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): still-applicable disassembler options.
+9. [Gradle User Guide – Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): distinguishing the Gradle JVM from `JavaCompiler`/`JavaLauncher`.
 10. [Apache Maven Compiler Plugin – Set Compiler Release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): Maven property `maven.compiler.release`.
-11. [Apache Maven Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/): chọn JDK toolchains.
+11. [Apache Maven Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/): selecting JDK toolchains.
 12. [Oracle Java SE 17 – Runtime.Version API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html): JVM runtime version/feature.
-13. [Java SE 17 – ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html): Java compiler availability trong runtime image.
-14. [OpenJDK JEP 223 – New Version-String Scheme](https://openjdk.org/jeps/223): version strings từ Java 9.
-15. [OpenJDK JEP 322 – Time-Based Release Versioning](https://openjdk.org/jeps/322): release versioning từ Java 10.
-16. [Oracle Java SE 25 – JDK Tool Specifications](https://docs.oracle.com/en/java/javase/25/docs/specs/man/index.html): các công cụ JDK có vai trò riêng.
+13. [Java SE 17 – ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html): Java compiler availability in the runtime image.
+14. [OpenJDK JEP 223 – New Version-String Scheme](https://openjdk.org/jeps/223): version strings starting in Java 9.
+15. [OpenJDK JEP 322 – Time-Based Release Versioning](https://openjdk.org/jeps/322): release versioning starting in Java 10.
+16. [Oracle Java SE 25 – JDK Tool Specifications](https://docs.oracle.com/en/java/javase/25/docs/specs/man/index.html): distinct roles of JDK tools.
 
-**Tóm tắt cuối:** Muốn xác định phiên bản các công cụ của một JDK, dùng **`java -version`/`java --version`**, **`javac -version`/`javac --version`** và **`javap -version`**. Để tìm chính xác công cụ nào đang được gọi, kiểm **PATH/JAVA_HOME/command resolution**; để xác minh target của artifact, đọc **`javap -verbose`** và so `major version`; để xác minh khả năng chạy thực, **test trên runtime đích**. JDK compiler mới hơn có thể tạo Java 10/17 bytecode khi `--release` còn hỗ trợ, nhưng điều đó không đổi version của `javac` hoặc `javap`. Với IDE, Maven, Gradle, Docker và CI, ba JDK tool versions của terminal **không tự đại diện** cho toàn bộ build/deploy toolchain.
+**Final Summary:** To determine the versions of a JDK's tools, use **`java -version`/`java --version`**, **`javac -version`/`javac --version`**, and **`javap -version`**. To find exactly which tool is being invoked, check **PATH/JAVA_HOME/command resolution**; to verify an artifact's target, read **`javap -verbose`** and check `major version`; to verify actual execution, **test on the target runtime**. A newer JDK compiler can produce Java 10/17 bytecode when `--release` is still supported, without changing the version of `javac` or `javap`. With IDEs, Maven, Gradle, Docker, and CI, the terminal's three JDK tool versions **do not automatically represent** the entire build/deploy toolchain.

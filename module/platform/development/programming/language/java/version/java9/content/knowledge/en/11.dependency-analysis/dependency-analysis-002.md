@@ -1,27 +1,27 @@
-# Liệt kê phụ thuộc mô-đun của ứng dụng bằng `jdeps`
+# Listing Application Module Dependencies with `jdeps`
 
-Khi một ứng dụng Java được chia thành nhiều mô-đun, cần biết nó đọc những mô-đun nào để biên dịch, chạy và đóng gói đúng. Công cụ `jdeps` đi kèm JDK phân tích bytecode và module descriptor để liệt kê các phụ thuộc. Nó hỗ trợ kiểm tra module path, tìm dependency còn thiếu, xem đồ thị phụ thuộc đã rút gọn và chuẩn bị danh sách mô-đun cho `jlink`.
+When a Java application is split into multiple modules, you need to know which modules it reads in order to compile, run, and package it properly. The `jdeps` tool included with the JDK analyzes bytecode and module descriptors to list dependencies. It helps inspect the module path, find missing dependencies, view the reduced dependency graph, and prepare the module list for `jlink`.
 
-`jdeps` thực hiện phân tích tĩnh: nó đọc class file và metadata mô-đun, không chạy ứng dụng. Vì vậy kết quả rất hữu ích cho kiểm tra build và đóng gói, nhưng vẫn cần kiểm thử runtime cho các đường nạp lớp động, reflection hoặc plugin.
+`jdeps` performs static analysis: it reads class files and module metadata without running the application. Therefore, the results are very useful for build and packaging checks, but runtime testing is still required for dynamic class loading paths, reflection, or plugins.
 
-## 1. `jdeps` đọc những gì?
+## 1. What Does `jdeps` Read?
 
-`jdeps` có thể phân tích một file `.class`, thư mục chứa class đã biên dịch hoặc JAR. Với ứng dụng modular, nó đọc cả `module-info.class` để biết các chỉ thị `requires`, đồng thời phân tích tham chiếu kiểu trong bytecode để tìm các module/package mà mã sử dụng.
+`jdeps` can analyze a single `.class` file, a directory containing compiled classes, or a JAR. For modular applications, it reads `module-info.class` to inspect `requires` directives while also analyzing type references in bytecode to find the modules/packages that the code uses.
 
-Các loại quan hệ thường gặp:
+Common relationship types:
 
-- **Phụ thuộc khai báo:** module descriptor có `requires other.module;`.
-- **Phụ thuộc từ bytecode:** class tham chiếu tới kiểu thuộc một module khác, ví dụ `java.sql.DriverManager`.
-- **Phụ thuộc bắc cầu:** một module có thể đọc module khác thông qua `requires transitive` của dependency.
-- **Phụ thuộc nền tảng:** mọi named module thông thường đều đọc `java.base`; descriptor hiển thị nó với modifier `mandated` dù không cần viết `requires java.base`.
+- **Declared dependencies:** the module descriptor contains `requires other.module;`.
+- **Bytecode dependencies:** a class references a type belonging to another module, such as `java.sql.DriverManager`.
+- **Transitive dependencies:** a module can read another module through a dependency's `requires transitive`.
+- **Platform dependency:** every ordinary named module reads `java.base`; the descriptor displays it with the `mandated` modifier even without writing `requires java.base`.
 
-Phân biệt module dependency với package/class dependency. `jdeps --list-deps` hiển thị tên module; các chế độ `-verbose:package` và `-verbose:class` cho biết chi tiết package hoặc class tạo ra quan hệ đó.
+Distinguish module dependencies from package/class dependencies. `jdeps --list-deps` displays module names; `-verbose:package` and `-verbose:class` modes show the specific packages or classes creating those relationships.
 
-## 2. Ví dụ ứng dụng modular
+## 2. Modular Application Example
 
-Ví dụ tạo ứng dụng `com.example.billing` dùng ba module của JDK: `java.sql`, `java.net.http` và `java.logging`. Mục đích là minh họa cách phân tích; chương trình chỉ tham chiếu API để in tên module, không kết nối database hoặc gọi mạng.
+This example creates an application `com.example.billing` using three JDK modules: `java.sql`, `java.net.http`, and `java.logging`. The goal is to demonstrate analysis; the program only references the APIs to print module names without connecting to a database or making network calls.
 
-Cấu trúc nguồn:
+Source structure:
 
 ```text
 src/
@@ -59,13 +59,13 @@ public class Main {
 }
 ```
 
-Biên dịch từ thư mục chứa `src`:
+Compile from the directory containing `src`:
 
 ```powershell
 javac --release 17 --module-source-path src -d out -m com.example.billing
 ```
 
-Chạy ứng dụng từ thư mục chứa `out`:
+Run the application from the directory containing `out`:
 
 ```powershell
 java --module-path out -m com.example.billing/com.example.billing.Main
@@ -79,28 +79,28 @@ java.net.http
 java.logging
 ```
 
-Đóng gói module thành JAR để các lệnh phân tích dùng một artifact rõ ràng:
+Package the module into a JAR so the analysis commands use a single explicit artifact:
 
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
 jar --create --file build/com.example.billing.jar -C out/com.example.billing .
 ```
 
-## 3. Liệt kê các module phụ thuộc
+## 3. Listing Dependent Modules
 
-Đặt JAR của ứng dụng và các modular library cần thiết trên module path, sau đó chỉ định module gốc cần phân tích:
+Place the application JAR and required modular libraries on the module path, then specify the root module to analyze:
 
 ```powershell
 jdeps --module-path build --module com.example.billing --list-deps
 ```
 
-Có thể viết ngắn `-m` thay cho `--module`:
+You can use the short form `-m` instead of `--module`:
 
 ```powershell
 jdeps --module-path build -m com.example.billing --list-deps
 ```
 
-Với ví dụ trên, kết quả trên JDK 24 là:
+For the example above, the output on JDK 24 is:
 
 ```text
    java.base
@@ -109,24 +109,24 @@ Với ví dụ trên, kết quả trên JDK 24 là:
    java.sql
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `java.base` là module nền tảng bắt buộc, được đưa vào ngầm định.
-- `java.net.http` cung cấp `HttpClient`.
-- `java.sql` cung cấp `DriverManager`.
-- `java.logging` cung cấp `Logger`.
+- `java.base` is the mandatory foundational module, included implicitly.
+- `java.net.http` provides `HttpClient`.
+- `java.sql` provides `DriverManager`.
+- `java.logging` provides `Logger`.
 
-`--list-deps` cũng phân tích các thư viện trên class path và module path khi chúng được tham chiếu. Nếu phân tích một JAR không có module descriptor, vẫn có thể truyền đường dẫn JAR trực tiếp cho `jdeps`; tên module được suy ra hoặc lấy từ `Automatic-Module-Name` khi phù hợp.
+`--list-deps` also analyzes libraries on the class path and module path when they are referenced. When analyzing a JAR without a module descriptor, you can still pass the JAR path directly to `jdeps`; the module name is derived or taken from `Automatic-Module-Name` when applicable.
 
-## 4. Phân biệt danh sách đầy đủ và đồ thị đã rút gọn
+## 4. Distinguishing the Full List from the Reduced Graph
 
-`--list-reduced-deps` bỏ các cạnh readability đã được hàm ý bởi quan hệ `requires transitive` trong module graph:
+`--list-reduced-deps` omits readability edges already implied by `requires transitive` relationships in the module graph:
 
 ```powershell
 jdeps --module-path build --module com.example.billing --list-reduced-deps
 ```
 
-Kết quả:
+Output:
 
 ```text
    java.base
@@ -134,13 +134,13 @@ Kết quả:
    java.sql
 ```
 
-Trong JDK hiện hành, `java.sql` khai báo `requires transitive java.logging`. Vì vậy ứng dụng đọc được `java.logging` thông qua `java.sql`; đồ thị rút gọn không cần liệt kê cạnh đã được hàm ý này. `jdeps --list-deps` vẫn liệt kê `java.logging` trong danh sách đầy đủ.
+In the current JDK, `java.sql` declares `requires transitive java.logging`. Therefore, the application can read `java.logging` through `java.sql`; the reduced graph does not need to list this implied edge. `jdeps --list-deps` still lists `java.logging` in the full list.
 
-Điều đó không có nghĩa ứng dụng không dùng `Logger`. Nó cũng không tự động khuyến nghị xóa `requires java.logging` khỏi module descriptor. Nếu mã nguồn trực tiếp dùng API của một module, hãy giữ dependency trực tiếp rõ ràng trong hợp đồng của ứng dụng; đồ thị rút gọn chỉ trình bày các cạnh cần thiết sau khi tính các quan hệ bắc cầu.
+This does not mean the application does not use `Logger`. Nor does it automatically recommend removing `requires java.logging` from the module descriptor. If source code directly uses a module's API, keep the direct dependency explicit in the application's contract; the reduced graph merely shows the required edges after accounting for transitive relationships.
 
-## 5. In danh sách module dạng CSV cho `jlink`
+## 5. Printing a CSV Module List for `jlink`
 
-`--print-module-deps` tạo danh sách module phụ thuộc cách nhau bằng dấu phẩy. Kết quả này thuận tiện để đưa vào cấu hình tạo runtime image:
+`--print-module-deps` produces a comma-separated list of dependent modules. This output is convenient to pass into runtime image creation configurations:
 
 ```powershell
 jdeps --module-path build --module com.example.billing --print-module-deps
@@ -152,7 +152,7 @@ STDOUT:
 java.base,java.net.http,java.sql
 ```
 
-Với ứng dụng modular, hãy thêm module gốc của ứng dụng vào `--add-modules`; danh sách in ra là các dependency, không phải tên module ứng dụng. Ví dụ PowerShell:
+For a modular application, add the application's root module to `--add-modules`; the printed list contains the dependencies, not the application module name itself. PowerShell example:
 
 ```powershell
 $deps = jdeps --module-path build --module com.example.billing --print-module-deps
@@ -160,23 +160,23 @@ $javaHome = Split-Path (Split-Path (Get-Command java).Source -Parent) -Parent
 jlink --module-path "$javaHome\jmods;build" --add-modules "com.example.billing,$deps" --output billing-runtime
 ```
 
-Chạy ứng dụng bằng runtime image vừa tạo:
+Run the application using the newly created runtime image:
 
 ```powershell
 .\billing-runtime\bin\java.exe -m com.example.billing/com.example.billing.Main
 ```
 
-`jlink` giải quyết các dependency bắc cầu của module gốc khi tạo image. Danh sách từ `jdeps` giúp kiểm tra và xác định các module nền tảng cần thiết; hãy chạy thử ứng dụng bằng image đã tạo trước khi phát hành.
+`jlink` resolves transitive dependencies of the root modules when building the image. The list from `jdeps` helps verify and identify required platform modules; test running the application with the generated image before release.
 
-## 6. Xem tóm tắt và kiểm tra module descriptor
+## 6. Viewing a Summary and Checking the Module Descriptor
 
-Để xem quan hệ phụ thuộc theo từng module, dùng `-s` hoặc `-summary`:
+To view dependency relationships per module, use `-s` or `-summary`:
 
 ```powershell
 jdeps -s --module-path build --module com.example.billing
 ```
 
-Kết quả:
+Output:
 
 ```text
 com.example.billing -> java.base
@@ -185,85 +185,85 @@ com.example.billing -> java.net.http
 com.example.billing -> java.sql
 ```
 
-`--check` kiểm tra module descriptor, hiển thị descriptor hiện tại, descriptor được đề xuất và đồ thị bắc cầu đã rút gọn:
+`--check` inspects the module descriptor, displaying the current descriptor, the suggested descriptor, and the transitive reduced graph:
 
 ```powershell
 jdeps --module-path build --check com.example.billing
 ```
 
-Phần `Module descriptor` cho biết các dòng `requires` đang có. Phần `Suggested module descriptor` trình bày khai báo được đề xuất từ phân tích. Phần `Transitive reduced graph` cho biết các quan hệ đọc còn cần thiết sau khi loại cạnh được hàm ý. Lệnh này cũng có thể phát hiện qualified export không được sử dụng.
+The `Module descriptor` section shows the existing `requires` lines. The `Suggested module descriptor` section presents declarations proposed from the analysis. The `Transitive reduced graph` section shows the remaining required readability edges after removing implied edges. This command can also detect unused qualified exports.
 
-Không nên chỉ dựa vào đồ thị rút gọn để xóa dependency trực tiếp. Hãy cân nhắc API mà mã nguồn sử dụng, ý định thiết kế và kết quả biên dịch sau mỗi thay đổi descriptor.
+Do not rely solely on the reduced graph to remove direct dependencies. Consider the APIs used by the source code, design intent, and compilation results after any descriptor change.
 
-## 7. Tìm dependency còn thiếu
+## 7. Finding Missing Dependencies
 
-`--missing-deps` tìm các tham chiếu phụ thuộc mà `jdeps` không giải quyết được. Cung cấp đầy đủ module path hoặc class path để tránh kết quả thiếu do cấu hình phân tích chưa hoàn chỉnh:
+`--missing-deps` finds dependency references that `jdeps` cannot resolve. Provide the complete module path or class path to avoid incomplete results caused by an under-configured analysis:
 
 ```powershell
 jdeps --module-path build --missing-deps build/com.example.billing.jar
 ```
 
-Nếu không có dòng nào được in ra, `jdeps` không phát hiện dependency bị thiếu trong phạm vi phân tích đó. Đây không phải bằng chứng rằng mọi nhánh runtime đều hoạt động; hãy kết hợp với biên dịch, test và kiểm tra cấu hình nạp class động.
+If no lines are printed, `jdeps` detected no missing dependencies within that analysis scope. This is not proof that every runtime branch works; combine it with compilation, tests, and checks of dynamic class-loading configurations.
 
-Đừng dùng `--ignore-missing-deps` để che một dependency chưa được giải quyết trong bước nghiệm thu. Chỉ bỏ qua khi đã xác định rõ đó là tham chiếu tùy chọn và có cách kiểm tra riêng.
+Do not use `--ignore-missing-deps` to hide an unresolved dependency during acceptance verification. Only ignore it when you have clearly confirmed it is an optional reference with separate verification.
 
-## 8. Các tùy chọn hữu ích khi phân tích ứng dụng lớn
+## 8. Useful Options When Analyzing Large Applications
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 | --- | --- |
-| `--module-path` | Chỉ định nơi tìm named module và modular JAR. Trên Windows, nhiều thư mục được phân cách bằng dấu `;`. |
-| `--class-path` | Chỉ định thư viện hoặc class không được xử lý như named module. Có thể dùng wildcard như `lib/*`. |
-| `--add-modules` | Bổ sung module vào tập root khi phân tích module graph. |
-| `--no-recursive` | Chỉ phân tích dependency trực tiếp, không đi tiếp qua các dependency khác. |
-| `-R` hoặc `--recursive` | Duyệt đệ quy các runtime dependency; tùy chọn này cũng bỏ lọc archive mặc định. |
-| `-verbose:package` | Hiển thị quan hệ phụ thuộc ở mức package. |
-| `-verbose:class` | Hiển thị quan hệ phụ thuộc ở mức class. |
-| `--api-only` | Chỉ xét dependency xuất hiện trong public/protected API của public class. |
-| `--jdk-internals` | Tìm tham chiếu tới API nội bộ của JDK cần thay thế bằng API được hỗ trợ. |
-| `--multi-release 17` | Phân tích phần class phù hợp của multi-release JAR tại phiên bản chỉ định. |
-| `--dot-output deps-dot` | Xuất các file DOT để trực quan hóa đồ thị dependency. |
+| `--module-path` | Specifies where to find named modules and modular JARs. On Windows, multiple directories are separated by `;`. |
+| `--class-path` | Specifies libraries or classes not treated as named modules. Wildcards such as `lib/*` can be used. |
+| `--add-modules` | Adds modules to the root set when analyzing the module graph. |
+| `--no-recursive` | Analyzes only direct dependencies without traversing further through other dependencies. |
+| `-R` or `--recursive` | Recursively traverses runtime dependencies; this option also disables default archive filtering. |
+| `-verbose:package` | Displays dependency relationships at the package level. |
+| `-verbose:class` | Displays dependency relationships at the class level. |
+| `--api-only` | Considers only dependencies appearing in the public/protected API of public classes. |
+| `--jdk-internals` | Finds references to JDK internal APIs that need to be replaced with supported APIs. |
+| `--multi-release 17` | Analyzes the appropriate class entries of a multi-release JAR for the specified version. |
+| `--dot-output deps-dot` | Exports DOT files to visualize the dependency graph. |
 
-Ví dụ với một ứng dụng không modular hóa nhưng có thư viện bên ngoài:
+Example with a non-modularized application that has external libraries:
 
 ```powershell
 jdeps --class-path "lib/*" --list-deps build/legacy-app.jar
 ```
 
-Ví dụ chỉ xem dependency tới module `java.sql`:
+Example viewing only dependencies on the `java.sql` module:
 
 ```powershell
 jdeps --module-path build --module com.example.billing --require java.sql
 ```
 
-Ví dụ kiểm tra API nội bộ của JDK:
+Example checking JDK internal APIs:
 
 ```powershell
 jdeps --jdk-internals build/com.example.billing.jar
 ```
 
-Khi dùng `--multi-release`, hãy chọn đúng phiên bản Java mà ứng dụng sẽ chạy. Với multi-release JAR, bytecode khác nhau theo phiên bản có thể tạo ra tập dependency khác nhau.
+When using `--multi-release`, choose the exact Java version the application will run on. For a multi-release JAR, different bytecode per version can produce different dependency sets.
 
-## 9. Đọc kết quả đúng cách và các giới hạn
+## 9. Interpreting Results Correctly and Limitations
 
-`jdeps` là công cụ phân tích tĩnh nên cần hiểu phạm vi kết quả:
+Because `jdeps` is a static analysis tool, understand the scope of its results:
 
-1. **Không phải mọi dependency đều được thực thi.** Một class có thể tham chiếu module mà nhánh code hiện tại chưa chạy; `jdeps` vẫn có thể liệt kê dependency đó.
-2. **Reflection có thể che giấu tham chiếu.** Tên class được tạo từ chuỗi, cấu hình plugin hoặc class được nạp động không nhất thiết xuất hiện như tham chiếu class trực tiếp trong bytecode.
-3. **Service và provider cần được kiểm tra cả descriptor.** Xem `uses` ở consumer, `provides ... with ...` ở provider và bảo đảm provider nằm trong module path/layer khi chạy.
-4. **Classpath và module path khác nhau.** JAR trên classpath thuộc unnamed module; cùng JAR trên module path có thể được xử lý như automatic module. Phân tích phải dùng đúng cấu hình triển khai.
-5. **Danh sách module không thay thế kiểm thử.** `jdeps` không kiểm tra kết nối database, quyền truy cập, endpoint mạng, cấu hình môi trường hay kết quả nghiệp vụ.
+1. **Not every dependency is executed.** A class may reference a module in a code branch that does not run currently; `jdeps` can still list that dependency.
+2. **Reflection can hide references.** Class names built from strings, plugin configurations, or dynamically loaded classes do not necessarily appear as direct class references in bytecode.
+3. **Services and providers must also be checked via descriptors.** Inspect `uses` on the consumer, `provides ... with ...` on the provider, and ensure providers are on the module path/layer at runtime.
+4. **Classpath and module path behave differently.** A JAR on the classpath belongs to the unnamed module; the same JAR on the module path may be treated as an automatic module. Analysis must use the actual deployment configuration.
+5. **A module list does not replace testing.** `jdeps` does not check database connectivity, permissions, network endpoints, environment configuration, or business results.
 
-Khi kết quả có module không mong đợi, hãy xem `-verbose:package` hoặc `-verbose:class` để truy ngược package/class tạo dependency. Sau đó xác định dependency là bắt buộc, bắc cầu, tùy chọn hay chỉ phát sinh từ thư viện phụ thuộc.
+When unexpected modules appear in the output, inspect `-verbose:package` or `-verbose:class` to trace back the package/class creating the dependency. Then determine whether the dependency is required, transitive, optional, or pulled in by a dependent library.
 
-## 10. Quy trình kiểm tra trước khi phát hành
+## 10. Pre-Release Verification Workflow
 
-1. Biên dịch ứng dụng và đóng gói đúng artifact sẽ phát hành.
-2. Cung cấp đầy đủ module path và class path giống cấu hình triển khai.
-3. Chạy `jdeps --list-deps` để xem tập module đầy đủ.
-4. Dùng `--list-reduced-deps` và `--print-module-deps` để hiểu đồ thị bắc cầu và chuẩn bị runtime image.
-5. Chạy `--check` để xem descriptor và các quan hệ đọc.
-6. Chạy `--missing-deps` và xử lý mọi dependency chưa giải quyết.
-7. Chạy `--jdk-internals` nếu cần bảo đảm ứng dụng không phụ thuộc API nội bộ.
-8. Biên dịch, test và chạy ứng dụng trong runtime image hoặc môi trường triển khai cuối cùng.
+1. Compile the application and package the exact artifacts to be released.
+2. Provide the complete module path and class path matching the deployment configuration.
+3. Run `jdeps --list-deps` to view the full module set.
+4. Use `--list-reduced-deps` and `--print-module-deps` to understand the transitive graph and prepare the runtime image.
+5. Run `--check` to inspect the descriptor and readability relationships.
+6. Run `--missing-deps` and resolve any unresolved dependencies.
+7. Run `--jdk-internals` if you need to ensure the application does not depend on internal APIs.
+8. Compile, test, and run the application inside the runtime image or final deployment environment.
 
-`jdeps` giúp trả lời ứng dụng tham chiếu tới những module nào, dependency nào được truyền qua quan hệ bắc cầu và module nền tảng nào cần cho runtime image. Kết hợp kết quả này với module descriptor, cấu hình triển khai và test runtime sẽ giúp kiểm soát dependency rõ ràng trước khi phát hành.
+`jdeps` helps answer which modules an application references, which dependencies are propagated transitively, and which platform modules are needed for a runtime image. Combining these results with module descriptors, deployment configuration, and runtime tests provides clear dependency control before release.

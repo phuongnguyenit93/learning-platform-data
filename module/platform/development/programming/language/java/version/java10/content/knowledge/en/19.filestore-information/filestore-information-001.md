@@ -1,82 +1,82 @@
-# `FileStore` và thông tin hệ thống tệp chứa một `Path`
+# `FileStore` and File System Information Containing a `Path`
 
-*Chủ đề cha: Thông tin FileStore. Bài học tập trung vào `java.nio.file.FileStore`, cách lấy bộ lưu trữ tương ứng với một `Path` bằng `Files.getFileStore(Path)` và cách đọc thông tin dung lượng, loại thiết bị/hệ thống tệp, thuộc tính hỗ trợ. Nội dung chỉ đề cập các kiến thức Java còn áp dụng trong Java hiện đại; ví dụ hoàn chỉnh sử dụng JDK 17 trở lên.*
+*Parent topic: FileStore Information. This lesson focuses on `java.nio.file.FileStore`, how to retrieve the storage corresponding to a `Path` using `Files.getFileStore(Path)`, and how to read capacity information, device/file system type, and supported attributes. The content covers only Java knowledge still applicable in modern Java; complete examples use JDK 17 or later.*
 
-## 1. Mục tiêu và ý nghĩa của `FileStore`
+## 1. Purpose and Meaning of `FileStore`
 
-Hãy tưởng tượng ứng dụng chuẩn bị ghi một file báo cáo vào đường dẫn `Path`. Trước khi ghi, bạn cần biết file sẽ nằm trên **bộ lưu trữ (storage)** nào, bộ lưu trữ có được đánh dấu chỉ đọc không, tổng dung lượng và số byte còn có thể sử dụng ước tính là bao nhiêu.
+Imagine an application is about to write a report file to a `Path`. Before writing, you need to know which **storage** the file will reside on, whether the storage is marked read-only, and what the total capacity and estimated usable bytes are.
 
-`Path` mô tả **vị trí** của file hoặc thư mục. `FileStore` mô tả **bộ lưu trữ phía dưới** nơi file/thư mục đó được lưu: có thể là volume, phân vùng, pool lưu trữ, thiết bị, mount point hoặc một biểu diễn phụ thuộc nhà cung cấp hệ thống tệp.
+`Path` describes the **location** of a file or directory. `FileStore` describes the **underlying storage** where that file/directory is stored: it can be a volume, partition, storage pool, device, mount point, or a file-system-provider-dependent representation.
 
-Cách kết nối hai khái niệm:
+How to connect the two concepts:
 
 ```java
-// Đoạn minh họa bên trong method có xử lý IOException:
+// Illustrative snippet inside a method that handles IOException:
 java.nio.file.Path path = java.nio.file.Path.of(".");
 java.nio.file.FileStore store =
         java.nio.file.Files.getFileStore(path);
 ```
 
-**`Files.getFileStore(path)` trả `FileStore` của vị trí file được `path` chỉ tới.** Từ `store`, bạn có thể gọi:
+**`Files.getFileStore(path)` returns the `FileStore` for the location of the file referenced by `path`.** From `store`, you can call:
 
-- `name()`: tên bộ lưu trữ, phụ thuộc nền tảng.
-- `type()`: loại/kiểu lưu trữ, phụ thuộc nền tảng.
-- `isReadOnly()`: bộ lưu trữ có được đánh dấu chỉ đọc không.
-- `getTotalSpace()`: tổng dung lượng bộ lưu trữ, tính bằng byte.
-- `getUnallocatedSpace()`: số byte chưa được cấp phát.
-- `getUsableSpace()`: số byte ước tính JVM hiện có thể sử dụng.
-- `getBlockSize()`: số byte trên một block lưu trữ, nếu implementation hỗ trợ; **phương thức này được bổ sung trong Java 10**.
-- `supportsFileAttributeView(...)`: hệ thống tệp lưu trên FileStore có hỗ trợ nhóm thuộc tính được hỏi không.
+- `name()`: the name of the file store, platform-dependent.
+- `type()`: the type of the file store, platform-dependent.
+- `isReadOnly()`: whether the file store is marked read-only.
+- `getTotalSpace()`: the total size of the file store, in bytes.
+- `getUnallocatedSpace()`: the number of unallocated bytes.
+- `getUsableSpace()`: the estimated number of bytes currently available to the JVM.
+- `getBlockSize()`: the number of bytes per storage block, if supported by the implementation; **this method was added in Java 10**.
+- `supportsFileAttributeView(...)`: whether the file system on the FileStore supports the queried attribute view.
 
-**Điểm phân biệt lịch sử:** `FileStore` và `Files.getFileStore` đã có từ Java 7 (NIO.2), không phải toàn bộ class mới có trong Java 10. Nội dung gắn trực tiếp với Java 10 là `FileStore.getBlockSize()`. Cả các API còn lại và `getBlockSize()` vẫn là kiến thức hữu ích, không phải legacy.
+**Historical distinction:** `FileStore` and `Files.getFileStore` have existed since Java 7 (NIO.2); not the entire class was newly introduced in Java 10. The content directly tied to Java 10 is `FileStore.getBlockSize()`. Both the remaining APIs and `getBlockSize()` remain useful knowledge, not legacy.
 
-Sau bài học, bạn có thể chọn đường dẫn đúng để hỏi bộ lưu trữ, đọc các số liệu một cách an toàn, viết ví dụ đa nền tảng không “đóng đinh” số GB và không biến phép kiểm tra dung lượng thành một cam kết ghi file chắc chắn thành công.
+After this lesson, you will be able to choose the right path to query the storage, read metrics safely, write cross-platform examples without hardcoding GB numbers, and avoid turning a capacity check into a guarantee that a file write will succeed.
 
-## 2. Ba tầng khác nhau: `Path`, `FileSystem` và `FileStore`
+## 2. Three Distinct Layers: `Path`, `FileSystem`, and `FileStore`
 
-Đừng gộp các khái niệm này thành một:
+Do not conflate these concepts into one:
 
-| Đối tượng | Câu hỏi trả lời | API điển hình |
+| Object | Question Answered | Typical API |
 | --- | --- | --- |
-| `Path` | File/thư mục ở vị trí nào? | `Path.of(...)`, `resolve(...)`, `toAbsolutePath()` |
-| `FileSystem` | Bộ quy tắc/path/provider nào diễn giải Path? | `path.getFileSystem()`, `FileSystems.getDefault()` |
-| `FileStore` | File ở bộ lưu trữ/volume/pool nào? | `Files.getFileStore(path)` |
-| `FileSystemProvider` | Implementation nào thực hiện thao tác file? | `path.getFileSystem().provider()` |
+| `Path` | Where is the file/directory located? | `Path.of(...)`, `resolve(...)`, `toAbsolutePath()` |
+| `FileSystem` | Which ruleset/path model/provider interprets the Path? | `path.getFileSystem()`, `FileSystems.getDefault()` |
+| `FileStore` | Which storage/volume/pool is the file on? | `Files.getFileStore(path)` |
+| `FileSystemProvider` | Which implementation performs file operations? | `path.getFileSystem().provider()` |
 
-Một `FileSystem` có thể bao gồm nhiều `FileStore`. Ví dụ trên hệ điều hành có nhiều volume hoặc mount point, các file có thể cùng dùng default FileSystem nhưng nằm trên những bộ lưu trữ khác nhau.
+One `FileSystem` can comprise multiple `FileStore`s. For example, on an operating system with multiple volumes or mount points, files may share the default FileSystem while residing on different storage devices.
 
 ```java
 var inputPath = java.nio.file.Path.of("data", "input.csv");
 var fs = inputPath.getFileSystem();
 
-// Khi inputPath chỉ tới một file tồn tại và truy cập được:
+// When inputPath points to an existing and accessible file:
 var store = java.nio.file.Files.getFileStore(inputPath);
 ```
 
-`fs` và `store` không phải cùng một loại đối tượng. `path.getFileSystem()` lấy FileSystem liên kết với Path; còn `Files.getFileStore(path)` cần truy cập thông tin về vị trí file tương ứng và có thể thất bại do I/O.
+`fs` and `store` are not the same kind of object. `path.getFileSystem()` retrieves the FileSystem associated with the Path, whereas `Files.getFileStore(path)` needs to access information about the corresponding file location and can fail due to I/O.
 
-### 2.1. `Path` không lưu sẵn số byte còn trống
+### 2.1. `Path` Does Not Store Free Bytes Built In
 
-Không có lý do dùng `path.toString()`, `path.getRoot()` hoặc phần mở rộng file để tự suy ra dung lượng hay filesystem type. Mount point có thể nằm sâu trong cây thư mục, ổ mạng có thể được gắn dưới một thư mục, và provider có thể ánh xạ đường dẫn theo cách riêng.
+There is no reason to use `path.toString()`, `path.getRoot()`, or a file extension to infer capacity or filesystem type yourself. A mount point can reside deep in a directory tree, a network drive can be mounted under a directory, and a provider can map paths in its own way.
 
-Hãy hỏi **vị trí thực sự** bằng `Files.getFileStore(path)` thay vì suy đoán rằng mọi đường dẫn có cùng root đều nằm trên một thiết bị.
+Query the **actual location** using `Files.getFileStore(path)` instead of guessing that all paths sharing a root reside on the same device.
 
-### 2.2. File khác, FileStore có thể giống; Path giống dạng, FileStore có thể khác
+### 2.2. Different Files May Share a FileStore; Similar-Looking Paths May Have Different FileStores
 
-Hai `Path` cùng nằm trong một thư mục bình thường thường được lưu trên cùng FileStore, nhưng **không dùng việc cùng prefix chuỗi** làm quy tắc phát hiện store. Ngược lại, bạn cũng không nên dựa vào `store1 == store2` để quyết định hai file có chung vật lý: API không cam kết identity của các đối tượng `FileStore` do các lời gọi khác nhau trả về.
+Two `Path`s in the same normal directory are usually stored on the same FileStore, but **do not use a shared string prefix** as a store-detection rule. Conversely, you should also not rely on `store1 == store2` to decide whether two files share the same physical storage: the API does not guarantee object identity for `FileStore` instances returned by different calls.
 
-Khi thật sự cần so sánh đặc tính của hai vị trí, lấy `Files.getFileStore(...)` cho từng file và dùng API/hợp đồng phù hợp; không tự xây câu trả lời từ ký tự của đường dẫn.
+When you genuinely need to compare characteristics of two locations, call `Files.getFileStore(...)` for each file and use the appropriate API/contract; do not construct an answer from path characters.
 
-## 3. `Files.getFileStore(Path)` — điểm vào từ một đường dẫn
+## 3. `Files.getFileStore(Path)` — The Entry Point from a Path
 
-Chữ ký Java:
+Java signature:
 
 ```java
 public static FileStore getFileStore(Path path)
         throws IOException
 ```
 
-Đây là chữ ký đọc API, không phải khai báo Java độc lập để copy ngoài class. Để gọi:
+This is an API reading signature, not a standalone Java declaration to copy outside a class. To call it:
 
 ```java
 import java.nio.file.Files;
@@ -89,16 +89,16 @@ static FileStore storeFor(Path path) throws IOException {
 }
 ```
 
-Đoạn này là method minh họa cần đặt trong một lớp. `Files.getFileStore` không phải method instance trên `Path`: không viết `path.getFileStore()`.
+This snippet is an illustrative method that must be placed inside a class. `Files.getFileStore` is not an instance method on `Path`: do not write `path.getFileStore()`.
 
-### 3.1. Nên truyền `Path` nào?
+### 3.1. Which `Path` Should You Pass?
 
-- **File có thật:** truyền `Path` đang định vị đúng file đó.
-- **Thư mục có thật:** truyền `Path` của thư mục; dùng để biết vùng lưu trữ nơi thư mục đang nằm.
-- **File đích chưa được tạo:** nếu chỉ có một đường dẫn dự định ghi, bạn chưa có file thực sự để truy vấn. Có thể lấy `FileStore` của **thư mục cha đã tồn tại** làm dữ liệu tham khảo cho việc ghi vào đó, nhưng cần hiểu ràng buộc mount point/provider và vị trí đích thật khi tạo file.
-- **Đường dẫn tương đối:** `Path.of(".")` là thư mục làm việc theo cách giải thích của FileSystem hiện tại. Nếu cần biết chính xác vị trí, chuyển về đường dẫn tuyệt đối hoặc real path theo mục đích.
+- **An existing file:** pass the `Path` locating that exact file.
+- **An existing directory:** pass the `Path` of the directory; used to identify the storage region where the directory resides.
+- **A destination file not yet created:** if you only have a path you intend to write to, you do not yet have an actual file to query. You can retrieve the `FileStore` of an **existing parent directory** as reference data for writing there, while understanding mount point/provider constraints and the true destination location when creating the file.
+- **A relative path:** `Path.of(".")` is the working directory as interpreted by the current FileSystem. If you need the exact location, convert it to an absolute path or real path as intended.
 
-Ví dụ:
+Example:
 
 ```java
 var directory = java.nio.file.Path.of(".")
@@ -108,112 +108,112 @@ var directory = java.nio.file.Path.of(".")
 var store = java.nio.file.Files.getFileStore(directory);
 ```
 
-`normalize()` chỉ xử lý các thành phần đường dẫn như `.` và `..` theo cú pháp; nó không tự kiểm tra tồn tại hay giải quyết mọi symbolic link. Khi cần xác định file thực tế sau các liên kết, cân nhắc `toRealPath()` với xử lý `IOException` phù hợp.
+`normalize()` only processes path elements such as `.` and `..` syntactically; it does not check existence or resolve all symbolic links. When you need to determine the actual file behind links, consider `toRealPath()` with appropriate `IOException` handling.
 
-**Không dựa vào `Files.exists(path)` rồi cho rằng chắc chắn `Files.getFileStore(path)` sẽ thành công**. File có thể bị xóa, di chuyển, mất quyền hoặc storage không sẵn sàng giữa hai lời gọi. `getFileStore` tự có thể ném `IOException`.
+**Do not rely on `Files.exists(path)` and assume `Files.getFileStore(path)` is guaranteed to succeed**. The file can be deleted, moved, lose permissions, or the storage can become unavailable between the two calls. `getFileStore` itself can throw `IOException`.
 
-### 3.2. Có xảy ra tác động khi file bị xóa sau khi lấy `FileStore` không?
+### 3.2. Are There Effects When a File Is Deleted After Obtaining Its `FileStore`?
 
-Javadoc nêu rõ: khi đã lấy được `FileStore`, việc các operation trên đối tượng đó có tiếp tục phụ thuộc vào sự tồn tại của file hay không là **implementation-specific**. Đặc biệt, nếu file bị xóa hoặc chuyển sang một FileStore khác, hành vi về sau không được định nghĩa chung cho mọi provider.
+The Javadoc states clearly: once a `FileStore` has been obtained, whether operations on that object continue to depend on the existence of the file is **implementation-specific**. In particular, if the file is deleted or moved to a different FileStore, subsequent behavior is not uniformly defined across all providers.
 
-Vì vậy, không nên xem `store` là “binding vĩnh viễn” giữa `Path` với volume trong mọi tình huống. Khi ứng dụng cần thông tin mới sau khi file đã được chuyển/xóa, hãy lấy lại dữ liệu theo workflow phù hợp và chấp nhận I/O failure.
+Therefore, do not treat `store` as a "permanent binding" between a `Path` and a volume in all situations. When the application needs fresh information after a file has been moved or deleted, re-fetch the data according to the appropriate workflow and account for I/O failure.
 
-### 3.3. Symbolic link và provider
+### 3.3. Symbolic Links and Providers
 
-`Files.getFileStore(Path)` chỉ có overload nhận `Path`, **không có `LinkOption...` để bạn yêu cầu riêng cách xử lý symbolic link trong chính lời gọi này**. Nếu cách giải quyết symbolic link ảnh hưởng yêu cầu (chẳng hạn link trỏ sang volume khác), hãy xác định đường dẫn mà bạn định hỏi, dùng `toRealPath()` khi đúng mục đích, và kiểm tra hợp đồng provider.
+`Files.getFileStore(Path)` only has an overload taking `Path`; **there is no `LinkOption...` parameter to specify how symbolic links are handled in this call itself**. If symbolic link resolution affects your requirement (for example, a link pointing to another volume), identify the path you intend to query, use `toRealPath()` when appropriate, and check the provider contract.
 
-Không tự giả định một đường dẫn biểu thị link và đích thật chắc chắn cho thông tin storage giống nhau trên mọi hệ thống tệp. Hệ thống mạng, mount point, file system ảo hoặc archive provider có thể có hành vi riêng.
+Do not assume a path representing a link and its real target will definitely yield identical storage information on all file systems. Network file systems, mount points, virtual file systems, or archive providers may behave differently.
 
-## 4. Các thông tin mà `FileStore` cung cấp
+## 4. Information Provided by `FileStore`
 
-Những phương thức cốt lõi:
+Core methods:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return Type | Meaning |
 | --- | --- | --- |
-| `name()` | `String` | Tên storage pool/volume theo implementation |
-| `type()` | `String` | Kiểu bộ lưu trữ/hệ thống tệp theo implementation |
-| `isReadOnly()` | `boolean` | Bộ lưu trữ được đánh dấu không hỗ trợ thay đổi file |
-| `getTotalSpace()` | `long` | Tổng dung lượng, đơn vị byte |
-| `getUnallocatedSpace()` | `long` | Dung lượng chưa cấp phát, đơn vị byte |
-| `getUsableSpace()` | `long` | Dung lượng còn có thể dùng cho JVM, ước tính bằng byte |
-| `getBlockSize()` | `long` | Số byte mỗi block nếu được hỗ trợ |
-| `supportsFileAttributeView(String)` | `boolean` | Có hỗ trợ nhóm file attributes theo tên? |
-| `supportsFileAttributeView(Class<?>)` | `boolean` | Có hỗ trợ nhóm file attributes theo kiểu interface? |
-| `getFileStoreAttributeView(Class<V>)` | `V` hoặc `null` | Lấy view thuộc tính **của store** nếu được hỗ trợ |
-| `getAttribute(String)` | `Object` | Đọc thuộc tính FileStore đặc thù do provider hỗ trợ |
+| `name()` | `String` | Implementation-defined storage pool/volume name |
+| `type()` | `String` | Implementation-defined storage/file system type |
+| `isReadOnly()` | `boolean` | Whether the file store is marked as not supporting file changes |
+| `getTotalSpace()` | `long` | Total capacity, in bytes |
+| `getUnallocatedSpace()` | `long` | Unallocated space, in bytes |
+| `getUsableSpace()` | `long` | Space usable by the JVM, estimated in bytes |
+| `getBlockSize()` | `long` | Bytes per block if supported |
+| `supportsFileAttributeView(String)` | `boolean` | Whether the file attribute view is supported by name |
+| `supportsFileAttributeView(Class<?>)` | `boolean` | Whether the file attribute view is supported by interface type |
+| `getFileStoreAttributeView(Class<V>)` | `V` or `null` | Retrieves a **store** attribute view if supported |
+| `getAttribute(String)` | `Object` | Reads a provider-supported FileStore-specific attribute |
 
-`FileStore` là lớp **abstract**. Bạn thường không trực tiếp tạo `new FileStore()` mà nhận một instance do `Files.getFileStore(...)` hoặc API provider trả về.
+`FileStore` is an **abstract** class. You do not normally instantiate `new FileStore()` directly; instead, you receive an instance returned by `Files.getFileStore(...)` or a provider API.
 
-`name()` và `type()` là **chuỗi phụ thuộc implementation**. Có thể thấy những tên như ổ đĩa, loại filesystem hay mount volume, nhưng định dạng chính xác không phải hợp đồng di động. Đừng lập trình:
+`name()` and `type()` are **implementation-dependent strings**. You may see names such as drive labels, filesystem types, or mount volumes, but the exact format is not a portable contract. Do not write code like:
 
 ```java
-// Không nên gắn cứng tính đúng đắn của ứng dụng vào cách đặt tên:
+// Do not hardcode application correctness to naming conventions:
 if (store.type().equals("ext4")) {
-    // Giả định mọi đặc tính filesystem bằng nhau trên các máy
+    // Assumes all filesystem characteristics are identical across machines
 }
 ```
 
-Loại filesystem không phải công cụ dự đoán đầy đủ quota, permission, ACL hay tốc độ đọc/ghi. Khi cần một capability cụ thể, kiểm tra chính capability đó hoặc xử lý kết quả thao tác thực tế.
+Filesystem type is not a complete predictor of quotas, permissions, ACLs, or read/write speed. When you need a specific capability, check that capability directly or handle the result of the actual operation.
 
-## 5. Phân biệt ba con số về dung lượng
+## 5. Distinguishing the Three Space Metrics
 
-Đây là phần dễ hiểu sai nhất của `FileStore`:
+This is the most frequently misunderstood part of `FileStore`:
 
-### 5.1. `getTotalSpace()` — tổng dung lượng store
+### 5.1. `getTotalSpace()` — Total Store Capacity
 
 ```java
 long totalBytes = store.getTotalSpace();
 ```
 
-Giá trị đại diện dung lượng toàn bộ storage, **không phải kích thước file** được truyền vào `Files.getFileStore(path)`. Muốn biết kích thước file, dùng `Files.size(path)`; hai phương thức đo hai đối tượng khác nhau.
+This value represents the capacity of the entire storage, **not the size of the file** passed to `Files.getFileStore(path)`. To get a file's size, use `Files.size(path)`; the two methods measure two different objects.
 
-Ví dụ: một file 3 byte có thể nằm trên volume hàng trăm gigabyte. `Files.size(file) == 3` không dẫn đến `store.getTotalSpace() == 3`.
+For example, a 3-byte file can reside on a volume of hundreds of gigabytes. `Files.size(file) == 3` does not imply `store.getTotalSpace() == 3`.
 
-### 5.2. `getUnallocatedSpace()` — chưa cấp phát
+### 5.2. `getUnallocatedSpace()` — Unallocated Space
 
 ```java
 long freeBytes = store.getUnallocatedSpace();
 ```
 
-Đây là số byte chưa được phân bổ trên store theo cách provider báo cáo. Nó **không có nghĩa** toàn bộ số byte này chắc chắn sẵn có để tiến trình hiện tại ghi file. Một phần dung lượng có thể dành riêng cho hệ thống, tài khoản quản trị, quota của người dùng hoặc chính sách khác.
+This is the number of unallocated bytes on the store as reported by the provider. It **does not mean** all of these bytes are guaranteed to be available for the current process to write files. Part of the space may be reserved for the system, administrative accounts, user quotas, or other policies.
 
-### 5.3. `getUsableSpace()` — JVM có thể dùng
+### 5.3. `getUsableSpace()` — Space Usable by the JVM
 
 ```java
 long usableBytes = store.getUsableSpace();
 ```
 
-Đây là **ước lượng số byte JVM có thể sử dụng** trên FileStore tại thời điểm truy vấn. Nó thường hữu ích hơn unallocated nếu bạn muốn biết có đáng thử ghi file lớn không, nhưng **vẫn chỉ là gợi ý**, không phải giấy bảo đảm rằng `Files.write(...)` sẽ thành công.
+This is an **estimate of the number of bytes the JVM can use** on the FileStore at the time of the query. It is generally more useful than unallocated space if you want to know whether attempting to write a large file is reasonable, yet it **remains only a hint**, not a guarantee that `Files.write(...)` will succeed.
 
-Dữ liệu dung lượng có thể thay đổi ngay sau khi gọi: ứng dụng khác ghi/xóa file, quota thay đổi, storage gắn từ xa mất kết nối, hoặc provider cập nhật số liệu. Không dùng các lần gọi này như một thao tác khóa trước dung lượng.
+Space data can change immediately after the call: another application writes or deletes files, quotas change, remote mounted storage disconnects, or the provider updates its numbers. Do not use these calls as a space-locking reservation operation.
 
-### 5.4. Bảng so sánh
+### 5.4. Comparison Table
 
-| Câu hỏi | API hợp lý | Không nên hiểu thành |
+| Question | Appropriate API | Should Not Be Interpreted As |
 | --- | --- | --- |
-| File hiện tại lớn bao nhiêu? | `Files.size(file)` | Dung lượng volume |
-| Volume được báo cáo tổng bao nhiêu? | `store.getTotalSpace()` | Giới hạn riêng của ứng dụng |
-| Dung lượng chưa cấp phát? | `store.getUnallocatedSpace()` | Tất cả chắc chắn ghi được |
-| JVM hiện có thể dùng bao nhiêu? | `store.getUsableSpace()` | File ghi tương lai chắc chắn thành công |
-| Store có đánh dấu chỉ đọc? | `store.isReadOnly()` | Đầy đủ permission cho một Path cụ thể |
-| Block của store bao nhiêu byte? | `store.getBlockSize()` | Buffer size bắt buộc cho mọi thao tác |
+| How large is the current file? | `Files.size(file)` | Volume capacity |
+| What total capacity does the volume report? | `store.getTotalSpace()` | Application-specific limit |
+| How much space is unallocated? | `store.getUnallocatedSpace()` | All of it guaranteed writable |
+| How much can the JVM currently use? | `store.getUsableSpace()` | Future file write guaranteed to succeed |
+| Is the store marked read-only? | `store.isReadOnly()` | Full permissions for a specific Path |
+| How many bytes is a store block? | `store.getBlockSize()` | Mandatory buffer size for every operation |
 
-**Tất cả các space method trả về số byte kiểu `long`**. Số có thể rất lớn và không nên ép xuống `int` khi lưu trữ hay tính tổng.
+**All space methods return byte counts as `long`**. Values can be very large and should not be cast down to `int` when storing or summing.
 
-### 5.5. Đổi đơn vị cho báo cáo
+### 5.5. Converting Units for Reporting
 
 ```java
 double usableGiB = store.getUsableSpace()
         / (1024.0 * 1024 * 1024);
 ```
 
-GiB là đơn vị dựa trên 1024; GB dựa trên 1000. Khi hiển thị, dùng nhãn đúng đơn vị và định dạng thích hợp. Không gọi `getUsableSpace()` rồi tự coi kết quả đã là MB.
+GiB is a 1024-based unit; GB is 1000-based. When displaying values, use the proper unit label and appropriate formatting. Do not call `getUsableSpace()` and assume the result is already in MB.
 
-Nếu ứng dụng cần số nguyên chính xác để quyết định ngưỡng, so sánh trực tiếp bằng **byte** trước khi định dạng thành GiB; việc làm tròn số ở giao diện có thể che chênh lệch nhỏ.
+If the application needs exact integers for threshold decisions, compare directly in **bytes** before formatting to GiB; rounding in the UI can hide small differences.
 
-## 6. Chương trình hoàn chỉnh — lấy store của file tạm
+## 6. Complete Program — Retrieving the Store of a Temporary File
 
-Để tránh phụ thuộc đường dẫn `C:\...` hay `/home/...`, ví dụ tạo thư mục tạm rồi tạo file ngay trong thư mục đó. Tạo **`FileStoreBasicDemo.java`**:
+To avoid depending on paths like `C:\...` or `/home/...`, the example creates a temporary directory and creates a file inside that directory. Create **`FileStoreBasicDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -250,14 +250,14 @@ public class FileStoreBasicDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 FileStoreBasicDemo.java
 java FileStoreBasicDemo
 ```
 
-Stdout dự kiến trên một file system thông thường cho phép tạo file và đọc thuộc tính:
+Expected stdout on a normal file system that allows creating files and reading attributes:
 
 ```text
 fileExists=true
@@ -267,23 +267,23 @@ basicSupported=true
 spaceNonNegative=true
 ```
 
-Giải thích:
+Explanation:
 
-1. `Files.createTempDirectory(...)` chọn vị trí thư mục tạm của hệ thống đang chạy; **không giả định** nó ở ổ nào.
-2. File `sample.txt` được ghi đúng 3 byte vì ba chữ ASCII `ABC` theo UTF-8 có độ dài 3 byte.
-3. `Files.getFileStore(file)` lấy FileStore tương ứng với file đã tạo, không cần đoán mount point.
-4. `supportsFileAttributeView("basic")` là `true` theo hợp đồng FileStore với nhóm thuộc tính cơ bản.
-5. Các phương thức dung lượng trả `long` byte không âm trong một bộ lưu trữ thông thường; demo chỉ kiểm tra điều kiện, **không đóng đinh con số GB của một máy cụ thể**.
-6. `finally` dọn file và thư mục đã tạo. Nếu thao tác I/O thất bại, ví dụ có thể ném `IOException` thay vì luôn cho stdout như trên — điều đó đúng với bản chất truy cập filesystem thật.
+1. `Files.createTempDirectory(...)` selects the temporary directory location of the running system; **it makes no assumption** about which drive it is on.
+2. The file `sample.txt` is written with exactly 3 bytes because the three ASCII letters `ABC` in UTF-8 are 3 bytes long.
+3. `Files.getFileStore(file)` retrieves the FileStore corresponding to the created file without guessing the mount point.
+4. `supportsFileAttributeView("basic")` is `true` per the FileStore contract for the basic attribute view.
+5. The space methods return non-negative `long` byte counts on a normal file store; the demo only checks the condition and **does not hardcode the GB figures of a specific machine**.
+6. `finally` cleans up the created file and directory. If an I/O operation fails, the example may throw `IOException` instead of always producing the stdout above — which reflects the reality of accessing a real filesystem.
 
-Bài học tập trung vào metadata, nên ví dụ không cố tạo file thật lớn để “thử” dung lượng. Không nên dùng bài demo để phân bổ hàng gigabyte chỉ nhằm xác minh giá trị `getUsableSpace()`.
+The lesson focuses on metadata, so the example does not attempt to create a huge file to "test" capacity. Do not use a demo to allocate gigabytes just to verify `getUsableSpace()`.
 
-## 7. Khi bạn cần xem con số thật trên máy đang chạy
+## 7. When You Need to Inspect Actual Numbers on the Running Machine
 
-Ứng dụng giám sát hoặc công cụ dòng lệnh có thể hiển thị `FileStore` thực tế:
+Monitoring applications or command-line tools can display the actual `FileStore`:
 
 ```java
-// Đoạn minh họa trong một method throws IOException:
+// Illustrative snippet inside a method that throws IOException:
 var target = java.nio.file.Path.of(".").toAbsolutePath();
 var store = java.nio.file.Files.getFileStore(target);
 
@@ -295,39 +295,39 @@ System.out.println("unallocatedBytes=" + store.getUnallocatedSpace());
 System.out.println("usableBytes=" + store.getUsableSpace());
 ```
 
-**Không có một stdout chung chính xác** cho đoạn này: tên store, filesystem type, read-only và dung lượng phụ thuộc máy, hệ điều hành, container/volume và thời điểm gọi. Ví dụ không độc lập vì cần đặt trong class/method và xử lý I/O.
+**There is no single exact stdout** for this snippet: store name, filesystem type, read-only status, and capacities depend on the machine, OS, container/volume, and time of call. The snippet is not standalone because it must be placed in a class/method and handle I/O.
 
-Nếu muốn viết bài kiểm thử tự động, tránh kiểu:
+If you want to write automated tests, avoid patterns like:
 
 ```java
-// Không dùng làm assertion portable:
+// Do not use as a portable assertion:
 assert store.getTotalSpace() == 500_000_000_000L;
 ```
 
-Hãy kiểm tra các invariant liên quan chức năng của bạn hoặc tạo abstraction cho FileStore để kiểm thử logic mà không phụ thuộc dung lượng thực tế của máy CI.
+Verify invariants relevant to your functionality or create an abstraction for FileStore to test logic without depending on the actual capacity of the CI machine.
 
-### 7.1. Đừng log thông tin hạ tầng không cần thiết
+### 7.1. Do Not Log Unnecessary Infrastructure Information
 
-`store.name()` và `type()` có thể tiết lộ tên mount, volume hoặc cấu hình lưu trữ của môi trường. Trong ứng dụng production, giới hạn logging theo chính sách bảo mật; khi chỉ cần đánh giá ngưỡng, có thể log kích thước theo khoảng thay vì ghi đường dẫn đầy đủ của người dùng.
+`store.name()` and `type()` may reveal mount names, volumes, or environment storage configurations. In production applications, restrict logging according to security policy; when only threshold evaluation is needed, log sizes in buckets/ranges rather than writing full user paths.
 
-## 8. `getBlockSize()` — điểm đặc biệt được bổ sung trong Java 10
+## 8. `getBlockSize()` — Specific Feature Added in Java 10
 
-`FileStore.getBlockSize()` xuất hiện từ **Java 10**. Nó trả `long` là số byte của một block theo mô hình bộ lưu trữ do provider cung cấp.
+`FileStore.getBlockSize()` was introduced in **Java 10**. It returns a `long` representing the number of bytes per block in the storage model provided by the provider.
 
 ```java
 long blockBytes = store.getBlockSize();
 ```
 
-Cần hiểu đúng:
+Be clear about what this means:
 
-- **Block size không phải dung lượng file**.
-- **Block size không phải tổng dung lượng filesystem**.
-- **Block size không phải `InputStream` buffer size bắt buộc**. Không tự áp dụng mọi `read`/`write` phải truyền một byte array dài đúng `blockBytes`.
-- `FileStore.getBlockSize()` **có thể không được implementation hỗ trợ**. Hợp đồng cho phép ném `UnsupportedOperationException`; implementation mặc định của phương thức trong lớp FileStore ném ngoại lệ này.
-- Nếu hỗ trợ, nó trả một giá trị dương bằng byte. Có thể có `IOException` khi truy vấn.
-- Không giả định mọi volume đều có block 4096 byte. Hãy hỏi API thực tế hoặc để chế độ dự phòng nếu số block không phải yêu cầu bắt buộc.
+- **Block size is not file size**.
+- **Block size is not total filesystem capacity**.
+- **Block size is not a mandatory `InputStream` buffer size**. Do not enforce that every `read`/`write` must pass a byte array of length `blockBytes`.
+- `FileStore.getBlockSize()` **may not be supported by the implementation**. The contract allows throwing `UnsupportedOperationException`; the default implementation of the method in the FileStore class throws this exception.
+- If supported, it returns a positive value in bytes. An `IOException` may occur during the query.
+- Do not assume every volume has a 4096-byte block size. Query the actual API or provide a fallback mode if the block size is not a mandatory requirement.
 
-Ví dụ xử lý đúng:
+Proper handling example:
 
 ```java
 try {
@@ -338,17 +338,17 @@ try {
 }
 ```
 
-Đây là đoạn minh họa cần một biến `store` đã được tạo. **Stdout phụ thuộc provider**: nếu hỗ trợ thì là một số dương cụ thể, nếu không hỗ trợ thì là `blockSize=unsupported`. Không đưa một con số duy nhất vào expected output cho mọi máy.
+This is an illustrative snippet requiring an already-obtained `store` variable. **Stdout depends on the provider**: if supported, it prints a specific positive number; if unsupported, it prints `blockSize=unsupported`. Do not put a single hardcoded number into expected output for all machines.
 
-### 8.1. Khi nào block size hữu ích?
+### 8.1. When Is Block Size Useful?
 
-Thông tin block có thể giúp đánh giá đặc tính lưu trữ hoặc tối ưu sau khi đo đạc. Nhưng hiệu năng I/O còn phụ thuộc caching, buffer hệ điều hành, loại đĩa, mạng, cách truy cập và implementation Java. Không biến `getBlockSize()` thành “công thức chọn buffer tối ưu” mà không benchmark.
+Block information can help evaluate storage characteristics or guide optimization after measurement. However, I/O performance also depends on caching, OS buffers, disk type, network, access patterns, and the Java implementation. Do not turn `getBlockSize()` into a "formula for choosing the optimal buffer" without benchmarking.
 
-Nếu viết thư viện chạy nhiều hệ điều hành, hãy coi `getBlockSize` là một **optional capability**: nếu unsupported, giữ được chức năng chính thay vì buộc ứng dụng dừng chỉ vì không có metadata.
+If you write a cross-OS library, treat `getBlockSize` as an **optional capability**: if unsupported, preserve core functionality instead of forcing the application to abort solely due to missing metadata.
 
-## 9. FileStore có hỗ trợ loại thuộc tính file nào?
+## 9. Which File Attribute Views Does a FileStore Support?
 
-`FileStore` có overload:
+`FileStore` has overloads:
 
 ```java
 boolean supportsFileAttributeView(String name);
@@ -357,18 +357,18 @@ boolean supportsFileAttributeView(
         Class<? extends FileAttributeView> type);
 ```
 
-Tên view tiêu biểu:
+Typical view names:
 
-| Attribute view | Tác dụng | Ghi chú |
+| Attribute View | Purpose | Notes |
 | --- | --- | --- |
-| `"basic"` / `BasicFileAttributeView` | Thông tin cơ bản như thời gian sửa và kích thước file | Hợp đồng FileStore luôn hỗ trợ basic |
-| `"posix"` / `PosixFileAttributeView` | Quyền/nhóm/owner theo kiểu POSIX | Không có trên mọi provider |
-| `"dos"` / `DosFileAttributeView` | Các flag DOS như hidden, read-only | Không có trên mọi provider |
-| `"acl"` / `AclFileAttributeView` | Danh sách điều khiển truy cập | Phụ thuộc provider |
-| `"user"` / `UserDefinedFileAttributeView` | Thuộc tính do ứng dụng gán thêm | Không bảo đảm hỗ trợ |
-| `"owner"` / `FileOwnerAttributeView` | Thông tin chủ sở hữu | Phụ thuộc provider |
+| `"basic"` / `BasicFileAttributeView` | Basic information such as modification times and file size | FileStore contract always supports basic |
+| `"posix"` / `PosixFileAttributeView` | POSIX-style permissions/group/owner | Not available on all providers |
+| `"dos"` / `DosFileAttributeView` | DOS flags such as hidden, read-only | Not available on all providers |
+| `"acl"` / `AclFileAttributeView` | Access control lists | Provider-dependent |
+| `"user"` / `UserDefinedFileAttributeView` | Application-defined custom attributes | Support not guaranteed |
+| `"owner"` / `FileOwnerAttributeView` | File owner information | Provider-dependent |
 
-Ví dụ:
+Example:
 
 ```java
 var store = java.nio.file.Files.getFileStore(path);
@@ -380,32 +380,32 @@ boolean typedBasicSupported = store.supportsFileAttributeView(
         java.nio.file.attribute.BasicFileAttributeView.class);
 ```
 
-Đây là đoạn minh họa với `path` là Path có thật. `basicSupported` và `typedBasicSupported` phải là `true` theo API; `posixSupported` phụ thuộc filesystem và provider. Một Windows volume có thể hỗ trợ view khác với Linux mount, và filesystem ảo có thể khác cả hai.
+This is an illustrative snippet where `path` is an existing Path. `basicSupported` and `typedBasicSupported` must be `true` per the API; `posixSupported` depends on the filesystem and provider. A Windows volume may support different views than a Linux mount, and a virtual filesystem may differ from both.
 
-### 9.1. Capability không phải permission của một file
+### 9.1. Capability Is Not Permission on a Specific File
 
-Nếu `store.supportsFileAttributeView("posix")` là `true`, điều đó **không bảo đảm** tiến trình được phép xem hoặc thay đổi mọi thuộc tính POSIX của mọi file trên store.
+If `store.supportsFileAttributeView("posix")` is `true`, that **does not guarantee** the process is allowed to view or modify every POSIX attribute on every file on the store.
 
-Cách đúng:
+The right approach:
 
-1. Hỏi FileStore có hỗ trợ nhóm thuộc tính cần dùng không.
-2. Gọi `Files.getFileAttributeView(path, PosixFileAttributeView.class)` hoặc API tương ứng cho file cụ thể.
-3. Xử lý `IOException`, permission và các giới hạn thực tế của provider.
+1. Ask the FileStore whether it supports the required attribute group.
+2. Call `Files.getFileAttributeView(path, PosixFileAttributeView.class)` or the corresponding API for the specific file.
+3. Handle `IOException`, permissions, and actual provider limits.
 
-Nếu bạn chỉ cần kiểm tra một file có được ghi hay không, `Files.isWritable(path)` có ý nghĩa khác với `store.isReadOnly()`. Cả hai vẫn không bảo đảm thao tác ghi tương lai sẽ thành công.
+If you only need to check whether a file is writable, `Files.isWritable(path)` has a different meaning from `store.isReadOnly()`. Neither guarantees that a future write operation will succeed.
 
-### 9.2. Đừng nhầm FileStore attribute view với file attribute view
+### 9.2. Do Not Confuse FileStore Attribute View with File Attribute View
 
-Hai nhóm API:
+Two API groups:
 
-- `store.getFileStoreAttributeView(MyStoreView.class)` lấy một view **thuộc tính của FileStore** nếu provider hỗ trợ; có thể trả `null`.
-- `Files.getFileAttributeView(path, BasicFileAttributeView.class)` lấy view **thuộc tính của file được Path chỉ tới**.
-  
-Chúng không thay thế cho nhau. `getFileStoreAttributeView` có generic bound là `FileStoreAttributeView`, không phải `BasicFileAttributeView`. Đừng cố truyền `BasicFileAttributeView.class` vào method của FileStore chỉ vì tên có “AttributeView”.
+- `store.getFileStoreAttributeView(MyStoreView.class)` retrieves a **FileStore attribute view** if supported by the provider; it may return `null`.
+- `Files.getFileAttributeView(path, BasicFileAttributeView.class)` retrieves the **attribute view of the file referenced by Path**.
 
-## 10. Chương trình hoàn chỉnh — phân biệt `FileSystem`, `FileStore` và thuộc tính file
+They are not interchangeable. `getFileStoreAttributeView` has a generic bound of `FileStoreAttributeView`, not `BasicFileAttributeView`. Do not try passing `BasicFileAttributeView.class` to FileStore's method just because both names contain "AttributeView".
 
-Tạo **`FileStoreVsSystemDemo.java`**:
+## 10. Complete Program — Distinguishing `FileSystem`, `FileStore`, and File Attributes
+
+Create **`FileStoreVsSystemDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -438,7 +438,7 @@ public class FileStoreVsSystemDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 FileStoreVsSystemDemo.java
@@ -454,36 +454,36 @@ basicView=true
 fileBytes=2
 ```
 
-Đoạn code cho thấy:
+What the code shows:
 
-- `Path.getFileSystem()` truy cập đối tượng FileSystem liên kết với Path.
-- `Files.getFileStore(file)` truy cập bộ lưu trữ thực tế chứa file.
-- `Files.size(file)` trả kích thước **file riêng**, trong khi dung lượng từ `store` nói về cả bộ lưu trữ.
-- Không có yêu cầu hai biến `fileSystem` và `store` phải bằng nhau hoặc cùng một type.
-- Dùng byte array ngắn làm dữ liệu ví dụ, không tác động tới file hiện có của dự án.
+- `Path.getFileSystem()` accesses the FileSystem object associated with the Path.
+- `Files.getFileStore(file)` accesses the actual storage containing the file.
+- `Files.size(file)` returns the size of the **individual file**, whereas space metrics from `store` describe the entire storage.
+- There is no requirement that `fileSystem` and `store` be equal or of the same type.
+- Uses a short byte array as sample data without touching existing project files.
 
-## 11. `isReadOnly()` — hữu ích nhưng không phải kiểm tra quyền đầy đủ
+## 11. `isReadOnly()` — Useful, but Not a Full Permission Check
 
-`store.isReadOnly()` trả `true` nếu store không hỗ trợ các thay đổi đối với file. Đây là thông tin ở **tầng lưu trữ**.
+`store.isReadOnly()` returns `true` if the store does not support changes to files. This is information at the **storage layer**.
 
-Tuy nhiên:
+However:
 
-- `false` **không bảo đảm** một file/path cụ thể có thể ghi. Người dùng có thể thiếu quyền, thư mục cha không cho tạo file, quota hết hoặc storage bị ngắt.
-- `true` cho biết tính chất read-only của store, nhưng ứng dụng vẫn cần xử lý lỗi ghi theo hợp đồng I/O.
-- `Files.isWritable(path)` kiểm tra tại cấp đường dẫn và quyền khả dụng theo provider; kết quả của nó cũng có thể thay đổi sau khi kiểm tra.
-- Không coi “còn 10 GiB usable” cộng với “not read-only” là phép giữ chỗ dung lượng hay giấy phép ghi file.
+- `false` **does not guarantee** a specific file/path is writable. The user may lack permissions, the parent directory may disallow file creation, quotas may be exhausted, or storage may be disconnected.
+- `true` indicates the read-only property of the store, though the application still needs to handle write errors per the I/O contract.
+- `Files.isWritable(path)` checks at the path level and available permissions according to the provider; its result can also change after the check.
+- Do not treat "10 GiB usable left" plus "not read-only" as a space reservation or a guarantee of write permission.
 
-Một preflight hợp lý có thể bỏ qua thao tác không có ý nghĩa nếu store read-only, nhưng **thao tác ghi thật phải tự xử lý thất bại**.
+A reasonable preflight can skip a pointless operation if the store is read-only, but **the actual write operation must handle failures itself**.
 
-### 11.1. Vì sao nên giữ câu “có thể thử ghi” thay vì “được phép ghi”?
+### 11.1. Why Keep the Phrasing "May Attempt Write" Instead of "Allowed to Write"?
 
-Nếu bạn cần cấp phát file dung lượng lớn, hãy sử dụng số liệu `getUsableSpace()` để **đánh giá** cơ hội thành công. Nhưng thực tế còn quota, quyền truy cập, loại file, chính sách của provider, thay đổi đồng thời và lỗi I/O.
+If you need to allocate a large file, use `getUsableSpace()` metrics to **assess** the likelihood of success. In practice, however, quotas, access permissions, file types, provider policies, concurrent changes, and I/O errors also apply.
 
-Vì vậy tên biến `mayAttemptWrite` chính xác hơn `guaranteedCanWrite`.
+That is why a variable name like `mayAttemptWrite` is more accurate than `guaranteedCanWrite`.
 
-## 12. Ví dụ thiết kế — preflight dung lượng chỉ là gợi ý
+## 12. Design Example — Space Preflight Is Only a Hint
 
-Tạo file **`StorageGuardDemo.java`**:
+Create **`StorageGuardDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -531,35 +531,35 @@ public class StorageGuardDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 StorageGuardDemo.java
 java StorageGuardDemo
 ```
 
-Stdout trên file system bình thường báo dung lượng không âm:
+Stdout on a normal file system reporting non-negative space:
 
 ```text
 zeroNeedsValidation=true
 negativeRejected=true
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Phương thức chặn số byte âm.
-2. `isReadOnly()` và `getUsableSpace()` được dùng để đánh giá sơ bộ một thao tác ghi.
-3. `Math.addExact` kiểm tra overflow trong phép cộng `long`; nếu tổng không biểu diễn được, Java ném `ArithmeticException` thay vì âm thầm tạo số âm.
-4. `mayAttempt(...) == true` **không bao giờ nên được hiểu là “ghi chắc chắn thành công”**. Caller vẫn cần thực hiện ghi và xử lý `IOException`, quota/permission và cleanup nếu thất bại.
-5. Dùng `long` byte end-to-end thay vì ép thành `int` hoặc làm tròn GiB trước khi so ngưỡng.
+1. The method rejects negative byte counts.
+2. `isReadOnly()` and `getUsableSpace()` are used for a preliminary evaluation of a write operation.
+3. `Math.addExact` checks for overflow in `long` addition; if the sum is unrepresentable, Java throws `ArithmeticException` instead of silently producing a negative number.
+4. `mayAttempt(...) == true` **should never be interpreted as "write guaranteed to succeed"**. The caller still needs to perform the write and handle `IOException`, quota/permission issues, and cleanup on failure.
+5. Use `long` bytes end-to-end instead of casting to `int` or rounding to GiB before comparing thresholds.
 
-Trong code thật, hãy ước tính dữ liệu dự kiến ghi **đúng loại byte** của output, không dùng `String.length()` làm số byte khi mã hóa văn bản UTF-8 hoặc một charset đa byte.
+In real code, estimate the data to be written in the **exact byte representation** of the output; do not use `String.length()` as the byte count when encoding UTF-8 text or a multi-byte charset.
 
-## 13. Liệt kê toàn bộ stores và lấy store của một path là hai việc khác nhau
+## 13. Enumerating All Stores and Getting a Path's Store Are Two Different Things
 
-`Files.getFileStore(path)` lấy **một** FileStore của file/thư mục đó.
+`Files.getFileStore(path)` retrieves **one** FileStore for that file/directory.
 
-Nếu cần liệt kê các stores mà một FileSystem công bố:
+If you need to enumerate the stores exposed by a FileSystem:
 
 ```java
 var fs = java.nio.file.FileSystems.getDefault();
@@ -570,259 +570,259 @@ for (var store : fs.getFileStores()) {
 }
 ```
 
-Đây là đoạn minh họa có stdout phụ thuộc máy. `FileSystem.getFileStores()` trả một `Iterable<FileStore>` đại diện các bộ lưu trữ do file system/provider đó nhìn thấy. Nó **không** đồng nghĩa duyệt thư mục, và không bảo đảm số lượng, thứ tự hoặc tên cố định giữa Windows, Linux, máy ảo, container hoặc các nhà cung cấp hệ thống tệp.
+This is an illustrative snippet whose stdout is machine-dependent. `FileSystem.getFileStores()` returns an `Iterable<FileStore>` representing the storage stores visible to that file system/provider. It is **not** equivalent to listing a directory, and it does not guarantee a fixed count, order, or names across Windows, Linux, virtual machines, containers, or file system providers.
 
-| Nhu cầu | API |
+| Need | API |
 | --- | --- |
-| Biết file `/data/report.csv` thuộc store nào | `Files.getFileStore(path)` |
-| Khám phá các stores mà default FileSystem nhìn thấy | `FileSystems.getDefault().getFileStores()` |
-| Lấy file system provider của một Path | `path.getFileSystem().provider()` |
-| Lấy một danh sách file trong thư mục | `Files.list(path)` / `Files.newDirectoryStream(path)` |
-| Lấy size của một file | `Files.size(path)` |
+| Know which store `/data/report.csv` belongs to | `Files.getFileStore(path)` |
+| Discover stores visible to the default FileSystem | `FileSystems.getDefault().getFileStores()` |
+| Get the file system provider of a Path | `path.getFileSystem().provider()` |
+| Get a list of files in a directory | `Files.list(path)` / `Files.newDirectoryStream(path)` |
+| Get the size of a file | `Files.size(path)` |
 
-**Không mặc định `getFileStores()` trả đủ mọi volume vật lý của máy**. Danh sách phụ thuộc provider, quyền và khả năng truy cập. Một store mạng có thể xuất hiện hoặc biến mất; một số FileSystem ảo cũng có storage semantics khác volume truyền thống.
+**Do not assume `getFileStores()` returns every physical volume on the machine**. The list depends on the provider, permissions, and accessibility. A network store may appear or disappear; some virtual FileSystems also have different storage semantics from traditional volumes.
 
-## 14. `getAttribute` và thuộc tính chuyên biệt theo provider
+## 14. `getAttribute` and Provider-Specific Attributes
 
-`FileStore.getAttribute(String attribute)` cho phép đọc thuộc tính store đặc thù, thường theo dạng:
+`FileStore.getAttribute(String attribute)` lets you read store-specific attributes, usually in the form:
 
 ```text
 view-name:attribute-name
 ```
 
-Ví dụ Javadoc mô tả một view kiểu `zfs` giả định được hỗ trợ:
+The Javadoc illustrates a hypothetical supported `zfs`-style view:
 
 ```java
-// Ví dụ CHỈ hợp lệ trên provider có thuộc tính tương ứng:
+// Example ONLY valid on a provider with the corresponding attribute:
 boolean compression =
         (Boolean) store.getAttribute("zfs:compression");
 ```
 
-**Không chạy dòng này trên mọi máy** vì `zfs` view/`compression` không phải thuộc tính chung mà Java SE yêu cầu mọi FileStore hỗ trợ. Nó có thể ném `UnsupportedOperationException`; khi thao tác I/O lỗi có thể ném `IOException`.
+**Do not run this line on every machine** because the `zfs` view/`compression` is not a universal attribute that Java SE requires every FileStore to support. It can throw `UnsupportedOperationException`; when an I/O error occurs, it can throw `IOException`.
 
-Một số provider có thuộc tính riêng hoặc FileStoreAttributeView riêng. Khi code ứng dụng cần một thuộc tính không tiêu chuẩn:
+Some providers expose custom attributes or custom `FileStoreAttributeView`s. When application code needs a non-standard attribute:
 
-1. Xác định filesystem/provider thật sự hỗ trợ tính năng đó.
-2. Tra tài liệu của provider về tên view, kiểu trả về và ngoại lệ.
-3. Giữ nhánh dự phòng nếu view không có.
-4. Không ép `(Boolean)` hoặc `(Long)` nếu provider không quy định rõ loại.
-5. Không thay thế kiểm thử thực tế bằng việc chỉ biết `store.type()` giống một tên quen thuộc.
+1. Verify that the filesystem/provider actually supports that feature.
+2. Check the provider's documentation for view name, return type, and exceptions.
+3. Keep a fallback branch if the view is absent.
+4. Do not cast to `(Boolean)` or `(Long)` unless the provider clearly specifies the type.
+5. Do not substitute real testing with merely recognizing `store.type()` as a familiar name.
 
-**`supportsFileAttributeView("posix")` không đảm bảo `getAttribute("posix:...")` có ý nghĩa như file-level attributes**. `supportsFileAttributeView` hỏi khả năng lưu thuộc tính cho file; `getAttribute` của FileStore đọc thuộc tính thuộc **store** theo view do provider quy định.
+**`supportsFileAttributeView("posix")` does not guarantee `getAttribute("posix:...")` makes sense as file-level attributes**. `supportsFileAttributeView` queries support for storing attributes on files; `FileStore.getAttribute` reads attributes belonging to the **store** according to provider-defined views.
 
-## 15. Thứ tự lỗi thường gặp và cách xử lý
+## 15. Common Error Ordering and How to Handle Them
 
-| Vấn đề | Nguyên nhân điển hình | Hướng xử lý |
+| Issue | Typical Cause | Handling Approach |
 | --- | --- | --- |
-| `Files.getFileStore(path)` ném `IOException` | File không có/không truy cập được, storage/provider lỗi | Kiểm tra path hợp lệ, quyền và trạng thái I/O; xử lý lỗi tại lời gọi |
-| `getTotalSpace` / `getUsableSpace` ném `IOException` | Không đọc được số liệu storage | Hiển thị “chưa rõ” hoặc thất bại có kiểm soát |
-| `getBlockSize` ném `UnsupportedOperationException` | Provider không hỗ trợ API tùy chọn | Dùng phương án dự phòng, không giả định block size |
-| `getAttribute("x:y")` ném `UnsupportedOperationException` | View/attribute không có hoặc không hỗ trợ đọc | Không dùng attribute không tiêu chuẩn khi chưa biết provider |
-| `supportsFileAttributeView("posix")` là `false` | Store không cung cấp view POSIX | Chọn API/phương án phù hợp platform |
-| `isReadOnly()` là `false` nhưng ghi thất bại | Permission/quota/race/I/O | Vẫn xử lý ngoại lệ từ thao tác ghi |
-| `getUsableSpace()` lớn nhưng file không ghi được | Space chỉ là hint, có giới hạn khác | Không dùng space check làm guarantee |
-| `name/type` khác giữa máy | String phụ thuộc implementation | Không hardcode format trong logic |
-| So sánh `store1 == store2` không nhất quán | Object identity không phải tiêu chí mount portable | Tránh suy luận tương đương vật lý từ `==` |
-| FileStore đã lấy cho file nhưng file chuyển sang store khác | Thông tin cũ có thể không còn ý nghĩa | Lấy lại metadata khi cần; không giữ mãi object |
+| `Files.getFileStore(path)` throws `IOException` | File missing/inaccessible, storage/provider error | Validate path, permissions, and I/O state; handle error at call site |
+| `getTotalSpace` / `getUsableSpace` throws `IOException` | Unable to read storage metrics | Display "unknown" or fail gracefully |
+| `getBlockSize` throws `UnsupportedOperationException` | Provider does not support optional API | Use a fallback; do not assume a block size |
+| `getAttribute("x:y")` throws `UnsupportedOperationException` | View/attribute absent or unsupported for reading | Do not use non-standard attributes without knowing the provider |
+| `supportsFileAttributeView("posix")` is `false` | Store does not provide POSIX view | Choose platform-appropriate API/approach |
+| `isReadOnly()` is `false` but write fails | Permission/quota/race/I/O | Still handle exceptions from the write operation |
+| `getUsableSpace()` is large but file cannot be written | Space is only a hint; other limits apply | Do not use space check as a guarantee |
+| `name/type` differs across machines | Implementation-dependent strings | Do not hardcode format in logic |
+| Comparing `store1 == store2` is inconsistent | Object identity is not a portable mount criterion | Avoid inferring physical equivalence from `==` |
+| FileStore obtained for a file, then file moves to another store | Stale info may no longer be meaningful | Re-fetch metadata when needed; do not retain object indefinitely |
 
-Với I/O thực, cần bắt `IOException` ở đúng tầng có thể xử lý, thông báo lỗi phù hợp hoặc chuyển lên caller. Không nên bắt rồi bỏ qua mọi `Exception` làm thất lạc thông tin về tình trạng thiết bị lưu trữ.
+For real I/O, catch `IOException` at the appropriate layer that can handle it, report errors properly, or propagate to the caller. Do not catch and ignore every `Exception` and lose diagnostic information about storage device state.
 
-## 16. Tính không ổn định theo thời gian và concurrency
+## 16. Temporal Instability and Concurrency
 
-Thông tin của FileStore là **quan sát tại một thời điểm**. Ngay khi đọc xong:
+FileStore information is a **point-in-time observation**. Immediately after reading it:
 
-- Một tiến trình khác có thể ghi dữ liệu lớn làm giảm usable space.
-- Người dùng có thể xóa file hoặc thay đổi quota.
-- Mount point/ổ mạng có thể thay đổi tình trạng kết nối.
-- Đường dẫn có thể bị thay thế bằng một symbolic link hoặc file khác.
-- Ứng dụng có thể chuyển file sang một FileStore khác.
+- Another process may write large data, reducing usable space.
+- A user may delete files or change quotas.
+- A mount point or network drive may change connection state.
+- The path may be replaced by a symbolic link or a different file.
+- An application may move the file to another FileStore.
 
-Đó là lý do những phép:
+That is why checks like:
 
 ```java
 long usable = store.getUsableSpace();
 
 if (usable >= expectedBytes) {
-    // Vẫn phải xử lý lỗi của Files.write(...) khi ghi thật.
+    // Must still handle Files.write(...) errors during actual write.
 }
 ```
 
-chỉ là preflight. Không thực hiện thao tác “kiểm tra rồi tin tưởng mãi” (time-of-check-to-time-of-use). Ngay cả việc gọi `Files.exists(path)` trước `getFileStore(path)` không thể ngăn race về file bị xóa.
+are only preflights. Do not follow a "check then trust forever" (time-of-check-to-time-of-use) pattern. Even calling `Files.exists(path)` before `getFileStore(path)` cannot prevent a race condition where the file is deleted.
 
-**Đối với upload hoặc ghi file lớn**, quan tâm tới chính sách tài nguyên, quota, giới hạn kích thước ở tầng ứng dụng, ghi file tạm và cleanup khi lỗi. `FileStore` cung cấp tín hiệu ban đầu chứ không thay thế quản lý tài nguyên hay giao dịch dữ liệu.
+**For uploads or large file writes**, pay attention to resource policies, quotas, application-layer size limits, temporary file writes, and cleanup on failure. `FileStore` provides an initial signal rather than replacing resource management or data transactions.
 
-## 17. Kiểm thử đa nền tảng như thế nào?
+## 17. How to Test Cross-Platform?
 
-### 17.1. Điều có thể assert ổn định
+### 17.1. What Can Be Asserted Reliably
 
-Trong ví dụ có file tạm do chính chương trình tạo và dữ liệu `"ABC"`:
+In an example with a program-created temporary file and `"ABC"` data:
 
-- `Files.exists(file)` là `true` ngay sau khi ghi thành công.
-- `Files.size(file)` là `3` byte.
-- `Files.getFileStore(file)` trả FileStore hoặc ném `IOException`.
-- `store.supportsFileAttributeView("basic")` là `true` theo hợp đồng Java.
-- Phần mềm nên trả về kết quả phù hợp hoặc một lỗi I/O được xử lý nếu storage không khả dụng.
+- `Files.exists(file)` is `true` immediately after a successful write.
+- `Files.size(file)` is `3` bytes.
+- `Files.getFileStore(file)` returns a FileStore or throws `IOException`.
+- `store.supportsFileAttributeView("basic")` is `true` per the Java contract.
+- The software should return an appropriate result or a handled I/O error if storage is unavailable.
 
-### 17.2. Điều không nên đóng đinh
+### 17.2. What Should Not Be Hardcoded
 
-- `store.name()` bằng một chuỗi volume nhất định.
-- `store.type()` luôn bằng `NTFS`, `ext4` hoặc một loại filesystem duy nhất.
-- `store.getUsableSpace()` bằng một giá trị byte cố định hoặc luôn giữ nguyên giữa hai lời gọi.
-- `store.getBlockSize()` luôn trả `4096`; nó có thể không được hỗ trợ.
-- `FileSystems.getDefault().getFileStores()` luôn có đúng hai phần tử theo thứ tự nào đó.
-- Một kiểm tra `isReadOnly`/`isWritable` đủ để bảo đảm khả năng ghi trong tương lai.
+- `store.name()` equals a specific volume string.
+- `store.type()` always equals `NTFS`, `ext4`, or a single filesystem type.
+- `store.getUsableSpace()` equals a fixed byte value or remains identical across two calls.
+- `store.getBlockSize()` always returns `4096`; it might be unsupported.
+- `FileSystems.getDefault().getFileStores()` always has exactly two elements in some order.
+- An `isReadOnly`/`isWritable` check suffices to guarantee future writability.
 
-Nếu bạn muốn test logic so ngưỡng dung lượng, hãy tách nó khỏi phần gọi I/O hoặc dùng một abstraction giả lập không lệ thuộc dung lượng thật trên CI. Không dùng test mong hệ thống có hơn 10 GiB trống để chứng minh hàm đúng.
+If you want to test threshold-comparison logic, decouple it from I/O calls or use a mock abstraction independent of real CI machine capacity. Do not write a test expecting the system to have over 10 GiB free to prove a function correct.
 
-### 17.3. Đừng dùng `Path.toString()` làm định danh FileStore
+### 17.3. Do Not Use `Path.toString()` as a FileStore Identifier
 
-`Path` biểu diễn logic đường dẫn theo provider. Khác biệt viết hoa, dấu phân cách, symbolic link, mount hoặc mapped drive có thể làm các chuỗi Path khác nhau trỏ đến cùng vùng lưu trữ, hoặc chuỗi có prefix giống nhau nhưng kết quả thực tế khác.
+`Path` represents a logical path according to a provider. Differences in casing, separators, symbolic links, mounts, or mapped drives can cause different Path strings to point to the same storage region, or strings with the same prefix to yield different actual stores.
 
-Chọn API dựa trên **ý nghĩa**: `Files.getFileStore` trả thông tin bộ lưu trữ cho file; `Files.isSameFile` so file khi đúng yêu cầu; `Path.toRealPath` giải quyết đường dẫn có thật. Không dùng một API để suy ra hợp đồng của API khác.
+Choose APIs based on **semantics**: `Files.getFileStore` returns storage info for a file; `Files.isSameFile` compares files when appropriate; `Path.toRealPath` resolves existing paths. Do not use one API to infer the contract of another.
 
-## 18. Những hiểu nhầm phổ biến
+## 18. Common Misconceptions
 
-| Hiểu nhầm | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “`FileStore` là kiểu mới hoàn toàn của Java 10.” | FileStore có từ Java 7; `getBlockSize` được bổ sung Java 10 |
-| “`Path` có `getFileStore()`.” | Gọi `Files.getFileStore(path)` |
-| “`path.getRoot()` chắc chắn xác định volume thật.” | Không trong mọi trường hợp mount/provider |
-| “`FileStore.getTotalSpace` trả size file.” | Trả dung lượng store; file dùng `Files.size(path)` |
-| “`getUnallocatedSpace` là số byte JVM chắc chắn ghi được.” | Nó là byte chưa cấp phát; JVM có thể bị quota/restriction |
-| “`getUsableSpace` bảo đảm ghi được.” | Là số liệu gợi ý, thay đổi liên tục |
-| “`isReadOnly=false` bảo đảm mọi file writable.” | Permission và lỗi I/O vẫn có thể từ chối |
-| “`getBlockSize` chắc chắn có trên mọi store.” | Có thể ném `UnsupportedOperationException` |
-| “Block size luôn 4 KiB.” | Phụ thuộc FileStore/provider |
-| “`supportsFileAttributeView("posix")` luôn true.” | POSIX không có trên mọi provider |
-| “Có view POSIX nghĩa là mọi file có thể chmod.” | Capability khác permission của file cụ thể |
-| “FileStore và FileSystem là một.” | FileSystem định nghĩa hệ thống đường dẫn; FileStore là vùng lưu trữ |
-| “`name()` hoặc `type()` có format chung mọi OS.” | Implementation-specific |
-| “`FileStore.getAttribute("zfs:compression")` luôn hợp lệ.” | Thuộc tính provider-specific |
-| “`getFileStore(path)` sau khi file bị xóa vẫn luôn hợp lệ.” | Javadoc không quy định chung khi file xóa/di chuyển |
-| “Mọi Path có cùng root đều nằm trên một store.” | Mount point và provider có thể khiến khác nhau |
-| “Một FileStore chỉ chứa một file.” | FileStore thường chứa nhiều file/thư mục |
-| “`getFileStores()` liệt kê mọi file trong thư mục.” | Liệt kê stores của FileSystem, không phải file |
-| “Đọc dung lượng một lần rồi có thể dùng mãi.” | Metadata thay đổi; cần xem time-of-check/time-of-use |
+| "`FileStore` is an entirely new type in Java 10." | FileStore has existed since Java 7; `getBlockSize` was added in Java 10 |
+| "`Path` has `getFileStore()`." | Call `Files.getFileStore(path)` |
+| "`path.getRoot()` reliably identifies the actual volume." | Not in all mount/provider cases |
+| "`FileStore.getTotalSpace` returns the file size." | It returns store capacity; use `Files.size(path)` for a file |
+| "`getUnallocatedSpace` is the number of bytes the JVM can definitely write." | It is unallocated bytes; the JVM may be subject to quotas/restrictions |
+| "`getUsableSpace` guarantees writing will succeed." | It is an advisory hint that changes continuously |
+| "`isReadOnly=false` guarantees every file is writable." | Permissions and I/O errors can still deny writes |
+| "`getBlockSize` is definitely available on every store." | It can throw `UnsupportedOperationException` |
+| "Block size is always 4 KiB." | Depends on FileStore/provider |
+| "`supportsFileAttributeView("posix")` is always true." | POSIX is not available on every provider |
+| "Having the POSIX view means every file can be chmod'd." | Capability differs from permissions on a specific file |
+| "FileStore and FileSystem are the same." | FileSystem defines the path system; FileStore is a storage region |
+| "`name()` or `type()` has a universal format across all OSes." | Implementation-specific |
+| "`FileStore.getAttribute("zfs:compression")` is always valid." | Provider-specific attribute |
+| "`getFileStore(path)` after a file is deleted remains always valid." | Javadoc defines no universal behavior when a file is deleted/moved |
+| "All Paths sharing a root reside on one store." | Mount points and providers can cause them to differ |
+| "One FileStore contains only one file." | A FileStore normally contains many files/directories |
+| "`getFileStores()` lists all files in a directory." | It lists the FileSystem's stores, not files |
+| "Reading capacity once allows reusing it forever." | Metadata changes; consider time-of-check/time-of-use |
 
-## 19. Bài tập có đáp án
+## 19. Exercises with Answers
 
-### Bài 1 — Đường dẫn và store
+### Exercise 1 — Path and Store
 
 ```java
 var path = java.nio.file.Path.of("reports", "daily.txt");
-// Chưa có code tạo file daily.txt.
+// No code has created daily.txt yet.
 var fs = path.getFileSystem();
 ```
 
-`fs` là gì? Làm sao lấy store chứa file khi file đã có?
+What is `fs`? How do you obtain the store containing the file once the file exists?
 
-**Đáp án:** `fs` có kiểu `FileSystem` liên kết với Path, **không phải FileStore**. Khi file tồn tại và truy cập được, gọi `Files.getFileStore(path)`. Nếu file dự kiến chưa tồn tại, có thể xem FileStore của **thư mục cha đang tồn tại** như một gợi ý cho nơi định tạo file, rồi vẫn xử lý thao tác tạo file thực tế.
+**Answer:** `fs` has type `FileSystem` associated with the Path, **not FileStore**. When the file exists and is accessible, call `Files.getFileStore(path)`. If the intended file does not exist yet, you can inspect the FileStore of an **existing parent directory** as a hint for where you plan to create the file, while still handling the actual file creation operation.
 
-### Bài 2 — Dung lượng file và dung lượng store
+### Exercise 2 — File Size and Store Capacity
 
-`Files.size(file)` trả `4096L`, còn `store.getTotalSpace()` trả số lớn hơn nhiều. Có mâu thuẫn không?
+`Files.size(file)` returns `4096L`, while `store.getTotalSpace()` returns a much larger number. Is there a contradiction?
 
-**Đáp án:** Không. Kết quả thứ nhất là dung lượng file cụ thể tính bằng byte; kết quả thứ hai là tổng dung lượng FileStore chứa file.
+**Answer:** No. The first result is the size of that specific file in bytes; the second result is the total capacity of the FileStore containing the file.
 
-### Bài 3 — Chưa cấp phát và usable
+### Exercise 3 — Unallocated and Usable
 
-`getUnallocatedSpace()` trả một con số lớn, nhưng `getUsableSpace()` nhỏ hơn. Có thể giải thích thế nào?
+`getUnallocatedSpace()` returns a large number, yet `getUsableSpace()` is smaller. How can this be explained?
 
-**Đáp án:** Provider/hệ điều hành có thể hạn chế phần dung lượng JVM được phép dùng (quota, reserved space...). `getUnallocatedSpace` nói về byte chưa cấp phát, còn `getUsableSpace` ước tính byte JVM có thể sử dụng.
+**Answer:** The provider/OS may restrict how much space the JVM is allowed to use (quotas, reserved space, etc.). `getUnallocatedSpace` describes unallocated bytes, whereas `getUsableSpace` estimates bytes usable by the JVM.
 
-### Bài 4 — Block size
+### Exercise 4 — Block Size
 
 ```java
 var store = java.nio.file.Files.getFileStore(path);
 var blockBytes = store.getBlockSize();
 ```
 
-Vì sao đoạn thứ hai có thể thất bại dù Java 17 có API `getBlockSize`?
+Why might the second statement fail even though Java 17 has the `getBlockSize` API?
 
-**Đáp án:** Phương thức tồn tại từ Java 10, nhưng provider có thể không hỗ trợ; nó được phép ném `UnsupportedOperationException`. Cần xử lý nhánh không hỗ trợ nếu block size chỉ là metadata tùy chọn.
+**Answer:** The method has existed since Java 10, but a provider may not support it; it is permitted to throw `UnsupportedOperationException`. You need to handle the unsupported branch if block size is only optional metadata.
 
-### Bài 5 — Thuộc tính POSIX
+### Exercise 5 — POSIX Attributes
 
 ```java
 boolean supported = store.supportsFileAttributeView("posix");
 ```
 
-Nếu `supported` là `true`, ứng dụng đã có quyền sửa owner/permission của mọi file chưa?
+If `supported` is `true`, does the application already have permission to edit owner/permissions of every file?
 
-**Đáp án:** Chưa. Đây là capability của FileStore; quyền với từng file và thao tác thực tế còn phụ thuộc filesystem, tài khoản, provider và có thể ném `IOException`.
+**Answer:** No. This is a capability of the FileStore; permissions on individual files and actual operations still depend on the filesystem, user account, and provider, and can throw `IOException`.
 
-### Bài 6 — Read-only
+### Exercise 6 — Read-Only
 
-`store.isReadOnly() == false` và `getUsableSpace() > 1_000_000L`. Có thể khẳng định ghi file 1 MB chắc chắn thành công?
+`store.isReadOnly() == false` and `getUsableSpace() > 1_000_000L`. Can you guarantee writing a 1 MB file will succeed?
 
-**Đáp án:** Không. Có thể thiếu quyền tạo file trong thư mục, có quota, I/O failure hoặc thay đổi dung lượng sau lần kiểm tra. Vẫn phải bắt lỗi khi ghi.
+**Answer:** No. The directory may lack create-file permissions, or there may be quotas, I/O failure, or space changes after the check. You still must catch errors when writing.
 
-### Bài 7 — Metadata biến động
+### Exercise 7 — Volatile Metadata
 
-Bạn lấy `FileStore` cho file A rồi xóa A và chuyển file mới sang một mount khác. Có được tin kết quả từ `store` trước đó vẫn mô tả file mới không?
+You obtain a `FileStore` for file A, then delete A and move a new file to another mount. Can you trust that results from the earlier `store` still describe the new file?
 
-**Đáp án:** Không. Javadoc không định nghĩa hành vi chung của FileStore đã lấy khi file bị xóa hoặc chuyển store. Cần truy vấn lại cho file/đường dẫn phù hợp khi cần thông tin hiện thời.
+**Answer:** No. The Javadoc does not define universal behavior for an already-obtained FileStore when a file is deleted or moved across stores. Re-query for the appropriate file/path when current information is needed.
 
-### Bài 8 — Liệt kê stores
+### Exercise 8 — Listing Stores
 
-Phân biệt `FileSystems.getDefault().getFileStores()` và `Files.getFileStore(path)`.
+Distinguish `FileSystems.getDefault().getFileStores()` and `Files.getFileStore(path)`.
 
-**Đáp án:** Cách đầu trả một Iterable gồm các FileStore mà default FileSystem công bố; cách sau trả store gắn với vị trí file cụ thể. Không biến số lượng/định dạng list đầu thành giả định portable.
+**Answer:** The first returns an Iterable of FileStores exposed by the default FileSystem; the second returns the store associated with a specific file location. Do not turn the count or format of the first list into a portable assumption.
 
-### Bài 9 — Root khác mount
+### Exercise 9 — Same Root, Different Mount
 
-Một hệ thống có file `/data/a.txt` và `/mnt/archive/b.txt`; hai đường dẫn cùng có root `/`. Có thể kết luận chúng cùng volume không?
+A system has files `/data/a.txt` and `/mnt/archive/b.txt`; both paths share the root `/`. Can you conclude they are on the same volume?
 
-**Đáp án:** Không. Root cú pháp `/` không đủ xác định mount/storage. Gọi `Files.getFileStore` cho vị trí thực tế, xử lý filesystem provider tương ứng.
+**Answer:** No. The syntactic root `/` is not enough to identify the mount/storage. Call `Files.getFileStore` for the actual location and handle the corresponding filesystem provider.
 
-### Bài 10 — Kiểm thử CI
+### Exercise 10 — CI Testing
 
-Một test assert `store.getUsableSpace() == 10_000_000L`. Vì sao dễ sai?
+A test asserts `store.getUsableSpace() == 10_000_000L`. Why is this fragile?
 
-**Đáp án:** Dung lượng trống phụ thuộc hệ thống, tiến trình khác và thời điểm. Hãy kiểm tra logic theo byte bằng dữ liệu kiểm soát được thay vì bắt buộc metadata thực tế có giá trị cố định.
+**Answer:** Free space depends on the system, other processes, and timing. Test byte-based logic using controlled data instead of requiring real metadata to equal a fixed value.
 
-### Bài 11 — Dự báo bộ nhớ cần ghi
+### Exercise 11 — Estimating Memory/Space Needed to Write
 
-Một báo cáo chứa 1 triệu ký tự. Có thể coi `1_000_000` ký tự là `1_000_000` byte để so `getUsableSpace` không?
+A report contains 1 million characters. Can you treat `1_000_000` characters as `1_000_000` bytes to compare against `getUsableSpace`?
 
-**Đáp án:** Không trong tổng quát. Với UTF-8, nhiều ký tự Unicode dùng hơn một byte; một số ký tự ngoài BMP dùng hai đơn vị `char` nhưng có bốn byte UTF-8. Hãy ước tính hoặc tính số **byte thật của encoding đầu ra**, cộng overhead/reserve hợp lý và vẫn chấp nhận I/O failure.
+**Answer:** Not in general. With UTF-8, many Unicode characters use more than one byte; some characters outside the BMP use two `char` units yet take four UTF-8 bytes. Estimate or compute the **actual byte count of the output encoding**, add reasonable overhead/reserve, and still account for I/O failure.
 
-### Bài 12 — Thuộc tính bộ lưu trữ
+### Exercise 12 — Storage Attributes
 
-Có thể gọi `store.getAttribute("zfs:compression")` trên mọi Windows và Linux không?
+Can you call `store.getAttribute("zfs:compression")` on every Windows and Linux machine?
 
-**Đáp án:** Không. Đây là ví dụ attribute phụ thuộc provider. Chỉ dùng khi provider/file store có view hỗ trợ và tên/type được tài liệu hóa, có nhánh xử lý `UnsupportedOperationException`/`IOException`.
+**Answer:** No. That is an example of a provider-dependent attribute. Use it only when the provider/file store has a supporting view and documented name/type, with branches handling `UnsupportedOperationException`/`IOException`.
 
-## 20. Checklist áp dụng trong dự án
+## 20. Project Application Checklist
 
-Trước khi dùng `FileStore` trong một tính năng, hãy kiểm tra:
+Before using `FileStore` in a feature, check:
 
-1. **Path dùng để hỏi có định vị đúng file/thư mục không?** Tránh đoán theo tên file hay root.
-2. **File đã tồn tại chưa?** Nếu chưa, cần xem thư mục cha có thật và hiểu kết quả chỉ mang tính dự báo.
-3. **Có xử lý `IOException` từ `Files.getFileStore` chưa?** Kể cả khi `Files.exists` trả true trước đó.
-4. **Có phân biệt `FileSystem` và `FileStore` chưa?** Hai tầng khác nhau.
-5. **Bạn cần kích thước file hay dung lượng volume?** `Files.size` khác `getTotalSpace`.
-6. **Bạn đang dùng usable hay unallocated?** Không coi hai số là tương đương.
-7. **Có dùng `long` cho byte và nhãn GiB/GB đúng không?** Không ép xuống `int`.
-8. **Có hiểu space chỉ là hint không?** Thao tác ghi thật vẫn phải xử lý lỗi.
-9. **Có check read-only đúng mục đích không?** `isReadOnly` không phải file permission.
-10. **Có dùng `getBlockSize`?** Đã xử lý `UnsupportedOperationException` khi provider không hỗ trợ chưa?
-11. **Có cần biết POSIX/DOS/ACL support không?** Kiểm tra capability với `supportsFileAttributeView`.
-12. **Có nhầm `FileStoreAttributeView` và `FileAttributeView` không?** Chọn đúng cấp thuộc tính.
-13. **Có dùng `getAttribute` chuyên biệt?** Chỉ dùng tên/type do provider thật sự cung cấp.
-14. **Có phụ thuộc `name/type` để quyết định business logic?** Tránh suy luận từ format string implementation-specific.
-15. **Có so sánh FileStore bằng `==` để kết luận cùng volume?** Không dựa vào identity đối tượng.
-16. **Có xem sự thay đổi sau khi file bị xóa/di chuyển không?** Metadata cũ không tự có hợp đồng mô tả file mới.
-17. **Có cần dữ liệu liên tục?** Refresh hợp lý, không cache vĩnh viễn số byte còn trống.
-18. **Có suy diễn mọi volume từ `getFileStores()` không?** Enumeration phụ thuộc provider.
-19. **Test có portable không?** Không hardcode tên store, type, block size hay số GB còn trống.
-20. **Có yêu cầu giới hạn tài nguyên từ phía người dùng không?** Đặt giới hạn upload/backup ở tầng ứng dụng chứ không chỉ dựa vào metadata storage.
-21. **Có tình huống cùng truy cập từ nhiều thread/process?** Dung lượng không là reservation, cần thiết kế xử lý race.
-22. **Có chính sách xử lý lỗi đúng không?** Nếu không đọc được thông tin store, không tự cho rằng luôn còn đủ chỗ.
+1. **Does the queried Path locate the exact file/directory?** Avoid guessing from file name or root.
+2. **Does the file already exist?** If not, inspect an existing parent directory and understand the result is only advisory.
+3. **Is `IOException` from `Files.getFileStore` handled?** Even if `Files.exists` returned true beforehand.
+4. **Are `FileSystem` and `FileStore` kept distinct?** They are two different layers.
+5. **Do you need file size or volume capacity?** `Files.size` differs from `getTotalSpace`.
+6. **Are you using usable or unallocated?** Do not treat the two numbers as equivalent.
+7. **Are you using `long` for bytes and proper GiB/GB labels?** Do not downcast to `int`.
+8. **Do you treat space as only a hint?** The actual write operation must still handle errors.
+9. **Are you checking read-only for the right purpose?** `isReadOnly` is not a file permission check.
+10. **Are you using `getBlockSize`?** Have you handled `UnsupportedOperationException` when the provider does not support it?
+11. **Do you need to know POSIX/DOS/ACL support?** Check capability with `supportsFileAttributeView`.
+12. **Are you confusing `FileStoreAttributeView` and `FileAttributeView`?** Choose the right attribute level.
+13. **Are you using specialized `getAttribute` calls?** Only use names/types actually provided by the provider.
+14. **Do you rely on `name/type` for business logic?** Avoid inferring behavior from implementation-specific string formats.
+15. **Do you compare FileStores with `==` to conclude they are the same volume?** Do not rely on object identity.
+16. **Do you account for changes after a file is deleted/moved?** Old metadata has no contract describing a new file.
+17. **Do you need continuously updated data?** Refresh appropriately; do not cache free bytes forever.
+18. **Do you infer all volumes from `getFileStores()`?** Enumeration is provider-dependent.
+19. **Are your tests portable?** Do not hardcode store names, types, block sizes, or free GB numbers.
+20. **Do you need user-side resource limits?** Enforce upload/backup limits at the application layer rather than relying solely on storage metadata.
+21. **Are there concurrent accesses from multiple threads/processes?** Space is not a reservation; design for race handling.
+22. **Do you have a proper error-handling policy?** If store information cannot be read, do not assume there is always enough space.
 
-**Ghi nhớ:** `Files.getFileStore(Path)` cho biết **FileStore đang chứa file/thư mục được Path định vị**, từ đó có thể hỏi tên, loại, trạng thái read-only, dung lượng và khả năng thuộc tính của hệ thống tệp. `FileStore` có từ NIO.2/Java 7; `getBlockSize()` được bổ sung từ Java 10 và có thể không được hỗ trợ. Dung lượng là **thông tin tức thời và gợi ý**, không phải cam kết ghi thành công. Giữ ranh giới rõ giữa file, file system và file store, đồng thời viết code có xử lý I/O và kết quả phụ thuộc nền tảng.
+**Takeaway:** `Files.getFileStore(Path)` identifies the **FileStore containing the file/directory located by Path**, from which you can query name, type, read-only status, space metrics, and file system attribute capabilities. `FileStore` has existed since NIO.2/Java 7; `getBlockSize()` was added in Java 10 and may be unsupported. Space metrics are **point-in-time and advisory**, not a guarantee that writes will succeed. Keep clear boundaries between file, file system, and file store, and write code that handles I/O and platform-dependent results.
 
-### Tài liệu API
+### API Documentation
 
 - [Files.getFileStore(Path) — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html)
 - [FileStore — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html)

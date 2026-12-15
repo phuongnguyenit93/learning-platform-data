@@ -1,77 +1,77 @@
-# Sử dụng bản sao danh sách ở hàm tạo và kiểu trả về với `List.copyOf`
+# Using List Copies in Constructors and Return Types with `List.copyOf`
 
-**Chủ đề:** `List.copyOf` — Java 10 trở lên. Bài học hướng dẫn cách dùng `List.copyOf` để bảo vệ trạng thái bên trong đối tượng khi nhận danh sách qua constructor và khi trả danh sách từ phương thức. Trọng tâm là **defensive copying**, sự khác nhau giữa **bản sao không sửa được** và **unmodifiable view**, các giới hạn sao chép nông, cùng cách thiết kế kiểu trả về ổn định.
+**Topic:** `List.copyOf` — Java 10 and later. This lesson explains how to use `List.copyOf` to protect an object's internal state when accepting lists through a constructor and returning lists from methods. The focus is on **defensive copying**, the difference between an **unmodifiable copy** and an **unmodifiable view**, shallow-copy limitations, and designing stable return types.
 
-`List.copyOf(Collection<? extends E>)` có từ Java 10 và tiếp tục được hỗ trợ trong Java hiện đại. Bốn chương trình hoàn chỉnh trong bài sử dụng cú pháp biên dịch được với `javac --release 10`; những quy tắc liên quan đến `var` cũng thuộc Java 10 trở lên.
+`List.copyOf(Collection<? extends E>)` has been available since Java 10 and continues to be supported in modern Java. The four complete programs in this lesson use syntax compilable with `javac --release 10`; rules involving `var` also belong to Java 10 and later.
 
-## 1. Vì sao constructor và getter là hai ranh giới cần bảo vệ?
+## 1. Why Are Constructors and Getters Two Boundaries That Need Protection?
 
-Khi một lớp nhận `List` từ bên ngoài, có hai hướng mà trạng thái nội bộ có thể bị sửa ngoài ý muốn:
+When a class accepts a `List` from outside, there are two directions in which internal state can be unintentionally modified:
 
-1. **Đầu vào constructor:** caller giữ reference đến danh sách ban đầu, rồi thay đổi nó sau khi đối tượng đã tạo. Nếu constructor lưu thẳng reference, dữ liệu bên trong đối tượng cũng bị ảnh hưởng.
-2. **Đầu ra getter:** đối tượng trả thẳng reference đến danh sách mutable bên trong. Caller có thể gọi `add`, `remove`, `clear` hoặc `set` để sửa trạng thái của đối tượng mà không đi qua API kiểm soát của lớp.
+1. **Constructor input:** the caller retains a reference to the original list, then modifies it after the object has been constructed. If the constructor stores that reference directly, the object's internal data is affected as well.
+2. **Getter output:** the object returns a direct reference to an internal mutable list. Callers can call `add`, `remove`, `clear`, or `set` to alter the object's state without going through the class's controlled API.
 
-Ví dụ **minh họa cách làm dễ lộ trạng thái**, không phải chương trình chạy độc lập:
+Example **illustrating an approach that easily exposes state**, not a standalone runnable program:
 
 ~~~java
 class UnsafeCatalog {
     private final List<String> topics;
 
     UnsafeCatalog(List<String> topics) {
-        this.topics = topics; // chỉ giữ cùng reference, không sao chép
+        this.topics = topics; // keeps the same reference, no copy
     }
 
     List<String> topics() {
-        return topics; // trả thẳng reference vào trạng thái nội bộ
+        return topics; // returns a direct reference to internal state
     }
 }
 ~~~
 
-Dù field có `final`, điều đó **chỉ ngăn việc gán lại field**, không ngăn danh sách mà field trỏ tới bị sửa. Nếu caller gọi `original.add("new")` hoặc `catalog.topics().clear()`, nội dung quan sát qua đối tượng có thể thay đổi.
+Even though the field is `final`, that **only prevents reassigning the field**, not modifying the list the field points to. If a caller invokes `original.add("new")` or `catalog.topics().clear()`, the contents observed through the object can change.
 
-Khi một lớp cần giữ **ảnh chụp dữ liệu tại lúc khởi tạo** và không cho caller sửa cấu trúc danh sách, `List.copyOf` là một công cụ phù hợp.
+When a class needs to preserve **a snapshot of data at initialization time** and prevent callers from modifying the list structure, `List.copyOf` is an appropriate tool.
 
-## 2. Hợp đồng của `List.copyOf`
+## 2. The Contract of `List.copyOf`
 
-Cú pháp:
+Syntax:
 
 ~~~java
 List<String> result = List.copyOf(source);
 ~~~
 
-Trong đó `source` là một `Collection<? extends String>` thích hợp. Phương thức trả về một `List<String>` có những đặc tính quan trọng:
+Here `source` is a suitable `Collection<? extends String>`. The method returns a `List<String>` with important properties:
 
-| Đặc tính | Hành vi |
+| Property | Behavior |
 | --- | --- |
-| Khả năng sửa danh sách trả về | **Không cho phép**: `add`, `remove`, `set`, `clear`, `sort`, `replaceAll`... có thể ném `UnsupportedOperationException` |
-| Thứ tự và phần tử | Chứa các phần tử theo thứ tự duyệt của nguồn tại lúc sao chép; với `List` đầu vào, thứ tự danh sách được giữ |
-| Giá trị `null` | Nguồn `null` hoặc phần tử `null` làm phát sinh `NullPointerException` |
-| Phần tử trùng nhau | Vẫn được giữ trong `List`, không tự loại trùng như cấu trúc `Set` |
-| Thay đổi cấu trúc nguồn sau đó | Không xuất hiện trong bản sao kết quả theo hợp đồng của `copyOf` |
-| Đối tượng phần tử | **Không deep-copy**: vẫn tham chiếu tới các phần tử gốc |
-| Kiểu trả về | `List<E>`, nên API nên công bố `List<E>` thay vì phụ thuộc vào lớp triển khai cụ thể |
-| Phân bổ bộ nhớ | Có thể tái sử dụng một danh sách không sửa được phù hợp; không được giả định lúc nào cũng cấp phát object mới |
+| Modifiability of returned list | **Not permitted**: `add`, `remove`, `set`, `clear`, `sort`, `replaceAll`, etc. throw `UnsupportedOperationException` |
+| Order and elements | Contains elements in the source's iteration order at copy time; with a `List` input, list order is preserved |
+| `null` values | A `null` source or `null` element raises `NullPointerException` |
+| Duplicate elements | Preserved in the `List`, not automatically deduplicated like a `Set` structure |
+| Subsequent structural changes to source | Do not appear in the resulting copy per the `copyOf` contract |
+| Element objects | **Not deep-copied**: still references the original elements |
+| Return type | `List<E>`, so APIs should expose `List<E>` rather than relying on a concrete implementation class |
+| Memory allocation | May reuse a suitable unmodifiable list; do not assume a new object is always allocated |
 
-Phần “không thể sửa” nói về **cấu trúc danh sách và các tham chiếu phần tử trong danh sách**. Nó không biến mọi object phần tử thành immutable.
+"Unmodifiable" refers to **the list structure and the element references in the list**. It does not turn every element object into an immutable object.
 
-Ví dụ:
+Example:
 
 ~~~java
 var source = new ArrayList<>(List.of("A", "B"));
 List<String> snapshot = List.copyOf(source);
 
-source.add("C");          // thay đổi source
-// snapshot.add("D");     // ném UnsupportedOperationException nếu chạy
+source.add("C");          // modifies source
+// snapshot.add("D");     // throws UnsupportedOperationException if executed
 System.out.println(snapshot); // [A, B]
 ~~~
 
-Đây là đoạn đặt trong phương thức, giả sử đã import `ArrayList` và `List`. `snapshot` vẫn giữ hai phần tử ban đầu dù `source` đã thêm phần tử.
+This snippet belongs inside a method, assuming `ArrayList` and `List` are imported. `snapshot` still keeps the two original elements even though an element was added to `source`.
 
-**Không dùng `==` để kiểm tra `List.copyOf` có tạo object mới:** việc một input đã là unmodifiable list khiến implementation có thể trả về chính input đó là tối ưu hóa hợp lệ. Điều nên kiểm tra là **hành vi theo hợp đồng**, không phải identity của instance.
+**Do not use `==` to test whether `List.copyOf` created a new object:** when an input is already an unmodifiable list, returning that input directly is a valid implementation optimization. What you should test is **contract-compliant behavior**, not instance identity.
 
-## 3. Dùng bản sao trong constructor: chặn aliasing từ đầu vào
+## 3. Using a Copy in the Constructor: Preventing Input Aliasing
 
-Một pattern thường dùng là:
+A common pattern is:
 
 ~~~java
 public final class Catalog {
@@ -87,21 +87,21 @@ public final class Catalog {
 }
 ~~~
 
-Đây là **đoạn minh họa định nghĩa class**; ví dụ runnable đầy đủ ở phần sau. Lớp lưu kết quả `List.copyOf(submitted)` nên caller không thể tác động đến cấu trúc `topics` bằng cách tiếp tục sửa `submitted`. Getter trả danh sách không sửa được mà field đã lưu.
+This is an **illustrative class definition snippet**; a full runnable example follows later. The class stores the result of `List.copyOf(submitted)` so callers cannot affect the structure of `topics` by continuing to modify `submitted`. The getter returns the unmodifiable list stored in the field.
 
-Về mặt thiết kế, constructor có thể nhận `Collection<String>` nếu chỉ cần duyệt và sao chép dữ liệu, hoặc `List<String>` nếu ý nghĩa danh sách có thứ tự và hợp đồng API yêu cầu list. `List.copyOf` chấp nhận `Collection<? extends E>`, nên cả hai đều thích hợp khi kiểu generic khớp.
+In design terms, the constructor can accept `Collection<String>` if it only needs to iterate and copy the data, or `List<String>` if list ordering is semantically important and the API contract requires a list. `List.copyOf` accepts `Collection<? extends E>`, so both work when generic types match.
 
-Nếu cần báo lỗi rõ hơn với nguồn `null`, có thể dùng:
+If clearer error reporting is needed for a `null` source, you can use:
 
 ~~~java
 this.topics = List.copyOf(Objects.requireNonNull(submitted, "submitted"));
 ~~~
 
-`Objects.requireNonNull` cho thông báo tên tham số; `List.copyOf` cũng không chấp nhận nguồn null. Nếu hợp đồng API muốn chấp nhận null như “không có dữ liệu”, cần xử lý **có chủ đích** trước lúc gọi, chẳng hạn chuyển thành danh sách rỗng, chứ không nên ngầm coi mọi null là hợp lệ.
+`Objects.requireNonNull` provides the parameter name in the message; `List.copyOf` also rejects a null source. If the API contract intends to accept null as "no data," handle it **explicitly** before calling—such as converting to an empty list—rather than implicitly treating all nulls as valid.
 
-### Ví dụ chạy được: constructor phòng vệ và getter an toàn
+### Runnable Example: Defensive Constructor and Safe Getter
 
-Lưu nguyên chương trình vào **`ConstructorCopyDemo.java`**:
+Save the full program as **`ConstructorCopyDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -145,14 +145,14 @@ public class ConstructorCopyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 ConstructorCopyDemo.java
 java ConstructorCopyDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 before=[var, copyOf]
@@ -162,18 +162,18 @@ editable=[var, copyOf, local]
 catalog=[var, copyOf]
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Tại thời điểm gọi constructor, dữ liệu được sao chép thành danh sách không sửa được.
-2. Khi caller gọi `submitted.add(...)`, danh sách trong `Catalog` vẫn như lúc khởi tạo.
-3. Getter trả một `List<String>` có thể **đọc**, nhưng `add` qua getter ném `UnsupportedOperationException`. Tên method `add` tồn tại trên interface `List`; việc instance hỗ trợ hay từ chối mới quyết định runtime.
-4. Caller cần thay đổi cho mục đích riêng thì tạo `new ArrayList<>(catalog.topics())`. Bản sao mutable đó có thể sửa nhưng không sửa `Catalog`.
+1. When the constructor is called, the data is copied into an unmodifiable list.
+2. When the caller executes `submitted.add(...)`, the list inside `Catalog` remains as initialized.
+3. The getter returns a readable `List<String>`, while `add` via the getter throws `UnsupportedOperationException`. The `add` method exists on the `List` interface; whether the runtime instance supports or rejects it is decided at runtime.
+4. A caller needing modifications for its own purposes creates `new ArrayList<>(catalog.topics())`. That mutable copy can be edited without mutating `Catalog`.
 
-Trong ứng dụng, một `UnsupportedOperationException` bất ngờ thường là tín hiệu sai hợp đồng. Khối `try/catch` ở ví dụ chỉ nhằm **chứng minh hành vi**, không phải đề xuất bắt rồi bỏ qua lỗi trong nghiệp vụ.
+In real applications, an unexpected `UnsupportedOperationException` usually signals a contract error. The `try/catch` block in the example only serves to **demonstrate the behavior**, not to recommend catching and ignoring errors in business logic.
 
-## 4. Kiểu trả về: khai báo `List<T>` và trả trực tiếp bản sao đã lưu
+## 4. Return Types: Declare `List<T>` and Return the Stored Copy Directly
 
-Khi constructor đã lưu `List.copyOf(input)`, trường hợp các phần tử là immutable và class không tự cần sửa nội dung, getter thường nên trả thẳng field:
+When the constructor has already stored `List.copyOf(input)`, if the elements are immutable and the class itself does not need to modify the contents, the getter should normally return the field directly:
 
 ~~~java
 private final List<String> tags;
@@ -183,22 +183,22 @@ public List<String> tags() {
 }
 ~~~
 
-Đây là đoạn khai báo **bên trong một class**. Trả thẳng field ở đây an toàn đối với việc thay đổi cấu trúc qua getter, vì chính field đã trỏ đến một danh sách không sửa được. **Không bắt buộc gọi lại `List.copyOf(tags)` trong mỗi getter**; việc sao chép lặp lại không mang thêm bảo đảm phòng vệ cấu trúc trong tình huống này.
+This is a declaration snippet **inside a class**. Returning the field directly here is safe against structural changes through the getter, because the field itself already points to an unmodifiable list. **Calling `List.copyOf(tags)` again inside every getter is unnecessary**; repeated copying adds no extra structural protection in this scenario.
 
-Một API nên ưu tiên kiểu trả về **`List<String>`** thay vì phụ thuộc vào `ArrayList<String>` hoặc lớp triển khai nội bộ. Đây là hợp đồng đủ rõ để người gọi biết thứ tự, chỉ số, khả năng duyệt và generic type; tài liệu phương thức nên nói thêm danh sách **không cho phép sửa đổi** vì interface `List` bản thân không bảo đảm điều đó.
+An API should prefer the return type **`List<String>`** over depending on `ArrayList<String>` or an internal implementation class. That contract clearly tells callers about ordering, indexing, iteration, and generic type; method documentation should additionally note that the list is **unmodifiable** because the `List` interface itself does not guarantee that.
 
-Lưu ý:
+Notes:
 
-- `var` chỉ dùng cho **khai báo biến cục bộ**; không thể viết `public var tags()` để suy luận kiểu trả về của phương thức.
-- `List.copyOf` trả về một `List<E>`, không hứa là `ArrayList`. Không cast kết quả sang `ArrayList` để sửa.
-- `final List<String>` chỉ bảo vệ reference field khỏi bị gán lại; tính không sửa được của dữ liệu trong ví dụ này đến từ **`List.copyOf`**, không đến từ `final`.
-- Việc trả thẳng danh sách sau copy vẫn **không bảo vệ trạng thái bên trong object phần tử có thể thay đổi**. Phần 7 minh họa giới hạn này.
+- `var` is only for **local variable declarations**; you cannot write `public var tags()` to infer a method's return type.
+- `List.copyOf` returns a `List<E>`, without promising an `ArrayList`. Do not cast the result to `ArrayList` to modify it.
+- `final List<String>` only protects the field reference from reassignment; the unmodifiability of the data in this example comes from **`List.copyOf`**, not from `final`.
+- Directly returning the copied list still **does not protect internal state of mutable element objects**. Section 7 illustrates this limitation.
 
-## 5. Nếu trạng thái nội bộ cần tiếp tục sửa: snapshot ở phương thức trả về
+## 5. If Internal State Must Continue Changing: Snapshot in the Return Method
 
-Không phải class nào cũng có thể lưu một danh sách luôn không sửa được. Ví dụ nhật ký có method `addEntry` cho phép chính đối tượng thay đổi danh sách nội bộ theo quy tắc của nó.
+Not every class can hold a permanently unmodifiable list. For instance, a journal with an `addEntry` method allows the object itself to mutate its internal list according to its rules.
 
-Khi đó, có thể dùng:
+In that case, you can use:
 
 ~~~java
 private final List<String> entries = new ArrayList<>();
@@ -212,11 +212,11 @@ public List<String> entriesSnapshot() {
 }
 ~~~
 
-Đây là **các thành viên bên trong một class**. `entries` là danh sách mutable thuộc quyền sở hữu của object; mỗi lần gọi `entriesSnapshot()` tạo ra kết quả chỉ đọc về **trạng thái tại thời điểm gọi**. Caller không sửa được kết quả, và các lần thêm tiếp theo vào `entries` không xuất hiện trong snapshot cũ.
+These are **members inside a class**. `entries` is a mutable list owned by the object; each call to `entriesSnapshot()` creates a read-only result representing **the state at call time**. Callers cannot modify the result, and subsequent additions to `entries` do not appear in earlier snapshots.
 
-### Ví dụ chạy được: getter chụp ảnh dữ liệu theo thời điểm
+### Runnable Example: Getter Capturing Point-in-Time Data Snapshots
 
-Lưu **`SnapshotGetterDemo.java`**:
+Save **`SnapshotGetterDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -256,7 +256,7 @@ public class SnapshotGetterDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 SnapshotGetterDemo.java
@@ -271,29 +271,29 @@ snapshot2=[A, B]
 snapshot1-add=UnsupportedOperationException
 ~~~
 
-`first` là snapshot cũ; `second` chứa thêm `B` sau khi object thay đổi trạng thái. Cả hai đều không cho caller sửa thông qua reference trả về. Đặt tên `entriesSnapshot` giúp người dùng API hiểu rằng kết quả **không tự cập nhật theo các lần thay đổi sau**.
+`first` is the earlier snapshot; `second` additionally includes `B` after the object changed state. Neither allows callers to modify through the returned reference. Naming the method `entriesSnapshot` helps API users understand that the result **does not automatically update upon later changes**.
 
-**Chi phí:** với danh sách mutable và cách sử dụng thông thường, snapshot cần duyệt/sao chép số phần tử tương ứng, nên việc gọi getter trong vòng lặp dày đặc có thể tạo chi phí lặp. Khi điều kiện cho phép, lấy một snapshot rồi xử lý nó; hoặc thiết kế đối tượng với dữ liệu cố định từ constructor để trả trực tiếp field. Không nên cache snapshot mãi nếu nội bộ còn thay đổi mà không cập nhật cache.
+**Cost:** for a mutable list and standard usage, taking a snapshot requires iterating and copying the corresponding elements, so calling the getter in a tight loop can incur repeated cost. When conditions permit, take one snapshot and process it; or design the object with data fixed in the constructor to return the field directly. Do not cache a snapshot indefinitely if internal state continues changing without invalidating the cache.
 
-**Lưu ý đa luồng:** `List.copyOf` tự nó không biến quá trình đọc một source đang bị sửa đồng thời thành thao tác snapshot nguyên tử, và không tự mang lại thread-safety cho collection nguồn. Khi có nhiều luồng, dùng chiến lược đồng bộ/sở hữu dữ liệu phù hợp trước khi lấy snapshot.
+**Multithreading note:** `List.copyOf` by itself does not turn reading a concurrently modified source into an atomic snapshot operation, and does not automatically provide thread safety for the source collection. When multiple threads are involved, use an appropriate synchronization or data-ownership strategy before taking a snapshot.
 
-## 6. Phân biệt `List.copyOf` với `Collections.unmodifiableList`
+## 6. Distinguishing `List.copyOf` from `Collections.unmodifiableList`
 
-Một cách khác để trả danh sách không sửa được là `Collections.unmodifiableList(source)`. Cả hai đều từ chối `add` qua kết quả, nhưng ý nghĩa khi **source còn mutable** rất khác nhau.
+Another way to return an unmodifiable list is `Collections.unmodifiableList(source)`. Both reject `add` via the result, yet their semantics when **`source` remains mutable** differ significantly.
 
-| Tiêu chí | `List.copyOf(source)` | `Collections.unmodifiableList(source)` |
+| Criterion | `List.copyOf(source)` | `Collections.unmodifiableList(source)` |
 | --- | --- | --- |
-| Kết quả có cho phép thêm/xóa/sửa qua reference trả về? | Không | Không |
-| Có phản ánh việc source bị sửa sau đó? | Không, theo hợp đồng sao chép | **Có thể có**, vì là view bọc backing list |
-| Có chấp nhận null trong source? | Không | Wrapper có thể phản ánh null từ source nếu backing list cho phép |
-| Có tạo object mới mỗi lần không? | Không được bảo đảm; nguồn đã unmodifiable có thể được tái sử dụng | Thường tạo wrapper view; quan trọng là ngữ nghĩa view |
-| Dùng khi nào? | Cần ảnh chụp cấu trúc ổn định | Cần cho phép đọc trạng thái hiện tại qua view nhưng không được sửa qua view |
+| Does the result allow add/remove/modify via the returned reference? | No | No |
+| Does it reflect subsequent modifications to `source`? | No, per the copy contract | **Potentially yes**, as a view wrapping the backing list |
+| Does it accept `null` in `source`? | No | The wrapper can reflect `null` from `source` if the backing list allows it |
+| Does it allocate a new object every time? | Not guaranteed; an already unmodifiable source may be reused | Typically creates a view wrapper; view semantics are what matter |
+| When to use? | Need a stable structural snapshot | Need read access to current state through a view without allowing edits through the view |
 
-`Collections.unmodifiableList` **không hề sao chép** dữ liệu trong source; nếu source bị đổi ở nơi khác, người đọc view có thể thấy thay đổi đó. Với API trả snapshot, đây là rủi ro nếu caller kỳ vọng kết quả giữ nguyên.
+`Collections.unmodifiableList` **does not copy** data in `source` at all; if `source` is altered elsewhere, readers of the view can see those changes. For an API promising a snapshot, this is a hazard if callers expect the result to remain unchanged.
 
-### Ví dụ chạy được: view sống và bản sao
+### Runnable Example: Live View vs. Copy
 
-Lưu **`ViewVersusCopyDemo.java`**:
+Save **`ViewVersusCopyDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -319,14 +319,14 @@ public class ViewVersusCopyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 ViewVersusCopyDemo.java
 java ViewVersusCopyDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 view=[Z, B, C]
@@ -335,13 +335,13 @@ view-later=[Z, B, C, D]
 copy-of-view=[Z, B, C]
 ~~~
 
-`view` phản ánh thay đổi từ `source`. `copy` giữ dữ liệu ban đầu. Trong ví dụ này, `List.copyOf(view)` tạo kết quả độc lập với các lần sửa backing list tiếp theo nên `copyOfView` không xuất hiện `D`.
+`view` reflects edits from `source`. `copy` keeps the original data. In this example, `List.copyOf(view)` creates a result independent of subsequent backing list edits, so `D` does not appear in `copyOfView`.
 
-Không nên dựa vào lớp implementation cụ thể hoặc so sánh `==` để quyết định snapshot/view. Hãy dựa vào hợp đồng của `List.copyOf` và `Collections.unmodifiableList`, cũng như việc **còn đường nào khác sửa được backing list hay không**.
+Do not rely on concrete implementation classes or `==` comparisons to decide between snapshot and view. Rely on the contracts of `List.copyOf` and `Collections.unmodifiableList`, as well as whether **any other path exists to modify the backing list**.
 
-## 7. Giới hạn quan trọng: `List.copyOf` là sao chép nông
+## 7. Important Limitation: `List.copyOf` Is a Shallow Copy
 
-Giả sử danh sách chứa các đối tượng có phương thức thay đổi trạng thái:
+Suppose the list contains objects with state-mutating methods:
 
 ~~~java
 var note = new MutableNote("draft");
@@ -349,15 +349,15 @@ var source = new ArrayList<MutableNote>();
 source.add(note);
 var snapshot = List.copyOf(source);
 
-note.rename("published");       // sửa chính object phần tử
-// snapshot.get(0).text() có thể quan sát "published"
+note.rename("published");       // mutates the element object itself
+// snapshot.get(0).text() may observe "published"
 ~~~
 
-Đây là **đoạn minh họa**, các class sẽ được định nghĩa đầy đủ trong chương trình dưới. `List.copyOf` làm cho người gọi không thể thêm/xóa/thay **tham chiếu trong list**, nhưng vẫn giữ tham chiếu tới chính `note`. Nếu caller nắm tham chiếu khác tới object, trạng thái phần tử có thể thay đổi.
+This is an **illustrative snippet**; classes will be fully defined in the program below. `List.copyOf` prevents callers from adding, removing, or replacing **references in the list**, but still holds a reference to `note` itself. If callers hold another reference to the object, element state can change.
 
-### Ví dụ chạy được: sao chép nông và lấy giá trị immutable
+### Runnable Example: Shallow Copy and Capturing Immutable Values
 
-Lưu **`ShallowCopyDemo.java`**:
+Save **`ShallowCopyDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -435,14 +435,14 @@ public class ShallowCopyDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 ShallowCopyDemo.java
 java ShallowCopyDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 holder-size=1
@@ -451,20 +451,20 @@ frozen-values=[draft]
 null-copy=NullPointerException
 ~~~
 
-Giải thích:
+Explanation:
 
-- `NoteHolder` giữ bản sao cấu trúc; `input.clear()` không làm `holder.notes()` mất phần tử.
-- `NoteHolder` vẫn tham chiếu cùng `Note`. Khi gọi `note.rename("published")`, giá trị quan sát qua `holder.notes().get(0)` cũng đổi.
-- `FrozenNames` chuyển từ các object mutable thành **`String` bất biến** tại thời điểm tạo, rồi mới gọi `List.copyOf`. Nó giữ `[draft]` bất chấp đổi tên `Note` sau đó.
-- `List.copyOf` từ chối phần tử `null` bằng `NullPointerException`, được bắt riêng để minh họa.
+- `NoteHolder` keeps a structural copy; `input.clear()` does not cause `holder.notes()` to lose elements.
+- `NoteHolder` still references the same `Note`. Calling `note.rename("published")` changes the value observed through `holder.notes().get(0)` as well.
+- `FrozenNames` extracts **immutable `String`s** from the mutable objects at construction time before calling `List.copyOf`. It preserves `[draft]` regardless of renaming `Note` afterward.
+- `List.copyOf` rejects `null` elements with `NullPointerException`, caught separately for demonstration.
 
-Nếu mục tiêu là bảo vệ **toàn bộ trạng thái sâu**, cần thiết kế element immutable, hoặc sao chép mỗi element sang một kiểu giá trị immutable phù hợp. Chẳng hạn trong Java hiện đại có thể dùng record với các thành phần immutable; tuy nhiên record có field tham chiếu mutable thì vẫn cần defensive copy tương ứng. Chỉ dùng `List.copyOf` ở lớp ngoài chưa đủ để khẳng định deep immutability.
+If the goal is protecting **all deep state**, design immutable elements or copy each element into an appropriate immutable value type. For example, in modern Java you can use records with immutable components; however, a record with mutable reference fields still needs corresponding defensive copying. Calling `List.copyOf` at the outer layer alone is not enough to assert deep immutability.
 
-## 8. Chọn chiến lược cho constructor và phương thức trả về
+## 8. Choosing a Strategy for Constructors and Return Methods
 
-Ba thiết kế thường gặp:
+Three common designs:
 
-### Thiết kế A — Value object có danh sách cố định sau constructor
+### Design A — Value Object with a Fixed List After Construction
 
 ~~~java
 public final class Permissions {
@@ -480,9 +480,9 @@ public final class Permissions {
 }
 ~~~
 
-Đây là một **định nghĩa lớp độc lập** nhưng không có `main`; cần import `Collection` và `List` nếu lưu thành tệp. Danh sách chỉ được thiết lập lúc tạo, nên sao chép một lần ở constructor và trả trực tiếp nó qua getter. Với `String` immutable, đây là cách đơn giản để giữ tập dữ liệu có thứ tự ổn định.
+This is a **standalone class definition** without `main`; import `Collection` and `List` if saved to a file. The list is only set at creation time, so copy once in the constructor and return it directly from the getter. With immutable `String`s, this is a simple way to keep an ordered dataset stable.
 
-### Thiết kế B — Aggregate có state mutable nhưng getter trả snapshot
+### Design B — Aggregate with Mutable State Whose Getter Returns a Snapshot
 
 ~~~java
 private final List<String> events = new ArrayList<>();
@@ -496,9 +496,9 @@ public List<String> eventsSnapshot() {
 }
 ~~~
 
-Đây là **đoạn thành viên trong lớp**, không chạy độc lập. Lớp có thể thêm sự kiện qua method của chính nó, nhưng không cho caller sửa danh sách nội bộ. Snapshot cũ độc lập với thay đổi cấu trúc về sau.
+This is a **snippet of class members**, not runnable standalone. The class can append events via its own method while preventing callers from modifying the internal list. Older snapshots remain independent of later structural changes.
 
-### Thiết kế C — Cố ý trả live unmodifiable view
+### Design C — Intentionally Returning a Live Unmodifiable View
 
 ~~~java
 private final List<String> events = new ArrayList<>();
@@ -510,86 +510,86 @@ public List<String> liveEventsView() {
 }
 ~~~
 
-Đây là **đoạn thành viên trong lớp**, không chạy độc lập. Caller không sửa qua view, nhưng khi lớp sửa `events` thì view thay đổi theo. Chỉ chọn cách này nếu hợp đồng API **cần live view** và caller hiểu các thay đổi có thể xuất hiện trong quá trình sử dụng. Không mô tả nó là “snapshot”.
+This is a **snippet of class members**, not runnable standalone. Callers cannot modify via the view, yet when the class modifies `events`, the view changes accordingly. Choose this only if the API contract **requires a live view** and callers understand changes can appear during use. Do not describe it as a "snapshot."
 
-**Quyết định thực tế:** nếu bên trong không cần sửa, dùng Thiết kế A. Nếu lớp cần sửa mà người gọi chỉ nên nhìn ảnh chụp, dùng B. Nếu thực sự cần quan sát thay đổi theo thời gian qua một reference chỉ đọc, xem xét C và quy định rõ vấn đề concurrency, iterator và vòng đời backing list.
+**Practical decision:** if no internal modification is needed, use Design A. If the class needs to mutate while callers should only see snapshots, use B. If observing changes over time via a read-only reference is truly required, consider C and clearly specify concurrency, iterator, and backing-list lifecycle rules.
 
-## 9. Tại sao kiểu trả về vẫn nên là `List<T>`?
+## 9. Why Should the Return Type Still Be `List<T>`?
 
-`List.copyOf` trả về kiểu giao diện `List<E>`. Một API có chữ ký:
+`List.copyOf` returns the `List<E>` interface type. An API with the signature:
 
 ~~~java
 public List<String> topics()
 ~~~
 
-nêu rõ người gọi có thể duyệt theo thứ tự, truy cập bằng chỉ số và nhận phần tử kiểu `String`; nó giữ cho implementation chi tiết riêng tư. Để người gọi không lầm tưởng có thể sửa, hãy đặt tên phù hợp (`snapshot` nếu là snapshot) hoặc ghi rõ trong tài liệu:
+states clearly that callers can iterate in order, access by index, and receive `String` elements; it keeps implementation details private. To prevent callers from mistakenly thinking they can modify it, choose a clear name (`snapshot` if it is a snapshot) or document it explicitly:
 
 > Returns an unmodifiable list snapshot. Modifying methods throw `UnsupportedOperationException`.
 
-Đây là **ví dụ chú thích hợp đồng**, không cần nhúng chữ `var` ở kiểu trả về. Trong Java, từ khóa `var` không hợp lệ ở vị trí return type của method.
+This is an **example contract comment**, without needing `var` in the return type. In Java, the `var` keyword is invalid in a method's return-type position.
 
-Trong một số API, `Collection<T>` hoặc `Iterable<T>` có thể là kiểu trả về phù hợp hơn nếu người gọi không cần thứ tự/chỉ số. Nhưng khi đã cố ý cam kết một **danh sách có thứ tự**, `List<T>` diễn đạt rõ hơn. Việc chọn interface không tự tạo tính bất biến: tính không sửa được đến từ object `List.copyOf(...)` hoặc cơ chế tương đương.
+In some APIs, `Collection<T>` or `Iterable<T>` may be a better return type if callers do not need ordering/indices. However, when intentionally committing to an **ordered list**, `List<T>` expresses that better. Choosing an interface does not by itself create immutability: unmodifiability comes from the `List.copyOf(...)` object or an equivalent mechanism.
 
-### Điều gì sẽ xảy ra nếu caller cần sửa kết quả?
+### What Happens If Callers Need to Modify the Result?
 
-Cho caller tạo một danh sách mutable mới:
+Let callers create a new mutable list:
 
 ~~~java
 List<String> editable = new ArrayList<>(catalog.topics());
-editable.add("extra"); // sửa được bản sao cục bộ, không sửa Catalog
+editable.add("extra"); // edits the local copy, does not modify Catalog
 ~~~
 
-Không cung cấp một getter mutable chỉ để tiện cho một caller cần thêm phần tử nếu điều đó phá vỡ invariant hoặc quyền sở hữu dữ liệu. Nếu thực sự muốn sửa state trong object, hãy tạo phương thức nghiệp vụ như `catalog.addTopic(...)` để kiểm soát validation, quyền và tính nhất quán.
+Do not provide a mutable getter merely for the convenience of a caller needing to add elements if that breaks invariants or data ownership. If mutating the object's state is genuinely intended, create a domain method like `catalog.addTopic(...)` to enforce validation, permissions, and consistency.
 
-## 10. Những giới hạn và lỗi thường gặp
+## 10. Limitations and Common Mistakes
 
-| Trường hợp | Vấn đề | Cách xử lý |
+| Case | Issue | Resolution |
 | --- | --- | --- |
-| Constructor chỉ viết `this.items = incoming;` | Giữ reference mutable từ caller, tạo alias | Dùng `List.copyOf(incoming)` khi cần snapshot không sửa được |
-| Getter trả thẳng field `ArrayList` mutable | Caller có thể `clear`/`add` trực tiếp, phá vỡ invariant | Trả `List.copyOf(items)` hoặc lưu list không sửa được từ đầu |
-| Lưu `Collections.unmodifiableList(incoming)` để “sao chép” | Đây là view; caller vẫn sửa được `incoming` và làm dữ liệu thay đổi | Dùng `List.copyOf(incoming)` nếu muốn tách khỏi backing source |
-| Gọi `List.copyOf` trong mỗi getter dù field đã là kết quả `copyOf` | Có thể không cần thiết về ngữ nghĩa; gây nhầm lẫn mục tiêu bảo vệ | Trả trực tiếp field unmodifiable, với điều kiện phần tử và hợp đồng phù hợp |
-| Cho `null` vào `List.copyOf` | Ném `NullPointerException` | Validate từ boundary, loại bỏ hoặc chuyển đổi null theo yêu cầu domain |
-| Cho danh sách chứa object mutable rồi khẳng định “deep immutable” | Caller hoặc source vẫn đổi trạng thái các element | Chọn element immutable hoặc sao chép nội dung từng element |
-| Cast kết quả `List.copyOf` sang `ArrayList` | Không bảo đảm concrete type; có thể `ClassCastException` | Dùng `List<T>`; cần sửa thì `new ArrayList<>(result)` |
-| Dùng `==` để chắc chắn đã có bản sao vật lý | `copyOf` có thể tái sử dụng unmodifiable input | Kiểm tra hợp đồng dữ liệu thay vì identity |
-| Kỳ vọng `copyOf` giải quyết đồng bộ hóa | Không biến truy cập source concurrent thành snapshot nguyên tử | Sở hữu/đồng bộ hóa dữ liệu trước khi sao chép |
-| Trả snapshot nhưng đặt tên/tài liệu là live view | Caller hiểu sai về các thay đổi sau khi gọi | Đặt tên hoặc hợp đồng rõ là snapshot hay view |
+| Constructor only writes `this.items = incoming;` | Keeps mutable reference from caller, creating an alias | Use `List.copyOf(incoming)` when an unmodifiable snapshot is needed |
+| Getter returns mutable `ArrayList` field directly | Caller can call `clear`/`add` directly, breaking invariants | Return `List.copyOf(items)` or store an unmodifiable list from the start |
+| Storing `Collections.unmodifiableList(incoming)` to "copy" | That is a view; caller can still modify `incoming` and alter data | Use `List.copyOf(incoming)` to detach from the backing source |
+| Calling `List.copyOf` in every getter even when the field is already a `copyOf` result | Semantically redundant; obscures protection intent | Return the unmodifiable field directly, provided elements and contract match |
+| Passing `null` into `List.copyOf` | Throws `NullPointerException` | Validate at boundaries, filter, or convert null per domain requirements |
+| Holding mutable objects and claiming "deeply immutable" | Callers or source can still mutate element state | Choose immutable elements or copy element contents individually |
+| Casting `List.copyOf` result to `ArrayList` | Concrete type is not guaranteed; may throw `ClassCastException` | Use `List<T>`; if editing is needed, use `new ArrayList<>(result)` |
+| Using `==` to verify a physical copy was made | `copyOf` can reuse an unmodifiable input | Test data contract instead of identity |
+| Expecting `copyOf` to handle synchronization | Does not turn concurrent source access into an atomic snapshot | Own/synchronize data before copying |
+| Returning a snapshot but naming/documenting it as a live view | Callers misunderstand subsequent changes after the call | Name and document clearly as snapshot vs. view |
 
-`List.copyOf` cũng không tự kiểm tra quy tắc nghiệp vụ như phần tử rỗng, trùng tên hoặc thứ tự ưu tiên. Ví dụ danh sách quyền không được chứa chuỗi trống? Hãy validate đầu vào ở constructor, rồi sao chép. Nếu cần kiểm tra null phần tử để đưa ra lỗi chi tiết hơn, thực hiện validation riêng; `List.copyOf` chỉ bảo đảm từ chối null theo hợp đồng của chính nó.
+`List.copyOf` also does not validate business rules such as blank elements, duplicate names, or priority order. For instance, a permission list must not contain empty strings? Validate input in the constructor, then copy. If you need to inspect elements for null to provide a more detailed error, run separate validation; `List.copyOf` only guarantees rejecting null according to its own contract.
 
-## 11. Gợi ý kiểm thử cho API dùng `List.copyOf`
+## 11. Testing Suggestions for APIs Using `List.copyOf`
 
-Với một class nhận `List<T>` ở constructor, nên có các kiểm thử **khác nhau về mục đích**:
+For a class taking `List<T>` in its constructor, you should have tests with **distinct goals**:
 
-1. **Constructor chống aliasing:** sau khi tạo object, sửa danh sách nguồn bằng `add`, `remove` hoặc `set`; state trong object phải không đổi.
-2. **Getter ngăn sửa cấu trúc:** thử `add`, `set`, `remove` qua kết quả và kiểm tra `UnsupportedOperationException` khi phương thức không hỗ trợ.
-3. **Snapshot theo thời điểm:** nếu object tự thay đổi state, getter snapshot cũ phải giữ nội dung cũ; getter mới có dữ liệu mới.
-4. **Phần tử mutable:** nếu domain yêu cầu bất biến sâu, sửa object phần tử gốc rồi kiểm tra dữ liệu trả về không đổi; nếu kết quả đổi, phải bổ sung element-copy.
-5. **Đầu vào không hợp lệ:** kiểm tra null source/null element và business validation, không nhầm `NullPointerException` với `UnsupportedOperationException`.
-6. **Hợp đồng typed API:** signature nên thể hiện đúng `List<T>`, và client không nên phụ thuộc vào implementation class.
+1. **Constructor anti-aliasing:** after creating the object, modify the source list via `add`, `remove`, or `set`; internal object state must remain unchanged.
+2. **Getter prevents structural modification:** attempt `add`, `set`, `remove` through the result and check for `UnsupportedOperationException` where unsupported.
+3. **Point-in-time snapshot:** if the object mutates its own state, an older snapshot getter result must retain old contents; a new getter call has the new data.
+4. **Mutable elements:** if the domain requires deep immutability, mutate an original element object and verify returned data does not change; if it changes, add element copying.
+5. **Invalid input:** test null source/null element and business validation, without confusing `NullPointerException` with `UnsupportedOperationException`.
+6. **Typed API contract:** signature should properly expose `List<T>`, and clients should not depend on implementation classes.
 
-Khi chỉ cần chứng minh một getter không lộ mutable list, thử cả đường sửa từ **source ban đầu** và từ **getter trả về**. Chỉ kiểm tra getter ném `UnsupportedOperationException` là chưa đủ: một unmodifiable view vẫn có thể bị tác động từ source bên ngoài.
+When proving a getter does not leak a mutable list, test modifying from **both the original source** and **the returned getter result**. Checking only that the getter throws `UnsupportedOperationException` is insufficient: an unmodifiable view can still be affected from the external source.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Với `this.names = names;` trong constructor, caller còn giữ `names` và gọi `names.clear()`, điều gì có thể xảy ra?
-2. Với `this.names = List.copyOf(names);`, gọi `names.clear()` sau constructor còn sửa được danh sách của object không?
-3. Getter trả `List.copyOf(internal)` có gì khác getter trả `Collections.unmodifiableList(internal)` khi `internal` vẫn được object sửa tiếp?
-4. Khi field đã được lưu bằng `List.copyOf` và chỉ chứa `String`, getter có bắt buộc gọi `copyOf` lần nữa không?
-5. Vì sao `List.copyOf(List<MutableNote>)` không thể bảo đảm nội dung các `MutableNote` không thay đổi?
-6. Vì sao `final List<T> items` chưa đủ để chặn `items.add(...)`?
-7. Mức Java nào hỗ trợ `List.copyOf`? Có thể dùng `var` làm kiểu trả về của method không?
-8. Khi caller muốn sửa bản sao từ getter, cách tạo `ArrayList` nào an toàn?
+1. With `this.names = names;` in a constructor, if the caller keeps `names` and calls `names.clear()`, what can happen?
+2. With `this.names = List.copyOf(names);`, does calling `names.clear()` after construction still modify the object's list?
+3. How does a getter returning `List.copyOf(internal)` differ from returning `Collections.unmodifiableList(internal)` when `internal` continues to be modified by the object?
+4. When a field is already stored using `List.copyOf` and contains only `String`, does the getter have to call `copyOf` again?
+5. Why can't `List.copyOf(List<MutableNote>)` guarantee that the contents of `MutableNote`s won't change?
+6. Why isn't `final List<T> items` enough to prevent `items.add(...)`?
+7. Which Java version supports `List.copyOf`? Can `var` be used as a method's return type?
+8. When a caller needs to edit a copy from a getter, what `ArrayList` creation pattern is safe?
 
-**Đáp án:** (1) cùng reference có thể khiến object mất dữ liệu; (2) không, bản sao `List.copyOf` tách khỏi thay đổi cấu trúc nguồn; (3) `copyOf` cho snapshot, unmodifiable wrapper cho live view; (4) không, trả trực tiếp field đã unmodifiable là đủ về mặt bảo vệ cấu trúc; (5) sao chép nông giữ reference phần tử; (6) `final` bảo vệ biến field chứ không làm object bất biến; (7) Java 10+, và `var` không hợp lệ làm return type; (8) `new ArrayList<>(getterResult)`.
+**Answers:** (1) sharing the same reference can cause the object to lose data; (2) no, the `List.copyOf` copy is detached from source structural changes; (3) `copyOf` gives a snapshot, while the unmodifiable wrapper gives a live view; (4) no, returning the already-unmodifiable field directly suffices for structural protection; (5) shallow copying retains element references; (6) `final` protects the field variable rather than making the object immutable; (7) Java 10+, and `var` is invalid as a return type; (8) `new ArrayList<>(getterResult)`.
 
-## 13. Tài liệu API còn áp dụng hiện nay
+## 13. Currently Applicable API Documentation
 
-- **`List.copyOf` và hợp đồng Unmodifiable Lists:** https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)
+- **`List.copyOf` and Unmodifiable Lists Contract:** https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)
 - **`Collections.unmodifiableList`:** https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)
 - **`ArrayList`:** https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html
 - **`Objects.requireNonNull`:** https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)
 - **JEP 286 — Local-Variable Type Inference (Java 10):** https://openjdk.org/jeps/286
 
-**Ghi nhớ:** Sao chép tại constructor khi muốn ngăn dữ liệu đầu vào bị sửa ngoài ý muốn; trả trực tiếp `List` đã unmodifiable nếu trạng thái thực sự cố định; trả `List.copyOf` ở getter khi cần snapshot của state mutable; và luôn xét tính mutable của **từng phần tử** nếu yêu cầu bất biến vượt quá cấu trúc danh sách.
+**Remember:** Copy in the constructor when you want to prevent input data from being modified unexpectedly; return an already-unmodifiable `List` directly if state is truly fixed; return `List.copyOf` from getters when a snapshot of mutable state is needed; and always evaluate the mutability of **each element** if immutability requirements extend beyond the list structure.

@@ -1,88 +1,88 @@
-# Stack map, kiểm tra hợp lệ bytecode và xử lý lỗi khi nạp lớp
+# Stack Maps, Bytecode Verification, and Handling Class Loading Errors
 
-Một file `.class` có thể có cấu trúc nhị phân đọc được nhưng bytecode bên trong vẫn không hợp lệ. Ví dụ, một nhánh có thể đưa giá trị sai kiểu lên operand stack, một lệnh có thể dùng local variable chưa được khởi tạo đúng cách, hoặc các nhánh điều khiển có trạng thái stack không tương thích. JVM phải kiểm tra những điều kiện này trước khi cho phép bytecode thực thi.
+A `.class` file may have a readable binary structure while the bytecode inside is still invalid. For example, a branch may push a value of the wrong type onto the operand stack, an instruction may use an improperly initialized local variable, or control-flow branches may have incompatible stack states. The JVM must verify these conditions before allowing the bytecode to execute.
 
-**StackMapTable** lưu các mô tả kiểu của local variables và operand stack tại những điểm nhất định trong method. Các frame này hỗ trợ quá trình verification bằng kiểm tra kiểu. Với Class-File API hiện đại, ta có thể kiểm tra class file bằng `ClassFile.verify(...)`, đồng thời hiểu cách API sinh hoặc tái sử dụng stack map khi tạo và biến đổi bytecode.
+**StackMapTable** stores type descriptions of local variables and the operand stack at specific points in a method. These frames support verification via type checking. With the modern Class-File API, you can check a class file with `ClassFile.verify(...)`, while understanding how the API generates or reuses stack maps when creating and transforming bytecode.
 
-Class-File API xuất hiện ở trạng thái preview trong Java 22 và trở thành API ổn định từ Java 24 theo JEP 484. `ClassFile.verify`, `StackMapTableAttribute` và `ClassFile.StackMapsOption` là API final từ Java 24, dùng được trên JDK 27 mà không cần bật preview. `StackMapTable` là thành phần của định dạng class file từ Java 6; nó không phải một tính năng mới được thêm vào Java 22.
+The Class-File API appeared in preview in Java 22 and became a stable API starting in Java 24 under JEP 484. `ClassFile.verify`, `StackMapTableAttribute`, and `ClassFile.StackMapsOption` are final APIs from Java 24, usable on JDK 27 without enabling preview. `StackMapTable` has been part of the class-file format since Java 6; it is not a new feature added in Java 22.
 
-## 1. Vì sao JVM cần kiểm tra bytecode?
+## 1. Why does the JVM need to verify bytecode?
 
-Java source code được compiler chuyển thành bytecode. JVM không thể chỉ dựa vào việc file `.class` có magic number đúng hoặc parse được constant pool để kết luận chương trình an toàn về kiểu.
+Java source code is converted into bytecode by the compiler. The JVM cannot rely solely on a `.class` file having the right magic number or a parseable constant pool to conclude that the program is type-safe.
 
-Trong lúc thực thi method, JVM quản lý hai vùng dữ liệu quan trọng:
+During method execution, the JVM manages two critical data areas:
 
-- **Local variables**: các ô lưu tham số và biến cục bộ của method.
-- **Operand stack**: ngăn xếp trung gian mà bytecode dùng để truyền toán hạng giữa các lệnh.
+- **Local variables**: slots storing the method's parameters and local variables.
+- **Operand stack**: an intermediate stack used by bytecode to pass operands between instructions.
 
-Mỗi instruction có yêu cầu về kiểu dữ liệu đầu vào và trạng thái stack. Chẳng hạn, lệnh cộng số nguyên cần hai giá trị kiểu int; lệnh gọi method cần các đối số khớp descriptor; lệnh `areturn` phải trả về một tham chiếu phù hợp với kiểu trả về của method.
+Each instruction has requirements on input data types and stack state. For instance, an integer addition instruction requires two `int` values; a method invocation instruction requires arguments matching the descriptor; an `areturn` instruction must return a reference matching the method's return type.
 
-Verifier kiểm tra luồng điều khiển và kiểu dữ liệu để bảo đảm các instruction có thể được thực thi theo quy tắc của JVM. Điều này ngăn bytecode thao tác operand stack hoặc local variables với kiểu không hợp lệ.
+The verifier checks control flow and data types to ensure instructions can execute according to JVM rules. This prevents bytecode from manipulating the operand stack or local variables with invalid types.
 
-## 2. StackMapTable là gì?
+## 2. What is StackMapTable?
 
-`StackMapTable` là attribute nằm trong `Code` attribute của một method. Nó chứa các stack map frame. Mỗi frame mô tả trạng thái kiểu của local variables và operand stack tại một vị trí trong bytecode, thường là điểm bắt đầu của basic block hoặc đích của nhánh điều khiển.
+`StackMapTable` is an attribute inside a method's `Code` attribute. It contains stack map frames. Each frame describes the type state of local variables and the operand stack at a bytecode position, typically the start of a basic block or the target of a control-flow branch.
 
-Ví dụ, một method có điều kiện `if/else` tạo ra nhiều nhánh bytecode. Khi các nhánh gặp nhau, verifier cần biết trạng thái kiểu dự kiến tại điểm hợp nhất. Stack map frame cung cấp thông tin để JVM kiểm tra trạng thái thực tế của từng nhánh có phù hợp hay không.
+For example, a method with an `if/else` condition creates multiple bytecode branches. When the branches merge, the verifier needs to know the expected type state at the merge point. Stack map frames provide information for the JVM to check whether the actual state from each branch is compatible.
 
 ```mermaid
 flowchart TD
-    A[Bytecode bắt đầu] --> B{Điều kiện}
-    B -->|true| C[Nhánh A]
-    B -->|false| D[Nhánh B]
-    C --> E[Điểm hợp nhất]
+    A[Bytecode starts] --> B{Condition}
+    B -->|true| C[Branch A]
+    B -->|false| D[Branch B]
+    C --> E[Merge point]
     D --> E
-    E --> F[Instruction tiếp theo]
-    G[Stack map frame tại điểm hợp nhất] -. mô tả kiểu local và operand stack .-> E
+    E --> F[Next instruction]
+    G[Stack map frame at merge point] -. describes local and operand stack types .-> E
 ```
 
-Một `StackMapFrameInfo` mô tả:
+A `StackMapFrameInfo` describes:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `target()` | Nhãn chỉ vị trí bytecode mà frame áp dụng |
-| `locals()` | Kiểu verification của các local variables tại vị trí đó |
-| `stack()` | Kiểu verification của các giá trị trên operand stack |
-| `frameType()` | Giá trị `frame_type` trong định dạng class file |
+| `target()` | Label indicating the bytecode position where the frame applies |
+| `locals()` | Verification types of local variables at that position |
+| `stack()` | Verification types of values on the operand stack |
+| `frameType()` | The `frame_type` value in the class-file format |
 
-Các kiểu verification có thể biểu diễn primitive verification type, `null`, object type, `uninitializedThis` hoặc một object mới được tạo nhưng chưa hoàn tất khởi tạo. Đây là mô hình kiểu phục vụ verifier, không phải giá trị runtime thực tế của biến.
+Verification types can represent primitive verification types, `null`, object types, `uninitializedThis`, or a newly created object not yet finished initializing. This is a type model serving the verifier, not the actual runtime values of variables.
 
-### 2.1. Quan hệ giữa StackMapTable và phiên bản class file
+### 2.1. Relationship between StackMapTable and class-file version
 
-`StackMapTable` được đưa vào định dạng class file từ Java 6, tương ứng major version 50. Với class file có major version từ 50 trở lên, nếu `Code` attribute không có `StackMapTable`, JVM hiểu rằng method có một implicit stack map table rỗng. Vì vậy, không thể kết luận class file không hợp lệ chỉ vì không nhìn thấy attribute này.
+`StackMapTable` was introduced into the class-file format in Java 6, corresponding to major version 50. For class files with major version 50 or higher, if the `Code` attribute has no `StackMapTable`, the JVM treats the method as having an implicit empty stack map table. Therefore, you cannot conclude a class file is invalid just because you do not see this attribute.
 
-Stack map frame đầu tiên của method được suy ra từ method descriptor và trạng thái ban đầu của method. Các frame tiếp theo mô tả trạng thái tại những vị trí cần kiểm tra trong luồng điều khiển.
+The first stack map frame of a method is derived from the method descriptor and the method's initial state. Subsequent frames describe the state at points requiring checks in control flow.
 
-## 3. Stack map hỗ trợ verification như thế nào?
+## 3. How do stack maps support verification?
 
-Verifier phân tích bytecode theo các basic block. Ở mỗi điểm có frame, verifier so sánh trạng thái kiểu suy ra từ các instruction trước đó với trạng thái được mô tả trong stack map. Nếu hai trạng thái không tương thích, bytecode không vượt qua kiểm tra kiểu.
+The verifier analyzes bytecode by basic blocks. At each point with a frame, the verifier compares the type state inferred from preceding instructions with the state described in the stack map. If the two states are incompatible, the bytecode fails type checking.
 
-Ví dụ minh họa về trạng thái operand stack:
+Illustrative example of operand stack state:
 
 ```text
-Trạng thái dự kiến tại điểm hợp nhất:
+Expected state at merge point:
   locals = [int, java/lang/String]
   stack  = [int]
 
-Trạng thái do một nhánh tạo ra:
+State produced by a branch:
   locals = [int, java/lang/String]
   stack  = [java/lang/String]
 
-Kết quả:
-  Không tương thích vì operand stack cần int nhưng nhánh tạo String.
+Result:
+  Incompatible because operand stack requires int but branch produces String.
 ```
 
-Ví dụ trên mô tả nguyên tắc kiểm tra kiểu, không phải bản dump của một class file cụ thể. Verifier còn kiểm tra các quy tắc khác như kiểu tham số khi gọi method, kiểu giá trị trả về, việc khởi tạo object và tính hợp lệ của luồng điều khiển.
+The example above illustrates the principle of type checking, not a dump of a specific class file. The verifier also checks other rules such as argument types in method calls, return value types, object initialization, and control-flow validity.
 
-## 4. Đọc và kiểm tra class file bằng ClassFile.verify
+## 4. Reading and checking a class file with ClassFile.verify
 
-Từ Java 24, Class-File API cung cấp các overload `verify` để kiểm tra class file từ `Path`, `byte[]` hoặc `ClassModel`. Kết quả là danh sách `VerifyError`:
+Starting in Java 24, the Class-File API provides `verify` overloads to check a class file from a `Path`, `byte[]`, or `ClassModel`. The result is a list of `VerifyError`s:
 
-- Danh sách rỗng: không phát hiện lỗi verification trong phạm vi kiểm tra của API.
-- Danh sách có phần tử: mỗi `VerifyError` mô tả một lỗi kiểm tra được phát hiện.
-- File không đọc được, sai định dạng hoặc phiên bản không được runtime hỗ trợ có thể làm quá trình parse thất bại trước khi trả danh sách lỗi verification.
+- Empty list: no verification errors were detected within the API's verification scope.
+- Non-empty list: each `VerifyError` describes a detected verification error.
+- Unreadable files, malformed formats, or versions unsupported by the runtime can cause parsing to fail before returning a list of verification errors.
 
-Ví dụ kiểm tra một file `.class` theo đường dẫn:
+Example checking a `.class` file by path:
 
 ```java
 import java.io.IOException;
@@ -104,40 +104,40 @@ public class VerifyClassFile {
             List<VerifyError> errors = classFile.verify(classPath);
 
             if (errors.isEmpty()) {
-                System.out.println("Không phát hiện lỗi bytecode verification.");
+                System.out.println("No bytecode verification errors detected.");
                 return;
             }
 
-            System.out.println("Phát hiện " + errors.size() + " lỗi:");
+            System.out.println("Detected " + errors.size() + " errors:");
             for (VerifyError error : errors) {
                 System.err.println("- " + error.getMessage());
             }
         } catch (IllegalArgumentException exception) {
-            System.err.println("Không thể parse class file: "
+            System.err.println("Cannot parse class file: "
                     + exception.getMessage());
         }
     }
 }
 ```
 
-Biên dịch và chạy trên JDK 24 trở lên:
+Compile and run on JDK 24 or later:
 
 ```bash
 javac VerifyClassFile.java
 java VerifyClassFile out/com/example/Order.class
 ```
 
-`ClassFile.verify(Path)` ném `IOException` nếu không đọc được file. `IllegalArgumentException` có thể xuất hiện khi class file sai định dạng hoặc phiên bản không được runtime hỗ trợ. Các lỗi bytecode verification được trả về dưới dạng `List<VerifyError>`.
+`ClassFile.verify(Path)` throws `IOException` if the file cannot be read. `IllegalArgumentException` may occur when the class file is malformed or its version is not supported by the runtime. Bytecode verification errors are returned as `List<VerifyError>`.
 
-Nếu đã có byte array, có thể gọi `classFile.verify(bytes)`. Nếu đã parse thành `ClassModel`, có thể gọi `classFile.verify(model)`. Việc dùng cùng một `ClassFile` context giúp các thao tác verify và parse sử dụng chung cấu hình cần thiết.
+If you already have a byte array, you can call `classFile.verify(bytes)`. If you have already parsed into a `ClassModel`, you can call `classFile.verify(model)`. Using the same `ClassFile` context ensures verify and parse operations share the necessary configuration.
 
-## 5. Cấu hình ClassHierarchyResolver khi verify
+## 5. Configuring ClassHierarchyResolver when verifying
 
-Để kiểm tra kiểu trong bytecode, verifier đôi khi cần biết quan hệ kế thừa giữa các class và interface. Ví dụ, khi hai nhánh trả về hai kiểu object khác nhau, verifier cần xác định kiểu cha chung phù hợp.
+To check types in bytecode, the verifier sometimes needs to know inheritance relationships between classes and interfaces. For example, when two branches return two different object types, the verifier must determine an appropriate common supertype.
 
-Mặc định, `ClassHierarchyResolver.defaultResolver()` dùng reflection và system class loader để tìm thông tin class. Cách này có thể không đủ trong ứng dụng sử dụng custom class loader, plugin loader hoặc agent. Với các trường hợp đó, hãy cấu hình resolver phù hợp với nơi lưu class file của ứng dụng.
+By default, `ClassHierarchyResolver.defaultResolver()` uses reflection and the system class loader to look up class information. This may be insufficient in applications using custom class loaders, plugin loaders, or agents. In such cases, configure a resolver appropriate for where the application's class files are stored.
 
-Ví dụ dùng `ClassHierarchyResolver.ofResourceParsing(...)` để đọc metadata từ resource `.class` qua class loader:
+Example using `ClassHierarchyResolver.ofResourceParsing(...)` to read metadata from `.class` resources via a class loader:
 
 ```java
 import java.io.IOException;
@@ -166,76 +166,76 @@ public class VerifyWithApplicationLoader {
 }
 ```
 
-`ofResourceParsing` lấy thông tin từ class file resource mà class loader tìm được, không cần chủ động nạp class chỉ để đọc quan hệ kế thừa. `orElse` cho phép dùng resolver mặc định khi resolver đầu tiên không có thông tin về một class. Nếu môi trường có quy tắc nạp class riêng, cần chọn resolver phản ánh đúng class path và class loader thực tế.
+`ofResourceParsing` extracts information from class file resources found by the class loader, without eagerly loading the classes just to read inheritance relationships. `orElse` falls back to the default resolver when the first resolver lacks information about a class. If an environment has custom class-loading rules, choose a resolver that reflects the actual class path and class loaders.
 
-## 6. StackMapTable trong Class-File API
+## 6. StackMapTable in the Class-File API
 
-Class-File API mô hình hóa nhiều attribute thành element để duyệt. `StackMapTable` là trường hợp đặc biệt: nó gắn chặt với bytecode và được thư viện xử lý như một phần của `CodeModel`, thay vì xuất hiện như một element thông thường trong quá trình duyệt `CodeAttribute`.
+The Class-File API models many attributes as traversable elements. `StackMapTable` is a special case: it is tightly coupled to bytecode and is handled by the library as part of `CodeModel`, rather than appearing as an ordinary element when traversing `CodeAttribute`.
 
-API có các kiểu:
+The API provides the following types:
 
-| Kiểu | Vai trò |
+| Type | Role |
 | --- | --- |
-| `StackMapTableAttribute` | Mô hình attribute StackMapTable và cung cấp factory tạo attribute |
-| `StackMapFrameInfo` | Mô tả một frame, vị trí đích, local variables và operand stack |
-| `StackMapFrameInfo.VerificationTypeInfo` | Mô tả một kiểu verification trong frame |
-| `ClassFile.StackMapsOption` | Điều khiển việc sinh hoặc bỏ qua stack map khi ghi class file |
+| `StackMapTableAttribute` | Models the StackMapTable attribute and provides factories to create the attribute |
+| `StackMapFrameInfo` | Describes a frame, target position, local variables, and operand stack |
+| `StackMapFrameInfo.VerificationTypeInfo` | Describes a verification type within a frame |
+| `ClassFile.StackMapsOption` | Controls generating or dropping stack maps when writing a class file |
 
-Thông thường, khi chỉ đọc và kiểm tra một class file, hãy dùng `ClassFile.verify(...)` thay vì tự viết thuật toán so sánh frame. Việc tự tạo frame chỉ cần thiết khi xây dựng hoặc biến đổi bytecode ở mức thấp.
+Normally, when just reading and checking a class file, use `ClassFile.verify(...)` instead of writing your own frame comparison algorithm. Manually constructing frames is only necessary when building or transforming bytecode at a low level.
 
-### 6.1. Tùy chọn sinh stack map khi tạo bytecode
+### 6.1. Stack map generation options when creating bytecode
 
-`ClassFile.StackMapsOption` có ba chế độ:
+`ClassFile.StackMapsOption` has three modes:
 
-| Tùy chọn | Hành vi |
+| Option | Behavior |
 | --- | --- |
-| `STACK_MAPS_WHEN_REQUIRED` | Mặc định; sinh stack map khi cần hoặc tái sử dụng stack map cũ nếu vẫn tương thích |
-| `GENERATE_STACK_MAPS` | Buộc chạy quá trình sinh stack map |
-| `DROP_STACK_MAPS` | Không sinh stack map; người dùng nâng cao phải tự cung cấp frame khi bytecode cần chúng |
+| `STACK_MAPS_WHEN_REQUIRED` | Default; generates stack maps when required or reuses old stack maps if still compatible |
+| `GENERATE_STACK_MAPS` | Forces stack map generation to run |
+| `DROP_STACK_MAPS` | Does not generate stack maps; advanced users must supply frames themselves when bytecode requires them |
 
-Có thể tạo context với chế độ sinh stack map bắt buộc:
+You can create a context with forced stack map generation:
 
 ```java
 ClassFile classFile = ClassFile.of(
         ClassFile.StackMapsOption.GENERATE_STACK_MAPS);
 ```
 
-Đây là tùy chọn cho quá trình build hoặc transform class file. Nó không thay thế `ClassFile.verify(...)` và không làm cho một chuỗi instruction sai kiểu trở thành hợp lệ.
+This is an option for building or transforming class files. It does not replace `ClassFile.verify(...)` and does not make an ill-typed instruction sequence valid.
 
-`DROP_STACK_MAPS` chỉ phù hợp với công cụ bytecode nâng cao có khả năng tự xây dựng `StackMapTableAttribute`. Nếu bytecode có nhánh hoặc exception handler mà thiếu stack map cần thiết, class file đầu ra có thể không vượt qua verification của JVM.
+`DROP_STACK_MAPS` is only suitable for advanced bytecode tools capable of constructing `StackMapTableAttribute` themselves. If bytecode has branches or exception handlers and lacks required stack maps, the output class file may fail JVM verification.
 
-## 7. Phân biệt parse, verify và JVM class loading
+## 7. Distinguishing parse, verify, and JVM class loading
 
-Ba bước này giải quyết các câu hỏi khác nhau:
+These three steps answer different questions:
 
-| Hoạt động | Câu hỏi được trả lời | Kết quả/lỗi điển hình |
+| Operation | Question answered | Typical result/error |
 | --- | --- | --- |
-| `ClassFile.parse(...)` | Có thể đọc cấu trúc class file thành model không? | `ClassModel`, hoặc `IllegalArgumentException` nếu sai định dạng/phiên bản không hỗ trợ |
-| `ClassFile.verify(...)` | Bytecode có vượt qua kiểm tra verification của Class-File API không? | Danh sách `VerifyError`, rỗng nếu không phát hiện lỗi |
-| JVM loading/linking | Class có thể được nạp, liên kết và dùng trong môi trường runtime cụ thể không? | `ClassFormatError`, `UnsupportedClassVersionError`, `VerifyError`, `NoClassDefFoundError` và các lỗi linkage khác |
+| `ClassFile.parse(...)` | Can the class-file structure be parsed into a model? | `ClassModel`, or `IllegalArgumentException` if malformed or unsupported version |
+| `ClassFile.verify(...)` | Does the bytecode pass the Class-File API's verification checks? | List of `VerifyError`, empty if no errors detected |
+| JVM loading/linking | Can the class be loaded, linked, and used in a specific runtime environment? | `ClassFormatError`, `UnsupportedClassVersionError`, `VerifyError`, `NoClassDefFoundError`, and other linkage errors |
 
-Một class file parse được không có nghĩa bytecode của nó hợp lệ. Tương tự, `ClassFile.verify` trả về danh sách rỗng không bảo đảm class sẽ nạp thành công trong mọi ứng dụng. Quá trình runtime còn phụ thuộc class loader, module, quyền truy cập, các dependency và tính tương thích nhị phân.
+A parseable class file does not mean its bytecode is valid. Likewise, `ClassFile.verify` returning an empty list does not guarantee the class will load successfully in every application. Runtime behavior also depends on class loaders, modules, access permissions, dependencies, and binary compatibility.
 
-## 8. Những lỗi thường gặp khi nạp và liên kết class
+## 8. Common errors when loading and linking classes
 
-Các lỗi trong quá trình nạp class thường là những lớp con của `LinkageError`. Cần phân biệt nguyên nhân để xử lý đúng:
+Errors during class loading are commonly subclasses of `LinkageError`. Distinguish the causes to handle them properly:
 
-| Lỗi | Thời điểm/nguyên nhân thường gặp | Hướng kiểm tra |
+| Error | Common timing/cause | What to check |
 | --- | --- | --- |
-| `ClassFormatError` | JVM đọc thấy class file sai định dạng hoặc không thể diễn giải | Kiểm tra nguồn byte, quá trình đóng gói, công cụ transform và file có bị cắt/hỏng không |
-| `UnsupportedClassVersionError` | Major/minor version của class file không được JVM đang chạy hỗ trợ | Kiểm tra JDK biên dịch và runtime; biên dịch với `--release` phù hợp |
-| `VerifyError` | Bytecode vi phạm quy tắc verification, ví dụ kiểu operand stack/local không hợp lệ | Kiểm tra bytecode, stack map, transformer hoặc thư viện sinh bytecode |
-| `NoClassDefFoundError` | JVM cần một class nhưng class loader không tìm được định nghĩa phù hợp; cũng có thể xảy ra sau khi khởi tạo class thất bại trước đó | Kiểm tra dependency, class path/module path, class loader và lỗi khởi tạo trước đó |
-| `ClassCircularityError` | Quan hệ superclass/superinterface tạo chu trình không hợp lệ | Kiểm tra khai báo kế thừa và class được sinh động |
-| `NoSuchMethodError` / `NoSuchFieldError` | Mã đã biên dịch tham chiếu member không tồn tại trong phiên bản class runtime | Kiểm tra dependency conflict và binary compatibility |
-| `IncompatibleClassChangeError` | Cấu trúc member hoặc class/interface thay đổi không tương thích với bytecode đã biên dịch | Đồng bộ phiên bản compile-time và runtime của thư viện |
-| `ExceptionInInitializerError` | Mã trong static initializer hoặc static field initializer ném exception | Xem cause của lỗi khởi tạo; đây không phải lỗi stack map |
+| `ClassFormatError` | The JVM reads a malformed or uninterpretable class file | Check byte source, packaging process, transformation tools, and whether the file is truncated/corrupted |
+| `UnsupportedClassVersionError` | Major/minor version of the class file is not supported by the running JVM | Check compile and runtime JDKs; compile with an appropriate `--release` |
+| `VerifyError` | Bytecode violates verification rules, such as invalid operand stack/local types | Check bytecode, stack maps, transformers, or bytecode generation libraries |
+| `NoClassDefFoundError` | The JVM needs a class, but the class loader cannot find a suitable definition; can also occur after a previous class initialization failure | Check dependencies, class path/module path, class loaders, and prior initialization errors |
+| `ClassCircularityError` | Superclass/superinterface relationships form an invalid cycle | Check inheritance declarations and dynamically generated classes |
+| `NoSuchMethodError` / `NoSuchFieldError` | Compiled code references a member that does not exist in the runtime class version | Check dependency conflicts and binary compatibility |
+| `IncompatibleClassChangeError` | Member or class/interface structure changed incompatibly with compiled bytecode | Align compile-time and runtime versions of libraries |
+| `ExceptionInInitializerError` | Code in a static initializer or static field initializer throws an exception | Inspect the cause of the initialization error; this is not a stack map error |
 
-`ClassNotFoundException` là checked exception thường gặp khi gọi `Class.forName(...)` hoặc `ClassLoader.loadClass(...)` mà không tìm được class. Nó khác với `NoClassDefFoundError`, vốn là một `LinkageError` phát sinh trong quá trình liên kết hoặc khi runtime cần định nghĩa class.
+`ClassNotFoundException` is a checked exception commonly encountered when calling `Class.forName(...)` or `ClassLoader.loadClass(...)` and failing to locate a class. It differs from `NoClassDefFoundError`, which is a `LinkageError` thrown during linking or when the runtime requires a class definition.
 
-## 9. Ví dụ xử lý lỗi khi định nghĩa class từ byte array
+## 9. Example handling errors when defining a class from a byte array
 
-Khi viết custom class loader, dùng overload `defineClass` có tên class để JVM kiểm tra tên dự kiến với tên bên trong class file. Tránh overload cũ không nhận tên vì overload đó đã deprecated.
+When writing a custom class loader, use the `defineClass` overload that accepts a class name so the JVM checks the expected name against the name inside the class file. Avoid the old overload without a name parameter because that overload is deprecated.
 
 ```java
 public class ByteArrayClassLoader extends ClassLoader {
@@ -252,7 +252,7 @@ public class ByteArrayClassLoader extends ClassLoader {
 }
 ```
 
-Có thể ghi nhận các lỗi linkage tại ranh giới nạp class:
+Linkage errors can be caught at the class-loading boundary:
 
 ```java
 try {
@@ -260,44 +260,44 @@ try {
             ClassLoader.getSystemClassLoader());
 
     Class<?> pluginClass = loader.define("com.example.Plugin", classBytes);
-    System.out.println("Đã nạp: " + pluginClass.getName());
+    System.out.println("Loaded: " + pluginClass.getName());
 } catch (LinkageError error) {
-    System.err.println("Không thể liên kết class: " + error);
+    System.err.println("Cannot link class: " + error);
     throw error;
 }
 ```
 
-Đoạn mã minh họa nơi lỗi linkage có thể xuất hiện. Ứng dụng thực tế nên ghi log tên class, nguồn bytecode, class loader và phiên bản dependency liên quan; không nên bắt rồi bỏ qua `LinkageError`, vì class có thể ở trạng thái không thể sử dụng an toàn.
+This snippet illustrates where linkage errors can arise. Real applications should log the class name, bytecode source, class loader, and relevant dependency versions; do not catch and ignore `LinkageError`, because the class may be in a state that cannot be safely used.
 
-## 10. Quy trình chẩn đoán bytecode không hợp lệ
+## 10. Workflow for diagnosing invalid bytecode
 
-Khi gặp lỗi nạp class, có thể kiểm tra theo thứ tự:
+When encountering a class-loading error, check in this order:
 
-1. **Xác nhận đúng file**: kiểm tra đường dẫn, checksum, kích thước và nguồn tạo ra bytecode.
-2. **Kiểm tra phiên bản**: đối chiếu `java --version` với JDK dùng để biên dịch hoặc transform class.
-3. **Parse class file**: dùng `ClassFile.of().parse(path)` để phát hiện lỗi cấu trúc và đọc metadata.
-4. **Verify bytecode**: dùng `ClassFile.verify(path)` trên JDK 24 trở lên; cấu hình `ClassHierarchyResolver` nếu ứng dụng có class loader riêng.
-5. **Kiểm tra quá trình transform**: nếu bytecode được tạo bởi agent, proxy, enhancer hoặc công cụ instrumentation, kiểm tra lại instruction, nhánh và stack map sau transform.
-6. **Kiểm tra dependency và linkage**: xác nhận các class, method và field mà bytecode tham chiếu có tồn tại trong runtime thực tế.
-7. **Tái hiện bằng runtime đích**: chạy thử trên đúng JDK, module path, class path và class loader của môi trường gặp lỗi.
+1. **Confirm the right file**: check the path, checksum, size, and source that produced the bytecode.
+2. **Check the version**: compare `java --version` with the JDK used to compile or transform the class.
+3. **Parse the class file**: use `ClassFile.of().parse(path)` to detect structural errors and read metadata.
+4. **Verify bytecode**: use `ClassFile.verify(path)` on JDK 24 or later; configure `ClassHierarchyResolver` if the application uses custom class loaders.
+5. **Check the transform process**: if bytecode was produced by an agent, proxy, enhancer, or instrumentation tool, re-check instructions, branches, and stack maps after transformation.
+6. **Check dependencies and linkage**: confirm that classes, methods, and fields referenced by the bytecode exist in the actual runtime.
+7. **Reproduce on the target runtime**: test on the exact JDK, module path, class path, and class loader of the failing environment.
 
-`javap -v` vẫn là công cụ dòng lệnh hữu ích để xem bytecode, constant pool và các attribute của file class. Có thể dùng nó để đối chiếu dump với kết quả `ClassFile.verify`, nhưng không cần tự phân tích định dạng nhị phân bằng các API nội bộ.
+`javap -v` remains a useful command-line tool for inspecting a class file's bytecode, constant pool, and attributes. You can use it to cross-reference the dump with `ClassFile.verify` results without manually parsing the binary format using internal APIs.
 
-## 11. Tóm tắt trạng thái API
+## 11. Summary of API status
 
-| Thành phần | Trạng thái hiện nay |
+| Component | Current status |
 | --- | --- |
-| `StackMapTable` trong định dạng class file | Thành phần chuẩn của JVM class file từ Java 6 (major version 50) |
-| Class-File API trong Java 22 | Preview theo JEP 457 |
-| Class-File API trong Java 23 | Preview lần hai theo JEP 466 |
-| `java.lang.classfile` trong Java 24 trở lên | API final theo JEP 484 |
-| `ClassFile.verify(...)` | API final từ Java 24; dùng được trên JDK 27 |
-| `StackMapTableAttribute` / `StackMapFrameInfo` | API final từ Java 24 |
-| `ClassFile.StackMapsOption` | API final từ Java 24; điều khiển việc sinh hoặc bỏ qua stack map khi ghi class file |
+| `StackMapTable` in the class-file format | Standard JVM class-file component since Java 6 (major version 50) |
+| Class-File API in Java 22 | Preview under JEP 457 |
+| Class-File API in Java 23 | Second preview under JEP 466 |
+| `java.lang.classfile` in Java 24 and later | Final API under JEP 484 |
+| `ClassFile.verify(...)` | Final API since Java 24; usable on JDK 27 |
+| `StackMapTableAttribute` / `StackMapFrameInfo` | Final API since Java 24 |
+| `ClassFile.StackMapsOption` | Final API since Java 24; controls generating or dropping stack maps when writing class files |
 
-Khi làm việc với bytecode hiện nay, hãy dùng `java.lang.classfile` và `ClassFile.verify` trên JDK 24 trở lên. Preview của Class-File API trong Java 22/23 chỉ có ý nghĩa lịch sử; không dùng package incubator hoặc API nội bộ cho công cụ mới.
+When working with bytecode today, use `java.lang.classfile` and `ClassFile.verify` on JDK 24 or later. The Class-File API previews in Java 22/23 are only of historical significance; do not use incubator packages or internal APIs for new tools.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [JEP 457 — Class-File API (Preview in Java 22)](https://openjdk.org/jeps/457)
 - [JEP 466 — Class-File API (Second Preview in Java 23)](https://openjdk.org/jeps/466)

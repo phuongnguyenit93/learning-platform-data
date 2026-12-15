@@ -1,103 +1,103 @@
-# Code unit, code point và cụm ký tự hiển thị trong Java
+# Code Units, Code Points, and Grapheme Clusters in Java
 
-> **Chủ đề:** Unicode và văn bản — Java 15 trở lên. Một `String` không có một cách đếm “số ký tự” duy nhất. Cần xác định rõ đang đếm **UTF-16 code units**, **Unicode code points** hay **extended grapheme clusters** (cụm ký tự người dùng thường cảm nhận là một ký tự). Đây là kiến thức vẫn áp dụng trong Java hiện đại.
+> **Topic:** Unicode and text — Java 15 and later. A `String` does not have a single way to count the "number of characters". You must clearly determine whether you are counting **UTF-16 code units**, **Unicode code points**, or **extended grapheme clusters** (clusters of characters that a user typically perceives as one character). This knowledge still applies in modern Java.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `char`/UTF-16 code unit, Unicode code point và grapheme cluster; hiểu vì sao ba số đếm khác nhau.
-2. Đọc và duyệt code point bằng `codePointAt()`, `codePoints()`, `codePointCount()`, `offsetByCodePoints()` mà không cắt nhầm surrogate pair.
-3. Dùng regex `\\X` để nhận biết extended grapheme clusters và `BreakIterator` với giới hạn phiên bản JDK phù hợp.
-4. Cắt chuỗi theo ranh giới grapheme thay vì `substring()` với số lượng UTF-16 code units tùy ý.
-5. Nhận ra ảnh hưởng của emoji ghép bằng ZWJ, cờ quốc gia, dấu tiếng Việt, CRLF, Unicode normalization và text block đến thao tác đếm chuỗi.
-6. Chọn đơn vị đo phù hợp với giới hạn đầu vào, giới hạn byte và giao diện người dùng.
+1. Distinguish between a `char`/UTF-16 code unit, a Unicode code point, and a grapheme cluster; understand why the three counts differ.
+2. Read and iterate over code points using `codePointAt()`, `codePoints()`, `codePointCount()`, and `offsetByCodePoints()` without splitting a surrogate pair by mistake.
+3. Use the `\\X` regex to recognize extended grapheme clusters and `BreakIterator` with appropriate JDK version constraints.
+4. Slice strings at grapheme boundaries instead of calling `substring()` with an arbitrary number of UTF-16 code units.
+5. Recognize how ZWJ-joined emoji, national flags, Vietnamese diacritics, CRLF, Unicode normalization, and text blocks affect string counting operations.
+6. Choose the right unit of measurement for input limits, byte limits, and user interfaces.
 
-## 1. Bốn tầng khác nhau của một văn bản
+## 1. Four Different Layers of a Text
 
-Một văn bản đi từ bytes đến các ký hiệu hiển thị qua nhiều tầng:
+A piece of text goes from bytes to visible symbols across multiple layers:
 
 ~~~text
-Bytes theo charset (ví dụ UTF-8)
-            ↓ giải mã
-Java String: dãy UTF-16 code units (char)
-            ↓ ghép các surrogate pair hợp lệ
-Unicode code points (số nguyên U+0000..U+10FFFF)
+Bytes in a charset (e.g., UTF-8)
+            ↓ decode
+Java String: sequence of UTF-16 code units (char)
+            ↓ combine valid surrogate pairs
+Unicode code points (integers U+0000..U+10FFFF)
             ↓ Unicode text segmentation / UAX #29
 Extended grapheme clusters
             ↓ font, shaping, layout, rendering
-Glyphs / hình ảnh hiển thị trên màn hình
+Glyphs / visual image displayed on screen
 ~~~
 
-**Một tầng không thay thế tầng khác.**
+**One layer does not replace another.**
 
-- **Byte:** Dung lượng sau mã hóa. Một `String` có thể tốn số byte UTF-8 khác số code units UTF-16.
-- **UTF-16 code unit:** Một đơn vị 16 bit. `String.length()` đếm các đơn vị này; `charAt()` lấy một đơn vị.
-- **Unicode code point:** Giá trị định danh ký tự trong Unicode, biểu diễn bằng `int`. Có code point được mã hóa bằng một `char`, có code point cần cặp hai `char`.
-- **Extended grapheme cluster (EGC):** Nhóm code points được Unicode quy định là một đơn vị để phân đoạn văn bản phục vụ các thao tác hướng tới người dùng như di chuyển con trỏ, chọn hoặc cắt ở ranh giới ký tự.
-- **Glyph:** Hình dạng font dùng để vẽ. Một grapheme cluster có thể cần nhiều glyph; một glyph cũng có thể biểu diễn kết hợp nhiều ký tự. Số grapheme clusters **không phải** số ô màn hình hay chiều rộng pixel.
+- **Byte:** Storage size after encoding. A `String` can take a different number of UTF-8 bytes than UTF-16 code units.
+- **UTF-16 code unit:** A 16-bit unit. `String.length()` counts these units; `charAt()` retrieves one unit.
+- **Unicode code point:** The identifier value of a character in Unicode, represented as an `int`. Some code points are encoded with one `char`, while others require a pair of two `char`s.
+- **Extended grapheme cluster (EGC):** A group of code points defined by Unicode as a single unit for text segmentation, serving user-facing operations such as cursor movement, selection, or slicing at character boundaries.
+- **Glyph:** A font shape used for drawing. One grapheme cluster may require multiple glyphs; one glyph may also represent a combination of multiple characters. The number of grapheme clusters is **not** the number of screen cells or pixel width.
 
-Các từ “ký tự” (*character*) và “độ dài” dễ mơ hồ. Khi thiết kế API hay kiểm tra dữ liệu, hãy ghi rõ “code units”, “code points”, “grapheme clusters” hoặc “UTF-8 bytes”.
+The words "character" and "length" are easily ambiguous. When designing APIs or validating data, explicitly specify "code units", "code points", "grapheme clusters", or "UTF-8 bytes".
 
-### 1.1. Ví dụ trực quan
+### 1.1. Intuitive Example
 
-Giả sử tạo chuỗi theo thứ tự:
+Suppose you construct a string in this order:
 
 ~~~text
 A           U+0041   → 1 UTF-16 code unit
 🙂          U+1F642  → 2 UTF-16 code units (surrogate pair)
 e           U+0065   → 1 UTF-16 code unit
-◌́          U+0301   → 1 UTF-16 code unit (dấu acute tổ hợp)
+◌́          U+0301   → 1 UTF-16 code unit (combining acute accent)
 ~~~
 
-Tổng hợp thành `A🙂é`:
+Combined into `A🙂é`:
 
-| Đơn vị | Kết quả | Lý do |
+| Unit | Result | Reason |
 | --- | ---: | --- |
 | UTF-16 code units | **5** | `1 + 2 + 1 + 1` |
-| Unicode code points | **4** | `A`, emoji, `e`, dấu tổ hợp |
-| Extended grapheme clusters | **3** | `A`, emoji, `e` kèm dấu |
-| Byte UTF-8 | **8** | `1 + 4 + 1 + 2` |
+| Unicode code points | **4** | `A`, emoji, `e`, combining mark |
+| Extended grapheme clusters | **3** | `A`, emoji, `e` with accent |
+| UTF-8 bytes | **8** | `1 + 4 + 1 + 2` |
 
-Không phải dấu acute tổ hợp là “rỗng”: nó là một code point thật, có thể được hiển thị cùng chữ `e`. Tương tự, emoji này là một code point, nhưng cần **hai** code units trong Java `String`.
+A combining acute accent is not "empty": it is a real code point that can be displayed together with the letter `e`. Similarly, this emoji is one code point, yet it requires **two** code units in a Java `String`.
 
-## 2. UTF-16 code unit và surrogate pair
+## 2. UTF-16 Code Units and Surrogate Pairs
 
-Java `String` mô tả chỉ số theo **UTF-16 code units**. Một `char` Java lưu một số nguyên 16 bit; không thể chứa trọn mọi code point Unicode. Với code point bổ sung (ngoài Basic Multilingual Plane), UTF-16 sử dụng:
+Java `String` indexes by **UTF-16 code units**. A Java `char` stores a 16-bit integer; it cannot hold every Unicode code point on its own. For supplementary code points (outside the Basic Multilingual Plane), UTF-16 uses:
 
-- **High surrogate** trong khoảng `U+D800..U+DBFF`.
-- **Low surrogate** trong khoảng `U+DC00..U+DFFF`.
+- **High surrogate** in the range `U+D800..U+DBFF`.
+- **Low surrogate** in the range `U+DC00..U+DFFF`.
 
-Hai code units hợp lệ liền nhau biểu diễn một code point bổ sung. Ví dụ `U+1F642` được biểu diễn bằng `U+D83D` và `U+DE42`.
+Two consecutive valid code units represent one supplementary code point. For example, `U+1F642` is represented by `U+D83D` and `U+DE42`.
 
-| Chỉ số UTF-16 | Code unit của `A🙂é` | Ý nghĩa |
+| UTF-16 index | Code unit of `A🙂é` | Meaning |
 | ---: | --- | --- |
 | 0 | `U+0041` | `A` |
-| 1 | `U+D83D` | High surrogate của emoji |
-| 2 | `U+DE42` | Low surrogate của emoji |
+| 1 | `U+D83D` | High surrogate of the emoji |
+| 2 | `U+DE42` | Low surrogate of the emoji |
 | 3 | `U+0065` | `e` |
-| 4 | `U+0301` | Dấu acute tổ hợp |
+| 4 | `U+0301` | Combining acute accent |
 
-### 2.1. Những API thao tác với code points
+### 2.1. APIs for Working with Code Points
 
-| API Java | Trả về/nhận đầu vào | Lưu ý |
+| Java API | Returns / Accepts | Notes |
 | --- | --- | --- |
-| `s.length()` | Số UTF-16 code units | Không phải số code points |
-| `s.charAt(i)` | Một `char` ở chỉ số UTF-16 `i` | Có thể chỉ là nửa surrogate pair |
-| `s.codePointAt(i)` | `int` code point bắt đầu tại chỉ số UTF-16 `i` | Có thể ghép hai `char`; không truyền nhầm chỉ số code point |
-| `s.codePointBefore(i)` | Code point kết thúc ngay trước vị trí UTF-16 `i` | `i` là vị trí sau phần muốn đọc |
-| `s.codePointCount(begin, end)` | Số code points trong khoảng chỉ số UTF-16 | `end` là exclusive |
-| `s.codePoints()` | `IntStream` theo code points | Phù hợp để duyệt Unicode |
-| `s.chars()` | `IntStream` theo từng UTF-16 code unit | Không thay cho `codePoints()` |
-| `s.offsetByCodePoints(i, n)` | Chỉ số UTF-16 sau khi di chuyển `n` code points | Phải đảm bảo chỉ số hợp lệ |
-| `Character.toString(cp)` | `String` cho một code point hợp lệ | Hữu ích để tạo emoji từ mã Unicode |
-| `StringBuilder.appendCodePoint(cp)` | Thêm code point vào builder | Không ép code point vào một `char` |
+| `s.length()` | Number of UTF-16 code units | Not the number of code points |
+| `s.charAt(i)` | One `char` at UTF-16 index `i` | May be only half of a surrogate pair |
+| `s.codePointAt(i)` | `int` code point starting at UTF-16 index `i` | May combine two `char`s; do not pass a code point index by mistake |
+| `s.codePointBefore(i)` | Code point ending immediately before UTF-16 position `i` | `i` is the position after the part you want to read |
+| `s.codePointCount(begin, end)` | Number of code points in the UTF-16 index range | `end` is exclusive |
+| `s.codePoints()` | `IntStream` of code points | Suitable for Unicode iteration |
+| `s.chars()` | `IntStream` of each UTF-16 code unit | Do not use as a substitute for `codePoints()` |
+| `s.offsetByCodePoints(i, n)` | UTF-16 index after moving `n` code points | Must ensure valid indices |
+| `Character.toString(cp)` | `String` for one valid code point | Useful for creating an emoji from a Unicode code |
+| `StringBuilder.appendCodePoint(cp)` | Appends a code point to the builder | Avoids forcing a code point into a single `char` |
 
-**Lưu ý quan trọng:** `String` có thể chứa **unpaired surrogate** (surrogate đơn lẻ). `codePointCount()` đếm mỗi surrogate lẻ như một giá trị riêng; `codePoints()` cũng có thể trả về giá trị surrogate lẻ. Những phương thức này **không đồng nghĩa xác thực văn bản Unicode well-formed**. Khi dữ liệu cần hợp lệ theo giao thức, phải quy định xử lý malformed Unicode và encoding.
+**Important note:** A `String` can contain an **unpaired surrogate**. `codePointCount()` counts each unpaired surrogate as a separate value; `codePoints()` can also return unpaired surrogate values. These methods **do not validate well-formed Unicode text**. When data must be valid according to a protocol, you must define how to handle malformed Unicode and encoding.
 
-### Ví dụ 1 — Đếm UTF-16 code units và code points
+### Example 1 — Counting UTF-16 Code Units and Code Points
 
-**Tệp `Utf16CodePointDemo.java`, chạy trên Java 17+:**
+**File `Utf16CodePointDemo.java`, running on Java 17+:**
 
 ~~~java
 public class Utf16CodePointDemo {
@@ -115,14 +115,14 @@ public class Utf16CodePointDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 Utf16CodePointDemo.java
 java Utf16CodePointDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 units=5
@@ -134,33 +134,33 @@ charsStream=5
 codePointsStream=4
 ~~~
 
-`charAt(1)` chỉ đọc high surrogate `U+D83D`; `codePointAt(1)` đọc đúng emoji `U+1F642`. `offsetByCodePoints(1, 1)` trả về chỉ số UTF-16 `3`, ngay sau hai code units của emoji.
+`charAt(1)` reads only the high surrogate `U+D83D`; `codePointAt(1)` reads the full emoji `U+1F642`. `offsetByCodePoints(1, 1)` returns UTF-16 index `3`, right after the emoji's two code units.
 
-**Bẫy chỉ số:** `codePointAt(2)` không có nghĩa là “code point thứ hai” mà là “code point bắt đầu tại UTF-16 index 2”. Trong ví dụ, index 2 trỏ vào low surrogate. Muốn lấy code point thứ `n` từ đầu, dùng `offsetByCodePoints(0, n)` để chuyển sang chỉ số UTF-16 phù hợp.
+**Index trap:** `codePointAt(2)` does not mean "the second code point" — it means "the code point starting at UTF-16 index 2". In the example, index 2 points to the low surrogate. To get the `n`-th code point from the start, use `offsetByCodePoints(0, n)` to convert to the corresponding UTF-16 index.
 
-## 3. Extended grapheme cluster: gần với “ký tự hiển thị” hơn code point
+## 3. Extended Grapheme Clusters: Closer to "Visible Characters" than Code Points
 
-Unicode Standard Annex #29 (UAX #29) đưa ra **extended grapheme cluster boundaries**. Đây là mô hình phân đoạn văn bản phù hợp cho phần lớn thao tác với ký tự người dùng nhận biết.
+Unicode Standard Annex #29 (UAX #29) defines **extended grapheme cluster boundaries**. This is the text segmentation model suitable for most operations involving user-perceived characters.
 
-Những trường hợp nhiều code points nhưng **một grapheme cluster**:
+Cases where multiple code points form **one grapheme cluster**:
 
-1. **Dấu tổ hợp:** `"e\u0301"` chứa `U+0065` + `U+0301` nhưng thường thành một cụm.
-2. **Emoji với skin tone modifier:** Một ký hiệu cơ sở + modifier có thể là một cụm.
-3. **Emoji nối bằng Zero Width Joiner (`U+200D`):** Ví dụ một emoji gia đình có bốn người nối bằng ba ZWJ; là nhiều code points nhưng thường một cụm.
-4. **Cờ quốc gia:** Một lá cờ có thể gồm hai *regional indicator code points* nhưng là một grapheme cluster.
-5. **CRLF:** Hai code points CR (`U+000D`) + LF (`U+000A`) tạo một grapheme cluster theo quy tắc ranh giới, dù đây là ký tự điều khiển, **không phải một glyph nhìn thấy**.
+1. **Combining marks:** `"e\u0301"` contains `U+0065` + `U+0301` but typically forms one cluster.
+2. **Emoji with a skin tone modifier:** A base symbol + modifier can form one cluster.
+3. **Emoji joined by Zero Width Joiner (`U+200D`):** For example, a four-person family emoji joined by three ZWJs is multiple code points but typically one cluster.
+4. **National flags:** A flag can consist of two *regional indicator code points* yet form one grapheme cluster.
+5. **CRLF:** Two code points, CR (`U+000D`) + LF (`U+000A`), form one grapheme cluster according to boundary rules, even though they are control characters and **not a visible glyph**.
 
-Điều cuối nhắc rằng grapheme cluster **gần với đơn vị chỉnh sửa ký tự**, nhưng không phải “số ký tự nhìn thấy bằng mắt” trong mọi trường hợp. Một cluster có thể gồm control characters; độ rộng hiển thị phụ thuộc font, thiết bị, shaping engine và ngữ cảnh.
+That last point reminds us that a grapheme cluster is **close to a character editing unit**, not "the number of visually distinct characters" in every case. A cluster can contain control characters; rendered width depends on the font, device, shaping engine, and context.
 
-### 3.1. Đếm grapheme clusters bằng regex `\\X`
+### 3.1. Counting Grapheme Clusters with Regex `\\X`
 
-Java `java.util.regex.Pattern` hỗ trợ `\X` (một **Unicode extended grapheme cluster**) và `\b{g}` (ranh giới grapheme). Hỗ trợ này có mặt từ Java 9, vẫn dùng trong Java hiện đại; vì thế ứng dụng Java 17+ có thể dùng ngay `Pattern.compile("\\X")`.
+Java `java.util.regex.Pattern` supports `\X` (one **Unicode extended grapheme cluster**) and `\b{g}` (grapheme boundary). This support has existed since Java 9 and is still used in modern Java; therefore, Java 17+ applications can use `Pattern.compile("\\X")` directly.
 
-**Vì sao dấu gạch chéo ngược xuất hiện hai lần?** `"\\X"` là **Java String literal** gồm backslash + `X`, sau đó regex engine hiểu `\X`. Viết `"\X"` không phải escape Java hợp lệ.
+**Why does the backslash appear twice?** `"\\X"` is a **Java String literal** consisting of a backslash + `X`, which the regex engine then interprets as `\X`. Writing `"\X"` is not a valid Java escape.
 
-### Ví dụ 2 — Emoji gia đình và cờ quốc gia
+### Example 2 — Family Emoji and National Flag
 
-**Tệp `GraphemeRegexDemo.java`, chạy trên Java 17+:**
+**File `GraphemeRegexDemo.java`, running on Java 17+:**
 
 ~~~java
 import java.util.regex.Pattern;
@@ -195,14 +195,14 @@ public class GraphemeRegexDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 GraphemeRegexDemo.java
 java GraphemeRegexDemo
 ~~~
 
-**Kết quả chính xác trên JDK hiện đại (kiểm chứng với Java 24):**
+**Exact output on a modern JDK (verified with Java 24):**
 
 ~~~text
 family.units=11
@@ -213,22 +213,22 @@ flag.points=2
 flag.clusters=1
 ~~~
 
-Gia đình gồm bốn code points emoji, mỗi mã chiếm hai UTF-16 code units, cộng với ba `U+200D` (mỗi mã một code unit): `4 × 2 + 3 = 11` code units, **7 code points**, **1 grapheme cluster**. Cờ gồm hai regional indicator code points, chiếm **4 code units**, nhưng là một grapheme cluster.
+The family consists of four emoji code points, each taking two UTF-16 code units, plus three `U+200D` (each taking one code unit): `4 × 2 + 3 = 11` code units, **7 code points**, **1 grapheme cluster**. The flag consists of two regional indicator code points, taking **4 code units**, yet is one grapheme cluster.
 
-**Quy tắc Unicode thay đổi theo phiên bản:** Bộ quy tắc và dữ liệu Unicode mà JDK dùng có thể được cập nhật. Các chuỗi Unicode mới hoặc hiếm có thể có ranh giới khác nhau giữa các phiên bản runtime. Khi app client/server phải có kết quả chính xác giống nhau, hãy chuẩn hóa thư viện/Unicode version và kiểm thử các ký tự quan trọng với phiên bản đã chọn.
+**Unicode rules change across versions:** The rule set and Unicode data used by the JDK can be updated. New or rare Unicode sequences may have different boundaries across runtime versions. When a client/server app must produce the exact same result, standardize the library/Unicode version and test key characters against the chosen version.
 
-## 4. `BreakIterator` và ranh giới phiên bản JDK
+## 4. `BreakIterator` and JDK Version Boundaries
 
-`java.text.BreakIterator.getCharacterInstance(Locale.ROOT)` được thiết kế để tìm **ranh giới ký tự**; các chỉ số ranh giới trả về là vị trí theo **UTF-16 code units** để dùng được với `String.substring(start, end)`.
+`java.text.BreakIterator.getCharacterInstance(Locale.ROOT)` is designed to find **character boundaries**; the returned boundary indices are positions in **UTF-16 code units** so they can be used with `String.substring(start, end)`.
 
-**Phân biệt theo phiên bản:**
-- Kể từ **JDK 20**, *default character BreakIterator* tuân theo **Unicode Extended Grapheme Cluster boundaries** theo UAX #29. Ví dụ chuỗi cờ và emoji gia đình được xử lý như từng cluster.
-- Trên **JDK 17 và các JDK trước 20**, không nên dựa vào default `BreakIterator` để phân đoạn **mọi** emoji ZWJ/flag theo EGC mới. Nó có thể chia thành nhiều đoạn hơn vì thuật toán lịch sử khác nhau.
-- Để đếm EGC trên **Java 17+**, regex `\X` là lựa chọn tiện dụng; để dùng `BreakIterator` với hợp đồng EGC mặc định, chọn **JDK 20+**.
+**Version differences:**
+- Starting in **JDK 20**, the *default character BreakIterator* conforms to **Unicode Extended Grapheme Cluster boundaries** per UAX #29. For example, flag sequences and family emoji are treated as individual clusters.
+- On **JDK 17 and JDKs prior to 20**, you should not rely on the default `BreakIterator` to segment **all** ZWJ/flag emoji according to modern EGC rules. It may split them into more segments due to a different historical algorithm.
+- To count EGCs on **Java 17+**, the `\X` regex is a convenient choice; to use `BreakIterator` with the default EGC contract, target **JDK 20+**.
 
-### Ví dụ 3 — Duyệt ranh giới bằng `BreakIterator` (JDK 20+)
+### Example 3 — Iterating Boundaries with `BreakIterator` (JDK 20+)
 
-**Tệp `GraphemeBreakIteratorDemo.java`:**
+**File `GraphemeBreakIteratorDemo.java`:**
 
 ~~~java
 import java.text.BreakIterator;
@@ -262,37 +262,37 @@ public class GraphemeBreakIteratorDemo {
 }
 ~~~
 
-Chạy với **JDK 20 hoặc mới hơn**:
+Run with **JDK 20 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 GraphemeBreakIteratorDemo.java
 java GraphemeBreakIteratorDemo
 ~~~
 
-**Kết quả trên JDK 20+ có thuật toán EGC và bộ quy tắc Unicode nhận dạng mẫu này:**
+**Output on JDK 20+ with an EGC algorithm and Unicode ruleset recognizing this pattern:**
 
 ~~~text
 cluster1 UTF16=[0,11)
 clusters=1
 ~~~
 
-Các ranh giới `0` và `11` là **chỉ số UTF-16**, không phải “code point index”. `BreakIterator` hữu ích khi xây giao diện chỉnh sửa, duyệt đoạn, chọn ký tự; nhưng nếu đang xử lý tên token của ngôn ngữ lập trình hoặc cú pháp dữ liệu, hãy dùng parser/tokenizer chuyên biệt.
+The boundaries `0` and `11` are **UTF-16 indices**, not "code point indices". `BreakIterator` is useful when building editing UIs, iterating segments, or selecting characters; however, if you are processing programming language tokens or data syntax, use a dedicated parser/tokenizer.
 
-## 5. Cắt chuỗi an toàn: code unit, code point hay grapheme?
+## 5. Safe String Slicing: Code Unit, Code Point, or Grapheme?
 
-`substring(beginIndex, endIndex)` nhận **chỉ số UTF-16**. Nếu cắt tại một chỉ số bất kỳ, ứng dụng có thể:
+`substring(beginIndex, endIndex)` takes **UTF-16 indices**. If an application slices at an arbitrary index, it may:
 
-1. Cắt giữa high/low surrogate, tạo chuỗi chứa surrogate đơn lẻ.
-2. Không cắt surrogate nhưng lại chia đôi **grapheme cluster**, ví dụ giữa `e` và dấu acute, hoặc giữa các emoji nối bằng ZWJ.
+1. Slice between a high and low surrogate, creating a string containing an unpaired surrogate.
+2. Not split a surrogate pair, yet split a **grapheme cluster** in half—for instance, between `e` and an acute accent, or between ZWJ-joined emoji.
 
-Vì vậy “lấy `n` ký tự đầu” phải chỉ rõ:
-- **`n` UTF-16 units** nếu đó là giới hạn theo `String.length()` (nhưng có thể gây cắt không hợp lệ).
-- **`n` code points** nếu hệ thống định nghĩa độ dài theo code points; dùng `offsetByCodePoints()` rồi `substring()`.
-- **`n` grapheme clusters** nếu là thao tác hướng tới người dùng; chỉ cắt tại ranh giới EGC.
+Therefore, "taking the first `n` characters" must specify:
+- **`n` UTF-16 units** if that is a limit defined by `String.length()` (though this can cause invalid splits).
+- **`n` code points** if the system defines length in code points; use `offsetByCodePoints()` and then `substring()`.
+- **`n` grapheme clusters** if it is a user-facing operation; slice only at EGC boundaries.
 
-### 5.1. Cắt theo code points (không đảm bảo grapheme)
+### 5.1. Slicing by Code Points (Does Not Guarantee Grapheme Integrity)
 
-Đoạn dưới đây chỉ là **mã trong một phương thức Java**:
+The snippet below is only **code inside a Java method**:
 
 ~~~java
 String s = "A" + Character.toString(0x1F642) + "e\u0301";
@@ -304,11 +304,11 @@ System.out.println(prefix.equals(
     "A" + Character.toString(0x1F642))); // true
 ~~~
 
-Cách này giữ nguyên surrogate pair của emoji, nhưng vẫn có thể chia rời `e` và dấu tổ hợp nếu cắt đúng giữa hai code points đó. Trong thao tác giao diện, chọn ranh giới grapheme.
+This approach preserves the emoji's surrogate pair, but it can still separate `e` from its combining mark if the slice lands right between those two code points. For UI operations, choose grapheme boundaries.
 
-### Ví dụ 4 — Lấy hai grapheme clusters đầu tiên bằng regex `\X`
+### Example 4 — Getting the First Two Grapheme Clusters Using Regex `\X`
 
-**Tệp `SafeGraphemePrefixDemo.java`, chạy trên Java 17+:**
+**File `SafeGraphemePrefixDemo.java`, running on Java 17+:**
 
 ~~~java
 import java.util.regex.Matcher;
@@ -327,7 +327,7 @@ public class SafeGraphemePrefixDemo {
         int count = 0;
 
         while (count < maxClusters && matcher.find()) {
-            end = matcher.end(); // Chỉ số UTF-16 hợp lệ sau cluster
+            end = matcher.end(); // Valid UTF-16 index after the cluster
             count++;
         }
         return text.substring(0, end);
@@ -354,14 +354,14 @@ public class SafeGraphemePrefixDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 SafeGraphemePrefixDemo.java
 java SafeGraphemePrefixDemo
 ~~~
 
-**Kết quả chính xác với JDK hiện đại:**
+**Exact output with a modern JDK:**
 
 ~~~text
 true
@@ -371,22 +371,22 @@ prefixClusters=2
 true
 ~~~
 
-Hai clusters đầu là `A` và emoji gia đình, nên `String` kết quả dài **12 UTF-16 units** (1 + 11) và **8 code points** (1 + 7). Cách cắt sử dụng `matcher.end()`, là chỉ số UTF-16 **ngay sau cluster**, tránh cắt giữa surrogate pair hoặc bên trong chuỗi emoji ghép.
+The first two clusters are `A` and the family emoji, so the resulting `String` is **12 UTF-16 units** (1 + 11) and **8 code points** (1 + 7) long. This slicing method uses `matcher.end()`, which is the UTF-16 index **immediately after the cluster**, avoiding cuts inside a surrogate pair or within a joined emoji sequence.
 
-Hàm trả về cả chuỗi nếu `maxClusters` lớn hơn số clusters thực tế; trả chuỗi rỗng nếu `maxClusters == 0`; báo lỗi nếu số yêu cầu âm. Khi input có thể `null`, hãy xử lý rõ ràng theo hợp đồng phương thức trước khi gọi.
+The function returns the entire string if `maxClusters` exceeds the actual number of clusters; returns an empty string if `maxClusters == 0`; and throws an error if the requested count is negative. When input can be `null`, handle it explicitly according to the method contract before calling.
 
-## 6. Unicode normalization không phải phân đoạn grapheme
+## 6. Unicode Normalization Is Not Grapheme Segmentation
 
-Một ký tự có dấu có thể được mã hóa theo nhiều cách nhưng trông giống nhau:
+An accented character can be encoded in multiple ways yet look identical:
 
-- `"\u00E9"`: `é` được dựng sẵn (một code point).
-- `"e\u0301"`: `e` + dấu acute tổ hợp (hai code points).
+- `"\u00E9"`: precomposed `é` (one code point).
+- `"e\u0301"`: `e` + combining acute accent (two code points).
 
-Hai chuỗi khác nhau với `String.equals()` dù nhìn gần như giống nhau. Chúng có số code units và code points khác nhau nhưng **cùng có một grapheme cluster** theo phân đoạn EGC.
+The two strings differ under `String.equals()` even though they look nearly identical. They have different numbers of code units and code points, yet **share the same single grapheme cluster** under EGC segmentation.
 
-### Ví dụ 5 — So sánh và chuẩn hóa NFC
+### Example 5 — Comparing and Normalizing with NFC
 
-**Tệp `NormalizationGraphemeDemo.java`:**
+**File `NormalizationGraphemeDemo.java`:**
 
 ~~~java
 import java.text.Normalizer;
@@ -413,14 +413,14 @@ public class NormalizationGraphemeDemo {
 }
 ~~~
 
-Chạy với Java 17+:
+Run with Java 17+:
 
 ~~~bash
 javac -encoding UTF-8 NormalizationGraphemeDemo.java
 java NormalizationGraphemeDemo
 ~~~
 
-**Kết quả:**
+**Output:**
 
 ~~~text
 false
@@ -431,17 +431,17 @@ decomp.clusters=1
 true
 ~~~
 
-`Normalizer.Form.NFC` là chuẩn hóa Unicode theo dạng *canonical composition*. Nó **không** có nghĩa xóa dấu, xóa whitespace hay biến mọi chuỗi trông giống nhau thành cùng nội dung. Chỉ chuẩn hóa nếu hợp đồng dữ liệu cho phép, đặc biệt với dữ liệu chữ ký, dữ liệu cần đối chiếu byte hoặc định danh có yêu cầu bảo toàn nguyên trạng.
+`Normalizer.Form.NFC` is Unicode normalization using *canonical composition*. It does **not** mean stripping accents, removing whitespace, or turning every look-alike string into the same content. Normalize only if the data contract allows it, especially with signed data, data requiring byte-level matching, or identifiers that must be preserved verbatim.
 
-Nếu cần so sánh hay sắp xếp theo **quy tắc ngôn ngữ** (chẳng hạn thứ tự từ tiếng Việt), đó là bài toán collation khác với việc `equals()` và normalization; không lấy `codePointCount()` hoặc EGC làm bộ so sánh ngôn ngữ.
+If you need to compare or sort according to **language rules** (such as Vietnamese alphabetical order), that is a collation problem distinct from `equals()` and normalization; do not use `codePointCount()` or EGC as a linguistic comparator.
 
-## 7. CRLF và text block cũng ảnh hưởng các cách đếm
+## 7. CRLF and Text Blocks Also Affect Counts
 
-Grapheme clusters không chỉ gồm ký tự nhìn thấy. Quy tắc EGC xử lý `\r\n` như **một cluster** dù có **hai code points**, còn các LF riêng lẻ vẫn là cluster riêng. Điều này quan trọng khi chuyển đổi newline giữa hệ điều hành hoặc xử lý văn bản nhiều dòng.
+Grapheme clusters do not consist solely of visible characters. EGC rules treat `\r\n` as **one cluster** even though it has **two code points**, whereas standalone LFs remain separate clusters. This matters when converting newlines across operating systems or processing multi-line text.
 
-### Ví dụ 6 — CRLF so với text block
+### Example 6 — CRLF vs. Text Block
 
-**Tệp `LineEndingCountDemo.java`, chạy trên Java 17+:**
+**File `LineEndingCountDemo.java`, running on Java 17+:**
 
 ~~~java
 import java.util.regex.Pattern;
@@ -468,105 +468,105 @@ public class LineEndingCountDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 LineEndingCountDemo.java
 java LineEndingCountDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 CRLF: units=4 points=4 clusters=3
 BLOCK: equal=true units=4 clusters=4
 ~~~
 
-Với `"A\r\nB"`, cả CR và LF là code point riêng, nhưng cặp CRLF hình thành một EGC. Với text block, dấu đóng `"""` ở dòng riêng khiến nội dung là `"A\nB\n"`: hai chữ cái và hai LF, tổng **4 code units**, **4 code points**, **4 clusters**.
+For `"A\r\nB"`, both CR and LF are separate code points, but the CRLF pair forms a single EGC. For the text block, placing the closing `"""` on its own line makes the content `"A\nB\n"`: two letters and two LFs, totaling **4 code units**, **4 code points**, and **4 clusters**.
 
-**Lưu ý:** Trình biên dịch Java chuẩn hóa line terminators trong nguồn text block thành LF, loại bỏ indentation phụ rồi diễn giải escape. Không suy đoán độ dài từ hình thức thụt lề của mã nguồn; hãy kiểm thử **giá trị `String` sau biên dịch**.
+**Note:** The Java compiler normalizes line terminators in text block source code to LF, strips incidental indentation, and then interprets escapes. Do not guess length from the visual indentation of the source code; test the **compiled `String` value**.
 
-## 8. Chọn đơn vị đo cho từng yêu cầu thực tế
+## 8. Choosing the Measurement Unit for Real-World Requirements
 
-| Yêu cầu | Đơn vị thích hợp | Công cụ trong Java | Cảnh báo |
+| Requirement | Appropriate unit | Tool in Java | Caveat |
 | --- | --- | --- | --- |
-| API quy định số UTF-16 units | Code units | `length()` | Có thể chia surrogate pair nếu cắt tùy ý |
-| Giao thức giới hạn byte UTF-8 | Bytes sau mã hóa | `s.getBytes(StandardCharsets.UTF_8).length` | Không thay bằng `length()` |
-| Xử lý code point theo thuộc tính Unicode | Code points | `codePoints()`, `Character` API | Chú ý unpaired surrogates |
-| Cắt tên hiển thị sau N “ký tự người dùng” | EGC | `Pattern.compile("\\X")` hoặc `BreakIterator` JDK 20+ | Quy tắc Unicode có thể thay đổi theo runtime |
-| Đếm số ký tự thực tế vẽ ra | Bài toán layout/font | Công cụ đo chữ của UI | Số EGC không bằng số glyph/cell/pixel |
-| So sánh hai chuỗi cùng nội dung canonical | Chuẩn hóa rồi so sánh | `Normalizer.normalize(..., NFC)`, `equals()` | Không tự chuẩn hóa khi cần bảo toàn |
-| Phân tích ngôn ngữ, tách từ | Token/word boundaries | Word BreakIterator, NLP tokenizer | Khác EGC; tùy ngôn ngữ |
-| Phân tích cú pháp code/JSON/XML | Grammar tokens | Parser chuyên dụng | Không dùng grapheme segmentation để parse syntax |
+| API specifies UTF-16 unit count | Code units | `length()` | May split surrogate pairs if sliced arbitrarily |
+| Protocol limits UTF-8 bytes | Encoded bytes | `s.getBytes(StandardCharsets.UTF_8).length` | Do not substitute with `length()` |
+| Processing code points by Unicode property | Code points | `codePoints()`, `Character` API | Watch out for unpaired surrogates |
+| Truncating display name after N "user characters" | EGC | `Pattern.compile("\\X")` or `BreakIterator` JDK 20+ | Unicode rules may vary across runtimes |
+| Counting actually rendered characters | Layout/font problem | UI text measurement tools | EGC count does not equal glyph/cell/pixel count |
+| Comparing two strings with canonically equivalent content | Normalize then compare | `Normalizer.normalize(..., NFC)`, `equals()` | Do not normalize implicitly when verbatim preservation is required |
+| Linguistic analysis, word splitting | Token/word boundaries | Word BreakIterator, NLP tokenizer | Different from EGC; language-dependent |
+| Parsing code/JSON/XML syntax | Grammar tokens | Dedicated parser | Do not use grapheme segmentation to parse syntax |
 
-### Những ràng buộc thực tế cần quyết định
+### Practical Constraints to Decide On
 
-**1. Giới hạn 20 “ký tự” của username có nghĩa gì?** Nếu giao diện cho phép emoji và dấu tổ hợp, định nghĩa theo EGC thường gần trải nghiệm người dùng hơn số UTF-16 units. Nhưng vẫn cần giới hạn **byte hoặc code point** riêng để kiểm soát kích thước tài nguyên; một EGC có thể chứa nhiều code points.
+**1. What does a 20-"character" username limit mean?** If the UI allows emoji and combining marks, defining it in terms of EGCs is usually closer to user experience than UTF-16 units. However, you still need a separate **byte or code point** limit to control resource size, since one EGC can contain many code points.
 
-**2. Nhập tiếng Việt có dấu tổ hợp:** Chuỗi hiển thị giống nhau có thể khác code point sequences. Nếu hệ thống chọn NFC để ổn định lưu trữ hoặc tìm kiếm, cần áp dụng tại ranh giới dữ liệu đã quy định và kiểm thử dữ liệu cũ.
+**2. Vietnamese input with combining marks:** Visually identical strings may have different code point sequences. If a system chooses NFC for stable storage or search, apply it at defined data boundaries and test legacy data.
 
-**3. Ứng dụng có nhiều runtime:** Một trình duyệt, Android, iOS và các JVM khác nhau có thể đi theo phiên bản Unicode khác nhau. Nếu đặc tả yêu cầu chính xác cùng số grapheme trên mọi hệ thống, phải chủ động chọn cùng thuật toán/Unicode data version và kiểm tra bằng test case.
+**3. Multi-runtime applications:** A browser, Android, iOS, and different JVMs may follow different Unicode versions. If a specification requires the exact same grapheme count across every system, explicitly align on the same algorithm/Unicode data version and verify with test cases.
 
-**4. Độ dài chuỗi không đồng nghĩa an toàn hiển thị:** Ký tự không có độ rộng, dấu điều khiển định hướng, ZWJ hoặc ký tự tổ hợp có thể làm biểu diễn khác điều người dùng tưởng. Phát hiện và xử lý chúng theo yêu cầu sản phẩm, không xóa tất cả chỉ vì chúng “vô hình”.
+**4. String length does not imply display safety:** Zero-width characters, bidirectional formatting controls, ZWJ, or combining marks can make a representation look different from what users expect. Detect and handle them according to product requirements rather than blindly deleting everything "invisible".
 
-**5. Hiệu năng:** `length()` là thông tin sẵn có của chuỗi; duyệt code points hoặc phân đoạn EGC cần quét nội dung. Khi xử lý nhiều chuỗi, biên dịch `Pattern.compile("\\X")` một lần rồi tạo `Matcher` mới cho từng chuỗi. `Matcher` có trạng thái, không nên chia sẻ một đối tượng matcher để dùng đồng thời giữa các luồng.
+**5. Performance:** `length()` is already stored on the string; iterating code points or segmenting EGCs requires scanning the content. When processing many strings, compile `Pattern.compile("\\X")` once and create a new `Matcher` for each string. `Matcher` is stateful and should not be shared concurrently across threads.
 
-## 9. Lỗi phổ biến và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Nghĩ `length()` là “số ký tự nhìn thấy” | Emoji có thể bị tính hai | Xác định EGC nếu đó là ý nghĩa cần đo |
-| Ép `codePointAt(i)` thành `char` | Mất phần của code point ngoài BMP | Giữ `int`, dùng `appendCodePoint`/`Character.toString` |
-| Dùng `charAt` cho mọi ký tự Unicode | Tách surrogate pair | Duyệt `codePoints()` |
-| Dùng `offsetByCodePoints` rồi tin đã tránh chia mọi chữ | Có thể chia giữa `e` và dấu tổ hợp | Cắt theo EGC |
-| `substring(0, n)` với n là số code points | `substring` nhận UTF-16 indices | Chuyển chỉ số, hoặc dùng ranh giới EGC |
-| Cho rằng một lá cờ emoji là một code point | Cờ thường gồm hai regional indicators | Dùng `\X` để nhận cluster |
-| Dùng `BreakIterator` trên JDK 17 như UAX #29 EGC mới | Có thể tách ZWJ/flags | `\X` hoặc JDK 20+ |
-| Cho rằng EGC là số glyph hoặc độ rộng terminal | Rendering phụ thuộc font/layout | Dùng hệ thống đo chữ phù hợp |
-| Nhầm `"\\X"` và `"\X"` trong Java | Escape Java sai | Dùng `Pattern.compile("\\X")` |
-| Coi `equals()` là so sánh Unicode canonical equivalence | `"e\u0301"` có thể khác `"\u00E9"` | Chuẩn hóa theo chính sách trước khi so sánh |
-| Đếm CRLF thành hai EGC | Sai quy tắc UAX #29 | Phân đoạn theo EGC |
-| Bỏ qua LF cuối của text block | Lệch kết quả đếm/cắt | Đọc giá trị sau biên dịch và kiểm thử |
+| Thinking `length()` is "number of visible characters" | Emoji may be counted as two | Specify EGC if that is what you intend to measure |
+| Casting `codePointAt(i)` to `char` | Loses part of supplementary code points | Keep `int`, use `appendCodePoint`/`Character.toString` |
+| Using `charAt` for all Unicode characters | Splits surrogate pairs | Iterate with `codePoints()` |
+| Using `offsetByCodePoints` and assuming no letter can be split | Can still split between `e` and a combining mark | Slice by EGC |
+| `substring(0, n)` where `n` is a code point count | `substring` takes UTF-16 indices | Convert the index, or use EGC boundaries |
+| Assuming a flag emoji is a single code point | Flags typically consist of two regional indicators | Use `\X` to match the cluster |
+| Using `BreakIterator` on JDK 17 as modern UAX #29 EGC | May split ZWJ/flags | Use `\X` or JDK 20+ |
+| Assuming EGC equals glyph count or terminal width | Rendering depends on font/layout | Use an appropriate text measurement system |
+| Confusing `"\\X"` and `"\X"` in Java | Invalid Java escape | Use `Pattern.compile("\\X")` |
+| Treating `equals()` as Unicode canonical equivalence | `"e\u0301"` may differ from `"\u00E9"` | Normalize per policy before comparing |
+| Counting CRLF as two EGCs | Violates UAX #29 rules | Segment by EGC |
+| Overlooking the trailing LF in a text block | Off-by-one count/slice errors | Inspect the compiled value and test |
 
-## 10. Bài tập có đáp án
+## 10. Exercises with Answers
 
-**Bài 1.** Một `String` chỉ chứa emoji `U+1F642` có `length()`, `codePointCount(0, length())` và số EGC bằng bao nhiêu?
+**Exercise 1.** For a `String` containing only the emoji `U+1F642`, what are `length()`, `codePointCount(0, length())`, and the EGC count?
 
-**Đáp án:** `2` UTF-16 units, `1` code point, `1` grapheme cluster.
+**Answer:** `2` UTF-16 units, `1` code point, `1` grapheme cluster.
 
-**Bài 2.** `"e\u0301"` có hai code points. Có nên cắt với `substring(0, 1)` để lấy “một ký tự hiển thị” không?
+**Exercise 2.** `"e\u0301"` has two code points. Should you slice with `substring(0, 1)` to get "one visible character"?
 
-**Đáp án:** Không. Kết quả chỉ là `e`, mất dấu acute. Hãy cắt theo ranh giới EGC.
+**Answer:** No. The result is only `e`, losing the acute accent. Slice at EGC boundaries.
 
-**Bài 3.** Tại sao `codePointCount()` không phù hợp làm giới hạn “10 ký tự nhìn thấy” trong mọi trường hợp?
+**Exercise 3.** Why is `codePointCount()` not suitable as a "10 visible characters" limit in all cases?
 
-**Đáp án:** Một EGC có thể có nhiều code points: dấu tổ hợp, emoji ZWJ và cờ. Đếm code points có thể từ chối dữ liệu trông chỉ gồm vài ký tự.
+**Answer:** One EGC can contain many code points: combining marks, ZWJ emoji, and flags. Counting code points may reject input that appears to have only a few characters.
 
-**Bài 4.** Với `"A\r\nB"`, số code points là `4`. Vì sao số EGC là `3`?
+**Exercise 4.** For `"A\r\nB"`, the number of code points is `4`. Why is the number of EGCs `3`?
 
-**Đáp án:** Unicode coi CR + LF liền nhau là một cluster theo quy tắc ranh giới (GB3). Hai chữ `A`, `B` tạo hai clusters còn lại.
+**Answer:** Unicode treats adjacent CR + LF as a single cluster under boundary rule GB3. The two letters `A` and `B` form the remaining two clusters.
 
-**Bài 5.** Khi hỗ trợ Java 17 và cần duyệt đầy đủ emoji gia đình theo EGC, nên dùng `BreakIterator.getCharacterInstance()` mặc định không?
+**Exercise 5.** When supporting Java 17 and needing to iterate a family emoji fully as an EGC, should you use the default `BreakIterator.getCharacterInstance()`?
 
-**Đáp án:** Không nên giả định nó có hành vi EGC hiện đại. Sử dụng `Pattern.compile("\\X")` hoặc một bộ phân đoạn chuyên dụng có phiên bản Unicode rõ ràng; nếu chọn default `BreakIterator` với bảo đảm EGC, sử dụng JDK 20+.
+**Answer:** You should not assume it has modern EGC behavior. Use `Pattern.compile("\\X")` or a dedicated segmenter with an explicit Unicode version; if you choose the default `BreakIterator` with EGC guarantees, use JDK 20+.
 
-**Bài 6.** Vì sao `"é"` dựng sẵn và `"e\u0301"` có thể là cùng một grapheme nhưng `equals()` trả về `false`?
+**Exercise 6.** Why can precomposed `"é"` and `"e\u0301"` be the same grapheme while `equals()` returns `false`?
 
-**Đáp án:** Grapheme segmentation xác định ranh giới cụm ký tự; `equals()` so sánh đơn vị mã của chuỗi. Hai biểu diễn code point khác nhau. Chỉ chuẩn hóa NFC khi đặc tả dữ liệu cho phép so sánh canonical equivalent.
+**Answer:** Grapheme segmentation determines cluster boundaries; `equals()` compares the string's code units. The two code point representations differ. Only normalize to NFC when the data specification permits canonical-equivalence comparison.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **UTF-16 code unit (`char`):** Đơn vị mà `String.length()` và các chỉ số `substring()` dùng.
-- **Unicode code point (`int`):** Mã Unicode của một ký tự, có thể cần **hai** code units trong UTF-16.
-- **Extended grapheme cluster:** Cụm code points theo UAX #29, gần với đơn vị tương tác của người dùng nhưng **không đồng nghĩa glyph hay pixel width**.
-- **Java 17+:** Dùng `Pattern.compile("\\X")` để duyệt EGC; `codePoints()` để duyệt code points.
-- **JDK 20+:** Default `BreakIterator.getCharacterInstance()` tuân theo EGC; nhớ rằng chỉ số biên trả về vẫn là **UTF-16**.
-- **Không cắt chuỗi theo một `n` mơ hồ:** Xác định đơn vị rồi chọn API phù hợp. Đừng cắt giữa surrogate pair hoặc trong grapheme cluster.
+- **UTF-16 code unit (`char`):** The unit used by `String.length()` and `substring()` indices.
+- **Unicode code point (`int`):** The Unicode code of a character, which may require **two** code units in UTF-16.
+- **Extended grapheme cluster:** A group of code points per UAX #29, close to a user interaction unit, though **not synonymous with glyph or pixel width**.
+- **Java 17+:** Use `Pattern.compile("\\X")` to iterate EGCs; use `codePoints()` to iterate code points.
+- **JDK 20+:** The default `BreakIterator.getCharacterInstance()` conforms to EGC; remember that the returned boundary indices are still **UTF-16**.
+- **Do not slice strings by an ambiguous `n`:** Define the unit first, then pick the matching API. Never slice inside a surrogate pair or inside a grapheme cluster.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
 - [Java SE 26 — `String` API: length, codePointAt, codePointCount, codePoints, offsetByCodePoints](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html)
-- [Java SE 25 — `Pattern` API: `\X` và `\b{g}`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html)
+- [Java SE 25 — `Pattern` API: `\X` and `\b{g}`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html)
 - [Java SE 24 — `BreakIterator` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/text/BreakIterator.html)
 - [Oracle — JDK 20 Release Notes: Grapheme Support in BreakIterator, JDK-8291660](https://www.oracle.com/java/technologies/javase/20-relnote-issues.html)
 - [Unicode Standard Annex #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/)

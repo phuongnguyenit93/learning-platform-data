@@ -1,45 +1,45 @@
-# Quản lý vòng đời kênh, vùng ánh xạ và giới hạn tài nguyên khi ánh xạ NVM trong Java
+# Managing Channel Lifecycles, Mapped Regions, and Resource Limits in Java NVM Mapping
 
-## 1. Vì sao phải quản lý vòng đời của vùng ánh xạ?
+## 1. Why manage the lifecycle of mapped regions?
 
-**Memory-mapped file** cho phép Java truy cập một vùng tệp như một vùng nhớ thay vì thực hiện từng lần đọc/ghi qua `FileChannel.read/write`. Đây là cơ chế nền tảng của Java NIO và cũng được dùng trong bài toán **NVM (non-volatile memory)** khi hệ điều hành, hệ thống tệp và thiết bị hỗ trợ ánh xạ phù hợp.
+**Memory-mapped files** let Java access a file region like memory instead of performing individual `FileChannel.read/write` calls. This is a foundational Java NIO mechanism and is also used for **NVM (non-volatile memory)** when the OS, filesystem, and device support appropriate mappings.
 
-Khi dùng ánh xạ bộ nhớ, lập trình viên cần phân biệt ít nhất ba tài nguyên:
+When using memory mapping, developers must distinguish at least three resources:
 
-1. **Kênh tệp (`FileChannel`):** đại diện cho một kênh I/O; có thể đóng bằng `close()` và nên đặt trong `try-with-resources`.
-2. **Vùng ánh xạ (mapped region):** một vùng địa chỉ bộ nhớ ảo liên kết với vùng của file. Nó có thể tiếp tục tồn tại **sau khi kênh được đóng**.
-3. **Dữ liệu lưu trữ và vòng đời bền vững:** những thay đổi trên mapping có thể cần `force()`; đóng channel hoặc giải phóng mapping không phải thay thế tự động cho quy trình đảm bảo dữ liệu đã được ghi xuống thiết bị.
+1. **File channel (`FileChannel`):** represents an I/O channel; can be closed via `close()` and should be placed in `try-with-resources`.
+2. **Mapped region:** a virtual address range bound to a file region. It can continue existing **after the channel is closed**.
+3. **Stored data and persistence lifecycle:** edits in the mapping may need `force()`; closing the channel or freeing the mapping is not an automatic substitute for ensuring data has been written to the device.
 
-Từ Java 22, có thêm cách quản lý rõ ràng thông qua **`MemorySegment` và `Arena`**, cho phép tạo mapped segment với vòng đời gắn với một arena có thể đóng. Đây là hướng hiện đại cho ứng dụng mới cần kiểm soát unmap chính xác; `MappedByteBuffer` vẫn là API chuẩn, được hỗ trợ và rất phù hợp khi phải chạy trên Java 17/21.
+Since Java 22, explicit management is also available through **`MemorySegment` and `Arena`**, allowing mapped segments whose lifetime is tied to a closeable arena. This is the modern approach for new applications needing exact unmap control; `MappedByteBuffer` remains standard, supported, and well suited when targeting Java 17/21.
 
-**Kết luận cần nhớ:** `channel.close()` **không tương đương** với “mapping đã được unmap”; `mapped.force()` **không tương đương** với “mapping đã được giải phóng”; `arena.close()` **không nên được xem là lời gọi flush dữ liệu thay cho `force()`**.
+**Takeaway to remember:** `channel.close()` **is not equivalent to** "the mapping was unmapped"; `mapped.force()` **is not equivalent to** "the mapping was freed"; `arena.close()` **should not be treated as a data-flush call replacing `force()`**.
 
-## 2. Bối cảnh NVM của Java 14 và những API còn phù hợp hiện nay
+## 2. Java 14 NVM context and currently applicable APIs
 
-### 2.1. MappedByteBuffer: cơ chế ánh xạ chuẩn
+### 2.1. MappedByteBuffer: standard mapping mechanism
 
-Java có thể tạo một vùng ánh xạ bằng:
+Java can create a mapped region with:
 
 ~~~java
 MappedByteBuffer buffer = channel.map(
         FileChannel.MapMode.READ_WRITE, offset, length);
 ~~~
 
-Overload `FileChannel.map(MapMode, long, long)` trả về `MappedByteBuffer`, thuộc API `java.nio` có từ lâu và **vẫn được hỗ trợ trong Java 17, 21, 25/26**.
+The `FileChannel.map(MapMode, long, long)` overload returns `MappedByteBuffer`, part of `java.nio` for a long time and **still supported in Java 17, 21, 25/26**.
 
-Các chế độ cơ bản:
+Basic modes:
 
-| Chế độ | Quyền truy cập | Tác động lên file |
+| Mode | Access permissions | Effect on file |
 | --- | --- | --- |
-| `READ_ONLY` | Chỉ đọc | Không cho ghi qua vùng ánh xạ |
-| `READ_WRITE` | Đọc/ghi | Các thay đổi có thể lan tới file; dùng `force()` khi cần flush |
-| `PRIVATE` | Copy-on-write | Các thay đổi riêng không được lan ngược về file |
+| `READ_ONLY` | Read-only | Disallows writing via the mapped region |
+| `READ_WRITE` | Read/write | Changes can propagate to the file; use `force()` when flushing is needed |
+| `PRIVATE` | Copy-on-write | Private changes are not propagated back to the file |
 
-Muốn ánh xạ kiểu `READ_WRITE` hoặc `PRIVATE`, kênh thường cần được mở với **cả quyền đọc lẫn ghi**. Muốn `READ_ONLY`, kênh cần quyền đọc.
+To map `READ_WRITE` or `PRIVATE`, the channel generally must be opened with **both read and write permissions**. For `READ_ONLY`, the channel needs read permission.
 
-### 2.2. Tính năng NVM mở rộng từ Java 14
+### 2.2. Extended NVM feature since Java 14
 
-JEP 352 (*Non-Volatile Mapped Byte Buffers*) giới thiệu module `jdk.nio.mapmode` với `ExtendedMapMode`:
+JEP 352 (*Non-Volatile Mapped Byte Buffers*) introduced module `jdk.nio.mapmode` with `ExtendedMapMode`:
 
 ~~~java
 import jdk.nio.mapmode.ExtendedMapMode;
@@ -48,20 +48,20 @@ MappedByteBuffer mapped = channel.map(
         ExtendedMapMode.READ_WRITE_SYNC, offset, length);
 ~~~
 
-Đây là **mảnh code cho môi trường NVM có hỗ trợ**, không phải ví dụ chạy được trên mọi máy. Các map modes mở rộng:
+This is a **snippet for supporting NVM environments**, not an example runnable on every machine. Extended map modes:
 
-- `READ_ONLY_SYNC`: ánh xạ chỉ đọc dành cho file trên non-volatile RAM.
-- `READ_WRITE_SYNC`: ánh xạ đọc/ghi dành cho NVM; `force()` có thể dùng cơ chế cache-line writeback theo triển khai và nền tảng.
+- `READ_ONLY_SYNC`: read-only mapping for files on non-volatile RAM.
+- `READ_WRITE_SYNC`: read/write mapping for NVM; `force()` can use cache-line writeback depending on implementation and platform.
 
-Theo tài liệu Oracle cho JDK hiện đại, các mode này là **JDK-specific**, được định nghĩa trong module `jdk.nio.mapmode`. Trên Linux, cơ chế có thể dùng `MAP_SYNC` và `MAP_SHARED_VALIDATE`. Nó **đòi hỏi filesystem/mount/thiết bị/NVM support phù hợp**; truyền `READ_WRITE_SYNC` vào file tạm trên SSD thông thường hoặc Windows rồi mong luôn thành công là không đúng.
+Per Oracle documentation for modern JDKs, these modes are **JDK-specific**, defined in module `jdk.nio.mapmode`. On Linux, the mechanism may use `MAP_SYNC` and `MAP_SHARED_VALIDATE`. It **requires compatible filesystem/mount/device/NVM support**; passing `READ_WRITE_SYNC` on a temp file over a regular SSD or Windows expecting universal success is incorrect.
 
-Khi mode không được hỗ trợ, `FileChannel.map` có thể ném `UnsupportedOperationException`. Không mặc định âm thầm đổi từ `READ_WRITE_SYNC` sang `READ_WRITE` trong phần dữ liệu cần bảo đảm đúng cơ chế bền vững của NVM; cần chính sách fallback được đánh giá rõ.
+When unsupported, `FileChannel.map` may throw `UnsupportedOperationException`. Never silently switch from `READ_WRITE_SYNC` to `READ_WRITE` by default for data requiring NVM persistence guarantees; an explicitly evaluated fallback policy is needed.
 
-**Ví dụ chạy độc lập trong bài sử dụng `READ_WRITE` chuẩn** để không yêu cầu thiết bị NVM. Mục tiêu là học **vòng đời và giới hạn tài nguyên**; trên hệ thống NVM thật, cùng các nguyên tắc sở hữu/lifetime vẫn cần được áp dụng.
+**The standalone runnable examples in this lesson use standard `READ_WRITE`** so no NVM hardware is required. The goal is learning **lifecycle and resource limits**; on real NVM systems, the same ownership/lifetime rules still apply.
 
-### 2.3. API MemorySegment hiện đại từ Java 22
+### 2.3. Modern MemorySegment API since Java 22
 
-Từ **Java 22 (JEP 454)**, Foreign Function & Memory API trở thành tính năng chính thức. `FileChannel` có overload:
+Since **Java 22 (JEP 454)**, the Foreign Function & Memory API is final. `FileChannel` has the overload:
 
 ~~~java
 MemorySegment mapped = channel.map(
@@ -69,71 +69,71 @@ MemorySegment mapped = channel.map(
         offset, length, arena);
 ~~~
 
-Trong đó `arena` là `java.lang.foreign.Arena`. **Lifetime của mapped segment được kiểm soát bởi arena**: đóng một closeable arena thành công sẽ làm segment không còn truy cập hợp lệ và unmap vùng bộ nhớ.
+Here `arena` is `java.lang.foreign.Arena`. **The mapped segment's lifetime is controlled by the arena**: closing a closeable arena invalidates further access to the segment and unmaps the memory region.
 
-Hai hướng API hiện được hỗ trợ:
+Two currently supported API directions:
 
-| API | JDK phù hợp | Vòng đời |
+| API | Suitable JDK | Lifecycle |
 | --- | --- | --- |
-| `FileChannel.map(mode, offset, size)` → `MappedByteBuffer` | Java 17+ và các bản hiện đại | Mapping còn hợp lệ cho tới khi buffer được GC; không có `close()` công khai trên buffer |
-| `FileChannel.map(mode, offset, size, arena)` → `MemorySegment` | **Java 22+** | Mapping bị unmap khi closeable arena được đóng |
-| `ExtendedMapMode.READ_WRITE_SYNC` | JDK có module `jdk.nio.mapmode` và platform hỗ trợ | Chế độ NVM cụ thể; **không tự giải quyết vòng đời** |
+| `FileChannel.map(mode, offset, size)` → `MappedByteBuffer` | Java 17+ and modern releases | Mapping remains valid until the buffer is GC'd; no public `close()` on buffer |
+| `FileChannel.map(mode, offset, size, arena)` → `MemorySegment` | **Java 22+** | Mapping is unmapped when the closeable arena is closed |
+| `ExtendedMapMode.READ_WRITE_SYNC` | JDK with `jdk.nio.mapmode` and platform support | Specific NVM mode; **does not solve lifecycle by itself** |
 
-Không sao chép code `java.lang.foreign.Arena` sang bản build target Java 17/21 rồi kỳ vọng biên dịch được: API chính thức của overload dùng arena có **`Since: 22`**. Không cần dùng API incubator/preview cũ cho ứng dụng mới chạy Java 22+.
+Do not copy `java.lang.foreign.Arena` code into a build targeting Java 17/21 expecting it to compile: the official arena-based overload carries **`Since: 22`**. Old incubator/preview APIs are unnecessary for new applications running Java 22+.
 
-## 3. Sơ đồ vòng đời chính xác
+## 3. Accurate lifecycle diagram
 
 ~~~text
-Mở FileChannel
+Open FileChannel
     |
     +-- map(mode, offset, length) --> MappedByteBuffer
     |       |
-    |       +-- Đọc/ghi qua mapped bytes
-    |       +-- force() nếu cần flush dữ liệu
+    |       +-- Read/write mapped bytes
+    |       +-- force() if data flush needed
     |       |
-    |       +-- Đóng FileChannel KHÔNG hủy mapping
-    |       +-- Mapping tồn tại tới khi buffer được GC
-    |           (không được lập lịch theo ý muốn)
+    |       +-- Closing FileChannel DOES NOT destroy mapping
+    |       +-- Mapping persists until buffer is GC'd
+    |           (not deterministically scheduled)
     |
     +-- map(mode, offset, length, arena) --> MemorySegment
             |
-            +-- Đọc/ghi khi arena còn sống
-            +-- force() nếu cần flush dữ liệu
-            +-- Đóng FileChannel KHÔNG hủy mapping
+            +-- Read/write while arena is alive
+            +-- force() if data flush needed
+            +-- Closing FileChannel DOES NOT destroy mapping
             |
-            +-- Đóng closeable Arena -> unmap segment
-            +-- Truy cập segment sau đó -> IllegalStateException
+            +-- Close closeable Arena -> unmaps segment
+            +-- Accessing segment afterward -> IllegalStateException
 ~~~
 
-Đây là sơ đồ **quan hệ tài nguyên**, không có nghĩa JVM luôn thực hiện flush đúng thứ tự vật lý như các mũi tên. Việc ghi dữ liệu bền vững còn phụ thuộc chế độ map, filesystem, thiết bị và lời gọi `force`.
+This diagram illustrates **resource relationships**, not that the JVM always flushes physically in arrow order. Durable data writes still depend on map mode, filesystem, device, and `force` calls.
 
-### Lớp FileChannel
+### FileChannel layer
 
-`FileChannel` triển khai `AutoCloseable`, nên:
+`FileChannel` implements `AutoCloseable`, so:
 
 ~~~java
 try (FileChannel channel = FileChannel.open(
         path, StandardOpenOption.READ,
         StandardOpenOption.WRITE)) {
-    // Tạo và sử dụng mapping.
+    // Create and use mapping.
 }
 ~~~
 
-Đây là **mảnh code**, cần khai báo `Path path`/imports. Khi thoát block, channel được đóng kể cả khi có exception. Việc này giải phóng resource của **kênh** nhưng **không hủy vùng memory mapping đã tạo**.
+This is a **code snippet** requiring `Path path`/imports. Upon leaving the block, the channel closes even if an exception occurs. This releases the **channel** resource yet **does not destroy the created memory mapping**.
 
-### Lớp vùng ánh xạ
+### Mapped region layer
 
-Theo `FileChannel.map`, **một mapping đã tạo không phụ thuộc vào FileChannel dùng để tạo nó**. Vì thế không nên coi biến `MappedByteBuffer` là invalid chỉ vì channel đã close; nhưng cũng không được quên mapping đang giữ tài nguyên OS.
+According to `FileChannel.map`, **once created, a mapping does not depend on the FileChannel used to create it**. Therefore, do not treat a `MappedByteBuffer` variable as invalid simply because the channel closed; equally, do not forget the mapping still holds OS resources.
 
-### Lớp dữ liệu bền vững
+### Durable data layer
 
-Với `READ_WRITE`, viết bytes vào mapping rồi gọi `mapped.force()` (hoặc `MemorySegment.force()`) khi cần đẩy thay đổi ra thiết bị. Đừng tự thay bằng `channel.force(true)` rồi cho rằng mọi sửa đổi qua mapping đều được bảo đảm: Javadoc `FileChannel.force` chỉ cam kết cho các thay đổi qua những API kênh tương ứng, **có thể không cam kết cho sửa đổi qua mapped buffer**.
+With `READ_WRITE`, write bytes to the mapping and call `mapped.force()` (or `MemorySegment.force()`) when pushing changes to the device. Never swap in `channel.force(true)` assuming all mapping edits are guaranteed: `FileChannel.force` Javadoc only commits for changes made through corresponding channel APIs, **and may not commit modifications made via a mapped buffer**.
 
-## 4. Java 17+: MappedByteBuffer sau khi đóng channel
+## 4. Java 17+: MappedByteBuffer after closing the channel
 
-Đây là chương trình **chạy độc lập**, đã được biên dịch/chạy bằng JDK 24 với `--release 17`, thể hiện sự tách biệt của channel và vùng ánh xạ.
+This is a **standalone runnable** program compiled/executed on JDK 24 with `--release 17`, showing the separation between channel and mapped region.
 
-Tạo file **`MappedBufferLifecycleDemo.java`**:
+Create file **`MappedBufferLifecycleDemo.java`**:
 
 ~~~java
 import java.nio.ByteOrder;
@@ -147,7 +147,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public class MappedBufferLifecycleDemo {
     public static void main(String[] args) throws Exception {
         Path path = Files.createTempFile("mapping-17-", ".bin");
-        path.toFile().deleteOnExit(); // Chỉ dọn khi JVM thoát, best effort.
+        path.toFile().deleteOnExit(); // Best-effort cleanup only on JVM exit.
         Files.write(path, new byte[8]);
 
         MappedByteBuffer mapped;
@@ -179,14 +179,14 @@ public class MappedBufferLifecycleDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng Java 17+:
+Compile and run with Java 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 MappedBufferLifecycleDemo.java
 java MappedBufferLifecycleDemo
 ~~~
 
-**Đầu ra đã kiểm chứng trên OpenJDK 24:**
+**Verified output on OpenJDK 24:**
 
 ~~~text
 channel-inside=true
@@ -196,58 +196,58 @@ file-prefix=01020304
 mapping-capacity=8
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `Files.write(path, new byte[8])` tạo file thử gồm 8 byte 0, tránh truy cập một vùng không có backing data hoặc tùy thuộc hành vi mở rộng file của từng OS.
-2. `FileChannel.open(path, READ, WRITE)` có đủ quyền cho `MapMode.READ_WRITE`.
-3. `map(...,0,8)` trả về buffer có capacity 8. `putInt(0, 0x01020304)` ghi 4 byte theo `BIG_ENDIAN`.
-4. `mapped.force()` yêu cầu flush thay đổi của mapping về file. Sau đó `channel.close()` tự động qua try-with-resources.
-5. `channel.isOpen()` bằng false sau block, nhưng **`mapped.getInt(0)` vẫn dùng được** và cho `0x01020304`. Đây chính là bằng chứng channel và mapping có lifetime tách nhau.
-6. Đọc lại bốn byte đầu của tệp cho `01 02 03 04`; capacity vẫn là 8.
-7. `deleteOnExit()` dùng trong lab vì Java 17 không có API `MappedByteBuffer.close()` công khai để unmap đúng thời điểm. Việc xóa file khi mapping vẫn còn sống **khác nhau giữa OS**, nhất là Windows; không dùng mẫu này để khẳng định tệp tạm luôn được xóa ngay.
+1. `Files.write(path, new byte[8])` creates an 8-byte zeroed test file, avoiding accessing unbacked regions or depending on per-OS file-extension behavior.
+2. `FileChannel.open(path, READ, WRITE)` has sufficient permissions for `MapMode.READ_WRITE`.
+3. `map(...,0,8)` returns a buffer of capacity 8. `putInt(0, 0x01020304)` writes 4 bytes in `BIG_ENDIAN`.
+4. `mapped.force()` requests flushing mapping changes to the file. Then `channel.close()` runs automatically via try-with-resources.
+5. `channel.isOpen()` is false after the block, yet **`mapped.getInt(0)` still works** and returns `0x01020304`. This proves channel and mapping have separate lifetimes.
+6. Re-reading the first four bytes of the file yields `01 02 03 04`; capacity remains 8.
+7. `deleteOnExit()` is used in the lab because Java 17 lacks a public `MappedByteBuffer.close()` API to unmap deterministically. Deleting a file while a mapping lives **varies across OSes**, especially Windows; do not use this pattern to assert temp files always delete immediately.
 
-**Lưu ý bảo toàn tài nguyên:** ví dụ Java 17 trên minh họa cơ chế, **không cung cấp cách unmap xác định thời điểm**. Nếu cần tạo hàng nghìn mapping ngắn hạn rồi xóa file ngay trong một process, `MappedByteBuffer` không phải lựa chọn thuận tiện nhất. Từ Java 22+, dùng arena-scoped memory mapping sẽ dễ quản lý lifetime hơn.
+**Resource conservation note:** the Java 17 example above illustrates the mechanism, **without providing deterministic unmap timing**. If you need to create thousands of short-lived mappings and immediately delete files within one process, `MappedByteBuffer` is not the most convenient option. From Java 22+, arena-scoped memory mapping simplifies lifetime management.
 
-## 5. Vì sao MappedByteBuffer không có close()?
+## 5. Why does MappedByteBuffer lack close()?
 
-`MappedByteBuffer` là một dạng `ByteBuffer` direct, không triển khai `AutoCloseable`. Mapping của nó tiếp tục hợp lệ đến khi buffer được garbage collected. Nghĩa là:
+`MappedByteBuffer` is a direct `ByteBuffer` and does not implement `AutoCloseable`. Its mapping remains valid until the buffer is garbage collected. This means:
 
-- **Không thể dựa vào `try (MappedByteBuffer mapped = ...)`**: không có contract close phù hợp.
-- **Không nên gọi `System.gc()` để “unmap ngay”**. GC có thể không chạy, có thể bị vô hiệu hóa và không cung cấp thời điểm xác định để release OS mapping.
-- **Không nên dùng reflection, `sun.misc.Unsafe.invokeCleaner` hay API nội bộ để ép unmap** trong code mới. Những kỹ thuật này không phải hợp đồng Java SE, có nguy cơ tương thích, phân quyền và truy cập bộ nhớ sai.
-- **Không giữ mapping trong cache vô hạn** nếu không có ngân sách tài nguyên. Việc giữ một `MappedByteBuffer` còn tham chiếu có thể kéo dài sự tồn tại của vùng memory-mapped.
-- Các **slice/duplicate/view** chia sẻ dữ liệu backing và có thể khiến vùng mapping tiếp tục cần được giữ. Không được dùng chúng sau khi một cơ chế unmap ngoài hợp đồng đã ép giải phóng vùng bộ nhớ.
-- **Không coi đối tượng buffer là file descriptor**. Đóng FileChannel giải phóng channel; vùng mapping là resource khác, có thể giữ file backing và vùng địa chỉ ảo.
+- **You cannot rely on `try (MappedByteBuffer mapped = ...)`**: there is no close contract.
+- **Do not call `System.gc()` to "unmap immediately."** GC may not run, may be disabled, and gives no deterministic timing to release OS mappings.
+- **Do not use reflection, `sun.misc.Unsafe.invokeCleaner`, or internal APIs to force unmapping** in new code. Such techniques are not Java SE contracts and pose compatibility, permission, and invalid-memory-access risks.
+- **Do not cache mappings indefinitely** without resource budgets. Retaining a reference to a `MappedByteBuffer` keeps the memory-mapped region alive.
+- **Slices/duplicates/views** share backing data and can keep the mapped region alive. They must never be used after an out-of-contract unmap hack forcefully frees the memory region.
+- **Do not confuse a buffer object with a file descriptor.** Closing FileChannel frees the channel; the mapped region is a separate resource that can retain the backing file and virtual address space.
 
-Nếu cần kiểm soát chính xác thời điểm file được unmap, hãy chọn `MemorySegment + Arena` khi dùng Java 22+, hoặc đổi thiết kế đọc/ghi khi ứng dụng phải chạy trên Java 17/21.
+If exact control over when a file is unmapped is required, choose `MemorySegment + Arena` on Java 22+, or alter your read/write design when constrained to Java 17/21.
 
-## 6. Java 22+: quản lý vùng ánh xạ bằng Arena
+## 6. Java 22+: managing mapped regions with Arena
 
-Từ Java 22, dùng overload `FileChannel.map(MapMode, offset, size, Arena)`. Arena có thể được đóng rõ ràng, giúp **unmap mapping khi ra khỏi scope**.
+Since Java 22, use the `FileChannel.map(MapMode, offset, size, Arena)` overload. An Arena can be closed explicitly, **unmapping the mapping upon exiting scope**.
 
-Các dạng arena phổ biến:
+Common arena types:
 
-| Arena | Có đóng chủ động được? | Thread access | Khi nên dùng |
+| Arena | Explicitly closeable? | Thread access | When to use |
 | --- | --- | --- | --- |
-| `Arena.ofConfined()` | Có | Chỉ owner thread | Xử lý một mapping trong một luồng |
-| `Arena.ofShared()` | Có | Nhiều threads | Nhiều worker cần truy cập cùng vùng, có shutdown coordination |
-| `Arena.ofAuto()` | Không đóng chủ động | Nhiều threads | Lifetime do GC quản lý; không phù hợp nếu cần unmap đúng thời điểm |
-| `Arena.global()` | Không đóng | Nhiều threads | Vòng đời gắn với JVM, thường không phù hợp với mapping tạm |
+| `Arena.ofConfined()` | Yes | Owner thread only | Handling a mapping in a single thread |
+| `Arena.ofShared()` | Yes | Multiple threads | Multiple workers accessing the same region, with shutdown coordination |
+| `Arena.ofAuto()` | Not explicitly closeable | Multiple threads | GC-managed lifetime; unsuitable if timely unmapping is needed |
+| `Arena.global()` | Non-closeable | Multiple threads | Process-wide lifetime; usually unsuitable for temporary mappings |
 
-**Ưu tiên `try (Arena arena = Arena.ofConfined())`** khi một thread sở hữu vòng đời mapping. Khi thoát try, arena đóng; truy cập segment sau đó không còn hợp lệ.
+**Prefer `try (Arena arena = Arena.ofConfined())`** when a single thread owns the mapping's lifecycle. Exiting the try closes the arena; subsequent access to the segment becomes invalid.
 
-Nếu dùng `Arena.ofShared()`, phải ngừng hoặc đồng bộ các worker trước khi close. Một số truy cập đang hoạt động có thể khiến việc đóng arena cần đợi hoặc thất bại theo quy tắc concurrency. Không đóng từ một thread bất kỳ giữa lúc thread khác đang đọc/ghi.
+If using `Arena.ofShared()`, stop or synchronize workers before closing. Active concurrent accesses may force arena closure to wait or fail per concurrency rules. Do not close from an arbitrary thread while other threads are actively reading/writing.
 
-## 7. Chương trình Java 22+ hoàn chỉnh: close channel, close arena, rồi xóa file
+## 7. Complete Java 22+ program: close channel, close arena, then delete file
 
-Mã sau đã được **biên dịch với `javac --release 22` và chạy trên OpenJDK 24**, không cần preview flag. Nó chứng minh:
+The code below was **compiled with `javac --release 22` and run on OpenJDK 24**, needing no preview flags. It proves:
 
-- Mapping vẫn dùng được sau khi channel đã đóng, nếu arena còn sống.
-- `segment.force()` flush thay đổi từ mapping.
-- Sau khi arena đóng, segment không còn truy cập được và một lần thử `get` ném `IllegalStateException`.
-- Sau khi arena đóng, file tạm có thể được dọn bằng `Files.deleteIfExists` trong môi trường đã kiểm thử.
+- The mapping stays usable after the channel closes, as long as the arena remains alive.
+- `segment.force()` flushes changes from the mapping.
+- After closing the arena, the segment becomes inaccessible and an attempted `get` throws `IllegalStateException`.
+- After closing the arena, the temp file can be cleaned up with `Files.deleteIfExists` in the tested environment.
 
-Tạo file **`ArenaMappingLifecycleDemo.java`**:
+Create file **`ArenaMappingLifecycleDemo.java`**:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -276,7 +276,7 @@ public class ArenaMappingLifecycleDemo {
                         FileChannel.MapMode.READ_WRITE, 0, 8, arena);
                 }
 
-                // FileChannel đã đóng nhưng arena vẫn còn sống.
+                // FileChannel is closed while arena remains alive.
                 segment.set(layout, 0, 0x01020304);
                 segment.force();
                 System.out.println("segment-inside="
@@ -304,14 +304,14 @@ public class ArenaMappingLifecycleDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run command:
 
 ~~~bash
 javac --release 22 -encoding UTF-8 ArenaMappingLifecycleDemo.java
 java ArenaMappingLifecycleDemo
 ~~~
 
-**Đầu ra đã kiểm chứng trên OpenJDK 24:**
+**Verified output on OpenJDK 24:**
 
 ~~~text
 segment-inside=01020304
@@ -319,84 +319,84 @@ segment-after-arena-close-inaccessible=true
 file-prefix=01020304
 ~~~
 
-**Các điểm quan trọng:**
+**Key points:**
 
-- `FileChannel.map(..., arena)` là API có từ Java 22. Chạy file class target 22 trên JVM Java 17 sẽ không tương thích.
-- `FileChannel` được đóng ở cuối try bên trong. `segment.set(...)` diễn ra **sau khi channel đã đóng** nhưng **trước khi arena đóng**, nên mapping vẫn hoạt động.
-- `ValueLayout.JAVA_INT_UNALIGNED.withOrder(BIG_ENDIAN)` đảm bảo cùng cách mã hóa bốn byte bất kể native endianness của máy.
-- `segment.force()` được gọi **khi segment còn hợp lệ**. Không gọi `force()` sau khi arena đóng.
-- `Arena.ofConfined()` giữ lifetime trong thread hiện tại; sau `arena.close()`, truy cập segment bị chặn bằng `IllegalStateException`.
-- Khác cách dùng buffer dựa vào GC, arena cho phép giải phóng mapping ở **thời điểm xác định**, rất hữu ích khi tạo/xóa tệp tạm hoặc lặp lại nhiều mappings.
-- `Files.deleteIfExists` là cleanup thật. Nó vẫn có thể thất bại bởi quyền, antivirus, tiến trình khác giữ tệp hoặc lý do filesystem; ví dụ này không khẳng định mọi OS đều xóa thành công trong mọi tình huống.
-- Ví dụ kiểm chứng **lifecycle**, không phải thử nghiệm trên NVM/DAX. Nếu chạy trên non-volatile memory, người vận hành vẫn phải chọn map mode phù hợp và kiểm thử đường ghi bền vững.
+- `FileChannel.map(..., arena)` is an API introduced in Java 22. Running class files targeting 22 on a Java 17 JVM is incompatible.
+- `FileChannel` closes at the end of the inner try. `segment.set(...)` executes **after the channel closed** yet **before the arena closed**, so the mapping still works.
+- `ValueLayout.JAVA_INT_UNALIGNED.withOrder(BIG_ENDIAN)` ensures identical 4-byte encoding regardless of the machine's native endianness.
+- `segment.force()` is called **while the segment is still valid**. Never call `force()` after closing the arena.
+- `Arena.ofConfined()` keeps the lifetime on the current thread; after `arena.close()`, segment access is blocked with `IllegalStateException`.
+- Unlike GC-reliant buffers, an arena releases the mapping at a **deterministic point**, which is very helpful when creating/deleting temp files or cycling through many mappings.
+- `Files.deleteIfExists` performs real cleanup. It can still fail due to permissions, antivirus, another process holding the file, or filesystem reasons; this example does not claim every OS deletes successfully in all cases.
+- This example verifies **lifecycle**, not an NVM/DAX test. When running on non-volatile memory, operators must still choose an appropriate map mode and test the durable write path.
 
-## 8. force(), close() và tính bền vững không hoán đổi được
+## 8. force(), close(), and durability are not interchangeable
 
-Đây là ba hành động độc lập:
+These are three independent actions:
 
-| Hành động | Tác dụng chính | Không nên suy ra |
+| Action | Primary effect | Do not infer |
 | --- | --- | --- |
-| `MappedByteBuffer.force()` | Yêu cầu ghi các thay đổi của mapped buffer ra storage | Không unmap mapping; không đóng FileChannel |
-| `MappedByteBuffer.force(index,length)` | Force một đoạn trong buffer | Không có nghĩa phần còn lại được flush; có thể ghi cả khối rộng hơn vì granularity OS |
-| `MemorySegment.force()` | Force các thay đổi của mapped segment | Không thay cho đóng Arena |
-| `FileChannel.force(metaData)` | Force các thay đổi qua channel API, tùy flag metadata | Không được đảm bảo flush mọi sửa đổi qua mapping |
-| `FileChannel.close()` | Đóng channel | Không tự unmap buffer/segment |
-| `Arena.close()` (closeable arena) | Vô hiệu scope, unmap mapping gắn với arena | Không coi là bước flush thay cho explicit force |
-| `Files.deleteIfExists(path)` | Yêu cầu xóa file | Có thể thất bại nếu file còn được ánh xạ hoặc bị giữ bởi OS/process khác |
+| `MappedByteBuffer.force()` | Requests writing mapped buffer changes to storage | Does not unmap the mapping; does not close FileChannel |
+| `MappedByteBuffer.force(index,length)` | Forces a slice of the buffer | Does not mean the rest is flushed; may write a wider block due to OS granularity |
+| `MemorySegment.force()` | Forces mapped segment changes | Does not substitute for closing Arena |
+| `FileChannel.force(metaData)` | Forces changes made via channel API, depending on metadata flag | Not guaranteed to flush all edits made through mapping |
+| `FileChannel.close()` | Closes channel | Does not automatically unmap buffer/segment |
+| `Arena.close()` (closeable arena) | Invalidates scope, unmaps arena-bound mappings | Do not treat as a flush step replacing explicit force |
+| `Files.deleteIfExists(path)` | Requests file deletion | May fail if file is still mapped or held by OS/another process |
 
-Tài liệu `MappedByteBuffer.force` bảo đảm đối với **file nằm trên thiết bị lưu trữ local** rằng các thay đổi của vùng buffer được force theo phạm vi mô tả; trên **non-local device** không có cùng bảo đảm đó. `force` có thể gây I/O và ném lỗi; ứng dụng cần xử lý.
+`MappedByteBuffer.force` documentation guarantees for **files on local storage devices** that changes in the forced buffer region are written within the described scope; on **non-local devices** no identical guarantee exists. `force` can perform I/O and throw errors; applications must handle them.
 
-**Không coi `force()` là một transaction đa trường**: nếu ghi nhiều cấu trúc dữ liệu rồi bị mất điện giữa các bước, file có thể chứa trạng thái chỉ được cập nhật một phần. Với hệ thống NVM quan trọng, hãy thiết kế record format, checksum, version/sequence, commit marker hoặc journal phù hợp, kiểm tra thứ tự ghi và cơ chế khôi phục.
+**Never treat `force()` as a multi-field transaction**: if you write multiple data structures and power fails between steps, the file may hold a partially updated state. For critical NVM systems, design proper record formats, checksums, versions/sequences, commit markers, or journals, and test write ordering and recovery mechanisms.
 
-### Quy tắc chính xác cho force
+### Exact rules for force
 
-- Với mapping **`READ_WRITE`**, `mapped.force()` hoặc `segment.force()` là API phù hợp cho **nội dung thay đổi qua mapping**.
-- Với `READ_ONLY` và `PRIVATE`, force thường không có tác dụng ghi lại thay đổi về file gốc.
-- Với `ExtendedMapMode.READ_WRITE_SYNC` trên NVM được hỗ trợ, force có thể dùng cache-line writeback thay vì flush qua thiết bị file truyền thống, theo tài liệu `jdk.nio.mapmode`; **không** suy ra mọi hệ thống file trên SSD có cùng đảm bảo.
-- Khi thay đổi **kích thước hoặc metadata** qua kênh, xem thêm `FileChannel.force(true/false)` và hợp đồng durability của hệ thống file. Nó không thay thế lực flush cho các thay đổi mapped bytes.
-- Không bỏ qua `UncheckedIOException` từ `MappedByteBuffer.force()` khi hệ thống báo lỗi I/O.
+- With **`READ_WRITE`** mappings, `mapped.force()` or `segment.force()` is the right API for **contents changed through the mapping**.
+- With `READ_ONLY` and `PRIVATE`, force typically has no effect in writing changes back to the original file.
+- With `ExtendedMapMode.READ_WRITE_SYNC` on supported NVM, force can use cache-line writeback instead of traditional file-device flushing per `jdk.nio.mapmode` docs; **do not** assume every SSD filesystem offers the same guarantee.
+- When changing **size or metadata** through the channel, also consider `FileChannel.force(true/false)` and filesystem durability contracts. It does not replace flushing mapped-byte edits.
+- Never ignore `UncheckedIOException` from `MappedByteBuffer.force()` when the system reports an I/O error.
 
-## 9. Vùng địa chỉ ảo, bộ nhớ ngoài heap và tài nguyên OS
+## 9. Virtual address space, off-heap memory, and OS resources
 
-Một file mapping không đơn giản là mảng `byte[]` trên heap Java.
+A file mapping is not simply a `byte[]` on the Java heap.
 
-**Những tài nguyên có thể bị chiếm dụng:**
+**Resources that can be consumed:**
 
-1. **Virtual address space** dành cho vùng ánh xạ.
-2. **Page tables và VM mapping metadata** của OS; số lượng mappings lớn có thể tạo overhead quản lý.
-3. **Page cache / physical pages** khi các trang được truy cập hoặc `load()`.
-4. **Disk I/O / storage bandwidth** khi xảy ra page faults hoặc khi force/dump.
-5. **File-backed object/OS handles** theo cách hệ điều hành triển khai, kể cả sau khi FileChannel đã đóng.
-6. **Giới hạn kernel/process** như số lượng mappings, hạn mức memory address space, giới hạn file descriptors cho các channel đang mở.
-7. **Thời gian của GC hoặc Arena cleanup** tùy chiến lược lifecycle.
+1. **Virtual address space** reserved for mapped regions.
+2. **OS page tables and VM mapping metadata**; large numbers of mappings can incur management overhead.
+3. **Page cache / physical pages** as pages are touched or `load()` is called.
+4. **Disk I/O / storage bandwidth** during page faults or `force`/flushing.
+5. **File-backed objects/OS handles** per OS implementation, even after FileChannel is closed.
+6. **Kernel/process limits** such as maximum mapping count, address space quotas, and open file descriptor limits for active channels.
+7. **GC or Arena cleanup time** depending on lifecycle strategy.
 
-Đừng chỉ theo dõi **`Runtime.maxMemory()` hoặc `-Xmx`** rồi kết luận còn đủ không gian cho tất cả mappings. Nhiều mapping dùng **off-heap/virtual memory**, ảnh hưởng tới process RSS, page cache và giới hạn OS/container theo cách khác với Java heap.
+Do not inspect only **`Runtime.maxMemory()` or `-Xmx`** and conclude there is plenty of room for all mappings. Many mappings use **off-heap/virtual memory**, affecting process RSS, page cache, and OS/container limits differently from the Java heap.
 
-### `load()` và `isLoaded()` không bảo đảm pin toàn bộ dữ liệu
+### `load()` and `isLoaded()` do not guarantee pinning all data
 
-`MappedByteBuffer.load()` yêu cầu OS **cố gắng nạp các trang vào RAM**, có thể tạo page faults và I/O. `isLoaded()` chỉ là **hint** về khả năng các trang đang resident; không phải bảo đảm lâu dài.
+`MappedByteBuffer.load()` asks the OS to **attempt paging the region into RAM**, which can trigger page faults and I/O. `isLoaded()` is only a **hint** about pages likely being resident; it is not a lasting guarantee.
 
-`MemorySegment` mapped cũng có `load()`/`isLoaded()` tương ứng. Không gọi `load()` trên hàng chục GB dữ liệu theo thói quen: có thể gây memory pressure, I/O burst và ảnh hưởng các workload khác.
+Mapped `MemorySegment` has corresponding `load()`/`isLoaded()` methods. Do not call `load()` habitually across tens of GBs of data: it can cause memory pressure, I/O bursts, and degrade other workloads.
 
-**Giám sát tốt hơn:** RSS, virtual memory, page faults, tốc độ mapping/unmapping, disk I/O, p95/p99 latency, số lượng file/channels và thời gian shutdown/cleanup.
+**Better monitoring:** RSS, virtual memory, page faults, mapping/unmapping rate, disk I/O, p95/p99 latency, open file/channel counts, and shutdown/cleanup durations.
 
-## 10. Kích thước và giới hạn vùng ánh xạ
+## 10. Size and limits of mapped regions
 
-### 10.1. Giới hạn MappedByteBuffer: Integer.MAX_VALUE
+### 10.1. MappedByteBuffer limit: Integer.MAX_VALUE
 
-Overload trả về `MappedByteBuffer` nhận `long position` và `long size`, nhưng tài liệu quy định `size <= Integer.MAX_VALUE` vì `ByteBuffer` có capacity/position dạng `int`.
+The overload returning `MappedByteBuffer` takes `long position` and `long size`, yet the specification limits `size <= Integer.MAX_VALUE` because `ByteBuffer` uses `int` for capacity/position.
 
 ~~~java
-// Mảnh minh họa: đừng map một buffer lớn hơn int max.
+// Illustrative snippet: do not map a buffer larger than int max.
 long regionSize = 3L * 1024 * 1024 * 1024;
-// channel.map(MapMode.READ_ONLY, 0, regionSize); // Không hợp lệ.
+// channel.map(MapMode.READ_ONLY, 0, regionSize); // Invalid.
 ~~~
 
-`FileChannel.map(..., Arena)` trả về `MemorySegment` có kích thước tính theo `long`, nên API này thích hợp hơn khi cần một vùng ánh xạ lớn, **trong giới hạn OS/địa chỉ ảo/file/nguồn lực thực**. Không suy rằng mọi hệ điều hành/máy đủ khả năng map một vùng bất kỳ chỉ vì tham số là `long`.
+`FileChannel.map(..., Arena)` returns a `MemorySegment` sized by `long`, making this API preferable when large mapped regions are required, **within real OS/virtual-address/file/resource limits**. Do not assume every OS/machine can map an arbitrary region simply because the parameter is `long`.
 
-### 10.2. Cách xử lý file lớn trên Java 17
+### 10.2. Handling large files on Java 17
 
-Khi chỉ có `MappedByteBuffer`, chia file thành **nhiều cửa sổ ánh xạ có kích thước giới hạn**. Ví dụ:
+When limited to `MappedByteBuffer`, split the file into **multiple bounded mapping windows**. Example:
 
 ~~~java
 static void scanFile(FileChannel channel, long fileSize)
@@ -406,58 +406,58 @@ static void scanFile(FileChannel channel, long fileSize)
         long size = Math.min(chunkSize, fileSize - offset);
         MappedByteBuffer part = channel.map(
             FileChannel.MapMode.READ_ONLY, offset, size);
-        // Xử lý part và không giữ tham chiếu lâu nếu không cần.
+        // Process part and do not retain references longer than needed.
         offset += size;
     }
 }
 ~~~
 
-Đây là **mảnh phương thức minh họa**, không phải code xử lý thật. Khi dùng `MappedByteBuffer` liên tiếp, từng mapping vẫn có lifetime theo GC, vì vậy **chỉ chia nhỏ file chưa bảo đảm OS mappings được giải phóng ngay**. Nếu workload tạo hàng nghìn cửa sổ, cân nhắc tái dùng mapping, giảm số vùng đang sống hoặc dùng `MemorySegment + Arena` trên JDK 22+.
+This is an **illustrative method snippet**, not real production code. When mapping `MappedByteBuffer` repeatedly, each mapping still has a GC-driven lifetime, so **merely chunking the file does not guarantee OS mappings are freed right away**. If workloads create thousands of windows, consider reusing mappings, bounding live regions, or using `MemorySegment + Arena` on JDK 22+.
 
-Ngoài ra, hãy kiểm tra phép tính `offset + size` có overflow không trước khi map. Với file lớn, luôn dùng `long` cho file offsets và file size; không ép cả file length sang `int`.
+Also check `offset + size` for overflow before mapping. For large files, always use `long` for file offsets and sizes; never cast total file length to `int`.
 
-### 10.3. Offset và ranh giới backing file
+### 10.3. Offsets and backing file bounds
 
-Các điều kiện cần kiểm tra:
+Preconditions to check:
 
 - `offset >= 0`, `size >= 0`.
-- Offset và size **không overflow**.
-- Với read-only mapping, chỉ map các byte thực sự nằm trong file nếu muốn hành vi dễ dự đoán.
-- Với read/write mapping, file đủ kích thước chưa? Các quy tắc mở rộng file khác nhau theo mode/OS. Không dựa vào việc map vượt cuối file rồi hy vọng dữ liệu được khởi tạo rõ ràng.
-- Nếu muốn dữ liệu đã tồn tại được bảo toàn, **không tự `TRUNCATE_EXISTING`** khi mở file.
+- Offset and size **do not overflow**.
+- For read-only mappings, map only bytes actually present in the file for predictable behavior.
+- For read/write mappings, is the file already long enough? File-extension rules vary across modes/OSes. Never rely on mapping past EOF hoping data initializes cleanly.
+- If existing data must be preserved, **do not pass `TRUNCATE_EXISTING`** when opening the file.
 
-Đối với một file bền vững, logic tốt nhất là **xác định định dạng và kích thước file trước**, rồi mới map một vùng có độ dài đã được xác minh.
+For durable files, the safest logic is to **establish file format and size first**, then map a region of verified length.
 
-## 11. Không thay đổi kích thước file khi mapping đang được sử dụng
+## 11. Do not resize the file while a mapping is in use
 
-Một rủi ro nghiêm trọng: tiến trình khác hoặc code của chính mình **truncate** file trong khi vẫn có một mapping tới vùng cũ.
+A serious hazard: another process or your own code **truncates** the file while a mapping still covers the old region.
 
-Theo Javadoc:
+According to the Javadoc:
 
-- Một phần hoặc toàn bộ mapping có thể trở nên **không thể truy cập** nếu backing file bị thu nhỏ.
-- Cố đọc/ghi vùng không còn hợp lệ có thể dẫn tới **exception không được chỉ rõ** ở lúc truy cập hoặc sau đó.
-- Việc thay đổi kích thước/nội dung file qua các cơ chế khác và mức độ hiển thị cho mapping phụ thuộc OS.
+- Part or all of a mapping can become **inaccessible** if the backing file shrinks.
+- Attempting to read/write the invalidated region can trigger **unspecified exceptions** at access time or later.
+- Modifying file size/contents through other mechanisms and visibility into the mapping are OS-dependent.
 
-**Không nên viết test dựa vào “luôn ném đúng IndexOutOfBoundsException”** khi ai đó truncate backing file. Đây không phải một cơ chế kiểm soát file size an toàn.
+**Never write tests relying on "it always throws exact IndexOutOfBoundsException"** when someone truncates a backing file. That is not a safe file-size check mechanism.
 
-### Quy trình thiết kế an toàn hơn
+### Safer design workflow
 
-1. Có chủ sở hữu rõ của backing file trong suốt thời gian mapping sống.
-2. Cấm hoặc phối hợp mọi thao tác truncate, replace hoặc xóa file đang được map.
-3. Nếu cần thay thế file, tạo một **file mới** với định dạng hợp lệ rồi áp dụng cơ chế chuyển đổi phiên bản/đường dẫn, và chỉ bỏ bản cũ sau khi không còn người đọc.
-4. Với nhiều processes, xây dựng một **giao thức đồng bộ hóa ở mức ứng dụng**; không dựa duy nhất vào mapped memory.
-5. Nếu dùng file locks, tìm hiểu cơ chế và giới hạn của `FileLock` trên OS/filesystem: lock không phải bảo đảm tuyệt đối mọi tác nhân đều tôn trọng.
-6. Xem xét checksum/version để phát hiện dữ liệu đang cập nhật hoặc bị hỏng.
+1. Maintain clear ownership of the backing file throughout the mapping's lifetime.
+2. Forbid or coordinate any truncate, replace, or delete while mapped.
+3. When replacing a file is necessary, create a **new file** with valid format, apply a version/path switch mechanism, and remove the old file only after zero readers remain.
+4. Across multiple processes, build an **application-level synchronization protocol**; do not rely solely on mapped memory.
+5. If using file locks, understand `FileLock` mechanics and OS/filesystem limits: locks do not guarantee every actor obeys them.
+6. Consider checksums/versions to detect in-flight updates or corruption.
 
-### Cảnh báo concurrent modifications
+### Concurrent modification warning
 
-Mapped bytes có thể thay đổi khi thread/process khác viết vào cùng backing file. Khi nào thay đổi hiện ra, và cách hai tiến trình nhìn thấy bộ nhớ mapped cùng file, có phần **OS-dependent/unspecified**.
+Mapped bytes can change as another thread/process writes to the same backing file. When changes become visible and how two processes observe mapped memory for the same file is partially **OS-dependent/unspecified**.
 
-Nếu nhiều thread ghi cùng vùng, cần kiểm soát data races, thứ tự ghi, quy tắc atomicity và visibility theo hợp đồng thực tế. Chỉ vì cùng một mapping được chia sẻ **không có nghĩa mọi write là atomic hoặc transactional**.
+If multiple threads write to the same region, control data races, write ordering, atomicity rules, and visibility per real contracts. Sharing a mapping **does not mean every write is atomic or transactional**.
 
-## 12. Đóng file, rename, delete: nhất là trên Windows
+## 12. Closing, renaming, deleting: especially on Windows
 
-Trong Java 17:
+In Java 17:
 
 ~~~java
 MappedByteBuffer mapped;
@@ -466,184 +466,184 @@ try (FileChannel channel = FileChannel.open(
     mapped = channel.map(
         FileChannel.MapMode.READ_ONLY, 0, channel.size());
 }
-// channel đã đóng; mapped vẫn có thể còn sống.
+// channel is closed; mapped may still be alive.
 ~~~
 
-Đây là **mảnh code**. Nếu chương trình ngay lập tức thử:
+This is a **code snippet**. If the program immediately attempts:
 
 ~~~java
 Files.delete(path);
 ~~~
 
-thì kết quả **phụ thuộc OS/điều kiện filesystem và trạng thái mapping**. Trên Windows, vùng map còn sống thường khiến việc xóa/đổi tên thay file thất bại. Trên các hệ điều hành khác, unlink file có thể thành công trong khi mapping cũ tiếp tục gắn với nội dung backing cũ.
+the result **depends on OS/filesystem conditions and mapping state**. On Windows, a live mapping commonly causes deleting/renaming/replacing the file to fail. On other OSes, unlinking the file may succeed while the old mapping continues referencing the old backing contents.
 
-Do vậy:
+Therefore:
 
-- Không hứa xóa file thành công ngay khi channel.close() trả về.
-- Không dựa vào `path.toFile().deleteOnExit()` để quản lý vòng đời dữ liệu chính; đó chỉ là cleanup best-effort khi JVM kết thúc.
-- Không gọi `System.gc()` trong logic dọn tệp ở production.
-- Java 22+ nên dùng **closeable `Arena`** rồi mới thao tác xóa/đổi tên nếu cần release mapping ở thời điểm có kiểm soát.
-- Cần quản lý các **view/slice/consumer threads** để không ai còn sử dụng vùng mapping khi arena sắp đóng.
+- Do not promise file deletion succeeds immediately when `channel.close()` returns.
+- Do not rely on `path.toFile().deleteOnExit()` for primary data lifecycle management; it is only best-effort cleanup at JVM exit.
+- Do not call `System.gc()` inside production file-cleanup logic.
+- On Java 22+, use a **closeable `Arena`** before deleting/renaming if controlled unmap timing is needed.
+- Manage **views/slices/consumer threads** so no one still accesses the mapping when the arena is about to close.
 
-**Đừng thử truncate/delete một tệp có dữ liệu thật chỉ để “xem có unmap không”**. Ví dụ trong bài đều dùng file tạm do chương trình tự tạo.
+**Never truncate/delete a file with real data just to "see if it unmaps."** Examples in this lesson all use self-created temp files.
 
-## 13. Chiến lược đồng thời: Arena, channel và multi-thread
+## 13. Concurrency strategies: Arena, channels, and multi-threading
 
 ### MappedByteBuffer
 
-`FileChannel` có quy tắc đồng thời riêng (một số thao tác được serialize). Tuy nhiên **các chỉ số `position/limit/mark` của ByteBuffer là trạng thái có thể thay đổi** và không nên được chỉnh sửa bừa bãi từ nhiều threads. Nếu nhiều thread dùng cùng backing bytes:
+`FileChannel` has its own concurrency rules (some operations are serialized). However, **ByteBuffer's `position/limit/mark` indices are mutable state** and must not be mutated carelessly from multiple threads. If multiple threads share backing bytes:
 
-- Dùng các view riêng để tránh va chạm cursor, ví dụ `duplicate()`, `slice()`, hoặc absolute `get(index)/put(index,value)`.
-- Vẫn cần đồng bộ hóa **dữ liệu chung** khi đọc/ghi, vì có view riêng không tự làm dữ liệu trở thành thread-safe.
-- Đừng giữ duplicate trong cache vô hạn nếu chủ mapping cần unmap/xóa file.
+- Use separate views to avoid cursor collisions, such as `duplicate()`, `slice()`, or absolute `get(index)/put(index,value)`.
+- Still synchronize **shared data** during reads/writes, because separate views do not make underlying data thread-safe.
+- Do not cache duplicates indefinitely if the mapping owner needs to unmap/delete the file.
 
 ### MemorySegment + Arena
 
-Với `Arena.ofConfined()`:
+With `Arena.ofConfined()`:
 
-- Segment chỉ truy cập hợp lệ từ **owner thread**.
-- Nếu dùng ở thread khác có thể ném `WrongThreadException`.
-- Vòng đời chỉ do owner quản lý; phù hợp xử lý một luồng, tránh race khi shutdown.
+- The segment is validly accessible only from the **owner thread**.
+- Using it from another thread can throw `WrongThreadException`.
+- Lifetime is managed exclusively by the owner; ideal for single-thread processing without shutdown races.
 
-Với `Arena.ofShared()`:
+With `Arena.ofShared()`:
 
-- Có thể cho nhiều thread truy cập segment.
-- Phải có **ownership protocol**: dừng nhận yêu cầu mới, đợi các worker kết thúc vùng truy cập, rồi mới đóng arena.
-- Không close giữa lúc worker khác đang thực hiện đọc/ghi; quản lý đồng thời là trách nhiệm ứng dụng.
+- Allows multiple threads to access the segment.
+- Requires an **ownership protocol**: stop accepting new requests, wait for workers to finish accessing the region, then close the arena.
+- Never close while another worker is actively reading/writing; concurrency coordination is the application's responsibility.
 
-Không chuyển sang `Arena.global()` chỉ để né lỗi `WrongThreadException`. Global arena có lifetime không đóng, khiến tài nguyên map sống tới hết tiến trình — không phù hợp nếu cần kiểm soát số lượng mapping và xóa file tạm.
+Do not switch to `Arena.global()` merely to dodge `WrongThreadException`. Global arenas have non-closeable lifetimes, keeping mapped resources alive for the rest of the process — unsuitable when bounding mapping counts or deleting temp files.
 
-## 14. Thiết kế Resource Owner cho ứng dụng thực
+## 14. Designing a Resource Owner for real applications
 
-Khi một vùng ánh xạ phục vụ nhiều hàm, nên tạo **một lớp quản lý lifetime duy nhất**, thay vì để từng hàm tự mở kênh và tạo mapping rồi quên.
+When a mapped region serves multiple functions, create **a single lifetime-managing class**, rather than letting every function open channels and create mappings and forget them.
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ~~~text
-open file / kiểm tra size
-    -> tạo Arena + ánh xạ
-        -> tạo view theo range
-            -> đọc/ghi có đồng bộ
-            -> force khi cần durability
-        -> chặn truy cập mới
-        -> đợi các thao tác đang chạy xong
-    -> Arena.close() để unmap
-    -> FileChannel.close() nếu chưa đóng
-    -> delete/rename/rotate file nếu cần và được phép
+open file / check size
+    -> create Arena + map
+        -> hand out range views
+            -> synchronized read/write
+            -> force when durability needed
+        -> block new accesses
+        -> wait for in-flight operations to finish
+    -> Arena.close() to unmap
+    -> FileChannel.close() if not already closed
+    -> delete/rename/rotate file if needed and permitted
 ~~~
 
-Chú ý: thứ tự đóng FileChannel và Arena không phải lúc nào phải giống hệt sơ đồ; **mapping độc lập với channel**. Quy tắc cốt lõi là:
+Note: the order of closing FileChannel and Arena need not match the diagram strictly; **mapping is independent of channel**. Core rules:
 
-1. Không cho phép consumer truy cập segment **sau khi arena đóng**.
-2. Không truncate backing file trong lúc mapping còn được dùng.
-3. Nếu cần durability, flush **trước** khi mapping bị giải phóng.
-4. Đóng tất cả `FileChannel` bằng try-with-resources.
-5. Giới hạn tổng số mapping đang sống và điều kiện dừng.
+1. Never allow consumers to access the segment **after the arena closes**.
+2. Never truncate the backing file while a mapping is in use.
+3. If durability is needed, flush **before** the mapping is released.
+4. Close all `FileChannel`s using try-with-resources.
+5. Limit total live mappings and enforce shutdown conditions.
 
-### Định nghĩa policy budget
+### Defining a budget policy
 
-Một service có thể đặt budget (các con số phải dựa vào workload thật, không có ngưỡng chung của Java):
+A service can set budgets (numbers must be based on real workloads; Java has no universal threshold):
 
-- Tổng kích thước **virtual mapped regions**.
-- Số mapping/arenas đồng thời.
-- Số file channels/handles đang mở.
-- Số thao tác đồng thời đang truy cập mapping.
-- Dung lượng page cache/physical memory và I/O budget.
-- Thời gian chờ cleanup hoặc shutdown.
-- Số file backing đang được giữ cho các bản snapshot/phiên bản cũ.
+- Total size of **virtual mapped regions**.
+- Concurrent mappings/arenas count.
+- Open file channels/handles count.
+- Concurrent operations accessing mappings.
+- Page cache / physical memory usage and I/O budget.
+- Cleanup or shutdown wait timeouts.
+- Backing files retained for old snapshots/versions.
 
-Nếu vượt budget, nên **từ chối/đợi tạo mapping mới theo chính sách**, thay vì luôn gọi map cho tới khi JVM hoặc OS báo lỗi tài nguyên.
+If a budget is exceeded, **reject or wait before creating new mappings per policy**, rather than calling `map` endlessly until the JVM or OS reports resource exhaustion.
 
-## 15. Kiểm thử vòng đời và khả năng phục hồi
+## 15. Testing lifecycle and resilience
 
-### 15.1. Các test đơn vị hữu ích
+### 15.1. Useful unit tests
 
-1. Mở một file tạm 8 byte, map READ_WRITE và ghi giá trị cố định.
-2. Đóng FileChannel và xác nhận mapping vẫn còn truy cập hợp lệ **nếu dùng MappedByteBuffer**.
-3. Dùng `force()`, đọc lại bytes và so sánh giá trị.
-4. Với Java 22+, đóng `Arena` rồi xác nhận truy cập `MemorySegment` ném `IllegalStateException`.
-5. Thử đóng kênh hoặc arena sau khi exception từ code nghiệp vụ để chứng minh `try-with-resources` vẫn dọn.
-6. Kiểm tra file tạm có thể xóa sau khi mapping đã được arena unmap, trên các OS mục tiêu.
-7. Kiểm tra ứng dụng từ chối map khi `offset/size` không hợp lệ hoặc vượt budget.
-8. Xem lại log lỗi I/O: `force` có thể lỗi, không được coi một thao tác thất bại là commit thành công.
+1. Open an 8-byte temp file, map READ_WRITE, and write a fixed value.
+2. Close FileChannel and verify the mapping remains validly accessible **when using MappedByteBuffer**.
+3. Call `force()`, read bytes back, and compare values.
+4. On Java 22+, close `Arena` and verify accessing `MemorySegment` throws `IllegalStateException`.
+5. Test closing channel or arena after business-logic exceptions to prove `try-with-resources` cleans up.
+6. Verify temp file deletion succeeds after arena unmaps the mapping on target OSes.
+7. Verify the app rejects mapping when `offset/size` are invalid or exceed budget.
+8. Inspect I/O error logging: `force` can fail; never treat a failed call as a successful commit.
 
-### 15.2. Test hiệu năng và tài nguyên
+### 15.2. Performance and resource tests
 
-Đo với khối lượng dữ liệu và số threads đại diện:
+Measure with representative data volumes and thread counts:
 
-| Chỉ số | Cần phát hiện |
+| Metric | What to detect |
 | --- | --- |
-| Virtual memory / mapped regions count | Nhiều mapping sống lâu gây cạn không gian hoặc giới hạn OS |
-| RSS / page faults / page cache | Working set quá lớn, truy cập ngẫu nhiên gây pressure |
-| File descriptors / handles | Rò rỉ FileChannel hoặc handles từ các resource khác |
-| Throughput, p95/p99 latency | `load()` hoặc `force()` tạo burst I/O |
-| Thời gian shutdown / rotate | Có chờ workers và unmap đúng thứ tự không |
-| Lỗi xóa/rename trên Windows | Mapping chưa được giải phóng hoặc file bị giữ |
-| Tần suất GC và thời gian mapping cleanup | Thiết kế Java 17 phụ thuộc GC quá nhiều? |
+| Virtual memory / mapped regions count | Many long-lived mappings exhausting address space or OS limits |
+| RSS / page faults / page cache | Working set too large, random access causing pressure |
+| File descriptors / handles | Leaks of FileChannel or other resource handles |
+| Throughput, p95/p99 latency | `load()` or `force()` causing I/O bursts |
+| Shutdown / rotation time | Whether workers are awaited and unmapped in order |
+| Delete/rename errors on Windows | Unreleased mappings or locked files |
+| GC frequency and mapping cleanup latency | Java 17 design relying too heavily on GC? |
 
-Không đo overhead của mmap chỉ bằng dung lượng heap. Và **không khẳng định map luôn nhanh hơn read/write**: Javadoc `FileChannel.map` lưu ý map thường chỉ đáng giá cho những file tương đối lớn, còn mapping nhiều vùng rất nhỏ có thể tốn hơn I/O thông thường.
+Do not measure mmap overhead solely via heap usage. And **never claim map is always faster than read/write**: `FileChannel.map` Javadoc notes mapping is usually worthwhile only for relatively large files, whereas mapping many tiny regions can cost more than standard I/O.
 
-### 15.3. Test lỗi có kiểm soát
+### 15.3. Controlled failure testing
 
-Không thực hiện thao tác phá hỏng file backing production hoặc NVM thật để thử lỗi. Dùng file tạm và quy trình test trên môi trường cách ly. Những tình huống thao tác với file bị truncate có thể cho exception **không được chỉ rõ** theo tài liệu; tránh biến test thành yêu cầu cứng về một loại exception cố định.
+Do not corrupt production backing files or real NVM to test failures. Use temp files and isolated test procedures. Scenarios operating on truncated files may produce **unspecified exceptions** per documentation; avoid making tests assert a single hard-coded exception type there.
 
-## 16. Xử lý lỗi: phân biệt tài nguyên nào đang gặp vấn đề
+## 16. Troubleshooting: isolating which resource has a problem
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 | --- | --- | --- |
-| Đã `channel.close()` nhưng file vẫn không xóa được | Mapping vẫn sống; tiến trình khác giữ file; OS/file permissions | Kiểm tra mapping lifetime, file handles, OS và Java version |
-| `MappedByteBuffer` còn đọc được sau channel.close | Đúng đặc tả, không phải leak của channel | Quản lý riêng vùng mapping |
-| Đọc segment sau arena.close ném `IllegalStateException` | Vùng đã hết lifetime | Không escape segment khỏi scope hoặc thiết kế API rõ owner |
-| Truy cập segment từ thread khác ném `WrongThreadException` | Dùng confined arena sai thread | Dùng owner thread hoặc shared arena có lifecycle an toàn |
-| `map` trả `UnsupportedOperationException` với `READ_WRITE_SYNC` | OS/filesystem/NVM không hỗ trợ synchronous mapping | Kiểm tra NVM/DAX support, không fallback âm thầm |
-| Lỗi `IllegalArgumentException` khi map buffer quá lớn | Kích thước > `Integer.MAX_VALUE` hoặc offset/size không hợp lệ | Chia window hoặc dùng MemorySegment 22+ |
-| `force()` lỗi | Lỗi ghi dữ liệu, quyền, storage hoặc filesystem | Xử lý lỗi, không coi dữ liệu đã durable |
-| Process có heap trống nhưng map thất bại | Cạn virtual space, kernel mapping limit hoặc resource OS | Kiểm tra VM mappings, RSS, OS limits, chứ không chỉ `-Xmx` |
-| App bị chậm sau `load()` | Page faults, disk I/O, RAM pressure | Dùng load có mục đích; đo profiling trên workload |
-| Mapping không còn truy cập sau truncate | File backing thay đổi kích thước | Ngăn thay đổi file khi mapping đang dùng |
-| File có dữ liệu mới nhưng reader khác chưa thấy | OS caching/concurrency/flush semantics | Kiểm tra giao thức đồng bộ và snapshot, không suy rằng force giải quyết mọi visibility |
-| Không thể map file NVM trên Linux | Sai mount, không có DAX/MAP_SYNC, quyền hoặc module config | Xác minh NVM-capable FS và ExtendedMapMode support |
+| `channel.close()` ran yet file still cannot be deleted | Mapping still alive; another process holds file; OS/file permissions | Check mapping lifetime, file handles, OS, and Java version |
+| `MappedByteBuffer` still readable after channel.close | Matches specification, not a channel leak | Manage mapped region separately |
+| Reading segment after arena.close throws `IllegalStateException` | Region's lifetime expired | Prevent segment escaping scope or design clear owner API |
+| Accessing segment from another thread throws `WrongThreadException` | Confined arena used on wrong thread | Use owner thread or shared arena with safe lifecycle |
+| `map` throws `UnsupportedOperationException` with `READ_WRITE_SYNC` | OS/filesystem/NVM lacks synchronous mapping support | Check NVM/DAX support; do not silently fall back |
+| `IllegalArgumentException` when mapping overly large buffer | Size > `Integer.MAX_VALUE` or invalid offset/size | Split into windows or use MemorySegment 22+ |
+| `force()` fails | Write error, permissions, storage, or filesystem error | Handle error; do not consider data durable |
+| Process has free heap yet map fails | Exhausted virtual space, kernel mapping limit, or OS resource | Inspect VM mappings, RSS, OS limits, not just `-Xmx` |
+| App slows down after `load()` | Page faults, disk I/O, RAM pressure | Use load purposefully; profile under real workload |
+| Mapping inaccessible after truncate | Backing file resized | Prevent file modifications while mapping is active |
+| File has new data yet another reader does not see it | OS caching/concurrency/flush semantics | Verify sync and snapshot protocol; do not assume force solves all visibility |
+| Cannot map NVM file on Linux | Wrong mount, missing DAX/MAP_SYNC, permissions, or module config | Verify NVM-capable FS and ExtendedMapMode support |
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common design errors
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “FileChannel.close() sẽ unmap mọi vùng đã tạo.” | Mapping độc lập với channel sau khi tạo. |
-| “MappedByteBuffer có close() như FileChannel.” | Không có close công khai; lifetime phụ thuộc GC. |
-| “MappedByteBuffer không còn dùng được khi channel đóng.” | Nó có thể tiếp tục hợp lệ và đọc/ghi bình thường. |
-| “Chỉ cần System.gc() là mapping được giải phóng ngay.” | Không có đảm bảo thời điểm GC/unmap. |
-| “Dùng Unsafe/cleaner nội bộ là cách chuẩn.” | Không được khuyến nghị; không phải API Java SE. |
-| “Arena.close() tương đương flush() xuống NVM.” | Arena kiểm soát lifetime; force kiểm soát flush. |
-| “force(channel) luôn flush cả mọi mapped writes.” | `FileChannel.force` không bảo đảm mọi sửa đổi qua mapped buffer. |
-| “NVM READ_WRITE_SYNC chạy được trên mọi máy.” | Cần filesystem/OS/thiết bị phù hợp; có thể unsupported. |
-| “Một ByteBuffer map được hàng chục GB.” | `MappedByteBuffer` bị giới hạn size theo `int`. |
-| “MemorySegment long size không bị giới hạn bởi tài nguyên.” | Vẫn phụ thuộc OS/địa chỉ ảo, file và nguồn lực. |
-| “Có nhiều heap memory thì mmap không thể OOM.” | Mmap còn dùng virtual memory, page cache và OS limits. |
-| “Thay file trong lúc đang map là an toàn.” | Truncate/replace có thể khiến mapping mất hiệu lực hoặc thấy dữ liệu OS-dependent. |
-| “force() có nghĩa nhiều trường ghi atomically.” | Force không thay thế transaction, format và recovery protocol. |
-| “load() sẽ giữ toàn bộ mapping trong RAM mãi mãi.” | Chỉ best-effort hint, OS có thể page out. |
-| “MappedByteBuffer nên bị loại bỏ vì legacy.” | Đây vẫn là API chuẩn được hỗ trợ; chọn Arena khi cần deterministic lifetime và có Java 22+. |
+| "`FileChannel.close()` unmaps all created regions." | Mapping is independent of channel once created. |
+| "`MappedByteBuffer` has `close()` like FileChannel." | No public close; lifetime depends on GC. |
+| "`MappedByteBuffer` becomes unusable once channel closes." | It can remain valid and read/write normally. |
+| "Simply calling `System.gc()` frees the mapping right away." | No timing guarantee for GC/unmapping. |
+| "Using `Unsafe`/internal cleaners is standard." | Discouraged; not a Java SE API. |
+| "`Arena.close()` equals `flush()` to NVM." | Arena controls lifetime; force controls flushing. |
+| "`force(channel)` always flushes all mapped writes." | `FileChannel.force` does not guarantee all edits via mapped buffer. |
+| "NVM `READ_WRITE_SYNC` works on every machine." | Requires matching filesystem/OS/device; may be unsupported. |
+| "One ByteBuffer maps tens of GB." | `MappedByteBuffer` size is limited by `int`. |
+| "`MemorySegment` long size has no resource limits." | Still bounded by OS/virtual space, files, and physical resources. |
+| "Having plenty of heap means mmap cannot OOM." | Mmap uses virtual memory, page cache, and OS limits. |
+| "Altering a file while mapped is safe." | Truncate/replace can invalidate mappings or expose OS-dependent data. |
+| "`force()` means multiple fields write atomically." | Force does not replace transactions, formats, and recovery protocols. |
+| "`load()` keeps the entire mapping in RAM forever." | Only a best-effort hint; OS can still page out. |
+| "`MappedByteBuffer` should be abandoned as legacy." | It remains a standard supported API; pick Arena when deterministic lifetime is needed and Java 22+ is available. |
 
-## 18. Checklist trước khi dùng file mapping trong ứng dụng thật
+## 18. Pre-production checklist for file mapping
 
-1. **JDK mục tiêu:** app chỉ chạy Java 17/21 hay cho phép Java 22+ dùng Arena?
-2. **Mục tiêu:** mapping file thường hay NVM/DAX với `READ_WRITE_SYNC`? Đã kiểm tra platform support?
-3. **Sở hữu:** ai là owner của FileChannel, mapping, Arena và backing file?
-4. **Lifecycle:** có đóng FileChannel qua try-with-resources không? Mapping được giải phóng khi nào?
-5. **Durability:** với read/write mapping, đã `force()` trước khi unmap/hoàn tất commit chưa?
-6. **Size:** offset/length hợp lệ, không overflow, không vượt `Integer.MAX_VALUE` cho MappedByteBuffer?
-7. **Backing file:** đã kiểm tra hoặc chuẩn bị file size chưa? Có ai có thể truncate/replace khi mapping đang sống?
-8. **Concurrency:** shared segment và threads có quy tắc shutdown/đồng bộ không?
-9. **OS:** Windows có yêu cầu giải phóng mapping trước khi xóa/rename file không?
-10. **Resource limits:** có budget cho virtual mappings, page cache, file handles và I/O không?
-11. **Performance:** benchmark map với read/write trên workload thật, đã thử nhiều sizes và độ song song chưa?
-12. **Recovery:** nếu power loss xảy ra giữa ghi, định dạng dữ liệu và khôi phục có an toàn không?
-13. **Observability:** có metrics về số mapping, mapped bytes, page faults, force latency và cleanup failures không?
-14. **Bảo mật:** file backing chứa dữ liệu nhạy cảm có quyền truy cập, mã hóa và retention phù hợp không?
+1. **Target JDK:** does the app run only on Java 17/21 or allow Java 22+ with Arena?
+2. **Goal:** regular file mapping or NVM/DAX with `READ_WRITE_SYNC`? Verified platform support?
+3. **Ownership:** who owns FileChannel, mapping, Arena, and backing file?
+4. **Lifecycle:** is FileChannel closed via try-with-resources? When is the mapping released?
+5. **Durability:** for read/write mappings, was `force()` called before unmapping/completing commit?
+6. **Size:** valid offset/length, no overflow, not exceeding `Integer.MAX_VALUE` for MappedByteBuffer?
+7. **Backing file:** file size checked or prepared? Could anyone truncate/replace while mapping lives?
+8. **Concurrency:** do shared segments and threads have shutdown/synchronization rules?
+9. **OS:** does Windows require releasing mappings before deleting/renaming files?
+10. **Resource limits:** are there budgets for virtual mappings, page cache, file handles, and I/O?
+11. **Performance:** benchmarked map against read/write on real workload across sizes and concurrency?
+12. **Recovery:** if power loss occurs mid-write, are data format and recovery safe?
+13. **Observability:** are there metrics for mapping count, mapped bytes, page faults, force latency, and cleanup failures?
+14. **Security:** do backing files with sensitive data have proper access permissions, encryption, and retention?
 
-## 19. Bài tập thực hành có đáp án
+## 19. Hands-on exercises with answers
 
-### Bài 1 — Channel đã đóng, mapping còn hiệu lực?
+### Exercise 1 — Channel closed, mapping still valid?
 
 ~~~java
 MappedByteBuffer mapped;
@@ -651,18 +651,18 @@ try (FileChannel channel =
         FileChannel.open(path, StandardOpenOption.READ)) {
     mapped = channel.map(FileChannel.MapMode.READ_ONLY, 0, 16);
 }
-// Có được đọc mapped.get(0) không?
+// Can mapped.get(0) be read?
 ~~~
 
-**Đáp án:** theo đặc tả, mapping vẫn có thể hợp lệ **sau khi channel đóng**, miễn là backing file/vùng ánh xạ không bị thay đổi theo cách gây mất hiệu lực. Không coi channel.close là unmap. Ví dụ chỉ hợp lệ nếu file có ít nhất 16 byte và có quyền đọc.
+**Answer:** Per specification, the mapping can remain valid **after the channel closes**, provided the backing file/mapped region has not been modified in a way that invalidates it. Do not treat `channel.close` as unmap. The snippet is only valid if the file has at least 16 bytes and read permission.
 
-### Bài 2 — Dọn mapping ngay trên Java 17
+### Exercise 2 — Cleaning up mappings immediately on Java 17
 
-Một dịch vụ Java 17 tạo vài nghìn `MappedByteBuffer`, gọi `System.gc()` sau mỗi file để xóa.
+A Java 17 service creates several thousand `MappedByteBuffer`s and calls `System.gc()` after each file to delete it.
 
-**Đáp án:** không nên. GC không bảo đảm unmap tức thời và có thể gây pause lớn. Giới hạn mapping đồng thời, tái sử dụng mapping hoặc thiết kế đọc/ghi khác nếu không thể dùng Java 22+. Với Java 22+, cân nhắc `FileChannel.map(..., Arena)`.
+**Answer:** Avoid this. GC does not guarantee immediate unmapping and can cause large pauses. Limit concurrent mappings, reuse mappings, or choose a different read/write design if Java 22+ cannot be used. On Java 22+, consider `FileChannel.map(..., Arena)`.
 
-### Bài 3 — Đóng Arena và truy cập segment
+### Exercise 3 — Closing Arena and accessing segment
 
 ~~~java
 MemorySegment segment;
@@ -672,48 +672,48 @@ try (Arena arena = Arena.ofConfined()) {
 segment.get(ValueLayout.JAVA_BYTE, 0);
 ~~~
 
-**Đáp án:** truy cập sau close sẽ ném `IllegalStateException`. Cần giữ tất cả thao tác trong lifetime của arena. Đây là mảnh mã Java **22+**, không phải cú pháp chạy được trên Java 17.
+**Answer:** Accessing after close throws `IllegalStateException`. Keep all operations within the arena's lifetime. This is Java **22+** code, not syntax runnable on Java 17.
 
-### Bài 4 — Ghi mapped bytes và durability
+### Exercise 4 — Writing mapped bytes and durability
 
-Bạn gọi `channel.force(true)` sau khi sửa nội dung qua `mapped.putInt(...)` mà không gọi `mapped.force()`. Đã bảo đảm flush nội dung mapped chưa?
+You call `channel.force(true)` after modifying contents via `mapped.putInt(...)` without calling `mapped.force()`. Have mapped contents been guaranteed flushed?
 
-**Đáp án:** không theo cam kết của `FileChannel.force()`. Dùng `mapped.force()` hoặc `MemorySegment.force()` cho thay đổi qua mapping; nếu cần metadata, cân nhắc force channel riêng và filesystem contract.
+**Answer:** Not under `FileChannel.force()`'s contract. Use `mapped.force()` or `MemorySegment.force()` for mapping changes; if metadata is needed, consider separate channel forcing and filesystem contracts.
 
-### Bài 5 — File lớn hơn 2 GiB
+### Exercise 5 — File larger than 2 GiB
 
-Một file 5 GiB, chương trình cố `channel.map(READ_ONLY,0,5L*1024*1024*1024)` thành `MappedByteBuffer`.
+For a 5 GiB file, a program tries `channel.map(READ_ONLY,0,5L*1024*1024*1024)` into a `MappedByteBuffer`.
 
-**Đáp án:** kích thước vượt `Integer.MAX_VALUE`, không hợp lệ cho overload trả buffer. Chia thành nhiều vùng có size nhỏ hoặc dùng overload mapped `MemorySegment` trên Java 22+ và kiểm soát Arena/OS resources.
+**Answer:** Size exceeds `Integer.MAX_VALUE`, invalid for the buffer-returning overload. Split into smaller-sized regions or use the mapped `MemorySegment` overload on Java 22+ while managing Arena/OS resources.
 
-### Bài 6 — NVM mode không được hỗ trợ
+### Exercise 6 — Unsupported NVM mode
 
-Một chương trình gọi `map(ExtendedMapMode.READ_WRITE_SYNC,...)` trên hệ thống file không hỗ trợ MAP_SYNC và gặp `UnsupportedOperationException`.
+A program calls `map(ExtendedMapMode.READ_WRITE_SYNC,...)` on a filesystem lacking MAP_SYNC support and hits `UnsupportedOperationException`.
 
-**Đáp án:** đó là tình huống cần dự liệu; kiểm tra nền tảng và NVM/DAX support. Chỉ fallback sang `READ_WRITE` nếu hợp đồng độ bền và kiến trúc cho phép, không tự chuyển chế độ trong ứng dụng cần nhất quán dữ liệu trên NVM.
+**Answer:** That is an expected scenario to anticipate; inspect platform and NVM/DAX support. Only fall back to `READ_WRITE` if the durability contract and architecture allow it; never silently switch modes in applications requiring NVM data consistency.
 
-### Bài 7 — Truncate file trong khi worker đọc mapping
+### Exercise 7 — Truncating file while a worker reads mapping
 
-Một thread giữ mapping tới 1 MiB, thread khác gọi `channel.truncate(4096)` trên file đó.
+One thread holds a 1 MiB mapping while another thread calls `channel.truncate(4096)` on that file.
 
-**Đáp án:** thao tác có thể khiến một phần mapping không còn truy cập. Không dựa vào một exception cụ thể để kiểm soát. Cần phối hợp ownership và ngăn truncate/replace trong lúc vẫn có consumer.
+**Answer:** The operation can make part of the mapping inaccessible. Never rely on a specific exception for control flow. Coordinate ownership and prevent truncation/replacement while consumers remain.
 
-### Bài 8 — Chạy hai chương trình kiểm chứng
+### Exercise 8 — Running both verification programs
 
-Chạy `MappedBufferLifecycleDemo.java` với JDK 17+ và `ArenaMappingLifecycleDemo.java` với JDK 22+. Quan sát hai khác biệt:
+Run `MappedBufferLifecycleDemo.java` with JDK 17+ and `ArenaMappingLifecycleDemo.java` with JDK 22+. Observe two differences:
 
-- Chương trình đầu: `channel-after-close=false` nhưng `mapping-after-close=01020304`.
-- Chương trình hai: `segment-after-arena-close-inaccessible=true` và file được dọn sau khi arena đóng.
+- First program: `channel-after-close=false` yet `mapping-after-close=01020304`.
+- Second program: `segment-after-arena-close-inaccessible=true` and the file is cleaned up after arena closure.
 
-Giải thích tại sao sự khác biệt này quan trọng khi ứng dụng cần rotate snapshot hoặc xóa file trên Windows.
+Explain why this difference matters when an application needs to rotate snapshots or delete files on Windows.
 
-## 20. Tài liệu chính thức hiện còn áp dụng
+## 20. Still-applicable official documentation
 
-- [Oracle JDK 25 — FileChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): map trả `MappedByteBuffer`, map trả `MemorySegment`, channel independence, giới hạn size và semantics của `force`.
-- [Oracle JDK 25 — MappedByteBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/MappedByteBuffer.html): vòng đời phụ thuộc GC, `force`, `load`/`isLoaded`, khả năng backing file bị truncate.
-- [Oracle JDK 26 — FileChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): các overload và hợp đồng tiếp tục được hỗ trợ.
-- [Oracle JDK 25 — ExtendedMapMode](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_ONLY_SYNC`, `READ_WRITE_SYNC` và điều kiện nền tảng hỗ trợ NVM.
-- [Oracle JDK 26 — Arena](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Arena.html): confined/shared/auto/global, lifetime và khả năng truy cập giữa threads.
-- [Oracle JDK 25 — Backing a Memory Segment with a File](https://docs.oracle.com/en/java/javase/25/core/backing-memory-segment-memory-region-inside-file.html): ánh xạ bằng `FileChannel.map(..., Arena)` và các ví dụ chuẩn.
-- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): lý do hỗ trợ ánh xạ đồng bộ trên NVM từ JDK 14.
-- [OpenJDK JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): nền tảng API MemorySegment/Arena chính thức từ Java 22.
+- [Oracle JDK 25 — FileChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html): `map` returning `MappedByteBuffer`, `map` returning `MemorySegment`, channel independence, size limits, and `force` semantics.
+- [Oracle JDK 25 — MappedByteBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/MappedByteBuffer.html): GC-dependent lifecycle, `force`, `load`/`isLoaded`, impact of backing-file truncation.
+- [Oracle JDK 26 — FileChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): overloads and contracts that continue to be supported.
+- [Oracle JDK 25 — ExtendedMapMode](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html): `READ_ONLY_SYNC`, `READ_WRITE_SYNC`, and platform requirements supporting NVM.
+- [Oracle JDK 26 — Arena](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Arena.html): confined/shared/auto/global, lifetime, and cross-thread accessibility.
+- [Oracle JDK 25 — Backing a Memory Segment with a File](https://docs.oracle.com/en/java/javase/25/core/backing-memory-segment-memory-region-inside-file.html): mapping via `FileChannel.map(..., Arena)` and standard examples.
+- [OpenJDK JEP 352 — Non-Volatile Mapped Byte Buffers](https://openjdk.org/jeps/352): rationale for supporting synchronous mapping on NVM since JDK 14.
+- [OpenJDK JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): foundation of the official MemorySegment/Arena API since Java 22.

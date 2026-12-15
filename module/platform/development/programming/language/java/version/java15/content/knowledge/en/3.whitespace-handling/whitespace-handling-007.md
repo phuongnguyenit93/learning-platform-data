@@ -1,15 +1,15 @@
-# Giữ thụt lề tương đối của HTML, JSON hoặc mã nguồn bằng text block Java
+# Preserving Relative Indentation of HTML, JSON, or Source Code with Java Text Blocks
 
-> **Bối cảnh:** Java 15 chuẩn hóa **text block** (JEP 378). Tính năng này vẫn được hỗ trợ trong các phiên bản Java hiện đại, bao gồm Java 17+. Bài học tập trung vào cách giữ các khoảng trắng *có ý nghĩa* trong nội dung HTML, JSON và mã nguồn được nhúng vào `String`.
+> **Context:** Java 15 standardized **text blocks** (JEP 378). This feature remains supported in modern Java versions, including Java 17+. This lesson focuses on how to preserve *meaningful* whitespace inside HTML, JSON, and source code embedded in a `String`.
 
-## 1. Vấn đề: thụt lề của mã Java và thụt lề của nội dung khác nhau
+## 1. The Problem: Java Code Indentation Differs from Content Indentation
 
-Khi nhúng HTML, JSON hoặc đoạn mã nguồn trong Java, thường tồn tại hai loại thụt lề:
+When embedding HTML, JSON, or a source code snippet inside Java, two kinds of indentation usually exist:
 
-1. **Thụt lề của file `.java`:** giúp lập trình viên đọc cấu trúc `class`, phương thức, khối `if` và vị trí biến.
-2. **Thụt lề bên trong chuỗi:** thể hiện quan hệ cha–con của thẻ HTML, các thuộc tính JSON hay những khối lệnh được nhúng.
+1. **Indentation of the `.java` file:** helps developers read `class` structures, methods, `if` blocks, and variable locations.
+2. **Indentation inside the string:** represents parent–child relationships of HTML tags, JSON properties, or embedded statement blocks.
 
-Ví dụ HTML có cấu trúc phân cấp:
+Example of hierarchical HTML:
 
 ~~~html
 <section>
@@ -18,17 +18,17 @@ Ví dụ HTML có cấu trúc phân cấp:
 </section>
 ~~~
 
-Ta muốn giữ **hai dấu cách** trước `<h2>` và `<p>` so với `<section>`. Tuy nhiên, khi đặt HTML vào bên trong một phương thức Java, mọi dòng HTML có thể cần thêm tám hoặc nhiều dấu cách để dễ đọc trong file nguồn. Nếu tám dấu cách đó cũng đi vào chuỗi, kết quả in ra sẽ bị lệch lề một cách không cần thiết.
+We want to keep **two spaces** before `<h2>` and `<p>` relative to `<section>`. However, when placing the HTML inside a Java method, every HTML line may need eight or more extra spaces to remain readable in the source file. If those eight spaces also entered the string, the printed output would be unnecessarily shifted.
 
-**Text block** giải quyết vấn đề bằng cách tự bỏ **incidental indentation** (thụt lề phụ thuộc vào vị trí của chuỗi trong file Java), nhưng vẫn giữ **relative indentation** (chênh lệch thụt lề giữa các dòng nội dung).
+**Text blocks** solve this by automatically stripping **incidental indentation** (indentation tied to where the string sits in the Java file), while preserving **relative indentation** (the indentation offset between content lines).
 
-### Text block không phải cú pháp chỉ để trình bày
+### Text blocks are not syntax purely for formatting
 
-`"""` tạo ra một giá trị `String` thông thường. Nó không tự parse HTML, JSON hay Java; những định dạng đó vẫn chỉ là nội dung ký tự. Tính năng của Java 15 là **cách biểu diễn literal** và quy tắc chuyển đổi khoảng trắng của literal.
+`"""` produces an ordinary `String` value. It does not parse HTML, JSON, or Java; those formats remain plain character content. The Java 15 feature is the **literal representation** and the literal's whitespace transformation rules.
 
-## 2. Cú pháp text block và giá trị thực nhận được
+## 2. Text Block Syntax and Actual Resulting Value
 
-Cú pháp:
+Syntax:
 
 ~~~java
 String html = """
@@ -38,17 +38,17 @@ String html = """
         """;
 ~~~
 
-Đây là **đoạn mã nằm trong một phương thức**, chưa phải một chương trình Java độc lập.
+This is a **code snippet inside a method**, not a standalone Java program.
 
-Các quy tắc:
+Rules:
 
-- Mở đầu bằng ba dấu nháy kép `"""` và bắt buộc có **xuống dòng** sau dấu mở; không được viết toàn bộ text block trên một dòng.
-- Nội dung có thể chứa dấu nháy kép `"` thông thường (rất tiện cho thuộc tính HTML và JSON) mà không cần escape từng dấu.
-- Dấu đóng `"""` có thể đặt trên dòng riêng hoặc sau ký tự cuối cùng của nội dung. Vị trí đó ảnh hưởng đến kết quả.
-- Text block tạo ra `String`, không phải một kiểu dữ liệu mới.
-- Compiler **chuẩn hóa dấu xuống dòng thành LF** (`\n`), loại bỏ khoảng trắng phụ và cuối cùng mới xử lý các escape sequence.
+- Begins with three double quotes `"""` and **must** have a line break after the opening delimiter; you cannot write the entire text block on one line.
+- Content can include ordinary double quotes `"` (very convenient for HTML attributes and JSON) without escaping each quote.
+- The closing `"""` can sit on its own line or right after the last character of content. That position affects the result.
+- A text block produces a `String`, not a new data type.
+- The compiler **normalizes line breaks to LF** (`\n`), strips incidental whitespace, and only afterward processes escape sequences.
 
-Với dấu đóng trên dòng riêng như trên, chuỗi nhận được là:
+With the closing delimiter on its own line as above, the resulting string is:
 
 ~~~text
 <section>
@@ -56,15 +56,15 @@ Với dấu đóng trên dòng riêng như trên, chuỗi nhận được là:
 </section>
 ~~~
 
-Kết quả còn **một ký tự `\n` ở cuối chuỗi**. Code fence chỉ biểu diễn phần nhìn thấy được; có thể xác nhận bằng biểu thức sau:
+The result still has **one `\n` character at the end of the string**. The code fence only shows the visible text; you can verify with the expression:
 
 ~~~java
 boolean exact = html.equals("<section>\n  <h2>Java 15</h2>\n</section>\n");
 ~~~
 
-Giá trị `exact` là `true`.
+The value of `exact` is `true`.
 
-Nếu đặt dấu đóng cùng dòng cuối:
+If you place the closing delimiter on the last line:
 
 ~~~java
 String withoutFinalNewline = """
@@ -73,11 +73,11 @@ String withoutFinalNewline = """
         </section>""";
 ~~~
 
-thì giá trị sẽ kết thúc ngay sau `</section>`, **không có `\n` cuối cùng**. Đây là lựa chọn có chủ đích khi định dạng đầu ra yêu cầu chính xác.
+then the value ends right after `</section>`, **with no trailing `\n`**. This is an intentional choice when the output format requires an exact match.
 
-## 3. Cơ chế loại bỏ thụt lề phụ: tại sao “tương đối” vẫn còn?
+## 3. Incidental Indentation Stripping Mechanism: Why Does "Relative" Remain?
 
-Xét chuỗi:
+Consider the string:
 
 ~~~java
 String html = """
@@ -88,9 +88,9 @@ String html = """
             """;
 ~~~
 
-Ở ví dụ này, các dòng `<ul>` và `</ul>` có cùng lề nguồn. Hai dòng `<li>` được thụt vào **thêm hai dấu cách**.
+In this example, the `<ul>` and `</ul>` lines have the same source margin. The two `<li>` lines are indented **two extra spaces**.
 
-Để nhìn rõ, ký hiệu **`·` = một dấu cách trong file nguồn**, chỉ dùng cho sơ đồ (không phải mã Java hợp lệ):
+To visualize clearly, **`·` = one space in the source file**, used only for diagrams (not valid Java code):
 
 ~~~text
 ············<ul>
@@ -100,7 +100,7 @@ String html = """
 ············"""
 ~~~
 
-**Kết quả của `String`:**
+**Resulting `String`:**
 
 ~~~html
 <ul>
@@ -109,19 +109,19 @@ String html = """
 </ul>
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. Compiler chuẩn hóa line terminator.
-2. Xác định mức lề chung cần loại bỏ từ các **dòng nội dung không trống** và vị trí dòng dấu đóng `"""` khi dấu đóng nằm trên dòng riêng. Dòng nội dung trống không được dùng để kéo mức lề chung về 0.
-3. Loại bỏ số ký tự khoảng trắng đầu dòng tương ứng với lề chung; **phần thụt sâu hơn mức đó vẫn còn**.
-4. Bỏ khoảng trắng cuối dòng không có ý nghĩa rồi xử lý escape sequence.
+1. The compiler normalizes line terminators.
+2. It determines the common margin to remove from **non-blank content lines** and the closing `"""` line position when the closing delimiter is on its own line. Empty content lines do not pull the common margin down to 0.
+3. It strips the number of leading whitespace characters corresponding to the common margin; **indentation deeper than that level remains**.
+4. It strips meaningless trailing whitespace at line ends and then processes escape sequences.
 
-Trong sơ đồ, mức lề chung là **12 dấu cách**. Sau bước loại bỏ, dòng `<ul>` còn 0; mỗi dòng `<li>` còn 2; dòng `</ul>` còn 0.
+In the diagram, the common margin is **12 spaces**. After stripping, the `<ul>` line has 0 left; each `<li>` line has 2 left; the `</ul>` line has 0 left.
 
-Về mặt tư duy:
+Conceptually:
 
 ~~~text
-Thụt lề còn lại = thụt lề của dòng nội dung - lề phụ được loại bỏ
+Remaining indentation = content line indentation - stripped incidental margin
 
 <ul>       : 12 - 12 = 0
   <li>A>   : 14 - 12 = 2
@@ -129,41 +129,41 @@ Thụt lề còn lại = thụt lề của dòng nội dung - lề phụ đượ
 </ul>      : 12 - 12 = 0
 ~~~
 
-Các số ở đây là **số dấu cách của ví dụ**, không phải “số cột hiển thị” nếu dùng tab. Thụt lề thực tế phụ thuộc vị trí các ký tự whitespace trong source.
+The numbers here are **the space counts in the example**, not "visual column counts" if tabs were used. Actual stripping depends on whitespace characters in the source.
 
-**Ý nghĩa quan trọng:** khi di chuyển cả text block sâu hơn vào một khối `if` hay phương thức, nếu dịch các dòng nội dung **và dấu đóng** sang phải cùng một lượng, chuỗi kết quả thường không đổi. Đây chính là lợi ích của việc giữ *thụt lề tương đối*.
+**Key takeaway:** when moving an entire text block deeper inside an `if` block or method, if you shift both the content lines **and the closing delimiter** right by the same amount, the resulting string usually stays unchanged. That is the exact benefit of preserving *relative indentation*.
 
-## 4. Thực hành với HTML
+## 4. Practice with HTML
 
-HTML thường có cấu trúc lồng nhau. Dùng text block giúp giữ quan hệ cha–con mà không phải ghép từng dòng bằng toán tử `+`.
+HTML typically has nested structure. Using a text block preserves parent–child structure without concatenating line by line with `+`.
 
 ~~~java
 String html = """
         <main>
           <article>
-            <h1>Giới thiệu</h1>
-            <p>Text block trong Java</p>
+            <h1>Introduction</h1>
+            <p>Text blocks in Java</p>
           </article>
         </main>
         """;
 ~~~
 
-Nội dung có cấu trúc:
+Structured content:
 
 ~~~html
 <main>
   <article>
-    <h1>Giới thiệu</h1>
-    <p>Text block trong Java</p>
+    <h1>Introduction</h1>
+    <p>Text blocks in Java</p>
   </article>
 </main>
 ~~~
 
-Phần `<main>` và `</main>` trở về cột đầu tiên; `<article>` còn 2 dấu cách, `<h1>` và `<p>` còn 4 dấu cách.
+`<main>` and `</main>` return to column zero; `<article>` keeps 2 spaces, while `<h1>` and `<p>` keep 4 spaces.
 
-### Lưu ý về whitespace có ý nghĩa trong HTML
+### Note on significant whitespace in HTML
 
-Không phải mọi khoảng trắng trong HTML đều chỉ để đẹp mắt. Bên trong một số phần tử, đặc biệt `<pre>`, thụt lề là **dữ liệu hiển thị**.
+Not all whitespace in HTML is purely cosmetic. Inside certain elements, especially `<pre>`, indentation is **displayed data**.
 
 ~~~java
 String html = """
@@ -174,13 +174,13 @@ String html = """
         """;
 ~~~
 
-Sau khi bỏ lề phụ, khoảng trắng trước `line one` và `line two` **vẫn còn**. Trình duyệt xử lý khoảng trắng của phần tử `<pre>` khác với văn bản HTML thông thường; vì vậy cần kiểm tra chuỗi thực tế, không dựa duy nhất vào cách trình soạn thảo căn lề.
+After stripping the incidental margin, the spaces before `line one` and `line two` **still remain**. Browsers handle whitespace inside `<pre>` elements differently from ordinary HTML text; therefore check the actual string rather than relying solely on how the editor aligns it.
 
-Text block cũng **không thực hiện HTML escaping**. Nếu đưa dữ liệu không tin cậy vào HTML động, hãy dùng cơ chế escape hoặc template engine thích hợp; text block chỉ giải quyết tính dễ đọc của literal và whitespace.
+Text blocks also **do not perform HTML escaping**. If injecting untrusted data into dynamic HTML, use appropriate escaping mechanisms or a template engine; text blocks only address literal readability and whitespace.
 
-## 5. Thực hành với JSON
+## 5. Practice with JSON
 
-Dấu nháy kép bên trong JSON có thể được đặt trực tiếp trong text block, giúp mẫu JSON rõ ràng hơn.
+Double quotes inside JSON can be written directly inside a text block, making JSON templates much clearer.
 
 ~~~java
 String json = """
@@ -195,7 +195,7 @@ String json = """
         """;
 ~~~
 
-Giá trị chuỗi sau khi xử lý lề:
+String value after margin processing:
 
 ~~~json
 {
@@ -208,25 +208,25 @@ Giá trị chuỗi sau khi xử lý lề:
 }
 ~~~
 
-Với JSON, thụt lề thường nhằm tăng khả năng đọc; ý nghĩa dữ liệu JSON thông thường không phụ thuộc vào việc dùng 2 hay 4 dấu cách giữa các token. Tuy nhiên, nếu cần **so sánh chuỗi chính xác**, tạo snapshot, test output hoặc gửi dữ liệu theo một giao ước định dạng, whitespace có thể là một phần của hợp đồng kiểm thử.
+In JSON, indentation is usually for human readability; ordinary JSON data semantics do not depend on whether 2 or 4 spaces sit between tokens. However, if you need **exact string comparisons**, snapshots, test outputs, or payloads following a formatting convention, whitespace can be part of the test contract.
 
-### Phân biệt chuỗi Java và escape của JSON
+### Distinguishing Java string escapes from JSON escapes
 
-Text block **không phải raw string**. Java vẫn xử lý escape sequence. Nếu muốn giá trị JSON thực sự chứa hai ký tự `\` và `n` trong nội dung của một JSON string, hãy viết **`\\n` trong mã nguồn Java**:
+Text blocks are **not raw strings**. Java still processes escape sequences. If you want the JSON text itself to contain the two characters `\` and `n` inside a JSON string value, write **`\\n` in the Java source**:
 
 ~~~java
 String jsonWithEscapedNewline = """
-        {"message": "dong 1\\ndong 2"}
+        {"message": "line 1\\nline 2"}
         """;
 ~~~
 
-Khi đưa cho JSON parser, phần `\\n` được Java chuyển thành hai ký tự `\` và `n`, sau đó JSON parser mới diễn giải thành newline **trong giá trị trường**. Ngược lại, viết `\n` trực tiếp trong Java text block sẽ tạo ký tự xuống dòng thật ở bên trong cặp nháy của JSON string và khiến JSON đó không hợp lệ theo cú pháp JSON.
+When passed to a JSON parser, `\\n` is turned by Java into the two characters `\` and `n`, which the JSON parser then interprets as a newline **within the field value**. Conversely, writing `\n` directly in a Java text block produces an actual newline inside the JSON string's quotes and makes that JSON syntactically invalid.
 
-Tương tự, nếu nội dung JSON có nhiều ký tự cần escape hoặc dữ liệu thay đổi tại runtime, hãy dùng một **JSON serializer** để tạo JSON đúng. Text block phù hợp để viết **mẫu JSON tĩnh**, không thay thế thư viện JSON.
+Similarly, if JSON content requires many escapes or holds dynamic runtime data, use a **JSON serializer** to produce valid JSON. Text blocks are suited for writing **static JSON templates**, not replacing a JSON library.
 
-## 6. Thực hành với đoạn mã nguồn Java
+## 6. Practice with Java Source Snippets
 
-Khi đưa một đoạn mã nguồn Java vào chuỗi (làm ví dụ, test fixture hay tạo file mẫu), điều quan trọng là giữ dấu ngoặc và độ sâu thụt lề của các khối lồng nhau.
+When placing a Java source code snippet inside a string (for examples, test fixtures, or template file generation), preserving braces and nesting indentation depth is important.
 
 ~~~java
 String source = """
@@ -238,7 +238,7 @@ String source = """
         """;
 ~~~
 
-Giá trị nhận được:
+Resulting value:
 
 ~~~java
 class Greeter {
@@ -248,13 +248,13 @@ class Greeter {
 }
 ~~~
 
-Hãy phân biệt **mã Java chứa text block** với **mã Java được lưu bên trong text block**. Compiler biên dịch nội dung ngoài như một biểu thức `String`; nó **không biên dịch đoạn `class Greeter` bên trong chuỗi**. Đoạn nguồn đó chỉ được xử lý như Java khi bạn chủ động lưu thành file, dùng compiler API, hoặc đưa cho một công cụ thích hợp.
+Distinguish **the Java code containing the text block** from **the Java code stored inside the text block**. The compiler compiles the outer code as a `String` expression; it **does not compile the `class Greeter` snippet inside the string**. That source snippet is only treated as Java when you explicitly save it to a file, pass it to the compiler API, or feed it to an appropriate tool.
 
-Nếu nhúng một text block *bên trong một text block khác* (mã Java chứa dấu `"""`), cần xử lý dấu phân cách/escape cẩn thận để không vô tình kết thúc chuỗi ngoài.
+If embedding a text block *inside another text block* (Java code containing `"""`), handle delimiters and escapes carefully so you do not accidentally terminate the outer string.
 
-## 7. Chương trình đầy đủ: kiểm tra HTML, JSON và Java source
+## 7. Complete Program: Checking HTML, JSON, and Java Source
 
-Lưu đúng tên file **`RelativeIndentDemo.java`**:
+Save with the exact filename **`RelativeIndentDemo.java`**:
 
 ~~~java
 public class RelativeIndentDemo {
@@ -295,14 +295,14 @@ public class RelativeIndentDemo {
 }
 ~~~
 
-Biên dịch/chạy với **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac RelativeIndentDemo.java
 java RelativeIndentDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 HTML:
@@ -326,26 +326,26 @@ CHECK JSON: true
 CHECK JAVA: true
 ~~~
 
-### Giải thích kết quả
+### Explaining the output
 
-- Dù cả ba literal nằm sâu bên trong `main`, không có khoảng trắng phụ của **file Java** trước các dòng gốc `<section>`, `{` và `class Greeter`.
-- Các dòng con trong HTML và JSON vẫn thụt vào 2 dấu cách; các dòng con của mã Java vẫn được thụt vào 4 hoặc 8 dấu cách theo mức lồng.
-- Dùng `System.out.print` vì mỗi text block ở đây **đã có `\n` cuối**. Nếu thay thành `println`, sẽ xuất hiện thêm một dòng trống sau từng khối.
-- Các kiểm tra `contains` dùng chuỗi `\n` và số dấu cách cụ thể nên cho `true`; chúng xác nhận **giá trị thực**, không chỉ hình thức trong IDE.
+- Even though all three literals sit deep inside `main`, there is no incidental whitespace from the **Java file** before the root lines `<section>`, `{`, and `class Greeter`.
+- Child lines in HTML and JSON stay indented by 2 spaces; child lines of Java code stay indented by 4 or 8 spaces according to nesting depth.
+- `System.out.print` is used because each text block here **already ends with `\n`**. Replacing it with `println` would add an extra blank line after each block.
+- The `contains` checks specify `\n` and exact space counts and therefore return `true`; they verify the **actual value**, not merely how it looks in an IDE.
 
-Có thể kiểm tra khả năng biên dịch cho Java 15 trên một JDK hiện đại vẫn hỗ trợ mức release này:
+You can check compilability for Java 15 on a modern JDK that still supports that release level:
 
 ~~~bash
 javac --release 15 RelativeIndentDemo.java
 ~~~
 
-Text block đã hoàn thiện trong Java 15, nên ví dụ không cần `--enable-preview`. Khi triển khai, nên sử dụng JDK đang được dự án hỗ trợ và cập nhật bảo mật; không cần giữ môi trường runtime Java 15 cũ chỉ để học cú pháp này.
+Text blocks were finalized in Java 15, so the example needs no `--enable-preview`. In production, use a JDK actively supported and receiving security updates for your project; there is no need to keep an old Java 15 runtime solely to learn this syntax.
 
-## 8. Vị trí dấu đóng quyết định lề chung
+## 8. Closing Delimiter Position Determines the Common Margin
 
-Đây là điểm dễ gây lỗi nhất. Khi dấu đóng `"""` nằm trên **dòng riêng**, vị trí thụt lề của nó tham gia xác định phần lề phụ cần loại bỏ.
+This is the most error-prone point. When the closing `"""` sits on **its own line**, its indentation participates in determining the incidental margin to strip.
 
-### Trường hợp A: dấu đóng cùng lề với dòng nội dung ngoài cùng
+### Case A: closing delimiter aligned with the outermost content line
 
 ~~~java
 String aligned = """
@@ -354,9 +354,9 @@ String aligned = """
         """;
 ~~~
 
-Giá trị đúng: `"A\n  B\n"` — không còn khoảng trắng trước `A`, nhưng vẫn còn hai dấu cách trước `B`.
+Correct value: `"A\n  B\n"` — no whitespace left before `A`, yet two spaces remain before `B`.
 
-### Trường hợp B: dấu đóng lệch sang trái để **chủ động giữ khoảng trắng đầu dòng**
+### Case B: closing delimiter shifted left to **intentionally preserve leading whitespace**
 
 ~~~java
 String preserved = """
@@ -365,11 +365,11 @@ String preserved = """
     """;
 ~~~
 
-Ở đây dấu đóng lệch trái **4 dấu cách** so với dòng `A`. Lề phụ bị loại ít hơn; giá trị là `"    A\n      B\n"`.
+Here the closing delimiter sits **4 spaces to the left** of line `A`. Less incidental margin is stripped; the value is `"    A\n      B\n"`.
 
-Vì vậy, **căn lề dấu đóng không chỉ là thẩm mỹ**. Nó có thể là một phần của giá trị literal.
+Therefore, **closing delimiter alignment is not purely cosmetic**. It can be part of the literal's value.
 
-Chương trình độc lập **`ClosingMarginDemo.java`** giúp đối chiếu:
+The standalone program **`ClosingMarginDemo.java`** helps compare:
 
 ~~~java
 public class ClosingMarginDemo {
@@ -397,14 +397,14 @@ public class ClosingMarginDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ClosingMarginDemo.java
 java ClosingMarginDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -412,13 +412,13 @@ true
 true
 ~~~
 
-Ba kết luận:
+Three conclusions:
 
-1. Dấu đóng thẳng với dòng `A` tạo lề tương đối mong đợi.
-2. Dịch **cả nội dung và dấu đóng** sang phải cùng lượng không thay đổi chuỗi.
-3. Cố ý đặt dấu đóng lệch trái có thể dùng để **giữ thêm lề** trong chuỗi.
+1. A closing delimiter aligned with line `A` produces the expected relative margin.
+2. Shifting **both content and closing delimiter** right by the same amount does not change the string.
+3. Intentionally placing the closing delimiter further left can be used to **keep extra margin** in the string.
 
-### Nếu dấu đóng nằm cùng dòng cuối
+### If the closing delimiter is on the final content line
 
 ~~~java
 String singleLastLine = """
@@ -426,13 +426,13 @@ String singleLastLine = """
           B""";
 ~~~
 
-Trường hợp này **không có newline cuối** và không có một dòng dấu đóng riêng để dùng làm mốc lề. Nếu cần giữ lề đầu dòng một cách chủ động, hãy cân nhắc đặt dấu đóng trên dòng riêng hoặc dùng các thao tác trên `String` với phép kiểm tra giá trị rõ ràng.
+This case **has no trailing newline** and no separate closing delimiter line to serve as a margin marker. If you need to actively preserve leading margins, consider placing the closing delimiter on its own line or using `String` operations with explicit value checks.
 
-## 9. Những khoảng trắng khác không được nhầm với thụt lề
+## 9. Other Whitespace Not to Confuse with Indentation
 
-### 9.1. Dòng trống và khoảng trắng cuối dòng
+### 9.1. Blank lines and trailing whitespace
 
-Trong text block, các khoảng trắng cuối dòng thông thường (trailing whitespace) được compiler loại bỏ. Nếu một giao thức hay tài liệu thực sự cần một dấu cách ở cuối dòng, có thể dùng **`\s`**:
+In a text block, ordinary trailing whitespace at the end of a source line is stripped by the compiler. If a protocol or document genuinely needs a trailing space on a line, you can use **`\s`**:
 
 ~~~java
 String oneTrailingSpace = """
@@ -441,71 +441,71 @@ String oneTrailingSpace = """
 boolean correct = oneTrailingSpace.equals("x \n");
 ~~~
 
-`correct` là `true`: trong literal có một dấu cách **sau** chữ `x` và **trước** `\n`. `\s` được xử lý sau bước loại bỏ incidental whitespace, nên giúp giữ dấu cách có chủ đích. Khi không cần trailing space, hãy bỏ nó đi để dữ liệu đơn giản hơn.
+`correct` is `true`: the literal has one space **after** `x` and **before** `\n`. `\s` is processed after incidental whitespace stripping, so it preserves intentional spaces. When trailing spaces are not needed, omit them to keep data simpler.
 
-Dòng trống trong một mẫu HTML/JSON/source code cũng có thể là chủ ý trình bày. Hãy kiểm tra cả số lượng dòng trống và ký tự xuống dòng cuối chuỗi trong các bài test cần so sánh chính xác.
+Blank lines inside an HTML/JSON/source template may also be intentional formatting. Verify both the number of blank lines and the trailing newline in tests that perform exact comparisons.
 
-### 9.2. Xuống dòng và nối dòng
+### 9.2. Line breaks and line continuation
 
-Dấu mở `"""` bắt buộc có một line terminator, nhưng line terminator này **không phải** một ký tự đầu tiên của giá trị. Nội dung bắt đầu ở dòng sau.
+The opening `"""` requires a line terminator, yet that line terminator is **not** the first character of the value. Content begins on the following line.
 
-Muốn loại bỏ newline cuối: đặt dấu đóng sau ký tự nội dung cuối cùng, hoặc dùng cách tạo chuỗi khác phù hợp.
+To omit the final newline: place the closing delimiter right after the last content character, or use another suitable way of constructing the string.
 
-Text block cũng hỗ trợ ký hiệu `\` ở cuối một dòng nội dung để **nối dòng** (không đưa line terminator đó vào kết quả). Đây là một công cụ đặc biệt; nên dùng có chủ đích và kiểm tra chuỗi vì nó thay đổi whitespace thực, có thể làm hai token dính nhau.
+Text blocks also support a `\` symbol at the end of a content line for **line continuation** (excluding that line terminator from the result). This is a specialized tool; use it intentionally and verify the resulting string because it alters actual whitespace and can merge two tokens together.
 
-### 9.3. Tab và dấu cách
+### 9.3. Tabs and spaces
 
-Tab (`\t`) và space không giống nhau:
+Tabs (`\t`) and spaces are not the same:
 
-- Editor có thể hiển thị một tab rộng 2, 4 hoặc 8 cột; thuật toán xử lý whitespace của Java không suy ra độ rộng tab theo cài đặt IDE của người đọc.
-- Không trộn tab và space một cách tùy tiện ở đầu các dòng HTML/JSON/source trong text block. Dạng hiển thị có thể đánh lừa người viết về mức thụt thực sự.
-- Với ví dụ chia sẻ cho nhiều người, ưu tiên dùng **space thống nhất** (chẳng hạn 2 dấu cách cho HTML/JSON, 4 dấu cách cho mã Java).
-- Nếu dữ liệu thực sự phải chứa tab, dùng escape `\t` có chủ đích và kiểm tra ký tự đầu ra.
+- Editors can display a tab as 2, 4, or 8 columns wide; Java's whitespace-processing algorithm does not infer tab width from the reader's IDE settings.
+- Do not arbitrarily mix tabs and spaces at the start of HTML/JSON/source lines in a text block. Visual appearance can mislead the author about actual indentation.
+- For shared examples, prefer **consistent spaces** (such as 2 spaces for HTML/JSON, 4 spaces for Java code).
+- If the data genuinely must contain tabs, use the `\t` escape intentionally and inspect the output characters.
 
-### 9.4. Di chuyển hoặc định dạng lại source code
+### 9.4. Moving or reformatting source code
 
-Việc format lại file Java thông thường an toàn **nếu** formatter giữ quan hệ giữa lề của nội dung và lề của dấu đóng. Nhưng nếu formatter chỉ dịch dấu đóng, hoặc chỉ dịch một dòng nội dung ra ngoài mép trái, chuỗi có thể thay đổi.
+Reformatting a Java file is generally safe **if** the formatter preserves the relationship between the content's indentation and the closing delimiter's indentation. However, if a formatter shifts only the closing delimiter, or shifts a single content line outside the left margin, the string value can change.
 
-Điều này đặc biệt đáng chú ý khi HTML chứa `<pre>`, khi test so sánh snapshot, hoặc khi đoạn mã nguồn nhúng cần định dạng chính xác.
+This deserves special attention when HTML contains `<pre>`, in snapshot tests, or when embedded source snippets require exact formatting.
 
-## 10. Các lỗi hay gặp và cách sửa
+## 10. Common Errors and How to Fix Them
 
-| Lỗi | Hậu quả | Cách sửa |
+| Error | Consequence | Fix |
 | --- | --- | --- |
-| Đặt dấu đóng `"""` quá xa bên trái so với nội dung mà không chủ ý | Chuỗi còn nhiều dấu cách đầu dòng | Căn dấu đóng theo lề của dòng ngoài cùng nếu muốn bỏ hết lề phụ |
-| Một dòng không trống bị lệch trái so với các dòng còn lại | Mức lề chung giảm; các dòng khác giữ thêm whitespace | Tìm dòng có ít whitespace đầu nhất và chỉnh lại |
-| Chỉ di chuyển nội dung, không di chuyển dấu đóng | Giá trị `String` có thể thay đổi | Khi chỉnh format, xem nội dung và dấu đóng như một khối |
-| Dùng tab lẫn space | Khó suy ra số ký tự thụt lề thực | Dùng space nhất quán, hoặc test chính xác chuỗi |
-| Nghĩ rằng dấu nháy kép bên trong JSON phải escape như string literal một dòng | Mã rối và khó đọc không cần thiết | Trong text block, nháy kép đơn thông thường có thể viết trực tiếp |
-| Nghĩ text block là raw string, nên `\n` hoặc `\t` sẽ giữ nguyên dấu `\` | JSON/source nhúng có thể đổi nghĩa hoặc không hợp lệ | Escape dấu `\` khi cần ký tự backslash thật; ví dụ `\\n` cho JSON |
-| Dùng `println` với text block đã có `\n` cuối | Thêm một dòng trống ngoài ý muốn | Dùng `print` hoặc kiểm soát newline cuối |
-| Mong compiler tự hiểu/kiểm tra JSON, HTML hay Java bên trong literal | Nội dung có thể sai cú pháp của định dạng đích | Dùng parser, validator hoặc compiler phù hợp khi cần |
-| Cho rằng text block tự động giải quyết escaping dữ liệu động | Dữ liệu chứa ký tự đặc biệt có thể phá định dạng | Dùng thư viện serializer, template engine hoặc escaping đúng ngữ cảnh |
+| Placing closing `"""` too far left relative to content unintentionally | String retains extra leading spaces | Align the closing delimiter with the outermost line if you want to strip all incidental margin |
+| One non-blank line shifted left relative to the rest | Common margin drops; other lines retain extra whitespace | Find the line with the fewest leading whitespace characters and align it |
+| Moving only content without moving the closing delimiter | `String` value can change | When formatting, treat content and closing delimiter as one unit |
+| Mixing tabs and spaces | Hard to deduce actual stripped character counts | Use spaces consistently, or test the exact string |
+| Thinking double quotes inside JSON must be escaped like single-line string literals | Unnecessarily cluttered, hard-to-read code | In text blocks, ordinary single double-quotes can be written directly |
+| Thinking text blocks are raw strings so `\n` or `\t` keep a literal `\` | Embedded JSON/source may change meaning or become invalid | Escape `\` when needing a literal backslash; e.g., `\\n` for JSON |
+| Using `println` with a text block that already ends with `\n` | Adds an unintended extra blank line | Use `print` or control the trailing newline |
+| Expecting the compiler to understand/validate embedded JSON, HTML, or Java | Content can still have syntax errors in the target format | Use an appropriate parser, validator, or compiler when needed |
+| Assuming text blocks automatically handle dynamic data escaping | Data with special characters can break formatting | Use a serializer library, template engine, or context-appropriate escaping |
 
-## 11. Quy trình thực tế để giữ thụt lề tương đối
+## 11. Practical Workflow for Preserving Relative Indentation
 
-Khi viết hoặc review một literal nhiều dòng:
+When writing or reviewing a multi-line literal:
 
-1. **Viết nội dung đích trước:** hình dung HTML, JSON hoặc mã Java phải trông như thế nào sau khi rời file `.java`.
-2. **Chọn chuẩn thụt lề:** 2 dấu cách cho HTML/JSON, 4 dấu cách cho mã Java là những lựa chọn dễ đọc; có thể theo chuẩn của dự án.
-3. **Đặt nội dung vào text block:** thụt toàn bộ nội dung theo vị trí biến trong Java, nhưng giữ chênh lệch 2/4 dấu cách giữa các dòng con.
-4. **Căn dấu đóng theo lề gốc:** nếu muốn dòng root bắt đầu ở cột đầu tiên của chuỗi, đặt `"""` thẳng với dòng root. Muốn giữ thêm lề, dịch dấu đóng sang trái có chủ đích.
-5. **Quyết định newline cuối:** dấu đóng ở dòng riêng thường cho newline cuối; dấu đóng cuối dòng nội dung thì không.
-6. **Kiểm tra giá trị:** dùng `equals`, `startsWith`, `contains` hoặc test chuỗi đầy đủ; với JSON/HTML/source cần tính đúng cú pháp, đưa nội dung cho parser/validator tương ứng.
-7. **Sau khi auto-format:** nếu chỉnh nhiều dòng, chạy lại test chuỗi tại các chỗ có hợp đồng whitespace quan trọng.
+1. **Design the target content first:** picture what the HTML, JSON, or Java code must look like after leaving the `.java` file.
+2. **Choose an indentation standard:** 2 spaces for HTML/JSON and 4 spaces for Java code are readable choices; follow your project's conventions.
+3. **Place content inside the text block:** indent the entire content to fit the variable's position in Java, while keeping the 2/4-space offsets between child lines.
+4. **Align the closing delimiter to the root margin:** if the root line should start at column zero in the string, align `"""` with the root line. To keep extra margin, intentionally shift the closing delimiter left.
+5. **Decide on the trailing newline:** closing delimiter on its own line usually yields a trailing newline; closing delimiter at the end of the last content line does not.
+6. **Verify the value:** use `equals`, `startsWith`, `contains`, or full string assertions; for JSON/HTML/source requiring syntactic validity, pass the content to the corresponding parser/validator.
+7. **After auto-formatting:** if multiple lines changed, re-run string tests wherever whitespace contracts matter.
 
-### Checklist khi review
+### Review checklist
 
-- [ ] Thứ tự và mức thụt lề của các dòng con được giữ như trong nội dung mong đợi.
-- [ ] Dòng root không có lề vô tình xuất hiện do vị trí `"""`.
-- [ ] Dấu xuống dòng cuối và dòng trống đã được xác định.
-- [ ] JSON/source có các dấu `\`, dấu nháy và escape sequence chính xác.
-- [ ] Không dựa vào tab width của editor để đo “hai dấu cách”.
-- [ ] Nếu cần whitespace chính xác (ví dụ snapshot/`<pre>`), đã có test so sánh giá trị chuỗi.
+- [ ] Order and indentation depth of child lines match the expected content.
+- [ ] Root lines do not have accidental margins caused by `"""` placement.
+- [ ] Trailing newline and blank lines are verified.
+- [ ] JSON/source have accurate `\`, quote, and escape sequences.
+- [ ] Not relying on the editor's tab width to measure "two spaces."
+- [ ] Where exact whitespace matters (e.g., snapshots/`<pre>`), string-equality tests exist.
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercises
 
-**Bài 1 — HTML.** Dựng text block sao cho giá trị chứa:
+**Exercise 1 — HTML.** Construct a text block whose value contains:
 
 ~~~html
 <div>
@@ -514,9 +514,9 @@ Khi viết hoặc review một literal nhiều dòng:
 </div>
 ~~~
 
-**Gợi ý:** hai dòng `<span>` thụt thêm 2 dấu cách so với `<div>`. Căn dấu đóng theo dòng `<div>` và `</div>`.
+**Hint:** the two `<span>` lines are indented 2 extra spaces relative to `<div>`. Align the closing delimiter with `<div>` and `</div>`.
 
-**Đáp án minh họa (đặt trong một phương thức Java):**
+**Sample solution (inside a Java method):**
 
 ~~~java
 String html = """
@@ -527,7 +527,7 @@ String html = """
         """;
 ~~~
 
-**Bài 2 — JSON.** Nhìn vào đoạn sau, giải thích vì sao hai thuộc tính còn 2 dấu cách khi đưa ra khỏi Java:
+**Exercise 2 — JSON.** Looking at the snippet below, explain why the two properties keep 2 spaces when extracted from Java:
 
 ~~~java
 String json = """
@@ -538,21 +538,21 @@ String json = """
             """;
 ~~~
 
-**Đáp án:** lề chung của các dòng root và dấu đóng bị loại; hai dòng thuộc tính vẫn sâu hơn root 2 dấu cách. Hai dấu cách này là **thụt lề tương đối**.
+**Answer:** the common margin of the root lines and the closing delimiter is stripped; the two property lines remain 2 spaces deeper than the root. Those two spaces are **relative indentation**.
 
-**Bài 3 — Dấu đóng.** Khi nào hai text block có nội dung cùng chữ cái nhưng khác cách căn dấu đóng có thể tạo ra hai chuỗi khác nhau?
+**Exercise 3 — Closing delimiter.** When can two text blocks with identical letter lines but differently aligned closing delimiters produce two different strings?
 
-**Đáp án:** nếu dấu đóng nằm ở lề khác và tham gia xác định mức lề chung, số dấu cách bị loại ở đầu các dòng thay đổi. Vì vậy phải so sánh **giá trị thực** (`equals`), không chỉ nhìn các dòng chữ.
+**Answer:** if the closing delimiter sits at a different margin and participates in determining the common indentation, the number of leading spaces stripped from lines changes. Therefore compare **actual values** (`equals`), not just the visible text lines.
 
-**Bài 4 — JSON escape.** Trong Java text block, muốn lưu một JSON string có escape `\n` (hai ký tự backslash và chữ `n` trong văn bản JSON), nên viết gì?
+**Exercise 4 — JSON escape.** Inside a Java text block, to store a JSON string containing the `\n` escape (the two characters backslash and `n` in the JSON text), what should you write?
 
-**Đáp án:** viết `\\n` trong mã nguồn Java để Java tạo ra `\n` dưới dạng hai ký tự trong JSON. Có thể đưa chuỗi cho JSON parser để kiểm chứng.
+**Answer:** write `\\n` in Java source code so Java produces `\n` as two characters in JSON. You can pass the string to a JSON parser to verify.
 
-## 13. Tài liệu chính thức vẫn áp dụng
+## 13. Official Documentation Still Applicable
 
-- **JEP 378 — Text Blocks (chuẩn hóa trong Java 15):** https://openjdk.org/jeps/378
+- **JEP 378 — Text Blocks (standardized in Java 15):** https://openjdk.org/jeps/378
 - **Oracle — Programmer's Guide to Text Blocks:** https://docs.oracle.com/en/java/javase/17/text-blocks/index.html
-- **Oracle — Text Blocks (tài liệu các JDK hiện đại):** https://docs.oracle.com/en/java/javase/25/language/text-blocks.html
+- **Oracle — Text Blocks (modern JDK documentation):** https://docs.oracle.com/en/java/javase/25/language/text-blocks.html
 - **Java Language Specification — Text Blocks:** https://docs.oracle.com/javase/specs/
 
-**Điểm cần nhớ:** text block không “xóa mọi thụt lề”. Nó loại bỏ phần whitespace phụ để chuỗi không lệ thuộc vào vị trí của nó trong file `.java`, đồng thời **giữ độ chênh lệch thụt lề có ý nghĩa** giữa các dòng HTML, JSON và mã nguồn. Để có kết quả ổn định, kiểm soát dòng dấu đóng, newline cuối, dấu escape và kiểm tra chính xác chuỗi khi whitespace là một phần của yêu cầu.
+**Key takeaway:** text blocks do not "delete all indentation." They strip incidental whitespace so the string does not depend on its placement in the `.java` file, while **preserving meaningful indentation offsets** across HTML, JSON, and source code lines. For deterministic results, control the closing delimiter line, trailing newline, and escapes, and test exact strings whenever whitespace is part of the requirements.

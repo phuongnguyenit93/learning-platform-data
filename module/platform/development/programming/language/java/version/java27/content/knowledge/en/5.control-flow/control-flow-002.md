@@ -1,22 +1,22 @@
-# Vòng lặp for, while, do-while và enhanced for
+# Loops: for, while, do-while, and enhanced for
 
-Vòng lặp cho phép chương trình thực hiện một nhóm câu lệnh nhiều lần. Thay vì viết lại cùng một thao tác cho từng lượt hoặc từng phần tử, bạn mô tả điều kiện tiếp tục và công việc cần lặp. Java 27 có các dạng vòng lặp **for**, **while**, **do-while** và **enhanced for**.
+Loops allow a program to execute a group of statements multiple times. Instead of rewriting the same operation for each iteration or each element, you describe the continuation condition and the work to repeat. Java 27 provides the **for**, **while**, **do-while**, and **enhanced for** loop forms.
 
-Đây đều là cú pháp chuẩn của Java, không cần bật preview feature. Mỗi dạng phù hợp với một tình huống: lặp theo số lần hoặc chỉ số, lặp đến khi trạng thái thay đổi, thực hiện ít nhất một lần, hoặc duyệt lần lượt các phần tử của mảng và đối tượng **Iterable**.
+These are all standard Java syntax and do not require enabling preview features. Each form fits a specific situation: iterating by count or index, looping until state changes, executing at least once, or iterating sequentially over elements of an array or an **Iterable** object.
 
-Các đoạn mã trong bài là phần thân của method, trừ ví dụ tổng hợp có khai báo **main** đầy đủ. Nếu đặt chúng trong một lớp thông thường, hãy thêm import cho các kiểu **java.util** được sử dụng, chẳng hạn **List**, **Map**, **Iterator**, **ArrayList** và **Arrays**. Trong compact source file của Java 27, các kiểu công khai được export bởi module **java.base** được import ngầm.
+The code snippets in this lesson are method bodies, except for the complete example that includes a full **main** declaration. If you place them inside a regular class, add imports for the **java.util** types used, such as **List**, **Map**, **Iterator**, **ArrayList**, and **Arrays**. In a Java 27 compact source file, public types exported by the **java.base** module are imported implicitly.
 
-## 1. Cấu trúc chung của vòng lặp
+## 1. General structure of a loop
 
-Một vòng lặp thường có ba phần:
+A loop typically has three parts:
 
-1. **Khởi tạo** trạng thái ban đầu, chẳng hạn biến đếm.
-2. **Điều kiện** quyết định có thực hiện lượt tiếp theo hay không.
-3. **Cập nhật** trạng thái để tiến gần đến điểm kết thúc.
+1. **Initialization** of initial state, such as a counter variable.
+2. **Condition** deciding whether to execute the next iteration.
+3. **Update** of state to progress toward the termination point.
 
-Phần thân vòng lặp chứa công việc được thực hiện ở mỗi lượt. Nếu trạng thái không thay đổi theo cách khiến điều kiện trở thành **false**, vòng lặp có thể chạy mãi.
+The loop body contains the work performed on each iteration. If the state does not change in a way that makes the condition **false**, the loop may run forever.
 
-Ví dụ, in các số từ 1 đến 5:
+For example, printing the numbers from 1 to 5:
 
 ~~~java
 for (int number = 1; number <= 5; number++) {
@@ -24,7 +24,7 @@ for (int number = 1; number <= 5; number++) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 1
@@ -34,64 +34,64 @@ Kết quả:
 5
 ~~~
 
-Một vòng lặp có thể thực hiện không lần nào, một lần hoặc nhiều lần. Điểm khác nhau giữa các loại vòng lặp nằm ở vị trí kiểm tra điều kiện, cách cập nhật và cách lấy phần tử tiếp theo.
+A loop can execute zero times, one time, or many times. The differences between loop types lie in where the condition is checked, how updates happen, and how the next element is obtained.
 
-## 2. Vòng lặp for cơ bản
+## 2. Basic for loop
 
-Dùng **for** cơ bản khi biết cách đếm lượt, cần chỉ số để truy cập phần tử, hoặc muốn đặt phần khởi tạo, điều kiện và cập nhật tại cùng một vị trí.
+Use the basic **for** loop when you know how to count iterations, need an index to access elements, or want to place initialization, condition, and update in one spot.
 
-### 2.1. Cú pháp và thứ tự thực hiện
+### 2.1. Syntax and execution order
 
-Cú pháp:
+Syntax:
 
 ~~~java
-for (khởi_tạo; điều_kiện; cập_nhật) {
-    // thân vòng lặp
+for (initialization; condition; update) {
+    // loop body
 }
 ~~~
 
-Biểu thức điều kiện của các vòng lặp có điều kiện phải có kiểu **boolean** hoặc **Boolean**. Nếu dùng **Boolean** mà giá trị là **null**, quá trình chuyển sang **boolean** sẽ gây **NullPointerException**; thông thường nên dùng biểu thức boolean nguyên thủy.
+The condition expression of conditional loops must have type **boolean** or **Boolean**. If **Boolean** is used and its value is **null**, converting it to **boolean** causes a **NullPointerException**; normally, a primitive boolean expression should be used.
 
-Ba phần trong dấu ngoặc có vai trò riêng:
+The three parts inside the parentheses have distinct roles:
 
-| Phần | Thời điểm thực hiện | Mục đích |
+| Part | When executed | Purpose |
 |---|---|---|
-| Khởi tạo | Một lần trước lượt đầu tiên | Khai báo hoặc gán giá trị ban đầu |
-| Điều kiện | Trước mỗi lượt | Nếu **true**, chạy thân; nếu **false**, kết thúc |
-| Cập nhật | Sau khi thân kết thúc bình thường hoặc gặp **continue** nhắm đến vòng **for** này | Tăng, giảm hoặc cập nhật trạng thái |
+| Initialization | Once before the first iteration | Declare or assign initial values |
+| Condition | Before each iteration | If **true**, run the body; if **false**, terminate |
+| Update | After the body finishes normally or hits **continue** targeting this **for** loop | Increment, decrement, or update state |
 
-Thứ tự thực hiện:
+Execution order:
 
 ~~~mermaid
 flowchart TD
-    A["Khởi tạo"] --> B["Đánh giá điều kiện"]
-    B -->|true| C["Thực hiện thân vòng lặp"]
-    C --> D["Cập nhật"]
+    A["Initialization"] --> B["Evaluate condition"]
+    B -->|true| C["Execute loop body"]
+    C --> D["Update"]
     D --> B
-    B -->|false| E["Thoát vòng lặp"]
+    B -->|false| E["Exit loop"]
 ~~~
 
-Ví dụ đếm từ 0 đến 4:
+Example counting from 0 to 4:
 
 ~~~java
 for (int i = 0; i < 5; i++) {
-    System.out.println("Lượt " + i);
+    System.out.println("Iteration " + i);
 }
 ~~~
 
-Ở đây, **int i = 0** chạy một lần khi bắt đầu; **i < 5** được kiểm tra trước mỗi lượt; **i++** chạy sau phần thân để tăng biến đếm lên 1. Khi **i** bằng 5, điều kiện sai và vòng lặp kết thúc.
+Here, **int i = 0** runs once at the start; **i < 5** is checked before each iteration; **i++** runs after the body to increment the counter by 1. When **i** equals 5, the condition is false and the loop ends.
 
-Điều kiện được kiểm tra trước khi chạy thân, vì vậy nếu điều kiện sai ngay từ đầu thì thân vòng lặp không được thực hiện:
+The condition is checked before running the body, so if the condition is false from the start, the loop body is not executed:
 
 ~~~java
 for (int i = 10; i < 5; i++) {
-    System.out.println(i); // Không được thực hiện
+    System.out.println(i); // Not executed
 }
 ~~~
 
-### 2.2. Đếm giảm và thay đổi bước
+### 2.2. Counting down and changing step size
 
-Phần cập nhật không bắt buộc phải dùng **i++**. Bạn có thể đếm lùi hoặc tăng theo bước phù hợp:
+The update part does not have to use **i++**. You can count backward or increment by an appropriate step:
 
 ~~~java
 for (int i = 5; i >= 1; i--) {
@@ -105,11 +105,11 @@ for (int i = 0; i <= 10; i += 2) {
 }
 ~~~
 
-Ví dụ thứ nhất in từ 5 về 1. Ví dụ thứ hai chỉ in các số chẵn từ 0 đến 10. Hãy chọn điều kiện và bước cập nhật nhất quán để tránh bỏ sót hoặc lặp lại giá trị.
+The first example prints from 5 down to 1. The second prints only even numbers from 0 to 10. Choose consistent conditions and update steps to avoid skipping or repeating values.
 
-### 2.3. Các phần trong for có thể được lược bỏ
+### 2.3. Parts of for can be omitted
 
-Cả phần khởi tạo, điều kiện và cập nhật đều có thể để trống, nhưng phải giữ hai dấu chấm phẩy phân cách:
+The initialization, condition, and update parts can all be left blank, but the two separating semicolons must be kept:
 
 ~~~java
 int i = 0;
@@ -120,33 +120,33 @@ for (; i < 3;) {
 }
 ~~~
 
-Ví dụ này tương đương với một vòng lặp đếm thông thường. Khi không có lý do đặc biệt, nên đặt phần cập nhật trong đầu vòng lặp để người đọc dễ theo dõi.
+This example is equivalent to a normal counting loop. Unless there is a special reason, place the update in the loop header so readers can follow it easily.
 
-Nếu bỏ phần điều kiện, Java xem điều kiện như luôn đúng:
+If the condition is omitted, Java treats the condition as always true:
 
 ~~~java
 for (;;) {
-    // Thực hiện công việc cho đến khi có lệnh thoát
+    // Perform work until an exit statement is reached
 }
 ~~~
 
-Đây là vòng lặp vô hạn có chủ đích. Cần có đường thoát rõ ràng, thường là một lệnh **break** khi đạt điều kiện kết thúc.
+This is an intentional infinite loop. There must be a clear exit path, typically a **break** statement when a termination condition is met.
 
-### 2.4. Phạm vi biến đếm
+### 2.4. Scope of the counter variable
 
-Nếu biến đếm chỉ dùng trong vòng lặp, hãy khai báo ngay ở phần khởi tạo:
+If the counter variable is only used inside the loop, declare it directly in the initialization part:
 
 ~~~java
 for (int index = 0; index < 3; index++) {
     System.out.println(index);
 }
 
-// index không còn trong phạm vi sử dụng tại đây
+// index is no longer in scope here
 ~~~
 
-Biến **index** chỉ có phạm vi trong câu lệnh **for** và thân vòng lặp. Cách khai báo này hạn chế việc vô tình dùng hoặc thay đổi biến đếm ở những đoạn mã khác.
+The variable **index** is scoped only to the **for** statement and its loop body. This declaration style prevents accidentally using or modifying the counter variable elsewhere.
 
-Nếu cần dùng giá trị sau vòng lặp, khai báo biến trước vòng lặp:
+If you need the value after the loop, declare the variable before the loop:
 
 ~~~java
 int index;
@@ -155,12 +155,12 @@ for (index = 0; index < 3; index++) {
     System.out.println(index);
 }
 
-System.out.println("Giá trị sau vòng lặp: " + index);
+System.out.println("Value after loop: " + index);
 ~~~
 
-### 2.5. Nhiều biến khởi tạo hoặc cập nhật
+### 2.5. Multiple initialization or update expressions
 
-Một vòng **for** có thể khởi tạo và cập nhật nhiều biểu thức, ngăn cách bằng dấu phẩy:
+A **for** loop can initialize and update multiple expressions, separated by commas:
 
 ~~~java
 for (int left = 0, right = 4; left < right; left++, right--) {
@@ -168,23 +168,23 @@ for (int left = 0, right = 4; left < right; left++, right--) {
 }
 ~~~
 
-Cách này hữu ích khi hai biến tiến về nhau hoặc cần cập nhật song song. Các biến được khai báo trong cùng một khai báo biến phải có cùng kiểu tường minh. Không nên gom nhiều biến vào một vòng lặp nếu điều đó làm luồng xử lý khó đọc.
+This is useful when two variables move toward each other or need to be updated in parallel. Variables declared within the same variable declaration must have the same explicit type. Do not pack multiple variables into one loop if doing so makes the processing flow hard to read.
 
-## 3. Vòng lặp while
+## 3. While loop
 
-Dùng **while** khi số lượt lặp chưa biết trước và việc tiếp tục phụ thuộc vào một điều kiện hoặc trạng thái thay đổi trong thân vòng lặp.
+Use **while** when the number of iterations is not known in advance and continuation depends on a condition or state that changes inside the loop body.
 
-Cú pháp:
+Syntax:
 
 ~~~java
-while (điều_kiện) {
-    // thân vòng lặp
+while (condition) {
+    // loop body
 }
 ~~~
 
-Java đánh giá điều kiện trước mỗi lượt. Khi điều kiện là **true**, thân vòng lặp được thực hiện; khi điều kiện là **false**, chương trình thoát khỏi vòng lặp. Vì điều kiện được kiểm tra trước, thân vòng lặp có thể không chạy lần nào.
+Java evaluates the condition before each iteration. When the condition is **true**, the loop body executes; when it is **false**, the program exits the loop. Because the condition is checked beforehand, the loop body may execute zero times.
 
-Ví dụ đếm đến khi biến đạt 5:
+Example counting until a variable reaches 5:
 
 ~~~java
 int count = 1;
@@ -195,60 +195,60 @@ while (count <= 5) {
 }
 ~~~
 
-Kết quả là các số từ 1 đến 5. Biến **count** được tăng trong thân vòng lặp; nếu quên cập nhật biến này, điều kiện vẫn đúng và chương trình có thể lặp vô hạn.
+The output is the numbers 1 through 5. The variable **count** is incremented in the loop body; if you forget to update this variable, the condition remains true and the program may loop infinitely.
 
-### 3.1. Lặp khi chưa biết số lần
+### 3.1. Looping when the iteration count is unknown
 
-Ví dụ đọc dữ liệu cho đến khi người dùng nhập lệnh dừng:
+Example reading input until the user enters a stop command:
 
 ~~~java
-String command = IO.readln("Nhập lệnh (exit để dừng): ");
+String command = IO.readln("Enter command (exit to stop): ");
 
 while (command != null && !command.equalsIgnoreCase("exit")) {
-    IO.println("Bạn vừa nhập: " + command);
-    command = IO.readln("Nhập lệnh (exit để dừng): ");
+    IO.println("You entered: " + command);
+    command = IO.readln("Enter command (exit to stop): ");
 }
 
-IO.println("Đã kết thúc.");
+IO.println("Finished.");
 ~~~
 
-Trong ví dụ này, số lần lặp phụ thuộc vào dữ liệu người dùng nhập. Điều kiện kiểm tra cả trường hợp luồng nhập kết thúc (**null**) để tránh gọi method trên một tham chiếu null.
+In this example, the number of iterations depends on user input. The condition also checks for end-of-input (**null**) to avoid calling a method on a null reference.
 
-**IO.readln** là API nhập/xuất theo dòng có trong Java 27. Trong chương trình dùng API đầu vào khác, nguyên tắc của **while** vẫn giống nhau: cập nhật dữ liệu được kiểm tra trước lần đánh giá điều kiện tiếp theo.
+**IO.readln** is a line-oriented input/output API available in Java 27. In programs using another input API, the principle of **while** remains the same: update the data being inspected before the next condition evaluation.
 
-### 3.2. Vòng lặp while vô hạn
+### 3.2. Infinite while loop
 
-Có thể viết vòng lặp chạy liên tục bằng điều kiện luôn đúng:
+You can write a continuously running loop using a condition that is always true:
 
 ~~~java
 while (true) {
-    String command = IO.readln("Nhập exit để kết thúc: ");
+    String command = IO.readln("Enter exit to finish: ");
 
     if (command == null || command.equalsIgnoreCase("exit")) {
         break;
     }
 
-    IO.println("Đang xử lý: " + command);
+    IO.println("Processing: " + command);
 }
 ~~~
 
-Vòng lặp chỉ kết thúc khi lệnh **break** được thực hiện. Đây là cấu trúc thường gặp trong vòng lặp xử lý lệnh hoặc chương trình tương tác đơn giản.
+The loop only terminates when the **break** statement is executed. This is a common structure in command-processing loops or simple interactive programs.
 
-## 4. Vòng lặp do-while
+## 4. Do-while loop
 
-Dùng **do-while** khi thân vòng lặp cần chạy ít nhất một lần trước khi kiểm tra điều kiện. Khác với **while**, điều kiện được đặt ở cuối.
+Use **do-while** when the loop body needs to run at least once before checking the condition. Unlike **while**, the condition is placed at the end.
 
-Cú pháp:
+Syntax:
 
 ~~~java
 do {
-    // thân vòng lặp
-} while (điều_kiện);
+    // loop body
+} while (condition);
 ~~~
 
-Chú ý dấu chấm phẩy sau **while (điều_kiện);**. Dấu này là một phần bắt buộc của cú pháp.
+Notice the semicolon after **while (condition);**. This semicolon is a required part of the syntax.
 
-Ví dụ:
+Example:
 
 ~~~java
 int count = 1;
@@ -259,33 +259,33 @@ do {
 } while (count <= 5);
 ~~~
 
-Kết quả là các số từ 1 đến 5.
+The output is the numbers 1 through 5.
 
-Ngay cả khi điều kiện sai ngay từ đầu, thân **do-while** vẫn được thực hiện một lần:
+Even when the condition is false from the beginning, the **do-while** body is still executed once:
 
 ~~~java
 int value = 10;
 
 do {
-    System.out.println("Giá trị: " + value);
+    System.out.println("Value: " + value);
 } while (value < 5);
 ~~~
 
-Chương trình vẫn in **Giá trị: 10**, sau đó mới kiểm tra điều kiện và kết thúc.
+The program still prints **Value: 10**, then checks the condition and terminates.
 
-### 4.1. Trường hợp sử dụng: menu hoặc xác nhận đầu vào
+### 4.1. Use cases: menus or input confirmation
 
-Một menu cần hiển thị ít nhất một lần thường phù hợp với **do-while**:
+A menu that needs to be displayed at least once often fits **do-while**:
 
 ~~~java
 int choice;
 
 do {
-    IO.println("1. Xem thông tin");
-    IO.println("2. Cập nhật thông tin");
-    IO.println("0. Thoát");
+    IO.println("1. View info");
+    IO.println("2. Update info");
+    IO.println("0. Exit");
 
-    String input = IO.readln("Chọn chức năng: ");
+    String input = IO.readln("Select an option: ");
 
     if (input == null) {
         choice = 0;
@@ -298,31 +298,31 @@ do {
     }
 
     switch (choice) {
-        case 1 -> IO.println("Đang xem thông tin...");
-        case 2 -> IO.println("Đang cập nhật thông tin...");
-        case 0 -> IO.println("Tạm biệt.");
-        default -> IO.println("Lựa chọn không hợp lệ.");
+        case 1 -> IO.println("Viewing info...");
+        case 2 -> IO.println("Updating info...");
+        case 0 -> IO.println("Goodbye.");
+        default -> IO.println("Invalid choice.");
     }
 } while (choice != 0);
 ~~~
 
-Menu được hiển thị trước khi chương trình kiểm tra lựa chọn có yêu cầu thoát hay không. Nếu người dùng nhập sai, chương trình hiển thị thông báo và quay lại menu.
+The menu is displayed before the program checks whether the choice requests exit. If the user enters invalid input, the program displays a message and returns to the menu.
 
-**do-while** cũng phù hợp khi cần yêu cầu người dùng nhập lại dữ liệu ít nhất một lần. Nếu có thể xác định ngay từ đầu rằng không cần thực hiện công việc, **while** thường phù hợp hơn.
+**do-while** is also suitable when you need to prompt the user to re-enter data at least once. If it can be determined upfront that no work is needed, **while** is usually more appropriate.
 
-## 5. Vòng lặp enhanced for
+## 5. Enhanced for loop
 
-**Enhanced for**, còn gọi là *for-each loop*, dùng để duyệt lần lượt từng phần tử trong một mảng hoặc một đối tượng triển khai **Iterable**. Dạng này giúp mã nguồn dễ đọc khi bạn chỉ cần xử lý từng phần tử và không cần tự quản lý chỉ số hay iterator.
+**Enhanced for**, also known as the *for-each loop*, iterates sequentially over each element in an array or an object implementing **Iterable**. This form makes code easier to read when you only need to process each element and do not need to manage an index or iterator manually.
 
-Cú pháp:
+Syntax:
 
 ~~~java
-for (KiểuPhầnTử phầnTử : mảng_hoặc_iterable) {
-    // xử lý phần tử hiện tại
+for (ElementType element : array_or_iterable) {
+    // process current element
 }
 ~~~
 
-Ví dụ duyệt mảng:
+Example iterating over an array:
 
 ~~~java
 String[] languages = {"Java", "Kotlin", "Scala"};
@@ -332,7 +332,7 @@ for (String language : languages) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Java
@@ -340,21 +340,21 @@ Kotlin
 Scala
 ~~~
 
-Ở mỗi lượt, biến **language** nhận giá trị của phần tử tiếp theo. Khi không còn phần tử, vòng lặp kết thúc.
+On each iteration, the variable **language** receives the value of the next element. When no elements remain, the loop ends.
 
-### 5.1. Duyệt collection
+### 5.1. Iterating over collections
 
-Các collection phổ biến như **List**, **Set** và **Queue** triển khai **Iterable**, vì vậy có thể dùng enhanced for:
+Common collections such as **List**, **Set**, and **Queue** implement **Iterable**, so they can be used with enhanced for:
 
 ~~~java
-List<String> students = List.of("An", "Bình", "Chi");
+List<String> students = List.of("An", "Binh", "Chi");
 
 for (String student : students) {
-    System.out.println("Học viên: " + student);
+    System.out.println("Student: " + student);
 }
 ~~~
 
-Có thể dùng **var** để trình biên dịch suy luận kiểu phần tử từ mảng hoặc Iterable:
+You can use **var** so the compiler infers the element type from the array or Iterable:
 
 ~~~java
 var scores = List.of(8, 9, 10);
@@ -364,22 +364,22 @@ for (var score : scores) {
 }
 ~~~
 
-Dùng kiểu tường minh khi kiểu dữ liệu giúp người đọc hiểu mục đích của biến. Dùng **var** khi kiểu đã rõ từ biểu thức bên phải và việc lặp lại tên kiểu không giúp ích.
+Use an explicit type when the data type helps readers understand the variable's purpose. Use **var** when the type is already clear from the right-hand expression and repeating the type name adds no value.
 
-### 5.2. Duyệt Map
+### 5.2. Iterating over a Map
 
-**Map** không triển khai **Iterable**, vì vậy không thể duyệt trực tiếp bằng enhanced for. Hãy chọn view phù hợp với dữ liệu cần xử lý:
+**Map** does not implement **Iterable**, so it cannot be iterated directly with enhanced for. Choose the view matching the data you need to process:
 
-- **entrySet()** khi cần cả khóa và giá trị.
-- **keySet()** khi chỉ cần khóa.
-- **values()** khi chỉ cần giá trị.
+- **entrySet()** when you need both keys and values.
+- **keySet()** when you only need keys.
+- **values()** when you only need values.
 
-Ví dụ duyệt cả khóa và giá trị:
+Example iterating over both keys and values:
 
 ~~~java
 Map<String, Integer> scores = Map.of(
     "An", 8,
-    "Bình", 9,
+    "Binh", 9,
     "Chi", 10
 );
 
@@ -388,7 +388,7 @@ for (Map.Entry<String, Integer> entry : scores.entrySet()) {
 }
 ~~~
 
-Nếu chỉ cần giá trị:
+If you only need the values:
 
 ~~~java
 for (int score : scores.values()) {
@@ -396,22 +396,22 @@ for (int score : scores.values()) {
 }
 ~~~
 
-**Map.values()** trả về các giá trị kiểu **Integer**; biến **int** nhận giá trị thông qua unboxing. Nếu collection chứa phần tử null, việc unbox sang kiểu nguyên thủy có thể gây **NullPointerException**. Hãy dùng kiểu tham chiếu hoặc kiểm tra null khi dữ liệu có thể chứa null.
+**Map.values()** returns values of type **Integer**; the **int** variable receives the value via unboxing. If the collection contains null elements, unboxing to a primitive type can cause a **NullPointerException**. Use a reference type or check for null when the data may contain null.
 
-### 5.3. Enhanced for hoạt động như thế nào?
+### 5.3. How does enhanced for work?
 
-Java định nghĩa enhanced for cho hai nhóm dữ liệu:
+Java defines enhanced for for two categories of data:
 
-1. **Mảng**: phần tử được lấy lần lượt theo chỉ số từ đầu đến cuối mảng.
-2. **Iterable**: Java sử dụng iterator của đối tượng, lần lượt gọi **hasNext()** và **next()** để lấy phần tử.
+1. **Arrays**: elements are retrieved sequentially by index from the start to the end of the array.
+2. **Iterable**: Java uses the object's iterator, repeatedly calling **hasNext()** and **next()** to retrieve elements.
 
-Điều này giải thích vì sao một collection triển khai **Iterable** có thể được duyệt bằng enhanced for mà không cần gọi iterator bằng tay.
+This explains why a collection implementing **Iterable** can be traversed with enhanced for without calling the iterator manually.
 
-Enhanced for không nhận trực tiếp một **Stream** vì **Stream** không triển khai **Iterable**. Với dữ liệu dạng stream, hãy dùng các thao tác của Stream API như **forEach**, **map**, **filter** hoặc chuyển kết quả sang một collection khi cần duyệt bằng enhanced for.
+Enhanced for does not directly accept a **Stream** because **Stream** does not implement **Iterable**. For stream data, use Stream API operations such as **forEach**, **map**, **filter**, or collect the results into a collection when you need to iterate with enhanced for.
 
-### 5.4. Giới hạn của biến phần tử
+### 5.4. Limitations of the element variable
 
-Biến khai báo trong enhanced for là biến cục bộ nhận giá trị của phần tử hiện tại. Gán lại biến đó không thay thế phần tử bên trong mảng hoặc collection.
+The variable declared in an enhanced for loop is a local variable receiving the value of the current element. Reassigning that variable does not replace the element inside the array or collection.
 
 ~~~java
 int[] numbers = {1, 2, 3};
@@ -423,35 +423,35 @@ for (int number : numbers) {
 System.out.println(Arrays.toString(numbers));
 ~~~
 
-Mảng vẫn chứa **[1, 2, 3]**, bởi **number** chỉ là biến cục bộ nhận bản sao giá trị kiểu nguyên thủy.
+The array still contains **[1, 2, 3]**, because **number** is just a local variable receiving a copy of the primitive value.
 
-Với phần tử là đối tượng, biến lặp nhận một bản sao tham chiếu đến đối tượng. Bạn có thể gọi method làm thay đổi trạng thái của chính đối tượng đó, nhưng gán biến lặp sang một đối tượng khác cũng không thay thế phần tử trong collection.
+When elements are objects, the loop variable receives a copy of the reference to the object. You can call methods that mutate the state of that object itself, but reassigning the loop variable to another object still does not replace the element in the collection.
 
-Nếu cần thay đổi phần tử theo vị trí trong mảng, hãy dùng **for** cơ bản với chỉ số. Nếu cần thay đổi nội dung collection, hãy dùng API phù hợp của collection hoặc **ListIterator** khi cần cập nhật tại vị trí duyệt.
+If you need to replace elements by index in an array, use a basic **for** loop with an index. If you need to modify collection contents, use the appropriate collection API or **ListIterator** when updating at the traversal position.
 
-### 5.5. Không cấu trúc lại collection khi đang enhanced for
+### 5.5. Do not structurally modify a collection during enhanced for
 
-Enhanced for trên một **Iterable** sử dụng iterator. Nếu thêm hoặc xóa phần tử trực tiếp khỏi collection trong lúc đang duyệt, iterator của nhiều collection chuẩn có thể phát hiện thay đổi và ném **ConcurrentModificationException**.
+Enhanced for over an **Iterable** uses an iterator. If you add or remove elements directly from the collection while iterating, the iterator of many standard collections may detect the modification and throw **ConcurrentModificationException**.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
-List<String> names = new ArrayList<>(List.of("An", "Bình", "Chi", "Dung"));
+List<String> names = new ArrayList<>(List.of("An", "Binh", "Chi", "Dung"));
 
 for (String name : names) {
     if (name.startsWith("B")) {
-        names.remove(name); // Có thể gây ConcurrentModificationException
+        names.remove(name); // May throw ConcurrentModificationException
     }
 }
 ~~~
 
-Nếu muốn xóa phần tử theo điều kiện, có thể dùng **removeIf**:
+If you want to remove elements conditionally, you can use **removeIf**:
 
 ~~~java
 names.removeIf(name -> name.startsWith("B"));
 ~~~
 
-Hoặc dùng **Iterator** tường minh khi cần điều khiển việc xóa trong lúc duyệt:
+Or use an explicit **Iterator** when you need control over removal during traversal:
 
 ~~~java
 Iterator<String> iterator = names.iterator();
@@ -465,18 +465,18 @@ while (iterator.hasNext()) {
 }
 ~~~
 
-Fail-fast là cơ chế phát hiện lỗi trong nhiều iterator của collection, không phải bảo đảm đồng bộ hóa giữa nhiều luồng. Không dựa vào việc có hay không có **ConcurrentModificationException** để điều phối truy cập đồng thời.
+Fail-fast is an error-detection mechanism in many collection iterators, not a synchronization guarantee across threads. Do not rely on the presence or absence of **ConcurrentModificationException** to coordinate concurrent access.
 
-## 6. break và continue trong vòng lặp
+## 6. break and continue in loops
 
-Hai câu lệnh này thay đổi luồng thực hiện bên trong vòng lặp:
+These two statements alter the execution flow inside a loop:
 
-- **break** kết thúc vòng lặp gần nhất đang bao quanh nó.
-- **continue** bỏ qua phần còn lại của lượt hiện tại và chuyển sang điểm tiếp tục của vòng lặp.
+- **break** terminates the nearest enclosing loop.
+- **continue** skips the remainder of the current iteration and jumps to the loop's continuation point.
 
-### 6.1. break: kết thúc vòng lặp
+### 6.1. break: terminating a loop
 
-Ví dụ tìm một giá trị trong mảng:
+Example searching for a value in an array:
 
 ~~~java
 int[] numbers = {4, 8, 12, 16, 20};
@@ -490,16 +490,16 @@ for (int i = 0; i < numbers.length; i++) {
     }
 }
 
-System.out.println("Vị trí tìm thấy: " + foundAt);
+System.out.println("Found at index: " + foundAt);
 ~~~
 
-Khi tìm thấy **target**, lệnh **break** kết thúc vòng **for** ngay lập tức. Những phần tử sau đó không được kiểm tra.
+When **target** is found, the **break** statement terminates the **for** loop immediately. Subsequent elements are not checked.
 
-Lệnh **break** không nhãn chỉ thoát khỏi vòng **for**, **while**, **do-while** hoặc **switch** gần nhất. Vì vậy, nếu một vòng lặp chứa **switch**, **break** đặt bên trong nhánh switch sẽ thoát khỏi switch, không tự động thoát khỏi vòng lặp bao quanh.
+An unlabeled **break** statement only exits the nearest **for**, **while**, **do-while**, or **switch**. Therefore, if a loop contains a **switch**, a **break** placed inside a switch branch exits the switch, not the enclosing loop automatically.
 
-### 6.2. continue: bỏ qua lượt hiện tại
+### 6.2. continue: skipping the current iteration
 
-Ví dụ chỉ tính tổng các số dương:
+Example summing only positive numbers:
 
 ~~~java
 int[] values = {-2, 5, 0, 7, -1};
@@ -513,43 +513,43 @@ for (int value : values) {
     sum += value;
 }
 
-System.out.println("Tổng số dương: " + sum);
+System.out.println("Sum of positive numbers: " + sum);
 ~~~
 
-Khi **value** nhỏ hơn hoặc bằng 0, **continue** bỏ qua phần còn lại của thân vòng lặp và chuyển sang phần tử tiếp theo.
+When **value** is less than or equal to 0, **continue** skips the rest of the loop body and moves to the next element.
 
-Điểm tiếp tục phụ thuộc loại vòng lặp:
+The continuation point depends on the loop type:
 
-| Vòng lặp | Sau khi gặp continue |
+| Loop | After encountering continue |
 |---|---|
-| **for** cơ bản | Chạy phần cập nhật, rồi kiểm tra điều kiện |
-| **while** | Kiểm tra lại điều kiện |
-| **do-while** | Kiểm tra điều kiện ở cuối |
-| **enhanced for** | Chuyển sang phần tử tiếp theo |
+| Basic **for** | Runs the update part, then checks the condition |
+| **while** | Re-evaluates the condition |
+| **do-while** | Checks the condition at the bottom |
+| **enhanced for** | Moves to the next element |
 
-Điểm khác biệt của **for** cơ bản rất quan trọng. Phần cập nhật vẫn chạy khi **continue** được thực hiện. Nếu dùng **while**, bạn phải tự bảo đảm trạng thái được cập nhật trước khi quay lại điều kiện.
+This difference in the basic **for** loop is very important. The update part still runs when **continue** is executed. If using **while**, you must ensure state is updated yourself before returning to the condition.
 
-Ví dụ dễ tạo vòng lặp vô hạn:
+Example that easily creates an infinite loop:
 
 ~~~java
 int i = 0;
 
 while (i < 5) {
     if (i == 2) {
-        continue; // i không tăng, điều kiện luôn đúng
+        continue; // i is not incremented, condition stays true
     }
 
     i++;
 }
 ~~~
 
-Khi **i** bằng 2, chương trình liên tục quay lại điều kiện mà không thay đổi **i**. Có thể sửa bằng cách cập nhật trước **continue** hoặc viết lại logic để mọi nhánh đều tiến đến trạng thái kết thúc.
+When **i** equals 2, the program repeatedly returns to the condition without changing **i**. This can be fixed by updating before **continue** or rewriting the logic so every branch progresses toward termination.
 
-### 6.3. break và continue có nhãn
+### 6.3. Labeled break and continue
 
-Trong vòng lặp lồng nhau, **break** và **continue** không nhãn chỉ tác động đến vòng lặp gần nhất. Java cho phép đặt nhãn trước một câu lệnh để điều khiển một vòng lặp bên ngoài.
+In nested loops, unlabeled **break** and **continue** only affect the innermost loop. Java allows placing a label before a statement to control an outer loop.
 
-Ví dụ thoát cả hai vòng lặp khi tìm thấy một phần tử:
+Example exiting both loops when an element is found:
 
 ~~~java
 int[][] matrix = {
@@ -573,20 +573,20 @@ for (int row = 0; row < matrix.length; row++) {
     }
 }
 
-System.out.println("Tìm thấy tại: " + rowFound + ", " + columnFound);
+System.out.println("Found at: " + rowFound + ", " + columnFound);
 ~~~
 
-**break search** kết thúc câu lệnh được gắn nhãn **search**, tức vòng **for** bên ngoài. Luồng điều khiển tiếp tục tại câu lệnh ngay sau vòng lặp đó.
+**break search** terminates the statement labeled **search**, namely the outer **for** loop. Control flow continues at the statement immediately following that loop.
 
-**continue search** sẽ bỏ qua phần còn lại của lượt hiện tại của vòng lặp bên ngoài và bắt đầu lượt tiếp theo của vòng lặp đó. Nhãn của **continue** phải chỉ đến một câu lệnh lặp (**for**, **while** hoặc **do-while**).
+**continue search** skips the remainder of the outer loop's current iteration and begins the next iteration of that loop. The target label of **continue** must refer to a loop statement (**for**, **while**, or **do-while**).
 
-Nhãn hữu ích trong một số thuật toán duyệt ma trận hoặc tìm kiếm. Nếu logic trở nên khó đọc, hãy cân nhắc tách phần xử lý thành method để dùng **return** khi tìm được kết quả.
+Labels are useful in certain matrix traversal or search algorithms. If the logic becomes hard to read, consider extracting the processing into a method so you can use **return** once a result is found.
 
-## 7. Vòng lặp lồng nhau
+## 7. Nested loops
 
-Một vòng lặp có thể nằm trong thân của vòng lặp khác. Cách này thường dùng để xử lý bảng, ma trận, cặp phần tử hoặc các tổ hợp.
+A loop can be placed inside the body of another loop. This is commonly used for tables, matrices, element pairs, or combinations.
 
-Ví dụ in bảng nhân từ 1 đến 3:
+Example printing a multiplication table from 1 to 3:
 
 ~~~java
 for (int row = 1; row <= 3; row++) {
@@ -598,11 +598,11 @@ for (int row = 1; row <= 3; row++) {
 }
 ~~~
 
-Vòng ngoài chọn hàng. Với mỗi hàng, vòng trong chạy đủ các cột. Do đó, thân vòng trong được thực hiện 3 × 3 = 9 lần.
+The outer loop selects the row. For each row, the inner loop runs across all columns. Consequently, the inner body executes 3 × 3 = 9 times.
 
-Nếu vòng ngoài chạy **m** lượt và vòng trong chạy **n** lượt cho mỗi lượt ngoài, tổng số lần thực hiện thân trong thường là **m × n**. Với dữ liệu lớn, số vòng lặp lồng nhau ảnh hưởng trực tiếp đến thời gian xử lý.
+If the outer loop runs **m** iterations and the inner loop runs **n** iterations for each outer iteration, the total number of inner body executions is typically **m × n**. With large datasets, loop nesting depth directly affects processing time.
 
-Duyệt mảng hai chiều cũng có thể dùng enhanced for lồng nhau:
+Traversing a two-dimensional array can also use nested enhanced for loops:
 
 ~~~java
 int[][] matrix = {
@@ -619,40 +619,40 @@ for (int[] row : matrix) {
 }
 ~~~
 
-Với mảng hai chiều Java, mỗi phần tử của mảng ngoài là một mảng con. Các mảng con có thể có độ dài khác nhau, vì vậy nên dùng **row.length** khi cần truy cập theo chỉ số của từng hàng.
+In Java two-dimensional arrays, each element of the outer array is a subarray. Subarrays can have different lengths, so use **row.length** when accessing elements by index per row.
 
-## 8. Chọn loại vòng lặp phù hợp
+## 8. Choosing the right loop type
 
-| Nhu cầu | Nên dùng | Lý do |
+| Need | Recommended | Reason |
 |---|---|---|
-| Lặp theo số lần hoặc cần chỉ số | **for** cơ bản | Khởi tạo, điều kiện và cập nhật nằm cùng một nơi |
-| Lặp đến khi trạng thái hoặc dữ liệu thay đổi | **while** | Điều kiện được kiểm tra trước mỗi lượt |
-| Thân cần thực hiện ít nhất một lần | **do-while** | Điều kiện được kiểm tra sau thân |
-| Xử lý từng phần tử của mảng hoặc Iterable | **enhanced for** | Không phải tự quản lý chỉ số hoặc iterator |
-| Cần xóa phần tử trong lúc duyệt collection | **Iterator** hoặc **removeIf** | Kiểm soát thao tác cập nhật collection đúng cách |
-| Duyệt nhiều chiều hoặc các cặp phần tử | Vòng lặp lồng nhau | Mỗi vòng đảm nhiệm một chiều xử lý |
+| Loop by count or index needed | Basic **for** | Initialization, condition, and update are in one place |
+| Loop until state or data changes | **while** | Condition is checked before each iteration |
+| Body must execute at least once | **do-while** | Condition is checked after the body |
+| Process each element of an array or Iterable | **enhanced for** | No need to manage index or iterator manually |
+| Need to remove elements while iterating a collection | **Iterator** or **removeIf** | Properly controls collection modification operations |
+| Traverse multiple dimensions or pairs of elements | Nested loops | Each loop handles one processing dimension |
 
-Không có loại vòng lặp nào luôn tốt nhất. Hãy chọn cấu trúc thể hiện rõ nhất điều kiện dừng, dữ liệu cần duyệt và thao tác cập nhật.
+No single loop type is always the best. Choose the construct that most clearly expresses the termination condition, the data being traversed, and the update operation.
 
-## 9. Các lỗi thường gặp
+## 9. Common mistakes
 
-| Lỗi | Nguyên nhân và cách sửa |
+| Mistake | Cause and fix |
 |---|---|
-| Điều kiện dùng **i <= array.length** | Chỉ số hợp lệ cuối cùng là **array.length - 1**; dùng **i < array.length**. |
-| Quên cập nhật biến trong **while** | Điều kiện có thể luôn đúng; cập nhật trạng thái trong mọi đường đi cần thiết. |
-| Đặt dấu chấm phẩy ngay sau **while** hoặc **for** | Ví dụ **while (condition);** tạo thân rỗng; chỉ dùng câu lệnh rỗng khi thật sự cần. |
-| Quên dấu chấm phẩy sau điều kiện **do-while** | Cú pháp yêu cầu **while (condition);**. |
-| Nhầm **break** với **continue** | **break** kết thúc vòng lặp; **continue** chỉ bỏ qua lượt hiện tại. |
-| Dùng **continue** trong **while** nhưng quên cập nhật biến | Có thể quay lại điều kiện với cùng trạng thái và lặp vô hạn. |
-| Nghĩ enhanced for cung cấp chỉ số | Enhanced for chỉ cung cấp phần tử; dùng **for** cơ bản nếu cần chỉ số. |
-| Dùng enhanced for trực tiếp với **Map** hoặc **Stream** | **Map** và **Stream** không phải **Iterable**; dùng **entrySet()**, **keySet()**, **values()** hoặc thao tác Stream API. |
-| Gán lại biến phần tử và mong collection thay đổi | Biến lặp là biến cục bộ; dùng chỉ số, iterator hoặc API cập nhật phù hợp. |
-| Thêm hoặc xóa phần tử collection trực tiếp khi enhanced for đang chạy | Iterator có thể phát hiện thay đổi và ném **ConcurrentModificationException**; dùng **removeIf** hoặc **Iterator.remove()**. |
-| Dùng **==** để so sánh chuỗi dừng vòng lặp | **==** so sánh tham chiếu; dùng **equals** hoặc **equalsIgnoreCase** để so sánh nội dung chuỗi. |
+| Condition uses **i <= array.length** | The last valid index is **array.length - 1**; use **i < array.length**. |
+| Forgetting to update a variable in **while** | The condition may remain true forever; update state along every required path. |
+| Placing a semicolon right after **while** or **for** | For example, **while (condition);** creates an empty body; use an empty statement only when truly intended. |
+| Forgetting the semicolon after **do-while** condition | Syntax requires **while (condition);**. |
+| Confusing **break** and **continue** | **break** terminates the loop; **continue** only skips the current iteration. |
+| Using **continue** in **while** but forgetting to update the variable | May return to the condition with the same state and loop infinitely. |
+| Thinking enhanced for provides an index | Enhanced for only provides elements; use basic **for** if an index is needed. |
+| Using enhanced for directly on **Map** or **Stream** | **Map** and **Stream** are not **Iterable**; use **entrySet()**, **keySet()**, **values()**, or Stream API operations. |
+| Reassigning the element variable expecting the collection to change | The loop variable is a local variable; use an index, iterator, or appropriate update API. |
+| Adding or removing collection elements directly while enhanced for is running | The iterator may detect modification and throw **ConcurrentModificationException**; use **removeIf** or **Iterator.remove()**. |
+| Using **==** to compare loop-terminating strings | **==** compares references; use **equals** or **equalsIgnoreCase** to compare string contents. |
 
-### 9.1. Kiểm tra biên của vòng lặp
+### 9.1. Checking loop bounds
 
-Với mảng có **length** phần tử, chỉ số hợp lệ bắt đầu từ 0 và kết thúc ở **length - 1**.
+For an array with **length** elements, valid indices start at 0 and end at **length - 1**.
 
 ~~~java
 int[] values = {10, 20, 30};
@@ -662,23 +662,23 @@ for (int i = 0; i < values.length; i++) {
 }
 ~~~
 
-Nếu thay **<** bằng **<=**, vòng lặp sẽ truy cập **values[values.length]**, dẫn đến **ArrayIndexOutOfBoundsException**.
+If **<** is replaced with **<=**, the loop accesses **values[values.length]**, leading to **ArrayIndexOutOfBoundsException**.
 
-### 9.2. Kiểm tra điều kiện kết thúc
+### 9.2. Checking termination conditions
 
-Khi viết vòng lặp, hãy xác định rõ:
+When writing a loop, clearly identify:
 
-- Biến hoặc trạng thái nào quyết định việc tiếp tục?
-- Trạng thái đó thay đổi ở đâu?
-- Có đường đi nào bỏ qua cập nhật không?
-- Điều kiện có thể sai ngay từ đầu không?
-- Vòng lặp có cần chạy ít nhất một lần không?
+- Which variable or state decides continuation?
+- Where is that state modified?
+- Is there any path that skips the update?
+- Could the condition be false right from the start?
+- Does the loop need to run at least once?
 
-Trả lời các câu hỏi này giúp tránh phần lớn lỗi lặp vô hạn và lỗi lệch một đơn vị.
+Answering these questions prevents most infinite loop errors and off-by-one errors.
 
-## 10. Ví dụ tổng hợp: tính điểm trung bình và tìm điểm cao nhất
+## 10. Complete example: computing average score and finding the highest score
 
-Ví dụ dưới đây dùng compact source file và **IO.println** có trong Java 27. Chương trình duyệt danh sách điểm bằng enhanced for, tính tổng, đếm số điểm và tìm điểm lớn nhất:
+The example below uses a compact source file and **IO.println** available in Java 27. The program iterates through a list of scores using enhanced for, calculates the sum, counts valid scores, and finds the highest score:
 
 ~~~java
 void main() {
@@ -702,47 +702,47 @@ void main() {
     }
 
     if (count == 0) {
-        IO.println("Không có điểm hợp lệ.");
+        IO.println("No valid scores.");
     } else {
         double average = (double) total / count;
 
-        IO.println("Số điểm hợp lệ: " + count);
-        IO.println("Điểm trung bình: " + average);
-        IO.println("Điểm cao nhất: " + highest);
+        IO.println("Valid score count: " + count);
+        IO.println("Average score: " + average);
+        IO.println("Highest score: " + highest);
     }
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Số điểm hợp lệ: 5
-Điểm trung bình: 8.0
-Điểm cao nhất: 10
+Valid score count: 5
+Average score: 8.0
+Highest score: 10
 ~~~
 
-Trong ví dụ này, enhanced for phù hợp vì chương trình cần xử lý mọi phần tử và không cần vị trí của từng điểm. **continue** bỏ qua điểm nằm ngoài phạm vi hợp lệ. Sau vòng lặp, chương trình kiểm tra số phần tử hợp lệ trước khi chia để tránh phép chia cho 0.
+In this example, enhanced for is suitable because the program needs to process every element and does not need each score's position. **continue** skips scores outside the valid range. After the loop, the program checks the valid element count before dividing to avoid division by zero.
 
-Có thể chạy mã trên bằng cách lưu vào tệp **ScoreSummary.java** và thực hiện:
+You can run the code above by saving it to **ScoreSummary.java** and executing:
 
 ~~~bash
 java ScoreSummary.java
 ~~~
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-- **for** cơ bản phù hợp khi cần bộ đếm, chỉ số hoặc phần khởi tạo, điều kiện và cập nhật rõ ràng.
-- **while** kiểm tra điều kiện trước thân; thân có thể không chạy lần nào.
-- **do-while** chạy thân trước khi kiểm tra điều kiện; thân luôn chạy ít nhất một lần và câu lệnh kết thúc bằng dấu chấm phẩy.
-- **enhanced for** duyệt lần lượt phần tử của mảng hoặc đối tượng triển khai **Iterable**.
-- **Map** không phải **Iterable**; dùng **entrySet()**, **keySet()** hoặc **values()** để duyệt.
-- Gán lại biến phần tử trong enhanced for không thay thế phần tử của mảng hoặc collection.
-- **break** kết thúc vòng lặp mục tiêu; **continue** chuyển sang lượt tiếp theo.
-- Trong **for** cơ bản, phần cập nhật vẫn chạy sau **continue**; trong **while** và **do-while**, điều kiện được đánh giá lại theo vị trí của nó.
-- Vòng lặp lồng nhau hữu ích cho dữ liệu nhiều chiều, nhưng số lượt thực hiện tăng theo tích số lượt của các vòng.
-- Luôn xác định điều kiện dừng và cập nhật trạng thái để tránh vòng lặp vô hạn.
+- Basic **for** is appropriate when you need a counter, an index, or explicit initialization, condition, and update.
+- **while** checks the condition before the body; the body may run zero times.
+- **do-while** runs the body before checking the condition; the body always runs at least once and the statement ends with a semicolon.
+- **enhanced for** traverses elements of an array or an object implementing **Iterable**.
+- **Map** is not **Iterable**; use **entrySet()**, **keySet()**, or **values()** to iterate.
+- Reassigning the element variable in enhanced for does not replace the element in the array or collection.
+- **break** terminates the target loop; **continue** moves to the next iteration.
+- In basic **for**, the update part still executes after **continue**; in **while** and **do-while**, the condition is re-evaluated according to its position.
+- Nested loops are useful for multi-dimensional data, but execution count grows as the product of the loop iteration counts.
+- Always define a termination condition and update state to avoid infinite loops.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — Chapter 14: Blocks, Statements, and Patterns](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html)
 - [Java Language Specification, Java SE 27 — §14.12 while, §14.13 do, §14.14 for, §14.15 break, §14.16 continue](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html)

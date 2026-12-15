@@ -1,19 +1,19 @@
-# Array, Struct và kiểu dữ liệu có cấu trúc trong JDBC
+# Array, Struct, and Structured Data Types in JDBC
 
-## 1. Tư duy đúng: SQL ARRAY/STRUCT không phải mảng Java hay record Java
+## 1. The right mindset: SQL ARRAY/STRUCT is not a Java array or Java record
 
-Trong Java, một `String[]`, `int[]` hoặc `record Address(...)` là giá trị trong bộ nhớ ứng dụng. Trong cơ sở dữ liệu, một cột hoặc tham số có thể mang **SQL ARRAY** (tập phần tử có cùng kiểu SQL) hoặc **SQL structured type** (giá trị gồm nhiều thuộc tính theo một kiểu do database định nghĩa). JDBC cung cấp các interface để ánh xạ hai loại giá trị này, nhưng **sự tồn tại của interface JDBC không bảo đảm mọi database hỗ trợ cú pháp SQL hoặc factory tương ứng**.
+In Java, a `String[]`, `int[]`, or `record Address(...)` is an in-memory application value. In a database, a column or parameter can hold a **SQL ARRAY** (a collection of elements of the same SQL type) or a **SQL structured type** (a value consisting of multiple attributes of a database-defined type). JDBC provides interfaces to map these two kinds of values, yet **the existence of a JDBC interface does not guarantee every database supports the corresponding SQL syntax or factory**.
 
-- `java.sql.Array` là abstraction của **SQL ARRAY value**; không phải `java.lang.reflect.Array` và cũng không phải `java.util.ArrayList`.
-- `java.sql.Struct` là abstraction của **SQL structured type value**; không phải Java `record`, `Map` hoặc đối tượng domain thông thường.
-- `Connection.createArrayOf(elementSqlTypeName, elements)` là factory chuẩn để yêu cầu JDBC driver tạo SQL ARRAY nếu driver/DB hỗ trợ.
-- `Connection.createStruct(sqlTypeName, attributes)` là factory chuẩn tạo giá trị của một SQL structured type đã được database nhận biết.
-- `PreparedStatement.setArray(...)`, `setObject(...)` và `ResultSet.getArray(...)`/`getObject(...)` đưa các giá trị ấy qua ranh giới Java–SQL.
-- `java.sql.SQLData`, `SQLInput` và `SQLOutput` cho phép custom mapping giữa SQL user-defined type (UDT) và class Java.
+- `java.sql.Array` is the abstraction of a **SQL ARRAY value**; it is neither `java.lang.reflect.Array` nor `java.util.ArrayList`.
+- `java.sql.Struct` is the abstraction of a **SQL structured type value**; it is not a Java `record`, `Map`, or ordinary domain object.
+- `Connection.createArrayOf(elementSqlTypeName, elements)` is the standard factory to ask the JDBC driver to create a SQL ARRAY if supported by the driver/DB.
+- `Connection.createStruct(sqlTypeName, attributes)` is the standard factory to create a value of a SQL structured type recognized by the database.
+- `PreparedStatement.setArray(...)`, `setObject(...)`, and `ResultSet.getArray(...)`/`getObject(...)` carry those values across the Java–SQL boundary.
+- `java.sql.SQLData`, `SQLInput`, and `SQLOutput` enable custom mapping between a SQL user-defined type (UDT) and a Java class.
 
-Bài học hướng tới **Java 17+**, dùng API JDBC hiện còn được hỗ trợ, phân biệt **contract chung** với **khả năng cụ thể của PostgreSQL, Oracle Database và các driver khác**. Một ví dụ tự chạy hoàn chỉnh sử dụng dynamic proxy để mô phỏng các interface JDBC mà không cần DB; một ví dụ tùy chọn khác cho pgJDBC minh họa cách kiểm thử array trên database thật.
+This lesson targets **Java 17+**, uses currently supported JDBC APIs, and distinguishes the **general contract** from the **specific capabilities of PostgreSQL, Oracle Database, and other drivers**. One complete self-running example uses dynamic proxies to simulate JDBC interfaces without a DB; another optional example for pgJDBC illustrates testing arrays against a real database.
 
-### 1.1. Bản đồ các tầng ánh xạ
+### 1.1. Mapping layers map
 
 ~~~text
 Java application
@@ -34,121 +34,121 @@ Java application
          Database schema / SQL dialect
 ~~~
 
-**Không nhầm lẫn:** đoạn code `connection.createArrayOf("VARCHAR", ...)` chỉ hợp lệ nếu driver nhận và hiểu tên element type cùng kiểu ARRAY tương ứng; còn `connection.createStruct("APP.ADDRESS_T", ...)` chỉ hoạt động khi kiểu struct được DB/driver hỗ trợ và định nghĩa chính xác.
+**Do not confuse:** `connection.createArrayOf("VARCHAR", ...)` is only valid if the driver recognizes and understands that element type name and corresponding ARRAY type; and `connection.createStruct("APP.ADDRESS_T", ...)` only works when the struct type is supported by the DB/driver and properly defined.
 
-## 2. Các kiểu JDBC cần biết
+## 2. JDBC types to know
 
-| JDBC type / API | Ý nghĩa | Java representation | Ghi chú |
+| JDBC type / API | Meaning | Java representation | Notes |
 | --- | --- | --- | --- |
-| `Types.ARRAY` / `JDBCType.ARRAY` | SQL array value | `java.sql.Array` | Các phần tử có base SQL type |
-| `Types.STRUCT` / `JDBCType.STRUCT` | SQL structured type | `java.sql.Struct` | Các thuộc tính có thứ tự theo định nghĩa UDT |
-| `Types.DISTINCT` | SQL distinct user-defined type | Custom `SQLData` hoặc mapping mặc định của driver | Không đồng nghĩa struct có nhiều thuộc tính |
-| `Types.REF` | SQL reference tới giá trị structured UDT | `java.sql.Ref` | Không giống JDBC `ResultSet` |
-| `Types.JAVA_OBJECT` | SQL value tương ứng Java object | `Object` hoặc type mapping driver | Hỗ trợ DB/driver tùy thuộc |
-| `java.sql.SQLData` | Custom mapping class Java ↔ SQL UDT | Class implements `SQLData` | `readSQL/writeSQL` do driver sử dụng |
-| `SQLInput` / `SQLOutput` | Luồng giá trị thuộc tính UDT | Giao diện JDBC | Đọc/ghi **đúng thứ tự** SQL attributes |
+| `Types.ARRAY` / `JDBCType.ARRAY` | SQL array value | `java.sql.Array` | Elements have a base SQL type |
+| `Types.STRUCT` / `JDBCType.STRUCT` | SQL structured type | `java.sql.Struct` | Attributes are ordered per UDT definition |
+| `Types.DISTINCT` | SQL distinct user-defined type | Custom `SQLData` or driver's default mapping | Not synonymous with a multi-attribute struct |
+| `Types.REF` | SQL reference to a structured UDT value | `java.sql.Ref` | Different from JDBC `ResultSet` |
+| `Types.JAVA_OBJECT` | SQL value corresponding to a Java object | `Object` or driver type mapping | DB/driver support varies |
+| `java.sql.SQLData` | Custom Java class ↔ SQL UDT mapping | Class implementing `SQLData` | `readSQL/writeSQL` invoked by driver |
+| `SQLInput` / `SQLOutput` | Streams of UDT attribute values | JDBC interfaces | Read/write **in exact order** of SQL attributes |
 
-JDBC cũng có `Blob`, `Clob`, `NClob`, `SQLXML` và `RowId`, nhưng chúng có chức năng riêng, **không phải `STRUCT`**. Một cột JSON hay JSONB của DB có thể lưu object phức tạp, song **không mặc định là `java.sql.Struct`**.
+JDBC also has `Blob`, `Clob`, `NClob`, `SQLXML`, and `RowId`, which serve their own purposes and **are not `STRUCT`**. A DB JSON or JSONB column may store complex objects, yet **does not default to `java.sql.Struct`**.
 
-### 2.1. SQL ARRAY không phải là một tập hàng của SELECT
+### 2.1. SQL ARRAY is not a set of SELECT rows
 
-Khi query trả nhiều rows, JDBC dùng `ResultSet`. Một SQL ARRAY là **một giá trị**, có thể nằm bên trong **một ô** của hàng kết quả hoặc là một SQL parameter. Bạn có thể biến nội dung Array thành `Object` biểu diễn Java array, hoặc lấy **ResultSet của các phần tử** bằng `Array.getResultSet()`; nhưng đây là hai cách đọc **cùng một SQL ARRAY value**, không phải một truy vấn nhiều hàng hoàn toàn độc lập.
+When a query returns multiple rows, JDBC uses `ResultSet`. A SQL ARRAY is **a single value**, which can reside inside **one cell** of a result row or serve as a SQL parameter. You can convert the Array's contents into an `Object` representing a Java array, or obtain a **ResultSet of elements** via `Array.getResultSet()`; those are two ways to read **the same SQL ARRAY value**, not an independent multi-row query.
 
-### 2.2. STRUCT khác một tuple Java tiện dụng
+### 2.2. STRUCT differs from a convenient Java tuple
 
-Một SQL structured type có **tên kiểu ở phía DB** và **các thuộc tính theo đúng thứ tự định nghĩa SQL**. Dữ liệu Java như:
+A SQL structured type has a **DB-side type name** and **attributes in exact SQL definition order**. Java data like:
 
 ~~~text
 name = "Ha Noi"
 postcode = 10000
 ~~~
 
-không đủ để tự dựng SQL Struct hợp lệ nếu DB chưa có type tương ứng (hoặc driver không hỗ trợ). Các thứ tự, tên SQL type, quyền truy cập schema, conversion và nested fields đều là một phần của contract.
+is not enough to build a valid SQL Struct if the DB lacks the corresponding type (or the driver lacks support). Attribute order, SQL type name, schema privileges, conversions, and nested fields are all part of the contract.
 
-## 3. API `java.sql.Array` trong Java hiện hành
+## 3. Current Java `java.sql.Array` API
 
-`java.sql.Array` biểu diễn SQL ARRAY. Nó có thể giữ locator/reference tới dữ liệu database thay vì copy toàn bộ giá trị. JavaDoc yêu cầu giải phóng tài nguyên bằng `free()` sau khi dùng xong.
+`java.sql.Array` represents a SQL ARRAY. It may hold a locator/reference to database data rather than copying the entire value. Javadoc requires releasing resources with `free()` once finished.
 
-Các phương thức:
+Methods:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `getBaseTypeName()` | Tên SQL type của phần tử, ví dụ `VARCHAR`/`text` theo driver |
-| `getBaseType()` | Mã `java.sql.Types` của kiểu phần tử |
-| `getArray()` | Materialize toàn bộ nội dung SQL ARRAY thành **`Object`** mang Java array |
-| `getArray(Map<String,Class<?>>)` | Nhận type map cho phần tử UDT |
-| `getArray(long index, int count)` | Lấy lát cắt theo **SQL index bắt đầu từ 1** |
-| `getResultSet()` | Truy cập phần tử dưới dạng ResultSet hai cột: index và value |
-| `getResultSet(long index, int count)` | Truy cập một khoảng phần tử qua ResultSet |
-| `free()` | Giải phóng tài nguyên do SQL ARRAY giữ |
+| `getBaseTypeName()` | SQL type name of elements, e.g., `VARCHAR`/`text` per driver |
+| `getBaseType()` | `java.sql.Types` code of the element type |
+| `getArray()` | Materializes the entire SQL ARRAY content as an **`Object`** holding a Java array |
+| `getArray(Map<String,Class<?>>)` | Accepts a type map for UDT elements |
+| `getArray(long index, int count)` | Retrieves a slice starting at **1-based SQL index** |
+| `getResultSet()` | Accesses elements as a two-column ResultSet: index and value |
+| `getResultSet(long index, int count)` | Accesses a range of elements via ResultSet |
+| `free()` | Releases resources held by the SQL ARRAY |
 
-**Khác biệt phiên bản cần lưu ý:** Java 17 định nghĩa `Array` là interface với `free()`, **chưa** extends `AutoCloseable`; Java SE 26 hiện có `Array extends AutoCloseable` và `close()` mặc định. Muốn một ví dụ chạy ổn định trên **Java 17+**, hãy dùng `try/finally` với `array.free()`, **không** đặt `Array` vào `try-with-resources` trong source build với `--release 17`.
+**Version difference to note:** Java 17 defines `Array` as an interface with `free()`, **not yet** extending `AutoCloseable`; Java SE 26 now has `Array extends AutoCloseable` and a default `close()`. For an example that runs reliably on **Java 17+**, use `try/finally` with `array.free()`, and **do not** place `Array` in `try-with-resources` in sources built with `--release 17`.
 
-### 3.1. `getArray()` trả `Object`, không luôn là `Object[]`
+### 3.1. `getArray()` returns `Object`, not always `Object[]`
 
-Ví dụ:
+Example:
 
 ~~~java
 Object raw = sqlArray.getArray();
 ~~~
 
-Đây là snippet, giả sử `sqlArray` là `java.sql.Array` còn hợp lệ. Với base type và driver cụ thể, `raw` có thể là `String[]`, `Integer[]`, mảng primitive hoặc representation được driver trả theo JDBC mapping.
+This is a snippet assuming `sqlArray` is a valid `java.sql.Array`. Depending on the base type and specific driver, `raw` may be `String[]`, `Integer[]`, a primitive array, or whatever representation the driver returns per JDBC mapping.
 
-**Không ép một cách vô điều kiện:**
+**Do not cast unconditionally:**
 
 ~~~java
 Object[] values = (Object[]) sqlArray.getArray();
 ~~~
 
-Nếu driver trả `int[]`, cast trên gây `ClassCastException`. Hãy kiểm tra kiểu thực tế hoặc viết conversion theo một base SQL type đã kiểm chứng. Với driver biết chắc trả `String[]`, cast `(String[])` có thể hợp lệ; nếu không, xem Java reflection `java.lang.reflect.Array` hoặc converter có kiểm tra.
+If the driver returns `int[]`, that cast causes `ClassCastException`. Check the actual runtime type or write conversion for a verified base SQL type. With a driver known to return `String[]`, casting `(String[])` may be valid; otherwise inspect `java.lang.reflect.Array` or a checked converter.
 
-Một lời gọi khác:
+Another call:
 
 ~~~java
 Object subset = sqlArray.getArray(2, 3);
 ~~~
 
-lấy tối đa ba phần tử bắt đầu ở **SQL array position 2**. Chỉ số này là **1-based**, không phải index `1` của Java array; lưu ý với mảng chứa SQL NULL.
+retrieves up to three elements starting at **SQL array position 2**. This index is **1-based**, not Java array index `1`; mind arrays containing SQL NULLs.
 
-### 3.2. `Array.getResultSet()`: hai cột index và value
+### 3.2. `Array.getResultSet()`: two columns, index and value
 
 ~~~java
 try (ResultSet items = sqlArray.getResultSet()) {
     while (items.next()) {
         long position = items.getLong(1);
         Object value = items.getObject(2);
-        // Dùng position và value theo mapping driver.
+        // Use position and value per driver mapping.
     }
 }
 ~~~
 
-Đây là snippet với `sqlArray` đã tạo; `ResultSet` là `AutoCloseable` và nên đóng đúng scope. Cột **1** chứa vị trí SQL ARRAY (theo contract JDBC bắt đầu từ 1), cột **2** chứa giá trị phần tử. `items.next()` là cách tiến cursor chuẩn.
+This is a snippet with an existing `sqlArray`; `ResultSet` is `AutoCloseable` and must be closed in proper scope. Column **1** holds the SQL ARRAY position (1-based per JDBC contract), and column **2** holds the element value. `items.next()` is the standard cursor advancement.
 
-Cách đọc này hữu ích với mảng lớn hoặc mảng phần tử UDT; tuy nhiên **không tự khẳng định driver streaming thực**. Một số implementation có thể materialize/buffer các phần tử phía client, nên cần benchmark driver thật nếu Array lớn.
+This reading pattern is useful for large arrays or arrays of UDT elements; however, **do not automatically assume real driver streaming**. Some implementations may materialize/buffer elements on the client, so benchmark the real driver if the Array is large.
 
-### 3.3. Lifetime và giải phóng
+### 3.3. Lifetime and freeing
 
 ~~~java
 Array tags = connection.createArrayOf(
         "VARCHAR", new String[] {"java", "jdbc"});
 try {
-    // Truyền tags vào PreparedStatement hoặc đọc nó khi còn hợp lệ.
+    // Pass tags to PreparedStatement or read it while still valid.
 } finally {
     tags.free();
 }
 ~~~
 
-Đây là snippet minh họa; `createArrayOf("VARCHAR", ...)` không được bảo đảm hoạt động trên mọi database. Trong môi trường Java 17, `free()` được gọi rõ ràng, kể cả khi có `SQLException`.
+This is an illustrative snippet; `createArrayOf("VARCHAR", ...)` is not guaranteed to work on every database. In a Java 17 environment, `free()` is called explicitly even if a `SQLException` occurs.
 
-Các lưu ý:
+Notes:
 
-- Một SQL ARRAY thường có **transaction-duration lifetime/locator semantics**; đừng giữ reference lâu hơn transaction/connection.
-- Nếu `getArray()` materialize một Java array độc lập, việc `free()` SQL Array không có nghĩa các Java values đã copy tự biến mất.
-- Sau `free()`, tiếp tục truy cập object SQL Array có thể ném `SQLException`.
-- Đọc array từ `ResultSet.getArray(...)` có thể tạo resource riêng cần free sau khi dùng.
-- Khi bind với statement, đừng free object **trước** khi driver đã tiêu thụ parameter trong `executeUpdate()/executeQuery()`.
+- A SQL ARRAY often has **transaction-duration lifetime/locator semantics**; do not keep references longer than the transaction/connection.
+- If `getArray()` materialized an independent Java array, calling `free()` on the SQL Array does not mean those copied Java values vanish.
+- After `free()`, continuing to access the SQL Array object may throw `SQLException`.
+- Reading an array via `ResultSet.getArray(...)` may allocate resources needing `free` after use.
+- When bound to a statement, do not free the object **before** the driver has consumed the parameter during `executeUpdate()/executeQuery()`.
 
-## 4. Tạo SQL ARRAY: `Connection.createArrayOf`
+## 4. Creating a SQL ARRAY: `Connection.createArrayOf`
 
 Signature:
 
@@ -157,35 +157,35 @@ Array createArrayOf(String typeName, Object[] elements)
         throws SQLException;
 ~~~
 
-`typeName` là **SQL tên kiểu của từng phần tử**, **không** phải tên Java component class, cũng không phải tên SQL ARRAY được đặt tùy ý. Ví dụ trên PostgreSQL với `text[]`:
+`typeName` is the **SQL type name of each element**, **not** the Java component class name, nor an arbitrarily chosen SQL ARRAY name. For example, on PostgreSQL with `text[]`:
 
 ~~~java
 Array tags = connection.createArrayOf(
         "text", new String[] {"java", "jdbc", "sql"});
 ~~~
 
-Đây là snippet cho driver/database hỗ trợ `createArrayOf("text", ...)`; PostgreSQL JDBC ghi rõ cách dùng này.
+This is a snippet for a driver/database supporting `createArrayOf("text", ...)`; PostgreSQL JDBC explicitly documents this usage.
 
-Với primitive values cần lưu ý: signature nhận `Object[]`, không nhận `int[]` vì primitive array **không phải Object[]**. Dùng wrapper arrays:
+For primitive values, note: the signature takes `Object[]`, not `int[]` because a primitive array **is not an `Object[]`**. Use wrapper arrays:
 
 ~~~java
 Array ids = connection.createArrayOf(
         "integer", new Integer[] {10, 20, 30});
 ~~~
 
-Đây là ví dụ theo tên SQL type PostgreSQL. Một số driver có extension cho primitive arrays hoặc hỗ trợ `setObject` trực tiếp với typed Java arrays, nhưng không nên áp nó thành contract chung của `Connection.createArrayOf`.
+This example uses PostgreSQL SQL type names. Some drivers offer extensions for primitive arrays or support `setObject` directly with typed Java arrays, but you should not generalize that into a universal contract for `Connection.createArrayOf`.
 
-### 4.1. Phân biệt SQL array type với SQL element type
+### 4.1. Distinguishing SQL array type from SQL element type
 
-- PostgreSQL có syntax `text[]` và hàm chuẩn `createArrayOf("text", ...)` được pgJDBC hỗ trợ.
-- Oracle Database dùng **named collection types** cho VARRAY/nested table và không hỗ trợ **anonymous SQL ARRAY** theo cách factory JDBC chuẩn mong đợi. Tài liệu Oracle JDBC hiện hành nói `Connection.createArrayOf(...)` có thể **ném lỗi**; thay vào đó dùng Oracle-specific `OracleConnection.createOracleArray(namedArrayType, elements)`.
-- Một DB không hỗ trợ SQL ARRAY native có thể không hỗ trợ `createArrayOf(...)`. Với SQL Server, **table-valued parameters (TVP)** và relational child tables là giải pháp khác, **không tự đồng nhất với `java.sql.Array`**.
+- PostgreSQL has `text[]` syntax and the standard `createArrayOf("text", ...)` method supported by pgJDBC.
+- Oracle Database uses **named collection types** for VARRAY/nested tables and does not support **anonymous SQL ARRAYs** the way the standard JDBC factory expects. Current Oracle JDBC docs state `Connection.createArrayOf(...)` may **throw an error**; instead use Oracle-specific `OracleConnection.createOracleArray(namedArrayType, elements)`.
+- A DB lacking native SQL ARRAYs may not support `createArrayOf(...)`. With SQL Server, **table-valued parameters (TVP)** and relational child tables are alternative solutions, **not automatically equated with `java.sql.Array`**.
 
-**Quy tắc portable:** viết code theo interface JDBC trong phần chung, nhưng có **DB-specific adapter** cho creation/binding khi cần, kèm integration tests. Không ép mọi driver vào cùng câu DDL hoặc cùng `typeName`.
+**Portability rule:** write code against JDBC interfaces in common layers, while providing **DB-specific adapters** for creation/binding when needed, backed by integration tests. Do not force every driver into the same DDL or `typeName`.
 
-## 5. Bind ARRAY an toàn với `PreparedStatement`
+## 5. Binding ARRAY safely with `PreparedStatement`
 
-Khi đã có `Array` hợp lệ:
+Once you have a valid `Array`:
 
 ~~~java
 String sql = "UPDATE articles SET tags = ? WHERE id = ?";
@@ -202,40 +202,40 @@ try {
 }
 ~~~
 
-Đây là **snippet tích hợp**, giả sử có PostgreSQL table `articles(id, tags text[])`, JDBC driver và `Connection`. Parameter index của `PreparedStatement` bắt đầu **từ 1**. `setArray(1, tags)` là phương thức chuẩn, driver chuyển SQL Array value sang parameter tương ứng.
+This is an **integration snippet**, assuming a PostgreSQL table `articles(id, tags text[])`, JDBC driver, and `Connection`. `PreparedStatement` parameter indices start **at 1**. `setArray(1, tags)` is the standard method; the driver transmits the SQL Array value to the corresponding parameter.
 
-Ưu điểm của bind parameter:
+Advantages of parameter binding:
 
-- Không tự ghép chuỗi SQL chứa dấu ngoặc, quote, escape hoặc comma của từng phần tử.
-- Giữ sự khác nhau giữa `NULL`, array rỗng và phần tử `NULL`.
-- Giảm nguy cơ SQL injection từ dữ liệu người dùng.
-- Để driver chịu trách nhiệm biểu diễn wire format và type mapping.
+- Avoids manually concatenating SQL strings with brackets, quotes, escapes, or per-element commas.
+- Preserves the distinction between `NULL`, an empty array, and an array with a `NULL` element.
+- Reduces SQL injection risk from user data.
+- Lets the driver handle wire formatting and type mapping.
 
-**Đừng thay thành** `ps.setString(1, "['java','jdbc']")` rồi hy vọng DB tự hiểu JSON/list text như SQL ARRAY. Nếu hệ thống cần JSON array, đó là một loại dữ liệu khác với contract khác.
+**Do not replace it with** `ps.setString(1, "['java','jdbc']")` hoping the DB treats JSON/list text as a SQL ARRAY. If the system needs a JSON array, that is a different data type with a different contract.
 
-### 5.1. SQL NULL, mảng rỗng và phần tử NULL
+### 5.1. SQL NULL, empty array, and NULL element
 
-Ba giá trị khác nhau:
+Three distinct values:
 
-| Trường hợp | Ý nghĩa |
+| Case | Meaning |
 | --- | --- |
-| SQL `NULL` ở cột `tags` | Không có một SQL ARRAY value |
-| SQL `ARRAY[]` / array rỗng theo DB | Có SQL ARRAY nhưng không có phần tử |
-| SQL ARRAY `[null]` | Có một phần tử, nhưng phần tử là SQL NULL |
+| SQL `NULL` in column `tags` | Absence of any SQL ARRAY value |
+| SQL `ARRAY[]` / empty array per DB | A SQL ARRAY exists, with zero elements |
+| SQL ARRAY `[null]` | One element exists, and that element is SQL NULL |
 
-Binding SQL NULL theo target type có thể dùng:
+Binding SQL NULL by target type can use:
 
 ~~~java
 ps.setNull(1, Types.ARRAY);
 ~~~
 
-Đây là snippet (có `ps`), nhưng một số DB/driver với UDT/named array type có thể cần overload `setNull(index, sqlType, typeName)` để xác định rõ named type. Hành vi của `createArrayOf(type, new Object[0])` hoặc `createArrayOf(type, new Object[] {null})` cần kiểm thử với driver vì nó phải tạo đúng element type và preserve SQL NULL semantics.
+This is a snippet (with `ps`), though some DBs/drivers with UDT/named array types may need the `setNull(index, sqlType, typeName)` overload to specify the named type explicitly. Behavior of `createArrayOf(type, new Object[0])` or `createArrayOf(type, new Object[] {null})` must be tested with the driver so it constructs the proper element type and preserves SQL NULL semantics.
 
-Không suy luận rằng `getArray() == null` nghĩa là array rỗng: `ResultSet.getArray(...)` trả **null khi cột là SQL NULL**; còn Array rỗng trả một object `Array` hợp lệ theo driver.
+Do not infer that `getArray() == null` means an empty array: `ResultSet.getArray(...)` returns **`null` when the column is SQL NULL**, whereas an empty Array returns a valid `Array` object per driver.
 
-## 6. Đọc Array từ `ResultSet`
+## 6. Reading Array from `ResultSet`
 
-Giả sử DB có cột ARRAY:
+Suppose the DB has an ARRAY column:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -247,7 +247,7 @@ try (PreparedStatement ps = connection.prepareStatement(
             if (tags != null) {
                 try {
                     Object rawElements = tags.getArray();
-                    // Chuyển kiểu an toàn dựa trên base SQL type/driver.
+                    // Safely convert based on base SQL type/driver.
                 } finally {
                     tags.free();
                 }
@@ -257,9 +257,9 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Đây là snippet tích hợp với bảng/driver cụ thể. **Getter trả null cho SQL NULL**. Các JDBC objects nên được sử dụng trong khi `ResultSet` và transaction còn hợp lệ.
+This is an integration snippet with a specific table/driver. **The getter returns null for SQL NULL.** JDBC objects should be used while the `ResultSet` and transaction remain valid.
 
-Nếu thay vì materialize toàn bộ, cần iterate:
+If instead of materializing everything, you need to iterate:
 
 ~~~java
 Array tags = rs.getArray("tags");
@@ -269,7 +269,7 @@ if (tags != null) {
             while (elements.next()) {
                 long sqlIndex = elements.getLong(1);
                 Object element = elements.getObject(2);
-                // Xử lý một phần tử tại một thời điểm.
+                // Process one element at a time.
             }
         }
     } finally {
@@ -278,11 +278,11 @@ if (tags != null) {
 }
 ~~~
 
-Đây là snippet trong scope đang có `ResultSet rs` ở row hợp lệ. Lưu ý **ResultSet ở đây là resultset các phần tử**, không phải resultset của query gốc. `getArray(index,count)` hoặc `getResultSet(index,count)` có thể phục vụ partial access khi driver hỗ trợ đúng semantics.
+This is a snippet in scope with `ResultSet rs` positioned on a valid row. Note that **`ResultSet` here is the elements result set**, not the original query's result set. `getArray(index, count)` or `getResultSet(index, count)` can provide partial access when the driver supports those semantics.
 
-### 6.1. Array của các SQL structured types
+### 6.1. Arrays of SQL structured types
 
-Nếu base SQL type là một UDT (ví dụ `APP.ADDRESS_T`), các phần tử của `Array` có thể cần custom mapping:
+If the base SQL type is a UDT (e.g., `APP.ADDRESS_T`), the elements of `Array` may require custom mapping:
 
 ~~~java
 Map<String, Class<?>> map = connection.getTypeMap();
@@ -291,13 +291,13 @@ connection.setTypeMap(map);
 Object raw = sqlArray.getArray(map);
 ~~~
 
-Đây là snippet với `AddressValue` là class triển khai `SQLData` hợp lệ và `APP.ADDRESS_T` là tên SQL type của database. `getArray(map)` cho phép driver chuyển element UDT thành Java class theo mapping. Hãy xem driver có hỗ trợ array-of-UDT và custom type map hay không; nhiều DBMS và JDBC drivers không triển khai toàn bộ tính năng này.
+This is a snippet with `AddressValue` being a valid class implementing `SQLData` and `APP.ADDRESS_T` being the database SQL type name. `getArray(map)` lets the driver convert UDT elements into Java classes per the mapping. Check whether the driver supports arrays of UDTs and custom type maps; many DBMSs and JDBC drivers do not implement this entire feature.
 
-**Tránh sửa connection type map đang được nhiều luồng dùng chung.** Nếu là connection từ pool, quản lý scope và reset cấu hình trước khi trả connection cho pool, theo contract của pool.
+**Avoid modifying a connection type map shared across multiple threads.** If using a pooled connection, manage scope and reset configuration before returning the connection to the pool per pool contract.
 
-## 7. `java.sql.Struct`: giá trị SQL có các thuộc tính theo thứ tự
+## 7. `java.sql.Struct`: SQL value with ordered attributes
 
-`Struct` mô tả một giá trị của SQL structured type (thường là UDT được định nghĩa bằng `CREATE TYPE`). Nó không có getter tên thuộc tính như `getCity()` hoặc `getPostalCode()`; interface chuẩn có:
+`Struct` describes a value of a SQL structured type (usually a UDT defined with `CREATE TYPE`). It lacks named attribute getters like `getCity()` or `getPostalCode()`; the standard interface has:
 
 ~~~java
 String getSQLTypeName() throws SQLException;
@@ -306,17 +306,17 @@ Object[] getAttributes(Map<String, Class<?>> map)
         throws SQLException;
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- `getSQLTypeName()` là SQL type name, thường qualified theo schema.
-- `getAttributes()` trả các giá trị **theo đúng thứ tự thuộc tính SQL type**, không theo thứ tự các field Java tự suy đoán.
-- `getAttributes(map)` áp type map khi các thuộc tính chứa UDT lồng nhau.
-- Giá trị attribute có thể là `null`, các scalar types Java, `Struct`, `Array` hoặc mapping vendor-specific.
-- `Struct` **không có `free()`** trong interface chuẩn (khác `Array`); nhưng giá trị lồng bên trong hoặc connection/transaction có lifecycle riêng.
+- `getSQLTypeName()` is the SQL type name, usually schema-qualified.
+- `getAttributes()` returns values **in the exact order of SQL type attributes**, not by guessing Java field ordering.
+- `getAttributes(map)` applies a type map when attributes contain nested UDTs.
+- Attribute values may be `null`, Java scalar types, `Struct`, `Array`, or vendor-specific mappings.
+- `Struct` **has no `free()`** in the standard interface (unlike `Array`); however, nested values or the connection/transaction have their own lifecycles.
 
-### 7.1. Named SQL type và vị trí thuộc tính
+### 7.1. Named SQL type and attribute positions
 
-Nếu database hỗ trợ một kiểu:
+If the database supports a type:
 
 ~~~sql
 CREATE TYPE ADDRESS_T AS OBJECT (
@@ -325,35 +325,35 @@ CREATE TYPE ADDRESS_T AS OBJECT (
 );
 ~~~
 
-Đây là **DDL minh họa Oracle Database**, không phải SQL portable. Khi tạo struct với attributes:
+This is **illustrative Oracle Database DDL**, not portable SQL. When creating a struct with attributes:
 
 ~~~java
 Struct address = connection.createStruct(
         "ADDRESS_T", new Object[] {"Ha Noi", 10000});
 ~~~
 
-đầu tiên là `city`, sau đó `postal_code`. Nếu đổi thứ tự thành `{10000, "Ha Noi"}`, DB/driver có thể báo lỗi type conversion hoặc tạo giá trị sai; ứng dụng không thể dựa vào Java reflection để sắp xếp các thuộc tính thay vì schema.
+first is `city`, then `postal_code`. Swapping the order to `{10000, "Ha Noi"}` can make the DB/driver throw a type conversion error or produce wrong values; the application cannot rely on Java reflection to order attributes instead of the schema.
 
-**Không coi type name là tùy ý.** Trong DB thật, cần chú ý schema, quyền `EXECUTE`/usage trên type và cách driver chuẩn hóa tên/case. `createStruct` có thể ném `SQLFeatureNotSupportedException` khi không được hỗ trợ.
+**Do not treat the type name as arbitrary.** In a real DB, watch schema qualification, `EXECUTE`/usage privileges on the type, and driver name/case normalization. `createStruct` can throw `SQLFeatureNotSupportedException` when unsupported.
 
-### 7.2. Lấy Struct từ `ResultSet.getObject`
+### 7.2. Retrieving Struct via `ResultSet.getObject`
 
-Với một cột chứa SQL structured UDT và chưa có custom mapping:
+For a column holding a SQL structured UDT without custom mapping:
 
 ~~~java
 Object value = rs.getObject("address");
 if (value instanceof Struct address) {
     System.out.println(address.getSQLTypeName());
     Object[] attributes = address.getAttributes();
-    // Convert theo contract đã kiểm thử.
+    // Convert per tested contract.
 }
 ~~~
 
-Đây là snippet khi `ResultSet rs` đang ở một row. **Driver có thể dùng mapping vendor-specific thay vì trả `Struct`** tùy UDT và cấu hình type map. Hãy xem metadata và test trên driver thật. Dùng `instanceof` và xác minh type name trước khi cast attributes.
+This is a snippet when `ResultSet rs` is on a row. **The driver may return a vendor-specific mapping instead of `Struct`** depending on the UDT and type map configuration. Check metadata and test on the real driver. Use `instanceof` and verify the type name before casting attributes.
 
-SQL NULL có thể trả `null`, khác với một Struct hợp lệ có thuộc tính null.
+SQL NULL may return `null`, which differs from a valid Struct whose attributes are null.
 
-### 7.3. Binding Struct và `setObject`
+### 7.3. Binding Struct and `setObject`
 
 ~~~java
 Struct address = connection.createStruct(
@@ -367,13 +367,13 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Đây là snippet tích hợp: **bảng và UDT là giả định**, phải đổi theo vendor/schema thật. Theo JDBC contract, `PreparedStatement.setObject(...)` có thể nhận object triển khai `Struct`; driver phải chuyển tới SQL type tương ứng nếu hỗ trợ. Một driver có thể yêu cầu overload có `targetSqlType` hay API vendor-specific trong hoàn cảnh đặc thù.
+This is an integration snippet: **the table and UDT are hypothetical** and must be adapted to the real vendor/schema. Per the JDBC contract, `PreparedStatement.setObject(...)` can accept an object implementing `Struct`; the driver must convert it to the corresponding SQL type if supported. A driver might require an overload with `targetSqlType` or a vendor-specific API in special cases.
 
-Không truyền thẳng Java `record Address(String city, int postal)` vào `setObject` rồi giả định driver tự biến thành SQL UDT. Muốn custom Java class mapping, cần `SQLData`, driver extension hoặc serializer có contract rõ ràng.
+Do not pass a Java `record Address(String city, int postal)` straight into `setObject` and assume the driver automatically turns it into a SQL UDT. For custom Java class mapping, you need `SQLData`, a driver extension, or a serializer with an explicit contract.
 
-## 8. `SQLData`: ánh xạ UDT thành Java class có ý nghĩa
+## 8. `SQLData`: mapping a UDT to a meaningful Java class
 
-`java.sql.SQLData` là interface chuẩn cho **custom mapping** của SQL UDT. Nó định nghĩa:
+`java.sql.SQLData` is the standard interface for **custom mapping** of SQL UDTs. It defines:
 
 ~~~java
 String getSQLTypeName() throws SQLException;
@@ -381,16 +381,16 @@ void readSQL(SQLInput stream, String typeName) throws SQLException;
 void writeSQL(SQLOutput stream) throws SQLException;
 ~~~
 
-Một class Java có thể có fields `city` và `postalCode` tương ứng attributes SQL. Khi driver map một UDT sang Java class, nó gọi `readSQL` và cấp `SQLInput`. Khi Java object được bind trở lại DB, driver dùng `writeSQL` và `SQLOutput`.
+A Java class can have fields `city` and `postalCode` matching the SQL attributes. When the driver maps a UDT to the Java class, it calls `readSQL` supplying a `SQLInput`. When the Java object is bound back to the DB, the driver uses `writeSQL` and `SQLOutput`.
 
-### 8.1. Thứ tự đọc/ghi phải khớp schema
+### 8.1. Read/write order must match the schema
 
-Giả sử SQL type `APP.ADDRESS_T` định nghĩa lần lượt:
+Suppose SQL type `APP.ADDRESS_T` defines in order:
 
 1. `city VARCHAR(...)`.
 2. `postal_code INTEGER`.
 
-Một implementation đơn giản:
+A simple implementation:
 
 ~~~java
 public final class AddressValue implements SQLData {
@@ -419,18 +419,18 @@ public final class AddressValue implements SQLData {
 }
 ~~~
 
-Đây là **snippet class minh họa**, cần import `java.sql.SQLData`, `SQLInput`, `SQLOutput`, `SQLException`. Chưa có DB/UDT hoặc getters/constructor convenience ở snippet này, nên ví dụ độc lập đầy đủ nằm ở mục 10.
+This is an **illustrative class snippet**, requiring imports `java.sql.SQLData`, `SQLInput`, `SQLOutput`, `SQLException`. There is no DB/UDT or convenience getters/constructor in this snippet; the full standalone example appears in section 10.
 
-Những điểm rất dễ sai:
+Easy-to-miss pitfalls:
 
-- `readSQL` phải gọi `readString` trước `readInt` **nếu đó là thứ tự SQL attributes**.
-- `writeSQL` phải ghi theo **cùng thứ tự SQL schema**, không theo thứ tự field tùy hứng.
-- Nếu thuộc tính số có thể là SQL NULL, `readInt` trả `0` và gọi `in.wasNull()` ngay sau đó để phân biệt NULL với 0; dùng `Integer` nếu cần preserve NULL.
-- Với SQL nested UDT, type maps/`readObject`/`readArray` có thể phức tạp; đừng tự cast nếu chưa kiểm tra mapping.
-- JDBC driver mong đợi class mapped có constructor không tham số có thể truy cập theo contract provider.
-- Khi schema UDT thay đổi thứ tự/kiểu attributes, mapping Java cũng phải được cập nhật và kiểm thử.
+- `readSQL` must call `readString` before `readInt` **if that is the SQL attribute order**.
+- `writeSQL` must write in **the same SQL schema order**, not an arbitrary field order.
+- If a numeric attribute can be SQL NULL, `readInt` returns `0` and you must call `in.wasNull()` immediately afterward to distinguish NULL from 0; use `Integer` if NULL must be preserved.
+- With nested SQL UDTs, type maps/`readObject`/`readArray` can be complex; do not cast blindly without checking the mapping.
+- The JDBC driver expects the mapped class to have an accessible no-arg constructor per the provider contract.
+- When the UDT schema changes attribute order/types, the Java mapping must also be updated and retested.
 
-### 8.2. Thiết lập connection type map
+### 8.2. Configuring the connection type map
 
 ~~~java
 Map<String, Class<?>> types =
@@ -439,40 +439,40 @@ types.put("APP.ADDRESS_T", AddressValue.class);
 connection.setTypeMap(types);
 ~~~
 
-Đây là snippet, cần import `java.util.Map` và `java.util.HashMap` và class `AddressValue`. Tên SQL UDT thường cần **qualified chính xác**. Connection có type map chứa những mapping ứng dụng đã cài; `setTypeMap` có thể không được driver hỗ trợ đầy đủ. Nếu dùng connection pool, đừng để một request làm thay đổi mapping và làm ảnh hưởng request sau.
+This is a snippet requiring imports `java.util.Map`, `java.util.HashMap`, and the `AddressValue` class. The SQL UDT name usually needs **exact qualification**. A Connection has a type map holding installed application mappings; `setTypeMap` may not be fully supported by every driver. If using a connection pool, do not let one request alter the mapping and leak into subsequent requests.
 
-Với type map được cấu hình đúng, `ResultSet.getObject(...)` có thể trả `AddressValue` thay cho generic `Struct`. Một số overload getter nhận map trực tiếp:
+With a properly configured type map, `ResultSet.getObject(...)` may return `AddressValue` instead of a generic `Struct`. Some getter overloads accept the map directly:
 
 ~~~java
 Object mapped = rs.getObject("address", types);
 ~~~
 
-Đây là snippet trong `ResultSet rs`; driver không nhất thiết hỗ trợ mọi dạng UDT, nhưng đây là API chuẩn cần biết.
+This is a snippet with `ResultSet rs`; drivers do not necessarily support all forms of UDTs, yet this is a standard API to know.
 
-### 8.3. Tại sao `SQLInput/SQLOutput` không nên gọi thủ công trong app bình thường?
+### 8.3. Why shouldn't `SQLInput/SQLOutput` be called manually in normal apps?
 
-Theo JavaDoc, `SQLInput` và `SQLOutput` là những luồng dữ liệu mà **JDBC driver** cấp/phân phối khi thực hiện custom mapping. Code nghiệp vụ thường gọi `getObject` và `setObject`, không tự tạo các luồng ấy.
+Per Javadoc, `SQLInput` and `SQLOutput` are data streams supplied/dispatched by the **JDBC driver** during custom mapping. Business code normally calls `getObject` and `setObject`, rather than instantiating those streams directly.
 
-Trong ví dụ tự chạy ở mục 10, chúng ta dùng `javax.sql.rowset.serial.SQLInputImpl` và `SQLOutputImpl` để **minh họa mapping thuần trong bộ nhớ**. Đó là **test fixture**, không phải một driver; việc tạo các đối tượng này thủ công **không chứng minh** DB đã có SQL UDT tương ứng.
+In the self-running example in section 10, we use `javax.sql.rowset.serial.SQLInputImpl` and `SQLOutputImpl` to **illustrate pure in-memory mapping**. That is a **test fixture**, not a driver; manually creating these objects **does not prove** the DB already has a matching SQL UDT.
 
-## 9. DBMS-specific: tính khả chuyển cần hiểu rõ
+## 9. DBMS-specific details: portability to understand clearly
 
-### 9.1. PostgreSQL và pgJDBC
+### 9.1. PostgreSQL and pgJDBC
 
-PostgreSQL có array types thực sự, ví dụ `text[]`, `integer[]`, và pgJDBC chính thức tài liệu hóa:
+PostgreSQL has real array types, such as `text[]` and `integer[]`, and pgJDBC officially documents:
 
 ~~~java
 Array tags = connection.createArrayOf(
         "text", new String[] {"java", "sql"});
 ~~~
 
-`PreparedStatement.setArray` và `ResultSet.getArray` là đường đi phổ biến với PostgreSQL JDBC.
+`PreparedStatement.setArray` and `ResultSet.getArray` are common paths with PostgreSQL JDBC.
 
-PostgreSQL cũng có **composite types**, nhưng **không mặc định driver chuyển chúng qua `Connection.createStruct/getAttributes` như Oracle named object types**. Theo implementation pgJDBC, custom `Connection.setTypeMap` cho UDT mapping có những giới hạn không được triển khai như SQLData mapping nói chung. Hãy kiểm tra driver/version cụ thể; một composite value có thể được trả như object đặc thù pgJDBC (`PGobject`) hoặc kiểu text representation.
+PostgreSQL also has **composite types**, but **do not assume the driver transfers them via `Connection.createStruct/getAttributes` like Oracle named object types**. Per pgJDBC's implementation, custom `Connection.setTypeMap` for general UDT `SQLData` mapping has unimplemented limitations. Check your specific driver/version; a composite value may be returned as a pgJDBC-specific object (`PGobject`) or text representation.
 
-**Không giả định** rằng “PostgreSQL có `CREATE TYPE ... AS (...)` nên `createStruct` Java sẽ tự hoạt động”. Đây là hai hợp đồng khác nhau: khả năng DB và mapping JDBC driver.
+**Do not assume** that "PostgreSQL has `CREATE TYPE ... AS (...)`, so Java `createStruct` will automatically work." Those are two different contracts: DB capability and JDBC driver mapping.
 
-Một schema PostgreSQL hợp lệ để thử array:
+A valid PostgreSQL schema for testing arrays:
 
 ~~~sql
 CREATE TABLE article_tags (
@@ -481,7 +481,7 @@ CREATE TABLE article_tags (
 );
 ~~~
 
-Đối với composite type của PostgreSQL:
+For a PostgreSQL composite type:
 
 ~~~sql
 CREATE TYPE address_t AS (
@@ -490,11 +490,11 @@ CREATE TYPE address_t AS (
 );
 ~~~
 
-Đây là PostgreSQL DDL minh họa; nếu dùng composite type trong cột, driver mapping cần được kiểm chứng riêng thay vì copy snippet `createStruct` từ Oracle.
+This is illustrative PostgreSQL DDL; if using composite types in columns, driver mapping must be verified separately rather than copying Oracle's `createStruct` snippet.
 
-### 9.2. Oracle Database: named object và named collections
+### 9.2. Oracle Database: named objects and named collections
 
-Oracle Database hỗ trợ SQL object types và collections như VARRAY/nested table. Ví dụ:
+Oracle Database supports SQL object types and collections like VARRAY/nested tables. Example:
 
 ~~~sql
 CREATE TYPE ADDRESS_T AS OBJECT (
@@ -507,9 +507,9 @@ CREATE TYPE TAG_LIST_T AS VARRAY(20) OF VARCHAR2(100);
 /
 ~~~
 
-Đây là SQL/SQL*Plus-style DDL minh họa cho Oracle, không thể chạy nguyên văn trên PostgreSQL/SQL Server.
+This is SQL/SQL*Plus-style DDL illustrating Oracle, and cannot run verbatim on PostgreSQL/SQL Server.
 
-Đối với **named Oracle array type**, tài liệu Oracle JDBC hiện hành nói **`Connection.createArrayOf(...)` không phù hợp** vì SQL array loại này có tên, không phải anonymous array do method JDBC chuẩn tạo. Hướng phù hợp là Oracle-specific factory:
+For **named Oracle array types**, current Oracle JDBC docs note **`Connection.createArrayOf(...)` is unsuitable** because this SQL array type is named, not an anonymous array created by the standard JDBC factory. The proper route is the Oracle-specific factory:
 
 ~~~java
 oracle.jdbc.OracleConnection oracle =
@@ -518,39 +518,39 @@ Array tags = oracle.createOracleArray(
         "TAG_LIST_T", new String[] {"java", "jdbc"});
 ~~~
 
-Đây là snippet **phụ thuộc Oracle JDBC driver JAR và Oracle SQL type đã tạo**, không thuộc demo Java SE thuần. `createOracleArray` nhận **tên SQL collection type**, còn `createArrayOf` nhận **tên element type** — khác biệt đó rất quan trọng. Không dùng các class `oracle.sql.ARRAY` deprecated/old constructors làm lựa chọn mặc định cho code mới.
+This snippet **depends on the Oracle JDBC driver JAR and an already created Oracle SQL type**, and is not part of the pure Java SE demo. `createOracleArray` takes the **SQL collection type name**, whereas `createArrayOf` takes the **element type name**—that difference is crucial. Do not use deprecated `oracle.sql.ARRAY` / old constructors as the default choice in new code.
 
-Oracle JDBC cũng có standard `Struct`/custom SQLData mapping và các extension riêng; nên ưu tiên dùng interface `java.sql.Struct` khi được driver hỗ trợ rồi dùng extension Oracle có kiểm soát cho trường hợp factory chuẩn không đủ.
+Oracle JDBC also supports standard `Struct`/custom `SQLData` mapping and its own extensions; prefer the `java.sql.Struct` interface when supported by the driver and use controlled Oracle extensions when the standard factory is insufficient.
 
-### 9.3. SQL Server và những DB không có SQL ARRAY tiêu chuẩn
+### 9.3. SQL Server and DBs without standard SQL ARRAYs
 
-Một số DBMS dùng:
+Some DBMSs use:
 
-- Relational child table kết hợp foreign key cho quan hệ một-nhiều.
-- JSON/JSONB cho dữ liệu bán cấu trúc khi schema/engine phù hợp.
-- Table-valued parameters (TVP) theo API vendor-specific.
-- User-defined table/record types trong stored procedures.
+- Relational child tables with foreign keys for one-to-many relationships.
+- JSON/JSONB for semi-structured data when schema/engine fit.
+- Table-valued parameters (TVP) via vendor-specific APIs.
+- User-defined table/record types in stored procedures.
 
-Những công nghệ này có thể đáp ứng bài toán “nhiều giá trị” nhưng **không phải tất cả đều map vào `java.sql.Array` hoặc `Struct`**. Không dùng `setArray` cho TVP của SQL Server nếu driver yêu cầu `SQLServerDataTable`/`setStructured` hoặc API vendor-specific khác.
+These technologies solve the "multi-value" problem, yet **not all of them map to `java.sql.Array` or `Struct`**. Do not use `setArray` for SQL Server TVPs if the driver requires `SQLServerDataTable`/`setStructured` or another vendor-specific API.
 
-Tính khả chuyển trong dự án thật thường đến từ **adapter/repository interface** có implementation riêng cho từng DBMS, không chỉ từ việc không import class vendor trong toàn bộ code.
+Portability in real projects usually comes from **adapter/repository interfaces** with per-DBMS implementations, not merely from avoiding vendor class imports across the codebase.
 
-## 10. Ví dụ Java 17+ hoàn chỉnh: Array, Struct và SQLData (không cần database)
+## 10. Complete Java 17+ example: Array, Struct, and SQLData (no database needed)
 
-### 10.1. Phạm vi và tính trung thực của demo
+### 10.1. Scope and honesty of the demo
 
-JDK có JDBC interface nhưng **không kèm mọi database server/driver**. Để bạn có thể chạy thử ngay trên Java 17+, chương trình `JdbcStructuredDemo.java` bên dưới dùng dynamic proxies làm **in-memory test double**:
+The JDK includes JDBC interfaces, yet **does not ship every database server/driver**. So you can run and test immediately on Java 17+, `JdbcStructuredDemo.java` below uses dynamic proxies as an **in-memory test double**:
 
-1. Proxy `Connection` trả về `Array`/`Struct` mô phỏng khi gọi `createArrayOf`/`createStruct`.
-2. `DemoArray` implement `Array`, hỗ trợ `getBaseTypeName`, `getArray`, slicing, `getResultSet` và `free`.
-3. `DemoStruct` implement `Struct` và trả attributes theo thứ tự.
-4. Proxy `PreparedStatement` ghi nhận `setArray` và `setObject`; **không gửi SQL**.
-5. `AddressValue implements SQLData` đọc và ghi thông qua rowset serial helpers `SQLInputImpl`/`SQLOutputImpl`.
-6. Mọi phép kiểm tra có stdout xác định được và không cần dependency ngoài Java SE.
+1. Proxy `Connection` returns simulated `Array`/`Struct` on `createArrayOf`/`createStruct`.
+2. `DemoArray` implements `Array`, supporting `getBaseTypeName`, `getArray`, slicing, `getResultSet`, and `free`.
+3. `DemoStruct` implements `Struct` and returns attributes in order.
+4. Proxy `PreparedStatement` records `setArray` and `setObject`; **executes no SQL**.
+5. `AddressValue implements SQLData` reads and writes via rowset serial helpers `SQLInputImpl`/`SQLOutputImpl`.
+6. All checks produce deterministic stdout and require no dependencies outside Java SE.
 
-**Đây là unit/demo test của cách dùng API, KHÔNG PHẢI JDBC driver có khả năng thực thi truy vấn.** Các proxy chỉ implement những method dùng trong bài, các method khác ném `SQLFeatureNotSupportedException`. `Array.getResultSet` cũng chỉ là ResultSet mô phỏng trong memory.
+**This is a unit/demo test of API usage, NOT a JDBC driver capable of executing queries.** The proxies implement only the methods used in the lesson; other methods throw `SQLFeatureNotSupportedException`. `Array.getResultSet` is also just an in-memory simulated ResultSet.
 
-### 10.2. Source đầy đủ: `JdbcStructuredDemo.java`
+### 10.2. Complete source: `JdbcStructuredDemo.java`
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -829,30 +829,30 @@ public class JdbcStructuredDemo {
 }
 ~~~
 
-**Các chi tiết cần hiểu trước khi áp dụng sang driver thật:**
+**Details to understand before applying to a real driver:**
 
-- `DemoArray.getBaseType()` cố định `Types.VARCHAR` vì fixture chỉ hỗ trợ string array. Một driver thật phải trả đúng base type theo SQL schema.
-- `DemoArray.getArray()` trả clone của mảng để mô phỏng việc materialize. Nó không đọc DB.
-- `getArray(2,2)` lấy phần tử thứ hai và thứ ba, minh họa chỉ số SQL 1-based.
-- Proxy ResultSet trả index ở cột 1 và value ở cột 2; method khác bị từ chối để không giả lập hành vi JDBC chưa viết.
-- `DemoStruct` giữ SQL type name và attributes theo thứ tự, không truy vấn schema.
-- Proxy PreparedStatement chỉ ghi nhận `setArray`/`setObject`, **không gọi execute** và không thực hiện transaction.
-- `AddressValue` dùng `SQLInputImpl`/`SQLOutputImpl` từ module `java.sql.rowset` trong bộ JDK. Đây là công cụ mô phỏng mapping in-memory; driver thật sẽ tạo `SQLInput/SQLOutput` của riêng nó.
-- `Array.free()` được gọi trong `finally`. `Array` không phải `AutoCloseable` khi build `--release 17`.
-- `AddressValue.readSQL/writeSQL` dùng đúng thứ tự **city trước code**.
+- `DemoArray.getBaseType()` hardcodes `Types.VARCHAR` because the fixture only supports string arrays. A real driver must return the exact base type matching the SQL schema.
+- `DemoArray.getArray()` returns a clone of the array to simulate materialization. It does not read from a DB.
+- `getArray(2,2)` retrieves the second and third elements, demonstrating 1-based SQL indexing.
+- The proxy `ResultSet` returns index in column 1 and value in column 2; other methods are rejected to avoid faking unimplemented JDBC behavior.
+- `DemoStruct` holds the SQL type name and ordered attributes without querying any schema.
+- The proxy `PreparedStatement` only records `setArray`/`setObject`, **never calls execute**, and executes no transactions.
+- `AddressValue` uses `SQLInputImpl`/`SQLOutputImpl` from the JDK's `java.sql.rowset` module. This is an in-memory mapping simulation tool; a real driver creates its own `SQLInput/SQLOutput`.
+- `Array.free()` is called in `finally`. `Array` is not `AutoCloseable` when building with `--release 17`.
+- `AddressValue.readSQL/writeSQL` uses the exact order **city before code**.
 
-### 10.3. Biên dịch và chạy
+### 10.3. Compiling and running
 
-Lưu source ở file **`JdbcStructuredDemo.java`** rồi chạy:
+Save the source as **`JdbcStructuredDemo.java`** and run:
 
 ~~~sh
 javac --release 17 JdbcStructuredDemo.java
 java JdbcStructuredDemo
 ~~~
 
-Đây là **chương trình độc lập** chỉ cần JDK 17+, không cần JDBC driver JAR hay database. `SQLInputImpl` và `SQLOutputImpl` thuộc module JDK `java.sql.rowset`.
+This is a **standalone program** requiring only JDK 17+, with no JDBC driver JAR or database needed. `SQLInputImpl` and `SQLOutputImpl` belong to the JDK's `java.sql.rowset` module.
 
-**Stdout chính xác** đã kiểm thử trên JDK 24 bằng `javac --release 17`:
+**Exact stdout** verified on JDK 24 with `javac --release 17`:
 
 ~~~text
 Array base type: VARCHAR/12
@@ -869,40 +869,40 @@ Freed Array rejected: true
 Fake driver calls only: true
 ~~~
 
-Đặc biệt, `Array base type: VARCHAR/12` là kết quả do **test double** trả về, trong đó `Types.VARCHAR == 12`; không có SQL catalog metadata nào được đọc từ database. `Freed Array rejected: true` mô phỏng một `SQLException` khi truy cập Array đã free.
+Specifically, `Array base type: VARCHAR/12` is returned by the **test double**, where `Types.VARCHAR == 12`; no SQL catalog metadata was read from a database. `Freed Array rejected: true` simulates a `SQLException` when accessing a freed Array.
 
-### 10.4. Từ demo đến implementation thật
+### 10.4. From demo to real implementation
 
-Khi có driver thật:
+When using a real driver:
 
-- **Bỏ** toàn bộ các class/proxy `DemoArray`, `DemoStruct`, `connection()`, `statement()`.
-- Lấy `Connection` từ `DataSource`/pool hoặc `DriverManager`.
-- Gọi các phương thức factory trên connection thật theo vendor support.
-- Dùng `PreparedStatement` thực để execute SQL, và `ResultSet` thực để đọc.
-- Test transaction/rollback, nullable attributes và array elements, resource lifetimes, SQL type names và exception semantics.
+- **Remove** all `DemoArray`, `DemoStruct`, `connection()`, and `statement()` classes/proxies.
+- Obtain `Connection` from a `DataSource`/pool or `DriverManager`.
+- Call factory methods on the real connection according to vendor support.
+- Use a real `PreparedStatement` to execute SQL and a real `ResultSet` to read.
+- Test transactions/rollbacks, nullable attributes and array elements, resource lifetimes, SQL type names, and exception semantics.
 
-Không đưa dynamic proxies ở demo vào production; chúng không có data integrity, schema validation hay network I/O.
+Do not ship the demo's dynamic proxies to production; they provide no data integrity, schema validation, or network I/O.
 
-## 11. Ví dụ tích hợp PostgreSQL: Array thật qua pgJDBC
+## 11. PostgreSQL integration example: real Array via pgJDBC
 
-### 11.1. Chuẩn bị môi trường
+### 11.1. Environment setup
 
-Để chạy với PostgreSQL:
+To run against PostgreSQL:
 
-- PostgreSQL server có thể truy cập.
-- Một database và tài khoản có quyền thực thi `SELECT`.
-- PostgreSQL JDBC driver JAR phù hợp JDK 17+ nằm trong classpath.
-- `JDBC_URL`, `JDBC_USER` và `JDBC_PASSWORD` theo môi trường của bạn.
+- An accessible PostgreSQL server.
+- A database and account with privilege to execute `SELECT`.
+- A Java 17+-compatible PostgreSQL JDBC driver JAR on the classpath.
+- `JDBC_URL`, `JDBC_USER`, and `JDBC_PASSWORD` matching your environment.
 
-Ví dụ JDBC URL:
+Example JDBC URL:
 
 ~~~text
 jdbc:postgresql://localhost:5432/appdb
 ~~~
 
-Đây là **ví dụ cấu trúc URL**, không phải server có sẵn trong bài. Không ghi credentials vào source.
+This is a **URL format example**, not an available server provided in the lesson. Do not put credentials in source code.
 
-### 11.2. Chương trình `PgArrayLiveProbe.java`
+### 11.2. Program `PgArrayLiveProbe.java`
 
 ~~~java
 import java.sql.Array;
@@ -958,124 +958,124 @@ public class PgArrayLiveProbe {
 }
 ~~~
 
-**Kiểm tra tính nhất quán của code:**
+**Code consistency checks:**
 
-- `createArrayOf("text", ...)` dùng base SQL element type PostgreSQL, không phải `"text[]"`.
-- SQL `?::text[]` là PostgreSQL cast syntax, không portable qua Oracle hoặc SQL Server.
-- `PreparedStatement.setArray(1, tags)` truyền tham số hóa, không ghép literal chứa user input.
-- `rs.getArray("tags")` trả `Array` hoặc null; giá trị trả được free sau khi materialize.
-- `tags.free()` chạy sau khi PreparedStatement hoàn tất.
-- `Array.getArray()` có thể trả kiểu khác tùy driver/SQL type. Trong ví dụ pgJDBC với `text[]` cần kiểm thử cast `Object[]` trên đúng version driver.
-- `try-with-resources` đóng statement/resultset/connection, còn `Array` dùng `free` cho Java 17.
+- `createArrayOf("text", ...)` uses the PostgreSQL base SQL element type, not `"text[]"`.
+- SQL `?::text[]` is PostgreSQL cast syntax, not portable to Oracle or SQL Server.
+- `PreparedStatement.setArray(1, tags)` passes a parameter rather than concatenating literals containing user input.
+- `rs.getArray("tags")` returns an `Array` or null; the returned value is freed after materializing.
+- `tags.free()` runs after the PreparedStatement completes.
+- `Array.getArray()` may return different types depending on the driver/SQL type. In the pgJDBC example with `text[]`, verify the `Object[]` cast on your exact driver version.
+- `try-with-resources` closes statement/resultset/connection, while `Array` uses `free` for Java 17.
 
-### 11.3. Lệnh biên dịch và chạy
+### 11.3. Compile and run commands
 
-`javac` chỉ cần API Java SE:
+`javac` needs only the Java SE API:
 
 ~~~sh
 javac --release 17 PgArrayLiveProbe.java
 ~~~
 
-Đã biên dịch thành công trên JDK 24. Khi **chưa có `JDBC_URL`**, chạy:
+Compiled successfully on JDK 24. When **`JDBC_URL` is not set**, running:
 
 ~~~sh
 java PgArrayLiveProbe
 ~~~
 
-In ra **stdout chính xác**:
+Prints the **exact stdout**:
 
 ~~~text
 Set JDBC_URL and install a PostgreSQL JDBC driver.
 ~~~
 
-Nhánh phòng vệ này đã được chạy thành công; **chưa thực thi SQL/database thật** vì không được cung cấp server/driver/credentials.
+This defensive branch was executed successfully; **no real SQL/database was executed** because no server/driver/credentials were supplied.
 
-Khi được cung cấp PostgreSQL JDBC driver JAR, ví dụ chạy trên Linux/macOS (đường dẫn driver phải thay bằng file thực):
+When supplied with a PostgreSQL JDBC driver JAR, example run on Linux/macOS (replace the driver path with the real file):
 
 ~~~sh
 java -cp ".:/path/to/postgresql.jar" PgArrayLiveProbe
 ~~~
 
-Trên Windows dùng dấu `;` để phân cách classpath:
+On Windows use `;` as the classpath separator:
 
 ~~~text
 java -cp ".;C:\drivers\postgresql.jar" PgArrayLiveProbe
 ~~~
 
-Nếu DB/driver đáp ứng đúng ví dụ, dòng kết quả mong đợi:
+If the DB/driver satisfies the example, the expected output line is:
 
 ~~~text
 [java, jdbc, sql]
 ~~~
 
-Đây là **kết quả dự kiến có điều kiện**, không tuyên bố đã kiểm chứng bằng PostgreSQL thật. Nếu không có driver, `DriverManager.getConnection` có thể ném `SQLException` với lỗi không tìm thấy driver phù hợp.
+This is a **conditional expected result**, not a claim of verification against a real PostgreSQL instance. If no driver is present, `DriverManager.getConnection` may throw `SQLException` with a no-suitable-driver error.
 
-## 12. Kỹ thuật thiết kế schema: khi nào nên dùng ARRAY hoặc STRUCT?
+## 12. Schema design techniques: when to use ARRAY or STRUCT?
 
-### 12.1. ARRAY phù hợp khi nào?
+### 12.1. When is ARRAY appropriate?
 
-Một cột ARRAY có thể có ích khi:
+An ARRAY column can be useful when:
 
-- Danh sách nhỏ có số phần tử vừa phải và **thường được đọc/ghi cùng hàng**.
-- Dữ liệu có kiểu đồng nhất và DB cung cấp array operators/indexing phù hợp.
-- Một số tham số của function/procedure cần truyền nhiều giá trị dưới dạng array.
-- Dữ liệu telemetry, tags hoặc tính toán có SQL array native hỗ trợ tốt.
+- A small list has a moderate number of elements and **is typically read/written alongside the row**.
+- Data has a uniform type and the DB provides suitable array operators/indexing.
+- Certain function/procedure parameters need to pass multiple values as an array.
+- Telemetry, tag, or computational data has strong native SQL array support.
 
-Nhưng một bảng child nhiều hàng vẫn có thể phù hợp hơn nếu:
+However, a multi-row child table may still be better if:
 
-- Cần index/search/foreign key cho **từng phần tử**.
-- Cần đảm bảo uniqueness/constraints trên từng phần tử.
-- Số phần tử có thể tăng mạnh, cần pagination và cập nhật từng item.
-- Ứng dụng cần portable giữa nhiều DBMS không cùng hỗ trợ ARRAY.
+- You need indexes/searches/foreign keys on **individual elements**.
+- You need to enforce uniqueness/constraints on individual elements.
+- The number of elements may grow large, requiring pagination and per-item updates.
+- The application must be portable across multiple DBMSs without uniform ARRAY support.
 
-### 12.2. STRUCT phù hợp khi nào?
+### 12.2. When is STRUCT appropriate?
 
-Structured type hữu ích khi:
+Structured types are useful when:
 
-- Database được thiết kế với **named UDT/object types** dùng lặp lại giữa tables và procedures.
-- Stored procedure nhận/trả một giá trị nhiều thuộc tính theo contract SQL type.
-- Schema có nested objects/collections cần ánh xạ chặt với UDT.
-- DB và driver hỗ trợ mapping có kiểm chứng.
+- The database is designed with **named UDT/object types** reused across tables and procedures.
+- A stored procedure accepts/returns a multi-attribute value per a SQL type contract.
+- The schema has nested objects/collections requiring tight UDT mapping.
+- Both DB and driver have verified mapping support.
 
-Nhưng không nên tạo SQL UDT chỉ để thay cho một bảng đơn giản khi schema và tooling không cần. Đối với nhiều ứng dụng CRUD, row thông thường với các cột `city`/`postal_code` hoặc JSON/JSONB có thể đơn giản hơn và dễ di chuyển DBMS hơn.
+However, do not create a SQL UDT just to replace ordinary table columns when schema and tooling do not need it. For many CRUD applications, regular rows with `city`/`postal_code` columns or JSON/JSONB are simpler and easier to migrate across DBMSs.
 
-**Cần quyết định từ nhu cầu query, constraints, schema migration và vendor support**, không chỉ từ việc Java có `Struct` interface.
+**Base the decision on query needs, constraints, schema migrations, and vendor support**, not merely on Java having a `Struct` interface.
 
-## 13. Type maps, nested structures và thứ tự thuộc tính
+## 13. Type maps, nested structures, and attribute ordering
 
-### 13.1. Bản đồ type theo SQL name
+### 13.1. Type map by SQL name
 
-Java có `Map<String, Class<?>>` trên Connection để ánh xạ UDT; key thường là tên qualified SQL type. Ví dụ `APP.ADDRESS_T` hoặc `SCHEMA.PERSON_T` tùy DB. Kiểm tra catalog/schema/case-folding theo driver vì SQL identifiers có quy tắc viết hoa và quoting khác nhau.
+Java provides `Map<String, Class<?>>` on `Connection` to map UDTs; keys are usually qualified SQL type names, e.g., `APP.ADDRESS_T` or `SCHEMA.PERSON_T` depending on the DB. Check catalog/schema/case-folding per driver because SQL identifiers have varying casing and quoting rules.
 
-Type map không **tạo** UDT trong database. Nó chỉ nói cho JDBC driver biết, khi đọc SQL UDT hợp lệ, Java class nào được dùng để biểu diễn giá trị nếu mapping được hỗ trợ.
+A type map does not **create** a UDT in the database. It only tells the JDBC driver, when reading a valid SQL UDT, which Java class to use to represent the value if mapping is supported.
 
 ### 13.2. Nested Array/Struct
 
-Nếu `PERSON_T` có trường `ADDRESS_T` và `tags ARRAY`, thì `Struct.getAttributes()` có thể trả attribute values là một `Struct` và một `Array`. Cần:
+If `PERSON_T` has an `ADDRESS_T` field and a `tags ARRAY`, then `Struct.getAttributes()` may return attribute values that are a `Struct` and an `Array`. You must:
 
-- Kiểm tra null ở từng attribute.
-- Có custom type map cho nested UDT khi phù hợp.
-- Dùng `Array.free()` đúng lifetime.
-- Đọc attributes theo SQL declaration order.
-- Tránh materialize cả một đồ thị nested rất lớn vào memory nếu có cách streaming.
-- Kiểm tra depth/size để tránh tiêu thụ tài nguyên ngoài dự tính.
+- Check null on every attribute.
+- Provide custom type maps for nested UDTs where appropriate.
+- Use `Array.free()` within the proper lifetime.
+- Read attributes in SQL declaration order.
+- Avoid materializing a huge nested graph into memory if streaming is available.
+- Bound depth/size to prevent unexpected resource consumption.
 
-Không giả định `getAttributes()` tự biến nested data thành `Map<String,Object>` có field names. JDBC `Struct` tiêu chuẩn trả **mảng có thứ tự**, không phải JSON object.
+Do not assume `getAttributes()` turns nested data into a `Map<String,Object>` with field names. Standard JDBC `Struct` returns an **ordered array**, not a JSON object.
 
-### 13.3. SQL NULL của thuộc tính số
+### 13.3. SQL NULL on numeric attributes
 
-Nếu SQL STRUCT có `postal_code INTEGER` cho phép NULL, dùng primitive `int` trong `SQLData` dễ làm mất phân biệt NULL và 0. Ví dụ:
+If a SQL STRUCT has a nullable `postal_code INTEGER`, using a primitive `int` in `SQLData` easily loses the distinction between NULL and 0. Example:
 
 ~~~java
 int value = input.readInt();
 Integer postalCode = input.wasNull() ? null : value;
 ~~~
 
-Đây là snippet trong `SQLData.readSQL`, sau khi đọc **đúng** thuộc tính số. `wasNull()` nói về **giá trị vừa đọc gần nhất**, nên phải gọi ngay sau getter cần xét. Khi ghi, nếu attribute có thể null, dùng `writeObject`/method phù hợp với driver và SQL schema; tránh tự chuyển null thành 0.
+This is a snippet inside `SQLData.readSQL`, right after reading **the exact** numeric attribute. `wasNull()` refers to the **most recently read value**, so it must be called immediately after the getter in question. When writing, if an attribute can be null, use `writeObject`/the method matching the driver and SQL schema; avoid turning null into 0 automatically.
 
-## 14. Metadata: đừng suy đoán support của driver
+## 14. Metadata: do not guess driver support
 
-Một ứng dụng có thể đọc:
+An application can inspect:
 
 ~~~java
 ResultSetMetaData meta = rs.getMetaData();
@@ -1083,61 +1083,61 @@ int jdbcType = meta.getColumnType(1);
 String sqlTypeName = meta.getColumnTypeName(1);
 ~~~
 
-Đây là snippet trong scope có `ResultSet rs`. Với cột array, metadata có thể báo `Types.ARRAY` hoặc vendor-specific mapping. Với structured UDT, có thể báo `Types.STRUCT` hoặc tên SQL type của vendor.
+This is a snippet in scope with `ResultSet rs`. For an array column, metadata may report `Types.ARRAY` or a vendor-specific mapping. For a structured UDT, it may report `Types.STRUCT` or the vendor's SQL type name.
 
-`DatabaseMetaData.getUDTs(...)` hỗ trợ khám phá UDT ở một số hệ quản trị; `getTypeInfo()` liệt kê kiểu dữ liệu được DB/driver báo hỗ trợ. Nhưng **metadata cũng chỉ tốt bằng implementation của driver**, và tồn tại không đồng nghĩa factory `createArrayOf/createStruct` đã hoạt động cho mọi type.
+`DatabaseMetaData.getUDTs(...)` assists in discovering UDTs on some DBMSs; `getTypeInfo()` lists data types reported as supported by the DB/driver. Yet **metadata is only as good as the driver's implementation**, and an entry existing does not mean `createArrayOf/createStruct` works for every type.
 
-Khi cần kiểm chứng support:
+When verifying support:
 
-1. Ghi lại DBMS và JDBC driver version.
-2. Tạo DDL/schema và SQL types mà production thật dùng.
-3. Thử `createArrayOf` / `createStruct` trong integration test.
-4. Bind qua `setArray`/`setObject` và thực thi SQL.
-5. Đọc lại bằng `getArray`/`getObject`/`getAttributes`.
-6. Xác minh null elements, nested types, index, SQL type names, length và conversion.
-7. Kiểm tra exception semantics khi type không được hỗ trợ.
-8. Kiểm tra resource free/close trong transaction thật.
+1. Record the DBMS and JDBC driver versions.
+2. Create the exact DDL/schema and SQL types used by production.
+3. Exercise `createArrayOf` / `createStruct` in an integration test.
+4. Bind via `setArray`/`setObject` and execute SQL.
+5. Read back with `getArray`/`getObject`/`getAttributes`.
+6. Verify null elements, nested types, indices, SQL type names, lengths, and conversions.
+7. Check exception semantics when a type is unsupported.
+8. Verify resource free/close inside real transactions.
 
-Đừng dùng **`getMetaData().supports...`** khi không có method JDBC được thiết kế đặc biệt cho capability ấy, rồi suy luận blanket support của tất cả structured types.
+Do not call **`getMetaData().supports...`** when no JDBC method is specifically designed for that capability and infer blanket support across all structured types.
 
-## 15. Error handling và resource ownership
+## 15. Error handling and resource ownership
 
-Các lỗi thường gặp:
+Common errors:
 
-| Tình huống | Tác động | Cách xử lý |
+| Situation | Impact | Resolution |
 | --- | --- | --- |
-| `createArrayOf` với SQL element name sai | `SQLException` | Tra tên SQL type của driver/DB |
-| Driver không hỗ trợ factory | `SQLFeatureNotSupportedException` hoặc `SQLException` theo driver | Dùng vendor-specific adapter hoặc thay schema |
-| Nhầm `typeName` là tên Java class | Tạo array/struct thất bại | Dùng SQL element/UDT name |
-| Gọi `getArray()` sau `free()` | `SQLException` | Giữ ownership, free sau khi dùng |
-| `Array.getArray()` cast thành `Object[]` khi driver trả primitive array | `ClassCastException` | Xác minh representation/type-specific converter |
-| Dùng SQL index 0 trong `getArray(index,count)` | Lỗi chỉ số | SQL ARRAY index bắt đầu từ **1** |
-| Quên `Array.free()` | Giữ locator/resource phía driver/DB | Dùng `finally` trong Java 17 |
-| Cố `try (Array x = ...)` với `--release 17` | Không compile: Array chưa AutoCloseable ở API 17 | `try/finally` + `free()` |
-| Tạo `Struct` với attributes sai thứ tự | Conversion hoặc dữ liệu sai | Khớp SQL UDT declaration |
-| `getObject` trả vendor-specific object | Cast `Struct` sai | Kiểm tra `instanceof`, metadata và mapping |
-| `SQLData.readSQL` đọc attributes sai thứ tự | Dữ liệu đối tượng hỏng | Đồng bộ SQL type và Java mapping |
-| SQL NULL bị convert thành primitive 0 | Mất thông tin NULL | `SQLInput.wasNull()` và wrapper type |
-| Chia sẻ type map tùy tiện qua pooled connection | Rò cấu hình giữa requests | Cấu hình per-connection và reset theo pool |
-| Giữ SQL Array locator sau transaction | Hết hiệu lực/DB exception | Consume trong transaction và free |
-| Ghép SQL array literal từ input người dùng | SQL injection, quoting sai | `PreparedStatement.setArray` hoặc API vendor |
-| Giả định PostgreSQL composite tự map thành Struct | Unsupported mapping | Kiểm tra pgJDBC UDT support thực |
-| Copy Oracle `createOracleArray` vào PostgreSQL | Vendor API không tồn tại | Adapter theo database |
+| `createArrayOf` with wrong SQL element name | `SQLException` | Look up the driver/DB SQL type name |
+| Driver lacks factory support | `SQLFeatureNotSupportedException` or `SQLException` per driver | Use vendor-specific adapter or change schema |
+| Confusing `typeName` with Java class name | Array/struct creation fails | Use the SQL element/UDT name |
+| Calling `getArray()` after `free()` | `SQLException` | Maintain ownership, free after use |
+| Casting `Array.getArray()` to `Object[]` when driver returns primitive array | `ClassCastException` | Check representation / type-specific converter |
+| Using SQL index 0 in `getArray(index,count)` | Index error | SQL ARRAY indices start at **1** |
+| Forgetting `Array.free()` | Holds driver/DB locator/resources | Use `finally` in Java 17 |
+| Trying `try (Array x = ...)` with `--release 17` | Won't compile: Array is not AutoCloseable in API 17 | `try/finally` + `free()` |
+| Creating `Struct` with attributes in wrong order | Conversion error or wrong data | Match SQL UDT declaration |
+| `getObject` returns vendor-specific object | Invalid cast to `Struct` | Check `instanceof`, metadata, and mapping |
+| `SQLData.readSQL` reads attributes out of order | Corrupted object data | Sync SQL type and Java mapping |
+| SQL NULL converted to primitive 0 | Loses NULL information | `SQLInput.wasNull()` and wrapper type |
+| Sharing type map carelessly on pooled connection | Config leaks across requests | Configure per-connection and reset per pool |
+| Holding SQL Array locator past transaction | Becomes invalid / DB exception | Consume in transaction and free |
+| Concatenating SQL array literal from user input | SQL injection, wrong quoting | `PreparedStatement.setArray` or vendor API |
+| Assuming PostgreSQL composite auto-maps to Struct | Unsupported mapping | Check actual pgJDBC UDT support |
+| Copying Oracle `createOracleArray` into PostgreSQL | Vendor API does not exist | Adapter per database |
 
-## 16. Bảo mật và tính nhất quán dữ liệu
+## 16. Security and data consistency
 
-### 16.1. Parameter binding thay vì SQL string concatenation
+### 16.1. Parameter binding instead of SQL string concatenation
 
-Không tự nối dữ liệu user thành SQL literal:
+Do not manually concatenate user data into SQL literals:
 
 ~~~java
 String sql = "SELECT id FROM articles WHERE tags = '{" +
         userTag + "}'";
 ~~~
 
-Đây là **anti-pattern minh họa**, không phải SQL portable và có rủi ro SQL injection nếu dữ liệu không được bind đúng.
+This is an **illustrative anti-pattern**, non-portable SQL, and risks SQL injection if data is not properly bound.
 
-Với driver hỗ trợ ARRAY:
+With a driver supporting ARRAY:
 
 ~~~java
 Array one = connection.createArrayOf(
@@ -1146,101 +1146,101 @@ try {
     try (PreparedStatement ps =
             connection.prepareStatement("SELECT ?::text[]")) {
         ps.setArray(1, one);
-        // Execute và đọc result theo PostgreSQL SQL syntax.
+        // Execute and read result per PostgreSQL SQL syntax.
     }
 } finally {
     one.free();
 }
 ~~~
 
-Đây là snippet có `connection`/`userTag` và PostgreSQL. Với structured UDT, tương tự dùng `PreparedStatement.setObject`/`Struct` theo driver, không nối từng field vào SQL.
+This is a snippet with `connection`/`userTag` and PostgreSQL. For structured UDTs, similarly use `PreparedStatement.setObject`/`Struct` per driver rather than concatenating fields into SQL.
 
-### 16.2. Không nhầm một Array nhiều giá trị với authorization scope
+### 16.2. Do not confuse a multi-value Array with authorization scope
 
-Nếu một request có array of tenant IDs, việc bind thành SQL array **không tự thực hiện kiểm tra quyền**. Ứng dụng vẫn phải validate từng ID và enforce row-level permission/tenant isolation trong SQL/service.
+If a request supplies an array of tenant IDs, binding it as a SQL array **does not perform authorization checks automatically**. The application must still validate each ID and enforce row-level permissions/tenant isolation in SQL/service code.
 
-Với Struct có field nhạy cảm (address, birth date, personal info), đừng dump toàn bộ `getAttributes()` vào log. Thay vào đó log type name, độ dài/size hoặc diagnostics đã được redacted theo policy.
+With a Struct containing sensitive fields (address, birth date, personal info), do not dump all of `getAttributes()` into logs. Log type names, lengths/sizes, or redacted diagnostics per policy instead.
 
-### 16.3. Giới hạn kích thước
+### 16.3. Size limits
 
-Array hoặc nested struct có thể chứa rất nhiều phần tử/attributes. Trước khi materialize:
+An array or nested struct may contain very many elements/attributes. Before materializing:
 
-- Giới hạn số phần tử, kích thước từng phần tử và nested depth theo business policy.
-- Kiểm tra memory usage và response size.
-- Sử dụng partial access/ResultSet khi driver hỗ trợ hiệu quả.
-- Tận dụng relational queries để lọc dữ liệu ngay phía database thay vì tải cả array về Java.
-- Đặt timeout/budget cho JDBC operations, không để một UDT lớn chiếm thread/pool slot vô hạn.
+- Limit element count, per-element size, and nesting depth per business policy.
+- Monitor memory usage and response size.
+- Use partial access/`ResultSet` when supported efficiently by the driver.
+- Leverage relational queries to filter data on the database side rather than pulling whole arrays into Java.
+- Set timeouts/budgets on JDBC operations so one large UDT cannot tie up a thread/pool slot indefinitely.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** `java.sql.Array` khác `String[]` như thế nào?
+**Question 1.** How does `java.sql.Array` differ from `String[]`?
 
-**Trả lời:** `Array` là JDBC representation của SQL ARRAY value, có thể giữ locator/transaction resource. `String[]` là mảng Java thông thường; `Array.getArray()` chuyển ra Java array theo driver mapping.
+**Answer:** `Array` is the JDBC representation of a SQL ARRAY value, which may hold a locator/transaction resource. `String[]` is an ordinary Java array; `Array.getArray()` converts to a Java array per driver mapping.
 
-**Câu 2.** `Connection.createArrayOf("text", values)` nhận tên của kiểu gì?
+**Question 2.** What type name does `Connection.createArrayOf("text", values)` take?
 
-**Trả lời:** Nhận **SQL tên kiểu phần tử** (`text` trong PostgreSQL), không phải tên SQL ARRAY `text[]` hoặc Java class name.
+**Answer:** It takes the **SQL element type name** (`text` in PostgreSQL), not the SQL ARRAY name `text[]` or a Java class name.
 
-**Câu 3.** Trong `Array.getArray(2,2)`, index `2` tính theo Java hay SQL?
+**Question 3.** In `Array.getArray(2,2)`, is index `2` Java-based or SQL-based?
 
-**Trả lời:** Theo SQL ARRAY, **bắt đầu từ 1**, nên nghĩa là phần tử thứ hai và thứ ba (nếu tồn tại).
+**Answer:** SQL ARRAY-based, **starting at 1**, so it means the second and third elements (if they exist).
 
-**Câu 4.** `Array.getResultSet()` trả ResultSet có những cột nào?
+**Question 4.** Which columns does the ResultSet returned by `Array.getResultSet()` have?
 
-**Trả lời:** Cột 1 là SQL index của phần tử; cột 2 là element value. `ResultSet.next()` đi qua từng phần tử.
+**Answer:** Column 1 is the SQL index of the element; column 2 is the element value. `ResultSet.next()` iterates through each element.
 
-**Câu 5.** Dưới `javac --release 17`, có thể đặt `java.sql.Array` trực tiếp trong `try-with-resources` không?
+**Question 5.** Under `javac --release 17`, can `java.sql.Array` be placed directly in `try-with-resources`?
 
-**Trả lời:** Không. Ở Java 17, `Array` chưa extends `AutoCloseable`. Dùng `try/finally` và `free()`. Java SE 26 có `Array.close()` nhờ thay đổi API hiện hành, nhưng bài demo ưu tiên tương thích Java 17+.
+**Answer:** No. In Java 17, `Array` does not yet extend `AutoCloseable`. Use `try/finally` and `free()`. Java SE 26 adds `Array.close()` due to current API updates, but this demo prioritizes Java 17+ compatibility.
 
-**Câu 6.** `Struct.getAttributes()` trả gì?
+**Question 6.** What does `Struct.getAttributes()` return?
 
-**Trả lời:** Trả `Object[]` chứa các attribute values **theo thứ tự định nghĩa SQL structured type**, không phải map theo tên field Java.
+**Answer:** It returns an `Object[]` containing attribute values **in the definition order of the SQL structured type**, not a map keyed by Java field names.
 
-**Câu 7.** `Struct` có `free()` như `Array` không?
+**Question 7.** Does `Struct` have `free()` like `Array`?
 
-**Trả lời:** Không có `free()` trong interface `Struct` chuẩn. Vẫn cần quản lý resource và lifetime của connection/transaction và các giá trị nested Array/LOB.
+**Answer:** There is no `free()` in the standard `Struct` interface. You must still manage connection/transaction resources and lifecycles along with any nested Array/LOB values.
 
-**Câu 8.** `SQLData.readSQL` đọc `city` rồi `postal_code` nhưng SQL type khai báo ngược lại thì sao?
+**Question 8.** What happens if `SQLData.readSQL` reads `city` then `postal_code` while the SQL type declares them in reverse order?
 
-**Trả lời:** Mapping sai; driver có thể lỗi conversion hoặc dữ liệu bị gán sai. Thứ tự `readSQL/writeSQL` phải khớp thứ tự attributes của SQL UDT.
+**Answer:** Mismatched mapping; the driver may fail conversion or assign corrupted values. The `readSQL/writeSQL` order must match the SQL UDT's attribute order.
 
-**Câu 9.** Tại sao `SQLInput.wasNull()` quan trọng sau `readInt()`?
+**Question 9.** Why is `SQLInput.wasNull()` important after `readInt()`?
 
-**Trả lời:** Vì readInt trả giá trị primitive `0` cho SQL NULL; gọi `wasNull()` ngay sau đọc để phân biệt NULL và giá trị 0 thật.
+**Answer:** Because `readInt` returns primitive `0` for SQL NULL; call `wasNull()` immediately after reading to distinguish NULL from a real 0 value.
 
-**Câu 10.** Vì sao Oracle Database không nên dùng `Connection.createArrayOf(...)` như ví dụ PostgreSQL?
+**Question 10.** Why shouldn't Oracle Database use `Connection.createArrayOf(...)` like the PostgreSQL example?
 
-**Trả lời:** Oracle sử dụng **named collection types**, còn `createArrayOf` chuẩn JDBC thiết kế cho anonymous array với tên element type. Tài liệu Oracle khuyên dùng `OracleConnection.createOracleArray(namedTypeName, elements)`.
+**Answer:** Oracle uses **named collection types**, whereas standard JDBC `createArrayOf` is designed for anonymous arrays given an element type name. Oracle docs recommend `OracleConnection.createOracleArray(namedTypeName, elements)`.
 
-**Câu 11.** PostgreSQL có `CREATE TYPE address_t AS (...)` thì `createStruct("address_t", ...)` chắc chắn được pgJDBC hỗ trợ?
+**Question 11.** If PostgreSQL has `CREATE TYPE address_t AS (...)`, is `createStruct("address_t", ...)` guaranteed to be supported by pgJDBC?
 
-**Trả lời:** Không. SQL composite capability và JDBC standard Struct mapping là hai lớp khác nhau. Phải kiểm tra pgJDBC hỗ trợ chính xác API nào cho composite UDT và viết integration test.
+**Answer:** No. SQL composite capability and standard JDBC Struct mapping are two separate layers. Check exactly which APIs pgJDBC supports for composite UDTs and write integration tests.
 
-**Câu 12.** `PreparedStatement.setArray` có thay thế relational child table trong mọi trường hợp không?
+**Question 12.** Does `PreparedStatement.setArray` replace relational child tables in every case?
 
-**Trả lời:** Không. Array có ích cho một số giá trị đa phần tử, nhưng quan hệ one-to-many cần index/constraints/update từng item thường phù hợp bảng liên kết hơn. Phụ thuộc SQL dialect và yêu cầu truy vấn.
+**Answer:** No. Arrays help for certain multi-valued attributes, while one-to-many relationships needing per-item indexes/constraints/updates usually fit join tables better. It depends on the SQL dialect and query requirements.
 
-**Câu 13.** Chương trình `JdbcStructuredDemo` đã chứng minh database nào?
+**Question 13.** Which database did `JdbcStructuredDemo` prove?
 
-**Trả lời:** Không có database thật nào. Nó dùng dynamic proxy và helpers `SQLInputImpl/SQLOutputImpl` để test API semantics trong memory. Kết quả DB/driver cần integration test riêng.
+**Answer:** No real database. It uses dynamic proxies and `SQLInputImpl/SQLOutputImpl` helpers to test API semantics in memory. DB/driver behavior requires separate integration tests.
 
-**Câu 14.** Làm sao kiểm tra driver đã bind được UDT thực tế?
+**Question 14.** How do you verify a driver actually binds a UDT in practice?
 
-**Trả lời:** Tạo SQL type/schema, dùng connection thật, gọi factory, bind bằng PreparedStatement, execute, đọc lại, kiểm tra type metadata/attributes/NULL và cleanup. Đừng suy luận chỉ vì interface Java biên dịch thành công.
+**Answer:** Create the SQL type/schema, use a real connection, call the factory, bind with `PreparedStatement`, execute, read back, verify type metadata/attributes/NULL, and clean up. Do not infer support just because Java interfaces compile.
 
-**Ghi nhớ:** `java.sql.Array` biểu diễn một **SQL ARRAY value**, `java.sql.Struct` biểu diễn **SQL structured UDT value**. Đọc Array bằng `getArray` hoặc `getResultSet`, nhớ **SQL indexing 1-based** và `free()`. Đọc Struct bằng `getSQLTypeName` và `getAttributes` theo **thứ tự SQL attributes**. `SQLData/SQLInput/SQLOutput` hỗ trợ custom UDT mapping khi driver implement. Cả array lẫn struct đều **không portable tuyệt đối giữa DBMS**: hãy thiết kế schema, JDBC adapter và integration tests theo driver/version thật, đồng thời giữ rõ ranh giới giữa test double Java thuần và truy vấn database thực tế.
+**Key takeaway:** `java.sql.Array` represents a **SQL ARRAY value**, and `java.sql.Struct` represents a **SQL structured UDT value**. Read Arrays via `getArray` or `getResultSet`, remembering **1-based SQL indexing** and `free()`. Read Structs via `getSQLTypeName` and `getAttributes` in **SQL attribute order**. `SQLData/SQLInput/SQLOutput` support custom UDT mapping when implemented by the driver. Neither arrays nor structs are **universally portable across DBMSs**: design schemas, JDBC adapters, and integration tests for the real driver/version, and keep a clear boundary between pure-Java test doubles and real database queries.
 
-### Tài liệu chính thức và hiện hành
+### Official, current references
 
-- [Oracle Java SE 26 — java.sql.Array](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Array.html): `getArray`, `getResultSet`, `free` và `close`.
-- [Oracle Java SE 17 — java.sql.Array](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Array.html): API tương thích `--release 17` và `free()`.
-- [Oracle Java SE 26 — java.sql.Struct](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Struct.html): type name và ordered attributes.
+- [Oracle Java SE 26 — java.sql.Array](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Array.html): `getArray`, `getResultSet`, `free`, and `close`.
+- [Oracle Java SE 17 — java.sql.Array](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Array.html): `--release 17` compatible API and `free()`.
+- [Oracle Java SE 26 — java.sql.Struct](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Struct.html): type name and ordered attributes.
 - [Oracle Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createArrayOf`, `createStruct`, type map.
 - [Oracle Java SE 26 — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setArray`/`setObject`.
 - [Oracle Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getArray`, `getObject`.
-- [Oracle Java SE 26 — SQLData](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLData.html): UDT custom mapping; `readSQL/writeSQL`.
-- [Oracle Java SE 26 — SQLInput/SQLOutput](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLInput.html): thuộc tính theo thứ tự; xem thêm [SQLOutput](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLOutput.html).
-- [pgJDBC — PostgreSQL Arrays](https://jdbc.postgresql.org/documentation/server-prepare/): `createArrayOf` và `setArray` của PostgreSQL JDBC.
-- [Oracle Database 26 — Working with Oracle Collections](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/Oracle-collections.html): named collections và Oracle JDBC mapping.
-- [Oracle Database JDBC — ARRAY API](https://docs.oracle.com/en/database/oracle/oracle-database/26/jajdb/oracle/sql/ARRAY.html): `createOracleArray` dành cho named Oracle array type.
+- [Oracle Java SE 26 — SQLData](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLData.html): custom UDT mapping; `readSQL/writeSQL`.
+- [Oracle Java SE 26 — SQLInput/SQLOutput](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLInput.html): ordered attributes; see also [SQLOutput](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLOutput.html).
+- [pgJDBC — PostgreSQL Arrays](https://jdbc.postgresql.org/documentation/server-prepare/): `createArrayOf` and `setArray` in PostgreSQL JDBC.
+- [Oracle Database 26 — Working with Oracle Collections](https://docs.oracle.com/en/database/oracle/oracle-database/26/jjdbc/Oracle-collections.html): named collections and Oracle JDBC mapping.
+- [Oracle Database JDBC — ARRAY API](https://docs.oracle.com/en/database/oracle/oracle-database/26/jajdb/oracle/sql/ARRAY.html): `createOracleArray` for named Oracle array types.

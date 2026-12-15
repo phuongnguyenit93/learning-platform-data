@@ -1,16 +1,16 @@
-# Iterable.forEach và Iterator.forEachRemaining trong Java 8
+# Iterable.forEach and Iterator.forEachRemaining in Java 8
 
-> **Chủ đề:** Collection. `Iterable.forEach(Consumer)` và `Iterator.forEachRemaining(Consumer)` được bổ sung từ Java 8 và vẫn là API hiện hành. Bài học tập trung vào cơ chế duyệt, trạng thái con trỏ, mutation an toàn, exception và cách chọn API. Các ví dụ dùng cú pháp Java 8, tương thích JDK 17+.
+> **Topic:** Collection. `Iterable.forEach(Consumer)` and `Iterator.forEachRemaining(Consumer)` were added in Java 8 and remain current APIs. This lesson focuses on the traversal mechanism, cursor state, safe mutation, exceptions, and how to choose the API. The examples use Java 8 syntax and are compatible with JDK 17+.
 
-## 1. Hai interface, hai mục đích
+## 1. Two Interfaces, Two Purposes
 
-`Iterable<T>` mô tả một **nguồn có thể cung cấp iterator** thông qua `iterator()`. `List`, `Set` và nhiều collection là `Iterable`. Nó cũng cung cấp default method:
+`Iterable<T>` describes a **source that can provide an iterator** via `iterator()`. `List`, `Set`, and many collections are `Iterable`. It also provides a default method:
 
 ```java
 default void forEach(Consumer<? super T> action);
 ```
 
-Default implementation có ý nghĩa tương đương với:
+The default implementation is semantically equivalent to:
 
 ```java
 for (T element : this) {
@@ -18,9 +18,9 @@ for (T element : this) {
 }
 ```
 
-Nghĩa là thực hiện hành động trên các phần tử của `Iterable`, theo thứ tự duyệt nếu thứ tự ấy được định nghĩa. Ngoại lệ từ action được chuyển cho caller. `forEach` trả `void`, không tạo collection mới và không tự trả một giá trị tổng hợp.
+That is, it performs the action on the elements of the `Iterable`, in iteration order if that order is defined. Exceptions from the action are propagated to the caller. `forEach` returns `void`, does not create a new collection, and does not itself return an aggregated value.
 
-`Iterator<E>` quản lý **một con trỏ của một lượt duyệt**:
+`Iterator<E>` manages **a cursor of a single traversal**:
 
 ```java
 boolean hasNext();
@@ -29,7 +29,7 @@ default void forEachRemaining(Consumer<? super E> action);
 default void remove();
 ```
 
-`hasNext` cho biết còn phần tử; `next` trả phần tử kế tiếp và dịch con trỏ. `forEachRemaining` chỉ thực hiện action trên **phần chưa tiêu thụ**. Default implementation tương đương về ý nghĩa:
+`hasNext` indicates whether elements remain; `next` returns the next element and advances the cursor. `forEachRemaining` only performs the action on the **unconsumed part**. The default implementation is semantically equivalent to:
 
 ```java
 while (hasNext()) {
@@ -37,20 +37,20 @@ while (hasNext()) {
 }
 ```
 
-Một implementation có thể override hai default method để tối ưu, nên không phụ thuộc chi tiết vòng lặp thực thi bên trong ngoài hợp đồng công khai.
+An implementation may override both default methods for optimization, so do not rely on internal loop execution details beyond the public contract.
 
-## 2. Điểm khác nhau quan trọng nhất: bắt đầu từ đâu?
+## 2. The Most Important Difference: Where Does It Start?
 
 ```java
 List<String> colors = Arrays.asList("red", "green", "blue");
 
-// Duyệt collection:
+// Traverse the collection:
 colors.forEach(System.out::println);
 // red
 // green
 // blue
 
-// Duyệt phần còn lại của một iterator đã có:
+// Traverse the remaining part of an existing iterator:
 Iterator<String> it = colors.iterator();
 String first = it.next(); // first = "red"
 it.forEachRemaining(System.out::println);
@@ -60,42 +60,42 @@ it.forEachRemaining(System.out::println);
 System.out.println(it.hasNext()); // false
 ```
 
-`Iterable.forEach` làm việc trên nguồn; với `ArrayList` thông thường, mỗi lượt duyệt có thể có iterator mới. `Iterator.forEachRemaining` dùng chính instance iterator hiện tại và **không đọc lại phần đã lấy bằng `next()`**.
+`Iterable.forEach` operates on the source; for a typical `ArrayList`, each traversal can have a new iterator. `Iterator.forEachRemaining` uses the current iterator instance itself and **does not re-read what was already retrieved with `next()`**.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Iterable<List<String>>
-     |-- forEach(action) ----------------> toàn bộ các phần tử được duyệt
+     |-- forEach(action) ----------------> all elements are traversed
      |
      |-- iterator() --> Iterator cursor
                               |
-                              |-- next() --> tiêu thụ "red"
+                              |-- next() --> consumes "red"
                               |
                               |-- forEachRemaining(action)
                                             --> "green", "blue"
 ```
 
-Một iterator đã duyệt hết không thể “reset” bằng cách gọi `forEachRemaining` lần nữa. Với `ArrayList`, hãy gọi `list.iterator()` để có một lượt duyệt mới. Tuy nhiên, interface `Iterable` **không bảo đảm mọi nguồn đều có thể phát lại cùng dữ liệu nhiều lần**; một nguồn dữ liệu tùy chỉnh có thể chỉ dùng một lượt.
+An exhausted iterator cannot be "reset" by calling `forEachRemaining` again. With `ArrayList`, call `list.iterator()` to get a new traversal. However, the `Iterable` interface **does not guarantee that every source can replay the same data multiple times**; a custom data source may be single-use only.
 
-## 3. Bảng so sánh nhanh
+## 3. Quick Comparison Table
 
-| Đặc điểm | `Iterable.forEach` | `Iterator.forEachRemaining` |
+| Feature | `Iterable.forEach` | `Iterator.forEachRemaining` |
 | --- | --- | --- |
-| Nơi khai báo | `java.lang.Iterable` | `java.util.Iterator` |
-| Đối tượng nhận lệnh | Iterable, ví dụ `List` | Iterator cụ thể đã được lấy từ nguồn |
-| Điểm bắt đầu | Các phần tử của Iterable trong lượt gọi | Vị trí hiện tại của iterator |
-| Có thể xử lý sau một lệnh `next()`? | Không phụ thuộc cursor bên ngoài đó | Có; chỉ xử lý phần còn lại |
-| Tham số | `Consumer<? super T>` | `Consumer<? super E>` |
-| Trả về | `void` | `void` |
-| Thứ tự | Theo iteration order nếu được định nghĩa | Theo iteration order của iterator nếu được định nghĩa |
-| Khi action ném exception | Chuyển exception ra caller | Chuyển exception; trạng thái sử dụng iterator tiếp theo **không được quy định** |
-| Được sửa nguồn từ action không? | Không, trừ khi implementation quy định chính sách riêng | Không; kể cả gọi `iterator.remove()` trong action, trừ chính sách riêng |
-| Mặc định chạy song song? | Không | Không |
+| Declared in | `java.lang.Iterable` | `java.util.Iterator` |
+| Receiver | An `Iterable`, e.g., `List` | A specific `Iterator` already obtained from a source |
+| Starting point | Elements of the `Iterable` in that call | Current position of the iterator |
+| Can process after a `next()` call? | Does not depend on that external cursor | Yes; processes only the remaining part |
+| Parameter | `Consumer<? super T>` | `Consumer<? super E>` |
+| Return value | `void` | `void` |
+| Order | In iteration order if defined | In the iterator's iteration order if defined |
+| When action throws an exception | Propagates the exception to the caller | Propagates the exception; subsequent state of using the iterator is **unspecified** |
+| Allowed to modify source from action? | No, unless the implementation specifies its own policy | No; including calling `iterator.remove()` in the action, unless a custom policy specifies otherwise |
+| Runs in parallel by default? | No | No |
 
-**Lưu ý:** `Map.forEach` và `Stream.forEach` là các API khác, dù cùng có chữ `forEach`.
+**Note:** `Map.forEach` and `Stream.forEach` are different APIs, even though they share the word `forEach`.
 
-## 4. Lambda, method reference và thứ tự duyệt
+## 4. Lambdas, Method References, and Iteration Order
 
 ```java
 List<String> names = Arrays.asList("An", "Binh", "Chi");
@@ -104,46 +104,46 @@ names.forEach(name -> System.out.println(name));
 names.forEach(System.out::println);
 ```
 
-`System.out::println` là method reference phù hợp với `Consumer<String>`. `Consumer.accept` không trả về giá trị nghiệp vụ. JavaDoc yêu cầu các action thực hiện theo iteration order **nếu nguồn có quy định thứ tự đó**.
+`System.out::println` is a method reference compatible with `Consumer<String>`. `Consumer.accept` returns no business value. The JavaDoc requires actions to be performed in iteration order **if the source defines such an order**.
 
-| Nguồn | Có thể dựa vào thứ tự gì? |
+| Source | What order can you rely on? |
 | --- | --- |
-| `ArrayList` và `LinkedList` | Thứ tự của List |
-| `LinkedHashSet` | Thứ tự lặp được collection xác định |
-| `TreeSet` | Thứ tự theo comparator hoặc tự nhiên |
-| `HashSet` | Không có thứ tự lặp được cam kết |
-| `CopyOnWriteArrayList` iterator | Thứ tự của snapshot tại thời điểm tạo |
-| `ConcurrentLinkedQueue` iterator | Weakly consistent khi có update đồng thời |
+| `ArrayList` and `LinkedList` | List order |
+| `LinkedHashSet` | Iteration order defined by the collection |
+| `TreeSet` | Comparator or natural order |
+| `HashSet` | No guaranteed iteration order |
+| `CopyOnWriteArrayList` iterator | Order of the snapshot at creation time |
+| `ConcurrentLinkedQueue` iterator | Weakly consistent under concurrent updates |
 
-Không được viết unit test dựa vào thứ tự `HashSet.toString()` vì nó tình cờ giống nhau qua nhiều lần chạy.
+Do not write unit tests relying on the order of `HashSet.toString()` just because it happens to look the same across multiple runs.
 
-### `return` trong callback không phải `break`
+### `return` Inside a Callback Is Not `break`
 
 ```java
 names.forEach(name -> {
     if ("Binh".equals(name)) {
-        return; // Chỉ kết thúc lần gọi lambda hiện tại.
+        return; // Only exits the current lambda invocation.
     }
     System.out.println(name);
 });
-// In "An", rồi "Chi".
+// Prints "An", then "Chi".
 ```
 
-Muốn dừng toàn bộ khi gặp `Binh`, dùng vòng lặp:
+To stop the entire loop when encountering `Binh`, use a loop:
 
 ```java
 for (String name : names) {
     if ("Binh".equals(name)) break;
     System.out.println(name);
 }
-// Chỉ in "An".
+// Prints only "An".
 ```
 
-Không dùng `RuntimeException` làm “mẹo break” cho xử lý bình thường. Chọn cấu trúc điều khiển diễn đạt đúng ý định.
+Do not use `RuntimeException` as a "break trick" for normal processing. Choose a control structure that clearly expresses your intent.
 
-## 5. Khi nào `Iterator.forEachRemaining` đặc biệt hữu ích?
+## 5. When Is `Iterator.forEachRemaining` Especially Useful?
 
-Một trường hợp thực tế là cần xử lý riêng header hoặc record đầu tiên:
+A practical case is needing special handling for a header or the first record:
 
 ```java
 List<String> lines = Arrays.asList("HEADER", "row-1", "row-2");
@@ -162,15 +162,15 @@ cursor.forEachRemaining(row -> System.out.println("Process " + row));
 // Process row-2
 ```
 
-Bản chất của API: “Tôi **đã có** một iterator đang ở một vị trí cụ thể; hãy xử lý hết phần còn lại.” Nếu gọi `lines.forEach` thay thế, header sẽ bị xử lý lại từ đầu.
+The essence of the API: "I **already have** an iterator at a specific position; process all the rest." If you called `lines.forEach` instead, the header would be processed again from the beginning.
 
-Nếu iterator đã hết, `forEachRemaining` không gọi action nữa. Nếu gọi `next()` khi đã hết, `Iterator.next` có thể ném `NoSuchElementException`.
+If the iterator is already exhausted, `forEachRemaining` no longer invokes the action. Calling `next()` when exhausted may throw `NoSuchElementException`.
 
-## 6. Chương trình Java hoàn chỉnh
+## 6. Complete Java Program
 
-Chương trình sau kiểm tra đủ hành vi duyệt toàn bộ, duyệt phần còn lại, tạo lượt mới, xóa bằng Iterator, xóa theo predicate và snapshot iterator. Không có race giữa các thread, vì vậy stdout là xác định.
+The following program tests full traversal, remaining traversal, creating a new pass, removing via `Iterator`, predicate-based removal, and snapshot iterators. There are no thread races, so stdout is deterministic.
 
-Tạo tệp `IterationActionsDemo.java`:
+Create file `IterationActionsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -247,14 +247,14 @@ public class IterationActionsDemo {
 }
 ```
 
-Biên dịch bằng JDK 17+ với kiểm tra tương thích Java 8:
+Compile with JDK 17+ checking Java 8 compatibility:
 
 ```bash
 javac --release 8 IterationActionsDemo.java
 java IterationActionsDemo
 ```
 
-Stdout đã kiểm chứng trên OpenJDK 24:
+Verified stdout on OpenJDK 24:
 
 ```text
 Iterable.forEach: [red, green, blue]
@@ -270,23 +270,23 @@ Null-safe traversal: [a, (null), b]
 Checks passed.
 ```
 
-Đọc kết quả:
+Reading the output:
 
-- `all` chứa ba màu; `cursor` đã lấy `red` bằng `next` nên chỉ đưa `green` và `blue` cho `forEachRemaining`.
-- Sau khi duyệt hết, `cursor.hasNext()` bằng `false`. Một lượt `colors.forEach` mới trên `ArrayList` lại trả đủ ba phần tử.
-- `Iterator.remove` và `removeIf` tạo các danh sách số lẻ giống nhau; chúng có phạm vi sử dụng khác nhau.
-- Iterator `CopyOnWriteArrayList` chụp dữ liệu `[A,B]` tại thời điểm tạo. Collection sau khi sửa là `[A,B,C]`, nhưng snapshot cũ không thay đổi.
-- `null` là dữ liệu có thể có trong một số List. Action ở đây quy định hiển thị `"(null)"` thay vì gọi method trên null.
+- `all` contains all three colors; `cursor` already took `red` via `next`, so it only passed `green` and `blue` to `forEachRemaining`.
+- After traversing completely, `cursor.hasNext()` equals `false`. A new `colors.forEach` pass on `ArrayList` returns all three elements again.
+- `Iterator.remove` and `removeIf` produce identical lists of odd numbers; they have different use scopes.
+- The `CopyOnWriteArrayList` iterator captures `[A,B]` at creation time. The collection after modification is `[A,B,C]`, but the old snapshot does not change.
+- `null` is possible data in some `List`s. The action here specifies displaying `"(null)"` instead of calling a method on null.
 
-## 7. Sửa nguồn trong khi duyệt: điều KHÔNG nên làm
+## 7. Modifying the Source During Traversal: What NOT to Do
 
-### 7.1. Không mutate collection trong `Iterable.forEach`
+### 7.1. Do Not Mutate the Collection Inside `Iterable.forEach`
 
 ```java
 List<Integer> values = new ArrayList<>(
         Arrays.asList(1, 2, 3, 4));
 
-// SAI: sửa cấu trúc collection đang là nguồn cho chính phép duyệt.
+// WRONG: structurally modifying the collection that is the source of the traversal itself.
 values.forEach(n -> {
     if (n % 2 == 0) {
         values.remove(n);
@@ -294,23 +294,23 @@ values.forEach(n -> {
 });
 ```
 
-Đối với `ArrayList`, điều này vi phạm chính sách duyệt và có thể gây `ConcurrentModificationException` hoặc hành vi không xác định. Không dựa vào việc “chạy một lần chưa thấy lỗi”.
+For `ArrayList`, this violates the traversal policy and may cause `ConcurrentModificationException` or undefined behavior. Do not rely on "running it once didn't throw an error".
 
-Nếu chỉ cần xóa theo điều kiện:
+If you only need conditional removal:
 
 ```java
 values.removeIf(n -> n % 2 == 0);
 // [1, 3]
 ```
 
-`Collection.removeIf(Predicate)` được giới thiệu từ Java 8 và vẫn là lựa chọn phù hợp cho mục tiêu xóa các phần tử thỏa điều kiện, nếu collection hỗ trợ mutation.
+`Collection.removeIf(Predicate)` was introduced in Java 8 and remains the right choice for removing elements matching a condition, provided the collection supports mutation.
 
-### 7.2. Không gọi `iterator.remove` bên trong action `forEachRemaining`
+### 7.2. Do Not Call `iterator.remove` Inside a `forEachRemaining` Action
 
 ```java
 Iterator<Integer> it = values.iterator();
 
-// SAI: không sửa collection/iterator từ callback forEachRemaining.
+// WRONG: do not modify the collection/iterator from the forEachRemaining callback.
 it.forEachRemaining(n -> {
     if (n % 2 == 0) {
         it.remove();
@@ -318,9 +318,9 @@ it.forEachRemaining(n -> {
 });
 ```
 
-JavaDoc của `Iterator.forEachRemaining` nói hành vi **không được quy định** nếu action sửa collection, **kể cả gọi `remove` hoặc mutator khác của iterator**, trừ khi implementation có chính sách sửa đổi đồng thời riêng.
+The JavaDoc for `Iterator.forEachRemaining` states that behavior is **unspecified** if the action modifies the collection, **including calling `remove` or another mutator of the iterator**, unless the implementation has its own concurrent modification policy.
 
-Dùng vòng lặp có con trỏ được quản lý trực tiếp:
+Use a loop with a directly managed cursor:
 
 ```java
 Iterator<Integer> it = values.iterator();
@@ -332,13 +332,13 @@ while (it.hasNext()) {
 }
 ```
 
-`Iterator.remove` là **optional operation**; không phải iterator nào cũng hỗ trợ. Một lần `next()` chỉ cho phép gọi `remove()` hợp lệ một lần trước `next()` tiếp theo. `Arrays.asList(...)` có danh sách kích thước cố định, còn iterator snapshot của `CopyOnWriteArrayList` không hỗ trợ `remove`.
+`Iterator.remove` is an **optional operation**; not every iterator supports it. One `next()` call allows calling `remove()` validly at most once before the next `next()`. `Arrays.asList(...)` yields a fixed-size list, and the snapshot iterator of `CopyOnWriteArrayList` does not support `remove`.
 
-**Đặc biệt:** Tài liệu `Iterator.remove` còn nói hành vi không được quy định nếu gọi `remove()` **sau** `forEachRemaining()`. Đừng cố gọi `remove` sau khi duyệt xong để xóa phần tử cuối cùng.
+**Especially:** The `Iterator.remove` documentation also states that behavior is unspecified if `remove()` is called **after** `forEachRemaining()`. Do not try to call `remove` after traversal finishes to delete the last element.
 
-## 8. Exception và phần tử null
+## 8. Exceptions and Null Elements
 
-Hai method đều nhận `Consumer`; action ném exception thì exception đi ra bên gọi, và các side effect đã thực hiện **không tự được rollback**.
+Both methods accept a `Consumer`; if the action throws an exception, the exception propagates to the caller, and side effects already performed are **not automatically rolled back**.
 
 ```java
 List<String> words = Arrays.asList("A", "B", "C");
@@ -354,12 +354,12 @@ try {
 } catch (IllegalStateException ex) {
     System.out.println(ex.getMessage());
 }
-// Với nguồn List này, seen đã chứa "A"; không có rollback.
+// With this List source, seen already contains "A"; there is no rollback.
 ```
 
-**Điểm khác quan trọng:** Khi action trong `Iterator.forEachRemaining` ném exception, **hành vi dùng tiếp iterator là không được quy định**. Không giả định `it.next()` chắc chắn là phần tử ngay sau phần tử gây lỗi; hãy thiết kế lại quy trình với vòng `while` và checkpoint rõ ràng nếu cần recover từng record.
+**Another important point:** When an action in `Iterator.forEachRemaining` throws an exception, **the behavior of continuing to use the iterator is unspecified**. Do not assume `it.next()` is definitely the element immediately after the failing element; redesign the flow with a `while` loop and explicit checkpoints if per-record recovery is needed.
 
-### 8.1. Action null và phần tử null là hai chuyện khác
+### 8.1. A Null Action and Null Elements Are Two Different Things
 
 ```java
 List<String> data = Arrays.asList("a", null, "b");
@@ -367,24 +367,24 @@ List<String> data = Arrays.asList("a", null, "b");
 // data.forEach(null);                    // NullPointerException.
 // data.iterator().forEachRemaining(null); // NullPointerException.
 
-// Phần tử null được xử lý theo quy tắc nghiệp vụ.
+// Null elements are handled according to business rules.
 data.forEach(s -> System.out.println(
         s == null ? "(missing)" : s.toUpperCase()));
 ```
 
-Không phải collection nào cũng chấp nhận phần tử null. Nếu việc thiếu dữ liệu phải báo lỗi thay vì bỏ qua, hãy kiểm tra và xử lý rõ ràng.
+Not every collection accepts null elements. If missing data must raise an error rather than be skipped, validate and handle it explicitly.
 
-## 9. Concurrent modification, fail-fast và snapshot
+## 9. Concurrent Modification, Fail-Fast, and Snapshots
 
-`ArrayList` iterator được mô tả là **fail-fast**: khi collection bị sửa cấu trúc sau khi iterator được tạo, ngoài các thao tác được phép qua iterator, nó cố phát hiện vi phạm và có thể ném `ConcurrentModificationException`. **Fail-fast chỉ là best-effort**; trong cuộc đua dữ liệu giữa các thread, Java không cam kết exception luôn xuất hiện. Ngoại lệ cũng có thể xảy ra trong một thread duy nhất khi sửa trực tiếp collection lúc duyệt.
+`ArrayList`'s iterator is described as **fail-fast**: if the collection is structurally modified after the iterator is created, outside allowed operations through the iterator, it attempts to detect the violation and may throw `ConcurrentModificationException`. **Fail-fast is only best-effort**; in a data race between threads, Java does not guarantee the exception will always appear. The exception can also occur in a single thread when modifying the collection directly while iterating.
 
-**Không thấy CME không có nghĩa đã thread-safe.** Nếu có writer đồng thời, cần đồng bộ hóa nguồn, tạo snapshot theo cơ chế phối hợp phù hợp hoặc dùng collection concurrent có consistency đáp ứng bài toán.
+**Not seeing CME does not mean the code is thread-safe.** If there are concurrent writers, you need to synchronize the source, create a snapshot via an appropriate coordination mechanism, or use a concurrent collection whose consistency satisfies the problem.
 
-`CopyOnWriteArrayList` là một ví dụ snapshot: Iterator của nó nhìn thấy cấu trúc mảng tại thời điểm tạo. Trong lúc đó có thể cập nhật collection; iterator cũ không quan sát phần tử mới. Snapshot chỉ chụp mảng tham chiếu, **không deep-copy các object mutable**.
+`CopyOnWriteArrayList` is an example of a snapshot: its iterator sees the array structure at creation time. Meanwhile, the collection can be updated; the old iterator does not observe new elements. The snapshot only captures the reference array and **does not deep-copy mutable objects**.
 
-Những collection như `ConcurrentLinkedQueue` cung cấp iterator **weakly consistent**: có thể duyệt trong sự hiện diện của các cập nhật hợp lệ, nhưng không bảo đảm ảnh chụp nguyên tử của toàn bộ nguồn. Nếu cần báo cáo chính xác tại một thời điểm, phải thiết kế snapshot/transaction/lock tương ứng.
+Collections such as `ConcurrentLinkedQueue` provide **weakly consistent** iterators: they can traverse in the presence of valid updates, but do not guarantee an atomic snapshot of the entire source. If an accurate point-in-time report is needed, you must design an appropriate snapshot/transaction/locking mechanism.
 
-## 10. Phân biệt với `Stream.forEach` và `Map.forEach`
+## 10. Distinguishing from `Stream.forEach` and `Map.forEach`
 
 ```java
 List<String> names = Arrays.asList("A", "B", "C");
@@ -394,9 +394,9 @@ names.parallelStream().forEach(System.out::println);  // Stream.forEach
 names.parallelStream().forEachOrdered(System.out::println);
 ```
 
-`Iterable.forEach` là default method của Iterable (có thể được override). `Stream.forEach` là terminal operation; trên parallel stream **không cam kết encounter order**. `Stream.forEachOrdered` giữ encounter order của Stream nếu có, nhưng điều đó không làm toàn bộ pipeline upstream chạy tuần tự.
+`Iterable.forEach` is a default method on `Iterable` (which may be overridden). `Stream.forEach` is a terminal operation; on a parallel stream it **does not guarantee encounter order**. `Stream.forEachOrdered` preserves the Stream's encounter order if one exists, but that does not make the entire upstream pipeline run sequentially.
 
-`Map<K,V>` không kế thừa `Iterable`. `Map.forEach` nhận `BiConsumer<K,V>`:
+`Map<K,V>` does not extend `Iterable`. `Map.forEach` takes a `BiConsumer<K,V>`:
 
 ```java
 Map<String, Integer> scores = new LinkedHashMap<>();
@@ -406,28 +406,28 @@ scores.put("B", 20);
 scores.forEach((key, value) ->
         System.out.println(key + "=" + value));
 
-// Entry-set là Collection nên có thể dùng Iterable.forEach:
+// entrySet is a Collection, so Iterable.forEach can be used:
 scores.entrySet().forEach(entry ->
         System.out.println(entry.getKey() + "=" + entry.getValue()));
 ```
 
-Không nhầm lambda hai tham số của `Map.forEach` với Consumer một tham số của `Iterable.forEach`.
+Do not confuse `Map.forEach`'s two-parameter lambda with `Iterable.forEach`'s single-parameter `Consumer`.
 
-## 11. Chọn API cho yêu cầu thực tế
+## 11. Choosing an API for Practical Requirements
 
-| Yêu cầu | API nên cân nhắc |
+| Requirement | API to Consider |
 | --- | --- |
-| Duyệt và thực hiện action trên toàn collection | `Iterable.forEach` hoặc enhanced `for` |
-| Đã lấy một vài phần tử của iterator, muốn xử lý phần còn lại | `Iterator.forEachRemaining` |
-| Muốn `break`/`continue`, dừng sớm hoặc điều khiển cursor tinh tế | `for` / `while(hasNext())` |
-| Cần xóa phần tử trong khi duyệt iterator có hỗ trợ | `next` + `Iterator.remove` trong vòng `while` |
-| Cần xóa mọi phần tử theo điều kiện | `Collection.removeIf` |
-| Cần biến đổi thành collection mới | `Stream.map/filter/collect` hoặc vòng lặp |
-| Cần xử lý song song có điều kiện | `parallelStream` với action/collector thread-safe và logic phù hợp |
-| Cần giữ thứ tự action trên parallel Stream ordered | `forEachOrdered` |
-| Cần snapshot hoặc tính nhất quán khi writer chạy | Nguồn/snapshot/locking có hợp đồng riêng |
+| Traverse and perform an action on the entire collection | `Iterable.forEach` or enhanced `for` |
+| Already consumed some elements from an iterator and want to process the rest | `Iterator.forEachRemaining` |
+| Need `break`/`continue`, early exit, or fine-grained cursor control | `for` / `while(hasNext())` |
+| Need to remove elements while iterating with a supporting iterator | `next` + `Iterator.remove` in a `while` loop |
+| Need to remove all elements matching a condition | `Collection.removeIf` |
+| Need to transform into a new collection | `Stream.map/filter/collect` or a loop |
+| Need conditional parallel processing | `parallelStream` with thread-safe action/collector and suitable logic |
+| Need to preserve action order on an ordered parallel Stream | `forEachOrdered` |
+| Need a snapshot or consistency while writers run | Source/snapshot/locking with a dedicated contract |
 
-Ví dụ biến đổi thành danh sách khác thay vì side effect trong `forEach`:
+Example of transforming into another list instead of using side effects inside `forEach`:
 
 ```java
 List<String> raw = Arrays.asList(" a ", " b ", " c ");
@@ -437,53 +437,53 @@ List<String> trimmed = raw.stream()
 // [a, b, c]
 ```
 
-`Collectors.toList()` có từ Java 8; `Stream.toList()` là API ra đời sau Java 8 nên không dùng trong ví dụ cần biên dịch với `--release 8`.
+`Collectors.toList()` has existed since Java 8; `Stream.toList()` was introduced after Java 8, so it is not used in examples that must compile with `--release 8`.
 
-### Đừng mặc định phương thức nào nhanh hơn
+### Do Not Assume Which Method Is Faster
 
-`forEachRemaining` không được tài liệu đảm bảo nhanh hơn `Iterable.forEach`. Hiệu năng phụ thuộc class Collection, action, JIT, kích thước dữ liệu, số lần boxing và cách dữ liệu được lưu. Nếu cần đo, dùng **JMH** với warmup, forks, nhiều iterations và workload tương đương. Đừng kết luận từ một lần `System.nanoTime`. Dù hiệu năng tốt hơn, không đánh đổi tính đúng đắn của iterator state hoặc việc sửa nguồn.
+`forEachRemaining` is not documented as guaranteed faster than `Iterable.forEach`. Performance depends on the Collection class, action, JIT, data size, boxing count, and how data is stored. If measurement is needed, use **JMH** with warmup, forks, multiple iterations, and an equivalent workload. Do not draw conclusions from a single `System.nanoTime` call. Even if performance is better, never trade away correctness of iterator state or source modification.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Lỗi | Giải pháp |
+| Mistake | Solution |
 | --- | --- |
-| Gọi `forEachRemaining` tưởng bắt đầu lại từ phần tử đầu | Tạo iterator mới nếu nguồn cho phép |
-| Gọi `next` khi đã hết | Kiểm tra `hasNext` |
-| Dùng `return` trong lambda để dừng cả vòng | Dùng `for` hoặc `while` có `break` |
-| Sửa nguồn trong `Iterable.forEach` | Dùng `removeIf` hoặc thay đổi sau khi duyệt xong |
-| Gọi `iterator.remove` trong callback `forEachRemaining` | Dùng vòng `while` và `remove` sau `next` |
-| Gọi `remove` sau `forEachRemaining` | Không dựa vào hành vi này; dùng một vòng iterator phù hợp |
-| Giả định mọi Iterator cho phép xóa | `remove` có thể ném `UnsupportedOperationException` |
-| Tiếp tục iterator sau action ném exception | Không dựa vào trạng thái tiếp theo; dùng cơ chế recover rõ ràng |
-| Dựa vào CME làm công cụ đồng bộ | Fail-fast chỉ best-effort |
-| Kiểm thử thứ tự của `HashSet` | Dùng collection ordered hoặc so sánh theo tập |
-| Coi `CopyOnWriteArrayList` iterator là live view | Iterator thấy snapshot ở lúc tạo |
-| Nhầm `Iterable.forEach` với `Stream.parallel().forEach` | Khác thứ tự/parallel semantics |
-| Quên xử lý null trong action | Xác định chính sách xử lý dữ liệu thiếu |
-| Cho rằng ngoại lệ rollback các side effect | Cần transaction/idempotency nếu nghiệp vụ yêu cầu |
+| Calling `forEachRemaining` expecting it to restart from the first element | Create a new iterator if the source allows |
+| Calling `next` when already exhausted | Check `hasNext` |
+| Using `return` inside a lambda to stop the whole loop | Use `for` or `while` with `break` |
+| Modifying the source inside `Iterable.forEach` | Use `removeIf` or mutate after traversal finishes |
+| Calling `iterator.remove` inside the `forEachRemaining` callback | Use a `while` loop and `remove` after `next` |
+| Calling `remove` after `forEachRemaining` | Do not rely on this behavior; use an appropriate iterator loop |
+| Assuming every `Iterator` allows removal | `remove` may throw `UnsupportedOperationException` |
+| Continuing to use an iterator after an action throws an exception | Do not rely on subsequent state; use an explicit recovery mechanism |
+| Relying on CME as a synchronization tool | Fail-fast is only best-effort |
+| Testing the order of a `HashSet` | Use an ordered collection or compare as a set |
+| Treating a `CopyOnWriteArrayList` iterator as a live view | The iterator sees a snapshot from creation time |
+| Confusing `Iterable.forEach` with `Stream.parallel().forEach` | Different ordering/parallel semantics |
+| Forgetting to handle null inside the action | Define a missing-data handling policy |
+| Assuming exceptions roll back side effects | Require transactions/idempotency if business logic demands it |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `Iterable.forEach` được gọi trên List hay Iterator? — **Trên Iterable**, ví dụ List.
-2. Với `["A","B","C"]`, sau `next()` trả `A` thì `forEachRemaining` xử lý gì? — **B và C**.
-3. Gọi `forEachRemaining` thêm lần nữa trên iterator đã hết có duyệt lại từ đầu? — **Không**.
-4. `return` trong lambda `forEach` có dừng cả phép duyệt không? — **Không**.
-5. Muốn xóa các số chẵn khỏi `ArrayList`, nên dùng gì? — **`removeIf`** hoặc vòng Iterator với `remove` đúng quy tắc.
-6. Có thể gọi `it.remove()` trong action của `it.forEachRemaining` không? — **Không được dựa vào hành vi đó** trừ chính sách riêng.
-7. Sau khi action `forEachRemaining` ném exception, có thể chắc chắn dùng `next` để resume đúng không? — **Không**.
-8. Iterator `CopyOnWriteArrayList` có thấy phần tử thêm sau khi tạo iterator không? — **Không**, nó là snapshot.
-9. `Iterable.forEach` có tự chuyển sang parallel không? — **Không**.
-10. `Map.forEach` có nhận Consumer một tham số không? — **Không**, nó nhận BiConsumer gồm key và value.
-11. Không thấy `ConcurrentModificationException` có chứng minh code an toàn không? — **Không**, fail-fast best-effort.
+1. Is `Iterable.forEach` called on a `List` or an `Iterator`? — **On an `Iterable`**, such as a `List`.
+2. Given `["A","B","C"]`, after `next()` returns `A`, what does `forEachRemaining` process? — **B and C**.
+3. Does calling `forEachRemaining` again on an exhausted iterator re-traverse from the beginning? — **No**.
+4. Does `return` inside a `forEach` lambda stop the entire traversal? — **No**.
+5. To remove even numbers from an `ArrayList`, what should you use? — **`removeIf`** or an `Iterator` loop with `remove` following the rules.
+6. Can you call `it.remove()` inside the action of `it.forEachRemaining`? — **You must not rely on that behavior** unless there is a specific policy.
+7. After a `forEachRemaining` action throws an exception, can you reliably use `next` to resume properly? — **No**.
+8. Does a `CopyOnWriteArrayList` iterator see elements added after the iterator was created? — **No**, it is a snapshot.
+9. Does `Iterable.forEach` automatically switch to parallel? — **No**.
+10. Does `Map.forEach` take a single-parameter `Consumer`? — **No**, it takes a `BiConsumer` with key and value.
+11. Does not seeing `ConcurrentModificationException` prove the code is safe? — **No**, fail-fast is best-effort.
 
-## 14. Tài liệu chính thống còn hiệu lực
+## 14. Authoritative Official Documentation
 
-- [Oracle Java SE 25 — Iterable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html): `forEach` và default implementation.
-- [Oracle Java SE 25 — Iterator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): `forEachRemaining`, `hasNext`, `next`, `remove` và quy tắc sau exception.
-- [Oracle Java SE 25 — ArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html): fail-fast best-effort.
+- [Oracle Java SE 25 — Iterable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html): `forEach` and default implementation.
+- [Oracle Java SE 25 — Iterator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): `forEachRemaining`, `hasNext`, `next`, `remove`, and post-exception rules.
+- [Oracle Java SE 25 — ArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html): best-effort fail-fast.
 - [Oracle Java SE 25 — Collection](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): `removeIf`.
 - [Oracle Java SE 25 — CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): snapshot iterator.
-- [Oracle Java SE 25 — Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `forEach` và `forEachOrdered`.
-- [OpenJDK — Java Microbenchmark Harness](https://github.com/openjdk/jmh): benchmark có kiểm soát nếu hiệu năng là yêu cầu.
+- [Oracle Java SE 25 — Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `forEach` and `forEachOrdered`.
+- [OpenJDK — Java Microbenchmark Harness](https://github.com/openjdk/jmh): controlled benchmarking if performance is a requirement.
 
-**Điểm cần nhớ:** `Iterable.forEach` duyệt các phần tử của nguồn Iterable; `Iterator.forEachRemaining` tiếp tục từ **con trỏ hiện tại**. Cả hai trả `void`, không phải API xóa và không tự bảo vệ việc sửa collection đồng thời.
+**Key takeaway:** `Iterable.forEach` traverses the elements of an `Iterable` source; `Iterator.forEachRemaining` continues from the **current cursor**. Both return `void`, are not removal APIs, and do not automatically protect against concurrent collection modification.

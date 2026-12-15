@@ -1,70 +1,70 @@
-# Phân biệt tìm được metadata với được phép gọi hoặc truy cập member
+# Distinguishing Finding Metadata from Permission to Invoke or Access a Member
 
-## 1. Vấn đề: nhìn thấy mô tả chưa có nghĩa được sử dụng
+## 1. The Problem: Seeing a Description Does Not Mean Being Allowed to Use It
 
-Trong Java Reflection, có hai câu hỏi khác nhau:
+In Java Reflection, there are two distinct questions:
 
-1. **Có tìm được metadata của một thành viên (member) không?** Chẳng hạn lấy được đối tượng `Method` mô tả một phương thức `private`, hoặc đối tượng `Field` mô tả một trường không công khai.
-2. **Mã hiện tại có quyền thực hiện thao tác trên thành viên đó không?** Chẳng hạn gọi `Method.invoke(...)`, đọc `Field.get(...)`, ghi `Field.set(...)` hoặc tạo đối tượng qua `Constructor.newInstance(...)`.
+1. **Can metadata for a member be found?** For example, obtaining a `Method` object describing a `private` method, or a `Field` object describing a non-public field.
+2. **Does the current code have permission to perform an operation on that member?** For example, calling `Method.invoke(...)`, reading `Field.get(...)`, writing `Field.set(...)`, or instantiating via `Constructor.newInstance(...)`.
 
-Lấy được metadata là bước **khám phá cấu trúc**; thực hiện hành vi là bước **kiểm tra quyền truy cập và gọi/đọc/ghi thực tế**. Hai bước có điều kiện riêng. Một framework có thể lấy được `Method` của phương thức `private` bằng `getDeclaredMethod(...)` nhưng vẫn nhận `IllegalAccessException` khi gọi `invoke(...)`.
+Obtaining metadata is the **structural discovery** step; performing the action is the **access checking and actual invoke/read/write** step. Both steps have their own conditions. A framework can obtain the `Method` for a `private` method using `getDeclaredMethod(...)` yet still receive `IllegalAccessException` when calling `invoke(...)`.
 
-Bài học nằm trong chương **Quyền reflection** của `JAVA_VERSION_JAVA18`, thuộc nội dung học Java 18 vẫn có giá trị trên JDK hiện đại. Các thay đổi nội bộ về Core Reflection từ Java 18 không làm mất đi phân biệt căn bản giữa metadata, kiểm tra quyền truy cập của ngôn ngữ Java và ranh giới module. Nội dung sử dụng API công khai còn được hỗ trợ, phù hợp yêu cầu kiểm chứng hợp đồng API trên JDK đang chạy.
+This lesson is part of the **Reflection Access Control** chapter of `JAVA_VERSION_JAVA18`, belonging to Java 18 learning material that remains valid on modern JDKs. Internal changes to Core Reflection starting in Java 18 do not erase the fundamental distinction between metadata, Java language access checks, and module boundaries. The content uses public APIs that remain supported, matching the requirement to verify API contracts on the running JDK.
 
-Mô hình tổng quát:
+General model:
 
 ```text
 Class<?> target
     |
     +-- getDeclaredMethod / getDeclaredField
     |       |
-    |       +-- trả về Method / Field: có metadata
+    |       +-- returns Method / Field: metadata obtained
     |               |
-    |               +-- canAccess(receiver): được truy cập ngay lúc này?
+    |               +-- canAccess(receiver): accessible right now?
     |               |
-    |               +-- trySetAccessible(): có thể bật bỏ qua kiểm tra
-    |               |                      truy cập thông thường không?
+    |               +-- trySetAccessible(): can suppression of normal
+    |               |                      access checks be enabled?
     |               |
-    |               +-- invoke / get / set: thực hiện, vẫn có thể lỗi
+    |               +-- invoke / get / set: execute, may still fail
     |
-    +-- Không tìm được thành viên: NoSuchMethodException /
-                                      NoSuchFieldException
+    +-- Member not found: NoSuchMethodException /
+                          NoSuchFieldException
 ```
 
-**Quy tắc chính:** Không dùng việc gọi `getDeclaredMethod(...)` hoặc `getDeclaredField(...)` thành công làm bằng chứng rằng `invoke(...)` hoặc `get(...)` chắc chắn thành công.
+**Core rule:** Do not treat a successful `getDeclaredMethod(...)` or `getDeclaredField(...)` call as proof that `invoke(...)` or `get(...)` is guaranteed to succeed.
 
-## 2. Những API dùng để khám phá metadata
+## 2. APIs Used for Metadata Discovery
 
-Reflection cung cấp hai nhóm phương thức quan trọng trên `java.lang.Class`:
+Reflection provides two important groups of methods on `java.lang.Class`:
 
-| API | Thành viên có thể tìm thấy | Điểm cần nhớ |
+| API | Members It Can Find | Key Point to Remember |
 |---|---|---|
-| `getMethod(name, parameterTypes...)` | Phương thức `public` phù hợp, kể cả thành viên công khai được kế thừa theo hợp đồng API | Không tự chứng minh caller được quyền gọi khi có module hoặc lớp không truy cập được |
-| `getDeclaredMethod(name, parameterTypes...)` | Phương thức được khai báo trực tiếp trong kiểu, bao gồm `private`, `protected`, package-private và `public` | Không tự tìm khai báo kế thừa |
-| `getField(name)` | Trường `public` phù hợp, gồm trường được kế thừa | Không bảo đảm quyền đọc/ghi thực tế |
-| `getDeclaredField(name)` | Trường khai báo trực tiếp, bất kể modifier | Trường `private` vẫn có thể được mô tả |
-| `getConstructor(parameterTypes...)` | Constructor `public` phù hợp | Chỉ là bước tra cứu, chưa tạo đối tượng |
-| `getDeclaredConstructor(parameterTypes...)` | Constructor khai báo trực tiếp với bất kỳ mức truy cập | Có thể lấy constructor `private` dù chưa được phép gọi |
+| `getMethod(name, parameterTypes...)` | Matching `public` method, including inherited public members per the API contract | Does not by itself prove the caller has permission to invoke when modules or inaccessible classes are involved |
+| `getDeclaredMethod(name, parameterTypes...)` | Method declared directly on the type, including `private`, `protected`, package-private, and `public` | Does not automatically search inherited declarations |
+| `getField(name)` | Matching `public` field, including inherited fields | Does not guarantee actual read/write permission |
+| `getDeclaredField(name)` | Directly declared field, regardless of modifier | A `private` field can still be described |
+| `getConstructor(parameterTypes...)` | Matching `public` constructor | Only a lookup step, does not instantiate an object |
+| `getDeclaredConstructor(parameterTypes...)` | Directly declared constructor with any access level | Can obtain a `private` constructor even without permission to call it |
 
-Các biến thể số nhiều như `getDeclaredMethods()` hoặc `getDeclaredFields()` cũng chủ yếu dùng để **liệt kê mô tả**. Việc thấy tên, kiểu tham số, kiểu trả về hoặc modifier không đồng nghĩa với quyền gọi, đọc hoặc ghi.
+Plural variants such as `getDeclaredMethods()` or `getDeclaredFields()` are also primarily for **listing descriptions**. Seeing a name, parameter types, return type, or modifiers does not equal permission to invoke, read, or write.
 
-Ví dụ về mặt ý tưởng:
+Conceptual example:
 
 ```java
 Method method = SomeType.class.getDeclaredMethod("secretAction");
-System.out.println(method.getName());       // Có metadata
-System.out.println(method.getModifiers());  // Có modifier
+System.out.println(method.getName());       // Metadata present
+System.out.println(method.getModifiers());  // Modifiers present
 
-// Hai thao tác sau là câu hỏi khác:
+// The next two operations are a separate question:
 // method.invoke(receiver);
 // method.trySetAccessible();
 ```
 
-`Class.getDeclaredMethod(...)` có thể ném `NoSuchMethodException` nếu không có khai báo khớp tên và danh sách kiểu tham số. Đây là lỗi **tra cứu**, khác với `IllegalAccessException` do **không được phép thực thi**.
+`Class.getDeclaredMethod(...)` can throw `NoSuchMethodException` if there is no declaration matching the name and parameter type list. That is a **lookup** error, distinct from `IllegalAccessException` caused by **lack of execution permission**.
 
-## 3. Ví dụ đầy đủ: tìm thấy `private Method` nhưng chưa gọi được
+## 3. Complete Example: Finding a `private Method` Without Being Able to Call It
 
-Lưu đoạn mã sau vào một tệp tên `ReflectionAccessDemo.java`, trên **classpath** của một ứng dụng Java thông thường. Hai lớp ở đây là **hai lớp top-level độc lập** cùng package mặc định; `Settings` không phải lớp lồng của `ReflectionAccessDemo`. Cách tổ chức này giúp minh họa kiểm tra `private` một cách rõ ràng.
+Save the following code into a file named `ReflectionAccessDemo.java` on the **classpath** of a regular Java application. The two classes here are **two independent top-level classes** in the same default package; `Settings` is not a nested class of `ReflectionAccessDemo`. Organizing it this way clearly illustrates `private` access checks.
 
 ```java
 import java.lang.reflect.Field;
@@ -76,11 +76,11 @@ public class ReflectionAccessDemo {
 
         Settings receiver = new Settings();
 
-        // Thành viên public: tra cứu và gọi thành công.
+        // Public member: lookup and invocation succeed.
         Method publicMethod = Settings.class.getMethod("label");
         System.out.println(publicMethod.invoke(receiver));
 
-        // Thành viên private: lấy metadata vẫn thành công.
+        // Private member: obtaining metadata still succeeds.
         Method privateMethod =
                 Settings.class.getDeclaredMethod("secretLabel");
 
@@ -93,8 +93,8 @@ public class ReflectionAccessDemo {
             System.out.println(expected.getClass().getSimpleName());
         }
 
-        // Trên classpath thông thường, package của unnamed module
-        // được mở cho reflection, nên thao tác này thành công.
+        // On a standard classpath, packages of the unnamed module
+        // are open for reflection, so this operation succeeds.
         boolean enabled = privateMethod.trySetAccessible();
         System.out.println(enabled);
         System.out.println(privateMethod.canAccess(receiver));
@@ -103,7 +103,7 @@ public class ReflectionAccessDemo {
             System.out.println(privateMethod.invoke(receiver));
         }
 
-        // Trường private có cùng phân biệt metadata / quyền truy cập.
+        // Private field has the same metadata vs access-permission distinction.
         Field field = Settings.class.getDeclaredField("code");
         System.out.println(field.canAccess(receiver));
 
@@ -126,7 +126,7 @@ class Settings {
 }
 ```
 
-Kết quả dự kiến khi chạy trong môi trường classpath thông thường:
+Expected output when run in a standard classpath environment:
 
 ```text
 settings
@@ -140,53 +140,53 @@ false
 A-17
 ```
 
-Những điểm cần giải thích:
+Points to explain:
 
-1. `getMethod("label")` tìm được phương thức `public`. Vì caller và lớp đích ở cùng package trên classpath, `invoke(receiver)` được phép thực hiện.
-2. `getDeclaredMethod("secretLabel")` tìm được một phương thức `private`. Bước tìm metadata không ném lỗi chỉ vì thành viên đó có mức truy cập `private`.
-3. `privateMethod.canAccess(receiver)` trả `false` trước khi bật quyền truy cập đặc biệt: mã ở lớp `ReflectionAccessDemo` không có quyền gọi phương thức `private` của lớp top-level `Settings` theo quy tắc truy cập Java thông thường.
-4. `privateMethod.invoke(receiver)` ném `IllegalAccessException` do thiếu quyền truy cập; bản thân `secretLabel()` chưa được thực thi.
-5. `trySetAccessible()` trả `true` trong tình huống này. Sau đó `canAccess(receiver)` trả `true` và `invoke(receiver)` chạy được phương thức.
-6. `getDeclaredField("code")` cũng tìm được metadata của một trường `private`; quyền đọc qua `Field.get(receiver)` là bước khác.
+1. `getMethod("label")` finds the `public` method. Because the caller and target class are in the same package on the classpath, `invoke(receiver)` is permitted.
+2. `getDeclaredMethod("secretLabel")` finds a `private` method. The metadata lookup step does not throw an error merely because the member has `private` access.
+3. `privateMethod.canAccess(receiver)` returns `false` before special access is enabled: code in `ReflectionAccessDemo` does not have permission to call a `private` method of the top-level class `Settings` under normal Java access rules.
+4. `privateMethod.invoke(receiver)` throws `IllegalAccessException` due to missing access permission; `secretLabel()` itself is never executed.
+5. `trySetAccessible()` returns `true` in this scenario. Afterward, `canAccess(receiver)` returns `true` and `invoke(receiver)` can execute the method.
+6. `getDeclaredField("code")` likewise finds metadata for a `private` field; permission to read via `Field.get(receiver)` is a separate step.
 
-Ví dụ cố ý minh họa cơ chế truy cập. Trong mã sản phẩm, nên ưu tiên API công khai được thiết kế cho nhu cầu sử dụng thực tế thay vì đọc trực tiếp trạng thái nội bộ.
+This example intentionally demonstrates the access mechanism. In production code, prefer public APIs designed for the actual use case rather than reading internal state directly.
 
-### Điều gì xảy ra khi chọn nhầm phương thức tra cứu?
+### What Happens If You Pick the Wrong Lookup Method?
 
-Nếu thay dòng:
+If you replace the line:
 
 ```java
 Settings.class.getDeclaredMethod("secretLabel");
 ```
 
-bằng:
+with:
 
 ```java
 Settings.class.getMethod("secretLabel");
 ```
 
-thì `getMethod(...)` không tìm thấy thành viên `private` và ném `NoSuchMethodException`. Khi dùng `getDeclaredMethod(...)`, bước tra cứu lại thành công, nhưng `invoke(...)` vẫn có thể ném `IllegalAccessException` nếu chưa có quyền truy cập.
+then `getMethod(...)` does not find the `private` member and throws `NoSuchMethodException`. When using `getDeclaredMethod(...)`, the lookup step succeeds, yet `invoke(...)` can still throw `IllegalAccessException` if access has not been granted.
 
-Vì thế cần phân biệt rõ:
+Therefore, clearly distinguish:
 
-- **Không tìm thấy:** `NoSuchMethodException` / `NoSuchFieldException` ở bước tìm metadata.
-- **Tìm thấy nhưng chưa được phép:** `IllegalAccessException` khi gọi hoặc đọc/ghi.
-- **Đã gọi thành công nhưng mã đích ném lỗi:** với `Method.invoke(...)`, lỗi do phương thức đích ném thường được bọc trong `InvocationTargetException`.
+- **Not found:** `NoSuchMethodException` / `NoSuchFieldException` at the metadata lookup step.
+- **Found but not permitted:** `IllegalAccessException` when invoking, reading, or writing.
+- **Invoked successfully but target code threw an error:** with `Method.invoke(...)`, exceptions thrown by the target method are typically wrapped in `InvocationTargetException`.
 
-## 4. `canAccess()` và `trySetAccessible()` trả lời câu hỏi nào?
+## 4. Which Questions Do `canAccess()` and `trySetAccessible()` Answer?
 
-`java.lang.reflect.AccessibleObject` là lớp nền của `Method`, `Field` và `Constructor`. Các API hiện đại cần hiểu chính xác gồm:
+`java.lang.reflect.AccessibleObject` is the base class of `Method`, `Field`, and `Constructor`. The modern APIs to understand accurately include:
 
-| API | Công dụng | Kết quả hoặc lưu ý |
+| API | Purpose | Result or Note |
 |---|---|---|
-| `canAccess(receiver)` | Kiểm tra caller hiện tại có thể truy cập thành viên ở trạng thái hiện tại hay không | Trả `boolean`; truyền receiver đúng kiểu cho instance method/field |
-| `trySetAccessible()` | Thử bật chế độ bỏ qua kiểm tra truy cập thông thường | Trả `true` nếu có thể bật; `false` nếu không thể do ranh giới truy cập, chẳng hạn module chưa mở package |
-| `setAccessible(true)` | Yêu cầu bật chế độ tương tự nhưng báo lỗi khi không cho phép | Có thể ném `InaccessibleObjectException` trong trường hợp không thể bật do quy tắc module |
-| `setAccessible(false)` | Tắt cờ bỏ qua kiểm tra truy cập trên đối tượng reflection đó | Không sửa modifier `private`/`public` của thành viên gốc |
+| `canAccess(receiver)` | Checks whether the current caller can access the member in its current state | Returns `boolean`; pass an appropriate receiver for instance methods/fields |
+| `trySetAccessible()` | Attempts to enable suppression of normal access checks | Returns `true` if enabled; `false` if prevented by access boundaries, such as an unopened module package |
+| `setAccessible(true)` | Requests enabling the same mode, but signals failure with an exception | Can throw `InaccessibleObjectException` when module rules prevent enabling it |
+| `setAccessible(false)` | Clears the access-check suppression flag on that reflection object | Does not alter the `private`/`public` modifier of the original member |
 
-`canAccess(...)` là phép kiểm tra **khả năng truy cập hiện tại**; nó không thay đổi quyền. `trySetAccessible()` thử thay đổi cờ trên đối tượng reflection cụ thể. Không phải mọi trường hợp đều có thể bật cờ: Java Platform Module System (JPMS) kiểm soát truy cập sâu qua ranh giới module.
+`canAccess(...)` is a check of **current accessibility**; it does not modify permissions. `trySetAccessible()` attempts to change the flag on a specific reflection object. Not every case can enable this flag: the Java Platform Module System (JPMS) controls deep access across module boundaries.
 
-Lưu ý cách truyền receiver:
+Note how to pass the receiver:
 
 ```java
 Method instanceMethod = Settings.class.getDeclaredMethod("label");
@@ -197,22 +197,22 @@ Method staticMethod = Integer.class.getMethod(
 boolean b = staticMethod.canAccess(null);
 ```
 
-Với phương thức **instance**, cần receiver không null và là instance phù hợp của lớp khai báo. Với phương thức **static** và constructor, đối số của `canAccess(...)` là `null`. Truyền sai loại receiver vào `canAccess(...)` có thể gây `IllegalArgumentException`; nó không chỉ đơn thuần trả `false` cho mọi đầu vào sai.
+For an **instance** method, a non-null receiver that is a compatible instance of the declaring class is required. For **static** methods and constructors, the argument to `canAccess(...)` is `null`. Passing the wrong kind of receiver to `canAccess(...)` can cause `IllegalArgumentException`; it does not simply return `false` for all invalid inputs.
 
-**Không kiểm tra xong rồi giả định chắc chắn thành công:** dữ liệu receiver, chữ ký, loại thao tác và ngoại lệ của mã đích vẫn phải được xử lý khi gọi thực tế. Đối với framework, cách an toàn là sử dụng `trySetAccessible()` có kiểm tra kết quả, hoặc thiết kế API/module để truy cập hợp lệ ngay từ đầu.
+**Do not check once and assume everything will definitely succeed:** receiver data, signature, operation kind, and target code exceptions must still be handled during actual invocation. For frameworks, the safe approach is to use `trySetAccessible()` while checking its result, or to design APIs/modules so access is valid from the start.
 
-## 5. JPMS: `exports` và `opens` giải quyết hai nhu cầu khác nhau
+## 5. JPMS: `exports` and `opens` Solve Two Different Needs
 
-Từ Java 9, mô hình **named module** bổ sung ranh giới truy cập bên cạnh `public`, `protected`, package-private và `private`. Phân biệt hai khai báo:
+Since Java 9, the **named module** model adds access boundaries alongside `public`, `protected`, package-private, and `private`. Distinguish the two declarations:
 
-- `exports package.name`: cho phép module đọc được module này **truy cập kiểu public và thành viên public** trong package theo quy tắc thông thường. Nó **không mặc định cho phép** reflection đi sâu vào thành viên `private`.
-- `opens package.name`: cho phép **deep reflection** vào package theo các điều kiện API; ví dụ một framework có thể thử `trySetAccessible()` với thành viên không công khai. `opens` **không tự cung cấp quyền import các kiểu ở compile time** giống `exports`.
+- `exports package.name`: allows modules that read this module to **access `public` types and `public` members** in the package under normal rules. It **does not by default allow** reflection to reach deeply into `private` members.
+- `opens package.name`: allows **deep reflection** into the package under the API's conditions; for example, a framework can attempt `trySetAccessible()` on non-public members. `opens` **does not by itself grant compile-time permission to import types** the way `exports` does.
 
-Nếu cần cả hai loại truy cập, module có thể khai báo cả `exports` và `opens` cho cùng một package.
+If both kinds of access are needed, a module can declare both `exports` and `opens` for the same package.
 
-### Ví dụ hai module tách biệt
+### Two Separate Modules Example
 
-Trong module `example.model`, giả sử có lớp dữ liệu:
+In module `example.model`, suppose there is a data class:
 
 ```java
 // example.model/api/Profile.java
@@ -231,7 +231,7 @@ public final class Profile {
 }
 ```
 
-Module đích khai báo:
+The target module declares:
 
 ```java
 // example.model/module-info.java
@@ -241,7 +241,7 @@ module example.model {
 }
 ```
 
-Module phía gọi khai báo:
+The calling module declares:
 
 ```java
 // example.reflector/module-info.java
@@ -250,7 +250,7 @@ module example.reflector {
 }
 ```
 
-Trong code thuộc module `example.reflector`, ta có thể viết (đặt trong một phương thức có xử lý ngoại lệ reflection):
+In code belonging to module `example.reflector`, you can write (inside a method handling reflection exceptions):
 
 ```java
 Profile profile = new Profile("sample-token");
@@ -262,7 +262,7 @@ System.out.println(publicMethod.invoke(profile)); // profile
 Field privateField = Profile.class.getDeclaredField("token");
 System.out.println(privateField.canAccess(profile)); // false
 
-boolean allowed = privateField.trySetAccessible();  // true do opens
+boolean allowed = privateField.trySetAccessible();  // true due to opens
 System.out.println(allowed);
 
 if (allowed) {
@@ -271,9 +271,9 @@ if (allowed) {
 }
 ```
 
-Giả định đã import `Profile`, `Method`, `Field` và xử lý ngoại lệ được kiểm tra. Đây là minh họa hoạt động của khai báo module; khi dùng thật, không nên in hoặc tiết lộ giá trị nhạy cảm của trường `token`.
+Assume `Profile`, `Method`, and `Field` are imported and checked exceptions are handled. This illustrates how module declarations operate; in real usage, you should not print or expose sensitive values of the `token` field.
 
-Nếu module `example.model` **chỉ còn**:
+If module `example.model` **only** has:
 
 ```java
 module example.model {
@@ -281,108 +281,108 @@ module example.model {
 }
 ```
 
-thì `example.reflector` vẫn có thể sử dụng constructor và phương thức `public` của `Profile`. Nó cũng có thể **tìm metadata** của `token` bằng `getDeclaredField("token")`, nhưng `trySetAccessible()` để đọc trường `private` từ module khác sẽ trả `false` vì package không được mở cho module gọi. Gọi `setAccessible(true)` trong hoàn cảnh không thể bật quyền có thể ném `InaccessibleObjectException`.
+then `example.reflector` can still use `Profile`'s `public` constructor and methods. It can also **find the metadata** of `token` with `getDeclaredField("token")`, but `trySetAccessible()` to read the `private` field from another module returns `false` because the package is not opened to the calling module. Calling `setAccessible(true)` when access cannot be enabled may throw `InaccessibleObjectException`.
 
-Nếu bỏ `exports` mà vẫn giữ `opens`, framework có thể có đường deep reflection phù hợp, nhưng các lớp bên ngoài không thể chỉ đơn giản `import example.model.api.Profile` để dùng như API public ở compile time.
+If `exports` is removed while keeping `opens`, frameworks can have an appropriate deep reflection path, but external classes cannot simply `import example.model.api.Profile` to use it as a public API at compile time.
 
-### Bảng đối chiếu quyền truy cập giữa named modules
+### Access Comparison Table Between Named Modules
 
-Giả sử caller ở module **A**, đối tượng `Method`/`Field` thuộc module **B**:
+Assume the caller is in module **A**, and the `Method`/`Field` belongs to module **B**:
 
-| Trạng thái package trong B | Public API ở A | Deep reflection của A |
+| Package Status in B | Public API in A | Deep Reflection from A |
 |---|---|---|
-| Package `exports` cho A, chưa `opens` | Được phép theo quy tắc đọc module và Java access | Không tự được phép truy cập thành viên private |
-| Package `opens` cho A, chưa `exports` | Không trở thành API public để import | Có thể thử bật truy cập sâu |
-| Package vừa `exports` vừa `opens` cho A | Truy cập public API | Có thể thử bật truy cập sâu |
-| Package không `exports` và không `opens` cho A | Không được truy cập public API thông thường | Không thể dùng cờ reflection để vượt ranh giới module |
-| Caller và member cùng module | Áp dụng access thông thường | Có thể bật truy cập sâu trong cùng module |
+| Package `exports` to A, not `opens` | Permitted according to module readability and Java access rules | Not automatically permitted to access private members |
+| Package `opens` to A, not `exports` | Does not become a public API for importing | Can attempt to enable deep access |
+| Package both `exports` and `opens` to A | Access to public API | Can attempt to enable deep access |
+| Package neither `exports` nor `opens` to A | Normal public API access not allowed | Cannot use reflection flags to cross module boundary |
+| Caller and member in the same module | Normal access rules apply | Can enable deep access within the same module |
 
-Bảng trên giả định các điều kiện khác phù hợp, chẳng hạn module readability, receiver, modifier và quyền của caller. Các khai báo có thể giới hạn phạm vi bằng `exports ... to ...` hoặc `opens ... to ...`; chỉ module được nêu tên mới có quyền tương ứng.
+The table above assumes other conditions are met, such as module readability, receiver, modifiers, and caller rights. Declarations can narrow scope using `exports ... to ...` or `opens ... to ...`; only named modules receive the corresponding access.
 
-**Điểm dễ nhầm:** một đối tượng `Method` của phương thức `public` trong package **không exported** vẫn có thể xuất hiện khi khám phá metadata, nhưng lệnh `invoke(...)` từ module bên ngoài có thể bị từ chối bởi kiểm tra truy cập. Modifier `public` của phương thức là điều kiện cần nhưng chưa đủ khi xét ranh giới named module.
+**Common pitfall:** a `Method` object for a `public` method in an **unexported** package can still appear during metadata discovery, yet `invoke(...)` from an external module can be rejected by access checks. A method's `public` modifier is necessary but not sufficient across named module boundaries.
 
-## 6. Phân biệt các loại lỗi theo bước thực thi
+## 6. Distinguishing Error Types by Execution Step
 
-Để gỡ lỗi đúng, hãy xác định lỗi xảy ra ở **bước nào**:
+To debug effectively, identify **which step** the error occurs at:
 
-| Hoạt động | Triệu chứng | Nguyên nhân điển hình | Hướng xử lý |
+| Operation | Symptom | Typical Cause | Resolution |
 |---|---|---|---|
-| `getDeclaredMethod(...)` | `NoSuchMethodException` | Sai tên, sai danh sách parameter types, phương thức chỉ được kế thừa | Chọn đúng tên/chữ ký hoặc `getMethod(...)` |
-| `getDeclaredField(...)` | `NoSuchFieldException` | Không có field khai báo trực tiếp trong lớp | Xem lớp khai báo thực tế và quy tắc kế thừa |
-| `Method.invoke(...)` | `IllegalAccessException` | Caller không được phép gọi member | Kiểm tra modifier, lớp khai báo, module exports/opens |
-| `Field.get(...)` / `Field.set(...)` | `IllegalAccessException` | Caller không được phép đọc/ghi field | Truy cập qua API public hoặc mở package hợp lệ |
-| `Constructor.newInstance(...)` | `IllegalAccessException` | Constructor hoặc lớp khai báo không truy cập được | Dùng constructor public hoặc thiết kế factory |
-| `trySetAccessible()` | `false` | Không thể bật chế độ truy cập sâu | Điều chỉnh module descriptor nếu thực sự cần deep reflection |
-| `setAccessible(true)` | `InaccessibleObjectException` | Không thể bật chế độ truy cập sâu, thường do module chưa mở | Kiểm tra `opens`, không buộc truy cập vào nội bộ JDK |
-| `Method.invoke(...)` | `InvocationTargetException` | Phương thức đích **đã được gọi** và ném ngoại lệ | Xem `getCause()` để phân biệt lỗi nghiệp vụ |
-| `Method.invoke(...)` | `IllegalArgumentException` | Sai số lượng/kiểu đối số hoặc receiver không tương thích | Kiểm tra chữ ký và đối tượng nhận lời gọi |
+| `getDeclaredMethod(...)` | `NoSuchMethodException` | Wrong name, wrong parameter type list, or method is only inherited | Pick the right name/signature or use `getMethod(...)` |
+| `getDeclaredField(...)` | `NoSuchFieldException` | No field declared directly in the class | Check the actual declaring class and inheritance rules |
+| `Method.invoke(...)` | `IllegalAccessException` | Caller is not allowed to invoke the member | Check modifiers, declaring class, module exports/opens |
+| `Field.get(...)` / `Field.set(...)` | `IllegalAccessException` | Caller is not allowed to read/write the field | Access via public API or open the package appropriately |
+| `Constructor.newInstance(...)` | `IllegalAccessException` | Constructor or declaring class is inaccessible | Use a public constructor or design a factory |
+| `trySetAccessible()` | `false` | Cannot enable deep access mode | Adjust module descriptor if deep reflection is genuinely required |
+| `setAccessible(true)` | `InaccessibleObjectException` | Cannot enable deep access mode, usually because the module has not opened the package | Check `opens`; do not force access into JDK internals |
+| `Method.invoke(...)` | `InvocationTargetException` | Target method **was invoked** and threw an exception | Inspect `getCause()` to separate business logic errors |
+| `Method.invoke(...)` | `IllegalArgumentException` | Wrong argument count/types or incompatible receiver | Verify signature and invocation receiver |
 
-Chú ý: `IllegalAccessException` **khác** với `IllegalArgumentException`. Có đúng quyền truy cập mà truyền nhầm receiver hoặc đối số thì vẫn thất bại. Ngược lại, đối số đúng không thay thế quyền truy cập.
+Note: `IllegalAccessException` is **different** from `IllegalArgumentException`. Having proper access while passing the wrong receiver or arguments still fails. Conversely, valid arguments do not replace access permissions.
 
-Nếu thân phương thức đích ném `IllegalStateException`, reflection có thể chuyển ngoại lệ ấy thành cause của `InvocationTargetException`:
+If the target method body throws `IllegalStateException`, reflection wraps that exception as the cause of `InvocationTargetException`:
 
 ```java
 try {
     method.invoke(receiver);
 } catch (java.lang.reflect.InvocationTargetException e) {
     Throwable fromTarget = e.getCause();
-    // Phân loại / xử lý lỗi do logic của chính phương thức đích ném.
+    // Classify / handle the error thrown by the target method's own logic.
 }
 ```
 
-Trường hợp này chứng minh một khác biệt quan trọng: **thất bại vì không được truy cập** xảy ra trước khi code đích chạy; **thất bại từ bản thân code đích** xảy ra sau khi cơ chế reflection đã gọi thành công phương thức.
+This case proves an important difference: **failures due to lack of access** occur before target code runs; **failures from the target code itself** occur after reflection has successfully invoked the method.
 
-## 7. Quy tắc Java language access vẫn có ý nghĩa
+## 7. Java Language Access Rules Still Matter
 
-JPMS không thay thế toàn bộ kiểm tra truy cập của ngôn ngữ Java. Ngay cả trong một module có `opens`, việc truy cập thông thường còn phụ thuộc vào:
+JPMS does not replace all Java language access checks. Even inside a module with `opens`, normal access still depends on:
 
-- `public`: kiểu/thành viên công khai, nhưng với named modules còn cần package và module cho phép.
-- `protected`: quyền truy cập phụ thuộc vào package, quan hệ lớp con và ngữ cảnh receiver.
-- **Package-private** (không ghi modifier): chủ yếu dành cho mã trong cùng runtime package theo quy tắc ngôn ngữ/runtime.
-- `private`: giới hạn trong phạm vi khai báo và quy tắc truy cập của Java (bao gồm nestmates), trừ khi reflection được phép bỏ qua kiểm tra thông thường.
+- `public`: public type/member, though with named modules the package and module must also permit it.
+- `protected`: access depends on package, subclass relationship, and receiver context.
+- **Package-private** (no explicit modifier): primarily for code in the same runtime package under language/runtime rules.
+- `private`: restricted to the declaring scope and Java access rules (including nestmates), unless reflection is permitted to suppress normal checks.
 
-Trong Java hiện đại, **nestmates** có thể truy cập thành viên private của nhau theo quy tắc JVM. Vì vậy, nếu minh họa `IllegalAccessException`, đừng tùy tiện đặt caller trong một lớp lồng của chính lớp đích rồi cho rằng private chắc chắn không truy cập được. Ví dụ ở phần 3 dùng hai lớp top-level tách biệt để tránh nhầm lẫn.
+In modern Java, **nestmates** can access each other's private members under JVM rules. Therefore, when demonstrating `IllegalAccessException`, do not casually place the caller inside a nested class of the target class and assume `private` is guaranteed to be inaccessible. The example in Section 3 uses two separate top-level classes to avoid this confusion.
 
-Ngoài ra, `Method.invoke(...)` gọi một phương thức instance có thể override vẫn thực hiện virtual dispatch theo receiver. Việc lấy được `Method` của lớp cha không có nghĩa reflection bỏ qua kiểm tra truy cập hoặc bỏ qua triển khai override của lớp con. **Quyền truy cập** và **lựa chọn thân phương thức** là hai cơ chế riêng.
+Additionally, calling an overridable instance method via `Method.invoke(...)` still performs virtual dispatch based on the receiver. Obtaining a `Method` from a superclass does not mean reflection skips access checks or skips the subclass's override implementation. **Access permission** and **method body selection** are two distinct mechanisms.
 
-## 8. Thiết kế framework và ứng dụng theo nguyên tắc quyền tối thiểu
+## 8. Designing Frameworks and Applications with Least Privilege
 
-Một serializer, test framework, dependency injection container hoặc ORM thường cần đọc metadata để xác định ánh xạ. Cách triển khai phù hợp trên JDK hiện đại:
+A serializer, test framework, dependency injection container, or ORM often needs to read metadata to determine mappings. Recommended implementation practices on modern JDKs:
 
-1. **Khám phá trước, xác nhận quyền sau.** Dùng `getDeclared...` khi cần nhìn thấy thành viên không public; kiểm tra quyền bằng `canAccess(receiver)` hoặc thử `trySetAccessible()` với xử lý `false`.
-2. **Ưu tiên API công khai.** Public factory, constructor, accessor hoặc interface ổn định giúp giảm phụ thuộc vào chi tiết triển khai và `opens`.
-3. **Chỉ mở đúng package cho đúng framework.** Khi deep reflection thật sự là yêu cầu, cân nhắc `opens some.package to framework.module` thay vì mở mọi package một cách rộng rãi.
-4. **Không mặc định mọi JVM đều là classpath.** Tác vụ hoạt động trong unnamed module có thể thất bại sau khi chuyển thành named modules vì ranh giới truy cập khác nhau.
-5. **Phân loại lỗi theo nguyên nhân.** `NoSuchMethodException` là vấn đề metadata/chữ ký; `IllegalAccessException` là vấn đề quyền; `InvocationTargetException` chứa lỗi của mã đích.
-6. **Không sử dụng reflection để chỉnh sửa trường `final` như một kỹ thuật cấu hình thông thường.** Khả năng đọc hoặc bật cờ truy cập không đồng nghĩa được bảo đảm có thể sửa mọi `final field`; các JDK hiện đại tiếp tục hạn chế và kiểm soát việc thay đổi trạng thái bất biến.
-7. **Không phụ thuộc API nội bộ của JDK.** Các package không công khai hoặc không mở trong JDK không phải giao diện ổn định để truy cập sâu.
+1. **Discover first, confirm access second.** Use `getDeclared...` when non-public members must be inspected; check access with `canAccess(receiver)` or try `trySetAccessible()` while handling `false`.
+2. **Prefer public APIs.** Public factories, constructors, accessors, or stable interfaces reduce dependence on implementation details and `opens`.
+3. **Open only the necessary packages to the right frameworks.** When deep reflection is genuinely required, consider `opens some.package to framework.module` instead of opening every package broadly.
+4. **Do not assume every JVM runs on the classpath.** Code that works in the unnamed module can fail once modularized into named modules due to different access boundaries.
+5. **Classify errors by cause.** `NoSuchMethodException` is a metadata/signature issue; `IllegalAccessException` is an access issue; `InvocationTargetException` contains an error from target code.
+6. **Do not use reflection to mutate `final` fields as a routine configuration technique.** Being able to read or set the accessible flag does not guarantee every `final field` can be modified; modern JDKs continue to restrict and control mutating immutable state.
+7. **Do not depend on internal JDK APIs.** Non-public or unopened packages in the JDK are not stable interfaces for deep access.
 
-Khi dùng `MethodHandles.Lookup`, tư duy về quyền truy cập vẫn cần được duy trì: quá trình tìm method handle cũng được kiểm tra quyền của lookup context; `privateLookupIn(...)` có yêu cầu truy cập/module tương ứng. Không nên chuyển API từ reflection sang method handles rồi giả định các giới hạn module tự biến mất.
+When using `MethodHandles.Lookup`, the same mindset about access control still applies: looking up a method handle is also checked against the lookup context's permissions; `privateLookupIn(...)` has corresponding access and module requirements. Do not switch from reflection to method handles assuming module restrictions automatically vanish.
 
-## 9. Kiểm chứng trên JDK hiện đang sử dụng
+## 9. Verifying on Your Current JDK
 
-Để phân biệt rõ hợp đồng API với giả định theo môi trường, có thể thiết kế ma trận thử nghiệm sau:
+To distinguish API contracts from environment assumptions, you can build the following test matrix:
 
-| Tình huống kiểm tra | Kết quả mong đợi |
+| Test Scenario | Expected Result |
 |---|---|
-| Tìm `private` method bằng `getDeclaredMethod` | Lấy được metadata nếu khai báo tồn tại |
-| Tìm cùng method bằng `getMethod` | `NoSuchMethodException` vì không phải public method |
-| Gọi `private` method từ top-level caller không có quyền và chưa bật cờ | `IllegalAccessException` |
-| Trên classpath, gọi `trySetAccessible` với private member ứng dụng | Thành công trong cấu hình thông thường của ví dụ |
-| Từ named module khác, package chỉ `exports` | Public API hoạt động; bật quyền cho private member bị từ chối nếu không có điều kiện mở khác |
-| Từ named module khác, package `opens` tới caller | Có thể bật quyền deep reflection phù hợp |
-| Gọi method đích chủ động ném ngoại lệ | Nhận `InvocationTargetException` và xem `getCause()` |
-| Truyền receiver sai kiểu cho instance method | `IllegalArgumentException` |
+| Look up a `private` method using `getDeclaredMethod` | Obtains metadata if the declaration exists |
+| Look up the same method using `getMethod` | `NoSuchMethodException` because it is not a public method |
+| Invoke a `private` method from a top-level caller without access or enabled flag | `IllegalAccessException` |
+| On classpath, call `trySetAccessible` on an application's private member | Succeeds in the example's standard configuration |
+| From another named module, package only `exports` | Public API works; enabling access to private members is denied unless otherwise opened |
+| From another named module, package `opens` to caller | Can enable deep reflection appropriately |
+| Invoke a target method that intentionally throws an exception | Receives `InvocationTargetException` and inspect `getCause()` |
+| Pass an incompatible receiver type to an instance method | `IllegalArgumentException` |
 
-Nên chạy thử cả trên classpath và module path khi ứng dụng thực sự hỗ trợ hai cách đóng gói, tránh rút kết luận từ một chế độ duy nhất. Khi kiểm tra module, hãy ghi rõ **module của caller**, **module của class đích**, package có `exports` hay `opens` và giá trị trả về của `trySetAccessible()`.
+Test on both classpath and module path when the application truly supports both packaging modes, rather than drawing conclusions from a single mode. When testing modules, explicitly record **caller module**, **target class module**, whether the package has `exports` or `opens`, and the return value of `trySetAccessible()`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `SomeClass.class.getDeclaredField("password")` có thể thành công, nhưng `field.get(object)` lại ném `IllegalAccessException`?
-2. `getDeclaredMethod(...)` và `getMethod(...)` khác nhau thế nào khi phương thức là `private`?
-3. Trong named modules, `exports` cho phép gì và vì sao vẫn chưa đủ để đọc một trường `private` từ module khác?
-4. Khi nào nên dùng `trySetAccessible()` và cần xử lý kết quả `false` như thế nào?
-5. Phân biệt ba lỗi `NoSuchMethodException`, `IllegalAccessException` và `InvocationTargetException` theo thời điểm xảy ra.
-6. Một public method thuộc package không được export có nhất thiết gọi được qua `Method.invoke(...)` từ module bên ngoài hay không?
+1. Why can `SomeClass.class.getDeclaredField("password")` succeed, yet `field.get(object)` still throw `IllegalAccessException`?
+2. How do `getDeclaredMethod(...)` and `getMethod(...)` differ when the method is `private`?
+3. In named modules, what does `exports` permit and why is it still insufficient to read a `private` field from another module?
+4. When should `trySetAccessible()` be used, and how should a `false` result be handled?
+5. Distinguish `NoSuchMethodException`, `IllegalAccessException`, and `InvocationTargetException` by when they occur.
+6. Is a public method in a non-exported package necessarily callable via `Method.invoke(...)` from an external module?
 
-**Ghi nhớ:** Có được `Method`, `Field` hoặc `Constructor` chỉ xác nhận rằng mã đã khám phá được metadata. Quyền gọi/đọc/ghi được đánh giá theo quy tắc truy cập Java, trạng thái access override và ranh giới module trên JDK hiện tại. Xác định chính xác từng bước giúp thiết kế reflection an toàn, dễ gỡ lỗi và tương thích khi nâng JDK.
+**Remember:** Obtaining a `Method`, `Field`, or `Constructor` only confirms that the code discovered metadata. Permission to invoke/read/write is evaluated according to Java access rules, access-override state, and module boundaries on the current JDK. Identifying each step accurately helps design reflection that is safe, easy to debug, and compatible across JDK upgrades.

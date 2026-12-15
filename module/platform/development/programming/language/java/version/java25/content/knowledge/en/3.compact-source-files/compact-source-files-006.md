@@ -1,72 +1,72 @@
-# Chạy trực tiếp tệp nguồn và truyền đối số từ dòng lệnh
+# Running Source Files Directly and Passing Command-Line Arguments
 
-> **Chương:** Tệp nguồn gọn  
-> **Module:** `JAVA_VERSION_JAVA25` — học những khả năng của Java 25 còn hữu ích cho phát triển hiện đại, đặc biệt chương trình nguồn gọn, module import, flexible constructors, `ScopedValue` và các công cụ JDK.  
-> **Chủ đề:** Dùng `java File.java` để chạy chương trình ngay từ mã nguồn và nhận các tham số sau tên tệp qua `main(String[] args)`.  
-> **Phạm vi cập nhật:** Nội dung theo Java SE 25 và tài liệu launcher chính thức; chỉ sử dụng cú pháp **đã chính thức (final)**, không dùng dạng preview cũ. Ngày tham chiếu: **27/11/2026**.
+> **Chapter:** Compact Source Files  
+> **Module:** `JAVA_VERSION_JAVA25` — learning Java 25 capabilities that remain useful for modern development, especially compact source files, module imports, flexible constructors, `ScopedValue`, and JDK tools.  
+> **Topic:** Using `java File.java` to run a program directly from source code and receive arguments after the filename via `main(String[] args)`.  
+> **Update scope:** Content follows Java SE 25 and official launcher documentation; uses only **finalized (official)** syntax, not older preview forms. Reference date: **27/11/2026**.
 
-Khi cần viết chương trình kiểm tra dữ liệu, chạy một phép tính nhỏ hay thử một ý tưởng Java, bạn có thể tạo tệp `.java` rồi chạy trực tiếp mà **không cần thực hiện riêng lệnh `javac`**. Java launcher sẽ xử lý việc biên dịch và khởi chạy. Với Java 25, cú pháp **compact source files and instance main methods** của JEP 512 đã final, giúp nội dung file ngắn gọn hơn.
+When you need to write a quick data-checking program, run a small calculation, or test a Java idea, you can create a `.java` file and run it directly **without running a separate `javac` command**. The Java launcher handles compilation and execution. In Java 25, JEP 512's **compact source files and instance main methods** syntax is final, keeping file contents concise.
 
-Ví dụ chỉ cần một tệp `Greet.java`:
+For example, just one file `Greet.java`:
 
 ```java
 void main(String[] args) {
     String name = args.length > 0 ? args[0] : "Java";
-    IO.println("Xin chào, " + name + "!");
+    IO.println("Hello, " + name + "!");
 }
 ```
 
-Mở terminal tại thư mục chứa file, chạy:
+Open a terminal in the file's directory and run:
 
 ```bash
 java Greet.java "Lan Anh"
 ```
 
-Kết quả:
+Output:
 
 ```text
-Xin chào, Lan Anh!
+Hello, Lan Anh!
 ```
 
-Ở đây `"Lan Anh"` là **một đối số** vì shell giữ phần có khoảng trắng trong dấu nháy thành một argument. Java nhận nó tại `args[0]`. Ví dụ cũng chạy được khi không truyền đối số: `java Greet.java` sẽ in `Xin chào, Java!`.
+Here `"Lan Anh"` is **a single argument** because the shell keeps the quoted string with spaces as one argument. Java receives it at `args[0]`. The example also runs with no arguments: `java Greet.java` prints `Hello, Java!`.
 
-## 1. Hai cơ chế liên quan nhưng không giống nhau
+## 1. Two related but distinct mechanisms
 
-Có hai công nghệ gặp nhau trong lệnh `java Greet.java`:
+Two technologies meet in the command `java Greet.java`:
 
-| Cơ chế | Giải quyết việc gì? | Trạng thái trong JDK 25 |
+| Mechanism | What does it solve? | Status in JDK 25 |
 |---|---|---|
-| **Source-file mode của `java`** | Đọc một source-file program, biên dịch trước khi thực thi, tự tìm entry-point `main`, truyền các đối số ứng dụng | Khả năng launcher chính thức, đã có từ những JDK trước và **vẫn đang áp dụng** |
-| **Compact source files + instance `main`, JEP 512** | Cho phép khai báo method/field mà không phải bao quanh bằng `class`; `main` không bắt buộc `public static`, có thể nhận hoặc không nhận `String[] args` | **Final từ Java 25**; không cần `--enable-preview` |
+| **`java` source-file mode** | Reads a source-file program, compiles before execution, locates entry point `main`, passes application arguments | Official launcher capability available since earlier JDKs and **still applicable** |
+| **Compact source files + instance `main`, JEP 512** | Allows declaring methods/fields without an enclosing `class`; `main` need not be `public static` and may or may not take `String[] args` | **Final as of Java 25**; no `--enable-preview` needed |
 
-Vì vậy đừng nói rằng “Java 25 mới cho phép `java File.java`”. Điều Java 25 hoàn tất là **cú pháp nguồn gọn và protocol gọi `main` mở rộng**. Tệp Java có `public class App` và `public static void main(String[] args)` cũng vẫn có thể chạy bằng source-file mode, không cần đổi toàn bộ project sang compact source files.
+Therefore, do not say "Java 25 just introduced `java File.java`." What Java 25 finalized is **compact source syntax and the expanded `main` invocation protocol**. A Java file with `public class App` and `public static void main(String[] args)` can also run via source-file mode without converting the whole project to compact source files.
 
-Hình dung:
+Visualization:
 
 ```mermaid
 flowchart TD
     A[Terminal: java Greet.java Lan] --> B[Java launcher: source-file mode]
-    B --> C[Compiler biên dịch mã nguồn]
-    C --> D{Có launchable main?}
-    D -- Không --> E[Báo lỗi và thoát khác 0]
-    D -- Có --> F[Gọi main với args phù hợp]
-    F --> G[In kết quả ra terminal]
+    B --> C[Compiler compiles source code]
+    C --> D{Has launchable main?}
+    D -- No --> E[Report error and exit non-zero]
+    D -- Yes --> F[Invoke main with appropriate args]
+    F --> G[Print output to terminal]
 ```
 
-Launcher biên dịch chương trình nguồn vào **bộ nhớ phục vụ lần chạy này**. Bạn không phải quản lý file `.class` sinh ra bởi bước chạy trực tiếp. Điều này **không có nghĩa bỏ qua compilation**: file chứa lỗi cú pháp vẫn thất bại trước khi chạy.
+The launcher compiles the source program into **memory for this run**. You do not manage `.class` files produced by direct execution. This **does not mean skipping compilation**: a file with syntax errors still fails before running.
 
-## 2. Chuẩn bị đúng JDK 25
+## 2. Preparing the right JDK 25
 
-Trước khi làm bài, kiểm tra phiên bản của `java` và `javac` đang nằm trên `PATH`:
+Before starting the exercises, check the `java` and `javac` versions on your `PATH`:
 
 ```bash
 java -version
 javac -version
 ```
 
-Kết quả cần cho thấy JDK 25; nếu là JDK cũ (chẳng hạn 21 hoặc 24), không dùng nó để xác minh các ví dụ final của JEP 512. Dùng đúng runtime trong terminal, IDE, CI runner và môi trường container, vì các nơi có thể trỏ đến JDK khác nhau.
+The output should indicate JDK 25; if it is an older JDK (such as 21 or 24), do not use it to verify JEP 512's finalized examples. Ensure the right runtime is used across your terminal, IDE, CI runner, and containers, as each environment may point to a different JDK.
 
-Một thư mục bài tập tối thiểu:
+A minimal lab directory:
 
 ```text
 java25-cli-lab/
@@ -75,27 +75,27 @@ java25-cli-lab/
     Invoice.java
 ```
 
-Các file là **ba ví dụ độc lập** ở các phần sau, không yêu cầu một file phải import file kia. Bạn có thể tạo từng file theo thứ tự và thực thi ngay tại thư mục chứa file đó.
+These files are **three standalone examples** from the following sections; none needs to import another. You can create each file in order and execute it directly from its directory.
 
-### Chạy source file và chạy class đã biên dịch
+### Running a source file vs. running a compiled class
 
-| Nhu cầu | Lệnh | Hành vi |
+| Need | Command | Behavior |
 |---|---|---|
-| Chạy trực tiếp từ mã nguồn | `java Greet.java` | Compile và chạy trong một thao tác launcher |
-| Chạy và truyền hai đối số | `java Greet.java Alice Bob` | `args[0]="Alice"`, `args[1]="Bob"` nếu chương trình sử dụng chúng |
-| Khóa phiên bản ngôn ngữ khi chạy source | `java --source 25 Greet.java Alice` | Biên dịch source trong phạm vi release 25 |
-| Biên dịch tường minh | `javac --release 25 Greet.java` | Tạo output class để dùng ở bước chạy kế tiếp |
-| Chạy class đã biên dịch | `java Greet` | Dùng class trên classpath, **không** thêm `.java` |
+| Run directly from source | `java Greet.java` | Compiles and runs in a single launcher step |
+| Run with two arguments | `java Greet.java Alice Bob` | `args[0]="Alice"`, `args[1]="Bob"` if used by the program |
+| Lock language version when running source | `java --source 25 Greet.java Alice` | Compiles source under release 25 rules |
+| Compile explicitly | `javac --release 25 Greet.java` | Generates class output for a subsequent run step |
+| Run compiled class | `java Greet` | Uses class on classpath, **without** `.java` |
 
-Các lệnh ở hai dòng cuối là **hai lần thực thi riêng** (có thể ghi trên hai dòng terminal), để so với cách chạy trực tiếp. `javac` và `java` là hai công cụ khác nhau. Với class được sinh từ compact source file, tài liệu Java 25 cho phép biên dịch bằng `javac Greet.java` rồi chạy `java Greet`; tên class được compiler chọn là một chi tiết triển khai, không nên dùng nó làm API giữa các component của ứng dụng lớn.
+The commands on the last two rows are **two separate executions** (entered on separate terminal lines), shown for contrast against direct execution. `javac` and `java` are two different tools. For classes generated from compact source files, Java 25 documentation permits compiling with `javac Greet.java` and running `java Greet`; the class name chosen by the compiler is an implementation detail and should not be used as an API across components of a large application.
 
-**Quan trọng:** `--source 25` điều chỉnh release source và API khả dụng khi launcher biên dịch; nó **không** tự cài JDK 25 hoặc cho phép JDK thấp hơn hiểu cú pháp Java 25. Compact source files đã final nên **không cần** `--enable-preview`.
+**Important:** `--source 25` sets the source release and available APIs when the launcher compiles; it **does not** install JDK 25 or enable an older JDK to understand Java 25 syntax. Compact source files are final, so `--enable-preview` is **not needed**.
 
-## 3. Hai kiểu `main`: có và không có tham số
+## 3. Two forms of `main`: with and without parameters
 
-Trong compact source file Java 25, cả hai dạng dưới đây đều hợp lệ:
+In a Java 25 compact source file, both forms below are valid:
 
-### 3.1. `void main()`: chương trình không cần đọc arguments
+### 3.1. `void main()`: program does not read arguments
 
 `Hello.java`:
 
@@ -105,32 +105,32 @@ void main() {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 java Hello.java
 ```
 
-Điều này thích hợp cho chương trình bắt đầu học Java, chạy self-check cố định, hoặc demo không cần tham số từ terminal.
+This suits beginners learning Java, fixed self-checks, or demos that need no terminal parameters.
 
-**Giới hạn:** bản thân `main()` không có `String[] args`. Nếu công việc cần đọc đối số, hãy chuyển thành `main(String[] args)` thay vì cho rằng launcher tự tạo biến `args` bên trong method không tham số. Các token nằm sau tên source file không tự trở thành biến toàn cục.
+**Limitation:** `main()` itself has no `String[] args`. If the task requires reading arguments, switch to `main(String[] args)` rather than assuming the launcher creates an implicit `args` variable inside a parameterless method. Tokens after the source filename do not become global variables.
 
-### 3.2. `void main(String[] args)`: chương trình cần đọc arguments
+### 3.2. `void main(String[] args)`: program reads arguments
 
 `Who.java`:
 
 ```java
 void main(String[] args) {
     if (args.length == 0) {
-        IO.println("Chưa có tên; dùng: java Who.java <ten>");
+        IO.println("No name provided; usage: java Who.java <name>");
         return;
     }
 
-    IO.println("Xin chào, " + args[0]);
+    IO.println("Hello, " + args[0]);
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 java Who.java Mai
@@ -138,11 +138,11 @@ java Who.java "Mai Anh"
 java Who.java
 ```
 
-Lần đầu in `Xin chào, Mai`; lần hai in `Xin chào, Mai Anh`; lần ba hiển thị hướng dẫn thay vì ném `ArrayIndexOutOfBoundsException`.
+The first prints `Hello, Mai`; the second prints `Hello, Mai Anh`; the third displays usage instructions instead of throwing `ArrayIndexOutOfBoundsException`.
 
-**Quy tắc chọn entry-point trong Java 25:** nếu có một launchable `main(String[] args)`, launcher ưu tiên nó; nếu không, launcher tìm launchable `main()`. Một `main` có thể là **instance method**, không buộc `static` hay `public`, miễn thỏa quy tắc truy cập/signature. Nếu chọn instance method, launcher tạo instance lớp được khai báo ngầm rồi gọi method đó.
+**Entry-point selection rule in Java 25:** if a launchable `main(String[] args)` exists, the launcher prioritizes it; otherwise, the launcher looks for a launchable `main()`. A `main` method can be an **instance method**, without requiring `static` or `public`, provided it satisfies access/signature rules. When an instance method is selected, the launcher creates an instance of the implicitly declared class and invokes that method.
 
-Ví dụ đối chiếu:
+Comparison example:
 
 ```java
 void main() {
@@ -154,92 +154,92 @@ void main(String[] args) {
 }
 ```
 
-Lưu thành `ChooseMain.java` và chạy `java ChooseMain.java a b`. Kết quả là `args main: 2`, không phải lời gọi `main()`. Trong ứng dụng thực tế, hãy chỉ giữ **một entry-point rõ ràng** để người đọc không phải nhớ độ ưu tiên.
+Save as `ChooseMain.java` and run `java ChooseMain.java a b`. The output is `args main: 2`, not the `main()` call. In real applications, keep **a single clear entry point** so readers never have to recall precedence rules.
 
-### 3.3. Cú pháp `IO.println(...)` là của Java 25 final
+### 3.3. `IO.println(...)` is the finalized Java 25 syntax
 
-`IO` là lớp trong `java.lang`; trong Java 25 hãy gọi **`IO.println(...)`**, **`IO.print(...)`**, hoặc `System.out.println(...)`. **Không dùng** dạng `println("...")` không có qualifier từng xuất hiện trong tài liệu preview cũ: static methods của `IO` **không còn tự động được static-import** vào compact source file khi JEP 512 được final.
+`IO` is a class in `java.lang`; in Java 25 call **`IO.println(...)`**, **`IO.print(...)`**, or `System.out.println(...)`. **Do not use** unqualified `println("...")` calls seen in older preview docs: `IO`'s static methods **are no longer automatically static-imported** into compact source files now that JEP 512 is final.
 
-Ngoài ra, compact source files tự import các public type của package được `java.base` export, tương đương ý tưởng `import module java.base;`. Bạn có thể sử dụng `List`, `Map`, `Path` mà không cần nhiều import tường minh trong file gọn. Điều này **không** tạo thêm module dependency cho thư viện bên ngoài `java.base`, và không mở quyền truy cập những package không được export.
+In addition, compact source files auto-import public types of packages exported by `java.base`, matching the idea of `import module java.base;`. You can use `List`, `Map`, and `Path` without writing many explicit imports in a compact file. This **does not** add module dependencies for libraries outside `java.base`, nor does it expose unexported packages.
 
-## 4. Đường ranh giới trên command line: launcher options và program args
+## 4. Command-line boundary: launcher options vs. program args
 
-Đây là quy tắc quyết định hầu hết lỗi CLI:
+This rule resolves most CLI errors:
 
 ```text
 java [JVM/launcher options] <source-file.java> [application arguments]
      |                     |                  |
-     Java xử lý             tệp nguồn          main(String[] args) nhận
+     Processed by Java      source file        received by main(String[] args)
 ```
 
-Vị trí **trước** tên file là nơi đặt Java/VM options như `-D`, `-Xmx`, `--class-path` và `--source`. Mọi token **sau** tên source file được chuyển cho chương trình; launcher không tự biến chúng thành JVM options.
+Tokens **before** the filename are where Java/VM options go, such as `-D`, `-Xmx`, `--class-path`, and `--source`. Every token **after** the source filename is passed to the program; the launcher never turns them into JVM options.
 
-Tạo `ArgsAudit.java`:
+Create `ArgsAudit.java`:
 
 ```java
 void main(String[] args) {
     IO.println("app.mode (JVM property): "
             + System.getProperty("app.mode", "unset"));
 
-    IO.println("So doi so: " + args.length);
+    IO.println("Arg count: " + args.length);
     for (int i = 0; i < args.length; i++) {
         IO.println("args[" + i + "] = [" + args[i] + "]");
     }
 }
 ```
 
-Ví dụ đúng:
+Valid example:
 
 ```bash
 java -Dapp.mode=dev ArgsAudit.java --mode=fast "hello world"
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 app.mode (JVM property): dev
-So doi so: 2
+Arg count: 2
 args[0] = [--mode=fast]
 args[1] = [hello world]
 ```
 
-Thử đổi thứ tự:
+Now swap the order:
 
 ```bash
 java ArgsAudit.java -Dapp.mode=dev
 ```
 
-Kết quả:
+Output:
 
 ```text
 app.mode (JVM property): unset
-So doi so: 1
+Arg count: 1
 args[0] = [-Dapp.mode=dev]
 ```
 
-Ở lệnh thứ hai, `-Dapp.mode=dev` **chỉ là chuỗi đối số của ứng dụng**, không phải system property. Chính vị trí token đã đổi ý nghĩa.
+In the second command, `-Dapp.mode=dev` **is just an application argument string**, not a system property. Token position alone changes its meaning.
 
-| Lệnh | `main` nhận gì? | Ý nghĩa |
+| Command | What does `main` receive? | Meaning |
 |---|---|---|
-| `java ArgsAudit.java alpha beta` | `["alpha", "beta"]` | Hai đối số độc lập |
-| `java ArgsAudit.java "alpha beta"` | `["alpha beta"]` | Một đối số có khoảng trắng |
-| `java ArgsAudit.java --verbose` | `["--verbose"]` | Flag do **ứng dụng tự diễn giải** |
-| `java -Xmx256m ArgsAudit.java x` | `["x"]` | `-Xmx256m` là JVM option |
-| `java ArgsAudit.java -Xmx256m` | `["-Xmx256m"]` | Chuỗi `-Xmx256m` chỉ là input ứng dụng |
-| `java --source 25 ArgsAudit.java x` | `["x"]` | Chọn source version 25; không phải đối số ứng dụng |
-| `java -Dapp.mode=test ArgsAudit.java x` | `["x"]` | Set property cho JVM; trong code đọc bằng `System.getProperty` |
+| `java ArgsAudit.java alpha beta` | `["alpha", "beta"]` | Two separate arguments |
+| `java ArgsAudit.java "alpha beta"` | `["alpha beta"]` | One argument containing spaces |
+| `java ArgsAudit.java --verbose` | `["--verbose"]` | Flag **interpreted by the application itself** |
+| `java -Xmx256m ArgsAudit.java x` | `["x"]` | `-Xmx256m` is a JVM option |
+| `java ArgsAudit.java -Xmx256m` | `["-Xmx256m"]` | String `-Xmx256m` is just application input |
+| `java --source 25 ArgsAudit.java x` | `["x"]` | Selects source version 25; not an application argument |
+| `java -Dapp.mode=test ArgsAudit.java x` | `["x"]` | Sets JVM property; read in code via `System.getProperty` |
 
-`args[]` chứa **`String`**, không tự phân tích số, boolean, key=value hay ngày tháng. Một token `--verbose` không làm gì trừ khi code của bạn đọc và xử lý nó. Tương tự, `--` phía sau tên tệp không tự tạo bộ parser GNU-style: nó vẫn là token ứng dụng nếu bạn không tự định nghĩa quy tắc đó.
+`args[]` contains **`String`** values; it does not automatically parse numbers, booleans, key=value pairs, or dates. A `--verbose` token does nothing unless your code reads and handles it. Likewise, `--` after the filename does not create a GNU-style parser: it remains an application token unless you implement that convention.
 
-## 5. Dấu nháy, khoảng trắng và thứ tự arguments
+## 5. Quotes, spaces, and argument ordering
 
-Việc chia chuỗi lệnh thành token do **shell** thực hiện trước khi Java nhận `args`. Java nhận **mảng chuỗi đã được phân tách**, không nhận nguyên dòng người dùng gõ.
+Splitting a command line into tokens is done by the **shell** before Java receives `args`. Java receives an **already-split string array**, not the raw command line typed by the user.
 
 ```bash
 java ArgsAudit.java "Nguyen Van A" 2026 --debug
 ```
 
-Trong code:
+In code:
 
 ```text
 args.length = 3
@@ -248,27 +248,27 @@ args[1] = 2026
 args[2] = --debug
 ```
 
-Lưu ý thực hành:
+Practical notes:
 
-- Dùng dấu nháy quanh **giá trị có khoảng trắng**, chẳng hạn `"Du lieu mau"` hoặc đường dẫn `"C:\Users\Public\My Data\input.csv"` trên Windows.
-- Với tham số Unicode, hãy lưu file mã nguồn UTF-8 và bảo đảm terminal/font hiển thị được tiếng Việt; ký tự trên terminal không phản ánh một lỗi `args` nếu code point vẫn đúng.
-- Trong PowerShell, Bash và CMD, quy tắc escape/expansion không hoàn toàn giống nhau; khi truyền dấu nháy literal, dấu `$` hoặc ký tự đặc biệt, dùng cú pháp **của đúng shell** và kiểm tra bằng chương trình `ArgsAudit`.
-- Đừng ghép các tham số từ user input thành một chuỗi lệnh rồi chạy qua shell nếu không cần thiết: rủi ro injection và sai quoting lớn hơn. Trong ứng dụng tự gọi chương trình khác, ưu tiên `ProcessBuilder` với danh sách token.
-- Đối số là dữ liệu **không đáng tin cậy**. Kiểm tra độ dài, kiểu dữ liệu, phạm vi, đường dẫn, quyền truy cập và format trước khi sử dụng.
+- Quote **values containing spaces**, such as `"Sample data"` or paths like `"C:\Users\Public\My Data\input.csv"` on Windows.
+- For Unicode arguments, save source files as UTF-8 and ensure your terminal/font supports those characters; garbled terminal display does not mean `args` failed if the code points are intact.
+- In PowerShell, Bash, and CMD, escaping and expansion rules differ; when passing literal quotes, `$`, or special characters, use the **specific shell's** syntax and verify with `ArgsAudit`.
+- Do not concatenate user-input parameters into a single shell command string unless necessary: injection and quoting bugs are far more likely. When invoking external programs from Java, prefer `ProcessBuilder` with an argument list.
+- Arguments are **untrusted data**. Validate length, types, ranges, paths, permissions, and formats before use.
 
-Nếu tên file nguồn cũng chứa khoảng trắng, nhớ đặt cả **đường dẫn file** trong dấu nháy:
+If the source filename itself contains spaces, remember to quote the **file path** as well:
 
 ```bash
 java "examples/quick scripts/ArgsAudit.java" "hello world"
 ```
 
-Điều kiện: file thật sự nằm tại đường dẫn đó tính từ **working directory hiện tại**. Cú pháp dùng `/` trong ví dụ mang tính đa nền tảng; trên Windows cũng có thể dùng `.\examples\quick scripts\ArgsAudit.java` với dấu nháy phù hợp.
+Condition: the file must actually exist at that path relative to the **current working directory**. The `/` separator in the example is cross-platform; on Windows you can also use `.\examples\quick scripts\ArgsAudit.java` with appropriate quotes.
 
-## 6. Thực hành hoàn chỉnh: chương trình tính tiền từ arguments
+## 6. Complete practice: billing program from arguments
 
-Bài toán: người dùng nhập đơn giá và số lượng trên terminal, chương trình tính tổng tiền **không bị tràn âm thầm**. Có thể chọn đơn vị hiển thị `VND` hoặc `USD`; ví dụ **không thực hiện chuyển đổi tiền tệ**.
+Problem: the user passes unit price and quantity in the terminal, and the program computes the total **without silent overflow**. A display currency `VND` or `USD` may be chosen; the example **performs no currency conversion**.
 
-Tạo `Invoice.java`:
+Create `Invoice.java`:
 
 ```java
 void main(String[] args) {
@@ -284,22 +284,22 @@ void main(String[] args) {
 
         if (unitPrice < 0 || quantity <= 0) {
             throw new IllegalArgumentException(
-                    "Don gia phai >= 0 va so luong phai > 0");
+                    "Unit price must be >= 0 and quantity must be > 0");
         }
 
         if (!currency.equals("VND") && !currency.equals("USD")) {
             throw new IllegalArgumentException(
-                    "Don vi chi chap nhan VND hoac USD");
+                    "Currency accepts only VND or USD");
         }
 
         long total = Math.multiplyExact(unitPrice, (long) quantity);
 
-        IO.println("Don gia : " + unitPrice + " " + currency);
-        IO.println("So luong: " + quantity);
-        IO.println("Tong    : " + total + " " + currency);
+        IO.println("Unit price: " + unitPrice + " " + currency);
+        IO.println("Quantity  : " + quantity);
+        IO.println("Total     : " + total + " " + currency);
 
     } catch (IllegalArgumentException | ArithmeticException ex) {
-        System.err.println("Loi: " + ex.getMessage());
+        System.err.println("Error: " + ex.getMessage());
         usage();
         System.exit(2);
     }
@@ -307,20 +307,20 @@ void main(String[] args) {
 
 void usage() {
     System.err.println(
-        "Cach dung: java Invoice.java <don-gia> <so-luong> [VND|USD]");
+        "Usage: java Invoice.java <unit-price> <quantity> [VND|USD]");
 }
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-1. `args.length` phải là 2 hoặc 3; không lập tức truy cập `args[0]` nếu mảng trống.
-2. `Long.parseLong` và `Integer.parseInt` chuyển `String` sang số; input không hợp lệ sẽ gây `NumberFormatException` (một dạng `IllegalArgumentException`).
-3. Chỉ chấp nhận số lượng dương; không đơn giản coi mọi chuỗi nhận được là số hợp lệ.
-4. `Math.multiplyExact` ném `ArithmeticException` khi phép nhân `long` vượt giới hạn, thay vì cho ra số sai do overflow.
-5. `System.err` dùng cho hướng dẫn/lỗi; `IO.println` in kết quả ra đầu ra chuẩn. `System.exit(2)` là mã lỗi dành cho CLI; chương trình thành công thoát bình thường với mã 0.
-6. `currency` chỉ là **nhãn đơn vị**. Chương trình không tự đổi tỷ giá. Nếu bài toán cần tiền thật, phải cân nhắc `BigDecimal`, quy tắc làm tròn và quy chuẩn miền nghiệp vụ thay vì dùng `long` tùy tiện.
+1. `args.length` must be 2 or 3; never access `args[0]` immediately on a potentially empty array.
+2. `Long.parseLong` and `Integer.parseInt` convert `String` to numbers; invalid input throws `NumberFormatException` (a subclass of `IllegalArgumentException`).
+3. Only positive quantities are accepted; do not treat any parsable integer as valid.
+4. `Math.multiplyExact` throws `ArithmeticException` when `long` multiplication overflows, instead of silently producing a wrong wrapped value.
+5. `System.err` is used for usage/errors; `IO.println` prints results to standard output. `System.exit(2)` is a CLI error code; successful runs exit normally with code 0.
+6. `currency` is only a **unit label**. The program does not convert exchange rates. For real money calculations, consider `BigDecimal`, rounding rules, and domain standards instead of arbitrary `long` math.
 
-Chạy các trường hợp sau:
+Run the following cases:
 
 ```bash
 java Invoice.java 25000 3
@@ -330,235 +330,235 @@ java Invoice.java abc 2
 java Invoice.java
 ```
 
-Kỳ vọng:
+Expected results:
 
-| Lệnh | Kết quả |
+| Command | Result |
 |---|---|
-| `java Invoice.java 25000 3` | `Tong : 75000 VND` (phần hiển thị có khoảng căn lề) |
-| `java Invoice.java 15 4 USD` | `Tong : 60 USD` |
-| `java Invoice.java 25000 0` | Thông báo số lượng không hợp lệ, exit code 2 |
-| `java Invoice.java abc 2` | Lỗi parse số và hướng dẫn, exit code 2 |
-| `java Invoice.java` | Hướng dẫn cách dùng, exit code 2 |
+| `java Invoice.java 25000 3` | `Total     : 75000 VND` (display includes alignment spaces) |
+| `java Invoice.java 15 4 USD` | `Total     : 60 USD` |
+| `java Invoice.java 25000 0` | Invalid quantity message, exit code 2 |
+| `java Invoice.java abc 2` | Number parsing error and usage, exit code 2 |
+| `java Invoice.java` | Usage instructions, exit code 2 |
 
-Trong Bash kiểm tra mã thoát của lệnh vừa chạy bằng `echo $?`; trong PowerShell xem `$LASTEXITCODE`. Không kiểm tra mã thoát của một lệnh **khác** đã chạy xen giữa vì khi đó kết quả không còn thuộc phép thử `Invoice.java`.
+In Bash check the exit code of the last command with `echo $?`; in PowerShell check `$LASTEXITCODE`. Do not inspect the exit code after running an **unrelated** command in between, as it will no longer reflect `Invoice.java`.
 
-### 6.1. Trường hợp overflow
+### 6.1. Overflow case
 
 ```bash
 java Invoice.java 9223372036854775807 2
 ```
 
-`9223372036854775807` là `Long.MAX_VALUE`. Nhân với 2 vượt giới hạn `long`, vì vậy `Math.multiplyExact` ném `ArithmeticException` và chương trình trả lỗi. Bài tập này thể hiện một kỹ năng CLI rất thực tế: **kiểm tra input và fail có kiểm soát** thay vì tiếp tục với dữ liệu sai.
+`9223372036854775807` is `Long.MAX_VALUE`. Multiplying by 2 exceeds `long` bounds, so `Math.multiplyExact` throws `ArithmeticException` and the program reports an error. This exercise demonstrates a practical CLI skill: **validating input and failing controllably** instead of continuing with corrupted values.
 
-### 6.2. Tách lỗi người dùng khỏi lỗi hệ thống
+### 6.2. Separating user errors from system errors
 
-Trong tool dùng lâu dài, nên tách mã thoát: ví dụ mã 2 cho cách gọi/input không hợp lệ; mã 1 cho lỗi thực thi/hạ tầng. Đây là **quy ước do công cụ lựa chọn**, không phải Java bắt buộc. Tránh bắt `Throwable` rồi luôn thoát 0 khiến automation/CI tưởng tác vụ thành công.
+In long-lived tools, separate exit codes: for instance, code 2 for invalid invocation/input; code 1 for execution/infrastructure errors. This is a **convention chosen by the tool**, not mandated by Java. Avoid catching `Throwable` and exiting 0, which tricks automation/CI into thinking a failed job succeeded.
 
-## 7. Chạy trên Windows, macOS và Linux
+## 7. Running on Windows, macOS, and Linux
 
-Cú pháp cơ bản giống nhau vì `java` là launcher của JDK:
+The core syntax is the same because `java` is the JDK launcher:
 
-| Môi trường | Lệnh mẫu | Điểm cần chú ý |
+| Environment | Sample command | Key detail |
 |---|---|---|
-| Windows PowerShell | `java .\Invoice.java 25000 3` | Dấu `.\` chỉ file tương đối trong thư mục hiện tại |
-| Windows CMD | `java Invoice.java 25000 3` | Cần JDK trên `PATH` |
-| Bash trên macOS/Linux | `java ./Invoice.java 25000 3` | `./` trỏ file tại thư mục hiện tại |
-| Mọi môi trường | `java --source 25 Invoice.java 25000 3` | Tường minh release của mã nguồn; cần runtime hiểu Java 25 |
+| Windows PowerShell | `java .\Invoice.java 25000 3` | `.\` specifies a relative file in the current directory |
+| Windows CMD | `java Invoice.java 25000 3` | Requires JDK on `PATH` |
+| Bash on macOS/Linux | `java ./Invoice.java 25000 3` | `./` points to a file in the current directory |
+| Any environment | `java --source 25 Invoice.java 25000 3` | Explicitly specifies source release; requires a runtime supporting Java 25 |
 
-**Không yêu cầu lệnh `chmod +x` chỉ để chạy `java Invoice.java ...`**. Bạn đang gọi `java`, không chạy tệp Java như executable của OS. Với shell script/shebang, có những quy tắc riêng về OS và launcher; chúng là chủ đề khác, không phải điều kiện cần của compact source files.
+**You do not need `chmod +x` just to run `java Invoice.java ...`**. You are invoking `java`, not executing the Java file directly as an OS binary. Shell scripts and shebangs have separate OS and launcher rules; they are a different topic and not a requirement for compact source files.
 
-Nếu chạy lệnh ở sai thư mục, nhận lỗi không tìm thấy file. Sử dụng đường dẫn tương đối hoặc tuyệt đối của file, kiểm tra working directory:
+If you run the command from the wrong directory, you will get a file-not-found error. Use a relative or absolute path to the file and check your working directory:
 
 ```bash
 pwd
 ```
 
-Trong PowerShell có thể dùng `Get-Location`. Đừng giả định Java tự chuyển working directory về thư mục chứa source. Khi chương trình dùng `Path.of("data.txt")`, đường dẫn tương đối thường được tính từ **working directory của tiến trình**, không phải vị trí source file.
+In PowerShell you can use `Get-Location`. Do not assume Java automatically changes the working directory to the source file's folder. When a program uses `Path.of("data.txt")`, relative paths are normally resolved against the **process working directory**, not the source file's location.
 
-## 8. Source-file mode nâng cao: `--source`, classpath và nhiều tệp
+## 8. Advanced source-file mode: `--source`, classpath, and multiple files
 
-### 8.1. `--source 25` dùng khi nào?
+### 8.1. When to use `--source 25`?
 
-Đối với file `.java` chạy bằng JDK 25, thông thường chỉ cần:
+For `.java` files run on JDK 25, usually you only need:
 
 ```bash
 java Invoice.java 25000 3
 ```
 
-Có thể ghi rõ phiên bản cú pháp/API:
+You can explicitly specify the syntax/API version:
 
 ```bash
 java --source 25 Invoice.java 25000 3
 ```
 
-Với file **không có đuôi `.java`**, launcher chỉ nhận diện source-file mode nếu có `--source`. Chẳng hạn file văn bản đặt tên `quickcheck` chứa:
+For files **without a `.java` extension**, the launcher recognizes source-file mode only if `--source` is supplied. For instance, a text file named `quickcheck` containing:
 
 ```java
 void main(String[] args) {
-    IO.println("So doi so: " + args.length);
+    IO.println("Arg count: " + args.length);
 }
 ```
 
-thì chạy:
+is run as:
 
 ```bash
 java --source 25 quickcheck abc def
 ```
 
-Không dùng `java quickcheck abc def` khi `quickcheck` là source file không có đuôi `.java`: launcher có thể hiểu `quickcheck` là tên class cần chạy.
+Do not run `java quickcheck abc def` when `quickcheck` is a source file lacking `.java`: the launcher may interpret `quickcheck` as a class name to run.
 
-Trong source-file mode, `--source 25` được dùng như chỉ định release cho phần biên dịch trong launcher, giới hạn ngôn ngữ/API về release này. Nó không biến mã preview JDK 25 thành final và không giúp chạy source trên JDK thấp hơn 25.
+In source-file mode, `--source 25` specifies the release for the launcher's compilation step, constraining language/APIs to that release. It does not turn JDK 25 preview features into final ones, nor does it let a JDK below 25 run Java 25 source.
 
-### 8.2. Dependency bên ngoài JDK
+### 8.2. Dependencies outside the JDK
 
-Nếu code có phụ thuộc JAR đã được chuẩn bị, có thể truyền classpath **trước** source file:
+If the code depends on a prepared JAR, pass the classpath **before** the source file:
 
 ```bash
 java --class-path "lib/example.jar" Program.java arg1
 ```
 
-`Program.java` phải thật sự import/dùng API tồn tại trong JAR; `example.jar` là đường dẫn minh họa. Classpath sau tên source file không được hiểu là launcher option. Với Java Platform Module System, cần cấu hình `--module-path`/`--add-modules` phù hợp từng thư viện.
+`Program.java` must actually import/use APIs present in the JAR; `example.jar` is an illustrative path. A classpath flag placed after the source filename is not recognized as a launcher option. With the Java Platform Module System, configure `--module-path`/`--add-modules` as needed for each library.
 
-Đối với dự án lớn có nhiều JAR, annotation processors, dependency locking, tests, packaging và release, **dùng Maven/Gradle với toolchain** rõ ràng thường dễ bảo trì hơn lệnh chạy source tạm thời. Source-file mode tự động biên dịch mà không chạy annotation processors như `javac` trong build được thiết lập để làm việc đó; cần đặc biệt chú ý khi thử Lombok hoặc code generation.
+For larger projects with multiple JARs, annotation processors, dependency locking, tests, packaging, and releases, **using Maven/Gradle with an explicit toolchain** is usually far more maintainable than ad-hoc source-run commands. Source-file mode compiles automatically without running annotation processors the way a configured `javac` build does; pay special attention if trying Lombok or code generation.
 
-### 8.3. Không đồng nhất source-file mode với “chỉ được có một file Java”
+### 8.3. Do not equate source-file mode with "only one Java file allowed"
 
-Từ khả năng **launch multi-file source-code programs** (JEP 458), Java launcher có thể biên dịch thêm các file mã nguồn liên quan được tìm trong source tree khi chạy source-file mode. Vì vậy `java Main.java` không nhất thiết giới hạn toàn bộ ứng dụng trong một file, nhưng vẫn cần cấu trúc source root, package và dependency hợp lệ.
+With **launch multi-file source-code programs** (JEP 458), the Java launcher can compile additional related source files found in the source tree when running in source-file mode. Thus `java Main.java` does not strictly limit an entire program to a single file, though it still requires a valid source root, package layout, and dependencies.
 
-Compact source files là cách **giảm phần bao quanh của một tệp**; source-file launcher là cách **khởi chạy mã nguồn**. Chúng độc lập về mục đích. Khi tách ứng dụng thành nhiều package/module, hãy cân nhắc cấu trúc bình thường có tên lớp rõ ràng và build tool thay vì cố dùng implicit class cho mọi thành phần.
+Compact source files are a way to **reduce enclosing boilerplate in a file**; the source-file launcher is a way to **launch source code directly**. They have independent purposes. When splitting an application into multiple packages/modules, favor ordinary structure with clear class names and a build tool rather than forcing implicit classes everywhere.
 
-### 8.4. Khi nào cần biên dịch tường minh?
+### 8.4. When is explicit compilation needed?
 
 ```bash
 javac --release 25 Invoice.java
 java Invoice 25000 3
 ```
 
-Trong bài lab, đây là lựa chọn minh họa khi muốn xem output class, kiểm soát compilation riêng hoặc chuẩn bị đóng gói. Lệnh `java Invoice` lúc này chạy **class**, không dùng source-file mode. Nếu không muốn sinh class file thì dùng `java Invoice.java ...` là đủ.
+In this lab, this option illustrates inspecting class output, controlling compilation separately, or preparing for packaging. Here `java Invoice` runs the compiled **class**, not source-file mode. If you do not want `.class` files generated on disk, `java Invoice.java ...` suffices.
 
-Trên source-file mode, lỗi biên dịch được in ra stderr và Java launcher thoát với mã khác 0. Vì thế script CI có thể xử lý trạng thái thành công/thất bại, không cần parse tiếng Anh của error message.
+In source-file mode, compilation errors print to stderr and the Java launcher exits with a non-zero status code. CI scripts can therefore rely on exit status rather than parsing English error messages.
 
-## 9. Những lỗi hay gặp khi truyền đối số
+## 9. Common errors when passing arguments
 
-| Triệu chứng | Nguyên nhân điển hình | Cách khắc phục |
+| Symptom | Typical cause | Fix |
 |---|---|---|
-| `ArrayIndexOutOfBoundsException` ở `args[0]` | Không truyền tham số | Kiểm tra `args.length`, có giá trị mặc định hoặc báo usage |
-| `NumberFormatException` | Token không phải số hợp lệ | Dùng parse trong `try/catch` và giải thích định dạng đúng |
-| Một tên có khoảng trắng thành nhiều đối số | Thiếu dấu nháy khi gọi shell | `java Who.java "Mai Anh"` |
-| `-Dmode=test` không tạo JVM property | Đặt `-D` **sau** tên file | Chuyển trước `.java`: `java -Dmode=test App.java ...` |
-| `--source` bị đưa vào `args` | Viết sau tên file | Đặt `--source 25` trước source file |
-| `IO.println(...)` bị báo không tồn tại | JDK cũ hoặc IDE chưa dùng Java 25 | Xác minh `java -version` và toolchain |
-| `println("...")` không compile | Sao chép cú pháp preview cũ, chưa gọi qua `IO` | Dùng `IO.println("...")` trong Java 25 final |
-| `NoSuchFileException` khi đọc tệp đầu vào | Đường dẫn tương đối so với working directory không đúng | Kiểm tra `pwd`/`Get-Location` và path đã truyền |
-| `Could not find or load main class` | Gõ `java File` khi chưa biên dịch hoặc gõ sai tên file | Với source dùng `java File.java`; với class dùng `java File` sau `javac` |
-| File source không đuôi `.java` bị hiểu là class | Không chỉ định source-file mode | Dùng `java --source 25 ten-file ...` |
-| Lệnh được chấp nhận nhưng thiếu trace của input | Đã dùng `void main()` nên không có `args` | Chọn `void main(String[] args)` |
-| Build trên JDK cũ thất bại | Compact source files chưa final ở bản đó | Sử dụng JDK 25+ hoặc viết class/main theo cú pháp phiên bản đích |
-| Tên class/tệp gây nhầm lẫn | Tạo file nguồn gọn rồi cố dùng implicit class như public API | Dùng explicit class/package khi code cần tái sử dụng, build thành thư viện |
+| `ArrayIndexOutOfBoundsException` on `args[0]` | No arguments passed | Check `args.length`, provide defaults, or print usage |
+| `NumberFormatException` | Token is not a valid number | Parse inside `try/catch` and explain the valid format |
+| A name with spaces becomes multiple arguments | Missing quotes in shell invocation | `java Who.java "Mai Anh"` |
+| `-Dmode=test` does not set a JVM property | Placed `-D` **after** the filename | Move before `.java`: `java -Dmode=test App.java ...` |
+| `--source` ends up inside `args` | Placed after the filename | Put `--source 25` before the source file |
+| `IO.println(...)` reported missing | Old JDK or IDE not set to Java 25 | Verify `java -version` and toolchain |
+| `println("...")` fails to compile | Copied old preview syntax without `IO.` | Use `IO.println("...")` in finalized Java 25 |
+| `NoSuchFileException` when reading input file | Relative path incorrect for current working directory | Check `pwd`/`Get-Location` and passed path |
+| `Could not find or load main class` | Ran `java File` without compiling or mistyped filename | For source use `java File.java`; for class use `java File` after `javac` |
+| Source file without `.java` treated as class name | Did not specify source-file mode | Use `java --source 25 filename ...` |
+| Command accepted but input is ignored | Used `void main()` which has no `args` | Choose `void main(String[] args)` |
+| Build fails on an older JDK | Compact source files are not final there | Use JDK 25+ or write class/main for the target version |
+| Class/file naming confusion | Created compact file then tried using implicit class as public API | Use explicit class/package when code must be reused or built as a library |
 
-Lưu ý: `java -version` nên chạy từ **cùng terminal** với các ví dụ, tránh trường hợp hệ điều hành có nhiều JDK và IDE/CI đang dùng bản khác.
+Note: run `java -version` in the **same terminal** as the examples to avoid confusion when multiple JDKs are installed or IDE/CI uses a different version.
 
-## 10. Những hiểu lầm cần loại bỏ
+## 10. Misconceptions to eliminate
 
-### Hiểu lầm 1: “Chạy trực tiếp thì không biên dịch”
+### Misconception 1: "Direct execution does not compile"
 
-Sai. Java launcher biên dịch source code trước khi gọi entry-point, chỉ bỏ bước `javac` do người dùng chạy tường minh. Lỗi cú pháp sẽ không được bỏ qua.
+False. The Java launcher compiles the source code before invoking the entry point; it only skips a manual `javac` step by the user. Syntax errors will still fail compilation.
 
-### Hiểu lầm 2: “Không có `class` thì không phải Java chuẩn”
+### Misconception 2: "Without `class`, it is not standard Java"
 
-Sai. JEP 512 đã hoàn tất trong Java 25, đây là **compact source file** với một implicitly declared class. Cấu trúc này nhằm đơn giản hóa các chương trình nhỏ, không thay thế toàn bộ cơ chế class/package/module khi lập trình quy mô lớn.
+False. JEP 512 finalized this in Java 25 as a **compact source file** with an implicitly declared class. This construct simplifies small programs rather than replacing classes, packages, and modules in large-scale programming.
 
-### Hiểu lầm 3: “Cứ gõ `--help` sau tên file là Java tự hiện hướng dẫn”
+### Misconception 3: "Typing `--help` after the filename makes Java print help automatically"
 
-Sai. Đó là **application argument**. Ví dụ `Invoice.java` không hỗ trợ `--help` thì sẽ báo lỗi input. Để có CLI `--help`, ứng dụng phải viết parser riêng hoặc dùng thư viện CLI phù hợp.
+False. That is an **application argument**. If `Invoice.java` does not implement `--help`, it will treat `--help` as invalid input. To support `--help`, the application must implement its own parser or use a CLI library.
 
-### Hiểu lầm 4: “Compact source file vẫn cần `--enable-preview`”
+### Misconception 4: "Compact source files still need `--enable-preview`"
 
-Sai trong **Java 25 trở lên**. JEP 512 final, `IO.println` và instance main của nó có thể chạy bình thường trên JDK phù hợp. Nếu đồng thời sử dụng **tính năng preview khác**, khi đó mới cần bật preview riêng cho tính năng ấy và theo đúng release.
+False on **Java 25 or later**. JEP 512 is final, so `IO.println` and instance `main` run normally on a compatible JDK. Only if you simultaneously use **another preview feature** do you need `--enable-preview` for that feature under the matching release.
 
-### Hiểu lầm 5: “`void main()` tự có `args` nếu gọi kèm tham số”
+### Misconception 5: "`void main()` automatically gets `args` if arguments are passed"
 
-Sai. Nếu muốn nhận arguments, khai báo `void main(String[] args)`. Method không có tham số không có biến `args` ngầm.
+False. To receive arguments, declare `void main(String[] args)`. A parameterless method has no implicit `args` variable.
 
-### Hiểu lầm 6: “Truyền mật khẩu bằng command line là an toàn vì chỉ một lần chạy”
+### Misconception 6: "Passing passwords on the command line is safe because it only runs once"
 
-Không nên. Argument dòng lệnh có thể lưu trong shell history, process listings, nhật ký job hoặc hệ thống quan sát. Với mật khẩu/token, ưu tiên cơ chế secret management hoặc input an toàn đúng môi trường; tuyệt đối không in secrets ra chương trình `ArgsAudit` rồi ghi log lên hệ thống chung.
+Bad practice. Command-line arguments can be recorded in shell history, process listings, job logs, or observability tools. For passwords/tokens, prefer secret management mechanisms or secure input appropriate to the environment; never print secrets in `ArgsAudit` and send logs to shared systems.
 
-## 11. Kiểm thử CLI không cần framework
+## 11. Testing CLI programs without a framework
 
-Tạo file `ArgsAudit.java` ở phần 4 và `Invoice.java` ở phần 6, sau đó chạy các tình huống. Kiểm tra không chỉ output mà cả **mã thoát**.
+Create `ArgsAudit.java` from section 4 and `Invoice.java` from section 6, then run the scenarios. Verify not only the output but also the **exit code**.
 
-| Thử nghiệm | Input | Kỳ vọng |
+| Test | Input | Expected |
 |---|---|---|
-| Đối số trống | `java ArgsAudit.java` | `args.length=0` |
-| Hai token | `java ArgsAudit.java a b` | Hai phần tử: `a` và `b` |
-| Một token chứa khoảng trắng | `java ArgsAudit.java "a b"` | Một phần tử `a b` |
-| JVM property trước source | `java -Dapp.mode=dev ArgsAudit.java x` | Property `dev`, mảng args chỉ có `x` |
-| JVM-looking token sau source | `java ArgsAudit.java -Dapp.mode=dev` | Property `unset`, mảng args chứa `-Dapp.mode=dev` |
-| Tính đúng | `java Invoice.java 25000 3` | `75000 VND`, exit code 0 |
-| Thiếu tham số | `java Invoice.java` | Usage, exit code 2 |
-| Sai định dạng | `java Invoice.java abc 2` | Error, exit code 2 |
+| Empty args | `java ArgsAudit.java` | `args.length=0` |
+| Two tokens | `java ArgsAudit.java a b` | Two elements: `a` and `b` |
+| One token with spaces | `java ArgsAudit.java "a b"` | One element `a b` |
+| JVM property before source | `java -Dapp.mode=dev ArgsAudit.java x` | Property `dev`, args array contains only `x` |
+| JVM-looking token after source | `java ArgsAudit.java -Dapp.mode=dev` | Property `unset`, args array contains `-Dapp.mode=dev` |
+| Valid calculation | `java Invoice.java 25000 3` | `75000 VND`, exit code 0 |
+| Missing parameters | `java Invoice.java` | Usage, exit code 2 |
+| Invalid format | `java Invoice.java abc 2` | Error, exit code 2 |
 | Overflow | `java Invoice.java 9223372036854775807 2` | Error, exit code 2 |
-| Khóa source | `java --source 25 Invoice.java 10 2` | `20 VND` trên JDK 25 phù hợp |
+| Locked source version | `java --source 25 Invoice.java 10 2` | `20 VND` on compatible JDK 25 |
 
-Trên Bash có thể kiểm tra ngay:
+On Bash you can check immediately:
 
 ```bash
 java Invoice.java abc 2
 echo $?
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 java .\Invoice.java abc 2
 $LASTEXITCODE
 ```
 
-Khi dạy học hoặc review, hãy yêu cầu người học giải thích **mỗi phần tử của `args` đến từ token nào** trên câu lệnh terminal, và câu lệnh sẽ khác thế nào nếu chuyển một option từ trước sang sau `Invoice.java`.
+When teaching or reviewing, ask learners to explain **which terminal token produced each `args` element**, and how the invocation changes if an option moves from before `Invoice.java` to after it.
 
-## 12. Khi nào dùng compact source file, khi nào dùng project bình thường?
+## 12. When to use compact source files vs. a standard project?
 
-**Nên dùng** cho chương trình nhỏ: bài học, tool kiểm tra nhanh, xử lý CSV quy mô nhỏ, demo tính năng Java 25, các script bảo trì cục bộ không phụ thuộc vào framework lớn.
+**Use them** for small programs: lessons, quick verification tools, small-scale CSV processing, Java 25 feature demos, and local maintenance scripts that do not depend on large frameworks.
 
-**Nên chuyển sang cấu trúc Java chuẩn** khi xuất hiện nhiều package, integration tests, thư viện bên ngoài, cơ chế config/secret phức tạp, dữ liệu quan trọng hoặc công cụ phải phát hành và bảo trì qua nhiều môi trường. Lúc đó hãy dùng explicit classes/packages, Maven/Gradle toolchains và phương thức phân phối (JAR, container) phù hợp.
+**Move to standard Java project structure** when introducing multiple packages, integration tests, external libraries, complex config/secret handling, critical data, or tools that must be released and maintained across environments. At that point, use explicit classes/packages, Maven/Gradle toolchains, and proper distribution artifacts (JARs, containers).
 
-Bạn vẫn có thể giữ `main(String[] args)` là entry-point trong ứng dụng lớn; **compact file không bắt buộc** để dùng program arguments. Điều thiết yếu là định nghĩa CLI rõ ràng, validate dữ liệu và lưu lại contract của từng flag/positional parameter.
+You can still keep `main(String[] args)` as the entry point in large applications; **compact files are not required** in order to use program arguments. What matters is defining a clear CLI, validating inputs, and documenting the contract of every flag and positional parameter.
 
-### Checklist trước khi sử dụng cho công việc thật
+### Checklist before using in real work
 
-- [ ] Dùng JDK 25+ khi viết compact source files với final syntax; kiểm tra toolchain mọi môi trường.
-- [ ] Phân biệt source-file mode và cú pháp JEP 512.
-- [ ] Nếu đọc đối số thì khai báo `main(String[] args)`, có kiểm tra `args.length`.
-- [ ] Phân biệt JVM options **trước** tên file với arguments **sau** tên file.
-- [ ] Kiểm tra số, enum, đường dẫn và xử lý exception có thông báo rõ.
-- [ ] Tách stdout cho kết quả và stderr cho lỗi/usage; có exit code thích hợp.
-- [ ] Không truyền hoặc log secret bằng arguments nếu có phương án an toàn hơn.
-- [ ] Không dùng `--enable-preview` chỉ cho JEP 512 final; không dùng cú pháp `println` không qualifier của tài liệu cũ.
-- [ ] Nếu dự án lớn, cân nhắc explicit package/class và build tool thay vì duy trì script tự phát.
+- [ ] Use JDK 25+ when writing compact source files with final syntax; verify toolchain across all environments.
+- [ ] Distinguish source-file mode from JEP 512 syntax.
+- [ ] If reading arguments, declare `main(String[] args)` and check `args.length`.
+- [ ] Distinguish JVM options **before** the filename from arguments **after** the filename.
+- [ ] Validate numbers, enums, paths, and handle exceptions with clear messages.
+- [ ] Separate stdout for results and stderr for errors/usage; return appropriate exit codes.
+- [ ] Never pass or log secrets via arguments when safer options exist.
+- [ ] Do not pass `--enable-preview` just for finalized JEP 512; do not use unqualified `println` from old docs.
+- [ ] For larger projects, prefer explicit packages/classes and a build tool instead of maintaining ad-hoc scripts.
 
-## 13. Bài tập thực hành mở rộng
+## 13. Extended practice exercises
 
-**Bài 1 — Bộ chào có lựa chọn ngôn ngữ.** Viết `GreetCli.java` nhận `<name> [vi|en]`. Nếu không có tên thì hiển thị usage và exit code khác 0. Nhập `java GreetCli.java "Mai Anh" vi` phải tạo lời chào tiếng Việt; `en` tạo lời chào tiếng Anh. Không sử dụng mã ngôn ngữ khác với danh sách được hỗ trợ.
+**Exercise 1 — Language-selectable greeter.** Write `GreetCli.java` accepting `<name> [vi|en]`. If no name is given, print usage and exit with a non-zero code. Running `java GreetCli.java "Mai Anh" vi` must produce a Vietnamese greeting; `en` produces an English greeting. Reject language codes outside the supported list.
 
-**Bài 2 — Chương trình kiểm tra đường dẫn.** Viết `Exists.java` nhận đúng một path: `java Exists.java "data/my file.txt"`. Dùng `Path.of(args[0])` và `Files.exists(...)`, nêu rõ path tương đối dựa trên working directory. Không đọc hoặc ghi dữ liệu nhạy cảm.
+**Exercise 2 — Path checker.** Write `Exists.java` taking exactly one path: `java Exists.java "data/my file.txt"`. Use `Path.of(args[0])` and `Files.exists(...)`, noting that relative paths resolve against the working directory. Do not read or write sensitive data.
 
-**Bài 3 — So sánh JVM option và program argument.** Dùng `ArgsAudit.java`: chạy `java -Dapp.mode=prod ArgsAudit.java --dry-run` rồi đổi vị trí `-Dapp.mode=prod` sang sau `ArgsAudit.java`. Ghi lại `System.getProperty` và toàn bộ `args[]`, giải thích khác biệt.
+**Exercise 3 — Comparing JVM options and program arguments.** Using `ArgsAudit.java`: run `java -Dapp.mode=prod ArgsAudit.java --dry-run`, then move `-Dapp.mode=prod` after `ArgsAudit.java`. Record `System.getProperty` and the full `args[]`, and explain the difference.
 
-**Bài 4 — Chuẩn hóa error handling.** Nâng `Invoice.java` để hỗ trợ `--help` và `--currency=USD` theo parser do ứng dụng tự viết. Thử thiếu dữ liệu, số âm, overflow và tham số lạ; chốt rõ mã thoát/đầu ra chuẩn.
+**Exercise 4 — Standardizing error handling.** Upgrade `Invoice.java` to support `--help` and `--currency=USD` using a custom parser written in the app. Test missing data, negative numbers, overflow, and unknown flags; standardize exit codes and output streams.
 
-**Bài 5 — Di chuyển sang explicit class.** Viết lại `Invoice.java` thành `public class Invoice` với `public static void main(String[] args)` trong một package bình thường. Giữ nguyên hành vi CLI và test. Bài này chứng minh compact source files là **cách diễn đạt ngắn** của Java, không phải một ngôn ngữ hay runtime riêng biệt.
+**Exercise 5 — Migrating to an explicit class.** Rewrite `Invoice.java` as `public class Invoice` with `public static void main(String[] args)` in a regular package. Keep CLI behavior and tests identical. This proves compact source files are a **concise expression** of Java, not a separate language or runtime.
 
-**Tiêu chí hoàn thành:** người học chạy được source file trực tiếp, dự đoán đúng từng `args[i]`, xử lý lỗi và mã thoát, không nhầm với VM options; biết giới hạn phạm vi sử dụng của compact source files và hiểu JEP 512 đã final.
+**Completion criteria:** learners can run source files directly, accurately predict each `args[i]`, handle errors and exit codes, avoid confusing program args with VM options, understand the scope limits of compact source files, and know that JEP 512 is final.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. [Java SE 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): cú pháp compact, `IO`, implicit imports và thứ tự chọn `main`.
-2. [Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): source-file mode, thứ tự launcher options/source file/arguments, `--source`, classpath và compilation.
-3. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): thiết kế ngôn ngữ đã **final** trong JDK 25.
-4. [JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458): mở rộng source-file launcher đến nhiều file nguồn liên quan.
-5. [Java SE 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): `import module java.base` và cơ chế import ngầm trong compact source files.
-6. [Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): xác nhận JEP 512 final và khác biệt với bản preview Java 21–24.
-7. [Java SE 25 — `java.lang.IO` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): cách dùng `IO.println` và basic console I/O.
+1. [Java SE 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): compact syntax, `IO`, implicit imports, and `main` selection order.
+2. [Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): source-file mode, ordering of launcher options/source file/arguments, `--source`, classpath, and compilation.
+3. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): language design **finalized** in JDK 25.
+4. [JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458): extends the source-file launcher to multiple related source files.
+5. [Java SE 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): `import module java.base` and the implicit import mechanism in compact source files.
+6. [Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): confirms JEP 512 final status and differences from Java 21–24 previews.
+7. [Java SE 25 — `java.lang.IO` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): using `IO.println` and basic console I/O.
 
-**Ghi nhớ:** `java File.java arg1 arg2` thực hiện compile-and-run source file; `arg1` và `arg2` là dữ liệu của `main(String[] args)`. Đặt JVM options **trước** tên file; đặt application arguments **sau** tên file. Với Java 25, `void main(String[] args)` trong compact source file là **tính năng chính thức**, đơn giản và vẫn hữu ích khi dùng đúng phạm vi.
+**Remember:** `java File.java arg1 arg2` performs a compile-and-run of the source file; `arg1` and `arg2` are the inputs to `main(String[] args)`. Put JVM options **before** the filename; put application arguments **after** the filename. In Java 25, `void main(String[] args)` in a compact source file is an **official feature**, simple and practical when used within its intended scope.

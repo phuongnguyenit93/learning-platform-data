@@ -1,55 +1,55 @@
-# Bảo đảm nhìn thấy dữ liệu khi chuyển phần tử giữa các luồng
+# Data Visibility Guarantees When Passing Elements Between Threads
 
-## 1. Vấn đề: nhận được tham chiếu chưa đủ để hiểu tính đúng đắn
+## 1. Problem: receiving a reference is not enough for correctness
 
-Một luồng chuẩn bị công việc rồi chuyển cho luồng khác xử lý là tình huống rất phổ biến:
+One thread preparing work and handing it to another thread for processing is a very common pattern:
 
-1. Tạo đối tượng công việc.
-2. Gán dữ liệu vào các trường.
-3. Gửi đối tượng vào hàng đợi.
-4. Luồng khác lấy ra và đọc dữ liệu.
+1. Create a work object.
+2. Assign data to its fields.
+3. Send the object into a queue.
+4. Another thread takes it out and reads the data.
 
-Điều cần bảo đảm không chỉ là “hai luồng cùng giữ được một tham chiếu”. Bên nhận còn phải đọc được trạng thái đã chuẩn bị trước khi gửi.
+What must be guaranteed is not just that "both threads hold the same reference." The receiver must also observe the state prepared before sending.
 
-Trong lập trình đồng thời Java, **tính nhìn thấy dữ liệu (visibility)** trả lời câu hỏi: một lần ghi ở luồng này có được luồng khác quan sát đúng theo các quy tắc của mô hình bộ nhớ không? Việc luồng A chạy trước về thời gian thực không tự tạo mọi bảo đảm cần thiết cho luồng B.
+In Java concurrency, **visibility** answers the question: is a write in one thread guaranteed to be observed properly by another thread under the memory model rules? Thread A running earlier in wall-clock time does not automatically create all necessary guarantees for thread B.
 
-`BlockingDeque` cung cấp một kênh chuyển giao có hợp đồng bộ nhớ rõ ràng. Bài này tập trung vào hợp đồng đó, cách áp dụng và ranh giới của nó; không phụ thuộc vào suy đoán về bộ nhớ đệm CPU hay chi tiết khóa bên trong một phiên bản JVM.
+`BlockingDeque` provides a handoff channel with a clear memory contract. This article focuses on that contract, how to apply it, and its boundaries; it does not rely on CPU cache speculation or locking internals of a particular JVM release.
 
-Các ví dụ chạy bằng Java 17+. `BlockingDeque` xuất hiện từ Java 6 và các quy tắc sử dụng ở đây vẫn áp dụng trong Java hiện đại.
+Examples run on Java 17+. `BlockingDeque` appeared in Java 6 and the usage rules here still apply in modern Java.
 
-## 2. Hợp đồng happens-before của BlockingDeque
+## 2. The happens-before contract of BlockingDeque
 
-Theo [tài liệu BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html), các hành động của một luồng trước khi đưa một đối tượng vào deque có quan hệ `happens-before` với các hành động sau khi luồng khác truy cập hoặc lấy đối tượng đó ra.
+According to the [BlockingDeque documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html), actions in one thread prior to placing an object into a deque `happen-before` actions subsequent to the access or removal of that element from the deque in another thread.
 
-Có thể đọc theo đường đi sau:
+You can trace it along this path:
 
 ```text
-Luồng gửi                           Luồng nhận
+Sender thread                        Receiver thread
 
-ghi dữ liệu vào message
+write data into message
         |
         v
-putLast(message)  ---- chuyển ---->  takeFirst() nhận message
+putLast(message)  ---- handoff ----> takeFirst() receives message
                                             |
                                             v
-                                    đọc dữ liệu của message
+                                     read message data
 ```
 
-`happens-before` là quan hệ thứ tự của mô hình bộ nhớ Java. Nó cho phép lập luận về tính nhìn thấy dữ liệu, thay vì hy vọng rằng một lần ghi “chắc đã kịp cập nhật”. Khi không có những lần ghi cạnh tranh về sau, bên nhận có thể đọc trạng thái đã được chuẩn bị trước khi gửi.
+`happens-before` is an ordering relation in the Java Memory Model. It lets you reason about data visibility rather than hoping a write "probably flushed in time." When there are no competing later writes, the receiver can read the state prepared prior to sending.
 
-Ba điểm cần giữ rõ:
+Three points to keep straight:
 
-- Các lần ghi phải nằm **trước lần thêm thành công** đang dùng để chuyển giao.
-- Bên nhận phải thực sự nhận hoặc truy cập phần tử qua kênh có bảo đảm phù hợp, rồi mới đọc dữ liệu.
-- Việc chuyển qua đầu hay cuối quyết định thứ tự phần tử; nó không thay đổi bản chất bảo đảm bộ nhớ.
+- The writes must occur **before the successful insertion** used for handoff.
+- The receiver must actually retrieve or access the element through a channel with appropriate guarantees before reading the data.
+- Passing via the head or tail determines element ordering; it does not change the nature of the memory guarantee.
 
-Thao tác không nhất thiết phải thật sự chặn luồng. `putLast` trên deque còn chỗ vẫn là một lần chuyển giao hợp lệ. `offerLast` trả `true` cũng vậy. Đừng nhầm “có cơ chế đồng bộ” với “bắt buộc phải đợi”.
+The operation does not actually have to block the thread. `putLast` on a deque with space is still a valid handoff. So is `offerLast` returning `true`. Do not confuse "has synchronization semantics" with "must physically wait."
 
-## 3. Ví dụ đầy đủ: các trường thường vẫn được chuyển giao an toàn
+## 3. Complete example: plain fields are still safely handed off
 
-Ví dụ cố ý dùng trường không có `volatile` và không có `final`, để thấy rằng bảo đảm đến từ đường chuyển giao qua deque. Sau khi gửi, bên gửi không sửa đối tượng nữa.
+The example intentionally uses non-`volatile`, non-`final` fields to show that the guarantee comes from the handoff path through the deque. After sending, the sender stops modifying the object.
 
-Lưu thành `DequePublicationDemo.java`:
+Save as `DequePublicationDemo.java`:
 
 ```java
 import java.util.concurrent.BlockingDeque;
@@ -79,7 +79,7 @@ public class DequePublicationDemo {
 
         consumer.start();
 
-        // Cac lan ghi nay xay ra SAU khi consumer da duoc start.
+        // These writes occur AFTER consumer has already been started.
         Message message = new Message();
         message.id = 7;
         message.text = "ready";
@@ -87,20 +87,20 @@ public class DequePublicationDemo {
 
         inbox.putLast(message);
 
-        // Sau khi gui: khong sua message hay message.values nua.
+        // After sending: do not modify message or message.values anymore.
         consumer.join();
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac DequePublicationDemo.java
 java DequePublicationDemo
 ```
 
-Stdout trong lần chạy bình thường, không có yêu cầu ngắt từ bên ngoài:
+Stdout on a normal run with no external interrupt:
 
 ```text
 id = 7
@@ -108,53 +108,53 @@ text = ready
 sum = 30
 ```
 
-Phân tích đường bảo đảm:
+Analyzing the guarantee path:
 
-1. Luồng `main` ghi `id`, `text`, tham chiếu `values` và các phần tử mảng.
-2. Cũng luồng đó đưa `message` vào `inbox`.
-3. Luồng `consumer` lấy đúng đối tượng ra bằng `takeFirst`.
-4. Các lần đọc tiếp theo nhận được trạng thái đã chuẩn bị.
+1. The `main` thread writes `id`, `text`, the `values` reference, and the array elements.
+2. That same thread puts `message` into `inbox`.
+3. The `consumer` thread takes that exact object out via `takeFirst`.
+4. Subsequent reads observe the prepared state.
 
-Bảo đảm bao gồm các lần ghi vào mảng trong ví dụ, không chỉ riêng giá trị tham chiếu `message.values`. Tuy nhiên, nó không biến mảng thành bất biến.
+The guarantee covers the array element writes in this example, not only the `message.values` reference itself. However, it does not make the array immutable.
 
-Việc khởi động `consumer` xảy ra trước các lần gán dữ liệu. Vì thế, không thể giải thích các lần gán này bằng quy tắc “ghi trước `Thread.start()`”. Đường chuyển giao qua deque mới là điểm cần quan sát trong ví dụ.
+Starting `consumer` occurs before the data assignments. Therefore, these assignments cannot be explained by the "writes before `Thread.start()`" rule. The handoff through the deque is what matters in this example.
 
-`join()` ở cuối chỉ giúp luồng chính chờ bên nhận kết thúc. Không cần chèn `sleep()` để “đợi dữ liệu cập nhật”.
+`join()` at the end only makes the main thread wait for the receiver to finish. There is no need to insert `sleep()` to "wait for data to become visible."
 
-## 4. Đọc quan hệ bảo đảm theo chuỗi
+## 4. Reading the guarantee chain transitively
 
-Trong [mô hình bộ nhớ Java, JLS §17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5), quan hệ `happens-before` có tính bắc cầu. Với ví dụ trên:
+In the [Java Memory Model, JLS §17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5), the `happens-before` relation is transitive. For the example above:
 
 ```text
-ghi message.id = 7
+write message.id = 7
     |
-    | thứ tự trong luồng gửi
+    | program order in sender thread
     v
-đưa message vào deque
+place message into deque
     |
-    | hợp đồng chuyển giao của deque
+    | deque handoff contract
     v
-luồng nhận lấy message
+receiver thread removes message
     |
-    | thứ tự trong luồng nhận
+    | program order in receiver thread
     v
-đọc received.id
+read received.id
 ```
 
-Chuỗi này là cách suy luận ở mức chương trình. Không cần tự thêm `synchronized` quanh hai lời gọi `putLast` và `takeFirst` chỉ để công bố dữ liệu đã chuẩn bị trước khi gửi.
+This chain is how to reason at the program level. You do not need to add `synchronized` around `putLast` and `takeFirst` solely to publish data prepared before sending.
 
-Hai giới hạn về chuỗi bảo đảm rất dễ bỏ sót:
+Two limits on the guarantee chain are easy to overlook:
 
-- Nếu một luồng thứ ba ghi dữ liệu mà luồng gửi chưa nhận dữ liệu đó bằng cơ chế đồng bộ đúng, việc luồng gửi chuyển một tham chiếu qua deque không tự sửa được lỗi ở giai đoạn trước.
-- Nếu bên nhận đọc đối tượng qua một biến dùng chung khác **trước khi** lấy phần tử từ deque, không thể dùng lần lấy diễn ra sau đó để hợp thức hóa lần đọc trước.
+- If a third thread wrote data that the sender never received through proper synchronization, the sender passing a reference through the deque does not fix the earlier defect.
+- If the receiver reads the object through another shared variable **before** taking the element from the deque, you cannot use the later removal to retroactively validate the earlier read.
 
-Nói cách khác, phải theo dõi đường đi thật của dữ liệu và thứ tự thật của các lần đọc/ghi.
+In other words, you must trace the actual path of the data and the true ordering of reads and writes.
 
-## 5. Ranh giới: deque an toàn không làm đối tượng tự an toàn
+## 5. Boundaries: a thread-safe deque does not make objects thread-safe
 
-### 5.1. Không tự bảo đảm các lần sửa sau khi gửi
+### 5.1. Does not automatically protect post-send modifications
 
-Đoạn sau chỉ minh họa lỗi, không phải chương trình độc lập:
+The snippet below illustrates a bug, not a standalone program:
 
 ```java
 Message message = new Message();
@@ -163,60 +163,60 @@ message.text = "ready";
 
 inbox.putLast(message);
 
-// Loi thiet ke: ben nhan co the dang doc cung doi tuong.
+// Design flaw: receiver may already be reading the same object.
 message.id = 2;
 message.text = "changed";
 ```
 
-Bên gửi và bên nhận cùng giữ tham chiếu đến một đối tượng. Deque không sao chép đối tượng. Các lần ghi `id = 2` và `text = "changed"` nằm sau lần gửi, nên không được chuyển giao bởi chính lần gửi trước đó.
+Sender and receiver hold references to the same object. The deque does not copy objects. The writes `id = 2` and `text = "changed"` happen after sending, so they are not published by that earlier send.
 
-Nếu bên nhận đồng thời đọc các trường này mà không có thêm cơ chế phối hợp, chương trình có **tranh chấp dữ liệu (data race)**. Không được khẳng định hai trường luôn tạo thành một cặp trạng thái nhất quán.
+If the receiver concurrently reads these fields without additional coordination, the program has a **data race**. You cannot assert that the two fields always form a consistent state pair.
 
-Thêm `volatile` cho từng trường cũng không tự biến nhiều lần đọc/ghi thành một giao dịch chung. Nếu nghiệp vụ yêu cầu hai trường thay đổi cùng nhau, phải thiết kế một trạng thái bất biến để thay thế hoặc một vùng đồng bộ bảo vệ toàn bộ quy tắc đó.
+Adding `volatile` to each field also does not turn multiple reads/writes into a single compound transaction. If business invariants require two fields to change together, you must design an immutable state replacement or a synchronized region protecting the entire invariant.
 
-### 5.2. Lấy ra không xóa mọi tham chiếu khác
+### 5.2. Removing does not erase other references
 
-`takeFirst()` gỡ phần tử khỏi deque. Nó không xóa biến `message` của bên gửi, không thu hồi các tham chiếu đang nằm trong bộ nhớ đệm khác và không cấm mã khác sửa đối tượng.
+`takeFirst()` detaches the element from the deque. It does not clear the sender's `message` variable, revoke references residing in other caches, or forbid other code from mutating the object.
 
-Vì vậy, “quyền sở hữu đối tượng được chuyển sang bên nhận” là **kỷ luật của ứng dụng**, không phải một hạn chế được hệ thống kiểu Java tự ép buộc.
+Thus, "object ownership transfers to the receiver" is an **application discipline**, not a constraint enforced by Java's type system.
 
-Nếu cùng một đối tượng được đưa vào deque hai lần, hai luồng tiêu thụ có thể lấy hai phần tử nhưng vẫn cùng trỏ vào đối tượng đó. Hai phần tử không có nghĩa là hai bản sao dữ liệu.
+If the same object is placed into the deque twice, two consumer threads can take two elements that still point to that single object. Two queue entries do not mean two copies of the data.
 
-### 5.3. Không bảo đảm chiều trả kết quả một cách tự động
+### 5.3. Does not automatically guarantee the return direction
 
-Sau khi nhận, bên xử lý có thể tính một kết quả. Bên gửi không được đọc một trường kết quả thường rồi giả định rằng lần `putLast` ban đầu đã đồng bộ cả chiều ngược lại.
+After receiving, the processor may compute a result. The sender cannot read an ordinary result field and assume the original `putLast` synchronized the reverse direction too.
 
-Một thiết kế hai chiều có thể dùng hai kênh:
+A two-way design can use two channels:
 
 ```text
-Luồng gọi                             Luồng xử lý
+Caller thread                         Worker thread
 
-chuẩn bị request
+prepare request
 requests.putLast(request) ----------> requests.takeFirst()
-                                      tính result
-responses.takeFirst() <------------- responses.putLast(result)
-đọc result
+                                      compute result
+responses.takeFirst() <-------------- responses.putLast(result)
+read result
 ```
 
-Trong thiết kế này, lần gửi vào `responses` công bố dữ liệu kết quả. Khi có nhiều yêu cầu đồng thời, ứng dụng còn cần định danh tương quan hoặc cơ chế trả kết quả cho đúng bên gọi. Bảo đảm bộ nhớ không tự giải quyết việc định tuyến phản hồi.
+In this design, sending into `responses` publishes the result data. With multiple concurrent requests, the application also needs correlation IDs or a mechanism to deliver results back to the right caller. Memory guarantees do not solve response routing on their own.
 
-## 6. Ba cách tổ chức dữ liệu sau chuyển giao
+## 6. Three ways to organize data after handoff
 
-| Cách tổ chức | Quy tắc chính | Phù hợp khi |
+| Organization style | Core rule | Best suited when |
 | --- | --- | --- |
-| Chuyển quyền sở hữu theo giai đoạn | Bên gửi không sửa sau khi gửi; một bên xử lý chịu trách nhiệm ở mỗi giai đoạn | Dữ liệu lớn, cần tránh sao chép nhưng kiểm soát được các tham chiếu |
-| Gửi dữ liệu bất biến hoặc bản chụp độc lập | Chuẩn bị xong rồi không cho thay đổi phần dữ liệu được chia sẻ | Thông điệp, yêu cầu, sự kiện giữa các luồng |
-| Chia sẻ đối tượng tiếp tục thay đổi | Mọi bên tuân thủ cùng cơ chế đồng bộ cho các lần đọc/ghi về sau | Trạng thái thực sự cần được nhiều luồng cập nhật |
+| Staged ownership transfer | Sender stops modifying after sending; one processor owns it per stage | Large payloads where copying should be avoided and references are controlled |
+| Sending immutable data or independent snapshots | Prepared once and shared data cannot be mutated afterward | Messages, requests, events across threads |
+| Sharing a continuously mutated object | All parties follow the same synchronization mechanism for subsequent reads/writes | State genuinely needing concurrent updates by multiple threads |
 
-Cách thứ nhất không cho phép bên gửi âm thầm sửa lại công việc. Cách thứ hai cần xem cả cấu trúc bên trong, không chỉ lớp bao ngoài. Cách thứ ba cần quy tắc rõ ràng, chẳng hạn cùng một khóa bảo vệ tất cả các trường thuộc một bất biến nghiệp vụ.
+The first style forbids the sender from silently modifying the job afterward. The second requires inspecting nested structures as well, not just the outer wrapper. The third requires explicit rules, such as the same lock guarding all fields belonging to a business invariant.
 
-Không tự đồng bộ trên đối tượng deque rồi cho rằng đã bao phủ mọi truy cập dữ liệu phần tử. Nếu các bên khác không cùng dùng chính quy tắc khóa đó, các lần sửa đối tượng vẫn chưa được bảo vệ.
+Do not synchronize on the deque object yourself and assume you have covered all element field accesses. Unless other parties follow that exact locking rule, mutations to the object remain unprotected.
 
-### Ví dụ bản chụp không đổi cấu trúc
+### Immutable-structure snapshot example
 
-`record` giúp biểu diễn thông điệp gọn gàng nhưng không tự làm dữ liệu lồng bên trong trở nên bất biến. Ví dụ sau dùng `List.copyOf` để tránh giữ trực tiếp danh sách có thể thay đổi của bên gửi.
+A `record` expresses messages cleanly, but does not automatically make nested data immutable. The next example uses `List.copyOf` to avoid retaining the sender's mutable list directly.
 
-Lưu thành `DequeSnapshotDemo.java`:
+Save as `DequeSnapshotDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -253,7 +253,7 @@ public class DequeSnapshotDemo {
         Job snapshot = new Job("invoice-42", draftLabels);
         inbox.putLast(snapshot);
 
-        // Chi sua danh sach goc, khong sua danh sach trong snapshot.
+        // Modifies only the original list, not the list inside snapshot.
         draftLabels.add("approved");
 
         consumer.join();
@@ -261,7 +261,7 @@ public class DequeSnapshotDemo {
 }
 ```
 
-Chạy bằng Java 17+:
+Run with Java 17+:
 
 ```shell
 javac DequeSnapshotDemo.java
@@ -274,53 +274,53 @@ Stdout:
 invoice-42 -> [draft]
 ```
 
-Kết quả không phụ thuộc vào việc bên nhận in trước hay sau lần thêm `"approved"`. `Job` đã giữ danh sách từ `List.copyOf`, không giữ trực tiếp `draftLabels`.
+The output does not depend on whether the consumer prints before or after `"approved"` is added. `Job` holds the list from `List.copyOf`, not `draftLabels` directly.
 
-Theo [hợp đồng List.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)), danh sách kết quả không cho sửa cấu trúc và không phản ánh những lần đổi cấu trúc danh sách nguồn về sau. Việc này không phải sao chép sâu từng phần tử.
+Under the [List.copyOf contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)), the resulting list forbids structural modification and does not reflect later structural changes to the source list. This is not a deep copy of every element.
 
-Trong ví dụ, phần tử là `String` bất biến. Nếu đổi thành `List<MutableLabel>`, sao chép danh sách vẫn giữ các tham chiếu đến `MutableLabel`; việc sửa một nhãn có thể tiếp tục là vấn đề. Khi cần bản chụp sâu, phải tự sao chép trạng thái có thể thay đổi.
+In the example, elements are immutable `String` instances. If changed to `List<MutableLabel>`, copying the list still holds references to `MutableLabel`; mutating a label can still cause issues. When a deep snapshot is required, you must copy mutable state yourself.
 
-Cũng cần hoàn tất việc tạo bản chụp trong khi bên tạo có quyền truy cập dữ liệu nguồn hợp lệ. `List.copyOf` không phải cách sửa lỗi một `ArrayList` đang bị luồng khác thay đổi không đồng bộ trong lúc sao chép.
+You must also finish creating the snapshot while the producer has valid access to the source data. `List.copyOf` is not a fix for an `ArrayList` being concurrently modified without synchronization by another thread during the copy.
 
-## 7. Những kết quả nào thật sự tạo đường chuyển giao?
+## 7. Which outcomes actually establish a handoff path?
 
-| Tình huống | Có thể kết luận gì? |
+| Situation | What can be concluded? |
 | --- | --- |
-| `putLast(message)` hoàn tất bình thường, luồng khác lấy `message` ra | Có đường chuyển giao từ dữ liệu chuẩn bị trước lần thêm đến các hành động của bên nhận sau khi lấy |
-| `offerLast(message)` trả `true`, bên nhận lấy phần tử | Việc thêm thành công vẫn dùng được để chuyển giao, dù không có chờ |
-| `offerLast(message)` trả `false` | Phần tử chưa được thêm bởi lần gọi này; không có lần chuyển giao thành công đó |
-| `pollFirst()` trả `null` | Không nhận được phần tử; không có dữ liệu phần tử để xử lý |
-| `peekFirst()` nhận một phần tử | Có thể truy cập phần tử theo hợp đồng deque, nhưng không lấy khỏi deque và không tạo quyền sở hữu độc quyền |
-| Chỉ gọi `size()` hoặc `isEmpty()` rồi đọc một biến dùng chung khác | Không dùng việc quan sát kích thước làm giao thức công bố tùy ý cho biến khác |
+| `putLast(message)` finishes normally, another thread removes `message` | Handoff path exists from data prepared before insertion to receiver actions after removal |
+| `offerLast(message)` returns `true`, receiver removes element | Successful insertion still works for handoff, even without waiting |
+| `offerLast(message)` returns `false` | Element was not added by this call; no successful handoff occurred |
+| `pollFirst()` returns `null` | No element received; no element data to process |
+| `peekFirst()` receives an element | Element is accessible per deque contract, but not removed and no exclusive ownership is created |
+| Calling only `size()` or `isEmpty()` then reading another shared variable | Do not use size observation as an arbitrary publication protocol for unrelated variables |
 
-Hợp đồng nói đến cả truy cập và lấy phần tử, nhưng đối với một luồng xử lý công việc duy nhất, `takeFirst` hoặc `pollFirst` thành công thường biểu đạt chuyển giao rõ hơn `peekFirst`. Một luồng khác vẫn có thể lấy phần tử sau khi bạn `peek`.
+The contract mentions both access and removal, yet for a single job-processing thread, a successful `takeFirst` or `pollFirst` usually expresses handoff more clearly than `peekFirst`. Another thread can still take the element right after you `peek`.
 
-Đừng viết “hàng đợi không rỗng nên tất cả dữ liệu dùng chung đã an toàn”. Lập luận cần bám vào chính đối tượng được chuyển và các lần ghi xảy ra trước việc công bố nó.
+Never write "the queue is non-empty so all shared data is safe." Reasoning must follow the specific object transferred and the writes occurring prior to its publication.
 
-## 8. Kiểm tra tính đúng đắn mà không dựa vào may mắn
+## 8. Verifying correctness without relying on luck
 
-Một chương trình có tranh chấp dữ liệu có thể chạy hàng nghìn lần mà vẫn in ra kết quả mong muốn. Chạy lặp chỉ là quan sát thực nghiệm; nó không thay thế hợp đồng bộ nhớ.
+A program with a data race can run thousands of times and still print expected output. Repeated runs are empirical observation only; they do not replace the memory contract.
 
-Cách kiểm tra hữu ích hơn:
+A more useful verification checklist:
 
-1. Xác định bên nào ghi từng trường.
-2. Đánh dấu lần thêm thành công vào deque.
-3. Đánh dấu lần bên nhận lấy hoặc truy cập phần tử.
-4. Kiểm tra các lần đọc nằm sau điểm nhận.
-5. Tìm mọi tham chiếu còn tồn tại và mọi lần sửa sau khi gửi.
-6. Nếu có chiều phản hồi, tìm một đường đồng bộ riêng cho chiều đó.
+1. Identify which side writes each field.
+2. Mark the successful insertion into the deque.
+3. Mark where the receiver removes or accesses the element.
+4. Check that reads occur after the receipt point.
+5. Hunt for any remaining references and any post-send mutations.
+6. If there is a response direction, find a separate synchronization path for that direction.
 
-`Thread.sleep()` không tạo quan hệ `happens-before` để công bố dữ liệu. Thêm thời gian chờ có thể làm lỗi khó xuất hiện hơn, nhưng không sửa được giao thức sai.
+`Thread.sleep()` does not establish a `happens-before` relation for publishing data. Adding delays may hide a bug more often, but it never fixes a broken protocol.
 
-Các lệnh log cũng làm thay đổi nhịp thực thi. “Bật log thì hết lỗi” là lý do để kiểm tra lại đồng bộ, không phải bằng chứng chương trình đã đúng.
+Log statements also alter execution timing. "Enabling logs makes the bug disappear" is a reason to re-examine synchronization, not proof the program is right.
 
-Việc dùng deque đúng bảo đảm công bố dữ liệu ở ranh giới chuyển giao. Nó không tự bảo đảm công việc hoàn thành đúng hạn, đúng thứ tự nghiệp vụ ở mọi cấu hình, hoặc chỉ được thực hiện đúng một lần sau các cơ chế thử lại. Đây là các thuộc tính khác cần thiết kế riêng.
+Using a deque properly guarantees data publication at the handoff boundary. It does not automatically guarantee jobs finish on time, in business order across all configurations, or execute exactly once under retries. Those are separate properties requiring their own design.
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-1. **Có cần `volatile` cho mọi trường của một thông điệp được chuẩn bị xong, gửi qua deque và không sửa tiếp không?** Không chỉ vì mục đích công bố lần đầu này. Đường chuyển giao qua deque đã cung cấp quan hệ cần thiết.
-2. **Bên gửi sửa mảng bên trong thông điệp sau khi `putLast` có an toàn chỉ nhờ deque không?** Không. Cần dừng sửa, sao chép dữ liệu hoặc phối hợp các lần truy cập về sau.
-3. **`record Job(List<Item> items)` có mặc nhiên bất biến sâu không?** Không. Trường tham chiếu được cố định không có nghĩa danh sách và từng `Item` không thể đổi.
-4. **Hai phần tử trong deque có thể cùng tham chiếu một đối tượng không?** Có. Hàng đợi không sao chép và không tự kiểm tra quyền sở hữu.
-5. **Bên nhận đã tính xong một trường kết quả; bên gửi có thể đọc ngay nhờ lần gửi yêu cầu trước đó không?** Không tự động. Cần một đường bảo đảm cho chiều phản hồi, chẳng hạn gửi kết quả qua một deque khác.
-6. **Không thấy kết quả sai khi chạy thử có đủ để chứng minh nhìn thấy dữ liệu đúng không?** Không. Cần chỉ ra chuỗi `happens-before` và không để các lần sửa cạnh tranh phá vỡ thiết kế.
+1. **Are `volatile` fields required on a message that is prepared, sent through the deque, and never modified afterward?** Not solely for this initial publication. The deque handoff path already supplies the necessary relation.
+2. **Is it safe for the sender to mutate an array inside the message after `putLast` solely because of the deque?** No. You must stop mutating, copy the data, or synchronize subsequent accesses.
+3. **Is `record Job(List<Item> items)` automatically deeply immutable?** No. Fixed reference fields do not mean the list and each `Item` cannot mutate.
+4. **Can two elements in the deque reference the same object?** Yes. The queue neither copies nor enforces ownership.
+5. **The receiver has finished computing a result field; can the sender immediately read it thanks to the earlier request send?** Not automatically. You need a guarantee path for the return direction, such as sending the result through another deque.
+6. **Is seeing no wrong output during test runs enough to prove data visibility is right?** No. You must demonstrate the `happens-before` chain and ensure no competing mutations break the design.

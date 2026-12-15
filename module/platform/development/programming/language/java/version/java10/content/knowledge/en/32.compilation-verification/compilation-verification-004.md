@@ -1,8 +1,8 @@
-# Phân biệt cấu hình ngôn ngữ nguồn với lựa chọn API nền tảng trong Java
+# Distinguishing Source Language Configuration from Platform API Selection in Java
 
-## 1. Vấn đề: mã có cú pháp Java 10 chưa chắc chạy được trên Java 10
+## 1. The Problem: Code with Java 10 Syntax May Not Run on Java 10
 
-Hãy xét đoạn mã này:
+Consider the following code:
 
 ~~~java
 public class Example {
@@ -13,68 +13,68 @@ public class Example {
 }
 ~~~
 
-- `var` dùng để khai báo biến cục bộ với kiểu suy luận; đây là **tính năng ngôn ngữ Java 10** (JEP 286).
-- `String.strip()` là **phương thức API thư viện chuẩn được thêm từ Java 11**.
-- Một compiler JDK 17 có thể hiểu **cú pháp** trên và tìm thấy `strip()` trong thư viện Java 17.
-- Nhưng một JVM Java 10 không có phương thức `String.strip()`. Nếu chỉ tạo bytecode Java 10 mà vẫn link tới API Java 17, ứng dụng có thể bị `NoSuchMethodError` khi đến lời gọi đó.
+- `var` declares a local variable with an inferred type; this is a **Java 10 language feature** (JEP 286).
+- `String.strip()` is a **standard library API method added in Java 11**.
+- A JDK 17 compiler can understand that **syntax** and find `strip()` in the Java 17 library.
+- However, a Java 10 JVM lacks `String.strip()`. If you only emit Java 10 bytecode while still linking against the Java 17 API, the application can fail with `NoSuchMethodError` when that call is reached.
 
-Đây là lỗi phân biệt **mức cú pháp nguồn** với **API nền tảng có sẵn trên runtime đích**.
+This is a failure to distinguish **source syntax level** from **the platform APIs available on the target runtime**.
 
-Nguyên tắc quan trọng:
+Key principle:
 
-> **Cú pháp hợp lệ ở một Java release không chứng minh rằng mọi class/method đang được gọi đều tồn tại trên chính release ấy.**
+> **Valid syntax in a Java release does not prove that every class or method being called exists in that same release.**
 
-Muốn tạo artifact chạy trên một Java runtime cụ thể, cần kiểm **ba tầng**:
+To build an artifact targeting a specific Java runtime, you must verify **three layers**:
 
-1. **Source language level**: mã nguồn được phép dùng những đặc tính cú pháp Java nào?
-2. **Class-file target level**: compiler tạo phiên bản file `.class` mà JVM nào có thể đọc?
-3. **Platform API level**: lúc biên dịch, code được phép tham chiếu tới những class/method/field của Java SE/JDK release nào?
+1. **Source language level**: which Java syntax features is the source code allowed to use?
+2. **Class-file target level**: which JVM version can read the generated `.class` file format?
+3. **Platform API level**: at compile time, which Java SE/JDK release's classes, methods, and fields may the code reference?
 
-Ngoài ba tầng trên còn phải xét **thư viện bên thứ ba**, **runtime thật** và các điều kiện của ứng dụng như operating system, module configuration hoặc native libraries.
+Beyond those three layers, you must also consider **third-party libraries**, **the actual runtime**, and application conditions such as the operating system, module configuration, or native libraries.
 
-Bài thuộc mục **Biên dịch và kiểm chứng** trong module **Java 10**. Tuy vậy, hướng dẫn chính sử dụng `javac --release` và công cụ build **còn được hỗ trợ trên các JDK hiện đại**. Java 10 được dùng để giải thích sự ra đời của `var` và lỗi tương thích, không được đề xuất như một runtime production cần triển khai ngày nay.
+This lesson belongs to **Compilation and Verification** in the **Java 10** module. However, the core guidance uses `javac --release` and build tools **still supported on modern JDKs**. Java 10 is used to explain the introduction of `var` and compatibility failures, not recommended as a production runtime to deploy today.
 
-## 2. Những khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Source level: compiler chấp nhận cú pháp gì?
+### 2.1. Source Level: What Syntax Does the Compiler Accept?
 
-Lệnh `javac` có tùy chọn:
+The `javac` command provides the option:
 
 ~~~text
 --source <release>
 -source <release>
 ~~~
 
-Ví dụ, trên một compiler có hỗ trợ mục tiêu này:
+For example, on a compiler supporting this target:
 
 ~~~bash
 javac --source 17 MyProgram.java
 ~~~
 
-`--source 17` yêu cầu compiler kiểm **quy tắc ngôn ngữ Java 17**. Nó kiểm tra các đặc tính như switch expression, records, pattern matching theo mức ngôn ngữ tương ứng, việc dùng từ khóa dành riêng hoặc cú pháp được giới thiệu sau mức đó.
+`--source 17` instructs the compiler to enforce **Java 17 language rules**. It checks features such as switch expressions, records, pattern matching per the corresponding language level, reserved keyword usage, and syntax introduced after that level.
 
-Nhưng `--source` **không tự đặt bộ API nền tảng** về đúng Java 17 nếu bạn đang chạy compiler JDK 25. Nếu thiếu cấu hình API platform, trình biên dịch vẫn có thể nhìn các class/method thuộc **platform của compiler đang dùng**, rồi chấp nhận một lời gọi không tồn tại trên runtime mục tiêu.
+However, `--source` **does not automatically set the platform APIs** to Java 17 if you are running a JDK 25 compiler. Without configuring the platform APIs, the compiler can still see classes/methods from **the compiler's own platform** and accept a call that does not exist on the target runtime.
 
-Và `--source` **không tự buộc mọi dependency** hỗ trợ Java 17.
+Nor does `--source` **automatically require every dependency** to support Java 17.
 
-### 2.2. Class-file target: JVM nào đọc được bytecode?
+### 2.2. Class-File Target: Which JVM Can Read the Bytecode?
 
-Tùy chọn:
+Option:
 
 ~~~text
 --target <release>
 -target <release>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 javac --source 17 --target 17 MyProgram.java
 ~~~
 
-`--target 17` tạo bytecode theo phiên bản class-file dành cho Java 17. JVM cũ hơn Java 17 sẽ không đọc được class-file có major version 61.
+`--target 17` produces bytecode using the class-file version for Java 17. JVMs older than Java 17 cannot read class files with major version 61.
 
-Bảng tham khảo một số **class-file major versions**:
+Reference table of several **class-file major versions**:
 
 | Java release | Class-file major |
 | ---: | ---: |
@@ -87,103 +87,103 @@ Bảng tham khảo một số **class-file major versions**:
 | Java 25 | 69 |
 | Java 26 | 70 |
 
-Lưu ý một class có **major version 54** là **điều kiện cần** để JVM Java 10 hiểu được định dạng bytecode đó, **không phải điều kiện đủ** để bảo đảm các API mà class gọi tồn tại trong Java 10.
+Note that a class with **major version 54** is a **necessary condition** for a Java 10 JVM to understand that bytecode format, **not a sufficient condition** to guarantee that the APIs called by the class exist in Java 10.
 
-`--target` cũng không thay đổi dependency JAR, thư viện native hay môi trường triển khai. Nếu một JAR bên ngoài chứa class-file major quá mới, runtime cũ vẫn có thể ném `UnsupportedClassVersionError` khi tải class ấy.
+`--target` also does not alter dependency JARs, native libraries, or deployment environments. If an external JAR contains a class-file major version that is too new, an older runtime can still throw `UnsupportedClassVersionError` when loading that class.
 
-### 2.3. Platform API level: class/method có tồn tại trên release đích?
+### 2.3. Platform API Level: Does the Class/Method Exist in the Target Release?
 
-Ví dụ API có mốc phát hành cụ thể:
+Examples of APIs with specific release milestones:
 
-| API/thành phần | Có từ release | Ghi chú |
+| API / Component | Available Since | Notes |
 | --- | ---: | --- |
-| `java.util.List.of(...)` | Java 9 | Factory tạo danh sách không chỉnh sửa được |
-| `String.strip()` | Java 11 | Loại bỏ leading/trailing whitespace theo Unicode semantics |
-| `String.isBlank()` | Java 11 | Kiểm chuỗi chỉ gồm whitespace |
-| `Files.readString(Path)` | Java 11 | Đọc file thành string |
-| `Stream.toList()` | Java 16 | Terminal operation trả list unmodifiable |
-| `java.util.HexFormat` | Java 17 | Chuyển đổi dữ liệu hex |
+| `java.util.List.of(...)` | Java 9 | Factory creating an unmodifiable list |
+| `String.strip()` | Java 11 | Removes leading/trailing whitespace using Unicode semantics |
+| `String.isBlank()` | Java 11 | Checks whether a string contains only whitespace |
+| `Files.readString(Path)` | Java 11 | Reads a file into a string |
+| `Stream.toList()` | Java 16 | Terminal operation returning an unmodifiable list |
+| `java.util.HexFormat` | Java 17 | Converts hexadecimal data |
 
-Một chương trình chỉ dùng cú pháp Java 10 vẫn có thể gọi `String.strip` hoặc `Stream.toList` nếu compiler đang nhìn API Java 17+. **Lựa chọn API nền tảng** phải được ràng buộc riêng để tránh lỗi khi triển khai trên Java 10.
+A program using only Java 10 syntax can still call `String.strip` or `Stream.toList` if the compiler sees Java 17+ APIs. **Platform API selection** must be constrained explicitly to avoid errors when deploying on Java 10.
 
-### 2.4. JDK biên dịch khác JVM chạy
+### 2.4. Compiling JDK vs. Running JVM
 
-Cần phân biệt:
+Distinguish between:
 
-- **Build JDK/toolchain**: JDK chứa `javac`, Java compiler APIs, annotation processors và tools dùng trong CI.
-- **Target platform release**: Java release mà artifact tuyên bố hỗ trợ.
-- **Test JDK**: JDK thực tế dùng chạy unit/integration tests.
-- **Production JVM**: phiên bản/build/vendor JVM sẽ chạy artifact.
+- **Build JDK/toolchain**: the JDK providing `javac`, Java compiler APIs, annotation processors, and CI tools.
+- **Target platform release**: the Java release the artifact claims to support.
+- **Test JDK**: the actual JDK used to run unit/integration tests.
+- **Production JVM**: the JVM version/build/vendor that will execute the artifact.
 
-Ví dụ: dùng JDK 21 để biên dịch bằng `--release 17`. Khi đó compiler là JDK 21 nhưng source, bytecode và platform API của ứng dụng được nhắm tới Java 17.
+For example: using JDK 21 to compile with `--release 17`. Here the compiler is JDK 21, while source, bytecode, and platform APIs of the application target Java 17.
 
-Tuy nhiên, muốn xác nhận ứng dụng thật vận hành đúng, vẫn phải **test trên JVM 17** và với dependencies/cấu hình thực.
+However, to confirm the real application operates properly, you must still **test on JVM 17** with real dependencies and configuration.
 
-## 3. --source, --target và --release: khác nhau ở đâu?
+## 3. `--source`, `--target`, and `--release`: How Do They Differ?
 
-Oracle Java SE 17/25/26 `javac` documentation mô tả:
+Oracle Java SE 17/25/26 `javac` documentation describes:
 
-| Lựa chọn | Giới hạn cú pháp nguồn | Giới hạn class-file | Giới hạn Java platform APIs |
+| Option | Restricts Source Syntax | Restricts Class-File Version | Restricts Java Platform APIs |
 | --- | --- | --- | --- |
-| `--source 17` | **Có** | Không phải toàn bộ mục tiêu | **Không tự bảo đảm** |
-| `--target 17` | Không tự quy định source theo mục tiêu đầy đủ | **Có** | **Không** |
-| `--source 17 --target 17` | **Có** | **Có** | **Không tự bảo đảm** |
-| `--release 17` | **Có** | **Có** | **Có**, theo documented API của release 17 |
-| Dùng đúng JDK 17 để compile và run | JDK 17 hiểu cú pháp 17 | Đầu ra theo compiler 17 | Compile nhìn JDK 17 APIs | 
+| `--source 17` | **Yes** | Not the full target contract | **Not guaranteed** |
+| `--target 17` | Does not fully enforce target source rules | **Yes** | **No** |
+| `--source 17 --target 17` | **Yes** | **Yes** | **Not guaranteed** |
+| `--release 17` | **Yes** | **Yes** | **Yes**, per documented APIs of release 17 |
+| Using actual JDK 17 to compile and run | JDK 17 understands 17 syntax | Output matches compiler 17 | Compilation sees JDK 17 APIs |
 
-**Kết luận:** Khi sử dụng một **JDK mới để xây artifact nhắm runtime cũ hơn**, thường ưu tiên:
+**Conclusion:** When using a **newer JDK to build an artifact targeting an older runtime**, generally prefer:
 
 ~~~bash
 javac --release 17 -d out MyProgram.java
 ~~~
 
-Tùy chọn `--release` thiết lập **đồng thời** ba ràng buộc: language level, class-file target và **tập Java SE/JDK API được hỗ trợ theo release được chọn**.
+The `--release` option sets **all three constraints simultaneously**: language level, class-file target, and **the supported Java SE/JDK APIs for the chosen release**.
 
-### 3.1. --release không phải viết gọn “source + target” thuần túy
+### 3.1. `--release` Is Not Mere Shorthand for "source + target"
 
-Lập luận sau **không đúng**:
+The following claim is **incorrect**:
 
 ~~~text
 --release 17  ==  --source 17 --target 17
 ~~~
 
-Bên trái còn khóa **platform API**. Bên phải có thể biên dịch code gọi API mới hơn 17 khi chạy compiler JDK mới mà không chỉ định platform classes đúng phiên bản 17.
+The left side also locks down **platform APIs**. The right side can compile code calling APIs newer than 17 when run on a newer JDK compiler without specifying matching Java 17 platform classes.
 
-Tùy chọn `--release` dựa trên khả năng cross-compilation được giới thiệu bởi **JEP 247 — Compile for Older Platform Versions** (Java 9). Cơ chế nội bộ của `javac` cung cấp thông tin các API hợp lệ cho những release mà compiler hỗ trợ.
+`--release` builds on the cross-compilation capability introduced by **JEP 247 — Compile for Older Platform Versions** (Java 9). `javac`'s internal mechanism supplies valid API signatures for the releases supported by the compiler.
 
-### 3.2. --release không đảm bảo toàn bộ ứng dụng tương thích
+### 3.2. `--release` Does Not Guarantee Compatibility for the Whole Application
 
-`--release 17` **không** tự động:
+`--release 17` does **not** automatically:
 
-- Kiểm class-file version và API của **mọi JAR third-party** trên runtime.
-- Hạ phiên bản một dependency từ Java 21 về Java 17.
-- Bảo đảm JNI/native libraries chạy được trên OS/CPU đích.
-- Bảo đảm reflection/dynamic class loading chỉ truy cập API 17.
-- Bảo đảm tài nguyên cấu hình, dịch vụ mạng, database hoặc module access phù hợp.
-- Bảo đảm một method có API hợp lệ nhưng behavior sẽ giống nhau trên mọi vendor/build.
-- Bảo đảm mã được tạo bởi một tool build bên ngoài `javac` đã tuân thủ cùng mục tiêu.
-- Thay thế bài kiểm tra integration và deployment smoke test.
+- Check the class-file version and APIs of **all third-party JARs** at runtime.
+- Downgrade a dependency from Java 21 to Java 17.
+- Guarantee JNI/native libraries run on the target OS/CPU.
+- Guarantee reflection or dynamic class loading accesses only 17 APIs.
+- Guarantee configuration resources, network services, databases, or module access match.
+- Guarantee that a method with a valid API behaves identically across every vendor/build.
+- Guarantee code generated by a build tool outside `javac` follows the same target.
+- Replace integration tests and deployment smoke tests.
 
-Đây là **ràng buộc rất hữu ích ở bước compile**, không phải giấy chứng nhận tương thích end-to-end.
+It is a **very useful compile-time constraint**, not an end-to-end compatibility certificate.
 
-### 3.3. Những release nào được hỗ trợ?
+### 3.3. Which Releases Are Supported?
 
-Mỗi `javac` chỉ hỗ trợ release hiện tại và **một tập hữu hạn những release cũ hơn**. Đừng mặc định một JDK rất mới vẫn cho phép `--release 10` mãi mãi, hoặc một compiler cũ có thể chọn release mới hơn nó.
+Each `javac` supports the current release and **a limited set of older releases**. Do not assume a very recent JDK will permit `--release 10` forever, or that an older compiler can select a release newer than itself.
 
-Để xem chính xác compiler đang sử dụng và supported values:
+To check the exact compiler in use and its supported values:
 
 ~~~bash
 javac -version
 javac --help
 ~~~
 
-Nếu nhận lỗi `release version 10 not supported`, lý do là **compiler được dùng không hỗ trợ release đó**; không có nghĩa mọi khái niệm Java 10 đã bị xóa khỏi Java. Hãy chọn **một toolchain/compiler hỗ trợ release mục tiêu** hoặc điều chỉnh mức tương thích theo chính sách sản phẩm.
+If you get `release version 10 not supported`, the reason is that **the compiler used does not support that release**; it does not mean Java 10 concepts were erased from Java. Choose **a toolchain/compiler supporting the target release** or adjust compatibility requirements per product policy.
 
-## 4. Java 10: cú pháp var và API String.strip từ Java 11
+## 4. Java 10: `var` Syntax and `String.strip` API from Java 11
 
-### 4.1. Đặt hai khái niệm cạnh nhau
+### 4.1. Placing the Two Concepts Side by Side
 
-Xét chương trình:
+Consider the program:
 
 ~~~java
 public class SourceApiMismatchDemo {
@@ -194,64 +194,64 @@ public class SourceApiMismatchDemo {
 }
 ~~~
 
-`var` được giới thiệu từ Java 10 cho **local-variable type inference**. Đây không phải kiểu runtime `var`; compiler suy luận `String`.
+`var` was introduced in Java 10 for **local-variable type inference**. It is not a runtime type `var`; the compiler infers `String`.
 
-`String.strip()` chỉ được đưa vào **Java 11**. Nó không thể được gọi trên `java.lang.String` của Java 10.
+`String.strip()` was introduced in **Java 11**. It cannot be called on Java 10's `java.lang.String`.
 
-Trên **JDK 17** (hoặc compiler mới hơn vẫn chấp nhận Java 10 source/target), câu lệnh:
+On **JDK 17** (or a newer compiler that still accepts Java 10 source/target), the command:
 
 ~~~bash
 javac --source 10 --target 10 -d out-mismatch SourceApiMismatchDemo.java
 ~~~
 
-có thể **biên dịch thành công** vì:
+can **compile successfully** because:
 
-1. Cú pháp `var` hợp lệ ở source level 10.
-2. Compiler tạo class-file Java 10 (major 54).
-3. Compiler chạy trên JDK 17 vẫn có thể thấy `String.strip()` trong **platform API hiện tại** vì không có ràng buộc `--release 10`.
-4. Compile success không tự nghĩa runtime Java 10 có phương thức ấy.
+1. `var` syntax is valid at source level 10.
+2. The compiler produces a Java 10 class file (major 54).
+3. Running on JDK 17, the compiler still sees `String.strip()` in the **current platform API** because `--release 10` was not applied.
+4. Compilation success does not imply a Java 10 runtime has that method.
 
-`javac` có thể in cảnh báo về hệ thống module/target platform khi dùng `--source`/`--target`. Tên và số lượng warnings phụ thuộc JDK; không dùng warning text làm stdout chuẩn.
+`javac` may print warnings about the module system or target platform when using `--source`/`--target`. The wording and number of warnings depend on the JDK; do not treat warning text as canonical stdout.
 
-### 4.2. --release 10 giúp bắt lỗi sớm
+### 4.2. `--release 10` Catches the Error Early
 
-Với **JDK 17 javac**, có thể chạy:
+With **JDK 17 `javac`**, you can run:
 
 ~~~bash
 javac --release 10 -d out10 SourceApiMismatchDemo.java
 ~~~
 
-Kết quả mong đợi: **biên dịch thất bại** vì `String.strip()` **không nằm trong API Java 10**. Thông báo compiler thường nói không tìm thấy method `strip()` tương ứng; nội dung diagnostic cụ thể thay đổi giữa bản JDK và locale, nên **không coi bất kỳ bản ghi lỗi nguyên văn là output bất biến**.
+Expected result: **compilation fails** because `String.strip()` **is not in the Java 10 API**. The compiler typically reports it cannot find the corresponding `strip()` method; exact diagnostic text varies across JDK versions and locales, so **do not treat any verbatim error log as immutable output**.
 
-Điều này minh họa tác dụng thiết thực của `--release`: **ngăn accidental use của API ra đời sau release mục tiêu ngay trong lúc biên dịch**.
+This illustrates the practical benefit of `--release`: **preventing accidental use of post-target APIs right at compile time**.
 
-Lưu ý: chỉ chạy được `--release 10` khi `javac --help` xác nhận compiler hỗ trợ 10. Ví dụ này sử dụng JDK 17 để việc luyện tập có phạm vi rõ, không yêu cầu duy trì Java 10 runtime ngoài thực tế.
+Note: `--release 10` works only when `javac --help` confirms the compiler supports 10. This example uses JDK 17 so practice remains clear without maintaining an obsolete Java 10 runtime.
 
-### 4.3. Chạy trên JVM hiện đại thì sao?
+### 4.3. What Happens When Running on a Modern JVM?
 
-Nếu biên dịch mã với JDK 17 mà dùng Java 17 runtime:
+If you compile with JDK 17 and run on a Java 17 runtime:
 
 ~~~bash
 java -cp out-mismatch SourceApiMismatchDemo
 ~~~
 
-thì `String.strip()` **có** tồn tại, nên chương trình in:
+then `String.strip()` **does** exist, so the program prints:
 
 ~~~text
 Java
 ~~~
 
-Nhưng nếu mang class-file major 54 ấy sang JVM Java 10, việc gọi `String.strip()` có thể gây:
+However, if you take that same major 54 class file to a Java 10 JVM, calling `String.strip()` can cause:
 
 ~~~text
 java.lang.NoSuchMethodError: ... java.lang.String.strip()
 ~~~
 
-Đây là **ví dụ dạng lỗi**, không bảo đảm toàn bộ message/stack trace giống nhau trên mọi HotSpot.
+This is an **illustrative error shape**, not a guarantee that the exact message or stack trace matches every HotSpot build.
 
-Lỗi này minh họa một artifact **có class-file tương thích nhưng thiếu API runtime**. JVM vẫn có thể tải class, nhưng sẽ thất bại ở điểm thực sự cần resolve phương thức không tồn tại.
+This error demonstrates an artifact that **has a compatible class file but lacks a runtime API**. The JVM can still load the class, then fails at the point where it actually resolves the nonexistent method.
 
-### 4.4. Từ hai mục tiêu riêng đến một cấu hình duy nhất
+### 4.4. From Two Separate Targets to One Unified Configuration
 
 ~~~text
 JDK 17 compiler
@@ -259,21 +259,21 @@ JDK 17 compiler
     +-- --source 10 --target 10
     |      Language grammar: Java 10
     |      Class-file format: Java 10
-    |      Platform API: có thể vẫn là JDK 17
-    |      => String.strip() có thể lọt qua compile
+    |      Platform API: may still be JDK 17
+    |      => String.strip() can slip past compilation
     |
     +-- --release 10
            Language grammar: Java 10
            Class-file format: Java 10
            Platform API: Java 10
-           => String.strip() bị từ chối khi compile
+           => String.strip() is rejected at compile time
 ~~~
 
-Đây là sự phân biệt quan trọng nhất của chủ đề, áp dụng tương tự khi xây bằng JDK 25 nhưng target JDK 17, miễn compiler hỗ trợ `--release 17`.
+This is the most important distinction of this topic, and it applies identically when building on JDK 25 while targeting JDK 17, provided the compiler supports `--release 17`.
 
-## 5. Ví dụ Java 17+ chạy được: cú pháp Java 10 và API Java 11
+## 5. Runnable Java 17+ Example: Java 10 Syntax with a Java 11 API
 
-Lưu tệp **`SourceApiMismatchDemo.java`**:
+Save the file **`SourceApiMismatchDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -281,13 +281,13 @@ import java.util.List;
 public class SourceApiMismatchDemo {
 
     public static void main(String[] args) {
-        // var là cú pháp nguồn từ Java 10.
+        // var is source syntax introduced in Java 10.
         var raw = "  Java  ";
 
-        // List.of là API Java 9, đã có ở Java 10.
+        // List.of is a Java 9 API, already present in Java 10.
         var languages = List.of("Java", "Kotlin");
 
-        // strip chỉ xuất hiện từ API Java 11.
+        // strip appeared only starting in the Java 11 API.
         String cleaned = raw.strip();
 
         System.out.println("normalized=" + cleaned);
@@ -299,14 +299,14 @@ public class SourceApiMismatchDemo {
 }
 ~~~
 
-**Biên dịch bằng JDK 17 hoặc mới hơn có hỗ trợ release 17:**
+**Compile with JDK 17 or newer supporting release 17:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out17 SourceApiMismatchDemo.java
 java -cp out17 SourceApiMismatchDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 normalized=Java
@@ -316,62 +316,62 @@ languageFeature=var
 apiFeature=String.strip
 ~~~
 
-### 5.1. Vì sao chạy ổn trên JDK 17?
+### 5.1. Why Does It Run Smoothly on JDK 17?
 
-- `var raw` suy luận `String` theo cú pháp Java 10+.
-- `List.of(...)` là API đã có từ Java 9; nó trả danh sách với hai phần tử.
-- `String.strip()` có từ Java 11 và vẫn được Java 17 hỗ trợ.
-- `--release 17` cho phép cả các đặc tính trên.
-- Chương trình không phụ thuộc environment, clock, file system hoặc network nên stdout ổn định.
+- `var raw` infers `String` under Java 10+ syntax.
+- `List.of(...)` is an API present since Java 9; it returns a two-element list.
+- `String.strip()` has existed since Java 11 and remains supported in Java 17.
+- `--release 17` allows all of those features.
+- The program does not depend on environment, clock, filesystem, or network, so stdout is deterministic.
 
-### 5.2. Bây giờ thử biên dịch cho Java 10
+### 5.2. Now Try Compiling for Java 10
 
-Trên **JDK 17**, thử:
+On **JDK 17**, try:
 
 ~~~bash
 javac --release 10 -d out10 SourceApiMismatchDemo.java
 ~~~
 
-Lệnh **phải thất bại ở bước compile** vì `strip()` không tồn tại trong platform API Java 10, mặc dù `var` và `List.of` hợp lệ theo release này.
+The command **must fail at compile time** because `strip()` does not exist in the Java 10 platform API, even though `var` and `List.of` are valid for this release.
 
-So sánh với lệnh chỉ dùng source/target:
+Compare with using source/target only:
 
 ~~~bash
 javac --source 10 --target 10 -d out-unsafe SourceApiMismatchDemo.java
 ~~~
 
-Ở JDK 17, lệnh này **có thể thành công** và tạo class-file Java 10. Đừng đọc **compile success** là “đã kiểm API Java 10”; compile đang nhìn API JDK 17.
+On JDK 17, this command **can succeed** and generate a Java 10 class file. Do not interpret **compile success** as "Java 10 APIs were verified"; compilation is seeing JDK 17 APIs.
 
-**Không chạy Java 10 production chỉ để quan sát lỗi này.** Nếu dự án thật cần một runtime được hỗ trợ, hãy chọn target như Java 17/21/25 và áp dụng cùng kỹ thuật kiểm tra bằng `--release`.
+**Do not run Java 10 in production just to observe this error.** If a real project requires a supported runtime, pick a target such as Java 17/21/25 and apply the same `--release` verification technique.
 
-### 5.3. Sửa lỗi để code thật sự tương thích Java 10
+### 5.3. Fixing the Code for Genuine Java 10 Compatibility
 
-Thay:
+Replace:
 
 ~~~java
 String cleaned = raw.strip();
 ~~~
 
-bằng:
+with:
 
 ~~~java
 String cleaned = raw.trim();
 ~~~
 
-`String.trim()` đã tồn tại từ trước Java 10. Tuy nhiên, `trim` và `strip` **không hoàn toàn tương đương về quy tắc whitespace Unicode**. Chỉ thay khi behavior đó đáp ứng yêu cầu sản phẩm.
+`String.trim()` existed prior to Java 10. However, `trim` and `strip` **are not completely equivalent regarding Unicode whitespace rules**. Make this substitution only when that behavior satisfies product requirements.
 
-Đây là điểm rất quan trọng trong migration: sửa một lỗi **API availability** không được vô tình thay đổi semantics của ứng dụng.
+This is critical during migration: fixing an **API availability** error must not inadvertently alter application semantics.
 
-## 6. Ví dụ thứ hai: --release 10 cho mã chỉ dùng API Java 10
+## 6. Second Example: `--release 10` for Code Using Only Java 10 APIs
 
-Chương trình tiếp theo dùng:
+The next program uses:
 
-- `var`: ngôn ngữ Java 10.
-- `List.of`: API Java 9.
-- `String.join`: API từ trước Java 10.
-- Không dùng `String.strip` hay API ra đời sau Java 10.
+- `var`: Java 10 language feature.
+- `List.of`: Java 9 API.
+- `String.join`: pre-Java 10 API.
+- No `String.strip` or post-Java 10 APIs.
 
-Lưu file **`PortableJava10Demo.java`**:
+Save **`PortableJava10Demo.java`**:
 
 ~~~java
 import java.util.List;
@@ -391,14 +391,14 @@ public class PortableJava10Demo {
 }
 ~~~
 
-Biên dịch trên **JDK 17 javac**:
+Compile on **JDK 17 `javac`**:
 
 ~~~bash
 javac --release 10 -encoding UTF-8 -d out10 PortableJava10Demo.java
 java -cp out10 PortableJava10Demo
 ~~~
 
-**Stdout chính xác trên Java 17+:**
+**Exact stdout on Java 17+:**
 
 ~~~text
 names=Ada,Lin
@@ -406,39 +406,39 @@ count=2
 firstUpper=ADA
 ~~~
 
-### 6.1. Điều gì được kiểm tra?
+### 6.1. What Is Verified?
 
-`--release 10` đảm bảo compiler chỉ chấp nhận cú pháp Java 10 và những Java platform APIs phù hợp release 10, đồng thời tạo class-file target Java 10.
+`--release 10` ensures the compiler permits only Java 10 syntax and Java platform APIs appropriate for release 10, while generating a Java 10 target class file.
 
-Chương trình có thể được chạy trên Java 17 vì runtime mới hỗ trợ các cú pháp đã được compiler chuyển thành bytecode và các API cũ đang dùng.
+The program runs on Java 17 because the newer runtime supports the compiled bytecode constructs and older APIs in use.
 
-Tuy nhiên, việc chạy Java 17 **không thay thế** test trên Java 10 nếu ứng dụng có yêu cầu tương thích Java 10 thực tế. Java 10 không còn là lựa chọn runtime production được duy trì phổ biến; đối với hệ thống mới, nên chọn một JDK release còn hỗ trợ theo chính sách của tổ chức.
+However, running on Java 17 **does not replace** testing on Java 10 if the application has a real Java 10 compatibility requirement. Java 10 is no longer a widely maintained production runtime choice; for new systems, choose a still-supported JDK release per organizational policy.
 
-### 6.2. Tại sao dùng Locale.ROOT?
+### 6.2. Why Use `Locale.ROOT`?
 
-`String.toUpperCase(Locale.ROOT)` cho phép ví dụ có output ổn định, tránh sự khác biệt uppercase giữa các locale như Turkish. Đây là chi tiết nhỏ nhưng hữu ích khi đưa **stdout chính xác** vào tài liệu học hoặc CI tests.
+`String.toUpperCase(Locale.ROOT)` ensures deterministic example output, avoiding uppercase differences across locales such as Turkish. This is a small detail, yet helpful when documenting **exact stdout** in learning materials or CI tests.
 
-### 6.3. Xem class-file version
+### 6.3. Inspecting the Class-File Version
 
-Dùng `javap` của JDK:
+Use the JDK's `javap`:
 
 ~~~bash
 javap -verbose out10/PortableJava10Demo.class
 ~~~
 
-Trong phần thông tin class-file, có thể thấy:
+In the class-file info section, you will see:
 
 ~~~text
 major version: 54
 ~~~
 
-Đây là major version của Java 10. Lưu ý các dòng còn lại của `javap -verbose` thay đổi theo compiler và môi trường; không cần so toàn bộ output.
+This is Java 10's major version. Note that the remaining lines of `javap -verbose` vary by compiler and environment; there is no need to compare the entire output.
 
-Với một file được biên dịch thành công bằng `--release 17`, class-file major sẽ là **61**. Chỉ đọc major version **không cho phép** biết chắc các platform APIs được tham chiếu đã được giới hạn đúng mức.
+For a file compiled successfully with `--release 17`, the class-file major will be **61**. Reading the major version alone **does not** tell you whether referenced platform APIs were properly constrained.
 
-## 7. Ví dụ API mới không cần cú pháp mới
+## 7. Example of a Newer API Without Newer Syntax
 
-Không có từ khóa `var` thì vẫn có thể mắc lỗi tương tự.
+Even without `var`, you can run into the exact same bug.
 
 ~~~java
 import java.nio.file.Files;
@@ -454,85 +454,85 @@ public class SimpleApiGap {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Cú pháp class/method/try/exception là cú pháp quen thuộc.
-- `Files.readString` và `Path.of` là APIs của **Java 11**.
-- Nếu chọn source/target 8 hoặc 10 trên một JDK hiện đại mà **không khóa platform APIs**, mã có thể compile dù runtime cũ không có các phương thức đó.
-- `javac --release 10` sẽ từ chối những APIs Java 11 trên compiler hỗ trợ release 10.
+- The class/method/exception syntax is completely traditional.
+- `Files.readString` and `Path.of` are **Java 11** APIs.
+- If you specify source/target 8 or 10 on a modern JDK **without locking down platform APIs**, the code can compile even though the old runtime lacks those methods.
+- `javac --release 10` rejects those Java 11 APIs on a compiler supporting release 10.
 
-Đây là **mã minh họa không độc lập với dữ liệu môi trường**, vì cần tệp `notes.txt` tồn tại. Không đưa ra stdout chính xác cho đoạn đó; ví dụ runnable hoàn chỉnh ở mục 5 và 6 không cần file.
+This is **illustrative code that depends on environment data**, because `notes.txt` must exist. No exact stdout is listed for it; the complete runnable examples in sections 5 and 6 require no external file.
 
-### 7.1. Những lỗi runtime thường xảy ra
+### 7.1. Common Runtime Errors
 
-| Triệu chứng | Điều có thể đã sai | Ví dụ |
+| Symptom | What Likely Went Wrong | Example |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Class-file major mới hơn khả năng JVM | Class Java 17 chạy Java 11 |
-| `NoSuchMethodError` | Bytecode gọi method không có trong runtime đã tải | `String.strip` trên Java 10 |
-| `NoClassDefFoundError` | Không tìm được class cần thiết khi link/load | Thiếu dependency runtime |
-| `ClassNotFoundException` | Tìm class bằng cơ chế reflective loader không có | `Class.forName` với class thiếu |
-| `IllegalAccessError` | Vấn đề kiểm soát truy cập/linkage | Package/module visibility thay đổi |
-| `NoSuchFieldError` | Binary signature/field không khớp | Compile bằng dependency mới, runtime library cũ |
+| `UnsupportedClassVersionError` | Class-file major is newer than JVM capability | Java 17 class running on Java 11 |
+| `NoSuchMethodError` | Bytecode calls a method missing in loaded runtime | `String.strip` on Java 10 |
+| `NoClassDefFoundError` | Required class cannot be found during linking/loading | Missing runtime dependency |
+| `ClassNotFoundException` | Reflective loader cannot find requested class name | `Class.forName` with missing class |
+| `IllegalAccessError` | Access control/linkage mismatch | Changed package/module visibility |
+| `NoSuchFieldError` | Binary signature/field mismatch | Compiled against newer dependency, older library at runtime |
 
-Không phải tất cả những lỗi trên đều do `--source`/`--target`; dependencies, JAR shadowing, module path, class loaders và package relocation cũng có thể là nguyên nhân. Phân tích đúng lỗi và classpath trước khi chỉnh compiler flags.
+Not all of these errors come from `--source`/`--target`; dependencies, JAR shadowing, module path, class loaders, and package relocation can also cause them. Diagnose the exact error and classpath before changing compiler flags.
 
-## 8. Vì sao --release kiểm cả platform API?
+## 8. Why Does `--release` Check Platform APIs Too?
 
-### 8.1. Bối cảnh JEP 247
+### 8.1. Background: JEP 247
 
-**JEP 247 — Compile for Older Platform Versions** đưa `--release` vào `javac` từ Java 9. Trước đó, việc cross-compile với `-source`/`-target` cần cấu hình platform classes thích hợp, nếu không compiler có thể vô tình dùng API mới.
+**JEP 247 — Compile for Older Platform Versions** added `--release` to `javac` in Java 9. Previously, cross-compiling with `-source`/`-target` required configuring matching platform classes manually, or the compiler could accidentally use newer APIs.
 
-`--release` cung cấp compiler một **góc nhìn các API public, documented** mà release mục tiêu có, ngoài việc chọn language grammar và class-file version.
+`--release` gives the compiler a **view of the public, documented APIs** present in the target release, in addition to choosing language grammar and class-file version.
 
-Khi chọn:
+When specifying:
 
 ~~~bash
 javac --release 17 -d build/classes MyProgram.java
 ~~~
 
-compiler sẽ từ chối lời gọi Java platform APIs chỉ xuất hiện sau Java 17. Điều này đặc biệt hữu ích khi **CI đang dùng JDK 25** nhưng sản phẩm vẫn phải chạy trên **JDK 17**.
+the compiler rejects calls to Java platform APIs introduced after Java 17. This is especially useful when **CI runs on JDK 25** while the product still targets **JDK 17**.
 
-### 8.2. Không phải chỉ là bytecode rewriting
+### 8.2. It Is Not Bytecode Rewriting
 
-`--release` không biến lời gọi API mới thành implementation tương đương ở JVM cũ. Nếu `String.strip` chưa tồn tại trên Java 10, `--release 10` **bắt lỗi**, không tự sinh một phiên bản Java 10 của `strip`.
+`--release` does not rewrite calls to newer APIs into equivalent implementations for older JVMs. Since `String.strip` does not exist on Java 10, `--release 10` **fails compilation** rather than synthesizing a Java 10 version of `strip`.
 
-Cách sửa là:
+Proper fixes are:
 
-- Dùng API đã tồn tại ở release mục tiêu và bảo đảm semantics đúng.
-- Tự viết implementation thay thế có kiểm thử.
-- Chọn dependency hỗ trợ release đó.
-- Nâng **runtime baseline** theo kế hoạch nếu cần tính năng mới.
+- Use an API that exists in the target release and verify semantics match.
+- Write and test a custom replacement implementation.
+- Select a dependency supporting that release.
+- Raise the **runtime baseline** on schedule when newer features are required.
 
-### 8.3. Module system và API exports
+### 8.3. Module System and API Exports
 
-Từ Java 9, Java Platform Module System phân chia các APIs thành modules với exports rõ ràng.
+Since Java 9, the Java Platform Module System organizes APIs into modules with explicit exports.
 
-Khi dùng `--release` cho một release hỗ trợ modules, compiler cũng giới hạn tập Java SE/JDK APIs theo exports của release đó. Theo Oracle `javac` docs, không thể dùng `--add-exports` để **mở rộng** các package thuộc Java SE/JDK/system modules vốn bị đóng trong platform API view của release đích.
+When using `--release` for a module-enabled release, the compiler also restricts Java SE/JDK APIs to that release's exports. Per Oracle `javac` docs, `--add-exports` cannot be used to **widen** packages in Java SE/JDK/system modules that are unexported in the target release's platform API view.
 
-**Không dùng internal API như `sun.*` hoặc `com.sun.tools.javac.*` như một cách lách kiểm tra** để tạo ứng dụng “Java 10 compatible”. API nội bộ có thể thay đổi và không được bảo đảm bởi Java SE contract.
+**Do not use internal APIs such as `sun.*` or `com.sun.tools.javac.*` as a workaround** to build a "Java 10 compatible" app. Internal APIs can change and are not guaranteed by the Java SE contract.
 
-### 8.4. Không dùng --release cùng --source/--target
+### 8.4. Do Not Use `--release` Together with `--source`/`--target`
 
-Các lệnh sau **không hợp lệ**:
+The following commands are **invalid**:
 
 ~~~bash
 javac --release 17 --source 17 MyProgram.java
 javac --release 17 --target 17 MyProgram.java
 ~~~
 
-Theo `javac` documentation, `--release` không được dùng đồng thời với `--source` hoặc `--target`. Một option đã bao gồm cả hai trách nhiệm và kiểm API, nên không cần lặp.
+Per `javac` documentation, `--release` cannot be combined with `--source` or `--target`. One option already covers both responsibilities plus API checking, so do not duplicate them.
 
-### 8.5. Preview language features
+### 8.5. Preview Language Features
 
-`--enable-preview` được dùng khi cố ý phát triển với một preview feature của JDK hỗ trợ. Các giới hạn source/release của preview phụ thuộc compiler hiện hành; thông thường preview phải áp dụng cho **release của compiler đang dùng**, không phải một bản release cũ tùy ý.
+`--enable-preview` is used when intentionally developing with a preview feature supported by the JDK. Source/release constraints for preview depend on the current compiler; typically preview applies only to **the compiler's current release**, not an arbitrary older release.
 
-Không dùng `--enable-preview` như mẹo lách `--release 17` để đưa API Java 25 vào một artifact Java 17. Những tính năng preview cũng có yêu cầu runtime flag và rủi ro thay đổi qua các bản phát hành.
+Do not treat `--enable-preview` as a trick to bypass `--release 17` and sneak Java 25 APIs into a Java 17 artifact. Preview features also require runtime flags and carry the risk of changing across releases.
 
-## 9. API Java nền tảng khác dependency bên thứ ba
+## 9. Java Platform APIs Differ from Third-Party Dependencies
 
-`--release 17` giới hạn APIs của **Java SE/JDK platform**. Nó không bảo đảm mọi dependency trên `--class-path` hoặc `--module-path` tương thích Java 17.
+`--release 17` restricts **Java SE/JDK platform** APIs. It does not guarantee every dependency on `--class-path` or `--module-path` is compatible with Java 17.
 
-Ví dụ mô hình:
+Illustrative scenario:
 
 ~~~text
 App:
@@ -540,55 +540,55 @@ App:
   compiles to class-file major 61
 
 Dependency util.jar:
-  được biên dịch bằng Java 21
-  có class-file major 65
+  compiled with Java 21
+  has class-file major 65
 
 Runtime:
   Java 17
 
-App class có thể được JVM đọc,
-nhưng khi cần load một class từ util.jar có major 65,
-runtime Java 17 có thể báo UnsupportedClassVersionError.
+App classes can be read by the JVM,
+but when loading a class from util.jar with major 65,
+the Java 17 runtime can report UnsupportedClassVersionError.
 ~~~
 
-Một dependency cũng có thể được biên dịch với bytecode 17 nhưng **gọi API chỉ có trên Java 21** nếu nhà sản xuất JAR đã build sai tương tự.
+A dependency can also be compiled to bytecode 17 while **calling an API available only on Java 21** if the JAR author misconfigured their build similarly.
 
-### 9.1. Phải kiểm toàn bộ dependency graph
+### 9.1. Inspect the Entire Dependency Graph
 
-- Chọn versions của dependencies có công bố **minimum supported Java version** phù hợp.
-- Kiểm transitive dependencies và các code-generation plugins.
-- Để CI resolve dependencies từ repository có lock/version control phù hợp.
-- Kiểm module/classpath ở runtime giống cấu hình release.
-- Chạy integration tests trên runtime **thấp nhất** mà ứng dụng công bố hỗ trợ.
-- Nếu làm fat JAR hoặc shaded JAR, kiểm classes được đóng gói có major version hợp lệ và dependencies không bị thay nhầm phiên bản.
+- Choose dependency versions declaring a matching **minimum supported Java version**.
+- Check transitive dependencies and code-generation plugins.
+- Have CI resolve dependencies from repositories with appropriate locks/version control.
+- Verify runtime module/classpath aligns with the release configuration.
+- Run integration tests on the **lowest** runtime the application claims to support.
+- If building a fat JAR or shaded JAR, check that packaged classes have valid major versions and dependencies are not silently replaced with wrong versions.
 
-Compiler không có khả năng tự chứng minh mọi phép reflective call, dynamic proxy, service loader hoặc native code đều chạy trên JDK target.
+The compiler cannot prove that every reflective call, dynamic proxy, service loader, or native library will run on the target JDK.
 
-### 9.2. API của library có lifecycle khác Java SE API
+### 9.2. Library APIs Have a Different Lifecycle from Java SE APIs
 
-Một thư viện có thể khai báo API `Client.send()` giống nhau trên nhiều versions nhưng implementation phụ thuộc API JDK mới. Việc source của bạn chỉ dùng `Client.send()` không đảm bảo JAR hiện tại thực sự chạy trên JDK thấp nhất được hỗ trợ.
+A library might expose the same `Client.send()` method signature across versions while its implementation relies on a newer JDK API. Simply calling `Client.send()` in your source does not guarantee the current JAR actually runs on the lowest supported JDK.
 
-Vì vậy có **hai bài toán tách biệt**:
+Thus, there are **two distinct tasks**:
 
-1. Ràng buộc Java SE platform API bằng `--release`.
-2. Ràng buộc dependencies và behavior bằng dependency metadata, CI tests, static checks khi cần.
+1. Constrain Java SE platform APIs with `--release`.
+2. Constrain dependencies and behavior via dependency metadata, CI tests, and static checks when needed.
 
-### 9.3. Reflection có thể vượt khả năng kiểm tĩnh của --release
+### 9.3. Reflection Can Bypass Static `--release` Checks
 
 ~~~java
 Class<?> type = Class.forName(
         "some.optional.platform.ClassName");
 ~~~
 
-Tên class là string; compiler không tự giải nghĩa mọi giá trị runtime. `--release` không phải bộ phân tích full reflection graph. Code phải kiểm runtime feature availability hoặc dùng abstraction phù hợp khi có optional features.
+The class name is a string; the compiler cannot resolve arbitrary runtime values. `--release` is not a full reflection graph analyzer. Code must check runtime feature availability or use proper abstractions for optional features.
 
-**Không dùng reflection để lách kiểm tra release một cách mù quáng**. Việc chương trình chạy trên release nào phải được test trên JVM đó.
+**Do not use reflection blindly to evade release checks.** Which releases a program runs on must be verified on that JVM.
 
-## 10. Cấu hình Maven để phân biệt language/API đúng
+## 10. Configuring Maven to Distinguish Language and API Properly
 
-Với Maven Compiler Plugin hiện đại, tài liệu Apache Maven khuyến nghị dùng property `maven.compiler.release` hoặc cấu hình `release` phù hợp cho Maven 3; Maven 4 có thêm cơ chế khai báo source target version trong cấu trúc `sources`, tùy phiên bản plugin.
+With modern Maven Compiler Plugin, Apache Maven documentation recommends using the `maven.compiler.release` property or `release` configuration for Maven 3; Maven 4 introduces declaring source target versions in a `sources` structure, depending on the plugin version.
 
-Một phần cấu hình **Maven 3 POM**:
+Partial **Maven 3 POM** configuration:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -620,13 +620,13 @@ Một phần cấu hình **Maven 3 POM**:
 </project>
 ~~~
 
-**Ý nghĩa:** Maven chạy `javac` với target release 17, dùng source grammar, bytecode và Java platform APIs Java 17. Cấu hình không tự chỉ định Maven sẽ chạy bằng JDK 17: Maven có thể đang chạy dưới JDK 21/25 hoặc dùng toolchain riêng.
+**Meaning:** Maven invokes `javac` with target release 17, enforcing Java 17 source grammar, bytecode, and Java platform APIs. This configuration does not force Maven itself to run on JDK 17: Maven may run under JDK 21/25 or use a separate toolchain.
 
-Với dự án thực, luôn pin phiên bản Maven Compiler Plugin phù hợp môi trường/CI và kiểm cấu hình effective POM. Ví dụ trên là một POM tối thiểu để minh họa compiler settings, không liệt kê test plugins, dependencies hay application packaging.
+In real projects, always pin a Maven Compiler Plugin version suitable for your environment/CI and inspect the effective POM. The snippet above is a minimal POM illustrating compiler settings, omitting test plugins, dependencies, and application packaging.
 
-### 10.1. Chỉ đặt source và target trong Maven chưa đủ
+### 10.1. Setting Only Source and Target in Maven Is Not Enough
 
-Ví dụ:
+Example:
 
 ~~~xml
 <properties>
@@ -635,29 +635,29 @@ Ví dụ:
 </properties>
 ~~~
 
-Nó diễn đạt cú pháp/bytecode, **không tự ràng buộc Java platform APIs** khi build với JDK mới. Vì thế nên ưu tiên `maven.compiler.release` khi muốn đảm bảo API target.
+This expresses syntax/bytecode only and **does not automatically constrain Java platform APIs** when building with a newer JDK. Therefore, prefer `maven.compiler.release` when enforcing an API target.
 
-### 10.2. Maven Toolchains khác release
+### 10.2. Maven Toolchains Differ from `release`
 
-Maven Toolchains chọn một **JDK cụ thể để chạy compiler/tools**, còn `release` chọn **source+bytecode+platform API view** của artifact.
+Maven Toolchains select a **specific JDK to run the compiler/tools**, whereas `release` selects the **source+bytecode+platform API view** of the artifact.
 
-Ví dụ:
+Example:
 
 ~~~text
 Build toolchain: JDK 21
 maven.compiler.release: 17
 
-Compiler thực thi bằng JDK 21
+Compiler executes using JDK 21
 Source grammar: Java 17
 Class-file: Java 17
 Java platform API: Java 17
 ~~~
 
-Cả hai cơ chế có thể bổ sung cho nhau. Toolchain kiểm soát môi trường compiler; `release` bảo vệ compatibility target của artifact.
+Both mechanisms complement one another. Toolchains control the compiler environment; `release` protects the artifact's compatibility target.
 
-### 10.3. Maven 4 có khai báo sources/targetVersion
+### 10.3. Maven 4 Introduces `sources/targetVersion`
 
-Apache Maven Compiler Plugin 4.x docs giới thiệu dạng:
+Apache Maven Compiler Plugin 4.x docs introduce the form:
 
 ~~~xml
 <sources>
@@ -667,13 +667,13 @@ Apache Maven Compiler Plugin 4.x docs giới thiệu dạng:
 </sources>
 ~~~
 
-Cú pháp này cần đúng **Maven 4 và phiên bản compiler plugin 4.x**. Không tự áp vào POM Maven 3 nếu chưa nâng build stack. Nếu project dùng Maven 3, property `maven.compiler.release` là lựa chọn rõ ràng, còn được hỗ trợ.
+This syntax requires **Maven 4 and compiler plugin 4.x**. Do not drop it into a Maven 3 POM without upgrading the build stack. For Maven 3 projects, `maven.compiler.release` remains clear and supported.
 
-## 11. Cấu hình Gradle: toolchain và options.release làm hai việc khác nhau
+## 11. Configuring Gradle: Toolchain and `options.release` Do Two Different Things
 
-Gradle có **Java toolchains**, `sourceCompatibility`, `targetCompatibility` và `JavaCompile.options.release`. Theo Gradle documentation hiện hành, để cross-compile an toàn, nên **kết hợp toolchain và release** thay vì chỉ gán source/target.
+Gradle provides **Java toolchains**, `sourceCompatibility`, `targetCompatibility`, and `JavaCompile.options.release`. According to current Gradle documentation, for safe cross-compilation you should **combine toolchain and release** rather than setting only source/target.
 
-Ví dụ **build.gradle.kts**:
+Example **build.gradle.kts**:
 
 ~~~kotlin
 plugins {
@@ -691,15 +691,15 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Toolchain yêu cầu **compiler JDK 21**.
-- `options.release = 17` yêu cầu biên dịch theo Java 17 language rules, class-file target 17 và **Java 17 platform APIs**.
-- Project vẫn cần dependencies phù hợp và test Java 17 runtime.
+- Toolchain requests the **JDK 21 compiler**.
+- `options.release = 17` requests compiling against Java 17 language rules, class-file target 17, and **Java 17 platform APIs**.
+- The project still needs compatible dependencies and Java 17 runtime tests.
 
-Đoạn cấu hình này dùng **Gradle Kotlin DSL** hiện hành. Cách Gradle tìm/tải JDK toolchain có thể cần cấu hình repositories, môi trường CI và quyền truy cập thích hợp; không mặc định tự download thành công trên mọi máy.
+This snippet uses current **Gradle Kotlin DSL**. How Gradle discovers/downloads JDK toolchains can depend on configured repositories, CI environment, and appropriate permissions; do not assume auto-download works on every machine.
 
-### 11.1. sourceCompatibility không thay thế release
+### 11.1. `sourceCompatibility` Does Not Replace `release`
 
 ~~~kotlin
 java {
@@ -708,28 +708,28 @@ java {
 }
 ~~~
 
-Hai giá trị đó tương ứng với `-source` và `-target`. Chúng **không khóa API nền tảng** như `options.release`. Nếu sử dụng compiler JDK 21, project có thể lỡ gọi một API Java 21 mà runtime 17 không có.
+These two properties map to `-source` and `-target`. They **do not lock down platform APIs** like `options.release`. When compiling with JDK 21, a project can accidentally call a Java 21 API unavailable on runtime 17.
 
-### 11.2. Gradle toolchain không tự hạ platform API
+### 11.2. A Gradle Toolchain Does Not Automatically Lower Platform APIs
 
-Nếu chỉ đặt toolchain JDK 21 mà không đặt release, thường các tác vụ compile sẽ dùng mức source/target theo toolchain JDK 21 hoặc cấu hình mặc định hiện hữu. **Không** suy rằng toolchain tự hiểu app phải hỗ trợ Java 17.
+If you configure only a JDK 21 toolchain without `release`, compilation tasks typically default to the JDK 21 toolchain's source/target or existing defaults. **Do not** assume a toolchain knows your app must support Java 17.
 
-Hai câu hỏi cần được viết riêng trong build policy:
+Two separate questions should be answered explicitly in build policy:
 
 ~~~text
-JDK nào dùng để chạy compiler? => toolchain
-App phải chạy từ Java nào?      => options.release
+Which JDK runs the compiler?       => toolchain
+Which Java must the app run on?    => options.release
 ~~~
 
-### 11.3. Gradle source/target vẫn có công dụng?
+### 11.3. Do Gradle Source/Target Settings Still Have Uses?
 
-Có, trong những trường hợp đặc thù hoặc các dự án cũ. Nhưng khi có `options.release`, đây thường là ràng buộc **rõ và an toàn hơn** cho cross-compilation. Không cần pha trộn cấu hình gây mâu thuẫn; hãy chọn một baseline Java release được kiểm soát.
+Yes, in special cases or legacy projects. However, whenever `options.release` is available, it is normally the **clearer and safer** constraint for cross-compilation. Avoid mixing conflicting settings; pick a controlled baseline Java release.
 
-## 12. Kiểm chứng artifact và runtime sau compile
+## 12. Verifying Artifact and Runtime After Compilation
 
-### 12.1. Kiểm bản JDK đang chạy thực sự
+### 12.1. Check Which JDK Is Actually Running
 
-Các lệnh:
+Commands:
 
 ~~~bash
 java -version
@@ -737,145 +737,145 @@ javac -version
 javac --help
 ~~~
 
-Hãy chạy cả trên máy phát triển **và CI**. Có tình huống `java` trỏ JDK 17 nhưng `javac` trỏ JDK 21 do PATH/JAVA_HOME khác nhau. Một lần build local thành công không chứng minh pipeline production dùng cùng compiler.
+Run them both locally **and on CI**. Sometimes `java` points to JDK 17 while `javac` points to JDK 21 due to differing `PATH`/`JAVA_HOME`. A successful local build does not prove the production pipeline uses the same compiler.
 
-### 12.2. Kiểm class-file version
+### 12.2. Check Class-File Version
 
 ~~~bash
 javap -verbose out17/SourceApiMismatchDemo.class
 ~~~
 
-Tìm dòng:
+Look for:
 
 ~~~text
 major version: 61
 ~~~
 
-Chỉ có nghĩa class-file có format Java 17. Không đủ kết luận API compatibility: bạn cần kiểm compile đã dùng `--release 17` hoặc đúng runtime API và có tests.
+This means only that the class file uses the Java 17 format. It is not enough to prove API compatibility: verify compilation used `--release 17` (or matching runtime APIs) and that tests exist.
 
-### 12.3. Kiểm dependencies
+### 12.3. Inspect Dependencies
 
-- Chạy dependency tree của Maven/Gradle để phát hiện JAR bất ngờ.
-- Đọc minimum Java runtime được maintainer công bố.
-- Kiểm classfile versions của các classes đóng gói (có thể dùng `javap`/build checks).
-- Đặc biệt lưu ý libraries dùng reflection, native code hoặc bytecode generation.
-- Nếu code build thành **multi-release JAR**, kiểm các entries `META-INF/versions/` không tải vào runtime sai.
+- Run Maven/Gradle dependency tree checks to catch unexpected JARs.
+- Read the minimum Java runtime published by maintainers.
+- Check class-file versions of packaged classes (using `javap`/build checks).
+- Pay special attention to libraries using reflection, native code, or bytecode generation.
+- If building a **multi-release JAR**, verify `META-INF/versions/` entries are not loaded on the wrong runtime.
 
-### 12.4. Kiểm chạy trên release tối thiểu
+### 12.4. Test on the Minimum Supported Release
 
-Nếu sản phẩm công bố hỗ trợ Java 17, CI nên có một job **chạy tests bằng JDK 17 thật**. Sau đó có thể thêm các phiên bản JDK mới mà tổ chức hỗ trợ.
+If the product declares Java 17 support, CI should have a job **running tests on an actual JDK 17**. You can then add newer JDKs supported by your organization.
 
-Một chiến lược:
+One strategy:
 
 ~~~text
 Compile JDK 21 / --release 17
   |
-  +-- Unit tests on JDK 17  [minimum runtime]
+  +-- Unit tests on JDK 17        [minimum runtime]
   +-- Integration tests on JDK 17
-  +-- Tests on JDK 21      [newer supported runtime]
+  +-- Tests on JDK 21             [newer supported runtime]
   +-- Security/dependency checks
   +-- Deployment smoke test
 ~~~
 
-Điều này phát hiện nhiều lỗi mà compiler không thể dự báo: libraries không tương thích, module access, reflective calls, OS-dependent code, behavior khác nhau và launcher configuration.
+This catches many issues the compiler cannot foresee: incompatible libraries, module access, reflective calls, OS-dependent code, behavioral differences, and launcher configuration.
 
-### 12.5. Khi chạy thất bại, phân loại nguyên nhân trước khi sửa
+### 12.5. When Execution Fails, Classify the Cause Before Fixing
 
-Nếu thấy `UnsupportedClassVersionError`, kiểm class-file major và runtime version trước; không vội viết lại source.
+If you see `UnsupportedClassVersionError`, inspect the class-file major version and runtime version first; do not rush to rewrite source code.
 
-Nếu thấy `NoSuchMethodError`, kiểm:
+If you see `NoSuchMethodError`, check:
 
-1. Method thuộc Java platform hay thư viện bên thứ ba?
-2. Code đã compile bằng JDK nào và flags gì?
-3. Runtime thực tế load class/method từ đâu?
-4. Có dependency version khác giữa build/run không?
-5. Có reflection/class loader/plugin che khuất class đúng không?
+1. Does the method belong to the Java platform or a third-party library?
+2. Which JDK and flags compiled the code?
+3. Where did the actual runtime load the class/method from?
+4. Is there a dependency version mismatch between build and run?
+5. Is reflection, a class loader, or a plugin shadowing the intended class?
 
-Chỉ khi đã xác định **API nền tảng mới hơn runtime** mới quy trực tiếp cho việc không ràng buộc `--release` đúng mức.
+Only after confirming **the platform API is newer than the runtime** should you attribute it directly to missing `--release` constraints.
 
-## 13. Annotation processing, code generation và các ranh giới khác
+## 13. Annotation Processing, Code Generation, and Other Boundaries
 
-### 13.1. Annotation processor chạy ở build JDK
+### 13.1. Annotation Processors Run on the Build JDK
 
-Annotation processors có thể chạy bằng compiler/JDK mới dù app target runtime cũ. Hai thứ cần kiểm riêng:
+Annotation processors may run on a newer compiler/JDK even when the app targets an older runtime. Two separate things must be verified:
 
-- **Processor tool:** có tương thích compiler/build JDK không?
-- **Generated source/classes:** có tuân theo `--release` của artifact mục tiêu không?
+- **Processor tool:** is it compatible with the compiler/build JDK?
+- **Generated sources/classes:** do they conform to the target artifact's `--release`?
 
-`--release` kiểm code do `javac` biên dịch trong compilation đang cấu hình, nhưng không tự đảm bảo mọi tool thứ ba tạo bytecode bên ngoài compiler có target đúng. Nếu framework sinh classes runtime bằng ASM/Byte Buddy, cần kiểm target class-file và API dependency.
+`--release` checks code compiled by `javac` in the configured compilation task, but cannot ensure third-party tools generating bytecode outside the compiler target the right version. If a framework generates classes at runtime with ASM/Byte Buddy, check target class-file versions and API dependencies.
 
-### 13.2. Mã generated có API mới hơn
+### 13.2. Generated Code Using Newer APIs
 
-Một annotation processor có thể sinh:
+An annotation processor might generate:
 
 ~~~java
-// Java 17 code vẫn dùng API đúng Java 17.
+// Java 17 code using a valid Java 17 API.
 String hex = java.util.HexFormat
         .of().toHexDigits(255);
 ~~~
 
-`HexFormat` có từ Java 17, nên nếu target Java 11 thì `--release 11` phải từ chối generated source tham chiếu `HexFormat`. Dự án cần chọn generator phù hợp hoặc nâng runtime baseline.
+`HexFormat` was introduced in Java 17, so if targeting Java 11, `--release 11` must reject generated source referencing `HexFormat`. The project must choose a compatible generator or raise the runtime baseline.
 
-### 13.3. JNI và native libraries
+### 13.3. JNI and Native Libraries
 
-`--release` không đảm bảo version hệ thống của thư viện C/C++, ABI hay architecture phù hợp. Nếu ứng dụng gọi JNI, vẫn cần kiểm đúng OS, libc, CPU architecture và native resources.
+`--release` does not ensure matching C/C++ system library versions, ABIs, or architectures. If an application uses JNI, verify OS, libc, CPU architecture, and native resources separately.
 
-### 13.4. Module path và classpath
+### 13.4. Module Path and Classpath
 
-`--release` khóa **platform API view**, nhưng classpath/module path còn có libraries riêng. Một module có thể yêu cầu version Java cao hơn target; compiler flags không tự chuyển những modules thành tương thích.
+`--release` locks down the **platform API view**, while classpath/module path hold separate libraries. A module may require a higher Java version than the target; compiler flags do not convert those modules into compatible versions.
 
-Khi dùng Java modules, tránh áp dụng `--add-exports` để vượt quyền truy cập vào internal JDK APIs; đặc biệt với `--release` nhắm JDK 9+ còn có những hạn chế được `javac` kiểm soát.
+When using Java modules, avoid applying `--add-exports` to bypass access controls into internal JDK APIs; in particular, with `--release` targeting JDK 9+, `javac` enforces restrictions on widening exports.
 
-## 14. Những giới hạn dễ quên của --release
+## 14. Easily Overlooked Limits of `--release`
 
-| Điều --release kiểm soát | Điều không kiểm soát |
+| What `--release` Controls | What It Does Not Control |
 | --- | --- |
-| Java grammar của release mục tiêu | Dữ liệu config/runtime environment |
-| Class-file target version | OS architecture và native libraries |
-| APIs thuộc Java SE/JDK platform được compiler cho phép | Mọi API bên thứ ba và transitive JAR |
-| Platform modules/exports phù hợp compile view | Reflection/dynamic loading không thể phân tích hết |
-| Lỗi API mới hơn target trong source được compile | Runtime behavior của API trên mọi vendor |
-| Phát hiện nguồn không tương thích tại compile time | Business logic correctness |
-| Ngăn một số cách dùng API nội bộ | Security vulnerabilities trong dependencies |
-| Giúp reproducible compatibility policy | Chạy test trên runtime tối thiểu |
+| Target release Java grammar | Runtime configuration / environment data |
+| Class-file target version | OS architecture and native libraries |
+| Java SE/JDK platform APIs permitted by the compiler | Third-party APIs and transitive JARs |
+| Platform modules/exports for the compile view | Reflection/dynamic loading not statically analyzable |
+| Flagging post-target APIs in compiled source | Runtime API behavior across every vendor |
+| Catching incompatible source at compile time | Business logic correctness |
+| Blocking certain internal API uses | Security vulnerabilities in dependencies |
+| Enabling reproducible compatibility policy | Running tests on the minimum runtime |
 
-### 14.1. --release không cài đặt Java runtime đích
+### 14.1. `--release` Does Not Bundle the Target Java Runtime
 
-Lệnh:
+The command:
 
 ~~~bash
 javac --release 17 MyProgram.java
 ~~~
 
-không tạo một JDK 17 bên trong JAR, không cài JRE và không đổi `java -version`. Deployment vẫn phải có JVM phù hợp.
+does not embed JDK 17 inside a JAR, install a JRE, or change `java -version`. Deployment still needs an appropriate JVM.
 
-### 14.2. --release không bảo đảm Java API bất biến về behavior
+### 14.2. `--release` Does Not Freeze Java API Behavior
 
-Một method tồn tại từ Java 8 có thể vẫn có những thay đổi implementation/behavior được tài liệu hóa hoặc liên quan OS, timezone, locale và security policy. Compile chỉ xác nhận method/type hợp lệ theo API model, không chứng minh business behavior.
+A method present since Java 8 can still have documented implementation/behavior changes or differences tied to OS, timezone, locale, and security policies. Compilation confirms only that the method/type is valid under the API model, not business behavior.
 
-### 14.3. --release có thể không hoạt động với target quá cũ
+### 14.3. `--release` May Not Work for Very Old Targets
 
-Mỗi bản compiler có danh sách release được hỗ trợ. Khi quá cũ, bạn có thể cần một toolchain phù hợp hoặc nâng baseline. Đừng tìm cách bỏ `--release` chỉ để hết lỗi rồi tuyên bố artifact tương thích.
+Each compiler has a finite list of supported releases. When a target is too old, you may need an appropriate toolchain or to raise the baseline. Do not drop `--release` simply to silence errors and claim the artifact is compatible.
 
-### 14.4. --release và internal API
+### 14.4. `--release` and Internal APIs
 
-`--release` chỉ cung cấp documented public supported platform API. Không đảm bảo code đang phụ thuộc một internal package hoặc JDK implementation detail sẽ vẫn compile. Lỗi này thường là **tín hiệu cần sửa phụ thuộc API nội bộ**, không phải lý do để tắt mọi kiểm soát.
+`--release` exposes only documented, publicly supported platform APIs. It does not guarantee code relying on an internal package or JDK implementation detail will continue to compile. Such errors are usually **a signal to fix internal API dependencies**, not a reason to disable checks.
 
-## 15. Hướng dẫn migration source/target sang release
+## 15. Guide to Migrating from `source/target` to `release`
 
-### Bước 1 — Ghi nhận các phiên bản hiện có
+### Step 1 — Inventory Current Versions
 
-- Build đang chạy bằng JDK nào (JDK 17, 21, 25...)?
-- `--source` và `--target` đang được đặt ở đâu (CLI/Maven/Gradle/IDE)?
-- Runtime tối thiểu được sản phẩm cam kết là bản nào?
-- Có multi-release JAR hoặc nhiều modules với target khác nhau?
-- Dependencies có yêu cầu JDK mới hơn không?
+- Which JDK runs the build (JDK 17, 21, 25...)?
+- Where are `--source` and `--target` configured (CLI/Maven/Gradle/IDE)?
+- What is the minimum runtime promised by the product?
+- Are there multi-release JARs or multiple modules with differing targets?
+- Do dependencies require a newer JDK?
 
-### Bước 2 — Chọn minimum supported Java runtime
+### Step 2 — Choose the Minimum Supported Java Runtime
 
-Ví dụ hệ thống chấp nhận Java 17 trở lên. Đó phải là quyết định dựa trên chính sách bảo trì, dependency support và production environment, không chỉ do developer đang có JDK 25.
+For example, the system supports Java 17 and above. That decision should rest on maintenance policy, dependency support, and production environments, not merely because a developer happens to have JDK 25 installed.
 
-### Bước 3 — Đổi compiler settings sang --release
+### Step 3 — Switch Compiler Settings to `--release`
 
 CLI:
 
@@ -899,142 +899,142 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Chọn compiler/toolchain **có hỗ trợ** release 17; với build phức tạp, xác nhận effective compiler arguments.
+Select a compiler/toolchain that **supports** release 17; in complex builds, inspect effective compiler arguments.
 
-### Bước 4 — Sửa accidental API usage
+### Step 4 — Fix Accidental API Usage
 
-Nếu code lỡ gọi `String.formatted` (Java 15) khi target Java 11, `--release 11` sẽ bắt lỗi. Lúc đó:
+If code accidentally calls `String.formatted` (Java 15) while targeting Java 11, `--release 11` catches the error. Then:
 
-- Thay bằng `String.format` nếu semantics phù hợp.
-- Hoặc nâng runtime baseline nếu cần feature mới.
-- Hoặc giữ API compat qua abstraction và nhiều artifacts có version rõ.
+- Replace with `String.format` if semantics match.
+- Or raise the runtime baseline if the new feature is needed.
+- Or maintain API compatibility via abstraction and explicitly versioned artifacts.
 
-**Không** đổi trở lại `--source 11 --target 11` chỉ để một lời gọi mới hơn 11 lọt compile rồi fail khi deploy.
+**Do not** revert to `--source 11 --target 11` just to let a post-11 call slip past compilation and fail upon deployment.
 
-### Bước 5 — Test runtime tối thiểu và cập nhật CI
+### Step 5 — Test on the Minimum Runtime and Update CI
 
-Chạy unit/integration/smoke tests trên JDK mục tiêu thật. Đặc biệt kiểm các modules được tải động, dependencies và native libraries.
+Run unit/integration/smoke tests on the actual target JDK. Pay special attention to dynamically loaded modules, dependencies, and native libraries.
 
-### Bước 6 — Kiểm release policy định kỳ
+### Step 6 — Review Release Policy Periodically
 
-Khi nâng compiler JDK, danh sách supported `--release` values có thể thay đổi. Kiểm `javac --help` trên CI. Đồng thời rà lại dependency minimum JDK requirements và support windows, tránh trường hợp build thành công nhưng runtime baseline đã không còn được tổ chức hoặc vendor hỗ trợ.
+When upgrading the compiler JDK, the list of supported `--release` values may change. Check `javac --help` in CI. Also review dependency minimum JDK requirements and support windows so builds do not succeed while targeting a runtime baseline no longer supported by your organization or vendors.
 
-## 16. Những lỗi hiểu nhầm phổ biến
+## 16. Common Misconceptions
 
-| Nhận định sai | Sự thật | Cách giải quyết |
+| Misconception | Reality | Fix |
 | --- | --- | --- |
-| “--source 10 nghĩa chỉ dùng API Java 10.” | Chỉ giới hạn language grammar | Dùng `--release 10` trên compiler hỗ trợ |
-| “--target 10 bảo đảm chạy mọi app trên Java 10.” | Chỉ class-file format | Khóa API và test runtime |
-| “--release chỉ là source+target viết gọn.” | Nó còn khóa platform API | Ưu tiên `--release` |
-| “Mã chỉ dùng cú pháp cũ luôn chạy trên Java cũ.” | Có thể gọi API mới | So API release của từng method |
-| “Có bytecode major 54 là đủ chạy Java 10.” | API/dependency có thể thiếu | Cross-compile đúng release |
-| “JDK 25 compiler đương nhiên hỗ trợ mọi release trước.” | Có tập hữu hạn | Xem `javac --help` |
-| “Lỗi NoSuchMethodError luôn do Java SE.” | Có thể do dependency version mismatch | Kiểm classpath/runtime |
-| “Toolchain 21 tự ràng buộc API 17.” | Toolchain chọn JDK, không tự đặt release 17 | Cấu hình release riêng |
-| “Maven source/target đủ chặn API mới.” | Không khóa platform API | `maven.compiler.release` |
-| “Gradle targetCompatibility đảm bảo API cũ.” | Không | `options.release` |
-| “Release 17 hạ dependency Java 21 xuống 17.” | JAR third-party vẫn như cũ | Chọn dependency compatible |
-| “Release 17 cài JRE 17 vào artifact.” | Không | Deployment chọn runtime |
-| “Preview giúp đưa API mới về JVM cũ.” | Không phải backporting | Dùng supported APIs |
-| “--release và --source dùng cùng nhau được.” | Không | Chỉ dùng release |
-| “Java 10 var là một kiểu Object.” | var chỉ là local type inference tại compile | Đọc kiểu được suy luận |
-| “List.of là API Java 10 mới thêm.” | List.of từ Java 9 | Đọc Javadoc since field |
-| “String.strip có từ Java 10.” | Có từ Java 11 | Sửa API hoặc nâng target |
-| “JVM mới hơn lúc chạy luôn tương thích mọi lib.” | Behavior/modules/dependencies có thể đổi | Test matrix |
-| “Compiler success đủ chứng nhận vận hành.” | Compile không kiểm production environment | Integration/smoke tests |
+| "`--source 10` means only Java 10 APIs are used." | Restricts language grammar only | Use `--release 10` on a supporting compiler |
+| "`--target 10` guarantees any app runs on Java 10." | Class-file format only | Lock APIs and test runtime |
+| "`--release` is just shorthand for source+target." | It also locks platform APIs | Prefer `--release` |
+| "Code using only old syntax always runs on old Java." | It may call newer APIs | Check each method's API release |
+| "Bytecode major 54 is enough to run on Java 10." | APIs/dependencies may be missing | Cross-compile with the right release |
+| "A JDK 25 compiler naturally supports all prior releases." | Only a finite set is supported | Run `javac --help` |
+| "`NoSuchMethodError` is always Java SE's fault." | May be a dependency version mismatch | Check classpath/runtime |
+| "Toolchain 21 automatically enforces API 17." | Toolchain picks JDK, not release 17 | Configure release separately |
+| "Maven source/target is enough to block new APIs." | Does not lock platform APIs | `maven.compiler.release` |
+| "Gradle `targetCompatibility` guarantees old APIs." | No | `options.release` |
+| "Release 17 downgrades a Java 21 dependency to 17." | Third-party JARs stay unchanged | Choose compatible dependencies |
+| "Release 17 bundles JRE 17 in the artifact." | No | Deployment selects runtime |
+| "Preview brings new APIs back to older JVMs." | Not a backporting mechanism | Use supported APIs |
+| "`--release` and `--source` can be combined." | No | Use release alone |
+| "Java 10 `var` is an `Object` type." | `var` is compile-time local type inference | Check the inferred type |
+| "`List.of` is a newly added Java 10 API." | `List.of` is from Java 9 | Read the Javadoc `@since` field |
+| "`String.strip` has existed since Java 10." | Added in Java 11 | Change API or raise target |
+| "A newer runtime JVM always stays compatible with every lib." | Behavior/modules/dependencies can change | Use a test matrix |
+| "Compiler success certifies production operation." | Compilation does not check production | Run integration/smoke tests |
 
-## 17. Checklist code review và CI
+## 17. Code Review and CI Checklist
 
 ### Developer
 
-- [ ] Xác định Java runtime tối thiểu sản phẩm hỗ trợ.
-- [ ] Phân biệt source grammar, class-file target và platform API.
-- [ ] Dùng `javac --release` khi build với JDK mới cho runtime cũ.
-- [ ] Không giả định `--source` tự giới hạn Java platform APIs.
-- [ ] Không nghĩ `--target` sẽ hạ dependencies.
-- [ ] Kiểm API `@since` trong Javadoc khi nghi method quá mới.
-- [ ] Không dùng unsupported internal APIs để lách module exports.
-- [ ] Kiểm annotation processors và generated code.
-- [ ] Không dùng Java preview features cho baseline khác.
-- [ ] Có unit tests cho thay đổi API tương đương về behavior.
+- [ ] Identified the minimum Java runtime supported by the product.
+- [ ] Distinguished source grammar, class-file target, and platform API.
+- [ ] Used `javac --release` when building with a newer JDK for an older runtime.
+- [ ] Did not assume `--source` restricts Java platform APIs.
+- [ ] Did not assume `--target` downgrades dependencies.
+- [ ] Checked API `@since` in Javadoc when suspecting a method is too new.
+- [ ] Avoided unsupported internal APIs to bypass module exports.
+- [ ] Checked annotation processors and generated code.
+- [ ] Avoided Java preview features for a different baseline.
+- [ ] Added unit tests for behavioral equivalence when replacing APIs.
 
 ### Build/CI
 
-- [ ] Pin build JDK/toolchain vendor/build khi cần reproducibility.
-- [ ] Chạy `javac --help` để kiểm release supported của compiler đó.
-- [ ] Khai báo `maven.compiler.release` hoặc Gradle `options.release`.
-- [ ] Không để source/target và release mâu thuẫn.
-- [ ] Build/test dùng dependency versions được kiểm soát.
-- [ ] Test trên minimum supported runtime thật.
-- [ ] Kiểm class-file version của JARs (đặc biệt transitive/fat JAR).
-- [ ] Kiểm runtime modules, classpath và native dependencies.
-- [ ] Tránh compile với JDK mới rồi deploy trên JDK cũ mà không test.
-- [ ] Ghi rõ policy khi thay đổi minimum Java version.
+- [ ] Pinned build JDK/toolchain vendor and build when reproducibility matters.
+- [ ] Ran `javac --help` to confirm the compiler supports the release.
+- [ ] Configured `maven.compiler.release` or Gradle `options.release`.
+- [ ] Avoided conflicting source/target and release settings.
+- [ ] Built/tested with controlled dependency versions.
+- [ ] Tested on the actual minimum supported runtime.
+- [ ] Checked class-file versions of JARs (especially transitive/fat JARs).
+- [ ] Checked runtime modules, classpath, and native dependencies.
+- [ ] Avoided compiling on a newer JDK and deploying on an older JDK without tests.
+- [ ] Documented policy when changing the minimum Java version.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** `javac --source 17` giới hạn những gì?
+**Q1.** What does `javac --source 17` restrict?
 
-**Đáp án:** Cú pháp Java source theo ngôn ngữ Java 17; không tự khóa mọi Java platform APIs của compiler về đúng Java 17.
+**A:** Java source syntax per the Java 17 language rules; it does not automatically lock down all compiler Java platform APIs to Java 17.
 
-**Câu 2.** `javac --target 17` làm gì?
+**Q2.** What does `javac --target 17` do?
 
-**Đáp án:** Chọn class-file format tương thích Java 17, không chứng minh method/class dùng có ở Java 17.
+**A:** Selects a class-file format compatible with Java 17; it does not prove used methods/classes exist in Java 17.
 
-**Câu 3.** `javac --release 17` thêm điều gì so với source/target?
+**Q3.** What does `javac --release 17` add compared to source/target?
 
-**Đáp án:** Ràng buộc tập Java SE/JDK platform APIs được phép dùng theo release 17.
+**A:** Constrains the allowed Java SE/JDK platform APIs to release 17.
 
-**Câu 4.** Vì sao `var` và `String.strip` cho ví dụ Java 10?
+**Q4.** Why do `var` and `String.strip` form a Java 10 example?
 
-**Đáp án:** `var` là cú pháp Java 10; `String.strip` là API Java 11, nên code có thể đúng cú pháp nhưng sai API target Java 10.
+**A:** `var` is Java 10 syntax; `String.strip` is a Java 11 API, so the code can be syntactically valid yet fail the Java 10 API target.
 
-**Câu 5.** Với JDK 17 javac, `--source 10 --target 10` có thể biên dịch mã gọi `String.strip` không?
+**Q5.** With JDK 17 `javac`, can `--source 10 --target 10` compile code calling `String.strip`?
 
-**Đáp án:** Có thể, vì compiler nhìn API mới hơn mà không bị khóa theo Java 10.
+**A:** Possibly yes, because the compiler sees newer APIs without being locked to Java 10.
 
-**Câu 6.** Vì sao `--release 10` có thể từ chối chính mã đó?
+**Q6.** Why does `--release 10` reject that same code?
 
-**Đáp án:** Java 10 platform API không có method `String.strip()`.
+**A:** The Java 10 platform API does not have `String.strip()`.
 
-**Câu 7.** Class-file major 54 có bảo đảm artifact chạy Java 10?
+**Q7.** Does class-file major 54 guarantee an artifact runs on Java 10?
 
-**Đáp án:** Không. Nó chỉ nói class-file encoding phù hợp; API/dependency có thể không có.
+**A:** No. It indicates only that the class-file encoding matches; APIs or dependencies may still be absent.
 
-**Câu 8.** `--release 17` có kiểm JAR third-party đã biên dịch bằng Java 21 không?
+**Q8.** Does `--release 17` check a third-party JAR compiled with Java 21?
 
-**Đáp án:** Không tự bảo đảm toàn bộ dependency graph; phải kiểm JAR versions và runtime tests.
+**A:** It does not automatically safeguard the entire dependency graph; check JAR versions and run runtime tests.
 
-**Câu 9.** Gradle toolchain JDK 21 và `options.release=17` có mâu thuẫn không?
+**Q9.** Do Gradle toolchain JDK 21 and `options.release=17` conflict?
 
-**Đáp án:** Không. Toolchain quyết định compiler JDK; release quyết định artifact target Java 17.
+**A:** No. Toolchain picks the compiler JDK; release selects the Java 17 artifact target.
 
-**Câu 10.** Maven `maven.compiler.source=17` có thay `maven.compiler.release=17` không?
+**Q10.** Does Maven `maven.compiler.source=17` replace `maven.compiler.release=17`?
 
-**Đáp án:** Không. Property source giới hạn cú pháp, còn release bao gồm platform APIs.
+**A:** No. The `source` property restricts syntax, whereas `release` includes platform APIs.
 
-**Câu 11.** Tại sao một JDK mới có thể không hỗ trợ `--release 10`?
+**Q11.** Why might a newer JDK not support `--release 10`?
 
-**Đáp án:** Compiler chỉ hỗ trợ current và một số previous releases, cần xem `javac --help`.
+**A:** Compilers support only the current and a limited number of previous releases; check `javac --help`.
 
-**Câu 12.** Để tuyên bố hỗ trợ Java 17, cần bước nào ngoài compile?
+**Q12.** To claim Java 17 support, what steps are needed besides compilation?
 
-**Đáp án:** Chạy test thật trên JDK 17, kiểm dependencies/modules/native code và deployment configuration.
+**A:** Run real tests on JDK 17, and verify dependencies, modules, native code, and deployment configuration.
 
-## 18. Tài liệu chính thức và nguồn còn áp dụng
+## 18. Official and Currently Applicable Sources
 
-- [Oracle Java SE 26 — The javac Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): hợp đồng hiện đại của `--source`, `--target`, `--release`; giới hạn API và cross-compilation.
-- [Oracle Java SE 25 — The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): chi tiết các options và supported releases.
-- [Oracle Java SE 17 — The javac Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): ví dụ áp dụng với JDK 17, nhất là so source/target và release 10.
-- [OpenJDK JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): nguồn gốc và mục tiêu ràng buộc platform API với `--release`.
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` được giới thiệu ở Java 10.
-- [Oracle Java SE 17 — String.strip()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()): phương thức có `@since 11`.
-- [Oracle Java SE 17 — List.of()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#of()): API có từ Java 9.
-- [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): `maven.compiler.release` và giới hạn `source`/`target`.
-- [Apache Maven Compiler Plugin 4.x — Setting the --release of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html): phân biệt Maven 3 và Maven 4 configuration.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): toolchain vs `options.release` vs source/target compatibility.
-- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): các phương án chọn Java version và ý nghĩa API compatibility.
-- [Oracle Java SE 17 — javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): xác định class-file major version.
-- [Java Virtual Machine Specification — Class File Format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): `major_version`, `minor_version` và điều kiện JVM tải classes.
+- [Oracle Java SE 26 — The javac Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): modern contract of `--source`, `--target`, `--release`; API limits and cross-compilation.
+- [Oracle Java SE 25 — The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): option details and supported releases.
+- [Oracle Java SE 17 — The javac Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): examples with JDK 17, especially comparing source/target vs. release 10.
+- [OpenJDK JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): origin and motivation for constraining platform APIs via `--release`.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` introduced in Java 10.
+- [Oracle Java SE 17 — String.strip()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()): method marked `@since 11`.
+- [Oracle Java SE 17 — List.of()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#of()): API available since Java 9.
+- [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): `maven.compiler.release` and limits of `source`/`target`.
+- [Apache Maven Compiler Plugin 4.x — Setting the --release of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html): distinguishing Maven 3 and Maven 4 configurations.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): toolchain vs. `options.release` vs. source/target compatibility.
+- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): options for choosing Java versions and meaning of API compatibility.
+- [Oracle Java SE 17 — javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): inspecting class-file major versions.
+- [Java Virtual Machine Specification — Class File Format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html): `major_version`, `minor_version`, and JVM class-loading conditions.
 
-**Ghi nhớ:** `--source` điều khiển **ngôn ngữ nguồn**, `--target` điều khiển **class-file format**, còn `--release` điều khiển **cả hai cùng với Java platform APIs**. Chương trình chỉ dùng cú pháp Java 10 vẫn có thể vô tình gọi API Java 11 rồi lỗi khi chạy trên Java 10 nếu build thiếu ràng buộc API. Khi xây một ứng dụng cho JVM cũ hơn compiler, **ưu tiên `--release`, xác nhận compiler hỗ trợ target, kiểm dependencies và chạy tests trên runtime tối thiểu thật**.
+**Remember:** `--source` controls **source language syntax**, `--target` controls **class-file format**, while `--release` controls **both together with Java platform APIs**. A program using only Java 10 syntax can still accidentally call a Java 11 API and fail on Java 10 if the build lacks API constraints. When building an application for a JVM older than the compiler, **prefer `--release`, confirm the compiler supports the target, inspect dependencies, and run tests on the actual minimum runtime**.

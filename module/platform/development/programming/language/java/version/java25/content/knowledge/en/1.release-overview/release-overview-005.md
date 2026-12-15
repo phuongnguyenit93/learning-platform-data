@@ -1,131 +1,131 @@
-# Bản đồ thay đổi ngôn ngữ, API, JVM, quan sát và hiệu năng của Java 25
+# Map of Java 25 Language, API, JVM, Observability, and Performance Changes
 
-**Java 25** là một bản phát hành Java/JDK dài hạn (LTS), được phát hành vào tháng 9 năm 2025. Giá trị của Java 25 không nằm ở một cú pháp riêng lẻ mà ở sự trưởng thành đồng thời của ngôn ngữ, API dùng cho ứng dụng hiện đại, cơ chế tối ưu JVM, công cụ ghi nhận hiệu năng và quy trình xây dựng/triển khai. Ví dụ: lập trình viên có thể viết một chương trình nguồn ngắn gọn, đưa ngữ cảnh yêu cầu qua `ScopedValue`, dẫn xuất khóa bằng KDF API, làm nóng ứng dụng bằng AOT cache và quan sát luồng xử lý bằng Java Flight Recorder (JFR).
+**Java 25** is a long-term support (LTS) Java/JDK release shipped in September 2025. Java 25's value lies not in any single syntax addition, but in the simultaneous maturation of the language, APIs for modern applications, JVM optimization mechanisms, performance-recording tools, and build/deployment workflows. For instance, developers can write a concise source program, pass request context via `ScopedValue`, derive keys with the KDF API, warm up the application with an AOT cache, and observe execution flows with Java Flight Recorder (JFR).
 
-Bài thuộc chương **Tổng quan Java 25** của module **JAVA_VERSION_JAVA25**. Nội dung định hướng cho người học khám phá những khả năng **còn hữu ích trong phát triển Java hiện đại**, gồm chương trình nguồn gọn, module import, hàm khởi tạo linh hoạt, ScopedValue, Key Derivation Function API, AOT cache, JFR và đánh giá tác động nâng cấp JDK.
+This lesson belongs to the **Java 25 Overview** chapter of the **JAVA_VERSION_JAVA25** module. The content guides learners through capabilities that **remain useful in modern Java development**, covering compact source files, module imports, flexible constructor bodies, ScopedValue, the Key Derivation Function API, AOT cache, JFR, and JDK upgrade impact assessment.
 
-**Nguyên tắc lựa chọn nội dung:** chỉ giới thiệu giải pháp còn phù hợp để sử dụng hoặc đánh giá hiện nay. Các tính năng ở trạng thái **preview, incubator hoặc experimental trong JDK 25** được đánh dấu rõ là hướng thử nghiệm có kiểm soát, **không** được trình bày như API ổn định đã sẵn sàng đưa vào production. Bài không khuyến khích dựa vào cơ chế từng được preview nhưng đã bị rút lại, hay tiếp tục sử dụng API đã lỗi thời chỉ vì chúng từng xuất hiện trong lịch sử Java.
+**Content selection principle:** present only solutions that remain appropriate to use or evaluate today. Features in **preview, incubator, or experimental status in JDK 25** are clearly marked as controlled trial tracks, **not** presented as production-ready stable APIs. This lesson does not encourage relying on withdrawn preview mechanisms or continuing to use obsolete APIs simply because they existed in Java's history.
 
-> **Phạm vi phiên bản:** các trạng thái “chính thức”, “preview” và “incubator” trong bảng này nói về **JDK 25**, không phải một cam kết rằng trạng thái đó sẽ giữ nguyên ở mọi phiên bản JDK tương lai. Khi triển khai trên JDK mới hơn, kiểm tra tài liệu của đúng phiên bản đang chạy. Những đoạn lệnh có tác dụng đo đạc/tạo cache là hướng dẫn thực hành, không phải kết quả đã benchmark trên máy của người học.
+> **Version scope:** statuses such as "final", "preview", and "incubator" in these tables describe **JDK 25**, not a guarantee that the status remains unchanged across all future JDK versions. When deploying on a newer JDK, check the documentation for the exact version running. Commands that measure or generate caches are practical instructions, not benchmark results measured on the learner's machine.
 
-## 1. Mục tiêu học tập và cách đọc bản đồ
+## 1. Learning objectives and how to read the map
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân loại thay đổi Java 25 thành **ngôn ngữ**, **API/thư viện**, **JVM/runtime**, **quan sát/JFR**, **hiệu năng** và **khả năng tương thích**.
-2. Phân biệt **tính năng chính thức (final/permanent)** với **preview**, **incubator** và **experimental**; chọn mức sử dụng phù hợp.
-3. Viết ví dụ Java 25 cho compact source file, module import, flexible constructor bodies và scoped values.
-4. Hiểu mục đích của `javax.crypto.KDF`, cách dùng HKDF đúng ngữ cảnh và vì sao nó không phải hàm băm mật khẩu người dùng.
-5. Tạo và sử dụng AOT cache theo một training run đại diện, so startup/warmup với baseline không cache.
-6. Sử dụng JFR để điều tra CPU, allocation, GC và method timing; nhận biết giới hạn của quan sát lấy mẫu.
-7. Xây dựng một checklist nâng cấp Java 21 → Java 25 có khả năng kiểm chứng và quay lui.
+1. Classify Java 25 changes into **language**, **API/library**, **JVM/runtime**, **observability/JFR**, **performance**, and **compatibility**.
+2. Distinguish **final/permanent** features from **preview**, **incubator**, and **experimental** ones, and choose appropriate adoption levels.
+3. Write Java 25 examples for compact source files, module imports, flexible constructor bodies, and scoped values.
+4. Understand the purpose of `javax.crypto.KDF`, how to use HKDF in the right context, and why it is not a user-password hash.
+5. Create and use an AOT cache from a representative training run, and compare startup/warm-up against a no-cache baseline.
+6. Use JFR to investigate CPU, allocations, GC, and method timing, while recognizing the limits of sampling observability.
+7. Build a verifiable and reversible Java 21 → Java 25 upgrade checklist.
 
-### 1.1. Sơ đồ tổng thể
+### 1.1. Overall diagram
 
 ```mermaid
 flowchart LR
-    J["JDK 25"] --> L["Ngôn ngữ<br/>JEP 511, 512, 513"]
-    J --> A["API<br/>ScopedValue, KDF"]
+    J["JDK 25"] --> L["Language<br/>JEP 511, 512, 513"]
+    J --> A["APIs<br/>ScopedValue, KDF"]
     J --> R["Runtime/JVM<br/>AOT, object headers, GC"]
-    J --> O["Quan sát<br/>JFR sampling, method trace"]
-    J --> M["Khả năng tương thích<br/>toolchain, native, thư viện"]
-    L --> X["Ứng dụng Java hiện đại"]
+    J --> O["Observability<br/>JFR sampling, method trace"]
+    J --> M["Compatibility<br/>toolchain, native, libraries"]
+    L --> X["Modern Java applications"]
     A --> X
     R --> X
     O --> X
     M --> X
 ```
 
-**Tối ưu thành công không đồng nghĩa chỉ chuyển JDK:** cần xác minh bằng correctness tests, compatibility tests, benchmark startup/warmup/throughput/latency và bằng chứng từ JFR. Đổi JDK có thể cải thiện runtime mà không cần sửa mã nguồn; các cú pháp mới chỉ nên được áp dụng khi tạo giá trị rõ ràng.
+**Successful optimization does not mean merely switching JDKs:** verify with correctness tests, compatibility tests, startup/warm-up/throughput/latency benchmarks, and JFR evidence. Upgrading the JDK can improve runtime behavior without source changes; new syntax should only be adopted when it delivers clear value.
 
-## 2. Phân loại trạng thái tính năng trước khi sử dụng
+## 2. Classify feature status before using
 
-| Trạng thái trong JDK 25 | Nghĩa thực tế | Khuyến nghị |
+| Status in JDK 25 | Practical meaning | Recommendation |
 |---|---|---|
-| **Final / Permanent** | Ngôn ngữ/API đã được chuẩn hóa hoặc đưa vào bản phát hành chính thức | Có thể dùng trong mã sản xuất sau khi kiểm compatibility và chính sách thư viện |
-| **Product / implementation feature** | Cải tiến JVM/JDK chính thức; có thể cần JVM flag để bật | Dùng có đo kiểm và quan sát; không giả định luôn bật mặc định |
-| **Preview** | Thiết kế đang được đánh giá; cần opt-in bằng cờ ở chỗ thích hợp | Thử trong bài lab/PoC, tránh phụ thuộc dài hạn khi chưa có chính sách chấp nhận rủi ro |
-| **Incubator** | API nằm ở module thử nghiệm, có thể thay đổi giữa phiên bản | Chỉ thử nghiệm có kiểm soát, không xây public contract ổn định dựa vào API incubator |
-| **Experimental** | Tính năng thử nghiệm ở mức công cụ hoặc VM | Chỉ dùng theo điều kiện của nền tảng, đo overhead và xác minh độ tin cậy |
-| **Removal / migration change** | Một cổng nền tảng/tùy chọn cũ đã bị loại bỏ | Rà soát phụ thuộc trước nâng cấp; không cố phục hồi cơ chế cũ |
+| **Final / Permanent** | Language/API has been standardized or delivered into the official release | Safe to adopt in production code after verifying compatibility and library policies |
+| **Product / implementation feature** | Official JVM/JDK enhancement; may require a JVM flag to enable | Use with measurement and observation; do not assume enabled by default |
+| **Preview** | Design under evaluation; requires explicit flag opt-in where applicable | Trial in labs/PoCs; avoid long-term dependency without an approved risk policy |
+| **Incubator** | API located in an incubating module, subject to change across releases | Use only in controlled experiments; do not build stable public contracts on incubator APIs |
+| **Experimental** | Tooling- or VM-level experimental capability | Use only under supported platform conditions, measuring overhead and verifying reliability |
+| **Removal / migration change** | Legacy platform port or option has been removed | Audit dependencies before upgrading; do not try to restore the removed mechanism |
 
-Tính năng preview **không tự động trở thành final chỉ vì đã preview nhiều lần**. Java compiler yêu cầu `--enable-preview` cùng `--release 25` hoặc `-source 25` khi biên dịch mã sử dụng preview language feature, và runtime tương ứng cũng cần `--enable-preview`. Không dùng cú pháp preview của JDK 25 trong build target cũ hơn với kỳ vọng nó vẫn hoạt động.
+A preview feature **does not automatically become final just because it has previewed multiple times**. The Java compiler requires `--enable-preview` with `--release 25` or `-source 25` when compiling code that uses preview language features, and the corresponding runtime also requires `--enable-preview`. Do not use JDK 25 preview syntax under older build targets expecting it to work.
 
-Ví dụ biên dịch/thực thi một bài thử **chỉ khi thật sự sử dụng preview feature**:
+Example compiling/running a test **only when genuinely using a preview feature**:
 
 ```bash
 javac --release 25 --enable-preview PreviewDemo.java
 java --enable-preview PreviewDemo
 ```
 
-Trong khi đó, các tính năng ngôn ngữ **final** của Java 25 không yêu cầu cờ trên.
+By contrast, Java 25's **final** language features do not require those flags.
 
-## 3. Bản đồ các JEP quan trọng của Java 25
+## 3. Map of key Java 25 JEPs
 
-### 3.1. Ngôn ngữ
+### 3.1. Language
 
-| JEP | Thay đổi | Trạng thái JDK 25 | Ý nghĩa |
+| JEP | Change | JDK 25 Status | Meaning |
 |---|---|---|---|
-| **511** | Module Import Declarations | Final | Một khai báo import lấy các package được export bởi module |
-| **512** | Compact Source Files and Instance Main Methods | Final | Viết chương trình nhỏ mà không cần class boilerplate |
-| **513** | Flexible Constructor Bodies | Final | Kiểm tra/chuẩn bị dữ liệu trước `super(…)` hoặc `this(…)` với giới hạn an toàn |
-| **507** | Primitive Types in Patterns, `instanceof`, `switch` | **Third Preview** | Khai thác primitive trong pattern matching; không phải cú pháp final trong JDK 25 |
+| **511** | Module Import Declarations | Final | One import declaration pulls in packages exported by a module |
+| **512** | Compact Source Files and Instance Main Methods | Final | Write small programs without class boilerplate |
+| **513** | Flexible Constructor Bodies | Final | Validate/prepare data before `super(…)` or `this(…)` within safety rules |
+| **507** | Primitive Types in Patterns, `instanceof`, `switch` | **Third Preview** | Enables primitives in pattern matching; not final syntax in JDK 25 |
 
-Ba JEP 511/512/513 là phần ngôn ngữ nên ưu tiên học để sử dụng dài hạn. Với JEP 507, chỉ ghi nhận hướng phát triển và thử có cờ preview, không yêu cầu mọi dự án phải bật.
+The three JEPs 511/512/513 are the language features to prioritize learning for long-term use. For JEP 507, note the direction and test with preview flags without requiring every project to turn them on.
 
-### 3.2. API và thư viện
+### 3.2. APIs and libraries
 
-| JEP | Thay đổi | Trạng thái JDK 25 | Gợi ý chọn |
+| JEP | Change | JDK 25 Status | Selection guidance |
 |---|---|---|---|
-| **506** | Scoped Values | Final | Truyền ngữ cảnh chỉ đọc theo phạm vi động, nhất là ứng dụng nhiều luồng |
-| **510** | Key Derivation Function API | Final | Dẫn xuất khóa với cơ chế như HKDF qua API chuẩn |
-| **505** | Structured Concurrency | **Fifth Preview** | Thử quản lý nhóm tác vụ con theo vòng đời rõ ràng; chưa là API final ở JDK 25 |
-| **502** | Stable Values | **Preview** | Thử dữ liệu khởi tạo muộn nhưng ổn định; không dùng như contract final |
-| **470** | PEM Encodings of Cryptographic Objects | **Preview** | Thử mã hóa/giải mã khóa và chứng chỉ dạng PEM qua API mới |
-| **508** | Vector API | **Tenth Incubator** | Nghiên cứu SIMD/hot loops; chưa coi là API chuẩn sẵn dùng lâu dài |
+| **506** | Scoped Values | Final | Pass read-only context across a dynamic scope, especially in concurrent apps |
+| **510** | Key Derivation Function API | Final | Derive keys with mechanisms like HKDF via a standard API |
+| **505** | Structured Concurrency | **Fifth Preview** | Trial managing subtask groups with clear lifecycles; not final in JDK 25 |
+| **502** | Stable Values | **Preview** | Trial deferred-yet-stable initialization; do not treat as a final contract |
+| **470** | PEM Encodings of Cryptographic Objects | **Preview** | Trial encoding/decoding PEM keys and certificates via a new API |
+| **508** | Vector API | **Tenth Incubator** | Research SIMD/hot loops; not yet a standard long-term API |
 
-Nhóm kỹ năng cần đầu tư trước là **ScopedValue** và **KDF API**, rồi mở rộng sang các tính năng thử nghiệm khi có yêu cầu cụ thể.
+Invest first in **ScopedValue** and **the KDF API**, then expand to experimental features when specific needs arise.
 
-### 3.3. JVM, hiệu năng, công cụ và nền tảng
+### 3.3. JVM, performance, tooling, and platform
 
-| JEP | Thay đổi | Ý nghĩa cần quan tâm |
+| JEP | Change | What to pay attention to |
 |---|---|---|
-| **514** | Ahead-of-Time Command-Line Ergonomics | Đơn giản hóa việc tạo AOT cache từ training run |
-| **515** | Ahead-of-Time Method Profiling | Dữ liệu profile từ training giúp JIT warmup sớm hơn |
-| **519** | Compact Object Headers | Tùy chọn JVM chính thức giảm overhead header; trên JDK 25 **chưa bật mặc định** |
-| **521** | Generational Shenandoah | Hướng tối ưu garbage collector Shenandoah theo thế hệ |
-| **509** | JFR CPU-Time Profiling | **Experimental**, tập trung đo CPU-time chính xác hơn trên Linux |
-| **518** | JFR Cooperative Sampling | Cải thiện tính ổn định và giảm sai lệch của stack sampling |
-| **520** | JFR Method Timing & Tracing | JFR có thêm công cụ đo/trace method qua instrumentation |
-| **503** | Remove the 32-bit x86 Port | Thay đổi tương thích: JDK 25 không còn cổng x86 32-bit |
+| **514** | Ahead-of-Time Command-Line Ergonomics | Simplifies creating an AOT cache from a training run |
+| **515** | Ahead-of-Time Method Profiling | Profile data from training helps JIT warm up earlier |
+| **519** | Compact Object Headers | Official JVM option reducing header overhead; **not enabled by default** in JDK 25 |
+| **521** | Generational Shenandoah | Generational optimization of the Shenandoah garbage collector |
+| **509** | JFR CPU-Time Profiling | **Experimental**, focused on more accurate CPU-time profiling on Linux |
+| **518** | JFR Cooperative Sampling | Improves stability and reduces bias in stack sampling |
+| **520** | JFR Method Timing & Tracing | Adds JFR instrumentation tools to measure/trace methods |
+| **503** | Remove the 32-bit x86 Port | Compatibility change: JDK 25 drops the 32-bit x86 port |
 
-Nhóm AOT/JFR/compact object headers không bắt buộc ứng dụng phải thay đổi source. Hiệu quả phụ thuộc workload, cấu hình JVM, hệ điều hành, kiến trúc CPU và driver/thư viện. Không đưa ra một tỷ lệ “tăng tốc mặc định” cho mọi ứng dụng.
+The AOT/JFR/compact object headers group does not require source changes. Effectiveness depends on workload, JVM configuration, OS, CPU architecture, and drivers/libraries. Never quote a single "default speedup percentage" across all applications.
 
-## 4. Compact Source Files và instance `main` — JEP 512 (Final)
+## 4. Compact Source Files and instance `main` — JEP 512 (Final)
 
-Các chương trình Java nhỏ từng cần khai báo class và method `public static void main(String[] args)`. Từ Java 25, có thể tạo một **compact source file** với instance `main`:
+Small Java programs used to require a class declaration and `public static void main(String[] args)`. Since Java 25, you can write a **compact source file** with an instance `main`:
 
 ```java
 // File: Hello.java
 void main() {
-    IO.println("Chào Java 25!");
+    IO.println("Hello Java 25!");
 }
 ```
 
-Chạy trực tiếp:
+Run directly:
 
 ```bash
 java Hello.java
 ```
 
-Đây là khả năng **final trong JDK 25**, không cần `--enable-preview`. `IO` nằm trong `java.lang` và có các method tiện lợi như `IO.println(…)` và `IO.readln(…)`. Trong Java 25, lời gọi `println(…)` trần **không tự được static-import** như ở một số bản preview trước; cần dùng `IO.println(…)` hoặc khai báo static import rõ ràng.
+This is a **final capability in JDK 25**, needing no `--enable-preview`. `IO` resides in `java.lang` and offers convenient methods like `IO.println(…)` and `IO.readln(…)`. In Java 25, bare `println(…)` calls **are not automatically static-imported** as in some earlier previews; use `IO.println(…)` or add an explicit static import.
 
-Các member ở cấp file thuộc về một class được khai báo ngầm:
+File-level members belong to an implicitly declared class:
 
 ```java
 // File: Report.java
 String summarize(int count) {
-    return "Đã xử lý " + count + " bản ghi";
+    return "Processed " + count + " records";
 }
 
 void main() {
@@ -133,21 +133,21 @@ void main() {
 }
 ```
 
-**Khi nên dùng:** ví dụ học tập, CLI nhỏ, script kiểm tra dữ liệu, bài thử thuật toán, chương trình một file, prototype. **Khi không nên lạm dụng:** ứng dụng doanh nghiệp cần public API, module boundaries, nhiều class, dependency injection và quy ước build rõ ràng. Compact source file không thay thế class-based design hoặc Java Platform Module System.
+**When to use:** learning examples, small CLIs, data-inspection scripts, algorithm exercises, single-file programs, prototypes. **When not to overuse:** enterprise applications needing public APIs, module boundaries, multiple classes, dependency injection, and clear build conventions. Compact source files do not replace class-based design or the Java Platform Module System.
 
-### 4.1. Tương thích với source level
+### 4.1. Compatibility with source level
 
-Một dự án có thể chạy trên JDK 25 nhưng vẫn compile với `--release 21` để giữ khả năng chạy trên Java 21. Khi đó, code sử dụng cú pháp mới Java 25 **không** biên dịch được theo release 21. Phân biệt:
+A project can run on JDK 25 while still compiling with `--release 21` to remain runnable on Java 21. In that setup, code using new Java 25 syntax **will not** compile under release 21. Distinguish:
 
-- **Runtime JDK:** JVM thực thi ứng dụng.
-- **Compiler JDK:** JDK dùng để biên dịch.
-- **Target release:** tập tính năng/API mà compiler cho phép sử dụng.
+- **Runtime JDK:** the JVM executing the application.
+- **Compiler JDK:** the JDK running the compiler.
+- **Target release:** the set of language/API features the compiler permits.
 
-Lên JDK 25 không có nghĩa phải đổi toàn bộ source level ngay. Nhóm có thể nâng runtime trước, sau đó chỉ áp dụng syntax mới khi build/deployment đã sẵn sàng.
+Moving to JDK 25 does not mean switching the entire source level immediately. Teams can upgrade the runtime first and adopt new syntax only once build and deployment targets are ready.
 
 ## 5. Module Import Declarations — JEP 511 (Final)
 
-`import module M;` cho phép nhập các public types từ **những package mà module `M` export**, không yêu cầu file nguồn phải là module riêng.
+`import module M;` imports public types from **the packages exported by module `M`**, without requiring the source file itself to be a module.
 
 ```java
 // File: CollectionsDemo.java
@@ -164,26 +164,26 @@ public class CollectionsDemo {
 }
 ```
 
-`java.base` export các package có `List`, `Map`, `Collectors`. Java compiler giải quyết tên dựa trên tập import đó. Trên compact source files, những public types thuộc `java.base` đã được import on demand tương tự nên thường không cần thêm `import module java.base;`.
+`java.base` exports the packages containing `List`, `Map`, and `Collectors`. The Java compiler resolves names against that imported set. In compact source files, public types from `java.base` are already imported on demand in a similar way, so `import module java.base;` is typically unnecessary there.
 
-**Cần hiểu đúng:**
+**Important clarifications:**
 
-1. Module import là cơ chế **nhập tên type** vào source, không tự động khai báo `requires` trong `module-info.java` của một named module.
-2. Chỉ những package **được export** mới được import qua module; không mở quyền truy cập class nội bộ của JDK hoặc thư viện.
-3. Nếu nhiều package có class trùng simple name, có thể cần import cụ thể hoặc dùng tên fully qualified để tránh mơ hồ.
-4. Một app trên classpath không trở thành ứng dụng JPMS được module hóa chỉ vì dùng `import module`.
+1. Module import is a **source-level type-name import** mechanism; it does not automatically add `requires` to a named module's `module-info.java`.
+2. Only **exported** packages are imported through a module; it never opens access to internal JDK or library classes.
+3. If multiple packages define classes with the same simple name, explicit imports or fully qualified names may be needed to avoid ambiguity.
+4. An application on the classpath does not become a modularized JPMS application simply by using `import module`.
 
-**Khi nên dùng:** bài học, source file ngắn, công cụ có API liên quan đến một module rõ ràng. **Khi nào giữ import truyền thống:** thư viện lớn cần biểu lộ phụ thuộc cụ thể, tránh import bao trùm hoặc nhầm class cùng tên.
+**When to use:** lessons, short source files, utilities centered on a clear module's APIs. **When to keep traditional imports:** large libraries needing explicit dependency visibility, avoiding broad imports or same-name class collisions.
 
 ## 6. Flexible Constructor Bodies — JEP 513 (Final)
 
-Trước kia, lời gọi tường minh `super(…)` hoặc `this(…)` phải đứng đầu constructor body. Java 25 cho phép đặt một số phép tính/validation **trước** lời gọi này, miễn là không vi phạm quy tắc an toàn khi object chưa khởi tạo xong.
+Previously, an explicit `super(…)` or `this(…)` call had to come first in a constructor body. Java 25 permits certain validation/computation statements **before** that call, provided they do not violate safety rules for partially initialized objects.
 
 ```java
 class Account {
     Account(String accountCode) {
         if (accountCode.isBlank()) {
-            throw new IllegalArgumentException("Mã rỗng");
+            throw new IllegalArgumentException("Blank code");
         }
     }
 }
@@ -193,7 +193,7 @@ class PremiumAccount extends Account {
 
     PremiumAccount(String code, int initialPoints) {
         if (initialPoints < 0) {
-            throw new IllegalArgumentException("Điểm phải không âm");
+            throw new IllegalArgumentException("Points must be non-negative");
         }
         String normalized = code.trim();
 
@@ -208,30 +208,30 @@ class PremiumAccount extends Account {
 }
 ```
 
-Ví dụ cho phép validate `initialPoints` và chuẩn hóa `code` trước khi gọi superclass constructor, giảm việc tạo object dở dang rồi mới phát hiện dữ liệu không hợp lệ. Trong các trường hợp đặc biệt, Java 25 còn cho phép gán một số instance fields trước `super(…)` theo ràng buộc của ngôn ngữ.
+The example validates `initialPoints` and normalizes `code` before invoking the superclass constructor, avoiding constructing an object partway before rejecting invalid inputs. In specific cases, Java 25 also allows assigning certain instance fields before `super(…)` within language constraints.
 
-**Giới hạn quan trọng:** phần prologue trước `super(…)` không được tùy ý tham chiếu `this` hoặc gọi instance methods trên object chưa khởi tạo. Không coi đây là giấy phép làm rò rỉ object đang xây dựng, khởi động thread hoặc truy cập trạng thái chưa hoàn chỉnh.
+**Critical restrictions:** the prologue before `super(…)` must not arbitrarily reference `this` or invoke instance methods on the uninitialized object. Do not treat this as license to leak the object under construction, start threads, or access incomplete state.
 
-**Khi nên dùng:** kiểm tra tham số, chuẩn hóa dữ liệu hoặc tính toán có thể thực hiện an toàn trước chain constructor. Không cần sửa hàng loạt constructor cũ vẫn đang tốt chỉ để dùng cú pháp mới.
+**When to use:** argument checks, data normalization, or safe pre-computation before constructor chaining. There is no need to rewrite existing sound constructors merely to adopt the new syntax.
 
-## 7. Primitive patterns trong `instanceof` và `switch` — JEP 507 (Third Preview)
+## 7. Primitive patterns in `instanceof` and `switch` — JEP 507 (Third Preview)
 
-JDK 25 tiếp tục thử nghiệm pattern matching cho primitive types. Đây là **third preview**, khác với ba JEP ngôn ngữ final phía trên.
+JDK 25 continues experimenting with pattern matching for primitive types. This is the **third preview**, distinct from the three final language JEPs above.
 
-Điểm cốt lõi là hướng tới một Java đồng nhất hơn khi so khớp giá trị và kiểu, bao gồm các trường hợp kiểm tra primitive conversion, primitive type patterns, `instanceof` và `switch` mở rộng. Nhưng vì đang preview trong JDK 25, **không chọn làm cú pháp mặc định cho codebase cần binary/source compatibility lâu dài**.
+The core goal is a more uniform Java when matching values and types, including primitive conversion checks, primitive type patterns, and expanded `instanceof`/`switch`. Because it remains preview in JDK 25, **do not choose it as default syntax for codebases requiring long-term binary/source compatibility**.
 
-Nếu một đội muốn đánh giá, cần:
+If a team wishes to evaluate it:
 
-- Cô lập thử nghiệm ở module/source set riêng.
-- Bật `--enable-preview` ở cả compile và runtime cho **đúng JDK 25**.
-- Thêm kiểm thử biên cho narrowing conversion, giá trị ngoài phạm vi và hành vi `switch`.
-- Ghi rủi ro thay đổi API/cú pháp ở JDK tiếp theo.
+- Isolate experiments to a separate module/source set.
+- Enable `--enable-preview` at both compile and run time for **the exact JDK 25**.
+- Add boundary tests for narrowing conversions, out-of-range values, and `switch` behavior.
+- Document the risk of API/syntax changes in subsequent JDKs.
 
-Những hệ thống chỉ cần xử lý primitive thông thường vẫn có thể dùng `switch`/`if` hiện có và record patterns đã final ở các phiên bản trước. Không cần bật preview chỉ vì có sự thay đổi mới trong release note.
+Systems needing ordinary primitive handling can continue using existing `switch`/`if` and record patterns finalized in prior releases. Do not turn on preview merely because a change appears in release notes.
 
-## 8. ScopedValue — JEP 506 (Final): context theo phạm vi động
+## 8. ScopedValue — JEP 506 (Final): context over a dynamic scope
 
-`ScopedValue<T>` giúp một method chia sẻ một giá trị với các method được gọi sâu hơn **trong phạm vi thực thi có kiểm soát** mà không phải truyền tham số qua mọi tầng.
+`ScopedValue<T>` lets a method share a value with methods called deeper **within a controlled execution scope** without passing parameters through every layer.
 
 ```java
 // File: ScopedContextDemo.java
@@ -249,25 +249,25 @@ public class ScopedContextDemo {
             doWork();
         });
 
-        // Ngoài phạm vi run(), REQUEST_ID không còn được bind.
+        // Outside run(), REQUEST_ID is no longer bound.
         System.out.println(REQUEST_ID.isBound()); // false
     }
 }
 ```
 
-**Khác với ThreadLocal:**
+**Differences from ThreadLocal:**
 
-| Khía cạnh | `ScopedValue` | `ThreadLocal` |
+| Aspect | `ScopedValue` | `ThreadLocal` |
 |---|---|---|
-| Mục đích phù hợp | Context có phạm vi, phần lớn là dữ liệu chỉ đọc | Trạng thái theo thread có thể thay đổi |
-| Vòng đời | Bind trong `run(…)`/`call(…)` rồi tự kết thúc | Phải quản lý set/remove phù hợp để tránh rò dữ liệu |
-| Rebinding | Có thể bind giá trị mới trong scope lồng nhau rồi khôi phục | Thường phải tự lưu và phục hồi giá trị |
-| Thích hợp với virtual threads | Có, nhất là khi phối hợp cấu trúc task có kiểm soát | Có thể dùng nhưng cần xem memory/lifecycle |
-| Lan sang thread khác | **Không tự động cho mọi executor** | Không tự động theo mặc định |
+| Best-suited purpose | Scoped context, mostly read-only data | Mutable per-thread state |
+| Lifecycle | Bound within `run(…)`/`call(…)` and ends automatically | Must manage set/remove carefully to avoid leaks |
+| Rebinding | Can bind a new value in a nested scope and restore on exit | Usually must save and restore manually |
+| Virtual-thread suitability | Yes, especially when paired with controlled task structure | Usable, though memory/lifecycle require attention |
+| Propagation to other threads | **Not automatic across arbitrary executors** | Not automatic by default |
 
-**Điểm dễ sai:** ScopedValue binding là theo thread. Nó có thể được chia sẻ với các child threads khi sử dụng **cơ chế structured concurrency hỗ trợ**, nhưng không được tự động truyền sang bất kỳ `new Thread(…)` hay thread pool nào. Không dùng nó thay thế cơ chế context propagation cho messaging, executor tùy biến hoặc tracing mà chưa có test.
+**Common pitfall:** ScopedValue bindings are per-thread. They can be shared with child threads when using a **supporting structured concurrency mechanism**, but are not automatically propagated to arbitrary `new Thread(…)` instances or thread pools. Do not substitute it for context propagation across messaging, custom executors, or tracing without tests.
 
-Ví dụ tái bind trong phạm vi con:
+Example rebinding in a nested scope:
 
 ```java
 static final ScopedValue<String> LOCALE =
@@ -289,17 +289,17 @@ static void demo() {
 }
 ```
 
-**Khi nên dùng:** request context bất biến, tenant identifier, cấu hình tính toán hoặc ngữ cảnh đọc xuyên nhiều tầng phương thức với phạm vi rõ ràng. **Cần tránh:** nhét mutable shared state vào ScopedValue hoặc dùng nó làm kho trạng thái toàn cục. ScopedValue là một cơ chế chia sẻ *binding*, không phải giải pháp tự động cho authorization hay quản lý secrets.
+**When to use:** immutable request context, tenant identifiers, computation configuration, or read context spanning many method layers with clear bounds. **What to avoid:** stuffing mutable shared state into ScopedValue or using it as a global state store. ScopedValue is a *binding* sharing mechanism, not an automatic authorization or secret-management solution.
 
-### 8.1. ScopedValue và Structured Concurrency: khác mức ổn định
+### 8.1. ScopedValue and Structured Concurrency: different stability levels
 
-Trong JDK 25, **Scoped Values là final**, còn **Structured Concurrency (JEP 505) là Fifth Preview**. Có thể dùng ScopedValue trong production theo semantics final mà **không cần** bật preview. Nếu thử kết hợp structured task scopes, phải kiểm chính sách preview, build flags và khả năng bảo trì phiên bản.
+In JDK 25, **Scoped Values are final**, while **Structured Concurrency (JEP 505) is in Fifth Preview**. You can use ScopedValue in production with final semantics **without** enabling preview. If testing structured task scopes alongside it, review preview policies, build flags, and version maintainability.
 
-Đừng viết rằng “cần bật `--enable-preview` để dùng ScopedValue” — điều đó không đúng với JDK 25.
+Never write that "`--enable-preview` is required to use ScopedValue"—that is false for JDK 25.
 
-## 9. KDF API — JEP 510 (Final): dẫn xuất khóa chuẩn
+## 9. KDF API — JEP 510 (Final): standard key derivation
 
-JDK 25 bổ sung `javax.crypto.KDF` và các lớp liên quan để diễn đạt **Key Derivation Function** một cách trực tiếp qua Java Cryptography Architecture. Một ví dụ điển hình là **HKDF-SHA256**, nhận keying material, salt và context info để dẫn xuất key mới.
+JDK 25 adds `javax.crypto.KDF` and companion classes to express **Key Derivation Functions** directly through the Java Cryptography Architecture. A typical example is **HKDF-SHA256**, taking keying material, salt, and context info to derive a new key.
 
 ```java
 // File: KeyDerivationDemo.java
@@ -328,176 +328,176 @@ public class KeyDerivationDemo {
 }
 ```
 
-Đây là cách dùng **API chính thức của Java 25**, không cần thư viện phụ trợ chỉ để gọi HKDF khi provider hỗ trợ. Ví dụ giả định `inputKeyMaterial` là nguồn vật liệu khóa được tạo và quản lý an toàn, không phải chuỗi password người dùng.
+This uses **Java 25's official API**, needing no third-party library solely to call HKDF when supported by the provider. The example assumes `inputKeyMaterial` is securely generated and managed keying material, not a user password string.
 
-**Không đánh đồng KDF với hash mật khẩu:**
+**Do not equate KDF with password hashing:**
 
-- **HKDF** thường dùng để dẫn xuất các khóa liên quan từ vật liệu khóa có entropy phù hợp, với salt và context info được thiết kế đúng.
-- **Password hashing** cần một cơ chế chống brute-force phù hợp, như Argon2id/scrypt/PBKDF2 theo chính sách bảo mật và thư viện được đánh giá. Không lấy password thô đưa vào HKDF rồi gọi kết quả là “đã hash password an toàn”.
-- **Encryption** là bước khác: dẫn xuất được `SecretKey` không có nghĩa đã mã hóa dữ liệu. Khi dùng AES/GCM, còn cần nonce, authenticated encryption, quản lý key lifecycle và key rotation.
+- **HKDF** is typically used to derive related keys from keying material with sufficient entropy, alongside properly designed salt and context info.
+- **Password hashing** requires an appropriate brute-force-resistant mechanism—such as Argon2id, scrypt, or PBKDF2—per security policy and vetted libraries. Never feed a raw password into HKDF and call the result "safely hashed passwords."
+- **Encryption** is a separate step: deriving a `SecretKey` does not encrypt data. Using AES/GCM also requires nonces, authenticated encryption, key lifecycle management, and key rotation.
 
-Không log salt có tính nhạy cảm, raw keying material, derived key hoặc các thông số bí mật. Trong hệ thống thật, phối hợp KMS/HSM, vault, provider và chính sách crypto của tổ chức.
+Never log sensitive salts, raw keying material, derived keys, or secret parameters. In production systems, coordinate with KMS/HSM, vaults, providers, and organizational crypto policies.
 
-### 9.1. PEM encoding — JEP 470 vẫn Preview
+### 9.1. PEM encoding — JEP 470 remains Preview
 
-Java 25 có API encode/decode cryptographic objects sang định dạng PEM nhưng **chỉ ở preview**. Đây là hướng hữu ích cho quản trị chứng chỉ/khóa, song cần đánh giá tương thích trước khi xây contract phụ thuộc API preview. Với phần mềm production cần ổn định, vẫn có thể dùng các API crypto/certificate hiện hành của JDK và thư viện bảo mật được hỗ trợ mà không nhất thiết chuyển sang PEM preview.
+Java 25 includes an API to encode/decode cryptographic objects to/from PEM, but **only in preview**. It is a helpful direction for key/certificate management, yet compatibility must be evaluated before building contracts on a preview API. Production software needing stability can continue using existing JDK crypto/certificate APIs and supported security libraries without prematurely migrating to PEM preview.
 
-## 10. Stable Values và Vector API: nên biết nhưng chưa lấy làm nền tảng chính
+## 10. Stable Values and Vector API: know them, don't make them the core foundation yet
 
-**Stable Values (JEP 502)** có mục tiêu hỗ trợ dữ liệu bất biến được khởi tạo muộn nhưng để JVM tối ưu tương tự field `final`. Trong **JDK 25 đây là preview API**. Dùng để nghiên cứu khi có nhu cầu lazy initialization và đo được lợi ích, không dùng như cách thay thế bắt buộc cho mọi static final field.
+**Stable Values (JEP 502)** aims to support lazily initialized immutable data that the JVM can optimize similarly to `final` fields. In **JDK 25 this is a preview API**. Study it where lazy initialization is needed and gains are measured, not as a mandatory replacement for every `static final` field.
 
-**Vector API (JEP 508)** ở **Tenth Incubator**. Nó cho phép diễn đạt phép toán SIMD theo vector species trên phần cứng hỗ trợ. Chỉ nên thử khi đã xác định nút thắt ở vòng lặp tính toán qua profiler và benchmark thực tế. Một đoạn mã biểu diễn vector không bảo đảm luôn nhanh hơn scalar: kết quả còn tùy CPU, dữ liệu, kích thước mảng, độ phù hợp của phép toán và JIT.
+**Vector API (JEP 508)** is in **Tenth Incubator**. It expresses SIMD operations using vector species on supporting hardware. Only trial it after profiling pinpoints a compute-loop bottleneck and benchmarking confirms real gains. Vector-style code is not guaranteed to beat scalar code: outcomes depend on CPU, data, array sizes, operation suitability, and JIT compilation.
 
-**Structured Concurrency (JEP 505)** ở **Fifth Preview**. Nó hữu ích về mặt ý tưởng khi quản lý nhóm tác vụ đồng thời, cancellation và error propagation, nhưng **không trình bày API preview của Java 25 như public API production final**. Phần kiến thức áp dụng ngay là nguyên tắc quản lý vòng đời task, tránh bỏ quên task con và ghi nhận lỗi/cancellation.
+**Structured Concurrency (JEP 505)** is in **Fifth Preview**. It is conceptually valuable for managing concurrent task groups, cancellation, and error propagation, but **do not present Java 25's preview API as a final production public API**. The immediately applicable takeaway is the principle of task lifecycle management, avoiding orphaned child tasks, and handling errors/cancellation cleanly.
 
-## 11. AOT cache: JEP 514 và 515 — tối ưu startup/warmup
+## 11. AOT cache: JEP 514 and 515 — optimizing startup/warm-up
 
-Một Java application thường trải qua startup, load/link classes, khởi tạo framework và warmup JIT. **AOT cache** của HotSpot tận dụng một **training run** để ghi lại thông tin có ích cho các lần chạy tiếp theo. Java 25 cải tiến hai phần:
+A Java application typically goes through startup, class loading/linking, framework initialization, and JIT warm-up. HotSpot's **AOT cache** leverages a **training run** to record useful information for subsequent launches. Java 25 improves two parts:
 
-- **JEP 514 — Ahead-of-Time Command-Line Ergonomics:** đơn giản hóa quy trình tạo cache bằng một command thông dụng, bao gồm training và bước assembly.
-- **JEP 515 — Ahead-of-Time Method Profiling:** dùng method execution profiles từ training run để hỗ trợ JIT tối ưu sớm hơn trong lần khởi động sau.
+- **JEP 514 — Ahead-of-Time Command-Line Ergonomics:** streamlines cache creation into a common workflow covering training and assembly.
+- **JEP 515 — Ahead-of-Time Method Profiling:** uses method execution profiles from training runs to help JIT optimize earlier on subsequent startups.
 
 ```mermaid
 flowchart LR
-    A["Application artifact + JDK 25"] --> T["Training run<br/>Workload đại diện"]
+    A["Application artifact + JDK 25"] --> T["Training run<br/>Representative workload"]
     T --> C["AOT cache .aot<br/>+ method profiles"]
     C --> R["Production start<br/>-XX:AOTCache=..."]
-    R --> B["Đo startup / warmup<br/>so với baseline"]
-    B --> D{"Có lợi & tương thích?"}
-    D -- "Có" --> E["Đưa cache vào pipeline"]
-    D -- "Không" --> F["Dùng baseline không cache"]
+    R --> B["Measure startup / warm-up<br/>vs. baseline"]
+    B --> D{"Beneficial & compatible?"}
+    D -- "Yes" --> E["Adopt cache in pipeline"]
+    D -- "No" --> F["Use baseline without cache"]
 ```
 
-Ví dụ với ứng dụng Java có lifecycle kết thúc rõ ràng:
+Example for a Java application with a clear exit lifecycle:
 
 ```bash
-# Training + tạo cache:
+# Training + cache creation:
 java -XX:AOTCacheOutput=demo.aot -cp app.jar com.example.Main
 
-# Dùng cache ở lần chạy tiếp theo:
+# Use cache on the next run:
 java -XX:AOTCache=demo.aot -cp app.jar com.example.Main
 ```
 
-**Quan trọng:** training run phải được phép kết thúc để quy trình hoàn thiện cache. Với một server chạy liên tục, cần kịch bản startup và stop có kiểm soát, chứ không chỉ chạy lệnh rồi chờ vô hạn. Trong triển khai Spring Boot, còn phải xét cấu trúc executable JAR; không giả định mọi fat JAR hoạt động theo cách giống `-cp app.jar` của ứng dụng Java thông thường.
+**Important:** the training run must be allowed to terminate so the process finishes building the cache. For a long-running server, establish a controlled startup-and-stop scenario rather than launching and waiting forever. In Spring Boot deployments, executable JAR structure also matters; do not assume every fat JAR behaves identically to `-cp app.jar` in plain Java apps.
 
-Với ứng dụng Spring Boot, quy trình hỗ trợ AOT cache thường dùng kỹ thuật **extract executable JAR** và training stop on refresh. Hãy làm theo tài liệu Spring Boot tương ứng với phiên bản đang sử dụng, thay vì copy nguyên lệnh `-cp` của ứng dụng thuần.
+For Spring Boot applications, AOT cache workflows typically **extract the executable JAR** and stop training on refresh. Follow the Spring Boot documentation matching your exact version rather than copying plain `-cp` commands verbatim.
 
-### 11.1. Hạn chế tương thích cache
+### 11.1. Cache compatibility constraints
 
-AOT cache gắn với **application artifact**, **JDK release**, **OS** và **CPU architecture**. Khi đổi một trong các điều kiện quan trọng, phải tạo lại cache. Khả năng sử dụng cache còn có thể chịu ảnh hưởng bởi JVM options, agent và instrumentations.
+An AOT cache is bound to the **application artifact**, **JDK release**, **OS**, and **CPU architecture**. Changing any of these key factors requires regenerating the cache. Cache usability can also be affected by JVM options, agents, and instrumentation.
 
-- Không vận chuyển cache tạo trên một bản Java hoặc kiến trúc CPU rồi mặc định dùng được ở môi trường khác.
-- Training không nên đưa vào dữ liệu người dùng hay secrets nếu chúng có nguy cơ lưu vào artifact/heap state theo cách không mong muốn.
-- Luôn so cách chạy **có cache** và **không cache** bằng cùng workload, heap limits, CPU quota, GC policy và image.
-- Nếu cache không tương thích, có thể dùng chế độ `auto` để ứng dụng tiếp tục chạy không cache và dùng `-Xlog:aot` để kiểm chứng; các chế độ nghiêm ngặt dùng để fail-fast khi debug.
+- Do not ship a cache built on one Java release or CPU architecture assuming it will work in a different environment.
+- Training should avoid feeding user data or secrets if they risk being persisted into artifacts/heap state undesirably.
+- Always compare **cached** and **uncached** runs with identical workloads, heap limits, CPU quotas, GC policies, and images.
+- If a cache is incompatible, `auto` mode lets the app keep running without the cache, and `-Xlog:aot` verifies behavior; strict modes fail fast during debugging.
 
-Chẩn đoán cache:
+Cache diagnostics:
 
 ```bash
 java -Xlog:aot -XX:AOTCache=demo.aot \
   -cp app.jar com.example.Main
 ```
 
-AOT không thay thế JIT hay native image. JVM vẫn thực thi và tối ưu ứng dụng khi chạy; AOT cache là một kỹ thuật giảm chi phí startup/warmup trong các tình huống phù hợp.
+AOT replaces neither JIT nor native images. The JVM still executes and optimizes the application at runtime; the AOT cache is a technique to cut startup/warm-up costs in suitable scenarios.
 
-### 11.2. Đo lợi ích đúng cách
+### 11.2. Measuring benefits properly
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Cold startup | Thời gian từ start process tới ứng dụng sẵn sàng |
-| Time to first request | Có thể nhận và xử lý request đầu tiên sau bao lâu |
-| Warmup throughput | Throughput ở những phút đầu |
-| Steady-state throughput | Năng lực sau khi hệ thống nóng |
-| P95/P99 latency | Tác động lên tail latency, nhất là trong warmup |
-| RSS/heap/GC | Chi phí bộ nhớ và collector |
-| AOT cache size | Dung lượng artifact và tác động tới build/deploy |
-| Training time | Chi phí bổ sung trong CI/CD |
+| Cold startup | Time from process start until the application is ready |
+| Time to first request | How soon the first request can be accepted and served |
+| Warm-up throughput | Throughput during the initial minutes |
+| Steady-state throughput | Capacity after the system warms up |
+| P95/P99 latency | Impact on tail latency, especially during warm-up |
+| RSS/heap/GC | Memory footprint and collector cost |
+| AOT cache size | Artifact size and impact on build/deploy |
+| Training time | Extra time added in CI/CD |
 
-Không công bố một “Java 25 nhanh hơn X%” chung cho mọi ứng dụng. Với service dài hạn, lợi ích startup có thể ít giá trị hơn so với tài nguyên và chi phí training; với serverless/job ngắn, nó có thể đáng kể.
+Do not declare a blanket "Java 25 is X% faster" across all applications. For long-lived services, startup gains may matter less than resources and training cost; for serverless/short-lived jobs, they can be significant.
 
-## 12. Compact Object Headers — JEP 519: hiệu quả bộ nhớ có điều kiện
+## 12. Compact Object Headers — JEP 519: conditional memory efficiency
 
-Object trong HotSpot chứa header mô tả metadata như class identity và trạng thái khóa. **Compact Object Headers** giảm overhead của header trên một số cấu hình HotSpot 64-bit. Trong Java 25, đây là **product feature**, nhưng **không bật mặc định**; có thể chủ động thử:
+HotSpot objects contain headers describing metadata such as class identity and lock state. **Compact Object Headers** reduces header overhead on certain 64-bit HotSpot configurations. In Java 25, this is a **product feature**, though **not enabled by default**; it can be tested explicitly:
 
 ```bash
 java -XX:+UseCompactObjectHeaders -jar app.jar
 ```
 
-Đo so sánh:
+Comparative measurement:
 
 ```bash
-# Baseline với giới hạn heap như nhau
+# Baseline with identical heap limit
 java -Xmx2g -Xlog:gc*:file=gc-baseline.log \
   -jar app.jar
 
-# Lần thử với compact object headers
+# Trial with compact object headers
 java -Xmx2g -XX:+UseCompactObjectHeaders \
   -Xlog:gc*:file=gc-compact.log \
   -jar app.jar
 ```
 
-**Có thể có lợi** khi ứng dụng tạo và giữ rất nhiều objects nhỏ (nhiều node, maps, records, model objects), vì chi phí header chiếm tỷ lệ lớn. **Có thể không đáng kể** nếu bộ nhớ chủ yếu là các arrays lớn, off-heap buffers hoặc dữ liệu có payload lớn hơn hẳn object overhead.
+**Likely beneficial** when applications allocate and retain very large numbers of small objects (nodes, maps, records, model objects), where header overhead forms a large fraction. **Likely negligible** when memory is dominated by large arrays, off-heap buffers, or data with payloads far larger than object overhead.
 
-Việc thay layout object cần kiểm thư viện native, JNI/Unsafe, agents và các công cụ có giả định về offsets/layout. Không đọc hoặc ghi object header trực tiếp bằng kỹ thuật nội bộ; đó không phải hợp đồng API Java chuẩn. Trước khi áp dụng production, kiểm P95/P99, RSS, live heap, GC pause và throughput theo workload thực tế.
+Changing object layout requires checking native libraries, JNI/Unsafe, agents, and tools making assumptions about offsets/layout. Never read or write object headers directly using internal tricks; that is not a standard Java API contract. Before adopting in production, check P95/P99, RSS, live heap, GC pauses, and throughput under realistic load.
 
-**Phân biệt với AOT:** compact headers nhắm tới footprint/layout; AOT nhắm tới startup/warmup. Hai tối ưu có cơ chế và bộ đo khác nhau, không dùng một kết quả benchmark để kết luận cho cả hai.
+**Distinction from AOT:** compact headers target footprint/layout; AOT targets startup/warm-up. The two optimizations have distinct mechanisms and metrics—never extrapolate one benchmark result to the other.
 
-## 13. Generational Shenandoah và lựa chọn GC — JEP 521
+## 13. Generational Shenandoah and GC selection — JEP 521
 
-Java 25 tiếp tục cải thiện **Generational Shenandoah**. Đây là một lựa chọn collector cho các workload cần kiểm soát pause và hành vi thu gom. Tuy nhiên, không có một GC tốt nhất cho mọi ứng dụng.
+Java 25 continues advancing **Generational Shenandoah**. It is a collector option for workloads needing tighter control over pauses and collection behavior. However, no single GC is best for every application.
 
-| Mục tiêu | Cần đo |
+| Goal | What to measure |
 |---|---|
-| Ưu tiên pause time | Max/percentile GC pause, tail latency |
-| Ưu tiên throughput | RPS/operations per second, CPU |
-| Heap lớn, nhiều object sống lâu | Old generation occupancy, concurrent cycle, allocation |
-| Container giới hạn CPU/memory | RSS, CPU throttling, GC frequency |
-| Cần triển khai ổn định | Kết quả kiểm chứng driver, workload và platform |
+| Prioritize pause times | Max/percentile GC pauses, tail latency |
+| Prioritize throughput | RPS/operations per second, CPU |
+| Large heap, many long-lived objects | Old generation occupancy, concurrent cycles, allocation |
+| CPU/memory-constrained container | RSS, CPU throttling, GC frequency |
+| Need stable rollout | Verified behavior across drivers, workload, and platform |
 
-G1 là baseline phổ biến ở nhiều hệ HotSpot; ZGC và Shenandoah có những tính chất/chi phí riêng. Đừng chọn collector chỉ vì có JEP mới. Cần xác định collector mà JDK distribution đang hỗ trợ, kiểm flags theo build và chạy benchmark A/B.
+G1 is a common baseline across many HotSpot deployments; ZGC and Shenandoah each carry distinct trade-offs and costs. Never switch collectors solely because a new JEP exists. Confirm collector support on your JDK distribution, verify flags per build, and run A/B benchmarks.
 
-JEP 503 loại bỏ cổng **x86 32-bit** của JDK 25: nếu còn một binary deployment hoặc native plugin phụ thuộc 32-bit x86, phải giải quyết tương thích nền tảng trước. Không xem đây là lời khuyên tiếp tục duy trì runtime cũ; đây là điều kiện kiểm khi nâng cấp.
+JEP 503 removes the **32-bit x86** port in JDK 25: if any deployment binary or native plugin still relies on 32-bit x86, resolve platform compatibility first. Treat this not as advice to keep legacy runtimes around, but as an upgrade check.
 
-## 14. JFR trong Java 25: quan sát mà không đoán
+## 14. JFR in Java 25: observing without guessing
 
-**Java Flight Recorder (JFR)** giúp thu thập dữ liệu vận hành và hiệu năng từ JVM: CPU samples, thread states, allocations, GC pauses, class loading, I/O và nhiều events khác tùy cấu hình.
+**Java Flight Recorder (JFR)** captures operational and performance data from the JVM: CPU samples, thread states, allocations, GC pauses, class loading, I/O, and many other events depending on configuration.
 
-Trong JDK 25 có ba thay đổi lớn liên quan JFR:
+JDK 25 brings three notable JFR changes:
 
-- **JEP 518 — JFR Cooperative Sampling:** cải thiện độ ổn định của lấy mẫu stack theo cách an toàn hơn, giảm sai lệch do safepoint.
-- **JEP 520 — JFR Method Timing & Tracing:** hỗ trợ quan sát lời gọi/thời gian method qua bytecode instrumentation, hữu ích khi cần phân tích method cụ thể.
-- **JEP 509 — JFR CPU-Time Profiling (Experimental):** thu mẫu theo CPU time chính xác hơn trên **Linux**, có thể bao gồm native code. Đây là thử nghiệm, không phải chế độ mặc định cho mọi hệ điều hành.
+- **JEP 518 — JFR Cooperative Sampling:** improves stack-sampling stability more safely, reducing safepoint bias.
+- **JEP 520 — JFR Method Timing & Tracing:** supports observing method calls/timings via bytecode instrumentation, useful when dissecting specific methods.
+- **JEP 509 — JFR CPU-Time Profiling (Experimental):** captures more accurate CPU-time samples on **Linux**, potentially including native code. This is experimental, not a cross-OS default mode.
 
-### 14.1. Ghi JFR bằng công cụ chuẩn
+### 14.1. Recording JFR with standard tools
 
-Từ một JVM đang chạy mà bạn có quyền quan sát:
+From a running JVM you are authorized to inspect:
 
 ```bash
-# Xác định PID của tiến trình Java
+# Find the Java process PID
 jcmd -l
 
-# Ghi JFR trong 60 giây (thay PID)
+# Record JFR for 60 seconds (replace PID)
 jcmd 12345 JFR.start name=baseline settings=profile \
   duration=60s filename=baseline.jfr
 
-# Xem tổng quan file recording đã thu
+# Inspect summary of the captured recording
 jfr summary baseline.jfr
 ```
 
-Hoặc khởi động ứng dụng và ghi flight recording ngay:
+Or launch an application and start flight recording immediately:
 
 ```bash
 java -XX:StartFlightRecording=filename=app.jfr,\
 settings=profile,duration=60s -jar app.jar
 ```
 
-Các lệnh cần chạy trong môi trường được phép, với đúng PID/path và JDK tools tương thích. Ghi profile có overhead và có thể chứa thông tin nhạy cảm trong stack, tên class/method hoặc event payload; kiểm quyền truy cập, retention và chia sẻ file JFR.
+Run commands only in authorized environments with the right PID/paths and matching JDK tools. Profiling carries overhead and can expose sensitive data in stacks, class/method names, or event payloads; govern access permissions, retention, and sharing of JFR files.
 
-### 14.2. Quan sát method với JEP 520
+### 14.2. Inspecting methods with JEP 520
 
-Khi một method cụ thể là nghi phạm về độ trễ, JFR Method Timing & Tracing cho phép chọn method cần trace/timing qua event configuration. Chỉ bật phạm vi method được quan tâm, không instrument hàng loạt toàn bộ application trên production.
+When a specific method is suspected of latency, JFR Method Timing & Tracing lets you select target methods to trace/time via event configuration. Enable it only for methods of interest rather than instrumenting an entire production application wholesale.
 
-Một cách thử method trace trong môi trường JDK 25 có hỗ trợ event tương ứng:
+One way to test method tracing on a supporting JDK 25 environment:
 
 ```bash
 java '-XX:StartFlightRecording=jdk.MethodTrace#filter=com.example.Worker::run,filename=method.jfr' \
@@ -506,13 +506,13 @@ java '-XX:StartFlightRecording=jdk.MethodTrace#filter=com.example.Worker::run,fi
 jfr view jdk.MethodTrace method.jfr
 ```
 
-Phần cấu hình filter/event có thể có giới hạn hoặc khác biệt chi tiết giữa bản JDK và shell; xác minh cú pháp trên JDK 25 thực tế qua `jfr`/JFR event metadata. Mục đích ở đây là đo một method có chủ đích, không tạo “tracing distributed” tự động như OpenTelemetry.
+Filter/event configuration details may have limits or minor syntax differences across JDK builds and shells; verify exact syntax on your JDK 25 installation via `jfr`/JFR event metadata. The goal here is targeted measurement of a method, not automatic "distributed tracing" like OpenTelemetry.
 
-**JFR method tracing** ghi event bên trong JVM; **distributed tracing** theo HTTP/gRPC/message headers mô tả request qua nhiều process. Hai công cụ có mục đích khác nhau nhưng có thể kết hợp khi điều tra latency.
+**JFR method tracing** records events inside the JVM; **distributed tracing** tracks requests across multiple processes via HTTP/gRPC/message headers. The two serve different purposes and complement each other during latency investigations.
 
-### 14.3. CPU-time profiling thử nghiệm JEP 509
+### 14.3. Experimental JEP 509 CPU-time profiling
 
-Trên Linux và JDK 25 hỗ trợ, có thể thử event `jdk.CPUTimeSample` trong phạm vi lab:
+On Linux and supporting JDK 25 builds, you can trial the `jdk.CPUTimeSample` event in a lab environment:
 
 ```bash
 java '-XX:StartFlightRecording=jdk.CPUTimeSample#enabled=true,filename=cpu.jfr' \
@@ -521,173 +521,173 @@ java '-XX:StartFlightRecording=jdk.CPUTimeSample#enabled=true,filename=cpu.jfr' 
 jfr view cpu-time-hot-methods cpu.jfr
 ```
 
-Đây là khả năng **experimental**. Không giả định event có sẵn trên Windows, macOS hoặc mọi JDK distribution; không mặc định sample CPU-time sẽ thay thế tất cả CPU profiler truyền thống. So kết quả với CPU usage và những phép đo độc lập.
+This capability is **experimental**. Do not assume the event exists on Windows, macOS, or every JDK distribution; do not assume CPU-time samples replace all traditional CPU profilers. Cross-check results with overall CPU usage and independent measurements.
 
-### 14.4. Chẩn đoán bằng các loại bằng chứng phù hợp
+### 14.4. Diagnosing with the right types of evidence
 
-| Triệu chứng | Ưu tiên quan sát |
+| Symptom | What to inspect first |
 |---|---|
-| Startup chậm | Class loading, init phases, AOT logs, thời gian readiness |
-| Warmup chậm | JIT compilation, CPU, throughput, AOT training coverage |
-| P99 tăng | Thread states, locks, GC, I/O, method timing |
-| CPU 100% | JFR samples, hot methods, native CPU samples nếu có |
-| Heap/RSS tăng | Allocation profiles, live objects, GC, native memory khi phù hợp |
-| Virtual threads nhiều | Thread scheduling/blocking, structured lifecycle, số lượng task |
-| JFR có dữ liệu nhưng dashboard APM thiếu | Kiểm telemetry exporter/query riêng: JFR không tự động xuất mọi event sang APM |
+| Slow startup | Class loading, init phases, AOT logs, readiness timing |
+| Slow warm-up | JIT compilation, CPU, throughput, AOT training coverage |
+| Rising P99 | Thread states, locks, GC, I/O, method timing |
+| 100% CPU | JFR samples, hot methods, native CPU samples if available |
+| Rising Heap/RSS | Allocation profiles, live objects, GC, native memory where applicable |
+| Many virtual threads | Thread scheduling/blocking, structured lifecycle, task count |
+| JFR shows data but APM dashboard is missing it | Check separate telemetry exporters/queries: JFR does not auto-export every event to APM |
 
-**Đừng đo overhead bằng cảm tính:** phải dùng cùng cấu hình sampling, thời lượng và mức tải để so JFR có bật/tắt. Những event method trace chi tiết có thể nặng hơn sampling profile thông thường.
+**Do not estimate overhead by gut feel:** use identical sampling settings, duration, and load to compare JFR enabled vs. disabled. Detailed method-trace events can be heavier than ordinary sampling profiles.
 
-## 15. Nâng cấp từ Java 21 lên Java 25: checklist kỹ thuật
+## 15. Upgrading from Java 21 to Java 25: technical checklist
 
-Một quy trình nâng cấp an toàn cần tách **khả năng chạy được** khỏi **việc ứng dụng tính năng mới**.
+A safe upgrade workflow separates **runtime viability** from **adopting new features**.
 
-### Giai đoạn A — inventory và baseline
+### Phase A — inventory and baseline
 
-1. Liệt kê JDK distribution/version, OS/architecture, CPU/memory limits, container images và native dependencies.
-2. Kiểm các framework và libraries (Spring Boot, Hibernate, JDBC drivers, Gradle/Maven plugins, bytecode agents, APM, mocking/coverage) có hỗ trợ JDK 25.
-3. Lưu baseline: thời gian startup, readiness, throughput, P95/P99, heap/RSS, GC logs và một JFR recording representative.
-4. Kiểm JNI, `sun.misc.Unsafe`, reflection/internal JDK APIs và native libraries. Rà soát các JVM flags cũ.
+1. Inventory JDK distributions/versions, OS/architecture, CPU/memory limits, container images, and native dependencies.
+2. Check framework and library support for JDK 25 (Spring Boot, Hibernate, JDBC drivers, Gradle/Maven plugins, bytecode agents, APM, mocking/coverage).
+3. Capture a baseline: startup time, readiness, throughput, P95/P99, heap/RSS, GC logs, and a representative JFR recording.
+4. Audit JNI, `sun.misc.Unsafe`, reflection/internal JDK APIs, and native libraries. Review legacy JVM flags.
 
-### Giai đoạn B — compile và kiểm thử
+### Phase B — compile and test
 
-Các công cụ như `jdeps` và `jdeprscan` giúp tìm những phụ thuộc đáng chú ý:
+JDK tools such as `jdeps` and `jdeprscan` help spot notable dependencies:
 
 ```bash
 java -version
 javac -version
 
-# Kiểm các dependency dùng JDK internal APIs
+# Check dependencies using JDK internal APIs
 jdeps --jdk-internals app.jar
 
-# Kiểm API deprecated phù hợp mục tiêu
+# Check usage of APIs deprecated as of the target release
 jdeprscan --release 25 app.jar
 ```
 
-Đọc warning thực tế và kiểm dependency graph; các công cụ không thể tự phát hiện mọi reflection/dynamic class loading. Tiếp tục với unit, integration, contract, testcontainers và smoke test cho các đường nghiệp vụ quan trọng.
+Review actual warnings and dependency graphs; static tools cannot catch every reflective or dynamically loaded call. Continue with unit, integration, contract, Testcontainers, and smoke tests for critical business paths.
 
-### Giai đoạn C — nâng runtime trước, language level sau
+### Phase C — upgrade runtime first, language level later
 
-Có thể chạy chương trình biên dịch target Java 21 trên runtime Java 25 theo khả năng tương thích Java SE, nhưng vẫn phải kiểm thư viện/agent/runtime. Ban đầu giữ compiler target 21 nếu cần hỗ trợ hai môi trường. Khi tất cả deployment đã được nâng lên 25, mới đánh giá dùng source `--release 25` và các API mới.
+You can run bytecode compiled for Java 21 on a Java 25 runtime thanks to Java SE compatibility, while still verifying libraries/agents/runtime behavior. Initially keep compiler target 21 if two environments must be supported. Only once all deployments run on 25 should you evaluate switching source to `--release 25` and using new APIs.
 
-Không nên bật preview feature trong production build chỉ để “dùng hết tính năng của Java 25”. Các tính năng final như module import, compact source, flexible constructors, ScopedValue và KDF đủ đem lại nhiều cải tiến mà không đòi preview.
+Never enable preview features in production builds just to "use everything in Java 25." Final features like module imports, compact source, flexible constructors, ScopedValue, and KDF already bring substantial improvements without preview flags.
 
-### Giai đoạn D — A/B performance và rollout
+### Phase D — A/B performance and rollout
 
 ```mermaid
 flowchart TD
-    A["Baseline Java 21<br/>tests + metrics + JFR"] --> B["Java 25 không đổi source/flags"]
-    B --> C{"Correctness và compatibility PASS?"}
-    C -- "Không" --> D["Sửa dependency, flags,<br/>native/agent issues"]
-    C -- "Có" --> E["Đo startup, warmup,<br/>throughput, p95/p99"]
-    E --> F["Thử AOT, compact headers<br/>từng thay đổi một"]
+    A["Java 21 Baseline<br/>tests + metrics + JFR"] --> B["Java 25 without source/flag changes"]
+    B --> C{"Correctness and compatibility PASS?"}
+    C -- "No" --> D["Fix dependencies, flags,<br/>native/agent issues"]
+    C -- "Yes" --> E["Measure startup, warm-up,<br/>throughput, p95/p99"]
+    E --> F["Trial AOT, compact headers<br/>one change at a time"]
     F --> G["Canary / staged rollout"]
-    G --> H{"SLO ổn định?"}
-    H -- "Có" --> I["Rollout + giữ baseline"]
-    H -- "Không" --> J["Rollback image/runtime<br/>theo quy trình"]
+    G --> H{"SLOs stable?"}
+    H -- "Yes" --> I["Roll out + retain baseline"]
+    H -- "No" --> J["Roll back image/runtime<br/>per procedure"]
 ```
 
-Khi thử tối ưu, chỉ thay **một biến độc lập** mỗi lượt: JDK version, AOT cache, compact headers hoặc GC. Nếu đổi tất cả cùng lúc, rất khó giải thích nguyên nhân tăng/giảm hiệu năng.
+When trialing optimizations, change only **one independent variable** per pass: JDK version, AOT cache, compact headers, or GC. Changing everything at once makes it nearly impossible to attribute performance gains or regressions.
 
-### Giai đoạn E — quy tắc bảo vệ production
+### Phase E — production protection rules
 
-- Đóng gói runtime cố định bằng image digest/JDK build, không dùng tag “latest” không kiểm soát.
-- Dùng canary/blue-green và có kế hoạch quay lui runtime hoặc image trước đó.
-- Giám sát crash, GC pause, request error, startup/warmup latency, connection pools và RSS.
-- Với AOT cache, tự động tạo lại khi app/JDK/OS/CPU thay đổi; kiểm log nạp cache.
-- Với compact object headers, kiểm JNI/Unsafe/agent compatibility và latency chứ không chỉ heap giảm.
-- Với JFR, kiểm overhead, retention, dữ liệu nhạy cảm và quyền truy cập.
-- Ghi quyết định preview/experimental rõ ràng; mặc định tránh nếu không có lý do và test bảo trì.
+- Pin runtimes using immutable image digests/JDK builds rather than uncontrolled "latest" tags.
+- Use canary/blue-green deployments with a tested rollback plan to the prior runtime or image.
+- Monitor crashes, GC pauses, request errors, startup/warm-up latency, connection pools, and RSS.
+- For AOT caches, rebuild automatically whenever app/JDK/OS/CPU changes; verify cache loading in logs.
+- For compact object headers, verify JNI/Unsafe/agent compatibility and latency, not just heap reduction.
+- For JFR, govern overhead, retention, sensitive data, and access permissions.
+- Document preview/experimental decisions explicitly; avoid them by default without compelling rationale and maintenance tests.
 
-## 16. Ma trận “dùng ngay – đo trước – chỉ thử nghiệm”
+## 16. "Use now – measure first – experiment only" matrix
 
-| Chủ đề Java 25 | Mức khuyến nghị | Vì sao |
+| Java 25 topic | Recommendation | Why |
 |---|---|---|
-| Compact Source Files / instance main | Dùng ngay cho chương trình ngắn | Final, giảm boilerplate |
-| Module Import Declarations | Dùng có chọn lọc | Final, hữu ích nhưng cần cân nhắc import rộng |
-| Flexible Constructor Bodies | Dùng khi có validation/chuẩn hóa phù hợp | Final, rõ luồng khởi tạo |
-| ScopedValue | Dùng khi có context bất biến theo scope | Final, cần hiểu giới hạn cross-thread |
-| KDF/HKDF | Dùng khi có nhu cầu dẫn xuất key thật | Final, cần review crypto policy |
-| JFR baseline/cooperative sampling | Dùng để điều tra performance | Công cụ chính thức, vẫn cần kiểm overhead |
-| JFR Method Timing & Tracing | Đo trước trên method mục tiêu | Có thể tăng chi phí instrumentation |
-| AOT cache | Benchmark trước khi rollout | Hiệu quả phụ thuộc startup/warmup và training |
-| Compact Object Headers | Benchmark và kiểm agent/native | Product flag, off by default trong JDK 25 |
-| Generational Shenandoah | Benchmark theo SLO GC | Collector workload-specific |
-| Primitive patterns | Chỉ PoC/preview | Third Preview trong JDK 25 |
-| Structured Concurrency API | Chỉ PoC/preview trong JDK 25 | Fifth Preview |
-| Stable Values, PEM API | Chỉ PoC/preview trong JDK 25 | API chưa final ở bản này |
-| Vector API | Chỉ lab/đo microbenchmark có kiểm soát | Tenth Incubator |
-| JFR CPU-Time Profiling | Chỉ thử nghiệm trên Linux phù hợp | Experimental |
-| x86 32-bit port | Kiểm tương thích để loại bỏ phụ thuộc | Đã bị loại, không còn dùng trong JDK 25 |
+| Compact Source Files / instance main | Use now for short programs | Final, cuts boilerplate |
+| Module Import Declarations | Use selectively | Final, helpful, though overly broad imports deserve caution |
+| Flexible Constructor Bodies | Use when validation/normalization fits | Final, clarifies initialization flow |
+| ScopedValue | Use for immutable scoped context | Final, must understand cross-thread limits |
+| KDF/HKDF | Use when genuine key derivation is needed | Final, requires crypto policy review |
+| JFR baseline/cooperative sampling | Use for performance investigations | Official tool, still monitor overhead |
+| JFR Method Timing & Tracing | Measure first on target methods | Can raise instrumentation cost |
+| AOT cache | Benchmark before rollout | Effectiveness depends on startup/warm-up and training |
+| Compact Object Headers | Benchmark and test agents/native | Product flag, off by default in JDK 25 |
+| Generational Shenandoah | Benchmark against GC SLOs | Workload-specific collector |
+| Primitive patterns | PoC/preview only | Third Preview in JDK 25 |
+| Structured Concurrency API | PoC/preview only | Fifth Preview |
+| Stable Values, PEM API | PoC/preview only | API not final in this release |
+| Vector API | Controlled lab/microbenchmarks only | Tenth Incubator |
+| JFR CPU-Time Profiling | Trial on suitable Linux hosts only | Experimental |
+| x86 32-bit port | Audit compatibility to drop dependency | Removed, no longer available in JDK 25 |
 
-**Thông điệp:** không phải JEP nào cũng là tính năng cần “bật ngay”. Việc chọn giải pháp tốt bắt đầu từ nhu cầu nghiệp vụ, trạng thái ổn định và benchmark.
+**Key takeaway:** not every JEP is a feature to "turn on right away." Good engineering choices start with business needs, stability status, and benchmarks.
 
-## 17. Bài thực hành tổng hợp
+## 17. Synthesis exercises
 
-### Bài 1 — Chương trình nguồn gọn
+### Exercise 1 — Compact source file
 
-Tạo `Hello.java` chỉ có `void main()`, in ba dòng bằng `IO.println`, chạy `java Hello.java` với JDK 25. Giải thích vì sao không cần `--enable-preview` và vì sao `println` trần không được tự nhập static.
+Create `Hello.java` with only `void main()`, print three lines using `IO.println`, and run `java Hello.java` with JDK 25. Explain why `--enable-preview` is unnecessary and why bare `println` is not auto-statically imported.
 
-### Bài 2 — Module imports
+### Exercise 2 — Module imports
 
-Chuyển một ví dụ đang dùng import riêng cho `List`, `Map`, `Collectors` sang `import module java.base;`. Xác minh chương trình vẫn compile, sau đó trả lời liệu `import module` có thêm `requires java.base` vào `module-info.java` không.
+Convert an existing example using individual imports for `List`, `Map`, and `Collectors` to `import module java.base;`. Verify the program still compiles, then answer whether `import module` adds `requires java.base` to `module-info.java`.
 
-### Bài 3 — Constructor validation
+### Exercise 3 — Constructor validation
 
-Viết subclass có constructor cần kiểm số tiền không âm trước `super(…)`. Xác định thao tác nào an toàn trước super, thao tác nào bị cấm vì truy cập instance chưa được xây dựng.
+Write a subclass whose constructor validates a non-negative amount before `super(…)`. Identify which operations are safe before super and which are forbidden because they access an unconstructed instance.
 
-### Bài 4 — ScopedValue
+### Exercise 4 — ScopedValue
 
-Tạo `ScopedValue<String> REQUEST_ID`, bind qua `where().run()`, in ở method được gọi sâu hơn, rồi kiểm `isBound()` sau khi scope kết thúc. Thử với executor riêng, giải thích vì sao không nên kỳ vọng context tự lan sang thread pool.
+Create `ScopedValue<String> REQUEST_ID`, bind it via `where().run()`, print it in a deeper called method, and check `isBound()` after the scope ends. Test with a separate executor and explain why you must not expect context to propagate automatically into thread pools.
 
-### Bài 5 — HKDF
+### Exercise 5 — HKDF
 
-Dẫn xuất khóa AES bằng `KDF.getInstance("HKDF-SHA256")` với input key material sinh an toàn trong lab, salt và context info có chủ đích. Không in raw key; giải thích khác biệt với password hashing.
+Derive an AES key using `KDF.getInstance("HKDF-SHA256")` with securely generated lab input keying material, salt, and intentional context info. Do not print raw keys; explain how this differs from password hashing.
 
-### Bài 6 — AOT và warmup
+### Exercise 6 — AOT and warm-up
 
-Chọn một ứng dụng Java có thời gian chạy ngắn, tạo AOT cache, chạy 10 lần có/không cache (cùng máy và workload), ghi median/p95 startup và độ biến động. Nếu không thấy cải thiện, nêu giả thuyết dựa trên workload training hoặc chi phí khởi động ngoài JVM.
+Pick a short-lived Java application, create an AOT cache, run 10 iterations with and without the cache (same machine and workload), and record median/p95 startup and variance. If no improvement appears, form hypotheses based on training workload or non-JVM startup costs.
 
-### Bài 7 — JFR và compact object headers
+### Exercise 7 — JFR and compact object headers
 
-Ghi JFR 60 giây với workload tạo nhiều objects nhỏ. Chạy baseline và lần thử có `-XX:+UseCompactObjectHeaders`; so GC/heap/RSS và tail latency. Không kết luận chỉ từ một lần đo.
+Capture a 60-second JFR recording on a workload allocating many small objects. Run baseline and `-XX:+UseCompactObjectHeaders`; compare GC/heap/RSS and tail latency. Never draw conclusions from a single measurement.
 
-### Bài 8 — Kịch bản nâng cấp
+### Exercise 8 — Upgrade scenario
 
-Viết bảng rủi ro của dự án Java 21 → Java 25: driver, Gradle/Maven plugins, APM agents, JNI/Unsafe, flags, JVM images và test compatibility. Xác định cách rollback và tín hiệu canary cần theo dõi.
+Write a risk table for a Java 21 → Java 25 project covering drivers, Gradle/Maven plugins, APM agents, JNI/Unsafe, flags, JVM images, and compatibility tests. Define rollback steps and canary signals to monitor.
 
-## 18. Checklist và tiêu chí bàn giao
+## 18. Checklist and handoff criteria
 
-- [ ] Có danh sách JEP Java 25 và phân biệt final/preview/incubator/experimental.
-- [ ] Không khuyến nghị tính năng preview như một API ổn định bắt buộc cho production.
-- [ ] Chạy được compact source với instance main trên JDK 25.
-- [ ] Hiểu `import module` không thay thế JPMS dependency declarations.
-- [ ] Dùng flexible constructor bodies an toàn, không tham chiếu object trước lúc hợp lệ.
-- [ ] Hiểu ScopedValue là binding theo scope/thread; không tự động propagate qua mọi executor.
-- [ ] Phân biệt KDF/HKDF với password hashing, encryption và key management.
-- [ ] Có baseline startup/warmup và một thử nghiệm AOT cache.
-- [ ] Kiểm phiên bản app/JDK/OS/CPU khi tạo và sử dụng AOT cache.
-- [ ] Đo compact object headers có/không bật, giữ workload và JVM settings nhất quán.
-- [ ] Biết thu JFR và giải thích mục đích CPU sampling, cooperative sampling, method timing.
-- [ ] Không dựa vào experimental JFR CPU-time profiling như tính năng mặc định đa nền tảng.
-- [ ] Chạy test compatibility với dependencies, build tools, native/agents và container images.
-- [ ] Có phương án canary, giám sát, rollback và ghi kết quả benchmark có thể tái hiện.
+- [ ] Have a Java 25 JEP list distinguishing final/preview/incubator/experimental.
+- [ ] Do not recommend preview features as mandatory stable APIs for production.
+- [ ] Successfully ran compact source with instance main on JDK 25.
+- [ ] Understand that `import module` does not replace JPMS dependency declarations.
+- [ ] Use flexible constructor bodies safely without referencing the object prematurely.
+- [ ] Understand ScopedValue as a scope/thread-bound mechanism that does not auto-propagate across arbitrary executors.
+- [ ] Distinguish KDF/HKDF from password hashing, encryption, and key management.
+- [ ] Have a startup/warm-up baseline and an AOT cache experiment.
+- [ ] Verify app/JDK/OS/CPU compatibility when creating and using an AOT cache.
+- [ ] Measure compact object headers on vs. off while keeping workload and JVM settings consistent.
+- [ ] Know how to capture JFR recordings and explain CPU sampling, cooperative sampling, and method timing.
+- [ ] Do not rely on experimental JFR CPU-time profiling as a default cross-platform feature.
+- [ ] Ran compatibility tests across dependencies, build tools, native/agents, and container images.
+- [ ] Have a canary plan, monitoring, rollback, and reproducible benchmark records.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-Để duy trì kiến thức còn phù hợp, ưu tiên đối chiếu **tài liệu của bản JDK thực tế**, không dựa vào bài viết về những preview cũ mà chưa được cập nhật:
+To keep knowledge current, prioritize cross-checking **documentation for the actual JDK release** rather than un-updated posts about older previews:
 
-- [JDK 25 Project / JEP Feature List](https://openjdk.org/projects/jdk/25) — danh sách JEP của release.
-- [Java Language Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — phân biệt ngôn ngữ final/preview.
-- [Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — cú pháp hiện hành của JEP 512.
-- [ScopedValue API JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — binding, rebinding, inheritance và giới hạn.
-- [KDF API JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — API dẫn xuất khóa chính thức.
-- [Java Cryptography Architecture Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — ví dụ HKDF và provider.
-- [Java 25 Launcher Options — AOT Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — `AOTCacheOutput`, `AOTCache`, chế độ và giới hạn tương thích.
-- [Spring Boot AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html) — ví dụ quy trình cho Spring Boot.
-- [JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — thay đổi trọng yếu khi nâng cấp.
-- [JFR / jcmd command reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html) — tạo và kiểm recording.
-- [JDK 25 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html) — thay đổi trên ngôn ngữ, thư viện, JVM và công cụ.
+- [JDK 25 Project / JEP Feature List](https://openjdk.org/projects/jdk/25) — release JEP list.
+- [Java Language Changes in JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — final/preview language breakdown.
+- [Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — current JEP 512 syntax.
+- [ScopedValue API JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — binding, rebinding, inheritance, and limits.
+- [KDF API JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — official key derivation API.
+- [Java Cryptography Architecture Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — HKDF and provider examples.
+- [Java 25 Launcher Options — AOT Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — `AOTCacheOutput`, `AOTCache`, modes, and compatibility limits.
+- [Spring Boot AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html) — workflow example for Spring Boot.
+- [JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — significant upgrade changes.
+- [JFR / jcmd command reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html) — creating and inspecting recordings.
+- [JDK 25 Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html) — language, library, JVM, and tool changes.
 
-## Kết luận
+## Conclusion
 
-**Java 25 là một bước nâng cấp thực dụng khi biết chọn đúng phần ổn định và đo đúng tác động.** Ba thay đổi ngôn ngữ final (module imports, compact source files, flexible constructor bodies) giúp code ngắn gọn và an toàn hơn trong những tình huống thích hợp. ScopedValue và KDF API mở rộng cách viết ứng dụng hiện đại. AOT cache, compact object headers, Shenandoah và JFR mang lại công cụ hiệu năng/quan sát nhưng phải được xác minh bằng workload thật. Các tính năng preview, incubator và experimental là chủ đề đánh giá có giới hạn, không phải lời khuyên đưa vào production mặc định. Khi nâng cấp từ JDK trước lên 25, hãy ưu tiên correctness, compatibility, observability, benchmark và rollback — rồi mới quyết định sử dụng tính năng mới nào.
+**Java 25 is a pragmatic upgrade when you pick the stable parts and measure real impact.** Three final language changes (module imports, compact source files, flexible constructor bodies) make code cleaner and safer in the right contexts. ScopedValue and the KDF API broaden modern application patterns. AOT cache, compact object headers, Shenandoah, and JFR offer performance/observability tools that must be verified against real workloads. Preview, incubator, and experimental features are topics for bounded evaluation, not recommendations for default production code. When upgrading from an earlier JDK to 25, prioritize correctness, compatibility, observability, benchmarks, and rollback—then decide which new features to adopt.

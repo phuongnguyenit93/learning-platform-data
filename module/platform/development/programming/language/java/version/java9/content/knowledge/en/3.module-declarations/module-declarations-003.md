@@ -1,12 +1,12 @@
-# Khai báo requires, exports, opens, uses và provides trong JPMS
+# Declaring requires, exports, opens, uses, and provides in JPMS
 
-JPMS (Java Platform Module System) là hệ thống mô-đun được đưa vào Java 9 và vẫn là một phần của nền tảng Java hiện hành. Mỗi named module mô tả tên mô-đun, các phụ thuộc và những phần API mà nó cho phép mô-đun khác sử dụng. Những khai báo này được đặt trong tệp **module-info.java** ở thư mục gốc của mô-đun nguồn.
+JPMS (Java Platform Module System) is the module system introduced in Java 9 and remains part of the modern Java platform. Each named module describes its module name, dependencies, and the parts of its API that other modules are allowed to use. These declarations are placed in the **module-info.java** file at the root directory of the source module.
 
-Bài học tập trung vào năm directive thường gặp: **requires**, **exports**, **opens**, **uses** và **provides**. Chúng quyết định mô-đun có thể đọc mô-đun nào, package nào được công khai, package nào được phép truy cập bằng reflection và cách các mô-đun trao đổi dịch vụ.
+This lesson focuses on five common directives: **requires**, **exports**, **opens**, **uses**, and **provides**. They govern which modules a module can read, which packages are exposed, which packages allow reflection access, and how modules exchange services.
 
-## 1. Cấu trúc của module-info.java
+## 1. Structure of module-info.java
 
-Một module descriptor có dạng tổng quát:
+A module descriptor has the general form:
 
 ~~~java
 module com.example.orders {
@@ -16,25 +16,25 @@ module com.example.orders {
 }
 ~~~
 
-- **module com.example.orders** khai báo tên mô-đun. Tên này phải duy nhất trong cấu hình mô-đun đang chạy.
-- **requires** khai báo mô-đun mà mô-đun hiện tại cần đọc.
-- **exports** công khai một package để mô-đun đọc nó có thể dùng các kiểu public trong package đó.
-- **opens** cho phép truy cập bằng reflection vào các kiểu và thành viên trong package, kể cả thành viên không public, theo phạm vi được khai báo.
+- **module com.example.orders** declares the module name. This name must be unique within the running module configuration.
+- **requires** declares a module that the current module needs to read.
+- **exports** exposes a package so modules reading it can use public types in that package.
+- **opens** permits reflection access to types and members in the package, including non-public members, according to the declared scope.
 
-Mỗi named module có một module descriptor. Khi biên dịch, descriptor trở thành **module-info.class**. Một ứng dụng chạy trên classpath và thuộc unnamed module không có module descriptor như vậy.
+Every named module has a module descriptor. When compiled, the descriptor becomes **module-info.class**. An application running on the classpath and belonging to the unnamed module has no such module descriptor.
 
-Mô-đun **java.base** được yêu cầu ngầm định bởi mọi named module. Vì vậy không cần viết **requires java.base;** trong module-info.java.
+The **java.base** module is implicitly required by every named module. Therefore, there is no need to write **requires java.base;** in module-info.java.
 
-Để hiểu các directive, cần phân biệt hai câu hỏi:
+To understand the directives, distinguish between two questions:
 
-1. Mô-đun hiện tại có quyền đọc kiểu được khai báo trong mô-đun khác không?
-2. Package chứa kiểu đó có được mô-đun sở hữu công khai hoặc mở cho bên cần truy cập không?
+1. Does the current module have permission to read types declared in another module?
+2. Is the package containing that type exposed or opened by the owning module to the accessing party?
 
-**requires** giải quyết khả năng đọc mô-đun. **exports** và **opens** giải quyết quyền truy cập vào package. Có **requires** chưa có nghĩa là mọi package của mô-đun phụ thuộc đều có thể được sử dụng.
+**requires** addresses module readability. **exports** and **opens** address package accessibility. Having **requires** does not mean every package of the required module can be used.
 
-## 2. Directive requires
+## 2. The requires directive
 
-**requires** tạo quan hệ phụ thuộc và cho phép mô-đun hiện tại đọc một mô-đun khác. Nếu mã nguồn sử dụng một kiểu thuộc mô-đun khác, thông thường mô-đun hiện tại phải có **requires** tới mô-đun sở hữu kiểu đó; package chứa kiểu cũng phải được mô-đun sở hữu export.
+**requires** creates a dependency relationship and enables the current module to read another module. If source code uses a type belonging to another module, the current module typically must have **requires** pointing to the module that owns that type; the package containing the type must also be exported by its owning module.
 
 ~~~java
 module com.example.orders {
@@ -42,13 +42,13 @@ module com.example.orders {
 }
 ~~~
 
-Trong ví dụ này, mã nguồn của **com.example.orders** có thể tham chiếu các kiểu public thuộc những package mà **com.example.common** export.
+In this example, source code in **com.example.orders** can reference public types belonging to packages exported by **com.example.common**.
 
 ### 2.1. requires transitive
 
-**requires transitive** truyền khả năng đọc sang các mô-đun phụ thuộc vào mô-đun hiện tại.
+**requires transitive** propagates readability to modules that depend on the current module.
 
-Giả sử mô-đun API công khai kiểu có sử dụng kiểu từ mô-đun model trong chữ ký phương thức:
+Suppose an API module exposes a type that uses a type from a model module in its method signature:
 
 ~~~java
 module com.example.api {
@@ -57,7 +57,7 @@ module com.example.api {
 }
 ~~~
 
-Một mô-đun khác chỉ cần khai báo:
+Another module only needs to declare:
 
 ~~~java
 module com.example.client {
@@ -65,15 +65,15 @@ module com.example.client {
 }
 ~~~
 
-Mô-đun **com.example.client** có thể đọc các kiểu public được export bởi **com.example.model** vì **com.example.api** đã khai báo phụ thuộc transitive.
+Module **com.example.client** can read public types exported by **com.example.model** because **com.example.api** declared a transitive dependency.
 
-Dùng **requires transitive** khi kiểu của mô-đun phụ thuộc xuất hiện trong API công khai mà người dùng mô-đun hiện tại cần truy cập. Không nên thêm transitive cho mọi phụ thuộc: nó làm tăng số mô-đun mà các mô-đun phía sau phải đọc và có thể mở rộng phạm vi phụ thuộc ngoài ý muốn.
+Use **requires transitive** when a type from a required module appears in the public API that consumers of the current module need to access. Avoid adding transitive to every dependency: it increases the number of modules downstream modules must read and can unintentionally broaden dependency scope.
 
-**requires transitive** chỉ truyền khả năng đọc. Nó không tự export package của mô-đun phụ thuộc. Mô-đun phụ thuộc vẫn phải export package cần thiết.
+**requires transitive** only propagates readability. It does not automatically export packages of the required module. The required module still must export the necessary packages.
 
 ### 2.2. requires static
 
-**requires static** biểu thị một phụ thuộc cần có khi biên dịch nhưng có thể không hiện diện ở thời điểm chạy:
+**requires static** expresses a dependency required at compile time that may be absent at runtime:
 
 ~~~java
 module com.example.metrics.adapter {
@@ -81,26 +81,26 @@ module com.example.metrics.adapter {
 }
 ~~~
 
-Cách khai báo này phù hợp với tích hợp tùy chọn, chẳng hạn một adapter chỉ được sử dụng khi ứng dụng có thêm mô-đun metrics.
+This declaration fits optional integrations, such as an adapter that is only used when the application includes an additional metrics module.
 
-Điều kiện quan trọng: nếu mô-đun phụ thuộc vắng mặt lúc chạy, mã thực thi không được khởi tạo hoặc gọi trực tiếp các kiểu của mô-đun đó. Nếu một đường chạy vẫn nạp lớp có tham chiếu tới kiểu bị thiếu, ứng dụng có thể gặp lỗi liên kết hoặc nạp lớp. Với tích hợp tùy chọn, hãy kiểm tra sự hiện diện của mô-đun trước khi nạp phần triển khai phụ thuộc; có thể dùng reflection hoặc một ranh giới API không buộc phần lõi tham chiếu trực tiếp tới thư viện tùy chọn.
+Important condition: if the required module is absent at runtime, executing code must not instantiate or directly invoke types from that module. If an execution path still loads a class referencing the missing type, the application may encounter linkage or class-loading errors. For optional integrations, check for the presence of the module before loading the dependent implementation; you can use reflection or an API boundary that does not force the core code to directly reference the optional library.
 
-Có thể kết hợp hai modifier khi thật sự cần cả hai ngữ nghĩa:
+Both modifiers can be combined when both semantics are genuinely needed:
 
 ~~~java
 requires transitive static com.example.optional.api;
 ~~~
 
-### 2.3. Khi nào dùng requires?
+### 2.3. When to use requires?
 
-- Dùng **requires** cho phụ thuộc trực tiếp mà mã nguồn cần đọc.
-- Dùng **requires transitive** khi API công khai của mô-đun hiện tại làm lộ kiểu thuộc mô-đun phụ thuộc và client cần đọc kiểu đó.
-- Dùng **requires static** cho phụ thuộc bắt buộc khi biên dịch nhưng được thiết kế để có thể vắng mặt khi chạy.
-- Tránh khai báo phụ thuộc không được sử dụng hoặc dùng transitive chỉ để khắc phục lỗi biên dịch mà chưa hiểu quan hệ API.
+- Use **requires** for direct dependencies that the source code needs to read.
+- Use **requires transitive** when the current module's public API exposes types from a required module and clients need to read those types.
+- Use **requires static** for dependencies mandatory at compile time but designed to be optionally absent at runtime.
+- Avoid declaring unused dependencies or adding transitive merely to silence compile errors without understanding the API relationship.
 
-## 3. Directive exports
+## 3. The exports directive
 
-**exports** công khai một package của mô-đun. Các mô-đun có quyền đọc mô-đun sở hữu có thể truy cập những kiểu public trong package được export, cùng các thành viên public hợp lệ của chúng theo quy tắc truy cập Java.
+**exports** exposes a package of the module. Modules that can read the owning module can access public types in the exported package, along with their valid public members according to Java access rules.
 
 ~~~java
 module com.example.orders {
@@ -108,11 +108,11 @@ module com.example.orders {
 }
 ~~~
 
-Trong ví dụ này, package **com.example.orders.api** là API mà mô-đun khác có thể sử dụng. Các package khác của mô-đun vẫn được đóng gói bên trong mô-đun và không tự động trở thành API công khai.
+In this example, package **com.example.orders.api** is the API that other modules can use. Other packages of the module remain encapsulated inside the module and do not automatically become public API.
 
 ### 3.1. Qualified exports
 
-Có thể chỉ export một package cho một số mô-đun được chỉ định:
+A package can be exported only to specific designated modules:
 
 ~~~java
 module com.example.orders {
@@ -120,19 +120,19 @@ module com.example.orders {
 }
 ~~~
 
-Khi đó, **com.example.orders.spi** chỉ được export cho **com.example.plugin**. Các mô-đun khác không nhận quyền truy cập package này thông qua quan hệ export.
+In that case, **com.example.orders.spi** is only exported to **com.example.plugin**. Other modules do not receive access to this package through the export relationship.
 
-Qualified exports hữu ích cho SPI nội bộ, plugin hoặc các mô-đun tích hợp được kiểm soát. Nó giúp tránh công khai rộng một package vốn chỉ dành cho một nhóm mô-đun phối hợp.
+Qualified exports are useful for internal SPIs, plugins, or controlled integration modules. They help avoid broadly exposing a package meant only for a coordinating group of modules.
 
-### 3.2. exports không thay thế opens
+### 3.2. exports does not replace opens
 
-**exports** phục vụ truy cập thông thường theo quy tắc truy cập Java. Nó không cho phép một thư viện dùng reflection để truy cập sâu vào thành viên private của lớp trong package.
+**exports** serves normal access according to Java access rules. It does not allow a library to use reflection for deep access to private members of classes in the package.
 
-Nếu một framework cần reflection để đọc hoặc gán trường private, cần xem xét **opens** ở phần tiếp theo. Không nên mở package rộng chỉ để sửa một lỗi thiếu export; hãy xác định loại truy cập thực sự cần thiết.
+If a framework needs reflection to read or assign private fields, consider **opens** in the next section. Do not open packages broadly just to fix a missing export error; determine what kind of access is actually needed.
 
-## 4. Directive opens
+## 4. The opens directive
 
-**opens** cho phép reflection truy cập sâu vào các kiểu trong một package tại thời điểm chạy. Quyền này bao gồm khả năng truy cập thành viên không public khi cơ chế reflection và chính sách truy cập cho phép.
+**opens** allows reflection to perform deep access into types in a package at runtime. This permission includes accessing non-public members when the reflection mechanism and access policy permit it.
 
 ~~~java
 module com.example.orders {
@@ -140,11 +140,11 @@ module com.example.orders {
 }
 ~~~
 
-Khai báo trên mở package **com.example.orders.model** cho reflection từ các mô-đun khác. Nó không làm package trở thành API có thể được tham chiếu trực tiếp trong mã nguồn của mô-đun khác. Muốn client dùng kiểu public theo cách thông thường, package vẫn cần **exports**.
+The declaration above opens package **com.example.orders.model** for reflection from other modules. It does not make the package an API that can be directly referenced in source code of other modules. For clients to use public types in the normal way, the package still needs **exports**.
 
 ### 4.1. Qualified opens
 
-Nếu chỉ một framework hoặc mô-đun tích hợp cần reflection, hãy giới hạn phạm vi:
+If only one framework or integration module needs reflection, restrict the scope:
 
 ~~~java
 module com.example.orders {
@@ -152,13 +152,13 @@ module com.example.orders {
 }
 ~~~
 
-Trong ví dụ này, package model chỉ được mở cho mô-đun **com.example.orm**. Các mô-đun khác không nhận quyền truy cập reflection thông qua khai báo này.
+In this example, the model package is only opened to module **com.example.orm**. Other modules do not gain reflection access via this declaration.
 
-Đây thường là lựa chọn phù hợp khi một framework cần ánh xạ entity, đọc annotation hoặc truy cập trường private. Tên mô-đun đích phải khớp với tên mô-đun thực tế của thư viện tích hợp.
+This is usually the right choice when a framework needs to map entities, read annotations, or access private fields. The target module name must match the actual module name of the integrated library.
 
 ### 4.2. open module
 
-Có thể khai báo toàn bộ mô-đun là open:
+An entire module can be declared open:
 
 ~~~java
 open module com.example.integration {
@@ -166,34 +166,34 @@ open module com.example.integration {
 }
 ~~~
 
-Mọi package trong mô-đun này được mở cho reflection. Tuy nhiên, **open module không tự export package**; truy cập thông thường từ mã nguồn mô-đun khác vẫn cần các directive **exports** phù hợp.
+Every package in this module is opened for reflection. However, **an open module does not automatically export packages**; normal access from other modules' source code still requires appropriate **exports** directives.
 
-Vì mở toàn bộ package có phạm vi rộng, chỉ dùng **open module** khi toàn bộ mô-đun thực sự cần khả năng reflection đó. Một open module không khai báo thêm directive **opens** riêng lẻ; nếu chỉ cần mở một vài package, hãy dùng các directive **opens** tương ứng trong module thông thường.
+Because opening all packages has a broad scope, only use **open module** when the entire module genuinely needs that reflection capability. An open module cannot declare individual **opens** directives; if only a few packages need to be opened, use corresponding **opens** directives inside a regular module.
 
-### 4.3. Phân biệt exports và opens
+### 4.3. Distinguishing exports and opens
 
-| Khai báo | Mục đích | Truy cập mã nguồn thông thường | Reflection sâu |
+| Declaration | Purpose | Normal source code access | Deep reflection |
 |---|---|---|---|
-| **exports p** | Công khai package p | Có, với kiểu public | Không tự cấp quyền truy cập thành viên private |
-| **exports p to m** | Công khai p cho mô-đun m | Có, chỉ với m | Không tự cấp quyền truy cập sâu |
-| **opens p** | Mở p cho reflection | Không | Có |
-| **opens p to m** | Mở p cho reflection từ m | Không | Có, chỉ với m |
-| **open module** | Mở mọi package cho reflection | Không tự export package | Có |
+| **exports p** | Expose package p | Yes, for public types | Does not grant access to private members |
+| **exports p to m** | Expose p to module m | Yes, only for m | Does not grant deep access |
+| **opens p** | Open p for reflection | No | Yes |
+| **opens p to m** | Open p for reflection from m | No | Yes, only for m |
+| **open module** | Open all packages for reflection | Does not automatically export packages | Yes |
 
-Một package có thể vừa được export vừa được open nếu ứng dụng có cả nhu cầu truy cập API thông thường và reflection. Hãy chọn phạm vi hẹp nhất đáp ứng nhu cầu thực tế.
+A package can be both exported and opened if the application requires both normal API access and reflection. Choose the narrowest scope that satisfies actual requirements.
 
-## 5. Directive uses và provides
+## 5. The uses and provides directives
 
-**uses** và **provides** là hai directive dùng cho cơ chế dịch vụ của JPMS. Chúng cho phép mô-đun tiêu thụ một abstraction mà không cần phụ thuộc trực tiếp vào mô-đun triển khai.
+**uses** and **provides** are two directives used for JPMS's service mechanism. They allow a module to consume an abstraction without depending directly on the implementation module.
 
-- **uses** khai báo mô-đun hiện tại sử dụng một service type.
-- **provides ... with ...** khai báo mô-đun hiện tại cung cấp một hoặc nhiều implementation cho service type đó.
+- **uses** declares that the current module uses a service type.
+- **provides ... with ...** declares that the current module provides one or more implementations for that service type.
 
-Cơ chế thường được sử dụng cùng **java.util.ServiceLoader**.
+This mechanism is typically used together with **java.util.ServiceLoader**.
 
-### 5.1. uses ở mô-đun tiêu thụ dịch vụ
+### 5.1. uses in the service-consuming module
 
-Ví dụ mô-đun ứng dụng sử dụng giao diện GreetingService:
+Example of an application module using the GreetingService interface:
 
 ~~~java
 module com.example.app {
@@ -202,13 +202,13 @@ module com.example.app {
 }
 ~~~
 
-Mô-đun ứng dụng cần đọc mô-đun chứa service type, ở đây là **com.example.spi**. Directive **uses** ghi nhận nhu cầu dịch vụ để module system có thể tìm các provider tương ứng.
+The application module must read the module containing the service type, here **com.example.spi**. The **uses** directive records the service requirement so the module system can discover corresponding providers.
 
-Mô-đun tiêu thụ không cần khai báo **requires com.example.provider** cho từng implementation. Đây là điểm quan trọng giúp ứng dụng phụ thuộc vào abstraction thay vì gắn chặt với một nhà cung cấp cụ thể.
+The consuming module does not need to declare **requires com.example.provider** for each implementation. This is a key point enabling the application to depend on an abstraction rather than tightly coupling to a specific provider.
 
-### 5.2. provides ở mô-đun cung cấp dịch vụ
+### 5.2. provides in the service-providing module
 
-Mô-đun triển khai khai báo provider:
+The implementation module declares the provider:
 
 ~~~java
 module com.example.provider {
@@ -218,13 +218,13 @@ module com.example.provider {
 }
 ~~~
 
-Mô-đun provider phải đọc mô-đun chứa service type. Với cách cung cấp phổ biến bằng lớp triển khai, lớp provider phải là lớp public, không abstract và có constructor public không tham số.
+The provider module must read the module containing the service type. In the common approach using an implementation class, the provider class must be public, non-abstract, and have a public no-arg constructor.
 
-Package chứa lớp provider không bắt buộc phải export cho mô-đun tiêu thụ chỉ để ServiceLoader tạo provider. Nhờ đó implementation có thể tiếp tục được đóng gói bên trong mô-đun provider.
+The package containing the provider class does not need to be exported to the consuming module solely for ServiceLoader to instantiate the provider. As a result, the implementation can remain encapsulated inside the provider module.
 
 ### 5.3. Provider method
 
-Ngoài lớp trực tiếp triển khai service type, provider có thể dùng một lớp factory public với phương thức **public static provider()** trả về service type:
+In addition to a class directly implementing the service type, a provider can use a public factory class with a **public static provider()** method returning the service type:
 
 ~~~java
 public final class GreetingProviderFactory {
@@ -234,19 +234,19 @@ public final class GreetingProviderFactory {
 }
 ~~~
 
-Module descriptor vẫn dùng dạng **provides ServiceType with ProviderClass;**. Trong trường hợp này, lớp provider không bắt buộc phải implement trực tiếp service interface; module system gọi provider method để lấy đối tượng dịch vụ.
+The module descriptor still uses the form **provides ServiceType with ProviderClass;**. In this case, the provider class does not have to directly implement the service interface; the module system invokes the provider method to obtain the service instance.
 
-Chọn một cách cung cấp rõ ràng và nhất quán. Với ví dụ thực hành bên dưới, ta dùng lớp triển khai có constructor public không tham số.
+Choose a clear and consistent way to provide the service. For the practical example below, we use an implementation class with a public no-arg constructor.
 
-## 6. Ví dụ hoàn chỉnh: ServiceLoader với ba mô-đun
+## 6. Complete example: ServiceLoader with three modules
 
-Ví dụ có ba mô-đun độc lập:
+The example has three independent modules:
 
-- **com.example.spi** định nghĩa giao diện dịch vụ và export package chứa giao diện.
-- **com.example.provider** cung cấp implementation bằng directive **provides**.
-- **com.example.app** sử dụng dịch vụ bằng directive **uses**.
+- **com.example.spi** defines the service interface and exports the package containing the interface.
+- **com.example.provider** provides an implementation using the **provides** directive.
+- **com.example.app** consumes the service using the **uses** directive.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -261,9 +261,9 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-### 6.1. Mô-đun SPI
+### 6.1. SPI module
 
-Tệp **src/com.example.spi/module-info.java**:
+File **src/com.example.spi/module-info.java**:
 
 ~~~java
 module com.example.spi {
@@ -271,7 +271,7 @@ module com.example.spi {
 }
 ~~~
 
-Tệp **src/com.example.spi/com/example/spi/GreetingService.java**:
+File **src/com.example.spi/com/example/spi/GreetingService.java**:
 
 ~~~java
 package com.example.spi;
@@ -281,11 +281,11 @@ public interface GreetingService {
 }
 ~~~
 
-Package **com.example.spi** được export vì ứng dụng và provider cần tham chiếu giao diện **GreetingService**.
+Package **com.example.spi** is exported because the application and provider need to reference the **GreetingService** interface.
 
-### 6.2. Mô-đun provider
+### 6.2. Provider module
 
-Tệp **src/com.example.provider/module-info.java**:
+File **src/com.example.provider/module-info.java**:
 
 ~~~java
 module com.example.provider {
@@ -295,7 +295,7 @@ module com.example.provider {
 }
 ~~~
 
-Tệp **src/com.example.provider/com/example/provider/EnglishGreetingService.java**:
+File **src/com.example.provider/com/example/provider/EnglishGreetingService.java**:
 
 ~~~java
 package com.example.provider;
@@ -310,11 +310,11 @@ public final class EnglishGreetingService implements GreetingService {
 }
 ~~~
 
-Mô-đun provider cần **requires com.example.spi** để đọc giao diện dịch vụ. Package **com.example.provider** không cần export vì ứng dụng không gọi trực tiếp lớp **EnglishGreetingService**; ServiceLoader tìm implementation thông qua khai báo **provides**.
+The provider module needs **requires com.example.spi** to read the service interface. Package **com.example.provider** does not need to be exported because the application does not call the **EnglishGreetingService** class directly; ServiceLoader locates the implementation via the **provides** declaration.
 
-### 6.3. Mô-đun ứng dụng
+### 6.3. Application module
 
-Tệp **src/com.example.app/module-info.java**:
+File **src/com.example.app/module-info.java**:
 
 ~~~java
 module com.example.app {
@@ -323,7 +323,7 @@ module com.example.app {
 }
 ~~~
 
-Tệp **src/com.example.app/com/example/app/Main.java**:
+File **src/com.example.app/com/example/app/Main.java**:
 
 ~~~java
 package com.example.app;
@@ -344,38 +344,38 @@ public final class Main {
 }
 ~~~
 
-Ứng dụng chỉ biết **GreetingService**. Nó không import hoặc khởi tạo trực tiếp **EnglishGreetingService**. Việc chọn implementation được giao cho ServiceLoader và module system.
+The application knows only **GreetingService**. It neither imports nor directly instantiates **EnglishGreetingService**. Choosing the implementation is delegated to ServiceLoader and the module system.
 
-### 6.4. Biên dịch và chạy
+### 6.4. Compiling and running
 
-Yêu cầu JDK 17 trở lên. Chạy các lệnh sau từ thư mục chứa thư mục **src**:
+Requires JDK 17 or later. Run the following commands from the directory containing **src**:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.spi,com.example.provider,com.example.app
 java --module-path out --add-modules com.example.provider -m com.example.app/com.example.app.Main
 ~~~
 
-Lệnh đầu biên dịch ba mô-đun vào thư mục **out**. Lệnh thứ hai chạy main class của mô-đun ứng dụng; **--add-modules com.example.provider** đưa provider vào cấu hình mô-đun khi khởi chạy ví dụ.
+The first command compiles the three modules into the **out** directory. The second command runs the main class of the application module; **--add-modules com.example.provider** adds the provider into the module configuration when launching the example.
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Hello, Java JPMS!
 ~~~
 
-Nếu thay đổi nội dung lời chào trong **EnglishGreetingService**, ứng dụng vẫn không cần biết tên lớp provider. Đây là lợi ích chính của service abstraction: có thể thay provider mà không phải sửa mã tiêu thụ, miễn là provider vẫn cung cấp cùng service type và được đưa vào cấu hình chạy.
+If the greeting text in **EnglishGreetingService** is changed, the application still does not need to know the provider class name. This is the primary benefit of service abstraction: providers can be swapped without modifying consuming code, as long as the provider still provides the same service type and is included in the runtime configuration.
 
-## 7. Quan hệ giữa các directive
+## 7. Relationships between directives
 
-Có thể đọc module descriptor theo các câu hỏi sau:
+A module descriptor can be read through the following questions:
 
-1. **Mô-đun cần đọc mô-đun nào?** Khai báo bằng **requires**.
-2. **Mô-đun cần công khai package nào cho mã nguồn bên ngoài?** Khai báo bằng **exports**.
-3. **Framework nào cần reflection vào package nào?** Khai báo bằng **opens** hoặc **open module** nếu thật sự cần mở toàn bộ.
-4. **Mô-đun cần tiêu thụ dịch vụ nào?** Khai báo bằng **uses**.
-5. **Mô-đun cung cấp implementation cho dịch vụ nào?** Khai báo bằng **provides ... with ...**.
+1. **Which modules does the module need to read?** Declare with **requires**.
+2. **Which packages does the module need to expose to external source code?** Declare with **exports**.
+3. **Which frameworks need reflection into which packages?** Declare with **opens**, or **open module** if opening everything is genuinely required.
+4. **Which services does the module need to consume?** Declare with **uses**.
+5. **Which services does the module provide implementations for?** Declare with **provides ... with ...**.
 
-Các directive có thể cùng xuất hiện trong một descriptor. Ví dụ:
+Directives can appear together in a single descriptor. For example:
 
 ~~~java
 module com.example.application {
@@ -389,55 +389,55 @@ module com.example.application {
 }
 ~~~
 
-Đoạn khai báo trên thể hiện một mô-đun vừa có phụ thuộc, vừa công khai API, vừa mở package model cho một framework và vừa tiêu thụ một dịch vụ. Mỗi directive giải quyết một loại quan hệ riêng; không dùng **opens** để thay **requires**, hoặc dùng **exports** để thay **uses**.
+The declaration above illustrates a module that has dependencies, exposes an API, opens a model package to a framework, and consumes a service. Each directive addresses a distinct kind of relationship; do not use **opens** instead of **requires**, or **exports** instead of **uses**.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common errors and how to handle them
 
 ### 8.1. Module not found
 
-**Nguyên nhân:** mô-đun được khai báo trong **requires** không có trong module path hoặc tên mô-đun không khớp.
+**Cause:** the module declared in **requires** is not on the module path or the module name does not match.
 
-**Cách xử lý:** kiểm tra tên trong module-info.java, vị trí artifact và tham số **--module-path** khi biên dịch hoặc chạy.
+**Resolution:** verify the name in module-info.java, the artifact location, and the **--module-path** argument when compiling or running.
 
-### 8.2. Package không được export
+### 8.2. Package not exported
 
-**Nguyên nhân:** mô-đun đã có **requires**, nhưng package chứa kiểu cần dùng chưa được mô-đun sở hữu export.
+**Cause:** the module already has **requires**, but the package containing the needed type has not been exported by the owning module.
 
-**Cách xử lý:** kiểm tra module descriptor của mô-đun sở hữu kiểu. Chỉ export package thật sự thuộc API cần công khai; nếu không có nhu cầu công khai, cân nhắc thay đổi thiết kế để không phụ thuộc vào package nội bộ.
+**Resolution:** check the module descriptor of the module owning the type. Only export packages that truly belong to the public API; if there is no need to expose it, consider changing the design so it does not depend on an internal package.
 
-### 8.3. Reflection bị từ chối
+### 8.3. Reflection denied
 
-**Nguyên nhân:** framework cần truy cập thành viên không public nhưng package chưa được mở cho mô-đun framework.
+**Cause:** a framework needs to access non-public members, but the package has not been opened to the framework module.
 
-**Cách xử lý:** thêm **opens package.name to target.module;** với đúng package và đúng mô-đun cần truy cập. Chỉ dùng **open module** nếu toàn bộ package đều cần mở.
+**Resolution:** add **opens package.name to target.module;** with the exact package and target module needing access. Only use **open module** if all packages need to be opened.
 
-### 8.4. ServiceLoader không tìm thấy provider
+### 8.4. ServiceLoader cannot find a provider
 
-**Nguyên nhân có thể gặp:**
+**Possible causes:**
 
-- Mô-đun tiêu thụ chưa khai báo **uses**.
-- Mô-đun provider chưa khai báo **provides** đúng service type.
-- Provider không đáp ứng yêu cầu về constructor hoặc provider method.
-- Mô-đun provider không nằm trong module path hoặc chưa được đưa vào cấu hình mô-đun đang chạy.
-- Service type không được mô-đun của nó export cho mô-đun provider và mô-đun tiêu thụ.
+- The consuming module has not declared **uses**.
+- The provider module has not declared **provides** for the exact service type.
+- The provider does not meet constructor or provider method requirements.
+- The provider module is not on the module path or has not been included in the active module configuration.
+- The service type is not exported by its module to the provider module and consuming module.
 
-**Cách xử lý:** kiểm tra lần lượt descriptor của SPI, provider và app; kiểm tra tên service type phải giống nhau; kiểm tra cấu hình module path và root modules khi chạy. Không khắc phục bằng cách import trực tiếp implementation vào ứng dụng nếu mục tiêu là giữ mô hình service discovery.
+**Resolution:** inspect the descriptors of SPI, provider, and app in sequence; verify that the service type name matches identically; check the module path and root modules configuration at runtime. Do not work around this by directly importing the implementation into the application if the goal is to preserve the service discovery model.
 
-### 8.5. Dùng nhầm exports và opens
+### 8.5. Mixing up exports and opens
 
-**Nguyên nhân:** dùng **exports** để giải quyết lỗi reflection hoặc dùng **opens** với mong muốn mã nguồn mô-đun khác tham chiếu trực tiếp kiểu trong package.
+**Cause:** using **exports** to resolve a reflection error or using **opens** expecting source code in another module to directly reference types in the package.
 
-**Cách xử lý:** xác định lỗi xuất hiện khi biên dịch hay khi chạy. Lỗi truy cập kiểu trong mã nguồn thường liên quan đến **requires** hoặc **exports**. Lỗi truy cập sâu qua reflection thường liên quan đến **opens**.
+**Resolution:** determine whether the error occurs at compile time or runtime. Errors accessing types in source code typically involve **requires** or **exports**. Deep access errors via reflection typically involve **opens**.
 
-## 9. Checklist khi viết module-info.java
+## 9. Checklist when writing module-info.java
 
-- Tên mô-đun và tên trong các directive khớp với module descriptor thực tế.
-- Chỉ khai báo phụ thuộc cần thiết; chọn **requires**, **requires transitive** hoặc **requires static** theo đúng mục đích.
-- Chỉ export package thuộc API cần cho mô-đun khác.
-- Chỉ open package mà framework thực sự cần reflection.
-- Mô-đun tiêu thụ khai báo **uses** cho service type.
-- Mô-đun cung cấp khai báo **provides** với provider hợp lệ.
-- Các mô-đun cần thiết đều có mặt trong cấu hình module path lúc chạy.
-- Không công khai implementation package nếu client chỉ cần service abstraction.
+- Module name and names in directives match the actual module descriptors.
+- Only declare necessary dependencies; choose **requires**, **requires transitive**, or **requires static** according to exact intent.
+- Only export API packages needed by other modules.
+- Only open packages where frameworks genuinely need reflection.
+- Consuming modules declare **uses** for the service type.
+- Providing modules declare **provides** with a valid provider.
+- All required modules are present in the module path configuration at runtime.
+- Do not expose implementation packages if clients only need the service abstraction.
 
-Khi thiết kế JPMS, hãy bắt đầu từ API mà mô-đun cần cung cấp và các phụ thuộc thực sự cần đọc. Sau đó mới quyết định package nào được export, package nào cần mở cho reflection và dịch vụ nào nên được phát hiện qua ServiceLoader. Cách tổ chức này giữ ranh giới mô-đun rõ ràng, giảm phụ thuộc trực tiếp giữa implementation và client, đồng thời giúp ứng dụng dễ thay thế thành phần hơn.
+When designing for JPMS, start with the API the module must provide and the dependencies it truly needs to read. Then decide which packages are exported, which packages need opening for reflection, and which services should be discovered via ServiceLoader. This organization keeps module boundaries clear, reduces direct coupling between implementations and clients, and makes application components easier to replace.

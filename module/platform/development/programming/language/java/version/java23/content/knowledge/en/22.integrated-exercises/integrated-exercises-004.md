@@ -1,81 +1,81 @@
-# Xử lý luồng dữ liệu bằng Gatherer trên JDK 24 trở lên
+# Processing Data Streams with Gatherer on JDK 24 and Later
 
-## Mục tiêu thực hành
+## Exercise Objectives
 
-Trong bài này, bạn sẽ xây dựng một thao tác trung gian tùy chỉnh để gom các phần tử của Stream thành từng batch có kích thước cố định. Mỗi batch là một danh sách bất biến; batch cuối cùng vẫn được phát ra nếu còn ít phần tử hơn kích thước yêu cầu. Bạn sẽ dùng Gatherer để xử lý luồng dữ liệu, kiểm thử dữ liệu rỗng và batch chưa đủ phần tử, sau đó so sánh cách chạy tuần tự với cách chạy song song.
+In this exercise, you will build a custom intermediate operation to group Stream elements into fixed-size batches. Each batch is an immutable list; the final batch is still emitted if fewer elements remain than the requested batch size. You will use a Gatherer to process a stream, test empty inputs and partial trailing batches, and then compare sequential execution with parallel execution.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Giải thích vai trò của initializer, integrator, combiner và finisher.
-- Viết Gatherer có trạng thái để phát batch ngay khi đủ phần tử.
-- Dùng downstream để chuyển kết quả sang bước tiếp theo và dừng khi downstream không còn nhận dữ liệu.
-- Giải thích vì sao batch theo ranh giới toàn luồng cần xử lý đặc biệt khi Stream chạy song song.
-- Kiểm thử các trường hợp rỗng, đủ batch, batch cuối chưa đầy và kích thước không hợp lệ.
-- Nhận biết khi nào nên dùng Gatherers.windowFixed có sẵn thay cho code tùy chỉnh.
+- Explain the roles of the initializer, integrator, combiner, and finisher.
+- Write a stateful Gatherer that emits a batch as soon as enough elements arrive.
+- Use downstream to push results to the next stage and stop when downstream stops accepting elements.
+- Explain why batching along global stream boundaries requires special handling when a Stream runs in parallel.
+- Test empty streams, exact-multiple batches, partial trailing batches, and invalid batch sizes.
+- Recognize when to use the built-in Gatherers.windowFixed instead of custom code.
 
-## 1. Phiên bản Java và trạng thái API
+## 1. Java Version and API Status
 
-Gatherer từng được giới thiệu dưới dạng Preview, sau đó trở thành API ổn định:
+Gatherer was introduced as a Preview feature before becoming a stable API:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---:|---|
-| JDK 22 | JEP 461 — Stream Gatherers | Preview lần đầu |
-| JDK 23 | JEP 473 — Stream Gatherers (Second Preview) | Preview lần thứ hai |
-| JDK 24 | JEP 485 — Stream Gatherers | Hoàn tất, API ổn định |
-| JDK 25–27 | — | API tiếp tục ổn định |
+| JDK 22 | JEP 461 — Stream Gatherers | First Preview |
+| JDK 23 | JEP 473 — Stream Gatherers (Second Preview) | Second Preview |
+| JDK 24 | JEP 485 — Stream Gatherers | Finalized, stable API |
+| JDK 25–27 | — | Continues as a stable API |
 
-Bài thực hành dùng API chính thức từ **JDK 24 trở lên**, đối chiếu tài liệu Java SE 27. Các kiểu Gatherer, Gatherer.Integrator, Gatherer.Downstream, Gatherers và phương thức Stream.gather nằm trong module java.base, package java.util.stream. Không cần --enable-preview và không cần thêm module.
+This exercise uses the official API from **JDK 24 and later**, cross-referenced with Java SE 27 documentation. The types Gatherer, Gatherer.Integrator, Gatherer.Downstream, Gatherers, and the Stream.gather method reside in module java.base, package java.util.stream. Neither --enable-preview nor extra modules are required.
 
-Nếu dự án còn chạy JDK 22 hoặc 23, ví dụ trong bài không thể biên dịch như API stable. Khi đó phải dùng đúng phiên bản Preview tương ứng và các cờ Preview của JDK đó; không nên mang cấu hình Preview cũ sang JDK 24 trở lên.
+If a project still runs on JDK 22 or 23, the examples in this exercise will not compile as a stable API. In that case, you must use the corresponding Preview version and Preview flags for that JDK; do not carry old Preview configurations forward to JDK 24 and later.
 
-## 2. Bài toán: gom dữ liệu thành batch
+## 2. Problem Statement: Grouping Data into Batches
 
-Giả sử hệ thống nhận các bản ghi theo thứ tự:
+Suppose the system receives records in order:
 
 ~~~text
 1, 2, 3, 4, 5, 6, 7, 8
 ~~~
 
-Với kích thước batch là 3, kết quả mong muốn:
+With a batch size of 3, the desired output is:
 
 ~~~text
 [[1, 2, 3], [4, 5, 6], [7, 8]]
 ~~~
 
-Batch cuối có thể chưa đầy. Nếu luồng rỗng, không tạo batch nào. Nếu số phần tử chia hết cho kích thước batch, không tạo thêm batch rỗng.
+The final batch may be partial. If the stream is empty, no batch is produced. If the number of elements is divisible by the batch size, no extra empty batch is produced.
 
-Đây là một thao tác nhiều phần tử đầu vào tạo thành một phần tử đầu ra (many-to-one), có trạng thái vì cần nhớ các phần tử đang chờ đủ batch. Với Stream API thông thường, có thể tự viết vòng lặp bên ngoài pipeline; Gatherer cho phép đóng gói logic này thành một intermediate operation và kết hợp nó với các thao tác Stream khác.
+This is a many-to-one operation that is stateful because it must remember elements waiting to complete a batch. With the standard Stream API, you might write an explicit loop outside the pipeline; Gatherer allows encapsulating this logic into an intermediate operation and composing it with other Stream operations.
 
-## 3. Bốn thành phần của Gatherer
+## 3. The Four Components of a Gatherer
 
-Một Gatherer được mô tả bằng tối đa bốn hàm:
+A Gatherer is defined by up to four functions:
 
-| Thành phần | Kiểu vai trò | Nhiệm vụ trong bài batching |
+| Component | Role type | Responsibility in batching |
 |---|---|---|
-| Initializer | Supplier<A> | Tạo buffer mới cho một lần xử lý hoặc một partition |
-| Integrator | Gatherer.Integrator<A,T,R> | Nhận phần tử đầu vào, cập nhật buffer và phát batch khi buffer đầy |
-| Combiner | BinaryOperator<A> | Ghép hai trạng thái khi Gatherer được phép chạy song song |
-| Finisher | BiConsumer<A, Downstream<? super R>> | Phát batch cuối còn dư khi upstream kết thúc |
+| Initializer | Supplier<A> | Creates a new buffer for one evaluation or one partition |
+| Integrator | Gatherer.Integrator<A,T,R> | Accepts an input element, updates the buffer, and emits a batch when full |
+| Combiner | BinaryOperator<A> | Merges two states when the Gatherer is permitted to run in parallel |
+| Finisher | BiConsumer<A, Downstream<? super R>> | Emits any remaining partial batch when upstream finishes |
 
-Trong chữ ký Gatherer<T,A,R>:
+In the signature Gatherer<T,A,R>:
 
-- T là kiểu phần tử đầu vào.
-- A là kiểu trạng thái trung gian.
-- R là kiểu phần tử đầu ra.
+- T is the input element type.
+- A is the intermediate state type.
+- R is the output element type.
 
-Với bài này, T là Integer, A là ArrayList<Integer> đang giữ các phần tử chưa đủ batch, và R là List<Integer>.
+For this exercise, T is Integer, A is ArrayList<Integer> holding elements awaiting a full batch, and R is List<Integer>.
 
-Integrator nhận state, element và downstream. Nó trả về true nếu muốn nhận phần tử tiếp theo, false nếu muốn dừng tích hợp. downstream.push(result) trả về false khi bước sau không nhận thêm kết quả; hãy truyền trạng thái đó ra khỏi integrator để hỗ trợ short-circuit.
+The integrator receives state, element, and downstream. It returns true if it wants to continue receiving elements, or false if it wants to stop integrating. downstream.push(result) returns false when the downstream stage will not accept further results; propagate that status out of the integrator to support short-circuiting.
 
-Finisher chỉ chạy khi upstream đã kết thúc. Đây là nơi phát batch cuối chưa đầy. Nếu buffer rỗng, finisher không phát gì.
+The finisher runs only after upstream finishes. This is where a trailing partial batch is emitted. If the buffer is empty, the finisher emits nothing.
 
-Combiner chỉ có ý nghĩa khi Gatherer hỗ trợ parallel evaluation. Combiner phải kết hợp hai trạng thái theo đúng ngữ nghĩa của phép biến đổi. Không thể tùy tiện thêm left.addAll(right) cho mọi Gatherer: việc ghép state phải bảo toàn thứ tự và ranh giới kết quả.
+The combiner is only relevant when the Gatherer supports parallel evaluation. The combiner must merge two states in a way that preserves the transformation's semantics. You cannot blindly do left.addAll(right) for every Gatherer: merging states must preserve element ordering and output boundaries.
 
-## 4. Viết Gatherer tuần tự có bộ đệm giới hạn
+## 4. Writing a Sequential Gatherer with a Bounded Buffer
 
-Phiên bản đầu tiên dùng Gatherer.ofSequential. Nó phát từng batch ngay khi đủ phần tử, do đó buffer chỉ cần chứa tối đa batchSize phần tử. Không cung cấp combiner nghĩa là Gatherer này chỉ được đánh giá tuần tự.
+The first version uses Gatherer.ofSequential. It emits each batch as soon as enough elements accumulate, so the buffer only ever holds up to batchSize elements. Omitting a combiner means this Gatherer is evaluated strictly sequentially.
 
-Tạo file GathererBatchingExercise.java với nội dung sau:
+Create GathererBatchingExercise.java with the following content:
 
 ~~~java
 import java.util.ArrayList;
@@ -218,21 +218,21 @@ public class GathererBatchingExercise {
 }
 ~~~
 
-### Đọc luồng xử lý
+### Reading the Execution Flow
 
-1. requirePositive từ chối kích thước bằng 0 hoặc âm ngay khi tạo Gatherer.
-2. Initializer tạo một ArrayList mới với capacity bằng kích thước batch.
-3. Integrator thêm phần tử hiện tại vào buffer.
-4. Nếu buffer chưa đầy, integrator trả true để nhận phần tử tiếp theo.
-5. Khi buffer đầy, code tạo một bản sao bất biến, xóa buffer và đẩy batch xuống downstream.
-6. Nếu downstream trả false, integrator cũng trả false để dừng upstream.
-7. Khi upstream kết thúc, finisher phát phần còn dư nếu buffer không rỗng.
+1. requirePositive rejects zero or negative batch sizes as soon as the Gatherer is constructed.
+2. The initializer creates a new ArrayList with an initial capacity equal to the batch size.
+3. The integrator appends the current element to the buffer.
+4. If the buffer is not yet full, the integrator returns true to request the next element.
+5. When the buffer is full, the code creates an immutable copy, clears the buffer, and pushes the batch downstream.
+6. If downstream returns false, the integrator also returns false to stop upstream.
+7. When upstream finishes, the finisher emits the remainder if the buffer is non-empty.
 
-immutableCopy tạo bản sao trước khi buffer bị xóa. Nếu đưa trực tiếp buffer xuống downstream rồi gọi clear(), các batch đã phát có thể cùng tham chiếu một danh sách bị thay đổi, khiến kết quả sai. Bản sao bất biến giữ dữ liệu của từng batch ổn định. Cách tạo bản sao này cũng cho phép phần tử đầu vào là null; nếu dùng List.copyOf, cần chấp nhận rằng phần tử null sẽ gây NullPointerException.
+immutableCopy creates a copy before the buffer is cleared. If you pushed the buffer directly downstream and then called clear(), emitted batches would share a reference to a mutated list, corrupting the results. An immutable copy keeps each batch's data stable. Creating the copy this way also permits null input elements; if using List.copyOf, keep in mind that null elements will throw NullPointerException.
 
-## 5. Dùng Gatherer trong Stream pipeline
+## 5. Using a Gatherer in a Stream Pipeline
 
-Phương thức main ở trên áp dụng Gatherer như một intermediate operation:
+The main method above applies the Gatherer as an intermediate operation:
 
 ~~~java
 List<List<Integer>> batches = source.stream()
@@ -240,15 +240,15 @@ List<List<Integer>> batches = source.stream()
         .toList();
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [[1, 2, 3], [4, 5, 6], [7, 8]]
 ~~~
 
-gather là intermediate operation nên pipeline vẫn lazy. Gatherer chỉ thực thi khi terminal operation như toList() được gọi. Mỗi batch được chuyển xuống bước tiếp theo ngay khi đủ ba phần tử; không cần đợi toàn bộ source kết thúc mới phát batch.
+gather is an intermediate operation, so the pipeline remains lazy. The Gatherer executes only when a terminal operation like toList() is invoked. Each batch is pushed downstream immediately upon reaching three elements; it does not wait for the entire source to finish before emitting batches.
 
-Có thể kết hợp với các intermediate operation khác:
+It can be combined with other intermediate operations:
 
 ~~~java
 List<List<Integer>> evenBatches = source.stream()
@@ -257,66 +257,66 @@ List<List<Integer>> evenBatches = source.stream()
         .toList();
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [[2, 4], [6, 8]]
 ~~~
 
-Batching diễn ra sau filter, vì vậy chỉ những phần tử còn lại sau lọc mới được tính vào kích thước batch.
+Batching happens after filter, so only the elements surviving the filter count toward the batch size.
 
-## 6. Vì sao không thể ghép batch song song một cách ngây thơ?
+## 6. Why Parallel Batches Cannot Be Merged Naively
 
-Giả sử source có thứ tự 1 đến 8, kích thước batch là 3. Một parallel stream có thể chia source thành các partition:
-
-~~~text
-Partition trái:  [1, 2, 3, 4]
-Partition phải:  [5, 6, 7, 8]
-~~~
-
-Nếu mỗi partition tự phát batch khi đủ ba phần tử, partition trái phát [1, 2, 3], partition phải phát [5, 6, 7]; hai phần dư là 4 và 8. Ghép hai phần dư sau đó không thể sửa lại các batch đã phát. Kết quả sẽ sai so với ranh giới batch của toàn bộ encounter order:
+Suppose the source has elements 1 through 8 in order, with batch size 3. A parallel stream might split the source into partitions:
 
 ~~~text
-Sai: [[1, 2, 3], [5, 6, 7], [4, 8]]
-Đúng: [[1, 2, 3], [4, 5, 6], [7, 8]]
+Left partition:   [1, 2, 3, 4]
+Right partition:  [5, 6, 7, 8]
 ~~~
 
-Vì vậy, một combiner chỉ nối các buffer còn dư không đủ để làm cho Gatherer batching tuần tự trở nên đúng trong parallel stream. Output đã gửi xuống downstream không thể được thu hồi khi các partition được kết hợp.
+If each partition emits a batch as soon as it reaches three elements, the left partition emits [1, 2, 3] and the right partition emits [5, 6, 7]; the two leftovers are 4 and 8. Merging the two leftovers afterward cannot fix the batches already emitted. The result would violate the batch boundaries of the global encounter order:
 
-Có hai lựa chọn thực tế:
+~~~text
+Wrong: [[1, 2, 3], [5, 6, 7], [4, 8]]
+Right: [[1, 2, 3], [4, 5, 6], [7, 8]]
+~~~
 
-- Dùng Gatherer tuần tự có buffer giới hạn nếu cần phát kết quả sớm và kiểm soát bộ nhớ.
-- Nếu thật sự cần parallel evaluation với batch theo encounter order toàn cục, giữ trạng thái partition cho đến khi combiner ghép xong, rồi mới phát batch trong finisher. Cách này dùng bộ nhớ tỷ lệ với toàn bộ số phần tử.
+Therefore, a combiner that merely concatenates leftover buffers is not enough to make sequential batching correct in a parallel stream. Output already sent downstream cannot be retracted when partitions are combined.
 
-## 7. Biến thể có combiner cho parallel stream
+There are two practical choices:
 
-Phiên bản batchParallelAtEnd cung cấp đủ initializer, integrator, combiner và finisher qua Gatherer.of. Integrator chỉ tích lũy phần tử vào state; nó không phát batch sớm. Combiner nối state trái với state phải. Sau khi các partition được kết hợp, finisher mới chia state hoàn chỉnh thành batch.
+- Use a sequential Gatherer with a bounded buffer if you need early emission and bounded memory.
+- If you truly need parallel evaluation with batches matching the global encounter order, retain partition state until the combiner finishes merging, and only then emit batches in the finisher. This uses memory proportional to the total number of elements.
 
-Combiner thực hiện phép nối danh sách. Với ordered stream, các partition được kết hợp theo encounter order, nên left.addAll(right) giữ đúng thứ tự phần tử. State phải độc lập trong từng partition; không dùng một ArrayList static hoặc chia sẻ chung cho nhiều integrator. Sau khi state được đưa vào combiner, state bên phải không được tái sử dụng như một state đang tích lũy.
+## 7. A Variant with a Combiner for Parallel Streams
 
-### Trade-off của phiên bản song song
+The batchParallelAtEnd variant provides initializer, integrator, combiner, and finisher via Gatherer.of. The integrator only accumulates elements into state; it does not emit batches early. The combiner concatenates left state with right state. After all partitions are combined, the finisher splits the combined state into batches.
 
-Phiên bản này có thể được đánh giá song song vì đã cung cấp combiner, nhưng nó giữ tất cả phần tử trong state cho đến finisher. Nếu source có n phần tử, bộ nhớ tích lũy là O(n), chưa kể các bản sao batch đầu ra. Nó cũng không phát batch sớm và không phù hợp với stream vô hạn.
+The combiner performs list concatenation. For an ordered stream, partitions are combined in encounter order, so left.addAll(right) preserves element order. State must be independent per partition; never use a static ArrayList or one shared across integrators. Once a state is passed into the combiner, the right-hand state must not be reused as an active accumulator.
 
-Đây là ví dụ để học ngữ nghĩa combiner, không phải lời khuyên rằng parallel luôn nhanh hơn. Với thao tác batching đơn giản, chi phí chia partition và ghép danh sách có thể lớn hơn lợi ích xử lý song song. Đo workload thực tế trước khi chọn.
+### Trade-offs of the Parallel Variant
 
-Không gọi unordered() nếu yêu cầu batch phải theo đúng thứ tự đầu vào. Với unordered stream, không có encounter order toàn cục để xác định ranh giới batch ổn định. Nếu thứ tự không quan trọng, cần định nghĩa rõ một quy tắc gom nhóm khác thay vì dựa vào thứ tự tình cờ của các partition.
+This variant can be evaluated in parallel because it supplies a combiner, yet it holds all elements in state until the finisher runs. If the source has n elements, accumulated state memory is O(n), not counting the output batch copies. It also does not emit batches early and is unsuitable for infinite streams.
 
-## 8. Kết quả kiểm thử
+This example teaches combiner semantics, not a recommendation that parallel is always faster. For simple batching, the cost of splitting partitions and concatenating lists can outweigh parallel processing benefits. Benchmark your actual workload before choosing.
 
-Code hoàn chỉnh ở trên kiểm tra:
+Do not call unordered() if batches must strictly follow input order. With an unordered stream, there is no global encounter order to define stable batch boundaries. If order does not matter, define an explicit grouping rule instead of relying on accidental partition boundaries.
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+## 8. Test Results
+
+The complete code above checks:
+
+| Case | Input | Expected result |
 |---|---|---|
-| Sequential | 1 đến 8, batch size 3 | [[1, 2, 3], [4, 5, 6], [7, 8]] |
-| Parallel ordered | 1 đến 8, batch size 3 | [[1, 2, 3], [4, 5, 6], [7, 8]] |
-| Empty | Không có phần tử | [] |
-| Exact | 1 đến 6, batch size 3 | [[1, 2, 3], [4, 5, 6]] |
+| Sequential | 1 to 8, batch size 3 | [[1, 2, 3], [4, 5, 6], [7, 8]] |
+| Parallel ordered | 1 to 8, batch size 3 | [[1, 2, 3], [4, 5, 6], [7, 8]] |
+| Empty | No elements | [] |
+| Exact | 1 to 6, batch size 3 | [[1, 2, 3], [4, 5, 6]] |
 | Partial | 1, 2, batch size 3 | [[1, 2]] |
-| Built-in | 1 đến 8, Gatherers.windowFixed(3) | [[1, 2, 3], [4, 5, 6], [7, 8]] |
+| Built-in | 1 to 8, Gatherers.windowFixed(3) | [[1, 2, 3], [4, 5, 6], [7, 8]] |
 | Invalid size | batch size 0 | IllegalArgumentException |
 
-Kết quả console mong đợi:
+Expected console output:
 
 ~~~text
 sequential = [[1, 2, 3], [4, 5, 6], [7, 8]]
@@ -329,59 +329,59 @@ invalid batch size = PASS
 All checks passed.
 ~~~
 
-Các test xác nhận batch cuối chưa đầy vẫn được phát trong finisher, source rỗng không sinh batch, và số phần tử chia hết cho batch size không tạo batch rỗng.
+The tests confirm that a partial trailing batch is emitted in the finisher, an empty source produces no batches, and an element count divisible by the batch size produces no empty trailing batch.
 
-## 9. Biên dịch và chạy
+## 9. Compiling and Running
 
-Lưu toàn bộ code vào file GathererBatchingExercise.java. Dùng JDK 24 trở lên. Nếu đang cài JDK 27, có thể biên dịch với API target 24:
+Save the full code to GathererBatchingExercise.java. Use JDK 24 or later. If JDK 27 is installed, you can compile targeting API level 24:
 
 ~~~bash
 javac --release 24 GathererBatchingExercise.java
 java GathererBatchingExercise
 ~~~
 
-Hoặc biên dịch trực tiếp theo JDK hiện tại:
+Or compile directly for the current JDK:
 
 ~~~bash
 javac GathererBatchingExercise.java
 java GathererBatchingExercise
 ~~~
 
-Không thêm --enable-preview. Nếu compiler báo không tìm thấy Gatherer, Gatherers hoặc Stream.gather, kiểm tra java -version và javac -version; JDK đang dùng có thể thấp hơn 24 hoặc JAVA_HOME và PATH đang trỏ tới hai bản JDK khác nhau.
+Do not add --enable-preview. If the compiler reports that Gatherer, Gatherers, or Stream.gather cannot be found, check java -version and javac -version; your JDK may be older than 24, or JAVA_HOME and PATH may point to two different JDK installations.
 
-## 10. So sánh với Gatherers.windowFixed
+## 10. Comparison with Gatherers.windowFixed
 
-JDK 24 đã cung cấp Gatherers.windowFixed(int) để gom phần tử theo nhóm có kích thước cố định. Nó đã xử lý các trường hợp empty và partial window, trả về các danh sách không thể sửa đổi, và ném IllegalArgumentException khi kích thước nhỏ hơn 1.
+JDK 24 provides Gatherers.windowFixed(int) to group elements into fixed-size chunks. It already handles empty and partial windows, returns unmodifiable lists, and throws IllegalArgumentException when the size is less than 1.
 
-| Tiêu chí | Custom batchSequential | Custom batchParallelAtEnd | Gatherers.windowFixed |
+| Criterion | Custom batchSequential | Custom batchParallelAtEnd | Gatherers.windowFixed |
 |---|---|---|---|
-| Phát batch khi đủ phần tử | Có | Không, đợi finisher | API tự quản lý |
-| Batch cuối chưa đầy | Finisher phát | Finisher phát | Có |
-| Empty source | Không có batch | Không có batch | Không có batch |
-| Parallel evaluation | Không; dùng ofSequential | Có combiner | API tích hợp |
-| Bộ nhớ state | O(batchSize) | O(n) | Do implementation quản lý |
-| Tùy biến metadata hoặc quy tắc flush | Có thể mở rộng | Có thể mở rộng | Chỉ dùng hành vi được API cung cấp |
+| Emit batch when full | Yes | No, waits for finisher | Managed by API |
+| Partial trailing batch | Emitted by finisher | Emitted by finisher | Yes |
+| Empty source | No batches | No batches | No batches |
+| Parallel evaluation | No; uses ofSequential | Has combiner | Built-in API |
+| State memory | O(batchSize) | O(n) | Managed by implementation |
+| Custom metadata or flush rules | Extensible | Extensible | Limited to API-provided behavior |
 
-Trong ứng dụng thực tế, ưu tiên Gatherers.windowFixed nếu yêu cầu đúng là fixed-size window. Tự viết Gatherer khi cần logic riêng, ví dụ:
+In real applications, prefer Gatherers.windowFixed when the requirement is strictly fixed-size windows. Write a custom Gatherer when you need custom logic, such as:
 
-- Đóng batch khi gặp ranh giới nhóm hoặc thay đổi key.
-- Phát batch khi đủ kích thước hoặc khi một điều kiện nghiệp vụ được thỏa mãn.
-- Đính kèm metadata như sequence number, thời điểm flush hoặc nguyên nhân flush.
-- Áp dụng quy tắc loại bỏ, kiểm tra hoặc biến đổi dữ liệu trong lúc tích lũy.
+- Closing a batch upon hitting a group boundary or key change.
+- Emitting a batch when reaching a size threshold or satisfying a business condition.
+- Attaching metadata such as sequence numbers, flush timestamps, or flush reasons.
+- Applying filtering, validation, or transformation rules during accumulation.
 
-Tài liệu JDK 27 lưu ý windowFixed có thể cấp phát các window liền kề và eager để tăng hiệu quả. Window size quá lớn trên stream nhỏ có thể làm tăng bộ nhớ dùng trong thời gian đánh giá thao tác. Không chọn window size lớn tùy tiện.
+JDK 27 documentation notes that windowFixed may allocate windows eagerly and contiguously for efficiency. An excessively large window size on a small stream can increase memory usage during operation evaluation. Do not pick an arbitrarily large window size.
 
-## 11. Mở rộng bài tập
+## 11. Extension Exercises
 
-### Bài tập A: batch theo key liên tiếp
+### Exercise A: Batch by Consecutive Key
 
-Cho đầu vào:
+Given input:
 
 ~~~text
 ("A", 10), ("A", 11), ("B", 20), ("B", 21), ("A", 12)
 ~~~
 
-Hãy tạo Gatherer phát một batch khi key thay đổi. Kết quả mong muốn:
+Create a Gatherer that emits a batch whenever the key changes. Expected result:
 
 ~~~text
 [("A", 10), ("A", 11)]
@@ -389,15 +389,15 @@ Hãy tạo Gatherer phát một batch khi key thay đổi. Kết quả mong mu�
 [("A", 12)]
 ~~~
 
-Gợi ý: state cần giữ key hiện tại và buffer. Khi nhận phần tử có key khác, phát buffer cũ trước, sau đó bắt đầu buffer mới. Finisher phát buffer cuối. Vì ranh giới nhóm phụ thuộc encounter order, hãy bắt đầu với ofSequential.
+Hint: state should hold the current key and a buffer. When an element with a different key arrives, emit the old buffer first, then start a new buffer. The finisher emits the final buffer. Because group boundaries depend on encounter order, start with ofSequential.
 
-### Bài tập B: batch theo điều kiện thời gian
+### Exercise B: Time-Based Batching
 
-Mở rộng logic để flush khi đủ batchSize hoặc khi một điều kiện thời gian được kiểm tra tại lúc nhận phần tử tiếp theo. Xác định rõ đây là event-time, processing-time hay thời điểm quan sát của ứng dụng; Gatherer không tự tạo timer nền để flush khi upstream không phát thêm phần tử.
+Extend the logic to flush when batchSize is reached or when a time condition is checked upon receiving the next element. Clarify whether this uses event time, processing time, or application observation time; a Gatherer does not spin up a background timer to flush when upstream stops emitting elements.
 
-### Bài tập C: cửa sổ trượt
+### Exercise C: Sliding Windows
 
-Thử thay Gatherers.windowFixed(3) bằng Gatherers.windowSliding(3):
+Try replacing Gatherers.windowFixed(3) with Gatherers.windowSliding(3):
 
 ~~~java
 List<List<Integer>> sliding = source.stream()
@@ -406,32 +406,32 @@ List<List<Integer>> sliding = source.stream()
 System.out.println(sliding);
 ~~~
 
-Với đầu vào từ 1 đến 8, các window đầy đủ sẽ chồng lấn nhau:
+With inputs 1 through 8, the full windows overlap:
 
 ~~~text
 [[1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6], [5, 6, 7], [6, 7, 8]]
 ~~~
 
-Khác với fixed batching, mỗi phần tử có thể xuất hiện trong nhiều window. Hãy cân nhắc chi phí lưu trữ và sao chép khi window size lớn.
+Unlike fixed batching, each element can appear in multiple windows. Consider storage and copying costs when window sizes are large.
 
-## 12. Nguyên tắc khi thiết kế Gatherer
+## 12. Principles When Designing a Gatherer
 
-- Khởi tạo state mới cho mỗi lần xử lý; không dùng mutable state static hoặc chia sẻ giữa các pipeline.
-- Chỉ phát bản sao hoặc dữ liệu bất biến nếu state sẽ tiếp tục được sửa.
-- Dùng finisher cho phần dữ liệu còn dư hoặc thao tác cần thực hiện đúng một lần khi upstream kết thúc.
-- Trả về false từ integrator khi downstream từ chối thêm kết quả hoặc khi thuật toán chủ động short-circuit.
-- Chỉ cung cấp combiner nếu có thể định nghĩa phép kết hợp state đúng với ngữ nghĩa toàn luồng.
-- Với ordered stream, bảo toàn encounter order trong combiner nếu ranh giới batch phụ thuộc thứ tự.
-- Không giả định parallel() tự làm một Gatherer tuần tự trở thành song song; Gatherer dùng default combiner chỉ được đánh giá tuần tự.
-- Không gom toàn bộ stream vào state nếu source có thể vô hạn hoặc nếu cần bounded memory.
-- Ưu tiên Gatherers có sẵn như windowFixed, windowSliding, fold, scan hoặc mapConcurrent khi chúng đáp ứng yêu cầu.
-- Đo hiệu năng trước khi chọn parallel; việc chia partition và kết hợp state có chi phí.
+- Initialize fresh state for each evaluation; never use static or cross-pipeline shared mutable state.
+- Push only copies or immutable data if the state will continue to be mutated.
+- Use the finisher for remaining buffered elements or actions that must happen once when upstream ends.
+- Return false from the integrator when downstream rejects further elements or when your algorithm intentionally short-circuits.
+- Only supply a combiner if you can define state combination consistent with whole-stream semantics.
+- For ordered streams, preserve encounter order in the combiner when batch boundaries depend on order.
+- Do not assume parallel() makes a sequential Gatherer parallel; a Gatherer with the default combiner still evaluates sequentially.
+- Do not accumulate the entire stream into state if the source may be infinite or bounded memory is required.
+- Prefer built-in Gatherers such as windowFixed, windowSliding, fold, scan, or mapConcurrent when they meet requirements.
+- Measure performance before choosing parallel; partitioning and combining state incur overhead.
 
-## Kết luận
+## Conclusion
 
-Gatherer mở rộng Stream bằng một intermediate operation có thể giữ state, phát nhiều kết quả và thực hiện thao tác cuối khi upstream kết thúc. Với batching tuần tự, initializer tạo buffer, integrator phát batch khi đầy và finisher phát phần còn dư; cách này giữ bộ nhớ ở mức O(batchSize). Với parallel batching theo encounter order, combiner phải kết hợp state theo đúng thứ tự và ví dụ trong bài trì hoãn phát kết quả đến finisher, đổi lại cần O(n) bộ nhớ. Nếu chỉ cần fixed-size window thông thường, Gatherers.windowFixed từ JDK 24 là lựa chọn ổn định và ngắn gọn hơn.
+Gatherer extends Stream with an intermediate operation capable of holding state, emitting multiple results, and performing final work when upstream finishes. For sequential batching, the initializer creates a buffer, the integrator emits a batch when full, and the finisher emits any remainder; this keeps memory at O(batchSize). For parallel batching preserving encounter order, the combiner must merge state in order, and the example here defers emission until the finisher, trading off O(n) memory. When ordinary fixed-size windows suffice, Gatherers.windowFixed from JDK 24 is the cleaner and more stable choice.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 461 — Stream Gatherers (Preview), JDK 22](https://openjdk.org/jeps/461)
 - [JEP 473 — Stream Gatherers (Second Preview), JDK 23](https://openjdk.org/jeps/473)

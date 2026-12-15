@@ -1,25 +1,25 @@
-# Tính toán giá trị trung gian để truyền vào super hoặc this
+# Computing Intermediate Values to Pass to super or this
 
-## 1. Mục tiêu bài học và vấn đề cần giải quyết
+## 1. Lesson Objectives and the Problem to Solve
 
-Trong Java, constructor của lớp con thường chuyển dữ liệu cho constructor của lớp cha bằng **super(...)**; một constructor cũng có thể chuyển việc khởi tạo sang constructor khác cùng lớp bằng **this(...)**. Đầu vào thực tế không phải lúc nào cũng ở dạng sẵn sàng sử dụng. Ví dụ: cần chuẩn hóa tên, chuyển tiền từ đơn vị thập phân sang số cent, phân tích một địa chỉ URI, kiểm tra kích thước hoặc ngăn số nguyên tràn trước khi chuyển tham số sang constructor đích.
+In Java, a subclass constructor often passes data to a superclass constructor via **super(...)**; a constructor can also forward initialization to another constructor of the same class via **this(...)**. Real-world inputs are not always in ready-to-use form. For example, you might need to normalize a name, convert a decimal currency amount into cents, parse a URI, validate dimensions, or prevent integer overflow before passing arguments to the target constructor.
 
-**Java 25** hoàn thiện **Flexible Constructor Bodies (JEP 513)**: có thể đặt các câu lệnh phù hợp **trước** lời gọi constructor tường minh **super(...)** hoặc **this(...)**. Nhờ đó, các phép tính trung gian, kiểm tra hợp lệ và lựa chọn tham số có thể nằm ngay trong constructor thay vì bị ép vào một biểu thức dài hoặc một hàm static chỉ dùng để lách cú pháp. Tính năng đã **final** trong Java 25, không cần **--enable-preview**.
+**Java 25** finalizes **Flexible Constructor Bodies (JEP 513)**: appropriate statements can be placed **before** an explicit **super(...)** or **this(...)** constructor invocation. As a result, intermediate calculations, validation checks, and argument selection can live directly inside the constructor instead of being crammed into a long expression or a static method created solely to work around syntax rules. The feature is **final** in Java 25 and does not require **--enable-preview**.
 
-Bài **Tính toán giá trị trung gian để truyền vào super hoặc this**, thuộc chương **Hàm khởi tạo linh hoạt** của lộ trình **JAVA_VERSION_JAVA25**, tập trung vào kỹ thuật Java hiện đại vẫn được hỗ trợ. Đây là một phần của việc khai thác Java 25 cùng các chủ đề chương trình nguồn gọn, module import, ScopedValue, API dẫn xuất khóa, AOT cache và JFR trong lộ trình, nhưng **không yêu cầu** các chủ đề đó để hiểu constructor.
+The lesson **Computing Intermediate Values to Pass to super or this**, in the **Flexible Constructor Bodies** chapter of the **JAVA_VERSION_JAVA25** track, focuses on modern Java techniques that remain supported. It is part of leveraging Java 25 alongside compact source files, module imports, ScopedValue, the KDF API, AOT cache, and JFR in the track, though those topics are **not required** to understand constructors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **prologue**, **explicit constructor invocation** và **epilogue**.
-2. Tính một hoặc nhiều biến cục bộ, kiểm tra dữ liệu và truyền kết quả vào **super(...)**.
-3. Chuẩn bị dữ liệu rồi ủy quyền vào **this(...)**, tránh tính trùng và giữ bất biến của đối tượng.
-4. Hiểu các giới hạn **early construction context**: không đọc trạng thái instance đang xây dựng, không gọi instance method, nhưng có ngoại lệ gán sớm cho một số field.
-5. Kiểm chứng thứ tự thực thi, ngoại lệ, hiện tượng tràn số và luồng constructor chaining.
-6. Thiết lập Java 25 cho biên dịch/CI và nhận diện lỗi do dùng compiler release cũ.
+1. Distinguish the **prologue**, **explicit constructor invocation**, and **epilogue**.
+2. Compute one or more local variables, validate data, and pass the result into **super(...)**.
+3. Prepare data and then delegate via **this(...)**, avoiding duplicate calculations and preserving object invariants.
+4. Understand **early construction context** restrictions: no reading state of the instance under construction and no calling instance methods, with a narrow exception for early assignment of certain fields.
+5. Verify execution order, exceptions, arithmetic overflow, and constructor chaining flows.
+6. Configure Java 25 for compilation/CI and recognize errors caused by using an older compiler release.
 
-## 2. Cấu trúc constructor mới trong Java 25
+## 2. New Constructor Structure in Java 25
 
-Một constructor có lời gọi tường minh được hình dung như sau:
+A constructor with an explicit invocation is structured as follows:
 
 ~~~java
 class Parent {
@@ -30,46 +30,46 @@ class Parent {
 
 class Child extends Parent {
     Child(String raw) {
-        // (1) Prologue: kiểm tra, tính toán trên tham số và biến cục bộ.
+        // (1) Prologue: validate and compute using parameters and local variables.
         String normalized = java.util.Objects.requireNonNull(raw).strip();
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("Tên không được rỗng");
+            throw new IllegalArgumentException("Name must not be empty");
         }
 
-        // (2) Chuyển dữ liệu tới constructor lớp cha.
+        // (2) Pass data to the superclass constructor.
         super(normalized);
 
-        // (3) Epilogue: được phép thao tác với instance đã qua super().
+        // (3) Epilogue: permitted to interact with the instance after super().
         System.out.println("Child created");
     }
 }
 ~~~
 
-| Pha | Nội dung | Điều cần nhớ |
+| Phase | Contents | Key Notes |
 | --- | --- | --- |
-| **Prologue** | Các câu lệnh đứng trước **super(...)** hoặc **this(...)**. | Được dùng tham số, local variables, static members; bị hạn chế sử dụng instance đang xây dựng. |
-| **Constructor invocation** | Một lệnh **super(...)** hoặc **this(...)** ở cấp thân constructor. | Chỉ có tối đa một lời gọi constructor tường minh trong thân; phải có đường khởi tạo hợp lệ. |
-| **Epilogue** | Các câu lệnh đứng sau lời gọi constructor. | Sau khi chuỗi constructor tương ứng hoàn tất, có thể dùng **this** và instance members theo quy tắc bình thường. |
+| **Prologue** | Statements before **super(...)** or **this(...)**. | May use parameters, local variables, and static members; restricted from using the instance under construction. |
+| **Constructor invocation** | A single **super(...)** or **this(...)** statement at constructor body level. | At most one explicit constructor call in the body; must have a valid initialization path. |
+| **Epilogue** | Statements after the constructor invocation. | Once the corresponding constructor chain completes, **this** and instance members can be used under standard rules. |
 
 ~~~mermaid
 flowchart TD
-    A["new Child(raw)"] --> B["Prologue: kiểm tra + chuẩn hóa raw"]
-    B --> C{"Dữ liệu hợp lệ?"}
-    C -->|Không| E["Throw exception; không gọi super"]
-    C -->|Có| D["super(normalized)"]
-    D --> F["Constructor lớp cha"]
-    F --> G["Khởi tạo instance của Child theo thứ tự Java"]
-    G --> H["Epilogue của Child"]
-    H --> I["Đối tượng sẵn sàng trả về"]
+    A["new Child(raw)"] --> B["Prologue: validate + normalize raw"]
+    B --> C{"Valid data?"}
+    C -->|No| E["Throw exception; do not call super"]
+    C -->|Yes| D["super(normalized)"]
+    D --> F["Superclass constructor"]
+    F --> G["Initialize Child instance per Java order"]
+    G --> H["Child's epilogue"]
+    H --> I["Object ready to return"]
 ~~~
 
-**Quan trọng:** quyền viết câu lệnh ở prologue **không** có nghĩa đối tượng đã được khởi tạo đầy đủ. Java duy trì ràng buộc an toàn đối với việc dùng **this/super** quá sớm. Việc khai báo local variables trước super **không** khiến các field của lớp cha sẵn sàng để đọc.
+**Important:** being allowed to write statements in the prologue **does not** mean the object is already fully initialized. Java preserves safety constraints against using **this/super** prematurely. Declaring local variables before `super` **does not** make superclass fields ready to read.
 
-Nếu constructor **không** chứa lời gọi tường minh và lớp không phải **Object**, compiler vẫn xem như có một **super()** ngầm tại đầu; các câu lệnh đang viết thuộc epilogue. Để có prologue rõ ràng, ta cần viết **super(...)** hoặc **this(...)** tường minh.
+If a constructor **does not** contain an explicit invocation and the class is not **Object**, the compiler still treats it as having an implicit **super()** at the beginning; the written statements belong to the epilogue. To have a true prologue, you must write **super(...)** or **this(...)** explicitly.
 
-## 3. Mẫu cơ bản: tính giá trị trước super(...)
+## 3. Basic Pattern: Computing a Value Before super(...)
 
-Giả sử một lớp cha nhận kích thước đã kiểm tra, nhưng lớp con nhận chiều dài cạnh thô. Trước khi gọi lớp cha, ta muốn xác minh tính hợp lệ và tính diện tích có kiểm tra tràn số:
+Suppose a superclass accepts a validated size, while the subclass receives a raw side length. Before calling the superclass, we want to verify validity and compute the area with overflow checking:
 
 ~~~java
 class Area {
@@ -77,7 +77,7 @@ class Area {
 
     Area(long squareUnits) {
         if (squareUnits <= 0) {
-            throw new IllegalArgumentException("Diện tích phải dương");
+            throw new IllegalArgumentException("Area must be positive");
         }
         this.squareUnits = squareUnits;
     }
@@ -90,29 +90,29 @@ class Area {
 final class SquareArea extends Area {
     SquareArea(long side) {
         if (side <= 0) {
-            throw new IllegalArgumentException("Cạnh phải dương");
+            throw new IllegalArgumentException("Side must be positive");
         }
 
-        // Math.multiplyExact báo lỗi nếu phép nhân long bị tràn.
+        // Math.multiplyExact throws if long multiplication overflows.
         long computedArea = Math.multiplyExact(side, side);
         super(computedArea);
     }
 }
 ~~~
 
-**Cách dùng:** **new SquareArea(12).squareUnits()** trả về **144**. Giá trị **side = 0** bị từ chối **trước khi** constructor của Area chạy. Giá trị **side** cực lớn có thể làm **Math.multiplyExact** ném **ArithmeticException** thay vì âm thầm tràn rồi chuyển một kết quả sai cho super.
+**Usage:** **new SquareArea(12).squareUnits()** returns **144**. A value of **side = 0** is rejected **before** `Area`'s constructor runs. An extremely large **side** value causes **Math.multiplyExact** to throw **ArithmeticException** rather than silently overflowing and passing a wrong value to `super`.
 
-Nếu tính toán nằm ngay trong lời gọi **super(Math.multiplyExact(side, side))**, code vẫn có thể hợp lệ. Điểm mới của Java 25 là ta có thể chia công việc thành **nhiều bước rõ ràng**: kiểm tra, tính biến cục bộ, kiểm tra tiếp, rồi gọi super với biến đã chuẩn bị.
+If the calculation were placed directly inside **super(Math.multiplyExact(side, side))**, the code could still be valid. What is new in Java 25 is that you can split the work into **clear steps**: validate, compute a local variable, validate further, and then call `super` with the prepared variable.
 
-### Khi nào nên dùng prologue?
+### When Should You Use a Prologue?
 
-Prologue đặc biệt có ích nếu cần **nhiều câu lệnh**, **nhiều giá trị trung gian** hoặc **fail fast trước tác dụng phụ của constructor lớp cha**. Với một biểu thức đơn giản, không cần cố kéo logic ra trước super chỉ để sử dụng tính năng mới.
+A prologue is especially useful when you need **multiple statements**, **multiple intermediate values**, or **fail-fast behavior before superclass constructor side effects**. For a single simple expression, there is no need to pull logic before `super` just to use the new feature.
 
-## 4. Ví dụ hoàn chỉnh: chuẩn hóa chuỗi và đổi tiền sang cent
+## 4. Complete Example: Normalizing Strings and Converting Money to Cents
 
-Trong hệ thống hóa đơn, constructor lớp cha lưu **tên khách hàng chuẩn hóa** và **tổng tiền dạng số nguyên cent**. Lớp con nhận một chuỗi thô cùng **BigDecimal**. Ta muốn tránh xử lý tiền bằng **double** và muốn báo lỗi rõ ràng trước khi gọi lớp cha.
+In an invoicing system, the superclass constructor stores a **normalized customer name** and a **total amount as integer cents**. The subclass accepts a raw string together with a **BigDecimal**. We want to avoid handling money with **double** and report invalid inputs clearly before calling the superclass.
 
-Lưu toàn bộ mã dưới đây vào **InvoiceDemo.java** rồi chạy bằng JDK 25:
+Save all the code below into **InvoiceDemo.java** and run it with JDK 25:
 
 ~~~java
 import java.math.BigDecimal;
@@ -142,25 +142,25 @@ public class InvoiceDemo {
         private final BigDecimal sourceAmount;
 
         Invoice(String rawCustomer, BigDecimal amount) {
-            // Prologue: chưa đọc hay gọi member của instance Invoice.
+            // Prologue: does not read or call members of the Invoice instance.
             String customer = Objects.requireNonNull(rawCustomer, "customer")
                     .strip();
             if (customer.isEmpty()) {
-                throw new IllegalArgumentException("customer không được rỗng");
+                throw new IllegalArgumentException("customer must not be empty");
             }
 
             Objects.requireNonNull(amount, "amount");
             if (amount.signum() < 0) {
-                throw new IllegalArgumentException("amount không được âm");
+                throw new IllegalArgumentException("amount must not be negative");
             }
 
             BigDecimal scaled = amount.movePointRight(2);
             long cents = scaled.longValueExact();
 
-            // Giá trị đã được tính một lần và kiểm tra xong.
+            // Values computed once and fully validated.
             super(customer, cents);
 
-            // Epilogue: mới thao tác với instance.
+            // Epilogue: now safe to manipulate the instance.
             this.sourceAmount = amount;
         }
 
@@ -171,26 +171,26 @@ public class InvoiceDemo {
 
     public static void main(String[] args) {
         Invoice invoice = new Invoice("  Lan  ", new BigDecimal("125.30"));
-        System.out.println(invoice.customer());    // Lan
-        System.out.println(invoice.totalCents());  // 12530
+        System.out.println(invoice.customer());     // Lan
+        System.out.println(invoice.totalCents());   // 12530
         System.out.println(invoice.sourceAmount()); // 125.30
     }
 }
 ~~~
 
-Ở đây có ba giá trị trung gian:
+There are three intermediate values here:
 
-- **customer** được lấy bằng **strip()**, không phụ thuộc instance.
-- **scaled** là BigDecimal sau khi chuyển từ đơn vị tiền sang cent theo giả định **hai chữ số thập phân**.
-- **cents** dùng **longValueExact()** để không làm tròn lặng lẽ và không chấp nhận số ngoài phạm vi long.
+- **customer** is obtained via **strip()**, independent of the instance.
+- **scaled** is the `BigDecimal` after shifting from currency units to cents assuming **two decimal places**.
+- **cents** uses **longValueExact()** so there is no silent rounding and values outside the `long` range are rejected.
 
-Nếu đầu vào là **new BigDecimal("1.234")**, phép đổi ra **123.4 cent** không phải số nguyên, nên **longValueExact()** ném **ArithmeticException**. Nếu ứng dụng muốn làm tròn, cần định nghĩa **RoundingMode** theo nghiệp vụ thay vì để thư viện chọn tùy ý. Nếu loại tiền có số chữ số thập phân khác 2, phải thiết kế lại quy tắc scale, không copy nguyên ví dụ.
+If the input is **new BigDecimal("1.234")**, converting to **123.4 cents** is not an integer, so **longValueExact()** throws **ArithmeticException**. If an application wants rounding, it must explicitly define a **RoundingMode** per business rules rather than letting a library pick arbitrarily. If a currency has a decimal scale other than 2, the scaling rule must be redesigned rather than copied verbatim.
 
-**Lợi ích:** lớp cha chỉ nhận dữ liệu đã chuẩn hóa, còn trường hợp sai được từ chối trước khi đối tượng lớp cha bị khởi tạo. Đây là ví dụ tính toán trung gian, không phải hướng dẫn đầy đủ về kế toán hoặc mô hình tiền tệ.
+**Benefit:** the superclass only receives normalized data, while invalid cases are rejected before the superclass object is initialized. This is an example of intermediate calculation, not a complete guide to accounting or monetary modeling.
 
-## 5. Chuẩn bị nhiều đối số và tránh tính toán trùng
+## 5. Preparing Multiple Arguments and Avoiding Duplicate Computation
 
-Prologue có thể chứa nhiều câu lệnh độc lập trên **tham số**, **local variables** và các hàm **static**. Ví dụ xây dựng một báo cáo từ danh sách tác vụ:
+A prologue can contain multiple independent statements operating on **parameters**, **local variables**, and **static** methods. Example building a report from a task list:
 
 ~~~java
 import java.util.List;
@@ -212,13 +212,13 @@ final class TaskReport extends ReportBase {
     TaskReport(String rawTitle, List<String> inputTasks) {
         String title = Objects.requireNonNull(rawTitle, "title").strip();
         if (title.isEmpty()) {
-            throw new IllegalArgumentException("title rỗng");
+            throw new IllegalArgumentException("title is empty");
         }
 
         List<String> safeTasks =
                 List.copyOf(Objects.requireNonNull(inputTasks, "tasks"));
         if (safeTasks.isEmpty()) {
-            throw new IllegalArgumentException("Cần ít nhất một task");
+            throw new IllegalArgumentException("At least one task is required");
         }
         int count = safeTasks.size();
 
@@ -232,15 +232,15 @@ final class TaskReport extends ReportBase {
 }
 ~~~
 
-**List.copyOf(...)** tạo danh sách không thể chỉnh sửa qua API List và từ chối phần tử null; đây là lựa chọn phù hợp khi muốn tách dữ liệu nội bộ khỏi danh sách mutable do caller đưa vào. Cả **count** lẫn danh sách được tạo **một lần**, tránh lặp phép biến đổi trong hai hoặc ba argument của super.
+**List.copyOf(...)** creates a list that cannot be modified through the `List` API and rejects null elements; this is an appropriate choice when isolating internal data from a mutable list supplied by the caller. Both **count** and the list are constructed **once**, avoiding repeating transformations across two or three `super` arguments.
 
-Không nên đưa mọi phép xử lý nghiệp vụ phức tạp vào constructor. Nếu việc chuẩn bị cần **network I/O, transaction, tài nguyên phải đóng** hoặc nhiều nhánh bất đồng bộ, một **factory/service** thường rõ ràng và dễ kiểm thử hơn. Prologue là chỗ tốt để **kiểm tra và tính toán giá trị thuần túy**, không phải nơi thay thế orchestration nghiệp vụ.
+Do not put all complex business processing inside constructors. If preparation requires **network I/O, transactions, closeable resources**, or asynchronous branches, a **factory/service** is usually clearer and easier to test. The prologue is a good place for **pure validation and value computation**, not a substitute for business orchestration.
 
-## 6. Tính giá trị trước this(...): ủy quyền constructor cùng lớp
+## 6. Computing Values Before this(...): Delegating to a Same-Class Constructor
 
-**this(...)** giúp các constructor overload cùng dùng một constructor trung tâm để gán field và thực thi invariant. Trong Java 25, một overload có thể **parse, chuẩn hóa, kiểm tra dữ liệu** trước khi gọi overload khác.
+**this(...)** lets overloaded constructors share a single central constructor to assign fields and enforce invariants. In Java 25, an overload can **parse, normalize, and validate data** before invoking another overload.
 
-Ví dụ lớp **ConnectionOptions** nhận hai dạng đầu vào: cặp **host/port** hoặc một **URI**:
+Example of a **ConnectionOptions** class accepting two input forms: a **host/port** pair or a **URI**:
 
 ~~~java
 import java.net.URI;
@@ -254,33 +254,33 @@ public final class ConnectionOptions {
     public ConnectionOptions(String host, int port) {
         String validatedHost = Objects.requireNonNull(host, "host").strip();
         if (validatedHost.isEmpty()) {
-            throw new IllegalArgumentException("host rỗng");
+            throw new IllegalArgumentException("host is empty");
         }
         if (port < 1 || port > 65535) {
-            throw new IllegalArgumentException("port ngoài khoảng hợp lệ");
+            throw new IllegalArgumentException("port out of valid range");
         }
         this.host = validatedHost.toLowerCase(Locale.ROOT);
         this.port = port;
     }
 
     public ConnectionOptions(URI uri) {
-        // Prologue của overload: chỉ dùng tham số/local/static.
+        // Overload prologue: uses only parameters/locals/static calls.
         Objects.requireNonNull(uri, "uri");
         String scheme = uri.getScheme();
         boolean https = "https".equalsIgnoreCase(scheme);
         boolean http = "http".equalsIgnoreCase(scheme);
         if (!https && !http) {
-            throw new IllegalArgumentException("Chỉ hỗ trợ HTTP hoặc HTTPS");
+            throw new IllegalArgumentException("Only HTTP or HTTPS supported");
         }
 
         String parsedHost = uri.getHost();
         if (parsedHost == null || parsedHost.isBlank()) {
-            throw new IllegalArgumentException("URI thiếu host");
+            throw new IllegalArgumentException("URI missing host");
         }
         int parsedPort = uri.getPort();
         int effectivePort = parsedPort == -1 ? (https ? 443 : 80) : parsedPort;
 
-        // Các biến cục bộ đã tính được truyền tới constructor trung tâm.
+        // Computed local variables are passed to the central constructor.
         this(parsedHost, effectivePort);
     }
 
@@ -294,11 +294,11 @@ public final class ConnectionOptions {
 }
 ~~~
 
-Khi gọi **new ConnectionOptions(URI.create("https://Example.COM/path"))**, constructor URI tính được **parsedHost** và **effectivePort = 443**, sau đó **this(parsedHost, effectivePort)** chạy constructor trung tâm. Kết quả **host()** là **example.com**, **port()** là **443**.
+When calling **new ConnectionOptions(URI.create("https://Example.COM/path"))**, the `URI` constructor computes **parsedHost** and **effectivePort = 443**, and then **this(parsedHost, effectivePort)** runs the central constructor. The result has **host()** equal to **example.com** and **port()** equal to **443**.
 
-**Chú ý về thiết kế:** ví dụ trên xác minh scheme, host và port để minh họa constructor chaining, nhưng chưa triển khai toàn bộ chính sách URL/IDN, user-info, security hoặc kết nối mạng. Không diễn giải nó như một bộ phân tích URL đầy đủ cho môi trường production.
+**Design note:** this example verifies scheme, host, and port to illustrate constructor chaining, but does not implement full URL/IDN, user-info, security, or networking policies. Do not treat it as a complete production URL parser.
 
-### Trình tự constructor chaining
+### Constructor Chaining Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -307,20 +307,20 @@ sequenceDiagram
     participant B as ConnectionOptions(String,int)
     participant O as Object()
     U->>A: new ConnectionOptions(uri)
-    A->>A: kiểm tra scheme/host; tính port
+    A->>A: validate scheme/host; compute port
     A->>B: this(parsedHost, effectivePort)
-    B->>O: super() ngầm
-    O-->>B: hoàn tất
-    B->>B: kiểm tra và gán host, port
-    B-->>A: hoàn tất
+    B->>O: implicit super()
+    O-->>B: complete
+    B->>B: validate and assign host, port
+    B-->>A: complete
     A-->>U: instance
 ~~~
 
-Prologue trước **this(...)** chạy **trước** constructor được ủy quyền. Phần epilogue của constructor URI, nếu có, chỉ chạy **sau khi** constructor trung tâm đã hoàn thành. Các lời gọi **this(...)** không được tạo chu trình trực tiếp hoặc gián tiếp.
+The prologue before **this(...)** runs **before** the delegated constructor. The epilogue of the `URI` constructor, if any, runs only **after** the central constructor completes. **this(...)** calls must not form a direct or indirect cycle.
 
-## 7. Trường hợp đặc biệt: record constructor dùng this(...)
+## 7. Special Case: Record Constructors Using this(...)
 
-**Record** vẫn có quy tắc khởi tạo riêng. Constructor **không canonical** của record phải ủy quyền về constructor canonical bằng **this(...)**; Java 25 cho phép xử lý dữ liệu trước lời gọi đó.
+**Records** retain their own initialization rules. A **non-canonical** constructor of a record must delegate to the canonical constructor via **this(...)**; Java 25 permits processing data before that call.
 
 ~~~java
 import java.math.BigDecimal;
@@ -331,10 +331,10 @@ record Price(String currency, long cents) {
     Price {
         Objects.requireNonNull(currency, "currency");
         if (currency.length() != 3) {
-            throw new IllegalArgumentException("Cần mã tiền ba ký tự");
+            throw new IllegalArgumentException("Three-letter currency code required");
         }
         if (cents < 0) {
-            throw new IllegalArgumentException("cents âm");
+            throw new IllegalArgumentException("negative cents");
         }
     }
 
@@ -342,7 +342,7 @@ record Price(String currency, long cents) {
         Objects.requireNonNull(input, "input");
         String[] parts = input.strip().split(":", 2);
         if (parts.length != 2) {
-            throw new IllegalArgumentException("Định dạng: CUR:amount");
+            throw new IllegalArgumentException("Format: CUR:amount");
         }
 
         String code = parts[0].strip().toUpperCase(Locale.ROOT);
@@ -354,31 +354,31 @@ record Price(String currency, long cents) {
 }
 ~~~
 
-**new Price("usd:12.50")** gọi overload **Price(String)** rồi ủy quyền vào constructor canonical của record, cho ra **Price("USD", 1250)**. Validation canonical tiếp tục là nơi bảo vệ mọi đường khởi tạo record; overload không được bỏ qua invariant.
+**new Price("usd:12.50")** invokes the **Price(String)** overload and delegates to the record's canonical constructor, producing **Price("USD", 1250)**. Canonical validation continues to guard every record construction path; overloads cannot bypass invariants.
 
-**Không nhầm hai trường hợp:** phần **Price { ... }** là **compact canonical constructor** của record, **không phải** compact source file. Record canonical constructor không được tự gọi **super(...)** hoặc **this(...)** giống noncanonical constructor; tính toán trước **this(...)** ở đây nằm trong **overload không canonical**.
+**Do not confuse the two cases:** **Price { ... }** is a record's **compact canonical constructor**, **not** a compact source file. A record's canonical constructor cannot explicitly invoke **super(...)** or **this(...)** like a non-canonical constructor; computing values before **this(...)** here resides in the **non-canonical overload**.
 
-## 8. Bảng quy tắc: prologue được phép làm gì?
+## 8. Rules Table: What Is the Prologue Permitted to Do?
 
-Trong **early construction context** (prologue và các biểu thức trong lời gọi constructor), code bị cấm dùng trực tiếp hoặc gián tiếp **instance đang được khởi tạo**, ngoài ngoại lệ gán sớm field được quy định cụ thể.
+In an **early construction context** (the prologue and expressions inside the constructor invocation), code is prohibited from directly or indirectly using **the instance under initialization**, apart from specifically defined early field assignment exceptions.
 
-| Thao tác trong prologue | Hợp lệ? | Lý do |
+| Operation in the prologue | Valid? | Reason |
 | --- | --- | --- |
-| Đọc tham số constructor, khai báo biến cục bộ, tính biểu thức. | **Có** | Không đụng vào trạng thái instance hiện tại. |
-| Dùng **Objects.requireNonNull**, **Math.multiplyExact**, phương thức static. | **Có** | Không cần current instance. |
-| **if** rồi throw khi input không hợp lệ. | **Có** | Có thể fail fast trước super/this. |
-| Vòng lặp tính tổng từ dữ liệu tham số. | **Có**, nếu không dùng instance hiện tại. | Dùng local variables để tạo argument. |
-| Gọi **this.instanceMethod()**, **instanceMethod()** hoặc dùng **this** như một object. | **Không** | Chưa được phép truy cập instance đang xây dựng. |
-| Đọc **this.field**, **field** hoặc **super.field** của instance hiện tại. | **Không** | Không đọc trạng thái instance trước khi constructor tương ứng hoàn tất. |
-| Gọi **super.method()** hoặc lấy method reference từ instance. | **Không** | Phụ thuộc current instance/superclass state. |
-| Gán sớm một field do chính lớp khai báo, chưa có initializer, bằng phép gán đơn. | **Có điều kiện** | Ngoại lệ của Java 25; xem mục 9. |
-| **return;** trong constructor. | **Không** | Constructor body không cho phép return statement. |
-| Đặt **super(...)** bên trong **if**, vòng lặp hoặc **try**. | **Không** | Constructor invocation là cấu trúc riêng ở cấp constructor body. |
-| Có cả **super(...)** và **this(...)** trong cùng một constructor. | **Không** | Mỗi constructor chỉ có tối đa một invocation tường minh. |
+| Reading constructor parameters, declaring local variables, computing expressions. | **Yes** | Does not touch current instance state. |
+| Using **Objects.requireNonNull**, **Math.multiplyExact**, static methods. | **Yes** | Does not need current instance. |
+| **if** followed by `throw` on invalid input. | **Yes** | Can fail fast before `super`/`this`. |
+| Loops summing values from parameter data. | **Yes**, if not using the current instance. | Uses local variables to produce arguments. |
+| Calling **this.instanceMethod()**, **instanceMethod()**, or using **this** as an object. | **No** | Access to the instance under construction is not yet allowed. |
+| Reading **this.field**, **field**, or **super.field** of the current instance. | **No** | Cannot read instance state before the corresponding constructor completes. |
+| Calling **super.method()** or taking an instance method reference. | **No** | Depends on current instance / superclass state. |
+| Early-assigning a field declared by the current class without an initializer, via simple assignment. | **Conditionally yes** | Java 25 exception; see Section 9. |
+| **return;** in a constructor. | **No** | Constructor body prohibits `return` statements in the prologue. |
+| Placing **super(...)** inside **if**, a loop, or **try**. | **No** | Constructor invocation is a dedicated construct at constructor body level. |
+| Having both **super(...)** and **this(...)** in the same constructor. | **No** | Each constructor has at most one explicit invocation. |
 
-### Ví dụ cố ý sai để đọc thông báo compiler
+### Intentionally Invalid Examples to Read Compiler Diagnostics
 
-Đoạn sau **không biên dịch**; hãy lưu riêng khỏi các ví dụ hợp lệ:
+The following snippet **does not compile**; keep it separate from valid examples:
 
 ~~~java
 class Base {
@@ -389,10 +389,10 @@ class BadChild extends Base {
     private int cached;
 
     BadChild(int code) {
-        // Sai: đọc một instance field quá sớm.
+        // Invalid: reading an instance field too early.
         int x = cached;
 
-        // Sai: không thể gọi instance method trước super.
+        // Invalid: cannot call an instance method before super.
         logInput();
 
         super(code);
@@ -404,39 +404,39 @@ class BadChild extends Base {
 }
 ~~~
 
-**Sửa:** dùng **code** hoặc local variable, hoặc một static helper thay cho **cached/logInput()** ở prologue. Những thao tác thật sự cần đọc instance phải dời sang epilogue. **Đừng sửa bằng cách gọi this.logInput()**, vì thêm **this.** không làm instance sẵn sàng sớm hơn.
+**Fix:** use **code**, a local variable, or a static helper instead of **cached/logInput()** in the prologue. Operations that truly need to read the instance must move to the epilogue. **Do not try to fix it by calling `this.logInput()`**, because adding **this.** does not make the instance ready earlier.
 
-Một lỗi cú pháp khác:
+Another syntax error:
 
 ~~~java
 class InvalidShape extends Base {
     InvalidShape(int code) {
         if (code > 0) {
-            // Sai: super(...) không được lồng trong if.
+            // Invalid: super(...) cannot be nested inside an if.
             super(code);
         }
     }
 }
 ~~~
 
-Thay bằng **if** chỉ để kiểm tra/throw, sau đó đặt **super(code)** ở cấp thân constructor:
+Replace with an **if** solely to validate/throw, then place **super(code)** at constructor body level:
 
 ~~~java
 class ValidShape extends Base {
     ValidShape(int code) {
         if (code <= 0) {
-            throw new IllegalArgumentException("code phải dương");
+            throw new IllegalArgumentException("code must be positive");
         }
         super(code);
     }
 }
 ~~~
 
-## 9. Ngoại lệ gán field sớm: hiểu đúng, không lạm dụng
+## 9. Early Field Assignment Exception: Understand Properly, Do Not Abuse
 
-Java 25 còn cho phép **một số phép gán đơn** tới field của chính lớp đang xây dựng **trước super(...)**. Cơ chế này bảo vệ trường hợp constructor cha gọi một phương thức overridable, khiến implementation lớp con bị gọi khi field lớp con chưa được khởi tạo.
+Java 25 also permits **certain simple assignments** to fields of the class currently being constructed **before super(...)**. This mechanism protects against cases where a parent constructor calls an overridable method, causing the subclass implementation to run before subclass fields are initialized.
 
-Ví dụ sau minh họa trường hợp được Java 25 hỗ trợ:
+The following example illustrates what Java 25 supports:
 
 ~~~java
 class ParentService {
@@ -450,16 +450,16 @@ class ParentService {
 }
 
 final class NamedService extends ParentService {
-    private final String safeName; // Không khai báo initializer ở field.
+    private final String safeName; // No initializer declared on the field.
 
     NamedService(String rawName) {
         String normalized =
                 java.util.Objects.requireNonNull(rawName, "name").strip();
         if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("Tên rỗng");
+            throw new IllegalArgumentException("Empty name");
         }
 
-        // Ngoại lệ hợp lệ: phép gán đơn vào field do NamedService khai báo.
+        // Valid exception: simple assignment to field declared by NamedService.
         this.safeName = normalized;
         super();
     }
@@ -471,22 +471,22 @@ final class NamedService extends ParentService {
 }
 ~~~
 
-Khi tạo **new NamedService(" Lan ")**, constructor cha gọi **report()**; giá trị **safeName** đã được gán nên in **Lan**, không phải giá trị mặc định **null**.
+When creating **new NamedService(" Lan ")**, the parent constructor calls **report()**; the **safeName** value has already been assigned, so it prints **Lan** rather than the default **null**.
 
-**Không hiểu sai rằng có thể dùng mọi field như bình thường trước super:**
+**Do not mistakenly think every field can be used normally before `super`:**
 
-- Chỉ một số **assignment tới field của chính lớp** được phép; không được đọc giá trị trước đó.
-- Field được gán sớm **không được có initializer ngay trong khai báo field** hoặc cơ chế khởi tạo xung đột theo quy tắc ngôn ngữ.
-- **this.field = value** ở đây là ngoại lệ cụ thể đối với cách dùng **this**, không cho phép **this.method()**, truyền **this** làm argument, **this.field++**, **this.field += ...** hoặc truy cập field của super.
-- Với **final field** và constructor chaining, phải thỏa mọi quy tắc definite assignment; không gán lại cùng field sau khi gọi constructor khác.
+- Only certain **assignments to fields of the current class** are allowed; reading the previous value is prohibited.
+- An early-assigned field **must not have an initializer in its field declaration** or conflicting initialization according to language rules.
+- **this.field = value** here is a specific exception for using **this**; it does not permit **this.method()**, passing **this** as an argument, **this.field++**, **this.field += ...**, or accessing `super` fields.
+- With **final fields** and constructor chaining, all definite assignment rules must hold; do not reassign the same field after invoking another constructor.
 
-Mục tiêu của bài này vẫn là **tính giá trị trung gian để truyền vào super/this**; gán field sớm chỉ là khả năng có liên quan. **Constructor cha gọi phương thức overridable vẫn là một thiết kế nhiều rủi ro**; nếu kiểm soát được mã nguồn cha, hãy ưu tiên không gọi method overridable trong constructor thay vì dựa hoàn toàn vào workaround.
+The focus of this lesson remains **computing intermediate values to pass to `super`/`this`**; early field assignment is only a related capability. **A parent constructor calling an overridable method remains a risky design**; if you control the parent source, prefer not calling overridable methods in constructors rather than relying solely on workarounds.
 
-## 10. Thứ tự đánh giá và tác dụng phụ
+## 10. Evaluation Order and Side Effects
 
-Prologue chạy theo thứ tự câu lệnh Java bình thường. Với **super(a, b)** hoặc **this(a, b)**, các đối số được đánh giá **từ trái sang phải** trước khi constructor đích bắt đầu. Nếu prologue hoặc việc đánh giá một argument ném exception, lời gọi constructor đích **không** diễn ra.
+A prologue runs in normal Java statement order. For **super(a, b)** or **this(a, b)**, arguments are evaluated **from left to right** before the target constructor begins. If the prologue or evaluating an argument throws an exception, the target constructor invocation **does not** take place.
 
-Ví dụ:
+Example:
 
 ~~~java
 class ParentCall {
@@ -500,7 +500,7 @@ class DerivedCall extends ParentCall {
         System.out.println("VALIDATING");
         String clean = java.util.Objects.requireNonNull(name).strip();
         if (clean.isEmpty() || size < 0) {
-            throw new IllegalArgumentException("Tham số không hợp lệ");
+            throw new IllegalArgumentException("Invalid parameters");
         }
         int adjusted = Math.addExact(size, 1);
         super(clean, adjusted);
@@ -509,30 +509,30 @@ class DerivedCall extends ParentCall {
 }
 ~~~
 
-Với **new DerivedCall("Lan", 2)**, thứ tự log là **VALIDATING → PARENT: Lan/3 → CHILD**. Với **new DerivedCall(" ", 2)**, chỉ có **VALIDATING**, tiếp theo là exception; constructor cha không được gọi. Với **size = Integer.MAX_VALUE**, **Math.addExact** ném **ArithmeticException** trước super.
+With **new DerivedCall("Lan", 2)**, the log order is **VALIDATING → PARENT: Lan/3 → CHILD**. With **new DerivedCall(" ", 2)**, only **VALIDATING** prints, followed by an exception; the parent constructor is never called. With **size = Integer.MAX_VALUE**, **Math.addExact** throws **ArithmeticException** before `super`.
 
-Tuy nhiên, **prologue có thể tự gây tác dụng phụ** (log, thay đổi static counter, mở tài nguyên). Nếu xảy ra exception, các tác dụng phụ đó không tự rollback. Nguyên tắc tốt là giữ prologue **ngắn, dễ dự đoán**, ưu tiên biến đổi thuần túy; không mở file, tạo thread hoặc kết nối mạng chỉ để tính constructor arguments.
+However, **the prologue itself can cause side effects** (logging, mutating a static counter, opening resources). If an exception occurs, those side effects do not roll back automatically. Good practice is to keep the prologue **short and predictable**, preferring pure transformations; do not open files, spawn threads, or establish network connections just to compute constructor arguments.
 
-**Không có bảo đảm tự động về atomicity hay rollback.** Kiểm tra input trước super giúp tránh những tác dụng phụ **bên trong constructor cha**, nhưng không phục hồi dữ liệu bên ngoài đã bị thay đổi bởi chính prologue.
+**There is no automatic guarantee of atomicity or rollback.** Checking inputs before `super` avoids side effects **inside the parent constructor**, yet does not restore external data already modified by the prologue itself.
 
-## 11. Biên dịch bằng Java 25 và kiểm tra tương thích
+## 11. Compiling with Java 25 and Checking Compatibility
 
-Tính năng **Flexible Constructor Bodies** đã **final từ JDK 25**, không cần **--enable-preview**. Nếu file có câu lệnh trước super/this mà bị báo lỗi ở mức ngôn ngữ thấp, trước tiên kiểm tra phiên bản compiler và target release.
+**Flexible Constructor Bodies** has been **final since JDK 25** and does not require **--enable-preview**. If a file with statements before `super`/`this` triggers an older language-level error, check the compiler version and target release first.
 
-Ví dụ trong terminal:
+Terminal example:
 
 ~~~bash
 java --version
 javac --version
 
-# Nếu đang đứng ở thư mục chứa InvoiceDemo.java:
+# If in the directory containing InvoiceDemo.java:
 javac --release 25 InvoiceDemo.java
 java InvoiceDemo
 ~~~
 
-**--release 25** đòi hỏi compiler hỗ trợ Java 25 và quy định tập API/bytecode của Java 25. Nếu dùng **--release 21**, code có prologue trước super sẽ không được chấp nhận theo ngôn ngữ Java 21. **JDK chạy ứng dụng** phải tương thích với bytecode được biên dịch; class file Java 25 có **major version 69**.
+**--release 25** requires a Java 25-capable compiler and targets Java 25 APIs and bytecode. With **--release 21**, code with a prologue before `super` will not be accepted under the Java 21 language. The **application runtime JDK** must be compatible with the compiled bytecode; Java 25 class files have **major version 69**.
 
-Nếu Gradle là công cụ build, nên dùng **Java Toolchains** và release 25, với Gradle wrapper phiên bản hỗ trợ Java 25 (Gradle **9.1+** cho Java 25 theo compatibility matrix):
+If Gradle is the build tool, use **Java Toolchains** and release 25, with a Gradle wrapper version supporting Java 25 (Gradle **9.1+** for Java 25 per the compatibility matrix):
 
 ~~~kotlin
 plugins {
@@ -550,7 +550,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Nếu dùng Maven, thiết lập compiler release trong **pom.xml** và bảo đảm compiler JDK 25 được chọn bằng Maven launcher hoặc Maven Toolchains:
+If using Maven, set the compiler release in **pom.xml** and ensure a JDK 25 compiler is selected via the Maven launcher or Maven Toolchains:
 
 ~~~xml
 <properties>
@@ -558,34 +558,34 @@ Nếu dùng Maven, thiết lập compiler release trong **pom.xml** và bảo đ
 </properties>
 ~~~
 
-**maven.compiler.release** không tự cài JDK 25. Với CI hoặc IDE, kiểm tra compiler thực được gọi, SDK/language level, Maven/Gradle JVM, toolchain, Run JDK và plugin hỗ trợ cú pháp Java 25. **Build chạy được bằng JDK 25** và **build có compiler release 25** là hai điều cần xác nhận riêng.
+**maven.compiler.release** does not install JDK 25 by itself. In CI or an IDE, verify the actual compiler invoked, SDK/language level, Maven/Gradle JVM, toolchain, Run JDK, and plugins supporting Java 25 syntax. **Building with JDK 25** and **building with compiler release 25** are two separate checks to verify.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| Compiler báo phải đặt super/this đầu tiên | Compiler hoặc **--release** đang ở Java trước 25. | **javac --version**, toolchain, language level. |
-| Không thể tham chiếu **this/super** trước constructor | Code đọc hoặc gọi member của current instance. | Đưa thao tác sang epilogue, hoặc dùng local/static. |
-| **cannot assign initialized field** | Gán sớm field đã có initializer. | Xem quy tắc field assignment, dời sau super. |
-| **recursive constructor invocation** | **this(...)** tạo vòng lặp. | Kiểm tra toàn bộ chuỗi overload. |
-| Không có constructor cha thích hợp | Lời gọi super sai chữ ký hoặc constructor không truy cập được. | Kiểm tra overload/accessibility. |
-| **UnsupportedClassVersionError** | Runtime cũ hơn class file Java 25. | Dùng JVM hỗ trợ Java 25 hoặc compile target thấp hơn nếu mã tương thích. |
-| Terminal compile được, IDE gạch lỗi | IDE/parser/plugin chưa hỗ trợ Java 25. | Cập nhật IDE, SDK, compiler và reimport build. |
+| Compiler says `super`/`this` must be first | Compiler or **--release** is below Java 25. | **javac --version**, toolchain, language level. |
+| Cannot reference **this/super** before constructor | Code reads or calls members of the current instance. | Move operation to epilogue, or use locals/static helpers. |
+| **cannot assign initialized field** | Early-assigning a field that already has an initializer. | Review field assignment rules; move after `super`. |
+| **recursive constructor invocation** | **this(...)** forms a cycle. | Inspect the entire overload chain. |
+| No suitable parent constructor found | `super` call has wrong signature or inaccessible constructor. | Check overloads/accessibility. |
+| **UnsupportedClassVersionError** | Runtime is older than Java 25 class files. | Use a Java 25-capable JVM or target a lower release if code is compatible. |
+| Compiles in terminal, IDE highlights errors | IDE/parser/plugin does not yet support Java 25. | Update IDE, SDK, compiler, and reimport build. |
 
-### Không dùng preview flags của các JEP cũ
+### Do Not Use Preview Flags from Older JEPs
 
-Những bài viết lịch sử từng gọi tính năng này là **Statements before super(...)** hoặc **Flexible Constructor Bodies (Preview)**. Đó là các giai đoạn đề xuất trước khi JEP 513 hoàn thiện. Trong tài liệu Java 25, dùng cú pháp chính thức và **không** bật **--enable-preview** chỉ vì muốn đặt validation trước super/this.
+Historical articles referred to this feature as **Statements before super(...)** or **Flexible Constructor Bodies (Preview)**. Those were proposal stages prior to JEP 513's finalization. In Java 25 documentation, use the official syntax and **do not** enable **--enable-preview** just to put validation before `super`/`this`.
 
-## 12. Kiểm thử các bất biến thay vì chỉ kiểm tra compile
+## 12. Testing Invariants Instead of Merely Checking Compilation
 
-Một constructor hợp lệ về cú pháp vẫn có thể gây lỗi logic. Với Java 25, nên kiểm thử:
+A syntactically valid constructor can still contain logic bugs. With Java 25, test:
 
-1. **Happy path:** chuẩn hóa tham số và các giá trị truyền vào super/this chính xác.
-2. **Null/blank/negative:** exception đúng loại và thông điệp hữu ích trước khi tác dụng phụ của constructor đích xảy ra.
-3. **Overflow/precision:** dùng **Math.addExact**, **Math.multiplyExact**, **BigDecimal.longValueExact** khi cần tính chính xác.
-4. **Constructor chaining:** mọi overload bảo toàn invariant và không tạo chu trình.
-5. **Thứ tự initialization:** nếu có field assignment sớm, giá trị không bị initializer khác ghi đè.
-6. **Tương thích công cụ:** javac, test runner, IDE và CI đều dùng Java 25.
+1. **Happy path:** parameter normalization and arguments passed to `super`/`this` are accurate.
+2. **Null/blank/negative:** the right exception type and helpful message before target constructor side effects occur.
+3. **Overflow/precision:** use **Math.addExact**, **Math.multiplyExact**, **BigDecimal.longValueExact** when exact arithmetic is needed.
+4. **Constructor chaining:** every overload preserves invariants and forms no cycles.
+5. **Initialization order:** if early field assignment is used, values are not overwritten by other initializers.
+6. **Tool compatibility:** `javac`, test runner, IDE, and CI all use Java 25.
 
-Ví dụ JUnit 5 kiểm chứng **SquareArea** (từ mục 3):
+JUnit 5 example verifying **SquareArea** (from Section 3):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -611,99 +611,99 @@ class SquareAreaTest {
 }
 ~~~
 
-Ví dụ trên không phụ thuộc JUnit hỗ trợ reflection trên constructor private: các constructor và lớp trong cùng package được truy cập theo package-level trong test. Khi chuyển code vào production, điều chỉnh visibility theo API thực tế.
+This example does not rely on JUnit reflection on private constructors: constructors and classes in the same package have package-level access in tests. When moving code to production, adjust visibility to match the actual API.
 
-### Đo thứ tự với phép thử có kiểm soát
+### Measuring Order with Controlled Probes
 
-Nếu cần chứng minh **constructor lớp cha không chạy khi prologue fail**, thiết kế một constructor cha ghi vào danh sách sự kiện hoặc bộ đếm do test kiểm soát. Tránh chỉ dựa vào stdout hoặc snapshot đồ thị đối tượng sau khi constructor ném exception. Ngoài ra cần kiểm tra tác dụng phụ thực sự của cả prologue nếu nó có thao tác ngoài bộ nhớ.
+If you need to prove **the superclass constructor does not run when the prologue fails**, design a parent constructor that records to a test-controlled event list or counter. Avoid relying solely on stdout or inspecting an object graph after a constructor throws an exception. Also inspect actual side effects of the prologue itself if it performs non-memory operations.
 
-### Kiểm tra thủ công không được coi là QA tự động
+### Manual Checks Are Not Automated QA
 
-Các đoạn mã trong bài là ví dụ hướng dẫn để chạy bằng JDK 25; khi đưa vào dự án thật, hãy chạy build/test của môi trường và kiểm tra kết quả thực. Bài học tập trung vào cách viết và cách suy luận; nó không đồng nghĩa mọi cấu hình IDE, plugin hoặc build cụ thể đã được thực thi trong môi trường học.
+The snippets in this lesson are instructional examples intended to run on JDK 25; when integrating into a real project, run your environment's build/test suite and check actual results. The lesson focuses on how to write and reason about the code; it does not imply that every specific IDE, plugin, or build configuration was executed in the authoring environment.
 
-## 13. Các lựa chọn thiết kế thay thế: khi nào không nên dùng prologue?
+## 13. Alternative Design Choices: When Not to Use a Prologue?
 
-**Flexible Constructor Bodies** không làm mọi static helper hoặc factory trở nên lỗi thời. Chọn công cụ theo yêu cầu:
+**Flexible Constructor Bodies** does not make all static helpers or factories obsolete. Choose the tool to fit the requirement:
 
-| Tình huống | Gợi ý | Lý do |
+| Scenario | Suggestion | Reason |
 | --- | --- | --- |
-| Kiểm tra vài tham số và tính 1–3 local values trước super. | **Constructor prologue** | Ngắn gọn, dễ hiểu, fail fast. |
-| Nhiều overload cần một bộ quy tắc invariant. | **this(...)** vào constructor trung tâm | Tránh logic bị nhân bản. |
-| Quy tắc chuẩn hóa được nhiều nơi tái dùng. | Hàm **static** hoặc utility riêng | Tách trách nhiệm và kiểm thử độc lập. |
-| Xử lý có I/O, HTTP, database, transaction. | **Factory/service** ngoài constructor | Quản lý lỗi, timeout, tài nguyên và side effects rõ ràng. |
-| Cần hỗ trợ Java 21 cùng một source tree. | Giữ cú pháp Java 21 hoặc build/source riêng | Prologue Java 25 không compile với release 21. |
-| Dữ liệu là value bất biến, không cần kế thừa. | **Record** hoặc class bất biến | Không tạo hierarchy chỉ để dùng super. |
+| Validate a few parameters and compute 1–3 local values before `super`. | **Constructor prologue** | Concise, readable, fail-fast. |
+| Multiple overloads sharing one set of invariant rules. | **this(...)** to a central constructor | Avoids duplicated logic. |
+| Normalization rules reused in many places. | **static** function or separate utility | Separates responsibilities and allows independent testing. |
+| Processing involving I/O, HTTP, database, transactions. | **Factory/service** outside constructor | Manages errors, timeouts, resources, and side effects cleanly. |
+| Must support Java 21 in the same source tree. | Keep Java 21 syntax or separate build/sources | Java 25 prologues do not compile with release 21. |
+| Data is an immutable value without needing inheritance. | **Record** or immutable class | Do not create a hierarchy just to use `super`. |
 
-### Tránh những anti-pattern mới
+### Avoid New Anti-Patterns
 
-- **Giấu công việc nặng** trong prologue: ví dụ gọi mạng để lấy dữ liệu rồi mới super, khiến constructor khó đoán và khó retry.
-- **Dùng biến static mutable** để truyền trạng thái giữa constructor overload thay vì local variables, gây race condition.
-- **Đọc instance trước khi hoàn tất khởi tạo** thông qua instance method, lambda capture this hoặc nested inner object.
-- **Tính lại giá trị** trong nhiều đối số super/this, đặc biệt nếu hàm có side effect hoặc tạo số ngẫu nhiên.
-- **Bắt Exception chung rồi tiếp tục khởi tạo** với giá trị mặc định không an toàn, che lỗi input.
-- **Lẫn lộn validation và side effects:** gọi constructor cha có thể kích hoạt I/O hoặc logic khác; nên đảm bảo input đúng trước khi vào đó nếu có thể.
+- **Hiding heavy work** in a prologue: e.g., making network calls to fetch data before `super`, making constructors unpredictable and hard to retry.
+- **Using mutable static variables** to pass state between overloaded constructors instead of local variables, causing race conditions.
+- **Reading the instance before initialization completes** through instance methods, lambdas capturing `this`, or nested inner objects.
+- **Recomputing values** across multiple `super`/`this` arguments, especially if a function has side effects or produces random numbers.
+- **Catching broad `Exception` and continuing initialization** with unsafe defaults, masking input errors.
+- **Mixing validation and side effects:** calling a parent constructor may trigger I/O or other logic; ensure input is valid beforehand when possible.
 
-## 14. Bài tập thực hành có tiêu chí đánh giá
+## 14. Hands-On Exercises with Grading Criteria
 
-### Bài tập A — chuẩn hóa tham số trước super
+### Exercise A — Normalizing Parameters Before `super`
 
-Tạo **NormalizedAccount extends BaseAccount**, lớp cha nhận **String accountId** và **long limit**. Lớp con nhận **rawId**, **baseLimit**, **bonusLimit**. Trong prologue:
+Create **NormalizedAccount extends BaseAccount**, where the superclass constructor accepts **String accountId** and **long limit**. The subclass receives **rawId**, **baseLimit**, and **bonusLimit**. In the prologue:
 
-1. **strip()** accountId và từ chối chuỗi rỗng;
-2. dùng **Math.addExact** để tính total limit;
-3. kiểm tra total limit không âm;
-4. gọi **super(normalizedId, totalLimit)**.
+1. **strip()** `accountId` and reject empty strings;
+2. use **Math.addExact** to compute `totalLimit`;
+3. verify `totalLimit` is non-negative;
+4. call **super(normalizedId, totalLimit)**.
 
-**Đạt:** các input hợp lệ cho giá trị đúng; chuỗi rỗng/overflow bị từ chối **trước khi** constructor cha được chạy.
+**Pass:** valid inputs yield correct values; empty strings and overflow are rejected **before** the parent constructor runs.
 
-### Bài tập B — hai constructor và this(...)
+### Exercise B — Two Constructors and `this(...)`
 
-Tạo **ServiceEndpoint** nhận **String host, int port** hoặc **URI uri**. Constructor URI phải kiểm tra scheme, lấy host, suy ra port mặc định, rồi **this(host, port)**. Constructor trung tâm gán hai field sau khi tự kiểm tra invariant.
+Create **ServiceEndpoint** accepting **String host, int port** or **URI uri**. The `URI` constructor must check the scheme, extract the host, infer the default port, and call **this(host, port)**. The central constructor assigns both fields after checking its own invariants.
 
-**Đạt:** URL HTTP và HTTPS đi đúng port; thiếu host hoặc port không hợp lệ bị từ chối; không có logic gán field bị nhân bản trong hai overload.
+**Pass:** HTTP and HTTPS URLs resolve to the right ports; missing host or invalid port is rejected; field assignment logic is not duplicated across both overloads.
 
-### Bài tập C — record với constructor phụ
+### Exercise C — Record with a Secondary Constructor
 
-Tạo **record Quantity(String unit, long amount)**, thêm constructor nhận **String input** có dạng **UNIT:COUNT**. Trong prologue, tách chuỗi, chuẩn hóa unit và parse số, rồi **this(unit, count)**. Canonical constructor phải kiểm tra invariant.
+Create **record Quantity(String unit, long amount)** and add a constructor taking **String input** formatted as **UNIT:COUNT**. In the prologue, split the string, normalize the unit, parse the number, and call **this(unit, count)**. The canonical constructor must enforce invariants.
 
-**Đạt:** mọi đường khởi tạo record đều qua validation canonical; input sai định dạng ném exception.
+**Pass:** every record construction path goes through canonical validation; malformed inputs throw exceptions.
 
-### Bài tập D — tìm và sửa lỗi early construction context
+### Exercise D — Finding and Fixing Early Construction Context Errors
 
-Viết một constructor cố ý chứa **this.print()** hoặc đọc **this.cached** trước super. Ghi thông báo lỗi javac 25 rồi sửa bằng tính toán từ tham số/local variables. Không sửa bằng cách thay **this.method()** thành **method()** vì vẫn gọi instance method.
+Write a constructor intentionally containing **this.print()** or reading **this.cached** before `super`. Record the `javac` 25 error message and then fix it by computing from parameters/local variables. Do not fix it by changing **this.method()** to **method()**, as that still calls an instance method.
 
-**Đạt:** hiểu lý do compile error, biết vị trí nào có thể dời sang epilogue.
+**Pass:** understands why the compile error happens and knows what can safely move to the epilogue.
 
-### Bài tập E — gán sớm field một cách an toàn
+### Exercise E — Safe Early Field Assignment
 
-Dựa trên ví dụ **NamedService** ở mục 9, thử gán **final safeName** trước super và quan sát phương thức overridden được gọi bởi lớp cha. Sau đó thử thêm initializer ngay ở khai báo field để thấy compiler không cho phép gán sớm theo cùng cách. Cuối cùng đề xuất cách sửa kiến trúc **không gọi overridable method trong constructor cha**.
+Based on **NamedService** in Section 9, test assigning **final safeName** before `super` and observe the overridden method called by the superclass. Next, try adding an initializer right on the field declaration to see the compiler disallow the same early assignment. Finally, propose an architectural fix that **avoids calling overridable methods in the superclass constructor**.
 
-**Đạt:** phân biệt được ngoại lệ field assignment với quyền đọc/call instance và hiểu vì sao ngoại lệ không nên bị lạm dụng.
+**Pass:** distinguishes the field assignment exception from general instance reads/calls and understands why the exception should not be overused.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Prologue khác epilogue ở điểm nào? Khi nào constructor có super() ngầm?
-2. Vì sao **long area = Math.multiplyExact(side, side)** trước super có ích hơn phép nhân **side * side**?
-3. Trong constructor có **this(...)**, khi nào constructor được ủy quyền bắt đầu chạy?
-4. Có được đưa **super(...)** vào nhánh if khi điều kiện đúng không? Vì sao?
-5. Vì sao **this.field = value** có thể hợp lệ trước super trong trường hợp chặt chẽ, còn **this.field++** không hợp lệ?
-6. Nếu prologue ném exception, constructor cha đã chạy chưa? Những tác dụng phụ nào có thể đã xảy ra?
-7. Có cần **--enable-preview** khi compile Flexible Constructor Bodies bằng JDK 25?
-8. Tại sao một file Java 25 compile được trên máy cá nhân nhưng Gradle/IDE/CI báo lỗi cú pháp cũ?
-9. Trong record, constructor phụ cần làm gì để gọi canonical constructor đúng?
-10. Khi nào nên chọn static helper hoặc factory thay vì kéo quá nhiều logic vào constructor prologue?
+1. How does a prologue differ from an epilogue? When does a constructor have an implicit `super()`?
+2. Why is **long area = Math.multiplyExact(side, side)** before `super` more helpful than **side * side**?
+3. In a constructor with **this(...)**, when does the delegated constructor begin running?
+4. Can **super(...)** be placed in an `if` branch when a condition holds? Why?
+5. Why can **this.field = value** be valid before `super` under strict conditions, whereas **this.field++** is invalid?
+6. If a prologue throws an exception, has the parent constructor run? What side effects might still have occurred?
+7. Is **--enable-preview** needed when compiling Flexible Constructor Bodies with JDK 25?
+8. Why might a Java 25 file compile on a local machine yet fail in Gradle/IDE/CI with an old syntax error?
+9. In a record, what must a secondary constructor do to invoke the canonical constructor properly?
+10. When should you choose a static helper or factory instead of pulling too much logic into a constructor prologue?
 
-## 15. Tài liệu chính thức và cách cập nhật kiến thức
+## 15. Official References and Staying Up to Date
 
-Các nguồn phù hợp để đối chiếu với Java 25:
+Authoritative sources to verify against Java 25:
 
-- [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): tài liệu đề xuất đã được hoàn thiện trong Java 25.
-- [Oracle Java 25 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): ví dụ prologue, early construction context, gán field và record.
-- [Java Language Specification SE 25 §8.8.7 — Constructor Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7): ngữ pháp thân constructor, prologue/epilogue và giới hạn.
-- [JLS SE 25 §8.8.7.1 — Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7.1): quy tắc super/this và constructor chaining.
-- [JLS SE 25 §16 — Definite Assignment](https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html): ràng buộc gán biến và field.
-- [Gradle Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): phiên bản Gradle hỗ trợ JDK 25.
+- [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): proposal document finalized in Java 25.
+- [Oracle Java 25 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html): examples of prologue, early construction context, field assignment, and records.
+- [Java Language Specification SE 25 §8.8.7 — Constructor Body](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7): constructor body grammar, prologue/epilogue, and restrictions.
+- [JLS SE 25 §8.8.7.1 — Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7.1): `super`/`this` rules and constructor chaining.
+- [JLS SE 25 §16 — Definite Assignment](https://docs.oracle.com/javase/specs/jls/se25/html/jls-16.html): constraints on assigning variables and fields.
+- [Gradle Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Gradle versions supporting JDK 25.
 
-**Không sử dụng tài liệu preview của Java 22–24 làm quy tắc cuối cùng**; chỉ coi chúng là lịch sử phát triển. Khi công cụ hoặc IDE báo lỗi, so với **JLS SE 25** và **JEP 513** thay vì tự gắn preview flags hay hạ mục tiêu ngôn ngữ. Khi phát triển dự án yêu cầu hỗ trợ runtime trước Java 25, phải chọn source/API tương thích phù hợp.
+**Do not treat Java 22–24 preview documentation as final rules**; view them solely as historical development context. When a tool or IDE reports an error, check **JLS SE 25** and **JEP 513** rather than adding preview flags or downgrading the language target. When developing a project that must support runtimes prior to Java 25, choose compatible source and API levels accordingly.
 
-**Kết quả cần nộp:** hai ví dụ có thể chạy dùng **super(...)** và **this(...)** với nhiều biến trung gian; ít nhất một phép kiểm tra fail fast và một test overflow; bảng quy tắc early construction context; một bài test constructor chaining; và checklist compiler/IDE/CI Java 25. Mục tiêu là tính toán đúng, chuẩn hóa rõ ràng, giữ invariant và hiểu thứ tự khởi tạo, chứ không chỉ đưa **super(...)** xuống vài dòng mà không có giá trị thiết kế.
+**Deliverables:** two runnable examples using **super(...)** and **this(...)** with multiple intermediate variables; at least one fail-fast check and one overflow test; an early construction context rules table; a constructor chaining test; and a Java 25 compiler/IDE/CI checklist. The goal is accurate computation, clean normalization, preserved invariants, and understanding initialization order—not merely pushing **super(...)** down a few lines without design value.

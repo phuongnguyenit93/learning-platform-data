@@ -1,30 +1,30 @@
-# Kiểm tra JDK của terminal, IDE, build và kiểm thử
+# Checking the JDK Across Terminal, IDE, Build, and Tests
 
-Một dự án Java có thể dùng nhiều JDK trong cùng một lần làm việc: terminal chọn lệnh java qua PATH, IDE có JDK của project, Maven hoặc Gradle có JVM chạy chính công cụ build và toolchain biên dịch riêng, còn tiến trình kiểm thử có thể chạy bằng một JVM khác. Vì vậy, thấy java --version trả về đúng phiên bản chưa đủ để kết luận toàn bộ môi trường đang dùng đúng JDK.
+A Java project can use multiple JDKs within a single workflow: the terminal selects the `java` command via `PATH`, the IDE has its project JDK, Maven or Gradle has a JVM running the build tool itself and a separate compilation toolchain, while the test process may run on yet another JVM. Therefore, seeing `java --version` return the expected version is not enough to conclude that the entire environment is using the right JDK.
 
-Bài thực hành này giúp xác định JDK thực tế ở từng tầng, kiểm tra khả năng biên dịch và chạy chương trình, rồi đồng bộ cấu hình theo phiên bản Java mà project yêu cầu. Các ví dụ dùng Java 26 làm mức đích; nếu project chọn mức khác, thay số 26 bằng phiên bản tương ứng.
+This hands-on guide helps identify the actual JDK at each layer, verify the ability to compile and run a program, and synchronize the configuration with the Java version required by the project. The examples use Java 26 as the target level; if a project targets a different level, replace `26` with the corresponding version.
 
-## 1. Phân biệt các vị trí chọn JDK
+## 1. Distinguishing Where the JDK Is Selected
 
-| Thành phần | Vai trò | Cách kiểm tra chính |
+| Component | Role | Primary Check Method |
 |---|---|---|
-| JDK cài trên máy | Bộ công cụ phát triển, gồm JVM và các công cụ như java, javac, jshell | Kiểm tra đường dẫn thực thi và JAVA_HOME |
-| Terminal | Chạy lệnh theo thứ tự thư mục trong PATH của shell hiện tại | java --version, javac --version, where.exe hoặc type -a |
-| IDE | Cung cấp JDK cho phân tích mã, biên dịch hoặc chạy ứng dụng theo cấu hình của IDE | Project SDK, module SDK, compiler và run configuration |
-| Maven/Gradle | JVM chạy chính công cụ build; có thể chọn JDK biên dịch riêng qua toolchain | mvnw -v, gradlew --version, cấu hình toolchain |
-| JVM chạy test | JVM thực thi các test; có thể khác JVM chạy Maven/Gradle | Kiểm tra java.home và java.version ngay trong test |
+| Installed JDK on machine | Development toolkit, including the JVM and tools such as `java`, `javac`, `jshell` | Check executable paths and `JAVA_HOME` |
+| Terminal | Runs commands according to the directory order in the current shell's `PATH` | `java --version`, `javac --version`, `where.exe`, or `type -a` |
+| IDE | Provides the JDK for code analysis, compilation, or running applications per IDE settings | Project SDK, module SDK, compiler, and run configuration |
+| Maven/Gradle | JVM running the build tool itself; can select a separate compilation JDK via toolchain | `mvnw -v`, `gradlew --version`, toolchain configuration |
+| Test JVM | JVM executing the tests; may differ from the JVM running Maven/Gradle | Inspect `java.home` and `java.version` directly inside a test |
 
-JDK là lựa chọn phù hợp cho môi trường phát triển. Các bản JDK hiện đại đã chứa runtime cần thiết để chạy ứng dụng Java; không cần tìm một gói JRE độc lập cho quy trình phát triển thông thường.
+A JDK is the appropriate choice for a development environment. Modern JDK distributions already contain the runtime needed to run Java applications; there is no need to look for a standalone JRE package for standard development workflows.
 
-Ba khái niệm cần phân biệt:
+Three concepts need to be distinguished:
 
-- JAVA_HOME là biến môi trường trỏ đến thư mục gốc của JDK. Đường dẫn không kết thúc bằng bin.
-- PATH quyết định shell tìm thấy chương trình java hoặc javac nào trước. Nếu một JDK khác đứng trước JAVA_HOME/bin, lệnh java vẫn có thể chạy JDK đó.
-- Toolchain là cấu hình của build để chọn JDK cho tác vụ biên dịch hoặc chạy test. Toolchain có thể khác JDK đang chạy chính Maven hoặc Gradle.
+- `JAVA_HOME` is an environment variable pointing to the JDK root directory. The path does not end with `bin`.
+- `PATH` determines which `java` or `javac` executable the shell finds first. If another JDK appears before `JAVA_HOME/bin`, the `java` command may still run that JDK.
+- A toolchain is a build configuration used to select the JDK for compilation or test execution tasks. The toolchain can differ from the JDK running Maven or Gradle itself.
 
-## 2. Xác định JDK mà terminal đang sử dụng
+## 2. Identifying Which JDK the Terminal Is Using
 
-Mở một terminal mới sau khi cài JDK hoặc thay đổi biến môi trường. Chạy các lệnh sau và ghi lại phiên bản cùng đường dẫn trả về.
+Open a new terminal after installing a JDK or modifying environment variables. Run the following commands and record the returned versions and paths.
 
 ### Windows PowerShell
 
@@ -43,9 +43,9 @@ java -XshowSettings:properties -version 2>&1 |
     Select-String 'java.home|java.version|java.vendor'
 ~~~
 
-Get-Command cho biết PowerShell đang phân giải tên lệnh ra sao; where.exe liệt kê các executable tìm được trong PATH. Nếu có nhiều kết quả, shell thường dùng kết quả đứng đầu. So sánh đường dẫn đó với thư mục JDK mà JAVA_HOME trỏ tới.
+`Get-Command` shows how PowerShell resolves command names; `where.exe` lists executables found on `PATH`. If multiple results appear, the shell typically uses the first one. Compare that path against the JDK directory that `JAVA_HOME` points to.
 
-### Linux và macOS (Bash/Zsh)
+### Linux and macOS (Bash/Zsh)
 
 ~~~sh
 java --version
@@ -60,27 +60,27 @@ java -XshowSettings:properties -version 2>&1 |
     grep -E 'java.home|java.version|java.vendor'
 ~~~
 
-Trên macOS, có thể liệt kê các JDK mà hệ thống nhận diện bằng lệnh:
+On macOS, you can list the JDKs recognized by the system using:
 
 ~~~sh
 /usr/libexec/java_home -V
 ~~~
 
-java.home cho biết thư mục runtime thực tế của JVM vừa khởi chạy. Kết hợp thông tin này với đường dẫn java và javac để phát hiện trường hợp runtime và compiler đến từ hai bản JDK khác nhau.
+`java.home` indicates the actual runtime directory of the JVM that was just launched. Combine this information with the paths of `java` and `javac` to detect cases where the runtime and compiler come from two different JDK installations.
 
-### Cách đọc kết quả
+### How to Interpret the Results
 
-- java --version xác nhận phiên bản JVM được gọi từ terminal.
-- javac --version xác nhận phiên bản compiler được gọi từ terminal.
-- java.vendor cho biết nhà cung cấp bản JDK.
-- java.home cho biết vị trí runtime đang chạy.
-- JAVA_HOME cho biết giá trị biến môi trường, nhưng tự nó không chứng minh lệnh java đang dùng đúng thư mục đó.
+- `java --version` confirms the JVM version invoked from the terminal.
+- `javac --version` confirms the compiler version invoked from the terminal.
+- `java.vendor` indicates the JDK distribution vendor.
+- `java.home` indicates the location of the running runtime.
+- `JAVA_HOME` shows the value of the environment variable, but by itself does not prove that the `java` command is using that directory.
 
-Nếu java và javac khác phiên bản, hãy kiểm tra thứ tự PATH và các bản JDK được cài. Đặt JAVA_HOME trỏ đến thư mục gốc JDK mong muốn, đưa thư mục bin tương ứng lên trước trong PATH, mở terminal mới rồi kiểm tra lại. Tránh chỉ sửa biến môi trường trong một cửa sổ terminal và cho rằng IDE hoặc tiến trình build đã tự nhận cấu hình mới.
+If `java` and `javac` differ in version, check the `PATH` order and installed JDKs. Set `JAVA_HOME` to point to the desired JDK root directory, place the corresponding `bin` directory earlier in `PATH`, open a new terminal, and verify again. Avoid changing environment variables in only one terminal window and assuming the IDE or build processes have automatically picked up the new configuration.
 
-## 3. Biên dịch và chạy một chương trình kiểm tra
+## 3. Compiling and Running a Verification Program
 
-Tạo file EnvCheck.java với nội dung:
+Create `EnvCheck.java` with the following contents:
 
 ~~~java
 public class EnvCheck {
@@ -93,7 +93,7 @@ public class EnvCheck {
 }
 ~~~
 
-Tạo thư mục đầu ra rồi biên dịch với mức phát hành Java 26:
+Create an output directory and compile targeting Java 26:
 
 ~~~sh
 mkdir -p out
@@ -101,7 +101,7 @@ javac --release 26 -d out EnvCheck.java
 java -cp out EnvCheck
 ~~~
 
-Trong PowerShell, có thể tạo thư mục bằng:
+In PowerShell, you can create the directory with:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out
@@ -109,73 +109,73 @@ javac --release 26 -d out EnvCheck.java
 java -cp out EnvCheck
 ~~~
 
-Kết quả cho biết compiler có biên dịch được mã với API và mức bytecode của Java 26 hay không, đồng thời cho biết JVM thực tế đang chạy chương trình. Lệnh javac --release 26 cần một compiler hỗ trợ release 26, thường là JDK 26 hoặc JDK mới hơn có hỗ trợ mức release này.
+The output indicates whether the compiler can compile code against the Java 26 APIs and bytecode level, and shows the actual JVM running the program. The `javac --release 26` command requires a compiler that supports release 26, typically JDK 26 or a newer JDK that supports this release level.
 
---release giúp ràng buộc phiên bản ngôn ngữ, bytecode và API Java SE được phép sử dụng khi biên dịch. Nó không tự chọn JVM để chạy chương trình. Vì vậy, nếu biên dịch thành công nhưng chạy bằng runtime quá cũ, ứng dụng vẫn có thể thất bại. Lệnh java -version và kết quả java.home khi chạy chương trình là hai phép kiểm tra riêng cần thực hiện.
+`--release` constrains the language version, bytecode version, and Java SE APIs allowed during compilation. It does not choose which JVM runs the program. Therefore, if compilation succeeds but the program runs on a runtime that is too old, the application can still fail. Checking `java -version` and the `java.home` printed at runtime are two separate checks that must be performed.
 
-Với mã nguồn Java 26 dùng tính năng preview, phải dùng JDK của đúng bản phát hành đó và bật preview ở cả bước biên dịch lẫn chạy. Trong ví dụ thực tế, thay EnvCheck.java bằng lớp có sử dụng cú pháp hoặc API preview của bài tập; các lệnh sau minh họa cách truyền cờ:
+For Java 26 source code that uses preview features, you must use the JDK of that exact release and enable preview at both compile time and runtime. In actual practice, replace `EnvCheck.java` with a class that uses the preview syntax or API of the exercise; the following commands illustrate how to pass the flags:
 
 ~~~sh
 javac --enable-preview --release 26 -d out EnvCheck.java
 java --enable-preview -cp out EnvCheck
 ~~~
 
-Các cờ preview cần được truyền tương ứng cho compiler và JVM chạy test nếu test sử dụng tính năng preview. Preview của một bản phát hành gắn với chính bản phát hành đó; không thể lấy cờ preview của JDK 26 để bật tính năng preview Java 26 trên một JDK phát hành sau. Chỉ bật preview khi bài học hoặc project thực sự yêu cầu; mã dùng tính năng đã chính thức hóa không cần cờ này.
+The preview flags must also be passed accordingly to the compiler and the test JVM if the tests use preview features. A release's preview features are tied to that specific release; you cannot use JDK 26 preview flags to enable Java 26 preview features on a later JDK release. Only enable preview when a lesson or project actually requires it; code using finalized features does not need this flag.
 
-Với API incubator như Vector API, kiểm tra module có trong đúng JDK đang dùng và truyền tùy chọn `--add-modules` cho compiler, JVM chạy ứng dụng và JVM chạy test theo tài liệu của bản JDK đó. Ví dụ, module Vector API có tên `jdk.incubator.vector` ở các bản phát hành cung cấp API này. Tên module, API và trạng thái incubator có thể thay đổi giữa các bản JDK; `--release` không biến API incubator thành API Java SE ổn định. Chỉ dựa vào tài liệu của JDK mục tiêu và giữ JDK biên dịch, chạy, kiểm thử tương thích với module được chọn.
+For incubator APIs such as the Vector API, verify that the module exists in the exact JDK being used and pass the `--add-modules` option to the compiler, application JVM, and test JVM according to that JDK's documentation. For example, the Vector API module is named `jdk.incubator.vector` in releases that provide this API. Module names, APIs, and incubator status can change across JDK releases; `--release` does not turn an incubator API into a stable Java SE API. Rely only on the target JDK's documentation and keep the compilation, runtime, and test JDKs compatible with the selected module.
 
-## 4. Đối chiếu JDK trong IDE
+## 4. Cross-Checking the JDK in Your IDE
 
-IDE có thể lưu cấu hình riêng, nên kết quả trong terminal không đại diện cho cấu hình của project. Kiểm tra cả JDK dùng cho project, build tool và từng cấu hình chạy.
+An IDE can store its own configuration, so terminal output does not represent the project's configuration. Check the JDK used for the project, the build tool, and each run configuration.
 
 ### IntelliJ IDEA
 
-Kiểm tra các vị trí sau:
+Check the following locations:
 
-1. **Project Structure → Project**: xem Project SDK và mức ngôn ngữ.
-2. **Project Structure → Modules**: kiểm tra SDK của module nếu module có cấu hình riêng.
-3. **Settings → Build, Execution, Deployment → Build Tools → Gradle**: kiểm tra Gradle JVM khi project dùng Gradle.
-4. **Settings → Build Tools → Maven → Runner**: kiểm tra JRE dùng để chạy Maven.
-5. **Run/Debug Configurations**: kiểm tra JRE của cấu hình chạy ứng dụng hoặc test.
+1. **Project Structure → Project**: check the Project SDK and language level.
+2. **Project Structure → Modules**: check each module's SDK if a module has its own configuration.
+3. **Settings → Build, Execution, Deployment → Build Tools → Gradle**: check the Gradle JVM when the project uses Gradle.
+4. **Settings → Build Tools → Maven → Runner**: check the JRE used to run Maven.
+5. **Run/Debug Configurations**: check the JRE of the application or test run configuration.
 
-Project SDK, Gradle JVM và JRE trong run configuration có mục đích khác nhau. Không nên suy ra tất cả đều đồng bộ chỉ từ một trường Project SDK.
+Project SDK, Gradle JVM, and the JRE in a run configuration serve different purposes. Do not assume they are all synchronized solely from the Project SDK field.
 
 ### Visual Studio Code
 
-Với Java Extension Pack, kiểm tra cấu hình runtime trong Settings hoặc settings.json:
+With the Java Extension Pack, check the runtime configuration in Settings or `settings.json`:
 
-- java.jdt.ls.java.home chọn JDK chạy Java language server.
-- java.configuration.runtimes khai báo các JDK có thể dùng cho project và mức Java tương ứng.
+- `java.jdt.ls.java.home` selects the JDK running the Java language server.
+- `java.configuration.runtimes` declares the JDKs available for projects and their corresponding Java levels.
 
-JDK chạy language server không mặc nhiên là JVM dùng để chạy ứng dụng. Nếu project dùng Maven hoặc Gradle, tiếp tục kiểm tra wrapper và toolchain của build.
+The JDK running the language server is not automatically the JVM used to run the application. If the project uses Maven or Gradle, continue checking the wrapper and build toolchain as well.
 
 ### Eclipse
 
-Trong **Preferences → Java → Installed JREs**, khai báo JDK đã cài và chọn bản phù hợp. Kiểm tra thêm:
+In **Preferences → Java → Installed JREs**, register the installed JDKs and select the appropriate one. Also check:
 
-- **Java → Compiler**: mức tuân thủ của compiler.
-- **Java → Installed JREs → Execution Environments**: ánh xạ môi trường Java với JDK đã khai báo.
-- **Run Configurations → JRE**: runtime của ứng dụng hoặc test.
+- **Java → Compiler**: compiler compliance level.
+- **Java → Installed JREs → Execution Environments**: mapping of Java execution environments to registered JDKs.
+- **Run Configurations → JRE**: runtime for the application or tests.
 
-Sau khi thay đổi cấu hình, build lại project và chạy một cấu hình thực tế để xác nhận IDE đã dùng đúng JDK.
+After changing the configuration, rebuild the project and execute an actual run configuration to confirm the IDE is using the right JDK.
 
-## 5. Kiểm tra Maven
+## 5. Checking Maven
 
-Dùng Maven Wrapper của project để biết JVM đang chạy Maven:
+Use the project's Maven Wrapper to see which JVM is running Maven:
 
 ~~~sh
 ./mvnw -v
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\mvnw.cmd -v
 ~~~
 
-Kết quả hiển thị phiên bản Maven, phiên bản Java và Java home. Ưu tiên wrapper được lưu cùng project để các thành viên và CI dùng cùng phiên bản Maven. Lệnh mvn -v chỉ kiểm tra Maven cài toàn máy; kết quả có thể khác wrapper. Đảm bảo phiên bản Maven Wrapper và các plugin của project tương thích với JDK đã chọn.
+The output displays the Maven version, Java version, and Java home. Prefer the wrapper committed with the project so team members and CI use the same Maven version. Running `mvn -v` only checks the globally installed Maven; its result may differ from the wrapper. Ensure the Maven Wrapper version and project plugins are compatible with the chosen JDK.
 
-Đặt mức Java mục tiêu trong pom.xml bằng thuộc tính maven.compiler.release:
+Set the target Java level in `pom.xml` using the `maven.compiler.release` property:
 
 ~~~xml
 <properties>
@@ -183,35 +183,35 @@ Kết quả hiển thị phiên bản Maven, phiên bản Java và Java home. Ư
 </properties>
 ~~~
 
-Đảm bảo project dùng phiên bản maven-compiler-plugin hỗ trợ thuộc tính release. Khi cần chọn một JDK biên dịch khác JVM chạy Maven, cấu hình Maven Toolchains và toolchain tương ứng theo hướng dẫn của phiên bản plugin đang dùng. Khi đó, hãy phân biệt:
+Ensure the project uses a `maven-compiler-plugin` version that supports the `release` property. When you need to select a compilation JDK different from the JVM running Maven, configure Maven Toolchains and the corresponding toolchain according to the documentation for the plugin version in use. In that case, distinguish:
 
-- JVM của Maven: thể hiện trong kết quả mvnw -v.
-- JDK được compiler plugin chọn: phụ thuộc cấu hình toolchain.
-- JVM chạy test: thường theo môi trường Maven đang chạy, trừ khi cấu hình plugin hoặc toolchain chọn JVM khác.
+- Maven's JVM: shown in `mvnw -v` output.
+- JDK selected by the compiler plugin: depends on toolchain configuration.
+- Test JVM: usually follows the environment running Maven, unless plugin configuration or a toolchain selects another JVM.
 
-Nếu build thành công nhưng test chạy trên JDK không mong muốn, kiểm tra cấu hình Surefire/Failsafe, fork JVM và toolchain liên quan thay vì chỉ đổi JAVA_HOME.
+If the build succeeds but tests run on an unexpected JDK, inspect the Surefire/Failsafe configuration, JVM forking, and related toolchains instead of only changing `JAVA_HOME`.
 
-## 6. Kiểm tra Gradle
+## 6. Checking Gradle
 
-Dùng Gradle Wrapper của project:
+Use the project's Gradle Wrapper:
 
 ~~~sh
 ./gradlew --version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Kết quả cung cấp thông tin Gradle, Launcher JVM và Daemon JVM. Trong IDE, Gradle JVM có thể được chọn riêng. Nếu project dùng Java plugin và Gradle hỗ trợ toolchain, có thể xem các JDK được phát hiện bằng:
+The output provides Gradle, Launcher JVM, and Daemon JVM information. In an IDE, the Gradle JVM can be configured separately. If the project uses the Java plugin and Gradle supports toolchains, you can inspect detected JDKs with:
 
 ~~~sh
 ./gradlew javaToolchains
 ~~~
 
-Trong build.gradle.kts, cấu hình toolchain cho tác vụ Java và mức API/bytecode mục tiêu:
+In `build.gradle.kts`, configure the toolchain for Java tasks and the target API/bytecode level:
 
 ~~~kotlin
 java {
@@ -225,9 +225,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Toolchain chọn JDK cho compiler. options.release giới hạn API và phiên bản Java mục tiêu. Hai cấu hình này giải quyết hai việc liên quan nhưng không thay thế nhau. Gradle Daemon vẫn cần một JVM tương thích với phiên bản Gradle đang dùng; hãy kiểm tra ma trận tương thích Gradle–JDK và phiên bản plugin của project khi nâng cấp.
+The toolchain selects the JDK for the compiler. `options.release` restricts the API and target Java version. These two settings solve two related problems and do not replace each other. The Gradle Daemon still requires a JVM compatible with the Gradle version in use; check the Gradle–JDK compatibility matrix and the project's plugin versions when upgrading.
 
-Nếu muốn chỉ định rõ JVM cho test task, có thể cấu hình launcher:
+If you want to explicitly specify the JVM for test tasks, you can configure the launcher:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -237,11 +237,11 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Sau khi đổi cấu hình, chạy lại wrapper và kiểm tra log của tác vụ. Nếu Gradle chạy từ IDE, kiểm tra Gradle JVM trong IDE vì nó có thể khác terminal. Cũng cần phân biệt JVM của Gradle Daemon với JDK toolchain mà compiler hoặc test task sử dụng.
+After changing the configuration, re-run the wrapper and inspect the task logs. If Gradle runs from an IDE, check the Gradle JVM setting in the IDE because it can differ from the terminal. Also distinguish the Gradle Daemon JVM from the JDK toolchain used by the compiler or test tasks.
 
-## 7. Xác minh JVM thực thi test
+## 7. Verifying the JVM Executing Tests
 
-Một dự án có thể biên dịch bằng JDK 26 nhưng chạy test trên một JDK khác. Để xác định JVM thực tế, thêm tạm các dòng sau vào một test đang chạy:
+A project can compile with JDK 26 yet run tests on a different JDK. To identify the actual JVM, temporarily add the following lines to a running test:
 
 ~~~java
 System.out.println("test java.version = " + System.getProperty("java.version"));
@@ -250,37 +250,37 @@ System.out.println("test java.vendor = " + System.getProperty("java.vendor"));
 System.out.println("test feature = " + Runtime.version().feature());
 ~~~
 
-Chạy test bằng đúng cách thường dùng: từ terminal qua wrapper và từ IDE nếu nhóm phát triển sử dụng cả hai. Đối chiếu kết quả giữa hai lần chạy. Nếu hệ thống test đang thu stdout, bật hiển thị standard output tạm thời theo cấu hình của test runner hoặc dùng debugger để xem các giá trị.
+Run the test the same way it is normally executed: from the terminal via the wrapper and from the IDE if the team uses both. Compare the output between the two runs. If the test framework captures `stdout`, temporarily enable standard output display in the test runner configuration or use the debugger to inspect the values.
 
-Với Gradle, kiểm tra launcher của task Test. Với Maven, kiểm tra cấu hình Surefire/Failsafe, chế độ fork và toolchain nếu có. Khi test chạy trong CI, ghi nhận phiên bản Java và đường dẫn JDK ngay trong job để phát hiện khác biệt giữa máy cá nhân và môi trường CI.
+With Gradle, check the `Test` task's launcher. With Maven, check the Surefire/Failsafe configuration, fork mode, and toolchain if present. When tests run in CI, log the Java version and JDK path inside the job to catch differences between local machines and the CI environment.
 
-## 8. Chẩn đoán các trường hợp thường gặp
+## 8. Diagnosing Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| java --version và javac --version khác nhau | PATH trỏ tới nhiều JDK hoặc hai executable đến từ hai vị trí khác nhau | Kiểm tra where.exe/type -a, thứ tự PATH và JAVA_HOME |
-| Terminal đúng JDK nhưng IDE sai | IDE đang giữ Project SDK, module SDK hoặc run configuration cũ | Kiểm tra từng cấu hình JDK trong IDE rồi chạy lại |
-| mvnw -v khác java --version | Maven được khởi chạy bằng JDK khác với lệnh java trong terminal | Kiểm tra Java home trong kết quả Maven và cấu hình runner/toolchain |
-| gradlew --version khác java --version | Gradle Daemon hoặc Gradle JVM trong IDE dùng JDK khác | Kiểm tra Launcher JVM, Daemon JVM và org.gradle.java.home nếu được đặt |
-| Build biên dịch được nhưng ứng dụng báo UnsupportedClassVersionError | JVM chạy ứng dụng cũ hơn mức bytecode đã biên dịch | Kiểm tra JVM của run configuration, container hoặc máy triển khai |
-| Biên dịch thất bại vì API không tồn tại ở mức release | Mã đang gọi API mới hơn mức --release đã chọn | Kiểm tra API cần dùng và chọn mức release đúng với yêu cầu triển khai |
-| Test chạy khác kết quả giữa IDE và terminal | Hai cách chạy chọn JVM, biến môi trường hoặc tham số test khác nhau | In java.version/java.home ngay trong test và đối chiếu cấu hình |
-| Project Java 26 không nhận tính năng preview | Thiếu cờ preview hoặc dùng JDK không đúng bản phát hành | Kiểm tra JDK, compiler arguments và JVM arguments của test/run |
+| `java --version` and `javac --version` differ | `PATH` points to multiple JDKs or the two executables come from different locations | Check `where.exe`/`type -a`, `PATH` order, and `JAVA_HOME` |
+| Terminal uses the right JDK but IDE uses the wrong one | IDE still holds an old Project SDK, module SDK, or run configuration | Check each JDK setting in the IDE and re-run |
+| `mvnw -v` differs from `java --version` | Maven was launched with a different JDK than the `java` command in the terminal | Check Java home in Maven output and runner/toolchain settings |
+| `gradlew --version` differs from `java --version` | Gradle Daemon or IDE Gradle JVM uses a different JDK | Check Launcher JVM, Daemon JVM, and `org.gradle.java.home` if set |
+| Build compiles but application throws `UnsupportedClassVersionError` | Application JVM is older than the compiled bytecode level | Check the JVM of the run configuration, container, or deployment host |
+| Compilation fails because an API does not exist at the release level | Code calls an API newer than the selected `--release` level | Check the required API and choose a release level matching deployment requirements |
+| Tests produce different results between IDE and terminal | The two runners select different JVMs, environment variables, or test arguments | Print `java.version`/`java.home` inside the test and compare configurations |
+| Java 26 project does not recognize preview features | Missing preview flags or using a JDK of the wrong release | Check the JDK, compiler arguments, and test/run JVM arguments |
 
-Một quy trình chẩn đoán hiệu quả là đi theo thứ tự: xác định executable của terminal, xác định JVM của build tool, xác định JDK toolchain biên dịch, rồi xác định JVM chạy ứng dụng và test. Thay đổi từng cấu hình một và chạy lại phép kiểm tra tương ứng để biết chính xác tầng nào đã được sửa.
+An effective diagnostic sequence proceeds in order: identify the terminal executables, identify the build tool's JVM, identify the compilation JDK toolchain, and then identify the application and test runtime JVMs. Change one setting at a time and re-run the corresponding check to know exactly which layer was fixed.
 
-## 9. Checklist trước khi bắt đầu một project
+## 9. Pre-Project Checklist
 
-- [ ] Đã cài một bản JDK phù hợp với yêu cầu và chính sách hỗ trợ của project.
-- [ ] JAVA_HOME trỏ đến thư mục gốc JDK mong muốn.
-- [ ] java và javac trong terminal đến từ JDK dự kiến.
-- [ ] Đã kiểm tra java.home, java.version và java.vendor.
-- [ ] Project SDK, module SDK và run configuration trong IDE đã được kiểm tra.
-- [ ] Maven Wrapper hoặc Gradle Wrapper chạy được trên JDK đã chọn.
-- [ ] Build tool dùng đúng JDK cho compiler thông qua cấu hình toolchain khi cần.
-- [ ] Mức release khớp với Java mục tiêu của project.
-- [ ] JVM chạy test đã được xác minh độc lập.
-- [ ] Chỉ bật preview hoặc module incubator khi project thực sự cần và đã cấu hình đúng cho compile, run và test.
-- [ ] Máy cá nhân và CI dùng cấu hình JDK có thể tái lập; không phụ thuộc vào JDK mặc định tình cờ có trên máy.
+- [ ] A JDK matching the project's requirements and support policy is installed.
+- [ ] `JAVA_HOME` points to the desired JDK root directory.
+- [ ] `java` and `javac` in the terminal come from the expected JDK.
+- [ ] `java.home`, `java.version`, and `java.vendor` have been verified.
+- [ ] Project SDK, module SDK, and run configurations in the IDE have been verified.
+- [ ] Maven Wrapper or Gradle Wrapper runs on the selected JDK.
+- [ ] The build tool uses the right JDK for compilation via toolchain configuration when needed.
+- [ ] The release level matches the project's target Java version.
+- [ ] The JVM running tests has been verified independently.
+- [ ] Preview features or incubator modules are enabled only when the project actually needs them and are configured properly for compile, run, and test.
+- [ ] Local machines and CI use reproducible JDK configurations, without relying on whatever default JDK happens to be installed on the host.
 
-Khi hoàn tất các bước này, có thể xác định rõ JDK nào đang được dùng ở từng giai đoạn. Điều đó giúp tránh lỗi do lệch phiên bản giữa compiler và runtime, đồng thời tạo nền tảng ổn định trước khi thực hành các API và tính năng cụ thể của Java 26.
+Once these steps are complete, you can clearly identify which JDK is being used at every stage. This helps prevent version mismatch errors between compiler and runtime while establishing a stable foundation before practicing specific Java 26 APIs and features.

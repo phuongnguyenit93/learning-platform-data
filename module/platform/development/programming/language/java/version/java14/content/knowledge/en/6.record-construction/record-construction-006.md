@@ -1,46 +1,46 @@
-# Constructor bổ sung và ủy quyền tới canonical constructor trong Java record
+# Additional Constructors and Delegation to the Canonical Constructor in Java Records
 
-## 1. Mục tiêu và phiên bản Java
+## 1. Objectives and Java versions
 
-Một **record** khai báo tập hợp dữ liệu bằng *record components* và có một **canonical constructor** (constructor chuẩn) chịu trách nhiệm khởi tạo đúng các thành phần đó. Ta vẫn có thể khai báo **constructor bổ sung** (*additional/overloaded/non-canonical constructor*) để tạo đối tượng bằng ít tham số hơn, nhận đầu vào ở định dạng khác hoặc cung cấp giá trị mặc định. Quy tắc then chốt: **mọi constructor không phải canonical trong một record phải gọi một constructor khác của chính record bằng `this(...)`, trực tiếp hoặc qua một chuỗi ủy quyền dẫn tới canonical constructor.** Nó không được tự khởi tạo các trường component để bỏ qua canonical constructor.
+A **record** declares its data set through *record components* and has a **canonical constructor** responsible for initializing those exact components. You can still declare **additional constructors** (*additional/overloaded/non-canonical constructors*) to construct objects with fewer parameters, accept inputs in different formats, or provide default values. Key rule: **every non-canonical constructor in a record must call another constructor of the same record using `this(...)`, directly or through a delegation chain leading to the canonical constructor.** It must not initialize component fields directly to bypass the canonical constructor.
 
-**Bối cảnh Java 14:** record được giới thiệu ở dạng *preview* trong Java 14 (JEP 359), tiếp tục hoàn thiện và **trở thành tính năng chính thức từ Java 16** (JEP 395). Mọi ví dụ chính dưới đây dùng **cú pháp ổn định của Java 17+** và có thể chạy trên JDK hiện đại mà không cần `--enable-preview`. Bài cũng lưu ý quy tắc **Flexible Constructor Bodies** đã được chuẩn hóa trong **Java 25** (JEP 513), vì tài liệu hiện đại không nên khẳng định sai rằng `this(...)` luôn phải là lệnh đầu tiên trong *mọi* phiên bản Java.
+**Java 14 context:** records were introduced as a *preview* feature in Java 14 (JEP 359), further refined, and **became a standard feature in Java 16** (JEP 395). All main examples below use **stable Java 17+ syntax** and can run on modern JDKs without `--enable-preview`. This article also notes the **Flexible Constructor Bodies** rules standardized in **Java 25** (JEP 513), because modern documentation should not falsely claim that `this(...)` must always be the very first statement in *every* Java version.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt canonical constructor (ngầm định, khai báo đầy đủ, compact) với non-canonical constructor.
-- Thiết kế các overload gọi `this(...)` theo chuỗi, duy trì chung một nơi kiểm tra và chuẩn hóa dữ liệu.
-- Biết vị trí được phép xử lý tham số trước/sau `this(...)` theo phiên bản Java.
-- Tránh các lỗi biên dịch do tự gán component field, gọi `super(...)`, đệ quy constructor hoặc khai báo trùng canonical constructor.
-- Chọn giữa overloaded constructor và static factory method khi API có nhiều kiểu đầu vào.
+- Distinguish canonical constructors (implicit, normal explicit, compact) from non-canonical constructors.
+- Design overloads that chain `this(...)` calls, maintaining a single place for data validation and normalization.
+- Know where parameter processing is permitted before/after `this(...)` depending on the Java version.
+- Avoid compile-time errors from manually assigning component fields, calling `super(...)`, constructor cycles, or declaring duplicate canonical constructors.
+- Choose between an overloaded constructor and a static factory method when an API has multiple input shapes.
 
-## 2. Tại sao record luôn cần canonical constructor?
+## 2. Why does a record always need a canonical constructor?
 
-Xét khai báo ngắn nhất:
+Consider the shortest declaration:
 
 ```java
 record Coordinate(int x, int y) { }
 ```
 
-Hai component `x` và `y` xác định trạng thái mà record phải mang. Compiler cung cấp các thành phần cần thiết, trong đó có một canonical constructor tương ứng với **chữ ký `Coordinate(int x, int y)`** và các accessor `x()`, `y()`. Khi gọi `new Coordinate(3, 4)`, canonical constructor khởi tạo các component field `private final` theo thứ tự từ header.
+The two components `x` and `y` define the state the record must carry. The compiler supplies the necessary members, including a canonical constructor matching the **signature `Coordinate(int x, int y)`** and accessors `x()`, `y()`. When calling `new Coordinate(3, 4)`, the canonical constructor initializes the `private final` component fields in header order.
 
-Record có thể có **một canonical constructor**, do compiler tạo hoặc do lập trình viên tự khai báo. Nếu lập trình viên tự khai báo canonical constructor, compiler không tạo thêm một canonical constructor khác. Khi muốn kiểm tra input hoặc chuẩn hóa dữ liệu, hãy thực hiện trong canonical constructor để **mọi đường khởi tạo đều nhất quán**.
+A record can have **one canonical constructor**, generated by the compiler or declared by the programmer. If the programmer declares a canonical constructor explicitly, the compiler does not generate another one. When you want to validate inputs or normalize data, do it in the canonical constructor so **all construction paths stay consistent**.
 
-Có ba cách xuất hiện canonical constructor:
+There are three ways a canonical constructor appears:
 
-| Cách | Ví dụ ngắn | Ai khởi tạo component fields? |
+| Form | Short example | Who initializes component fields? |
 | --- | --- | --- |
-| **Ngầm định** | `record Point(int x, int y) {}` | Compiler |
-| **Compact canonical** | `Point { if (x < 0) throw ...; }` | Compiler tự gán sau khi thân compact constructor hoàn tất bình thường |
-| **Normal canonical khai báo đầy đủ** | `Point(int x, int y) { this.x = x; this.y = y; }` | Lập trình viên gán từng component field trong thân constructor |
+| **Implicit** | `record Point(int x, int y) {}` | Compiler |
+| **Compact canonical** | `Point { if (x < 0) throw ...; }` | Compiler auto-assigns after the compact constructor body completes normally |
+| **Normal explicit canonical** | `Point(int x, int y) { this.x = x; this.y = y; }` | Programmer assigns every component field in the constructor body |
 
-**Điểm phân biệt:** constructor có tên và danh sách tham số khớp các component (về kiểu và thứ tự, kèm tên tham số đúng theo quy tắc canonical) là canonical constructor, kể cả khi bạn không gọi nó bằng tên “canonical”. Một overload như `Point(int x)` hoặc `Point()` là **non-canonical constructor**; nó có quy tắc riêng về ủy quyền.
+**Distinguishing point:** a constructor whose name and parameter list match the components (in type and order, with exact parameter names per canonical rules) is the canonical constructor, even if you do not call it "canonical." An overload such as `Point(int x)` or `Point()` is a **non-canonical constructor**; it has specific delegation rules.
 
-Record không có *default no-arg constructor* tự động như lớp thường khi không khai báo constructor. Với record có hai component, muốn gọi `new Point()` thì **phải tự khai báo** overload không tham số và cung cấp giá trị cho cả hai component thông qua `this(...)`.
+A record does not automatically get a *default no-arg constructor* like an ordinary class when no constructor is declared. For a record with two components, if you want to call `new Point()`, you **must explicitly declare** a no-arg overload and provide values for both components via `this(...)`.
 
-## 3. Mô hình ủy quyền: mọi con đường phải đi qua canonical
+## 3. Delegation model: all paths must go through the canonical constructor
 
-Ví dụ:
+Example:
 
 ```java
 record Coordinate(int x, int y) {
@@ -54,7 +54,7 @@ record Coordinate(int x, int y) {
 }
 ```
 
-Ở đây canonical constructor `Coordinate(int x, int y)` do compiler sinh. Constructor `Coordinate(int x)` gọi trực tiếp canonical qua `this(x, 0)`. Constructor `Coordinate()` gọi overload một tham số trước, rồi overload đó mới dẫn đến canonical.
+Here, the canonical constructor `Coordinate(int x, int y)` is generated by the compiler. `Coordinate(int x)` calls the canonical constructor directly via `this(x, 0)`. `Coordinate()` calls the single-parameter overload first, which in turn leads to the canonical constructor.
 
 ```text
 new Coordinate(5, 7)
@@ -70,19 +70,19 @@ new Coordinate()
               └── this(x, 0) -> canonical Coordinate(int x, int y)
 ```
 
-**Vì sao Java bắt buộc như vậy?** Các component field của record là `final` và xác định trạng thái giá trị của đối tượng. Canonical constructor thiết lập điểm khởi tạo chung; nếu constructor bổ sung được tự gán trường, các overload có thể tạo ra trạng thái không tuân theo các quy tắc kiểm tra đầu vào. Delegation khiến mọi đối tượng đi qua canonical constructor.
+**Why does Java enforce this?** Record component fields are `final` and define the object's value state. The canonical constructor establishes the common initialization point; if additional constructors could assign fields directly, overloads could create states that violate input validation rules. Delegation forces every object through the canonical constructor.
 
-**Quy tắc áp dụng:**
+**Applicable rules:**
 
-1. Non-canonical constructor phải có một lời gọi *alternate constructor invocation* bằng `this(...)` trong thân. Đích của `this(...)` có thể là canonical hoặc một overload khác.
-2. Chuỗi `this(...)` **phải kết thúc ở canonical constructor**; các vòng gọi lẫn nhau vô hạn như A → B → A bị compiler từ chối.
-3. Non-canonical constructor không được gọi `super(...)` để thay cho `this(...)` và không được tự gán giá trị vào component fields.
-4. Constructor overload có thể làm việc với tham số của chính nó, hằng số và phương thức `static` để tính đối số; phải tôn trọng giới hạn truy cập đối tượng `this` chưa khởi tạo.
-5. Có thể khai báo các overload có mức truy cập khác nhau, nhưng overload muốn được gọi từ bên ngoài phải đủ quyền truy cập. Quy tắc quyền truy cập của **canonical constructor** vẫn cần phù hợp với mức truy cập của bản thân record.
+1. A non-canonical constructor must contain an *alternate constructor invocation* using `this(...)` in its body. The target of `this(...)` may be the canonical constructor or another overload.
+2. The `this(...)` chain **must terminate at the canonical constructor**; infinite mutual recursion such as A → B → A is rejected by the compiler.
+3. A non-canonical constructor cannot call `super(...)` instead of `this(...)` and cannot assign values to component fields directly.
+4. Overloaded constructors can work with their own parameters, constants, and `static` methods to compute arguments; they must respect restrictions on accessing an uninitialized `this` object.
+5. Overloads may declare different access levels, though an overload meant to be called externally must have sufficient visibility. Access-level rules for the **canonical constructor** must still match the access level of the record itself.
 
-## 4. Ví dụ hoàn chỉnh: constructor overload, chuỗi ủy quyền và kiểm tra dữ liệu
+## 4. Complete example: overloaded constructors, delegation chain, and validation
 
-**Tệp `RecordConstructorsDemo.java` — biên dịch/chạy được với Java 17+:**
+**File `RecordConstructorsDemo.java` — compiles/runs with Java 17+:**
 
 ```java
 import java.util.Objects;
@@ -90,7 +90,7 @@ import java.util.Objects;
 public class RecordConstructorsDemo {
     record Account(String name, int level) {
         // Compact canonical constructor:
-        // kiểm tra và chuẩn hóa đầu vào của MỌI cách khởi tạo.
+        // validates and normalizes input for EVERY construction path.
         Account {
             name = Objects.requireNonNull(name, "name").strip();
             if (name.isEmpty()) {
@@ -101,25 +101,25 @@ public class RecordConstructorsDemo {
             }
         }
 
-        // Constructor bổ sung: chỉ truyền tên, mặc định level = 1.
+        // Additional constructor: pass name only, default level = 1.
         Account(String name) {
             this(name, 1);
         }
 
-        // Constructor bổ sung: mặc định cả tên và level.
-        // Chuỗi gọi: Account() -> Account(String) -> canonical.
+        // Additional constructor: default both name and level.
+        // Call chain: Account() -> Account(String) -> canonical.
         Account() {
             this("Guest");
         }
 
-        // Constructor bổ sung: level ở dạng chuỗi.
+        // Additional constructor: level as a string.
         Account(String name, String levelText) {
             this(name, Integer.parseInt(levelText));
         }
     }
 
     record Range(int start, int end) {
-        // Một normal canonical constructor, không phải overload.
+        // A normal canonical constructor, not an overload.
         Range(int start, int end) {
             if (start > end) {
                 throw new IllegalArgumentException("start > end");
@@ -128,7 +128,7 @@ public class RecordConstructorsDemo {
             this.end = end;
         }
 
-        // Non-canonical: đưa giá trị mặc định vào canonical.
+        // Non-canonical: passes a default value to canonical.
         Range(int end) {
             this(0, end);
         }
@@ -159,14 +159,14 @@ public class RecordConstructorsDemo {
 }
 ```
 
-Lệnh chạy trong thư mục chứa tệp:
+Run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 RecordConstructorsDemo.java
 java RecordConstructorsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Account[name=Guest, level=1]
@@ -178,19 +178,19 @@ invalid=Name must not be blank
 range=start > end
 ```
 
-### 4.1. Theo dõi từng đường khởi tạo
+### 4.1. Tracing each construction path
 
-- `new Account()`: chạy overload không tham số → `this("Guest")` → overload `Account(String)` → `this("Guest", 1)` → **compact canonical**. Kết quả là `Account[name=Guest, level=1]`.
-- `new Account("  Mai  ")`: overload một tham số gọi trực tiếp compact canonical; `name.strip()` loại khoảng trắng ở hai đầu. Giá trị cuối là `Mai`.
-- `new Account("  Linh  ", "3")`: overload nhận chuỗi gọi `Integer.parseInt("3")` để tạo `int`, rồi chuyển sang canonical. Canonical tiếp tục chuẩn hóa tên và kiểm tra `level`.
-- `new Account("  ", 2)`: gọi thẳng canonical; sau `strip()` tên rỗng nên ném `IllegalArgumentException`. **Không có instance hợp lệ nào được trả ra.**
-- `new Range(9)`: gọi `Range(int end)` rồi `this(0, 9)`, tiến đến **normal canonical**. Ở đây hai phép gán `this.start = start` và `this.end = end` hợp lệ vì chúng nằm trong **normal canonical constructor**, khác với non-canonical hoặc compact canonical.
+- `new Account()`: runs no-arg overload → `this("Guest")` → `Account(String)` overload → `this("Guest", 1)` → **compact canonical**. Result is `Account[name=Guest, level=1]`.
+- `new Account("  Mai  ")`: single-parameter overload calls the compact canonical constructor directly; `name.strip()` removes leading/trailing whitespace. Final value is `Mai`.
+- `new Account("  Linh  ", "3")`: string-accepting overload calls `Integer.parseInt("3")` to produce an `int`, then forwards to canonical. Canonical continues normalizing the name and checking `level`.
+- `new Account("  ", 2)`: calls canonical directly; after `strip()`, the name is empty so `IllegalArgumentException` is thrown. **No valid instance is returned.**
+- `new Range(9)`: calls `Range(int end)` then `this(0, 9)`, reaching the **normal canonical**. Here the two assignments `this.start = start` and `this.end = end` are valid because they are inside a **normal canonical constructor**, unlike in a non-canonical or compact canonical constructor.
 
-**Điểm quan trọng:** `Integer.parseInt(...)` có thể ném `NumberFormatException` **trước** khi canonical bắt đầu chạy (do Java đánh giá tham số truyền vào `this(...)`). Ví dụ không bắt lỗi đó để giữ đường đi rõ ràng; trong ứng dụng thật, hãy quyết định thông điệp lỗi đầu vào nào muốn trả về, rồi xử lý tại ranh giới API. Dù overload nào thành công thì các invariant của `Account` vẫn đi qua canonical constructor.
+**Important point:** `Integer.parseInt(...)` can throw `NumberFormatException` **before** the canonical constructor starts running (because Java evaluates arguments passed to `this(...)`). The example does not catch that error to keep the path clear; in real applications, decide which input error messages to return and handle them at the API boundary. Whichever overload succeeds, `Account`'s invariants still go through the canonical constructor.
 
-### 4.2. Compact canonical constructor hoạt động như thế nào?
+### 4.2. How does a compact canonical constructor work?
 
-Dạng:
+The form:
 
 ```java
 record Account(String name, int level) {
@@ -203,21 +203,21 @@ record Account(String name, int level) {
 }
 ```
 
-được hiểu là canonical constructor với danh sách tham số **ngầm định** theo header. Tên `name` và `level` trong thân compact constructor trỏ đến các tham số đó; lập trình viên có thể **gán lại tham số** `name = ...` để chuẩn hóa. Nếu thân hoàn tất bình thường, compiler mới tự gán giá trị cuối cùng của các tham số vào các component field. Không viết `this.name = name;` trong compact constructor: đây là lỗi biên dịch.
+is interpreted as a canonical constructor with an **implicit** parameter list matching the header. Inside the compact constructor body, `name` and `level` refer to those parameters; the programmer can **reassign parameter** `name = ...` to normalize it. When the body completes normally, the compiler automatically assigns the final parameter values to the component fields. Do not write `this.name = name;` in a compact constructor: that is a compile-time error.
 
-Không được khai báo cả **compact canonical** và **normal canonical** có cùng chữ ký trong một record. Hãy chọn một trong hai cách theo mức độ rõ ràng cần thiết.
+You must not declare both a **compact canonical** and a **normal canonical** constructor with the same signature in a record. Choose one of the two according to the clarity needed.
 
-### 4.3. Normal canonical constructor có khác gì?
+### 4.3. How is a normal canonical constructor different?
 
-Trong `Range(int start, int end)`, chúng ta chủ động kiểm tra invariant rồi **gán đầy đủ component fields**. Khi khai báo normal canonical, các tham số phải tương ứng với component về tên, kiểu và thứ tự; constructor này không được gọi `this(...)` hoặc `super(...)` để chuyển trách nhiệm khởi tạo sang constructor khác. Compact canonical thường ngắn hơn cho validation/normalization; normal canonical hữu ích khi cần điều khiển việc gán field rõ ràng.
+In `Range(int start, int end)`, we explicitly validate invariants and then **assign all component fields**. When declaring a normal canonical constructor, parameters must match the components in name, type, and order; this constructor cannot call `this(...)` or `super(...)` to delegate initialization to another constructor. Compact canonical is usually shorter for validation/normalization; normal canonical is useful when you need explicit control over field assignments.
 
-Một normal canonical constructor cũng không được có `throws` clause trong chữ ký; các lỗi validation thường được biểu diễn bằng unchecked exceptions như `IllegalArgumentException`. Overload không-canonical tuân theo quy tắc constructor thường và có thể khai báo `throws` nếu phù hợp, nhưng vẫn phải ủy quyền đúng luật.
+A normal canonical constructor also cannot have a `throws` clause in its signature; validation failures are usually expressed via unchecked exceptions such as `IllegalArgumentException`. Non-canonical overloads follow ordinary constructor rules and may declare `throws` if appropriate, while still delegating per the rules.
 
-## 5. Java 17–24 và Java 25+: vị trí của `this(...)`
+## 5. Java 17–24 vs. Java 25+: position of `this(...)`
 
-Nội dung dễ bị học sai khi đọc tài liệu cũ là câu “`this(...)` **luôn** phải đứng đầu constructor”.
+A common misconception from older documentation is the statement "`this(...)` must **always** be the first statement in a constructor."
 
-**Với Java 17–24 không bật preview**, khi viết non-canonical record constructor theo cú pháp chính thức, `this(...)` phải là lệnh đầu tiên trong thân constructor:
+**In Java 17–24 without preview enabled**, when writing a non-canonical record constructor with standard syntax, `this(...)` must be the first statement in the constructor body:
 
 ```java
 record TimeRange(int start, int end) {
@@ -228,12 +228,12 @@ record TimeRange(int start, int end) {
     }
 
     TimeRange(int end) {
-        this(0, end); // Cách viết tương thích Java 17+.
+        this(0, end); // Portable syntax compatible with Java 17+.
     }
 }
 ```
 
-Nếu cần xử lý giá trị trước khi truyền cho canonical ở những JDK này, hãy dùng phép tính ngay trong tham số `this(...)` hoặc phương thức hỗ trợ `static`:
+If you need to process values before passing them to the canonical constructor on those JDKs, compute them directly inside the arguments of `this(...)` or in a `static` helper method:
 
 ```java
 record Timeout(long milliseconds) {
@@ -249,9 +249,9 @@ record Timeout(long milliseconds) {
 }
 ```
 
-Ví dụ `Timeout` là **đoạn mã có thể đặt ở cấp tệp hoặc lồng trong lớp**; `new Timeout("3").milliseconds()` trả `3000L`. `Math.multiplyExact` phát hiện tràn số; `Long.parseLong` có thể ném ngoại lệ khi đầu vào sai định dạng. Canonical vẫn kiểm tra điều kiện không âm.
+The `Timeout` example is a **snippet that can be placed at file level or nested inside a class**; `new Timeout("3").milliseconds()` returns `3000L`. `Math.multiplyExact` detects overflow; `Long.parseLong` can throw on malformed input. The canonical constructor still checks the non-negative condition.
 
-**Từ Java 25, JEP 513 — Flexible Constructor Bodies — là tính năng chính thức.** Non-canonical constructor của record vẫn **bắt buộc có** `this(...)`, nhưng có thể chứa một số lệnh chuẩn bị tham số (*prologue*) **trước `this(...)`**, miễn tuân theo quy tắc *early construction context*. Ví dụ **chỉ dành cho JDK 25+**:
+**Starting in Java 25, JEP 513 — Flexible Constructor Bodies — is a standard feature.** A non-canonical record constructor **must still contain** `this(...)`, but may include parameter-preparation statements (*prologue*) **before `this(...)`**, provided they obey *early construction context* rules. Example **for JDK 25+ only**:
 
 ```java
 record Window(int start, int end) {
@@ -268,20 +268,20 @@ record Window(int start, int end) {
         }
         int start = Integer.parseInt(parts[0].trim());
         int end = Integer.parseInt(parts[1].trim());
-        this(start, end); // Java 25+: được phép có prologue phía trước.
+        this(start, end); // Java 25+: prologue statements are allowed beforehand.
     }
 }
 ```
 
-Đây là ví dụ tính năng ngôn ngữ **Java 25+**, không phải chương trình độc lập có phương thức `main`. Dùng `new Window("2,5")` với JDK 25+ cho ra `Window[start=2, end=5]`. Trên JDK 17–24 ở chế độ chuẩn, **không dùng nguyên cú pháp prologue này**; ví dụ `TimeRange` và `Timeout` phía trên mới là cách viết portable. Không dùng `--enable-preview` để duy trì mã nguồn cũ khi dự án đã có JDK hỗ trợ tính năng chính thức.
+This is a **Java 25+** language feature example, not a standalone program with a `main` method. Running `new Window("2,5")` on JDK 25+ produces `Window[start=2, end=5]`. On JDK 17–24 in standard mode, **do not use this prologue syntax directly**; the `TimeRange` and `Timeout` examples above are the portable form. Do not use `--enable-preview` to retain old preview code once a project already has a JDK supporting the standard feature.
 
-Trong prologue Java 25+, không được truy cập instance đang xây dựng bằng `this`, tham chiếu trường/phương thức instance của nó hoặc dùng `super` tùy ý. Chỉ sử dụng tham số, biến cục bộ, hằng và phép tính hoặc phương thức `static` hợp lệ cho giai đoạn sớm. **Sự nới lỏng vị trí câu lệnh không hề nới lỏng nghĩa vụ ủy quyền tới canonical constructor.**
+In a Java 25+ prologue, you cannot access the instance under construction via `this`, reference its instance fields/methods, or use `super` arbitrarily. Only parameters, local variables, constants, and computations or `static` methods valid in the early phase may be used. **Relaxing statement placement does not relax the obligation to delegate to the canonical constructor.**
 
-## 6. Kiểm tra và chuẩn hóa dữ liệu ở đâu là hợp lý?
+## 6. Where should data validation and normalization live?
 
-Đặt các **invariant của record** tại canonical constructor. Các overload có thể hỗ trợ chuyển đổi biểu diễn và cung cấp default, nhưng cần bảo đảm mọi cách xây dựng đều tuân theo cùng một quy tắc.
+Place **record invariants** in the canonical constructor. Overloads may support format conversions and supply defaults, while ensuring every construction path obeys the same rules.
 
-**Mẫu nên dùng:**
+**Recommended pattern:**
 
 ```java
 record Profile(String displayName, int roleLevel) {
@@ -303,27 +303,27 @@ record Profile(String displayName, int roleLevel) {
 }
 ```
 
-*Đây là khai báo record độc lập về cú pháp; bạn có thể đặt nó trong `Profile.java` với quyền truy cập package-private, hoặc lồng trong lớp.* Dù gọi `new Profile("Alice")` hay `new Profile("Alice", 4)`, cả hai đều kiểm tra tên và `roleLevel` ở cùng chỗ.
+*This is a syntactically standalone record declaration; you can place it in `Profile.java` with package-private access, or nest it inside a class.* Whether calling `new Profile("Alice")` or `new Profile("Alice", 4)`, both validate the name and `roleLevel` in the same place.
 
-**Mẫu dễ gây lỗi:** chỉ kiểm tra trong overload một tham số, còn canonical không kiểm tra; khi code khác gọi trực tiếp canonical với tham số lỗi, invariant sẽ bị vi phạm. Cũng không nên để một overload tự làm sạch tên còn overload kia bỏ qua, khiến hai cách khởi tạo có kết quả khác nhau cho cùng dữ liệu.
+**Error-prone pattern:** validating only inside the single-parameter overload while leaving the canonical constructor unvalidated; when other code calls the canonical constructor directly with invalid arguments, invariants are violated. Likewise, do not have one overload strip names while another skips normalization, causing two construction paths to yield different results for the same input.
 
-Phân công trách nhiệm gợi ý:
+Suggested division of responsibilities:
 
-| Nơi đặt logic | Việc nên làm |
+| Where to put logic | What it should do |
 | --- | --- |
-| Non-canonical constructor | Cấp giá trị mặc định; chuyển đổi input như `String` → `int`; gọi `this(...)` |
-| Canonical constructor (compact hoặc normal) | Kiểm tra invariant bắt buộc; chuẩn hóa component; bảo đảm đối tượng hợp lệ |
-| Static helper | Parse phức tạp, tính giá trị cần cho `this(...)` trên JDK 17–24 |
-| Static factory | Đặt tên rõ cho lựa chọn xây dựng phức tạp, khi số overload dễ gây mơ hồ |
-| Service hoặc validator bên ngoài | Kiểm tra quy tắc nghiệp vụ phụ thuộc I/O, database hoặc trạng thái môi trường; hạn chế đẩy side effects vào record |
+| Non-canonical constructor | Supply defaults; convert inputs such as `String` → `int`; call `this(...)` |
+| Canonical constructor (compact or normal) | Enforce mandatory invariants; normalize components; guarantee a valid object |
+| Static helper | Complex parsing, computing values needed for `this(...)` on JDK 17–24 |
+| Static factory | Provide clear names for complex construction options when overloads would be ambiguous |
+| External service or validator | Check business rules depending on I/O, databases, or environment state; avoid pushing side effects into records |
 
-Nếu constructor phụ thuộc mạng/database hoặc có nhiều tác dụng phụ, việc tạo đối tượng sẽ khó dự đoán và khó kiểm thử. Một record thường thích hợp nhất cho dữ liệu đã có đủ thông tin để kiểm tra invariant ngay trong bộ nhớ.
+If a constructor depends on network/database calls or has heavy side effects, object construction becomes hard to predict and test. A record is generally best suited for data that has enough information to validate invariants in memory.
 
-## 7. Record bất biến nông: overload và canonical có thể phòng vệ dữ liệu mutable
+## 7. Shallowly immutable records: overloads and canonical constructors can guard mutable data
 
-Component field trong record là `final`, nhưng nếu nó chứa tham chiếu `List` hoặc array thì đối tượng được tham chiếu vẫn có thể thay đổi. Mọi overload nên dẫn tới canonical constructor có phép sao chép phòng vệ khi cần.
+Component fields in a record are `final`, but if one holds a `List` or array reference, the referenced object can still be mutated. Every overload should route through a canonical constructor that performs defensive copying when needed.
 
-**Tệp `LabelsDemo.java` — Java 17+:**
+**File `LabelsDemo.java` — Java 17+:**
 
 ```java
 import java.util.ArrayList;
@@ -363,7 +363,7 @@ javac LabelsDemo.java
 java LabelsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 [A]
@@ -371,14 +371,14 @@ java LabelsDemo
 cannot modify labels
 ```
 
-Nhánh `new Labels(source)` đi thẳng vào canonical constructor. Nhánh `new Labels("X")` gọi `this(List.of("X"))` trước khi vào canonical. Cả hai đều được xử lý bằng `List.copyOf(values)`, do đó thay đổi list nguồn bên ngoài không làm thay đổi list bên trong record. Lưu ý `List.copyOf` tạo snapshot bất biến của **cấu trúc list**, không tự biến mọi phần tử kiểu tham chiếu bên trong thành bất biến sâu.
+The `new Labels(source)` branch goes straight into the canonical constructor. The `new Labels("X")` branch calls `this(List.of("X"))` before entering the canonical constructor. Both are processed with `List.copyOf(values)`, so mutating the external source list does not alter the list inside the record. Note that `List.copyOf` creates an immutable snapshot of the **list structure**, not turning every inner reference-typed element deeply immutable.
 
-## 8. Những lỗi biên dịch điển hình
+## 8. Typical compile-time errors
 
-### 8.1. Constructor bổ sung tự gán component fields, không gọi `this(...)`
+### 8.1. Additional constructor assigns component fields directly without calling `this(...)`
 
 ```java
-// SAI — ví dụ cố ý không biên dịch.
+// WRONG — example intentionally does not compile.
 record InvalidRecord(int x, int y) {
     InvalidRecord(int x) {
         this.x = x;
@@ -387,7 +387,7 @@ record InvalidRecord(int x, int y) {
 }
 ```
 
-`InvalidRecord(int x)` không có chữ ký canonical và không gọi một constructor khác bằng `this(...)`. Lỗi cốt lõi: **non-canonical constructor thiếu alternate constructor invocation**. Việc hai trường đều được gán không làm mất lỗi. Dạng đúng:
+`InvalidRecord(int x)` does not have the canonical signature and does not call another constructor with `this(...)`. Core error: **non-canonical constructor is missing an alternate constructor invocation**. Assigning both fields does not remove the error. Valid form:
 
 ```java
 record ValidRecord(int x, int y) {
@@ -397,10 +397,10 @@ record ValidRecord(int x, int y) {
 }
 ```
 
-### 8.2. Đệ quy vòng constructor
+### 8.2. Circular constructor recursion
 
 ```java
-// SAI — vòng ủy quyền.
+// WRONG — delegation cycle.
 record Cycle(int n) {
     Cycle() {
         this("default");
@@ -412,12 +412,12 @@ record Cycle(int n) {
 }
 ```
 
-Hai constructor bổ sung gọi qua lại, không có đường đi tới canonical `Cycle(int n)`. Compiler phát hiện và từ chối lời gọi constructor đệ quy trực tiếp hoặc gián tiếp. Hãy thay một mắt xích bằng `this(0)` hoặc giá trị `int` phù hợp để tới canonical.
+Two additional constructors call each other with no path to the canonical `Cycle(int n)`. The compiler detects and rejects direct or indirect recursive constructor invocations. Replace one link with `this(0)` or an appropriate `int` value to reach the canonical constructor.
 
-### 8.3. Canonical constructor lại gọi `this(...)`
+### 8.3. Canonical constructor calling `this(...)`
 
 ```java
-// SAI — đây là canonical vì chữ ký khớp header.
+// WRONG — this is canonical because the signature matches the header.
 record BadCanonical(int x) {
     BadCanonical(int x) {
         this(x + 1);
@@ -425,12 +425,12 @@ record BadCanonical(int x) {
 }
 ```
 
-Canonical constructor không được có lời gọi explicit constructor invocation. Hãy thực hiện kiểm tra/chuyển đổi tham số rồi gán field trực tiếp trong **normal canonical**, hoặc dùng **compact canonical** để compiler gán field.
+A canonical constructor must not contain an explicit constructor invocation. Validate/transform parameters and assign fields directly in a **normal canonical**, or use a **compact canonical** so the compiler assigns fields.
 
-### 8.4. Gán component field trong compact constructor
+### 8.4. Assigning a component field in a compact constructor
 
 ```java
-// SAI — trong compact canonical không được gán field.
+// WRONG — fields cannot be assigned in compact canonical.
 record WrongCompact(String name) {
     WrongCompact {
         this.name = name.trim();
@@ -438,15 +438,15 @@ record WrongCompact(String name) {
 }
 ```
 
-Sửa thành `name = name.trim();` để thay đổi **tham số ngầm định**; compiler gán giá trị tham số cuối cùng vào field sau khi compact constructor kết thúc bình thường.
+Fix to `name = name.trim();` to update the **implicit parameter**; the compiler assigns the final parameter value to the field after the compact constructor completes normally.
 
-### 8.5. Cố thay `this(...)` bằng `super(...)`
+### 8.5. Trying to replace `this(...)` with `super(...)`
 
-Record kế thừa `java.lang.Record` một cách ngầm định; record không được mở rộng một lớp cha tùy ý. Non-canonical record constructor **không được** gọi `super(...)` thay cho `this(...)`. Chỉ `this(...)` bảo đảm đường đi dẫn tới canonical và khởi tạo component fields đúng quy tắc.
+Records implicitly extend `java.lang.Record`; a record cannot extend an arbitrary superclass. A non-canonical record constructor **must not** call `super(...)` instead of `this(...)`. Only `this(...)` guarantees a path leading to the canonical constructor and proper initialization of component fields.
 
-### 8.6. Nhầm “không tham số” với “mặc định tự sinh”
+### 8.6. Confusing "no-arg" with "auto-generated default"
 
-`record Connection(String host, int port) {}` chỉ có canonical với hai tham số. Lệnh `new Connection()` lỗi vì không có overload không tham số. Muốn hỗ trợ, phải khai báo rõ:
+`record Connection(String host, int port) {}` has only the canonical constructor with two parameters. `new Connection()` fails because there is no no-arg overload. To support it, declare it explicitly:
 
 ```java
 record Connection(String host, int port) {
@@ -456,19 +456,19 @@ record Connection(String host, int port) {
 }
 ```
 
-### 8.7. Khai báo đồng thời hai canonical constructor
+### 8.7. Declaring two canonical constructors simultaneously
 
-Nếu record đã có `record R(int value) { R { ... } }`, bạn không thể khai báo thêm `R(int value) { ... }`, vì cả compact và normal đều là canonical cho cùng header. Chỉ giữ **một** cách hiện thực canonical.
+If a record already has `record R(int value) { R { ... } }`, you cannot also declare `R(int value) { ... }`, because both compact and normal represent the canonical constructor for the same header. Keep only **one** canonical implementation.
 
-### 8.8. Overload mơ hồ hoặc truyền sai kiểu
+### 8.8. Ambiguous overloads or passing wrong types
 
-Java chọn constructor overload dựa trên **chữ ký tham số**, không dựa vào tên biến, lời ghi chú hay kiểu giá trị trả về (constructor không có kiểu trả về). Ví dụ khi một record có đồng thời `R(String)` và `R(java.nio.file.Path)`, lời gọi `new R(null)` có thể mơ hồ. Hãy truyền đối số có kiểu rõ, dùng factory có tên hoặc thiết kế API để tránh overload khó hiểu.
+Java selects a constructor overload based on **parameter signatures**, not variable names, comments, or return types (constructors have no return type). For example, if a record has both `R(String)` and `R(java.nio.file.Path)`, calling `new R(null)` can be ambiguous. Pass typed arguments explicitly, use named factories, or design the API to avoid confusing overloads.
 
-## 9. Khi nào nên dùng static factory thay cho overload?
+## 9. When to use a static factory instead of an overload?
 
-Constructor overload rất hợp lý cho **giá trị mặc định đơn giản** và đầu vào được phân biệt tự nhiên bằng kiểu hoặc số tham số. Khi có nhiều cách tạo giá trị với cùng chữ ký, hoặc quá nhiều bước parse phức tạp, static factory thể hiện ý nghĩa rõ hơn.
+Overloaded constructors make great sense for **simple defaults** and inputs naturally distinguished by parameter type or count. When multiple construction semantics share the same signature, or when complex parsing steps are involved, a static factory expresses intent more clearly.
 
-Ví dụ khác biệt về đơn vị đo:
+Example differing by unit of measurement:
 
 ```java
 record DurationValue(long millis) {
@@ -488,39 +488,39 @@ record DurationValue(long millis) {
 }
 ```
 
-Cả hai factory trả về object thông qua canonical constructor `DurationValue(long millis)`, không lặp lại logic kiểm tra giá trị âm. Ta không thể tạo hai overload `DurationValue(long seconds)` và `DurationValue(long millis)` chỉ nhờ đổi tên tham số, vì chúng có cùng chữ ký. Tên `fromSeconds` / `fromMillis` làm API dễ hiểu hơn nhiều.
+Both factories return an object through the canonical constructor `DurationValue(long millis)`, without duplicating negative-value validation. You cannot create two overloads `DurationValue(long seconds)` and `DurationValue(long millis)` just by renaming the parameter, because they have identical signatures. Names `fromSeconds` / `fromMillis` make the API much clearer.
 
-Dù dùng overload hay factory, mọi invariant quan trọng vẫn nên được kiểm tra trong canonical constructor (hoặc hàm hỗ trợ được canonical gọi) để tránh lối xây dựng không được kiểm soát.
+Whether using overloads or factories, every important invariant should still be enforced in the canonical constructor (or a helper called by it) to avoid unchecked construction paths.
 
-## 10. Quy tắc về quyền truy cập và khả năng bảo trì
+## 10. Access-level rules and maintainability
 
-- Với `public record` ở cấp top-level, canonical constructor khai báo rõ phải có quyền truy cập `public`, không thể giảm xuống package-private hoặc private. Khi record là package-private, constructor cần tuân theo quy tắc truy cập tương ứng; các ví dụ record lồng trong `public class` dùng quyền truy cập phù hợp cho phạm vi bài.
-- Constructor bổ sung có thể là `private` khi chỉ dùng nội bộ hoặc `public` khi là API bên ngoài. Nhưng một overload public không “chữa” được một canonical constructor vi phạm quy tắc quyền truy cập.
-- Nếu một record thay đổi **thứ tự, kiểu hoặc số lượng component**, chữ ký canonical constructor sẽ thay đổi. Xem lại tất cả các `this(...)` và người gọi bên ngoài; đây có thể là thay đổi không tương thích source/binary của API công khai.
-- Đặt default hợp lý theo ngữ nghĩa nghiệp vụ; đừng chọn `null`, `0` hoặc chuỗi rỗng một cách tùy ý rồi khiến canonical phải chấp nhận đối tượng không hợp lệ.
-- Đặt normalization chung ở canonical; tránh mỗi overload làm cùng việc theo cách khác nhau. Nếu phải parse đầu vào nhiều lần hoặc overload khó đọc, cân nhắc factory rõ tên.
-- Constructor là phần tạo trạng thái; record thích hợp với data carrier gọn. Không cố biến nó thành entity có trạng thái thay đổi hoặc vòng đời phức tạp bằng nhiều constructor và side effect.
+- For a top-level `public record`, an explicitly declared canonical constructor must have `public` access; it cannot be narrowed to package-private or private. When a record is package-private, the constructor must follow the corresponding access rules; record examples nested in a `public class` use access levels appropriate for the lesson's scope.
+- Additional constructors can be `private` for internal use or `public` as part of an external API. However, a public overload cannot "fix" a canonical constructor that violates access rules.
+- If a record changes **component order, types, or count**, the canonical constructor signature changes. Review all `this(...)` calls and external callers; this can be a source/binary-incompatible change to a public API.
+- Choose sensible defaults aligned with business semantics; do not pick arbitrary `null`, `0`, or empty strings and then force the canonical constructor to accept invalid objects.
+- Put shared normalization in the canonical constructor; avoid having each overload perform the same task differently. If input must be parsed repeatedly or overloads become hard to read, consider clearly named factories.
+- Constructors are for creating state; records fit concise data carriers. Do not try to turn them into mutable-state entities or complex lifecycles via lots of constructors and side effects.
 
-## 11. Bài tập tự thực hành
+## 11. Self-practice exercises
 
-1. Tạo `record Rectangle(int width, int height)`, compact canonical kiểm tra hai giá trị lớn hơn 0; thêm overload `Rectangle(int side)` gọi `this(side, side)`. Giải thích vì sao cả rectangle thường và hình vuông đều qua cùng validation.
-2. Thêm overload không tham số `Rectangle()` với default `1 x 1` và vẽ chuỗi `this(...)` từ overload tới canonical.
-3. Thêm overload `Rectangle(String width, String height)` chuyển chuỗi bằng `Integer.parseInt`. Thử một chuỗi không hợp lệ rồi chỉ rõ ngoại lệ xảy ra khi đánh giá đối số hay trong canonical.
-4. Viết một record có **normal canonical** thay vì compact canonical, thực hiện kiểm tra rồi gán đầy đủ component fields. Xác định vì sao không được thêm compact canonical cùng lúc.
-5. Cố viết constructor bổ sung gán `this.width` và `this.height` trực tiếp; biên dịch để quan sát lỗi thiếu `this(...)`, sau đó sửa đúng.
-6. Viết hai overload gọi nhau tuần hoàn; quan sát compiler từ chối rồi thiết kế một nhánh kết thúc tại canonical.
-7. Dùng `record Names(List<String> names)` có canonical `List.copyOf(names)` và overload nhận một tên; kiểm tra khả năng sửa list nguồn sau khi tạo record.
-8. **Nâng cao Java 25+:** viết overload nhận `"2,5"`, tách chuỗi trong prologue trước `this(start, end)`. Nêu giới hạn *early construction context*. Với Java 17–24, chuyển việc parse vào static helper hoặc static factory để cùng code chạy không cần preview.
+1. Create `record Rectangle(int width, int height)` whose compact canonical constructor checks that both values are greater than 0; add an overload `Rectangle(int side)` calling `this(side, side)`. Explain why both general rectangles and squares pass through the same validation.
+2. Add a no-arg overload `Rectangle()` with default `1 x 1` and trace the `this(...)` chain from the overload to the canonical constructor.
+3. Add an overload `Rectangle(String width, String height)` converting strings with `Integer.parseInt`. Test an invalid string and identify whether the exception occurs during argument evaluation or inside the canonical constructor.
+4. Write a record with a **normal canonical** constructor instead of a compact canonical constructor, validate inputs, and assign all component fields. Explain why you cannot add a compact canonical constructor at the same time.
+5. Try writing an additional constructor that assigns `this.width` and `this.height` directly; compile to observe the missing `this(...)` error, then fix it properly.
+6. Write two overloads that call each other cyclically; observe the compiler rejection, then redesign one branch to terminate at the canonical constructor.
+7. Use `record Names(List<String> names)` with canonical `List.copyOf(names)` and an overload accepting a single name; test mutating the source list after creating the record.
+8. **Advanced Java 25+:** write an overload accepting `"2,5"`, splitting the string in a prologue before `this(start, end)`. State the *early construction context* restrictions. For Java 17–24, move the parsing into a static helper or static factory so the same code runs without preview.
 
-**Đáp án định hướng:** (1–2) mọi đường tạo dẫn tới canonical; (3) `parseInt` được đánh giá trước khi constructor đích chạy, nên lỗi format có thể phát sinh trước validation canonical; (4) chỉ một canonical; (5) non-canonical không được tự khởi tạo field; (6) không được có chuỗi đệ quy không tới canonical; (7) `List.copyOf` bảo vệ cấu trúc list khỏi sửa đổi; (8) quy tắc Java 25 nới vị trí `this(...)` nhưng không bỏ nghĩa vụ ủy quyền.
+**Guidance answers:** (1–2) all creation paths lead to canonical; (3) `parseInt` is evaluated before the target constructor runs, so format errors can occur before canonical validation; (4) only one canonical; (5) non-canonical cannot initialize fields directly; (6) no recursive chains failing to reach canonical; (7) `List.copyOf` protects the list structure from mutation; (8) Java 25 rules relax `this(...)` placement without removing the delegation requirement.
 
-## 12. Tài liệu chính thức đối chiếu
+## 12. Authoritative reference sources
 
-- **Java Language Specification (Java SE 25), `8.10.4 — Record Constructor Declarations**: phân loại canonical và non-canonical; ràng buộc `this(...)` và component fields: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4
-- **Java Language Specification, `8.8.7.1 — Explicit Constructor Invocations**: quy tắc alternate constructor invocation, giới hạn early construction và đệ quy: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7.1
-- **Oracle Java 17 — Record Classes**: ví dụ normal và compact canonical constructors, quy tắc component fields: https://docs.oracle.com/en/java/javase/17/language/records.html
-- **Oracle Java 25 — Flexible Constructor Bodies**, có mục riêng về record constructors với lệnh trước `this(...)`: https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html
-- **OpenJDK JEP 395 — Records** (chính thức từ Java 16): https://openjdk.org/jeps/395
-- **OpenJDK JEP 513 — Flexible Constructor Bodies** (chính thức từ Java 25): https://openjdk.org/jeps/513
+- **Java Language Specification (Java SE 25), `8.10.4 — Record Constructor Declarations**: classification of canonical vs. non-canonical; `this(...)` and component field constraints: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4
+- **Java Language Specification, `8.8.7.1 — Explicit Constructor Invocations**: alternate constructor invocation rules, early construction restrictions, and recursion: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.7.1
+- **Oracle Java 17 — Record Classes**: examples of normal and compact canonical constructors, component field rules: https://docs.oracle.com/en/java/javase/17/language/records.html
+- **Oracle Java 25 — Flexible Constructor Bodies**, with a dedicated section on record constructors with statements before `this(...)`: https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html
+- **OpenJDK JEP 395 — Records** (standard since Java 16): https://openjdk.org/jeps/395
+- **OpenJDK JEP 513 — Flexible Constructor Bodies** (standard since Java 25): https://openjdk.org/jeps/513
 
-**Ghi nhớ:** *Constructor bổ sung cung cấp đường vào thuận tiện; canonical constructor quyết định trạng thái hợp lệ cuối cùng của record.* Mọi overload phải ủy quyền qua `this(...)` tới canonical, dù trực tiếp hay qua một overload khác. Với Java 25+, lệnh chuẩn bị có thể đứng trước `this(...)` theo quy tắc mới, nhưng nguyên tắc ủy quyền vẫn giữ nguyên.
+**Takeaway:** *Additional constructors provide convenient entry points; the canonical constructor determines the record's final valid state.* Every overload must delegate via `this(...)` to the canonical constructor, either directly or through another overload. In Java 25+, preparatory statements may precede `this(...)` under the new rules, yet the delegation obligation remains unchanged.

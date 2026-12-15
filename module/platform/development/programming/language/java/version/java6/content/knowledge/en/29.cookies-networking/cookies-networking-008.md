@@ -1,28 +1,28 @@
-# MTU, địa chỉ phần cứng và trạng thái giao diện mạng trong Java
+# MTU, Hardware Address, and Network Interface Status in Java
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi debug một ứng dụng Java không gửi được gói tin, không tham gia được multicast, hoặc gặp lỗi trên VPN/Wi-Fi/Ethernet, bước đầu tiên thường là tìm hiểu **giao diện mạng (network interface)** mà hệ điều hành cung cấp. Java có API chuẩn **`java.net.NetworkInterface`** để khám phá các giao diện mạng cục bộ, kiểm tra trạng thái, MTU, phần cứng và địa chỉ IP được gán.
+When debugging a Java application that fails to send packets, cannot join multicast, or encounters issues on VPN/Wi-Fi/Ethernet, the first step is often inspecting the **network interfaces** exposed by the operating system. Java provides the standard **`java.net.NetworkInterface`** API to discover local network interfaces and check their status, MTU, hardware address, and assigned IP addresses.
 
-Bài **“MTU, địa chỉ phần cứng và trạng thái giao diện”** thuộc nhóm **Cookie và mạng**, tập trung vào khả năng chẩn đoán mạng ở tầng máy chủ/client chứ không phải HTTP cookie. Những phương thức quan trọng đều đang có trong **Java SE 26**, package `java.net` của module `java.base`.
+The lesson **“MTU, Hardware Address, and Interface Status”** belongs to **Cookies and Networking**, focusing on host/client-level network diagnostics rather than HTTP cookies. All key methods remain present in **Java SE 26**, package `java.net` in module `java.base`.
 
-Bạn sẽ biết:
-1. **MTU (Maximum Transmission Unit)** là gì, đọc bằng `NetworkInterface.getMTU()` và hiểu đúng phạm vi của nó.
-2. **Hardware address** thường là MAC: đọc bằng `getHardwareAddress()`, xử lý `null` và độ dài byte thay đổi.
-3. **Trạng thái giao diện**: `isUp()`, `isLoopback()`, `isPointToPoint()`, `supportsMulticast()` và `isVirtual()`.
-4. Tìm giao diện với `networkInterfaces()`, `getByName()`, `getByIndex()`, `getByInetAddress()` và đọc IPv4/IPv6 addresses/prefix.
-5. Phân biệt link interface UP với việc **thực sự kết nối được tới một dịch vụ/Internet**.
-6. Phân biệt interface MTU với **path MTU**, tránh coi một con số local là đảm bảo payload TCP/UDP đi được tới đích.
-7. Hiểu vì sao MAC và interface index/name **không phải device ID vĩnh viễn**, không nên dùng làm khóa bảo mật hay fingerprint người dùng.
-8. Tránh nhầm `isVirtual()` với khái niệm “máy ảo” hay “mọi adapter do phần mềm tạo”.
-9. Xử lý `SocketException`, thay đổi cấu hình động, missing data và privacy khi ghi diagnostics.
-10. Chạy ví dụ **Java 17+** có **36/36 assertions PASS** trên OpenJDK 24, kết hợp kiểm thử synthetic MTU/MAC và quan sát interfaces thật mà **không in tên, IP, MAC của máy**.
+You will learn to:
+1. Understand what **MTU (Maximum Transmission Unit)** is, read it via `NetworkInterface.getMTU()`, and understand its true scope.
+2. Work with **hardware addresses** (commonly MACs): read via `getHardwareAddress()`, and handle `null` and varying byte lengths.
+3. Interpret **interface status**: `isUp()`, `isLoopback()`, `isPointToPoint()`, `supportsMulticast()`, and `isVirtual()`.
+4. Look up interfaces via `networkInterfaces()`, `getByName()`, `getByIndex()`, `getByInetAddress()`, and read IPv4/IPv6 addresses/prefixes.
+5. Distinguish a link interface being UP from **actually being able to reach a service or the Internet**.
+6. Distinguish interface MTU from **path MTU**, avoiding treating a local number as a guarantee that TCP/UDP payloads reach the destination.
+7. Understand why MAC addresses and interface indices/names **are not permanent device IDs**, and must not be used as security keys or user fingerprints.
+8. Avoid confusing `isVirtual()` with “virtual machine” or “every software-created adapter”.
+9. Handle `SocketException`, dynamic configuration changes, missing data, and privacy when writing diagnostics.
+10. Run a **Java 17+** example achieving **36/36 assertions PASS** on OpenJDK 24, combining synthetic MTU/MAC tests with live interface inspection while **never printing the machine's names, IPs, or MACs**.
 
-**Phạm vi hiện hành:** Sử dụng `NetworkInterface`, `InterfaceAddress`, `InetAddress` và `HexFormat` (Java 17), không hướng dẫn các API nội bộ/lỗi thời. Mã nguồn được biên dịch bằng `javac --release 17` và đã chạy trên OpenJDK 24. Kết quả mạng thật là dữ liệu OS thay đổi theo máy; bài **không** mặc định mọi laptop đều có Ethernet MTU 1500 hay một MAC sáu byte.
+**Current Scope:** Uses `NetworkInterface`, `InterfaceAddress`, `InetAddress`, and `HexFormat` (Java 17), without teaching internal or obsolete APIs. The source compiles with `javac --release 17` and ran on OpenJDK 24. Live network results are OS data that vary by machine; the lesson **does not** assume every laptop has an Ethernet MTU of 1500 or a six-byte MAC.
 
-## 2. Mô hình: giao diện mạng trong Java là gì?
+## 2. Model: What Is a Network Interface in Java?
 
-`NetworkInterface` là một abstraction của Java cho **network adapter / interface** được hệ điều hành nhìn thấy. Nó có thể đại diện cho card mạng vật lý, loopback, một logical interface, một tunnel hoặc một adapter do phần mềm cấu hình. Một object này có thể có **0, 1 hoặc nhiều IP addresses**, có thể có hoặc không có hardware address.
+`NetworkInterface` is Java's abstraction for a **network adapter / interface** visible to the operating system. It can represent a physical NIC, loopback, a logical interface, a tunnel, or a software-configured adapter. One instance can have **0, 1, or many IP addresses**, and may or may not have a hardware address.
 
 ```text
 Java application
@@ -32,7 +32,7 @@ java.net.NetworkInterface  [local OS view]
      |
      +-- getName(), getDisplayName(), getIndex()
      +-- getMTU()
-     +-- getHardwareAddress() -> byte[] hoặc null
+     +-- getHardwareAddress() -> byte[] or null
      +-- isUp()
      +-- isLoopback()
      +-- isPointToPoint()
@@ -47,60 +47,60 @@ Operating system network configuration
      +-- Ethernet / Wi-Fi
      +-- Loopback
      +-- VPN / tunnel / virtual network adapter
-     +-- VLAN subinterface (nếu OS biểu diễn như vậy)
+     +-- VLAN subinterface (if represented as such by OS)
 ```
 
-**Quan trọng:** `NetworkInterface` mô tả *giao diện của host*, không phải một object đại diện cho Internet connection, TCP socket hay một route đến mọi đích. Một host có thể có nhiều interfaces và route quyết định interface nào được dùng để liên lạc với một địa chỉ cụ thể.
+**Important:** `NetworkInterface` describes *an interface of the host*, not an Internet connection, a TCP socket, or a route to arbitrary destinations. A host can have multiple interfaces, and routing decides which interface is used to contact a given destination.
 
-### 2.1. Ba lớp cần tách biệt
+### 2.1. Three Layers to Separate
 
-| Thông tin | Ví dụ | API/thành phần |
+| Information | Example | API/Component |
 | --- | --- | --- |
 | **Interface** | Wi-Fi, Ethernet, loopback, tunnel | `NetworkInterface` |
-| **IP address/route** | IPv4/IPv6 đã gán, prefix, bảng định tuyến | `InetAddress` / `InterfaceAddress` và OS routing |
-| **End-to-end connectivity** | Có kết nối được đến đúng host:port/protocol không | Socket/HTTP client với timeout và policy |
+| **IP address/route** | Assigned IPv4/IPv6, prefix, routing table | `InetAddress` / `InterfaceAddress` and OS routing |
+| **End-to-end connectivity** | Can the app connect to the target host:port/protocol? | Socket/HTTP client with timeout and policy |
 
-- Một interface UP chưa chắc có gateway.
-- Một interface có IP không chắc phân giải DNS được.
-- Địa chỉ IP tồn tại trên interface không chắc app được firewall cho phép sử dụng.
-- Kết nối tới localhost thành công không chứng minh Internet hoạt động.
-- MTU của interface không phải MTU của toàn bộ đường đi tới server.
+- An UP interface does not guarantee a default gateway exists.
+- An interface with an IP does not guarantee DNS resolution works.
+- An IP present on an interface does not guarantee the app is permitted by firewalls to use it.
+- Reaching localhost successfully does not prove the Internet works.
+- An interface's MTU is not the MTU of the entire path to a server.
 
-### 2.2. Object có thể phản ánh snapshot
+### 2.2. Objects Can Reflect a Snapshot
 
-Javadoc `NetworkInterface` trên Java SE 26 nhấn mạnh **cấu hình mạng thay đổi trong thời gian JVM chạy**. Một số thuộc tính trong object nhận được phản ánh cấu hình **tại thời điểm object được tạo**, đặc biệt danh sách addresses và tên. Việc interface chuyển Wi-Fi/VPN, đổi IP, disable/enable, container attach/detach có thể khiến snapshot cũ không còn chính xác.
+The Java SE 26 Javadoc for `NetworkInterface` emphasizes that **network configuration can change while the JVM is running**. Some attributes in a returned object reflect configuration **at the time the object was created**, notably the address list and name. Switching Wi-Fi/VPN, renewing IPs, disabling/enabling adapters, or container attach/detach events can make an older snapshot stale.
 
-Khi cần view mới, hãy **enumerate hoặc lookup lại** từ OS; không coi object cũ, tên hay index là định danh ổn định vĩnh viễn.
+When a fresh view is needed, **re-enumerate or re-lookup** from the OS; never treat an old object, name, or index as a permanently stable identifier.
 
-## 3. Tổng quan API `java.net.NetworkInterface`
+## 3. Overview of the `java.net.NetworkInterface` API
 
-| API | Kết quả | Cần xử lý |
+| API | Result | What to Handle |
 | --- | --- | --- |
-| `NetworkInterface.networkInterfaces()` | `Stream<NetworkInterface>` | Có thể ném `SocketException`; Java 9+ |
-| `NetworkInterface.getNetworkInterfaces()` | `Enumeration<NetworkInterface>` | API vẫn hợp lệ, hữu ích khi tương tác code cũ |
-| `getByName(String)` | Interface theo tên OS | `null` nếu không tìm thấy |
-| `getByIndex(int)` | Interface theo index OS | `null` nếu không tìm thấy; negative index không hợp lệ |
-| `getByInetAddress(InetAddress)` | Interface sở hữu IP đã gán | Có thể `null` |
-| `getName()` | Tên hệ điều hành, ví dụ tùy nền tảng | Không dùng tên cố định như `eth0` trên mọi máy |
-| `getDisplayName()` | Tên dễ đọc nếu có | Có thể `null` |
-| `getIndex()` | Index do OS định nghĩa | `-1` nếu không biết; thay đổi được |
-| `getMTU()` | MTU do giao diện báo | `SocketException`; không mặc định 1500 |
-| `getHardwareAddress()` | `byte[]` địa chỉ hardware, thường MAC | `null` nếu không có/không truy cập được |
-| `isUp()` | Giao diện đang up/running ở góc nhìn OS | Không chứng minh có Internet |
-| `isLoopback()` | Đây có phải loopback interface không | Độc lập với `isUp` |
-| `isPointToPoint()` | Giao diện point-to-point? | Không suy tuyến Internet |
-| `supportsMulticast()` | Interface có hỗ trợ multicast? | Không đảm bảo có thể join/tới group |
-| `isVirtual()` | Có phải **subinterface** theo model của JDK? | Không phải mọi adapter “ảo” |
-| `getParent()` | Parent interface hoặc `null` | Không có parent chưa chứng minh vật lý |
-| `subInterfaces()` | Stream subinterfaces (Java 9+) | Có thể rỗng |
-| `inetAddresses()` | Stream IP addresses được gán (Java 9+) | Có thể rỗng |
-| `getInterfaceAddresses()` | Danh sách `InterfaceAddress` | Có thể rỗng |
+| `NetworkInterface.networkInterfaces()` | `Stream<NetworkInterface>` | Can throw `SocketException`; Java 9+ |
+| `NetworkInterface.getNetworkInterfaces()` | `Enumeration<NetworkInterface>` | Still valid; useful when interoperating with older code |
+| `getByName(String)` | Interface by OS name | `null` if not found |
+| `getByIndex(int)` | Interface by OS index | `null` if not found; negative index invalid |
+| `getByInetAddress(InetAddress)` | Interface owning an assigned IP | May be `null` |
+| `getName()` | OS-assigned name, platform-dependent | Never hardcode names like `eth0` across machines |
+| `getDisplayName()` | Human-readable name if available | May be `null` |
+| `getIndex()` | OS-defined index | `-1` if unknown; can change |
+| `getMTU()` | Interface-reported MTU | `SocketException`; do not default to 1500 |
+| `getHardwareAddress()` | `byte[]` hardware address, usually MAC | `null` if absent or inaccessible |
+| `isUp()` | Interface is up and running from OS view | Does not prove Internet access |
+| `isLoopback()` | Whether this is a loopback interface | Independent of `isUp` |
+| `isPointToPoint()` | Point-to-point interface? | Does not imply Internet routing |
+| `supportsMulticast()` | Does interface support multicast? | Does not guarantee joining/reaching a group |
+| `isVirtual()` | Is it a **subinterface** per JDK model? | Not every “virtual” adapter |
+| `getParent()` | Parent interface or `null` | No parent does not prove physical hardware |
+| `subInterfaces()` | Stream of subinterfaces (Java 9+) | May be empty |
+| `inetAddresses()` | Stream of assigned IP addresses (Java 9+) | May be empty |
+| `getInterfaceAddresses()` | List of `InterfaceAddress` | May be empty |
 
-`networkInterfaces()` là dạng hiện đại dùng `Stream`, hợp lệ trong source target Java 17. `getNetworkInterfaces()` dạng `Enumeration` **vẫn được hỗ trợ**; không gọi nó là API bị loại bỏ. Trong demo, cả hai được gọi để xác nhận có thể enumerate interfaces.
+`networkInterfaces()` is the modern `Stream` form, valid in source targeting Java 17. The `Enumeration`-based `getNetworkInterfaces()` **remains supported**; do not call it a deprecated/removed API. In the demo, both are called to verify interface enumeration works.
 
-## 4. Liệt kê giao diện mạng theo cách hiện hành
+## 4. Listing Network Interfaces the Modern Way
 
-### 4.1. Dùng Stream (Java 9+)
+### 4.1. Using Stream (Java 9+)
 
 ```java
 import java.net.NetworkInterface;
@@ -113,11 +113,11 @@ static List<NetworkInterface> listInterfaces()
 }
 ```
 
-Snippet này cần đặt trong class Java. `Stream.toList()` dùng được từ Java 16, nên chạy với `--release 17`. Đừng giả định số lượng interfaces luôn là 1. Linux containers, Windows adapters và cloud hosts thường có cấu hình rất khác nhau.
+This snippet must be placed inside a Java class. `Stream.toList()` is available since Java 16, so it works with `--release 17`. Never assume the interface count is always 1. Linux containers, Windows adapters, and cloud hosts vary widely.
 
-Tài liệu Javadoc nói `networkInterfaces()` trả ít nhất một interface nếu môi trường có cấu hình phù hợp, có thể chỉ là loopback. Nếu platform không có interface nào hoặc I/O failure, có thể ném `SocketException`.
+The Javadoc states `networkInterfaces()` returns at least one interface when configured on the environment, which might be loopback alone. If the platform has no interfaces or encounters an I/O failure, it can throw `SocketException`.
 
-### 4.2. Dùng Enumeration khi tương tác API cũ
+### 4.2. Using Enumeration When Interoperating with Older APIs
 
 ```java
 List<NetworkInterface> interfaces =
@@ -125,9 +125,9 @@ List<NetworkInterface> interfaces =
                 NetworkInterface.getNetworkInterfaces());
 ```
 
-Cách này vẫn hợp lệ, không cần ép chuyển hết source cũ chỉ vì thích Stream. Với code mới trên Java 17+, Stream thường dễ kết hợp `filter`/`map`/`toList` hơn.
+This remains valid; there is no need to rewrite existing working code solely for `Stream`. For new Java 17+ code, `Stream` composes cleanly with `filter`/`map`/`toList`.
 
-### 4.3. Chỉ liệt kê giao diện đang UP
+### 4.3. Listing Only UP Interfaces
 
 ```java
 for (NetworkInterface nic
@@ -142,9 +142,9 @@ for (NetworkInterface nic
 }
 ```
 
-Không dùng `nic.isUp()` trực tiếp trong `Stream.filter` nếu không quản lý checked `SocketException`. Bắt lỗi đúng chỗ và cân nhắc retry một lượt scan mới. Không tự đổi một exception thành `false` rồi lặng lẽ kết luận “giao diện DOWN” khi thực chất là “không đo được”.
+Do not call `nic.isUp()` directly inside `Stream.filter` without handling the checked `SocketException`. Catch errors appropriately and consider retrying a fresh scan. Never turn an exception silently into `false` and report “interface DOWN” when the reality was “unmeasurable”.
 
-### 4.4. Lookup khi đã biết interface hoặc địa chỉ IP
+### 4.4. Looking Up a Known Interface or IP Address
 
 ```java
 NetworkInterface byName =
@@ -158,13 +158,13 @@ NetworkInterface byAddress =
                 java.net.InetAddress.getLoopbackAddress());
 ```
 
-Đây là snippets; các phương thức có thể ném `SocketException`, và kết quả có thể `null`. Tên `my-interface-name` và index `1` **không phải tên/index đảm bảo tồn tại** trên máy bạn. Khi có interface object, `getName()` và `getIndex()` có thể làm key để lookup lại trong vòng đời ngắn, nhưng **không** làm ID vĩnh viễn.
+These are snippets; the methods can throw `SocketException`, and results can be `null`. The name `"my-interface-name"` and index `1` are **not guaranteed to exist** on your machine. Given an interface object, `getName()` and `getIndex()` can serve as short-lived lookup keys, but **not** as permanent IDs.
 
-`getByIndex(-1)` có thể ném `IllegalArgumentException` theo API; kiểm tra index trước khi dùng.
+`getByIndex(-1)` can throw `IllegalArgumentException` per API; validate the index before calling.
 
-## 5. MTU: giới hạn kích thước truyền trên giao diện
+## 5. MTU: Interface Transmission Size Limit
 
-**MTU** viết tắt của **Maximum Transmission Unit**. Với Ethernet, MTU điển hình đề cập đến **kích thước tối đa của IP packet/frame payload ở tầng liên kết**, thường 1.500 bytes với cấu hình Ethernet phổ biến. Các công nghệ khác, tunnel, VPN, PPPoE và loopback có thể có giá trị khác. “MTU = 1500” **không phải hằng số của Java**.
+**MTU** stands for **Maximum Transmission Unit**. On Ethernet, MTU typically refers to **the maximum IP packet/link-layer frame payload size**, commonly 1,500 bytes in standard Ethernet configurations. Other technologies, tunnels, VPNs, PPPoE, and loopback can have different values. “MTU = 1500” is **not a Java constant**.
 
 API:
 
@@ -172,9 +172,9 @@ API:
 int mtu = networkInterface.getMTU();
 ```
 
-`NetworkInterface.getMTU()` trả MTU do interface cung cấp và có thể ném `SocketException`. Đối tượng `NetworkInterface` không cung cấp method `setMTU(int)` để sửa giá trị này. Thay đổi MTU là việc cấu hình OS/driver/network policy, thường cần quyền quản trị.
+`NetworkInterface.getMTU()` returns the MTU reported by the interface and can throw `SocketException`. `NetworkInterface` provides no `setMTU(int)` method to modify it. Changing MTU is an OS/driver/network-policy task typically requiring administrator privileges.
 
-### 5.1. MTU không phải kích thước dữ liệu ứng dụng
+### 5.1. MTU Is Not Application Data Size
 
 ```text
 Application writes bytes
@@ -197,76 +197,76 @@ Router / VPN / tunnels / other links
          +-- Path MTU may be LOWER than local interface MTU
 ```
 
-Ví dụ **chỉ để minh họa phép trừ** khi MTU là 1500, IPv4 header **không có options** 20 bytes, TCP header **không có options** 20 bytes:
+An example **purely to illustrate subtraction** when MTU is 1500, an IPv4 header **without options** is 20 bytes, and a TCP header **without options** is 20 bytes:
 
 ```text
 1500 - 20 - 20 = 1460 bytes
 ```
 
-1460 là **payload theo cấu hình header tối thiểu của ví dụ**, không phải lời hứa rằng mọi TCP socket có MSS = 1460 hoặc một lần `OutputStream.write()` tương ứng đúng một TCP packet. TCP là byte stream; segmentation, MSS negotiation, options, encapsulation, IPv6 và path MTU đều ảnh hưởng.
+1460 is the **payload under that example's minimal header sizes**, not a promise that every TCP socket has MSS = 1460 or that one `OutputStream.write()` equals one TCP packet. TCP is a byte stream; segmentation, MSS negotiation, options, encapsulation, IPv6, and path MTU all affect packetization.
 
-Nếu có thêm overhead giả định 60 bytes do encapsulation/tunnel trong bài toán minh họa:
+If an illustrative problem adds a hypothetical 60 bytes of encapsulation/tunnel overhead:
 
 ```text
 1500 - 20 - 20 - 60 = 1400 bytes
 ```
 
-Không cộng/trừ overhead thực tế một cách tùy tiện. Định dạng tunnel, vị trí MTU được đo và headers trên đường đi phải được xác minh trước khi dùng để chọn kích thước packet.
+Do not add or subtract real-world overhead arbitrarily. Tunnel format, where MTU is measured, and all headers along the path must be verified before selecting packet sizes.
 
-### 5.2. Interface MTU khác Path MTU
+### 5.2. Interface MTU vs. Path MTU
 
-| Thuộc tính | Interface MTU | Path MTU |
+| Property | Interface MTU | Path MTU |
 | --- | --- | --- |
-| Phạm vi | Một interface tại host | Tập các liên kết trên tuyến đến **đích cụ thể** |
-| Java API | `NetworkInterface.getMTU()` | Không được trả trực tiếp bởi method này |
-| Có thể thay đổi vì | Cấu hình adapter/driver/VPN | Route, tunnel, link khác, chính sách mạng |
-| Ý nghĩa | Giới hạn local link đang báo | Giới hạn hiệu quả theo tuyến tại thời điểm đo |
+| Scope | One interface on the host | All links along the route to a **specific destination** |
+| Java API | `NetworkInterface.getMTU()` | Not directly returned by this method |
+| Changes due to | Adapter/driver/VPN configuration | Routes, tunnels, other links, network policy |
+| Meaning | Local link limit currently reported | Effective route limit at measurement time |
 
-**Không lấy `getMTU()` rồi dùng nó như path MTU cho một TCP/UDP destination bất kỳ**. Với UDP lớn, vấn đề fragmentation, PMTU discovery và ICMP filtering có thể khiến gói tin thất bại. Với TCP, stack hệ điều hành xử lý segmentation theo chính sách của nó; application không tự cần chia mọi message theo đúng MTU để TCP hoạt động.
+**Never take `getMTU()` and treat it as the path MTU to an arbitrary TCP/UDP destination.** For large UDP datagrams, fragmentation, PMTU discovery, and ICMP filtering can cause packet loss. For TCP, the OS stack handles segmentation per its policy; applications do not need to manually chunk messages to MTU for TCP to work.
 
-### 5.3. MTU của loopback / VPN / Wi-Fi
+### 5.3. MTU of Loopback / VPN / Wi-Fi
 
-- **Loopback** không đi qua card Ethernet vật lý; MTU có thể khá lớn và hoàn toàn khác 1500.
-- **VPN/tunnel** thường có encapsulation overhead; MTU hiệu quả có thể thấp hơn underlying link.
-- **Wi-Fi** vẫn thường mang IP packet dưới các quy tắc link riêng; đừng đồng nhất MTU với 802.11 PHY frame size.
-- **Jumbo frames** có thể nâng MTU trên các đường Ethernet được cấu hình đồng bộ, nhưng không áp tự động toàn Internet.
-- Một host có nhiều interfaces, mỗi interface có MTU riêng và route cụ thể chọn interface.
+- **Loopback** does not traverse a physical Ethernet NIC; MTU can be quite large and completely different from 1500.
+- **VPN/tunnels** add encapsulation overhead; effective MTU can be lower than the underlying link.
+- **Wi-Fi** still carries IP packets under its own link rules; do not equate IP MTU with 802.11 PHY frame size.
+- **Jumbo frames** can raise MTU on consistently configured Ethernet paths, yet do not apply across the public Internet automatically.
+- A host can have multiple interfaces, each with its own MTU, and the route selects the interface.
 
-### 5.4. Cần làm gì khi MTU không khả dụng?
+### 5.4. What to Do When MTU Is Unavailable?
 
-Oracle Javadoc `getMTU()` quy định trả `int` và có thể ném `SocketException`, **không định nghĩa một sentinel `-1` portable cho mọi nền tảng**. Vì vậy:
-- Nếu gọi thất bại, ghi trạng thái **ERROR/UNKNOWN**, không coi là MTU = 1500.
-- Nếu implementation trả giá trị **không dương**, không dùng nó làm giới hạn packet hợp lệ; báo “không khả dụng/không dùng được” ở tầng application.
-- Một API helper có thể hiển thị số thực dương và fallback cho các trường hợp không dương; đó là **defensive application policy**, không phải contract rằng JDK luôn trả `-1` khi thiếu dữ liệu.
+The Oracle Javadoc for `getMTU()` specifies returning `int` and possibly throwing `SocketException`, **without defining a portable `-1` sentinel across all platforms**. Therefore:
+- If the call fails, record **ERROR/UNKNOWN**, never assume MTU = 1500.
+- If an implementation returns a **nonpositive** value, do not use it as a valid packet limit; report “unavailable/unusable” at the application layer.
+- A helper API may format positive values and use a fallback string for nonpositive values; that is a **defensive application policy**, not a contract that the JDK always returns `-1` when data is missing.
 
-## 6. Hardware address / MAC address
+## 6. Hardware Address / MAC Address
 
-`getHardwareAddress()` trả một mảng bytes đại diện cho địa chỉ phần cứng, **thường là MAC**:
+`getHardwareAddress()` returns a byte array representing the hardware address, **typically a MAC**:
 
 ```java
 byte[] hardware = networkInterface.getHardwareAddress();
 ```
 
-Theo Javadoc Java SE 26:
-- Kết quả có thể là `null` khi interface không có hardware address hoặc thông tin không truy cập được.
-- Có thể ném `SocketException` nếu xảy ra I/O error.
-- Không hứa mảng luôn dài 6 bytes.
-- Không đảm bảo mọi interface giống Ethernet hoặc có một địa chỉ MAC mà ứng dụng được phép đọc.
+According to the Java SE 26 Javadoc:
+- The result can be `null` when the interface has no hardware address or the information is inaccessible.
+- It can throw `SocketException` if an I/O error occurs.
+- There is no promise that the array is always 6 bytes long.
+- There is no guarantee every interface is Ethernet-like or has a MAC the application is permitted to read.
 
-### 6.1. Không dùng MAC làm ID người dùng hay khóa bảo mật
+### 6.1. Never Use a MAC as a User ID or Security Key
 
-Một hardware address:
-- Có thể bị OS/driver **thay đổi**, thiết bị có thể dùng randomized/local-administered address.
-- Có thể không tồn tại trên loopback/tunnel.
-- Có thể giống nhau giữa các môi trường clone nếu bị cấu hình sai.
-- Có thể thay đổi giữa network profiles, adapters hoặc phiên kết nối.
-- Có thể nhạy cảm về privacy khi gắn với một thiết bị/người dùng.
+A hardware address:
+- Can be **changed** by the OS/driver; devices can use randomized or locally administered addresses.
+- May not exist on loopback/tunnels.
+- Can collide across cloned environments if misconfigured.
+- Can change across network profiles, adapters, or connection sessions.
+- Can be privacy-sensitive when tied to a device/user.
 
-Vì vậy **không dùng MAC như một secret**, **không dùng làm authentication token**, không khóa license chỉ bằng MAC, không lưu vào analytics như stable user tracking identifier khi không có căn cứ và sự đồng ý thích hợp.
+Therefore, **never use a MAC as a secret**, **never use it as an authentication token**, never lock licenses solely to a MAC, and never store it in analytics as a stable user-tracking identifier without proper justification and consent.
 
-Nếu một ứng dụng cần ID instance, hãy dùng ID được ứng dụng tạo và quản trị. Nếu cần device attestation, phải dùng cơ chế platform-specific có trust/crypto, không dựa vào 6 bytes từ `getHardwareAddress()`.
+If an application needs an instance ID, generate and manage an application-level ID. If device attestation is needed, use a platform-specific cryptographic trust mechanism, not 6 bytes from `getHardwareAddress()`.
 
-### 6.2. Format bytes đúng với `HexFormat` (Java 17+)
+### 6.2. Formatting Bytes Properly with `HexFormat` (Java 17+)
 
 ```java
 static String formatMac(byte[] bytes) {
@@ -278,30 +278,30 @@ static String formatMac(byte[] bytes) {
 }
 ```
 
-Đây là method Java độc lập nếu đặt trong class, dùng `HexFormat` hiện hành từ Java 17. Không nhầm signed `byte` với giá trị âm trong Java; `HexFormat` diễn giải đúng octets khi format.
+This is a standalone Java method when placed in a class, using `HexFormat` available since Java 17. Do not confuse Java's signed `byte` with negative numbers; `HexFormat` formats octets cleanly as unsigned hex.
 
-Ví dụ **dùng dữ liệu giả lập**:
+Example **using synthetic data**:
 
 ```text
 byte[] {0x00, 0x1A, 0x2B, (byte)0x80, (byte)0xFF, 0x01}
       -> 00:1A:2B:80:FF:01
 ```
 
-Ví dụ khác 8 bytes:
+Another 8-byte example:
 
 ```text
 02:00:00:00:00:00:00:10
 ```
 
-Không giả định “nếu không có 6 bytes thì lỗi”. Địa chỉ tầng liên kết khác có thể có độ dài khác.
+Never assume “anything other than 6 bytes is an error”. Other link-layer addresses can have different lengths.
 
-### 6.3. Tại sao demo không in MAC thật?
+### 6.3. Why Doesn't the Demo Print Real MACs?
 
-Tên interface, IP address và MAC có thể là dữ liệu nhạy cảm trong logs/chẩn đoán. Chương trình của bài thực sự gọi `getHardwareAddress()` nhưng chỉ thống kê **có/không có địa chỉ** và độ dài bytes, không in nội dung. Tests format MAC dùng mảng synthetic đã khai báo trong source, nên stdout giữ ổn định và không thu thập fingerprint host.
+Interface names, IP addresses, and MACs can be sensitive data in logs/diagnostics. The lesson's program genuinely calls `getHardwareAddress()` yet records only **presence/absence** and byte length, never printing contents. MAC formatting tests use synthetic arrays declared in source, keeping stdout deterministic and avoiding host fingerprinting.
 
-Trong production monitoring, nếu cần MAC để chẩn đoán, chỉ log theo scope/quyền truy cập phù hợp, redact hoặc hash với context/key theo chính sách và có retention period. Hash một MAC không tự biến nó thành dữ liệu không thể liên kết tới thiết bị.
+In production monitoring, if a MAC is needed for diagnostics, log only under appropriate access scopes, redact or hash with policy-approved context/keys, and enforce retention periods. Hashing a MAC does not automatically make it unlinkable to a device.
 
-## 7. Trạng thái giao diện: `isUp()` không đồng nghĩa Online
+## 7. Interface Status: `isUp()` Does Not Mean Online
 
 ### 7.1. `isUp()`
 
@@ -309,19 +309,19 @@ Trong production monitoring, nếu cần MAC để chẩn đoán, chỉ log theo
 boolean up = networkInterface.isUp();
 ```
 
-Trả `true` nếu interface **up and running** ở góc nhìn OS. Có thể ném `SocketException`. Nhưng `true` **không chứng minh**:
-- Tồn tại đường đi đến Internet.
-- DNS lookup thành công.
-- Router/gateway reachable.
-- HTTP service đích trả được response.
-- Port không bị firewall chặn.
-- Session TLS/tokens còn hợp lệ.
+Returns `true` if the interface is **up and running** from the OS perspective. Can throw `SocketException`. However, `true` **does not prove**:
+- A path to the Internet exists.
+- DNS lookups succeed.
+- The router/gateway is reachable.
+- The target HTTP service responds.
+- Ports are unblocked by firewalls.
+- TLS sessions/tokens are valid.
 
-**Quan sát local** và **khả năng kết nối end-to-end** là hai bài toán khác nhau.
+**Local observation** and **end-to-end connectivity** are two different problems.
 
 ### 7.2. `isLoopback()`
 
-Loopback là giao diện mạng trao đổi dữ liệu bên trong cùng host, thường đi với địa chỉ như `127.0.0.1` hoặc `::1`. Nó có thể ở trạng thái UP nhưng **không** chứng minh kết nối Internet.
+Loopback is the network interface for communication within the same host, typically paired with addresses like `127.0.0.1` or `::1`. It can be UP yet **does not** prove Internet connectivity.
 
 ```java
 if (nic.isUp() && !nic.isLoopback()) {
@@ -331,30 +331,30 @@ if (nic.isUp() && !nic.isLoopback()) {
 
 ### 7.3. `isPointToPoint()`
 
-Một interface point-to-point biểu diễn liên kết giữa hai đầu, có thể gặp ở PPP hoặc một số tunnel. Boolean này phản ánh đặc tính interface, **không** bảo đảm VPN tunnel đã authenticate với gateway hay có route hợp lệ đến một đích cụ thể.
+A point-to-point interface represents a link between two endpoints, seen on PPP or certain tunnels. This boolean reflects an interface property and **does not** guarantee the VPN tunnel authenticated with a gateway or has a valid route to a specific destination.
 
 ### 7.4. `supportsMulticast()`
 
-Đây là khả năng hỗ trợ multicast của interface. `true` không tự:
-- Join một multicast group.
-- Mở firewall hoặc IGMP/MLD policy.
-- Chọn interface nào được dùng để gửi.
-- Đảm bảo đường mạng có multicast forwarding.
+This indicates interface-level multicast support. `true` does not automatically:
+- Join a multicast group.
+- Open firewalls or IGMP/MLD policies.
+- Select which interface is used for sending.
+- Ensure the network path forwards multicast.
 
-Với UDP multicast có thể cần chọn interface bằng `StandardSocketOptions.IP_MULTICAST_IF` hoặc API phù hợp, đăng ký membership và kiểm tra network/router policy.
+For UDP multicast, you may need to select the interface with `StandardSocketOptions.IP_MULTICAST_IF` or an equivalent API, join group membership, and verify network/router policy.
 
-### 7.5. `isVirtual()` và subinterface
+### 7.5. `isVirtual()` and Subinterfaces
 
-Javadoc định nghĩa `isVirtual()` trong nghĩa **virtual interface / subinterface** — interface được biểu diễn là con của interface khác, có thể được cấu hình các IP/MTU riêng.
+The Javadoc defines `isVirtual()` in the sense of a **virtual interface / subinterface**—an interface modeled as a child of another interface, possibly configured with its own IPs/MTU.
 
-**Không suy luận:**
-- `isVirtual()==false` ⇒ chắc chắn là card vật lý.
-- `isVirtual()==true` ⇒ đang chạy trong máy ảo.
-- Có adapter VPN/TAP/VM ⇒ chắc chắn Java sẽ báo `isVirtual()==true`.
+**Do not infer:**
+- `isVirtual()==false` ⇒ definitely a physical NIC.
+- `isVirtual()==true` ⇒ running inside a virtual machine.
+- A VPN/TAP/VM adapter exists ⇒ Java definitely reports `isVirtual()==true`.
 
-Nền tảng OS có thể biểu diễn các adapter phần mềm như interfaces cấp cao độc lập, không được JDK xem là subinterface. Dùng `getParent()` và `subInterfaces()` để xem quan hệ parent/child khi hệ thống hỗ trợ, không biến flag thành taxonomy đầy đủ của mọi adapter.
+The OS platform may expose software adapters as top-level independent interfaces not considered subinterfaces by the JDK. Use `getParent()` and `subInterfaces()` to inspect parent/child relationships where supported; do not turn this flag into a complete taxonomy of all adapters.
 
-### 7.6. Phân loại đơn giản cho diagnostics
+### 7.6. Simple Classification for Diagnostics
 
 ```java
 static String classify(boolean up, boolean loopback,
@@ -366,11 +366,11 @@ static String classify(boolean up, boolean loopback,
 }
 ```
 
-Đây là logic **phân loại đơn giản của application**; không phải enum có sẵn trong JDK. `"UP_LOCAL_INTERFACE"` chỉ nghĩa interface không loopback và OS báo UP, **không** nghĩa Internet online. Thứ tự check đặt DOWN lên đầu làm cho một interface DOWN nhưng cũng là loopback được phân loại DOWN trước.
+This is **simple application classification logic**; it is not a built-in JDK enum. `"UP_LOCAL_INTERFACE"` means only that the interface is non-loopback and reported UP by the OS, **not** that the Internet is online. Checking `DOWN` first classifies a loopback interface that is down as `DOWN`.
 
-## 8. IP, prefix và broadcast: `InterfaceAddress`
+## 8. IP, Prefix, and Broadcast: `InterfaceAddress`
 
-Một interface có thể gán nhiều địa chỉ IPv4/IPv6 hoặc chưa có địa chỉ nào. Java cung cấp:
+An interface can have multiple IPv4/IPv6 addresses or none at all. Java provides:
 
 ```java
 networkInterface.inetAddresses()
@@ -386,36 +386,36 @@ for (InterfaceAddress assigned
 }
 ```
 
-`InterfaceAddress` chứa:
-- `getAddress()`: IP address được gán.
-- `getNetworkPrefixLength()`: độ dài network prefix (`short`), ví dụ IPv4 `/24` hoặc IPv6 `/64` theo cấu hình.
-- `getBroadcast()`: IPv4 broadcast nếu có, thường **`null` cho IPv6** và interface không hỗ trợ broadcast.
+`InterfaceAddress` provides:
+- `getAddress()`: assigned IP address.
+- `getNetworkPrefixLength()`: network prefix length (`short`), e.g., IPv4 `/24` or IPv6 `/64` as configured.
+- `getBroadcast()`: IPv4 broadcast if available, normally **`null` for IPv6** and interfaces without broadcast support.
 
-**Không coi `getBroadcast()==null` là lỗi.** IPv6 không có khái niệm broadcast như IPv4; multicast là cơ chế khác.
+**Never treat `getBroadcast()==null` as an error.** IPv6 has no broadcast concept like IPv4; multicast is a separate mechanism.
 
-### 8.1. IPv4 và IPv6 cần được tôn trọng
+### 8.1. Respecting Both IPv4 and IPv6
 
-`InetAddress` có các subtype `Inet4Address` và `Inet6Address`. `getAddress()` trả:
-- 4 bytes cho IPv4.
-- 16 bytes cho IPv6.
+`InetAddress` has subtypes `Inet4Address` and `Inet6Address`. `getAddress()` returns:
+- 4 bytes for IPv4.
+- 16 bytes for IPv6.
 
-Việc chỉ lọc `Inet4Address` có thể bỏ qua kết nối IPv6 hợp lệ. Ngược lại, một địa chỉ IPv6 link-local có thể cần **scope ID/network interface** khi dùng trên socket; địa chỉ `fe80::...` không tự có ý nghĩa tuyến liên kết nếu thiếu scope.
+Filtering solely for `Inet4Address` can ignore valid IPv6 connectivity. Conversely, an IPv6 link-local address may need a **scope ID/network interface** when used on a socket; an `fe80::...` address has no unambiguous link route without a scope.
 
-Chỉ dùng prefix từ OS theo interface, không mặc định `/24` cho mọi IPv4 hoặc `/64` cho mọi IPv6. Một interface có thể có nhiều prefixes và addresses.
+Always use the OS-reported prefix per interface; never assume `/24` for all IPv4 or `/64` for all IPv6. One interface can hold multiple prefixes and addresses.
 
-### 8.2. `InetAddress.getLocalHost()` không phải cách liệt kê NICs
+### 8.2. `InetAddress.getLocalHost()` Is Not How You List NICs
 
-`InetAddress.getLocalHost()` giải quyết tên host của máy (có thể dựa vào local name resolution). Nó có thể chọn một IP đại diện, **không có nghĩa liệt kê tất cả** interfaces/addresses. Để khảo sát network configuration, dùng `NetworkInterface.networkInterfaces()` và `inetAddresses()`.
+`InetAddress.getLocalHost()` resolves the machine's hostname (which may depend on local name resolution). It may pick one representative IP, **not enumerate all** interfaces/addresses. To inspect network configuration, use `NetworkInterface.networkInterfaces()` and `inetAddresses()`.
 
-### 8.3. Interface address khác remote IP
+### 8.3. Interface Address Differs from Remote IP
 
-`getInterfaceAddresses()` phản ánh những IP **được gán cho local interface**. Nó không trả danh sách remote peers hoặc dải mạng mà bạn có quyền truy cập, cũng không tự trả route table. Khi cần biết route đến một đích, phải dùng OS routing hoặc một connection/probe cụ thể; `NetworkInterface` không phải API truy vấn full routing table.
+`getInterfaceAddresses()` reflects IPs **assigned to local interfaces**. It does not return remote peers, permitted network ranges, or a routing table. To know the route to a destination, consult OS routing or run a targeted connection/probe; `NetworkInterface` is not a full routing-table query API.
 
-## 9. Tên, index và vòng đời giao diện
+## 9. Name, Index, and Interface Lifecycle
 
-`NetworkInterface.getName()` trả tên gắn với OS. `getDisplayName()` có thể `null`. `getIndex()` trả index system-specific, hoặc `-1` nếu unknown, và có thể thay đổi giữa machines/boot/network reconfiguration.
+`NetworkInterface.getName()` returns the OS-assigned name. `getDisplayName()` can be `null`. `getIndex()` returns a system-specific index, or `-1` if unknown, and can change across machines, boots, or network reconfigurations.
 
-Một pattern chẩn đoán:
+A diagnostic pattern:
 
 ```java
 NetworkInterface nic =
@@ -426,23 +426,23 @@ if (nic == null) {
 }
 ```
 
-**Dữ liệu `configuredName` phải đến từ cấu hình đáng tin và kiểm tra trên máy triển khai**, không hardcode một tên Linux vào mọi Windows/macOS. Nếu interface biến mất giữa lookup và gọi `getMTU()`, hãy coi đó là transient system error và retry có giới hạn.
+**`configuredName` must come from reliable configuration verified on the target host**; never hardcode a Linux name across Windows/macOS. If an interface disappears between lookup and `getMTU()`, treat it as a transient system error with bounded retry.
 
-### 9.1. Có nên lưu object NetworkInterface lâu dài không?
+### 9.1. Should NetworkInterface Objects Be Cached Long-Term?
 
-Không nên coi object là **cache bất biến** của toàn bộ cấu hình. Nếu ứng dụng có service khám phá mạng chạy lâu:
-1. Lưu ý định/ràng buộc từ cấu hình ứng dụng (interface name/role hoặc selected address).
-2. Trước phép đo mới, lấy snapshot mới qua `networkInterfaces()` hoặc lookup.
-3. So sánh các trường dựa trên ý nghĩa nghiệp vụ; không dựa vào index làm durable ID.
-4. Dự phòng thay đổi IP/route/MTU.
-5. Nếu refresh thất bại, báo trạng thái **UNKNOWN/ERROR**, không biến thành một số mặc định sai.
-6. Thiết lập retry/backoff và tần suất scan vừa đủ, tránh polling quá mức.
+Never treat the object as an **immutable cache** of the whole configuration. In a long-running network discovery service:
+1. Store the application's intent/constraints (configured interface name/role or selected address).
+2. Before a new measurement, fetch a fresh snapshot via `networkInterfaces()` or lookup.
+3. Compare fields by business meaning; do not rely on index as a durable ID.
+4. Expect IP/route/MTU changes.
+5. If refresh fails, report **UNKNOWN/ERROR**, rather than fabricating a wrong default.
+6. Set reasonable retry/backoff and scan intervals to avoid excessive polling.
 
-Javadoc cũng lưu ý `equals` của hai object có thể thay đổi ý nghĩa khi địa chỉ được gán thay đổi; đừng xây một identity cache vĩnh viễn chỉ dựa trên equality của snapshot.
+The Javadoc also notes `equals` between two objects can change when assigned addresses change; never build a permanent identity cache keyed solely on snapshot equality.
 
-## 10. Thiết kế chẩn đoán an toàn
+## 10. Safe Diagnostics Design
 
-Một công cụ diagnostics tốt nên tách:
+A solid diagnostics tool separates:
 
 ```text
 1. Discovery            -> what interfaces exist now?
@@ -452,7 +452,7 @@ Một công cụ diagnostics tốt nên tách:
 5. Decision             -> health with error/unknown distinctions
 ```
 
-Ví dụ record nội bộ:
+Example internal record:
 
 ```java
 record InterfaceObservation(
@@ -464,50 +464,50 @@ record InterfaceObservation(
         boolean hardwareAddressPresent) {}
 ```
 
-Đây là **snippet minh họa**; không phải mọi trường trong record đều nên export công khai. Đối với monitoring gửi về hệ thống tập trung, hạn chế output gồm mã tình trạng và số liệu được phép, không đưa raw MAC/IP nếu không có lý do cụ thể.
+This is an **illustrative snippet**; not all record fields should be exported publicly. When shipping monitoring data to centralized systems, limit output to status codes and permitted metrics, omitting raw MACs/IPs unless specifically required.
 
-### 10.1. Không trộn status với reachability
+### 10.1. Never Conflate Status with Reachability
 
-Giả sử `isUp()==true`, `getMTU()==1500` và `supportsMulticast()==true`:
-- Bạn chỉ biết OS báo interface đang chạy với cấu hình đó.
-- Bạn **chưa biết** DNS, route, gateway, remote service, TLS hoặc API token có hoạt động không.
-- Để kiểm tra mục tiêu thực, thử một request **được phép** đến endpoint đã biết với timeout và yêu cầu protocol phù hợp.
-- Không dùng `InetAddress.isReachable()` làm bài kiểm chứng tuyệt đối: ICMP/firewall/privileges có thể khiến phép thử sai âm hoặc không đồng nghĩa một TCP service thực tế reachable.
+Suppose `isUp()==true`, `getMTU()==1500`, and `supportsMulticast()==true`:
+- You know only that the OS reports the interface is running with those settings.
+- You **do not yet know** whether DNS, routes, gateways, remote services, TLS, or API tokens work.
+- To verify a real target, make an **authorized** request to a known endpoint with timeouts and proper protocol checks.
+- Do not rely on `InetAddress.isReachable()` as absolute proof: ICMP/firewalls/privileges can cause false negatives or fail to reflect whether a TCP service is actually reachable.
 
-### 10.2. Dùng probes có trách nhiệm
+### 10.2. Using Probes Responsibly
 
-Với health checks:
-- Chỉ probe server/port được tổ chức cho phép.
-- Timeout ngắn và có rate limit.
-- Không scan tùy ý địa chỉ mạng nội bộ hoặc public Internet vì interface UP.
-- Nếu là service cần kiểm tra HTTP, tốt nhất probe chính endpoint health đã định nghĩa.
-- Ghi log kết quả an toàn, không kèm credentials.
-- Phân biệt network unreachable, connection refused, TLS error, DNS failure và application 5xx.
+For health checks:
+- Probe only servers/ports authorized by the organization.
+- Use short timeouts and rate limits.
+- Never scan arbitrary internal subnets or the public Internet just because an interface is UP.
+- When checking an HTTP service, probe its defined health endpoint.
+- Log results safely without credentials.
+- Distinguish network unreachable, connection refused, TLS errors, DNS failures, and application 5xx responses.
 
-## 11. Bài thực hành có chạy thật: `NetworkInterfaceFactsDemo.java`
+## 11. Runnable Exercise: `NetworkInterfaceFactsDemo.java`
 
-Chương trình dưới đây chỉ dùng **Java 17+ standard library** và thực hiện **36 assertions**. Nó minh họa:
+The program below uses only the **Java 17+ standard library** and executes **36 assertions**. It demonstrates:
 
-1. `HexFormat` đúng với 6-byte, 8-byte hardware addresses và octets >= 128.
-2. Xử lý `null`/mảng rỗng từ hardware address.
-3. Display MTU dương và fallback cho giá trị không dương **do ứng dụng tự đặt**, không coi `-1` là API sentinel bắt buộc.
-4. Tính toán minh họa header budget cho MTU 1500 và tunnel overhead.
-5. Phân loại DOWN, LOOPBACK, POINT_TO_POINT, UP_LOCAL_INTERFACE bằng synthetic booleans.
-6. Phân biệt IPv4 4-byte, IPv6 16-byte, loopback và multicast IP.
-7. `NetworkInterface.networkInterfaces()` và `getNetworkInterfaces()` đều truy xuất được giao diện thật.
-8. Lookup interface theo tên và xử lý tên không tồn tại.
-9. Đọc `isUp`, `isLoopback`, `isPointToPoint`, `supportsMulticast`, `isVirtual`, MTU, hardware bytes, IP addresses, `InterfaceAddress`, subinterfaces và parent.
-10. Bắt `SocketException` theo từng interface khi cấu hình OS thay đổi trong lúc đo.
-11. Không tiết lộ MAC/IP/name thật trong stdout.
-12. Xác nhận các counters và field lengths trong observation không âm, trừ giá trị `-1` đại diện cho missing hardware address **do helper tự định nghĩa**.
+1. `HexFormat` working properly on 6-byte and 8-byte hardware addresses and octets >= 128.
+2. Handling `null`/empty arrays from hardware addresses.
+3. Formatting positive MTU and an **application-defined** fallback for nonpositive values, without assuming `-1` is a mandatory API sentinel.
+4. Illustrative header budget arithmetic for MTU 1500 and tunnel overhead.
+5. Classifying `DOWN`, `LOOPBACK`, `POINT_TO_POINT`, and `UP_LOCAL_INTERFACE` using synthetic booleans.
+6. Distinguishing 4-byte IPv4, 16-byte IPv6, loopback, and multicast IPs.
+7. Retrieving real interfaces via both `NetworkInterface.networkInterfaces()` and `getNetworkInterfaces()`.
+8. Looking up interfaces by name and handling nonexistent names.
+9. Reading `isUp`, `isLoopback`, `isPointToPoint`, `supportsMulticast`, `isVirtual`, MTU, hardware bytes, IP addresses, `InterfaceAddress`, subinterfaces, and parent.
+10. Catching `SocketException` per interface if OS config changes mid-measurement.
+11. Never exposing real MACs/IPs/names in stdout.
+12. Verifying observation counters and lengths are nonnegative, except `-1` representing a missing hardware address **as defined by the helper itself**.
 
-**Không cần Internet**. `InetAddress.getByAddress` tạo các IP synthetic từ raw bytes, không gọi DNS. `NetworkInterface.getByInetAddress(InetAddress.getLoopbackAddress())` là local OS lookup, không mở socket ra mạng.
+**No Internet required.** `InetAddress.getByAddress` constructs synthetic IPs from raw bytes without DNS. `NetworkInterface.getByInetAddress(InetAddress.getLoopbackAddress())` is a local OS lookup opening no network sockets.
 
-Chú ý: Live OS/network environment có thể thay đổi giữa hai scans. Các assertions chọn để tránh phụ thuộc một hostname, IP, MAC hay MTU cụ thể. Trên một hệ thống thay đổi interfaces liên tục, lookup có thể bị race hoặc `SocketException`; đó là lỗi môi trường cần xử lý, không phải lý do đặt cứng giá trị mong muốn.
+Note: The live OS/network environment can change between scans. Assertions are chosen to avoid depending on a specific hostname, IP, MAC, or MTU. On a system constantly churning interfaces, lookups may hit a race or `SocketException`; that is an environmental error to handle, not a reason to hardcode expected values.
 
-### 11.1. File mã nguồn `NetworkInterfaceFactsDemo.java`
+### 11.1. Source File `NetworkInterfaceFactsDemo.java`
 
-Lưu nguyên vẹn file Java sau:
+Save the following Java file verbatim:
 
 ```java
 import java.net.InetAddress;
@@ -744,20 +744,20 @@ public final class NetworkInterfaceFactsDemo {
 }
 ```
 
-### 11.2. Biên dịch và chạy
+### 11.2. Compiling and Running
 
-Trong thư mục chứa `NetworkInterfaceFactsDemo.java`:
+In the directory containing `NetworkInterfaceFactsDemo.java`:
 
 ```bash
 javac --release 17 -encoding UTF-8 NetworkInterfaceFactsDemo.java
 java NetworkInterfaceFactsDemo
 ```
 
-Không cần thêm module đặc biệt: `NetworkInterface`, `InetAddress`, `InterfaceAddress`, `SocketException`, `HexFormat` và Java collections nằm trong **`java.base`**. `HexFormat` là API hiện hành từ Java 17.
+No extra modules are required: `NetworkInterface`, `InetAddress`, `InterfaceAddress`, `SocketException`, `HexFormat`, and Java collections reside in **`java.base`**. `HexFormat` is a current API introduced in Java 17.
 
-Nếu dùng project named module, Java SE module `java.base` được đọc tự động, **không cần viết `requires java.base`** trong `module-info.java`. Các thư viện HTTP frameworks khác không liên quan đến bài này.
+In a project using named modules, the Java SE module `java.base` is read automatically, so **you do not need `requires java.base`** in `module-info.java`. HTTP frameworks are unrelated to this lesson.
 
-### 11.3. Stdout chính xác đã xác minh trên OpenJDK 24
+### 11.3. Verified Exact Stdout on OpenJDK 24
 
 ```text
 PASS null-hardware-address-supported
@@ -799,38 +799,38 @@ PASS lookup-name-consistent
 passed=36
 ```
 
-**QA thực tế:** `javac --release 17` trên JDK 24: PASS. `java NetworkInterfaceFactsDemo` trên OpenJDK 24: **36/36 assertions PASS**. Mã chỉ in tên checks, không in tên interfaces/IP/MAC thật và không thực hiện remote network connection.
+**Actual QA:** `javac --release 17` on JDK 24: PASS. `java NetworkInterfaceFactsDemo` on OpenJDK 24: **36/36 assertions PASS**. The code prints only check names, never real interface names/IPs/MACs, and makes no remote network connections.
 
-### 11.4. Tại sao các phép kiểm thử này hữu ích?
+### 11.4. Why Are These Checks Useful?
 
-| Nhóm | Assertion tiêu biểu | Tập trung |
+| Group | Representative Assertion | Focus |
 | --- | --- | --- |
-| Hardware null/empty | `null-hardware-address-supported` | Không crash khi MAC không có |
-| Định dạng MAC | `synthetic-six-byte-mac-format` | Viết hex octets đúng |
-| Signed byte | `synthetic-high-byte-unsigned` | 0x80/0xFF không bị in thành số âm |
-| Non-six-byte address | `synthetic-eight-byte-address` | Không hardcode MAC length = 6 |
-| MTU | `mtu-positive-display` | Display giá trị local MTU |
-| Fallback | `mtu-zero-fallback`, `mtu-negative-fallback` | Defensive app handling, không bịa sentinel API |
-| Header budget | `illustrative-ipv4-tcp-payload-budget` | Hiểu MTU != application payload |
-| Link state | `classify-up-loopback` và `classify-up-nonloopback` | UP không có nghĩa public Internet |
-| IP families | `ipv4-four-address-bytes`, `ipv6-sixteen-address-bytes` | Không áp quy tắc IPv4 cho mọi IP |
-| Enumeration | `live-network-interfaces-found` | Đọc OS interfaces thật |
-| Lookup | `lookup-nonexistent-interface` | Xử lý absence bình thường |
-| OS observation | `at-least-one-interface-observed` | Gọi status/hardware/MTU trên interface thật |
-| Snapshot statistics | `observation-count-consistent` | Không phát tán raw identifiers |
-| Counters | `up-count-is-bounded` | Biết data result nằm trong tập đã quan sát |
-| Optional lookup | `lookup-loopback-address-is-optional` | Không assume một kiểu loopback luôn map được |
-| Cache awareness | `lookup-name-consistent` | Lookup mới sau khi biết name |
+| Hardware null/empty | `null-hardware-address-supported` | No crash when MAC is absent |
+| MAC formatting | `synthetic-six-byte-mac-format` | Formats hex octets properly |
+| Signed byte | `synthetic-high-byte-unsigned` | `0x80`/`0xFF` are not printed as negative numbers |
+| Non-six-byte address | `synthetic-eight-byte-address` | Never hardcodes MAC length = 6 |
+| MTU | `mtu-positive-display` | Displays local MTU value |
+| Fallback | `mtu-zero-fallback`, `mtu-negative-fallback` | Defensive app handling, no fabricated API sentinel |
+| Header budget | `illustrative-ipv4-tcp-payload-budget` | Understands MTU != application payload |
+| Link state | `classify-up-loopback` and `classify-up-nonloopback` | UP does not mean public Internet |
+| IP families | `ipv4-four-address-bytes`, `ipv6-sixteen-address-bytes` | Never applies IPv4 rules to all IPs |
+| Enumeration | `live-network-interfaces-found` | Reads real OS interfaces |
+| Lookup | `lookup-nonexistent-interface` | Handles absence normally |
+| OS observation | `at-least-one-interface-observed` | Calls status/hardware/MTU on real interfaces |
+| Snapshot statistics | `observation-count-consistent` | Does not expose raw identifiers |
+| Counters | `up-count-is-bounded` | Verifies data counts lie within observed set |
+| Optional lookup | `lookup-loopback-address-is-optional` | Does not assume one loopback style always maps |
+| Cache awareness | `lookup-name-consistent` | Re-lookups after learning name |
 
-Các test synthetic là **unit tests của helpers**; tests interface thật là **integration check phụ thuộc OS**. Không gọi những số liệu runtime tại thời điểm chạy là “mặc định của Java”. Một container hoặc host không có interface hoạt động có thể ném `SocketException`; ghi diagnostics và xử lý theo thiết kế production.
+The synthetic tests are **unit tests for helpers**; the real interface tests are **OS-dependent integration checks**. Never call runtime measurements from a single run “Java defaults”. A container or host with no active interface can throw `SocketException`; record diagnostics and handle it per production design.
 
-## 12. Dùng NetworkInterface trong thực tế
+## 12. Using NetworkInterface in Practice
 
-### 12.1. Chọn interface cho multicast
+### 12.1. Selecting an Interface for Multicast
 
-`NetworkInterface` đặc biệt hữu ích khi ứng dụng cần tham gia một multicast group trên đúng interface. `supportsMulticast()` giúp loại bỏ những interface chắc chắn không hỗ trợ; nhưng vẫn phải chỉ định socket option/interface và xử lý network policy.
+`NetworkInterface` is especially useful when an application must join a multicast group on a specific interface. `supportsMulticast()` helps filter out interfaces that definitely do not support it, yet you still must specify the socket option/interface and satisfy network policy.
 
-Ví dụ minh họa với NIO:
+Illustrative NIO example:
 
 ```java
 DatagramChannel channel = DatagramChannel.open();
@@ -843,51 +843,51 @@ try {
 }
 ```
 
-Đây là **snippet**, cần `DatagramChannel`, `StandardSocketOptions` và `selectedNic` đã được chọn an toàn; lệnh có thể ném IOException/UnsupportedOperationException tùy môi trường và channel configuration. Phải mở channel với protocol family phù hợp, bind/join đúng group và kiểm tra OS/firewall. **Không** tự suy multicast luôn đến được đích vì flag true.
+This is a **snippet** requiring `DatagramChannel`, `StandardSocketOptions`, and a safely selected `selectedNic`; calls can throw `IOException`/`UnsupportedOperationException` depending on environment and channel setup. Open the channel with the right protocol family, bind/join the right group, and check OS/firewalls. **Never** assume multicast reaches its destination simply because the flag is true.
 
-### 12.2. Gắn listener HTTP/TCP vào địa chỉ local
+### 12.2. Binding an HTTP/TCP Listener to a Local Address
 
-Nhiều ứng dụng server cần bind vào một IP cục bộ. `NetworkInterface.inetAddresses()` giúp liệt kê các candidates đã gán, nhưng nên kết hợp:
-- Config rõ địa chỉ bind và security boundary.
+Many server apps need to bind to a local IP. `NetworkInterface.inetAddresses()` helps enumerate assigned candidates, yet should be combined with:
+- Explicit bind address config and security boundaries.
 - IPv4/IPv6 family handling.
-- Xác minh địa chỉ vẫn tồn tại ngay trước bind.
-- Timeout, interface changes và địa chỉ bị rút.
-- Firewall, TLS và authentication policies riêng.
+- Verifying the address still exists immediately before binding.
+- Timeouts, interface changes, and removed addresses.
+- Separate firewall, TLS, and authentication policies.
 
-Một server bind vào `0.0.0.0` thường nghe **mọi IPv4 interfaces**, không có nghĩa “tự chọn interface tốt nhất”; điều này có thể expose dịch vụ ngoài ý muốn. Với local development, bind loopback một cách tường minh.
+A server binding to `0.0.0.0` typically listens on **all IPv4 interfaces**, not “auto-picking the best interface”; this can expose the service unintentionally. For local development, bind loopback explicitly.
 
-### 12.3. Diagnostics trên VPN/tunnel
+### 12.3. Diagnostics Over VPN/Tunnel
 
-Một dịch vụ có thể phát hiện:
-- Interface UP nhưng VPN route chưa được cấu hình.
-- Local MTU thấp hơn dự kiến ở tunnel.
-- Một số interface không có hardware address.
-- Địa chỉ IPv6 đã thay đổi mà snapshot vẫn cũ.
+A service may detect:
+- An UP interface whose VPN route is not yet configured.
+- Lower-than-expected local MTU on a tunnel.
+- Interfaces without hardware addresses.
+- An IPv6 address that changed while a snapshot remained stale.
 
-Nhưng chỉ với `NetworkInterface` bạn **không xác định được toàn bộ path route hoặc peer status**. Cần thêm OS routing telemetry, authorized connection probe, application logs và VPN client state theo chính sách.
+With `NetworkInterface` alone, however, you **cannot determine the full path route or peer status**. You also need OS routing telemetry, authorized connection probes, application logs, and VPN client state per policy.
 
-### 12.4. Giám sát MTU thay đổi
+### 12.4. Monitoring MTU Changes
 
-Nếu cần alert khi cấu hình MTU đổi:
-1. Tạo snapshot interfaces định kỳ với tần suất phù hợp.
-2. Lưu identifier tạm thời dựa trên cấu hình role/interface name, không coi index vĩnh viễn.
-3. Chỉ so sánh MTU giữa các snapshots mà bạn tin là cùng interface/role.
-4. Phân biệt interface biến mất với MTU đổi.
-5. Không biến `SocketException` thành MTU = 0 rồi alert sai.
-6. Bổ sung authorized path connectivity checks nếu muốn đánh giá ảnh hưởng dịch vụ.
+If you need alerts when MTU settings change:
+1. Take periodic interface snapshots at an appropriate frequency.
+2. Store temporary identifiers based on configured role/interface name, never treating index as permanent.
+3. Compare MTU only between snapshots believed to represent the same interface/role.
+4. Distinguish a vanished interface from an MTU change.
+5. Never turn `SocketException` into `MTU = 0` and trigger false alerts.
+6. Add authorized path connectivity checks to assess actual service impact.
 
-**Không thay MTU tự động** chỉ dựa trên một phép đo hoặc phép trừ minh họa; thay đổi OS network configuration là hành động có tác động toàn máy.
+**Never alter MTU automatically** based solely on one measurement or illustrative subtraction; changing OS network settings affects the entire machine.
 
-## 13. Xử lý exception và dữ liệu thiếu
+## 13. Handling Exceptions and Missing Data
 
-Các methods sau có thể ném `SocketException`:
+The following methods can throw `SocketException`:
 - `NetworkInterface.networkInterfaces()`.
 - `NetworkInterface.getNetworkInterfaces()`.
 - `NetworkInterface.getByName()`, `getByIndex()`, `getByInetAddress()`.
 - `getMTU()`, `getHardwareAddress()`.
 - `isUp()`, `isLoopback()`, `isPointToPoint()`, `supportsMulticast()`.
 
-Một helper có thể trả kết quả kiểu:
+A helper can return a result such as:
 
 ```java
 record Result<T>(T value, Exception error) {
@@ -900,266 +900,266 @@ record Result<T>(T value, Exception error) {
 }
 ```
 
-Đây là **snippet kiểu dữ liệu** minh họa cho service diagnostics; trong code production, có thể dùng `Optional` cùng error category hoặc typed result riêng.
+This is a **data-type snippet** illustrating diagnostic services; in production code, `Optional` paired with an error category or a dedicated typed result may be used.
 
-Cần phân biệt:
-- **DOWN:** `isUp()` trả false.
-- **UNKNOWN:** không đo được vì `SocketException` hoặc thiếu quyền/trường dữ liệu.
-- **UNAVAILABLE:** `getHardwareAddress() == null` hoặc `getByName(...) == null`.
-- **UP:** OS trả true.
-- **CONNECTIVITY_ERROR:** probe end-to-end đã thất bại theo protocol/timeout cụ thể.
+Distinguish clearly:
+- **DOWN:** `isUp()` returns false.
+- **UNKNOWN:** unmeasurable due to `SocketException` or missing permissions/fields.
+- **UNAVAILABLE:** `getHardwareAddress() == null` or `getByName(...) == null`.
+- **UP:** OS returns true.
+- **CONNECTIVITY_ERROR:** an end-to-end probe failed per specific protocol/timeout.
 
-Không gọi mọi trạng thái là “offline”. Nhiều số liệu trên OS thay đổi đồng thời; một lần đọc `isUp()`, lần kế đọc `getMTU()` không phải một atomic snapshot của tất cả field động.
+Never lump every state into “offline”. Many OS metrics change concurrently; reading `isUp()` followed by `getMTU()` does not form an atomic snapshot across all dynamic fields.
 
-### 13.1. Vì sao không nên bắt mọi Exception rồi trả giá trị giả?
+### 13.1. Why Shouldn't You Catch Every Exception and Return a Fake Value?
 
-Sai:
+Wrong:
 
 ```java
 try {
     return nic.getMTU();
 } catch (Exception any) {
-    return 1500; // Giả định nguy hiểm.
+    return 1500; // Dangerous assumption.
 }
 ```
 
-Đúng hơn:
+Better:
 
 ```java
 try {
     int mtu = nic.getMTU();
-    return mtu > 0 ? mtu : -1; // Sentinel app tự định nghĩa.
+    return mtu > 0 ? mtu : -1; // Application-defined sentinel.
 } catch (SocketException failure) {
     // Record a diagnostic with category and safe error info.
-    return -1; // Sentinel app, KHÔNG phải API contract.
+    return -1; // App sentinel, NOT an API contract.
 }
 ```
 
-Đây là hai **snippets trong method có kiểu trả về `int`** và biến `nic`. Trong ứng dụng lớn, một typed Result tốt hơn magic number. Dùng một giá trị mặc định hợp lý cho thuật toán chỉ khi business explicitly quyết định cách fallback, không biến giá trị giả thành “MTU thật của NIC”.
+These are two **snippets inside a method returning `int`** with a `nic` variable. In larger applications, a typed `Result` is better than magic numbers. Use a sensible default in an algorithm only when business logic explicitly chooses a fallback strategy—never disguise a fake value as “the NIC's real MTU”.
 
-## 14. Bảo mật và quyền riêng tư khi dùng NetworkInterface
+## 14. Security and Privacy When Using NetworkInterface
 
-### 14.1. Không dùng local networking metadata làm authentication
+### 14.1. Never Use Local Networking Metadata as Authentication
 
-MAC, local IP, interface name, MTU và index là dữ liệu cấu hình mạng, **không phải chứng cứ mật mã**. Những thông tin đó có thể bị cấu hình lại, che giấu bởi VM/container/VPN hoặc được mô phỏng. Không dùng chúng để thay thế xác thực tài khoản, mTLS, certificates hoặc signed device identity.
+MACs, local IPs, interface names, MTUs, and indices are network configuration data, **not cryptographic evidence**. They can be reconfigured, masked by VMs/containers/VPNs, or spoofed. Never use them in place of account authentication, mTLS, certificates, or signed device identities.
 
-### 14.2. Logging và telemetry có thể tiết lộ network topology
+### 14.2. Logging and Telemetry Can Leak Network Topology
 
-Những thông tin như:
-- MAC thật;
-- IP địa chỉ cục bộ, đặc biệt RFC1918/private networks;
-- interface names/displays (có thể chứa tên tổ chức hoặc profile VPN);
-- broadcast/subnet prefixes;
-- tên/tần suất adapters;
+Information such as:
+- Real MACs;
+- Local IP addresses, especially RFC 1918/private networks;
+- Interface names/display names (which can include organization names or VPN profiles);
+- Broadcast/subnet prefixes;
+- Adapter names/counts;
 
-có thể cung cấp thông tin topology nội bộ. Nếu gửi diagnostics lên cloud:
-- Chỉ log field cần thiết.
-- Redact/hash theo chính sách có kiểm soát.
-- Không gắn raw MAC vào analytics events vô thời hạn.
-- Có access control/retention và data minimization.
-- Không hiển thị toàn bộ interfaces của server qua public health endpoint.
+can expose internal topology. When shipping diagnostics to the cloud:
+- Log only necessary fields.
+- Redact/hash per controlled policies.
+- Never attach raw MACs to analytics events indefinitely.
+- Enforce access control, retention, and data minimization.
+- Never expose all server interfaces on a public health endpoint.
 
-### 14.3. Không dùng NetworkInterface để quét mạng
+### 14.3. Never Use NetworkInterface to Scan Networks
 
-Một interface có prefix `/24` không có nghĩa ứng dụng được phép thử kết nối mọi IP trong subnet. Health checks chỉ nên nhắm những endpoints do hệ thống xác định và được phép, không biến thành port scanner của các mạng lân cận.
+Seeing an interface with a `/24` prefix does not grant an application permission to probe every IP in that subnet. Health checks should target only system-defined, authorized endpoints—never turn into a port scanner of neighboring networks.
 
-## 15. Những lỗi phổ biến
+## 15. Common Mistakes
 
-**1. Coi `isUp()==true` là “có Internet”.**  
-UP chỉ là trạng thái local OS; cần probe endpoint thật.
+**1. Treating `isUp()==true` as “has Internet”.**  
+UP is only local OS state; probe a real endpoint instead.
 
-**2. Coi `getMTU()==1500` trên một interface là path MTU tới mọi đích.**  
-VPN/tunnel/router/path links có thể khác.
+**2. Treating `getMTU()==1500` on an interface as the path MTU to every destination.**  
+VPNs/tunnels/routers/path links can differ.
 
-**3. Sử dụng MTU như application payload size.**  
-Quên IP/TCP/UDP headers và các options/encapsulation.
+**3. Using MTU as the application payload size.**  
+Forgets IP/TCP/UDP headers, options, and encapsulation.
 
-**4. Kỳ vọng MTU luôn 1500.**  
-Loopback, VPN, PPPoE, jumbo frames và OS profiles có thể khác.
+**4. Expecting MTU to always equal 1500.**  
+Loopback, VPN, PPPoE, jumbo frames, and OS profiles vary.
 
-**5. Cho rằng `getMTU()` có sentinel -1 chuẩn của mọi platform.**  
-Javadoc không hứa điều đó; xử lý SocketException và nonpositive defensively.
+**5. Assuming `getMTU()` has a standard `-1` sentinel across all platforms.**  
+The Javadoc makes no such promise; handle `SocketException` and nonpositive values defensively.
 
-**6. Cố gọi `networkInterface.setMTU(1500)`.**  
-Java NetworkInterface không có public setter như thế; MTU là OS config.
+**6. Trying to call `networkInterface.setMTU(1500)`.**  
+Java `NetworkInterface` has no such public setter; MTU is OS configuration.
 
-**7. Không kiểm tra `getHardwareAddress()==null`.**  
-Có thể crash ở loopback/tunnel hoặc môi trường hạn chế.
+**7. Not checking `getHardwareAddress()==null`.**  
+Can crash on loopback/tunnels or restricted environments.
 
-**8. Luôn bắt hardware address phải dài 6 bytes.**  
-Hardware address có thể khác kích thước, hoặc rỗng/không có.
+**8. Always requiring hardware addresses to be 6 bytes long.**  
+Hardware addresses can have different lengths, or be empty/absent.
 
-**9. In Java signed bytes trực tiếp thành số âm.**  
-Format với `HexFormat` hoặc convert unsigned byte rõ ràng.
+**9. Printing Java signed bytes directly as negative numbers.**  
+Format with `HexFormat` or explicitly convert to unsigned bytes.
 
-**10. Dùng MAC như unique device ID/bí mật.**  
-Có thể randomized/spoofed, thay đổi và nhạy cảm.
+**10. Using a MAC as a unique device ID or secret.**  
+Can be randomized/spoofed, changes, and is privacy-sensitive.
 
-**11. Coi `isVirtual()==false` là adapter vật lý.**  
-JDK virtual flag chỉ phản ánh mô hình subinterface được OS báo.
+**11. Treating `isVirtual()==false` as a physical adapter.**  
+The JDK virtual flag reflects only the OS-reported subinterface model.
 
-**12. Coi `supportsMulticast()==true` là multicast đi được qua router/firewall.**  
-Nó là capability, không phải connectivity test.
+**12. Treating `supportsMulticast()==true` as multicast traffic passing routers/firewalls.**  
+It is a capability flag, not a connectivity test.
 
-**13. Coi `isLoopback()==true` là mạng ngoài hoạt động.**  
-Loopback chỉ giao tiếp trong host.
+**13. Treating `isLoopback()==true` as working external networking.**  
+Loopback communicates only within the host.
 
-**14. Coi `isPointToPoint()==true` là VPN/tunnel đã đăng nhập thành công.**  
-Nó không xác minh remote peer.
+**14. Treating `isPointToPoint()==true` as an authenticated VPN/tunnel.**  
+It does not verify the remote peer.
 
-**15. Hardcode tên `eth0` vào ứng dụng cross-platform.**  
-Tên interface do OS định nghĩa, Windows/macOS/Linux khác nhau.
+**15. Hardcoding `eth0` in cross-platform applications.**  
+Interface names are OS-defined and differ across Windows/macOS/Linux.
 
-**16. Hardcode index rồi lưu như stable key trong database.**  
-Index có thể thay đổi, `getIndex()` có thể -1.
+**16. Hardcoding indices and storing them as stable database keys.**  
+Indices can change, and `getIndex()` can return `-1`.
 
-**17. Không kiểm tra `getByName`/`getByInetAddress` trả null.**  
-Không tìm thấy là kết quả hợp lệ.
+**17. Not checking `getByName`/`getByInetAddress` for null.**  
+Not found is a normal valid result.
 
-**18. Bỏ IPv6 vì chỉ lấy `Inet4Address`.**  
-Mất network configurations hợp lệ; chú ý scope ID.
+**18. Ignoring IPv6 by checking only `Inet4Address`.**  
+Misses valid network configurations; also mind scope IDs.
 
-**19. Coi `InterfaceAddress.getBroadcast()==null` là lỗi.**  
-IPv6 không có broadcast, loopback/P2P cũng có thể không có.
+**19. Treating `InterfaceAddress.getBroadcast()==null` as an error.**  
+IPv6 has no broadcast; loopback/P2P can also lack it.
 
-**20. Tự dựng subnet mask từ prefix nhưng không kiểm tra IPv4/IPv6.**  
-Prefix length mang semantics theo address family.
+**20. Building subnet masks from prefix without checking IPv4/IPv6.**  
+Prefix length semantics depend on the address family.
 
-**21. Coi `InetAddress.getLocalHost()` là danh sách mọi NIC IP.**  
-Không. Enumerate NetworkInterface.
+**21. Treating `InetAddress.getLocalHost()` as the list of all NIC IPs.**  
+No. Enumerate `NetworkInterface`.
 
-**22. Cache NetworkInterface snapshot vô thời hạn.**  
-Cấu hình thay đổi khi Wi-Fi/VPN/containers thay đổi.
+**22. Caching `NetworkInterface` snapshots indefinitely.**  
+Configuration changes when Wi-Fi/VPN/containers change.
 
-**23. Không bắt `SocketException` khi đọc trạng thái.**  
-Interface có thể biến mất hoặc bị thay đổi ngay giữa lúc đọc.
+**23. Not catching `SocketException` when reading status.**  
+Interfaces can disappear or change mid-read.
 
-**24. Nuốt SocketException rồi đặt `isUp=false`.**  
-Biến lỗi đo thành “DOWN”, dẫn tới alert sai.
+**24. Swallowing `SocketException` and setting `isUp=false`.**  
+Turns measurement errors into “DOWN”, causing false alerts.
 
-**25. Coi một lần quét NetworkInterface là transactional snapshot của OS.**  
-Fields có thể thay đổi giữa các method calls.
+**25. Treating one `NetworkInterface` scan as an atomic OS transaction.**  
+Fields can change between method calls.
 
-**26. Cho rằng interface có IP là có default route.**  
-Routing là lớp riêng; `NetworkInterface` không trả toàn bộ route table.
+**26. Assuming an interface with an IP has a default route.**  
+Routing is a separate layer; `NetworkInterface` does not return the full routing table.
 
-**27. Cho rằng MAC/IPv4/private subnet nên xuất hiện trong public health endpoint.**  
-Rò rỉ topology và thông tin thiết bị không cần thiết.
+**27. Assuming MACs/IPv4/private subnets belong in a public health endpoint.**  
+Unnecessarily leaks topology and device details.
 
-**28. Dùng `NetworkInterface.equals` làm identity key vĩnh viễn.**  
-Danh sách IP thay đổi có thể làm equality behavior khác.
+**28. Using `NetworkInterface.equals` as a permanent identity key.**  
+Changing IP lists alter equality behavior.
 
-**29. Không xét loopback hoặc only-loopback môi trường CI.**  
-Containers/CI có thể không có interface ngoài. Test phải OS-neutral.
+**29. Ignoring loopback or loopback-only CI environments.**  
+Containers/CI may have no external interfaces. Keep tests OS-neutral.
 
-**30. Không phân biệt unit tests trên synthetic data và integration tests với OS.**  
-Không thể kỳ vọng mọi máy có cùng MAC/IP/MTU.
+**30. Failing to distinguish synthetic unit tests from OS integration tests.**  
+You cannot expect every machine to share the same MAC/IP/MTU.
 
-## 16. Checklist áp dụng
+## 16. Adoption Checklist
 
-- [ ] Chỉ dùng API public `java.net.NetworkInterface` hiện hành.
-- [ ] Dùng `networkInterfaces()`/`inetAddresses()` khi chạy Java 17+.
-- [ ] Chọn tên/interface qua cấu hình theo OS, tránh hardcode platform-specific.
-- [ ] Xử lý kết quả `getByName/getByIndex/getByInetAddress` có thể null.
-- [ ] Biết `getIndex()` có thể thay đổi và -1 nếu unknown.
-- [ ] Xử lý `getMTU()` có thể ném `SocketException`.
-- [ ] Không coi MTU local là path MTU hoặc application message size.
-- [ ] Không giả định MTU=1500 và MAC=6 bytes.
-- [ ] Xử lý hardware address null/empty, dùng `HexFormat` khi cần format.
-- [ ] Không dùng MAC làm khóa bảo mật, stable user ID hoặc license fingerprint.
-- [ ] Phân biệt `isUp` với end-to-end connectivity.
-- [ ] Biết loopback, point-to-point, multicast và virtual subinterface là các thuộc tính khác nhau.
-- [ ] Không coi `isVirtual` là “máy ảo”.
-- [ ] Đọc `InterfaceAddress.getNetworkPrefixLength` và broadcast null đúng IPv4/IPv6.
-- [ ] Không log raw IP/MAC/interface names tùy tiện.
-- [ ] Refresh snapshots khi mạng thay đổi.
-- [ ] Phân loại DOWN/UNKNOWN/ERROR riêng.
-- [ ] Khi cần connectivity, probe endpoint được phép với timeout.
-- [ ] Nếu dùng multicast, cấu hình multicast socket/interface đúng OS/network policy.
-- [ ] Kiểm thử trên Windows/Linux/macOS/container đúng môi trường target.
-- [ ] Đảm bảo monitoring/diagnostics không trở thành network scanner trái phép.
+- [ ] Use only current public `java.net.NetworkInterface` APIs.
+- [ ] Use `networkInterfaces()`/`inetAddresses()` when running Java 17+.
+- [ ] Select interface names via OS-appropriate configuration, avoiding platform-specific hardcoding.
+- [ ] Handle nullable results from `getByName/getByIndex/getByInetAddress`.
+- [ ] Know that `getIndex()` can change and return `-1` if unknown.
+- [ ] Handle `SocketException` from `getMTU()`.
+- [ ] Never treat local MTU as path MTU or application message size.
+- [ ] Never assume `MTU=1500` and `MAC=6` bytes.
+- [ ] Handle null/empty hardware addresses, using `HexFormat` when formatting is needed.
+- [ ] Never use MACs as security keys, stable user IDs, or license fingerprints.
+- [ ] Distinguish `isUp` from end-to-end connectivity.
+- [ ] Recognize loopback, point-to-point, multicast, and virtual subinterface as distinct properties.
+- [ ] Never equate `isVirtual` with “virtual machine”.
+- [ ] Read `InterfaceAddress.getNetworkPrefixLength` and handle null broadcast properly for IPv4/IPv6.
+- [ ] Never log raw IPs/MACs/interface names carelessly.
+- [ ] Refresh snapshots when the network changes.
+- [ ] Classify `DOWN`/`UNKNOWN`/`ERROR` separately.
+- [ ] When connectivity status is needed, probe an authorized endpoint with timeouts.
+- [ ] When using multicast, configure the multicast socket/interface per OS/network policy.
+- [ ] Test on Windows/Linux/macOS/containers matching the target environment.
+- [ ] Ensure monitoring/diagnostics never turn into an unauthorized network scanner.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**1. Lớp Java đại diện interface mạng là gì?**  
+**1. Which Java class represents a network interface?**  
 `java.net.NetworkInterface`.
 
-**2. Nó nằm trong module nào?**  
+**2. Which module contains it?**  
 `java.base`.
 
-**3. Lấy Stream các interfaces thế nào?**  
-`NetworkInterface.networkInterfaces()` từ Java 9+.
+**3. How do you obtain a Stream of interfaces?**  
+`NetworkInterface.networkInterfaces()` available since Java 9+.
 
-**4. Khi nào `getByName` trả null?**  
-Khi không tồn tại interface có tên được hỏi.
+**4. When does `getByName` return null?**  
+When no interface exists with the queried name.
 
-**5. `getMTU()` trả gì?**  
-MTU của local interface, không phải path MTU.
+**5. What does `getMTU()` return?**  
+The MTU of the local interface, not the path MTU.
 
-**6. MTU có phải số bytes tối đa cho một `SocketOutputStream.write` không?**  
-Không. TCP là byte stream, IP/transport headers và segmentation là lớp riêng.
+**6. Is MTU the maximum bytes for a single `SocketOutputStream.write`?**  
+No. TCP is a byte stream; IP/transport headers and segmentation are separate layers.
 
-**7. Khi getMTU ném SocketException, có nên giả định MTU=1500 không?**  
-Không. Ghi unknown/error hoặc fallback có chính sách rõ.
+**7. When `getMTU` throws `SocketException`, should you assume `MTU=1500`?**  
+No. Record unknown/error or apply an explicit policy fallback.
 
-**8. `getHardwareAddress()` có thể trả gì ngoài một MAC 6 bytes?**  
-Có thể `null` hoặc byte array kích thước khác.
+**8. What can `getHardwareAddress()` return besides a 6-byte MAC?**  
+It can return `null` or a byte array of a different length.
 
-**9. Có thể dùng MAC làm device-secret ổn định không?**  
-Không. Nó không phải chứng cứ mật mã và có thể đổi/spoof.
+**9. Can a MAC serve as a stable device secret?**  
+No. It is not cryptographic evidence and can change or be spoofed.
 
-**10. Vì sao ví dụ format MAC bằng HexFormat?**  
-Để format unsigned octets đúng, hỗ trợ mảng length bất kỳ trên Java 17+.
+**10. Why does the example format MACs with `HexFormat`?**  
+To format unsigned octets properly, supporting byte arrays of arbitrary length in Java 17+.
 
-**11. `isUp()==true` nghĩa Internet online?**  
-Không. Chỉ là trạng thái OS của local interface.
+**11. Does `isUp()==true` mean Internet online?**  
+No. It is only the OS status of the local interface.
 
-**12. `isLoopback()` cho biết gì?**  
-Đây là loopback interface phục vụ giao tiếp nội bộ host.
+**12. What does `isLoopback()` indicate?**  
+That this is a loopback interface serving intra-host communication.
 
-**13. `supportsMulticast()==true` chứng minh sẽ nhận group traffic không?**  
-Không. Còn multicast socket, membership, interface, network policy.
+**13. Does `supportsMulticast()==true` prove group traffic will arrive?**  
+No. Multicast socket setup, membership, interface binding, and network policy also apply.
 
-**14. `isVirtual()==false` chắc chắn là NIC vật lý?**  
-Không. Flag dùng cho subinterface theo mô hình JDK/OS.
+**14. Does `isVirtual()==false` guarantee a physical NIC?**  
+No. The flag denotes subinterfaces under the JDK/OS model.
 
-**15. `getParent()` null nghĩa luôn là card vật lý?**  
-Không. Có thể không phải subinterface nhưng vẫn là adapter software.
+**15. Does `getParent()` returning null always mean a physical card?**  
+No. It may simply not be a subinterface while still being a software adapter.
 
-**16. `InterfaceAddress.getBroadcast()` với IPv6 là gì?**  
-`null` theo tài liệu.
+**16. What is `InterfaceAddress.getBroadcast()` for IPv6?**  
+`null` per documentation.
 
-**17. `getNetworkPrefixLength()` là subnet-mask dotted IPv4 luôn không?**  
-Không. Nó là prefix length `short` áp dụng cho IPv4/IPv6.
+**17. Is `getNetworkPrefixLength()` always a dotted IPv4 subnet mask?**  
+No. It is a `short` prefix length applicable to IPv4/IPv6.
 
-**18. `InetAddress.getLocalHost()` có liệt kê mọi IP của host không?**  
-Không.
+**18. Does `InetAddress.getLocalHost()` list every IP on the host?**  
+No.
 
-**19. Tại sao cần refresh interface object?**  
-OS cấu hình mạng thay đổi động; snapshot cũ có thể stale.
+**19. Why refresh the interface object?**  
+OS network configuration changes dynamically; older snapshots can be stale.
 
-**20. Có thể sửa MTU từ NetworkInterface.setMTU(...) không?**  
-Không có public method đó; dùng OS/network management ngoài API này.
+**20. Can you change MTU via `NetworkInterface.setMTU(...)`?**  
+There is no such public method; use OS/network management outside this API.
 
-**21. Nên làm gì nếu muốn biết một HTTP service thực sự truy cập được?**  
-Probe đúng endpoint đã được phép với timeout, TLS/authorization và HTTP semantics phù hợp.
+**21. What should you do to learn whether an HTTP service is actually reachable?**  
+Probe the specific authorized endpoint with timeouts, TLS/authorization, and proper HTTP semantics.
 
-**22. Tại sao không in MAC/IP thật trong demo?**  
-Bảo vệ privacy; synthetic tests kiểm tra định dạng mà không lộ cấu hình máy.
+**22. Why not print real MACs/IPs in the demo?**  
+To protect privacy; synthetic tests verify formatting without leaking machine configuration.
 
-**23. 36/36 PASS có chứng minh mọi hệ điều hành có interface MTU và MAC giống nhau?**  
-Không. Chỉ xác minh bộ helpers và OS integration tại môi trường đã chạy.
+**23. Does 36/36 PASS prove every OS has the same interface MTU and MAC?**  
+No. It verifies only the helpers and OS integration in the environment where it ran.
 
-## 18. Tài liệu chính thức còn áp dụng
+## 18. Official Applicable Documentation
 
-- [Oracle Java SE 26 — `NetworkInterface`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/NetworkInterface.html): methods, null hardware address, MTU, status, Stream API, snapshot freshness, index và OS variation.
-- [Oracle Java SE 26 — `InterfaceAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InterfaceAddress.html): IP address, network prefix length, IPv4 broadcast và nullable broadcast cho IPv6.
-- [Oracle Java SE 26 — `InetAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): IPv4/IPv6, loopback, link-local, multicast and address semantics.
+- [Oracle Java SE 26 — `NetworkInterface`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/NetworkInterface.html): methods, null hardware address, MTU, status, Stream API, snapshot freshness, index, and OS variation.
+- [Oracle Java SE 26 — `InterfaceAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InterfaceAddress.html): IP address, network prefix length, IPv4 broadcast, and nullable broadcast for IPv6.
+- [Oracle Java SE 26 — `InetAddress`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): IPv4/IPv6, loopback, link-local, multicast, and address semantics.
 - [Oracle Java SE 26 — `Inet4Address`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/Inet4Address.html): IPv4 addresses.
-- [Oracle Java SE 26 — `Inet6Address`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/Inet6Address.html): IPv6 addresses và scope identifiers.
+- [Oracle Java SE 26 — `Inet6Address`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/Inet6Address.html): IPv6 addresses and scope identifiers.
 - [Oracle Java SE 26 — `SocketException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/SocketException.html): socket/network operation errors.
 - [Oracle Java SE 26 — `HexFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/HexFormat.html): hex byte formatting/parsing, colon delimiter, uppercase.
-- [Oracle Java SE 26 — `StandardSocketOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardSocketOptions.html): `IP_MULTICAST_IF` khi cấu hình multicast.
+- [Oracle Java SE 26 — `StandardSocketOptions`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardSocketOptions.html): `IP_MULTICAST_IF` when configuring multicast.
 - [Oracle Java SE 26 — `DatagramChannel`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html): UDP channel/multicast operations.
 
-**Ghi nhớ:** `NetworkInterface` giúp Java quan sát **cấu hình mạng cục bộ**, không phải kiểm tra Internet tổng quát. `getMTU()` phản ánh **MTU của interface**, `getHardwareAddress()` có thể không có và **không phải device identity tin cậy**, còn `isUp()` chỉ phản ánh link/interface status ở góc nhìn OS. Hãy dùng các APIs hiện hành cùng null/error handling, snapshot refresh và privacy-aware diagnostics; khi cần biết kết nối đến đích có hoạt động, phải đo bằng một phép thử end-to-end riêng, được phép và có timeout.
+**Remember:** `NetworkInterface` lets Java inspect **local network configuration**, not perform a general Internet check. `getMTU()` reflects the **interface's MTU**, `getHardwareAddress()` may be absent and is **not a trustworthy device identity**, and `isUp()` reflects only link/interface state from the OS perspective. Use current APIs alongside null/error handling, snapshot refreshes, and privacy-aware diagnostics; when you need to know whether connectivity to a target works, measure it with a separate, authorized, timeout-bounded end-to-end check.

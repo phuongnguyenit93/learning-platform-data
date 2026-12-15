@@ -1,10 +1,10 @@
-# EdDSA: chữ ký số và mục tiêu xác thực tính toàn vẹn trong Java
+# EdDSA: Digital Signatures and Integrity Verification Goals in Java
 
-> **Phạm vi:** Java 15 đưa **Edwards-Curve Digital Signature Algorithm (EdDSA)** vào Java Cryptography Architecture qua **JEP 339**. `Ed25519` và `Ed448` vẫn là các thuật toán chữ ký số được Java hỗ trợ trên JDK hiện đại. Bài học tập trung vào **tính toàn vẹn dữ liệu**, xác thực nguồn gốc **theo khóa**, sự khác biệt với mã hóa và cách dùng API `Signature` đúng, an toàn.
+> **Scope:** Java 15 introduced the **Edwards-Curve Digital Signature Algorithm (EdDSA)** into the Java Cryptography Architecture via **JEP 339**. `Ed25519` and `Ed448` remain supported digital signature algorithms on modern JDKs. This lesson focuses on **data integrity**, **key-based** origin authentication, the difference from encryption, and how to use the `Signature` API correctly and safely.
 
-## 1. Vì sao cần chữ ký số?
+## 1. Why Are Digital Signatures Needed?
 
-Xét một bản ghi giao dịch:
+Consider a transaction record:
 
 ~~~text
 transactionId=tx-42
@@ -13,23 +13,23 @@ amount=100
 currency=VND
 ~~~
 
-Nếu dữ liệu chỉ được gửi/lưu dưới dạng văn bản, bên nhận không thể chỉ nhìn nội dung mà xác nhận rằng số tiền, tài khoản nhận và định danh giao dịch đã được bên phát hành chấp thuận, hoặc các byte có bị thay trong quá trình truyền/lưu hay chưa.
+If the data is only sent or stored as plain text, the recipient cannot tell simply by reading the content whether the amount, recipient account, and transaction ID were approved by the issuer, or whether the bytes were altered during transmission or storage.
 
-**Chữ ký số** là bằng chứng mật mã được tạo bằng **khóa riêng** (private key) trên **một thông điệp chính xác**. Người nhận sử dụng **khóa công khai** (public key) tương ứng để kiểm tra:
+A **digital signature** is cryptographic proof created with a **private key** over an **exact message**. The recipient uses the corresponding **public key** to verify:
 
-- **Integrity / tính toàn vẹn:** thông điệp đang kiểm tra có đúng các bytes mà người giữ private key đã ký hay không. Khi bytes thay đổi, signature gốc sẽ không còn verify thành công theo giả định an toàn mật mã.
-- **Origin authentication / xác thực nguồn theo khóa:** chữ ký hợp lệ chứng minh quan hệ với private key tương ứng **public key dùng để verify**. Muốn xác thực *danh tính đối tác, tổ chức hoặc người dùng*, còn phải xác thực rằng public key đó thực sự được cấp cho chủ thể có quyền.
+- **Integrity:** whether the message being verified has the exact bytes signed by the holder of the private key. When bytes change, the original signature will no longer verify successfully under standard cryptographic security assumptions.
+- **Key-based origin authentication:** a valid signature proves a relationship with the private key corresponding to the **public key used for verification**. To authenticate the *identity of a partner, organization, or user*, you must also verify that the public key was actually issued to an authorized principal.
 
-Không suy luận rằng `verify(...) == true` tự động có nghĩa “dữ liệu này do công ty X phát hành” khi chưa có **trust relationship** đối với public key. Kẻ tấn công có thể tự tạo cặp khóa, ký dữ liệu giả và đưa cả public key của mình; phép kiểm tra có thể đúng với public key đó, nhưng **không chứng minh đúng đối tác**.
+Do not conclude that `verify(...) == true` automatically means "this data was issued by company X" without an established **trust relationship** for the public key. An attacker can generate their own key pair, sign forged data, and supply their own public key; verification may succeed with that public key, yet it **does not prove the legitimate partner**.
 
-### Một chữ ký không che giấu dữ liệu
+### A Signature Does Not Hide Data
 
-EdDSA **không mã hóa thông điệp**: nội dung có thể được gửi ở dạng đọc được. Nếu cần bảo mật nội dung trên đường truyền, dùng TLS được xác thực đúng; nếu cần bảo mật dữ liệu lưu trữ, dùng cơ chế encryption phù hợp. Chữ ký số và encryption giải quyết **các yêu cầu khác nhau** và có thể kết hợp khi cần.
+EdDSA **does not encrypt the message**: the content can be transmitted in readable form. If you need content confidentiality in transit, use properly authenticated TLS; if you need confidentiality for stored data, use an appropriate encryption mechanism. Digital signatures and encryption solve **different requirements** and can be combined when needed.
 
-## 2. Mô hình hai bên: ký bằng khóa riêng, xác minh bằng khóa công khai
+## 2. Two-Party Model: Sign with Private Key, Verify with Public Key
 
 ~~~text
-BÊN KÝ                                      BÊN XÁC MINH
+SIGNER                                      VERIFIER
 
 privateKey                                  trusted publicKey
 messageBytes                                      |
@@ -40,38 +40,38 @@ EdDSA Sign --------------> signatureBytes ---> EdDSA Verify
      +---------------> messageBytes --------------+
                                                   |
                                                   v
-                                     valid true / false / lỗi
+                                     valid true / false / error
 ~~~
 
-Các thành phần:
+Components:
 
-1. **Message bytes:** dãy byte chính xác được đưa vào thuật toán, ví dụ UTF-8 của một văn bản có định dạng rõ.
-2. **PrivateKey:** chỉ bên có quyền ký được sử dụng; phải được bảo vệ.
-3. **Signature bytes:** chữ ký được trả về từ `Signature.sign()`.
-4. **PublicKey:** dùng để xác minh; **không** cần biết private key.
-5. **Chính sách tin cậy:** ánh xạ public key sang signer, quyền ký, loại thông điệp và kỳ hiệu lực.
+1. **Message bytes:** the exact byte sequence fed into the algorithm, such as the UTF-8 encoding of a clearly formatted text.
+2. **PrivateKey:** used only by the party authorized to sign; must be protected.
+3. **Signature bytes:** the signature returned by `Signature.sign()`.
+4. **PublicKey:** used for verification; **does not** require knowledge of the private key.
+5. **Trust policy:** maps the public key to the signer, signing permissions, message types, and validity period.
 
-Nếu signature không hợp lệ, hệ thống phải **từ chối**, không được tự thay bytes hoặc chọn lại một public key do người gửi tự khai để cố đạt kết quả `true`.
+If a signature is invalid, the system must **reject** it; it must never alter the bytes or switch to a sender-supplied public key to try to force a `true` result.
 
-## 3. EdDSA, Ed25519 và Ed448 trong Java 15
+## 3. EdDSA, Ed25519, and Ed448 in Java 15
 
-**EdDSA** là họ thuật toán chữ ký số dựa trên đường cong Edwards, được mô tả trong **RFC 8032**. JEP 339 đưa các thuật toán cần thiết vào Java SE/JDK 15. Hai biến thể phổ biến:
+**EdDSA** is a family of digital signature algorithms based on Edwards curves, specified in **RFC 8032**. JEP 339 brought the required algorithms into Java SE/JDK 15. Two common variants:
 
-| Đặc tính | Ed25519 | Ed448 |
+| Property | Ed25519 | Ed448 |
 | --- | --- | --- |
-| Đường cong | edwards25519 | edwards448 |
-| Tên thuật toán Java | `"Ed25519"` | `"Ed448"` |
-| Độ dài chữ ký thuần theo RFC 8032 | **64 byte** | **114 byte** |
-| Độ mạnh an toàn danh nghĩa theo RFC | Khoảng 128 bit | Khoảng 224 bit |
-| Hàm băm nằm trong định nghĩa thuật toán | SHA-512 | SHAKE256 |
-| Công dụng | Chữ ký số | Chữ ký số |
+| Curve | edwards25519 | edwards448 |
+| Java algorithm name | `"Ed25519"` | `"Ed448"` |
+| Pure signature length per RFC 8032 | **64 bytes** | **114 bytes** |
+| Nominal security strength per RFC | About 128 bits | About 224 bits |
+| Hash function defined in the algorithm | SHA-512 | SHAKE256 |
+| Purpose | Digital signature | Digital signature |
 
-Tên `"EdDSA"` cũng là tên thuật toán chuẩn trong JCA, nhưng khi cần đảm bảo chính xác curve, hãy dùng tên cụ thể `"Ed25519"` hoặc `"Ed448"` trong cả `KeyPairGenerator` và `Signature`.
+The name `"EdDSA"` is also a standard algorithm name in JCA, but when you need to guarantee the exact curve, use the specific name `"Ed25519"` or `"Ed448"` in both `KeyPairGenerator` and `Signature`.
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~java
-// Mảnh mã minh họa trong phương thức có xử lý ngoại lệ bảo mật.
+// Illustrative snippet inside a method that handles security exceptions.
 KeyPairGenerator keyGenerator =
         KeyPairGenerator.getInstance("Ed25519");
 KeyPair pair = keyGenerator.generateKeyPair();
@@ -79,66 +79,66 @@ KeyPair pair = keyGenerator.generateKeyPair();
 Signature signature = Signature.getInstance("Ed25519");
 ~~~
 
-Các lớp trên thuộc `java.security`. Đoạn này tạo khóa mới cho demo; trong production, private key phải được quản lý với danh tính, quyền ký, rotation và bảo vệ phù hợp.
+The classes above belong to `java.security`. This snippet generates a new key pair for demonstration; in production, private keys must be managed with appropriate identity binding, signing permissions, rotation, and protection.
 
-**Phân biệt ba thuật toán dễ nhầm:**
+**Distinguish three easily confused algorithms:**
 
-- **Ed25519:** ký và xác minh chữ ký số.
-- **X25519:** trao đổi/thỏa thuận khóa (key agreement), **không** phải signature. Không dùng `KeyAgreement.getInstance("X25519")` để ký.
-- **ECDSA:** một họ chữ ký số khác, có quy tắc và encoding khác; thuật toán `SHA256withECDSA` không tương đương Ed25519.
+- **Ed25519:** signing and verifying digital signatures.
+- **X25519:** key exchange / key agreement, **not** signatures. Do not use `KeyAgreement.getInstance("X25519")` for signing.
+- **ECDSA:** a different signature family with different rules and encoding; the algorithm `SHA256withECDSA` is not equivalent to Ed25519.
 
-### Ed25519 có tính xác định
+### Ed25519 Is Deterministic
 
-Ed25519 thuần theo RFC 8032 là thuật toán ký **deterministic**: cùng private key và cùng message bytes cho cùng chữ ký. Điều đó **không** làm cho quá trình sinh **cặp khóa** trở thành dễ đoán: key generation vẫn cần randomness an toàn.
+Pure Ed25519 per RFC 8032 is a **deterministic** signing algorithm: the same private key and the same message bytes produce the same signature. That **does not** make **key pair** generation predictable: key generation still requires secure randomness.
 
-Tính xác định cũng **không đồng nghĩa chống phát lại**. Một bản tin và chữ ký hợp lệ có thể bị gửi lại nguyên vẹn nếu giao thức không kiểm tra requestId/nonce/thời hạn.
+Determinism also **does not mean replay protection**. A valid message and signature can be replayed intact if the protocol does not check a requestId, nonce, or expiration.
 
-Không tự tạo một biến thể ký bằng cách hash message trước bằng SHA-256 rồi gọi Ed25519. RFC 8032 đã quy định việc băm nội bộ; Ed25519ph là một biến thể prehash riêng và **không đồng nghĩa** ký digest SHA-256 bằng Ed25519 thuần.
+Do not invent a signing variant by hashing the message first with SHA-256 and then calling Ed25519. RFC 8032 already specifies internal hashing; Ed25519ph is a separate prehash variant and is **not equivalent** to signing a SHA-256 digest with pure Ed25519.
 
-## 4. Java Signature API: vòng đời một lần ký
+## 4. Java Signature API: Lifecycle of One Signing Operation
 
-`java.security.Signature` là API chính của Java Cryptography Architecture:
+`java.security.Signature` is the primary API in the Java Cryptography Architecture:
 
 ~~~java
-// Mảnh mã minh họa: PrivateKey privateKey và byte[] bytes đã có.
+// Illustrative snippet: PrivateKey privateKey and byte[] bytes are already available.
 Signature signer = Signature.getInstance("Ed25519");
 signer.initSign(privateKey);
 signer.update(bytes);
 byte[] signatureBytes = signer.sign();
 ~~~
 
-Quy trình:
+Flow:
 
-1. **`getInstance("Ed25519")`:** tìm security provider hỗ trợ algorithm này; có thể ném `NoSuchAlgorithmException` nếu thiếu.
-2. **`initSign(privateKey)`:** đặt engine vào trạng thái ký với khóa riêng; có thể ném `InvalidKeyException` nếu khóa không phù hợp.
-3. **`update(bytes)`:** truyền đúng dữ liệu cần ký theo thứ tự.
-4. **`sign()`:** hoàn tất chữ ký, trả một `byte[]`.
+1. **`getInstance("Ed25519")`:** locates a security provider supporting this algorithm; may throw `NoSuchAlgorithmException` if unavailable.
+2. **`initSign(privateKey)`:** places the engine in signing state with the private key; may throw `InvalidKeyException` if the key is unsuitable.
+3. **`update(bytes)`:** feeds the exact data to be signed in order.
+4. **`sign()`:** completes the signature and returns a `byte[]`.
 
-**Không** sử dụng private key làm “khóa giải mã” hay chuyển `Signature` thành cipher. Chữ ký trả về có định dạng của thuật toán EdDSA, không phải nội dung được mã hóa.
+Do **not** use a private key as a "decryption key" or treat `Signature` as a cipher. The returned signature is in the EdDSA algorithm format, not encrypted content.
 
-### Xác minh đối xứng về dữ liệu, bất đối xứng về khóa
+### Symmetric in Data, Asymmetric in Keys for Verification
 
 ~~~java
-// Mảnh mã minh họa: PublicKey trustedPublicKey,
-// byte[] bytes và byte[] signatureBytes đã có.
+// Illustrative snippet: PublicKey trustedPublicKey,
+// byte[] bytes, and byte[] signatureBytes are already available.
 Signature verifier = Signature.getInstance("Ed25519");
 verifier.initVerify(trustedPublicKey);
 verifier.update(bytes);
 boolean valid = verifier.verify(signatureBytes);
 ~~~
 
-Ở đây:
+Here:
 
-- Khóa **công khai** phải là khóa đã được bên nhận tin cậy để xác minh đối tác/nguồn phát hành.
-- `update` phải nhận **đúng cùng dãy bytes** như phía ký.
-- `verify` trả `true` khi thuật toán xác minh thành công, `false` khi không hợp lệ; các lỗi khóa/provider/định dạng cũng có thể gây **ngoại lệ**.
-- Một ngoại lệ không phải “thành công một phần”; hệ thống nên **fail closed**.
+- The **public** key must be one already trusted by the recipient to verify the partner or issuer.
+- `update` must receive the **exact same sequence of bytes** as the signing side.
+- `verify` returns `true` when verification succeeds and `false` when invalid; key, provider, or format errors may also throw an **exception**.
+- An exception is not "partial success"; the system should **fail closed**.
 
-`Signature` là engine có trạng thái. Tránh chia sẻ cùng một instance như singleton giữa nhiều request/thread nếu không có kiểm soát theo hợp đồng provider; cách đơn giản là tạo engine riêng cho từng operation.
+`Signature` is a stateful engine. Avoid sharing a single instance as a singleton across multiple requests or threads without synchronization per the provider contract; the simplest approach is to create a separate engine instance per operation.
 
-## 5. Java runnable: thông điệp gốc, bị sửa, sai khóa và Base64
+## 5. Runnable Java: Original Message, Tampered Message, Wrong Key, and Base64
 
-Lưu file **`EdDsaIntegrityDemo.java`**:
+Save the file **`EdDsaIntegrityDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -212,14 +212,14 @@ public class EdDsaIntegrityDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+ có provider hỗ trợ Ed25519:
+Compile and run with JDK 17+ using a provider that supports Ed25519:
 
 ~~~bash
 javac EdDsaIntegrityDemo.java
 java EdDsaIntegrityDemo
 ~~~
 
-**Stdout kỳ vọng:** (cặp khóa khác được tạo ngẫu nhiên; xác suất trùng là không đáng kể)
+**Expected stdout:** (the other key pair is generated randomly; collision probability is negligible)
 
 ~~~text
 signature bytes: 64
@@ -231,38 +231,38 @@ Base64 roundtrip valid: true
 deterministic: true
 ~~~
 
-Giải thích:
+Explanation:
 
-- **64 byte** là độ dài chữ ký Ed25519 theo RFC 8032.
-- Với đúng public key và đúng message bytes, `verify` trả `true`.
-- Thay `amount=100` thành `amount=900` làm thay đổi bytes, khiến chữ ký cũ không còn đúng.
-- Chỉ thêm một byte LF (`\n`) cũng khiến verification sai.
-- Khóa công khai của một cặp khóa **khác** không xác minh được chữ ký tạo từ private key ban đầu.
-- Chuyển signature sang Base64 rồi decode về bytes gốc **không ảnh hưởng** khả năng verify; Base64 chỉ là **encoding để truyền tải**.
-- Ed25519 thuần tạo cùng chữ ký khi ký lại cùng bytes bằng cùng private key.
+- **64 bytes** is the Ed25519 signature length per RFC 8032.
+- With the matching public key and exact message bytes, `verify` returns `true`.
+- Changing `amount=100` to `amount=900` alters the bytes, causing the original signature to no longer verify.
+- Appending even a single LF byte (`\n`) causes verification to fail.
+- A public key from a **different** key pair cannot verify a signature created by the original private key.
+- Encoding the signature to Base64 and decoding it back to the original bytes **does not affect** verification; Base64 is strictly a **transport encoding**.
+- Pure Ed25519 produces the same signature when re-signing the same bytes with the same private key.
 
-Trong thực tế, public key mà hệ thống tin cậy phải được **phân phối, lưu và quản lý** theo chính sách danh tính. Demo sinh cặp khóa mới mỗi lần chạy chỉ để học API.
+In practice, the public key trusted by the system must be **distributed, stored, and managed** according to an identity policy. Generating a new key pair on each run is solely for learning the API.
 
-Khi compiler hỗ trợ kiểm tra mức API Java 15:
+When compiling with a compiler that supports targeting the Java 15 API level:
 
 ~~~bash
 javac --release 15 EdDsaIntegrityDemo.java
 ~~~
 
-JEP 339 là tính năng Java 15 đã hoàn thiện, không cần `--enable-preview`.
+JEP 339 is a finalized Java 15 feature and does not require `--enable-preview`.
 
-## 6. Tính toàn vẹn áp dụng lên **bytes**, không phải nội dung nhìn thấy
+## 6. Integrity Applies to **Bytes**, Not Visible Content
 
-Chữ ký EdDSA được tạo trên **dãy byte**. Một số chuỗi trông gần giống nhau vẫn có bytes khác:
+EdDSA signatures are computed over a **byte sequence**. Strings that look nearly identical can still have different bytes:
 
-- Dấu xuống dòng `LF` và `CRLF`.
-- Hai biểu diễn Unicode `NFC`/`NFD` của cùng chữ có dấu.
-- UTF-8 và một charset khác.
-- Thêm khoảng trắng ở đầu/cuối, tab hay BOM.
-- Hai dạng serialization JSON khác thứ tự key hoặc khác cách escape.
-- Hai cách biểu diễn số, thời điểm hoặc URL có ý nghĩa giống nhau nhưng bytes khác.
+- `LF` versus `CRLF` line endings.
+- Two Unicode representations (`NFC`/`NFD`) of the same accented character.
+- UTF-8 versus a different charset.
+- Leading/trailing whitespace, tabs, or a BOM.
+- Two JSON serializations with different key ordering or escaping.
+- Two representations of numbers, timestamps, or URLs that have the same meaning but different bytes.
 
-Ví dụ:
+Example:
 
 ~~~java
 String a = "A\nB";
@@ -272,47 +272,47 @@ boolean same = Arrays.equals(
         b.getBytes(StandardCharsets.UTF_8)); // false
 ~~~
 
-Đoạn trên là **mảnh mã trong một phương thức**, giả định có import `Arrays` và `StandardCharsets`.
+The snippet above is a **fragment inside a method**, assuming `Arrays` and `StandardCharsets` are imported.
 
-`Signature.verify` không tự sửa newline, không chuẩn hóa Unicode, không canonicalize JSON và không bỏ khoảng trắng. Nếu một bên ký **raw bytes** nhưng bên còn lại parse rồi serialize lại trước khi verify, chữ ký có thể thất bại dù người đọc thấy nội dung tương tự.
+`Signature.verify` does not normalize newlines, normalize Unicode, canonicalize JSON, or trim whitespace. If one side signs **raw bytes** while the other side parses and re-serializes before verifying, verification can fail even though a human reader sees equivalent content.
 
-### Cách thiết kế A: ký đúng payload bytes
+### Design Approach A: Sign the Exact Payload Bytes
 
 ~~~text
-Nguồn dữ liệu
-    -> serialize chính xác một lần -> payloadBytes
+Data source
+    -> serialize once into exact form -> payloadBytes
     -> sign(payloadBytes) -> signature
-    -> truyền payloadBytes + signature + keyId
-    -> verify(payloadBytes, signature, publicKey tin cậy)
-    -> parse dữ liệu sau khi xác minh
+    -> transmit payloadBytes + signature + keyId
+    -> verify(payloadBytes, signature, trusted publicKey)
+    -> parse data after verification
 ~~~
 
-Đây là thiết kế tương đối đơn giản và dễ debug. Không thay đổi payload bytes trên đường vận chuyển. `keyId` chỉ giúp tra khóa; nó không phải bảo đảm về danh tính nếu tra sai registry.
+This design is relatively simple and easy to debug. Do not modify payload bytes in transit. `keyId` only helps look up a key; it does not guarantee identity if looked up in the wrong registry.
 
-### Cách thiết kế B: ký dạng canonical được định nghĩa
+### Design Approach B: Sign a Defined Canonical Form
 
-Nếu giao thức cần so khớp dữ liệu đã parse và chuẩn hóa, phải định nghĩa **canonicalization** chi tiết: encoding, quy tắc Unicode, thứ tự trường, cách encode số, string escaping, null, whitespace, dấu xuống dòng và các trường được phép bỏ/giữ.
+If the protocol needs to match parsed and normalized data, it must specify **canonicalization** in detail: encoding, Unicode rules, field ordering, number encoding, string escaping, nulls, whitespace, line endings, and which fields may be omitted or retained.
 
-Ví dụ **sơ đồ ý tưởng**:
+**Conceptual diagram** example:
 
 ~~~text
-object nghiệp vụ
- -> canonical serializer theo đặc tả chung
+business object
+ -> canonical serializer per shared specification
  -> canonicalBytes
- -> Ed25519 signature trên canonicalBytes
- -> bên nhận tạo lại chính xác canonicalBytes
+ -> Ed25519 signature over canonicalBytes
+ -> recipient reconstructs exact canonicalBytes
  -> verify
 ~~~
 
-Không tự cho rằng “sort key rồi gọi `toString()`” đã tạo JSON canonical đáng tin cậy. Nếu ký JSON theo dạng chuẩn, có thể xem xét cơ chế canonical hóa được định nghĩa rõ và phù hợp giao thức (ví dụ JSON Canonicalization Scheme). Bất cứ bên nào tham gia cũng phải dùng **đúng một quy tắc** và test các trường hợp Unicode, số lớn, escaping và newline.
+Do not assume that "sorting keys and calling `toString()`" produces reliable canonical JSON. When signing JSON in canonical form, consider a well-defined canonicalization mechanism appropriate for the protocol (such as the JSON Canonicalization Scheme). Every participating party must apply **the exact same rules** and test edge cases involving Unicode, large numbers, escaping, and newlines.
 
-**Nguyên tắc:** đừng chuẩn hóa “cho dễ đọc” ở một phía nhưng không quy định trong hợp đồng dữ liệu. Đó là nguồn lỗi xác minh chữ ký thường gặp.
+**Rule:** never normalize "for readability" on only one side when it is not specified in the data contract. That is a common source of signature verification failures.
 
-## 7. Chữ ký không thay thế chống phát lại và quyền hạn
+## 7. Signatures Do Not Replace Replay Protection or Authorization
 
-Chữ ký không tự mang timestamp đáng tin cậy và cũng không đánh dấu “giao dịch này đã xử lý một lần”.
+A signature does not inherently carry a trusted timestamp, nor does it mark "this transaction has already been processed once."
 
-Ví dụ một yêu cầu hợp lệ:
+Example of a valid request:
 
 ~~~text
 version=1
@@ -323,97 +323,97 @@ issuedAt=2026-11-08T00:00:00Z
 expiresAt=2026-11-08T00:05:00Z
 ~~~
 
-Nếu người nhận chỉ gọi `verify` rồi thực hiện chuyển tiền, kẻ tấn công có thể phát lại **nguyên thông điệp đã ký và signature**. Mọi byte vẫn không đổi, vì thế verification vẫn có thể `true`.
+If the recipient merely calls `verify` and then executes the transfer, an attacker can replay **the exact signed message and signature**. Every byte remains unchanged, so verification can still return `true`.
 
-Cần ràng buộc **và ký** các trường có ý nghĩa cho nghiệp vụ:
+You must bind **and sign** business-relevant fields:
 
-- `requestId`/nonce/idempotency key: đánh dấu yêu cầu đã dùng.
-- `issuedAt`/`expiresAt` và policy đồng hồ: giới hạn hiệu lực.
-- `recipient`, `amount`, `currency`: không cho phép sửa một thành phần quan trọng mà chữ ký vẫn hợp lệ trên phần còn lại.
-- `messageType`, `protocolVersion`, `audience`, `tenantId`, `resourceId` nếu có: giới hạn ngữ cảnh sử dụng chữ ký.
+- `requestId`/nonce/idempotency key: marks the request as already used.
+- `issuedAt`/`expiresAt` and clock policy: limits validity duration.
+- `recipient`, `amount`, `currency`: prevents modifying a critical field while keeping the signature valid over the rest.
+- `messageType`, `protocolVersion`, `audience`, `tenantId`, `resourceId` if applicable: restricts the context in which the signature is valid.
 
-Sau verify thành công, hệ thống vẫn phải **xác thực quyền của signer**, kiểm tra hạn dùng, từ chối requestId đã xử lý và thực hiện idempotency/atomicity phù hợp. Kiểm tra timestamp mà không lưu trạng thái request có thể vẫn cho phép replay trong cửa sổ hiệu lực.
+After successful verification, the system must still **authorize the signer's permissions**, check expiration, reject already-processed `requestId` values, and enforce appropriate idempotency/atomicity. Checking timestamps without storing request state can still allow replays within the validity window.
 
-### Domain separation
+### Domain Separation
 
-Cùng một khóa đôi khi được dùng cho nhiều loại thông điệp; rủi ro là chữ ký cho message có cùng bytes ở giao thức A lại được nhận ở giao thức B.
+The same key is sometimes used for multiple message types; the risk is that a signature for a message with identical bytes in protocol A is accepted in protocol B.
 
-Ở **tầng ứng dụng**, dùng message encoding không nhập nhằng và prefix/ngữ cảnh tĩnh đã được định nghĩa trong **bytes được ký**, ví dụ có version + messageType + body length. Không chỉ thêm một nhãn ngoài signature rồi giả định nhãn đó được bảo vệ.
+At the **application layer**, use unambiguous message encoding and a static prefix/context defined inside the **signed bytes**, such as `version` + `messageType` + body length. Do not merely attach a label outside the signature and assume that label is protected.
 
-Không tự thay đổi công thức mật mã Ed25519; mục tiêu là **định dạng message** một cách rõ ràng trước `Signature.update`.
+Do not alter the Ed25519 cryptographic formula yourself; the goal is to **format the message** unambiguously before `Signature.update`.
 
-## 8. So sánh EdDSA với hash, HMAC, encryption và TLS
+## 8. Comparing EdDSA with Hashes, HMAC, Encryption, and TLS
 
-| Cơ chế | Khả năng chính | Điều không tự cung cấp |
+| Mechanism | Primary capability | What it does not provide by itself |
 | --- | --- | --- |
-| Hash như SHA-256 | Digest kiểm tra dữ liệu có đổi hay không | Nếu attacker sửa payload và tính lại hash, **không có xác thực người gửi** |
-| HMAC | Xác thực tính toàn vẹn bằng **shared secret** | Không hỗ trợ public verification nếu không tiết lộ shared secret |
-| Chữ ký EdDSA | Xác minh message với **public key**, private key dùng để ký | Không mã hóa, không tự xác thực danh tính/khả năng replay |
-| TLS được cấu hình đúng | Bảo mật và toàn vẹn kết nối mạng | Không nhất thiết cung cấp chữ ký payload tồn tại sau chuyển tiếp/lưu trữ |
-| Encryption/AEAD | Bảo mật nội dung; AEAD còn bảo vệ tính toàn vẹn theo secret key | Không phải chữ ký công khai của một signer |
-| Checksum/CRC | Phát hiện hỏng dữ liệu ngẫu nhiên | Không chống sửa đổi có chủ ý |
+| Hash such as SHA-256 | Digest to check whether data changed | If an attacker modifies the payload and recomputes the hash, **there is no sender authentication** |
+| HMAC | Integrity authentication using a **shared secret** | Does not support public verification without revealing the shared secret |
+| EdDSA signature | Verifies a message with a **public key**; private key is used to sign | Does not encrypt, and does not by itself verify identity or prevent replay |
+| Properly configured TLS | Confidentiality and integrity of a network connection | Does not inherently provide a payload signature that persists after forwarding or storage |
+| Encryption/AEAD | Content confidentiality; AEAD also protects integrity under a secret key | Not a publicly verifiable signature from a signer |
+| Checksum/CRC | Detects accidental data corruption | Does not resist intentional modification |
 
-**Dùng EdDSA khi** nhiều bên cần xác minh một bản phát hành, message hay artifact mà không cần được cấp private key: manifest phần mềm đã ký, thông điệp được xác minh sau lưu trữ, tài liệu/bản tin giao tiếp với bên thứ ba, hoặc record có nguồn phát hành được quản lý.
+**Use EdDSA when** multiple parties need to verify a release, message, or artifact without being given the private key: signed software manifests, messages verified after storage, documents/messages exchanged with third parties, or records with a managed issuer.
 
-**Không nhất thiết dùng EdDSA** khi ứng dụng chỉ cần kiểm tra lỗi truyền ngẫu nhiên; ở các giao thức dựa trên shared secret, HMAC có thể phù hợp. Quyết định phụ thuộc mục tiêu và trust model, không phụ thuộc khẩu hiệu “ký luôn an toàn hơn”.
+**You do not necessarily need EdDSA** when an application only needs to detect accidental transmission errors; in protocols based on a shared secret, HMAC may be appropriate. The decision depends on goals and trust model, not on a slogan like "signing is always safer."
 
-## 9. Public key phải được tin cậy từ trước
+## 9. Public Keys Must Be Trusted in Advance
 
-Một tình huống tấn công:
+An attack scenario:
 
-1. Ứng dụng mong nhận dữ liệu từ **Đối tác A**.
-2. Attacker tự tạo cặp Ed25519 và ký payload giả.
-3. Attacker gửi payload, chữ ký và **public key của chính attacker**.
-4. Ứng dụng gọi `verify(payload, signature, suppliedPublicKey)` → `true`.
-5. Ứng dụng nhận là “Đối tác A đã ký” → **sai**, vì không xác thực sở hữu khóa.
+1. The application expects data from **Partner A**.
+2. The attacker generates an Ed25519 key pair and signs a forged payload.
+3. The attacker sends the payload, signature, and **the attacker's own public key**.
+4. The application calls `verify(payload, signature, suppliedPublicKey)` → `true`.
+5. The application accepts it as "signed by Partner A" → **wrong**, because key ownership was never verified.
 
-Giải pháp đúng ở tầng ứng dụng:
+Proper application-layer solution:
 
-- Phân phối public key qua kênh được xác thực, trust store, certificate/pinning hoặc cơ chế đăng ký khóa tin cậy.
-- `keyId` chỉ là một **tên tra khóa**; phải resolve sang public key trong registry **được phép**, không tin key mới do message bất kỳ đưa vào.
-- Ràng buộc khóa với danh tính signer, tenant/audience, loại thông điệp, phiên bản thuật toán, quyền ký và trạng thái hiệu lực.
-- Có chính sách key rotation, revocation, xử lý khi khóa bị lộ, và quy tắc đọc lại chữ ký cũ.
-- Ghi audit có mức độ phù hợp, tránh log private key hoặc dữ liệu nhạy cảm.
+- Distribute public keys over an authenticated channel, trust store, certificate/pinning, or trusted key registry.
+- `keyId` is only a **key lookup identifier**; resolve it to a public key in an **authorized** registry, never trusting an arbitrary new key supplied by an incoming message.
+- Bind keys to signer identity, tenant/audience, message type, algorithm version, signing permissions, and validity status.
+- Maintain policies for key rotation, revocation, compromise response, and rules for re-verifying historical signatures.
+- Write audit logs at an appropriate level while avoiding logging private keys or sensitive data.
 
-### Bảo vệ private key
+### Protecting Private Keys
 
-Private key là tài sản quan trọng:
+Private keys are critical assets:
 
-- Không hardcode private key vào mã nguồn, commit lên Git hay ghi vào log.
-- Dùng cơ chế lưu trữ có quản lý quyền, secret manager, KeyStore/HSM/KMS phù hợp với thuật toán và yêu cầu vận hành.
-- Hạn chế ai/process nào được gọi chức năng ký; không cấp cho mọi dịch vụ quyền tạo chữ ký phát hành.
-- Có quy trình rotation, revoke và ứng phó khi nghi ngờ compromise.
-- Không tưởng `Base64.encode(privateKeyBytes)` là cách mã hóa an toàn; Base64 chỉ đổi cách biểu diễn.
+- Never hardcode private keys in source code, commit them to Git, or write them to logs.
+- Use access-controlled storage, secret managers, KeyStore, HSM, or KMS appropriate to the algorithm and operational requirements.
+- Restrict which users or processes can invoke signing; do not grant every service permission to produce issuer signatures.
+- Establish procedures for rotation, revocation, and incident response upon suspected compromise.
+- Never mistake `Base64.encode(privateKeyBytes)` for secure encryption; Base64 only changes representation.
 
-Một chữ ký mật mã hợp lệ không tự đảm bảo **không thể chối bỏ về mặt pháp lý**: còn phụ thuộc việc định danh chủ thể, quản lý quyền truy cập khóa, lịch sử thu hồi, timestamp đáng tin và các quy trình nghiệp vụ/pháp lý.
+A cryptographically valid signature does not automatically guarantee **legal non-repudiation**: that also depends on principal identification, key access controls, revocation history, trusted timestamps, and operational/legal processes.
 
-## 10. Chữ ký và key encoding: Base64 không phải mã hóa
+## 10. Signatures and Key Encoding: Base64 Is Not Encryption
 
-`Signature.sign()` trả `byte[]` chữ ký. Có thể chuyển thành Base64 khi giao tiếp qua JSON/HTTP:
+`Signature.sign()` returns the signature `byte[]`. It can be encoded as Base64 when transmitted over JSON or HTTP:
 
 ~~~java
 String value = Base64.getEncoder().encodeToString(signatureBytes);
 byte[] restored = Base64.getDecoder().decode(value);
 ~~~
 
-Đây là **mảnh minh họa trong phương thức**, cần import `java.util.Base64`.
+This is an **illustrative snippet inside a method** and requires importing `java.util.Base64`.
 
-- Với **Ed25519**, signature thuần dài **64 bytes**.
-- Với **Ed448**, signature thuần dài **114 bytes**.
-- Độ dài Base64 sẽ khác độ dài raw bytes do encoding; không suy ra algorithm chỉ từ hình thức văn bản nếu protocol đã có metadata chuẩn.
-- Chữ ký không chứa message gốc, và Base64 không tạo secrecy.
+- For **Ed25519**, a raw signature is **64 bytes** long.
+- For **Ed448**, a raw signature is **114 bytes** long.
+- The Base64 length differs from the raw byte length due to encoding; do not infer the algorithm solely from text appearance when the protocol already defines standard metadata.
+- A signature does not contain the original message, and Base64 provides no secrecy.
 
-Khi xuất/nhập khóa Java, đừng giả định `PublicKey.getEncoded()` luôn là raw 32-byte Ed25519 public key. Key objects của JCA thường sử dụng **X.509 SubjectPublicKeyInfo** cho public key và **PKCS#8** cho private key, với header/algorithm identifiers. Khi cần import, dùng `KeyFactory` cùng `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` theo định dạng thực tế; một số khóa trong HSM không được export.
+When exporting or importing Java keys, do not assume `PublicKey.getEncoded()` is always a raw 32-byte Ed25519 public key. JCA key objects typically use **X.509 SubjectPublicKeyInfo** for public keys and **PKCS#8** for private keys, with headers and algorithm identifiers. When importing, use `KeyFactory` with `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` according to the actual format; some keys inside an HSM cannot be exported.
 
-**Không dùng `SecretKeySpec` cho private/public keys EdDSA**: EdDSA là thuật toán bất đối xứng, không phải HMAC key.
+**Never use `SecretKeySpec` for EdDSA private/public keys**: EdDSA is an asymmetric algorithm, not an HMAC key.
 
-## 11. Lỗi xử lý dữ liệu lớn và prehash tùy tiện
+## 11. Pitfalls with Large Data and Arbitrary Prehashing
 
-`Signature.update(...)` có overload nhận từng phần buffer. Đối với tệp lớn, có thể đọc theo block thay vì tự tạo một array chứa toàn file:
+`Signature.update(...)` has overloads that accept partial buffers. For large files, you can read in chunks instead of allocating a single array for the entire file:
 
 ~~~java
-// Mảnh mã minh họa trong method có IOException/SignatureException.
-// Giả định signer.initSign(privateKey) và InputStream input đã có.
+// Illustrative snippet inside a method handling IOException/SignatureException.
+// Assumes signer.initSign(privateKey) and InputStream input already exist.
 byte[] buffer = new byte[8192];
 int count;
 while ((count = input.read(buffer)) != -1) {
@@ -424,119 +424,119 @@ while ((count = input.read(buffer)) != -1) {
 byte[] signed = signer.sign();
 ~~~
 
-Bên verify phải truyền **đúng byte sequence, đúng thứ tự**, kể cả khi kích thước các block khác nhau.
+The verifying side must pass the **exact byte sequence in the exact same order**, even if chunk sizes differ.
 
-**Không tự SHA-256 trước rồi gọi Ed25519 và mong tương thích với bên ký message gốc:**
+**Do not manually compute SHA-256 first and call Ed25519 expecting compatibility with a signer of the original message:**
 
 ~~~java
-// Cảnh báo: đoạn minh họa này ký digest, không phải ký message gốc.
+// Warning: this illustrative snippet signs the digest, not the original message.
 byte[] digest = MessageDigest.getInstance("SHA-256")
         .digest(messageBytes);
 signer.update(digest);
 ~~~
 
-Nếu bạn đưa digest vào `update`, thuật toán **ký chính digest bytes**. Điều đó khác ký trực tiếp message bytes theo định nghĩa Ed25519 thuần. Ed25519ph/Ed448ph trong RFC 8032 là **biến thể riêng**; không được đồng nhất với việc tự băm SHA-256.
+If you pass the digest to `update`, the algorithm **signs the digest bytes themselves**. That differs from directly signing the message bytes as defined by pure Ed25519. Ed25519ph/Ed448ph in RFC 8032 are **separate variants**; they must not be equated with manually hashing via SHA-256.
 
-Provider có thể đệm dữ liệu nội bộ, vì thế API `update` theo block **không cam kết** mọi triển khai sẽ dùng bộ nhớ hằng số với payload bất kỳ. Cần kiểm tra provider và workload nếu tệp rất lớn.
+A provider may buffer data internally, so the chunked `update` API **does not guarantee** every implementation uses constant memory for arbitrary payloads. Test the provider and workload when handling very large files.
 
-## 12. Quy trình verify theo nguyên tắc fail closed
+## 12. Verification Flow Following Fail-Closed Principles
 
-Một hệ thống nên có pipeline theo thứ tự rõ ràng:
+A system should follow a clear, ordered pipeline:
 
 ~~~text
-1. Nhận payload + signature + keyId + protocolVersion
-2. Áp giới hạn kích thước, cấu trúc và định dạng
-3. Xác định thuật toán từ allowlist/policy của hệ thống
-4. Tra publicKey TIN CẬY theo keyId và kiểm tra quyền/hiệu lực
-5. Khôi phục CHÍNH XÁC các bytes đã được ký
+1. Receive payload + signature + keyId + protocolVersion
+2. Enforce size, structure, and format limits
+3. Determine the algorithm from the system's allowlist/policy
+4. Look up the TRUSTED publicKey by keyId and check permissions/validity
+5. Reconstruct the EXACT bytes that were signed
 6. Signature.initVerify(publicKey), update(bytes), verify(signature)
-7. verify=false hoặc exception -> TỪ CHỐI
-8. verify=true -> kiểm tra audience, expiry, nonce/requestId, quyền hạn
-9. Nếu tất cả đạt -> thực hiện nghiệp vụ/idempotency atomically
+7. verify=false or exception -> REJECT
+8. verify=true -> check audience, expiry, nonce/requestId, authorization
+9. Only if all pass -> execute business logic / idempotency atomically
 ~~~
 
-Không cho người gửi tự chọn thuật toán yếu hoặc tự đổi key tùy ý từ trường `alg` trong payload. Chọn algorithm theo allowlist và ràng buộc với key policy, version, message type. Nếu metadata như tenant, thời hạn hoặc amount ảnh hưởng quyết định, nó phải được **bao gồm hoặc ràng buộc không nhập nhằng trong các bytes được ký**.
+Do not allow the sender to freely choose a weak algorithm or swap keys arbitrarily via an `alg` field in the payload. Select the algorithm from an allowlist and bind it to the key policy, version, and message type. If metadata such as tenant, expiration, or amount affects decisions, it must be **unambiguously included in or bound to the signed bytes**.
 
-## 13. Lỗi thường gặp, triệu chứng và hướng sửa
+## 13. Common Bugs, Symptoms, and Fixes
 
-| Hiện tượng | Nguyên nhân điển hình | Cách khắc phục |
+| Symptom | Typical cause | Fix |
 | --- | --- | --- |
-| `verify()` sai nhưng văn bản nhìn giống | Newline, charset, Unicode, JSON escaping khác | So sánh chính xác bytes; thống nhất serialization |
-| `verify()` đúng với payload giả của attacker | Public key chưa được gắn với signer tin cậy | Trust store/certificate/khóa đã đăng ký |
-| Signature hợp lệ nhưng request bị xử lý hai lần | Không chống replay | Nonce/requestId, expiry, idempotency |
-| `NoSuchAlgorithmException` | Provider không có Ed25519 | Chọn JDK/provider hỗ trợ tên chuẩn |
-| `InvalidKeyException` | Khóa không khớp thuật toán/curve | Dùng đúng Ed25519 key pair và encoding |
-| `SignatureException` hoặc signature sai định dạng | Dữ liệu chữ ký bị hỏng hoặc không hợp lệ | Fail closed; giới hạn độ dài và kiểm tra transport |
-| Sử dụng `X25519` với `Signature` | X25519 là key agreement | Dùng `Signature.getInstance("Ed25519")` |
-| Tự tính `SHA-256(message)` trước Ed25519 | Ký digest thay vì message theo protocol | Ký bytes mà giao thức định nghĩa |
-| Nhầm Base64 thành encryption | Chữ ký/nội dung vẫn công khai | Mã hóa riêng khi cần bí mật |
-| Private key bị lưu trong repository/log | Attacker có thể ký message giả | Key management và rotation/revocation |
-| Thấy `verify=true` và tự động cho phép mọi action | Chưa kiểm tra quyền/timestamp/resource | Kiểm tra policy sau signature |
-| Chỉ ký một số field và bỏ recipient | Field không được ký có thể bị sửa | Ký toàn bộ fields quan trọng |
-| Algorithm do input chỉ định không kiểm soát | Algorithm confusion/downgrade | Allowlist và key policy |
-| Dùng một `Signature` object đồng thời nhiều request | State engine bị trộn | Instance riêng cho mỗi operation hoặc quản lý an toàn |
+| `verify()` returns false even though text looks identical | Different newlines, charset, Unicode form, or JSON escaping | Compare exact bytes; standardize serialization |
+| `verify()` succeeds on attacker's forged payload | Public key is not bound to a trusted signer | Use a trust store, certificate, or registered keys |
+| Signature is valid but request is processed twice | Missing replay protection | Use nonce/requestId, expiry, and idempotency |
+| `NoSuchAlgorithmException` | Provider lacks Ed25519 | Choose a JDK/provider supporting the standard name |
+| `InvalidKeyException` | Key does not match the algorithm or curve | Use the proper Ed25519 key pair and encoding |
+| `SignatureException` or malformed signature | Corrupted or invalid signature bytes | Fail closed; enforce length limits and check transport |
+| Using `X25519` with `Signature` | X25519 is for key agreement | Use `Signature.getInstance("Ed25519")` |
+| Computing `SHA-256(message)` before Ed25519 | Signs digest instead of protocol message | Sign the bytes defined by the protocol |
+| Mistaking Base64 for encryption | Signature/content remains public | Encrypt separately when confidentiality is required |
+| Private key committed to repository or logged | Attacker can forge signatures | Proper key management, rotation, and revocation |
+| Allowing any action simply because `verify=true` | Missing authorization, timestamp, or resource checks | Enforce policy checks after signature verification |
+| Signing only some fields and omitting `recipient` | Unsigned fields can be tampered with | Sign all critical fields |
+| Algorithm taken unchecked from input | Algorithm confusion / downgrade | Use an allowlist and key policy |
+| Sharing one `Signature` object across concurrent requests | Engine state gets corrupted | Use a separate instance per operation or synchronize safely |
 
-## 14. Test cần có trước khi dùng trong sản phẩm
+## 14. Tests Needed Before Production Use
 
-1. **Happy path:** đúng bytes, đúng public key, đúng signature → `true`.
-2. **Đổi dữ liệu:** sửa một ký tự, một byte hoặc một field có ý nghĩa → verify fail.
-3. **Sai khóa:** verify với public key khác → fail.
-4. **Sai signature:** sửa/truncate signature → fail hoặc ngoại lệ được xử lý như fail.
-5. **Encoding:** LF/CRLF, Unicode dạng dựng sẵn/tách dấu, UTF-8, khoảng trắng → kiểm tra đúng hợp đồng.
-6. **Base64:** encode/decode tròn vòng giữ nguyên signature bytes.
-7. **Replay:** message/sig hợp lệ nhưng requestId cũ → tầng nghiệp vụ từ chối.
-8. **Hết hạn:** signature hợp lệ nhưng `expiresAt` cũ → từ chối.
-9. **Key rotation:** key cũ/mới được resolve qua keyId và trạng thái policy.
-10. **Input sai:** Base64 hỏng, keyId lạ, message quá lớn, thuật toán không cho phép → fail closed.
-11. **Cross-provider:** khi trao đổi giữa hệ thống khác nhau, dùng **RFC 8032 test vectors** và bộ dữ liệu nghiệp vụ để xác minh interoperability.
+1. **Happy path:** exact bytes, matching public key, valid signature → `true`.
+2. **Modified data:** alter one character, one byte, or a meaningful field → verification fails.
+3. **Wrong key:** verify with a different public key → fails.
+4. **Invalid signature:** alter or truncate the signature → fails or throws an exception handled as failure.
+5. **Encoding:** LF/CRLF, precomposed/decomposed Unicode, UTF-8, whitespace → verify against the contract.
+6. **Base64:** roundtrip encode/decode preserves signature bytes.
+7. **Replay:** valid message/signature with an already-used `requestId` → rejected by the business layer.
+8. **Expiration:** valid signature with an expired `expiresAt` → rejected.
+9. **Key rotation:** old/new keys resolved via `keyId` and policy status.
+10. **Malformed input:** corrupted Base64, unknown `keyId`, oversized message, disallowed algorithm → fail closed.
+11. **Cross-provider:** when interoperating across different systems, use **RFC 8032 test vectors** and business test datasets to verify interoperability.
 
-Không chỉ kiểm tra `verify=true`. Security test phải xác nhận các **điều kiện thất bại quan trọng** đều bị từ chối.
+Do not test only `verify=true`. Security tests must confirm that all **critical failure conditions** are rejected.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-**Câu 1.** Kẻ tấn công đổi `amount=100` thành `amount=900` sau khi thông điệp được ký. Nếu `amount` nằm trong dữ liệu đã ký, chuyện gì xảy ra?
+**Q1.** An attacker changes `amount=100` to `amount=900` after the message was signed. If `amount` is included in the signed data, what happens?
 
-**Đáp án:** signature cũ không còn xác minh thành công với trusted public key và dữ liệu mới, theo giả định an toàn Ed25519.
+**Answer:** The original signature will no longer verify successfully against the trusted public key and the modified data, under Ed25519 security assumptions.
 
-**Câu 2.** Attacker tự tạo Ed25519 key pair, ký thông điệp giả và gửi public key của attacker kèm message. `verify=true` có chứng minh message do đối tác thật phát hành không?
+**Q2.** An attacker generates their own Ed25519 key pair, signs a forged message, and sends their public key along with the message. Does `verify=true` prove the message was issued by the real partner?
 
-**Đáp án:** **Không**. Chỉ có thể kết luận chữ ký phù hợp **public key được cung cấp**. Phải xác định public key tin cậy gắn với đối tác theo cơ chế ngoài chữ ký.
+**Answer:** **No**. It only concludes that the signature matches the **supplied public key**. You must establish a trusted public key bound to the partner via a mechanism outside the signature itself.
 
-**Câu 3.** Chữ ký EdDSA có tự chống phát lại không?
+**Q3.** Does an EdDSA signature inherently prevent replay attacks?
 
-**Đáp án:** Không. Cần requestId/nonce, hết hạn và trạng thái/idempotency phía nhận; các trường liên quan cần được ký.
+**Answer:** No. You need a `requestId`/nonce, expiration, and receiver-side state/idempotency; the relevant fields must be signed.
 
-**Câu 4.** Vì sao đổi `LF` sang `CRLF` có thể khiến verify sai dù văn bản hiển thị giống?
+**Q4.** Why can changing `LF` to `CRLF` cause verification to fail even though the text looks identical?
 
-**Đáp án:** EdDSA ký **bytes chính xác**. Một byte LF khác hai bytes CRLF. Bên nhận phải verify đúng biểu diễn bytes hoặc áp dụng cùng canonicalization được định nghĩa từ trước.
+**Answer:** EdDSA signs **exact bytes**. A single LF byte differs from two CRLF bytes. The verifier must check the exact byte representation or apply the exact same predefined canonicalization.
 
-**Câu 5.** `MessageDigest.getInstance("SHA-256")` có đủ đảm bảo message từ đối tác thật không?
+**Q5.** Is `MessageDigest.getInstance("SHA-256")` sufficient to guarantee a message came from the real partner?
 
-**Đáp án:** Không. Hash không có private key/secret để xác thực người gửi; attacker có thể đổi message và tính lại hash.
+**Answer:** No. A hash has no private key or secret to authenticate the sender; an attacker can alter the message and recompute the hash.
 
-**Câu 6.** HMAC và EdDSA khác nhau quan trọng nhất ở khả năng verify bởi bên thứ ba ra sao?
+**Q6.** What is the most important difference between HMAC and EdDSA regarding verification by third parties?
 
-**Đáp án:** HMAC đòi bên verify biết shared secret; EdDSA cho phép verify bằng public key mà không cần được cấp private key.
+**Answer:** HMAC requires the verifier to know the shared secret; EdDSA allows verification using the public key without sharing the private key.
 
-**Câu 7.** Có nên gọi `Signature.getInstance("SHA256withEd25519")` để “băm mạnh hơn” không?
+**Q7.** Should you call `Signature.getInstance("SHA256withEd25519")` to get a "stronger hash"?
 
-**Đáp án:** Không. Dùng tên chuẩn `Ed25519` và quy trình RFC 8032. Không giả định một tên thuật toán ghép tùy ý tương đương hay được provider hỗ trợ.
+**Answer:** No. Use the standard name `Ed25519` and the RFC 8032 procedure. Do not assume an arbitrary composite algorithm name is equivalent or supported by a provider.
 
-**Câu 8.** Vì sao `Base64.encode(signature)` không tăng mức độ an toàn?
+**Q8.** Why does `Base64.encode(signature)` not increase security?
 
-**Đáp án:** Base64 là cách trình bày bytes thành văn bản có thể giải mã ngược; nó không thêm bí mật, không cấp trust và không thay đổi signature.
+**Answer:** Base64 is a reversible text representation of bytes; it adds no secrecy, grants no trust, and does not alter the signature.
 
-**Câu 9.** Sau khi key bị lộ, `verify=true` cho một tài liệu cũ có chứng minh chắc tài liệu được ký trước thời điểm lộ khóa không?
+**Q9.** After a key is compromised, does `verify=true` on an old document prove for certain that the document was signed before the compromise?
 
-**Đáp án:** Không. Signature không tự chứng minh thời điểm ký; cần quy trình tin cậy, timestamp/audit có kiểm chứng, trạng thái thu hồi và chính sách xác thực.
+**Answer:** No. A signature does not prove signing time by itself; you need trusted processes, verifiable timestamps/audit trails, revocation status, and validation policies.
 
-## 16. Tài liệu chính thức còn giá trị
+## 16. Authoritative Documentation Still Applicable
 
-- **JEP 339 — EdDSA trong Java 15:** https://openjdk.org/jeps/339
-- **RFC 8032 — Ed25519, Ed448 và test vectors:** https://www.rfc-editor.org/rfc/rfc8032
+- **JEP 339 — EdDSA in Java 15:** https://openjdk.org/jeps/339
+- **RFC 8032 — Ed25519, Ed448, and test vectors:** https://www.rfc-editor.org/rfc/rfc8032
 - **Oracle Java SE 17 — `java.security.Signature`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html
 - **Oracle Java SE 17 — `KeyPairGenerator`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyPairGenerator.html
 - **Oracle Java SE 17 — Security Standard Algorithm Names:** https://docs.oracle.com/en/java/javase/17/docs/specs/security/standard-names.html
 - **Oracle Java SE 17 — JDK Providers Documentation:** https://docs.oracle.com/en/java/javase/17/security/oracle-providers.html
 
-**Kết luận:** EdDSA là cơ chế **chữ ký số** dùng private key để ký và public key để xác minh **tính toàn vẹn, nguồn gốc theo khóa** của thông điệp. Nó **không thay thế** encryption, quản lý danh tính, quyền hạn hay chống phát lại. Thiết kế đúng cần chọn thuật toán chuẩn, bảo vệ private key, phân phối public key tin cậy, ký đúng bytes và triển khai đầy đủ bước kiểm tra nghiệp vụ.
+**Conclusion:** EdDSA is a **digital signature** mechanism that uses a private key to sign and a public key to verify the **integrity and key-based origin** of a message. It **does not replace** encryption, identity management, authorization, or replay protection. A sound design requires choosing standard algorithms, protecting private keys, distributing trusted public keys, signing the exact bytes, and implementing complete business validation checks.

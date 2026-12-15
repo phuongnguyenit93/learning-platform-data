@@ -1,128 +1,128 @@
-# Ưu tiên nâng thư viện và chuyển sang API công khai được hỗ trợ
+# Prioritizing Library Upgrades and Migrating to Supported Public APIs
 
-> **Chương:** Đóng gói JDK  
-> **Phạm vi:** Lập kế hoạch loại bỏ phụ thuộc vào package và lớp nội bộ của JDK khi ứng dụng chạy trên Java 16 trở lên. Bài tập trung vào cách đánh giá và nâng cấp thư viện trước, chọn API công khai thay thế, xử lý reflection có chủ đích và gỡ các cờ tương thích sau khi migration hoàn tất.
+> **Chapter:** JDK Encapsulation  
+> **Scope:** Planning the removal of dependencies on internal JDK packages and classes when running applications on Java 16 and later. This lesson focuses on evaluating and upgrading libraries first, selecting public replacement APIs, handling reflection deliberately, and removing compatibility flags once migration is complete.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định phụ thuộc nội bộ đến từ mã ứng dụng hay thư viện bên thứ ba.
-2. Ưu tiên nâng cấp thư viện trước khi tự mở package của JDK.
-3. Chọn API Java SE hoặc API JDK được tài liệu hóa phù hợp với từng nhu cầu.
-4. Phân biệt API công khai, API JDK-specific và chi tiết triển khai nội bộ.
-5. Xử lý reflection bằng extension point, SPI hoặc module descriptor của ứng dụng.
-6. Quản lý `--add-exports` và `--add-opens` như biện pháp chuyển tiếp có thời hạn.
-7. Xác minh migration bằng phân tích tĩnh, integration test và kiểm thử trên JDK mục tiêu.
+1. Determine whether an internal dependency originates from application code or a third-party library.
+2. Prioritize upgrading libraries before opening JDK packages yourself.
+3. Choose Java SE APIs or documented JDK APIs suited to each need.
+4. Distinguish public APIs, JDK-specific APIs, and internal implementation details.
+5. Handle reflection through extension points, SPIs, or application module descriptors.
+6. Manage `--add-exports` and `--add-opens` as time-boxed transitional measures.
+7. Verify migration via static analysis, integration tests, and testing on the target JDK.
 
-## 1. Vì sao nên nâng thư viện trước?
+## 1. Why upgrade libraries first?
 
-Khi ứng dụng gặp lỗi strong encapsulation trên JDK 16 hoặc JDK mới hơn, nguyên nhân thường không chỉ nằm trong mã nguồn của ứng dụng. Một framework, thư viện serialization, ORM, dependency injection, mocking hoặc bytecode instrumentation có thể truy cập package nội bộ thay mặt ứng dụng.
+When an application encounters strong encapsulation errors on Java 16 or a newer JDK, the cause often does not lie solely in application source code. A framework, serialization library, ORM, dependency injection container, mocking library, or bytecode instrumentation tool may be accessing internal packages on the application's behalf.
 
-Nếu ứng dụng tự thêm nhiều cờ `--add-opens` hoặc `--add-exports`, vấn đề ban đầu có thể tạm biến mất nhưng dependency vẫn phụ thuộc vào chi tiết triển khai JDK. Điều đó làm tăng chi phí nâng cấp và mở rộng bề mặt truy cập của tiến trình.
+If the application adds numerous `--add-opens` or `--add-exports` flags on its own, the initial error may temporarily disappear, yet the dependency remains coupled to JDK implementation details. That increases future upgrade costs and widens the process's access surface.
 
-Thứ tự xử lý nên là:
+The resolution order should be:
 
-1. Xác định chính xác thư viện và package gây truy cập.
-2. Kiểm tra phiên bản thư viện có hỗ trợ JDK mục tiêu hay chưa.
-3. Nâng cấp hoặc thay thư viện bằng phiên bản dùng API công khai.
-4. Chỉ mở package cụ thể nếu còn một phụ thuộc chưa thể thay thế ngay và có kế hoạch gỡ.
-5. Chạy lại kiểm thử trên runtime production dự kiến.
+1. Identify the exact library and package causing the access.
+2. Check whether a library version supporting the target JDK already exists.
+3. Upgrade or replace the library with a version using public APIs.
+4. Open specific packages only if a dependency cannot be replaced immediately and a removal plan exists.
+5. Re-run tests on the expected production runtime.
 
-Nâng cấp dependency thường giải quyết được cả vấn đề tương thích lẫn lỗi đã biết trong thư viện. Nó cũng giúp ứng dụng tránh tự duy trì các workaround phụ thuộc vào tên trường, method hoặc package nội bộ.
+Upgrading dependencies often resolves both compatibility issues and known library bugs. It also saves the application from maintaining workarounds coupled to internal field names, methods, or packages.
 
-## 2. Phân loại nguồn phụ thuộc nội bộ
+## 2. Classifying sources of internal dependencies
 
-Trước khi sửa, cần biết ai đang thực hiện truy cập.
+Before fixing, you must know who is performing the access.
 
-| Nguồn | Ví dụ | Hướng xử lý đầu tiên |
+| Source | Example | First Action |
 | --- | --- | --- |
-| Mã ứng dụng | Import `sun.*`, `jdk.internal.*` hoặc `com.sun.*` không được tài liệu hóa | Thay bằng API công khai phù hợp |
-| Framework | Framework dùng reflection vào private field của JDK | Nâng framework và đọc hướng dẫn tương thích module |
-| Thư viện bắc cầu | Một dependency nhỏ cũ được framework kéo vào | Nâng dependency trực tiếp hoặc dependency quản lý |
-| Plugin/agent | Agent instrumentation truy cập class loader hoặc compiler internals | Nâng agent, kiểm tra phiên bản tương thích JDK |
-| Mã sinh động | Reflection theo tên class lấy từ cấu hình | Tìm trong cấu hình, plugin và test runtime |
-| Native code | JNI hoặc thư viện native phụ thuộc cấu trúc JVM nội bộ | Cập nhật native library theo giao diện được hỗ trợ |
+| Application code | Importing undocumented `sun.*`, `jdk.internal.*`, or `com.sun.*` | Replace with an appropriate public API |
+| Framework | Framework using reflection into private JDK fields | Upgrade framework and read module compatibility guidance |
+| Transitive library | An old small dependency pulled in by a framework | Upgrade direct dependency or managed dependency |
+| Plugin/agent | Instrumentation agent accessing class loader or compiler internals | Upgrade agent, verify JDK-compatible version |
+| Dynamically loaded code | Reflection by class name read from configuration | Search in configuration, plugins, and runtime tests |
+| Native code | JNI or native library depending on internal JVM structures | Update native library to supported interfaces |
 
-Không nên chỉ tìm chuỗi `sun.` trong source code rồi kết luận đã rà soát xong. Tên lớp nội bộ có thể nằm trong dependency JAR, cấu hình, service provider hoặc được tạo trong runtime.
+Do not simply search for the string `sun.` in source code and assume the audit is complete. Internal class names can reside in dependency JARs, configuration, service providers, or be constructed at runtime.
 
-## 3. Lập danh sách phụ thuộc trước khi thay đổi
+## 3. Inventorying dependencies before making changes
 
-### Phân tích bytecode bằng jdeps
+### Analyzing bytecode with jdeps
 
-`jdeps --jdk-internals` tìm tham chiếu tĩnh tới API nội bộ trong class và JAR:
+`jdeps --jdk-internals` finds static references to internal APIs in classes and JARs:
 
 ```bash
 jdeps --jdk-internals --recursive --class-path "lib/*" app.jar
 ```
 
-Với multi-release JAR, chọn phiên bản bytecode cần kiểm tra:
+For multi-release JARs, select the bytecode version to inspect:
 
 ```bash
 jdeps --multi-release 17 --jdk-internals --recursive app.jar
 ```
 
-Chạy công cụ trên artifact triển khai thực tế và các dependency runtime. Lưu kết quả làm baseline để theo dõi tiến triển.
+Run the tool on the actual deployable artifact and runtime dependencies. Save the output as a baseline to track progress.
 
-`jdeps` không thể chứng minh ứng dụng không còn truy cập nội bộ. Reflection theo tên chuỗi, class được nạp động, bytecode sinh trong runtime và native code cần được kiểm tra bằng cách khác.
+`jdeps` cannot prove an application has no remaining internal accesses. String-based reflection, dynamically loaded classes, runtime-generated bytecode, and native code must be checked by other means.
 
-### Kiểm tra dependency graph
+### Inspecting the dependency graph
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies
 ```
 
-Nếu đã biết một thư viện cụ thể:
+If a specific library is already known:
 
 ```bash
 ./gradlew dependencyInsight --dependency library-name --configuration runtimeClasspath
 ```
 
-Mục tiêu là xác định phiên bản thực tế được đóng gói, dependency nào kéo nó vào và có thể nâng cấp mà không phá vỡ tương thích hay không. Không chỉ nâng một thư viện trong file khai báo mà bỏ qua dependency mediation khiến runtime vẫn dùng phiên bản cũ.
+The goal is to determine the actual packaged version, which dependency pulls it in, and whether it can be upgraded without breaking compatibility. Do not merely bump one library in a build file while overlooking dependency mediation that leaves the old version in place at runtime.
 
-### Tìm truy cập reflection trong mã nguồn
+### Finding reflection accesses in source code
 
-Rà soát những điểm sau trong mã ứng dụng và cấu hình:
+Audit the following points in application code and configurations:
 
-- `setAccessible(true)` và `trySetAccessible()`.
-- `getDeclaredField()`, `getDeclaredMethod()` và `getDeclaredConstructor()`.
+- `setAccessible(true)` and `trySetAccessible()`.
+- `getDeclaredField()`, `getDeclaredMethod()`, and `getDeclaredConstructor()`.
 - `MethodHandles.privateLookupIn()`.
-- `Class.forName()` với tên lớp lấy từ cấu hình.
-- Framework tự quét private field hoặc constructor.
-- Agent, plugin và thư viện sinh bytecode.
+- `Class.forName()` with class names taken from configuration.
+- Frameworks automatically scanning private fields or constructors.
+- Agents, plugins, and bytecode generation libraries.
 
-Reflection không mặc nhiên là sai. Cần xác định package đích có phải API công khai và module có mở package cho module gọi theo đúng thiết kế hay không.
+Reflection is not inherently wrong. You must determine whether the target package is a public API and whether the module opens the package to the calling module by design.
 
-## 4. Chọn API công khai thay thế
+## 4. Selecting replacement public APIs
 
-Ưu tiên API thuộc Java SE được mô tả trong tài liệu chính thức. API này có hợp đồng tương thích rõ hơn so với package nội bộ.
+Prefer Java SE APIs described in official documentation. These APIs carry clearer compatibility contracts than internal packages.
 
-| Nhu cầu thường gặp | Hướng thay thế được hỗ trợ |
+| Common Need | Supported Replacement Direction |
 | --- | --- |
-| Mã hóa/giải mã Base64 | `java.util.Base64` |
-| Dọn tài nguyên khi object không còn được tham chiếu | `java.lang.ref.Cleaner` hoặc cơ chế `AutoCloseable`/try-with-resources phù hợp |
-| Truy cập biến và thao tác atomic ở mức thấp | `VarHandle` hoặc các lớp `java.util.concurrent.atomic` |
-| Đọc/ghi dữ liệu nhị phân | `ByteBuffer`, `ReadableByteChannel`, `WritableByteChannel` |
-| Quản lý vùng nhớ native | Foreign Function & Memory API trong JDK 22 trở lên, khi phù hợp |
-| Phân tích hoặc tạo XML | JAXP: `javax.xml.parsers`, `javax.xml.transform`, `javax.xml.validation` |
-| Lấy thời gian, múi giờ và định dạng | `java.time` và `java.time.format` |
-| Nạp dịch vụ mở rộng | `ServiceLoader` và Service Provider Interface |
-| Biên dịch mã Java trong ứng dụng | `javax.tools.JavaCompiler` và `javax.lang.model` |
-| Mã hóa, chữ ký và quản lý khóa | JCA/JCE, `KeyStore`, `Signature`, `Cipher` |
+| Base64 encoding/decoding | `java.util.Base64` |
+| Cleaning up resources when objects become unreachable | `java.lang.ref.Cleaner` or appropriate `AutoCloseable`/try-with-resources |
+| Low-level variable access and atomic operations | `VarHandle` or `java.util.concurrent.atomic` classes |
+| Reading/writing binary data | `ByteBuffer`, `ReadableByteChannel`, `WritableByteChannel` |
+| Native memory management | Foreign Function & Memory API in JDK 22 and later, when appropriate |
+| Parsing or generating XML | JAXP: `javax.xml.parsers`, `javax.xml.transform`, `javax.xml.validation` |
+| Date, time, time zones, and formatting | `java.time` and `java.time.format` |
+| Loading extension services | `ServiceLoader` and Service Provider Interface |
+| Compiling Java code inside an application | `javax.tools.JavaCompiler` and `javax.lang.model` |
+| Encryption, signatures, and key management | JCA/JCE, `KeyStore`, `Signature`, `Cipher` |
 
-Bảng này là điểm bắt đầu để chọn API, không phải ánh xạ một-một cho mọi cách dùng nội bộ. Cần đối chiếu yêu cầu thực tế, semantics và phiên bản JDK mục tiêu trước khi thay.
+This table is a starting point for API selection, not a one-to-one mapping for every internal usage. Verify actual requirements, semantics, and target JDK version before replacing.
 
-### Ví dụ: Base64
+### Example: Base64
 
-Nếu mã cũ dùng encoder nội bộ của JDK, chuyển sang `java.util.Base64`:
+If legacy code uses an internal JDK encoder, switch to `java.util.Base64`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -137,11 +137,11 @@ byte[] decoded = Base64.getDecoder().decode(encoded);
 String restored = new String(decoded, StandardCharsets.UTF_8);
 ```
 
-`java.util.Base64` là API Java SE từ Java 8. Nó có encoder/decoder cho Basic, URL-safe và MIME mà không cần truy cập lớp nội bộ.
+`java.util.Base64` has been a Java SE API since Java 8. It provides Basic, URL-safe, and MIME encoders/decoders without accessing internal classes.
 
-### Ví dụ: Cleaner và quản lý tài nguyên
+### Example: Cleaner and resource management
 
-Nếu một lớp cần giải phóng tài nguyên native khi đối tượng bị thu gom, `java.lang.ref.Cleaner` là API công khai phù hợp trong các trường hợp cần cleanup dự phòng:
+If a class needs to release a native resource when the object is garbage-collected, `java.lang.ref.Cleaner` is the appropriate public API for fallback cleanup cases:
 
 ```java
 import java.lang.ref.Cleaner;
@@ -179,18 +179,18 @@ final class NativeHandle implements AutoCloseable {
     }
 
     private static void releaseNative(long handle) {
-        // Gọi hàm giải phóng native phù hợp với thư viện của ứng dụng.
+        // Call the native release function appropriate for the application's library.
     }
 }
 ```
 
-Ví dụ minh họa cấu trúc, không phải một triển khai native resource hoàn chỉnh. Tác vụ cleanup không nên giữ tham chiếu mạnh tới đối tượng được đăng ký, nếu không Cleaner không thể nhận biết đối tượng đã đủ điều kiện thu gom.
+This example illustrates structure, not a complete native resource implementation. The cleanup action must not retain a strong reference to the registered object, otherwise `Cleaner` cannot detect when the object becomes eligible for collection.
 
-Nếu tài nguyên có thể đóng một cách xác định, ưu tiên `AutoCloseable` và try-with-resources. Cleaner chỉ là cơ chế dự phòng; không dùng nó thay cho việc đóng tài nguyên đúng lúc.
+If a resource can be closed deterministically, prefer `AutoCloseable` and try-with-resources. `Cleaner` is only a fallback mechanism; do not use it in place of timely resource closing.
 
-### Ví dụ: VarHandle thay cho truy cập field bằng Unsafe
+### Example: VarHandle instead of Unsafe field access
 
-Khi cần thao tác biến có semantics bộ nhớ rõ ràng, đánh giá `VarHandle`:
+When variable operations with explicit memory semantics are needed, evaluate `VarHandle`:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -216,13 +216,13 @@ final class Counter {
 }
 ```
 
-`VarHandle` là API công khai từ Java 9. Nó cung cấp các chế độ truy cập và atomic operation có semantics được mô tả rõ. Chọn đúng chế độ truy cập theo yêu cầu đồng bộ; không thay máy móc mọi thao tác Unsafe bằng một lệnh VarHandle bất kỳ.
+`VarHandle` has been a public API since Java 9. It provides access modes and atomic operations with clearly specified semantics. Choose the right access mode for your synchronization requirements; do not mechanically replace every Unsafe operation with an arbitrary VarHandle call.
 
-Nếu chỉ cần counter hoặc atomic reference thông thường, `AtomicInteger`, `AtomicLong` hoặc `AtomicReference` thường đơn giản và dễ bảo trì hơn.
+If only a simple counter or atomic reference is needed, `AtomicInteger`, `AtomicLong`, or `AtomicReference` is usually simpler and easier to maintain.
 
-### Ví dụ: ByteBuffer cho dữ liệu nhị phân
+### Example: ByteBuffer for binary data
 
-Không cần truy cập buffer nội bộ của JDK để thao tác byte:
+You do not need to access internal JDK buffers to manipulate bytes:
 
 ```java
 import java.nio.ByteBuffer;
@@ -239,11 +239,11 @@ int id = buffer.getInt();
 int year = buffer.getInt();
 ```
 
-`ByteBuffer` và các channel chuẩn là lựa chọn công khai cho thao tác dữ liệu nhị phân và I/O. Chú ý position/limit, byte order, quyền truy cập và vòng đời buffer.
+`ByteBuffer` and standard channels are public choices for binary data manipulation and I/O. Pay attention to position/limit, byte order, access permissions, and buffer lifecycle.
 
-### Ví dụ: XML bằng JAXP
+### Example: XML with JAXP
 
-Thay vì import parser nội bộ của JDK, dùng API JAXP:
+Instead of importing internal JDK parsers, use the JAXP API:
 
 ```java
 import javax.xml.parsers.DocumentBuilder;
@@ -253,36 +253,36 @@ DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
 DocumentBuilder builder = factory.newDocumentBuilder();
 ```
 
-JAXP hỗ trợ provider và cấu hình chuẩn. Với XML không tin cậy, cần cấu hình bảo mật phù hợp như hạn chế external entities và external DTD theo yêu cầu của ứng dụng; chuyển sang API công khai không tự động làm dữ liệu đầu vào an toàn.
+JAXP supports standard providers and configuration. For untrusted XML, configure appropriate security settings such as restricting external entities and external DTDs according to application requirements; switching to a public API does not automatically make input data safe.
 
-## 5. Phân biệt Java SE API và API riêng của JDK
+## 5. Distinguishing Java SE APIs and JDK-specific APIs
 
-Không phải mọi API được tài liệu hóa trong JDK đều thuộc Java SE Platform Specification. Một số API thuộc module JDK-specific có thể được tài liệu hóa và export nhưng không được mọi implementation Java SE cung cấp.
+Not every documented API in the JDK belongs to the Java SE Platform Specification. Some APIs in JDK-specific modules may be documented and exported yet not provided by every Java SE implementation.
 
-| Loại API | Đặc điểm | Cách lựa chọn |
+| API Category | Characteristics | How to Choose |
 | --- | --- | --- |
-| Java SE API | Được mô tả trong Java SE API Specification | Ưu tiên cho thư viện dùng trên nhiều JDK |
-| API JDK-specific được tài liệu hóa | Có tài liệu và package export trong một JDK/vendor cụ thể | Chỉ dùng khi ứng dụng khóa nhà cung cấp hoặc chấp nhận phụ thuộc đó |
-| API nội bộ | Không phải API được hỗ trợ; có thể bị đóng gói hoặc thay đổi | Không dùng trong code mới; lập kế hoạch loại bỏ nếu đang phụ thuộc |
+| Java SE API | Specified in the Java SE API Specification | Prefer for libraries running across multiple JDKs |
+| Documented JDK-specific API | Documented and package-exported in a specific JDK/vendor | Use only when the application pins a vendor or accepts that dependency |
+| Internal API | Not a supported API; may be encapsulated or changed | Do not use in new code; plan removal if currently depending on it |
 
-Ví dụ, `java.lang.management` là API Java SE. Một số phần mở rộng quản trị trong module `jdk.management` có thể hữu ích nhưng cần xem chính sách hỗ trợ và tính di động của runtime mục tiêu.
+For example, `java.lang.management` is a Java SE API. Certain management extensions in the `jdk.management` module can be useful, but require checking support policies and target runtime portability.
 
-Đừng suy luận rằng một package ổn định chỉ vì nó có tên `com.sun.*`, nằm trong JDK hoặc được export trong một bản runtime. Kiểm tra Javadoc, module descriptor và cam kết của nhà cung cấp.
+Do not infer that a package is stable simply because it starts with `com.sun.*`, resides in the JDK, or is exported in one runtime release. Check Javadoc, module descriptors, and vendor commitments.
 
-## 6. Framework cần reflection: dùng extension point trước
+## 6. Frameworks needing reflection: use extension points first
 
-Nhiều framework dùng reflection để ánh xạ object, tạo proxy, inject dependency hoặc serialize dữ liệu. Khi nâng JDK, lỗi có thể đến từ việc framework truy cập private member của chính JDK, hoặc truy cập package của ứng dụng chưa được mở.
+Many frameworks use reflection to map objects, create proxies, inject dependencies, or serialize data. When upgrading the JDK, errors can come from the framework accessing private members of the JDK itself, or accessing an unopened application package.
 
-Hai trường hợp cần xử lý khác nhau:
+Two cases must be handled differently:
 
-1. Framework truy cập private field của một lớp JDK: nâng framework để dùng API được hỗ trợ; nếu chưa thể thay ngay, đánh giá một `--add-opens` cụ thể làm cầu nối.
-2. Framework truy cập package model do ứng dụng sở hữu: dùng `opens package to framework.module` trong `module-info.java` nếu kiến trúc modular yêu cầu deep reflection.
+1. Framework accesses private fields of a JDK class: upgrade the framework to use supported APIs; if immediate replacement is not possible, evaluate a specific `--add-opens` as a bridge.
+2. Framework accesses a model package owned by the application: use `opens package to framework.module` in `module-info.java` if the modular architecture requires deep reflection.
 
-### Ưu tiên constructor, accessor và annotation công khai
+### Prefer public constructors, accessors, and annotations
 
-Nếu framework hỗ trợ constructor binding, record hoặc accessor, hãy dùng extension point đó thay vì buộc framework truy cập private field. Với ứng dụng mới, thiết kế DTO và model theo hợp đồng framework công khai.
+If the framework supports constructor binding, records, or accessors, use those extension points instead of forcing the framework to access private fields. For new applications, design DTOs and models around public framework contracts.
 
-Ví dụ module ứng dụng:
+Example application module:
 
 ```java
 module com.example.billing {
@@ -291,11 +291,11 @@ module com.example.billing {
 }
 ```
 
-Ở đây API public được export cho module gọi; DTO chỉ được mở cho module serialization cụ thể. Không cần mở toàn bộ module.
+Here the public API is exported to calling modules; DTOs are opened only to the specific serialization module. There is no need to open the entire module.
 
-### ServiceLoader cho plugin
+### ServiceLoader for plugins
 
-Nếu ứng dụng đang tìm class plugin bằng tên và tự truy cập constructor nội bộ, cân nhắc `ServiceLoader`:
+If an application looks up plugin classes by name and accesses internal constructors directly, consider `ServiceLoader`:
 
 ```java
 import java.util.ServiceLoader;
@@ -308,218 +308,218 @@ for (PaymentProvider provider : providers) {
 }
 ```
 
-Với named module, khai báo `uses` và `provides` trong module descriptor. SPI tạo extension point có hợp đồng rõ ràng, giúp ứng dụng không cần truy cập class loader hoặc cấu trúc nội bộ của framework.
+With named modules, declare `uses` and `provides` in module descriptors. SPI creates an extension point with an explicit contract, saving the application from accessing class loaders or internal framework structures.
 
-## 7. Xử lý tạm thời bằng --add-opens hoặc --add-exports
+## 7. Temporary handling with --add-opens or --add-exports
 
-Sau khi đã xác định dependency chưa thể nâng cấp ngay, có thể cần một quyền truy cập cụ thể để giữ dịch vụ hoạt động trong giai đoạn migration.
+Once a dependency is identified that cannot be upgraded immediately, a specific access permission may be needed to keep the service running during migration.
 
-### Chọn đúng loại quyền
+### Choosing the right permission type
 
-| Nhu cầu của dependency | Cơ chế cần đánh giá |
+| Dependency Need | Mechanism to Evaluate |
 | --- | --- |
-| Gọi public type trong package chưa export | `--add-exports` |
-| Deep reflection vào private field/method/constructor | `--add-opens` |
-| Mở package của chính ứng dụng cho framework | `opens` trong `module-info.java` |
-| Dùng public API đã được export sẵn | Không cần thêm cờ |
+| Calling public types in an unexported package | `--add-exports` |
+| Deep reflection into private fields/methods/constructors | `--add-opens` |
+| Opening an application's own package to a framework | `opens` in `module-info.java` |
+| Using an already exported public API | No flags needed |
 
-Ví dụ một framework trên classpath cần deep reflection vào package của JDK:
+Example of a framework on the classpath needing deep reflection into a JDK package:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar application.jar
 ```
 
-Đây là quyền khá rộng vì `ALL-UNNAMED` áp dụng cho mọi unnamed module trong tiến trình. Nếu framework chạy trong named module, chỉ định module đích cụ thể.
+This is fairly broad permission because `ALL-UNNAMED` applies to every unnamed module in the process. If the framework runs in a named module, specify the exact target module.
 
-### Ghi nhận lý do và thời hạn
+### Recording reason and deadline
 
-Mỗi cờ chuyển tiếp nên có hồ sơ:
+Every transitional flag should have a record:
 
-- Tên dependency và phiên bản đang cần quyền.
-- Module nguồn và package được mở/export.
-- Module đích được cấp quyền.
-- Lỗi tái hiện khi bỏ cờ.
-- Phiên bản thư viện dự kiến thay thế.
-- Người chịu trách nhiệm và mốc gỡ cờ.
+- Dependency name and version needing permission.
+- Source module and opened/exported package.
+- Target module granted permission.
+- Error reproduced when removing the flag.
+- Expected replacement library version.
+- Responsible owner and removal milestone.
 
-Không thêm hàng loạt package vào lệnh khởi chạy chỉ để làm mất cảnh báo. Không dùng `--illegal-access` trên JDK 17 trở lên; tùy chọn này không còn mở lại quyền truy cập.
+Do not add large sets of packages to the launch command just to silence warnings. Do not use `--illegal-access` on JDK 17 and later; this option no longer reopens access.
 
-## 8. Quy trình nâng cấp thư viện có kiểm soát
+## 8. Controlled library upgrade workflow
 
-### Bước 1: Chốt runtime mục tiêu
+### Step 1: Lock the target runtime
 
-Ghi rõ JDK vendor, version, module path/classpath, cách đóng gói và các JVM option. Kiểm tra runtime thật trong container hoặc service, không chỉ JDK dùng để compile.
+Document the JDK vendor, version, module path/classpath, packaging style, and JVM options. Inspect the actual runtime in containers or services, not just the JDK used for compilation.
 
-### Bước 2: Chụp dependency graph
+### Step 2: Capture the dependency graph
 
-Lưu báo cáo dependency tree và kết quả `jdeps --jdk-internals`. Phân loại từng tham chiếu theo module, package và dependency sở hữu.
+Save the dependency tree report and `jdeps --jdk-internals` output. Categorize each reference by module, package, and owning dependency.
 
-### Bước 3: Đọc ma trận tương thích của thư viện
+### Step 3: Read library compatibility matrices
 
-Kiểm tra tài liệu phát hành của framework, ORM, JSON/XML mapper, agent, mocking library và plugin. Chọn phiên bản có tuyên bố hỗ trợ JDK mục tiêu.
+Check release documentation for frameworks, ORMs, JSON/XML mappers, agents, mocking libraries, and plugins. Pick versions that declare support for the target JDK.
 
-### Bước 4: Nâng từng nhóm dependency
+### Step 4: Upgrade dependency groups incrementally
 
-Nâng theo nhóm có quan hệ gần nhau, chẳng hạn framework nền tảng trước plugin mở rộng. Sau mỗi nhóm:
+Upgrade closely related groups, such as foundational frameworks before extension plugins. After each group:
 
-- Build lại artifact.
-- Chạy unit test.
-- Chạy integration test.
-- Kiểm tra log cảnh báo truy cập module.
-- Chạy lại `jdeps`.
+- Rebuild artifacts.
+- Run unit tests.
+- Run integration tests.
+- Check logs for module access warnings.
+- Re-run `jdeps`.
 
-Không nâng hàng loạt thư viện không liên quan nếu điều đó khiến khó xác định nguồn regression.
+Do not upgrade many unrelated libraries at once if doing so makes isolating regressions difficult.
 
-### Bước 5: Thay code nội bộ
+### Step 5: Replace internal code
 
-Dùng API Java SE hoặc extension point được hỗ trợ. Viết test cho semantics cần giữ lại, không chỉ test rằng chương trình không còn ném exception.
+Use Java SE APIs or supported extension points. Write tests for semantics that must be preserved, not merely tests asserting that the program no longer throws an exception.
 
-### Bước 6: Giảm dần cờ mở
+### Step 6: Gradually remove opening flags
 
-Gỡ từng `--add-opens` và `--add-exports`, sau đó chạy test tương ứng. Nếu lỗi quay lại, xác định dependency chưa được xử lý thay vì thêm lại cờ rộng hơn.
+Remove `--add-opens` and `--add-exports` one at a time and run corresponding tests. If an error returns, identify the unhandled dependency rather than adding back broader flags.
 
-### Bước 7: Xác minh trên JDK production
+### Step 7: Verify on the production JDK
 
-Chạy smoke test, startup test, integration test và test đóng gói trên đúng JDK/vendor sẽ triển khai. Kiểm tra không còn `--illegal-access` và không có cờ mở không được giải thích.
+Run smoke tests, startup tests, integration tests, and packaging tests on the exact JDK/vendor to be deployed. Verify no `--illegal-access` remains and no unexplained opening flags exist.
 
-## 9. Kiểm thử sau khi thay thư viện hoặc API
+## 9. Testing after replacing a library or API
 
-Một dependency mới có thể biên dịch thành công nhưng thay đổi hành vi ở runtime. Chọn test theo vai trò của thư viện.
+A new dependency may compile cleanly yet alter behavior at runtime. Choose tests according to the library's role.
 
-| Khu vực | Kiểm thử nên có |
+| Area | Recommended Tests |
 | --- | --- |
-| ORM và persistence | Mapping entity, lazy loading, transaction, migration schema |
-| Serialization | Format tương thích, constructor binding, dữ liệu cũ |
-| Dependency injection | Constructor/field injection, proxy, lifecycle |
-| Logging | Khởi tạo provider, cấu hình và output |
-| Bytecode agent | Instrumentation, class loading và startup |
-| Reflection/module | Classpath và module path đúng với production |
-| I/O và native | Đóng tài nguyên, partial I/O, quyền native và lỗi hệ điều hành |
+| ORM and persistence | Entity mapping, lazy loading, transactions, schema migration |
+| Serialization | Format compatibility, constructor binding, legacy data |
+| Dependency injection | Constructor/field injection, proxies, lifecycle |
+| Logging | Provider initialization, configuration, and output |
+| Bytecode agent | Instrumentation, class loading, and startup |
+| Reflection/module | Classpath and module path matching production |
+| I/O and native | Resource closing, partial I/O, native permissions, and OS errors |
 
-### Kiểm tra không còn truy cập nội bộ tĩnh
+### Verifying no static internal accesses remain
 
-Chạy lại:
+Re-run:
 
 ```bash
 jdeps --jdk-internals --recursive --class-path "lib/*" app.jar
 ```
 
-Mục tiêu là không còn tham chiếu nội bộ chưa được chấp nhận. Nếu báo cáo còn tham chiếu, ghi rõ dependency, phiên bản và lý do tồn tại; không bỏ qua kết quả chỉ vì test hiện tại chạy qua.
+The goal is zero unapproved internal references. If the report still lists references, document the dependency, version, and reason for existence; do not ignore results just because current tests pass.
 
-### Kiểm tra hành vi reflection động
+### Verifying dynamic reflection behavior
 
-`jdeps` không phát hiện đầy đủ reflection động. Chạy integration test cho các đường code sử dụng:
+`jdeps` does not fully detect dynamic reflection. Run integration tests covering code paths using:
 
-- `trySetAccessible()` hoặc `setAccessible()`.
+- `trySetAccessible()` or `setAccessible()`.
 - `MethodHandles.privateLookupIn()`.
-- Tên lớp lấy từ cấu hình hoặc plugin.
-- Framework scan private field/constructor.
-- Agent và thư viện sinh bytecode.
+- Class names fetched from configuration or plugins.
+- Frameworks scanning private fields/constructors.
+- Agents and bytecode generation libraries.
 
-Giữ log cảnh báo JVM trong CI để phát hiện truy cập bất hợp pháp còn sót lại.
+Keep JVM warning logs in CI to catch any remaining illegal accesses.
 
-## 10. Tránh thay thế nội bộ bằng một phụ thuộc không ổn định khác
+## 10. Avoid replacing an internal dependency with another unstable one
 
-Một số thư viện có thể cung cấp wrapper quanh JDK internals. Wrapper không tự động biến phần triển khai bên dưới thành API được hỗ trợ.
+Some libraries may wrap JDK internals. A wrapper does not automatically turn the underlying implementation into a supported API.
 
-Trước khi chọn giải pháp thay thế, hãy kiểm tra:
+Before picking a replacement solution, check:
 
-1. API có được tài liệu hóa và có cam kết tương thích không?
-2. API có thuộc Java SE hay phụ thuộc một JDK/vendor cụ thể?
-3. Dự án có chính sách hỗ trợ phiên bản JDK phù hợp không?
-4. API có yêu cầu mở module hoặc native access không?
-5. Thư viện có duy trì test trên các JDK mục tiêu không?
-6. Có thể dùng API tiêu chuẩn đơn giản hơn không?
+1. Is the API documented with a compatibility commitment?
+2. Does the API belong to Java SE, or does it depend on a specific JDK/vendor?
+3. Does the project maintain an appropriate JDK version support policy?
+4. Does the API require opening modules or native access?
+5. Does the library run tests on the target JDKs?
+6. Can a simpler standard API be used instead?
 
-Ví dụ, nếu nhu cầu chỉ là đọc/ghi byte, không cần thêm một thư viện low-level chỉ để truy cập buffer nội bộ. Nếu cần gọi native function, hãy đánh giá Foreign Function & Memory API đã hoàn thiện từ JDK 22 thay vì tự dựa vào cấu trúc JVM không công khai.
+For example, if the need is simply reading/writing bytes, there is no need to add a low-level library solely to access internal buffers. If native function calls are needed, evaluate the Foreign Function & Memory API finalized in JDK 22 instead of relying on unexposed JVM internals.
 
-## 11. Sơ đồ quyết định
+## 11. Decision flowchart
 
 ```mermaid
 flowchart TD
-    A["Phát hiện truy cập JDK internals"] --> B["Xác định nguồn: app hay dependency"]
-    B --> C{"Dependency đã có bản hỗ trợ JDK mục tiêu?"}
-    C -->|Có| D["Nâng dependency"]
-    C -->|Không| E{"Có API công khai thay thế?"}
-    E -->|Có| F["Chuyển code sang API công khai"]
-    E -->|Không| G["Liên hệ maintainer hoặc thay thư viện"]
-    D --> H["Chạy test và jdeps"]
+    A["JDK internals access detected"] --> B["Identify source: app or dependency"]
+    B --> C{"Does dependency have a version supporting target JDK?"}
+    C -->|Yes| D["Upgrade dependency"]
+    C -->|No| E{"Is a public replacement API available?"}
+    E -->|Yes| F["Migrate code to public API"]
+    E -->|No| G["Contact maintainer or replace library"]
+    D --> H["Run tests and jdeps"]
     F --> H
-    G --> I{"Có lý do tạm thời cần giữ?"}
-    I -->|Có| J["Mở package hẹp, ghi owner và hạn gỡ"]
-    I -->|Không| K["Loại phụ thuộc"]
+    G --> I{"Temporary reason to keep?"}
+    I -->|Yes| J["Open narrow package, record owner and removal deadline"]
+    I -->|No| K["Remove dependency"]
     J --> H
     K --> H
-    H --> L{"Không còn lỗi module?"}
-    L -->|Không| B
-    L -->|Có| M["Gỡ cờ chuyển tiếp và kiểm thử JDK production"]
+    H --> L{"Zero module errors remaining?"}
+    L -->|No| B
+    L -->|Yes| M["Remove transitional flags and test on production JDK"]
 ```
 
-## 12. Những lỗi thường gặp
+## 12. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Thêm `--add-opens` nhưng lỗi vẫn còn | Cần export cho truy cập trực tiếp, hoặc mở sai package/module đích | Phân loại direct access và deep reflection |
-| Nâng framework nhưng runtime vẫn nạp bản cũ | Dependency mediation hoặc plugin giữ phiên bản cũ | Kiểm tra dependency tree và artifact thực tế |
-| `jdeps` không báo lỗi nhưng runtime vẫn lỗi reflection | Reflection theo tên chuỗi hoặc code sinh động | Chạy integration test và rà cấu hình |
-| Dùng API JDK-specific nhưng build ở vendor khác thất bại | API không thuộc Java SE hoặc module không có | Chọn Java SE API hoặc khóa vendor có chủ đích |
-| `Cleaner` không giải phóng tài nguyên đúng lúc | Trông chờ cleanup chạy ngay hoặc action giữ tham chiếu tới object | Dùng `close()`/try-with-resources; Cleaner chỉ là dự phòng |
-| Thay Unsafe bằng VarHandle nhưng sai semantics | Chọn sai access mode hoặc memory ordering | Đọc hợp đồng VarHandle và test concurrency |
-| Chuyển sang FFM nhưng lỗi native access | Chưa cấu hình native access theo yêu cầu của runtime | Đọc hướng dẫn FFM và chỉ cấp quyền cho module cần |
-| Xóa toàn bộ cờ mở cùng lúc, khó tìm lỗi | Nhiều dependency chưa được xử lý độc lập | Gỡ từng cờ và chạy test theo nhóm |
+| Added `--add-opens` yet error persists | Export needed for direct access, or wrong package/target module opened | Separate direct access from deep reflection |
+| Upgraded framework yet runtime still loads old version | Dependency mediation or plugin holds onto old version | Inspect dependency tree and actual artifacts |
+| `jdeps` reports no errors yet runtime hits reflection error | String-based reflection or dynamically generated code | Run integration tests and audit configurations |
+| Used JDK-specific API yet build fails on another vendor | API is not Java SE or module is absent | Choose Java SE API or intentionally pin vendor |
+| `Cleaner` does not release resources promptly | Expecting immediate cleanup or action holds reference to object | Use `close()`/try-with-resources; Cleaner is only a fallback |
+| Replaced Unsafe with VarHandle yet wrong semantics | Chose wrong access mode or memory ordering | Read VarHandle contract and test concurrency |
+| Switched to FFM yet native access fails | Native access not configured as required by runtime | Read FFM guidance and grant permission only to needed modules |
+| Removed all opening flags at once, hard to isolate failure | Multiple unhandled dependencies failing together | Remove flags one by one and test by group |
 
-## 13. Checklist trước khi hoàn tất migration
+## 13. Pre-completion migration checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Verification Question |
 | --- | --- |
-| Nguồn phụ thuộc | Đã xác định code ứng dụng, framework và dependency bắc cầu chưa? |
-| Dependency graph | Đã kiểm tra phiên bản thực tế được đóng gói chưa? |
-| Tương thích | Thư viện đã tuyên bố hỗ trợ JDK mục tiêu chưa? |
-| API thay thế | Đã ưu tiên Java SE API hoặc extension point được hỗ trợ chưa? |
-| JDK-specific | Nếu dùng API riêng của JDK, đã chấp nhận phụ thuộc vendor rõ ràng chưa? |
-| Reflection | Có phân biệt truy cập package JDK với package ứng dụng không? |
-| Module | Chỉ export/open đúng package và module đích chưa? |
-| Cờ tạm thời | Mỗi `--add-opens`/`--add-exports` có owner và hạn gỡ chưa? |
-| Static scan | `jdeps --jdk-internals` đã được chạy lại sau nâng cấp chưa? |
-| Dynamic test | Framework, plugin và reflection paths đã được kiểm thử chưa? |
-| Runtime | Đã chạy trên đúng JDK/vendor production chưa? |
-| Cleanup | Đã loại `--illegal-access` và cờ chuyển tiếp không còn cần thiết chưa? |
+| Dependency source | Have application code, frameworks, and transitive dependencies been identified? |
+| Dependency graph | Has the actual packaged version been verified? |
+| Compatibility | Has the library declared support for the target JDK? |
+| Replacement API | Were Java SE APIs or supported extension points prioritized? |
+| JDK-specific | If using a JDK-specific API, is the vendor dependency explicitly accepted? |
+| Reflection | Are accesses to JDK packages distinguished from application packages? |
+| Module | Are only exact needed packages and target modules exported/opened? |
+| Temporary flags | Does every `--add-opens`/`--add-exports` have an owner and removal deadline? |
+| Static scan | Was `jdeps --jdk-internals` re-run after upgrades? |
+| Dynamic tests | Were frameworks, plugins, and reflection paths tested? |
+| Runtime | Has it been run on the exact production JDK/vendor? |
+| Cleanup | Have `--illegal-access` and unneeded transitional flags been removed? |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài 1 — Rà soát một dependency
+### Exercise 1 — Auditing a dependency
 
-Chọn một thư viện trong ứng dụng. Xác định phiên bản, JDK hỗ trợ, release note và các tham chiếu nội bộ nếu có. Đề xuất phiên bản nâng cấp.
+Pick a library in an application. Identify its version, supported JDKs, release notes, and any internal references. Propose an upgrade version.
 
-### Bài 2 — Thay API nội bộ
+### Exercise 2 — Replacing an internal API
 
-Viết ví dụ mã hóa Base64 bằng API cũ trong một nhánh thử nghiệm, sau đó chuyển sang `java.util.Base64`. Viết test chứng minh dữ liệu encode/decode giữ nguyên.
+Write a Base64 encoding example using the old API in an experimental branch, then migrate it to `java.util.Base64`. Write tests proving encoded/decoded data remains identical.
 
-### Bài 3 — Phân biệt exports và opens
+### Exercise 3 — Distinguishing exports and opens
 
-Tạo một module ứng dụng có public API và DTO cần framework reflection. Export package API và mở riêng package DTO cho module framework. Thử bỏ từng directive để quan sát lỗi.
+Create an application module with a public API and a DTO needing framework reflection. Export the API package and separately open the DTO package to the framework module. Try removing each directive to observe errors.
 
-### Bài 4 — Dùng jdeps
+### Exercise 4 — Using jdeps
 
-Chạy `jdeps --jdk-internals` trên artifact và runtime dependencies. Phân loại kết quả theo ứng dụng, framework và thư viện bắc cầu.
+Run `jdeps --jdk-internals` on an artifact and runtime dependencies. Categorize findings by application, framework, and transitive library.
 
-### Bài 5 — Gỡ cờ chuyển tiếp
+### Exercise 5 — Removing a transitional flag
 
-Chọn một `--add-opens` đang dùng. Xác định dependency sở hữu truy cập, nâng cấp dependency, chạy integration test và thử bỏ cờ. Ghi lại bằng chứng rằng cờ không còn cần thiết.
+Pick an `--add-opens` currently in use. Identify the dependency owning the access, upgrade the dependency, run integration tests, and try removing the flag. Record evidence that the flag is no longer needed.
 
-### Bài 6 — Lập kế hoạch migration
+### Exercise 6 — Planning migration
 
-Viết bảng theo dõi gồm dependency, API nội bộ, API thay thế, test cần chạy, owner và điều kiện hoàn tất. Sắp xếp thứ tự nâng cấp để giảm rủi ro.
+Write a tracking table with dependency, internal API, replacement API, tests to run, owner, and completion criteria. Order the upgrades to minimize risk.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) — mốc thay đổi mặc định trên Java 16.
-- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — strong encapsulation trên Java 17 trở lên.
-- [Java SE 25 API Specification](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — tra cứu API công khai được hỗ trợ.
-- [Java SE 25 — jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — phân tích phụ thuộc và `--jdk-internals`.
-- [Java SE 25 — VarHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/VarHandle.html) — truy cập biến với memory semantics được mô tả.
-- [Java SE 25 — Cleaner](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Cleaner.html) — cleanup tài nguyên dự phòng.
-- [Java SE 25 — Base64](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.html) — API mã hóa Base64.
-- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — API native memory và native function hoàn thiện từ JDK 22.
+- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) — default change milestone in Java 16.
+- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — strong encapsulation in Java 17 and later.
+- [Java SE 25 API Specification](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — reference for supported public APIs.
+- [Java SE 25 — jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — dependency analysis and `--jdk-internals`.
+- [Java SE 25 — VarHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/VarHandle.html) — variable access with specified memory semantics.
+- [Java SE 25 — Cleaner](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Cleaner.html) — fallback resource cleanup.
+- [Java SE 25 — Base64](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.html) — Base64 encoding API.
+- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — native memory and native function API finalized in JDK 22.
 
-**Nguyên tắc áp dụng:** Nâng cấp thư viện trước, thay truy cập nội bộ bằng API công khai có hợp đồng ổn định và kiểm thử trên JDK mục tiêu. Chỉ dùng quyền mở module hẹp như cầu nối có owner và hạn gỡ; hoàn tất migration khi ứng dụng chạy được mà không phụ thuộc vào các cờ tương thích cũ.
+**Guiding principle:** Upgrade libraries first, replace internal access with public APIs having stable contracts, and test on the target JDK. Use narrow module-opening permissions only as bridges with an owner and removal deadline; migration is complete when the application runs without relying on legacy compatibility flags.

@@ -1,12 +1,12 @@
-# Đánh giá ngắn mạch và tác dụng phụ trong biểu thức điều kiện
+# Short-Circuit Evaluation and Side Effects in Conditional Expressions
 
-Trong Java 27, một điều kiện như `if (user != null && user.isActive())` không chỉ tính ra `true` hoặc `false`: nó còn quyết định **biểu thức nào thật sự được thực thi**. Quy tắc này gọi là *đánh giá ngắn mạch* (*short-circuit evaluation*). Hiểu đúng quy tắc giúp viết điều kiện an toàn với `null`, tránh truy cập ngoài phạm vi mảng và kiểm soát những lời gọi hàm có tác dụng phụ.
+In Java 27, a condition like `if (user != null && user.isActive())` does not merely compute `true` or `false`: it also decides **which expressions are actually executed**. This rule is called *short-circuit evaluation*. Understanding the rule properly helps you write null-safe conditions, avoid out-of-bounds array accesses, and control method calls that have side effects.
 
-Bài học thuộc chương **Điều khiển luồng**, áp dụng cho Java 27 và các phiên bản Java hiện đại có cùng quy tắc ngôn ngữ. Các ví dụ chỉ dùng cú pháp, API và cách viết còn được hỗ trợ.
+This lesson belongs to the **Control Flow** chapter and applies to Java 27 and modern Java versions sharing the same language rules. The examples use only still-supported syntax, APIs, and idioms.
 
-## 1. Kết quả logic và việc thực thi biểu thức là hai vấn đề khác nhau
+## 1. Logical result and expression execution are two different concerns
 
-Xét điều kiện:
+Consider the condition:
 
 ```java
 if (hasPermission() && hasRemainingQuota()) {
@@ -14,48 +14,48 @@ if (hasPermission() && hasRemainingQuota()) {
 }
 ```
 
-Để kết quả của toán tử `&&` là `true`, **cả hai** điều kiện phải đúng. Tuy nhiên, nếu `hasPermission()` trả về `false` thì Java biết ngay toàn bộ điều kiện là `false`; nó không gọi `hasRemainingQuota()` nữa.
+For the result of the `&&` operator to be `true`, **both** conditions must be true. However, if `hasPermission()` returns `false`, Java immediately knows the entire condition is `false`; it does not call `hasRemainingQuota()`.
 
-Đây không đơn thuần là một phép tối ưu hiệu năng: việc bỏ qua hàm còn có thể thay đổi chương trình nếu hàm đó tăng bộ đếm, ghi log, truy vấn hệ thống, thay đổi trạng thái hoặc ném ngoại lệ.
+This is not merely a performance optimization: skipping the call can alter program behavior if that method increments a counter, writes logs, queries a system, mutates state, or throws an exception.
 
-**Tác dụng phụ** (*side effect*) là một thay đổi có thể quan sát được ngoài giá trị mà biểu thức trả về, ví dụ:
+A **side effect** is an observable change beyond the value returned by an expression, for example:
 
-- Gán giá trị cho biến hoặc trường; dùng `++` và `--`.
-- Thêm phần tử vào collection, thay đổi trạng thái đối tượng.
-- Ghi log, cập nhật metric, gửi yêu cầu mạng, ghi file hoặc dữ liệu.
-- Gọi một phương thức có hành vi phụ thuộc vào trạng thái bên ngoài.
+- Assigning a value to a variable or field; using `++` and `--`.
+- Adding elements to a collection or mutating object state.
+- Writing logs, updating metrics, sending network requests, or writing files or data.
+- Calling a method whose behavior depends on external state.
 
-Một phương thức kiểm tra thuần (*pure predicate*) chỉ tính và trả về `boolean`, không làm thay đổi trạng thái quan sát được. Điều kiện ghép từ các predicate thuần thường dễ đọc, dễ thử nghiệm và dễ dự đoán hơn điều kiện chứa nhiều tác dụng phụ.
+A *pure predicate* method only computes and returns a `boolean` without changing observable state. Conditions composed of pure predicates are typically easier to read, easier to test, and more predictable than conditions containing many side effects.
 
-## 2. Toán tử nào đánh giá ngắn mạch?
+## 2. Which operators short-circuit?
 
-| Toán tử trên giá trị boolean | Ý nghĩa | Khi nào đánh giá biểu thức bên phải? |
+| Operator on boolean values | Meaning | When is the right-hand expression evaluated? |
 | --- | --- | --- |
-| `a && b` | AND có ngắn mạch | **Chỉ khi** `a` là `true` |
-| `a \|\| b` | OR có ngắn mạch | **Chỉ khi** `a` là `false` |
-| `a & b` | AND không ngắn mạch | **Luôn đánh giá** `b` nếu `a` hoàn thành bình thường |
-| `a \| b` | OR không ngắn mạch | **Luôn đánh giá** `b` nếu `a` hoàn thành bình thường |
-| `a ^ b` | XOR: đúng khi hai giá trị khác nhau | **Luôn đánh giá** `b` nếu `a` hoàn thành bình thường |
-| `!a` | Phủ định | Phải đánh giá `a`, rồi đảo giá trị |
-| `condition ? x : y` | Chọn một trong hai nhánh | Chỉ đánh giá **một** trong `x` hoặc `y` |
+| `a && b` | Short-circuit AND | **Only when** `a` is `true` |
+| `a \|\| b` | Short-circuit OR | **Only when** `a` is `false` |
+| `a & b` | Non-short-circuit AND | **Always evaluates** `b` if `a` completes normally |
+| `a \| b` | Non-short-circuit OR | **Always evaluates** `b` if `a` completes normally |
+| `a ^ b` | XOR: true when the two values differ | **Always evaluates** `b` if `a` completes normally |
+| `!a` | Negation | Must evaluate `a`, then invert the value |
+| `condition ? x : y` | Selects one of two branches | Evaluates **only one** of `x` or `y` |
 
-Trong bảng này, `&`, `|` và `^` được xét khi hai toán hạng thuộc kiểu `boolean` hoặc `Boolean`. Các ký hiệu đó cũng là toán tử thao tác bit khi dùng với số nguyên; đây là ngữ cảnh khác.
+In this table, `&`, `|`, and `^` are considered when both operands are of type `boolean` or `Boolean`. Those symbols are also bitwise operators when used with integers; that is a different context.
 
-Hai toán tử `&&` và `||` chỉ nhận toán hạng kiểu `boolean` hoặc `Boolean`, và kết quả có kiểu nguyên thủy `boolean`. Java không ngầm coi số khác 0 là `true` hoặc tham chiếu không `null` là `true`.
+The operators `&&` and `||` accept only operands of type `boolean` or `Boolean`, and the result has primitive type `boolean`. Java does not implicitly treat non-zero numbers as `true` or non-`null` references as `true`.
 
-### 2.1. `&&`: dừng ở điều kiện đầu tiên sai
+### 2.1. `&&`: stops at the first false condition
 
 ```java
 boolean accepted = isValidInput() && isAuthorized();
 ```
 
-Trình tự:
+Sequence:
 
-1. Đánh giá `isValidInput()`.
-2. Nếu kết quả là `false`: kết quả của `&&` là `false`; **không gọi** `isAuthorized()`.
-3. Nếu kết quả là `true`: gọi `isAuthorized()`, rồi sử dụng giá trị hàm trả về.
+1. Evaluate `isValidInput()`.
+2. If the result is `false`: the result of `&&` is `false`; `isAuthorized()` is **not called**.
+3. If the result is `true`: call `isAuthorized()`, then use its return value.
 
-Ví dụ với ba điều kiện:
+Example with three conditions:
 
 ```java
 boolean permitted =
@@ -64,39 +64,39 @@ boolean permitted =
         && request.hasPermission();
 ```
 
-Java xử lý từ trái sang phải. Nếu `request == null` thì cả hai lời gọi phương thức đều bị bỏ qua. Nếu yêu cầu không được xác thực, `hasPermission()` không được gọi.
+Java evaluates from left to right. If `request == null`, both method calls are skipped. If the request is not authenticated, `hasPermission()` is not called.
 
-### 2.2. `||`: dừng ở điều kiện đầu tiên đúng
+### 2.2. `||`: stops at the first true condition
 
 ```java
 boolean allowed = isAdmin() || hasDelegatedAccess();
 ```
 
-Trình tự:
+Sequence:
 
-1. Đánh giá `isAdmin()`.
-2. Nếu `true`: kết quả của `||` là `true`; **không gọi** `hasDelegatedAccess()`.
-3. Nếu `false`: gọi `hasDelegatedAccess()` để xác định kết quả.
+1. Evaluate `isAdmin()`.
+2. If `true`: the result of `||` is `true`; `hasDelegatedAccess()` is **not called**.
+3. If `false`: call `hasDelegatedAccess()` to determine the result.
 
-Ví dụ thực tế:
+Practical example:
 
 ```java
 boolean displayNotice = isFirstVisit() || hasUnreadAnnouncement();
 ```
 
-Khi đã biết đây là lần truy cập đầu tiên, Java bỏ qua phép kiểm tra thông báo chưa đọc. Cách viết này phù hợp khi chỉ cần biết **có ít nhất một lý do** để hiển thị thông báo và không yêu cầu cả hai phép kiểm tra cùng chạy.
+Once it is known that this is the first visit, Java skips the unread-announcement check. This style is appropriate when you only need to know **whether there is at least one reason** to display the notice and do not require both checks to run.
 
-### 2.3. `&`, `|` và `^`: không bỏ qua vế phải
+### 2.3. `&`, `|`, and `^`: never skip the right side
 
 ```java
-boolean result = checkA() & checkB();  // Gọi cả hai nếu checkA() hoàn thành bình thường
-boolean other  = checkA() | checkB();  // Tương tự
-boolean xor    = checkA() ^ checkB();  // Đúng nếu hai kết quả khác nhau
+boolean result = checkA() & checkB();  // Calls both if checkA() completes normally
+boolean other  = checkA() | checkB();  // Same
+boolean xor    = checkA() ^ checkB();  // True if the two results differ
 ```
 
-Khi các toán hạng là `boolean`, `a & b` và `a && b` có **cùng bảng chân trị**, tương tự `a | b` và `a || b`. Khác biệt nằm ở việc **có đánh giá vế phải hay không**.
+When operands are `boolean`, `a & b` and `a && b` have the **same truth table**, as do `a | b` and `a || b`. The difference lies in **whether the right-hand side is evaluated**.
 
-Không nên dùng `&` hoặc `|` chỉ để ép hai phương thức có tác dụng phụ cùng thực thi. Nếu cả hai phép kiểm tra đều cần chạy, cách thể hiện ý định rõ ràng hơn là:
+Do not use `&` or `|` merely to force two methods with side effects to both execute. If both checks need to run, a clearer way to express intent is:
 
 ```java
 boolean identityValid = checkIdentity();
@@ -105,13 +105,13 @@ boolean quotaValid = checkQuota();
 boolean accepted = identityValid && quotaValid;
 ```
 
-Hai phương thức luôn được gọi vì chúng là hai câu lệnh độc lập. Toán tử `&&` phía sau chỉ kết hợp hai kết quả đã có.
+Both methods are always called because they are two separate statements. The `&&` operator afterward simply combines the two already-computed results.
 
-> **Giới hạn của chữ “luôn”:** Với `&`, `|`, `^`, Java đánh giá vế trái trước. Nếu việc đánh giá vế trái ném ngoại lệ hoặc kết thúc bất thường, vế phải cũng không được chạy. Toán tử không ngắn mạch không có nghĩa là mọi tác dụng phụ chắc chắn sẽ xảy ra.
+> **The limit of "always":** With `&`, `|`, and `^`, Java evaluates the left side first. If evaluating the left side throws an exception or completes abruptly, the right side does not run either. Non-short-circuit operators do not guarantee that all side effects will definitely happen.
 
-## 3. Chạy thử: quan sát thứ tự và các lời gọi bị bỏ qua
+## 3. Try running it: observing order and skipped calls
 
-Ví dụ sau là một chương trình Java hoàn chỉnh. Phương thức `trace` vừa in tên bước đã thực thi, vừa trả về giá trị `boolean`.
+The following example is a complete Java program. The `trace` method both prints the step name executed and returns a `boolean` value.
 
 ```java
 public class ShortCircuitDemo {
@@ -138,14 +138,14 @@ public class ShortCircuitDemo {
 }
 ```
 
-Chạy bằng JDK 27:
+Run with JDK 27:
 
 ```bash
 javac ShortCircuitDemo.java
 java ShortCircuitDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 A false
@@ -157,52 +157,52 @@ A B true
 C T true
 ```
 
-Ở dòng đầu, `trace("A", false)` đã đủ làm `&&` trả về `false`, vì vậy không xuất hiện chữ `B`. Ở dòng thứ ba, vế trái của `||` là `true` nên `B` cũng không xuất hiện. Hai dòng dùng `&` và `|` đều in `A B`. Dòng cuối cho thấy toán tử `?:` chỉ đánh giá nhánh `T` được chọn.
+On the first line, `trace("A", false)` is enough for `&&` to return `false`, so `B` does not appear. On the third line, the left side of `||` is `true`, so `B` does not appear either. Both lines using `&` and `|` print `A B`. The last line shows that the `?:` operator evaluates only the selected `T` branch.
 
-Ví dụ cho thấy **cùng kết quả boolean vẫn có thể đi kèm chuỗi tác dụng phụ khác nhau**.
+This example shows that **the same boolean result can accompany different sequences of side effects**.
 
-## 4. Thứ tự đánh giá và độ ưu tiên toán tử
+## 4. Evaluation order and operator precedence
 
-Java quy định thứ tự đánh giá toán hạng của các toán tử theo hướng **trái sang phải**. Vế trái của phép toán nhị phân được đánh giá đầy đủ trước khi bắt đầu vế phải, trừ khi quy tắc ngắn mạch quyết định bỏ qua vế phải.
+Java specifies left-to-right operand evaluation order for operators (**left to right**). The left operand of a binary operation is completely evaluated before starting the right operand, unless short-circuit rules decide to skip the right operand.
 
 ```java
 boolean ok = checkFirst() && checkSecond() && checkThird();
 ```
 
-Các hàm được gọi theo thứ tự `checkFirst`, `checkSecond`, `checkThird`, nhưng chuỗi có thể dừng ở bất cứ hàm nào trả về `false`. Với chuỗi `||`, Java dừng khi gặp `true` đầu tiên.
+The methods are called in the order `checkFirst`, `checkSecond`, `checkThird`, though the chain can stop at whichever method returns `false`. With a `||` chain, Java stops at the first `true`.
 
-`&&` và `||` kết hợp từ trái sang phải; JLS còn bảo đảm việc đổi cách nhóm một chuỗi cùng toán tử (chỉ thay dấu ngoặc) không làm đổi thứ tự tác dụng phụ và kết quả:
+`&&` and `||` associate left to right; the JLS also guarantees that regrouping a chain of the same operator (changing only parentheses) does not change the order of side effects or the result:
 
 ```java
 (a() && b()) && c()
 a() && (b() && c())
 ```
 
-Hai biểu thức trên có cùng kết quả và thứ tự gọi các hàm. Quy tắc tương tự áp dụng cho chuỗi chỉ có `||`.
+Both expressions have the same result and method call order. The same rule applies to chains consisting solely of `||`.
 
-Tuy nhiên, **`&&` có độ ưu tiên cao hơn `||`**:
+However, **`&&` has higher precedence than `||`**:
 
 ```java
 boolean permitted = isAdmin || isOwner && isActive;
 ```
 
-Java hiểu là:
+Java interprets this as:
 
 ```java
 boolean permitted = isAdmin || (isOwner && isActive);
 ```
 
-Nếu `isAdmin` là `true` thì `permitted` luôn đúng, kể cả `isActive` là `false`. Nếu nghiệp vụ yêu cầu người dùng phải hoạt động dù là admin hay chủ sở hữu, viết rõ:
+If `isAdmin` is `true`, `permitted` is always true, even if `isActive` is `false`. If business rules require the user to be active regardless of whether they are an admin or owner, write it explicitly:
 
 ```java
 boolean permitted = (isAdmin || isOwner) && isActive;
 ```
 
-Hai biểu thức khác nhau cả về **giá trị** lẫn **những phần có thể bị bỏ qua**. Ưu tiên toán tử là quy tắc cú pháp; thứ tự đánh giá là quy tắc thực thi. Khi phối hợp `&&` với `||`, dấu ngoặc giúp người đọc kiểm chứng cả hai điều đó.
+The two expressions differ in both **value** and **which parts can be skipped**. Operator precedence is a syntactic rule; evaluation order is a runtime rule. When mixing `&&` with `||`, parentheses help readers verify both.
 
-## 5. Dùng ngắn mạch làm lớp bảo vệ trước thao tác không an toàn
+## 5. Using short-circuiting as a guard before unsafe operations
 
-### 5.1. Kiểm tra `null` trước khi gọi phương thức
+### 5.1. Checking `null` before calling methods
 
 ```java
 static boolean isNonEmpty(String text) {
@@ -210,9 +210,9 @@ static boolean isNonEmpty(String text) {
 }
 ```
 
-Nếu `text` là `null`, vế trái trả về `false` và `text.isEmpty()` không được gọi. Đổi `&&` thành `&` có thể gây `NullPointerException` khi Java vẫn đánh giá vế phải.
+If `text` is `null`, the left side returns `false` and `text.isEmpty()` is not called. Changing `&&` to `&` can cause a `NullPointerException` since Java still evaluates the right side.
 
-Cũng có thể chủ động coi giá trị `null` là một trường hợp hợp lệ:
+You can also intentionally treat `null` as a matching case:
 
 ```java
 static boolean isMissingOrBlank(String text) {
@@ -220,9 +220,9 @@ static boolean isMissingOrBlank(String text) {
 }
 ```
 
-Nếu `text == null`, `||` dừng ở `true` và không gọi `isBlank()`. Viết nhầm `text != null || text.isBlank()` sẽ gọi phương thức khi `text` là `null` và gây lỗi.
+If `text == null`, `||` stops at `true` and does not call `isBlank()`. Mistakenly writing `text != null || text.isBlank()` will call the method when `text` is `null` and fail.
 
-### 5.2. Kiểm tra chỉ số trước khi truy cập mảng
+### 5.2. Checking bounds before accessing an array
 
 ```java
 static boolean isPositiveAt(int[] values, int index) {
@@ -233,16 +233,16 @@ static boolean isPositiveAt(int[] values, int index) {
 }
 ```
 
-Điều kiện thứ tư chỉ chạy khi mảng tồn tại và chỉ số hợp lệ. Các phép kiểm tra nên đi **từ điều kiện tiên quyết đến thao tác phụ thuộc**:
+The fourth condition runs only when the array exists and the index is valid. Checks should go **from prerequisite conditions to dependent operations**:
 
-1. Mảng khác `null`.
-2. Chỉ số không âm.
-3. Chỉ số nhỏ hơn độ dài mảng.
-4. Mới truy cập phần tử.
+1. Array is non-`null`.
+2. Index is non-negative.
+3. Index is less than array length.
+4. Only then access the element.
 
-Không thể hoán đổi tùy ý thứ tự các điều kiện nếu một điều kiện sử dụng dữ liệu mà điều kiện trước đang bảo vệ.
+You cannot arbitrarily swap the order of conditions if one condition uses data guarded by a preceding condition.
 
-### 5.3. `instanceof` và biến pattern trong Java hiện đại
+### 5.3. `instanceof` and pattern variables in modern Java
 
 ```java
 static boolean containsUsefulText(Object input) {
@@ -250,13 +250,13 @@ static boolean containsUsefulText(Object input) {
 }
 ```
 
-Nếu `input` không phải `String` (kể cả `null`), vế phải không chạy. Nếu pattern khớp, biến `text` được xác định và có thể sử dụng ở vế phải của `&&`. Đây là cách kết hợp ngắn mạch với *pattern variable flow scoping* của Java hiện đại để vừa kiểm tra kiểu, vừa dùng dữ liệu đã được kiểm tra.
+If `input` is not a `String` (including `null`), the right side does not run. If the pattern matches, the variable `text` is definitely assigned and usable on the right side of `&&`. This combines short-circuiting with modern Java's *pattern variable flow scoping* to both check types and use the checked data.
 
-Lưu ý, ngắn mạch chỉ bảo vệ đúng những thao tác nằm **sau** điều kiện kiểm tra tương ứng; nó không thể sửa một lỗi đã xảy ra ở chính vế trái.
+Note that short-circuiting only protects operations located **after** the corresponding check; it cannot fix an error that already happens on the left side itself.
 
-## 6. Tác dụng phụ trong điều kiện: vì sao dễ gây lỗi?
+## 6. Side effects in conditions: why are they error-prone?
 
-### 6.1. `++`, `--` có thể không thực thi
+### 6.1. `++` and `--` may not execute
 
 ```java
 int attempts = 0;
@@ -268,9 +268,9 @@ System.out.println(accepted); // false
 System.out.println(attempts); // 0
 ```
 
-Vì `enabled` là `false`, Java không đánh giá `++attempts > 0`. Bộ đếm giữ nguyên ở 0. Thay `enabled` thành `true` sẽ khiến `++attempts` được thực thi.
+Because `enabled` is `false`, Java does not evaluate `++attempts > 0`. The counter remains 0. Changing `enabled` to `true` causes `++attempts` to execute.
 
-Do đó, không nên đặt bước tăng bộ đếm **bắt buộc xảy ra** ở vế phải của `&&` hoặc `||`. Nếu mọi lần kiểm tra đều phải được đếm, hãy viết thành câu lệnh riêng:
+Therefore, do not place a **mandatory** counter increment on the right side of `&&` or `||`. If every check must be counted, write it as a separate statement:
 
 ```java
 int attempts = 0;
@@ -280,20 +280,20 @@ attempts++;
 boolean accepted = enabled && attempts <= 3;
 ```
 
-Cách này cho thấy rõ việc tăng bộ đếm là độc lập với việc điều kiện đúng hay sai. Tương tự, nên tránh gán biến ngay trong điều kiện nếu có thể viết thành câu lệnh dễ hiểu hơn.
+This makes it clear that incrementing the counter is independent of whether the condition is true or false. Similarly, avoid assigning variables inside conditions when they can be written as clearer separate statements.
 
-### 6.2. Ghi log, audit và metric có thể bị bỏ qua
+### 6.2. Logging, auditing, and metrics may be skipped
 
-Giả sử nghiệp vụ yêu cầu **mọi** lần kiểm tra quyền đều được ghi nhận. Cách viết sau có rủi ro bỏ sót:
+Suppose business rules require **every** permission check to be recorded. The following style risks missing records:
 
 ```java
-// Ví dụ minh họa: recordAudit(...) trả về boolean.
+// Illustrative example: recordAudit(...) returns boolean.
 boolean allowed = hasAccess(user) && recordAudit(user);
 ```
 
-Nếu `hasAccess(user)` là `false`, `recordAudit(user)` không chạy. Ngoài ra, kết quả `recordAudit` còn vô tình tham gia vào quyết định cấp quyền.
+If `hasAccess(user)` is `false`, `recordAudit(user)` does not run. Furthermore, the return value of `recordAudit` accidentally participates in the authorization decision.
 
-Thể hiện nghiệp vụ bằng các bước tách biệt:
+Express the business logic as separate steps:
 
 ```java
 boolean allowed = hasAccess(user);
@@ -304,11 +304,11 @@ if (allowed) {
 }
 ```
 
-Khi đó audit diễn ra ở cả hai trường hợp `allowed` đúng và sai, miễn là các câu lệnh trước nó hoàn thành bình thường. Đồng thời quyết định cho phép truy cập không bị lẫn với kết quả ghi audit.
+Then auditing runs in both `allowed` true and false cases, provided preceding statements complete normally. At the same time, the access decision is not mixed with the audit recording result.
 
-Một quy tắc thực hành hữu ích: **đặt tác dụng phụ cần diễn ra vô điều kiện thành câu lệnh riêng**, và để các biểu thức điều kiện chủ yếu đọc trạng thái rồi trả về `boolean`.
+A useful rule of thumb: **put side effects that must occur unconditionally in separate statements**, and keep conditional expressions focused on reading state and returning `boolean`.
 
-### 6.3. Phương thức có tác dụng phụ chỉ chạy khi nhánh chứa nó được chọn
+### 6.3. Methods with side effects only run when their branch is taken
 
 ```java
 if (isEligible() && sendNotification()) {
@@ -316,7 +316,7 @@ if (isEligible() && sendNotification()) {
 }
 ```
 
-`sendNotification()` chỉ chạy nếu `isEligible()` trả về `true`. Điều này có thể đúng ý định, nhưng cách ghép vào điều kiện che giấu bước gửi thông báo và làm việc đọc code khó hơn. Nếu gửi thông báo là một hành động nghiệp vụ, nên tách:
+`sendNotification()` runs only if `isEligible()` returns `true`. This might match the intent, but embedding it in the condition hides the notification step and makes reading the code harder. If sending a notification is a business action, split it:
 
 ```java
 if (isEligible()) {
@@ -328,9 +328,9 @@ if (isEligible()) {
 }
 ```
 
-Hai đoạn có thể cùng hiệu quả trong tình huống đơn giản; đoạn sau trình bày rõ hành động, điều kiện xử lý và vị trí dễ ghi log, thử lại hoặc xử lý lỗi.
+Both snippets can achieve the same effect in simple scenarios; the latter clearly presents the action, the handling condition, and places where logging, retries, or error handling fit naturally.
 
-### 6.4. Đánh giá lặp lại trong vòng lặp
+### 6.4. Repeated evaluation in loops
 
 ```java
 while (hasNextItem() && hasCapacity()) {
@@ -338,56 +338,56 @@ while (hasNextItem() && hasCapacity()) {
 }
 ```
 
-Mỗi lần kiểm tra vòng lặp, Java đánh giá từ trái sang phải. Nếu `hasNextItem()` trả về `false` thì không gọi `hasCapacity()` trong lần đó. Khi đánh giá lần tiếp theo, các hàm có thể trả về giá trị khác.
+On each loop check, Java evaluates from left to right. If `hasNextItem()` returns `false`, `hasCapacity()` is not called on that iteration. On the next evaluation, the methods may return different values.
 
-Vì vậy, điều kiện của `while` hoặc `for` cần được hiểu là biểu thức được **đánh giá lại theo tiến trình vòng lặp**, không phải một giá trị tính một lần rồi giữ nguyên. Tránh gọi những phương thức thay đổi trạng thái ngoài dự kiến trong điều kiện lặp, vì lỗi có thể xuất hiện chỉ sau một số vòng nhất định.
+Hence, a `while` or `for` condition must be understood as an expression **re-evaluated as the loop progresses**, not a value computed once and kept constant. Avoid calling methods that mutate state unexpectedly inside loop conditions, since bugs may appear only after a certain number of iterations.
 
-## 7. `Boolean` có thể `null`: ngắn mạch không tự giải quyết mọi lỗi
+## 7. Nullable `Boolean`: short-circuiting does not solve every error automatically
 
-Toán tử `&&` và `||` nhận `Boolean`, nhưng Java phải **unbox** nó thành `boolean` để quyết định hướng thực thi. Nếu toán hạng cần dùng có giá trị `null`, quá trình unboxing gây `NullPointerException`.
+`&&` and `||` accept `Boolean`, but Java must **unbox** it to `boolean` to decide execution direction. If the operand that needs to be evaluated is `null`, unboxing throws a `NullPointerException`.
 
 ```java
 Boolean approved = null;
 boolean ready = true;
 
-boolean result = ready && approved; // Ném NullPointerException
+boolean result = ready && approved; // Throws NullPointerException
 ```
 
-Với `ready == true`, vế phải bắt buộc được đánh giá và `approved` bị unbox. Nhưng nếu `ready == false`, `approved` bị bỏ qua và toàn bộ điều kiện là `false`.
+With `ready == true`, the right side must be evaluated and `approved` is unboxed. However, if `ready == false`, `approved` is skipped and the entire condition evaluates to `false`.
 
-Trong nhiều trường hợp, ý nghĩa mong muốn là “chỉ `Boolean.TRUE` mới được coi là đúng”. Khi đó:
+In many cases, the intended meaning is "only `Boolean.TRUE` counts as true". In that case:
 
 ```java
 Boolean approved = null;
 
-boolean result = Boolean.TRUE.equals(approved); // false, không ném lỗi
+boolean result = Boolean.TRUE.equals(approved); // false, does not throw
 ```
 
-Hoặc nếu cần bảo vệ trước khi unbox:
+Or if you need to guard before unboxing:
 
 ```java
 boolean result = approved != null && approved;
 ```
 
-Đối với một cờ ba trạng thái (`true`, `false`, `null`), cần xác định rõ nghiệp vụ muốn xử lý `null` ra sao, thay vì dựa vào tính ngắn mạch một cách tình cờ.
+For a tri-state flag (`true`, `false`, `null`), define explicitly how business logic should handle `null` rather than relying on short-circuiting by accident.
 
-Điểm tương tự xảy ra với toán tử `?:` khi điều kiện có kiểu `Boolean`:
+The same issue occurs with the `?:` operator when the condition has type `Boolean`:
 
 ```java
 Boolean flag = null;
-// String label = flag ? "on" : "off"; // NullPointerException do unboxing
+// String label = flag ? "on" : "off"; // NullPointerException due to unboxing
 String label = Boolean.TRUE.equals(flag) ? "on" : "off";
 ```
 
-## 8. Toán tử ba ngôi `?:`: chỉ một nhánh được thực thi
+## 8. Ternary operator `?:`: only one branch is executed
 
-Cấu trúc:
+Structure:
 
 ```java
 result = condition ? valueWhenTrue : valueWhenFalse;
 ```
 
-Java đánh giá `condition` trước. Nếu đúng, chỉ đánh giá `valueWhenTrue`; nếu sai, chỉ đánh giá `valueWhenFalse`. Nhánh không được chọn **không chạy**. Đây là một dạng chọn nhánh trong biểu thức, không phải toán tử AND/OR.
+Java evaluates `condition` first. If true, only `valueWhenTrue` is evaluated; if false, only `valueWhenFalse` is evaluated. The unselected branch **does not run**. This is an expression-level branch selection, not an AND/OR operator.
 
 ```java
 String title = isGuest()
@@ -395,9 +395,9 @@ String title = isGuest()
         : loadMemberTitle();
 ```
 
-Chỉ một trong hai phương thức tải tiêu đề được gọi mỗi lần biểu thức được đánh giá. Cả hai nhánh vẫn phải hợp lệ về kiểu và cú pháp khi biên dịch, dù một nhánh không được chọn lúc chạy.
+Only one of the two title-loading methods is called each time the expression is evaluated. Both branches must still be valid in type and syntax at compile time, even though one branch is not taken at runtime.
 
-Khi mỗi nhánh chỉ tính một giá trị đơn giản, `?:` thường ngắn gọn và dễ đọc. Khi một nhánh có nhiều tác dụng phụ hoặc cần xử lý ngoại lệ, dùng `if/else` thường rõ ràng hơn:
+When each branch merely computes a simple value, `?:` is usually concise and readable. When a branch has multiple side effects or needs exception handling, using `if/else` is generally clearer:
 
 ```java
 String title;
@@ -408,43 +408,43 @@ if (isGuest()) {
 }
 ```
 
-Nếu biểu thức `?:` có các kiểu nhánh khác nhau, Java có thể phải thực hiện chuyển đổi kiểu, boxing hoặc unboxing trên giá trị **được chọn**. Do đó đừng suy luận rằng chỉ vì nhánh kia không chạy thì kết quả chắc chắn không thể ném ngoại lệ.
+If a `?:` expression has different branch types, Java may perform type conversion, boxing, or unboxing on the **selected** value. Therefore, do not infer that just because the other branch does not run, the result cannot throw an exception.
 
-## 9. Ngắn mạch có bảo đảm mọi thao tác đều an toàn không?
+## 9. Does short-circuiting guarantee every operation is safe?
 
-**Không.** Nó bảo đảm thứ tự và điều kiện đánh giá, nhưng không biến các phương thức thành thao tác an toàn tuyệt đối.
+**No.** It guarantees evaluation order and conditional evaluation, but it does not turn methods into unconditionally safe operations.
 
-- **Ngoại lệ ở vế trái:** Nếu `loadStatus()` ném ngoại lệ, Java không đánh giá vế phải; cả `&&` lẫn `&` đều không thể tiếp tục bình thường.
-- **Ngoại lệ ở vế phải:** Nếu logic buộc phải đánh giá vế phải và phương thức ném ngoại lệ, ngoại lệ vẫn được truyền ra theo quy tắc thông thường.
-- **Trạng thái thay đổi đồng thời:** `resource != null && resource.isReady()` không tự tạo một giao dịch nguyên tử. Với biến/trạng thái dùng chung giữa các thread, cần cơ chế đồng bộ hóa hoặc thiết kế dữ liệu phù hợp.
-- **Điều kiện sai vẫn có tác dụng phụ ở phần đã chạy:** `checkAndUpdate() && otherCheck()` có thể đổi trạng thái trong `checkAndUpdate()` dù kết quả toàn biểu thức là `false`.
+- **Exception on the left side:** If `loadStatus()` throws an exception, Java does not evaluate the right side; neither `&&` nor `&` can continue normally.
+- **Exception on the right side:** If logic requires evaluating the right side and that method throws an exception, the exception still propagates according to normal rules.
+- **Concurrent state changes:** `resource != null && resource.isReady()` does not automatically create an atomic transaction. For variables/state shared across threads, proper synchronization or data design is needed.
+- **A false condition can still have side effects in the evaluated part:** `checkAndUpdate() && otherCheck()` may alter state in `checkAndUpdate()` even though the overall expression result is `false`.
 
-Nếu muốn kiểm soát lỗi hoặc bảo đảm cập nhật trạng thái, hãy thể hiện điều đó bằng cấu trúc chương trình phù hợp: câu lệnh riêng, `try/catch` khi cần, giao dịch hoặc cơ chế đồng bộ hóa. Toán tử logic không thay thế các cơ chế này.
+If you want error control or guaranteed state updates, express that using appropriate program constructs: separate statements, `try/catch` where needed, transactions, or synchronization mechanisms. Logical operators do not replace these mechanisms.
 
-## 10. Các lỗi đọc code thường gặp
+## 10. Common code-reading mistakes
 
-| Cách viết dễ lỗi | Vấn đề | Cách viết hoặc tư duy phù hợp |
+| Error-prone pattern | Issue | Appropriate pattern or mindset |
 | --- | --- | --- |
-| `item != null & item.isValid()` | Vế phải vẫn chạy khi `item == null` | Dùng `item != null && item.isValid()` |
-| `index < data.length && data[index] > 0` | Chưa kiểm tra `data != null` và `index >= 0` | Kiểm tra điều kiện tiên quyết từ trái sang phải |
-| `isAdmin || isOwner && active` | `&&` ưu tiên hơn `||`, có thể bỏ qua `active` | Viết dấu ngoặc theo đúng yêu cầu nghiệp vụ |
-| `flag && ++count > 0` | `count` không tăng khi `flag` sai | Tăng bộ đếm ở câu lệnh riêng nếu bắt buộc |
-| `allowed || writeAudit()` | Audit bị bỏ qua khi `allowed` đúng | Ghi audit bằng câu lệnh riêng |
-| `Boolean nullable && otherCheck()` | Có thể ném `NullPointerException` lúc unboxing | Xác định chính sách xử lý `null`; dùng `Boolean.TRUE.equals(...)` khi phù hợp |
-| Dùng `&` để ép hai hàm cùng chạy | Tác dụng phụ bị che trong biểu thức | Gọi các hàm ở hai câu lệnh rồi kết hợp kết quả |
+| `item != null & item.isValid()` | Right side still runs when `item == null` | Use `item != null && item.isValid()` |
+| `index < data.length && data[index] > 0` | `data != null` and `index >= 0` not checked first | Check prerequisite conditions from left to right |
+| `isAdmin \|\| isOwner && active` | `&&` has higher precedence than `\|\|`, may bypass `active` | Add parentheses matching business rules |
+| `flag && ++count > 0` | `count` is not incremented when `flag` is false | Increment counter in a separate statement if mandatory |
+| `allowed \|\| writeAudit()` | Audit is skipped when `allowed` is true | Write audit in a separate statement |
+| `Boolean nullable && otherCheck()` | May throw `NullPointerException` during unboxing | Define `null` policy; use `Boolean.TRUE.equals(...)` when appropriate |
+| Using `&` to force two methods to run | Side effects are hidden inside an expression | Call the methods in two statements and combine results |
 
-Nhớ rằng “ngắn mạch” không có nghĩa Java tính các phần theo thứ tự ngẫu nhiên. Java **đánh giá từ trái sang phải**, nhưng chỉ tiếp tục đánh giá những phần còn cần thiết.
+Remember that "short-circuiting" does not mean Java evaluates parts in random order. Java **evaluates from left to right**, continuing only through the parts still needed.
 
-## 11. Cách tự phân tích một biểu thức phức tạp
+## 11. How to analyze a complex expression yourself
 
-Khi gặp một điều kiện khó hiểu, có thể làm theo bốn bước:
+When encountering a hard-to-read condition, you can follow four steps:
 
-1. **Thêm dấu ngoặc theo độ ưu tiên.** Xác định phạm vi của `&&`, `||` và `?:`.
-2. **Đánh dấu mỗi hàm có tác dụng phụ.** Ghi lại hàm nào đổi trạng thái, truy cập I/O hoặc có thể ném ngoại lệ.
-3. **Duyệt từ trái sang phải.** Với `&&` dừng nhánh khi gặp `false`; với `||` dừng nhánh khi gặp `true`. Đối với `&`, `|`, `^`, xem xét cả hai vế nếu không có kết thúc bất thường.
-4. **Kiểm tra các trường hợp biên.** Thử `null`, collection/mảng rỗng, chỉ số âm, `Boolean` nullable và những giá trị khiến biểu thức dừng sớm.
+1. **Add parentheses according to precedence.** Determine the scope of `&&`, `||`, and `?:`.
+2. **Mark every method with side effects.** Note which methods mutate state, perform I/O, or can throw exceptions.
+3. **Trace from left to right.** With `&&`, stop the branch upon hitting `false`; with `||`, stop the branch upon hitting `true`. For `&`, `|`, and `^`, consider both sides absent abrupt completion.
+4. **Check boundary cases.** Test `null`, empty collections/arrays, negative indices, nullable `Boolean`, and values causing early termination.
 
-Ví dụ:
+Example:
 
 ```java
 boolean canProceed =
@@ -453,24 +453,24 @@ boolean canProceed =
         && remainingSlots > 0;
 ```
 
-Thứ tự thực thi:
+Execution order:
 
-- Nếu `user == null`, Java bỏ qua toàn bộ phần còn lại.
-- Nếu `user` không active, Java cũng dừng với `false`.
-- Nếu `hasSubscription()` trả về `true`, Java không gọi `hasTrial()`.
-- Nếu không có cả subscription lẫn trial, Java không cần kiểm tra `remainingSlots > 0`.
-- Chỉ khi các điều kiện trước đều đúng, Java mới xét số slot còn lại.
+- If `user == null`, Java skips everything that follows.
+- If `user` is inactive, Java also stops with `false`.
+- If `hasSubscription()` returns `true`, Java does not call `hasTrial()`.
+- If neither subscription nor trial is present, Java does not check `remainingSlots > 0`.
+- Only when all preceding conditions are true does Java check the remaining slot count.
 
-Cách phân tích này có thể dùng trực tiếp khi đọc code thật, tìm nguyên nhân metric không tăng, theo dõi lời gọi API không xảy ra hoặc giải thích vì sao một ngoại lệ chỉ xuất hiện với một số đầu vào.
+This analysis technique can be applied directly when reading real code, diagnosing why metrics do not increment, tracing why an API call never happens, or explaining why an exception only appears for certain inputs.
 
-## 12. Tài liệu chính thức
+## 12. Official documentation
 
-Các quy tắc trong bài dựa trên **Java Language Specification 27**:
+The rules in this lesson are based on the **Java Language Specification 27**:
 
-- [JLS §15.7 — Evaluation Order](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.7): thứ tự đánh giá và kết thúc bất thường.
-- [JLS §15.22.2 — Boolean Logical Operators](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.22.2): `&`, `|`, `^` trên boolean.
-- [JLS §15.23 — Conditional-And Operator](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.23): quy tắc ngắn mạch của `&&`.
-- [JLS §15.24 — Conditional-Or Operator](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.24): quy tắc ngắn mạch của `||`.
-- [JLS §15.25 — Conditional Operator](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.25): toán tử `?:` và nhánh được đánh giá.
-- [JLS §5.1.8 — Unboxing Conversion](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.1.8): `Boolean` chuyển thành `boolean` và trường hợp `null`.
-- [JLS §6.3 — Scope of a Declaration](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.3): phạm vi biến pattern phụ thuộc vào kết quả kiểm tra.
+- [JLS §15.7 — Evaluation Order](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.7): evaluation order and abrupt completion.
+- [JLS §15.22.2 — Boolean Logical Operators](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.22.2): `&`, `|`, `^` on booleans.
+- [JLS §15.23 — Conditional-And Operator](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.23): short-circuit rules for `&&`.
+- [JLS §15.24 — Conditional-Or Operator](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.24): short-circuit rules for `||`.
+- [JLS §15.25 — Conditional Operator](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.25): the `?:` operator and which branch is evaluated.
+- [JLS §5.1.8 — Unboxing Conversion](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html#jls-5.1.8): `Boolean` conversion to `boolean` and the `null` case.
+- [JLS §6.3 — Scope of a Declaration](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.3): pattern variable scope depending on check outcomes.

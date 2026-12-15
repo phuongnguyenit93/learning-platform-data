@@ -1,24 +1,24 @@
-# ResourceBundle: Giới hạn Control khi dùng named module và lựa chọn cơ chế provider phù hợp
+# ResourceBundle: Control Limitations in Named Modules and Choosing the Right Provider Mechanism
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Java `ResourceBundle` là API chuẩn để chọn chuỗi và tài nguyên theo `Locale`. Tuy nhiên, từ khi Java dùng hệ thống module JPMS, cách nạp bundle phụ thuộc vào **module của mã đang gọi**, cách đóng gói bundle và service providers. Không thể mang nguyên vẹn mọi lời gọi `ResourceBundle.getBundle(..., ResourceBundle.Control)` trên classpath sang named module.
+Java `ResourceBundle` is the standard API for selecting strings and resources by `Locale`. However, since Java introduced the JPMS module system, bundle loading depends on **the calling code's module**, how bundles are packaged, and service providers. You cannot bring every classpath `ResourceBundle.getBundle(..., ResourceBundle.Control)` call over unchanged into a named module.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện chính xác **`UnsupportedOperationException`** khi gọi overload `ResourceBundle.getBundle` có tham số `ResourceBundle.Control` từ **named module**; phân biệt với lỗi `MissingResourceException` khi không tìm được bundle.
-- Hiểu `ResourceBundle.Control` **vẫn là API hiện hành** dành cho unnamed module/classpath, không phải class đã bị xóa, nhưng không có vai trò tùy chỉnh bundle lookup của named caller.
-- Chọn ba cơ chế đúng nhu cầu: **resource trong cùng named module**, **`ResourceBundleProvider` qua `uses/provides`**, hoặc **`Control` trên classpath**.
-- Viết service interface đúng quy tắc tên `<package của baseName>.spi.<SimpleName>Provider`, tổ chức API/provider/consumer modules và chạy chúng trên module path.
-- Hiểu vì sao `ResourceBundleControlProvider` không giải quyết giới hạn named module, và khi nào `AbstractResourceBundleProvider` có thể hỗ trợ cách đóng gói resources.
-- Phân biệt module encapsulation, resource visibility, class loader, fallback, caching và vấn đề split packages.
-- Thực hiện các ví dụ Java 17+ độc lập đã được kiểm chứng bằng JDK 24: **Control bị từ chối ở named module**, provider module chạy đúng, local bundle trong named module chạy đúng, và classpath Control chạy đúng.
+- Accurately recognize **`UnsupportedOperationException`** when calling `ResourceBundle.getBundle` overloads that accept `ResourceBundle.Control` from a **named module**, and distinguish it from `MissingResourceException` when a bundle cannot be found.
+- Understand that `ResourceBundle.Control` **is still a current API** for the unnamed module/classpath—not a removed class—but has no role in customizing bundle lookup for named callers.
+- Choose among the three mechanisms for your needs: **resources in the same named module**, **`ResourceBundleProvider` via `uses/provides`**, or **`Control` on the classpath**.
+- Write a service interface matching the naming convention `<package of baseName>.spi.<SimpleName>Provider`, organize API/provider/consumer modules, and run them on the module path.
+- Understand why `ResourceBundleControlProvider` does not resolve the named-module limitation, and when `AbstractResourceBundleProvider` can assist with resource packaging.
+- Distinguish module encapsulation, resource visibility, class loaders, fallback, caching, and split-package issues.
+- Run standalone Java 17+ examples verified on JDK 24: **`Control` rejected in a named module**, a working provider module, a working local bundle in a named module, and a working classpath `Control`.
 
-**Phạm vi:** Chủ đề **ResourceBundle**. Nội dung chỉ dùng những API **vẫn còn được hỗ trợ trong Java hiện đại** (`java.util.ResourceBundle`, `ResourceBundle.Control` trong phạm vi phù hợp, `java.util.spi.ResourceBundleProvider`, `AbstractResourceBundleProvider`, `ServiceLoader`, JPMS). Tài liệu chính được đối chiếu với Java SE 26.
+**Scope:** Topic **ResourceBundle**. Content uses only APIs **still supported in modern Java** (`java.util.ResourceBundle`, `ResourceBundle.Control` within its supported scope, `java.util.spi.ResourceBundleProvider`, `AbstractResourceBundleProvider`, `ServiceLoader`, JPMS). Primary references are aligned with Java SE 26.
 
-## 1. Vì sao Control chạy trên classpath nhưng lại thất bại trong named module?
+## 1. Why Does Control Work on the Classpath Yet Fail in a Named Module?
 
-Giả sử ứng dụng muốn chỉ dùng bundles dạng `.properties` và không fallback sang locale mặc định của máy:
+Suppose an application wants to use only `.properties` bundles and avoid falling back to the machine's default locale:
 
 ```java
 ResourceBundle.Control propertiesOnly =
@@ -29,85 +29,85 @@ ResourceBundle bundle = ResourceBundle.getBundle(
         "demo.Messages", Locale.FRENCH, propertiesOnly);
 ```
 
-Đây là **đoạn minh họa trong một method**, chưa có imports/`main` đầy đủ. Với code chạy trong **unnamed module** (`java -cp ...`), cách gọi hoàn toàn hợp lệ.
+This is an **illustrative snippet inside a method**, without full imports/`main`. For code running in the **unnamed module** (`java -cp ...`), this call is completely valid.
 
-Nhưng nếu **lời gọi** xuất phát từ code của **named module**, overload nhận `Control` sẽ ném:
+However, if the **call** originates from code in a **named module**, overloads taking `Control` throw:
 
 ```text
 java.lang.UnsupportedOperationException
 ```
 
-Đây là **hành vi theo hợp đồng** của `java.util.ResourceBundle`, không phải lỗi ngẫu nhiên do JDK mới, file dịch thiếu, cache hoặc tên bundle sai.
+This is **contractual behavior** of `java.util.ResourceBundle`, not an accidental bug from a newer JDK, missing translation files, caching, or wrong bundle names.
 
 ```text
 ResourceBundle.getBundle(baseName, locale, control)
                          |
           +--------------+----------------+
           |                               |
-    caller unnamed                  caller named
+    unnamed caller                   named caller
     java -cp ...                    java --module-path...
           |                               |
-  Control được hỗ trợ             UnsupportedOperationException
+  Control is supported             UnsupportedOperationException
           |                               |
-  Tùy chỉnh search                 Dùng cách module-aware:
-  theo classpath                   - local bundle
+  Customize search                 Use module-aware approaches:
+  per classpath                    - local bundle
                                    - ResourceBundleProvider
                                    - getBundle(..., Module)
 ```
 
-**Quan trọng:** JDK hiện đại không đồng nghĩa mọi ứng dụng đều là named module. Code chạy trong một `.jar` trên classpath và không có module descriptor thường thuộc **unnamed module** dù JVM là JDK 24 hay 26.
+**Important:** Modern JDK does not automatically mean every application is a named module. Code running from a `.jar` on the classpath without a module descriptor typically belongs to the **unnamed module** even on JDK 24 or 26.
 
-### Phân biệt các kiểu thất bại
+### Distinguishing Failure Types
 
-| Hiện tượng | Ý nghĩa |
+| Symptom | Meaning |
 | --- | --- |
-| `UnsupportedOperationException` tại overload có `Control` | API **không hỗ trợ** loại lời gọi từ named module; chưa cần xét bundle có tồn tại. |
-| `MissingResourceException` khi `getBundle` | Đã tìm bundle theo cơ chế hợp lệ nhưng không tìm thấy baseName/locale theo điều kiện hiện tại. |
-| `MissingResourceException` khi `getString(key)` | Bundle tìm được nhưng không có key phù hợp ở bundle/parent chain. |
-| `NullPointerException` | Một tham số bắt buộc của overload tương ứng là `null`. |
-| `IllegalArgumentException` ở overload `Control` | Một số trường hợp Control implementation trả dữ liệu không hợp lệ theo API. |
+| `UnsupportedOperationException` on a `Control` overload | The API **does not support** this call from a named module; bundle existence is not even relevant yet. |
+| `MissingResourceException` on `getBundle` | Looked up via a valid mechanism, but could not find `baseName`/locale under current conditions. |
+| `MissingResourceException` on `getString(key)` | Bundle found, but no matching key exists in the bundle or parent chain. |
+| `NullPointerException` | A required argument to the corresponding overload is `null`. |
+| `IllegalArgumentException` on a `Control` overload | Cases where a Control implementation returns invalid data per API contract. |
 
-Đừng catch mọi exception rồi chuyển thành thông báo “file không tồn tại”. Với `UnsupportedOperationException`, sửa đúng **cách nạp bundle**, không phải chỉ đổi đường dẫn.
+Do not catch every exception and convert it into a "file not found" message. For `UnsupportedOperationException`, fix **how the bundle is loaded**, not just the path.
 
-## 2. Bảng các overload `ResourceBundle.getBundle`
+## 2. Table of `ResourceBundle.getBundle` Overloads
 
-| Overload | Mục đích | Khi caller là named module |
+| Overload | Purpose | When Caller Is a Named Module |
 | --- | --- | --- |
-| `getBundle(baseName)` | Dùng locale mặc định và module của caller | Hỗ trợ |
-| `getBundle(baseName, locale)` | Dùng locale và module của caller | Hỗ trợ |
-| `getBundle(baseName, module)` | Tìm bundle on behalf of module được cung cấp | Hỗ trợ, theo quy tắc module |
-| `getBundle(baseName, locale, module)` | Chỉ định locale và module mục tiêu | Hỗ trợ, có ràng buộc encapsulation |
-| `getBundle(baseName, locale, loader)` | Tìm qua class loader, có special case cho loader của caller module | Hỗ trợ nhưng không phải luôn tương đương module lookup |
-| `getBundle(baseName, control)` | Tùy chỉnh nạp bằng `Control` | **Ném `UnsupportedOperationException`** |
-| `getBundle(baseName, locale, control)` | Locale và `Control` | **Ném `UnsupportedOperationException`** |
-| `getBundle(baseName, locale, loader, control)` | Loader và `Control` | **Ném `UnsupportedOperationException`** |
+| `getBundle(baseName)` | Uses default locale and caller's module | Supported |
+| `getBundle(baseName, locale)` | Uses requested locale and caller's module | Supported |
+| `getBundle(baseName, module)` | Looks up bundle on behalf of the specified module | Supported, subject to module rules |
+| `getBundle(baseName, locale, module)` | Specifies both locale and target module | Supported, with encapsulation constraints |
+| `getBundle(baseName, locale, loader)` | Looks up via class loader, with a special case for the caller module's loader | Supported, though not always equivalent to module lookup |
+| `getBundle(baseName, control)` | Customizes loading via `Control` | **Throws `UnsupportedOperationException`** |
+| `getBundle(baseName, locale, control)` | Locale and `Control` | **Throws `UnsupportedOperationException`** |
+| `getBundle(baseName, locale, loader, control)` | Loader and `Control` | **Throws `UnsupportedOperationException`** |
 
-Các overload không nhận `Control` có cơ chế nạp mặc định theo module và có thể tìm `ResourceBundleProvider`. Những overload nhận `Control` được tài liệu hóa cho ứng dụng ở **unnamed module**.
+Overloads without `Control` use default module-aware loading and can discover `ResourceBundleProvider`s. Overloads taking `Control` are documented for applications in the **unnamed module**.
 
-Một **named JAR** khác với **unnamed JAR trên classpath**. Cũng đừng suy ra rằng vì `Control` có mặt trên classpath hoặc compile thành công nên lời gọi runtime trong named module sẽ được chấp nhận.
+A **named JAR** differs from an **unnamed JAR on the classpath**. Likewise, do not assume that because `Control` is present on the classpath or compiles cleanly, calling it at runtime from a named module will be accepted.
 
-### Vì sao hệ thống module tạo khác biệt?
+### Why Does the Module System Make a Difference?
 
-JPMS giới thiệu **named modules**, `module-info.java` và các quy tắc quản lý truy cập giữa packages. Một bundle trong named module có thể bị đóng gói và không được hiển thị cho module khác. Java cung cấp con đường:
+JPMS introduces **named modules**, `module-info.java`, and access control rules across packages. A bundle in a named module can be encapsulated and hidden from other modules. Java provides clear paths:
 
-1. Local bundle do module gọi sở hữu.
-2. Bundle cung cấp qua **service provider** đúng contract.
-3. Một số module-aware lookups theo `Module`, vẫn chịu quy tắc truy cập.
+1. Local bundles owned by the calling module.
+2. Bundles supplied via a **service provider** following the contract.
+3. Module-aware lookups taking a `Module`, still subject to access rules.
 
-`Control` được thiết kế cho tùy chỉnh lookup trong không gian classpath/unnamed module, không phải công cụ vượt module encapsulation. Do đó Java định nghĩa giới hạn rõ ràng thay vì âm thầm cố chạy một `Control` không đúng ngữ cảnh.
+`Control` was designed for customizing lookup in classpath/unnamed-module space, not as a mechanism to bypass module encapsulation. Hence Java enforces a clear boundary rather than silently running `Control` out of context.
 
-## 3. Control vẫn hiện hành — nhưng phạm vi sử dụng phải đúng
+## 3. Control Remains Current — Within the Right Scope
 
-`ResourceBundle.Control` **không bị loại khỏi API hiện đại**. Nó vẫn có các hook:
+`ResourceBundle.Control` **has not been removed from the modern API**. It still provides hooks:
 
-- `getFormats(baseName)`: định dạng bundle cho quá trình tìm kiếm.
-- `getCandidateLocales(baseName, locale)`: tạo danh sách locale ứng viên.
-- `getFallbackLocale(baseName, locale)`: xử lý fallback locale, thường liên quan default locale.
-- `toBundleName(baseName, locale)`: cách ghép bundle name.
-- `newBundle(...)`: khởi tạo bundle từ class, properties hoặc format tùy biến.
-- `getTimeToLive(baseName, locale)` và `needsReload(...)`: chiến lược cache và refresh trong lookup có Control.
+- `getFormats(baseName)`: bundle formats for lookup.
+- `getCandidateLocales(baseName, locale)`: generates the candidate locale list.
+- `getFallbackLocale(baseName, locale)`: handles locale fallback, typically involving the default locale.
+- `toBundleName(baseName, locale)`: how bundle names are constructed.
+- `newBundle(...)`: instantiates bundles from classes, properties, or custom formats.
+- `getTimeToLive(baseName, locale)` and `needsReload(...)`: cache and refresh strategy during Control-based lookups.
 
-Với unnamed module, nếu chỉ muốn properties và tránh fallback sang default locale, không nhất thiết viết custom subclass:
+In an unnamed module, if you only want properties and no fallback to the default locale, you do not even need a custom subclass:
 
 ```java
 ResourceBundle.Control ctl =
@@ -115,42 +115,42 @@ ResourceBundle.Control ctl =
                 ResourceBundle.Control.FORMAT_PROPERTIES);
 ```
 
-**Chú ý:** `getNoFallbackControl` không đồng nghĩa bỏ base/root bundle. Nó tắt fallback sang default locale; base bundle vẫn có thể nằm trong candidate search.
+**Note:** `getNoFallbackControl` does not omit the base/root bundle. It disables falling back to the default locale; the base bundle can still participate in candidate searches.
 
-Nếu ứng dụng không cần tùy biến lookup, hãy dùng `ResourceBundle.getBundle(baseName, locale)` ngay cả trên classpath để tránh code không cần thiết.
+If an application needs no lookup customization, use `ResourceBundle.getBundle(baseName, locale)` even on the classpath to avoid unnecessary code.
 
-### Điều không còn phù hợp trong named module
+### What No Longer Applies in Named Modules
 
-Đây là đoạn **không đúng** khi chạy từ một named module:
+This snippet is **invalid** when run from a named module:
 
 ```java
-// Không dùng trong named caller:
+// Do not use in a named caller:
 var resource = ResourceBundle.getBundle(
         "demo.Messages", locale, myControl);
 ```
 
-Giả sử `locale` và `myControl` đã được tạo. Cách sửa không phải thay `myControl` bằng một subclass khác: mọi overload nhận `Control` có giới hạn đối với named caller. Cần lựa chọn chiến lược module-aware khác.
+Assuming `locale` and `myControl` exist, the fix is not swapping `myControl` for another subclass: every overload taking `Control` is restricted for named callers. Choose a module-aware strategy instead.
 
-## 4. Chọn cơ chế nạp theo kiến trúc
+## 4. Choosing a Loading Mechanism by Architecture
 
-| Bối cảnh | Hướng được khuyến nghị | Lý do |
+| Context | Recommended Approach | Reason |
 | --- | --- | --- |
-| Classpath/unnamed module, muốn tùy chỉnh candidates hoặc format | `ResourceBundle.Control` nếu thật sự cần | API hỗ trợ |
-| Named module và resource được đóng **cùng module** | `getBundle(baseName, locale)` | Đơn giản nhất, không tạo SPI dư thừa |
-| Named consumer lấy bundle từ **module provider khác** | `ResourceBundleProvider`, `uses`, `provides` | JPMS service binding, chủ động hóa quyền cung cấp |
-| Named module với XML/nguồn định dạng riêng | Custom `ResourceBundleProvider` hoặc helper `AbstractResourceBundleProvider` khi phù hợp | Không dùng Control trong named caller |
-| Cần lookup thay mặt một module cụ thể | `getBundle(baseName, locale, module)` | Có ngữ nghĩa module-aware và access rules |
-| Chuyển đổi từng bước từ classpath sang JPMS | Giữ Control tại phần **unnamed** hợp lệ; chuyển named bundles sang local/provider | Không ép migrate toàn bộ cùng lúc |
+| Classpath/unnamed module needing custom candidates or formats | `ResourceBundle.Control` if truly needed | Supported by API |
+| Named module with resources packaged in the **same module** | `getBundle(baseName, locale)` | Simplest; avoids unnecessary SPI |
+| Named consumer loading bundles from **another provider module** | `ResourceBundleProvider`, `uses`, `provides` | JPMS service binding; explicit provider control |
+| Named module with XML/custom-format resources | Custom `ResourceBundleProvider` or `AbstractResourceBundleProvider` helper when suitable | Avoids `Control` in named callers |
+| Need lookup on behalf of a specific module | `getBundle(baseName, locale, module)` | Module-aware semantics and access rules |
+| Incremental migration from classpath to JPMS | Keep `Control` in valid **unnamed** parts; move named bundles to local/provider | Avoids forcing an all-at-once migration |
 
-**Không cần provider chỉ vì dự án có `module-info.java`.** Nếu bản dịch nằm trong chính app module, no-Control `getBundle` thường đủ.
+**You do not need a provider merely because a project has `module-info.java`.** If translations reside inside the app module itself, no-Control `getBundle` is usually sufficient.
 
-Ngược lại, nếu một bộ localization được cung cấp bởi plugin module hoặc nhiều provider modules, interface `ResourceBundleProvider` giúp tổ chức quan hệ module rõ ràng hơn.
+Conversely, if localizations are supplied by a plugin module or multiple provider modules, `ResourceBundleProvider` keeps module relationships clean and explicit.
 
-## 5. Cách 1 — bundle nằm trong cùng named module
+## 5. Approach 1 — Bundle Inside the Same Named Module
 
-Hãy tạo ví dụ `demo.local`, với resource `.properties` nằm trong module đó.
+Let's create `demo.local`, with a `.properties` resource inside that module.
 
-Cấu trúc nguồn:
+Source layout:
 
 ```text
 local-demo/
@@ -160,7 +160,7 @@ local-demo/
 │       └── demo/local/LocalDemo.java
 ├── resources/
 │   └── demo/local/messages/Labels_fr.properties
-└── mods/       (được tạo khi build)
+└── mods/       (created during build)
 ```
 
 File `src/demo.local/module-info.java`:
@@ -203,9 +203,9 @@ public final class LocalDemo {
 }
 ```
 
-### Chạy trên Windows PowerShell
+### Running on Windows PowerShell
 
-Từ `local-demo`:
+From `local-demo`:
 
 ```powershell
 New-Item -ItemType Directory -Force mods | Out-Null
@@ -219,7 +219,7 @@ Copy-Item "resources/demo/local/messages/Labels_fr.properties" "mods/demo.local/
 java --module-path mods --module demo.local/demo.local.LocalDemo
 ```
 
-### Chạy trên Bash
+### Running on Bash
 
 ```bash
 mkdir -p mods
@@ -233,73 +233,73 @@ cp resources/demo/local/messages/Labels_fr.properties \
 java --module-path mods --module demo.local/demo.local.LocalDemo
 ```
 
-Output đã xác minh trên JDK 24:
+Verified output on JDK 24:
 
 ```text
 localNoControl=true
 localExplicitModule=true
 ```
 
-Ở đây cả hai lời gọi **không truyền `Control`**, nên không vướng giới hạn named module. `LocalDemo.class.getModule()` cho tham chiếu module hiện tại, dùng ở overload nhận `Module`.
+Here neither call **passes `Control`**, so neither hits the named-module restriction. `LocalDemo.class.getModule()` returns the current module reference for the `Module`-accepting overload.
 
-**Lưu ý đóng gói:** `javac` chỉ biên dịch code, không tự động copy tất cả `.properties` từ thư mục resources. Vì vậy lệnh copy resource vào `mods/demo.local/demo/local/messages` rất quan trọng. Trong Gradle/Maven, build pipeline cần đặt bundle vào JAR/module artifact đúng đường package tương tự.
+**Packaging note:** `javac` only compiles code and does not automatically copy `.properties` from `resources/`. Thus copying the resource into `mods/demo.local/demo/local/messages` is essential. In Gradle/Maven, the build pipeline must place bundles into the JAR/module artifact under the corresponding package path.
 
-**Giới hạn truy cập:** đọc resource của **module đang gọi** không có nghĩa module khác đương nhiên đọc được resource ấy. Khi dùng overload nhận module mục tiêu, `ResourceBundle` vẫn tuân theo yêu cầu đóng gói resource tương ứng `Module.getResourceAsStream`. Đừng mở mọi package với `--add-opens` chỉ để chữa lỗi đặt resource sai vị trí.
+**Access restrictions:** reading resources from the **calling module** does not mean another module can read them automatically. When using the target-module overload, `ResourceBundle` still enforces resource encapsulation per `Module.getResourceAsStream`. Never open every package with `--add-opens` just to work around misplaced resources.
 
-## 6. Cách 2 — ResourceBundleProvider cho named modules
+## 6. Approach 2 — ResourceBundleProvider for Named Modules
 
-Nếu bundle được một module khác cung cấp, Java hiện hành dùng `java.util.spi.ResourceBundleProvider`.
+When a bundle is supplied by another module, modern Java uses `java.util.spi.ResourceBundleProvider`.
 
-Chữ ký API:
+API signature:
 
 ```java
 ResourceBundle getBundle(String baseName, Locale locale);
 ```
 
-Provider trả `ResourceBundle` cho cặp baseName/locale phù hợp, hoặc `null` khi không có bundle. Trả `null` cho locale chưa hỗ trợ là hành vi hợp lệ theo contract.
+The provider returns a `ResourceBundle` for a matching `baseName`/locale pair, or `null` when unavailable. Returning `null` for unsupported locales is valid per contract.
 
-### 6.1. Quy tắc đặt tên service interface
+### 6.1. Service Interface Naming Convention
 
-Với bundle baseName:
+For bundle baseName:
 
 ```text
 com.example.messages.Messages
 ```
 
-service type **phải có fully qualified name**:
+the service type **must have the fully qualified name**:
 
 ```text
 com.example.messages.spi.MessagesProvider
 ```
 
-Quy tắc chuẩn:
+Standard rule:
 
 ```text
 <package of baseName> + ".spi." +
 <simple name of baseName> + "Provider"
 ```
 
-**Không phải** cứ tạo một interface `MyProvider` trong package tùy ý là `ResourceBundle.getBundle` sẽ tìm. Cơ chế ResourceBundle xác định service type dựa trên baseName; một tên service sai sẽ làm provider không được nhận diện dù các class có thể biên dịch hoàn toàn hợp lệ.
+**You cannot** just name an interface `MyProvider` in an arbitrary package and expect `ResourceBundle.getBundle` to find it. `ResourceBundle` derives the service type from `baseName`; a wrong service name prevents the provider from being recognized even if everything compiles cleanly.
 
-### 6.2. Module consumer và provider có hợp đồng khác nhau
+### 6.2. Consumer and Provider Modules Have Different Contracts
 
-| Vai trò | Module-info |
+| Role | `module-info` |
 | --- | --- |
-| **API module** sở hữu SPI | `exports com.example.messages.spi;` |
-| **Consumer module** dùng bundles | `requires com.example.messages.api; uses com.example.messages.spi.MessagesProvider;` |
-| **Provider module** cài đặt SPI | `requires com.example.messages.api; provides ... with ...;` |
+| **API module** owning the SPI | `exports com.example.messages.spi;` |
+| **Consumer module** using bundles | `requires com.example.messages.api; uses com.example.messages.spi.MessagesProvider;` |
+| **Provider module** implementing SPI | `requires com.example.messages.api; provides ... with ...;` |
 
-Provider module **không nhất thiết export implementation package** chỉ để `ServiceLoader` tạo instance từ declaration `provides`. Điều này giúp tránh lộ API nội bộ.
+The provider module **does not need to export its implementation package** just for `ServiceLoader` to instantiate the class declared in `provides`. This avoids exposing internal APIs.
 
-## 7. Ví dụ Java 17+ đầy đủ: provider qua ba named modules
+## 7. Complete Java 17+ Example: Provider Across Three Named Modules
 
-Dự án gồm:
+The project consists of:
 
-- `com.example.messages.api`: interface `MessagesProvider` đúng quy tắc.
-- `com.example.messages.provider`: triển khai provider cho tiếng Pháp và tiếng Anh.
-- `com.example.app`: lấy resource bundles từ provider qua `ResourceBundle.getBundle`; xác minh overload nhận Control bị từ chối.
+- `com.example.messages.api`: `MessagesProvider` interface following the naming rule.
+- `com.example.messages.provider`: provider implementation for French and English.
+- `com.example.app`: retrieves resource bundles from the provider via `ResourceBundle.getBundle`; verifies that the `Control` overload is rejected.
 
-### 7.1. Cấu trúc
+### 7.1. Layout
 
 ```text
 module-demo/
@@ -334,7 +334,7 @@ import java.util.spi.ResourceBundleProvider;
 public interface MessagesProvider extends ResourceBundleProvider {}
 ```
 
-Đây là service type gắn đúng tên bundle `com.example.messages.Messages`. Giao diện `ResourceBundleProvider` thuộc Java SE, không phải thư viện ngoài.
+This is the service type tied to bundle name `com.example.messages.Messages`. `ResourceBundleProvider` belongs to Java SE, not an external library.
 
 ### 7.4. `src/com.example.messages.provider/module-info.java`
 
@@ -346,7 +346,7 @@ module com.example.messages.provider {
 }
 ```
 
-Module này cung cấp implementation, không phải consumer. `provides ... with ...` giúp module system định vị service provider hợp lệ.
+This module provides the implementation, rather than consuming it. `provides ... with ...` lets the module system locate a valid service provider.
 
 ### 7.5. `src/com.example.messages.provider/com/example/impl/MessagesProviderImpl.java`
 
@@ -383,9 +383,9 @@ public final class MessagesProviderImpl implements MessagesProvider {
 }
 ```
 
-Ví dụ dùng `ListResourceBundle` tạo ở runtime để không phụ thuộc files. Provider thật có thể trả `PropertyResourceBundle` hoặc bundle từ định dạng khác tùy hợp đồng. Nếu provider không có bundle đúng locale, trả `null` thay vì tự giả định luôn phải throw.
+The example uses an in-memory `ListResourceBundle` to avoid file dependencies. A real provider can return `PropertyResourceBundle` or bundles from other formats per contract. If the provider has no bundle for a given locale, return `null` instead of assuming it should always throw.
 
-**Đây là code có chủ đích giới hạn hai locale.** Demo không kiểm thử fallback cho mọi locale, và không chứng minh logic cache hoặc reload của provider production.
+**This code intentionally limits itself to two locales.** The demo does not test fallback for all locales, nor does it demonstrate caching or reloading logic for a production provider.
 
 ### 7.6. `src/com.example.app/module-info.java`
 
@@ -396,9 +396,9 @@ module com.example.app {
 }
 ```
 
-`uses` là điểm rất dễ quên. Nếu consumer bỏ nó trong cấu hình module cần service, `ResourceBundle.getBundle` sẽ không tìm provider theo ý định. `requires` đảm bảo consumer đọc API module chứa service interface.
+`uses` is easy to forget. If the consumer omits it in its module descriptor, `ResourceBundle.getBundle` will not discover the provider as intended. `requires` lets the consumer read the API module containing the service interface.
 
-Không thay `uses com.example.messages.spi.MessagesProvider;` bằng `uses java.util.spi.ResourceBundleProvider;` rồi hy vọng mọi baseName được phục vụ: service type **được suy ra từ baseName**.
+Do not replace `uses com.example.messages.spi.MessagesProvider;` with `uses java.util.spi.ResourceBundleProvider;` expecting every baseName to be served: the service type **is derived from `baseName`**.
 
 ### 7.7. `src/com.example.app/com/example/app/App.java`
 
@@ -435,13 +435,13 @@ public final class App {
 }
 ```
 
-Ở đây `App.class.getModule().isNamed()` là phép kiểm tra **chắc chắn code đang chạy trong named module**. `ResourceBundle.getBundle` không nhận `Control` nên tìm được provider cho hai locale. Phép thử thứ ba **mong đợi** `UnsupportedOperationException` khi overload Control được gọi.
+Here `App.class.getModule().isNamed()` verifies **with certainty that the code is running inside a named module**. `ResourceBundle.getBundle` without `Control` finds the provider for both locales. The third check **expects** `UnsupportedOperationException` when the `Control` overload is invoked.
 
-**Kết quả kiểm thử âm tính:** Nếu chương trình bắt đúng exception và in `controlRejectedInNamedModule=true`, test đã **pass**. Không phải test thất bại. Ngược lại, nếu không ném exception, `check` mới ném `AssertionError`.
+**Negative test result:** If the program catches the expected exception and prints `controlRejectedInNamedModule=true`, the test **passed**—it is not a failure. Conversely, if no exception were thrown, `check` would throw `AssertionError`.
 
-### 7.8. Chạy với PowerShell
+### 7.8. Running with PowerShell
 
-Ở thư mục `module-demo`:
+In `module-demo`:
 
 ```powershell
 New-Item -ItemType Directory -Force mods | Out-Null
@@ -454,7 +454,7 @@ javac --release 17 --module-source-path src -d mods $sources
 java --module-path mods --module com.example.app/com.example.app.App
 ```
 
-### 7.9. Chạy với Bash
+### 7.9. Running with Bash
 
 ```bash
 mkdir -p mods
@@ -465,9 +465,9 @@ javac --release 17 --module-source-path src -d mods \
 java --module-path mods --module com.example.app/com.example.app.App
 ```
 
-Lệnh dùng `--module-source-path` để compile ba source modules, và `--module-path ... --module ...` để chạy bằng JPMS. Đó là **khác biệt quan trọng** với chạy classpath. Khi module graph liên kết consumer/service, provider module có thể được resolved và service lookup hoạt động.
+The command uses `--module-source-path` to compile all three source modules, and `--module-path ... --module ...` to launch under JPMS. That is an **important difference** from running on the classpath. Once the module graph binds consumer and service, the provider module can be resolved and service lookup succeeds.
 
-### 7.10. Stdout đã xác minh trên JDK 24
+### 7.10. Verified Stdout on JDK 24
 
 ```text
 namedModule=true
@@ -476,17 +476,17 @@ providerEnglish=true
 controlRejectedInNamedModule=true
 ```
 
-Từng dòng chỉ được in sau `check` thành công. Toàn bộ ví dụ đã được compile bằng `javac --release 17` và chạy trên OpenJDK 24 với exit code thành công.
+Each line is printed only after `check` passes. The entire example was compiled with `javac --release 17` and run on OpenJDK 24 with a successful exit code.
 
-### 7.11. Tại sao không gọi trực tiếp `ServiceLoader.load`?
+### 7.11. Why Not Call `ServiceLoader.load` Directly?
 
-`ResourceBundle.getBundle` đã có cơ chế tìm ResourceBundleProvider theo tên service type được xác định từ baseName. Việc tự gọi `ServiceLoader.load(ResourceBundleProvider.class)` không phải là một API thay thế tương đương. Trong demo, service cụ thể là `MessagesProvider`, không phải một service chung không phân biệt bundles.
+`ResourceBundle.getBundle` already locates `ResourceBundleProvider` implementations using the service type derived from `baseName`. Calling `ServiceLoader.load(ResourceBundleProvider.class)` manually is not an equivalent replacement. In the demo, the concrete service is `MessagesProvider`, not a generic service shared across unrelated bundles.
 
-Một ứng dụng có thể sử dụng `ServiceLoader` trực tiếp cho các SPI của riêng mình, nhưng không nên đánh đồng yêu cầu đó với contract của `ResourceBundle`.
+An application may use `ServiceLoader` directly for its own custom SPIs, but do not equate that with `ResourceBundle`'s contract.
 
-## 8. Ví dụ classpath: chứng minh Control vẫn được hỗ trợ
+## 8. Classpath Example: Proving Control Remains Supported
 
-Để phân biệt phạm vi chính xác, tạo một app **unnamed module** không có `module-info.java`.
+To mark the exact boundary, create an **unnamed-module** app with no `module-info.java`.
 
 ```text
 classpath-demo/
@@ -541,245 +541,245 @@ cp src/demo/Messages_fr.properties out/demo/Messages_fr.properties
 java -cp out ClasspathDemo
 ```
 
-Kết quả thật trên JDK 24:
+Actual output on JDK 24:
 
 ```text
 controlOnClasspath=true
 ```
 
-`Control.getNoFallbackControl` và `FORMAT_PROPERTIES` hoạt động ở đây vì caller chạy bằng **classpath/unnamed module**. Đừng rút ra kết luận “`Control` chỉ hoạt động vì properties file”, hoặc “`Control` không bao giờ hoạt động trên Java mới”. Ranh giới là **named versus unnamed caller**.
+`Control.getNoFallbackControl` and `FORMAT_PROPERTIES` work here because the caller runs on the **classpath/unnamed module**. Do not conclude "`Control` only worked because of a `.properties` file" or "`Control` never works on newer Java." The boundary is **named vs. unnamed caller**.
 
-## 9. ResourceBundleControlProvider khác ResourceBundleProvider
+## 9. ResourceBundleControlProvider vs. ResourceBundleProvider
 
-Tên hai API dễ gây nhầm, nhưng chúng có nhiệm vụ khác nhau:
+The two API names sound similar, yet serve different roles:
 
-| Thuộc tính | `ResourceBundleControlProvider` | `ResourceBundleProvider` |
+| Attribute | `ResourceBundleControlProvider` | `ResourceBundleProvider` |
 | --- | --- | --- |
-| Trả về | `ResourceBundle.Control` cho một baseName | `ResourceBundle` cho baseName/locale |
-| Vai trò | Tùy chỉnh mặc định của `getBundle` trên classpath | Cung cấp resource bundles qua module service |
-| Phạm vi named module | **Bị bỏ qua** | **Được dùng**, nếu khai báo đúng |
-| Cách cấu hình | ServiceLoader provider ở classpath | Service type theo baseName + `uses/provides` |
-| Thay thế Control khi chuyển sang JPMS? | **Không** | **Đúng hướng** cho bundles do module khác cung cấp |
+| Returns | `ResourceBundle.Control` for a baseName | `ResourceBundle` for baseName/locale |
+| Role | Customizes default `getBundle` behavior on the classpath | Supplies resource bundles via module services |
+| Named-module scope | **Ignored** | **Used**, when declared properly |
+| Configuration | `ServiceLoader` provider on classpath | Service type derived from baseName + `uses/provides` |
+| Replaces Control when migrating to JPMS? | **No** | **Right direction** for bundles supplied by other modules |
 
-Javadoc `ResourceBundleControlProvider` nói rõ **mọi provider loại này bị bỏ qua trong named modules**. Vì vậy tạo một `ResourceBundleControlProvider` rồi đăng ký với ServiceLoader **không** khôi phục được quyền tùy chỉnh Control cho named caller.
+The `ResourceBundleControlProvider` Javadoc explicitly states that **all such providers are ignored in named modules**. Therefore, creating a `ResourceBundleControlProvider` and registering it with `ServiceLoader` **will not** restore `Control` customization for named callers.
 
-### AbstractResourceBundleProvider dùng khi nào?
+### When to Use AbstractResourceBundleProvider?
 
-`java.util.spi.AbstractResourceBundleProvider` là một implementation cơ sở của **ResourceBundleProvider**, cung cấp những hỗ trợ chung để nạp bundle theo format phù hợp và có phương thức `toBundleName(...)` cho mapping tên resource. Nó hữu ích khi modules đóng bundle thành `java.class` / `java.properties` hoặc muốn bố trí tài nguyên theo package riêng.
+`java.util.spi.AbstractResourceBundleProvider` is a base implementation of **ResourceBundleProvider** offering shared support for loading bundles in standard formats and providing `toBundleName(...)` for resource name mapping. It is useful when modules package bundles as `java.class` / `java.properties` or organize resources in separate packages.
 
-Trong demo, `MessagesProviderImpl` trả một `ListResourceBundle` trực tiếp, nên không cần dùng lớp trừu tượng này. Nếu cần nạp resource từ các package theo locale và tránh module split package, `AbstractResourceBundleProvider` có thể giúp giảm code mapping.
+In the demo, `MessagesProviderImpl` returns a `ListResourceBundle` directly, so this abstract class is unnecessary. When loading resources from locale-specific packages while avoiding module split packages, `AbstractResourceBundleProvider` reduces mapping boilerplate.
 
-**Không gọi nhầm `AbstractResourceBundleProvider` là một loại `ResourceBundle.Control`.** Nó là công cụ xây provider trong mô hình module, không phải cách vượt giới hạn của overload Control.
+**Do not mistakenly refer to `AbstractResourceBundleProvider` as a type of `ResourceBundle.Control`.** It is a helper for building providers in the module model, not a workaround for `Control` overload restrictions.
 
-## 10. Split packages, resource paths và module encapsulation
+## 10. Split Packages, Resource Paths, and Module Encapsulation
 
-JPMS không cho phép nhiều named modules cùng cung cấp package trùng nhau trong một resolved module graph theo cách gây split package. Nếu nhiều provider modules mang các bản dịch theo cùng package path, bạn cần thiết kế lại packaging.
+JPMS forbids multiple named modules from exporting/containing overlapping packages in a resolved module graph in ways that cause split packages. If multiple provider modules ship translations under the same package path, redesign your packaging.
 
-Ví dụ một bundle `com.example.messages.Messages` được chia thành modules cung cấp tiếng Pháp và tiếng Đức. Có thể:
+For example, suppose a bundle `com.example.messages.Messages` is split into modules providing French and German. You can:
 
-- Giữ một API module `com.example.messages.api` sở hữu service interface `com.example.messages.spi.MessagesProvider`.
-- Đặt implementation của từng provider trong package riêng như `com.example.provider.fr` và `com.example.provider.de`.
-- Nếu dùng `.properties`, tổ chức bundle resources ở đường path riêng theo module/provider, hoặc dùng `AbstractResourceBundleProvider.toBundleName(...)` để ánh xạ tên bundle.
-- Đặt `provides` tương ứng ở từng module, consumer `uses` đúng interface.
-- Tích hợp kiểm thử module resolution, lookup và fallback khi nhiều provider cùng hoạt động.
+- Keep an API module `com.example.messages.api` owning the service interface `com.example.messages.spi.MessagesProvider`.
+- Place each provider's implementation in its own package such as `com.example.provider.fr` and `com.example.provider.de`.
+- If using `.properties`, place bundle resources in distinct module/provider paths, or override `AbstractResourceBundleProvider.toBundleName(...)` to map bundle names.
+- Add `provides` in each provider module and `uses` for the interface in the consumer.
+- Write integration tests for module resolution, lookup, and fallback with multiple active providers.
 
-Không “giải quyết split package” bằng cách export toàn bộ packages; `exports` liên quan quyền truy cập, không thay đổi tên package hoặc điều kiện đóng gói.
+Do not try to "fix a split package" by exporting every package; `exports` controls access, not package names or ownership conflicts.
 
-### Resource có trong JAR chưa chắc đã đọc được
+### A Resource in a JAR Is Not Guaranteed to Be Readable
 
-Resource trong named module có thể bị encapsulated. Đặc biệt khi tìm từ module khác, **có tệp trong JAR** không phải bằng chứng đủ. Hãy xác định module sở hữu, lookup API, quan hệ service và quy tắc `Module.getResourceAsStream`.
+Resources inside named modules can be encapsulated. Especially across modules, **file presence in a JAR** is not sufficient proof. Verify owning modules, lookup APIs, service bindings, and `Module.getResourceAsStream` rules.
 
-Với bundle local, hãy bảo đảm build tool đã copy đúng `.properties` vào output. Với bundle provider, kiểm tra API `uses/provides`, khả năng resolve provider module và dữ liệu locale.
+For local bundles, ensure the build tool copies `.properties` files into the output. For provider bundles, verify `uses/provides`, provider module resolution, and locale data.
 
-Không dùng `--add-opens ALL-UNNAMED` đại trà chỉ để “chữa” lỗi missing resource. Trước tiên phải xác định resource có đúng module và đúng contract không; mở quyền không cần thiết làm tăng khả năng truy cập ngoài ý muốn.
+Do not scatter `--add-opens ALL-UNNAMED` just to "fix" missing-resource errors. First check whether the resource belongs to the right module and contract; opening access unnecessarily widens unintended exposure.
 
-## 11. Locale fallback, root bundle và cache sau migration
+## 11. Locale Fallback, Root Bundles, and Caching After Migration
 
-Custom `Control` trước đây có thể can thiệp:
+A custom `Control` previously could intercept:
 
-- Danh sách candidate locales.
-- Thứ tự tìm formats và resource names.
-- Fallback từ locale yêu cầu sang default locale.
-- Root bundle và parent chain.
-- TTL, reload và cache invalidation.
+- The candidate locale list.
+- Format and resource-name lookup order.
+- Fallback from requested locale to default locale.
+- Root bundle and parent chain.
+- TTL, reload, and cache invalidation.
 
-`ResourceBundleProvider` **không đơn thuần là bản đổi tên** của `ResourceBundle.Control`. Trên named module, bạn cần phân định trách nhiệm:
+`ResourceBundleProvider` **is not simply a renamed `ResourceBundle.Control`**. In named modules, you must allocate responsibilities cleanly:
 
-| Trách nhiệm | Điểm cần thiết kế |
+| Responsibility | Design Focus |
 | --- | --- |
-| Chọn provider | Service interface + module binding |
-| Bundle nào có thể phục vụ | `getBundle(baseName, locale)` và quy tắc `null` khi không hỗ trợ |
-| Fallback và root | Theo contract factory, có test với locale không tồn tại |
-| Cache/reload | Cơ chế `ResourceBundle` cùng chiến lược dữ liệu riêng của provider khi cần |
-| Resource lookup | Đúng module/package/resource path và encapsulation |
-| Nonstandard format | Provider đọc/tạo `ResourceBundle` thích hợp |
+| Choosing providers | Service interface + module binding |
+| Which bundles are served | `getBundle(baseName, locale)` and returning `null` when unsupported |
+| Fallback and root | Per factory contract; test with nonexistent locales |
+| Caching/reloading | `ResourceBundle`'s mechanism plus provider-level data strategies where needed |
+| Resource lookup | Correct module/package/resource path and encapsulation |
+| Nonstandard formats | Provider reads/constructs appropriate `ResourceBundle` |
 
-**Đừng suy ra** provider ví dụ cho `Locale.FRENCH` và `Locale.ENGLISH` đã chứng minh mọi tình huống fallback. Chưa có test cho `Locale.CANADA_FRENCH`, default locale khác, root bundle, missing key hoặc hai provider modules cùng phục vụ một locale.
+**Do not infer** that the example provider for `Locale.FRENCH` and `Locale.ENGLISH` proves every fallback case. It has not tested `Locale.CANADA_FRENCH`, different default locales, root bundles, missing keys, or multiple provider modules serving one locale.
 
-### Khi provider trả null
+### When a Provider Returns Null
 
-`ResourceBundleProvider.getBundle` được phép trả `null`. Điều đó nói rằng provider **không có bundle** cho cặp baseName và locale được hỏi. `ResourceBundle.getBundle` còn có quy trình tìm kiếm và fallback theo Javadoc. Đừng bắt buộc provider phải tự đoán toàn bộ fallback trong mọi lần gọi.
+`ResourceBundleProvider.getBundle` is allowed to return `null`. That tells the runtime the provider **has no bundle** for the queried `baseName` and `locale`. `ResourceBundle.getBundle` still executes its search and fallback process per Javadoc. Do not force a provider to guess all fallback logic on every call.
 
-### Cache không biến mất
+### Caching Does Not Disappear
 
-`ResourceBundle` vẫn cache bundles theo các quy tắc hiện hành. Khi chuyển từ Control sang provider, không được mặc định `getTimeToLive` của Control vẫn can thiệp lookup trong named caller.
+`ResourceBundle` still caches bundles per current rules. When migrating from `Control` to a provider, do not assume `Control.getTimeToLive` still intervenes for named callers.
 
-Nếu translation có thể thay đổi trong lúc ứng dụng đang chạy, lựa chọn phù hợp có thể là:
-- Dữ liệu localization được phát hành bất biến theo version.
-- Provider sở hữu cache/version và một cơ chế refresh được test riêng.
-- Quản lý `ResourceBundle.clearCache()` theo caller/module/class loader đúng contract khi phù hợp.
+If translations can change while the application is running, suitable options include:
+- Shipping versioned immutable localization data.
+- Having the provider manage its own cache/versioning and a separately tested refresh mechanism.
+- Managing `ResourceBundle.clearCache()` per caller/module/class loader per contract where appropriate.
 
-Cache invalidation là một yêu cầu kiến trúc riêng; không cố gọi overload `Control` chỉ để đổi TTL khi caller đang ở named module.
+Cache invalidation is its own architectural concern; do not attempt to call a `Control` overload merely to set TTL from a named module.
 
-## 12. Cách chẩn đoán MissingResourceException và lỗi module
+## 12. Diagnosing MissingResourceException and Module Errors
 
-Khi `getBundle` không tìm ra dữ liệu, kiểm tra theo thứ tự:
+When `getBundle` fails to find data, check in order:
 
-1. **Code gọi thuộc module nào?** Kiểm tra `SomeClass.class.getModule().isNamed()`.
-2. **Overload nào đang được dùng?** Nếu nhận Control từ named caller, đó là nhánh **unsupported** cần sửa trước.
-3. **Bundle ở đâu?** Cùng module, module khác, hay classpath?
-4. **BaseName đúng chưa?** Với `com.example.messages.Messages`, interface phải là `com.example.messages.spi.MessagesProvider`.
-5. **Module descriptors đúng chưa?** Consumer `requires`/`uses`, provider `requires`/`provides`.
-6. **Provider module có được resolved và có trên module path không?**
-7. **File resources có được copy vào output/JAR không?** `javac` không tự đóng gói toàn bộ `.properties`.
-8. **Resource có bị encapsulated không?** Đặc biệt ở cross-module lookup.
-9. **Locale và root/fallback có đúng contract không?** Provider có trả `null` hay không?
-10. **Key có tồn tại?** `getString("key")` có thể ném `MissingResourceException` dù bundle đã được tìm.
+1. **Which module is the caller in?** Check `SomeClass.class.getModule().isNamed()`.
+2. **Which overload is being called?** Taking `Control` from a named caller is the **unsupported** path to fix first.
+3. **Where is the bundle?** Same module, another module, or classpath?
+4. **Is `baseName` right?** For `com.example.messages.Messages`, the interface must be `com.example.messages.spi.MessagesProvider`.
+5. **Are module descriptors accurate?** Consumer `requires`/`uses`, provider `requires`/`provides`.
+6. **Is the provider module resolved and on the module path?**
+7. **Were resource files copied to output/JAR?** `javac` does not automatically package all `.properties`.
+8. **Is the resource encapsulated?** Especially for cross-module lookups.
+9. **Do locale and root/fallback obey the contract?** Did the provider return `null` appropriately?
+10. **Does the key exist?** `getString("key")` can throw `MissingResourceException` even after the bundle is found.
 
-**Mẹo test:** luôn có một smoke test thực thi bằng `java --module-path ... --module ...`, đừng chỉ compile từng module riêng và kết luận service discovery đã đúng.
+**Testing tip:** always run a smoke test via `java --module-path ... --module ...`; never compile modules individually and assume service discovery works.
 
-## 13. Ma trận quyết định khi dùng Control hoặc provider
+## 13. Decision Matrix for Control vs. Provider
 
-| Câu hỏi | Chọn gì? |
+| Question | What to Choose? |
 | --- | --- |
-| Ứng dụng vẫn chạy `java -cp ...`, cần custom format? | `Control` có thể hợp lệ và hữu ích. |
-| Ứng dụng đã có named module, properties ngay trong module? | `getBundle(baseName,locale)`, không `Control`. |
-| Bundle cung cấp bởi plugin modules khác? | `ResourceBundleProvider` cùng `uses/provides`. |
-| Cần xử lý resource XML trong named module? | Custom `ResourceBundleProvider` với cách parse an toàn. |
-| Có sẵn một `ResourceBundleControlProvider` chạy classpath? | Có thể giữ tại unnamed scope, nhưng **không** thay provider module. |
-| Module có một tham chiếu target Module và cần đọc bundle của nó? | `getBundle(baseName,locale,module)` với đúng access rules. |
-| Cần kiểm soát cache nóng và TTL? | Thiết kế provider/application cache; không bê `Control` vào named caller. |
-| Hệ thống đang dùng Java 17+ nhưng chưa modularize? | Không cần đổi vội nếu app là unnamed và cách nạp hiện tại đáp ứng yêu cầu. |
+| App still runs `java -cp ...` and needs custom formats? | `Control` can be valid and useful. |
+| App already uses a named module with `.properties` inside the same module? | `getBundle(baseName, locale)`, without `Control`. |
+| Bundles supplied by other plugin modules? | `ResourceBundleProvider` with `uses/provides`. |
+| Need to parse XML resources in a named module? | Custom `ResourceBundleProvider` with safe parsing. |
+| Already have a classpath `ResourceBundleControlProvider`? | Keep it in unnamed scope, but it **cannot** replace module providers. |
+| Module holds a target `Module` reference and needs its bundle? | `getBundle(baseName, locale, module)` under proper access rules. |
+| Need hot caching and TTL control? | Design a provider/application cache; do not pass `Control` from named callers. |
+| System runs Java 17+ but is not modularized? | No rush to convert if the app is unnamed and current loading meets requirements. |
 
-## 14. Quy trình migration từ classpath sang module path
+## 14. Migration Workflow from Classpath to Module Path
 
-**Bước 1:** Liệt kê các lời gọi `ResourceBundle.getBundle`; phân loại những overload có `Control` và những ứng dụng đang chạy `-cp` hay `--module-path`.
+**Step 1:** Inventory all `ResourceBundle.getBundle` calls; categorize `Control` overloads and whether each app runs on `-cp` or `--module-path`.
 
-**Bước 2:** Xác định resource ownership. Bundle nằm trong chính app module có thể được chuyển sang no-Control local lookup; bundle từ module khác cần thiết kế SPI hoặc module-aware lookup.
+**Step 2:** Determine resource ownership. Bundles inside the app module itself can move to no-Control local lookup; bundles from other modules need an SPI or module-aware lookup.
 
-**Bước 3:** Nếu dùng provider, tạo interface đặt tên đúng theo baseName và đặt trong API module có `exports`.
+**Step 3:** If using a provider, create an interface named accurately from `baseName` in an API module with `exports`.
 
-**Bước 4:** Khai báo consumer `uses` và provider `provides`; xác minh module graph, không tự mở implementation packages khi không cần.
+**Step 4:** Declare consumer `uses` and provider `provides`; verify the module graph without opening implementation packages unnecessarily.
 
-**Bước 5:** Kiểm tra định dạng, resource paths, package ownership và split packages. `.properties` phải được đóng gói đúng JAR/module, và provider XML/DB nếu có phải xử lý dữ liệu đúng cách.
+**Step 5:** Audit formats, resource paths, package ownership, and split packages. `.properties` must be packaged in the right JAR/module, and XML/DB providers must handle data safely.
 
-**Bước 6:** Chuyển các hooks của Control thành requirement cụ thể: locale fallback, format selection, root, TTL/cache, reload. Không mặc định mọi hooks có phép đổi tên một-một sang provider.
+**Step 6:** Translate `Control` hooks into concrete requirements: locale fallback, format selection, root, TTL/caching, and reload. Do not assume a one-to-one rename onto a provider.
 
-**Bước 7:** Viết positive + negative tests. Named Control phải bị từ chối; no-Control local/provider phải trả đúng strings; unnamed Control vẫn hoạt động nếu còn chạy classpath.
+**Step 7:** Write positive + negative tests. Named `Control` must be rejected; no-Control local/provider must return expected strings; unnamed `Control` must still work if still on the classpath.
 
-**Bước 8:** Kiểm thử các locales: language/region, locale không được hỗ trợ, root bundle, thiếu key, encoding, cache và thứ tự lựa chọn providers.
+**Step 8:** Test locales: language/region, unsupported locales, root bundles, missing keys, encoding, caching, and provider selection order.
 
-**Bước 9:** Kiểm tra packaging sau khi build release, không chỉ chạy bằng source tree. Một JAR có resource sai path có thể build xanh nhưng runtime lỗi.
+**Step 9:** Verify packaging after a release build, not just from the source tree. A JAR with misplaced resources can build green yet fail at runtime.
 
-**Bước 10:** Phát hành có giám sát. Khi đổi locale policy hoặc cơ chế nạp, kiểm tra không phát sinh fallback tiếng Anh ngoài ý muốn trong chức năng cần bản dịch bắt buộc.
+**Step 10:** Deploy with monitoring. When changing locale policies or loading mechanisms, confirm no unintended English fallback appears in features requiring mandatory translations.
 
-## 15. Các lỗi lập trình thường gặp
+## 15. Common Programming Mistakes
 
-| Sai lầm | Tác hại | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Dùng `getBundle(...,Control)` trong named module | `UnsupportedOperationException` | No-Control hoặc provider/module-aware lookup |
-| Nghĩ Control đã bị xóa khỏi Java 26 | Migrate sai cả ứng dụng classpath vẫn hợp lệ | Phân biệt named/unnamed caller |
-| Thay `Control` bằng `ResourceBundleControlProvider` trong named module | Custom Control SPI vẫn bị bỏ qua | `ResourceBundleProvider` |
-| Đặt service interface tên tùy ý | Factory không tìm đúng provider | `<package>.spi.<SimpleName>Provider` |
-| Quên `uses` trong consumer | Không có service binding dự kiến | Khai báo đúng service type |
-| Quên `provides` trong provider | Implementation không được công bố | Khai báo `provides ... with ...` |
-| Không copy `.properties` vào module output | `MissingResourceException` | Đóng gói resource đúng path |
-| Nhầm class loader với module lookup | Không thấy named encapsulated bundle | Dùng `getBundle(...,Module)` hoặc SPI đúng |
-| Mở mọi package bằng `--add-opens` | Tăng access không cần thiết | Sửa module structure/lookup |
-| Trùng package ở nhiều provider modules | Split package conflict | Tách package, map resource riêng |
-| Nói `getNoFallbackControl` bỏ luôn root | Hiểu sai fallback | Phân biệt fallback default locale và base/root |
-| Provider ném exception cho locale không hỗ trợ | Chặn factory tìm ứng viên khác | Trả `null` đúng contract |
-| Gọi ServiceLoader theo generic interface rồi mong tự tìm baseName | Không đúng service naming | Để ResourceBundle factory xử lý |
-| Không kiểm tra cache khi đổi dữ liệu | Dùng bản dịch cũ | Thiết kế cache invalidation |
-| Chỉ chạy tests trên classpath | Không phát hiện giới hạn JPMS | Có integration tests trên module path |
+| Calling `getBundle(..., Control)` in a named module | `UnsupportedOperationException` | Use no-Control or provider/module-aware lookup |
+| Thinking `Control` was removed in Java 26 | Unnecessarily rewriting valid classpath apps | Distinguish named vs. unnamed callers |
+| Replacing `Control` with `ResourceBundleControlProvider` in a named module | Custom Control SPI is still ignored | Use `ResourceBundleProvider` |
+| Naming the service interface arbitrarily | Factory fails to find the provider | `<package>.spi.<SimpleName>Provider` |
+| Forgetting `uses` in consumer | Service binding does not occur | Declare the exact service type |
+| Forgetting `provides` in provider | Implementation is not published | Declare `provides ... with ...` |
+| Not copying `.properties` to module output | `MissingResourceException` | Package resources at the right path |
+| Confusing class loader lookup with module lookup | Fails to see named encapsulated bundles | Use `getBundle(..., Module)` or proper SPI |
+| Opening all packages via `--add-opens` | Excess exposure | Fix module structure/lookup |
+| Overlapping packages across multiple provider modules | Split-package conflict | Separate packages and map resources cleanly |
+| Claiming `getNoFallbackControl` drops root | Misunderstanding fallback | Separate default-locale fallback from base/root |
+| Provider throwing exception for unsupported locales | Blocks factory from trying other candidates | Return `null` per contract |
+| Calling `ServiceLoader` on the generic interface expecting baseName lookup | Breaks service naming convention | Let `ResourceBundle` factory handle discovery |
+| Ignoring cache when changing data | Serves stale translations | Design cache invalidation |
+| Running tests only on the classpath | Misses JPMS restrictions | Add integration tests on the module path |
 
-## 16. Bộ kiểm thử tối thiểu trước khi triển khai
+## 16. Minimum Test Suite Before Deployment
 
-1. **Caller scope:** Có assertion xác nhận app thực sự chạy trong named/unnamed module đúng với deploy.
-2. **Named Control negative:** `ResourceBundle.getBundle(...,Control)` phải ném `UnsupportedOperationException`.
-3. **Named local positive:** `getBundle(baseName,locale)` trả đúng local bundle nếu resource trong module.
-4. **Named service positive:** Provider nhận đúng baseName, consumer uses, provider provides, trả đúng locale.
-5. **Unnamed Control positive:** `getBundle(...,Control)` tìm đúng property resource trên classpath.
-6. **Missing locale:** Có kiểm thử fallback/root cho những locale sản phẩm thực sự hỗ trợ.
-7. **Missing key:** Hệ thống xử lý `MissingResourceException` theo yêu cầu.
-8. **Resource visibility:** Các modules chỉ mở/export những packages cần thiết, không mở toàn bộ hệ thống.
-9. **Packaging:** Xác minh các file `.properties` đã được copy; không chỉ compile Java.
-10. **Provider order:** Khi có nhiều providers, test lựa chọn bundles/fallback chính xác.
-11. **Cache:** Kiểm thử cách cập nhật resource trong runtime khi hệ thống cho phép thay đổi bản dịch.
-12. **Concurrency:** Provider implementation thread-safe khi trả các bundles được dùng đồng thời.
-13. **Build tool:** Lệnh chạy thực tế giống module path/classpath trong môi trường sản phẩm.
-14. **JDK support:** API và options tương thích JDK hỗ trợ; ví dụ bài dùng `--release 17` và JDK 24.
-15. **Không xử lý sai exception:** Phân biệt unsupported overload với missing bundle để nhận diện lỗi thiết kế.
+1. **Caller scope:** assert that the app genuinely runs in the named or unnamed module matching deployment.
+2. **Named Control negative:** `ResourceBundle.getBundle(..., Control)` must throw `UnsupportedOperationException`.
+3. **Named local positive:** `getBundle(baseName, locale)` returns the expected local bundle when resources are in the module.
+4. **Named service positive:** provider accepts the right `baseName`, consumer declares `uses`, provider declares `provides`, returns the right locale.
+5. **Unnamed Control positive:** `getBundle(..., Control)` finds property resources on the classpath.
+6. **Missing locale:** test fallback/root for locales the product actually supports.
+7. **Missing key:** system handles `MissingResourceException` per requirements.
+8. **Resource visibility:** modules open/export only necessary packages rather than exposing everything.
+9. **Packaging:** verify `.properties` files are copied; do not rely solely on Java compilation.
+10. **Provider order:** with multiple providers, test accurate bundle/fallback selection.
+11. **Caching:** test runtime resource updates if the system allows translation changes.
+12. **Concurrency:** provider implementation is thread-safe when returning concurrently used bundles.
+13. **Build tool:** actual launch commands match production module path/classpath.
+14. **JDK support:** APIs and flags align with supported JDKs; lesson examples use `--release 17` and JDK 24.
+15. **No misclassified exceptions:** distinguish unsupported overloads from missing bundles to spot design bugs.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. `ResourceBundle.Control` đã obsolete và nên xóa khỏi mọi project Java 17+?**
+**1. Is `ResourceBundle.Control` obsolete and should it be removed from all Java 17+ projects?**
 
-Không. Nó còn được hỗ trợ cho **unnamed module/classpath**; giới hạn cụ thể là overload nhận Control **không hỗ trợ named caller**.
+No. It remains supported for **unnamed modules/classpath**; the specific boundary is that `Control` overloads **do not support named callers**.
 
-**2. Nếu named module gọi `getBundle(baseName,Locale.FRENCH,control)` và ném UnsupportedOperationException, sửa resource path có giải quyết được không?**
+**2. If a named module calls `getBundle(baseName, Locale.FRENCH, control)` and throws `UnsupportedOperationException`, will fixing the resource path solve it?**
 
-Không. Lỗi do loại overload bị cấm theo module context. Dùng lookup no-Control hoặc service provider phù hợp.
+No. The error stems from the overload being disallowed in a named-module context. Use a no-Control lookup or an appropriate service provider.
 
-**3. Named module cần đọc `.properties` nằm trong chính module, có phải tạo provider module mới?**
+**3. If a named module needs to read `.properties` inside the same module, must you create a new provider module?**
 
-Không. Chỉ cần `ResourceBundle.getBundle(baseName,locale)` và đóng gói file đúng.
+No. `ResourceBundle.getBundle(baseName, locale)` with properly packaged files is enough.
 
-**4. Bundle baseName `com.example.messages.Messages` có service type tên gì?**
+**4. What is the service type name for bundle baseName `com.example.messages.Messages`?**
 
-`com.example.messages.spi.MessagesProvider`. Consumer `uses` loại đó, provider `provides` implementation.
+`com.example.messages.spi.MessagesProvider`. The consumer declares `uses` on that type, and the provider declares `provides` with its implementation.
 
-**5. `ResourceBundleControlProvider` có giải quyết giới hạn JPMS của Control?**
+**5. Does `ResourceBundleControlProvider` bypass Control's JPMS limitation?**
 
-Không. Java SE quy định Control providers bị bỏ qua trong named modules. ResourceBundleProvider mới là SPI cung cấp bundles ở module context.
+No. Java SE specifies that Control providers are ignored in named modules. `ResourceBundleProvider` is the SPI for supplying bundles in module contexts.
 
-**6. Vì sao cần `App.class.getModule().isNamed()` trong bài kiểm thử?**
+**6. Why did the test check `App.class.getModule().isNamed()`?**
 
-Để bảo đảm chương trình thực sự đang chạy trong named module. Nếu vô ý chạy classpath, kết quả Control có thể khác hoàn toàn.
+To guarantee the program is truly running inside a named module. If run on the classpath by mistake, `Control` behavior would differ completely.
 
-**7. `ResourceBundleProvider.getBundle` nên trả gì nếu không hỗ trợ locale đó?**
+**7. What should `ResourceBundleProvider.getBundle` return if it does not support a locale?**
 
-Trả `null` theo contract, cho phép quy trình tìm kiếm/fallback của factory diễn ra phù hợp.
+Return `null` per contract, allowing the factory's search/fallback process to continue properly.
 
-**8. Có thể dùng `getBundle(baseName,locale,module)` để bỏ qua mọi encapsulation?**
+**8. Can `getBundle(baseName, locale, module)` bypass all encapsulation?**
 
-Không. API module-aware vẫn chịu resource access rules và yêu cầu service liên quan.
+No. The module-aware API remains subject to resource access rules and related service requirements.
 
-**9. Vì sao không lấy việc `javac` compile thành công làm bằng chứng resource bundle chạy?**
+**9. Why isn't `javac` compiling cleanly proof that a resource bundle works?**
 
-Vì `javac` không tự copy mọi `.properties`, và code vẫn có thể thiếu uses/provides hoặc module resolution. Cần test runtime.
+Because `javac` does not automatically copy all `.properties`, and code may still lack `uses/provides` or module resolution. Runtime testing is required.
 
-**10. Một app unnamed có thể dùng `Control.getNoFallbackControl(FORMAT_PROPERTIES)` để chỉ nạp properties?**
+**10. Can an unnamed app use `Control.getNoFallbackControl(FORMAT_PROPERTIES)` to load properties only?**
 
-Có. Đó là một factory Control hợp lệ; khi chạy classpath, demo đã kiểm chứng được `controlOnClasspath=true`.
+Yes. That is a valid Control factory; when run on the classpath, the demo verified `controlOnClasspath=true`.
 
-**11. Nếu resource provider nằm trong module khác, vì sao phải cẩn thận split packages?**
+**11. If resource providers reside in separate modules, why watch out for split packages?**
 
-JPMS có các quy tắc package ownership; nhiều modules chứa cùng package có thể xung đột. Tách implementation/resource packages hoặc dùng mapping phù hợp.
+JPMS enforces package ownership rules; multiple modules containing the same package conflict. Separate implementation/resource packages or use appropriate mapping.
 
-**12. Khi migration, có thể bê `Control.getTimeToLive` thẳng sang provider để đổi TTL?**
+**12. During migration, can you port `Control.getTimeToLive` directly onto a provider to set TTL?**
 
-Không có phép port một-một tự động. Cần thiết kế và kiểm thử chiến lược cache/reload tương ứng với module-aware provider.
+There is no automatic one-to-one port. You must design and test caching/reloading explicitly with your module-aware provider.
 
-## Tài liệu chính thức còn hiệu lực
+## Official References Still in Force
 
-- [Java SE 26 — `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): phần *Resource Bundles and Named Modules*, các overload và `UnsupportedOperationException`.
-- [Java SE 26 — `ResourceBundle.Control`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): control format, candidate locales, fallback và cache.
-- [Java SE 26 — `ResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): service naming convention, `getBundle(baseName,locale)` và `uses/provides`.
-- [Java SE 26 — `AbstractResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html): hỗ trợ implementation của provider.
-- [Java SE 26 — `ResourceBundleControlProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleControlProvider.html): provider cung cấp Control bị bỏ qua trong named modules.
-- [Java SE 26 — `Module.getResourceAsStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html#getResourceAsStream(java.lang.String)): truy cập resource trong module.
-- [Java SE 26 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): service deployment với JPMS `uses/provides`.
-- [Oracle Java SE 26 — Internationalization Guide](https://docs.oracle.com/en/java/javase/26/intl/internationalization-guide.pdf): tổng quan ResourceBundle và giới hạn Control trong named modules.
+- [Java SE 26 — `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): section *Resource Bundles and Named Modules*, overloads, and `UnsupportedOperationException`.
+- [Java SE 26 — `ResourceBundle.Control`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): format control, candidate locales, fallback, and caching.
+- [Java SE 26 — `ResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): service naming convention, `getBundle(baseName, locale)`, and `uses/provides`.
+- [Java SE 26 — `AbstractResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html): provider implementation support.
+- [Java SE 26 — `ResourceBundleControlProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleControlProvider.html): Control-supplying provider ignored in named modules.
+- [Java SE 26 — `Module.getResourceAsStream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html#getResourceAsStream(java.lang.String)): accessing resources in a module.
+- [Java SE 26 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): service deployment with JPMS `uses/provides`.
+- [Oracle Java SE 26 — Internationalization Guide](https://docs.oracle.com/en/java/javase/26/intl/internationalization-guide.pdf): overview of ResourceBundle and Control limitations in named modules.
 
-**Ghi nhớ:** `ResourceBundle.Control` vẫn hữu ích trên classpath nhưng **getBundle overload nhận Control không dùng được khi caller là named module**. Với bundle nội bộ module, ưu tiên `getBundle(baseName,locale)`; với module cung cấp bản dịch riêng, dùng `ResourceBundleProvider` và khai báo service chính xác; với classpath/unnamed module, `Control` tiếp tục là lựa chọn hợp lệ khi cần tùy chỉnh. Luôn kiểm tra module path, resource packaging, service binding và các quy tắc fallback/cache.
+**Takeaway:** `ResourceBundle.Control` remains useful on the classpath, but **`getBundle` overloads taking `Control` cannot be used when the caller is a named module**. For module-internal bundles, prefer `getBundle(baseName, locale)`; for modules supplying separate translations, use `ResourceBundleProvider` with proper service declarations; for classpath/unnamed modules, `Control` remains a valid choice when customization is needed. Always verify the module path, resource packaging, service bindings, and fallback/caching rules.

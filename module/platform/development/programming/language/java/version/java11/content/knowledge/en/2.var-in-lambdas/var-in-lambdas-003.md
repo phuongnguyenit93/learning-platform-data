@@ -1,16 +1,16 @@
-# `var` trong lambda: Suy luận kiểu không làm biến trở thành kiểu động
+# `var` in Lambdas: Type Inference Does Not Make Variables Dynamically Typed
 
-## 1. Ý nghĩa của `var` trong tham số lambda
+## 1. Meaning of `var` in Lambda Parameters
 
-Từ Java 11, có thể khai báo tham số lambda bằng `var`, chẳng hạn `(var text) -> text.length()`. Đây là **suy luận kiểu tĩnh (static type inference)**: trình biên dịch xác định kiểu của `text` ngay lúc biên dịch, rồi kiểm tra các phép gán, phép toán và lời gọi phương thức dựa trên kiểu đó.
+Starting from Java 11, lambda parameters can be declared with `var`, such as `(var text) -> text.length()`. This is **static type inference**: the compiler determines the type of `text` at compile time, and then checks assignments, operations, and method calls against that type.
 
-`var` **không** có nghĩa là “kiểu bất kỳ”, không đồng nghĩa với `Object` và không khiến tham số đổi kiểu theo từng lần gọi. Mỗi biểu thức lambda phải có một **kiểu đích (target type)** là một functional interface; chính phương thức trừu tượng duy nhất của interface này cung cấp kiểu tham số cho lambda.
+`var` does **not** mean "any type", is not synonymous with `Object`, and does not cause a parameter to change type across calls. Every lambda expression must have a **target type** that is a functional interface; the single abstract method of that interface supplies the parameter types for the lambda.
 
-Cú pháp `var` cho biến cục bộ đã có từ Java 10; riêng cú pháp `var` **trong danh sách tham số lambda** được bổ sung từ Java 11. Cả hai vẫn được hỗ trợ trên các phiên bản Java hiện đại.
+The `var` syntax for local variables was introduced in Java 10; specifically, `var` **in lambda parameter lists** was added in Java 11. Both remain supported in modern Java versions.
 
-## 2. Kiểu được suy luận từ đâu?
+## 2. Where Is the Type Inferred From?
 
-Xét ba cách viết tương đương:
+Consider three equivalent forms:
 
 ```java
 Function<String, Integer> a = (String text) -> text.length();
@@ -18,20 +18,20 @@ Function<String, Integer> b = text -> text.length();
 Function<String, Integer> c = (var text) -> text.length();
 ```
 
-Trong cả ba trường hợp, `Function<String, Integer>` cung cấp hợp đồng `Integer apply(String text)`. Vì vậy, `text` có **kiểu tĩnh `String`**, còn kết quả `text.length()` là `int` được boxing thành `Integer`. Viết `var` chỉ thay đổi cách thể hiện cú pháp, không thay đổi hợp đồng kiểu.
+In all three cases, `Function<String, Integer>` provides the contract `Integer apply(String text)`. Therefore, `text` has **static type `String`**, and the `int` result of `text.length()` is boxed into `Integer`. Writing `var` only changes the syntactic representation, not the type contract.
 
-Trình biên dịch thực hiện các bước về mặt khái niệm:
+Conceptually, the compiler performs these steps:
 
-1. Xác định functional interface đích từ phép gán, tham số của phương thức hoặc ngữ cảnh yêu cầu lambda.
-2. Lấy kiểu tham số của phương thức trừu tượng tương ứng (sau khi xét các đối số kiểu generic).
-3. Gán các kiểu **cố định khi biên dịch** ấy cho tham số được viết bằng `var`.
-4. Kiểm tra thân lambda và kiểu giá trị trả về theo hợp đồng của functional interface.
+1. Identifies the target functional interface from the assignment, method parameter, or context requiring the lambda.
+2. Extracts the parameter types of the corresponding abstract method (after resolving generic type arguments).
+3. Assigns those **compile-time fixed** types to the parameters written with `var`.
+4. Checks the lambda body and return value type against the functional interface's contract.
 
-Ví dụ, trong `BiFunction<Integer, Integer, Integer>`, biểu thức `(var left, var right) -> left + right` có `left` và `right` mang kiểu tĩnh `Integer`; phép `+` thực hiện unboxing và kết quả được boxing phù hợp với kiểu trả về. Không có bước nào biến `left` hoặc `right` thành biến có kiểu động.
+For example, in `BiFunction<Integer, Integer, Integer>`, the expression `(var left, var right) -> left + right` has `left` and `right` with static type `Integer`; the `+` operator performs unboxing and the result is boxed to match the return type. No step turns `left` or `right` into a dynamically typed variable.
 
-## 3. Ví dụ Java chạy được
+## 3. Runnable Java Example
 
-Lưu chương trình dưới tên **`VarLambdaStaticType.java`**:
+Save the program as **`VarLambdaStaticType.java`**:
 
 ```java
 import java.util.function.BiFunction;
@@ -56,14 +56,14 @@ public class VarLambdaStaticType {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên (mã chỉ sử dụng tính năng từ Java 11):
+Compile and run with JDK 17 or later (the code only uses features from Java 11):
 
 ```bash
 javac VarLambdaStaticType.java
 java VarLambdaStaticType
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 7
@@ -71,53 +71,53 @@ Kết quả chính xác:
 false
 ```
 
-Giải thích: `length` nhận `String`, nên `text.length()` hợp lệ và chuỗi `"Java 11"` dài 7 ký tự. `sum` nhận hai `Integer` và tính `4 + 6 = 10`. `hasVisibleText` nhận `String`; chuỗi chỉ chứa khoảng trắng có `isBlank() == true`, nên biểu thức phủ định trả về `false`. Dù cùng viết `var`, kiểu mỗi tham số đã được xác định từ functional interface của chính lambda đó.
+Explanation: `length` takes `String`, so `text.length()` is valid and `"Java 11"` has length 7 characters. `sum` takes two `Integer` values and computes `4 + 6 = 10`. `hasVisibleText` takes `String`; a whitespace-only string has `isBlank() == true`, so the negated expression returns `false`. Even though `var` is written in each, the type of every parameter is determined from the functional interface of that specific lambda.
 
-## 4. Những trường hợp vẫn bị từ chối khi biên dịch
+## 4. Cases Still Rejected at Compile Time
 
-Các đoạn sau **cố ý sai**, minh họa lỗi kiểu; không đưa chúng vào chương trình chạy ở trên.
+The following snippets are **intentionally invalid** to illustrate type errors; do not put them into the runnable program above.
 
-**Không thể gán giá trị khác kiểu cho tham số lambda:**
+**Cannot assign a value of a different type to a lambda parameter:**
 
 ```java
 Function<String, Integer> wrong = (var text) -> {
-    text = 123; // Lỗi biên dịch: text có kiểu String, không nhận int.
+    text = 123; // Compile error: text has type String, cannot accept int.
     return text.length();
 };
 ```
 
-Dù dùng `var`, biến `text` vẫn là `String`. Có thể gán cho nó *một `String` khác* nếu không khai báo `final`; điều đó cũng không làm kiểu thay đổi.
+Despite using `var`, the variable `text` is still `String`. You may assign *another `String`* to it if it is not declared `final`; doing so does not change its type either.
 
-**Kiểu đích khác thì tập phương thức hợp lệ cũng khác:**
+**Different target types yield different sets of valid methods:**
 
 ```java
 Function<Object, Integer> wrong = (var value) -> value.length();
-// Lỗi biên dịch: Object không khai báo phương thức length().
+// Compile error: Object does not declare a length() method.
 ```
 
-Một đối tượng thực tế có thể là `String`, nhưng compiler kiểm tra `value` theo kiểu khai báo/suy luận là `Object`, không đoán kiểu dựa trên giá trị sẽ đi vào lúc chạy. Nếu thật sự cần thao tác dành riêng cho `String` trên một `Object`, chương trình phải kiểm tra kiểu hoặc dùng giao diện/API phù hợp.
+An actual object at runtime might be a `String`, but the compiler checks `value` against its declared/inferred type `Object` rather than guessing the type based on runtime values. If `String`-specific operations are truly needed on an `Object`, the program must check the type or use an appropriate interface/API.
 
-**Lambda cần một kiểu đích:**
+**A lambda needs a target type:**
 
 ```java
 var fn = (var text) -> text.length();
-// Lỗi biên dịch: chỉ riêng biểu thức lambda không cung cấp
-// functional interface đích để suy luận kiểu cho fn và text.
+// Compile error: the lambda expression alone does not supply
+// a target functional interface to infer types for fn and text.
 ```
 
-Viết `Function<String, Integer> fn = (var text) -> text.length();` để cung cấp kiểu đích. Quy tắc này cũng áp dụng khi không viết `var` ở tham số.
+Write `Function<String, Integer> fn = (var text) -> text.length();` to provide the target type. This rule also applies when `var` is not written on the parameter.
 
-## 5. Quy tắc cú pháp cần nhớ
+## 5. Syntax Rules to Remember
 
-- Khi **một** tham số lambda dùng `var`, **tất cả** tham số trong cùng danh sách phải dùng `var`: `(var x, var y) -> x + y` hợp lệ; `(var x, y)` và `(var x, Integer y)` không hợp lệ.
-- Với `var`, phải có dấu ngoặc quanh danh sách tham số, kể cả khi chỉ có một tham số: `(var text) -> text.length()`.
-- Có thể dùng modifier `final` với tham số viết bằng `var`, chẳng hạn `(final var text) -> text.length()`; lúc đó không thể gán lại giá trị cho tham số. Cú pháp `var` cũng cho phép đặt annotation phù hợp lên tham số khi cần.
-- `var` không thay thế cho kiểu trả về, kiểu của field hay các nơi Java yêu cầu kiểu tường minh. Trong ngữ cảnh lambda, suy luận kiểu dựa vào functional interface; nó không tạo ra một loại tham số “dynamic”.
+- When **one** lambda parameter uses `var`, **all** parameters in the same list must use `var`: `(var x, var y) -> x + y` is valid; `(var x, y)` and `(var x, Integer y)` are invalid.
+- With `var`, parentheses are required around the parameter list, even with a single parameter: `(var text) -> text.length()`.
+- The `final` modifier can be used on parameters written with `var`, such as `(final var text) -> text.length()`; in that case, the parameter cannot be reassigned. The `var` syntax also allows placing valid annotations on parameters when needed.
+- `var` does not replace return types, field types, or places where Java requires an explicit type. In a lambda context, type inference relies on the functional interface; it does not create a "dynamic" parameter kind.
 
-## 6. Cách áp dụng và lỗi tư duy thường gặp
+## 6. How to Apply and Common Mental Mistakes
 
-Đọc `Function<String, Integer> formatter = (var s) -> s.length();` như thể đã viết `(String s)`. Khi kiểm tra lỗi, hãy **nhìn kiểu đích trước**, rồi đối chiếu API và kiểu trả về của thân lambda. Nếu kiểu đích là `Function<Object, Integer>`, không thể gọi `s.length()` mà chỉ dựa vào hy vọng đối tượng lúc chạy là `String`.
+Read `Function<String, Integer> formatter = (var s) -> s.length();` as if `(String s)` had been written. When diagnosing errors, **look at the target type first**, then check the API and the lambda body's return type. If the target type is `Function<Object, Integer>`, you cannot call `s.length()` merely hoping the runtime object will be a `String`.
 
-Có thể dùng `var` để giữ nhất quán kiểu khai báo tham số và bổ sung annotation/modifier khi cần. Nếu chỉ muốn giảm chữ, cú pháp lambda suy luận ngầm như `s -> s.length()` đã đủ. Khi độ rõ ràng quan trọng hơn việc viết gọn, ghi tường minh `(String s)` cũng hoàn toàn hợp lệ.
+You can use `var` to keep parameter declaration styles consistent and add annotations/modifiers when needed. If you only want fewer characters, implicit lambda syntax like `s -> s.length()` suffices. When clarity outweighs brevity, explicitly writing `(String s)` is also completely valid.
 
-**Ghi nhớ:** `var` trong lambda là cách yêu cầu compiler **suy luận kiểu tại thời điểm biên dịch** từ functional interface. Java vẫn là ngôn ngữ kiểm tra kiểu tĩnh; một tham số không trở thành biến kiểu động chỉ vì không ghi tên kiểu trong cú pháp.
+**Takeaway:** `var` in lambdas is a way to ask the compiler to **infer types at compile time** from the functional interface. Java remains a statically typed language; a parameter does not become dynamically typed just because the type name is omitted in the syntax.

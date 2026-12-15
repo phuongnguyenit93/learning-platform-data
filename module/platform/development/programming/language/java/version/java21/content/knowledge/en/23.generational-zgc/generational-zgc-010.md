@@ -1,52 +1,52 @@
-# Đo đạc trước khi điều chỉnh số GC thread hoặc tham số chuyên sâu
+# Measure Before Tuning GC Threads or Advanced Parameters
 
-Generational ZGC được thiết kế để tự điều chỉnh theo tải, nên phần lớn ứng dụng không cần tự đặt số GC thread hoặc thay đổi hàng loạt JVM flag. Trước khi tinh chỉnh, hãy đo thời gian phản hồi của ứng dụng, allocation rate, heap headroom, hoạt động của các chu kỳ young/old, allocation stall và lượng CPU GC tiêu thụ. Chỉ thay đổi một tham số khi số liệu cho thấy vấn đề cụ thể mà tham số đó có thể giải quyết.
+Generational ZGC is designed to self-tune to the load, so most applications do not need manual GC thread counts or a barrage of JVM flags. Before tuning, measure application response time, allocation rate, heap headroom, young/old cycle activity, allocation stalls, and GC CPU consumption. Only change a parameter when metrics reveal a specific problem that parameter can address.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), Generational ZGC được giới thiệu qua JEP 439. Với JDK 21, cần bật chế độ này bằng `-XX:+UseZGC -XX:+ZGenerational`; chỉ `-XX:+UseZGC` vẫn chọn ZGC không phân thế hệ. Đây là khác biệt theo phiên bản: từ JDK 23, generational mode trở thành mặc định; từ JDK 24, chế độ không phân thế hệ và tùy chọn `ZGenerational` đã bị loại bỏ. Khi vận hành trên JDK mới hơn, không sao chép cờ chuyển tiếp của JDK 21 vào cấu hình mới.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), Generational ZGC was introduced via JEP 439. On JDK 21, this mode must be enabled with `-XX:+UseZGC -XX:+ZGenerational`; `-XX:+UseZGC` alone still selects non-generational ZGC. This is a version-specific difference: from JDK 23 onward, generational mode became the default; from JDK 24 onward, non-generational mode and the `ZGenerational` option were removed. When operating on newer JDKs, do not copy JDK 21 transition flags into new configurations.
 
-## Vì sao không nên chỉnh GC thread ngay từ đầu?
+## Why Should You Avoid Tuning GC Threads Right Away?
 
-ZGC thực hiện phần lớn công việc thu gom đồng thời với ứng dụng. GC worker cần CPU để đánh dấu, di chuyển và thu hồi bộ nhớ trong khi các thread ứng dụng vẫn tiếp tục cấp phát. HotSpot tự chọn số thread phục vụ GC dựa trên năng lực CPU và đặc điểm runtime.
+ZGC performs most collection work concurrently with the application. GC workers need CPU to mark, relocate, and reclaim memory while application threads keep allocating. HotSpot automatically chooses GC worker thread counts based on CPU capacity and runtime characteristics.
 
-Thay đổi số GC thread có một đánh đổi rõ ràng:
+Changing the GC thread count involves a clear trade-off:
 
-- Tăng số thread chạy đồng thời có thể giúp GC hoàn thành công việc nhanh hơn và theo kịp allocation rate, nhưng cũng lấy thêm CPU khỏi ứng dụng.
-- Giảm số thread có thể dành thêm CPU cho ứng dụng khi GC đang chạy, nhưng GC có thể không thu hồi bộ nhớ đủ nhanh; khi heap thiếu headroom, ứng dụng có thể gặp allocation stall.
-- Trên container có giới hạn CPU, cấu hình thread dựa trên số core của máy host thay vì quota mà container thực sự được cấp có thể làm tăng tranh chấp CPU.
+- Increasing concurrent threads can help GC finish faster and keep pace with allocation rate, yet also takes more CPU away from the application.
+- Decreasing threads can leave more CPU for the application while GC runs, yet GC may not reclaim memory fast enough; when the heap lacks headroom, the application can hit allocation stalls.
+- On containers with CPU limits, configuring threads based on host core counts instead of the quota actually granted to the container can increase CPU contention.
 
-Vì vậy, không thể kết luận “nhiều GC thread hơn luôn tốt hơn”. Cần xác định bottleneck là GC thiếu CPU, ứng dụng đang bão hòa CPU, heap thiếu headroom hay allocation rate tăng đột biến.
+Therefore, you cannot conclude "more GC threads is always better." Determine whether the bottleneck is GC lacking CPU, the application saturating CPU, insufficient heap headroom, or a sudden jump in allocation rate.
 
-## Generational ZGC cần được quan sát như thế nào?
+## How Should Generational ZGC Be Observed?
 
-Generational ZGC tách heap thành hai thế hệ:
+Generational ZGC splits the heap into two generations:
 
-- **Young generation:** nơi object mới được cấp phát; được thu gom thường xuyên vì phần lớn object thường chết sớm.
-- **Old generation:** nơi object sống lâu được giữ lại; chu kỳ thu gom diễn ra ít thường xuyên hơn.
+- **Young generation:** where new objects are allocated; collected frequently because most objects die early.
+- **Old generation:** where long-lived objects are retained; collection cycles run less frequently.
 
-Trong log và số liệu, cần phân biệt hoạt động young với old. Một ứng dụng có thể có nhiều minor/young cycle nhưng rất ít major/old cycle; đó không tự động là dấu hiệu bất thường. Hãy xem thời lượng chu kỳ, lượng bộ nhớ thu hồi, allocation rate và tác động lên request latency cùng nhau.
+In logs and metrics, separate young from old activity. An application may have many minor/young cycles and very few major/old cycles; that is not automatically abnormal. Examine cycle durations, reclaimed memory volume, allocation rate, and request latency impact together.
 
-Đặc biệt, không chỉ nhìn vào stop-the-world pause. ZGC có các pha làm việc đồng thời; khi GC không theo kịp cấp phát, thread ứng dụng có thể phải chờ bộ nhớ được thu hồi. Allocation stall có thể làm tăng latency dù biểu đồ GC pause vẫn rất thấp.
+In particular, do not look solely at stop-the-world pauses. ZGC has concurrent work phases; when GC falls behind allocation, application threads may have to wait for memory to be reclaimed. Allocation stalls can drive up latency even while GC pause charts look very low.
 
-## Thu thập baseline trước khi thay đổi cấu hình
+## Collecting a Baseline Before Changing Configuration
 
-Một baseline có ích cần được thu thập dưới tải đại diện và trong điều kiện có thể so sánh. Ghi nhận ít nhất các nhóm chỉ số sau:
+A useful baseline should be collected under representative load and comparable conditions. Record at least the following metric groups:
 
-| Nhóm chỉ số | Cần quan sát | Câu hỏi cần trả lời |
+| Metric group | What to observe | Question to answer |
 | --- | --- | --- |
-| Application latency | p50, p95, p99, p99.9; timeout và error rate | Người dùng có thực sự gặp latency spike không? |
-| Throughput | Request/transaction mỗi giây; số tác vụ hoàn tất | GC có làm giảm năng lực xử lý tổng thể không? |
-| Allocation | Allocation rate, lượng object tạo theo thời gian, burst | Ứng dụng có cấp phát nhanh hơn mức GC theo kịp không? |
-| Heap | Heap used, live set, committed memory, headroom tới `-Xmx` | Có đủ chỗ cho cấp phát trong lúc GC chạy không? |
-| Generational cycles | Số lượng và thời lượng young/old cycle, pause tương ứng | Thế hệ nào đang tạo chi phí đáng kể? |
-| Allocation stalls | Số lần, tổng thời gian và độ dài stall | Thread ứng dụng có phải chờ GC giải phóng bộ nhớ không? |
-| CPU | CPU của process/container, CPU throttling, thời gian GC và application | GC thiếu CPU hay đang cạnh tranh CPU với ứng dụng? |
-| Bộ nhớ ngoài heap | RSS/container memory, native memory, metaspace, direct buffer | Áp lực bộ nhớ có đến từ ngoài Java heap không? |
+| Application latency | p50, p95, p99, p99.9; timeouts and error rate | Are users actually experiencing latency spikes? |
+| Throughput | Requests/transactions per second; completed tasks | Is GC reducing overall processing capacity? |
+| Allocation | Allocation rate, objects created over time, bursts | Is the application allocating faster than GC can keep up? |
+| Heap | Heap used, live set, committed memory, headroom to `-Xmx` | Is there enough space for allocations while GC runs? |
+| Generational cycles | Count and duration of young/old cycles, corresponding pauses | Which generation is driving significant cost? |
+| Allocation stalls | Count, total duration, and length of stalls | Are application threads waiting for GC to free memory? |
+| CPU | Process/container CPU, CPU throttling, GC and application time | Is GC starved of CPU or competing with the application for CPU? |
+| Off-heap memory | RSS/container memory, native memory, metaspace, direct buffers | Is memory pressure coming from outside the Java heap? |
 
-Không dùng riêng số lần GC hoặc tổng thời gian pause để đánh giá. Ví dụ, tăng số young cycle có thể là phản ứng bình thường trước allocation rate cao; điều cần biết là các cycle đó có thu hồi đủ bộ nhớ và giữ latency trong SLO hay không.
+Do not rely solely on GC count or total pause time for evaluation. For instance, more young cycles can be a normal response to a high allocation rate; what matters is whether those cycles reclaim enough memory and keep latency within SLOs.
 
-## Bật GC log và Java Flight Recorder
+## Enabling GC Logs and Java Flight Recorder
 
-Unified logging là cách trực tiếp để xem các chu kỳ GC, pause, allocation stall và các thông tin liên quan. Trên JDK 21, có thể bật log GC chi tiết bằng:
+Unified logging is the direct way to view GC cycles, pauses, allocation stalls, and related details. On JDK 21, detailed GC logging can be enabled with:
 
 ```bash
 java \
@@ -55,9 +55,9 @@ java \
   -jar application.jar
 ```
 
-Đường dẫn log cần được cấu hình để có dung lượng và chính sách rotation phù hợp với môi trường triển khai. Khi cần ít thông tin hơn, bắt đầu với `-Xlog:gc:file=gc.log` rồi tăng mức chi tiết khi điều tra. Đừng bật logging quá rộng trong thời gian dài mà không kiểm soát dung lượng file và chi phí I/O.
+Log paths should be configured with sizing and rotation policies suited to the deployment environment. When less detail is needed, start with `-Xlog:gc:file=gc.log` and increase verbosity during investigation. Do not leave broad logging enabled long-term without controlling file size and I/O cost.
 
-Java Flight Recorder (JFR) bổ sung góc nhìn về GC, allocation, CPU và hoạt động của JVM. Có thể ghi một profile trong lúc chạy ứng dụng:
+Java Flight Recorder (JFR) complements this with views of GC, allocations, CPU, and JVM activity. You can capture a profile while running the application:
 
 ```bash
 java \
@@ -66,9 +66,9 @@ java \
   -jar application.jar
 ```
 
-Phân tích file JFR bằng Java Mission Control hoặc công cụ tương thích. JFR giúp liên hệ thời điểm GC với allocation và hoạt động của ứng dụng; GC log cung cấp chuỗi sự kiện chi tiết theo thời gian. Hai nguồn dữ liệu bổ sung cho nhau.
+Analyze the JFR file with Java Mission Control or a compatible tool. JFR helps correlate GC timing with allocations and application activity; GC logs provide a detailed chronological sequence of events. Both data sources complement each other.
 
-Khi cần xác nhận JVM thực sự chạy với các flag nào, có thể dùng `jcmd`:
+When you need to confirm which flags the JVM is actually running with, use `jcmd`:
 
 ```bash
 jcmd <pid> VM.command_line
@@ -76,49 +76,49 @@ jcmd <pid> VM.flags
 jcmd <pid> GC.heap_info
 ```
 
-Thay `<pid>` bằng process ID của JVM. Hãy kiểm tra cả command line, cờ được JVM chấp nhận và cấu hình runtime thực tế; file manifest hoặc startup script có thể khác với tiến trình đang chạy.
+Replace `<pid>` with the JVM's process ID. Inspect both the command line, flags accepted by the JVM, and the actual runtime configuration; manifest files or startup scripts may differ from the running process.
 
-## Đọc allocation stall thay vì chỉ nhìn pause
+## Reading Allocation Stalls Instead of Looking Only at Pauses
 
-Allocation stall xảy ra khi thread ứng dụng cần cấp phát nhưng GC chưa kịp tạo đủ vùng nhớ có thể sử dụng. Đây là dấu hiệu cần điều tra allocation rate, heap headroom và tốc độ thu gom.
+An allocation stall happens when an application thread needs to allocate yet GC has not created sufficient usable memory regions in time. This is a signal to investigate allocation rate, heap headroom, and collection speed.
 
-Khi thấy stall, kiểm tra theo thứ tự:
+When stalls appear, check in order:
 
-1. Heap có đang tiến gần `-Xmx` không?
-2. Live set có tăng bất thường hoặc có memory leak không?
-3. Allocation rate có tăng đột biến so với baseline không?
-4. GC cycle có kéo dài do thiếu CPU hoặc do workload thay đổi không?
-5. Container có bị CPU throttling hoặc cạnh tranh CPU với workload khác không?
-6. Ứng dụng có giữ quá nhiều object, buffer hoặc cache khiến live set không thể giảm không?
+1. Is the heap approaching `-Xmx`?
+2. Is the live set growing abnormally or is there a memory leak?
+3. Did the allocation rate spike sharply compared to baseline?
+4. Are GC cycles stretching out due to lack of CPU or changed workload?
+5. Is the container experiencing CPU throttling or CPU contention with other workloads?
+6. Is the application retaining too many objects, buffers, or caches so the live set cannot shrink?
 
-Nếu live set đã chiếm phần lớn heap, tăng GC thread không thể thu hồi object còn reachable. Nếu container thiếu CPU, thêm GC thread có thể làm throttling nặng hơn. Nếu allocation burst là nguyên nhân, cần xem lại workload, batching, object churn và heap headroom thay vì chỉ đổi số worker.
+If the live set already fills most of the heap, adding GC threads cannot reclaim reachable objects. If the container lacks CPU, adding GC threads can worsen throttling. If allocation bursts are the cause, review the workload, batching, object churn, and heap headroom instead of merely altering worker counts.
 
-## Đánh giá `-XX:ConcGCThreads`
+## Evaluating `-XX:ConcGCThreads`
 
-`-XX:ConcGCThreads` điều khiển số thread được dùng cho công việc GC đồng thời. Nếu không đặt cờ, HotSpot tự chọn giá trị dựa trên số CPU khả dụng và chính sách của collector. Heuristic này thường là điểm bắt đầu phù hợp.
+`-XX:ConcGCThreads` controls the number of threads used for concurrent GC work. When unset, HotSpot selects a value automatically based on available CPUs and collector policy. This heuristic is usually an appropriate starting point.
 
-Chỉ thử đặt cờ khi dữ liệu cho thấy GC thiếu năng lực xử lý hoặc đang dùng quá nhiều CPU so với mục tiêu ứng dụng. Ví dụ cú pháp:
+Only test setting this flag when data indicates GC lacks processing capacity or is consuming too much CPU relative to application goals. Syntax example:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational -XX:ConcGCThreads=4 -jar application.jar
 ```
 
-Giá trị `4` chỉ là ví dụ minh họa cú pháp, không phải khuyến nghị mặc định. Số phù hợp phụ thuộc vào quota CPU, số request đồng thời, allocation rate, live set và các workload khác trên cùng máy.
+The value `4` is only a syntax illustration, not a default recommendation. The right value depends on CPU quota, concurrent requests, allocation rate, live set, and other workloads on the same host.
 
-Khi benchmark, so sánh ít nhất cấu hình mặc định với một vài giá trị có cơ sở. Giữ nguyên workload, heap, giới hạn CPU và dữ liệu đầu vào; thay đổi một biến mỗi lần. Đánh giá đồng thời:
+When benchmarking, compare at least the default configuration against a few reasoned values. Keep workload, heap, CPU limits, and input data unchanged; change one variable at a time. Evaluate simultaneously:
 
-- GC cycle có ngắn hơn hoặc giảm allocation stall không?
-- p99/p99.9 latency và throughput của ứng dụng có cải thiện không?
-- CPU ứng dụng có bị giảm do GC chiếm thêm thời gian không?
-- Container có xuất hiện throttling, context switching hoặc queueing tăng không?
+- Do GC cycles become shorter or do allocation stalls decrease?
+- Do application p99/p99.9 latency and throughput improve?
+- Does application CPU drop because GC takes extra time?
+- Does the container exhibit increased throttling, context switching, or queueing?
 
-Nếu GC cycle nhanh hơn nhưng p99 latency hoặc throughput xấu đi, thay đổi đó không đạt mục tiêu vận hành. Trả lại giá trị tự động là lựa chọn đúng nếu không có cải thiện tổng thể.
+If GC cycles run faster yet p99 latency or throughput degrades, that change fails operational goals. Reverting to the automatic value is the right choice if there is no overall improvement.
 
-## Kiểm tra heap headroom trước khi chỉnh tham số khác
+## Checking Heap Headroom Before Tuning Other Parameters
 
-Với collector đồng thời như ZGC, heap cần đủ chỗ chứa live set và các allocation phát sinh trong lúc GC đang làm việc. `-Xmx` là giới hạn heap tối đa và thường là tham số quan trọng nhất cần đánh giá.
+With a concurrent collector like ZGC, the heap needs enough room to hold the live set and allocations occurring while GC works. `-Xmx` is the maximum heap limit and is usually the most important parameter to evaluate.
 
-Ví dụ, `-XX:SoftMaxHeapSize` đặt một giới hạn mềm mà ZGC cố gắng duy trì. Đây không phải hard limit; ZGC vẫn có thể vượt giới hạn mềm, tối đa đến `-Xmx`, nếu cần để tránh ứng dụng bị stall do thiếu bộ nhớ.
+For example, `-XX:SoftMaxHeapSize` sets a soft limit ZGC tries to maintain. This is not a hard limit; ZGC can still exceed the soft limit, up to `-Xmx`, if needed to avoid stalling the application due to memory shortage.
 
 ```bash
 java \
@@ -127,59 +127,59 @@ java \
   -jar application.jar
 ```
 
-Các con số chỉ minh họa cách kết hợp giới hạn heap cứng và mềm. Hãy chọn chúng dựa trên live set, allocation burst, memory limit của container và bộ nhớ dành cho native memory; không cấp `-Xmx` bằng toàn bộ RAM container nếu JVM còn cần bộ nhớ ngoài heap.
+The numbers only illustrate combining hard and soft heap limits. Choose them based on live set, allocation bursts, container memory limits, and memory reserved for native memory; do not set `-Xmx` to all container RAM if the JVM still needs off-heap memory.
 
-Nếu heap headroom thiếu, trước tiên xác định có thể tăng `-Xmx` trong giới hạn tài nguyên hay giảm allocation/live set. Tăng `ConcGCThreads` không thể thay thế việc cấp đủ bộ nhớ cho workload.
+If heap headroom is lacking, first determine whether `-Xmx` can be raised within resource limits or whether allocations/live set can be reduced. Increasing `ConcGCThreads` cannot substitute for providing enough memory for the workload.
 
-## Các tham số chuyên sâu và trade-off
+## Advanced Parameters and Trade-Offs
 
-Chỉ xem xét các cờ dưới đây khi số liệu chỉ ra đúng vấn đề tương ứng:
+Only consider the flags below when metrics pinpoint the corresponding issue:
 
-| Tham số | Tác động chính | Khi nào mới nên thử |
+| Parameter | Primary effect | When to consider trying |
 | --- | --- | --- |
-| `-XX:SoftMaxHeapSize` | Đặt mục tiêu mềm cho kích thước heap; ZGC vẫn có thể vượt để tránh allocation problem | Cần cân bằng giữa footprint và headroom |
-| `-XX:-ZUncommit` | Tắt việc trả các trang heap không dùng về hệ điều hành | Đã đo thấy commit/uncommit gây latency và có đủ ngân sách RAM |
-| `-XX:ZUncommitDelay` | Điều chỉnh thời gian bộ nhớ phải không được dùng trước khi đủ điều kiện uncommit | Muốn cân bằng footprint với chi phí commit lại |
-| `-XX:+AlwaysPreTouch` | Chạm các trang heap trước khi ứng dụng nhận chúng; tăng thời gian startup | Muốn chuyển chi phí page fault/chuẩn bị bộ nhớ về startup và đã đo lợi ích latency |
-| `-XX:ZAllocationSpikeTolerance` | Đặt hệ số cho mức allocation spike mà ZGC cần dự liệu | Đã đo được burst cấp phát có tính lặp lại và hiểu rõ tác động lên heap |
-| `-XX:ZCollectionInterval` | Đặt khoảng thời gian tối đa giữa các chu kỳ GC | Chỉ khi có yêu cầu đặc thù được tài liệu hóa; không dùng như cách chữa allocation stall |
+| `-XX:SoftMaxHeapSize` | Sets a soft target for heap size; ZGC can still exceed it to avoid allocation problems | Need to balance footprint and headroom |
+| `-XX:-ZUncommit` | Disables returning unused heap pages to the operating system | Measured commit/uncommit causing latency and RAM budget is sufficient |
+| `-XX:ZUncommitDelay` | Adjusts how long memory must stay unused before becoming eligible for uncommit | Want to balance footprint against re-commit cost |
+| `-XX:+AlwaysPreTouch` | Touches heap pages before the application receives them; increases startup time | Want to shift page-fault/memory-prep cost to startup and measured a latency benefit |
+| `-XX:ZAllocationSpikeTolerance` | Sets a factor for how large an allocation spike ZGC anticipates | Measured recurring allocation bursts and understand heap impact |
+| `-XX:ZCollectionInterval` | Sets the maximum interval between GC cycles | Only for documented specialized requirements; do not use as a cure for allocation stalls |
 
-Các tham số này có thể ảnh hưởng đến bộ nhớ, CPU, startup hoặc tần suất GC. Không bật/tắt hàng loạt trong cùng một lần triển khai vì sẽ không biết thay đổi nào tạo ra kết quả.
+These parameters can affect memory, CPU, startup, or GC frequency. Do not toggle several at once in a single deployment because it becomes impossible to tell which change produced the outcome.
 
-Đặc biệt, không sao chép cấu hình thế hệ của G1 hoặc Parallel GC như `-Xmn`, `-XX:NewSize`, `-XX:MaxNewSize` hay `-XX:NewRatio` để điều khiển young/old generation của Generational ZGC. ZGC tự quản lý kích thước thế hệ; hãy dùng các API và flag được tài liệu hóa cho đúng collector và JDK đang chạy.
+In particular, do not copy generational settings from G1 or Parallel GC—such as `-Xmn`, `-XX:NewSize`, `-XX:MaxNewSize`, or `-XX:NewRatio`—to control Generational ZGC's young/old generations. ZGC manages generation sizes itself; use APIs and flags documented for the exact collector and JDK in use.
 
-## Phân biệt cấu hình theo phiên bản JDK
+## Distinguishing Configuration by JDK Version
 
-Generational ZGC có một thay đổi quan trọng giữa các bản JDK. Bảng dưới đây giúp tránh giữ lại flag chuyển tiếp sau khi nâng cấp:
+Generational ZGC underwent a major change across JDK releases. The table below helps avoid keeping transition flags after upgrading:
 
-| Phiên bản | Cách bật/chế độ mặc định |
+| Version | How to enable / default mode |
 | --- | --- |
-| JDK 21–22 | `-XX:+UseZGC -XX:+ZGenerational` để bật Generational ZGC; chỉ `-XX:+UseZGC` vẫn chọn chế độ không phân thế hệ |
-| JDK 23 | Generational ZGC trở thành mặc định khi dùng `-XX:+UseZGC`; chế độ không phân thế hệ bị deprecated |
-| JDK 24 trở lên | Chỉ còn Generational ZGC; tùy chọn `ZGenerational` đã bị loại bỏ |
+| JDK 21–22 | `-XX:+UseZGC -XX:+ZGenerational` to enable Generational ZGC; `-XX:+UseZGC` alone still selects non-generational mode |
+| JDK 23 | Generational ZGC becomes default when using `-XX:+UseZGC`; non-generational mode is deprecated |
+| JDK 24 and later | Only Generational ZGC remains; the `ZGenerational` option has been removed |
 
-Do đó, trong tài liệu Java 21, cờ `-XX:+ZGenerational` là cần thiết để mô tả cách chạy đúng trên JDK 21. Khi triển khai bằng JDK mới hơn, kiểm tra tài liệu phiên bản đó và loại bỏ cờ đã bị gỡ. Không thêm `-XX:+UnlockExperimentalVMOptions` theo các hướng dẫn ZGC rất cũ từ thời ZGC còn experimental ở những JDK đầu tiên; ZGC đã trở thành tính năng production từ JDK 15.
+Thus, in Java 21 documentation, `-XX:+ZGenerational` is required to describe how to run properly on JDK 21. When deploying on newer JDKs, check documentation for that version and remove flags that were dropped. Do not add `-XX:+UnlockExperimentalVMOptions` from very old ZGC guides dating back to when ZGC was experimental in early JDKs; ZGC became a production feature in JDK 15.
 
-## Quy trình benchmark có thể so sánh
+## Comparable Benchmarking Workflow
 
-1. **Xác nhận collector và phiên bản.** Ghi lại vendor/build JDK, xác nhận Generational ZGC đang chạy và lưu toàn bộ JVM flags.
-2. **Tạo baseline.** Dùng cùng dữ liệu, concurrency, thời lượng, warm-up và giới hạn CPU/RAM như môi trường mục tiêu.
-3. **Thu thập GC log và JFR.** Lưu allocation rate, young/old cycles, pause, allocation stalls, CPU và heap headroom.
-4. **Đối chiếu với SLO.** Xác định latency percentile, throughput hoặc footprint nào đang không đạt mục tiêu.
-5. **Tìm nguyên nhân.** Phân biệt thiếu heap, allocation burst, GC thiếu CPU, CPU throttling, live set lớn và memory leak.
-6. **Đưa ra một giả thuyết.** Ví dụ: tăng nhẹ `ConcGCThreads` có thể giúp GC theo kịp allocation trong khi CPU còn dư.
-7. **Thay đổi một tham số.** Giữ nguyên các điều kiện khác và chạy lại nhiều lần để giảm ảnh hưởng của nhiễu.
-8. **So sánh toàn bộ kết quả.** Xem p99/p99.9 latency, throughput, allocation stalls, GC CPU, heap và container memory; không chỉ so pause.
-9. **Giữ hoặc hoàn tác.** Chỉ giữ thay đổi khi cải thiện mục tiêu mà không gây hồi quy đáng kể ở chỉ số khác.
-10. **Lưu cấu hình đã xác nhận.** Ghi lại JDK build, flags, workload và số liệu để lần nâng cấp sau có thể so sánh lại.
+1. **Verify collector and version.** Record JDK vendor/build, confirm Generational ZGC is running, and save all JVM flags.
+2. **Establish a baseline.** Use the same data, concurrency, duration, warm-up, and CPU/RAM limits as the target environment.
+3. **Collect GC logs and JFR.** Save allocation rate, young/old cycles, pauses, allocation stalls, CPU, and heap headroom.
+4. **Compare against SLOs.** Identify which latency percentile, throughput, or footprint misses targets.
+5. **Find root causes.** Distinguish heap shortage, allocation bursts, GC lacking CPU, CPU throttling, large live set, and memory leaks.
+6. **Form a hypothesis.** Example: slightly increasing `ConcGCThreads` may help GC keep pace with allocations while spare CPU exists.
+7. **Change one parameter.** Hold other conditions constant and re-run multiple times to reduce noise.
+8. **Compare full results.** Inspect p99/p99.9 latency, throughput, allocation stalls, GC CPU, heap, and container memory; do not compare pauses alone.
+9. **Keep or revert.** Only keep a change when it improves the target without significant regressions in other metrics.
+10. **Save the verified configuration.** Record JDK build, flags, workload, and metrics so future upgrades can re-compare.
 
-## Khi nào nên dừng tinh chỉnh?
+## When Should You Stop Tuning?
 
-Nếu latency và throughput đã đạt SLO, không có allocation stall đáng kể, heap có headroom hợp lý và footprint nằm trong giới hạn, việc tiếp tục chỉnh GC thread hoặc flag chuyên sâu có thể chỉ làm hệ thống khó vận hành hơn. Mục tiêu là đáp ứng yêu cầu ứng dụng với cấu hình dễ hiểu và ổn định, không phải tối ưu mọi chỉ số GC riêng lẻ.
+If latency and throughput already meet SLOs, there are no significant allocation stalls, the heap has reasonable headroom, and footprint is within limits, continuing to tweak GC threads or advanced flags can just make the system harder to operate. The goal is meeting application requirements with an understandable, stable configuration—not optimizing individual GC metrics in isolation.
 
-Generational ZGC có cơ chế tự điều chỉnh số GC thread và kích thước thế hệ. Hãy bắt đầu bằng cấu hình đơn giản, đo bằng GC log/JFR dưới tải thật, kiểm tra heap headroom và allocation stall, rồi mới thử `ConcGCThreads` hoặc các tham số chuyên sâu. Với Java 21, nhớ bật đúng chế độ generational; khi nâng cấp lên JDK 23/24 trở lên, cập nhật flag theo thay đổi mặc định và loại bỏ tùy chọn đã bị gỡ.
+Generational ZGC self-tunes GC thread counts and generation sizes. Start with a simple configuration, measure with GC logs/JFR under realistic load, check heap headroom and allocation stalls, and only then test `ConcGCThreads` or advanced parameters. On Java 21, remember to enable generational mode explicitly; when upgrading to JDK 23/24 or later, update flags per default changes and remove dropped options.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle: The Z Garbage Collector — JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html)
 - [Inside Java: Introducing Generational ZGC](https://inside.java/2023/11/28/gen-zgc-explainer/)

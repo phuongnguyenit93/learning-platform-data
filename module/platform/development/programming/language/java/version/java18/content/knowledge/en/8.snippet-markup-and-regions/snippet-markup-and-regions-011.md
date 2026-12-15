@@ -1,41 +1,41 @@
-# `@start`, `@end` và thuộc tính `region` để chọn một phần tệp nguồn bên ngoài
+# `@start`, `@end`, and the `region` Attribute to Select Part of an External Source File
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ví dụ trong tài liệu API thường nằm giữa một class, method hoặc file cấu hình lớn. Nếu đưa toàn bộ file vào Javadoc, người đọc phải đọc nhiều dòng không liên quan. **External snippet** cho phép Javadoc lấy nội dung từ file riêng; các marker `@start` và `@end` đánh dấu một vùng, còn thuộc tính `region` của `{@snippet}` chọn vùng cần hiển thị.
+An API documentation example often sits inside a larger class, method, or configuration file. Including the entire file in Javadoc forces readers to wade through unrelated lines. **External snippets** let Javadoc pull content from a separate file; `@start` and `@end` markers delimit a region, and the `region` attribute of `{@snippet}` chooses which region to display.
 
-Đây là cơ chế của Javadoc được giới thiệu cùng `{@snippet}` trong Java 18 và vẫn được hỗ trợ trong các JDK hiện đại.
+This Javadoc mechanism was introduced alongside `{@snippet}` in Java 18 and remains supported in modern JDKs.
 
-Bài học thuộc chương **Markup và region** của module `JAVA_VERSION_JAVA18`. Module tập trung vào những thay đổi Java 18 còn hữu ích trên JDK hiện đại, đặc biệt là snippet trong tài liệu API và cách kiểm chứng nội dung được sinh ra.
+This lesson belongs to the **Markup and Regions** chapter of module `JAVA_VERSION_JAVA18`. The module focuses on Java 18 changes still useful on modern JDKs, especially snippets in API documentation and verifying generated content.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt marker `@start region="..."` và `@end region="..."` trong file external snippet.
-- Dùng `region` trên `{@snippet}` để trích đúng đoạn cần trình bày.
-- Tổ chức một file external có nhiều vùng để tái sử dụng ở nhiều vị trí trong tài liệu.
-- Phân biệt vùng được chọn để **hiển thị** với vùng được chọn làm **phạm vi của markup** như `@highlight` hoặc `@replace`.
-- Chọn đúng thư mục `snippet-files` hoặc cấu hình `--snippet-path` để Javadoc tìm thấy file.
-- Dùng marker phù hợp với cú pháp comment của Java, properties và các định dạng văn bản khác.
-- Kiểm tra file nguồn, region và HTML bằng `javac`/`javadoc`.
+- Place `@start region="..."` and `@end region="..."` markers in an external snippet file.
+- Use `region` on `{@snippet}` to extract the exact code section to present.
+- Organize one external file with multiple regions for reuse in several places across documentation.
+- Distinguish a region selected for **display** from a region opened as the **scope of markup** like `@highlight` or `@replace`.
+- Choose the proper `snippet-files` directory or configure `--snippet-path` so Javadoc locates files.
+- Use markers matching the comment syntax of Java, properties, and other text formats.
+- Verify source files, regions, and HTML using `javac`/`javadoc`.
 
-## 1. Vì sao cần chọn region trong external snippet?
+## 1. Why Select a Region in an External Snippet?
 
-Giả sử một file Java có class, import, nhiều method và một ví dụ sử dụng API. Tài liệu chỉ cần trình bày một method hoặc một đoạn gọi API. Sao chép thủ công đoạn mã vào Javadoc có thể khiến ví dụ bị lệch so với source khi code thay đổi.
+Suppose a Java file contains a class, imports, multiple methods, and an API usage example. Documentation needs to display only one method or a short API call sequence. Manually copying code into Javadoc risks drifting out of sync with source when code changes.
 
-External snippet giải quyết vấn đề bằng cách tham chiếu file riêng:
+External snippets solve this by referencing a separate file:
 
 ~~~java
 /**
- * Ví dụ sử dụng API:
+ * API usage example:
  * {@snippet file="SearchExamples.java"}
  */
 public class SearchApiDoc {
 }
 ~~~
 
-Nếu không chỉ định `region`, Javadoc đưa toàn bộ nội dung file external vào snippet, sau khi xử lý markup comment. Nếu file có nhiều class hoặc nhiều ví dụ, phần hiển thị có thể quá dài.
+Without `region`, Javadoc includes the entire external file content in the snippet after processing markup comments. If the file holds multiple classes or examples, the output can be overly long.
 
-Ta có thể đánh dấu đoạn cần dùng ngay trong file nguồn:
+You can mark the exact segment directly in the source file:
 
 ~~~java
 public class SearchExamples {
@@ -46,24 +46,24 @@ public class SearchExamples {
         System.out.println(query + ": " + limit);
         // @end region="basic-search"
 
-        // Phần khác của ví dụ không thuộc basic-search.
+        // Other part of the example not belonging to basic-search.
         System.out.println("finished");
     }
 }
 ~~~
 
-Sau đó chọn vùng trong Javadoc:
+Then select that region in Javadoc:
 
 ~~~java
 /**
- * Chỉ trình bày ví dụ tìm kiếm cơ bản:
+ * Shows only the basic search example:
  * {@snippet file="SearchExamples.java" region="basic-search"}
  */
 public class SearchApiDoc {
 }
 ~~~
 
-Nội dung mã được hiển thị:
+Rendered code content:
 
 ~~~java
 String query = "java";
@@ -71,11 +71,11 @@ int limit = 10;
 System.out.println(query + ": " + limit);
 ~~~
 
-Javadoc chỉ trích phần nằm giữa hai marker có tên `basic-search`. Dòng marker `@start` và `@end` là markup comment nên không xuất hiện trong khối mã hiển thị.
+Javadoc extracts only the lines between the two markers named `basic-search`. The `@start` and `@end` marker lines are markup comments and do not appear in the displayed code block.
 
-## 2. Cú pháp của `@start` và `@end`
+## 2. Syntax of `@start` and `@end`
 
-Một region là một khoảng dòng có thể được đặt tên. Dạng thường dùng:
+A region is a line range that can be named. Common form:
 
 ~~~java
 // @start region="region-name"
@@ -83,14 +83,14 @@ Một region là một khoảng dòng có thể được đặt tên. Dạng th�
 // @end region="region-name"
 ~~~
 
-- `@start region="region-name"` đánh dấu điểm bắt đầu của region có tên.
-- `@end region="region-name"` kết thúc region cùng tên.
-- Các dòng mã ở giữa là nội dung của region.
-- Marker là comment điều khiển, không được hiển thị trong snippet đã sinh.
+- `@start region="region-name"` marks the start of a named region.
+- `@end region="region-name"` closes the region with the same name.
+- Code lines in between form the region's content.
+- Markers are control comments and are omitted from the generated snippet.
 
-Chỉ các comment được nhận diện là markup comment mới bị lược bỏ. Comment Java thông thường nằm bên trong vùng được chọn vẫn có thể xuất hiện trong snippet, cùng với các dòng mã khác.
+Only comments recognized as markup comments are stripped. Ordinary Java comments inside the selected region can still appear in the snippet alongside other code lines.
 
-Có thể viết giá trị không có dấu nháy nếu tên vùng là một identifier đơn giản:
+Quotes around the value can be omitted if the region name is a simple identifier:
 
 ~~~java
 // @start region=main
@@ -98,11 +98,11 @@ System.out.println("Hello");
 // @end region=main
 ~~~
 
-Trong bài học, dùng dấu nháy quanh tên region giúp phân biệt rõ giá trị thuộc tính với phần mã còn lại.
+In this lesson, enclosing region names in quotes helps separate attribute values visually from surrounding code.
 
-### 2.1. Region có tên
+### 2.1. Named Regions
 
-Ví dụ:
+Example:
 
 ~~~java
 // @start region="connection"
@@ -111,19 +111,19 @@ connection.setAutoCommit(false);
 // @end region="connection"
 ~~~
 
-Javadoc tham chiếu:
+Javadoc reference:
 
 ~~~java
 {@snippet file="DatabaseExample.java" region="connection"}
 ~~~
 
-Thuộc tính `region="connection"` chọn đúng vùng có tên `connection`. Tên ở `@start`, `@end` và `{@snippet}` phải thống nhất.
+`region="connection"` selects the exact region named `connection`. Names at `@start`, `@end`, and `{@snippet}` must match consistently.
 
-Tên region là định danh do người viết tài liệu đặt. Nên chọn tên mô tả mục đích, ví dụ `connection`, `request`, `validation` hoặc `cleanup` thay vì tên quá chung như `part1`.
+Region names are identifiers chosen by the documentation author. Pick descriptive names indicating purpose, such as `connection`, `request`, `validation`, or `cleanup`, rather than generic names like `part1`.
 
-### 2.2. Region không đặt tên
+### 2.2. Unnamed Regions
 
-Đặc tả cũng cho phép marker không có tên:
+The specification also allows unnamed markers:
 
 ~~~java
 // @start
@@ -132,13 +132,13 @@ System.out.println(query);
 // @end
 ~~~
 
-`@end` không kèm tên sẽ đóng region chưa được đóng gần nhất. Cách này có ích khi chỉ cần một phạm vi tạm thời hoặc khi region được dùng làm phạm vi của một markup action.
+An unnamed `@end` closes the most recently opened unclosed region. This is handy for a temporary scope or when a region scopes a markup action.
 
-Tuy nhiên, thuộc tính `region` trên `{@snippet}` cần một tên để chỉ rõ đoạn external file cần trích. Vì vậy, khi mục tiêu là chọn vùng để hiển thị bằng `{@snippet file=... region=...}`, hãy dùng region có tên.
+However, `{@snippet}`'s `region` attribute needs a name to specify which external file section to extract. Therefore, when selecting a region to display via `{@snippet file=... region=...}`, use named regions.
 
-### 2.3. Đánh dấu ở dòng riêng để dễ đọc
+### 2.3. Placing Markers on Their Own Lines for Readability
 
-Nên đặt marker trên dòng riêng:
+Place markers on separate lines:
 
 ~~~java
 // @start region="request"
@@ -148,56 +148,56 @@ var request = HttpRequest.newBuilder(uri)
 // @end region="request"
 ~~~
 
-Cách này giúp ranh giới vùng dễ nhìn và tránh nhầm marker với câu lệnh Java. Khi file có nhiều vùng, việc đặt marker rõ ràng cũng giúp review thay đổi dễ hơn.
+This keeps region boundaries easy to spot and prevents confusing markers with Java statements. When a file contains several regions, clear marker placement also makes change reviews easier.
 
-## 3. Thuộc tính `region` của `{@snippet}` chọn phần nào?
+## 3. What Does the `region` Attribute of `{@snippet}` Select?
 
-Đối với external snippet, cú pháp cơ bản là:
+For external snippets, the basic syntax is:
 
 ~~~java
-{@snippet file="TênTệp.ext" region="TênVùng"}
+{@snippet file="FileName.ext" region="RegionName"}
 ~~~
 
-Hoặc nếu tham chiếu một class Java:
+Or when referencing a Java class:
 
 ~~~java
 {@snippet class=ExternalExamples region="main"}
 ~~~
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `file` | Chỉ định file external bằng đường dẫn tương đối. Có thể dùng cho Java source hoặc định dạng văn bản khác. |
-| `class` | Chỉ định class Java có source chứa snippet. |
-| `region` | Chọn vùng có tên trong file/class external để đưa vào tài liệu. |
-| `lang` | Chỉ định ngôn ngữ của nội dung khi cần; với external snippet, ngôn ngữ mặc định thường được suy ra từ phần mở rộng của file. |
+| `file` | Specifies an external file by relative path. Works for Java source or other text formats. |
+| `class` | Specifies a Java class whose source contains the snippet. |
+| `region` | Selects a named region inside the external file/class to include in documentation. |
+| `lang` | Specifies content language when needed; for external snippets, default language is usually inferred from the file extension. |
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
- * Ví dụ xây dựng HTTP request:
+ * Example building an HTTP request:
  * {@snippet file="HttpExamples.java" region="build-request"}
  */
 public class HttpApiDoc {
 }
 ~~~
 
-File `HttpExamples.java` có thể chứa nhiều method hoặc ví dụ khác nhau. Javadoc chỉ lấy vùng `build-request`.
+`HttpExamples.java` may contain multiple methods or examples. Javadoc extracts only region `build-request`.
 
-**Phân biệt hai trường hợp:**
+**Distinguish two cases:**
 
-- `{@snippet file="HttpExamples.java"}` không có `region`: đưa toàn bộ file vào snippet.
-- `{@snippet file="HttpExamples.java" region="build-request"}`: chỉ đưa nội dung thuộc region `build-request` vào snippet.
+- `{@snippet file="HttpExamples.java"}` without `region`: includes the entire file in the snippet.
+- `{@snippet file="HttpExamples.java" region="build-request"}`: includes only the content inside region `build-request`.
 
-Vì vậy, nếu bỏ thuộc tính `region`, những dòng nằm ngoài các vùng được đánh dấu vẫn xuất hiện; marker `@start`/`@end` chỉ được xử lý như markup comment và không hiển thị.
+Thus, omitting the `region` attribute causes lines outside marked regions to appear; `@start`/`@end` markers are still processed as markup comments and hidden.
 
-Các marker `@start` và `@end` vẫn được xử lý như markup comment; người đọc không nhìn thấy chúng trong khối mã.
+The `@start` and `@end` markers are still treated as markup comments; readers do not see them in the code block.
 
-## 4. Một file external có thể có nhiều region
+## 4. One External File Can Hold Multiple Regions
 
-Không cần tạo một file cho từng đoạn mã nhỏ. Một file external có thể định nghĩa nhiều vùng và được tham chiếu ở các phần khác nhau của tài liệu.
+You do not need a separate file for every small code fragment. One external file can define multiple regions referenced in different parts of the documentation.
 
-Ví dụ file `SearchExamples.java`:
+Example `SearchExamples.java`:
 
 ~~~java
 package demo;
@@ -230,38 +230,38 @@ public final class SearchExamples {
 }
 ~~~
 
-Một documentation comment có thể sử dụng file đó nhiều lần:
+A single documentation comment can reuse that file multiple times:
 
 ~~~java
 /**
- * Khởi tạo truy vấn:
+ * Initialize query:
  * {@snippet file="SearchExamples.java" region="basic-search"}
  *
- * Lọc kết quả:
+ * Filter results:
  * {@snippet file="SearchExamples.java" region="filter-results"}
  *
- * In kết quả:
+ * Print results:
  * {@snippet file="SearchExamples.java" region="print-results"}
  */
 public class SearchApiDoc {
 }
 ~~~
 
-Ba snippet được tạo từ cùng một file external:
+Three snippets are created from the same external file:
 
-| Region được chọn | Nội dung được trích |
+| Selected Region | Extracted Content |
 | --- | --- |
-| `basic-search` | Khởi tạo chuỗi truy vấn, giới hạn và câu lệnh in. |
-| `filter-results` | Tạo danh sách, lọc phần tử và lưu kết quả. |
-| `print-results` | Duyệt và in từng kết quả. |
+| `basic-search` | Query string initialization, limit, and print statement. |
+| `filter-results` | Creating list, filtering elements, and storing results. |
+| `print-results` | Iterating and printing each result. |
 
-Lợi ích là source chỉ có một nơi chứa ví dụ. Nếu cách lọc thay đổi, tác giả sửa file external; các snippet tham chiếu region liên quan sẽ lấy nội dung mới ở lần sinh Javadoc tiếp theo.
+The advantage is having a single source location for examples. If filtering logic changes, the author updates the external file; every snippet referencing that region picks up the update on the next Javadoc build.
 
-## 5. Marker region phải dùng đúng cú pháp comment của file
+## 5. Region Markers Must Follow the File's Comment Syntax
 
-Markup tag được đặt trong comment để không làm thay đổi nội dung mã nguồn. Ký hiệu comment phụ thuộc ngôn ngữ của file external.
+Markup tags sit inside comments so they do not alter source content. Comment syntax depends on the external file's language.
 
-### 5.1. File Java dùng `//`
+### 5.1. Java Files Use `//`
 
 ~~~java
 // @start region="usage"
@@ -270,11 +270,11 @@ System.out.println(result);
 // @end region="usage"
 ~~~
 
-Javadoc nhận diện marker trong comment Java. Dòng marker bị loại khỏi khối mã được sinh ra; các câu lệnh ở giữa vẫn được hiển thị.
+Javadoc recognizes markers inside Java comments. Marker lines are stripped from the generated code block; statements in between remain visible.
 
-### 5.2. File properties dùng `#`
+### 5.2. Properties Files Use `#`
 
-File properties dùng `#` để bắt đầu comment:
+Properties files use `#` to start comments:
 
 ~~~properties
 # @start region="server"
@@ -284,18 +284,18 @@ server.protocol=https
 # @end region="server"
 ~~~
 
-Trong Javadoc:
+In Javadoc:
 
 ~~~java
 /**
- * Cấu hình server:
+ * Server configuration:
  * {@snippet file="application.properties" region="server"}
  */
 public class ServerConfigDoc {
 }
 ~~~
 
-Kết quả hiển thị:
+Rendered output:
 
 ~~~properties
 server.host=localhost
@@ -303,13 +303,13 @@ server.port=8080
 server.protocol=https
 ~~~
 
-Không dùng `//` trong file properties vì đó không phải cú pháp comment của định dạng này. Marker phải được viết bằng comment syntax mà parser của định dạng có thể nhận biết.
+Do not use `//` in properties files because that is not comment syntax for this format. Markers must be written in comment syntax recognized by the format's parser.
 
-### 5.3. File văn bản có cấu trúc khác
+### 5.3. Other Structured Text Files
 
-External snippet không giới hạn ở Java source. Có thể tham chiếu file properties, HTML, XML, JSON mẫu hoặc văn bản có cấu trúc phù hợp để hiển thị trong khối `pre` của HTML. Cần chọn comment syntax phù hợp với định dạng nếu muốn dùng markup comment.
+External snippets are not limited to Java source. You can reference properties, HTML, XML, sample JSON, or structured text suitable for HTML `pre` blocks. Pick comment syntax appropriate for the format if using markup comments.
 
-Ví dụ, một file XML có thể dùng XML comment:
+For instance, an XML file can use XML comments:
 
 ~~~xml
 <configuration>
@@ -322,29 +322,29 @@ Ví dụ, một file XML có thể dùng XML comment:
 </configuration>
 ~~~
 
-Nếu dùng file external có định dạng không hỗ trợ comment, không thể tùy tiện chèn `// @start` hoặc `# @start` vào nội dung vì chúng có thể trở thành dữ liệu thật hoặc làm hỏng cú pháp. Hãy chọn định dạng có comment phù hợp hoặc tổ chức nội dung theo cách khác.
+If an external file's format does not support comments, you cannot arbitrarily insert `// @start` or `# @start` because they could become real data or break syntax. Choose a comment-supporting format or organize content another way.
 
-## 6. Phân biệt region chọn nội dung và region của markup action
+## 6. Distinguishing Content-Selecting Regions from Markup-Action Regions
 
-Từ `region` có thể xuất hiện ở hai vị trí khác nhau:
+The word `region` appears in two places:
 
-1. Thuộc tính `region` của `{@snippet}` chọn **đoạn mã được đưa vào tài liệu**.
-2. Thuộc tính `region` của markup tag như `@highlight`, `@replace` hoặc `@link` xác định **phạm vi mà hành động đó áp dụng**.
+1. `{@snippet}`'s `region` attribute selects **which code segment is included in documentation**.
+2. A markup tag's `region` attribute, such as on `@highlight`, `@replace`, or `@link`, specifies **the scope where that action applies**.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
- * Chỉ trích region request:
+ * Extracts only the request region:
  * {@snippet file="HttpExamples.java" region="request"}
  */
 public class HttpApiDoc {
 }
 ~~~
 
-Ở đây, `region="request"` chọn nội dung hiển thị.
+Here, `region="request"` selects the displayed content.
 
-Trong file external có thể có một markup action khác:
+Inside the external file, there may be another markup action:
 
 ~~~java
 // @highlight region="request" substring="GET" type=bold
@@ -352,9 +352,9 @@ Trong file external có thể có một markup action khác:
 // @end region="request"
 ~~~
 
-Ở trường hợp này, `region="request"` mở phạm vi cho `@highlight`. Nó điều khiển phần chữ được làm nổi bật, không phải thuộc tính lựa chọn nội dung của tag `{@snippet}`.
+In that case, `region="request"` opens a scope for `@highlight`. It controls highlighted text rather than `{@snippet}`'s content-selection attribute.
 
-Một cách dùng thường gặp hơn là định nghĩa region bằng marker `@start`/`@end` rồi dùng cùng tên region ở cả hai nơi:
+A more common pattern is defining a region with `@start`/`@end` markers and referencing the same region name in both places:
 
 ~~~java
 // @start region="request"
@@ -370,15 +370,15 @@ var request = HttpRequest.newBuilder(uri)
  */
 ~~~
 
-Snippet chọn vùng `request` để hiển thị. Nếu muốn định dạng thêm trong vùng đó, có thể thêm markup tag có selector phù hợp.
+The snippet selects region `request` for display. To add formatting inside that region, add markup tags with suitable selectors.
 
-## 7. Region lồng nhau và region chồng lấn
+## 7. Nested Regions and Overlapping Regions
 
-Một file có thể có nhiều region. Các vùng có thể được lồng nhau hoặc chồng lấn; khi cấu trúc phức tạp, nên đặt tên để xác định rõ marker bắt đầu và kết thúc.
+A file may have many regions. Regions can nest or overlap; when structure gets complex, name them so start and end markers pair unambiguously.
 
-### 7.1. Region lồng nhau
+### 7.1. Nested Regions
 
-Ví dụ:
+Example:
 
 ~~~java
 // @start region="transaction"
@@ -393,14 +393,14 @@ commitTransaction();
 // @end region="transaction"
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `transaction` chứa toàn bộ đoạn từ `beginTransaction()` đến `commitTransaction()`.
-- `write` là vùng con nằm bên trong `transaction`.
-- `@end region="write"` đóng vùng `write`.
-- `@end region="transaction"` đóng vùng ngoài.
+- `transaction` covers everything from `beginTransaction()` through `commitTransaction()`.
+- `write` is a sub-region inside `transaction`.
+- `@end region="write"` closes `write`.
+- `@end region="transaction"` closes the outer region.
 
-Có thể tham chiếu từng vùng riêng:
+Each region can be referenced independently:
 
 ~~~java
 {@snippet file="TransactionExample.java" region="transaction"}
@@ -410,11 +410,11 @@ Có thể tham chiếu từng vùng riêng:
 {@snippet file="TransactionExample.java" region="write"}
 ~~~
 
-Nhờ vậy, cùng một source có thể minh họa cả quy trình transaction tổng thể và riêng bước ghi dữ liệu.
+This lets a single source illustrate both the full transaction flow and the data-writing step on its own.
 
-### 7.2. Dùng `@end` không có tên
+### 7.2. Using Unnamed `@end`
 
-Nếu marker bắt đầu không có tên, `@end` không có tên sẽ đóng region được mở gần nhất nhưng chưa đóng:
+If opening markers are unnamed, an unnamed `@end` closes the most recently opened unclosed region:
 
 ~~~java
 // @start
@@ -428,21 +428,21 @@ System.out.println(query + ": " + limit);
 // @end
 ~~~
 
-Khi có nhiều vùng, cách dùng không tên đòi hỏi người đọc theo dõi thứ tự mở/đóng. Tên vùng làm cấu trúc rõ hơn, nhất là khi source được cập nhật bởi nhiều người.
+With multiple regions, unnamed usage forces readers to track open/close order. Region names clarify structure, especially when multiple contributors edit the source.
 
-Nếu `@end region="name"` có tên, nó đóng region đã được mở bằng tên tương ứng. Nếu `@end` không có tên, nó đóng region gần nhất chưa có marker kết thúc tương ứng.
+When `@end region="name"` carries a name, it closes the region opened with that matching name. When `@end` is unnamed, it closes the nearest region lacking a closing marker.
 
-### 7.3. Region chồng lấn
+### 7.3. Overlapping Regions
 
-Các cặp region không bị giới hạn chỉ ở cấu trúc lồng nhau; chúng có thể chồng lấn. Với vùng chồng lấn, hãy đặt tên ở cả marker bắt đầu và kết thúc để Javadoc xác định chính xác cặp tương ứng.
+Region pairs are not restricted to nesting; they can overlap. For overlapping regions, place names on both start and end markers so Javadoc pairs them accurately.
 
-Không nên tạo vùng chồng lấn nếu chỉ cần một region đơn giản. Tên rõ ràng và cấu trúc dễ đọc giúp giảm nhầm lẫn khi thêm, xóa hoặc di chuyển các marker.
+Avoid overlapping regions when simple regions suffice. Clear names and readable structure reduce mistakes when adding, removing, or moving markers.
 
-## 8. Tổ chức file trong `snippet-files`
+## 8. Organizing Files in `snippet-files`
 
-Cách thông thường là đặt file external trong thư mục `snippet-files` nằm dưới thư mục package chứa source có documentation comment.
+The standard layout puts external files in a `snippet-files` directory directly under the package directory containing the source with documentation comments.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 src/
@@ -453,31 +453,31 @@ src/
         └── application.properties
 ~~~
 
-Trong `SearchApiDoc.java`:
+In `SearchApiDoc.java`:
 
 ~~~java
 /**
- * Ví dụ tìm kiếm:
+ * Search example:
  * {@snippet file="SearchExamples.java" region="basic-search"}
  *
- * Cấu hình:
+ * Configuration:
  * {@snippet file="application.properties" region="server"}
  */
 public class SearchApiDoc {
 }
 ~~~
 
-Javadoc tìm file trong `snippet-files` của package tương ứng. Với ví dụ trên, cả hai file external nằm dưới `src/demo/snippet-files`.
+Javadoc looks up files in the corresponding package's `snippet-files` directory. Above, both external files reside under `src/demo/snippet-files`.
 
-### 8.1. Vì sao không đặt file external lẫn trong source package?
+### 8.1. Why Not Put External Files Directly in the Source Package?
 
-`snippet-files` là thư mục chứa nội dung phục vụ tài liệu, không phải package Java. Nó giúp tách file ví dụ khỏi source package và tránh việc file mẫu bị xem nhầm là class thuộc package.
+`snippet-files` is a directory for documentation assets, not a Java package. It separates example files from package sources and prevents sample files from being mistaken for package classes.
 
-Một số build tool có thể tự động quét file trong source tree. Nếu build tool xử lý `snippet-files` không phù hợp, hãy đặt file external ở thư mục riêng và khai báo `--snippet-path`.
+Some build tools automatically scan files inside the source tree. If a build tool mishandles `snippet-files`, place external files in a dedicated directory and pass `--snippet-path`.
 
-### 8.2. Dùng `--snippet-path`
+### 8.2. Using `--snippet-path`
 
-Khi file external nằm ngoài thư mục `snippet-files` mặc định, truyền đường dẫn gốc cho Javadoc:
+When external files live outside the default `snippet-files` directory, pass the search root(s) to Javadoc:
 
 ~~~text
 project/
@@ -488,65 +488,65 @@ project/
     └── SearchExamples.java
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 javadoc -d docs -sourcepath src --snippet-path snippets demo
 ~~~
 
-Trong documentation comment, vẫn tham chiếu bằng đường dẫn tương đối:
+Inside the documentation comment, still reference by relative path:
 
 ~~~java
 {@snippet file="SearchExamples.java" region="basic-search"}
 ~~~
 
-`--snippet-path` có thể nhận nhiều thư mục tìm kiếm, phân cách bằng ký tự path separator của hệ điều hành:
+`--snippet-path` accepts multiple search directories separated by the OS path separator:
 
-- Windows: dấu chấm phẩy (`;`).
-- Linux/macOS: dấu hai chấm (`:`).
+- Windows: semicolon (`;`).
+- Linux/macOS: colon (`:`).
 
-Ví dụ Windows:
+Windows example:
 
 ~~~powershell
 javadoc -d docs -sourcepath src --snippet-path "snippets;shared-snippets" demo
 ~~~
 
-Ví dụ Linux/macOS:
+Linux/macOS example:
 
 ~~~bash
 javadoc -d docs -sourcepath src --snippet-path "snippets:shared-snippets" demo
 ~~~
 
-Standard doclet tìm trong `snippet-files` của package trước, rồi tìm các thư mục được chỉ định trong `--snippet-path`.
+The standard doclet searches the package's `snippet-files` first, then the directories listed in `--snippet-path`.
 
-## 9. Khi nào dùng `file` và khi nào dùng `class`?
+## 9. When to Use `file` vs. When to Use `class`?
 
-Có hai cách phổ biến để trỏ tới external source:
+There are two common ways to point to external source:
 
-| Cách | Thuộc tính | Phù hợp với |
+| Approach | Attribute | Best Suited For |
 | --- | --- | --- |
-| Tham chiếu file | `file="SearchExamples.java"` | Java source hoặc file văn bản như properties, XML, HTML. |
-| Tham chiếu class | `class=SearchExamples` | Source Java của một class có thể được phân giải theo tên class. |
+| File reference | `file="SearchExamples.java"` | Java source or text files like properties, XML, HTML. |
+| Class reference | `class=SearchExamples` | Java source of a class resolvable by class name. |
 
-Ví dụ với `file`:
+Example with `file`:
 
 ~~~java
 {@snippet file="SearchExamples.java" region="basic-search"}
 ~~~
 
-Ví dụ với `class`:
+Example with `class`:
 
 ~~~java
 {@snippet class=SearchExamples region="basic-search"}
 ~~~
 
-Khi cần minh họa file không phải Java, dùng `file`. Khi source là một class Java và muốn tham chiếu bằng tên class, `class` giúp diễn đạt rõ ý định.
+When illustrating non-Java files, use `file`. When the source is a Java class and you want to reference it by class name, `class` expresses intent clearly.
 
-External snippet không bị giới hạn bởi các hạn chế của inline snippet. Chẳng hạn, file external có thể chứa block comment `/* ... */` hoặc chuỗi ký tự `*/` mà không làm kết thúc documentation comment đang chứa `{@snippet}`.
+External snippets are free from inline snippet restrictions. For instance, an external file can contain `/* ... */` block comments or the character sequence `*/` without prematurely terminating the documentation comment enclosing `{@snippet}`.
 
-## 10. Ví dụ hoàn chỉnh: trích hai vùng từ một file Java
+## 10. Complete Example: Extracting Multiple Regions from One Java File
 
-Tạo cấu trúc:
+Create the layout:
 
 ~~~text
 src/
@@ -556,7 +556,7 @@ src/
         └── OrderExamples.java
 ~~~
 
-### 10.1. File external `OrderExamples.java`
+### 10.1. External File `OrderExamples.java`
 
 ~~~java
 package demo;
@@ -588,26 +588,26 @@ public final class OrderExamples {
 }
 ~~~
 
-### 10.2. File tài liệu `OrderApiDoc.java`
+### 10.2. Documentation File `OrderApiDoc.java`
 
 ~~~java
 package demo;
 
 /**
- * Tạo một đơn hàng:
+ * Create an order:
  * {@snippet file="OrderExamples.java" region="create-order"}
  *
- * Kiểm tra đơn hàng:
+ * Validate the order:
  * {@snippet file="OrderExamples.java" region="validate-order"}
  *
- * Hoàn tất đơn hàng:
+ * Complete the order:
  * {@snippet file="OrderExamples.java" region="complete-order"}
  */
 public final class OrderApiDoc {
 }
 ~~~
 
-### 10.3. Nội dung hiển thị
+### 10.3. Displayed Content
 
 Snippet `create-order`:
 
@@ -632,53 +632,53 @@ Snippet `complete-order`:
 System.out.println("Order accepted");
 ~~~
 
-Ba đoạn đều được lấy từ cùng file external. Các marker `@start`/`@end` không hiển thị. Phần import, class wrapper và các vùng khác không được đưa vào khi mỗi `{@snippet}` chọn một region cụ thể.
+All three segments come from the same external file. `@start`/`@end` markers are hidden. Imports, the class wrapper, and other regions are omitted when each `{@snippet}` selects a specific region.
 
-## 11. Kiểm chứng bằng `javac` và `javadoc`
+## 11. Verifying with `javac` and `javadoc`
 
-Để xác nhận region hoạt động đúng, kiểm tra riêng file source và tài liệu HTML.
+To verify that regions work properly, check the source file and HTML documentation separately.
 
-### 11.1. Biên dịch file external
+### 11.1. Compiling the External File
 
-Từ thư mục gốc của ví dụ:
+From the example root directory:
 
 ~~~bash
 javac -d out src/demo/snippet-files/OrderExamples.java
 ~~~
 
-Nếu lệnh thành công, file external là compilation unit Java hợp lệ. Các marker `@start`/`@end` là comment nên không làm thay đổi cú pháp Java.
+If the command succeeds, the external file is a valid Java compilation unit. `@start`/`@end` markers are comments and do not alter Java syntax.
 
-### 11.2. Sinh Javadoc
+### 11.2. Generating Javadoc
 
-Chạy:
+Run:
 
 ~~~bash
 javadoc -d docs -sourcepath src demo
 ~~~
 
-Javadoc sẽ tìm file trong `src/demo/snippet-files` và xử lý từng region được tham chiếu trong `OrderApiDoc.java`.
+Javadoc locates the file under `src/demo/snippet-files` and processes each region referenced in `OrderApiDoc.java`.
 
-### 11.3. Xem HTML
+### 11.3. Inspecting HTML
 
-Mở:
+Open:
 
 ~~~text
 docs/demo/OrderApiDoc.html
 ~~~
 
-Kiểm tra:
+Check:
 
-1. Phần “Tạo một đơn hàng” chỉ có ba dòng thuộc region `create-order`.
-2. Phần “Kiểm tra đơn hàng” chỉ có các dòng thuộc region `validate-order`.
-3. Phần “Hoàn tất đơn hàng” chỉ có câu lệnh in trạng thái.
-4. Không có dòng marker `@start` hoặc `@end` trong các khối mã.
-5. Import, class wrapper và các vùng ngoài phạm vi không xuất hiện.
+1. The "Create an order" section has only the three lines from region `create-order`.
+2. The "Validate the order" section has only the lines from region `validate-order`.
+3. The "Complete the order" section has only the status print statement.
+4. No `@start` or `@end` marker lines appear in the code blocks.
+5. Imports, class wrapper, and out-of-scope regions do not appear.
 
-Nếu Javadoc báo không tìm thấy file, kiểm tra đường dẫn `snippet-files` hoặc `--snippet-path`. Nếu không lấy được vùng mong muốn, kiểm tra tên region ở ba vị trí: `@start`, `@end` và thuộc tính `region` của `{@snippet}`.
+If Javadoc reports file not found, check `snippet-files` paths or `--snippet-path`. If the desired region fails to extract, check the region name in three places: `@start`, `@end`, and `{@snippet}`'s `region` attribute.
 
-### 11.4. Kiểm tra file properties
+### 11.4. Verifying a Properties File
 
-Với file `application.properties`:
+Given `application.properties`:
 
 ~~~properties
 # @start region="server"
@@ -688,36 +688,36 @@ server.port=8080
 logging.level=INFO
 ~~~
 
-Trong Javadoc:
+In Javadoc:
 
 ~~~java
 {@snippet lang="properties" file="application.properties" region="server"}
 ~~~
 
-Kết quả chỉ có hai thuộc tính server; dòng logging ở ngoài region không xuất hiện.
+The output contains only the two server properties; the logging line outside the region does not appear.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Viết `region="main"` nhưng file không có marker tên `main`. | Tên vùng trong tag không khớp vùng được định nghĩa. | Đối chiếu chính xác tên ở `@start`, `@end` và `{@snippet}`. |
-| Quên marker `@end`. | Region không có điểm kết thúc rõ ràng. | Thêm `@end region="..."` cho vùng tương ứng. |
-| Dùng `@end region="other"` để đóng region `main`. | Marker kết thúc tên khác không đóng vùng cần chọn. | Dùng cùng tên region ở hai đầu. |
-| Viết `// @start` trong file properties. | Properties dùng `#` làm comment. | Dùng `# @start region="..."` và `# @end region="..."`. |
-| Đặt file ngoài nhưng không khai báo đường dẫn tìm kiếm. | Javadoc chỉ tìm ở `snippet-files` mặc định và các đường dẫn được cấu hình. | Đặt file đúng thư mục hoặc dùng `--snippet-path`. |
-| Dùng đường dẫn tuyệt đối trong thuộc tính `file`. | External file được tham chiếu bằng đường dẫn tương đối theo quy tắc tìm kiếm snippet. | Dùng đường dẫn tương đối từ `snippet-files` hoặc gốc `--snippet-path`. |
-| Nghĩ marker region là comment thông thường. | `@start`/`@end` là markup comment, bị lược khỏi đầu ra. | Kiểm tra source và HTML riêng biệt. |
-| Nghĩ `region` trên `{@snippet}` giống `region` trên `@highlight`. | Một cái chọn nội dung hiển thị; cái kia xác định phạm vi của markup action. | Xác định rõ mục tiêu trước khi đặt thuộc tính. |
-| Tạo quá nhiều region không tên. | Khó xác định marker kết thúc ghép với marker bắt đầu nào. | Đặt tên rõ ràng cho các region. |
-| Tạo vùng chồng lấn nhưng không đặt tên. | Không thể xác định rõ quan hệ giữa các cặp marker. | Dùng tên riêng cho từng cặp bắt đầu/kết thúc. |
-| Đưa cả file external vào snippet khi chỉ cần một đoạn. | Không có thuộc tính `region` nên toàn bộ file được chọn. | Đánh dấu vùng và thêm `region` vào `{@snippet}`. |
-| Sửa source nhưng quên sinh lại Javadoc. | HTML hiện tại vẫn là bản được tạo từ lần chạy trước. | Chạy lại `javadoc` và kiểm tra HTML mới. |
+| Writing `region="main"` when the file has no marker named `main`. | Region name in the tag does not match any defined region. | Match names exactly across `@start`, `@end`, and `{@snippet}`. |
+| Forgetting the `@end` marker. | The region has no clear endpoint. | Add `@end region="..."` for the corresponding region. |
+| Using `@end region="other"` to close region `main`. | A closing marker with another name does not close the selected region. | Use the same region name at both ends. |
+| Writing `// @start` in a properties file. | Properties files use `#` for comments. | Use `# @start region="..."` and `# @end region="..."`. |
+| Placing an external file without configuring search paths. | Javadoc searches only default `snippet-files` and configured paths. | Put the file in the right directory or pass `--snippet-path`. |
+| Using an absolute path in the `file` attribute. | External files are referenced relatively under snippet lookup rules. | Use a path relative to `snippet-files` or a `--snippet-path` root. |
+| Assuming region markers are ordinary comments. | `@start`/`@end` are markup comments and are stripped from output. | Inspect source and HTML separately. |
+| Thinking `region` on `{@snippet}` is the same as `region` on `@highlight`. | One selects displayed content; the other defines a markup action's scope. | Clarify your goal before adding attributes. |
+| Creating too many unnamed regions. | Hard to tell which closing marker pairs with which opening marker. | Give regions clear names. |
+| Creating overlapping regions without names. | Relationships between marker pairs cannot be determined unambiguously. | Use distinct names for each start/end pair. |
+| Including the whole external file when only a fragment is needed. | Without `region`, the entire file is selected. | Mark a region and add `region` to `{@snippet}`. |
+| Editing source and forgetting to rebuild Javadoc. | Existing HTML still reflects the previous run. | Re-run `javadoc` and inspect the new HTML. |
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Check Exercises
 
-### Bài 1 — Chọn đúng một vùng
+### Exercise 1 — Selecting One Specific Region
 
-File external:
+External file:
 
 ~~~java
 // @start region="request"
@@ -729,17 +729,17 @@ var response = client.send(request, BodyHandlers.ofString());
 // @end region="response"
 ~~~
 
-Muốn chỉ hiển thị phần gửi request, viết tag nào?
+To display only the request-building part, what tag do you write?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 {@snippet file="HttpExamples.java" region="request"}
 ~~~
 
-### Bài 2 — Vì sao marker không xuất hiện?
+### Exercise 2 — Why Do Markers Not Appear?
 
-Trong file external có:
+An external file has:
 
 ~~~java
 // @start region="main"
@@ -747,13 +747,13 @@ System.out.println("Hello");
 // @end region="main"
 ~~~
 
-Vì sao snippet không hiển thị hai dòng marker?
+Why does the snippet omit the two marker lines?
 
-**Đáp án:** Đây là markup comment dùng để xác định ranh giới region. Javadoc xử lý marker khi trích snippet và loại markup comment khỏi nội dung hiển thị.
+**Answer:** They are markup comments defining region boundaries. Javadoc processes markers when extracting the snippet and strips markup comments from rendered content.
 
-### Bài 3 — Sửa lỗi trong file properties
+### Exercise 3 — Fixing a Properties File
 
-Đoạn sau dùng sai ký hiệu comment:
+The fragment below uses wrong comment syntax:
 
 ~~~properties
 // @start region="server"
@@ -761,7 +761,7 @@ server.host=localhost
 // @end region="server"
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~properties
 # @start region="server"
@@ -769,39 +769,39 @@ server.host=localhost
 # @end region="server"
 ~~~
 
-### Bài 4 — Chọn đúng thư mục
+### Exercise 4 — Picking the Right Directory
 
-File tài liệu nằm trong package `demo` ở `src/demo/ApiDoc.java`. File snippet mặc định nên đặt ở đâu?
+A documentation file belongs to package `demo` at `src/demo/ApiDoc.java`. Where should default snippet files be placed?
 
-**Đáp án:** Trong `src/demo/snippet-files/`. Ví dụ `src/demo/snippet-files/ApiExamples.java` được tham chiếu bằng `{@snippet file="ApiExamples.java" region="main"}`.
+**Answer:** Inside `src/demo/snippet-files/`. For example, `src/demo/snippet-files/ApiExamples.java` is referenced via `{@snippet file="ApiExamples.java" region="main"}`.
 
-### Bài 5 — Phân biệt hai thuộc tính region
+### Exercise 5 — Distinguishing Two `region` Attributes
 
-`{@snippet file="Example.java" region="request"}` và `@highlight region="request"` có cùng mục đích không?
+Do `{@snippet file="Example.java" region="request"}` and `@highlight region="request"` have the same purpose?
 
-**Đáp án:** Không. Thuộc tính trên `{@snippet}` chọn vùng được đưa vào tài liệu. Thuộc tính trên `@highlight` xác định phạm vi mà thao tác làm nổi bật áp dụng.
+**Answer:** No. The attribute on `{@snippet}` selects the region included in documentation. The attribute on `@highlight` defines the scope over which highlighting applies.
 
-### Bài 6 — Một file, nhiều snippet
+### Exercise 6 — One File, Multiple Snippets
 
-Một file external có hai vùng `setup` và `cleanup`. Có thể tham chiếu cả hai vùng trong cùng documentation comment không?
+An external file has two regions `setup` and `cleanup`. Can both regions be referenced in the same documentation comment?
 
-**Đáp án:** Có. Tạo hai tag `{@snippet}` riêng, mỗi tag dùng cùng file nhưng một giá trị `region` khác nhau.
+**Answer:** Yes. Write two separate `{@snippet}` tags, each pointing to the same file with a different `region` value.
 
-## Tổng kết
+## Summary
 
-- `@start region="name"` và `@end region="name"` đánh dấu một vùng có tên trong file external.
-- `{@snippet file="..." region="name"}` chỉ đưa nội dung trong vùng được chọn vào tài liệu.
-- Marker region là markup comment nên không xuất hiện trong khối mã HTML; comment thông thường bên trong vùng vẫn có thể được giữ.
-- Một file external có thể chứa nhiều region để tái sử dụng trong nhiều snippet.
-- Dùng `snippet-files` dưới package chứa documentation comment hoặc cấu hình `--snippet-path` khi file nằm ở thư mục riêng.
-- Java dùng `//`, properties dùng `#`; marker phải tuân theo cú pháp comment của định dạng nguồn.
-- Region có thể lồng hoặc chồng lấn. Đặt tên rõ ràng giúp ghép marker và bảo trì dễ hơn.
-- `region` của `{@snippet}` chọn nội dung hiển thị; `region` của markup action chọn phạm vi định dạng/thay thế/liên kết.
-- Kiểm tra file Java bằng `javac` và nội dung HTML bằng `javadoc` để xác nhận cả source lẫn phần được trích.
+- `@start region="name"` and `@end region="name"` mark a named region in an external file.
+- `{@snippet file="..." region="name"}` includes only content inside the selected region in documentation.
+- Region markers are markup comments and do not appear in the HTML code block; ordinary comments inside the region can still be kept.
+- One external file can hold multiple regions for reuse across many snippets.
+- Use `snippet-files` under the doc-comment package or configure `--snippet-path` when files live in a separate directory.
+- Java uses `//` and properties files use `#`; markers must follow the source format's comment syntax.
+- Regions can nest or overlap. Clear naming simplifies marker pairing and maintenance.
+- `region` on `{@snippet}` selects displayed content; `region` on a markup action defines formatting/replacement/linking scope.
+- Check Java files with `javac` and HTML output with `javadoc` to validate both source and extracted content.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, mục External snippets và Regions](https://download.java.net/java/early_access/jdk27/docs/specs/javadoc/doc-comment-spec.html#snippet): vị trí external file, marker `@start`/`@end`, vùng có tên/không tên và vùng chồng lấn.
-2. [Oracle — JavaDoc Guide, JDK 26, chương External Snippets và Selecting Part of an External File](https://docs.oracle.com/en/java/javase/26/javadoc/javadoc-guide.pdf): ví dụ chọn named region trong Java source và properties file.
-3. [Oracle — The javadoc Command, JDK 27, tùy chọn `--snippet-path`](https://download.virtualbox.org/java/early_access/jdk27/docs/specs/man/javadoc.html): đường dẫn tìm external snippet và thứ tự tìm kiếm.
-4. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): thiết kế snippet được đưa vào Java 18 và tiếp tục được hỗ trợ trong JDK hiện đại.
+1. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, section External snippets and Regions](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html#snippet): `file`, `class`, `region` attributes, `@start`/`@end` markers, and `snippet-files` lookup.
+2. [Oracle — JavaDoc Guide: Snippets, JDK 26, section External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): organizing `snippet-files`, `--snippet-path`, named regions, and non-Java files.
+3. [Oracle — The javadoc Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `--snippet-path` option and path separator rules.
+4. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): `{@snippet}` design introduced in Java 18.

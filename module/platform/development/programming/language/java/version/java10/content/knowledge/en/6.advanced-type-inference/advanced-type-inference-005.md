@@ -1,22 +1,22 @@
-# Phép chiếu kiểu lên trên và loại bỏ biến kiểu tổng hợp khi suy luận `var`
+# Upward Type Projection and Eliminating Synthetic Type Variables in `var` Inference
 
-**Chủ đề:** Kiểu suy luận nâng cao — Java 10 trở lên.
+**Topic:** Advanced type inference — Java 10 and above.
 
-Trong một số biểu thức sử dụng generics và wildcard, trình biên dịch phải tạo **biến kiểu tổng hợp** (*synthetic type variable*) để tính kiểu trung gian. Khi khai báo biến cục bộ bằng `var`, Java không cho các biến kiểu nội bộ đó trở thành thành phần tồn tại lâu dài của kiểu biến cục bộ. Thay vào đó, ngôn ngữ áp dụng **phép chiếu kiểu lên trên** (*upward projection*) để chọn một kiểu cha phù hợp, không còn chứa các biến kiểu tổng hợp cần loại bỏ.
+In certain expressions using generics and wildcards, the compiler must create **synthetic type variables** to compute intermediate types. When declaring a local variable with `var`, Java does not allow those internal type variables to become long-lived components of the local variable's type. Instead, the language applies **upward projection** to choose a suitable supertype that no longer contains the synthetic type variables to be eliminated.
 
-Đây là quy tắc của Java Language Specification (JLS `14.4.1 và `4.10.5), được áp dụng từ khi `var` cho biến cục bộ xuất hiện ở Java 10 và vẫn có hiệu lực trong Java hiện đại. Bài học tập trung vào cơ chế này, các giới hạn an toàn kiểu, và cách xử lý khi cần giữ thông tin generic cụ thể.
+This is a rule in the Java Language Specification (JLS `14.4.1 and `4.10.5), applied since local-variable `var` appeared in Java 10 and remaining in effect in modern Java. This lesson focuses on that mechanism, type-safety limits, and how to handle situations where specific generic information must be preserved.
 
-## 1. Vì sao có biến kiểu tổng hợp?
+## 1. Why Do Synthetic Type Variables Exist?
 
-Xét một danh sách có kiểu:
+Consider a list with type:
 
 ~~~java
 List<? extends Number> numbers = List.of(2, 4);
 ~~~
 
-`? extends Number` diễn tả rằng phần tử thuộc **một kiểu chưa biết nhưng là kiểu con của `Number`**. Tại một số thao tác generic, trình biên dịch thực hiện *capture conversion*: thay wildcard bằng một biến kiểu nội bộ tạm thời để kiểm tra tính hợp lệ của phép gọi.
+`? extends Number` expresses that elements belong to **an unknown type that is a subtype of `Number`**. On certain generic operations, the compiler performs *capture conversion*: replacing the wildcard with a temporary internal type variable to check call validity.
 
-Ví dụ phương thức generic:
+Example generic method:
 
 ~~~java
 static <T> List<T> identity(List<T> items) {
@@ -24,97 +24,97 @@ static <T> List<T> identity(List<T> items) {
 }
 ~~~
 
-Khi gọi `identity(numbers)`, trình biên dịch cần xử lý `T` tương ứng với kiểu phần tử chưa biết của `numbers`. Ta có thể hình dung một kiểu tạm như:
+When calling `identity(numbers)`, the compiler must resolve `T` corresponding to the unknown element type of `numbers`. We can picture a temporary type like:
 
 ~~~text
 List<? extends Number>
         |
-        | capture conversion trong quá trình kiểm tra lời gọi
+        | capture conversion during call checking
         v
-List<CAP#1>          // kiểu trung gian minh họa
+List<CAP#1>          // illustrative intermediate type
         |
-        | upward projection khi khai báo var
+        | upward projection on var declaration
         v
-List<? extends Number>  // kiểu có thể giữ an toàn sau khai báo
+List<? extends Number>  // type safely retained after declaration
 ~~~
 
-`CAP#1` chỉ là ký hiệu **minh họa** thường gặp trong thông báo lỗi của `javac`; tên, số thứ tự và cách hiển thị là chi tiết của trình biên dịch. Người lập trình không thể viết `CAP#1` như một kiểu trong mã Java.
+`CAP#1` is only an **illustrative** notation commonly seen in `javac` error messages; its name, numbering, and display format are compiler details. Programmers cannot write `CAP#1` as a type in Java code.
 
-**Biến kiểu tổng hợp khác với:**
+**Synthetic type variables differ from:**
 
-- `T` do người viết khai báo trong `<T>` của một lớp hoặc phương thức generic: đó là **type parameter được khai báo trong mã nguồn**, không phải tự nó là một biến kiểu tổng hợp.
-- Một biến giá trị như `var number = 2;`: biến này chứa giá trị dữ liệu; `CAP#1` là đại diện kiểu nội bộ phục vụ kiểm tra lúc biên dịch.
-- Kiểu `Object` hoặc kiểu raw: loại bỏ biến kiểu tổng hợp **không có nghĩa** xóa toàn bộ thông tin generic.
-- Thành phần synthetic trong bytecode hay reflection: chủ đề ở đây là **phép suy luận kiểu trong ngôn ngữ Java**.
+- `T` declared by the author in `<T>` of a generic class or method: that is a **source-declared type parameter**, not itself a synthetic type variable.
+- A value variable like `var number = 2;`: that variable holds data values; `CAP#1` is an internal type placeholder used for compile-time checking.
+- `Object` or raw types: eliminating synthetic type variables **does not mean** erasing all generic information.
+- Synthetic elements in bytecode or reflection: the topic here is **type inference in the Java language**.
 
-Biến kiểu tổng hợp có thể xuất hiện trong quá trình *capture conversion* (`JLS 5.1.10`) hoặc trong một số trường hợp giải các biến suy luận kiểu (`JLS 18.4`). Phép chiếu giúp các biến kiểu này không vượt phạm vi biểu thức đã tạo ra chúng.
+Synthetic type variables may arise during *capture conversion* (`JLS 5.1.10`) or in certain cases when resolving inference variables (`JLS 18.4`). Projection prevents these type variables from escaping the scope of the expression that created them.
 
-## 2. Quy tắc của `var`: suy luận rồi chiếu lên trên
+## 2. The `var` Rule: Infer, Then Project Upward
 
-Với khai báo biến cục bộ thông thường:
+For a regular local variable declaration:
 
 ~~~java
 var result = expression;
 ~~~
 
-Java xác định kiểu `T` của `expression` như một **biểu thức độc lập** (*standalone expression*, không lấy `var` làm target type). Sau đó kiểu của `result` là:
+Java determines the type `T` of `expression` as a **standalone expression** (without taking `var` as a target type). Then the type of `result` is:
 
 ~~~text
-upwardProjection(T, các biến kiểu tổng hợp được nhắc đến trong T)
+upwardProjection(T, synthetic type variables mentioned in T)
 ~~~
 
-Diễn giải hữu ích:
+Useful interpretation:
 
-1. **Không có biến kiểu tổng hợp cần loại bỏ:** phép chiếu trả về chính kiểu `T`; không có lý do để làm rộng kiểu.
-2. **`T` chính là một biến kiểu tổng hợp:** phép chiếu dựa vào **giới hạn trên** (*upper bound*) của biến đó; giới hạn có thể là `Number`, `Object` hoặc kiểu phức tạp khác.
-3. **Biến kiểu tổng hợp nằm trong đối số generic**, chẳng hạn `List<CAP#1>`: trình biên dịch xây dựng một kiểu generic tương thích có đối số wildcard, ví dụ `List<? extends Number>`. Trong trường hợp thích hợp, kết quả có thể là `? super L` hoặc `?`.
-4. **Có cấu trúc lồng nhau** (`List<List<...>>`), mảng hoặc intersection type: quy tắc được áp dụng đệ quy theo cấu trúc kiểu.
+1. **No synthetic type variables need elimination:** projection returns `T` itself; there is no reason to widen the type.
+2. **`T` is itself a synthetic type variable:** projection relies on the **upper bound** of that variable; the bound could be `Number`, `Object`, or another complex type.
+3. **A synthetic type variable lies inside a generic type argument**, such as `List<CAP#1>`: the compiler constructs a compatible generic type with a wildcard argument, such as `List<? extends Number>`. Where appropriate, the result may be `? super L` or `?`.
+4. **Nested structures** (`List<List<...>>`), arrays, or intersection types: the rule applies recursively according to the type structure.
 
-JLS `4.10.5 định nghĩa đầy đủ các trường hợp, kể cả phép *downward projection* phụ trợ để xác định lower bound. Vì vậy không có một công thức đơn giản dạng “mọi `CAP` đều thành `Object`” hoặc “mọi `CAP` đều thành `? extends`”.
+JLS `4.10.5 defines all cases completely, including an auxiliary *downward projection* used to determine lower bounds. Hence there is no simple formula such as "every `CAP` becomes `Object`" or "every `CAP` becomes `? extends`."
 
-**Mục đích:** chọn kiểu đủ rộng để không chứa biến kiểu tổng hợp bị hạn chế, nhưng vẫn giữ được các ràng buộc an toàn mà chương trình có thể sử dụng. `var` vẫn có **kiểu tĩnh được chốt tại thời điểm biên dịch**.
+**Purpose:** select a type broad enough not to contain restricted synthetic type variables, yet still preserving the safety constraints the program can use. `var` still has a **static type locked in at compile time**.
 
-### Phép chiếu lên trên không phải ép kiểu lúc chạy
+### Upward projection is not a runtime cast
 
-Không có đối tượng mới được tạo ra chỉ vì upward projection. Phương thức `identity` vẫn trả về đúng danh sách được truyền vào. Cơ chế này diễn ra khi **phân tích kiểu ở thời điểm biên dịch**, không thay đổi nội dung collection hay thông tin generic thực tế tại runtime.
+No new object is created simply because of upward projection. The `identity` method still returns the exact list passed in. This mechanism occurs during **compile-time type analysis**, without modifying collection contents or actual generic info at runtime.
 
-## 3. Trường hợp 1 — Wildcard có giới hạn trên (`? extends`)
+## 3. Case 1 — Upper-Bounded Wildcard (`? extends`)
 
-Giả sử:
+Suppose:
 
 ~~~java
 List<? extends Number> numbers = List.of(2, 4);
 var projected = identity(numbers);
 ~~~
 
-Trong quá trình suy luận kiểu cho lời gọi `identity(numbers)`, trình biên dịch có thể cần một biến capture tạm có upper bound `Number`. Khi kiểu kết quả được gắn cho `projected` qua `var`, upward projection loại bỏ capture đó mà **giữ ràng buộc `? extends Number`**.
+During type inference for the call `identity(numbers)`, the compiler may need a temporary capture variable with upper bound `Number`. When the resulting type is attached to `projected` via `var`, upward projection eliminates that capture while **preserving the `? extends Number` bound**.
 
-Do đó, mã dưới đây hợp lệ:
+Therefore, the code below is valid:
 
 ~~~java
 List<? extends Number> view = projected;
 Number firstNumber = projected.get(0);
 ~~~
 
-`projected.get(0)` có thể đọc an toàn dưới kiểu `Number`, vì mọi phần tử trong danh sách đều là một kiểu con nào đó của `Number`.
+`projected.get(0)` can be read safely as type `Number`, because every element in the list is some subtype of `Number`.
 
-Tuy nhiên:
+However:
 
 ~~~java
-// projected.add(9);                  // LỖI biên dịch
-// List<Number> exact = projected;     // LỖI biên dịch
+// projected.add(9);                  // compile ERROR
+// List<Number> exact = projected;     // compile ERROR
 ~~~
 
-Hai dòng trên là **đoạn minh họa lỗi**, không được bật trong chương trình chạy:
+The two lines above are **error illustrations**, not enabled in the runnable program:
 
-- `add(9)` không được phép vì không biết kiểu phần tử chính xác là `Integer`, `Double` hay kiểu con khác của `Number`. Thêm một `Integer` vào danh sách có phần tử chỉ nhận `Double` sẽ không an toàn.
-- `List<? extends Number>` không phải `List<Number>`. Generics trong Java bất biến về đối số kiểu; không có phép chuyển đổi ngầm như trên.
+- `add(9)` is disallowed because the exact element type—whether `Integer`, `Double`, or another subtype of `Number`—is unknown. Adding an `Integer` to a list whose elements accept only `Double` would be unsafe.
+- `List<? extends Number>` is not `List<Number>`. Generics in Java are invariant in type arguments; there is no implicit conversion like that above.
 
-**Lưu ý về thông báo lỗi:** ngay cả sau khi biến `var` đã có kiểu được chiếu, `javac` vẫn có thể hiện `CAP#1` trong chẩn đoán tại một biểu thức sử dụng wildcard sau đó. Đó có thể là một *capture conversion mới* để kiểm tra biểu thức ấy; không chứng tỏ biến kiểu tổng hợp từ initializer đã bị giữ lại trong khai báo `var`.
+**Note on error messages:** even after a `var` variable already has its projected type, `javac` may still show `CAP#1` in diagnostics at a subsequent expression using the wildcard. That may be a *fresh capture conversion* to check that expression; it does not prove the synthetic type variable from the initializer was retained in the `var` declaration.
 
-## 4. Trường hợp 2 — Kiểu kết quả là chính biến capture
+## 4. Case 2 — The Result Type Is the Capture Variable Itself
 
-Một phương thức generic trả về một phần tử:
+A generic method returning a single element:
 
 ~~~java
 static <T> T first(List<T> items) {
@@ -122,24 +122,24 @@ static <T> T first(List<T> items) {
 }
 ~~~
 
-Với:
+With:
 
 ~~~java
 List<? extends Number> numbers = List.of(2, 4);
 var head = first(numbers);
-Number value = head;  // hợp lệ
-// Integer exact = head; // LỖI: head có kiểu Number
+Number value = head;  // valid
+// Integer exact = head; // ERROR: head has type Number
 ~~~
 
-Ở lời gọi `first(numbers)`, kiểu trung gian có thể là capture của `? extends Number`. Vì bản thân kết quả là biến kiểu bị giới hạn, **upward projection chọn upper bound `Number`** cho khai báo `head`.
+In the call `first(numbers)`, the intermediate type may be the capture of `? extends Number`. Because the result itself is a bounded type variable, **upward projection chooses the upper bound `Number`** for the `head` declaration.
 
-Điều này không có nghĩa giá trị bên trong bị biến thành một đối tượng `Number` mới. Giá trị vẫn là đối tượng thực tế của danh sách (ở đây là `Integer`); chỉ **kiểu tĩnh** của `head` không hứa rằng nó luôn là `Integer`.
+This does not mean the underlying value is turned into a new `Number` object. The value remains the actual object from the list (here an `Integer`); only the **static type** of `head` does not promise that it is always an `Integer`.
 
-Đừng dùng ép kiểu xuống `Integer` chỉ để né lỗi nếu API thực sự chấp nhận nhiều lớp con của `Number`. Khi cần `Integer` chính xác, hãy đặt hợp đồng kiểu rõ ngay từ đầu, ví dụ `List<Integer>` hoặc phương thức nhận đúng `List<Integer>`.
+Do not downcast to `Integer` merely to dodge the error if the API genuinely accepts multiple subclasses of `Number`. When an exact `Integer` is needed, establish a clear type contract from the start, such as `List<Integer>` or a method accepting `List<Integer>` directly.
 
-## 5. Trường hợp 3 — Wildcard giới hạn dưới (`? super`)
+## 5. Case 3 — Lower-Bounded Wildcard (`? super`)
 
-Với:
+With:
 
 ~~~java
 List<? super Integer> target = new ArrayList<Number>();
@@ -149,19 +149,19 @@ view.add(7);
 Object stored = lower.get(0);
 ~~~
 
-Khi capture wildcard `? super Integer`, biến nội bộ có **lower bound** `Integer` và upper bound tương ứng. Phép chiếu có thể bảo toàn hướng ràng buộc bằng kiểu có wildcard **`? super Integer`**, thay vì biến mọi thông tin thành `Object`.
+When capturing wildcard `? super Integer`, the internal variable has a **lower bound** `Integer` and a corresponding upper bound. Projection can preserve the direction of the constraint using a type with wildcard **`? super Integer`**, rather than turning all information into `Object`.
 
-Ở đây:
+Here:
 
-- Ghi `Integer` bằng `add(7)` là an toàn: danh sách chấp nhận `Integer` hoặc một kiểu cha của nó.
-- Đọc một phần tử chỉ có thể nhận chắc chắn dưới kiểu `Object`. Chẳng hạn, `Number n = lower.get(0);` không được bảo đảm hợp lệ với mọi danh sách `List<? super Integer>`.
-- Không thể gán một `List<? super Integer>` cho `List<Integer>` hoặc `List<Number>` nếu không có bằng chứng kiểu cụ thể.
+- Writing an `Integer` via `add(7)` is safe: the list accepts `Integer` or a supertype of it.
+- Reading an element can only be guaranteed safely as type `Object`. For instance, `Number n = lower.get(0);` is not guaranteed valid for every `List<? super Integer>`.
+- A `List<? super Integer>` cannot be assigned to `List<Integer>` or `List<Number>` without concrete type proof.
 
-Đó là sự khác nhau giữa **producer (`extends`)** và **consumer (`super`)** khi thao tác với wildcard. Phép chiếu phải giữ giới hạn theo hướng phù hợp để bảo vệ an toàn kiểu.
+That is the difference between a **producer (`extends`)** and a **consumer (`super`)** when working with wildcards. Projection must preserve bounds in the appropriate direction to protect type safety.
 
-## 6. Trường hợp 4 — Kiểu generic lồng nhau và trường hợp không cần chiếu
+## 6. Case 4 — Nested Generic Types and Cases Requiring No Projection
 
-Một phương thức bao gói danh sách thành danh sách hai tầng:
+A method wrapping a list into a two-level list:
 
 ~~~java
 static <T> List<List<T>> wrap(List<T> items) {
@@ -169,7 +169,7 @@ static <T> List<List<T>> wrap(List<T> items) {
 }
 ~~~
 
-Có thể dùng kết quả với wildcard lồng:
+The result can be used with nested wildcards:
 
 ~~~java
 List<? extends Number> numbers = List.of(2, 4);
@@ -178,33 +178,33 @@ List<? extends List<? extends Number>> safeView = nested;
 Number second = safeView.get(0).get(1);
 ~~~
 
-Chữ ký `wrap` kết hợp với wildcard ở `numbers` có thể tạo kiểu trung gian chứa capture ở tầng trong. Phép chiếu đưa biến `nested` tới kiểu có thể dùng an toàn mà **không cho capture nội bộ thoát ra thành tên kiểu ở câu lệnh kế tiếp**. Việc gán cho `safeView` và đọc ra `Number` đều hợp lệ.
+The signature of `wrap` combined with the wildcard on `numbers` can create an intermediate type containing a capture at the inner level. Projection brings the `nested` variable to a safely usable type without **letting the internal capture escape as a type name in the next statement**. Assigning to `safeView` and reading out `Number` are both valid.
 
-Ngược lại, không phải mọi `var` đều cần thay đổi kiểu:
+Conversely, not every `var` needs to alter the type:
 
 ~~~java
-var texts = List.of("A", "B"); // kiểu List<String>
-String value = texts.get(0);  // hợp lệ
+var texts = List.of("A", "B"); // type List<String>
+String value = texts.get(0);  // valid
 ~~~
 
-Không có biến kiểu tổng hợp bị hạn chế nào cần chiếu ở kết quả `List<String>` này, nên kiểu được giữ nguyên. Dùng `var` không tự làm rộng `List<String>` thành `List<?>` hoặc `List<Object>`.
+There are no restricted synthetic type variables needing projection in this `List<String>` result, so the type is preserved as-is. Using `var` does not automatically widen `List<String>` into `List<?>` or `List<Object>`.
 
-### Kiểu không có tên trong mã nguồn không đồng nghĩa với biến kiểu tổng hợp
+### Having no name in source code is not synonymous with synthetic type variables
 
-Java cho phép `var` giữ kiểu **anonymous class** của một initializer, ví dụ:
+Java allows `var` to preserve the **anonymous class** type of an initializer, for example:
 
 ~~~java
 var local = new Object() {
     String label() { return "anonymous"; }
 };
-System.out.println(local.label()); // hợp lệ, có thể gọi method của anonymous class
+System.out.println(local.label()); // valid, anonymous class methods can be called
 ~~~
 
-Kiểu anonymous class không có tên tường minh để viết trong khai báo Java, nhưng nó **không tự động bị chiếu thành `Object`** vì quy tắc chỉ loại bỏ **các biến kiểu tổng hợp thuộc tập bị hạn chế**. Bản thân việc “không viết được tên kiểu” không phải tiêu chí để bỏ toàn bộ thông tin kiểu.
+An anonymous class type has no explicit name to write in a Java declaration, yet it **is not automatically projected to `Object`** because the rule only eliminates **synthetic type variables in the restricted set**. Merely "not having a writable type name" is not the criterion for discarding all type information.
 
-## 7. Ví dụ độc lập chạy được với Java 10 trở lên
+## 7. Standalone Example Runnable on Java 10 and Above
 
-Lưu chương trình sau với tên chính xác **`UpwardProjectionDemo.java`**:
+Save the following program with the exact name **`UpwardProjectionDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -259,14 +259,14 @@ public class UpwardProjectionDemo {
 }
 ~~~
 
-Biên dịch với cú pháp Java 10 bằng JDK hiện đại có hỗ trợ `--release 10`, sau đó chạy:
+Compile with Java 10 syntax using a modern JDK that supports `--release 10`, then run:
 
 ~~~bash
 javac --release 10 UpwardProjectionDemo.java
 java UpwardProjectionDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 upper=2
@@ -278,76 +278,76 @@ plain=A
 anon=anonymous
 ~~~
 
-Giải thích kết quả:
+Output explanation:
 
-1. `upper` và `upperView` giữ an toàn giới hạn trên: đọc được phần tử như `Number`.
-2. `head` được dùng như `Number` khi kết quả của phương thức generic trả về một giá trị capture.
-3. `nestedView` chứng minh wildcard lồng nhau vẫn cho phép đọc dữ liệu theo giới hạn `Number`.
-4. `lower` nhận một danh sách có kiểu phần tử thuộc vùng `? super Integer`; thêm `Integer` được, đọc lại phải dùng kiểu bảo đảm `Object`.
-5. `plain` là ví dụ suy luận thông thường không cần loại bỏ biến kiểu tổng hợp; `anonymous` minh họa kiểu anonymous class vẫn giữ được thành viên `label()`.
+1. `upper` and `upperView` safely preserve the upper bound: elements can be read as `Number`.
+2. `head` is used as `Number` when the generic method's result returns a captured value.
+3. `nestedView` demonstrates that nested wildcards still allow reading data according to the `Number` bound.
+4. `lower` receives a list whose element type lies in the `? super Integer` range; `Integer` can be added, while reading back must use the guaranteed `Object` type.
+5. `plain` is an example of regular inference needing no synthetic type variable elimination; `anonymous` illustrates that an anonymous class type still keeps its `label()` member.
 
-Đây là chương trình thực thi đầy đủ, không phụ thuộc mã hay tệp khác. `List.of` có mặt từ Java 9, `var` từ Java 10, nên các thành phần đều tương thích với nguồn Java 10.
+This is a complete executable program with no dependencies on other code or files. `List.of` has been present since Java 9 and `var` since Java 10, so all components are compatible with Java 10 source.
 
-## 8. Các tình huống lỗi biên dịch để đối chiếu
+## 8. Compile-Error Scenarios for Comparison
 
-Các dòng gây lỗi dưới đây **chỉ là ví dụ kiểm tra kiểu**, không phải mã chạy độc lập:
+The erroneous lines below **are only type-checking examples**, not standalone runnable code:
 
 ~~~java
 List<? extends Number> input = List.of(2, 4);
 var upper = identity(input);
 
-// upper.add(9);               // KHÔNG HỢP LỆ: kiểu phần tử cụ thể chưa biết
-// List<Number> exact = upper;  // KHÔNG HỢP LỆ: wildcard khác Number tường minh
+// upper.add(9);               // INVALID: exact element type is unknown
+// List<Number> exact = upper;  // INVALID: wildcard differs from explicit Number
 
 var head = first(input);
-// Integer exactHead = head;   // KHÔNG HỢP LỆ: kiểu tĩnh của head là Number
+// Integer exactHead = head;   // INVALID: static type of head is Number
 ~~~
 
-Lỗi ở `add(9)` và `List<Number> exact = upper` là hệ quả trực tiếp của ràng buộc wildcard; lỗi ở `Integer exactHead = head` phát sinh vì `Number` không tự chuyển về `Integer`. Khi cần kiểu chính xác, sửa **hợp đồng generic** hoặc cách khai báo ban đầu. Không dùng raw type hay unchecked cast để che mất kiểm tra của trình biên dịch.
+The errors on `add(9)` and `List<Number> exact = upper` are direct consequences of wildcard bounds; the error on `Integer exactHead = head` arises because `Number` does not implicitly convert down to `Integer`. When an exact type is needed, fix the **generic contract** or the initial declaration. Do not use raw types or unchecked casts to suppress compiler checks.
 
-**Phân biệt lỗi bản chất với thông báo `CAP#1`:** thông báo của `javac` có thể liệt kê một capture mới tại vị trí kiểm tra `add` hoặc phép gán. Điều cần hiểu là kiểu công khai có thể sử dụng của biến vẫn không được phép bỏ qua wildcard và giới hạn của nó; không nên dựa vào tên `CAP#n` làm API.
+**Distinguish the root error from `CAP#1` messages:** `javac` diagnostics may list a fresh capture at the site checking `add` or assignment. What must be understood is that the usable public type of the variable still may not bypass the wildcard and its bounds; one should not rely on `CAP#n` names as an API.
 
-## 9. Phân biệt với các khái niệm dễ nhầm
+## 9. Distinguishing from Easily Confused Concepts
 
-| Khái niệm | Vai trò | Có phải upward projection trong `var`? |
+| Concept | Role | Is it upward projection in `var`? |
 | --- | --- | --- |
-| *Capture conversion* | Tạo biến kiểu nội bộ để xử lý wildcard khi kiểm tra generic | Là một **nguồn** sinh biến kiểu cần chiếu, không đồng nghĩa với phép chiếu |
-| *Inference variable resolution* | Giải ràng buộc của quá trình suy luận generic; đôi khi tạo biến kiểu mới | Có thể tạo biến kiểu tổng hợp cần loại bỏ |
-| *Upward projection* | Tạo kiểu cha phù hợp không còn chứa biến kiểu tổng hợp bị hạn chế | **Đúng**, là quy tắc xác định kiểu biến cục bộ `var` |
-| *Downward projection* | Phép phụ trợ tìm kiểu con phù hợp trong những trường hợp có thể; dùng khi xác định một số wildcard lower bound | Không phải kết quả chung của `var`; được dùng bên trong thuật toán phép chiếu |
-| *Type erasure* | Cơ chế biên dịch generic để biểu diễn phần lớn thông tin kiểu tại runtime | **Khác**: upward projection là bước kiểm tra kiểu tĩnh, không phải việc bỏ generic khi tạo bytecode |
-| *Widening conversion* như `int -> long` | Chuyển đổi kiểu giá trị theo ngữ cảnh biểu thức | **Khác** với phép chiếu kiểu liên quan capture wildcard |
-| `var` với anonymous class | Có thể giữ kiểu không có tên khai báo tường minh | Không mặc định làm mất các phương thức của anonymous class |
-| `var x = new ArrayList<>()` | Suy luận kiểu đối số generic theo ràng buộc tại initializer | Có thể dẫn đến `ArrayList<Object>` nếu thiếu thông tin kiểu; **không có nghĩa** luôn cần chiếu biến capture |
+| *Capture conversion* | Creates an internal type variable to handle wildcards during generic checking | It is a **source** producing type variables that need projection, not synonymous with projection |
+| *Inference variable resolution* | Solves constraints of generic inference; sometimes creates new type variables | Can produce synthetic type variables that need elimination |
+| *Upward projection* | Produces a suitable supertype no longer containing restricted synthetic type variables | **Yes**, this is the rule determining the type of a `var` local variable |
+| *Downward projection* | Auxiliary operation finding a suitable subtype where possible; used when determining some wildcard lower bounds | Not the overall result of `var`; used internally inside the projection algorithm |
+| *Type erasure* | Generic compilation mechanism representing most type information at runtime | **Different**: upward projection is a static type-checking step, not dropping generics when emitting bytecode |
+| *Widening conversion* like `int -> long` | Value type conversion based on expression context | **Different** from type projection involving wildcard capture |
+| `var` with anonymous class | Can preserve a type with no explicit declarable name | Does not by default drop anonymous class methods |
+| `var x = new ArrayList<>()` | Infers generic type arguments from constraints at the initializer | Can lead to `ArrayList<Object>` if type info is missing; **does not mean** capture variable projection is always needed |
 
-Nếu `var list = new ArrayList<>();` suy luận ra `ArrayList<Object>`, đó là bài toán **thiếu thông tin suy luận type argument** của diamond. Nó khác với tình huống `identity(List<? extends Number>)`, nơi compiler tạo capture và phải chiếu để không cho biến kiểu tổng hợp thoát ra phạm vi câu lệnh.
+If `var list = new ArrayList<>();` infers `ArrayList<Object>`, that is the issue of **missing type argument inference info** for the diamond operator. It differs from the `identity(List<? extends Number>)` situation, where the compiler creates a capture and must project so that the synthetic type variable does not escape the statement scope.
 
-## 10. Cách áp dụng trong dự án thực tế
+## 10. Applying This in Real Projects
 
-- Khi một biểu thức trả về generic có wildcard, đừng giả định `var` sẽ giữ lại một kiểu tham số cụ thể như `List<Integer>`. Hãy đọc chữ ký phương thức và xét `extends`/`super`.
-- Nếu chủ yếu **đọc** giá trị từ `List<? extends Number>`, dùng kiểu `Number` hoặc giao diện có ràng buộc tương ứng; tránh ép xuống `Integer` khi không có bảo đảm.
-- Nếu chủ yếu **thêm** giá trị vào `List<? super Integer>`, thêm `Integer` là an toàn; khi đọc, chỉ bảo đảm `Object`.
-- Khi API cần kiểu chính xác, cân nhắc viết kiểu tường minh như `List<Integer> result = ...` hoặc điều chỉnh nguồn dữ liệu và phương thức generic để truyền đúng thông tin kiểu.
-- Nếu thông báo lỗi có `CAP#n`, hiểu đây là dấu hiệu trình biên dịch đang xử lý wildcard bằng capture conversion. Xem lại ràng buộc, đừng cố đặt tên hay tham chiếu trực tiếp `CAP#n`.
-- Để quan sát **kiểu tĩnh**, hãy dùng các phép gán/method call mà trình biên dịch kiểm tra hoặc tính năng hiển thị kiểu của IDE. Gọi `getClass()` không thể cho biết wildcard và đối số generic đầy đủ, do type erasure.
+- When an expression returns a generic containing a wildcard, do not assume `var` will preserve a concrete type parameter like `List<Integer>`. Read the method signature and examine `extends`/`super`.
+- If primarily **reading** values from `List<? extends Number>`, use `Number` or an appropriately bounded interface; avoid casting down to `Integer` without guarantees.
+- If primarily **adding** values into `List<? super Integer>`, adding `Integer` is safe; when reading, only `Object` is guaranteed.
+- When an API needs an exact type, consider writing an explicit type such as `List<Integer> result = ...` or adjusting the data source and generic methods to pass the proper type information.
+- If an error message contains `CAP#n`, recognize it as a sign that the compiler is processing a wildcard via capture conversion. Review the bounds rather than trying to name or reference `CAP#n` directly.
+- To observe the **static type**, use assignments/method calls checked by the compiler or the IDE's type display feature. Calling `getClass()` cannot reveal wildcards and full generic arguments due to type erasure.
 
-Không cần gọi thủ công hàm “upward projection” nào trong Java: đây là một phần của ngôn ngữ. Mục tiêu khi viết mã là cung cấp generic contract rõ ràng, biết các thao tác nào an toàn và hiểu tại sao một phép gán bị từ chối.
+You do not need to manually call any "upward projection" function in Java: it is part of the language. The goal when writing code is to provide clear generic contracts, know which operations are safe, and understand why an assignment is rejected.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. `CAP#1` trong lỗi generic là tên kiểu do người lập trình khai báo hay một ký hiệu nội bộ?
-2. Vì sao `var upper = identity(numbers);` với `numbers` kiểu `List<? extends Number>` cho phép đọc `Number` nhưng không cho `upper.add(9)`?
-3. Với `var head = first(numbers);`, vì sao phép gán cho `Number` hợp lệ nhưng gán trực tiếp cho `Integer` có thể sai?
-4. Với `List<? super Integer> target`, thao tác nào bảo đảm an toàn: `target.add(7)`, `Number n = target.get(0)` hay `Object x = target.get(0)`?
-5. Vì sao `var obj = new Object() { String label(){ return "ok"; } };` vẫn có thể gọi `obj.label()`?
-6. Phép chiếu lên trên có đồng nghĩa với type erasure hoặc chuyển toàn bộ kiểu thành `Object` không?
+1. Is `CAP#1` in generic errors a programmer-declared type name or an internal symbol?
+2. Why does `var upper = identity(numbers);` with `numbers` of type `List<? extends Number>` allow reading `Number` but disallow `upper.add(9)`?
+3. With `var head = first(numbers);`, why is assigning to `Number` valid while assigning directly to `Integer` can be invalid?
+4. For `List<? super Integer> target`, which operations are guaranteed safe: `target.add(7)`, `Number n = target.get(0)`, or `Object x = target.get(0)`?
+5. Why can `var obj = new Object() { String label(){ return "ok"; } };` still call `obj.label()`?
+6. Is upward projection synonymous with type erasure or converting all types to `Object`?
 
-**Đáp án:** (1) ký hiệu trình biên dịch dùng cho biến kiểu capture tổng hợp; (2) giữ giới hạn trên `Number` nhưng không biết lớp con chính xác; (3) kiểu tĩnh sau projection đủ bảo đảm `Number`, không hứa `Integer`; (4) `add(7)` và đọc bằng `Object`; (5) kiểu anonymous class vẫn được giữ vì không có biến kiểu tổng hợp cần loại bỏ theo quy tắc này; (6) không, phép chiếu bảo toàn ràng buộc kiểu cần thiết khi có thể và diễn ra lúc biên dịch.
+**Answer:** (1) a compiler symbol used for synthetic capture type variables; (2) it preserves the `Number` upper bound but does not know the exact subclass; (3) the static type after projection suffices to guarantee `Number`, without promising `Integer`; (4) `add(7)` and reading as `Object`; (5) the anonymous class type is preserved because there are no synthetic type variables needing elimination under this rule; (6) no, projection preserves necessary type constraints whenever possible and takes place at compile time.
 
-## 12. Tham chiếu đặc tả
+## 12. Specification References
 
 - **Java Language Specification `14.4.1 — Local Variable Declarators and Types:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1
 - **Java Language Specification `4.10.5 — Type Projections:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10.5
 - **Java Language Specification `5.1.10 — Capture Conversion:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.10
 
-Các quy tắc trên là quy tắc kiểu của Java hiện hành, không phải một kỹ thuật riêng cho JDK cũ hoặc một API đã bị loại bỏ.
+The rules above are current Java type rules, not a technique specific to older JDKs or a removed API.

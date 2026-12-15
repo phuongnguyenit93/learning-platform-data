@@ -1,55 +1,55 @@
-# Tách route kiểm tra trạng thái khỏi route phục vụ tài nguyên tĩnh trong ví dụ phát triển
+# Separating the Health Check Route from the Static Resource Route in Development Examples
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** JAVA_VERSION_JAVA18 — SimpleFileServer được bổ sung từ Java 18; bài này kết hợp API đó với HttpServer và HttpContext vẫn dùng được trên JDK hiện đại.  
-> **Mục tiêu:** Tạo một endpoint health riêng, giữ file handler ở context tĩnh, hiểu cách HttpServer chọn context và kiểm thử cả hai route trong một server phát triển cục bộ.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** JAVA_VERSION_JAVA18 — SimpleFileServer was added in Java 18; this lesson combines that API with HttpServer and HttpContext, which still work on modern JDKs.  
+> **Goal:** Create a separate health endpoint, keep the file handler on a static context, understand how HttpServer selects contexts, and test both routes in a local development server.
 
-## 1. Vì sao nên tách health route khỏi static route?
+## 1. Why separate the health route from the static route?
 
-Một file server thường phục vụ HTML, CSS, JavaScript, ảnh hoặc tài liệu mẫu. Nếu gắn file handler trực tiếp ở context gốc /, mọi request không khớp context cụ thể hơn đều có thể đi tới handler đó. Một endpoint kiểm tra trạng thái như /health/ nên có handler riêng để trả response ngắn, ổn định và không phụ thuộc vào việc một tệp có tồn tại trong thư mục tĩnh hay không.
+A file server typically serves HTML, CSS, JavaScript, images, or sample documents. If you attach the file handler directly to the root context `/`, every request not matching a more specific context goes to that handler. A status-check endpoint like `/health/` should have its own handler to return a short, stable response that does not depend on whether a file exists in the static directory.
 
-Ví dụ, một server phát triển có thể có hai route:
+For instance, a development server might have two routes:
 
-| Route | Handler | Trách nhiệm |
+| Route | Handler | Responsibility |
 | --- | --- | --- |
-| /health/ | Health handler tự viết | Trả trạng thái của tiến trình HTTP demo. |
-| / | SimpleFileServer.createFileHandler(root) | Phục vụ tệp và directory listing dưới thư mục root. |
+| /health/ | Custom health handler | Returns status of the demo HTTP process. |
+| / | `SimpleFileServer.createFileHandler(root)` | Serves files and directory listings under the root directory. |
 
-Khi client gửi GET /health/, server chọn context /health/ vì nó cụ thể hơn /. Khi client gửi GET /hello.txt, context / chuyển request cho file handler và handler tìm hello.txt dưới thư mục gốc.
+When a client sends `GET /health/`, the server selects the `/health/` context because it is more specific than `/`. When a client sends `GET /hello.txt`, the `/` context dispatches the request to the file handler, which looks for `hello.txt` under the root directory.
 
-Tách hai trách nhiệm này giúp:
+Separating these two responsibilities ensures:
 
-- Health probe không cần tạo một tệp health trong thư mục public.
-- Nội dung health response không phụ thuộc vào file server.
-- Có thể đặt chính sách method, headers và cache riêng cho health endpoint.
-- Log/filter của từng context có thể được cấu hình độc lập.
-- Các request sai đường dẫn vẫn được xử lý bởi static handler hoặc trả 404, thay vì vô tình nhận response health.
+- Health probes do not require creating a `health` file in the `public` directory.
+- Health response content does not depend on the file server.
+- You can set distinct method, header, and cache policies for the health endpoint.
+- Logs/filters for each context can be configured independently.
+- Mistyped paths are still handled by the static handler or return `404`, rather than accidentally receiving a health response.
 
-## 2. Hai tầng định tuyến: HttpContext trước, handler sau
+## 2. Two routing layers: HttpContext first, handler second
 
-HttpServer chọn HttpContext theo request URI path. Context có tiền tố khớp dài nhất được chọn. Sau khi context được xác định, filter chain và handler của context đó mới được chạy.
+HttpServer selects an HttpContext by request URI path. The context with the longest matching prefix wins. Only after the context is determined do that context's filter chain and handler run.
 
-Với hai context:
+With two contexts:
 
 ~~~text
 /health/  -> healthHandler
 /         -> fileHandler
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 HTTP request
      |
      v
-HttpServer chọn HttpContext theo URI path
+HttpServer selects HttpContext by URI path
      |
-     +---- /health/... ----> context /health/
+     +---- /health/... ----> /health/ context
      |                           |
      |                           v
      |                      healthHandler
      |
-     +---- các path khác ---> context /
+     +---- other paths ----> / context
                                  |
                                  v
                               fileHandler
@@ -58,19 +58,19 @@ HttpServer chọn HttpContext theo URI path
 HTTP response
 ~~~
 
-Trên JDK built-in hiện đại, path-prefix matching giữ ranh giới segment. Context /health/ khớp /health/ và các path con như /health/details, nhưng không khớp /healthcheck. Dấu / cuối làm ranh giới route rõ ràng và cũng tránh phụ thuộc vào khác biệt string-prefix của một số HttpServerProvider bên thứ ba.
+On modern built-in JDKs, path-prefix matching preserves segment boundaries. The `/health/` context matches `/health/` and subpaths like `/health/details`, but does not match `/healthcheck`. The trailing `/` makes the route boundary explicit and also avoids depending on string-prefix differences in some third-party HttpServerProvider implementations.
 
-Trong ví dụ này, /health/ là URL health chính thức. Request /health thiếu dấu / cuối sẽ đi vào context /; nếu thư mục tĩnh không có tài nguyên tương ứng, file handler trả 404. Nếu ứng dụng muốn hỗ trợ cả /health và /health/, hãy đăng ký và kiểm tra rõ cả hai đường dẫn hoặc chuẩn hóa URL bằng một handler riêng.
+In this example, `/health/` is the canonical health URL. A request to `/health` lacking the trailing `/` enters the `/` context; if the static directory has no corresponding resource, the file handler returns `404`. If an application wants to support both `/health` and `/health/`, register and test both paths explicitly or normalize URLs with a dedicated handler.
 
-## 3. Health handler nên trả gì?
+## 3. What should a health handler return?
 
-Một health handler cho ví dụ phát triển chỉ cần trả một response ngắn, không đọc file và không liệt kê thư mục. Ví dụ dưới đây:
+A health handler for development examples only needs to return a short response without reading files or listing directories. The example below:
 
-- GET /health/ trả 200 OK cùng body OK.
-- HEAD /health/ trả 200 OK nhưng không có body.
-- Method khác trả 405 Method Not Allowed cùng header Allow: GET, HEAD.
-- Header Cache-Control: no-store yêu cầu client/cache không lưu response health.
-- Header Content-Type mô tả body là văn bản UTF-8.
+- `GET /health/` returns `200 OK` with body `OK`.
+- `HEAD /health/` returns `200 OK` with no body.
+- Other methods return `405 Method Not Allowed` with header `Allow: GET, HEAD`.
+- Header `Cache-Control: no-store` asks clients/caches not to cache the health response.
+- Header `Content-Type` describes the body as UTF-8 plain text.
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -93,7 +93,7 @@ static HttpHandler healthHandler() {
         }
 
         if (method.equals("HEAD")) {
-            // HEAD có cùng status nhưng không gửi response body.
+            // HEAD has the same status but sends no response body.
             exchange.sendResponseHeaders(200, -1);
             exchange.close();
             return;
@@ -114,13 +114,13 @@ static void sendText(
 }
 ~~~
 
-HttpExchange là đối tượng của một request/response cụ thể. Handler đọc method qua getRequestMethod(), thiết lập response headers, gửi status/độ dài body bằng sendResponseHeaders(...), rồi ghi response body. Với HEAD, ví dụ truyền -1 để không gửi body.
+HttpExchange represents a specific request/response round trip. The handler reads the method via `getRequestMethod()`, sets response headers, sends status/body length with `sendResponseHeaders(...)`, and then writes the response body. For `HEAD`, the example passes `-1` so no body is sent.
 
-Không nên trả quá nhiều thông tin nội bộ trong health response. Một response OK ngắn thường đủ cho ví dụ phát triển; không in stack trace, đường dẫn ổ đĩa, biến môi trường hoặc thông tin xác thực ra endpoint công khai.
+Do not return excessive internal information in a health response. A brief `OK` response is usually sufficient for development examples; do not print stack traces, disk paths, environment variables, or credentials on public endpoints.
 
-## 4. Gắn health context và file context vào cùng HttpServer
+## 4. Attaching the health context and file context to the same HttpServer
 
-Đoạn cấu hình cốt lõi:
+Core configuration snippet:
 
 ~~~java
 Path root = Path.of("public").toAbsolutePath().normalize();
@@ -134,17 +134,17 @@ server.createContext(
 server.start();
 ~~~
 
-Trong đó:
+Where:
 
-- root là thư mục hệ thống tệp được file handler phục vụ.
-- healthHandler() trả một HttpHandler do ứng dụng viết.
-- Context /health/ được chọn cho health route.
-- Context / làm route tĩnh mặc định.
-- start() mới bắt đầu nhận và xử lý request.
+- `root` is the filesystem directory served by the file handler.
+- `healthHandler()` returns an HttpHandler written by the application.
+- Context `/health/` is selected for the health route.
+- Context `/` acts as the default static route.
+- `start()` starts accepting and processing requests.
 
-Factory createFileHandler(root) chỉ tạo handler. Ứng dụng vẫn phải tự tạo HttpServer, đăng ký context, chọn địa chỉ/cổng và quản lý vòng đời server.
+The `createFileHandler(root)` factory creates only the handler. The application still has to create the HttpServer, register contexts, choose the address/port, and manage the server lifecycle.
 
-Trong ứng dụng dùng named module, khai báo:
+In an application using a named module, declare:
 
 ~~~java
 module demo.simplefileserver {
@@ -152,11 +152,11 @@ module demo.simplefileserver {
 }
 ~~~
 
-## 5. Ví dụ hoàn chỉnh: kiểm thử health route và static route
+## 5. Complete example: testing the health route and static route
 
-Ví dụ này tự tạo thư mục tạm và file hello.txt, bind server vào loopback với cổng 0, gửi request bằng HttpClient, kiểm tra status/body rồi dừng server và xóa dữ liệu tạm. Không cần tạo file thủ công hoặc giữ terminal chờ Enter.
+This example automatically creates a temporary directory and `hello.txt`, binds the server to loopback with port `0`, sends requests using `HttpClient`, verifies status/body, and then stops the server and deletes temporary data. No manual file creation or waiting on terminal Enter is required.
 
-Lưu thành SeparatedHealthAndStaticRoutes.java:
+Save as `SeparatedHealthAndStaticRoutes.java`:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -274,20 +274,20 @@ public class SeparatedHealthAndStaticRoutes {
 
             if (health.statusCode() != 200
                     || !health.body().equals("OK\n")) {
-                throw new AssertionError("Health response không hợp lệ");
+                throw new AssertionError("Invalid health response");
             }
             if (staticFile.statusCode() != 200
                     || !staticFile.body().equals("Hello from static files\n")) {
-                throw new AssertionError("Static response không hợp lệ");
+                throw new AssertionError("Invalid static response");
             }
             if (nearMatch.statusCode() != 404) {
                 throw new AssertionError(
-                        "/healthcheck phải được chuyển sang static handler");
+                        "/healthcheck must be routed to the static handler");
             }
             if (unsupported.statusCode() != 405
                     || !unsupported.headers().firstValue("Allow")
                             .orElse("").equals("GET, HEAD")) {
-                throw new AssertionError("Health method policy không hợp lệ");
+                throw new AssertionError("Invalid health method policy");
             }
 
             System.out.println("Health: " + health.statusCode()
@@ -312,14 +312,14 @@ public class SeparatedHealthAndStaticRoutes {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 18 trở lên:
+Compile and run on JDK 18 or later:
 
 ~~~bash
 javac SeparatedHealthAndStaticRoutes.java
 java SeparatedHealthAndStaticRoutes
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Health: 200 OK
@@ -328,43 +328,43 @@ Near match /healthcheck: 404
 POST health: 405, Allow=GET, HEAD
 ~~~
 
-Cổng được hệ điều hành cấp nên thay đổi giữa các lần chạy. URL được dựng từ địa chỉ thực tế; nếu loopback là IPv6, host được đặt trong dấu ngoặc vuông.
+The port is assigned by the OS and varies across runs. URLs are built from the actual bound address; if loopback is IPv6, the host is placed inside square brackets.
 
-## 6. Vì sao /healthcheck không phải health route?
+## 6. Why is /healthcheck not a health route?
 
-Context health được đăng ký là /health/, có dấu / cuối. Với path-prefix matching của JDK built-in, route này khớp các path bắt đầu bằng segment /health/, chẳng hạn:
+The health context is registered as `/health/`, with a trailing `/`. Under the built-in JDK's path-prefix matching, this route matches paths starting with the `/health/` segment, such as:
 
-| Request path | Context được chọn | Kết quả trong ví dụ |
+| Request path | Selected context | Result in example |
 | --- | --- | --- |
-| /health/ | /health/ | Health handler trả 200. |
-| /health/details | /health/ | Health handler trả 200 nếu handler không kiểm tra path con. |
-| /healthcheck | / | File handler tìm root/healthcheck, không có file nên 404. |
-| /hello.txt | / | File handler trả nội dung tệp. |
-| /health | / | File handler tìm root/health, không có file nên 404. |
+| /health/ | /health/ | Health handler returns 200. |
+| /health/details | /health/ | Health handler returns 200 if the handler does not inspect subpaths. |
+| /healthcheck | / | File handler looks for `root/healthcheck`; missing file gives 404. |
+| /hello.txt | / | File handler returns the file contents. |
+| /health | / | File handler looks for `root/health`; missing file gives 404. |
 
-Nếu chỉ muốn endpoint chính xác /health/, có thể bổ sung kiểm tra exchange.getRequestURI().getPath() trong health handler và trả 404 cho path con. Trong ví dụ hiện tại, mọi path con dưới /health/ đều được coi là health route; đó là lựa chọn đơn giản cho một endpoint phát triển.
+If you want only the exact `/health/` endpoint, add a check on `exchange.getRequestURI().getPath()` inside the health handler and return `404` for subpaths. In the current example, all subpaths under `/health/` are treated as the health route; that is a simple choice for a development endpoint.
 
-Tránh đăng ký context /health khi muốn ranh giới route nghiêm ngặt mà không kiểm tra provider: JDK built-in hiện đại dùng path-prefix matching theo segment, nhưng API Note cho phép HttpServerProvider khác có cách so khớp khác khi context path không kết thúc bằng /. Dùng /health/ là cách thể hiện ý định rõ ràng và portable hơn.
+Avoid registering `/health` when you want strict route boundaries without checking your provider: modern built-in JDKs use segment-based path-prefix matching, but the API Note allows another HttpServerProvider to match differently when a context path does not end with `/`. Using `/health/` makes intent clearer and more portable.
 
-## 7. Health check khác với kiểm tra tài nguyên tĩnh
+## 7. Health checks differ from static resource checks
 
-Health handler và file handler trả lời hai câu hỏi khác nhau:
+The health handler and the file handler answer two different questions:
 
-- Health handler trả lời: tiến trình HTTP demo có thể nhận request và tạo response hay không?
-- File handler trả lời: tài nguyên được yêu cầu có tồn tại và đọc được dưới root directory hay không?
+- The health handler answers: can the demo HTTP process accept requests and produce a response?
+- The file handler answers: does the requested resource exist and is it readable under the root directory?
 
-Do đó:
+Therefore:
 
-- /health/ trả 200 không chứng minh mọi file đều tồn tại hoặc đọc được.
-- /hello.txt trả 404 không nhất thiết có nghĩa HTTP server đã chết; có thể chỉ là file bị thiếu.
-- Health route không nên dùng để liệt kê nội dung thư mục hoặc tiết lộ cấu trúc filesystem.
-- File route không nên được dùng làm tín hiệu health vì một file cụ thể có thể bị xóa hoặc đổi tên.
+- `/health/` returning `200` does not prove every file exists or is readable.
+- `/hello.txt` returning `404` does not necessarily mean the HTTP server is dead; the file may simply be missing.
+- The health route should not list directory contents or expose filesystem structure.
+- A file route should not be used as a health signal because a specific file might be deleted or renamed.
 
-Trong ví dụ phát triển, health response chỉ chứng minh handler có thể trả response. Một hệ thống thực tế có thể phân biệt **liveness** (tiến trình còn sống) và **readiness** (đã sẵn sàng nhận traffic). Kiểm tra readiness có thể cần xác minh các phụ thuộc mà ứng dụng thật sự cần; tránh biến endpoint liveness thành một chuỗi kiểm tra dependency dài khiến một sự cố bên ngoài làm tiến trình bị khởi động lại không cần thiết.
+In development examples, a health response only proves the handler can return a response. A real system may distinguish **liveness** (the process is alive) from **readiness** (ready to receive traffic). Readiness checks may verify dependencies the application genuinely needs; avoid turning a liveness endpoint into a long chain of dependency checks where one external outage triggers unnecessary process restarts.
 
-## 8. Filter, logging và chính sách riêng theo context
+## 8. Filters, logging, and per-context policies
 
-Vì health và static là hai HttpContext khác nhau, có thể gắn filter riêng:
+Because health and static are two distinct HttpContexts, separate filters can be attached:
 
 ~~~java
 HttpContext health = server.createContext(
@@ -372,62 +372,62 @@ HttpContext health = server.createContext(
 HttpContext files = server.createContext(
         "/", SimpleFileServer.createFileHandler(root));
 
-health.getFilters().add(/* filter dành cho health */);
-files.getFilters().add(/* filter dành cho static files */);
+health.getFilters().add(/* filter for health */);
+files.getFilters().add(/* filter for static files */);
 ~~~
 
-Ví dụ:
+For example:
 
-- Health route có thể chỉ ghi method, status và thời gian xử lý.
-- Static route có thể dùng SimpleFileServer.createOutputFilter(...) để ghi request log.
-- Không cần ghi headers nhạy cảm của health probe nếu không có nhu cầu chẩn đoán.
-- Filter thêm vào một context không tự động áp dụng cho context còn lại.
+- The health route might log only method, status, and processing time.
+- The static route can use `SimpleFileServer.createOutputFilter(...)` to write request logs.
+- Avoid logging sensitive headers from health probes unless diagnostics require it.
+- Filters added to one context do not automatically apply to the other context.
 
-Nếu bật OutputLevel.VERBOSE trên static context, hãy nhớ request/response headers và đường dẫn tuyệt đối có thể xuất hiện trong log. Chỉ dùng dữ liệu thử nghiệm và không lưu log trong thư mục root đang được phục vụ.
+If you enable `OutputLevel.VERBOSE` on the static context, remember that request/response headers and absolute paths can appear in logs. Use test data only and do not store logs inside the served root directory.
 
-## 9. Những lỗi thường gặp
+## 9. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| /health/ trả nội dung directory listing | Health context chưa được đăng ký hoặc path không khớp. | Kiểm tra server.createContext("/health/", healthHandler()) và URL có dấu / cuối. |
-| /healthcheck bị xử lý như health | Dùng context path thiếu ranh giới segment hoặc provider có quy tắc string-prefix. | Dùng /health/ và kiểm thử trên JDK/provider đích. |
-| /hello.txt trả 404 | File không nằm trong root hoặc root không phải thư mục mong muốn. | Kiểm tra root.resolve("hello.txt") và working directory. |
-| Health route trả 405 | Handler chỉ cho phép method được định nghĩa, ví dụ GET/HEAD. | Gửi method được cho phép hoặc cập nhật policy có chủ đích. |
-| Health trả 200 nhưng static file lỗi | Hai handler kiểm tra hai điều kiện khác nhau. | Kiểm tra riêng quyền đọc, root directory và file cần phục vụ. |
-| Static route vô tình phục vụ tệp riêng | Chọn root quá rộng. | Dùng một thư mục public riêng chỉ chứa nội dung được phép chia sẻ. |
-| Không thấy log health route | Filter chỉ gắn vào static context. | Gắn filter riêng vào health context nếu thực sự cần log. |
-| URL test không kết nối được | Chưa gọi server.start(), dùng sai cổng hoặc sai họ IP. | Đọc server.getAddress() sau bind, dựng URL đúng IPv4/IPv6 và gọi start. |
+| `/health/` returns a directory listing | Health context not registered or path does not match. | Check `server.createContext("/health/", healthHandler())` and trailing `/` in URL. |
+| `/healthcheck` handled as health | Context path lacks a segment boundary or provider uses string-prefix rules. | Use `/health/` and test on target JDK/provider. |
+| `/hello.txt` returns 404 | File not in root, or root is not the expected directory. | Check `root.resolve("hello.txt")` and working directory. |
+| Health route returns 405 | Handler permits only defined methods, e.g. GET/HEAD. | Send an allowed method or intentionally update the policy. |
+| Health returns 200 but static file fails | The two handlers check different conditions. | Separately check read permissions, root directory, and target file. |
+| Static route accidentally serves private files | Too broad a root directory was chosen. | Use a dedicated `public` directory containing only content meant to be shared. |
+| No logs seen for health route | Filter attached only to the static context. | Attach a separate filter to the health context if logging is actually needed. |
+| Test URL cannot connect | `server.start()` not called, wrong port, or wrong IP family. | Read `server.getAddress()` after bind, build URL properly for IPv4/IPv6, and call start. |
 
-## 10. Nguyên tắc sử dụng trong môi trường phát triển
+## 10. Principles for development environments
 
-1. **Đăng ký health context cụ thể trước khi start:** cấu hình đầy đủ cả health và static route trước server.start().
-2. **Giữ health response ngắn:** trả status và nội dung tối thiểu, không đưa thông tin nội bộ vào body.
-3. **Dùng path có dấu / cuối:** /health/ tạo ranh giới segment rõ ràng.
-4. **Giữ static root nhỏ và có chủ đích:** không phục vụ home directory, source code, secret hoặc dữ liệu người dùng.
-5. **Bind loopback khi chỉ thử trên máy hiện tại:** dùng InetAddress.getLoopbackAddress() và cổng 0 để tránh mở server ra mạng ngoài ý muốn.
-6. **Kiểm thử từng route:** health GET/HEAD, method không hỗ trợ, static file tồn tại, static file không tồn tại và path gần giống /healthcheck.
-7. **Phân biệt demo health với production readiness:** ví dụ này minh họa routing và handler, không thay thế thiết kế health monitoring của ứng dụng triển khai thực tế.
+1. **Register the specific health context before start:** configure both health and static routes completely before `server.start()`.
+2. **Keep health responses short:** return minimal status and content without putting internal details in the body.
+3. **Use paths with trailing `/`:** `/health/` establishes a clear segment boundary.
+4. **Keep the static root small and intentional:** do not serve home directories, source code, secrets, or user data.
+5. **Bind loopback when testing locally:** use `InetAddress.getLoopbackAddress()` and port `0` to avoid exposing the server to the network unintentionally.
+6. **Test each route:** health GET/HEAD, unsupported methods, existing static file, missing static file, and near-matching path `/healthcheck`.
+7. **Distinguish demo health from production readiness:** this example illustrates routing and handlers, not a replacement for production application health monitoring design.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Vì sao nên tách /health/ khỏi context phục vụ file?
-2. Khi có context /health/ và /, request /health/ được chuyển đến context nào? Vì sao?
-3. Vì sao /healthcheck không được coi là /health/ trên JDK built-in path-prefix matching?
-4. SimpleFileServer.createFileHandler(root) trả về kiểu gì và nó đảm nhiệm phần nào?
-5. Vì sao health handler có thể trả 200 trong khi static file handler trả 404?
-6. Trong ví dụ, vì sao health handler chỉ cho phép GET/HEAD?
-7. Filter gắn vào health context có tự chạy cho static context không?
-8. Vì sao nên bind loopback và dùng cổng 0 trong ví dụ phát triển?
-9. Health endpoint tối giản có chứng minh mọi dependency của ứng dụng đều sẵn sàng không?
-10. Vì sao không nên dùng thư mục chứa source code hoặc secret làm static root?
+1. Why should `/health/` be separated from the file-serving context?
+2. Given contexts `/health/` and `/`, which context receives `/health/`? Why?
+3. Why is `/healthcheck` not treated as `/health/` under built-in JDK path-prefix matching?
+4. What type does `SimpleFileServer.createFileHandler(root)` return, and what part does it handle?
+5. Why can the health handler return `200` while the static file handler returns `404`?
+6. In the example, why does the health handler allow only `GET`/`HEAD`?
+7. Do filters attached to the health context automatically run for the static context?
+8. Why should you bind loopback and use port `0` in development examples?
+9. Does a minimal health endpoint prove all application dependencies are ready?
+10. Why should a directory containing source code or secrets never be used as the static root?
 
-**Bài thực hành:** chạy SeparatedHealthAndStaticRoutes, quan sát bốn kết quả được in ra. Thêm một file healthcheck vào root rồi chạy lại để thấy /healthcheck thuộc static route, không thuộc health route. Sau đó đổi context health thành /health và thử /healthcheck trên JDK built-in; so sánh với /health/ và ghi lại vì sao dấu / cuối giúp route rõ ràng hơn. Khôi phục /health/ sau khi thử.
+**Hands-on exercise:** run `SeparatedHealthAndStaticRoutes` and observe the four printed results. Add a `healthcheck` file to root and run again to see that `/healthcheck` belongs to the static route, not the health route. Then change the health context to `/health` and test `/healthcheck` on the built-in JDK; compare with `/health/` and note why the trailing `/` makes routing clearer. Restore `/health/` afterward.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — SimpleFileServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): createFileHandler, phục vụ tệp, directory listing và method được hỗ trợ.
-- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): tạo context, chọn context theo URI path, start() và stop(delay).
-- [Oracle JDK 27 — HttpContext](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): handler, filter và path của context.
-- [Oracle JDK 27 — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request method, response headers, sendResponseHeaders và response body.
-- [Oracle JDK 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): gửi request để kiểm thử health và static route.
-- [Oracle JDK 18 — SimpleFileServer](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API file server được giới thiệu từ Java 18.
+- [Oracle JDK 27 — SimpleFileServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): `createFileHandler`, serving files, directory listings, and supported methods.
+- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): creating contexts, selecting contexts by URI path, `start()`, and `stop(delay)`.
+- [Oracle JDK 27 — HttpContext](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): handler, filters, and context path.
+- [Oracle JDK 27 — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request method, response headers, `sendResponseHeaders`, and response body.
+- [Oracle JDK 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): sending requests to test health and static routes.
+- [Oracle JDK 18 — SimpleFileServer](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): file server API introduced in Java 18.

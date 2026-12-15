@@ -1,88 +1,88 @@
-# Cause, suppressed exception và bảo toàn ngữ cảnh lỗi
+# Cause, Suppressed Exceptions, and Preserving Error Context
 
-Khi một thao tác Java thất bại, thông tin quan trọng không chỉ là **“đã có lỗi”**, mà còn gồm **lỗi gốc xảy ra ở đâu, nguyên nhân trực tiếp là gì và những lỗi phụ nào đã phát sinh trong khi dọn dẹp tài nguyên**. Nếu chỉ ném ngoại lệ mới chứa một thông báo ngắn, ứng dụng có thể đánh mất thông tin cần thiết để chẩn đoán sự cố.
+When a Java operation fails, the important information is not merely **"an error occurred"**, but also **where the original error happened, what the direct cause was, and which secondary errors occurred while cleaning up resources**. Throwing a new exception with only a short message can cause the application to lose the information needed to diagnose the incident.
 
-Trong Java 27, lớp **Throwable** cung cấp ba cơ chế trung tâm:
+In Java 27, the **Throwable** class provides three central mechanisms:
 
-- **Message**: thông điệp cho biết thao tác nào thất bại.
-- **Cause**: ngoại lệ đã dẫn đến ngoại lệ hiện tại, tạo thành *chuỗi nguyên nhân* (*exception chain*).
-- **Suppressed exceptions**: các ngoại lệ được giữ kèm ngoại lệ chính, thường là lỗi khi đóng tài nguyên hoặc những lỗi phụ không được chọn làm lỗi chính.
+- **Message**: text indicating which operation failed.
+- **Cause**: the exception that led to the current exception, forming an *exception chain*.
+- **Suppressed exceptions**: exceptions retained alongside the primary exception, typically errors from closing resources or secondary errors not chosen as the primary error.
 
-Bài học tập trung vào các API Java hiện hành: **Throwable**, **getCause()**, **getSuppressed()**, **addSuppressed()**, **try-with-resources**, **AutoCloseable**, cùng cách chuyển và ghi log ngoại lệ qua nhiều tầng ứng dụng. Những ví dụ dùng Java chuẩn, không cần preview feature hay thư viện bên ngoài.
+This lesson focuses on current Java APIs: **Throwable**, **getCause()**, **getSuppressed()**, **addSuppressed()**, **try-with-resources**, and **AutoCloseable**, as well as how to translate and log exceptions across application layers. The examples use standard Java without preview features or external libraries.
 
-## 1. Phân biệt lỗi chính, cause và suppressed exception
+## 1. Distinguishing Primary Error, Cause, and Suppressed Exception
 
-Giả sử một ứng dụng thực hiện các bước:
+Suppose an application performs these steps:
 
-1. Mở tệp chứa dữ liệu khách hàng.
-2. Đọc và phân tích nội dung.
-3. Đóng luồng đọc.
-4. Thông báo kết quả cho tầng dịch vụ.
+1. Open a file containing customer data.
+2. Read and parse the content.
+3. Close the input stream.
+4. Report the result to the service layer.
 
-Nếu việc đọc thất bại, sau đó thao tác đóng luồng cũng thất bại, ứng dụng có **hai sự cố liên quan đến cùng một hoạt động**.
+If reading fails and closing the stream then also fails, the application has **two failures related to the same activity**.
 
-- Lỗi đọc là **primary exception**: lỗi chính làm hoạt động thất bại.
-- Lỗi đóng luồng là **suppressed exception**: lỗi phát sinh trong khi dọn dẹp, được lưu lại thay vì che mất lỗi chính.
+- The read failure is the **primary exception**: the main error that caused the activity to fail.
+- The stream-closing failure is a **suppressed exception**: an error occurring during cleanup that is preserved rather than masking the primary error.
 
-Nếu tầng dịch vụ bắt lỗi đọc và tạo một ngoại lệ mang ý nghĩa nghiệp vụ, ngoại lệ mới là lỗi ở tầng dịch vụ; lỗi đọc được gắn vào nó làm **cause**.
+If the service layer catches the read error and creates a business-meaningful exception, the new exception is the service-layer error, while the read error is attached to it as the **cause**.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 flowchart TD
-    A["ServiceException: tải dữ liệu thất bại"]
-    B["IOException: đọc dữ liệu thất bại"]
-    C["IOException: đóng tài nguyên B thất bại"]
-    D["IOException: đóng tài nguyên A thất bại"]
+    A["ServiceException: failed to load data"]
+    B["IOException: failed to read data"]
+    C["IOException: failed to close resource B"]
+    D["IOException: failed to close resource A"]
     A -->|"getCause()"| B
     B -.->|"getSuppressed()[0]"| C
     B -.->|"getSuppressed()[1]"| D
 ~~~
 
-| Thông tin | API | Ý nghĩa |
+| Information | API | Meaning |
 |---|---|---|
-| Thông điệp lỗi | **getMessage()** | Mô tả ngắn về lỗi hiện tại |
-| Nguyên nhân trực tiếp | **getCause()** | Ngoại lệ dẫn đến ngoại lệ hiện tại, hoặc **null** |
-| Các lỗi bị giữ lại | **getSuppressed()** | Mảng ngoại lệ phụ được gắn với ngoại lệ hiện tại |
-| Stack trace | **getStackTrace()**, **printStackTrace()** | Dấu vết các lời gọi; thường kèm cause và suppressed khi in |
-| Gắn lỗi phụ | **addSuppressed(Throwable)** | Dùng khi cần bảo toàn thêm lỗi độc lập cùng hoạt động |
+| Error message | **getMessage()** | Short description of the current error |
+| Direct cause | **getCause()** | Exception that led to the current exception, or **null** |
+| Retained secondary errors | **getSuppressed()** | Array of secondary exceptions attached to the current exception |
+| Stack trace | **getStackTrace()**, **printStackTrace()** | Call trace; typically includes cause and suppressed when printed |
+| Attach secondary error | **addSuppressed(Throwable)** | Used when additional independent errors from the same activity must be preserved |
 
-**Cause và suppressed không thay thế nhau**. Cause thể hiện quan hệ “lỗi này xảy ra vì lỗi kia”. Suppressed thể hiện “trong khi xử lý hoặc dọn dẹp lỗi chính, còn xảy ra các lỗi khác mà không được bỏ qua”.
+**Cause and suppressed do not replace each other**. Cause expresses "this error happened because of that error." Suppressed expresses "while handling or cleaning up the primary error, other errors also occurred that must not be discarded."
 
-## 2. Throwable và cấu trúc thông tin ngoại lệ
+## 2. Throwable and Exception Information Structure
 
-Các ngoại lệ và lỗi có thể ném trong Java đều là đối tượng thuộc lớp **Throwable** hoặc lớp con của nó. Hai nhánh quen thuộc là **Exception** và **Error**; **RuntimeException** nằm trong nhánh Exception.
+All throwable exceptions and errors in Java are objects of **Throwable** or its subclasses. The two familiar branches are **Exception** and **Error**; **RuntimeException** sits inside the Exception branch.
 
-Những method quan trọng:
+Key methods:
 
 ~~~java
-Throwable failure = new IllegalStateException("Không thể xử lý yêu cầu");
+Throwable failure = new IllegalStateException("Cannot process request");
 
 String message = failure.getMessage();
 Throwable cause = failure.getCause();
 Throwable[] suppressed = failure.getSuppressed();
 
-System.out.println(message);               // Không thể xử lý yêu cầu
+System.out.println(message);               // Cannot process request
 System.out.println(cause);                 // null
 System.out.println(suppressed.length);     // 0
 ~~~
 
-Việc **getCause()** trả về **null** không khẳng định thao tác không có nguyên nhân sâu xa; chỉ có nghĩa đối tượng Throwable hiện tại không lưu một cause đã xác định.
+The fact that **getCause()** returns **null** does not prove the operation had no underlying reason; it only means the current `Throwable` object stores no identified cause.
 
-**getSuppressed()** trả về một mảng, không phải **null**. Khi không có lỗi phụ, mảng có độ dài 0. Với một Throwable sử dụng cơ chế suppression thông thường, **addSuppressed** có thể bổ sung nhiều phần tử vào danh sách đó.
+**getSuppressed()** returns an array, not **null**. When there are no secondary errors, the array has length 0. On a `Throwable` using standard suppression mechanics, **addSuppressed** can append multiple entries to that list.
 
-### 2.1. Chú ý về stack trace
+### 2.1. Notes on Stack Traces
 
-Một Throwable thường ghi lại stack trace khi đối tượng được tạo. Stack trace thể hiện đường gọi mã nguồn và thường chứa thông tin như tên lớp, method và số dòng (tùy môi trường, cách biên dịch và cấu hình).
+A `Throwable` normally records a stack trace when the object is created. The stack trace shows the source call path and typically includes class names, method names, and line numbers (depending on environment, compilation, and configuration).
 
-Stack trace của ngoại lệ mới không tự thay thế stack trace của cause. Khi được liên kết đúng, cả hai cùng xuất hiện trong kết quả chẩn đoán:
+The stack trace of a new exception does not automatically replace the cause's stack trace. When linked properly, both appear in diagnostic output:
 
 ~~~java
 try {
-    throw new java.io.IOException("Tệp dữ liệu không đọc được");
+    throw new java.io.IOException("Data file cannot be read");
 } catch (java.io.IOException original) {
     IllegalStateException wrapped = new IllegalStateException(
-        "Không thể tải báo cáo",
+        "Cannot load report",
         original
     );
 
@@ -90,13 +90,13 @@ try {
 }
 ~~~
 
-Khi in stack trace, Java thể hiện ngoại lệ ngoài cùng và phần **Caused by** cho ngoại lệ gốc. Nếu ngoại lệ có suppressed exceptions, bản in cũng thể hiện các phần **Suppressed** tương ứng.
+When printing the stack trace, Java displays the outermost exception and a **Caused by** section for the original exception. If the exception has suppressed exceptions, the output also shows corresponding **Suppressed** sections.
 
-Không nên dùng **getMessage()** làm nguồn duy nhất để điều tra lỗi: thông điệp có thể thiếu ngữ cảnh, còn cause và suppressed mới chỉ ra đường đi đầy đủ của thất bại.
+Do not rely on **getMessage()** as the sole source for investigating errors: messages can lack context, whereas cause and suppressed reveal the full failure path.
 
-## 3. Bảo toàn cause khi chuyển lỗi qua các tầng
+## 3. Preserving Cause When Translating Errors Across Layers
 
-Khi chuyển một lỗi từ tầng kỹ thuật sang tầng ứng dụng, nên **giữ cause** bằng constructor nhận **Throwable**:
+When translating an error from a technical layer to an application layer, **preserve the cause** via a constructor taking **Throwable**:
 
 ~~~java
 import java.io.IOException;
@@ -108,35 +108,35 @@ static String loadConfiguration(Path path) {
         return Files.readString(path);
     } catch (IOException cause) {
         throw new IllegalStateException(
-            "Không thể đọc cấu hình tại " + path.getFileName(),
+            "Cannot read configuration at " + path.getFileName(),
             cause
         );
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **Files.readString** có thể ném **IOException**.
-- Tầng ứng dụng tạo **IllegalStateException** với thông báo thể hiện thao tác cấp cao thất bại.
-- **cause** được truyền làm tham số thứ hai, giữ nguyên ngoại lệ gốc và stack trace của nó.
-- Người gọi nhận một ngoại lệ mang ý nghĩa tầng ứng dụng nhưng vẫn truy vết được vấn đề I/O.
+- **Files.readString** can throw **IOException**.
+- The application layer creates **IllegalStateException** with a message indicating that the high-level operation failed.
+- **cause** is passed as the second argument, preserving the original exception and its stack trace.
+- The caller receives an application-meaningful exception while still being able to trace the I/O issue.
 
-Đối chiếu:
+Comparison:
 
-| Cách chuyển lỗi | Bảo toàn nguyên nhân? | Đánh giá |
+| Error translation approach | Preserves cause? | Evaluation |
 |---|---|---|
-| **throw cause;** | Có, giữ nguyên đối tượng và kiểu ngoại lệ | Tốt khi API có thể truyền nguyên lỗi |
-| **throw new IllegalStateException("Lỗi tải cấu hình", cause);** | Có, qua **getCause()** | Tốt tại ranh giới giữa các tầng |
-| **throw new IllegalStateException(cause.getMessage());** | **Không** | Làm mất liên kết cause và stack trace gốc |
-| **throw new IllegalStateException("Lỗi tải cấu hình");** | **Không** | Chỉ còn thông điệp mới |
-| **return null;** sau khi bắt lỗi | **Không** | Dễ biến lỗi I/O thành lỗi null khó chẩn đoán |
+| **throw cause;** | Yes, keeps the exact object and exception type | Good when the API can propagate the original error |
+| **throw new IllegalStateException("Config load error", cause);** | Yes, via **getCause()** | Good at layer boundaries |
+| **throw new IllegalStateException(cause.getMessage());** | **No** | Breaks the cause link and loses the original stack trace |
+| **throw new IllegalStateException("Config load error");** | **No** | Leaves only the new message |
+| **return null;** after catching | **No** | Easily turns an I/O error into a hard-to-diagnose null bug |
 
-Không nên bắt và gói lại tất cả ngoại lệ ở mọi method. Chỉ tạo ngoại lệ mới khi cần đổi **ngữ nghĩa**, **hợp đồng API** hoặc thêm một ngữ cảnh có ích.
+Do not catch and re-wrap every exception in every method. Create a new exception only when you need to change **semantics**, the **API contract**, or add useful context.
 
-### 3.1. Custom exception có constructor nhận cause
+### 3.1. Custom Exceptions with Cause-Accepting Constructors
 
-Với domain exception riêng, hãy cung cấp constructor bảo toàn nguyên nhân:
+For custom domain exceptions, provide a constructor that preserves the cause:
 
 ~~~java
 public final class ConfigurationLoadException extends RuntimeException {
@@ -147,7 +147,7 @@ public final class ConfigurationLoadException extends RuntimeException {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 static String readSettings(Path path) {
@@ -155,18 +155,18 @@ static String readSettings(Path path) {
         return Files.readString(path);
     } catch (IOException cause) {
         throw new ConfigurationLoadException(
-            "Đọc thiết lập thất bại",
+            "Failed to read settings",
             cause
         );
     }
 }
 ~~~
 
-Nếu API muốn dùng **checked exception**, có thể khai báo lớp con của **Exception** và giữ cùng mẫu **super(message, cause)**. Lựa chọn checked hay unchecked phụ thuộc hợp đồng và khả năng phục hồi của người gọi; cả hai đều hỗ trợ cause.
+If the API needs a **checked exception**, declare a subclass of **Exception** and keep the same **super(message, cause)** pattern. Choosing checked or unchecked depends on the contract and caller recoverability; both support causes.
 
-### 3.2. Đọc chuỗi cause
+### 3.2. Reading the Cause Chain
 
-Khi nhận lỗi ở ranh giới ứng dụng, có thể duyệt các nguyên nhân:
+When receiving an error at an application boundary, you can traverse its causes:
 
 ~~~java
 static void showCauseChain(Throwable error) {
@@ -184,58 +184,58 @@ static void showCauseChain(Throwable error) {
 }
 ~~~
 
-Đây là ví dụ cho những ngoại lệ được tạo theo quy ước thông thường. Một hệ thống chẩn đoán tổng quát cần tránh vòng lặp vô hạn nếu gặp lớp Throwable tùy biến có **getCause()** trả về quan hệ bất thường. Trong ứng dụng thực, ghi log nguyên Throwable thường đủ để xem cả cause và suppressed mà không cần tự viết code duyệt cây.
+This example assumes exceptions constructed by normal conventions. A general diagnostic system should guard against infinite loops if encountering a custom `Throwable` subclass whose **getCause()** returns an unusual cycle. In real applications, logging the full `Throwable` is usually enough to inspect both causes and suppressed exceptions without writing tree-traversal code manually.
 
-## 4. initCause dùng khi nào?
+## 4. When to Use initCause?
 
-**Throwable.initCause(Throwable)** cho phép gắn cause cho một Throwable đã được tạo nhưng **chưa** thiết lập nguyên nhân. Cơ chế này vẫn tồn tại và hoạt động trên Java 27, chủ yếu phục vụ các kiểu ngoại lệ không có constructor nhận cause.
+**Throwable.initCause(Throwable)** lets you attach a cause to a `Throwable` that was created **without** a cause set. This mechanism still exists and works in Java 27, primarily serving exception types that lack a cause-accepting constructor.
 
 ~~~java
-IOException original = new IOException("Lỗi đọc tệp");
+IOException original = new IOException("File read error");
 
 IllegalStateException wrapper =
-    new IllegalStateException("Không thể nhập dữ liệu");
+    new IllegalStateException("Cannot import data");
 
 wrapper.initCause(original);
 
 System.out.println(wrapper.getCause() == original); // true
 ~~~
 
-Các giới hạn:
+Restrictions:
 
-- **initCause** được phép gọi tối đa **một lần** cho mỗi đối tượng.
-- Không được đặt một Throwable làm cause của chính nó.
-- Nếu Throwable được tạo bằng constructor nhận cause, kể cả cause được truyền là **null**, thì không thể gọi lại **initCause**.
-- Không cần dùng **initCause** khi lớp ngoại lệ đã hỗ trợ **(String, Throwable)** hoặc **(Throwable)**.
+- **initCause** may be called at most **once** per object.
+- A `Throwable` cannot be set as its own cause.
+- If a `Throwable` was constructed using a constructor that accepts a cause—even if the cause passed was **null**—you cannot call **initCause** again.
+- There is no need to use **initCause** when the exception class already supports **(String, Throwable)** or **(Throwable)**.
 
-Với mã Java mới, **constructor có cause** thường đơn giản và an toàn hơn. Không dùng **initCause** như một bước cập nhật tùy ý sau khi đã phát tán đối tượng ngoại lệ.
+In new Java code, **cause constructors** are usually simpler and safer. Do not use **initCause** as an arbitrary mutation step after an exception object has already been exposed.
 
-## 5. Suppressed exception là gì?
+## 5. What Is a Suppressed Exception?
 
-Khi Java cần giữ một ngoại lệ để ném ra ngoài, nhưng có một ngoại lệ khác xảy ra trong quá trình dọn dẹp, lỗi sau có thể được gắn thành **suppressed** của lỗi chính.
+When Java must keep one exception to throw outward, yet another exception occurs during cleanup, the latter can be attached as **suppressed** on the primary error.
 
-Mẫu điển hình:
+Typical pattern:
 
-1. Khối **try** ném **IOException("Đọc dữ liệu thất bại")**.
-2. Khi thoát **try**, Java gọi **close()** trên tài nguyên.
-3. **close()** cũng ném **IOException("Đóng luồng thất bại")**.
-4. Lỗi đọc vẫn là ngoại lệ được ném ra ngoài.
-5. Lỗi đóng được lưu trong **primary.getSuppressed()**.
+1. The **try** block throws **IOException("Failed to read data")**.
+2. On exiting **try**, Java calls **close()** on the resource.
+3. **close()** also throws **IOException("Failed to close stream")**.
+4. The read error remains the exception thrown outward.
+5. The closing error is stored in **primary.getSuppressed()**.
 
 ~~~java
 try {
-    // Xử lý dữ liệu và phát sinh một lỗi.
+    // Process data and raise an error.
 } finally {
-    // Nếu close() cũng lỗi và lỗi không được quản lý đúng,
-    // ngoại lệ đóng tài nguyên có thể che mất lỗi gốc.
+    // If close() also fails and errors are not managed properly,
+    // the resource-closing exception can mask the original error.
 }
 ~~~
 
-Thay vì tự viết logic phức tạp trong **finally**, hãy dùng **try-with-resources** cho đối tượng **AutoCloseable**. Cú pháp này được Java hỗ trợ và còn áp dụng trong Java 27.
+Instead of writing complex logic in **finally**, use **try-with-resources** for **AutoCloseable** objects. This syntax is supported by Java and remains current in Java 27.
 
-## 6. try-with-resources bảo toàn lỗi như thế nào?
+## 6. How try-with-resources Preserves Errors
 
-Với một resource:
+With a single resource:
 
 ~~~java
 try (var reader = java.nio.file.Files.newBufferedReader(path)) {
@@ -243,30 +243,30 @@ try (var reader = java.nio.file.Files.newBufferedReader(path)) {
 }
 ~~~
 
-**reader** được đóng tự động khi rời khối try, kể cả khi có lỗi hoặc **return**.
+**reader** is closed automatically when leaving the `try` block, even on error or **return**.
 
-Theo Java Language Specification 27 (§14.20.3):
+Per Java Language Specification 27 (§14.20.3):
 
-- Tài nguyên trong header được khởi tạo **từ trái sang phải**.
-- Các tài nguyên khởi tạo thành công được đóng **theo thứ tự ngược lại**.
-- Nếu khởi tạo tài nguyên sau thất bại, những tài nguyên trước đó đã khởi tạo thành công vẫn được đóng.
-- Lỗi khi đóng một tài nguyên không ngăn Java cố gắng đóng các tài nguyên còn lại.
-- Nếu đã có lỗi chính, lỗi đóng được lưu thành **suppressed**.
+- Resources in the header are initialized **from left to right**.
+- Successfully initialized resources are closed **in reverse order**.
+- If initializing a later resource fails, earlier resources that already succeeded are still closed.
+- An error closing one resource does not prevent Java from attempting to close the remaining resources.
+- If a primary error already exists, closing errors are stored as **suppressed**.
 
-### 6.1. Bốn tình huống quan trọng
+### 6.1. Four Key Scenarios
 
-| Thân try | Khi đóng tài nguyên | Lỗi được ném ra ngoài |
+| try body | While closing resources | Exception thrown outward |
 |---|---|---|
-| Thành công | Đóng thành công | Không có ngoại lệ |
-| Thất bại với lỗi **A** | Đóng thành công | **A** |
-| Thành công | Đóng ném lỗi **B** | **B** |
-| Thất bại với lỗi **A** | Đóng ném lỗi **B** | **A**, trong đó **B** là suppressed |
+| Succeeds | Close succeeds | No exception |
+| Fails with error **A** | Close succeeds | **A** |
+| Succeeds | Close throws error **B** | **B** |
+| Fails with error **A** | Close throws error **B** | **A**, with **B** suppressed |
 
-Ví dụ cuối cùng giải thích vì sao nên xem cả **getSuppressed()** trong quá trình chẩn đoán I/O.
+The final case explains why you should check **getSuppressed()** too during I/O diagnostics.
 
-### 6.2. Ví dụ Java đầy đủ: hai tài nguyên đều đóng thất bại
+### 6.2. Complete Java Example: Two Resources Both Fail to Close
 
-Lưu thành tệp **SuppressedDemo.java**:
+Save as **SuppressedDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -282,7 +282,7 @@ public class SuppressedDemo {
 
         @Override
         public void close() throws IOException {
-            throw new IOException("Đóng " + name + " thất bại");
+            throw new IOException("Failed to close " + name);
         }
     }
 
@@ -291,7 +291,7 @@ public class SuppressedDemo {
             var first = new FailingResource("A");
             var second = new FailingResource("B")
         ) {
-            throw new IOException("Xử lý dữ liệu thất bại");
+            throw new IOException("Data processing failed");
         }
     }
 
@@ -309,34 +309,34 @@ public class SuppressedDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ~~~bash
 javac SuppressedDemo.java
 java SuppressedDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Primary: Xử lý dữ liệu thất bại
-Suppressed: Đóng B thất bại
-Suppressed: Đóng A thất bại
+Primary: Data processing failed
+Suppressed: Failed to close B
+Suppressed: Failed to close A
 ~~~
 
-Vì tài nguyên được khởi tạo theo thứ tự **A → B**, Java gọi **close()** theo thứ tự **B → A**. Lỗi của B xuất hiện trước trong danh sách suppressed, rồi đến lỗi của A.
+Because resources were initialized in order **A → B**, Java calls **close()** in order **B → A**. B's error appears first in the suppressed list, followed by A's error.
 
-Điều đáng chú ý là lỗi chính từ thân **try** không bị lỗi dọn dẹp thay thế. Cả ba thông tin vẫn được lưu để chẩn đoán.
+Notably, the primary error from the **try** body is not replaced by cleanup errors. All three pieces of information remain preserved for diagnosis.
 
-### 6.3. Khi phần thân không ném lỗi nhưng close() có lỗi
+### 6.3. When the Body Does Not Throw, but close() Throws
 
-Nếu khối **try** hoàn tất bình thường mà việc đóng B ném lỗi, ngoại lệ đóng B trở thành lỗi chính. Nếu tiếp đó đóng A cũng ném lỗi, lỗi đóng A được gắn là suppressed của lỗi B.
+If the **try** block finishes normally and closing B throws an error, B's closing exception becomes the primary error. If closing A subsequently also throws, A's closing error is attached as suppressed on B's error.
 
-Như vậy, danh sách suppressed không bắt buộc phải chứa lỗi đến từ thân khối try; nó phụ thuộc ngoại lệ nào đã trở thành **primary** trước đó.
+Thus, the suppressed list does not necessarily belong solely to errors originating alongside a `try`-body failure; it depends on whichever exception became **primary** first.
 
-### 6.4. Khi khởi tạo tài nguyên thất bại
+### 6.4. When Resource Initialization Fails
 
-Xét:
+Consider:
 
 ~~~java
 try (
@@ -347,15 +347,15 @@ try (
 }
 ~~~
 
-Nếu **openSecondResource()** ném lỗi, Java không chạy thân try. Nhưng **first** đã khởi tạo thành công nên được đóng. Nếu **first.close()** cũng ném lỗi, lỗi đóng được suppressed dưới ngoại lệ xuất phát từ **openSecondResource()**.
+If **openSecondResource()** throws, Java does not run the `try` body. However, **first** was already initialized successfully, so it is closed. If **first.close()** also throws, the close error is suppressed under the exception raised by **openSecondResource()**.
 
-Đây là một lý do khác để tránh mở nhiều tài nguyên bằng cách tự quản lý phức tạp mà không có cơ chế dọn dẹp an toàn.
+This is another reason to avoid opening multiple resources using complex manual management without safe cleanup.
 
-## 7. getSuppressed() và addSuppressed()
+## 7. getSuppressed() and addSuppressed()
 
-### 7.1. Đọc suppressed exceptions
+### 7.1. Reading Suppressed Exceptions
 
-Mỗi Throwable có method:
+Every `Throwable` has this method:
 
 ~~~java
 Throwable[] details = error.getSuppressed();
@@ -366,24 +366,24 @@ for (Throwable detail : details) {
 }
 ~~~
 
-**getSuppressed()** trả về một mảng chứa các lỗi phụ được lưu trên chính đối tượng **error**. Các lỗi phụ có thể tiếp tục có cause hoặc suppressed của riêng chúng.
+**getSuppressed()** returns an array of secondary errors stored directly on **error**. Those secondary errors can in turn have their own causes or suppressed exceptions.
 
-**Không đánh đồng**:
+**Do not conflate them**:
 
-- **error.getCause()** là quan hệ nguyên nhân.
-- **error.getSuppressed()** là các lỗi bị giữ lại khi chọn một lỗi để lan truyền.
+- **error.getCause()** is the causal relationship.
+- **error.getSuppressed()** are the errors retained alongside the one chosen to propagate.
 
-Nếu bạn gói một exception có suppressed:
+If you wrap an exception that has suppressed exceptions:
 
 ~~~java
-IOException original = new IOException("Đọc thất bại");
-original.addSuppressed(new IOException("Đóng thất bại"));
+IOException original = new IOException("Read failed");
+original.addSuppressed(new IOException("Close failed"));
 
 RuntimeException wrapper =
-    new IllegalStateException("Tải dữ liệu thất bại", original);
+    new IllegalStateException("Data load failed", original);
 ~~~
 
-Thì:
+Then:
 
 ~~~java
 System.out.println(wrapper.getCause() == original);  // true
@@ -391,13 +391,13 @@ System.out.println(wrapper.getSuppressed().length);   // 0
 System.out.println(wrapper.getCause().getSuppressed().length); // 1
 ~~~
 
-Suppressed của **original** vẫn được giữ nguyên trên **original**. Nó **không tự động được sao chép** sang danh sách suppressed của wrapper. Khi trình bày toàn bộ chuỗi ngoại lệ, cả cause và suppressed của cause vẫn có thể được hiển thị.
+**original**'s suppressed exceptions stay on **original**. They are **not automatically copied** into the wrapper's suppressed list. When rendering the full exception chain, both the cause and the cause's suppressed exceptions can still be displayed.
 
-### 7.2. Tự thêm suppressed khi có nhiều lỗi độc lập
+### 7.2. Manually Adding Suppressed Exceptions for Multiple Independent Errors
 
-Ngoài **try-with-resources**, đôi khi bạn muốn xử lý nhiều tác vụ độc lập, tiếp tục chạy dù một số tác vụ lỗi, sau đó báo cáo tất cả thất bại.
+Beyond **try-with-resources**, sometimes you want to process multiple independent tasks, continue running even if some fail, and then report all failures.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.IOException;
@@ -410,11 +410,11 @@ static void writeAll(List<Path> paths) throws IOException {
 
     for (Path path : paths) {
         try {
-            Files.writeString(path, "Dữ liệu mẫu");
+            Files.writeString(path, "Sample data");
         } catch (IOException error) {
             if (aggregate == null) {
                 aggregate = new IOException(
-                    "Có tệp không thể ghi thành công", error
+                    "One or more files could not be written", error
                 );
             } else {
                 aggregate.addSuppressed(error);
@@ -428,48 +428,48 @@ static void writeAll(List<Path> paths) throws IOException {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Ngoại lệ đầu tiên được giữ làm **cause** của ngoại lệ tổng hợp.
-- Những thất bại tiếp theo được gắn qua **addSuppressed()**.
-- Nếu không có lỗi nào, method hoàn thành bình thường.
+- The first exception is kept as the **cause** of the aggregate exception.
+- Subsequent failures are attached via **addSuppressed()**.
+- If there are no errors, the method finishes normally.
 
-Cách tổng hợp này chỉ phù hợp khi các thao tác **độc lập**, có thể tiếp tục an toàn sau một lỗi và chương trình muốn báo cáo nhiều thất bại trong một lần. Nếu một lỗi khiến trạng thái không còn an toàn, nên dừng xử lý thay vì tiếp tục tùy tiện.
+This aggregation style is only appropriate when operations are **independent**, continuing safely after one error is valid, and the program wants to report multiple failures at once. If one failure leaves state unsafe, stop processing rather than continuing blindly.
 
-### 7.3. Quy tắc của addSuppressed()
+### 7.3. Rules of addSuppressed()
 
-**Throwable.addSuppressed(Throwable)** có các quy tắc:
+**Throwable.addSuppressed(Throwable)** follows these rules:
 
-- Không chấp nhận **null**: ném **NullPointerException**.
-- Không thể thêm chính đối tượng Throwable làm suppressed của nó: ném **IllegalArgumentException**.
-- Mặc định hỗ trợ nhiều suppressed exceptions.
-- Một số lớp Throwable đặc biệt có thể tắt suppression qua protected constructor; lúc đó **addSuppressed** không lưu thêm lỗi và **getSuppressed()** trả về mảng rỗng.
+- Rejects **null**: throws **NullPointerException**.
+- Cannot add the `Throwable` object as suppressed on itself: throws **IllegalArgumentException**.
+- Supports multiple suppressed exceptions by default.
+- Certain special `Throwable` classes can disable suppression via a protected constructor; in that case, **addSuppressed** stores no errors and **getSuppressed()** returns an empty array.
 
-**Không** lạm dụng **addSuppressed()** thay vì **cause** khi quan hệ thực tế là lỗi này gây ra lỗi kia. Với tài nguyên hỗ trợ **AutoCloseable**, hãy để **try-with-resources** quản lý lỗi đóng thay vì tự gọi addSuppressed.
+**Do not** misuse **addSuppressed()** in place of **cause** when the true relationship is that one error caused another. For **AutoCloseable** resources, let **try-with-resources** manage closing errors rather than calling `addSuppressed` manually.
 
-## 8. Vì sao finally có thể che mất lỗi gốc?
+## 8. Why Can finally Mask the Original Error?
 
-Khối **finally** luôn được xem xét khi rời một khối try theo các quy tắc của ngôn ngữ. Nếu lệnh trong **finally** đột ngột kết thúc bằng một ngoại lệ mới, ngoại lệ mới có thể thay thế lý do khiến khối try kết thúc trước đó.
+A **finally** block is always evaluated when leaving a `try` block according to language rules. If a statement in **finally** completes abruptly with a new exception, that new exception can replace the earlier reason the `try` block exited.
 
-Ví dụ:
+Example:
 
 ~~~java
 static void unsafeCleanup() {
     try {
-        throw new IllegalArgumentException("Lỗi xử lý chính");
+        throw new IllegalArgumentException("Primary processing error");
     } finally {
-        throw new IllegalStateException("Lỗi khi dọn dẹp");
+        throw new IllegalStateException("Cleanup error");
     }
 }
 ~~~
 
-Ngoại lệ được lan truyền ra ngoài là **IllegalStateException("Lỗi khi dọn dẹp")**. Lỗi **IllegalArgumentException** trong thân try không tự động được đính kèm làm cause hay suppressed.
+The exception propagated outward is **IllegalStateException("Cleanup error")**. The **IllegalArgumentException** from the `try` body is not automatically attached as either cause or suppressed.
 
-Đây là cách mã có thể **đánh mất nguyên nhân quan trọng nhất**. Tương tự, một **return** trong finally có thể che đi ngoại lệ đang được ném từ try; nên tránh dạng điều khiển luồng như vậy.
+This is how code can **lose the most important root error**. Likewise, a **return** in `finally` can mask an exception thrown from `try`; avoid that kind of control flow.
 
-### 8.1. Giải pháp hiện hành
+### 8.1. Current Solution
 
-Đối với tài nguyên như **InputStream**, **Reader**, **Connection** hoặc đối tượng **AutoCloseable** khác, ưu tiên:
+For resources such as **InputStream**, **Reader**, **Connection**, or other **AutoCloseable** objects, prefer:
 
 ~~~java
 try (var reader = java.nio.file.Files.newBufferedReader(path)) {
@@ -477,27 +477,27 @@ try (var reader = java.nio.file.Files.newBufferedReader(path)) {
 }
 ~~~
 
-Nếu chỉ có những tác vụ dọn dẹp không thuộc AutoCloseable, thiết kế chúng để:
+If you only have non-`AutoCloseable` cleanup tasks, design them to:
 
-1. Hạn chế thất bại ở cleanup khi khả thi.
-2. Nếu cleanup có thể ném lỗi, quyết định rõ lỗi nào là primary.
-3. Khi đã có lỗi chính và cleanup cũng lỗi, lưu lỗi cleanup bằng suppressed thay vì thay thế lỗi chính.
-4. Chỉ tự viết logic phức tạp khi **try-with-resources** không thể giải quyết trường hợp đó.
+1. Minimize failures in cleanup where feasible.
+2. If cleanup can throw, decide clearly which error is primary.
+3. When a primary error already exists and cleanup also fails, attach the cleanup error using `suppressed` rather than replacing the primary error.
+4. Write complex manual logic only when **try-with-resources** cannot cover the scenario.
 
-Không nên thay try-with-resources bằng logic **try/finally** thủ công chỉ để “kiểm soát thêm”, vì dễ bỏ sót tình huống ngoại lệ trong khi khởi tạo hoặc đóng nhiều tài nguyên.
+Do not replace try-with-resources with manual **try/finally** logic just for "more control", as it is easy to miss exception cases during multi-resource initialization or closing.
 
-## 9. Cách ghi log mà không làm mất ngữ cảnh
+## 9. How to Log Without Losing Context
 
-Trong ứng dụng có nhiều tầng, ngoại lệ có thể được bắt ở lớp truy cập dữ liệu, dịch vụ, API và giao diện. Nếu tầng nào cũng ghi log cùng một stack trace, kết quả thường là **trùng lặp thông tin**.
+In multi-layered applications, exceptions may be caught in data access, service, API, and UI layers. If every layer logs the same stack trace, the result is usually **duplicated information**.
 
-Một nguyên tắc thực tế:
+A practical rule:
 
-- Tại tầng bên trong, **thêm ngữ cảnh và truyền lỗi lên** khi thật sự cần.
-- Tại một ranh giới có trách nhiệm xử lý lỗi cuối cùng, **ghi log Throwable đầy đủ**.
-- Không chỉ ghi **error.getMessage()** nếu cần giữ cause và suppressed.
-- Đừng tiết lộ khóa bí mật, token, mật khẩu, nội dung cá nhân hoặc đường dẫn nhạy cảm trong thông điệp trả cho người dùng.
+- In inner layers, **add context and propagate the error upward** when genuinely needed.
+- At a single boundary responsible for final error handling, **log the full Throwable**.
+- Do not log only **error.getMessage()** if you need to preserve cause and suppressed exceptions.
+- Never expose secret keys, tokens, passwords, personal content, or sensitive paths in messages returned to users.
 
-Dùng API **java.util.logging.Logger** của Java 27:
+Using Java 27's **java.util.logging.Logger** API:
 
 ~~~java
 import java.util.logging.Level;
@@ -510,29 +510,29 @@ public class FailureLogger {
     static void report(Throwable error, String requestId) {
         LOG.log(
             Level.SEVERE,
-            "Xử lý yêu cầu thất bại, requestId=" + requestId,
+            "Request processing failed, requestId=" + requestId,
             error
         );
     }
 }
 ~~~
 
-Overload **Logger.log(Level, String, Throwable)** liên kết lỗi vào log record. Handler/formatter thích hợp có thể hiển thị đầy đủ chuỗi cause và suppressed.
+The **Logger.log(Level, String, Throwable)** overload attaches the error to the log record. An appropriate handler/formatter can display the full cause and suppressed chains.
 
-Không nên thay thế bằng:
+Do not replace this with:
 
 ~~~java
-// Không đầy đủ để chẩn đoán:
+// Insufficient for diagnostics:
 System.err.println(error.getMessage());
 ~~~
 
-Trong ví dụ hoặc chương trình CLI nhỏ, **error.printStackTrace(System.err)** hữu ích để quan sát lỗi. Trong hệ thống production, ưu tiên logger có cấu trúc và chính sách lưu log, phân quyền và bảo vệ dữ liệu phù hợp.
+In examples or small CLI programs, **error.printStackTrace(System.err)** is useful for observing errors. In production systems, prefer structured loggers with proper retention, access control, and data-protection policies.
 
-## 10. Ví dụ tích hợp: bảo toàn cause và suppressed qua tầng dịch vụ
+## 10. Integrated Example: Preserving Cause and Suppressed Across Service Layers
 
-Ví dụ dưới đây liên kết ba tầng thông tin trong một chương trình chạy độc lập.
+The example below connects all three layers of information in a standalone runnable program.
 
-Lưu vào tệp **ErrorContextDemo.java**:
+Save to **ErrorContextDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -542,7 +542,7 @@ public class ErrorContextDemo {
     static final class Resource implements AutoCloseable {
         @Override
         public void close() throws IOException {
-            throw new IOException("Đóng nguồn dữ liệu thất bại");
+            throw new IOException("Failed to close data source");
         }
     }
 
@@ -554,7 +554,7 @@ public class ErrorContextDemo {
 
     static void readSource() throws IOException {
         try (var resource = new Resource()) {
-            throw new IOException("Đọc nguồn dữ liệu thất bại");
+            throw new IOException("Failed to read data source");
         }
     }
 
@@ -563,7 +563,7 @@ public class ErrorContextDemo {
             readSource();
         } catch (IOException original) {
             throw new DataServiceException(
-                "Không thể tạo báo cáo tổng hợp", original
+                "Cannot generate summary report", original
             );
         }
     }
@@ -587,59 +587,59 @@ public class ErrorContextDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 27:
+Compile and run with JDK 27:
 
 ~~~bash
 javac ErrorContextDemo.java
 java ErrorContextDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Service: Không thể tạo báo cáo tổng hợp
-Cause: Đọc nguồn dữ liệu thất bại
-Suppressed: Đóng nguồn dữ liệu thất bại
+Service: Cannot generate summary report
+Cause: Failed to read data source
+Suppressed: Failed to close data source
 ~~~
 
-Luồng lỗi:
+Error flow:
 
 ~~~mermaid
 flowchart TD
-    A["readSource(): IOException khi đọc"]
-    B["close(): IOException khi đóng"]
+    A["readSource(): IOException on read"]
+    B["close(): IOException on close"]
     C["Primary IOException"]
     D["loadReport(): DataServiceException"]
-    E["main(): đọc cause và suppressed"]
+    E["main(): reads cause and suppressed"]
     A --> C
-    B -.->|"add suppressed tự động"| C
+    B -.->|"auto add suppressed"| C
     C -->|"new DataServiceException(..., original)"| D
     D --> E
 ~~~
 
-Đây là mẫu quan trọng trong ứng dụng thực tế: **mỗi tầng thêm ngữ cảnh có ý nghĩa nhưng không làm mất lỗi gốc hoặc lỗi dọn dẹp**.
+This is an important pattern in real applications: **each layer adds meaningful context without losing the original error or cleanup errors**.
 
-## 11. Phân biệt checked, unchecked và Error
+## 11. Distinguishing Checked, Unchecked, and Error
 
-Các cơ chế cause/suppressed dùng cho toàn bộ họ Throwable, nhưng cách ứng dụng **bắt và xử lý** phải phù hợp với loại lỗi.
+Cause/suppressed mechanisms apply to the entire `Throwable` family, but how an application **catches and handles** them must match the error kind.
 
-| Loại | Ví dụ | Hướng xử lý |
+| Kind | Examples | Handling direction |
 |---|---|---|
-| Checked exception | **IOException**, **SQLException** | Khai báo/lan truyền qua **throws**, hoặc xử lý/gói tại ranh giới phù hợp |
-| Unchecked exception | **IllegalArgumentException**, **IllegalStateException** | Sửa điều kiện, hợp đồng, hoặc xử lý ở tầng có trách nhiệm |
-| **Error** | **OutOfMemoryError**, **StackOverflowError** | Thường không phục hồi bằng catch chung; cần xem tình trạng runtime |
+| Checked exception | **IOException**, **SQLException** | Declare/propagate via **throws**, or handle/wrap at an appropriate boundary |
+| Unchecked exception | **IllegalArgumentException**, **IllegalStateException** | Fix conditions, contract, or handle at the responsible layer |
+| **Error** | **OutOfMemoryError**, **StackOverflowError** | Usually do not recover with a generic catch; inspect runtime health |
 
-Không dùng **catch (Throwable e)** để “xử lý mọi lỗi” trong luồng nghiệp vụ thông thường. Nó còn bắt cả **Error**, có thể che các vấn đề nghiêm trọng của môi trường chạy.
+Do not use **catch (Throwable e)** to "handle all errors" in normal business flow. It also catches **Error**, which can mask severe runtime-environment problems.
 
-Cũng không nên bắt **Exception** rồi trả giá trị mặc định mà không có quy tắc rõ ràng, vì lỗi quan trọng có thể biến mất.
+Also avoid catching **Exception** and returning a default value without clear rules, as critical failures can silently vanish.
 
-### 11.1. Không làm mất tín hiệu ngắt luồng
+### 11.1. Do Not Lose the Thread Interrupt Signal
 
-Khi code bắt **InterruptedException**, cần đặc biệt cẩn thận. Tình trạng interrupt là tín hiệu điều phối tác vụ và không nên bị nuốt.
+When code catches **InterruptedException**, extra care is needed. The interrupt status is a task-coordination signal and must not be swallowed.
 
-Nếu method có thể khai báo **throws InterruptedException**, cách tốt nhất thường là để ngoại lệ truyền lên.
+If the method can declare **throws InterruptedException**, letting the exception propagate upward is usually best.
 
-Nếu bắt ở ranh giới không thể khai báo, hãy phục hồi trạng thái interrupt và giữ cause khi chuyển lỗi:
+If caught at a boundary that cannot declare it, restore the interrupt status and preserve the cause when translating the error:
 
 ~~~java
 static void waitForWork() {
@@ -649,99 +649,99 @@ static void waitForWork() {
         Thread.currentThread().interrupt();
 
         throw new IllegalStateException(
-            "Tác vụ bị yêu cầu ngừng", interrupted
+            "Task was requested to stop", interrupted
         );
     }
 }
 ~~~
 
-**Thread.currentThread().interrupt()** giúp khôi phục cờ ngắt đã bị xóa khi **InterruptedException** được ném. Ví dụ này dùng lỗi unchecked để minh họa; với hệ thống có quy tắc hủy tác vụ riêng, hãy tuân thủ hợp đồng của API đó thay vì luôn gói lỗi thành **IllegalStateException**.
+**Thread.currentThread().interrupt()** restores the interrupt flag cleared when **InterruptedException** was thrown. This example uses an unchecked error for illustration; in systems with custom task-cancellation rules, follow that API's contract instead of always wrapping in **IllegalStateException**.
 
-## 12. Đọc cause và suppressed trong bài kiểm thử
+## 12. Verifying Cause and Suppressed in Tests
 
-Khi code phải bảo toàn ngữ cảnh, nên kiểm tra cả cấu trúc Throwable thay vì chỉ so sánh thông điệp.
+When code must preserve context, test the `Throwable` structure itself rather than comparing only messages.
 
-Ví dụ kiểm tra với các câu lệnh Java cơ bản:
+Example check with basic Java statements:
 
 ~~~java
-IOException original = new IOException("Lỗi đọc");
-IOException closeFailure = new IOException("Lỗi đóng");
+IOException original = new IOException("Read error");
+IOException closeFailure = new IOException("Close error");
 
 original.addSuppressed(closeFailure);
 
 IllegalStateException wrapper =
-    new IllegalStateException("Lỗi báo cáo", original);
+    new IllegalStateException("Report error", original);
 
 if (wrapper.getCause() != original) {
-    throw new AssertionError("Không bảo toàn cause");
+    throw new AssertionError("Cause was not preserved");
 }
 
 Throwable[] suppressed = wrapper.getCause().getSuppressed();
 
 if (suppressed.length != 1 || suppressed[0] != closeFailure) {
-    throw new AssertionError("Không bảo toàn suppressed");
+    throw new AssertionError("Suppressed was not preserved");
 }
 ~~~
 
-Cần kiểm tra thêm ở các tình huống:
+Additional scenarios to test:
 
-1. Thân try lỗi nhưng close thành công.
-2. Thân try thành công nhưng close lỗi.
-3. Cả thân try và close đều lỗi.
-4. Nhiều tài nguyên close lỗi, thứ tự suppressed đúng.
-5. Có lỗi khi khởi tạo tài nguyên sau; tài nguyên trước vẫn được đóng.
-6. Chuyển lỗi qua tầng dịch vụ nhưng vẫn giữ cause và suppressed ở tầng gốc.
+1. `try` body fails while `close` succeeds.
+2. `try` body succeeds while `close` fails.
+3. Both `try` body and `close` fail.
+4. Multiple resources fail on `close`, verifying suppressed ordering.
+5. Error initializing a later resource; earlier resource is still closed.
+6. Translating errors across service layers while preserving cause and suppressed from the origin layer.
 
-Trong dự án dùng framework kiểm thử, có thể dùng các assertion tương ứng; không cần đổi cách thiết kế Throwable.
+In projects using a testing framework, use the framework's assertions; no changes to the `Throwable` design are needed.
 
-## 13. Những lỗi phổ biến cần tránh
+## 13. Common Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| **throw new RuntimeException(e.getMessage())** | Mất cause và stack trace gốc | Dùng constructor **(message, cause)** |
-| Chỉ in **getMessage()** | Không thấy chuỗi cause/suppressed | Log hoặc in đối tượng Throwable |
-| Gọi **initCause()** nhiều lần | **IllegalStateException** | Đặt cause qua constructor ngay từ đầu |
-| Dùng **initCause()** sau constructor có cause | Không hợp lệ dù cause ban đầu là **null** | Không đặt cause lần hai |
-| Tự đóng tài nguyên trong finally với lệnh có thể ném lỗi | Có thể che mất lỗi gốc | Ưu tiên **try-with-resources** |
-| Tin rằng **getSuppressed()** chứa toàn bộ cause chain | Nhầm hai quan hệ khác nhau | Duyệt cause và suppressed theo đúng cấu trúc |
-| Gói một Throwable rồi mong suppressed được sao chép lên wrapper | Bỏ sót lỗi phụ nếu chỉ đọc wrapper | Kiểm tra **wrapper.getCause().getSuppressed()** |
-| Gọi **addSuppressed(null)** hoặc tự thêm chính Throwable | Ném ngoại lệ khi thêm | Chỉ thêm một lỗi phụ hợp lệ và khác đối tượng chính |
-| Catch rồi bỏ qua ngoại lệ | Mất thông tin sự cố | Xử lý thực sự, hoặc truyền/gói lỗi có cause |
-| Ghi log ở mọi tầng trước khi rethrow | Nhiều stack trace trùng lặp | Ghi log ở một ranh giới chịu trách nhiệm |
-| Ghi toàn bộ dữ liệu đầu vào vào message lỗi | Có thể rò rỉ thông tin nhạy cảm | Chỉ giữ mã lỗi, ID tương quan và ngữ cảnh an toàn |
-| Bắt **InterruptedException** rồi bỏ qua | Mất tín hiệu hủy/ngắt | Truyền lên hoặc khôi phục interrupt |
-| Bắt rộng **Throwable** trong nghiệp vụ | Che cả **Error** nghiêm trọng | Bắt những loại ngoại lệ có thể xử lý |
-| Coi suppressed là “lỗi không quan trọng” | Bỏ qua dấu hiệu không giải phóng tài nguyên | Chẩn đoán và xử lý khi cleanup thất bại |
+| **throw new RuntimeException(e.getMessage())** | Loses cause and original stack trace | Use a **(message, cause)** constructor |
+| Printing only **getMessage()** | Hides cause/suppressed chains | Log or print the `Throwable` object |
+| Calling **initCause()** multiple times | **IllegalStateException** | Set cause through constructor from the start |
+| Calling **initCause()** after a cause-taking constructor | Invalid even if initial cause was **null** | Do not set cause a second time |
+| Closing resources manually in `finally` with throwing code | Can mask the original error | Prefer **try-with-resources** |
+| Believing **getSuppressed()** holds the entire cause chain | Confuses two different relationships | Traverse cause and suppressed according to structure |
+| Wrapping a `Throwable` and expecting suppressed to copy onto wrapper | Misses secondary errors if checking only wrapper | Inspect **wrapper.getCause().getSuppressed()** |
+| Calling **addSuppressed(null)** or adding the `Throwable` to itself | Throws an exception when adding | Add only valid secondary errors distinct from primary |
+| Catching and ignoring exceptions | Loses failure information | Actually handle, or propagate/wrap with cause |
+| Logging at every layer before rethrowing | Duplicate stack traces | Log once at a responsible boundary |
+| Putting full input payloads into error messages | Can leak sensitive information | Keep only error codes, correlation IDs, and safe context |
+| Catching **InterruptedException** and ignoring it | Loses cancellation/interrupt signal | Propagate or restore interrupt |
+| Catching broad **Throwable** in business logic | Masks critical **Error** conditions | Catch handleable exception types |
+| Treating suppressed as "unimportant errors" | Overlooks signs of unreleased resources | Diagnose and handle cleanup failures |
 
-## 14. Checklist bảo toàn ngữ cảnh lỗi
+## 14. Error Context Preservation Checklist
 
-Khi viết code có thể ném ngoại lệ, hãy tự kiểm tra:
+When writing code that can throw exceptions, check:
 
-- [ ] Thông điệp mới nói rõ **thao tác nào** thất bại, thay vì chỉ “có lỗi”.
-- [ ] Nếu gói lỗi, constructor nhận **cause** gốc.
-- [ ] Nếu dùng tài nguyên **AutoCloseable**, ưu tiên **try-with-resources**.
-- [ ] Không có **return** hoặc ngoại lệ mới trong finally làm che lỗi chính.
-- [ ] Nếu có nhiều lỗi độc lập, lựa chọn primary và suppressed có chủ đích.
-- [ ] Khi chẩn đoán, xem cả **getCause()** lẫn **getSuppressed()**.
-- [ ] Có một nơi ghi log đầy đủ Throwable, tránh log trùng lặp.
-- [ ] Thông điệp ra ngoài không tiết lộ mật khẩu, token hoặc dữ liệu nhạy cảm.
-- [ ] Không nuốt **InterruptedException** hoặc các lỗi nghiêm trọng khác.
-- [ ] Bài kiểm thử kiểm tra cấu trúc cause và suppressed, không chỉ so sánh message.
+- [ ] Does the new message state **which operation** failed rather than just "an error occurred"?
+- [ ] If wrapping an error, does the constructor accept the original **cause**?
+- [ ] If using **AutoCloseable** resources, is **try-with-resources** preferred?
+- [ ] Are there no **return** statements or new exceptions in `finally` masking the primary error?
+- [ ] If multiple independent errors occur, are primary and suppressed chosen deliberately?
+- [ ] When diagnosing, are both **getCause()** and **getSuppressed()** checked?
+- [ ] Is there one place logging the full `Throwable`, avoiding duplicate logs?
+- [ ] Do external messages avoid revealing passwords, tokens, or sensitive data?
+- [ ] Are **InterruptedException** and other critical errors not swallowed?
+- [ ] Do tests verify cause and suppressed structure, not only message equality?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Cause** trả lời “vì sao ngoại lệ hiện tại xuất hiện”, được truy cập qua **getCause()**.
-- **Suppressed exception** giữ lỗi phụ bị bỏ qua khi một lỗi khác được chọn làm primary, truy cập qua **getSuppressed()**.
-- Dùng **new SomeException(message, cause)** để truyền lỗi qua ranh giới tầng ứng dụng mà không mất nguyên nhân.
-- **try-with-resources** tự quản lý việc đóng **AutoCloseable** và giữ lỗi đóng bằng suppressed.
-- Nhiều tài nguyên được khởi tạo **từ trái sang phải** và đóng **từ phải sang trái**.
-- Một ngoại lệ được gói không tự nhận bản sao suppressed của cause; chúng vẫn nằm trên đối tượng cause.
-- **initCause()** chỉ nên dùng khi không có constructor nhận cause, và chỉ thiết lập được một lần.
-- **addSuppressed()** hữu ích cho những trường hợp tổng hợp nhiều lỗi độc lập, không phải phương án thay thế chung cho cause.
-- Không để lỗi cleanup, logging hoặc conversion làm mất stack trace gốc.
-- Việc log, trả lỗi và theo dõi thất bại phải phù hợp ranh giới trách nhiệm của từng tầng.
+- **Cause** answers "why did the current exception occur?" and is accessed via **getCause()**.
+- **Suppressed exceptions** preserve secondary errors sidelined when another error is chosen as primary, accessed via **getSuppressed()**.
+- Use **new SomeException(message, cause)** to pass errors across application-layer boundaries without losing root causes.
+- **try-with-resources** manages closing **AutoCloseable** objects automatically and keeps closing errors as suppressed exceptions.
+- Multiple resources are initialized **left-to-right** and closed **right-to-left**.
+- A wrapped exception does not automatically receive a copy of its cause's suppressed exceptions; they remain on the cause object.
+- **initCause()** should only be used when no cause constructor exists, and it can only be set once.
+- **addSuppressed()** is useful for aggregating multiple independent errors, not as a general substitute for cause.
+- Never let cleanup, logging, or conversion errors erase the original stack trace.
+- Logging, error responses, and failure tracking must align with each layer's responsibility boundary.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 API — Throwable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html)
 - [Java SE 27 API — AutoCloseable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html)

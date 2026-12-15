@@ -1,8 +1,8 @@
-# Quy tắc đóng một lần, đóng lặp và trạng thái sau khi đóng với `AutoCloseable` trong Java
+# Single Close, Repeated Close, and Post-Close State Rules with `AutoCloseable` in Java
 
-## 1. Vấn đề: “tự đóng” không đồng nghĩa với “không bao giờ đóng lặp”
+## 1. The problem: "auto-close" does not mean "never closed repeatedly"
 
-Một đối tượng `AutoCloseable` đại diện cho tài nguyên có thể kết thúc vòng đời bằng lời gọi `close()`. Đó có thể là luồng tệp, socket, kết nối cơ sở dữ liệu, một phiên giao dịch hoặc tài nguyên tự thiết kế. Từ Java 7, `try-with-resources` giúp tự gọi `close()` khi kết thúc phạm vi sử dụng:
+An `AutoCloseable` object represents a resource whose lifecycle can end via a `close()` call. That may be a file stream, socket, database connection, transaction session, or custom-designed resource. Since Java 7, `try-with-resources` automatically calls `close()` when exiting scope:
 
 ```java
 try (SomeResource resource = openResource()) {
@@ -10,19 +10,19 @@ try (SomeResource resource = openResource()) {
 }
 ```
 
-Đây là **cú pháp minh họa**: `SomeResource`, `openResource()` và `useResource(...)` không phải tên API tiêu chuẩn có sẵn. Chương trình độc lập, có thể biên dịch bằng Java 17+, được trình bày ở mục 6.
+This is **illustrative syntax**: `SomeResource`, `openResource()`, and `useResource(...)` are not built-in standard API names. A standalone program compilable with Java 17+ is presented in Section 6.
 
-Ba câu hỏi cần phân biệt:
+Three questions to distinguish:
 
-1. **Đóng một lần:** Ai sở hữu tài nguyên và chịu trách nhiệm gọi `close()`? Một mục tài nguyên trong `try-with-resources` được xử lý đóng khi kết thúc phạm vi.
-2. **Đóng lặp:** Nếu cùng đối tượng nhận **nhiều lời gọi** `close()`, lần thứ hai có làm gì, ném lỗi hoặc gây side effect không?
-3. **Trạng thái sau đóng:** Sau khi `close()` được gọi, đối tượng được phép thực hiện thao tác nào? Nếu việc đóng thất bại giữa chừng, trạng thái có chắc chắn là “đã đóng” không?
+1. **Closing once:** Who owns the resource and is responsible for calling `close()`? A resource entry in `try-with-resources` is processed for closing when exiting scope.
+2. **Repeated closing:** If the same object receives **multiple `close()` calls**, does the second call do anything, throw an error, or cause side effects?
+3. **Post-close state:** After `close()` is called, which operations is the object allowed to perform? If closing fails mid-way, is the state definitely "closed"?
 
-**Thông điệp cốt lõi:** Giao diện `AutoCloseable` cho phép quản lý tài nguyên có cấu trúc, nhưng **không tự bảo đảm `close()` là idempotent, không ngăn mọi lần gọi lặp và không đặt ra quy tắc chung cho mọi phương thức sau đóng**. Những thuộc tính đó phụ thuộc hợp đồng và cách triển khai của từng loại tài nguyên.
+**Core message:** The `AutoCloseable` interface enables structured resource management, but **does not itself guarantee `close()` is idempotent, does not prevent all repeated calls, and sets no universal rule for methods after close**. Those properties depend on each resource type's contract and implementation.
 
-## 2. Hợp đồng `AutoCloseable.close()`
+## 2. The `AutoCloseable.close()` contract
 
-`AutoCloseable` nằm trong gói `java.lang` và có phương thức:
+`AutoCloseable` resides in package `java.lang` and has the method:
 
 ```java
 public interface AutoCloseable {
@@ -30,14 +30,14 @@ public interface AutoCloseable {
 }
 ```
 
-Đây là **chữ ký giao diện rút gọn để học**, không phải tệp mã nguồn cần sao chép để khai báo lại `AutoCloseable` của JDK.
+This is a **shortened interface signature for learning**, not source code to copy to redeclare the JDK's `AutoCloseable`.
 
-- Lớp triển khai phải cung cấp một `public void close()` phù hợp (trực tiếp hoặc thông qua kế thừa).
-- Phương thức triển khai được phép khai báo **ít checked exception hơn** hoặc không khai báo checked exception nào. Không buộc mọi lớp phải `throws Exception`.
-- `try-with-resources` yêu cầu **kiểu tĩnh** của tài nguyên tương thích với `AutoCloseable`; chỉ có phương thức tên `close` nhưng không triển khai interface thì không đủ.
-- Việc gọi `close()` có ý nghĩa theo **hợp đồng của chính tài nguyên**. Interface không tự đóng file/socket, không tự thiết lập cờ `closed` và cũng không làm đối tượng thread-safe.
+- Implementing classes must provide a matching `public void close()` (directly or via inheritance).
+- The implementing method is allowed to declare **fewer checked exceptions** or declare no checked exception at all. Not every class is forced to `throws Exception`.
+- `try-with-resources` requires the resource's **static type** to be compatible with `AutoCloseable`; merely having a method named `close` without implementing the interface is insufficient.
+- Calling `close()` has meaning according to the **resource's own contract**. The interface does not automatically close files/sockets, set a `closed` flag, or make the object thread-safe.
 
-Một triển khai tối giản:
+A minimal implementation:
 
 ```java
 class SmallResource implements AutoCloseable {
@@ -47,7 +47,7 @@ class SmallResource implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("Resource is closed");
         }
-        // Làm việc khi tài nguyên còn hiệu lực.
+        // Work while the resource is still valid.
     }
 
     @Override
@@ -56,18 +56,18 @@ class SmallResource implements AutoCloseable {
             return;
         }
         closed = true;
-        // Thực hiện giải phóng thực tế nếu lớp sở hữu tài nguyên.
+        // Perform actual release if the class owns a resource.
     }
 }
 ```
 
-Đây là **khung minh họa trong một chương trình đơn luồng**, chưa giải phóng tài nguyên I/O thật. Nó cho thấy cách tự định nghĩa quy tắc “sau đóng” và cách bỏ qua lời gọi đóng lặp. Với tài nguyên thật, cần quyết định cách xử lý lỗi trong lúc giải phóng và trạng thái trung gian, không sao chép phần thân này mà bỏ qua phần quản lý tài nguyên thực.
+This is an **illustrative skeleton in a single-threaded program**, releasing no real I/O resource yet. It shows how to define an "after-close" rule and ignore repeated close calls. With real resources, you must decide how to handle errors during release and intermediate states, rather than copying this body while omitting actual resource management.
 
-## 3. Đóng một lần: trách nhiệm thuộc về ai?
+## 3. Closing once: whose responsibility is it?
 
-Về mặt thiết kế, nên có **một chủ sở hữu rõ ràng** chịu trách nhiệm kết thúc vòng đời tài nguyên. Phần mã chỉ mượn để đọc/ghi tạm thời thường không tự đóng tài nguyên nếu tài nguyên phải còn hoạt động cho caller.
+Design-wise, there should be **one clear owner** responsible for ending the resource's lifecycle. Code that merely borrows a resource for temporary reading/writing generally does not close it if the resource must remain active for the caller.
 
-Ví dụ khi hàm **tự tạo và sở hữu** luồng:
+Example when a function **creates and owns** the stream itself:
 
 ```java
 import java.io.IOException;
@@ -81,22 +81,22 @@ static String readFirstLine(Path path) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa **đặt trong một lớp Java**; `var` là cú pháp Java 10+, vì vậy ví dụ này biên dịch trên Java 17+. `reader` được tạo trong `try` và thuộc phạm vi sở hữu của lời gọi này; Java đóng nó khi trả kết quả hoặc khi một thao tác ném lỗi.
+This is an illustrative method **placed inside a Java class**; `var` is Java 10+ syntax, so this example compiles on Java 17+. `reader` is created inside `try` and owned within this call's scope; Java closes it when returning the result or when an operation throws an error.
 
-Ngược lại, nếu hàm nhận một `Reader` do caller truyền vào và caller còn muốn sử dụng sau lời gọi, hàm không nên tự ý đóng nó nếu hợp đồng không giao ownership:
+Conversely, if a function receives a `Reader` passed by the caller and the caller still intends to use it after the call, the function must not arbitrarily close it unless the contract grants ownership:
 
 ```java
 import java.io.IOException;
 import java.io.Reader;
 
 static int readOneCharacter(Reader borrowed) throws IOException {
-    return borrowed.read(); // Không đóng: caller vẫn sở hữu borrowed.
+    return borrowed.read(); // Do not close: caller still owns borrowed.
 }
 ```
 
-**Hợp đồng sở hữu** quan trọng hơn việc thêm `try-with-resources` ở mọi chỗ. Tự động đóng một tài nguyên được chia sẻ quá sớm có thể làm những chỗ khác bị lỗi.
+**The ownership contract** matters more than adding `try-with-resources` everywhere. Automatically closing a shared resource too early can cause failures elsewhere.
 
-### Một mục tài nguyên, một lần đóng do cú pháp tạo ra
+### One resource entry, one close generated by syntax
 
 ```java
 try (SmallResource r = new SmallResource()) {
@@ -104,52 +104,52 @@ try (SmallResource r = new SmallResource()) {
 }
 ```
 
-Nếu khởi tạo thành công và `r` khác `null`, Java thực hiện thao tác đóng của mục `r` khi rời khối. Việc thoát bằng đường thông thường, `return` hoặc ngoại lệ không làm bỏ qua xử lý đóng theo luồng điều khiển Java thông thường.
+If initialization succeeds and `r` is non-`null`, Java executes the closing action for entry `r` upon leaving the block. Exiting normally, via `return`, or via exception does not skip closing under normal Java control flow.
 
-Tuy nhiên, câu này **không phải lời hứa “mỗi đối tượng chỉ có đúng một lời gọi `close()` trong cả chương trình”**. Người lập trình vẫn có thể gọi `r.close()` bên trong khối, gọi nó từ một hàm khác, hoặc đưa cùng đối tượng vào nhiều mục tài nguyên.
+However, this statement **is not a promise that "each object has at most one `close()` call in the entire program"**. A programmer can still call `r.close()` inside the block, call it from another function, or place the same object into multiple resource entries.
 
-Nếu khởi tạo tài nguyên thất bại, những tài nguyên đã khởi tạo thành công ở các mục trước đó vẫn được đóng; đối tượng chưa khởi tạo thành công không tự trở thành một tài nguyên đã đăng ký để đóng. Trường hợp nguồn `null` thì thao tác tự động đóng bỏ qua nguồn đó, nhưng truy cập vào nó trong thân `try` vẫn có thể gây `NullPointerException`.
+If resource initialization fails, resources successfully initialized in earlier entries are still closed; an object not successfully initialized does not register as an entry to close. If a resource is `null`, auto-close skips it, though accessing it inside the `try` body can still trigger a `NullPointerException`.
 
-## 4. Đóng lặp: khái niệm *idempotent* và sự khác biệt giữa hai interface
+## 4. Repeated close: the *idempotent* concept and the difference between the two interfaces
 
-**Idempotent** nghĩa là việc thực hiện cùng thao tác thêm lần nữa không làm thay đổi **trạng thái/kết quả mong muốn của tài nguyên** sau lần đầu đã hoàn tất. Với `close()` idempotent, tài nguyên đã đóng sẽ không bị giải phóng hai lần hoặc làm biến đổi vòng đời theo cách ngoài dự kiến.
+**Idempotent** means performing the same operation again does not alter the **intended state/outcome of the resource** after the first execution completed. With an idempotent `close()`, an already closed resource will not be released twice or undergo unexpected lifecycle changes.
 
-Cần tách:
+Distinguish between:
 
-- **Số lần `close()` được gọi:** có thể là 2 hoặc nhiều hơn.
-- **Số lần tài nguyên thực sự được giải phóng:** một triển khai idempotent thường bảo vệ để chỉ giải phóng một lần.
-- **Số lần in log/đếm lời gọi:** một chương trình có thể vẫn ghi log mỗi lần gọi, dù trạng thái tài nguyên sau đóng không đổi. Vì vậy không nên chỉ đếm log rồi kết luận tài nguyên đã được giải phóng nhiều lần.
+- **Number of times `close()` is called:** may be 2 or more.
+- **Number of times the resource is actually released:** an idempotent implementation usually guards to release only once.
+- **Number of log lines / call counts:** a program might still log every call even if the closed resource's state does not change. Therefore, do not count log lines alone and conclude the resource was released multiple times.
 
-Hai giao diện có hợp đồng khác nhau:
+The two interfaces have different contracts:
 
-| Đặc điểm | `java.lang.AutoCloseable` | `java.io.Closeable` |
+| Characteristic | `java.lang.AutoCloseable` | `java.io.Closeable` |
 | --- | --- | --- |
-| Quan hệ | Giao diện tổng quát của tài nguyên có thể đóng | `Closeable extends AutoCloseable` |
-| Chữ ký chính | `void close() throws Exception` | `void close() throws IOException` |
-| Đóng lặp | **Không bắt buộc** `close()` idempotent | Hợp đồng yêu cầu gọi `close()` trên một tài nguyên **đã đóng** không có tác dụng |
-| Khả năng dùng `try-with-resources` | Có | Có |
-| Loại lỗi checked | Có thể rộng là `Exception`; triển khai được phép hẹp hơn | Thường theo hợp đồng `IOException` |
+| Relationship | General interface for closable resources | `Closeable extends AutoCloseable` |
+| Primary signature | `void close() throws Exception` | `void close() throws IOException` |
+| Repeated closing | **Not required** for `close()` to be idempotent | Contract requires calling `close()` on an **already closed** resource to have no effect |
+| Usable with `try-with-resources` | Yes | Yes |
+| Checked error type | May be broad `Exception`; implementations may narrow | Usually follows the `IOException` contract |
 
-Javadoc của `AutoCloseable` **khuyến khích** nhà triển khai viết `close()` idempotent nếu phù hợp, nhưng **không bắt buộc**. Một lớp triển khai `AutoCloseable` có thể ném lỗi hoặc có side effect ở lần gọi sau. `Closeable` có hợp đồng chặt hơn: với đối tượng đã ở trạng thái đóng, gọi `close()` thêm lần nữa không có tác dụng.
+The Javadoc of `AutoCloseable` **encourages** implementers to write an idempotent `close()` where appropriate, but **does not require it**. A class implementing `AutoCloseable` may throw an error or have side effects on later calls. `Closeable` has a stricter contract: for an object already in the closed state, calling `close()` again has no effect.
 
-Đừng hiểu yêu cầu của `Closeable` như một quy tắc rằng mọi thao tác `close()` đều chắc chắn thành công hoặc mọi implementation đều hoàn hảo. Nếu lần đóng trước **đã báo lỗi**, ứng dụng vẫn phải dựa vào hợp đồng cụ thể để biết tài nguyên có thật sự được đóng hay không.
+Do not read `Closeable`'s requirement as a rule that every `close()` always succeeds or every implementation is flawless. If the previous close **reported an error**, the application must still rely on the specific contract to know whether the resource was actually closed.
 
-## 5. Vì sao `try-with-resources` vẫn có thể gọi `close()` nhiều lần?
+## 5. Why can `try-with-resources` still call `close()` multiple times?
 
-### 5.1. Gọi thủ công bên trong `try`
+### 5.1. Calling manually inside `try`
 
 ```java
 try (SmallResource r = new SmallResource()) {
     r.use();
-    r.close(); // Gọi thủ công lần thứ nhất.
-}              // Java vẫn thực hiện thao tác đóng tự động.
+    r.close(); // Manual first call.
+}              // Java still performs the automatic close.
 ```
 
-Khi rời khối, Java **không tự phát hiện** rằng lập trình viên đã gọi `close()` trước đó để bỏ qua phần đóng của mục tài nguyên. Nếu lớp không bảo vệ đóng lặp, lần sau có thể có hiệu ứng khác hoặc ném ngoại lệ.
+Upon leaving the block, Java **does not automatically detect** that the programmer already called `close()` earlier to skip closing the resource entry. If the class does not guard against repeated closing, the later call may have different effects or throw an exception.
 
-**Thực hành tốt:** trong trường hợp sở hữu rõ ràng, thường **để `try-with-resources` tự đóng**, không gọi `close()` thủ công bên trong khối. Chỉ làm việc đó nếu hợp đồng thật sự đòi hỏi giải phóng sớm và đã thiết kế trạng thái cho tình huống gọi lặp.
+**Good practice:** when ownership is clear, usually **let `try-with-resources` close automatically** and do not call `close()` manually inside the block. Only do so if the contract genuinely requires early release and state is designed for repeated calls.
 
-### 5.2. Cùng một đối tượng xuất hiện ở hai mục tài nguyên
+### 5.2. The same object appearing in two resource entries
 
 ```java
 Unguarded shared = new Unguarded();
@@ -160,13 +160,13 @@ try (Unguarded first = shared;
 }
 ```
 
-Ở đây `first` và `second` là hai biến khác nhau **cùng trỏ đến một đối tượng**. Java xử lý từng mục tài nguyên, gọi `second.close()` rồi `first.close()`, nên cùng đối tượng nhận **hai lời gọi**. Cú pháp không tự loại bỏ phần tử trùng hoặc kiểm tra “đã gọi close cho identity này chưa”.
+Here `first` and `second` are two distinct variables **pointing to the same object**. Java processes each resource entry, calling `second.close()` then `first.close()`, so the same object receives **two calls**. The syntax does not deduplicate entries or check "has close already been called for this identity".
 
-Đoạn trên sử dụng lớp `Unguarded` trong chương trình chạy đầy đủ ở mục 6. Với tài nguyên thật, việc chia sẻ ownership kiểu này thường không nên làm trừ khi API hỗ trợ đóng lặp an toàn.
+The snippet above uses the `Unguarded` class in the full runnable program in Section 6. With real resources, sharing ownership like this should generally be avoided unless the API safely supports repeated closing.
 
-### 5.3. Dùng biến tài nguyên đã khai báo trước
+### 5.3. Using a pre-declared resource variable
 
-Từ Java 9, một biến `final` hoặc *effectively final* có thể xuất hiện trực tiếp trong ngoặc:
+Since Java 9, a `final` or *effectively final* variable can appear directly in the parentheses:
 
 ```java
 SmallResource resource = new SmallResource();
@@ -175,18 +175,18 @@ try (resource) {
 }
 ```
 
-Sau khi khối kết thúc, **biến `resource` vẫn tồn tại trong phạm vi**, nhưng đối tượng mà nó trỏ tới đã nhận lời gọi `close()`. Java **không tự gán biến về `null`**. Vì thế, việc biến còn tồn tại không có nghĩa tài nguyên còn mở. Cú pháp `try (resource)` được bổ sung ở Java 9; phần khai báo tài nguyên trong ngoặc đã có từ Java 7.
+After the block ends, **the `resource` variable still exists in scope**, but the object it points to has received a `close()` call. Java **does not automatically set the variable to `null`**. Thus, the variable still being in scope does not mean the resource is still open. The `try (resource)` syntax was added in Java 9; declaring resources inside the parentheses dates from Java 7.
 
-Nếu gọi `resource.close()` một lần nữa sau đó, hành vi vẫn theo hợp đồng của lớp triển khai. Tương tự, đưa biến đó vào một khối `try (resource)` khác sẽ khiến nó được đóng lại khi khối thứ hai kết thúc; điều này không có nghĩa tài nguyên tự mở lại.
+If `resource.close()` is called again afterward, behavior still follows the implementing class's contract. Similarly, putting that variable into another `try (resource)` block causes it to be closed again when the second block ends; this does not mean the resource reopens itself.
 
-## 6. Chương trình Java 17+ đầy đủ: đóng một lần và hai lời gọi vào cùng đối tượng
+## 6. Complete Java 17+ program: closing once and two calls on the same object
 
-Ví dụ minh họa hai lớp:
+The example illustrates two classes:
 
-- `Guarded` đánh dấu trạng thái và bỏ qua các lần đóng sau, nên số lần **giải phóng theo logic** là 1.
-- `Unguarded` không có bước bảo vệ, nên số lần gọi `close()` được phản ánh rõ qua bộ đếm; nó mô phỏng một triển khai `AutoCloseable` **không idempotent về side effect**.
+- `Guarded` marks state and ignores subsequent closes, so the number of **logical releases** is 1.
+- `Unguarded` has no guard step, so the number of `close()` calls is clearly reflected via a counter; it models an `AutoCloseable` implementation that is **not idempotent with respect to side effects**.
 
-Tạo tệp **`CloseLifecycleDemo.java`**:
+Create the file **`CloseLifecycleDemo.java`**:
 
 ```java
 public class CloseLifecycleDemo {
@@ -244,15 +244,15 @@ public class CloseLifecycleDemo {
     public static void main(String[] args) {
         Guarded resource = new Guarded("A");
 
-        // Java 9+: resource là biến effectively final tạo sẵn.
+        // Java 9+: resource is a pre-declared effectively final variable.
         try (resource) {
             resource.use();
-            resource.close(); // Minh họa đóng thủ công.
+            resource.close(); // Illustrates manual close.
             System.out.println("inside try, closed = "
                     + resource.isClosed());
         }
 
-        resource.close(); // Thêm một lời gọi ngoài try.
+        resource.close(); // Another call outside try.
         System.out.println("release count = "
                 + resource.releaseCount());
 
@@ -264,7 +264,7 @@ public class CloseLifecycleDemo {
 
         Unguarded shared = new Unguarded();
 
-        // Hai mục tài nguyên cùng trỏ đến một đối tượng.
+        // Two resource entries pointing to the same object.
         try (Unguarded first = shared; Unguarded second = shared) {
             System.out.println("same instance in two entries");
         }
@@ -275,14 +275,14 @@ public class CloseLifecycleDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 CloseLifecycleDemo.java
 java CloseLifecycleDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 open A
@@ -297,20 +297,20 @@ unguarded close #2
 unguarded calls = 2
 ```
 
-Diễn giải từng phần:
+Walkthrough of each part:
 
-1. `resource` được tạo và ở trạng thái mở. Lệnh `use()` đầu tiên chạy thành công.
-2. Lệnh `resource.close()` thủ công đánh dấu `closed = true`, tăng `releases` lên 1 rồi in `release A`.
-3. Khi rời `try (resource)`, Java vẫn gọi `close()`. Vì có `if (closed) return;`, lần này không tăng `releases` và không in thêm.
-4. `resource.close()` sau khối là lời gọi thứ ba; `releases` vẫn là 1 vì lớp bảo vệ đóng lặp.
-5. `resource.use()` sau đóng ném `IllegalStateException` theo quy tắc do `Guarded` tự định nghĩa.
-6. `first` và `second` cùng tham chiếu tới `shared`. Hai lần đóng tự động gọi cùng một `Unguarded.close()`, làm bộ đếm lên 2.
+1. `resource` is created and in the open state. The first `use()` call succeeds.
+2. The manual `resource.close()` sets `closed = true`, increments `releases` to 1, and prints `release A`.
+3. When leaving `try (resource)`, Java still calls `close()`. Because of `if (closed) return;`, this time it does not increment `releases` and prints nothing more.
+4. `resource.close()` after the block is the third call; `releases` remains 1 because the class guards against repeated closing.
+5. `resource.use()` after close throws `IllegalStateException` per the rule defined by `Guarded`.
+6. `first` and `second` both reference `shared`. Two automatic closes invoke the same `Unguarded.close()`, raising the counter to 2.
 
-**Giới hạn mẫu:** hai lớp chỉ mô phỏng việc “giải phóng”, không sở hữu socket hay file descriptor thật, và biến boolean chưa bảo đảm an toàn khi bị nhiều luồng truy cập đồng thời. Trong ứng dụng thực tế, mã giải phóng tài nguyên và xử lý lỗi cần được viết theo hợp đồng của hệ thống.
+**Sample limitation:** the two classes only simulate "releasing", holding no real sockets or file descriptors, and the boolean variable is not safe under concurrent multi-threaded access. In real applications, resource release code and error handling must be written per system contracts.
 
-## 7. Sau khi đóng: trạng thái không được `AutoCloseable` quy định chung
+## 7. After close: state is not universally specified by `AutoCloseable`
 
-Với `Guarded` trong ví dụ, sau khi `closed` được đặt thành `true`, phương thức `use()` chủ động từ chối sử dụng:
+In `Guarded` from the example, once `closed` is set to `true`, `use()` actively rejects usage:
 
 ```java
 if (closed) {
@@ -318,35 +318,35 @@ if (closed) {
 }
 ```
 
-Đây là **chính sách của lớp `Guarded`**, không phải quy tắc mà Java tự chèn vào mọi lớp triển khai `AutoCloseable`.
+This is **`Guarded`'s own policy**, not a rule Java automatically injects into every `AutoCloseable`-implementing class.
 
-Những hành vi có thể gặp ở các loại tài nguyên khác nhau:
+Possible behaviors across different resource types:
 
-| Sau `close()` | Hành vi có thể có | Cần ghi nhớ |
+| After `close()` | Possible behavior | Takeaway |
 | --- | --- | --- |
-| Gọi `read()`, `write()` hoặc thao tác I/O | Có thể ném `IOException` hoặc lỗi trạng thái tương ứng | Đọc hợp đồng của lớp cụ thể, không dựa vào interface chung |
-| Gọi `execute()` trên đối tượng database đã đóng | Có thể báo `SQLException` theo API | Không coi tham chiếu còn tồn tại là kết nối còn mở |
-| Gọi `isClosed()` nếu lớp có hỗ trợ | Trả trạng thái theo định nghĩa lớp | `AutoCloseable` **không định nghĩa** `isClosed()` |
-| Gọi `close()` lần nữa | Có thể không có tác dụng, gây side effect hoặc thất bại | `AutoCloseable` không đòi idempotence |
-| Gọi phương thức lấy thông tin đã lưu | Một số lớp vẫn cho phép, một số lớp cấm | Quy tắc do lớp/ API xác định |
-| Gọi `open()` hoặc tạo lại đối tượng | Phụ thuộc loại tài nguyên | `AutoCloseable` không cung cấp cơ chế tự mở lại |
+| Calling `read()`, `write()`, or I/O operations | May throw `IOException` or corresponding state error | Read the concrete class contract, do not rely on the general interface |
+| Calling `execute()` on a closed database object | May report `SQLException` per API | Do not treat a live reference as an open connection |
+| Calling `isClosed()` if the class provides it | Returns state as defined by the class | `AutoCloseable` **does not define** `isClosed()` |
+| Calling `close()` again | May have no effect, cause side effects, or fail | `AutoCloseable` does not demand idempotence |
+| Calling methods that retrieve cached info | Some classes still allow, some forbid | Rules are determined by the class/API |
+| Calling `open()` or recreating the object | Depends on resource type | `AutoCloseable` provides no automatic reopen mechanism |
 
-Một ví dụ đặc biệt trong JDK: `java.io.ByteArrayInputStream.close()` không có tác dụng đối với việc đọc từ mảng byte của nó; đối tượng vẫn có thể đọc dữ liệu sau `close()`. Điều này nhắc rằng **“đã gọi `close()`” không mặc nhiên đồng nghĩa với “mọi phương thức của đối tượng sẽ ném lỗi”**.
+A notable example in the JDK: `java.io.ByteArrayInputStream.close()` has no effect on reading from its byte array; the object can still read data after `close()`. This is a reminder that **"having called `close()`" does not automatically mean "every method on the object will throw an error"**.
 
-Ngược lại, với các tài nguyên gắn với hệ điều hành hoặc dịch vụ bên ngoài, ứng dụng nên coi lời gọi `close()` là mốc **kết thúc quyền sử dụng**, trừ khi hợp đồng tài nguyên nói rõ có thể tiếp tục.
+Conversely, for resources tied to the OS or external services, applications should treat `close()` as the boundary **ending permission to use**, unless the resource contract explicitly states usage may continue.
 
-### Nên dùng một trạng thái hay nhiều trạng thái?
+### Should you use one state or multiple states?
 
-Với tài nguyên đơn giản, mô hình có thể chỉ là:
+For simple resources, the model may just be:
 
 ```text
 OPEN --close()--> CLOSED
 
-CLOSED --close()--> CLOSED    (nếu thiết kế idempotent)
-CLOSED --use()----> ERROR     (nếu hợp đồng không cho sử dụng lại)
+CLOSED --close()--> CLOSED    (if designed idempotently)
+CLOSED --use()----> ERROR     (if contract forbids reuse)
 ```
 
-Với tài nguyên phức tạp, có thể cần:
+For complex resources, you may need:
 
 ```text
 OPEN --> CLOSING --> CLOSED
@@ -354,48 +354,48 @@ OPEN --> CLOSING --> CLOSED
           +-------> FAILED / PARTIALLY_CLOSED
 ```
 
-Sơ đồ thứ hai chỉ là **mô hình thiết kế**, không phải những trạng thái bắt buộc của `AutoCloseable`. Một kết nối có thể được đóng một phần khi thao tác dọn dẹp thất bại; việc nên thử đóng lại, báo lỗi vĩnh viễn hay mở một tài nguyên mới phải theo API cụ thể.
+The second diagram is only a **design model**, not mandatory states of `AutoCloseable`. A connection can become partially closed if cleanup fails; whether to retry closing, report a permanent error, or open a new resource depends on the specific API.
 
-## 8. Nếu `close()` ném ngoại lệ thì tài nguyên đã đóng chưa?
+## 8. If `close()` throws an exception, is the resource closed?
 
-**Không thể khẳng định chỉ từ chữ ký `AutoCloseable`.** Phương thức `close()` có thể ném checked exception như `IOException`, `SQLException` hay kiểu do ứng dụng định nghĩa, hoặc ném unchecked exception. Việc thất bại xảy ra **trước**, **giữa** hoặc **sau** các bước giải phóng tùy triển khai.
+**It cannot be determined from the `AutoCloseable` signature alone.** `close()` can throw checked exceptions like `IOException`, `SQLException`, or application-defined types, or unchecked exceptions. Failure may occur **before**, **during**, or **after** release steps depending on the implementation.
 
-Xét hai cách bố trí trạng thái, chỉ để phân tích:
+Consider two state layouts, purely for analysis:
 
 ```java
-// Mẫu A (minh họa): ngăn retry trước khi thực hiện dọn dẹp.
+// Pattern A (illustrative): prevent retry before performing cleanup.
 @Override
 public void close() throws java.io.IOException {
     if (closed) return;
     closed = true;
-    releaseOwnedResource(); // Có thể ném IOException.
+    releaseOwnedResource(); // May throw IOException.
 }
 ```
 
-`releaseOwnedResource()` là phương thức do ứng dụng định nghĩa. Nếu nó thất bại, `closed` đã là `true`, nên lần gọi tiếp theo bị bỏ qua. Cách này giúp tránh việc giải phóng lặp trong vài thiết kế, nhưng có thể để lại tài nguyên **chưa giải phóng hoàn toàn**. Không nên đánh đồng cờ `closed` với bằng chứng hệ điều hành đã giải phóng mọi thứ.
+`releaseOwnedResource()` is an application-defined method. If it fails, `closed` is already `true`, so subsequent calls are skipped. This avoids repeated release in some designs, yet can leave the resource **not completely released**. Do not equate the `closed` flag with proof that the OS released everything.
 
 ```java
-// Mẫu B (minh họa): chỉ đổi trạng thái sau khi dọn dẹp thành công.
+// Pattern B (illustrative): change state only after cleanup succeeds.
 @Override
 public void close() throws java.io.IOException {
     if (closed) return;
-    releaseOwnedResource(); // Có thể ném IOException.
+    releaseOwnedResource(); // May throw IOException.
     closed = true;
 }
 ```
 
-Nếu giải phóng thất bại, cờ vẫn là `false`, nhưng **điều đó cũng không bảo đảm retry an toàn**: lần đầu có thể đã giải phóng một phần tài nguyên. Đây là lý do vòng đời tài nguyên thật cần hợp đồng riêng cho lỗi đóng và chính sách thử lại.
+If release fails, the flag remains `false`, but **that does not guarantee retrying is safe either**: the first call may have partially released the resource. That is why real resource lifecycles need explicit contracts for close errors and retry policies.
 
-**Hướng tiếp cận an toàn:** ưu tiên để API đóng tự quản lý trạng thái đúng; không viết vòng lặp retry `close()` chung cho mọi `AutoCloseable`. Nếu tài nguyên bị lỗi đóng, báo lỗi và ghi nhận các thông tin cần thiết. Khi muốn retry, phải xác minh API đó **cho phép và định nghĩa rõ** hành vi retry.
+**Safe approach:** prefer letting the closing API manage state properly; do not write a generic `close()` retry loop for arbitrary `AutoCloseable`s. If a resource fails to close, report the error and log necessary details. When retrying is desired, verify the API **explicitly allows and defines** retry behavior.
 
-## 9. Ngoại lệ khi đóng và cơ chế `try-with-resources`
+## 9. Close exceptions and the `try-with-resources` mechanism
 
-`try-with-resources` ưu tiên giữ ngoại lệ từ thân `try`, rồi đính kèm những ngoại lệ phát sinh khi đóng tài nguyên theo cơ chế **suppressed exceptions**:
+`try-with-resources` prioritizes preserving exceptions from the `try` body, then attaches exceptions thrown while closing resources via **suppressed exceptions**:
 
 ```java
 import java.io.IOException;
 
-// Class minh họa; khai báo trong một lớp Java phù hợp.
+// Illustrative class; declare inside an appropriate Java class.
 class FaultyResource implements AutoCloseable {
     @Override
     public void close() throws IOException {
@@ -403,7 +403,7 @@ class FaultyResource implements AutoCloseable {
     }
 }
 
-// Đặt trong phương thức hoặc main:
+// Place inside a method or main:
 try (FaultyResource r = new FaultyResource()) {
     throw new IOException("work failed");
 } catch (IOException ex) {
@@ -412,61 +412,61 @@ try (FaultyResource r = new FaultyResource()) {
 }
 ```
 
-Thân `try` ném `IOException("work failed")` và `close()` ném `IOException("close failed")`. Ngoại lệ `work failed` vẫn là **ngoại lệ chính**, lỗi `close failed` được thêm vào danh sách trả bởi `getSuppressed()`.
+The `try` body throws `IOException("work failed")` and `close()` throws `IOException("close failed")`. The `work failed` exception remains the **primary exception**, while `close failed` is added to the list returned by `getSuppressed()`.
 
-Nếu thân `try` thành công nhưng `close()` thất bại, lỗi `close()` có thể trở thành ngoại lệ chính. Nếu có nhiều tài nguyên, chúng được đóng **theo thứ tự ngược với thứ tự khai báo**, và các lỗi đóng phát sinh sau có thể được gắn suppressed vào lỗi chính. Không có cơ chế “tự retry `close()` đến khi thành công” từ cú pháp này.
+If the `try` body succeeds but `close()` fails, the `close()` error can become the primary exception. If there are multiple resources, they are closed **in reverse order of declaration**, and subsequent close errors may be attached as suppressed onto the primary error. There is no "auto-retry `close()` until success" mechanism in this syntax.
 
-Quan trọng: **đừng tự động gọi `close()` lần nữa trong `catch`** chỉ vì gặp lỗi đóng. Lỗi thứ hai có thể không có tác dụng, có tác dụng phụ hoặc che khuất lỗi ban đầu tùy lớp. Khi cần chẩn đoán, đọc `getSuppressed()`, giữ stack trace và hợp đồng API của đối tượng.
+Important: **do not automatically call `close()` again inside `catch`** just because a close error occurred. The second call may have no effect, have side effects, or obscure the initial error depending on the class. For diagnostics, inspect `getSuppressed()`, keep stack traces, and consult the object's API contract.
 
-## 10. Tài nguyên bọc ngoài và quyền sở hữu: tránh đóng trùng
+## 10. Wrapper resources and ownership: avoid duplicate closing
 
-Nhiều tài nguyên là *wrapper* quanh tài nguyên khác, ví dụ một `BufferedReader` bọc một `Reader`. Nếu wrapper **sở hữu** tài nguyên bên trong và `close()` của nó đóng luôn bên trong, việc bạn đăng ký cả hai làm hai mục tài nguyên riêng có thể dẫn đến **nhiều lời gọi đóng** lên đối tượng bên trong.
+Many resources are *wrappers* around another resource, such as a `BufferedReader` wrapping a `Reader`. If the wrapper **owns** the inner resource and its `close()` also closes the inner resource, registering both as two separate resource entries can lead to **multiple close calls** on the inner object.
 
 ```java
 import java.io.BufferedReader;
 import java.io.Reader;
 
-// Minh họa: 'source' do ứng dụng cung cấp.
+// Illustrative: 'source' is provided by the application.
 Reader source = obtainReader();
 try (BufferedReader buffered = new BufferedReader(source)) {
     System.out.println(buffered.readLine());
 }
 ```
 
-`obtainReader()` là hàm do ứng dụng định nghĩa, chưa được cung cấp trong đoạn mã. Trong trường hợp thông thường, đóng `buffered` sẽ đóng `source` mà nó bọc. Nếu `source` là tài nguyên được chia sẻ với nơi khác, **đừng bàn giao nó cho một wrapper sẽ tự đóng** trừ khi hợp đồng ownership cho phép.
+`obtainReader()` is an application-defined function not provided in the snippet. Normally, closing `buffered` closes the `source` it wraps. If `source` is shared elsewhere, **do not hand it to a wrapper that will close it** unless the ownership contract allows it.
 
-Quy tắc thiết kế hữu ích:
+Useful design rules:
 
-- Tài nguyên do hàm **tạo mới và sở hữu**: hàm đóng (thường qua `try-with-resources`).
-- Tài nguyên chỉ **đi mượn** từ caller: không tự đóng nếu caller còn cần sử dụng.
-- Tài nguyên **được wrapper nhận quyền sở hữu**: hiểu rõ wrapper có đóng tài nguyên gốc không, tránh tạo nhiều chủ sở hữu không phối hợp.
-- Tài nguyên dùng chung nhiều luồng: cần cơ chế ownership và đồng bộ, không dùng duy nhất cờ `boolean closed` thông thường rồi mặc định an toàn trong race condition.
+- Resources **created and owned** by a function: the function closes them (usually via `try-with-resources`).
+- Resources merely **borrowed** from the caller: do not close if the caller still needs to use them.
+- Resources **whose ownership is accepted by a wrapper**: understand whether the wrapper closes the underlying resource, avoiding multiple uncoordinated owners.
+- Multi-threaded shared resources: require ownership and synchronization mechanisms; do not use only an ordinary `boolean closed` flag and assume safety under race conditions.
 
-Nếu một thư viện cung cấp cơ chế đếm tham chiếu (reference counting), pooling hoặc lease, hãy làm theo quy tắc trả tài nguyên/giải phóng **của thư viện**. `AutoCloseable` tự nó không quyết định rằng gọi `close()` là phá hủy vật lý, trả kết nối vào pool hay chỉ kết thúc lease.
+If a library provides reference counting, pooling, or leases, follow **the library's** resource return/release rules. `AutoCloseable` itself does not decide whether calling `close()` means physical destruction, returning a connection to a pool, or ending a lease.
 
-## 11. Các lỗi thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm/sai | Cách xử lý |
+| Mistake | Why it is dangerous/wrong | How to handle |
 | --- | --- | --- |
-| Nghĩ `try-with-resources` bảo đảm một đối tượng chỉ được gọi `close()` đúng một lần trong đời | Có thể gọi thủ công, đăng ký trùng hoặc dùng lại cùng tham chiếu | Quản lý ownership; thiết kế đóng lặp an toàn khi thích hợp |
-| Nghĩ `AutoCloseable.close()` đương nhiên idempotent | Interface không yêu cầu | Đọc API cụ thể; cân nhắc bảo vệ trạng thái |
-| Nhầm `AutoCloseable` và `Closeable` có cùng hợp đồng đóng lặp | `Closeable` có quy tắc gọi lại trên đối tượng đã đóng không có tác dụng | Phân biệt giao diện và hợp đồng `close()` |
-| Gọi `close()` thủ công bên trong `try` mà không cân nhắc lần đóng tự động | Gây lời gọi lặp không cần thiết | Thông thường để `try` tự đóng |
-| Hai mục tài nguyên cùng trỏ đến một đối tượng | `close()` có thể bị gọi hai lần | Chỉ có một mục sở hữu hoặc bảo đảm quy tắc đóng lặp |
-| Giữ tham chiếu ngoài `try` rồi tiếp tục `use()` | Tham chiếu còn, tài nguyên có thể đã đóng | Kiểm tra hợp đồng và vòng đời, không tái sử dụng sai |
-| Tưởng `AutoCloseable` cung cấp `isClosed()` | Giao diện chỉ đặt hợp đồng đóng | Dựa vào API/trạng thái của lớp cụ thể |
-| Luôn ném `IllegalStateException` sau `close()` | Không phải hành vi chung của mọi tài nguyên | Chỉ là một lựa chọn thiết kế của lớp |
-| Coi `close()` ném lỗi là chắc chắn chưa đóng | Có thể đã giải phóng một phần hoặc toàn bộ | Thiết kế xử lý lỗi/trạng thái theo API |
-| Retry `close()` vô điều kiện khi thất bại | Có thể gây side effect hoặc đóng lặp | Chỉ retry nếu API cho phép |
-| Tạo wrapper rồi tự đóng cả wrapper lẫn nguồn dù wrapper đã đóng nguồn | Có thể đóng trùng, đặc biệt với đối tượng không idempotent | Thỏa thuận ownership của các tầng |
-| Chỉ đọc lỗi chính mà bỏ qua `getSuppressed()` | Mất thông tin lỗi đóng tài nguyên | Kiểm tra suppressed khi cần chẩn đoán |
-| Dùng `boolean closed` không đồng bộ cho đối tượng đa luồng | Có thể race và giải phóng tài nguyên nhiều lần | Áp dụng đồng bộ/thiết kế thread-safe phù hợp |
+| Thinking `try-with-resources` guarantees an object has `close()` called exactly once in its lifetime | Can still be called manually, registered twice, or reuse the same reference | Manage ownership; design safe repeated closing when appropriate |
+| Thinking `AutoCloseable.close()` is automatically idempotent | Interface does not require it | Read specific API; consider state guards |
+| Confusing `AutoCloseable` and `Closeable` as having the same repeated-close contract | `Closeable` requires calling again on a closed object to have no effect | Distinguish the interfaces and `close()` contracts |
+| Calling `close()` manually inside `try` without accounting for auto-close | Causes unnecessary repeated calls | Normally let `try` close automatically |
+| Two resource entries pointing to the same object | `close()` may be called twice | Keep one owning entry or ensure repeated-close rules |
+| Keeping a reference outside `try` and continuing `use()` | Reference persists, yet resource may be closed | Check contract and lifecycle, do not reuse improperly |
+| Assuming `AutoCloseable` provides `isClosed()` | Interface only specifies the close contract | Rely on concrete class API/state |
+| Expecting `IllegalStateException` always after `close()` | Not universal behavior across all resources | Merely one class's design choice |
+| Treating a throwing `close()` as definitely unclosed | May have released partially or fully | Design error/state handling per API |
+| Unconditionally retrying `close()` on failure | May cause side effects or repeated closes | Retry only if the API permits |
+| Creating a wrapper and closing both wrapper and source when wrapper closes source | Can double-close, especially for non-idempotent objects | Agree on ownership across layers |
+| Reading only the primary error and ignoring `getSuppressed()` | Loses resource closing failure details | Inspect suppressed errors when diagnosing |
+| Using unsynchronized `boolean closed` on multi-threaded objects | Can race and release resources multiple times | Apply proper synchronization/thread-safe design |
 
-**Điểm cần nhớ:** Mục tiêu của đóng tài nguyên là **giải phóng đúng và bảo vệ vòng đời**, không phải chỉ tăng bộ đếm hoặc đặt cờ. Với tài nguyên thật, kiểm tra tình huống đóng thành công, đóng thất bại giữa chừng, đóng lặp, dùng sau đóng và nhiều luồng nếu có.
+**Point to remember:** The goal of closing resources is **proper release and lifecycle protection**, not merely incrementing counters or setting flags. With real resources, test successful close, mid-close failure, repeated close, use-after-close, and concurrency if applicable.
 
-## 12. Bài tập tự kiểm tra và đáp án
+## 12. Self-check exercises and answers
 
-### Bài 1. Có phải `close()` chỉ được gọi một lần?
+### Exercise 1. Is `close()` only called once?
 
 ```java
 Unguarded x = new Unguarded();
@@ -475,17 +475,17 @@ try (Unguarded a = x; Unguarded b = x) {
 }
 ```
 
-**Câu hỏi:** Cùng đối tượng `x` nhận bao nhiêu lời gọi `close()` khi rời khối, giả sử các bước không ném lỗi?
+**Question:** How many `close()` calls does the same object `x` receive upon leaving the block, assuming no steps throw errors?
 
-**Đáp án:** Hai. Java đóng **hai mục tài nguyên** `b` rồi `a`; cả hai tham chiếu tới cùng `x`. `try-with-resources` không tự loại bỏ tham chiếu trùng.
+**Answer:** Two. Java closes **two resource entries** `b` then `a`; both reference the same `x`. `try-with-resources` does not deduplicate references.
 
-### Bài 2. So sánh hai giao diện
+### Exercise 2. Comparing the two interfaces
 
-**Câu hỏi:** `AutoCloseable` có bắt buộc `close()` idempotent không? `Closeable` quy định thế nào khi đối tượng đã đóng?
+**Question:** Does `AutoCloseable` require `close()` to be idempotent? How does `Closeable` specify behavior when the object is already closed?
 
-**Đáp án:** `AutoCloseable` không bắt buộc idempotence, dù khuyến khích thiết kế như vậy. Hợp đồng `java.io.Closeable` yêu cầu gọi `close()` khi đối tượng đã ở trạng thái đóng không có tác dụng.
+**Answer:** `AutoCloseable` does not require idempotence, though designing it that way is encouraged. The `java.io.Closeable` contract requires that calling `close()` when the object is already in the closed state has no effect.
 
-### Bài 3. Biến có sẵn sau `try`
+### Exercise 3. Pre-declared variable after `try`
 
 ```java
 Guarded resource = new Guarded("X");
@@ -495,35 +495,35 @@ try (resource) {
 System.out.println(resource.isClosed());
 ```
 
-**Câu hỏi:** Trên Java 17, đoạn này hợp lệ không và thông thường in gì với lớp `Guarded` của mục 6?
+**Question:** On Java 17, is this valid and what does it normally print with `Guarded` from Section 6?
 
-**Đáp án:** Hợp lệ vì `resource` là biến *effectively final* được phép dùng từ Java 9. `try` tự gọi `close()`, nên `resource.isClosed()` trả `true` và in `true`. Biến vẫn tồn tại nhưng tài nguyên đã đóng.
+**Answer:** Valid because `resource` is an *effectively final* variable allowed since Java 9. `try` automatically calls `close()`, so `resource.isClosed()` returns `true` and prints `true`. The variable still exists, but the resource is closed.
 
-### Bài 4. Gọi `close()` mà phát sinh ngoại lệ
+### Exercise 4. `close()` throwing an exception
 
-**Câu hỏi:** Nếu `close()` ném `IOException`, có thể kết luận tài nguyên hoàn toàn chưa đóng và cứ gọi `close()` lại cho đến khi hết lỗi không?
+**Question:** If `close()` throws `IOException`, can you conclude the resource is completely unclosed and keep calling `close()` again until no error occurs?
 
-**Đáp án:** Không. `AutoCloseable` không quy định trạng thái sau lỗi đóng hoặc tính an toàn khi thử lại. Cần xem hợp đồng tài nguyên và lựa chọn chính sách xử lý lỗi có chủ đích.
+**Answer:** No. `AutoCloseable` does not define post-close-error state or retry safety. Check the resource contract and choose a deliberate error-handling policy.
 
-### Bài 5. Dùng sau đóng
+### Exercise 5. Use after close
 
-**Câu hỏi:** Vì sao `resource.close(); resource.use();` không nhất thiết ném cùng một ngoại lệ ở mọi lớp triển khai `AutoCloseable`?
+**Question:** Why does `resource.close(); resource.use();` not necessarily throw the same exception across every `AutoCloseable`-implementing class?
 
-**Đáp án:** Vì `AutoCloseable` không định nghĩa `use()`, `isClosed()` hoặc quy tắc chung cho mọi thao tác sau `close()`. Lớp `Guarded` tự chọn `IllegalStateException`; lớp khác có thể ném `IOException`, không cho phép thao tác hoặc có phương thức vẫn dùng được.
+**Answer:** Because `AutoCloseable` defines neither `use()`, `isClosed()`, nor a universal rule for post-`close()` operations. `Guarded` chose `IllegalStateException`; other classes may throw `IOException`, forbid operations, or have methods that remain usable.
 
-### Bài 6. Thân `try` và `close()` cùng thất bại
+### Exercise 6. Both `try` body and `close()` fail
 
-**Câu hỏi:** Với `try-with-resources`, thân `try` ném `IOException("work failed")`, rồi `close()` cũng ném `IOException("close failed")`. Lỗi nào là chính, và lỗi nào nằm trong suppressed?
+**Question:** With `try-with-resources`, the `try` body throws `IOException("work failed")`, and then `close()` also throws `IOException("close failed")`. Which error is primary, and which is in suppressed?
 
-**Đáp án:** `work failed` là ngoại lệ chính; `close failed` thường được gắn vào danh sách `getSuppressed()` của lỗi chính. `try-with-resources` không tự động thử gọi `close()` một lần khác.
+**Answer:** `work failed` is the primary exception; `close failed` is normally attached to the primary error's `getSuppressed()` list. `try-with-resources` does not automatically retry `close()`.
 
-## 13. Tóm tắt áp dụng trong Java hiện đại
+## 13. Summary for modern Java
 
-- **Tách biệt ownership với khả năng đóng:** một đối tượng `AutoCloseable` có thể đóng được không có nghĩa mọi nơi giữ tham chiếu đều được phép đóng nó.
-- **Hiểu đúng đóng một lần:** `try-with-resources` quản lý lời gọi `close()` cho **từng mục tài nguyên**; không bảo đảm một đối tượng sẽ không bị gọi lại ở nơi khác.
-- **Không đánh đồng hai interface:** `AutoCloseable.close()` không bắt buộc idempotent; `Closeable.close()` có hợp đồng chặt hơn với đối tượng đã đóng.
-- **Sau đóng phải theo hợp đồng cụ thể:** `AutoCloseable` không có `isClosed()`, không bảo đảm các phương thức tiếp tục được dùng, cũng không bắt buộc ném một loại lỗi duy nhất.
-- **Lỗi đóng không xác định hoàn toàn trạng thái:** thiết kế chiến lược thất bại/retry theo tài nguyên; lưu ý suppressed exceptions và tránh đóng lại vô điều kiện.
-- **Giữ thiết kế nhất quán:** ưu tiên `try-with-resources`, không đóng thủ công nếu không cần, không giao ownership cho nhiều chủ thể không phối hợp và kiểm thử trạng thái đóng trong ứng dụng.
+- **Separate ownership from closability:** an `AutoCloseable` object being closable does not mean every place holding a reference is allowed to close it.
+- **Understand closing once properly:** `try-with-resources` manages the `close()` call per **resource entry**; it does not guarantee an object will never be called again elsewhere.
+- **Do not equate the two interfaces:** `AutoCloseable.close()` does not require idempotence; `Closeable.close()` has a stricter contract for already closed objects.
+- **Post-close follows the specific contract:** `AutoCloseable` has no `isClosed()`, does not guarantee methods remain usable, and does not mandate a single exception type.
+- **Close errors do not completely determine state:** design failure/retry strategies per resource; inspect suppressed exceptions and avoid unconditional repeated closes.
+- **Keep designs consistent:** prefer `try-with-resources`, avoid manual closes unless needed, do not grant ownership to multiple uncoordinated parties, and test closed states in applications.
 
-Những nguyên tắc trên bắt nguồn từ hợp đồng `AutoCloseable` và `Closeable` cùng ngữ nghĩa `try-with-resources` được giới thiệu trong Java 7; chúng **vẫn áp dụng trong Java 17+ và các phiên bản Java hiện đại**.
+These principles stem from the `AutoCloseable` and `Closeable` contracts along with `try-with-resources` semantics introduced in Java 7; they **still apply in Java 17+ and modern Java versions**.

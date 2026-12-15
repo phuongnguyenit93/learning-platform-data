@@ -1,31 +1,31 @@
-# Thuộc tính có hoặc không có dấu nháy và giới hạn escape trong giá trị thuộc tính
+# Quoted vs. Unquoted Attributes and Escape Limitations in Attribute Values
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-JEP 413 bổ sung thẻ `{@snippet ...}` cho Javadoc từ **JDK 18**. Trên JDK hiện đại, snippet tiếp tục là cách chuẩn để trình bày ví dụ mã trong tài liệu API. Một thẻ snippet có thể chứa các thuộc tính như `lang`, `id`, `file`, `class` và `region`. Giá trị thuộc tính có thể viết không có dấu nháy hoặc đặt trong dấu nháy đơn/đôi tùy nội dung.
+JEP 413 added the `{@snippet ...}` tag to Javadoc starting in **JDK 18**. On modern JDKs, snippets remain the standard way to present code examples in API documentation. A snippet tag can carry attributes such as `lang`, `id`, `file`, `class`, and `region`. Attribute values can be written unquoted or enclosed in single or double quotes depending on content.
 
-Bài học tập trung vào **cú pháp giá trị thuộc tính và giới hạn escape**. Sau khi học, bạn có thể:
+This lesson focuses on **attribute value syntax and escape limitations**. After studying it, you will be able to:
 
-- Phân biệt giá trị thuộc tính dạng token đơn giản với giá trị chuỗi có dấu nháy.
-- Biết khi nào dấu nháy là cần thiết vì giá trị chứa khoảng trắng.
-- Chọn dấu nháy đơn hoặc kép phù hợp.
-- Tránh nhầm dấu nháy bao quanh giá trị thuộc tính với escape sequence trong string literal Java.
-- Hiểu vì sao không thể dựa vào dấu gạch chéo ngược để escape dấu nháy trong giá trị thuộc tính.
-- Viết đúng thuộc tính cho inline, external và hybrid snippet.
+- Distinguish simple token attribute values from quoted string values.
+- Know when quotes are required because a value contains whitespace.
+- Choose between single and double quotes appropriately.
+- Avoid confusing quotes enclosing an attribute value with Java string literal escape sequences.
+- Understand why backslashes cannot be relied upon to escape quotes inside attribute values.
+- Write attributes properly for inline, external, and hybrid snippets.
 
-Cần nhớ: cú pháp thuộc tính thuộc về **Javadoc**, còn cú pháp chuỗi Java thuộc về **ngôn ngữ Java**. Hai bộ phân tích xử lý nội dung ở những giai đoạn và với quy tắc khác nhau.
+Remember: attribute syntax belongs to **Javadoc**, while Java string syntax belongs to the **Java language**. The two parsers process content at different stages and with different rules.
 
-## 2. Cấu trúc thuộc tính trong thẻ snippet
+## 2. Attribute Structure in a Snippet Tag
 
-Một thuộc tính có dạng tổng quát:
+An attribute has the general form:
 
 ~~~text
 name=value
 ~~~
 
-Tên thuộc tính và giá trị được phân cách bằng dấu bằng. Các thuộc tính trong cùng một thẻ được phân cách bằng khoảng trắng hoặc xuống dòng.
+The attribute name and value are separated by an equals sign. Multiple attributes within the same tag are separated by whitespace or newlines.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
@@ -35,14 +35,14 @@ Ví dụ:
  */
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `lang=java` nhận diện nội dung là mã Java.
-- `id=basic` đặt định danh cho snippet.
-- Dấu hai chấm `:` kết thúc phần thuộc tính và mở đầu phần thân inline.
-- Các câu lệnh sau dấu hai chấm là nội dung mã.
+- `lang=java` identifies the content as Java code.
+- `id=basic` assigns an identifier to the snippet.
+- The colon `:` ends the attribute section and begins the inline body.
+- The statements after the colon are the code content.
 
-Một thuộc tính có thể được đặt trên dòng riêng để dễ đọc:
+Each attribute can be placed on its own line for readability:
 
 ~~~java
 /**
@@ -57,11 +57,11 @@ Một thuộc tính có thể được đặt trên dòng riêng để dễ đ�
  */
 ~~~
 
-Không cần viết tất cả thuộc tính trên cùng một dòng. Điều quan trọng là parser nhận diện được tên, dấu bằng, giá trị và ranh giới phần thân.
+You do not need to put all attributes on one line. What matters is that the parser recognizes names, equals signs, values, and the body boundary.
 
-## 3. Giá trị không có dấu nháy
+## 3. Unquoted Values
 
-Với các giá trị đơn giản không chứa khoảng trắng, có thể bỏ dấu nháy:
+For simple values containing no whitespace, quotes can be omitted:
 
 ~~~java
 {@snippet lang=java id=basic :
@@ -69,11 +69,11 @@ Với các giá trị đơn giản không chứa khoảng trắng, có thể b�
 }
 ~~~
 
-Các giá trị như `java`, `properties` hoặc `basic` là những ví dụ phù hợp cho cách viết không có dấu nháy. Cách này ngắn gọn và dễ đọc.
+Values like `java`, `properties`, or `basic` are good candidates for unquoted form. This style is concise and readable.
 
-Dạng không có dấu nháy phù hợp với giá trị là **định danh đơn giản hoặc số nguyên** theo ngữ pháp thuộc tính. Ví dụ `lang=java`, `region=basic` và `id=basic`. Một giá trị có dấu gạch nối, dấu chấm, dấu gạch chéo hoặc khoảng trắng không phải định danh đơn giản; hãy đặt nó trong dấu nháy. Không suy luận rằng cứ không có khoảng trắng là có thể bỏ dấu nháy.
+The unquoted form fits values that are **simple identifiers or integers** under the attribute grammar. Examples include `lang=java`, `region=basic`, and `id=basic`. A value containing hyphens, dots, slashes, or spaces is not a simple identifier; put it in quotes. Do not assume that any string without spaces can be left unquoted.
 
-Ví dụ external snippet với thuộc tính ngôn ngữ và vùng đơn giản:
+External snippet example with simple language and region attributes:
 
 ~~~java
 /**
@@ -85,15 +85,15 @@ Ví dụ external snippet với thuộc tính ngôn ngữ và vùng đơn giản
  */
 ~~~
 
-`file` được đặt trong dấu nháy vì đây là đường dẫn/tên tệp. `lang` và `region` là các token đơn giản nên không cần dấu nháy.
+`file` is quoted because it is a file path/name. `lang` and `region` are simple tokens and do not require quotes.
 
-### Không phải mọi giá trị đều là định danh Java
+### Not Every Value Is a Java Identifier
 
-Giá trị thuộc tính snippet không phải lúc nào cũng là tên biến hay tên kiểu Java. `lang` có thể là `properties`, `json` hoặc `text`; `file` là đường dẫn; `id` là định danh HTML; `region` là tên vùng. Vì vậy, không áp dụng máy móc quy tắc đặt tên biến Java cho tất cả giá trị thuộc tính.
+Snippet attribute values are not always Java variable or type names. `lang` can be `properties`, `json`, or `text`; `file` is a path; `id` is an HTML identifier; `region` is a region name. Therefore, do not mechanically apply Java variable naming rules to all attribute values.
 
-## 4. Giá trị có dấu nháy đơn hoặc dấu nháy kép
+## 4. Single-Quoted or Double-Quoted Values
 
-Khi giá trị có khoảng trắng hoặc cần biểu diễn một chuỗi rõ ràng, đặt nó trong cặp dấu nháy đơn hoặc kép:
+When a value contains spaces or needs to be clearly represented as a string, enclose it in matching single or double quotes:
 
 ~~~java
 /**
@@ -105,70 +105,70 @@ Khi giá trị có khoảng trắng hoặc cần biểu diễn một chuỗi rõ
  */
 ~~~
 
-Hai kiểu dấu nháy có vai trò tương đương để bao quanh giá trị chuỗi. Chọn kiểu nào cũng được, miễn là dấu mở và dấu đóng cùng loại.
+Both quote styles work identically to wrap string values. Either style is fine, as long as the opening and closing quotes are of the same kind.
 
-Ví dụ dùng nháy đơn:
+Example using single quotes:
 
 ~~~java
 {@snippet file='examples/Order Examples.java' lang='java' id='snippet-order-create'}
 ~~~
 
-Ví dụ dùng nháy kép:
+Example using double quotes:
 
 ~~~java
 {@snippet file="examples/Order Examples.java" lang="java" id="snippet-order-create"}
 ~~~
 
-Dấu nháy bao quanh **không trở thành một phần của giá trị**. Với ví dụ trên, giá trị thuộc tính `file` là đường dẫn `examples/Order Examples.java`, không bao gồm dấu nháy.
+The enclosing quotes **do not become part of the value**. In the examples above, the `file` attribute's value is the path `examples/Order Examples.java`, without the quotes.
 
-### Khi nào cần đặt dấu nháy?
+### When Are Quotes Required?
 
-Giá trị chứa khoảng trắng phải được đặt trong dấu nháy để parser hiểu đó là một giá trị duy nhất.
+Values containing whitespace must be quoted so the parser treats them as a single value.
 
 ~~~java
-// Có dấu nháy: một giá trị file duy nhất.
+// Quoted: one single file value.
 {@snippet file="examples/Order Examples.java"}
 
-/* Không có dấu nháy: đường dẫn bị tách ở khoảng trắng,
-   không còn là một giá trị thuộc tính duy nhất. */
+/* Unquoted: path splits at whitespace,
+   no longer a single attribute value. */
 {@snippet file=examples/Order Examples.java}
 ~~~
 
-Trong ví dụ sai, phần sau khoảng trắng có thể bị phân tích thành token/thuộc tính khác hoặc làm thẻ lỗi. Không dùng giá trị không nháy cho đường dẫn có khoảng trắng.
+In the invalid example, the part after the space may be parsed as another token/attribute or cause a tag error. Never use unquoted values for paths containing spaces.
 
-## 5. Chọn dấu nháy để giữ dấu nháy bên trong giá trị
+## 5. Choosing Quotes to Preserve Inner Quotes
 
-Giá trị chuỗi có thể dùng một loại dấu nháy bên trong nếu dấu nháy bao ngoài là loại còn lại. Ví dụ tên tệp có dấu nháy đơn có thể bao bằng dấu nháy kép:
+A string value can contain one kind of quote inside it if the outer quotes are the opposite kind. For example, a filename containing a single quote can be wrapped in double quotes:
 
 ~~~java
 {@snippet file="examples/Order's Examples.java"}
 ~~~
 
-Ngược lại, nếu giá trị có dấu nháy kép, có thể bao bằng dấu nháy đơn:
+Conversely, if the value contains double quotes, wrap it in single quotes:
 
 ~~~java
 {@snippet file='examples/Order "Special" Examples.java'}
 ~~~
 
-Đây là cách chọn delimiter, không phải escape. Dấu nháy bên trong thuộc giá trị; dấu nháy bao ngoài chỉ đánh dấu điểm bắt đầu và kết thúc chuỗi thuộc tính.
+This is delimiter selection, not escaping. The inner quotes belong to the value; the outer quotes merely mark the start and end of the attribute string.
 
-Nếu một giá trị cần chứa **cả dấu nháy đơn lẫn dấu nháy kép**, không có cơ chế backslash escape tổng quát để đưa một dấu nháy cùng loại vào trong chuỗi thuộc tính. Hãy đổi tên tài nguyên, thay đổi cách tổ chức ví dụ hoặc chuyển nội dung phức tạp vào tệp ngoài.
+If a value must contain **both single and double quotes**, there is no general backslash-escape mechanism to put the same quote kind inside an attribute string. Rename the resource, reorganize the example, or move complex content into an external file.
 
-Ví dụ không nên dựa vào:
+Example not to rely on:
 
 ~~~java
 {@snippet file="examples/Order \"Special\" Examples.java"}
 ~~~
 
-Không coi `\"` là cách escape dấu nháy kép trong giá trị thuộc tính. Dấu gạch chéo ngược không hoạt động như escape sequence của Java string literal ở ngữ cảnh này.
+Do not treat `\"` as a way to escape double quotes in attribute values. Backslashes do not act like Java string literal escape sequences in this context.
 
-## 6. Giới hạn escape trong giá trị thuộc tính
+## 6. Escape Limitations in Attribute Values
 
-### 6.1. Backslash không phải ký tự escape tổng quát
+### 6.1. Backslash Is Not a General Escape Character
 
-Giá trị thuộc tính snippet không dùng cơ chế escape kiểu Java string. Viết `\"` không làm dấu nháy kép trở thành ký tự thông thường bên trong một giá trị được bao bởi nháy kép.
+Snippet attribute values do not use Java string escaping. Writing `\"` does not make a double quote a literal character inside a double-quoted value.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 {@snippet id="snippet-quote-\"order\"" :
@@ -176,7 +176,7 @@ Ví dụ không nên dùng:
 }
 ~~~
 
-Cách xử lý đúng là chọn delimiter khác nếu chỉ có một loại dấu nháy bên trong, hoặc đổi giá trị để không cần chứa dấu nháy. Nếu dấu nháy thuộc về **mã Java trong phần thân**, hãy viết nó theo cú pháp Java:
+The proper fix is to pick the other delimiter if only one quote kind appears inside, or change the value so it does not need quotes. If the quote belongs to **Java code in the body**, write it using Java syntax:
 
 ~~~java
 /**
@@ -187,30 +187,30 @@ Cách xử lý đúng là chọn delimiter khác nếu chỉ có một loại d�
  */
 ~~~
 
-Trong ví dụ này, `\"` là escape sequence của **Java string literal trong nội dung mã**. Nó không phải escape sequence cho thuộc tính Javadoc. Sự khác biệt nằm ở vị trí:
+In this example, `\"` is an escape sequence of a **Java string literal inside the code body**. It is not an escape sequence for a Javadoc attribute. The difference lies in location:
 
-- Trước dấu hai chấm `:`: parser đang đọc tên và giá trị thuộc tính của Javadoc.
-- Sau dấu hai chấm và dòng mới: nội dung snippet được lấy để hiển thị; các escape sequence Java xuất hiện như mã nguồn, nhưng Javadoc không biên dịch đoạn inline đó.
+- Before the colon `:`: the parser is reading Javadoc attribute names and values.
+- After the colon and newline: snippet content is extracted for display; Java escape sequences appear as source code, though Javadoc does not compile the inline code.
 
-### 6.2. Không dùng escape sequence Java để sửa giá trị thuộc tính
+### 6.2. Do Not Use Java Escape Sequences to Alter Attribute Values
 
-Các dạng như `\n`, `\t` hoặc `\u0041` không phải cách chung để tạo newline, tab hay ký tự Unicode trong giá trị thuộc tính snippet.
+Forms like `\n`, `\t`, or `\u0041` are not general ways to create newlines, tabs, or Unicode characters inside snippet attribute values.
 
-- `\n` không biến giá trị thuộc tính thành một dòng mới.
-- `\t` không phải cách tạo tab để tách thuộc tính.
-- Unicode escape trong mã nguồn Java có quy tắc xử lý riêng và có thể được dịch **trước khi Javadoc phân tích comment**.
+- `\n` does not turn an attribute value into a multiline string.
+- `\t` is not a way to insert a tab separator for attributes.
+- Unicode escapes in Java source follow separate processing rules and may be translated **before Javadoc parses the comment**.
 
-Nếu cần giá trị thuộc tính có khoảng trắng, dùng dấu nháy. Nếu cần trình bày dữ liệu phức tạp, đặt dữ liệu trong tệp external thay vì cố gắng nhồi escape sequence vào thuộc tính.
+If an attribute value needs spaces, use quotes. If you need to display complex data, put the data in an external file rather than stuffing escape sequences into attributes.
 
-### 6.3. Unicode escape vẫn chịu quy tắc dịch source của Java
+### 6.3. Unicode Escapes Still Follow Java Source Translation Rules
 
-Thuộc tính snippet nằm trong comment của tệp Java. Vì vậy, quy tắc Unicode escape của Java source vẫn áp dụng trước khi Javadoc phân tích nội dung comment. Không thể dùng cách viết Unicode escape để bảo đảm một ký tự sẽ được giữ nguyên trong giá trị thuộc tính.
+Snippet attributes sit inside comments in a Java file. Therefore, Java source Unicode escape rules still apply before Javadoc parses the comment content. You cannot use Unicode escape notation to guarantee a character is preserved literally inside an attribute value.
 
-Nếu cần hiển thị nguyên văn chuỗi dạng `\uNNNN`, hãy đưa nội dung vào tệp văn bản external và kiểm tra HTML sinh ra. Nếu tệp đó đồng thời là mã Java được biên dịch, nó vẫn chịu quy tắc Unicode escape của JLS.
+If you need to display `\uNNNN` strings verbatim, place the content in an external text file and inspect the generated HTML. If that external file is also compiled as Java code, it remains subject to JLS Unicode escape rules.
 
-## 7. Thuộc tính nhiều dòng và dấu hai chấm
+## 7. Multi-Line Attributes and the Colon
 
-Các thuộc tính có thể được chia thành nhiều dòng. Điều này hữu ích khi một snippet có nhiều nguồn hoặc cần ghi rõ ID, region và ngôn ngữ:
+Attributes can be split across multiple lines. This is helpful when a snippet specifies a source, ID, region, and language:
 
 ~~~java
 /**
@@ -223,7 +223,7 @@ Các thuộc tính có thể được chia thành nhiều dòng. Điều này h�
  */
 ~~~
 
-Với inline hoặc hybrid snippet, dấu hai chấm phân cách danh sách thuộc tính và phần thân:
+For inline or hybrid snippets, the colon separates the attribute list from the body:
 
 ~~~java
 /**
@@ -238,7 +238,7 @@ Với inline hoặc hybrid snippet, dấu hai chấm phân cách danh sách thu�
  */
 ~~~
 
-Với external snippet thuần, phần thân không nằm trong thẻ nên không cần dấu hai chấm. Với hybrid snippet, có cả thuộc tính nguồn ngoài và phần thân inline sau dấu hai chấm:
+For pure external snippets, there is no inline body inside the tag, so no colon is needed. For hybrid snippets, both external source attributes and the inline body after the colon are present:
 
 ~~~java
 /**
@@ -254,11 +254,11 @@ Với external snippet thuần, phần thân không nằm trong thẻ nên khôn
  */
 ~~~
 
-Không đặt dấu hai chấm trong danh sách thuộc tính như thể nó là dấu phân cách giữa hai thuộc tính. Khi dùng dạng inline, dấu hai chấm đánh dấu thời điểm kết thúc phần khai báo và bắt đầu phần thân. Nội dung phần thân bắt đầu từ dòng mới sau dấu hai chấm.
+Do not place a colon in the attribute list as if it were a separator between two attributes. In inline forms, the colon marks the end of the declaration header and the start of the body. Body content begins on the newline after the colon.
 
-## 8. Phân biệt thuộc tính snippet với thuộc tính markup comment
+## 8. Distinguishing Snippet Attributes from Markup Comment Attributes
 
-Một nguồn nhầm lẫn thường gặp là thấy cùng tên thuộc tính ở cả thẻ snippet và markup comment.
+A common source of confusion is seeing similar attribute syntax in both snippet tags and markup comments.
 
 ~~~java
 /**
@@ -270,26 +270,26 @@ Một nguồn nhầm lẫn thường gặp là thấy cùng tên thuộc tính �
  */
 ~~~
 
-Ở đây có hai lớp cú pháp:
+Two syntactic layers exist here:
 
-| Vị trí | Thành phần | Vai trò |
+| Position | Component | Role |
 | --- | --- | --- |
-| Trước dấu `:` | `id="snippet-order-create"` | Thuộc tính của thẻ snippet, nhận diện khối trong HTML. |
-| Trước dấu `:` | `lang="java"` | Thuộc tính của thẻ snippet, xác định ngôn ngữ. |
-| Trong phần thân | `@highlight substring="create"` | Markup comment điều khiển cách hiển thị đoạn mã. |
-| Trong phần thân | `substring="create"` | Giá trị của thuộc tính markup, không phải thuộc tính của thẻ snippet. |
+| Before `:` | `id="snippet-order-create"` | Snippet tag attribute, identifying the block in HTML. |
+| Before `:` | `lang="java"` | Snippet tag attribute, specifying language. |
+| Inside body | `@highlight substring="create"` | Markup comment controlling how the code is displayed. |
+| Inside body | `substring="create"` | Markup attribute value, not a snippet tag attribute. |
 
-Dấu nháy trong `substring="create"` là cú pháp của markup comment, được phân tích theo quy tắc markup. Không được nhầm nó với danh sách thuộc tính đứng trước dấu hai chấm.
+Quotes in `substring="create"` belong to markup comment syntax, parsed according to markup rules. Do not confuse them with the attribute list before the colon.
 
-Tương tự, `region` có thể xuất hiện trong thuộc tính snippet để chọn vùng external, hoặc trong markup comment `@start region=...` và `@end region=...` để đánh dấu vùng trong tệp nguồn. Ngữ cảnh quyết định ý nghĩa của nó.
+Similarly, `region` can appear as a snippet attribute selecting an external region, or inside markup comments `@start region=...` and `@end region=...` marking regions in a source file. Context determines its meaning.
 
-## 9. Ví dụ thực tế: external snippet có đường dẫn chứa khoảng trắng
+## 9. Practical Example: External Snippet with a Space-Containing Path
 
-Giả sử thư viện có ví dụ được lưu trong tệp `Order Examples.java` dưới thư mục `snippet-files`. Trong Javadoc:
+Suppose a library stores an example in `Order Examples.java` under `snippet-files`. In Javadoc:
 
 ~~~java
 /**
- * Ví dụ tạo mã đơn hàng:
+ * Order code creation example:
  *
  * {@snippet
  *     file="Order Examples.java"
@@ -302,7 +302,7 @@ public class OrderCode {
 }
 ~~~
 
-Trong tệp external `Order Examples.java`:
+In the external file `Order Examples.java`:
 
 ~~~java
 package example;
@@ -319,49 +319,49 @@ public class OrderExamples {
 }
 ~~~
 
-Giá trị `file` được đặt trong dấu nháy vì tên tệp có khoảng trắng. `lang=java` và `region=basic` là các giá trị ngắn, nên không cần dấu nháy. `id` được đặt trong dấu nháy để chứa tên ID có dấu gạch nối.
+The `file` value is quoted because the filename contains a space. `lang=java` and `region=basic` are short values, so quotes are optional. `id` is quoted to hold a hyphenated ID name.
 
-Ví dụ này minh họa việc chọn kiểu dấu nháy theo từng thuộc tính. Không cần tất cả thuộc tính cùng dùng một kiểu; mỗi giá trị có thể chọn dạng phù hợp miễn đúng cú pháp.
+This example shows choosing quote styles per attribute. All attributes do not have to use the same style; each value can pick whatever valid syntax fits best.
 
-Nếu tên tệp không có khoảng trắng, vẫn có thể giữ dấu nháy để tăng tính nhất quán:
+Even when a filename has no spaces, keeping quotes can improve consistency:
 
 ~~~java
 {@snippet file="OrderExamples.java" lang="java" id="snippet-order-create" region=basic}
 ~~~
 
-Đây là cách viết dễ đọc khi nhiều người cùng duy trì tài liệu.
+This style is easy to read when multiple maintainers share documentation duties.
 
-## 10. Quy trình chọn và kiểm tra giá trị thuộc tính
+## 10. Workflow for Choosing and Checking Attribute Values
 
-Trước khi lưu một snippet, hãy kiểm tra theo thứ tự:
+Before saving a snippet, check in order:
 
-1. **Xác định thuộc tính cần dùng:** `lang`, `id`, `file`, `class` hoặc `region`.
-2. **Xác định loại giá trị:** token ngắn hay chuỗi cần có dấu nháy.
-3. **Kiểm tra khoảng trắng:** nếu giá trị có khoảng trắng, đặt trong dấu nháy đơn hoặc kép.
-4. **Chọn delimiter:** dùng loại dấu nháy không xuất hiện trong giá trị nếu cần chứa một loại dấu nháy.
-5. **Không dùng backslash escape:** đừng dùng `\"`, `\n` hoặc `\t` để điều khiển parser thuộc tính.
-6. **Kiểm tra ranh giới:** dấu hai chấm kết thúc thuộc tính trong inline/hybrid snippet; phần thân bắt đầu ở dòng tiếp theo.
-7. **Kiểm tra source sau Unicode translation:** nếu có chuỗi `\uNNNN` trong comment, nhớ rằng Java xử lý nó trước Javadoc.
-8. **Sinh Javadoc:** xem cảnh báo/lỗi và xác nhận snippet được đọc đúng.
-9. **Kiểm tra HTML:** xác nhận ID, đường dẫn và nội dung snippet hiển thị như dự định.
+1. **Identify needed attributes:** `lang`, `id`, `file`, `class`, or `region`.
+2. **Identify value kind:** simple token or string requiring quotes.
+3. **Check for whitespace:** if a value has spaces, wrap it in single or double quotes.
+4. **Pick the delimiter:** use whichever quote type does not appear inside the value if one inner quote is needed.
+5. **Do not use backslash escapes:** avoid `\"`, `\n`, or `\t` to control the attribute parser.
+6. **Check the boundary:** the colon ends attributes in inline/hybrid snippets; the body starts on the next line.
+7. **Check source after Unicode translation:** if `\uNNNN` sequences appear in comments, remember Java processes them before Javadoc.
+8. **Generate Javadoc:** review warnings/errors and confirm the snippet is parsed properly.
+9. **Inspect HTML:** verify the ID, paths, and snippet content display as intended.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Giá trị file bị tách thành nhiều token. | Giá trị chứa khoảng trắng nhưng không có dấu nháy. | Bao toàn bộ giá trị bằng dấu nháy đơn hoặc kép. |
-| Parser kết thúc giá trị quá sớm. | Dùng dấu nháy bao ngoài giống dấu nháy xuất hiện bên trong. | Chọn loại dấu nháy còn lại làm delimiter. |
-| `\"` không escape dấu nháy thuộc tính. | Giá trị thuộc tính không dùng escape sequence kiểu Java string. | Đổi delimiter hoặc cấu trúc lại giá trị. |
-| Dùng `\n` để xuống dòng trong giá trị thuộc tính. | Backslash không biến thành escape newline trong ngữ cảnh này. | Chia thuộc tính thành các dòng hoặc dùng tệp external. |
-| Thuộc tính bị đọc thành phần thân. | Đặt dấu `:` quá sớm hoặc sai vị trí. | Đặt toàn bộ thuộc tính trước dấu `:`. |
-| Nhầm `substring` của markup với thuộc tính snippet. | Hai lớp cú pháp cùng có dạng name=value. | Xác định đang ở trước hay sau dấu `:`. |
-| Unicode escape thay đổi nội dung comment. | Java dịch Unicode escape trước khi Javadoc đọc comment. | Dùng external text snippet nếu cần hiển thị nguyên văn. |
+| `file` value is split into multiple tokens. | Value contains spaces without quotes. | Wrap the entire value in single or double quotes. |
+| Parser ends the attribute value too early. | Outer quote matches an inner quote character. | Pick the opposite quote type as the delimiter. |
+| `\"` fails to escape an attribute quote. | Attribute values do not support Java string escape sequences. | Switch delimiters or restructure the value. |
+| Using `\n` for a newline in an attribute value. | Backslash does not create a newline escape here. | Split attributes across lines or use an external file. |
+| Attributes are read as body content. | Colon placed too early or in the wrong spot. | Place all attributes before `:`. |
+| Confusing markup `substring` with snippet attributes. | Both syntactic layers use `name=value` form. | Check whether it is before or after `:`. |
+| Unicode escape alters comment content. | Java translates Unicode escapes before Javadoc reads the comment. | Use an external text snippet if literal notation is needed. |
 
-## 11. Bài tập thực hành
+## 11. Hands-On Practice
 
-### Bài tập 1: Chọn dạng có hoặc không có dấu nháy
+### Exercise 1: Choose Quoted vs. Unquoted Form
 
-Với mỗi giá trị, quyết định có cần dấu nháy không:
+For each value, decide whether quotes are needed:
 
 - `lang=java`
 - `id=snippet-order-create`
@@ -369,15 +369,15 @@ Với mỗi giá trị, quyết định có cần dấu nháy không:
 - `file="Order Examples.java"`
 - `region=validation`
 
-**Gợi ý đáp án:** `lang=java` và `region=validation` là các định danh đơn giản nên có thể không cần dấu nháy. `id=snippet-order-create` có dấu gạch nối nên phải viết dạng chuỗi có dấu nháy, ví dụ `id="snippet-order-create"`. Đường dẫn `file` phải được đặt trong dấu nháy; càng cần thiết khi giá trị chứa khoảng trắng. Dạng `file=Order Examples.java` là ví dụ sai.
+**Suggested answers:** `lang=java` and `region=validation` are simple identifiers and can omit quotes. `id=snippet-order-create` contains hyphens and must be quoted, e.g. `id="snippet-order-create"`. File paths `file` should be quoted, especially when containing whitespace. `file=Order Examples.java` is invalid.
 
-### Bài tập 2: Sửa thuộc tính có dấu nháy bên trong
+### Exercise 2: Fix an Attribute with Inner Quotes
 
-Cho ý định dùng tên tệp `examples/Order "Special".java`. Hãy chọn dấu nháy đơn làm delimiter để giữ dấu nháy kép bên trong. Giải thích vì sao dùng dấu nháy kép bao ngoài và thêm `\"` không phải cách escape đúng.
+Suppose you intend to use the filename `examples/Order "Special".java`. Choose single quotes as the delimiter to preserve the inner double quotes. Explain why wrapping in double quotes with `\"` is not valid escaping.
 
-### Bài tập 3: Phân biệt hai lớp cú pháp
+### Exercise 3: Distinguish Two Syntactic Layers
 
-Với đoạn sau, hãy phân loại từng thuộc tính:
+Given the following, classify each attribute:
 
 ~~~java
 /**
@@ -389,27 +389,26 @@ Với đoạn sau, hãy phân loại từng thuộc tính:
  */
 ~~~
 
-Xác định `id` và `lang` thuộc phần mở thẻ; `substring` thuộc markup comment; `\"` trong string literal thuộc cú pháp Java. Giải thích vì sao cùng dấu nháy nhưng quy tắc xử lý khác nhau.
+Identify `id` and `lang` as belonging to the tag opener; `substring` as belonging to the markup comment; and `\"` inside the string literal as Java syntax. Explain why identical quote characters follow different parsing rules here.
 
-### Bài tập 4: Tạo external snippet
+### Exercise 4: Create an External Snippet
 
-Tạo một tệp có tên `Order Examples.java` và tham chiếu bằng `file="Order Examples.java"`. Đặt thêm `lang=java`, `id="snippet-order-create"` và `region=basic`. Sinh Javadoc, kiểm tra snippet được trích đúng và ID xuất hiện trong HTML.
+Create a file named `Order Examples.java` and reference it with `file="Order Examples.java"`. Add `lang=java`, `id="snippet-order-create"`, and `region=basic`. Generate Javadoc, verify the snippet extracts properly, and confirm the ID appears in HTML.
 
-**Tự kiểm:** biết khi nào cần nháy; chọn đúng loại delimiter; không dùng backslash để escape giá trị thuộc tính; phân biệt thuộc tính snippet với markup comment; hiểu Unicode escape vẫn thuộc bước dịch source; đã sinh Javadoc để xác nhận.
+**Self-check:** know when quotes are required; choose the right delimiter; never use backslashes to escape attribute values; distinguish snippet attributes from markup comments; understand Unicode escapes still belong to source translation; verified by running Javadoc.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Giá trị đơn giản có thể không cần dấu nháy.** Ví dụ `lang=java` và `region=basic`.
-- **Giá trị chứa khoảng trắng phải đặt trong dấu nháy.** Dùng nháy đơn hoặc kép tùy nội dung.
-- **Dấu nháy bao quanh không thuộc giá trị.** Chọn delimiter khác nếu cần giữ một loại dấu nháy bên trong.
-- **Không có backslash escape tổng quát cho giá trị thuộc tính snippet.** `\"` không tương đương escape sequence của Java string.
-- **Java string escape chỉ có ý nghĩa trong phần mã Java.** Đừng nhầm cú pháp thuộc tính trước dấu hai chấm với nội dung snippet sau dấu hai chấm.
-- **Unicode escape được dịch trước khi Javadoc phân tích comment.** Dùng external text khi cần giữ nguyên cách viết escape.
+- **Simple values can omit quotes.** Examples include `lang=java` and `region=basic`.
+- **Values containing spaces must be quoted.** Use single or double quotes depending on content.
+- **Outer quotes are not part of the value.** Pick the alternate delimiter to preserve one kind of quote inside.
+- **There is no general backslash escape for snippet attribute values.** `\"` is not equivalent to a Java string escape sequence.
+- **Java string escapes only apply inside Java code.** Do not confuse attribute syntax before the colon with snippet content after the colon.
+- **Unicode escapes are translated before Javadoc parses comments.** Use external text files when preserving literal escape notation.
 
-## Tài liệu chính thống
+## Official References
 
-- [Oracle – JDK 26 Javadoc Snippets Guide, mục Attributes](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
-- [Oracle – JDK 26 Documentation Comment Specification, cú pháp snippet và attribute values](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-- [Oracle – Java Language Specification, JDK 26, mục 3.2–3.3 Lexical Translations và Unicode Escapes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html).
+- [Oracle – JDK 26 Javadoc Snippets Guide, Attributes section](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
+- [Oracle – JDK 26 Documentation Comment Specification, snippet syntax and attribute values](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
+- [Oracle – Java Language Specification, JDK 26, sections 3.2–3.3 Lexical Translations and Unicode Escapes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html).
 - [OpenJDK – JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413).
-

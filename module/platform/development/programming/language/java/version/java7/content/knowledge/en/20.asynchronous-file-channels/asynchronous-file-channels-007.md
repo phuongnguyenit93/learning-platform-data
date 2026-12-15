@@ -1,37 +1,37 @@
-# Kênh tệp bất đồng bộ trong Java: Khóa vùng tệp và xử lý lỗi hoàn tất
+# Asynchronous File Channels in Java: File Region Locking and Completion Error Handling
 
-## 1. Vấn đề thực tế: nhiều tiến trình cùng truy cập một tệp
+## 1. Real-World Problem: Multiple Processes Accessing the Same File
 
-Một ứng dụng Java lưu các bản ghi có kích thước cố định trong cùng tệp nhị phân `records.bin`. Tiến trình A đang cập nhật phần đầu file, trong khi một tiến trình khác có thể cũng đọc hoặc ghi file này. Việc tạo một `AsynchronousFileChannel` giúp chương trình **khởi tạo các thao tác I/O bất đồng bộ**, nhưng **không tự bảo đảm** rằng hai tiến trình không sửa cùng vùng byte hoặc các thao tác hoàn tất theo thứ tự mong muốn.
+A Java application stores fixed-size records in the same binary file `records.bin`. Process A is updating the beginning of the file, while another process might also read or write this file. Creating an `AsynchronousFileChannel` lets the program **initiate asynchronous I/O operations**, yet **does not automatically guarantee** that two processes will not modify the same byte range or that operations complete in the desired order.
 
-Khi cần giao thức phối hợp truy cập file với những chương trình khác, Java NIO.2 cho phép:
+When a protocol is needed to coordinate file access with other programs, Java NIO.2 enables:
 
-- Yêu cầu **khóa độc quyền (exclusive)** hoặc **khóa chia sẻ (shared)** trên một vùng byte cụ thể.
-- Dùng `AsynchronousFileChannel.lock(...)` để yêu cầu khóa theo dạng **`Future<FileLock>`** hoặc **`CompletionHandler<FileLock,A>`**.
-- Dùng `tryLock(...)` khi muốn **thử lấy khóa ngay**, không chờ lock của tiến trình khác được thả.
-- Nhận biết lỗi xuất hiện **ngay tại lúc gọi phương thức** khác với lỗi của **thao tác hoàn tất bất đồng bộ**.
-- Giữ và **giải phóng đối tượng `FileLock`** đúng vòng đời, kể cả khi callback hoặc tác vụ nghiệp vụ gặp lỗi.
-- Xử lý timeouts, đóng channel, lỗi I/O, khóa chồng lấn, cancellation và giới hạn hệ điều hành.
+- Requesting an **exclusive** or **shared** lock on a specific byte region.
+- Using `AsynchronousFileChannel.lock(...)` to request a lock as **`Future<FileLock>`** or **`CompletionHandler<FileLock,A>`**.
+- Using `tryLock(...)` when wanting to **attempt acquiring a lock immediately**, without waiting for another process's lock to be released.
+- Distinguishing errors thrown **immediately at method invocation** from errors of the **asynchronous completion operation**.
+- Holding and **releasing the `FileLock` object** across the right lifecycle, even when callbacks or business tasks fail.
+- Handling timeouts, channel closing, I/O errors, overlapping locks, cancellation, and OS limitations.
 
-Những API này đã có trong **Java 7**, vẫn còn được hỗ trợ trong các JDK hiện đại và không thuộc nhóm kiến thức đã lỗi thời. Chương trình minh họa trong bài dùng **JDK 17+**, biên dịch với `javac --release 17 -Xlint:all -Werror` và được kiểm thử thực tế.
+These APIs have existed since **Java 7**, remain supported in modern JDKs, and do not belong to deprecated knowledge. The demo program in this lesson uses **JDK 17+**, compiled with `javac --release 17 -Xlint:all -Werror` and actually tested.
 
-**Tư tưởng quan trọng nhất:** khóa vùng tệp là một **hợp đồng phối hợp truy cập với các chương trình khác**, không phải một mutex tự động bảo vệ các thread trong cùng JVM, và cũng không phải một giao dịch ghi dữ liệu. Bạn phải xử lý **cả việc nhận kết quả thành công/thất bại** lẫn **vòng đời thả khóa**.
+**Core idea:** file region locking is a **coordination contract for access with other programs**, not an automatic mutex protecting threads within the same JVM, nor a data-writing transaction. You must handle **both receiving success/failure results** and the **lock-release lifecycle**.
 
-## 2. Vai trò của `AsynchronousFileChannel`, `FileLock` và `CompletionHandler`
+## 2. Roles of `AsynchronousFileChannel`, `FileLock`, and `CompletionHandler`
 
-| Thành phần | Vai trò | Giá trị thường gặp |
+| Component | Role | Typical Members / Values |
 | --- | --- | --- |
-| `AsynchronousFileChannel` | Channel đọc/ghi ở vị trí cụ thể và yêu cầu file lock theo mô hình bất đồng bộ | `open`, `read`, `write`, `lock`, `tryLock`, `close` |
-| `FileLock` | Token đại diện cho một khóa trên vùng file đã lấy thành công | `position()`, `size()`, `isShared()`, `isValid()`, `release()` |
-| `Future<FileLock>` | Đại diện cho kết quả sẽ có trong tương lai của yêu cầu `lock` | `get()`, `get(timeout,unit)`, `cancel()` |
-| `CompletionHandler<FileLock,A>` | Nhận kết quả hoặc nguyên nhân thất bại khi thao tác lock hoàn tất | `completed(FileLock,A)`, `failed(Throwable,A)` |
-| `attachment` | Dữ liệu ngữ cảnh do bên gọi truyền vào, trả lại nguyên dạng trong callback | Tên tác vụ, request ID, object chứa state |
-| `OverlappingFileLockException` | Lỗi khóa chồng lấn trong cùng JVM hoặc có yêu cầu lock chồng lấn đang chờ | Thường được ném ngay khi gọi lock/tryLock |
-| `ExecutionException` | Bao bọc lỗi của thao tác bất đồng bộ khi gọi `Future.get()` | Đọc `getCause()` để xác định lỗi gốc |
+| `AsynchronousFileChannel` | Channel for positional reading/writing and asynchronous file lock requests | `open`, `read`, `write`, `lock`, `tryLock`, `close` |
+| `FileLock` | Token representing an acquired lock on a file region | `position()`, `size()`, `isShared()`, `isValid()`, `release()` |
+| `Future<FileLock>` | Represents the future result of a `lock` request | `get()`, `get(timeout,unit)`, `cancel()` |
+| `CompletionHandler<FileLock,A>` | Receives result or failure cause when lock operation completes | `completed(FileLock,A)`, `failed(Throwable,A)` |
+| `attachment` | Context data passed by caller, returned unchanged in callback | Task name, request ID, state container object |
+| `OverlappingFileLockException` | Overlapping lock error in the same JVM or pending overlapping lock request | Typically thrown synchronously when calling `lock`/`tryLock` |
+| `ExecutionException` | Wraps asynchronous operation failure when calling `Future.get()` | Inspect `getCause()` to determine underlying error |
 
-`AsynchronousFileChannel` không giữ một **current file position** dùng chung như một số cách dùng `FileChannel`: các thao tác read/write nhận **vị trí byte tường minh**. Khóa vùng tệp cũng nhận `position` và `size` theo byte; không dựa vào offset ký tự trong chuỗi Java.
+`AsynchronousFileChannel` does not maintain a shared **current file position** like some usages of `FileChannel`: read/write operations take **explicit byte positions**. File region locking likewise takes `position` and `size` in bytes; do not base them on character offsets in a Java string.
 
-### 2.1. Mở channel với quyền thích hợp
+### 2.1. Opening the channel with appropriate permissions
 
 ```java
 import java.nio.channels.AsynchronousFileChannel;
@@ -45,114 +45,114 @@ try (AsynchronousFileChannel channel =
                 file,
                 StandardOpenOption.READ,
                 StandardOpenOption.WRITE)) {
-    // Yêu cầu khóa và thao tác file trong phạm vi này.
+    // Request locks and operate on the file within this scope.
 }
 ```
 
-Đây là **mã minh họa trong phương thức có xử lý `IOException`**, giả sử file tồn tại và provider hỗ trợ asynchronous file channel. `Path.of` có từ Java 11; Java 7/8 có thể dùng `Paths.get`. Hai option READ và WRITE giúp ví dụ có thể yêu cầu khóa shared hoặc exclusive; tuy nhiên **provider và hệ điều hành có thể có giới hạn**.
+This is an **illustrative in-method snippet with `IOException` handling**, assuming the file exists and the provider supports asynchronous file channels. `Path.of` was added in Java 11; Java 7/8 can use `Paths.get`. Having both READ and WRITE options lets the example request shared or exclusive locks; however, **providers and operating systems may impose restrictions**.
 
-Nếu chỉ mở channel với `READ` rồi yêu cầu khóa **exclusive**, phương thức lock thường ném `NonWritableChannelException`. Nếu chỉ có `WRITE` và muốn khóa **shared**, có thể ném `NonReadableChannelException`. Chọn open options theo loại khóa thực sự cần.
+If the channel is opened only with `READ` and an **exclusive** lock is requested, `lock` usually throws `NonWritableChannelException`. If opened only with `WRITE` and a **shared** lock is requested, it may throw `NonReadableChannelException`. Choose open options matching the lock type actually needed.
 
-## 3. Khóa vùng tệp được xác định bằng byte offset và độ dài
+## 3. File Region Locks Are Defined by Byte Offset and Length
 
-Overload quan trọng:
+Key overload:
 
 ```java
 Future<FileLock> future =
         channel.lock(position, size, shared);
 ```
 
-Ba tham số:
+Three parameters:
 
-- `position`: vị trí bắt đầu tính từ **byte 0**, kiểu `long` và phải không âm.
-- `size`: độ dài vùng khóa tính bằng **byte**, kiểu `long` và phải không âm.
-- `shared`: `true` để yêu cầu shared lock; `false` để yêu cầu exclusive lock.
+- `position`: starting position from **byte 0**, type `long`, must be non-negative.
+- `size`: length of the locked region in **bytes**, type `long`, must be non-negative.
+- `shared`: `true` to request a shared lock; `false` to request an exclusive lock.
 
-Với độ dài dương, có thể hình dung vùng là **nửa mở `[position, position + size)`**.
+For positive length, picture the region as **half-open `[position, position + size)`**.
 
 ```text
 Bytes:       0   1   2   3   4   5   6   7   8   9
 Lock A:     [0--------------4)
 Lock B:                     [4--------------8)
 Lock C:             [2------5)
-             A và B: không chồng lấn
-             A và C: có chồng lấn ở các byte 2,3
+             A and B: non-overlapping
+             A and C: overlap on bytes 2, 3
 ```
 
-Nếu lấy khóa A trên `[0,4)`, vùng bắt đầu tại `4` không chồng lấn vì **không có byte chung**. Nhưng vùng `[2,3)` chồng lấn A.
+If lock A covers `[0,4)`, a region starting at `4` does not overlap because **they share no bytes**. However, `[2,3)` overlaps A.
 
-### 3.1. Vùng khóa có thể vượt cuối file
+### 3.1. Lock region may extend beyond end of file
 
-`FileLock` lưu **vùng được yêu cầu**, không nhất thiết chỉ những byte hiện đã tồn tại trong file. Một tệp dài 16 byte vẫn có thể yêu cầu khóa bắt đầu sau byte 16 nếu provider cho phép. Vì vậy không nên dùng `FileLock.size()` làm “kích thước hiện tại của file”.
+`FileLock` records the **requested region**, not necessarily only bytes currently present in the file. A 16-byte file can still have a lock requested starting past byte 16 if the provider permits. Hence, never use `FileLock.size()` as "current file size".
 
-Đây là lý do phân biệt:
+That is why you must distinguish:
 
-- `channel.size()`: kích thước hiện tại của file (đơn vị byte), có thể thay đổi.
-- `lock.position()`: byte bắt đầu của vùng khóa.
-- `lock.size()`: kích thước **vùng khóa**, không phải kích thước file.
-- `lock.isValid()`: trạng thái khóa còn giữ hiệu lực hay không.
+- `channel.size()`: current file size (in bytes), which may change.
+- `lock.position()`: starting byte of the locked region.
+- `lock.size()`: size of the **locked region**, not the file size.
+- `lock.isValid()`: whether the lock remains valid.
 
-### 3.2. Trường hợp `size == 0`
+### 3.2. Special case `size == 0`
 
-Với các overload `lock(position,size,shared)` hoặc `tryLock(position,size,shared)`, `size = 0` có nghĩa yêu cầu khóa **từ vị trí cho trước đến cuối file**, kể cả khi file về sau được mở rộng hoặc rút ngắn — **không** phải khóa vùng rỗng. Đây là điểm ít trực giác nhưng quan trọng theo hợp đồng API.
+For `lock(position,size,shared)` or `tryLock(position,size,shared)`, `size = 0` means requesting a lock **from the given position to the end of the file**, even if the file later grows or shrinks — **not** locking an empty region. This is counterintuitive yet critical under the API contract.
 
 ```java
 Future<FileLock> tail =
         channel.lock(100L, 0L, false);
 ```
 
-Đây là minh họa trong phương thức có `channel` đã mở WRITE. Không gọi `tail.get()` vô hạn trong luồng xử lý request nếu không có chính sách timeout; khi khóa lấy được, đối tượng `FileLock` phải được giải phóng.
+This is an illustration inside a method with `channel` opened for WRITE. Do not call `tail.get()` unboundedly on request-handling threads without a timeout policy; once acquired, the `FileLock` must be released.
 
-### 3.3. Khóa toàn bộ file
+### 3.3. Locking the entire file
 
-`channel.lock()` tương đương yêu cầu **exclusive lock** trên vùng:
+`channel.lock()` is equivalent to requesting an **exclusive lock** over the region:
 
 ```java
 channel.lock(0L, Long.MAX_VALUE, false);
 ```
 
-Còn overload callback `channel.lock(attachment,handler)` tương đương khóa toàn bộ theo cấu hình đó. Khi yêu cầu lock toàn bộ file, hãy nhớ việc này có thể chặn các tiến trình hợp tác khác trong một thời gian dài; trong các hệ thống có concurrency tốt hơn, khóa vùng nhỏ có thể phù hợp hơn.
+And the callback overload `channel.lock(attachment,handler)` is equivalent to locking the whole file with that configuration. When locking the entire file, remember this can block other cooperating processes for a long time; in systems needing better concurrency, smaller region locks may be more suitable.
 
-### 3.4. Giá trị tham số không hợp lệ
+### 3.4. Invalid argument values
 
-Java có thể ném `IllegalArgumentException` **ngay tại lúc gọi** nếu:
+Java may throw `IllegalArgumentException` **immediately at call time** if:
 
-- `position < 0` hoặc `size < 0`.
-- Tổng `position + size` không hợp lệ theo điều kiện API, ví dụ gây tràn phạm vi `long`.
+- `position < 0` or `size < 0`.
+- The sum `position + size` is invalid per API rules, e.g., overflowing `long` range.
 
-Không lấy giá trị từ nguồn không tin cậy rồi đưa trực tiếp vào lock mà không xác minh. Có thể dùng `Math.addExact` nếu cần kiểm tra phép cộng trong code nghiệp vụ, nhưng vẫn phải áp dụng hợp đồng của lock đối với `size==0`.
+Do not take values from untrusted sources and pass them directly to `lock` without validation. You can use `Math.addExact` if checking addition in business logic, while still honoring the lock contract for `size==0`.
 
-## 4. Shared và exclusive: yêu cầu khóa khác nhau thế nào?
+## 4. Shared vs Exclusive: How Lock Requests Differ
 
-| Loại | `shared` | Điều kiện mở channel | Hợp đồng phối hợp thường gặp |
+| Type | `shared` | Channel Open Requirement | Typical Coordination Contract |
 | --- | --- | --- | --- |
-| **Exclusive** | `false` | Channel mở để **WRITE** | Ngăn chương trình hợp tác khác lấy khóa chồng lấn, cả shared lẫn exclusive |
-| **Shared** | `true` | Channel mở để **READ** | Nhiều reader có thể lấy shared lock chồng lấn; writer exclusive sẽ phải đợi hoặc thất bại |
-| **Không khóa** | Không gọi lock | Theo thao tác I/O | Không có cơ chế phối hợp từ file-lock API |
+| **Exclusive** | `false` | Channel opened for **WRITE** | Prevents other cooperating programs from acquiring overlapping locks, whether shared or exclusive |
+| **Shared** | `true` | Channel opened for **READ** | Multiple readers can acquire overlapping shared locks; an exclusive writer will wait or fail |
+| **Unlocked** | Do not call lock | Per I/O operations | No coordination mechanism from the file-lock API |
 
-### 4.1. Shared lock không luôn được nền tảng hỗ trợ
+### 4.1. Shared locks are not always supported by the platform
 
-Một số hệ thống không hỗ trợ shared file lock và có thể **chuyển yêu cầu shared thành exclusive**. Vì vậy sau khi lock hoàn tất, dùng `lock.isShared()` để biết **loại khóa thực tế được cấp**, thay vì giả định cứ truyền `shared=true` thì hệ điều hành nhất thiết cấp shared.
+Some systems do not support shared file locks and may **convert a shared request into an exclusive lock**. Therefore, after `lock` completes, check `lock.isShared()` to see the **actual lock type granted**, instead of assuming passing `shared=true` guarantees the OS granted a shared lock.
 
-### 4.2. Khóa thường phải được coi như advisory
+### 4.2. Locks should generally be treated as advisory
 
-API file locking của Java ánh xạ sang cơ chế native của hệ điều hành. Có nơi khóa mang tính **advisory** — các chương trình phải tự tuân thủ giao thức. Có nơi khóa có thể tác động bắt buộc (**mandatory**) tới một số thao tác. Java khuyến nghị **lập trình theo mô hình advisory** để có hành vi nhất quán hơn giữa các nền tảng.
+Java's file locking API maps to native OS mechanisms. In some places locks are **advisory** — programs must voluntarily follow the protocol. In other places locks may exert **mandatory** enforcement on certain operations. Java recommends **programming for the advisory model** for more consistent cross-platform behavior.
 
-Điều này có nghĩa:
+This means:
 
-- File lock không phải tường bảo mật chống chương trình cố tình bỏ qua giao thức.
-- File lock **không tự mã hóa** hoặc xác thực dữ liệu.
-- Một ứng dụng khác không tuân theo cơ chế khóa vẫn có thể thay file trên nền tảng chỉ hỗ trợ advisory.
-- Hành vi khóa trên network filesystem, shared storage hoặc mapped file có thể khác nhau.
-- Kể cả có khóa, ứng dụng vẫn cần kiểm tra tính đúng đắn của byte đã đọc/ghi và xử lý lỗi I/O.
+- A file lock is not a security wall against programs intentionally ignoring the protocol.
+- A file lock **does not encrypt** or authenticate data.
+- Another application not honoring locking can still modify the file on platforms supporting only advisory locks.
+- Locking behavior on network filesystems, shared storage, or mapped files may vary.
+- Even with locks, the application must still verify read/written bytes and handle I/O errors.
 
-### 4.3. Không dùng khóa file để đồng bộ thread trong cùng JVM
+### 4.3. Do not use file locks to synchronize threads within the same JVM
 
-Khóa tệp theo Java được giữ **trên danh nghĩa toàn bộ JVM**, không phải riêng từng `Thread`. Java cũng **không cho phép các file lock chồng lấn trên cùng một file trong một JVM**, kể cả chúng do các channel khác nhau tạo.
+File locks in Java are held **on behalf of the entire JVM**, not per individual `Thread`. Java also **forbids overlapping file locks on the same file within one JVM**, even if created through different channels.
 
-Do đó hai thread cùng JVM cần đồng bộ một biến hoặc một vùng byte **phải dùng cơ chế đồng bộ trong tiến trình** phù hợp, như `Lock`, `synchronized`, `Semaphore`, queue hoặc ownership model. File lock dùng khi cần phối hợp với những tiến trình khác, không phải thay thế mutex nội bộ.
+Consequently, two threads in the same JVM needing to synchronize a variable or byte range **must use an appropriate in-process synchronization mechanism**, such as `Lock`, `synchronized`, `Semaphore`, queues, or an ownership model. File locks are for coordinating with external processes, not replacing internal mutexes.
 
-## 5. Dạng `Future<FileLock>`: lấy và giải phóng kết quả
+## 5. `Future<FileLock>` Style: Acquiring and Releasing Results
 
 Overload:
 
@@ -160,9 +160,9 @@ Overload:
 Future<FileLock> future = channel.lock(0L, 4L, false);
 ```
 
-**Khởi tạo yêu cầu** lấy exclusive lock trên `[0,4)` và trả `Future<FileLock>`. Lúc phương thức trả về, không được mặc định khóa đã được lấy thành công.
+**Initiates a request** for an exclusive lock on `[0,4)` and returns `Future<FileLock>`. When the method returns, do not assume the lock has already been acquired.
 
-Dùng `get` để chờ kết quả:
+Use `get` to wait for the result:
 
 ```java
 import java.nio.channels.FileLock;
@@ -177,54 +177,54 @@ try (lock) {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có xử lý **`InterruptedException`, `ExecutionException` và `TimeoutException`**, ngoài các lỗi đồng bộ có thể xuất hiện khi bắt đầu lock. Cú pháp `try (lock)` với biến đã khai báo có từ **Java 9**; trên Java 7 có thể dùng `try (FileLock held = future.get())` khi hình thức exception/khởi tạo phù hợp.
+This is an illustrative snippet inside a method handling **`InterruptedException`, `ExecutionException`, and `TimeoutException`**, in addition to synchronous errors that may occur when starting the lock. The `try (lock)` syntax with an already-declared variable was introduced in **Java 9**; on Java 7 you can use `try (FileLock held = future.get())` with appropriate exception/initialization structure.
 
-### 5.1. `Future.get()` khác `channel.lock()`
+### 5.1. `Future.get()` differs from `channel.lock()`
 
-- `channel.lock(...)` có thể **trả nhanh một `Future`** khi thao tác còn pending.
-- `future.get()` có thể **chặn luồng gọi** để đợi khóa.
-- `future.get(timeout,unit)` cho phép giới hạn **thời gian chờ của bên gọi**, không tự bảo đảm thao tác bên dưới bị hủy khi hết hạn.
-- `future.get()` trả `FileLock` nếu hoàn tất thành công.
-- Nếu thao tác lock bất đồng bộ thất bại, `get()` ném **`ExecutionException`**, nguyên nhân nằm trong `getCause()`.
-- Nếu thread đợi bị interrupt, `get()` có thể ném **`InterruptedException`**.
-- Nếu Future bị hủy, `get()` có thể ném **`CancellationException`**.
+- `channel.lock(...)` may **quickly return a `Future`** while the operation is still pending.
+- `future.get()` may **block the calling thread** waiting for the lock.
+- `future.get(timeout,unit)` bounds the **caller's wait time**, without guaranteeing the underlying operation is cancelled upon expiration.
+- `future.get()` returns `FileLock` upon successful completion.
+- If the asynchronous lock operation fails, `get()` throws **`ExecutionException`**, with the cause inside `getCause()`.
+- If the waiting thread is interrupted, `get()` can throw **`InterruptedException`**.
+- If the Future was cancelled, `get()` can throw **`CancellationException`**.
 
-### 5.2. Mẫu xử lý lỗi kết quả với `Future`
+### 5.2. Error-handling pattern with `Future`
 
 ```java
 try {
     FileLock lock = future.get(5, TimeUnit.SECONDS);
     try (lock) {
-        useProtectedRegion(); // Hàm ứng dụng tự định nghĩa.
+        useProtectedRegion(); // Application-defined method.
     }
 } catch (java.util.concurrent.ExecutionException ex) {
     Throwable cause = ex.getCause();
-    reportAsyncFailure(cause); // Hàm ứng dụng tự định nghĩa.
+    reportAsyncFailure(cause); // Application-defined method.
 } catch (java.util.concurrent.TimeoutException ex) {
-    reportTimeout(ex); // Hàm ứng dụng tự định nghĩa.
+    reportTimeout(ex); // Application-defined method.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    reportCancellation(ex); // Hàm ứng dụng tự định nghĩa.
+    reportCancellation(ex); // Application-defined method.
 }
 ```
 
-Đây là **mã minh họa chưa chạy độc lập** vì `future` và ba hàm xử lý nghiệp vụ phải được định nghĩa, đồng thời cần kiểm soát các lỗi có thể ném khi bắt đầu lock. Điểm học tập là **tách các loại lỗi**, không gom chúng thành một thông điệp “không thể mở file”.
+This is **non-standalone illustrative code** because `future` and the three business handlers must be defined, and synchronous initiation errors must also be controlled. The learning point is to **separate error categories**, rather than collapsing them into a single "cannot open file" message.
 
-### 5.3. Timeout không đồng nghĩa việc xin khóa đã kết thúc
+### 5.3. Timeout does not mean the lock request ended
 
-`get(5,SECONDS)` ném `TimeoutException` chỉ nói **bên gọi đã chờ quá 5 giây**. Yêu cầu lock có thể vẫn đang chờ và về sau **lấy được khóa**. Nếu mã bỏ tham chiếu tới Future, khi operation hoàn tất có thể xuất hiện khóa không được release đúng cách.
+`get(5,SECONDS)` throwing `TimeoutException` only means **the caller waited more than 5 seconds**. The lock request may still be pending and **later acquire the lock**. If code drops the reference to the Future, when the operation completes a lock may remain unreleased.
 
-Cần có chính sách ownership và cleanup:
+You need an ownership and cleanup policy:
 
-1. Theo dõi yêu cầu còn pending.
-2. Quyết định có gọi `future.cancel(...)` hay đóng channel theo lifecycle của riêng tác vụ đó.
-3. Hiểu cancellation của asynchronous I/O phụ thuộc implementation; **không mặc định `cancel` hủy sạch native lock ngay lập tức**.
-4. Bảo đảm nếu operation vẫn hoàn tất thành công sau một cuộc đua timeout/cancel, `FileLock` được nhận và giải phóng bởi thành phần thực sự sở hữu nó.
-5. Tránh đóng channel dùng chung của các tác vụ khác chỉ để giải quyết một timeout cục bộ.
+1. Track still-pending requests.
+2. Decide whether to call `future.cancel(...)` or close the channel according to that task's lifecycle.
+3. Understand asynchronous I/O cancellation is implementation-dependent; **do not assume `cancel` cleanly revokes native locks immediately**.
+4. Ensure that if the operation still succeeds after a timeout/cancel race, the `FileLock` is received and released by its true owner.
+5. Avoid closing a channel shared by other tasks just to resolve a local timeout.
 
-Đây là vấn đề **thiết kế vòng đời thực sự**, không thể được giải quyết bằng `catch (TimeoutException) { return; }` đơn giản khi có tài nguyên đã/đang được cấp.
+This is a **real lifecycle design problem** that cannot be solved by a simple `catch (TimeoutException) { return; }` when resources have been or are being granted.
 
-## 6. Dạng `CompletionHandler<FileLock,A>`: nhận completion bất đồng bộ
+## 6. `CompletionHandler<FileLock,A>` Style: Receiving Asynchronous Completion
 
 API:
 
@@ -237,323 +237,323 @@ channel.lock(
         new CompletionHandler<FileLock, String>() {
             @Override
             public void completed(FileLock lock, String label) {
-                // Sở hữu khóa vừa được cấp: xử lý và release.
+                // Own the newly granted lock: process and release.
             }
 
             @Override
             public void failed(Throwable error, String label) {
-                // Thao tác lock hoàn tất thất bại.
+                // Lock operation completed with failure.
             }
         });
 ```
 
-Đây là **mã minh họa**, chưa độc lập vì `channel`, `position`, `size`, `shared` và xử lý thành công/thất bại phải được xác định. Kiểu `A` của `attachment` do ứng dụng chọn; ví dụ dùng `String` để đơn giản.
+This is **illustrative code**, not standalone since `channel`, `position`, `size`, `shared`, and success/failure handling must be provided. The attachment type `A` is chosen by the application; the example uses `String` for simplicity.
 
 ### 6.1. `completed(FileLock,A)`
 
-Khi yêu cầu lock hoàn tất **thành công**, callback nhận một `FileLock`. Đối tượng đó là **tài nguyên cần release**, không phải chỉ một giá trị để in ra console.
+When the lock request completes **successfully**, the callback receives a `FileLock`. That object is a **resource that must be released**, not just a value to print to the console.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```java
 @Override
 public void completed(FileLock lock, String requestId) {
     try (FileLock owned = lock) {
         System.out.println("Lock acquired for " + requestId);
-        // Có thể lên lịch phần xử lý đã được bảo vệ theo contract.
+        // Schedule protected processing per contract here.
     } catch (IOException ex) {
-        // Release/cleanup có thể thất bại: báo lỗi tới owner.
+        // Release/cleanup may fail: report error to owner.
     }
 }
 ```
 
-Đây là phương thức minh họa nằm trong class triển khai `CompletionHandler<FileLock,String>`. Trong thực tế, nên đưa công việc dài sang luồng/tác vụ được quản lý, nhưng **không thả lock trước khi phần việc được bảo vệ thực sự hoàn tất**. Nếu callback chỉ đưa dữ liệu sang queue rồi release ngay, các thread xử lý sau đó không còn được bảo vệ bởi lock.
+This is an illustrative method inside a class implementing `CompletionHandler<FileLock,String>`. In practice, offload long work to managed threads/tasks, yet **do not release the lock before the protected work genuinely finishes**. If the callback merely puts data on a queue and releases immediately, downstream threads are no longer protected by the lock.
 
 ### 6.2. `failed(Throwable,A)`
 
-Nếu **thao tác I/O bất đồng bộ** không lấy được lock do một lỗi được báo qua completion, callback:
+If the **asynchronous I/O operation** fails to acquire the lock due to an error reported at completion, callback:
 
 ```java
 @Override
 public void failed(Throwable error, String requestId) {
     System.err.println("Lock failed: " + requestId
             + ", type=" + error.getClass().getSimpleName());
-    // Thông báo cho caller bằng CompletableFuture/queue/state phù hợp.
+    // Notify caller via appropriate CompletableFuture/queue/state.
 }
 ```
 
-Đây là phương thức minh họa trong class callback. Vì `failed` nhận `Throwable`, hãy phân loại lỗi và chuyển nguyên nhân sang tầng quản lý tác vụ. Không chỉ in log rồi để caller chờ mãi vì chưa nhận được kết quả.
+This is an illustrative method inside a callback class. Since `failed` receives `Throwable`, classify the error and propagate the cause to the task management layer. Do not merely log and leave the caller waiting indefinitely without a result.
 
-**Quan trọng:** `failed` không phải nơi duy nhất mọi lỗi có thể xuất hiện. Một số sai phạm đối số, mode channel hoặc xung đột khóa trong cùng JVM có thể được **ném đồng bộ ngay khi gọi `channel.lock(...)`**, trước khi callback được đăng ký thành công.
+**Important:** `failed` is not the only place errors can surface. Argument violations, channel mode errors, or same-JVM lock conflicts can be **thrown synchronously when calling `channel.lock(...)`**, before the callback is even registered.
 
-### 6.3. Callback chạy trên thread nào?
+### 6.3. Which thread does the callback run on?
 
-`AsynchronousFileChannel` gắn với một thread pool phục vụ completion handlers. Callback thường chạy trên thread thuộc pool liên quan; không nên giả định đó là thread đã gọi `lock`, thread xử lý HTTP request, hoặc một thread UI cố định.
+`AsynchronousFileChannel` is associated with a thread pool serving completion handlers. Callbacks typically run on a thread from that pool; do not assume it is the thread that called `lock`, an HTTP request thread, or a fixed UI thread.
 
-Vì vậy:
+Therefore:
 
-- Các biến được chia sẻ giữa callback và caller cần cơ chế đồng bộ/thread-safe.
-- Đừng chặn callback quá lâu vì có thể cản việc dispatch những completion khác.
-- Không tự cập nhật giao diện người dùng từ callback nếu framework yêu cầu một UI thread riêng.
-- Không dựa vào thứ tự các callback là đúng thứ tự khởi tạo operation.
-- Khi dùng một pool tùy biến, chủ sở hữu phải quyết định lịch shutdown và xử lý quá tải.
+- Variables shared between callback and caller require synchronization/thread-safe structures.
+- Do not block the callback for long because it can stall dispatching other completions.
+- Do not mutate UI elements directly from the callback if the framework requires a dedicated UI thread.
+- Do not rely on callback order matching operation initiation order.
+- When using a custom pool, the owner must manage shutdown timing and overload handling.
 
-### 6.4. Quản lý lỗi do **mã callback** tự ném
+### 6.4. Managing exceptions thrown by **callback code itself**
 
-Nếu callback `completed` đã được gọi, rồi **mã ứng dụng trong callback** tự ném exception, điều đó **không tự bảo đảm** provider sẽ gọi `failed` lần nữa cho cùng operation. Callback phải có `try/finally` để release tài nguyên và chuyển lỗi theo kênh trạng thái của ứng dụng.
+If `completed` is invoked and **application code inside the callback** throws an exception, that **does not guarantee** the provider will invoke `failed` again for the same operation. The callback must have `try/finally` to release resources and report errors through the application's state channel.
 
-Trong chương trình kiểm thử của bài, callback dùng `CountDownLatch` và `AtomicReference` để:
+In this lesson's test program, the callback uses `CountDownLatch` and `AtomicReference` to:
 
-- Cho thread điều phối biết callback đã chạy xong.
-- Giữ kết quả hoặc nguyên nhân lỗi, kể cả lỗi phát sinh khi release.
-- Không dựa vào thứ tự scheduler.
-- Tránh phải chờ vô hạn bằng một thời hạn 5 giây.
+- Signal the coordinator thread that the callback has finished running.
+- Capture the outcome or failure cause, including errors during release.
+- Avoid depending on scheduler ordering.
+- Avoid infinite waits via a 5-second timeout.
 
-## 7. Phân biệt lỗi khởi tạo yêu cầu và lỗi hoàn tất
+## 7. Distinguishing Request-Initiation Errors from Completion Errors
 
-Đây là phần thường gây bug nghiêm trọng nhất.
+This is the area most prone to severe bugs.
 
-| Khi nào? | Ví dụ | Lỗi có thể xuất hiện ở đâu? |
+| When? | Example | Where Can the Error Surface? |
 | --- | --- | --- |
-| **Ngay khi gọi `lock`** | `position < 0`, `size < 0`, tổng vùng không hợp lệ | `IllegalArgumentException` đồng bộ |
-| **Ngay khi gọi `lock`** | Yêu cầu chồng lấn lock do JVM đã giữ/đang chờ | `OverlappingFileLockException` đồng bộ |
-| **Ngay khi gọi `lock`** | Đòi exclusive mà channel không có WRITE | `NonWritableChannelException` đồng bộ |
-| **Ngay khi gọi `lock`** | Đòi shared mà channel không có READ | `NonReadableChannelException` đồng bộ |
-| **Sau khi đã khởi tạo thành công** | Native I/O/lock acquisition gặp lỗi | `CompletionHandler.failed(Throwable,A)` hoặc `Future.get()` bọc `ExecutionException` |
-| **Trong khi đang chờ `Future.get()`** | Thread đang đợi bị ngắt | `InterruptedException` từ `get()` |
-| **Trong khi đang chờ `Future.get(timeout)`** | Thời hạn đợi của caller hết | `TimeoutException` từ `get()` |
-| **Future bị hủy** | Consumer gọi `get` trên Future đã cancel | `CancellationException` |
-| **Đóng channel khi còn operation pending** | `channel.close()` trong lúc lock chưa hoàn tất | Operation bất đồng bộ có thể thất bại với `AsynchronousCloseException` |
-| **Sau khi có `FileLock`** | `release`/`close` của lock gặp lỗi I/O | `IOException` ở thao tác giải phóng |
+| **Immediately on calling `lock`** | `position < 0`, `size < 0`, invalid range sum | Synchronous `IllegalArgumentException` |
+| **Immediately on calling `lock`** | Request overlaps lock held/pending by JVM | Synchronous `OverlappingFileLockException` |
+| **Immediately on calling `lock`** | Requesting exclusive on channel without WRITE | Synchronous `NonWritableChannelException` |
+| **Immediately on calling `lock`** | Requesting shared on channel without READ | Synchronous `NonReadableChannelException` |
+| **After successful initiation** | Native I/O/lock acquisition encounters error | `CompletionHandler.failed(Throwable,A)` or `Future.get()` wrapping `ExecutionException` |
+| **While waiting on `Future.get()`** | Waiting thread is interrupted | `InterruptedException` from `get()` |
+| **While waiting on `Future.get(timeout)`** | Caller's wait deadline expires | `TimeoutException` from `get()` |
+| **Future cancelled** | Consumer calls `get` on cancelled Future | `CancellationException` |
+| **Closing channel while operation pending** | `channel.close()` while lock unfinished | Async operation may fail with `AsynchronousCloseException` |
+| **After obtaining `FileLock`** | `release`/`close` of lock encounters I/O error | `IOException` on release operation |
 
-**Không nên viết**:
+**Do not write**:
 
 ```java
 channel.lock(position, size, false, requestId, handler);
-// Và giả định handler.failed() sẽ hứng mọi sai sót của lời gọi.
+// And assume handler.failed() will catch every error of the call.
 ```
 
-vì một số exception là **đồng bộ**. Để phân loại đúng, đặt `try/catch` quanh chỗ khởi tạo request, **và** có chính sách xử lý `failed`/`completed` bên trong handler.
+because several exceptions are **synchronous**. To classify properly, wrap request initiation in `try/catch`, **and** handle `failed`/`completed` inside the handler.
 
-### 7.1. Ví dụ xử lý đồng bộ trước callback
+### 7.1. Example handling synchronous errors before callback
 
 ```java
 try {
     channel.lock(0L, 4L, false, "task-1", handler);
 } catch (OverlappingFileLockException ex) {
-    // Cùng JVM đã có lock tương ứng hoặc đang chờ lock chồng lấn.
-    // Không giả định callback.failed đã/chắc chắn sẽ được gọi.
+    // Same JVM already holds or has pending overlapping lock.
+    // Do not assume callback.failed was or will be called.
 } catch (IllegalArgumentException ex) {
-    // Lỗi tính phạm vi position/size.
+    // Position/size range calculation error.
 } catch (NonWritableChannelException ex) {
-    // Mode mở channel không cho exclusive lock.
+    // Channel open mode does not permit exclusive lock.
 }
 ```
 
-Đây là đoạn minh họa với `channel`, `handler` và các import phù hợp. Cần có thêm chính sách xử lý failure ở tầng gọi, bao gồm xác nhận request có được khởi tạo hay không, không retry vô hạn.
+This is an illustrative snippet with `channel`, `handler`, and appropriate imports. You still need failure-handling policy at the call layer, including knowing whether the request was initiated, without retrying infinitely.
 
-### 7.2. Nếu dùng Future thì xem cause
+### 7.2. With Future, inspect cause
 
 ```java
 try {
     FileLock lock = future.get();
     try (lock) {
-        // Phần việc được bảo vệ.
+        // Protected work.
     }
 } catch (ExecutionException ex) {
     Throwable cause = ex.getCause();
-    // Phân loại cause: I/O, closed channel, v.v.
+    // Classify cause: I/O, closed channel, etc.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `throws InterruptedException` hoặc catch tương ứng. Không so sánh `ExecutionException.getMessage()` như một chuỗi cố định: nguyên nhân mới là dữ liệu kỹ thuật cần xử lý.
+This is an illustrative snippet inside a method declaring `throws InterruptedException` or catching it. Do not match `ExecutionException.getMessage()` as a fixed string: the cause itself is the technical data to handle.
 
-### 7.3. Tình huống lỗi do đóng channel
+### 7.3. Channel-close error scenario
 
-Nếu một operation asynchronous vẫn **pending** và channel bị đóng, theo hợp đồng của các asynchronous channels operation có thể hoàn tất thất bại với **`AsynchronousCloseException`**.
+If an asynchronous operation is still **pending** and the channel is closed, per the asynchronous channel contract the operation may complete with **`AsynchronousCloseException`**.
 
-Nhưng nếu channel **đã đóng trước khi khởi tạo** hoặc có lỗi đối số trước đó, lỗi có thể xuất hiện tại thời điểm khác tùy API/provider. Đừng viết test không ổn định bằng cách cố tình đóng channel “đúng 1 ms sau lock” rồi hardcode duy nhất một dạng exception. Khi muốn kiểm tra nhánh `failed` của callback, có thể unit test **gọi trực tiếp callback với lỗi mô phỏng**, đồng thời integration test riêng các lỗi file-system thực tế.
+However, if the channel was **already closed before initiation** or an argument error occurred earlier, the error can surface at a different time depending on API/provider. Do not write flaky tests that intentionally close the channel "exactly 1 ms after lock" and hardcode a single exception type. To test a callback's `failed` branch, unit-test by **invoking the callback directly with a synthetic error**, while separately integration-testing real filesystem errors.
 
-## 8. `tryLock(...)`: thử lấy khóa ngay, không chờ
+## 8. `tryLock(...)`: Trying to Acquire a Lock Immediately Without Waiting
 
-`AsynchronousFileChannel.tryLock` **không phải** một lời gọi I/O bất đồng bộ. Nó thử lấy lock ngay theo hợp đồng:
+`AsynchronousFileChannel.tryLock` is **not** an asynchronous I/O call. It tries to acquire the lock immediately per contract:
 
 ```java
 FileLock lock = channel.tryLock(0L, 4L, false);
 if (lock == null) {
-    // Một chương trình khác đang giữ khóa chồng lấn: không lấy được ngay.
+    // Another program holds an overlapping lock: cannot acquire immediately.
 } else {
     try (lock) {
-        // Phần việc được bảo vệ.
+        // Protected work.
     }
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có xử lý `IOException` và các lỗi đồng bộ có thể xuất hiện.
+This is an illustrative snippet inside a method handling `IOException` and any synchronous errors that may occur.
 
-### 8.1. Trường hợp khác JVM
+### 8.1. Different-JVM case
 
-Khi **một chương trình khác** giữ khóa chồng lấn, `tryLock` có thể trả `null` thay vì chờ. Đây là tình huống tranh chấp lock thật giữa các process. Nhưng hệ thống tệp và OS vẫn có thể phát sinh `IOException` hoặc ràng buộc riêng.
+When **another program** holds an overlapping lock, `tryLock` can return `null` instead of waiting. This is genuine lock contention between processes. However, the filesystem and OS can still produce `IOException` or platform constraints.
 
-### 8.2. Trường hợp cùng JVM
+### 8.2. Same-JVM case
 
-Nếu JVM **đã giữ lock chồng lấn** hoặc có request chồng lấn pending, `tryLock` thường ném **`OverlappingFileLockException`**, không trả `null`. Lý do: Java ngăn **lock chồng lấn trong cùng tiến trình**, kể cả nếu hai thread/đối tượng channel khác nhau.
+If the JVM **already holds an overlapping lock** or has a pending overlapping request, `tryLock` typically throws **`OverlappingFileLockException`**, rather than returning `null`. Reason: Java forbids **overlapping locks within the same process**, even across two different threads or channel objects.
 
-### 8.3. Hai ngữ nghĩa không được gộp
+### 8.3. Two semantics must not be conflated
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `FileLock` hợp lệ | Đã lấy được khóa: phải có owner và phải release |
-| `null` | Chưa lấy được khóa ngay do một chương trình khác có khóa chồng lấn |
-| `OverlappingFileLockException` | Xung đột với lock đã giữ/pending trong cùng JVM |
-| `IOException` / `ClosedChannelException` | Lỗi I/O hoặc channel/lifecycle |
-| `IllegalArgumentException` | Vùng khóa không hợp lệ |
+| Valid `FileLock` | Lock acquired: must have an owner and must be released |
+| `null` | Could not acquire immediately because another program holds an overlapping lock |
+| `OverlappingFileLockException` | Conflict with a held/pending lock in the same JVM |
+| `IOException` / `ClosedChannelException` | I/O or channel/lifecycle error |
+| `IllegalArgumentException` | Invalid lock range |
 
-Đừng viết vòng `while (tryLock(...) == null) { }` không delay: sẽ gây **busy loop**, tiêu thụ CPU và có thể chặn việc khác. Chọn retry có backoff, deadline và cancellation nếu nghiệp vụ cần chờ.
+Do not write a delay-free `while (tryLock(...) == null) { }` loop: it causes a **busy loop**, burns CPU, and can starve other work. Use retry with backoff, deadlines, and cancellation if business logic needs to wait.
 
-## 9. Chồng lấn vùng khóa và `FileLock.overlaps`
+## 9. Region Overlap and `FileLock.overlaps`
 
-`FileLock.overlaps(candidatePosition,candidateSize)` trả boolean khi vùng được hỏi chồng lấn ít nhất **một byte** với vùng lock đã biểu diễn.
+`FileLock.overlaps(candidatePosition,candidateSize)` returns a boolean indicating whether the queried region overlaps by at least **one byte** with the region represented by the lock.
 
 ```java
-FileLock lock = /* khóa đã lấy thành công */;
+FileLock lock = /* successfully acquired lock */;
 
 boolean inside = lock.overlaps(2L, 1L);
 boolean nextTo = lock.overlaps(4L, 1L);
 ```
 
-Đây là đoạn minh họa với `lock` đang đại diện cho vùng `[0,4)`. Khi đó `inside == true`, `nextTo == false`. Không dựa vào kiểm tra `overlaps` trên object để thay thế hoàn toàn logic cấp phát vùng khóa giữa nhiều thread vì state có thể thay đổi đồng thời.
+This is an illustrative snippet where `lock` represents `[0,4)`. Then `inside == true` and `nextTo == false`. Do not rely on `overlaps` checks on an object to replace lock-region allocation logic across threads, because state can change concurrently.
 
-### 9.1. Hai khóa không chồng lấn có thể cùng tồn tại
+### 9.1. Two non-overlapping locks can coexist
 
-Ví dụ trên cùng file:
+Example on the same file:
 
 ```text
 Future lock A:   [0, 4)       exclusive
 Handler lock B:  [4, 8)       exclusive
 ```
 
-Các khóa không có byte chung nên không bị cấm bởi quy tắc chống overlap trong cùng JVM. Chương trình hoàn chỉnh bên dưới dùng đúng hai vùng này và kiểm thử callback được gọi thành công.
+The locks share no bytes, so they are not prohibited by the same-JVM overlap rule. The complete program below uses these exact two regions and verifies the callback is invoked successfully.
 
-### 9.2. Vùng chồng lấn sẽ bị từ chối trong cùng JVM
+### 9.2. Overlapping regions are rejected within the same JVM
 
-Khi khóa A `[0,4)` còn hiệu lực, gọi `channel.tryLock(2L,1L,false)` sẽ ném `OverlappingFileLockException` trong môi trường kiểm thử và theo hợp đồng kiểm soát overlap. Không nhất thiết phải có một process ngoài mới xuất hiện lỗi này.
+While lock A `[0,4)` is still valid, calling `channel.tryLock(2L,1L,false)` throws `OverlappingFileLockException` in the test environment and per the overlap-checking contract. An external process is not needed for this error to occur.
 
-**Không retry ngay cùng một vùng không thay đổi trạng thái**: nếu thread A còn giữ lock thì thread B trong cùng JVM có thể tiếp tục nhận exception. Cần giao thức nội bộ xác định ai sở hữu vùng nào và khi nào release.
+**Do not immediately retry the exact same region without changing state**: if thread A still holds the lock, thread B in the same JVM will keep receiving exceptions. You need an internal protocol specifying who owns which region and when it is released.
 
-## 10. Vòng đời và quyền sở hữu `FileLock`
+## 10. `FileLock` Lifecycle and Ownership
 
-`FileLock` bắt đầu hợp lệ khi lấy thành công. Nó giữ hiệu lực cho đến khi:
+A `FileLock` starts valid upon successful acquisition. It remains valid until:
 
-- Ứng dụng gọi `lock.release()` hoặc `lock.close()`.
-- Channel dùng để lấy lock bị đóng.
-- JVM kết thúc.
-- Hoặc một điều kiện phù hợp khiến lock không còn valid theo hợp đồng môi trường.
+- The application calls `lock.release()` or `lock.close()`.
+- The channel used to acquire the lock is closed.
+- The JVM terminates.
+- Or an applicable condition invalidates the lock per environment contract.
 
-Dùng:
+Use:
 
 ```java
 try (FileLock lock = channel.lock(0L, 4L, false).get()) {
-    // Chỉ thực hiện phần công việc cần khóa trong phạm vi này.
+    // Perform only the lock-protected work within this scope.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức xử lý `InterruptedException` và `ExecutionException`, đồng thời các lỗi khởi tạo lock. `FileLock` triển khai `AutoCloseable`; kết thúc khối gọi `close()`, vốn gọi `release()`.
+This is an illustrative snippet in a method handling `InterruptedException` and `ExecutionException`, along with lock initiation errors. `FileLock` implements `AutoCloseable`; exiting the block calls `close()`, which calls `release()`.
 
-### 10.1. Giải phóng lock là việc bắt buộc kể cả khi code lỗi
+### 10.1. Releasing locks is mandatory even when code errors
 
-Nếu phần xử lý trong vùng khóa ném exception và bạn không có `finally`/`try-with-resources`, lock có thể còn được giữ lâu hơn dự kiến. Hậu quả có thể là tiến trình khác tiếp tục chờ hoặc ứng dụng gặp overlap khi yêu cầu vùng đó lần nữa.
+If processing inside the locked region throws an exception and you lack `finally`/`try-with-resources`, the lock can remain held longer than intended. Consequences include other processes continuing to wait or the application hitting overlap errors when re-requesting that region.
 
-Một nguyên tắc an toàn:
+A safe principle:
 
-1. Yêu cầu lock.
-2. Khi thành công, **bàn giao ownership** rõ ràng cho một object/task.
-3. Bao phần xử lý bằng `try-with-resources` hoặc `finally` bảo đảm release.
-4. Nếu release thất bại, báo lỗi; không mặc định khóa đã được dọn sạch.
-5. Không giữ khóa trong suốt thời gian sống của server chỉ vì quên đóng channel.
+1. Request the lock.
+2. On success, **hand over ownership** explicitly to an object/task.
+3. Wrap protected processing in `try-with-resources` or `finally` guaranteeing release.
+4. If release fails, report the error; do not assume the lock was cleaned up.
+5. Do not keep locks alive for the server's entire lifetime by forgetting to close channels.
 
-### 10.2. Đóng channel ảnh hưởng tới lock
+### 10.2. Closing the channel affects locks
 
-`channel.close()` làm những lock lấy qua channel đó mất hiệu lực. Khi một async lock còn pending, close cũng ảnh hưởng tới kết quả hoàn tất.
+`channel.close()` invalidates locks acquired through that channel. While an async lock is pending, closing also affects the completion outcome.
 
-Đừng chủ động đóng channel từ một callback chỉ để dọn một lock, nếu channel còn phục vụ các tác vụ khác. Ngược lại, khi owner đóng channel trong shutdown, các task cần biết rằng lock I/O của chúng không còn tiếp tục như trước.
+Do not proactively close a channel from one callback just to clean up one lock if the channel serves other tasks. Conversely, when the owner closes the channel during shutdown, tasks must know their lock I/O can no longer proceed as before.
 
-### 10.3. Một file, một channel chuyên trách thường dễ kiểm soát hơn
+### 10.3. One file, one dedicated lock channel is easier to control
 
-Trên **một số hệ điều hành**, đóng **bất kỳ channel nào** trỏ tới một file có thể làm mất **tất cả lock của JVM** trên file đó, dù lock được lấy qua channel khác. Java khuyến nghị trong một chương trình nên dùng **một channel duy nhất để sở hữu các lock trên một file** nếu có thể.
+On **some operating systems**, closing **any channel** pointing to a file can release **all locks held by the JVM** on that file, even locks acquired via another channel. Java recommends using **a single channel to own locks on a given file** within a program whenever feasible.
 
-Đây là lưu ý quan trọng khi ứng dụng có nhiều component mở cùng một file. Việc đóng một channel “không liên quan” có thể tác động tới cơ chế phối hợp khóa trên một số nền tảng.
+This is a critical note when multiple components in an application open the same file. Closing an "unrelated" channel can affect lock coordination on certain platforms.
 
-### 10.4. `acquiredBy()` và `channel()`
+### 10.4. `acquiredBy()` and `channel()`
 
-`FileLock.acquiredBy()` trả channel đã cấp khóa dưới dạng `Channel`, làm việc được với cả `FileChannel` và `AsynchronousFileChannel`.
+`FileLock.acquiredBy()` returns the channel that granted the lock as a `Channel`, working for both `FileChannel` and `AsynchronousFileChannel`.
 
-`FileLock.channel()` trả `FileChannel` và có thể là **`null` nếu lock đến từ `AsynchronousFileChannel`**. Khi xử lý lock từ async channel, dùng `acquiredBy()` thay vì ép dựa vào `channel()`.
+`FileLock.channel()` returns a `FileChannel` and may be **`null` if the lock came from `AsynchronousFileChannel`**. When handling locks from an async channel, use `acquiredBy()` rather than relying on `channel()`.
 
-### 10.5. Không dùng `isValid()` như cơ chế chống race
+### 10.5. Do not use `isValid()` as a race-prevention mechanism
 
-`isValid()` phản ánh trạng thái tại thời điểm gọi. Một thread khác có thể đóng channel ngay sau khi bạn kiểm tra `isValid()==true`. Do đó thao tác I/O vẫn phải xử lý lỗi tại thời điểm thực hiện; kiểm tra hợp lệ trước không thay thế giao thức đồng bộ và ownership.
+`isValid()` reflects state at the moment of the call. Another thread can close the channel right after you check `isValid()==true`. Therefore, I/O operations must still handle runtime errors; pre-checking validity does not replace synchronization protocols and ownership.
 
-## 11. Cancellation, timeout, shutdown và tác vụ pending
+## 11. Cancellation, Timeouts, Shutdown, and Pending Tasks
 
-### 11.1. Timeout của caller
+### 11.1. Caller timeout
 
-Khi gọi `future.get(5,SECONDS)`:
+When calling `future.get(5,SECONDS)`:
 
-- Nếu lock hoàn tất trước hạn, bạn nhận `FileLock`.
-- Nếu hết hạn, `TimeoutException` chỉ nói caller chưa có kết quả trong thời gian đó.
-- Future và native operation **có thể vẫn tiếp tục**.
-- Bạn phải quyết định tiếp tục theo dõi, hủy hoặc đóng channel theo ownership.
+- If the lock completes before the deadline, you receive `FileLock`.
+- If it expires, `TimeoutException` only states the caller did not receive the result within that period.
+- The Future and native operation **may still continue**.
+- You must decide whether to keep tracking, cancel, or close the channel according to ownership.
 
-Nếu dùng callback, có thể đặt deadline bên ngoài, đánh dấu request đã hết hạn và **khi callback `completed` đến muộn phải release lock ngay hoặc chuyển đúng owner**. Không thả mất tham chiếu đến lock đã được cấp.
+When using callbacks, you can set an external deadline, mark the request expired, and **if `completed` arrives late, release the lock immediately or transfer it to the proper owner**. Never drop references to a granted lock.
 
-### 11.2. Hủy Future
+### 11.2. Cancelling a Future
 
-`Future.cancel(boolean mayInterruptIfRunning)` có thể làm các thread đợi nhận `CancellationException`, nhưng kết quả đối với underlying asynchronous operation phụ thuộc implementation. Một số trạng thái channel sau cancellation có thể bị ảnh hưởng theo cách phụ thuộc provider.
+`Future.cancel(boolean mayInterruptIfRunning)` can cause waiting threads to receive `CancellationException`, while the effect on the underlying asynchronous operation depends on the implementation. Some post-cancellation channel states can be affected in provider-dependent ways.
 
-Không đưa ra cam kết chung rằng `cancel(true)` lập tức giải phóng mọi lock native hoặc mọi callback dừng đúng thời điểm. Thiết kế cleanup/test theo JDK và filesystem thực tế.
+Do not make a general promise that `cancel(true)` immediately releases every native lock or stops every callback on cue. Design cleanup and test on your actual JDK and filesystem.
 
-### 11.3. Shutdown channel
+### 11.3. Channel shutdown
 
-Khi đóng `AsynchronousFileChannel`:
+When closing `AsynchronousFileChannel`:
 
-- Các thao tác async đang outstanding có thể hoàn tất lỗi với `AsynchronousCloseException`.
-- Những `FileLock` đã cấp qua channel bị invalid.
-- Callback có thể chạy trên thread pool để báo completion; không đặt giả định rằng thread gọi close sẽ tự thực thi toàn bộ callback.
-- Các tác vụ nghiệp vụ cần xử lý trạng thái “lock chưa lấy được / lock vừa mất / operation canceled” theo hợp đồng của service.
+- Outstanding async operations may complete with `AsynchronousCloseException`.
+- Existing `FileLock`s granted through the channel become invalid.
+- Callbacks may execute on the thread pool to report completion; do not assume the thread calling `close` executes all callbacks itself.
+- Business tasks must handle "lock not acquired / lock lost / operation cancelled" states per service contract.
 
-Nếu ứng dụng cần bảo đảm những tác vụ đã nhận xử lý xong trước khi shutdown, phải có cơ chế **đợi task/worker**, không chỉ gọi `channel.close()`.
+If the application must ensure accepted tasks finish before shutting down, include a mechanism to **wait for tasks/workers**, rather than merely calling `channel.close()`.
 
-### 11.4. Không dùng file lock để thay thế transaction
+### 11.4. Do not use file locks as a replacement for transactions
 
-File lock có thể phối hợp với chương trình khác theo giao thức, nhưng không bảo đảm:
+File locks can coordinate with other programs following a protocol, yet do not guarantee:
 
-- Mọi write là atomic hoặc sẽ được rollback nếu process crash.
-- Buffer được tự động flush ra thiết bị khi release.
-- Độc giả có thể thấy file ở cùng một phiên bản bất biến trong mọi OS.
-- Các thread trong cùng JVM không thể làm hỏng dữ liệu khi không phối hợp.
+- Every write is atomic or will roll back if the process crashes.
+- Buffers are automatically flushed to the device on release.
+- Readers see the file at a single immutable version across all OSes.
+- Threads within the same JVM cannot corrupt data if uncoordinated.
 
-Nếu bài toán cần tính bền vững, cân nhắc `channel.force(true/false)` theo hợp đồng, log/checksum và quy trình publish/snapshot. **`force`, file lock và transaction là những cơ chế khác nhau**.
+If durability is required, consider `channel.force(true/false)` per contract, logs/checksums, and publish/snapshot workflows. **`force`, file locks, and transactions are distinct mechanisms**.
 
-## 12. Ví dụ Java 17+ đầy đủ đã biên dịch và chạy
+## 12. Complete Java 17+ Example Compiled and Executed
 
-Chương trình `AsyncRegionLockDemo` được thiết kế để minh họa **cả hai dạng completion thành công** và nhiều nhóm lỗi xác định được **không phụ thuộc may rủi thời điểm cạnh tranh giữa process**:
+The program `AsyncRegionLockDemo` is designed to demonstrate **both completion styles succeeding** and several deterministic error categories **without depending on random timing of cross-process contention**:
 
-1. Tạo thư mục và file nhị phân tạm 16 byte.
-2. Mở `AsynchronousFileChannel` với READ và WRITE.
-3. Yêu cầu exclusive lock `[0,4)` bằng `Future<FileLock>`, chờ tối đa 5 giây.
-4. Kiểm tra `isValid/position/size/isShared` và `overlaps` với vùng chồng lấn và vùng kề cạnh.
-5. Cố `tryLock` vùng chồng lấn `[2,3)` trong cùng JVM; bắt `OverlappingFileLockException`.
-6. Yêu cầu khóa vùng **không chồng lấn** `[4,8)` qua `CompletionHandler<FileLock,String>`. Callback `completed` giải phóng khóa và đánh dấu kết quả.
-7. Sau khi release khóa đầu, `tryLock(0,4,false)` lại thành công.
-8. Kiểm tra tham số không hợp lệ `position=-1` ném `IllegalArgumentException` ngay lúc gọi.
-9. Gọi trực tiếp callback `failed` bằng một `IOException` do test tự tạo để xác minh nhánh lỗi — **đây là unit test mô phỏng callback, không phải lỗi I/O thực tế**.
-10. Mở một channel chỉ READ và yêu cầu exclusive lock; nhận `NonWritableChannelException` đồng bộ.
-11. Đóng channel/lock và dọn toàn bộ fixture tạm.
+1. Create a temporary directory and a 16-byte temporary binary file.
+2. Open `AsynchronousFileChannel` with READ and WRITE.
+3. Request exclusive lock `[0,4)` via `Future<FileLock>`, waiting up to 5 seconds.
+4. Check `isValid/position/size/isShared` and `overlaps` against an overlapping region and an adjacent region.
+5. Attempt `tryLock` on overlapping region `[2,3)` in the same JVM; catch `OverlappingFileLockException`.
+6. Request a lock on **non-overlapping** region `[4,8)` via `CompletionHandler<FileLock,String>`. The `completed` callback releases the lock and records the result.
+7. After releasing the first lock, `tryLock(0,4,false)` succeeds again.
+8. Verify invalid parameter `position=-1` throws `IllegalArgumentException` immediately at call time.
+9. Directly invoke the `failed` callback with a test-constructed `IOException` to verify the error branch — **this is a simulated callback unit test, not a real OS I/O error**.
+10. Open a READ-only channel and request an exclusive lock; receive `NonWritableChannelException` synchronously.
+11. Close channels/locks and clean up all temporary fixtures.
 
-**Các dòng output từ khóa thật** được xác minh trên file system mặc định Windows; đường lỗi `failed` được xác minh bằng **đầu vào mô phỏng chủ động**, nhằm không cần can thiệp ACL hoặc chạy một process khác để gây tranh chấp bất định.
+**Real-lock output lines** are verified on the default Windows filesystem; the `failed` error path is verified using **deliberately simulated input**, avoiding ACL tampering or launching another process for nondeterministic contention.
 
-Tạo file **`AsyncRegionLockDemo.java`**:
+Create file **`AsyncRegionLockDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -707,14 +707,14 @@ public final class AsyncRegionLockDemo {
 }
 ```
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or newer:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 AsyncRegionLockDemo.java
 java AsyncRegionLockDemo
 ```
 
-**Stdout chính xác đã được kiểm thử:**
+**Exact verified stdout:**
 
 ```text
 future lock valid = true
@@ -731,51 +731,51 @@ exclusive on READ-only = NonWritableChannelException
 cleanup = done
 ```
 
-### 12.1. Vì sao lock `[0,4)` và `[4,8)` có thể cùng tồn tại?
+### 12.1. Why can locks `[0,4)` and `[4,8)` coexist?
 
-Hai vùng kề nhau nhưng không có byte chung. Future của vùng thứ nhất hoàn tất thành công; callback của vùng thứ hai cũng được gọi thành công. Đây là lý do nên xác định phạm vi khóa theo offset/size thay vì cứ khóa cả file theo thói quen.
+The two regions are adjacent yet share no bytes. The Future for the first region completes successfully; the callback for the second region is also invoked successfully. This is why lock scope should be defined by exact offset/size instead of locking the entire file out of habit.
 
-### 12.2. `overlaps` có phải luôn đúng với mọi vị trí?
+### 12.2. Is `overlaps` always accurate for every position?
 
-Với vùng `[0,4)`, câu hỏi `overlaps(2,1)` có byte 2 chung nên trả `true`. Câu hỏi `overlaps(4,1)` chỉ đề cập byte 4, ngoài vùng A, nên trả `false`.
+For `[0,4)`, querying `overlaps(2,1)` shares byte 2, so it returns `true`. Querying `overlaps(4,1)` refers only to byte 4, outside region A, so it returns `false`.
 
-### 12.3. Vì sao `OverlappingFileLockException` đến từ `tryLock`?
+### 12.3. Why does `OverlappingFileLockException` come from `tryLock`?
 
-Khi còn giữ lock A, chương trình gọi thử lock một vùng nằm bên trong A. Trong cùng JVM, Java không cho phép hai lock chồng lấn. **Đây là exception đồng bộ**, không phải callback `failed`.
+While still holding lock A, the program calls `tryLock` on a region inside A. Within the same JVM, Java forbids two overlapping locks. **This is a synchronous exception**, not a `failed` callback.
 
-Không diễn giải đây là lỗi “một process ngoài đang giữ lock”. Hai tình huống **cùng JVM** và **khác process** có biểu hiện khác nhau.
+Do not interpret this as "an external process holds the lock". The **same-JVM** and **external-process** situations exhibit different behaviors.
 
-### 12.4. Vì sao callback dùng `CountDownLatch`?
+### 12.4. Why does the callback use `CountDownLatch`?
 
-Callback completion có thể chạy trên thread pool. Thread điều phối chỉ được phép khẳng định đã xong sau khi nhận tín hiệu hoàn tất. `CountDownLatch.await(5,SECONDS)` có timeout, nên test không chờ vô hạn nếu callback không được gọi; `AtomicReference` giúp truyền kết quả an toàn giữa thread.
+Completion callbacks can execute on a thread pool. The coordinator thread may only assert completion after receiving the completion signal. `CountDownLatch.await(5,SECONDS)` has a timeout so the test does not hang forever if the callback is never invoked; `AtomicReference` safely passes results across threads.
 
-### 12.5. Vì sao callback đã release `FileLock`?
+### 12.5. Why did the callback release `FileLock`?
 
-Sau `completed`, callback là nơi nhận một tài nguyên lock thật. Trong ví dụ này, mục tiêu chỉ là kiểm chứng hoàn tất và giải phóng; vì thế nó release ngay trong `try-with-resources`. Trong ứng dụng production có xử lý cần được khóa, **không release trước khi phần việc được bảo vệ xong**; chuyển ownership chính thức nếu xử lý bởi worker khác.
+Upon `completed`, the callback receives a real lock resource. In this example, the goal is solely to verify completion and release; thus it releases immediately inside `try-with-resources`. In a production application with work needing protection, **do not release before the protected work finishes**; formally transfer ownership if processed by another worker.
 
-### 12.6. Vì sao sau `first` release lại lấy được khóa cùng vùng?
+### 12.6. Why was the same region re-acquirable after `first` released?
 
-Thoát `try(first)` gọi `FileLock.close()`/`release()`. Vì khóa cũ không còn valid, `tryLock(0,4,false)` có thể lấy lại vùng đó nếu không có process khác giữ xung đột. Test cho thấy `first.isValid()==false` và khóa mới hợp lệ.
+Exiting `try(first)` invokes `FileLock.close()`/`release()`. Since the old lock is no longer valid, `tryLock(0,4,false)` can acquire that region again if no other process holds a conflicting lock. The test shows `first.isValid()==false` and the new lock is valid.
 
-### 12.7. Thử `failed` có phải lỗi lock thực?
+### 12.7. Was testing `failed` a real lock error?
 
-**Không.** Dòng `simulated failure callback` xuất phát từ việc gọi **trực tiếp** `simulated.failed(new IOException("synthetic failure"), "unit-test")` để kiểm chứng code xử lý lỗi. Nó không chứng minh hệ điều hành đã từ chối một async lock operation.
+**No.** The `simulated failure callback` line comes from **directly** calling `simulated.failed(new IOException("synthetic failure"), "unit-test")` to verify the error-handling code. It does not prove the OS rejected an async lock operation.
 
-Để test thực sự callback bị gọi do lỗi I/O, cần một integration test có thể điều khiển hoàn cảnh lỗi, timeout, channel lifecycle hoặc process cạnh tranh; những thử nghiệm như vậy thường phụ thuộc provider và nên tách khỏi demo độc lập.
+To genuinely test the callback invoked by an I/O error requires a controlled integration test simulating error conditions, timeouts, channel lifecycle, or competing processes; such tests are typically provider-dependent and should be separate from a standalone demo.
 
-### 12.8. Vì sao `catch(Throwable)` xuất hiện trong callback demo?
+### 12.8. Why does `catch(Throwable)` appear in the demo callback?
 
-Đây là **test harness** thu nhận cả lỗi assertion và lỗi cleanup để `CountDownLatch` luôn được giải phóng, giúp thread điều phối biết callback đã thất bại. Trong code sản xuất, không nên dùng `catch(Throwable)` một cách chung chung để nuốt lỗi nghiêm trọng; nên phân loại ngoại lệ phù hợp, report qua cấu trúc kết quả thread-safe và bảo toàn những lỗi quan trọng.
+This is a **test harness** capturing both assertion errors and cleanup errors so `CountDownLatch` is always released, letting the coordinator thread know the callback failed. In production code, avoid a broad `catch(Throwable)` that swallows serious errors; classify exceptions properly, report through a thread-safe result structure, and preserve critical failures.
 
-### 12.9. Test có an toàn với file thật không?
+### 12.9. Is the test safe with real files?
 
-Ví dụ chỉ tạo file tạm 16 byte trong thư mục tạm do chính chương trình tạo. Mọi lock đều được release/đóng qua lifecycle; sau đó file/thư mục tạm được xóa trong `finally`. Không thử khóa/xóa một file của người dùng hoặc can thiệp quyền hệ thống để mô phỏng lỗi.
+The example creates only a 16-byte temporary file inside a temporary directory created by the program itself. All locks are released/closed through their lifecycle; afterward, the temp file/directory is deleted in `finally`. It never attempts to lock/delete a user's file or tamper with system permissions to simulate errors.
 
-Trong môi trường file system không hỗ trợ locking, provider khác hoặc có một process bên ngoài truy cập fixture, thao tác có thể thất bại; stdout trên là kết quả thực tế của môi trường đã kiểm thử, không phải lời hứa mọi OS sẽ phản hồi cùng thời điểm.
+In environments where the filesystem does not support locking, on other providers, or when an external process touches the fixture, operations may fail; the stdout above is the actual output of the tested environment, not a promise every OS responds identically.
 
-## 13. Cách thiết kế workflow bảo vệ bản ghi bằng lock
+## 13. Designing a Record-Protecting Workflow with Locks
 
-Một mô hình đơn giản cho những bản ghi fixed-size:
+A simple model for fixed-size records:
 
 ```text
 request
@@ -804,249 +804,249 @@ acquire AsynchronousFileChannel lock for [position, position+size)
                                 publish result to caller
 ```
 
-Sơ đồ này là **workflow khái niệm**, không phải cách làm mặc định cho mọi hệ thống. Nó chỉ có ích nếu những tiến trình liên quan cùng tôn trọng giao thức khóa đã được định nghĩa.
+This diagram is a **conceptual workflow**, not a default prescription for every system. It is only effective if all participating processes respect the defined locking protocol.
 
-### 13.1. Tách lock acquisition và I/O thực
+### 13.1. Separating lock acquisition from actual I/O
 
-Sau khi lấy được lock, chương trình còn phải **đọc/ghi file** và kiểm tra số byte thực sự xử lý. `AsynchronousFileChannel.write(ByteBuffer, position)` cũng trả Future và số byte ghi hoàn tất có thể nhỏ hơn số byte mong muốn theo hợp đồng; không giả định một lời gọi ghi luôn chuyển hết buffer.
+After acquiring the lock, the program still has to **read/write the file** and verify actual bytes processed. `AsynchronousFileChannel.write(ByteBuffer, position)` also returns a Future and completed bytes written may be fewer than desired per contract; do not assume a single write call transfers the whole buffer.
 
-Một ví dụ mô hình:
+Pattern example:
 
 ```java
 Future<FileLock> pendingLock =
         channel.lock(recordOffset, recordBytes, false);
 
-// Chỉ sau khi lock hoàn tất thành công:
+// Only after the lock completes successfully:
 FileLock lock = pendingLock.get();
 try (lock) {
-    // Đọc/ghi các byte trong phạm vi theo đúng protocol;
-    // chú ý completion của từng read/write và nội dung buffer.
+    // Read/write bytes within the range per protocol;
+    // mind each read/write completion and buffer contents.
 }
 ```
 
-Đây là đoạn minh họa cần biến `channel`, `recordOffset`, `recordBytes` và xử lý exception đầy đủ. Nếu một tác vụ write được khởi tạo rồi bạn **release lock ngay trước khi write completion**, thao tác ghi vẫn có thể còn pending sau khi khóa đã thả. Phải quản lý thứ tự: **đợi I/O hoàn tất rồi mới release** khi ứng dụng cần bảo đảm vùng luôn được bảo vệ trong thời gian ghi.
+This is an illustrative snippet requiring `channel`, `recordOffset`, `recordBytes`, and full exception handling. If an async write is initiated and you **release the lock right before write completion**, the write may still be pending after the lock is dropped. Enforce ordering: **wait for I/O to complete before releasing** whenever the application requires the region to stay protected throughout the write.
 
-### 13.2. Khóa không tự làm I/O trở thành tuần tự
+### 13.2. Locks do not make I/O sequential automatically
 
-Với async channel, nhiều thao tác read/write có thể outstanding; thứ tự hoàn tất không được bảo đảm là thứ tự khởi tạo. Nếu cần cập nhật nhiều bản ghi theo thứ tự, tầng ứng dụng phải điều phối futures, callbacks hoặc sử dụng một queue/serial executor đúng cách.
+With an async channel, multiple read/write operations can be outstanding; completion order is not guaranteed to match initiation order. To update multiple records sequentially, the application layer must coordinate futures, callbacks, or use an appropriate queue/serial executor.
 
-Một khóa exclusive đối với chương trình ngoài **không tự giải quyết** race giữa các thread trong JVM đang gửi write ở cùng offset. Sử dụng đồng bộ nội bộ nếu các thread có thể cùng truy cập vùng dữ liệu.
+An exclusive lock against external programs **does not automatically resolve** races between threads in the same JVM submitting writes at the same offset. Use internal synchronization if threads can access the same data region concurrently.
 
-### 13.3. Không chia sẻ `ByteBuffer` đang được I/O sử dụng
+### 13.3. Never share a `ByteBuffer` currently used by I/O
 
-Khi một I/O async đang dùng một `ByteBuffer`, không sửa hoặc tái sử dụng buffer đó trước khi thao tác hoàn tất. Lock vùng tệp không thay thế quy tắc ownership của buffer. Buffer cần được giữ sống đúng thời gian của operation và không bị truy cập đồng thời sai cách.
+While async I/O is using a `ByteBuffer`, do not modify or reuse that buffer before the operation completes. File region locks do not replace buffer ownership rules. The buffer must be kept alive for the exact duration of the operation without improper concurrent access.
 
-## 14. Độ tin cậy, hiệu năng và giới hạn nền tảng
+## 14. Reliability, Performance, and Platform Limits
 
-### 14.1. Network filesystem
+### 14.1. Network filesystems
 
-Một số network filesystem có giới hạn về vùng lock, căn lề trang bộ nhớ hoặc cơ chế phối hợp giữa máy. Đừng mặc định cùng chương trình chạy tốt trên SSD cục bộ sẽ có ngữ nghĩa lock, độ trễ và khả năng chống race giống hệt trên mọi network share.
+Some network filesystems have restrictions on lock ranges, memory page alignment, or cross-machine coordination. Do not assume a program that runs well on a local SSD will have identical lock semantics, latency, and race protection on every network share.
 
-Khi ứng dụng cần khóa file trên hệ thống phân tán, hãy kiểm chứng filesystem thực tế và cân nhắc một **dịch vụ điều phối/lease** chuyên dụng nếu file locking không đáp ứng đầy đủ hợp đồng của hệ thống.
+When an application needs file locking in a distributed system, validate on the real filesystem and consider a dedicated **coordination/lease service** if file locking does not fully satisfy system guarantees.
 
-### 14.2. Thời gian giữ lock
+### 14.2. Lock hold duration
 
-Giữ lock quá lâu tăng tranh chấp, khiến các tiến trình khác bị chậm hoặc timeout. Với thao tác protected ngắn, cố giới hạn scope của lock vào đúng vùng I/O cần thiết và release sớm **sau khi các I/O liên quan đã hoàn tất**.
+Holding locks too long increases contention, slowing down or timing out other processes. For short protected operations, confine lock scope strictly to the necessary I/O region and release promptly **once related I/O operations finish**.
 
-Nếu callback phải thực hiện xử lý CPU nặng, nên bố trí worker riêng nhưng có trách nhiệm ownership rõ ràng cho `FileLock`. Không truyền lock sang nhiều task không có cơ chế đảm bảo ai release.
+If a callback must perform heavy CPU work, dispatch to a separate worker with clear ownership responsibility for `FileLock`. Do not pass a lock across multiple tasks without a guarantee of who releases it.
 
-### 14.3. Chống deadlock ở cấp ứng dụng
+### 14.3. Application-level deadlock prevention
 
-Hai tiến trình có thể giữ vùng khóa A/B rồi lần lượt chờ vùng còn lại. Java không tự sắp xếp các vùng khóa thay bạn. Khi phải lấy nhiều lock:
+Two processes can hold regions A and B respectively and wait for each other's region. Java does not order lock regions for you. When acquiring multiple locks:
 
-- Xác định thứ tự lấy khóa nhất quán (ví dụ offset tăng dần).
-- Đặt timeout, backoff và chính sách hủy.
-- Tránh giữ một lock trong lúc chờ tài nguyên không liên quan quá lâu.
-- Release các khóa đã lấy khi nhiệm vụ bị từ chối.
-- Nếu xung đột cùng JVM, dùng cơ chế đồng bộ trong process để tránh request overlap sai cách.
+- Establish a consistent acquisition order (e.g., ascending offsets).
+- Set timeouts, backoff, and cancellation policies.
+- Avoid holding one lock while waiting long on unrelated resources.
+- Release already-acquired locks when a task is rejected.
+- For same-JVM conflicts, use in-process synchronization to avoid improper overlapping requests.
 
-### 14.4. Không thay thế ACL hoặc chống dữ liệu độc hại
+### 14.4. Not a substitute for ACLs or malicious-data protection
 
-FileLock là cơ chế phối hợp truy cập, không phải kiểm soát quyền truy cập. Một chương trình có quyền ghi có thể không tuân thủ advisory lock. Đồng thời file có thể bị thay thế/đổi tên giữa các thao tác khác nhau.
+FileLock is an access-coordination mechanism, not access control. A program with write permission can ignore advisory locks. Meanwhile, files can be replaced/renamed between separate operations.
 
-Xử lý input không tin cậy cần các biện pháp kiểm soát path, ownership, quyền hệ điều hành, tính toàn vẹn dữ liệu, xác minh kích thước và khả năng phục hồi. Không coi lock thành công đồng nghĩa file an toàn để parse.
+Handling untrusted input requires path controls, ownership, OS permissions, data integrity checks, size validation, and recovery capabilities. Do not treat a successful lock as proof the file is safe to parse.
 
-## 15. Phân loại lỗi hoàn tất và hành động tương ứng
+## 15. Classifying Completion Errors and Corresponding Actions
 
-| Tín hiệu | Điều cần xác minh | Phản ứng phù hợp |
+| Signal | What to Verify | Appropriate Response |
 | --- | --- | --- |
-| `IllegalArgumentException` | Offset/size âm, phép cộng bị tràn | Sửa validation; không retry nguyên input |
-| `NonWritableChannelException` | Exclusive lock nhưng channel thiếu WRITE | Mở đúng mode nếu có quyền; không đổi thành shared tùy tiện |
-| `NonReadableChannelException` | Shared lock nhưng thiếu READ | Mở đúng mode nếu có quyền |
-| `OverlappingFileLockException` | Trong JVM đã giữ/đợi lock chồng vùng | Điều phối ownership nội bộ; không coi là external lock contention |
-| `tryLock(...) == null` | Tiến trình khác giữ lock chồng lấn | Retry/backoff theo deadline hoặc trả trạng thái bận |
-| `ExecutionException` từ `get` | Lỗi async nằm trong `getCause()` | Ghi nhận cause và loại thao tác; không giấu nguồn lỗi |
-| `CompletionHandler.failed(Throwable,A)` | Operation đã báo kết thúc thất bại | Chuyển lỗi tới owner, bảo đảm không có caller chờ mãi |
-| `InterruptedException` | Thread chờ bị interrupt | Khôi phục status hoặc propagate theo policy |
-| `TimeoutException` | Caller chưa có kết quả trước deadline | Theo dõi cancellation/pending lock và cleanup |
-| `CancellationException` | Future bị hủy | Kiểm soát lifecycle; không giả định native lock luôn hủy tức thì |
-| `AsynchronousCloseException` | Channel bị đóng khi operation pending | Xác định shutdown có chủ đích hay lỗi lifecycle |
-| `IOException` trong `release` | Không release được như kỳ vọng | Báo lỗi; quản lý trạng thái channel/lock |
-| Timeout khi đợi callback latch | Handler chưa được gọi xong | Không báo thành công; kiểm tra executor và operation lifecycle |
+| `IllegalArgumentException` | Negative offset/size, overflowed addition | Fix validation; do not retry raw input |
+| `NonWritableChannelException` | Exclusive lock on channel lacking WRITE | Open with proper mode if permitted; do not silently switch to shared |
+| `NonReadableChannelException` | Shared lock lacking READ | Open with proper mode if permitted |
+| `OverlappingFileLockException` | Same JVM holds/awaits overlapping region lock | Coordinate internal ownership; do not treat as external lock contention |
+| `tryLock(...) == null` | Another process holds overlapping lock | Retry/backoff within deadline or return busy status |
+| `ExecutionException` from `get` | Async error inside `getCause()` | Log cause and operation type; do not hide error source |
+| `CompletionHandler.failed(Throwable,A)` | Operation reported failure completion | Forward error to owner; ensure no caller waits forever |
+| `InterruptedException` | Waiting thread interrupted | Restore status or propagate per policy |
+| `TimeoutException` | Caller got no result before deadline | Track cancellation/pending lock and cleanup |
+| `CancellationException` | Future cancelled | Manage lifecycle; do not assume native lock always cancels instantly |
+| `AsynchronousCloseException` | Channel closed while operation pending | Distinguish intentional shutdown from lifecycle bug |
+| `IOException` in `release` | Could not release as expected | Report error; manage channel/lock state |
+| Timeout waiting on callback latch | Handler has not finished running | Do not report success; check executor and operation lifecycle |
 
-**Quy tắc logging:** ghi operation, file identifier an toàn, region position/size, loại lock, request ID và loại lỗi. Không đưa absolute path nhạy cảm hoặc stack trace không lọc trực tiếp ra giao diện công khai. Không dùng chuỗi `getMessage()` phụ thuộc OS để phân loại lỗi.
+**Logging rule:** record operation, safe file identifier, region position/size, lock type, request ID, and error type. Do not expose sensitive absolute paths or unfiltered stack traces in public interfaces. Do not use OS-dependent `getMessage()` strings for error classification.
 
-## 16. Những lỗi thiết kế phổ biến
+## 16. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Gọi `lock` rồi coi khóa đã được lấy ngay | I/O vẫn pending | Dùng Future.get hoặc completed callback |
-| Trộn lỗi sync và async vào một catch | Có lỗi bị bỏ sót | Catch tại lúc khởi tạo và xử lý Future/handler |
-| Cho rằng `failed` hứng mọi lỗi | Argument/mode/overlap có thể throw ngay | Xử lý synchronous exceptions riêng |
-| Nhầm `tryLock` là async vì nằm trên async channel | Logic chờ/callback sai | Nhớ `tryLock` thử ngay và trả `FileLock/null` |
-| Nhầm `tryLock()==null` với overlap trong cùng JVM | Retry sai bản chất | Phân biệt external null và OverlappingFileLockException |
-| Khóa cả file khi chỉ sửa 4 byte | Tăng tranh chấp | Khóa vùng cụ thể, đúng offset/size |
-| Coi `size=0` là vùng rỗng | Khóa lớn ngoài dự kiến | Hiểu size=0 khóa từ position đến EOF |
-| Dùng `String.length()` làm byte offset | Sai vị trí với Unicode | Tính byte trong encoding/protocol thực |
-| Coi `lock.size()` bằng kích thước file | Sai phép tính dữ liệu | Dùng `channel.size()` để hỏi size |
-| Dùng shared=true và giả định chắc chắn shared | Một số provider chuyển sang exclusive | Kiểm tra `lock.isShared()` |
-| Dùng file lock làm mutex trong JVM | Không phù hợp vì lock trên danh nghĩa JVM | Dùng Lock/synchronized/queue nội bộ |
-| Bỏ quên release khi callback lỗi | Giữ khóa, gây chặn tiến trình khác | Try-with-resources/finally theo owner |
-| Timeout Future rồi quên request pending | Khóa có thể được cấp sau đó mà không ai giải phóng | Có cancellation/lifecycle/cleanup rõ ràng |
-| Release lock trước khi write async hoàn tất | Vùng không còn được bảo vệ trong lúc ghi | Đợi I/O completion trước release |
-| Nghĩ `close` chỉ ảnh hưởng một lock | Channel close có thể làm invalid các lock liên quan | Phân định owner, tránh đóng channel dùng chung |
-| Dùng nhiều channel/file không kiểm soát | Platform có thể release nhiều khóa khi đóng một channel | Một channel lock-owner/file khi khả thi |
-| Nghĩ lock là mandatory trên mọi hệ điều hành | Advisory lock có thể bị chương trình khác bỏ qua | Thiết kế protocol hợp tác, không thay thế ACL |
-| Dựa vào thứ tự các callback để sắp xếp write | Completion có thể đến không đúng thứ tự khởi tạo | Điều phối thứ tự ở tầng ứng dụng |
-| Chặn callback pool lâu bằng tác vụ nặng | Giảm throughput, tăng latency | Callback ngắn, worker pool có backpressure |
-| Dùng `FileLock.channel()` và ép sang async channel | Có thể nhận null đối với async lock | Dùng `acquiredBy()` |
-| Unit test callback bằng lỗi mô phỏng rồi báo đã test lỗi native | Gây kết luận sai về provider | Ghi rõ unit vs integration |
-| Đoạn code demo catch(Throwable) rồi im lặng | Có thể che lỗi nghiêm trọng | Chỉ dùng trong test harness có report; production phân loại lỗi |
-| Không xử lý close/cancel race | Trạng thái pending/valid không ổn định | Có state machine và ownership rõ |
-| Thử khóa file người dùng để test | Có thể gây gián đoạn ứng dụng khác | Tạo fixture riêng trong temp directory |
+| Calling `lock` and assuming lock is immediately held | I/O is still pending | Use `Future.get` or `completed` callback |
+| Mixing sync and async errors in one catch | Errors get missed | Catch at initiation and handle Future/handler |
+| Assuming `failed` catches every error | Argument/mode/overlap can throw immediately | Handle synchronous exceptions separately |
+| Confusing `tryLock` for async because it's on async channel | Wrong waiting/callback logic | Remember `tryLock` tries immediately and returns `FileLock/null` |
+| Confusing `tryLock()==null` with same-JVM overlap | Misguided retry | Distinguish external `null` from `OverlappingFileLockException` |
+| Locking whole file when editing 4 bytes | Increases contention | Lock specific region with exact offset/size |
+| Treating `size=0` as an empty region | Unexpectedly huge lock | Remember `size=0` locks from `position` to EOF |
+| Using `String.length()` as byte offset | Wrong position with Unicode | Compute bytes in actual encoding/protocol |
+| Treating `lock.size()` as file size | Wrong data calculations | Use `channel.size()` to query file size |
+| Using `shared=true` and assuming shared is guaranteed | Some providers upgrade to exclusive | Check `lock.isShared()` |
+| Using file locks as an in-JVM mutex | Unsuitable because locks are JVM-wide | Use internal `Lock`/`synchronized`/queues |
+| Forgetting release when callback errors | Holds lock, blocking other processes | Owner-managed try-with-resources/`finally` |
+| Timing out Future and forgetting pending request | Lock may later be granted with no one releasing | Explicit cancellation/lifecycle/cleanup |
+| Releasing lock before async write finishes | Region left unprotected during write | Await I/O completion before release |
+| Thinking `close` affects only one lock | Closing channel invalidates associated locks | Define owner; avoid closing shared channels |
+| Using multiple channels per file uncontrollably | Platforms may release locks when one channel closes | One lock-owning channel per file when feasible |
+| Thinking locks are mandatory on every OS | Advisory locks can be ignored by other programs | Design cooperative protocol; do not replace ACLs |
+| Relying on callback order to sequence writes | Completions can arrive out of initiation order | Coordinate ordering at application layer |
+| Blocking callback pool long with heavy work | Reduces throughput, raises latency | Short callbacks, backpressured worker pool |
+| Using `FileLock.channel()` and casting to async channel | Can return `null` for async locks | Use `acquiredBy()` |
+| Unit-testing callbacks with fake errors and claiming native error coverage | Misleading conclusions about provider | Clearly distinguish unit vs integration |
+| Demo `catch(Throwable)` swallowing silently | Can hide severe errors | Only use in reporting test harnesses; classify in production |
+| Ignoring close/cancel races | Unstable pending/valid states | Clear state machine and ownership |
+| Trying to lock user files for tests | Can disrupt other applications | Create dedicated fixtures in temp directory |
 
-## 17. Bài tập có đáp án
+## 17. Exercises with Answers
 
-### Bài 1 — Khóa một vùng bốn byte
+### Exercise 1 — Locking a four-byte region
 
-Muốn khóa độc quyền byte offset 8, 9, 10, 11 bằng async channel, truyền giá trị gì?
+To exclusively lock byte offsets 8, 9, 10, 11 using an async channel, what arguments do you pass?
 
-**Đáp án:** `channel.lock(8L,4L,false)`. Vùng là `[8,12)`. Không dùng `size=12` vì đó sẽ khóa tới offset 20.
+**Answer:** `channel.lock(8L,4L,false)`. The region is `[8,12)`. Do not pass `size=12`, as that would lock up to offset 20.
 
-### Bài 2 — Hai vùng kề nhau
+### Exercise 2 — Two adjacent regions
 
-Đã có exclusive lock `[0,4)`, có thể lấy thêm exclusive lock `[4,8)` trong cùng JVM không?
+Already holding exclusive lock `[0,4)`, can you also acquire exclusive lock `[4,8)` in the same JVM?
 
-**Đáp án:** Theo quy tắc overlap, có thể vì **không có byte chung**. Vẫn cần provider hỗ trợ và xử lý I/O/lifecycle.
+**Answer:** By overlap rules, yes, because **no bytes are shared**. Provider support and I/O/lifecycle handling are still required.
 
-### Bài 3 — Khóa chồng vùng trong cùng JVM
+### Exercise 3 — Overlapping region in the same JVM
 
-Đã giữ `[0,4)`, gọi `tryLock(2L,1L,false)` trả `null` hay ném exception?
+Already holding `[0,4)`, does `tryLock(2L,1L,false)` return `null` or throw an exception?
 
-**Đáp án:** Ném `OverlappingFileLockException` trong cùng JVM; `null` là trường hợp `tryLock` không lấy được ngay vì chương trình khác giữ lock chồng lấn.
+**Answer:** Throws `OverlappingFileLockException` within the same JVM; `null` occurs when `tryLock` cannot acquire immediately because another program holds an overlapping lock.
 
-### Bài 4 — Lỗi completion và lỗi khởi tạo
+### Exercise 4 — Completion errors and initiation errors
 
-`channel.lock(-1L,1L,false,attachment,handler)` có bảo đảm gọi `handler.failed` không?
+Is `channel.lock(-1L,1L,false,attachment,handler)` guaranteed to invoke `handler.failed`?
 
-**Đáp án:** Không. Lỗi phạm vi có thể ném **`IllegalArgumentException` ngay tại chỗ gọi**. Phải xử lý synchronous exceptions và async completion ở hai tầng.
+**Answer:** No. Range errors can throw **`IllegalArgumentException` immediately at the call site**. Synchronous exceptions and async completion must be handled at two layers.
 
-### Bài 5 — Future bị timeout
+### Exercise 5 — Future timed out
 
-`future.get(1,SECONDS)` ném `TimeoutException`. Có thể bỏ Future rồi kết luận chưa ai giữ lock không?
+`future.get(1,SECONDS)` throws `TimeoutException`. Can you drop the Future and conclude nobody holds the lock?
 
-**Đáp án:** Không. Operation có thể vẫn pending và sau đó được cấp lock. Cần theo dõi lifecycle, có chính sách cancellation/cleanup, tránh khóa bị giữ không ai sở hữu.
+**Answer:** No. The operation may still be pending and later be granted the lock. Track lifecycle and enforce cancellation/cleanup policies to avoid orphaned held locks.
 
-### Bài 6 — Shared mode
+### Exercise 6 — Shared mode
 
-Channel chỉ mở `READ`, có thể xin shared lock không? Nếu muốn exclusive thì sao?
+If a channel is opened only `READ`, can it request a shared lock? What about exclusive?
 
-**Đáp án:** Shared lock cần READ và có thể yêu cầu; exclusive lock cần WRITE, nên channel chỉ READ sẽ gặp `NonWritableChannelException`. Provider có thể cấp exclusive thực tế cho yêu cầu shared nếu shared không được hỗ trợ; xem `isShared()`.
+**Answer:** Shared locks require READ and can be requested; exclusive locks require WRITE, so a READ-only channel will encounter `NonWritableChannelException`. A provider may grant an actual exclusive lock for a shared request if shared locks are unsupported; check `isShared()`.
 
-### Bài 7 — Callback đã nhận lock
+### Exercise 7 — Callback received the lock
 
-`completed(FileLock lock, ...)` nhận kết quả. Code chỉ in log rồi thoát mà không release. Có vấn đề gì?
+`completed(FileLock lock, ...)` receives the result. The code only logs and returns without releasing. What is wrong?
 
-**Đáp án:** Có thể giữ khóa quá lâu, cản các process khác. Callback hoặc owner nhận chuyển giao lock phải release bằng `try-with-resources`/`finally`.
+**Answer:** The lock can remain held far too long, blocking other processes. The callback or the owner receiving ownership transfer must release it via `try-with-resources`/`finally`.
 
-### Bài 8 — Hai thread trong một JVM
+### Exercise 8 — Two threads in one JVM
 
-Một thread giữ khóa file `[0,4)`, thread thứ hai muốn khóa cùng vùng rồi sửa. Có nên dùng file lock như mutex để điều phối chúng không?
+One thread holds file lock `[0,4)`, and a second thread wants to lock the same region and edit it. Should file locks be used as a mutex to coordinate them?
 
-**Đáp án:** Không. Lock file được giữ trên danh nghĩa JVM; Java ngăn overlap và ném exception, không tự cung cấp lock chờ theo thread như `ReentrantLock`. Dùng đồng bộ nội bộ cho thread, file lock khi cần phối hợp process.
+**Answer:** No. File locks are held on behalf of the JVM; Java forbids overlaps and throws an exception instead of queuing threads like `ReentrantLock`. Use internal synchronization for threads, and file locks when coordinating across processes.
 
-### Bài 9 — `size=0`
+### Exercise 9 — `size=0`
 
-`channel.lock(100L,0L,false)` có phải không khóa byte nào không?
+Does `channel.lock(100L,0L,false)` lock zero bytes?
 
-**Đáp án:** Không. `size=0` nghĩa khóa từ offset 100 tới cuối file, kể cả khi file sau đó thay đổi kích thước.
+**Answer:** No. `size=0` means locking from offset 100 to the end of the file, even if the file later changes size.
 
-### Bài 10 — Bảo vệ một write bất đồng bộ
+### Exercise 10 — Protecting an asynchronous write
 
-Sau khi lấy khóa, code gọi `channel.write(buffer,position)` rồi release ngay mà không đợi completion. Vì sao sai?
+After acquiring a lock, code calls `channel.write(buffer,position)` and immediately releases without waiting for completion. Why is that wrong?
 
-**Đáp án:** Operation write có thể vẫn đang chạy khi lock đã thả. Nếu giao thức yêu cầu bảo vệ toàn bộ quá trình ghi, phải đợi write completion/đảm bảo buffer đúng vòng đời rồi mới release.
+**Answer:** The write operation may still be running after the lock is dropped. If the protocol requires protecting the entire write, wait for write completion and honor buffer lifecycle before releasing.
 
-### Bài 11 — Tiến trình khác không tuân thủ lock
+### Exercise 11 — Another process ignoring locks
 
-Một chương trình khác cố tình ghi file dù lock advisory đang được giữ. FileLock của Java có bảo đảm ngăn nó không?
+Another program intentionally writes to the file while an advisory lock is held. Does Java's `FileLock` guarantee blocking it?
 
-**Đáp án:** Không phải trên mọi hệ điều hành. File locking có thể advisory. Các chương trình cần phối hợp theo giao thức, không dùng lock thay permission/security.
+**Answer:** Not on all operating systems. File locking can be advisory. Programs must cooperate by protocol; do not substitute locks for permissions/security.
 
-### Bài 12 — `FileLock.acquiredBy`
+### Exercise 12 — `FileLock.acquiredBy`
 
-Một FileLock đến từ `AsynchronousFileChannel`, dùng `lock.channel()` để lấy lại channel và ép sang async channel có đúng không?
+For a `FileLock` obtained from `AsynchronousFileChannel`, is calling `lock.channel()` and casting to an async channel correct?
 
-**Đáp án:** Không. `channel()` có thể trả null đối với khóa do async channel cấp. Sử dụng `lock.acquiredBy()` khi cần biết channel sở hữu.
+**Answer:** No. `channel()` can return `null` for locks issued by an async channel. Use `lock.acquiredBy()` when the owning channel is needed.
 
-### Bài 13 — Vì sao test không ép lỗi native?
+### Exercise 13 — Why did the test not force a native error?
 
-Chương trình bài học gọi trực tiếp `handler.failed(new IOException(...),"unit-test")`. Có thể báo đã kiểm chứng provider sẽ luôn gọi failed với IOException đó không?
+The lesson program directly calls `handler.failed(new IOException(...),"unit-test")`. Can you claim you proved the provider always invokes `failed` with that `IOException`?
 
-**Đáp án:** Không. Đây là **unit test nhánh callback**; muốn chứng minh lỗi native cần integration test được kiểm soát trên provider/môi trường thực.
+**Answer:** No. That is a **unit test of the callback branch**; proving native errors requires controlled integration tests on the real provider/environment.
 
-### Bài 14 — Chờ Future và interrupt
+### Exercise 14 — Waiting on Future and interruption
 
-Nếu thread đang `future.get()` bị interrupt, nên xử lý ra sao?
+If a thread blocked in `future.get()` is interrupted, how should it handle it?
 
-**Đáp án:** Theo contract, có thể propagate `InterruptedException` hoặc khôi phục cờ bằng `Thread.currentThread().interrupt()` rồi dừng; đồng thời quản lý **pending lock operation** theo ownership, không tự coi interrupt của waiter đã cancel I/O.
+**Answer:** Per contract, propagate `InterruptedException` or restore the flag via `Thread.currentThread().interrupt()` and stop; also manage the **pending lock operation** by ownership rather than assuming waiter interruption cancelled I/O.
 
-### Bài 15 — Đóng channel khi pending
+### Exercise 15 — Closing channel while pending
 
-Một task xin khóa nhưng chưa hoàn tất, owner gọi `channel.close()`. Task nên kết luận gì?
+A task requests a lock that has not completed yet, and the owner calls `channel.close()`. What should the task conclude?
 
-**Đáp án:** Operation có thể kết thúc thất bại với `AsynchronousCloseException`, hoặc phải phân biệt các race khác theo lúc bắt đầu/hoàn tất. Không báo đã lấy lock; kiểm tra callback/Future và dọn tài nguyên đã cấp.
+**Answer:** The operation may terminate with `AsynchronousCloseException`, or other races may occur depending on start/completion timing. Never report the lock as acquired; inspect the callback/Future and clean up allocated resources.
 
-### Bài 16 — Có cần ghi nhớ chỗ release khi đa thread?
+### Exercise 16 — Tracking release across multiple threads
 
-Một callback nhận `FileLock` rồi đưa nó cho worker khác làm việc. Ai release?
+A callback receives `FileLock` and hands it off to another worker to perform work. Who releases it?
 
-**Đáp án:** Phải có một owner rõ ràng. Sau khi chuyển ownership thành công, worker giữ lock cho tới khi phần việc được bảo vệ hoàn tất rồi release; nếu việc chuyển giao thất bại, callback phải release. Không cho cả callback và worker tự release tùy tiện mà không có hợp đồng, và không để quên lock.
+**Answer:** There must be one explicit owner. Once ownership transfers successfully, the worker holds the lock until the protected work finishes and then releases it; if handoff fails, the callback must release it. Do not let both callback and worker release arbitrarily without a contract, and never leak the lock.
 
-## 18. Checklist trước khi dùng trong production
+## 18. Pre-Production Checklist
 
-- [ ] Đã xác định thực sự cần **phối hợp liên tiến trình** bằng file lock, không nhầm với đồng bộ thread.
-- [ ] Mở `AsynchronousFileChannel` với READ/WRITE phù hợp loại khóa.
-- [ ] Tính `position`/`size` theo byte, kiểm tra không âm và không tràn phạm vi.
-- [ ] Hiểu `size==0` là từ position đến EOF; `lock()` là exclusive toàn file.
-- [ ] Phân biệt shared/exclusive và kiểm tra `lock.isShared()` khi cần hành vi thực tế.
-- [ ] Biết vùng khóa có thể vượt EOF; không dùng `FileLock.size()` thay kích thước file.
-- [ ] Dùng `Future.get` hoặc `CompletionHandler.completed` để biết khóa **thực sự** được cấp.
-- [ ] Catch lỗi đồng bộ ở lời gọi lock và lỗi async qua `ExecutionException.getCause()`/`failed()`.
-- [ ] Phân biệt `OverlappingFileLockException` cùng JVM với `tryLock()==null` do process khác giữ lock.
-- [ ] Có deadline/backoff rõ nếu đợi lock; không busy spin.
-- [ ] Khi Future timeout/cancel, còn chính sách quản lý pending operation, late completion và cleanup.
-- [ ] Mọi `FileLock` được cấp đều có owner, và được release bằng `try-with-resources`/`finally`.
-- [ ] Nếu protected region có read/write async, đợi completion của I/O cần bảo vệ trước khi thả khóa.
-- [ ] Không mặc định file lock bảo đảm atomic write, durability, rollback hoặc mandatory enforcement.
-- [ ] Callback ngắn, thread-safe và có cơ chế báo lỗi lại cho owner.
-- [ ] Không giả định thứ tự callback là thứ tự khởi tạo các operation.
-- [ ] Không chia sẻ mutable `ByteBuffer` khi operation còn outstanding.
-- [ ] Quản lý vòng đời channel: close có thể làm invalid mọi khóa và làm fail pending operations.
-- [ ] Cân nhắc khuyến nghị dùng **một channel sở hữu lock cho một file** vì hạn chế OS.
-- [ ] Test sync errors, callback success/failure, release, overlap, shared mode và provider integration theo môi trường.
-- [ ] Không ép lỗi/native lock trên tệp thật của người dùng; dùng fixture temp và process kiểm thử có kiểm soát.
-- [ ] Phân biệt APIs Java 7 với cú pháp `try(resourceReference)` Java 9 và ví dụ chạy `--release 17`.
+- [ ] Verified you truly need **inter-process coordination** via file locks, not confusing it with thread synchronization.
+- [ ] Opened `AsynchronousFileChannel` with `READ`/`WRITE` matching the lock type.
+- [ ] Computed `position`/`size` in bytes, checking non-negativity and avoiding range overflow.
+- [ ] Understood `size==0` locks from `position` to EOF; `lock()` locks the whole file exclusively.
+- [ ] Distinguished shared/exclusive and checked `lock.isShared()` when actual behavior matters.
+- [ ] Knew lock regions can extend past EOF; never use `FileLock.size()` for file size.
+- [ ] Used `Future.get` or `CompletionHandler.completed` to know when the lock is **actually** granted.
+- [ ] Caught synchronous errors at lock call site and async errors via `ExecutionException.getCause()`/`failed()`.
+- [ ] Distinguished same-JVM `OverlappingFileLockException` from `tryLock()==null` caused by another process.
+- [ ] Enforced explicit deadline/backoff if waiting for locks; no busy-spinning.
+- [ ] When Future times out or cancels, maintained policies for pending operations, late completions, and cleanup.
+- [ ] Every granted `FileLock` has an owner and is released via `try-with-resources`/`finally`.
+- [ ] When the protected region contains async reads/writes, waited for completion of protected I/O before releasing the lock.
+- [ ] Did not assume file locks guarantee atomic writes, durability, rollback, or mandatory enforcement.
+- [ ] Kept callbacks short, thread-safe, and capable of reporting errors back to the owner.
+- [ ] Did not assume callback order equals operation initiation order.
+- [ ] Did not share mutable `ByteBuffer`s while operations remain outstanding.
+- [ ] Managed channel lifecycle: closing can invalidate locks and fail pending operations.
+- [ ] Considered the recommendation to use **one lock-owning channel per file** due to OS constraints.
+- [ ] Tested sync errors, callback success/failure, release, overlap, shared mode, and environment provider integration.
+- [ ] Never forced native lock errors on real user files; used temp fixtures and controlled test processes.
+- [ ] Distinguished Java 7 APIs from Java 9 `try(resourceReference)` syntax and `--release 17` compilation.
 
-## 19. Nguồn API chính thức và kết luận
+## 19. Official API Sources and Conclusion
 
-Các nguồn Java SE chính thức để tra cứu hợp đồng:
+Official Java SE sources to verify contracts:
 
-- [AsynchronousFileChannel — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): mở channel, lock/tryLock, Future, CompletionHandler, xử lý close và các điều kiện lỗi.
-- [FileLock — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileLock.html): vùng khóa, shared/exclusive, validity, release và sự phụ thuộc của nền tảng.
-- [CompletionHandler — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed và kiểu attachment.
-- [OverlappingFileLockException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/OverlappingFileLockException.html): xung đột khóa chồng lấn trong JVM.
+- [AsynchronousFileChannel — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): opening channels, `lock`/`tryLock`, Future, CompletionHandler, close handling, and error conditions.
+- [FileLock — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileLock.html): lock regions, shared/exclusive, validity, release, and platform dependencies.
+- [CompletionHandler — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed`/`failed` and attachment type.
+- [OverlappingFileLockException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/OverlappingFileLockException.html): overlapping lock conflicts within the JVM.
 
-**Tóm lại:** Với `AsynchronousFileChannel`, yêu cầu khóa vùng file có thể được khởi tạo bằng `lock(position,size,shared)` nhận `Future<FileLock>`, hoặc bằng overload với `CompletionHandler<FileLock,A>`. **Có hai tầng lỗi phải quản lý**: lỗi đồng bộ ngay khi gọi API (tham số, mode, overlap) và lỗi xảy ra khi I/O bất đồng bộ hoàn tất (Future thất bại hoặc callback `failed`). Khi khóa được cấp, `FileLock` là **tài nguyên phải release đúng thời điểm**, đặc biệt khi công việc được bảo vệ có I/O async của chính nó.
+**In summary:** With `AsynchronousFileChannel`, file-region lock requests can be initiated via `lock(position,size,shared)` returning `Future<FileLock>`, or via overloads taking `CompletionHandler<FileLock,A>`. **Two layers of errors must be managed**: synchronous errors at API invocation (parameters, mode, overlap) and errors occurring when asynchronous I/O completes (failed Future or `failed` callback). Once granted, `FileLock` is a **resource that must be released at the proper time**, especially when the protected work performs its own async I/O.
 
-Không sử dụng file lock để thay mutex trong JVM, không coi mọi file lock là mandatory trên mọi OS, và không để các timeout/cancellation khiến lock được cấp muộn mà không có owner. Chọn vùng byte chính xác, xử lý nguyên nhân lỗi, xác định ownership, đóng channel có trách nhiệm và kiểm thử trên filesystem thực tế là nền tảng để triển khai chức năng khóa vùng tệp an toàn trong Java hiện đại.
+Do not use file locks to replace in-JVM mutexes, do not assume every file lock is mandatory across all OSes, and do not let timeouts/cancellations leave late-granted locks unowned. Choosing exact byte regions, handling error causes, establishing ownership, closing channels responsibly, and testing on real filesystems form the foundation for safe file-region locking in modern Java.

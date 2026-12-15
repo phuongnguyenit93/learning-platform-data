@@ -1,54 +1,54 @@
-# Quản lý shutdown, shutdownNow và chờ kết thúc executor
+# Managing shutdown, shutdownNow, and Waiting for Executor Termination
 
-Executor giúp tách việc gửi tác vụ khỏi cách tạo và quản lý thread. Nhưng khi ứng dụng dừng, cần có quy trình kết thúc executor rõ ràng: ngừng nhận tác vụ mới, cho các tác vụ đã gửi cơ hội hoàn tất, yêu cầu dừng những tác vụ còn chạy nếu hết thời gian chờ, rồi xác nhận executor đã kết thúc.
+An executor decouples task submission from how threads are created and managed. Yet when an application stops, an explicit shutdown procedure is needed: stop accepting new tasks, give already submitted tasks a chance to finish, request remaining tasks to stop if a wait timeout expires, and verify the executor has terminated.
 
-Java cung cấp ba phương thức chính cho vòng đời này: `shutdown()`, `shutdownNow()` và `awaitTermination()`. Trong Java 21, `ExecutorService` còn triển khai `AutoCloseable`, vì vậy có thể dùng try-with-resources để đóng executor theo cơ chế orderly shutdown. Mỗi cách có hành vi và mức độ chờ khác nhau; chọn sai có thể làm mất tác vụ đang chờ, giữ ứng dụng không thoát hoặc khiến việc shutdown kéo dài ngoài dự kiến.
+Java provides three primary lifecycle methods for this: `shutdown()`, `shutdownNow()`, and `awaitTermination()`. In Java 21, `ExecutorService` also implements `AutoCloseable`, so `try-with-resources` can be used to close an executor via orderly shutdown. Each approach has different behavior and waiting semantics; choosing the wrong one can drop queued tasks, keep the application from exiting, or prolong shutdown unexpectedly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt shutdown theo cách graceful và yêu cầu dừng khẩn cấp.
-- Giải thích chính xác hành vi của `shutdown()`, `shutdownNow()` và `awaitTermination()`.
-- Thiết kế quy trình shutdown có thời hạn chờ và xử lý interruption đúng cách.
-- Viết tác vụ có khả năng phản hồi interrupt và giải phóng tài nguyên.
-- Hiểu `ExecutorService.close()` trong Java 21 và khi nào nên dùng try-with-resources.
-- Tránh các lỗi thường gặp như submit sau shutdown, chờ kết thúc từ chính worker hoặc giả định `shutdownNow()` giết được thread.
+- Distinguish graceful shutdown from an urgent stop request.
+- Accurately explain the behavior of `shutdown()`, `shutdownNow()`, and `awaitTermination()`.
+- Design a bounded shutdown sequence and handle interruption properly.
+- Write tasks capable of responding to interrupts and releasing resources.
+- Understand `ExecutorService.close()` in Java 21 and when to use `try-with-resources`.
+- Avoid common mistakes such as submitting after shutdown, awaiting termination from a worker itself, or assuming `shutdownNow()` kills threads.
 
-## 1. Vòng đời của ExecutorService
+## 1. The ExecutorService Lifecycle
 
-Một `ExecutorService` thường trải qua các trạng thái khái quát:
+An `ExecutorService` generally goes through these high-level states:
 
-1. **Đang hoạt động:** chấp nhận tác vụ mới và thực thi các tác vụ đã nhận.
-2. **Đã shutdown:** không nhận tác vụ mới; các tác vụ đã submit trước đó vẫn được xử lý theo chính sách của executor.
-3. **Đã terminated:** mọi tác vụ đã kết thúc và executor không còn worker hoạt động.
+1. **Running:** accepts new tasks and executes accepted tasks.
+2. **Shutdown:** does not accept new tasks; previously submitted tasks continue to be processed according to executor policy.
+3. **Terminated:** all tasks have finished and the executor has no remaining active workers.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Running
     Running --> Shutdown: shutdown()
     Running --> ShutdownNow: shutdownNow()
-    Shutdown --> Terminated: Tác vụ đã nhận hoàn tất
-    ShutdownNow --> Terminated: Worker phản hồi interrupt và kết thúc
+    Shutdown --> Terminated: Accepted tasks complete
+    ShutdownNow --> Terminated: Workers respond to interrupt and terminate
 ```
 
-Hai phương thức `isShutdown()` và `isTerminated()` cho biết trạng thái:
+Two methods, `isShutdown()` and `isTerminated()`, report state:
 
-- `isShutdown()` trả về `true` sau khi đã gọi `shutdown()` hoặc `shutdownNow()`.
-- `isTerminated()` chỉ trả về `true` khi quá trình shutdown đã hoàn tất và mọi tác vụ đã kết thúc.
+- `isShutdown()` returns `true` after `shutdown()` or `shutdownNow()` has been called.
+- `isTerminated()` returns `true` only once shutdown has completed and all tasks have finished.
 
-Do đó, `isShutdown() == true` không có nghĩa là executor đã dừng hoàn toàn. Nếu cần xác nhận không còn tác vụ chạy, hãy chờ termination hoặc kiểm tra `isTerminated()` sau khi đã chờ.
+Therefore, `isShutdown() == true` does not mean the executor has fully stopped. If you need confirmation that no tasks remain running, await termination or check `isTerminated()` after waiting.
 
-## 2. `shutdown()` — ngừng nhận việc mới và hoàn tất việc đã nhận
+## 2. `shutdown()` — Stop Accepting New Work and Complete Accepted Work
 
-`shutdown()` bắt đầu quá trình orderly shutdown:
+`shutdown()` initiates an orderly shutdown:
 
-- Executor ngừng nhận tác vụ mới.
-- Các tác vụ đã submit trước đó tiếp tục được thực thi.
-- Phương thức trả về ngay sau khi khởi tạo shutdown; nó không chờ mọi tác vụ hoàn tất.
-- Gọi `submit()` hoặc `execute()` sau shutdown sẽ bị từ chối, thường bằng `RejectedExecutionException`.
+- The executor stops accepting new tasks.
+- Previously submitted tasks continue executing.
+- The method returns immediately after initiating shutdown; it does not wait for all tasks to finish.
+- Calling `submit()` or `execute()` after shutdown is rejected, typically with `RejectedExecutionException`.
 
-Ví dụ:
+Example:
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(3);
@@ -59,30 +59,30 @@ executor.submit(() -> generateReport("weekly"));
 executor.shutdown();
 
 System.out.println(executor.isShutdown()); // true
-// Không thể gửi thêm tác vụ mới vào executor này.
+// No additional new tasks can be submitted to this executor.
 ```
 
-Hai tác vụ đã gửi vẫn có cơ hội chạy đến khi hoàn tất. `shutdown()` không chủ động interrupt các worker đang thực thi.
+The two already submitted tasks still get the chance to run to completion. `shutdown()` does not actively interrupt executing workers.
 
-### 2.1. Khi nào dùng shutdown?
+### 2.1. When to Use shutdown?
 
-Dùng `shutdown()` khi ứng dụng đang dừng bình thường và muốn hoàn tất công việc đã nhận, chẳng hạn:
+Use `shutdown()` when the application is stopping normally and you want to finish accepted work, such as:
 
-- Hoàn tất các tác vụ xuất báo cáo đã được tiếp nhận.
-- Xử lý nốt các message đã lấy khỏi hàng đợi.
-- Hoàn tất ghi dữ liệu hoặc flush các công việc nền.
-- Dừng một dịch vụ mà không nhận thêm request mới.
+- Completing already accepted report-generation tasks.
+- Finishing processing messages already pulled from a queue.
+- Completing data writes or flushing background jobs.
+- Stopping a service without accepting additional new requests.
 
-Trong server, thứ tự phối hợp thường là ngừng nhận request mới ở tầng ingress trước, sau đó shutdown executor xử lý request và chờ các request đang chạy kết thúc. Nếu vẫn tiếp tục gửi việc trong lúc shutdown, ứng dụng có thể nhận `RejectedExecutionException`.
+In a server, the typical coordination order is to stop accepting new requests at the ingress layer first, then shut down the request-processing executor and wait for in-flight requests to finish. If work keeps being submitted during shutdown, the application may receive `RejectedExecutionException`.
 
-## 3. `shutdownNow()` — yêu cầu dừng sớm theo cơ chế best effort
+## 3. `shutdownNow()` — Best-Effort Early Stop Request
 
-`shutdownNow()` yêu cầu executor dừng càng sớm càng tốt:
+`shutdownNow()` asks the executor to stop as soon as possible:
 
-- Ngừng nhận tác vụ mới.
-- Cố gắng interrupt các thread đang thực thi tác vụ.
-- Ngăn các tác vụ đang chờ bắt đầu chạy.
-- Trả về danh sách các tác vụ chưa bắt đầu thực thi tại thời điểm xử lý shutdown.
+- Stops accepting new tasks.
+- Attempts to interrupt threads actively executing tasks.
+- Prevents queued waiting tasks from starting.
+- Returns a list of tasks that had not started executing at the time shutdown was processed.
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -94,34 +94,34 @@ List<Runnable> notStarted = executor.shutdownNow();
 System.out.println("Tasks not started: " + notStarted.size());
 ```
 
-Giá trị trả về không phải danh sách các tác vụ đang chạy bị interrupt. Nó là các tác vụ chưa bắt đầu được thực thi và đã bị loại khỏi hàng đợi của executor. Với tác vụ gửi bằng `submit()`, phần tử trả về có thể là wrapper như `FutureTask`, vì vậy không nên giả định nó luôn là object `Runnable` nghiệp vụ ban đầu.
+The return value is not a list of running tasks that were interrupted. It is the tasks that had not started executing and were removed from the executor's queue. For tasks submitted via `submit()`, returned elements may be wrappers such as `FutureTask`, so do not assume they are always the original business `Runnable` objects.
 
-### 3.1. shutdownNow không giết thread
+### 3.1. shutdownNow Does Not Kill Threads
 
-Tên phương thức có thể khiến người đọc nghĩ rằng mọi thread sẽ bị dừng ngay lập tức. Thực tế, executor chỉ cố gắng interrupt các worker. Java không cưỡng bức kết thúc một thread đang chạy.
+The method name might lead readers to believe every thread stops immediately. In reality, the executor only attempts to interrupt workers. Java does not forcibly terminate a running thread.
 
-Nếu tác vụ:
+If a task:
 
-- Không kiểm tra interrupt flag.
-- Bắt `InterruptedException` rồi bỏ qua.
-- Đang gọi một API blocking không phản hồi interrupt.
-- Đang thực thi một đoạn tính toán dài mà không có điểm kiểm tra hủy.
+- Does not check the interrupt flag.
+- Catches `InterruptedException` and ignores it.
+- Is invoking a blocking API that does not respond to interrupts.
+- Is executing a long computation without cancellation checkpoints.
 
-thì tác vụ có thể tiếp tục chạy sau `shutdownNow()`. Executor chỉ chuyển sang terminated sau khi các worker và tác vụ thực sự kết thúc.
+then the task may continue running after `shutdownNow()`. The executor transitions to terminated only after workers and tasks actually finish.
 
-Hãy thiết kế tác vụ có điểm dừng hợp tác, đặt timeout cho I/O và luôn giải phóng tài nguyên trong `finally` hoặc try-with-resources.
+Design tasks with cooperative stop points, configure timeouts on I/O, and always release resources in `finally` or `try-with-resources`.
 
-## 4. `awaitTermination()` — chờ executor kết thúc
+## 4. `awaitTermination()` — Waiting for the Executor to Terminate
 
-`awaitTermination(timeout, unit)` làm thread gọi phương thức chờ executor kết thúc, tối đa trong khoảng thời gian đã chỉ định. Phương thức này không tự khởi tạo shutdown.
+`awaitTermination(timeout, unit)` makes the calling thread wait for the executor to terminate, up to the specified duration. This method does not initiate shutdown on its own.
 
-Kết quả:
+Outcomes:
 
-- Trả về `true` nếu executor đã terminated trong thời gian chờ.
-- Trả về `false` nếu hết thời gian mà executor chưa terminated.
-- Ném `InterruptedException` nếu thread đang chờ bị interrupt.
+- Returns `true` if the executor terminated within the wait duration.
+- Returns `false` if the timeout elapsed before the executor terminated.
+- Throws `InterruptedException` if the waiting thread is interrupted.
 
-Thông thường, gọi `shutdown()` trước rồi mới gọi `awaitTermination()`:
+Normally, call `shutdown()` first, then call `awaitTermination()`:
 
 ```java
 executor.shutdown();
@@ -129,29 +129,29 @@ executor.shutdown();
 try {
     boolean finished = executor.awaitTermination(30, TimeUnit.SECONDS);
     if (!finished) {
-        System.out.println("Executor vẫn còn tác vụ");
+        System.out.println("Executor still has remaining tasks");
     }
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
 }
 ```
 
-Nếu hết 30 giây và phương thức trả về `false`, executor vẫn ở trạng thái shutdown và các tác vụ còn lại vẫn có thể tiếp tục chạy. Ứng dụng cần quyết định chờ thêm, yêu cầu dừng sớm bằng `shutdownNow()` hoặc ghi nhận shutdown chưa hoàn tất.
+If 30 seconds elapse and the method returns `false`, the executor remains in the shutdown state and remaining tasks may still continue running. The application must decide whether to wait longer, request an early stop with `shutdownNow()`, or record that shutdown did not complete.
 
-### 4.1. Chờ không có nghĩa là hủy
+### 4.1. Waiting Does Not Mean Cancelling
 
-`awaitTermination()` chỉ quan sát và chờ trạng thái. Nó không interrupt tác vụ, không xóa hàng đợi và không thay đổi chính sách shutdown.
+`awaitTermination()` only observes and waits for state. It does not interrupt tasks, clear queues, or alter the shutdown policy.
 
-Nếu cần yêu cầu dừng sau thời hạn, hãy kết hợp:
+If you need to force a stop request after a deadline, combine steps:
 
-1. Gọi `shutdown()` để ngừng nhận việc mới và cho việc đã nhận cơ hội hoàn tất.
-2. Gọi `awaitTermination()` trong một khoảng thời gian hợp lý.
-3. Nếu hết thời gian, gọi `shutdownNow()` để yêu cầu interrupt worker và loại bỏ tác vụ chưa bắt đầu.
-4. Có thể chờ thêm một khoảng thời gian để các tác vụ phản hồi interrupt.
+1. Call `shutdown()` to stop accepting new work and give accepted work a chance to finish.
+2. Call `awaitTermination()` for a reasonable period.
+3. If time expires, call `shutdownNow()` to request interrupting workers and remove unstarted tasks.
+4. Optionally wait an additional period for tasks to react to interrupts.
 
-## 5. Mẫu graceful shutdown có giới hạn thời gian
+## 5. Time-Bounded Graceful Shutdown Pattern
 
-Đây là mẫu thường dùng khi muốn ưu tiên hoàn tất tác vụ, nhưng vẫn có giới hạn thời gian dừng:
+This is the standard pattern when you want to prioritize task completion while enforcing a bounded stop time:
 
 ```java
 static void shutdownAndAwaitTermination(ExecutorService executor) {
@@ -162,7 +162,7 @@ static void shutdownAndAwaitTermination(ExecutorService executor) {
             executor.shutdownNow();
 
             if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
-                System.err.println("Executor vẫn chưa kết thúc");
+                System.err.println("Executor still has not terminated");
             }
         }
     } catch (InterruptedException interrupted) {
@@ -172,30 +172,30 @@ static void shutdownAndAwaitTermination(ExecutorService executor) {
 }
 ```
 
-Trình tự này có hai giai đoạn:
+This sequence has two phases:
 
-- **Grace period:** chờ các tác vụ hoàn tất tự nhiên sau `shutdown()`.
-- **Forced cancellation request:** nếu hết grace period, gọi `shutdownNow()` để yêu cầu dừng các tác vụ còn chạy và loại bỏ các tác vụ chưa bắt đầu.
+- **Grace period:** waits for tasks to finish naturally after `shutdown()`.
+- **Forced cancellation request:** if the grace period expires, calls `shutdownNow()` to request stopping active tasks and discard unstarted tasks.
 
-Nếu lần chờ thứ hai cũng hết thời gian, phương thức ghi nhận executor chưa kết thúc. Không nên báo ứng dụng đã shutdown hoàn toàn trong khi `isTerminated()` vẫn là `false`.
+If the second wait also times out, the method logs that the executor has not terminated. Do not report that the application has shut down cleanly while `isTerminated()` is still `false`.
 
-### 5.1. Xử lý InterruptedException khi đang chờ
+### 5.1. Handling InterruptedException While Waiting
 
-`awaitTermination()` ném `InterruptedException` khi thread gọi nó bị interrupt. Khi exception được ném, interrupt status của thread bị xóa. Nếu tầng hiện tại không thể tiếp tục truyền `InterruptedException` cho caller, hãy khôi phục trạng thái bằng:
+`awaitTermination()` throws `InterruptedException` when its calling thread is interrupted. When the exception is thrown, the thread's interrupt status is cleared. If the current layer cannot propagate `InterruptedException` to the caller, restore the status with:
 
 ```java
 Thread.currentThread().interrupt();
 ```
 
-Trong quy trình shutdown, nếu thread điều phối bị interrupt, thường nên gọi `shutdownNow()` để yêu cầu dừng executor rồi khôi phục interrupt flag trước khi trả quyền điều khiển cho tầng trên.
+During shutdown, if the coordinating thread is interrupted, it is standard to invoke `shutdownNow()` to request stopping the executor and then restore the interrupt flag before returning control upward.
 
-Không bắt `InterruptedException` rồi bỏ qua. Làm vậy khiến tầng điều phối phía trên không biết yêu cầu hủy đã xảy ra và có thể tiếp tục chờ hoặc xử lý công việc ngoài dự kiến.
+Never catch `InterruptedException` and ignore it. Doing so hides the stop request from higher orchestration layers, which may keep waiting or processing unexpected work.
 
-## 6. Viết tác vụ phản hồi interrupt
+## 6. Writing Interrupt-Responsive Tasks
 
-Để `shutdownNow()` có hiệu quả, tác vụ phải hợp tác với cơ chế interruption.
+For `shutdownNow()` to be effective, tasks must cooperate with interruption.
 
-### 6.1. Vòng lặp kiểm tra interrupt flag
+### 6.1. Loop Checking the Interrupt Flag
 
 ```java
 static void consumeMessages() {
@@ -208,11 +208,11 @@ static void consumeMessages() {
 }
 ```
 
-`isInterrupted()` kiểm tra trạng thái mà không xóa interrupt flag. Nếu tác vụ dùng vòng lặp dài, hãy đặt điểm kiểm tra ở vị trí phù hợp để có thể dừng trong thời gian dự kiến.
+`isInterrupted()` checks the state without clearing the interrupt flag. If a task runs a long loop, place checkpoints at appropriate locations so it can stop within expected bounds.
 
-### 6.2. Xử lý API ném InterruptedException
+### 6.2. Handling APIs That Throw InterruptedException
 
-Một số API như `Thread.sleep()`, `BlockingQueue.take()` hoặc `BlockingQueue.put()` có thể ném `InterruptedException`:
+APIs such as `Thread.sleep()`, `BlockingQueue.take()`, or `BlockingQueue.put()` can throw `InterruptedException`:
 
 ```java
 static void workerLoop(BlockingQueue<Task> queue) {
@@ -229,23 +229,23 @@ static void workerLoop(BlockingQueue<Task> queue) {
 }
 ```
 
-Khi `take()` bị interrupt, tác vụ thoát vòng lặp và giải phóng tài nguyên. Khôi phục interrupt flag giúp các tầng gọi phía trên có thể quan sát yêu cầu interrupt.
+When `take()` is interrupted, the task exits the loop and releases resources. Restoring the interrupt flag lets higher calling layers observe the interrupt request.
 
-Nếu phương thức hiện tại có thể khai báo `throws InterruptedException`, có thể truyền exception lên thay vì bắt và khôi phục ngay. Điều quan trọng là không nuốt tín hiệu hủy.
+If the current method can declare `throws InterruptedException`, you can propagate the exception instead of catching and restoring right away. The key point is never to swallow the cancellation signal.
 
-### 6.3. Không nuốt interrupt
+### 6.3. Do Not Swallow Interrupts
 
-Tránh mẫu sau:
+Avoid the following pattern:
 
 ```java
 try {
     Thread.sleep(10_000);
 } catch (InterruptedException ignored) {
-    // Tiếp tục chạy như chưa có chuyện gì xảy ra.
+    // Keep running as if nothing happened.
 }
 ```
 
-Mẫu này bỏ mất yêu cầu dừng. Hãy truyền exception lên hoặc khôi phục interrupt status rồi kết thúc tác vụ:
+This pattern discards the stop request. Propagate the exception or restore the interrupt status and exit the task:
 
 ```java
 try {
@@ -256,25 +256,25 @@ try {
 }
 ```
 
-Đối với I/O, cần kiểm tra API cụ thể có hỗ trợ interrupt hoặc timeout hay không. Interruption không bảo đảm hủy được mọi lời gọi native, socket hoặc database ngay lập tức.
+For I/O, verify whether the specific API supports interruption or timeouts. Interruption does not guarantee cancelling every native, socket, or database call immediately.
 
-## 7. Tác vụ đang chờ và Future khi shutdownNow
+## 7. Queued Tasks and Future Behavior During shutdownNow
 
-`shutdownNow()` trả về các `Runnable` chưa bắt đầu chạy. Điều này đặc biệt đáng chú ý với tác vụ gửi bằng `submit()`:
+`shutdownNow()` returns `Runnable` instances that had not started running. This is especially noteworthy for tasks submitted via `submit()`:
 
 ```java
 Future<Result> future = executor.submit(this::calculate);
 ```
 
-Executor có thể lưu một wrapper nội bộ đại diện cho `Future`, nên danh sách trả về từ `shutdownNow()` không nhất thiết chứa trực tiếp phương thức hoặc đối tượng nghiệp vụ đã gửi. Nếu ứng dụng cần theo dõi tác vụ bị loại khỏi hàng đợi, nên tự quản lý task ID hoặc trạng thái nghiệp vụ thay vì ép kiểu phần tử trả về.
+The executor may store an internal wrapper representing the `Future`, so the list returned by `shutdownNow()` does not necessarily contain the original business method or object submitted. If the application needs to track tasks removed from the queue, manage task IDs or business state explicitly rather than casting the returned elements.
 
-Các `Future` tương ứng với tác vụ chưa bắt đầu có thể chưa hoàn tất theo cách ứng dụng mong đợi nếu executor loại bỏ chúng khỏi hàng đợi. Khi cần bảo đảm caller nhận được trạng thái hủy, hãy thiết kế cơ chế cancellation và thông báo kết quả ở tầng ứng dụng, đồng thời kiểm tra hành vi của executor cụ thể.
+`Future` instances corresponding to unstarted tasks may not complete as the application expects if the executor removes them from the queue. When you need to guarantee callers receive a cancellation state, design cancellation and result-notification mechanisms at the application level and verify the behavior of your specific executor.
 
-Với tác vụ đang chạy, `shutdownNow()` yêu cầu interrupt worker. `Future.cancel(true)` cũng yêu cầu interrupt nếu tác vụ đang chạy, nhưng vẫn phụ thuộc tác vụ có phản hồi interrupt hay không. Không coi `cancel(true)` hoặc `shutdownNow()` là bảo đảm tác vụ đã dừng.
+For running tasks, `shutdownNow()` requests interrupting the worker. `Future.cancel(true)` also requests an interrupt if the task is running, yet still depends on whether the task responds to interrupts. Neither `cancel(true)` nor `shutdownNow()` guarantees that a task has stopped.
 
-## 8. `ExecutorService.close()` và try-with-resources trong Java 21
+## 8. `ExecutorService.close()` and try-with-resources in Java 21
 
-Từ Java 19, `ExecutorService` mở rộng `AutoCloseable`. Java 21 vì vậy cho phép quản lý executor bằng try-with-resources:
+Since Java 19, `ExecutorService` extends `AutoCloseable`. Java 21 therefore lets you manage executors with `try-with-resources`:
 
 ```java
 try (ExecutorService executor = Executors.newFixedThreadPool(4)) {
@@ -283,13 +283,13 @@ try (ExecutorService executor = Executors.newFixedThreadPool(4)) {
 }
 ```
 
-Khi rời khỏi khối `try`, `close()` bắt đầu orderly shutdown và chờ các tác vụ đã submit hoàn tất trước khi trả về. Nếu thread đóng executor bị interrupt trong lúc chờ, `close()` chuyển sang yêu cầu dừng sớm bằng `shutdownNow()`, tiếp tục chờ các tác vụ kết thúc và khôi phục interrupt status khi hoàn tất theo hợp đồng của `ExecutorService`.
+Upon exiting the `try` block, `close()` begins an orderly shutdown and waits for submitted tasks to finish before returning. If the thread closing the executor is interrupted while waiting, `close()` escalates to requesting an early stop via `shutdownNow()`, continues waiting for tasks to finish, and restores the interrupt status upon completion per the `ExecutorService` contract.
 
-Điều này làm try-with-resources phù hợp với executor có công việc hữu hạn, chẳng hạn chạy một nhóm tác vụ rồi chờ toàn bộ hoàn tất. Tuy nhiên, `close()` có thể chờ lâu nếu tác vụ bị treo hoặc không phản hồi interruption.
+This makes `try-with-resources` well suited to executors performing bounded work, such as running a batch of tasks and waiting for all to complete. However, `close()` can block for a long time if tasks hang or ignore interruption.
 
-### 8.1. Khi nào dùng try-with-resources?
+### 8.1. When to Use try-with-resources?
 
-Dùng khi phạm vi sở hữu executor có ranh giới rõ và muốn đóng executor sau khi gửi xong một nhóm công việc:
+Use it when executor ownership has a clear local scope and you want to close the executor after submitting a group of tasks:
 
 ```java
 static List<Result> calculateAll(List<Input> inputs) throws Exception {
@@ -309,46 +309,46 @@ static List<Result> calculateAll(List<Input> inputs) throws Exception {
 }
 ```
 
-`close()` bảo đảm executor được shutdown khi rời khối `try`, kể cả khi có exception trong quá trình lấy kết quả. Nếu phương thức `get()` bị interrupt, try-with-resources vẫn đóng executor theo hợp đồng `close()`.
+`close()` ensures the executor is shut down upon leaving the `try` block, even if an exception occurs while collecting results. If `get()` is interrupted, `try-with-resources` still closes the executor according to the `close()` contract.
 
-### 8.2. Khi nào cần shutdown thủ công?
+### 8.2. When Is Manual Shutdown Needed?
 
-Với executor sống lâu theo vòng đời ứng dụng, thường cần shutdown ở lifecycle hook của ứng dụng hoặc thành phần quản lý. Khi đó, cần một chính sách thời gian chờ cụ thể và khả năng báo cáo nếu executor chưa dừng. Dùng `shutdown()` + `awaitTermination()` + `shutdownNow()` giúp kiểm soát grace period và giới hạn chờ rõ ràng hơn.
+For executors that live for the application lifetime, shutdown usually belongs in an application or owning component's lifecycle hook. In those cases, you need a concrete timeout policy and the ability to report if the executor failed to stop. Using `shutdown()` + `awaitTermination()` + `shutdownNow()` gives clearer control over the grace period and wait limit.
 
-Không đặt một executor sống suốt ứng dụng vào try-with-resources của một request hoặc một phương thức ngắn nếu executor cần tiếp tục phục vụ các request sau đó.
+Do not wrap an application-wide executor inside `try-with-resources` of a single request or short method if that executor must remain alive to serve subsequent requests.
 
-## 9. Phân biệt shutdown executor với shutdown ứng dụng
+## 9. Distinguishing Executor Shutdown from Application Shutdown
 
-Gọi `shutdown()` chỉ tác động lên executor cụ thể. Nó không tự dừng server, scheduler, message consumer hoặc các executor khác trong ứng dụng.
+Calling `shutdown()` affects only that specific executor. It does not automatically stop a server, scheduler, message consumer, or other executors in the application.
 
-Một trình tự shutdown ở cấp ứng dụng thường cần:
+An application-level shutdown sequence typically needs to:
 
-1. Ngừng nhận request hoặc message mới.
-2. Ngừng phát sinh tác vụ nền mới.
-3. Gọi `shutdown()` trên các executor sở hữu bởi ứng dụng.
-4. Chờ các executor kết thúc trong giới hạn thời gian.
-5. Nếu hết thời gian, gọi `shutdownNow()` và chờ thêm theo chính sách.
-6. Sau khi worker kết thúc, đóng các tài nguyên dùng chung mà worker cần, ví dụ connection pool hoặc client.
-7. Ghi nhận rõ thành phần nào đã terminated và thành phần nào không dừng đúng hạn.
+1. Stop accepting new requests or messages.
+2. Stop generating new background tasks.
+3. Call `shutdown()` on executors owned by the application.
+4. Wait for executors to finish within a time limit.
+5. If time expires, call `shutdownNow()` and wait further per policy.
+6. After workers finish, close shared resources needed by workers, such as connection pools or clients.
+7. Explicitly record which components terminated and which failed to stop on time.
 
-Thứ tự đóng rất quan trọng. Nếu đóng database pool trước khi executor xử lý xong, các tác vụ còn lại có thể lỗi khi lấy connection. Hãy đóng executor trước, chờ worker hoàn tất, rồi mới đóng dependency mà chúng sử dụng.
+Closing order matters greatly. If you close a database pool before the executor finishes processing, remaining tasks may fail when acquiring connections. Shut down the executor first, wait for workers to finish, and only then close dependencies they rely on.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ gọi `shutdown()` rồi giả định executor đã dừng | Tác vụ vẫn có thể đang chạy | Dùng `awaitTermination()` hoặc `close()` khi cần chờ |
-| Dùng `shutdownNow()` như lệnh kill thread | Tác vụ không phản hồi interrupt vẫn chạy | Thiết kế tác vụ cooperative cancellation và timeout |
-| Gọi `awaitTermination()` trước shutdown | Thread chờ nhưng executor vẫn nhận việc | Gọi `shutdown()` hoặc `shutdownNow()` trước |
-| Submit sau shutdown | Nhận `RejectedExecutionException` | Dừng producer trước hoặc xử lý rejection |
-| Bắt `InterruptedException` rồi bỏ qua | Mất tín hiệu hủy | Truyền exception hoặc khôi phục interrupt status |
-| Đóng connection pool trước executor | Tác vụ đang chạy không lấy được connection | Dừng và chờ executor trước khi đóng dependency |
-| Chờ termination từ chính worker của executor | Có thể tự chờ chính mình và không kết thúc | Điều phối shutdown từ thread bên ngoài executor |
-| Không có giới hạn thời gian chờ | Shutdown có thể kéo dài vô hạn | Dùng timeout và ghi nhận trạng thái chưa kết thúc |
+| Calling only `shutdown()` and assuming the executor has stopped | Tasks may still be running | Use `awaitTermination()` or `close()` when waiting is needed |
+| Treating `shutdownNow()` as a thread-kill command | Tasks ignoring interrupts keep running | Design tasks with cooperative cancellation and timeouts |
+| Calling `awaitTermination()` before shutdown | Thread waits while executor still accepts work | Call `shutdown()` or `shutdownNow()` first |
+| Submitting after shutdown | Receives `RejectedExecutionException` | Stop producers first or handle rejections |
+| Catching `InterruptedException` and ignoring it | Cancellation signal is lost | Propagate the exception or restore interrupt status |
+| Closing connection pools before the executor | Running tasks fail to acquire connections | Stop and await the executor before closing dependencies |
+| Awaiting termination from a worker of the executor itself | May wait on itself and fail to finish | Coordinate shutdown from a thread outside the executor |
+| Having no wait timeout | Shutdown can hang indefinitely | Use timeouts and report unterminated state |
 
-## 11. Ví dụ hoàn chỉnh: quản lý vòng đời một executor
+## 11. Complete Example: Managing an Executor Lifecycle
 
-Ví dụ dưới đây minh họa một thành phần sở hữu fixed thread pool, ngừng nhận công việc khi đóng và chờ worker kết thúc với giới hạn thời gian:
+The example below demonstrates a component owning a fixed thread pool, stopping new work acceptance on close, and awaiting worker termination with a time limit:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -381,12 +381,12 @@ final class ReportService implements AutoCloseable {
     }
 
     private void generate(String reportId) {
-        // Tạo báo cáo; các thao tác blocking cần timeout phù hợp.
+        // Generate report; blocking operations require appropriate timeouts.
     }
 }
 ```
 
-Caller có thể dùng:
+Callers can use it as:
 
 ```java
 try (ReportService reports = new ReportService()) {
@@ -395,42 +395,42 @@ try (ReportService reports = new ReportService()) {
 }
 ```
 
-`ReportService.close()` kiểm soát chính sách shutdown của executor. Nếu lần chờ thứ hai vẫn hết thời gian, thành phần ghi log để vận hành nhận biết worker chưa dừng. Trong ứng dụng thực tế, có thể cần trả trạng thái shutdown, phát metric hoặc báo lỗi theo hợp đồng lifecycle của service.
+`ReportService.close()` enforces the executor's shutdown policy. If the second wait still times out, the component logs so operations know workers have not stopped. In production applications, you may need to return shutdown status, emit metrics, or report errors per the service's lifecycle contract.
 
-Lưu ý: ví dụ chỉ phù hợp khi `ReportService` thực sự sở hữu executor. Nếu executor được inject từ bên ngoài và chia sẻ với thành phần khác, service không nên tự ý shutdown nó trừ khi hợp đồng ownership quy định rõ.
+Note: this pattern is only appropriate when `ReportService` truly owns the executor. If an executor is injected externally and shared with other components, the service must not shut it down unilaterally unless the ownership contract specifies otherwise.
 
-## 12. Checklist trước khi triển khai shutdown
+## 12. Pre-Implementation Shutdown Checklist
 
-- Xác định thành phần nào sở hữu executor và chịu trách nhiệm đóng nó.
-- Ngừng nguồn phát sinh task mới trước khi shutdown executor.
-- Chọn graceful shutdown hay yêu cầu dừng sớm theo loại tác vụ.
-- Đặt grace period và thời gian chờ sau `shutdownNow()`.
-- Bảo đảm tác vụ phản hồi interrupt và giải phóng tài nguyên.
-- Đặt timeout cho I/O có thể chờ lâu hoặc không phản hồi interrupt.
-- Xử lý `RejectedExecutionException` nếu có khả năng submit đồng thời với shutdown.
-- Khôi phục interrupt status khi bắt `InterruptedException` mà không truyền exception lên.
-- Không chờ executor terminate từ một tác vụ đang chạy trong chính executor đó.
-- Chờ executor trước khi đóng connection pool, client hoặc dependency mà worker cần.
-- Ghi log/metric cho thời gian shutdown, số task bị bỏ lại và executor chưa terminated.
-- Dùng `ExecutorService.close()` khi phạm vi executor có vòng đời hữu hạn và hành vi chờ của nó phù hợp.
+- Identify which component owns the executor and is responsible for closing it.
+- Stop sources generating new tasks before shutting down the executor.
+- Choose graceful shutdown or an early stop request based on task type.
+- Set a grace period and a post-`shutdownNow()` wait timeout.
+- Ensure tasks respond to interrupts and release resources.
+- Configure timeouts on I/O that could wait indefinitely or ignore interrupts.
+- Handle `RejectedExecutionException` if submissions may occur concurrently with shutdown.
+- Restore interrupt status when catching `InterruptedException` without propagating it.
+- Do not await executor termination from a task running inside that same executor.
+- Await the executor before closing connection pools, clients, or dependencies used by workers.
+- Log/emit metrics for shutdown duration, dropped task counts, and unterminated executors.
+- Use `ExecutorService.close()` when the executor scope has a bounded lifetime and its waiting behavior fits.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-- Dùng `shutdown()` để ngừng nhận việc mới nhưng cho tác vụ đã nhận hoàn tất.
-- Dùng `shutdownNow()` khi cần yêu cầu dừng sớm; hiểu rằng nó chỉ gửi interrupt và không kill thread.
-- Dùng `awaitTermination()` để chờ và xác định executor đã dừng trong thời hạn hay chưa.
-- Kết hợp graceful period với forced cancellation request để shutdown có giới hạn thời gian.
-- Thiết kế task có khả năng phản hồi interruption, timeout và cleanup.
-- Không nuốt `InterruptedException`; truyền exception hoặc khôi phục interrupt flag.
-- Dùng try-with-resources cho executor có phạm vi sở hữu ngắn; dùng lifecycle management tường minh cho executor sống lâu.
-- Chỉ đóng dependency dùng chung sau khi executor đã kết thúc các tác vụ cần dependency đó.
+- Use `shutdown()` to stop accepting new work while allowing accepted tasks to finish.
+- Use `shutdownNow()` when an early stop request is needed; understand it only sends interrupts and does not kill threads.
+- Use `awaitTermination()` to wait and verify whether the executor stopped within the time limit.
+- Combine a grace period with a forced cancellation request for time-bounded shutdown.
+- Design tasks to support cooperative interruption, timeouts, and cleanup.
+- Never swallow `InterruptedException`; propagate it or restore the interrupt flag.
+- Use `try-with-resources` for short-lived owned executors; use explicit lifecycle management for long-lived executors.
+- Close shared dependencies only after the executor has finished tasks needing them.
 
-Quản lý shutdown là một phần của thiết kế task execution, không phải thao tác dọn dẹp làm sau cùng. Khi phân biệt rõ shutdown, shutdownNow và awaitTermination, đồng thời viết tác vụ có khả năng hủy hợp tác, ứng dụng có thể dừng có kiểm soát và giảm nguy cơ mất việc hoặc giữ tài nguyên ngoài dự kiến.
+Managing shutdown is part of task-execution design, not a last-minute cleanup step. By clearly distinguishing `shutdown`, `shutdownNow`, and `awaitTermination`, and by writing tasks capable of cooperative cancellation, applications can shut down predictably and reduce the risk of dropped work or leaked resources.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, `awaitTermination`, `close` và vòng đời executor.
-- [Java SE 21 API — `Executor`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html): hợp đồng thực thi tác vụ.
-- [Java SE 21 API — `Future`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): trạng thái hoàn tất và cancellation bằng interrupt.
-- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): interrupt status và cơ chế interruption.
-- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): các factory method tạo executor, bao gồm virtual-thread-per-task executor.
+- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, `awaitTermination`, `close`, and executor lifecycle.
+- [Java SE 21 API — `Executor`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html): task execution contract.
+- [Java SE 21 API — `Future`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): completion state and cancellation via interrupt.
+- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): interrupt status and interruption mechanism.
+- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): factory methods for creating executors, including the virtual-thread-per-task executor.

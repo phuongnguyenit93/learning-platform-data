@@ -1,42 +1,42 @@
-# Đọc ghi văn bản và dữ liệu nhị phân có bộ đệm trong Java 27
+# Buffered Text and Binary File I/O in Java 27
 
-**File I/O (Input/Output)** là quá trình đọc dữ liệu từ tệp và ghi dữ liệu ra tệp. Trong Java, dữ liệu thường được xử lý theo hai hướng: **văn bản** (ký tự, dòng, mã hóa Unicode) và **nhị phân** (chuỗi byte, hình ảnh, tệp nén, định dạng dữ liệu có cấu trúc). Khi thao tác nhiều lần với tệp, **buffering** (bộ đệm) giúp gom những lần đọc/ghi nhỏ thành thao tác I/O hiệu quả hơn.
+**File I/O (Input/Output)** is the process of reading data from files and writing data to files. In Java, data is typically handled in two ways: **text** (characters, lines, Unicode encoding) and **binary** (byte sequences, images, compressed archives, structured data formats). When performing many small operations on a file, **buffering** groups small reads/writes into more efficient I/O operations.
 
-Bài này thuộc chương **Tệp và nhập xuất**, trong module **Java 27 và các kiến thức liên quan**. Nội dung sử dụng những API Java hiện hành, đặc biệt là `java.nio.file.Path`, `Files`, `BufferedReader`, `BufferedWriter`, `BufferedInputStream`, `BufferedOutputStream`, `DataInputStream` và `DataOutputStream`. Không dùng cách tiếp cận legacy làm lựa chọn chính và không cần bật tính năng preview.
+This article belongs to the **File and I/O** chapter in the **Java 27 and Related Topics** module. It uses current Java APIs—especially `java.nio.file.Path`, `Files`, `BufferedReader`, `BufferedWriter`, `BufferedInputStream`, `BufferedOutputStream`, `DataInputStream`, and `DataOutputStream`. It does not rely on legacy approaches as the primary choice and requires no preview features.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt tệp văn bản, tệp nhị phân, byte, ký tự và charset.
-- Sử dụng `Path` và `Files` thay vì ghép đường dẫn bằng chuỗi.
-- Đọc/ghi văn bản UTF-8 bằng `Files.newBufferedReader` và `Files.newBufferedWriter`.
-- Đọc/ghi byte theo khối bằng `BufferedInputStream` và `BufferedOutputStream`.
-- Sử dụng `DataInputStream` và `DataOutputStream` cho các giá trị nguyên thủy trong định dạng nhị phân tự định nghĩa.
-- Đóng tài nguyên bằng **try-with-resources**, hiểu `flush()` và cách xử lý `IOException`.
-- Tránh nhầm lẫn bộ đệm, mã hóa, EOF, ghi đè tệp và lưu trữ dữ liệu lớn.
-- Viết các ví dụ Java hoàn chỉnh để kiểm tra văn bản, copy tệp và đọc/ghi record nhị phân.
+- Distinguish text files, binary files, bytes, characters, and charsets.
+- Use `Path` and `Files` instead of string concatenation for paths.
+- Read and write UTF-8 text using `Files.newBufferedReader` and `Files.newBufferedWriter`.
+- Read and write bytes in blocks using `BufferedInputStream` and `BufferedOutputStream`.
+- Use `DataInputStream` and `DataOutputStream` for primitive values in custom binary formats.
+- Close resources with **try-with-resources**, understand `flush()`, and handle `IOException`.
+- Avoid common mistakes with buffering, encoding, EOF, overwriting files, and storing large data.
+- Write complete Java examples to inspect text, copy files, and read/write binary records.
 
-## 2. Văn bản và nhị phân không phải cùng một lớp trừu tượng
+## 2. Text and Binary Are Not the Same Abstraction Layer
 
-Một tệp trên hệ thống lưu trữ về cơ bản là một chuỗi byte. Cách ứng dụng **diễn giải** chuỗi byte đó quyết định nó được coi là văn bản hay nhị phân.
+A file on a storage system is fundamentally a sequence of bytes. How an application **interprets** that byte sequence determines whether it is treated as text or binary.
 
-| Khía cạnh | Văn bản | Nhị phân |
+| Aspect | Text | Binary |
 |---|---|---|
-| Đơn vị ở tầng ứng dụng | Ký tự, chuỗi, dòng | Byte hoặc cấu trúc byte |
-| Ví dụ | `.txt`, `.csv`, `.json`, mã nguồn | Ảnh, âm thanh, tệp nén, định dạng record riêng |
-| API thuận tiện | `Reader`, `Writer`, `BufferedReader` | `InputStream`, `OutputStream`, `DataInputStream` |
-| Vai trò charset | Bắt buộc khi đổi byte thành ký tự và ngược lại | Không tự mã hóa ký tự, trừ khi định dạng nhị phân tự quy định |
-| Dấu xuống dòng | Có thể quan trọng, phụ thuộc định dạng | Chỉ là byte nếu định dạng tự định nghĩa như vậy |
-| Lỗi thường gặp | Sai UTF-8, mất dấu dòng, chuẩn hóa không mong muốn | Đọc thiếu byte, sai thứ tự trường, sai byte order |
+| Application-level unit | Characters, strings, lines | Bytes or byte structures |
+| Examples | `.txt`, `.csv`, `.json`, source code | Images, audio, archives, custom record formats |
+| Convenient APIs | `Reader`, `Writer`, `BufferedReader` | `InputStream`, `OutputStream`, `DataInputStream` |
+| Role of charset | Required when converting bytes to characters and vice versa | Does not encode characters automatically unless defined by the binary format |
+| Line endings | Can be significant depending on format | Just bytes if defined as such by the format |
+| Common bugs | Wrong UTF-8 decoding, lost line endings, unintended normalization | Short reads, wrong field order, wrong byte order |
 
-Ví dụ chuỗi `"Chào"` gồm các ký tự Unicode; số **byte** của nó khi mã hóa UTF-8 không nhất thiết bằng số đơn vị `char` của Java hay số ký tự mà người dùng nhìn thấy. Nếu cần đọc nội dung văn bản, hãy dùng `Reader` và charset. Nếu cần giữ **nguyên vẹn từng byte**, hãy dùng `InputStream`.
+For example, the string `"Chào"` consists of Unicode characters; its **byte** count in UTF-8 is not necessarily equal to the number of Java `char` units or the number of user-perceived characters. When reading text content, use a `Reader` and a charset. When preserving **exact bytes**, use an `InputStream`.
 
-**Nguyên tắc cốt lõi:** không đọc ảnh hoặc tệp zip bằng `BufferedReader` rồi ghi lại bằng `BufferedWriter`. Việc giải mã và mã hóa lại có thể làm thay đổi byte và phá định dạng. Ngược lại, khi xử lý văn bản, không tự ghép từng byte thành `char` mà không có charset rõ ràng.
+**Core principle:** do not read an image or ZIP file with `BufferedReader` and write it back with `BufferedWriter`. Decoding and re-encoding can alter bytes and corrupt the format. Conversely, when processing text, do not cast individual bytes into `char` without an explicit charset.
 
-## 3. java.nio.file.Path và Files
+## 3. java.nio.file.Path and Files
 
-`Path` mô tả một đường dẫn trong hệ thống tệp; `Files` cung cấp nhiều thao tác mở, đọc, ghi, sao chép và quản lý tệp.
+`Path` represents a path in a file system; `Files` provides operations to open, read, write, copy, and manage files.
 
 ```java
 import java.nio.file.Path;
@@ -48,13 +48,13 @@ Path file = directory.resolve("notes.txt");
 Files.createDirectories(directory);
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Path.of("data")` tạo đối tượng đường dẫn tương đối, không tự tạo thư mục trên đĩa.
-- `resolve("notes.txt")` nối một thành phần đường dẫn theo cơ chế của `Path`.
-- `Files.createDirectories(directory)` tạo thư mục cần thiết nếu chưa tồn tại, và không báo lỗi chỉ vì thư mục đã tồn tại.
+- `Path.of("data")` creates a relative path object without creating a directory on disk.
+- `resolve("notes.txt")` appends a path component using `Path` rules.
+- `Files.createDirectories(directory)` creates the directory if it does not exist, and does not fail merely because the directory already exists.
 
-### 3.1. Đường dẫn tương đối và tuyệt đối
+### 3.1. Relative and Absolute Paths
 
 ```java
 Path relative = Path.of("data", "notes.txt");
@@ -64,77 +64,77 @@ System.out.println(relative);
 System.out.println(absolute);
 ```
 
-Đường dẫn tương đối được giải quyết dựa trên working directory của tiến trình và nhà cung cấp hệ thống tệp. Không nên giả định chương trình lúc nào cũng chạy từ cùng thư mục khi triển khai ở IDE, container hay máy chủ.
+A relative path is resolved against the process working directory and the file system provider. Do not assume a program always runs from the same directory when deployed in an IDE, container, or server.
 
-`Path` trừu tượng hóa cách biểu diễn đường dẫn trên từng hệ điều hành. Tránh tự ghép các thành phần đường dẫn bằng ký tự `"/"` hoặc `"\\"` không có kiểm soát.
+`Path` abstracts how paths are represented on each operating system. Avoid manually joining path components with `"/"` or `"\\"` without control.
 
-### 3.2. Mở tệp theo đúng ý định
+### 3.2. Opening Files According to Intent
 
-Việc **đọc** một tệp có sẵn không giống việc **tạo mới** hoặc **ghi đè**:
+**Reading** an existing file is different from **creating** or **overwriting** one:
 
-| Nhu cầu | API / option thường dùng |
+| Need | Common API / option |
 |---|---|
-| Đọc văn bản UTF-8 theo dòng | `Files.newBufferedReader(path, UTF_8)` |
-| Ghi văn bản, tạo mới hoặc ghi đè | `Files.newBufferedWriter(path, UTF_8)` |
-| Ghi tiếp vào cuối tệp | `CREATE` và `APPEND` |
-| Chỉ tạo nếu chưa có | `CREATE_NEW` |
-| Đọc từng byte qua stream | `Files.newInputStream(path)` |
-| Ghi byte, tạo mới hoặc ghi đè | `Files.newOutputStream(path)` |
-| Sao chép trực tiếp | `Files.copy(source, target, ...)` |
+| Read UTF-8 text line by line | `Files.newBufferedReader(path, UTF_8)` |
+| Write text, create new or overwrite | `Files.newBufferedWriter(path, UTF_8)` |
+| Append to end of file | `CREATE` and `APPEND` |
+| Create only if absent | `CREATE_NEW` |
+| Read bytes via stream | `Files.newInputStream(path)` |
+| Write bytes, create new or overwrite | `Files.newOutputStream(path)` |
+| Direct copy | `Files.copy(source, target, ...)` |
 
-Khi không truyền option, `Files.newBufferedWriter` và `Files.newOutputStream` hoạt động theo chế độ tạo tệp nếu cần và **truncate** nội dung tệp hiện có trước khi ghi. Nếu có dữ liệu cần giữ, phải chủ động chọn `APPEND` hoặc thiết kế cách cập nhật khác.
+When no options are passed, `Files.newBufferedWriter` and `Files.newOutputStream` create the file if needed and **truncate** any existing content before writing. If existing data must be preserved, explicitly choose `APPEND` or design another update strategy.
 
-Không nên dựa trên `Files.exists(path)` như một kiểm tra quyền/điều kiện cuối cùng trước khi mở: tệp có thể thay đổi giữa lúc kiểm tra và lúc sử dụng. Hãy mở với option đúng và xử lý exception tương ứng.
+Do not rely on `Files.exists(path)` as a final permission or precondition check before opening: the file can change between the check and use. Open with the right options and handle the corresponding exceptions.
 
-## 4. Buffering là gì và giúp ích như thế nào?
+## 4. What Is Buffering and How Does It Help?
 
-Hình dung chương trình cần ghi 100.000 phần nhỏ vào tệp. Nếu mỗi phần nhỏ tạo ra thao tác I/O riêng qua nhiều tầng, chi phí tương tác với hệ thống có thể đáng kể. Buffering giữ một vùng nhớ tạm thời:
+Imagine a program needing to write 100,000 small pieces into a file. If every small piece triggered a separate I/O operation across multiple layers, the system interaction cost could be substantial. Buffering maintains a temporary memory area:
 
 ```text
-Viết:
-  Chương trình -> BufferedWriter/BufferedOutputStream
-               -> bộ đệm trong bộ nhớ -> tầng tệp/OS
+Writing:
+  Program -> BufferedWriter/BufferedOutputStream
+          -> in-memory buffer -> file/OS layer
 
-Đọc:
-  Tầng tệp/OS -> bộ đệm trong bộ nhớ
-              -> BufferedReader/BufferedInputStream
-              -> Chương trình
+Reading:
+  File/OS layer -> in-memory buffer
+                -> BufferedReader/BufferedInputStream
+                -> Program
 ```
 
-### 4.1. Bộ đệm ghi
+### 4.1. Write Buffer
 
-Khi gọi `write`:
+When calling `write`:
 
-1. Dữ liệu có thể được đưa vào buffer trong bộ nhớ.
-2. Khi buffer đầy hoặc được flush/close, dữ liệu đang chờ được chuyển xuống stream/writer bên dưới.
-3. Stream bên dưới giao dữ liệu cho tầng hệ thống tệp.
+1. Data can be placed into an in-memory buffer.
+2. When the buffer fills up or is flushed/closed, pending data is passed down to the underlying stream/writer.
+3. The underlying stream hands the data to the file system layer.
 
-Nhờ đó, chương trình có thể gọi `write` nhiều lần cho các đoạn nhỏ mà không cần mỗi lần tương ứng một thao tác ghi vật lý độc lập.
+As a result, the program can call `write` many times for small chunks without each call corresponding to an independent physical write operation.
 
-### 4.2. Bộ đệm đọc
+### 4.2. Read Buffer
 
-Khi gọi `read`:
+When calling `read`:
 
-1. Nếu buffer đang chứa dữ liệu, ứng dụng nhận dữ liệu ngay từ bộ đệm.
-2. Khi buffer hết dữ liệu, bộ đệm có thể được nạp thêm từ nguồn.
-3. Chương trình tiếp tục đọc theo từng ký tự, dòng hoặc block.
+1. If the buffer already holds data, the application receives data directly from the buffer.
+2. When the buffer runs empty, it can be refilled from the source.
+3. The program continues reading character by character, line by line, or block by block.
 
-**Buffering không thay đổi ý nghĩa của dữ liệu.** Nó chỉ thay đổi cách và thời điểm dữ liệu được truyền qua các tầng.
+**Buffering does not change the meaning of data.** It only changes how and when data is transferred across layers.
 
-### 4.3. Những điều buffering không bảo đảm
+### 4.3. What Buffering Does Not Guarantee
 
-- Không làm chương trình tự động bất đồng bộ.
-- Không bảo đảm mọi lời gọi `write` lập tức hiển thị trong tệp cho tiến trình khác.
-- Không bảo đảm dữ liệu đã được lưu bền vững trên thiết bị vật lý khi `flush` trả về.
-- Không biến thao tác ghi thành một transaction.
-- Không tự giải quyết tranh chấp nếu nhiều thread hoặc tiến trình cùng sửa một tệp.
-- Không tự giải mã UTF-8: phần mã hóa thuộc về `Reader`, `Writer` và `Charset`.
+- It does not make the program automatically asynchronous.
+- It does not guarantee every `write` call is immediately visible in the file to other processes.
+- It does not guarantee data is durably persisted on the physical storage device when `flush` returns.
+- It does not turn write operations into a transaction.
+- It does not automatically resolve contention if multiple threads or processes modify the same file concurrently.
+- It does not decode UTF-8 by itself: encoding belongs to `Reader`, `Writer`, and `Charset`.
 
-`Files.newBufferedReader` và `Files.newBufferedWriter` **đã trả về đối tượng có bộ đệm**; không cần bọc thêm một `BufferedReader` hoặc `BufferedWriter` cùng loại chỉ để "tăng hiệu năng" theo thói quen.
+`Files.newBufferedReader` and `Files.newBufferedWriter` **already return buffered objects**; there is no need to wrap another `BufferedReader` or `BufferedWriter` of the same kind just out of habit "for performance".
 
-## 5. Đọc văn bản UTF-8 bằng Files.newBufferedReader
+## 5. Reading UTF-8 Text with Files.newBufferedReader
 
-Ví dụ đọc từng dòng:
+Line-by-line reading example:
 
 ```java
 import java.io.BufferedReader;
@@ -157,66 +157,66 @@ class ReadTextExample {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `Files.newBufferedReader` mở một reader có bộ đệm cho tệp.
-- `StandardCharsets.UTF_8` nói rõ cách giải mã byte thành ký tự.
-- `reader.readLine()` trả một dòng văn bản **không chứa dấu kết thúc dòng**.
-- Khi đến cuối tệp, `readLine()` trả `null`.
-- Khối `try-with-resources` gọi `close()` khi rời khối, kể cả khi xảy ra exception.
+- `Files.newBufferedReader` opens a buffered reader for the file.
+- `StandardCharsets.UTF_8` specifies how bytes are decoded into characters.
+- `reader.readLine()` returns a line of text **without line-termination characters**.
+- At end-of-file, `readLine()` returns `null`.
+- The `try-with-resources` block calls `close()` upon exiting the block, even if an exception occurs.
 
-### 5.1. EOF khác dòng rỗng
+### 5.1. EOF Is Different from an Empty Line
 
-Một tệp có thể chứa một dòng trống hợp lệ. Khi ấy `readLine()` có thể trả `""`, không phải `null`.
+A file can contain a valid blank line. In that case, `readLine()` returns `""`, not `null`.
 
-Sai:
+Wrong:
 
 ```java
-// Sai: dừng ngay khi gặp một dòng trống.
+// Wrong: stops immediately upon encountering a blank line.
 // while (!(line = reader.readLine()).isEmpty()) {
 //     ...
 // }
 ```
 
-Đúng:
+Right:
 
 ```java
 String line;
 while ((line = reader.readLine()) != null) {
-    // line có thể là "", nhưng đây vẫn là một dòng dữ liệu.
+    // line may be "", yet it is still a valid line of data.
 }
 ```
 
-Vì thế **EOF** là điều kiện `null`, không phải chuỗi rỗng.
+Therefore, **EOF** is the `null` condition, not an empty string.
 
-### 5.2. readLine xử lý những dấu kết thúc dòng nào?
+### 5.2. Which Line Endings Does readLine Handle?
 
-`BufferedReader.readLine()` nhận diện các dạng dấu kết thúc dòng phổ biến như LF (`\n`), CR (`\r`) hoặc CRLF (`\r\n`). Kết quả trả về đã loại bỏ dấu kết thúc dòng.
+`BufferedReader.readLine()` recognizes common line terminators such as LF (`\n`), CR (`\r`), or CRLF (`\r\n`). The returned string strips the line terminator.
 
-Hệ quả: đọc bằng `readLine()` rồi ghi lại bằng `newLine()` có thể **chuẩn hóa dấu kết thúc dòng** theo môi trường hiện tại. Nếu cần sao chép từng byte hoặc bảo toàn chính xác nội dung gốc, nên dùng byte stream hoặc một cơ chế đọc không làm mất thông tin dấu dòng.
+Consequence: reading with `readLine()` and writing back with `newLine()` can **normalize line endings** to the current environment. If you need an exact byte-for-byte copy or must preserve original line endings, use a byte stream or a reading mechanism that does not discard line-ending information.
 
-### 5.3. Không dùng ready() để kiểm tra hết tệp
+### 5.3. Do Not Use ready() to Detect End of File
 
-`BufferedReader.ready()` cho biết liệu lời gọi đọc có thể thực hiện mà không bị chặn theo hợp đồng; **không phải phương thức kiểm tra EOF**.
+`BufferedReader.ready()` tells whether a read call can proceed without blocking per its contract; **it is not an EOF check**.
 
-Không dùng:
+Do not use:
 
 ```java
-// Không nên:
+// Avoid:
 // while (reader.ready()) {
 //     ...
 // }
 ```
 
-Đọc đến EOF bằng `readLine() != null` hoặc `read(...) != -1` tùy loại dữ liệu.
+Read until EOF using `readLine() != null` or `read(...) != -1` depending on the data type.
 
-### 5.4. Tệp có dòng cực dài
+### 5.4. Files with Extremely Long Lines
 
-Buffering giúp đọc theo dòng thuận tiện nhưng mỗi lời gọi `readLine()` cần xây dựng chuỗi của cả dòng. Nếu nguồn không đáng tin cậy có một dòng dài hàng trăm MB, dùng `readLine()` vẫn có thể tiêu thụ bộ nhớ rất lớn.
+Buffering makes line-based reading convenient, but each `readLine()` call must construct a `String` for the entire line. If an untrusted source contains a single line hundreds of MBs long, calling `readLine()` can still consume massive memory.
 
-Khi cần giới hạn tài nguyên, hãy áp dụng giới hạn dung lượng tệp, độ dài dòng hoặc dùng bộ phân tích dạng streaming được thiết kế cho dữ liệu lớn.
+When resource limits are needed, enforce file size limits, line length limits, or use a streaming parser designed for large inputs.
 
-## 6. Ghi văn bản UTF-8 bằng Files.newBufferedWriter
+## 6. Writing UTF-8 Text with Files.newBufferedWriter
 
 ```java
 import java.io.BufferedWriter;
@@ -230,65 +230,65 @@ class WriteTextExample {
         try (BufferedWriter writer =
                 Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
 
-            writer.write("Dòng thứ nhất");
+            writer.write("First line");
             writer.newLine();
-            writer.write("Dòng thứ hai");
+            writer.write("Second line");
             writer.newLine();
         }
     }
 }
 ```
 
-`writer.write(...)` đưa ký tự qua writer có bộ đệm và bộ mã hóa; `newLine()` ghi chuỗi phân cách dòng do hệ thống xác định. Khi `try` kết thúc, writer được đóng và dữ liệu còn trong buffer được đẩy xuống writer/stream nền.
+`writer.write(...)` sends characters through a buffered, encoding writer; `newLine()` writes the system-defined line separator. When `try` ends, the writer is closed and any remaining buffered data is flushed down to the underlying writer/stream.
 
-Nếu **định dạng dữ liệu bắt buộc LF** trên mọi hệ điều hành (ví dụ một giao thức cụ thể), thay `newLine()` bằng `write("\n")` theo hợp đồng của định dạng đó. Không nên giả định `newLine()` luôn là `\n` trên mọi môi trường.
+If a **data format mandates LF** on all operating systems (for example, a specific protocol), replace `newLine()` with `write("\n")` per that format's contract. Do not assume `newLine()` is always `\n` in every environment.
 
-### 6.1. Ghi đè, ghi tiếp và tạo mới
+### 6.1. Overwriting, Appending, and Creating New
 
-Các lựa chọn phổ biến của `StandardOpenOption`:
+Common `StandardOpenOption` choices:
 
 ```java
 import static java.nio.file.StandardOpenOption.*;
 
-// Tạo nếu chưa có; ghi đè nội dung cũ.
+// Create if absent; overwrite existing content.
 try (var writer = Files.newBufferedWriter(
         file, StandardCharsets.UTF_8,
         CREATE, TRUNCATE_EXISTING, WRITE)) {
-    writer.write("Nội dung mới");
+    writer.write("New content");
 }
 
-// Tạo nếu chưa có; ghi tiếp vào cuối.
+// Create if absent; append to the end.
 try (var writer = Files.newBufferedWriter(
         file, StandardCharsets.UTF_8,
         CREATE, APPEND)) {
-    writer.write("Dòng bổ sung");
+    writer.write("Appended line");
     writer.newLine();
 }
 
-// Không cho vô tình ghi đè tệp đã tồn tại.
+// Prevent accidentally overwriting an existing file.
 try (var writer = Files.newBufferedWriter(
         file, StandardCharsets.UTF_8,
         CREATE_NEW, WRITE)) {
-    writer.write("Tệp mới");
+    writer.write("New file");
 }
 ```
 
-Ba đoạn là **các lựa chọn riêng**, không nên chạy tuần tự trên cùng tệp để mô phỏng một thao tác: đoạn `CREATE_NEW` sẽ báo lỗi nếu tệp đã tồn tại.
+These three snippets are **separate choices** and should not be run sequentially on the same file to simulate a single operation: the `CREATE_NEW` snippet will fail if the file already exists.
 
-- `TRUNCATE_EXISTING` làm tệp cũ mất nội dung khi mở để ghi.
-- `APPEND` ghi vào cuối tệp, nhưng khi có nhiều tiến trình cùng append thì mức độ nguyên tử phụ thuộc filesystem/provider.
-- `CREATE_NEW` dành cho trường hợp không cho phép tệp đã tồn tại; giúp tránh cuộc đua giữa kiểm tra tồn tại và tạo tệp.
-- Không kết hợp `APPEND` với `TRUNCATE_EXISTING` một cách tùy tiện: hai ý nghĩa này xung đột và tổ hợp có thể bị từ chối.
+- `TRUNCATE_EXISTING` discards previous content when opened for writing.
+- `APPEND` writes at the end of the file, though when multiple processes append concurrently, atomicity depends on the filesystem/provider.
+- `CREATE_NEW` is for cases where the file must not already exist, avoiding a race between existence checks and file creation.
+- Do not arbitrarily combine `APPEND` with `TRUNCATE_EXISTING`: these two meanings conflict and the combination may be rejected.
 
-### 6.2. Một lưu ý về BOM
+### 6.2. A Note on BOM
 
-UTF-8 không bắt buộc có **byte order mark (BOM)**. Tệp được ghi bởi `Files.newBufferedWriter(..., UTF_8)` không cần chèn BOM để mã hóa UTF-8 hoạt động.
+UTF-8 does not require a **byte order mark (BOM)**. Files written by `Files.newBufferedWriter(..., UTF_8)` do not need a BOM inserted for UTF-8 encoding to work.
 
-Nếu nguồn có BOM, tầng đọc có thể đưa ký tự `U+FEFF` vào đầu nội dung tùy cách giải mã và xử lý. Nếu dữ liệu đi qua nhiều hệ thống, hãy định nghĩa rõ chính sách BOM và kiểm thử, thay vì tự xóa ký tự đầu tiên trong mọi file.
+If an input has a BOM, the reading layer may include `U+FEFF` at the beginning of the content depending on how it is decoded and processed. If data flows across multiple systems, define an explicit BOM policy and test it rather than blindly stripping the first character of every file.
 
-## 7. Ví dụ hoàn chỉnh: tạo, ghi và đọc tệp văn bản
+## 7. Complete Example: Creating, Writing, and Reading a Text File
 
-Tạo file `BufferedTextDemo.java`:
+Create `BufferedTextDemo.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -308,10 +308,10 @@ public class BufferedTextDemo {
 
         try {
             List<String> lines = List.of(
-                    "Xin chào Java 27",
+                    "Hello Java 27",
                     "",
-                    "Đây là ví dụ I/O có bộ đệm",
-                    "Dòng cuối"
+                    "This is a buffered I/O example",
+                    "Last line"
             );
 
             try (BufferedWriter writer = Files.newBufferedWriter(
@@ -345,47 +345,47 @@ public class BufferedTextDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac BufferedTextDemo.java
 java BufferedTextDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-1: [Xin chào Java 27]
+1: [Hello Java 27]
 2: []
-3: [Đây là ví dụ I/O có bộ đệm]
-4: [Dòng cuối]
+3: [This is a buffered I/O example]
+4: [Last line]
 ```
 
-**Điểm cần quan sát:**
+**Points to observe:**
 
-1. `Files.createTempDirectory` tạo thư mục demo mới, tránh ghi đè dữ liệu sẵn có.
-2. `CREATE_NEW` chỉ tạo tệp `notes.txt` khi nó chưa tồn tại.
-3. `try-with-resources` đóng writer trước khi reader bắt đầu đọc.
-4. Dòng rỗng vẫn được in với `[]`, không bị hiểu nhầm là EOF.
-5. Khối `finally` xóa tệp/thư mục demo. Đây là ví dụ học tập; ứng dụng thật cần chính sách lưu dữ liệu riêng.
+1. `Files.createTempDirectory` creates a fresh demo directory, avoiding overwriting existing data.
+2. `CREATE_NEW` creates `notes.txt` only if it does not already exist.
+3. `try-with-resources` closes the writer before the reader begins reading.
+4. The blank line is still printed as `[]` and is not mistaken for EOF.
+5. The `finally` block deletes the demo file/directory. This is a learning example; real applications need their own data retention policies.
 
-Trong chương trình thực tế, lỗi xóa tệp ở `finally` cũng là một `IOException` cần được xử lý theo mục tiêu nghiệp vụ. Nếu dữ liệu quan trọng, không nên xóa tệp tự động sau khi ghi thành công.
+In a real program, a deletion failure in `finally` is also an `IOException` that must be handled according to business goals. For important data, do not automatically delete a file after writing it successfully.
 
-## 8. Files.readString/writeString và Files.lines: chọn đúng trường hợp
+## 8. Files.readString/writeString and Files.lines: Choosing the Right Case
 
-Bên cạnh buffered reader/writer, `Files` có các API ngắn gọn hơn:
+Alongside buffered readers/writers, `Files` offers shorter APIs:
 
 ```java
 Path file = Path.of("data", "message.txt");
 
-// Khi nội dung nhỏ và có thể lưu trọn trong bộ nhớ:
-Files.writeString(file, "Xin chào\n", StandardCharsets.UTF_8);
+// When content is small and fits comfortably in memory:
+Files.writeString(file, "Hello\n", StandardCharsets.UTF_8);
 String content = Files.readString(file, StandardCharsets.UTF_8);
 ```
 
-`Files.readString` tiện cho tệp nhỏ, nhưng đọc toàn bộ nội dung vào `String`. `Files.readAllLines` cũng đọc toàn bộ các dòng vào bộ nhớ. Khi nội dung lớn, nên xử lý theo dòng hoặc theo khối.
+`Files.readString` is convenient for small files, but it reads the entire content into a `String`. `Files.readAllLines` likewise loads all lines into memory. When content is large, process line by line or block by block.
 
-### 8.1. Files.lines là stream cần đóng
+### 8.1. Files.lines Is a Stream That Must Be Closed
 
 ```java
 import java.util.stream.Stream;
@@ -400,22 +400,22 @@ try (Stream<String> lines =
 }
 ```
 
-`Files.lines` trả một `Stream<String>` được xây dựng từ nguồn tệp, nên phải đóng stream bằng `try-with-resources`. Một lỗi I/O xảy ra khi thực sự duyệt dòng có thể được báo bằng `UncheckedIOException` trong quá trình thực thi stream.
+`Files.lines` returns a `Stream<String>` backed by the file resource, so the stream must be closed with `try-with-resources`. An I/O error occurring while actually traversing lines may be reported via `UncheckedIOException` during stream execution.
 
-### 8.2. Chọn API nhanh
+### 8.2. Quick API Selection
 
-| Mục tiêu | Lựa chọn |
+| Goal | Choice |
 |---|---|
-| Tệp cấu hình văn bản nhỏ | `Files.readString` |
-| Ghi văn bản nhỏ một lần | `Files.writeString` |
-| Duyệt từng dòng, có logic vòng lặp và xử lý lỗi cụ thể | `Files.newBufferedReader` |
-| Xử lý dòng theo pipeline | `Files.lines` kèm try-with-resources |
-| Ghi nhiều dòng khi đang tạo dữ liệu | `Files.newBufferedWriter` |
-| Bảo toàn nguyên vẹn byte của tệp | `Files.copy` hoặc byte stream |
+| Small text configuration file | `Files.readString` |
+| One-shot small text write | `Files.writeString` |
+| Line-by-line traversal with loop logic and specific error handling | `Files.newBufferedReader` |
+| Pipeline-style line processing | `Files.lines` with try-with-resources |
+| Writing multiple lines as data is generated | `Files.newBufferedWriter` |
+| Preserving exact bytes of a file | `Files.copy` or byte streams |
 
-## 9. InputStream và OutputStream cho dữ liệu nhị phân
+## 9. InputStream and OutputStream for Binary Data
 
-`InputStream` đọc byte, `OutputStream` ghi byte. Chúng không tự xác định charset; byte có thể là nội dung ảnh, dữ liệu nén, một giao thức nhị phân hoặc văn bản chưa giải mã.
+`InputStream` reads bytes; `OutputStream` writes bytes. They do not assume a charset; the bytes might be image content, compressed data, a binary protocol, or undecoded text.
 
 ```java
 import java.io.InputStream;
@@ -428,30 +428,30 @@ Path target = Path.of("data", "copy.bin");
 
 try (InputStream in = Files.newInputStream(source);
      OutputStream out = Files.newOutputStream(target)) {
-    // Có thể đọc/ghi từng byte hoặc từng block ở đây.
+    // Read/write individual bytes or blocks here.
 }
 ```
 
-Ở cấp byte stream:
+At the byte stream level:
 
-- `read()` trả giá trị byte dạng `int` trong miền 0..255, hoặc `-1` tại EOF.
-- `read(byte[])` trả **số byte thực sự đọc** trong lần gọi, hoặc `-1` khi EOF.
-- `write(int)` ghi một byte thấp của giá trị truyền vào.
-- `write(byte[], offset, length)` ghi một đoạn byte theo offset và length.
+- `read()` returns a byte value as an `int` in the range 0..255, or `-1` at EOF.
+- `read(byte[])` returns the **actual number of bytes read** in that call, or `-1` at EOF.
+- `write(int)` writes the low byte of the supplied value.
+- `write(byte[], offset, length)` writes a slice of bytes according to offset and length.
 
-### 9.1. Đừng nhầm read(byte[]) luôn đọc đầy buffer
+### 9.1. Do Not Assume read(byte[]) Always Fills the Buffer
 
-Đây là lỗi phổ biến:
+This is a common mistake:
 
 ```java
 byte[] buffer = new byte[8192];
 
-// Sai nếu coi mọi lần đọc đều đủ 8192 byte:
+// Wrong if assuming every read returns all 8192 bytes:
 int read = in.read(buffer);
-// out.write(buffer); // Sai: có thể ghi cả byte còn sót ở phần chưa được đọc.
+// out.write(buffer); // Wrong: may write leftover bytes from the unread portion.
 ```
 
-Cách đúng là sử dụng **giá trị trả về**:
+The right approach uses the **return value**:
 
 ```java
 int count;
@@ -460,11 +460,11 @@ while ((count = in.read(buffer)) != -1) {
 }
 ```
 
-Giá trị `count` có thể nhỏ hơn độ dài mảng, đặc biệt với nhiều loại nguồn dữ liệu. Đối với `InputStream.read(byte[])` với buffer có độ dài dương, cách xử lý EOF là `-1`; không lấy số byte cố định làm tín hiệu kết thúc.
+The `count` value can be smaller than the array length, especially across many kinds of data sources. For `InputStream.read(byte[])` with a positive-length buffer, the EOF condition is `-1`; do not treat a fixed byte count as an end-of-stream signal.
 
-## 10. BufferedInputStream và BufferedOutputStream
+## 10. BufferedInputStream and BufferedOutputStream
 
-`BufferedInputStream`/`BufferedOutputStream` bọc một byte stream khác để thêm bộ đệm:
+`BufferedInputStream`/`BufferedOutputStream` wrap another byte stream to add buffering:
 
 ```java
 import java.io.BufferedInputStream;
@@ -487,35 +487,35 @@ try (InputStream in =
 }
 ```
 
-Đây là luồng **copy byte nguyên vẹn**: không decode sang ký tự nên có thể dùng cho nhiều định dạng file.
+This is a **byte-preserving copy** flow: it does not decode to characters, so it works for many file formats.
 
-### 10.1. Có cần cả BufferedInputStream và mảng byte[] không?
+### 10.1. Do You Need Both BufferedInputStream and a byte[] Array?
 
-Hai cơ chế có vai trò khác nhau:
+The two mechanisms serve different roles:
 
-- `BufferedInputStream` quản lý bộ đệm giữa nguồn I/O và các lời gọi `read`.
-- Mảng `byte[] buffer` là vùng chứa do **ứng dụng** sử dụng để chuyển dữ liệu theo block.
+- `BufferedInputStream` manages a buffer between the I/O source and `read` calls.
+- The `byte[] buffer` array is an **application**-managed staging area used to transfer data in blocks.
 
-Trong ví dụ copy, việc đọc theo block đã giúp giảm các thao tác đọc nhỏ; thêm `BufferedInputStream` có thể có ích trong một số trường hợp nhưng **không nhất thiết làm copy nhanh hơn**. Hiệu suất phụ thuộc nguồn, đích, provider và kích thước block.
+In a copy loop, reading in blocks already reduces small read calls; adding `BufferedInputStream` can help in some cases, though **it does not necessarily make copying faster**. Performance depends on source, target, provider, and block size.
 
-Khi chỉ cần sao chép tệp, `Files.copy(source, target)` có thể đơn giản và phù hợp hơn so với tự triển khai vòng lặp. Chọn luồng thủ công khi cần đếm byte, tính checksum, áp dụng giới hạn hoặc biến đổi từng block.
+When you simply need to copy a file, `Files.copy(source, target)` may be simpler and more appropriate than writing a manual loop. Choose manual streams when you need to count bytes, compute checksums, enforce limits, or transform each block.
 
-### 10.2. Không dùng available() làm kích thước toàn bộ file
+### 10.2. Do Not Use available() as Total File Size
 
-`InputStream.available()` chỉ là ước lượng số byte có thể đọc mà không bị chặn ở thời điểm gọi theo contract của stream. Nó **không phải** kích thước tệp và không phải điều kiện kiểm tra EOF.
+`InputStream.available()` is only an estimate of the number of bytes that can be read without blocking at the moment of the call per the stream contract. It is **not** the file size and not an EOF check.
 
-Không dùng:
+Do not use:
 
 ```java
-// Không nên:
+// Avoid:
 // byte[] allBytes = new byte[in.available()];
 ```
 
-Nếu cần kích thước tệp, `Files.size(path)` có thể giúp đối với Path, nhưng giá trị này có thể thay đổi khi tệp được sửa đồng thời và không thay thế được việc kiểm tra số byte thực sự đọc.
+If you need the file size, `Files.size(path)` can help for a `Path`, though that value can change if the file is modified concurrently and does not replace checking the actual number of bytes read.
 
-## 11. Ví dụ hoàn chỉnh: sao chép file nhị phân theo block
+## 11. Complete Example: Block-Based Binary File Copy
 
-Tạo file `BufferedCopyDemo.java`:
+Create `BufferedCopyDemo.java`:
 
 ```java
 import java.io.BufferedInputStream;
@@ -567,18 +567,18 @@ public class BufferedCopyDemo {
 }
 ```
 
-Biên dịch và gọi với **hai đường dẫn khác nhau**:
+Compile and invoke with **two different paths**:
 
 ```bash
 javac BufferedCopyDemo.java
 java BufferedCopyDemo source.bin copy.bin
 ```
 
-Ví dụ tạo `copy.bin` mới, không ghi đè nếu đích đã tồn tại. Giá trị `Copied bytes` bằng số byte thực sự truyền qua vòng lặp.
+This example creates a new `copy.bin` without overwriting if the target already exists. `Copied bytes` equals the number of bytes actually transferred through the loop.
 
-**Lưu ý quan trọng:** nếu phát sinh lỗi sau khi đích đã được tạo, tệp đích có thể chỉ chứa **một phần dữ liệu**. Demo chưa có quy tắc cleanup hoặc ghi thay thế theo transaction. Hệ thống thực tế cần quyết định xóa file lỗi, ghi qua temp file rồi rename hoặc dùng chiến lược khôi phục thích hợp. Không tự động coi file đích tồn tại là bằng chứng copy thành công.
+**Important note:** if an error occurs after the target has been created, the target file may contain only **partial data**. The demo does not include cleanup rules or transactional replacement. Production systems must decide whether to delete the failed file, write through a temp file and rename, or apply an appropriate recovery strategy. Never automatically treat the target file's existence as proof that copying succeeded.
 
-### 11.1. Nếu chỉ cần copy, dùng Files.copy
+### 11.1. If You Only Need to Copy, Use Files.copy
 
 ```java
 import java.nio.file.StandardCopyOption;
@@ -590,80 +590,80 @@ Files.copy(
 );
 ```
 
-Cách này thể hiện ý định trực tiếp hơn và để provider xử lý việc sao chép. Tuy nhiên, tính nguyên tử hay việc xử lý file đích trong trường hợp lỗi không được tự động bảo đảm chỉ vì sử dụng `Files.copy`. Đừng áp dụng `REPLACE_EXISTING` nếu mục tiêu là không ghi đè.
+This expresses intent more directly and lets the provider handle the copy. However, atomicity or target cleanup on failure is not automatically guaranteed just by calling `Files.copy`. Do not pass `REPLACE_EXISTING` if overwriting is not intended.
 
-## 12. DataInputStream và DataOutputStream: lưu dữ liệu có cấu trúc
+## 12. DataInputStream and DataOutputStream: Storing Structured Data
 
-Khi định dạng nhị phân có các trường kiểu nguyên thủy Java, hai class này hữu ích:
+When a binary format contains Java primitive fields, these two classes are useful:
 
-- `DataOutputStream` có `writeInt`, `writeLong`, `writeDouble`, `writeBoolean`, ...
-- `DataInputStream` có `readInt`, `readLong`, `readDouble`, `readBoolean`, ...
+- `DataOutputStream` provides `writeInt`, `writeLong`, `writeDouble`, `writeBoolean`, ...
+- `DataInputStream` provides `readInt`, `readLong`, `readDouble`, `readBoolean`, ...
 
-Chúng thường được kết hợp với buffering:
+They are commonly combined with buffering:
 
 ```text
-Ghi:
+Write:
 DataOutputStream
     -> BufferedOutputStream
         -> Files.newOutputStream(path)
 
-Đọc:
+Read:
 DataInputStream
     -> BufferedInputStream
         -> Files.newInputStream(path)
 ```
 
-### 12.1. Thứ tự đọc phải đúng thứ tự ghi
+### 12.1. Read Order Must Match Write Order
 
 ```java
-// Ghi:
+// Write:
 out.writeInt(42);
 out.writeLong(150_000L);
 
-// Đọc tương ứng:
+// Corresponding read:
 int id = in.readInt();
 long amount = in.readLong();
 ```
 
-Nếu đọc `readLong()` trước `readInt()`, bạn sẽ diễn giải các byte sai trường. Đây không phải lỗi mà generic type checking của Java có thể ngăn được: định dạng file là **hợp đồng giữa nơi ghi và nơi đọc**.
+If you call `readLong()` before `readInt()`, you will misinterpret the bytes across fields. This is not an error Java's generic type checking can prevent: the file format is a **contract between writer and reader**.
 
-`DataInputStream` và `DataOutputStream` sử dụng thứ tự byte phù hợp với Java Data Streams (big-endian cho những giá trị nhiều byte được hỗ trợ). Nếu cần tương tác với một định dạng bên ngoài có little-endian, phải dùng API có khả năng quy định byte order, chẳng hạn `ByteBuffer.order(ByteOrder.LITTLE_ENDIAN)`, hoặc mã hóa theo chuẩn của định dạng đó.
+`DataInputStream` and `DataOutputStream` use the byte order defined for Java Data Streams (big-endian for supported multi-byte values). If you need to interoperate with an external little-endian format, use an API that supports specifying byte order, such as `ByteBuffer.order(ByteOrder.LITTLE_ENDIAN)`, or encode according to that format's specification.
 
-### 12.2. EOFException khi đọc cấu trúc bị cắt cụt
+### 12.2. EOFException When Reading Truncated Structures
 
-`DataInputStream.readInt()` cần đủ 4 byte để tạo một `int`; `readLong()` cần đủ 8 byte. Nếu luồng kết thúc trước khi đọc đủ dữ liệu, chúng có thể ném `EOFException`.
+`DataInputStream.readInt()` requires 4 full bytes to form an `int`; `readLong()` requires 8 full bytes. If the stream ends before enough bytes are available, they throw `EOFException`.
 
-Không nên đọc trước bằng `available()` hoặc giả định rằng "đã có file" thì cấu trúc chắc chắn đầy đủ. Cần validate header, version, số lượng bản ghi và xử lý EOF bất thường.
+Do not pre-check with `available()` or assume that "because the file exists", the structure is complete. Validate headers, versions, and record counts, and handle unexpected EOF.
 
-### 12.3. Vì sao cần magic number và version?
+### 12.3. Why Are Magic Numbers and Versions Needed?
 
-Định dạng nhị phân do ứng dụng tự định nghĩa thường nên có:
+An application-defined binary format should typically include:
 
-1. **Magic number**: vài byte đầu nhận diện loại file.
-2. **Format version**: phiên bản để người đọc biết cách giải mã.
-3. **Count/length**: số bản ghi hoặc độ dài từng phần.
-4. **Payload**: dữ liệu thực tế.
-5. Nếu cần: checksum, thông tin xác thực hoặc metadata khác.
+1. **Magic number**: a few leading bytes identifying the file type.
+2. **Format version**: version number so the reader knows how to decode it.
+3. **Count/length**: number of records or length of each section.
+4. **Payload**: the actual data.
+5. If needed: checksums, validation info, or other metadata.
 
-Một định dạng đơn giản:
+A simple layout:
 
 ```text
-Offset        Dữ liệu             Kích thước
-0             MAGIC               4 byte (int)
-4             VERSION             4 byte (int)
-8             COUNT               4 byte (int)
-12            record[0].id        4 byte (int)
-16            record[0].amount    8 byte (long)
-28            record[1].id        4 byte (int)
-32            record[1].amount    8 byte (long)
+Offset        Data                Size
+0             MAGIC               4 bytes (int)
+4             VERSION             4 bytes (int)
+8             COUNT               4 bytes (int)
+12            record[0].id        4 bytes (int)
+16            record[0].amount    8 bytes (long)
+28            record[1].id        4 bytes (int)
+32            record[1].amount    8 bytes (long)
 ...
 ```
 
-Ghi chú: offset các record phụ thuộc số lượng bản ghi; bảng minh họa 2 record đầu trong một định dạng có kích thước mỗi record là 12 byte.
+Note: record offsets depend on record count; the table illustrates the first 2 records in a format where each record is 12 bytes.
 
-## 13. Ví dụ hoàn chỉnh: đọc ghi record nhị phân có version
+## 13. Complete Example: Reading and Writing Versioned Binary Records
 
-Tạo file `BufferedBinaryDemo.java`:
+Create `BufferedBinaryDemo.java`:
 
 ```java
 import java.io.BufferedInputStream;
@@ -775,47 +775,47 @@ public class BufferedBinaryDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac BufferedBinaryDemo.java
 java BufferedBinaryDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 id=100, amount=120000
 id=101, amount=350000
 ```
 
-### 13.1. Vì sao chương trình có kiểm tra dữ liệu?
+### 13.1. Why Does the Program Validate Data?
 
-- `MAGIC` từ chối tệp không đúng định dạng.
-- `VERSION` giúp phát hiện phiên bản chưa được hỗ trợ.
-- `MAX_RECORDS` ngăn một count bất hợp lý khiến chương trình cấp phát bộ nhớ quá lớn.
-- Constructor của record kiểm tra bất biến miền dữ liệu.
-- `readInt`/`readLong` sẽ báo lỗi khi record bị cắt cụt.
-- Kiểm tra `in.read() != -1` từ chối dữ liệu thừa ngoài định dạng phiên bản 1.
+- `MAGIC` rejects files in the wrong format.
+- `VERSION` detects unsupported format versions.
+- `MAX_RECORDS` prevents an unreasonable count from causing excessive memory allocation.
+- The record constructor validates domain invariants.
+- `readInt`/`readLong` fail when a record is truncated.
+- Checking `in.read() != -1` rejects unexpected trailing bytes outside the version 1 format.
 
-Điều này chưa đủ cho một định dạng chống dữ liệu độc hại toàn diện: một hệ thống sản xuất có thể cần kiểm soát kích thước file, checksum, giới hạn thời gian và ràng buộc tài nguyên bổ sung.
+This alone is not enough for a comprehensive defense against malicious input: a production system may need file size limits, checksums, timeouts, and additional resource bounds.
 
-### 13.2. Vì sao không dùng Java object serialization?
+### 13.2. Why Not Use Java Object Serialization?
 
-Với định dạng file tự định nghĩa, cấu trúc nguyên thủy có version rõ ràng thường dễ quản lý hơn việc gắn tính bền vững của dữ liệu vào biểu diễn object Java. Bài này không dùng Java native object serialization làm phương án mặc định; nó không phải một định dạng dữ liệu trao đổi công khai, và việc giải tuần tự hóa dữ liệu không đáng tin cậy có rủi ro bảo mật nghiêm trọng.
+For custom file formats, an explicitly versioned primitive structure is usually easier to maintain than tying data persistence to Java object representations. This lesson does not use native Java object serialization as the default approach; it is not an open data interchange format, and deserializing untrusted data carries serious security risks.
 
-Khi trao đổi dữ liệu giữa nhiều ngôn ngữ/nền tảng, nên cân nhắc các định dạng có đặc tả và quy tắc tương thích rõ ràng (ví dụ JSON cho văn bản, hoặc một định dạng nhị phân có schema), thay vì giả định bên nhận hiểu byte layout của Java.
+When exchanging data across multiple languages or platforms, consider formats with clear specifications and compatibility rules (such as JSON for text, or a schema-based binary format), rather than assuming the receiver understands Java's byte layout.
 
-## 14. Văn bản bên trong định dạng nhị phân
+## 14. Text Inside Binary Formats
 
-Một record nhị phân đôi khi chứa tên người dùng hoặc mô tả. Có hai cách cần phân biệt:
+A binary record sometimes contains a user name or description. Two approaches should be distinguished:
 
-1. `DataOutputStream.writeUTF` / `DataInputStream.readUTF` sử dụng **modified UTF-8** và một dạng độ dài giới hạn, theo định dạng riêng của Java.
-2. Nếu cần **UTF-8 tiêu chuẩn** để tương tác liên nền tảng, hãy tự quy định trường length và ghi byte được tạo bằng `StandardCharsets.UTF_8`.
+1. `DataOutputStream.writeUTF` / `DataInputStream.readUTF` use **modified UTF-8** with a bounded length representation, specific to Java.
+2. If you need **standard UTF-8** for cross-platform interoperability, define your own length field and write bytes produced via `StandardCharsets.UTF_8`.
 
-**Không xem `writeUTF` là phép ghi chuỗi UTF-8 tiêu chuẩn** để ứng dụng ngoài Java tự đọc mà không biết định dạng.
+**Do not treat `writeUTF` as writing a standard UTF-8 string** for non-Java applications to read without knowing the format.
 
-### 14.1. Ví dụ length-prefixed UTF-8
+### 14.1. Length-Prefixed UTF-8 Example
 
 ```java
 import java.io.DataInputStream;
@@ -847,13 +847,13 @@ static String readUtf8(DataInputStream in, int maxBytes)
 }
 ```
 
-Hai method này là **đoạn mã để đặt trong một class chứa helper methods**. Chúng không tự cấu thành một file Java độc lập.
+These two methods are **snippets to place inside a class containing helper methods**. They do not form a standalone Java file on their own.
 
-Quy trình: ghi **số byte** của chuỗi UTF-8, rồi ghi chính những byte đó. Lúc đọc, kiểm tra length trước khi cấp phát mảng, sau đó dùng `readFully` để nhận đủ byte.
+Workflow: write the **byte count** of the UTF-8 string, then write those bytes. When reading, validate `length` before allocating the array, then use `readFully` to read all required bytes.
 
-### 14.2. Khi cần phát hiện UTF-8 không hợp lệ
+### 14.2. When You Need to Detect Invalid UTF-8
 
-`new String(bytes, StandardCharsets.UTF_8)` có thể thay thế chuỗi byte không hợp lệ bằng ký tự thay thế theo cơ chế giải mã. Nếu hợp đồng yêu cầu **báo lỗi thay vì thay thế âm thầm**, dùng `CharsetDecoder` với `CodingErrorAction.REPORT`:
+`new String(bytes, StandardCharsets.UTF_8)` may replace invalid byte sequences with a replacement character according to its decoding rules. If the contract requires **reporting an error instead of silent replacement**, use `CharsetDecoder` with `CodingErrorAction.REPORT`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -871,42 +871,42 @@ static String decodeUtf8Strict(byte[] data)
 }
 ```
 
-Ở đây, dữ liệu nhị phân được kiểm tra ở ranh giới trước khi chuyển thành văn bản. Tương tự, với dữ liệu truyền giữa các hệ thống cần độ chính xác cao, hãy xác định rõ chính sách xử lý ký tự không thể mã hóa.
+Here, binary data is validated at the boundary before being converted to text. Likewise, for data transferred between systems requiring high accuracy, define an explicit policy for handling unmappable characters.
 
-## 15. flush(), close() và độ bền dữ liệu
+## 15. flush(), close(), and Data Durability
 
-### 15.1. flush nghĩa là gì?
+### 15.1. What Does flush Mean?
 
-Gọi `flush()` trên buffered writer hoặc buffered output stream yêu cầu đẩy dữ liệu còn giữ trong bộ đệm xuống tầng ghi bên dưới.
+Calling `flush()` on a buffered writer or buffered output stream requests pushing data still held in the buffer down to the underlying write layer.
 
 ```java
 try (var writer = Files.newBufferedWriter(
         file, StandardCharsets.UTF_8)) {
 
-    writer.write("Một phần dữ liệu");
+    writer.write("Part of the data");
     writer.flush();
 
-    writer.write(" và phần còn lại");
+    writer.write(" and the rest");
 }
 ```
 
-`flush` có thể hữu ích khi cần cho tầng bên dưới nhận dữ liệu **trước khi writer đóng**, chẳng hạn ghi thông báo cho một bên đang đọc luồng tương tác.
+`flush` can be useful when the underlying layer must receive data **before the writer is closed**, such as writing messages for a reader consuming an interactive stream.
 
-### 15.2. close làm gì?
+### 15.2. What Does close Do?
 
-`close()` giải phóng tài nguyên I/O và xử lý dữ liệu đang đệm theo contract của stream/writer. Với `try-with-resources`, việc đóng diễn ra tự động kể cả khi code trong khối ném exception.
+`close()` releases I/O resources and handles buffered data according to the stream/writer contract. With `try-with-resources`, closing happens automatically even if code inside the block throws an exception.
 
-**Không cần gọi `flush()` ngay trước `close()` chỉ vì sợ mất dữ liệu** nếu close thành công đã thực hiện nghĩa vụ đẩy bộ đệm. Tuy nhiên, lỗi khi flush/close vẫn có thể xảy ra và cần được xử lý.
+**There is no need to call `flush()` right before `close()` just out of fear of losing data** if a successful `close` already fulfills flushing the buffer. However, errors during flush/close can still happen and must be handled.
 
-### 15.3. flush không đồng nghĩa fsync
+### 15.3. flush Does Not Mean fsync
 
-Dữ liệu được đẩy ra khỏi bộ đệm Java chưa chắc đã được lưu bền vững xuống thiết bị vật lý. Hệ điều hành có thể vẫn giữ dữ liệu trong page cache hoặc tầng storage khác.
+Data flushed out of Java's buffer is not necessarily persisted durably to the physical device. The operating system may still hold data in its page cache or other storage layers.
 
-Khi có yêu cầu mạnh về độ bền lưu trữ, các API như `FileChannel.force(...)` có thể được cân nhắc theo contract và giới hạn của provider. Ngay cả khi ấy vẫn cần phân tích cả directory metadata, tình huống mất điện và đặc tính filesystem; không nên đưa ra cam kết "đã flush = không thể mất dữ liệu".
+When strong storage durability is required, APIs such as `FileChannel.force(...)` can be considered within the provider's contract and limitations. Even then, directory metadata, power-loss scenarios, and filesystem behavior must be analyzed; do not promise that "flushed = impossible to lose data".
 
-## 16. Try-with-resources và thứ tự đóng stream
+## 16. Try-with-resources and Stream Closing Order
 
-Một tài nguyên thực hiện `AutoCloseable` có thể nằm trong `try-with-resources`:
+A resource implementing `AutoCloseable` can be placed in `try-with-resources`:
 
 ```java
 try (BufferedReader reader =
@@ -916,9 +916,9 @@ try (BufferedReader reader =
 }
 ```
 
-Nếu tạo nhiều tài nguyên trong cùng một câu lệnh `try`, chúng được đóng theo **thứ tự ngược** với thứ tự khai báo.
+If multiple resources are declared in the same `try` statement, they are closed in the **reverse order** of declaration.
 
-Nếu dùng stream bọc ngoài một stream bên dưới, thông thường chỉ cần quản lý **stream ngoài cùng**:
+When wrapping an underlying stream inside an outer stream, you typically only need to manage the **outermost stream**:
 
 ```java
 try (DataInputStream in = new DataInputStream(
@@ -928,211 +928,211 @@ try (DataInputStream in = new DataInputStream(
 }
 ```
 
-Đóng `DataInputStream` cũng đóng luồng được bọc bên dưới. Cách này giúp tránh bỏ sót tài nguyên mà không cần đóng thủ công từng tầng.
+Closing `DataInputStream` also closes the wrapped stream underneath. This avoids leaking resources without manually closing each layer.
 
-### 16.1. Exception trong quá trình đóng
+### 16.1. Exceptions During Closing
 
-Nếu code trong khối `try` ném exception, đồng thời `close()` cũng ném exception, Java có thể lưu exception từ quá trình đóng dưới dạng **suppressed exception** trên exception chính. Khi điều tra lỗi I/O, xem cả `getSuppressed()` nếu cần.
+If code inside the `try` block throws an exception and `close()` also throws an exception, Java attaches the closing exception as a **suppressed exception** on the primary exception. When investigating I/O failures, inspect `getSuppressed()` as well if needed.
 
-Không nên bỏ qua lỗi khi đóng writer: một số lỗi ghi chỉ xuất hiện khi dữ liệu trong buffer cuối cùng được đẩy ra.
+Do not ignore errors when closing a writer: some write errors only surface when the final buffered data is flushed out.
 
-## 17. Xử lý ngoại lệ và trạng thái tệp sau lỗi
+## 17. Exception Handling and File State After Errors
 
-Nhóm lỗi thường gặp:
+Common error groups:
 
-| Tình huống | Exception có thể gặp | Hướng xử lý |
+| Situation | Possible exception | How to handle |
 |---|---|---|
-| Tệp nguồn không tồn tại | `NoSuchFileException` | Kiểm tra đường dẫn/đầu vào và chính sách nghiệp vụ |
-| Không có quyền truy cập | `AccessDeniedException` hoặc `IOException` tùy provider | Báo lỗi phù hợp, không tự bypass quyền |
-| Không gian lưu trữ hoặc I/O hỏng | `IOException` | Không coi kết quả đã được ghi trọn vẹn |
-| Dữ liệu nhị phân bị cắt cụt | `EOFException` | Báo tệp không hợp lệ, có thể cách ly tệp |
-| Tệp không đúng magic/version | `IOException` do ứng dụng chủ động ném | Từ chối hoặc áp dụng đường nâng cấp được định nghĩa |
-| Đường dẫn đích đã tồn tại với `CREATE_NEW` | `FileAlreadyExistsException` | Không ghi đè, chọn tên mới hoặc hỏi quyền thay thế |
-| Byte không thể giải mã hợp lệ theo chính sách | `CharacterCodingException` hoặc `IOException` liên quan | Từ chối/ghi nhận lỗi encoding |
+| Source file does not exist | `NoSuchFileException` | Check path/input and business policy |
+| Missing access permission | `AccessDeniedException` or `IOException` depending on provider | Report error appropriately; do not attempt to bypass permissions |
+| Out of storage space or corrupted I/O | `IOException` | Do not assume the result was completely written |
+| Truncated binary data | `EOFException` | Report invalid file; optionally quarantine the file |
+| File fails magic/version check | `IOException` explicitly thrown by application | Reject or apply a defined upgrade path |
+| Target path exists with `CREATE_NEW` | `FileAlreadyExistsException` | Do not overwrite; choose a new name or ask for replacement permission |
+| Bytes fail decoding policy | `CharacterCodingException` or related `IOException` | Reject or log encoding error |
 
-Không phải provider nào cũng ném chính xác cùng một subclass `IOException` trong mọi tình huống. Bắt `IOException` ở ranh giới ứng dụng thường phù hợp, rồi phân biệt loại lỗi nếu cần.
+Not all providers throw the exact same `IOException` subclass in every situation. Catching `IOException` at application boundaries is often appropriate, then distinguishing specific types if needed.
 
-### 17.1. Không im lặng khi ghi thất bại
+### 17.1. Do Not Stay Silent When Writing Fails
 
-Không nên:
+Avoid:
 
 ```java
-// Không nên dùng trong code quan trọng:
+// Avoid in important code:
 // try (var writer = Files.newBufferedWriter(file, UTF_8)) {
 //     writer.write(data);
 // } catch (IOException ignored) {
-//     // Lỗi bị nuốt và caller tưởng ghi thành công.
+//     // Error is swallowed and the caller thinks the write succeeded.
 // }
 ```
 
-Tùy nghiệp vụ, hãy trả lỗi cho caller, log với thông tin thích hợp, hoặc phục hồi có kiểm soát. Không ghi đè thông điệp lỗi nhạy cảm ra log công khai nếu đường dẫn/nội dung chứa dữ liệu riêng tư.
+Depending on business needs, propagate the error to the caller, log with appropriate context, or perform controlled recovery. Do not leak sensitive paths or content into public logs via error messages.
 
-### 17.2. Ghi tệp tạm trước khi thay thế file quan trọng
+### 17.2. Write to a Temporary File Before Replacing Important Files
 
-Để giảm nguy cơ để lại một tệp đích bị ghi dở:
+To reduce the risk of leaving a partially written target file:
 
-1. Tạo tệp tạm cùng filesystem hoặc trong thư mục đích.
-2. Ghi toàn bộ nội dung và đóng writer/stream.
-3. Nếu cần, xác minh nội dung/size/checksum.
-4. Thử thay thế tệp đích bằng thao tác move có tính nguyên tử **nếu provider hỗ trợ**.
-5. Xử lý fallback và cleanup nếu không có atomic move.
+1. Create a temporary file on the same filesystem or in the target directory.
+2. Write all content and close the writer/stream.
+3. If needed, verify content/size/checksum.
+4. Attempt to replace the target file with an atomic move **if supported by the provider**.
+5. Handle fallback and cleanup if atomic move is unavailable.
 
-Trong Java có `Files.move` cùng `StandardCopyOption.ATOMIC_MOVE` và `REPLACE_EXISTING`. Tuy nhiên, khả năng hỗ trợ, tác dụng của tổ hợp option và tính nguyên tử phụ thuộc provider. Nếu `ATOMIC_MOVE` không được hỗ trợ, có thể gặp `AtomicMoveNotSupportedException`; fallback move không mặc nhiên nguyên tử. Một phương án ghi an toàn còn cần tính tới crash recovery và chính sách durability.
+Java provides `Files.move` with `StandardCopyOption.ATOMIC_MOVE` and `REPLACE_EXISTING`. However, support, option combinations, and atomicity depend on the provider. If `ATOMIC_MOVE` is unsupported, `AtomicMoveNotSupportedException` may be thrown; fallback moves are not automatically atomic. A safe write strategy also needs to consider crash recovery and durability policies.
 
-Đừng mở tệp dữ liệu quan trọng bằng chế độ truncate rồi mới hy vọng rằng mọi thao tác ghi đều thành công.
+Do not open an important data file in truncate mode and merely hope that every write succeeds.
 
-## 18. Hiệu năng, kích thước buffer và mức dùng bộ nhớ
+## 18. Performance, Buffer Size, and Memory Usage
 
-Buffering thường giúp ích khi ứng dụng thực hiện rất nhiều I/O nhỏ, nhưng hiệu năng còn phụ thuộc vào:
+Buffering usually helps when an application performs many small I/O operations, but performance also depends on:
 
-- Tốc độ thiết bị lưu trữ hoặc nguồn dữ liệu.
-- Hệ thống tệp, mạng, caching của OS và provider.
-- Kích thước mỗi lần đọc/ghi và dung lượng tổng.
-- Chi phí chuyển đổi charset, parse record hoặc nén/giải nén.
-- Chi phí tính toán và đồng bộ giữa các thread.
+- Storage device speed or data source speed.
+- Filesystem, network, OS caching, and provider behavior.
+- Size of each read/write and total volume.
+- Cost of charset conversion, record parsing, or compression/decompression.
+- Computation and synchronization overhead across threads.
 
-### 18.1. Chọn kích thước buffer
+### 18.1. Choosing Buffer Size
 
-Ví dụ mảng sao chép:
+Copy array example:
 
 ```java
 byte[] buffer = new byte[16 * 1024];
 ```
 
-`16 KiB` là lựa chọn khởi đầu minh họa, không phải kích thước tốt nhất cho mọi hệ thống. Không nên giả định Java luôn dùng cùng một kích thước bộ đệm mặc định trong mọi API và phiên bản.
+`16 KiB` is an illustrative starting point, not the best size for every system. Do not assume Java uses the exact same default buffer size across all APIs and versions.
 
-Với những thao tác đặc biệt lớn hoặc nhạy hiệu năng, hãy đo trên workload thực tế và so sánh với `Files.copy` hoặc API I/O phù hợp khác.
+For especially large or performance-sensitive operations, measure on realistic workloads and compare with `Files.copy` or other suitable I/O APIs.
 
-### 18.2. Tránh tải cả tệp lớn vào RAM
+### 18.2. Avoid Loading Entire Large Files into RAM
 
-`Files.readAllBytes`, `Files.readString` và `Files.readAllLines` thuận tiện nhưng có thể làm bộ nhớ tăng theo kích thước nội dung. Với file lớn hoặc file do người dùng cung cấp, hãy ưu tiên đọc theo dòng/khối, kèm giới hạn tài nguyên.
+`Files.readAllBytes`, `Files.readString`, and `Files.readAllLines` are convenient, but memory grows with content size. For large files or user-supplied files, prefer line-based or block-based reading with resource limits.
 
-### 18.3. Không phải cứ thêm bộ đệm là tốt hơn
+### 18.3. Adding More Buffers Is Not Always Better
 
-`Files.newBufferedReader` và `Files.newBufferedWriter` đã cung cấp buffering. Bọc một lớp cùng loại nữa có thể làm hệ thống phức tạp hơn mà không cải thiện tốc độ. Bên cạnh đó, đọc block qua `Files.newInputStream` rồi xử lý theo block cũng có thể đủ hiệu quả mà không cần bọc thêm `BufferedInputStream`.
+`Files.newBufferedReader` and `Files.newBufferedWriter` already provide buffering. Wrapping another layer of the same type can complicate the system without improving speed. Likewise, block reads through `Files.newInputStream` with a byte array can already be efficient without wrapping `BufferedInputStream`.
 
-**Đo đạc và chọn cấu trúc dễ hiểu** quan trọng hơn việc mặc định thêm mọi lớp `Buffered...`.
+**Measuring and choosing a clear structure** matters more than stacking every `Buffered...` class by default.
 
-## 19. Bảo mật khi đọc/ghi tệp
+## 19. Security When Reading and Writing Files
 
-File I/O không chỉ là hiệu năng. Với đường dẫn từ request, upload hoặc cấu hình bên ngoài, cần thiết kế bảo mật:
+File I/O is not just about performance. For paths from requests, uploads, or external configuration, security must be designed in:
 
-### 19.1. Không tin đường dẫn do client truyền vào
+### 19.1. Do Not Trust Client-Supplied Paths
 
-Không ghép trực tiếp tên file người dùng gửi với thư mục lưu trữ rồi cho phép truy cập tùy ý:
+Do not concatenate a user-submitted file name directly onto a storage directory and allow arbitrary access:
 
 ```java
-// Mã phác thảo không an toàn nếu fileName không đáng tin:
+// Unsafe sketch if fileName is untrusted:
 // Path target = uploadDir.resolve(fileName);
 ```
 
-Các thành phần như `..`, đường dẫn tuyệt đối hoặc liên kết tượng trưng (*symbolic link*) có thể gây truy cập ngoài phạm vi cho phép.
+Components such as `..`, absolute paths, or *symbolic links* can cause access outside the allowed scope.
 
-Cần kiểm tra chính sách tên file, thao tác normalize/resolve phù hợp, quyền truy cập, symlink và khả năng thay đổi đường dẫn giữa kiểm tra và mở. Chỉ so sánh chuỗi sau `normalize()` không đủ cho mọi mô hình đe dọa.
+Validate filename policies, apply appropriate normalize/resolve checks, enforce permissions, check symlinks, and account for path changes between check and open. Simply comparing strings after `normalize()` is not enough for every threat model.
 
-### 19.2. Giới hạn dung lượng và số lượng bản ghi
+### 19.2. Limit Size and Record Counts
 
-Đọc giá trị length/count từ một tệp nhị phân không đáng tin cậy mà không kiểm tra có thể khiến chương trình cấp phát bộ nhớ lớn hoặc xử lý rất lâu. Trước khi cấp phát hay lặp, cần validate giới hạn và kiểm tra các phép nhân kích thước để tránh integer overflow.
+Reading length/count values from an untrusted binary file without checking can cause the program to allocate huge memory or spin for a long time. Before allocating or looping, validate bounds and check size multiplications to prevent integer overflow.
 
-### 19.3. Không coi buffering là kiểm soát đồng thời
+### 19.3. Do Not Treat Buffering as Concurrency Control
 
-Hai tác vụ ghi cùng một tệp có thể đè dữ liệu hoặc tạo nội dung không nhất quán. Nếu có nhiều writer, cần chính sách khóa, version hoặc cấu trúc lưu trữ an toàn. Buffering không tự tạo transaction và cũng không bảo đảm file locking.
+Two tasks writing to the same file can overwrite data or leave inconsistent content. If multiple writers exist, you need locking policies, versioning, or safe storage structures. Buffering does not create transactions and does not provide file locking.
 
-### 19.4. Không suy diễn an toàn dữ liệu từ phần mở rộng
+### 19.4. Do Not Infer Data Safety from File Extensions
 
-Tệp có tên `report.txt` vẫn có thể chứa byte không hợp lệ hoặc dữ liệu rất lớn. Tệp `image.png` có thể không phải ảnh PNG. Nếu tính đúng định dạng quan trọng, cần kiểm tra header, parser hoặc validator phù hợp.
+A file named `report.txt` can still contain invalid bytes or be huge. A file named `image.png` might not be a PNG image. When format correctness matters, inspect headers, parsers, or appropriate validators.
 
-## 20. Bảng chọn nhanh API
+## 20. Quick API Selection Table
 
-| Nhu cầu | API đề xuất | Lý do |
+| Need | Recommended API | Reason |
 |---|---|---|
-| Đọc tệp text lớn theo dòng | `Files.newBufferedReader` | Dễ kiểm soát vòng lặp/EOF, bộ nhớ theo dòng |
-| Ghi text với nhiều lần write | `Files.newBufferedWriter` | Charset rõ và buffering sẵn |
-| Đọc cả text nhỏ | `Files.readString` | Ngắn gọn khi kiểm soát được kích thước |
-| Viết text nhỏ một lần | `Files.writeString` | Ít mã boilerplate |
-| Duyệt line bằng pipeline | `Files.lines` | Dùng Stream; nhớ đóng |
-| Copy nguyên vẹn byte từ Path sang Path | `Files.copy` | Diễn đạt ý định trực tiếp |
-| Copy qua luồng và tính checksum | `BufferedInputStream` / `BufferedOutputStream` hoặc loop theo block | Kiểm soát từng block |
-| Đọc/ghi primitive trong format riêng | `DataInputStream` / `DataOutputStream` với buffer | Thứ tự trường rõ ràng |
-| Ghi chuỗi UTF-8 trong file nhị phân liên nền tảng | `StandardCharsets.UTF_8` + length-prefixed bytes | Chuẩn mã hóa và kích thước tường minh |
-| Cần durability đặc biệt | Kết hợp I/O, `FileChannel.force`, move và chính sách filesystem | `flush` không tự đảm bảo durability |
+| Read large text file line by line | `Files.newBufferedReader` | Easy loop/EOF control, line-level memory |
+| Write text across multiple writes | `Files.newBufferedWriter` | Explicit charset and built-in buffering |
+| Read small text completely | `Files.readString` | Concise when size is controlled |
+| Write small text once | `Files.writeString` | Minimal boilerplate |
+| Process lines in a pipeline | `Files.lines` | Uses Stream; remember to close |
+| Byte-exact copy from Path to Path | `Files.copy` | Direct expression of intent |
+| Stream copy with checksum calculation | `BufferedInputStream` / `BufferedOutputStream` or block loop | Control over each block |
+| Read/write primitives in custom format | `DataInputStream` / `DataOutputStream` with buffering | Explicit field order |
+| Write UTF-8 strings in cross-platform binary files | `StandardCharsets.UTF_8` + length-prefixed bytes | Standard encoding and explicit size |
+| Special durability requirements | Combine I/O, `FileChannel.force`, move, and filesystem policy | `flush` does not guarantee durability |
 
-**Nguyên tắc chọn:** ưu tiên API mức cao nhất mô tả đúng nhiệm vụ; chỉ xuống API thấp hơn khi cần kiểm soát byte layout, streaming hoặc cơ chế khôi phục.
+**Selection rule:** prefer the highest-level API that accurately describes the task; drop to lower-level APIs only when you need control over byte layout, streaming, or recovery mechanisms.
 
-## 21. Những sai lầm phổ biến
+## 21. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách tránh |
+| Mistake | Problem | How to avoid |
 |---|---|---|
-| Không chỉ định charset | Có nguy cơ phụ thuộc ngữ cảnh/khó hiểu format | Dùng `StandardCharsets.UTF_8` rõ ràng |
-| Đọc file ảnh bằng `Reader` | Byte có thể bị giải mã/mã hóa sai | Dùng byte stream |
-| Dùng `readLine().isEmpty()` làm EOF | Dừng ở dòng trống, có thể NPE | Dùng `readLine() != null` |
-| Dùng `ready()` để phát hiện EOF | `ready` không phải cờ EOF | Kiểm tra kết quả `read` |
-| Ghi cả buffer sau lần đọc ngắn | Ghi thêm byte rác hoặc byte cũ | `out.write(buffer, 0, count)` |
-| Giả định `read(byte[])` luôn trả đủ mảng | Nhiều nguồn trả ít byte hơn | Lặp đến EOF hoặc dùng `readFully` |
-| Dùng `available()` làm kích thước tệp | Không phải tổng số byte | `Files.size` khi phù hợp hoặc streaming |
-| Quên đóng reader/writer | Rò tài nguyên, dữ liệu còn trong buffer | `try-with-resources` |
-| Coi `flush` là lưu bền vững | OS và storage vẫn có tầng đệm | Thiết kế durability đúng yêu cầu |
-| Ghi tệp quan trọng bằng truncate vô ý | Mất nội dung cũ nếu ghi lỗi | Dùng temp/atomic move hoặc quy trình an toàn |
-| Dùng `writeUTF` như UTF-8 chuẩn | Modified UTF-8 là định dạng riêng | UTF-8 bytes + length rõ ràng |
-| Đọc field nhị phân sai thứ tự | Byte bị diễn giải sai | Dùng định dạng có version/schema |
-| Cấp phát theo count không kiểm tra | Nguy cơ OOM/DoS | Validate trước, giới hạn tài nguyên |
-| Đọc file lớn bằng `readAllBytes` | Tăng bộ nhớ theo kích thước file | Dùng stream theo block |
-| Bao nhiều lớp Buffered không cần | Phức tạp, có thể không tăng hiệu năng | Hiểu buffer đã có ở API |
-| Tin rằng `Files.copy` luôn atomic | Copy có thể tạo dữ liệu đích chưa hoàn chỉnh khi lỗi | Thiết kế recovery |
-| Không xử lý exception khi close | Có thể che lỗi ghi muộn | Theo dõi lỗi flush/close |
-| Chấp nhận đường dẫn không đáng tin | Path traversal/symlink race | Validate tại ranh giới và áp dụng quyền truy cập |
+| Not specifying charset | Risk of context-dependent encoding / unclear format | Use `StandardCharsets.UTF_8` explicitly |
+| Reading image files with `Reader` | Bytes may be decoded/re-encoded incorrectly | Use byte streams |
+| Using `readLine().isEmpty()` as EOF | Stops on blank lines, risks NPE | Use `readLine() != null` |
+| Using `ready()` to detect EOF | `ready` is not an EOF flag | Check `read` return value |
+| Writing full buffer after a short read | Writes garbage or stale bytes | `out.write(buffer, 0, count)` |
+| Assuming `read(byte[])` fills the array | Many sources return fewer bytes | Loop until EOF or use `readFully` |
+| Using `available()` as file size | Not total byte count | Use `Files.size` when appropriate or stream |
+| Forgetting to close reader/writer | Resource leak, data left in buffer | `try-with-resources` |
+| Treating `flush` as durable persistence | OS and storage still have caches | Design durability per requirements |
+| Opening critical files in truncate mode carelessly | Old content lost on write failure | Use temp/atomic move or safe update flow |
+| Using `writeUTF` as standard UTF-8 | Modified UTF-8 is a custom format | Write UTF-8 bytes + explicit length |
+| Reading binary fields out of order | Bytes are misinterpreted | Use a versioned/schema-defined format |
+| Allocating based on unchecked count | Risk of OOM/DoS | Validate upfront and enforce resource limits |
+| Reading large files with `readAllBytes` | Memory grows with file size | Stream in blocks |
+| Stacking unnecessary Buffered layers | Added complexity, no guaranteed speedup | Know which APIs already buffer |
+| Assuming `Files.copy` is always atomic | Copy can leave partial target on error | Design recovery |
+| Ignoring exceptions on close | Can hide delayed write errors | Monitor flush/close errors |
+| Accepting untrusted paths | Path traversal / symlink race | Validate at boundaries and enforce access permissions |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1. Ghi và đọc văn bản UTF-8
+### Exercise 1. Writing and Reading UTF-8 Text
 
-Tạo tệp `students.txt` có ba dòng tiếng Việt và một dòng rỗng. Dùng `Files.newBufferedWriter` để ghi và `Files.newBufferedReader` để đọc. In số thứ tự dòng, đồng thời chứng minh dòng rỗng không phải EOF.
+Create `students.txt` containing three lines of Vietnamese text and one blank line. Use `Files.newBufferedWriter` to write and `Files.newBufferedReader` to read. Print line numbers while demonstrating that the blank line is not EOF.
 
-### Bài 2. Ghi tiếp vào tệp
+### Exercise 2. Appending to a File
 
-Viết method `appendLog(Path file, String message)` dùng `CREATE`, `APPEND` và UTF-8. Phân biệt kết quả khi gọi method này hai lần với kết quả mở writer mặc định hai lần. Vì sao cần chính sách khi nhiều tiến trình cùng ghi log?
+Write a method `appendLog(Path file, String message)` using `CREATE`, `APPEND`, and UTF-8. Contrast the result of calling this method twice against opening a default writer twice. Why is a coordination policy needed when multiple processes append logs?
 
-### Bài 3. Sao chép tệp nhị phân
+### Exercise 3. Binary File Copy
 
-Viết `copy(Path source, Path target)` đọc theo mảng byte 8192 phần tử. Luôn dùng số byte trả về từ `read`. Thử với file có kích thước 1 byte, 8192 byte và 8193 byte. So sánh kết quả với `Files.copy`.
+Write `copy(Path source, Path target)` reading with an 8192-byte array. Always use the byte count returned by `read`. Test with files of size 1 byte, 8192 bytes, and 8193 bytes. Compare the result with `Files.copy`.
 
-### Bài 4. Đếm số byte và giới hạn dung lượng
+### Exercise 4. Counting Bytes and Size Limits
 
-Mở rộng vòng lặp copy: dừng và báo lỗi nếu tổng byte vượt một giới hạn cấu hình, chẳng hạn 10 MiB. Sử dụng `Math.addExact` hoặc kiểm tra overflow trước khi cộng; xác định cách xử lý tệp đích nếu dừng giữa chừng.
+Extend the copy loop: stop and throw an error if total bytes exceed a configurable limit, such as 10 MiB. Use `Math.addExact` or check for overflow before adding; decide how to handle the target file if stopped halfway.
 
-### Bài 5. Ghi dữ liệu nhị phân
+### Exercise 5. Writing Binary Data
 
-Tạo định dạng chứa magic, version, count và danh sách record `SensorReading(int sensorId, long timestamp, double value)`. Dùng `DataOutputStream` và `DataInputStream` có buffering. Kiểm tra count hợp lệ và tình huống tệp bị cắt cụt.
+Design a format containing magic, version, count, and a list of `SensorReading(int sensorId, long timestamp, double value)` records. Use buffered `DataOutputStream` and `DataInputStream`. Validate count and handle truncated files.
 
-### Bài 6. Xử lý phiên bản file
+### Exercise 6. Handling File Versions
 
-Thay version trong bài 5 từ 1 sang 2. Thiết kế code đọc theo version: từ chối version chưa hỗ trợ hoặc cung cấp hàm chuyển đổi có kiểm soát. Giải thích vì sao không được đọc tệp version 2 như thể là version 1.
+Bump the version in Exercise 5 from 1 to 2. Design version-aware reading code: reject unsupported versions or provide a controlled migration function. Explain why a version 2 file must never be read as if it were version 1.
 
-### Bài 7. So sánh readString và buffered reader
+### Exercise 7. Comparing readString and Buffered Reader
 
-Tạo file văn bản dung lượng lớn và thử hai cách: `Files.readString` và `Files.newBufferedReader`. Giải thích mức dùng bộ nhớ khác nhau về mặt cấu trúc. Khi tự đo thời gian, hãy kiểm soát warm-up, môi trường và số lần thử.
+Create a large text file and test both `Files.readString` and `Files.newBufferedReader`. Explain the structural difference in memory usage. When timing them yourself, control warm-up, environment, and number of trials.
 
-### Bài 8. Chuỗi UTF-8 trong file nhị phân
+### Exercise 8. UTF-8 Strings in Binary Files
 
-Viết `writeUtf8` và `readUtf8` với length prefix `int`, giới hạn tối đa 4096 byte. Thử chuỗi có dấu tiếng Việt, emoji và chuỗi rỗng. Giải thích vì sao độ dài `String.length()` không phải số byte của UTF-8.
+Write `writeUtf8` and `readUtf8` with an `int` length prefix and a maximum limit of 4096 bytes. Test strings with Vietnamese diacritics, emojis, and an empty string. Explain why `String.length()` is not the UTF-8 byte count.
 
-### Bài 9. Lỗi khi ghi
+### Exercise 9. Write Failures
 
-Giả lập một trường hợp ghi đích thất bại hoặc source bị đọc lỗi. Hãy xác định trạng thái tệp đích có thể còn lại và đề xuất chiến lược dùng tệp tạm để tránh công bố dữ liệu chưa hoàn chỉnh.
+Simulate a target write failure or source read failure. Identify what state the target file might be left in and propose a strategy using a temporary file to avoid publishing incomplete data.
 
-### Bài 10. Chọn API
+### Exercise 10. API Selection
 
-Chọn API phù hợp cho bốn nhiệm vụ: đọc file cấu hình 2 KiB; xử lý log nhiều GB theo dòng; sao chép ảnh 20 MB mà không biến đổi; lưu 50.000 record nhị phân định dạng có version. Giải thích lý do, điều kiện đóng tài nguyên và rủi ro cần kiểm soát.
+Choose the appropriate API for four tasks: reading a 2 KiB configuration file; processing a multi-GB log file line by line; copying a 20 MB image unchanged; storing 50,000 versioned binary records. Explain your reasoning, resource-closing requirements, and risks to control.
 
-## 23. Tóm tắt
+## 23. Summary
 
-Trong Java 27, **đọc/ghi văn bản có bộ đệm** thường bắt đầu bằng `Files.newBufferedReader` và `Files.newBufferedWriter`, kèm charset rõ ràng như `StandardCharsets.UTF_8`. Dùng `readLine() != null` cho EOF, nhớ rằng `readLine` loại bỏ dấu kết thúc dòng và `newLine` có thể phụ thuộc hệ điều hành.
+In Java 27, **buffered text I/O** typically starts with `Files.newBufferedReader` and `Files.newBufferedWriter` alongside an explicit charset such as `StandardCharsets.UTF_8`. Use `readLine() != null` for EOF, remembering that `readLine` strips line terminators and `newLine` can depend on the operating system.
 
-Với **nhị phân**, `InputStream` và `OutputStream` giữ nguyên byte. `BufferedInputStream` và `BufferedOutputStream` gom các thao tác nhỏ; khi đọc từng block phải dùng đúng số byte thực nhận. `DataInputStream` và `DataOutputStream` có ích để định nghĩa bố cục các giá trị nguyên thủy, nhưng người thiết kế phải quản lý thứ tự trường, version, count, EOF và quy tắc encoding.
+For **binary data**, `InputStream` and `OutputStream` preserve raw bytes. `BufferedInputStream` and `BufferedOutputStream` batch small operations; when reading blocks, always use the actual byte count returned. `DataInputStream` and `DataOutputStream` are helpful for laying out primitive values, but the designer must manage field order, version, count, EOF, and encoding rules.
 
-**Try-with-resources** giúp đóng stream an toàn, còn `flush` chỉ chuyển dữ liệu xuống tầng bên dưới chứ không tự cam kết durability. Khi làm việc với tệp lớn hoặc đầu vào không đáng tin cậy, hãy đọc theo dòng/khối, validate kích thước và định dạng, kiểm soát đường dẫn và lên kế hoạch xử lý tệp ghi dở nếu có lỗi.
+**Try-with-resources** closes streams safely, while `flush` only pushes data to the underlying layer without guaranteeing durability. When working with large files or untrusted inputs, read line by line or block by block, validate sizes and formats, control paths, and plan how to handle partially written files on error.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 API — java.nio.file.Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html)
 - [Java SE 27 API — java.nio.file.Path](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html)

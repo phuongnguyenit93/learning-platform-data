@@ -1,34 +1,34 @@
-# Đóng gói native library đúng hệ điều hành, kiến trúc và cơ chế nạp
+# Packaging Native Libraries for the Right OS, Architecture, and Loading Mechanism
 
-## 1. Vì sao native library cần gói riêng theo nền tảng?
+## 1. Why Must Native Libraries Be Packaged Separately per Platform?
 
-Ứng dụng Java có thể gọi mã C, C++ hoặc mã máy thông qua Java Native Interface (JNI). JNI hữu ích khi cần dùng thư viện hệ thống, thiết bị, codec, thuật toán hoặc dependency native đã có. Tuy nhiên, file native không có tính di động như JAR: nó được biên dịch cho một hệ điều hành, kiến trúc CPU và ABI cụ thể.
+Java applications can call C, C++, or machine code via the Java Native Interface (JNI). JNI is useful when using system libraries, devices, codecs, algorithms, or existing native dependencies. However, native files are not portable like JARs: they are compiled for a specific operating system, CPU architecture, and ABI.
 
-Một file DLL build cho Windows x64 không thể nạp trực tiếp trên Linux x64. Tương tự, thư viện Linux dùng glibc có thể không chạy trên môi trường musl; thư viện macOS x86_64 không mặc nhiên chạy như binary arm64.
+A DLL built for Windows x64 cannot be loaded directly on Linux x64. Similarly, a Linux library linked against glibc may fail to run on musl environments; a macOS x86_64 binary does not natively run as an arm64 binary.
 
-Khi tạo runtime/application image, cần kiểm tra bốn lớp:
+When creating a runtime/application image, check four layers:
 
-1. **Hệ điều hành:** Windows, Linux hoặc macOS.
-2. **Kiến trúc CPU và JVM:** x86_64/AMD64, AArch64/ARM64 hoặc kiến trúc khác được hỗ trợ.
-3. **ABI và thư viện phụ thuộc:** Windows runtime, glibc/musl, macOS deployment target, C/C++ runtime và shared library khác.
-4. **Cơ chế nạp:** tên thư viện, đường dẫn tìm kiếm, class loader, quyền native access và cấu hình launcher.
+1. **Operating system:** Windows, Linux, or macOS.
+2. **CPU and JVM architecture:** x86_64/AMD64, AArch64/ARM64, or another supported architecture.
+3. **ABI and dependent libraries:** Windows runtime, glibc/musl, macOS deployment target, C/C++ runtime, and other shared libraries.
+4. **Loading mechanism:** library name, search path, class loader, native access permissions, and launcher configuration.
 
-`jlink` tạo runtime Java từ các module; nó không biên dịch, chuyển đổi hoặc tự tìm đúng binary native của ứng dụng. `jpackage` có thể đưa native library vào application payload, nhưng ứng dụng vẫn phải nạp đúng file và hệ điều hành phải tìm được các dependency native của file đó.
+`jlink` builds a Java runtime from modules; it does not compile, convert, or automatically locate your application's native binaries. `jpackage` can place native libraries into the application payload, but the application must still load the right file and the operating system must find that file's native dependencies.
 
-## 2. Lập ma trận binary theo OS và kiến trúc
+## 2. Building a Binary Matrix by OS and Architecture
 
-Không nên đặt một binary duy nhất vào mọi gói phát hành. Hãy build và lưu artifact riêng cho từng target được hỗ trợ:
+Do not place a single binary into every release package. Build and store separate artifacts for each supported target:
 
-| Target | Tên file thường gặp | Các điểm cần kiểm tra |
+| Target | Typical filename | Points to verify |
 | --- | --- | --- |
-| Windows x86_64 | `codec.dll` | PE architecture, MSVC runtime, DLL phụ thuộc |
-| Windows ARM64 | `codec.dll` | Binary ARM64, runtime và dependency đúng kiến trúc |
-| Linux x86_64 | `libcodec.so` | ELF x86-64, glibc/musl và SONAME dependency |
-| Linux AArch64 | `libcodec.so` | ELF AArch64, ABI và native dependency |
-| macOS x86_64 | `libcodec.dylib` | Mach-O x86_64, deployment target và install name |
-| macOS Apple Silicon | `libcodec.dylib` | Mach-O arm64 hoặc universal binary, code signing |
+| Windows x86_64 | `codec.dll` | PE architecture, MSVC runtime, dependent DLLs |
+| Windows ARM64 | `codec.dll` | ARM64 binary, runtime and dependencies matching architecture |
+| Linux x86_64 | `libcodec.so` | ELF x86-64, glibc/musl, and SONAME dependencies |
+| Linux AArch64 | `libcodec.so` | ELF AArch64, ABI, and native dependencies |
+| macOS x86_64 | `libcodec.dylib` | Mach-O x86_64, deployment target, and install name |
+| macOS Apple Silicon | `libcodec.dylib` | Mach-O arm64 or universal binary, code signing |
 
-Một cấu trúc thư mục có thể dùng trong repository hoặc artifact staging:
+A directory structure you can use in a repository or artifact staging area:
 
 ~~~text
 native/
@@ -46,9 +46,9 @@ native/
     libcodec.dylib
 ~~~
 
-Chỉ giữ các target mà sản phẩm thực sự hỗ trợ. Tên kiến trúc do JVM trả về có thể là `amd64`, `x86_64`, `aarch64` hoặc `arm64`; chuẩn hóa các alias thành khóa artifact thống nhất trong build/release pipeline.
+Keep only the targets the product actually supports. Architecture names returned by the JVM can be `amd64`, `x86_64`, `aarch64`, or `arm64`; normalize aliases into consistent artifact keys in your build/release pipeline.
 
-Có thể đọc thuộc tính runtime để chọn biến thể:
+You can read runtime properties to select the variant:
 
 ~~~java
 String osName = System.getProperty("os.name")
@@ -60,36 +60,36 @@ System.out.println("OS: " + osName);
 System.out.println("JVM architecture: " + archName);
 ~~~
 
-`os.arch` mô tả kiến trúc JVM đang chạy, không nhất thiết là kiến trúc phần cứng vật lý nếu JVM chạy qua lớp tương thích. Hãy phân phối binary khớp với JVM thực tế và không suy luận chỉ từ tên máy. Nếu target không nằm trong ma trận đã build và kiểm thử, dừng với thông báo rõ ràng thay vì chọn đại một thư viện.
+`os.arch` describes the architecture of the running JVM, not necessarily the physical hardware architecture if the JVM runs through a compatibility layer. Distribute binaries matching the actual JVM and do not infer solely from the machine name. If the target is not in the built and tested matrix, fail with a clear message rather than picking an arbitrary library.
 
-## 3. Khác biệt ABI và dependency native theo hệ điều hành
+## 3. ABI and Native Dependency Differences by Operating System
 
 ### Windows
 
-- DLL phải đúng kiến trúc với tiến trình JVM.
-- Các DLL phụ thuộc, chẳng hạn Visual C++ runtime, phải có trên máy hoặc được phân phối theo chính sách của ứng dụng.
-- Windows loader có quy tắc tìm DLL riêng; tìm thấy DLL chính chưa đảm bảo tìm thấy các DLL mà nó phụ thuộc.
-- Không đặt thư viện không tin cậy vào thư mục tìm kiếm có thể bị ứng dụng khác ghi nội dung.
+- The DLL must match the JVM process architecture.
+- Dependent DLLs, such as the Visual C++ runtime, must be present on the machine or distributed per application policy.
+- The Windows loader has its own DLL search order; finding the primary DLL does not guarantee its dependent DLLs are found.
+- Do not place untrusted libraries in search directories writable by other applications.
 
 ### Linux
 
-- Kiểm tra định dạng ELF, kiến trúc, SONAME và các shared library mà binary cần.
-- Xác định binary được build cho glibc hay musl. Không giả định một binary glibc có thể chạy trên Alpine/musl.
-- Chọn baseline glibc tương thích với các bản phân phối Linux được hỗ trợ.
-- RPATH/RUNPATH, `$ORIGIN`, cache của dynamic linker và `LD_LIBRARY_PATH` ảnh hưởng việc tìm dependency.
+- Verify ELF format, architecture, SONAME, and shared libraries needed by the binary.
+- Determine whether the binary was built for glibc or musl. Do not assume a glibc binary runs on Alpine/musl.
+- Choose a glibc baseline compatible with supported Linux distributions.
+- RPATH/RUNPATH, `$ORIGIN`, dynamic linker cache, and `LD_LIBRARY_PATH` affect dependency resolution.
 
 ### macOS
 
-- Kiểm tra Mach-O architecture, minimum deployment target và install name của dylib.
-- Apple Silicon và Intel cần binary tương ứng; universal binary có thể chứa nhiều slice nhưng vẫn phải kiểm tra bằng công cụ của macOS.
-- Native library nằm trong app bundle cần tuân thủ quy trình code signing, hardened runtime và notarization phù hợp với cách phân phối.
-- `DYLD_LIBRARY_PATH` có thể chịu giới hạn bởi cơ chế bảo vệ của macOS; không dựa vào biến này như giải pháp đóng gói phổ quát.
+- Verify Mach-O architecture, minimum deployment target, and the dylib's install name.
+- Apple Silicon and Intel require matching binaries; a universal binary can hold multiple slices but must still be verified with macOS tools.
+- Native libraries inside an app bundle must follow code signing, hardened runtime, and notarization processes suited to the distribution method.
+- `DYLD_LIBRARY_PATH` may be restricted by macOS security protections; do not rely on it as a universal packaging solution.
 
-ABI là một phần của hợp đồng triển khai. Build thành công trên máy phát triển không chứng minh binary chạy được trên mọi máy có cùng hệ điều hành và kiến trúc.
+The ABI is part of the deployment contract. Building successfully on a development machine does not prove a binary runs on every machine with the same OS and architecture.
 
-## 4. Khai báo native method và nạp thư viện bằng JNI
+## 4. Declaring Native Methods and Loading Libraries via JNI
 
-Ví dụ lớp Java gọi một hàm native:
+Example Java class calling a native function:
 
 ~~~java
 package com.example.nativecodec;
@@ -106,39 +106,39 @@ public final class NativeCodec {
 }
 ~~~
 
-`System.loadLibrary("codec")` nhận **tên logic** của thư viện. Không truyền prefix, extension hoặc đường dẫn nền tảng. JVM ánh xạ tên này theo hệ điều hành, ví dụ:
+`System.loadLibrary("codec")` takes the **logical name** of the library. Do not pass platform prefixes, extensions, or paths. The JVM maps this name per operating system, for example:
 
-| Nền tảng | Tên được ánh xạ thường gặp |
+| Platform | Typical mapped name |
 | --- | --- |
 | Windows | `codec.dll` |
 | Linux | `libcodec.so` |
 | macOS | `libcodec.dylib` |
 
-Có thể xem tên ánh xạ bằng:
+You can inspect the mapped name via:
 
 ~~~java
 System.out.println(System.mapLibraryName("codec"));
 ~~~
 
-`System.loadLibrary` tìm thư viện theo cơ chế native library search path của JVM/class loader. Trong khi đó, `System.load` nhận đường dẫn tuyệt đối tới file native:
+`System.loadLibrary` locates the library using the JVM/class loader native library search path. Meanwhile, `System.load` takes an absolute path to the native file:
 
 ~~~java
 System.load("C:\\Program Files\\NativeApp\\native\\codec.dll");
 ~~~
 
-Đường dẫn trên chỉ minh họa cho Windows. Khi dùng `System.load`, phải tạo đường dẫn đúng nền tảng và truyền đường dẫn tuyệt đối; không truyền tên file tương đối.
+The path above illustrates Windows. When using `System.load`, construct a platform-appropriate path and pass an absolute path; do not pass a relative filename.
 
-## 5. Tạo JNI header và build native binary
+## 5. Generating JNI Headers and Building Native Binaries
 
-JDK hiện đại dùng tùy chọn `javac -h` để sinh header JNI từ khai báo `native`. Không dùng công cụ `javah` cũ đã bị loại khỏi JDK.
+Modern JDKs use the `javac -h` option to generate JNI headers from `native` declarations. Do not use the old `javah` tool that was removed from the JDK.
 
-Biên dịch lớp Java và sinh header:
+Compile the Java class and generate the header:
 
 ~~~powershell
 javac -h build\include -d build\classes src\com\example\nativecodec\NativeCodec.java
 ~~~
 
-Header sinh ra mô tả chữ ký hàm native. Với phương thức `public static native int version()`, phần khai báo C tương ứng có dạng:
+The generated header describes the native function signature. For `public static native int version()`, the corresponding C declaration looks like:
 
 ~~~c
 #include <jni.h>
@@ -150,9 +150,9 @@ Java_com_example_nativecodec_NativeCodec_version(JNIEnv *env, jclass type) {
 }
 ~~~
 
-Tên symbol cụ thể nên lấy từ header do `javac -h` sinh ra, nhất là khi tên package, overload hoặc chữ ký phương thức thay đổi.
+Always take the exact symbol name from the header generated by `javac -h`, especially when package names, overloads, or method signatures change.
 
-Biên dịch C/C++ thành shared library bằng toolchain native cho từng target. Ví dụ trên Linux:
+Compile C/C++ into a shared library using the native toolchain for each target. For example on Linux:
 
 ~~~bash
 cc -fPIC -shared \
@@ -163,13 +163,13 @@ cc -fPIC -shared \
   -o build/native/linux-x86_64/libcodec.so
 ~~~
 
-Đường dẫn include và compiler flags khác nhau theo JDK, OS và toolchain. Windows dùng header trong `include/win32` cùng compiler phù hợp; macOS dùng header trong `include/darwin`. Build riêng cho từng target hoặc dùng cross-compiler được cấu hình và kiểm thử rõ ràng.
+Include paths and compiler flags vary by JDK, OS, and toolchain. Windows uses headers in `include/win32` with an appropriate compiler; macOS uses headers in `include/darwin`. Build separately for each target or use a properly configured and tested cross-compiler.
 
-Không dùng binary native của máy build để phát hành cho kiến trúc khác. Trong CI, tạo artifact theo ma trận OS/CPU và gắn metadata build để biết compiler, ABI, dependency và target của từng file.
+Do not release the build machine's native binary for a different architecture. In CI, produce artifacts across an OS/CPU matrix and attach build metadata so the compiler, ABI, dependencies, and target of each file are known.
 
-## 6. Đưa native library vào application image bằng jpackage
+## 6. Including Native Libraries in an Application Image with jpackage
 
-Native library của ứng dụng phải nằm trong application payload hoặc được cài theo cơ chế riêng. Với ứng dụng classpath, thư mục `--input` có thể chứa JAR và thư mục native:
+The application's native libraries must reside in the application payload or be installed via a dedicated mechanism. For a classpath application, the `--input` directory can contain JARs and a native directory:
 
 ~~~text
 input/
@@ -179,35 +179,35 @@ input/
       codec.dll
 ~~~
 
-Đóng gói trên Windows x64:
+Packaging on Windows x64:
 
 ~~~powershell
 jpackage --type app-image --name NativeApp --input input --main-jar app.jar --main-class com.example.app.Main --java-options '--java.library.path=$APPDIR/native/windows-x86_64' --dest dist
 ~~~
 
-`jpackage` đưa các file trong input directory vào application image. `$APPDIR` là token được launcher của `jpackage` mở rộng tại runtime thành thư mục chứa application payload. Ví dụ chỉ đóng gói biến thể Windows x64; pipeline Linux/macOS phải chọn đúng thư mục native tương ứng.
+`jpackage` includes files from the input directory into the application image. `$APPDIR` is a token expanded at runtime by `jpackage`'s launcher to the directory containing the application payload. The example packages only the Windows x64 variant; Linux/macOS pipelines must select their matching native directory.
 
-Với ứng dụng modular, có thể đưa thư mục native vào application payload bằng `--app-content`:
+For a modular application, you can add the native directory to the application payload via `--app-content`:
 
 ~~~powershell
 jpackage --type app-image --name NativeApp --module-path mods --module com.example.app/com.example.app.Main --app-content native --java-options '--java.library.path=$APPDIR/native/windows-x86_64' --dest dist
 ~~~
 
-Đảm bảo thư mục `native` được bố trí đúng vị trí mà launcher option tham chiếu. Kiểm tra application image sau khi đóng gói thay vì giả định đường dẫn staging và đường dẫn cài đặt luôn giống nhau.
+Verify that the `native` directory is placed at the exact location referenced by the launcher option. Inspect the application image after packaging rather than assuming staging paths and installation paths are identical.
 
-Khi build app bundle trên macOS, kiểm tra yêu cầu cấu trúc của `--app-content`: nội dung bổ sung phải nằm trong thư mục Resources hoặc một vị trí hợp lệ bên trong Contents để bundle có thể được ký và notarize đúng cách.
+When building an app bundle on macOS, check `--app-content` layout requirements: additional content must reside in the Resources directory or a valid location inside Contents so the bundle can be properly signed and notarized.
 
-`jlink` chỉ tạo Java runtime. Không đặt native library của ứng dụng vào `jmods` hoặc coi `--add-modules` là cách đóng gói DLL/SO/DYLIB. `jpackage --input` và `--app-content` là các cơ chế đưa file ứng dụng vào payload.
+`jlink` only builds the Java runtime. Do not place application native libraries into `jmods` or treat `--add-modules` as a way to package DLL/SO/DYLIB files. `jpackage --input` and `--app-content` are the mechanisms for putting application files into the payload.
 
-## 7. Nạp native library từ thư mục application image
+## 7. Loading Native Libraries from the Application Image Directory
 
-Khi dùng `System.loadLibrary`, có thể cấu hình thư mục native thông qua `java.library.path` lúc JVM khởi chạy. Với launcher do `jpackage` tạo, `$APPDIR` giúp tham chiếu vị trí payload mà không hard-code thư mục cài đặt:
+When using `System.loadLibrary`, you can configure the native directory via `java.library.path` at JVM startup. With a launcher generated by `jpackage`, `$APPDIR` lets you reference the payload location without hard-coding installation paths:
 
 ~~~powershell
 jpackage --type app-image --name NativeApp --input input --main-jar app.jar --java-options '--java.library.path=$APPDIR/native/windows-x86_64' --dest dist
 ~~~
 
-Sau đó mã Java có thể dùng:
+Then Java code can use:
 
 ~~~java
 static {
@@ -215,9 +215,9 @@ static {
 }
 ~~~
 
-Đặt `java.library.path` lúc JVM khởi chạy. Không dựa vào việc thay đổi `System.setProperty("java.library.path", ...)` sau khi JVM đã khởi tạo để cấu hình lại native library search path.
+Set `java.library.path` at JVM startup. Do not rely on modifying `System.setProperty("java.library.path", ...)` after the JVM has already initialized to reconfigure the native library search path.
 
-Nếu cần chọn file cụ thể theo cấu hình ứng dụng, có thể dùng `System.load` với đường dẫn tuyệt đối tới binary đã xác định:
+If you need to pick a specific file based on application configuration, you can use `System.load` with the absolute path to the resolved binary:
 
 ~~~java
 Path nativeFile = appNativeDirectory.resolve(
@@ -225,19 +225,19 @@ Path nativeFile = appNativeDirectory.resolve(
 System.load(nativeFile.toAbsolutePath().toString());
 ~~~
 
-`appNativeDirectory` cần được xác định từ thư mục cài đặt/payload của ứng dụng theo cách phù hợp với launcher và OS. Không nhận đường dẫn thư viện tùy ý từ input không tin cậy.
+`appNativeDirectory` must be resolved from the application's install/payload directory in a way appropriate to the launcher and OS. Do not accept arbitrary library paths from untrusted input.
 
-## 8. Khi native library được đóng gói bên trong JAR
+## 8. When Native Libraries Are Packaged Inside a JAR
 
-JVM không nạp trực tiếp DLL/SO/DYLIB từ resource stream bên trong JAR. Nếu muốn lưu binary trong JAR theo từng target, cần:
+The JVM does not load DLL/SO/DYLIB files directly from a resource stream inside a JAR. If you choose to store binaries per target inside a JAR, you must:
 
-1. Chọn resource path theo OS và kiến trúc JVM.
-2. Đọc resource bằng `getResourceAsStream`.
-3. Ghi file ra thư mục tạm riêng có quyền truy cập phù hợp.
-4. Gọi `System.load` với đường dẫn tuyệt đối của file vừa ghi.
-5. Bảo đảm các native dependency của file chính cũng được hệ điều hành tìm thấy.
+1. Select the resource path based on OS and JVM architecture.
+2. Read the resource via `getResourceAsStream`.
+3. Write the file to a private temporary directory with appropriate permissions.
+4. Call `System.load` with the absolute path of the extracted file.
+5. Ensure any native dependencies of the primary file are also found by the OS.
 
-Ví dụ phần trích xuất:
+Example extraction code:
 
 ~~~java
 import java.io.InputStream;
@@ -269,7 +269,7 @@ public final class NativeResourceLoader {
 }
 ~~~
 
-Ví dụ gọi loader với resource path đã được chọn từ danh sách target được hỗ trợ:
+Example calling the loader with a resource path chosen from a list of supported targets:
 
 ~~~java
 NativeResourceLoader.load(
@@ -277,142 +277,142 @@ NativeResourceLoader.load(
         "codec");
 ~~~
 
-Đây là ví dụ Windows x64. Mỗi target phải có resource đúng tên file và đúng định dạng. Thư mục tạm cần được bảo vệ để người dùng khác không thể thay binary trước khi nạp. Với thư viện có dependency native đi kèm, cần cấu hình thêm đường dẫn tìm dependency theo quy tắc của OS; chỉ trích xuất file chính có thể chưa đủ.
+This is a Windows x64 example. Each target must have a resource with the right filename and format. The temporary directory must be protected so other users cannot replace the binary before it is loaded. For libraries with accompanying native dependencies, configure dependency search paths per OS rules; extracting only the primary file may not suffice.
 
-## 9. Phân biệt Java library path và đường dẫn dependency của OS
+## 9. Distinguishing Java Library Path from OS Dependency Paths
 
-`java.library.path` giúp JVM tìm **thư viện chính** khi gọi `System.loadLibrary`. Sau khi thư viện chính được tìm thấy, dynamic loader của hệ điều hành tiếp tục tìm các thư viện mà nó phụ thuộc.
+`java.library.path` helps the JVM locate the **primary library** when calling `System.loadLibrary`. Once the primary library is found, the operating system's dynamic loader proceeds to locate the libraries it depends on.
 
-| Nền tảng | Cơ chế thường liên quan tới dependency native |
+| Platform | Mechanisms typically involved with native dependencies |
 | --- | --- |
-| Windows | Quy tắc DLL search của Windows, thư mục ứng dụng, system directories và cơ chế thêm thư mục DLL an toàn |
-| Linux | ELF RPATH/RUNPATH, SONAME, loader cache và `LD_LIBRARY_PATH` |
-| macOS | `install_name`, `@rpath`, `@loader_path`, `@executable_path` và cơ chế bảo vệ của hệ điều hành |
+| Windows | Windows DLL search order, application directory, system directories, and safe DLL directory APIs |
+| Linux | ELF RPATH/RUNPATH, SONAME, loader cache, and `LD_LIBRARY_PATH` |
+| macOS | `install_name`, `@rpath`, `@loader_path`, `@executable_path`, and OS security protections |
 
-Vì vậy, thêm thư mục vào `java.library.path` không tự giải quyết lỗi thiếu dependency bậc hai. Hãy thiết kế native binary với dependency path phù hợp khi build và kiểm tra trên máy đích.
+Therefore, adding a directory to `java.library.path` does not automatically fix missing secondary dependency errors. Design native binaries with proper dependency paths at build time and verify on target machines.
 
-Không khuyến nghị thêm thư mục ghi được bởi người dùng không tin cậy vào native search path. Nạp native code đồng nghĩa thực thi mã máy với quyền của tiến trình Java.
+Adding directories writable by untrusted users to the native search path is not recommended. Loading native code means executing machine code with the privileges of the Java process.
 
-## 10. Native access restrictions trên JDK hiện đại
+## 10. Native Access Restrictions in Modern JDKs
 
-Từ JDK 24, các thao tác JNI có native access restrictions. Các trường hợp bị ảnh hưởng gồm:
+Starting in JDK 24, JNI operations are subject to native access restrictions. Affected cases include:
 
-- Gọi `System.loadLibrary`, `System.load`, `Runtime.loadLibrary` hoặc `Runtime.load`.
-- Khai báo phương thức `native`.
+- Calling `System.loadLibrary`, `System.load`, `Runtime.loadLibrary`, or `Runtime.load`.
+- Declaring `native` methods.
 
-Nếu module thực hiện các thao tác này chưa được cấp native access, JDK hiện đại phát cảnh báo theo mặc định. Ứng dụng cần khai báo rõ module được phép truy cập native bằng tùy chọn launcher `--enable-native-access`.
+If the module performing these operations has not been granted native access, modern JDKs emit warnings by default. The application must explicitly declare modules permitted to access native code using the `--enable-native-access` launcher option.
 
-Với ứng dụng modular:
+For a modular application:
 
 ~~~powershell
 jpackage --type app-image --name NativeApp --module-path mods --module com.example.app/com.example.app.Main --app-content native --java-options '--enable-native-access=com.example.app' --dest dist
 ~~~
 
-Nếu module riêng `com.example.nativecodec` chứa lệnh nạp thư viện hoặc khai báo native method, cấp quyền cho module đó thay vì chỉ cấp cho module main:
+If a separate module `com.example.nativecodec` contains the library-loading calls or `native` method declarations, grant access to that module rather than granting it only to the main module:
 
 ~~~text
 --enable-native-access=com.example.app,com.example.nativecodec
 ~~~
 
-Với ứng dụng classpath, dùng `ALL-UNNAMED`:
+For a classpath application, use `ALL-UNNAMED`:
 
 ~~~powershell
 jpackage --type app-image --name NativeApp --input input --main-jar app.jar --java-options '--enable-native-access=ALL-UNNAMED' --dest dist
 ~~~
 
-Chỉ cấp quyền cho module thực sự cần JNI. Không bật `ALL-UNNAMED` cho ứng dụng modular nếu có thể cấp quyền chính xác theo tên module. Native access không kiểm tra binary có đúng ABI hoặc an toàn hay không; nó chỉ xác nhận ứng dụng được phép thực hiện các thao tác native bị hạn chế.
+Grant permission only to modules that actually need JNI. Do not enable `ALL-UNNAMED` for a modular application if you can grant access precisely by module name. Native access does not verify whether a binary has the right ABI or is safe; it only confirms the application is permitted to perform restricted native operations.
 
-JDK 16 chưa có cơ chế native access restrictions như JDK 24+. Nếu ứng dụng được phát triển từ Java 16 nhưng chạy trên JDK mới, hãy kiểm tra và cấu hình quyền native access cho runtime đích.
+JDK 16 did not yet enforce native access restrictions like JDK 24+. If an application was developed starting in Java 16 yet runs on a newer JDK, check and configure native access permissions for the target runtime.
 
-## 11. Quét và xác minh native dependency
+## 11. Scanning and Verifying Native Dependencies
 
-JDK hiện đại cung cấp `jnativescan` để quét JAR/module path và phát hiện việc sử dụng native functionality, gồm lời gọi restricted methods và khai báo `native` methods.
+Modern JDKs provide `jnativescan` to scan JARs/module paths and detect usage of native functionality, including calls to restricted methods and declarations of `native` methods.
 
-Ví dụ quét ứng dụng classpath:
+Example scanning a classpath application:
 
 ~~~powershell
 jnativescan --class-path "input\app.jar;input\lib\*"
 ~~~
 
-Với ứng dụng modular:
+For a modular application:
 
 ~~~powershell
 jnativescan --module-path "mods;lib-modules" --add-modules com.example.app
 ~~~
 
-Để lấy danh sách module cần native access:
+To print the list of modules needing native access:
 
 ~~~powershell
 jnativescan --module-path "mods;lib-modules" --add-modules com.example.app --print-native-access
 ~~~
 
-`jnativescan` phân tích bytecode; nó không xác minh binary native thực sự có đúng OS/CPU, ABI hoặc dependency. Hãy kết hợp quét tĩnh với kiểm tra file native và test tích hợp.
+`jnativescan` analyzes bytecode; it does not verify that the actual native binary matches the OS/CPU, ABI, or dependencies. Combine static scanning with native binary inspection and integration tests.
 
-Các công cụ kiểm tra binary phổ biến:
+Common binary inspection tools:
 
-| Nền tảng | Lệnh kiểm tra | Mục tiêu |
+| Platform | Inspection command | Goal |
 | --- | --- | --- |
-| Windows | `dumpbin /headers codec.dll` | Kiểm tra PE machine/architecture |
-| Windows | `dumpbin /dependents codec.dll` | Xem DLL dependency |
-| Linux | `file libcodec.so` | Nhận diện định dạng và kiến trúc |
-| Linux | `readelf -h libcodec.so` | Kiểm tra ELF class và machine |
-| Linux | `readelf -d libcodec.so` | Kiểm tra NEEDED, RPATH và RUNPATH |
-| macOS | `file libcodec.dylib` | Kiểm tra Mach-O architecture |
-| macOS | `otool -L libcodec.dylib` | Xem install name và dependency |
-| macOS | `lipo -info libcodec.dylib` | Kiểm tra các slice của universal binary |
+| Windows | `dumpbin /headers codec.dll` | Check PE machine/architecture |
+| Windows | `dumpbin /dependents codec.dll` | View DLL dependencies |
+| Linux | `file libcodec.so` | Identify format and architecture |
+| Linux | `readelf -h libcodec.so` | Check ELF class and machine |
+| Linux | `readelf -d libcodec.so` | Check NEEDED, RPATH, and RUNPATH |
+| macOS | `file libcodec.dylib` | Check Mach-O architecture |
+| macOS | `otool -L libcodec.dylib` | View install name and dependencies |
+| macOS | `lipo -info libcodec.dylib` | Check slices of a universal binary |
 
-Chỉ dùng công cụ phân tích trên binary đáng tin cậy. Khi kiểm tra dependency trên Linux, ưu tiên `readelf` để đọc metadata; không chạy thư viện không rõ nguồn gốc chỉ để xem nó có nạp được hay không.
+Run inspection tools only on trusted binaries. When checking dependencies on Linux, prefer `readelf` to inspect metadata; do not execute an untrusted library merely to see whether it loads.
 
-## 12. Class loader và vòng đời native library
+## 12. Class Loaders and Native Library Lifecycle
 
-JVM quản lý native library theo class loader. Một native library JNI không thể được nạp đồng thời vào nhiều class loader khác nhau; nếu cùng file được nạp ở class loader khác, JVM có thể ném `UnsatisfiedLinkError`.
+The JVM manages native libraries per class loader. A JNI native library cannot be loaded simultaneously into multiple different class loaders; if the same file is loaded in another class loader, the JVM can throw `UnsatisfiedLinkError`.
 
-Điều này thường xuất hiện trong ứng dụng plugin, application server hoặc môi trường có nhiều class loader:
+This frequently arises in plugin applications, application servers, or multi-classloader environments:
 
-- Đặt việc nạp thư viện ở một class loader dùng chung nếu nhiều module/class cần cùng native code.
-- Tránh mỗi plugin tự nạp lại cùng một native library.
-- Kiểm soát phiên bản native library và tên file để tránh xung đột.
-- Không giả định unload native library diễn ra ngay khi bỏ tham chiếu tới class loader.
+- Place library loading in a shared class loader if multiple modules/classes need the same native code.
+- Avoid having each plugin reload the same native library on its own.
+- Control native library versions and filenames to avoid conflicts.
+- Do not assume native library unloading occurs immediately when references to a class loader are dropped.
 
-Native code cũng có thể giữ global reference, thread hoặc tài nguyên ngoài heap. Thiết kế lifecycle rõ ràng và cung cấp hàm đóng tài nguyên nếu thư viện yêu cầu.
+Native code may also hold global references, threads, or off-heap resources. Design a clear lifecycle and provide a resource-closing function if the library requires one.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Lỗi/hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Error/symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `UnsatisfiedLinkError: no ... in java.library.path` | JVM không tìm thấy thư viện chính | Kiểm tra tên `loadLibrary`, `java.library.path` và launcher |
-| `Can't load ... wrong ELF class` hoặc bad image | Sai kiến trúc/bitness hoặc file không đúng định dạng | Kiểm tra `file`, `readelf`, `dumpbin` hoặc `lipo` |
-| `UnsatisfiedLinkError: ... symbol not found` | Thiếu JNI symbol hoặc sai tên/chữ ký native method | So sánh header từ `javac -h` với symbol được export |
-| DLL/SO/DYLIB chính có mặt nhưng vẫn không nạp | Thiếu dependency native bậc hai hoặc ABI không tương thích | Kiểm tra `dumpbin /dependents`, `readelf -d`, `otool -L` |
-| Cảnh báo native access trên JDK mới | Module chưa được cấp native access | Thêm `--enable-native-access` cho module gọi restricted operation |
-| `IllegalCallerException` khi nạp native | Native access không được bật theo chính sách runtime | Kiểm tra module gọi `System.load*` và launcher options |
-| `Native Library ... already loaded in another classloader` | Cùng JNI library được nạp bởi nhiều class loader | Chuyển việc nạp sang class loader dùng chung |
-| Chạy được trên máy build nhưng lỗi trên máy khách | Máy build có dependency native hoặc runtime khác | Test trên máy sạch/container đúng target |
+| `UnsatisfiedLinkError: no ... in java.library.path` | JVM cannot find the primary library | Check `loadLibrary` name, `java.library.path`, and launcher |
+| `Can't load ... wrong ELF class` or bad image | Wrong architecture/bitness or invalid file format | Check with `file`, `readelf`, `dumpbin`, or `lipo` |
+| `UnsatisfiedLinkError: ... symbol not found` | Missing JNI symbol or mismatched native method name/signature | Compare header from `javac -h` with exported symbols |
+| Primary DLL/SO/DYLIB exists yet still fails to load | Missing secondary native dependency or incompatible ABI | Check `dumpbin /dependents`, `readelf -d`, `otool -L` |
+| Native access warning on newer JDK | Module has not been granted native access | Add `--enable-native-access` for the module calling restricted operations |
+| `IllegalCallerException` when loading native library | Native access not enabled per runtime policy | Check module calling `System.load*` and launcher options |
+| `Native Library ... already loaded in another classloader` | Same JNI library loaded by multiple class loaders | Move loading to a shared class loader |
+| Works on build machine but fails on client machine | Build machine has different native dependencies or runtime | Test on clean machine/container matching target |
 
-Không xử lý lỗi ABI bằng cách đổi tên file hoặc thêm mọi thư mục vào search path. Xác định chính xác binary, dependency, class loader và launcher option gây lỗi.
+Do not work around ABI errors by renaming files or adding arbitrary directories to the search path. Identify the exact binary, dependency, class loader, and launcher option causing the error.
 
-## 14. Quy trình đóng gói native library
+## 14. Native Library Packaging Workflow
 
-1. Xác định OS, kiến trúc JVM và ABI của từng target được hỗ trợ.
-2. Build native binary riêng bằng toolchain phù hợp; ghi nhận compiler, runtime dependency và phiên bản.
-3. Dùng `javac -h` sinh JNI header, build library và xác nhận symbol.
-4. Đặt binary vào thư mục theo OS/architecture hoặc đóng gói như resource có kiểm soát.
-5. Dùng `jpackage --input` hoặc `--app-content` để đưa native files vào application payload.
-6. Cấu hình `java.library.path` bằng launcher token như `$APPDIR`, hoặc dùng `System.load` với đường dẫn tuyệt đối.
-7. Trên JDK 24+, cấp `--enable-native-access` cho đúng module hoặc `ALL-UNNAMED` nếu ứng dụng chạy trên classpath.
-8. Quét bytecode bằng `jnativescan` và kiểm tra binary bằng công cụ của OS.
-9. Test nạp thư viện và chức năng native trên máy sạch cho từng OS/CPU target.
-10. Với macOS, hoàn tất code signing/notarization; với Windows/Linux, kiểm tra native runtime dependency và chính sách cài đặt tương ứng.
+1. Identify the OS, JVM architecture, and ABI of each supported target.
+2. Build separate native binaries with the appropriate toolchain; record compiler, runtime dependencies, and version.
+3. Use `javac -h` to generate JNI headers, build the library, and verify symbols.
+4. Place binaries in directories organized by OS/architecture or package as controlled resources.
+5. Use `jpackage --input` or `--app-content` to place native files into the application payload.
+6. Configure `java.library.path` using launcher tokens such as `$APPDIR`, or use `System.load` with an absolute path.
+7. On JDK 24+, grant `--enable-native-access` to the exact modules or `ALL-UNNAMED` if running on the classpath.
+8. Scan bytecode with `jnativescan` and inspect binaries with OS tools.
+9. Test library loading and native features on a clean machine for each OS/CPU target.
+10. On macOS, complete code signing/notarization; on Windows/Linux, verify native runtime dependencies and corresponding installation policies.
 
-**Ghi nhớ:** Native library là artifact riêng theo OS, kiến trúc và ABI. `jlink` không đóng gói hoặc chuyển đổi native library của ứng dụng; `jpackage` chỉ đưa file vào application payload. Dùng `System.loadLibrary` với tên logic hoặc `System.load` với đường dẫn tuyệt đối, cấu hình dependency loader của hệ điều hành, và cấp native access trên JDK 24 trở lên. Chỉ phát hành sau khi test trên đúng runtime image và từng nền tảng mục tiêu.
+**Remember:** A native library is a platform-specific artifact tied to OS, architecture, and ABI. `jlink` does not package or convert application native libraries; `jpackage` only includes files in the application payload. Use `System.loadLibrary` with logical names or `System.load` with absolute paths, configure OS dependency loading, and grant native access on JDK 24 and later. Release only after testing on the exact runtime image and each target platform.
 
-## 15. Khi nào nên cân nhắc Foreign Function and Memory API?
+## 15. When Should You Consider the Foreign Function and Memory API?
 
-JNI vẫn là cơ chế ổn định và được hỗ trợ rộng rãi, đặc biệt khi thư viện đã có JNI binding hoặc cần tương tác với code native hiện hữu. Với dự án mới, có thể cân nhắc Foreign Function and Memory (FFM) API trong package `java.lang.foreign`.
+JNI remains a stable and widely supported mechanism, especially when a library already has JNI bindings or needs to interact with existing native code. For new projects, consider the Foreign Function and Memory (FFM) API in the `java.lang.foreign` package.
 
-FFM API được hoàn thiện thành API chính thức từ JDK 22. API này cho phép Java tìm symbol trong native library, mô tả chữ ký hàm bằng `FunctionDescriptor`, gọi hàm qua `Linker` và quản lý vùng nhớ native bằng `MemorySegment` cùng `Arena`. Cách này tránh phải viết lớp JNI trung gian và khai báo native method cho nhiều trường hợp gọi C function.
+The FFM API was finalized as a standard API in JDK 22. It allows Java to look up symbols in native libraries, describe function signatures using `FunctionDescriptor`, invoke functions via `Linker`, and manage native memory using `MemorySegment` and `Arena`. This avoids writing intermediate JNI glue layers and `native` method declarations for many C function calls.
 
-Ví dụ khung gọi một hàm C không tham số trả về int:
+Illustrative snippet calling a C function taking no parameters and returning an int:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -446,11 +446,11 @@ public class FfmNativeExample {
 }
 ~~~
 
-Đường dẫn `libcodec.so` chỉ minh họa cho Linux; Windows và macOS phải chọn đúng tên file và binary của target. Khi dùng FFM, thư viện vẫn phải được phân phối cùng ứng dụng hoặc có mặt ở đường dẫn đã cấu hình. FFM không chuyển đổi binary giữa OS/CPU và cũng không giải quyết dependency ABI của hệ điều hành.
+The `libcodec.so` path illustrates Linux; Windows and macOS must choose the target's exact filename and binary. When using FFM, the library must still be distributed with the application or present at the configured path. FFM does not convert binaries across OS/CPU architectures and does not resolve OS ABI dependencies.
 
-FFM có native access restrictions. Trên JDK hiện đại, module gọi các restricted FFM methods vẫn cần được cấp quyền bằng `--enable-native-access`. Hãy chọn FFM khi thiết kế mới cần gọi foreign function hoặc quản lý native memory trực tiếp; tiếp tục dùng JNI khi tương thích với thư viện/binding hiện có là yêu cầu chính.
+FFM is subject to native access restrictions. On modern JDKs, modules calling restricted FFM methods still need permission granted via `--enable-native-access`. Choose FFM when a new design needs to call foreign functions or manage native memory directly; continue using JNI when compatibility with existing libraries/bindings is the primary requirement.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [Java Native Interface Specification — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jni/index.html)
 - [System API — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html)

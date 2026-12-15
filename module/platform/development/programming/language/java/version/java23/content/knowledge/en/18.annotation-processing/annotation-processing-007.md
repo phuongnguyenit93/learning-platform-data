@@ -1,42 +1,42 @@
-# Cấu hình tương ứng trong công cụ build và IDE
+# Corresponding configuration in build tools and IDEs
 
-Annotation processing chạy trong lúc biên dịch. Trình biên dịch tìm processor, đưa vào các annotation và element phù hợp, rồi cho phép processor tạo source file, class file, resource hoặc diagnostic. Vì processor là mã được thực thi trong môi trường build, cấu hình cần chỉ rõ processor nào được phép chạy và processor nằm trên classpath hay module path.
+Annotation processing runs at compile time. The compiler locates processors, passes in matching annotations and elements, and lets processors generate source files, class files, resources, or diagnostics. Because a processor is code executed in the build environment, the configuration must explicitly indicate which processors are permitted to run and whether processors reside on the classpath or module path.
 
-**Từ JDK 23, javac không còn tự động quét classpath và chạy mọi processor tìm thấy nếu build không yêu cầu annotation processing một cách tường minh.** JDK 27 giữ quy tắc này. Vì vậy, chỉ thêm JAR của processor vào dependency thông thường không đủ để bảo đảm code được sinh ra. Hãy khai báo processor trong cấu hình riêng của Maven hoặc Gradle, đồng bộ cấu hình đó với IDE và chạy cùng build wrapper trên máy lập trình lẫn CI.
+**Starting in JDK 23, javac no longer automatically scans the classpath and runs every processor found if the build does not explicitly request annotation processing.** JDK 27 retains this rule. Therefore, simply adding a processor JAR as an ordinary dependency is not enough to guarantee code is generated. Declare processors in the dedicated Maven or Gradle configuration, keep that configuration synchronized with the IDE, and run the same build wrapper on both developer machines and CI.
 
-## 1. Phân biệt compile classpath và processor path
+## 1. Distinguishing the compile classpath and the processor path
 
-Một dự án có thể dùng annotation API trong source code và một processor đọc các annotation đó. Hai loại dependency có mục đích khác nhau:
+A project can use an annotation API in source code and a processor that reads those annotations. The two dependency types serve different purposes:
 
-| Thành phần | Mục đích | Nơi khai báo thường gặp |
+| Component | Purpose | Typical declaration location |
 |---|---|---|
-| Annotation/API | Giúp source code biên dịch được khi tham chiếu annotation hoặc kiểu do thư viện cung cấp | Maven dependency với scope phù hợp; Gradle `compileOnly`, `implementation`, `testCompileOnly` hoặc `testImplementation` |
-| Annotation processor | Mã chạy trong compiler để kiểm tra source và sinh thêm source/resource | Maven `annotationProcessorPaths` ở plugin 3.x hoặc dependency type `processor` ở plugin 4.x; Gradle `annotationProcessor` hoặc `testAnnotationProcessor` |
-| Runtime library | Kiểu mà code đã biên dịch cần khi chạy | Maven dependency runtime/compile; Gradle `implementation`, `runtimeOnly` hoặc biến thể test |
+| Annotation/API | Allows source code to compile when referencing annotations or types provided by a library | Maven dependency with an appropriate scope; Gradle `compileOnly`, `implementation`, `testCompileOnly`, or `testImplementation` |
+| Annotation processor | Code running inside the compiler to inspect sources and generate additional sources/resources | Maven `annotationProcessorPaths` in plugin 3.x or dependency type `processor` in plugin 4.x; Gradle `annotationProcessor` or `testAnnotationProcessor` |
+| Runtime library | Types that compiled code needs at runtime | Maven runtime/compile dependency; Gradle `implementation`, `runtimeOnly`, or test variants |
 
-Một artifact có thể đóng gói cả annotation API lẫn processor. Khi đó vẫn cần khai báo artifact ở hai nơi nếu source tham chiếu annotation nhưng processor phải chạy trong compile:
+A single artifact can package both the annotation API and the processor. In that case, you still need to declare the artifact in two places if source code references the annotation while the processor must run during compilation:
 
-- Annotation/API ở compile classpath.
-- Processor ở processor path.
+- Annotation/API on the compile classpath.
+- Processor on the processor path.
 
-Không đưa mọi processor vào `implementation` chỉ để compiler nhìn thấy nó. Làm vậy có thể đưa công cụ build vào runtime classpath của ứng dụng, làm tăng bề mặt phụ thuộc và khiến processor được phát hiện ngoài ý muốn.
+Do not place every processor into `implementation` just so the compiler sees it. Doing so can put build tools onto the application's runtime classpath, enlarge the dependency surface, and allow unintended processor discovery.
 
-## 2. Thay đổi quan trọng từ JDK 23
+## 2. Key change starting in JDK 23
 
-Trước JDK 23, javac mặc định tìm processor qua service provider configuration trên classpath và thực thi processor được phát hiện. Từ JDK 23, annotation processing phải được yêu cầu rõ ràng. JDK 27 mô tả các cách yêu cầu:
+Before JDK 23, javac searched for processors via service provider configuration on the classpath by default and executed discovered processors. Starting in JDK 23, annotation processing must be requested explicitly. JDK 27 describes the ways to request it:
 
-- `-processor` chỉ định tên class processor cần chạy.
-- `--processor-path` hoặc `-processorpath` chỉ định classpath dành cho processor.
-- `--processor-module-path` chỉ định module path dành cho processor.
-- `-proc:full` yêu cầu vừa chạy annotation processing vừa biên dịch.
-- `-proc:only` chỉ chạy annotation processing, không biên dịch source thành class.
-- `-proc:none` tắt annotation processing.
+- `-processor` specifies the processor class names to run.
+- `--processor-path` or `-processorpath` specifies the classpath dedicated to processors.
+- `--processor-module-path` specifies the module path dedicated to processors.
+- `-proc:full` requests running both annotation processing and compilation.
+- `-proc:only` runs only annotation processing without compiling sources into classes.
+- `-proc:none` disables annotation processing.
 
-Nếu không truyền `-proc`, javac chỉ chạy annotation processing khi có ít nhất một tùy chọn khác cấu hình rõ việc này. Vì thế, một build có thể vẫn biên dịch bình thường nhưng không sinh code nếu processor chưa được khai báo đúng.
+If `-proc` is not passed, javac only runs annotation processing when at least one other option explicitly configures it. Hence, a build may still compile normally without generating code if processors are not declared properly.
 
-Không nên chỉ đặt `-proc:full` rồi để javac tự quét toàn bộ classpath. Cách đó có thể chạy processor ẩn trong một dependency bắc cầu mà nhóm phát triển không chủ định cho phép. Hãy chỉ định processor cần thiết và đường dẫn riêng của chúng. `-proc:full` hữu ích khi muốn bật rõ chế độ processing, nhưng không thay thế việc kiểm soát danh sách processor.
+Do not merely set `-proc:full` and let javac automatically scan the entire classpath. That approach can run a hidden processor inside a transitive dependency that the development team did not intend to permit. Specify the required processors and their separate path. `-proc:full` is useful when you want to explicitly enable processing mode, but it does not replace controlling the processor list.
 
-Ví dụ javac trực tiếp:
+Direct javac example:
 
 ~~~bash
 javac --release 27 \
@@ -47,28 +47,28 @@ javac --release 27 \
   @sources.txt
 ~~~
 
-Đường dẫn trong `--processor-path` dùng dấu phân cách theo hệ điều hành. Với processor dạng module, dùng `--processor-module-path`; module processor cần khai báo service provider cho `javax.annotation.processing.Processor`. Khi dùng Maven hoặc Gradle, hãy để build tool sinh các tùy chọn javac tương ứng thay vì tự lặp lại cùng đường dẫn ở nhiều nơi.
+Paths in `--processor-path` use the operating system's separator. For modular processors, use `--processor-module-path`; the processor module must declare a service provider for `javax.annotation.processing.Processor`. When using Maven or Gradle, let the build tool generate the corresponding javac options rather than repeating the same paths in multiple places.
 
-## 3. Chọn phiên bản build tool phù hợp với JDK 27
+## 3. Choosing build tool versions compatible with JDK 27
 
-Các phiên bản dưới đây là trạng thái phát hành tại thời điểm biên soạn bài học (29/11/2026). Phiên bản build tool, phiên bản compiler plugin và phiên bản JDK là ba thứ độc lập; không nên suy ra trạng thái ổn định của plugin từ số phiên bản của Maven hoặc Gradle.
+The versions below reflect release status at the time this lesson was compiled (29/11/2026). Build tool version, compiler plugin version, and JDK version are three independent things; do not infer a plugin's stability status from the version number of Maven or Gradle.
 
-| Công cụ | Phiên bản được đối chiếu | Trạng thái | Ghi chú cho annotation processing |
+| Tool | Referenced version | Status | Notes for annotation processing |
 |---|---:|---|---|
-| JDK | 27 | Java SE hiện hành trong phạm vi bài | Annotation processing cần được cấu hình tường minh |
-| Maven core 3.x | 3.10.2 và 3.9.16 | GA, các dòng Maven 3 được duy trì | Dùng Maven Compiler Plugin 3.x |
-| Maven Compiler Plugin 3.x | 3.16.0 | Stable release | Dùng `annotationProcessorPaths` và cấu hình processor cụ thể |
-| Maven core 4.x | 4.0.0-rc-7 | Release candidate, chưa GA | Chỉ thử nghiệm trên nhánh riêng và pin wrapper |
-| Maven Compiler Plugin 4.x | 4.0.0-beta-5 | Beta, chưa stable; yêu cầu Maven 4.x | Dùng dependency type `processor`, `classpath-processor` hoặc `modular-processor` |
-| Gradle | 9.9.3 | Stable release hiện hành | Có cấu hình riêng theo source set; JDK 27 được hỗ trợ từ Gradle 9.8 |
+| JDK | 27 | Current Java SE within the scope of this article | Annotation processing requires explicit configuration |
+| Maven core 3.x | 3.10.2 and 3.9.16 | GA, maintained Maven 3 lines | Use Maven Compiler Plugin 3.x |
+| Maven Compiler Plugin 3.x | 3.16.0 | Stable release | Use `annotationProcessorPaths` and specific processor configuration |
+| Maven core 4.x | 4.0.0-rc-7 | Release candidate, not yet GA | Only test on a dedicated branch and pin the wrapper |
+| Maven Compiler Plugin 4.x | 4.0.0-beta-5 | Beta, not yet stable; requires Maven 4.x | Use dependency type `processor`, `classpath-processor`, or `modular-processor` |
+| Gradle | 9.9.3 | Current stable release | Has per-source-set configuration; JDK 27 supported since Gradle 9.8 |
 
-**Khuyến nghị cho build ổn định:** nếu dự án đang dùng Maven 3, giữ Maven Compiler Plugin 3.x stable và khai báo processor bằng `annotationProcessorPaths`. Nếu dự án đã chủ động thử Maven 4, có thể đánh giá plugin 4.x beta trong nhánh thử nghiệm; không coi beta là bản phát hành production tương đương 3.16.0.
+**Recommendation for stable builds:** if the project is using Maven 3, keep Maven Compiler Plugin 3.x stable and declare processors using `annotationProcessorPaths`. If the project is actively evaluating Maven 4, you can evaluate plugin 4.x beta on a testing branch; do not treat beta as a production release equivalent to 3.16.0.
 
-Maven 4 giới thiệu các artifact type mới cho processor. `processor` cho phép plugin chọn classpath hoặc module path theo heuristic; lựa chọn này không được bảo đảm luôn đúng. Nếu biết processor thuộc loại nào, dùng `classpath-processor` hoặc `modular-processor` để chỉ định rõ. Maven Compiler Plugin 4.x beta 5 yêu cầu Maven 4.x, không phải plugin có thể thay thế trực tiếp trong Maven 3.
+Maven 4 introduces new artifact types for processors. `processor` lets the plugin choose classpath or module path via a heuristic; this choice is not guaranteed to always be right. If you know which kind the processor belongs to, use `classpath-processor` or `modular-processor` to specify it explicitly. Maven Compiler Plugin 4.x beta 5 requires Maven 4.x and is not a drop-in replacement inside Maven 3.
 
-## 4. Maven 3.x với Maven Compiler Plugin 3.x
+## 4. Maven 3.x with Maven Compiler Plugin 3.x
 
-Trong Maven 3, khai báo processor trong cấu hình của `maven-compiler-plugin`. Ví dụ dưới đây dùng Maven Compiler Plugin 3.16.0, biên dịch bằng JDK 27 và đưa processor vào processor path:
+In Maven 3, declare processors in the configuration of `maven-compiler-plugin`. The example below uses Maven Compiler Plugin 3.16.0, compiles with JDK 27, and places the processor on the processor path:
 
 ~~~xml
 <build>
@@ -92,9 +92,9 @@ Trong Maven 3, khai báo processor trong cấu hình của `maven-compiler-plugi
 </build>
 ~~~
 
-Thay tọa độ minh họa bằng artifact processor thực tế và pin đúng phiên bản đã kiểm thử. `annotationProcessorPaths` giới hạn nơi compiler tìm processor. Các dependency bắc cầu cần thiết của processor được giải quyết cùng processor path; có thể khai báo exclusion nếu một dependency bắc cầu không nên được nạp.
+Replace the illustrative coordinates with the actual processor artifact and pin a tested version. `annotationProcessorPaths` limits where the compiler searches for processors. Required transitive dependencies of the processor are resolved together on the processor path; exclusions can be declared if a transitive dependency should not be loaded.
 
-Nếu một JAR chứa nhiều processor nhưng chỉ muốn chạy một số class cụ thể, thêm `annotationProcessors`:
+If a JAR contains multiple processors but you only want to run specific classes, add `annotationProcessors`:
 
 ~~~xml
 <configuration>
@@ -112,13 +112,13 @@ Nếu một JAR chứa nhiều processor nhưng chỉ muốn chạy một số c
 </configuration>
 ~~~
 
-Khi khai báo `annotationProcessors`, plugin chuyển danh sách class name sang tùy chọn `-processor` của javac. Chỉ dùng tên class thực sự có trong processor artifact. Không thêm tên annotation API vào danh sách này.
+When `annotationProcessors` is declared, the plugin passes the list of class names to javac's `-processor` option. Use only class names that actually exist in the processor artifact. Do not add annotation API names to this list.
 
-### Processor dành riêng cho test
+### Test-only processors
 
-Maven có hai compiler goal mặc định: `compile` cho source production và `testCompile` cho source test. Cả hai goal đều hỗ trợ `annotationProcessorPaths`; test goal cũng có thư mục generated source riêng là `generatedTestSourcesDirectory`.
+Maven has two default compiler goals: `compile` for production sources and `testCompile` for test sources. Both goals support `annotationProcessorPaths`; the test goal also has its own generated source directory, `generatedTestSourcesDirectory`.
 
-Nếu cùng một processor cần chạy cho cả main và test, có thể dùng một processor path chung ở cấp plugin. Nếu processor chỉ dành cho test hoặc hai source set cần danh sách khác nhau, cấu hình theo execution `default-compile` và `default-testCompile`:
+If the same processor needs to run for both main and test, a shared processor path at the plugin level can be used. If a processor is for tests only or the two source sets require different lists, configure via the `default-compile` and `default-testCompile` executions:
 
 ~~~xml
 <plugin>
@@ -157,21 +157,21 @@ Nếu cùng một processor cần chạy cho cả main và test, có thể dùng
 </plugin>
 ~~~
 
-Execution `default-compile` và `default-testCompile` cấu hình hai goal đã được Maven gắn vào lifecycle mặc định. Không thêm một execution testCompile thứ hai với id tùy ý nếu mục đích chỉ là thay cấu hình của goal mặc định, vì điều đó có thể khiến test compiler chạy hai lần.
+The `default-compile` and `default-testCompile` executions configure the two goals already bound to Maven's default lifecycle. Do not add a second `testCompile` execution with an arbitrary id if the goal is only to change the configuration of the default goal, as that can cause the test compiler to run twice.
 
-Nếu processor tạo source cho test, kiểm tra `target/generated-test-sources/test-annotations` sau `mvn test-compile`. Không chuyển generated test source vào `src/test/java` và không commit file sinh ra như source thủ công.
+If a processor generates sources for tests, check `target/generated-test-sources/test-annotations` after `mvn test-compile`. Do not move generated test sources into `src/test/java` and do not commit generated files as manual sources.
 
-## 5. Maven 4 và Maven Compiler Plugin 4.x
+## 5. Maven 4 and Maven Compiler Plugin 4.x
 
-Maven 4 bổ sung artifact type để mô tả rõ dependency là thư viện ứng dụng hay processor:
+Maven 4 adds artifact types to explicitly indicate whether a dependency is an application library or a processor:
 
-| Maven dependency type | Vị trí | Cách dùng |
+| Maven dependency type | Location | When to use |
 |---|---|---|
-| `processor` | Processor classpath hoặc module path do plugin suy luận | Dùng khi chấp nhận heuristic của plugin |
-| `classpath-processor` | Processor classpath | Dùng cho processor chạy trên classpath |
-| `modular-processor` | Processor module path | Dùng cho processor được đóng gói như module Java |
+| `processor` | Processor classpath or module path inferred by the plugin | Use when accepting the plugin's heuristic |
+| `classpath-processor` | Processor classpath | Use for processors running on the classpath |
+| `modular-processor` | Processor module path | Use for processors packaged as a Java module |
 
-Ví dụ với processor chạy trên classpath:
+Example with a processor running on the classpath:
 
 ~~~xml
 <dependencies>
@@ -184,7 +184,7 @@ Ví dụ với processor chạy trên classpath:
 </dependencies>
 ~~~
 
-Nếu processor được đóng gói thành Java module và đăng ký service provider trong `module-info.java`, dùng:
+If the processor is packaged as a Java module and registers its service provider in `module-info.java`, use:
 
 ~~~xml
 <dependency>
@@ -195,7 +195,7 @@ Nếu processor được đóng gói thành Java module và đăng ký service p
 </dependency>
 ~~~
 
-Khi chỉ dùng processor trong test compilation, khai báo dependency với `<scope>test</scope>` để không đưa nó vào compile processor path của production:
+When using a processor only in test compilation, declare the dependency with `<scope>test</scope>` so it is not placed on the production compile processor path:
 
 ~~~xml
 <dependency>
@@ -207,19 +207,19 @@ Khi chỉ dùng processor trong test compilation, khai báo dependency với `<s
 </dependency>
 ~~~
 
-Maven Compiler Plugin 4.x vẫn hỗ trợ `annotationProcessors`, nhưng `annotationProcessorPaths` và `annotationProcessorPathsUseDepMgmt` đã bị đánh dấu deprecated và được thay bằng dependency type mới. Khi chuyển từ plugin 3.x, không chỉ đổi số phiên bản plugin; cần kiểm tra Maven core, POM dependency type, processor module/classpath, test scope và IDE import.
+Maven Compiler Plugin 4.x still supports `annotationProcessors`, but `annotationProcessorPaths` and `annotationProcessorPathsUseDepMgmt` have been marked deprecated and replaced by the new dependency types. When migrating from plugin 3.x, do not just change the plugin version number; inspect Maven core, POM dependency types, processor module/classpath, test scope, and IDE import.
 
-## 6. Gradle: annotationProcessor và testAnnotationProcessor
+## 6. Gradle: annotationProcessor and testAnnotationProcessor
 
-Java Plugin của Gradle tạo processor configuration riêng cho từng source set. Với source set mặc định:
+Gradle's Java Plugin creates a separate processor configuration for each source set. For the default source sets:
 
-- `annotationProcessor` là processor path cho `compileJava` (source production).
-- `testAnnotationProcessor` là processor path cho `compileTestJava` (source test).
-- Với source set tên `integrationTest`, cấu hình tương ứng là `integrationTestAnnotationProcessor`.
+- `annotationProcessor` is the processor path for `compileJava` (production sources).
+- `testAnnotationProcessor` is the processor path for `compileTestJava` (test sources).
+- For a source set named `integrationTest`, the corresponding configuration is `integrationTestAnnotationProcessor`.
 
-Processor dependency không tự xuất hiện trong compile classpath hoặc runtime classpath. Nếu source code cần tham chiếu annotation API, khai báo API riêng bằng `compileOnly` hoặc `testCompileOnly`.
+Processor dependencies do not automatically appear on the compile classpath or runtime classpath. If source code needs to reference the annotation API, declare the API separately with `compileOnly` or `testCompileOnly`.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 plugins {
@@ -233,13 +233,13 @@ java {
 }
 
 dependencies {
-    // Annotation API được source production tham chiếu.
+    // Annotation API referenced by production sources.
     compileOnly("com.example:example-annotations:1.2.3")
 
-    // Processor chỉ chạy trong compileJava.
+    // Processor runs only during compileJava.
     annotationProcessor("com.example:example-processor:1.2.3")
 
-    // Annotation API và processor dành riêng cho source test.
+    // Annotation API and processor dedicated to test sources.
     testCompileOnly("com.example:test-annotations:1.2.3")
     testAnnotationProcessor("com.example:test-processor:1.2.3")
 }
@@ -249,7 +249,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 plugins {
@@ -275,51 +275,51 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Nếu một artifact chứa cả annotation API và processor, có thể khai báo cùng tọa độ trong `compileOnly` và `annotationProcessor`. Với test, dùng `testCompileOnly` và `testAnnotationProcessor` nếu hai phần cũng nằm trong cùng artifact. Processor không cần xuất hiện trong `implementation` hoặc `testImplementation` trừ khi ứng dụng thực sự dùng chính thư viện đó lúc runtime.
+If a single artifact contains both the annotation API and the processor, you can declare the same coordinates in `compileOnly` and `annotationProcessor`. For tests, use `testCompileOnly` and `testAnnotationProcessor` if both parts also reside in the same artifact. The processor does not need to appear in `implementation` or `testImplementation` unless the application actually uses that library at runtime.
 
-Mỗi source set có `annotationProcessorPath` mặc định trỏ tới configuration có tên `<sourceSetName>AnnotationProcessor`. Nếu tạo source set riêng, hãy khai báo processor đúng configuration của source set đó; không thêm tất cả processor vào `annotationProcessor` rồi hy vọng chúng tự chạy trong mọi compile task.
+Each source set has `annotationProcessorPath` defaulting to the configuration named `<sourceSetName>AnnotationProcessor`. If you create a custom source set, declare the processor in that source set's configuration; do not add all processors to `annotationProcessor` and expect them to run automatically in every compile task.
 
-## 7. Incremental annotation processing trong Gradle
+## 7. Incremental annotation processing in Gradle
 
-Gradle hỗ trợ incremental annotation processing, nhưng processor phải khai báo và tuân thủ hợp đồng incremental. Nếu processor không opt-in, Gradle có thể phải biên dịch lại toàn bộ source set khi có thay đổi.
+Gradle supports incremental annotation processing, but processors must declare and obey the incremental contract. If a processor does not opt in, Gradle may have to recompile the entire source set on changes.
 
-Hai loại phổ biến:
+Two common categories:
 
-| Loại | Đặc điểm | Ví dụ |
+| Category | Characteristics | Example |
 |---|---|---|
-| `isolating` | Mỗi output phụ thuộc vào một annotated element cùng thông tin có thể truy cập từ element đó | Một entity tạo một repository |
-| `aggregating` | Output tổng hợp dữ liệu từ nhiều source element không liên quan trực tiếp | Nhiều service tạo một registry |
-| `dynamic` | Processor chỉ quyết định loại incremental sau khi chạy | Khai báo dynamic trong descriptor và công bố loại thực tế bằng supported option theo hợp đồng Gradle |
+| `isolating` | Each output depends on a single annotated element and information reachable from that element | One entity generates one repository |
+| `aggregating` | Output aggregates data from multiple unrelated source elements | Multiple services generate one registry |
+| `dynamic` | Processor decides the incremental kind only after running | Declared dynamic in descriptor and actual kind published via a supported option per Gradle's contract |
 
-Processor opt-in bằng file:
+Processors opt in via the file:
 
 ~~~text
 META-INF/gradle/incremental.annotation.processors
 ~~~
 
-Nội dung ví dụ:
+Example contents:
 
 ~~~text
 com.example.EntityProcessor,isolating
 com.example.ServiceRegistryProcessor,aggregating
 ~~~
 
-Để Gradle quản lý output đúng cách, processor phải tạo file qua `Filer` API và cung cấp originating element phù hợp. Processor không được tự ghi file ra thư mục tùy ý hoặc phụ thuộc vào compiler-specific API như `com.sun.source.util.Trees` nếu muốn hỗ trợ incremental processing theo cơ chế Gradle. Nếu processor đọc resource ngoài source như file cấu hình, build cần khai báo resource đó là input của compile task.
+For Gradle to manage outputs properly, the processor must create files via the `Filer` API and provide appropriate originating elements. Processors must not write files directly to arbitrary directories or depend on compiler-specific APIs such as `com.sun.source.util.Trees` if they want to support Gradle's incremental processing mechanism. If a processor reads external resources such as configuration files, the build must declare those resources as inputs to the compile task.
 
-Gradle ghi generated source trong `build/generated/sources/annotationProcessor/java/main` và các thư mục tương ứng theo source set. Không chỉnh sửa trực tiếp file trong `build/`, không đưa thư mục generated vào VCS và không tự tạo thêm source root nếu Java Plugin đã quản lý nó.
+Gradle writes generated sources in `build/generated/sources/annotationProcessor/java/main` and corresponding directories per source set. Do not edit files directly under `build/`, do not commit the generated directory to VCS, and do not manually add another source root if the Java Plugin already manages it.
 
-Khi xem log, dùng `./gradlew compileJava --info` để biết processor nào làm mất incremental compilation. Nếu build luôn chạy lại toàn bộ source, kiểm tra metadata incremental của processor, cách dùng `Filer`, originating element và việc compile task có đang dùng custom `executable` hoặc `javaHome` thay cho toolchain hay không.
+When inspecting logs, use `./gradlew compileJava --info` to see which processor causes incremental compilation to fall back. If the build always recompiles all sources, check the processor's incremental metadata, its use of `Filer`, originating elements, and whether the compile task is using a custom `executable` or `javaHome` instead of a toolchain.
 
-## 8. Cấu hình tùy chọn của processor
+## 8. Configuring processor options
 
-Processor có thể nhận option riêng qua `-Akey=value`. Ví dụ:
+Processors can accept custom options via `-Akey=value`. Example:
 
 ~~~text
 -Amapper.defaultComponentModel=spring
 -Amapper.suppressGeneratorTimestamp=true
 ~~~
 
-Trong Maven, truyền option qua `compilerArgs`:
+In Maven, pass options via `compilerArgs`:
 
 ~~~xml
 <configuration>
@@ -330,7 +330,7 @@ Trong Maven, truyền option qua `compilerArgs`:
 </configuration>
 ~~~
 
-Trong Gradle:
+In Gradle:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -340,46 +340,46 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Các option là hợp đồng riêng của processor, không phải tùy chọn javac chung. Kiểm tra tên option và giá trị hợp lệ trong tài liệu của processor; không truyền một option cho tất cả compiler task nếu chỉ một source set cần nó.
+Options are a processor-specific contract, not general javac options. Check valid option names and values in the processor's documentation; do not pass an option to all compiler tasks if only one source set needs it.
 
-## 9. IDE: giữ cấu hình đồng nhất với build
+## 9. IDEs: keeping configuration consistent with the build
 
-IDE có thể dùng compiler riêng để hiển thị generated code khi gõ, nhưng build chính thức nên lấy processor path và option từ Maven hoặc Gradle. Nếu IDE tự khai báo một processor path khác với build file, code có thể biên dịch trong editor nhưng thất bại ở CI hoặc ngược lại.
+An IDE may use its own compiler to display generated code while typing, but the authoritative build should take the processor path and options from Maven or Gradle. If the IDE manually declares a processor path different from the build file, code may compile in the editor but fail on CI, or vice versa.
 
 ### IntelliJ IDEA
 
-IntelliJ IDEA 2026.3 có trang cấu hình tại:
+IntelliJ IDEA 2026.3 has its configuration page at:
 
 `Settings > Build, Execution, Deployment > Compiler > Annotation Processors`
 
-Khi import Maven hoặc Gradle project có khai báo processor trong build script, IntelliJ IDEA tự bật annotation processing và lấy processor path từ cấu hình build. Chỉ dùng cấu hình profile thủ công khi processor nằm ngoài dependency model của dự án hoặc cần cấu hình IDE riêng.
+When importing a Maven or Gradle project that declares processors in the build script, IntelliJ IDEA automatically enables annotation processing and obtains the processor path from the build configuration. Only use manual profile configuration when a processor lies outside the project's dependency model or requires IDE-specific configuration.
 
-Với Gradle project, nên chọn Gradle làm nơi thực thi build và run:
+For Gradle projects, select Gradle as the runner for build and run:
 
 `Settings > Build, Execution, Deployment > Build Tools > Gradle`
 
-Đặt `Build and run using` thành `Gradle`. Nếu chọn IntelliJ IDEA compiler, một số bước xử lý của Gradle có thể không được thực hiện giống build thật, dẫn đến generated source hoặc task phụ không đồng nhất.
+Set `Build and run using` to `Gradle`. If the IntelliJ IDEA compiler is chosen, some Gradle processing steps may not execute identically to the real build, leading to inconsistent generated sources or auxiliary tasks.
 
-Sau khi thay đổi POM hoặc Gradle script, reimport/sync project trước khi đánh giá lỗi generated code. Đường dẫn processor hiển thị trong Annotation Processors settings cần khớp dependency đã khai báo trong build.
+After changing a POM or Gradle script, reimport/sync the project before evaluating generated code errors. The processor path shown in Annotation Processors settings should match the dependencies declared in the build.
 
 ### Eclipse IDE
 
-Với Java project dùng JDT compiler trực tiếp:
+For Java projects using the JDT compiler directly:
 
-1. Mở `Project > Properties > Java Compiler > Annotation Processing`.
-2. Bật `Enable project specific settings` và `Enable annotation processing`.
-3. Mở `Factory Path`, bật project-specific settings và thêm processor JAR cần thiết.
-4. Chọn generated source directory riêng, chỉ dùng cho file do processor tạo.
+1. Open `Project > Properties > Java Compiler > Annotation Processing`.
+2. Enable `Enable project specific settings` and `Enable annotation processing`.
+3. Open `Factory Path`, enable project-specific settings, and add the required processor JARs.
+4. Select a separate generated source directory dedicated to processor-generated files.
 
-`Enable processing in editor` cho phép processor chạy khi sửa code để hiển thị diagnostic ngay trong editor. Nếu processor chậm, tắt lựa chọn này; processor vẫn chạy khi build project.
+`Enable processing in editor` allows processors to run while editing code to show diagnostics directly in the editor. If a processor is slow, turn this option off; the processor still runs during project builds.
 
-Khả năng chạy trong editor phụ thuộc loại processor và hỗ trợ của JDT; một số processor chỉ chạy trong lúc build. Không dùng việc editor chưa sinh code ngay khi gõ làm bằng chứng rằng processor path của Maven hoặc Gradle bị sai.
+Whether running in the editor works depends on the processor kind and JDT support; some processors only run during builds. Do not treat the editor not generating code immediately as you type as proof that Maven's or Gradle's processor path is wrong.
 
-Với Maven project, dùng tích hợp m2e-apt hoặc cơ chế tự cấu hình annotation processing từ Maven nếu phiên bản Eclipse đang dùng hỗ trợ. Với Gradle project dùng Buildship, sau khi đổi dependency trong build script, chọn `Gradle > Refresh Gradle Project`. Không duy trì Factory Path thủ công khác với processor path trong POM hoặc Gradle nếu không có lý do cụ thể.
+For Maven projects, use the m2e-apt integration or Maven's automatic annotation processing configuration mechanism if supported by your Eclipse version. For Gradle projects using Buildship, after changing dependencies in the build script, choose `Gradle > Refresh Gradle Project`. Do not maintain a manual Factory Path that differs from the processor path in POM or Gradle without a specific reason.
 
 ### Visual Studio Code
 
-Với Java extension, project import từ Gradle có tùy chọn:
+With the Java extension, projects imported from Gradle have the setting:
 
 ~~~json
 {
@@ -387,75 +387,75 @@ Với Java extension, project import từ Gradle có tùy chọn:
 }
 ~~~
 
-Tùy chọn này bật annotation processing cho Gradle project và giao việc xử lý cho JDT APT. Sau khi đổi `annotationProcessor` hoặc `testAnnotationProcessor`, refresh/reimport Gradle project để extension đọc lại model. Với Maven, giữ POM là nguồn cấu hình và reload Maven project.
+This setting enables annotation processing for Gradle projects and delegates processing to JDT APT. After changing `annotationProcessor` or `testAnnotationProcessor`, refresh/reimport the Gradle project so the extension reloads the model. For Maven, keep the POM as the source of configuration and reload the Maven project.
 
-## 10. Đồng bộ local và CI
+## 10. Keeping local and CI in sync
 
-Build phải cho cùng một kết quả khi chạy từ terminal của lập trình viên, IDE và CI. Hãy thống nhất tối thiểu bốn yếu tố:
+Builds must produce the same result when run from a developer's terminal, IDE, and CI. Standardize at least four factors:
 
-1. **JDK dùng để chạy build và JDK dùng để biên dịch.** Chọn JDK 27 cho toolchain/compiler nếu dự án cần Java 27. Phân biệt JDK chạy Maven/Gradle daemon với JDK mà compiler task sử dụng.
-2. **Build tool và compiler plugin.** Pin Maven Wrapper hoặc Gradle Wrapper; pin `maven-compiler-plugin` trong POM hoặc plugin version trong build logic.
-3. **Processor và dependency bắc cầu.** Pin version processor, annotation API và runtime library cần thiết; không dùng version range hoặc `LATEST`.
-4. **Processor options và source set.** Giữ cùng danh sách processor, module/classpath, option `-A...`, generated source behavior và test processor giữa local và CI.
+1. **JDK used to run the build and JDK used to compile.** Choose JDK 27 for the toolchain/compiler if the project requires Java 27. Distinguish the JDK running the Maven/Gradle daemon from the JDK used by the compiler task.
+2. **Build tool and compiler plugin.** Pin the Maven Wrapper or Gradle Wrapper; pin `maven-compiler-plugin` in the POM or plugin versions in build logic.
+3. **Processors and transitive dependencies.** Pin versions of processors, annotation APIs, and required runtime libraries; do not use version ranges or `LATEST`.
+4. **Processor options and source sets.** Keep the same processor list, module/classpath, `-A...` options, generated source behavior, and test processors between local and CI.
 
-Với Maven, commit wrapper và chạy:
+With Maven, commit the wrapper and run:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-`.mvn/wrapper/maven-wrapper.properties` pin phiên bản Maven distribution. Nếu dùng Maven 3 stable, pin cả compiler plugin 3.x. Nếu thử Maven 4 RC và compiler plugin 4.x beta, wrapper phải pin đúng Maven 4 RC tương thích; không để máy developer dùng Maven 3 cài toàn cục trong khi CI chạy Maven 4.
+`.mvn/wrapper/maven-wrapper.properties` pins the Maven distribution version. If using Maven 3 stable, also pin compiler plugin 3.x. If evaluating Maven 4 RC and compiler plugin 4.x beta, the wrapper must pin the exact compatible Maven 4 RC; do not let developer machines use globally installed Maven 3 while CI runs Maven 4.
 
-Với Gradle, commit wrapper và chạy:
+With Gradle, commit the wrapper and run:
 
 ~~~bash
 ./gradlew --no-daemon clean check
 ~~~
 
-`gradle/wrapper/gradle-wrapper.properties` pin distribution Gradle. Gradle 9.8 bổ sung hỗ trợ JDK 27 cho cả daemon và Java toolchain; Gradle 9.9.3 là bản stable hiện hành tại thời điểm biên soạn. Dùng toolchain trong build script để compile không phụ thuộc JDK mặc định trên PATH.
+`gradle/wrapper/gradle-wrapper.properties` pins the Gradle distribution. Gradle 9.8 added JDK 27 support for both the daemon and Java toolchains; Gradle 9.9.3 is the current stable release at the time of writing. Use toolchains in the build script so compilation does not depend on the default JDK on `PATH`.
 
-CI nên chọn đúng JDK 27, chạy wrapper từ repository và không bỏ qua test compilation. Ví dụ, chỉ chạy `compileJava` không xác nhận processor dành riêng cho test; hãy chạy `test` hoặc `check` để thực thi cả `compileTestJava` và test task. Trong Maven, `verify` đi qua `test-compile` và `test`; trong Gradle, `check` phụ thuộc vào `test`.
+CI should select JDK 27 properly, run the wrapper from the repository, and not skip test compilation. For example, running only `compileJava` does not verify test-only processors; run `test` or `check` to execute both `compileTestJava` and test tasks. In Maven, `verify` runs through `test-compile` and `test`; in Gradle, `check` depends on `test`.
 
-Generated sources nên nằm trong thư mục build như `target/generated-sources/annotations`, `target/generated-test-sources/test-annotations` hoặc `build/generated/sources/annotationProcessor/...`. Các thư mục này phải được clean và tái tạo từ đầu trên CI. Không commit generated file như nguồn chính thức trừ khi dự án có một quy trình phát hành yêu cầu cụ thể.
+Generated sources should reside in build directories such as `target/generated-sources/annotations`, `target/generated-test-sources/test-annotations`, or `build/generated/sources/annotationProcessor/...`. These directories must be cleaned and regenerated from scratch on CI. Do not commit generated files as official sources unless the project has a specific release workflow that requires it.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Diagnosing common errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Annotation có trong source nhưng không sinh code | JDK 23+ không tự chạy processor khi chưa cấu hình | Kiểm tra `annotationProcessorPaths`, processor dependency type hoặc Gradle `annotationProcessor` |
-| Terminal build được nhưng IDE báo không tìm thấy generated type | IDE chưa sync build model hoặc đang dùng compiler khác | Reimport Maven/Gradle; delegate build về Gradle khi phù hợp |
-| Main compile được nhưng test compile thiếu generated type | Processor chỉ khai báo cho main source set | Kiểm tra `testAnnotationProcessor` hoặc Maven `testCompile` configuration |
-| IDE sinh code nhưng CI không sinh | IDE có Factory Path/profile thủ công không có trong build file | Đưa processor vào POM/Gradle và bỏ cấu hình thủ công không cần thiết |
-| Build chạy processor không mong muốn | Dùng `-proc:full` nhưng không giới hạn processor hoặc đặt processor trên classpath ứng dụng | Chỉ định processor path và processor class; loại processor khỏi runtime dependency |
-| Gradle full recompilation sau mỗi thay đổi | Processor không incremental hoặc metadata/originating element không hợp lệ | Xem `--info`, descriptor `incremental.annotation.processors`, và cách dùng `Filer` |
-| Maven 4 không nhận processor dependency type | Đang dùng Maven 3 hoặc Compiler Plugin 3.x | Dùng Maven 4 cùng plugin 4.x beta tương thích; nếu cần stable, quay về Maven 3 và plugin 3.x |
-| Generated source cũ còn tồn tại sau khi xóa annotation | File được ghi ngoài generated source directory hoặc build chưa clean | Chỉ ghi qua `Filer`, kiểm tra output directory và chạy clean build |
+| Annotations exist in source but no code is generated | JDK 23+ does not automatically run processors without configuration | Check `annotationProcessorPaths`, processor dependency types, or Gradle `annotationProcessor` |
+| Terminal build works but IDE reports missing generated types | IDE has not synced the build model or is using a different compiler | Reimport Maven/Gradle; delegate builds to Gradle where appropriate |
+| Main compiles but test compile lacks generated types | Processor is only declared for the main source set | Check `testAnnotationProcessor` or Maven `testCompile` configuration |
+| IDE generates code but CI does not | IDE has a manual Factory Path/profile not present in the build file | Move the processor into POM/Gradle and remove unnecessary manual configuration |
+| Build runs unwanted processors | Using `-proc:full` without restricting processors or placing processors on the application classpath | Specify the processor path and processor classes; remove processors from runtime dependencies |
+| Gradle performs full recompilation after every change | Processor is not incremental or metadata/originating elements are invalid | Check `--info`, the `incremental.annotation.processors` descriptor, and `Filer` usage |
+| Maven 4 does not recognize processor dependency types | Using Maven 3 or Compiler Plugin 3.x | Use Maven 4 with compatible plugin 4.x beta; if stability is needed, revert to Maven 3 and plugin 3.x |
+| Stale generated sources remain after deleting annotations | Files were written outside the generated source directory or the build was not cleaned | Write only via `Filer`, check the output directory, and run a clean build |
 
-## 12. Checklist trước khi hợp nhất thay đổi build
+## 12. Checklist before merging build changes
 
-- JDK compiler/toolchain được xác định rõ và phù hợp với `--release 27`.
-- Maven/Gradle wrapper và plugin version được pin, không dựa vào bản cài global.
-- Annotation API nằm trên compile classpath phù hợp; processor nằm trên processor path riêng.
-- Từ JDK 23 trở lên, processor được khai báo tường minh; không dựa vào classpath auto-discovery.
-- Maven 3 dùng Compiler Plugin 3.x stable và `annotationProcessorPaths`.
-- Maven 4 chỉ dùng dependency type `processor`, `classpath-processor`, `modular-processor` khi đã chọn rõ Maven 4 và Compiler Plugin 4.x pre-release tương thích.
-- Gradle khai báo processor theo source set: `annotationProcessor`, `testAnnotationProcessor` và cấu hình tương ứng cho source set riêng.
-- Processor dành riêng cho test chỉ chạy ở test compile.
-- IDE được reimport/sync từ POM hoặc Gradle build; không có processor path thủ công lệch cấu hình.
-- CI chạy wrapper với JDK đúng, có cả main compile, test compile và test.
-- Generated sources nằm trong output directory được quản lý và có thể tái tạo từ clean checkout.
-- Version processor và các option `-A...` được kiểm soát, có thể tái hiện giữa local và CI.
+- Compiler JDK/toolchain is explicitly defined and matches `--release 27`.
+- Maven/Gradle wrapper and plugin versions are pinned, not relying on global installations.
+- Annotation APIs reside on the appropriate compile classpath; processors reside on a dedicated processor path.
+- From JDK 23 onward, processors are declared explicitly; do not rely on classpath auto-discovery.
+- Maven 3 uses Compiler Plugin 3.x stable and `annotationProcessorPaths`.
+- Maven 4 uses dependency types `processor`, `classpath-processor`, `modular-processor` only when Maven 4 and a compatible pre-release Compiler Plugin 4.x are intentionally chosen.
+- Gradle declares processors per source set: `annotationProcessor`, `testAnnotationProcessor`, and corresponding configurations for custom source sets.
+- Test-only processors run only during test compilation.
+- IDEs are reimported/synced from POM or Gradle build; no manual processor paths diverge from the build configuration.
+- CI runs the wrapper with the right JDK, covering main compile, test compile, and tests.
+- Generated sources reside in managed output directories and can be regenerated from a clean checkout.
+- Processor versions and `-A...` options are controlled and reproducible between local and CI.
 
-## Kết luận
+## Conclusion
 
-Với JDK 27, annotation processing phải được cấu hình rõ ràng và processor phải nằm trên processor path riêng. Maven 3 stable dùng Maven Compiler Plugin 3.x với `annotationProcessorPaths`; Maven 4 và Compiler Plugin 4.x beta chuyển sang dependency type `processor`, `classpath-processor` hoặc `modular-processor`, nhưng vẫn là nhánh pre-release tại thời điểm biên soạn. Gradle dùng configuration theo source set, đặc biệt tách `annotationProcessor` và `testAnnotationProcessor`. IDE nên đồng bộ từ build file, còn CI phải chạy wrapper và cùng JDK/toolchain để bảo đảm generated code giống môi trường local.
+With JDK 27, annotation processing must be explicitly configured and processors must reside on a dedicated processor path. Maven 3 stable uses Maven Compiler Plugin 3.x with `annotationProcessorPaths`; Maven 4 and Compiler Plugin 4.x beta move to dependency types `processor`, `classpath-processor`, or `modular-processor`, though they remain a pre-release branch at the time of writing. Gradle uses per-source-set configurations, specifically separating `annotationProcessor` and `testAnnotationProcessor`. IDEs should sync from the build files, while CI must run the wrapper with the same JDK/toolchain to ensure generated code matches the local environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 — javac Command, Annotation Processing](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
 - [Apache Maven — Maven Releases History](https://maven.apache.org/docs/history.html)
 - [Apache Maven — Available Plugins](https://maven.apache.org/plugins/index.html)
-- [Apache Maven Compiler Plugin 3.x — Download và stable release](https://maven.apache.org/plugins/maven-compiler-plugin/download.cgi)
+- [Apache Maven Compiler Plugin 3.x — Download and stable release](https://maven.apache.org/plugins/maven-compiler-plugin/download.cgi)
 - [Apache Maven Compiler Plugin 4.x — Annotation processors](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html)
 - [Apache Maven Compiler Plugin 4.x — compiler:compile](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/compile-mojo.html)
 - [Apache Maven Compiler Plugin 4.x — compiler:testCompile](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/testCompile-mojo.html)

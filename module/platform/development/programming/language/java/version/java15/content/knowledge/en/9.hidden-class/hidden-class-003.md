@@ -1,31 +1,31 @@
-# Khả năng sử dụng đối tượng hidden class qua kiểu công khai (Java 15+)
+# Using Hidden Class Instances Through Public Types (Java 15+)
 
-## 1. Vấn đề: lớp bị ẩn, đối tượng vẫn có thể được sử dụng
+## 1. The Problem: The Class Is Hidden, Yet Its Instances Can Still Be Used
 
-**Hidden class** là một lớp được Java Virtual Machine định nghĩa động, thường qua `MethodHandles.Lookup.defineHiddenClass(...)`. Tính năng này được đưa vào Java 15 và tiếp tục được hỗ trợ trong các JDK hiện hành. Hidden class dành cho những tình huống framework hoặc thư viện sinh lớp triển khai lúc chạy mà **không muốn lớp triển khai trở thành một tên lớp thông thường mà mã khác có thể liên kết trực tiếp**.
+A **hidden class** is a class dynamically defined by the Java Virtual Machine, typically via `MethodHandles.Lookup.defineHiddenClass(...)`. This feature was introduced in Java 15 and continues to be supported in current JDKs. Hidden classes target scenarios where frameworks or libraries generate implementation classes at runtime and **do not want the implementation class to become an ordinary class name that other code can link against directly**.
 
-Điểm quan trọng của bài học: **đối tượng của hidden class vẫn là một đối tượng Java bình thường về mặt kiểu và hành vi**. Nếu hidden class `implements` một **interface công khai** hoặc `extends` một **lớp cha công khai** phù hợp, mã bên ngoài có thể nhận đối tượng qua kiểu đó, gọi những phương thức được khai báo trong hợp đồng công khai, lưu trong biến/collection và truyền qua các API nhận kiểu công khai.
+The key takeaway of this lesson: **an instance of a hidden class is still an ordinary Java object in terms of typing and behavior**. If the hidden class `implements` an accessible **public interface** or `extends` a suitable **public superclass**, external code can receive the instance via that type, call methods declared in the public contract, store it in variables or collections, and pass it to APIs expecting the public type.
 
-Tính chất *hidden* ảnh hưởng đến **việc đặt tên và liên kết tới chính lớp triển khai**, không tự cấm việc dùng đối tượng thông qua một kiểu cha mà người gọi có thể nhìn thấy.
+The *hidden* property affects **naming and linking to the implementation class itself**; it does not forbid using the instance through a supertype visible to the caller.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ```java
-// Đây là minh họa trong phương thức, không phải chương trình độc lập.
+// This is an inline illustration inside a method, not a standalone program.
 Greeting service = GreetingFactory.create();
 String message = service.greet("Linh");
 ```
 
-`Greeting` là interface công khai, `GreetingFactory.create()` là phương thức công khai trả về interface đó. Người gọi **không cần biết, đặt tên hay nhập (import)** tên hidden class triển khai.
+`Greeting` is a public interface, and `GreetingFactory.create()` is a public method returning that interface. The caller **does not need to know, name, or import** the implementing hidden class's name.
 
-## 2. Phân biệt kiểu tĩnh và lớp lúc chạy
+## 2. Distinguishing Static Type and Runtime Class
 
-Một biến đối tượng có thể được nhìn ở hai tầng:
+An object variable can be viewed at two layers:
 
-- **Kiểu tĩnh (compile-time type)**: kiểu Java mà mã nguồn công khai có thể khai báo, ví dụ `Greeting`, `Runnable`, `Callable<String>`, một abstract superclass công khai hoặc `Object`. Trình biên dịch dựa vào kiểu này để kiểm tra các lời gọi.
-- **Lớp thực lúc chạy (runtime class)**: lớp cụ thể mà `object.getClass()` trả về. Đây có thể là một hidden class; `object.getClass().isHidden()` trả `true`.
+- **Static (compile-time) type**: the Java type that public source code can declare, such as `Greeting`, `Runnable`, `Callable<String>`, a public abstract superclass, or `Object`. The compiler uses this type to check method calls.
+- **Runtime class**: the concrete class returned by `object.getClass()`. This may be a hidden class; `object.getClass().isHidden()` returns `true`.
 
-Giả sử một hidden class thực thi `Greeting`:
+Suppose a hidden class implements `Greeting`:
 
 ```java
 Greeting greeting = GreetingFactory.create();
@@ -33,42 +33,42 @@ boolean ok = greeting instanceof Greeting;
 boolean hidden = greeting.getClass().isHidden();
 ```
 
-Cả `ok` và `hidden` đều có thể bằng `true` đồng thời. Không có mâu thuẫn: **lớp triển khai bị ẩn tên**, còn **quan hệ implements interface vẫn là quan hệ kiểu thật** do JVM kiểm tra.
+Both `ok` and `hidden` can be `true` simultaneously. There is no contradiction: **the implementation class's name is hidden**, while **its `implements` relationship with the interface remains a real type relationship** checked by the JVM.
 
-Khi viết `greeting.greet("Linh")`, bytecode của người gọi liên kết tới phương thức trên `Greeting` công khai. Lúc chạy, JVM dispatch tới phương thức của đối tượng triển khai. Cơ chế gọi phương thức thông qua interface hoặc lớp cha vẫn hoạt động.
+When writing `greeting.greet("Linh")`, the caller's bytecode links to the method on the public `Greeting` interface. At runtime, the JVM dispatches to the method on the implementing instance. Method invocation through an interface or superclass works normally.
 
-Ngược lại, khi `Greeting` chỉ khai báo `greet`, người gọi không thể viết `greeting.onlyInImplementation()` chỉ vì hidden class có phương thức đó: **kiểu tĩnh công khai không công bố phương thức này**. Muốn hỗ trợ công khai, hãy đưa hành vi vào interface/lớp cha thích hợp hoặc qua một API công khai khác.
+Conversely, when `Greeting` declares only `greet`, the caller cannot write `greeting.onlyInImplementation()` simply because the hidden class has that method: **the public static type does not expose that method**. To support it publicly, place the behavior on an appropriate interface/superclass or expose it through another public API.
 
-## 3. Điều kiện để một public contract thực sự sử dụng được
+## 3. Conditions for a Public Contract to Be Usable in Practice
 
-Cần phân biệt **lớp triển khai** và **hợp đồng được công bố**:
+You must distinguish the **implementation class** from the **published contract**:
 
-1. Interface hoặc superclass phải là **kiểu bình thường, có thể liên kết bằng tên**, và phải có phạm vi truy cập phù hợp (ví dụ `public interface Greeting` trong một package mà ứng dụng khách đọc được).
-2. Hidden class có thể `implements Greeting` hoặc `extends` một superclass công khai, miễn bytecode hợp lệ và quan hệ kế thừa đúng theo JVM.
-3. Factory hoặc API trao đối tượng phải có chữ ký sử dụng **kiểu công khai**, ví dụ `public static Greeting create()`; không thể viết tên hidden class trực tiếp trong chữ ký Java công khai cho caller liên kết.
-4. Phương thức mà client muốn gọi phải nằm trong hợp đồng mà kiểu tĩnh cho phép truy cập. `public` của phương thức trên một hidden class **không tự làm tên lớp hidden trở thành có thể liên kết**.
-5. Cùng một `Greeting` phải được nhận diện qua cơ chế nạp lớp tương thích. Việc một interface ở cùng tên nhưng bị nạp bằng các class loader khác nhau có thể làm `ClassCastException` khi cast.
+1. The interface or superclass must be an **ordinary type, linkable by name**, with appropriate visibility (for example, `public interface Greeting` in a package readable by client applications).
+2. The hidden class may `implements Greeting` or `extends` a public superclass, provided the bytecode is valid and the inheritance relationship conforms to JVM rules.
+3. The factory or API returning the instance must have a signature using a **public type**, such as `public static Greeting create()`; you cannot write the hidden class name directly in a public Java signature for callers to link against.
+4. Any method a client wants to call must be part of the contract accessible via the static type. Marking a method `public` on a hidden class **does not make the hidden class name linkable**.
+5. The same `Greeting` interface must be resolved through compatible class loading. Having an interface with the same name loaded by different class loaders can cause a `ClassCastException` on cast.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```text
 Client (package lesson.client)
   |
-  | biên dịch với Greeting + GreetingFactory
+  | compiles against Greeting + GreetingFactory
   v
 public interface Greeting <------ implements ------ hidden runtime class
   ^                                            |
   |                                            | object instance
-  +-------- factory trả về Greeting <-----------+
+  +-------- factory returns Greeting <---------+
 ```
 
-Người gọi chỉ liên kết tới **`Greeting` và `GreetingFactory`**. Khả năng khám phá tên hidden class không tham gia vào hợp đồng gọi `greet`.
+The caller links only to **`Greeting` and `GreetingFactory`**. Discoverability of the hidden class's name plays no part in the contract for calling `greet`.
 
-## 4. Ví dụ hoàn chỉnh: client ở package khác vẫn gọi được
+## 4. Complete Example: A Client in Another Package Can Still Call It
 
-Ví dụ sau dùng các API được hỗ trợ từ Java 15, biên dịch theo Java 17 để có thể chạy bằng JDK 17+. Nó minh họa tách **public interface**, **lớp triển khai sẽ trở thành hidden class**, **public factory**, và **client ở package khác**.
+The following example uses APIs supported since Java 15 and compiles for Java 17 so it can run on JDK 17+. It demonstrates separating a **public interface**, an **implementation class that will become a hidden class**, a **public factory**, and a **client in a different package**.
 
-Cấu trúc tệp:
+File layout:
 
 ```text
 lesson/
@@ -90,9 +90,9 @@ public interface Greeting {
 }
 ```
 
-Đây là **kiểu công khai** để người dùng thư viện khai báo biến, viết tham số, giá trị trả về hoặc collection. Nó không phụ thuộc vào tên triển khai `HiddenGreeting`.
+This is the **public type** library consumers use to declare variables, parameters, return types, or collections. It does not depend on the implementation name `HiddenGreeting`.
 
-### 4.2. Bytecode triển khai: `lesson/api/HiddenGreeting.java`
+### 4.2. Implementation bytecode: `lesson/api/HiddenGreeting.java`
 
 ```java
 package lesson.api;
@@ -100,12 +100,12 @@ package lesson.api;
 final class HiddenGreeting implements Greeting {
     @Override
     public String greet(String name) {
-        return "Xin chào, " + name + "!";
+        return "Hello, " + name + "!";
     }
 }
 ```
 
-Tệp này chỉ phục vụ **biên dịch ví dụ để lấy bytecode**. Bản chất hidden class không đến từ từ khóa `final`, `public` hay việc khai báo package-private trong source; lớp sẽ trở thành hidden class **khi bytecode được đưa qua `defineHiddenClass`**. Đoạn mã trên tự nó là lớp Java thông thường nếu được nạp theo cách thông thường.
+This file only exists to **compile the example and obtain bytecode**. A hidden class's nature does not come from `final`, `public`, or declaring it package-private in source; the class becomes a hidden class **when its bytecode is passed through `defineHiddenClass`**. On its own, the code above is an ordinary Java class if loaded in the normal way.
 
 ### 4.3. Public factory: `lesson/api/GreetingFactory.java`
 
@@ -139,18 +139,18 @@ public final class GreetingFactory {
 }
 ```
 
-Giải thích từng bước:
+Step-by-step explanation:
 
-1. `getResourceAsStream("HiddenGreeting.bytes")` đọc tài nguyên bytecode trong **package `lesson.api`**. Tên `.bytes` chỉ là tên tài nguyên của ví dụ, không phải định dạng classfile đặc biệt; nội dung vẫn là bytecode `.class` hợp lệ.
-2. `MethodHandles.lookup()` tạo một `Lookup` gắn với `GreetingFactory` trong cùng package. `defineHiddenClass(bytes, true)` định nghĩa **lớp hidden**; tham số `true` yêu cầu khởi tạo lớp khi định nghĩa. API trả về một `Lookup` mà `lookupClass()` là hidden class vừa tạo.
-3. `findConstructor` lấy method handle cho constructor không tham số của hidden class. Gọi `constructor.invoke()` sinh đối tượng.
-4. `(Greeting)` là ép kiểu dựa trên quan hệ **implements** thật; factory trả object dưới **kiểu công khai**.
+1. `getResourceAsStream("HiddenGreeting.bytes")` reads the bytecode resource in **package `lesson.api`**. The `.bytes` suffix is only a resource filename used in the example, not a special classfile format; the contents are still valid `.class` bytecode.
+2. `MethodHandles.lookup()` creates a `Lookup` bound to `GreetingFactory` in the same package. `defineHiddenClass(bytes, true)` defines the **hidden class**; the `true` argument requests initializing the class upon definition. The API returns a `Lookup` whose `lookupClass()` is the newly created hidden class.
+3. `findConstructor` obtains a method handle for the hidden class's no-arg constructor. Calling `constructor.invoke()` instantiates it.
+4. `(Greeting)` is a cast backed by the real **`implements`** relationship; the factory returns the object under the **public type**.
 
-Ví dụ dùng `throws Throwable` để giữ tập trung vào cơ chế nạp và khởi tạo lớp. Một factory sản xuất nên có hợp đồng ngoại lệ gọn hơn, xử lý rõ lỗi tài nguyên/bytecode, không phát tán mọi `Throwable` tới API người dùng.
+The example declares `throws Throwable` to stay focused on class loading and instantiation. A production factory should expose a cleaner exception contract, explicitly handling resource and bytecode errors rather than leaking arbitrary `Throwable` to callers.
 
-`defineHiddenClass` có yêu cầu về quyền của `Lookup` và package: lookup phải có **full privilege access** và classfile đầu vào phải thuộc **cùng package** với lookup class. Không thể tùy tiện dùng `publicLookup()` để định nghĩa hidden class ở mọi package hay vượt ranh giới module.
+`defineHiddenClass` enforces `Lookup` privilege and package requirements: the lookup must have **full privilege access**, and the input classfile must belong to the **same package** as the lookup class. You cannot arbitrarily use `publicLookup()` to define hidden classes in any package or cross module boundaries.
 
-### 4.4. Client ở package khác: `lesson/client/Client.java`
+### 4.4. Client in another package: `lesson/client/Client.java`
 
 ```java
 package lesson.client;
@@ -175,11 +175,11 @@ public class Client {
 }
 ```
 
-Client chỉ import `lesson.api.Greeting` và `lesson.api.GreetingFactory`. Client **không import hidden class**, không cần biết tên classfile trước khi định nghĩa, và vẫn gọi được `greet` bình thường.
+`Client` imports only `lesson.api.Greeting` and `lesson.api.GreetingFactory`. `Client` **does not import the hidden class**, does not need to know the classfile name ahead of definition, and still invokes `greet` normally.
 
-### 4.5. Biên dịch, đưa bytecode thành resource, chạy
+### 4.5. Compile, Turn Bytecode into a Resource, and Run
 
-Chạy từ thư mục chứa thư mục con `lesson`. Trên macOS/Linux:
+Run from the parent directory containing `lesson`. On macOS/Linux:
 
 ```bash
 javac --release 17 -encoding UTF-8 \
@@ -193,7 +193,7 @@ mv lesson/api/HiddenGreeting.class lesson/api/HiddenGreeting.bytes
 java -cp . lesson.client.Client
 ```
 
-Với PowerShell trên Windows, lệnh tương ứng:
+In PowerShell on Windows, the equivalent commands are:
 
 ```powershell
 javac --release 17 -encoding UTF-8 lesson/api/Greeting.java lesson/api/HiddenGreeting.java lesson/api/GreetingFactory.java lesson/client/Client.java
@@ -201,140 +201,140 @@ Rename-Item lesson/api/HiddenGreeting.class HiddenGreeting.bytes
 java -cp . lesson.client.Client
 ```
 
-Bước đổi tên **chỉ đổi tên tệp chứa bytecode**. Nó không đổi tên lớp trong constant pool và không tự tạo hidden class. Lệnh `defineHiddenClass` ở **runtime** mới thực sự tạo lớp hidden. Bằng cách đổi `.class` thành `.bytes`, ta tránh để ordinary class `lesson.api.HiddenGreeting` vô tình được nạp theo tên từ classpath trong ví dụ. Khi đóng gói JAR, hãy đóng gói `HiddenGreeting.bytes` như một resource cùng package với factory.
+The rename step **only renames the file holding the bytecode**. It does not change the class name in the constant pool and does not itself create a hidden class. Calling `defineHiddenClass` at **runtime** is what actually creates the hidden class. By renaming `.class` to `.bytes`, we prevent the ordinary class `lesson.api.HiddenGreeting` from being accidentally loaded by name from the classpath in the example. When packaging a JAR, include `HiddenGreeting.bytes` as a resource in the same package as the factory.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
-message=Xin chào, Linh!
+message=Hello, Linh!
 hidden=true
 public-type=true
 assignable=true
 by-name=not-found
 ```
 
-Điều được chứng minh:
+What this demonstrates:
 
-- `message=...`: client thực sự gọi phương thức công khai được hidden class triển khai.
-- `hidden=true`: lớp runtime của object là hidden class.
-- `public-type=true` và `assignable=true`: quan hệ kiểu công khai được JVM nhận diện.
-- `by-name=not-found`: gọi `Class.forName` bằng tên mà `getClass().getName()` trả về **không tìm ra hidden class**.
+- `message=...`: the client actually invokes the public method implemented by the hidden class.
+- `hidden=true`: the object's runtime class is a hidden class.
+- `public-type=true` and `assignable=true`: the public type relationship is recognized by the JVM.
+- `by-name=not-found`: calling `Class.forName` with the name returned by `getClass().getName()` **cannot find the hidden class**.
 
-Tên runtime của hidden class thường chứa phần định danh đặc biệt không ổn định; ví dụ cố ý **không in nguyên tên** để stdout tái lập trên các lần chạy/JDK.
+A hidden class's runtime name typically contains an unstable special identifier; the example intentionally **does not print the full name** so stdout stays reproducible across runs and JDKs.
 
-## 5. Vì sao không tìm được hidden class theo tên nhưng vẫn gọi được?
+## 5. Why Can It Still Be Invoked If It Cannot Be Found by Name?
 
-Hidden class **không có binary name thông thường** để các class khác ghi tham chiếu tới trong constant pool. Vì thế:
+A hidden class **has no ordinary binary name** for other classes to record symbolic references to in their constant pools. Consequently:
 
-- Không thể dựa vào `Class.forName(hiddenClass.getName())` hay `ClassLoader.loadClass(hiddenClass.getName())` để tra ra chính hidden class đã được định nghĩa.
-- Client không thể có biểu thức `new HiddenRuntimeName()`, `HiddenRuntimeName.class`, hay viết tên hidden class thật trong chữ ký nguồn Java ở các class bình thường.
-- Tuy vậy, khi factory đưa **đối tượng đã được tạo** cho client dưới dạng `Greeting`, JVM không cần tra tên hidden class của đối tượng: nó đã có reference tới đối tượng và biết kiểu runtime.
-- Client vẫn có thể gọi `getClass()`, `isHidden()`, `isAssignableFrom(...)` hoặc API reflection phù hợp khi đã có `Class<?>/Object`, **tuân theo các kiểm tra truy cập**. *Không tìm được theo tên* không có nghĩa là *mọi thao tác reflection đều bị cấm*.
+- You cannot rely on `Class.forName(hiddenClass.getName())` or `ClassLoader.loadClass(hiddenClass.getName())` to look up the defined hidden class.
+- A client cannot write `new HiddenRuntimeName()`, `HiddenRuntimeName.class`, or use the real hidden class name in Java source signatures of ordinary classes.
+- However, once the factory hands the **already-created object** to the client as a `Greeting`, the JVM does not need to look up the object's hidden class name: it already holds the object reference and knows its runtime type.
+- Clients can still call `getClass()`, `isHidden()`, `isAssignableFrom(...)`, or appropriate reflection APIs once they hold a `Class<?>` or `Object`, **subject to access checks**. *Not discoverable by name* does not mean *all reflection operations are forbidden*.
 
-Ví dụ `Greeting.class.isAssignableFrom(greeting.getClass())` trả `true`, dù `Class.forName(greeting.getClass().getName())` thất bại.
+For example, `Greeting.class.isAssignableFrom(greeting.getClass())` returns `true`, even though `Class.forName(greeting.getClass().getName())` fails.
 
-Một lớp thường cũng có thể tên `HiddenGreeting` nếu bạn giữ tệp `.class` trên classpath; điều đó tạo ra **một lớp thường riêng biệt**, không làm lộ tên hay thay thế hidden class đã được định nghĩa. Demo đổi tên resource để tránh hiểu sai khi thử nghiệm.
+An ordinary class named `HiddenGreeting` could also exist if you left the `.class` file on the classpath; that would create **a separate ordinary class**, neither exposing nor replacing the hidden class already defined. The demo renames it to a `.bytes` resource to avoid confusion during testing.
 
-## 6. Những kiểu công khai có thể dùng làm cửa giao tiếp
+## 6. Public Types That Can Serve as Entry Points
 
-| Kiểu client nhìn thấy | Có thể dùng object hidden class? | Giới hạn quan trọng |
+| Type Visible to Client | Can a Hidden Class Instance Be Used? | Important Limitations |
 |---|---|---|
-| **`public interface`** được hidden class `implements` | **Có**: gán biến, gọi method của interface, `instanceof`, cast | Interface phải truy cập được; phương thức riêng của implementation không tự hiện ra |
-| **`public abstract class` / superclass** được hidden class `extends` | **Có**: gọi method public/protected theo quy tắc Java, dùng polymorphism | Phải thỏa quy tắc kế thừa, constructor, `final`, module và mức truy cập |
-| **`java.lang.Object`** | **Có**: mọi object đều có thể gán vào `Object` | Mất API nghiệp vụ; muốn gọi method đặc thù cần kiểu chung khác hoặc cơ chế động |
-| **`List<Greeting>`, `Optional<Greeting>`** | **Có**: container nắm giữ tham chiếu kiểu interface | Không biến hidden class thành kiểu có thể đặt tên; generic vẫn dựa vào kiểu công khai |
-| **Method handle / reflection** nhận qua factory nội bộ | **Có thể** gọi member khi có quyền và handle/metadata phù hợp | Cần thiết kế quyền và lỗi cẩn thận; không phù hợp làm public contract mặc định |
+| **`public interface`** implemented by the hidden class | **Yes**: assign to variables, call interface methods, `instanceof`, cast | Interface must be accessible; implementation-only methods are not exposed automatically |
+| **`public abstract class` / superclass** extended by the hidden class | **Yes**: call public/protected methods under Java rules, use polymorphism | Must satisfy inheritance, constructor, `final`, module, and access rules |
+| **`java.lang.Object`** | **Yes**: any object is assignable to `Object` | Loses domain API; calling specific methods requires another shared type or dynamic mechanism |
+| **`List<Greeting>`, `Optional<Greeting>`** | **Yes**: containers holding interface-typed references | Does not turn the hidden class into a nameable type; generics still rely on the public type |
+| **Method handle / reflection** via an internal factory | **Possible** to invoke members given valid privileges and handle/metadata | Requires careful privilege and error design; unsuitable as a default public contract |
 
-Ví dụ một dịch vụ trả collection:
+Example of a service returning a collection:
 
 ```java
-// Minh họa trong một phương thức có Greeting greeting.
+// Illustration inside a method that has Greeting greeting.
 java.util.List<Greeting> items = java.util.List.of(greeting);
 String text = items.get(0).greet("Linh");
 ```
 
-Việc lưu vào `List<Greeting>` vẫn hợp lệ vì mỗi phần tử triển khai `Greeting`. Một factory có thể thay thế nhiều phiên bản hidden implementation trong tương lai **mà không cần đổi chữ ký public API** nếu hợp đồng `Greeting` được giữ ổn định.
+Storing it in a `List<Greeting>` is valid because each element implements `Greeting`. A factory can swap in future versions of hidden implementations **without changing any public API signature**, as long as the `Greeting` contract stays stable.
 
-Với superclass, quy tắc cũng tương tự. Chẳng hạn `public abstract class Task { public abstract String run(); }` có thể là lớp cha được công khai; một hidden class extends `Task` và override `run()` có thể được trả về với kiểu `Task`. Đây là **minh họa cú pháp**, không phải chương trình độc lập; khi thiết kế thật còn phải đảm bảo constructor và module/package phù hợp.
+For a superclass, the same rules apply. For instance, `public abstract class Task { public abstract String run(); }` can be a published superclass; a hidden class that extends `Task` and overrides `run()` can be returned as `Task`. This is a **syntax illustration**, not a standalone program; in real designs you must also ensure compatible constructors and module/package access.
 
-## 7. Phân biệt “công khai” ở từng mức
+## 7. Distinguishing "Public" at Each Level
 
-**`public interface` không tự mở quyền truy cập mọi thứ trong hidden class.** Java có nhiều lớp kiểm tra khác nhau:
+**A `public interface` does not automatically open access to everything inside a hidden class.** Java enforces multiple distinct layers of checks:
 
-- **Truy cập tới public API**: client thấy `Greeting` nếu package và module cho phép; trên Java Platform Module System, package chứa public API cần được `exports` tới module client khi dùng named modules.
-- **Truy cập tới implementation**: lớp hidden vẫn có các member với quyền `private`, package-private, `protected`, `public` như bytecode định nghĩa; reflection hoặc method handle vẫn phải tuân thủ access checks.
-- **Quyền để định nghĩa hidden class**: `Lookup.defineHiddenClass` cần lookup có **full privilege access**; bytecode phải thuộc cùng package với lookup class. Nếu phải đi qua module/package khác, việc lấy lookup đủ quyền có các điều kiện module readability/openness riêng; không có cơ chế bỏ qua kiểm soát quyền tự động.
-- **Quan hệ nestmate**: nếu bài toán thực sự cần hidden class là nestmate của lookup class, có thể dùng `Lookup.ClassOption.NESTMATE`; tùy chọn này ảnh hưởng quyền truy cập private giữa thành viên cùng nest, **không cần** cho việc implements một public interface trong ví dụ.
-- **Độ bền của lớp**: theo mặc định hidden class không có quan hệ mạnh với defining class loader như lớp bình thường; JVM có thể unload khi lớp không còn được giữ sống. Tùy chọn `Lookup.ClassOption.STRONG` thay đổi quan hệ này. Đây là cân nhắc vòng đời và tài nguyên, không quyết định khả năng cast sang `Greeting`.
+- **Access to the public API**: clients see `Greeting` if package and module rules allow; under the Java Platform Module System, the package containing the public API must be `exports`-ed to client modules when using named modules.
+- **Access to the implementation**: the hidden class still has members with `private`, package-private, `protected`, and `public` visibility as defined in its bytecode; reflection and method handles must still pass access checks.
+- **Privilege to define a hidden class**: `Lookup.defineHiddenClass` requires a lookup with **full privilege access**; the bytecode must belong to the same package as the lookup class. Obtaining a sufficiently privileged lookup across modules or packages has its own module readability/openness requirements; there is no automatic bypass for access control.
+- **Nestmate relationship**: if a use case genuinely needs the hidden class to be a nestmate of the lookup class, `Lookup.ClassOption.NESTMATE` can be used; this option affects private access between members of the same nest and is **not needed** merely to implement a public interface as in the example.
+- **Class retention**: by default, a hidden class does not have a strong link to its defining class loader like an ordinary class; the JVM can unload it when nothing keeps it alive. `Lookup.ClassOption.STRONG` changes that relationship. This is a lifecycle and resource consideration, not what determines whether it can be cast to `Greeting`.
 
-Vì vậy, nhận object qua public interface **không** có nghĩa là mọi phương thức private của hidden implementation trở thành public. Ngược lại, việc lớp hidden không thể tìm theo tên **không** phải một ranh giới bảo mật/sandbox: bytecode resource vẫn có thể tồn tại trong JAR và Java access control vẫn là cơ chế quản trị quyền thực sự.
+Thus, receiving an object through a public interface does **not** make every private method of the hidden implementation public. Conversely, a hidden class not being discoverable by name is **not** a security boundary or sandbox: the bytecode resource may still exist in a JAR, and Java access control remains the real authorization mechanism.
 
-## 8. Khi thiết kế API thực tế nên làm gì?
+## 8. Best Practices When Designing Real APIs
 
-### 8.1. Giữ chữ ký public ổn định
+### 8.1. Keep Public Signatures Stable
 
-Phương thức factory nên công bố `Greeting`, `Task`, `Function<T,R>` hoặc một kiểu công khai thích hợp:
+Factory methods should expose `Greeting`, `Task`, `Function<T,R>`, or another suitable public type:
 
 ```java
 public static Greeting create() throws Throwable
 ```
 
-Đây là chữ ký *trong ví dụ*, nơi `Throwable` giúp trình diễn trực tiếp `MethodHandle.invoke()`. API sản xuất nên xử lý lỗi ở ranh giới factory và công bố những exception có ý nghĩa với caller; tránh buộc mọi client phải xử lý `Throwable` chung chung.
+This is the signature *in the example*, where `Throwable` directly demonstrates `MethodHandle.invoke()`. Production APIs should handle errors at the factory boundary and declare meaningful exceptions for callers, avoiding forcing every client to catch generic `Throwable`.
 
-Không thiết kế API yêu cầu client biết hidden class thực, kiểm tra tên runtime chính xác, gọi constructor của implementation trực tiếp, hoặc định danh implementation qua một tên lớp có thể nạp lại.
+Do not design APIs that require clients to know the actual hidden class, assert an exact runtime name, invoke the implementation constructor directly, or identify the implementation through a reloadable class name.
 
-### 8.2. Đừng dùng tên lớp hidden làm ID lâu dài
+### 8.2. Do Not Use Hidden Class Names as Long-Lived IDs
 
-Vì tên runtime của hidden class không phải binary name ổn định, tránh ghi nó thành key trong cấu hình nghiệp vụ, registry bền vững, giao thức trao đổi hoặc format tuần tự hóa phụ thuộc tên triển khai.
+Because a hidden class's runtime name is not a stable binary name, avoid storing it as a key in business configuration, persistent registries, wire protocols, or serialization formats that depend on implementation class names.
 
-Nếu cần một danh tính ổn định, dùng **ID công khai riêng** hoặc cấu trúc dữ liệu (DTO) do ứng dụng định nghĩa. Việc một đối tượng `implements Greeting` không tự khiến nó có thể serialize theo format bất kỳ; chính sách serialize phụ thuộc API và type cụ thể.
+If you need a stable identity, use an **explicit public ID** or an application-defined data structure (DTO). The fact that an object `implements Greeting` does not automatically make it serializable in any given format; serialization policy depends on the specific API and types.
 
-### 8.3. Không giả định mọi hệ thống khám phá plugin sẽ tìm được implementation
+### 8.3. Do Not Assume Every Plugin Discovery System Will Find the Implementation
 
-Cơ chế dựa vào **tên class** như `Class.forName`, quét classpath theo binary name hoặc metadata đăng ký class thông thường sẽ không tự phát hiện được hidden runtime class đã định nghĩa. Muốn cung cấp hành vi như plugin, hãy đăng ký **public factory**, **public provider**, hoặc **đối tượng interface đã tạo** bằng registry rõ ràng.
+Mechanisms based on **class names**, such as `Class.forName`, classpath scanning by binary name, or standard class-registration metadata will not automatically discover a runtime-defined hidden class. To expose plugin-like behavior, register a **public factory**, a **public provider**, or **constructed interface instances** in an explicit registry.
 
-Hidden class đặc biệt phù hợp với các khuôn mẫu framework như tạo implementation runtime để ẩn chi tiết sinh mã; ứng dụng Java bình thường không cần ép mọi lớp thành hidden class nếu lớp Java thông thường đáp ứng tốt hợp đồng.
+Hidden classes fit framework patterns such as generating runtime implementations to hide code-generation details; ordinary Java applications do not need to force every class to be hidden when regular Java classes already satisfy the contract cleanly.
 
-## 9. Lỗi thường gặp khi thử nghiệm
+## 9. Common Errors During Experimentation
 
-| Biểu hiện | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely Cause | How to Check |
 |---|---|---|
-| `Class.forName(hiddenType.getName())` báo `ClassNotFoundException` | Hidden class không có binary name có thể nạp theo tên | Đây là hành vi đúng; trao đối tượng qua interface hoặc giữ `Class<?>`/`Lookup` nếu cần thao tác nội bộ |
-| `greeting instanceof Greeting` trả `false`, hoặc cast lỗi | Hidden implementation không thực thi đúng interface, hoặc interface được nạp bằng class loader không tương thích | Kiểm tra bytecode, cùng identity của `Greeting` và đường nạp lớp |
-| `IllegalAccessException` khi `defineHiddenClass` | Lookup không đủ quyền hoặc sai phạm vi package/module | Tạo `Lookup` từ lớp có đủ quyền trong package đích; không dùng `publicLookup()` để thay cho full privilege |
-| `IllegalArgumentException` ở bước định nghĩa | Classfile không hợp lệ cho ngữ cảnh, ví dụ không cùng package với lookup class | Kiểm tra package thực của classfile, lookup class và yêu cầu API |
-| `NoClassDefFoundError` hoặc lỗi linkage | Bytecode tham chiếu một kiểu không thể resolve/khác class loader | Giữ các interface/phụ thuộc bình thường truy cập được trong loader/module liên quan |
-| Không thấy `HiddenGreeting.bytes` | Resource chưa đặt đúng package trong classpath/JAR | Đọc resource cùng package với factory, kiểm tra quy trình build/packaging |
-| Cố gọi method chỉ có trong implementation qua `Greeting` | Interface không khai báo method đó | Bổ sung hợp đồng public đúng nhu cầu hoặc dùng API khác |
-| Hai hidden instance có vẻ giống nhau nhưng `getClass()` khác | Mỗi lần `defineHiddenClass` tạo một định nghĩa lớp mới | Không dùng `==` của runtime class để suy ra cùng chức năng; quản lý identity theo API của ứng dụng |
-| Chạy được `Class.forName("lesson.api.HiddenGreeting")` sau khi biên dịch | Tệp `HiddenGreeting.class` bình thường vẫn tồn tại trong classpath | Phân biệt lớp thường với hidden class đã tạo; trong demo hãy đổi resource sang `.bytes` như hướng dẫn |
-| Nhầm `NESTMATE` với quyền truy cập interface | Nestmate liên quan quyền private giữa các lớp cùng nest | Public interface chỉ cần quan hệ implements và khả năng truy cập hợp lệ |
+| `Class.forName(hiddenType.getName())` throws `ClassNotFoundException` | A hidden class has no binary name loadable by name | This is expected behavior; pass instances via an interface or retain `Class<?>`/`Lookup` for internal operations |
+| `greeting instanceof Greeting` returns `false`, or cast fails | Hidden implementation does not implement the interface, or interface loaded by an incompatible class loader | Check bytecode, shared identity of `Greeting`, and class-loading path |
+| `IllegalAccessException` during `defineHiddenClass` | Lookup lacks privileges or package/module scope mismatch | Create `Lookup` from a class with full privileges in the target package; do not use `publicLookup()` instead of full privilege |
+| `IllegalArgumentException` at definition step | Classfile invalid for the context, e.g., different package from lookup class | Verify the classfile's actual package, the lookup class, and API requirements |
+| `NoClassDefFoundError` or linkage error | Bytecode references an unresolvable type or one from another class loader | Keep referenced interfaces and dependencies accessible in the relevant loader/module |
+| `HiddenGreeting.bytes` not found | Resource not placed in the right package on classpath/JAR | Read resource from the same package as the factory; inspect build/packaging steps |
+| Trying to call an implementation-only method via `Greeting` | Interface does not declare that method | Extend the public contract appropriately or use another API |
+| Two hidden instances look identical yet have different `getClass()` | Each `defineHiddenClass` creates a new class definition | Do not use `==` on runtime classes to infer identical functionality; manage identity via application API |
+| `Class.forName("lesson.api.HiddenGreeting")` succeeds after compilation | Ordinary `HiddenGreeting.class` still exists on the classpath | Distinguish the ordinary class from the created hidden class; in the demo, rename the resource to `.bytes` as instructed |
+| Confusing `NESTMATE` with interface accessibility | Nestmate governs private access among classes in the same nest | Implementing a public interface only requires valid `implements` and visibility |
 
-Lỗi do package, access hoặc linkage cần được báo và xử lý theo loại lỗi thực tế. Không nên bắt tất cả rồi âm thầm trả `null` vì caller sau đó khó biết nguyên nhân.
+Errors due to package, access, or linkage should be reported and handled according to the actual failure type. Never catch everything and silently return `null`, which hides the root cause from callers.
 
-## 10. Kiểm thử hợp đồng công khai
+## 10. Testing the Public Contract
 
-Một kiểm thử đáng tin của API dùng hidden class nên kiểm chứng **kết quả hành vi**, không cố gán tên lớp triển khai. Tập trường hợp tối thiểu:
+A reliable test for an API backed by hidden classes should verify **behavioral outcomes**, without hardcoding implementation class names. Minimum test cases:
 
-1. Factory trả về **không null** và là instance của interface công khai.
-2. Mọi hành vi được công bố trên interface có kết quả đúng với dữ liệu thử, ví dụ `greet("Linh")`.
-3. `object.getClass().isHidden()` là `true` nếu đúng là API **có yêu cầu cụ thể** phải sinh hidden class.
-4. `Interface.class.isAssignableFrom(object.getClass())` trả `true`.
-5. Không có chỗ nào ở client cần import/tạo object qua tên implementation.
-6. Kiểm tra đường phát hành resource `.bytes` trong JAR và cách factory báo lỗi khi bytecode bị thiếu.
-7. Nếu định nghĩa nhiều lớp động, đo vòng đời tài nguyên, khả năng giữ references và quản lý unload; không khẳng định JVM sẽ garbage collect ở một thời điểm xác định.
+1. The factory returns **non-null** and an instance of the public interface.
+2. Every behavior published on the interface returns the right result for test inputs, e.g., `greet("Linh")`.
+3. `object.getClass().isHidden()` is `true` if the API **specifically requires** generating a hidden class.
+4. `Interface.class.isAssignableFrom(object.getClass())` returns `true`.
+5. No client code needs to import or instantiate the object via the implementation name.
+6. Verify delivery of the `.bytes` resource inside the JAR and how the factory reports errors if bytecode is missing.
+7. If defining many dynamic classes, measure resource lifecycle, reference retention, and unloading behavior; do not assert that the JVM will garbage-collect at a fixed instant.
 
-Kiểm thử bên ngoài package API có giá trị hơn vì giúp lộ lỗi vô tình phụ thuộc vào package-private implementation. Ví dụ ở mục 4 đặt client trong `lesson.client`, do đó việc gọi `greet` chứng minh hợp đồng public có thể sử dụng xuyên package.
+Testing from outside the API package is especially valuable because it exposes accidental dependencies on package-private implementation details. The example in Section 4 places the client in `lesson.client`, proving the public contract works across packages.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Hidden class trong Java 15+ có thể **không được gọi bằng tên binary** nhưng vẫn **tạo instance, thực hiện polymorphism, cast và gọi qua kiểu công khai**. Cách thiết kế thường thấy là: framework định nghĩa hidden implementation bằng `MethodHandles.Lookup.defineHiddenClass`, tạo instance nội bộ, rồi trả về một interface hoặc lớp cha công khai. Client chỉ phụ thuộc vào contract và không cần biết lớp triển khai được sinh thế nào.
+A hidden class in Java 15+ **cannot be referenced by a binary name**, yet it can still **be instantiated, participate in polymorphism, be cast, and be invoked through a public type**. The typical design pattern is: the framework defines a hidden implementation via `MethodHandles.Lookup.defineHiddenClass`, instantiates it internally, and returns a public interface or superclass. Clients depend solely on the contract and do not need to know how the implementation class was generated.
 
-Để giữ API bền vững, hãy tách rõ ba phần: **public contract ổn định**, **cơ chế định nghĩa hidden class nằm trong thư viện/framework**, và **đối tượng được trao cho client qua public type**. Kiểm tra quyền `Lookup`, class loader, module và vòng đời ở tầng định nghĩa, đồng thời kiểm thử hành vi qua interface ở tầng người dùng.
+To keep APIs maintainable, separate three concerns: a **stable public contract**, the **hidden-class definition mechanism inside the library/framework**, and the **object handed to clients via a public type**. Verify `Lookup` privileges, class loaders, modules, and lifecycle at the definition layer, and test behavior through the interface at the consumer layer.
 
-**Tài liệu chính thức hiện hành:**
+**Current official documentation:**
 
 - [Java SE 26 — `MethodHandles.Lookup` (`defineHiddenClass`)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
-- [Java SE 26 — `Class` (`isHidden`, hidden class)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html)
+- [Java SE 26 — `Class` (`isHidden`, hidden classes)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html)
 - [Java SE 26 — `MethodHandles.Lookup.ClassOption` (`NESTMATE`, `STRONG`)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html)
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) (thiết kế tính năng được đưa vào Java 15; vẫn là cơ sở cho API hiện hành).
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) (feature design introduced in Java 15; remains the basis for the current API).

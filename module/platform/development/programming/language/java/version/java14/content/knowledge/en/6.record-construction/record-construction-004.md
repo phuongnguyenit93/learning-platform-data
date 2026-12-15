@@ -1,41 +1,41 @@
-# Chuẩn hóa tham số trước khi hoàn tất khởi tạo record
+# Normalizing Parameters Before Completing Record Construction
 
-> **Ngữ cảnh:** Java 14 — **Khởi tạo record**. `record` từng xuất hiện dưới dạng preview ở Java 14, nhưng đã trở thành tính năng **chính thức từ Java 16 (JEP 395)**. Bài này chỉ dùng cơ chế record đã ổn định trong Java hiện đại; các ví dụ chạy trên JDK còn được hỗ trợ như 21/25 và biên dịch với `--release 17`. Không yêu cầu JDK 14 đã hết vòng đời hoặc `--enable-preview`.
+> **Context:** Java 14 — **Record construction**. `record` first appeared as a preview feature in Java 14, but became a **standard feature in Java 16 (JEP 395)**. This article uses only the stabilized record mechanism in modern Java; examples run on supported JDKs such as 21/25 and compile with `--release 17`. An end-of-life JDK 14 or `--enable-preview` is not required.
 
-## 1. Học xong bạn làm được gì?
+## 1. What will you be able to do?
 
-- Diễn giải chính xác thời điểm Java gán các tham số cho **component field** trong **compact canonical constructor**.
-- Chuẩn hóa `String`, thứ tự cặp giá trị và collection đầu vào **trước** khi trạng thái record được thiết lập.
-- Kết hợp chuẩn hóa với kiểm tra tính hợp lệ (*validation*) mà không tạo đối tượng mang dữ liệu sai.
-- Phân biệt **tham số ngầm định** với **trường `private final`** cùng tên trong record.
-- So sánh compact constructor, canonical constructor viết đầy đủ và constructor phụ.
-- Hiểu ảnh hưởng của chuẩn hóa đến accessor, `equals`, `hashCode` và tính ổn định của giá trị.
-- Tránh các biến đổi dữ liệu quá mức, tác dụng phụ bất ngờ và lỗi bất biến nông.
+- Explain accurately when Java assigns parameters to **component fields** in a **compact canonical constructor**.
+- Normalize `String` values, pair ordering, and input collections **before** record state is established.
+- Combine normalization with *validation* without creating an object holding invalid data.
+- Distinguish **implicit parameters** from **`private final` fields** of the same name in a record.
+- Compare compact constructors, full canonical constructors, and secondary constructors.
+- Understand how normalization impacts accessors, `equals`, `hashCode`, and value stability.
+- Avoid over-transforming data, unexpected side effects, and shallow-immutability bugs.
 
-## 2. Bản chất của việc “chuẩn hóa trước khi hoàn tất khởi tạo”
+## 2. The essence of "normalizing before completing construction"
 
-Một record công bố tập thành phần (*components*) có tên, kiểu và thứ tự. Ví dụ:
+A record publishes a set of *components* with names, types, and order. For example:
 
 ~~~java
 record Topic(String title, String code) {}
 ~~~
 
-Java tạo constructor nhận `title` và `code`, các trường tương ứng `private final`, accessor `title()`/`code()`, cùng `equals`/`hashCode`/`toString`. Nếu không có quy tắc nào khác, hai chuỗi `" Java "` và `"Java"` là hai giá trị khác nhau. Muốn lưu một giá trị thống nhất, ta có thể **chuẩn hóa tham số ngay lúc tạo record**.
+Java generates a constructor taking `title` and `code`, corresponding `private final` fields, `title()`/`code()` accessors, and `equals`/`hashCode`/`toString`. Without any further rules, `" Java "` and `"Java"` are two distinct values. To store a consistent value, we can **normalize parameters right when the record is constructed**.
 
-Chuẩn hóa (*normalization*) nghĩa là biến đổi một giá trị đầu vào hợp lệ về **biểu diễn chuẩn** được hợp đồng dữ liệu quy định. Ví dụ:
+*Normalization* means transforming a valid input value into the **canonical representation** specified by the data contract. For example:
 
-- Bỏ khoảng trắng thừa ở **đầu/cuối** tên khóa học: `"  Java  "` → `"Java"`.
-- Đổi mã phân loại **được nghiệp vụ quy định là không phân biệt hoa/thường** sang chữ hoa: `" core "` → `"CORE"`.
-- Nếu một khoảng hai đầu mút được định nghĩa là **không có hướng**, có thể xếp lại từ nhỏ đến lớn.
-- Chụp bản sao của danh sách đầu vào để bên ngoài không thay đổi nội dung component sau khi record được tạo.
+- Removing excess **leading/trailing** whitespace from a course title: `"  Java  "` → `"Java"`.
+- Converting a classification code **defined by business rules as case-insensitive** to uppercase: `" core "` → `"CORE"`.
+- If a two-endpoint range is defined as **undirected**, sorting endpoints from smaller to larger.
+- Taking a snapshot copy of an input list so outsiders cannot modify component contents after the record is created.
 
-**Chuẩn hóa khác validation.** Validation trả lời “giá trị có hợp lệ không?”; chuẩn hóa trả lời “biểu diễn chuẩn của giá trị hợp lệ là gì?”. Thường dùng cả hai: kiểm tra `null` trước phép biến đổi, chuẩn hóa, rồi kiểm tra điều kiện trên **giá trị đã chuẩn hóa**.
+**Normalization differs from validation.** Validation answers "is the value valid?"; normalization answers "what is the canonical representation of a valid value?". Both are often used together: check `null` before transforming, normalize, then validate conditions on the **normalized value**.
 
-Đừng tự mặc định mọi dữ liệu đều nên biến đổi. Mã định danh phân biệt hoa/thường, mật khẩu, token, văn bản pháp lý hoặc dữ liệu chữ ký có thể **thay đổi ý nghĩa** nếu bị `strip()` hay `toUpperCase()`. Quy tắc chuẩn phải xuất phát từ **hợp đồng miền dữ liệu**, không phải từ thói quen viết code.
+Do not assume every piece of data should be transformed. Case-sensitive identifiers, passwords, tokens, legal text, or signature data can **change meaning** if `strip()` or `toUpperCase()` is applied. Normalization rules must come from the **domain data contract**, not from coding habit.
 
-## 3. Compact canonical constructor: cơ chế then chốt
+## 3. Compact canonical constructor: the key mechanism
 
-Cách viết chuẩn cho record có bước chuẩn hóa:
+Standard style for a record with a normalization step:
 
 ~~~java
 record Topic(String title, String code) {
@@ -46,53 +46,53 @@ record Topic(String title, String code) {
 }
 ~~~
 
-Đây là **mảnh khai báo kiểu** nhằm minh họa cú pháp; cần kiểm tra `null` trong code thực tế.
+This is a **type declaration snippet** illustrating syntax; check for `null` in production code.
 
-`Topic { ... }` được gọi là **compact canonical constructor**. Nó không ghi lại danh sách tham số `(String title, String code)` vì Java suy ra chúng trực tiếp từ **record header**.
+`Topic { ... }` is called a **compact canonical constructor**. It omits the parameter list `(String title, String code)` because Java infers it directly from the **record header**.
 
-Trong thân compact constructor:
+Inside a compact constructor body:
 
-1. `title` là **tham số constructor ngầm định** tên `title`; `code` tương tự.
-2. Câu lệnh `title = title.strip();` gán lại **tham số**, chưa gán vào component field.
-3. Khi phần thân kết thúc **bình thường**, compiler thực hiện gán ngầm định các giá trị tham số **cuối cùng** vào các component field `private final`, theo thứ tự khai báo trong header.
-4. Nếu thân constructor ném ngoại lệ, quá trình khởi tạo không hoàn thành; đối tượng không được trả về cho lời gọi `new`.
+1. `title` is the **implicit constructor parameter** named `title`; likewise for `code`.
+2. The statement `title = title.strip();` reassigns the **parameter**, not yet the component field.
+3. When the body completes **normally**, the compiler implicitly assigns the **final** parameter values to the `private final` component fields, in the order declared in the header.
+4. If the constructor body throws an exception, construction does not complete; no object is returned from the `new` call.
 
-Có thể hình dung thứ tự:
+You can visualize the sequence:
 
 ~~~text
 new Topic(rawTitle, rawCode)
        |
        v
-Tham số ngầm định title, code
+Implicit parameters title, code
        |
        v
-Kiểm tra null / tiền điều kiện
+Check null / preconditions
        |
        v
-Chuẩn hóa title, code
+Normalize title, code
        |
        v
-Kiểm tra giá trị sau chuẩn hóa
+Validate post-normalization values
        |
        v
-Thân compact constructor hoàn tất bình thường
+Compact constructor body completes normally
        |
        v
-Java tự gán:
+Java auto-assigns:
 this.title = title
 this.code  = code
        |
        v
-Record đã khởi tạo; accessor đọc giá trị chuẩn
+Record initialized; accessors read canonical values
 ~~~
 
-**Hai dòng gán `this.title = title` trong sơ đồ chỉ mô tả thao tác compiler bổ sung; bạn KHÔNG viết chúng trong compact constructor.** Gán trực tiếp vào component field tại đó là lỗi biên dịch.
+**The two assignments `this.title = title` in the diagram only describe what the compiler adds; you DO NOT write them inside a compact constructor.** Assigning directly to a component field there is a compile-time error.
 
-Cơ chế này được định nghĩa trong Java Language Specification `8.10.4.2, vẫn có hiệu lực với các JDK hiện đại. Nó là lý do compact constructor đặc biệt phù hợp cho **validate + normalize**.
+This mechanism is defined in Java Language Specification `8.10.4.2, and remains in effect on modern JDKs. It is why compact constructors are especially well suited for **validate + normalize**.
 
-## 4. Ví dụ chạy được: chuẩn hóa chuỗi trước khi lưu
+## 4. Runnable example: normalizing strings before storing
 
-Tạo tệp **`TopicNormalizeDemo.java`**:
+Create the file **`TopicNormalizeDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -139,14 +139,14 @@ public class TopicNormalizeDemo {
 }
 ~~~
 
-Biên dịch và chạy trên **JDK 21 hoặc 25** (hoặc JDK đang được hỗ trợ có `--release 17`):
+Compile and run on **JDK 21 or 25** (or a supported JDK with `--release 17`):
 
 ~~~bash
 javac --release 17 TopicNormalizeDemo.java
 java TopicNormalizeDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 Java Record | CORE
@@ -156,44 +156,44 @@ invalid title
 null title
 ~~~
 
-### Giải thích từng bước
+### Step-by-step explanation
 
-- `Objects.requireNonNull(title, "title")` phát hiện `null` trước khi gọi `strip()`. Nếu không kiểm tra tường minh, `title.strip()` vẫn ném `NullPointerException` nhưng thông báo có thể kém rõ và không định vị được hợp đồng dữ liệu.
-- `String.strip()` bỏ khoảng trắng ở đầu/cuối theo khái niệm khoảng trắng của Java; **không tự gộp tất cả khoảng trắng bên trong chuỗi**.
-- `code.strip().toUpperCase(Locale.ROOT)` chỉ phù hợp vì trong **ví dụ này** mã phân loại `code` được định nghĩa là **không phân biệt hoa/thường**. Dùng `Locale.ROOT` để tránh kết quả đổi chữ theo locale của máy. Không áp dụng tùy tiện phép đổi chữ cho email, token, mật khẩu hoặc mọi định danh.
-- Validation `isEmpty()` được đặt **sau** chuẩn hóa, vì `"   "` chỉ trở thành chuỗi rỗng sau `strip()`.
-- Sau thân `Topic { ... }`, compiler lưu **`"Java Record"`** và **`"CORE"`** vào các component field. Accessor `first.title()`/`first.code()` đọc những giá trị đã chuẩn.
-- Hai record được tạo từ biểu diễn đầu vào khác nhau nhưng chuẩn hóa về cùng cặp component nên `equals` trả `true`. Vì `equals` bằng nhau, `hashCode` cũng phải bằng nhau; không cần kiểm tra giá trị hash cụ thể.
-- `new Topic("   ", "core")` ném `IllegalArgumentException`; `new Topic(null, "core")` ném `NullPointerException`. Không đối tượng `Topic` nào được tạo thành công từ hai lời gọi đó.
+- `Objects.requireNonNull(title, "title")` catches `null` before calling `strip()`. Without an explicit check, `title.strip()` still throws `NullPointerException`, but the message can be less clear and fails to pinpoint the data contract.
+- `String.strip()` removes leading/trailing whitespace per Java's whitespace definition; **it does not collapse internal whitespace inside the string**.
+- `code.strip().toUpperCase(Locale.ROOT)` is only appropriate because in **this example** the classification `code` is defined as **case-insensitive**. Using `Locale.ROOT` avoids case conversion dependent on the machine's locale. Do not arbitrarily apply case conversion to emails, tokens, passwords, or arbitrary identifiers.
+- The `isEmpty()` validation is placed **after** normalization, since `"   "` only becomes an empty string after `strip()`.
+- After the `Topic { ... }` body, the compiler stores **`"Java Record"`** and **`"CORE"`** into the component fields. Accessors `first.title()`/`first.code()` read those canonical values.
+- Two records constructed from different input representations normalize to the same component pair, so `equals` returns `true`. Since `equals` is true, `hashCode` must also be equal; checking the specific hash integer is unnecessary.
+- `new Topic("   ", "core")` throws `IllegalArgumentException`; `new Topic(null, "core")` throws `NullPointerException`. No `Topic` object is successfully created from either call.
 
-### Điều kiện nào cần xác định trong nghiệp vụ?
+### Which conditions must be defined by business rules?
 
-Nếu hệ thống thật cần giữ khoảng trắng trong `title`, hoặc `code` thực sự phân biệt hoa/thường, **không dùng** quy tắc trên. Mục đích của ví dụ là minh họa cách áp dụng một chính sách chuẩn hóa **đã được định nghĩa**, không đưa ra chính sách mặc định cho mọi trường dữ liệu.
+If a real system needs to preserve whitespace in `title`, or `code` is actually case-sensitive, **do not use** the rules above. The example aims to illustrate how to apply a **defined** normalization policy, not to prescribe a default policy for every data field.
 
-## 5. Tham số ngầm định không phải trường record
+## 5. Implicit parameters are not record fields
 
-Trong một compact constructor của `record Topic(String title, String code)`:
+In a compact constructor of `record Topic(String title, String code)`:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `title` trong `Topic { ... }` | Tham số constructor ngầm định `String title`, có thể gán lại trong thân constructor. |
-| `title = title.strip();` | Đưa **tham số** về biểu diễn chuẩn. |
-| `this.title` | Component field `private final` do Java sinh; không được tự gán trong thân compact constructor. |
-| `title()` sau khi khởi tạo | Accessor đọc trường đã được compiler gán bằng tham số cuối cùng. |
-| `this.title = title;` trong compact constructor | **Sai**: field assignment này bị Java cấm trong compact constructor. |
+| `title` inside `Topic { ... }` | Implicit constructor parameter `String title`, which can be reassigned in the constructor body. |
+| `title = title.strip();` | Brings the **parameter** to its canonical representation. |
+| `this.title` | `private final` component field generated by Java; must not be manually assigned in a compact constructor body. |
+| `title()` after construction | Accessor reading the field assigned by the compiler from the final parameter value. |
+| `this.title = title;` in a compact constructor | **Incorrect**: this field assignment is forbidden by Java in a compact constructor. |
 
-Mã **không biên dịch**, dùng để nhận biết lỗi:
+Code that **does not compile**, used to recognize the error:
 
 ~~~java
 record WrongTitle(String title) {
     WrongTitle {
         title = title.strip();
-        this.title = title; // LỖI: compact constructor tự động gán field
+        this.title = title; // ERROR: compact constructor automatically assigns fields
     }
 }
 ~~~
 
-Cách đúng:
+Correct way:
 
 ~~~java
 record CorrectTitle(String title) {
@@ -206,17 +206,17 @@ record CorrectTitle(String title) {
 }
 ~~~
 
-Lưu ý thêm:
+Additional notes:
 
-- Không khai báo lại tham số ngay trong thân bằng `String title = ...`: tên `title` đã được Java cấp cho tham số ngầm định. Chỉ **gán lại**: `title = ...`.
-- Compact constructor **không được có câu lệnh `return`**, kể cả `return;`. Muốn bác bỏ dữ liệu, dùng ngoại lệ hợp lệ.
-- Không gọi `this(...)` hoặc `super(...)` bên trong compact constructor. Việc khởi tạo các component đã được quy định bởi chính cơ chế compact canonical constructor.
-- Không thể có **cả** compact canonical constructor và canonical constructor dạng đầy đủ trong **cùng một record**. Chọn **một** cách định nghĩa canonical constructor.
-- Không lấy dữ liệu qua accessor khi các field chưa được hoàn tất khởi tạo; sử dụng **tham số ngầm định** để kiểm tra và chuẩn hóa trong thân constructor.
+- Do not redeclare the parameter inside the body with `String title = ...`: the name `title` is already given by Java to the implicit parameter. Only **reassign** it: `title = ...`.
+- A compact constructor **must not contain a `return` statement**, not even `return;`. To reject data, throw an appropriate exception.
+- Do not call `this(...)` or `super(...)` inside a compact constructor. Initialization of the components is already governed by the compact canonical constructor mechanism itself.
+- You cannot have **both** a compact canonical constructor and a full canonical constructor in **the same record**. Pick **one** way to define the canonical constructor.
+- Do not read data via accessors while fields have not finished initializing; use the **implicit parameters** to validate and normalize inside the constructor body.
 
-## 6. So sánh compact constructor với canonical constructor dạng đầy đủ
+## 6. Comparing compact constructors with full canonical constructors
 
-Hai cách dưới đây diễn đạt cùng một chính sách: chuẩn hóa đầu vào rồi lưu kết quả. Đặt cả hai record vào tệp **`ConstructorStyleDemo.java`**:
+Both styles below express the same policy: normalize input and then store the result. Put both records in the file **`ConstructorStyleDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -257,34 +257,34 @@ public class ConstructorStyleDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 ConstructorStyleDemo.java
 java ConstructorStyleDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 ALPHA
 ALPHA
 ~~~
 
-**Điểm khác biệt quan trọng:**
+**Important differences:**
 
-- `CompactTag { ... }` **không khai báo danh sách tham số và không gán field**; Java ngầm cung cấp cả hai phần đó. Đổi `value` trong thân constructor có tác dụng đến giá trị được lưu.
-- `ExplicitTag(String value) { ... }` **khai báo đầy đủ tham số** phù hợp record header; bạn **phải tự gán** field `this.value = value` trên mọi đường kết thúc bình thường. Không phải compiler tự thêm bước gán sau thân như với dạng compact.
-- Cả hai đều là **canonical constructor** của record tương ứng, vì chịu trách nhiệm thiết lập tất cả component.
-- Trong ví dụ này, dạng compact ngắn, ít lặp header và diễn tả đúng ý định “chỉ kiểm tra và chuẩn hóa tham số trước khi Java lưu”. Dạng đầy đủ hữu ích khi cần kiểm soát chi tiết việc gán component field và các quy tắc hợp lệ của constructor.
+- `CompactTag { ... }` **does not declare a parameter list and does not assign the field**; Java implicitly provides both. Updating `value` in the constructor body affects the stored value.
+- `ExplicitTag(String value) { ... }` **declares the full parameters** matching the record header; you **must manually assign** the `this.value = value` field on every normal exit path. The compiler does not append an automatic assignment step after the body as with the compact form.
+- Both are **canonical constructors** of their respective records, because they are responsible for setting all components.
+- In this example, the compact form is concise, avoids repeating the header, and expresses the intent "only validate and normalize parameters before Java stores them." The full form is useful when you need fine-grained control over component field assignments and constructor validity rules.
 
-**Quy tắc chọn:** Với record mà phần việc chính là xác thực, cắt khoảng trắng, đưa về dạng chuẩn hoặc chụp snapshot đầu vào, ưu tiên **compact constructor**. Chỉ dùng dạng đầy đủ khi có lý do cụ thể.
+**Selection rule:** For records whose main task is validating, trimming whitespace, canonicalizing, or taking input snapshots, prefer a **compact constructor**. Only use the full form when there is a specific reason.
 
-## 7. Chuẩn hóa bộ số: trường hợp thứ tự không mang ý nghĩa
+## 7. Normalizing numeric pairs: when order carries no meaning
 
-Chuẩn hóa không giới hạn ở chuỗi. Nếu một đối tượng biểu diễn **đoạn số không có hướng**, hai đầu mút `(3, 9)` và `(9, 3)` có thể được quy định là cùng một giá trị. Khi đó ta có thể sắp xếp **tham số** trước khi hoàn tất constructor.
+Normalization is not limited to strings. If an object represents an **undirected numeric interval**, the two endpoints `(3, 9)` and `(9, 3)` may be defined as the same value. In that case, we can sort the **parameters** before completing the constructor.
 
-Tạo tệp **`RangeNormalizeDemo.java`**:
+Create the file **`RangeNormalizeDemo.java`**:
 
 ~~~java
 record UnorderedRange(int low, int high) {
@@ -308,29 +308,29 @@ public class RangeNormalizeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 RangeNormalizeDemo.java
 java RangeNormalizeDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 3..9
 true
 ~~~
 
-`temporary` chỉ là biến cục bộ tạm thời; `low` và `high` ở hai phép gán là **tham số**. Khi compact constructor hoàn tất, Java tự thiết lập component field tương ứng. Vì cả hai đầu vào cho cùng cặp `(3, 9)`, `equals` trả `true`.
+`temporary` is just a temporary local variable; `low` and `high` in the two assignments are **parameters**. When the compact constructor completes, Java automatically sets the corresponding component fields. Because both inputs produce the same `(3, 9)` pair, `equals` returns `true`.
 
-**Điều kiện quan trọng:** việc đổi chỗ chỉ hợp lệ nếu miền dữ liệu xác định hai đầu mút là **không có hướng**. Với `startTime`/`endTime`, tọa độ hành trình từ A đến B, hoặc mức giá có ý nghĩa riêng cho điểm bắt đầu/kết thúc, tự đổi thứ tự có thể **che giấu lỗi**. Khi đó, hãy **ném `IllegalArgumentException`** nếu thứ tự sai, thay vì “sửa” đầu vào.
+**Important condition:** swapping is valid only if the data domain defines the two endpoints as **undirected**. For `startTime`/`endTime`, journey coordinates from A to B, or price levels with distinct start/end meanings, automatically swapping order can **hide bugs**. In those cases, **throw `IllegalArgumentException`** if the order is wrong, rather than "fixing" the input.
 
-## 8. Chuẩn hóa collection: chụp snapshot ngay trong constructor
+## 8. Normalizing collections: taking a snapshot inside the constructor
 
-Trường component của record là `private final`, nhưng `final` **không làm cho nội dung của đối tượng được tham chiếu trở thành bất biến sâu**. Nếu đưa một `ArrayList` mutable vào record mà không xử lý, caller có thể sửa danh sách gốc sau khi record được tạo.
+A record component field is `private final`, yet `final` **does not make the contents of the referenced object deeply immutable**. If you pass a mutable `ArrayList` into a record without handling it, the caller can modify the original list after the record is created.
 
-Hãy chuẩn hóa dữ liệu đầu vào thành một **danh sách không sửa đổi được**, tách khỏi danh sách mutable gốc. Tạo tệp **`LessonBatchDemo.java`**:
+Normalize the input data into an **unmodifiable list**, detached from the original mutable list. Create the file **`LessonBatchDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -367,14 +367,14 @@ public class LessonBatchDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 LessonBatchDemo.java
 java LessonBatchDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 Java
@@ -382,23 +382,23 @@ Java
 unmodifiable
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `lessons = List.copyOf(...)` gán lại **tham số ngầm định** sang danh sách không sửa đổi được.
-2. Sau khi constructor kết thúc, field `lessons` nhận **tham chiếu đến danh sách đã chuẩn hóa**.
-3. Thêm `"C"` vào `original` không thay đổi `batch.lessons()`, vì `List.copyOf` tạo snapshot không sửa đổi được đối với nguồn mutable trong ví dụ.
-4. Gọi `batch.lessons().add("D")` ném `UnsupportedOperationException`, được bắt để in `unmodifiable`.
-5. `List.copyOf` không chấp nhận phần tử `null`; nếu đó là giá trị đầu vào hợp lệ theo nghiệp vụ thì cần **chính sách khác**.
+1. `lessons = List.copyOf(...)` reassigns the **implicit parameter** to an unmodifiable list.
+2. After the constructor finishes, the `lessons` field receives the **reference to the normalized list**.
+3. Adding `"C"` to `original` does not change `batch.lessons()`, because `List.copyOf` creates an unmodifiable snapshot for the mutable source in the example.
+4. Calling `batch.lessons().add("D")` throws `UnsupportedOperationException`, which is caught to print `unmodifiable`.
+5. `List.copyOf` does not accept `null` elements; if that is a valid business input, **another policy** is required.
 
-**Giới hạn:** `List.copyOf` là **bản sao nông**. Nếu danh sách chứa đối tượng mutable, chính các đối tượng đó vẫn có thể thay đổi từ bên ngoài. Khi yêu cầu bất biến sâu, hãy dùng các **kiểu phần tử bất biến**, tạo snapshot của từng phần tử hoặc chọn mô hình dữ liệu khác. Không mô tả record như một bảo đảm bất biến sâu tự động.
+**Limitation:** `List.copyOf` is a **shallow copy**. If the list contains mutable objects, those objects themselves can still change from outside. When deep immutability is required, use **immutable element types**, take snapshots of individual elements, or choose a different data model. Do not describe records as an automatic deep-immutability guarantee.
 
-Mảng (`int[]`, `String[]`) còn dễ gây nhầm lẫn hơn: accessor mặc định trả tham chiếu mảng, nội dung mảng có thể bị sửa, và `equals` mặc định đối với mảng không so sánh nội dung sâu. Với giá trị record mang ý nghĩa tập dữ liệu, thường ưu tiên kiểu collection phù hợp và có chính sách snapshot rõ ràng.
+Arrays (`int[]`, `String[]`) are even more error-prone: the default accessor returns the array reference, array contents can be mutated, and the default `equals` for arrays does not compare contents deeply. For record values representing a dataset, an appropriate collection type with an explicit snapshot policy is usually preferred.
 
-## 9. Constructor phụ cũng phải đi qua canonical constructor
+## 9. Secondary constructors must also go through the canonical constructor
 
-Một record có thể có **constructor phụ** (non-canonical constructor), nhưng các constructor phụ phải ủy quyền sang một constructor khác của cùng record qua `this(...)`, cuối cùng dẫn tới canonical constructor. Nhờ đó, dữ liệu từ nhiều cách khởi tạo đều đi qua **một nơi chuẩn hóa**.
+A record may have **secondary constructors** (non-canonical constructors), but secondary constructors must delegate to another constructor of the same record via `this(...)`, ultimately leading to the canonical constructor. That ensures data from multiple entry points goes through **a single normalization point**.
 
-Tạo tệp **`HandleDemo.java`**:
+Create the file **`HandleDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -431,61 +431,61 @@ public class HandleDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 HandleDemo.java
 java HandleDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 guest
 alice
 ~~~
 
-Cách đọc:
+How to read it:
 
-- `Handle(String value)` là chữ ký **canonical constructor**, được hiện thực bằng compact constructor `Handle { ... }`.
-- `Handle() { this("guest"); }` là constructor phụ, cung cấp một giá trị mặc định hợp lệ rồi ủy quyền tới canonical constructor.
-- `new Handle("  ALICE ")` đi trực tiếp qua canonical constructor và được chuẩn hóa thành `"alice"`.
-- **Không lặp lại quy tắc chuẩn hóa ở mọi constructor phụ**: tập trung nó tại canonical constructor giúp mọi đường khởi tạo tuân theo cùng một hợp đồng.
+- `Handle(String value)` is the **canonical constructor** signature, implemented using the compact constructor `Handle { ... }`.
+- `Handle() { this("guest"); }` is a secondary constructor supplying a valid default value and delegating to the canonical constructor.
+- `new Handle("  ALICE ")` goes directly through the canonical constructor and is normalized to `"alice"`.
+- **Do not duplicate normalization rules in every secondary constructor**: centralizing them in the canonical constructor makes every construction path follow the same contract.
 
-Việc có constructor phụ **không làm record trở thành mutable**. Các component field vẫn được gán một lần trong quá trình xây dựng đối tượng.
+Having secondary constructors **does not make a record mutable**. Component fields are still assigned once during object construction.
 
-## 10. Quy tắc thiết kế một chuỗi normalize + validate
+## 10. Rules for designing a normalize + validate chain
 
-Thứ tự thường rõ ràng như sau:
+A typically clear sequence is:
 
 ~~~text
-Đầu vào
-  -> kiểm tra null và lỗi cơ bản
-  -> biến đổi theo chính sách miền dữ liệu
-  -> kiểm tra các bất biến trên giá trị đã chuẩn hóa
-  -> (nếu cần) sao chép phòng vệ các đối tượng mutable
-  -> kết thúc compact constructor bình thường
-  -> Java tự gán component field
+Input
+  -> check null and basic errors
+  -> transform according to domain policy
+  -> validate invariants on the normalized value
+  -> (if needed) defensively copy mutable objects
+  -> compact constructor finishes normally
+  -> Java auto-assigns component fields
 ~~~
 
-Thứ tự có thể điều chỉnh theo miền dữ liệu. Ví dụ, muốn bảo toàn báo lỗi của dữ liệu gốc thì kiểm tra một số tiền điều kiện trước khi chuẩn hóa; muốn tránh một tên chỉ có dấu cách thì kiểm tra rỗng **sau** `strip()`. Với danh sách, có thể kiểm tra và chuẩn hóa **từng phần tử** trước `List.copyOf`, nếu hợp đồng yêu cầu.
+The order can be adjusted per domain. For example, to preserve error reporting on raw input, check some preconditions before normalizing; to catch a name consisting only of spaces, check emptiness **after** `strip()`. For lists, you can validate and normalize **each element** before `List.copyOf` if required by the contract.
 
-### Các tiêu chí của hàm chuẩn hóa tốt
+### Criteria of a good normalizer
 
-- **Có chủ đích:** xuất phát từ quy ước được công bố của component.
-- **Ổn định:** cùng input và cùng chính sách cho cùng output; tránh phụ thuộc ngầm vào locale hoặc múi giờ hệ thống.
-- **Idempotent:** chuẩn hóa một giá trị đã chuẩn thường không đổi nó nữa: `normalize(normalize(x)).equals(normalize(x))`.
-- **Không gây tác dụng phụ:** tránh sửa trực tiếp collection mutable thuộc caller; tránh ghi log dữ liệu nhạy cảm hoặc gọi dịch vụ ngoài trong constructor.
-- **Không mất thông tin ngoài ý muốn:** không tự loại dấu tiếng Việt, thay dấu câu, ép chữ hoa hoặc gộp khoảng trắng giữa câu nếu hợp đồng không cho phép.
-- **Phát hiện lỗi sớm:** dữ liệu không thể đưa về dạng hợp lệ phải bị từ chối với ngoại lệ rõ ràng.
+- **Intentional:** derived from the published specification of the component.
+- **Deterministic:** same input and same policy produce the same output; avoid implicit dependence on the system locale or time zone.
+- **Idempotent:** normalizing an already canonical value typically leaves it unchanged: `normalize(normalize(x)).equals(normalize(x))`.
+- **Side-effect free:** avoid mutating the caller's mutable collections directly; avoid logging sensitive data or calling external services in constructors.
+- **No unintended data loss:** do not strip diacritics, alter punctuation, force uppercase, or collapse spaces inside sentences unless allowed by the contract.
+- **Fail fast:** data that cannot be brought to a valid form must be rejected with a clear exception.
 
-Một record càng có ý nghĩa **giá trị** thì việc bảo đảm các component nhất quán ngay tại constructor càng đáng giá. Không nên để cùng một thông tin nghiệp vụ tồn tại dưới nhiều biểu diễn mà những người dùng API không lường trước.
+The more a record serves as a **value** type, the more valuable it is to ensure consistent components right in the constructor. Avoid letting the same business data exist under multiple representations unexpected by API consumers.
 
-## 11. Chuẩn hóa ảnh hưởng thế nào đến equality và dữ liệu lưu giữ?
+## 11. How normalization affects equality and stored data
 
-Record tự tạo `equals`/`hashCode` theo các component nếu bạn không tự khai báo. Điều này dẫn tới một hệ quả tích cực: **so sánh hai record sẽ dựa trên các giá trị đã được lưu**, tức các giá trị **sau chuẩn hóa**.
+Records automatically generate `equals`/`hashCode` based on components unless you declare them yourself. This leads to a positive consequence: **comparing two records relies on the stored values**, i.e., the **post-normalization** values.
 
-Ví dụ trong mục 4:
+Example from section 4:
 
 ~~~text
 new Topic("  Java Record  ", " core ")
@@ -499,58 +499,58 @@ new Topic("Java Record", "CORE")
 Topic[title="Java Record", code="CORE"]
 ~~~
 
-Đây là **sơ đồ giá trị minh họa**, không phải đầu ra yêu cầu của `toString()`. Vì cả hai record có cùng kiểu và cùng cặp component, `equals` trả `true`.
+This is an **illustrative value diagram**, not the exact output required from `toString()`. Since both records have the same type and the same component pair, `equals` returns `true`.
 
-Tuy nhiên:
+However:
 
-- Hai record có **component kiểu mảng** có thể không bằng nhau mặc dù nội dung mảng giống nhau, vì `equals` của mảng không so sánh phần tử sâu.
-- Nếu component trỏ tới đối tượng mutable mà không chụp snapshot, giá trị quan sát qua accessor có thể thay đổi sau khi khởi tạo; khi dùng record đó làm key của `HashMap`, điều này có thể phá giả định ổn định của hash. Vì vậy cần đặc biệt thận trọng với component mutable.
-- Thay đổi quy tắc chuẩn hóa sau khi một API đã phát hành có thể thay đổi `equals`, khóa cache, giá trị lưu DB và cách đối chiếu dữ liệu. Hãy xem đó là **thay đổi hợp đồng dữ liệu**, có kiểm thử và kế hoạch tương thích.
+- Two records with an **array-typed component** may not be equal even if the array contents match, because array `equals` does not compare elements deeply.
+- If a component points to a mutable object without taking a snapshot, the value observed via the accessor can change after construction; when used as a `HashMap` key, this can break hash stability assumptions. Special care is therefore needed with mutable components.
+- Changing normalization rules after an API is released can alter `equals`, cache keys, database values, and data matching. Treat it as a **data contract change**, with tests and a compatibility plan.
 
-Record không mặc nhiên là cấu trúc “mọi thứ bên trong không đổi”. Tính ổn định của hành vi so sánh phụ thuộc vào **thiết kế component và chính sách chuẩn hóa/snapshot**.
+Records are not automatically structures where "everything inside never changes." Stability of comparison behavior depends on **component design and normalization/snapshot policy**.
 
-## 12. Những lỗi Java và lỗi nghiệp vụ hay gặp
+## 12. Common Java mistakes and business-logic errors
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Viết `this.name = name.strip();` trong compact constructor | Lỗi biên dịch vì gán trực tiếp component field | Gán lại **tham số**: `name = name.strip();`. |
-| Viết `return;` trong compact constructor | Lỗi biên dịch | Kết thúc thân bình thường hoặc ném ngoại lệ nếu dữ liệu không hợp lệ. |
-| Gọi `name.strip()` khi `name` có thể `null` | `NullPointerException` thiếu ngữ cảnh | Kiểm tra null trước và nêu tên component. |
-| Kiểm tra `isEmpty()` trước `strip()`, không kiểm tra lại sau | `"   "` lọt qua nhưng thành giá trị rỗng | Kiểm tra rỗng sau chuẩn hóa. |
-| Dùng `toUpperCase()` không chỉ định locale cho mã kỹ thuật | Có thể phụ thuộc locale mặc định | Với mã không phụ thuộc ngôn ngữ, áp dụng `Locale.ROOT` nếu chính sách cho phép đổi chữ. |
-| Tự lowercase email hoặc token trong mọi trường hợp | Có thể thay đổi ý nghĩa dữ liệu | Chỉ thực hiện khi miền dữ liệu xác nhận không phân biệt hoa/thường. |
-| Gọi `list.clear()` hoặc `sort()` trực tiếp trên collection của caller để chuẩn hóa | Tác dụng phụ trên dữ liệu bên ngoài | Tạo bản sao riêng rồi biến đổi; dùng `List.copyOf` cho snapshot thích hợp. |
-| Nghĩ `List.copyOf` tạo bản sao sâu | Phần tử mutable vẫn có thể thay đổi | Dùng kiểu phần tử bất biến hoặc sao chép từng phần tử. |
-| Dùng `record` với mutable component rồi giả định hash không đổi | Dữ liệu làm key trong `HashMap` có thể mất ổn định | Thiết kế component bất biến thực sự hoặc chọn đối tượng khác. |
-| Khai báo cả compact và explicit canonical constructor cùng record | Lỗi biên dịch: trùng canonical signature | Chọn một cách định nghĩa canonical constructor. |
-| Lặp chuẩn hóa tại các constructor phụ | Dễ lệch quy tắc hoặc bỏ sót đường khởi tạo | Cho constructor phụ ủy quyền về canonical constructor. |
-| Biên dịch record bằng `--release 14` | Record chưa là cú pháp chính thức ở Java 14 | Dùng `--release 17` (hoặc target từ Java 16 được compiler hỗ trợ). |
+| Writing `this.name = name.strip();` in a compact constructor | Compile-time error for directly assigning a component field | Reassign the **parameter**: `name = name.strip();`. |
+| Writing `return;` in a compact constructor | Compile-time error | Let the body finish normally or throw an exception if data is invalid. |
+| Calling `name.strip()` when `name` can be `null` | `NullPointerException` lacking context | Check null first and include the component name. |
+| Checking `isEmpty()` before `strip()`, without rechecking afterward | `"   "` slips through and becomes an empty value | Check emptiness after normalization. |
+| Using `toUpperCase()` without specifying a locale for technical codes | May depend on the default locale | For locale-independent codes, apply `Locale.ROOT` if policy allows case folding. |
+| Lowercasing emails or tokens in every case | Can alter data semantics | Perform only when the data domain confirms case-insensitivity. |
+| Calling `list.clear()` or `sort()` directly on the caller's collection to normalize | Side effect on external data | Create a private copy and transform it; use `List.copyOf` for an appropriate snapshot. |
+| Thinking `List.copyOf` makes a deep copy | Mutable elements can still be modified | Use immutable element types or copy each element individually. |
+| Using `record` with mutable components and assuming constant hashes | Data used as a `HashMap` key may become unstable | Design truly immutable components or choose a different object model. |
+| Declaring both compact and explicit canonical constructors in the same record | Compile-time error: duplicate canonical signature | Choose one way to define the canonical constructor. |
+| Duplicating normalization across secondary constructors | Easy for rules to diverge or miss a construction path | Have secondary constructors delegate to the canonical constructor. |
+| Compiling records with `--release 14` | Records were not yet standard syntax in Java 14 | Use `--release 17` (or a target from Java 16 supported by the compiler). |
 
-### Hai trường hợp phải tránh “sửa hộ” input
+### Two cases where "helpful auto-fixing" of input must be avoided
 
-**Tên tài khoản phân biệt chữ hoa/thường:** `"Admin"` và `"admin"` có thể là hai định danh khác nhau theo chính sách hệ thống. Tự chuyển chữ sẽ làm hai giá trị nhập vào bị nhập làm một.
+**Case-sensitive account names:** `"Admin"` and `"admin"` may be two distinct identifiers per system policy. Automatically changing case merges two distinct inputs into one.
 
-**Khoảng thời gian có hướng:** `start=18:00`, `end=09:00` có thể là lỗi cần báo rõ, hoặc có ý nghĩa kéo dài sang ngày sau. Tự hoán đổi hai đầu mút như ví dụ `UnorderedRange` sẽ làm mất ý nghĩa ban đầu. Mỗi quy tắc chuẩn hóa phải gắn với nghiệp vụ cụ thể.
+**Directed time intervals:** `start=18:00`, `end=09:00` might be an error to report clearly, or might mean spanning into the next day. Automatically swapping the endpoints as in `UnorderedRange` loses the original meaning. Every normalization rule must be tied to specific business semantics.
 
-## 13. Kiểm thử: nguyên tắc và trường hợp cần bao phủ
+## 13. Testing: principles and cases to cover
 
-Không chỉ kiểm tra “có biên dịch”, hãy kiểm tra **giá trị record sau khởi tạo** và **trường hợp bị bác bỏ**.
+Do not check only "does it compile"; verify **the record's values after construction** and **rejected cases**.
 
-| Nhóm kiểm thử | Đầu vào | Kỳ vọng |
+| Test group | Input | Expectation |
 | --- | --- | --- |
-| Chuỗi thông thường | `"Java", "CORE"` | Accessor giữ nguyên đúng giá trị. |
-| Chuỗi có khoảng trắng thừa | `"  Java  ", " core "` | Với chính sách ví dụ: `"Java", "CORE"`. |
-| Giá trị tương đương sau chuẩn hóa | Hai `Topic` có input khác biểu diễn | `equals` bằng `true`, `hashCode` bằng nhau. |
-| Chuỗi chỉ chứa khoảng trắng | `"   "` cho `title` | Ném `IllegalArgumentException`, không có record hợp lệ. |
-| Component `null` | `null` cho `title` | Ném `NullPointerException` tại bước tiền điều kiện. |
-| Khoảng hai đầu mút đảo ngược nhưng vô hướng | `(9, 3)` | Record `UnorderedRange(3, 9)`. |
-| Collection mutable từ caller | `ArrayList` sau đó thêm phần tử | Snapshot trong record không thay đổi. |
-| Sửa danh sách trả từ accessor | Gọi `add` trên `List.copyOf` | Ném `UnsupportedOperationException`. |
-| Constructor phụ | `new Handle()` | Đi qua canonical constructor, tạo `"guest"`. |
+| Normal strings | `"Java", "CORE"` | Accessors preserve exact values. |
+| Strings with extra whitespace | `"  Java  ", " core "` | Per example policy: `"Java", "CORE"`. |
+| Equivalent values after normalization | Two `Topic` instances with different input forms | `equals` is `true`, `hashCode` matches. |
+| Whitespace-only string | `"   "` for `title` | Throws `IllegalArgumentException`, no valid record created. |
+| `null` component | `null` for `title` | Throws `NullPointerException` at the precondition step. |
+| Reversed undirected interval endpoints | `(9, 3)` | Record `UnorderedRange(3, 9)`. |
+| Mutable collection from caller | `ArrayList` with elements added later | Snapshot inside record does not change. |
+| Modifying list returned from accessor | Call `add` on `List.copyOf` | Throws `UnsupportedOperationException`. |
+| Secondary constructor | `new Handle()` | Goes through canonical constructor, produces `"guest"`. |
 
-Đối với dữ liệu thực tế còn cần trường hợp Unicode, độ dài tối đa, ký tự đặc biệt, phần tử collection `null` và phần tử mutable; tiêu chí cụ thể phải xuất phát từ hợp đồng miền dữ liệu. **Không** giả định `strip()` tự xử lý mọi biến thể khoảng trắng Unicode, cũng không gộp tất cả biến thể chuỗi thành cùng một giá trị nếu chưa có quy tắc rõ ràng.
+For real-world data, also consider Unicode cases, maximum lengths, special characters, `null` collection elements, and mutable elements; specific criteria must stem from the domain data contract. **Do not** assume `strip()` handles all Unicode whitespace variants automatically, nor collapse all string variants into one value without an explicit rule.
 
-Có thể chạy lại toàn bộ ví dụ độc lập của bài:
+You can re-run all standalone examples from this article:
 
 ~~~bash
 javac --release 17 TopicNormalizeDemo.java
@@ -569,35 +569,35 @@ javac --release 17 HandleDemo.java
 java HandleDemo
 ~~~
 
-Các ví dụ đều dùng tính năng record **chính thức** từ Java 16. Lệnh `--release 17` chọn API, cú pháp và class file tương thích với Java 17; bản thân compiler vẫn đến từ JDK hiện đang được cài. Với `javac --help`, kiểm tra trình biên dịch bạn dùng có hỗ trợ `--release 17` hay không.
+All examples use the **official** record feature from Java 16. `--release 17` selects the API, syntax, and class files compatible with Java 17; the compiler itself comes from the currently installed JDK. With `javac --help`, check whether your compiler supports `--release 17`.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài 1 — Chuẩn hóa mã khóa học
+### Exercise 1 — Normalize a course code
 
-Tạo `record CourseCode(String value)` với compact constructor:
+Create `record CourseCode(String value)` with a compact constructor:
 
-- Bác bỏ `null`, cắt khoảng trắng đầu/cuối.
-- Nếu **quy ước hệ thống cho phép** mã không phân biệt hoa/thường, đổi thành chữ hoa bằng `Locale.ROOT`.
-- Bác bỏ chuỗi rỗng sau chuẩn hóa.
+- Reject `null`, strip leading/trailing whitespace.
+- If **system conventions permit** case-insensitive codes, convert to uppercase using `Locale.ROOT`.
+- Reject empty strings after normalization.
 
-Kiểm chứng `new CourseCode("  jav-014  ").value()` thành `"JAV-014"` theo quy tắc giả định, và `new CourseCode("   ")` bị bác bỏ.
+Verify that `new CourseCode("  jav-014  ").value()` becomes `"JAV-014"` under the assumed rule, and `new CourseCode("   ")` is rejected.
 
-### Bài 2 — So sánh hai kiểu constructor
+### Exercise 2 — Compare two constructor styles
 
-Viết hai record khác tên nhưng cùng component `String name`. Một record dùng compact canonical constructor; record còn lại dùng explicit canonical constructor. Cả hai đưa `"  Lan  "` về `"Lan"`. Giải thích **constructor nào phải viết `this.name = name`** và vì sao.
+Write two differently named records with the same component `String name`. One uses a compact canonical constructor; the other uses an explicit canonical constructor. Both turn `"  Lan  "` into `"Lan"`. Explain **which constructor must write `this.name = name`** and why.
 
-### Bài 3 — Snapshot của dữ liệu đầu vào
+### Exercise 3 — Snapshot of input data
 
-Tạo `record Exam(String title, List<String> questions)`. Trong compact constructor, kiểm tra title hợp lệ và dùng `List.copyOf` cho danh sách. Sửa danh sách đầu vào sau khi tạo record; kiểm chứng accessor không nhìn thấy sự thay đổi. Nêu vì sao giải pháp chưa bảo đảm bất biến sâu nếu phần tử không phải kiểu bất biến.
+Create `record Exam(String title, List<String> questions)`. In the compact constructor, validate `title` and use `List.copyOf` for the list. Mutate the input list after creating the record; verify the accessor sees no change. Explain why this solution does not guarantee deep immutability if elements are not immutable types.
 
-### Bài 4 — Chuẩn hóa hay từ chối?
+### Exercise 4 — Normalize or reject?
 
-Với `record Schedule(LocalTime start, LocalTime end)`, nếu `start` muộn hơn `end` trong một lịch **chỉ cho phép trong cùng ngày**, hãy giải thích vì sao ném ngoại lệ hợp lý hơn tự đổi hai tham số. Chỉ viết mã khi bạn đã xác định rõ chính sách xử lý khoảng thời gian đi qua nửa đêm.
+For `record Schedule(LocalTime start, LocalTime end)`, if `start` is later than `end` in a schedule **allowed only within the same day**, explain why throwing an exception is more reasonable than swapping the two parameters. Write code only after clearly defining the policy for intervals crossing midnight.
 
-### Bài 5 — Kiểm tra tính idempotent
+### Exercise 5 — Check idempotence
 
-Viết helper `normalizeCode(String input)` và xác nhận:
+Write a helper `normalizeCode(String input)` and verify:
 
 ~~~text
 normalizeCode("  core ") -> "CORE"
@@ -605,17 +605,17 @@ normalizeCode("CORE")    -> "CORE"
 normalizeCode(normalizeCode("  core ")) -> "CORE"
 ~~~
 
-Dấu mũi tên ở đây mô tả kết quả, **không phải cú pháp Java**. Giải thích vì sao tính ổn định này có lợi khi dữ liệu được khởi tạo ở nhiều nơi.
+The arrow here describes the result, **not Java syntax**. Explain why this stability is beneficial when data is constructed in multiple places.
 
-**Tiêu chí hoàn thành:** chỉ ra được (a) nơi tham số ngầm định được biến đổi; (b) lúc component field được compiler tự gán; (c) cách xử lý dữ liệu không hợp lệ; (d) vì sao bản sao phòng vệ đôi khi bắt buộc; và (e) cách chọn quy tắc không làm mất ý nghĩa đầu vào.
+**Completion criteria:** be able to point out (a) where implicit parameters are transformed; (b) when component fields are auto-assigned by the compiler; (c) how invalid data is handled; (d) why defensive copies are sometimes mandatory; and (e) how to choose rules that do not lose input meaning.
 
-## 15. Nguồn chuẩn để tra cứu
+## 15. Authoritative sources for reference
 
-- [Java Language Specification 26, `8.10.4.2 — Compact Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.4.2): quy định tham số ngầm định, các điều cấm trong thân constructor và thời điểm compiler gán component field.
-- [Oracle Java 25 Language Guide — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): ví dụ canonical và compact constructor, constructor phụ.
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): thiết kế record chính thức từ Java 16.
-- [Java SE 25 API — `String.strip()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#strip()): đặc tả việc bỏ khoảng trắng đầu/cuối.
-- [Java SE 25 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): danh sách không sửa đổi được, giới hạn phần tử null và sao chép nông.
-- [Java SE 25 API — `Locale.ROOT`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html#ROOT): locale trung lập cho biến đổi ký tự không phụ thuộc ngôn ngữ khi chính sách cho phép.
+- [Java Language Specification 26, `8.10.4.2 — Compact Canonical Constructors](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.4.2): specifies implicit parameters, prohibitions inside the constructor body, and when the compiler assigns component fields.
+- [Oracle Java 25 Language Guide — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): examples of canonical and compact constructors, secondary constructors.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): official record design from Java 16.
+- [Java SE 25 API — `String.strip()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#strip()): specification for stripping leading/trailing whitespace.
+- [Java SE 25 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable list, null element restrictions, and shallow copying.
+- [Java SE 25 API — `Locale.ROOT`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html#ROOT): neutral locale for language-independent character transformations when policy permits.
 
-**Ghi nhớ:** trong **compact constructor**, hãy chỉnh **tham số** để đưa dữ liệu hợp lệ về biểu diễn chuẩn; khi thân constructor hoàn tất bình thường, **Java tự lưu giá trị tham số cuối cùng vào các field `private final`**. Đó là cơ chế chính thức, rõ ràng và bền vững để đảm bảo mọi record mới được tạo đáp ứng hợp đồng dữ liệu.
+**Takeaway:** inside a **compact constructor**, adjust the **parameters** to bring valid data into its canonical representation; when the constructor body completes normally, **Java automatically stores the final parameter values into the `private final` fields**. That is the official, clear, and durable mechanism for ensuring every newly created record satisfies its data contract.

@@ -1,60 +1,60 @@
-# Lựa chọn giữa callback, CompletableFuture và virtual thread trong Java 27
+# Choosing Between Callbacks, CompletableFuture, and Virtual Threads in Java 27
 
-Trong ứng dụng Java, một thao tác có thể cần gọi HTTP, đọc database, lấy cấu hình hoặc chờ phản hồi từ hệ thống ngoài. Có nhiều cách tổ chức công việc này: truyền **callback** để được gọi khi kết quả đến, trả về **`CompletableFuture<T>`** để ghép các bước xử lý, hoặc viết mã **blocking tuần tự bên trong virtual thread** để diễn đạt một tác vụ theo thứ tự tự nhiên.
+In a Java application, an operation may need to make an HTTP call, read from a database, fetch configuration, or await a response from an external system. There are several ways to structure this work: passing a **callback** to be invoked when the result arrives, returning a **`CompletableFuture<T>`** to compose processing steps, or writing **sequential blocking code inside a virtual thread** to express a task in natural control-flow order.
 
-Ba cách này đều hữu ích và vẫn được hỗ trợ trong **Java 27**. Không có quy tắc “mọi callback đều lỗi thời”, “mọi thứ phải là future”, hay “virtual threads thay thế tất cả các API bất đồng bộ”. Lựa chọn đúng phụ thuộc vào **kiểu API nguồn, hình dạng luồng công việc, nhu cầu cancellation, khả năng quản lý vòng đời và giới hạn tài nguyên**.
+All three approaches remain useful and supported in **Java 27**. There is no rule that "all callbacks are obsolete," "everything must be a future," or "virtual threads replace all asynchronous APIs." The right choice depends on the **source API style, workflow shape, cancellation needs, lifecycle management capability, and resource limits**.
 
-Bài thuộc chương **Tác vụ bất đồng bộ** của module **Java 27 và các kiến thức liên quan**. Nội dung chỉ dựa trên các API Java hiện hành, ổn định; các API còn ở trạng thái preview nếu có được đề cập sẽ được phân biệt rõ với giải pháp chuẩn dùng trong ví dụ.
+This lesson belongs to the **Asynchronous Tasks** chapter of the **Java 27 and Related Knowledge** module. Its contents rely only on current, stable Java APIs; any preview APIs mentioned are clearly distinguished from the standard solutions used in examples.
 
-## 1. Trước hết, phân biệt bất đồng bộ và song song
+## 1. First, distinguish asynchronous from parallel
 
-**Bất đồng bộ** (*asynchronous*) mô tả cách người gọi không nhất thiết phải chờ kết quả hoàn tất ngay ở dòng gọi. **Đồng thời** (*concurrency*) mô tả việc có nhiều công việc đang tiến triển trong cùng khoảng thời gian. **Song song** (*parallelism*) là việc có nhiều công việc thực sự chạy cùng lúc trên tài nguyên xử lý.
+**Asynchronous** describes how a caller does not necessarily wait for completion right at the call line. **Concurrency** describes multiple tasks making progress within overlapping time intervals. **Parallelism** refers to multiple tasks literally executing at the exact same instant on compute resources.
 
-Một lời gọi có thể bất đồng bộ mà không tăng khả năng tính toán CPU. Ngược lại, mã blocking bên trong các virtual thread khác nhau vẫn có thể tạo ra rất nhiều tác vụ đồng thời.
+A call can be asynchronous without increasing CPU compute capacity. Conversely, blocking code inside separate virtual threads can still yield high task concurrency.
 
-Ví dụ ba hình dạng:
+Three structural shapes:
 
 ```text
 Callback:
-    bắt đầu thao tác ─────► nhận callback sau khi hoàn tất
-                           └─► xử lý kết quả
+    start operation ─────► receive callback after completion
+                           └─► process result
 
 CompletableFuture:
     stage A ──► thenApply B ──► thenCompose C
-           └────────► kết quả/exception trong CompletionStage
+           └────────► result/exception in CompletionStage
 
 Virtual thread:
     task:
-       lấy hồ sơ (có thể chờ I/O)
-       lấy quyền (có thể chờ I/O)
-       dựng kết quả
-    toàn bộ task chạy trong một virtual Thread
+       fetch profile (may block on I/O)
+       fetch permissions (may block on I/O)
+       build result
+    entire task runs in one virtual Thread
 ```
 
-Điều cần hỏi không phải “cách nào bất đồng bộ hơn”, mà là **nơi nào phải chờ, ai giữ trạng thái và kết quả, và ai chịu trách nhiệm kết thúc hoặc hủy các công việc liên quan**.
+The real question is not "which approach is more asynchronous," but **where waiting occurs, who holds state and results, and who is responsible for terminating or cancelling related work**.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick comparison table
 
-| Tiêu chí | Callback | `CompletableFuture` | Virtual thread |
+| Criterion | Callback | `CompletableFuture` | Virtual thread |
 | --- | --- | --- | --- |
-| Giao diện phổ biến | `start(input, callback)` | `CompletableFuture<T>` / `CompletionStage<T>` | Hàm thường chạy trong `Thread` hoặc `ExecutorService` |
-| Kết quả | Truyền qua hàm callback | Nằm trong future, lấy/ghép bằng stage | Có thể trả trực tiếp trong `Callable<T>` hoặc thông qua `Future<T>` |
-| Mã ở người gọi | Đăng ký hàm xử lý thành công/thất bại | `thenApply`, `thenCompose`, `thenCombine`, `handle`... | Trình tự lệnh bình thường, `try/catch/finally` |
-| Phối hợp nhiều tác vụ | Cần viết cơ chế điều phối hoặc dùng thư viện | Có stage combinators | Có thể `submit` nhiều task rồi `Future.get()` |
-| Exception | Qua callback lỗi hoặc contract riêng | Exceptional completion | Exception trực tiếp trong task; qua `Future.get()` thành `ExecutionException` |
-| Chờ của thread gọi | Không bắt buộc | Không bắt buộc cho tới `join/get` | Thread gọi có thể chờ; nếu là virtual thread, blocking I/O thường mở rộng tốt |
-| Cancellation | Phụ thuộc API callback | Hủy trạng thái future; không mặc nhiên ngắt công việc gốc | Có thể yêu cầu interrupt bằng `Thread.interrupt`/`Future.cancel(true)` |
-| Ngữ cảnh thực thi | Do API quyết định nơi gọi callback | Do phương thức stage và executor quyết định | Ngữ cảnh trong chính virtual thread |
-| Phù hợp | Tích hợp nguồn sự kiện/API chỉ có callback | Pipeline, composition, fan-out/fan-in | Nhiều tác vụ blocking I/O độc lập, code tuần tự dễ đọc |
-| Rủi ro | Callback lồng nhau, lỗi một lần/đa lần, callback thread | Graph phức tạp, default executor, cancellation không truyền tự động | Tạo vô hạn task, timeout, downstream overload |
+| Common interface | `start(input, callback)` | `CompletableFuture<T>` / `CompletionStage<T>` | Ordinary function running in `Thread` or `ExecutorService` |
+| Result | Passed to callback method | Held inside future, read/combined via stages | Returned directly from `Callable<T>` or via `Future<T>` |
+| Caller code | Registers success/failure handlers | `thenApply`, `thenCompose`, `thenCombine`, `handle`... | Normal imperative sequence, `try/catch/finally` |
+| Multi-task coordination | Custom orchestration or libraries needed | Built-in stage combinators | Can `submit` multiple tasks then `Future.get()` |
+| Exceptions | Error callback or custom contract | Exceptional completion | Direct exceptions inside task; `ExecutionException` via `Future.get()` |
+| Caller thread waiting | Not required | Not required until `join/get` | Calling thread may wait; on virtual threads, blocking I/O typically scales well |
+| Cancellation | Depends on callback API | Cancels future state; does not automatically interrupt source work | Interrupt request via `Thread.interrupt`/`Future.cancel(true)` |
+| Execution context | API decides where callback runs | Stage method and executor decide | Runs inside the virtual thread itself |
+| Best suited for | Event sources / callback-only APIs | Pipelines, composition, fan-out/fan-in | Many independent blocking I/O tasks, readable sequential code |
+| Risks | Deeply nested callbacks, single/multi invocation bugs, callback thread misuse | Complex graphs, default executor, non-propagating cancellation | Unbounded task creation, timeouts, downstream overload |
 
-**Lưu ý:** Cột “virtual thread” nói về **mô hình thực thi tác vụ**; hai cột còn lại chủ yếu nói về **cơ chế biểu diễn và nhận kết quả**. Chúng không hoàn toàn cùng một tầng trừu tượng: một `CompletableFuture` vẫn có thể được thực thi bởi một virtual-thread executor.
+**Note:** the "Virtual thread" column describes a **task execution model**; the other two columns primarily describe **mechanisms for representing and receiving results**. They do not sit strictly at the same abstraction layer: a `CompletableFuture` can still execute via a virtual-thread executor.
 
-## 3. Callback: giao kết quả cho một hàm được gọi về sau
+## 3. Callback: handing results to a function called later
 
-Callback thường xuất hiện trong thư viện có cơ chế I/O theo sự kiện, API UI, event loop, driver hoặc integration cũ chưa trả `CompletionStage`.
+Callbacks frequently appear in event-driven I/O libraries, UI APIs, event loops, drivers, or older integrations that do not yet return `CompletionStage`.
 
-Một API có thể thiết kế:
+An API might be designed as:
 
 ```java
 interface ResultCallback<T> {
@@ -67,41 +67,41 @@ interface UserGateway {
 }
 ```
 
-Người gọi:
+Caller:
 
 ```java
 gateway.findUser("u1", new ResultCallback<>() {
     @Override
     public void completed(String user) {
-        System.out.println("Đã tìm: " + user);
+        System.out.println("Found: " + user);
     }
 
     @Override
     public void failed(Throwable error) {
-        System.err.println("Không tìm được: " + error.getMessage());
+        System.err.println("Not found: " + error.getMessage());
     }
 });
 ```
 
-Lời gọi `findUser` **có thể trả về trước khi callback chạy**, nhưng điều này **không tự suy ra chỉ từ chữ ký phương thức**. Một số API được phép gọi callback ngay trên thread gọi. Phải đọc contract cụ thể về **khi nào, trên thread nào, bao nhiêu lần và với trạng thái nào** callback được gọi.
+Calling `findUser` **may return before the callback executes**, though this **cannot be inferred from the method signature alone**. Some APIs are permitted to invoke callbacks synchronously on the calling thread. Always check the concrete contract for **when, on which thread, how many times, and in what state** callbacks are invoked.
 
-### 3.1. Một callback đúng hợp đồng cần làm rõ gì?
+### 3.1. What should a well-contracted callback clarify?
 
-Với API dùng để báo **một kết quả cuối**, nên xác định:
+For an API reporting **a single final result**, specify:
 
-1. Callback có được gọi **đúng một lần** hay có thể nhiều lần?
-2. Nếu thao tác thất bại, dùng `failed`, ném exception từ `start`, hay cả hai trong các trường hợp khác nhau?
-3. Callback được chạy trên **I/O/event-loop thread, thread-pool thread, virtual thread hay thread gọi**?
-4. Callback có thể chạy **trước khi phương thức đăng ký trả về** không?
-5. Điều gì xảy ra nếu chính callback ném exception?
-6. Có cơ chế hủy? Hủy callback hay hủy **I/O gốc**?
-7. Sau cancellation, callback có thể đến muộn không?
-8. Có bảo đảm thứ tự callback khi gọi nhiều request không?
+1. Is the callback invoked **exactly once**, or can it fire multiple times?
+2. If the operation fails, does it invoke `failed`, throw synchronously from `start`, or both depending on failure mode?
+3. Does the callback run on an **I/O/event-loop thread, thread-pool thread, virtual thread, or caller thread**?
+4. Can the callback run **before the registration call returns**?
+5. What happens if the callback itself throws an exception?
+6. Is cancellation supported? Does it cancel only the callback or the **underlying I/O**?
+7. After cancellation, can a late callback still arrive?
+8. Is callback ordering guaranteed across multiple requests?
 
-Ví dụ cách **không nên** xử lý:
+Example of how **not** to handle it:
 
 ```java
-// Sai về ý định: ngoại lệ từ completed() lại bị coi là lỗi thao tác gốc.
+// Wrong intent: an exception thrown by completed() gets treated as an operation failure.
 // try {
 //     Result result = performWork();
 //     callback.completed(result);
@@ -110,12 +110,12 @@ Ví dụ cách **không nên** xử lý:
 // }
 ```
 
-Nếu `completed` tự ném lỗi, code trên có thể gọi `failed` sau `completed` và vi phạm hợp đồng chỉ một kết quả. Hãy tách giai đoạn **tính kết quả** khỏi giai đoạn **thông báo callback**; xử lý ngoại lệ của consumer theo chính sách riêng.
+If `completed` throws, the code above could call `failed` after `completed`, violating a single-outcome contract. Separate **computing the result** from **notifying the callback**, and handle consumer exceptions under a separate policy.
 
-### 3.2. Callback lồng nhau và khó quản lý lỗi
+### 3.2. Nested callbacks and tangled error management
 
 ```java
-// Pseudocode: các phương thức sau là API callback bên ngoài.
+// Pseudocode: methods below represent external callback APIs.
 findUser("u1", user -> {
     findOrders(user, orders -> {
         calculateTotal(orders, total -> {
@@ -125,19 +125,19 @@ findUser("u1", user -> {
 });
 ```
 
-Việc lồng nhiều tầng khiến xử lý lỗi, timeout, hủy toàn chuỗi và ghép các nhánh độc lập khó theo dõi. Không có nghĩa callback luôn không tốt: nếu sự kiện là **dòng vô hạn** (UI events, message stream), callback/listener có thể vẫn là hình thức tự nhiên.
+Deep nesting makes error handling, timeouts, whole-chain cancellation, and combining independent branches hard to follow. That does not mean callbacks are always bad: for **unbounded event streams** (UI events, message streams), callbacks/listeners may remain natural.
 
-Với công việc có **một kết quả cuối**, chuyển callback thành `CompletionStage` có thể giúp biểu diễn chuỗi tác vụ rõ ràng hơn.
+For work producing **one final result**, adapting callbacks into `CompletionStage` can express task chains more cleanly.
 
-## 4. CompletableFuture: một kết quả và các bước phụ thuộc
+## 4. CompletableFuture: a single result and dependent steps
 
-`java.util.concurrent.CompletableFuture<T>` triển khai cả `Future<T>` lẫn `CompletionStage<T>`. Nó biểu diễn một kết quả có thể:
+`java.util.concurrent.CompletableFuture<T>` implements both `Future<T>` and `CompletionStage<T>`. It represents a result that can be:
 
-- Chưa hoàn tất.
-- Hoàn tất bình thường với giá trị `T` (giá trị này có thể là `null` theo contract).
-- Hoàn tất thất bại với exception hoặc do cancellation.
+- Incomplete.
+- Completed normally with a value `T` (which may be `null` per contract).
+- Completed exceptionally with an exception or due to cancellation.
 
-Một ví dụ:
+An example:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -146,18 +146,18 @@ CompletableFuture<String> user =
         CompletableFuture.supplyAsync(() -> "Lan");
 
 CompletableFuture<String> greeting =
-        user.thenApply(name -> "Xin chào, " + name);
+        user.thenApply(name -> "Hello, " + name);
 
-System.out.println(greeting.join()); // Xin chào, Lan
+System.out.println(greeting.join()); // Hello, Lan
 ```
 
-`supplyAsync` khởi tạo một tác vụ bất đồng bộ để cung cấp giá trị. `thenApply` tạo **stage phụ thuộc**, được thực hiện khi stage trước hoàn tất bình thường; `join()` chờ kết quả và có thể block người gọi.
+`supplyAsync` starts an asynchronous task to supply a value. `thenApply` creates a **dependent stage** that executes when the prior stage completes normally; `join()` awaits the result and may block the caller.
 
-Khác với callback tự thiết kế, `CompletionStage` đã định nghĩa sẵn các phép **biến đổi, nối tiếp, kết hợp và xử lý lỗi**. Nhưng nó không tự cung cấp timeout cho mọi I/O bên dưới, không bảo đảm tự hủy chuỗi tác vụ và không quyết định kiến trúc backpressure thay ứng dụng.
+Unlike hand-rolled callbacks, `CompletionStage` provides standard **transformation, chaining, combination, and error-handling** operators. However, it does not automatically provide timeouts for underlying I/O, guarantee automatic chain cancellation, or decide backpressure architecture for the application.
 
-## 5. Ba phép ghép CompletableFuture quan trọng
+## 5. Three key CompletableFuture combinators
 
-### 5.1. `thenApply`: biến đổi giá trị của một stage
+### 5.1. `thenApply`: transform a stage's value
 
 ```java
 CompletableFuture<Integer> length =
@@ -167,11 +167,11 @@ CompletableFuture<Integer> length =
 System.out.println(length.join()); // 7
 ```
 
-Hàm `String -> Integer` biến đổi một giá trị đã có thành giá trị mới. Nếu stage nguồn hoàn tất thất bại, hàm biến đổi không chạy và lỗi được chuyển tới stage phụ thuộc theo quy tắc exceptional completion.
+The `String -> Integer` function transforms an existing value into a new value. If the source stage completes exceptionally, the transformation does not run and the error propagates to the dependent stage under exceptional completion rules.
 
-### 5.2. `thenCompose`: bước sau cũng trả CompletionStage
+### 5.2. `thenCompose`: when the next step also returns a CompletionStage
 
-Giả sử một hàm tra hồ sơ trả future; bước tiếp theo tra quyền cũng trả future:
+Suppose a profile lookup returns a future, and a subsequent permission lookup also returns a future:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -190,11 +190,11 @@ CompletableFuture<String> role =
 System.out.println(role.join()); // reader
 ```
 
-Nếu dùng `thenApply(user -> findRole(user))` sẽ tạo `CompletableFuture<CompletableFuture<String>>`, tức future lồng future. `thenCompose` **làm phẳng** kết quả: `T -> CompletionStage<U>` trở thành một stage của `U`.
+Using `thenApply(user -> findRole(user))` would produce `CompletableFuture<CompletableFuture<String>>`, a nested future. `thenCompose` **flattens** the outcome: `T -> CompletionStage<U>` becomes a single stage of `U`.
 
-**Quy tắc nhớ:** `thenApply` cho `T -> U`, `thenCompose` cho `T -> CompletionStage<U>`.
+**Rule of thumb:** `thenApply` for `T -> U`, `thenCompose` for `T -> CompletionStage<U>`.
 
-### 5.3. `thenCombine`: ghép hai công việc độc lập
+### 5.3. `thenCombine`: combine two independent tasks
 
 ```java
 CompletableFuture<String> profile =
@@ -210,13 +210,13 @@ CompletableFuture<String> summary =
 System.out.println(summary.join()); // Lan (reader)
 ```
 
-`thenCombine` chỉ chạy hàm kết hợp khi **cả hai stage hoàn tất bình thường**. Nếu chúng được khởi chạy riêng và độc lập, cả hai có thể tiến triển đồng thời.
+`thenCombine` runs the combiner only when **both stages complete normally**. When launched separately and independently, both can progress concurrently.
 
-Nhưng `thenCombine` **không tự khởi chạy** hai tác vụ: với ví dụ `completedFuture`, dữ liệu đã có sẵn. Muốn tạo hai công việc thực sự, cần dùng API bất đồng bộ từ nguồn hoặc `supplyAsync` với executor thích hợp.
+However, `thenCombine` **does not start** the two tasks itself: in the `completedFuture` example, data is already ready. To create two real concurrent tasks, use async source APIs or `supplyAsync` with an appropriate executor.
 
-## 6. `allOf`, `anyOf` và giới hạn quản lý tác vụ
+## 6. `allOf`, `anyOf`, and task-management limits
 
-`CompletableFuture.allOf(a, b, ...)` tạo future hoàn tất khi toàn bộ đầu vào hoàn tất (hoặc hoàn tất thất bại theo hợp đồng). Nó **không trả trực tiếp danh sách kết quả**; người gọi phải đọc từng future.
+`CompletableFuture.allOf(a, b, ...)` creates a future completing when all inputs complete (or completing exceptionally per contract). It **does not directly return a list of results**; callers read each individual future afterward.
 
 ```java
 var a = CompletableFuture.completedFuture(10);
@@ -229,24 +229,24 @@ int sum = a.join() + b.join();
 System.out.println(sum); // 30
 ```
 
-`CompletableFuture.anyOf(a, b, ...)` tạo future hoàn tất theo stage đầu vào **được hoàn tất đầu tiên**, dù thành công hay thất bại. Kết quả có kiểu `CompletableFuture<Object>` nếu dùng API thông thường, nên cần xử lý kiểu phù hợp.
+`CompletableFuture.anyOf(a, b, ...)` creates a future completing with **whichever input stage completes first**, whether success or failure. Its return type is `CompletableFuture<Object>` under standard signatures, requiring careful type handling.
 
-Hai điều cần cảnh giác:
+Two cautions:
 
-- `anyOf` không đồng nghĩa với **“đợi kết quả thành công đầu tiên”**; một future thất bại trước có thể làm kết quả chung thất bại.
-- Hoàn tất của `allOf`/`anyOf` **không mặc nhiên hủy các tác vụ anh em**. Nếu chọn winner rồi muốn dừng losers, ứng dụng phải có cơ chế quản lý cancellation thực sự.
+- `anyOf` does not mean **"wait for the first successful result"**; an earlier failing future can cause the combined future to fail.
+- Completion of `allOf`/`anyOf` **does not automatically cancel sibling tasks**. If you pick a winner and want to stop losers, the application must implement real cancellation management.
 
-Với nhiều tác vụ có quan hệ cha–con cần xử lý thất bại và hủy theo scope, phải xem xét mô hình vòng đời trước khi tạo hàng loạt future không có người sở hữu.
+When multiple tasks share a parent–child lifecycle requiring scoped failure handling and cancellation, evaluate lifecycle ownership before spawning numerous unowned futures.
 
-## 7. Tác vụ chạy trên thread/executor nào?
+## 7. Which thread/executor do tasks run on?
 
-Đây là một trong những điểm quyết định giữa `CompletableFuture` và virtual threads.
+This is one of the decisive factors between `CompletableFuture` and virtual threads.
 
-Javadoc của `CompletableFuture` phân biệt:
+`CompletableFuture` Javadoc distinguishes:
 
-- Các phương thức **không có hậu tố `Async`** như `thenApply` có thể chạy action trên thread hoàn tất future trước, hoặc thread khác tham gia quá trình completion. **Không được giả định chúng luôn chạy trên thread đăng ký callback hay một thread đặc biệt.**
-- Các phương thức `...Async` **không cung cấp `Executor`** thường dùng `ForkJoinPool.commonPool()` làm default asynchronous executor của `CompletableFuture`, với quy tắc fallback khi common pool không đáp ứng mức parallelism tối thiểu.
-- Các overload `...Async(..., executor)` dùng executor mà ứng dụng cung cấp, giúp quản lý rõ tài nguyên và thời điểm chạy.
+- Methods **without the `Async` suffix** such as `thenApply` may execute actions on the thread completing the preceding future or another thread participating in completion. **Never assume they always run on the callback-registering thread or a specific special thread.**
+- `...Async` methods **without an `Executor`** normally use `ForkJoinPool.commonPool()` as `CompletableFuture`'s default async executor, with fallback rules if the common pool does not meet minimum parallelism.
+- `...Async(..., executor)` overloads use the application-supplied executor, enabling explicit control over resources and execution placement.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -263,11 +263,11 @@ try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
 }
 ```
 
-Không nên đặt các thao tác blocking I/O dài vào `ForkJoinPool.commonPool()` một cách vô thức. Shared pool có thể phục vụ những công việc khác của ứng dụng và không phải không gian tài nguyên dành riêng cho network/database.
+Avoid casually placing long blocking I/O operations onto `ForkJoinPool.commonPool()`. That shared pool serves other JVM tasks and is not a dedicated pool for network or database waits.
 
-Nếu thực sự cần CF để **composition** và tác vụ bên dưới dùng blocking API, có thể cấp executor phù hợp, kể cả virtual-thread-per-task executor. Nhưng nếu cả luồng công việc vốn đã là **một chuỗi blocking lệnh dễ đọc**, dùng một virtual thread và mã tuần tự thường đơn giản hơn.
+If you truly want `CompletableFuture` for **composition** while underlying tasks use blocking APIs, supply a suitable executor, including a virtual-thread-per-task executor. Yet if the workflow is already a **readable sequential chain of blocking calls**, using a virtual thread with sequential code is often simpler.
 
-### 7.1. Dùng Async hay non-Async không chỉ là lựa chọn “nhanh hơn”
+### 7.1. Choosing Async vs. non-Async is not simply "faster"
 
 ```java
 CompletableFuture<String> result = getProfileAsync()
@@ -275,63 +275,63 @@ CompletableFuture<String> result = getProfileAsync()
         .thenApplyAsync(name -> expensiveTransform(name), cpuExecutor);
 ```
 
-Đoạn này là **mã minh họa kiến trúc** (cần có `Profile`, `getProfileAsync()` và `cpuExecutor` trong dự án). `thenApply` phù hợp cho biến đổi nhỏ; `thenApplyAsync(..., cpuExecutor)` thể hiện mong muốn chạy phần chuyển đổi riêng trên executor có chính sách CPU thích hợp.
+This snippet is **architectural illustration** (assuming `Profile`, `getProfileAsync()`, and `cpuExecutor` exist in the project). `thenApply` suits tiny transformations; `thenApplyAsync(..., cpuExecutor)` expresses the intent to run heavier computation on a CPU-sized executor.
 
-Không nên chuyển **mọi** stage thành `...Async`: việc chuyển executor tạo thêm scheduling và phức tạp hơn, trong khi lợi ích phụ thuộc workload.
+Do not turn **every** stage into `...Async`: executor hops add scheduling overhead and complexity, while net benefit depends on the workload.
 
-## 8. Xử lý lỗi của CompletableFuture
+## 8. Error handling in CompletableFuture
 
-Với CF, lỗi có thể được quan sát mà không viết callback lỗi riêng trên từng bước:
+With `CompletableFuture`, errors can be observed without attaching separate error callbacks at every single step:
 
-| API | Dùng khi | Kết quả |
+| API | When to use | Outcome |
 | --- | --- | --- |
-| `exceptionally(error -> fallback)` | Muốn fallback khi lỗi | Một stage với giá trị bình thường nếu handler phục hồi |
-| `handle((value, error) -> ...)` | Muốn xem cả kết quả lẫn exception | Một stage có thể đổi kiểu/giá trị |
-| `whenComplete((value, error) -> ...)` | Ghi log/cleanup theo completion | Thường giữ kết quả hoặc lỗi gốc nếu action bình thường |
-| `get()` | Chờ và dùng checked exception | Ném `ExecutionException` khi xử lý thất bại |
-| `join()` | Chờ và dùng unchecked wrapper | Ném `CompletionException` khi lỗi thích hợp |
+| `exceptionally(error -> fallback)` | Want a fallback on error | Stage with normal value if handler recovers |
+| `handle((value, error) -> ...)` | Need to inspect both result and exception | Stage that may change type or value |
+| `whenComplete((value, error) -> ...)` | Logging/cleanup upon completion | Normally preserves original result or error if action succeeds |
+| `get()` | Wait using checked exceptions | Throws `ExecutionException` when processing fails |
+| `join()` | Wait using unchecked wrappers | Throws `CompletionException` on applicable failures |
 
-Ví dụ phục hồi:
+Recovery example:
 
 ```java
 import java.util.concurrent.CompletableFuture;
 
 CompletableFuture<String> greeting =
         CompletableFuture.<String>failedFuture(
-                new IllegalStateException("Backend không sẵn sàng"))
-                .exceptionally(error -> "(đang bảo trì)");
+                new IllegalStateException("Backend unavailable"))
+                .exceptionally(error -> "(under maintenance)");
 
-System.out.println(greeting.join()); // (đang bảo trì)
+System.out.println(greeting.join()); // (under maintenance)
 ```
 
-Ví dụ giữ logic thành công/thất bại riêng:
+Example keeping success/failure branches distinct:
 
 ```java
 CompletableFuture<String> display =
         CompletableFuture.completedFuture("Lan")
                 .handle((name, error) ->
-                        error == null ? "Xin chào " + name : "(lỗi)");
+                        error == null ? "Hello " + name : "(error)");
 ```
 
-**Không nuốt mọi exception bằng `exceptionally(e -> null)`** chỉ để luồng “thành công”: việc này dễ khiến lỗi hạ tầng bị diễn giải là không có dữ liệu. Cần quyết định chính sách lỗi theo nghiệp vụ, đồng thời giữ hoặc ghi nhận nguyên nhân quan trọng.
+**Do not swallow every exception with `exceptionally(e -> null)`** just to make the flow look "successful": doing so easily turns infrastructure errors into apparent missing data. Decide error policies per business domain while preserving or logging important root causes.
 
-### 8.1. `get()` so với `join()`
+### 8.1. `get()` vs. `join()`
 
 ```java
 var failed = CompletableFuture.<String>failedFuture(
-        new IllegalArgumentException("Sai đầu vào"));
+        new IllegalArgumentException("Invalid input"));
 ```
 
-- `failed.get()` báo `ExecutionException` (checked) có thể đọc `getCause()`.
-- `failed.join()` báo `CompletionException` (unchecked) có thể đọc `getCause()`.
-- Cả `get` và `join` đều **có thể block** khi future chưa xong.
-- Với hủy, có thể gặp `CancellationException` tùy đường hoàn tất.
+- `failed.get()` throws `ExecutionException` (checked), exposing `getCause()`.
+- `failed.join()` throws `CompletionException` (unchecked), exposing `getCause()`.
+- Both `get` and `join` **can block** if the future is not yet complete.
+- On cancellation, `CancellationException` may be thrown depending on the completion path.
 
-Chọn `get` khi muốn thể hiện hợp đồng checked exceptions; chọn `join` khi đang ở tầng code phù hợp với unchecked exception. Không gọi `join` trong các callback/event-loop threads nhạy cảm với blocking nếu future có thể chưa hoàn thành.
+Choose `get` when a checked-exception contract is desired; choose `join` in layers suited to unchecked exceptions. Never call `join` inside callbacks or event-loop threads sensitive to blocking if the future may still be incomplete.
 
-## 9. Timeout không đồng nghĩa với hủy tác vụ gốc
+## 9. Timeouts do not cancel the underlying task
 
-CF hỗ trợ:
+`CompletableFuture` supports:
 
 ```java
 CompletableFuture<String> request = fetchAsync();
@@ -339,39 +339,39 @@ CompletableFuture<String> request = fetchAsync();
 request.orTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS);
 ```
 
-`orTimeout` hoàn tất chính **CompletableFuture đó** theo dạng exceptional completion với `TimeoutException` nếu nó chưa xong vào hạn. Nó **không bảo đảm ngắt HTTP request, transaction hoặc thread** đang làm công việc bên dưới.
+`orTimeout` completes **that `CompletableFuture` itself** exceptionally with `TimeoutException` if it is not done by the deadline. It **does not guarantee interrupting the HTTP request, transaction, or thread** performing the underlying work.
 
-Một lựa chọn khác:
+Another option:
 
 ```java
 request.completeOnTimeout(
-        "giá trị dự phòng", 500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        "fallback value", 500, java.util.concurrent.TimeUnit.MILLISECONDS);
 ```
 
-`completeOnTimeout` cũng có tác động tới chính future nhận phương thức: nó hoàn tất bình thường với fallback nếu chưa xong vào hạn, **không đơn thuần tạo một bản sao có deadline**.
+`completeOnTimeout` also mutates the target future itself: it completes normally with the fallback if still incomplete at the deadline, **rather than merely returning a deadline-bounded copy**.
 
-Nếu nhiều bên dùng chung một future, gắn timeout vào nó có thể ảnh hưởng tới tất cả nơi cùng chờ. Hãy xác định rõ quyền sở hữu future và trách nhiệm đặt deadline.
+If multiple parties share one future, attaching a timeout to it affects everyone awaiting it. Define future ownership and deadline responsibility clearly.
 
-### 9.1. `CompletableFuture.cancel(true)` khác `Future.cancel(true)` từ executor
+### 9.1. `CompletableFuture.cancel(true)` differs from executor `Future.cancel(true)`
 
-Đây là sự khác biệt lớn:
+This is a major distinction:
 
-- Với `CompletableFuture`, `cancel(true)` được triển khai như **exceptional completion**. Theo Javadoc, tham số `mayInterruptIfRunning` **không có tác dụng**, vì interruption không được dùng để điều khiển processing của CF.
-- Với `Future` nhận từ `ExecutorService.submit`, `cancel(true)` có thể **cố gắng interrupt thread** đang chạy task nếu implementation có thể làm việc đó.
+- For `CompletableFuture`, `cancel(true)` is implemented as **exceptional completion**. Per Javadoc, the `mayInterruptIfRunning` argument **has no effect**, because interruption is not used to control CF processing.
+- For a `Future` returned by `ExecutorService.submit`, `cancel(true)` may **attempt to interrupt the thread** running the task if supported by the implementation.
 
-Ví dụ:
+Example:
 
 ```java
-// CF biểu diễn việc đã bị hủy về mặt kết quả,
-// nhưng không bảo đảm tác vụ I/O nguồn bị interrupt.
+// CF marks the result as cancelled,
+// but does not guarantee interrupting the underlying I/O task.
 CompletableFuture<String> cf = new CompletableFuture<>();
 cf.cancel(true);
 System.out.println(cf.isCancelled()); // true
 ```
 
-Trong tích hợp thực tế, muốn hủy **I/O thực** phải dùng cancellation API của HTTP client/driver hoặc giữ handle/Future tới task được thực thi. Với virtual-thread-per-task executor, `Future.cancel(true)` là một cơ chế **yêu cầu** thread dừng, nhưng vẫn phụ thuộc việc code phản hồi interruption; không phải lệnh dừng cưỡng bức tức thì.
+In real integrations, cancelling **actual I/O** requires using the HTTP client/driver's cancellation API or holding a handle/`Future` to the executing task. With a virtual-thread-per-task executor, `Future.cancel(true)` is a mechanism to **request** the thread to stop, yet it still relies on code responding to interruption rather than forcibly killing it instantaneously.
 
-### 9.2. Timeout chờ kết quả của virtual-thread task
+### 9.2. Timing out a virtual-thread task
 
 ```java
 import java.util.concurrent.*;
@@ -388,16 +388,16 @@ try (ExecutorService executor =
         System.out.println(task.get(100, TimeUnit.MILLISECONDS));
     } catch (TimeoutException timeout) {
         task.cancel(true);
-        System.out.println("Đã yêu cầu hủy");
+        System.out.println("Cancellation requested");
     }
 }
 ```
 
-Ở đây `get(100, ...)` chỉ giới hạn **thời gian chờ của người gọi**; `cancel(true)` là bước riêng để cố gắng dừng task. `ExecutorService.close()` tại cuối scope chờ các task theo hợp đồng shutdown, vì thế việc thiết kế timeout/cleanup vẫn cần chủ động.
+Here `get(100, ...)` limits only **the caller's wait time**; `cancel(true)` is a separate step trying to stop the task. `ExecutorService.close()` at scope exit waits for tasks per its shutdown contract, so active timeout and cleanup design remains essential.
 
-## 10. Virtual thread: giữ code blocking ở dạng tuần tự
+## 10. Virtual threads: keeping blocking code sequential
 
-Với API Java blocking truyền thống, code thường đơn giản nhất khi thể hiện một request bằng một luồng thực thi:
+With traditional blocking Java APIs, code is often clearest when one request is written as a single sequential flow:
 
 ```java
 static OrderSummary loadSummary(String orderId) throws Exception {
@@ -407,11 +407,11 @@ static OrderSummary loadSummary(String orderId) throws Exception {
 }
 ```
 
-Đoạn trên là **mã minh họa kiến trúc**; các class và component cần được cài đặt trong ứng dụng.
+This snippet is **architectural illustration**; the classes and components must be implemented in the application.
 
-Nếu gọi từ một virtual thread, thread có thể chờ I/O mà runtime **thường** giải phóng carrier platform thread khi thao tác chặn hỗ trợ unmount. Code vẫn dùng `try/catch/finally`, stack trace và debugger theo dòng điều khiển thông thường.
+When run inside a virtual thread, the thread can wait on I/O while the runtime **typically** unmounts and frees the carrier platform thread for supported blocking operations. Code still uses standard `try/catch/finally`, clear stack traces, and normal debugger control flow.
 
-Tạo virtual thread trực tiếp:
+Creating a virtual thread directly:
 
 ```java
 Thread task = Thread.ofVirtual().start(() -> {
@@ -421,7 +421,7 @@ Thread task = Thread.ofVirtual().start(() -> {
 task.join();
 ```
 
-Khi có nhiều yêu cầu, thường dùng:
+When handling many requests, commonly use:
 
 ```java
 import java.util.concurrent.Executors;
@@ -437,26 +437,26 @@ try (ExecutorService executor =
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 response-A, response-B
 ```
 
-**Một virtual thread cho mỗi task không phải virtual-thread pool.** Executor này tạo virtual thread mới cho mỗi task đã được chấp nhận, không tái sử dụng một nhóm worker virtual threads cố định.
+**One virtual thread per task is not a virtual-thread pool.** This executor spawns a fresh virtual thread for every accepted task instead of reusing a fixed group of virtual-thread workers.
 
-Virtual threads phù hợp nhất khi có nhiều tác vụ độc lập và chủ yếu **chờ I/O**. Chúng **không làm phép tính CPU đơn lẻ chạy nhanh hơn**. Nếu CPU là điểm nghẽn, cần đo và giới hạn parallelism theo CPU hoặc dùng thiết kế phù hợp với công việc tính toán.
+Virtual threads excel when there are many independent tasks mostly **waiting on I/O**. They **do not speed up single-task CPU computations**. If CPU is the bottleneck, measure and bound CPU parallelism or adopt compute-appropriate designs.
 
-## 11. Khi nào chọn virtual thread thay vì chuỗi CompletableFuture?
+## 11. When to choose virtual threads over CompletableFuture chains
 
-Giả sử nghiệp vụ là:
+Suppose the business flow is:
 
-1. Tra hồ sơ người dùng.
-2. Tra trạng thái tài khoản.
-3. Kiểm tra quyền và dựng response.
-4. Ghi audit dù thành công hay thất bại.
+1. Look up user profile.
+2. Look up account status.
+3. Check permissions and build response.
+4. Write an audit record whether succeeded or failed.
 
-Nếu các lời gọi đầu vào đều là **blocking API** và các bước phụ thuộc nhau, virtual thread thường biểu đạt tự nhiên:
+If the underlying calls are **blocking APIs** and steps depend on one another, virtual threads express this naturally:
 
 ```java
 static Response processRequest(String userId) {
@@ -470,11 +470,11 @@ static Response processRequest(String userId) {
 }
 ```
 
-Đây là pseudocode dùng các component nghiệp vụ. Đặt nó trong virtual-thread task cho phép dùng **mã tuần tự** và `finally` mà không phải chia nghiệp vụ ra nhiều stage callback.
+This is pseudocode using business components. Running it inside a virtual-thread task allows **sequential code** and `finally` without splitting the logic across many callback stages.
 
-Nếu các nguồn dữ liệu đã trả **CompletionStage** vốn không chặn, đừng thêm một virtual thread chỉ để gọi `join()` cho từng kết quả một cách máy móc. `thenCompose`/`thenCombine` có thể giữ được composition không chặn một cách tự nhiên.
+If data sources already return non-blocking **`CompletionStage`s**, do not spawn a virtual thread solely to call `join()` mechanically on each result. `thenCompose`/`thenCombine` preserve non-blocking composition directly.
 
-Với hai yêu cầu **độc lập**, có thể thực hiện song song bằng virtual-thread executor:
+For two **independent** requests, execute them concurrently using a virtual-thread executor:
 
 ```java
 try (var executor = java.util.concurrent.Executors
@@ -487,31 +487,31 @@ try (var executor = java.util.concurrent.Executors
 }
 ```
 
-Đây cũng là mã minh họa cần các hàm nghiệp vụ tương ứng. Chú ý gửi **cả hai task trước** rồi mới `get()`; nếu gửi một task và chờ xong mới gửi task thứ hai thì sẽ đánh mất khả năng chồng thời gian I/O.
+This too is illustrative code needing matching business methods. Note that **both tasks are submitted before** calling `get()`; submitting one and waiting before submitting the second loses I/O overlap.
 
-## 12. Khi nào CompletableFuture tốt hơn virtual-thread workflow?
+## 12. When is CompletableFuture better than a virtual-thread workflow?
 
-`CompletableFuture` thường hợp lý khi:
+`CompletableFuture` is usually a strong fit when:
 
-- Có API cung cấp sẵn `CompletionStage<T>` từ HTTP client hoặc thư viện event-driven.
-- Cần **pipeline** biến đổi kết quả: `thenApply`, `thenCompose`.
-- Cần **fan-out/fan-in** một số công việc, rồi ghép kết quả: `thenCombine`, `allOf`.
-- Cần trả một handle để người gọi chọn **gắn thêm continuation** mà không chờ.
-- Đang ở framework non-blocking có quy tắc rõ ràng về event loop và callback threads.
-- Không có lợi khi tạo thêm thread chỉ để bridge một API đã async.
+- An HTTP client or event-driven library already exposes `CompletionStage<T>`.
+- You need a transformation **pipeline**: `thenApply`, `thenCompose`.
+- You need **fan-out/fan-in** over tasks and combining results: `thenCombine`, `allOf`.
+- You want to return a handle allowing callers to **attach continuations** without blocking.
+- You work inside a non-blocking framework with strict rules around event loops and callback threads.
+- Spawning extra threads just to bridge an already-async API adds no value.
 
-Virtual thread lại hợp lý khi:
+Virtual threads fit well when:
 
-- API hiện có là blocking JDBC, HTTP client blocking hoặc đọc/ghi I/O tuần tự.
-- Mỗi request có một luồng điều khiển rõ, nhiều bước nghiệp vụ và cleanup.
-- Cần giữ stack trace theo lời gọi trực tiếp cùng `try/catch/finally`.
-- Có nhiều tác vụ I/O độc lập và muốn dùng API blocking quen thuộc.
+- Existing APIs use blocking JDBC, blocking HTTP clients, or sequential I/O reads/writes.
+- Each request has a clear control flow with multiple business steps and cleanup.
+- Direct call-stack traces and `try/catch/finally` are desirable.
+- Many independent I/O tasks exist and familiar blocking APIs are preferred.
 
-**Đây không phải cuộc cạnh tranh về tốc độ tuyệt đối.** Chọn theo API thật và đo trên workload thật. Một cách có ít dòng code hơn có thể thắng về bảo trì mà không nhất thiết thắng về throughput.
+**This is not an absolute speed contest.** Choose according to real APIs and measure on real workloads. A style with fewer lines may win on maintainability without necessarily winning on raw throughput.
 
-## 13. Chuyển callback thành CompletableFuture khi cần composition
+## 13. Bridging callbacks to CompletableFuture when composition is needed
 
-Nếu thư viện bên ngoài **chỉ** cung cấp callback một kết quả, có thể tạo adapter:
+If an external library **only** offers a single-result callback, you can build an adapter:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -541,24 +541,24 @@ static CompletableFuture<String> findUserFuture(
 }
 ```
 
-Hai interface `UserGateway` và `ResultCallback` là các interface minh họa ở mục 3.
+`UserGateway` and `ResultCallback` are the illustrative interfaces from section 3.
 
-Lợi ích của adapter:
+Benefits of the adapter:
 
-- Caller có thể dùng `thenApply`/`thenCompose`/`handle` mà không viết callback lồng.
-- `CompletableFuture.complete(...)` hoặc `completeExceptionally(...)` chỉ hoàn tất thành công trạng thái **một lần**; các lần hoàn tất thêm không ghi đè kết quả đầu.
-- Exception ném **đồng bộ từ lời gọi đăng ký** cũng được chuyển thành kết quả lỗi, nếu contract cho phép.
+- Callers can use `thenApply`/`thenCompose`/`handle` without writing nested callbacks.
+- `CompletableFuture.complete(...)` or `completeExceptionally(...)` succeeds **only once**; extra completions do not overwrite the initial outcome.
+- Exceptions thrown **synchronously by the registration call** also translate into failure outcomes if the contract allows.
 
-Giới hạn quan trọng:
+Important limitations:
 
-1. Adapter chỉ bảo vệ trạng thái hoàn tất của future; nó **không tự sửa** API callback có thể gọi hai lần hoặc rò rỉ tài nguyên.
-2. Exception do **callback implementation bên trong SDK** xử lý thế nào tùy contract SDK.
-3. `result.cancel(true)` **không tự động gọi** cơ chế hủy request của SDK. Nếu API cung cấp `cancelHandle`, adapter cần thiết kế cầu nối cancellation theo ownership cụ thể.
-4. Nếu API trả dòng nhiều sự kiện, không nên ép toàn bộ vào một `CompletableFuture<T>`: nó chỉ biểu diễn **một lần hoàn tất**, không phải stream.
+1. The adapter only guards the future's completion state; it **does not fix** a callback API that invokes callbacks twice or leaks resources.
+2. How exceptions thrown by **the callback body inside an SDK** are handled depends on the SDK's contract.
+3. `result.cancel(true)` **does not automatically call** the SDK's request cancellation mechanism. If the API provides a `cancelHandle`, the adapter must bridge cancellation explicitly with proper ownership.
+4. If an API emits a stream of multiple events, do not force it into a single `CompletableFuture<T>`: a future represents **one completion**, not a stream.
 
-## 14. Kết hợp CompletableFuture với virtual-thread executor
+## 14. Combining CompletableFuture with a virtual-thread executor
 
-Có trường hợp muốn giữ API trả CF để caller composition, nhưng phần triển khai sử dụng thư viện blocking.
+Sometimes you want a public API returning `CompletableFuture` for caller composition while the implementation relies on blocking libraries.
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -576,20 +576,20 @@ try (ExecutorService blockingExecutor =
 }
 ```
 
-Điều này **hợp lệ**: `CompletableFuture` là **mô hình kết quả/composition**, còn virtual thread là **cách thực thi** hàm `Supplier`.
+This is **valid**: `CompletableFuture` is the **result/composition model**, while virtual threads are the **execution mechanism** for the `Supplier`.
 
-Tuy nhiên, có hai điểm cần kiểm soát:
+Still, two things need control:
 
-- Đóng executor **trước khi** các tác vụ dùng nó được gửi sẽ gây lỗi; ứng dụng phải xác định vòng đời executor.
-- `CompletableFuture.cancel(true)` **không tự động interrupt virtual thread** đang thực hiện `supplyAsync`. Nếu cần cancellation thực chất, giữ handle tới tác vụ (hoặc dùng API quản lý task thích hợp) thay vì chỉ hủy wrapper.
+- Closing the executor **before** dependent async tasks are submitted fails; the application must manage executor lifetime.
+- `CompletableFuture.cancel(true)` **does not automatically interrupt the virtual thread** running `supplyAsync`. If genuine cancellation is needed, retain a handle to the task (or use an appropriate task-management API) rather than cancelling only the wrapper.
 
-Đừng dựng một chuỗi CF phức tạp quanh các blocking call chỉ vì muốn “trông hiện đại”. Nếu caller không cần composition và luồng thực thi đơn giản, một `Callable<T>` nộp vào virtual-thread executor có thể ít tầng trạng thái hơn.
+Avoid wrapping simple blocking calls in elaborate CF chains just to look "modern." If callers need no composition and control flow is straightforward, submitting a `Callable<T>` to a virtual-thread executor involves fewer state layers.
 
-## 15. Vòng đời cha–con, hủy các tác vụ liên quan
+## 15. Parent–child lifecycles and cancelling related tasks
 
-Một yêu cầu có thể khởi chạy hai tác vụ song song. Nếu một tác vụ thất bại, bạn có thể muốn **hủy tác vụ kia**, ngăn để request còn sống lâu hơn client hoặc deadline.
+A request may start two concurrent tasks. If one fails, you may want to **cancel the sibling task** so work does not outlive the client or deadline.
 
-Một đoạn với Future:
+Snippet with `Future`:
 
 ```java
 import java.util.concurrent.*;
@@ -616,34 +616,34 @@ try (ExecutorService executor =
 }
 ```
 
-Ví dụ cần cài đặt `fetchUser` và `fetchRole`; trong code thực phải cân nhắc cả timeout, nguyên nhân lỗi và cleanup. Đoạn mã cho thấy **người điều phối chịu trách nhiệm hủy task khác**, không tự động xảy ra chỉ vì có hai `Future`.
+The example requires implementing `fetchUser` and `fetchRole`; production code must also account for timeouts, failure causes, and cleanup. This snippet shows that **the coordinator is responsible for cancelling sibling tasks**—it does not happen automatically simply from having two `Future`s.
 
-**Cần lưu ý:** nếu thread gọi `get()` bị interrupt, khôi phục interrupt flag có ích cho contract cao hơn, nhưng khi dùng `ExecutorService.close()` trong cùng scope, shutdown/wait cũng có thể chịu tác động của interruption. Chính sách lifecycle cần được thiết kế ở mức ứng dụng.
+**Caveat:** if the thread calling `get()` is interrupted, restoring the interrupt flag helps satisfy higher-level contracts, yet `ExecutorService.close()` in the same scope also reacts to interruption during shutdown/awaiting. Lifecycle policies must be designed at the application level.
 
-### 15.1. Structured concurrency và trạng thái API
+### 15.1. Structured concurrency and API status
 
-Các JDK hiện đại có hướng **structured concurrency**: nhóm các tác vụ con trong một phạm vi rõ ràng, để quản lý fail-fast, cancellation và observability nhất quán. Tuy nhiên, trong các JDK đã công bố gần đây, API structured concurrency vẫn đang qua các **vòng preview**, vì vậy không nên trình bày một phiên bản preview như API mặc định ổn định của Java 27 nếu chưa xác nhận trạng thái chính thức của release mục tiêu.
+Modern JDKs pursue **structured concurrency**: grouping child tasks inside an explicit scope to manage fail-fast behavior, cancellation, and observability consistently. However, across recent JDK releases, structured concurrency APIs have been progressing through **preview rounds**, so a preview API should not be presented as a stable default Java 27 API without confirming the target release's official status.
 
-Bài này dùng `ExecutorService`/`Future` và `CompletableFuture` — các API chuẩn ổn định — làm nền tảng. Với dự án muốn dùng structured concurrency, cần kiểm tra JEP và tài liệu của **đúng bản JDK đang triển khai**, bật preview theo yêu cầu của bản đó và chấp nhận khả năng API thay đổi.
+This lesson builds on `ExecutorService`/`Future` and `CompletableFuture`—stable standard APIs. Projects wishing to adopt structured concurrency should check the JEP and documentation for the **exact JDK version deployed**, enable preview flags as required, and accept potential API evolution.
 
-## 16. Thread-local, ngữ cảnh request và continuation
+## 16. Thread-local, request context, and continuations
 
-Chuyển từ lời gọi tuần tự sang callback hoặc future không chỉ thay đổi cách lấy kết quả; nó còn thay đổi **thread có thể chạy logic của bạn**.
+Moving from sequential calls to callbacks or futures changes not only how results are obtained, but also **which thread may execute your logic**.
 
-Ví dụ:
+Example:
 
 ```java
 static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
 ```
 
-Nếu bạn set `REQUEST_ID` ở thread xử lý HTTP rồi đăng ký một callback, không thể mặc định callback sẽ được gọi trong **cùng Thread** hoặc đọc được giá trị local đó. Tương tự:
+If you set `REQUEST_ID` on an HTTP-handling thread and register a callback, you cannot assume the callback runs on the **same Thread** or sees that local value. Similarly:
 
-- `thenApply` có thể chạy tại thread đang hoàn tất stage, không nhất thiết là thread của nơi đăng ký.
-- `thenApplyAsync` dùng executor tương ứng.
-- Một virtual thread có **thread-local riêng**; carrier platform thread không phải nơi lưu request context cho virtual thread.
-- `InheritableThreadLocal` có quy tắc kế thừa riêng lúc tạo thread; không phải lời giải chung cho mọi cross-executor continuation.
+- `thenApply` may run on the thread completing the preceding stage, not necessarily the registering thread.
+- `thenApplyAsync` uses its target executor.
+- Each virtual thread has its **own thread-local values**; the carrier platform thread is not where request context for virtual threads lives.
+- `InheritableThreadLocal` follows thread-creation inheritance rules; it is not a general solution for cross-executor continuations.
 
-Một cách an toàn và rõ ràng khi cần correlation ID là **truyền context tường minh**:
+A safe and explicit way to carry correlation IDs is **passing context explicitly**:
 
 ```java
 record RequestContext(String requestId, String tenantId) {}
@@ -653,7 +653,7 @@ static String decorate(String result, RequestContext context) {
 }
 ```
 
-Người gọi:
+Caller:
 
 ```java
 RequestContext context = new RequestContext("req-27", "tenant-a");
@@ -663,21 +663,21 @@ CompletableFuture<String> labeled =
                 .thenApply(result -> decorate(result, context));
 ```
 
-Context là giá trị được capture, không phụ thuộc thread chạy stage. Với context bảo mật hoặc transaction, phải tuân theo chính sách propagation của framework; không chỉ dựa vào tên thread, carrier hoặc việc CF được tạo trong cùng HTTP request.
+The context is a captured value, independent of whichever thread executes the stage. For security or transaction context, follow your framework's propagation policy rather than relying on thread names, carriers, or the CF having been created during the same HTTP request.
 
-**Chú ý:** Capturing một mutable object không làm object đó thread-safe. Nếu callback/stage thay đổi cùng trạng thái chia sẻ, vẫn cần đồng bộ thích hợp hoặc thiết kế bất biến.
+**Note:** capturing a mutable object does not make that object thread-safe. If callbacks or stages mutate shared state, proper synchronization or immutable design is still required.
 
-## 17. Backpressure: không mô hình nào tự tạo tài nguyên vô hạn
+## 17. Backpressure: no model creates infinite resources
 
-Giả sử ứng dụng nhận 50.000 yêu cầu và database chỉ có 30 connection:
+Suppose an application receives 50,000 requests while the database has only 30 connections:
 
-- Callback có thể tạo hàng chục nghìn **pending callbacks**.
-- CF có thể tạo hàng chục nghìn **uncompleted stages**.
-- Virtual-thread executor có thể tạo hàng chục nghìn **virtual threads** đang chờ.
+- Callbacks can pile up tens of thousands of **pending callbacks**.
+- CF can pile up tens of thousands of **uncompleted stages**.
+- A virtual-thread executor can spawn tens of thousands of waiting **virtual threads**.
 
-Tất cả vẫn giữ dữ liệu, trạng thái, timeout hoặc tài nguyên khác. Chúng chỉ khác nhau ở cách biểu diễn công việc.
+All three still retain data, state, timeouts, or other resources. They differ only in how pending work is represented.
 
-Một điểm kiểm soát truy cập tài nguyên có thể dùng `Semaphore`:
+One way to guard a resource access point is with `Semaphore`:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -694,53 +694,53 @@ String query(String key) throws InterruptedException {
 }
 ```
 
-Đây là pseudocode trong một lớp có `runQuery` phù hợp. `Semaphore` giới hạn số tác vụ **thực sự vào vùng truy vấn**, không hạn chế số task/future đã được tạo và đang chờ permit. Với tải rất lớn, cần thêm **admission control**, bounded queues, rate limits và chính sách từ chối yêu cầu tại ranh giới nhận.
+This is pseudocode inside a class with an appropriate `runQuery`. `Semaphore` limits how many tasks **actually enter the query region**, not how many tasks or futures have been created and queued on permits. Under very high load, combine this with **admission control**, bounded queues, rate limits, and ingress rejection policies.
 
-**Không pool virtual threads để giới hạn database connections.** Giới hạn đúng tài nguyên cần bảo vệ. Với CF, cũng không gửi mọi blocking call vào common pool rồi kỳ vọng pool đó tự kiểm soát tải tới downstream service.
+**Do not pool virtual threads to limit database connections.** Bound the actual resource being protected. With CF, likewise never dump all blocking calls into the common pool expecting it to throttle downstream load.
 
-## 18. Lựa chọn mô hình theo một quy trình thực tế
+## 18. A practical process for choosing a model
 
-Hãy đi theo các câu hỏi:
+Walk through these questions:
 
-1. **API nguồn trả gì?** Nếu nó đã trả `CompletionStage<T>`, tiếp tục composition bằng CF thường tự nhiên. Nếu chỉ có callback, cân nhắc giữ callback hoặc adapter sang CF.
-2. **Nguồn có phải blocking I/O?** Nếu đúng và workload cần concurrency lớn, virtual threads là ứng viên mạnh.
-3. **Là một kết quả cuối hay dòng nhiều sự kiện?** Callback/listener hoặc `Flow.Publisher` phù hợp hơn CF đơn lẻ cho stream.
-4. **Các bước phụ thuộc nhau hay độc lập?** Phụ thuộc: code tuần tự trong virtual thread hoặc `thenCompose`. Độc lập: gửi cùng lúc rồi `thenCombine`/`allOf` hoặc nhiều `Future`.
-5. **Ai cần nhận kết quả?** Caller cần tiếp tục không chờ: CF. Caller xử lý trong cùng request thread: blocking code trên virtual thread có thể dễ hiểu hơn.
-6. **Có timeout/cancellation thật không?** Phân biệt hủy trạng thái kết quả và hủy computation/I/O nguồn.
-7. **Có cần giữ context xuyên nhiều thread?** Truyền tường minh hoặc dùng cơ chế propagation đã được định nghĩa.
-8. **Tác vụ CPU-bound hay I/O-bound?** Virtual threads ưu tiên cho chờ I/O; CPU-bound cần giới hạn parallelism thích hợp.
-9. **Có nguy cơ gửi quá nhiều công việc?** Đặt giới hạn ingress/downstream và quan sát tài nguyên.
-10. **Nhóm tác vụ có phải cùng một vòng đời?** Thiết kế ownership, cleanup và khả năng hủy task anh em.
-11. **Có đo được không?** Benchmark trên workload thực tế: latency, throughput, số kết nối, heap, CPU, scheduler overhead.
-12. **Đội ngũ dễ bảo trì kiểu nào?** Hợp đồng rõ ràng và khả năng kiểm thử quan trọng hơn việc code dùng nhiều cú pháp bất đồng bộ.
+1. **What does the source API return?** If it already returns `CompletionStage<T>`, continuing with CF composition is usually natural. If it only exposes callbacks, consider staying with callbacks or adapting to CF.
+2. **Is the source blocking I/O?** If yes and high concurrency is required, virtual threads are a strong candidate.
+3. **Is it one final result or a multi-event stream?** Callbacks/listeners or `Flow.Publisher` fit streams better than a single CF.
+4. **Are steps dependent or independent?** Dependent: sequential code in a virtual thread or `thenCompose`. Independent: launch together then `thenCombine`/`allOf` or multiple `Future`s.
+5. **Who needs the result?** Caller continues without waiting: CF. Caller processes within the request flow: blocking code on a virtual thread can be clearer.
+6. **Is real timeout/cancellation needed?** Distinguish cancelling result state from cancelling underlying computation/I/O.
+7. **Must context span multiple threads?** Pass explicitly or use a defined propagation mechanism.
+8. **Is the task CPU-bound or I/O-bound?** Virtual threads suit I/O waits; CPU-bound work needs proper parallelism bounds.
+9. **Is there risk of submitting too much work?** Enforce ingress/downstream limits and monitor resources.
+10. **Must a group of tasks share a single lifetime?** Design ownership, cleanup, and sibling cancellation.
+11. **Is it measurable?** Benchmark on real workloads: latency, throughput, connections, heap, CPU, scheduler overhead.
+12. **Which style is easier for the team to maintain?** Clear contracts and testability matter more than packing code with async syntax.
 
-### 18.1. Bảng quyết định ngắn
+### 18.1. Short decision table
 
-| Tình huống | Ưu tiên cân nhắc | Lý do |
+| Scenario | Consider first | Reason |
 | --- | --- | --- |
-| SDK chỉ có callback cho một kết quả | Callback, hoặc bridge sang CF | Không cần viết lại SDK |
-| API đã trả `CompletionStage<T>` | `CompletableFuture`/`CompletionStage` | Ghép các stage không chặn |
-| Chuỗi thao tác JDBC blocking phụ thuộc nhau | Virtual thread | Dễ dùng `try/catch/finally` |
-| Hai API async độc lập và cần kết hợp | `thenCombine`/`allOf` | Fan-out/fan-in theo stage |
-| Hai blocking I/O độc lập và cần kết hợp | Virtual-thread executor + `Future` | Gửi hai task rồi chờ kết quả |
-| Nhiều sự kiện liên tục | Callback/listener hoặc `Flow.Publisher` | CF đơn lẻ không đại diện cho stream |
-| Tính toán CPU nặng | Executor/parallelism được giới hạn theo CPU | VT không làm CPU nhanh hơn |
-| Task cần bị interrupt khi timeout | `Future.cancel(true)` với nguồn hỗ trợ interrupt | `CF.cancel(true)` không ngắt underlying task |
-| Cần composition public API nhưng blocking implementation | CF với executor phù hợp hoặc tách adapter | Hai mô hình có thể kết hợp |
-| Cần fail-fast và quản lý tác vụ con theo scope | Mô hình lifecycle rõ; cân nhắc structured concurrency nếu bản JDK hỗ trợ ở trạng thái chấp nhận được | Tránh orphan tasks |
+| SDK offers only single-result callbacks | Callback, or bridge to CF | Avoids rewriting the SDK |
+| API already returns `CompletionStage<T>` | `CompletableFuture`/`CompletionStage` | Non-blocking stage composition |
+| Dependent chain of blocking JDBC calls | Virtual thread | Easy `try/catch/finally` |
+| Two independent async APIs to combine | `thenCombine`/`allOf` | Stage-level fan-out/fan-in |
+| Two independent blocking I/O calls to combine | Virtual-thread executor + `Future` | Submit both then await results |
+| Continuous stream of events | Callback/listener or `Flow.Publisher` | Single CF does not represent a stream |
+| Heavy CPU computation | CPU-bounded executor/parallelism | Virtual threads do not speed up CPU |
+| Task must be interrupted on timeout | `Future.cancel(true)` with interruptible source | `CF.cancel(true)` does not interrupt underlying task |
+| Need composable public API over blocking impl | CF with suitable executor or adapter | Both models can work together |
+| Need fail-fast and scoped child-task management | Explicit lifecycle model; consider structured concurrency if acceptable in target JDK | Prevents orphan tasks |
 
-## 19. Chương trình Java 27 hoàn chỉnh: cùng một nghiệp vụ theo ba cách
+## 19. Complete Java 27 program: the same business task three ways
 
-Ví dụ sau dùng **cùng tác vụ tìm tên và quyền** để minh họa:
+The example below uses the **same name-and-permission lookup task** to demonstrate:
 
-- Callback thông báo một kết quả.
-- CF kết hợp hai kết quả.
-- Virtual-thread executor chạy hai `Callable` và chờ `Future`.
+- Callback delivering a single result.
+- CF combining two results.
+- Virtual-thread executor running two `Callable`s and awaiting `Future`s.
 
-Đây là **mô phỏng trong bộ nhớ**, không phải benchmark hoặc thử tải I/O; mã được cố ý làm ngắn và tạo đầu ra xác định.
+This is an **in-memory simulation**, not an I/O benchmark or load test; the code is intentionally brief and produces deterministic output.
 
-Tạo file `AsyncChoiceDemo.java`:
+Create `AsyncChoiceDemo.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -771,7 +771,7 @@ public class AsyncChoiceDemo {
             String result;
             try {
                 if (id.isBlank()) {
-                    throw new IllegalArgumentException("ID trống");
+                    throw new IllegalArgumentException("Empty ID");
                 }
                 result = userName(id);
             } catch (RuntimeException failure) {
@@ -786,7 +786,7 @@ public class AsyncChoiceDemo {
         try (ExecutorService executor =
                      Executors.newVirtualThreadPerTaskExecutor()) {
 
-            // Cách 1: callback, bridge sang future chỉ để main chờ in kết quả.
+            // Approach 1: callback, bridged to a future solely so main can await and print.
             CompletableFuture<String> fromCallback = new CompletableFuture<>();
 
             findUser("42", executor, new Callback<>() {
@@ -803,7 +803,7 @@ public class AsyncChoiceDemo {
 
             System.out.println("Callback: " + fromCallback.join());
 
-            // Cách 2: tạo hai future độc lập, kết hợp kết quả.
+            // Approach 2: create two independent futures and combine results.
             CompletableFuture<String> user =
                     CompletableFuture.supplyAsync(
                             () -> userName("42"), executor);
@@ -818,7 +818,7 @@ public class AsyncChoiceDemo {
 
             System.out.println("CompletableFuture: " + combined.join());
 
-            // Cách 3: mỗi Callable được chạy trong một virtual thread.
+            // Approach 3: each Callable runs in a virtual thread.
             Future<String> userTask =
                     executor.submit(() -> userName("42"));
 
@@ -832,14 +832,14 @@ public class AsyncChoiceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27, không cần bật preview:
+Compile and run with JDK 27 without preview flags:
 
 ```bash
 javac -encoding UTF-8 AsyncChoiceDemo.java
 java AsyncChoiceDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Callback: user-42
@@ -847,71 +847,71 @@ CompletableFuture: user-42/reader
 Virtual thread: user-42/reader
 ```
 
-### 19.1. Phân tích ý nghĩa thay vì so tốc độ
+### 19.1. Meaning analysis rather than speed comparison
 
-- Callback nhận `result` qua `completed(...)`, không cung cấp handle trả về trong chữ ký ban đầu. Demo dùng `CompletableFuture` **chỉ để main chờ kết quả callback** cho dễ kiểm chứng.
-- CF dùng `supplyAsync` và `thenCombine`. Hai lời gọi `userName`, `role` **không phụ thuộc nhau**.
-- Executor dùng `submit` với hai `Callable`; `get()` chỉ được gọi sau khi gửi cả hai task.
-- Mọi tác vụ trong ví dụ cùng sử dụng `newVirtualThreadPerTaskExecutor()`. Vì thế demo **không so sánh mức sử dụng tài nguyên** của callback event loop thật với CF trên common pool hoặc virtual-thread workflow thật.
-- `try-with-resources` quản lý vòng đời executor; khi thoát scope, executor shutdown và chờ theo hợp đồng.
+- Callback receives `result` via `completed(...)` without returning a handle in its initial signature. The demo uses `CompletableFuture` **only so `main` can await the callback result** for verification.
+- CF uses `supplyAsync` and `thenCombine`. The `userName` and `role` calls **are independent**.
+- Executor uses `submit` with two `Callable`s; `get()` is called only after both tasks are submitted.
+- All tasks in the example share `newVirtualThreadPerTaskExecutor()`. Thus the demo **does not compare resource usage** of a real event-loop callback against CF on the common pool or a real virtual-thread workflow.
+- `try-with-resources` manages executor lifecycle; leaving the block shuts down and awaits the executor per contract.
 
-Khi thay hai hàm giả bằng network/database API, cần thêm **timeout, cancellation thực tế, giới hạn kết nối, retry chính sách và tracing**. Mẫu code chỉ cung cấp cách bố trí cấu trúc, không tự giải quyết những yêu cầu sản xuất đó.
+When replacing these dummy functions with real network/database APIs, add **timeouts, real cancellation, connection limits, retry policies, and tracing**. The sample code only demonstrates structural layout, not production readiness on its own.
 
-## 20. Những lỗi triển khai thường gặp
+## 20. Common implementation mistakes
 
-| Lỗi/giả định | Vấn đề | Hướng sửa |
+| Mistake / assumption | Problem | Fix |
 | --- | --- | --- |
-| Coi callback luôn chạy async và trên thread khác | API có thể gọi ngay/trên thread khác không dự đoán | Đọc contract và bảo vệ reentrancy |
-| Báo lỗi trong `catch` bao luôn `callback.completed` | Có thể gọi cả success rồi failure | Tách tính toán kết quả và thông báo callback |
-| Lồng callback nhiều tầng không có error/cancel path | Rất khó cleanup và xử lý lỗi | Dùng adapter CF hoặc thiết kế state machine rõ |
-| Dùng `thenApply` cho hàm trả `CompletableFuture<U>` | Tạo nested future | Dùng `thenCompose` |
-| Giả định `thenApply` luôn chạy trên thread đăng ký | Không được bảo đảm | Dùng `...Async(..., executor)` khi cần ràng buộc executor |
-| Chạy blocking I/O lâu trên common pool | Tranh chấp pool phục vụ nhiều tác vụ | Chọn executor phù hợp hoặc virtual thread |
-| Gọi `join()` trong event-loop thread | Có thể block thread điều khiển I/O | Dùng continuation hoặc chuyển sang context thích hợp |
-| Dùng `anyOf` rồi tin rằng chọn success đầu tiên | Exception đầu tiên cũng có thể thắng | Thiết kế chính sách winner thành công riêng |
-| Gắn `orTimeout` vào shared future mà không biết nó mutate state | Caller khác cũng bị ảnh hưởng | Rõ ownership/deadline, dùng stage riêng khi phù hợp |
-| Nghĩ `CF.cancel(true)` interrupt underlying task | Tham số interrupt bị bỏ qua trong CF | Dùng cancellation của task/I/O nguồn |
-| Nghĩ `Future.get(timeout)` tự hủy việc chạy | Chỉ dừng chờ | Tự quyết định `cancel(true)` và timeout I/O |
-| Quên đọc Future hoặc lỗi ở CF | Lỗi task có thể không được ghi nhận | Quy định rõ ai tiêu thụ exceptional completion |
-| Pool virtual threads để hạn chế DB | Giới hạn sai tài nguyên | Pool DB connection, semaphore và ingress control |
-| Đưa vô hạn request vào per-task executor | VT rẻ không có nghĩa memory/I/O vô hạn | Backpressure và admission control |
-| Dùng ThreadLocal của request khi continuation đổi thread | Không tự truyền context | Truyền context hoặc cơ chế propagation có contract |
-| Nhầm virtual threads tăng tốc CPU | CPU vẫn có giới hạn core | Giới hạn concurrency và đo workload |
-| Không đóng executor/không giới hạn task treo | Resource leaks, shutdown chờ lâu | Lifecycle, timeout, cancellation, cleanup |
-| Coi preview structured concurrency là API chắc chắn ổn định | Có thể chưa final ở release mục tiêu | Kiểm tra trạng thái JEP/JDK và build flags |
-| Cho rằng callback, CF và VT buộc chọn loại trừ nhau | Chúng ở các tầng trừu tượng khác nhau | Dùng bridge/adapter có chủ đích nếu hợp lý |
+| Assuming callbacks always run async on another thread | API may call synchronously or on unpredictable threads | Read the contract and guard against reentrancy |
+| Wrapping `callback.completed` inside the failure `catch` | Can fire success then failure | Separate result computation from callback notification |
+| Nesting callbacks deeply without error/cancel paths | Cleanup and error handling become brittle | Use a CF adapter or an explicit state machine |
+| Using `thenApply` for `CompletableFuture<U>`-returning functions | Creates nested futures | Use `thenCompose` |
+| Assuming `thenApply` runs on the registering thread | Not guaranteed | Use `...Async(..., executor)` when binding to an executor |
+| Running long blocking I/O on the common pool | Contention with shared tasks | Choose an appropriate executor or virtual threads |
+| Calling `join()` on an event-loop thread | Can stall the I/O driving thread | Use continuations or offload to a suitable context |
+| Using `anyOf` expecting the first success | First failure can also win | Build a dedicated first-success winner policy |
+| Attaching `orTimeout` to a shared future unaware it mutates state | Other callers are affected too | Clarify ownership/deadlines; use separate views when needed |
+| Thinking `CF.cancel(true)` interrupts underlying task | Interrupt flag is ignored in CF | Use cancellation on the source task/I/O handle |
+| Thinking `Future.get(timeout)` cancels execution | Only stops waiting | Trigger `cancel(true)` and I/O timeouts explicitly |
+| Ignoring `Future`s or CF errors | Task failures can go unnoticed | Define who consumes exceptional completions |
+| Pooling virtual threads to throttle DB | Limits the wrong resource | DB connection pools, semaphores, and ingress control |
+| Flooding per-task executor with unbounded requests | Cheap VTs do not mean unlimited memory/I/O | Backpressure and admission control |
+| Relying on request `ThreadLocal` across executor hops | Context does not automatically propagate | Pass context explicitly or use contracted propagation |
+| Thinking virtual threads speed up CPU work | CPU remains core-bound | Bound concurrency and benchmark workloads |
+| Failing to close executors or cap hanging tasks | Resource leaks, slow shutdown | Lifecycle, timeouts, cancellation, cleanup |
+| Treating preview structured concurrency as stable | May not be final in target release | Verify JEP/JDK status and build flags |
+| Believing callbacks, CF, and VTs are mutually exclusive | They live at different abstraction layers | Bridge/adapt intentionally where useful |
 
-## 21. Checklist thiết kế và kiểm thử
+## 21. Design and testing checklist
 
-Khi lựa chọn mô hình cho một tính năng bất đồng bộ:
+When selecting a model for an asynchronous feature:
 
-1. Ghi rõ **đầu vào** là callback, future hay hàm blocking.
-2. Xác định công việc có một kết quả cuối hay dòng sự kiện nhiều lần.
-3. Đánh dấu những bước **phụ thuộc nhau** và **độc lập**.
-4. Chỉ định **executor/thread policy** cho các công việc có chi phí lớn.
-5. Quy định **success/error contract**: callback lỗi, exceptional completion hoặc exception qua `Future.get`.
-6. Có **deadline** cho request và **timeout tại nguồn I/O**.
-7. Biết hủy **kết quả** hay hủy **công việc thực**, và ai chịu trách nhiệm.
-8. Chỉ cho phép số lượng công việc tới downstream phù hợp với tài nguyên thực tế.
-9. Có **backpressure** khi tốc độ nhận request lớn hơn sức xử lý.
-10. Không dùng ThreadLocal vô thức trong continuation chạy trên executor khác.
-11. Đảm bảo cleanup luôn chạy ở các đường đi thành công, thất bại và hủy.
-12. Kiểm thử callback chạy đồng bộ, bất đồng bộ, trả lỗi, đến muộn hoặc bị gọi lặp nếu API cho phép.
-13. Kiểm thử CF thất bại sớm, `allOf`/`anyOf` và timeout/cancel semantics.
-14. Kiểm thử virtual thread task bị interrupt khi `sleep` hoặc I/O đang chờ.
-15. Xác định ai **chờ kết thúc toàn bộ nhóm task** khi request đóng hoặc ứng dụng shutdown.
-16. Đo latency, throughput, memory, connections và CPU trên hệ thống thực trước khi tối ưu.
+1. Identify **inputs** as callbacks, futures, or blocking functions.
+2. Determine whether the task yields a single final result or a stream of multiple events.
+3. Mark steps as **dependent** or **independent**.
+4. Specify **executor/thread policies** for expensive work.
+5. Define the **success/error contract**: error callback, exceptional completion, or `Future.get` exceptions.
+6. Set **request deadlines** and **I/O-source timeouts**.
+7. Know whether you are cancelling the **result** or the **actual work**, and who owns that responsibility.
+8. Bound downstream concurrency to match real system resources.
+9. Enforce **backpressure** when request rates exceed processing capacity.
+10. Avoid relying blindly on `ThreadLocal` across continuations switching executors.
+11. Ensure cleanup always runs across success, failure, and cancellation paths.
+12. Test callbacks firing synchronously, asynchronously, failing, arriving late, or firing repeatedly if allowed by the API.
+13. Test CF early failure, `allOf`/`anyOf`, and timeout/cancellation semantics.
+14. Test virtual-thread tasks interrupted during `sleep` or waiting I/O.
+15. Clarify who **waits for the whole task group to finish** on request end or app shutdown.
+16. Measure latency, throughput, memory, connections, and CPU on real systems before optimizing.
 
-**Kết luận:** Chọn **callback** khi API nguồn và cơ chế event listener phù hợp; chọn **`CompletableFuture`** khi cần biến đổi/ghép những kết quả bất đồng bộ thành một pipeline; chọn **virtual thread** khi muốn dùng mã blocking tuần tự cho rất nhiều tác vụ chờ I/O. Có thể kết hợp chúng, nhưng luôn thiết kế rõ **vòng đời, hủy thực sự, tài nguyên và ngữ cảnh tác vụ**.
+**Conclusion:** Choose **callbacks** when source APIs and event listeners fit; choose **`CompletableFuture`** when transforming and composing asynchronous outcomes into a pipeline; choose **virtual threads** when sequential blocking code serves many I/O-waiting tasks well. You can combine them, provided you always design explicit **lifecycles, real cancellation, resource bounds, and task context**.
 
-## 22. Tài liệu chính thức
+## 22. Official references
 
-- [`java.util.concurrent.CompletableFuture` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `CompletionStage`, `thenApply`, `thenCompose`, `thenCombine`, `allOf`, `anyOf`, `orTimeout`, `cancel` và executor policy.
-- [`java.util.concurrent.CompletionStage` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletionStage.html): hợp đồng completion stage và các continuations.
-- [`java.util.concurrent.Future` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): `get`, timeout, `cancel(true)` và completion status.
-- [`java.util.concurrent.ExecutorService` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): quản lý lifecycle, `submit`, `close`, `shutdownNow`.
-- [`java.util.concurrent.Executors` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor` và các executor factories.
-- [`java.lang.Thread` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): `ofVirtual`, `isVirtual`, interruption và thread lifecycle.
-- [Oracle Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): thiết kế virtual threads cho nhiều blocking I/O tasks, giới hạn CPU, threading và tài nguyên.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): mục đích của mô hình thread-per-task hiện đại.
-- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): cập nhật hành vi pinning của `synchronized` từ JDK 24; tránh áp dụng khuyến nghị cũ không còn phù hợp.
+- [`java.util.concurrent.CompletableFuture` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `CompletionStage`, `thenApply`, `thenCompose`, `thenCombine`, `allOf`, `anyOf`, `orTimeout`, `cancel`, and executor policies.
+- [`java.util.concurrent.CompletionStage` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletionStage.html): completion stage contracts and continuations.
+- [`java.util.concurrent.Future` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): `get`, timeouts, `cancel(true)`, and completion status.
+- [`java.util.concurrent.ExecutorService` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle management, `submit`, `close`, `shutdownNow`.
+- [`java.util.concurrent.Executors` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor` and executor factories.
+- [`java.lang.Thread` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html): `ofVirtual`, `isVirtual`, interruption, and thread lifecycle.
+- [Oracle Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): designing virtual threads for high-volume blocking I/O tasks, CPU bounds, threading, and resources.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): purpose of the modern thread-per-task model.
+- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): update on `synchronized` pinning behavior since JDK 24; avoid applying outdated recommendations.

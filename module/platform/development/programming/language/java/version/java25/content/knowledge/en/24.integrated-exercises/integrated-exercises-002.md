@@ -1,53 +1,53 @@
-# Tổ chức import module và giải quyết xung đột tên kiểu trong ví dụ nhiều package
+# Organizing Module Imports and Resolving Type Name Conflicts in a Multi-Package Example
 
-Một ứng dụng Java có thể dùng nhiều thư viện, mỗi thư viện đóng gói nhiều package trong một module. Khi cần các kiểu dữ liệu từ nhiều module, danh sách import truyền thống có thể dài. Java 25 cung cấp **Module Import Declarations** qua **JEP 511**, cho phép nhập các public top-level type được export bởi một module bằng một khai báo duy nhất:
+A Java application may use multiple libraries, each packaging several packages inside a module. When types from multiple modules are needed, traditional import lists can become long. Java 25 provides **Module Import Declarations** via **JEP 511**, allowing you to import the public top-level types exported by a module with a single declaration:
 
 ~~~java
 import module java.base;
 ~~~
 
-Cách viết ngắn hơn cũng làm tăng khả năng gặp xung đột tên. Hai module có thể export các package khác nhau nhưng cùng khai báo một kiểu tên **Point**, **List**, **Date** hoặc **Configuration**. Khi một compilation unit import cả hai module, tên đơn giản có thể trở nên mơ hồ.
+A shorter syntax also increases the chance of name collisions. Two modules can export different packages that both declare a type named **Point**, **List**, **Date**, or **Configuration**. When a compilation unit imports both modules, the simple name can become ambiguous.
 
-Bài thực hành này xây dựng một ứng dụng gồm hai module thư viện: hình học và định vị. Cả hai cùng export một kiểu **Point** trong hai package riêng. Bạn sẽ tạo lỗi biên dịch có chủ đích, đọc thông báo compiler, rồi sửa bằng single-type import hoặc fully qualified name. Bài cũng dùng xung đột **java.awt.List** và **java.util.List** để luyện cách giải quyết trên các module có sẵn của JDK.
+This lab builds an application composed of two library modules: geometry and navigation. Both export a **Point** type in separate packages. You will intentionally create a compile error, read the compiler message, and then fix it using a single-type import or a fully qualified name. The lab also uses the conflict between **java.awt.List** and **java.util.List** to practice resolving conflicts across built-in JDK modules.
 
-**Phạm vi phiên bản:** Module Import Declarations là tính năng đã hoàn tất trong Java 25 theo JEP 511. Bài dùng cú pháp chính thức của Java 25, không bật preview và không dùng các ví dụ preview cũ của những JDK trước.
+**Version scope:** Module Import Declarations is a finalized feature in Java 25 under JEP 511. This lab uses official Java 25 syntax, without enabling preview and without using old preview examples from earlier JDKs.
 
-## 1. Mục tiêu thực hành
+## 1. Lab Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lab, you can:
 
-1. Giải thích sự khác nhau giữa package, module, readability và exported package.
-2. Viết cú pháp **import module ModuleName;**.
-3. Giải thích một module import đưa những public top-level type nào vào phạm vi tên của compilation unit.
-4. Phân biệt module import với **requires** trong **module-info.java**.
-5. Tạo dự án nhiều module, mỗi module chứa nhiều package.
-6. Nhận diện lỗi ambiguous reference khi nhiều module export type cùng simple name.
-7. Dùng single-type import để chọn kiểu mặc định và shadow các module import.
-8. Dùng fully qualified name khi cần đồng thời hai kiểu trùng tên.
-9. Biết khi nào nên giữ import tường minh thay vì gom mọi package vào module import.
-10. Biên dịch và chạy dự án bằng JDK 25 mà không bật **--enable-preview**.
+1. Explain the differences among package, module, readability, and exported package.
+2. Write the syntax **import module ModuleName;**.
+3. Explain which public top-level types a module import brings into the naming scope of a compilation unit.
+4. Distinguish module import from **requires** in **module-info.java**.
+5. Create a multi-module project where each module contains multiple packages.
+6. Identify an ambiguous reference error when multiple modules export types with the same simple name.
+7. Use a single-type import to pick a default type and shadow module imports.
+8. Use a fully qualified name when both same-named types are needed simultaneously.
+9. Know when to keep explicit imports instead of folding every package into a module import.
+10. Compile and run the project with JDK 25 without enabling **--enable-preview**.
 
-## 2. Bối cảnh: một ứng dụng dùng hai thư viện
+## 2. Context: An Application Using Two Libraries
 
-Giả sử ứng dụng cần xử lý hai loại tọa độ:
+Suppose an application needs to process two kinds of coordinates:
 
-- Tọa độ hình học trên mặt phẳng, biểu diễn bằng trục **x** và **y**.
-- Tọa độ địa lý, biểu diễn bằng vĩ độ và kinh độ.
+- Geometric coordinates on a plane, represented by **x** and **y** axes.
+- Geographic coordinates, represented by latitude and longitude.
 
-Hai thư viện được phát triển độc lập. Cả hai đều chọn tên kiểu **Point**, nhưng đặt trong package khác nhau:
+Two libraries are developed independently. Both choose the type name **Point**, but place it in different packages:
 
-| Module | Package export | Kiểu trùng tên | Ý nghĩa |
+| Module | Exported package | Conflicting type | Meaning |
 |---|---|---|---|
-| **com.acme.geometry** | **com.acme.geometry** | **Point** | Tọa độ Descartes x, y |
-| **com.acme.navigation** | **com.acme.navigation** | **Point** | Tọa độ địa lý latitude, longitude |
-| **com.acme.app** | **com.acme.app** | **Main** | Ứng dụng sử dụng cả hai thư viện |
+| **com.acme.geometry** | **com.acme.geometry** | **Point** | Cartesian coordinates x, y |
+| **com.acme.navigation** | **com.acme.navigation** | **Point** | Geographic coordinates latitude, longitude |
+| **com.acme.app** | **com.acme.app** | **Main** | Application using both libraries |
 
-Tên đầy đủ của hai kiểu không trùng nhau:
+The full names of the two types do not collide:
 
 - **com.acme.geometry.Point**
 - **com.acme.navigation.Point**
 
-Chúng chỉ trùng **simple name** là **Point**. Đây là tình huống điển hình để hiểu vì sao module import tiện lợi nhưng cần quản lý namespace cẩn thận.
+They only share the **simple name** **Point**. This is a classic scenario for understanding why module imports are convenient yet require careful namespace management.
 
 ~~~mermaid
 flowchart TD
@@ -60,9 +60,9 @@ flowchart TD
     APP --> MAIN["com.acme.app.Main"]
 ~~~
 
-## 3. Cấu trúc thư mục dự án
+## 3. Project Directory Structure
 
-Tạo một thư mục dự án có cấu trúc sau:
+Create a project directory with the following structure:
 
 ~~~text
 module-import-lab/
@@ -89,11 +89,11 @@ module-import-lab/
                     └── Main.java
 ~~~
 
-Mỗi thư mục cấp đầu tiên trong **src** là một module source root. Bên trong mỗi module, cấu trúc thư mục tiếp tục phản ánh package.
+Each first-level directory under **src** is a module source root. Inside each module, the directory structure continues to reflect packages.
 
-## 4. Tạo module hình học
+## 4. Creating the Geometry Module
 
-### 4.1. Module descriptor
+### 4.1. Module Descriptor
 
 File **src/com.acme.geometry/module-info.java**:
 
@@ -103,9 +103,9 @@ module com.acme.geometry {
 }
 ~~~
 
-Module **com.acme.geometry** export package **com.acme.geometry**. Các public type trong package này có thể được module khác truy cập nếu module đó đọc **com.acme.geometry**.
+Module **com.acme.geometry** exports package **com.acme.geometry**. Public types in this package can be accessed by another module if that module reads **com.acme.geometry**.
 
-### 4.2. Kiểu Point hình học
+### 4.2. Geometric Point Type
 
 File **src/com.acme.geometry/com/acme/geometry/Point.java**:
 
@@ -116,9 +116,9 @@ public record Point(double x, double y) {
 }
 ~~~
 
-Record **Point** lưu tọa độ hai chiều. Constructor và accessor được compiler sinh tự động.
+Record **Point** stores two-dimensional coordinates. The constructor and accessors are automatically generated by the compiler.
 
-### 4.3. Lớp Geometry
+### 4.3. Geometry Class
 
 File **src/com.acme.geometry/com/acme/geometry/Geometry.java**:
 
@@ -138,11 +138,11 @@ public final class Geometry {
 }
 ~~~
 
-Lớp **Geometry** sử dụng **Point** trong cùng package nên không cần import. Phương thức **distance** tính khoảng cách Euclid giữa hai điểm.
+Class **Geometry** uses **Point** in the same package, so no import is required. The **distance** method computes the Euclidean distance between two points.
 
-## 5. Tạo module định vị
+## 5. Creating the Navigation Module
 
-### 5.1. Module descriptor
+### 5.1. Module Descriptor
 
 File **src/com.acme.navigation/module-info.java**:
 
@@ -152,9 +152,9 @@ module com.acme.navigation {
 }
 ~~~
 
-Module này export package **com.acme.navigation**.
+This module exports package **com.acme.navigation**.
 
-### 5.2. Kiểu Point địa lý
+### 5.2. Geographic Point Type
 
 File **src/com.acme.navigation/com/acme/navigation/Point.java**:
 
@@ -165,9 +165,9 @@ public record Point(double latitude, double longitude) {
 }
 ~~~
 
-Tên simple name vẫn là **Point**, nhưng các thành phần dữ liệu khác với **com.acme.geometry.Point**.
+The simple name is still **Point**, but the data components differ from **com.acme.geometry.Point**.
 
-### 5.3. Lớp Route
+### 5.3. Route Class
 
 File **src/com.acme.navigation/com/acme/navigation/Route.java**:
 
@@ -198,9 +198,9 @@ public final class Route {
 }
 ~~~
 
-Đây là công thức xấp xỉ để phục vụ bài thực hành. Trong hệ thống bản đồ thực tế, hãy chọn phép tính địa lý phù hợp với phạm vi, độ chính xác và mô hình trái đất của sản phẩm.
+This is an approximate formula for lab purposes. In real mapping systems, choose a geographic calculation suited to your product's range, precision, and Earth model.
 
-## 6. Tạo module ứng dụng
+## 6. Creating the Application Module
 
 File **src/com.acme.app/module-info.java**:
 
@@ -211,18 +211,18 @@ module com.acme.app {
 }
 ~~~
 
-Hai dòng **requires** thiết lập readability: module ứng dụng được phép đọc các module thư viện.
+The two **requires** lines establish readability: the application module is allowed to read the library modules.
 
-**Điểm quan trọng:** **requires** và **import module** giải quyết hai vấn đề khác nhau.
+**Key point:** **requires** and **import module** solve two different problems.
 
-- **requires** nằm trong **module-info.java**, khai báo dependency giữa các module.
-- **import module** nằm trong một compilation unit, đưa các public top-level type được phép truy cập vào phạm vi tên của file đó.
+- **requires** goes in **module-info.java**, declaring dependencies between modules.
+- **import module** goes in a compilation unit, bringing accessible public top-level types into that file's naming scope.
 
-Khai báo **import module com.acme.geometry;** không tự thêm **requires com.acme.geometry;** vào module descriptor. Nếu module ứng dụng chưa đọc module được import, compiler báo lỗi.
+Declaring **import module com.acme.geometry;** does not automatically add **requires com.acme.geometry;** to the module descriptor. If the application module does not read the imported module, the compiler reports an error.
 
-## 7. Thử module import và cố ý tạo xung đột
+## 7. Trying Module Import and Intentionally Triggering a Conflict
 
-Tạo file **src/com.acme.app/com/acme/app/Main.java** với nội dung ban đầu:
+Create **src/com.acme.app/com/acme/app/Main.java** with the initial content:
 
 ~~~java
 package com.acme.app;
@@ -242,14 +242,14 @@ public class Main {
 }
 ~~~
 
-Hai module đều export một kiểu tên **Point**. Khi compiler phân giải **Point**, nó tìm thấy hai ứng viên:
+Both modules export a type named **Point**. When the compiler resolves **Point**, it finds two candidates:
 
 - **com.acme.geometry.Point**
 - **com.acme.navigation.Point**
 
-Vì vậy, tham chiếu **Point** không xác định được kiểu nào cần dùng. Đây là lỗi biên dịch, không phải lỗi runtime.
+Thus, the reference **Point** cannot determine which type to use. This is a compile-time error, not a runtime error.
 
-Thông báo có thể có dạng:
+The error message may look like:
 
 ~~~text
 reference to Point is ambiguous
@@ -257,23 +257,23 @@ both record com.acme.geometry.Point in com.acme.geometry
 and record com.acme.navigation.Point in com.acme.navigation match
 ~~~
 
-Nội dung thông báo thực tế có thể khác theo build JDK, nhưng nguyên nhân là hai module import đưa hai kiểu cùng simple name vào phạm vi on-demand import.
+The exact wording may vary by JDK build, but the cause is that two module imports brought two types with the same simple name into the on-demand import scope.
 
-### 7.1. Tại sao compiler không tự chọn một kiểu?
+### 7.1. Why Doesn't the Compiler Pick One Type Automatically?
 
-Module import không đặt thứ tự ưu tiên giữa các module. Thứ tự viết hai dòng import không làm module đầu tiên thắng module thứ hai.
+Module imports do not assign priority order between modules. The order in which the two import lines are written does not make the first module beat the second.
 
-Compiler cần một khai báo đủ rõ để xác định kiểu. Bạn có ba hướng giải quyết:
+The compiler needs a declaration clear enough to identify the type. You have three ways to resolve this:
 
-1. Chọn một kiểu làm tên đơn giản bằng single-type import.
-2. Viết fully qualified name ở những nơi cần kiểu còn lại.
-3. Bỏ module import rộng và dùng các import tường minh theo từng type/package.
+1. Choose one type as the simple name using a single-type import.
+2. Write the fully qualified name wherever the other type is needed.
+3. Remove the broad module imports and use explicit type/package imports.
 
-## 8. Cách 1: single-type import để chọn kiểu mặc định
+## 8. Approach 1: Single-Type Import to Choose a Default Type
 
-Trong ứng dụng này, **Point** hình học xuất hiện thường xuyên hơn. Hãy chọn nó làm kiểu mặc định.
+In this application, geometric **Point** appears more frequently. Let's choose it as the default type.
 
-Sửa **Main.java**:
+Edit **Main.java**:
 
 ~~~java
 package com.acme.app;
@@ -296,19 +296,19 @@ public class Main {
 }
 ~~~
 
-Single-type import:
+The single-type import:
 
 ~~~java
 import com.acme.geometry.Point;
 ~~~
 
-đưa chính xác **com.acme.geometry.Point** vào simple name **Point**. Khai báo này **shadow** các type cùng tên được đưa vào theo module import. Vì vậy, **Point** trong file này được hiểu là **com.acme.geometry.Point**.
+explicitly binds **com.acme.geometry.Point** to the simple name **Point**. This declaration **shadows** same-named types brought in by module imports. Therefore, **Point** in this file resolves to **com.acme.geometry.Point**.
 
-Các kiểu khác như **Geometry** và **Route** vẫn có thể được tham chiếu bằng simple name do hai module import cung cấp.
+Other types such as **Geometry** and **Route** can still be referenced by their simple names provided by the two module imports.
 
-### 8.1. Dùng cả hai kiểu Point trong cùng file
+### 8.1. Using Both Point Types in the Same File
 
-Nếu cần tọa độ địa lý trong cùng compilation unit, hãy viết fully qualified name cho kiểu còn lại:
+If geographic coordinates are also needed in the same compilation unit, write the fully qualified name for the other type:
 
 ~~~java
 package com.acme.app;
@@ -341,31 +341,31 @@ public class Main {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Geometry distance = 5.0
 Route distance = 2.45 km
 ~~~
 
-Cách tổ chức này phù hợp khi một kiểu là mặc định của file và kiểu còn lại chỉ xuất hiện ở một vài vị trí.
+This organization works well when one type is the default for the file and the other appears in only a few places.
 
-### 8.2. Không import hai type cùng simple name tường minh
+### 8.2. Do Not Explicitly Import Two Types with the Same Simple Name
 
-Không sửa thành:
+Do not change it to:
 
 ~~~java
 import com.acme.geometry.Point;
 import com.acme.navigation.Point;
 ~~~
 
-Hai single-type import cùng đưa tên **Point** từ hai type khác nhau vào cùng compilation unit. Đây là lỗi biên dịch do trùng tên trong các single-type import.
+Two single-type imports binding the name **Point** from two different types in the same compilation unit cause a compile-time error due to duplicate simple names among single-type imports.
 
-Nếu cần cả hai kiểu, chỉ import một type và dùng tên đầy đủ cho type kia, hoặc dùng fully qualified name cho cả hai.
+If you need both types, import only one type and use the full name for the other, or use fully qualified names for both.
 
-## 9. Cách 2: fully qualified name cho cả hai kiểu
+## 9. Approach 2: Fully Qualified Names for Both Types
 
-Nếu hai kiểu xuất hiện với tần suất tương đương, có thể không import **Point** tường minh:
+If both types appear with similar frequency, you can omit explicit **Point** imports:
 
 ~~~java
 package com.acme.app;
@@ -400,17 +400,17 @@ public class Main {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không còn tên **Point** mơ hồ.
-- Người đọc nhìn thấy package sở hữu kiểu ngay tại nơi sử dụng.
-- Có thể dùng cả hai type trong cùng method hoặc class.
+- No ambiguous **Point** name remains.
+- Readers see the owning package directly at the point of use.
+- Both types can be used in the same method or class.
 
-Nhược điểm là tên đầy đủ dài hơn. Có thể dùng import tường minh cho những kiểu không trùng tên như **Geometry**, **Route**, và chỉ viết fully qualified name cho **Point**.
+The downside is longer full names. You can use explicit imports for non-conflicting types like **Geometry** and **Route**, and write fully qualified names only for **Point**.
 
-## 10. Cách 3: dùng import tường minh thay cho module import
+## 10. Approach 3: Using Explicit Imports Instead of Module Imports
 
-Module import là lựa chọn, không phải yêu cầu bắt buộc. Nếu một file chỉ dùng một vài type, import theo type hoặc package có thể rõ ràng hơn:
+Module import is an option, not a mandatory requirement. If a file uses only a few types, importing by type or package may be clearer:
 
 ~~~java
 package com.acme.app;
@@ -437,18 +437,18 @@ public class Main {
 }
 ~~~
 
-Cách này bỏ hai module import rộng và chỉ import các type cần dùng. **Point** hình học được chọn làm simple name; **Point** địa lý vẫn dùng fully qualified name.
+This approach removes the two broad module imports and imports only the needed types. Geometric **Point** is chosen as the simple name; geographic **Point** still uses its fully qualified name.
 
-Không có quy tắc rằng module import luôn tốt hơn import tường minh. Hãy chọn dựa trên số type sử dụng, mức độ trùng tên, phạm vi API và khả năng đọc của file.
+There is no rule that module imports are always better than explicit imports. Choose based on the number of types used, collision frequency, API scope, and file readability.
 
-## 11. Bài đối chiếu với module có sẵn của JDK: List
+## 11. Comparison Exercise with Built-In JDK Modules: List
 
-JDK 25 có một ví dụ thực tế về xung đột tên kiểu:
+JDK 25 has a real-world example of a type name collision:
 
-- **java.util.List** được export bởi module **java.base**.
-- **java.awt.List** được export bởi module **java.desktop**.
+- **java.util.List** is exported by the **java.base** module.
+- **java.awt.List** is exported by the **java.desktop** module.
 
-Tạo một module ứng dụng có thể đọc **java.desktop**.
+Create an application module that can read **java.desktop**.
 
 File **module-info.java**:
 
@@ -458,7 +458,7 @@ module com.acme.ui {
 }
 ~~~
 
-Trong **Main.java**, thử:
+In **Main.java**, try:
 
 ~~~java
 package com.acme.ui;
@@ -477,11 +477,11 @@ public class Main {
 }
 ~~~
 
-Compiler không thể tự quyết định **List** là **java.util.List** hay **java.awt.List**.
+The compiler cannot decide on its own whether **List** is **java.util.List** or **java.awt.List**.
 
-### 11.1. Giải quyết bằng single-type import
+### 11.1. Resolving with a Single-Type Import
 
-Nếu ứng dụng muốn dùng collection **java.util.List** làm kiểu mặc định:
+If the application wants to use the collection **java.util.List** as the default type:
 
 ~~~java
 package com.acme.ui;
@@ -505,28 +505,28 @@ public class Main {
 }
 ~~~
 
-Single-type import **java.util.List** shadow **java.awt.List** được đưa vào bởi module import. Khi cần tham chiếu kiểu AWT, dùng tên đầy đủ **java.awt.List**. Ví dụ dùng class literal để không cần khởi tạo UI component, nhờ đó có thể chạy trong môi trường headless.
+The single-type import **java.util.List** shadows **java.awt.List** brought in by the module import. When referencing the AWT type, use the full name **java.awt.List**. Note that the earlier snippet used a class literal so no UI component needed to be instantiated, allowing it to run in headless environments.
 
-Tên **java.awt.List** ở đây là một class trong API AWT. Ví dụ chỉ nhằm minh họa xung đột tên giữa hai module; khi phát triển giao diện mới, hãy chọn API UI phù hợp với yêu cầu sản phẩm.
+Here **java.awt.List** is a class in the AWT API. This example only illustrates a name collision between two modules; when developing new UIs, choose a UI API suited to your product requirements.
 
-## 12. Module import thực sự nhập những gì?
+## 12. What Does a Module Import Actually Import?
 
-Khai báo:
+The declaration:
 
 ~~~java
 import module M;
 ~~~
 
-nhập theo nhu cầu tất cả public top-level class và interface trong:
+imports on demand all public top-level classes and interfaces in:
 
-1. Các package mà module **M** export cho module hiện tại.
-2. Các package được export bởi những module mà module hiện tại đọc được do đọc module **M**.
+1. Packages that module **M** exports to the current module.
+2. Packages exported by modules that the current module reads by virtue of reading module **M**.
 
-Điều này giúp code sử dụng API của một module mà không cần liệt kê từng package con hoặc các package được export qua dependency transitive phù hợp.
+This allows code to use a module's API without listing every subpackage or packages exported through appropriate transitive dependencies.
 
-### 12.1. Chỉ package được export mới được nhập
+### 12.1. Only Exported Packages Are Imported
 
-Giả sử module có cấu trúc:
+Suppose a module has the structure:
 
 ~~~java
 module com.acme.geometry {
@@ -534,31 +534,31 @@ module com.acme.geometry {
 }
 ~~~
 
-Các type public trong **com.acme.geometry** có thể được import từ module khác. Nếu module còn có package **com.acme.geometry.internal** nhưng không export package đó, type trong package internal không trở thành accessible chỉ vì có:
+Public types in **com.acme.geometry** can be imported from other modules. If the module also has a package **com.acme.geometry.internal** that is not exported, types in the internal package do not become accessible just because of:
 
 ~~~java
 import module com.acme.geometry;
 ~~~
 
-Module import không phá vỡ encapsulation của module.
+Module import does not break module encapsulation.
 
-### 12.2. Module import không nhập mọi thứ bên trong module
+### 12.2. Module Import Does Not Import Everything Inside a Module
 
-Một module import không đưa vào phạm vi tên:
+A module import does not bring into naming scope:
 
-- Type không **public**.
-- Type trong package không export cho module hiện tại.
-- Type lồng bên trong một top-level type như một simple top-level name riêng.
-- Field hoặc method static.
-- Package name như thể đã viết một package import.
+- Non-**public** types.
+- Types in packages not exported to the current module.
+- Types nested inside a top-level type as standalone simple top-level names.
+- Static fields or methods.
+- Package names as if a package import were written.
 
-Nó đưa public top-level class và interface của các package đủ điều kiện vào phạm vi theo kiểu import-on-demand.
+It brings public top-level classes and interfaces of eligible packages into scope as an on-demand import.
 
-### 12.3. Module import không tự tạo readability
+### 12.3. Module Import Does Not Create Readability
 
-Trong một named module, module được import phải là module mà module hiện tại đọc được.
+In a named module, the imported module must be one that the current module reads.
 
-Ví dụ:
+For example:
 
 ~~~java
 module com.acme.app {
@@ -566,17 +566,17 @@ module com.acme.app {
 }
 ~~~
 
-Sau đó source file mới có thể dùng:
+Only then can a source file use:
 
 ~~~java
 import module com.acme.geometry;
 ~~~
 
-Nếu bỏ **requires com.acme.geometry;**, module import không tự thêm dependency vào module graph. Compiler có thể báo module không được đọc.
+If **requires com.acme.geometry;** is removed, the module import does not automatically add the dependency to the module graph. The compiler will report that the module is not read.
 
-### 12.4. Vai trò của requires transitive
+### 12.4. The Role of `requires transitive`
 
-Giả sử module **com.acme.facade** khai báo:
+Suppose module **com.acme.facade** declares:
 
 ~~~java
 module com.acme.facade {
@@ -585,148 +585,148 @@ module com.acme.facade {
 }
 ~~~
 
-Module nào đọc **com.acme.facade** cũng được đọc **com.acme.geometry** thông qua quan hệ transitive. Module import **com.acme.facade** có thể đưa vào phạm vi các public type từ những package được export của module mà current module đọc do đọc **com.acme.facade**.
+Any module that reads **com.acme.facade** also reads **com.acme.geometry** through the transitive relationship. Importing module **com.acme.facade** can bring into scope public types from exported packages of modules that the current module reads by virtue of reading **com.acme.facade**.
 
-Nếu một dependency chỉ được khai báo **requires** thông thường, các package của dependency đó không tự động trở thành tập type được module import gián tiếp đưa vào theo quy tắc transitive. Hãy phân biệt **requires**, **requires transitive** và **import module**.
+If a dependency is only declared with ordinary **requires**, that dependency's packages do not automatically become part of the types indirectly brought in by the module import under transitive rules. Distinguish **requires**, **requires transitive**, and **import module**.
 
-## 13. Module import chỉ có phạm vi trong một compilation unit
+## 13. Module Import Is Scoped to One Compilation Unit
 
-Một import declaration chỉ có hiệu lực trong file nguồn chứa khai báo đó.
+An import declaration is effective only in the source file containing that declaration.
 
-Ví dụ:
+For example:
 
-- **Main.java** có **import module com.acme.geometry;**.
-- **GeometryAdapter.java** nằm cùng package nhưng không có module import.
-- **GeometryAdapter.java** không tự động nhận các simple name từ import của **Main.java**.
+- **Main.java** has **import module com.acme.geometry;**.
+- **GeometryAdapter.java** is in the same package but has no module import.
+- **GeometryAdapter.java** does not automatically inherit simple names from **Main.java**'s imports.
 
-Mỗi compilation unit cần khai báo import của chính nó hoặc dùng fully qualified name. Import không phải cấu hình chung cho package, module hay toàn bộ project.
+Each compilation unit must declare its own imports or use fully qualified names. Imports are not a shared setting for a package, module, or entire project.
 
-## 14. Module import có dùng được khi không tự tạo named module?
+## 14. Can Module Import Be Used Without Creating Named Modules?
 
-Có. Module import declarations có thể xuất hiện trong ordinary compilation unit, kể cả source file không thuộc một named module. Các module chuẩn như **java.base** và **java.sql** có thể được import trong chương trình không được tổ chức thành named module, miễn là module cần import đã được resolve và đọc bởi compilation context.
+Yes. Module import declarations can appear in ordinary compilation units, including source files not belonging to a named module. Standard modules like **java.base** and **java.sql** can be imported in programs not organized as named modules, provided the imported module is resolved and read by the compilation context.
 
-Tuy nhiên, bài thực hành chính vẫn dùng named modules để bạn luyện đầy đủ cả hai phần:
+However, the main lab still uses named modules so you practice both parts thoroughly:
 
-- **requires** và **exports** của module system.
-- **import module** trong compilation unit.
+- **requires** and **exports** of the module system.
+- **import module** in a compilation unit.
 
-## 15. Biên dịch và chạy dự án nhiều module
+## 15. Compiling and Running the Multi-Module Project
 
-Đặt JDK 25 trong PATH rồi kiểm tra compiler và runtime:
+Put JDK 25 on your PATH, then check the compiler and runtime:
 
 ~~~bash
 javac --version
 java --version
 ~~~
 
-Đứng tại thư mục gốc **module-import-lab** và biên dịch ba module:
+From the **module-import-lab** root directory, compile the three modules:
 
 ~~~bash
 javac --release 25 --module-source-path src -d out -m com.acme.geometry,com.acme.navigation,com.acme.app
 ~~~
 
-Tùy chọn **--module-source-path src** chỉ vị trí các module source root. Tùy chọn **-m** liệt kê các module cần biên dịch; **-d out** đặt module output vào thư mục **out**. **--release 25** chọn source/API/bytecode Java 25. Module Import Declarations đã final trong release này, nên không cần **--enable-preview**.
+The **--module-source-path src** option specifies the location of the module source roots. The **-m** option lists the modules to compile; **-d out** places module output in the **out** directory. **--release 25** selects Java 25 source/API/bytecode. Module Import Declarations is final in this release, so **--enable-preview** is not needed.
 
-Sau khi sửa **Main.java** bằng một trong các cách ở phần trên, chạy ứng dụng:
+After updating **Main.java** using one of the approaches above, run the application:
 
 ~~~bash
 java --module-path out -m com.acme.app/com.acme.app.Main
 ~~~
 
-Với bản dùng single-type import và fully qualified name, output dự kiến:
+With the version using single-type import and fully qualified names, expected output:
 
 ~~~text
 Geometry distance = 5.0
 Route distance = 2.45 km
 ~~~
 
-Nếu muốn tái hiện lỗi, thay **Main.java** bằng phiên bản ở mục 7 rồi chạy lại lệnh **javac**. Compiler sẽ dừng ở tham chiếu **Point** mơ hồ. Sau đó áp dụng cách sửa ở mục 8 hoặc 9, biên dịch lại và chạy ứng dụng.
+To reproduce the error, replace **Main.java** with the version in Section 7 and re-run **javac**. The compiler will stop on the ambiguous **Point** reference. Then apply the fix from Section 8 or 9, recompile, and run the application.
 
-## 16. Khi nào nên dùng module import?
+## 16. When Should You Use Module Import?
 
-| Tình huống | Cách dùng gợi ý | Lý do |
+| Situation | Suggested approach | Reason |
 |---|---|---|
-| Ví dụ học tập, demo API của một module | Module import | Giảm số dòng import |
-| File sử dụng nhiều type từ một module cohesive | Module import | Tận dụng ranh giới module |
-| File chỉ dùng một vài type | Single-type import | Nêu rõ dependency trực tiếp |
-| Hai module export nhiều type trùng tên | Single-type import + fully qualified name | Kiểm soát simple name |
-| API public của thư viện cần dễ rà soát dependency | Import tường minh | Người đọc thấy type cụ thể đang dùng |
-| Module có nhiều package nội bộ không export | Module import vẫn an toàn | Chỉ type từ package được export mới được đưa vào |
-| Dùng static method hoặc constant | **import static** hoặc tên đầy đủ | Module import không nhập static member |
+| Learning examples, demoing one module's API | Module import | Reduces number of import lines |
+| File using many types from a cohesive module | Module import | Leverages module boundaries |
+| File using only a few types | Single-type import | States direct dependencies explicitly |
+| Two modules exporting many colliding type names | Single-type import + fully qualified name | Controls simple names |
+| Public library API needing easy dependency review | Explicit imports | Readers see exact types being used |
+| Module with many unexported internal packages | Module import is still safe | Only types from exported packages are brought in |
+| Using static methods or constants | **import static** or class qualification | Module import does not import static members |
 
-Một module import rộng không có nghĩa chương trình tự động phụ thuộc vào mọi package trong module ở cấp runtime. Nó là cách làm các type public đủ điều kiện có thể được tham chiếu bằng simple name trong compilation unit.
+A broad module import does not mean the program automatically depends on every package in the module at runtime. It is a way to make eligible public types referable by simple name in the compilation unit.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| **reference to Point is ambiguous** | Nhiều module import export type cùng simple name | Thêm single-type import hoặc dùng fully qualified name |
-| **reference to List is ambiguous** | **java.base** và **java.desktop** đều export **List** | Chọn **java.util.List** hoặc **java.awt.List** tường minh |
-| Module không được đọc | Chưa khai báo **requires** trong module descriptor | Thêm dependency phù hợp vào **module-info.java** |
-| Type public nhưng không truy cập được | Package chứa type không được export | Export package nếu đó là API công khai cần thiết |
-| Type trong package internal không xuất hiện | Package không được export | Dùng API public hoặc thiết kế lại module boundary |
-| Single-type import bị trùng tên | Import hai type khác nhau có cùng simple name | Chỉ import một type; qualify type còn lại |
-| Import module nhưng không thấy static method | Module import chỉ nhập type | Gọi qua tên class hoặc dùng **import static** |
-| Import trong file này nhưng file khác không thấy type | Import có phạm vi compilation unit | Khai báo import trong từng file cần dùng |
-| Cú pháp **import module** bị từ chối | Compiler/source release thấp hơn Java 25 | Dùng JDK 25+ và **--release 25** hoặc cao hơn |
-| Compiler báo preview flag không liên quan | Đang bật preview không cần thiết hoặc build nhầm release | Module Import Declarations final trong Java 25; bỏ **--enable-preview** nếu không dùng feature preview khác |
+| **reference to Point is ambiguous** | Multiple imported modules export a type with the same simple name | Add a single-type import or use a fully qualified name |
+| **reference to List is ambiguous** | Both **java.base** and **java.desktop** export **List** | Explicitly choose **java.util.List** or **java.awt.List** |
+| Module is not read | Missing **requires** in module descriptor | Add the appropriate dependency in **module-info.java** |
+| Type is public but inaccessible | Package containing the type is not exported | Export the package if it is needed as public API |
+| Type in internal package does not appear | Package is not exported | Use public API or redesign module boundaries |
+| Duplicate simple name in single-type imports | Importing two different types with the same simple name | Import only one type; qualify the other |
+| Module imported but static method not found | Module import imports types only | Call via class name or use **import static** |
+| Imported in one file but unseen in another | Imports are scoped to a compilation unit | Declare imports in each file that needs them |
+| **import module** syntax rejected | Compiler/source release older than Java 25 | Use JDK 25+ and **--release 25** or higher |
+| Compiler complains about unrelated preview flag | Unnecessary preview enabled or wrong release | Module Import Declarations is final in Java 25; drop **--enable-preview** unless using another preview feature |
 
-## 18. Bài tập mở rộng
+## 18. Extension Exercises
 
-**Bài 1 — Tạo module:** tạo đủ ba module **com.acme.geometry**, **com.acme.navigation** và **com.acme.app**. Khai báo exports và requires đúng theo cấu trúc bài.
+**Exercise 1 — Create modules:** create all three modules **com.acme.geometry**, **com.acme.navigation**, and **com.acme.app**. Declare exports and requires according to the lab structure.
 
-**Bài 2 — Module import:** thay các import type riêng lẻ trong **Main.java** bằng **import module com.acme.geometry;** và **import module com.acme.navigation;**.
+**Exercise 2 — Module import:** replace individual type imports in **Main.java** with **import module com.acme.geometry;** and **import module com.acme.navigation;**.
 
-**Bài 3 — Tạo ambiguity:** tham chiếu **Point** bằng simple name mà không có single-type import. Ghi lại lỗi compiler.
+**Exercise 3 — Trigger ambiguity:** reference **Point** by simple name without a single-type import. Record the compiler error.
 
-**Bài 4 — Chọn kiểu mặc định:** thêm **import com.acme.geometry.Point;**. Dùng **Point** cho tọa độ hình học và fully qualified name cho tọa độ địa lý.
+**Exercise 4 — Choose a default type:** add **import com.acme.geometry.Point;**. Use **Point** for geometric coordinates and a fully qualified name for geographic coordinates.
 
-**Bài 5 — Không dùng import tường minh:** xóa single-type import, đổi cả hai biến **Point** thành fully qualified name. So sánh độ dễ đọc.
+**Exercise 5 — No explicit imports:** remove the single-type import and change both **Point** variables to fully qualified names. Compare readability.
 
-**Bài 6 — Thử explicit import conflict:** thêm cả **import com.acme.geometry.Point;** và **import com.acme.navigation.Point;**. Quan sát lỗi do hai single-type import cùng tên.
+**Exercise 6 — Test explicit import conflict:** add both **import com.acme.geometry.Point;** and **import com.acme.navigation.Point;**. Observe the error caused by two single-type imports with the same name.
 
-**Bài 7 — Module JDK:** tạo module dùng **java.desktop**, import **java.base** và **java.desktop**, rồi tái hiện xung đột **List**.
+**Exercise 7 — JDK modules:** create a module using **java.desktop**, import **java.base** and **java.desktop**, and reproduce the **List** collision.
 
-**Bài 8 — Readability:** xóa một dòng **requires** trong module app nhưng giữ **import module**. Quan sát lỗi và giải thích vì sao import không tạo dependency.
+**Exercise 8 — Readability:** remove one **requires** line in the app module while keeping **import module**. Observe the error and explain why an import does not create a dependency.
 
-**Bài 9 — Encapsulation:** thêm package **com.acme.geometry.internal** nhưng không export. Tạo type public trong package đó và thử truy cập từ app.
+**Exercise 9 — Encapsulation:** add package **com.acme.geometry.internal** without exporting it. Create a public type in that package and try accessing it from the app.
 
-**Bài 10 — Phạm vi import:** tạo **GeometryAdapter.java** cùng package với **Main.java**, không khai báo module import. Kiểm tra vì sao simple name không tự được đưa vào file mới.
+**Exercise 10 — Import scope:** create **GeometryAdapter.java** in the same package as **Main.java** without declaring a module import. Verify why simple names are not automatically available in the new file.
 
-**Bài 11 — So sánh:** viết một phiên bản dùng package wildcard imports và một phiên bản dùng module imports. So sánh số import, xung đột và khả năng nhận diện dependency.
+**Exercise 11 — Comparison:** write one version using package wildcard imports and one using module imports. Compare import count, conflicts, and dependency visibility.
 
-**Bài 12 — Thiết kế:** đề xuất quy tắc import cho một dự án lớn: file nào được phép dùng module import, khi nào bắt buộc import tường minh và cách xử lý type trùng tên.
+**Exercise 12 — Design:** propose an import policy for a large project: which files may use module imports, when explicit imports are required, and how to handle colliding type names.
 
-## 19. Checklist hoàn thành
+## 19. Completion Checklist
 
-- [ ] Biết Module Import Declarations là tính năng final của Java 25 theo JEP 511.
-- [ ] Dùng cú pháp **import module ModuleName;**.
-- [ ] Không bật **--enable-preview** chỉ để dùng module import.
-- [ ] Hiểu module import đưa public top-level type từ exported package vào phạm vi tên.
-- [ ] Phân biệt module import với **requires**.
-- [ ] Hiểu module phải được current module đọc.
-- [ ] Hiểu **exports** quyết định package nào được truy cập từ module khác.
-- [ ] Nhận diện xung đột simple name giữa hai module.
-- [ ] Dùng single-type import để shadow module import.
-- [ ] Dùng fully qualified name khi cần cả hai kiểu cùng tên.
-- [ ] Biết không thể import alias bằng cú pháp **as**.
-- [ ] Biết import chỉ có hiệu lực trong compilation unit hiện tại.
-- [ ] Biết module import không nhập static member.
-- [ ] Biết module import không làm lộ package không export.
-- [ ] Biết **requires transitive** ảnh hưởng đến module readability và tập type được import.
-- [ ] Biên dịch và chạy được ứng dụng nhiều module trên JDK 25.
+- [ ] Know that Module Import Declarations is a final Java 25 feature under JEP 511.
+- [ ] Use the syntax **import module ModuleName;**.
+- [ ] Do not enable **--enable-preview** just to use module imports.
+- [ ] Understand that module import brings public top-level types from exported packages into naming scope.
+- [ ] Distinguish module import from **requires**.
+- [ ] Understand that the module must be read by the current module.
+- [ ] Understand that **exports** determines which packages are accessible from other modules.
+- [ ] Identify simple name conflicts between two modules.
+- [ ] Use single-type import to shadow a module import.
+- [ ] Use fully qualified names when both same-named types are needed.
+- [ ] Know you cannot import aliases with an **as** syntax.
+- [ ] Know imports are effective only in the current compilation unit.
+- [ ] Know module import does not import static members.
+- [ ] Know module import does not expose unexported packages.
+- [ ] Know **requires transitive** affects module readability and the set of imported types.
+- [ ] Compile and run the multi-module application on JDK 25.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): đặc tả tính năng đã hoàn tất trong Java 25.
-- [Oracle Java 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): cách dùng module import, phạm vi import và ví dụ xung đột List/Label.
-- [Java Language Specification 25 — 7.5.5 Single-Module-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): quy tắc nhập public top-level type và điều kiện module readability.
-- [Java Language Specification 25 — 7.5.1 Single-Type-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.1): quy tắc import một type, xung đột và shadowing.
-- [Java Language Specification 25 — 7.7 Module Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7): khai báo module, requires và exports.
-- [Oracle Java 25 — The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): tùy chọn biên dịch và module source path.
+- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): specification of the feature finalized in Java 25.
+- [Oracle Java 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): using module imports, import scope, and List/Label collision examples.
+- [Java Language Specification 25 — 7.5.5 Single-Module-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): rules for importing public top-level types and module readability requirements.
+- [Java Language Specification 25 — 7.5.1 Single-Type-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.1): single-type import rules, conflicts, and shadowing.
+- [Java Language Specification 25 — 7.7 Module Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7): module declarations, requires, and exports.
+- [Oracle Java 25 — The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): compiler options and module source path.
 
-## Kết luận
+## Conclusion
 
-Module Import Declarations giúp code sử dụng API của một module ngắn gọn hơn bằng cách đưa các public top-level type từ package được export vào phạm vi tên của compilation unit. Trong Java 25, đây là tính năng final theo JEP 511 và không cần bật preview.
+Module Import Declarations makes code using a module's API more concise by bringing public top-level types from exported packages into the compilation unit's naming scope. In Java 25, this is a final feature under JEP 511 and does not require preview flags.
 
-Khi nhiều module export type trùng simple name, compiler yêu cầu code chỉ rõ ý định. Dùng single-type import để chọn kiểu mặc định và shadow module import, hoặc dùng fully qualified name khi cần nhiều kiểu cùng tên. Hãy luôn giữ rõ ranh giới **requires/exports** trong module descriptor: **module import tổ chức tên trong source file, còn module system quyết định module nào được đọc và package nào được truy cập.**
+When multiple modules export types with colliding simple names, the compiler requires code to state its intent explicitly. Use single-type import to select a default type and shadow module imports, or use fully qualified names when multiple same-named types are needed. Always keep the **requires/exports** boundary clear in module descriptors: **module import organizes names inside a source file, while the module system decides which modules are read and which packages are accessible.**

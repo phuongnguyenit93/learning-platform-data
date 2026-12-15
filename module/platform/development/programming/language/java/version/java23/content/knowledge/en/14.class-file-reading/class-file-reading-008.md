@@ -1,24 +1,24 @@
-# Đọc tên, chữ ký và các tham chiếu phụ thuộc
+# Reading Names, Signatures, and Dependency References
 
-Khi phân tích một thư viện Java đã biên dịch, ba nhóm thông tin thường cần tìm là: tên lớp và thành viên, chữ ký kiểu của field/method, và các lớp hoặc thành viên mà bytecode tham chiếu. Những thông tin này có thể lấy trực tiếp từ tệp `.class` mà không cần nạp lớp vào JVM.
+When analyzing a compiled Java library, three categories of information are commonly needed: class and member names, field/method type signatures, and the classes or members referenced by bytecode. This information can be extracted directly from `.class` files without loading the classes into the JVM.
 
-Java có Class-File API chuẩn trong `java.lang.classfile` từ JDK 24. API này được giới thiệu dưới dạng preview ở Java 22 (JEP 457), tiếp tục ở Java 23 (JEP 466), rồi hoàn tất ở Java 24 (JEP 484). Vì vậy, các ví dụ trong bài dùng API ổn định từ JDK 24 trở lên, không cần `--enable-preview`. Mã viết cho preview Java 22/23 chỉ còn giá trị tham khảo lịch sử; hãy dùng chữ ký API của JDK mục tiêu khi đọc ví dụ cũ.
+Java has a standard Class-File API in `java.lang.classfile` starting in JDK 24. This API was introduced in preview in Java 22 (JEP 457), continued in Java 23 (JEP 466), and finalized in Java 24 (JEP 484). Accordingly, the examples in this lesson use the stable API from JDK 24 onward, without needing `--enable-preview`. Code written for the Java 22/23 previews is of historical reference value only; use the target JDK's API signatures when consulting older examples.
 
-## 1. Ba lớp thông tin trong một class file
+## 1. Three Layers of Information in a Class File
 
-Một class file chứa nhiều hơn tên lớp và danh sách method. Với mục tiêu đọc tên, chữ ký và tham chiếu, hãy bắt đầu từ ba nhóm sau:
+A class file contains far more than a class name and a list of methods. To read names, signatures, and references, start with these three groups:
 
-| Nhóm | Nơi lưu trong class file | Có thể trả lời câu hỏi |
+| Group | Where Stored in the Class File | Questions It Can Answer |
 | --- | --- | --- |
-| Định danh và cấu trúc | `this_class`, `super_class`, `interfaces`, `field_info`, `method_info` | Lớp tên gì, kế thừa lớp nào, triển khai interface nào, có field/method nào? |
-| Chữ ký | Descriptor trong field/method; `Signature` attribute khi có generic type | Kiểu field là gì, method nhận tham số và trả về kiểu nào, generic type nào được khai báo? |
-| Tham chiếu | Constant pool, bytecode instruction và các attribute | Bytecode gọi method nào, đọc/ghi field nào, dùng kiểu nào, có call site động nào? |
+| Identity and structure | `this_class`, `super_class`, `interfaces`, `field_info`, `method_info` | What is the class name, what does it extend, which interfaces does it implement, and what fields/methods does it have? |
+| Signatures | Descriptors on fields/methods; `Signature` attribute when generic types exist | What is a field's type, what parameters and return type does a method have, and what generic types are declared? |
+| References | Constant pool, bytecode instructions, and attributes | Which methods does bytecode invoke, which fields does it read/write, which types does it use, and what dynamic call sites exist? |
 
-API mô hình hóa các cấu trúc đó bằng những kiểu như `ClassModel`, `FieldModel`, `MethodModel`, `CodeModel`, `ClassEntry`, `MemberRefEntry` và các instruction. Các model là mô tả bất biến, được phân tích lười khi truy cập. Điều này giúp đọc metadata mà không cần tự giải mã offset hoặc constant pool index trong mảng byte.
+The API models these structures with types such as `ClassModel`, `FieldModel`, `MethodModel`, `CodeModel`, `ClassEntry`, `MemberRefEntry`, and instruction types. Models are immutable descriptions parsed lazily on access. This lets you read metadata without manually decoding offsets or constant pool indices in byte arrays.
 
-## 2. Đọc một class file bằng `ClassFile`
+## 2. Reading a Class File with `ClassFile`
 
-`ClassFile` là context cung cấp thao tác parse, build, transform và verify. Để đọc tệp trên đĩa, dùng `ClassFile.of().parse(Path)`:
+`ClassFile` is the context providing parse, build, transform, and verify operations. To read a file from disk, use `ClassFile.of().parse(Path)`:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -50,20 +50,20 @@ public class ReadClassIdentity {
 }
 ```
 
-Biên dịch và chạy trên JDK 24 trở lên:
+Compile and run on JDK 24 or later:
 
 ```bash
 javac ReadClassIdentity.java
 java ReadClassIdentity path/to/com/example/OrderService.class
 ```
 
-`thisClass()` trả về `ClassEntry`; `asInternalName()` dùng tên nội bộ của JVM, trong đó dấu `/` phân cách package. Ví dụ `com/example/OrderService` tương ứng tên nhị phân `com.example.OrderService` trong mã Java. Với superclass, API trả `Optional<ClassEntry>` vì `java.lang.Object` và module descriptor không có superclass thông thường.
+`thisClass()` returns a `ClassEntry`; `asInternalName()` returns the JVM internal name, where `/` separates packages. For example, `com/example/OrderService` corresponds to the binary name `com.example.OrderService` in Java code. For the superclass, the API returns `Optional<ClassEntry>` because `java.lang.Object` and module descriptors have no regular superclass.
 
-`majorVersion()` và `minorVersion()` cho biết phiên bản định dạng class file. Nếu cần kiểm tra JDK đang chạy hỗ trợ đến phiên bản nào, dùng `ClassFile.latestMajorVersion()` thay vì tự duy trì bảng số phiên bản. `ClassFile.parse` ném `IOException` khi không đọc được tệp và có thể ném `IllegalArgumentException` khi dữ liệu sai định dạng hoặc phiên bản class file không được runtime hỗ trợ.
+`majorVersion()` and `minorVersion()` report the class-file format version. To check the highest version supported by the running JDK, use `ClassFile.latestMajorVersion()` instead of maintaining a version-number table manually. `ClassFile.parse` throws `IOException` if the file cannot be read and may throw `IllegalArgumentException` when the data is malformed or the class-file version is unsupported by the runtime.
 
-## 3. Đọc tên field, method và descriptor
+## 3. Reading Field Names, Method Names, and Descriptors
 
-`ClassModel.fields()` trả về danh sách `FieldModel`; `ClassModel.methods()` trả về danh sách `MethodModel`. Hai model cung cấp tên, cờ truy cập và descriptor tương ứng.
+`ClassModel.fields()` returns a list of `FieldModel`s; `ClassModel.methods()` returns a list of `MethodModel`s. Both models expose names, access flags, and corresponding descriptors.
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -93,13 +93,13 @@ public class ReadMembers {
 }
 ```
 
-`fieldName()` và `methodName()` trả về `Utf8Entry`; gọi `stringValue()` để lấy chuỗi. `fieldType()` và `methodType()` cũng trả về `Utf8Entry`, nhưng nội dung là descriptor của JVM chứ không phải tên kiểu Java đã định dạng.
+`fieldName()` and `methodName()` return `Utf8Entry`; call `stringValue()` to get the string. `fieldType()` and `methodType()` also return `Utf8Entry`, whose content is the JVM descriptor rather than a formatted Java type name.
 
-### Đọc descriptor
+### Reading Descriptors
 
-Descriptor là cách JVM biểu diễn kiểu của field hoặc method. Nó là thông tin quan trọng cho liên kết bytecode và khác với chữ ký generic trong `Signature` attribute.
+A descriptor is how the JVM represents the type of a field or method. It is critical for bytecode linking and differs from the generic signature stored in the `Signature` attribute.
 
-| Ký hiệu | Kiểu |
+| Notation | Type |
 | --- | --- |
 | `B` | `byte` |
 | `C` | `char` |
@@ -109,25 +109,25 @@ Descriptor là cách JVM biểu diễn kiểu của field hoặc method. Nó là
 | `J` | `long` |
 | `S` | `short` |
 | `Z` | `boolean` |
-| `V` | `void` — chỉ dùng làm kiểu trả về method |
-| `Lpkg/Type;` | Kiểu tham chiếu, ví dụ `Ljava/lang/String;` |
-| `[` | Mảng, ví dụ `[I` là `int[]`, `[Ljava/lang/String;` là `String[]` |
+| `V` | `void` — used only as a method return type |
+| `Lpkg/Type;` | Reference type, e.g. `Ljava/lang/String;` |
+| `[` | Array, e.g. `[I` is `int[]`, `[Ljava/lang/String;` is `String[]` |
 
-Descriptor method có dạng `(tham-số)kiểu-trả-về`. Ví dụ:
+A method descriptor has the form `(parameters)return-type`. For example:
 
 ```text
 find(Ljava/lang/String;I)Z
 ```
 
-Descriptor này mô tả method nhận `String` và `int`, trả về `boolean`. Một method `public boolean find(String key, int limit)` có descriptor như trên. Descriptor không ghi tên tham số, modifier `public`, `static` hay tên generic type.
+This descriptor describes a method taking `String` and `int`, and returning `boolean`. A method `public boolean find(String key, int limit)` has this descriptor. Descriptors do not record parameter names, modifiers like `public` or `static`, or generic type names.
 
-Các cờ truy cập được cung cấp qua `field.flags()`, `method.flags()` và `model.flags()`. Nếu cần tạo báo cáo tương tự chữ ký Java, kết hợp cờ truy cập với tên và descriptor; không suy ra modifier chỉ từ descriptor.
+Access flags are provided via `field.flags()`, `method.flags()`, and `model.flags()`. If you need to generate a report resembling a Java signature, combine access flags with the name and descriptor; do not infer modifiers from the descriptor alone.
 
-## 4. Descriptor và generic signature không giống nhau
+## 4. Descriptors and Generic Signatures Are Not the Same
 
-Java compiler thường xóa thông tin generic khỏi descriptor để JVM liên kết kiểu đã xóa (*type erasure*). Nếu cần biết một field khai báo `List<String>` thay vì chỉ `List`, hãy đọc `Signature` attribute.
+The Java compiler erases generic information from descriptors so the JVM links erased types (*type erasure*). If you need to know that a field was declared as `List<String>` rather than just `List`, read the `Signature` attribute.
 
-Ví dụ:
+For example:
 
 ```java
 import java.util.List;
@@ -143,9 +143,9 @@ public class Catalog {
 }
 ```
 
-Field `names` có descriptor `Ljava/util/List;`, nhưng generic signature là `Ljava/util/List<Ljava/lang/String;>;`. Method `findByPrefix` có descriptor `(Ljava/lang/String;)Ljava/util/List;`; generic signature giữ thêm kiểu `String` của phần tử trong `List`.
+Field `names` has the descriptor `Ljava/util/List;`, whereas its generic signature is `Ljava/util/List<Ljava/lang/String;>;`. Method `findByPrefix` has the descriptor `(Ljava/lang/String;)Ljava/util/List;`; its generic signature additionally retains the `String` element type of `List`.
 
-Có thể đọc attribute này bằng mapper dựng sẵn:
+You can read this attribute using the built-in mapper:
 
 ```java
 import java.lang.classfile.Attributes;
@@ -170,15 +170,15 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`SignatureAttribute.signature()` trả chuỗi generic signature thô. Khi cần phân tích cấu trúc generic, có thể dùng `asClassSignature()`, `asMethodSignature()` hoặc `asTypeSignature()` thay vì tự tách chuỗi. Attribute này chỉ xuất hiện khi cấu trúc có generic signature cần lưu; không có attribute không có nghĩa là field hoặc method không có kiểu.
+`SignatureAttribute.signature()` returns the raw generic signature string. When you need to analyze the generic structure, you can use `asClassSignature()`, `asMethodSignature()`, or `asTypeSignature()` instead of splitting the string manually. This attribute appears only when the construct has a generic signature worth storing; the absence of the attribute does not mean a field or method has no type.
 
-Các attribute khác cũng mang tham chiếu kiểu. Ví dụ, `Attributes.exceptions()` đọc danh sách exception khai báo trong `throws`; annotation attribute lưu kiểu annotation và các giá trị; record attribute lưu thành phần record; `NestHost`, `NestMembers`, `PermittedSubclasses` lưu quan hệ giữa các lớp. Khi viết công cụ phân tích dependency toàn diện, đừng chỉ dựa vào danh sách instruction.
+Other attributes also carry type references. For example, `Attributes.exceptions()` reads the list of exceptions declared in `throws`; annotation attributes store annotation types and values; record attributes store record components; and `NestHost`, `NestMembers`, and `PermittedSubclasses` store relationships among classes. When writing a comprehensive dependency-analysis tool, do not rely solely on the instruction list.
 
-## 5. Đọc các tham chiếu trong constant pool
+## 5. Reading References in the Constant Pool
 
-Constant pool là bảng các hằng số và tham chiếu tượng trưng được class file sử dụng. Trong đó có `ClassEntry` cho tên kiểu, `FieldRefEntry` cho tham chiếu field, `MethodRefEntry` cho method của class, `InterfaceMethodRefEntry` cho method của interface, cùng các entry cho method handle, method type, dynamic constant và call site.
+The constant pool is the table of constants and symbolic references used by the class file. It includes `ClassEntry` for type names, `FieldRefEntry` for field references, `MethodRefEntry` for class methods, `InterfaceMethodRefEntry` for interface methods, as well as entries for method handles, method types, dynamic constants, and call sites.
 
-`ClassModel.constantPool()` trả về `ConstantPool`, một `Iterable<PoolEntry>`. Có thể duyệt trực tiếp bằng vòng `for-each`; iterator tự bỏ qua index không sử dụng (ví dụ slot thứ hai của `long` hoặc `double`), do đó an toàn hơn việc tự lặp qua các index thô.
+`ClassModel.constantPool()` returns a `ConstantPool`, which is an `Iterable<PoolEntry>`. You can iterate directly with a `for-each` loop; the iterator automatically skips unused indices (such as the second slot of a `long` or `double`), making it safer than looping over raw indices manually.
 
 ```java
 import java.lang.classfile.ClassModel;
@@ -216,20 +216,20 @@ static String describe(MemberRefEntry reference) {
 }
 ```
 
-Một `MemberRefEntry` gồm owner và `NameAndTypeEntry`; API cung cấp trực tiếp `owner()`, `name()` và `type()`. Với field, `type()` là field descriptor; với method, đó là method descriptor. `FieldRefEntry`, `MethodRefEntry` và `InterfaceMethodRefEntry` đều là `MemberRefEntry`, vì vậy có thể xử lý chung.
+A `MemberRefEntry` consists of an owner and a `NameAndTypeEntry`; the API provides `owner()`, `name()`, and `type()` directly. For fields, `type()` is a field descriptor; for methods, it is a method descriptor. `FieldRefEntry`, `MethodRefEntry`, and `InterfaceMethodRefEntry` are all `MemberRefEntry` subtypes, so they can be handled uniformly.
 
-`ClassEntry.asInternalName()` thường trả tên nội bộ như `java/util/List`. Nếu entry biểu diễn kiểu mảng, giá trị trả về là array descriptor, chẳng hạn `[Ljava/lang/String;`. Không được mặc định mọi `ClassEntry` đều là tên lớp dạng `package/Class`.
+`ClassEntry.asInternalName()` normally returns an internal name such as `java/util/List`. If the entry represents an array type, the returned value is an array descriptor, such as `[Ljava/lang/String;`. Do not assume every `ClassEntry` is a class name of the form `package/Class`.
 
-Lưu ý: constant pool có thể chứa entry được giữ lại nhưng không được một lệnh bytecode trực tiếp sử dụng. Vì vậy, danh sách trên là các tham chiếu được ghi trong constant pool, không phải bằng chứng rằng mọi lớp đều được nạp hoặc mọi method đều được thực thi.
+Note: the constant pool may retain entries that are not directly used by any bytecode instruction. Therefore, the list above represents references recorded in the constant pool, not proof that every class is loaded or every method is executed.
 
-## 6. Phân biệt tham chiếu trong bytecode với tham chiếu trong constant pool
+## 6. Distinguishing Bytecode References from Constant Pool References
 
-Để biết method nào thực sự có lệnh gọi method hoặc truy cập field, hãy duyệt `CodeModel` của từng method. `MethodModel.code()` trả `Optional<CodeModel>` vì abstract method và native method không có phần thân bytecode thông thường.
+To determine which method actually contains a method call or field access, traverse the `CodeModel` of each method. `MethodModel.code()` returns `Optional<CodeModel>` because abstract methods and native methods do not have a regular bytecode body.
 
-Hai loại instruction thường gặp:
+Two commonly used instruction types:
 
-- `InvokeInstruction` mô tả `invokevirtual`, `invokestatic`, `invokespecial` và `invokeinterface`. Nó cung cấp `owner()`, `name()`, `type()` và `method()`.
-- `FieldInstruction` mô tả `getfield`, `putfield`, `getstatic` và `putstatic`. Nó cung cấp `owner()`, `name()`, `type()` và `field()`.
+- `InvokeInstruction` models `invokevirtual`, `invokestatic`, `invokespecial`, and `invokeinterface`. It provides `owner()`, `name()`, `type()`, and `method()`.
+- `FieldInstruction` models `getfield`, `putfield`, `getstatic`, and `putstatic`. It provides `owner()`, `name()`, `type()`, and `field()`.
 
 ```java
 import java.lang.classfile.CodeElement;
@@ -255,13 +255,13 @@ static void printCodeReferences(MethodModel method) {
 }
 ```
 
-Kết quả cho biết method nguồn nào có lệnh gọi hoặc truy cập đến thành viên nào. Nếu cùng một method được gọi nhiều lần, phần duyệt instruction sẽ cho thấy từng vị trí sử dụng; tập tham chiếu constant pool thường chỉ cần ghi nhận mỗi entry một lần.
+The output reveals which source method contains calls or accesses to which target members. If the same method is invoked multiple times, instruction traversal shows every call site; the constant pool reference set usually records each unique entry once.
 
-### Xử lý riêng `invokedynamic`
+### Handling `invokedynamic` Separately
 
-`invokedynamic` không giống một lời gọi method tĩnh có owner/name/descriptor thông thường. Nó đại diện cho call site được tính toán động và liên kết qua bootstrap method. Java compiler sử dụng cơ chế này cho một số cấu trúc ngôn ngữ như lambda và nối chuỗi.
+`invokedynamic` is unlike a static method call with a conventional owner/name/descriptor. It represents a dynamically computed call site linked via a bootstrap method. The Java compiler uses this mechanism for language features such as lambdas and string concatenation.
 
-Class-File API mô hình hóa lệnh này bằng `InvokeDynamicInstruction`:
+The Class-File API models this instruction with `InvokeDynamicInstruction`:
 
 ```java
 import java.lang.classfile.instruction.InvokeDynamicInstruction;
@@ -275,11 +275,11 @@ if (element instanceof InvokeDynamicInstruction dynamic) {
 }
 ```
 
-Thông tin bootstrap method và bootstrap arguments giúp hiểu cơ chế liên kết call site. Nếu chỉ quét `InvokeInstruction`, công cụ sẽ bỏ sót `invokedynamic`. Tương tự, `ConstantDynamicEntry` biểu diễn hằng số được tính toán động; nó không phải lệnh gọi method thông thường.
+The bootstrap method and bootstrap arguments help clarify how the call site is linked. If you scan only `InvokeInstruction`, your tool will miss `invokedynamic`. Similarly, `ConstantDynamicEntry` represents a dynamically computed constant; it is not a regular method call instruction.
 
-## 7. Chương trình báo cáo tên, chữ ký và tham chiếu
+## 7. Program Reporting Names, Signatures, and References
 
-Ví dụ sau kết hợp các phần trên thành một chương trình chạy độc lập. Nó in định danh lớp, superclass, interface, field, method, generic signature, tham chiếu trong constant pool và các lệnh gọi/truy cập trong bytecode.
+The following example combines the parts above into a standalone runnable program. It prints class identity, superclass, interfaces, fields, methods, generic signatures, constant pool references, and bytecode calls/accesses.
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -403,69 +403,69 @@ public class ClassFileReport {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ClassFileReport.java
 java ClassFileReport path/to/com/example/Catalog.class
 ```
 
-Chương trình chỉ cần JDK 24 trở lên. `ClassFileReport` không dùng reflection, không nạp `Catalog.class` vào class loader và không cần thêm thư viện bytecode bên ngoài.
+The program requires only JDK 24 or later. `ClassFileReport` does not use reflection, does not load `Catalog.class` into a class loader, and requires no external bytecode libraries.
 
-## 8. Hiểu đúng kết quả khi phân tích dependency
+## 8. Interpreting Dependency Analysis Results Correctly
 
-Một báo cáo class file giúp tìm tham chiếu tượng trưng, nhưng không tự giải quyết toàn bộ dependency graph của ứng dụng. Hãy phân biệt các loại kết quả:
+A class-file report helps uncover symbolic references, but it does not automatically resolve an application's entire dependency graph. Distinguish the different types of findings:
 
-| Nguồn thông tin | Ý nghĩa | Giới hạn |
+| Information Source | Meaning | Limitations |
 | --- | --- | --- |
-| `thisClass`, `superclass`, `interfaces` | Quan hệ cấu trúc trực tiếp của lớp | Không cho biết mọi lớp được dùng trong method body |
-| Field/method descriptor | Kiểu JVM cần cho khai báo thành viên | Descriptor không giữ generic type đã bị xóa |
-| `Signature` attribute | Generic type và type variable | Có thể không tồn tại; không thay descriptor trong liên kết JVM |
-| `ClassEntry` trong constant pool | Kiểu được ghi thành entry trong class file | Có thể bao gồm entry không được instruction thực thi |
-| `MemberRefEntry` | Tham chiếu tượng trưng đến field/method của owner | Không chứng minh owner có mặt trên runtime classpath hoặc lời gọi đã chạy |
-| Bytecode instructions | Vị trí gọi method/truy cập field được mã hóa trong code | Không thể hiện mọi dependency qua reflection, cấu hình hoặc resource ngoài class file |
-| `InvokeDynamicInstruction` và bootstrap | Call site động cùng bootstrap metadata | Cần phân tích bootstrap method/arguments để hiểu đích liên kết |
+| `thisClass`, `superclass`, `interfaces` | Direct structural relationships of the class | Does not reveal all classes used inside method bodies |
+| Field/method descriptors | JVM types required for member declarations | Descriptors do not preserve erased generic types |
+| `Signature` attribute | Generic types and type variables | May be absent; does not replace descriptors in JVM linking |
+| `ClassEntry` in the constant pool | Type recorded as an entry in the class file | May include entries not executed by any instruction |
+| `MemberRefEntry` | Symbolic reference to a field/method of an owner | Does not prove the owner exists on the runtime classpath or that the call executes |
+| Bytecode instructions | Sites of method calls and field accesses encoded in code | Does not capture all dependencies via reflection, configuration, or resources outside the class file |
+| `InvokeDynamicInstruction` and bootstrap | Dynamic call site and bootstrap metadata | Requires analyzing the bootstrap method and arguments to understand the linked target |
 
-Một số nguồn phụ thuộc có thể nằm ngoài danh sách `MemberRefEntry`: tên lớp được tạo từ chuỗi rồi truyền cho `Class.forName`, tên provider trong `ServiceLoader`, cấu hình XML/JSON, tên lớp trong resource, module descriptor hoặc dependency được nạp bởi framework. Muốn lập dependency graph cho ứng dụng, cần kết hợp phân tích class file với module path, classpath, resource và cấu hình triển khai.
+Some dependency sources may lie outside the `MemberRefEntry` list: class names constructed from strings and passed to `Class.forName`, provider names in `ServiceLoader`, XML/JSON configurations, class names in resources, module descriptors, or dependencies loaded by frameworks. To construct an application dependency graph, combine class-file analysis with the module path, classpath, resources, and deployment configuration.
 
-Class-File API cũng không xác nhận rằng một tham chiếu sẽ phân giải thành công trong môi trường chạy. Nó đọc biểu diễn nhị phân và tham chiếu tượng trưng; việc phân giải còn phụ thuộc class loader, module readability, visibility, phiên bản thư viện và môi trường triển khai.
+The Class-File API also does not verify that a reference will resolve successfully in the runtime environment. It reads the binary representation and symbolic references; resolution also depends on class loaders, module readability, visibility, library versions, and the deployment environment.
 
-## 9. Kiểm tra thủ công bằng `javap`
+## 9. Manual Cross-Checking with `javap`
 
-Khi cần đối chiếu kết quả của chương trình, `javap` là công cụ JDK phù hợp để xem nhanh class file:
+When you need to cross-check your program's output, `javap` is the right JDK tool for quickly inspecting a class file:
 
 ```bash
 javap -p -s -v path/to/com/example/Catalog.class
 ```
 
-- `-p` hiển thị cả thành viên private.
-- `-s` hiển thị descriptor của field và method.
-- `-v` hiển thị chi tiết constant pool, attribute và bytecode.
+- `-p` displays private members as well.
+- `-s` displays field and method descriptors.
+- `-v` displays verbose details of the constant pool, attributes, and bytecode.
 
-`javap` thích hợp cho một lần kiểm tra thủ công. Class-File API phù hợp khi cần tự động quét nhiều class, tạo báo cáo, áp dụng quy tắc kiến trúc hoặc tích hợp phân tích vào công cụ build.
+`javap` is suited for one-off manual inspection. The Class-File API is suited when you need to automatically scan many classes, generate reports, enforce architecture rules, or integrate analysis into build tools.
 
-## 10. Trạng thái phiên bản và tài liệu tham khảo
+## 10. Version Status and References
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| Java 22 | JEP 457 | Preview lần đầu |
-| Java 23 | JEP 466 | Preview lần hai; đây là trạng thái khi tính năng được giới thiệu trong module này |
-| Java 24 | JEP 484 | API chính thức, không cần `--enable-preview` |
-| Java 25–27 | Java SE API | API ổn định trong `java.base` |
+| Java 22 | JEP 457 | First preview |
+| Java 23 | JEP 466 | Second preview; this was the status when the feature was introduced in this module |
+| Java 24 | JEP 484 | Final API, no `--enable-preview` required |
+| Java 25–27 | Java SE API | Stable API in `java.base` |
 
-- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — preview đầu tiên trong JDK 22.
-- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — preview lần hai trong JDK 23.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — hoàn tất API trong JDK 24.
-- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — parse, build, transform, verify và phiên bản class file runtime hỗ trợ.
-- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — tên lớp, superclass, interface, field, method và constant pool.
-- [FieldModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) — tên, descriptor và cờ truy cập của field.
-- [MethodModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — tên, method descriptor, generic attributes và code body.
-- [ConstantPool — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/ConstantPool.html) — duyệt các entry và truy cập bootstrap method table.
-- [MemberRefEntry — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/MemberRefEntry.html) — owner, member name và descriptor.
-- [InvokeInstruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html) — tham chiếu method trong bytecode.
-- [FieldInstruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/FieldInstruction.html) — tham chiếu field trong bytecode.
-- [InvokeDynamicInstruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeDynamicInstruction.html) — call site động và bootstrap metadata.
-- [SignatureAttribute — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/attribute/SignatureAttribute.html) — generic signature của class, field, method và record component.
-- [JVM Specification, Chapter 4: The `class` File Format](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html) — cấu trúc class file, descriptor, constant pool và attribute.
+- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — first preview in JDK 22.
+- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — second preview in JDK 23.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — API finalized in JDK 24.
+- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — parse, build, transform, verify, and runtime-supported class-file versions.
+- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — class name, superclass, interfaces, fields, methods, and constant pool.
+- [FieldModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) — field name, descriptor, and access flags.
+- [MethodModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — method name, method descriptor, attributes, and code body.
+- [ConstantPool — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/ConstantPool.html) — iterating entries and accessing the bootstrap method table.
+- [MemberRefEntry — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/MemberRefEntry.html) — owner, member name, and descriptor.
+- [InvokeInstruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html) — method references in bytecode.
+- [FieldInstruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/FieldInstruction.html) — field references in bytecode.
+- [InvokeDynamicInstruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeDynamicInstruction.html) — dynamic call sites and bootstrap metadata.
+- [SignatureAttribute — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/attribute/SignatureAttribute.html) — generic signatures of classes, fields, methods, and record components.
+- [JVM Specification, Chapter 4: The `class` File Format](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html) — class file structure, descriptors, constant pool, and attributes.
 
-Khi cần đọc tên, chữ ký và tham chiếu dependency trên JDK hiện đại, hãy bắt đầu bằng `ClassModel` và các model thành viên; dùng descriptor cho kiểu JVM, `Signature` attribute cho generic metadata, constant pool cho tham chiếu tượng trưng và instruction traversal để xác định nơi bytecode gọi hoặc truy cập thành viên. Cách phân lớp này giúp báo cáo chính xác hơn và tránh kết luận rằng một entry trong constant pool chắc chắn là dependency đã được thực thi.
+When reading names, signatures, and dependency references on modern JDKs, start with `ClassModel` and member models; use descriptors for JVM types, the `Signature` attribute for generic metadata, the constant pool for symbolic references, and instruction traversal to locate where bytecode invokes or accesses members. This layered approach yields more accurate reports and avoids assuming that an entry in the constant pool is definitely an executed dependency.

@@ -1,32 +1,32 @@
-# Tìm vị trí khác đầu tiên bằng mismatch
+# Finding the First Differing Position with mismatch
 
-Java 9 bổ sung các phương thức `Arrays.mismatch()` để tìm **vị trí đầu tiên mà hai mảng không còn tương ứng bằng nhau**. Phương thức trả về chỉ số của phần tử khác đầu tiên; nếu hai mảng bằng nhau hoàn toàn, kết quả là `-1`.
+Java 9 added the `Arrays.mismatch()` methods to find **the first position where two arrays are no longer correspondingly equal**. The method returns the index of the first differing element; if the two arrays are completely equal, the result is `-1`.
 
-`mismatch()` hữu ích khi so sánh dữ liệu nhị phân, kết quả tính toán, mảng primitive, mảng object hoặc một đoạn con của hai mảng. Với mảng object, có thể truyền `Comparator` để xác định thế nào là hai phần tử tương đương trong phép so sánh.
+`mismatch()` is useful when comparing binary data, computation results, primitive arrays, object arrays, or subranges of two arrays. For object arrays, you can pass a `Comparator` to define what makes two elements equivalent in the comparison.
 
-API này được giới thiệu từ Java 9 và vẫn là API hiện hành. Nội dung dưới đây tập trung vào hợp đồng của `Arrays.mismatch()` và cách sử dụng trong mã ứng dụng.
+This API was introduced in Java 9 and remains the current standard API. The content below focuses on the contract of `Arrays.mismatch()` and how to use it in application code.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu giá trị trả về của `Arrays.mismatch()`.
-- Phân biệt trường hợp hai mảng bằng nhau, khác phần tử và khác độ dài.
-- Sử dụng overload cho mảng primitive và mảng object.
-- So sánh theo một `Comparator` tùy chỉnh.
-- So sánh các đoạn con bằng range overload và quy đổi chỉ số tương đối.
-- Nhận biết các trường hợp đặc biệt của `float`, `double`, `null` và kiểm tra phạm vi.
+- Understand the return values of `Arrays.mismatch()`.
+- Distinguish between equal arrays, differing elements, and differing lengths.
+- Use overloads for primitive arrays and object arrays.
+- Compare using a custom `Comparator`.
+- Compare subranges with range overloads and convert relative indices.
+- Recognize special cases for `float`, `double`, `null`, and bounds checking.
 
-## 1. Ý nghĩa của `Arrays.mismatch()`
+## 1. Meaning of `Arrays.mismatch()`
 
-`Arrays.mismatch(a, b)` duyệt hai mảng theo cùng vị trí, bắt đầu từ đầu mảng. Kết quả là vị trí đầu tiên mà hai phần tử tương ứng khác nhau theo quy tắc equality của overload được gọi.
+`Arrays.mismatch(a, b)` traverses both arrays at matching positions, starting from the beginning of the arrays. The result is the first position where the two corresponding elements differ according to the equality rules of the invoked overload.
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `0` | Phần tử đầu tiên đã khác nhau |
-| Số nguyên dương `k` | Các phần tử từ vị trí `0` đến `k - 1` khớp; vị trí `k` là khác biệt đầu tiên |
-| `-1` | Hai mảng có cùng độ dài và mọi phần tử tương ứng đều khớp |
-| Độ dài của mảng ngắn hơn | Một mảng là tiền tố hoàn chỉnh của mảng dài hơn; mọi phần tử trong phần chung đều khớp |
+| `0` | The very first elements already differ |
+| Positive integer `k` | Elements from index `0` to `k - 1` match; index `k` is the first difference |
+| `-1` | Both arrays have the same length and all corresponding elements match |
+| Length of the shorter array | One array is a complete prefix of the longer array; all elements in the common part match |
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] expected = {2, 4, 6, 8, 10};
@@ -36,11 +36,11 @@ int index = Arrays.mismatch(expected, actual);
 System.out.println(index); // 2
 ~~~
 
-Hai mảng có cùng phần tử tại vị trí `0` và `1`. Vị trí `2` chứa `6` ở mảng `expected` và `7` ở mảng `actual`, vì vậy kết quả là `2`.
+Both arrays have the same elements at indices `0` and `1`. Index `2` contains `6` in `expected` and `7` in `actual`, so the result is `2`.
 
-### 1.1. Hai mảng bằng nhau
+### 1.1. Equal Arrays
 
-Nếu hai mảng có cùng độ dài và mọi phần tử tương ứng bằng nhau, phương thức trả về `-1`:
+If both arrays have the same length and all corresponding elements are equal, the method returns `-1`:
 
 ~~~java
 int[] first = {1, 2, 3};
@@ -49,11 +49,11 @@ int[] second = {1, 2, 3};
 System.out.println(Arrays.mismatch(first, second)); // -1
 ~~~
 
-Đây là cách kiểm tra nhanh hai mảng có bằng nhau theo đúng quy tắc phần tử của overload hay không. Nếu chỉ cần boolean, `Arrays.equals()` là API diễn đạt ý định trực tiếp hơn; `mismatch()` hữu ích khi cần biết vị trí khác biệt.
+This is a quick way to check whether two arrays are equal according to the overload's element rules. If you only need a boolean, `Arrays.equals()` expresses intent more directly; `mismatch()` is useful when you need to know the differing position.
 
-### 1.2. Một mảng là tiền tố của mảng còn lại
+### 1.2. One Array Is a Prefix of the Other
 
-Độ dài khác nhau cũng được xem là một điểm khác biệt. Nếu mọi phần tử của mảng ngắn hơn đều khớp với phần đầu của mảng dài hơn, kết quả là độ dài mảng ngắn hơn:
+Different lengths also count as a difference. If every element of the shorter array matches the beginning of the longer array, the result is the length of the shorter array:
 
 ~~~java
 int[] shortArray = {1, 2};
@@ -62,11 +62,11 @@ int[] longArray = {1, 2, 3, 4};
 System.out.println(Arrays.mismatch(shortArray, longArray)); // 2
 ~~~
 
-Chỉ số `2` chính là vị trí đầu tiên mà mảng ngắn không còn phần tử tương ứng. Vì vậy, `-1` chỉ được trả về khi cả nội dung lẫn độ dài đều khớp.
+Index `2` is the first position where the shorter array no longer has a corresponding element. Therefore, `-1` is returned only when both contents and lengths match.
 
-## 2. Các overload theo kiểu mảng
+## 2. Overloads by Array Type
 
-Java 9 cung cấp overload `mismatch()` cho các mảng primitive:
+Java 9 provides `mismatch()` overloads for primitive arrays:
 
 - `boolean[]`
 - `byte[]`
@@ -77,9 +77,9 @@ Java 9 cung cấp overload `mismatch()` cho các mảng primitive:
 - `float[]`
 - `double[]`
 
-Ngoài ra còn có overload cho mảng object `T[]`. Các overload không có range so sánh toàn bộ hai mảng.
+There is also an overload for object arrays `T[]`. Overloads without range parameters compare both entire arrays.
 
-Ví dụ với mảng byte:
+Example with byte arrays:
 
 ~~~java
 byte[] packetA = {0x10, 0x20, 0x30};
@@ -89,18 +89,18 @@ int index = Arrays.mismatch(packetA, packetB);
 System.out.println(index); // 1
 ~~~
 
-Với primitive array, việc so sánh dựa trên giá trị của phần tử theo kiểu tương ứng. Không cần boxing từng phần tử thành object.
+With primitive arrays, comparison is based on the element values of the corresponding type. There is no need to box each element into an object.
 
-## 3. So sánh mảng object
+## 3. Comparing Object Arrays
 
-Với `T[]`, overload mặc định so sánh các cặp phần tử bằng `Objects.equals(elementA, elementB)`. Vì vậy:
+For `T[]`, the default overload compares element pairs using `Objects.equals(elementA, elementB)`. Therefore:
 
-- Hai tham chiếu `null` tại cùng vị trí được xem là bằng nhau.
-- `null` và một object khác `null` được xem là khác nhau.
-- Hai object khác instance vẫn có thể bằng nhau nếu `equals()` của chúng trả về `true`.
-- Với class tự định nghĩa, kết quả phụ thuộc vào hợp đồng `equals()` của class đó.
+- Two `null` references at the same position are considered equal.
+- `null` and a non-`null` object are considered different.
+- Two distinct object instances can still be equal if their `equals()` returns `true`.
+- For custom classes, the result depends on that class's `equals()` contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 String[] first = {"Java", "Stream", "Array"};
@@ -109,11 +109,11 @@ String[] second = {"Java", "stream", "Array"};
 System.out.println(Arrays.mismatch(first, second)); // 1
 ~~~
 
-`String.equals()` phân biệt chữ hoa và chữ thường, vì vậy `"Stream"` khác `"stream"` tại vị trí `1`.
+`String.equals()` is case-sensitive, so `"Stream"` differs from `"stream"` at index `1`.
 
-### 3.1. Dùng `Comparator` để tùy chỉnh phép so sánh
+### 3.1. Using a `Comparator` to Customize Comparison
 
-Java 9 có overload nhận `Comparator<? super T>`. Hai phần tử được xem là khớp khi comparator trả về `0` cho cặp phần tử đó. Nếu comparator trả về giá trị khác `0`, vị trí tương ứng là mismatch.
+Java 9 provides an overload taking `Comparator<? super T>`. Two elements are considered matching when the comparator returns `0` for that pair. If the comparator returns a non-`0` value, that position is a mismatch.
 
 ~~~java
 String[] first = {"Java", "Stream", "Array"};
@@ -123,29 +123,29 @@ int index = Arrays.mismatch(first, second, String.CASE_INSENSITIVE_ORDER);
 System.out.println(index); // -1
 ~~~
 
-Trong ví dụ, comparator không phân biệt chữ hoa và chữ thường nên các phần tử ở cả ba vị trí được xem là tương đương.
+In the example, the comparator is case-insensitive, so elements at all three positions are considered equivalent.
 
-Comparator phải mô tả đúng quy tắc nghiệp vụ. Nếu mảng có thể chứa `null`, comparator cần được thiết kế để xử lý `null`; một comparator không hỗ trợ `null` có thể ném `NullPointerException` khi được gọi.
+The comparator must accurately describe the business rule. If the array may contain `null`, the comparator needs to be designed to handle `null`; a comparator that does not support `null` may throw `NullPointerException` when invoked.
 
-### 3.2. Equality của phần tử lồng nhau
+### 3.2. Equality of Nested Elements
 
-Overload object array so sánh từng phần tử bằng `Objects.equals()`, không tự thực hiện deep comparison cho mảng lồng nhau. Bản thân array trong Java không ghi đè `equals()`, nên hai array lồng nhau khác instance thường không bằng nhau theo phép so sánh mặc định dù nội dung bên trong giống nhau.
+The object array overload compares each element using `Objects.equals()`, and does not automatically perform a deep comparison for nested arrays. Arrays in Java do not override `equals()`, so two nested arrays that are different instances are generally not equal under default comparison even if their inner contents are identical.
 
-Nếu phần tử là mảng lồng nhau, cần xác định rõ yêu cầu: so sánh identity, equality của object, hay so sánh sâu nội dung. `Arrays.mismatch()` mặc định không tự biến phép so sánh thành deep equality.
+If elements are nested arrays, clearly determine the requirement: identity comparison, object equality, or deep content comparison. `Arrays.mismatch()` does not automatically turn the comparison into deep equality by default.
 
-## 4. So sánh một đoạn con bằng range overload
+## 4. Comparing a Subrange with Range Overloads
 
-Ngoài overload so sánh toàn bộ mảng, `Arrays.mismatch()` có overload nhận cặp giới hạn cho từng mảng:
+In addition to overloads comparing entire arrays, `Arrays.mismatch()` has overloads that accept a pair of bounds for each array:
 
 ~~~java
 Arrays.mismatch(a, aFromIndex, aToIndex, b, bFromIndex, bToIndex)
 ~~~
 
-Các khoảng chỉ số tuân theo quy ước **đóng ở đầu, mở ở cuối**: `fromIndex` được tính vào, `toIndex` không được tính vào. Độ dài đoạn là `toIndex - fromIndex`.
+The index intervals follow the **half-open** convention (closed at start, open at end): `fromIndex` is inclusive, `toIndex` is exclusive. The range length is `toIndex - fromIndex`.
 
-Range overload trả về **chỉ số tương đối trong đoạn đang so sánh**, không phải chỉ số tuyệt đối trong mảng ban đầu.
+Range overloads return a **relative index within the slice being compared**, not the absolute index in the original array.
 
-Ví dụ:
+Example:
 
 ~~~java
 String[] first = {"skip", "red", "green", "blue", "tail"};
@@ -155,18 +155,18 @@ int relativeIndex = Arrays.mismatch(first, 1, 4, second, 1, 4);
 System.out.println(relativeIndex); // 1
 ~~~
 
-Đoạn được so sánh là các vị trí `1`, `2`, `3` của mỗi mảng. Trong đoạn đó, `red` khớp ở vị trí tương đối `0`; `green` và `Green` khác nhau ở vị trí tương đối `1`.
+The compared slices are indices `1`, `2`, `3` of each array. Within that slice, `red` matches at relative index `0`; `green` and `Green` differ at relative index `1`.
 
-Muốn quy đổi về chỉ số tuyệt đối của mảng thứ nhất, cộng kết quả với `aFromIndex` khi kết quả không phải `-1`:
+To convert to the absolute index in the first array, add `aFromIndex` to the result when the result is not `-1`:
 
 ~~~java
 int absoluteIndex = relativeIndex == -1 ? -1 : 1 + relativeIndex;
 System.out.println(absoluteIndex); // 2
 ~~~
 
-### 4.1. Range overload với comparator
+### 4.1. Range Overloads with a Comparator
 
-Với mảng object, có thể kết hợp range overload và comparator:
+For object arrays, you can combine range overloads with a comparator:
 
 ~~~java
 int relativeIndex = Arrays.mismatch(
@@ -175,27 +175,27 @@ int relativeIndex = Arrays.mismatch(
 System.out.println(relativeIndex); // -1
 ~~~
 
-Trong đoạn được chọn, `red`, `green` và `blue` bằng nhau nếu không phân biệt hoa thường, nên kết quả là `-1`.
+In the selected slice, `red`, `green`, and `blue` are equal ignoring case, so the result is `-1`.
 
-### 4.2. Kiểm tra giới hạn đoạn
+### 4.2. Range Bounds Validation
 
-Range overload kiểm tra giới hạn của từng mảng:
+Range overloads validate the bounds of each array:
 
-- `fromIndex` âm hoặc `toIndex` vượt quá độ dài mảng sẽ gây `ArrayIndexOutOfBoundsException`.
-- `fromIndex > toIndex` sẽ gây `IllegalArgumentException`.
-- Truyền mảng `null` sẽ gây `NullPointerException`.
+- A negative `fromIndex` or a `toIndex` exceeding the array length causes `ArrayIndexOutOfBoundsException`.
+- `fromIndex > toIndex` causes `IllegalArgumentException`.
+- Passing a `null` array causes `NullPointerException`.
 
-Không dùng range overload nếu chưa xác thực offset và length từ dữ liệu bên ngoài. Với offset/length, nên kiểm tra điều kiện trước khi tính `toIndex` để tránh tràn số nguyên.
+Do not use range overloads without validating offsets and lengths from external data. With offset/length inputs, check conditions before computing `toIndex` to avoid integer overflow.
 
-## 5. Các trường hợp cần chú ý với `float` và `double`
+## 5. Special Cases to Note with `float` and `double`
 
-Overload cho `float[]` và `double[]` có quy tắc tương đương cách Java biểu diễn equality của floating-point trong các phép so sánh mảng:
+The `float[]` and `double[]` overloads follow rules equivalent to how Java represents floating-point equality in array comparisons:
 
-- `+0.0` và `-0.0` được xem là khác nhau.
-- Các giá trị NaN được chuẩn hóa khi so sánh bit, vì vậy các NaN có payload khác nhau vẫn được xem là bằng nhau.
-- Hai giá trị hữu hạn được so sánh theo biểu diễn giá trị của kiểu tương ứng.
+- `+0.0` and `-0.0` are considered different.
+- NaN values are canonicalized during bit comparison, so NaNs with different payloads are still considered equal.
+- Two finite values are compared according to the value representation of their respective type.
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(Arrays.mismatch(
@@ -208,13 +208,13 @@ System.out.println(Arrays.mismatch(
 )); // -1
 ~~~
 
-Điểm này quan trọng khi dữ liệu có thể chứa số không có dấu hoặc NaN. Nếu miền nghiệp vụ cần quy tắc khác, hãy chuẩn hóa dữ liệu hoặc dùng phép so sánh tùy chỉnh phù hợp.
+This detail matters when data may contain signed zeros or NaN. If your business domain requires different rules, normalize the data or use an appropriate custom comparison.
 
-## 6. Ứng dụng thực tế
+## 6. Practical Applications
 
-### 6.1. Tìm byte đầu tiên khác nhau
+### 6.1. Finding the First Differing Byte
 
-Khi so sánh hai buffer đã chuyển thành `byte[]`, `mismatch()` trả về vị trí đầu tiên khác nhau. Vị trí đó có thể dùng để khoanh vùng dữ liệu đầu vào hoặc output bị lệch.
+When comparing two buffers converted to `byte[]`, `mismatch()` returns the first position that differs. That position can be used to isolate skewed input or output data.
 
 ~~~java
 byte[] received = {0x01, 0x02, 0x7F, 0x04};
@@ -226,9 +226,9 @@ if (mismatch >= 0) {
 }
 ~~~
 
-### 6.2. So sánh kết quả kiểm thử
+### 6.2. Comparing Test Results
 
-Khi test một thuật toán tạo mảng, `mismatch()` giúp chỉ ra vị trí sai đầu tiên thay vì chỉ báo hai mảng không bằng nhau. Có thể dùng kết quả để tạo thông báo lỗi có ngữ cảnh:
+When testing an algorithm that produces an array, `mismatch()` pinpoints the first incorrect position instead of merely reporting that the two arrays are unequal. You can use the result to build contextual error messages:
 
 ~~~java
 int index = Arrays.mismatch(expected, actual);
@@ -240,13 +240,13 @@ if (index >= 0) {
 }
 ~~~
 
-Đoạn mã trên giả định hai mảng có cùng kiểu và `index` là chỉ số hợp lệ trong cả hai mảng khi mismatch nằm trong phần tử chung. Nếu kết quả bằng độ dài mảng ngắn hơn, khác biệt là do độ dài; cần kiểm tra độ dài trước khi truy cập phần tử tại chỉ số đó.
+The snippet above assumes both arrays have the same type and `index` is a valid index in both arrays when the mismatch occurs within the common elements. If the result equals the length of the shorter array, the difference is due to length; check array lengths before accessing elements at that index.
 
-## 7. Ví dụ hoàn chỉnh chạy trên Java 9
+## 7. Complete Example Running on Java 9
 
-Ví dụ này minh họa mảng primitive, mảng object, comparator và range overload. Kết quả không phụ thuộc identity của các array.
+This example demonstrates primitive arrays, object arrays, comparators, and range overloads. Results do not depend on array identity.
 
-**Tệp:** `ArraysMismatchDemo.java`
+**File:** `ArraysMismatchDemo.java`
 
 ~~~java
 import java.util.Arrays;
@@ -279,7 +279,7 @@ public class ArraysMismatchDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 ArraysMismatchDemo.java
@@ -298,49 +298,49 @@ Output:
 -1
 ~~~
 
-Giải thích theo thứ tự:
+Explanation in order:
 
-1. Hai mảng `int` đầu tiên khác nhau ở vị trí `2`.
-2. Hai mảng `expected` và `same` bằng nhau nên kết quả `-1`.
-3. Mảng `{2, 4}` là tiền tố của `expected`, vì vậy mismatch là `2`, tức độ dài mảng ngắn hơn.
-4. Hai mảng String khác nhau theo phép so sánh mặc định ở vị trí `1`.
-5. Comparator không phân biệt hoa thường xem hai mảng String bằng nhau nên kết quả `-1`.
-6. Range overload mặc định trả về vị trí tương đối `1` trong đoạn.
-7. Range overload có comparator xem các phần tử trong đoạn tương đương nên trả về `-1`.
+1. The first two `int` arrays differ at index `2`.
+2. `expected` and `same` are equal, so the result is `-1`.
+3. `{2, 4}` is a prefix of `expected`, so the mismatch is `2`, the length of the shorter array.
+4. The two String arrays differ under default comparison at index `1`.
+5. The case-insensitive comparator considers the two String arrays equal, so the result is `-1`.
+6. The default range overload returns the relative index `1` within the slice.
+7. The range overload with the comparator treats the elements in the slice as equivalent and returns `-1`.
 
-## 8. Lỗi thường gặp
+## 8. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to handle |
 | --- | --- | --- |
-| Nghĩ `-1` nghĩa là không có phần tử khác trong phần chung dù độ dài khác | Một mảng có thể là tiền tố của mảng kia | Nhớ rằng kết quả khi khác độ dài là độ dài mảng ngắn hơn |
-| Dùng kết quả range như chỉ số tuyệt đối | Range overload trả chỉ số tương đối | Cộng `aFromIndex` khi cần chỉ số tuyệt đối trong mảng đầu tiên |
-| Nhầm `mismatch()` với `compare()` | Một phương thức trả vị trí khác biệt, phương thức kia trả kết quả thứ tự | Dùng `mismatch()` để tìm vị trí; dùng `compare()` khi cần biết mảng nào đứng trước |
-| So sánh object mà không kiểm tra `equals()` | Overload mặc định dùng equality của phần tử | Cài đặt `equals()` phù hợp hoặc truyền comparator |
-| Mong đợi so sánh sâu cho array lồng nhau | Object array dùng `Objects.equals()` trên từng phần tử | Xác định rõ quy tắc deep comparison và xử lý riêng |
-| Truyền comparator không xử lý `null` | Comparator có thể được gọi với phần tử `null` | Dùng comparator null-safe nếu dữ liệu có null |
-| Đọc phần tử tại index trả về khi mảng ngắn hơn | Index có thể bằng độ dài mảng ngắn | Kiểm tra độ dài trước khi truy cập phần tử |
-| Range có offset hoặc length sai | Giới hạn đoạn không hợp lệ | Kiểm tra `fromIndex`, `toIndex` và độ dài trước khi gọi |
+| Thinking `-1` means no differing elements in the common part even when lengths differ | One array can be a prefix of the other | Remember that when lengths differ, the result is the length of the shorter array |
+| Using a range result as an absolute index | Range overloads return a relative index | Add `aFromIndex` when you need the absolute index in the first array |
+| Confusing `mismatch()` with `compare()` | One method returns the differing position; the other returns ordering | Use `mismatch()` to find the position; use `compare()` when you need to know which array comes first |
+| Comparing objects without checking `equals()` | The default overload uses element equality | Implement an appropriate `equals()` or pass a comparator |
+| Expecting deep comparison for nested arrays | Object arrays use `Objects.equals()` on each element | Define deep comparison rules clearly and handle them separately |
+| Passing a comparator that does not handle `null` | The comparator may be invoked with `null` elements | Use a null-safe comparator if the data can contain nulls |
+| Reading the element at the returned index when one array is shorter | The index can equal the shorter array's length | Check lengths before accessing the element |
+| Providing a range with invalid offset or length | Invalid slice bounds | Validate `fromIndex`, `toIndex`, and length before calling |
 
-## 9. Quy tắc thực hành
+## 9. Practical Guidelines
 
-1. Dùng `Arrays.mismatch()` khi cần vị trí khác biệt đầu tiên giữa hai mảng.
-2. Hiểu `-1` là hai mảng cùng độ dài và các phần tử tương ứng đều khớp.
-3. Nếu một mảng là tiền tố của mảng kia, kết quả là độ dài của mảng ngắn hơn.
-4. Với object array, kiểm tra hợp đồng `equals()` hoặc truyền `Comparator` theo yêu cầu nghiệp vụ.
-5. Với range overload, nhớ kết quả là chỉ số tương đối trong đoạn được chọn.
-6. Kiểm tra giới hạn range và xử lý trường hợp mảng null.
-7. Chú ý quy tắc `+0.0`, `-0.0` và NaN khi so sánh `float[]` hoặc `double[]`.
-8. Khi cần chỉ biết hai mảng có bằng nhau hay không, chọn `Arrays.equals()` để thể hiện ý định rõ ràng.
+1. Use `Arrays.mismatch()` when you need the first differing position between two arrays.
+2. Understand `-1` as both arrays having the same length and all corresponding elements matching.
+3. If one array is a prefix of the other, the result is the length of the shorter array.
+4. For object arrays, check the `equals()` contract or pass a `Comparator` according to business requirements.
+5. With range overloads, remember the result is a relative index within the selected slice.
+6. Validate range bounds and handle null array cases.
+7. Note the rules for `+0.0`, `-0.0`, and NaN when comparing `float[]` or `double[]`.
+8. When you only need to know whether two arrays are equal, choose `Arrays.equals()` to express intent clearly.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-- `Arrays.mismatch()` trả về gì khi hai mảng bằng nhau hoàn toàn? `-1`.
-- Nếu hai mảng khớp ở ba phần tử đầu nhưng khác ở phần tử thứ tư, kết quả là gì? `3`, vì chỉ số bắt đầu từ `0`.
-- Nếu mảng ngắn hơn là tiền tố của mảng dài hơn, kết quả là gì? Độ dài của mảng ngắn hơn.
-- Overload object array mặc định dùng quy tắc so sánh nào? `Objects.equals()` cho từng cặp phần tử.
-- Khi truyền comparator, cặp phần tử được xem là khớp khi nào? Khi `comparator.compare(a, b)` trả về `0`.
-- Range overload trả chỉ số tương đối hay tuyệt đối? Tương đối với đầu đoạn được so sánh.
-- `+0.0` và `-0.0` có được xem là bằng nhau trong `double[]` không? Không, chúng tạo mismatch.
-- Các NaN có payload khác nhau có tạo mismatch không? Không, các giá trị NaN được chuẩn hóa khi so sánh.
+- What does `Arrays.mismatch()` return when two arrays are completely equal? `-1`.
+- If two arrays match in the first three elements but differ at the fourth element, what is the result? `3`, because indices are 0-based.
+- If the shorter array is a prefix of the longer array, what is the result? The length of the shorter array.
+- Which comparison rule does the default object array overload use? `Objects.equals()` for each pair of elements.
+- When passing a comparator, when is a pair of elements considered matching? When `comparator.compare(a, b)` returns `0`.
+- Do range overloads return a relative or absolute index? Relative to the start of the compared slice.
+- Are `+0.0` and `-0.0` considered equal in `double[]`? No, they produce a mismatch.
+- Do NaNs with different payloads produce a mismatch? No, NaN values are canonicalized during comparison.
 
-Điểm cốt lõi: **`Arrays.mismatch()` trả về vị trí đầu tiên mà hai mảng khác nhau, hoặc `-1` nếu chúng bằng nhau hoàn toàn.** Với range overload, kết quả là offset tương đối; với object array, comparator cho phép định nghĩa equality theo quy tắc nghiệp vụ.
+Key takeaway: **`Arrays.mismatch()` returns the first position where two arrays differ, or `-1` if they are completely equal.** With range overloads, the result is a relative offset; with object arrays, a comparator lets you define equality according to business rules.

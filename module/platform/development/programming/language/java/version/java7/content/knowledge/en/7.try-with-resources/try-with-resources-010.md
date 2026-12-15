@@ -1,32 +1,32 @@
-# Phân biệt suppressed exception với chuỗi nguyên nhân (cause chain) trong Java
+# Distinguishing Suppressed Exceptions from the Cause Chain in Java
 
-## 1. Vì sao cần phân biệt hai loại quan hệ ngoại lệ?
+## 1. Why Distinguish Two Types of Exception Relationships?
 
-Khi một thao tác thất bại, Java có thể có **nhiều ngoại lệ liên quan** đến cùng một sự cố. Chẳng hạn: thao tác đọc tệp thất bại, rồi lúc giải phóng tài nguyên, `close()` cũng thất bại. Trong một tình huống khác, tầng truy cập dữ liệu ném `IOException`, còn tầng nghiệp vụ muốn thông báo lỗi bằng một `IllegalStateException` và giữ lại nguyên nhân gốc.
+When an operation fails, Java can end up with **multiple exceptions related** to the same incident. For example: reading a file fails, and then when releasing the resource, `close()` also fails. In another situation, the data-access layer throws `IOException`, while the business layer wants to report the failure as an `IllegalStateException` and preserve the original cause.
 
-Hai tình huống cần **hai quan hệ khác nhau**:
+The two situations call for **two different relationships**:
 
-- **Cause (nguyên nhân):** ngoại lệ A được tạo ra để **giải thích hoặc bao bọc** ngoại lệ B là nguyên nhân dẫn tới A. Có thể lần theo chuỗi qua `getCause()`.
-- **Suppressed exception (ngoại lệ bị đính kèm):** một lỗi **phụ phát sinh trong lúc xử lý/giải phóng** khi đã có ngoại lệ chính cần giữ. Có thể lấy các lỗi này qua `getSuppressed()`.
+- **Cause:** exception A is created to **explain or wrap** exception B as the underlying reason that led to A. You can follow this chain via `getCause()`.
+- **Suppressed exception:** a **secondary error arising during processing/cleanup** when a primary exception must already be retained. You can retrieve these errors via `getSuppressed()`.
 
-Từ **Java 7**, `try-with-resources` tự động đính kèm các lỗi trong `close()` bằng cơ chế *suppression* khi một ngoại lệ khác đang được ưu tiên. Các API `Throwable.getSuppressed()` và `Throwable.addSuppressed(...)` vẫn được dùng trong Java hiện đại.
+Since **Java 7**, `try-with-resources` automatically attaches `close()` failures via *suppression* when another exception takes precedence. The APIs `Throwable.getSuppressed()` and `Throwable.addSuppressed(...)` remain in active use in modern Java.
 
-Điểm quan trọng nhất: **Suppressed exception không phải là `cause`**, và **chuỗi `cause` không tự động chứa các suppressed exception**. Một đối tượng `Throwable` có thể có đồng thời **một nguyên nhân trực tiếp** và **nhiều ngoại lệ suppressed**.
+The most important point: **a suppressed exception is not a `cause`**, and **a `cause` chain does not automatically contain suppressed exceptions**. A single `Throwable` object can simultaneously have **one direct cause** and **multiple suppressed exceptions**.
 
-## 2. Ba khái niệm cần nắm: primary, cause và suppressed
+## 2. Three Concepts to Grasp: Primary, Cause, and Suppressed
 
-**Primary exception (ngoại lệ chính)** là ngoại lệ mà lời gọi cuối cùng ném ra hoặc `catch` đang nhận được. Trong `try-with-resources`, thông thường:
+**Primary exception** is the exception the call ultimately throws or that `catch` receives. In `try-with-resources`, normally:
 
-- Nếu **thân `try` ném lỗi**, lỗi đó là ngoại lệ chính. Lỗi xảy ra trong `close()` của tài nguyên sẽ được thêm vào danh sách suppressed của lỗi chính.
-- Nếu **thân `try` chạy thành công** nhưng `close()` thất bại, lỗi đóng có thể là ngoại lệ chính.
-- Nếu **nhiều tài nguyên cùng thất bại khi đóng**, lỗi đóng đầu tiên theo thứ tự thực tế được ưu tiên nếu không có lỗi từ thân `try`; các lỗi đóng tiếp theo có thể trở thành suppressed.
+- If **the `try` body throws an error**, that error is the primary exception. Errors occurring in a resource's `close()` are added to the primary error's suppressed list.
+- If **the `try` body succeeds** yet `close()` fails, the closing error can be the primary exception.
+- If **multiple resources fail during closing**, the first closing error in actual closing order takes priority if there is no error from the `try` body; subsequent closing errors can become suppressed.
 
-**Cause** là tham chiếu tới một `Throwable` khác đóng vai trò nguyên nhân cho ngoại lệ hiện tại. Một ngoại lệ có **tối đa một cause trực tiếp** qua `getCause()`; nguyên nhân đó lại có thể có cause của nó, tạo thành *cause chain*.
+**Cause** is a reference to another `Throwable` serving as the underlying reason for the current exception. An exception has **at most one direct cause** via `getCause()`; that cause may in turn have its own cause, forming a *cause chain*.
 
-**Suppressed** là danh sách các `Throwable` phụ gắn trực tiếp với một ngoại lệ. Một ngoại lệ có thể có **0, 1 hoặc nhiều suppressed exception**; mỗi suppressed exception lại có thể có cause hoặc suppressed riêng.
+**Suppressed** is a list of secondary `Throwable`s attached directly to an exception. An exception can have **0, 1, or many suppressed exceptions**; each suppressed exception can itself have its own cause or suppressed exceptions.
 
 ```text
-Ngoại lệ chính E
+Primary Exception E
 ├── cause --------> C1
 │                    └── cause -------> C2
 ├── suppressed[0] -> S1
@@ -37,35 +37,35 @@ getCause(C1)       = C2
 getSuppressed(E)   = [S1, S2]
 ```
 
-Sơ đồ này mô tả **hai hướng liên kết khác nhau**, không phải một chuỗi tuyến tính duy nhất. Nếu cần điều tra toàn bộ một sự cố, đừng chỉ đi qua `getCause()` rồi bỏ qua các nhánh suppressed.
+This diagram depicts **two distinct link directions**, not a single linear chain. If you need to investigate an entire incident, do not walk only `getCause()` and ignore the suppressed branches.
 
-## 3. Các API của `Throwable` hiện còn được sử dụng
+## 3. `Throwable` APIs Still in Use Today
 
 ```java
 Throwable cause = exception.getCause();
 Throwable[] extraFailures = exception.getSuppressed();
 ```
 
-Hai dòng trên là đoạn minh họa trong phương thức, với `exception` là một đối tượng `Throwable` đã có.
+The two lines above are an illustrative snippet inside a method, with `exception` being an existing `Throwable` object.
 
-| API | Công dụng | Đặc điểm quan trọng |
+| API | Purpose | Key Characteristics |
 | --- | --- | --- |
-| `Throwable.getCause()` | Lấy nguyên nhân trực tiếp | Trả một `Throwable` hoặc `null` |
-| `Throwable.getSuppressed()` | Lấy các lỗi suppressed trực tiếp | Trả về **mảng**, có thể rỗng nhưng không phải `null` |
-| Constructor nhận `cause` | Tạo ngoại lệ mới với nguyên nhân | Ví dụ `new IllegalStateException("service failed", original)` |
-| `Throwable.initCause(cause)` | Thiết lập nguyên nhân khi API cho phép | Không thể tùy ý thay nguyên nhân đã được khởi tạo; thường nên dùng constructor nhận cause |
-| `Throwable.addSuppressed(other)` | Đính kèm một lỗi phụ thủ công | Không thay `cause`, không tự ném lại lỗi `other` |
-| `Throwable.printStackTrace(...)` | Hiển thị lỗi cùng quan hệ liên quan | Có thể hiển thị cả nhánh `Suppressed:` và `Caused by:` |
+| `Throwable.getCause()` | Get direct cause | Returns a `Throwable` or `null` |
+| `Throwable.getSuppressed()` | Get directly attached suppressed errors | Returns an **array**, possibly empty, never `null` |
+| Constructor accepting `cause` | Create a new exception with a cause | E.g., `new IllegalStateException("service failed", original)` |
+| `Throwable.initCause(cause)` | Set cause when the API allows | Cannot arbitrarily overwrite an already-initialized cause; generally prefer a constructor taking cause |
+| `Throwable.addSuppressed(other)` | Attach a secondary error manually | Does not change `cause`, does not rethrow `other` |
+| `Throwable.printStackTrace(...)` | Display error along with related links | Can print both `Suppressed:` and `Caused by:` branches |
 
-`getSuppressed()` chỉ trả **các lỗi suppressed gắn trực tiếp** lên đối tượng đang gọi. Nó không tự truy vết toàn bộ cause chain và cũng không thu thập đệ quy tất cả suppressed của các nguyên nhân sâu hơn.
+`getSuppressed()` returns only **suppressed errors attached directly** to the target object. It does not traverse the entire cause chain automatically, nor does it recursively gather suppressed errors from deeper causes.
 
-`addSuppressed(...)` từ chối `null` và việc tự thêm chính đối tượng làm suppressed; thông thường nên dùng nó khi mã phải quản lý nhiều lỗi thủ công. Với `try-with-resources`, Java đã tự làm thao tác đính kèm thích hợp nên **không cần tự gọi `addSuppressed` cho các lỗi đóng được quản lý bởi cú pháp này**.
+`addSuppressed(...)` rejects `null` and rejects adding the object to itself as suppressed; normally use it when code must manage multiple errors manually. With `try-with-resources`, Java already performs the appropriate attachment, so **you do not need to call `addSuppressed` yourself for close errors managed by this syntax**.
 
-Một số lớp `Throwable` có thể được tạo với cơ chế suppression bị tắt thông qua constructor chuyên biệt; khi đó `getSuppressed()` vẫn trả mảng rỗng ngay cả khi có lời gọi thêm. Vì thế không nên suy ra từ mảng rỗng rằng tuyệt đối không có lỗi khác trong mọi hệ thống.
+Some `Throwable` instances can be created with suppression disabled via a specialized constructor; in that case `getSuppressed()` still returns an empty array even after calls to add suppressed errors. Hence you should not deduce from an empty array that absolutely no other error occurred in every system.
 
-## 4. Cơ chế `try-with-resources` tạo suppressed exception
+## 4. How `try-with-resources` Creates Suppressed Exceptions
 
-Từ Java 7, tài nguyên trong `try (...)` phải có kiểu triển khai `AutoCloseable` hoặc một kiểu con như `java.io.Closeable`. Java tự gọi `close()` khi rời vùng tài nguyên, kể cả khi thân `try` ném ngoại lệ. Một ví dụ quy ước:
+Since Java 7, resources in `try (...)` must have a type implementing `AutoCloseable` or a subtype such as `java.io.Closeable`. Java calls `close()` automatically upon leaving the resource block, even when the `try` body throws an exception. A conventional example:
 
 ```java
 try (SomeResource resource = openResource()) {
@@ -73,12 +73,12 @@ try (SomeResource resource = openResource()) {
 }
 ```
 
-Đây là **mã giả dạng Java để giải thích quy trình**: `SomeResource`, `openResource()` và `performWork(...)` đại diện cho API ứng dụng, không phải lớp/phương thức sẵn có của JDK. Ví dụ biên dịch và chạy độc lập có ở mục 6.
+This is **Java-like pseudocode to explain the flow**: `SomeResource`, `openResource()`, and `performWork(...)` represent application APIs, not built-in JDK classes/methods. A standalone compilable and runnable example appears in section 6.
 
-Giả sử `performWork(...)` ném `IOException("work failed")`, sau đó `resource.close()` ném `IOException("close failed")`. Java không muốn lỗi giải phóng tài nguyên **che mất lỗi từ thao tác chính**. Vì vậy:
+Suppose `performWork(...)` throws `IOException("work failed")`, and then `resource.close()` throws `IOException("close failed")`. Java does not want the resource-release error to **mask the error from the primary operation**. Therefore:
 
 ```text
-Thân try ném:      IOException("work failed")
+try body throws:   IOException("work failed")
                        |
                        v
                  PRIMARY EXCEPTION
@@ -86,9 +86,9 @@ Thân try ném:      IOException("work failed")
                        +-- suppressed: IOException("close failed")
 ```
 
-Ngoại lệ thoát ra vẫn là `work failed`. `close failed` được đính kèm và lấy được bằng `getSuppressed()`. `getCause()` của ngoại lệ `work failed` **không tự chuyển thành** `close failed`.
+The propagating exception remains `work failed`. `close failed` is attached and retrieved via `getSuppressed()`. `getCause()` on `work failed` **does not automatically become** `close failed`.
 
-Điều đó khác với một lời gọi như:
+That differs from a call like:
 
 ```java
 IOException original = new IOException("file read failed");
@@ -96,9 +96,9 @@ IllegalStateException wrapped =
         new IllegalStateException("service unavailable", original);
 ```
 
-Trong đoạn này, `wrapped.getCause() == original` là `true`, còn `wrapped.getSuppressed().length` mặc định là 0. Không có `try-with-resources` hay lỗi đóng tài nguyên nào được thể hiện ở đây.
+In this snippet, `wrapped.getCause() == original` is `true`, whereas `wrapped.getSuppressed().length` defaults to 0. No `try-with-resources` or resource-closing error is involved here.
 
-### Nếu có hai tài nguyên?
+### What If There Are Two Resources?
 
 ```java
 try (Resource first = openFirst();
@@ -107,13 +107,13 @@ try (Resource first = openFirst();
 }
 ```
 
-Đây cũng là cú pháp minh họa: `Resource` và ba phương thức gọi cần được ứng dụng định nghĩa. Tài nguyên được khởi tạo **từ trái sang phải** và được đóng **từ phải sang trái**. Nếu thân `try` ném lỗi và cả hai `close()` cũng ném lỗi thì ngoại lệ từ thân là chính, còn lỗi từ `second.close()` và `first.close()` được đính kèm theo thứ tự đóng.
+This is also illustrative syntax: `Resource` and the three called methods must be defined by the application. Resources are initialized **left to right** and closed **right to left**. If the `try` body throws an error and both `close()` calls also throw, the body exception is primary, while errors from `second.close()` and `first.close()` are attached in close order.
 
-Nếu thân `try` **không ném lỗi**, mà cả hai `close()` đều thất bại, lỗi `second.close()` xuất hiện đầu tiên khi đóng và trở thành ngoại lệ chính, còn lỗi `first.close()` sẽ bị đính kèm. Điều này được kiểm thử cụ thể ở chương trình tiếp theo.
+If the `try` body **throws no error**, yet both `close()` calls fail, `second.close()`'s error appears first during closing and becomes the primary exception, while `first.close()`'s error is attached as suppressed. This is demonstrated concretely in the next program.
 
-## 5. Cause chain: quan hệ nguyên nhân khi chuyển đổi lỗi giữa các tầng
+## 5. Cause Chain: Causal Relationship When Translating Errors Between Layers
 
-Chuỗi nguyên nhân thường được tạo khi một tầng chương trình **bọc ngoại lệ cũ bằng ngoại lệ mới** có ý nghĩa với tầng gọi:
+A cause chain is commonly created when one layer of a program **wraps a lower-level exception in a new exception** meaningful to the calling layer:
 
 ```java
 import java.io.IOException;
@@ -128,7 +128,7 @@ static void readConfiguration() {
 }
 ```
 
-Đây là phương thức minh họa bên trong một lớp Java. Dòng `throw new IllegalStateException(..., original)` tạo đối tượng ngoại lệ **mới** và liên kết `original` như nguyên nhân.
+This is an illustrative method inside a Java class. The statement `throw new IllegalStateException(..., original)` creates a **new** exception object and links `original` as its cause.
 
 ```text
 IllegalStateException("Cannot start application")
@@ -136,7 +136,7 @@ IllegalStateException("Cannot start application")
   +-- cause -> IOException("config not found")
 ```
 
-Nếu tầng khác tiếp tục bọc nó bằng một ngoại lệ mới có cause, chuỗi có thể dài thêm:
+If another layer wraps it again in a new exception with a cause, the chain grows longer:
 
 ```text
 ApplicationException
@@ -144,17 +144,17 @@ ApplicationException
                └── cause: IOException
 ```
 
-Tên `ApplicationException` trong sơ đồ chỉ mang tính ví dụ. Các lớp ở từng tầng **không phải** tự động xuất hiện do JVM; chương trình hoặc thư viện tạo chúng và chuyển `cause` khi bọc lỗi.
+The name `ApplicationException` in the diagram is for illustration only. Layer classes are **not** automatically generated by the JVM; the application or library constructs them and passes `cause` when wrapping errors.
 
-**Cách hiểu:** “Vì sao tầng này báo lỗi?” → tìm qua `getCause()` để xem sự cố mà ngoại lệ tầng trên đang giải thích. Còn câu hỏi “Có lỗi nào khác xảy ra trong lúc xử lý hoặc dọn dẹp không?” → kiểm tra `getSuppressed()`.
+**Mental model:** “Why did this layer report an error?” → follow `getCause()` to see the underlying incident the higher-level exception explains. Whereas “Did any secondary errors happen during processing or cleanup?” → inspect `getSuppressed()`.
 
-Không nên gắn lỗi dọn dẹp làm `cause` của lỗi xử lý chính chỉ vì lỗi đó xảy ra sau. Lỗi đóng tài nguyên thường **không gây ra** lỗi đọc/ghi ban đầu, mà là **lỗi độc lập xảy ra trong lúc khôi phục/dọn dẹp**.
+Do not attach a cleanup error as the `cause` of the primary processing error merely because it occurred later. A resource-closing failure normally **did not cause** the initial read/write failure; rather, it is an **independent error occurring during recovery/cleanup**.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: cùng lúc có cause và suppressed
+## 6. Complete Java 17+ Program: Having Cause and Suppressed Simultaneously
 
-Chương trình sau được thiết kế để chạy **không cần tệp thật hay cơ sở dữ liệu**. Mỗi tài nguyên khi đóng đều cố ý ném `IOException`, giúp quan sát chính xác mối quan hệ giữa lỗi xử lý, lỗi đóng và chuỗi nguyên nhân.
+The following program is designed to run **without real files or databases**. Each resource intentionally throws `IOException` on close, letting you observe the exact relationship among processing errors, closing errors, and the cause chain.
 
-Tạo tệp **`SuppressedVsCauseDemo.java`**:
+Create the file **`SuppressedVsCauseDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -177,7 +177,7 @@ public class SuppressedVsCauseDemo {
 
     public static void main(String[] args) {
 
-        // Tình huống 1: thân try lỗi và cả hai tài nguyên đóng lỗi.
+        // Case 1: try body fails and both resources fail to close.
         try (FailingResource first = new FailingResource("first");
              FailingResource second = new FailingResource("second")) {
 
@@ -198,7 +198,7 @@ public class SuppressedVsCauseDemo {
             }
         }
 
-        // Tình huống 2: thân try thành công nhưng đóng đều lỗi.
+        // Case 2: try body succeeds yet both closes fail.
         try (FailingResource first = new FailingResource("A");
              FailingResource second = new FailingResource("B")) {
 
@@ -217,14 +217,14 @@ public class SuppressedVsCauseDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 SuppressedVsCauseDemo.java
 java SuppressedVsCauseDemo
 ```
 
-**Stdout đã kiểm tra:**
+**Verified stdout:**
 
 ```text
 closing second
@@ -241,15 +241,15 @@ close primary: close B failed
 close suppressed: close A failed
 ```
 
-### Giải thích tình huống 1
+### Explaining Case 1
 
-1. Khởi tạo `first` và `second`; không có lỗi ở constructor.
-2. Thân `try` ném `IOException("work failed", new IllegalArgumentException("bad argument"))`. Ngoại lệ `IOException` trở thành ngoại lệ chính, còn `IllegalArgumentException` là **cause** được gắn **tường minh trong constructor**.
-3. Java bắt đầu đóng tài nguyên theo thứ tự ngược: `second.close()` trước, rồi `first.close()`. Cả hai cố ý ném `IOException` mới.
-4. Hai lỗi đóng được tự động đưa vào `ex.getSuppressed()` của `IOException("work failed")`. Chúng **không thay đổi** `ex.getCause()`.
-5. `catch` nhận ngoại lệ chính và in: một cause trực tiếp, hai suppressed exception. Cause và suppressed tồn tại **đồng thời trên cùng một đối tượng**.
+1. Initializes `first` and `second`; no errors in constructors.
+2. The `try` body throws `IOException("work failed", new IllegalArgumentException("bad argument"))`. The `IOException` becomes primary, while `IllegalArgumentException` is the **cause explicitly attached in the constructor**.
+3. Java begins closing resources in reverse order: `second.close()` first, then `first.close()`. Both intentionally throw new `IOException`s.
+4. Both closing errors are automatically placed into `ex.getSuppressed()` on `IOException("work failed")`. They **do not change** `ex.getCause()`.
+5. `catch` receives the primary exception and prints: one direct cause, two suppressed exceptions. Cause and suppressed coexist **simultaneously on the same object**.
 
-Có thể minh họa trạng thái thu được:
+The resulting state can be visualized as:
 
 ```text
 IOException("work failed")                <- primary
@@ -261,16 +261,16 @@ IOException("work failed")                <- primary
     └── IOException("close first failed")
 ```
 
-### Giải thích tình huống 2
+### Explaining Case 2
 
-1. Thân `try` chỉ in `body completed`, không ném lỗi.
-2. `second.close()` của tài nguyên `B` được gọi trước và ném `IOException("close B failed")`. Do chưa có lỗi từ thân, đây là lỗi chính.
-3. `first.close()` của `A` vẫn được thực thi; khi nó cũng ném `IOException("close A failed")`, lỗi này được đính kèm vào lỗi chính từ tài nguyên `B`.
-4. Không có câu lệnh bọc lỗi thành cause nào. Vì vậy không nên kết luận rằng lỗi `A` là `cause` của lỗi `B`: đây là **hai lỗi đóng ở hai tài nguyên khác nhau**.
+1. The `try` body only prints `body completed`, throwing no errors.
+2. `second.close()` on resource `B` runs first and throws `IOException("close B failed")`. Because there was no error from the body, this is the primary error.
+3. `first.close()` on `A` still executes; when it also throws `IOException("close A failed")`, that error is attached to the primary error from `B`.
+4. No statement wrapped an error as a cause. Therefore you should not conclude that error `A` is the `cause` of error `B`: these are **two closing errors on two separate resources**.
 
-## 7. Cách đọc cây lỗi khi debug
+## 7. How to Read an Error Tree When Debugging
 
-### 7.1. Đọc cause chain khi cần tìm nguyên nhân gốc
+### 7.1. Walking the Cause Chain to Find the Root Cause
 
 ```java
 Throwable cursor = ex;
@@ -281,11 +281,11 @@ while (cursor != null) {
 }
 ```
 
-Đoạn trên minh họa trong khối xử lý có biến `ex` kiểu `Throwable`. Nó **chỉ** đi qua chuỗi `getCause()`; sẽ **không hiển thị** những ngoại lệ trong `getSuppressed()`.
+The snippet above illustrates code inside a handler with variable `ex` of type `Throwable`. It **only** walks the `getCause()` chain; it **will not display** exceptions in `getSuppressed()`.
 
-Trong mã debug thực tế, có thể dùng `printStackTrace()` hoặc logging framework hỗ trợ hiển thị đầy đủ cây lỗi. Nếu viết hàm duyệt ngoại lệ tổng quát do thư viện ngoài cung cấp, nên đề phòng quan hệ tham chiếu bất thường/có vòng bằng tập đối tượng đã thăm.
+In real debugging code, use `printStackTrace()` or a logging framework that supports displaying the full error tree. If writing a generic traversal function for exceptions supplied by external libraries, guard against unusual/cyclic references using a visited-objects set.
 
-### 7.2. Kiểm tra suppressed exception
+### 7.2. Inspecting Suppressed Exceptions
 
 ```java
 for (Throwable suppressed : ex.getSuppressed()) {
@@ -294,15 +294,15 @@ for (Throwable suppressed : ex.getSuppressed()) {
 }
 ```
 
-Cách này liệt kê **các suppressed exception trực tiếp trên `ex`**. Nếu `ex` chỉ là ngoại lệ được bọc ở tầng trên, suppressed của ngoại lệ gốc có thể nằm trong `ex.getCause().getSuppressed()`, không nằm ngay trên `ex`.
+This lists **suppressed exceptions directly on `ex`**. If `ex` is merely an exception wrapped at a higher layer, the original exception's suppressed errors may reside inside `ex.getCause().getSuppressed()`, not directly on `ex`.
 
-### 7.3. `printStackTrace()` thể hiện cả hai quan hệ
+### 7.3. `printStackTrace()` Displays Both Relationships
 
 ```java
 ex.printStackTrace(System.out);
 ```
 
-Trong stack trace tiêu chuẩn, Java có thể trình bày các nhánh như:
+In a standard stack trace, Java prints the branches like:
 
 ```text
 java.io.IOException: work failed
@@ -315,13 +315,13 @@ Caused by: java.lang.IllegalArgumentException: bad argument
     at ...
 ```
 
-Đây chỉ là **sơ đồ hình thức**, không phải stdout chính xác của ví dụ mục 6: tên phương thức, dòng mã, thứ tự các dòng frame và cách rút gọn stack trace phụ thuộc mã được biên dịch. Hãy quan sát các nhãn **`Suppressed:`** và **`Caused by:`** để hiểu hai nhánh quan hệ.
+This is only a **schematic illustration**, not exact stdout of the section 6 example: method names, line numbers, frame ordering, and stack-trace elision depend on compiled code. Observe the **`Suppressed:`** and **`Caused by:`** labels to understand the two relationship branches.
 
-**Mẹo điều tra:** khi lỗi xảy ra gần lúc đóng tài nguyên, đừng chỉ nhìn dòng thông báo đầu tiên hoặc `getCause()`. Lỗi khi đóng có thể chứa thông tin về việc giải phóng tệp, đóng kết nối, commit/rollback, flush hoặc đóng stream, dù không phải nguyên nhân trực tiếp của lỗi ở thân `try`.
+**Investigation tip:** when an error happens near resource closing, do not look only at the first message line or `getCause()`. Closing errors may hold clues about file release, connection closing, commit/rollback, flush, or stream closing, even when not the direct cause of the `try`-body failure.
 
-## 8. Khi bọc ngoại lệ, suppressed có bị mất không?
+## 8. When Wrapping an Exception, Are Suppressed Exceptions Lost?
 
-Giả sử thân `try-with-resources` có lỗi chính và có lỗi đóng được suppressed. Tầng phía trên muốn đổi sang ngoại lệ nghiệp vụ:
+Suppose a `try-with-resources` block has a primary error and a suppressed closing error. An upper layer wants to translate it to a business exception:
 
 ```java
 try (FailingResource resource = new FailingResource("service")) {
@@ -332,11 +332,11 @@ try (FailingResource resource = new FailingResource("service")) {
 }
 ```
 
-Đây là đoạn minh họa đặt trong một lớp có `FailingResource` giống mục 6. Khi `catch` bọc `original` làm cause:
+This is an illustrative snippet inside a class with `FailingResource` as in section 6. When `catch` wraps `original` as the cause:
 
-- `IllegalStateException` mới có **cause** là đối tượng `original`.
-- Các suppressed exception do đóng tài nguyên vẫn được đính kèm **vào `original`**, không tự di chuyển sang ngoại lệ `IllegalStateException` mới.
-- Vì vậy, `wrapper.getSuppressed()` có thể rỗng, trong khi `wrapper.getCause().getSuppressed()` chứa lỗi từ `close()`.
+- The new `IllegalStateException` has **cause** equal to `original`.
+- Suppressed exceptions from resource closing remain attached **to `original`**; they do not automatically move to the new `IllegalStateException`.
+- Hence, `wrapper.getSuppressed()` can be empty, while `wrapper.getCause().getSuppressed()` contains the error from `close()`.
 
 ```text
 IllegalStateException("Cannot complete request")
@@ -344,11 +344,11 @@ IllegalStateException("Cannot complete request")
                  └── suppressed: IOException("close service failed")
 ```
 
-Việc bọc lỗi bằng constructor nhận cause là cách thông dụng để **giữ chuỗi nguyên nhân**. Không nên sao chép toàn bộ suppressed vào wrapper theo thói quen: cách làm ấy có thể gây **trùng lặp thông tin** khi logger đã duyệt cả cause và suppressed. Hãy bảo tồn quan hệ nguyên thủy và dựa vào hệ thống log hiển thị đúng cây lỗi, trừ khi hợp đồng API của bạn có nhu cầu khác được xác định rõ.
+Wrapping an error via a cause-accepting constructor is the standard way to **preserve the cause chain**. Do not habitually copy all suppressed exceptions onto the wrapper: doing so can cause **duplicate entries** when loggers already traverse both cause and suppressed. Preserve the original relationships and rely on the logging system to render the full tree accurately, unless your API contract has a clearly defined need otherwise.
 
-## 9. `addSuppressed(...)` dùng để làm gì khi không có `try-with-resources`?
+## 9. What Is `addSuppressed(...)` Used for Without `try-with-resources`?
 
-Khi tự quản lý nhiều tài nguyên hoặc thực hiện nhiều bước dọn dẹp, mã đôi khi cần giữ một lỗi chính và ghi nhận các lỗi phụ khác. API cho phép:
+When managing multiple resources manually or performing multi-step cleanup, code sometimes needs to retain one primary error while recording other secondary failures. The API allows:
 
 ```java
 IOException workError = new IOException("write failed");
@@ -360,9 +360,9 @@ System.out.println(workError.getCause());             // null
 System.out.println(workError.getSuppressed().length); // 1
 ```
 
-Đây là các câu lệnh Java có thể đặt trong một phương thức. `addSuppressed` **không tự ném** `workError` hoặc `cleanupError`; nó chỉ thêm mối liên kết. Nếu cần truyền lỗi đi, mã vẫn phải xử lý hoặc ném lỗi chính.
+These are Java statements that can be placed inside a method. `addSuppressed` **does not throw** `workError` or `cleanupError` itself; it only adds the link. To propagate the error, code must still handle or throw the primary error.
 
-Khác với việc viết:
+Contrast that with writing:
 
 ```java
 IOException cleanupError = new IOException("close failed");
@@ -372,72 +372,72 @@ System.out.println(wrapped.getCause() == cleanupError); // true
 System.out.println(wrapped.getSuppressed().length);      // 0
 ```
 
-Ở đoạn thứ hai, `cleanupError` trở thành **cause**, không phải suppressed. Điều này có thể khiến người đọc hiểu nhầm rằng thất bại đóng tài nguyên *gây ra* thất bại ghi dữ liệu, trong khi thực tế cả hai xảy ra ở những bước riêng.
+In the second snippet, `cleanupError` becomes the **cause**, not suppressed. That can mislead readers into thinking the resource-closing failure *caused* the write failure, when in fact both happened in separate steps.
 
-**Ưu tiên `try-with-resources`** cho tài nguyên `AutoCloseable`: cú pháp đó tự xử lý thứ tự đóng và việc giữ lại lỗi phụ, ít nguy cơ sai hơn việc tự viết `finally`. Với `try/finally` thủ công, một ngoại lệ phát sinh trong `finally` có thể che ngoại lệ ban đầu nếu bạn không xây dựng logic bảo tồn riêng.
+**Prefer `try-with-resources`** for `AutoCloseable` resources: that syntax automatically handles closing order and secondary-error preservation, with lower risk of bugs than writing `finally` manually. With manual `try/finally`, an exception thrown in `finally` can mask the initial exception unless you build custom preservation logic.
 
-## 10. Những giới hạn và lưu ý trong xử lý thật
+## 10. Limitations and Considerations in Real Handling
 
-### 10.1. Không phải mọi ngoại lệ đều có cause hoặc suppressed
+### 10.1. Not Every Exception Has a Cause or Suppressed Exceptions
 
-Một `Throwable` mới thường có `getCause() == null` nếu không được gán nguyên nhân, và có `getSuppressed().length == 0` nếu không có lỗi phụ được đính kèm. **Không được gọi `ex.getCause().getMessage()` mà không kiểm tra `null`** trừ khi chương trình bảo đảm cause tồn tại, như trong ví dụ mục 6.
+A newly created `Throwable` normally has `getCause() == null` if no cause was assigned, and `getSuppressed().length == 0` if no secondary errors were attached. **Never call `ex.getCause().getMessage()` without a `null` check** unless the program guarantees a cause exists, as in section 6's example.
 
-### 10.2. Không phải suppressed luôn là `IOException`
+### 10.2. Suppressed Exceptions Are Not Always `IOException`
 
-`close()` có thể ném kiểu checked cụ thể, kiểu unchecked hoặc `Error` tùy hợp đồng và cách cài đặt. `Throwable.getSuppressed()` trả `Throwable[]`, **không chỉ `Exception[]`**. Đừng ép toàn bộ suppressed thành `IOException` nếu API tài nguyên không bảo đảm.
+`close()` can throw a specific checked type, an unchecked type, or an `Error` depending on contract and implementation. `Throwable.getSuppressed()` returns `Throwable[]`, **not just `Exception[]`**. Do not cast every suppressed item to `IOException` unless the resource API guarantees it.
 
-### 10.3. `AutoCloseable` cho phép `close() throws Exception`
+### 10.3. `AutoCloseable` Allows `close() throws Exception`
 
-Khi tài nguyên có kiểu tĩnh `AutoCloseable` chung, `close()` có thể khai báo `throws Exception`. Điều đó ảnh hưởng đến những checked exception mà phương thức phải bắt hoặc khai báo. Những lớp cụ thể như nhiều triển khai `Closeable` có thể khai báo hẹp hơn (ví dụ `IOException`). Đây là **kiểm tra kiểu khi biên dịch**, không phải thuộc tính của cause hay suppressed.
+When a resource has the general static type `AutoCloseable`, `close()` can declare `throws Exception`. That affects which checked exceptions the method must catch or declare. Concrete classes such as many `Closeable` implementations can declare narrower exceptions (e.g., `IOException`). This is **compile-time type checking**, not a property of cause or suppressed.
 
-### 10.4. Không gán nghĩa sai cho thứ tự thời gian
+### 10.4. Do Not Assign Incorrect Meaning to Chronological Order
 
-Cause thường biểu diễn **quan hệ nguyên nhân/bao bọc**, không phải đơn giản ngoại lệ nào xảy ra trước thì là cause. Suppressed thường ghi lại lỗi phụ xảy ra trong xử lý hoặc dọn dẹp khi lỗi chính đã được ưu tiên. Vì vậy, thứ tự thời gian và quan hệ nguyên nhân không phải cùng một tiêu chí.
+Cause usually expresses a **causal/wrapping relationship**, not simply whichever exception occurred earlier being the cause. Suppressed usually records secondary failures occurring during processing or cleanup when a primary error took priority. Thus chronological order and causal relationship are not the same criterion.
 
-### 10.5. Cần giữ ngữ cảnh log có ích
+### 10.5. Keep Useful Logging Context
 
-Một hệ thống logging phù hợp có thể hiển thị đầy đủ cause chain và suppressed. Không nên chỉ log `ex.getMessage()` nếu cần điều tra lỗi phức tạp. Đồng thời tránh ghi dữ liệu nhạy cảm như mật khẩu, token, thông tin cá nhân hoặc nội dung yêu cầu riêng tư vào thông điệp lỗi.
+A proper logging system can display the full cause chain and suppressed exceptions. Do not log only `ex.getMessage()` when complex failures must be diagnosed. At the same time, avoid logging sensitive data such as passwords, tokens, personal information, or private request payloads inside error messages.
 
-### 10.6. Khối `try-with-resources` chỉ tự quản lý tài nguyên được khai báo
+### 10.6. `try-with-resources` Only Manages Declared Resources
 
-Các lỗi từ một tài nguyên nằm ngoài vùng `try (...)` không tự trở thành suppressed trên ngoại lệ bên trong. Cần hiểu rõ tài nguyên nào thuộc vùng tự động đóng và tài nguyên nào do caller sở hữu. Nếu constructor của tài nguyên thất bại giữa chừng, nhà cung cấp tài nguyên cũng phải tự dọn dẹp những phần đã mở trước khi trả về đối tượng thành công.
+Errors from a resource outside `try (...)` do not automatically become suppressed on an inner exception. Understand clearly which resources belong to the auto-closing block and which are owned by the caller. If a resource's constructor fails mid-way, the resource provider must clean up any already-opened parts itself before returning a valid object.
 
-## 11. Bảng phân biệt nhanh
+## 11. Quick Comparison Table
 
-| Tiêu chí | Cause chain | Suppressed exceptions |
+| Criterion | Cause Chain | Suppressed Exceptions |
 | --- | --- | --- |
-| Câu hỏi giải đáp | Vì sao ngoại lệ này được tạo/ném? | Có lỗi phụ nào xảy ra khi xử lý/dọn dẹp? |
-| Quan hệ trên một `Throwable` | Một cause trực tiếp (hoặc `null`) | Danh sách 0..n lỗi trực tiếp |
-| API để đọc | `getCause()` | `getSuppressed()` |
-| API để thêm | Constructor nhận cause; `initCause(...)` khi hợp lệ | `addSuppressed(...)` |
-| `try-with-resources` có tự tạo không? | Không tự tạo cause mới chỉ vì đóng tài nguyên lỗi | Có thể tự đính kèm lỗi của `close()` |
-| Khi bọc ngoại lệ bằng constructor nhận cause | Ngoại lệ gốc thành cause của wrapper | Suppressed gắn trên ngoại lệ gốc vẫn ở đó |
-| Cách duyệt | Theo chuỗi `getCause()` | Qua mảng `getSuppressed()`, và có thể phải duyệt tiếp từng nhánh |
-| Cách hiển thị phổ biến trong stack trace | `Caused by:` | `Suppressed:` |
+| Question answered | Why was this exception created/thrown? | Were there secondary errors during processing/cleanup? |
+| Relationship on a `Throwable` | One direct cause (or `null`) | List of 0..n direct secondary errors |
+| API to read | `getCause()` | `getSuppressed()` |
+| API to add | Constructor taking cause; `initCause(...)` when valid | `addSuppressed(...)` |
+| Created automatically by `try-with-resources`? | Does not create a new cause just because closing failed | Automatically attaches `close()` errors |
+| When wrapping an exception via cause constructor | Original exception becomes the wrapper's cause | Suppressed errors attached to the original stay on it |
+| How to traverse | Follow the `getCause()` chain | Iterate `getSuppressed()`, and optionally traverse deeper branches |
+| Typical display in stack traces | `Caused by:` | `Suppressed:` |
 
-**Tư duy đúng:** `cause` là **quan hệ giải thích lỗi**, còn `suppressed` là **quan hệ bảo tồn lỗi phụ**. Chúng không loại trừ nhau; một ngoại lệ hoàn toàn có thể mang cả hai.
+**Right mindset:** `cause` is an **error-explanation relationship**, whereas `suppressed` is a **secondary-error-preservation relationship**. They are not mutually exclusive; a single exception can carry both.
 
-## 12. Bài tập tự luyện và đáp án
+## 12. Practice Exercises and Answers
 
-**Bài 1.** Thân `try-with-resources` ném `IOException("read failed")`. `close()` cũng ném `IOException("close failed")`. Ngoại lệ nào là chính? Lấy lỗi còn lại bằng phương thức nào?
+**Exercise 1.** The `try-with-resources` body throws `IOException("read failed")`. `close()` also throws `IOException("close failed")`. Which exception is primary? Which method retrieves the remaining error?
 
-**Bài 2.** Thân `try` thành công, nhưng có hai tài nguyên `A` và `B` được khai báo theo thứ tự đó. Cả hai `close()` đều thất bại. Lỗi đóng nào trở thành chính?
+**Exercise 2.** The `try` body succeeds, yet two resources `A` and `B` declared in that order both fail on `close()`. Which close error becomes primary?
 
-**Bài 3.** `IllegalStateException service = new IllegalStateException("service failed", original);`. Giá trị `service.getCause()` là gì? Phép tạo này có tự làm `original` thành suppressed không?
+**Exercise 3.** `IllegalStateException service = new IllegalStateException("service failed", original);`. What is `service.getCause()`? Does this construction automatically make `original` suppressed?
 
-**Bài 4.** Một `IOException original` có một suppressed từ `close()`. Bạn tạo `IllegalStateException outer = new IllegalStateException("outer", original);`. Có nên chờ `outer.getSuppressed().length == 1` ngay không?
+**Exercise 4.** An `IOException original` has one suppressed error from `close()`. You create `IllegalStateException outer = new IllegalStateException("outer", original);`. Should you expect `outer.getSuppressed().length == 1` directly?
 
-**Bài 5.** `Throwable t = new Exception("x");`. Khi chưa thêm nguyên nhân hay lỗi phụ, `t.getCause()` và `t.getSuppressed()` lần lượt có giá trị gì?
+**Exercise 5.** `Throwable t = new Exception("x");`. Without adding a cause or secondary errors, what are the values of `t.getCause()` and `t.getSuppressed()` respectively?
 
-**Bài 6.** Khi đọc một stack trace có cả `Caused by:` và `Suppressed:`, liệu có thể suy ra lỗi dưới `Suppressed:` là nguyên nhân trực tiếp dẫn tới lỗi `Caused by:` không?
+**Exercise 6.** When reading a stack trace containing both `Caused by:` and `Suppressed:`, can you deduce that the error under `Suppressed:` is the direct cause that led to the `Caused by:` error?
 
-### Đáp án
+### Answers
 
-1. `read failed` là ngoại lệ chính; lỗi `close failed` được đính kèm và lấy bằng `ex.getSuppressed()`.
-2. `B.close()` chạy trước theo thứ tự đóng ngược và lỗi của nó trở thành chính nếu không có lỗi thân; lỗi từ `A.close()` là suppressed trên lỗi của `B`.
-3. `service.getCause() == original` là `true`. Không: constructor tạo **cause**, không tạo suppressed.
-4. Không. `outer` mới thường có danh sách suppressed trực tiếp rỗng. Lỗi đóng vẫn nằm ở `original.getSuppressed()`, truy cập qua `outer.getCause()`.
-5. `getCause()` là `null`; `getSuppressed()` trả mảng rỗng, không trả `null`.
-6. Không. Hai nhãn thể hiện **hai quan hệ khác nhau**. Lỗi suppressed có thể là thất bại xảy ra **sau** khi lỗi chính đã xảy ra, ví dụ lúc `close()`; nó không mặc nhiên là nguyên nhân của lỗi chính hoặc của cause.
+1. `read failed` is the primary exception; `close failed` is attached and retrieved via `ex.getSuppressed()`.
+2. `B.close()` runs first in reverse closing order, so its error becomes primary when there is no body error; `A.close()`'s error is suppressed on `B`'s error.
+3. `service.getCause() == original` is `true`. No: the constructor sets **cause**, not suppressed.
+4. No. The new `outer` normally has an empty direct suppressed list. The close error stays on `original.getSuppressed()`, accessed via `outer.getCause()`.
+5. `getCause()` is `null`; `getSuppressed()` returns an empty array, never `null`.
+6. No. The two labels represent **two different relationships**. A suppressed error may be a failure occurring **after** the primary error already happened, such as during `close()`; it is not automatically a cause of the primary error or of its cause.
 
-**Tóm tắt:** Trong Java hiện đại, `Throwable.getCause()` diễn tả **chuỗi nguyên nhân** khi ngoại lệ được bọc hoặc gắn cause, còn `Throwable.getSuppressed()` diễn tả **những lỗi phụ được bảo toàn**. Với `try-with-resources`, nếu thân `try` thất bại thì lỗi `close()` thường trở thành suppressed; nếu thân thành công mà đóng nhiều tài nguyên thất bại, lỗi đóng đầu tiên là chính và các lỗi đóng sau có thể được suppressed. Hiểu hai mối quan hệ này giúp đọc stack trace chính xác, không che mất lỗi gốc và thiết kế xử lý tài nguyên an toàn.
+**Summary:** In modern Java, `Throwable.getCause()` expresses the **cause chain** when an exception is wrapped or given a cause, while `Throwable.getSuppressed()` expresses **preserved secondary errors**. With `try-with-resources`, if the `try` body fails, `close()` errors normally become suppressed; if the body succeeds and closing multiple resources fails, the first close error is primary and subsequent close errors can be suppressed. Understanding both relationships helps you read stack traces accurately, preserve root causes, and design safe resource handling.

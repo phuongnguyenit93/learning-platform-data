@@ -1,44 +1,44 @@
-# Phân biệt khả năng compiler và runtime trong Java
+# Distinguishing Compiler and Runtime Capabilities in Java
 
-## 1. Mục tiêu và ngữ cảnh
+## 1. Purpose and context
 
-Khi xây dựng ứng dụng Java, câu “máy của tôi biên dịch được” **không đồng nghĩa** với “máy triển khai sẽ chạy được”. Hai câu hỏi cần trả lời riêng:
+When building a Java application, "it compiles on my machine" **does not mean** "it will run on the deployment machine." Two separate questions must be answered:
 
-1. **Compiler có biên dịch được mã nguồn không?** `javac` hiểu cú pháp Java ở mức phiên bản nào, kiểm tra được những API nào, và tạo ra tệp `.class` thuộc phiên bản nào?
-2. **Runtime có chạy được kết quả đó không?** Lệnh `java` khởi chạy JVM nào, JVM có đọc được định dạng `.class` không, và tại thời điểm chạy có đủ API, thư viện, module, cấu hình và tài nguyên cần thiết không?
+1. **Can the compiler compile the source code?** What version level of Java syntax does `javac` understand, which APIs can it check, and what `.class` file version does it generate?
+2. **Can the runtime execute the resulting artifact?** Which JVM does the `java` command launch, can the JVM read the `.class` format, and at runtime are all required APIs, libraries, modules, configuration, and resources present?
 
-Bài dùng **Java 15 làm mốc minh họa** vì thuộc module Java 15. Các nguyên tắc về cross-compilation, `--release`, tương thích bytecode, toolchain và kiểm thử runtime vẫn áp dụng cho các phiên bản Java hiện đại. Khi triển khai hệ thống mới, hãy chọn phiên bản JDK được nhà cung cấp hỗ trợ phù hợp với chính sách vận hành, thay vì mặc định lựa chọn Java 15.
+This lesson uses **Java 15 as an illustrative milestone** because it belongs to the Java 15 module. The principles of cross-compilation, `--release`, bytecode compatibility, toolchains, and runtime testing still apply to modern Java versions. For new production deployments, choose a vendor-supported JDK version aligned with your operational policy rather than defaulting to Java 15.
 
-## 2. Hai năng lực khác nhau trong cùng một quy trình
+## 2. Two distinct capabilities in the same pipeline
 
 ```text
-Hello.java  ── javac ──>  Hello.class  ── java/JVM ──>  chương trình chạy
- mã nguồn         compile       bytecode         runtime
+Hello.java  ── javac ──>  Hello.class  ── java/JVM ──>  running program
+  source        compile     bytecode        runtime
 ```
 
-| Khía cạnh | Compiler (`javac`) | Runtime (`java` và JVM) |
+| Aspect | Compiler (`javac`) | Runtime (`java` and JVM) |
 |---|---|---|
-| Đầu vào chính | Mã nguồn `.java`, dependency ở compile classpath/module path | `.class` hoặc JAR, dependency ở runtime classpath/module path |
-| Kiểm tra quan trọng | Cú pháp, kiểu dữ liệu, lời gọi API nhìn thấy khi biên dịch, target của class file | Phiên bản class file, tải và liên kết lớp, hiện diện của API/dependency, điều kiện thực thi |
-| Kết quả | Tạo bytecode `.class` hoặc báo lỗi biên dịch | Chạy ứng dụng hoặc phát sinh lỗi tải lớp, liên kết, cấu hình, logic |
-| Phiên bản liên quan | JDK thực sự chạy compiler; `--release`; bộ thư viện dùng khi biên dịch | JVM thực sự chạy ứng dụng; class file và thư viện cần nạp |
-| Điều **không** bảo đảm | Biên dịch thành công chưa chứng minh máy đích chạy thành công | JVM đủ mới để đọc bytecode chưa chứng minh mọi dependency và hành vi đều tương thích |
+| Primary input | `.java` source files, dependencies on compile classpath/module path | `.class` or JAR, dependencies on runtime classpath/module path |
+| Key checks | Syntax, types, API calls visible at compile time, class-file target | Class-file version, class loading and linking, presence of APIs/dependencies, execution conditions |
+| Outcome | Generates `.class` bytecode or reports compile errors | Runs the application or raises class-loading, linkage, configuration, or logic errors |
+| Relevant versions | JDK actually running the compiler; `--release`; library set used at compile time | JVM actually running the app; class files and libraries to load |
+| What is **not** guaranteed | Successful compilation does not prove the target machine can run it | A JVM new enough to read the bytecode does not prove all dependencies and behavior are compatible |
 
-Một máy có thể có nhiều JDK. `javac -version` và `java -version` không nhất thiết trỏ đến cùng bản cài đặt. IDE, Maven, Gradle và CI có thể dùng compiler/JVM khác với terminal. Vì vậy, phải xác định **công cụ thực sự được gọi** chứ không suy đoán từ tên dự án.
+A single machine can have multiple JDKs. `javac -version` and `java -version` do not necessarily point to the same installation. IDEs, Maven, Gradle, and CI may use a different compiler/JVM than your terminal. Therefore, identify **the exact tools actually invoked** rather than guessing from the project name.
 
-## 3. Ba lớp tương thích cần kiểm tra
+## 3. Three compatibility layers to verify
 
-### 3.1. Mức ngôn ngữ (source level)
+### 3.1. Language level (source level)
 
-Compiler phải hiểu cú pháp được sử dụng. Chẳng hạn, **text block** là tính năng ngôn ngữ chính thức ở Java 15. Nếu yêu cầu biên dịch theo Java 11, compiler sẽ từ chối cú pháp text block ngay từ bước biên dịch, dù chính compiler đó đang chạy trên một JDK mới.
+The compiler must understand the syntax used. For instance, **text blocks** are an official language feature in Java 15. If told to compile for Java 11, the compiler will reject text block syntax at compile time, even if that compiler itself is running on a newer JDK.
 
-Năng lực hiểu cú pháp đến từ phiên bản compiler và tham số ngôn ngữ (ví dụ `--release 15` hoặc `--source 15`). Một compiler cũ không thể được “nâng” thành compiler mới chỉ bằng cách tăng target.
+Syntax comprehension comes from the compiler version and language flags (such as `--release 15` or `--source 15`). An older compiler cannot be "upgraded" into a newer compiler merely by raising the target.
 
-### 3.2. Định dạng bytecode (class-file level)
+### 3.2. Bytecode format (class-file level)
 
-Tệp `.class` mang **major version**. JVM phải hỗ trợ major version đó mới có thể nạp lớp:
+A `.class` file carries a **major version**. The JVM must support that major version to load the class:
 
-| Java phát hành | Major version thông thường |
+| Java release | Typical major version |
 |---|---:|
 | Java 11 | 55 |
 | **Java 15** | **59** |
@@ -46,45 +46,45 @@ Tệp `.class` mang **major version**. JVM phải hỗ trợ major version đó 
 | Java 21 | 65 |
 | Java 25 | 69 |
 
-Ví dụ, JVM Java 11 không nạp được class file phiên bản 59 của Java 15 và thường báo `UnsupportedClassVersionError`. JVM mới thường đọc được class file từ các phiên bản cũ hơn, nhưng điều này mới chỉ thỏa **điều kiện định dạng bytecode**, chưa bảo đảm mọi API và thư viện sẽ hoạt động.
+For example, a Java 11 JVM cannot load a Java 15 major version 59 class file and typically throws `UnsupportedClassVersionError`. Newer JVMs generally read class files from older versions, but that satisfies only the **bytecode format requirement**—it does not guarantee that all APIs and libraries will work.
 
-Để tự kiểm tra class file, dùng `javap -verbose -classpath out Hello` rồi tìm dòng `major version: 59` trong ví dụ bên dưới. Cần kiểm tra cả các class nằm trong các dependency, không chỉ class do dự án tự biên dịch.
+To inspect a class file yourself, run `javap -verbose -classpath out Hello` and look for `major version: 59` in the example below. Check classes inside dependencies as well, not just classes compiled by your own project.
 
-### 3.3. API và môi trường runtime
+### 3.3. APIs and runtime environment
 
-Một lời gọi phương thức có thể hợp lệ đối với JDK dùng để biên dịch nhưng không tồn tại trên JVM đích. Khi liên kết lời gọi đó, runtime có thể báo `NoSuchMethodError`. Nếu thiếu class từ dependency, có thể gặp `NoClassDefFoundError` hoặc `ClassNotFoundException`, tùy cách nạp lớp và vị trí lỗi.
+A method call may be valid against the JDK used for compilation yet not exist on the target JVM. When linking that call, the runtime can throw `NoSuchMethodError`. If a dependency class is missing, you may encounter `NoClassDefFoundError` or `ClassNotFoundException`, depending on how the class is loaded and where it fails.
 
-Ngay cả khi bytecode và API tương thích, vẫn cần kiểm tra phiên bản thư viện, module, tùy chọn JVM, cấu hình, kiến trúc/OS và thư viện native (nếu có). **Class-file major version chỉ là một phần của khả năng chạy.**
+Even when bytecode and APIs match, you still must check library versions, modules, JVM flags, configuration, OS/architecture, and native libraries (if any). **Class-file major version is only one piece of runnability.**
 
-## 4. Cách biên dịch tương thích: ưu tiên `--release`
+## 4. Compatible compilation: prefer `--release`
 
-Với một JDK có hỗ trợ release 15, lệnh:
+With a JDK that supports release 15, the command:
 
 ```bash
 javac --release 15 -d out Hello.java
 ```
 
-áp dụng đồng thời ba ràng buộc của Java 15:
+simultaneously enforces three Java 15 constraints:
 
-1. **Quy tắc ngôn ngữ:** mã nguồn chỉ được dùng tính năng ngôn ngữ hợp lệ với release 15.
-2. **Định dạng class file:** sinh bytecode mục tiêu Java 15 (major 59).
-3. **API nền tảng:** khi biên dịch, chỉ nhìn thấy API Java SE/JDK được công bố cho release 15; lời gọi API mới hơn sẽ bị phát hiện.
+1. **Language rules:** source code may only use language features valid for release 15.
+2. **Class-file format:** generates bytecode targeting Java 15 (major 59).
+3. **Platform APIs:** at compile time, only Java SE/JDK APIs published for release 15 are visible; calls to newer APIs are caught.
 
-`--release` giúp ngăn trường hợp “bytecode cũ nhưng vô tình gọi API JDK mới”. Đây là lựa chọn phù hợp cho bài toán dùng compiler mới để xây cho runtime cũ được xác định trước. Kiểm tra các release mà compiler đang cài đặt hỗ trợ bằng `javac --help`; một compiler không nhất thiết hỗ trợ mọi release lịch sử.
+`--release` prevents the "old bytecode accidentally calling a new JDK API" pitfall. It is the right choice when using a newer compiler to build for a predetermined older runtime. Check which releases your installed compiler supports with `javac --help`; a compiler does not necessarily support every historical release.
 
-**Phân biệt ba tùy chọn:**
+**Distinguishing the three options:**
 
-| Tùy chọn | Kiểm soát | Điểm cần nhớ |
+| Option | Controls | Key takeaway |
 |---|---|---|
-| `--source 15` | Cú pháp và quy tắc ngôn ngữ Java 15 | Không tự giới hạn API của JDK dùng để compile |
-| `--target 15` | Định dạng bytecode Java 15 | Không tự ngăn dùng API chỉ xuất hiện ở JDK mới hơn |
-| `--release 15` | Source level **và** target bytecode **và** API nền tảng Java 15 | Nên dùng khi cam kết chạy trên Java 15 |
+| `--source 15` | Java 15 syntax and language rules | Does not automatically restrict the APIs of the compiling JDK |
+| `--target 15` | Java 15 bytecode format | Does not prevent using APIs introduced only in newer JDKs |
+| `--release 15` | Source level **and** target bytecode **and** Java 15 platform APIs | Should be used when committing to run on Java 15 |
 
-Không kết hợp `--release` với `--source` hoặc `--target` trong cùng lệnh. Đồng thời, `--release` **không** tự kiểm chứng API của mọi thư viện bên thứ ba, khả năng tương thích của dependency khi chạy hay mọi hành vi của ứng dụng. Vẫn phải kiểm thử trên runtime thực tế.
+Do not combine `--release` with `--source` or `--target` in the same command. Also, `--release` does **not** automatically validate APIs of third-party libraries, runtime dependency compatibility, or all application behavior. You must still test on the actual runtime.
 
-## 5. Ví dụ chạy được: compiler mới tạo chương trình chạy trên Java 15
+## 5. Runnable example: a newer compiler producing a Java 15 program
 
-Tạo tệp **`Hello.java`** với nội dung:
+Create **`Hello.java`** with the following content:
 
 ```java
 public class Hello {
@@ -98,9 +98,9 @@ public class Hello {
 }
 ```
 
-Đây là chương trình độc lập. Text block và `String.formatted(Object...)` đều có trong Java 15; `strip()` đã có từ Java 11. Text block có dấu xuống dòng cuối; `strip()` xóa phần khoảng trắng đầu/cuối, nên kết quả in ra chỉ có một dòng.
+This is a standalone program. Text blocks and `String.formatted(Object...)` are both in Java 15; `strip()` has been available since Java 11. The text block ends with a trailing newline; `strip()` removes leading/trailing whitespace, so the printed output is a single line.
 
-Trong thư mục chứa `Hello.java`, dùng JDK 15 hoặc JDK mới hơn **có hỗ trợ `--release 15`**:
+In the directory containing `Hello.java`, using JDK 15 or a newer JDK **that supports `--release 15`**:
 
 ```bash
 mkdir out
@@ -108,31 +108,31 @@ javac --release 15 -d out Hello.java
 java -cp out Hello
 ```
 
-Stdout của lệnh cuối:
+Stdout of the last command:
 
 ```text
 Xin chào Java 15
 ```
 
-Kiểm tra bytecode:
+Inspect the bytecode:
 
 ```bash
 javap -verbose -classpath out Hello
 ```
 
-Trong kết quả có dòng:
+The output contains the line:
 
 ```text
 major version: 59
 ```
 
-Nếu dùng **Java 15 runtime** để chạy class này, chương trình hoạt động như trên. Nếu dùng **Java 11 runtime**, lớp không thể nạp vì major 59 mới hơn mức JVM đó hỗ trợ (55), nên xuất hiện `UnsupportedClassVersionError`. Lỗi này xảy ra **trước khi** chương trình thực thi `main`.
+If run on a **Java 15 runtime**, this class behaves as above. If run on a **Java 11 runtime**, the class cannot be loaded because major 59 is newer than what that JVM supports (55), producing `UnsupportedClassVersionError`. This failure occurs **before** the program executes `main`.
 
-Nếu thay lệnh compile bằng `javac --release 11 -d out Hello.java`, source của ví dụ bị từ chối tại **compile time** do dùng tính năng/các API sau Java 11. Đó là thất bại của năng lực compiler theo release yêu cầu, không phải lỗi runtime.
+If you change the compile command to `javac --release 11 -d out Hello.java`, the example source is rejected at **compile time** for using post-Java 11 features/APIs. That is a failure of compiler target capability for the requested release, not a runtime error.
 
-## 6. Phản ví dụ quan trọng: bytecode cũ nhưng API quá mới
+## 6. Important counterexample: old bytecode, too-new API
 
-Tạo tệp riêng **`ApiMismatch.java`**:
+Create a separate file **`ApiMismatch.java`**:
 
 ```java
 public class ApiMismatch {
@@ -142,51 +142,51 @@ public class ApiMismatch {
 }
 ```
 
-`String.formatted(...)` xuất hiện từ Java 15. Giả sử ta dùng **compiler JDK 17** và chạy:
+`String.formatted(...)` appeared in Java 15. Suppose you use a **JDK 17 compiler** and run:
 
 ```bash
 mkdir out
 javac -source 11 -target 11 -d out ApiMismatch.java
 ```
 
-Compiler có thể biên dịch thành công (có thể kèm cảnh báo), vì **`-source 11 -target 11` không tự thay API của JDK 17 bằng API Java 11**. Class tạo ra có major 55, tức định dạng mà JVM Java 11 có thể nạp. Tuy nhiên, khi chạy class trên **Java 11**, lời gọi `String.formatted` không tồn tại trong API runtime và có thể phát sinh:
+The compiler may compile it successfully (possibly with a warning), because **`-source 11 -target 11` does not automatically replace JDK 17 APIs with Java 11 APIs**. The generated class has major 55, a format a Java 11 JVM can load. However, when running the class on **Java 11**, `String.formatted` does not exist in the runtime API and can raise:
 
 ```text
 java.lang.NoSuchMethodError
 ```
 
-Thông báo lỗi đầy đủ tùy phiên bản và JVM; dòng trên chỉ nêu **loại lỗi**, không phải toàn bộ stderr cố định.
+The exact error message varies by version and JVM; the line above names only the **error type**, not fixed full stderr output.
 
-Cách kiểm soát đúng khi muốn chạy trên Java 11:
+The proper check when targeting Java 11:
 
 ```bash
 javac --release 11 -d out ApiMismatch.java
 ```
 
-Lần này compiler từ chối lời gọi `formatted` ngay khi biên dịch. Sửa chương trình để dùng API hợp lệ của Java 11, hoặc thay đổi yêu cầu runtime đích một cách có chủ đích. **Không “sửa” lỗi bằng cách hạ `--target` đơn lẻ.**
+This time the compiler rejects the `formatted` call right at compile time. Fix the program to use valid Java 11 APIs, or intentionally update the target runtime requirement. **Never "fix" the error by lowering `--target` alone.**
 
-Trường hợp này cho thấy cần tách hai câu hỏi: **JVM đọc được class file không?** và **JVM có đủ API mà bytecode gọi tới không?**
+This case shows why two questions must stay separate: **Can the JVM read the class file?** and **Does the JVM have every API called by the bytecode?**
 
-## 7. Ma trận nhanh: compile và run có thành công không?
+## 7. Quick matrix: do compilation and execution succeed?
 
-Các tình huống sau giả định JDK/compiler hỗ trợ release được chỉ định, mã nguồn hợp lệ và dependency tương thích trừ khi ghi khác:
+The following scenarios assume the JDK/compiler supports the specified release, the source is valid, and dependencies are compatible unless noted otherwise:
 
-| Tình huống | Compile | Chạy trên JVM đích | Vì sao? |
+| Scenario | Compile | Run on target JVM | Why? |
 |---|---|---|---|
-| JDK 17, `--release 15` → Java 15 | Có | Có, với chương trình `Hello` bên trên | Source, bytecode và API nền tảng khớp Java 15 |
-| JDK 17, không đặt target → Java 15 | Có thể có | Không đối với class mặc định major 61 | JVM Java 15 không đọc class file của Java 17 |
-| JDK 17, `--release 11` + text block → Java 11 | Không | Chưa đến bước chạy | Cú pháp text block vượt Java 11 |
-| JDK 17, `-source 11 -target 11` + `String.formatted` → Java 11 | Có thể có | Không khi gọi API đó | Bytecode major 55 nhưng runtime thiếu phương thức |
-| JDK 11, `--release 15` → Java 15 | Không | Chưa đến bước chạy | Compiler cũ không hỗ trợ release tương lai |
-| JDK 21, `--release 15` nhưng dependency chỉ chạy Java 17+ → Java 15 | Mã dự án có thể compile | Không bảo đảm | Dependency có thể mang class file hoặc API vượt Java 15 |
+| JDK 17, `--release 15` → Java 15 | Yes | Yes, for `Hello` above | Source, bytecode, and platform APIs match Java 15 |
+| JDK 17, no target set → Java 15 | Possibly yes | No for default major 61 classes | Java 15 JVM cannot read Java 17 class files |
+| JDK 17, `--release 11` + text block → Java 11 | No | Never reaches runtime | Text block syntax exceeds Java 11 |
+| JDK 17, `-source 11 -target 11` + `String.formatted` → Java 11 | Possibly yes | No when calling that API | Bytecode is major 55, but runtime lacks the method |
+| JDK 11, `--release 15` → Java 15 | No | Never reaches runtime | Older compiler cannot support future releases |
+| JDK 21, `--release 15` but dependency requires Java 17+ → Java 15 | Project code may compile | Not guaranteed | Dependency may carry class files or APIs beyond Java 15 |
 
-“Compile thành công” ở hàng cuối không phải chứng nhận mọi dependency sẽ hoạt động trên máy đích. Đặc biệt, classpath dùng khi compile và khi run có thể chứa phiên bản thư viện khác nhau.
+"Compilation succeeded" in the last row does not certify that all dependencies will work on the target machine. In particular, the compile-time classpath and runtime classpath may contain different library versions.
 
-## 8. Áp dụng vào build bằng Maven hoặc Gradle
+## 8. Applying to Maven or Gradle builds
 
-### Maven: khai báo release thay cho chỉ khai báo source/target
+### Maven: declare release instead of only source/target
 
-Với dự án Maven dùng Maven Compiler Plugin hỗ trợ thuộc tính này, đặt trong `pom.xml`:
+For a Maven project using a Maven Compiler Plugin version supporting this property, configure `pom.xml`:
 
 ```xml
 <properties>
@@ -194,11 +194,11 @@ Với dự án Maven dùng Maven Compiler Plugin hỗ trợ thuộc tính này, 
 </properties>
 ```
 
-Thuộc tính chỉ định mục tiêu biên dịch. Phiên bản JDK mà Maven/Compiler Plugin **thực sự dùng** phải hỗ trợ release 15. Nếu cần chọn chính xác JDK để compile, dùng cơ chế **Maven Toolchains** hoặc cấu hình build tương đương. `mvn -version` cho biết JVM chạy Maven, nhưng không tự chứng minh đó là JDK của compiler khi đã cấu hình toolchain khác.
+This property sets the compilation target. The JDK version **actually used** by Maven/Compiler Plugin must support release 15. When you need to select the exact JDK for compiling, use **Maven Toolchains** or an equivalent build configuration. `mvn -version` shows the JVM running Maven, which does not automatically prove that it is the compiler JDK when a separate toolchain is configured.
 
-### Gradle: phân biệt compiler toolchain với target release
+### Gradle: distinguish compiler toolchain from target release
 
-Ví dụ **`build.gradle`** (Groovy DSL), có Java 17 toolchain để compile nhưng tạo sản phẩm nhắm Java 15:
+Example **`build.gradle`** (Groovy DSL), using a Java 17 toolchain to compile while producing artifacts targeting Java 15:
 
 ```groovy
 plugins {
@@ -216,40 +216,40 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Ở đây:
+Here:
 
-- `toolchain.languageVersion = 17` chọn **JDK dùng để compile** (và thường dùng cho các tác vụ Java theo toolchain).
-- `options.release = 15` quy định **ngôn ngữ, bytecode và API nền tảng mục tiêu** của các JavaCompile task.
-- Gradle chạy và test bằng JVM nào là **một kiểm tra riêng**. Nếu yêu cầu chạy trên Java 15, hãy cấu hình tác vụ test hoặc pipeline để thực thi bằng Java 15 tương ứng; chạy test trên Java 17 không thay thế được bước đó.
+- `toolchain.languageVersion = 17` selects the **JDK used to compile** (and generally used for toolchain-aware Java tasks).
+- `options.release = 15` sets the **target language, bytecode, and platform APIs** for `JavaCompile` tasks.
+- Which JVM runs Gradle and tests is **a separate check**. If Java 15 execution is required, configure test tasks or the pipeline to execute on Java 15; running tests on Java 17 does not substitute for that step.
 
-Để phát hành production, nên áp dụng cùng nguyên tắc cho **một phiên bản runtime đang được hỗ trợ** theo chính sách sản phẩm; giá trị 15 trong hai cấu hình chỉ nhằm minh họa bài học Java 15.
+For production releases, apply the same principle to **a currently supported runtime version** per product policy; the value 15 in both configurations only illustrates the Java 15 lesson.
 
-## 9. Preview features và giới hạn riêng của chúng
+## 9. Preview features and their specific limits
 
-Với các tính năng ngôn ngữ đang ở trạng thái **preview** trong một JDK hiện đại, compiler và JVM thường đều phải bật `--enable-preview`. Preview được gắn chặt với **đúng phiên bản Java phát hành**, khác với cam kết tương thích của mã Java ổn định.
+For language features in **preview** status in a modern JDK, both the compiler and JVM must generally enable `--enable-preview`. Preview features are tightly tied to **the exact Java release version**, unlike compatibility guarantees for stable Java code.
 
-Ví dụ tổng quát, với JDK phiên bản `N` và một source thực sự dùng preview của chính `N`:
+General example, with JDK version `N` and source code actually using a preview feature of `N`:
 
 ```bash
 javac --enable-preview --release N Example.java
 java --enable-preview Example
 ```
 
-`N` ở đây là ký hiệu cho **số release đang dùng**, phải thay bằng số thực khi chạy; đây là cú pháp minh họa, không phải hai lệnh copy để chạy nguyên văn. Không dùng `--enable-preview` như cách vượt qua hạn chế chạy bytecode hoặc API mới trên JVM cũ. Class có preview marker yêu cầu JVM tương ứng và cờ phù hợp, đồng thời không thể mặc định chuyển sang JVM của release khác.
+Here `N` is a placeholder for the **release number in use** and must be replaced with a real number when running; this is illustrative syntax, not two commands to copy verbatim. Do not use `--enable-preview` as a workaround to run newer bytecode or APIs on older JVMs. Classes carrying a preview marker require the corresponding JVM and matching flag, and cannot by default be moved to another release's JVM.
 
-Đối với ứng dụng cần phân phối rộng rãi, kiểm tra rõ trạng thái **standard hay preview** của tính năng trên phiên bản đích. Bài này ưu tiên text block và `String.formatted` đã là tính năng/API ổn định ở Java 15.
+For widely distributed applications, verify clearly whether a feature is **standard or preview** on the target version. This lesson favors text blocks and `String.formatted`, which are already stable features/APIs in Java 15.
 
-## 10. Quy trình xác minh tương thích khi build và triển khai
+## 10. Verification workflow for building and deploying compatibility
 
-1. **Chốt runtime đích.** Ghi rõ vendor, major release, bản vá và môi trường triển khai (máy chủ, container hoặc CI). Chọn phiên bản còn được hỗ trợ cho hệ thống mới.
-2. **Chốt compiler thực tế.** Kiểm tra `javac -version`, `java -version`; với Maven/Gradle xem thêm toolchain, cấu hình IDE và CI. Đừng giả định chúng trùng nhau.
-3. **Biên dịch bằng `--release <phiên-bản-đích>`** khi compiler hỗ trợ, để kiểm soát cú pháp, bytecode và API nền tảng cùng lúc.
-4. **Kiểm tra dependency.** Xác nhận class file và yêu cầu Java tối thiểu của từng thư viện quan trọng; kiểm tra runtime classpath/module path và phiên bản dependency thực sự đóng gói.
-5. **Kiểm tra artifact.** Dùng `javap -verbose` trên class đại diện (và class nghi ngờ trong dependency) để xác nhận major version; kiểm tra manifest, entry point và cấu hình đóng gói nếu dùng JAR.
-6. **Chạy test trên JVM đích.** Thực thi unit/integration/smoke tests bằng JVM tương thích với môi trường triển khai; thử luồng thực tế chạm đến các API/dependency quan trọng. Test chỉ trên JDK compiler chưa đủ.
-7. **Kiểm chứng bản triển khai.** Ghi nhận `java -version` ngay trong môi trường chạy, xác nhận biến môi trường, JVM flags, quyền truy cập và thư viện native khi có.
+1. **Lock down the target runtime.** Document vendor, major release, patch level, and deployment environment (server, container, or CI). Choose a supported version for new systems.
+2. **Lock down the actual compiler.** Check `javac -version`, `java -version`; with Maven/Gradle, also check toolchains, IDE config, and CI. Never assume they match.
+3. **Compile with `--release <target-version>`** when supported by the compiler to enforce syntax, bytecode, and platform APIs simultaneously.
+4. **Inspect dependencies.** Confirm class files and minimum Java requirements for each major library; verify the runtime classpath/module path and the dependency versions actually packaged.
+5. **Inspect the artifact.** Run `javap -verbose` on representative classes (and suspect dependency classes) to verify major version; check manifest, entry point, and packaging settings if using a JAR.
+6. **Run tests on the target JVM.** Execute unit/integration/smoke tests on a JVM matching the deployment environment; exercise real flows hitting key APIs/dependencies. Testing only on the compiler JDK is insufficient.
+7. **Verify the deployed build.** Record `java -version` directly inside the runtime environment, and verify environment variables, JVM flags, permissions, and native libraries if applicable.
 
-Lệnh kiểm tra cơ bản:
+Basic verification commands:
 
 ```bash
 javac -version
@@ -257,50 +257,50 @@ java -version
 javac --help
 ```
 
-`javac --help` cho biết các phiên bản `--release` compiler hiện tại chấp nhận. Khi dùng container, chạy `java -version` **bên trong image/runtime thực tế**, không chỉ trên máy người phát triển.
+`javac --help` shows which `--release` versions the current compiler accepts. When using containers, run `java -version` **inside the actual runtime image**, not only on a developer workstation.
 
-## 11. Nhận diện và xử lý lỗi theo đúng giai đoạn
+## 11. Identifying and handling errors by stage
 
-| Dấu hiệu | Giai đoạn | Hướng kiểm tra |
+| Symptom | Stage | What to check |
 |---|---|---|
-| Compiler không hiểu cú pháp hoặc `invalid source release` | Compile | Compiler có đủ mới không, `--release` đang chọn gì? |
-| `cannot find symbol` với API mới | Compile | API có được giới thiệu sau release đích không? Có dùng `--release` đúng không? |
-| `UnsupportedClassVersionError` | Khi JVM nạp lớp | So major của class với JVM đích; rà cả dependency |
-| `NoSuchMethodError`, `NoSuchFieldError` | Liên kết/thực thi | API runtime có tồn tại không, có lệch phiên bản thư viện không? |
-| `NoClassDefFoundError` hoặc `ClassNotFoundException` | Nạp/tìm lớp | Dependency, classpath/module path, đóng gói và class loader |
-| Build/test thành công ở CI nhưng deploy thất bại | Khác biệt môi trường | Kiểm tra JVM thật của CI và production, dependency runtime, flags, OS/native |
+| Compiler does not recognize syntax or `invalid source release` | Compile | Is the compiler new enough, and what is `--release` set to? |
+| `cannot find symbol` on a new API | Compile | Was the API introduced after the target release? Is `--release` set properly? |
+| `UnsupportedClassVersionError` | JVM class loading | Compare class major version against target JVM; check dependencies too |
+| `NoSuchMethodError`, `NoSuchFieldError` | Linking/execution | Does the API exist at runtime, or is there a library version mismatch? |
+| `NoClassDefFoundError` or `ClassNotFoundException` | Class loading/lookup | Dependencies, classpath/module path, packaging, and class loaders |
+| Build/tests pass in CI but deployment fails | Environment mismatch | Compare actual CI vs production JVM, runtime dependencies, flags, OS/native |
 
-**Hai lỗi hay gặp:**
+**Two common mistakes:**
 
-- Đặt `sourceCompatibility`/`targetCompatibility` hoặc `-source`/`-target` rồi kết luận hệ thống đã an toàn với JDK cũ. Cặp cấu hình đó chưa khóa API nền tảng: cần `--release` và test trên JVM đích.
-- Thấy Java mới chạy được bytecode cũ rồi coi việc nâng runtime luôn an toàn. Vẫn phải đánh giá thay đổi API/hành vi, dependency, cấu hình, quyền truy cập module và kiểm thử tích hợp.
+- Setting `sourceCompatibility`/`targetCompatibility` or `-source`/`-target` and concluding the system is safe for an older JDK. That pair does not lock down platform APIs: `--release` and testing on the target JVM are needed.
+- Seeing a newer Java run old bytecode and assuming runtime upgrades are always safe. You still must evaluate API/behavioral changes, dependencies, configuration, module access permissions, and integration testing.
 
-## 12. Tự kiểm tra hiểu bài
+## 12. Self-check understanding
 
-**Tình huống A:** Laptop dùng JDK 21 biên dịch một class Java 15 bằng `--release 15`; server cài JVM 15. Có chắc chạy không?
+**Scenario A:** A laptop uses JDK 21 to compile a Java 15 class with `--release 15`; the server has JVM 15. Is it guaranteed to run?
 
-**Trả lời:** Compiler đã kiểm soát mức ngôn ngữ, bytecode và API nền tảng của mã được biên dịch. Nhưng chưa thể chắc chắn nếu còn dependency, cấu hình hay môi trường chạy khác; cần test trên JVM 15 và artifact triển khai thực tế.
+**Answer:** The compiler checked the language level, bytecode, and platform APIs of the compiled code. However, it is not guaranteed if dependencies, configuration, or runtime environment differ; you must test on JVM 15 and the actual deployment artifact.
 
-**Tình huống B:** `javap` báo class major 55; server JVM 11 cũng hỗ trợ major 55. Vì sao vẫn xuất hiện `NoSuchMethodError`?
+**Scenario B:** `javap` reports class major 55; the server's JVM 11 also supports major 55. Why does `NoSuchMethodError` still happen?
 
-**Trả lời:** Định dạng bytecode tương thích nhưng class có thể gọi API chỉ xuất hiện trong JDK mới hơn hoặc phiên bản dependency khác với lúc compile. Đối chiếu runtime API và cấu hình `--release`.
+**Answer:** The bytecode format is compatible, but the class may call an API introduced only in a newer JDK, or a dependency version differs from compile time. Compare runtime APIs and check `--release`.
 
-**Tình huống C:** Nâng `--target` lên 17 trên compiler JDK 11 để bật cú pháp Java 17 có được không?
+**Scenario C:** Can raising `--target` to 17 on a JDK 11 compiler enable Java 17 syntax?
 
-**Trả lời:** Không. Compiler JDK 11 không hiểu cú pháp mới của Java 17; target bytecode không nâng được năng lực parser/compiler.
+**Answer:** No. A JDK 11 compiler does not understand Java 17 syntax; bytecode target does not upgrade parser/compiler capabilities.
 
-**Tình huống D:** Java 17 compiler build `--release 15` rồi test trên Java 17. Đã xác nhận chạy ở Java 15 chưa?
+**Scenario D:** A Java 17 compiler builds with `--release 15` and tests run on Java 17. Has Java 15 execution been verified?
 
-**Trả lời:** Chưa. Hãy chạy test/smoke test trên Java 15, kiểm cả dependency và môi trường. Cờ `--release` không thay JVM đang chạy test.
+**Answer:** Not yet. Run tests/smoke tests on Java 15, checking both dependencies and environment. The `--release` flag does not change which JVM runs the tests.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Compiler quyết định mã có biên dịch được và sẽ tạo bytecode/API mục tiêu nào; runtime quyết định artifact ấy có thực sự nạp, liên kết và chạy được trong môi trường đích hay không.** Ba mức cần giữ riêng là **cú pháp nguồn**, **phiên bản class file**, và **API/dependency lúc chạy**. Với cross-compilation, ưu tiên `--release`, sau đó xác minh bằng JVM thật của môi trường triển khai.
+**The compiler determines whether source compiles and what bytecode/API target it emits; the runtime determines whether that artifact can actually be loaded, linked, and executed in the target environment.** Keep three levels distinct: **source syntax**, **class-file version**, and **runtime APIs/dependencies**. For cross-compilation, prefer `--release`, then verify on the real JVM of the deployment environment.
 
-### Tài liệu chính thức để tra cứu
+### Official documentation for reference
 
-- [Oracle: `javac` — `--release`, `--source` và `--target`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
+- [Oracle: `javac` — `--release`, `--source`, and `--target`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
 - [Java Virtual Machine Specification: Class File Format](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html)
 - [JDK 15 API: `String.formatted`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html)
-- [Gradle: JVM toolchains và `options.release`](https://docs.gradle.org/current/userguide/toolchains.html)
-- [Maven Compiler Plugin: cấu hình compiler release](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html)
+- [Gradle: JVM toolchains and `options.release`](https://docs.gradle.org/current/userguide/toolchains.html)
+- [Maven Compiler Plugin: configuring compiler release](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/set-compiler-release.html)

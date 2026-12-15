@@ -1,40 +1,40 @@
-# Chạy ví dụ như kiểm thử để xác nhận kết quả, ngoại lệ và tài nguyên được đóng
+# Running Examples as Tests to Verify Results, Exceptions, and Closed Resources
 
-## 1. Ví dụ chạy được mới chỉ là điểm bắt đầu
+## 1. A Runnable Example Is Only the Starting Point
 
-Khi viết tài liệu API, một ví dụ có thể **biên dịch thành công** nhưng vẫn cho kết quả sai, bỏ qua ngoại lệ cần xử lý hoặc quên đóng tài nguyên. Vì vậy, sau khi dùng `javac` kiểm tra cú pháp và kiểu, cần **thực thi ví dụ như một bài kiểm thử**, với điều kiện đạt/thất bại có thể xác định tự động.
+When writing API documentation, an example may **compile cleanly** yet still return the wrong result, ignore exceptions that should be checked, or forget to close resources. Therefore, after using `javac` to check syntax and types, you need to **execute the example as a test**, with pass/fail conditions that can be determined automatically.
 
-Trong mô-đun **JAVA_VERSION_JAVA18**, phần **Kiểm chứng tài liệu** áp dụng tư duy này cho thẻ Javadoc **`{@snippet}`** được giới thiệu từ Java 18 (JEP 413) và vẫn hữu ích trên JDK hiện đại. Một **external snippet** có thể nằm trong lớp Java hoàn chỉnh, được Javadoc trích một region vào HTML, đồng thời được chạy để kiểm tra hợp đồng API.
+In the **JAVA_VERSION_JAVA18** module, the **Documentation Verification** section applies this mindset to the Javadoc **`{@snippet}`** tag introduced in Java 18 (JEP 413) and still useful on modern JDKs. An **external snippet** can reside in a complete Java class, have a region extracted by Javadoc into HTML, and simultaneously be run to verify the API contract.
 
-Phân biệt ba lớp kiểm chứng:
+Distinguishing three verification layers:
 
-| Bước | Kiểm chứng | Giới hạn |
+| Step | Verifies | Limitation |
 | --- | --- | --- |
-| `javac` | File ví dụ đúng cú pháp, import, kiểu và lời gọi API. | Không biết giá trị thực tế khi chạy hoặc tài nguyên có được đóng. |
-| `java` / unit test | Giá trị trả về, ngoại lệ, trạng thái tài nguyên và các hiệu ứng có thể quan sát. | Chỉ kiểm tra những trường hợp đã được viết thành test. |
-| `javadoc` | Thẻ snippet, file, region, markup và tài liệu HTML được sinh ra. | Standard Doclet không biên dịch hoặc chạy snippet. |
+| `javac` | Example file has valid syntax, imports, types, and API calls. | Does not know actual runtime values or whether resources are closed. |
+| `java` / unit tests | Return values, exceptions, resource state, and observable side effects. | Only verifies the cases explicitly written into tests. |
+| `javadoc` | Snippet tags, files, regions, markup, and generated HTML documentation. | Standard Doclet does not compile or run snippets. |
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể viết ví dụ tự báo thất bại khi kết quả không đúng; kiểm tra chính xác loại ngoại lệ và thông điệp có ý nghĩa; chứng minh `close()` được gọi cả ở đường chạy bình thường lẫn khi lỗi; hiểu ngoại lệ bị ẩn bằng `getSuppressed()`; và đưa các bước vào CI.
+**Learning objectives:** After this lesson, you will be able to write examples that automatically fail on wrong results; assert exact exception types and meaningful messages; prove `close()` is called on both normal and error paths; understand suppressed exceptions via `getSuppressed()`; and integrate these checks into CI.
 
-Các ví dụ chỉ dùng API Java còn được hỗ trợ lâu dài: `Reader`, `BufferedReader`, `IOException`, `StringReader`, `AutoCloseable` và `try-with-resources`. Chúng không đòi hỏi thư viện test ngoài JDK hay tính năng preview.
+The examples use only long-supported Java APIs: `Reader`, `BufferedReader`, `IOException`, `StringReader`, `AutoCloseable`, and `try-with-resources`. They require no external testing libraries or preview features.
 
-## 2. Hợp đồng API cần kiểm tra
+## 2. The API Contract to Verify
 
-Ta xây dựng một hàm đọc **dòng đầu tiên** của `Reader`. Để minh họa quyền sở hữu tài nguyên một cách rõ ràng, tên phương thức là `firstLineAndClose` và hợp đồng quy định rằng **phương thức nhận trách nhiệm đóng Reader được truyền vào**.
+We will build a function that reads the **first line** of a `Reader`. To make resource ownership explicit, the method is named `firstLineAndClose`, and its contract states that **the method takes responsibility for closing the passed-in Reader**.
 
-Các hành vi cần được kiểm thử:
+Behaviors that must be tested:
 
-1. Có dữ liệu: trả về dòng đầu tiên, không kèm ký tự xuống dòng.
-2. Không có dữ liệu: trả về `null`, đúng hợp đồng của `BufferedReader.readLine()` khi đến EOF ngay lập tức.
-3. Khi đọc thất bại: phát sinh `IOException` cho người gọi.
-4. Khi hoàn tất hoặc gặp ngoại lệ trong lúc đọc: `close()` của nguồn được gọi.
-5. Nếu vừa đọc thất bại vừa đóng cũng thất bại: lỗi đọc vẫn là lỗi chính, lỗi đóng được ghi trong danh sách **suppressed exceptions**.
+1. Data present: returns the first line without line-ending characters.
+2. No data: returns `null`, matching `BufferedReader.readLine()`'s contract on immediate EOF.
+3. On read failure: throws `IOException` to the caller.
+4. On completion or when an exception occurs while reading: `close()` on the source is called.
+5. If both reading and closing fail: the read error remains the primary exception, and the close error is recorded in **suppressed exceptions**.
 
-Lưu ý: Một số API **không sở hữu** `Reader` do người gọi truyền vào và không được tự đóng nó. Ở bài này, hành vi đóng là **cam kết công khai của chính API minh họa**; người gọi phải biết rằng nguồn sẽ không còn được sử dụng sau khi gọi phương thức.
+Note: Some APIs **do not own** a `Reader` passed by the caller and must not close it themselves. In this lesson, closing is an **explicit public commitment of this sample API**; callers must understand the source can no longer be used after calling the method.
 
-## 3. Tổ chức external snippet thành lớp kiểm thử tự chứa
+## 3. Organizing an External Snippet into a Self-Contained Test Class
 
-Cây thư mục tính từ `demo/`:
+Directory tree relative to `demo/`:
 
 ```text
 demo/
@@ -48,11 +48,11 @@ demo/
                         └── LinePreviewExample.java
 ```
 
-Thư mục `snippet-files` là vị trí mà Standard Doclet tìm external snippet của package tương ứng. Tên này **không nằm trong Java package**: cả hai file đều khai báo `package example.docs;`.
+The `snippet-files` directory is where the Standard Doclet looks for external snippets of that package. This name **is not part of the Java package**: both files declare `package example.docs;`.
 
 ### 3.1. API — `LinePreview.java`
 
-Tạo `src/main/java/example/docs/LinePreview.java`:
+Create `src/main/java/example/docs/LinePreview.java`:
 
 ```java
 package example.docs;
@@ -63,28 +63,28 @@ import java.io.Reader;
 import java.util.Objects;
 
 /**
- * Đọc một phần nội dung văn bản.
+ * Reads a portion of text content.
  */
 public final class LinePreview {
     private LinePreview() {
     }
 
     /**
-     * Đọc dòng đầu tiên và đóng Reader đã nhận, kể cả khi đọc thất bại.
+     * Reads the first line and closes the supplied Reader, even if reading fails.
      *
-     * <p>Kiểm tra kết quả và đóng tài nguyên:</p>
+     * <p>Verify result and resource closing:</p>
      * {@snippet class=LinePreviewExample region=success}
      *
-     * <p>Kiểm tra ngoại lệ đọc và đóng tài nguyên:</p>
+     * <p>Verify read exception and resource closing:</p>
      * {@snippet class=LinePreviewExample region=readFailure}
      *
-     * <p>Kiểm tra ngoại lệ khi đọc và đóng cùng thất bại:</p>
+     * <p>Verify exceptions when both reading and closing fail:</p>
      * {@snippet class=LinePreviewExample region=suppressed}
      *
-     * @param source nguồn ký tự; quyền sở hữu được chuyển cho phương thức
-     * @return dòng đầu tiên, hoặc null nếu không có dòng nào
-     * @throws NullPointerException nếu source là null
-     * @throws IOException nếu đọc hoặc đóng nguồn thất bại
+     * @param source character source; ownership transfers to this method
+     * @return the first line, or null if there are no lines
+     * @throws NullPointerException if source is null
+     * @throws IOException if reading or closing the source fails
      */
     public static String firstLineAndClose(Reader source) throws IOException {
         Objects.requireNonNull(source, "source");
@@ -95,18 +95,18 @@ public final class LinePreview {
 }
 ```
 
-Ý nghĩa của phần cài đặt:
+Meaning of the implementation:
 
-- `Objects.requireNonNull` từ chối nguồn `null` **trước khi** tạo tài nguyên. Trường hợp này không có đối tượng hợp lệ để đóng.
-- `new BufferedReader(source)` bao bọc `Reader` để đọc theo dòng.
-- `try (BufferedReader reader = ...)` quản lý `BufferedReader`; khi thoát khối `try`, Java tự gọi `reader.close()`. Việc đóng `BufferedReader` cũng đóng `Reader` bên dưới.
-- Nếu `readLine()` trả về hoặc ném `IOException`, đường đi qua `try-with-resources` đều thực hiện bước đóng.
+- `Objects.requireNonNull` rejects a `null` source **before** creating any resource. In this case there is no valid object to close.
+- `new BufferedReader(source)` wraps `Reader` to read line by line.
+- `try (BufferedReader reader = ...)` manages `BufferedReader`; on exiting the `try` block, Java automatically calls `reader.close()`. Closing `BufferedReader` also closes the underlying `Reader`.
+- Whether `readLine()` returns normally or throws `IOException`, exiting through `try-with-resources` executes the close step.
 
-`try-with-resources` đã là cơ chế ổn định của Java qua nhiều phiên bản và vẫn là cách được khuyến nghị để quản lý đối tượng `AutoCloseable`. Bài này sử dụng nó cùng external snippet Java 18 để tạo tài liệu có kiểm thử.
+`try-with-resources` has been a stable Java mechanism across many releases and remains the recommended way to manage `AutoCloseable` objects. This lesson combines it with Java 18 external snippets to build verified documentation.
 
-### 3.2. Lớp ví dụ — `LinePreviewExample.java`
+### 3.2. Example Class — `LinePreviewExample.java`
 
-Tạo `src/main/java/example/docs/snippet-files/LinePreviewExample.java`:
+Create `src/main/java/example/docs/snippet-files/LinePreviewExample.java`:
 
 ```java
 package example.docs;
@@ -117,7 +117,7 @@ import java.io.StringReader;
 import java.util.Objects;
 
 /**
- * Ví dụ có thể biên dịch và chạy như một bài kiểm thử nhỏ.
+ * Example that can be compiled and run as a small test.
  */
 public final class LinePreviewExample {
     private LinePreviewExample() {
@@ -222,21 +222,21 @@ public final class LinePreviewExample {
 }
 ```
 
-Đây là **một file Java đầy đủ**. Các lớp `ObservedReader` và `FailingReader` hỗ trợ kiểm thử; chúng nằm bên ngoài các region trích vào tài liệu. Các tên này là ví dụ về **test double**: đối tượng có hành vi có thể kiểm soát để xác minh API gọi `close()` và phản ứng với lỗi như cam kết.
+This is **a complete Java file**. `ObservedReader` and `FailingReader` support testing; they sit outside the regions extracted into documentation. These are examples of **test doubles**: objects with controllable behavior used to verify that the API calls `close()` and responds to errors as promised.
 
-Trong Javadoc, một region như `success` chỉ chứa vài dòng lệnh. Đoạn đó không tự biên dịch độc lập vì dựa vào các lớp trợ giúp; **toàn bộ file `LinePreviewExample.java` mới là đơn vị được biên dịch và chạy**. Đây là lý do nên dùng external snippet cho ví dụ cần kiểm chứng.
+In Javadoc, a region like `success` contains only a few statements. That snippet does not compile standalone because it relies on the helper classes; **the entire `LinePreviewExample.java` file is the unit that gets compiled and executed**. That is why external snippets should be used for examples that require verification.
 
-## 4. Kiểm tra giá trị trả về: không chỉ in ra màn hình
+## 4. Verifying Return Values: Don't Just Print to the Screen
 
-Trong region `success`, lời gọi API cho ra dòng đầu tiên. Phép kiểm tra:
+In the `success` region, the API call produces the first line. The check:
 
 ```java
 check(Objects.equals("dòng một", first), "Wrong first line: " + first);
 ```
 
-chuyển yêu cầu bằng lời thành một điều kiện máy có thể xác minh. Nếu giá trị khác dự kiến, `check` ném `AssertionError` và tiến trình thất bại.
+turns a verbal requirement into a machine-verifiable condition. If the value differs from expectation, `check` throws `AssertionError` and the process fails.
 
-Region `empty` kiểm tra hợp đồng EOF:
+The `empty` region checks the EOF contract:
 
 ```java
 ObservedReader empty = new ObservedReader("");
@@ -245,30 +245,30 @@ check(missing == null, "Empty input should return null");
 check(empty.closed, "Empty reader not closed");
 ```
 
-Hai ví dụ này xác minh những điều khác nhau: một ví dụ có dữ liệu và một ví dụ đọc ngay EOF. Đừng chỉ kiểm tra kết quả của một đầu vào thông thường rồi kết luận rằng API đã đúng với mọi trường hợp.
+These two examples verify different things: one with data present and one hitting EOF immediately. Never check only a single normal input and assume the API is right for all cases.
 
-### Tại sao dùng `AssertionError` thay cho từ khóa `assert`?
+### Why Use `AssertionError` Instead of the `assert` Keyword?
 
-Java hỗ trợ:
+Java supports:
 
 ```java
 assert "dòng một".equals(first);
 ```
 
-Nhưng **assertion bằng từ khóa `assert` mặc định bị vô hiệu hóa** trừ khi chạy `java -ea` (hoặc cấu hình bật tương đương). Nếu dùng `assert` trong ví dụ rồi chạy `java` thông thường, chương trình có thể in `PASS` dù điều kiện sai.
+However, **assertions written with the `assert` keyword are disabled by default** unless executed with `java -ea` (or an equivalent configuration). If you use `assert` in an example and run `java` normally, the program can print `PASS` even when the condition is false.
 
-Vì thế, ví dụ tự chứa trong bài dùng `if` + `throw new AssertionError` để điều kiện **luôn được kiểm tra**. Với dự án dùng JUnit hoặc framework kiểm thử khác, có thể thay bằng `assertEquals`/`assertTrue` của framework; các phép kiểm tra ấy được chạy bởi test runner, không phải tùy chọn `-ea`.
+Therefore, self-contained examples in this lesson use `if` + `throw new AssertionError` so conditions are **always checked**. In projects using JUnit or another testing framework, you can replace this with `assertEquals`/`assertTrue` from the framework; those checks are executed by the test runner rather than relying on the `-ea` flag.
 
-## 5. Kiểm chứng ngoại lệ chính xác, tránh kiểm thử “đạt giả”
+## 5. Verifying Exceptions Accurately, Avoiding "False-Pass" Tests
 
-Không chỉ yêu cầu “có lỗi”, ta cần kiểm tra:
+Beyond checking that "an error occurred," we must verify:
 
-- **Loại ngoại lệ:** mong đợi `IOException` khi nguồn đọc thất bại.
-- **Đường đi:** nếu không có ngoại lệ, bài kiểm thử phải thất bại.
-- **Nội dung liên quan:** trong ví dụ có thể đối chiếu thông điệp `"read failed"` do test double chủ động tạo ra; với API thực tế, ưu tiên kiểm tra loại, mã lỗi hoặc thuộc tính ổn định hơn là phụ thuộc thông điệp từ hệ điều hành.
-- **Tài nguyên:** sau khi có lỗi, việc đóng vẫn phải được thực hiện.
+- **Exception type:** expect `IOException` when the source fails to read.
+- **Control path:** if no exception is thrown, the test must fail.
+- **Relevant details:** in this example we can match `"read failed"` generated deliberately by our test double; for real APIs, prefer checking types, error codes, or stable properties rather than depending on OS-specific message strings.
+- **Resources:** after an error occurs, closing must still happen.
 
-Hàm trợ giúp:
+Helper method:
 
 ```java
 private static IOException expectIOException(Reader source) {
@@ -281,38 +281,38 @@ private static IOException expectIOException(Reader source) {
 }
 ```
 
-Nếu lời gọi **không ném ngoại lệ**, hàm tự ném `AssertionError`. Nó chỉ bắt `IOException`, nên không vô tình coi một loại lỗi khác như `NullPointerException` hoặc `AssertionError` là trường hợp đạt.
+If the call **does not throw an exception**, the helper itself throws `AssertionError`. It catches only `IOException`, so it will not accidentally treat an unrelated error like `NullPointerException` or `AssertionError` as a pass.
 
-**Mẫu dễ sai** là:
+An **error-prone pattern** is:
 
 ```java
 try {
     someOperation();
 } catch (Exception ignored) {
-    // Có lỗi thì coi như đạt.
+    // Any error is treated as a pass.
 }
 ```
 
-Đoạn này có thể chạy xong mà không hề xác nhận ngoại lệ **đã xảy ra**, hoặc bắt nhầm lỗi không liên quan. Hãy luôn có nhánh thất bại nếu ngoại lệ mong đợi không xuất hiện, và bắt đúng loại.
+This snippet can finish without verifying that an exception **was actually thrown**, or it might catch an unrelated exception. Always include a failure branch when the expected exception does not occur, and catch the exact expected type.
 
-### Hợp đồng ngoại lệ có thể cần nhiều trường hợp
+### Exception Contracts May Require Multiple Cases
 
-Với `firstLineAndClose`, truyền `null` phải gây `NullPointerException`. Đây là trường hợp riêng: `Objects.requireNonNull` chạy trước khi tạo `BufferedReader`, nên **không có Reader thực tế để đóng**. Có thể bổ sung test:
+For `firstLineAndClose`, passing `null` must trigger `NullPointerException`. This is a distinct case: `Objects.requireNonNull` runs before creating `BufferedReader`, so **there is no actual Reader to close**. You can add a test:
 
 ```java
 try {
     LinePreview.firstLineAndClose(null);
     throw new AssertionError("Expected NullPointerException");
 } catch (NullPointerException expected) {
-    // Đã xác nhận đúng loại ngoại lệ.
+    // Verified the expected exception type.
 }
 ```
 
-Nếu hợp đồng có điều kiện đầu vào khác nhau, nên kiểm tra rõ từng điều kiện thay vì dùng một `catch (Exception)` chung.
+If a contract has different input conditions, test each condition explicitly rather than using a single broad `catch (Exception)`.
 
-## 6. Kiểm chứng tài nguyên được đóng ở cả hai đường chạy
+## 6. Verifying Resources Are Closed on Both Paths
 
-`ObservedReader` bọc `StringReader` và đặt `closed = true` khi phương thức `close()` được gọi. Với đường chạy bình thường:
+`ObservedReader` wraps `StringReader` and sets `closed = true` when `close()` is called. For the normal path:
 
 ```java
 ObservedReader input = new ObservedReader("dòng một\n dòng hai");
@@ -321,7 +321,7 @@ check(Objects.equals("dòng một", first), "Wrong first line: " + first);
 check(input.closed, "Reader not closed on success");
 ```
 
-Với đường đọc thất bại, `FailingReader.read()` cố tình ném `IOException`. Ngay sau khi bắt ngoại lệ, kiểm tra:
+For the read-failure path, `FailingReader.read()` intentionally throws `IOException`. Immediately after catching the exception, check:
 
 ```java
 FailingReader broken = new FailingReader(false);
@@ -331,17 +331,17 @@ check("read failed".equals(readError.getMessage()),
 check(broken.closed, "Reader not closed after read failure");
 ```
 
-Hai phép kiểm tra bảo vệ hai nhánh dễ bị bỏ sót khi xử lý I/O: **trả về bình thường** và **thoát ra do lỗi**.
+These two checks guard the two branches commonly missed in I/O handling: **normal return** and **error exit**.
 
-**Giới hạn cần hiểu:** kiểm tra cờ `closed` chứng minh rằng `close()` của đối tượng thử nghiệm **đã được gọi**. Nó không tự chứng minh hệ điều hành đã giải phóng một file descriptor hay kết nối mạng thực. Để kiểm tra tích hợp với file, socket hoặc database thật, phải dùng tài nguyên thật và cách quan sát phù hợp; các điều kiện giải phóng của hệ điều hành có thể khác nhau.
+**Important limitation to understand:** checking the `closed` flag proves that `close()` on the test object **was invoked**. It does not by itself prove that the operating system released a real file descriptor or network connection. To verify integration with real files, sockets, or databases, use real resources and appropriate observation mechanisms; OS release semantics can vary.
 
-Ngoài ra, đừng giữ `Reader` của một API với hợp đồng **chuyển quyền sở hữu** rồi tái sử dụng nó sau khi gọi. Nếu API không sở hữu tài nguyên do người gọi truyền vào, hãy thiết kế khác: ví dụ cho phép người gọi giữ trách nhiệm đóng hoặc nhận `Path` rồi tự mở/đóng file bên trong. Quyền sở hữu phải được ghi rõ trong Javadoc.
+In addition, do not hold onto a `Reader` passed into an API whose contract **transfers ownership** and try to reuse it afterward. If an API should not own a caller-supplied resource, design it differently: for example, let the caller retain close responsibility or accept a `Path` and open/close the file internally. Ownership must be clearly documented in Javadoc.
 
-## 7. Khi đọc và đóng cùng thất bại: `getSuppressed()`
+## 7. When Both Reading and Closing Fail: `getSuppressed()`
 
-`try-with-resources` quy định rằng nếu thân `try` đã ném lỗi khi đọc, sau đó `close()` cũng ném lỗi, thì **lỗi đọc giữ vai trò ngoại lệ chính**; ngoại lệ khi đóng được gắn vào thông qua `Throwable.getSuppressed()`.
+`try-with-resources` specifies that if the `try` body throws an exception while reading and `close()` also throws an exception afterward, **the read error remains the primary exception**; the close exception is attached via `Throwable.getSuppressed()`.
 
-Trong region `suppressed`:
+In the `suppressed` region:
 
 ```java
 FailingReader bothFail = new FailingReader(true);
@@ -355,7 +355,7 @@ check("close failed".equals(suppressed[0].getMessage()),
 check(bothFail.closed, "close() was not called");
 ```
 
-Thứ tự sự kiện dự kiến:
+Expected sequence of events:
 
 ```text
 read()  -> throws IOException("read failed")
@@ -365,20 +365,20 @@ method  -> throws primary IOException("read failed")
 primary.getSuppressed()[0] -> IOException("close failed")
 ```
 
-| Tình huống | Ngoại lệ mà người gọi nhận | Trạng thái đóng |
+| Scenario | Exception received by caller | Close state |
 | --- | --- | --- |
-| Đọc và đóng đều thành công | Không có; nhận dòng đầu hoặc `null`. | `close()` được gọi. |
-| Đọc lỗi, đóng thành công | Ngoại lệ đọc. | `close()` được gọi. |
-| Đọc thành công, đóng lỗi | Ngoại lệ từ `close()` trở thành lỗi chính. | Đã thử đóng; không mặc nhiên kết luận giải phóng thành công. |
-| Cả đọc và đóng đều lỗi | Ngoại lệ đọc là lỗi chính, lỗi đóng nằm trong `getSuppressed()`. | Đã thử đóng; lỗi đóng cần được kiểm tra. |
+| Both read and close succeed | None; receives first line or `null`. | `close()` was called. |
+| Read fails, close succeeds | Read exception. | `close()` was called. |
+| Read succeeds, close fails | Exception from `close()` becomes the primary error. | Close attempted; do not assume release succeeded. |
+| Both read and close fail | Read exception is primary, close error is in `getSuppressed()`. | Close attempted; close error should be checked. |
 
-Nếu một khối `try-with-resources` sở hữu nhiều tài nguyên, Java **đóng theo thứ tự ngược với thứ tự tạo**. Trong một kiểm thử chuyên sâu, có thể dùng các test double ghi lại thứ tự gọi `close()`. Không dùng `finalize()` hoặc ép chạy GC để kiểm tra đóng tài nguyên; đây không phải cách kiểm chứng đáng tin cậy và không phù hợp với cách quản lý tài nguyên hiện đại.
+If a `try-with-resources` block owns multiple resources, Java **closes them in reverse order of creation**. In an in-depth test, you can use test doubles that record the invocation order of `close()`. Do not use `finalize()` or force GC to verify resource closing; that is unreliable and inappropriate for modern resource management.
 
-## 8. Chạy ví dụ và coi mã thoát là kết quả kiểm thử
+## 8. Running the Example and Treating Exit Code as the Test Result
 
-### 8.1. Biên dịch bằng `javac`
+### 8.1. Compiling with `javac`
 
-Tại thư mục `demo/`, chạy với **JDK 18 trở lên**. Lệnh dưới đây theo cú pháp Bash hoặc shell POSIX:
+From the `demo/` directory, run with **JDK 18 or later**. The commands below use Bash or POSIX shell syntax:
 
 ```bash
 mkdir -p build/classes
@@ -388,23 +388,23 @@ javac --release 18 -encoding UTF-8 -d build/classes \
   src/main/java/example/docs/snippet-files/LinePreviewExample.java
 ```
 
-Phải đưa **cả hai file Java** vào bước biên dịch. Nếu chỉ biên dịch `LinePreview.java`, không thể kết luận rằng file snippet dùng để chạy đã đúng cú pháp hoặc gọi đúng API.
+**Both Java files** must be included in the compilation step. Compiling `LinePreview.java` alone cannot tell you whether the runnable snippet file has valid syntax or calls the API properly.
 
-### 8.2. Thực thi và xác minh
+### 8.2. Executing and Verifying
 
 ```bash
 java -cp build/classes example.docs.LinePreviewExample
 ```
 
-Đầu ra mong đợi khi mọi điều kiện đều đạt:
+Expected output when all checks pass:
 
 ```text
 PASS: value, EOF, read error, resource close
 ```
 
-Tại đây, dòng `PASS` chỉ được in ra **sau** khi kiểm tra giá trị, EOF, ngoại lệ và trạng thái đóng tài nguyên. Nếu bất kỳ `check` nào thất bại, `AssertionError` làm chương trình dừng và trả mã thoát khác 0. Thay đổi hành vi ví dụ để một điều kiện sai là cách đơn giản xác nhận bài kiểm thử thực sự có thể thất bại.
+Here, the `PASS` line is printed **only after** checking the return value, EOF, exceptions, and resource close state. If any `check` fails, `AssertionError` halts the program and returns a non-zero exit code. Temporarily altering the example behavior so one condition fails is a simple way to verify that the test can genuinely fail.
 
-Nếu muốn chạy trên PowerShell, có thể dùng:
+To run on PowerShell, you can use:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path build\classes | Out-Null
@@ -414,9 +414,9 @@ java -cp build\classes example.docs.LinePreviewExample
 if ($LASTEXITCODE -ne 0) { throw "Example test failed" }
 ```
 
-Không chỉ kiểm tra có dòng chữ `PASS`: **CI cần quan tâm tới exit code** và không chạy class cũ sau khi biên dịch lỗi. Với Java thông thường, `AssertionError` chưa được xử lý sẽ làm tiến trình kết thúc thất bại; nhưng nếu chương trình cố tình bắt lỗi rồi nuốt đi hoặc chỉ log, CI có thể hiểu nhầm thành đạt.
+Do not just look for the string `PASS`: **CI must rely on the exit code** and never run stale class files after compilation fails. In standard Java, an uncaught `AssertionError` terminates the process with failure; however, if code catches and swallows errors or only logs them, CI could mistake a failure for a pass.
 
-### 8.3. Sinh Javadoc sau khi test đạt
+### 8.3. Generating Javadoc After Tests Pass
 
 ```bash
 javadoc -d build/docs \
@@ -425,28 +425,28 @@ javadoc -d build/docs \
   src/main/java/example/docs/LinePreview.java
 ```
 
-Mở `build/docs/example/docs/LinePreview.html` và xác nhận những region `success`, `readFailure`, `suppressed` được hiển thị đúng. `javadoc` chỉ xác nhận cú pháp, vị trí, markup và kết quả sinh tài liệu; nó **không thay thế** bước chạy `LinePreviewExample`.
+Open `build/docs/example/docs/LinePreview.html` and verify that the `success`, `readFailure`, and `suppressed` regions display accurately. `javadoc` only verifies syntax, location, markup, and generated documentation output; it **does not replace** running `LinePreviewExample`.
 
-## 9. Quy trình kiểm chứng để đưa vào CI
+## 9. Verification Workflow for CI
 
 ```mermaid
 flowchart TD
-    A["Thay đổi API hoặc external snippet"] --> B["javac: biên dịch API và ví dụ"]
-    B --> C{"Biên dịch thành công?"}
-    C -- "Không" --> D["Sửa import, kiểu hoặc lời gọi"]
-    C -- "Có" --> E["java: kiểm tra giá trị, ngoại lệ, close"]
-    E --> F{"Tất cả kiểm tra đạt?"}
-    F -- "Không" --> G["Xem điều kiện lỗi, loại ngoại lệ, suppressed"]
-    F -- "Có" --> H["javadoc: tạo HTML và kiểm tra region"]
-    H --> I{"Tài liệu hợp lệ?"}
-    I -- "Không" --> J["Sửa thẻ, đường dẫn, marker"]
-    I -- "Có" --> K["Rà soát nội dung đã xuất bản"]
+    A["Change API or external snippet"] --> B["javac: compile API and example"]
+    B --> C{"Compilation succeeded?"}
+    C -- "No" --> D["Fix imports, types, or calls"]
+    C -- "Yes" --> E["java: verify value, exceptions, close"]
+    E --> F{"All checks passed?"}
+    F -- "No" --> G["Inspect failure condition, exception type, suppressed"]
+    F -- "Yes" --> H["javadoc: generate HTML and verify regions"]
+    H --> I{"Documentation valid?"}
+    I -- "No" --> J["Fix tags, paths, markers"]
+    I -- "Yes" --> K["Review published content"]
     D --> B
     G --> E
     J --> H
 ```
 
-Ví dụ script CI tối thiểu dùng shell POSIX:
+Example minimal CI script using a POSIX shell:
 
 ```bash
 set -eu
@@ -463,36 +463,36 @@ javadoc -d build/docs -encoding UTF-8 -docencoding UTF-8 \
   src/main/java/example/docs/LinePreview.java
 ```
 
-`set -e` giúp script dừng khi một lệnh trả mã thoát khác 0. Với dự án lớn, có thể thay `main` bằng bộ kiểm thử JUnit hoặc framework khác, nhưng vẫn cần giữ đủ ba lớp kiểm chứng: **biên dịch nguồn ví dụ, chạy kiểm thử hành vi, tạo và kiểm tra tài liệu**.
+`set -e` stops the script if any command returns a non-zero exit code. In larger projects, `main` can be replaced with a JUnit test suite or another framework, while keeping all three verification layers: **compiling example sources, running behavioral tests, and generating/checking documentation**.
 
-Khi tổ chức CI, nên dùng cùng phiên bản API và ví dụ trong một commit, làm sạch output build theo cách được dự án hỗ trợ, lưu log lỗi, và xác định JDK mục tiêu bằng `--release` thích hợp. Không suy luận rằng một tài liệu hợp lệ sẽ tự đảm bảo mã ví dụ chạy đúng.
+When setting up CI, use the same version of API and examples from the same commit, clean build outputs as supported by the project, preserve error logs, and specify the target JDK with an appropriate `--release` flag. Never infer that valid documentation automatically guarantees example code runs properly.
 
-## 10. Phân biệt kiểm tra có ý nghĩa và kiểm tra chưa đủ
+## 10. Distinguishing Meaningful Checks from Insufficient Ones
 
-| Cách kiểm tra | Vấn đề | Cách cải thiện |
+| Check approach | Problem | Improvement |
 | --- | --- | --- |
-| Chỉ in kết quả bằng `System.out.println`. | Người hoặc pipeline phải đọc thủ công; kết quả sai vẫn có exit code 0. | Có `check` hoặc test assertion thất bại khi sai. |
-| Dùng `assert` nhưng không bật `-ea`. | Biểu thức kiểm tra có thể không chạy. | Dùng test framework hoặc kiểm tra chủ động bằng `AssertionError`. |
-| Chỉ kiểm tra rằng có ngoại lệ bất kỳ. | Có thể bắt nhầm lỗi khác; thậm chí không có lỗi vẫn được coi đạt. | Bắt chính xác loại, có nhánh thất bại nếu lỗi mong đợi không xuất hiện. |
-| Chỉ kiểm tra kết quả đúng khi đọc thành công. | Không phát hiện tài nguyên bị bỏ quên lúc xảy ra lỗi. | Có test double ghi nhận `close()` ở cả nhánh thành công và thất bại. |
-| Chỉ kiểm tra rằng `close()` đã được gọi. | Chưa chứng minh close hoàn tất không lỗi hoặc OS đã giải phóng resource. | Kiểm tra lỗi đóng/suppressed và thêm integration test khi cần. |
-| Chỉ chạy `javadoc` hoặc `javac`. | Không xác minh được hành vi runtime. | Chạy chính lớp ví dụ và kiểm tra exit code. |
+| Only printing results with `System.out.println`. | Humans or pipelines must inspect manually; wrong results still exit 0. | Add `check` or test assertions that fail when wrong. |
+| Using `assert` without enabling `-ea`. | Assertion expressions might not run at all. | Use a test framework or explicit checks throwing `AssertionError`. |
+| Checking only that some exception occurred. | May catch an unrelated error; may pass even when no error occurs. | Catch the exact type and include a failure branch if no exception is thrown. |
+| Checking only the return value on successful reads. | Misses resources leaked during error paths. | Use test doubles recording `close()` on both success and failure branches. |
+| Checking only that `close()` was invoked. | Does not prove close succeeded without error or OS released the resource. | Check close/suppressed errors and add integration tests when needed. |
+| Running only `javadoc` or `javac`. | Does not verify runtime behavior. | Run the example class itself and check the exit code. |
 
-### Câu hỏi và bài thực hành
+### Practice Questions and Exercises
 
-1. Trong `LinePreviewExample`, đổi kỳ vọng `"dòng một"` thành `"dòng hai"`. Mã có còn biên dịch không? Khi chạy, điều gì làm kiểm thử thất bại?
-2. Xóa lệnh `check(input.closed, ...)` trong region `success`. Điều kiện quan trọng nào không còn được bảo vệ?
-3. Sửa `LinePreview.firstLineAndClose` để trả dòng mà không dùng `try-with-resources`. Test nào sẽ thất bại khi nguồn không được đóng?
-4. Đổi `FailingReader(false)` thành `FailingReader(true)` trong phần kiểm tra lỗi đọc. Lỗi nào giữ vai trò chính và lỗi nào nằm trong `getSuppressed()`?
-5. Đổi `expectIOException` thành hàm bắt mọi `Exception` nhưng không ném lỗi khi không có ngoại lệ. Vì sao bài kiểm thử có thể báo đạt giả?
-6. Giả sử API cần đọc file UTF-8 thật. Nêu ai sở hữu `Reader` và vì sao cần phép kiểm thử tích hợp riêng ngoài kiểm tra cờ `closed`.
+1. In `LinePreviewExample`, change the expected `"dòng một"` to `"dòng hai"`. Does the code still compile? At runtime, what causes the test to fail?
+2. Remove `check(input.closed, ...)` in the `success` region. What critical condition is no longer guarded?
+3. Modify `LinePreview.firstLineAndClose` to return the line without using `try-with-resources`. Which tests fail when the source is left unclosed?
+4. Change `FailingReader(false)` to `FailingReader(true)` in the read-failure check. Which error remains primary and which appears in `getSuppressed()`?
+5. Modify `expectIOException` to catch any `Exception` without throwing if no exception occurs. Why can the test report a false pass?
+6. Suppose the API needs to read a real UTF-8 file. State who owns the `Reader` and why a dedicated integration test is needed beyond checking the `closed` flag.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): nguồn gốc thẻ `{@snippet}` từ Java 18.
-- [Oracle Javadoc Guide — Snippets (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippet và phạm vi kiểm thử; Standard Doclet không tự biên dịch hoặc chạy snippet.
-- [Java Language Specification, `14.20.3 — Try-with-resources (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): thứ tự đóng tài nguyên, ngoại lệ chính và ngoại lệ bị suppressed.
-- [AutoCloseable (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng `close()` và quản lý tài nguyên bằng `try-with-resources`.
-- [BufferedReader (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): hợp đồng `readLine()` và việc đóng nguồn đọc được bao bọc.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): origin of the `{@snippet}` tag in Java 18.
+- [Oracle Javadoc Guide — Snippets (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippets and testing scope; the Standard Doclet does not automatically compile or run snippets.
+- [Java Language Specification, `14.20.3 — Try-with-resources (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): resource closing order, primary exceptions, and suppressed exceptions.
+- [AutoCloseable (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html): `close()` contract and resource management with `try-with-resources`.
+- [BufferedReader (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): `readLine()` contract and closing the wrapped reader.
 
-**Ghi nhớ:** Một ví dụ tài liệu đáng tin cần có điều kiện thất bại tự động. Hãy kiểm tra **giá trị trả về**, **đúng ngoại lệ** và **tài nguyên được đóng** ở cả đường chạy bình thường lẫn đường lỗi, đồng thời bảo đảm file ví dụ được biên dịch và region được sinh đúng trong Javadoc.
+**Key Takeaway:** A trustworthy documentation example needs automated failure conditions. Verify **return values**, **exact exceptions**, and **closed resources** on both normal and error paths, while ensuring the example file is compiled and regions render properly in Javadoc.

@@ -1,77 +1,77 @@
-# Benchmark một đích cố định và nhiều đích thay đổi để phản ánh cách ứng dụng thực sự gọi
+# Benchmarking a Single Fixed Target vs. Rotating Targets to Reflect Real Application Call Patterns
 
-> **Chương:** Reflection và hiệu năng  
-> **Module:** JAVA_VERSION_JAVA18 — học các thay đổi Java 18 còn áp dụng trên JDK hiện đại và kiểm chứng hợp đồng reflection, MethodHandle bằng thực nghiệm.  
-> **Phạm vi:** Đo hiệu năng gọi phương thức trực tiếp, qua `java.lang.reflect.Method` và `java.lang.invoke.MethodHandle` trong hai kiểu tải: cùng một đích lặp đi lặp lại và nhiều đích được chọn liên tục. Không sử dụng thủ thuật hoặc API đã lỗi thời; mọi kết quả phải đo trên JDK và workload thực tế của ứng dụng.
+> **Chapter:** Reflection and Performance  
+> **Module:** JAVA_VERSION_JAVA18 — study Java 18 changes still applicable on modern JDKs and verify Reflection and MethodHandle contracts empirically.  
+> **Scope:** Measure method invocation performance directly, via `java.lang.reflect.Method`, and via `java.lang.invoke.MethodHandle` under two load shapes: the same target repeatedly, and multiple targets selected continuously. Do not use workarounds or deprecated APIs; all measurements must be run on the actual JDK and workload of your application.
 
-## 1. Vì sao benchmark một method duy nhất có thể dẫn đến kết luận sai?
+## 1. Why can benchmarking a single method lead to wrong conclusions?
 
-Giả sử một framework cần gọi các handler/plugin dựa theo loại thông điệp:
+Suppose a framework dispatches handlers/plugins based on message type:
 
-- **Ứng dụng A:** mọi request gọi cùng một handler, cùng một `Method`; JIT nhìn thấy một đích ổn định.
-- **Ứng dụng B:** request luân phiên giữa nhiều plugin, mỗi plugin có lớp triển khai và `Method` riêng; đích tại cùng một call site thay đổi liên tục.
+- **Application A:** every request invokes the same handler and the same `Method`; the JIT observes a single stable target.
+- **Application B:** requests alternate across multiple plugins, each with its own implementation class and `Method`; the target at the same call site changes constantly.
 
-Một benchmark chỉ gọi đi gọi lại một `Method` cố định không nhất thiết dự đoán được hiệu năng khi ứng dụng phải chọn một phần tử từ bảng `Method[]` cho từng request. Ở tình huống thứ hai, JIT có thể khó chuyên biệt hóa/inlining hơn và code còn phải trả chi phí chọn đích.
+A benchmark calling a single fixed `Method` over and over does not necessarily predict performance when the application picks an element from a `Method[]` table per request. In the second scenario, the JIT may struggle more to specialize/inline, and code also pays the cost of target selection.
 
-**Câu hỏi đúng không phải chỉ là “reflection nhanh bao nhiêu ns/op?”, mà là “ứng dụng gọi theo phân bố đích nào và đã cache metadata ra sao?”**
+**The right question is not merely "how many ns/op does reflection take?", but "what target distribution does the application call, and how is metadata cached?"**
 
-## 2. Bối cảnh Java 18: JEP 416 thay đổi implementation, không đổi hợp đồng API
+## 2. Java 18 context: JEP 416 changed implementation, not the API contract
 
-JEP 416 trong Java 18 tái triển khai Core Reflection dựa trên Method Handles. Các API quen thuộc như `Method.invoke`, `Constructor.newInstance` và `Field.get/set` vẫn giữ hợp đồng công khai, nhưng đường đi nội bộ có thể được JIT tối ưu theo những cách khác với JDK cũ.
+JEP 416 in Java 18 reimplemented Core Reflection on top of Method Handles. Familiar APIs like `Method.invoke`, `Constructor.newInstance`, and `Field.get/set` keep their public contracts, yet internal paths may be optimized by the JIT differently than in older JDKs.
 
-JEP 416 lưu ý một điều kiện quan trọng cho hiệu năng: đối tượng `Method`, `Constructor` hoặc `Field` nằm trong vị trí có thể được JIT coi là hằng, chẳng hạn trường `static final`, thuận lợi cho constant folding; ngược lại, metadata lấy qua trường không cố định hoặc phần tử mảng có thể khó tối ưu hơn. Đây là **quan sát về khả năng tối ưu**, không phải cam kết “`static final` luôn nhanh hơn đúng X%” trên mọi JDK.
+JEP 416 notes a key condition for performance: `Method`, `Constructor`, or `Field` objects stored where the JIT can treat them as constants—such as `static final` fields—favor constant folding; conversely, metadata fetched from non-constant fields or array elements can be harder to optimize. This is an **observation about optimization potential**, not a promise that "`static final` is always X% faster" on every JDK.
 
-Hai mẫu code cần đo riêng:
+Measure these two code patterns separately:
 
 ~~~java
-// Đích ổn định; metadata có cơ hội được JIT nhìn như hằng.
+// Fixed target; metadata has an opportunity to be seen as constant by the JIT.
 private static final Method CONSTANT_METHOD = lookupOnce();
 
-// Đích được lấy động theo request; vị trí mảng thay đổi.
+// Target selected dynamically per request; array slot varies.
 Method chosen = cachedMethods[requestType];
 chosen.invoke(receiver, argument);
 ~~~
 
-Không suy ra chỉ từ tên “MethodHandle” rằng `invokeExact` sẽ luôn nhanh hơn `Method.invoke`. Chi phí phụ thuộc dạng call site, độ ổn định của đích, kiểu tham số, boxing/unboxing, mức độ inlining và các adapter đã dùng.
+Do not infer purely from the name "MethodHandle" that `invokeExact` will always beat `Method.invoke`. Cost depends on call-site shape, target stability, parameter types, boxing/unboxing, inlining depth, and adapters used.
 
-## 3. Thiết kế thí nghiệm: hai trục độc lập
+## 3. Experimental design: two independent axes
 
-### 3.1. Trục A — cách gọi
+### 3.1. Axis A — invocation style
 
-| Cách gọi | API | Điều cần quan sát |
+| Invocation style | API | What to observe |
 | --- | --- | --- |
-| Direct | `receiver.compute(x)` | Mốc tham chiếu với dispatch bình thường của Java. |
-| Cached reflection | `method.invoke(receiver, x)` | Chi phí reflection khi đã tìm và cache metadata. |
-| Cached MethodHandle | `handle.invokeExact(receiver, x)` | Chi phí một handle đã tạo và được chuẩn hóa kiểu trước khi đo. |
+| Direct | `receiver.compute(x)` | Baseline with standard Java dispatch. |
+| Cached reflection | `method.invoke(receiver, x)` | Reflection cost after metadata has been looked up and cached. |
+| Cached MethodHandle | `handle.invokeExact(receiver, x)` | Cost of a handle created and type-adapted before measurement. |
 
-MethodHandle trong bài được tạo một lần bằng `MethodHandles.Lookup.unreflect`, rồi `asType` một lần ở giai đoạn setup để có cùng kiểu gọi. Việc chuyển đổi kiểu handle trong setup **không** được tính vào mỗi lượt gọi.
+In this lesson, `MethodHandle` is created once via `MethodHandles.Lookup.unreflect` and adapted once via `asType` during setup to share a common signature. Handle type adaptation during setup is **excluded** from per-call measurements.
 
-### 3.2. Trục B — phân bố đích
+### 3.2. Axis B — target distribution
 
-| Kịch bản | Đích trong một call site | Ý nghĩa thực tế |
+| Scenario | Targets at one call site | Real-world meaning |
 | --- | --- | --- |
-| Fixed | Một instance, một `Method` hoặc một `MethodHandle` | Một route nóng, một adapter hoặc một getter lặp đi lặp lại. |
-| Dynamic-1 | Chọn qua mảng nhưng chỉ một đích | Có chi phí lấy đích/đánh chỉ số dù tập mục tiêu chỉ có một phần tử. |
-| Dynamic-2 | Chọn luân phiên giữa hai lớp triển khai | Mô phỏng ứng dụng có hai loại handler thường gặp. |
-| Dynamic-8 | Chọn luân phiên giữa tám lớp triển khai | Mô phỏng registry/plugin có nhiều mục tiêu khác nhau. |
-| Constant-field (đối chứng) | Metadata lưu ở `static final` | Thử riêng điều kiện có lợi cho constant folding được JEP 416 nhắc đến. |
+| Fixed | One instance, one `Method`, or one `MethodHandle` | One hot route, adapter, or repeated getter. |
+| Dynamic-1 | Indexed through an array, yet only one target | Includes selection/indexing overhead even when the target set has size one. |
+| Dynamic-2 | Alternates between two implementation classes | Simulates an application with two common handler types. |
+| Dynamic-8 | Alternates across eight implementation classes | Simulates a registry/plugin system with many distinct targets. |
+| Constant-field (control) | Metadata stored in `static final` | Tests separately the constant-folding-friendly condition mentioned by JEP 416. |
 
-Các cách chọn đích này **không giống mọi ứng dụng ngoài đời**. Nếu telemetry cho thấy 95% request thuộc một handler, hãy thêm một phân bố lệch 95/5 vào benchmark, thay vì chỉ dùng phân bố đều 1/2 hoặc 1/8.
+These selection distributions **do not match every production application**. If telemetry shows 95% of requests hit one handler, add a skewed 95/5 distribution to your benchmark instead of relying solely on uniform 1/2 or 1/8 rotation.
 
-### 3.3. Những biến phải giữ nhất quán
+### 3.3. Variables that must remain consistent
 
-- Cùng JDK, JVM vendor, VM flags, máy tính, mức tải nền và số thread đo.
-- Cùng chữ ký method đích và cùng phép toán nghiệp vụ cho ba cách gọi.
-- Cùng danh sách receiver, cùng quy tắc chọn đích cho các phép đo dynamic.
-- `Method` và `MethodHandle` được lookup **trước** khi đo trong các bài cached-call.
-- Mỗi benchmark gọi một method đích đúng một lần; không ngầm đưa lookup hoặc tạo handle vào riêng một nhánh.
-- Trả kết quả từ benchmark hoặc dùng `Blackhole.consume` để tránh dead-code elimination.
+- Identical JDK, JVM vendor, VM flags, host machine, background load, and thread count.
+- Identical target method signature and identical business operation across all three invocation styles.
+- Identical receiver list and target selection rule across dynamic measurements.
+- `Method` and `MethodHandle` looked up **before** measurement in cached-call benchmarks.
+- Each benchmark invokes a target method exactly once; never slip lookup or handle creation into only one branch.
+- Return results from benchmarks or pass them to `Blackhole.consume` to prevent dead-code elimination.
 
-## 4. Dùng JMH, không dùng một vòng lặp System.nanoTime()
+## 4. Use JMH, not a `System.nanoTime()` loop
 
-JMH (Java Microbenchmark Harness) của OpenJDK hỗ trợ warmup, vòng đo, fork JVM, cách tiêu thụ kết quả, thống kê và xử lý nhiều bẫy tối ưu hóa. JMH **không có sẵn trong JDK**; cần thêm dependency và annotation processor của JMH trong một dự án benchmark riêng.
+OpenJDK's JMH (Java Microbenchmark Harness) manages warmup, measurement iterations, JVM forks, result consumption, statistics, and many compiler optimization pitfalls. JMH **is not bundled with the JDK**; you must add JMH dependencies and its annotation processor in a separate benchmark project.
 
-Ví dụ:
+For example:
 
 ~~~java
 long start = System.nanoTime();
@@ -81,9 +81,9 @@ for (int i = 0; i < 1_000_000; i++) {
 long elapsed = System.nanoTime() - start;
 ~~~
 
-Vòng lặp này không đủ để kết luận vì có thể thiếu warmup, bị constant folding, DCE, JIT inlining bất ngờ, tác động của GC hoặc tối ưu hóa vòng lặp. `System.nanoTime()` vẫn hữu ích để đo thời gian thực thi đầu-cuối của nghiệp vụ thật, nhưng không thay thế JMH khi muốn so sánh microbenchmark.
+This loop is insufficient to draw conclusions because it may lack warmup or suffer from constant folding, DCE, unexpected JIT inlining, GC interference, or loop optimizations. `System.nanoTime()` remains useful for measuring end-to-end duration of real business tasks, yet cannot replace JMH for microbenchmark comparisons.
 
-Thiết lập được khuyến nghị cho lần đo khởi đầu (chỉ là cấu hình thử nghiệm, không phải chuẩn cố định):
+Recommended starting configuration (illustrative test settings, not a rigid standard):
 
 ~~~java
 @BenchmarkMode(Mode.AverageTime)
@@ -94,13 +94,13 @@ Thiết lập được khuyến nghị cho lần đo khởi đầu (chỉ là c�
 @Threads(1)
 ~~~
 
-JMH sẽ báo điểm đo và độ bất định thống kê; tránh công bố “nhanh hơn 10%” nếu khoảng sai số chồng lấn mạnh hoặc số fork/iteration quá ít.
+JMH reports scores and statistical uncertainty; avoid claiming "10% faster" when error intervals overlap heavily or fork/iteration counts are too small.
 
-## 5. Benchmark hoàn chỉnh: fixed, dynamic-1/2/8 và static-final
+## 5. Complete benchmark: fixed, dynamic-1/2/8, and static-final
 
-Tạo một dự án benchmark JMH riêng theo hướng dẫn chính thức. Đặt mã sau vào `src/main/java/example/bench/DispatchBenchmark.java`, điều chỉnh package nếu dự án sinh ra có cấu trúc khác.
+Create a separate JMH benchmark project following official instructions. Place the code below in `src/main/java/example/bench/DispatchBenchmark.java`, adjusting packages if your generated project differs.
 
-Mã tương thích Java 18+ về API Java; cần dependency JMH để biên dịch phần annotation:
+The Java APIs are compatible with Java 18+; JMH dependencies are required to compile the annotations:
 
 ~~~java
 package example.bench;
@@ -135,8 +135,8 @@ public class DispatchBenchmark {
         int compute(int x);
     }
 
-    // Tám lớp đích khác nhau, cùng chữ ký. Phép toán cố ý rất nhỏ
-    // để quan sát overhead gọi; đây không phải workload CPU thực tế.
+    // Eight distinct target classes with the same signature. The operation is
+    // intentionally tiny to observe call overhead; this is not a realistic CPU workload.
     public static final class Op0 implements Operation {
         public int compute(int x) { return x + 1; }
     }
@@ -180,12 +180,12 @@ public class DispatchBenchmark {
 
     @State(Scope.Thread)
     public static class InvocationState {
-        // Các giá trị thay đổi qua từng lượt; tránh benchmark chỉ
-        // thực hiện một phép tính với đối số hằng.
+        // Values change across invocations to avoid benchmarking a single
+        // computation on a constant argument.
         public int input = 17;
         public int cursor;
 
-        // Chỉ dùng 1, 2, 8 để phép & (targetCount - 1) hợp lệ.
+        // Only use 1, 2, 8 so & (targetCount - 1) stays valid.
         @Param({"1", "2", "8"})
         public int targetCount;
 
@@ -210,12 +210,12 @@ public class DispatchBenchmark {
                     int.class, Operation.class, int.class);
 
             for (int i = 0; i < receivers.length; i++) {
-                // Mỗi Method đại diện cho phương thức ở lớp đích i.
+                // Each Method represents the compute method on target class i.
                 methods[i] = receivers[i].getClass()
                         .getMethod("compute", int.class);
 
-                // Chuyển một lần về (Operation, int) -> int;
-                // không gọi asType trong phương thức @Benchmark.
+                // Adapt once to (Operation, int) -> int;
+                // never call asType inside @Benchmark methods.
                 handles[i] = lookup.unreflect(methods[i])
                         .asType(commonType);
             }
@@ -230,7 +230,7 @@ public class DispatchBenchmark {
         }
     }
 
-    // Nhóm 1: một đích cố định. Đều đọc metadata/handle từ State.
+    // Group 1: single fixed target. All read metadata/handles from State.
     @Benchmark
     public int directFixed(InvocationState s) {
         return s.fixedReceiver.compute(++s.input);
@@ -249,8 +249,8 @@ public class DispatchBenchmark {
                 s.fixedReceiver, ++s.input);
     }
 
-    // Nhóm 2: cùng call site nhưng đích lấy từ mảng, độ đa dạng
-    // của đích được điều chỉnh bởi @Param targetCount = 1/2/8.
+    // Group 2: same call site, targets fetched from arrays; target diversity
+    // is controlled via @Param targetCount = 1/2/8.
     @Benchmark
     public int directDynamic(InvocationState s) {
         int i = s.nextIndex();
@@ -272,9 +272,9 @@ public class DispatchBenchmark {
                 s.receivers[i], ++s.input);
     }
 
-    // Nhóm đối chứng: metadata trong static final.
-    // Đo riêng khả năng JIT nhìn thấy đối tượng Method/MethodHandle
-    // như một hằng; không ghép vào cùng nhóm State-cached.
+    // Control group: metadata in static final.
+    // Separately measures the JIT's ability to see Method/MethodHandle as a
+    // constant; do not merge into the State-cached group.
     @Benchmark
     public int reflectionConstant(InvocationState s)
             throws ReflectiveOperationException {
@@ -290,108 +290,108 @@ public class DispatchBenchmark {
 }
 ~~~
 
-### 5.1. Tại sao ví dụ này có ý nghĩa?
+### 5.1. Why this example is meaningful
 
-1. Cả ba lối gọi đều thực thi `compute(int)` với một đầu vào thay đổi qua các invocation.
-2. `@State(Scope.Thread)` giữ `input` và `cursor` riêng cho mỗi JMH worker, tránh nhiễu do tranh chấp counter khi đo một thread.
-3. `@Setup(Level.Trial)` tạo cache `Method[]`/`MethodHandle[]` trước khi đo.
-4. `@Param({"1","2","8"})` thay đổi **số đích thực sự có thể được chọn** mà giữ nguyên source code của nhóm `Dynamic`.
-5. Dùng tám lớp khác nhau thay vì tám object cùng class: nếu mọi `Method` trỏ cùng một implementation, benchmark sẽ không đại diện cho nhiều mục tiêu mã thực thi.
-6. Hai benchmark `Constant` cho phép so `static final` với cache trong `@State`; đây là một đối chứng riêng, không phải biến thể tương đương của “nhiều đích”.
-7. Kết quả `int` được trả cho JMH tiêu thụ, hạn chế dead-code elimination. Giá trị đích thay đổi theo `input` và lớp triển khai.
+1. All three invocation forms execute `compute(int)` with an input that varies across invocations.
+2. `@State(Scope.Thread)` keeps `input` and `cursor` private to each JMH worker, avoiding counter contention in single-thread runs.
+3. `@Setup(Level.Trial)` builds the `Method[]`/`MethodHandle[]` caches before measurement.
+4. `@Param({"1","2","8"})` varies **the number of selectable targets** while keeping the `Dynamic` benchmark source identical.
+5. Uses eight distinct classes rather than eight instances of one class: if every `Method` points to the same implementation, the benchmark does not exercise multiple code targets.
+6. The two `Constant` benchmarks let you compare `static final` against `@State` caching; this is a separate control, not an equivalent variant of "multiple targets."
+7. The `int` return value is consumed by JMH to curb dead-code elimination. Target output varies with both `input` and implementation class.
 
-### 5.2. Giới hạn của mô hình mẫu
+### 5.2. Limitations of the sample model
 
-- `nextIndex()` dùng luân phiên đều và mặt nạ bit: chỉ đúng với các kích thước tập mục tiêu là lũy thừa của hai. Nếu sửa thành 3 hoặc 5, hãy thay bằng logic chọn chỉ số phù hợp.
-- Nhóm `Fixed` không cần chọn chỉ số; nhóm `Dynamic` có chi phí chọn chỉ số, tải mảng và thay đổi đích. Đó là **chi phí có chủ đích** của workload, không phải chỉ overhead reflection.
-- `Method.invoke` cần boxing tham số `int` và boxing kết quả trả về; `MethodHandle.invokeExact` dùng `int` ở kiểu gọi hiện tại. Vì vậy số đo là **chi phí của toàn bộ cơ chế gọi trong ví dụ**, không phải phép so sánh chỉ riêng một instruction JVM.
-- Vì method đích chỉ cộng một số nhỏ, overhead dispatch chiếm tỉ trọng lớn. Khi công việc thật mất vài milliseconds, chênh lệch invoke theo nanoseconds có thể không quan trọng.
-- `@State` không biến `fixedMethod` thành hằng `static final`. Đừng mặc định benchmark `reflectionFixed` được tối ưu giống `reflectionConstant`.
+- `nextIndex()` uses uniform rotation and bitmasking: valid only for power-of-two target counts. To test 3 or 5 targets, replace it with suitable indexing logic.
+- The `Fixed` group performs no index selection; the `Dynamic` group includes index selection, array loads, and rotating targets. That is an **intentional workload cost**, not purely reflection overhead.
+- `Method.invoke` requires boxing the `int` argument and boxing the return value; `MethodHandle.invokeExact` passes `int` directly at this call site. Thus measurements reflect **the full cost of each invocation mechanism in the example**, not a single isolated JVM instruction.
+- Because the target method merely adds a small constant, dispatch overhead dominates. When real work takes milliseconds, nanosecond invocation differences may be negligible.
+- `@State` does not make `fixedMethod` a `static final` constant. Do not assume `reflectionFixed` optimizes identically to `reflectionConstant`.
 
-## 6. Chạy JMH đúng cách
+## 6. Running JMH properly
 
-OpenJDK khuyến nghị dùng Maven archetype JMH để bảo đảm annotation processing và generated harness được cấu hình đúng. Các lệnh dưới đây là **hướng dẫn**, không phải kết quả benchmark đã chạy:
+OpenJDK recommends generating a benchmark project with the JMH Maven archetype so annotation processing and harness generation are configured properly. The commands below are **instructions**, not executed benchmark results:
 
 ~~~bash
 mvn archetype:generate -DinteractiveMode=false -DarchetypeGroupId=org.openjdk.jmh -DarchetypeArtifactId=jmh-java-benchmark-archetype -DgroupId=example.bench -DartifactId=reflection-bench -Dversion=1.0
 cd reflection-bench
 ~~~
 
-Chép `DispatchBenchmark.java` vào thư mục tương ứng với package; cấu hình Maven compiler để biên dịch với `--release 18` hoặc source/target phù hợp với JDK đang sử dụng. Dùng bản JMH ổn định phù hợp do Maven archetype hoặc dự án quản lý; JMH không phải API nền tảng của JDK.
+Copy `DispatchBenchmark.java` into the matching package directory; configure the Maven compiler plugin for `--release 18` or source/target matching your JDK. Use a stable JMH release managed by the Maven archetype or your project; JMH is not a core JDK API.
 
 ~~~bash
 mvn -DskipTests package
 java -jar target/benchmarks.jar '.*DispatchBenchmark.*' -wi 5 -i 5 -f 3 -t 1
 ~~~
 
-Một cách lưu kết quả máy đọc được:
+One way to save machine-readable output:
 
 ~~~bash
 java -jar target/benchmarks.jar '.*DispatchBenchmark.*' -rf json -rff results.json
 ~~~
 
-Mỗi `@Param` tạo một tập trường hợp đo riêng; với tám phương thức `@Benchmark`, JMH sẽ tạo nhiều dòng kết quả. Lọc theo tên phương thức và `targetCount`, đồng thời ghi lại JDK vendor/version, JVM args, OS, CPU, cấu hình máy và lệnh đã chạy.
+Each `@Param` generates a separate benchmark case; across eight `@Benchmark` methods, JMH emits many result rows. Filter by method name and `targetCount`, and record JDK vendor/version, JVM args, OS, CPU, hardware specs, and exact command executed.
 
-**Không điền sẵn số ns/op giả định.** Điểm số và sai số chỉ có ý nghĩa sau khi thực sự đo trên môi trường xác định. Chạy lại nhiều lần, đổi thứ tự kiểm tra nếu nghi ngờ nhiễu hoặc cạnh tranh tài nguyên.
+**Do not pre-fill hypothetical `ns/op` numbers.** Scores and error margins are meaningful only after running on a concrete target environment. Re-run multiple times and vary execution order if noise or resource contention is suspected.
 
-## 7. Đọc kết quả bằng hai phép so sánh khác nhau
+## 7. Reading results through two distinct comparisons
 
-### 7.1. Trong cùng một phân bố đích, so cách gọi
+### 7.1. Within the same target distribution, compare invocation styles
 
-Ví dụ với `targetCount = 8`:
+For example, with `targetCount = 8`:
 
-| Nhóm | Benchmark | Điều cần so |
+| Group | Benchmark | What is compared |
 | --- | --- | --- |
-| Direct | `directDynamic` | Chi phí dispatch Java thông thường + chọn đích. |
-| Reflection | `reflectionDynamic` | Cached `Method.invoke` + chọn đích và chuyển đổi tham số/kết quả. |
-| MethodHandle | `methodHandleDynamic` | Cached typed `invokeExact` + chọn đích. |
+| Direct | `directDynamic` | Standard Java dispatch + target selection. |
+| Reflection | `reflectionDynamic` | Cached `Method.invoke` + target selection and argument/return adaptation. |
+| MethodHandle | `methodHandleDynamic` | Cached typed `invokeExact` + target selection. |
 
-Nếu chỉ so `reflectionFixed` với `directDynamic`, ta đã thay đổi **cả cơ chế gọi lẫn phân bố đích**, nên không thể quy chênh lệch cho reflection.
+Comparing `reflectionFixed` against `directDynamic` changes **both the invocation mechanism and the target distribution**, making it invalid to attribute the difference to reflection.
 
-### 7.2. Trong cùng một cách gọi, so phân bố đích
+### 7.2. Within the same invocation style, compare target distributions
 
-Ví dụ so `reflectionDynamic` giữa `targetCount = 1`, `2` và `8`. Ba lần đo đi qua cùng một phương thức benchmark, cùng logic chọn chỉ số; chỉ số lớp/Method có thể được lựa chọn tăng dần.
+For example, compare `reflectionDynamic` across `targetCount = 1`, `2`, and `8`. All three traverse the exact same benchmark method and indexing logic; only the cardinality of distinct classes/`Method`s increases.
 
-So `reflectionFixed` với `reflectionDynamic (targetCount = 1)` giúp quan sát thêm chi phí lựa chọn/lấy phần tử mảng ngay cả khi tập đích chỉ có một phần tử. Không lấy hiệu số hai score rồi mặc định đó là “chi phí đọc một phần tử mảng”: JIT có thể tối ưu hai code shape khác nhau.
+Comparing `reflectionFixed` against `reflectionDynamic (targetCount = 1)` also highlights selection/array-indexing overhead even when only one target exists. Do not subtract the two scores and call the difference "the cost of one array read": the JIT can optimize the two code shapes differently.
 
-### 7.3. Đối chứng constant-foldable
+### 7.3. Constant-foldable control
 
-So riêng `reflectionConstant` với `reflectionFixed` và `methodHandleConstant` với `methodHandleFixed`. Đây là thay đổi **vị trí lưu metadata**, có thể tác động đến khả năng constant folding theo JEP 416. Không coi `static final` là proxy của workload trong đó ứng dụng liên tục tra một registry của nhiều method.
+Compare `reflectionConstant` against `reflectionFixed`, and `methodHandleConstant` against `methodHandleFixed`, separately. This isolates **metadata storage placement**, which can influence constant folding per JEP 416. Never treat `static final` as a proxy for workloads that continually look up from a multi-method registry.
 
-Một bảng báo cáo nên để trống cho đến khi có đo thực tế:
+Leave report tables empty until real measurements exist:
 
-| Scenario | Kiểu gọi | JDK | Score (ns/op) | Error/CI | Ghi chú |
+| Scenario | Invocation style | JDK | Score (ns/op) | Error/CI | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Fixed | Direct | … | … | … | State-cached receiver |
 | Fixed | Reflection | … | … | … | State-cached Method |
 | Fixed | MethodHandle | … | … | … | State-cached MH |
-| Dynamic-1/2/8 | Direct | … | … | … | Đích chọn từ mảng |
+| Dynamic-1/2/8 | Direct | … | … | … | Target selected from array |
 | Dynamic-1/2/8 | Reflection | … | … | … | Method[] |
 | Dynamic-1/2/8 | MethodHandle | … | … | … | MethodHandle[] |
 | Constant | Reflection/MH | … | … | … | static final |
 
-## 8. Làm benchmark giống ứng dụng thực tế hơn
+## 8. Making benchmarks closer to real applications
 
-Ví dụ trước kiểm tra tính đa hình của các mục tiêu cùng một chữ ký. Để phản ánh ứng dụng thật, cần xác định:
+The example above tests polymorphism across targets sharing one signature. To mirror a real application, examine:
 
-| Đặc điểm thực tế | Điều chỉnh benchmark |
+| Real-world characteristic | Benchmark adjustment |
 | --- | --- |
-| 90–99% request vào một handler | Dùng phân bố **skewed/hot** (ví dụ 95/5), thay vì vòng đều 1/8. |
-| Handler được chọn theo key trên registry | Đưa bước lookup map vào một nhóm **end-to-end** riêng; giữ nhóm invoke-only để phân tích. |
-| Có cache Method theo lớp, song tra cache có contention | Benchmark cả single-thread và nhiều thread với shared cache thật. |
-| Chữ ký nhận Object/JSON, không phải int | Dùng loại tham số thật, tránh boxing giả tạo hoặc bỏ sót chi phí serialize. |
-| Đích có thời gian xử lý lớn | Tăng độ phức tạp handler và đo thêm throughput/latency đầu-cuối. |
-| Target có thay đổi thực theo thời gian | Cập nhật registry theo tần suất thực tế ở một nhóm benchmark riêng, không thay `Method[]` ở mọi nanosecond nếu ứng dụng ít thay đổi. |
-| Handler throw exception ở tỷ lệ đáng kể | Có kịch bản exception riêng vì chi phí stack trace, catch và exception wrapping khác đường thành công. |
+| 90–99% of requests hit one handler | Use a **skewed/hot** distribution (e.g., 95/5) instead of uniform 1/8 rotation. |
+| Handler selected by key from a registry | Place map lookup in a separate **end-to-end** group; keep invoke-only separate for analysis. |
+| Per-class `Method` cache experiences contention | Benchmark both single-thread and multi-thread runs against the real shared cache. |
+| Signature takes Object/JSON rather than `int` | Use realistic parameter types to avoid artificial boxing or missing serialization costs. |
+| Target has substantial execution time | Increase handler complexity and measure end-to-end throughput/latency as well. |
+| Targets actually change over time | Update the registry at realistic frequencies in a separate benchmark rather than mutating `Method[]` every nanosecond if updates are rare. |
+| Handlers throw exceptions at a notable rate | Add a dedicated exception scenario since stack-trace, catch, and wrapping costs differ from success paths. |
 
-### 8.1. Phân bố nóng 95/5
+### 8.1. 95/5 hot distribution
 
-Một biến thể đơn giản cho tám đích:
+A simple variant for eight targets:
 
 ~~~java
-// Trong State, cursor thay đổi giữa các invocation.
-// 972/1024 lượt (~94,9%) chọn mục tiêu 0; phần còn lại
-// được chia cho các mục tiêu 1..7.
+// In State, cursor advances across invocations.
+// 972/1024 iterations (~94.9%) pick target 0; the remainder
+// are spread across targets 1..7.
 int n = s.cursor++ & 1023;
 int i = n < 972 ? 0 : 1 + ((n - 972) % 7);
 Operation receiver = s.receivers[i];
@@ -399,91 +399,91 @@ Method method = s.methods[i];
 return (Integer) method.invoke(receiver, ++s.input);
 ~~~
 
-Nhánh này cho khoảng 95% lượt gọi vào mục tiêu 0 và 5% còn lại chia gần đều giữa các mục tiêu khác trong chu kỳ 1.024 lượt. Cần dùng cùng hàm chọn đích cho `direct`, `reflection` và `methodHandle` để giữ công bằng. Với hệ thống thật, thay các tỉ lệ minh họa bằng thống kê request đã thu thập được.
+This yields roughly 95% calls to target 0 and the remaining 5% roughly evenly split across the other targets over a 1,024-call cycle. Use the identical selection function for `direct`, `reflection`, and `methodHandle` to remain fair. In real systems, replace illustrative ratios with collected request telemetry.
 
-### 8.2. Tách invoke-only khỏi lookup + invoke
+### 8.2. Separating invoke-only from lookup + invoke
 
-Hai kiểu workload hợp lệ nhưng trả lời hai câu hỏi khác nhau:
+Two valid workloads answer different questions:
 
 ~~~java
-// A. Metadata được cache theo đời ứng dụng; chỉ đo dispatch/invoke.
+// A. Metadata is cached for the app lifetime; measure dispatch/invoke only.
 Method cached = methods[i];
 Object result = cached.invoke(receiver, x);
 
-// B. Ứng dụng thật lookup method cho từng request; đo cả pipeline.
+// B. Production really looks up the method per request; measure the whole pipeline.
 Method lookedUp = receiver.getClass().getMethod("compute", int.class);
 Object resultWithLookup = lookedUp.invoke(receiver, x);
 ~~~
 
-Nếu ứng dụng có cache nhưng benchmark làm lookup mỗi vòng, bạn đã đo thêm một chi phí không tồn tại ở hot path thực tế. Nếu ứng dụng **không có cache**, chỉ báo cáo kết quả invoke-only cũng không phản ánh tổng chi phí vận hành.
+If your application caches metadata while your benchmark runs lookup on every iteration, you measure an extra cost absent from the real hot path. Conversely, if your application **has no cache**, reporting invoke-only numbers understates actual operational cost.
 
-## 9. Bẫy JMH dễ làm sai kết luận
+## 9. JMH traps that distort conclusions
 
-| Bẫy | Vì sao nguy hiểm | Cách xử lý |
+| Trap | Why it is dangerous | Mitigation |
 | --- | --- | --- |
-| Không warmup | Đang trộn interpreted, profiling và JIT compilation | Dùng warmup iterations và forks; giữ log VM/JIT khi phân tích chuyên sâu. |
-| Chỉ một JVM fork | Kết quả dễ lệ thuộc trạng thái VM và code cache | Nhiều forks, báo score/error và phân bố phép đo. |
-| Không dùng kết quả | JIT có thể xóa computation | Trả kết quả từ `@Benchmark` hoặc dùng `Blackhole`. |
-| Dùng input hằng không đổi | JIT có thể constant-fold kết quả | Dùng dữ liệu `@State` có thay đổi hợp lý. |
-| Lookup trong riêng nhánh reflection | So các công việc khác nhau | Tách benchmark metadata lookup và cached invocation. |
-| Tạo `MethodHandle.asType` trong vòng đo | Đo thêm chi phí adapter creation | Chuẩn hóa handle một lần ở `@Setup` nếu thực tế cũng cache. |
-| Dùng một lớp cho tất cả target | Call site vẫn chỉ có một implementation | Tạo nhiều lớp đích có code khác nhau, đúng workload. |
-| Quên boxing trong `Method.invoke` | Chênh lệch có thể do conversion/GC chứ không chỉ dispatch | Báo rõ kiểu tham số và allocation rate; nếu cần, bổ sung kịch bản tham số reference. |
-| Chỉ đo dynamic-8 rồi suy ra mọi ứng dụng | Phân bố đích thật có thể rất lệch | Đo fixed, 2, 8 và phân bố nóng theo telemetry. |
-| Chạy đa luồng nhưng dùng state dùng chung không khóa | Race condition, cache contention, sai semantic | Dùng `Scope.Thread` khi đo từng luồng; benchmark concurrency riêng với state đúng. |
-| Tin vào một con số tuyệt đối | Khác JVM, OS, CPU, flags, GC, load nền | Lưu đầy đủ môi trường và lặp lại đo. |
+| No warmup | Mixes interpreted execution, profiling, and JIT compilation | Use warmup iterations and forks; keep VM/JIT logs for deeper analysis. |
+| Single JVM fork | Results depend heavily on one VM state and code cache | Use multiple forks, report score/error and measurement spread. |
+| Unconsumed results | JIT can delete the computation | Return values from `@Benchmark` or use `Blackhole`. |
+| Unchanging constant inputs | JIT can constant-fold results | Use reasonably varying `@State` data. |
+| Lookup inside reflection branch only | Compares unequal work | Separate metadata lookup benchmarks from cached invocation benchmarks. |
+| Calling `MethodHandle.asType` inside measurement loop | Measures adapter creation too | Adapt handles once in `@Setup` if production caches them too. |
+| Using one class for all targets | Call site still sees a single implementation | Use distinct target classes with distinct code matching the workload. |
+| Overlooking boxing in `Method.invoke` | Gap may stem from conversions/GC rather than dispatch alone | Report parameter types and allocation rates; add reference-type cases if needed. |
+| Measuring dynamic-8 only and generalizing | Real target distributions may be heavily skewed | Measure fixed, 2, 8, and hot distributions from telemetry. |
+| Multi-threaded run with unsynchronized shared state | Race conditions, cache contention, broken semantics | Use `Scope.Thread` for per-thread measurements; benchmark concurrency separately with proper state. |
+| Trusting a single absolute number | Varies by JVM, OS, CPU, flags, GC, background load | Record full environment details and repeat measurements. |
 
-JMH Samples chính thức có ví dụ `DeadCode` và `ConstantFold` giải thích cụ thể vì sao “trả kết quả” và “không dùng input hằng” là cần thiết. Tuy nhiên, dùng JMH không tự động biến một workload không đại diện thành benchmark tốt.
+The official JMH Samples include `DeadCode` and `ConstantFold`, illustrating why returning results and avoiding constant inputs matter. However, using JMH does not automatically turn an unrepresentative workload into a good benchmark.
 
-## 10. Khi nào tối ưu reflection thực sự đáng làm?
+## 10. When is optimizing reflection actually worth doing?
 
-Cần xem đóng góp của phần gọi method trong tổng latency:
+Assess how much method invocation contributes to total latency:
 
 ~~~text
-Tổng thời gian request
-  = lựa chọn route/plugin
-  + lookup/cache metadata
+Total request time
+  = route/plugin selection
+  + metadata lookup/cache
   + dispatch/invoke
-  + xử lý nghiệp vụ
-  + I/O mạng / cơ sở dữ liệu
+  + business logic
+  + network / database I/O
   + serialization / logging / GC ...
 ~~~
 
-Nếu handler mất hàng milliseconds để truy vấn database, thay `Method.invoke` bằng `MethodHandle` chỉ tiết kiệm vài nanoseconds (nếu benchmark có đo được) chưa chắc cải thiện đáng kể latency cuối-cuối. Ngược lại, với hàng triệu lần gọi method nhỏ trong serializer hoặc rule engine, chi phí dispatch có thể tích lũy đáng kể.
+If a handler spends milliseconds querying a database, replacing `Method.invoke` with `MethodHandle` to save a few nanoseconds (even if measurable) will rarely move end-to-end latency noticeably. Conversely, across millions of tiny method calls in a serializer or rule engine, dispatch overhead can accumulate substantially.
 
-Quy trình ra quyết định:
+Decision workflow:
 
-1. Profiling ứng dụng thật để chứng minh invocation đang chiếm tỷ lệ đáng kể.
-2. Ghi nhận phân bố đích, số lượng implementation, tỉ lệ cache hit và loại tham số.
-3. Dựng JMH benchmark fixed/multi/skewed với cùng nghiệp vụ.
-4. Kiểm tra score, độ bất định, allocation và khác biệt giữa các JDK mục tiêu.
-5. Chọn giải pháp đơn giản nhất đáp ứng mục tiêu; kiểm tra lại end-to-end.
+1. Profile the real application to prove invocation accounts for a significant share of time.
+2. Record target distribution, implementation count, cache hit rate, and parameter shapes.
+3. Build fixed/multi/skewed JMH benchmarks matching the real operation.
+4. Inspect scores, uncertainty, allocations, and behavior across target JDKs.
+5. Choose the simplest design meeting requirements; re-verify end-to-end.
 
-**Không thay toàn bộ reflection bằng MethodHandle chỉ vì một benchmark “fixed constant” có score đẹp.** JEP 416 đã thay đổi implementation bên dưới Core Reflection; lợi ích của việc viết lại ứng dụng phải được chứng minh trong workload thực.
+**Do not replace all reflection with `MethodHandle` just because a "fixed constant" benchmark looks fast.** JEP 416 already modernized Core Reflection's underlying implementation; the benefit of rewriting application code must be proven on real workloads.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Vì sao benchmark một `Method` cố định không dự đoán chắc hiệu năng của một plugin registry nhiều đích?
-2. JEP 416 thay đổi những gì và không thay đổi những gì ở public reflection API?
-3. Vì sao cần kịch bản `static final Method` riêng?
-4. Khác biệt giữa `reflectionFixed` và `reflectionDynamic(targetCount=1)` là gì?
-5. Vì sao `targetCount=2` và `targetCount=8` giúp quan sát tính đa hình của call site?
-6. Vai trò của `@State(Scope.Thread)`, `@Param` và `@Setup(Level.Trial)` là gì?
-7. Vì sao không tạo `MethodHandle.asType` trong phương thức `@Benchmark`?
-8. Vì sao `Method.invoke` có thể tạo boxing mà `invokeExact` với `int` thì không?
-9. Nếu ứng dụng có cache metadata, benchmark gọi `getMethod` mọi iteration sai ở đâu?
-10. Vì sao phải tiêu thụ kết quả benchmark?
-11. Khi nào cần phân bố đích 95/5 thay vì luân phiên đều?
-12. Vì sao một chênh lệch nhỏ ở ns/op không tự động cải thiện latency request?
+1. Why does benchmarking a single fixed `Method` fail to reliably predict the performance of a multi-target plugin registry?
+2. What did JEP 416 change, and what did it not change, in the public reflection API?
+3. Why is a separate `static final Method` scenario needed?
+4. What is the difference between `reflectionFixed` and `reflectionDynamic(targetCount=1)`?
+5. Why do `targetCount=2` and `targetCount=8` help observe call-site polymorphism?
+6. What are the roles of `@State(Scope.Thread)`, `@Param`, and `@Setup(Level.Trial)`?
+7. Why should `MethodHandle.asType` not be called inside a `@Benchmark` method?
+8. Why can `Method.invoke` incur boxing while `invokeExact` with `int` does not?
+9. If an application caches metadata, what is wrong with a benchmark calling `getMethod` on every iteration?
+10. Why must benchmark results be consumed?
+11. When is a 95/5 target distribution preferable to uniform rotation?
+12. Why does a small difference in `ns/op` not automatically improve request latency?
 
-**Bài thực hành:** chạy `DispatchBenchmark` trên ít nhất hai JDK mà dự án hỗ trợ (ví dụ JDK 18 và một bản LTS hiện đại). So score của `reflectionDynamic` giữa 1/2/8 mục tiêu; làm tương tự với MethodHandle và direct call. Tiếp theo thêm kịch bản 95/5, ghi nhận kết quả và giải thích nguyên nhân khả dĩ nhưng không khẳng định khi chưa có profiler/JIT evidence. Cuối cùng đo riêng lookup+invoke và kiểm tra mức đóng góp của mỗi phần trong một request thực tế.
+**Practice task:** run `DispatchBenchmark` on at least two JDKs supported by your project (for instance JDK 18 and a modern LTS release). Compare `reflectionDynamic` across 1/2/8 targets; do the same for MethodHandle and direct calls. Next add the 95/5 scenario, record results, and propose plausible explanations without asserting unverified causes lacking profiler/JIT evidence. Finally measure lookup+invoke separately and inspect how much each portion contributes to a real request.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): ảnh hưởng implementation Java 18 và điều kiện metadata có thể constant-fold.
-- [OpenJDK — JMH project/README](https://github.com/openjdk/jmh): cách tạo benchmark project chuẩn và các giới hạn của microbenchmark.
-- [OpenJDK — JMH Samples: Dead Code](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java): dùng kết quả để hạn chế DCE.
-- [OpenJDK — JMH Samples: Constant Folding](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_10_ConstantFold.java): vai trò của input từ `@State` và tối ưu hóa hằng.
-- [Oracle JDK 18 — `Method.invoke`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/reflect/Method.html): hợp đồng reflection, tham số, boxing và exception.
-- [Oracle JDK 18 — `MethodHandle.invokeExact`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandle.html): kiểu chính xác của call site và method handle.
-- [Oracle JDK 26 — `MethodHandle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): hợp đồng vẫn được hỗ trợ trên JDK hiện đại.
+- [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 implementation impact and conditions under which metadata can constant-fold.
+- [OpenJDK — JMH project/README](https://github.com/openjdk/jmh): standard benchmark project setup and microbenchmark limitations.
+- [OpenJDK — JMH Samples: Dead Code](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java): consuming results to prevent DCE.
+- [OpenJDK — JMH Samples: Constant Folding](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_10_ConstantFold.java): role of `@State` inputs and constant optimizations.
+- [Oracle JDK 18 — `Method.invoke`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/reflect/Method.html): reflection contract, parameters, boxing, and exceptions.
+- [Oracle JDK 18 — `MethodHandle.invokeExact`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandle.html): exact call-site typing and method handles.
+- [Oracle JDK 26 — `MethodHandle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): contract still supported on modern JDKs.

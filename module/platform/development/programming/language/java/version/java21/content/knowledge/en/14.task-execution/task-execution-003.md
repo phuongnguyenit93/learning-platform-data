@@ -1,16 +1,16 @@
-# Quản lý ExecutorService bằng try-with-resources
+# Managing ExecutorService with try-with-resources
 
-Trong Java 21, `ExecutorService` triển khai `AutoCloseable`, vì vậy có thể quản lý vòng đời executor bằng `try-with-resources`. Khi rời khỏi khối `try`, `close()` khởi động quá trình shutdown có trật tự và chờ các tác vụ đã được submit hoàn tất trước khi trả quyền điều khiển cho luồng gọi.
+In Java 21, `ExecutorService` implements `AutoCloseable`, allowing executor lifecycles to be managed with `try-with-resources`. Upon leaving the `try` block, `close()` initiates an orderly shutdown and waits for submitted tasks to complete before returning control to the calling thread.
 
-Cách này giúp tránh quên gọi `shutdown()` ở các nhánh return hoặc khi có exception. Tuy nhiên, cần hiểu rằng `close()` chờ công việc hoàn tất; nó không có nghĩa là hủy ngay mọi tác vụ. Bài này giải thích vòng đời executor, cách lấy kết quả, xử lý lỗi và chọn loại executor phù hợp trong Java 21.
+This approach helps avoid forgetting to call `shutdown()` on return branches or when an exception occurs. However, it is important to understand that `close()` waits for work to finish; it does not mean immediately cancelling all tasks. This lesson explains the executor lifecycle, how to retrieve results, error handling, and choosing the right executor in Java 21.
 
-## 1. Vì sao ExecutorService cần được đóng?
+## 1. Why Does ExecutorService Need to Be Closed?
 
-`ExecutorService` quản lý việc nhận task, lập lịch thực thi, worker thread và hàng đợi công việc. Khi ứng dụng không còn sử dụng executor, cần yêu cầu nó ngừng nhận task mới và kết thúc các task đã được nhận.
+`ExecutorService` manages task acceptance, execution scheduling, worker threads, and work queues. When the application no longer uses an executor, it must instruct it to stop accepting new tasks and finish already accepted tasks.
 
-Nếu tạo executor nhưng không đóng, các worker thread có thể tiếp tục tồn tại và giữ JVM hoạt động, hoặc tài nguyên quản lý task vẫn được giữ lâu hơn dự kiến. Với các executor dùng chung trong suốt vòng đời ứng dụng, việc đóng thường thuộc về thành phần sở hữu executor. Với executor chỉ phục vụ một thao tác hoặc một phạm vi công việc, `try-with-resources` là cách quản lý gọn và an toàn.
+If an executor is created and never closed, worker threads may remain alive and keep the JVM running, or task-management resources may be held longer than intended. For shared executors lasting the lifetime of the application, closing typically belongs to the component that owns the executor. For an executor serving a single operation or bounded scope of work, `try-with-resources` is a clean and safe way to manage it.
 
-Từ Java 19, `ExecutorService` kế thừa `AutoCloseable` và cung cấp `close()`. Do đó, API này đã là tính năng ổn định trong Java 21:
+Since Java 19, `ExecutorService` extends `AutoCloseable` and provides `close()`. Consequently, this API is a stable feature in Java 21:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -19,23 +19,23 @@ import java.util.concurrent.Executors;
 try (ExecutorService executor = Executors.newFixedThreadPool(4)) {
     executor.submit(() -> generateReport());
 }
-// Rời khối try sau khi executor đã đóng và các task đã kết thúc.
+// Exits the try block after the executor has closed and tasks have finished.
 ```
 
-Không cần tự viết `finally` chỉ để gọi `shutdown()` cho executor được sở hữu bởi khối `try`. Java tự gọi `close()` khi rời khỏi phạm vi, kể cả khi thân khối kết thúc bằng exception hoặc `return`.
+You do not need to write a manual `finally` block solely to call `shutdown()` for an executor owned by the `try` block. Java automatically calls `close()` when leaving the scope, even if the block body exits via an exception or `return`.
 
-## 2. close() hoạt động như thế nào?
+## 2. How Does close() Work?
 
-Trong Java 21, `ExecutorService.close()` thực hiện shutdown có trật tự:
+In Java 21, `ExecutorService.close()` performs an orderly shutdown:
 
-1. Ngừng chấp nhận task mới.
-2. Cho các task đã submit trước đó tiếp tục chạy.
-3. Chờ các task hoàn tất và executor chuyển sang trạng thái terminated.
-4. Chỉ trả về sau khi executor đã kết thúc.
+1. Stops accepting new tasks.
+2. Allows previously submitted tasks to continue running.
+3. Waits for tasks to complete and the executor to transition to the terminated state.
+4. Returns only after the executor has terminated.
 
-Vì vậy, sau khi thoát khỏi khối `try-with-resources`, các task đã được submit vào executor phải kết thúc (dù thành công hay thất bại) trước khi chương trình tiếp tục qua câu lệnh kế tiếp.
+Therefore, after exiting the `try-with-resources` block, tasks submitted to the executor must have finished (whether successfully or with failure) before the program proceeds past the next statement.
 
-Ví dụ sau cho thấy task vẫn chạy dù thân khối `try` đã kết thúc:
+The following example shows that the task continues running even after the `try` block body finishes:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -45,44 +45,44 @@ public class ExecutorCloseExample {
     public static void main(String[] args) {
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
             executor.submit(() -> {
-                System.out.println("Task bắt đầu");
+                System.out.println("Task started");
                 doWork();
-                System.out.println("Task hoàn tất");
+                System.out.println("Task completed");
             });
 
-            System.out.println("Đã submit task");
+            System.out.println("Task submitted");
         }
 
-        System.out.println("Executor đã đóng");
+        System.out.println("Executor closed");
     }
 
     static void doWork() {
-        // Xử lý công việc.
+        // Process work.
     }
 }
 ```
 
-Thông báo `Executor đã đóng` chỉ được in sau khi task đã kết thúc. Thứ tự giữa `Đã submit task` và `Task bắt đầu` không được bảo đảm vì task chạy bất đồng bộ; nhưng `Task hoàn tất` sẽ xảy ra trước khi `close()` trả về.
+The `Executor closed` message is only printed after the task has finished. The ordering between `Task submitted` and `Task started` is not guaranteed because the task runs asynchronously; however, `Task completed` happens before `close()` returns.
 
-Nếu task bị treo vô thời hạn, hoặc chờ một tài nguyên không bao giờ sẵn sàng, `close()` cũng có thể chờ vô thời hạn. Vì vậy, task cần có timeout, cơ chế hủy hoặc điều kiện kết thúc rõ ràng khi nghiệp vụ yêu cầu giới hạn thời gian.
+If a task hangs indefinitely or waits on a resource that never becomes ready, `close()` may also wait indefinitely. Therefore, tasks should have timeouts, cancellation mechanisms, or clear termination conditions when business logic requires time bounds.
 
-## 3. So sánh close(), shutdown() và shutdownNow()
+## 3. Comparing close(), shutdown(), and shutdownNow()
 
-Ba phương thức có mục đích liên quan nhưng hành vi khác nhau:
+These three methods serve related purposes but behave differently:
 
-| Phương thức | Ngừng nhận task mới | Task đã submit | Chờ executor kết thúc |
+| Method | Stops accepting new tasks | Submitted tasks | Waits for executor termination |
 |---|---|---|---|
-| `shutdown()` | Có | Tiếp tục chạy | Không chờ; trả về ngay |
-| `shutdownNow()` | Có | Cố gắng dừng task đang chạy, không khởi chạy task đang chờ và trả danh sách task chưa bắt đầu | Không chờ; trả về ngay |
-| `close()` | Có | Shutdown có trật tự, cho task đã submit hoàn tất | Có; chờ đến khi terminated |
+| `shutdown()` | Yes | Continue running | Does not wait; returns immediately |
+| `shutdownNow()` | Yes | Attempts to stop running tasks, does not start queued tasks, and returns a list of unstarted tasks | Does not wait; returns immediately |
+| `close()` | Yes | Orderly shutdown, allowing submitted tasks to complete | Yes; waits until terminated |
 
-`shutdownNow()` chỉ cố gắng dừng task đang chạy, thường bằng cách gửi interrupt tới worker. Nó không bảo đảm task sẽ dừng ngay; task phải hợp tác bằng cách phản hồi interrupt hoặc kiểm tra trạng thái interrupt. Các task không phản hồi interrupt có thể tiếp tục chạy.
+`shutdownNow()` only attempts to stop running tasks, typically by sending interrupts to workers. It does not guarantee tasks will stop immediately; tasks must cooperate by responding to interrupts or checking interrupt status. Tasks that ignore interrupts may keep running.
 
-`close()` phù hợp khi muốn hoàn tất công việc đã nhận trước khi rời phạm vi. Nếu cần dừng sớm vì hủy thao tác hoặc hết thời hạn, hãy dùng `shutdownNow()`/`Future.cancel(true)` và thiết kế task phản hồi interrupt phù hợp. Không nên thay `close()` bằng `shutdownNow()` chỉ để khối try thoát nhanh hơn nếu nghiệp vụ yêu cầu bảo toàn công việc đã submit.
+`close()` is suitable when you want accepted work to finish before leaving the scope. If you need to stop early due to operation cancellation or a deadline, use `shutdownNow()`/`Future.cancel(true)` and design tasks to respond to interrupts appropriately. Do not replace `close()` with `shutdownNow()` just to exit a `try` block faster if business rules require preserving submitted work.
 
-### Dùng shutdown và awaitTermination khi cần điều khiển thủ công
+### Using shutdown and awaitTermination When Manual Control Is Needed
 
-`try-with-resources` phù hợp với executor có vòng đời gắn với một phạm vi. Nếu executor là tài nguyên cấp ứng dụng, được quản lý bởi lifecycle của server hoặc framework, thành phần sở hữu có thể cần gọi shutdown trong callback đóng ứng dụng và tự điều khiển thời gian chờ:
+`try-with-resources` fits executors whose lifecycle is tied to a local scope. If an executor is an application-level resource managed by a server or framework lifecycle, the owning component may need to invoke shutdown in an application stop callback and control wait times explicitly:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -94,7 +94,7 @@ static void stopExecutor(ExecutorService executor) {
         if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
             executor.shutdownNow();
             if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
-                System.err.println("Executor chưa kết thúc");
+                System.err.println("Executor did not terminate");
             }
         }
     } catch (InterruptedException e) {
@@ -104,11 +104,11 @@ static void stopExecutor(ExecutorService executor) {
 }
 ```
 
-Đây là cách điều khiển thủ công hữu ích khi cần timeout cụ thể. Không gọi `shutdown()` rồi bỏ quên executor; phải quyết định cách xử lý khi hết thời gian chờ và khi luồng đóng bị interrupt.
+This manual control pattern is useful when a specific timeout is required. Do not call `shutdown()` and forget about the executor; you must decide how to handle timeout expiration and interruption of the closing thread.
 
-## 4. Lấy kết quả và xử lý exception từ task
+## 4. Retrieving Results and Handling Task Exceptions
 
-`submit()` trả về `Future`. Khi cần kết quả hoặc cần biết task có thất bại hay không, hãy giữ `Future` và gọi `get()`:
+`submit()` returns a `Future`. When you need the result or need to know whether a task failed, retain the `Future` and call `get()`:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -123,36 +123,36 @@ try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
         int result = total.get();
         System.out.println("Total: " + result);
     } catch (ExecutionException e) {
-        throw new IllegalStateException("Không tính được tổng", e.getCause());
+        throw new IllegalStateException("Failed to calculate total", e.getCause());
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        throw new IllegalStateException("Đã bị interrupt khi chờ kết quả", e);
+        throw new IllegalStateException("Interrupted while waiting for result", e);
     }
 }
 ```
 
-`Future.get()` chờ task hoàn tất nếu task chưa xong. Nếu task ném exception, `get()` ném `ExecutionException` và nguyên nhân gốc có thể lấy qua `getCause()`. Nếu luồng gọi bị interrupt trong lúc chờ, `get()` ném `InterruptedException`; nên khôi phục trạng thái interrupt hoặc truyền tín hiệu hủy lên tầng gọi theo hợp đồng ứng dụng.
+`Future.get()` waits for the task to complete if it is not yet done. If the task throws an exception, `get()` throws `ExecutionException` and the root cause can be obtained via `getCause()`. If the calling thread is interrupted while waiting, `get()` throws `InterruptedException`; restore the interrupt status or propagate the cancellation signal according to the application contract.
 
-`close()` chờ task hoàn tất nhưng **không tự ném lại exception nghiệp vụ từ mọi task đã submit**. Với `submit()`, exception được lưu trong `Future`; nếu không gọi `get()` hoặc kiểm tra kết quả theo cách khác, lỗi task có thể không được luồng gọi quan sát. Với `execute()`, exception không được bắt trong task có thể đi tới uncaught exception handler của worker.
+`close()` waits for tasks to complete, but it **does not automatically rethrow business exceptions from every submitted task**. With `submit()`, exceptions are stored inside the `Future`; if you do not call `get()` or inspect the result otherwise, task failures may go unobserved by the calling thread. With `execute()`, uncaught exceptions inside the task may go to the worker's uncaught exception handler.
 
-Nếu task chỉ cần chạy nền và không có kết quả trả về, có thể dùng `execute(Runnable)`. Nếu cần kết quả, lỗi, hoặc hủy riêng từng task, dùng `submit()` và quản lý `Future` tương ứng.
+If a task only needs to run in the background without returning a result, you can use `execute(Runnable)`. If you need results, error observation, or per-task cancellation, use `submit()` and manage the corresponding `Future`.
 
-## 5. Điều gì xảy ra khi thân try ném exception?
+## 5. What Happens When the try Body Throws an Exception?
 
-`try-with-resources` luôn gọi `close()` khi rời khỏi khối, kể cả khi thân `try` ném exception. Ví dụ:
+`try-with-resources` always calls `close()` when exiting the block, even if the `try` body throws an exception. For example:
 
 ```java
 try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
     executor.submit(() -> saveData());
-    throw new IllegalStateException("Lỗi trong luồng chính");
+    throw new IllegalStateException("Error in main flow");
 }
 ```
 
-Trước khi exception thoát ra khỏi câu lệnh try-with-resources, Java gọi `executor.close()`. Các task đã submit vẫn được phép hoàn tất theo shutdown có trật tự. Vì vậy, exception của luồng gọi không tự động hủy các task đang chạy.
+Before the exception exits the `try-with-resources` statement, Java calls `executor.close()`. Previously submitted tasks are still allowed to complete under orderly shutdown. Thus, an exception on the calling thread does not automatically cancel running tasks.
 
-Nếu `close()` cũng phát sinh exception trong khi thân `try` đã có exception, exception từ `close()` được ghi nhận là *suppressed exception* trên exception chính theo quy tắc try-with-resources. Có thể đọc các exception này bằng `getSuppressed()` khi cần chẩn đoán.
+If `close()` also throws an exception while the `try` body has already thrown one, the exception from `close()` is recorded as a *suppressed exception* on the primary exception according to `try-with-resources` rules. These can be inspected with `getSuppressed()` for diagnostics.
 
-Điều này đặc biệt quan trọng nếu task phụ thuộc vào tài nguyên khác trong cùng khối. Hãy tổ chức thứ tự khai báo resource sao cho executor đóng trước các tài nguyên mà task cần dùng. Tài nguyên được khai báo sau sẽ được đóng trước; tài nguyên được khai báo trước sẽ được đóng sau.
+This is especially important when tasks depend on other resources within the same block. Order resource declarations so the executor closes before the resources that tasks rely on. A resource declared later is closed first; a resource declared earlier is closed later.
 
 ```java
 try (var connection = openConnection();
@@ -161,31 +161,31 @@ try (var connection = openConnection();
 }
 ```
 
-Ở ví dụ này, `executor` được khai báo sau `connection`, nên `executor.close()` chạy trước và chờ task kết thúc; sau đó `connection` mới được đóng. Cần bảo đảm việc chia sẻ `connection` giữa các task cũng tuân thủ hợp đồng thread-safety của driver và API JDBC đang sử dụng.
+In this example, `executor` is declared after `connection`, so `executor.close()` runs first and waits for tasks to finish; only then is `connection` closed. Ensure that sharing `connection` across tasks also complies with the thread-safety contract of the JDBC driver and API in use.
 
-## 6. Xử lý interrupt khi close đang chờ
+## 6. Handling Interruption While close() Is Waiting
 
-`close()` có thể phải chờ trong một khoảng thời gian dài. Nếu thread đang gọi `close()` bị interrupt trong khi chờ, hợp đồng Java 21 quy định executor chuyển sang hành vi dừng mạnh hơn: gọi `shutdownNow()`, tiếp tục chờ các task kết thúc, rồi khôi phục trạng thái interrupt cho thread gọi sau khi chờ xong.
+`close()` may have to wait for a long time. If the thread calling `close()` is interrupted while waiting, the Java 21 contract specifies that the executor escalates to a more forceful stop behavior: it invokes `shutdownNow()`, continues waiting for tasks to finish, and then restores the interrupt status on the calling thread once waiting finishes.
 
-Điều này có nghĩa interrupt không làm `close()` lập tức trả về. Nếu một task không phản hồi interrupt, quá trình đóng vẫn có thể tiếp tục chờ. Do đó:
+This means interruption does not cause `close()` to return immediately. If a task does not respond to interrupts, the closing process may still keep waiting. Consequently:
 
-- Thiết kế task blocking có timeout hoặc cơ chế hủy rõ ràng.
-- Không nuốt `InterruptedException` trong task; khôi phục trạng thái interrupt hoặc kết thúc task theo hợp đồng.
-- Tránh gọi `close()` trên một luồng cần phản hồi nhanh nếu executor có thể chứa task dài hoặc không có giới hạn thời gian.
-- Với shutdown cần deadline, dùng quy trình `shutdown()`, `awaitTermination()` và `shutdownNow()` có timeout do thành phần sở hữu quản lý.
+- Design blocking tasks with timeouts or clear cancellation mechanisms.
+- Do not swallow `InterruptedException` in tasks; restore the interrupt status or exit the task per contract.
+- Avoid calling `close()` on a thread that needs fast responsiveness if the executor may contain long-running or unbounded tasks.
+- For shutdowns requiring a strict deadline, use a `shutdown()`, `awaitTermination()`, and `shutdownNow()` sequence with timeouts managed by the owning component.
 
-## 7. Chọn loại ExecutorService trong Java 21
+## 7. Choosing an ExecutorService Type in Java 21
 
-`try-with-resources` hoạt động với các implementation `ExecutorService` khác nhau. Cách chọn executor phụ thuộc workload và giới hạn tài nguyên:
+`try-with-resources` works with different `ExecutorService` implementations. Choosing an executor depends on workload and resource constraints:
 
-| Executor | Phù hợp khi | Điểm cần lưu ý |
+| Executor | Suitable when | Points to note |
 |---|---|---|
-| `Executors.newFixedThreadPool(n)` | Muốn giới hạn số worker platform thread | Dùng hàng đợi không giới hạn mặc định; tải submit vượt khả năng xử lý có thể làm hàng đợi tăng lớn |
-| `Executors.newSingleThreadExecutor()` | Cần thực thi tuần tự trên một worker | Task chạy lâu sẽ chặn các task sau trong hàng đợi |
-| `Executors.newCachedThreadPool()` | Tác vụ ngắn, tải biến động và cần tái sử dụng worker | Có thể tạo nhiều platform thread khi tải tăng; cần cân nhắc giới hạn |
-| `Executors.newVirtualThreadPerTaskExecutor()` | Nhiều task đồng thời, phần lớn chờ I/O hoặc dùng API blocking | Mỗi task có virtual thread riêng; vẫn cần giới hạn tài nguyên bên ngoài như connection pool hoặc dịch vụ từ xa |
+| `Executors.newFixedThreadPool(n)` | Want to limit the number of platform worker threads | Uses an unbounded queue by default; submission rates exceeding processing capacity can cause the queue to grow large |
+| `Executors.newSingleThreadExecutor()` | Sequential execution on a single worker is needed | A long-running task blocks subsequent tasks in the queue |
+| `Executors.newCachedThreadPool()` | Short-lived tasks, variable load, and worker reuse needed | Can create many platform threads under load spikes; consider limits |
+| `Executors.newVirtualThreadPerTaskExecutor()` | Many concurrent tasks, mostly waiting on I/O or using blocking APIs | Each task gets its own virtual thread; external resources like connection pools or remote services still need limits |
 
-Ví dụ Java 21 với virtual thread:
+Java 21 example with virtual threads:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -199,36 +199,36 @@ try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Khi rời khối `try`, executor ngừng nhận task và chờ các virtual thread đã tạo hoàn tất. Virtual thread giảm chi phí quản lý thread cho nhiều tác vụ blocking, nhưng không làm cho database, connection pool, API từ xa hoặc CPU có khả năng xử lý vô hạn. Cần đặt giới hạn ở các tài nguyên có dung lượng hữu hạn.
+Upon exiting the `try` block, the executor stops accepting tasks and waits for the created virtual threads to finish. Virtual threads reduce thread-management overhead for many blocking tasks, but they do not give databases, connection pools, remote APIs, or CPUs infinite capacity. Limits must still be placed on finite-capacity resources.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Dấu hiệu | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| Chương trình tiếp tục chạy sau khi đã submit task | Executor chưa được đóng hoặc thuộc sở hữu của thành phần khác | Đóng executor tại nơi sở hữu bằng try-with-resources hoặc lifecycle callback |
-| Thoát khối try chậm | `close()` đang chờ task hoàn tất | Kiểm tra task blocking, timeout và điều kiện kết thúc |
-| Task ném exception nhưng luồng gọi không biết | Đã dùng `submit()` nhưng không đọc `Future` | Gọi `Future.get()` hoặc thu thập kết quả/lỗi bằng cơ chế tương ứng |
-| `shutdownNow()` nhưng task vẫn chạy | Task không phản hồi interrupt | Thiết kế task hợp tác với interrupt và timeout |
-| Hàng đợi tăng liên tục | Pool cố định có producer submit nhanh hơn worker xử lý | Thêm backpressure, giới hạn hàng đợi hoặc chọn executor phù hợp |
-| Resource dùng bởi task bị đóng quá sớm | Resource được khai báo sau executor trong try-with-resources | Sắp xếp thứ tự resource để executor đóng trước dependency của task |
+| Program keeps running after tasks are submitted | Executor was not closed or is owned by another component | Close the executor at its owning site via `try-with-resources` or a lifecycle callback |
+| Exiting the `try` block is slow | `close()` is waiting for tasks to finish | Inspect blocking tasks, timeouts, and termination conditions |
+| Task throws an exception but calling thread is unaware | Used `submit()` without reading the `Future` | Call `Future.get()` or collect results/errors via an appropriate mechanism |
+| Tasks keep running after `shutdownNow()` | Tasks do not respond to interrupts | Design tasks to cooperate with interrupts and timeouts |
+| Queue grows continuously | Fixed pool has producers submitting faster than workers process | Add backpressure, bound the queue, or choose an appropriate executor |
+| Resource used by tasks is closed too early | Resource was declared after the executor in `try-with-resources` | Order resources so the executor closes before task dependencies |
 
-## 9. Checklist quản lý ExecutorService bằng try-with-resources
+## 9. Checklist for Managing ExecutorService with try-with-resources
 
-- [ ] Executor có vòng đời gắn với phạm vi hiện tại và được khai báo trong `try-with-resources`.
-- [ ] Đã hiểu `close()` thực hiện orderly shutdown và chờ các task đã submit hoàn tất.
-- [ ] Không kỳ vọng `close()` hủy task ngay lập tức.
-- [ ] Giữ và kiểm tra `Future` nếu cần kết quả hoặc cần quan sát exception từ `submit()`.
-- [ ] Task blocking có timeout hoặc cơ chế phản hồi interrupt phù hợp.
-- [ ] Đã chọn executor theo workload và giới hạn tài nguyên thực tế.
-- [ ] Nếu dùng `newFixedThreadPool`, đã đánh giá nguy cơ hàng đợi không giới hạn.
-- [ ] Nếu task dùng resource trong cùng khối, đã khai báo resource theo thứ tự đóng phù hợp.
-- [ ] Executor dùng chung ở cấp ứng dụng được đóng bởi đúng thành phần sở hữu, không đóng sau mỗi lần gọi service.
-- [ ] Đã xác định cách xử lý khi shutdown bị interrupt hoặc task không thể kết thúc.
+- [ ] The executor's lifecycle is scoped to the current block and declared in `try-with-resources`.
+- [ ] Understood that `close()` performs an orderly shutdown and waits for submitted tasks to finish.
+- [ ] Do not expect `close()` to cancel tasks immediately.
+- [ ] Keep and inspect the `Future` if results or exceptions from `submit()` need to be observed.
+- [ ] Blocking tasks have timeouts or appropriate interrupt-handling mechanisms.
+- [ ] The executor is chosen according to workload and real resource constraints.
+- [ ] If using `newFixedThreadPool`, the risk of an unbounded queue has been evaluated.
+- [ ] If tasks use resources in the same block, resources are declared in proper closing order.
+- [ ] Application-wide shared executors are closed by their owning component, not closed after each service call.
+- [ ] Handling is defined for when shutdown is interrupted or tasks fail to terminate.
 
-## Tài liệu tham khảo
+## References
 
-- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `AutoCloseable`, `close()`, `shutdown()`, `shutdownNow()`, `awaitTermination()` và vòng đời executor.
-- [Executor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html): khác biệt giữa `execute` và cách gửi task đến executor.
-- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): lấy kết quả, hủy task và xử lý trạng thái hoàn tất.
-- [Executors — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): các factory tạo thread pool và virtual-thread-per-task executor.
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): cách sử dụng virtual thread trong Java 21 cho workload có nhiều tác vụ blocking.
+- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `AutoCloseable`, `close()`, `shutdown()`, `shutdownNow()`, `awaitTermination()`, and executor lifecycle.
+- [Executor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html): difference between `execute` and submitting tasks to an executor.
+- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): retrieving results, cancelling tasks, and handling completion state.
+- [Executors — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): factories for creating thread pools and virtual-thread-per-task executors.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): using virtual threads in Java 21 for workloads with many blocking tasks.

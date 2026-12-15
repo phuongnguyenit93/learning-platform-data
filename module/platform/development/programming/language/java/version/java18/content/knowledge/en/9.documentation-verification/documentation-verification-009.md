@@ -1,77 +1,77 @@
-# Chẩn đoán tệp snippet không tìm thấy theo package, working directory và `--snippet-path`
+# Diagnosing Missing Snippet Files by Package, Working Directory, and `--snippet-path`
 
-## 1. Khi Javadoc báo không tìm thấy external snippet
+## 1. When Javadoc Reports an External Snippet Cannot Be Found
 
-Từ Java 18, Javadoc hỗ trợ thẻ **`{@snippet}`** để đưa ví dụ mã vào tài liệu API. Với external snippet, nội dung nằm trong một file riêng và comment tham chiếu đến file hoặc lớp chứa ví dụ. Cách làm này giúp dùng chung một ví dụ cho tài liệu, biên dịch và kiểm thử.
+Starting in Java 18, Javadoc supports the **`{@snippet}`** tag for embedding code examples in API documentation. With external snippets, content resides in a separate file and the comment references that file or example class. This lets documentation, compilation, and testing share one example.
 
-Một lỗi thường gặp là Javadoc không tìm thấy file được tham chiếu, dù file vẫn tồn tại trong repository. Nguyên nhân thường thuộc một trong ba vị trí:
+A common failure occurs when Javadoc reports it cannot find the referenced file, even though the file exists in the repository. The cause usually falls into one of three places:
 
-1. File được đặt sai **thư mục package** so với source chứa comment.
-2. Lệnh Javadoc chạy từ **working directory** khác với nơi người viết giả định, khiến các đường dẫn tương đối trỏ sai.
-3. File nằm trong một cây thư mục riêng nhưng lệnh chưa khai báo root đó bằng **`--snippet-path`**.
+1. The file was placed in the wrong **package directory** relative to the source containing the comment.
+2. The Javadoc command was executed from a different **working directory** than assumed, causing relative paths to resolve to the wrong spot.
+3. The file resides in a separate directory tree, yet the command did not declare that root via **`--snippet-path`**.
 
-Điều quan trọng là xác định Javadoc đang tìm file từ root nào. Đường dẫn trong thuộc tính `file` là đường dẫn tương đối bên trong một thư mục tìm kiếm snippet; nó không mặc nhiên là đường dẫn tương đối từ project root hoặc từ thư mục shell hiện tại.
+The key is determining which root Javadoc searches from. The path in the `file` attribute is a relative path inside a snippet search directory; it is not automatically relative to the project root or the current shell directory.
 
-Bài này thuộc phần **Kiểm chứng tài liệu** của mô-đun **JAVA_VERSION_JAVA18**. Ta sẽ dùng một API có external snippet, đặt file theo package, di chuyển file sang thư mục riêng, rồi cấu hình Javadoc bằng `--snippet-path`. Nội dung chỉ sử dụng tính năng Javadoc snippet và tùy chọn CLI còn được hỗ trợ trên JDK hiện đại.
+This lesson belongs to the **Documentation Verification** section of the **JAVA_VERSION_JAVA18** module. We will create an API with an external snippet, place the file by package, move it to a separate root, and configure Javadoc using `--snippet-path`. All Javadoc snippet features and CLI options used remain supported on modern JDKs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định vị trí `snippet-files` tương ứng với package của source chứa `{@snippet}`.
-- Phân biệt đường dẫn file snippet với working directory của tiến trình Javadoc.
-- Dùng `--source-path` khi đầu vào là tên package và `--snippet-path` khi snippet nằm ở root riêng.
-- Chọn đúng thuộc tính `class` hoặc `file` cho external snippet.
-- Hiểu thứ tự tìm kiếm package-local trước các root của `--snippet-path`.
-- Phân biệt lỗi không tìm thấy file với lỗi file có tồn tại nhưng thiếu region.
-- Chẩn đoán lỗi do chữ hoa/thường, dấu phân cách đường dẫn, build tool và cấu hình CI.
+- Determine the `snippet-files` location matching the package of the source containing `{@snippet}`.
+- Distinguish a snippet file path from the working directory of the Javadoc process.
+- Use `--source-path` when passing package names as input and `--snippet-path` when snippets live in a separate root.
+- Choose the appropriate `class` or `file` attribute for external snippets.
+- Understand the search order: package-local before `--snippet-path` roots.
+- Distinguish a missing-file error from a file found without the requested region.
+- Diagnose issues caused by case sensitivity, path separators, build tools, and CI settings.
 
-## 2. Cơ chế tìm kiếm external snippet
+## 2. How External Snippet Lookup Works
 
-Thẻ snippet có thể trỏ đến file theo hai cách:
+A snippet tag can point to a file in two ways:
 
 ```java
 /**
- * Ví dụ tham chiếu một lớp Java bên ngoài.
+ * Example referencing an external Java class.
  * {@snippet class=GreetingExample}
  *
- * Ví dụ tham chiếu một file theo đường dẫn tương đối.
+ * Example referencing a file by relative path.
  * {@snippet file="examples/greeting.properties" region=basic}
  */
 ```
 
-- Thuộc tính `class` dùng để chỉ một file nguồn Java theo tên lớp. Ví dụ `class=GreetingExample` tham chiếu file `GreetingExample.java`.
-- Thuộc tính `file` dùng tên file hoặc đường dẫn tương đối ngắn; cách này phù hợp với file Java, properties, JSON, XML hoặc nội dung có cấu trúc khác.
+- The `class` attribute designates a Java source file by class name. For example, `class=GreetingExample` references `GreetingExample.java`.
+- The `file` attribute takes a filename or short relative path; this fits Java, properties, JSON, XML, or other structured files.
 
-Standard Doclet tìm external snippet theo thứ tự:
+The Standard Doclet searches for external snippets in this order:
 
-1. Thư mục `snippet-files` trong cây package chứa source có thẻ snippet.
-2. Các thư mục được liệt kê trong `--snippet-path`, theo danh sách search path của lệnh Javadoc.
+1. The `snippet-files` directory inside the package tree containing the source with the snippet tag.
+2. Directories listed in `--snippet-path`, following Javadoc's search path list.
 
-`--snippet-path` nhận một hoặc nhiều root tìm kiếm. Dấu phân cách giữa các root phụ thuộc hệ điều hành: dấu hai chấm (`:`) trên Linux/macOS và dấu chấm phẩy (`;`) trên Windows.
+`--snippet-path` accepts one or more search roots. The separator between roots depends on the OS: colon (`:`) on Linux/macOS and semicolon (`;`) on Windows.
 
 ```mermaid
 flowchart TD
-    A["Javadoc gặp {@snippet file=...} hoặc class=..."] --> B["Xác định package của source"]
-    B --> C["Tìm trong package/snippet-files"]
-    C --> D{"Tìm thấy file?"}
-    D -- "Có" --> H["Đọc file và chọn region"]
-    D -- "Không" --> E["Duyệt các root --snippet-path"]
-    E --> F{"Có root nào chứa file?"}
-    F -- "Có" --> H
-    F -- "Không" --> G["Báo không tìm thấy external snippet"]
-    H --> I{"Region được yêu cầu có tồn tại?"}
-    I -- "Có" --> J["Đưa nội dung vào HTML"]
-    I -- "Không" --> K["Báo lỗi region / markup"]
+    A["Javadoc encounters {@snippet file=...} or class=..."] --> B["Determine package of source"]
+    B --> C["Search in package/snippet-files"]
+    C --> D{"File found?"}
+    D -- "Yes" --> H["Read file and select region"]
+    D -- "No" --> E["Scan --snippet-path roots"]
+    E --> F{"Any root contains file?"}
+    F -- "Yes" --> H
+    F -- "No" --> G["Report external snippet not found"]
+    H --> I{"Requested region exists?"}
+    I -- "Yes" --> J["Insert content into HTML"]
+    I -- "No" --> K["Report region / markup error"]
 ```
 
-Nếu cùng một đường dẫn tương đối xuất hiện ở package-local và trong root ngoài, bản package-local được ưu tiên vì được tìm trước. Tránh đặt hai file khác nội dung nhưng trùng đường dẫn tương đối; việc shadowing này khiến kết quả phụ thuộc vào vị trí tìm kiếm.
+If the same relative path exists both package-locally and in an external root, the package-local copy wins because it is searched first. Avoid keeping two files with different content at matching relative paths; such shadowing makes results depend on search location.
 
-## 3. Ví dụ chuẩn: snippet nằm trong thư mục package
+## 3. Standard Example: Snippet Inside the Package Directory
 
-### 3.1. Cấu trúc dự án
+### 3.1. Project Structure
 
-Giả sử source package là `com.example.text` và source root là `src/main/java`:
+Suppose the source package is `com.example.text` and the source root is `src/main/java`:
 
 ```text
 demo/
@@ -86,15 +86,15 @@ demo/
                             └── GreetingExample.java
 ```
 
-Source chứa Javadoc:
+Source containing Javadoc:
 
 ```java
 package com.example.text;
 
 /**
- * Các thao tác xử lý văn bản.
+ * Text processing operations.
  *
- * <p>Ví dụ sử dụng:</p>
+ * <p>Usage example:</p>
  * {@snippet class=GreetingExample region=basic}
  */
 public final class TextFormatter {
@@ -102,10 +102,10 @@ public final class TextFormatter {
     }
 
     /**
-     * Chuyển chuỗi thành chữ hoa theo locale độc lập.
+     * Converts a string to uppercase using a locale-independent rule.
      *
-     * @param value chuỗi đầu vào
-     * @return chuỗi đã chuyển thành chữ hoa
+     * @param value input string
+     * @return uppercased string
      */
     public static String upper(String value) {
         return value.toUpperCase(java.util.Locale.ROOT);
@@ -131,19 +131,19 @@ public class GreetingExample {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Package của source có comment là `com.example.text`.
-- Thư mục package trên đĩa là `src/main/java/com/example/text`.
-- Thư mục snippet cục bộ là thư mục con `snippet-files` của chính thư mục package đó.
-- `class=GreetingExample` trỏ tới file Java `GreetingExample.java` trong thư mục snippet cục bộ.
-- `region=basic` chỉ chọn phần mã nằm giữa marker `@start region=basic` và `@end region=basic`.
+- The package of the commented source is `com.example.text`.
+- The package directory on disk is `src/main/java/com/example/text`.
+- The local snippet directory is the `snippet-files` subdirectory of that exact package directory.
+- `class=GreetingExample` resolves to `GreetingExample.java` inside the local snippet directory.
+- `region=basic` selects only the lines between `@start region=basic` and `@end region=basic`.
 
-`snippet-files` **không phải một phần của tên package Java**. Không khai báo package là `com.example.text.snippet-files` và không đặt file snippet vào thư mục giả định đó.
+`snippet-files` **is not part of the Java package name**. Do not declare `package com.example.text.snippet-files` and do not put snippet files into such a hypothetical package directory.
 
-### 3.2. Gọi Javadoc theo tên package
+### 3.2. Invoking Javadoc by Package Name
 
-Từ thư mục project root `demo/`, chạy:
+From the project root `demo/`, run:
 
 ```bash
 javadoc \
@@ -152,20 +152,20 @@ javadoc \
   com.example.text
 ```
 
-`--source-path` cho Javadoc biết root chứa cây package. Khi tìm package `com.example.text`, công cụ tìm source trong `src/main/java/com/example/text`; thư mục snippet tương ứng nằm cạnh source đó.
+`--source-path` tells Javadoc the root containing the package tree. When documenting package `com.example.text`, the tool reads sources in `src/main/java/com/example/text`; the corresponding snippet directory sits right alongside those sources.
 
-### 3.3. Gọi Javadoc bằng đường dẫn source file
+### 3.3. Invoking Javadoc with Source File Paths
 
-Có thể truyền file source trực tiếp:
+You can pass source files directly:
 
 ```bash
 javadoc --source-path src/main/java -d build/docs \
   src/main/java/com/example/text/TextFormatter.java
 ```
 
-Khi dùng source file trực tiếp, vẫn khai báo `--source-path` để Javadoc có root package rõ ràng; giữ nguyên cấu trúc package trên đĩa và đặt `snippet-files` cạnh file source. Tránh dựa vào việc công cụ tự suy ra mọi thư mục phụ trợ từ một đường dẫn file đơn lẻ.
+When passing source files directly, still specify `--source-path` so Javadoc has an explicit package root; preserve the package directory tree on disk and place `snippet-files` alongside the source file. Avoid relying on the tool inferring auxiliary directories from a lone file path.
 
-External snippet chỉ được Javadoc trích và trình bày; Standard Doclet không biên dịch hay chạy file này. Nếu muốn kiểm tra ví dụ Java như mã nguồn thực thi, có thể biên dịch riêng cả API và file ví dụ:
+External snippets are only extracted and formatted by Javadoc; the Standard Doclet neither compiles nor runs this file. To verify the Java example as executable code, compile both the API and the example file separately:
 
 ```bash
 javac --release 18 -d build/classes \
@@ -175,13 +175,13 @@ javac --release 18 -d build/classes \
 java -cp build/classes com.example.text.GreetingExample
 ```
 
-Kết quả mong đợi là `XIN CHÀO`. Bước này xác nhận nội dung ví dụ và API có thể được biên dịch/chạy; nó không thay đổi quy tắc tìm file của Javadoc.
+Expected output is `XIN CHÀO`. This step confirms the example and API compile and run; it does not alter Javadoc's file lookup rules.
 
-## 4. Working directory ảnh hưởng đường dẫn như thế nào?
+## 4. How Does the Working Directory Affect Paths?
 
-**Working directory** là thư mục tiến trình đang đứng khi lệnh Javadoc được chạy. Nó không nhất thiết là thư mục chứa source file, thư mục package hay thư mục project root.
+The **working directory** is the directory the process is positioned in when `javadoc` executes. It is not necessarily the directory containing source files, the package directory, or the project root.
 
-Ví dụ lệnh:
+Example command:
 
 ```bash
 javadoc --source-path src/main/java \
@@ -190,11 +190,11 @@ javadoc --source-path src/main/java \
   com.example.text
 ```
 
-Nếu chạy từ project root `demo/`, các đường dẫn tương đối `src/main/java`, `docs/snippets` và `build/docs` đều được hiểu từ `demo/`. Nếu chạy từ `demo/docs/` nhưng vẫn dùng nguyên lệnh, Javadoc sẽ tìm `docs/snippets` dưới `demo/docs/docs/snippets` và có thể không tìm thấy file.
+If run from project root `demo/`, the relative paths `src/main/java`, `docs/snippets`, and `build/docs` all resolve from `demo/`. If run from `demo/docs/` with the exact same command, Javadoc looks for `docs/snippets` under `demo/docs/docs/snippets` and fails to find the files.
 
-### 4.1. Kiểm tra thư mục hiện tại
+### 4.1. Checking the Current Directory
 
-Trên Bash:
+On Bash:
 
 ```bash
 pwd
@@ -202,7 +202,7 @@ test -d src/main/java && echo "source root exists"
 test -d docs/snippets && echo "snippet root exists"
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-Location
@@ -211,11 +211,11 @@ Test-Path .\docs\snippets
 Resolve-Path .\docs\snippets
 ```
 
-Nếu một đường dẫn trả về false hoặc báo không tồn tại, hãy kiểm tra vị trí hiện tại trước khi sửa thuộc tính `file`. Có thể lỗi chỉ do lệnh được chạy từ thư mục con.
+If any path evaluates false or missing, inspect your current location before editing the `file` attribute. The issue may simply be running the command from a subdirectory.
 
-### 4.2. Chọn một working directory ổn định
+### 4.2. Choosing a Stable Working Directory
 
-Khuyến nghị gọi Javadoc từ project root hoặc chỉ định working directory cố định trong build script/CI. Ví dụ:
+Invoke Javadoc from the project root or set an explicit working directory in build scripts/CI. For example:
 
 ```bash
 cd /workspace/demo
@@ -225,29 +225,29 @@ javadoc --source-path src/main/java \
   com.example.text
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Set-Location C:\workspace\demo
 javadoc --source-path src\main\java --snippet-path docs\snippets -d build\docs com.example.text
 ```
 
-Không dùng một đường dẫn tương đối được tính từ vị trí máy cá nhân rồi giả định CI cũng chạy từ cùng thư mục. Trong Maven, Gradle hoặc pipeline riêng, hãy xem working directory thực tế của tác vụ Javadoc và cách plugin truyền tham số.
+Never hardcode a relative path calculated from your personal directory layout and assume CI runs from the same folder. In Maven, Gradle, or custom pipelines, verify the Javadoc task's actual working directory and how plugins pass arguments.
 
-## 5. Dùng `--snippet-path` khi snippet nằm ngoài package
+## 5. Using `--snippet-path` When Snippets Live Outside the Package
 
-Có những trường hợp không nên hoặc không thể đặt snippet trong thư mục package-local:
+Sometimes snippets cannot or should not reside inside a package-local directory:
 
-- Ví dụ được chia sẻ bởi nhiều package.
-- Build tool xử lý sai thư mục `snippet-files` như thể nó là thư mục chứa package Java.
-- Dự án muốn giữ ví dụ trong cây tài liệu hoặc cây test riêng.
-- Source được sinh ra hoặc được bố trí theo cách không phù hợp với thư mục snippet cục bộ.
+- Examples are shared across multiple packages.
+- A build tool mishandles `snippet-files` as if it were a Java package directory.
+- The project keeps examples in a dedicated documentation or test tree.
+- Sources are generated or arranged in a way unsuitable for local snippet folders.
 
-Oracle lưu ý một số build system có thể coi nhầm `snippet-files` là một phần của package hierarchy. Trong trường hợp đó, chuyển snippet sang root riêng và dùng `--snippet-path` là cách được Javadoc hỗ trợ.
+Oracle notes that some build systems may mistakenly treat `snippet-files` as part of the package hierarchy. In such cases, moving snippets to a separate root and passing `--snippet-path` is a supported Javadoc pattern.
 
-### 5.1. Cấu trúc khi dùng root ngoài
+### 5.1. Structure with an External Root
 
-Di chuyển file ví dụ sang `docs/snippets`:
+Move the example file into `docs/snippets`:
 
 ```text
 demo/
@@ -265,18 +265,18 @@ demo/
 └── build/
 ```
 
-Đổi Javadoc trong `TextFormatter.java` thành:
+Update Javadoc in `TextFormatter.java` to:
 
 ```java
 /**
- * Các thao tác xử lý văn bản.
+ * Text processing operations.
  *
- * <p>Ví dụ sử dụng:</p>
+ * <p>Usage example:</p>
  * {@snippet file="examples/GreetingExample.java" region=basic}
  */
 ```
 
-Đường dẫn `examples/GreetingExample.java` được tính tương đối từ root snippet:
+The path `examples/GreetingExample.java` resolves relative to the snippet root:
 
 ```text
 docs/snippets/                  <- --snippet-path
@@ -284,11 +284,11 @@ docs/snippets/                  <- --snippet-path
     └── GreetingExample.java    <- file=examples/GreetingExample.java
 ```
 
-Không viết `file="docs/snippets/examples/GreetingExample.java"` nếu đã truyền `--snippet-path docs/snippets`. Khi đó Javadoc có thể ghép root thành `docs/snippets/docs/snippets/examples/GreetingExample.java`, là đường dẫn sai.
+Do not write `file="docs/snippets/examples/GreetingExample.java"` if you already passed `--snippet-path docs/snippets`. Javadoc would concatenate them into `docs/snippets/docs/snippets/examples/GreetingExample.java`, which does not exist.
 
-### 5.2. Lệnh trên Linux/macOS
+### 5.2. Command on Linux/macOS
 
-Chạy từ project root:
+Run from project root:
 
 ```bash
 javadoc \
@@ -298,21 +298,21 @@ javadoc \
   com.example.text
 ```
 
-`--snippet-path docs/snippets` nói cho Standard Doclet biết root ngoài. Đường dẫn trong thuộc tính `file` vẫn chỉ là phần tương đối bên trong root này.
+`--snippet-path docs/snippets` tells the Standard Doclet the external root. The path in `file` remains solely the relative portion beneath that root.
 
-### 5.3. Lệnh trên Windows PowerShell
+### 5.3. Commands on Windows PowerShell
 
 ```powershell
 javadoc --source-path src\main\java --snippet-path docs\snippets -d build\docs com.example.text
 ```
 
-Nếu có nhiều root, Windows dùng dấu chấm phẩy:
+With multiple roots, Windows uses a semicolon:
 
 ```powershell
 javadoc --source-path src\main\java --snippet-path "docs\snippets;shared\snippets" -d build\docs com.example.text
 ```
 
-Trên Linux/macOS, dùng dấu hai chấm:
+On Linux/macOS, use a colon:
 
 ```bash
 javadoc --source-path src/main/java \
@@ -321,43 +321,43 @@ javadoc --source-path src/main/java \
   com.example.text
 ```
 
-Các thư mục trong danh sách là **root tìm kiếm**. Nếu snippet được tham chiếu bằng `file="examples/GreetingExample.java"`, mỗi root được kiểm tra theo đường dẫn tương đối đó. Không thêm dấu phân cách của hệ điều hành vào chính thuộc tính `file`; hãy dùng dấu gạch chéo xuôi (`/`) cho đường dẫn tương đối trong tag.
+Directories in the list are **search roots**. When a snippet is referenced via `file="examples/GreetingExample.java"`, each root is checked for that relative path. Do not embed OS-specific separators inside the `file` attribute itself; always use forward slashes (`/`) for relative paths inside tags.
 
-## 6. Chọn đúng `class` hay `file`
+## 6. Choosing Between `class` and `file`
 
-Hai thuộc tính không phải hai cách viết tùy ý cho cùng một giá trị:
+These two attributes are not arbitrary synonyms for the same value:
 
-| Thuộc tính | Dùng khi | Ví dụ |
+| Attribute | Use when | Example |
 | --- | --- | --- |
-| `class` | File là mã nguồn Java và muốn định danh bằng tên lớp. | `{@snippet class=GreetingExample region=basic}` |
-| `file` | Muốn chỉ định đường dẫn tương đối hoặc file không phải Java. | `{@snippet file="examples/GreetingExample.java" region=basic}` |
+| `class` | File is Java source and you want to identify it by class name. | `{@snippet class=GreetingExample region=basic}` |
+| `file` | You want to specify a relative path or non-Java file. | `{@snippet file="examples/GreetingExample.java" region=basic}` |
 
-Với `class=GreetingExample`, Standard Doclet tìm file Java có tên tương ứng trong vị trí external snippet. Với `file`, phần đường dẫn được tính từ thư mục `snippet-files` package-local hoặc từ một root trong `--snippet-path`.
+With `class=GreetingExample`, the Standard Doclet looks for the matching Java file in external snippet locations. With `file`, the path resolves relative to the package-local `snippet-files` directory or a root in `--snippet-path`.
 
-Nếu dùng `class` trong snippet path ngoài, hãy bảo đảm file Java và cách tổ chức package phù hợp với cách Javadoc phân giải tên lớp. Khi cần kiểm soát đường dẫn rõ ràng, `file` thường dễ chẩn đoán hơn vì thể hiện chính xác relative path cần tìm.
+When using `class` on an external snippet path, make sure the Java file and package layout match how Javadoc resolves class names. When explicit path control is needed, `file` is often easier to diagnose because it shows the exact relative path being searched.
 
-## 7. Phân biệt lỗi không tìm thấy file và lỗi region
+## 7. Distinguishing Missing-File Errors from Missing-Region Errors
 
-Khi Javadoc báo snippet không hợp lệ, hãy xác định nó dừng ở bước nào:
+When Javadoc reports an invalid snippet, identify which step failed:
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to check | Fix |
 | --- | --- | --- |
-| Không tìm thấy external snippet file | Sai package path, sai root hoặc thiếu `--snippet-path`. | Kiểm tra source directory, working directory và root tìm kiếm. |
-| Tìm thấy file nhưng không có region | Tên `region` trong tag không khớp marker trong file. | So sánh chính tả, chữ hoa/thường và marker `@start`/`@end`. |
-| Tìm thấy file Java nhưng không thấy class | Dùng sai thuộc tính `class` hoặc tên lớp không khớp tên file. | Đối chiếu `class=...` với tên lớp/file Java. |
-| Chỉ một số package bị lỗi | Snippet được đặt dưới package khác với source có comment. | Đưa file vào `snippet-files` của đúng package hoặc dùng root chung. |
-| Máy cá nhân chạy, CI lỗi | Working directory, separator hoặc case-sensitive path khác nhau. | Cố định working directory và kiểm tra đường dẫn trong CI. |
-| File tồn tại nhưng nội dung cũ được hiển thị | Có file trùng tên ở package-local và root ngoài; package-local được tìm trước. | Loại bỏ bản trùng hoặc đổi relative path để không shadow. |
+| External snippet file not found | Wrong package path, wrong root, or missing `--snippet-path`. | Check source directory, working directory, and search roots. |
+| File found, yet region missing | `region` name in tag does not match markers in file. | Compare spelling, casing, and `@start`/`@end` markers. |
+| Java file exists, yet class not found | Wrong attribute `class` or class name mismatches filename. | Match `class=...` with Java class/file name. |
+| Only some packages fail | Snippet placed under a different package than the commented source. | Move file into the right package's `snippet-files` or use a shared root. |
+| Works locally, fails in CI | Different working directory, path separator, or case sensitivity. | Pin working directory and verify paths in CI. |
+| File exists, yet stale content renders | Duplicate filename in package-local and external root; local wins. | Remove duplicate or change relative path to stop shadowing. |
 
-### 7.1. Kiểm tra tên region
+### 7.1. Checking Region Names
 
-Nếu tag là:
+If the tag is:
 
 ```java
 {@snippet file="examples/GreetingExample.java" region=basic}
 ```
 
-thì file phải có marker tương ứng:
+then the file must contain matching markers:
 
 ```java
 // @start region=basic
@@ -366,50 +366,50 @@ System.out.println(actual);
 // @end region=basic
 ```
 
-Tên region phải khớp chính xác. `region=Basic` không phải `region=basic`. Một file được tìm thấy nhưng không có region không phải lỗi đường dẫn; không cần tiếp tục thay đổi working directory hoặc thêm root tìm kiếm.
+Region names must match exactly. `region=Basic` is not `region=basic`. A file that is found yet lacks the region is not a path problem; stop modifying working directories or search roots.
 
-### 7.2. Kiểm tra chữ hoa/thường và phần mở rộng
+### 7.2. Checking Case Sensitivity and Extensions
 
-Trên Windows, đường dẫn thường không phân biệt chữ hoa/thường; trên Linux, phân biệt chữ hoa/thường. Ví dụ `GreetingExample.java` và `greetingExample.java` có thể được xem là hai tên khác nhau trong CI Linux.
+On Windows, paths are typically case-insensitive; on Linux, they are case-sensitive. For instance, `GreetingExample.java` and `greetingExample.java` are treated as two distinct files on Linux CI runners.
 
-Kiểm tra đồng thời:
+Verify all of the following:
 
-- Tên file trong thuộc tính `file`.
-- Tên lớp trong thuộc tính `class`.
-- Phần mở rộng `.java` hoặc `.properties`.
-- Tên thư mục con trong đường dẫn tương đối.
-- Cách viết chính xác của tên package trong source.
+- Filename in the `file` attribute.
+- Class name in the `class` attribute.
+- Extension such as `.java` or `.properties`.
+- Subdirectory names in relative paths.
+- Exact spelling of package names in source files.
 
-Nên dùng một quy ước chữ thường cho thư mục và giữ tên file Java khớp tên lớp công khai theo quy tắc Java.
+Stick to lowercase conventions for directories and match Java filenames to public class names per Java rules.
 
-## 8. Quy trình chẩn đoán theo từng bước
+## 8. Step-by-Step Diagnostic Workflow
 
-Khi gặp lỗi, xử lý theo thứ tự sau để không thay đổi nhiều cấu hình cùng lúc:
+When troubleshooting an error, follow this sequence so you do not change multiple settings at once:
 
-1. **Đọc đúng thuộc tính snippet.** Xác định comment dùng `class` hay `file` và giá trị có `region` hay không.
-2. **Xác định package source.** Đọc khai báo `package` trong file có comment, sau đó tìm thư mục package tương ứng dưới source root.
-3. **Kiểm tra package-local.** Xem có thư mục `snippet-files` nằm cạnh source trong đúng package không; kiểm tra tên file và thư mục con.
-4. **Kiểm tra working directory.** In `pwd` hoặc `Get-Location`; xác minh các đường dẫn tương đối trong lệnh có tồn tại từ vị trí đó.
-5. **Kiểm tra source path.** Nếu gọi Javadoc bằng tên package, xác nhận `--source-path` trỏ tới root package, không phải chính thư mục package con.
-6. **Kiểm tra snippet path.** Nếu file ở root riêng, xác nhận `--snippet-path` trỏ tới thư mục gốc chứa cây snippet.
-7. **Kiểm tra relative path.** Ghép root tìm kiếm với giá trị `file` để xem đúng file vật lý có tồn tại không.
-8. **Kiểm tra region.** Chỉ sau khi xác nhận file được tìm thấy, đối chiếu marker bắt đầu/kết thúc.
-9. **Chạy lại Javadoc.** Giữ nguyên working directory và các đường dẫn đã xác nhận để kết quả có thể tái lập.
+1. **Read the snippet attribute carefully.** Check whether the comment uses `class` or `file` and whether `region` is specified.
+2. **Determine the source package.** Read the `package` declaration in the commented file, then locate the matching package folder under the source root.
+3. **Check package-local lookup.** Verify whether `snippet-files` sits alongside the source in that exact package; check filename and subdirectories.
+4. **Check working directory.** Print `pwd` or `Get-Location`; confirm relative paths in the command exist from there.
+5. **Check source path.** If invoking Javadoc by package name, ensure `--source-path` points to the package root, not inside the subpackage folder itself.
+6. **Check snippet path.** If files live in a separate root, ensure `--snippet-path` points to the root containing the snippet tree.
+7. **Check relative path.** Join the search root with the `file` value to confirm the physical file exists.
+8. **Check region.** Only after confirming the file was found, match start/end markers.
+9. **Re-run Javadoc.** Keep the verified working directory and paths fixed so results stay reproducible.
 
-### Bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the answer is "no" |
 | --- | --- |
-| Source có khai báo package đúng không? | Sửa khai báo hoặc vị trí package source theo cấu trúc dự án. |
-| Source root có được Javadoc nhận diện không? | Thêm hoặc sửa `--source-path`. |
-| File có ở `package/snippet-files` không? | Chuyển file về đúng package hoặc dùng `--snippet-path`. |
-| Root `--snippet-path` có tồn tại từ working directory không? | Đổi working directory hoặc sửa đường dẫn root. |
-| Relative path trong `file` có khớp phần bên dưới root không? | Sửa `file` hoặc cấu trúc thư mục. |
-| Region được yêu cầu có marker khớp không? | Sửa tên region hoặc marker trong file. |
+| Does the source declare the right package? | Fix the package declaration or file location to match project layout. |
+| Does Javadoc recognize the source root? | Add or fix `--source-path`. |
+| Is the file inside `package/snippet-files`? | Move it to the right package or use `--snippet-path`. |
+| Does the `--snippet-path` root exist from the working directory? | Change working directory or fix the root path. |
+| Does the relative path in `file` match the layout under the root? | Fix `file` or the directory layout. |
+| Does the requested region have matching markers? | Fix the region name or markers in the file. |
 
-## 9. Ví dụ kiểm tra đường dẫn trong CI
+## 9. Example Path Validation in CI
 
-Một script nên kiểm tra sự tồn tại của các root trước khi chạy Javadoc. Việc này tạo thông báo dễ hiểu hơn so với chỉ đọc lỗi cuối từ Doclet.
+A script should verify that roots exist before running Javadoc. That gives clearer failure messages than interpreting doclet errors afterward.
 
 ### 9.1. Bash
 
@@ -428,7 +428,7 @@ javadoc \
   com.example.text
 ```
 
-Nếu script được gọi từ một thư mục khác, hãy đổi sang project root trước khi kiểm tra hoặc truyền các đường dẫn tuyệt đối đã được tạo từ root đó. Không ghép đường dẫn từ chuỗi tùy ý mà không kiểm tra vị trí làm việc.
+If the script is invoked from another directory, change to the project root first or construct absolute paths from that root. Never concatenate arbitrary path strings without checking the working location.
 
 ### 9.2. PowerShell
 
@@ -447,25 +447,25 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Trong PowerShell, `Resolve-Path` giúp nhìn thấy đường dẫn đã được chuẩn hóa; `Test-Path` kiểm tra file trước khi Javadoc chạy. Nếu dùng nhiều root trên Windows, ghép chúng bằng dấu chấm phẩy trong giá trị `--snippet-path`. Luôn kiểm tra `$LASTEXITCODE` ngay sau tiến trình Javadoc.
+In PowerShell, `Resolve-Path` reveals normalized paths; `Test-Path` validates the file before Javadoc runs. When passing multiple roots on Windows, join them with semicolons in `--snippet-path`. Always check `$LASTEXITCODE` right after Javadoc finishes.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Common Pitfalls to Avoid
 
-- **Đặt snippet vào package Java:** `snippet-files` là thư mục phụ trợ, không phải package.
-- **Đưa cả prefix `snippet-files/` vào thuộc tính `file`:** đường dẫn được tính từ thư mục snippet root; nếu root đã là `.../snippet-files`, tag chỉ cần tên tương đối bên dưới nó.
-- **Dùng `--source-path` thay cho `--snippet-path`:** source path giúp tìm source package; nó không khai báo root ngoài cho external snippet.
-- **Dùng `--snippet-path` thay cho `--source-path`:** snippet path không giúp Javadoc tìm package source.
-- **Giả định đường dẫn trong `file` tính từ working directory:** nó tính từ thư mục snippet search root; working directory ảnh hưởng các root tương đối trong lệnh.
-- **Đổi tên region để sửa lỗi file not found:** region chỉ được xử lý sau khi file đã tìm thấy.
-- **Chỉ kiểm tra trên Windows:** CI Linux có thể phát hiện lỗi chữ hoa/thường và dấu phân cách bị che khuất trên máy cá nhân.
+- **Putting snippets into a Java package:** `snippet-files` is an auxiliary directory, not a package.
+- **Including the `snippet-files/` prefix in `file`:** paths resolve from the snippet root; if the root is already `.../snippet-files`, the tag needs only the relative name beneath it.
+- **Using `--source-path` instead of `--snippet-path`:** source path locates package sources; it does not declare external roots for snippets.
+- **Using `--snippet-path` instead of `--source-path`:** snippet path does not tell Javadoc where package sources live.
+- **Assuming `file` paths resolve from the working directory:** they resolve from a snippet search root; the working directory affects the relative roots passed on the command line.
+- **Renaming regions to fix a file-not-found error:** regions are processed only after the file has been located.
+- **Testing only on Windows:** Linux CI catches case mismatches and path-separator bugs hidden on local machines.
 
-Một số build system có thể tự động thêm mọi thư mục dưới source root vào danh sách source. Nếu nó cố xử lý `snippet-files` như package Java, hãy dùng root snippet riêng qua `--snippet-path` thay vì buộc thư mục phụ trợ vào source set.
+Some build systems automatically include every folder under the source root as Java sources. If a tool tries to compile `snippet-files` as a Java package, switch to a separate snippet root via `--snippet-path` instead of forcing the auxiliary directory into the source set.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Snippets — Javadoc Guide (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippet, cấu trúc `snippet-files`, `class`/`file`, region và lưu ý về build system.
-- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): tùy chọn `--snippet-path`, danh sách root tìm kiếm và dấu phân cách theo nền tảng.
-- [JavaDoc Documentation Comment Specification for the Standard Doclet (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): cú pháp external snippet và thuộc tính tham chiếu file/lớp.
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): tính năng snippet được đưa vào Java 18.
+- [Snippets — Javadoc Guide (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippets, `snippet-files` layout, `class`/`file`, regions, and build-system caveats.
+- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `--snippet-path`, search root lists, and platform path separators.
+- [JavaDoc Documentation Comment Specification for the Standard Doclet (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): external snippet syntax and file/class reference attributes.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet feature introduced in Java 18.
 
-**Ghi nhớ:** Khi Javadoc không tìm thấy external snippet, hãy xác định package của source trước, sau đó kiểm tra `snippet-files` cạnh package, working directory và các root `--snippet-path`. Đường dẫn trong `file` là đường dẫn tương đối từ snippet root; `--source-path` tìm source package còn `--snippet-path` tìm file ví dụ ngoài package. Khi file đã được tìm thấy nhưng region sai, xử lý marker region riêng thay vì tiếp tục thay đổi đường dẫn.
+**Key Takeaway:** When Javadoc cannot locate an external snippet, determine the source's package first, then inspect `snippet-files` next to the package, the working directory, and `--snippet-path` roots. The path in `file` is relative to the snippet root; `--source-path` locates package sources whereas `--snippet-path` locates external example files. Once the file is found yet the region fails, fix the region markers separately instead of altering paths.

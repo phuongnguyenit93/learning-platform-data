@@ -1,10 +1,10 @@
-# Đẳng thức nội dung giữa text block và string literal (Java 15+)
+# Content Equality Between Text Blocks and String Literals (Java 15+)
 
-## 1. Cùng một `String`, khác cách biểu diễn trong mã nguồn
+## 1. Same `String`, Different Source Representation
 
-Từ Java 15, **text block** (`""" ... """`) là một cách viết literal cho đối tượng `java.lang.String`, đặc biệt hữu ích với chuỗi nhiều dòng. **String literal** thông thường (`"..."`) cũng tạo giá trị kiểu `String`. Hai cách viết **bằng nhau về nội dung** khi các ký tự thu được sau khi Java xử lý cú pháp là giống hệt nhau, theo đúng thứ tự.
+Since Java 15, a **text block** (`""" ... """`) is a literal notation for a `java.lang.String` object, particularly useful for multi-line strings. A traditional **string literal** (`"..."`) also produces a value of type `String`. The two forms are **equal in content** when the characters obtained after Java processes the syntax are identical, in the exact same order.
 
-Ví dụ, hai biểu thức sau cho cùng nội dung, bao gồm dấu xuống dòng cuối chuỗi:
+For example, the two expressions below yield the same content, including the trailing newline:
 
 ```java
 String regular = "Hello\nJava\n";
@@ -16,13 +16,13 @@ String block = """
 System.out.println(regular.equals(block)); // true
 ```
 
-Kết quả của cả hai là dãy ký tự `H e l l o \n J a v a \n`. Dấu xuống dòng và khoảng trắng là **một phần của nội dung**; cùng nhìn thấy chữ “Hello” và “Java” trên màn hình không đủ để kết luận hai chuỗi bằng nhau.
+The result of both is the character sequence `H e l l o \n J a v a \n`. Newlines and spaces are **part of the content**; seeing the words “Hello” and “Java” on screen is not enough to conclude that two strings are equal.
 
-**Quy tắc chính:** Hãy dùng `a.equals(b)` để so sánh nội dung khi `a` chắc chắn khác `null`, hoặc `Objects.equals(a, b)` (cần `import java.util.Objects;`) khi có thể có `null`. Phép `==` kiểm tra hai biến có trỏ đến **cùng đối tượng** hay không; nó không phải phép so sánh nội dung tổng quát.
+**Main rule:** Use `a.equals(b)` to compare content when `a` is guaranteed non-`null`, or `Objects.equals(a, b)` (requiring `import java.util.Objects;`) when `null` is possible. The `==` operator checks whether two variables point to the **same object**; it is not a general-purpose content comparison operator.
 
-## 2. Ví dụ đầy đủ: `equals` và `==` cho kết quả gì?
+## 2. Full Example: What Do `equals` and `==` Return?
 
-Lưu mã dưới tên **`TextBlockContentEquality.java`**:
+Save the code as **`TextBlockContentEquality.java`**:
 
 ```java
 public class TextBlockContentEquality {
@@ -49,14 +49,14 @@ public class TextBlockContentEquality {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên (tính năng này đã chính thức từ Java 15, không cần cờ preview):
+Compile and run with JDK 17 or later (this feature has been standard since Java 15, requiring no preview flag):
 
 ```bash
 javac -encoding UTF-8 TextBlockContentEquality.java
 java TextBlockContentEquality
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 true
@@ -66,27 +66,27 @@ false
 true
 ```
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-1. `literal.equals(block)` là `true` vì nội dung hai chuỗi hoàn toàn giống nhau.
-2. `literal == block` cũng là `true` **trong trường hợp cụ thể này**: string literal và text block đều là các hằng chuỗi được Java **intern**, nên khi có cùng giá trị, chúng tham chiếu cùng đối tượng trong string pool.
-3. `builtAtRuntime.equals(block)` vẫn là `true`: hàm `new String(literal)` tạo một đối tượng khác nhưng giữ nguyên dãy ký tự.
-4. `builtAtRuntime == block` là `false` vì đây là hai đối tượng khác nhau. Điều đó chứng minh tại sao không nên dựa vào `==` để kiểm tra nội dung ở chương trình thực tế.
-5. Text block có dấu đóng `"""` ngay sau `Java 15` **không** có dấu xuống dòng cuối, nên bằng với `"Xin chào!\nJava 15"`.
+1. `literal.equals(block)` is `true` because the contents of both strings are completely identical.
+2. `literal == block` is also `true` **in this specific case**: both the string literal and the text block are constant strings **interned** by Java, so when they have the same value, they reference the same object in the string pool.
+3. `builtAtRuntime.equals(block)` is still `true`: `new String(literal)` creates a distinct object while preserving the same character sequence.
+4. `builtAtRuntime == block` is `false` because they are two distinct objects. That proves why you should not rely on `==` to check content in real programs.
+5. The text block whose closing `"""` immediately follows `Java 15` has **no** trailing newline, so it equals `"Xin chào!\nJava 15"`.
 
-Kết luận về `==` cần được hiểu đúng: **hai literal hằng có nội dung giống nhau được intern**, nên `==` có thể cho kết quả `true`; nhưng khi một giá trị đến từ đầu vào, thao tác xử lý chuỗi, API hoặc một đối tượng mới, không thể dùng kết quả đó làm quy tắc so sánh. Hãy giữ `equals` làm lựa chọn mặc định.
+The conclusion about `==` must be understood properly: **two constant literals with identical content are interned**, so `==` may return `true`; however, when a value comes from input, string operations, an API, or a newly constructed object, that outcome cannot serve as a general comparison rule. Keep `equals` as the default choice.
 
-## 3. Java tính nội dung text block như thế nào?
+## 3. How Does Java Compute Text Block Content?
 
-Không được so sánh trực tiếp ký tự hiển thị giữa hai dấu `"""` với ký tự ghi trong `"..."`. Khi xử lý text block, Java thực hiện theo thứ tự:
+Do not directly compare the characters visible between two `"""` delimiters with those written inside `"..."`. When processing a text block, Java executes in order:
 
-1. **Chuẩn hóa dấu kết thúc dòng:** dấu xuống dòng thực trong mã nguồn là CR, CRLF hay LF đều được đưa về **LF** (`\n`, U+000A) trong giá trị text block.
-2. **Loại bỏ khoảng trắng thụt lề phụ (incidental indentation):** Java xác định lề chung từ các dòng không trống và, khi dấu đóng ở một dòng riêng, cả vị trí dấu đóng; lề chung này bị loại khỏi mỗi dòng, còn phần thụt lề tương đối có ý nghĩa vẫn được giữ. Khoảng trắng thừa cuối từng dòng cũng bị loại.
-3. **Diễn giải escape sequence:** những chuỗi ký tự như `\n`, `\t`, `\s`, `\"`, `\\` hay ký tự `\` ngay trước một xuống dòng được chuyển thành giá trị tương ứng.
+1. **Normalize line terminators:** physical line endings in the source code—CR, CRLF, or LF—are all converted to **LF** (`\n`, U+000A) in the text block's value.
+2. **Strip incidental indentation:** Java determines the common indentation from non-blank lines and, when the closing delimiter is on its own line, also the closing delimiter's position; this common indentation is stripped from each line, while meaningful relative indentation is retained. Excess trailing whitespace at the end of each line is also stripped.
+3. **Interpret escape sequences:** sequences such as `\n`, `\t`, `\s`, `\"`, `\\`, or `\` immediately before a newline are converted into their corresponding values.
 
-Sau đó, kết quả là một `String` bình thường. String literal `"..."` cũng diễn giải escape sequence, nhưng **không có cơ chế tự động loại lề và khoảng trắng cuối dòng theo bố cục mã nguồn**. Vì vậy, khi chuyển từ `"..."` sang text block, bạn phải so sánh **giá trị sau xử lý**, không chỉ so sánh cách trình bày.
+Afterward, the result is a normal `String`. A string literal `"..."` also interprets escape sequences, but **has no mechanism for automatically stripping indentation and trailing whitespace based on source layout**. Therefore, when converting from `"..."` to a text block, you must compare the **post-processed value**, not merely the visual formatting.
 
-### 3.1. Dấu xuống dòng cuối chuỗi
+### 3.1. Trailing Newline
 
 ```java
 String withFinalNewline = """
@@ -103,11 +103,11 @@ System.out.println(withoutFinalNewline.equals("A\nB")); // true
 System.out.println(withFinalNewline.equals("A\nB"));  // false
 ```
 
-Với dấu đóng `"""` trên dòng riêng ngay sau dòng `B`, xuống dòng sau `B` vẫn thuộc nội dung. Đặt dấu đóng cùng dòng với `B` sẽ không có xuống dòng cuối. Dòng trống sau dấu mở `"""` bắt buộc về **cú pháp** không tự tạo một dòng trống ở đầu giá trị.
+With the closing `"""` on its own line right after line `B`, the newline after `B` remains part of the content. Placing the closing delimiter on the same line as `B` leaves no trailing newline. The line break after the opening `"""` required by **syntax** does not automatically produce a leading blank line in the value.
 
-Nếu cần xuống dòng cuối nhưng muốn trình bày khác, có thể giữ dấu đóng trên dòng riêng. Nếu cần không có xuống dòng cuối, đặt dấu đóng trên dòng nội dung cuối là cách dễ đọc.
+If you need a trailing newline but want a particular layout, keep the closing delimiter on its own line. If you want no trailing newline, placing the closing delimiter on the last content line is a readable approach.
 
-### 3.2. Lề chung bị bỏ, lề tương đối còn lại
+### 3.2. Common Indentation Is Stripped, Relative Indentation Remains
 
 ```java
 String jsonBlock = """
@@ -125,13 +125,13 @@ String jsonLiteral = "{\n"
 System.out.println(jsonBlock.equals(jsonLiteral)); // true
 ```
 
-Các dòng của text block cùng thụt vào để dễ đọc trong chương trình. Lề chung biến mất khi biên dịch; hai dấu cách trước `"name"` và `"active"` là **lề tương đối**, nên tồn tại trong giá trị và cần xuất hiện tương ứng trong string literal.
+The lines of the text block are indented together for readability in the program. Common indentation disappears at compile time; the two spaces before `"name"` and `"active"` are **relative indentation**, so they remain in the value and must appear correspondingly in the string literal.
 
-Di chuyển dấu đóng `"""` sang trái hoặc phải có thể thay đổi lề chung và vì vậy thay đổi giá trị thu được. Đừng mặc định rằng việc căn lề mã nguồn là vô hại trong mọi trường hợp.
+Moving the closing `"""` left or right can change the common indentation and thus alter the resulting value. Do not assume that source indentation adjustments are harmless in every case.
 
-### 3.3. Khoảng trắng cuối dòng và escape `\s`
+### 3.3. Trailing Whitespace and the `\s` Escape
 
-Text block thường loại bỏ các dấu cách nằm ở cuối dòng trong mã nguồn. Khi **cần giữ đúng một dấu cách cuối dòng**, dùng `\s` (escape cho ký tự khoảng trắng U+0020); vì escape được diễn giải sau bước xử lý lề nên dấu cách này được giữ:
+Text blocks normally strip spaces located at the end of a line in source code. When you **need to keep an exact trailing space**, use `\s` (escape for the space character U+0020); because escapes are interpreted after indentation processing, this space is kept:
 
 ```java
 String withTrailingSpace = """
@@ -142,11 +142,11 @@ System.out.println(withTrailingSpace.equals("A \n")); // true
 System.out.println(withTrailingSpace.equals("A\n"));  // false
 ```
 
-Đây là khác biệt quan trọng khi lưu nội dung mà dấu cách có ý nghĩa, như một số mẫu kiểm thử, thông điệp giao thức hoặc văn bản cần so sánh chính xác từng ký tự. Không nên thêm các dấu cách vô hình ở cuối dòng text block rồi tin rằng chúng sẽ được giữ lại.
+This is an important distinction when storing content where spaces are significant, such as certain test fixtures, protocol messages, or text compared character by character. You should not place invisible trailing spaces at the end of a text block line expecting them to be preserved.
 
-### 3.4. Ngắt dòng trong mã nguồn không nhất thiết tạo ký tự xuống dòng
+### 3.4. Source Line Breaks Do Not Necessarily Produce Newline Characters
 
-Trong text block, dấu `\` đặt **ngay trước** xuống dòng thực của mã nguồn báo hiệu **line continuation**: dấu xuống dòng đó không xuất hiện trong chuỗi kết quả.
+In a text block, a `\` placed **immediately before** an actual source-code newline signals **line continuation**: that newline does not appear in the resulting string.
 
 ```java
 String continuedLine = """
@@ -157,11 +157,11 @@ System.out.println(continuedLine.equals("AB"));   // true
 System.out.println(continuedLine.equals("A\nB")); // false
 ```
 
-Không nhầm cú pháp này với `\n`: `\n` **thêm** ký tự xuống dòng LF; `\` ở cuối dòng text block **loại** xuống dòng tại vị trí đó. Khi cần nội dung giống string literal, cần tính đúng cả escape và vị trí dấu đóng.
+Do not confuse this syntax with `\n`: `\n` **adds** an LF newline character; `\` at the end of a text block line **removes** the newline at that position. To match a string literal's content, you must account for both escapes and closing delimiter placement.
 
-### 3.5. CRLF, LF và Unicode
+### 3.5. CRLF, LF, and Unicode
 
-Text block chuẩn hóa **xuống dòng vật lý trong mã nguồn** thành `\n`. Vì thế:
+Text blocks normalize **physical line endings in source code** to `\n`. Therefore:
 
 ```java
 String block = """
@@ -173,34 +173,34 @@ System.out.println(block.equals("one\ntwo\n"));     // true
 System.out.println(block.equals("one\r\ntwo\r\n")); // false
 ```
 
-Nếu dữ liệu đến từ tệp hay hệ thống dùng CRLF (`\r\n`), hai chuỗi có thể nhìn như nhau trong trình soạn thảo nhưng `equals` vẫn là `false`. Khi yêu cầu nghiệp vụ cho phép, có thể chuẩn hóa **cả hai phía theo cùng một quy tắc** trước khi so sánh, chẳng hạn thay `\r\n` thành `\n`. Đừng chuẩn hóa tùy tiện nếu byte hoặc ký tự xuống dòng có ý nghĩa của riêng chúng.
+If data comes from a file or system using CRLF (`\r\n`), two strings may look identical in an editor yet `equals` still returns `false`. When business requirements allow, you can normalize **both sides with the same rule** before comparing, such as replacing `\r\n` with `\n`. Do not normalize arbitrarily if exact bytes or newline characters carry distinct meaning.
 
-Tương tự, `String.equals` kiểm tra chính xác dãy đơn vị UTF-16. Chữ hoa/chữ thường, dấu cách thường so với tab, và các cách biểu diễn Unicode khác nhau của ký tự có dấu không tự động được xem là bằng nhau. Text block không thêm cơ chế so sánh không phân biệt hoa thường hay chuẩn hóa Unicode.
+Similarly, `String.equals` checks the exact sequence of UTF-16 code units. Letter case, regular spaces versus tabs, and different Unicode representations of accented characters are not automatically treated as equal. Text blocks do not add case-insensitive comparison or Unicode normalization.
 
-## 4. Các trường hợp dễ nhầm khi so sánh
+## 4. Easily Confused Comparison Cases
 
-| Tình huống | Có bằng nhau về nội dung không? | Vì sao |
+| Scenario | Equal in Content? | Why |
 | --- | --- | --- |
-| `"""` chứa `A` rồi xuống dòng và dấu đóng trên dòng riêng, so với `"A\n"` | **Có** | Cùng kết thúc bằng LF. |
-| Text block trên so với `"A"` | **Không** | Text block có thêm LF cuối. |
-| Text block `A` rồi dấu đóng ngay sau `A`, so với `"A"` | **Có** | Cả hai không có LF cuối. |
-| Text block `A\s` rồi xuống dòng, so với `"A \n"` | **Có** | `\s` giữ dấu cách cuối dòng. |
-| Text block hai dòng nguồn `A`, `B`, so với `"A\r\nB\n"` | **Không** | CRLF khác LF. |
-| Hai giá trị `String` giống nội dung nhưng một bên là `new String(...)` | `equals`: **Có**; `==`: thường **Không** | Nội dung giống nhau, tham chiếu khác nhau; với `new String(...)` trong ví dụ trên, `==` chắc chắn `false`. |
+| `"""` containing `A` followed by a newline and closing delimiter on its own line, vs. `"A\n"` | **Yes** | Both end with LF. |
+| The text block above vs. `"A"` | **No** | The text block has an extra trailing LF. |
+| Text block `A` with closing delimiter right after `A`, vs. `"A"` | **Yes** | Neither has a trailing LF. |
+| Text block `A\s` followed by a newline, vs. `"A \n"` | **Yes** | `\s` preserves the trailing space. |
+| Two-line source text block `A`, `B`, vs. `"A\r\nB\n"` | **No** | CRLF differs from LF. |
+| Two `String` values with identical content where one is `new String(...)` | `equals`: **Yes**; `==`: usually **No** | Same content, different references; with `new String(...)` in the example above, `==` is definitely `false`. |
 
-**Phân biệt “nội dung bằng nhau” với “ý nghĩa tương đương”:** Hai JSON có khoảng trắng khác nhau có thể biểu diễn cùng dữ liệu khi được parser đọc, nhưng `String.equals` vẫn trả về `false`. Nếu bài toán muốn so sánh cấu trúc JSON, hãy parse rồi so sánh cấu trúc; nếu bài toán yêu cầu so sánh văn bản nguyên trạng, hãy dùng `equals`.
+**Distinguishing “equal content” from “equivalent meaning”:** Two JSON strings with different whitespace can represent the same data when read by a parser, yet `String.equals` still returns `false`. If the task requires comparing JSON structure, parse and compare the structures; if the task requires comparing exact raw text, use `equals`.
 
-## 5. Cách đối chiếu chính xác khi đổi string literal sang text block
+## 5. How to Verify Accurately When Converting String Literals to Text Blocks
 
-Khi refactor một chuỗi có `\n`, dấu nháy và phép nối `+` sang text block:
+When refactoring a string with `\n`, quotes, and `+` concatenation into a text block:
 
-1. **Viết ra giá trị kỳ vọng** từ string literal gốc, đặc biệt là LF cuối, CRLF, tab, dấu cách đầu/cuối dòng và chuỗi escape.
-2. **Viết text block** với dấu mở `"""` rồi xuống dòng; đặt dấu đóng ở vị trí kiểm soát được dấu LF cuối và lề chung.
-3. **So sánh bằng `equals` trong kiểm thử**, không dùng `==` để chứng minh tính tương đương.
-4. **Nếu khác nhau, kiểm tra ký tự vô hình** bằng `length()`, `charAt()`, phép thay dấu xuống dòng bằng ký hiệu hiển thị, hoặc kiểm tra từng vị trí. Hãy xem xét dấu xuống dòng cuối và thụt lề trước.
-5. **Chỉ chuẩn hóa nếu yêu cầu bài toán cho phép.** Các hàm `strip()`, `trim()`, `stripTrailing()` hoặc biểu thức thay nhiều khoảng trắng bằng một khoảng trắng đều có thể xóa thông tin cần giữ; đừng gọi chúng chỉ để khiến `equals` trở thành `true`.
+1. **Write down the expected value** from the original string literal, especially trailing LF, CRLF, tabs, leading/trailing spaces on lines, and escape sequences.
+2. **Write the text block** with opening `"""` followed by a newline; place the closing delimiter where it controls trailing LF and common indentation.
+3. **Compare with `equals` in tests**, not `==`, to prove equivalence.
+4. **If they differ, inspect invisible characters** using `length()`, `charAt()`, replacing newlines with visible markers, or checking character positions. Inspect the trailing newline and indentation first.
+5. **Normalize only if requirements allow.** Methods like `strip()`, `trim()`, `stripTrailing()`, or replacing multiple spaces with one can erase meaningful data; do not call them just to force `equals` to return `true`.
 
-Một cách hiển thị dấu cách và xuống dòng khi debug:
+A helper to visualize spaces and newlines during debugging:
 
 ```java
 static String visible(String value) {
@@ -211,9 +211,9 @@ static String visible(String value) {
 }
 ```
 
-Ví dụ, `visible("A \n")` trả về văn bản có dấu cách thành `·` và LF thành hai ký tự `\n` rồi xuống dòng thực. Hàm này là **công cụ hiển thị khi kiểm tra**, không phải hàm chuẩn hóa dữ liệu để so sánh.
+For instance, `visible("A \n")` returns text showing the space as `·` and the LF as the two characters `\n` followed by an actual line break. This method is an **inspection display tool**, not a normalization function for comparisons.
 
-### Kiểm tra nhanh với biểu thức `equals`
+### Quick Check with an `equals` Assertion
 
 ```java
 String expected = "first\n  second\n";
@@ -224,16 +224,16 @@ String actual = """
 
 if (!expected.equals(actual)) {
     throw new AssertionError(
-            "Khác nội dung: expected=[" + expected + "], actual=[" + actual + "]"
+            "Content mismatch: expected=[" + expected + "], actual=[" + actual + "]"
     );
 }
 ```
 
-Điểm cần kiểm tra: `actual` phải chứa đúng **hai dấu cách** trước `second`, không có dấu cách trước `first`, và có `\n` cuối chuỗi.
+Points to verify: `actual` must contain exactly **two spaces** before `second`, no spaces before `first`, and a trailing `\n`.
 
-## 6. Tự kiểm tra kiến thức
+## 6. Knowledge Self-Check
 
-**Câu 1.** Giá trị của text block dưới đây có bằng `"red\nblue"` không?
+**Question 1.** Does the value of the text block below equal `"red\nblue"`?
 
 ```java
 String colors = """
@@ -242,25 +242,25 @@ String colors = """
         """;
 ```
 
-**Đáp án:** Không. `colors` bằng `"red\nblue\n"` vì có dấu LF cuối.
+**Answer:** No. `colors` equals `"red\nblue\n"` because it has a trailing LF.
 
-**Câu 2.** Có thể chứng minh hai chuỗi mang cùng nội dung bằng `a == b` không?
+**Question 2.** Can you prove two strings carry the same content using `a == b`?
 
-**Đáp án:** Không. Hai literal hằng bằng nhau có thể cùng tham chiếu đến chuỗi đã intern, nhưng đối tượng `String` được tạo lúc chạy vẫn có thể khác tham chiếu. So sánh nội dung bằng `equals`.
+**Answer:** No. Two equal constant literals may reference the same interned string, but `String` objects created at runtime can still have different references. Compare content with `equals`.
 
-**Câu 3.** Text block có tự biến tab và dấu cách thành tương đương nhau khi so sánh không?
+**Question 3.** Do text blocks automatically treat tabs and spaces as equivalent during comparison?
 
-**Đáp án:** Không. Thao tác loại bỏ lề chung chỉ xử lý cách viết text block khi tạo giá trị; khi đã tạo, `String.equals` vẫn so sánh chính xác các ký tự.
+**Answer:** No. Stripping common indentation only processes text block source syntax when constructing the value; once created, `String.equals` still compares exact characters.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Text block và string literal đều tạo `String`**; không có quy tắc `equals` riêng cho text block.
-- **Tương đương về nội dung = dãy ký tự sau xử lý giống hệt nhau.** Cẩn thận với LF cuối, lề tương đối, khoảng trắng cuối dòng, `\s`, line continuation và CRLF.
-- **`==` có thể là `true` với hai literal cùng được intern**, nhưng **`equals` mới là cách so sánh nội dung đáng tin cậy**.
-- Khi chuyển mã, hãy kiểm thử giá trị thực; không suy ra nội dung chỉ từ cách text block trông trên màn hình.
+- **Both text blocks and string literals produce `String`**; there are no separate `equals` rules for text blocks.
+- **Content equality = identical post-processed character sequence.** Watch out for trailing LF, relative indentation, trailing whitespace, `\s`, line continuation, and CRLF.
+- **`==` can be `true` for two interned literals**, but **`equals` is the reliable way to compare content**.
+- When migrating code, test the actual value; do not infer content solely from how a text block looks on screen.
 
-### Tài liệu chuẩn còn hiệu lực
+### Authoritative References
 
-- [Oracle Java Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) — cú pháp, xử lý lề, LF cuối, escape và cơ chế intern.
-- [Java Language Specification, `3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6) — định nghĩa giá trị text block.
-- [Java Language Specification, `15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29) — hằng chuỗi và interning.
+- [Oracle Java Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) — syntax, indentation handling, trailing LF, escapes, and interning.
+- [Java Language Specification, `3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6) — definition of text block values.
+- [Java Language Specification, `15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29) — string constants and interning.

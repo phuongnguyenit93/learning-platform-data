@@ -1,165 +1,165 @@
-# Tiêu chí nghiệm thu chức năng, hiệu năng và tương thích
+# Functional, Performance, and Compatibility Acceptance Criteria
 
-## 1. Mục tiêu của bộ tiêu chí nghiệm thu
+## 1. Purpose of Acceptance Criteria
 
-Khi nâng ứng dụng lên JDK 26 hoặc áp dụng các cải tiến mới của Java 26, việc biên dịch thành công chỉ chứng minh source code có thể được compiler xử lý. Nó chưa chứng minh ứng dụng chạy đúng, đạt SLA, hoạt động trên môi trường triển khai hoặc tương thích với thư viện và dịch vụ bên ngoài.
+When upgrading an application to JDK 26 or adopting new Java 26 improvements, a clean compilation proves only that the compiler can parse and emit bytecode for the source code. It does not prove that the application produces right results, meets SLAs, operates in the deployment environment, or stays compatible with external libraries and services.
 
-Bộ tiêu chí nghiệm thu cần trả lời ba câu hỏi:
+Acceptance criteria must answer three questions:
 
-1. **Chức năng:** Ứng dụng có tạo đúng kết quả, xử lý lỗi, hủy tác vụ và giải phóng tài nguyên theo hợp đồng không?
-2. **Hiệu năng:** Thay đổi có cải thiện hoặc giữ được throughput, latency, startup, warmup, CPU và memory trong giới hạn đã thống nhất không?
-3. **Tương thích:** Source, bytecode, API, module, provider, thư viện và hệ thống triển khai có hoạt động trên các JDK/OS/CPU được hỗ trợ không?
+1. **Functionality:** Does the application produce right results, handle errors, cancel work, and release resources according to its contract?
+2. **Performance:** Does the change improve or maintain throughput, latency, startup, warmup, CPU, and memory within agreed limits?
+3. **Compatibility:** Do sources, bytecode, APIs, modules, providers, libraries, and deployment targets work across supported JDKs/OSes/CPUs?
 
-Mỗi tiêu chí phải có điều kiện kích hoạt, dữ liệu đầu vào, kết quả mong đợi và cách đo. Không dùng các câu chung như "chạy tốt", "nhanh hơn" hoặc "không có lỗi" làm điều kiện nghiệm thu.
+Every criterion must define trigger conditions, inputs, expected outcomes, and measurement methods. Never use vague statements like "runs well," "faster," or "no errors" as acceptance criteria.
 
-Bài học áp dụng cho các nhóm thay đổi trong module Java 26: HTTP/3, primitive patterns, structured concurrency, Vector API, bảo mật và tối ưu JVM. Các ngưỡng cụ thể phải lấy từ SLA và yêu cầu sản phẩm của dự án; không có một con số hiệu năng đúng cho mọi ứng dụng.
+This lesson applies across the change areas in the Java 26 module: HTTP/3, primitive patterns, structured concurrency, Vector API, security, and JVM optimizations. Specific thresholds must come from your project's SLAs and product requirements; no single performance number fits every application.
 
-## 2. Xác định đúng trạng thái tính năng trước khi nghiệm thu
+## 2. Identify Exact Feature Status Before Acceptance
 
-Tiêu chí đầu tiên là xác định tính năng thuộc loại nào trong đúng JDK sẽ build và chạy.
+The first criterion is identifying each feature's status in the exact JDK used for building and running.
 
-### 2.1. Trạng thái trên JDK 26
+### 2.1. Status in JDK 26
 
-| Tính năng | Trạng thái JDK 26 | Căn cứ | Cách nghiệm thu |
+| Feature | JDK 26 Status | Basis | Acceptance Approach |
 |---|---|---|---|
-| HTTP/3 trong `java.net.http.HttpClient` | API chuẩn, stable | JEP 517 | Có thể đưa vào kiểm thử và triển khai theo điều kiện server/network |
-| Primitive types trong patterns, `instanceof`, `switch` | Preview lần thứ tư | JEP 530 | Build/run riêng với preview; chưa coi là API ổn định |
-| Structured Concurrency | Preview lần thứ sáu | JEP 525 | Build/run riêng với preview; kiểm thử cancellation và lỗi |
-| Lazy Constants | Preview lần thứ hai | JEP 526 | Không đưa thành dependency production mặc định |
-| PEM Encodings | Preview lần thứ hai | JEP 524 | Kiểm thử riêng với preview và kiểm tra thay đổi API qua từng JDK |
-| Vector API | Incubator lần thứ mười một | JEP 529 | Cần module `jdk.incubator.vector`; cô lập dependency và benchmark |
-| G1 giảm đồng bộ giữa application/GC threads | Cải tiến runtime stable | JEP 522 | Đo throughput, pause và CPU; không cần preview flag |
-| AOT object cache hỗ trợ mọi GC | Cải tiến runtime stable | JEP 516 | Đo startup/warmup và kiểm tra cache theo đúng runtime/artifact |
+| HTTP/3 in `java.net.http.HttpClient` | Standard API, stable | JEP 517 | Can enter testing and deployment subject to server/network support |
+| Primitive types in patterns, `instanceof`, `switch` | Fourth preview | JEP 530 | Build/run separately with preview; do not treat as stable API |
+| Structured Concurrency | Sixth preview | JEP 525 | Build/run separately with preview; test cancellation and failures |
+| Lazy Constants | Second preview | JEP 526 | Do not adopt as a default production dependency |
+| PEM Encodings | Second preview | JEP 524 | Test separately with preview and monitor API changes across JDKs |
+| Vector API | Eleventh incubator | JEP 529 | Requires `jdk.incubator.vector`; isolate dependency and benchmark |
+| G1 reduced synchronization between app and GC threads | Stable runtime improvement | JEP 522 | Measure throughput, pauses, and CPU; no preview flag needed |
+| AOT object cache supporting any GC | Stable runtime improvement | JEP 516 | Measure startup/warmup and verify cache per runtime/artifact |
 
-### 2.2. Trạng thái thay đổi trên JDK 27
+### 2.2. Status Changes in JDK 27
 
-JDK 27 tiếp tục cập nhật một số tính năng đang preview hoặc incubator. Vì vậy, không được lấy binary hoặc giả định API của JDK 26 để kết luận tương thích với JDK 27.
+JDK 27 updates several preview and incubator features. Therefore, never take JDK 26 binaries or API assumptions to infer JDK 27 compatibility.
 
-| Tính năng | JDK 26 | JDK 27 |
+| Feature | JDK 26 | JDK 27 |
 |---|---|---|
-| Primitive patterns | Preview lần 4 — JEP 530 | Preview lần 5 — JEP 532 |
-| Structured Concurrency | Preview lần 6 — JEP 525 | Preview lần 7 — JEP 533 |
-| Vector API | Incubator lần 11 — JEP 529 | Incubator lần 12 — JEP 537 |
-| PEM Encodings | Preview lần 2 — JEP 524 | Preview lần 3 — JEP 538 |
-| Lazy Constants | Preview lần 2 — JEP 526 | Preview lần 3 — JEP 531 |
-| HTTP/3 | API chuẩn từ JDK 26 | Tiếp tục là API chuẩn |
-| G1 | Có cải tiến throughput | G1 trở thành GC mặc định trong mọi môi trường — JEP 523 |
-| Compact Object Headers | Có thể bật theo cấu hình | Mặc định bật trong HotSpot — JEP 534 |
+| Primitive patterns | 4th preview — JEP 530 | 5th preview — JEP 532 |
+| Structured Concurrency | 6th preview — JEP 525 | 7th preview — JEP 533 |
+| Vector API | 11th incubator — JEP 529 | 12th incubator — JEP 537 |
+| PEM Encodings | 2nd preview — JEP 524 | 3rd preview — JEP 538 |
+| Lazy Constants | 2nd preview — JEP 526 | 3rd preview — JEP 531 |
+| HTTP/3 | Standard API since JDK 26 | Continues as standard API |
+| G1 | Throughput improvements | G1 becomes default GC in all environments — JEP 523 |
+| Compact Object Headers | Opt-in via configuration | Enabled by default in HotSpot — JEP 534 |
 
-Đến ngày 27/11/2026, JDK 27 đã phát hành. Nếu dự án hỗ trợ cả JDK 26 và JDK 27, phải có hai lane kiểm thử riêng cho preview/incubator. Với API stable, vẫn cần kiểm thử runtime trên cả hai bản để phát hiện thay đổi hành vi, provider hoặc cấu hình mặc định.
+As of 27/11/2026, JDK 27 has been released. If a project supports both JDK 26 and JDK 27, maintain separate test lanes for preview and incubator features. Even for stable APIs, test at runtime on both releases to catch behavioral, provider, or default-configuration changes.
 
-### 2.3. Quy tắc phân loại để quyết định có đưa vào production
+### 2.3. Classification Rules for Production Adoption
 
-- **Stable API/feature:** Có thể xem xét đưa vào production sau khi đạt đủ tiêu chí chức năng, hiệu năng và tương thích.
-- **Preview:** Chỉ dùng khi chấp nhận API có thể thay đổi hoặc bị rút lại. Tách build/test profile, không xuất bản như dependency ổn định cho bên thứ ba.
-- **Incubator:** API và module còn trong giai đoạn thử nghiệm; phải cô lập adapter, có đường scalar/ổn định thay thế và kế hoạch chuyển đổi khi API thay đổi.
-- **Runtime optimization:** Không cần API mới, nhưng vẫn phải benchmark trên workload và cấu hình thực tế.
+- **Stable API/feature:** Eligible for production once functional, performance, and compatibility criteria pass.
+- **Preview:** Use only when accepting that the API may change or be withdrawn. Isolate build/test profiles and do not publish as a stable dependency for third parties.
+- **Incubator:** Experimental API/module; isolate behind an adapter with a stable/scalar fallback path and a migration plan if the API changes.
+- **Runtime optimization:** Requires no new APIs, yet still must be benchmarked under realistic workloads and configurations.
 
-Một tính năng được đánh dấu stable không có nghĩa mọi server, provider hoặc CPU đều hỗ trợ cùng khả năng. Ví dụ HTTP/3 là API chuẩn trong JDK 26 nhưng endpoint vẫn cần hỗ trợ HTTP/3 và mạng phải cho phép QUIC.
+A feature marked stable does not mean every server, provider, or CPU supports the same capabilities. For instance, HTTP/3 is a standard API in JDK 26, yet endpoints must still support HTTP/3 and the network must permit QUIC.
 
-## 3. Viết tiêu chí nghiệm thu theo dạng có thể kiểm chứng
+## 3. Writing Verifiable Acceptance Criteria
 
-Một tiêu chí tốt nên có đủ các phần:
+A strong criterion should cover all of the following elements:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Element | Question to Answer |
 |---|---|
-| ID | Có mã duy nhất để liên kết requirement, test và báo cáo không? |
-| Điều kiện | JDK, OS, CPU, cấu hình và dữ liệu nào được dùng? |
-| Hành động | Tác vụ hoặc request nào được thực hiện? |
-| Kết quả chức năng | Kết quả, exception, side effect và trạng thái tài nguyên mong đợi là gì? |
-| Chỉ số | Đo latency, throughput, memory hoặc startup bằng cách nào? |
-| Ngưỡng | Giá trị nào được xem là đạt? |
-| Bằng chứng | Test report, benchmark, log, JFR hoặc trace nào chứng minh kết quả? |
+| ID | Is there a unique identifier linking requirements, tests, and reports? |
+| Preconditions | Which JDK, OS, CPU, configuration, and dataset are used? |
+| Action | Which operation or request is executed? |
+| Functional outcome | What result, exception, side effect, and resource state are expected? |
+| Metrics | How are latency, throughput, memory, or startup measured? |
+| Threshold | What value counts as passing? |
+| Evidence | Which test report, benchmark, log, JFR recording, or trace proves the result? |
 
-Ví dụ tiêu chí theo Given/When/Then:
+Example criterion in Given/When/Then format:
 
 ~~~text
 AC-HTTP3-01
-Given: JDK 26, HTTPS endpoint có HTTP/3, QUIC/UDP được phép,
-       client dùng cấu hình HTTP/3 discovery phù hợp.
-When:  Gửi GET request đến endpoint.
-Then:  Response body và status đúng hợp đồng API;
-       protocol thực tế được xác nhận là HTTP/3;
-       không có lỗi TLS hoặc dữ liệu bị cắt.
+Given: JDK 26, HTTPS endpoint supporting HTTP/3, QUIC/UDP permitted,
+       client configured with appropriate HTTP/3 discovery.
+When:  Send a GET request to the endpoint.
+Then:  Response body and status match the API contract;
+       actual negotiated protocol is verified as HTTP/3;
+       no TLS errors or truncated data occur.
 Evidence: Integration test + server access log + client trace.
 ~~~
 
-Ví dụ tiêu chí hiệu năng:
+Example performance criterion:
 
 ~~~text
 AC-PERF-01
-Given: Cùng build ứng dụng, dữ liệu, CPU quota, memory limit,
-       số request đồng thời và thời gian warmup.
-When:  Chạy baseline và build sau thay đổi qua nhiều lần đo.
-Then:  p95/p99 nằm trong SLO đã phê duyệt;
-       throughput không thấp hơn ngưỡng dự án;
-       RSS và CPU không vượt ngân sách.
+Given: Identical application build, dataset, CPU quota, memory limit,
+       concurrency level, and warmup duration.
+When:  Run baseline and candidate builds across multiple trials.
+Then:  p95/p99 stays within approved SLO;
+       throughput meets or exceeds project minimum;
+       RSS and CPU remain within budget.
 Evidence: Benchmark report + JFR + GC log + application metrics.
 ~~~
 
-Không đưa số đo vào tiêu chí sau khi đã nhìn thấy kết quả benchmark. Ngưỡng phải được thống nhất trước khi chạy để tránh điều chỉnh tiêu chí theo kết quả thuận lợi.
+Never fill in criterion numbers after seeing benchmark results. Thresholds must be agreed before execution to avoid tailoring criteria to favorable measurements.
 
-## 4. Tiêu chí nghiệm thu chức năng
+## 4. Functional Acceptance Criteria
 
-### 4.1. Tính đúng đắn của kết quả
+### 4.1. Correctness of Results
 
-Với mỗi tính năng, cần xác định:
+For every feature, define:
 
-- Đầu vào hợp lệ và đầu vào không hợp lệ.
-- Giá trị biên, dữ liệu rỗng, dữ liệu lớn và dữ liệu Unicode.
-- Kết quả chính xác hoặc sai số cho phép.
-- Thứ tự xử lý và các side effect.
-- Exception hoặc error response theo hợp đồng.
-- Hành vi khi dependency hoặc môi trường không hỗ trợ tính năng.
+- Valid and invalid inputs.
+- Boundary values, empty data, large inputs, and Unicode data.
+- Exact results or acceptable error tolerances.
+- Processing order and side effects.
+- Exceptions or error responses per contract.
+- Behavior when a dependency or environment does not support the feature.
 
-Nếu thay đổi thuật toán hoặc runtime optimization, hãy so sánh kết quả với implementation tham chiếu. Với phép tính số học vector, dùng scalar implementation làm oracle để kiểm tra.
+When changing algorithms or runtime optimizations, compare outputs against a reference implementation. For vectorized arithmetic, use a scalar implementation as the verification oracle.
 
-### 4.2. Tính đồng thời và khả năng hủy
+### 4.2. Concurrency and Cancellation
 
-Với HTTP async, virtual threads và structured concurrency, tiêu chí phải kiểm tra:
+For async HTTP, virtual threads, and structured concurrency, criteria must check:
 
-- Request hoặc subtask có hoàn thành đúng khi mọi dependency thành công.
-- Khi một subtask thất bại, các subtask liên quan có được xử lý/hủy theo chính sách không.
-- Khi caller bị interrupt hoặc timeout, tác vụ con có dừng đúng cách không.
-- Không để thread, socket, response body, file handle hoặc scope bị bỏ quên.
-- Không trả kết quả một phần nếu hợp đồng yêu cầu tất cả tác vụ thành công.
-- Không giữ lock hoặc tài nguyên dùng chung quá thời gian cần thiết.
+- Requests or subtasks complete properly when all dependencies succeed.
+- When one subtask fails, sibling subtasks are handled or cancelled per policy.
+- When the caller is interrupted or times out, child tasks stop properly.
+- No threads, sockets, response bodies, file handles, or scopes are leaked.
+- Partial results are not returned if the contract requires all tasks to succeed.
+- Locks or shared resources are not held longer than necessary.
 
-### 4.3. Tính an toàn và bảo mật
+### 4.3. Safety and Security
 
-Kiểm tra cả đường thành công lẫn đường bị từ chối:
+Test both allowed and rejected paths:
 
-- Thuật toán bị policy chặn không được âm thầm dùng lại.
-- TLS certificate phải hợp lệ về trust chain, hostname, thời hạn và mục đích.
-- HTTP/3 không được bỏ qua TLS validation.
-- Input không hợp lệ phải bị từ chối hoặc chuẩn hóa theo hợp đồng đã định nghĩa.
-- Secret, token và dữ liệu nhạy cảm không xuất hiện trong log/test artifact.
-- Fallback protocol hoặc scalar fallback không được làm yếu chính sách bảo mật.
+- Policy-blocked algorithms are never silently reused.
+- TLS certificates must pass trust chain, hostname, validity period, and key usage checks.
+- HTTP/3 must never bypass TLS validation.
+- Invalid inputs are rejected or normalized according to the defined contract.
+- Secrets, tokens, and sensitive data never appear in logs or test artifacts.
+- Protocol fallbacks or scalar fallbacks must never weaken security policy.
 
-## 5. Tiêu chí nghiệm thu HTTP/3 và HTTP Client
+## 5. HTTP/3 and HTTP Client Acceptance Criteria
 
-HTTP/3 trong `HttpClient` là API stable từ JDK 26. HTTP/3 chạy trên QUIC/UDP; HTTP/1.1 và HTTP/2 chạy trên TCP. HTTP/3 không tự động trở thành protocol mặc định của `HttpClient`; ứng dụng cần chọn preferred version hoặc request discovery phù hợp.
+HTTP/3 in `HttpClient` is a stable API starting in JDK 26. HTTP/3 runs over QUIC/UDP; HTTP/1.1 and HTTP/2 run over TCP. HTTP/3 does not automatically become `HttpClient`'s default protocol; applications must select the preferred version or appropriate discovery mode.
 
-### 5.1. Nghiệm thu chức năng HTTP/3
+### 5.1. HTTP/3 Functional Acceptance
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| HTTP3-01 | HTTPS endpoint hỗ trợ HTTP/3, UDP/QUIC hoạt động | Request hoàn tất và protocol thực tế là HTTP/3 |
-| HTTP3-02 | Server không hỗ trợ HTTP/3, client cho phép fallback | Request vẫn hoàn tất qua HTTP/2 hoặc HTTP/1.1 theo discovery mode |
-| HTTP3-03 | Chỉ cho phép HTTP/3 bằng `HTTP_3_URI_ONLY` | Không fallback; lỗi được báo rõ nếu không thiết lập được HTTP/3 |
-| HTTP3-04 | Mạng chặn UDP hoặc QUIC | Fallback đúng chính sách hoặc trả lỗi nếu yêu cầu HTTP/3-only |
-| HTTP3-05 | TLS certificate không hợp lệ | Handshake bị từ chối; không bỏ qua hostname/certificate validation |
-| HTTP3-06 | Request có redirect | Redirect được xử lý theo policy và protocol được chọn lại hợp lệ |
-| HTTP3-07 | Proxy được cấu hình | Kiểm tra giới hạn implementation; JDK default HttpClient hiện không dùng HTTP/3 khi proxy được chọn |
-| HTTP3-08 | HTTP request body và response body lớn | Body đầy đủ, đúng thứ tự và không bị mất dữ liệu |
-| HTTP3-09 | Response body bị chậm | Timeout bao phủ cả thời gian tiêu thụ body theo hành vi JDK 26 |
-| HTTP3-10 | Kết nối lại cùng origin | Connection reuse và Alt-Svc/discovery hoạt động theo thiết kế |
+| HTTP3-01 | HTTPS endpoint supports HTTP/3, UDP/QUIC works | Request completes and actual protocol is HTTP/3 |
+| HTTP3-02 | Server lacks HTTP/3 support, client permits fallback | Request completes via HTTP/2 or HTTP/1.1 per discovery mode |
+| HTTP3-03 | Only HTTP/3 allowed via `HTTP_3_URI_ONLY` | No fallback; clear error reported if HTTP/3 cannot be established |
+| HTTP3-04 | Network blocks UDP or QUIC | Falls back per policy or fails if HTTP/3-only is required |
+| HTTP3-05 | Invalid TLS certificate | Handshake rejected; hostname/certificate validation is not bypassed |
+| HTTP3-06 | Request involves redirects | Redirects follow policy and re-selected protocol is valid |
+| HTTP3-07 | Proxy configured | Verify implementation limits; JDK default `HttpClient` currently does not use HTTP/3 when a proxy is selected |
+| HTTP3-08 | Large HTTP request and response bodies | Bodies arrive complete, in order, with no data loss |
+| HTTP3-09 | Slow response body | Timeout covers consuming the response body per JDK 26 behavior |
+| HTTP3-10 | Reconnecting to the same origin | Connection reuse and Alt-Svc/discovery operate as designed |
 
-HTTP/3 chỉ áp dụng cho URI `https` trong implementation mặc định. Nếu client có proxy hoặc `SSLContext`/`SSLParameters` không phù hợp với HTTP/3, request có thể không dùng được protocol này. Hãy test đúng cấu hình production thay vì chỉ test bằng client mặc định.
+HTTP/3 applies only to `https` URIs in the default implementation. If the client configures a proxy or an `SSLContext`/`SSLParameters` incompatible with HTTP/3, requests may not use HTTP/3. Test the exact production configuration rather than only a default client.
 
-### 5.2. Chọn chiến lược discovery có chủ đích
+### 5.2. Choosing an Intentional Discovery Strategy
 
-Ví dụ ưu tiên HTTP/3 nhưng cho phép discovery/fallback:
+Example preferring HTTP/3 while allowing discovery/fallback:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -177,7 +177,7 @@ HttpResponse<String> response = client.send(
 );
 ~~~
 
-Nếu nghiệp vụ bắt buộc chỉ dùng HTTP/3, cấu hình discovery rõ ràng:
+If business rules mandate HTTP/3 exclusively, configure discovery explicitly:
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(
@@ -191,273 +191,273 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ~~~
 
-Tiêu chí nghiệm thu phải phân biệt rõ hai trường hợp: ưu tiên HTTP/3 có fallback và HTTP/3-only. Không kiểm tra chỉ bằng `HttpClient.Version` đã cấu hình; cần xác nhận protocol thực tế bằng trace, server log hoặc công cụ quan sát phù hợp.
+Acceptance criteria must separate both cases clearly: HTTP/3-preferred with fallback vs. HTTP/3-only. Never check only the configured `HttpClient.Version`; verify the actual negotiated protocol via traces, server logs, or suitable observability tools.
 
-### 5.3. Nghiệm thu upload vùng file bằng FileChannel
+### 5.3. Accepting File-Range Uploads via `FileChannel`
 
-JDK 26 bổ sung `BodyPublishers.ofFileChannel(FileChannel, long, long)` để upload một vùng file mà không cần đọc toàn bộ file vào heap.
+JDK 26 adds `BodyPublishers.ofFileChannel(FileChannel, long, long)` to upload a file range without loading the entire file into the heap.
 
-Kiểm tra:
+Verify:
 
-- Offset và length hợp lệ.
-- Chỉ các byte trong vùng yêu cầu được gửi.
-- Dữ liệu nhận ở server khớp byte-for-byte với vùng file nguồn.
-- `FileChannel` được truyền vào không bị thay đổi vị trí hiện tại.
-- Backpressure, cancellation và lỗi đọc file được xử lý đúng.
-- Upload file lớn không làm heap tăng tương ứng với toàn bộ kích thước file.
+- Valid offset and length handling.
+- Only bytes within the requested range are transmitted.
+- Data received by the server matches the source file slice byte-for-byte.
+- The supplied `FileChannel`'s current position is left unchanged.
+- Backpressure, cancellation, and file read errors are handled properly.
+- Uploading large files does not grow heap usage proportionally to total file size.
 
-### 5.4. Kiểm tra thay đổi hành vi HTTP Client trong JDK 26
+### 5.4. Verifying HTTP Client Behavioral Changes in JDK 26
 
-Một số thay đổi hành vi cần có regression test nếu ứng dụng phụ thuộc vào chúng:
+Several behavioral changes warrant regression tests if your application relies on them:
 
-- `HttpRequest.Builder.timeout` hiện bao phủ cả việc tiêu thụ response body, không chỉ đến lúc nhận response headers.
-- Với HTTP/1.1 request dùng `BodyPublisher` báo `contentLength() == 0` và method không phải POST/PUT, HttpClient không còn tự gửi `Content-Length: 0` trong trường hợp tương ứng.
-- `BodyPublishers.ofFile` chuẩn hóa lỗi file không tồn tại thành `FileNotFoundException`.
-- HTTP server built-in thay đổi cách chia sẻ `HttpContext` attributes với từng `HttpExchange`; mỗi exchange có map riêng theo mặc định.
+- `HttpRequest.Builder.timeout` now covers consuming the response body, not just receiving response headers.
+- For HTTP/1.1 requests using a `BodyPublisher` reporting `contentLength() == 0` with methods other than POST/PUT, `HttpClient` no longer automatically sends `Content-Length: 0` in the corresponding cases.
+- `BodyPublishers.ofFile` standardizes missing-file errors to `FileNotFoundException`.
+- The built-in HTTP server changed how `HttpContext` attributes are shared with each `HttpExchange`; each exchange gets its own map by default.
 
-Không đưa mọi thay đổi này vào một test chung. Mỗi behavior cần một ca test có assertion cụ thể và chỉ áp dụng khi ứng dụng sử dụng chức năng liên quan.
+Do not lump all of these changes into a single test. Each behavior needs a focused test case with explicit assertions, applied only where the application uses that functionality.
 
-## 6. Tiêu chí nghiệm thu Primitive Patterns
+## 6. Primitive Patterns Acceptance Criteria
 
-Primitive types trong patterns, `instanceof` và `switch` vẫn là preview trong JDK 26. Trạng thái là preview lần thứ tư ở JDK 26 và tiếp tục được preview lần thứ năm ở JDK 27.
+Primitive types in patterns, `instanceof`, and `switch` remain in preview in JDK 26. The feature is in fourth preview in JDK 26 and fifth preview in JDK 27.
 
-### 6.1. Kiểm tra chức năng
+### 6.1. Functional Checks
 
-Với mọi pattern mới được sử dụng, cần kiểm tra:
+For every new pattern used, verify:
 
-- Nhánh đúng được chọn với từng kiểu primitive được hỗ trợ.
-- Giá trị nằm đúng biên của miền kiểu.
-- Chuyển đổi widening/narrowing tuân theo quy tắc của preview release đang dùng.
-- Guard `when` đúng với điều kiện nghiệp vụ.
-- `switch` xử lý đầy đủ các nhánh và không có nhánh vô tình bị chi phối.
-- Giá trị `NaN`, positive/negative infinity, `+0.0` và `-0.0` được xử lý theo đặc tả nghiệp vụ.
-- Kết quả tương đương implementation hiện tại ở mọi input hợp lệ.
+- The right branch is chosen for each supported primitive type.
+- Exact boundary values of each type's domain.
+- Widening/narrowing conversions follow the rules of the active preview release.
+- `when` guards match business logic accurately.
+- `switch` covers all cases with no unintended dominance.
+- `NaN`, positive/negative infinity, `+0.0`, and `-0.0` behave according to business specifications.
+- Results match the existing implementation across all valid inputs.
 
-Ví dụ ca kiểm thử:
+Sample test cases:
 
-| Nhóm | Giá trị kiểm thử | Assertion |
+| Group | Test Values | Assertion |
 |---|---|---|
-| Integer boundary | `Integer.MIN_VALUE`, `Integer.MAX_VALUE` | Không overflow hoặc rẽ nhánh sai |
-| Floating boundary | `NaN`, `POSITIVE_INFINITY` | Nhánh theo đặc tả được chọn |
-| Signed zero | `+0.0`, `-0.0` | Không làm mất khác biệt nếu nghiệp vụ cần phân biệt |
-| Conversion | Các cặp primitive có quan hệ chuyển đổi | Chỉ chấp nhận conversion được đặc tả cho phép |
-| Guard | Giá trị sát ngưỡng `when` | Nhánh đúng tại biên |
-| Switch coverage | Mọi giá trị và pattern label | Không thiếu nhánh, không có dominance ngoài dự kiến |
+| Integer boundary | `Integer.MIN_VALUE`, `Integer.MAX_VALUE` | No overflow or wrong branch selection |
+| Floating boundary | `NaN`, `POSITIVE_INFINITY` | Specified branch is selected |
+| Signed zero | `+0.0`, `-0.0` | Preserves distinction if business rules differentiate them |
+| Conversion | Primitive pairs with conversion relationships | Accepts only conversions allowed by the spec |
+| Guard | Values right at `when` thresholds | Accurate branch selection at boundaries |
+| Switch coverage | All values and pattern labels | Complete coverage, no unintended dominance |
 
-### 6.2. Không nhầm preview với stable
+### 6.2. Do Not Confuse Preview with Stable
 
-Build và chạy bằng cùng release JDK:
+Build and run on the exact same JDK release:
 
 ~~~bash
 javac --release 26 --enable-preview -Xlint:preview -d out src/main/java/example/PatternDemo.java
 java --enable-preview -cp out example.PatternDemo
 ~~~
 
-Không được compile preview bằng JDK 26 rồi lấy class file đó chạy trên JDK 27 chỉ bằng cách thêm `--enable-preview`. Class file phụ thuộc preview của một release chỉ được chạy với đúng release đó.
+Never compile preview code with JDK 26 and run those class files on JDK 27 merely by adding `--enable-preview`. Class files depending on a release's preview run only on that release.
 
-Nếu kiểm tra JDK 27, compile lại bằng JDK 27 compiler với `--release 27 --enable-preview`, sau đó chạy bằng JDK 27 với `--enable-preview`. API hoặc quy tắc preview có thể đã thay đổi.
+When testing on JDK 27, recompile with the JDK 27 compiler using `--release 27 --enable-preview`, then run on JDK 27 with `--enable-preview`. Preview APIs or rules may have changed.
 
-## 7. Tiêu chí nghiệm thu Structured Concurrency
+## 7. Structured Concurrency Acceptance Criteria
 
-Structured Concurrency là preview API trên JDK 26 và JDK 27. Cần đánh giá đúng phiên bản API vì `StructuredTaskScope`, Joiner, Subtask và các kiểu exception/configuration có thể thay đổi giữa các preview round.
+Structured Concurrency is a preview API in both JDK 26 and JDK 27. Evaluate the exact API version because `StructuredTaskScope`, `Joiner`, `Subtask`, and exception/configuration types can change between preview rounds.
 
-### 7.1. Kiểm tra vòng đời tác vụ
+### 7.1. Task Lifecycle Checks
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| SC-01 | Mọi subtask thành công | Scope join và trả kết quả theo Joiner |
-| SC-02 | Một subtask thất bại | Kết quả lỗi được truyền theo policy; các subtask liên quan được hủy nếu Joiner yêu cầu |
-| SC-03 | Caller bị interrupt | Scope xử lý interruption đúng hợp đồng và không để task mồ côi |
-| SC-04 | Deadline hết hạn | Scope được cancel; caller nhận kết quả/exception đã định nghĩa |
-| SC-05 | Subtask chậm hoặc treo | Timeout/cancellation giải phóng tài nguyên theo thiết kế |
-| SC-06 | Scope lồng nhau | Thứ tự đóng scope hợp lệ; không có structure violation |
-| SC-07 | Resource trong subtask | Socket, response body, file và database resource được đóng |
-| SC-08 | Context propagation | Scoped values/security context được kế thừa theo thiết kế và không rò rỉ sang request khác |
+| SC-01 | All subtasks succeed | Scope joins and returns result per `Joiner` |
+| SC-02 | One subtask fails | Error propagates per policy; sibling subtasks cancelled if `Joiner` requires |
+| SC-03 | Caller is interrupted | Scope handles interruption per contract without leaving orphan tasks |
+| SC-04 | Deadline expires | Scope is cancelled; caller receives defined result/exception |
+| SC-05 | Slow or hung subtask | Timeout/cancellation releases resources as designed |
+| SC-06 | Nested scopes | Scope close order is valid; no structure violations |
+| SC-07 | Resources inside subtasks | Sockets, response bodies, files, and database resources are closed |
+| SC-08 | Context propagation | Scoped values/security context propagate as designed and never leak across requests |
 
-### 7.2. Kiểm tra không có tác vụ mồ côi
+### 7.2. Verifying No Orphan Tasks Remain
 
-Sau khi request hoàn tất hoặc thất bại:
+After a request finishes or fails:
 
-- Không còn subtask chạy ngầm ngoài lifetime của scope.
-- Không giữ thread hoặc resource do task đã bị hủy.
-- Không bỏ qua exception từ subtask.
-- Không trả response thành công khi task bắt buộc chưa hoàn tất.
-- Không để timeout ở tầng HTTP nhưng subtask vẫn tiếp tục thực hiện side effect.
+- No background subtasks continue running beyond the scope's lifetime.
+- No threads or resources are retained by cancelled tasks.
+- Subtask exceptions are never silently dropped.
+- A success response is never returned when a mandatory task has not completed.
+- An HTTP-layer timeout does not leave subtasks continuing side effects in the background.
 
-Với tác vụ có side effect như ghi database hoặc gửi lệnh thanh toán, cancellation không tự động rollback hành động đã được gửi ra hệ thống bên ngoài. Tiêu chí cần kiểm tra tính idempotent, transaction boundary và khả năng bù trừ theo nghiệp vụ.
+For tasks with external side effects such as database writes or payment calls, cancellation does not automatically roll back actions already sent externally. Criteria must check idempotency, transaction boundaries, and business compensation logic.
 
-### 7.3. Build/test riêng cho preview
+### 7.3. Dedicated Build/Test for Preview
 
 ~~~bash
 javac --release 26 --enable-preview -Xlint:preview -d out src/main/java/example/ConcurrentService.java
 java --enable-preview -cp out example.ConcurrentService
 ~~~
 
-Tạo lane riêng cho JDK 26 và JDK 27. Không đưa preview API vào public library hoặc module dùng chung nếu consumer không thể khóa đúng JDK release.
+Maintain separate lanes for JDK 26 and JDK 27. Do not expose preview APIs in public libraries or shared modules where consumers cannot pin the exact JDK release.
 
-## 8. Tiêu chí nghiệm thu Vector API
+## 8. Vector API Acceptance Criteria
 
-Vector API trong JDK 26 là incubator module lần thứ mười một. Trên JDK 27, API tiếp tục là incubator lần thứ mười hai. Module `jdk.incubator.vector` chưa phải Java SE stable API và có thể thay đổi hoặc bị loại bỏ trong tương lai.
+Vector API in JDK 26 is in its eleventh incubator round. In JDK 27, it moves to its twelfth incubator. The `jdk.incubator.vector` module is not a stable Java SE API and may change or be removed in the future.
 
-### 8.1. Kiểm tra tính đúng đắn
+### 8.1. Correctness Checks
 
-Vector implementation phải cho kết quả tương đương scalar reference trong miền dữ liệu đã cam kết.
+The vector implementation must match the scalar reference across the committed input domain.
 
-| Nhóm test | Nội dung |
+| Test Category | Coverage |
 |---|---|
-| Vector lanes | Số phần tử bằng đúng số lane, lớn hơn một vector và nhỏ hơn một vector |
-| Tail handling | Số phần tử không chia hết cho vector length |
-| Mask | Mask đúng với lane hợp lệ, không đọc/ghi ngoài mảng |
-| Boundary | Mảng rỗng, một phần tử, kích thước lớn, offset khác 0 |
-| Numeric | Overflow, underflow, NaN, infinity, signed zero và rounding |
-| Alignment | Offset và địa chỉ không căn chỉnh nếu implementation hỗ trợ |
-| Data types | Các primitive type thực sự được thuật toán dùng |
-| Concurrency | Nhiều request cùng gọi vector routine không chia sẻ mutable state ngoài ý muốn |
+| Vector lanes | Element counts equal to, greater than, and smaller than one vector |
+| Tail handling | Element counts not evenly divisible by vector length |
+| Mask | Masks align with valid lanes; no out-of-bounds reads or writes |
+| Boundary | Empty arrays, single elements, large sizes, non-zero offsets |
+| Numeric | Overflow, underflow, `NaN`, infinity, signed zero, and rounding |
+| Alignment | Unaligned offsets and addresses if supported by implementation |
+| Data types | All primitive types actually used by the algorithm |
+| Concurrency | Concurrent callers of vector routines share no unintended mutable state |
 
-Không so sánh floating-point bằng `==` nếu thuật toán có phép toán mà thứ tự thực thi có thể làm thay đổi rounding. Xác định trước tiêu chí sai số tuyệt đối/tương đối và các trường hợp cần bitwise equality.
+Never compare floating-point numbers with `==` when operation reordering can alter rounding. Define absolute/relative error tolerances and cases requiring bitwise equality beforehand.
 
-### 8.2. Kiểm tra hiệu năng trên nhiều CPU
+### 8.2. Performance Checks Across CPUs
 
-Vector API chỉ có lợi khi runtime và CPU hỗ trợ các vector instruction phù hợp. Phải đo trên các kiến trúc production, chẳng hạn x86-64 và AArch64 nếu hệ thống triển khai trên cả hai.
+The Vector API pays off only when the runtime and CPU support suitable vector instructions. Measure on actual production architectures—for instance, both x86-64 and AArch64 if deployed on both.
 
-Nghiệm thu cần trả lời:
+Acceptance must answer:
 
-- Vector implementation có nhanh hơn scalar baseline trên CPU mục tiêu không?
-- Trên CPU khác, có hoạt động đúng và có fallback phù hợp không?
-- Kích thước dữ liệu nhỏ có bị overhead lớn hơn scalar không?
-- Tail handling và mask có làm mất lợi ích hiệu năng không?
-- Allocation hoặc memory bandwidth có trở thành bottleneck không?
-- JIT có thực sự tạo vector code trong workload production-like không?
+- Is the vector implementation faster than the scalar baseline on the target CPU?
+- On other CPUs, does it produce right results with an acceptable fallback?
+- Do small input sizes incur higher overhead than scalar code?
+- Do tail handling and masking erase performance gains?
+- Do allocations or memory bandwidth become bottlenecks?
+- Does the JIT actually emit vector instructions under production-like workloads?
 
-### 8.3. Module và build
+### 8.3. Modules and Builds
 
-Trên classpath/unnamed module, có thể khai báo module lúc compile và run:
+On the classpath/unnamed module, declare the module at both compile time and runtime:
 
 ~~~bash
 javac --add-modules jdk.incubator.vector -d out src/main/java/example/VectorDemo.java
 java --add-modules jdk.incubator.vector -cp out example.VectorDemo
 ~~~
 
-Trong ứng dụng modular, khai báo `requires jdk.incubator.vector;` trong `module-info.java`.
+In modular applications, declare `requires jdk.incubator.vector;` in `module-info.java`.
 
-`--enable-preview` không thay thế `--add-modules jdk.incubator.vector`. Preview và incubator là hai cơ chế khác nhau.
+`--enable-preview` does not substitute for `--add-modules jdk.incubator.vector`. Preview and incubator are distinct mechanisms.
 
-Giữ vector-specific code trong một module/adapter riêng. Cung cấp scalar implementation làm kết quả tham chiếu và fallback khi ứng dụng chạy trên runtime không có module incubator hoặc khi chưa chấp nhận API đó.
+Keep vector-specific code isolated in a dedicated module or adapter. Provide a scalar implementation both as the reference oracle and as a fallback when running on runtimes without the incubator module or before the API is approved.
 
-## 9. Tiêu chí nghiệm thu bảo mật
+## 9. Security Acceptance Criteria
 
-Các cải tiến bảo mật phải được kiểm tra bằng test tích hợp và policy thực tế, không chỉ bằng unit test gọi API.
+Security improvements must be verified with integration tests and realistic policies, not only unit tests calling APIs directly.
 
-### 9.1. Thuật toán và provider
+### 9.1. Algorithms and Providers
 
-Với các policy như `jdk.crypto.disabledAlgorithms`, `jdk.tls.disabledAlgorithms` và `jdk.certpath.disabledAlgorithms`, xác nhận từng phạm vi:
+For policies such as `jdk.crypto.disabledAlgorithms`, `jdk.tls.disabledAlgorithms`, and `jdk.certpath.disabledAlgorithms`, verify each scope:
 
-- Dịch vụ JCA/JCE bị hạn chế không được sử dụng.
-- TLS không thương lượng protocol/cipher/signature đã bị chặn.
-- PKIX từ chối certificate path có thuật toán/key size vi phạm.
-- Thuật toán legacy không bị nhầm với thuật toán disabled.
-- Provider thực tế được ghi nhận và nằm trong danh sách được hỗ trợ.
+- Restricted JCA/JCE services cannot be used.
+- TLS does not negotiate blocked protocols, ciphers, or signatures.
+- PKIX rejects certificate paths violating algorithm or key-size constraints.
+- Legacy algorithms are not conflated with disabled algorithms.
+- Active providers are logged and belong to the approved list.
 
-Không làm test pass bằng cách bỏ các policy bảo mật hoặc tắt certificate/hostname validation.
+Never make a test pass by relaxing security policies or disabling certificate/hostname validation.
 
-### 9.2. TLS và certificate
+### 9.2. TLS and Certificates
 
-Các ca test tối thiểu:
+Minimum test cases:
 
-- Certificate hợp lệ, hostname đúng và chain được tin cậy.
-- Certificate hết hạn, hostname sai hoặc chain không đầy đủ.
-- Certificate sử dụng thuật toán/key size bị policy chặn.
-- Trust anchor bị distrust theo policy.
-- TLS handshake với peer chỉ hỗ trợ protocol/cipher bị chặn.
-- TLS handshake với peer hỗ trợ cấu hình hiện hành.
-- Client/server certificate selection đúng với signature schemes và named groups.
+- Valid certificate, matching hostname, and trusted chain.
+- Expired certificate, mismatched hostname, or incomplete chain.
+- Certificate using a policy-blocked algorithm or key size.
+- Trust anchor distrusted by policy.
+- TLS handshake with a peer supporting only blocked protocols/ciphers.
+- TLS handshake with a peer supporting current configurations.
+- Proper client/server certificate selection for signature schemes and named groups.
 
-### 9.3. Tiêu chí bảo mật dữ liệu
+### 9.3. Data Security Criteria
 
-- Không ghi private key, password, token hoặc raw secret vào test log.
-- Không đưa dữ liệu production nhạy cảm vào benchmark/training.
-- Các cache, PEM artifact, keystore và certificate test được quản lý quyền truy cập.
-- Không tắt validation để vượt qua lỗi môi trường.
-- Kết quả fail phải có log đủ để xác định policy/provider đã từ chối ở tầng nào.
+- Never write private keys, passwords, tokens, or raw secrets into test logs.
+- Never feed sensitive production data into benchmarks or training runs.
+- Restrict access permissions on caches, PEM artifacts, keystores, and test certificates.
+- Never disable validation to work around environment issues.
+- Failure logs must clearly show which layer's policy/provider rejected the operation.
 
-## 10. Tiêu chí nghiệm thu tối ưu JVM
+## 10. JVM Optimization Acceptance Criteria
 
-Các thay đổi G1 và AOT cache là tối ưu runtime. Không cần thêm API ứng dụng, nhưng phải chứng minh tác động bằng phép đo có kiểm soát.
+G1 and AOT cache improvements are runtime optimizations. They require no application API changes, yet their impact must be demonstrated through controlled measurements.
 
-### 10.1. G1 throughput
+### 10.1. G1 Throughput
 
-JEP 522 cải thiện throughput bằng cách giảm đồng bộ giữa application threads và GC refinement threads. Nghiệm thu bằng workload có nhiều cập nhật object reference:
+JEP 522 improves throughput by reducing synchronization between application threads and GC refinement threads. Verify with workloads involving frequent object reference updates:
 
-- So sánh cùng ứng dụng, dữ liệu, heap, collector và phần cứng.
-- Đo throughput và CPU utilization.
-- Theo dõi GC pause p50/p95/p99 và tổng thời gian pause.
-- Kiểm tra heap occupancy, allocation rate và native memory.
-- Không giả định mọi workload đều tăng tốc cùng một tỷ lệ.
+- Compare identical application code, datasets, heap sizing, collector, and hardware.
+- Measure throughput and CPU utilization.
+- Track GC pause p50/p95/p99 and total pause time.
+- Check heap occupancy, allocation rate, and native memory.
+- Do not assume every workload scales by the same speedup ratio.
 
-JDK 27 đưa G1 thành collector mặc định trong mọi môi trường. Nếu hỗ trợ JDK 27, cần kiểm tra ứng dụng trước đây dùng Serial GC theo ergonomics trên container nhỏ có chuyển sang G1 hay không.
+JDK 27 makes G1 the default collector in all environments. If supporting JDK 27, check whether applications that previously selected Serial GC via ergonomics in small containers switch to G1.
 
-### 10.2. AOT cache
+### 10.2. AOT Cache
 
-JEP 516 giúp AOT object caching hoạt động với mọi GC, gồm ZGC. Nghiệm thu cần có hai cấu hình:
+JEP 516 enables AOT object caching with every GC, including ZGC. Acceptance requires two configurations:
 
-- Không dùng cache để tạo baseline.
-- Dùng cache được tạo từ đúng JDK, OS, CPU, application artifact và classpath.
+- Baseline without cache.
+- Candidate using a cache built from the exact JDK, OS, CPU, application artifact, and classpath.
 
-Đo:
+Measure:
 
-- Process startup và readiness time.
-- First useful request.
-- Warmup time đến throughput ổn định.
-- CPU và RSS trong startup.
-- Kích thước file cache.
-- Thời gian training và assembly.
-- Tỷ lệ cache được nạp thành công ở production.
+- Process startup and readiness time.
+- Time to first useful request.
+- Warmup time to steady-state throughput.
+- CPU and RSS during startup.
+- Cache file size.
+- Training and assembly duration.
+- Production cache load success rate.
 
-Cache không tương thích phải fallback theo chế độ triển khai đã chọn. Với production, cần xác nhận ứng dụng vẫn chạy đúng khi cache bị thiếu hoặc không sử dụng được.
+Incompatible caches must fall back per the chosen deployment mode. For production, verify the application still runs properly when the cache is absent or unusable.
 
-### 10.3. Compact Object Headers trên JDK 27
+### 10.3. Compact Object Headers in JDK 27
 
-JDK 27 bật Compact Object Headers mặc định trong HotSpot. Nếu hỗ trợ JDK 27, đo:
+JDK 27 enables Compact Object Headers by default in HotSpot. When supporting JDK 27, measure:
 
-- Heap used/committed và RSS.
-- Throughput/latency ở workload tạo nhiều object.
-- Startup và GC pause.
-- Tương thích với JNI/JVMTI agent hoặc thư viện có giả định về object layout.
+- Heap used/committed and RSS.
+- Throughput/latency on object-allocation-heavy workloads.
+- Startup and GC pauses.
+- Compatibility with JNI/JVMTI agents or libraries making assumptions about object layout.
 
-Native code không được suy đoán hoặc truy cập trực tiếp layout nội bộ của object. Chỉ dùng các JNI/JVMTI contract được tài liệu công bố.
+Native code must never guess or directly read internal object layouts. Use only documented JNI/JVMTI contracts.
 
-## 11. Tiêu chí nghiệm thu hiệu năng
+## 11. Performance Acceptance Criteria
 
-### 11.1. Chọn chỉ số theo loại thay đổi
+### 11.1. Selecting Metrics by Change Type
 
-| Chỉ số | Ý nghĩa | Áp dụng |
+| Metric | Meaning | Applies To |
 |---|---|---|
-| Startup time | Thời gian từ process start đến readiness | AOT, runtime upgrade |
-| Warmup time | Thời gian đến khi throughput/latency ổn định | AOT, JIT, vector |
-| Throughput | Request hoặc công việc hoàn thành mỗi giây | HTTP, concurrency, Vector, G1 |
-| p50/p95/p99 latency | Độ trễ ở các phân vị | HTTP, structured concurrency, G1 |
-| CPU utilization | CPU ứng dụng và GC tiêu thụ | Vector, G1, HTTP/3, AOT |
-| Heap/RSS | Bộ nhớ heap và tổng process | Vector, G1, AOT, object headers |
-| Allocation rate | Tốc độ cấp phát object | G1, structured concurrency |
-| GC pause | Thời gian dừng do GC | G1 |
-| Network metrics | RTT, retransmission, packet loss, UDP/TCP, bytes | HTTP/3 |
-| Error/cancel rate | Tỷ lệ request hoặc task lỗi/hủy | HTTP, structured concurrency |
+| Startup time | Time from process start to readiness | AOT, runtime upgrades |
+| Warmup time | Time until throughput/latency stabilizes | AOT, JIT, vector |
+| Throughput | Requests or work units completed per second | HTTP, concurrency, Vector, G1 |
+| p50/p95/p99 latency | Latency at key percentiles | HTTP, structured concurrency, G1 |
+| CPU utilization | CPU consumed by application and GC | Vector, G1, HTTP/3, AOT |
+| Heap/RSS | Heap and total process memory | Vector, G1, AOT, object headers |
+| Allocation rate | Object allocation rate | G1, structured concurrency |
+| GC pause | Stop-the-world GC pause duration | G1 |
+| Network metrics | RTT, retransmissions, packet loss, UDP/TCP, bytes | HTTP/3 |
+| Error/cancel rate | Percentage of failed or cancelled requests/tasks | HTTP, structured concurrency |
 
-Không dùng một chỉ số duy nhất. Ví dụ throughput tăng nhưng p99 latency vượt SLA thì thay đổi vẫn không đạt.
+Never rely on a single metric. If throughput increases while p99 latency breaches SLA, the change still fails acceptance.
 
-### 11.2. Xác định ngưỡng trước khi benchmark
+### 11.2. Defining Thresholds Before Benchmarking
 
-Mỗi dự án phải định nghĩa:
+Every project must define:
 
-- SLO p95/p99 cho endpoint quan trọng.
-- Throughput tối thiểu tại tải dự kiến.
-- CPU quota và giới hạn memory.
+- p95/p99 SLOs for critical endpoints.
+- Minimum throughput at expected load.
+- CPU quota and memory limits.
 - Startup/readiness budget.
-- Warmup budget khi scale-out.
-- Tỷ lệ lỗi và timeout cho phép.
-- Regression tolerance cho các chỉ số không phải mục tiêu chính.
+- Warmup budget during scale-out.
+- Permitted error and timeout rates.
+- Regression tolerance for secondary metrics.
 
-Ví dụ minh họa về cấu trúc ngưỡng:
+Illustrative threshold template:
 
 ~~~text
 Throughput >= [project minimum]
@@ -468,127 +468,127 @@ RSS <= [container memory budget]
 Error rate <= [error budget]
 ~~~
 
-Thay các placeholder bằng số đã được product/operations chấp thuận. Không lấy số trong ví dụ của tài liệu hoặc benchmark máy cá nhân làm SLO production.
+Replace placeholders with numbers approved by product and operations. Never use numbers from documentation examples or personal laptop benchmarks as production SLOs.
 
-### 11.3. Benchmark có thể lặp lại
+### 11.3. Repeatable Benchmarks
 
-Giữ các điều kiện giống nhau giữa baseline và candidate:
+Keep conditions identical between baseline and candidate:
 
-1. Cùng JDK vendor, feature release và update build, trừ phiên bản đang được so sánh.
-2. Cùng CPU model, OS, container CPU quota và memory limit.
-3. Cùng heap options, GC collector và JVM flags nếu đang so sánh riêng một tính năng.
-4. Cùng application artifact, dependency, dữ liệu và cấu hình.
-5. Cùng số client, concurrency, request mix và thời lượng tải.
-6. Có warmup trước khi đo steady state.
-7. Chạy nhiều fork/lần đo và báo cáo median, percentile cùng độ phân tán.
-8. Lưu log, JFR, benchmark output và version metadata.
+1. Same JDK vendor, feature release, and update build, except for the version under comparison.
+2. Same CPU model, OS, container CPU quota, and memory limit.
+3. Same heap options, GC collector, and JVM flags when isolating a single feature.
+4. Same application artifact, dependencies, dataset, and configuration.
+5. Same client count, concurrency, request mix, and load duration.
+6. Warmup phase before measuring steady state.
+7. Multiple forks/runs reporting medians, percentiles, and variance.
+8. Archived logs, JFR recordings, benchmark outputs, and version metadata.
 
-Với microbenchmark JVM, dùng JMH thay cho tự đo thời gian bằng `System.nanoTime()` trong một vòng lặp đơn giản. Với end-to-end performance, dùng load generator và production-like environment.
+For JVM microbenchmarks, use JMH instead of timing simple loops with `System.nanoTime()`. For end-to-end performance, use a load generator in a production-like environment.
 
-### 11.4. Không để benchmark tạo kết luận sai
+### 11.4. Avoiding Misleading Benchmark Conclusions
 
-Tránh các lỗi:
+Avoid these pitfalls:
 
-- Chạy chỉ một lần rồi kết luận.
-- Đo khi JIT chưa warmup.
-- So sánh cold start với warm start.
-- Dùng dữ liệu nhỏ không đại diện production.
-- Chạy baseline và candidate trên hai máy khác nhau.
-- Thay nhiều JVM flags cùng lúc nên không biết thay đổi nào tạo kết quả.
-- Chỉ đo average latency mà bỏ qua p95/p99.
-- Chỉ đo CPU mà bỏ qua memory và GC.
-- Chỉ đo vector microbenchmark mà không đo toàn ứng dụng.
-- Bỏ qua CPU throttling, network congestion và storage page cache.
+- Drawing conclusions from a single run.
+- Measuring before JIT warmup completes.
+- Comparing cold start against warm start.
+- Using tiny datasets unrepresentative of production.
+- Running baseline and candidate on different machines.
+- Changing multiple JVM flags simultaneously so attribution is lost.
+- Tracking only average latency while ignoring p95/p99.
+- Measuring CPU while ignoring memory and GC.
+- Measuring only a vector microbenchmark without whole-application measurements.
+- Ignoring CPU throttling, network congestion, and storage page cache effects.
 
-## 12. Tiêu chí nghiệm thu tương thích
+## 12. Compatibility Acceptance Criteria
 
-Oracle phân loại compatibility thành ba nhóm: source, binary và behavioral. Cả ba đều cần được kiểm tra khi nâng JDK.
+Oracle classifies compatibility into three areas: source, binary, and behavioral. All three must be tested during a JDK upgrade.
 
-### 12.1. Source compatibility
+### 12.1. Source Compatibility
 
-Source compatibility trả lời: source hiện tại có compile được trên compiler mục tiêu không?
+Source compatibility asks: does existing source code compile on the target compiler?
 
-Kiểm tra:
+Check:
 
-- API mới/đã đổi package/module có được tham chiếu đúng không.
-- Compiler có phát hiện overload ambiguity hoặc method reference không còn hợp lệ không.
-- Preview feature có được bật đúng release không.
-- Incubator module có được resolve không.
-- Warning deprecation/removal có được xử lý không.
-- Annotation processor, code generator và compiler plugin có hỗ trợ JDK mới không.
+- Are new or relocated packages/modules referenced properly?
+- Does the compiler flag overload ambiguities or newly invalid method references?
+- Are preview features enabled for the exact release?
+- Are incubator modules resolved?
+- Are deprecation/removal warnings handled?
+- Do annotation processors, code generators, and compiler plugins support the new JDK?
 
-JDK 26 `javac` có thể từ chối một số source method reference mà compiler trước đó chấp nhận do áp dụng đầy đủ capture conversion theo JLS. Vì vậy, không chỉ compile file mới; cần compile lại toàn bộ module và generated source.
+JDK 26 `javac` may reject certain method references previously accepted due to full JLS capture conversion rules. Therefore, do not compile only newly added files; recompile entire modules and generated sources.
 
-### 12.2. Binary compatibility
+### 12.2. Binary Compatibility
 
-Binary compatibility trả lời: class file đã biên dịch có thể link và nạp trên runtime mới không?
+Binary compatibility asks: can already-compiled class files link and load on the new runtime?
 
-Kiểm tra:
+Check:
 
-- Thư viện bên thứ ba có dùng API đã bị loại bỏ không.
-- JNI/JVMTI/native agent có giả định về layout hoặc internal JDK representation không.
-- Module descriptor, service provider và reflection có hoạt động không.
-- Preview class file có bị đưa sang JDK khác release không.
-- Classpath/module path production có giống cấu hình test không.
+- Do third-party libraries call removed APIs?
+- Do JNI/JVMTI/native agents make assumptions about internal JDK layouts or representations?
+- Do module descriptors, service providers, and reflection still work?
+- Were preview class files carried over to another JDK release?
+- Do production classpath/module path settings match test configurations?
 
-Không truy cập trực tiếp JDK internal API hoặc JVM object layout. Nếu native library phụ thuộc chi tiết nội bộ không được công bố, nâng JDK có thể làm binary đó không còn hoạt động.
+Never access internal JDK APIs or JVM object layouts directly. If a native library relies on unpublished internal details, upgrading the JDK can break that binary.
 
-### 12.3. Behavioral compatibility
+### 12.3. Behavioral Compatibility
 
-Behavioral compatibility trả lời: chương trình vẫn có hành vi giống hợp đồng trước đây không?
+Behavioral compatibility asks: does the program still behave according to its prior contract?
 
-Các thay đổi JDK 26 cần kiểm tra nếu ứng dụng có sử dụng:
+JDK 26 changes to verify if used by your application:
 
-| Thành phần | Thay đổi cần kiểm tra |
+| Component | Change to Check |
 |---|---|
-| `HttpRequest.timeout` | Timeout hiện bao phủ cả việc tiêu thụ response body |
-| HTTP/1.1 request không body | `Content-Length: 0` không còn tự gửi trong trường hợp method không phải POST/PUT |
-| Built-in `HttpServer` | `HttpContext` attributes không còn được chia sẻ với mọi exchange theo mặc định |
-| RMI TLS | Endpoint identification được bật mặc định |
-| `Cipher.getInstance` | `NoSuchPaddingException` có thể được ném trực tiếp thay vì bọc trong `NoSuchAlgorithmException` |
-| `jmethodID` trong native code | Không được giả định đây là con trỏ trực tiếp tới JVM Method |
+| `HttpRequest.timeout` | Timeout now covers consuming the response body |
+| HTTP/1.1 requests without body | `Content-Length: 0` is no longer automatically sent for methods other than POST/PUT |
+| Built-in `HttpServer` | `HttpContext` attributes are no longer shared across exchanges by default |
+| RMI TLS | Endpoint identification is enabled by default |
+| `Cipher.getInstance` | `NoSuchPaddingException` may be thrown directly instead of wrapped in `NoSuchAlgorithmException` |
+| `jmethodID` in native code | Must not be assumed to be a direct pointer to a JVM `Method` |
 
-Chỉ áp dụng test cho các module đang dùng API liên quan. Mục tiêu là xác nhận hợp đồng ứng dụng, không phải kiểm tra mọi thay đổi của JDK bằng một bộ test khổng lồ không có phân loại.
+Apply tests strictly to modules using the relevant APIs. The goal is verifying application contracts, not blindly testing every JDK release note in one monolithic suite.
 
-## 13. Ma trận tương thích JDK và môi trường
+## 13. JDK and Environment Compatibility Matrix
 
-Một ma trận phù hợp cho dự án đang nâng lên Java 26 có thể gồm:
+A suitable matrix for a project upgrading to Java 26 may include:
 
-| Lane | JDK | Mục đích |
+| Lane | JDK | Purpose |
 |---|---|---|
-| Baseline | JDK hiện tại của production, ví dụ JDK 25 | Đối chiếu hành vi và hiệu năng trước nâng cấp |
-| Candidate | JDK 26 GA/update được chọn | Kiểm tra tính năng và thay đổi của Java 26 |
-| Forward compatibility | JDK 27 GA nếu dự án hỗ trợ | Kiểm tra API stable và thay đổi runtime tiếp theo |
-| Preview 26 | JDK 26 với `--enable-preview` | Chỉ kiểm tra primitive patterns, structured concurrency, PEM, lazy constants |
-| Preview 27 | JDK 27 với `--enable-preview` | Kiểm tra preview round tương ứng của JDK 27 |
-| Vector 26 | JDK 26 với `--add-modules jdk.incubator.vector` | Kiểm tra incubator API và hiệu năng SIMD |
-| Vector 27 | JDK 27 với incubator API tương ứng | Kiểm tra thay đổi module/API và hiệu năng |
-| CPU matrix | x86-64 và AArch64 nếu production dùng cả hai | Kiểm tra vector instruction và runtime-specific behavior |
-| Network matrix | HTTP/3 có/không, UDP bị chặn, proxy, TLS peer khác nhau | Kiểm tra protocol negotiation và fallback |
+| Baseline | Current production JDK, e.g., JDK 25 | Reference behavior and performance prior to upgrade |
+| Candidate | Selected JDK 26 GA/update | Verify Java 26 features and changes |
+| Forward compatibility | JDK 27 GA if supported | Verify stable APIs and upcoming runtime changes |
+| Preview 26 | JDK 26 with `--enable-preview` | Verify only primitive patterns, structured concurrency, PEM, lazy constants |
+| Preview 27 | JDK 27 with `--enable-preview` | Verify corresponding JDK 27 preview rounds |
+| Vector 26 | JDK 26 with `--add-modules jdk.incubator.vector` | Verify incubator API and SIMD performance |
+| Vector 27 | JDK 27 with matching incubator API | Verify module/API changes and performance |
+| CPU matrix | x86-64 and AArch64 if production runs both | Verify vector instructions and architecture-specific behavior |
+| Network matrix | HTTP/3 enabled/disabled, UDP blocked, proxies, varied TLS peers | Verify protocol negotiation and fallback |
 
-Không cần chạy mọi lane cho mọi commit. Có thể chia thành smoke test nhanh cho pull request, regression đầy đủ trước release và performance suite định kỳ. Nhưng trước khi phát hành, tất cả lane liên quan đến runtime production phải đạt.
+You do not need to run every lane on every commit. Split them into fast smoke checks on pull requests, full regressions before release, and scheduled performance suites. Before release, however, every lane covering production runtimes must pass.
 
-## 14. Build và test đúng với preview/incubator
+## 14. Building and Testing Properly with Preview and Incubator
 
-### 14.1. API stable
+### 14.1. Stable APIs
 
-Dùng `--release` để giới hạn ngôn ngữ và Java SE API theo version mục tiêu:
+Use `--release` to restrict language rules and Java SE APIs to the target version:
 
 ~~~bash
 javac --release 26 -Xlint:all -d out src/main/java/example/App.java
 java -cp out example.App
 ~~~
 
-Nếu dự án cần chạy trên Java 25, build bằng `--release 25` và không dùng API chỉ có từ JDK 26.
+If the project must still run on Java 25, build with `--release 25` and avoid APIs introduced in JDK 26.
 
-### 14.2. Preview trên JDK 26
+### 14.2. Preview on JDK 26
 
 ~~~bash
 javac --release 26 --enable-preview -Xlint:preview -d out src/main/java/example/PreviewDemo.java
 java --enable-preview -cp out example.PreviewDemo
 ~~~
 
-Phải bật preview ở cả compile time và run time. Preview class file của JDK 26 gắn với preview của JDK 26; không dùng lại trên JDK 27.
+Enable preview at both compile time and runtime. JDK 26 preview class files belong exclusively to JDK 26 preview; do not reuse them on JDK 27.
 
 ### 14.3. Incubator Vector API
 
@@ -597,122 +597,122 @@ javac --add-modules jdk.incubator.vector -d out src/main/java/example/VectorDemo
 java --add-modules jdk.incubator.vector -cp out example.VectorDemo
 ~~~
 
-Trong ứng dụng modular, khai báo `requires jdk.incubator.vector;` trong `module-info.java`. Không nhầm `--add-modules` với `--enable-preview`.
+In modular applications, declare `requires jdk.incubator.vector;` in `module-info.java`. Do not confuse `--add-modules` with `--enable-preview`.
 
-### 14.4. Không gộp preview/incubator vào build production stable
+### 14.4. Do Not Mix Preview/Incubator into Stable Production Builds
 
-Tạo profile/lane riêng để:
+Create separate profiles/lanes to:
 
-- Build stable source không bật preview.
-- Build preview source bằng đúng JDK release.
-- Build Vector API với module incubator.
-- Chạy test runtime bằng cùng feature release.
-- Kiểm tra dependency tree không vô tình kéo preview/incubator vào artifact stable.
-- Chỉ đóng gói production artifact từ lane stable đã được phê duyệt.
+- Build stable sources without preview enabled.
+- Build preview sources using the exact matching JDK release.
+- Build Vector API code with the incubator module.
+- Run runtime tests on the same feature release.
+- Verify the dependency tree does not pull preview/incubator artifacts into stable artifacts.
+- Package production artifacts solely from approved stable lanes.
 
-## 15. Mẫu ma trận nghiệm thu theo tính năng
+## 15. Feature-by-Feature Acceptance Matrix Template
 
-Bảng dưới đây có thể dùng làm khung cho test plan của dự án. Bổ sung owner, ngưỡng và test ID cụ thể trước khi release.
+Use the table below as a scaffold for your project test plan. Add specific owners, thresholds, and test IDs before release.
 
-| Nhóm | Chức năng | Hiệu năng | Tương thích |
+| Area | Functionality | Performance | Compatibility |
 |---|---|---|---|
-| HTTP/3 | Protocol, TLS, body, redirect, fallback và timeout đúng | p95/p99, throughput, connection setup, UDP/network cost | HTTPS, QUIC, proxy, HTTP/2/1.1 peer |
-| Primitive patterns | Nhánh, guard, boundary, conversion đúng | Không tạo regression đáng kể trên đường code đã thay đổi | Preview đúng release, compile/runtime flags |
-| Structured concurrency | Join, failure, cancellation, timeout, resource cleanup | Task completion, latency, thread/resource usage | Preview API round, interrupt semantics, framework |
-| Vector API | Scalar-equivalent result, mask/tail/boundary đúng | Speedup có ý nghĩa trên CPU mục tiêu, không tăng memory vượt budget | Incubator module, CPU architecture, JDK round |
-| Security | Policy, trust chain, hostname và algorithm rejection đúng | TLS handshake cost, crypto throughput và CPU | Provider, truststore, certificate chain, peer |
-| G1 | Kết quả nghiệp vụ không đổi, GC không gây lỗi | Throughput, pause, CPU, heap/RSS | GC default và JVM options trên JDK mục tiêu |
-| AOT cache | Cache được nạp hoặc fallback đúng | Startup, readiness, warmup, CPU/RSS, cache size | JDK, OS, CPU, app artifact, classpath |
-| Runtime migration | API và lỗi theo hợp đồng | Không vượt regression budget | Source/binary/behavioral trên JDK matrix |
+| HTTP/3 | Protocol, TLS, bodies, redirects, fallback, and timeouts work | p95/p99, throughput, connection setup, UDP/network overhead | HTTPS, QUIC, proxies, HTTP/2/1.1 peers |
+| Primitive patterns | Branches, guards, boundaries, and conversions are right | No significant regression on modified paths | Release-matched preview, compile/runtime flags |
+| Structured concurrency | Join, failure, cancellation, timeout, resource cleanup | Task completion, latency, thread/resource usage | Preview API round, interrupt semantics, frameworks |
+| Vector API | Scalar-equivalent results, valid mask/tail/boundary behavior | Meaningful speedup on target CPU, memory within budget | Incubator module, CPU architectures, JDK round |
+| Security | Policies, trust chains, hostnames, and algorithm rejection work | TLS handshake cost, crypto throughput, and CPU | Providers, truststores, cert chains, peers |
+| G1 | Unchanged business results, error-free GC | Throughput, pauses, CPU, heap/RSS | Default GC and JVM flags on target JDK |
+| AOT cache | Cache loads or falls back properly | Startup, readiness, warmup, CPU/RSS, cache size | JDK, OS, CPU, app artifact, classpath |
+| Runtime migration | APIs and errors match contract | Within regression budget | Source/binary/behavioral across JDK matrix |
 
-## 16. Ví dụ kế hoạch nghiệm thu trước release
+## 16. Sample Pre-Release Acceptance Plan
 
-### 16.1. Trước khi bắt đầu
+### 16.1. Before Starting
 
-- Chốt JDK vendor, version/update và môi trường chạy.
-- Ghi lại baseline build, JVM flags, dependency versions và artifact checksum.
-- Chốt SLO và regression budget.
-- Xác định tính năng stable, preview hoặc incubator.
-- Liệt kê các module, endpoint và native agent bị ảnh hưởng.
+- Finalize JDK vendor, version/update, and runtime environment.
+- Record baseline build, JVM flags, dependency versions, and artifact checksums.
+- Lock SLOs and regression budgets.
+- Classify features as stable, preview, or incubator.
+- Inventory affected modules, endpoints, and native agents.
 
-### 16.2. Trong quá trình kiểm thử
+### 16.2. During Testing
 
-1. Compile toàn bộ project với JDK mục tiêu.
-2. Chạy unit test cho logic đã thay đổi.
-3. Chạy integration test với HTTP server, database, certificate và dependency thật hoặc môi trường staging.
-4. Chạy compatibility test trên các JDK/OS/CPU được hỗ trợ.
-5. Chạy security test với policy thực tế.
-6. Chạy load/performance test với workload production-like.
-7. Thu thập JFR, GC log, HTTP trace và test reports.
-8. So sánh kết quả với baseline và ngưỡng đã chốt.
+1. Compile the entire project on the target JDK.
+2. Run unit tests for modified logic.
+3. Run integration tests against real or staging HTTP servers, databases, certificates, and dependencies.
+4. Run compatibility tests across supported JDKs/OSes/CPUs.
+5. Run security tests under production policies.
+6. Run load/performance tests using production-like workloads.
+7. Collect JFR recordings, GC logs, HTTP traces, and test reports.
+8. Compare results against the baseline and agreed thresholds.
 
-### 16.3. Trước khi phát hành
+### 16.3. Before Release
 
-- Tất cả test chức năng critical pass.
-- Không có lỗi source/binary/behavioral chưa được đánh giá.
-- Không có security regression hoặc bypass policy.
-- p95/p99 và throughput đạt SLO.
-- CPU, RSS, heap và startup nằm trong ngân sách.
-- Preview/incubator không bị đưa vào stable artifact ngoài chủ đích.
-- Có fallback/rollback cho thay đổi runtime hoặc protocol.
-- Lưu bằng chứng test cùng artifact được phát hành.
+- All critical functional tests pass.
+- Zero unassessed source, binary, or behavioral errors remain.
+- Zero security regressions or policy bypasses exist.
+- p95/p99 and throughput meet SLOs.
+- CPU, RSS, heap, and startup stay within budgets.
+- Preview/incubator features are not unintentionally bundled into stable artifacts.
+- Fallback/rollback plans exist for runtime or protocol changes.
+- Test evidence is archived alongside the released artifact.
 
-## 17. Quy tắc quyết định đạt/không đạt
+## 17. Pass / Fail Decision Rules
 
-### Đạt
+### Pass
 
-Một thay đổi được nghiệm thu khi:
+A change passes acceptance when:
 
-- Mọi yêu cầu chức năng bắt buộc có test và bằng chứng pass.
-- Không có lỗi bảo mật hoặc lỗi tương thích chưa được xử lý.
-- Chỉ số hiệu năng nằm trong ngưỡng đã thống nhất.
-- Mọi JDK/OS/CPU nằm trong support matrix đều đạt.
-- Tính năng preview/incubator được cô lập đúng phạm vi và có quyết định chấp nhận rủi ro rõ ràng.
+- All mandatory functional requirements have passing tests and evidence.
+- Zero unresolved security or compatibility errors exist.
+- Performance metrics fall within agreed thresholds.
+- Every JDK/OS/CPU in the support matrix passes.
+- Any preview/incubator usage is properly isolated with explicit risk sign-off.
 
-### Không đạt
+### Fail
 
-Không phát hành nếu xảy ra một trong các trường hợp:
+Block release if any of the following occurs:
 
-- Kết quả chức năng sai hoặc không xác định được.
-- Request/task bị mất, chạy mồ côi hoặc không được cancel đúng.
-- p95/p99, throughput hoặc memory vượt SLO.
-- HTTP/3-only bị fallback trái yêu cầu hoặc TLS validation bị bỏ qua.
-- Vector result khác scalar reference ngoài sai số cho phép.
-- Preview class file bị đưa sang runtime release khác.
-- Incubator module bị phụ thuộc ngầm trong artifact stable.
-- Security policy bị vô hiệu hóa để làm test pass.
-- Native agent hoặc thư viện không tương thích với runtime mới.
+- Functional outputs are wrong or non-deterministic.
+- Requests/tasks are lost, orphaned, or fail to cancel properly.
+- p95/p99, throughput, or memory breaches SLO.
+- HTTP/3-only falls back contrary to requirements or TLS validation is skipped.
+- Vector results diverge from the scalar reference beyond allowed tolerance.
+- Preview class files are deployed to another runtime release.
+- An incubator module becomes an implicit dependency of a stable artifact.
+- Security policies were disabled to make tests pass.
+- Native agents or libraries are incompatible with the new runtime.
 
-### Chấp nhận có điều kiện
+### Conditional Approval
 
-Chỉ chấp nhận khi:
+Approve conditionally only when:
 
-- Vấn đề không ảnh hưởng chức năng, bảo mật hoặc SLA bắt buộc.
-- Có owner, deadline và issue theo dõi.
-- Có fallback hoặc giới hạn rollout.
-- Có bằng chứng rằng rủi ro được kiểm soát.
-- Quyết định được ghi nhận trong release review.
+- The issue does not affect required functionality, security, or SLAs.
+- An owner, deadline, and tracking issue exist.
+- A fallback or rollout limit is in place.
+- Evidence demonstrates the risk is contained.
+- The decision is formally recorded in the release review.
 
-Không dùng trạng thái "pass with warning" để che lỗi security, data corruption hoặc compatibility failure.
+Never use "pass with warning" to mask security bugs, data corruption, or compatibility failures.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Tiêu chí nghiệm thu cho Java 26 phải tách chức năng, hiệu năng và tương thích. Một tính năng chỉ được xem là sẵn sàng khi có test xác nhận kết quả đúng, benchmark chứng minh đáp ứng SLO và runtime/dependency được kiểm tra trên môi trường hỗ trợ.
+Acceptance criteria for Java 26 must separate functionality, performance, and compatibility. A feature is ready only when tests confirm right behavior, benchmarks prove SLO compliance, and runtimes/dependencies are verified across supported environments.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- HTTP/3 là API stable trong JDK 26 nhưng vẫn cần kiểm tra QUIC, HTTPS, proxy, discovery và fallback.
-- Primitive patterns, Structured Concurrency, PEM và Lazy Constants là preview trên JDK 26; Vector API là incubator.
-- Preview phải compile và run bằng đúng JDK release; incubator cần resolve module riêng.
-- JDK 27 tiếp tục đổi preview/incubator round, vì vậy không tái sử dụng preview class file của JDK 26.
-- Đo throughput, p95/p99, startup, warmup, CPU, memory, GC và network theo workload thật.
-- Kiểm tra source, binary và behavioral compatibility; chú ý các thay đổi HTTP Client và runtime defaults.
-- Không bật preview/incubator trong production stable artifact nếu chưa có quyết định chấp nhận rõ ràng.
-- Chỉ phát hành khi test evidence, SLO và compatibility matrix đều đạt.
+- HTTP/3 is a stable API in JDK 26, yet still requires testing QUIC, HTTPS, proxies, discovery, and fallback.
+- Primitive patterns, Structured Concurrency, PEM, and Lazy Constants are preview features in JDK 26; Vector API is an incubator.
+- Previews must compile and run on the exact matching JDK release; incubators require explicit module resolution.
+- JDK 27 advances preview/incubator rounds, so never reuse JDK 26 preview class files.
+- Measure throughput, p95/p99, startup, warmup, CPU, memory, GC, and network under realistic workloads.
+- Verify source, binary, and behavioral compatibility, paying attention to HTTP Client and runtime default changes.
+- Never enable preview/incubator in stable production artifacts without explicit sign-off.
+- Release only when test evidence, SLOs, and the compatibility matrix all pass.
 
-Bộ tiêu chí nghiệm thu tốt giúp đội ngũ biết chính xác thay đổi nào được phép phát hành, thay đổi nào cần thêm thử nghiệm và thay đổi nào phải hoãn. Nó cũng tạo bằng chứng có thể lặp lại cho các lần nâng cấp JDK tiếp theo.
+Strong acceptance criteria tell the team precisely which changes can ship, which require more testing, and which must wait. They also establish repeatable evidence for future JDK upgrades.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html)
 - [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
@@ -738,4 +738,3 @@ Bộ tiêu chí nghiệm thu tốt giúp đội ngũ biết chính xác thay đ�
 - [JEP 538 — PEM Encodings of Cryptographic Objects (Third Preview, JDK 27)](https://openjdk.org/jeps/538)
 - [JEP 523 — Make G1 the Default Garbage Collector in All Environments (JDK 27)](https://openjdk.org/jeps/523)
 - [JEP 534 — Compact Object Headers (JDK 27)](https://openjdk.org/jeps/534)
-

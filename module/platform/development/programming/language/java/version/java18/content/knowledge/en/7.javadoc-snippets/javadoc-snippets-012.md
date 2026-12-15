@@ -1,28 +1,28 @@
-# Thư mục snippet-files theo package và phân biệt với thư mục doc-files
+# Package-Level snippet-files Directory and Distinguishing It from doc-files
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-JEP 413 bổ sung thẻ `{@snippet ...}` cho Javadoc từ **JDK 18**. Tính năng này tiếp tục được hỗ trợ trên JDK hiện đại, cho phép tài liệu API lấy ví dụ từ tệp bên ngoài, chọn vùng mã và áp dụng markup comment. Khi dùng external snippet, vị trí lưu tệp rất quan trọng: Standard Doclet cần biết đâu là nguồn snippet để đọc và đâu là tài nguyên tài liệu cần đưa vào website.
+JEP 413 added the `{@snippet ...}` tag to Javadoc starting in **JDK 18**. This feature continues to be supported on modern JDKs, allowing API docs to pull examples from external files, select code regions, and apply markup comments. When using external snippets, where files are stored matters: the Standard Doclet must know which files are snippet sources to process and which are documentation resources to copy into the site.
 
-Hai thư mục có tên gần giống nhưng có mục đích khác nhau:
+Two similarly named directories serve different purposes:
 
-- `snippet-files` chứa **nguồn nội dung cho thẻ `{@snippet}`**. Javadoc tìm và xử lý các tệp ở đây để tạo khối mã trong HTML.
-- `doc-files` chứa **tài liệu và tài nguyên phụ trợ của package**, chẳng hạn hình ảnh, trang HTML/Markdown và tệp có thể liên kết từ nội dung Javadoc.
+- `snippet-files` holds **source content for `{@snippet}` tags**. Javadoc locates and processes files here to build code blocks in HTML.
+- `doc-files` holds **auxiliary package documentation and resources**, such as images, HTML/Markdown pages, and files linked from Javadoc content.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt đúng hai thư mục bên cạnh source của package.
-- Giải thích Standard Doclet tìm external snippet trong `snippet-files` như thế nào.
-- Phân biệt việc Javadoc xử lý snippet với việc đưa tài nguyên `doc-files` vào website tài liệu.
-- Dùng `--snippet-path` khi build tool không xử lý được thư mục snippet cục bộ.
-- Chọn `file`, `class` và `region` theo đúng nguồn nội dung.
-- Kiểm tra liên kết, hình ảnh và snippet sau khi chạy Javadoc.
+- Place both directories properly alongside package sources.
+- Explain how the Standard Doclet locates external snippets in `snippet-files`.
+- Distinguish Javadoc's snippet processing from copying `doc-files` resources into the documentation site.
+- Use `--snippet-path` when a build tool cannot handle local snippet directories.
+- Pick `file`, `class`, and `region` matching the content source.
+- Verify links, images, and snippets after running Javadoc.
 
-Bài thuộc chương **Javadoc snippet** của module `JAVA_VERSION_JAVA18`. Nội dung chỉ tập trung vào cách tổ chức nguồn tài liệu vẫn áp dụng trên JDK hiện đại; `snippet-files` và `doc-files` đều là cơ chế của Standard Doclet, không phải API runtime của ứng dụng.
+This lesson belongs to the **Javadoc snippet** chapter of module `JAVA_VERSION_JAVA18`. Its content focuses strictly on documentation source organization still applicable on modern JDKs; both `snippet-files` and `doc-files` are Standard Doclet mechanisms, not application runtime APIs.
 
-## 2. Hai thư mục nằm cạnh source của package
+## 2. Two Directories Alongside Package Sources
 
-Giả sử package `p` có lớp `Main` chứa comment Javadoc. Cấu trúc thư mục điển hình:
+Suppose package `p` has class `Main` with Javadoc comments. Typical directory structure:
 
 ~~~text
 src/
@@ -36,30 +36,30 @@ src/
         └── application.properties
 ~~~
 
-Cả hai thư mục đều nằm dưới thư mục package `p`, cùng cấp với `Main.java`:
+Both directories sit under package `p`, at the same level as `Main.java`:
 
-- `doc-files/architecture.png` là hình ảnh dùng trong trang tài liệu.
-- `doc-files/usage.html` là một tài liệu phụ trợ có thể được đưa vào website Javadoc.
-- `snippet-files/Snippets.java` là nguồn Java để thẻ snippet tham chiếu bằng `class`.
-- `snippet-files/application.properties` là nguồn cấu hình để thẻ snippet tham chiếu bằng `file`.
+- `doc-files/architecture.png` is an image used in documentation pages.
+- `doc-files/usage.html` is an auxiliary document that can be included in the Javadoc website.
+- `snippet-files/Snippets.java` is a Java source for snippet tags to reference via `class`.
+- `snippet-files/application.properties` is a configuration source for snippet tags to reference via `file`.
 
-Vị trí cùng cấp không có nghĩa hai thư mục thay thế cho nhau. Standard Doclet sử dụng tên thư mục để xác định cách xử lý nội dung.
+Being siblings does not make the two directories interchangeable. The Standard Doclet uses directory names to decide how to handle their contents.
 
-## 3. snippet-files: nguồn cho external snippet
+## 3. snippet-files: Source for External Snippets
 
-`snippet-files` là thư mục tìm kiếm mặc định cho external snippet trong package. Khi comment Javadoc của một lớp thuộc package `p` dùng `{@snippet}`, Standard Doclet có thể tìm tệp external dưới `p/snippet-files` mà không cần khai báo thêm `--snippet-path`, miễn là Javadoc đã biết source path tương ứng.
+`snippet-files` is the default search directory for external snippets inside a package. When a Javadoc comment on a class in package `p` uses `{@snippet}`, the Standard Doclet can find external files under `p/snippet-files` without adding `--snippet-path`, provided Javadoc knows the corresponding source path.
 
-Ví dụ trong `src/p/Main.java`:
+Example in `src/p/Main.java`:
 
 ~~~java
 package p;
 
 /**
- * Ví dụ đọc dữ liệu:
+ * Data reading example:
  *
  * {@snippet class=Snippets region=read-file}
  *
- * Cấu hình máy chủ:
+ * Server configuration:
  *
  * {@snippet file="application.properties" region=server}
  */
@@ -67,7 +67,7 @@ public class Main {
 }
 ~~~
 
-Nguồn Java nằm tại `src/p/snippet-files/Snippets.java`:
+Java source at `src/p/snippet-files/Snippets.java`:
 
 ~~~java
 package p;
@@ -85,7 +85,7 @@ public class Snippets {
 }
 ~~~
 
-Tệp cấu hình nằm tại `src/p/snippet-files/application.properties`:
+Configuration file at `src/p/snippet-files/application.properties`:
 
 ~~~properties
 # @start region=server
@@ -94,18 +94,18 @@ server.host=localhost
 # @end region=server
 ~~~
 
-Trong hai thẻ trên:
+In the two tags above:
 
-- `class=Snippets` yêu cầu Standard Doclet lấy nội dung từ nguồn Java `Snippets.java`.
-- `file="application.properties"` chỉ định tệp Properties theo đường dẫn tương đối từ snippet root.
-- `region` giới hạn phần nội dung được hiển thị.
-- Các comment `@start` và `@end` được xử lý như markup; chúng không xuất hiện trong khối mã kết quả.
+- `class=Snippets` instructs the Standard Doclet to pull content from the Java source `Snippets.java`.
+- `file="application.properties"` specifies the Properties file as a relative path from the snippet root.
+- `region` limits which part of the content is displayed.
+- `@start` and `@end` comments are processed as markup; they do not appear in the resulting code block.
 
-Standard Doclet đọc và xử lý các tệp này để dựng snippet trong trang HTML. Đây không phải thao tác sao chép nguyên thư mục như với tài nguyên phụ trợ.
+The Standard Doclet reads and processes these files to construct snippets inside HTML pages. This is not a raw folder copy like auxiliary resources.
 
-### Một package có thể có nhiều tệp snippet
+### One Package Can Hold Many Snippet Files
 
-Bạn có thể lưu nhiều nguồn Java và nhiều định dạng văn bản trong cùng thư mục:
+You can store multiple Java sources and multiple text formats in the same directory:
 
 ~~~text
 p/
@@ -119,80 +119,80 @@ p/
         └── find-orders.sql
 ~~~
 
-Thẻ `{@snippet class=...}` dành cho nguồn Java được xác định theo tên lớp. Với Properties, JSON, SQL hoặc văn bản khác, dùng `file` và đường dẫn tương đối phù hợp. Một tệp có thể chứa nhiều vùng để các đoạn tài liệu khác nhau tái sử dụng.
+`{@snippet class=...}` is for Java sources identified by class name. For Properties, JSON, SQL, or other text, use `file` with the proper relative path. One file can define multiple regions for reuse across different documentation sections.
 
-## 4. doc-files: tài liệu và tài nguyên phụ trợ
+## 4. doc-files: Auxiliary Documentation and Resources
 
-`doc-files` dành cho các tài nguyên bổ sung được dùng trong trang tài liệu package hoặc lớp. Ví dụ thường gặp:
+`doc-files` is for supplementary resources used in package or class documentation pages. Common examples:
 
-- Hình ảnh, sơ đồ kiến trúc, ảnh chụp màn hình.
-- Trang HTML hoặc Markdown giải thích dài hơn comment API.
-- Tệp văn bản, ví dụ tải xuống hoặc tài liệu tham khảo được liên kết từ trang Javadoc.
-- Các tài nguyên tĩnh mà nội dung Javadoc cần tham chiếu.
+- Images, architecture diagrams, screenshots.
+- HTML or Markdown pages providing explanations longer than API comments.
+- Text files, downloadable examples, or reference documents linked from Javadoc pages.
+- Static assets referenced by Javadoc content.
 
-Trong JDK hiện đại, Standard Doclet hỗ trợ tài liệu bổ sung của package trong `doc-files`, bao gồm tệp HTML và Markdown. Các tài nguyên như hình ảnh có thể được tham chiếu từ comment bằng đường dẫn tương đối.
+On modern JDKs, the Standard Doclet supports supplementary package documentation in `doc-files`, including HTML and Markdown files. Resources like images can be referenced from comments using relative paths.
 
-Ví dụ `Main.java`:
+Example `Main.java`:
 
 ~~~java
 package p;
 
 /**
- * Sơ đồ tổng quan:
+ * Architecture overview:
  *
- * <img src="doc-files/architecture.png" alt="Sơ đồ kiến trúc package p">
+ * <img src="doc-files/architecture.png" alt="Package p architecture diagram">
  *
- * Xem thêm <a href="doc-files/usage.html">hướng dẫn sử dụng</a>.
+ * See also <a href="doc-files/usage.html">usage guide</a>.
  */
 public class Main {
 }
 ~~~
 
-Khi tạo tài liệu, đường dẫn `doc-files/architecture.png` trỏ đến tài nguyên được đặt dưới thư mục `doc-files` tương ứng của package. Javadoc giữ tài nguyên ở vị trí tương ứng trong cây đầu ra để liên kết trong HTML có thể truy cập được.
+When generating documentation, the path `doc-files/architecture.png` points to the resource placed under the package's corresponding `doc-files` directory. Javadoc keeps the resource at the corresponding location in the output tree so HTML links resolve cleanly.
 
-### doc-files không phải nguồn snippet mặc định
+### doc-files Is Not a Default Snippet Source
 
-Giả sử tệp `application.properties` được đặt ở:
+Suppose `application.properties` is placed at:
 
 ~~~text
 src/p/doc-files/application.properties
 ~~~
 
-Thẻ sau không tự động biến `doc-files` thành nơi tìm external snippet:
+The following tag does not automatically make `doc-files` a lookup location for external snippets:
 
 ~~~java
 {@snippet file="application.properties"}
 ~~~
 
-Thuộc tính `file` được giải quyết theo snippet root: thư mục `snippet-files` của package hoặc một thư mục được cấu hình bằng `--snippet-path`. `doc-files` có vai trò khác và không tự động trở thành snippet search path.
+The `file` attribute resolves against the snippet root: the package's `snippet-files` directory or a directory configured with `--snippet-path`. `doc-files` has a different role and does not automatically become part of the snippet search path.
 
-Nếu cần cùng một nội dung vừa xuất hiện dưới dạng snippet đã xử lý vừa được cung cấp như tệp tài nguyên có thể tải/mở trực tiếp, hãy xác định rõ hai cách sử dụng. Đặt nguồn snippet trong `snippet-files` hoặc snippet path; đặt bản tài nguyên cần phân phối trong `doc-files` và liên kết đến nó. Có thể tổ chức việc đồng bộ hai bản bằng build tool của dự án.
+If the same content must appear both as a processed snippet and as a downloadable/directly openable resource file, clearly separate the two uses. Put the snippet source in `snippet-files` or a snippet path; put the distributed resource copy in `doc-files` and link to it. You can automate syncing the two copies with your project's build tool.
 
-## 5. So sánh trực tiếp snippet-files và doc-files
+## 5. Direct Comparison: snippet-files vs. doc-files
 
-| Tiêu chí | `snippet-files` | `doc-files` |
+| Criterion | `snippet-files` | `doc-files` |
 | --- | --- | --- |
-| Mục đích | Cung cấp nguồn cho thẻ `{@snippet}`. | Cung cấp tài liệu và tài nguyên phụ trợ cho website Javadoc. |
-| Cách tham chiếu | `file` hoặc `class` trong thẻ snippet. | URL tương đối trong HTML, ví dụ `doc-files/architecture.png`. |
-| Xử lý bởi Standard Doclet | Đọc nội dung, trích region, xử lý markup và dựng snippet. | Đưa tài nguyên vào cây đầu ra; HTML/Markdown có thể được dùng làm tài liệu bổ sung theo quy tắc Standard Doclet. |
-| Nội dung thường gặp | Java, Properties, JSON, XML, SQL, văn bản có cấu trúc. | Hình ảnh, sơ đồ, trang HTML/Markdown, tệp phụ trợ. |
-| Có region/markup snippet? | Có, theo cú pháp markup phù hợp với ngôn ngữ nguồn. | Không tự động; tài nguyên không được xử lý như external snippet chỉ vì nằm trong thư mục này. |
-| Tùy chọn tìm kiếm riêng | Có thể dùng `--snippet-path` để chỉ định snippet root khác. | Theo cấu trúc `doc-files` của package và cơ chế tài liệu phụ trợ của Standard Doclet. |
-| Kết quả | Nội dung snippet được nhúng vào trang API. | Tài nguyên hoặc trang bổ sung có URL riêng trong website tài liệu. |
+| Purpose | Supplies sources for `{@snippet}` tags. | Supplies auxiliary docs and resources for the Javadoc website. |
+| How referenced | `file` or `class` inside a snippet tag. | Relative URL in HTML, e.g., `doc-files/architecture.png`. |
+| Standard Doclet processing | Reads content, extracts regions, processes markup, builds snippets. | Places resources in output tree; HTML/Markdown can serve as extra docs per Standard Doclet rules. |
+| Typical contents | Java, Properties, JSON, XML, SQL, structured text. | Images, diagrams, HTML/Markdown pages, auxiliary files. |
+| Supports snippet regions/markup? | Yes, using markup syntax matching the source language. | Not automatically; files are not treated as external snippets merely by being in this folder. |
+| Dedicated search option | `--snippet-path` can specify another snippet root. | Follows package `doc-files` structure and Standard Doclet auxiliary doc rules. |
+| Output | Snippet content embedded in API pages. | Supplementary resource or page with its own URL in the documentation site. |
 
-Cách nhớ đơn giản: **snippet-files là nơi Javadoc đọc ví dụ để dựng snippet; doc-files là nơi đặt tài liệu và tài nguyên để website Javadoc sử dụng.**
+A simple mnemonic: **snippet-files is where Javadoc reads examples to build snippets; doc-files is where docs and assets live for the Javadoc website to serve.**
 
-## 6. Cấu hình source path và snippet path
+## 6. Configuring Source Path and Snippet Path
 
-Để tìm `snippet-files` cục bộ, Javadoc phải biết vị trí source của package. Ví dụ từ thư mục gốc dự án:
+To find local `snippet-files`, Javadoc must know where package sources live. Example from the project root:
 
 ~~~sh
 javadoc -sourcepath src -d build/docs p
 ~~~
 
-Với cấu trúc `src/p/snippet-files`, Standard Doclet tìm các tệp snippet tương ứng với package. Không cần thêm `--snippet-path` trong trường hợp mặc định này.
+With `src/p/snippet-files`, the Standard Doclet finds snippet files corresponding to the package. No `--snippet-path` is needed in this default layout.
 
-Nếu build tool không xử lý đúng thư mục `snippet-files` cục bộ, có thể chuyển nguồn snippet sang một cây thư mục riêng:
+If a build tool mishandles local `snippet-files`, move snippet sources into a separate directory tree:
 
 ~~~text
 project/
@@ -204,27 +204,27 @@ project/
     └── application.properties
 ~~~
 
-Sau đó chỉ định thư mục gốc tìm kiếm:
+Then specify the search root:
 
 ~~~sh
 javadoc -sourcepath src --snippet-path snippets -d build/docs p
 ~~~
 
-Trong trường hợp này, `file` và `class` vẫn tham chiếu theo tên tệp/lớp tương ứng trong snippet root. `--snippet-path` bổ sung nơi tìm external snippet; nó không thay thế `-sourcepath` dùng để tìm source của package được tài liệu hóa.
+In this case, `file` and `class` still reference by filename/class name relative to the snippet root. `--snippet-path` adds a lookup location for external snippets; it does not replace `-sourcepath` used to locate sources of the documented package.
 
-### Vì sao một số build tool gặp vấn đề với snippet-files?
+### Why Do Some Build Tools Have Trouble with snippet-files?
 
-Tên `snippet-files` có dấu gạch nối nên không phải định danh Java hợp lệ. Một số build tool có thể quét thư mục này như thể nó là thư mục package con của package bao ngoài. Khi đó, công cụ có thể báo lỗi hoặc xử lý sai cây source.
+The name `snippet-files` contains a hyphen and is therefore not a valid Java identifier. Some build tools may scan this folder as if it were a subpackage directory of the enclosing package. When that happens, the tool can report errors or misprocess the source tree.
 
-Tài liệu Oracle lưu ý trường hợp này và khuyến nghị dùng một thư mục snippet riêng cùng `--snippet-path` nếu không thể dùng thư mục cục bộ. Đây là vấn đề cách build tool phân loại cây source; bản thân thư mục `snippet-files` vẫn là cách tổ chức mặc định được Standard Doclet hỗ trợ.
+Oracle documentation notes this case and recommends using a separate snippet directory with `--snippet-path` if local folders cannot be used. This is an issue with how a build tool classifies source trees; `snippet-files` itself remains the default layout supported by the Standard Doclet.
 
-### Dự án nhiều module
+### Multi-Module Projects
 
-Trong dự án Java module, cấu hình source path có thể cần dùng `--module-source-path` thay cho `-sourcepath`, tùy cách tổ chức source. Dù vậy, nguyên tắc phân biệt vẫn giữ nguyên: `doc-files` chứa tài nguyên tài liệu của package, còn external snippet được tìm trong snippet root mặc định hoặc qua `--snippet-path`. Hãy kiểm tra lệnh Javadoc thực tế của cấu hình build dự án.
+In modular Java projects, source path configuration may require `--module-source-path` instead of `-sourcepath`, depending on source layout. Even so, the distinction stays the same: `doc-files` holds package doc resources, while external snippets are found in the default snippet root or via `--snippet-path`. Check your build's actual Javadoc command.
 
-## 7. Ví dụ hoàn chỉnh dùng cả hai thư mục
+## 7. Complete Example Using Both Directories
 
-Cấu trúc:
+Structure:
 
 ~~~text
 project/
@@ -239,31 +239,31 @@ project/
             └── application.properties
 ~~~
 
-Tệp `src/p/Main.java`:
+File `src/p/Main.java`:
 
 ~~~java
 package p;
 
 /**
- * Tài liệu lớp Main.
+ * Documentation for class Main.
  *
- * <p>Sơ đồ:
- * <img src="doc-files/architecture.png" alt="Sơ đồ kiến trúc">
+ * <p>Diagram:
+ * <img src="doc-files/architecture.png" alt="Architecture diagram">
  *
- * <p>Hướng dẫn chi tiết:
- * <a href="doc-files/usage.html">Mở hướng dẫn sử dụng</a>.
+ * <p>Detailed guide:
+ * <a href="doc-files/usage.html">Open usage guide</a>.
  *
- * <p>Ví dụ Java:
+ * <p>Java example:
  * {@snippet class=Snippets region=load}
  *
- * <p>Cấu hình máy chủ:
+ * <p>Server configuration:
  * {@snippet file="application.properties" region=server}
  */
 public class Main {
 }
 ~~~
 
-Tệp `src/p/snippet-files/Snippets.java`:
+File `src/p/snippet-files/Snippets.java`:
 
 ~~~java
 package p;
@@ -281,7 +281,7 @@ public class Snippets {
 }
 ~~~
 
-Tệp `src/p/snippet-files/application.properties`:
+File `src/p/snippet-files/application.properties`:
 
 ~~~properties
 # @start region=server
@@ -290,88 +290,87 @@ server.host=localhost
 # @end region=server
 ~~~
 
-Sinh tài liệu từ thư mục gốc dự án:
+Generate docs from the project root directory:
 
 ~~~sh
 javadoc -sourcepath src -d build/docs p
 ~~~
 
-Sau khi chạy, kiểm tra:
+After running, verify:
 
-- Trang `build/docs/p/Main.html` hiển thị sơ đồ từ `doc-files/architecture.png`.
-- Liên kết hướng dẫn mở đúng `doc-files/usage.html`.
-- Snippet Java chỉ hiển thị vùng `load`.
-- Snippet Properties chỉ hiển thị vùng `server`.
-- Các comment markup `@start` và `@end` không xuất hiện trong snippet.
+- `build/docs/p/Main.html` displays the diagram from `doc-files/architecture.png`.
+- The guide link opens `doc-files/usage.html`.
+- The Java snippet displays only region `load`.
+- The Properties snippet displays only region `server`.
+- `@start` and `@end` markup comments do not appear in the snippets.
 
-Ví dụ này cho thấy hai thư mục có thể cùng tồn tại trong một package và phục vụ hai mục đích riêng trong cùng trang tài liệu.
+This example shows both directories coexisting in one package and serving distinct roles on the same documentation page.
 
-## 8. Quy trình chọn đúng thư mục
+## 8. Workflow for Choosing the Right Directory
 
-Trước khi thêm một tệp vào cây source, hãy xác định cách tài liệu sẽ sử dụng tệp đó:
+Before adding a file to the source tree, determine how documentation will use it:
 
-1. **Muốn nội dung xuất hiện dưới dạng khối mã được xử lý?** Đặt nguồn trong `snippet-files` hoặc snippet root được cấu hình bằng `--snippet-path`.
-2. **Muốn một hình ảnh, trang hướng dẫn hoặc tài nguyên có URL riêng?** Đặt tài nguyên trong `doc-files`.
-3. **Muốn trích một phần nguồn?** Đặt markup region trong external snippet và tham chiếu bằng `region`.
-4. **Muốn dùng cùng nội dung trong snippet và dưới dạng tệp tải trực tiếp?** Xác định cả nguồn snippet lẫn tài nguyên phân phối; quản lý việc đồng bộ bằng build tool.
-5. **Build tool quét nhầm snippet-files như package?** Chuyển snippet sang cây riêng và dùng `--snippet-path`.
-6. **Dự án nhiều module?** Kiểm tra source path/module source path và snippet path trong lệnh Javadoc của build.
-7. **Sinh lại tài liệu trong CI:** dùng đường dẫn tương đối, kiểm tra file tồn tại và giữ các nguồn cần thiết trong repository.
+1. **Want content rendered as a processed code block?** Put the source in `snippet-files` or a snippet root configured with `--snippet-path`.
+2. **Want an image, guide page, or resource with its own URL?** Put the resource in `doc-files`.
+3. **Want to extract part of a source?** Place region markup in an external snippet and reference it via `region`.
+4. **Want the same content both as a snippet and as a direct download?** Maintain both a snippet source and a distributed asset; automate synchronization via your build tool.
+5. **Build tool misscans `snippet-files` as a package?** Move snippets to a separate tree and use `--snippet-path`.
+6. **Multi-module project?** Check sourcepath/module-source-path and snippet path in the build's Javadoc invocation.
+7. **Reproducible CI builds:** use relative paths, verify files exist, and keep all required sources in the repository.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `{@snippet file=...}` không tìm thấy tệp trong doc-files. | `doc-files` không phải snippet root mặc định. | Chuyển tệp sang `snippet-files` hoặc cấu hình thư mục chứa nó bằng `--snippet-path`. |
-| Hình ảnh không xuất hiện trong trang Javadoc. | Đường dẫn URL không tương ứng với tài nguyên trong `doc-files` hoặc sai chữ hoa/thường. | Kiểm tra vị trí tệp và đường dẫn tương đối từ trang HTML. |
-| Tệp snippet bị build tool xem như package. | Công cụ quét nhầm `snippet-files` trong cây source. | Dùng snippet root riêng và `--snippet-path`. |
-| Snippet hiển thị toàn bộ tệp. | Chưa khai báo `region` hoặc tên vùng không khớp. | Thêm cặp `@start`/`@end` và thuộc tính region đúng tên. |
-| Comment markup xuất hiện trong mã hiển thị. | Comment không đúng cú pháp của định dạng hoặc chỉ thị không được nhận diện. | Dùng markup comment phù hợp ngôn ngữ và kiểm tra cú pháp tag. |
-| Trang HTML trong doc-files không được liên kết đúng. | Dùng URL như thể tệp nằm cạnh trang API thay vì trong doc-files. | Dùng đường dẫn `doc-files/...` tương ứng. |
-| Javadoc tìm thấy source nhưng không tìm thấy snippet. | Source path đúng nhưng snippet root chưa được cấu hình hoặc đặt sai package. | Kiểm tra `snippet-files` hoặc `--snippet-path`. |
+| `{@snippet file=...}` fails to find a file in `doc-files`. | `doc-files` is not a default snippet root. | Move the file to `snippet-files` or configure its folder with `--snippet-path`. |
+| Image does not appear on the Javadoc page. | URL path does not match the asset in `doc-files` or has wrong letter casing. | Check file location and relative path from the HTML page. |
+| Snippet file treated as a package by build tool. | Tool misscans `snippet-files` inside the source tree. | Use a separate snippet root and `--snippet-path`. |
+| Snippet displays the entire file. | Missing `region` attribute or mismatched region name. | Add matching `@start`/`@end` markers and `region` attribute. |
+| Markup comment appears in displayed code. | Comment syntax invalid for format or unrecognized directive. | Use language-appropriate markup comments and verify tag syntax. |
+| HTML page in `doc-files` fails to link properly. | Used a URL assuming the file sits next to the API page instead of under `doc-files`. | Use the proper `doc-files/...` relative path. |
+| Javadoc finds sources but not snippets. | Source path is right, but snippet root is unconfigured or in the wrong package. | Check `snippet-files` or `--snippet-path`. |
 
-## 10. Bài tập thực hành
+## 10. Hands-On Practice
 
-### Bài tập 1: Phân loại tệp
+### Exercise 1: Classify Files
 
-Với các tệp sau, hãy chọn thư mục phù hợp và giải thích:
+Choose the right directory for each file and explain why:
 
-- `architecture.png` được nhúng vào trang API.
-- `usage.html` là hướng dẫn cài đặt bổ sung.
-- `Snippets.java` chứa ví dụ có vùng `region`.
-- `application.properties` được hiển thị bằng `{@snippet}`.
-- `response.json` cần được trích một vùng có tên.
+- `architecture.png` embedded in an API page.
+- `usage.html` as a supplementary setup guide.
+- `Snippets.java` containing examples with `region`s.
+- `application.properties` displayed with `{@snippet}`.
+- `response.json` needing a named region extracted.
 
-**Gợi ý:** hai tài nguyên đầu thuộc `doc-files`; ba nguồn cuối thuộc `snippet-files` hoặc một snippet root riêng.
+**Hint:** the first two resources belong in `doc-files`; the last three sources belong in `snippet-files` or a separate snippet root.
 
-### Bài tập 2: Sửa đường dẫn snippet
+### Exercise 2: Fix a Snippet Path
 
-Đặt `application.properties` trong `src/p/doc-files` rồi thử tham chiếu bằng `{@snippet file="application.properties"}`. Quan sát việc tìm tệp. Sau đó chuyển nó sang `src/p/snippet-files` hoặc cấu hình đúng thư mục bằng `--snippet-path` và tạo lại Javadoc.
+Place `application.properties` inside `src/p/doc-files` and try referencing it with `{@snippet file="application.properties"}`. Observe the lookup behavior. Then move it to `src/p/snippet-files` or configure its directory via `--snippet-path` and regenerate Javadoc.
 
-### Bài tập 3: Dùng cả hai thư mục
+### Exercise 3: Use Both Directories
 
-Tạo package `p` có `Main.java`, một hình ảnh trong `doc-files` và một tệp `Snippets.java` trong `snippet-files`. Trong Javadoc, nhúng hình ảnh bằng HTML và tham chiếu source bằng `{@snippet class=Snippets}`. Sinh tài liệu và kiểm tra cả hai nội dung.
+Create package `p` with `Main.java`, an image in `doc-files`, and `Snippets.java` in `snippet-files`. In Javadoc, embed the image with HTML and reference the source with `{@snippet class=Snippets}`. Generate documentation and check both outputs.
 
-### Bài tập 4: Xử lý build tool
+### Exercise 4: Handle Build Tool Conflicts
 
-Nếu build tool quét nhầm `snippet-files` như package, chuyển các tệp sang thư mục `snippets` bên ngoài source tree. Chạy Javadoc với `--snippet-path snippets`. Giải thích vì sao `-sourcepath` và `--snippet-path` giải quyết hai nhiệm vụ tìm kiếm khác nhau.
+If a build tool misscans `snippet-files` as a package, move files to a `snippets` directory outside the source tree. Run Javadoc with `--snippet-path snippets`. Explain why `-sourcepath` and `--snippet-path` solve two different lookup tasks.
 
-**Tự kiểm:** biết vị trí của hai thư mục; không dùng doc-files như snippet root mặc định; phân biệt tài nguyên được liên kết với nội dung snippet được xử lý; đã sinh Javadoc và kiểm tra URL, hình ảnh cùng các vùng mã.
+**Self-check:** know where both directories live; do not treat `doc-files` as a default snippet root; distinguish linked assets from processed snippet content; generated Javadoc and verified URLs, images, and code regions.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **`snippet-files` dành cho external snippet.** Standard Doclet đọc tệp, xử lý markup và tạo khối mã trong trang API.
-- **`doc-files` dành cho tài liệu và tài nguyên phụ trợ.** Hình ảnh, trang HTML/Markdown và tệp liên kết được tổ chức dưới thư mục này.
-- **Hai thư mục thường nằm cạnh source của cùng package**, nhưng không thay thế nhau.
-- **`file` và `class` tìm nguồn trong snippet root**, không tự động tìm trong `doc-files`.
-- **`--snippet-path` cung cấp snippet root riêng** khi build tool không xử lý được thư mục cục bộ.
-- **`-sourcepath` tìm source package; `--snippet-path` tìm external snippet.** Hai tùy chọn có mục đích khác nhau.
-- **Kiểm tra HTML được sinh ra.** Đường dẫn tài nguyên, hình ảnh, trang phụ trợ và nội dung snippet cần được xác nhận sau khi chạy Javadoc.
+- **`snippet-files` is for external snippets.** The Standard Doclet reads files, processes markup, and renders code blocks in API pages.
+- **`doc-files` is for auxiliary docs and resources.** Images, HTML/Markdown pages, and linked assets are organized under this folder.
+- **Both directories typically sit next to sources of the same package**, yet are not interchangeable.
+- **`file` and `class` search inside snippet roots**, not automatically inside `doc-files`.
+- **`--snippet-path` provides a separate snippet root** when build tools cannot handle package-local folders.
+- **`-sourcepath` locates package sources; `--snippet-path` locates external snippets.** Both options serve distinct purposes.
+- **Inspect generated HTML.** Asset paths, images, supplementary pages, and snippet content should all be verified after running Javadoc.
 
-## Tài liệu chính thống
+## Official References
 
-- [Oracle – JDK 26 Javadoc Snippets Guide, mục External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
-- [Oracle – JDK 26 Documentation Comment Specification, mục External snippets và tài liệu package trong doc-files](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-- [Oracle – JDK 26 JavaDoc Guide, chương External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/javadoc-guide.pdf).
+- [Oracle – JDK 26 Javadoc Snippets Guide, External Snippets section](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
+- [Oracle – JDK 26 Documentation Comment Specification, External snippets and package docs in doc-files](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
+- [Oracle – JDK 26 JavaDoc Guide, External Snippets chapter](https://docs.oracle.com/en/java/javase/26/javadoc/javadoc-guide.pdf).
 - [Oracle – JDK 26 The javadoc Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html).
-

@@ -1,47 +1,47 @@
-# Vòng lặp xử lý khi chưa có đủ đầu vào hoặc đầu ra khi nén và giải nén
+# Processing Loops When Input or Output Is Insufficient During Compression and Decompression
 
-## 1. Bản chất của vấn đề
+## 1. Nature of the Problem
 
-Khi làm việc với `ByteBuffer`, `java.util.zip.Deflater` và `java.util.zip.Inflater`, **một lần gọi `deflate()` hoặc `inflate()` không bảo đảm xử lý hết dữ liệu**. Dữ liệu đầu vào có thể đến từng khối, trong khi bộ đệm đầu ra có kích thước giới hạn. Ví dụ, đầu ra cần 8.000 byte nhưng buffer chỉ chứa 128 byte, nên chương trình phải tiêu thụ 128 byte đã tạo rồi tiếp tục xử lý.
+When working with `ByteBuffer`, `java.util.zip.Deflater`, and `java.util.zip.Inflater`, **a single call to `deflate()` or `inflate()` is not guaranteed to process all data**. Input data may arrive in chunks while the output buffer has a bounded size. For instance, output might require 8,000 bytes while the buffer holds only 128 bytes, so the program must consume the 128 bytes produced and then continue processing.
 
-Từ Java 11, `Deflater` và `Inflater` hỗ trợ trực tiếp `ByteBuffer` qua các overload `setInput(ByteBuffer)`, `deflate(ByteBuffer)`, `inflate(ByteBuffer)`. Những API này vẫn có trong JDK hiện đại. Quy tắc điều khiển vòng lặp cũng áp dụng với các overload dùng `byte[]`.
+Since Java 11, `Deflater` and `Inflater` directly support `ByteBuffer` via the overloads `setInput(ByteBuffer)`, `deflate(ByteBuffer)`, and `inflate(ByteBuffer)`. These APIs remain available in modern JDKs. The same loop-control rules also apply to the `byte[]` overloads.
 
-Cần phân biệt rõ **ba điều kiện**: bộ nén/giải nén đang thiếu input, buffer output không đủ chỗ, và toàn bộ luồng nén thực sự kết thúc. Không được dùng kết quả trả về `0` của một lần gọi làm tín hiệu kết thúc duy nhất.
+You must clearly distinguish **three conditions**: the compressor/decompressor lacks input, the output buffer lacks space, and the entire compressed stream has actually finished. Never treat a `0` return value from a single call as the sole completion signal.
 
-## 2. Các trạng thái quyết định hành động
+## 2. States That Determine the Next Action
 
-| Điều kiện | Ý nghĩa | Hành động |
+| Condition | Meaning | Action |
 | --- | --- | --- |
-| `deflater.needsInput()` | Bộ nén đã tiêu thụ phần input được cung cấp | Nếu nguồn còn dữ liệu thì cấp khối kế tiếp; nếu đã biết EOF, gọi `finish()` theo đúng thời điểm. |
-| `deflater.finished()` | Đã nén xong sau tín hiệu `finish()` và xuất hết kết quả | Dừng vòng lặp nén. |
-| `inflater.needsInput()` | Bộ giải nén không còn byte nén đang chờ | Cấp thêm byte nén nếu còn nguồn; nếu EOF thực sự nhưng chưa `finished()`, xử lý như luồng nén chưa hoàn chỉnh. |
-| `inflater.needsDictionary()` | Luồng nén yêu cầu từ điển định sẵn | Cung cấp đúng từ điển hoặc báo lỗi không hỗ trợ. |
-| `inflater.finished()` | Đã gặp điểm kết thúc hợp lệ của luồng nén | Dừng vòng lặp giải nén; xét byte dư nếu giao thức cần. |
-| `produced > 0` | Lần gọi hiện tại đã ghi `produced` byte kết quả | Tiêu thụ chính xác số byte đó, dọn output rồi gọi tiếp khi cần. |
-| `produced == 0` | Lần gọi hiện tại chưa tạo byte kết quả | Kiểm tra các trạng thái trên, dung lượng buffer và khả năng tiến triển; **không lặp vô hạn**. |
+| `deflater.needsInput()` | Compressor has consumed the supplied input | If the source still has data, supply the next chunk; when EOF is known, call `finish()` at the right time. |
+| `deflater.finished()` | Compression completed after `finish()` and all output drained | Stop the compression loop. |
+| `inflater.needsInput()` | Decompressor has no pending compressed bytes | Supply more compressed bytes if the source has more; if truly at EOF yet not `finished()`, handle as an incomplete compressed stream. |
+| `inflater.needsDictionary()` | Compressed stream requires a preset dictionary | Supply the matching dictionary or report an unsupported error. |
+| `inflater.finished()` | Reached a valid end of the compressed stream | Stop the decompression loop; inspect trailing bytes if required by protocol. |
+| `produced > 0` | Current call wrote `produced` output bytes | Consume that exact number of bytes, clear output, and call again if needed. |
+| `produced == 0` | Current call produced no output bytes | Check the states above, buffer capacity, and forward progress; **never infinite-loop**. |
 
-**`needsInput()` không có nghĩa nguồn ngoài đã kết thúc.** Nó chỉ diễn tả phần dữ liệu đã cấp cho đối tượng nén/giải nén không còn đủ. Nếu một socket đang chờ dữ liệu mới, cần chờ hoặc quay về event loop, thay vì gọi `inflate()` liên tiếp trên cùng trạng thái.
+**`needsInput()` does not mean the external source has ended.** It only indicates that the data already supplied to the compressor/decompressor is exhausted. If a socket is waiting for new data, wait or return to the event loop instead of calling `inflate()` repeatedly in the same state.
 
-Tương tự, `finished()` mới là điều kiện hoàn tất thực sự. Một lần nhận đủ số byte làm đầy output không chứng tỏ input đã được xử lý hết.
+Likewise, `finished()` is the true completion condition. Filling the output buffer in a single call does not prove all input has been processed.
 
-## 3. Cơ chế `ByteBuffer`: `clear()`, `flip()` và tiêu thụ dữ liệu
+## 3. `ByteBuffer` Mechanics: `clear()`, `flip()`, and Consuming Data
 
-Khi dùng `deflate(ByteBuffer)` hoặc `inflate(ByteBuffer)`, buffer kết quả ở **chế độ ghi**:
+When using `deflate(ByteBuffer)` or `inflate(ByteBuffer)`, the result buffer is in **write mode**:
 
-1. `output.clear()` đặt lại `position = 0`, `limit = capacity` để chuẩn bị chỗ ghi. Chỉ làm việc này **sau khi** dữ liệu kết quả cũ đã được tiêu thụ; `clear()` không tự xóa bộ nhớ hay gửi dữ liệu.
-2. `int n = inflater.inflate(output)` hoặc `deflater.deflate(output)` ghi tối đa `output.remaining()` byte và làm tăng `position` theo số byte thực sự tạo. `n` cho biết số byte kết quả lần này.
-3. `output.flip()` đặt `limit` thành vị trí cuối dữ liệu vừa ghi và đưa `position` về 0, giúp đọc đúng vùng kết quả.
-4. Đọc/ghi hết các byte nằm trong vùng `position..limit`, rồi mới chuẩn bị lần ghi tiếp theo.
+1. `output.clear()` resets `position = 0` and `limit = capacity` to prepare write space. Only do this **after** previous output data has been consumed; `clear()` does not erase memory or transmit data.
+2. `int n = inflater.inflate(output)` or `deflater.deflate(output)` writes at most `output.remaining()` bytes and advances `position` by the actual bytes produced. `n` gives the output byte count for this pass.
+3. `output.flip()` sets `limit` to the end of the newly written data and resets `position` to 0 so the exact output region can be read.
+4. Read/write all bytes in `position..limit` before preparing for the next write pass.
 
-Nếu đầu ra được ghi sang một channel mà `channel.write(output)` chỉ nhận **một phần** dữ liệu, phải giữ lại phần chưa ghi. Gọi `clear()` quá sớm sẽ làm mất dữ liệu. Có thể tiếp tục ghi cho đến khi `!output.hasRemaining()`; một pipeline phức tạp hơn có thể dùng `compact()` để bảo toàn những byte chưa tiêu thụ.
+If output is written to a channel and `channel.write(output)` accepts only **part** of the data, retain the unwritten portion. Calling `clear()` too early loses data. Continue writing until `!output.hasRemaining()`; a more complex pipeline may use `compact()` to preserve unconsumed bytes.
 
-Với `setInput(ByteBuffer)`, `Deflater` và `Inflater` tăng `position` của **input buffer** theo số byte đã dùng. Không được tùy tiện đổi nội dung, `position` hoặc `limit` của buffer này trong lúc tác vụ đang dùng nó. Khi nạp theo khối, chỉ cấp khối tiếp theo khi `needsInput()` thích hợp.
+With `setInput(ByteBuffer)`, `Deflater` and `Inflater` advance the **input buffer's** `position` by the bytes consumed. Never arbitrarily modify that buffer's content, `position`, or `limit` while an operation is actively using it. When feeding in chunks, only supply the next chunk when `needsInput()` indicates it is appropriate.
 
-## 4. Ví dụ Java 11+ chạy được: input 3 byte, output 5–7 byte
+## 4. Runnable Java 11+ Example: 3-Byte Input, 5–7-Byte Output
 
-Ví dụ này cố ý dùng buffer cực nhỏ để thể hiện nhu cầu lặp lại. Bộ nén `Deflater` nhận input đầy đủ nhưng chỉ có output 7 byte. Bộ giải nén `Inflater` nhận dữ liệu nén theo từng khối tối đa 3 byte và trả output vào buffer 5 byte. Hai phía dùng định dạng **zlib mặc định** tương thích nhau.
+This example intentionally uses tiny buffers to demonstrate why looping is necessary. `Deflater` receives the full input yet has only a 7-byte output buffer. `Inflater` receives compressed data in chunks of at most 3 bytes and writes output into a 5-byte buffer. Both sides use the compatible **default zlib format**.
 
-Tạo tệp **`CompressionBufferLoopDemo.java`**:
+Create the file **`CompressionBufferLoopDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -72,7 +72,7 @@ public class CompressionBufferLoopDemo {
         Deflater deflater = new Deflater();
         try {
             deflater.setInput(ByteBuffer.wrap(data));
-            deflater.finish(); // Ví dụ đã cấp toàn bộ dữ liệu nguồn.
+            deflater.finish(); // Example has supplied all source data.
 
             ByteArrayOutputStream sink = new ByteArrayOutputStream();
             ByteBuffer output = ByteBuffer.allocate(7);
@@ -83,7 +83,7 @@ public class CompressionBufferLoopDemo {
 
                 if (produced == 0 && !deflater.finished()) {
                     throw new IllegalStateException(
-                            "Deflater không tiến triển sau finish()");
+                            "Deflater made no progress after finish()");
                 }
 
                 output.flip();
@@ -108,13 +108,13 @@ public class CompressionBufferLoopDemo {
             while (!inflater.finished()) {
                 if (inflater.needsDictionary()) {
                     throw new IllegalStateException(
-                            "Luồng nén yêu cầu từ điển");
+                            "Compressed stream requires a dictionary");
                 }
 
                 if (inflater.needsInput()) {
                     if (nextInputOffset == compressed.length) {
                         throw new EOFException(
-                                "Hết input trước khi giải nén hoàn tất");
+                                "Input exhausted before decompression finished");
                     }
 
                     int length = Math.min(
@@ -142,16 +142,16 @@ public class CompressionBufferLoopDemo {
                 }
                 if (inflater.needsDictionary()) {
                     throw new IllegalStateException(
-                            "Thiếu từ điển giải nén");
+                            "Missing decompression dictionary");
                 }
                 if (inflater.needsInput()) {
-                    continue; // Vòng lặp sau cấp thêm input.
+                    continue; // Next iteration supplies more input.
                 }
                 if (inflater.getBytesRead() > bytesReadBefore) {
-                    continue; // Có tiêu thụ input dù chưa tạo output.
+                    continue; // Input was consumed even though no output was emitted yet.
                 }
                 throw new IllegalStateException(
-                        "Inflater không tiến triển");
+                        "Inflater made no progress");
             }
             return sink.toByteArray();
         } finally {
@@ -161,14 +161,14 @@ public class CompressionBufferLoopDemo {
 }
 ```
 
-Lệnh biên dịch và chạy (JDK 17+; mã chỉ sử dụng API từ Java 11):
+Compile and run commands (JDK 17+; the code uses only APIs from Java 11):
 
 ```bash
 javac CompressionBufferLoopDemo.java
 java CompressionBufferLoopDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 originalBytes=112
@@ -177,32 +177,32 @@ roundTrip=true
 prefix=Java11-Java11-
 ```
 
-Chuỗi `"Java11-"` dài 7 byte UTF-8, lặp 16 lần thành **112 byte**. Dữ liệu sau giải nén bằng đúng byte nguồn nên `roundTrip=true`. Độ dài compressed phụ thuộc thuật toán/cấu hình và không được giả định cố định, vì vậy ví dụ chỉ xác nhận có output nén.
+The string `"Java11-"` is 7 UTF-8 bytes, repeated 16 times for **112 bytes**. The decompressed bytes match the source bytes, so `roundTrip=true`. The compressed length depends on the algorithm/configuration and must not be assumed constant, so the example only verifies non-empty compressed output.
 
-**Vòng lặp nén:** sau `setInput` và `finish`, `deflate(output)` chỉ ghi được tối đa 7 byte. Chương trình `flip()`, lấy đúng byte đã tạo, ghi vào `ByteArrayOutputStream`, rồi `clear()` cho lần sau, đến khi `deflater.finished()`. Cờ `finish()` là tín hiệu rằng **không có thêm input**; nó không có nghĩa lần gọi ngay sau đó chắc chắn đủ chỗ chứa mọi output.
+**Compression loop:** after `setInput` and `finish`, `deflate(output)` writes at most 7 bytes per call. The program calls `flip()`, reads the exact generated bytes, writes them to `ByteArrayOutputStream`, and calls `clear()` for the next pass until `deflater.finished()`. The `finish()` flag signals that **no more input is coming**; it does not mean the very next call will fit all remaining output.
 
-**Vòng lặp giải nén:** nếu `inflater.needsInput()` và vẫn còn byte nén, chương trình cấp thêm một mảnh tối đa 3 byte. Mỗi lần `inflate(output)` có thể tạo tối đa 5 byte; nếu có kết quả, nó được tiêu thụ rồi mới gọi tiếp. Nếu chưa `finished()` mà input đã thực sự hết, ví dụ ném `EOFException`. Nếu luồng đòi từ điển chưa được cấp, ví dụ báo lỗi rõ ràng. Nếu không có output, không cần input mới và cũng không tiêu thụ input, ví dụ coi đó là trạng thái không tiến triển thay vì lặp mãi.
+**Decompression loop:** if `inflater.needsInput()` and compressed bytes remain, the program supplies a fragment of at most 3 bytes. Each `inflate(output)` call can produce at most 5 bytes; if output is produced, it is consumed before calling again. If input truly runs out before `finished()`, the example throws `EOFException`. If the stream demands an unsupplied dictionary, the example throws a clear error. If there is no output, no request for new input, and no input consumed, the example treats it as a stalled state rather than looping forever.
 
-`ByteArrayOutputStream` trong chương trình chỉ giúp thu kết quả để so sánh. Với dữ liệu lớn, nên chuyển các `part` sang stream/channel đích từng khối, có giới hạn dung lượng.
+`ByteArrayOutputStream` here merely collects output for comparison. For large data, transfer each `part` to a destination stream/channel chunk-by-chunk with size bounds.
 
-## 5. Khi chưa có đủ input
+## 5. When Input Is Insufficient
 
-`Inflater.needsInput()` cho biết input đã cấp cho inflater hết; lúc này phải quyết định dựa trên **nguồn dữ liệu thật**:
+`Inflater.needsInput()` indicates that the input already supplied to the inflater is exhausted; next steps depend on the **actual data source**:
 
-- Nguồn còn byte: đọc thêm rồi `setInput(...)`.
-- Nguồn bất đồng bộ hiện chưa có dữ liệu: đợi event có thể đọc tiếp, không gọi `inflate()` liên tục.
-- Nguồn đã EOF và `finished()==false`: nếu đang giải mã một luồng zlib phải hoàn chỉnh, báo dữ liệu nén bị thiếu/cắt cụt.
-- Luồng yêu cầu từ điển (`needsDictionary()==true`): cấp từ điển khớp với bên nén; đọc thêm input đơn thuần không giải quyết điều kiện này.
+- Source has more bytes: read more and call `setInput(...)`.
+- Asynchronous source currently has no data: wait for a readable event rather than calling `inflate()` in a tight loop.
+- Source hit EOF and `finished()==false`: when decoding a stream expected to be complete zlib, report truncated/incomplete compressed data.
+- Stream requires a dictionary (`needsDictionary()==true`): supply the dictionary matching the compressor; simply reading more input will not satisfy this condition.
 
-Phân biệt giá trị trả về từ nguồn I/O: `-1` ở `InputStream.read` thể hiện cuối luồng; trong `SocketChannel` chế độ không chặn, một lần `read(ByteBuffer)` có thể trả `0` vì **chưa đọc được byte nào**, không phải EOF. Cần theo hợp đồng của API cụ thể và mô hình I/O của chương trình.
+Distinguish return values from I/O sources: `-1` on `InputStream.read` signals end of stream; on a non-blocking `SocketChannel`, `read(ByteBuffer)` can return `0` because **no bytes were available right now**, not EOF. Follow the specific API contract and I/O model of your program.
 
-Nếu sử dụng input `ByteBuffer` có thể tái sử dụng, phải xử lý các byte chưa tiêu thụ đúng cách, không ghi đè chúng trước khi bộ giải nén xong. Ví dụ dùng `ByteBuffer.wrap(compressed, nextInputOffset, length)` cho từng mảnh và không tái sử dụng vùng đó cho mục đích khác.
+When using a reusable input `ByteBuffer`, handle unconsumed bytes properly and do not overwrite them before the decompressor finishes. For example, use `ByteBuffer.wrap(compressed, nextInputOffset, length)` per fragment without repurposing that region elsewhere.
 
-## 6. Khi chưa có đủ output
+## 6. When Output Space Is Insufficient
 
-Nếu `inflate(output)` tạo `n > 0` byte rồi đầy buffer, **đó là một kết quả hợp lệ**. Dữ liệu nén chưa chắc đã hết. Tiêu thụ đúng số byte vừa tạo, làm mới vùng đầu ra và tiếp tục gọi `inflate()`.
+If `inflate(output)` produces `n > 0` bytes and fills the buffer, **that is a normal, valid result**. The compressed stream may not be finished yet. Consume those newly emitted bytes, reset the output region, and continue calling `inflate()`.
 
-Ví dụ logic minh họa (đã bỏ qua phần nhập input và xử lý từ điển nên **không phải chương trình độc lập**):
+Illustrative logic snippet (input feeding and dictionary handling omitted, so **not a standalone program**):
 
 ```java
 output.clear();
@@ -210,32 +210,32 @@ int n = inflater.inflate(output);
 if (n > 0) {
     output.flip();
     while (output.hasRemaining()) {
-        consumeOneByte(output.get()); // Hàm ứng dụng tự định nghĩa.
+        consumeOneByte(output.get()); // Application-defined helper method.
     }
 }
 ```
 
-`consumeOneByte` không thuộc JDK; trong chương trình chạy được bên trên, việc tiêu thụ được thực hiện bằng `output.get(part)` và `sink.writeBytes(part)`.
+`consumeOneByte` is not part of the JDK; in the runnable program above, consumption is done via `output.get(part)` and `sink.writeBytes(part)`.
 
-Nếu destination là channel có thể chỉ ghi một phần, **không gọi `clear()` khi output còn `hasRemaining()`**. Hãy tiếp tục ghi hoặc giữ phần còn lại bằng `compact()` theo thiết kế pipeline. Bộ đệm có `capacity == 0` hay `remaining() == 0` không thể nhận output mới, nên không thể tạo tiến triển chỉ bằng cách gọi mãi `deflate`/`inflate`.
+If the destination is a channel that can perform partial writes, **do not call `clear()` while output still has `hasRemaining()`**. Keep writing or preserve the remainder with `compact()` per your pipeline design. A buffer with `capacity == 0` or `remaining() == 0` cannot accept new output, so calling `deflate`/`inflate` repeatedly cannot make progress.
 
-## 7. Nén streaming: đợi input và gọi `finish()` đúng thời điểm
+## 7. Streaming Compression: Waiting for Input and Calling `finish()` at the Right Time
 
-Khi nén từ một nguồn đang đọc dần:
+When compressing from a source read incrementally:
 
-1. Nếu `deflater.needsInput()` và nguồn còn dữ liệu, lấy khối kế tiếp qua `setInput(...)`.
-2. Sau mỗi lần `deflate(...)`, chuyển `n` byte đã tạo ra nơi nhận và tiếp tục.
-3. Nếu nguồn tạm thời chưa có dữ liệu, đợi nguồn; **không busy loop**.
-4. Khi nguồn **thực sự EOF** và đã cung cấp toàn bộ input, gọi `deflater.finish()` đúng một lần.
-5. Tiếp tục lấy output sau `finish()` cho tới `deflater.finished()`.
+1. If `deflater.needsInput()` and the source has more data, supply the next chunk via `setInput(...)`.
+2. After each `deflate(...)`, forward the `n` produced bytes to the destination and continue.
+3. If the source temporarily has no data, wait for the source; **do not busy-loop**.
+4. When the source hits **true EOF** and all input has been supplied, call `deflater.finish()` once.
+5. Keep draining output after `finish()` until `deflater.finished()`.
 
-Không được gọi `finish()` ngay sau khối đầu tiên nếu ứng dụng còn có thể cung cấp khối tiếp. `needsInput()==true` không đồng nghĩa với “đã đạt cuối input toàn bộ”. Với luồng đang truyền liên tục, chế độ flush (`NO_FLUSH`, `SYNC_FLUSH`, `FULL_FLUSH`) còn ảnh hưởng đến thời điểm byte nén được xuất ra; nên dùng `NO_FLUSH` mặc định nếu không có yêu cầu cụ thể để nhận dữ liệu kịp thời.
+Never call `finish()` right after the first chunk if the application may still supply subsequent chunks. `needsInput()==true` does not mean "end of all input". For continuous streams, flush mode (`NO_FLUSH`, `SYNC_FLUSH`, `FULL_FLUSH`) also affects when compressed bytes are emitted; use default `NO_FLUSH` unless timely intermediate flushing is explicitly required.
 
-Các overload dùng `byte[]` có cùng ý tưởng điều khiển: `int n = deflater.deflate(buffer)` hoặc `int n = inflater.inflate(buffer)`; chỉ xử lý đoạn `buffer[0..n)`, lặp cho tới trạng thái hoàn tất hoặc cho tới khi cần nguồn mới. Không thể suy ra nén/giải nén xong từ điều kiện `n < buffer.length`.
+The `byte[]` overloads follow the exact same control logic: `int n = deflater.deflate(buffer)` or `int n = inflater.inflate(buffer)`; process only `buffer[0..n)`, and loop until finished or more source data is needed. You cannot infer completion from `n < buffer.length`.
 
-## 8. Phát hiện và xử lý trạng thái không tiến triển
+## 8. Detecting and Handling No-Progress States
 
-Đoạn mã sau **cố ý sai**:
+The following snippet is **intentionally buggy**:
 
 ```java
 while (!inflater.finished()) {
@@ -243,48 +243,48 @@ while (!inflater.finished()) {
 }
 ```
 
-Nếu input đã hết, output không còn chỗ, hoặc thiếu từ điển, vòng lặp có thể chạy liên tục mà không tiến triển. Một cơ chế an toàn cần kiểm tra:
+If input runs out, output has no space left, or a dictionary is missing, the loop can run forever without advancing. A safe loop must check:
 
-1. **Output:** có tạo byte mới không (`n > 0`)? Nếu có, xử lý chúng.
-2. **Hoàn tất:** `finished()` đã đúng chưa?
-3. **Từ điển:** `needsDictionary()` đúng chưa? Có thể cấp đúng từ điển không?
-4. **Input:** `needsInput()` đúng chưa? Nguồn có byte tiếp theo hay đã EOF?
-5. **Tiến triển:** nếu `n == 0` mà các trạng thái trên không quyết định được, có thực sự tiêu thụ input hay đổi trạng thái không? Có thể theo dõi `getBytesRead()` và `getBytesWritten()` (kiểu `long`). Không được tiếp tục vô hạn khi mọi thứ đứng yên.
+1. **Output:** were new bytes produced (`n > 0`)? If so, process them.
+2. **Completion:** is `finished()` true?
+3. **Dictionary:** is `needsDictionary()` true? Can the right dictionary be supplied?
+4. **Input:** is `needsInput()` true? Does the source have more bytes or has it hit EOF?
+5. **Progress:** if `n == 0` and the checks above do not resolve it, was any input actually consumed or did state advance? Track `getBytesRead()` and `getBytesWritten()` (of type `long`). Never loop indefinitely when everything stands still.
 
-Trong một ứng dụng bất đồng bộ, “đợi input” thường có nghĩa nhường quyền cho event loop hoặc chờ readiness; không nên gọi `Thread.sleep` liên tục như cách sửa kiến trúc vòng lặp. Cần báo lỗi minh bạch khi stream bị cắt cụt/hỏng hoặc khi thuật toán yêu cầu dữ liệu không sẵn có.
+In an asynchronous application, "wait for input" usually means yielding to an event loop or awaiting readiness; avoid calling `Thread.sleep` repeatedly as a workaround for loop architecture. Report errors clearly when a stream is truncated/corrupt or requires unavailable data.
 
-## 9. Các lưu ý về định dạng, byte dư và an toàn
+## 9. Notes on Formats, Trailing Bytes, and Safety
 
-- `Deflater()`/`Inflater()` mặc định dùng định dạng **zlib**, không phải GZIP. Với GZIP dùng `GZIPInputStream`/`GZIPOutputStream`; raw DEFLATE cần phối hợp lựa chọn `nowrap` ở hai phía.
-- `Inflater.inflate(...)` có thể ném checked `DataFormatException` cho dữ liệu nén sai định dạng; phải xử lý hoặc khai báo.
-- Một stream giải nén có thể yêu cầu dictionary; `needsDictionary()` cần được xử lý, không được giả vờ rằng chỉ cấp input là đủ.
-- Sau `Inflater.finished()`, `getRemaining()` cho biết số byte nén đã cấp nhưng chưa dùng; điều này quan trọng nếu đầu vào chứa nhiều gói hoặc phần theo sau stream.
-- Dữ liệu nén nhỏ có thể bung thành dữ liệu rất lớn. Nếu nguồn không tin cậy, áp dụng **giới hạn tổng số byte giải nén**, kích thước buffer và thời gian xử lý; tránh tích lũy vô hạn trong RAM.
-- `Deflater` và `Inflater` giữ tài nguyên native; gọi `end()` trong `finally` để giải phóng. Đây là cách tương thích với Java 11 và hiện vẫn có giá trị.
-- Không thay đổi buffer input hay đối tượng nén/giải nén đồng thời từ luồng khác khi một thao tác đang dùng nó; cần có cơ chế đồng bộ nếu chia sẻ.
+- `Deflater()`/`Inflater()` default to **zlib** format, not GZIP. For GZIP use `GZIPInputStream`/`GZIPOutputStream`; raw DEFLATE requires matching `nowrap` settings on both sides.
+- `Inflater.inflate(...)` can throw the checked `DataFormatException` on malformed compressed data; handle or declare it.
+- A compressed stream may require a dictionary; handle `needsDictionary()` rather than assuming supplying input alone suffices.
+- After `Inflater.finished()`, `getRemaining()` reports how many supplied compressed bytes remain unused; this matters when input contains multiple packets or data trailing the stream.
+- Small compressed payloads can expand into huge outputs. For untrusted sources, enforce **limits on total decompressed bytes**, buffer sizes, and processing time; avoid unbounded accumulation in RAM.
+- `Deflater` and `Inflater` hold native resources; call `end()` in `finally` to release them. This is compatible with Java 11 and remains good practice.
+- Do not modify the input buffer or the compressor/decompressor concurrently from another thread while an operation is using it; synchronize if shared.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1:** `inflate()` trả `0`. Đã kết thúc giải nén chưa?
+**Question 1:** `inflate()` returns `0`. Is decompression finished?
 
-**Đáp án:** Chưa thể kết luận. Kiểm tra `finished()`, `needsInput()`, `needsDictionary()` và tiến triển; `0` chỉ nói rằng chưa tạo byte output lần này.
+**Answer:** Not necessarily. Check `finished()`, `needsInput()`, `needsDictionary()`, and progress; `0` only means no output bytes were produced on this pass.
 
-**Câu 2:** Output 128 byte bị đầy, nhưng `inflater.finished()==false`. Làm gì?
+**Question 2:** A 128-byte output buffer is full, yet `inflater.finished()==false`. What should you do?
 
-**Đáp án:** Tiêu thụ 128 byte đã tạo, chuẩn bị lại buffer và gọi tiếp. Không được bỏ output hay kết luận hết stream.
+**Answer:** Consume the 128 produced bytes, reset the buffer, and keep calling. Never discard output or conclude the stream ended.
 
-**Câu 3:** `deflater.needsInput()` đúng và nguồn socket chưa EOF. Có được gọi `finish()` không?
+**Question 3:** `deflater.needsInput()` is true and the socket source has not hit EOF. Should you call `finish()`?
 
-**Đáp án:** Không. Cần chờ/thêm input. Chỉ gọi `finish()` khi biết sẽ không còn dữ liệu nguồn cho stream này.
+**Answer:** No. Wait for or supply more input. Only call `finish()` when you know no further source data will arrive for this stream.
 
-**Câu 4:** Nguồn nén đã EOF và `inflater.needsInput()==true` nhưng `finished()==false`. Làm gì?
+**Question 4:** The compressed source hit EOF and `inflater.needsInput()==true`, yet `finished()==false`. What should you do?
 
-**Đáp án:** Với luồng zlib cần hoàn chỉnh, báo thiếu input/cắt cụt; không lặp `inflate()` vô hạn.
+**Answer:** For a zlib stream expected to be complete, report missing input/truncation; do not call `inflate()` in an infinite loop.
 
-**Câu 5:** Vì sao phải `flip()` sau `inflate(ByteBuffer)`?
+**Question 5:** Why must you call `flip()` after `inflate(ByteBuffer)`?
 
-**Đáp án:** Vì `inflate` đang ghi và tăng `position`; `flip()` chuyển buffer sang trạng thái đọc đúng đoạn vừa được ghi.
+**Answer:** Because `inflate` writes into the buffer and advances `position`; `flip()` switches the buffer to read mode spanning the newly written bytes.
 
-**Ghi nhớ:** Một lần `deflate()`/`inflate()` chỉ xử lý **một phần** dữ liệu có thể có. Tiếp tục khi còn output, cấp thêm input khi `needsInput()`, xử lý dictionary khi cần, theo dõi tiến triển để tránh busy loop, và chỉ coi luồng hoàn tất khi `finished()` hoặc kết thúc bằng lỗi có nguyên nhân rõ ràng.
+**Takeaway:** Each `deflate()`/`inflate()` call processes only **part** of the available data. Keep looping while output is produced, supply more input when `needsInput()`, provide a dictionary when required, track forward progress to avoid busy loops, and treat a stream as complete only when `finished()` or terminated with a clear error.
 
-**Tài liệu API:** [Oracle Java SE 11 — Deflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Deflater.html), [Inflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Inflater.html); [Oracle Java SE 25 — Inflater](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/Inflater.html).
+**API documentation:** [Oracle Java SE 11 — Deflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Deflater.html), [Inflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Inflater.html); [Oracle Java SE 25 — Inflater](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/Inflater.html).

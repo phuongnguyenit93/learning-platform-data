@@ -1,17 +1,17 @@
-# Kế thừa lớp, Object và quan hệ kiểu con
+# Class Inheritance, Object, and Subtyping
 
-Trong Java 27, **kế thừa lớp** (*class inheritance*) giúp xây dựng một lớp chuyên biệt từ một lớp tổng quát. Lớp con có thể sử dụng những thành viên được kế thừa, bổ sung trạng thái và hành vi riêng, đồng thời ghi đè phương thức được phép ghi đè. **Quan hệ kiểu con** (*subtyping*) cho phép dùng đối tượng thuộc kiểu cụ thể tại nơi yêu cầu một kiểu tổng quát hơn. Đây là nền tảng của đa hình trong Java.
+In Java 27, **class inheritance** lets you build a specialized class from a more general class. A subclass can use inherited members, add its own state and behavior, and override overridable methods. **Subtyping** allows an object of a specific type to be used wherever a more general type is expected. This is the foundation of polymorphism in Java.
 
-Kế thừa hữu ích khi các đối tượng thực sự có quan hệ *is-a* ("là một loại của"). Tuy nhiên, Java hiện đại còn có interface, record, sealed class và composition để biểu đạt hợp đồng hoặc tái sử dụng hành vi. Hiểu sự khác nhau giúp bạn thiết kế các hệ thống dễ mở rộng mà không tạo phân cấp lớp không cần thiết.
+Inheritance is useful when objects genuinely share an *is-a* relationship ("is a kind of"). However, modern Java also provides interfaces, records, sealed classes, and composition to express contracts or reuse behavior. Understanding the differences helps you design extensible systems without creating unnecessary class hierarchies.
 
-## 1. Lớp cha, lớp con và `extends`
+## 1. Superclasses, Subclasses, and `extends`
 
-Một lớp thông thường dùng từ khóa `extends` để chỉ định **một lớp cha trực tiếp** (*direct superclass*):
+An ordinary class uses the `extends` keyword to specify **one direct superclass**:
 
 ```java
 class Document {
     public String category() {
-        return "Tài liệu";
+        return "Document";
     }
 }
 
@@ -22,39 +22,39 @@ class Invoice extends Document {
 }
 ```
 
-`Invoice extends Document` cho biết `Invoice` là lớp con trực tiếp của `Document`. Một đối tượng `Invoice` có thể gọi cả `category()` được kế thừa và `invoiceNumber()` do lớp con khai báo:
+`Invoice extends Document` indicates that `Invoice` is a direct subclass of `Document`. An `Invoice` object can call both the inherited `category()` method and the `invoiceNumber()` method declared by the subclass:
 
 ```java
 Invoice invoice = new Invoice();
-System.out.println(invoice.category());      // Tài liệu
+System.out.println(invoice.category());      // Document
 System.out.println(invoice.invoiceNumber()); // INV-2026-001
 ```
 
-Các khái niệm cần phân biệt:
+Key terms to distinguish:
 
-| Thuật ngữ | Ý nghĩa | Trong ví dụ |
+| Term | Meaning | In the example |
 |---|---|---|
-| Superclass | Lớp cha cung cấp một phần hành vi và trạng thái | `Document` |
-| Subclass | Lớp con chuyên biệt hóa lớp cha | `Invoice` |
-| `extends` | Khai báo lớp cha trực tiếp của lớp thông thường | `Invoice extends Document` |
-| Inherited members | Các thành viên lớp con được thừa hưởng theo quy tắc truy cập và kế thừa | `category()` |
-| Subtype | Một kiểu có thể dùng trong ngữ cảnh chấp nhận kiểu cha hoặc superinterface | `Invoice` là kiểu con của `Document` |
+| Superclass | A parent class that provides part of the behavior and state | `Document` |
+| Subclass | A child class that specializes the superclass | `Invoice` |
+| `extends` | Declares the direct superclass of an ordinary class | `Invoice extends Document` |
+| Inherited members | Members that the subclass inherits according to access and inheritance rules | `category()` |
+| Subtype | A type that can be used in contexts expecting a supertype or superinterface | `Invoice` is a subtype of `Document` |
 
-Một lớp Java thông thường chỉ được `extends` một lớp trực tiếp. Nhưng một lớp có thể gián tiếp kế thừa nhiều lớp theo chuỗi, chẳng hạn `SpecialInvoice extends Invoice extends Document` **nếu** `Invoice` cho phép được mở rộng. Java không hỗ trợ kế thừa nhiều lớp trực tiếp (`class X extends A, B` là sai cú pháp), vì điều đó tạo ra những xung đột phức tạp về trạng thái và phương thức.
+An ordinary Java class can `extends` only one direct superclass. However, a class can indirectly inherit from multiple classes in a chain, such as `SpecialInvoice extends Invoice extends Document`, **if** `Invoice` allows extension. Java does not support direct multiple class inheritance (`class X extends A, B` is a syntax error), because that creates complex conflicts over state and methods.
 
-## 2. `java.lang.Object` là gốc của phân cấp lớp
+## 2. `java.lang.Object` as the Root of the Class Hierarchy
 
-`Object` thuộc package `java.lang`, được tự động nhập vào mọi mã Java. **Mọi lớp đều có `Object` trong chuỗi lớp cha**, trực tiếp hoặc gián tiếp. Nếu một lớp thông thường không có mệnh đề `extends`, lớp cha trực tiếp mặc định của nó là `Object`.
+`Object` belongs to the `java.lang` package, which is automatically imported into every Java source file. **Every class has `Object` in its superclass chain**, directly or indirectly. If an ordinary class has no `extends` clause, its implicit direct superclass is `Object`.
 
 ```java
-class Customer { }           // ngầm hiểu extends Object
+class Customer { }           // implicitly extends Object
 class PremiumCustomer extends Customer { }
 
 Object first = new Customer();
 Object second = new PremiumCustomer();
 ```
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart TD
@@ -62,39 +62,39 @@ flowchart TD
     C --> P["PremiumCustomer"]
 ```
 
-`Object` **không có lớp cha**. Đây là ngoại lệ duy nhất ở gốc phân cấp lớp. Mảng cũng là đối tượng và có thể tham chiếu qua kiểu `Object`:
+`Object` **has no superclass**. It is the sole exception at the root of the class hierarchy. Arrays are also objects and can be referenced through the `Object` type:
 
 ```java
-Object text = "Java 27";    // String là một lớp con của Object
+Object text = "Java 27";    // String is a subclass of Object
 Object numbers = new int[] {1, 2, 3};
 
 System.out.println(text.getClass().getSimpleName());    // String
 System.out.println(numbers.getClass().isArray());        // true
 ```
 
-Kiểu nguyên thủy như `int`, `boolean` hoặc `double` không phải là lớp con của `Object`. Chẳng hạn, `Object value = 10;` được chấp nhận nhờ **boxing** từ `int` sang `Integer`, rồi phép chuyển tham chiếu lên `Object`; bản thân `int` không thừa kế `Object`.
+Primitive types such as `int`, `boolean`, or `double` are not subclasses of `Object`. For example, `Object value = 10;` is accepted through **boxing** from `int` to `Integer`, followed by a reference widening conversion to `Object`; `int` itself does not inherit from `Object`.
 
-### Những phương thức phổ biến của `Object`
+### Common Methods of `Object`
 
-| Phương thức | Vai trò | Lưu ý thiết kế |
+| Method | Role | Design notes |
 |---|---|---|
-| `toString()` | Tạo biểu diễn dạng chuỗi của đối tượng | Có thể override để hỗ trợ log/quan sát; tránh để lộ dữ liệu nhạy cảm |
-| `equals(Object)` | So sánh tính bằng nhau theo hợp đồng của kiểu | Mặc định của `Object` so sánh cùng tham chiếu; kiểu giá trị thường cần override |
-| `hashCode()` | Cung cấp mã băm cho cấu trúc như `HashMap`, `HashSet` | Nếu override `equals`, thường phải override `hashCode` nhất quán |
-| `getClass()` | Trả về `Class<?>` biểu diễn lớp thực tế lúc chạy | Đây là phương thức `final`, không override được |
+| `toString()` | Produces a string representation of the object | Can be overridden to support logging/observability; avoid exposing sensitive data |
+| `equals(Object)` | Compares equality according to the type's contract | `Object`'s default compares reference identity; value types usually need to override it |
+| `hashCode()` | Provides a hash code for structures such as `HashMap` and `HashSet` | If you override `equals`, you must generally override `hashCode` consistently |
+| `getClass()` | Returns the `Class<?>` representing the actual runtime class | This is a `final` method and cannot be overridden |
 
-`Object` còn có các API liên quan đến đồng bộ hóa ở mức monitor và sao chép đối tượng. Trong chương trình mới, hãy ưu tiên các công cụ đồng thời cấp cao và cách tạo bản sao có hợp đồng rõ ràng. Phương thức `finalize()` đã **deprecated for removal**, không được dùng để quản lý vòng đời tài nguyên; với tài nguyên cần đóng, ưu tiên `AutoCloseable` và `try`-with-resources.
+`Object` also has APIs related to monitor-level synchronization and object cloning. In new programs, prefer high-level concurrency utilities and explicit copying contracts. The `finalize()` method is **deprecated for removal** and must not be used to manage resource lifecycles; for resources that need closing, prefer `AutoCloseable` and `try`-with-resources.
 
-## 3. Ví dụ đầy đủ: kế thừa và đa hình động
+## 3. Complete Example: Inheritance and Dynamic Polymorphism
 
-Một chương trình có thể khai báo lớp cha trừu tượng chứa quy tắc chung và lớp con hiện thực hành vi cụ thể. Ví dụ sau có thể đặt toàn bộ vào file `InheritanceDemo.java`:
+A program can declare an abstract superclass containing shared rules and a subclass that implements specific behavior. The following example can be placed entirely in `InheritanceDemo.java`:
 
 ```java
 import java.util.Objects;
 
 public class InheritanceDemo {
     public static void main(String[] args) {
-        Message message = new EmailMessage("lan@example.com", "Xin chào");
+        Message message = new EmailMessage("lan@example.com", "Hello");
 
         System.out.println(message.recipient());
         System.out.println(message.summary());
@@ -126,35 +126,35 @@ final class EmailMessage extends Message {
 
     @Override
     public String summary() {
-        return "Email gửi " + recipient() + ": " + content;
+        return "Email to " + recipient() + ": " + content;
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```bash
 javac --release 27 InheritanceDemo.java
 java InheritanceDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 lan@example.com
-Email gửi lan@example.com: Xin chào
+Email to lan@example.com: Hello
 EmailMessage
 ```
 
-Điểm đáng chú ý: biến `message` có **kiểu khai báo** là `Message`, nhưng đối tượng thực tế là `EmailMessage`. Khi gọi `message.summary()`, JVM chọn phần hiện thực được override ở `EmailMessage`. Đây là **đa hình động** (*runtime polymorphism*) của phương thức instance.
+A key point: the `message` variable has the **declared type** `Message`, while the actual runtime object is `EmailMessage`. When `message.summary()` is called, the JVM selects the overridden implementation in `EmailMessage`. This is **runtime polymorphism** (dynamic dispatch) for instance methods.
 
-Trong khi đó, compiler chỉ cho phép gọi các phương thức mà kiểu `Message` công khai. Nếu chỉ `EmailMessage` có một phương thức `subject()` thì không thể gọi trực tiếp `message.subject()` dù đối tượng thực tế là `EmailMessage`, trừ khi xác định lại kiểu phù hợp.
+Meanwhile, the compiler only allows calling methods exposed by the `Message` type. If only `EmailMessage` has a `subject()` method, you cannot call `message.subject()` directly even though the runtime object is `EmailMessage`, unless you refine or narrow to an appropriate type.
 
-## 4. Constructor, `super` và quyền truy cập của lớp con
+## 4. Constructors, `super`, and Subclass Access
 
-**Constructor không được kế thừa.** Mỗi lớp tự khai báo các constructor dùng để tạo đối tượng thuộc kiểu đó. Constructor lớp con phải bảo đảm một constructor hợp lệ của lớp cha được gọi để khởi tạo phần trạng thái mà lớp cha chịu trách nhiệm.
+**Constructors are not inherited.** Each class declares the constructors used to create objects of that type. A subclass constructor must ensure that a valid superclass constructor is invoked to initialize the state owned by the superclass.
 
-Ví dụ:
+Example:
 
 ```java
 class Account {
@@ -183,70 +183,70 @@ final class SavingsAccount extends Account {
 }
 ```
 
-Ở ví dụ này, cần `import java.util.Objects;`. Lệnh `super(id)` gọi constructor của `Account`; lớp cha kiểm tra và lưu định danh. Sau khi phần khởi tạo lớp cha hoàn tất, constructor lớp con tiếp tục khởi tạo trạng thái riêng.
+In this example, `import java.util.Objects;` is required. The statement `super(id)` calls `Account`'s constructor; the superclass validates and stores the identifier. After superclass initialization completes, the subclass constructor proceeds to initialize its own state.
 
-Nếu không khai báo lời gọi constructor rõ ràng, Java thường chèn một lời gọi `super()` ngầm định. Khi lớp cha không có constructor không tham số có thể truy cập, bạn phải chỉ định constructor thích hợp bằng `super(...)`. **Không nên giả định** lớp con tự động có constructor cùng tham số với lớp cha.
+If no explicit constructor invocation is written, Java normally inserts an implicit `super()` call. When the superclass has no accessible no-argument constructor, you must specify an appropriate constructor using `super(...)`. **Do not assume** a subclass automatically receives constructors with the same parameters as its superclass.
 
-Lời gọi `super.method()` có thể dùng khi một phương thức lớp con cần mở rộng hành vi của lớp cha:
+A `super.method()` call can be used when a subclass method needs to extend the behavior of the superclass:
 
 ```java
 class Report {
     public String title() {
-        return "Báo cáo";
+        return "Report";
     }
 }
 
 class SalesReport extends Report {
     @Override
     public String title() {
-        return super.title() + " doanh số";
+        return super.title() + " - Sales";
     }
 }
 ```
 
-Ở đây `super.title()` chọn cách thực hiện của `Report`, còn `this.title()` từ một phương thức khác sẽ gọi phiên bản phù hợp theo đối tượng hiện tại.
+Here `super.title()` selects `Report`'s implementation, whereas `this.title()` from another method dispatches to the version appropriate for the current object.
 
-### Những giới hạn truy cập quan trọng
+### Important Access Boundaries
 
-- `public`: có thể truy cập từ nơi mà lớp và thành viên được phép sử dụng theo luật package/module.
-- `protected`: được phép truy cập trong cùng package và trong lớp con ở package khác theo những quy tắc truy cập của Java; không đồng nghĩa với "mọi mã có đối tượng con đều truy cập được".
-- Không có modifier (package-private): chỉ được truy cập từ cùng package; không tự trở thành public khi lớp con nằm ở package khác.
-- `private`: các thành viên private của lớp cha vẫn là một phần triển khai của đối tượng, nhưng lớp con không thể truy cập trực tiếp chúng bằng tên như thành viên được kế thừa. Dùng API phù hợp của lớp cha.
+- `public`: accessible wherever the class and member are permitted to be used under package/module rules.
+- `protected`: accessible within the same package and in subclasses in other packages under Java's access rules; it does not mean "any code holding a subclass instance can access it."
+- No modifier (package-private): accessible only within the same package; it does not automatically become public when a subclass resides in another package.
+- `private`: private members of the superclass remain part of the object's implementation, but the subclass cannot access them directly by name as inherited members. Use an appropriate superclass API instead.
 
-Thực hành tốt là giữ trạng thái ở `private`, cung cấp các phương thức cần thiết và chỉ dùng `protected` cho các điểm mở rộng được thiết kế có chủ đích. Việc đưa quá nhiều field thành `protected` làm lớp con phụ thuộc sâu vào chi tiết triển khai của lớp cha.
+Good practice is to keep state `private`, expose necessary methods, and use `protected` only for intentionally designed extension points. Making too many fields `protected` tightly couples subclasses to the superclass's implementation details.
 
-## 5. Overriding, overloading và thành viên `static`
+## 5. Overriding, Overloading, and `static` Members
 
-**Overriding** (ghi đè) xảy ra khi lớp con cung cấp phiên bản mới của phương thức instance có chữ ký tương thích với phương thức được kế thừa. Dùng `@Override` để compiler xác nhận bạn thực sự đang override:
+**Overriding** occurs when a subclass provides a new version of an instance method with a compatible signature to an inherited method. Use `@Override` so the compiler verifies that you are actually overriding:
 
 ```java
 class Animal {
     public String sound() {
-        return "Âm thanh";
+        return "Sound";
     }
 }
 
 final class Dog extends Animal {
     @Override
     public String sound() {
-        return "Gâu gâu";
+        return "Woof";
     }
 }
 
 Animal animal = new Dog();
-System.out.println(animal.sound()); // Gâu gâu
+System.out.println(animal.sound()); // Woof
 ```
 
-Với lời gọi instance method được override, **kiểu thực tế của đối tượng** quyết định phần triển khai nào được chạy. Kiểu tĩnh của biểu thức vẫn quyết định phương thức nào được phép gọi và quy tắc overload nào được xét lúc biên dịch.
+For an overridden instance method call, the **actual runtime type of the object** determines which implementation runs. The static type of the expression still determines which methods are allowed to be called and which overload resolution rules apply at compile time.
 
-**Overloading** (nạp chồng) là khai báo các phương thức trùng tên nhưng có danh sách tham số khác nhau. Nó không đòi hỏi quan hệ kế thừa:
+**Overloading** is declaring methods with the same name but different parameter lists. It does not require an inheritance relationship:
 
 ```java
 void send(String text) { /* ... */ }
 void send(String text, int priority) { /* ... */ }
 ```
 
-Đừng nhầm phương thức `static` hoặc field bị **hiding** (che khuất) với overriding. Phương thức `static` được chọn theo kiểu và tên lớp ở compile time, không thực hiện đa hình động như instance method:
+Do not confuse **hiding** of `static` methods or fields with overriding. A `static` method is selected by type and class name at compile time and does not participate in dynamic polymorphism like an instance method:
 
 ```java
 class Parent {
@@ -263,25 +263,25 @@ class Child extends Parent {
 
 Parent value = new Child();
 System.out.println(value.name());  // Child: instance method dispatch
-System.out.println(Parent.type()); // Parent: gọi rõ ràng theo lớp
-System.out.println(Child.type());  // Child: static method của lớp con
+System.out.println(Parent.type()); // Parent: explicit call via class
+System.out.println(Child.type());  // Child: subclass static method
 ```
 
-Gọi phương thức static bằng tên lớp giúp thể hiện đúng ý nghĩa. Tránh khai báo lại field trùng tên ở lớp con vì field access không tuân theo cơ chế overriding của phương thức instance; điều đó dễ gây hiểu lầm khi tham chiếu có kiểu cha.
+Calling static methods via the class name makes the intent clear. Avoid redeclaring fields with the same name in a subclass because field access does not follow instance method overriding; this easily causes confusion when referencing through a superclass type.
 
-### Các ràng buộc khi override
+### Constraints on Overriding
 
-| Quy tắc | Ý nghĩa |
+| Rule | Meaning |
 |---|---|
-| Chữ ký phù hợp | Tên và tham số phải đáp ứng quy tắc override; đổi danh sách tham số sẽ thành overload |
-| Kiểu trả về | Có thể dùng kiểu trả về hẹp hơn theo quy tắc *covariant return* đối với kiểu tham chiếu |
-| Quyền truy cập | Không được giảm mức truy cập của phương thức được override |
-| Checked exception | Không được mở rộng tùy ý danh sách checked exception so với khai báo ở lớp cha |
-| `final` instance method | Không được override |
-| `private` method | Không được kế thừa/override theo nghĩa thông thường |
-| `static` method | Có thể bị hiding theo các quy tắc tương ứng, không có dynamic dispatch |
+| Compatible signature | Name and parameters must satisfy overriding rules; changing the parameter list creates an overload |
+| Return type | A narrower return type may be used for reference types under *covariant return* rules |
+| Access level | Must not reduce the accessibility of the overridden method |
+| Checked exceptions | Must not arbitrarily broaden the checked exceptions beyond the superclass declaration |
+| `final` instance method | Cannot be overridden |
+| `private` method | Not inherited or overridden in the standard sense |
+| `static` method | Can be hidden according to the corresponding rules; no dynamic dispatch |
 
-Ví dụ về covariant return:
+Example of a covariant return:
 
 ```java
 class Factory {
@@ -294,11 +294,11 @@ class IntegerFactory extends Factory {
 }
 ```
 
-`Integer` là subtype của `Number`, nên kiểu trả về `Integer` phù hợp khi ghi đè `create()`. Với primitive return type, không thể đổi tùy ý như vậy.
+`Integer` is a subtype of `Number`, so returning `Integer` is valid when overriding `create()`. With primitive return types, you cannot arbitrarily change the type in this way.
 
-## 6. Quan hệ kiểu con (*subtyping*) và phép gán tham chiếu
+## 6. Subtyping and Reference Assignment
 
-Kế thừa lớp là một cách hình thành quan hệ kiểu con, nhưng **quan hệ kiểu con rộng hơn quan hệ lớp cha - lớp con**: lớp triển khai interface cũng là subtype của interface; một interface có thể mở rộng nhiều interface khác.
+Class inheritance is one way to form a subtype relationship, but **subtyping is broader than the superclass–subclass relationship**: a class implementing an interface is also a subtype of that interface, and an interface can extend multiple other interfaces.
 
 ```java
 interface Payable {
@@ -308,68 +308,68 @@ interface Payable {
 class Invoice implements Payable {
     @Override
     public void pay() {
-        System.out.println("Đã thanh toán");
+        System.out.println("Paid");
     }
 }
 
-Payable payment = new Invoice();  // gán lên interface
-Object object = payment;          // tham chiếu tới Object
+Payable payment = new Invoice();  // assign to interface type
+Object object = payment;          // reference as Object
 ```
 
-Phép gán một giá trị thuộc subtype sang biến kiểu supertype được gọi là **upcasting**. Khi quan hệ tương thích được compiler biết, upcast thường diễn ra ngầm định và không làm thay đổi đối tượng:
+Assigning a value of a subtype to a variable of a supertype is called **upcasting**. When compatibility is known to the compiler, upcasting occurs implicitly and does not alter the object:
 
 ```java
 Dog dog = new Dog();
 Animal animal = dog;
 Object object = animal;
 
-System.out.println(dog == animal); // true: cùng một đối tượng
+System.out.println(dog == animal); // true: same object
 ```
 
-`Dog`, `Animal` và `Object` ở đây là các kiểu tham chiếu khác nhau đối với **cùng một đối tượng**. Upcast không tạo bản sao và cũng không xóa các thành viên của đối tượng; nó chỉ làm phạm vi thao tác mà compiler cho phép thông qua biến trở nên tổng quát hơn.
+`Dog`, `Animal`, and `Object` here are different reference types pointing to **the same object**. Upcasting does not create a copy or remove any members from the object; it only makes the set of operations the compiler allows through that variable more general.
 
-### Downcast và `instanceof` với pattern variable
+### Downcasting and `instanceof` with Pattern Variables
 
-Ép xuống subtype (*downcast*) có thể thất bại nếu đối tượng thực tế không đúng kiểu:
+Casting down to a subtype (*downcasting*) can fail if the actual object is not of that type:
 
 ```java
 Animal animal = new Dog();
-Dog dog = (Dog) animal; // hợp lệ ở runtime vì đối tượng thực sự là Dog
+Dog dog = (Dog) animal; // valid at runtime because the actual object is a Dog
 ```
 
-Ngược lại, ép một đối tượng thuộc lớp không tương thích sẽ ném `ClassCastException`. Trong Java 27, cách hiện hành và rõ ràng để kiểm tra rồi dùng đối tượng là **pattern matching for `instanceof`**:
+Conversely, casting an object of an incompatible class throws `ClassCastException`. In Java 27, the standard and clearest way to check and then use an object is **pattern matching for `instanceof`**:
 
 ```java
 static void inspect(Animal animal) {
     if (animal instanceof Dog dog) {
         System.out.println(dog.sound());
     } else {
-        System.out.println("Không phải Dog");
+        System.out.println("Not a Dog");
     }
 }
 ```
 
-Pattern `Dog dog` vừa kiểm tra kiểu vừa tạo biến `dog` trong phạm vi mà compiler chứng minh phép kiểm tra đúng. `instanceof` trả `false` với tham chiếu `null`; vì vậy không thể dùng nó thay cho mọi kiểm tra null trong hợp đồng API.
+The pattern `Dog dog` both checks the type and binds the variable `dog` within the scope where the compiler proves the check succeeded. `instanceof` returns `false` for a `null` reference, so it cannot replace all explicit null checks required by an API contract.
 
-Nếu cần so khớp **đúng một lớp cụ thể**, có thể xem `getClass()`. Nếu muốn chấp nhận cả các subtype, `instanceof` hoặc một interface chung thường phù hợp hơn. Không nên kiểm tra `getClass()` tràn lan chỉ để chọn logic khác nhau cho từng lớp con; hãy cân nhắc đa hình hoặc pattern `switch`.
+If you need to match **one exact concrete class**, you can inspect `getClass()`. If you want to accept subtypes as well, `instanceof` or a common interface is usually more appropriate. Avoid scattering `getClass()` checks just to select different logic per subclass; consider polymorphism or pattern `switch` instead.
 
-## 7. Kế thừa `Object`: phân biệt identity và value equality
+## 7. Inheriting from `Object`: Distinguishing Identity and Value Equality
 
-Trong Java, hai biến có thể cùng tham chiếu một đối tượng, hoặc tham chiếu hai đối tượng khác nhau nhưng mang cùng dữ liệu:
+In Java, two variables can reference the exact same object, or reference two distinct objects holding the same data:
 
 ```java
 String first = new String("java");
 String second = new String("java");
 
-System.out.println(first == second);      // false: hai tham chiếu khác nhau
-System.out.println(first.equals(second)); // true: String so sánh nội dung
+System.out.println(first == second);      // false: two different references
+System.out.println(first.equals(second)); // true: String compares content
 ```
 
-- `==` với hai tham chiếu kiểm tra chúng có trỏ tới **cùng một đối tượng** hay không.
-- `equals(Object)` cho phép một lớp định nghĩa thế nào là **bằng nhau theo giá trị hoặc theo ý nghĩa của kiểu**.
-- Nếu lớp không override `equals`, cách thực hiện của `Object` tương đương so sánh identity (`==`) đối với hai tham chiếu không null.
+- `==` on two references checks whether they point to **the same object**.
+- `equals(Object)` allows a class to define what constitutes **equality by value or type semantics**.
+- If a class does not override `equals`, `Object`'s implementation is equivalent to reference identity (`==`) for two non-null references.
 
-Khi định nghĩa một lớp giá trị thủ công, hãy giữ hợp đồng `equals` và `hashCode` nhất quán. Một ví dụ đơn giản:
+When defining a value class manually, keep the `equals` and `hashCode` contracts consistent. A simple example:
 
 ```java
 import java.util.Objects;
@@ -399,13 +399,13 @@ public final class ProductId {
 }
 ```
 
-Vì `ProductId` là `final`, không có lớp con có thể thay đổi ngữ nghĩa equality đã định nghĩa. Nếu hai `ProductId` có cùng `value`, chúng bằng nhau và có cùng hash code. Nếu hai đối tượng không bằng nhau, chúng vẫn **có thể** có cùng hash code; mã băm không phải một định danh duy nhất.
+Because `ProductId` is `final`, no subclass can alter the equality semantics defined here. If two `ProductId` instances have the same `value`, they are equal and produce the same hash code. If two objects are not equal, they **can** still have the same hash code; a hash code is not a unique identifier.
 
-Hợp đồng `equals` bao gồm tính phản xạ, đối xứng, bắc cầu, nhất quán và `x.equals(null)` trả `false`. `hashCode` phải cho cùng kết quả đối với hai đối tượng bằng nhau. Nếu đối tượng được dùng làm key trong `HashMap` hoặc phần tử của `HashSet`, các field dùng để tính equality/hash code nên bất biến trong thời gian đối tượng nằm trong cấu trúc đó.
+The `equals` contract includes reflexivity, symmetry, transitivity, consistency, and `x.equals(null)` returning `false`. `hashCode` must return the same result for two equal objects. If an object is used as a key in a `HashMap` or an element in a `HashSet`, the fields used to compute equality and hash code should remain immutable while the object resides in that structure.
 
-### `record` là cách hiện đại cho đối tượng dữ liệu đơn giản
+### `record` as the Modern Way for Simple Data Carriers
 
-Nếu mục đích chính chỉ là lưu các thành phần dữ liệu có tên, Java cung cấp `record`:
+If the primary purpose is simply to hold named data components, Java provides `record`:
 
 ```java
 import java.util.Objects;
@@ -414,27 +414,27 @@ public record ProductId(String value) {
     public ProductId {
         Objects.requireNonNull(value, "value");
         if (value.isBlank()) {
-            throw new IllegalArgumentException("ProductId không được trống");
+            throw new IllegalArgumentException("ProductId must not be blank");
         }
     }
 }
 ```
 
-`record` tự tạo constructor chính, accessor, `equals`, `hashCode` và `toString` theo các thành phần được khai báo, với khả năng tùy chỉnh hợp lệ khi cần. Mỗi record **ngầm định là `final`** và trực tiếp kế thừa `java.lang.Record`, lớp mà bản thân nó kế thừa `Object`. Record không thể `extends` một lớp tùy chọn, nhưng có thể `implements` interface. Record là kiểu mang dữ liệu *shallowly immutable*; nếu component giữ một đối tượng mutable như `List` có thể sửa, bạn vẫn phải cân nhắc defensive copy và tính bất biến của dữ liệu bên trong.
+A `record` automatically generates a canonical constructor, accessors, `equals`, `hashCode`, and `toString` based on the declared components, with the ability to customize validation when needed. Every record is **implicitly `final`** and directly extends `java.lang.Record`, which itself extends `Object`. A record cannot `extends` an arbitrary class, but it can `implements` interfaces. Records are *shallowly immutable* data carriers; if a component holds a mutable object such as a modifiable `List`, you still need to consider defensive copies and internal immutability.
 
-Chọn record khi mô hình chủ yếu mô tả giá trị. Chọn lớp thông thường khi đối tượng có trạng thái thay đổi, vòng đời phức tạp hoặc cần kiểm soát đặc biệt về identity. Không cần tạo hệ thống kế thừa nhiều tầng chỉ để tái sử dụng `equals`, `hashCode` và accessor.
+Choose a record when the model primarily represents values. Choose an ordinary class when an object has mutable state, a complex lifecycle, or needs specialized identity control. There is no need to build multi-layer inheritance hierarchies just to reuse `equals`, `hashCode`, and accessors.
 
-## 8. `abstract class`, interface và `final class` khác nhau thế nào?
+## 8. How Do `abstract class`, `interface`, and `final class` Differ?
 
-| Công cụ | Đặc điểm chính | Trường hợp phù hợp |
+| Construct | Key characteristics | Appropriate use cases |
 |---|---|---|
-| `abstract class` | Có thể chứa trạng thái instance, constructor, method đã cài đặt và method abstract; lớp con dùng `extends` | Nhiều lớp con thật sự có cùng bản chất và cần chia sẻ trạng thái/hành vi đã định nghĩa |
-| `interface` | Mô tả hợp đồng hành vi; lớp dùng `implements`; một lớp có thể triển khai nhiều interface | Nhiều loại đối tượng không cùng cây lớp nhưng cần dùng chung một khả năng |
-| `final class` | Không cho phép lớp khác kế thừa | Kiểu có ngữ nghĩa hoàn chỉnh, đối tượng giá trị hoặc thiết kế cần bảo vệ bất biến |
-| `sealed class` / `sealed interface` | Giới hạn các subtype trực tiếp được phép | Một miền nghiệp vụ có tập biến thể được kiểm soát |
-| `record` | Lớp `final` mang tập component cố định, được hỗ trợ sẵn các phương thức giá trị | DTO hoặc dữ liệu cần cấu trúc rõ và equality theo component |
+| `abstract class` | Can contain instance state, constructors, concrete methods, and abstract methods; subclasses use `extends` | Multiple subclasses genuinely share the same nature and need to share defined state/behavior |
+| `interface` | Describes a behavioral contract; classes use `implements`; a class can implement multiple interfaces | Multiple unrelated object types need to share a capability |
+| `final class` | Disallows inheritance by other classes | Types with complete semantics, value objects, or designs protecting invariants |
+| `sealed class` / `sealed interface` | Restricts permitted direct subtypes | A domain with a controlled set of variants |
+| `record` | A `final` class carrying a fixed set of components with built-in value methods | DTOs or data needing clear structure and component-based equality |
 
-Ví dụ một lớp có thể kế thừa `Account` đồng thời triển khai nhiều hợp đồng:
+Example of a class extending `Account` while implementing multiple contracts:
 
 ```java
 interface Auditable {
@@ -452,7 +452,7 @@ class BusinessAccount extends Account implements Auditable, Exportable {
 
     @Override
     public String auditLabel() {
-        return "Tài khoản " + id();
+        return "Account " + id();
     }
 
     @Override
@@ -462,13 +462,13 @@ class BusinessAccount extends Account implements Auditable, Exportable {
 }
 ```
 
-Trong ví dụ này, `Account` là lớp cha có constructor và state, còn `Auditable` và `Exportable` thể hiện hai khả năng của `BusinessAccount`. Java cho phép một lớp triển khai nhiều interface. Interface cũng có thể `extends` một hoặc nhiều interface khác; đây là quan hệ kế thừa interface, không phải đa kế thừa lớp.
+In this example, `Account` is a superclass with a constructor and state, while `Auditable` and `Exportable` represent two capabilities of `BusinessAccount`. Java allows a class to implement multiple interfaces. An interface can also `extends` one or more other interfaces; this is interface inheritance, not multiple class inheritance.
 
-Một interface có thể khai báo `default` method và `static` method. Tuy nhiên, interface không giữ các field instance theo cách của một lớp. Nếu hai interface cung cấp `default` method có chữ ký xung đột, lớp triển khai có thể phải override để giải quyết xung đột một cách tường minh.
+An interface can declare `default` methods and `static` methods. However, an interface does not hold instance fields the way a class does. If two interfaces provide `default` methods with conflicting signatures, the implementing class may have to override the method to resolve the conflict explicitly.
 
-## 9. Kiểm soát cây kế thừa với `sealed`, `non-sealed` và `final`
+## 9. Controlling the Inheritance Hierarchy with `sealed`, `non-sealed`, and `final`
 
-Java 27 hỗ trợ **sealed classes/interfaces** như tính năng ổn định. Chúng cho phép mô hình hóa một tập kiểu con được phép, thay vì để bất kỳ mã nào cũng mở rộng phân cấp.
+Java 27 supports **sealed classes and interfaces** as a stable feature. They allow modeling a fixed set of permitted subtypes rather than letting arbitrary code extend the hierarchy.
 
 ```java
 sealed abstract class Delivery permits StandardDelivery, ExpressDelivery {
@@ -490,11 +490,11 @@ non-sealed class ExpressDelivery extends Delivery {
 }
 ```
 
-Ở đây `Delivery` chỉ cho phép `StandardDelivery` và `ExpressDelivery` là hai subtype **trực tiếp**. `StandardDelivery` được khai báo `final` nên không cho phép mở rộng thêm. `ExpressDelivery` là `non-sealed`, vì vậy các lớp khác có thể kế thừa nó theo các quy tắc truy cập thông thường.
+Here `Delivery` permits only `StandardDelivery` and `ExpressDelivery` as **direct** subtypes. `StandardDelivery` is declared `final`, preventing further extension. `ExpressDelivery` is `non-sealed`, so other classes can inherit from it under normal access rules.
 
-Lớp trực tiếp kế thừa một sealed class phải khai báo một trong ba dạng phù hợp: `final`, `sealed` hoặc `non-sealed` (record và enum có quy tắc ngầm định riêng). Những subtype trực tiếp của cùng một sealed type cần tuân thủ các ràng buộc package hoặc module và danh sách `permits` theo JLS.
+A class directly extending a sealed class must declare one of the three allowed modifiers: `final`, `sealed`, or `non-sealed` (records and enums have their own implicit rules). Direct subtypes of a sealed type must satisfy the package or module constraints and `permits` list rules defined by the JLS.
 
-Trong mô hình dữ liệu, sealed interface kết hợp record là lựa chọn gọn:
+In data modeling, combining a sealed interface with records is concise:
 
 ```java
 sealed interface PaymentResult permits Paid, Rejected { }
@@ -504,56 +504,56 @@ record Rejected(String reason) implements PaymentResult { }
 
 static String describe(PaymentResult result) {
     return switch (result) {
-        case Paid paid -> "Đã thanh toán: " + paid.transactionId();
-        case Rejected rejected -> "Từ chối: " + rejected.reason();
+        case Paid paid -> "Paid: " + paid.transactionId();
+        case Rejected rejected -> "Rejected: " + rejected.reason();
     };
 }
 ```
 
-`switch` dạng pattern trên sealed interface có thể kiểm tra tính đầy đủ các trường hợp khi biên dịch. Vì hai nhánh đã bao phủ mọi subtype trực tiếp được cho phép, biểu thức không cần `default` cho các giá trị không null; **hãy vẫn định nghĩa hợp đồng đối với `null`**. Nếu `result == null`, `switch` kiểu này sẽ ném `NullPointerException` trừ khi thêm `case null`.
+A pattern `switch` over a sealed interface can check exhaustiveness at compile time. Because the two branches cover all permitted direct subtypes, the expression does not need a `default` branch for non-null values; **still define the contract for `null`**. If `result == null`, this `switch` throws `NullPointerException` unless `case null` is added.
 
-Những kiểu này rất hữu ích khi mô hình không phải là một cây kế thừa mở vô hạn, mà là một tập kết quả như `Paid`/`Rejected`, `Success`/`Failure` hoặc các loại sự kiện đã biết. Record không thể mở rộng một lớp nghiệp vụ nhưng có thể triển khai sealed interface.
+These types are particularly useful when the model is not an unbounded open hierarchy, but a known set of outcomes such as `Paid`/`Rejected`, `Success`/`Failure`, or known event types. A record cannot extend a domain class, but it can implement a sealed interface.
 
-## 10. Những điểm dễ nhầm về subtype: generic và mảng
+## 10. Common Subtyping Pitfalls: Generics and Arrays
 
-Quan hệ `Dog extends Animal` không có nghĩa là mọi kiểu tổng hợp chứa `Dog` đều là subtype của kiểu tổng hợp chứa `Animal`. Đây là điểm đặc biệt quan trọng với generic.
+The relationship `Dog extends Animal` does not mean every composite type containing `Dog` is a subtype of the composite type containing `Animal`. This is especially important with generics.
 
-### Generic là bất biến (*invariant*) theo tham số kiểu
+### Generics Are Invariant in Type Arguments
 
-Giả sử `Dog extends Animal`:
+Assume `Dog extends Animal`:
 
 ```java
 List<Dog> dogs = List.of(new Dog());
 
-// Không hợp lệ: List<Dog> không phải subtype của List<Animal>.
+// Invalid: List<Dog> is not a subtype of List<Animal>.
 // List<Animal> animals = dogs;
 
 List<? extends Animal> animals = dogs;
 Animal animal = animals.get(0);
 ```
 
-`List<? extends Animal>` cho phép **đọc** các phần tử như `Animal`, nhưng không thể thêm tùy ý một `Animal`, `Dog` hoặc `Cat` vào danh sách đó, vì kiểu phần tử cụ thể có thể là một subtype khác. Nếu một API chủ yếu **ghi các giá trị `Dog` vào một cấu trúc**, `List<? super Dog>` có thể thích hợp. Chọn giới hạn kiểu theo nhu cầu đọc/ghi thực tế, thay vì ép kiểu không an toàn.
+`List<? extends Animal>` allows **reading** elements as `Animal`, but you cannot arbitrarily add an `Animal`, `Dog`, or `Cat` to that list because the concrete element type might be another subtype. If an API primarily **writes `Dog` values into a structure**, `List<? super Dog>` may be appropriate. Choose type bounds based on actual read/write needs rather than unsafe casts.
 
-Một lý do generic không cho phép `List<Dog>` biến thành `List<Animal>` là: nếu phép gán đó hợp lệ, người dùng có thể thêm một `Cat` vào danh sách thật sự chỉ được phép chứa `Dog`.
+One reason generics do not allow `List<Dog>` to become `List<Animal>` is that if such an assignment were legal, callers could insert a `Cat` into a list that is actually only allowed to hold `Dog` instances.
 
-### Mảng tham chiếu có tính hiệp biến (*covariant*) và kiểm tra runtime
+### Reference Arrays Are Covariant and Checked at Runtime
 
-Khác generic, mảng tham chiếu Java cho phép kiểu mảng con được gán cho biến kiểu mảng cha. Vì vậy có thể xảy ra lỗi khi ghi phần tử ở runtime:
+Unlike generics, Java reference arrays allow a subtype array to be assigned to a supertype array variable. As a result, a runtime error can occur when writing an element:
 
 ```java
 class Cat extends Animal { }
 
 Animal[] animals = new Dog[1];
-animals[0] = new Cat(); // Ném ArrayStoreException tại runtime
+animals[0] = new Cat(); // Throws ArrayStoreException at runtime
 ```
 
-Mảng thực tế được tạo là `Dog[]`, nên không thể chứa `Cat`. Dù compiler cho phép biểu thức `animals[0] = new Cat()` dựa trên kiểu tham chiếu `Animal[]`, JVM kiểm tra kiểu phần tử thực tế và từ chối phép gán. Khi thiết kế API mới, hãy ưu tiên generic collection có kiểu rõ ràng nếu cần tập hợp đối tượng linh hoạt.
+The actual array created is `Dog[]`, so it cannot hold a `Cat`. Although the compiler permits `animals[0] = new Cat()` based on the reference type `Animal[]`, the JVM checks the actual element type and rejects the assignment. When designing new APIs, prefer strongly typed generic collections when you need flexible object containers.
 
-## 11. Chọn kế thừa, interface hay composition?
+## 11. Choosing Inheritance, Interface, or Composition
 
-**Composition** nghĩa là một lớp giữ tham chiếu tới đối tượng cộng tác rồi ủy quyền công việc, thay vì kế thừa lớp thực hiện công việc đó.
+**Composition** means a class holds a reference to a collaborating object and delegates work to it, rather than inheriting from a class that performs that work.
 
-Ví dụ hệ thống gửi thông báo:
+Example of a notification service:
 
 ```java
 interface MessageSender {
@@ -568,92 +568,92 @@ final class ReminderService {
     }
 
     public void remind(String recipient) {
-        sender.send(recipient, "Bạn có lịch hẹn sắp tới");
+        sender.send(recipient, "You have an upcoming appointment");
     }
 }
 ```
 
-Ví dụ này cần `import java.util.Objects;`. `ReminderService` **có một** `MessageSender`, nhưng nó **không phải là** một `MessageSender`. Vì vậy, composition diễn đạt mô hình chính xác hơn `ReminderService extends SomeSender`. Có thể thay đối tượng sender bằng implementation gửi email, ghi log thử nghiệm hoặc dịch vụ khác mà không thay đổi phân cấp lớp.
+This example requires `import java.util.Objects;`. `ReminderService` **has a** `MessageSender`, but it **is not** a `MessageSender`. Composition therefore expresses the model more accurately than `ReminderService extends SomeSender`. You can swap the sender for an email implementation, a test logger, or another service without changing the class hierarchy.
 
-Trước khi chọn `extends`, hãy hỏi:
+Before choosing `extends`, ask:
 
-1. Lớp con có thật sự **là một loại** của lớp cha, về cả dữ liệu lẫn hành vi, hay chỉ muốn dùng lại vài dòng mã?
-2. Nếu một hàm yêu cầu lớp cha, có thể thay nó bằng bất kỳ lớp con hợp lệ mà không làm hỏng các giả định của caller không?
-3. Các lớp con có chia sẻ bất biến và vòng đời của lớp cha, hay cần nhiều cách triển khai độc lập?
-4. Hợp đồng có cần cho phép bên ngoài bổ sung subtype, hay muốn giới hạn bằng `sealed`/`final`?
-5. Có thể biểu diễn khả năng bằng interface và tái sử dụng bằng composition đơn giản hơn không?
+1. Is the subclass truly **a kind of** the superclass in both data and behavior, or do you just want to reuse a few lines of code?
+2. If a method expects the superclass, can it be replaced with any valid subclass without breaking the caller's assumptions?
+3. Do the subclasses share the superclass's invariants and lifecycle, or do they need independent implementations?
+4. Should external code be allowed to add subtypes, or should the hierarchy be restricted with `sealed`/`final`?
+5. Would it be simpler to express the capability with an interface and reuse logic via composition?
 
-Đây là cách áp dụng **nguyên lý thay thế Liskov** (*Liskov Substitution Principle*): lớp con phải duy trì những lời hứa mà API của lớp cha đặt ra. Ví dụ, nếu lớp cha hứa cho phép rút một số tiền hợp lệ mà không có hạn mức bổ sung, lớp con không nên bí mật bổ sung một điều kiện từ chối trái với hợp đồng đó. Nếu hai kiểu có quy tắc khác nhau về căn bản, interface chung hoặc tách abstraction có thể an toàn hơn.
+This is how you apply the **Liskov Substitution Principle**: a subclass must uphold the promises made by the superclass API. For instance, if a superclass promises to allow withdrawing any valid amount without additional limits, a subclass should not secretly add a rejection rule that contradicts that contract. If two types have fundamentally different rules, a shared interface or separate abstractions are safer.
 
-### Khi nào từng lựa chọn phù hợp?
+### When Is Each Option Appropriate?
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Usually appropriate choice | Reason |
 |---|---|---|
-| Các biến thể thật sự chia sẻ state, invariant và hành vi lõi | `abstract class` + subclass | Mô hình hóa một loại đối tượng chung có phần triển khai chung |
-| Các đối tượng không cùng họ lớp nhưng cùng thực hiện một khả năng | `interface` + `implements` | Tách hợp đồng khỏi cách hiện thực |
-| Chỉ cần một dịch vụ khác làm hộ công việc | Composition | Quan hệ *has-a*, thay thế dependency thuận tiện |
-| Miền có tập biến thể đã biết và muốn compiler kiểm tra đầy đủ | `sealed interface`/`sealed class` | Giới hạn subtype được phép |
-| Dữ liệu đơn giản và equality theo các component | `record` | Mã gọn, hợp đồng dữ liệu rõ ràng |
-| Kiểu có bất biến phải được bảo vệ và không nên mở rộng | `final class` | Không có subclass thay đổi semantics |
+| Variants genuinely share state, invariants, and core behavior | `abstract class` + subclass | Models a common kind of object with shared implementation |
+| Objects outside the same class family share a capability | `interface` + `implements` | Separates contract from implementation |
+| Simply need another service to perform work | Composition | *Has-a* relationship; easy dependency substitution |
+| Domain has a known set of variants and compiler exhaustiveness checks are desired | `sealed interface` / `sealed class` | Restricts permitted subtypes |
+| Simple data with component-based equality | `record` | Concise code, clear data contract |
+| Type has invariants that must be protected and should not be extended | `final class` | No subclasses can alter semantics |
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### 12.1. Dùng `extends` chỉ để tái sử dụng code
+### 12.1. Using `extends` Just for Code Reuse
 
-Một lớp chuyên xử lý báo cáo không nên `extends` một lớp tiện ích chỉ vì cần một method format. Tốt hơn là tạo service hoặc utility có trách nhiệm rõ ràng rồi gọi nó qua composition. Phân cấp lớp nên phản ánh mô hình đối tượng, tránh biến thành một cơ chế phụ thuộc chặt vào triển khai.
+A report-processing class should not `extends` a utility class merely because it needs a formatting method. It is better to create a service or utility with a clear responsibility and call it via composition. Class hierarchies should reflect the object model, not become a tight implementation dependency.
 
-### 12.2. Hiểu nhầm `private` hoặc constructor được kế thừa
+### 12.2. Misunderstanding `private` Members or Constructor Inheritance
 
-Field `private` của lớp cha phải được truy cập qua những API được công khai có chủ đích. Constructor của lớp cha cần được gọi theo cơ chế khởi tạo lớp, nhưng không trở thành constructor của lớp con. Nếu superclass chỉ có constructor nhận tham số, lớp con phải gọi constructor phù hợp.
+`private` fields of a superclass must be accessed through intentionally exposed APIs. Superclass constructors must be called as part of object initialization, but they do not become constructors of the subclass. If the superclass only has parameterized constructors, the subclass must invoke an appropriate one.
 
-### 12.3. Quên `@Override` hoặc tạo overload ngoài ý muốn
+### 12.3. Forgetting `@Override` or Creating Accidental Overloads
 
-Một lỗi chính tả hoặc đổi nhầm kiểu tham số có thể tạo một method mới thay vì override. Gắn `@Override` với các phương thức định ghi đè để compiler phát hiện sai lệch. Không thêm modifier `static` vào method vốn định override instance method.
+A typo or wrong parameter type can create a new method instead of overriding. Annotate overridden methods with `@Override` so the compiler catches mismatches. Never add the `static` modifier to a method intended to override an instance method.
 
-### 12.4. Định nghĩa `equals` nhưng bỏ quên `hashCode`
+### 12.4. Defining `equals` Without `hashCode`
 
-Đối tượng so sánh bằng nhau qua `equals` nhưng cho hash code khác nhau có thể làm `HashMap`/`HashSet` hoạt động trái mong đợi. Với value type đơn giản, cân nhắc record thay cho việc tự viết đầy đủ hợp đồng. Hai ví dụ `ProductId` ở phần trước là **hai cách triển khai thay thế** cho cùng một khái niệm, không khai báo cả hai trong cùng package.
+Objects that compare equal via `equals` but produce different hash codes can cause `HashMap`/`HashSet` to behave unexpectedly. For simple value types, consider a record instead of writing the entire contract by hand. The two `ProductId` examples earlier are **two alternative implementations** of the same concept; do not declare both in the same package.
 
-### 12.5. Ép xuống subtype khi chưa kiểm tra
+### 12.5. Downcasting Without Checking
 
-Việc phải downcast lặp đi lặp lại thường là dấu hiệu abstraction đang thiếu hành vi chung. Nếu vẫn cần xử lý riêng theo loại, ưu tiên `instanceof` pattern hoặc pattern `switch` đã kiểm tra kiểu. Không giả định mọi đối tượng kiểu cha đều là một subtype cụ thể.
+Repeatedly having to downcast is often a sign that the abstraction is missing a shared behavior. If type-specific handling is still needed, prefer `instanceof` patterns or type-checked pattern `switch`. Do not assume every object of a supertype is a specific subtype.
 
-### 12.6. Gọi method có thể override từ constructor lớp cha
+### 12.6. Calling Overridable Methods from a Superclass Constructor
 
-Khi constructor của lớp cha gọi một phương thức instance có thể bị override, Java có thể chuyển đến implementation ở lớp con **trước khi các field do constructor lớp con quản lý được khởi tạo đầy đủ**. Điều này dễ tạo lỗi khó nhận biết. Hạn chế gọi method có thể override trong constructor; ưu tiên khởi tạo trực tiếp các field của lớp cha, và giữ các điểm mở rộng sau khi tạo đối tượng hoàn tất.
+When a superclass constructor invokes an overridable instance method, Java can dispatch to the subclass implementation **before fields managed by the subclass constructor are fully initialized**. This easily creates subtle bugs. Avoid calling overridable methods in constructors; prefer initializing superclass fields directly and keeping extension hooks for after object construction completes.
 
-### 12.7. Cho phép một cây lớp mở rộng tùy ý
+### 12.7. Leaving a Class Hierarchy Open Arbitrarily
 
-Một lớp cha có nhiều bất biến quan trọng nhưng cho phép mọi lớp con tùy ý thay đổi hành vi có thể dẫn tới lỗi thay thế. Đánh dấu `final` nếu không hỗ trợ mở rộng, dùng `sealed` nếu chỉ có vài biến thể được xác định hoặc công bố extension points được kiểm soát bằng `protected`/abstract method khi thật sự cần.
+A superclass with critical invariants that allows any subclass to arbitrarily change behavior can lead to substitution bugs. Mark it `final` if extension is not supported, use `sealed` if only specific variants are defined, or expose controlled extension points via `protected`/abstract methods when truly needed.
 
-## 13. Checklist khi xây dựng một phân cấp lớp
+## 13. Checklist for Building a Class Hierarchy
 
-- Xác định rõ quan hệ *is-a* giữa lớp cha và lớp con, và vai trò của interface.
-- Viết hợp đồng của các method mà caller có thể gọi qua supertype.
-- Đóng gói state bằng `private`; mở `protected` có chủ đích.
-- Đảm bảo constructor thiết lập invariant đúng, và lớp con gọi `super(...)` hợp lệ.
-- Gắn `@Override` cho method override và kiểm tra quy tắc kiểu trả về, ngoại lệ, quyền truy cập.
-- Không phụ thuộc vào `getClass()` hoặc cast để triển khai logic mà đa hình có thể xử lý.
-- Kiểm tra `equals`/`hashCode` nếu đối tượng mang semantics giá trị; cân nhắc record.
-- Chọn `final`/`sealed` để phản ánh chủ ý mở rộng; không để lớp cha mở ngoài ý muốn.
-- Kiểm thử bằng biến kiểu cha chứa các đối tượng lớp con khác nhau; kết quả phải vẫn tuân thủ hợp đồng của cha.
-- Với collection generic, xác định đúng variance và tránh cast không an toàn.
+- Clearly establish the *is-a* relationship between superclass and subclass, and the role of interfaces.
+- Document the contract of methods callers can invoke through the supertype.
+- Encapsulate state with `private`; expose `protected` deliberately.
+- Ensure constructors establish invariants properly and subclasses invoke a valid `super(...)`.
+- Add `@Override` to overridden methods and check return type, exception, and access rules.
+- Avoid relying on `getClass()` or casts to implement logic that polymorphism can handle.
+- Verify `equals`/`hashCode` if the object has value semantics; consider using a record.
+- Choose `final`/`sealed` to reflect extension intent; do not leave superclasses open unintentionally.
+- Test using supertype variables holding different subclass instances; results must still conform to the superclass contract.
+- For generic collections, determine the proper variance and avoid unsafe casts.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Tạo lớp trừu tượng `Document` có `id`, constructor kiểm tra `id` và abstract method `render()`. Tạo hai lớp con `InvoiceDocument`, `ReportDocument` override `render()` theo hai cách khác nhau.
-2. Tạo một `List<Document>` chứa cả hai loại tài liệu và viết vòng lặp gọi `render()` mà không cần ép kiểu xuống lớp con. Giải thích vì sao mỗi đối tượng trả kết quả đúng.
-3. Tạo record `DocumentId(String value)`, kiểm tra chuỗi rỗng bằng compact constructor và so sánh hai đối tượng khác nhau có cùng `value` bằng `equals`.
-4. Chuyển hai loại kết quả xuất tài liệu thành `sealed interface ExportResult` với hai record `Exported` và `ExportFailed`. Viết `switch` expression bao phủ đầy đủ các trường hợp.
-5. Viết một ví dụ lỗi `List<Child>` không gán được cho `List<Parent>`, rồi sửa bằng `List<? extends Parent>` nếu chỉ cần đọc giá trị.
+1. Create an abstract class `Document` with an `id`, a constructor validating `id`, and an abstract method `render()`. Create two subclasses, `InvoiceDocument` and `ReportDocument`, overriding `render()` in two different ways.
+2. Create a `List<Document>` containing both document types and write a loop calling `render()` without downcasting. Explain why each object produces the right output.
+3. Create a record `DocumentId(String value)`, validate against blank strings in a compact constructor, and compare two distinct instances with the same `value` using `equals`.
+4. Model two document export outcomes as a `sealed interface ExportResult` with two records, `Exported` and `ExportFailed`. Write an exhaustive `switch` expression covering all cases.
+5. Write an example demonstrating why `List<Child>` cannot be assigned to `List<Parent>`, then fix it with `List<? extends Parent>` when only reading values is required.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Java SE 27 Language Specification — Chapter 4: Types, Values, and Variables](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html): phân biệt reference type và primitive type, subtype, supertype, generic và array.
-- [Java SE 27 Language Specification — Chapter 8: Classes](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html): khai báo lớp, `extends`, constructor, overriding, `final`, `sealed`, record và enum.
-- [Java SE 27 Language Specification — Chapter 9: Interfaces](https://docs.oracle.com/javase/specs/jls/se27/html/jls-9.html): `implements`, mở rộng interface và quan hệ subtype qua interface.
-- [Java SE 27 Language Specification — Chapter 15: Expressions](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html): method invocation, `instanceof`, truy cập field và biểu thức.
-- [Java SE 27 — `java.lang.Object`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): gốc phân cấp lớp và các hợp đồng của `equals`, `hashCode`, `getClass`, `toString`.
-- [Java SE 27 — `java.lang.Record`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): lớp cha của record và phương thức dữ liệu được tổng hợp tự động.
+- [Java SE 27 Language Specification — Chapter 4: Types, Values, and Variables](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html): distinguishes reference types and primitive types, subtypes, supertypes, generics, and arrays.
+- [Java SE 27 Language Specification — Chapter 8: Classes](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html): class declarations, `extends`, constructors, overriding, `final`, `sealed`, records, and enums.
+- [Java SE 27 Language Specification — Chapter 9: Interfaces](https://docs.oracle.com/javase/specs/jls/se27/html/jls-9.html): `implements`, interface extension, and subtyping through interfaces.
+- [Java SE 27 Language Specification — Chapter 15: Expressions](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html): method invocation, `instanceof`, field access, and expressions.
+- [Java SE 27 — `java.lang.Object`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): root of the class hierarchy and the contracts of `equals`, `hashCode`, `getClass`, and `toString`.
+- [Java SE 27 — `java.lang.Record`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): superclass of records and automatically synthesized data methods.
 
-Kế thừa lớp là công cụ mạnh khi các kiểu thực sự cùng một bản chất và có thể thay thế nhau qua hợp đồng chung. Hãy nhớ `Object` nằm ở gốc phân cấp lớp, subtype quyết định tính tương thích kiểu, còn overriding cho phép hành vi instance phụ thuộc vào đối tượng thực tế. Trong Java 27, phối hợp class inheritance với interface, record, sealed hierarchy và composition giúp thiết kế đối tượng chính xác hơn, kiểm soát được khả năng mở rộng và tránh phụ thuộc không cần thiết.
+Class inheritance is a powerful tool when types truly share the same nature and can be substituted through a common contract. Remember that `Object` sits at the root of the class hierarchy, subtyping determines type compatibility, and overriding lets instance behavior depend on the actual runtime object. In Java 27, combining class inheritance with interfaces, records, sealed hierarchies, and composition produces cleaner object designs, keeps extensibility under control, and avoids unnecessary coupling.

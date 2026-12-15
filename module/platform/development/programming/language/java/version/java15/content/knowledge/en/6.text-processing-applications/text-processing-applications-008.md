@@ -1,24 +1,24 @@
-# Giữ định dạng ổn định khi IDE tự căn lề: Java text block
+# Keeping Formatting Stable When IDEs Auto-Indent: Java Text Blocks
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong Java 15+, **text block** (khối văn bản viết bằng ba dấu nháy kép `"""`) cho phép khai báo một `String` nhiều dòng ngay trong mã nguồn. Đây là tính năng chính thức từ Java 15 (JEP 378) và vẫn hữu ích trong Java hiện đại, đặc biệt khi viết JSON, SQL, HTML, XML, thông báo nhiều dòng hoặc dữ liệu mẫu của bài kiểm thử.
+In Java 15+, **text blocks** (blocks of text written with triple double quotes `"""`) let you declare a multi-line `String` directly in source code. This has been a standard feature since Java 15 (JEP 378) and remains useful in modern Java, especially for writing JSON, SQL, HTML, XML, multi-line messages, or test fixtures.
 
-Tuy nhiên, một IDE có thể tự động căn lề sau khi bạn nhấn *Reformat Code*, đổi cấu trúc khối mã hoặc di chuyển dấu `"""` đóng. Nếu thay đổi đó làm **lề tương đối** của nội dung so với dấu đóng khác đi, giá trị `String` có thể thay đổi, dù nhìn bằng mắt chỉ giống một thao tác làm đẹp mã.
+However, an IDE can automatically re-indent code after you run *Reformat Code*, restructure a code block, or move the closing `"""` delimiter. If that edit alters the **relative indentation** between the content and the closing delimiter, the `String` value can change, even though visually it looks like a harmless code-formatting cleanup.
 
-Bài này hướng dẫn cách giữ nội dung ổn định khi chỉnh sửa và format mã Java. Bạn sẽ biết:
+This lesson shows how to keep content stable when editing and formatting Java code. You will learn how to:
 
-- Phân biệt **lề của mã nguồn** với **dấu cách thực sự thuộc giá trị chuỗi**.
-- Hiểu cách Java loại phần lề phụ (*incidental indentation*), vị trí dấu đóng và dấu xuống dòng cuối.
-- Biểu diễn dấu cách có chủ đích bằng `\s`, và dùng `\` cuối dòng khi cần ghép dòng nguồn.
-- Viết kiểm thử phát hiện thay đổi vô tình về dấu cách, số dòng và ký tự xuống dòng.
-- Chọn giữa text block, `String.join` và `String.indent` khi dữ liệu cần định dạng rất chính xác.
+- Distinguish **source-code indentation** from **literal spaces belonging to the string value**.
+- Understand how Java removes *incidental indentation*, closing delimiter placement, and trailing newlines.
+- Represent intentional spaces explicitly using `\s`, and use trailing `\` when joining source lines.
+- Write tests that detect accidental changes in spaces, line counts, and newline characters.
+- Choose among text blocks, `String.join`, and `String.indent` when data requires exact formatting.
 
-**Phạm vi phiên bản:** Tất cả kỹ thuật chính trong bài dựa trên text block ổn định từ Java 15 và các API `String` còn được dùng trong các JDK hiện đại. Chương trình hoàn chỉnh chạy với **JDK 17+**, không cần bật preview.
+**Version scope:** All core techniques in this lesson rely on text blocks stabilized in Java 15 and `String` APIs still used in modern JDKs. The complete program runs on **JDK 17+**, with no preview flags required.
 
-## 1. Java lưu gì từ text block?
+## 1. What Does Java Store from a Text Block?
 
-Xét đoạn mã nằm trong một phương thức:
+Consider this snippet inside a method:
 
 ```java
 String hierarchy = """
@@ -28,7 +28,7 @@ String hierarchy = """
         """;
 ```
 
-Giá trị chuỗi thực là:
+The actual string value is:
 
 ```text
 root
@@ -36,32 +36,32 @@ root
     leaf
 ```
 
-Nếu biểu diễn rõ từng ký tự bằng cú pháp literal Java, nó tương đương:
+Written explicitly character-by-character using standard Java literal syntax, it is equivalent to:
 
 ```java
 String expected = "root\n  child\n    leaf\n";
 System.out.println(hierarchy.equals(expected)); // true
 ```
 
-Java đã bỏ phần lề chung dùng để căn chỉnh mã nguồn, nhưng giữ lại **hai dấu cách tương đối trước `child`** và **bốn dấu cách trước `leaf`**. Đồng thời, text block trên có một ký tự `\n` cuối cùng vì dấu đóng nằm ở dòng riêng.
+Java stripped the common indentation used to align source code, while keeping **two relative spaces before `child`** and **four spaces before `leaf`**. At the same time, the text block above has a trailing `\n` character because the closing delimiter sits on its own line.
 
-Công cụ IDE thường muốn căn lề các dòng mã cho đẹp. Khi mọi dòng nội dung và dấu đóng được dịch cùng mức, kết quả có thể giữ nguyên; khi vị trí tương đối thay đổi, chuỗi có thể không còn như trước.
+IDE formatters often try to align lines cleanly. When all content lines and the closing delimiter shift together by the same amount, the result stays unchanged; when their relative positions change, the string may no longer be the same.
 
-## 2. Ba giai đoạn xử lý whitespace của text block
+## 2. Three Phases of Text Block Whitespace Processing
 
-Theo quy tắc ngôn ngữ Java, nội dung text block được tính theo các bước quan trọng sau:
+Under Java language rules, text block content is computed through these key steps:
 
-1. **Chuẩn hóa line terminator:** ký tự kết thúc dòng trong nguồn (CR hoặc CRLF) được chuẩn hóa về LF, tức `\n`.
-2. **Loại incidental whitespace:** Java xác định khoảng trắng thụt lề chung của các dòng có nội dung và xét cả mức lề của dấu đóng khi dấu đóng đứng riêng một dòng. Phần lề phụ và phần lớn khoảng trắng cuối dòng bị loại bỏ.
-3. **Diễn giải escape sequence:** chẳng hạn `\n`, `\t`, `\\`, `\s` và escape nối dòng `\` trước line terminator được xử lý sau bước loại lề.
+1. **Line terminator normalization:** source line terminators (CR or CRLF) are normalized to LF, i.e., `\n`.
+2. **Incidental whitespace removal:** Java determines the common leading whitespace across non-blank content lines, also factoring in the closing delimiter's indentation when it sits on its own line. Incidental indentation and most trailing spaces on each line are stripped.
+3. **Escape sequence interpretation:** escapes such as `\n`, `\t`, `\\`, `\s`, and the line-continuation escape `\` before a line terminator are processed after indentation stripping.
 
-Vì thứ tự này, hai đoạn mã nhìn khá giống nhau có thể mang nội dung khác nhau nếu IDE chỉnh lại dấu đóng hoặc lề của một dòng riêng lẻ.
+Because of this order, two nearly identical-looking code blocks can yield different values if an IDE shifts the closing delimiter or a single line's indentation.
 
-**Chú ý:** `String.stripIndent()` là API thao tác với chuỗi lúc chạy, có quy tắc liên quan đến loại incidental indentation. Java thực hiện loại lề của **literal text block** ngay khi tính giá trị; bạn không cần gọi `.stripIndent()` cho mọi text block. Gọi bổ sung trên dữ liệu có lề cố ý có thể tiếp tục xóa whitespace có ý nghĩa.
+**Note:** `String.stripIndent()` is a runtime string API whose rules mirror incidental indentation removal. Java strips indentation for **text block literals** when computing their value; you do not need to call `.stripIndent()` on every text block. Calling it again on data with intentional leading indentation can strip meaningful whitespace.
 
-## 3. Khi nào IDE tự căn lề mà không làm đổi giá trị?
+## 3. When Does IDE Auto-Indentation Leave the Value Unchanged?
 
-Hai text block sau có **cùng một giá trị** nếu phần nội dung và dấu đóng cùng dịch sang phải, còn mức lề tương đối giữ nguyên:
+These two text blocks have **the exact same value** when both the content and closing delimiter shift right together while relative indentation stays identical:
 
 ```java
 String before = """
@@ -77,15 +77,15 @@ String after = """
 System.out.println(before.equals(after)); // true
 ```
 
-Giá trị của cả hai là `"alpha\n  beta\n"`.
+Both evaluate to `"alpha\n  beta\n"`.
 
-Điều kiện quan trọng là Java vẫn xác định được **cùng lượng lề cần loại và cùng lượng lề nội dung cần giữ**. Việc chuyển cả khối mã sang một cấp thụt lề mới, chẳng hạn đưa khai báo vào một `if` hoặc phương thức, thường an toàn khi IDE căn chỉnh đồng bộ nội dung và dấu đóng.
+The key condition is that Java still computes **the same amount of incidental indentation to strip and the same content indentation to keep**. Moving an entire block into a new nesting level—such as wrapping a declaration inside an `if` or method—is usually safe when the IDE shifts content and closing delimiter in lockstep.
 
-Đừng hiểu điều này thành lời bảo đảm rằng *mọi* chức năng Reformat Code đều vô hại. Những thay đổi trong cấu hình formatter, sử dụng tab/space hoặc chỉnh sửa thủ công có thể làm thay đổi vị trí tương đối. Hãy kiểm tra kết quả khi chuỗi cần chính xác từng ký tự.
+Do not take this as a guarantee that *every* Reformat Code action is harmless. Changes in formatter settings, tab/space usage, or manual edits can alter relative positions. Verify the output whenever a string must be character-exact.
 
-## 4. Dấu đóng `"""` có thể làm chuỗi đổi nội dung
+## 4. Moving the Closing `"""` Can Change String Content
 
-Dấu đóng ảnh hưởng tới mức lề phụ mà Java loại. So sánh:
+The closing delimiter affects how much incidental indentation Java removes. Compare:
 
 ```java
 String normal = """
@@ -102,22 +102,22 @@ System.out.println(normal.equals("alpha\n  beta\n")); // true
 System.out.println(closingMovedLeft.equals("  alpha\n    beta\n")); // true
 ```
 
-Ở `closingMovedLeft`, dấu đóng được đưa **sang trái hai dấu cách** so với mức lề của dòng `alpha`. Vì vậy, Java chỉ loại lượng lề nhỏ hơn, giữ lại hai dấu cách đầu mỗi dòng.
+In `closingMovedLeft`, the closing delimiter was shifted **two spaces to the left** relative to `alpha`. Consequently, Java strips a smaller margin and keeps two leading spaces on every line.
 
-| Bố cục source code | Nội dung thực tế |
+| Source Code Layout | Actual Content |
 | --- | --- |
-| Dấu đóng căn cùng lề với `alpha` | `"alpha\n  beta\n"` |
-| Dấu đóng lệch sang trái hai space | `"  alpha\n    beta\n"` |
+| Closing delimiter aligned with `alpha` | `"alpha\n  beta\n"` |
+| Closing delimiter shifted two spaces left | `"  alpha\n    beta\n"` |
 
-Nếu IDE hoặc người sửa mã chuyển dấu đóng về mức lề khác, sự khác biệt đó có thể xuất hiện trong file được tạo, snapshot test hoặc request body.
+If an IDE or contributor moves the closing delimiter to a different column, that difference can show up in generated files, snapshot tests, or request bodies.
 
-**Quy ước nên dùng:** Khi không cần giữ lề tuyệt đối ở đầu chuỗi, hãy đặt dấu `"""` đóng **cùng mức lề với dòng có nội dung ít thụt lề nhất**. Khi thay đổi cấu trúc mã, di chuyển nội dung và dấu đóng như một khối. Nếu cần dấu cách đầu dòng thật, biểu diễn chủ động thay vì dựa vào việc đặt dấu đóng lệch trái.
+**Recommended convention:** When you do not want leading indentation on the first column, align the closing `"""` **with the least-indented content line**. When refactoring code structure, move the content and closing delimiter together as a unit. If you genuinely need leading spaces on every line, represent them explicitly instead of relying on a left-shifted closing delimiter.
 
-## 5. Giữ dấu cách có ý nghĩa bằng escape `\s`
+## 5. Preserving Meaningful Spaces with the `\s` Escape
 
-Escape `\s` (có trong Java 15+) biểu diễn **một dấu cách ASCII U+0020**. Nó rất hữu ích khi cần dấu cách **cuối dòng** mà text block thường tự loại bỏ, hoặc cần chỉ rõ dấu cách **đầu dòng** mà formatter có thể khiến người đọc khó nhận ra.
+The `\s` escape (introduced in Java 15+) represents **a single ASCII space U+0020**. It is very useful when you need **trailing spaces** on a line that text blocks normally strip, or when you want to make **leading spaces** explicit so formatters do not obscure them to readers.
 
-### 5.1. Dấu cách đầu dòng
+### 5.1. Leading Spaces
 
 ```java
 String explicitLeading = """
@@ -127,13 +127,13 @@ String explicitLeading = """
 System.out.println(explicitLeading.equals("  key\n")); // true
 ```
 
-Hai `\s` tạo chính xác hai dấu cách trước `key` sau khi text block được xử lý. Khi IDE dịch toàn bộ khối một cách đồng bộ, hai dấu cách này vẫn hiện diện trong giá trị, không phụ thuộc vào số dấu cách dùng chỉ để căn mã.
+Two `\s` escapes produce exactly two spaces before `key` after text block processing. Even if the IDE shifts the whole block uniformly, those two spaces remain in the value regardless of how many spaces are used purely to indent the Java source.
 
-Dùng `\s` khi cần làm một hoặc vài dấu cách **có chủ đích** thật dễ nhận thấy. Không cần viết `\s` cho mọi dấu cách thông thường trong đoạn văn; như vậy mã sẽ khó đọc hơn.
+Use `\s` when you want to make one or a few **intentional** spaces unmistakable. There is no need to write `\s` for ordinary spaces inside prose; doing so only hurts readability.
 
-### 5.2. Dấu cách cuối dòng
+### 5.2. Trailing Spaces
 
-Whitespace thông thường ở cuối dòng text block thường bị bỏ:
+Ordinary whitespace at the end of a text block line is typically stripped:
 
 ```java
 String noTrailingSpace = """
@@ -142,7 +142,7 @@ String noTrailingSpace = """
 System.out.println(noTrailingSpace.equals("X\n")); // true
 ```
 
-Khi cần giữ lại một space thật ở cuối dòng:
+When you need to preserve an actual trailing space on a line:
 
 ```java
 String explicitTrailing = """
@@ -151,15 +151,15 @@ String explicitTrailing = """
 System.out.println(explicitTrailing.equals("X \n")); // true
 ```
 
-Lúc này dấu cách được sinh ra **sau bước loại trailing whitespace**. Đây là cách tường minh khi định dạng đầu ra cần khoảng trắng cuối dòng. Đừng chỉ gõ một dấu cách vô hình sau chữ `X` rồi hy vọng IDE giữ nguyên.
+Here the space is produced **after trailing-whitespace stripping**. This is the explicit way when an output format requires trailing spaces. Never type an invisible trailing space after `X` and hope the IDE keeps it.
 
-**Lưu ý:** Một số định dạng (như Markdown) coi dấu cách cuối dòng là ký hiệu có nghĩa; nhiều định dạng khác lại muốn loại chúng. Hãy xác định yêu cầu thực tế trước khi cố giữ whitespace.
+**Note:** Some formats (such as Markdown) assign meaning to trailing line spaces, while many others strip them. Confirm the actual requirement before intentionally preserving trailing whitespace.
 
-## 6. Giữ hay bỏ ký tự xuống dòng cuối
+## 6. Keeping or Removing the Trailing Newline
 
-Vị trí dấu đóng và escape có thể quyết định chuỗi có ký tự newline cuối hay không. IDE thường có chức năng quản lý newline ở cuối tệp; cần phân biệt **newline của tệp .java** với **newline nằm trong text block**.
+The closing delimiter position and escapes determine whether the string ends with a newline. IDEs often manage end-of-file newlines; distinguish **the `.java` file's trailing newline** from **the newline inside a text block**.
 
-Đặt dấu đóng ở dòng riêng:
+Closing delimiter on its own line:
 
 ```java
 String withFinalNewline = """
@@ -170,7 +170,7 @@ String withFinalNewline = """
 System.out.println(withFinalNewline.equals("alpha\nbeta\n")); // true
 ```
 
-Đặt dấu đóng ngay sau ký tự cuối của nội dung:
+Closing delimiter immediately after the last content character:
 
 ```java
 String withoutFinalNewline = """
@@ -180,7 +180,7 @@ String withoutFinalNewline = """
 System.out.println(withoutFinalNewline.equals("alpha\nbeta")); // true
 ```
 
-Hoặc vẫn đặt dấu đóng ở dòng riêng nhưng dùng escape nối dòng `\` ở cuối dòng nội dung:
+Or keep the closing delimiter on its own line while using the line-continuation escape `\` at the end of the content line:
 
 ```java
 String sameResult = """
@@ -191,13 +191,13 @@ String sameResult = """
 System.out.println(sameResult.equals("alpha\nbeta")); // true
 ```
 
-**Hành vi cần kiểm soát:** Nếu formatter chuyển dấu đóng từ dòng riêng vào cuối dòng nội dung (hoặc ngược lại), kết quả có thể đổi dấu xuống dòng cuối. Với văn bản nhiều dòng, một `\n` thừa hoặc thiếu là thay đổi thật khi so sánh bằng `equals()` hoặc ghi dữ liệu ra file.
+**Behavior to control:** If a formatter moves the closing delimiter from its own line onto the end of the content line (or vice versa), the string gains or loses a trailing newline. For multi-line text, an extra or missing `\n` is a real difference in `equals()` comparisons or file writes.
 
-Chỉ dùng escape `\` + line terminator tại những nơi chủ đích **nối hai dòng nguồn thành một đoạn liên tục**: nó loại bỏ dấu xuống dòng đó và **không tự chèn dấu cách**. Khi muốn có một space giữa hai đoạn, giữ dấu cách trước `\` hoặc dùng `\s` như trong bài về escape nối dòng.
+Use `\` + line terminator only where you intentionally want to **join two source lines into one continuous line**: it suppresses that newline and **does not insert a space**. When you want a space between the two parts, keep a space before `\` or use `\s` as covered in the line-continuation escape rules.
 
-## 7. Dòng trống, lề tương đối và tab
+## 7. Blank Lines, Relative Indentation, and Tabs
 
-### 7.1. Dòng trống có thể mang ý nghĩa
+### 7.1. Blank Lines Can Carry Meaning
 
 ```java
 String text = """
@@ -209,11 +209,11 @@ String text = """
 System.out.println(text.equals("top\n\n  indented\n")); // true
 ```
 
-Dòng trống giữa hai dòng nội dung tạo thêm một `\n` trong giá trị. Nếu IDE xóa dòng trống này khi chỉnh sửa source thì payload thay đổi; việc thay khoảng cách trước dấu `"""` đóng không tự thay thế một dòng trống nội dung.
+A blank line between two content lines produces an extra `\n` in the value. If an IDE removes this blank line while formatting source, the payload changes; adjusting spaces before the closing `"""` does not replace a content blank line.
 
-### 7.2. Thụt lề tương đối vẫn được giữ
+### 7.2. Relative Indentation Remains Preserved
 
-Giá trị của:
+The value of:
 
 ```java
 String nested = """
@@ -222,17 +222,17 @@ String nested = """
         """;
 ```
 
-là `"parent\n    child\n"` (bốn dấu cách trước `child`). Vì vậy nếu bạn thêm hoặc bớt một level lề chỉ ở dòng `child`, kết quả sẽ thay đổi dù dấu đóng không di chuyển.
+is `"parent\n    child\n"` (four spaces before `child`). So adding or removing an indentation level on just the `child` line changes the result even without moving the closing delimiter.
 
-### 7.3. Không trộn tab và space nếu cần độ chính xác
+### 7.3. Do Not Mix Tabs and Spaces When Precision Matters
 
-Tab không có chiều rộng cố định trong mọi trình soạn thảo: IDE có thể *hiển thị* một tab bằng nhiều ô trống, và bộ formatter có thể chuyển đổi tab thành space tùy cấu hình. Quy tắc tính lề của Java hoạt động trên các ký tự whitespace trong source, không dựa vào số cột bạn thấy trên màn hình.
+Tabs do not have a fixed display width across all editors: an IDE may *display* one tab as several columns, and a formatter may convert tabs to spaces depending on configuration. Java's indentation algorithm operates on actual whitespace characters in source, not on how many visual columns appear on screen.
 
-Đối với text block nhạy với whitespace, nên dùng **space nhất quán cho lề**. Nếu giá trị thực sự phải chứa ký tự tab, biểu diễn rõ bằng `\t` và kiểm tra chuỗi kết quả; đừng dựa vào cách IDE hiển thị tab.
+For whitespace-sensitive text blocks, use **spaces consistently for indentation**. If the runtime value must genuinely contain a tab character, write `\t` explicitly and test the resulting string; never rely on how an IDE renders literal tabs.
 
-## 8. Trường hợp sử dụng thực tế: JSON, SQL, HTML và snapshot
+## 8. Practical Use Cases: JSON, SQL, HTML, and Snapshots
 
-### 8.1. JSON: lề trong dữ liệu có thể quan trọng với kiểm thử
+### 8.1. JSON: Data Indentation Can Still Matter to Tests
 
 ```java
 String json = """
@@ -243,11 +243,11 @@ String json = """
         """;
 ```
 
-Đối với JSON hợp lệ, whitespace bên ngoài các string JSON thường không thay đổi dữ liệu sau khi parse. Nhưng **chuỗi raw** ở trên vẫn chứa dấu cách và newline cụ thể. Một snapshot test so sánh nguyên văn sẽ báo khác nếu IDE làm đổi lề. Thay vì đoán từ cách hiển thị, hãy dùng test rõ kỳ vọng hoặc parse JSON rồi so sánh cấu trúc **khi mục tiêu thật sự là kiểm thử ngữ nghĩa JSON**.
+For valid JSON, whitespace outside JSON strings generally does not alter the parsed data. Yet the **raw string** above still contains specific spaces and newlines. A verbatim snapshot test will fail if an IDE alters the indentation. Rather than guessing from visual appearance, write explicit expectations or parse the JSON and compare structure **when the actual goal is testing JSON semantics**.
 
-Trong hệ thống có JSON động, dùng thư viện serializer/decoder phù hợp. Text block là cách viết chuỗi trong source code; nó không tự escape dữ liệu đầu vào và không thay thế JSON serializer.
+In systems producing dynamic JSON, use an appropriate serializer/decoder library. Text blocks are a source-code string syntax; they do not escape input data and do not replace a JSON serializer.
 
-### 8.2. SQL: muốn dễ đọc hay muốn giá trị cố định?
+### 8.2. SQL: Readability or Fixed Value?
 
 ```java
 String sql = """
@@ -258,26 +258,26 @@ String sql = """
         """;
 ```
 
-Với SQL, nhiều dấu cách và newline được engine chấp nhận mà không làm đổi ý định câu lệnh. Tuy vậy, các hệ thống lưu snapshot truy vấn, so sánh raw string hoặc tạo dấu băm vẫn có thể nhận thấy khác biệt whitespace. Dùng `PreparedStatement` để bind tham số; định dạng text block không phải cơ chế bảo vệ chống SQL injection.
+In SQL, extra spaces and newlines are accepted by the engine without altering query semantics. Even so, systems that store query snapshots, compare raw strings, or hash queries can notice whitespace changes. Use `PreparedStatement` to bind parameters; text block formatting is not a SQL injection defense.
 
-### 8.3. HTML, email và văn bản cần giữ bố cục
+### 8.3. HTML, Emails, and Layout-Sensitive Text
 
-Với email plain text, Markdown hoặc template có quy ước lề riêng, newline và space có thể ảnh hưởng cách hiển thị. Khi yêu cầu định dạng chính xác từng ký tự, hãy xác định rõ expected string và viết test. Nếu tài liệu cần được tạo động hoặc có logic template phức tạp, cân nhắc thư viện/template engine thay vì cố nhét mọi logic vào text block.
+For plain-text emails, Markdown, or indentation-sensitive templates, newlines and spaces can affect rendering. When character-exact formatting is required, define an explicit expected string and write tests. If documents must be generated dynamically or involve complex template logic, consider a template library/engine rather than cramming all logic into text blocks.
 
-## 9. Các lựa chọn khác khi cần định dạng tuyệt đối
+## 9. Alternatives When Exact Formatting Is Required
 
-Text block giúp nội dung nhiều dòng **dễ đọc**, nhưng khi mỗi ký tự whitespace đều là một phần của giao thức hoặc kết quả kiểm thử, đôi khi nên dùng API mô tả nội dung trực tiếp.
+Text blocks make multi-line content **readable**, yet when every whitespace character is part of a protocol or test expectation, an API that states the content directly can be clearer.
 
-### 9.1. Dùng `String.join` để quyết định dấu phân cách
+### 9.1. Use `String.join` to Control Delimiters Explicitly
 
 ```java
 String exact = String.join("\n", "alpha", "  beta");
 System.out.println(exact.equals("alpha\n  beta")); // true
 ```
 
-Ở đây không có newline cuối vì hai phần tử được nối bằng đúng một `\n`. Hai dấu cách trước `beta` nằm bên trong literal bình thường, nhìn rõ trong từng phần tử. Chọn `String.join` khi bạn muốn tạo chuỗi từ các dòng và kiểm soát dấu nối.
+There is no trailing newline here because the two elements are joined with a single `\n`. The two spaces before `beta` sit inside an ordinary string literal, clearly visible in each element. Choose `String.join` when assembling a string from lines with explicit control over separators.
 
-### 9.2. Dùng `String.indent` cho lề đầu ra có chủ đích
+### 9.2. Use `String.indent` for Intentional Output Indentation
 
 ```java
 String indented = """
@@ -288,28 +288,28 @@ String indented = """
 System.out.println(indented.equals("  x\n  y\n")); // true
 ```
 
-`String.indent(2)` thêm hai dấu cách ở đầu mỗi dòng của kết quả. API này cũng có quy tắc chuẩn hóa line terminator; nó có thể bảo đảm newline sau dòng cuối, vì vậy cần hiểu đầu ra trước khi dùng cho định dạng chính xác. Khi muốn giữ lề đầu ra cố định, sử dụng một bước xử lý được kiểm soát có thể rõ ràng hơn so với căn vị trí dấu đóng sang trái để giữ dấu cách.
+`String.indent(2)` prepends two spaces to each line of the result. This API also normalizes line terminators and can ensure a trailing newline after the last line, so understand its output before using it for exact formats. When fixed output indentation is needed, an explicit post-processing step can be clearer than shifting the closing delimiter left to keep spaces.
 
-Tương tự, `String.stripIndent()` chỉ nên dùng khi bạn **có chủ đích** loại lề dư của một chuỗi; gọi thêm một cách máy móc có thể xóa lề đang mang ý nghĩa. Cả `indent` và `stripIndent` đều hoạt động trên **giá trị chuỗi lúc chạy**, không phải cài đặt trực tiếp về cách IDE căn lề mã nguồn.
+Similarly, `String.stripIndent()` should only be called when you **intentionally** want to remove excess indentation from a string; calling it mechanically can delete meaningful indentation. Both `indent` and `stripIndent` operate on **runtime string values**, not directly on IDE source-formatting settings.
 
-### 9.3. Khi dữ liệu là đặc tả máy
+### 9.3. When Data Is a Machine Specification
 
-Nếu hệ thống yêu cầu một payload byte-for-byte cố định (chữ ký, checksum, fixture protocol), hãy bảo đảm charset, newline (LF/CRLF), khoảng trắng và nội dung cuối được xác định. Test chính xác các ký tự hoặc byte. Với tài liệu dài hay tệp nguồn được quản lý riêng, có thể lưu fixture ở resource và đọc bằng API phù hợp; khi đó IDE formatter của tệp Java không tác động trực tiếp lên nội dung fixture.
+If a system requires a byte-for-byte fixed payload (signatures, checksums, protocol fixtures), make sure charset, newlines (LF/CRLF), spaces, and trailing content are explicitly defined. Test the exact characters or bytes. For long documents or separately managed source files, consider storing fixtures as resources and reading them with appropriate APIs; then Java file formatters cannot touch fixture contents directly.
 
-## 10. Quy trình an toàn khi bật tự động format trong IDE
+## 10. Safe Workflow When IDE Auto-Formatting Is Enabled
 
-1. **Chọn quy ước formatter nhất quán cho dự án** (space/tab, indent size, vùng text block). Công cụ khác nhau có thể đưa ra cách canh khác nhau; đừng phụ thuộc vào một ảnh chụp màn hình của IDE để kết luận giá trị chuỗi.
-2. **Căn nội dung và dấu đóng đồng bộ.** Khi di chuyển khối mã, kiểm tra dấu đóng còn ở mức lề mong muốn không.
-3. **Biểu diễn whitespace có ý nghĩa rõ ràng.** Dùng `\s` cho space cần bảo tồn, `\t` cho tab cần bảo tồn, và chủ động chọn có hay không có `\n` cuối.
-4. **Không nhầm thay đổi cách hiển thị với thay đổi dữ liệu.** Một dòng nhìn như có ba khoảng trắng có thể chứa tab; newline hiển thị trong terminal cũng có thể do lệnh in thêm vào.
-5. **Chạy lại phép kiểm tra giá trị sau reformat.** Với dữ liệu cố định, so sánh nguyên văn bằng `equals` hoặc unit test; với dữ liệu có cấu trúc, chọn so sánh raw hay ngữ nghĩa theo mục tiêu.
-6. **Review diff của các text block chứa dữ liệu quan trọng.** Xem cả dấu đóng, ký tự khoảng trắng và newline khi PR có thay đổi format tự động.
+1. **Adopt a consistent project formatter configuration** (spaces/tabs, indent size, text block handling). Different tools may align text blocks differently; never rely on an IDE screenshot to infer a string value.
+2. **Shift content and closing delimiter together.** When moving code blocks, verify the closing delimiter stays at the intended indentation level.
+3. **Represent meaningful whitespace explicitly.** Use `\s` for spaces that must be preserved, `\t` for tabs that must be preserved, and explicitly decide whether a trailing `\n` belongs there.
+4. **Do not mistake display changes for data changes.** A line looking like three spaces may hold a tab; a newline seen in terminal output may come from `println`.
+5. **Re-run value checks after reformatting.** For fixed data, compare verbatim with `equals` or unit tests; for structured data, choose raw or semantic comparison based on the test goal.
+6. **Review diffs on text blocks holding critical data.** Inspect closing delimiters, whitespace characters, and newlines whenever a PR includes automated formatting changes.
 
-Tránh tắt formatter cho cả dự án chỉ vì một chuỗi khó căn lề. Hãy lựa chọn cách biểu diễn chuỗi làm rõ dữ liệu cần bảo tồn và cấu hình formatter thống nhất. Với một vài đoạn có yêu cầu nghiêm ngặt, điều quan trọng nhất vẫn là **kiểm thử giá trị thực**.
+Avoid disabling the formatter project-wide just for one tricky string. Instead, choose a string representation that makes preserved data explicit and keep formatter settings consistent. For strict strings, the strongest safeguard remains **testing the actual compiled value**.
 
-## 11. Chương trình Java hoàn chỉnh có thể chạy
+## 11. Complete Runnable Java Program
 
-Tạo tệp **`TextBlockIndentDemo.java`** ở mã hóa UTF-8. Chương trình kiểm tra kết quả bằng `equals()` để không phụ thuộc vào cách terminal hiển thị space hoặc newline.
+Create the file **`TextBlockIndentDemo.java`** with UTF-8 encoding. The program checks results with `equals()` so it does not depend on how a terminal displays spaces or newlines.
 
 ```java
 public class TextBlockIndentDemo {
@@ -384,14 +384,14 @@ public class TextBlockIndentDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 TextBlockIndentDemo.java
 java TextBlockIndentDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 sameRelativeIndent=true
@@ -406,24 +406,24 @@ joinExact=true
 indentAddsNewline=true
 ```
 
-Diễn giải: cùng mức lề tương đối cho cùng `String`; đưa dấu đóng sang trái có thể **giữ thêm space** trong kết quả; escape `\s` bảo tồn dấu cách có ý nghĩa; dấu `\` cuối dòng bỏ newline; dòng trống là một phần nội dung; còn `String.join` và `String.indent` tạo lề/dấu phân cách bằng API rõ ràng. Các kết quả dạng boolean khiến lỗi một dấu cách trở nên dễ phát hiện hơn khi nhìn một bản in trực tiếp.
+Interpretation: identical relative indentation produces the same `String`; shifting the closing delimiter left can **retain extra spaces** in the result; `\s` preserves meaningful spaces; trailing `\` removes the newline; blank lines are part of the content; and `String.join` and `String.indent` build indentation and separators via explicit APIs. Boolean assertions make single-space mismatches much easier to spot than visually inspecting raw printed text.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Sau Reformat Code, snapshot khác dù nội dung chữ giống nhau | Lề tương đối hoặc vị trí dấu đóng đã thay đổi | Kiểm tra dấu đóng, các dòng được thụt sâu hơn và so sánh chuỗi nguyên văn |
-| Dòng đầu tự nhiên có thêm dấu cách | Dấu `"""` đóng nằm bên trái lề nội dung, khiến Java loại ít lề hơn | Căn dấu đóng theo dòng ít thụt lề nhất hoặc biểu diễn lề thực bằng `\s` |
-| Dấu cách cuối dòng biến mất | Text block bỏ phần lớn trailing whitespace | Dùng `\s` để chỉ rõ space phải giữ |
-| Thêm/bớt newline cuối khi sửa dấu đóng | Dấu đóng đứng riêng dòng hay đứng sát nội dung tạo giá trị khác nhau | Kiểm tra `endsWith("\n")`; dùng `\` cuối dòng nếu chủ đích bỏ newline |
-| Tab trông như space và gây lệch | Tab có cách hiển thị khác giữa các IDE/cấu hình | Dùng space nhất quán cho lề; dùng `\t` khi thật sự cần ký tự tab |
-| Tưởng gọi `stripIndent()` luôn an toàn | Có thể loại lề thực sự cần giữ | Chỉ gọi khi có yêu cầu loại lề rõ ràng, kèm expected-value test |
-| In bằng `println` mà không thấy khác biệt | Terminal khó thể hiện trailing space và `println` tự thêm newline | Dùng `equals`, `length`, escaped representation hoặc kiểm tra byte |
-| JSON/SQL động bị sai khi nhét vào text block | Text block chỉ là `String`, không tự escape/bind dữ liệu | Dùng JSON serializer, `PreparedStatement` hay API/template chuyên biệt |
+| After Reformat Code, snapshots differ despite identical text | Relative indentation or closing delimiter position changed | Check the closing delimiter, deeper-indented lines, and compare strings verbatim |
+| First line unexpectedly gains leading spaces | Closing `"""` sits to the left of content indentation, causing Java to strip less | Align the closing delimiter with the least-indented line or represent actual indentation with `\s` |
+| Trailing spaces disappear | Text blocks strip most trailing whitespace | Use `\s` to explicitly mark spaces that must stay |
+| Trailing newline appears/disappears when editing closing delimiter | Closing delimiter on its own line vs. flush against content yields different values | Check `endsWith("\n")`; use trailing `\` when intentionally omitting the newline |
+| Tabs look like spaces and cause misalignment | Tabs render differently across IDEs/configs | Use spaces consistently for indentation; use `\t` when a tab character is genuinely required |
+| Assuming calling `stripIndent()` is always safe | It can strip indentation that actually needs to stay | Call only with a clear requirement to strip indentation, paired with expected-value tests |
+| Printing with `println` hides differences | Terminals obscure trailing spaces and `println` appends a newline | Use `equals`, `length`, escaped representations, or byte checks |
+| Dynamic JSON/SQL breaks inside a text block | A text block is just a `String`, not an escaper or binder | Use a JSON serializer, `PreparedStatement`, or dedicated template/API |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Giá trị của đoạn sau có hai dấu cách trước chữ `B` không?
+**Exercise 1.** Does the value of the snippet below have two spaces before `B`?
 
 ```java
 String value = """
@@ -432,13 +432,13 @@ String value = """
         """;
 ```
 
-**Đáp án:** Có. Giá trị là `"A\n  B\n"`, gồm hai dấu cách trước `B` và một newline cuối.
+**Answer:** Yes. The value is `"A\n  B\n"`, including two spaces before `B` and a trailing newline.
 
-**Bài 2.** Nếu chuyển cả các dòng nội dung lẫn dấu `"""` đóng thêm bốn space sang phải, có nhất thiết đổi chuỗi không?
+**Exercise 2.** If both the content lines and closing `"""` are shifted four spaces to the right, must the string change?
 
-**Đáp án:** Không. Nếu mức lề **tương đối** giữ nguyên, Java loại phần lề chung tương ứng và giá trị không đổi. Nhưng thay đổi một dòng hoặc chỉ dấu đóng có thể làm đổi giá trị.
+**Answer:** No. If **relative** indentation stays unchanged, Java strips the corresponding common margin and the value remains the same. However, changing a single line or only the closing delimiter can alter the value.
 
-**Bài 3.** Viết text block có giá trị đúng `"  key\n"` mà không phải đặt dấu đóng lệch trái.
+**Exercise 3.** Write a text block whose exact value is `"  key\n"` without shifting the closing delimiter left.
 
 ```java
 String value = """
@@ -446,23 +446,23 @@ String value = """
         """;
 ```
 
-**Đáp án:** Hai `\s` tạo đúng hai space ở đầu, dấu đóng trên dòng riêng giữ newline cuối.
+**Answer:** Two `\s` escapes produce exactly two leading spaces, and the closing delimiter on its own line keeps the trailing newline.
 
-**Bài 4.** Vì sao `String.join("\n", "a", "b")` có thể phù hợp hơn text block khi không được phép có newline cuối?
+**Exercise 4.** Why can `String.join("\n", "a", "b")` be more suitable than a text block when no trailing newline is allowed?
 
-**Đáp án:** Bạn chỉ rõ dấu phân cách giữa các phần tử; `join` không tự thêm dấu phân cách sau phần tử cuối. Với text block, người viết cần chú ý vị trí dấu đóng hoặc escape nối dòng cuối.
+**Answer:** You explicitly specify the separator between elements; `join` never adds a separator after the final element. With text blocks, the author must watch the closing delimiter position or add a trailing line-continuation escape.
 
-**Bài 5.** Vì sao không nên xem việc parse được JSON là bằng chứng một text block không đổi byte?
+**Exercise 5.** Why should successful JSON parsing not be treated as proof that a text block is byte-unchanged?
 
-**Đáp án:** JSON có thể biểu diễn cùng cấu trúc dữ liệu khi whitespace bên ngoài string thay đổi. Muốn kiểm tra byte-for-byte, so sánh chuỗi nguồn hoặc byte thực tế, không chỉ so sánh kết quả parse.
+**Answer:** JSON can represent the exact same data structure when whitespace outside strings changes. To check byte-for-byte equality, compare the raw strings or actual bytes, not just parsed structures.
 
-## Ghi nhớ
+## Key Takeaways
 
-Để giữ ổn định văn bản khi IDE tự căn lề, hãy **xác định chính xác whitespace nào là lề source và whitespace nào là dữ liệu**. Lề chung của text block thường được loại; lề tương đối và vị trí dấu đóng có thể ảnh hưởng nội dung; `\s` giúp ghi rõ space có ý nghĩa; newline cuối phải được quyết định có chủ đích. Nếu dữ liệu phải bất biến từng ký tự, cách đáng tin cậy là **kiểm tra giá trị sau biên dịch bằng test** và lựa chọn API biểu diễn phù hợp.
+To keep text stable when IDEs auto-indent, **identify precisely which whitespace is source indentation and which whitespace is data**. Common text block indentation is stripped; relative indentation and closing delimiter placement affect content; `\s` makes significant spaces explicit; trailing newlines must be chosen deliberately. When data must stay invariant down to every character, the reliable approach is **testing the post-compile value** and choosing the right representation API.
 
-### Tài liệu chính thức còn áp dụng
+### Current Official Documentation
 
-- [OpenJDK JEP 378 — Text Blocks (chuẩn từ Java 15)](https://openjdk.org/jeps/378)
+- [OpenJDK JEP 378 — Text Blocks (standard since Java 15)](https://openjdk.org/jeps/378)
 - [Oracle — Text Blocks, Programmer's Guide (Java 17)](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html)
-- [Java Language Specification — Text Blocks, mục 3.10.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6)
+- [Java Language Specification — Text Blocks, Section 3.10.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6)
 - [Java SE 21 — String API: indent, stripIndent, translateEscapes](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)

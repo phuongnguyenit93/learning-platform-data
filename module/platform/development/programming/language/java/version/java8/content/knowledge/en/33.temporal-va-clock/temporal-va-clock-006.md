@@ -1,97 +1,97 @@
-# WeekFields, IsoFields và quy tắc tuần trong Java 8
+# WeekFields, IsoFields, and Week Rules in Java 8
 
-Một ngày có thể thuộc **năm dương lịch 2021** nhưng lại thuộc **năm tính tuần 2020**. Điều này không mâu thuẫn: ngày `2021-01-01` là ngày 1 tháng 1 năm 2021, đồng thời là **thứ Sáu của tuần ISO 53 năm 2020**. Nếu một hệ thống chấm công, tính KPI, thanh toán theo tuần hoặc xuất báo cáo dùng nhầm năm dương lịch cho năm tính tuần, dữ liệu tại ranh giới năm sẽ bị nhóm sai, thiếu hoặc lặp.
+A single date can belong to **calendar year 2021** while belonging to **week-based year 2020**. This is no contradiction: `2021-01-01` is January 1, 2021, and at the same time **Friday of ISO week 53 of 2020**. If a timekeeping, KPI, weekly payout, or reporting system mistakenly uses the calendar year as the week-based year, data at year boundaries will be grouped into the wrong bucket, dropped, or duplicated.
 
-Trong Java 8, `java.time.temporal.WeekFields` mô tả **quy tắc xác định tuần**: tuần bắt đầu vào thứ mấy và tuần đầu tiên của năm/tháng phải có ít nhất bao nhiêu ngày. `java.time.temporal.IsoFields` cung cấp các trường và đơn vị thời gian **theo ISO-8601**, gồm số tuần trong năm tính tuần, năm tính tuần và các trường quý. Hai API đều là phần hiện còn sử dụng của `java.time`, phù hợp các ứng dụng Java hiện đại.
+In Java 8, `java.time.temporal.WeekFields` describes **rules for defining weeks**: which weekday starts the week and the minimum number of days required in the first week of a year/month. `java.time.temporal.IsoFields` provides fields and temporal units **according to ISO-8601**, including week of week-based year, week-based year, and quarter fields. Both APIs are actively used parts of `java.time`, suitable for modern Java applications.
 
-Bài này đi từ khái niệm **tuần ISO**, cấu hình tuần theo locale hoặc quy định doanh nghiệp, `TemporalField`/`TemporalUnit`, sự khác nhau giữa `weekOfYear` và `weekOfWeekBasedYear`, tuần 53, format/parse week-date, tới cách dựng khoảng truy vấn theo tuần. Sáu ví dụ Java 8 đầy đủ đã được biên dịch và chạy, với stdout minh họa đúng kết quả.
+This lesson progresses from the concept of **ISO weeks**, locale- or company-configured week rules, `TemporalField`/`TemporalUnit`, the difference between `weekOfYear` and `weekOfWeekBasedYear`, week 53, formatting/parsing week-dates, to building weekly query ranges. Six complete Java 8 examples have been compiled and run, with stdout demonstrating exact results.
 
-**Nguyên tắc nền tảng:** trước khi tính “tuần số mấy”, phải biết **tuần theo quy tắc nào**. Tuần ISO, tuần theo `Locale.US` và tuần kế toán nội bộ có thể khác nhau ngay cả với **cùng một LocalDate**.
+**Foundational principle:** before asking "which week number is this?", you must know **under which week rule**. ISO weeks, `Locale.US` weeks, and internal accounting weeks can yield different numbers even for the **exact same `LocalDate`**.
 
-## 1. Tuần không chỉ là “7 ngày liên tục”
+## 1. A Week Is More Than Just "7 Consecutive Days"
 
-Một tuần gồm bảy ngày, nhưng việc chia một năm thành các tuần cần ít nhất hai lựa chọn:
+A week has seven days, yet splitting a year into weeks requires at least two choices:
 
-1. **Ngày bắt đầu tuần:** Thứ Hai, Chủ Nhật hoặc một ngày khác.
-2. **Số ngày tối thiểu trong tuần đầu tiên:** một tuần chỉ có 1 ngày thuộc năm mới đã là tuần 1 hay phải có ít nhất 4 ngày, v.v.?
+1. **First day of the week:** Monday, Sunday, or another weekday.
+2. **Minimum days in the first week:** does a week with only 1 day in the new year already count as week 1, or must it contain at least 4 days, etc.?
 
-Ví dụ cùng ngày `2021-01-01`:
+For example, take `2021-01-01`:
 
-- Theo **ISO-8601**, tuần bắt đầu **Thứ Hai**, tuần 1 phải có **ít nhất bốn ngày** trong năm mới. Ngày này thuộc **2020-W53**.
-- Theo quy ước **US** thường dùng trong Java, tuần bắt đầu **Chủ Nhật**, tuần 1 chỉ cần **một ngày** trong năm mới. Ngày này thuộc **2021-W01**.
-- Theo một quy định công ty tự đặt, có thể dùng tuần bắt đầu Thứ Bảy và quy tắc tối thiểu riêng. Khi đó kết quả có thể khác cả hai lựa chọn trên.
+- Under **ISO-8601**, weeks start on **Monday**, and week 1 must have **at least four days** in the new year. This date belongs to **2020-W53**.
+- Under the **US** convention commonly used in Java, weeks start on **Sunday**, and week 1 only needs **one day** in the new year. This date belongs to **2021-W01**.
+- Under a custom company policy, a week might start on Saturday with its own minimum-days rule. In that case, the result can differ from both choices above.
 
-Nếu ứng dụng chỉ lưu số `week=1` mà không lưu **năm tính tuần** và **quy tắc tuần**, dữ liệu không đủ để xác định khoảng ngày được nói đến.
+If an application stores only `week=1` without storing the **week-based year** and the **week rule**, that data is insufficient to identify the date range being referenced.
 
-### Ba giá trị không thể hoán đổi
+### Three Non-Interchangeable Values
 
-| Giá trị | Câu hỏi trả lời |
+| Value | Question answered |
 | --- | --- |
-| `LocalDate.getYear()` | Ngày đang nằm trong **năm dương lịch** nào? |
-| `date.get(WeekFields.ISO.weekBasedYear())` | Ngày thuộc **năm tính tuần ISO** nào? |
-| `date.get(WeekFields.ISO.weekOfWeekBasedYear())` | Ngày thuộc **tuần ISO số mấy** trong năm tính tuần đó? |
+| `LocalDate.getYear()` | Which **calendar year** is the date in? |
+| `date.get(WeekFields.ISO.weekBasedYear())` | Which **ISO week-based year** does the date belong to? |
+| `date.get(WeekFields.ISO.weekOfWeekBasedYear())` | Which **ISO week number** within that week-based year is it? |
 
-Với `2021-01-01`, ba giá trị lần lượt là **2021, 2020 và 53**.
+For `2021-01-01`, the three values are **2021, 2020, and 53**, respectively.
 
-## 2. Quy tắc tuần ISO-8601
+## 2. ISO-8601 Week Rules
 
-ISO-8601 quy định:
+ISO-8601 specifies:
 
-- Tuần bắt đầu vào **Thứ Hai**.
-- Tuần 1 là tuần có **ít nhất bốn ngày của năm dương lịch** tương ứng.
-- Tương đương: tuần 1 là tuần chứa **ngày 4 tháng 1** hoặc **Thứ Năm đầu tiên của năm**.
-- Các ngày trong tuần ISO có số từ **1 (Thứ Hai)** đến **7 (Chủ Nhật)**.
-- Năm tính tuần thường có **52 tuần**, một số năm có **53 tuần**.
-- Một tuần ISO không bị chia đôi tại ranh giới 31/12–01/01: cả bảy ngày của cùng một tuần có cùng **week-based-year** và số tuần.
+- Weeks start on **Monday**.
+- Week 1 is the week containing **at least four days of the corresponding calendar year**.
+- Equivalently: week 1 is the week containing **January 4** or the **first Thursday of the year**.
+- ISO weekdays are numbered **1 (Monday)** through **7 (Sunday)**.
+- A week-based year normally has **52 weeks**, and some years have **53 weeks**.
+- An ISO week is never split across the Dec 31–Jan 01 boundary: all seven days of the same week share the same **week-based year** and week number.
 
-Ví dụ:
+Example:
 
 ```text
-Thứ Hai     2020-12-28   ISO 2020-W53-1
-Thứ Ba      2020-12-29   ISO 2020-W53-2
-Thứ Tư      2020-12-30   ISO 2020-W53-3
-Thứ Năm     2020-12-31   ISO 2020-W53-4
-Thứ Sáu     2021-01-01   ISO 2020-W53-5
-Thứ Bảy     2021-01-02   ISO 2020-W53-6
-Chủ Nhật    2021-01-03   ISO 2020-W53-7
+Monday      2020-12-28   ISO 2020-W53-1
+Tuesday     2020-12-29   ISO 2020-W53-2
+Wednesday   2020-12-30   ISO 2020-W53-3
+Thursday    2020-12-31   ISO 2020-W53-4
+Friday      2021-01-01   ISO 2020-W53-5
+Saturday    2021-01-02   ISO 2020-W53-6
+Sunday      2021-01-03   ISO 2020-W53-7
 
-Thứ Hai     2021-01-04   ISO 2021-W01-1
+Monday      2021-01-04   ISO 2021-W01-1
 ```
 
-Ngày đầu năm dương lịch không nhất thiết là ngày đầu năm tính tuần. Ngược lại, **2020-W53** trải dài qua hai năm dương lịch.
+The first day of the calendar year is not necessarily the first day of the week-based year. Conversely, **2020-W53** spans two calendar years.
 
-### Hệ quả cho báo cáo
+### Implications for Reporting
 
-Một hệ thống group dữ liệu theo `(date.getYear(), weekNumber)` sẽ nhóm các ngày 1–3/1/2021 vào **năm sai** nếu `weekNumber` là số tuần ISO. Phải group theo cặp:
+A system grouping data by `(date.getYear(), weekNumber)` will place Jan 1–3, 2021 into the **wrong year** if `weekNumber` is an ISO week number. You must group by the pair:
 
 ```text
 (weekBasedYear, weekOfWeekBasedYear)
 ```
 
-và giữ quy tắc ISO nhất quán trong toàn pipeline.
+and apply the ISO rule consistently across the entire pipeline.
 
-## 3. IsoFields: các trường tuần và quý theo ISO
+## 3. IsoFields: ISO Week and Quarter Fields
 
-`IsoFields` nằm trong gói `java.time.temporal`. Các trường quan trọng:
+`IsoFields` resides in `java.time.temporal`. Important fields:
 
-| Thành viên | Kiểu | Ý nghĩa |
+| Member | Type | Meaning |
 | --- | --- | --- |
-| `IsoFields.WEEK_BASED_YEAR` | `TemporalField` | Năm tính tuần ISO |
-| `IsoFields.WEEK_OF_WEEK_BASED_YEAR` | `TemporalField` | Tuần ISO số 1–52 hoặc 53 |
-| `IsoFields.QUARTER_OF_YEAR` | `TemporalField` | Quý ISO của năm: 1–4 |
-| `IsoFields.DAY_OF_QUARTER` | `TemporalField` | Ngày thứ mấy trong quý |
+| `IsoFields.WEEK_BASED_YEAR` | `TemporalField` | ISO week-based year |
+| `IsoFields.WEEK_OF_WEEK_BASED_YEAR` | `TemporalField` | ISO week number 1–52 or 53 |
+| `IsoFields.QUARTER_OF_YEAR` | `TemporalField` | ISO quarter of year: 1–4 |
+| `IsoFields.DAY_OF_QUARTER` | `TemporalField` | Day number within the quarter |
 
-Ngoài ra còn có hai đơn vị thời gian:
+There are also two temporal units:
 
-| Thành viên | Kiểu | Ý nghĩa |
+| Member | Type | Meaning |
 | --- | --- | --- |
-| `IsoFields.WEEK_BASED_YEARS` | `TemporalUnit` | Cộng/trừ theo năm tính tuần ISO |
-| `IsoFields.QUARTER_YEARS` | `TemporalUnit` | Cộng/trừ theo quý ISO |
+| `IsoFields.WEEK_BASED_YEARS` | `TemporalUnit` | Add/subtract by ISO week-based years |
+| `IsoFields.QUARTER_YEARS` | `TemporalUnit` | Add/subtract by ISO quarters |
 
-Các trường này có thể được sử dụng cùng phương thức của đối tượng triển khai `TemporalAccessor` hoặc `Temporal` như `LocalDate`:
+These fields can be used with methods of classes implementing `TemporalAccessor` or `Temporal`, such as `LocalDate`:
 
 ```java
-// Minh họa trong phương thức đã import java.time.* và
+// Illustrative snippet inside a method importing java.time.* and
 // java.time.temporal.*.
 LocalDate date = LocalDate.of(2021, 1, 1);
 
@@ -100,15 +100,15 @@ int weekYear = date.get(IsoFields.WEEK_BASED_YEAR); // 2020
 int week = date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR); // 53
 ```
 
-**Không nhầm `IsoFields.WEEK_BASED_YEAR` với `ChronoField.YEAR`.** Chúng cùng có dạng một con số năm, nhưng khác định nghĩa quanh ranh giới năm.
+**Do not confuse `IsoFields.WEEK_BASED_YEAR` with `ChronoField.YEAR`.** Both look like year numbers, yet they have different definitions around year boundaries.
 
-### Khi nào sử dụng IsoFields?
+### When to Use IsoFields?
 
-Khi hợp đồng đã nói **tuần ISO**, chọn `IsoFields` hoặc `WeekFields.ISO`. Khi hợp đồng nói **tuần địa phương/doanh nghiệp**, cần chọn `WeekFields` theo quy tắc tương ứng, không dùng IsoFields rồi điều chỉnh kết quả bằng một phép cộng trừ tùy ý.
+When the contract specifies **ISO weeks**, choose `IsoFields` or `WeekFields.ISO`. When the contract specifies **local/company weeks**, choose `WeekFields` with the corresponding rule rather than using `IsoFields` and tweaking results with arbitrary offsets.
 
-## 4. Ví dụ hoàn chỉnh 1 — ISO week-year qua ranh giới năm
+## 4. Complete Example 1 — ISO Week-Year Across the Year Boundary
 
-Tệp **`IsoWeekBoundaryDemo.java`**:
+File **`IsoWeekBoundaryDemo.java`**:
 
 ```java
 import java.time.*;
@@ -151,21 +151,21 @@ public class IsoWeekBoundaryDemo {
 }
 ```
 
-Chạy bằng JDK 8 trở lên:
+Run with JDK 8 or later:
 
 ```bash
 javac -encoding UTF-8 IsoWeekBoundaryDemo.java
 java IsoWeekBoundaryDemo
 ```
 
-Nếu sử dụng JDK mới và muốn kiểm mã chỉ gọi API Java 8:
+If using a newer JDK and wanting to verify the code calls only Java 8 APIs:
 
 ```bash
 javac --release 8 -encoding UTF-8 IsoWeekBoundaryDemo.java
 java IsoWeekBoundaryDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 2020-12-31 -> ISO 2020-W53-4
@@ -174,20 +174,20 @@ java IsoWeekBoundaryDemo
 PASS
 ```
 
-Giải thích:
+Explanation:
 
-- Thứ Năm 31/12/2020 và Thứ Sáu 01/01/2021 đều thuộc tuần ISO **2020-W53**.
-- Thứ Hai 04/01/2021 mở tuần ISO **2021-W01**.
-- `getYear()` của 01/01 là 2021, trong khi `get(IsoFields.WEEK_BASED_YEAR)` là 2020.
-- Các assertion bắt lỗi nếu nhà phát triển vô tình dùng năm dương lịch thay năm tính tuần.
-- `getDayOfWeek().getValue()` dùng thứ ISO: Monday=1, ... Sunday=7; không phải chỉ số thứ trong tuần của mọi locale.
+- Thursday 2020-12-31 and Friday 2021-01-01 both belong to ISO week **2020-W53**.
+- Monday 2021-01-04 opens ISO week **2021-W01**.
+- `getYear()` for Jan 01 is 2021, while `get(IsoFields.WEEK_BASED_YEAR)` is 2020.
+- The assertions catch bugs if a developer accidentally uses the calendar year instead of the week-based year.
+- `getDayOfWeek().getValue()` uses ISO numbering: Monday=1, ... Sunday=7; not every locale's day-of-week index.
 
-## 5. WeekFields: cấu hình cách một vùng/doanh nghiệp tính tuần
+## 5. WeekFields: Configuring How a Region or Business Defines Weeks
 
-`WeekFields` mô tả quy ước tuần bằng hai tham số:
+`WeekFields` describes week conventions via two parameters:
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 WeekFields iso = WeekFields.ISO;
 WeekFields sunday = WeekFields.SUNDAY_START;
 
@@ -198,53 +198,53 @@ WeekFields userRules =
     WeekFields.of(Locale.US);
 ```
 
-- `WeekFields.ISO` tương ứng **Thứ Hai + tối thiểu 4 ngày**.
-- `WeekFields.SUNDAY_START` tương ứng **Chủ Nhật + tối thiểu 1 ngày**.
-- `WeekFields.of(firstDayOfWeek, minimalDaysInFirstWeek)` tạo quy tắc **tường minh**. Giá trị minimalDays hợp lệ từ 1 đến 7.
-- `WeekFields.of(locale)` lấy quy tắc tuần theo dữ liệu locale của runtime. Cách này hữu ích cho **hiển thị theo quy ước người dùng**, nhưng không nên sử dụng vô điều kiện làm quy tắc báo cáo doanh nghiệp.
+- `WeekFields.ISO` corresponds to **Monday + minimum 4 days**.
+- `WeekFields.SUNDAY_START` corresponds to **Sunday + minimum 1 day**.
+- `WeekFields.of(firstDayOfWeek, minimalDaysInFirstWeek)` creates an **explicit** rule. Valid `minimalDays` values are 1 to 7.
+- `WeekFields.of(locale)` obtains week rules from runtime locale data. This is useful for **displaying according to user conventions**, but should not be used unconditionally as a business reporting rule.
 
-Đọc hai tham số:
+Reading the two parameters:
 
 ```java
 DayOfWeek first = rules.getFirstDayOfWeek();
 int minimal = rules.getMinimalDaysInFirstWeek();
 ```
 
-**Đặc biệt:** `Locale` quy định ngôn ngữ và quy ước vùng, còn `ZoneId` quy định múi giờ. `WeekFields.of(Locale.US)` không biến LocalDate thành ngày theo giờ Mỹ; nó chỉ quyết định **ranh giới và cách đánh số tuần** theo locale data.
+**Important:** `Locale` governs language and regional conventions, whereas `ZoneId` governs time zones. `WeekFields.of(Locale.US)` does not convert a `LocalDate` to US time; it only determines **week boundaries and numbering** from locale data.
 
-### WeekFields.of(locale) hay cấu hình tường minh?
+### `WeekFields.of(locale)` or Explicit Configuration?
 
-Với **giao diện lịch** dùng quy ước địa phương của người dùng, `WeekFields.of(locale)` thường hợp lý. Với báo cáo tài chính, hạn hợp đồng, ca làm hoặc KPI đòi số liệu **nhất quán bất kể người mở báo cáo**, nên dùng một WeekFields cố định do nghiệp vụ chọn. Nếu cùng dữ liệu được group theo locale riêng của từng người xem, tổng hợp “tuần 1” có thể mang nghĩa khác nhau ở các màn hình.
+For **calendar UIs** matching a user's local conventions, `WeekFields.of(locale)` is often reasonable. For financial reports, contract deadlines, shifts, or KPIs requiring **consistent numbers regardless of who opens the report**, use a fixed `WeekFields` chosen by the business. If the same data is grouped by each viewer's personal locale, "week 1" totals can mean different things on different screens.
 
-## 6. Các trường của WeekFields
+## 6. Fields of WeekFields
 
-Một đối tượng `WeekFields` cung cấp các `TemporalField` sau:
+A `WeekFields` instance provides the following `TemporalField`s:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `dayOfWeek()` | Thứ trong tuần **đánh số theo quy ước đã chọn**, ngày đầu tuần là 1 |
-| `weekOfMonth()` | Tuần thứ mấy **trong tháng**, có thể là **0** |
-| `weekOfYear()` | Tuần thứ mấy **trong năm dương lịch**, có thể là **0** |
-| `weekOfWeekBasedYear()` | Tuần thứ mấy của **năm tính tuần** |
-| `weekBasedYear()` | Năm tính tuần theo quy tắc WeekFields đó |
+| `dayOfWeek()` | Day of the week **numbered per the chosen convention**, where the first day of the week is 1 |
+| `weekOfMonth()` | Week number **within the month**, can be **0** |
+| `weekOfYear()` | Week number **within the calendar year**, can be **0** |
+| `weekOfWeekBasedYear()` | Week number of the **week-based year** |
+| `weekBasedYear()` | Week-based year according to that `WeekFields` rule |
 
-Đừng đánh đồng `weekOfYear()` với `weekOfWeekBasedYear()`. Ví dụ ở ranh giới:
+Do not equate `weekOfYear()` with `weekOfWeekBasedYear()`. For example, at the boundary:
 
-- Theo ISO, `2021-01-01` thuộc **2020-W53**, nhưng `WeekFields.ISO.weekOfYear()` của nó là **0**: tuần chứa ngày đó chưa đủ điều kiện là tuần 1 **trong năm dương lịch 2021**.
-- `WeekFields.ISO.weekOfMonth()` của `2021-01-01` cũng có thể là **0**, do tuần đầu của tháng chưa có đủ 4 ngày của tháng.
-- `weekOfWeekBasedYear()` của cùng ngày **53**, và `weekBasedYear()` là **2020**.
+- Under ISO, `2021-01-01` belongs to **2020-W53**, yet its `WeekFields.ISO.weekOfYear()` is **0**: the week containing that day does not qualify as week 1 **in calendar year 2021**.
+- `WeekFields.ISO.weekOfMonth()` for `2021-01-01` can also be **0**, because the first partial week of the month lacks 4 days in that month.
+- `weekOfWeekBasedYear()` for the same day is **53**, and `weekBasedYear()` is **2020**.
 
-**Tuần 0 không phải lỗi:** đó là một cách biểu diễn hợp lệ của `weekOfYear`/`weekOfMonth` theo quy tắc minimalDays. Nhưng cặp `(weekBasedYear, weekOfWeekBasedYear)` có ngữ nghĩa khác: các ngày thuộc tuần tính của năm trước vẫn mang tuần số hợp lệ trong **năm tính tuần trước**.
+**Week 0 is not an error:** it is a valid representation of `weekOfYear`/`weekOfMonth` under the `minimalDays` rule. However, the pair `(weekBasedYear, weekOfWeekBasedYear)` has different semantics: days belonging to the previous year's week carry a valid week number within the **previous week-based year**.
 
-### Số ngày trong tuần theo địa phương
+### Localized Day-of-Week Numbering
 
-`WeekFields.dayOfWeek()` là số **1 cho ngày đầu tuần**, và tiếp tục tới 7. Với ISO, thứ Hai là 1. Với US Sunday-start, Chủ Nhật là 1, Thứ Hai là 2, và Thứ Sáu là 6. Trong khi đó `DayOfWeek.FRIDAY.getValue()` vẫn luôn là 5 theo ISO.
+`WeekFields.dayOfWeek()` is **1 for the first day of the week**, continuing up to 7. In ISO, Monday is 1. In US Sunday-start, Sunday is 1, Monday is 2, and Friday is 6. Meanwhile, `DayOfWeek.FRIDAY.getValue()` is always 5 in ISO.
 
-Khi hiển thị lịch tuần, nhớ phân biệt **số thứ ISO cố định** với **vị trí trong tuần cục bộ**.
+When rendering weekly calendars, remember to distinguish the **fixed ISO weekday number** from the **position within the localized week**.
 
-## 7. Ví dụ hoàn chỉnh 2 — US, France và tuần 0
+## 7. Complete Example 2 — US, France, and Week 0
 
-Tệp **`LocaleWeekRulesDemo.java`**:
+File **`LocaleWeekRulesDemo.java`**:
 
 ```java
 import java.time.*;
@@ -299,7 +299,7 @@ javac -encoding UTF-8 LocaleWeekRulesDemo.java
 java LocaleWeekRulesDemo
 ```
 
-**Stdout đã kiểm chứng trên JDK của ví dụ:**
+**Verified stdout on the example's JDK:**
 
 ```text
 usFirst=SUNDAY
@@ -315,25 +315,25 @@ frWeekOfMonth=0
 PASS
 ```
 
-Các quy tắc locale trên phù hợp môi trường đã chạy và các quy ước phổ biến. Khi phát triển ứng dụng cần số liệu ổn định giữa nhiều bản JDK hoặc locale provider, **không sử dụng kết quả WeekFields.of(locale) như một quy tắc nghiệp vụ bất biến**; thay vào đó dùng cấu hình rõ, ví dụ `WeekFields.of(DayOfWeek.MONDAY,4)`.
+These locale rules match the test environment and common conventions. When developing applications that require consistent figures across JDK versions or locale providers, **do not treat `WeekFields.of(locale)` results as an immutable business rule**; instead use explicit configuration, such as `WeekFields.of(DayOfWeek.MONDAY,4)`.
 
-### Một lỗi dễ gặp: nhóm dữ liệu theo weekOfYear()
+### A Common Bug: Grouping Data by `weekOfYear()`
 
-Nếu yêu cầu là **ISO week-year**, group theo:
+If the requirement is **ISO week-year**, group by:
 
 ```java
 int keyYear = date.get(WeekFields.ISO.weekBasedYear());
 int keyWeek = date.get(WeekFields.ISO.weekOfWeekBasedYear());
 ```
 
-Không group theo `date.getYear()` và `date.get(WeekFields.ISO.weekOfYear())`, vì tuần 0 của ngày đầu năm có thể khiến báo cáo tạo một “tuần 0” ngoài mong đợi. Dùng thứ tự tuần được chọn đúng với định nghĩa nhóm dữ liệu.
+Do not group by `date.getYear()` and `date.get(WeekFields.ISO.weekOfYear())`, because week 0 at the start of the year can cause reports to emit an unexpected "week 0". Use the week ordering that matches the grouping definition.
 
-## 8. IsoFields và WeekFields.ISO có quan hệ như thế nào?
+## 8. How Do `IsoFields` and `WeekFields.ISO` Relate?
 
-Với ngày ISO bình thường, các trường tuần tương ứng cho cùng kết quả:
+For normal ISO dates, the corresponding week fields yield identical results:
 
 ```java
-// Minh họa.
+// Illustrative.
 int isoYearA = date.get(IsoFields.WEEK_BASED_YEAR);
 int isoWeekA = date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
 
@@ -341,54 +341,54 @@ int isoYearB = date.get(WeekFields.ISO.weekBasedYear());
 int isoWeekB = date.get(WeekFields.ISO.weekOfWeekBasedYear());
 ```
 
-Đối với `LocalDate`, các cặp A và B mô tả cùng quy tắc ISO. Vậy chọn cái nào?
+For `LocalDate`, pairs A and B describe the same ISO rule. So which should you pick?
 
-- Chọn **`IsoFields`** khi domain đã cố định **ISO-8601** và muốn nói rõ “week-based-year ISO” ngay tại chỗ dùng field.
-- Chọn **`WeekFields.ISO`** khi một thuật toán chung nhận WeekFields và trong trường hợp này dùng cấu hình ISO.
-- Chọn **`WeekFields.of(...)`** khi cần quy tắc không phải ISO.
-- Đừng dùng `WeekFields.of(Locale.US)` rồi giả định nó giống `IsoFields`.
+- Pick **`IsoFields`** when the domain is fixed to **ISO-8601** and you want to state "ISO week-based year" right at the call site.
+- Pick **`WeekFields.ISO`** when a generic algorithm accepts a `WeekFields` and in this case uses the ISO configuration.
+- Pick **`WeekFields.of(...)`** when you need non-ISO rules.
+- Do not use `WeekFields.of(Locale.US)` and assume it matches `IsoFields`.
 
-**Lưu ý phạm vi:** `IsoFields` có hợp đồng theo lịch ISO và các temporal hỗ trợ trường tương ứng. `LocalDate` là đối tượng minh họa phù hợp nhất. Không giả định một trường ISO hỗ trợ mọi kiểu temporal, ví dụ `LocalTime` không có ngày nên không thể lấy tuần của năm.
+**Scope note:** `IsoFields` has contracts for the ISO calendar and temporals supporting the corresponding fields. `LocalDate` is the most fitting illustrative object. Do not assume an ISO field supports every temporal type—for example, `LocalTime` has no date and thus cannot compute week-of-year.
 
-## 9. Tuần 53 có tồn tại, nhưng không phải năm nào cũng có
+## 9. Week 53 Exists, Yet Not Every Year Has It
 
-Không nên validate tất cả số tuần bằng điều kiện 1–52. Theo ISO:
+Do not validate all week numbers with the condition 1–52. Under ISO:
 
-- Một số năm có **52 tuần**.
-- Một số năm có **53 tuần**.
-- Năm ISO 2020 có tuần **2020-W53**.
-- Năm ISO 2021 không có tuần 53.
+- Most years have **52 weeks**.
+- Some years have **53 weeks**.
+- ISO year 2020 has week **2020-W53**.
+- ISO year 2021 does not have week 53.
 
-Ví dụ giá trị `2020-W53-5` là **01/01/2021**. Trong khi `2021-W53-5` là một ISO week-date **không hợp lệ** và nên bị từ chối khi parser dùng ISO_WEEK_DATE.
+For instance, `2020-W53-5` is **2021-01-01**. Meanwhile, `2021-W53-5` is an **invalid ISO week-date** and should be rejected when parsing with `ISO_WEEK_DATE`.
 
-Nếu một API nhận `year=2021, week=53`, đừng tự map sang tuần 1 năm sau hoặc âm thầm điều chỉnh theo một phép cộng tuần không có kiểm tra. Xác thực week number theo **năm tính tuần đã chọn**, không chỉ kiểm 1–53.
+If an API receives `year=2021, week=53`, do not automatically map it to week 1 of next year or silently adjust it via unchecked week addition. Validate the week number against the **chosen week-based year**, not merely against 1–53.
 
-### Cách kiểm tuần 53 tồn tại
+### How to Check Whether Week 53 Exists
 
-Có thể lấy tuần của những ngày cuối ISO week-based-year, hoặc dùng parser nghiêm ngặt. Với một hệ thống nhận ISO week-date, `DateTimeFormatter.ISO_WEEK_DATE` là công cụ chuẩn và hiện hành, không cần tự xây parser từ chuỗi con.
+You can inspect the week number of the last days of the ISO week-based year, or use a strict parser. For systems accepting ISO week-dates, `DateTimeFormatter.ISO_WEEK_DATE` is the standard, current tool—no manual substring parser needed.
 
-## 10. DateTimeFormatter.ISO_WEEK_DATE: format/parse tuần ISO
+## 10. DateTimeFormatter.ISO_WEEK_DATE: Formatting and Parsing ISO Weeks
 
-`DateTimeFormatter.ISO_WEEK_DATE` định dạng một ngày theo cấu trúc:
+`DateTimeFormatter.ISO_WEEK_DATE` formats a date according to the structure:
 
 ```text
 YYYY-Www-d
 
-Ví dụ ISO week-date:
+ISO week-date example:
 2020-W53-5
 ^^^^    ^^ ^
-năm tuần / tuần / thứ ISO
+week-year / week / ISO weekday
 ```
 
-Trong đó `2020-W53-5` nghĩa là **Thứ Sáu, tuần ISO 53 của năm tính tuần 2020**, tương ứng `2021-01-01` theo lịch.
+Here `2020-W53-5` means **Friday, ISO week 53 of week-based year 2020**, corresponding to calendar date `2021-01-01`.
 
-**Phân biệt format ISO week-date với format yyyy-MM-dd thông thường.** ISO week-date dành cho các hệ thống cần biểu diễn **tuần và thứ trong tuần**, không thay thế bắt buộc cho ngày lịch ở mọi API.
+**Distinguish the ISO week-date format from the standard `yyyy-MM-dd` format.** ISO week-dates are meant for systems representing **week and day-of-week**, not as a mandatory replacement for calendar dates across all APIs.
 
-Đối với ngày trong API thông thường, `DateTimeFormatter.ISO_LOCAL_DATE` và LocalDate như `2021-01-01` vẫn là lựa chọn dễ hiểu hơn khi nghiệp vụ không cần week-based-year.
+For dates in ordinary APIs, `DateTimeFormatter.ISO_LOCAL_DATE` and `LocalDate` strings like `2021-01-01` remain clearer when the business does not need week-based years.
 
-## 11. Ví dụ hoàn chỉnh 3 — round-trip ISO week-date và từ chối tuần 53 sai
+## 11. Complete Example 3 — ISO Week-Date Round-Trip and Rejecting Invalid Week 53
 
-Tệp **`IsoWeekDateRoundTripDemo.java`**:
+File **`IsoWeekDateRoundTripDemo.java`**:
 
 ```java
 import java.time.*;
@@ -431,7 +431,7 @@ javac -encoding UTF-8 IsoWeekDateRoundTripDemo.java
 java IsoWeekDateRoundTripDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 date=2021-01-01
@@ -441,42 +441,42 @@ invalidWeekRejected=true
 PASS
 ```
 
-**Bài học:**
+**Takeaways:**
 
-1. Calendar date và week-date là hai biểu diễn khác của cùng một ngày.
-2. Parser ISO week-date kiểm việc tuần 53 có thực sự tồn tại trong năm ISO được chỉ định hay không.
-3. Round-trip về `LocalDate` giúp tách phần hiển thị week-date khỏi dữ liệu ngày chính.
-4. Không dùng “năm hiện tại” làm year của week-date nếu người dùng đã chọn một ngày đầu tháng 1 có thể thuộc week-based-year trước đó.
+1. Calendar date and week-date are two representations of the same date.
+2. The ISO week-date parser checks whether week 53 actually exists in the specified ISO year.
+3. Round-tripping back to `LocalDate` separates week-date display from primary date storage.
+4. Do not use "the current calendar year" as the week-date year if a user picked an early-January date that can belong to the prior week-based year.
 
-## 12. Bẫy định dạng: YYYY, yyyy và uuuu không giống nhau
+## 12. Formatting Pitfall: YYYY, yyyy, and uuuu Are Not the Same
 
-Đây là lỗi phổ biến trong Java: dùng `YYYY` thay cho năm dương lịch khi format chuỗi giống ngày.
+This is a widespread bug in Java: using `YYYY` for the calendar year when formatting date-like strings.
 
-Trong `DateTimeFormatter.ofPattern`:
+In `DateTimeFormatter.ofPattern`:
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 | --- | --- |
-| `u`, `uuuu` | Năm proleptic của lịch (calendar year) |
-| `y`, `yyyy` | Year-of-era (năm trong era) |
-| `Y`, `YYYY` | **Week-based-year** theo các quy tắc tuần của locale |
-| `w`, `ww` | Tuần trong week-based-year theo locale |
-| `e` | Ngày trong tuần theo quy tắc địa phương |
-| `M`, `MM` | Tháng số |
-| `d`, `dd` | Ngày trong tháng |
+| `u`, `uuuu` | Proleptic calendar year |
+| `y`, `yyyy` | Year-of-era |
+| `Y`, `YYYY` | **Week-based year** per locale week rules |
+| `w`, `ww` | Week of week-based year per locale |
+| `e` | Localized day of week |
+| `M`, `MM` | Numeric month |
+| `d`, `dd` | Day of month |
 
-Nếu muốn chuỗi ngày lịch `2021-01-01`, hãy dùng `uuuu-MM-dd` (hoặc formatter ISO). Đừng dùng `YYYY-MM-dd`.
+If you want a calendar date string `2021-01-01`, use `uuuu-MM-dd` (or the ISO formatter). Never use `YYYY-MM-dd`.
 
-**Vì sao?** Ngày `2021-01-01` theo ISO thuộc week-based-year 2020, nên pattern `YYYY-MM-dd` với locale tuần kiểu France có thể in thành **2020-01-01**, gây ra chuỗi trông như ngày lịch hợp lệ nhưng **sai năm**.
+**Why?** Under ISO, `2021-01-01` belongs to week-based year `2020`, so pattern `YYYY-MM-dd` with a France-style week locale can print **2020-01-01**, producing a string that looks like a valid calendar date yet has the **wrong year**.
 
-### Week-year trong pattern có thể phụ thuộc Locale
+### Week-Year in Patterns Can Depend on Locale
 
-Pattern `YYYY-'W'ww-e` không phải tự động là ISO trong mọi Locale. Với US, ví dụ 01/01/2021 có thể là `2021-W01-6`; với France, là `2020-W53-5`. Nếu hợp đồng trao đổi dữ liệu yêu cầu **ISO bất kể locale người dùng**, hãy dùng `DateTimeFormatter.ISO_WEEK_DATE`.
+The pattern `YYYY-'W'ww-e` is not automatically ISO in every `Locale`. With US, `2021-01-01` can be `2021-W01-6`; with France, `2020-W53-5`. If a data exchange contract requires **ISO regardless of user locale**, use `DateTimeFormatter.ISO_WEEK_DATE`.
 
-**Tránh nhầm `Y` và `y` trong code review.** Đây là lỗi rất khó thấy vì phần lớn ngày giữa năm cho cùng con số, chỉ bộc lộ ở ranh giới năm.
+**Watch out for `Y` vs. `y` during code review.** This bug is notoriously subtle because most mid-year dates produce the exact same number, surfacing only at year boundaries.
 
-## 13. Ví dụ hoàn chỉnh 4 — bẫy uppercase Y và locale
+## 13. Complete Example 4 — Uppercase Y and Locale Trap
 
-Tệp **`PatternWeekYearTrapDemo.java`**:
+File **`PatternWeekYearTrapDemo.java`**:
 
 ```java
 import java.time.*;
@@ -527,7 +527,7 @@ javac -encoding UTF-8 PatternWeekYearTrapDemo.java
 java PatternWeekYearTrapDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 usLocalizedWeek=2021-W01-6
@@ -538,13 +538,13 @@ wrongMixOfYearFields=2020-01-01
 PASS
 ```
 
-Dòng cuối là **đầu ra cố ý sai về nghĩa ngày lịch**, nhằm chứng minh việc ghép `YYYY` (năm tính tuần) với `MM-dd` (tháng-ngày lịch) có thể tạo kết quả gây hiểu nhầm. Không dùng pattern này cho API date. Đối với dữ liệu máy cần ngày lịch, ưu tiên `DateTimeFormatter.ISO_LOCAL_DATE`; khi cần ISO week-date, ưu tiên `DateTimeFormatter.ISO_WEEK_DATE`.
+The final line is **deliberately semantically wrong as a calendar date**, demonstrating how mixing `YYYY` (week-based year) with `MM-dd` (calendar month-day) produces misleading output. Do not use this pattern for date APIs. For machine-readable calendar dates, prefer `DateTimeFormatter.ISO_LOCAL_DATE`; for ISO week-dates, prefer `DateTimeFormatter.ISO_WEEK_DATE`.
 
-## 14. WeekFields.weekOfYear và weekOfMonth: hiểu tuần số 0
+## 14. WeekFields.weekOfYear and weekOfMonth: Understanding Week Number 0
 
-Hai trường `weekOfYear` và `weekOfMonth` hoạt động trong **năm dương lịch** hoặc **tháng hiện tại**, không hoàn toàn giống cặp week-based-year. Vì quy tắc minimalDays, các ngày đầu tháng/năm chưa đủ điều kiện thành tuần đầu có thể được gán **tuần 0**.
+The `weekOfYear` and `weekOfMonth` fields operate within the **calendar year** or **current month**, which is not identical to the week-based-year pair. Due to `minimalDays`, early days of a month/year that do not yet qualify as the first full week can be assigned **week 0**.
 
-Ví dụ `2021-01-01` theo quy tắc ISO:
+Example `2021-01-01` under ISO rules:
 
 ```text
 Calendar year:           2021
@@ -555,70 +555,70 @@ Week-based-year:         2020
 Week of week-based-year:   53
 ```
 
-Tại sao các giá trị không mâu thuẫn?
+Why are these values consistent?
 
-- `weekOfYear=0` nói rằng đoạn tuần chứa ngày 1/1 chưa phải tuần 1 **của năm lịch 2021**.
-- `weekOfWeekBasedYear=53` nói rằng tuần đầy đủ đó vẫn thuộc **năm tính tuần ISO 2020**.
-- `weekOfMonth=0` nói rằng đoạn tuần bắt đầu của tháng 1 chưa đạt số ngày tối thiểu của **tuần đầu tháng**.
+- `weekOfYear=0` states that the partial week containing Jan 1 is not yet week 1 **of calendar year 2021**.
+- `weekOfWeekBasedYear=53` states that the complete week still belongs to **ISO week-based year 2020**.
+- `weekOfMonth=0` states that the partial week starting January has not reached the minimum days required for the **first week of the month**.
 
-Vì vậy:
+Therefore:
 
-- Nếu nghiệp vụ đòi báo cáo **theo năm tính tuần**, dùng `weekBasedYear` + `weekOfWeekBasedYear`.
-- Nếu nghiệp vụ đòi đánh số **tuần bên trong từng tháng/năm lịch**, có thể dùng `weekOfMonth`/`weekOfYear`, **nhưng phải cho phép tuần 0** nếu quy tắc tuần tạo ra nó.
-- Không lấy trường tuần 0 rồi tự biến thành tuần 1 vì “số tuần phải từ 1” mà không có yêu cầu nghiệp vụ.
+- If business requirements ask for reporting **by week-based year**, use `weekBasedYear` + `weekOfWeekBasedYear`.
+- If business requirements ask for numbering **weeks inside each calendar month/year**, you can use `weekOfMonth`/`weekOfYear`, **but you must allow week 0** when the week rule produces it.
+- Do not take week 0 and arbitrarily turn it into week 1 because "week numbers must start at 1" without a matching business specification.
 
-## 15. Tuần theo locale và tuần báo cáo: dữ liệu cần bền vững
+## 15. Locale Weeks vs. Reporting Weeks: Durable Data Modeling
 
-Một sản phẩm có ba cấp quy tắc:
+A product often has three levels of rules:
 
-1. **Quy tắc hiển thị lịch cá nhân:** có thể theo `WeekFields.of(userLocale)`.
-2. **Quy tắc vận hành nội bộ:** có thể là WeekFields định nghĩa bởi công ty.
-3. **Quy tắc tài chính hoặc chuẩn báo cáo:** có thể bắt buộc ISO bất kể Locale.
+1. **Personal calendar display rule:** can follow `WeekFields.of(userLocale)`.
+2. **Internal operations rule:** can be a company-defined `WeekFields`.
+3. **Financial or standard reporting rule:** may mandate ISO regardless of `Locale`.
 
-Nếu tất cả các lớp đều tự gọi `WeekFields.of(Locale.getDefault())`, số tuần trong dashboard có thể khác giữa máy chủ, worker, batch job và trình duyệt. Hãy đưa quy tắc tuần vào **cấu hình nghiệp vụ** và giữ nhất quán khi nhóm, truy vấn, export hoặc phân trang.
+If every layer independently calls `WeekFields.of(Locale.getDefault())`, week numbers on dashboards can differ across servers, workers, batch jobs, and browsers. Put the week rule in **business configuration** and apply it consistently when grouping, querying, exporting, or paginating.
 
-### Trường hợp phải lưu khóa kỳ
+### When Storing Period Keys
 
-Giả sử lưu kết quả tổng hợp theo tuần. Khóa nên có ít nhất:
+Suppose you store weekly aggregated results. Keys should contain at least:
 
 ```text
 weekRuleId + weekBasedYear + weekNumber
 ```
 
-Nếu mọi dữ liệu luôn theo ISO, `weekRuleId` có thể là hằng cố định được tài liệu hóa ở schema. Nếu cho nhiều loại tuần, không nên coi cặp `(2021,1)` của US và ISO là **cùng tuần**.
+If all data always uses ISO, `weekRuleId` can be a constant documented in the schema. If multiple week rules are supported, never treat the pair `(2021,1)` under US and ISO as **the same week**.
 
-Cũng cần xác định **ZoneId** nếu dữ liệu gốc là event có timestamp: một event lúc 23:30 UTC có thể rơi vào **ngày địa phương hôm sau** của chi nhánh, và từ đó thuộc tuần địa phương khác. `WeekFields` không tự đổi Instant sang ngày địa phương, nó chỉ áp quy tắc tuần lên ngày mà bạn cung cấp.
+You must also specify **`ZoneId`** if the raw data consists of timestamped events: an event at 23:30 UTC can fall on the **next local date** at a branch office, and thus belong to a different local week. `WeekFields` does not convert an `Instant` to a local date; it only applies week rules to the date you supply.
 
-## 16. IsoFields.QUARTER_OF_YEAR và DAY_OF_QUARTER
+## 16. IsoFields.QUARTER_OF_YEAR and DAY_OF_QUARTER
 
-`IsoFields` không chỉ có tuần. Nó còn có các trường quý ISO:
+`IsoFields` is not limited to weeks. It also provides ISO quarter fields:
 
-- `QUARTER_OF_YEAR` cho quý từ **1 đến 4**.
-- `DAY_OF_QUARTER` cho số thứ tự ngày trong quý.
-- `QUARTER_YEARS` cho đơn vị cộng/trừ theo quý.
+- `QUARTER_OF_YEAR` returns quarters **1 through 4**.
+- `DAY_OF_QUARTER` returns the ordinal day within the quarter.
+- `QUARTER_YEARS` is the unit for adding/subtracting quarters.
 
-Với ngày `2026-11-06`:
+For `2026-11-06`:
 
 ```text
-Quý:             Q4 (tháng 10–12)
-Ngày của quý:     37 (31 ngày tháng 10 + 6 ngày tháng 11)
-Đầu quý:          2026-10-01
-Cộng 1 quý:       2027-02-06
+Quarter:          Q4 (Oct–Dec)
+Day of quarter:   37 (31 days of Oct + 6 days of Nov)
+Quarter start:    2026-10-01
+Plus 1 quarter:   2027-02-06
 ```
 
-Với ngày `2024-02-29`, đó là ngày thứ **60** của quý 1 do năm nhuận.
+For `2024-02-29`, it is day **60** of quarter 1 due to the leap year.
 
-**Giới hạn:** quý ISO chia năm dương lịch thành các khối ba tháng bắt đầu ở tháng 1, 4, 7, 10. Một doanh nghiệp có **năm tài chính bắt đầu tháng 4** có thể có quy tắc quý riêng. Đừng dùng `IsoFields.QUARTER_OF_YEAR` như quý tài chính nếu quy tắc báo cáo không khớp quý ISO.
+**Limitation:** ISO quarters divide the calendar year into three-month blocks starting in months 1, 4, 7, and 10. A company with a **fiscal year starting in April** will have its own quarter rules. Do not use `IsoFields.QUARTER_OF_YEAR` as a fiscal quarter if reporting rules do not match ISO quarters.
 
-### Phép cộng quý và phép cộng tuần-năm khác nhau
+### Quarter Addition vs. Week-Based-Year Addition Differ
 
-`date.plus(1, IsoFields.QUARTER_YEARS)` cộng một quý ISO, tương đương bước ba tháng theo logic ngày. Nó khác với việc cộng “91 ngày”, vì độ dài các quý có thể khác nhau.
+`date.plus(1, IsoFields.QUARTER_YEARS)` adds one ISO quarter, equivalent to stepping three months per date logic. It differs from adding "91 days" because quarter lengths vary.
 
-`date.plus(1, IsoFields.WEEK_BASED_YEARS)` thay đổi **năm tính tuần**, cố giữ số tuần và ngày trong tuần theo quy tắc. Nếu năm đích không có tuần 53, số tuần có thể được điều chỉnh xuống tuần 52. Không coi phép này là `plusYears(1)` của năm dương lịch.
+`date.plus(1, IsoFields.WEEK_BASED_YEARS)` alters the **week-based year**, attempting to preserve week number and day-of-week per the rule. If the target year has no week 53, the week number can be clamped down to week 52. Do not treat this operation as calendar `plusYears(1)`.
 
-## 17. Ví dụ hoàn chỉnh 5 — quý, ngày của quý và WEEK_BASED_YEARS
+## 17. Complete Example 5 — Quarters, Day of Quarter, and WEEK_BASED_YEARS
 
-Tệp **`IsoQuarterAndWeekYearDemo.java`**:
+File **`IsoQuarterAndWeekYearDemo.java`**:
 
 ```java
 import java.time.*;
@@ -670,7 +670,7 @@ javac -encoding UTF-8 IsoQuarterAndWeekYearDemo.java
 java IsoQuarterAndWeekYearDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 quarter=4
@@ -682,50 +682,50 @@ plusOneWeekBasedYear=2021-12-30
 PASS
 ```
 
-**Giải thích chi tiết phép cộng tuần-năm:**
+**Detailed explanation of week-based-year addition:**
 
-- `2020-12-31` là thứ Năm trong **ISO 2020-W53**.
-- Cộng một `WEEK_BASED_YEARS` nhắm tới năm tính tuần **2021**, nhưng ISO 2021 chỉ có 52 tuần.
-- Vì vậy kết quả được điều chỉnh về tuần 52, giữ thứ Năm, tức **2021-12-30**.
-- Nếu một hợp đồng muốn ngày “31/12 của năm sau” thì `WEEK_BASED_YEARS` không phù hợp; hãy sử dụng phép năm lịch tương ứng.
-- Nếu một báo cáo quý dùng lịch tài chính đặc biệt, `IsoFields.QUARTER_YEARS` cũng chưa chắc biểu diễn đúng quy tắc đó.
+- `2020-12-31` is Thursday in **ISO 2020-W53**.
+- Adding one `WEEK_BASED_YEARS` targets week-based year **2021**, yet ISO 2021 has only 52 weeks.
+- Therefore the result is clamped to week 52, preserving Thursday, yielding **2021-12-30**.
+- If a contract calls for "Dec 31 of next year", `WEEK_BASED_YEARS` is unsuitable; use the corresponding calendar-year operation.
+- If a quarterly report uses a special fiscal calendar, `IsoFields.QUARTER_YEARS` may not express that rule either.
 
-## 18. Dựng khoảng một tuần theo WeekFields
+## 18. Building a Week Date Range Using WeekFields
 
-Nhiều hệ thống cần khoảng ngày của một tuần để lọc hoặc tổng hợp dữ liệu. Một cách rõ ràng là:
+Many systems need a week's date range for filtering or aggregating data. A clean approach is:
 
-1. Chọn `WeekFields` theo hợp đồng (ISO hoặc quy tắc vùng).
-2. Với `LocalDate date`, lấy thứ trong tuần theo quy tắc bằng `date.get(rules.dayOfWeek())` (1..7).
-3. Lùi `localizedDow-1` ngày để được **ngày đầu tuần**.
-4. Lấy `start.plusWeeks(1)` làm **ngày bắt đầu tuần kế tiếp**, dùng như end-exclusive.
+1. Choose `WeekFields` per contract (ISO or regional rule).
+2. For `LocalDate date`, obtain the localized day of week via `date.get(rules.dayOfWeek())` (1..7).
+3. Step back `localizedDow-1` days to get the **first day of the week**.
+4. Take `start.plusWeeks(1)` as the **first day of the following week**, used as end-exclusive.
 
-Ví dụ:
+Example:
 
 ```java
-// Đoạn minh họa, rules là WeekFields.
+// Illustrative snippet; rules is a WeekFields.
 int localizedDow = date.get(rules.dayOfWeek());
 LocalDate start = date.minusDays(localizedDow - 1);
 LocalDate endExclusive = start.plusWeeks(1);
 ```
 
-Dùng khoảng ngày nửa mở **`[start,endExclusive)`** để tránh đếm trùng tại ranh giới hai tuần.
+Use the half-open date interval **`[start,endExclusive)`** to avoid double-counting at week boundaries.
 
-**Đừng mặc định ngày bắt đầu tuần luôn là Thứ Hai**, vì WeekFields có thể cấu hình Sunday-start hoặc quy tắc khác. Đừng chỉ dùng `date.with(DayOfWeek.MONDAY)` cho mọi locale nếu hợp đồng tuần không phải ISO.
+**Do not assume the start of a week is always Monday**, because `WeekFields` can be configured as Sunday-start or another rule. Do not blindly use `date.with(DayOfWeek.MONDAY)` for every locale if the week contract is not ISO.
 
-### Ví dụ một ngày thuộc hai khoảng khác nhau theo quy tắc
+### Example: One Date Falling in Two Different Ranges by Rule
 
-Với `2021-01-01`:
+For `2021-01-01`:
 
-| Quy tắc | Start inclusive | End exclusive |
+| Rule | Start inclusive | End exclusive |
 | --- | --- | --- |
 | ISO (Monday-start) | `2020-12-28` | `2021-01-04` |
 | US (Sunday-start) | `2020-12-27` | `2021-01-03` |
 
-Hai khoảng đều chứa ngày 1/1, nhưng **ranh giới tuần khác nhau**. Dữ liệu nhóm theo tuần cũng vì thế có thể khác.
+Both ranges contain Jan 1, yet **the week boundaries differ**. Data grouped by week will differ accordingly.
 
-## 19. Ví dụ hoàn chỉnh 6 — khoảng tuần ISO và US
+## 19. Complete Example 6 — ISO and US Week Ranges
 
-Tệp **`IsoWeekRangeDemo.java`**:
+File **`IsoWeekRangeDemo.java`**:
 
 ```java
 import java.time.*;
@@ -773,7 +773,7 @@ javac -encoding UTF-8 IsoWeekRangeDemo.java
 java IsoWeekRangeDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 isoStart=2020-12-28
@@ -783,37 +783,37 @@ usEndExclusive=2021-01-03
 PASS
 ```
 
-Mã dùng `WeekFields.dayOfWeek()` để tính vị trí thứ trong **tuần được chọn**, nên không phải viết riêng một nhánh cho Monday-start và một nhánh cho Sunday-start. Kết quả còn cho thấy cùng `LocalDate` có thể nằm trong những khoảng tuần khác nhau khi quy tắc nhóm khác nhau.
+The code uses `WeekFields.dayOfWeek()` to compute the day position within the **chosen week**, avoiding separate branches for Monday-start and Sunday-start. The output also shows that the same `LocalDate` falls into different week ranges when grouping rules differ.
 
-### Chuyển khoảng ngày thành khoảng Instant để truy vấn timestamp
+### Converting a Date Range into an Instant Range for Timestamp Queries
 
-Nếu dữ liệu gốc là **event có Instant** và báo cáo định nghĩa ngày/tuần theo giờ một chi nhánh, cần có **ZoneId của chi nhánh**:
+If the underlying data consists of **events with `Instant`** and reports define dates/weeks in a branch's local time, you need the **branch's `ZoneId`**:
 
 ```java
-// Đoạn minh họa, start/endExclusive là LocalDate của tuần,
-// zone là ZoneId nghiệp vụ đã chọn.
+// Illustrative snippet; start/endExclusive are the week's LocalDates,
+// and zone is the selected business ZoneId.
 Instant from = start.atStartOfDay(zone).toInstant();
 Instant until = endExclusive.atStartOfDay(zone).toInstant();
 
-// Truy vấn event theo [from, until).
+// Query events in [from, until).
 ```
 
-Cách này không tự giả định một tuần địa phương luôn dài đúng **7 × 24 giờ**, vì nếu tuần đi qua DST thì độ dài thực có thể khác. WeekFields chia **ngày lịch thành các tuần**; nó không tự giải quyết múi giờ hoặc đổi giờ mùa hè.
+This does not assume a local week always spans exactly **7 × 24 hours**, because if the week crosses a DST transition its real elapsed length can differ. `WeekFields` divides **calendar dates into weeks**; it does not resolve time zones or daylight saving shifts by itself.
 
-## 20. WeekFields không phải ZoneId và không phải Clock
+## 20. WeekFields Is Neither ZoneId Nor Clock
 
-Trong nhóm kiến thức **Temporal và Clock**, cần phân biệt:
+Within the **Temporal and Clock** group, distinguish:
 
-- `WeekFields`: định nghĩa **ranh giới và cách đánh số tuần**.
-- `IsoFields`: các trường/đơn vị theo tuần/quý **ISO**.
-- `ZoneId`: quy tắc múi giờ để xác định **ngày địa phương từ Instant**.
-- `Clock`: nguồn thời gian để lấy “bây giờ/hôm nay” có thể kiểm thử.
-- `LocalDate`: một ngày lịch cụ thể, có thể áp WeekFields mà không cần Clock.
+- `WeekFields`: defines **week boundaries and numbering**.
+- `IsoFields`: **ISO** week and quarter fields/units.
+- `ZoneId`: time-zone rules for determining **local date from an Instant**.
+- `Clock`: time source for obtaining testable "now/today".
+- `LocalDate`: a specific calendar date, to which `WeekFields` can be applied without `Clock`.
 
-Ví dụ xử lý một event vừa được nhận:
+Example of processing a newly received event:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Clock clock = Clock.systemUTC();
 Instant receivedAt = Instant.now(clock);
 ZoneId branchZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -825,13 +825,13 @@ int weekYear = branchDate.get(businessWeeks.weekBasedYear());
 int week = branchDate.get(businessWeeks.weekOfWeekBasedYear());
 ```
 
-**Đúng thứ tự ngữ nghĩa:** xác định thời điểm → chọn ZoneId để lấy ngày địa phương → áp quy tắc tuần cho ngày đó. Không lấy tuần từ UTC date rồi coi như kết quả tuần theo ngày địa phương của mọi chi nhánh.
+**Correct semantic order:** determine the instant → pick `ZoneId` to get the local date → apply week rules to that date. Do not take the week from the UTC date and treat it as the local-date week for every branch office.
 
-Trong unit test, có thể truyền `Clock.fixed(Instant.parse(...), ZoneId.of(...))` để cố định “hôm nay” và kiểm thử ngày gần nửa đêm, ngày 31/12/01/01. `Clock` không thay thế WeekFields, và WeekFields cũng không phải timezone.
+In unit tests, pass `Clock.fixed(Instant.parse(...), ZoneId.of(...))` to fix "today" and test dates near midnight, Dec 31, and Jan 01. `Clock` does not replace `WeekFields`, and `WeekFields` is not a time zone.
 
-## 21. Thiết kế báo cáo và dữ liệu lưu trữ theo tuần
+## 21. Designing Weekly Reports and Storage Schemas
 
-Một mô hình nhóm dữ liệu theo tuần có thể dùng:
+A weekly data aggregation model can use:
 
 ```text
 ruleId = "ISO"
@@ -841,201 +841,201 @@ startDateInclusive = 2020-12-28
 endDateExclusive = 2021-01-04
 ```
 
-Những thông tin này đủ để truyền nghĩa tuần cho các hệ thống khác nếu quy tắc `ISO` được ghi rõ.
+This information is sufficient to communicate week semantics to downstream systems as long as the `ISO` rule is documented.
 
-### Tại sao không chỉ lưu startDate?
+### Why Not Store Only startDate?
 
-Nếu chỉ lưu startDate, với một số bài toán vẫn có thể xác định tuần từ khoảng 7 ngày. Nhưng nếu báo cáo cần nhãn “W53/2020”, hệ thống phải biết WeekFields. Lưu hoặc mô tả **ruleId** giúp tránh tính lại bằng quy tắc của người xem.
+If you only store `startDate`, some problems can still identify the week from the 7-day span. However, if a report requires a label like "W53/2020", the system needs `WeekFields`. Storing or documenting **`ruleId`** avoids recomputing it with the viewer's rule.
 
-### Tại sao không chỉ lưu weekNumber?
+### Why Not Store Only weekNumber?
 
-Tuần 1 lặp lại hằng năm và có thể bắt đầu ở ngày khác theo quy tắc khác. Một khóa như `week=1` không xác định duy nhất một khoảng ngày.
+Week 1 repeats every year and can start on different dates under different rules. A key like `week=1` does not uniquely identify a date range.
 
-### Nếu cần ngày đầu tuần của một năm tính tuần?
+### What If You Need the First Day of a Week in a Week-Based Year?
 
-Đừng đơn giản lấy 01/01 rồi cộng `(weekNumber-1)×7`. Theo ISO, tuần 1 có thể bắt đầu **trong tháng 12 năm trước**. Dùng formatter ISO week-date, công cụ TemporalField hoặc xây start từ ngày 4/1 cộng/lùi theo quy tắc; và validate tuần 53.
+Do not simply take Jan 01 and add `(weekNumber-1)×7`. Under ISO, week 1 can begin **in December of the prior year**. Use the ISO week-date formatter, `TemporalField` utilities, or anchor from Jan 4 and adjust per the rule, while validating week 53.
 
-### Nếu báo cáo có tuần tài chính riêng?
+### What If Reports Have Custom Fiscal Weeks?
 
-Một doanh nghiệp có lịch tài chính **4-4-5**, năm 52/53 tuần hoặc kỳ tính tuần không trùng calendar ISO. `WeekFields` chỉ mô tả **firstDayOfWeek và minimalDaysInFirstWeek** theo lịch ISO thông thường. Nó **không phải** công cụ mô hình hóa đầy đủ mọi loại lịch tài chính 4-4-5. Nếu quy tắc fiscal có tuần bổ sung, năm bắt đầu tại ngày kinh doanh đặc biệt, hoặc kỳ 4/4/5, cần định nghĩa domain calendar/lookup table riêng và kiểm từng ranh giới.
+A business may have a **4-4-5** fiscal calendar, 52/53-week years, or weekly periods that do not match the ISO calendar. `WeekFields` models only **`firstDayOfWeek` and `minimalDaysInFirstWeek`** on a standard calendar. It is **not** a complete modeling tool for every kind of 4-4-5 fiscal calendar. If fiscal rules involve extra leap weeks, starting years on special business dates, or 4/4/5 periods, define a custom domain calendar/lookup table and verify every boundary.
 
-## 22. Phân trang, truy vấn và sort dữ liệu theo tuần
+## 22. Paginating, Querying, and Sorting Weekly Data
 
-Nếu một API trả tổng hợp theo tuần, nên quyết định rõ:
+When an API returns weekly summaries, decide clearly:
 
-- Sort theo **weekBasedYear rồi weekNumber**, không trộn calendarYear với ISO week number.
-- Khi cùng báo cáo có nhiều week rules, sort/partition theo **ruleId** trước khi so week key.
-- Truy vấn event theo khoảng nửa mở ngày/Instant để tránh biên bị đếm hai lần.
-- Dữ liệu lưu UTC Instant có thể chuyển sang **ngày địa phương theo ZoneId nghiệp vụ** trước khi group theo tuần.
-- Nếu tuần được tính theo **timezone của người xem**, kết quả có thể thay đổi khi người dùng đổi vùng; cần nói rõ đây là presentation/report view chứ không phải khóa lưu trữ toàn cục.
+- Sort by **weekBasedYear then weekNumber**, never mixing `calendarYear` with ISO week numbers.
+- When the same report supports multiple week rules, sort/partition by **`ruleId`** before comparing week keys.
+- Query events over half-open date/Instant intervals to prevent boundary double-counting.
+- Data stored as UTC `Instant` can be converted to **local dates in the business `ZoneId`** before grouping by week.
+- If weeks are computed in the **viewer's time zone**, results can change when a user switches zones; clarify that this is a presentation/report view rather than a global storage key.
 
-Một bảng tổng hợp có thể đặt khóa kép:
+An aggregation table can define a composite key:
 
 ```text
 PRIMARY KEY (rule_id, week_based_year, week_number)
 ```
 
-Đây chỉ là mẫu mô hình hóa; schema thật cần thêm entity dimensions như chi nhánh, loại báo cáo, kỳ hiệu lực nếu có. Quy tắc quan trọng là một tuần phải xác định bởi **cả năm tuần lẫn số tuần trong một quy tắc rõ**.
+This is just a modeling pattern; real schemas need entity dimensions such as branch, report type, or effective period if applicable. The key rule is that a week must be identified by **both week-based year and week number within a clear rule**.
 
-### Không dùng String làm thứ tự chính
+### Do Not Use Strings as Primary Ordering
 
-Chuỗi `"2020-W53"` có thể hữu ích làm nhãn, nhưng logic group/sort nên hoạt động với **số năm, số tuần và rule** hoặc khoảng ngày đã được xác thực. Nếu nhận chuỗi từ bên ngoài, parse chặt chẽ thay vì cắt ký tự theo vị trí mà không kiểm tuần 53.
+Strings like `"2020-W53"` are useful as display labels, yet grouping/sorting logic should operate on **year numbers, week numbers, and rules** or validated date ranges. If accepting strings externally, parse strictly instead of slicing characters by position without validating week 53.
 
-## 23. Các lỗi thường gặp và cách sửa
+## 23. Common Mistakes and Fixes
 
-| Lỗi | Vì sao sai | Hướng sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Dùng `date.getYear()` làm ISO week-year | Ngày đầu/cuối năm có thể thuộc năm tuần khác | `IsoFields.WEEK_BASED_YEAR` |
-| Dùng `WeekFields.ISO.weekOfYear()` thay weekOfWeekBasedYear | Có thể trả **tuần 0** | Chọn đúng trường theo nghĩa nhóm |
-| Dùng `YYYY-MM-dd` cho ngày lịch | YYYY là week-based-year | `uuuu-MM-dd` hoặc ISO_LOCAL_DATE |
-| Giả định `YYYY-'W'ww-e` luôn ISO | Pattern tuần theo locale | ISO_WEEK_DATE nếu cần ISO ổn định |
-| Chấp nhận mọi năm có tuần 53 | Không phải ISO năm nào cũng có 53 tuần | Validate theo năm tính tuần |
-| Chỉ lưu `weekNumber` | Trùng giữa nhiều năm/tuần rules | Lưu weekBasedYear + rule |
-| Lấy tuần đầu bằng 01/01 | Tuần 1 ISO có thể bắt đầu tháng 12 trước | Dùng ISO rule/WeekFields |
-| Dùng `WeekFields.of(Locale.getDefault())` cho báo cáo chuẩn | Server locale thay đổi số liệu | Dùng WeekFields nghiệp vụ cố định |
-| Nghĩ `Locale.US` nghĩa là timezone Mỹ | Locale không phải ZoneId | Tách zone và quy tắc tuần |
-| Nghĩ WeekFields quy đổi Instant sang ngày | WeekFields chỉ thao tác trên ngày/Temporal | Xác định LocalDate ở ZoneId trước |
-| Coi mọi tuần có đúng 168 giờ | Qua DST tuần địa phương có thể ngắn/dài khác | Lọc Instant bằng startOfDay(zone) |
-| Dùng `DayOfWeek.getValue()` làm localized day number | ISO Monday=1 không phải mọi locale | `rules.dayOfWeek()` |
-| Nghĩ `weekOfMonth()` luôn từ 1 | Có thể trả 0 | Hiểu minimalDays |
-| Cộng `WEEK_BASED_YEARS` như calendar years | Quy tắc khác, tuần 53 có thể bị chỉnh | Chọn TemporalUnit đúng nghĩa |
-| Dùng `IsoFields.QUARTER_OF_YEAR` cho mọi fiscal quarter | Năm tài chính có thể lệch | Mô hình lịch tài chính riêng |
-| Group dữ liệu theo rule của từng người xem rồi dùng chung một khóa | Cùng nhãn W01 khác khoảng ngày | Gắn ruleId, giữ nhất quán |
-| Không test 31/12 và 01/01 | Lỗi chỉ lộ ra tại biên | Test week-year boundary |
-| Format/parse chuỗi tuần không strict | Có thể nhận tuần 53 không hợp lệ | ISO_WEEK_DATE hoặc validation tương đương |
-| Test output locale giữa mọi JDK phải từng ký tự | Locale provider có thể khác | Test semantic, cố định provider khi cần |
-| Sửa số tuần “lệch một” bằng plusWeeks tùy tiện | Giấu lỗi định nghĩa tuần | Xác định đúng firstDay/minimalDays |
+| Using `date.getYear()` as ISO week-year | Early/late-year dates can belong to another week-year | `IsoFields.WEEK_BASED_YEAR` |
+| Using `WeekFields.ISO.weekOfYear()` instead of `weekOfWeekBasedYear` | Can return **week 0** | Choose the field matching grouping semantics |
+| Using `YYYY-MM-dd` for calendar dates | `YYYY` is week-based year | `uuuu-MM-dd` or `ISO_LOCAL_DATE` |
+| Assuming `YYYY-'W'ww-e` is always ISO | Pattern uses locale week rules | `ISO_WEEK_DATE` when stable ISO is needed |
+| Allowing week 53 for every year | Not all ISO years have 53 weeks | Validate against the week-based year |
+| Storing only `weekNumber` | Collides across years and week rules | Store `weekBasedYear` + rule |
+| Getting week 1 from Jan 01 | ISO week 1 can start in previous December | Use ISO rules/`WeekFields` |
+| Using `WeekFields.of(Locale.getDefault())` for standard reports | Server locale alters numbers | Use fixed business `WeekFields` |
+| Thinking `Locale.US` means US time zone | `Locale` is not `ZoneId` | Separate time zone and week rule |
+| Thinking `WeekFields` converts `Instant` to date | `WeekFields` operates on dates/Temporals | Derive `LocalDate` in `ZoneId` first |
+| Assuming every week is exactly 168 hours | Across DST a local week can be shorter/longer | Filter `Instant` via `startOfDay(zone)` |
+| Using `DayOfWeek.getValue()` as localized weekday number | ISO Monday=1 does not fit every locale | `rules.dayOfWeek()` |
+| Thinking `weekOfMonth()` always starts at 1 | Can return 0 | Understand `minimalDays` |
+| Adding `WEEK_BASED_YEARS` like calendar years | Different rules; week 53 may be clamped | Pick the semantically right `TemporalUnit` |
+| Using `IsoFields.QUARTER_OF_YEAR` for all fiscal quarters | Fiscal years may start in different months | Dedicated fiscal calendar model |
+| Grouping data by each viewer's rule and sharing one key | Same label `W01` covers different date spans | Attach `ruleId`, stay consistent |
+| Not testing Dec 31 and Jan 01 | Bugs only surface at boundaries | Test week-year boundaries |
+| Formatting/parsing week strings non-strictly | May accept invalid week 53 | `ISO_WEEK_DATE` or equivalent validation |
+| Testing locale output character-for-character across all JDKs | Locale providers can vary | Test semantics, pin provider if needed |
+| "Fixing" off-by-one week numbers with arbitrary `plusWeeks` | Masks broken week definitions | Specify exact `firstDay`/`minimalDays` |
 
-## 24. Ma trận kiểm thử nên có
+## 24. Recommended Test Matrix
 
-| Test | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
-| Ngày giữa năm như 2026-11-06 | IsoFields tuần và WeekFields.ISO thống nhất |
-| 2020-12-31 | ISO 2020-W53-4 |
-| 2021-01-01 | ISO 2020-W53-5 |
-| 2021-01-04 | ISO 2021-W01-1 |
-| ISO year 2020 | Có tuần 53 |
-| ISO year 2021 | Tuần 53 bị từ chối khi parse |
-| DateTimeFormatter.ISO_WEEK_DATE round-trip | Về đúng LocalDate ban đầu |
-| Pattern yyyy/uuuu so YYYY | Calendar year khác week-based-year tại biên |
-| Locale.US và Locale.FRANCE | Có thể khác first-day/minimalDays |
-| Locale tuần theo môi trường | Test hoặc cấu hình JDK/provider rõ |
-| WeekFields.ISO.weekOfYear ở 2021-01-01 | 0 |
-| WeekFields.ISO.weekOfWeekBasedYear cùng ngày | 53 |
-| WeekFields.ISO.weekOfMonth ở đầu tháng | Có thể 0 |
-| weekOfWeekBasedYear + weekBasedYear | Cặp khóa đúng của kỳ |
-| WeekFields.dayOfWeek US | Chủ Nhật=1, Thứ Sáu=6 |
-| WeekFields.dayOfWeek ISO | Thứ Hai=1, Thứ Sáu=5 |
-| Week range ISO | [2020-12-28, 2021-01-04) |
-| Week range US | [2020-12-27, 2021-01-03) |
-| Quý 2026-11-06 | Q4, ngày thứ 37 của quý |
-| 2024-02-29 | Ngày thứ 60 quý 1 |
-| Cộng một ISO QUARTER_YEARS | Tương đương ba tháng theo quy tắc ngày |
-| Cộng WEEK_BASED_YEARS từ 2020-W53 | Có thể phải điều chỉnh xuống tuần 52 |
-| Timestamp sát nửa đêm UTC | Ngày và tuần địa phương có thể khác UTC |
-| Lọc tuần có DST | Khoảng ngày chuyển sang Instant theo ZoneId, không assume 168 giờ |
-| Fiscal 4-4-5 | Không dùng WeekFields như full fiscal calendar |
-| Báo cáo dùng nhiều locale | Quy tắc tuần được xác định trước, không phụ thuộc người xem |
+| Mid-year date like `2026-11-06` | `IsoFields` week and `WeekFields.ISO` agree |
+| `2020-12-31` | ISO `2020-W53-4` |
+| `2021-01-01` | ISO `2020-W53-5` |
+| `2021-01-04` | ISO `2021-W01-1` |
+| ISO year 2020 | Has week 53 |
+| ISO year 2021 | Week 53 rejected on parse |
+| `DateTimeFormatter.ISO_WEEK_DATE` round-trip | Returns exact original `LocalDate` |
+| Pattern `yyyy`/`uuuu` vs. `YYYY` | Calendar year differs from week-based year at boundary |
+| `Locale.US` and `Locale.FRANCE` | Can differ in `firstDay`/`minimalDays` |
+| Environment-dependent locale weeks | Tested or JDK/provider configured explicitly |
+| `WeekFields.ISO.weekOfYear` on `2021-01-01` | 0 |
+| `WeekFields.ISO.weekOfWeekBasedYear` same date | 53 |
+| `WeekFields.ISO.weekOfMonth` at start of month | Can be 0 |
+| `weekOfWeekBasedYear` + `weekBasedYear` | Correct period key pair |
+| `WeekFields.dayOfWeek` US | Sunday=1, Friday=6 |
+| `WeekFields.dayOfWeek` ISO | Monday=1, Friday=5 |
+| ISO week range | `[2020-12-28, 2021-01-04)` |
+| US week range | `[2020-12-27, 2021-01-03)` |
+| Quarter of `2026-11-06` | Q4, day 37 of quarter |
+| `2024-02-29` | Day 60 of Q1 |
+| Adding one ISO `QUARTER_YEARS` | Equivalent to three months by date rules |
+| Adding `WEEK_BASED_YEARS` from `2020-W53` | May clamp down to week 52 |
+| Timestamp near UTC midnight | Local date and week may differ from UTC |
+| Filtering a week with DST | Date range converted to `Instant` via `ZoneId`, not assuming 168 hours |
+| Fiscal 4-4-5 | Do not use `WeekFields` as a full fiscal calendar |
+| Multi-locale reports | Week rule predetermined, independent of viewer |
 
-Các test quanh ngày 1/1 đặc biệt quan trọng. Hầu hết ngày giữa năm cho giá trị calendar year trùng week-based-year nên lỗi `YYYY`/`yyyy` rất dễ tồn tại lâu mà không được phát hiện.
+Tests around Jan 1 are especially important. Most dates during the year have identical calendar year and week-based year, so `YYYY`/`yyyy` bugs easily survive unnoticed for a long time.
 
-## 25. Bài tập thực hành với đáp án
+## 25. Practice Exercises with Answers
 
-**Bài 1 — ngày đầu năm:** ngày `2021-01-01` có year 2021. Theo ISO, năm tính tuần và tuần là gì?
+**Exercise 1 — New Year's Day:** `2021-01-01` has year 2021. Under ISO, what are its week-based year and week?
 
-**Đáp án:** năm tính tuần **2020**, tuần **53**, ngày thứ **5** trong tuần ISO. Giá trị ISO week-date là `2020-W53-5`.
+**Answer:** week-based year **2020**, week **53**, day **5** of the ISO week. The ISO week-date is `2020-W53-5`.
 
-**Bài 2 — hai locale:** dùng WeekFields theo US và France cho cùng ngày `2021-01-01`. Vì sao kết quả week-year có thể khác?
+**Exercise 2 — Two locales:** Use `WeekFields` for US and France on the same date `2021-01-01`. Why can the week-year results differ?
 
-**Đáp án:** US thường Sunday-start và minimalDays=1, còn France Monday-start và minimalDays=4. Cùng ngày thuộc **US 2021-W01** nhưng **ISO/France 2020-W53** theo quy tắc thử nghiệm.
+**Answer:** US typically uses Sunday-start and `minimalDays=1`, whereas France uses Monday-start and `minimalDays=4`. The same date belongs to **US 2021-W01** yet **ISO/France 2020-W53** under the tested rules.
 
-**Bài 3 — khóa nhóm:** API lưu `calendarYear=2021` và `isoWeek=53` cho 01/01/2021. Khóa nào sai?
+**Exercise 3 — Grouping key:** An API stores `calendarYear=2021` and `isoWeek=53` for 2021-01-01. Which key is wrong?
 
-**Đáp án:** ghép calendarYear với ISO week. Phải dùng **weekBasedYear=2020** nếu báo cáo theo ISO.
+**Answer:** Pairing `calendarYear` with ISO week. You must use **`weekBasedYear=2020`** if reporting under ISO.
 
-**Bài 4 — tuần 0:** `weekOfYear()` của 01/01/2021 theo ISO trả 0. Có nên tự chuyển thành 1?
+**Exercise 4 — Week 0:** `weekOfYear()` for 2021-01-01 under ISO returns 0. Should you automatically change it to 1?
 
-**Đáp án:** không. Nếu cần tuần theo week-based-year, dùng `weekOfWeekBasedYear` cùng `weekBasedYear`. Tuần 0 có nghĩa riêng trong trường `weekOfYear`.
+**Answer:** No. If you need weeks per week-based year, use `weekOfWeekBasedYear` with `weekBasedYear`. Week 0 has its own defined meaning in `weekOfYear`.
 
-**Bài 5 — định dạng sai:** ngày 01/01/2021 format với `YYYY-MM-dd` theo France ra 2020-01-01. Vì sao?
+**Exercise 5 — Wrong format:** Formatting 2021-01-01 with `YYYY-MM-dd` under France yields `2020-01-01`. Why?
 
-**Đáp án:** `Y` là năm tính tuần, còn `M` và `d` là tháng/ngày lịch. Đây là mẫu trộn hai hệ năm; dùng `uuuu-MM-dd` hoặc ISO_LOCAL_DATE.
+**Answer:** `Y` is the week-based year, while `M` and `d` are calendar month and day. This pattern mixes two year systems; use `uuuu-MM-dd` or `ISO_LOCAL_DATE`.
 
-**Bài 6 — tuần 53:** parser nhận `2021-W53-5` theo chuẩn ISO. Có hợp lệ không?
+**Exercise 6 — Week 53:** A parser receives `2021-W53-5` per ISO. Is it valid?
 
-**Đáp án:** không. ISO week-year 2021 không có tuần 53; `ISO_WEEK_DATE` strict parser từ chối.
+**Answer:** No. ISO week-year 2021 does not have week 53; the strict `ISO_WEEK_DATE` parser rejects it.
 
-**Bài 7 — truy vấn dữ liệu:** người dùng muốn event của tuần ISO chứa 01/01/2021 theo giờ Hà Nội. Chọn khoảng nào?
+**Exercise 7 — Data query:** A user wants events for the ISO week containing 2021-01-01 in Hanoi time. Which interval should you choose?
 
-**Đáp án:** lấy khoảng ngày **[2020-12-28, 2021-01-04)**, quy đổi hai mốc đầu ngày bằng `ZoneId.of("Asia/Ho_Chi_Minh")` thành Instant rồi lọc theo khoảng nửa mở.
+**Answer:** Take the date interval **`[2020-12-28, 2021-01-04)`**, convert both start-of-day boundaries with `ZoneId.of("Asia/Ho_Chi_Minh")` to `Instant`, and filter using the half-open interval.
 
-**Bài 8 — quý ISO:** ngày 06/11/2026 thuộc quý nào và ngày thứ mấy trong quý?
+**Exercise 8 — ISO quarter:** Which quarter and day-of-quarter does 2026-11-06 belong to?
 
-**Đáp án:** quý 4, ngày thứ **37**, ngày bắt đầu quý là **01/10/2026**.
+**Answer:** Quarter 4, day **37**, with quarter start **2026-10-01**.
 
-**Bài 9 — lịch tài chính 4-4-5:** công ty yêu cầu năm tài chính gồm các kỳ 4, 4 và 5 tuần. WeekFields có tự mô hình hóa toàn bộ lịch này không?
+**Exercise 9 — 4-4-5 fiscal calendar:** A company requires a fiscal year made of 4-, 4-, and 5-week periods. Does `WeekFields` model this entire calendar by itself?
 
-**Đáp án:** không. WeekFields chỉ đặt ranh giới và đánh số tuần theo first-day/minimal-days; cần mô hình lịch tài chính riêng cho năm 4-4-5, tuần bổ sung và kỳ đặc thù.
+**Answer:** No. `WeekFields` only sets week boundaries and numbering via first-day/minimal-days; you need a dedicated fiscal calendar model for 4-4-5 years, extra weeks, and custom periods.
 
-**Bài 10 — Clock:** một job chạy sau nửa đêm UTC nhưng trước nửa đêm của chi nhánh. Có nên dùng LocalDate.now(Clock.systemUTC()) rồi tính tuần chi nhánh không?
+**Exercise 10 — Clock:** A job runs after UTC midnight yet before the branch's midnight. Should it use `LocalDate.now(Clock.systemUTC())` to compute the branch's week?
 
-**Đáp án:** không nếu báo cáo theo ngày địa phương. Cần lấy Instant rồi đổi qua ZoneId chi nhánh, sau đó áp WeekFields của doanh nghiệp.
+**Answer:** No, if reporting by local date. Obtain the `Instant`, convert it via the branch's `ZoneId`, and then apply the company's `WeekFields`.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**1. ISO week bắt đầu vào thứ mấy?**  
-Thứ Hai.
+**1. Which day does an ISO week start on?**  
+Monday.
 
-**2. ISO tuần 1 yêu cầu ít nhất bao nhiêu ngày của năm mới?**  
-Bốn ngày.
+**2. How many days in the new year does ISO week 1 require at minimum?**  
+Four days.
 
-**3. 2021-01-01 thuộc ISO week-year nào?**  
-2020, tuần 53.
+**3. Which ISO week-year does `2021-01-01` belong to?**  
+2020, week 53.
 
-**4. WeekFields.of(Locale.US) có bắt buộc trả cùng quy tắc với WeekFields.ISO không?**  
-Không. Quy tắc locale có thể khác ISO.
+**4. Is `WeekFields.of(Locale.US)` required to return the same rules as `WeekFields.ISO`?**  
+No. Locale rules can differ from ISO.
 
-**5. weekOfYear và weekOfWeekBasedYear có khác nhau không?**  
-Có. Một trường đếm trong năm dương lịch, một trường đếm trong năm tính tuần.
+**5. Do `weekOfYear` and `weekOfWeekBasedYear` differ?**  
+Yes. One counts within the calendar year, the other within the week-based year.
 
-**6. Vì sao weekOfYear có thể bằng 0?**  
-Vì những ngày đầu năm chưa tạo một tuần 1 đủ số ngày tối thiểu theo quy tắc đang dùng.
+**6. Why can `weekOfYear` be 0?**  
+Because early days of the year do not yet form a week 1 with the minimum required days under the active rule.
 
-**7. Vì sao pattern YYYY không nên dùng cho ngày lịch?**  
-Vì Y biểu diễn week-based-year, có thể khác năm dương lịch quanh ranh giới.
+**7. Why should pattern `YYYY` not be used for calendar dates?**  
+Because `Y` represents the week-based year, which can differ from the calendar year around boundaries.
 
-**8. Khi nào nên dùng DateTimeFormatter.ISO_WEEK_DATE?**  
-Khi giao tiếp hoặc parse **ngày theo ISO week-date** đã được định nghĩa rõ.
+**8. When should `DateTimeFormatter.ISO_WEEK_DATE` be used?**  
+When communicating or parsing **ISO week-dates** that are explicitly specified.
 
-**9. Năm ISO nào cũng có 53 tuần không?**  
-Không, đa số có 52 tuần.
+**9. Does every ISO year have 53 weeks?**  
+No, most have 52 weeks.
 
-**10. WeekFields có tự giải quyết DST/ZoneId cho Instant không?**  
-Không. Phải chuyển Instant sang LocalDate tại ZoneId nghiệp vụ trước.
+**10. Does `WeekFields` automatically resolve DST/ZoneId for an `Instant`?**  
+No. You must convert the `Instant` to a `LocalDate` in the business `ZoneId` first.
 
-**11. IsoFields có trường gì ngoài tuần?**  
-Quý trong năm, ngày của quý và đơn vị cộng theo quý.
+**11. What fields does `IsoFields` provide besides weeks?**  
+Quarter of year, day of quarter, and the unit for adding quarters.
 
-**12. Cộng một WEEK_BASED_YEARS có luôn giống plusYears(1) không?**  
-Không. Năm tuần có thể có 52/53 tuần và phép cộng giữ logic ISO week-date.
+**12. Is adding one `WEEK_BASED_YEARS` always the same as `plusYears(1)`?**  
+No. Week-based years can have 52 or 53 weeks, and addition follows ISO week-date logic.
 
-**13. Khi tạo báo cáo ISO tuần, có nên phụ thuộc Locale mặc định của server?**  
-Không. Dùng WeekFields.ISO/IsoFields tường minh.
+**13. When generating ISO weekly reports, should you rely on the server's default `Locale`?**  
+No. Use `WeekFields.ISO`/`IsoFields` explicitly.
 
-**14. Với tuần có DST, có được lấy startInstant.plus(Duration.ofHours(168)) làm end không?**  
-Không nếu muốn tuần theo lịch địa phương. Dùng đầu ngày của tuần kế tiếp trong ZoneId.
+**14. For a week containing DST, can you take `startInstant.plus(Duration.ofHours(168))` as the end?**  
+No, if you want a local calendar week. Use the start of day of the following week in the `ZoneId`.
 
-## Tài liệu Java SE 8 chính thức
+## Official Java SE 8 Documentation
 
-- [WeekFields](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/WeekFields.html): first day, minimal days, các trường ngày-tuần-tháng-năm và week-based-year.
-- [IsoFields](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/IsoFields.html): tuần ISO, năm tính tuần, quý, day-of-quarter, WEEK_BASED_YEARS/QUARTER_YEARS.
-- [TemporalField](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/TemporalField.html): giao diện trường ngày giờ.
-- [TemporalUnit](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/TemporalUnit.html): đơn vị cộng/trừ temporal.
-- [LocalDate](https://docs.oracle.com/javase/8/docs/api/java/time/LocalDate.html): get/with/plus và phép ngày lịch.
-- [DayOfWeek](https://docs.oracle.com/javase/8/docs/api/java/time/DayOfWeek.html): thứ trong tuần ISO, Monday=1 đến Sunday=7.
-- [DateTimeFormatter](https://docs.oracle.com/javase/8/docs/api/java/time/format/DateTimeFormatter.html): ISO_WEEK_DATE, ISO_LOCAL_DATE và khác biệt Y/y/u trong pattern.
-- [Clock](https://docs.oracle.com/javase/8/docs/api/java/time/Clock.html): nguồn thời gian có thể kiểm thử.
-- [ZoneId](https://docs.oracle.com/javase/8/docs/api/java/time/ZoneId.html): chuyển Instant thành ngày địa phương trước khi tính tuần.
-- [Locale](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.html): quy tắc địa phương, không đồng nghĩa timezone.
+- [WeekFields](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/WeekFields.html): first day, minimal days, day/week/month/year fields, and week-based year.
+- [IsoFields](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/IsoFields.html): ISO weeks, week-based year, quarters, day-of-quarter, `WEEK_BASED_YEARS`/`QUARTER_YEARS`.
+- [TemporalField](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/TemporalField.html): date-time field interface.
+- [TemporalUnit](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/TemporalUnit.html): unit for temporal addition/subtraction.
+- [LocalDate](https://docs.oracle.com/javase/8/docs/api/java/time/LocalDate.html): `get`/`with`/`plus` and calendar date arithmetic.
+- [DayOfWeek](https://docs.oracle.com/javase/8/docs/api/java/time/DayOfWeek.html): ISO weekdays, Monday=1 through Sunday=7.
+- [DateTimeFormatter](https://docs.oracle.com/javase/8/docs/api/java/time/format/DateTimeFormatter.html): `ISO_WEEK_DATE`, `ISO_LOCAL_DATE`, and `Y`/`y`/`u` pattern differences.
+- [Clock](https://docs.oracle.com/javase/8/docs/api/java/time/Clock.html): testable time source.
+- [ZoneId](https://docs.oracle.com/javase/8/docs/api/java/time/ZoneId.html): converting `Instant` to local date before computing weeks.
+- [Locale](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.html): regional conventions, not synonymous with time zone.
 
-**Ghi nhớ:** một ngày có thể thuộc **calendar year khác week-based-year**. Khi cần tuần ISO, dùng `IsoFields.WEEK_BASED_YEAR` cùng `WEEK_OF_WEEK_BASED_YEAR` hoặc `WeekFields.ISO`; khi cần tuần theo locale/doanh nghiệp, chọn `WeekFields` với **firstDayOfWeek + minimalDaysInFirstWeek** tường minh. Không trộn `getYear()` với số tuần ISO, không dùng `YYYY-MM-dd` cho ngày lịch, không mặc định mọi năm có tuần 53, và không coi một tuần địa phương luôn dài đúng 168 giờ thực tế.
+**Remember:** a single date can have a **calendar year different from its week-based year**. When needing ISO weeks, use `IsoFields.WEEK_BASED_YEAR` alongside `WEEK_OF_WEEK_BASED_YEAR` or `WeekFields.ISO`; when needing locale or business weeks, choose `WeekFields` with explicit **`firstDayOfWeek` + `minimalDaysInFirstWeek`**. Do not mix `getYear()` with ISO week numbers, do not use `YYYY-MM-dd` for calendar dates, do not assume every year has week 53, and do not assume a local week is always exactly 168 elapsed hours.

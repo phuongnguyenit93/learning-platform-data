@@ -1,10 +1,10 @@
-# Giới hạn khi pattern yêu cầu phép chuyển kiểu không hợp lệ
+# Restrictions when a pattern requires an invalid type conversion
 
-## 1. Type pattern phải tương thích với kiểu tĩnh của biểu thức nguồn
+## 1. A type pattern must be compatible with the static type of the source expression
 
-Khi viết pattern matching for `instanceof`, Java kiểm tra tính hợp lệ của kiểu ngay ở thời điểm biên dịch. Kiểu tĩnh của biểu thức nguồn phải có khả năng chuyển đổi tham chiếu sang kiểu được ghi trong pattern theo quy tắc *casting conversion* của Java. Nếu không tồn tại phép chuyển kiểu hợp lệ, chương trình bị từ chối trước khi chạy.
+When writing pattern matching for `instanceof`, Java checks type validity at compile time. The static type of the source expression must be able to undergo reference conversion to the type written in the pattern according to Java's *casting conversion* rules. If no valid casting conversion exists, the program is rejected before running.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~java
 Object value = "Java";
@@ -14,24 +14,24 @@ if (value instanceof String text) {
 }
 ~~~
 
-Biểu thức nguồn có kiểu tĩnh `Object`. Một đối tượng được tham chiếu qua `Object` có thể là `String`, nên phép kiểm tra có ý nghĩa và được biên dịch. Khi chạy, pattern chỉ khớp nếu đối tượng thực tế là chuỗi.
+The source expression has static type `Object`. An object referenced through `Object` could be a `String`, so the check is meaningful and compiles. At runtime, the pattern matches only if the actual object is a string.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 Integer value = 16;
 
-// Lỗi biên dịch: Integer không thể chuyển kiểu tham chiếu sang String.
+// Compile-time error: Integer cannot undergo reference casting conversion to String.
 // if (value instanceof String text) {
 //     System.out.println(text);
 // }
 ~~~
 
-`Integer` và `String` là hai lớp không có quan hệ kế thừa cho phép một đối tượng thuộc cả hai kiểu. Không có casting conversion hợp lệ giữa kiểu tĩnh `Integer` và kiểu pattern `String`, nên trình biên dịch phát hiện lỗi ngay cả khi đoạn mã nằm trong một nhánh có vẻ không bao giờ chạy.
+`Integer` and `String` are two classes without an inheritance relationship that would allow an object to belong to both types. There is no valid casting conversion between the static type `Integer` and the pattern type `String`, so the compiler catches the error even if the code sits inside a branch that looks like it might never run.
 
-## 2. Phân biệt lỗi biên dịch với trường hợp pattern không khớp lúc chạy
+## 2. Distinguishing compile-time errors from runtime non-matching cases
 
-Đây là hai tình huống khác nhau:
+These are two different situations:
 
 ~~~java
 Object value = Integer.valueOf(16);
@@ -39,37 +39,37 @@ Object value = Integer.valueOf(16);
 if (value instanceof String text) {
     System.out.println(text.length());
 } else {
-    System.out.println("Giá trị không phải String");
+    System.out.println("Value is not a String");
 }
 ~~~
 
-Đoạn mã trên **biên dịch được**. Kiểu tĩnh của `value` là `Object`, nên phép chuyển kiểu tham chiếu sang `String` có thể hợp lệ. Nhưng đối tượng thực tế là `Integer`, do đó pattern trả về `false` và nhánh `else` chạy.
+The snippet above **compiles**. The static type of `value` is `Object`, so a reference casting conversion to `String` can be valid. However, the actual object is an `Integer`, so the pattern returns `false` and the `else` branch runs.
 
-Trong khi đó, nếu khai báo nguồn là `Integer`:
+Meanwhile, if the source is declared as `Integer`:
 
 ~~~java
 Integer value = 16;
 
-// Không biên dịch: kiểu tĩnh Integer không thể khớp String.
+// Does not compile: static type Integer cannot match String.
 // if (value instanceof String text) { ... }
 ~~~
 
-Trình biên dịch không đợi đến lúc chạy để kiểm tra một khả năng vốn bị loại trừ bởi hệ thống kiểu. Hãy phân biệt:
+The compiler does not wait until runtime to check a possibility already ruled out by the type system. Keep these cases distinct:
 
-| Tình huống | Kết quả |
+| Situation | Outcome |
 | --- | --- |
-| Kiểu tĩnh nguồn và kiểu pattern có casting conversion hợp lệ | Có thể biên dịch; đối tượng thực tế quyết định pattern đúng hay sai |
-| Không có casting conversion hợp lệ | Lỗi biên dịch |
-| Pattern luôn đúng theo kiểu tĩnh nguồn | Lỗi biên dịch với type pattern của `instanceof` |
-| Nguồn là `null` | Biên dịch nếu kiểu tương thích; lúc chạy pattern trả về `false` |
+| Source static type and pattern type have a valid casting conversion | Can compile; the actual object decides whether the pattern is true or false |
+| No valid casting conversion | Compile-time error |
+| Pattern is always true given the source static type | Compile-time error for `instanceof` type patterns |
+| Source is `null` | Compiles if types are compatible; at runtime the pattern returns `false` |
 
-Type pattern không thực hiện một phép ép kiểu mù rồi chờ `ClassCastException`. Nó kiểm tra kiểu an toàn và chỉ cung cấp biến pattern khi điều kiện khớp.
+A type pattern does not perform a blind cast and wait for `ClassCastException`. It checks the type safely and provides the pattern variable only when the condition matches.
 
-## 3. Các quan hệ kiểu quyết định phép chuyển kiểu có thể thực hiện
+## 3. Type relationships that determine possible conversions
 
-### 3.1. Lớp và lớp có quan hệ kế thừa
+### 3.1. Classes with an inheritance relationship
 
-Khi kiểu pattern là lớp con của kiểu nguồn, phép kiểm tra có thể hợp lệ:
+When the pattern type is a subclass of the source type, the check can be valid:
 
 ~~~java
 Number value = Integer.valueOf(42);
@@ -79,24 +79,24 @@ if (value instanceof Integer number) {
 }
 ~~~
 
-`Integer` là lớp con của `Number`. Một biến `Number` có thể tham chiếu đến đối tượng `Integer`, nên trình biên dịch cho phép pattern. Nếu đối tượng thực tế là một lớp con khác của `Number`, điều kiện chỉ đơn giản trả về `false`.
+`Integer` is a subclass of `Number`. A `Number` variable can refer to an `Integer` object, so the compiler permits the pattern. If the actual object is another subclass of `Number`, the condition simply evaluates to `false`.
 
-Nếu hai lớp không có quan hệ kế thừa khả thi, phép kiểm tra bị từ chối:
+If two classes have no feasible inheritance relationship, the check is rejected:
 
 ~~~java
 Number value = Integer.valueOf(7);
 
-// Lỗi biên dịch: Number và String không thể mô tả cùng một đối tượng.
+// Compile-time error: Number and String cannot describe the same object.
 // if (value instanceof String text) {
 //     ...
 // }
 ~~~
 
-`String` là lớp `final` và không phải lớp con của `Number`. Một đối tượng không thể đồng thời là instance của hai lớp này.
+`String` is a `final` class and is not a subclass of `Number`. An object cannot simultaneously be an instance of both classes.
 
-### 3.2. Lớp final và interface
+### 3.2. `final` classes and interfaces
 
-Một lớp `final` không thể có lớp con. Vì vậy, nếu lớp đó không triển khai một interface, không thể tồn tại lớp con nào vừa là lớp đó vừa bổ sung interface:
+A `final` class cannot have subclasses. Therefore, if that class does not implement an interface, there cannot exist any subclass that both extends that class and implements the interface:
 
 ~~~java
 final class FixedValue {
@@ -108,13 +108,13 @@ interface RunnableTask {
 
 FixedValue value = new FixedValue();
 
-// Lỗi biên dịch: FixedValue là final và không triển khai RunnableTask.
+// Compile-time error: FixedValue is final and does not implement RunnableTask.
 // if (value instanceof RunnableTask task) {
 //     task.run();
 // }
 ~~~
 
-Ngược lại, nếu lớp `final` đã triển khai interface thì phép kiểm tra có thể hợp lệ:
+Conversely, if the `final` class already implements the interface, the check can be valid:
 
 ~~~java
 import java.io.Serializable;
@@ -126,11 +126,11 @@ if (value instanceof String text) {
 }
 ~~~
 
-`String` là lớp `final` nhưng triển khai `Serializable`. Kiểu nguồn `Serializable` có thể tham chiếu đến chuỗi, nên pattern `String text` hợp lệ. Không phải cứ một bên là interface và bên kia là lớp `final` thì phép kiểm tra đều sai; cần xem lớp đó có triển khai interface hay không.
+`String` is a `final` class, but it implements `Serializable`. The source type `Serializable` can refer to a string, so the pattern `String text` is valid. Having an interface on one side and a `final` class on the other does not automatically make the check invalid; you must check whether that class implements the interface.
 
-### 3.3. Interface và lớp không final
+### 3.3. Interfaces and non-`final` classes
 
-Một interface có thể khớp với lớp không `final` nếu một lớp con có thể mở rộng lớp đó và đồng thời triển khai interface:
+An interface can match a non-`final` class if a subclass could extend that class while also implementing the interface:
 
 ~~~java
 import java.util.AbstractList;
@@ -142,19 +142,19 @@ interface RunnableTask {
 class PatternCompatibilityDemo {
     static void inspect(RunnableTask task) {
         if (task instanceof AbstractList<?> list) {
-            System.out.println("Đối tượng cũng là một danh sách");
+            System.out.println("The object is also a list");
         }
     }
 }
 ~~~
 
-`AbstractList` không phải lớp `final`. Một lớp có thể kế thừa `AbstractList` và triển khai `RunnableTask`, vì vậy hai kiểu không bị loại trừ chỉ bởi tên của chúng. Kiểu generic trong pattern dùng dấu hỏi `<?>` để giữ kiểu có thể kiểm tra lúc chạy.
+`AbstractList` is not a `final` class. A class can extend `AbstractList` and implement `RunnableTask`, so the two types are not mutually exclusive by name alone. The generic type in the pattern uses the wildcard `<?>` to keep the type runtime-checkable.
 
-Ví dụ này minh họa khả năng tương thích của kiểu. Nó không khẳng định mọi đối tượng `RunnableTask` đều là danh sách; nếu đối tượng thực tế không thuộc một lớp con của `AbstractList`, pattern trả về `false`.
+This example illustrates type compatibility. It does not claim that every `RunnableTask` object is a list; if the actual object does not belong to a subclass of `AbstractList`, the pattern returns `false`.
 
-### 3.4. Interface và interface
+### 3.4. Interfaces and interfaces
 
-Hai interface có thể không kế thừa lẫn nhau nhưng một lớp vẫn có thể triển khai cả hai:
+Two interfaces may not extend each other, yet a class can still implement both:
 
 ~~~java
 interface Readable {
@@ -174,27 +174,27 @@ class InterfacePatternDemo {
 }
 ~~~
 
-Một lớp có thể triển khai đồng thời `Readable` và `CloseableResource`, nên phép kiểm tra có thể hợp lệ. Nếu đối tượng lúc chạy chỉ triển khai `Readable`, điều kiện trả về `false`.
+A class can implement both `Readable` and `CloseableResource`, so the check is valid. If the runtime object implements only `Readable`, the condition returns `false`.
 
-## 4. Kiểu generic có thể làm phép chuyển kiểu không hợp lệ
+## 4. Generic types can make a conversion invalid
 
-Java xóa thông tin tham số kiểu generic ở thời điểm chạy (*type erasure*). Do đó, pattern không thể kiểm tra một kiểu tham số hóa cụ thể không *reifiable*, chẳng hạn `List<String>`.
+Java erases generic type arguments at runtime (*type erasure*). Consequently, a pattern cannot check a specific non-*reifiable* parameterized type, such as `List<String>`.
 
 ~~~java
 Object value = java.util.List.of("Java", "Pattern");
 
-// Lỗi biên dịch: List<String> không phải kiểu reifiable.
+// Compile-time error: List<String> is not a reifiable type.
 // if (value instanceof java.util.List<String> strings) {
 //     ...
 // }
 
-// Hợp lệ: List<?> là kiểu reifiable.
+// Valid: List<?> is a reifiable type.
 if (value instanceof java.util.List<?> elements) {
     System.out.println(elements.size());
 }
 ~~~
 
-Pattern `List<?> elements` chỉ xác nhận đối tượng là một `List`. Khi đọc phần tử, kiểu tĩnh của phần tử là `Object`. Muốn dùng phần tử như `String`, hãy kiểm tra riêng:
+The pattern `List<?> elements` only confirms that the object is a `List`. When reading an element, the static type of the element is `Object`. To use an element as a `String`, check it individually:
 
 ~~~java
 if (value instanceof java.util.List<?> elements) {
@@ -206,11 +206,11 @@ if (value instanceof java.util.List<?> elements) {
 }
 ~~~
 
-Không thể dùng một pattern với tham số kiểu cụ thể chỉ vì chương trình biết dữ liệu được tạo từ danh sách chuỗi. Phép kiểm tra `instanceof` phải dựa trên kiểu có thể xác định tại runtime, không dựa trên giả định về tham số generic đã bị xóa.
+You cannot use a pattern with a concrete type argument merely because the program knows the data was created from a list of strings. An `instanceof` check must rely on a type identifiable at runtime, not on assumptions about erased generic arguments.
 
-## 5. Kiểu mảng cũng chịu quy tắc casting conversion
+## 5. Array types are also subject to casting conversion rules
 
-Mảng là kiểu tham chiếu, nên có thể xuất hiện trong type pattern. Tuy nhiên, quan hệ kiểu của mảng phải hợp lệ:
+Arrays are reference types, so they can appear in type patterns. However, the array type relationship must be valid:
 
 ~~~java
 Object value = new String[] { "A", "B" };
@@ -220,9 +220,9 @@ if (value instanceof Object[] elements) {
 }
 ~~~
 
-`String[]` là subtype của `Object[]` vì `String` là subtype của `Object`. Pattern trên hợp lệ.
+`String[]` is a subtype of `Object[]` because `String` is a subtype of `Object`. The pattern above is valid.
 
-Mảng kiểu nguyên thủy không phải subtype của `Object[]`:
+Primitive arrays are not subtypes of `Object[]`:
 
 ~~~java
 Object value = new int[] { 1, 2, 3 };
@@ -231,80 +231,80 @@ if (value instanceof int[] numbers) {
     System.out.println(numbers.length);
 }
 
-// Không hợp lệ: int[] không chuyển kiểu tham chiếu được sang Object[].
+// Invalid: int[] cannot be reference-cast to Object[].
 // if (value instanceof Object[] elements) { ... }
 ~~~
 
-`int[]` vẫn là một đối tượng và có thể khớp với `Object`, `Cloneable` hoặc `java.io.Serializable`. Nhưng nó không thể khớp với `Object[]`, vì phần tử của nó là kiểu nguyên thủy.
+`int[]` is still an object and can match `Object`, `Cloneable`, or `java.io.Serializable`. However, it cannot match `Object[]`, because its elements are of a primitive type.
 
-## 6. Cú pháp type pattern Java 16 làm việc với kiểu tham chiếu
+## 6. Java 16 type pattern syntax works with reference types
 
-Type pattern được chuẩn hóa trong Java 16 dùng biểu thức nguồn và kiểu pattern thuộc hệ kiểu tham chiếu. Một biến nguyên thủy không tự động được boxing để tham gia phép kiểm tra:
+Type patterns standardized in Java 16 use a source expression and a pattern type belonging to the reference type system. A primitive variable is not automatically boxed to participate in the check:
 
 ~~~java
 int count = 10;
 
-// Lỗi biên dịch: count có kiểu nguyên thủy int.
+// Compile-time error: count has primitive type int.
 // if (count instanceof Integer number) {
 //     ...
 // }
 ~~~
 
-Nếu muốn kiểm tra một đối tượng bao kiểu nguyên thủy, hãy dùng lớp wrapper:
+If you want to check an object wrapping a primitive type, use the wrapper class:
 
 ~~~java
 Object value = Integer.valueOf(10);
 
 if (value instanceof Integer number) {
-    int result = number + 1; // Unboxing khi dùng trong phép cộng
+    int result = number + 1; // Unboxing when used in addition
     System.out.println(result);
 }
 ~~~
 
-Trong ví dụ này, biểu thức nguồn có kiểu tĩnh `Object` và đối tượng thực tế là `Integer`. Pattern variable `number` có kiểu tĩnh `Integer`; việc unboxing xảy ra khi sử dụng biến trong phép toán số học, không phải trong phép kiểm tra pattern.
+In this example, the source expression has static type `Object` and the actual object is an `Integer`. The pattern variable `number` has static type `Integer`; unboxing occurs when the variable is used in the arithmetic operation, not during the pattern check.
 
-## 7. Casting conversion hợp lệ nhưng pattern luôn đúng
+## 7. Valid casting conversion, yet an always-true pattern
 
-Không phải mọi lỗi liên quan đến pattern đều do thiếu casting conversion. Có trường hợp hai kiểu tương thích nhưng pattern luôn đúng theo kiểu tĩnh của biểu thức nguồn. Type pattern như vậy cũng bị trình biên dịch từ chối vì không còn phép kiểm tra hữu ích:
+Not every pattern-related error is caused by a missing casting conversion. Sometimes two types are compatible, yet the pattern is always true given the static type of the source expression. Such a type pattern is also rejected by the compiler because no useful check remains:
 
 ~~~java
 String title = "Java";
 
-// Lỗi biên dịch: mọi giá trị String đều là CharSequence.
+// Compile-time error: every String value is a CharSequence.
 // if (title instanceof CharSequence chars) {
 //     System.out.println(chars.length());
 // }
 ~~~
 
-Ở đây, `String` triển khai `CharSequence` nên quan hệ chuyển kiểu là hợp lệ. Tuy nhiên, kiểu tĩnh `String` đã bảo đảm điều kiện luôn đúng. Hãy dùng trực tiếp biến `title`.
+Here, `String` implements `CharSequence`, so the conversion relationship is valid. However, the static type `String` already guarantees the condition is always true. Use the variable `title` directly.
 
-So sánh hai trường hợp:
+Compare the two cases:
 
-- **Không có casting conversion:** kiểu nguồn và kiểu pattern không thể cùng mô tả một đối tượng; lỗi do không tương thích kiểu.
-- **Pattern luôn đúng:** kiểu nguồn đã bảo đảm đối tượng thuộc kiểu pattern; lỗi do kiểm tra thừa.
+- **No casting conversion:** the source type and pattern type cannot describe the same object; the error is due to type incompatibility.
+- **Always-true pattern:** the source type already guarantees the object belongs to the pattern type; the error is due to a redundant check.
 
-Phân biệt hai nguyên nhân này giúp đọc thông báo lỗi và sửa mã đúng chỗ.
+Distinguishing these two causes helps you read compiler error messages and fix the code in the right place.
 
-## 8. Cách xử lý khi gặp lỗi chuyển kiểu
+## 8. How to resolve type-conversion errors
 
-Khi trình biên dịch báo một pattern không hợp lệ, hãy lần lượt:
+When the compiler reports that a pattern is invalid, follow these steps in order:
 
-1. Xác định kiểu tĩnh của biểu thức nguồn tại đúng vị trí `instanceof`, không chỉ nhìn vào giá trị khởi tạo.
-2. Xác định kiểu được ghi trong pattern và kiểm tra quan hệ kế thừa hoặc triển khai interface.
-3. Nếu có lớp `final`, kiểm tra xem lớp đó có triển khai interface đích hay không; lớp con không thể bổ sung interface cho một lớp `final`.
-4. Với generic, dùng kiểu reifiable như `List<?>`, sau đó kiểm tra từng phần tử nếu cần kiểu cụ thể.
-5. Với mảng, phân biệt mảng tham chiếu như `String[]` với mảng nguyên thủy như `int[]`.
-6. Nếu pattern luôn đúng, bỏ phép kiểm tra và dùng trực tiếp biến nguồn.
+1. Identify the static type of the source expression at the exact `instanceof` site, rather than looking only at its initialization value.
+2. Identify the type written in the pattern and check the inheritance or interface implementation relationship.
+3. If a `final` class is involved, check whether that class implements the target interface; a subclass cannot add an interface to a `final` class.
+4. For generics, use a reifiable type such as `List<?>`, then check each element if a specific type is needed.
+5. For arrays, distinguish reference arrays like `String[]` from primitive arrays like `int[]`.
+6. If the pattern is always true, remove the check and use the source variable directly.
 
-| Biểu thức nguồn | Pattern | Đánh giá |
+| Source expression | Pattern | Assessment |
 | --- | --- | --- |
-| `Object` | `String text` | Hợp lệ; runtime quyết định có khớp |
-| `Integer` | `String text` | Không có casting conversion; lỗi biên dịch |
-| `Number` | `Integer number` | Hợp lệ; `Integer` là subtype của `Number` |
-| `String` | `CharSequence chars` | Pattern luôn đúng; lỗi biên dịch |
-| `Serializable` | `String text` | Hợp lệ; `String` triển khai `Serializable` |
-| `Object` | `List<?> items` | Hợp lệ; kiểu pattern reifiable |
-| `Object` | `List<String> items` | Không hợp lệ; kiểu pattern không reifiable |
-| `Object` | `Object[] items` với giá trị runtime `int[]` | Biên dịch được; runtime không khớp |
+| `Object` | `String text` | Valid; runtime determines whether it matches |
+| `Integer` | `String text` | No casting conversion; compile-time error |
+| `Number` | `Integer number` | Valid; `Integer` is a subtype of `Number` |
+| `String` | `CharSequence chars` | Always-true pattern; compile-time error |
+| `Serializable` | `String text` | Valid; `String` implements `Serializable` |
+| `Object` | `List<?> items` | Valid; reifiable pattern type |
+| `Object` | `List<String> items` | Invalid; non-reifiable pattern type |
+| `Object` | `Object[] items` with runtime value `int[]` | Compiles; does not match at runtime |
 
-**Ghi nhớ:** Type pattern chỉ được biên dịch khi kiểu tĩnh của biểu thức nguồn có thể chuyển kiểu tham chiếu sang kiểu pattern và pattern không phải trường hợp luôn đúng bị cấm. Nếu biên dịch thành công, đối tượng thực tế quyết định kết quả khớp; nếu không có quan hệ kiểu hợp lệ, phải sửa kiểu nguồn hoặc kiểu pattern trước khi chương trình có thể chạy.
+**Remember:** A type pattern compiles only when the static type of the source expression can undergo reference casting conversion to the pattern type and the pattern is not a forbidden always-true case. If compilation succeeds, the actual object determines the match result; if no valid type relationship exists, either the source type or the pattern type must be fixed before the program can run.

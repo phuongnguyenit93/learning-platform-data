@@ -1,120 +1,120 @@
-# Nguyên nhân gây heap pollution trong Java — đặc biệt với generic varargs
+# Causes of Heap Pollution in Java — Especially with Generic Varargs
 
-## 1. Mục tiêu và định nghĩa chính xác
+## 1. Goal and precise definition
 
-**Heap pollution** là tình huống trong đó một biến có **kiểu generic được tham số hóa**, chẳng hạn `List<String>`, lại tham chiếu đến một đối tượng **không thật sự có kiểu tham số hóa đó**. Đây là thuật ngữ về **mất tính an toàn kiểu (type safety)** của chương trình Java, không có nghĩa bộ nhớ heap bị hỏng về mặt vật lý.
+**Heap pollution** is a situation in which a variable of a **parameterized generic type**, such as `List<String>`, refers to an object **that does not actually have that parameterized type**. It is a term about a **loss of type safety** in a Java program; it does not mean the heap memory is physically corrupted.
 
-Ví dụ về sự khác biệt giữa *lời hứa* của kiểu và *dữ liệu thực tế*:
+Example of the gap between a type's *promise* and the *actual data*:
 
 ~~~java
 List<String> names = new ArrayList<>();
-// Theo khai báo, mỗi phần tử đọc từ names phải là String.
+// According to the declaration, every element read from names should be a String.
 ~~~
 
-Khi mã chỉ dùng generics thông thường và không né kiểm tra kiểu, compiler sẽ chặn các lệnh sai như `names.add(42)`. Nhưng nếu một đường đi dùng **raw types, unchecked conversions/casts hoặc alias của mảng generic varargs**, dữ liệu hoặc tham chiếu không phù hợp có thể lọt qua. Đến lúc đọc theo kiểu được khai báo, chương trình mới gặp `ClassCastException`.
+When code uses ordinary generics without bypassing type checks, the compiler blocks invalid statements such as `names.add(42)`. However, if a code path uses **raw types, unchecked conversions/casts, or aliases of a generic varargs array**, incompatible data or references can slip through. Only when reading according to the declared type does the program hit a `ClassCastException`.
 
-**Bối cảnh của bài:** thuộc nhóm *varargs an toàn* trong Java. Trọng tâm là nguyên nhân heap pollution khi tham số varargs có kiểu **non-reifiable** như `List<String>...` hoặc `T...`, nhưng cũng giải thích các nguyên nhân chung để không nhầm rằng chỉ varargs mới gây ra hiện tượng này.
+**Lesson context:** belongs to the *safe varargs* topic in Java. The focus is on the causes of heap pollution when a varargs parameter has a **non-reifiable** type such as `List<String>...` or `T...`, while also explaining general causes so you do not mistakenly assume only varargs can cause this phenomenon.
 
-**Các kết quả cần đạt:**
+**Expected outcomes:**
 
-- Phân biệt `heap pollution`, `unchecked warning`, `ClassCastException` và `ArrayStoreException`.
-- Hiểu mối quan hệ giữa **type erasure**, **mảng có kiểm tra kiểu phần tử ở runtime** và **generic varargs**.
-- Biết vì sao mảng `List<String>[]` không thể được tạo trực tiếp, nhưng phương thức `List<String>...` vẫn khai báo được kèm cảnh báo.
-- Dùng `@SafeVarargs` đúng bản chất: **cam kết của người viết** rằng phần thân thật sự an toàn, chứ không phải một cách sửa lỗi tùy tiện.
-- Biết thiết kế API tránh rò rỉ hoặc ghi sai mảng varargs, nhận diện raw type và unchecked cast nguy hiểm.
+- Distinguish `heap pollution`, `unchecked warning`, `ClassCastException`, and `ArrayStoreException`.
+- Understand the relationship between **type erasure**, **arrays with runtime element-type checks**, and **generic varargs**.
+- Know why a `List<String>[]` array cannot be created directly, yet a `List<String>...` method can still be declared with a warning.
+- Use `@SafeVarargs` according to its true nature: **the author's promise** that the body is genuinely safe, rather than an arbitrary fix.
+- Know how to design APIs that avoid leaking or miswriting the varargs array, and recognize dangerous raw types and unchecked casts.
 
-**Tính hiện hành:** các quy tắc generics và heap pollution này vẫn áp dụng trong Java hiện đại. Ví dụ được kiểm thử với **Java 21**; không yêu cầu sử dụng JDK 7 cũ hay API đã legacy. `@SafeVarargs` xuất hiện từ Java 7 và được dùng rộng rãi trong Java được hỗ trợ hiện nay.
+**Currency:** these generics and heap pollution rules still apply in modern Java. Examples are tested with **Java 21**; neither legacy JDK 7 nor legacy APIs are required. `@SafeVarargs` appeared in Java 7 and is widely used in currently supported Java releases.
 
-## 2. Generics giữ an toàn kiểu ra sao, và khi nào bị vượt qua?
+## 2. How do generics preserve type safety, and when is it bypassed?
 
-Ở mã an toàn:
+In safe code:
 
 ~~~java
 List<String> texts = new ArrayList<>();
 texts.add("Java");
-// texts.add(42); // LỖI BIÊN DỊCH: int không phù hợp với String
+// texts.add(42); // COMPILE ERROR: int is incompatible with String
 String first = texts.get(0);
 ~~~
 
-Đoạn mã này cần import `java.util.ArrayList` và `java.util.List` nếu đặt trong file riêng. Bộ kiểm tra kiểu biết `texts` là `List<String>`, do đó cấm thêm `Integer` vào danh sách thông qua tham chiếu ấy.
+This snippet requires importing `java.util.ArrayList` and `java.util.List` if placed in a separate file. The type checker knows `texts` is `List<String>`, and therefore forbids adding an `Integer` to the list through that reference.
 
-Tuy nhiên, Java sử dụng **type erasure** cho phần lớn generic type arguments: ở runtime, một đối tượng `ArrayList<String>` và một đối tượng `ArrayList<Integer>` đều thuộc lớp runtime `ArrayList`. JVM không có hai lớp runtime riêng mang tên `ArrayList<String>` và `ArrayList<Integer>`.
+However, Java uses **type erasure** for most generic type arguments: at runtime, an `ArrayList<String>` object and an `ArrayList<Integer>` object both belong to the runtime class `ArrayList`. The JVM does not have two separate runtime classes named `ArrayList<String>` and `ArrayList<Integer>`.
 
-Compiler tận dụng những thông tin kiểu có ở source để kiểm tra, đồng thời có thể chèn ép kiểu lúc đọc giá trị generic đã bị xóa thông tin kiểu. Nếu chương trình làm mất tính chính xác của dữ liệu qua một đường *unchecked* hoặc mảng được alias, lỗi có thể chỉ xuất hiện **khi đọc**, không nhất thiết ở lệnh gây pollution.
+The compiler leverages type information available in the source to check code, and may insert casts when reading generic values whose type information was erased. If the program compromises data correctness via an *unchecked* path or an aliased array, the error may only appear **on read**, not necessarily at the statement causing pollution.
 
-### Ví dụ thường gặp: trộn raw type với generic
+### Common example: mixing raw types with generics
 
 ~~~java
 List<String> names = new ArrayList<>();
-List raw = names;           // raw type: không còn type argument String
-raw.add(42);               // unchecked call; làm dữ liệu không phù hợp
-String name = names.get(0); // Có thể ném ClassCastException
+List raw = names;           // raw type: loses the String type argument
+raw.add(42);                // unchecked call; corrupts the data
+String name = names.get(0); // May throw ClassCastException
 ~~~
 
-Đây là **đoạn minh họa không an toàn**, không phải đoạn mã khuyến nghị. `raw.add(42)` được compiler cảnh báo khi bật lint phù hợp. Đối tượng danh sách thực sự chứa `Integer` trong khi tham chiếu `names` vẫn khai báo `List<String>`; đó là một đường đi gây heap pollution, và phép đọc kiểu `String` sau đó có thể thất bại.
+This is an **unsafe illustrative snippet**, not recommended code. `raw.add(42)` triggers a compiler warning when appropriate lint flags are enabled. The actual list object holds an `Integer` while the `names` reference is still declared as `List<String>`; that is a path causing heap pollution, and the subsequent read as `String` can fail.
 
-**Điểm quan trọng:** heap pollution có thể đã xảy ra **trước khi** ngoại lệ được ném. `ClassCastException` là một **triệu chứng** thường gặp, không phải định nghĩa của heap pollution. Nếu không bao giờ đọc dữ liệu qua một kiểu không phù hợp, hiện tượng đó vẫn có thể tồn tại mà chưa tạo ra lỗi quan sát được.
+**Key point:** heap pollution may already have occurred **before** any exception is thrown. `ClassCastException` is a common **symptom**, not the definition of heap pollution. If the data is never read through an incompatible type, the pollution can still exist without producing an observable error.
 
-## 3. Tại sao generic varargs có nguy cơ heap pollution?
+## 3. Why do generic varargs risk heap pollution?
 
-### 3.1. Varargs được thực thi thông qua mảng
+### 3.1. Varargs is implemented through an array
 
-Khi viết một phương thức:
+When writing a method:
 
 ~~~java
 static void process(List<String>... groups) {
-    // groups có dạng mảng: List<String>[] trong source.
+    // groups has array form: List<String>[] in source.
 }
 ~~~
 
-đây là **đoạn khai báo phương thức minh họa**. Dấu `...` cho phép caller truyền nhiều đối số rời rạc, nhưng trong phương thức tham số `groups` hoạt động như một **mảng**.
+this is an **illustrative method declaration**. The `...` lets callers pass multiple separate arguments, but inside the method the `groups` parameter behaves like an **array**.
 
-Java có hai cơ chế kiểu khác nhau:
+Java has two different type mechanisms:
 
-| Cơ chế | Điều xảy ra |
+| Mechanism | What happens |
 | --- | --- |
-| Mảng Java, ví dụ `String[]` | Biết **component type** ở runtime, có thể từ chối phép ghi sai bằng `ArrayStoreException` |
-| Generics, ví dụ `List<String>` | Kiểu tham số `String` không còn được giữ đầy đủ ở runtime do type erasure |
-| Generic varargs `List<String>...` | Source nhìn thấy `List<String>[]`, nhưng component type của mảng runtime là `java.util.List`, không phải một kiểu reified `List<String>` |
+| Java arrays, e.g., `String[]` | Know their **component type** at runtime, and can reject invalid writes with `ArrayStoreException` |
+| Generics, e.g., `List<String>` | Type parameter `String` is not retained in full at runtime due to type erasure |
+| Generic varargs `List<String>...` | Source sees `List<String>[]`, but the runtime array's component type is `java.util.List`, not a reified `List<String>` type |
 
-Kiểu `List<String>` là **non-reifiable**: thông tin về tham số `String` không đầy đủ tại runtime. Do đó, mảng varargs có thể được xem qua một tham chiếu kiểu cha như `Object[]`; việc kiểm tra phần tử mảng chỉ nhìn thấy `List`, không thể phân biệt `List<String>` với `List<Integer>`.
+The `List<String>` type is **non-reifiable**: information about the `String` parameter is incomplete at runtime. Therefore, the varargs array can be viewed through a supertype reference such as `Object[]`; array element checking only sees `List` and cannot distinguish `List<String>` from `List<Integer>`.
 
-### 3.2. Vì sao `new List<String>[2]` không hợp lệ?
+### 3.2. Why is `new List<String>[2]` invalid?
 
 ~~~java
-// CỐ Ý KHÔNG HỢP LỆ:
+// INTENTIONALLY INVALID:
 List<String>[] values = new List<String>[2];
 ~~~
 
-Đây là **negative compile example**. Java không cho phép trực tiếp tạo mảng có component type generic **non-reifiable** như `List<String>`. Compiler báo lỗi trọng tâm:
+This is a **negative compile example**. Java does not allow directly creating an array with a **non-reifiable** generic component type such as `List<String>`. The compiler reports the core error:
 
 ~~~text
 error: generic array creation
 ~~~
 
-Giới hạn này tránh một loại ảo tưởng an toàn: mảng runtime không thể kiểm tra đầy đủ tham số `String` của từng `List` được thêm vào. Nhưng ngôn ngữ vẫn cho phép khai báo generic varargs với **cảnh báo unchecked**, vì có những phương thức varargs chỉ đọc dữ liệu và thật sự có thể thực hiện an toàn.
+This restriction prevents a false illusion of safety: the runtime array cannot fully verify the `String` parameter of each `List` added to it. Yet the language still permits generic varargs declarations with an **unchecked warning**, because some varargs methods only read data and can genuinely be implemented safely.
 
-### 3.3. Alias qua `Object[]` và phép ghi sai không bị chặn
+### 3.3. Aliasing via `Object[]` and unblocked invalid writes
 
-Xem lõi của tình huống:
+Look at the core of the scenario:
 
 ~~~java
 static String unsafeFirst(List<String>... groups) {
-    Object[] alias = groups;  // Mảng reference có thể upcast lên Object[]
-    alias[0] = List.of(42);   // Runtime component type là List: chấp nhận
-    return groups[0].get(0); // Tại đây muốn String, nhưng thấy Integer
+    Object[] alias = groups;  // Array reference can be upcast to Object[]
+    alias[0] = List.of(42);   // Runtime component type is List: accepted
+    return groups[0].get(0); // Expects String here, but finds Integer
 }
 ~~~
 
-Đây là **phương thức minh họa có hành vi không an toàn**, cần đặt trong lớp có import `java.util.List`. Phép gán `alias[0] = List.of(42)` **không** ném `ArrayStoreException`, vì đối tượng `List<Integer>` vẫn là một `java.util.List` ở runtime. Nhưng `groups[0]` (theo khai báo) có kiểu `List<String>` và lại tham chiếu đến `List<Integer>`. Khi trả giá trị đầu tiên như `String`, compiler chèn kiểm tra/ép kiểu dẫn tới **`ClassCastException`**.
+This is an **illustrative method with unsafe behavior**, which must be placed in a class that imports `java.util.List`. The assignment `alias[0] = List.of(42)` **does not** throw `ArrayStoreException`, because the `List<Integer>` object is still a `java.util.List` at runtime. Yet `groups[0]` (per declaration) has type `List<String>` and points to a `List<Integer>`. When returning the first value as `String`, the compiler-inserted check/cast results in **`ClassCastException`**.
 
-Đây là ví dụ điển hình của heap pollution do **aliasing một mảng có phần tử non-reifiable thông qua mảng kiểu cha non-generic**.
+This is a classic example of heap pollution caused by **aliasing an array with non-reifiable elements through a non-generic supertype array**.
 
-**Không nhầm với việc sửa danh sách ban đầu:** phép gán ở trên **thay tham chiếu tại ô thứ 0 của mảng varargs**; nó không tự sửa nội dung danh sách `List.of("hello")` mà caller đã truyền vào. Vấn đề là ô mảng đã không còn chứa đúng loại `List<String>` như chữ ký phương thức cam kết.
+**Do not confuse this with modifying the original list:** the assignment above **replaces the reference at index 0 of the varargs array**; it does not mutate the contents of the `List.of("hello")` list the caller passed in. The problem is that the array slot no longer holds a proper `List<String>` as promised by the method signature.
 
-## 4. Ví dụ Java 21 hoàn chỉnh: đường đi an toàn và không an toàn
+## 4. Complete Java 21 example: safe and unsafe paths
 
-Tạo file `src/main/java/demo/HeapPollutionExample.java`:
+Create the file `src/main/java/demo/HeapPollutionExample.java`:
 
 ~~~java
 package demo;
@@ -163,23 +163,23 @@ public final class HeapPollutionExample {
 }
 ~~~
 
-Trong thư mục chứa `src/`, dùng JDK có thể biên dịch mức Java 21:
+In the directory containing `src/`, use a JDK capable of compiling at Java 21 level:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/HeapPollutionExample.java
 java -cp out demo.HeapPollutionExample
 ~~~
 
-**Lưu ý quan trọng:** lệnh `javac` **biên dịch thành công nhưng có cảnh báo unchecked là điều mong đợi** vì chương trình cố ý chứa một phương thức varargs không an toàn. Đây không phải ví dụ production không có cảnh báo. Với JDK 21, hai nhóm thông báo xuất hiện trong kiểm thử:
+**Important note:** `javac` **compiling successfully with unchecked warnings is expected** because the program intentionally contains an unsafe varargs method. This is not a warning-free production example. On JDK 21, two groups of messages appear during testing:
 
 ~~~text
 warning: [unchecked] Possible heap pollution from parameterized vararg type List<String>
 warning: [unchecked] unchecked generic array creation for varargs parameter of type List<String>[]
 ~~~
 
-Đường dẫn, số dòng và cách format của diagnostic có thể thay đổi theo compiler/JDK. Cảnh báo thứ nhất gắn với **khai báo phương thức** có kiểu phần tử non-reifiable; cảnh báo thứ hai gắn với **lời gọi** tạo mảng cho tham số varargs ấy. Vì `merge` được chứng minh an toàn và gắn `@SafeVarargs`, nó không phát ra các cảnh báo tương ứng.
+The path, line numbers, and diagnostic formatting may vary by compiler/JDK. The first warning pertains to the **method declaration** with a non-reifiable element type; the second pertains to the **call site** creating the array for that varargs parameter. Because `merge` is verified safe and annotated with `@SafeVarargs`, it does not emit the corresponding warnings.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 safe=[Java, 21]
@@ -189,102 +189,102 @@ array=ArrayStoreException
 text=ok
 ~~~
 
-### Giải thích kết quả
+### Output explanation
 
-**`safe=[Java, 21]`:** `merge` chỉ duyệt các `List<T>` đã truyền vào, cộng dữ liệu vào một `ArrayList<T>` mới rồi trả về bản sao không thể chỉnh sửa qua `List.copyOf(...)`. Nó không ghi đè mảng varargs và không để mảng đó thoát ra ngoài. `@SafeVarargs` ở đây là một cam kết có cơ sở. `List.copyOf` có từ Java 10 và `List.of` có từ Java 9; toàn bộ chương trình kiểm thử với Java 21.
+**`safe=[Java, 21]`:** `merge` only iterates over the passed `List<T>` instances, appends their data to a new `ArrayList<T>`, and returns an unmodifiable copy via `List.copyOf(...)`. It does not overwrite the varargs array and does not let the array escape. `@SafeVarargs` here is a well-founded commitment. `List.copyOf` has existed since Java 10 and `List.of` since Java 9; the entire program is tested on Java 21.
 
-**`component=java.util.List`:** phần tử của mảng varargs ở runtime có kiểu `List`; JVM không giữ đối số generic `String` trong component type.
+**`component=java.util.List`:** the runtime elements of the varargs array have type `List`; the JVM does not retain the generic `String` argument in the component type.
 
-**`unsafe=ClassCastException`:** `alias[0] = List.of(42)` ghi được một `List<Integer>` vào mảng; đọc lại qua kiểu `List<String>` dẫn tới phép cast `Integer` sang `String` không thành công. Trong code này, phép nối chuỗi `"unsafe=" + ...` không in nửa dòng trước khi exception được bắt; Java phải đánh giá `unsafeFirst(...)` để tính toán đối số của `println`.
+**`unsafe=ClassCastException`:** `alias[0] = List.of(42)` successfully writes a `List<Integer>` into the array; reading it back through `List<String>` causes a failed cast from `Integer` to `String`. In this code, the string concatenation `"unsafe=" + ...` does not print a partial line before the exception is caught; Java must evaluate `unsafeFirst(...)` to compute the argument to `println`.
 
-**`array=ArrayStoreException`:** khác với mảng `List[]`, mảng `String[]` thật có component type runtime là `String`. `Object[]` có thể alias nó do array covariance, nhưng khi gán `Integer` vào, kiểm tra store ở runtime phát hiện sai ngay.
+**`array=ArrayStoreException`:** unlike a `List[]` array, a real `String[]` array has runtime component type `String`. `Object[]` can alias it due to array covariance, but when assigning an `Integer`, the runtime store check catches the mismatch immediately.
 
-**`text=ok`:** phép ghi vào mảng `String[]` bị từ chối nên phần tử gốc không đổi.
+**`text=ok`:** writing into the `String[]` array was rejected, so the original element remained unchanged.
 
-**Góc nhìn lỗi:** chương trình minh họa hai cách phát hiện vi phạm kiểu khác nhau: `ArrayStoreException` ngay lúc ghi vào mảng reifiable; `ClassCastException` muộn hơn khi đọc dữ liệu từ tham chiếu generic đã bị pollution.
+**Error perspective:** the program illustrates two different ways type violations are detected: `ArrayStoreException` immediately when writing into a reifiable array; `ClassCastException` later when reading data from a polluted generic reference.
 
-## 5. Các nguyên nhân phổ biến của heap pollution
+## 5. Common causes of heap pollution
 
-JLS mô tả hai nhóm cơ chế dẫn đến heap pollution: thao tác thiếu bảo đảm kiểu tạo nên **unchecked warnings** và **aliasing mảng có component type non-reifiable qua tham chiếu mảng kiểu cha raw/non-generic**.
+The JLS describes two categories of mechanisms leading to heap pollution: operations lacking type guarantees that produce **unchecked warnings**, and **aliasing an array with a non-reifiable component type through a raw/non-generic supertype array reference**.
 
-| Nguyên nhân | Mã hoặc tình huống | Vì sao không an toàn |
+| Cause | Code or scenario | Why it is unsafe |
 | --- | --- | --- |
-| **Raw types** | `List raw = typedList`, rồi `raw.add(wrongValue)` | Mất kiểm tra tham số generic ở chỗ ghi |
-| **Unchecked conversion** | Gán một `List` raw cho `List<String>` | Compiler không thể chứng thực tất cả phần tử là `String` |
-| **Unchecked cast** | Ép một tham chiếu có thông tin generic không rõ thành `List<String>` | Cast runtime thường chỉ kiểm tra lớp `List` sau erasure |
-| **Generic varargs non-reifiable** | `List<String>... values`, `T... values` | Phần tử của mảng runtime không mang đủ generic type argument |
-| **Alias mảng varargs qua kiểu cha** | `Object[] a = values; a[0] = List.of(42);` | Runtime kiểm tra `List`, không phân biệt `List<Integer>` và `List<String>` |
-| **Để mảng varargs thoát ra ngoài** | Trả về hoặc lưu tham chiếu mảng `List<T>[]` cho code khác | Code khác có thể ghi sai về sau, ngoài phạm vi review method |
-| **Gắn annotation che cảnh báo sai chỗ** | `@SafeVarargs` lên method thực sự ghi bẩn mảng | Annotation chỉ hạn chế cảnh báo, không sửa invariant |
+| **Raw types** | `List raw = typedList`, then `raw.add(wrongValue)` | Loses generic type parameter checks at write time |
+| **Unchecked conversion** | Assigning a raw `List` to `List<String>` | The compiler cannot verify all elements are `String` |
+| **Unchecked cast** | Casting a reference lacking generic info to `List<String>` | Runtime cast typically checks only the erased `List` class |
+| **Non-reifiable generic varargs** | `List<String>... values`, `T... values` | Runtime array elements do not carry the full generic type argument |
+| **Aliasing varargs array via supertype** | `Object[] a = values; a[0] = List.of(42);` | Runtime checks `List`, without distinguishing `List<Integer>` from `List<String>` |
+| **Letting the varargs array escape** | Returning or storing the `List<T>[]` array reference for external code | External code may perform invalid writes later, outside the method's review scope |
+| **Misplaced warning-hiding annotation** | `@SafeVarargs` on a method that actually pollutes the array | The annotation only suppresses warnings; it does not fix the invariant |
 
-### 5.1. Unchecked cast không biến dữ liệu thành đúng kiểu
+### 5.1. An unchecked cast does not turn data into the right type
 
-Ví dụ kiểm tra `List<String>` từ một đối tượng không rõ kiểu là một vấn đề thiết kế API, không thể giải quyết chỉ bằng ép kiểu tùy ý:
+For example, validating `List<String>` from an untyped object is an API design problem that cannot be solved simply by arbitrary casting:
 
 ~~~java
 Object fromExternalSource = List.of(42);
-// Ép sang List<String> qua kiểu thô có thể lọt qua type erasure;
-// đọc phần tử sau đó có thể ném ClassCastException.
+// Casting to List<String> via erasure can slip past type checking;
+// reading elements afterward may throw ClassCastException.
 ~~~
 
-Đây là đoạn minh họa, không phải công thức ép kiểu nên dùng. Trong code thực tế, hãy **kiểm tra từng phần tử** theo schema hoặc dùng API/parser có thông tin kiểu thích hợp, thay vì lạm dụng `(List<String>)` hoặc đặt `@SuppressWarnings("unchecked")` trên một đoạn rộng.
+This is an illustrative snippet, not a recommended casting recipe. In real code, **validate each element** against a schema or use an API/parser with proper type information, rather than overusing `(List<String>)` or placing `@SuppressWarnings("unchecked")` over a broad block.
 
-### 5.2. Non-reifiable không đồng nghĩa với mọi generic đều sai
+### 5.2. Non-reifiable does not mean every generic is buggy
 
-Một `List<String>` thông thường **không gây heap pollution** chỉ vì `String` bị erasure. Generics vẫn bảo vệ các thao tác ở nơi compiler có đủ thông tin kiểu.
+An ordinary `List<String>` **does not cause heap pollution** merely because `String` is erased. Generics still protect operations wherever the compiler has full type information.
 
-Vấn đề xảy ra khi mã mở một “lối tắt” vượt qua kiểm tra đó, ví dụ raw reference, unchecked cast/conversion hoặc alias mảng varargs rồi ghi phần tử không phù hợp. Bản thân `List<String>...` gây **nguy cơ và cảnh báo** nhưng một phương thức **chỉ đọc an toàn** không nhất thiết gây pollution khi thực thi.
+Problems arise when code opens a "shortcut" bypassing those checks, such as a raw reference, unchecked cast/conversion, or varargs array alias followed by writing an incompatible element. `List<String>...` itself creates **risk and warnings**, yet a **safely read-only** method does not necessarily cause pollution at runtime.
 
-Ngoài ra, `List<?>` là một trường hợp *reifiable* theo định nghĩa JLS `4.7` vì tất cả tham số kiểu là wildcard không giới hạn; kiểu này không cho phép giả định phần tử là `String`. Điều đó cho thấy “có dấu góc `<>`” không đủ để kết luận mọi type là non-reifiable.
+Additionally, `List<?>` is a *reifiable* case under JLS §4.7 because all type arguments are unbounded wildcards; this type does not allow assuming elements are `String`. That shows "having angle brackets `<>`" is not enough to conclude a type is non-reifiable.
 
-## 6. `@SafeVarargs`: cam kết an toàn, không phải phép chữa lỗi
+## 6. `@SafeVarargs`: a safety promise, not a bug fix
 
-`@SafeVarargs` là annotation trong `java.lang`, có từ Java 7. Nó thông báo với compiler rằng **người viết đảm bảo phần thân phương thức/constructor không thực hiện thao tác nguy hiểm với tham số varargs**. Khi được áp dụng hợp lệ, annotation có thể tắt cảnh báo unchecked về kiểu tham số varargs non-reifiable tại cả **khai báo** và **điểm gọi**.
+`@SafeVarargs` is an annotation in `java.lang`, present since Java 7. It informs the compiler that **the author guarantees the method/constructor body performs no dangerous operations on the varargs parameter**. When applied validly, the annotation can suppress unchecked warnings regarding the non-reifiable varargs parameter type at both the **declaration** and **call sites**.
 
-**Nó không kiểm chứng an toàn thay cho lập trình viên và không sửa dữ liệu sai kiểu tại runtime.** Trong ví dụ chạy được, ta chỉ dùng `@SafeVarargs` trên `merge`, **không** gắn lên `unsafeFirst`.
+**It does not verify safety on behalf of the developer and does not fix mistyped data at runtime.** In the runnable example, we only used `@SafeVarargs` on `merge`, **not** on `unsafeFirst`.
 
-### 6.1. Khi nào có thể gắn?
+### 6.1. Where can it be applied?
 
-Java 21 cho phép áp dụng `@SafeVarargs` trên:
+Java 21 allows applying `@SafeVarargs` on:
 
-- Constructor có tham số varargs.
-- Phương thức `static` có varargs.
-- Phương thức instance `final` có varargs.
-- Phương thức instance `private` có varargs (được bổ sung từ Java 9).
+- Constructors with a varargs parameter.
+- `static` methods with varargs.
+- `final` instance methods with varargs.
+- `private` instance methods with varargs (added in Java 9).
 
-Không được gắn lên phương thức có số tham số cố định (*fixed arity*) hoặc phương thức instance có thể bị override. Không dùng annotation cho một method chỉ vì nó có dấu `...`; nếu phần tử varargs là kiểu reifiable như `String`, cảnh báo đó vốn không cần bị tắt.
+It cannot be placed on fixed-arity methods or overridable instance methods. Do not annotate a method just because it has `...`; if the varargs element is a reifiable type like `String`, no such warning needs to be suppressed anyway.
 
-### 6.2. Checklist trước khi dùng `@SafeVarargs`
+### 6.2. Checklist before using `@SafeVarargs`
 
-1. Phần thân có ghi giá trị **không đúng generic type** vào mảng varargs không? Nếu có, **không an toàn**.
-2. Có cast/alias mảng varargs sang `Object[]`, raw array hoặc một kiểu mảng cha rồi gán phần tử không tương thích không? Nếu có, **không an toàn**.
-3. Có trả về/lưu mảng varargs để code ngoài method có thể ghi sai không? Nếu có, cần thiết kế lại hoặc phân tích kỹ việc ownership/aliasing; **đừng tự nhận là an toàn**.
-4. Method chỉ duyệt, đọc phần tử theo generic contract hoặc sao chép dữ liệu sang một collection đúng kiểu mà không rò rỉ mảng? Đây thường là **trường hợp phù hợp**.
-5. Có tái sử dụng mảng varargs từ caller? Với lời gọi truyền mảng có sẵn, alias có thể khiến tác dụng phụ ảnh hưởng cả caller; phải xét cả hai dạng gọi: `f(a, b)` và `f(array)`.
+1. Does the body write values **of the wrong generic type** into the varargs array? If yes, **unsafe**.
+2. Does it cast/alias the varargs array to `Object[]`, a raw array, or a supertype array and assign incompatible elements? If yes, **unsafe**.
+3. Does it return or store the varargs array so code outside the method can perform invalid writes? If yes, redesign or carefully analyze ownership/aliasing; **do not claim it is safe**.
+4. Does the method only iterate, read elements per the generic contract, or copy data into a properly typed collection without leaking the array? That is usually an **appropriate case**.
+5. Does it reuse the caller's varargs array? In calls passing an existing array, aliasing can cause side effects to affect the caller as well; evaluate both call forms: `f(a, b)` and `f(array)`.
 
-**Ví dụ annotation đặt sai về ngữ nghĩa**:
+**Example of a semantically wrong annotation**:
 
 ~~~java
-@SafeVarargs // KHÔNG ĐÚNG: annotation che cảnh báo, method vẫn không an toàn
+@SafeVarargs // INCORRECT: annotation hides warnings, method remains unsafe
 static void dangerous(List<String>... lists) {
     Object[] alias = lists;
     alias[0] = List.of(42);
 }
 ~~~
 
-Đây chỉ là ví dụ phản diện, **không được dùng như cách triển khai**. Compiler không nhất thiết phát hiện và báo lỗi vì annotation sai sự thật. Heap pollution vẫn có thể xảy ra.
+This is purely a counterexample, **never to be used as an implementation**. The compiler does not necessarily detect and report an error for a dishonest annotation. Heap pollution can still occur.
 
-### 6.3. `@SuppressWarnings` không phải giải pháp thay thế trọn vẹn
+### 6.3. `@SuppressWarnings` is not a complete replacement
 
-`@SuppressWarnings("unchecked")` thường chỉ tác động đến cảnh báo trong phạm vi đoạn mã được chú thích; `@SafeVarargs` có tác động đến cả cảnh báo ở các **điểm gọi** của varargs method theo JLS. Dùng annotation nào cũng đòi kiểm tra thực chất code có an toàn hay không.
+`@SuppressWarnings("unchecked")` typically only affects warnings within the scope of the annotated code; `@SafeVarargs` also affects warnings at the **call sites** of the varargs method per the JLS. Whichever annotation you use, you must verify that the code itself is actually safe.
 
-Không nên dùng `@SuppressWarnings({"rawtypes", "unchecked"})` trên cả lớp chỉ để bản build sạch cảnh báo. Hãy sửa raw type, thiết kế API hoặc cô lập và giải thích một phép chuyển đổi thực sự đã được xác minh nếu không thể tránh.
+Do not place `@SuppressWarnings({"rawtypes", "unchecked"})` on an entire class just for a clean build. Fix the raw types, redesign the API, or isolate and explain a genuinely verified conversion if unavoidable.
 
-## 7. Cách thiết kế API ít rủi ro hơn
+## 7. Lower-risk API design approaches
 
-### 7.1. Ưu tiên typed collections khi caller đã có tập dữ liệu
+### 7.1. Prefer typed collections when the caller already has a dataset
 
-Nếu caller đang có một danh sách những danh sách, có thể nhận một collection có thông tin kiểu rõ ràng, thay vì bắt caller chuyển thành mảng generic varargs:
+If the caller already has a list of lists, accept a clearly typed collection instead of forcing the caller to convert it into a generic varargs array:
 
 ~~~java
 static List<String> flatten(List<? extends List<String>> batches) {
@@ -296,98 +296,98 @@ static List<String> flatten(List<? extends List<String>> batches) {
 }
 ~~~
 
-Đây là phương thức minh họa (cần import `List` và `ArrayList`). Caller có thể truyền `List.of(List.of("A"), List.of("B"))`; compiler kiểm tra kiểu mà không phải tạo mảng `List<String>[]`. Lựa chọn này thường phù hợp hơn nếu số lượng đầu vào động.
+This is an illustrative method (requires importing `List` and `ArrayList`). Callers can pass `List.of(List.of("A"), List.of("B"))`; the compiler checks the types without creating a `List<String>[]` array. This option is often better when the number of inputs is dynamic.
 
-### 7.2. Nếu phải giữ generic varargs, giữ phạm vi sử dụng mảng thật nhỏ
+### 7.2. If generic varargs must be kept, keep array usage tightly scoped
 
-Đối với API tiện dụng như `merge(List<T>... groups)` trong chương trình hoàn chỉnh, hãy:
+For a convenience API like `merge(List<T>... groups)` in the complete program:
 
-- Đọc từng phần tử theo kiểu generic được khai báo.
-- Không ép mảng sang `Object[]` rồi chèn một `List` của kiểu khác.
-- Không xuất bản mảng qua field, return value, callback hoặc một API ghi nội dung không kiểm soát.
-- Nếu cần lưu dữ liệu lâu dài, tạo **bản sao** trong collection/đối tượng sở hữu riêng; không giữ tham chiếu đến mảng varargs mà code khác có thể chỉnh.
-- Chỉ gắn `@SafeVarargs` khi đã review những đường đi có khả năng ghi hoặc làm rò rỉ tham chiếu.
+- Read each element according to the declared generic type.
+- Do not cast the array to `Object[]` and insert a `List` of a different type.
+- Do not publish the array via fields, return values, callbacks, or an API that writes uncontrolled contents.
+- If long-term storage is needed, make a **copy** in an owned collection/object; do not retain a reference to the varargs array that other code might modify.
+- Only add `@SafeVarargs` after reviewing all paths that might write to or leak the reference.
 
-### 7.3. Dùng `-Xlint` để thấy cảnh báo, không xem chúng là lỗi trang trí
+### 7.3. Use `-Xlint` to see warnings, not treat them as decorative errors
 
-Với ví dụ cố ý không an toàn:
+For the intentionally unsafe example:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:unchecked -d out src/main/java/demo/HeapPollutionExample.java
 ~~~
 
-JDK 21 sẽ cảnh báo vị trí khai báo `unsafeFirst` và lời gọi cần tạo mảng varargs non-reifiable. Trong dự án thực tế, bật compiler warnings trong CI giúp nhận diện những đường đi có thể vượt qua type safety. Một số method generic varargs được cài đặt an toàn vẫn phát cảnh báo tại chỗ khai báo trước khi được chứng minh và chú thích; cảnh báo là **dấu hiệu cần kiểm tra**, không phải bằng chứng chắc chắn một lỗi runtime sẽ xảy ra.
+JDK 21 warns at the `unsafeFirst` declaration and at the call requiring creation of a non-reifiable varargs array. In real projects, enabling compiler warnings in CI helps spot paths that may bypass type safety. A safely implemented generic varargs method still emits a declaration warning before being verified and annotated; a warning is a **signal to inspect**, not conclusive proof that a runtime error will occur.
 
-### 7.4. Không cho rằng việc dùng `var` hay diamond `<>` tự gây heap pollution
+### 7.4. Do not assume `var` or the diamond `<>` itself causes heap pollution
 
 ~~~java
 var strings = new ArrayList<String>();
 List<String> names = new ArrayList<>();
 ~~~
 
-Các khai báo có generic type phù hợp và không có raw/unchecked conversion thì không tự gây heap pollution. Các tính năng suy luận kiểu (`var`, diamond) giúp viết gọn, nhưng vẫn tuân theo kiểm tra kiểu tĩnh. Lỗi chính nằm ở chỗ **vượt hoặc làm mất** ràng buộc generic, không nằm ở việc viết ít chữ.
+Declarations with proper generic types and no raw/unchecked conversions do not by themselves cause heap pollution. Type inference features (`var`, diamond) make code concise while still obeying static type checking. The core issue lies in **bypassing or losing** generic constraints, not in writing fewer characters.
 
-## 8. Phân biệt các lỗi và cảnh báo
+## 8. Distinguishing errors and warnings
 
-| Khái niệm | Khi nào xuất hiện? | Ý nghĩa |
+| Concept | When does it appear? | Meaning |
 | --- | --- | --- |
-| `unchecked warning` | **Compile time** khi không thể chứng thực an toàn kiểu generic | Dấu hiệu nguy cơ, không tự nó chứng minh đã có heap pollution lúc chạy |
-| `heap pollution` | Trạng thái **tham chiếu/dữ liệu không đúng tham số generic cam kết** | Có thể xuất hiện trước khi có ngoại lệ |
-| `ClassCastException` | **Runtime**, khi dữ liệu được ép/đọc như một kiểu không phù hợp | Hậu quả thường gặp của pollution, nhưng cũng có nguyên nhân khác |
-| `ArrayStoreException` | **Runtime**, tại phép ghi phần tử sai vào mảng có component type runtime reifiable | Có thể chặn sai kiểu ngay lúc ghi, khác với generic erasure |
-| `generic array creation` | **Compile-time error** với `new List<String>[...]` | Java cấm khởi tạo trực tiếp mảng generic non-reifiable |
-| `@SafeVarargs` | Annotation có ràng buộc compile-time về vị trí áp dụng | Lời cam kết của tác giả để suppress cảnh báo liên quan, không phải bảo đảm runtime |
+| `unchecked warning` | **Compile time** when generic type safety cannot be verified | Risk signal; does not by itself prove runtime heap pollution occurred |
+| `heap pollution` | State where a **reference/data violates its promised generic parameter** | May exist before any exception is thrown |
+| `ClassCastException` | **Runtime**, when data is cast/read as an incompatible type | Common consequence of pollution, though it has other causes too |
+| `ArrayStoreException` | **Runtime**, on writing a wrong element into an array with a reifiable runtime component type | Blocks type mismatches immediately on write, unlike generic erasure |
+| `generic array creation` | **Compile-time error** for `new List<String>[...]` | Java forbids direct creation of non-reifiable generic arrays |
+| `@SafeVarargs` | Annotation with compile-time placement rules | Author's promise suppressing related warnings, not a runtime guarantee |
 
-**Mẹo gỡ lỗi:** Nếu có `ClassCastException` khi đọc một `List<String>`, đừng chỉ sửa nơi đọc. Hãy truy ngược tất cả nơi có thể **ghi** hoặc **truyền/ép kiểu unchecked** vào danh sách và mảng bao quanh nó. Trong generic varargs, tìm code như `Object[] alias = groups`, thao tác đổi phần tử mảng, return mảng hoặc lưu mảng vào field.
+**Debugging tip:** If a `ClassCastException` occurs when reading a `List<String>`, do not fix only the read site. Trace back every place that could **write** or **pass/cast unchecked** into the list and its surrounding array. In generic varargs, look for code such as `Object[] alias = groups`, array element mutations, returning the array, or storing the array in a field.
 
-## 9. Tự luyện và đáp án
+## 9. Practice exercises and answers
 
-**Bài 1.** Vì sao `Object[] alias = groups; alias[0] = List.of(42);` có thể không ném `ArrayStoreException` khi `groups` là `List<String>[]` do varargs tạo?
+**Exercise 1.** Why might `Object[] alias = groups; alias[0] = List.of(42);` not throw `ArrayStoreException` when `groups` is a `List<String>[]` created by varargs?
 
-**Đáp án:** Mảng runtime có component type là `List`, vì tham số `String` đã bị erasure. `List.of(42)` vẫn là `List` ở runtime; kiểm tra array store không biết nó mang phần tử `Integer`.
+**Answer:** The runtime array has component type `List`, because the `String` parameter was erased. `List.of(42)` is still a `List` at runtime; the array store check does not know it holds `Integer` elements.
 
-**Bài 2.** Trong ví dụ trên, tại sao chương trình lại ném `ClassCastException` ở `return groups[0].get(0);`?
+**Exercise 2.** In the example above, why does the program throw `ClassCastException` at `return groups[0].get(0);`?
 
-**Đáp án:** Chữ ký nguồn cam kết `List<String>` nên giá trị đọc được phải được dùng như `String`. Nhưng ô mảng đã bị thay bằng `List<Integer>`, nên giá trị 42 không thể cast thành `String`.
+**Answer:** The source signature promises `List<String>`, so the read value must be used as a `String`. However, the array slot was replaced with a `List<Integer>`, so the value `42` cannot be cast to `String`.
 
-**Bài 3.** Một method có `List<String>...` và chỉ đọc các danh sách không sửa mảng. Nó có chắc chắn gây pollution không?
+**Exercise 3.** A method takes `List<String>...` and only reads the lists without mutating the array. Does it necessarily cause pollution?
 
-**Đáp án:** Không. Non-reifiable varargs làm xuất hiện **nguy cơ/cảnh báo**, không đồng nghĩa mọi lời gọi đều bị pollution. Nếu implementation thực sự an toàn và hợp lệ về điều kiện method/constructor, `@SafeVarargs` có thể diễn đạt cam kết đó.
+**Answer:** No. Non-reifiable varargs introduces a **risk/warning**, not a guarantee that every call will be polluted. If the implementation is genuinely safe and meets the method/constructor rules, `@SafeVarargs` can express that commitment.
 
-**Bài 4.** Có nên gắn `@SafeVarargs` lên `dangerous` để làm mất warning mà không thay đổi code?
+**Exercise 4.** Should `@SafeVarargs` be added to `dangerous` to make the warning disappear without changing the code?
 
-**Đáp án:** Không. Annotation không vá type safety; code vẫn có thể gây heap pollution và lỗi runtime. Phải bỏ ghi sai hoặc thay đổi thiết kế, sau đó mới xét annotation.
+**Answer:** No. The annotation does not patch type safety; the code can still cause heap pollution and runtime errors. Remove the invalid write or change the design first, then consider the annotation.
 
-**Bài 5.** Tại sao `new List<String>[2]` là lỗi biên dịch trong khi `List<String>...` có thể khai báo?
+**Exercise 5.** Why is `new List<String>[2]` a compile error while `List<String>...` can be declared?
 
-**Đáp án:** Java không cho phép tạo mảng trực tiếp với component type non-reifiable. Generic varargs là cú pháp được hỗ trợ có cơ chế tạo mảng phục vụ lời gọi, kèm cảnh báo unchecked để người viết kiểm soát rủi ro.
+**Answer:** Java forbids directly creating arrays with non-reifiable component types. Generic varargs is a supported syntax that creates an array for calls, accompanied by unchecked warnings so authors control the risk.
 
-**Bài 6.** Khi đã có `List<List<String>> batches`, có nhất thiết chuyển nó thành `List<String>[]` mới gọi được API xử lý không?
+**Exercise 6.** When you already have `List<List<String>> batches`, is it necessary to convert it into `List<String>[]` to call a processing API?
 
-**Đáp án:** Không. Thiết kế method nhận collection, ví dụ `flatten(List<? extends List<String>> batches)`, thường đơn giản và giữ kiểm tra kiểu tốt hơn cho tập đầu vào động.
+**Answer:** No. Designing the method to accept a collection, such as `flatten(List<? extends List<String>> batches)`, is usually simpler and preserves better type checking for dynamic inputs.
 
-**Bài 7.** Với `List<String> names = new ArrayList<>()`, chỉ dùng `names.add("A")` và `names.get(0)` có tự tạo heap pollution không?
+**Exercise 7.** With `List<String> names = new ArrayList<>()`, does merely calling `names.add("A")` and `names.get(0)` create heap pollution on its own?
 
-**Đáp án:** Không. Suy luận kiểu generic chính xác và thao tác hợp lệ được compiler kiểm tra. Cần một hành vi vượt qua type safety (raw/unchecked/alias mảng không an toàn...) mới xuất hiện nguy cơ pollution theo cơ chế đã học.
+**Answer:** No. Generic type inference is accurate and valid operations are checked by the compiler. A type-safety bypass (raw/unchecked/unsafe array aliasing...) is needed to introduce the pollution risk learned here.
 
-## 10. Checklist để review code
+## 10. Code review checklist
 
-- [ ] Tìm khai báo varargs có component type non-reifiable: `T...`, `List<String>...` hoặc generic lồng nhau.
-- [ ] Kiểm tra đường đi **ghi**, **alias**, **trả về** hoặc **lưu** tham số mảng varargs.
-- [ ] Xác định có raw types, unchecked conversions/casts hoặc đoạn suppress warning nào không.
-- [ ] Hiểu kiểu mảng runtime và giới hạn của type erasure; không mong `ArrayStoreException` kiểm tra tham số generic.
-- [ ] Không gắn `@SafeVarargs` nếu method còn có thể ghi sai generic hoặc lộ mảng cho code không kiểm soát.
-- [ ] Cân nhắc API dùng typed collection nếu caller đã có dữ liệu dạng collection.
-- [ ] Bật `-Xlint:unchecked`/`-Xlint:all` và xem từng cảnh báo có lý do gì.
-- [ ] Tách rõ **code minh họa cố ý không an toàn** với code production, và kiểm thử các tình huống đọc gây `ClassCastException` khi cần minh họa.
-- [ ] Không coi việc loại bỏ warning bằng annotation là bằng chứng chương trình đã an toàn.
+- [ ] Find varargs declarations with non-reifiable component types: `T...`, `List<String>...`, or nested generics.
+- [ ] Check paths that **write**, **alias**, **return**, or **store** the varargs array parameter.
+- [ ] Identify any raw types, unchecked conversions/casts, or warning-suppression blocks.
+- [ ] Understand runtime array types and the limits of type erasure; do not expect `ArrayStoreException` to check generic parameters.
+- [ ] Do not apply `@SafeVarargs` if the method can still write wrong generics or expose the array to uncontrolled code.
+- [ ] Consider a typed-collection API if callers already hold collection data.
+- [ ] Enable `-Xlint:unchecked`/`-Xlint:all` and inspect the reason behind each warning.
+- [ ] Clearly separate **intentionally unsafe illustrative code** from production code, and test read scenarios that trigger `ClassCastException` when demonstrating.
+- [ ] Do not treat silencing warnings with an annotation as proof that the program is safe.
 
-**Tài liệu chính thức, còn áp dụng cho Java hiện đại:**
+**Official references still applicable to modern Java:**
 
-- [JLS SE 21 `4.12.2 — Variables of Reference Type / Heap Pollution](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.2): định nghĩa và những đường đi dẫn đến heap pollution.
-- [JLS SE 21 `4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7): loại kiểu có thông tin runtime đầy đủ.
-- [JLS SE 21 `9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6.4.7): phạm vi dùng annotation và tác động tới cảnh báo.
-- [Javadoc Java 21 — SafeVarargs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/SafeVarargs.html): cam kết của programmer và ví dụ alias mảng không an toàn.
-- [Dev.java — Type Erasure](https://dev.java/learn/language/fp/generics/type-erasure/): lý do generics non-reifiable và nguy cơ của unchecked operation.
+- [JLS SE 21 §4.12.2 — Variables of Reference Type / Heap Pollution](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.2): definition and paths leading to heap pollution.
+- [JLS SE 21 §4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7): types with complete runtime information.
+- [JLS SE 21 §9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6.4.7): annotation usage scope and impact on warnings.
+- [Javadoc Java 21 — SafeVarargs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/SafeVarargs.html): programmer's promise and unsafe array aliasing example.
+- [Dev.java — Type Erasure](https://dev.java/learn/language/fp/generics/type-erasure/): why generics are non-reifiable and risks of unchecked operations.
 
-**Kết luận:** Heap pollution không xuất hiện chỉ vì mã có generics hay varargs; nó xuất hiện khi một đường đi làm **tham chiếu generic chứa giá trị không còn tuân theo tham số kiểu đã cam kết**. Đặc biệt với generic varargs, sự kết hợp giữa mảng runtime và type erasure tạo cơ hội ghi sai qua alias `Object[]`. Hãy giữ API và implementation type-safe trước, chỉ dùng `@SafeVarargs` khi thực sự chứng minh được cam kết của mình.
+**Conclusion:** Heap pollution does not occur simply because code uses generics or varargs; it occurs when a path causes a **generic reference to hold a value that no longer obeys its promised type parameter**. With generic varargs in particular, the combination of runtime arrays and type erasure creates opportunities for invalid writes via an `Object[]` alias. Make the API and implementation type-safe first, and use `@SafeVarargs` only when your commitment is genuinely proven.

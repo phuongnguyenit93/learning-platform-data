@@ -1,33 +1,33 @@
-# Kiểu trả về cụ thể hơn trong chuỗi lời gọi ByteBuffer
+# More Specific Return Types in ByteBuffer Call Chains
 
-## Mục tiêu
+## Objectives
 
-Từ Java 9, các phương thức thay đổi trạng thái được kế thừa từ `Buffer` trong `ByteBuffer` có kiểu trả về cụ thể hơn: `ByteBuffer` thay vì `Buffer`.
+Since Java 9, state-mutating methods inherited from `Buffer` in `ByteBuffer` have a more specific return type: `ByteBuffer` instead of `Buffer`.
 
-Thay đổi này dùng cơ chế **covariant return type** (kiểu trả về hiệp biến). Nó giúp giữ nguyên kiểu tĩnh của đối tượng trong chuỗi lời gọi, nhờ đó có thể gọi tiếp các phương thức riêng của `ByteBuffer` mà không cần ép kiểu.
+This change uses **covariant return types**. It preserves the static type of the object across method chains, allowing subsequent calls to `ByteBuffer`-specific methods without casting.
 
-Điểm thay đổi nằm ở kiểu trả về trong API. Các phương thức vẫn thao tác trên cùng một buffer và tuân theo quy tắc position, limit, mark như trước.
+The change lies in the API return types. The methods still operate on the same buffer and follow the same position, limit, and mark rules as before.
 
-## 1. Buffer và ByteBuffer
+## 1. Buffer and ByteBuffer
 
-`Buffer` là lớp cơ sở trừu tượng đại diện cho vùng dữ liệu có trạng thái. `ByteBuffer` kế thừa `Buffer` để đọc và ghi dữ liệu byte.
+`Buffer` is the abstract base class representing a stateful data region. `ByteBuffer` extends `Buffer` to read and write byte data.
 
-Một buffer có các trạng thái chính:
+A buffer has these primary states:
 
-- **capacity:** tổng số phần tử mà buffer có thể chứa.
-- **limit:** giới hạn đọc hoặc ghi hiện tại; thao tác không được vượt quá limit.
-- **position:** vị trí của phần tử tiếp theo sẽ được đọc hoặc ghi.
-- **mark:** vị trí đã đánh dấu để có thể quay lại bằng `reset()`.
+- **capacity:** total number of elements the buffer can hold.
+- **limit:** current read or write limit; operations must not exceed limit.
+- **position:** index of the next element to be read or written.
+- **mark:** saved index to return to via `reset()`.
 
-Các phương thức như `position(int)`, `limit(int)`, `mark()`, `reset()`, `clear()`, `flip()` và `rewind()` được khai báo ở lớp `Buffer`. Trong Java 8, kiểu trả về của các phương thức này là `Buffer`.
+Methods such as `position(int)`, `limit(int)`, `mark()`, `reset()`, `clear()`, `flip()`, and `rewind()` are declared on the `Buffer` class. In Java 8, the return type of these methods was `Buffer`.
 
-Vì `ByteBuffer` là lớp con, Java 9 bổ sung các override có kiểu trả về `ByteBuffer`. Nhờ đó, kết quả của một lời gọi vẫn có thể được dùng như một ByteBuffer ngay trong biểu thức tiếp theo.
+Because `ByteBuffer` is a subclass, Java 9 added overrides with the return type `ByteBuffer`. As a result, the result of a call can still be used as a ByteBuffer in the immediately following expression.
 
-## 2. Covariant return type là gì?
+## 2. What Is a Covariant Return Type?
 
-Covariant return type cho phép một phương thức override trả về kiểu con cụ thể hơn kiểu trả về được khai báo trong phương thức của lớp cha.
+A covariant return type allows an overriding method to return a more specific subtype than the return type declared in the superclass method.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 class Parent {
@@ -44,35 +44,35 @@ class Child extends Parent {
 }
 ~~~
 
-Phương thức `Child.reset()` override `Parent.reset()`, nhưng trả về `Child`, là kiểu con của `Parent`. Đây là kiểu override hợp lệ trong Java.
+`Child.reset()` overrides `Parent.reset()`, yet returns `Child`, which is a subtype of `Parent`. This is a valid override in Java.
 
-Áp dụng vào ByteBuffer:
+Applied to ByteBuffer:
 
-- Phương thức trong lớp cơ sở Buffer trả về Buffer.
-- ByteBuffer override phương thức đó và trả về ByteBuffer.
-- Mã gọi phương thức trên một biểu thức có kiểu ByteBuffer nhận lại kiểu ByteBuffer ở mức biên dịch.
+- The method in the base class Buffer returns Buffer.
+- ByteBuffer overrides that method and returns ByteBuffer.
+- Code calling the method on an expression of type ByteBuffer gets ByteBuffer back at compile time.
 
-Thay đổi này không tạo ra một buffer mới. Những phương thức như `position(int)`, `limit(int)` và `flip()` vẫn thay đổi trạng thái của chính đối tượng đang được gọi và trả lại tham chiếu đến đối tượng đó.
+This change does not allocate a new buffer. Methods like `position(int)`, `limit(int)`, and `flip()` still mutate the state of the target object and return a reference to that same object.
 
-## 3. Những phương thức ByteBuffer có kiểu trả về cụ thể từ Java 9
+## 3. ByteBuffer Methods with More Specific Return Types Since Java 9
 
-Các override quan trọng gồm:
+Important overrides include:
 
-| Phương thức | Tác dụng | Kiểu trả về trong ByteBuffer từ Java 9 |
+| Method | Effect | Return type in ByteBuffer since Java 9 |
 |---|---|---|
-| `position(int newPosition)` | Đặt vị trí đọc/ghi tiếp theo | `ByteBuffer` |
-| `limit(int newLimit)` | Đặt giới hạn đọc/ghi | `ByteBuffer` |
-| `mark()` | Lưu vị trí hiện tại | `ByteBuffer` |
-| `reset()` | Quay lại vị trí đã mark | `ByteBuffer` |
-| `clear()` | Chuẩn bị buffer cho lần ghi mới | `ByteBuffer` |
-| `flip()` | Chuyển từ chế độ ghi sang đọc dữ liệu vừa ghi | `ByteBuffer` |
-| `rewind()` | Đưa position về 0 để đọc lại | `ByteBuffer` |
+| `position(int newPosition)` | Sets the next read/write position | `ByteBuffer` |
+| `limit(int newLimit)` | Sets the read/write limit | `ByteBuffer` |
+| `mark()` | Saves the current position | `ByteBuffer` |
+| `reset()` | Restores the marked position | `ByteBuffer` |
+| `clear()` | Prepares the buffer for new writes | `ByteBuffer` |
+| `flip()` | Switches from write mode to reading the written data | `ByteBuffer` |
+| `rewind()` | Sets position to 0 to re-read | `ByteBuffer` |
 
-Các phương thức này đã tồn tại từ trước; thay đổi ở Java 9 là kiểu trả về cụ thể hơn trong lớp ByteBuffer. Các phương thức ghi/đọc như `put(byte)`, `putInt(int)`, `get()` vẫn có hợp đồng riêng: phương thức ghi trả về ByteBuffer để chaining, còn `get()` trả về một byte.
+These methods already existed before; the change in Java 9 is the more specific return type on the ByteBuffer class. Read/write methods like `put(byte)`, `putInt(int)`, and `get()` retain their own contracts: write methods return ByteBuffer for chaining, while `get()` returns a byte.
 
-## 4. Trước Java 9: chuỗi gọi bị mất kiểu ByteBuffer
+## 4. Before Java 9: Call Chains Lost the ByteBuffer Type
 
-Trong Java 8, lời gọi `flip()` được nhìn nhận theo kiểu trả về `Buffer`. Vì vậy, đoạn mã sau không biên dịch với source level Java 8:
+In Java 8, a call to `flip()` is typed with the return type `Buffer`. Therefore, the following code does not compile at source level Java 8:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(8)
@@ -80,9 +80,9 @@ ByteBuffer buffer = ByteBuffer.allocate(8)
         .flip();
 ~~~
 
-Trình biên dịch báo lỗi vì kết quả cuối cùng có kiểu tĩnh `Buffer`, không thể gán trực tiếp cho biến `ByteBuffer`.
+The compiler reports an error because the final result has static type `Buffer`, which cannot be assigned directly to a `ByteBuffer` variable.
 
-Một cách viết tương thích với Java 8 là tách thao tác thành các câu lệnh:
+A Java 8-compatible way is to split operations into separate statements:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(8);
@@ -90,11 +90,11 @@ buffer.putInt(0x01020304);
 buffer.flip();
 ~~~
 
-Cách này vẫn hoạt động vì lời gọi `flip()` được dùng như một câu lệnh và giá trị trả về không cần gán vào biến ByteBuffer.
+This works because `flip()` is invoked as a statement and its return value does not need to be assigned to a ByteBuffer variable.
 
-## 5. Từ Java 9: có thể giữ kiểu ByteBuffer trong chuỗi gọi
+## 5. Since Java 9: Preserving the ByteBuffer Type in Call Chains
 
-Với override covariant return type, có thể viết:
+With covariant return type overrides, you can write:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(8)
@@ -104,9 +104,9 @@ ByteBuffer buffer = ByteBuffer.allocate(8)
         .limit(3);
 ~~~
 
-Mỗi phương thức thay đổi trạng thái trả về ByteBuffer nên lời gọi tiếp theo vẫn thấy các phương thức của ByteBuffer.
+Each state-mutating method returns ByteBuffer, so the next call in the chain still sees ByteBuffer methods.
 
-Có thể tiếp tục gọi `mark()`, `position(int)`, `reset()`, `clear()` hoặc `rewind()` trong cùng chuỗi:
+You can continue calling `mark()`, `position(int)`, `reset()`, `clear()`, or `rewind()` in the same chain:
 
 ~~~java
 buffer.position(1)
@@ -115,43 +115,43 @@ buffer.position(1)
         .reset();
 ~~~
 
-Sau chuỗi trên, position quay về vị trí đã đánh dấu là 1.
+After the chain above, position returns to the marked position 1.
 
-Điều quan trọng là compiler giữ kiểu tĩnh ByteBuffer xuyên suốt biểu thức. Đây là lợi ích chính của thay đổi API trong Java 9.
+The important point is that the compiler preserves the static type ByteBuffer throughout the expression. This is the main benefit of the Java 9 API change.
 
-## 6. Hiểu đúng các thao tác trạng thái khi chaining
+## 6. Understanding State Operations When Chaining
 
-Chaining không thay đổi ngữ nghĩa của các phương thức. Cần hiểu trạng thái buffer để tránh gọi chúng sai thứ tự.
+Chaining does not change the semantics of the methods. You must understand buffer state to avoid calling them in the wrong order.
 
 ### position(int)
 
-Đặt vị trí đọc hoặc ghi tiếp theo. Giá trị mới phải nằm trong khoảng từ 0 đến limit hiện tại. Khi position thay đổi xuống trước mark đã lưu, mark bị loại bỏ.
+Sets the next read or write position. The new value must be between 0 and the current limit. When position is moved below the saved mark, the mark is discarded.
 
 ### limit(int)
 
-Đặt giới hạn mới trong khoảng từ 0 đến capacity. Nếu limit mới nhỏ hơn position hiện tại, position cũng được điều chỉnh xuống bằng limit mới. Mark nằm ngoài limit mới sẽ bị loại bỏ.
+Sets a new limit between 0 and capacity. If the new limit is smaller than the current position, position is also adjusted down to the new limit. A mark beyond the new limit is discarded.
 
-### mark() và reset()
+### mark() and reset()
 
-`mark()` lưu position hiện tại. `reset()` khôi phục position về mark. Nếu chưa có mark hợp lệ hoặc mark đã bị loại bỏ do thay đổi trạng thái, `reset()` ném `InvalidMarkException`.
+`mark()` saves the current position. `reset()` restores position to the mark. If no valid mark exists or the mark was discarded due to state changes, `reset()` throws `InvalidMarkException`.
 
 ### clear()
 
-Đặt position về 0, limit về capacity và xóa mark. Đây là thao tác chuẩn bị cho việc ghi dữ liệu mới. `clear()` không xóa hoặc đặt các byte bên trong về 0; dữ liệu cũ vẫn nằm trong vùng nhớ nhưng không còn được xem là nội dung hiện hành theo trạng thái buffer.
+Sets position to 0, limit to capacity, and discards the mark. This prepares the buffer for writing new data. `clear()` does not erase or zero out the underlying bytes; old data remains in memory but is no longer treated as active content by the buffer state.
 
 ### flip()
 
-Dùng sau khi ghi xong để chuẩn bị đọc: limit được đặt bằng position hiện tại, position trở về 0 và mark bị xóa. Chỉ phần dữ liệu vừa ghi nằm trong vùng có thể đọc.
+Used after writing to prepare for reading: limit is set to the current position, position returns to 0, and the mark is discarded. Only the newly written data falls within the readable region.
 
 ### rewind()
 
-Đặt position về 0 và xóa mark, nhưng giữ nguyên limit. Dùng khi muốn đọc lại vùng dữ liệu hiện tại.
+Sets position to 0 and discards the mark, while keeping limit unchanged. Used when re-reading the current data region.
 
-Vì các phương thức này có tác dụng khác nhau, không nên ghép chúng thành một chuỗi dài nếu người đọc khó theo dõi được trạng thái trước và sau mỗi bước.
+Because these methods have distinct effects, avoid combining them into long chains if readers would find it hard to follow the state before and after each step.
 
-## 7. Ví dụ hoàn chỉnh có thể chạy
+## 7. Complete Runnable Example
 
-Tệp `ByteBufferChainDemo.java`:
+File `ByteBufferChainDemo.java`:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -180,14 +180,14 @@ public class ByteBufferChainDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all ByteBufferChainDemo.java
 java ByteBufferChainDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 position after reset: 1
@@ -198,61 +198,61 @@ position after rewind: 0
 limit after rewind: 6
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `putInt(0x01020304)` ghi bốn byte, sau đó `put((byte) 0x05)` ghi thêm một byte.
-2. `flip()` đặt limit thành 5 và position về 0 để đọc.
-3. `position(1)` và `limit(4)` chọn vùng byte ở các vị trí 1 đến 3.
-4. `mark()` lưu position 1; sau khi position chuyển sang 2, `reset()` đưa position về 1.
-5. `get()` đọc byte ở vị trí 1, có giá trị 2 theo byte mặc định big-endian của ByteBuffer.
-6. `clear()` đặt lại trạng thái ghi; các lời gọi tiếp theo đổi position, limit rồi rewind về đầu vùng đọc hiện tại.
+1. `putInt(0x01020304)` writes four bytes, then `put((byte) 0x05)` writes one more byte.
+2. `flip()` sets limit to 5 and position to 0 for reading.
+3. `position(1)` and `limit(4)` select the byte region at indices 1 through 3.
+4. `mark()` saves position 1; after position moves to 2, `reset()` restores position to 1.
+5. `get()` reads the byte at index 1, which has value 2 under ByteBuffer's default big-endian byte order.
+6. `clear()` resets write state; subsequent calls adjust position and limit, then rewind to the start of the current read region.
 
-## 8. Kiểm tra khác biệt bằng source level
+## 8. Checking the Difference via Source Level
 
-Có thể dùng cùng một đoạn mã để quan sát sự khác biệt giữa API Java 8 và Java 9.
+You can use the same code snippet to observe the difference between the Java 8 and Java 9 APIs.
 
-Với Java 8:
+With Java 8:
 
 ~~~bash
 javac --release 8 ByteBufferChainDemo.java
 ~~~
 
-Đoạn chaining gán kết quả vào ByteBuffer không biên dịch vì một số phương thức được nhìn nhận là trả về Buffer.
+The chained assignment to ByteBuffer fails to compile because several methods are typed as returning Buffer.
 
-Với Java 9 trở lên:
+With Java 9 or later:
 
 ~~~bash
 javac --release 9 ByteBufferChainDemo.java
 java ByteBufferChainDemo
 ~~~
 
-Đoạn mã biên dịch vì các override trong ByteBuffer trả về ByteBuffer. Nếu dự án cần tương thích source level Java 8, hãy tách các thao tác trạng thái thành nhiều câu lệnh hoặc dùng cách chuyển kiểu có chủ đích sau khi hiểu rõ kiểu trả về.
+The code compiles because the overrides in ByteBuffer return ByteBuffer. If a project needs Java 8 source-level compatibility, split state operations into separate statements or cast deliberately after understanding the return type.
 
-## 9. Lỗi thường gặp và lưu ý thiết kế
+## 9. Common Mistakes and Design Notes
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | How to handle |
 |---|---|---|
-| Gán kết quả `flip()` cho ByteBuffer khi biên dịch source level Java 8 | Kiểu trả về khi đó là Buffer | Tách câu lệnh hoặc nâng source level lên Java 9+ |
-| Nghĩ covariant return tạo ra buffer mới | Nhầm kiểu trả về với thao tác tạo view | Nhớ rằng các phương thức trạng thái này thay đổi cùng đối tượng |
-| Gọi `reset()` khi chưa mark | Không có mark hợp lệ | Gọi mark trước hoặc xử lý InvalidMarkException |
-| Gọi `get()` rồi tiếp tục chain như thể nó trả về ByteBuffer | `get()` trả về byte | Chỉ chain các phương thức trả về ByteBuffer |
-| Gọi `clear()` rồi cho rằng dữ liệu đã bị xóa | clear chỉ đặt lại position, limit và mark | Ghi đè dữ liệu nếu cần xóa nội dung; xử lý dữ liệu nhạy cảm theo yêu cầu riêng |
-| Chain quá dài, khó thấy chuyển trạng thái đọc/ghi | Nhiều thao tác thay đổi state liên tiếp | Chia thành các câu lệnh có tên và chú thích khi cần |
-| Dùng chaining nhưng quên giới hạn hiện tại | position phải nằm trong vùng hợp lệ của limit | Kiểm tra capacity, limit và position trước khi đặt trạng thái |
+| Assigning the result of `flip()` to ByteBuffer when compiling at source level Java 8 | The return type was Buffer then | Split statements or raise source level to Java 9+ |
+| Thinking covariant returns create a new buffer | Confusing return type with view-creating operations | Remember these state methods mutate the same object |
+| Calling `reset()` without marking first | No valid mark exists | Call mark first or handle InvalidMarkException |
+| Calling `get()` and chaining as if it returned ByteBuffer | `get()` returns a byte | Only chain methods returning ByteBuffer |
+| Calling `clear()` and assuming data was erased | clear only resets position, limit, and mark | Overwrite data if clearing content is needed; handle sensitive data per requirements |
+| Overly long chains obscuring read/write state transitions | Multiple consecutive state mutations | Split into named statements and comment when needed |
+| Chaining while forgetting current bounds | position must stay within valid limit bounds | Verify capacity, limit, and position before setting state |
 
-Chaining phù hợp với các bước cấu hình ngắn và dễ đọc. Với pipeline đọc/ghi phức tạp, nên tách thao tác ghi, flip, đọc và rewind thành từng bước rõ ràng để dễ kiểm thử.
+Chaining fits short, readable configuration steps. For complex read/write pipelines, separate writing, flipping, reading, and rewinding into clear steps for easier testing.
 
-## 10. Checklist ghi nhớ
+## 10. Checklist to Remember
 
-- Java 9 bổ sung các override covariant trong ByteBuffer cho các phương thức trạng thái kế thừa từ Buffer.
-- Các phương thức chính gồm position(int), limit(int), mark(), reset(), clear(), flip() và rewind().
-- Kiểu trả về cụ thể hơn là ByteBuffer thay vì Buffer.
-- Thay đổi giúp giữ kiểu tĩnh ByteBuffer trong chuỗi lời gọi và bỏ nhu cầu ép kiểu trong các trường hợp chaining.
-- Các phương thức vẫn thay đổi trạng thái của cùng buffer.
-- clear() không xóa dữ liệu; flip() chuẩn bị đọc dữ liệu vừa ghi; rewind() đọc lại vùng hiện tại.
-- reset() cần mark hợp lệ.
-- get() trả về byte nên không thể chain tiếp như phương thức trả về ByteBuffer.
-- Kiểm tra source level nếu dự án cần tương thích Java 8.
-- Ưu tiên chuỗi gọi ngắn, dễ đọc và dễ kiểm tra trạng thái.
+- Java 9 added covariant overrides in ByteBuffer for state methods inherited from Buffer.
+- Key methods include position(int), limit(int), mark(), reset(), clear(), flip(), and rewind().
+- The more specific return type is ByteBuffer instead of Buffer.
+- The change preserves static type ByteBuffer across call chains and removes the need for casts when chaining.
+- The methods still mutate the state of the same buffer.
+- clear() does not erase data; flip() prepares written data for reading; rewind() re-reads the current region.
+- reset() requires a valid mark.
+- get() returns a byte and cannot be chained like methods returning ByteBuffer.
+- Check source level if the project needs Java 8 compatibility.
+- Prefer short, readable chains whose state transitions are easy to verify.
 
-Covariant return type trong ByteBuffer làm API fluent hơn từ Java 9: các thao tác trạng thái trả về đúng kiểu ByteBuffer, vì vậy có thể kết hợp chúng trực tiếp mà vẫn giữ được kiểu cụ thể ở thời điểm biên dịch.
+Covariant return types in ByteBuffer make the API more fluent since Java 9: state operations return the exact ByteBuffer type, so they can be composed directly while retaining the concrete type at compile time.

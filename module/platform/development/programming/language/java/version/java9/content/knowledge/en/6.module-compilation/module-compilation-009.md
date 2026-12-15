@@ -1,14 +1,14 @@
-# Dùng --patch-module trong tình huống kiểm thử phù hợp
+# Using --patch-module in Appropriate Testing Scenarios
 
-**--patch-module** là tùy chọn của Java Platform Module System (JPMS), cho phép bổ sung class hoặc resource vào một named module đã tồn tại trong lúc biên dịch hoặc chạy chương trình. Trong kiểm thử, tùy chọn này thường được dùng để đưa test class vào chính module đang được kiểm thử. Nhờ đó, test có thể kiểm tra package nội bộ và các thành viên có phạm vi package mà không phải công khai implementation chỉ để phục vụ test.
+**--patch-module** is a Java Platform Module System (JPMS) option that lets you add classes or resources to an existing named module during compilation or program execution. In testing, this option is commonly used to inject test classes into the very module under test. As a result, tests can verify internal packages and package-private members without exposing implementation details solely for testing.
 
-Tính năng này được giới thiệu cùng module system trong Java 9 và vẫn có trong các JDK hiện đại. Ví dụ trong bài dùng cú pháp Java 17 trở lên. **--patch-module** là công cụ phục vụ build, test và một số tình huống tích hợp có kiểm soát; nó không phải cách thông thường để sửa cấu trúc module của ứng dụng khi triển khai production.
+This feature was introduced with the module system in Java 9 and remains available in modern JDKs. The examples in this article use Java 17+ syntax. **--patch-module** is a tool for builds, testing, and certain controlled integration scenarios; it is not a normal mechanism for altering an application's module structure in production deployments.
 
-## 1. Vấn đề khi kiểm thử named module
+## 1. The Challenge of Testing Named Modules
 
-JPMS phân chia ứng dụng thành các named module. Một module khai báo tên, dependency và package được công bố trong **module-info.java**.
+JPMS divides an application into named modules. A module declares its name, dependencies, and exported packages in **module-info.java**.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.billing {
@@ -16,11 +16,11 @@ module com.example.billing {
 }
 ~~~
 
-Package **com.example.billing.api** được công bố cho module khác sử dụng. Package **com.example.billing.internal** không được export nên module khác không thể import các kiểu trong package này như API thông thường.
+The **com.example.billing.api** package is exported for other modules to use. The **com.example.billing.internal** package is not exported, so other modules cannot import types from this package as a regular API.
 
-Cách đóng gói này tốt cho kiến trúc production, nhưng tạo ra một câu hỏi khi kiểm thử: làm thế nào để test những quy tắc nội bộ mà không biến package implementation thành API công khai?
+This encapsulation is good for production architecture, but raises a question during testing: how do you test internal rules without turning implementation packages into public APIs?
 
-Giả sử module có class package-private:
+Suppose the module contains a package-private class:
 
 ~~~java
 package com.example.billing.internal;
@@ -32,65 +32,65 @@ final class PricingPolicy {
 }
 ~~~
 
-Nếu test được biên dịch và chạy như một phần của unnamed module trên classpath, nó không tự động trở thành thành viên của **com.example.billing**. Nó không có cùng quyền truy cập package và bị ranh giới module giới hạn.
+If tests are compiled and run as part of the unnamed module on the classpath, they do not automatically become members of **com.example.billing**. They do not share package-level access and are constrained by module boundaries.
 
-Có thể giải quyết việc này bằng cách patch test class vào named module đích. Khi đó, test class được nạp như một phần của module đang kiểm thử và có thể truy cập package nội bộ theo các quy tắc truy cập Java thông thường.
+This can be solved by patching test classes into the target named module. The test classes are then loaded as part of the module under test and can access internal packages under standard Java access rules.
 
-## 2. Cú pháp và cách hoạt động
+## 2. Syntax and How It Works
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~text
 --patch-module <module>=<path>
 ~~~
 
-Trong đó:
+Where:
 
-- **module** là tên của named module cần được bổ sung class hoặc resource.
-- **path** là một thư mục hoặc JAR chứa class/resource cần đưa vào module.
-- Có thể chỉ định nhiều đường dẫn; dấu phân cách phụ thuộc hệ điều hành (**;** trên Windows, **:** trên Linux/macOS).
+- **module** is the name of the named module to which classes or resources are added.
+- **path** is a directory or JAR containing the classes/resources to inject into the module.
+- Multiple paths can be specified; the separator depends on the operating system (**;** on Windows, **:** on Linux/macOS).
 
-Có hai nơi thường dùng tùy chọn này:
+There are two common places where this option is used:
 
-| Nơi sử dụng | Mục đích |
+| Where Used | Purpose |
 |---|---|
-| **javac --patch-module** | Cho compiler xem source/class được biên dịch như phần bổ sung của module đích |
-| **java --patch-module** | Cho JVM nạp class/resource bổ sung như phần của module đích khi chạy |
+| **javac --patch-module** | Tells the compiler to treat the sources/classes being compiled as additions to the target module |
+| **java --patch-module** | Tells the JVM to load additional classes/resources as part of the target module at runtime |
 
-Ví dụ:
+Example:
 
 ~~~bash
 javac --module-path mods --patch-module com.example.billing=tests -d test-out tests/com/example/billing/internal/PricingPolicyTest.java
 java --module-path mods --patch-module com.example.billing=test-out -m com.example.billing/com.example.billing.internal.PricingPolicyTest
 ~~~
 
-Trong lệnh biên dịch, thư mục **tests** là patch path để compiler xác định test thuộc module **com.example.billing**. Trong lệnh chạy, thư mục **test-out** chứa bytecode test và được patch vào cùng module.
+In the compile command, the **tests** directory serves as the patch path so the compiler recognizes the tests as belonging to **com.example.billing**. In the run command, the **test-out** directory contains test bytecode and is patched into the same module.
 
-**--patch-module** bổ sung hoặc thay thế class/resource theo thứ tự tìm kiếm của patch path. Patch path được tìm trước nội dung module gốc. Vì vậy, một class cùng tên trong patch path có thể che class cùng tên bên trong module. Hãy tránh trùng tên ngoài chủ đích kiểm thử thay thế implementation.
+**--patch-module** adds or replaces classes/resources according to the search order of the patch path. The patch path is searched before the original module's contents. Consequently, a class with the same name in the patch path can shadow a class of the same name inside the module. Avoid unintentional name collisions unless you intentionally test replacement implementations.
 
-Module descriptor gốc vẫn giữ vai trò xác định tên module, dependency, **exports**, **opens**, **uses** và **provides**. Patch path không phải nơi thay thế **module-info.java** và không tạo ra một module mới.
+The original module descriptor still governs the module name, dependencies, **exports**, **opens**, **uses**, and **provides**. The patch path is not a place to replace **module-info.java** and does not create a new module.
 
-## 3. Vì sao test được patch vào module có thể truy cập package nội bộ?
+## 3. Why Can Patched Tests Access Internal Packages?
 
-Khi test class được patch vào **com.example.billing**, JVM xem test class là một phần của named module đó. Nếu test và class cần kiểm tra cùng package, các quy tắc truy cập package-private của Java cho phép test gọi thành viên package-private.
+When a test class is patched into **com.example.billing**, the JVM treats the test class as part of that named module. If the test and the class under test share the same package, Java's package-private access rules allow the test to invoke package-private members.
 
-Điều này hữu ích khi:
+This is useful when:
 
-- Kiểm thử thuật toán nội bộ mà không muốn biến class implementation thành public.
-- Kiểm tra class trong package không export.
-- Kiểm thử tương tác giữa các class trong cùng module.
-- Thay thế một class/resource của module bằng bản thử nghiệm có kiểm soát.
-- Tích hợp test framework cần chạy test trong module đích.
+- Testing internal algorithms without making implementation classes public.
+- Testing classes in non-exported packages.
+- Testing interactions between classes within the same module.
+- Replacing a module class/resource with a controlled test implementation.
+- Integrating a test framework that needs to run tests inside the target module.
 
-**--patch-module** không xóa bỏ mọi quy tắc truy cập của Java. Ví dụ, một class khác package vẫn không thể gọi method package-private chỉ vì nó thuộc cùng module. Thành viên **private** vẫn tuân theo quyền truy cập cấp class; nếu dùng reflection để truy cập sâu, vẫn phải tuân theo các điều kiện của reflection và module.
+**--patch-module** does not abolish all Java access rules. For instance, a class in a different package still cannot call a package-private method merely because it belongs to the same module. **private** members still obey class-level access control; if deep reflection is used, reflection and module access conditions still apply.
 
-Cũng cần phân biệt quyền truy cập nội bộ của test với quyền của module bên ngoài. Patch test vào module đích không có nghĩa package đó được export cho module khác.
+Also distinguish internal test access from external module access. Patching tests into the target module does not mean that package becomes exported to other modules.
 
-## 4. Ví dụ hoàn chỉnh: test package-private class mà không export package nội bộ
+## 4. Complete Example: Testing a Package-Private Class Without Exporting the Internal Package
 
-Ví dụ tạo một module **com.example.app** chỉ có package nội bộ. Class **PricingPolicy** không public và method **applyDiscount** có phạm vi package. Test được biên dịch và chạy như một phần của module này.
+This example creates a **com.example.app** module containing only an internal package. The **PricingPolicy** class is non-public and the **applyDiscount** method is package-private. The test is compiled and run as part of this module.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 project/
@@ -104,16 +104,16 @@ project/
   test-out/
 ~~~
 
-**Tệp src/com.example.app/module-info.java:**
+**File src/com.example.app/module-info.java:**
 
 ~~~java
 module com.example.app {
 }
 ~~~
 
-Module không export package nào. Đây là chủ ý của ví dụ: implementation chỉ được sử dụng bên trong module.
+The module exports no packages. This is intentional: the implementation is used only inside the module.
 
-**Tệp src/com.example.app/com/example/app/internal/PricingPolicy.java:**
+**File src/com.example.app/com/example/app/internal/PricingPolicy.java:**
 
 ~~~java
 package com.example.app.internal;
@@ -128,9 +128,9 @@ final class PricingPolicy {
 }
 ~~~
 
-Class và method đều không public. Chúng không tạo thành API cho module khác.
+Both the class and the method are non-public. They do not form an API for other modules.
 
-**Tệp tests/com/example/app/internal/PricingPolicyTest.java:**
+**File tests/com/example/app/internal/PricingPolicyTest.java:**
 
 ~~~java
 package com.example.app.internal;
@@ -146,41 +146,41 @@ public class PricingPolicyTest {
 }
 ~~~
 
-Test nằm trong cùng package với class cần kiểm tra. Khi test được patch vào **com.example.app**, nó có thể gọi method package-private **applyDiscount**.
+The test resides in the same package as the class under test. When the test is patched into **com.example.app**, it can invoke the package-private **applyDiscount** method.
 
-Biên dịch module production trước:
+Compile the production module first:
 
 ~~~bash
 javac --release 17 -d mods/com.example.app src/com.example.app/module-info.java src/com.example.app/com/example/app/internal/PricingPolicy.java
 ~~~
 
-Biên dịch test và khai báo patch path ở giai đoạn compile:
+Compile the test and declare the patch path at compile time:
 
 ~~~bash
 javac --release 17 --module-path mods --patch-module com.example.app=tests -d test-out tests/com/example/app/internal/PricingPolicyTest.java
 ~~~
 
-Chạy test và patch thư mục bytecode test vào module:
+Run the test and patch the test bytecode directory into the module:
 
 ~~~bash
 java --module-path mods --patch-module com.example.app=test-out -m com.example.app/com.example.app.internal.PricingPolicyTest
 ~~~
 
-Kết quả chính xác:
+Expected output:
 
 ~~~text
 Discounted price: 8500
 ~~~
 
-Test đã gọi được method package-private mà không cần khai báo **exports com.example.app.internal**. Package nội bộ vẫn không được công bố cho module khác.
+The test successfully invoked the package-private method without declaring **exports com.example.app.internal**. The internal package remains unexposed to other modules.
 
-Nếu bỏ **--patch-module** ở bước biên dịch hoặc chạy, test không còn được xử lý như thành viên của module đích. Tùy cách tổ chức source và module path, compiler hoặc JVM có thể báo lỗi package không được export, package không thuộc module hoặc không tìm thấy class test.
+If **--patch-module** is omitted at either compile time or runtime, the test is no longer treated as a member of the target module. Depending on source layout and module path, the compiler or JVM may report that the package is not exported, the package does not belong to the module, or the test class cannot be found.
 
-## 5. Dùng patch-module để thay class/resource trong test
+## 5. Using patch-module to Replace Classes/Resources in Tests
 
-Ngoài việc đưa test class vào module, patch path còn có thể chứa một class thay thế class cùng tên trong module. JVM tìm class trong patch path trước nội dung module gốc.
+In addition to adding test classes into a module, the patch path can contain a class that replaces a same-named class inside the module. The JVM searches for classes in the patch path before the original module's contents.
 
-Một tình huống có thể gặp là kiểm thử tích hợp với implementation thay thế:
+A typical scenario is integration testing with a substitute implementation:
 
 ~~~text
 mods/
@@ -190,112 +190,112 @@ test-patch/
   com/example/billing/internal/RemoteGateway.class
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 java --module-path mods --patch-module com.example.billing=test-patch -m com.example.billing/com.example.billing.api.Main
 ~~~
 
-JVM nạp **RemoteGateway.class** từ **test-patch** trước class cùng tên trong module gốc. Test có thể dùng fake gateway hoặc implementation kiểm thử để kiểm tra phần còn lại của module mà không gọi dịch vụ bên ngoài.
+The JVM loads **RemoteGateway.class** from **test-patch** before the same-named class in the original module. Tests can use a fake gateway or test implementation to verify the rest of the module without calling external services.
 
-Cách thay class theo tên phải được quản lý cẩn thận:
+Replacing classes by name must be managed carefully:
 
-- Class thay thế phải tương thích với các kiểu và chữ ký mà code gọi mong đợi.
-- Patch path phải chứa đúng package và tên class.
-- Test cần kiểm tra cả trường hợp patch được áp dụng và trường hợp chạy với module gốc.
-- Không để patch path kiểm thử lọt vào artifact hoặc lệnh chạy production.
-- Không dùng fake implementation để che giấu lỗi tích hợp thật; vẫn cần kiểm thử tích hợp với dependency thật ở môi trường phù hợp.
+- The replacement class must be compatible with the types and signatures expected by calling code.
+- The patch path must preserve the exact package and class name.
+- Tests should verify both the patched scenario and execution against the original module.
+- Never allow test patch paths to leak into production artifacts or launch commands.
+- Do not use fake implementations to mask real integration bugs; integration tests against real dependencies are still needed in appropriate environments.
 
-Nếu chỉ cần thay dependency trong test, dependency injection hoặc interface có thể là giải pháp dễ bảo trì hơn. Patch module hữu ích khi ranh giới module hoặc cấu trúc class cũ khiến cách thay thế thông thường không phù hợp.
+If you only need to swap a dependency in tests, dependency injection or interfaces can be a more maintainable solution. Patching a module is useful when module boundaries or legacy class structures make standard substitution impractical.
 
-## 6. Phân biệt --patch-module với các tùy chọn module khác
+## 6. Distinguishing --patch-module from Other Module Options
 
-Các tùy chọn JPMS thường xuất hiện cùng nhau nhưng giải quyết các vấn đề khác nhau.
+JPMS options often appear together, but solve different problems.
 
-| Tùy chọn | Tác dụng | Khi nào cân nhắc |
+| Option | Effect | When to Consider |
 |---|---|---|
-| **--patch-module** | Bổ sung hoặc thay class/resource trong một module | Đưa test vào module đích hoặc thay implementation/resource có kiểm soát |
-| **--add-reads** | Thêm quan hệ đọc module tại runtime/compile theo công cụ | Module cần đọc một module khác nhưng descriptor chưa khai báo |
-| **--add-exports** | Export package cho module đích | Cần truy cập kiểu public trong package chưa được export |
-| **--add-opens** | Mở package cho deep reflection | Framework cần truy cập field/constructor/method không public bằng reflection |
-| **--module-path** | Chỉ định nơi tìm named module | Cấu hình đường dẫn module khi biên dịch hoặc chạy |
+| **--patch-module** | Adds or replaces classes/resources in a module | Injecting tests into a target module or performing controlled implementation/resource replacement |
+| **--add-reads** | Adds a module read edge at runtime/compile time per tool | A module needs to read another module not declared in its descriptor |
+| **--add-exports** | Exports a package to a target module | Needing access to public types in an unexported package |
+| **--add-opens** | Opens a package for deep reflection | A framework needs reflection access to non-public fields/constructors/methods |
+| **--module-path** | Specifies where to find named modules | Configuring the module path at compile time or runtime |
 
-Không chọn **--add-exports** hoặc **--add-opens** chỉ vì test không truy cập được package-private class. Nếu mục tiêu là đưa test vào chính module để kiểm tra package nội bộ, **--patch-module** mô tả đúng ý định hơn.
+Do not pick **--add-exports** or **--add-opens** merely because a test cannot access a package-private class. If the goal is to place tests inside the module itself to test internal packages, **--patch-module** expresses that intent more accurately.
 
-Ngược lại, nếu test chạy trong một module riêng và cần kiểm tra package bằng reflection, patch test vào module đích có thể không phải kiến trúc mong muốn. Khi đó, cân nhắc **opens** hoặc **--add-opens** cho đúng module nhận quyền. Nếu cần biên dịch và import API public, dùng **exports** hoặc **--add-exports**.
+Conversely, if tests run in a separate module and need to inspect a package via reflection, patching tests into the target module may not be the desired architecture. In that case, consider **opens** or **--add-opens** for the appropriate receiving module. If you need to compile against and import public APIs, use **exports** or **--add-exports**.
 
-## 7. Giới hạn và rủi ro khi dùng
+## 7. Limitations and Risks
 
-**--patch-module** là công cụ mạnh vì nó thay đổi tập class/resource mà module nhìn thấy trong một lần chạy. Dùng không đúng có thể làm kết quả test khác với ứng dụng production.
+**--patch-module** is a powerful tool because it alters the set of classes/resources a module sees during a run. Misuse can cause test results to diverge from the production application.
 
-Các giới hạn cần nhớ:
+Limitations to keep in mind:
 
-1. **Không sửa module descriptor:** patch path không thay đổi **module-info.class**, tên module, dependency hoặc directive của module.
-2. **Không tự tạo quyền deep reflection:** patch class vào module không biến private member thành public. Quy tắc reflection vẫn áp dụng.
-3. **Không thay thế module path:** patch path bổ sung nội dung cho một module đã tồn tại; nó không thay thế việc resolve module đích.
-4. **Có thể che class gốc:** class cùng tên trong patch path được ưu tiên. Một bản thay thế sai chữ ký có thể gây lỗi linkage hoặc hành vi khác.
-5. **Không phù hợp để cấu hình production tùy tiện:** patch runtime có thể làm artifact chạy khác nội dung đã build và khó tái hiện lỗi.
-6. **Cẩn trọng với package của JDK:** patch các module nền tảng như **java.base** chỉ nên dành cho phát triển JDK hoặc thử nghiệm đặc biệt có kiểm soát. Ứng dụng thông thường nên dùng API được hỗ trợ.
-7. **Không nhầm quyền module với quyền Java:** cùng module không đồng nghĩa mọi class có thể truy cập private member của nhau.
-8. **Build tool phải truyền option tới đúng tiến trình:** test runner có thể fork JVM riêng. Cần cấu hình patch option cho cả compiler và test JVM khi cần.
+1. **Does not modify the module descriptor:** the patch path does not change **module-info.class**, the module name, dependencies, or module directives.
+2. **Does not automatically grant deep reflection:** patching a class into a module does not make private members public. Reflection rules still apply.
+3. **Does not replace the module path:** the patch path supplements an existing module; it does not replace resolving the target module.
+4. **Can shadow original classes:** a same-named class in the patch path takes precedence. A replacement with mismatched signatures can cause linkage errors or altered behavior.
+5. **Not suitable for arbitrary production configuration:** runtime patching can cause an artifact to execute differently from how it was built and make bugs hard to reproduce.
+6. **Be cautious with JDK packages:** patching platform modules like **java.base** should be reserved for JDK development or specially controlled experiments. Regular applications should use supported APIs.
+7. **Do not confuse module access with Java language access:** being in the same module does not mean every class can access another class's private members.
+8. **Build tools must pass options to the right processes:** test runners may fork separate JVMs. Patch options must be configured for both the compiler and the test JVM as needed.
 
-## 8. Tích hợp với build và test framework
+## 8. Integrating with Build and Test Frameworks
 
-Trong dự án Maven hoặc Gradle, không nên tự ghép lệnh shell thủ công trong mọi lần build. Hãy cấu hình test framework hoặc plugin để:
+In Maven or Gradle projects, do not manually assemble shell commands for every build. Configure the test framework or plugin to:
 
-- Biên dịch production module vào output riêng.
-- Biên dịch test source với **--patch-module** trỏ tới module cần kiểm thử.
-- Chạy test JVM với **--patch-module** trỏ tới thư mục chứa test class.
-- Giữ module path và patch path nhất quán giữa compile và runtime.
-- Chỉ bật cấu hình này trong task/test profile.
-- Kiểm tra lệnh cuối cùng mà plugin truyền cho **javac** và JVM, đặc biệt khi test runner fork process.
+- Compile production modules into a separate output directory.
+- Compile test sources with **--patch-module** pointing to the module under test.
+- Run the test JVM with **--patch-module** pointing to the test classes directory.
+- Keep module path and patch path consistent between compile time and runtime.
+- Enable this configuration only within test tasks/profiles.
+- Inspect the final command passed by the plugin to **javac** and the JVM, especially when the test runner forks a process.
 
-Một số test framework hoặc build plugin có hỗ trợ module path và patch module riêng. Cấu hình cụ thể phụ thuộc phiên bản Maven/Gradle, plugin compiler, test runner và cách tổ chức module. Hãy dùng tài liệu của đúng phiên bản plugin trong dự án; không sao chép cấu hình từ một bản plugin khác mà chưa kiểm tra.
+Some test frameworks or build plugins provide dedicated support for module path and patch-module handling. Exact configuration depends on the Maven/Gradle version, compiler plugin, test runner, and module layout. Consult the documentation for the exact plugin version used in your project; do not copy configuration from a different plugin version without verifying it.
 
-Nếu dự án dùng JUnit, test class có thể được patch vào module rồi được JUnit engine phát hiện theo cấu hình test runner. Việc patch module không tự khởi chạy JUnit và cũng không thay thế dependency của JUnit; nó chỉ quyết định test class thuộc module nào khi được biên dịch/nạp.
+If the project uses JUnit, test classes can be patched into the module and discovered by the JUnit engine according to test runner configuration. Patching a module does not launch JUnit on its own and does not replace JUnit dependencies; it only determines which module the test classes belong to when compiled and loaded.
 
-## 9. Quy trình lựa chọn trong thực tế
+## 9. Practical Decision Workflow
 
-Trước khi thêm **--patch-module**, hãy trả lời lần lượt:
+Before adding **--patch-module**, answer these questions in order:
 
-1. Test cần kiểm tra hành vi công khai hay chi tiết package-private?
-2. Package nội bộ có thực sự cần được kiểm tra trực tiếp, hay test qua API public là đủ?
-3. Test cần là thành viên của named module đích hay cần chạy như một module riêng?
-4. Nếu test cần truy cập package-private, có thể đặt test cùng package và patch vào module không?
-5. Test có cần thay một class/resource cụ thể để mô phỏng dependency không?
-6. Cấu hình patch được giới hạn trong test task và không lọt vào lệnh chạy production chưa?
-7. Có kiểm thử cả trường hợp dùng class/resource gốc và trường hợp patch chưa?
-8. Sau khi nâng JDK hoặc build plugin, compile command và test JVM command có còn đúng không?
+1. Does the test need to verify public behavior or package-private details?
+2. Does the internal package truly need direct testing, or is testing through the public API sufficient?
+3. Should tests be members of the target named module or run as a separate module?
+4. If tests need package-private access, can tests be placed in the same package and patched into the module?
+5. Does the test need to replace a specific class/resource to stub a dependency?
+6. Is the patch configuration scoped strictly to test tasks so it cannot leak into production launch commands?
+7. Have both the original class/resource path and the patched path been tested?
+8. After upgrading the JDK or build plugins, are the compile command and test JVM command still accurate?
 
-Ưu tiên kiểm thử qua API công khai để test ít phụ thuộc implementation. Dùng **--patch-module** khi cần kiểm tra chi tiết bên trong module và có lý do rõ ràng để đặt test vào cùng module. Nếu dùng thường xuyên, hãy ghi lại module đích, patch path, mục tiêu và nơi cấu hình để người bảo trì hiểu vì sao tùy chọn tồn tại.
+Prefer testing via public APIs so tests remain less coupled to implementation details. Use **--patch-module** when you need to test module internals and have a clear reason to place tests inside the same module. If used regularly, document the target module, patch path, purpose, and configuration location so maintainers understand why the option exists.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Compiler báo package không được export | Test đang được biên dịch như module ngoài, không phải phần của module đích | Dùng **javac --patch-module** với đúng tên module và patch path |
-| Runtime không tìm thấy class test | Chỉ patch ở bước compile hoặc patch sai thư mục bytecode lúc chạy | Truyền **--patch-module** cho JVM và trỏ tới test output |
-| Test không gọi được method package-private | Test không nằm cùng package hoặc không được patch vào đúng module | Kiểm tra package khai báo và tên module trong option |
-| Class gốc vẫn được nạp | Patch path sai cấu trúc thư mục, sai module hoặc không chứa class đúng tên | Kiểm tra đường dẫn package, tên class và patch path |
-| Runtime lỗi **NoSuchMethodError** hoặc **LinkageError** | Class thay thế không tương thích với chữ ký mà module mong đợi | Đồng bộ API/chữ ký hoặc chỉ patch đúng resource cần thay |
-| Test chạy được nhưng production cũng dùng fake | Patch option bị đưa vào cấu hình chạy production | Giới hạn patch trong task/profile kiểm thử và kiểm tra lệnh JVM production |
-| Đã patch nhưng vẫn không đọc được private field | Patch module không bỏ qua quy tắc truy cập private/reflection | Dùng API phù hợp hoặc mở package có kiểm soát nếu thực sự cần deep reflection |
-| Dùng **--patch-module** thay cho **--add-opens** | Nhầm việc thêm class vào module với việc cấp quyền reflection cho module khác | Chọn option theo mục tiêu: patch class/resource hay mở package |
+| Compiler reports package is not exported | Tests are being compiled as an external module rather than part of the target module | Use **javac --patch-module** with the exact module name and patch path |
+| Runtime cannot find the test class | Patched only at compile time or patched the wrong bytecode directory at runtime | Pass **--patch-module** to the JVM pointing to the test output |
+| Test cannot call package-private method | Test is not in the same package or not patched into the right module | Verify the declared package and the module name in the option |
+| Original class is still loaded | Wrong patch path directory structure, wrong module, or missing class with the right name | Check package paths, class name, and patch path |
+| Runtime **NoSuchMethodError** or **LinkageError** | Replacement class is incompatible with signatures expected by the module | Align APIs/signatures or patch only the exact resource needing replacement |
+| Tests pass, but production also uses the fake | Patch option leaked into production run configuration | Scope patching to test tasks/profiles and inspect the production JVM command |
+| Patched, yet still cannot read private fields | Patch module does not bypass private/reflection access rules | Use appropriate APIs or open the package in a controlled manner if deep reflection is truly needed |
+| Using **--patch-module** instead of **--add-opens** | Confusing adding classes to a module with granting reflection access to another module | Choose the option based on intent: patching classes/resources vs. opening a package |
 
-## 11. Checklist trước khi sử dụng
+## 11. Pre-Use Checklist
 
-- [ ] Module đích là named module đã được resolve.
-- [ ] Patch path chứa đúng class/resource cần bổ sung hoặc thay thế.
-- [ ] Test source được biên dịch với **javac --patch-module** khi cần cùng module.
-- [ ] Test bytecode được patch vào module đích khi chạy.
-- [ ] Test package-private nằm trong đúng package.
-- [ ] Không giả định **--patch-module** tự mở private member hoặc export package.
-- [ ] Không patch module descriptor hoặc dựa vào patch để thay đổi dependency.
-- [ ] Patch chỉ áp dụng cho test/build task cần thiết.
-- [ ] Test chạy với module gốc và patch path đúng như dự kiến.
-- [ ] Build log hoặc command line có thể truy vết option và patch path.
+- [ ] The target module is a resolved named module.
+- [ ] The patch path contains the exact classes/resources to add or replace.
+- [ ] Test sources are compiled with **javac --patch-module** when belonging to the same module.
+- [ ] Test bytecode is patched into the target module at runtime.
+- [ ] Package-private tests reside in the matching package.
+- [ ] Do not assume **--patch-module** opens private members or exports packages.
+- [ ] Do not patch the module descriptor or rely on patching to change dependencies.
+- [ ] Patching is applied only to the necessary test/build tasks.
+- [ ] Tests run against both the original module and the patch path as intended.
+- [ ] Build logs or command lines allow tracing the option and patch path.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Java SE 25 — javac command: --patch-module](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
 - [Java SE 25 — java command: --patch-module](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)

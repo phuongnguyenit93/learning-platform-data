@@ -1,47 +1,47 @@
-# CountDownLatch, Semaphore, barrier và phối hợp luồng trong Java 27
+# CountDownLatch, Semaphore, Barriers, and Thread Coordination in Java 27
 
-Khi nhiều luồng cùng xử lý một công việc, chúng không chỉ cần chạy đồng thời mà còn phải **phối hợp đúng thời điểm**. Có lúc một luồng cần đợi mọi tác vụ hoàn thành; có lúc ứng dụng chỉ cho phép tối đa một số tác vụ cùng truy cập tài nguyên; và có lúc tất cả worker phải hoàn thành vòng hiện tại trước khi bước sang vòng tiếp theo.
+When multiple threads work on a task together, they must not only run concurrently, but also **coordinate at the right moments**. Sometimes one thread must wait for all tasks to finish; sometimes an application allows at most a fixed number of tasks to access a resource concurrently; and sometimes all workers must complete the current round before advancing to the next.
 
-Trong **Java SE 27**, gói `java.util.concurrent` cung cấp các công cụ phối hợp quan trọng:
+In **Java SE 27**, the `java.util.concurrent` package provides essential coordination tools:
 
-- **`CountDownLatch`**: một hoặc nhiều luồng đợi bộ đếm giảm về 0, thích hợp cho **điểm đồng bộ dùng một lần**.
-- **`Semaphore`**: quản lý số **permit**, thường dùng để giới hạn số tác vụ cùng truy cập một tài nguyên.
-- **`CyclicBarrier`**: một nhóm luồng có số thành viên cố định chờ nhau ở cuối **mỗi vòng xử lý**.
-- **`Phaser`**: một barrier nhiều giai đoạn linh hoạt hơn, cho phép đăng ký và hủy đăng ký các bên tham gia.
+- **`CountDownLatch`**: one or more threads wait for a counter to reach 0, suited for a **one-shot synchronization point**.
+- **`Semaphore`**: manages a count of **permits**, commonly used to limit concurrent access to a resource.
+- **`CyclicBarrier`**: a fixed-size group of threads waits for one another at the end of **each processing round**.
+- **`Phaser`**: a more flexible multi-phase barrier allowing participants to register and deregister dynamically.
 
-Bài thuộc chương **Nền tảng lập trình đồng thời**, tập trung vào ngữ nghĩa, các ví dụ Java 27 và điều kiện sử dụng an toàn. Chúng ta cũng phân biệt các synchronizer này với `Future`, `CompletableFuture`, executor và virtual threads. Mọi API trong bài đều có giá trị sử dụng trong Java hiện đại.
+This lesson belongs to the **Concurrency Fundamentals** chapter and focuses on semantics, Java 27 examples, and safe usage conditions. We also distinguish these synchronizers from `Future`, `CompletableFuture`, executors, and virtual threads. Every API in this lesson remains valid and applicable in modern Java.
 
-## 1. Phân biệt bốn bài toán phối hợp
+## 1. Distinguishing four coordination problems
 
-Giả sử một ứng dụng xử lý báo cáo:
+Suppose an application processes reports:
 
-1. Có bốn worker xử lý bốn phần dữ liệu. Luồng điều phối chỉ được tạo báo cáo cuối khi cả bốn đã xong.
-2. Dù có hàng trăm yêu cầu, hệ thống chỉ cho phép tối đa ba yêu cầu cùng dùng dịch vụ bên ngoài.
-3. Một thuật toán mô phỏng có năm worker. Sau mỗi vòng, tất cả phải gặp nhau trước khi bắt đầu vòng tiếp.
-4. Một quy trình nhiều giai đoạn có thể bổ sung hoặc rút bớt worker trong thời gian chạy.
+1. Four workers process four data partitions. The coordinator thread may generate the final report only once all four finish.
+2. Even with hundreds of requests, the system allows at most three concurrent calls to an external service.
+3. A simulation algorithm has five workers. After each round, all must meet before starting the next round.
+4. A multi-stage workflow may add or remove workers at runtime.
 
-Bốn trường hợp tương ứng:
+The four matching scenarios:
 
-| Bài toán | Công cụ | Cơ chế |
+| Problem | Tool | Mechanism |
 |---|---|---|
-| Đợi N tín hiệu hoặc mở một cổng khởi động | `CountDownLatch` | Đếm ngược về 0, chỉ mở một lần |
-| Giới hạn số tác vụ đang sử dụng tài nguyên | `Semaphore` | Lấy và trả permit |
-| Đồng bộ N worker cố định qua nhiều vòng | `CyclicBarrier` | Đợi đủ N parties ở mỗi vòng |
-| Đồng bộ nhiều giai đoạn với số party thay đổi | `Phaser` | Đăng ký, báo đến và chờ phase tăng |
+| Wait for N signals or open a start gate | `CountDownLatch` | Counts down to 0, opens only once |
+| Limit concurrent tasks using a resource | `Semaphore` | Acquire and release permits |
+| Synchronize fixed N workers across multiple rounds | `CyclicBarrier` | Waits for all N parties on each round |
+| Multi-phase synchronization with changing party counts | `Phaser` | Register, arrive, and await phase advance |
 
-**Một semaphore có ba permit không có nghĩa là đợi ba tác vụ hoàn thành; một latch có count 3 cũng không có nghĩa là tối đa ba tác vụ được chạy đồng thời.**
+**A semaphore with three permits does not mean waiting for three tasks to complete; a latch with count 3 does not mean at most three tasks run concurrently.**
 
-### 1.1. Synchronization khác mutual exclusion và scheduling
+### 1.1. Synchronization differs from mutual exclusion and scheduling
 
-- **Synchronization** xác định thời điểm một luồng được phép tiếp tục so với luồng khác.
-- **Mutual exclusion** bảo vệ một khu vực để chỉ một hoặc một số luồng nhất định được truy cập cùng lúc.
-- **Scheduling** quyết định công việc thực thi trên thread nào và khi nào, thường do executor/runtime điều phối.
+- **Synchronization** determines when one thread is allowed to proceed relative to another.
+- **Mutual exclusion** protects a region so only one or a bounded set of threads access it simultaneously.
+- **Scheduling** decides which thread runs work and when, typically managed by the executor/runtime.
 
-Một barrier không tự chọn thread để chạy. Semaphore không tự tạo thread. Latch không tự thu thập kết quả hoặc ngoại lệ của worker.
+A barrier does not choose which thread executes. A semaphore does not create threads. A latch does not automatically collect worker results or exceptions.
 
-## 2. Chạy tác vụ bằng ExecutorService trong Java 27
+## 2. Running tasks with ExecutorService in Java 27
 
-Các ví dụ sử dụng `ExecutorService` để quản lý vòng đời tác vụ thay vì tạo thủ công nhiều thread.
+The examples use `ExecutorService` to manage task lifecycles rather than manually creating many threads.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -53,16 +53,16 @@ public class ExecutorExample {
                      Executors.newFixedThreadPool(3)) {
 
             executor.submit(() ->
-                    System.out.println("Một tác vụ đang chạy")
+                    System.out.println("A task is running")
             );
         }
     }
 }
 ~~~
 
-`Executors.newFixedThreadPool(3)` dùng một pool tối đa ba platform worker threads cho các tác vụ nộp vào. Trên Java 27, `ExecutorService` có thể dùng với try-with-resources để đóng executor theo hợp đồng của `close()`.
+`Executors.newFixedThreadPool(3)` uses a pool of up to three platform worker threads for submitted tasks. In Java 27, `ExecutorService` can be used with try-with-resources to close the executor per `close()`'s contract.
 
-Java còn có **virtual threads**:
+Java also provides **virtual threads**:
 
 ~~~java
 try (ExecutorService executor =
@@ -74,26 +74,26 @@ try (ExecutorService executor =
 }
 ~~~
 
-Virtual threads có ích khi nhiều tác vụ chủ yếu chờ I/O, nhưng **không làm phép tính CPU tự động nhanh hơn** và không loại bỏ deadlock logic. Nếu một party không bao giờ đến barrier, dùng virtual threads không sửa được điều kiện chờ sai.
+Virtual threads help when many tasks mostly wait on I/O, yet **they do not make CPU computations automatically faster** and do not eliminate logic deadlocks. If a party never reaches a barrier, virtual threads will not fix a broken wait condition.
 
-## 3. CountDownLatch: đợi count giảm về 0
+## 3. CountDownLatch: waiting for count to reach 0
 
-`CountDownLatch` được khởi tạo với một giá trị đếm không âm:
+`CountDownLatch` is initialized with a non-negative count:
 
 ~~~java
 CountDownLatch done = new CountDownLatch(3);
 ~~~
 
-Các phương thức chính:
+Main methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `countDown()` | Nếu count lớn hơn 0, giảm đi 1; khi về 0, giải phóng các bên đang chờ |
-| `await()` | Chờ đến khi count bằng 0, trừ khi bị interrupt |
-| `await(timeout, unit)` | Chờ có thời hạn; trả `true` nếu count đạt 0, `false` nếu hết hạn |
-| `getCount()` | Trả count hiện tại, hữu ích cho quan sát và chẩn đoán |
+| `countDown()` | If count is greater than 0, decrements by 1; upon reaching 0, releases waiting parties |
+| `await()` | Waits until count equals 0, unless interrupted |
+| `await(timeout, unit)` | Bounded wait; returns `true` if count reaches 0, `false` if timed out |
+| `getCount()` | Returns current count, useful for observation and diagnostics |
 
-Minh họa:
+Illustration:
 
 ~~~text
 CountDownLatch(3)
@@ -103,25 +103,25 @@ Worker C: countDown() -> count = 1
 Worker B: countDown() -> count = 0
                              |
                              v
-                     await() đi tiếp
+                     await() proceeds
 ~~~
 
-Thứ tự worker gọi `countDown()` không quan trọng.
+The order in which workers call `countDown()` does not matter.
 
-### 3.1. One-shot: không reset được
+### 3.1. One-shot: cannot be reset
 
-Khi count đã về 0:
+Once count reaches 0:
 
-- Các lời gọi `await()` về sau trả ngay.
-- Gọi `countDown()` thêm không làm count âm.
-- Không có `reset()`.
-- Muốn chờ một nhóm sự kiện mới, tạo latch mới hoặc xem xét `CyclicBarrier`/`Phaser` khi các bên cần tái đồng bộ qua nhiều vòng.
+- Subsequent `await()` calls return immediately.
+- Extra `countDown()` calls do not make count negative.
+- There is no `reset()`.
+- To await a new batch of events, create a new latch or consider `CyclicBarrier`/`Phaser` when parties must resynchronize across rounds.
 
-`CountDownLatch(1)` là một cổng khởi động đơn giản: nhiều worker cùng đợi tín hiệu từ một coordinator.
+`CountDownLatch(1)` serves as a simple start gate: multiple workers wait together for a signal from one coordinator.
 
-## 4. Ví dụ hoàn chỉnh: cổng khởi động và đợi mọi worker
+## 4. Complete example: start gate and waiting for all workers
 
-Ba worker cùng đợi bắt đầu, sau đó làm công việc độc lập. Luồng chính đợi tất cả kết thúc và cần biết nếu task có lỗi.
+Three workers wait together to start, then perform independent work. The main thread waits for all to finish and needs to know if any task failed.
 
 ~~~java
 import java.util.ArrayList;
@@ -158,19 +158,19 @@ public class LatchCoordinationDemo {
                         startGate.await();
 
                         System.out.println(
-                                "Worker " + workerId + " bắt đầu"
+                                "Worker " + workerId + " started"
                         );
 
                         long result = (long) workerId * workerId;
 
                         System.out.println(
                                 "Worker " + workerId
-                                + " có kết quả " + result
+                                + " produced result " + result
                         );
 
                         return null;
                     } finally {
-                        // Báo tác vụ đã thoát, kể cả khi có lỗi.
+                        // Signal task exited, even on error.
                         finished.countDown();
                     }
                 };
@@ -178,7 +178,7 @@ public class LatchCoordinationDemo {
                 futures.add(executor.submit(job));
             }
 
-            System.out.println("Mở cổng bắt đầu");
+            System.out.println("Opening start gate");
             startGate.countDown();
 
             if (!finished.await(5, TimeUnit.SECONDS)) {
@@ -187,57 +187,57 @@ public class LatchCoordinationDemo {
                 }
 
                 throw new TimeoutException(
-                        "Có worker chưa kết thúc đúng hạn"
+                        "A worker did not finish within the deadline"
                 );
             }
 
-            // Latch không chứa kết quả hoặc exception.
+            // The latch carries neither results nor exceptions.
             for (Future<Void> future : futures) {
                 future.get();
             }
 
-            System.out.println("Tất cả worker thành công");
+            System.out.println("All workers succeeded");
         }
     }
 }
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `startGate` có count 1, các worker chờ đến khi coordinator gọi `countDown()`.
-2. `finished` có count bằng số task đã nộp.
-3. `finally` bảo đảm worker đã bắt đầu thực thi phần thân lambda sẽ gửi tín hiệu kết thúc ngay cả khi bị lỗi.
-4. `finished.await(5, TimeUnit.SECONDS)` tránh việc đợi vô hạn khi một worker không kết thúc.
-5. `Future.get()` nhận ngoại lệ nếu tác vụ thất bại; latch **không tự truyền exception**.
+1. `startGate` has count 1; workers wait until the coordinator calls `countDown()`.
+2. `finished` has count equal to the number of submitted tasks.
+3. `finally` ensures a worker that entered the lambda body signals completion even if an error occurs.
+4. `finished.await(5, TimeUnit.SECONDS)` prevents waiting indefinitely if a worker never finishes.
+5. `Future.get()` receives exceptions if a task fails; the latch **does not propagate exceptions on its own**.
 
-Thứ tự log của các worker không được bảo đảm.
+Log ordering across workers is not guaranteed.
 
-**Giới hạn cần hiểu:** `Future.cancel(true)` yêu cầu hủy và có thể interrupt task, nhưng không bảo đảm một tác vụ không hợp tác dừng ngay. `ExecutorService.close()` cũng có thể tiếp tục đợi các task hoàn tất; timeout ở latch không tự giới hạn thời gian đóng executor. Hệ thống sản xuất cần chính sách hủy và deadline tổng thể riêng.
+**Limitation to note:** `Future.cancel(true)` requests cancellation and may interrupt the task, yet does not guarantee an uncooperative task stops immediately. `ExecutorService.close()` may also keep waiting for tasks to finish; a timeout on the latch does not automatically bound executor closure time. Production systems require dedicated cancellation policies and overall deadlines.
 
-### 4.1. Đếm số tác vụ đã thoát khác số tác vụ thành công
+### 4.1. Counting exited tasks differs from succeeded tasks
 
-Lời gọi `countDown()` trong `finally` xảy ra dù worker ném ngoại lệ. Vì vậy count về 0 chỉ nói rằng các task đã thoát khỏi đoạn mã liên quan, **không chứng minh thao tác nghiệp vụ đã thành công**.
+Calling `countDown()` in `finally` happens even if the worker throws an exception. Thus reaching count 0 only means tasks exited the relevant code block; it **does not prove business operations succeeded**.
 
-Nếu yêu cầu là có đủ N kết quả hợp lệ, hãy kiểm tra `Future` hoặc trạng thái thành công/thất bại rõ ràng. Đừng chỉ `countDown()` khi thành công rồi đợi vô thời hạn, vì khi một task lỗi, latch sẽ không thể về 0.
+If you require N valid results, inspect `Future` or explicit success/failure state. Do not call `countDown()` only on success while waiting indefinitely, because if a task fails, the latch can never reach 0.
 
-### 4.2. Sai count hoặc task không bao giờ được chạy
+### 4.2. Wrong count or tasks that never run
 
 ~~~java
 CountDownLatch done = new CountDownLatch(4);
 
-// Nếu chỉ có ba task có thể gọi countDown()
-// thì await() không có timeout có thể kẹt mãi.
+// If only three tasks can ever call countDown(),
+// an untimed await() can block forever.
 ~~~
 
-Nếu `submit` thất bại, task bị hủy trước khi bắt đầu hoặc hệ thống thoát sớm, coordinator phải bảo đảm count và tập task thực tế vẫn nhất quán. Một `finally` bên trong task không chạy nếu task chưa bao giờ được thực thi.
+If `submit` fails, a task is canceled before starting, or the system exits early, the coordinator must ensure the count and active task set stay consistent. A `finally` block inside a task never executes if the task never starts running.
 
-`getCount()` chỉ để quan sát tại một thời điểm; không dùng vòng bận kiểm tra count thay cho `await()`.
+`getCount()` is only for point-in-time observation; do not spin-poll `getCount()` in place of `await()`.
 
-## 5. Memory visibility của CountDownLatch
+## 5. Memory visibility of CountDownLatch
 
-Đồng bộ không chỉ là khiến thread đợi. Java Memory Model còn quy định quan hệ **happens-before** để đảm bảo một số ghi dữ liệu được luồng khác nhìn thấy đúng.
+Synchronization is not only about making threads wait. The Java Memory Model also defines **happens-before** relationships so certain data writes become properly visible to other threads.
 
-Với `CountDownLatch`, các hành động **trước** `countDown()` ở một luồng *happen-before* các hành động **sau khi `await()` tương ứng trả về thành công** ở luồng khác, sau khi count về 0.
+With `CountDownLatch`, actions **before** `countDown()` in one thread *happen-before* actions **after a matching `await()` returns normally** in another thread once count reaches 0.
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -258,40 +258,40 @@ ready.await();
 System.out.println(result.value); // 42
 ~~~
 
-Đây là đoạn minh họa khi `result`, `ready` đã được khai báo trong một phương thức thích hợp. Không cần mặc định dùng `volatile` cho mọi trường chỉ để truyền một giá trị đơn giản qua đồng bộ latch đã thiết kế đúng.
+This snippet illustrates the pattern assuming `result` and `ready` are declared inside an appropriate method. You do not need to default to `volatile` on every field merely to pass a simple value through a properly designed latch synchronization.
 
-Tuy nhiên, latch **không tự bảo vệ các ghi đồng thời** vào cùng một đối tượng trước khi count về 0. Nếu nhiều worker cùng cập nhật một biến với `counter++`, vẫn cần cơ chế an toàn như `AtomicInteger`, lock hoặc phân vùng dữ liệu.
+However, the latch **does not automatically protect concurrent writes** to the same object before count reaches 0. If multiple workers concurrently update a variable with `counter++`, you still need safe mechanisms like `AtomicInteger`, locks, or data partitioning.
 
-## 6. Semaphore: giới hạn số tác vụ đang giữ permit
+## 6. Semaphore: limiting tasks holding permits
 
-`Semaphore` duy trì số permit logic, không phải các đối tượng permit thật. Để dùng tài nguyên đang được hạn chế concurrency, một worker cần lấy permit bằng `acquire()`/`tryAcquire(...)` rồi trả bằng `release()` khi đã xong.
+`Semaphore` maintains a logical count of permits, not actual permit objects. To use a concurrency-limited resource, a worker acquires a permit via `acquire()`/`tryAcquire(...)` and returns it with `release()` when done.
 
 ~~~text
 Semaphore(2)
 
-Worker A: acquire -> vào ┐
-Worker B: acquire -> vào ├── tối đa hai permit đang được dùng
-Worker C: acquire -> đợi│
-                         |
+Worker A: acquire -> enter ┐
+Worker B: acquire -> enter ├── at most two permits in use
+Worker C: acquire -> wait │
+                          |
 Worker A: release --------+
-Worker C: lấy permit -> vào
+Worker C: acquires permit -> enter
 ~~~
 
-`Semaphore(2)` hạn chế tối đa hai tác vụ **đồng thời** nếu tất cả tuân thủ quy ước lấy/trả permit. Nó **không phải** rate limiter để giới hạn số request mỗi giây.
+`Semaphore(2)` limits concurrency to at most two **simultaneous** tasks if everyone obeys the acquire/release convention. It is **not** a rate limiter capping requests per second.
 
-Các phương thức:
+Methods:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| `acquire()` | Chờ và lấy một permit; hỗ trợ interruption |
-| `acquire(permits)` | Chờ đủ số permit yêu cầu |
-| `tryAcquire()` | Lấy ngay nếu có; trả boolean |
-| `tryAcquire(timeout, unit)` | Có thể chờ một thời hạn |
-| `release()` | Tăng số permit thêm 1 |
-| `release(permits)` | Trả nhiều permit |
-| `availablePermits()` | Số permit hiện có tại thời điểm hỏi |
+| `acquire()` | Waits and acquires one permit; supports interruption |
+| `acquire(permits)` | Waits for the requested number of permits |
+| `tryAcquire()` | Acquires immediately if available; returns boolean |
+| `tryAcquire(timeout, unit)` | Waits up to a timeout |
+| `release()` | Increases permit count by 1 |
+| `release(permits)` | Returns multiple permits |
+| `availablePermits()` | Current available permits at the moment queried |
 
-### 6.1. Ví dụ hoàn chỉnh: nhiều virtual threads, tối đa hai yêu cầu đồng thời
+### 6.1. Complete example: many virtual threads, at most two concurrent requests
 
 ~~~java
 import java.util.ArrayList;
@@ -317,7 +317,7 @@ public class SemaphoreDemo {
                 int taskId = i;
 
                 Callable<Void> task = () -> {
-                    // InterruptedException ở đây không lấy permit.
+                    // InterruptedException here does not acquire a permit.
                     limit.acquire();
 
                     try {
@@ -325,7 +325,7 @@ public class SemaphoreDemo {
 
                         try {
                             System.out.printf(
-                                    "Tác vụ %d, đang dùng tài nguyên=%d%n",
+                                    "Task %d, active resource users=%d%n",
                                     taskId,
                                     concurrent
                             );
@@ -336,7 +336,7 @@ public class SemaphoreDemo {
                             running.decrementAndGet();
                         }
                     } finally {
-                        // Chỉ release khi acquire đã thành công.
+                        // Release only when acquire succeeded.
                         limit.release();
                     }
                 };
@@ -352,9 +352,9 @@ public class SemaphoreDemo {
 }
 ~~~
 
-Ở mọi thời điểm, số tác vụ ở trong khu vực đang giữ permit không vượt quá hai nếu không có code khác thao tác sai với semaphore. Thứ tự các dòng log không cố định.
+At any point in time, the number of tasks inside the permit-guarded region never exceeds two unless other code misuses the semaphore. Log line order is not fixed.
 
-**Mẫu sử dụng chuẩn:**
+**Standard usage pattern:**
 
 ~~~java
 semaphore.acquire();
@@ -365,14 +365,14 @@ try {
 }
 ~~~
 
-Đoạn trên giả định các biến và phương thức được khai báo trong ngữ cảnh phù hợp. Đặt `acquire()` **trước** `try/finally` để không vô tình release permit chưa lấy được khi `acquire` ném `InterruptedException`.
+This snippet assumes variables and methods are declared in an appropriate context. Place `acquire()` **before** `try/finally` so an `InterruptedException` thrown by `acquire` does not accidentally release an unacquired permit.
 
-Khi cần timeout:
+When a timeout is needed:
 
 ~~~java
 if (!semaphore.tryAcquire(2, TimeUnit.SECONDS)) {
     throw new IllegalStateException(
-            "Không có permit trong thời hạn"
+            "No permit within deadline"
     );
 }
 
@@ -383,126 +383,126 @@ try {
 }
 ~~~
 
-Chỉ gọi `release()` nếu `tryAcquire` trả về `true`.
+Only call `release()` if `tryAcquire` returned `true`.
 
-### 6.2. Semaphore không có ownership theo thread
+### 6.2. Semaphore has no per-thread ownership
 
-Semaphore không ghi nhận thread nào là "chủ" của một permit. Về mặt API, một thread có thể `release()` dù chính nó không gọi `acquire()`.
+Semaphore does not track which thread "owns" a permit. At the API level, a thread can call `release()` even if it never called `acquire()`.
 
-Vì vậy, **release dư** có thể phá giới hạn concurrency:
+Consequently, **extra releases** can break the concurrency bound:
 
 ~~~java
 Semaphore permits = new Semaphore(2);
 
 permits.release();
-// Số permit có thể là 3 dù giới hạn dự kiến là 2.
+// Permit count may become 3 even though the intended limit was 2.
 ~~~
 
-Luôn đảm bảo mỗi lần lấy permit thành công có một lần trả tương ứng. Nếu lấy nhiều permit cùng lúc, phải trả đúng số đã lấy.
+Always ensure each successful permit acquisition has one matching release. If acquiring multiple permits at once, release the exact same number.
 
-Semaphore cũng **không tự bảo vệ mọi trạng thái chia sẻ**. Nếu có hai permit và hai thread cùng sửa một `ArrayList` không thread-safe, việc chúng cùng giữ permit không giúp thao tác `add` trở nên an toàn. Khi cần mutual exclusion, cân nhắc `synchronized` hoặc `Lock`; `Semaphore(1)` là binary semaphore nhưng có ngữ nghĩa ownership khác lock.
+Semaphore also **does not automatically protect arbitrary shared state**. With two permits, two threads mutating an unthread-safe `ArrayList` concurrently while holding permits still race on `add`. When mutual exclusion is required, consider `synchronized` or `Lock`; `Semaphore(1)` acts as a binary semaphore, yet carries different ownership semantics from a lock.
 
-## 7. Fairness và starvation của Semaphore
+## 7. Semaphore fairness and starvation
 
-Có thể tạo semaphore không công bằng hoặc công bằng:
+You can construct an unfair or fair semaphore:
 
 ~~~java
 Semaphore nonFair = new Semaphore(3);
 Semaphore fair = new Semaphore(3, true);
 ~~~
 
-Khi `fair = true`, thứ tự chọn thread nhận permit dựa trên các điểm xếp hàng nội bộ được mô tả trong hợp đồng API. Đây không phải cam kết thứ tự tuyệt đối theo thời điểm thread bắt đầu chạy hoặc log ra màn hình.
+When `fair = true`, permit granting order follows internal queuing rules described in the API contract. This is not an absolute guarantee matching when threads started running or printed logs.
 
-**Lưu ý quan trọng:** phiên bản `tryAcquire()` **không có timeout** không tuân thủ fairness như các lời gọi chờ permit. Nó có thể lấy permit sẵn có ngay cả khi semaphore fair có người đang đợi.
+**Important note:** the **untimed** `tryAcquire()` overload does not honor fairness the way waiting calls do. It can barge and take an available permit even when threads are queued on a fair semaphore.
 
 ~~~java
 Semaphore fair = new Semaphore(1, true);
 
 if (fair.tryAcquire()) {
     try {
-        // Công việc ngắn.
+        // Short work.
     } finally {
         fair.release();
     }
 }
 ~~~
 
-Nếu muốn thử lấy permit đồng thời tôn trọng chính sách fairness, có thể xem xét phiên bản chờ có thời hạn với timeout bằng 0 theo hợp đồng API.
+If you want to attempt acquisition while respecting fairness, consider the timed overload with a zero timeout per the API contract.
 
-Fairness có thể giảm nguy cơ starvation nhưng phải trả chi phí điều phối; không mặc định rằng nó luôn tăng throughput.
+Fairness can reduce starvation risk at the cost of coordination overhead; do not assume it always improves throughput.
 
-### 7.1. availablePermits không phải thao tác giữ chỗ
+### 7.1. availablePermits is not a reservation operation
 
 ~~~java
-// KHÔNG AN TOÀN nếu dùng để quyết định ai được quyền lấy permit:
+// UNSAFE if used to decide who is allowed to acquire a permit:
 if (semaphore.availablePermits() > 0) {
     semaphore.acquire();
 }
 ~~~
 
-Thread khác có thể lấy permit giữa lần kiểm tra và `acquire()`. Hãy dùng trực tiếp `tryAcquire()` hoặc `acquire()`.
+Another thread can acquire the permit between the check and `acquire()`. Call `tryAcquire()` or `acquire()` directly.
 
 ### 7.2. acquireUninterruptibly
 
-`acquireUninterruptibly()` tiếp tục chờ dù thread bị interrupt, rồi giữ interrupted status theo hợp đồng khi trả về.
+`acquireUninterruptibly()` keeps waiting even if the thread is interrupted, then preserves the interrupted status upon returning per contract.
 
-Trong hệ thống có hủy tác vụ, timeout hoặc yêu cầu phản hồi shutdown, thường nên ưu tiên `acquire()` hoặc `tryAcquire(timeout, unit)` để phản ứng interruption rõ ràng hơn.
+In systems with task cancellation, timeouts, or shutdown responsiveness requirements, usually prefer `acquire()` or `tryAcquire(timeout, unit)` to handle interruption explicitly.
 
-## 8. CyclicBarrier: gặp nhau ở cuối mỗi vòng
+## 8. CyclicBarrier: meeting at the end of each round
 
-`CyclicBarrier` đợi đủ số **parties** cố định tại một điểm đồng bộ và có thể tái sử dụng ở vòng tiếp theo:
+`CyclicBarrier` waits for a fixed number of **parties** at a synchronization point and can be reused across subsequent rounds:
 
 ~~~java
 CyclicBarrier barrier = new CyclicBarrier(3);
 ~~~
 
 ~~~text
-                    Vòng 1
-Worker A: xử lý -------- await ┐
-Worker B: xử lý -- await ------┤ đủ 3
-Worker C: xử lý ------------ await
-                               |
-                         barrier mở
-                               |
-                    Vòng 2
-Worker A: xử lý ---- await ---┐
-Worker B: xử lý -------- await├ đủ 3
-Worker C: xử lý -- await -----┘
-                               |
-                         barrier mở
+                    Round 1
+Worker A: process -------- await ┐
+Worker B: process -- await ------┤ all 3 arrived
+Worker C: process ------------ await
+                                 |
+                           barrier trips
+                                 |
+                    Round 2
+Worker A: process ---- await ---┐
+Worker B: process -------- await├ all 3 arrived
+Worker C: process -- await -----┘
+                                 |
+                           barrier trips
 ~~~
 
-Khác với `CountDownLatch`, các worker gọi `await()` vừa **báo đã đến** vừa **chờ các bên khác**, và barrier có thể sử dụng lại qua nhiều vòng.
+Unlike `CountDownLatch`, workers calling `await()` both **signal arrival** and **wait for the other parties**, and the barrier is reusable across multiple rounds.
 
 ### 8.1. Barrier action
 
-Có thể cung cấp một `Runnable` chạy đúng một lần mỗi khi barrier đạt đủ parties:
+You can supply a `Runnable` that runs once each time the barrier reaches all parties:
 
 ~~~java
 CyclicBarrier barrier = new CyclicBarrier(
         3,
-        () -> System.out.println("Kết thúc một vòng")
+        () -> System.out.println("Round completed")
 );
 ~~~
 
-Barrier action được chạy bởi **thread đến cuối cùng** trước khi những bên khác được giải phóng. Tránh đặt thao tác chặn lâu hoặc logic có rủi ro trong action.
+The barrier action runs on **the last thread to arrive** before the other parties are released. Avoid placing long-blocking operations or risky logic inside the action.
 
 ### 8.2. Arrival index
 
-`await()` trả về một chỉ số:
+`await()` returns an arrival index:
 
-- `0` cho thread đến cuối cùng trong vòng.
-- `getParties() - 1` cho thread đến đầu tiên trong vòng.
+- `0` for the last thread to arrive in the round.
+- `getParties() - 1` for the first thread to arrive in the round.
 
 ~~~java
 if (barrier.await() == 0) {
-    System.out.println("Một worker xử lý thống kê sau barrier");
+    System.out.println("One worker processes post-barrier stats");
 }
 ~~~
 
-Khi logic cần thực hiện **trước khi giải phóng mọi party**, dùng barrier action thay vì tự dựng cơ chế chọn một thread sau `await()`.
+When logic must execute **before releasing any party**, use a barrier action instead of manually electing one thread after `await()`.
 
-## 9. Ví dụ hoàn chỉnh: ba worker qua hai vòng
+## 9. Complete example: three workers across two rounds
 
 ~~~java
 import java.util.ArrayList;
@@ -525,7 +525,7 @@ public class CyclicBarrierDemo {
         CyclicBarrier barrier = new CyclicBarrier(
                 workers,
                 () -> System.out.println(
-                        "Hoàn thành vòng " + completed.incrementAndGet()
+                        "Completed round " + completed.incrementAndGet()
                 )
         );
 
@@ -540,7 +540,7 @@ public class CyclicBarrierDemo {
                 Callable<Void> job = () -> {
                     for (int round = 1; round <= rounds; round++) {
                         System.out.printf(
-                                "Worker %d hoàn thành bước %d%n",
+                                "Worker %d completed step %d%n",
                                 id,
                                 round
                         );
@@ -558,81 +558,81 @@ public class CyclicBarrierDemo {
             }
         }
 
-        System.out.println("Số vòng = " + completed.get());
+        System.out.println("Rounds = " + completed.get());
     }
 }
 ~~~
 
-Trong trường hợp bình thường, barrier action chạy đúng hai lần. **Không được giả định thứ tự in giữa các worker**.
+Normally, the barrier action executes exactly twice. **Do not assume print ordering among workers**.
 
-Trong ví dụ ba parties, executor có ba worker threads. Nếu pool chỉ có hai thread mà hai task đầu đều chặn tại barrier, task thứ ba sẽ nằm trong hàng đợi không có worker để chạy: đây là một loại **thread-starvation deadlock**. Phải đảm bảo các parties có khả năng đi đến điểm chờ.
+In this three-party example, the executor has three worker threads. If the pool had only two threads and the first two tasks blocked at the barrier, the third task would sit in the queue with no worker to run it: this is a form of **thread-starvation deadlock**. Ensure all parties can reach the rendezvous point.
 
-## 10. CyclicBarrier bị broken khi một party lỗi
+## 10. CyclicBarrier breaks when any party fails
 
-`CyclicBarrier` sử dụng mô hình **all-or-none breakage**. Nếu một party bị interrupt khi chờ, hết timeout hoặc barrier action thất bại, barrier chuyển sang trạng thái **broken**.
+`CyclicBarrier` uses an **all-or-none breakage** model. If one party is interrupted while waiting, times out, or the barrier action fails, the barrier enters the **broken** state.
 
-| Ngoại lệ | Ý nghĩa |
+| Exception | Meaning |
 |---|---|
-| `InterruptedException` | Thread chờ bị interrupt |
-| `TimeoutException` | `await(timeout, unit)` hết thời hạn |
-| `BrokenBarrierException` | Barrier đã bị phá vì party khác lỗi, reset, timeout hoặc action thất bại |
+| `InterruptedException` | The waiting thread was interrupted |
+| `TimeoutException` | `await(timeout, unit)` expired |
+| `BrokenBarrierException` | The barrier broke because another party failed, reset, timed out, or the action failed |
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
     barrier.await(2, TimeUnit.SECONDS);
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Dừng hoặc báo hủy lên coordinator.
+    // Stop or escalate cancellation to the coordinator.
 } catch (java.util.concurrent.TimeoutException e) {
-    // Barrier đã broken; không tiếp tục vòng như bình thường.
+    // Barrier is now broken; do not continue the round normally.
 } catch (java.util.concurrent.BrokenBarrierException e) {
-    // Một party khác thất bại hoặc barrier đã reset.
+    // Another party failed or the barrier was reset.
 }
 ~~~
 
-`barrier.reset()` đưa barrier về trạng thái ban đầu, nhưng những party đang chờ lúc reset sẽ nhận `BrokenBarrierException`. Không tự động reset ngay trong mọi catch block, vì các worker có thể đang ở những thế hệ barrier khác nhau. Nếu cần khôi phục, hãy dừng các tác vụ cũ và phối hợp tạo vòng mới; trong nhiều trường hợp dùng **barrier mới** đơn giản hơn.
+`barrier.reset()` returns the barrier to its initial state, though any parties currently waiting during the reset receive `BrokenBarrierException`. Do not automatically reset inside every catch block, as workers may be on different barrier generations. To recover, stop the old tasks and coordinate starting a fresh round; in many cases creating a **new barrier** is simpler.
 
-Timeout **không tự hủy các tác vụ CPU/I/O** còn đang chạy. Coordinator cần quản lý `Future` hoặc cơ chế hủy riêng.
+A timeout **does not automatically cancel CPU/I/O tasks** still running. The coordinator must manage `Future` or dedicated cancellation mechanisms.
 
-## 11. Phaser: barrier linh hoạt với nhiều phase
+## 11. Phaser: flexible multi-phase barrier
 
-`Phaser` cho phép đăng ký hoặc rút bớt số parties trong quá trình hoạt động. Mỗi thế hệ đồng bộ có một **phase number**, bắt đầu từ 0.
+`Phaser` allows registering or deregistering parties dynamically while running. Each synchronization generation has a **phase number**, starting at 0.
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `register()` | Đăng ký thêm một party |
-| `bulkRegister(n)` | Đăng ký n parties |
-| `arrive()` | Báo đã đến phase hiện tại, không chờ |
-| `arriveAndAwaitAdvance()` | Báo đến và đợi phase tăng |
-| `arriveAndDeregister()` | Báo đến rồi rút đăng ký |
-| `awaitAdvance(phase)` | Chờ phase thay đổi, không ném InterruptedException chỉ vì interruption |
-| `awaitAdvanceInterruptibly(phase, timeout, unit)` | Chờ có hỗ trợ interruption và timeout |
-| `getPhase()` | Phase hiện tại |
-| `getRegisteredParties()` | Số parties đã đăng ký |
-| `getUnarrivedParties()` | Số parties chưa đến trong phase hiện tại |
-| `forceTermination()` | Kết thúc phaser, giải phóng các bên đang chờ |
+| `register()` | Registers one additional party |
+| `bulkRegister(n)` | Registers n parties |
+| `arrive()` | Signals arrival at the current phase without waiting |
+| `arriveAndAwaitAdvance()` | Signals arrival and waits for the phase to advance |
+| `arriveAndDeregister()` | Signals arrival and deregisters |
+| `awaitAdvance(phase)` | Waits for phase change; does not throw InterruptedException merely on interruption |
+| `awaitAdvanceInterruptibly(phase, timeout, unit)` | Waits with interruption and timeout support |
+| `getPhase()` | Current phase number |
+| `getRegisteredParties()` | Number of registered parties |
+| `getUnarrivedParties()` | Number of unarrived parties in the current phase |
+| `forceTermination()` | Terminates the phaser, releasing waiting parties |
 
-### 11.1. arrive khác arriveAndAwaitAdvance
+### 11.1. arrive vs. arriveAndAwaitAdvance
 
 ~~~java
 int phase = phaser.arrive();
-// Đã báo đến nhưng chưa chờ.
+// Arrived without waiting yet.
 
 phaser.awaitAdvance(phase);
-// Đợi phase khác với phase đã báo đến.
+// Wait until phase differs from the arrived phase.
 ~~~
 
-Đoạn này giả định `phaser` được khai báo và thread gọi đã đăng ký như một party. **Không gọi `arrive()` hai lần cho cùng một party trong cùng một phase** chỉ vì chưa thấy phase tăng.
+This snippet assumes `phaser` is declared and the calling thread is already registered as a party. **Never call `arrive()` twice for the same party in the same phase** just because the phase has not yet incremented.
 
-Cách gọn khi muốn vừa đến vừa chờ:
+Shorthand when both arriving and waiting:
 
 ~~~java
 int nextPhase = phaser.arriveAndAwaitAdvance();
 ~~~
 
-Nếu cần chờ có timeout và hỗ trợ interruption:
+When needing a wait with timeout and interruption support:
 
 ~~~java
 int phase = phaser.arrive();
@@ -643,10 +643,11 @@ int next = phaser.awaitAdvanceInterruptibly(
 );
 ~~~
 
-Khi `awaitAdvanceInterruptibly` thất bại do interruption hoặc timeout, nó **không tự làm phaser broken/terminated** như `CyclicBarrier`. Coordinator phải quyết định cho party deregister, force termination hoặc điều phối lại công việc, không được để các parties còn lại kẹt mãi.
-## 12. Ví dụ hoàn chỉnh: Phaser với ba worker và hai phase
+When `awaitAdvanceInterruptibly` fails due to interruption or timeout, it **does not automatically break or terminate the phaser** like `CyclicBarrier`. The coordinator must decide whether to deregister the party, force termination, or re-coordinate work, never leaving remaining parties stranded forever.
 
-Ví dụ sau đăng ký **ba worker và một party điều phối**. Sau mỗi vòng, chỉ khi cả bốn parties đều báo đến thì phase mới tăng. Worker rút đăng ký sau vòng cuối.
+## 12. Complete example: Phaser with three workers and two phases
+
+The following example registers **three workers and one coordinator party**. After each round, the phase advances only when all four parties arrive. Workers deregister after the final round.
 
 ~~~java
 import java.util.ArrayList;
@@ -662,10 +663,10 @@ public class PhaserDemo {
         int workers = 3;
         int rounds = 2;
 
-        // Luồng chính là một party.
+        // Main thread is one party.
         Phaser phaser = new Phaser(1);
 
-        // Đăng ký worker trước khi nộp task.
+        // Register workers before submitting tasks.
         phaser.bulkRegister(workers);
 
         try (ExecutorService executor =
@@ -680,7 +681,7 @@ public class PhaserDemo {
                     try {
                         for (int round = 1; round <= rounds; round++) {
                             System.out.printf(
-                                    "Worker %d hoàn tất bước %d%n",
+                                    "Worker %d finished step %d%n",
                                     workerId,
                                     round
                             );
@@ -690,18 +691,18 @@ public class PhaserDemo {
 
                             if (next < 0) {
                                 throw new IllegalStateException(
-                                        "Phaser đã kết thúc"
+                                        "Phaser has terminated"
                                 );
                             }
                         }
 
                         return null;
                     } catch (RuntimeException | Error failure) {
-                        // Một lỗi làm các bước tiếp theo không còn hợp lệ.
+                        // A failure invalidates subsequent steps.
                         phaser.forceTermination();
                         throw failure;
                     } finally {
-                        // Worker không phải party của các vòng sau.
+                        // Worker is no longer a party for future rounds.
                         phaser.arriveAndDeregister();
                     }
                 };
@@ -714,18 +715,18 @@ public class PhaserDemo {
 
                 if (next < 0) {
                     throw new IllegalStateException(
-                            "Worker lỗi hoặc phaser bị kết thúc"
+                            "Worker failed or phaser terminated"
                     );
                 }
 
                 System.out.println(
-                        "Luồng chính thấy bước " + round + " hoàn tất"
+                        "Main thread observed step " + round + " completed"
                 );
             }
 
             phaser.arriveAndDeregister();
 
-            // Kiểm tra ngoại lệ từ các worker đã nộp.
+            // Check exceptions from submitted workers.
             for (Future<Void> future : futures) {
                 future.get();
             }
@@ -734,200 +735,200 @@ public class PhaserDemo {
 }
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `new Phaser(1)` đăng ký luồng chính.
-2. `bulkRegister(3)` đăng ký ba worker, tổng cộng bốn parties.
-3. Mỗi vòng, cả ba worker và luồng chính cùng gọi `arriveAndAwaitAdvance()`; phase chỉ tăng khi tất cả đã đến.
-4. Worker gọi `arriveAndDeregister()` sau khi không còn tham gia.
-5. Nếu worker ném lỗi runtime, chương trình gọi `forceTermination()` để các bên đang đợi có thể thoát và nhận biết thất bại.
-6. Sau khi phase cuối hoàn tất, thứ tự các dòng log giữa worker và coordinator vẫn không cố định.
+1. `new Phaser(1)` registers the main thread.
+2. `bulkRegister(3)` registers three workers, totaling four parties.
+3. Each round, all three workers and the main thread call `arriveAndAwaitAdvance()`; the phase advances only once all arrive.
+4. Workers call `arriveAndDeregister()` once they no longer participate.
+5. If a worker throws a runtime error, the program calls `forceTermination()` so waiting parties can exit and detect the failure.
+6. After the final phase completes, log ordering between workers and coordinator remains non-deterministic.
 
-**Giới hạn của ví dụ:** `arriveAndAwaitAdvance()` không có overload timeout. Nếu một worker mất khả năng tiến triển mà không ném ngoại lệ, các bên khác vẫn có thể đợi vô hạn. Hệ thống thực tế nên dùng `arrive()` kết hợp `awaitAdvanceInterruptibly(..., timeout, unit)` và một coordinator chịu trách nhiệm hủy toàn bộ quy trình khi cần.
+**Example limitation:** `arriveAndAwaitAdvance()` has no timeout overload. If a worker hangs without throwing an exception, other parties can wait indefinitely. Real systems should pair `arrive()` with `awaitAdvanceInterruptibly(..., timeout, unit)` and a coordinator responsible for canceling the whole workflow when needed.
 
-### 12.1. Số party có thể thay đổi theo thời gian
+### 12.1. Party count can change over time
 
 ~~~java
 Phaser phaser = new Phaser(1); // Coordinator.
 
-phaser.register(); // Một worker mới tham gia.
+phaser.register(); // A new worker joins.
 
-// Worker đã xong phase cuối cùng của mình:
+// Worker finished its last phase:
 phaser.arriveAndDeregister();
 
-// Coordinator không còn tham gia:
+// Coordinator no longer participates:
 phaser.arriveAndDeregister();
 ~~~
 
-Điểm quan trọng: **đăng ký động không đồng nghĩa có thể đăng ký tùy tiện vào bất kỳ thời điểm nào của thuật toán**. Đăng ký ngay khi các bên khác đang arrive có thể làm thay đổi điều kiện tiến triển. Cần thiết kế giao thức xác định worker mới bắt đầu tham gia **từ phase nào** và khi nào được phép deregister.
+Important point: **dynamic registration does not mean registering arbitrarily at any instant in the algorithm**. Registering right while other parties are arriving can alter advancement conditions. Design a clear protocol specifying **from which phase** a new worker participates and when deregistration is allowed.
 
-### 12.2. Termination và onAdvance
+### 12.2. Termination and onAdvance
 
-Phaser có thể được kết thúc bằng `forceTermination()` hoặc bởi `onAdvance(int phase, int registeredParties)` trả về `true`. Mặc định, phaser sẽ kết thúc nếu một lần deregister khiến số registered parties về 0.
+A Phaser can be terminated by `forceTermination()` or by `onAdvance(int phase, int registeredParties)` returning `true`. By default, a phaser terminates when a deregistration brings `registeredParties` to 0.
 
-Có thể định nghĩa điều kiện kết thúc sau hai phase:
+You can define termination after two phases:
 
 ~~~java
 Phaser phaser = new Phaser(3) {
     @Override
     protected boolean onAdvance(int phase, int parties) {
-        // Hoàn tất phase 0 và 1 thì kết thúc.
+        // Terminate after completing phases 0 and 1.
         return phase >= 1 || parties == 0;
     }
 };
 ~~~
 
-Khi phaser đã terminated, các phương thức liên quan phase trả về giá trị âm theo hợp đồng. Những bên tham gia phải kiểm tra trạng thái này, thay vì tiếp tục thuật toán như thể đồng bộ thành công bình thường.
+Once a phaser is terminated, phase-related methods return negative values per contract. Participants must check for this state rather than continuing as if synchronization succeeded normally.
 
-### 12.3. Phaser không gắn danh tính với từng party
+### 12.3. Phaser does not track per-party identity
 
-`Phaser` lưu số parties đã đăng ký và số parties chưa đến trong phase, nhưng **không ghi nhận danh tính từng tác vụ**. Do đó, về mặt API, gọi `arrive()` trên behalf một party cần được bảo đảm bằng giao thức do ứng dụng thiết kế.
+`Phaser` tracks the count of registered parties and unarrived parties in a phase, yet **records no identity per task**. Therefore, at the API level, calling `arrive()` on behalf of a party must be guarded by an application-level protocol.
 
-Gọi `arrive` thừa hoặc quên `arriveAndDeregister` có thể gây sai lệch số parties và khiến chương trình kẹt hoặc tiến triển sai.
+Extra `arrive` calls or forgetting `arriveAndDeregister` can skew party counts and cause the program to hang or advance prematurely.
 
-## 13. So sánh các kiểu đợi và tái sử dụng
+## 13. Comparing waiting styles and reusability
 
-| Tình huống | CountDownLatch | CyclicBarrier | Phaser |
+| Scenario | CountDownLatch | CyclicBarrier | Phaser |
 |---|---|---|---|
-| Chỉ đồng bộ một lần | Phù hợp | Có thể nhưng không cần cơ chế lặp | Có thể |
-| Lặp nhiều vòng | Phải tạo latch mới | Tái sử dụng tự nhiên | Theo phase |
-| Số bên tham gia | Count cố định | Parties cố định | Có thể thay đổi |
-| Bên báo xong có phải chờ? | `countDown` không chờ | `await` vừa đến vừa chờ | Có `arrive` không chờ hoặc `arriveAndAwaitAdvance` |
-| Chờ có thời hạn | `await(timeout)` trả boolean | `await(timeout)` ném `TimeoutException` nếu hết hạn | `awaitAdvanceInterruptibly` có timeout |
-| Interruption trong lúc đợi | `InterruptedException` | `InterruptedException`; barrier có thể broken | `awaitAdvanceInterruptibly` ném nhưng phaser không tự terminated |
-| Bị broken tự động? | Không có trạng thái broken | Có | Không tương đương; dùng termination |
-| Có reset không? | Không | Có, nhưng cần phối hợp đúng | Điều phối bằng phase, có kết thúc |
-| Có mang kết quả/lỗi task? | Không | Không | Không |
+| One-time synchronization only | Ideal | Possible, though repetition unnecessary | Possible |
+| Repeating across multiple rounds | Must create a new latch | Naturally reusable | Phase-based |
+| Participant count | Fixed count | Fixed parties | Can vary dynamically |
+| Must signaling party wait? | `countDown` does not wait | `await` both arrives and waits | Has non-blocking `arrive` or `arriveAndAwaitAdvance` |
+| Timed wait | `await(timeout)` returns boolean | `await(timeout)` throws `TimeoutException` on expiry | `awaitAdvanceInterruptibly` supports timeout |
+| Interruption while waiting | `InterruptedException` | `InterruptedException`; barrier may break | `awaitAdvanceInterruptibly` throws without auto-terminating phaser |
+| Breaks automatically? | No broken state | Yes | No direct equivalent; uses termination |
+| Resettable? | No | Yes, with proper coordination | Phase-driven, supports termination |
+| Carries task results/errors? | No | No | No |
 
-`Semaphore` trả lời câu hỏi khác: **bao nhiêu tác vụ được phép cùng vào một khu vực**. Nó không đợi N tác vụ báo hoàn tất cùng một phase.
+`Semaphore` answers a different question: **how many tasks may enter a region concurrently**. It does not wait for N tasks to signal completion of a phase.
 
-## 14. Interruption, timeout và cancellation
+## 14. Interruption, timeouts, and cancellation
 
-Hệ thống thực tế thường gặp sự cố:
+Real-world systems routinely face failures:
 
-- Worker ném ngoại lệ trước khi đến điểm đồng bộ.
-- Thread bị interrupt vì yêu cầu hủy.
-- Dịch vụ ngoài không phản hồi.
-- Một task bị cancel trước khi bắt đầu thực thi.
-- Executor có ít worker threads hơn số parties đang cần tiến đến barrier.
+- A worker throws an exception before reaching the synchronization point.
+- A thread is interrupted due to cancellation.
+- An external service stops responding.
+- A task is canceled before starting execution.
+- An executor has fewer worker threads than parties needed to reach a barrier.
 
-### 14.1. Xử lý InterruptedException đúng cách
+### 14.1. Handling InterruptedException properly
 
-Nếu phương thức hiện tại có thể khai báo `throws InterruptedException`, hãy cho ngoại lệ truyền lên khi phù hợp. Nếu phải chuyển nó sang ngoại lệ khác, thường nên khôi phục interrupted status:
+If the current method can declare `throws InterruptedException`, propagate it when appropriate. If it must be translated into another exception, typically restore the interrupted status:
 
 ~~~java
 try {
     latch.await();
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    throw new IllegalStateException("Đã yêu cầu hủy", e);
+    throw new IllegalStateException("Cancellation requested", e);
 }
 ~~~
 
-Không chỉ ghi log rồi tiếp tục như thể thao tác chờ đã thành công. Việc chọn cách xử lý phụ thuộc giao thức hủy của ứng dụng.
+Never merely log and continue as if the wait succeeded. How to handle it depends on the application's cancellation protocol.
 
-### 14.2. Bảng so sánh phản ứng khi đợi
+### 14.2. Comparison of waiting failure responses
 
-| API | Khi bị interrupt | Khi hết thời hạn |
+| API | When Interrupted | When Timed Out |
 |---|---|---|
-| `CountDownLatch.await` | `InterruptedException` | `await(timeout)` trả `false` |
-| `Semaphore.acquire` | `InterruptedException` | `tryAcquire(timeout)` trả `false` |
+| `CountDownLatch.await` | `InterruptedException` | `await(timeout)` returns `false` |
+| `Semaphore.acquire` | `InterruptedException` | `tryAcquire(timeout)` returns `false` |
 | `CyclicBarrier.await` | `InterruptedException`, barrier broken | `TimeoutException`, barrier broken |
-| `Phaser.awaitAdvanceInterruptibly` | `InterruptedException`, phaser không tự terminated | `TimeoutException`, phaser không tự terminated |
-| `Phaser.awaitAdvance` | Không chấm dứt chờ chỉ vì interrupt | Không có overload timeout trực tiếp |
-| `Future.get(timeout, unit)` | `InterruptedException` | `TimeoutException`; task chưa bị hủy tự động |
+| `Phaser.awaitAdvanceInterruptibly` | `InterruptedException`, phaser not auto-terminated | `TimeoutException`, phaser not auto-terminated |
+| `Phaser.awaitAdvance` | Does not abort wait solely on interrupt | No direct timeout overload |
+| `Future.get(timeout, unit)` | `InterruptedException` | `TimeoutException`; task not auto-canceled |
 
-**Hết thời gian chờ không đồng nghĩa tác vụ đã ngừng chạy.** Timeout phải kéo theo chính sách hủy, cleanup và báo lỗi phù hợp.
+**Timing out does not mean the task stopped running.** Timeouts must trigger appropriate cancellation, cleanup, and error reporting policies.
 
-### 14.3. Deadline của toàn workflow
+### 14.3. Workflow-wide deadlines
 
-Nếu một request có ngân sách 10 giây, việc đợi semaphore 10 giây rồi đợi latch thêm 10 giây đã có thể vượt thời hạn nghiệp vụ.
+If a request has a 10-second budget, waiting 10 seconds on a semaphore and then another 10 seconds on a latch already exceeds the business deadline.
 
-Nên dùng một **deadline chung**, tính thời gian còn lại cho từng bước, thay vì cộng nhiều timeout độc lập. Có thể dùng `System.nanoTime()` để đo khoảng thời gian tương đối, `TimeUnit` để chuyển đơn vị và `Future.cancel(true)` khi cần đề nghị hủy.
+Use a **shared deadline**, computing remaining time for each step rather than summing independent timeouts. You can use `System.nanoTime()` for elapsed intervals, `TimeUnit` for unit conversions, and `Future.cancel(true)` when cancellation must be requested.
 
-Không quên rằng `ExecutorService.close()` có thể tiếp tục đợi các tác vụ không hợp tác. Cần quản lý vòng đời executor phù hợp với deadline.
+Remember that `ExecutorService.close()` may continue waiting for uncooperative tasks. Manage executor lifecycles consistently with deadlines.
 
-## 15. Những deadlock và lỗi thiết kế dễ gặp
+## 15. Common deadlocks and design flaws
 
-### 15.1. Thread pool không đủ chỗ cho barrier
+### 15.1. Thread pool too small for a barrier
 
 ~~~text
 Executor: fixedThreadPool(2)
-Task: A, B, C
+Tasks: A, B, C
 Barrier: 3 parties
 
-A -> await (đang chiếm worker 1)
-B -> await (đang chiếm worker 2)
-C -> chờ trong hàng đợi, không có worker rảnh
+A -> await (occupies worker 1)
+B -> await (occupies worker 2)
+C -> waiting in queue, no idle worker
 
-=> A và B không thể vượt barrier vì C chưa được chạy.
+=> A and B can never pass the barrier because C has not run yet.
 ~~~
 
-Đây là dạng **thread-starvation deadlock**. Phải đảm bảo mọi party có khả năng tiến đến điểm chờ, hoặc dùng cấu trúc điều phối khác.
+This is a **thread-starvation deadlock**. Ensure every party can reach the waiting point, or use a different coordination structure.
 
-### 15.2. Semaphore và khóa tạo vòng chờ
+### 15.2. Semaphore and lock forming a wait cycle
 
 ~~~text
-Thread A giữ lock L, rồi chờ semaphore.acquire().
-Thread B cần lock L để hoàn tất và trả permit.
+Thread A holds lock L, then waits on semaphore.acquire().
+Thread B needs lock L to finish and release a permit.
 
-=> A đợi permit từ B, B đợi lock do A giữ.
+=> A waits for a permit from B; B waits for lock held by A.
 ~~~
 
-Tránh chờ permit trong khi vẫn giữ một khóa cản trở task khác trả permit.
+Avoid waiting for permits while holding a lock that prevents another task from releasing a permit.
 
-### 15.3. Quên countDown hoặc release
+### 15.3. Forgetting countDown or release
 
-Nếu worker bỏ qua `countDown()`, latch không thể tự suy ra worker đã kết thúc. Nếu task không `release()`, semaphore mất dần permit.
+If a worker skips `countDown()`, a latch cannot deduce the worker exited. If a task fails to `release()`, a semaphore leaks permits.
 
-Dùng nguyên tắc:
+Follow these rules:
 
-- Mỗi tín hiệu hoàn tất dự kiến phải có đúng một lần `countDown()`, kể cả trường hợp task đã được hủy trước khi chạy do coordinator xử lý.
-- Mỗi lần `acquire` thành công phải có đúng một `release` tương ứng, thường trong `finally`.
+- Every expected completion signal must invoke `countDown()` exactly once, including tasks canceled before running (handled by the coordinator).
+- Every successful `acquire` must have a matching `release`, typically in `finally`.
 
-### 15.4. Dữ liệu chia sẻ vẫn có thể bị race
+### 15.4. Shared data can still race
 
-Barrier tạo một điểm đồng bộ ở cuối phase nhưng không tự làm phép tăng `counter++` trong phase trở nên nguyên tử. Tương tự, semaphore hai permit không đảm bảo cấu trúc dữ liệu mutable chỉ được một worker truy cập.
+A barrier creates a synchronization point at the end of a phase, yet does not automatically make `counter++` inside a phase atomic. Similarly, a two-permit semaphore does not ensure a mutable data structure is accessed by only one worker.
 
-Dùng `AtomicInteger`, `Lock`, `synchronized`, phân vùng dữ liệu hoặc collector có hợp đồng phù hợp nếu nhiều luồng cùng sửa dữ liệu.
+Use `AtomicInteger`, `Lock`, `synchronized`, data partitioning, or thread-safe collectors when multiple threads mutate data.
 
-### 15.5. Reset barrier quá sớm
+### 15.5. Resetting a barrier prematurely
 
-`CyclicBarrier.reset()` khi vẫn có worker chờ sẽ làm các worker đó nhận `BrokenBarrierException`. Nếu coordinator phát luôn công việc vòng mới, một số worker có thể đang ở thế hệ cũ, số khác ở thế hệ mới.
+Calling `CyclicBarrier.reset()` while workers are still waiting causes those workers to receive `BrokenBarrierException`. If the coordinator immediately dispatches next-round tasks, some workers may be on the old generation while others are on the new one.
 
-Không reset tùy tiện. Phối hợp dừng toàn bộ vòng cũ hoặc tạo barrier mới.
+Do not reset arbitrarily. Coordinate stopping the entire old round or instantiate a new barrier.
 
-## 16. Memory consistency của các synchronizer
+## 16. Memory consistency of synchronizers
 
-Các công cụ thuộc `java.util.concurrent` tạo quan hệ **happens-before** theo Java Memory Model:
+Tools in `java.util.concurrent` establish **happens-before** relationships under the Java Memory Model:
 
-| Công cụ | Bảo đảm đáng nhớ |
+| Tool | Notable Guarantee |
 |---|---|
-| `CountDownLatch` | Hành động trước `countDown` *happen-before* hành động sau `await` thành công khi count về 0 |
-| `Semaphore` | Hành động trước `release` *happen-before* hành động sau `acquire` thành công tương ứng |
-| `CyclicBarrier` | Hành động trước `await` *happen-before* barrier action, và action *happen-before* hành động sau `await` thành công ở luồng khác |
-| `Phaser` | Các thao tác arrive và đợi phase tạo quan hệ visibility theo hợp đồng của API và gói concurrent |
+| `CountDownLatch` | Actions before `countDown` *happen-before* actions after a successful `await` once count reaches 0 |
+| `Semaphore` | Actions before `release` *happen-before* actions after the corresponding successful `acquire` |
+| `CyclicBarrier` | Actions before `await` *happen-before* the barrier action, and the action *happen-before* actions after successful `await` in another thread |
+| `Phaser` | Arrive and phase-wait operations establish visibility relationships per the API and concurrent package contracts |
 
-Điều này giúp các kết quả được ghi ở phase trước có thể được worker khác quan sát đúng khi phase sau bắt đầu.
+This ensures results written in an earlier phase are properly visible to other workers when the next phase begins.
 
-**Nhưng không có nghĩa**:
+**However, this does NOT mean:**
 
-- Bất kỳ đối tượng mutable nào cũng thread-safe.
-- Mọi `counter++` đều atomic.
-- Worker thực thi theo một thứ tự log cố định.
-- Tác vụ thất bại được synchronizer tự truyền đến coordinator.
-- Một lần `await` trả về thành công chứng minh công việc nghiệp vụ không lỗi.
+- Every mutable object is thread-safe.
+- Every `counter++` is atomic.
+- Workers execute in a fixed log order.
+- Failed tasks are automatically reported by synchronizers to the coordinator.
+- A successful `await` proves business work had no errors.
 
-Phải thiết kế cả **quy tắc sở hữu dữ liệu**, **thời điểm truy cập** và **cách xử lý thất bại**.
+You must still design **data ownership rules**, **access timing**, and **failure handling**.
 
-## 17. Khi nào nên dùng Future hoặc CompletableFuture thay cho latch?
+## 17. When to use Future or CompletableFuture instead of a latch?
 
-Nhiều bài toán thực chất là “đợi tác vụ **trả kết quả**”, không chỉ “đợi N tín hiệu”. Khi đã dùng `ExecutorService.submit`, `Future.get()` có thể:
+Many problems are really "wait for tasks to **return results**," not merely "wait for N signals." When already using `ExecutorService.submit`, `Future.get()` can:
 
-- Đợi tác vụ hoàn thành.
-- Nhận giá trị.
-- Báo lỗi qua `ExecutionException`.
-- Hỗ trợ timeout và yêu cầu hủy.
+- Wait for task completion.
+- Retrieve the value.
+- Surface errors via `ExecutionException`.
+- Support timeouts and cancellation requests.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -949,7 +950,7 @@ public class FuturesExample {
 }
 ~~~
 
-Ở đây không cần `CountDownLatch`. Latch hữu ích khi cần tín hiệu tách khỏi kết quả, chẳng hạn nhiều worker chờ start gate hoặc coordinator chờ các sự kiện không phải `Future`.
+No `CountDownLatch` is needed here. A latch is useful when you need a signal decoupled from results, such as multiple workers awaiting a start gate or a coordinator waiting on non-`Future` events.
 
 ### 17.1. CompletableFuture.allOf
 
@@ -971,21 +972,21 @@ public class AllOfExample {
 }
 ~~~
 
-`allOf` hữu ích khi muốn đợi nhiều future. Nếu một future hoàn thành ngoại lệ, future tổng hợp cũng có thể hoàn thành ngoại lệ theo hợp đồng, nhưng `allOf` **không tự hủy tất cả các future khác**.
+`allOf` is useful when waiting on multiple futures. If one future completes exceptionally, the combined future can also complete exceptionally per contract, though `allOf` **does not automatically cancel all the other futures**.
 
-### 17.2. Executor, semaphore và barrier có trách nhiệm khác nhau
+### 17.2. Executors, semaphores, and barriers have distinct responsibilities
 
-- Executor quyết định thực thi task và quản lý tài nguyên chạy.
-- Semaphore giới hạn số task sử dụng một khu vực/tài nguyên.
-- Future truyền kết quả và ngoại lệ.
-- CountDownLatch phát tín hiệu phối hợp một lần.
-- CyclicBarrier/Phaser tạo các điểm chờ qua nhiều vòng.
+- Executors decide task execution and manage execution resources.
+- Semaphores bound how many tasks access a region/resource.
+- Futures carry results and exceptions.
+- CountDownLatch delivers a one-shot coordination signal.
+- CyclicBarrier/Phaser establish rendezvous points across multiple rounds.
 
-Có thể sử dụng nhiều công cụ đồng thời nếu mỗi công cụ thực sự giải quyết một trách nhiệm.
+Multiple tools can be combined when each genuinely solves a distinct responsibility.
 
-## 18. Ví dụ tổng hợp: giới hạn yêu cầu và thu thập kết quả
+## 18. Comprehensive example: limiting requests and collecting results
 
-Giả sử cần xử lý 20 phần dữ liệu nhưng chỉ cho tối đa bốn công việc dùng một tài nguyên cùng lúc. Sau cùng, coordinator tổng hợp kết quả.
+Suppose we need to process 20 data items while allowing at most four tasks to access a resource simultaneously, after which the coordinator aggregates results.
 
 ~~~java
 import java.util.ArrayList;
@@ -1012,7 +1013,7 @@ public class BoundedJobsDemo {
                     maxInFlight.acquire();
 
                     try {
-                        // Thay bằng thao tác I/O nghiệp vụ.
+                        // Replace with business I/O operation.
                         return itemId * 10;
                     } finally {
                         maxInFlight.release();
@@ -1028,136 +1029,136 @@ public class BoundedJobsDemo {
                 total += future.get();
             }
 
-            System.out.println("Tổng = " + total); // 2100
+            System.out.println("Total = " + total); // 2100
         }
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. Virtual threads là mô hình thực thi.
-2. Semaphore giới hạn mức độ truy cập tài nguyên.
-3. Future trả kết quả hoặc lỗi.
-4. Không có nhiều phase, nên không cần barrier.
-5. Nếu cần mọi worker chờ cùng một tín hiệu khởi động, có thể thêm `CountDownLatch(1)`.
+1. Virtual threads serve as the execution model.
+2. Semaphore caps concurrent resource access.
+3. Future returns results or errors.
+4. There are no multiple phases, so no barrier is needed.
+5. If all workers must wait for a shared start signal, a `CountDownLatch(1)` can be added.
 
-Với dịch vụ thật, cần thêm timeout, retry có giới hạn và rate limiting khi cần. **Semaphore không tự thực hiện giới hạn request theo giây, timeout request hoặc retry.**
+For real services, add timeouts, bounded retries, and rate limiting where needed. **Semaphore does not automatically enforce requests-per-second limits, request timeouts, or retries.**
 
-## 19. Kiểm thử và quan sát ứng dụng đồng thời
+## 19. Testing and observing concurrent applications
 
-Không nên kết luận đoạn mã concurrency đúng chỉ vì nó chạy một lần mà không ném lỗi.
+Never conclude concurrent code is correct simply because it ran once without throwing errors.
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to Verify |
 |---|---|
-| `CountDownLatch(0)` | `await` trả ngay |
-| Ít countDown hơn dự kiến | `await(timeout)` trả `false`, test không treo |
-| Task lỗi trước countDown | Được xử lý bằng finally/coordinator, không nuốt lỗi |
-| Semaphore chỉ có một permit | Không có hai task cùng ở vùng giới hạn nếu tuân thủ giao thức |
-| Thread bị interrupt trước acquire thành công | Không có release dư |
-| Semaphore fair | Không kỳ vọng thứ tự log tuyệt đối |
-| CyclicBarrier đủ parties | Mỗi vòng mở đúng khi đủ bên |
-| Thiếu một party | Timeout/broken, không treo vô hạn |
-| Một party bị interrupt | Các party khác biết barrier đã thất bại |
-| Phaser deregister một party | Vòng sau không còn chờ party đó |
-| Phaser forceTermination | Các bên chờ thoát và nhận biết giá trị phase âm |
-| Task bị hủy trước khi chạy | Coordinator không chờ một tín hiệu không thể đến |
-| Executor quá nhỏ | Không rơi vào thread-starvation deadlock |
+| `CountDownLatch(0)` | `await` returns immediately |
+| Fewer countDown calls than expected | `await(timeout)` returns `false`; test does not hang |
+| Task fails before countDown | Handled by finally/coordinator; errors not swallowed |
+| Semaphore with one permit | Never two tasks inside the guarded region when following protocol |
+| Thread interrupted before acquire succeeds | No extra release occurs |
+| Fair semaphore | Do not expect strict absolute log ordering |
+| CyclicBarrier with all parties | Each round trips properly once all arrive |
+| One party missing | Timeout/broken occurs; no infinite hang |
+| One party interrupted | Other parties detect barrier failure |
+| Phaser deregisters a party | Next round no longer waits for that party |
+| Phaser forceTermination | Waiting parties exit and observe negative phase values |
+| Task canceled before running | Coordinator does not wait forever for a signal that cannot arrive |
+| Executor too small | Does not fall into thread-starvation deadlock |
 
-### 19.1. Đừng lấy sleep làm đồng bộ
+### 19.1. Do not use sleep as synchronization
 
 ~~~java
 Thread.sleep(100);
-// Không chứng minh được task khác đã hoàn thành.
+// Does not prove another task has finished.
 ~~~
 
-Máy bận hoặc môi trường CI chậm có thể khiến test thất bại ngẫu nhiên. Hãy đợi đúng sự kiện bằng `CountDownLatch`, `Future.get(timeout)` hoặc công cụ tương đương.
+Busy machines or slow CI environments can make sleep-based tests fail flakily. Wait for exact events using `CountDownLatch`, `Future.get(timeout)`, or equivalent tools.
 
-### 19.2. Metric chỉ để theo dõi
+### 19.2. Metrics are for observation only
 
-- `CountDownLatch.getCount()` là ảnh chụp count.
-- `Semaphore.availablePermits()` không giữ chỗ permit.
-- `CyclicBarrier.getNumberWaiting()` chủ yếu cho debug và theo dõi.
-- `Phaser.getRegisteredParties()`, `getArrivedParties()` và `getUnarrivedParties()` có thể thay đổi khi thread khác hoạt động.
+- `CountDownLatch.getCount()` is a snapshot count.
+- `Semaphore.availablePermits()` does not reserve a permit.
+- `CyclicBarrier.getNumberWaiting()` is primarily for debugging and monitoring.
+- `Phaser.getRegisteredParties()`, `getArrivedParties()`, and `getUnarrivedParties()` can change while other threads run.
 
-Không thay thế API đồng bộ bằng vòng bận kiểm tra các giá trị trên.
+Never replace synchronization APIs with busy loops polling these values.
 
-## 20. Bảng lựa chọn nhanh
+## 20. Quick selection guide
 
-| Bạn cần… | Nên bắt đầu bằng… | Vì sao |
+| You need to… | Start with… | Why |
 |---|---|---|
-| Mở cổng bắt đầu cho nhiều worker | `CountDownLatch(1)` | Một tín hiệu mở cho nhiều bên |
-| Đợi N tác vụ phát tín hiệu kết thúc | `CountDownLatch(N)` | Một lượt đếm hoàn tất |
-| Đợi và lấy kết quả/lỗi của tác vụ | `Future.get` hoặc `CompletableFuture.allOf` | Mang thông tin thành công/thất bại |
-| Tối đa N tác vụ dùng API ngoài cùng lúc | `Semaphore(N)` | Quản lý permit |
-| Nhóm worker cố định gặp nhau qua các vòng | `CyclicBarrier` | Tái sử dụng cùng số parties |
-| Worker tham gia từng phase có thể thay đổi | `Phaser` | Đăng ký và deregister |
-| Chỉ một thread được sửa dữ liệu chung một lúc | `synchronized` hoặc `Lock` | Mutual exclusion có ownership phù hợp |
-| Nhiều I/O chặn độc lập | Executor phù hợp, có thể dùng virtual threads | Điều phối execution, cần giới hạn tài nguyên riêng |
-| Deadline và hủy nhiều tác vụ phức tạp | Cơ chế điều phối có timeout/cancellation rõ ràng | Synchronizer đơn lẻ không đủ |
+| Open a start gate for multiple workers | `CountDownLatch(1)` | One signal releases many parties |
+| Wait for N tasks to signal completion | `CountDownLatch(N)` | Single completion countdown |
+| Wait and retrieve task results/errors | `Future.get` or `CompletableFuture.allOf` | Carries success/failure data |
+| Limit at most N concurrent calls to an external API | `Semaphore(N)` | Manages permits |
+| Fixed worker group meeting across rounds | `CyclicBarrier` | Reusable for the same party count |
+| Dynamic workers joining/leaving per phase | `Phaser` | Supports registration and deregistration |
+| Only one thread mutating shared data at a time | `synchronized` or `Lock` | Mutual exclusion with proper ownership |
+| Many independent blocking I/O tasks | Suitable executor, optionally virtual threads | Schedules execution; still bound external resources |
+| Complex multi-task deadlines and cancellation | Explicit coordinator with timeout/cancellation | Single synchronizer alone is insufficient |
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-### Bài 1: Cổng khởi động
+### Exercise 1: Start gate
 
-Tạo năm worker cùng dùng `CountDownLatch(1)`. Coordinator nộp năm task rồi phát tín hiệu mở cổng. Tạo một cơ chế đợi các task kết thúc có timeout.
+Create five workers sharing a `CountDownLatch(1)`. The coordinator submits all five tasks and then signals to open the gate. Build a timed wait mechanism for task completion.
 
-**Câu hỏi:** Vì sao latch không thể reset để mở cổng vòng thứ hai?
+**Question:** Why cannot a latch be reset to open a second-round gate?
 
-### Bài 2: Giới hạn kết nối
+### Exercise 2: Connection limit
 
-Tạo 30 task với `Semaphore(4)`. Dùng `AtomicInteger` để đo số task đang ở vùng giới hạn.
+Create 30 tasks with `Semaphore(4)`. Use `AtomicInteger` to measure how many tasks are concurrently inside the guarded region.
 
-Yêu cầu: không vượt quá bốn, release đúng một lần, không release khi `acquire` bị interrupt trước khi lấy permit.
+Requirements: never exceed four, release exactly once, and never release if `acquire` was interrupted before obtaining a permit.
 
-**Câu hỏi:** Vì sao semaphore không tự giới hạn bốn yêu cầu **mỗi giây**?
+**Question:** Why does a semaphore not automatically limit to four requests **per second**?
 
-### Bài 3: Barrier ba vòng
+### Exercise 3: Three-round barrier
 
-Tạo bốn worker và một `CyclicBarrier(4)` với action đếm số vòng. Sau đó cố ý làm một worker thất bại trước khi tới barrier.
+Create four workers and a `CyclicBarrier(4)` with a barrier action counting rounds. Then intentionally cause one worker to fail before reaching the barrier.
 
-Yêu cầu: các bên còn lại thoát bằng timeout hoặc lỗi và coordinator biết rằng pipeline thất bại.
+Requirements: the remaining parties exit via timeout or error, and the coordinator learns that the pipeline failed.
 
-**Câu hỏi:** Vì sao không nên gọi `reset` ngay mà không có giao thức khôi phục?
+**Question:** Why should you not call `reset` immediately without a recovery protocol?
 
-### Bài 4: Phaser với party thay đổi
+### Exercise 4: Phaser with changing parties
 
-Tạo phaser có coordinator và hai worker. Một worker chỉ tham gia vòng đầu, sau đó `arriveAndDeregister`. Worker còn lại tiếp tục hai vòng.
+Create a phaser with a coordinator and two workers. One worker participates only in the first round and then calls `arriveAndDeregister`. The other worker continues for two rounds.
 
-Yêu cầu: không arrive hai lần trong cùng một phase, kiểm tra phase âm sau termination, có phương án hủy nếu chờ quá hạn.
+Requirements: never arrive twice in the same phase, check for negative phase after termination, and provide cancellation if waiting exceeds a timeout.
 
-**Câu hỏi:** Vì sao timeout từ `awaitAdvanceInterruptibly` không tự làm phaser broken?
+**Question:** Why does a timeout from `awaitAdvanceInterruptibly` not automatically break the phaser?
 
-## 22. Checklist thiết kế an toàn
+## 22. Safe design checklist
 
-- [ ] Đã xác định rõ bài toán là tín hiệu hoàn tất, giới hạn concurrent hay barrier nhiều phase chưa?
-- [ ] Count/parties có khớp số tác vụ có khả năng thực sự chạy không?
-- [ ] Nếu dùng fixed thread pool, mọi party có đủ khả năng tiến đến barrier chưa?
-- [ ] Task có thể lỗi, bị hủy trước khi bắt đầu, hoặc bị interrupt không?
-- [ ] Mọi điểm chờ có timeout/deadline hợp lý không?
-- [ ] Khi một party lỗi, những party khác được giải phóng và biết thất bại chưa?
-- [ ] Mỗi acquire thành công có đúng một release tương ứng không?
-- [ ] Có lạm dụng `availablePermits` để quyết định quyền truy cập không?
-- [ ] Có xử lý `CyclicBarrier` broken và không reset tùy tiện không?
-- [ ] Các thao tác register/deregister phaser được gắn với phase rõ ràng chưa?
-- [ ] Có phân biệt memory visibility với atomicity của dữ liệu chia sẻ không?
-- [ ] Đã lấy kết quả/ngoại lệ qua `Future` khi cần chưa?
-- [ ] Test đã bao phủ timeout, interruption, thiếu party và cancellation chưa?
-- [ ] Có tránh giữ lock cản trở task khác trả permit hoặc tiến tới barrier không?
-- [ ] Có nhớ virtual threads không giải quyết deadlock logic hay giới hạn tài nguyên không?
+- [ ] Clearly identified whether the problem is completion signaling, concurrency limiting, or multi-phase barrier synchronization?
+- [ ] Do counts/parties match the tasks capable of actually running?
+- [ ] If using a fixed thread pool, can all parties actually reach the barrier?
+- [ ] Can tasks fail, be canceled before starting, or be interrupted?
+- [ ] Does every wait point have a reasonable timeout/deadline?
+- [ ] When one party fails, are other parties released and notified of the failure?
+- [ ] Does every successful acquire have exactly one matching release?
+- [ ] Avoided misusing `availablePermits` to decide access?
+- [ ] Handled broken `CyclicBarrier` properly without arbitrary resets?
+- [ ] Are phaser register/deregister operations tied cleanly to phases?
+- [ ] Distinguished memory visibility from atomicity of shared data?
+- [ ] Collected results/exceptions via `Future` when needed?
+- [ ] Do tests cover timeouts, interruption, missing parties, and cancellation?
+- [ ] Avoided holding locks that prevent other tasks from releasing permits or reaching barriers?
+- [ ] Remembered that virtual threads do not solve logic deadlocks or resource limits?
 
-## 23. Tóm tắt
+## 23. Summary
 
-- **`CountDownLatch`** là cổng đồng bộ **one-shot**; count giảm về 0 và không reset.
-- **`Semaphore`** quản lý permit, thích hợp để giới hạn concurrency; phải release đúng số đã acquire.
-- **`CyclicBarrier`** phối hợp số parties cố định qua nhiều vòng; timeout hoặc interruption có thể làm barrier broken.
-- **`Phaser`** cho phép số parties thay đổi và tách thao tác **đến** khỏi **chờ**; timeout khi chờ không tự terminate.
-- Các synchronizer cung cấp quan hệ **happens-before**, nhưng không tự làm mọi đối tượng mutable trở nên thread-safe.
-- **`Future`** và **`CompletableFuture`** thường phù hợp hơn latch nếu nhu cầu chính là lấy kết quả và quan sát lỗi.
-- Virtual threads hữu ích trong nhiều bối cảnh I/O chặn nhưng không loại bỏ deadlock, sai lệch count hay giới hạn tài nguyên.
-- Luôn thiết kế **deadline, interruption, cancellation, cleanup và khả năng tiến triển** cho cả coordinator và worker.
+- **`CountDownLatch`** is a **one-shot** synchronization gate; count decrements to 0 and never resets.
+- **`Semaphore`** manages permits, suitable for bounding concurrency; always release the exact count acquired.
+- **`CyclicBarrier`** coordinates a fixed number of parties across multiple rounds; timeouts or interruption can break the barrier.
+- **`Phaser`** allows changing party counts and decouples **arriving** from **waiting**; wait timeouts do not auto-terminate.
+- Synchronizers establish **happens-before** relationships, yet do not automatically make mutable objects thread-safe.
+- **`Future`** and **`CompletableFuture`** are usually a better fit than latches when the primary need is collecting results and observing errors.
+- Virtual threads help in many blocking I/O scenarios, but do not eliminate deadlocks, count mismatches, or resource limits.
+- Always design **deadlines, interruption, cancellation, cleanup, and progress guarantees** for both coordinator and workers.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [CountDownLatch — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
 - [Semaphore — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Semaphore.html)

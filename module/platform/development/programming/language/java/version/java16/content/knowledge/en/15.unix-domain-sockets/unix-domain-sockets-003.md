@@ -1,40 +1,40 @@
-# StandardProtocolFamily.UNIX và khả năng hỗ trợ của hệ điều hành
+# StandardProtocolFamily.UNIX and Operating System Support
 
-> **Chương:** Unix-domain socket  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá những cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, cùng cách áp dụng API chuẩn một cách ổn định. Bài này giải thích sự khác nhau giữa việc JDK có API UNIX và việc runtime, JDK provider, hệ điều hành cùng môi trường triển khai thực sự hỗ trợ Unix-domain socket.
+> **Chapter:** Unix-domain sockets  
+> **Module:** `JAVA_VERSION_JAVA16` — exploring improvements from Java 16 that remain useful in modern Java, along with how to apply standard APIs reliably. This lesson explains the difference between the JDK having the UNIX API and the runtime, JDK provider, operating system, and deployment environment actually supporting Unix-domain sockets.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `StandardProtocolFamily.UNIX` trong Java NIO.
-- Phân biệt API có sẵn khi biên dịch với khả năng hỗ trợ tại runtime.
-- Hiểu quan hệ giữa JDK provider, hệ điều hành, filesystem và container.
-- Nhận diện `UnsupportedOperationException`, `IOException` và lỗi quyền truy cập.
-- Kiểm tra khả năng bind và connect bằng một socket path thử nghiệm.
-- Thiết kế kiểm thử tích hợp trên các hệ điều hành và JDK mục tiêu.
-- Đưa ra quyết định fallback khi UDS không khả dụng.
+- Explain the role of `StandardProtocolFamily.UNIX` in Java NIO.
+- Distinguish compile-time API availability from runtime support.
+- Understand the relationship between JDK provider, operating system, filesystem, and containers.
+- Recognize `UnsupportedOperationException`, `IOException`, and access permission errors.
+- Probe bind and connect capabilities using a test socket path.
+- Design integration tests across target operating systems and JDKs.
+- Make fallback decisions when UDS is unavailable.
 
-## 1. StandardProtocolFamily.UNIX là gì?
+## 1. What Is StandardProtocolFamily.UNIX?
 
-`StandardProtocolFamily` là enum trong package `java.net` mô tả các protocol family chuẩn mà channel mạng có thể sử dụng. Từ Java 16, enum có thêm hằng số:
+`StandardProtocolFamily` is an enum in the `java.net` package describing standard protocol families that network channels can use. Since Java 16, the enum includes the constant:
 
 ```java
 StandardProtocolFamily.UNIX
 ```
 
-Hằng số này yêu cầu NIO channel sử dụng Unix-domain socket. Nó đi cùng các API:
+This constant instructs an NIO channel to use a Unix-domain socket. It works alongside these APIs:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `StandardProtocolFamily.UNIX` | Chọn protocol family UNIX |
-| `UnixDomainSocketAddress` | Biểu diễn địa chỉ UDS bằng `Path` |
-| `ServerSocketChannel.open(ProtocolFamily)` | Mở server channel theo family được chọn |
-| `SocketChannel.open(ProtocolFamily)` | Mở client channel theo family được chọn |
-| `bind(...)` | Gắn server channel vào socket path |
-| `connect(...)` | Kết nối client đến socket path |
+| `StandardProtocolFamily.UNIX` | Selects the UNIX protocol family |
+| `UnixDomainSocketAddress` | Represents a UDS address using a `Path` |
+| `ServerSocketChannel.open(ProtocolFamily)` | Opens a server channel for the chosen family |
+| `SocketChannel.open(ProtocolFamily)` | Opens a client channel for the chosen family |
+| `bind(...)` | Binds the server channel to a socket path |
+| `connect(...)` | Connects the client to a socket path |
 
-Ví dụ mở channel:
+Example of opening channels:
 
 ```java
 ServerSocketChannel server =
@@ -44,82 +44,82 @@ SocketChannel client =
         SocketChannel.open(StandardProtocolFamily.UNIX);
 ```
 
-`StandardProtocolFamily.UNIX` là API chuẩn được hoàn thiện trong Java 16 qua JEP 380. Đây không phải preview feature và không cần bật cờ preview khi biên dịch hoặc chạy.
+`StandardProtocolFamily.UNIX` is a standard API finalized in Java 16 via JEP 380. It is not a preview feature and does not require preview flags when compiling or running.
 
-Ứng dụng cần compile và chạy trên Java 16 trở lên để tham chiếu các API này. Nếu biên dịch với tùy chọn --release thấp hơn 16, compiler không thể tìm thấy các lớp và hằng số được bổ sung trong Java 16.
+Applications must compile and run on Java 16 or later to reference these APIs. If compiling with the `--release` option lower than 16, the compiler cannot find the classes and constants added in Java 16.
 
-## 2. API tồn tại không có nghĩa runtime chắc chắn hỗ trợ
+## 2. Having the API Does Not Mean Runtime Support Is Guaranteed
 
-Cần phân biệt ba lớp điều kiện:
+Three layers of conditions must be distinguished:
 
-1. **Compile-time API:** JDK dùng để biên dịch có khai báo `StandardProtocolFamily.UNIX` và các lớp UDS.
-2. **NIO provider:** provider được runtime sử dụng có triển khai mở channel cho protocol family UNIX hay không.
-3. **Môi trường hệ điều hành:** OS, phiên bản OS, filesystem, quyền truy cập và namespace có cho phép tạo và sử dụng socket path hay không.
+1. **Compile-time API:** The JDK used for compilation declares `StandardProtocolFamily.UNIX` and the UDS classes.
+2. **NIO provider:** The provider used at runtime implements opening channels for the UNIX protocol family.
+3. **Operating system environment:** The OS, OS version, filesystem, permissions, and namespaces allow creating and using the socket path.
 
-Vì vậy, một chương trình có thể biên dịch thành công nhưng vẫn thất bại khi mở hoặc bind channel ở môi trường đích.
+Therefore, a program can compile cleanly yet still fail when opening or binding a channel in the target environment.
 
-Ví dụ:
+For example:
 
 ```java
 ServerSocketChannel server =
         ServerSocketChannel.open(StandardProtocolFamily.UNIX);
 ```
 
-Nếu provider không hỗ trợ family này, thao tác có thể ném `UnsupportedOperationException`. Nếu channel mở được nhưng thư mục không có quyền ghi, socket path quá dài hoặc path đã được sử dụng, thao tác bind có thể thất bại bằng một ngoại lệ I/O phù hợp.
+If the provider does not support this family, the operation may throw `UnsupportedOperationException`. If the channel opens but the directory lacks write permission, the socket path is too long, or the path is already in use, binding may fail with an appropriate I/O exception.
 
-Không nên chỉ kiểm tra phiên bản Java hoặc tên hệ điều hành rồi kết luận UDS chắc chắn dùng được. Hãy kiểm tra đúng thao tác mà ứng dụng cần thực hiện trong môi trường triển khai.
+Do not simply check the Java version or operating system name and conclude UDS definitely works. Verify the exact operations the application needs to perform in the deployment environment.
 
-## 3. Vai trò của JDK provider và SelectorProvider
+## 3. Role of the JDK Provider and SelectorProvider
 
-Các phương thức mở channel của NIO được chuyển đến provider. Provider mặc định của JDK thường cung cấp triển khai tương ứng với hệ điều hành, nhưng khả năng hỗ trợ một protocol family vẫn phụ thuộc provider và runtime thực tế.
+NIO's channel-opening methods delegate to a provider. The JDK's default provider typically supplies an implementation matching the operating system, yet support for a protocol family still depends on the actual provider and runtime.
 
-Các lệnh mở UDS:
+The UDS open calls:
 
 ```java
 ServerSocketChannel.open(StandardProtocolFamily.UNIX);
 SocketChannel.open(StandardProtocolFamily.UNIX);
 ```
 
-có thể thất bại nếu provider không hỗ trợ family UNIX.
+may fail if the provider does not support the UNIX family.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- `StandardProtocolFamily.UNIX` có mặt trong API Java 16 trở lên.
-- Việc enum có hằng số UNIX không chứng minh provider đã triển khai channel tương ứng.
-- Một provider thay thế có thể có mức hỗ trợ khác provider mặc định.
-- Khả năng mở server channel và client channel nên được kiểm tra trên đúng JDK sẽ chạy ứng dụng.
-- Nếu ứng dụng dùng `Selector`, hãy kiểm thử cả thao tác đăng ký channel và mô hình non-blocking mà ứng dụng thực sự sử dụng.
+- `StandardProtocolFamily.UNIX` is present in the API from Java 16 onward.
+- The enum having the UNIX constant does not prove the provider implements the corresponding channel.
+- An alternative provider may have a different support level than the default provider.
+- The ability to open server and client channels should be verified on the exact JDK that will run the application.
+- If the application uses `Selector`, test channel registration and the actual non-blocking model used by the application as well.
 
-Không cần gọi API nội bộ của JDK để xác định provider. Cách kiểm tra có ý nghĩa nhất là thử mở và sử dụng channel qua API công khai.
+There is no need to call internal JDK APIs to identify the provider. The most meaningful check is attempting to open and use channels via the public API.
 
-## 4. Hệ điều hành quyết định khả năng tạo socket path
+## 4. The Operating System Determines Socket Path Capability
 
-Unix-domain socket là tính năng của hệ điều hành. Linux, macOS và nhiều hệ thống Unix-like hỗ trợ UDS từ lâu. Windows hiện đại cũng có hỗ trợ AF_UNIX, nhưng khả năng cụ thể phụ thuộc phiên bản hệ điều hành và JDK đang chạy.
+Unix-domain sockets are an operating system feature. Linux, macOS, and many Unix-like systems have long supported UDS. Modern Windows also supports AF_UNIX, though specific capability depends on the OS version and running JDK.
 
-Khi đọc tài liệu Windows, hãy đối chiếu đúng bản phát hành JDK. Ghi chú phát hành Oracle JDK 16 nêu một giới hạn cụ thể: UDS bị tắt trên Windows Server 2019 trong bản JDK 16 ban đầu; chức năng được hỗ trợ trên Windows có build number từ 18362, gồm Windows 10 version 1903 trở lên. Ghi chú này cũng cho biết vấn đề sẽ được xử lý trong JDK 17 và một bản cập nhật JDK 16 sau đó. Đây là giới hạn của các bản phát hành cụ thể, không phải kết luận rằng Windows Server 2019 hiện nay không hỗ trợ UDS. Hãy kiểm tra release notes của đúng JDK đang triển khai.
+When reading Windows documentation, match the exact JDK release. The Oracle JDK 16 release notes mention a specific limitation: UDS was disabled on Windows Server 2019 in the initial JDK 16 release; the feature was supported on Windows build numbers from 18362, including Windows 10 version 1903 and later. That note also stated the issue would be addressed in JDK 17 and a subsequent JDK 16 update. That was a limitation of specific releases, not a conclusion that Windows Server 2019 today lacks UDS support. Check the release notes for the exact JDK being deployed.
 
-Không nên viết logic kiểu:
+Do not write logic like:
 
 ```java
 if (System.getProperty("os.name").contains("Linux")) {
-    // Giả định UDS luôn hoạt động.
+    // Assume UDS always works.
 }
 ```
 
-Tên OS chỉ là thông tin nhận diện tổng quát. Nó không xác nhận:
+The OS name is only general identification info. It does not verify that:
 
-- Phiên bản OS có hỗ trợ tính năng cần thiết.
-- JDK provider có triển khai protocol family UNIX.
-- Thư mục runtime có tồn tại và có quyền ghi.
-- Socket path có nằm trong giới hạn của hệ điều hành.
-- Container có nhìn thấy đúng filesystem namespace.
-- Chính sách bảo mật của máy có cho phép bind và connect.
+- The OS version supports the needed feature.
+- The JDK provider implements the UNIX protocol family.
+- The runtime directory exists and is writable.
+- The socket path is within OS limits.
+- The container sees the right filesystem namespace.
+- The host's security policy permits bind and connect.
 
-Trên Windows, đừng nhầm Unix-domain socket với Windows named pipe. Đây là các cơ chế endpoint khác nhau. API `UnixDomainSocketAddress` của Java dùng `Path` và provider xử lý theo khả năng của nền tảng.
+On Windows, do not confuse Unix-domain sockets with Windows named pipes. They are different endpoint mechanisms. Java's `UnixDomainSocketAddress` API uses `Path`, and the provider handles it according to platform capabilities.
 
-## 5. Giới hạn socket path và filesystem
+## 5. Socket Path and Filesystem Limits
 
-Java biểu diễn địa chỉ UDS bằng `UnixDomainSocketAddress`, được tạo từ `Path`:
+Java represents a UDS address using `UnixDomainSocketAddress`, created from a `Path`:
 
 ```java
 Path socketPath = Path.of("/run/my-app/control.sock");
@@ -128,39 +128,39 @@ UnixDomainSocketAddress address =
         UnixDomainSocketAddress.of(socketPath);
 ```
 
-Địa chỉ này là pathname socket trong filesystem namespace. Độ dài path tối đa, cách biểu diễn path và một số quy tắc đặt tên phụ thuộc OS. Java không đưa ra một giới hạn độ dài chung có thể áp dụng cho mọi hệ thống.
+This address is a pathname socket in the filesystem namespace. Maximum path length, path representation, and certain naming rules depend on the OS. Java does not impose a single universal length limit applicable to every system.
 
-Một số nguyên tắc thực tế:
+Practical rules:
 
-- Dùng path ngắn và tuyệt đối.
-- Đặt socket trong thư mục runtime được tạo riêng cho ứng dụng.
-- Đảm bảo thư mục cha tồn tại trước khi bind.
-- Kiểm tra quyền ghi của process chạy server.
-- Tránh thư mục có thể bị user không tin cậy thay thế hoặc tạo symlink.
-- Dùng path riêng cho từng instance để tránh xung đột.
+- Use short, absolute paths.
+- Place the socket in a runtime directory created specifically for the application.
+- Ensure the parent directory exists before binding.
+- Check write permissions of the process running the server.
+- Avoid directories where untrusted users can replace entries or create symlinks.
+- Use a separate path per instance to avoid collisions.
 
-Không nên đặt socket path tùy ý trong thư mục làm việc hiện tại. Working directory có thể khác giữa chạy local, service manager, container và môi trường kiểm thử.
+Do not place socket paths arbitrarily in the current working directory. The working directory may differ across local runs, service managers, containers, and test environments.
 
-## 6. Phân biệt UnsupportedOperationException với lỗi môi trường
+## 6. Distinguishing UnsupportedOperationException from Environment Errors
 
-Khi kiểm tra hỗ trợ, cần phân biệt lỗi provider với lỗi cấu hình hoặc filesystem.
+When checking support, distinguish provider errors from configuration or filesystem errors.
 
-| Lỗi | Ý nghĩa thường gặp | Cách xử lý |
+| Error | Common meaning | Handling |
 | --- | --- | --- |
-| `UnsupportedOperationException` | Provider không hỗ trợ thao tác hoặc protocol family được yêu cầu | Xem xét UDS không khả dụng trên runtime đó |
-| `IOException` | Mở, bind, connect hoặc I/O thất bại vì điều kiện môi trường | Đọc nguyên nhân cụ thể, kiểm tra path, quyền và endpoint |
-| `AccessDeniedException` | Process không có quyền thực hiện thao tác filesystem hoặc socket | Sửa quyền thư mục, owner/group hoặc policy |
-| `FileAlreadyExistsException` hoặc lỗi bind tương ứng | Socket path đã tồn tại hoặc endpoint bị chiếm | Xác minh stale path và ownership trước khi dọn |
-| `InvalidPathException` | Chuỗi path không hợp lệ với filesystem provider | Kiểm tra cấu hình path |
-| `SecurityException` | Cơ chế kiểm soát truy cập của runtime chặn thao tác | Kiểm tra policy bảo mật liên quan |
+| `UnsupportedOperationException` | Provider does not support the requested operation or protocol family | Treat UDS as unavailable on that runtime |
+| `IOException` | Open, bind, connect, or I/O failed due to environment conditions | Read specific cause; check path, permissions, and endpoint |
+| `AccessDeniedException` | Process lacks permission for the filesystem or socket operation | Fix directory permissions, owner/group, or policy |
+| `FileAlreadyExistsException` or corresponding bind error | Socket path already exists or endpoint is occupied | Verify stale path and ownership before cleaning up |
+| `InvalidPathException` | Path string is invalid for the default filesystem provider | Check path configuration |
+| `SecurityException` | Runtime access-control mechanism blocked the operation | Check relevant security policies |
 
-Không nên bắt mọi `IOException` rồi trả về kết luận "OS không hỗ trợ UDS". Một lỗi quyền hoặc path không tồn tại không chứng minh protocol family không được hỗ trợ.
+Do not catch every `IOException` and return the conclusion "OS does not support UDS". A permission error or missing path does not prove the protocol family is unsupported.
 
-Ngược lại, nếu bắt `UnsupportedOperationException`, hãy ghi rõ thao tác nào không hỗ trợ và giữ nguyên cause để chẩn đoán.
+Conversely, if you catch `UnsupportedOperationException`, record which operation was unsupported and preserve the cause for diagnostics.
 
-## 7. Kiểm tra bằng cách mở channel
+## 7. Checking by Opening Channels
 
-Cách kiểm tra đơn giản nhất là thử mở server channel và client channel:
+The simplest check is trying to open a server channel and a client channel:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -187,15 +187,15 @@ public class UdsChannelProbe {
 }
 ```
 
-Probe này kiểm tra provider có mở được hai loại channel hay không. Nó chưa kiểm tra bind, connect hoặc quyền truy cập socket path.
+This probe checks whether the provider can open both channel types. It does not yet test binding, connecting, or socket path permissions.
 
-Không nên dùng kết quả true từ probe này như bằng chứng rằng endpoint cấu hình cụ thể chắc chắn hoạt động. Bước bind và connect còn có thể thất bại vì filesystem, path length, permission hoặc namespace.
+Do not use a `true` result from this probe as proof that a specific configured endpoint will definitely work. Binding and connecting can still fail due to filesystem, path length, permissions, or namespaces.
 
-## 8. Kiểm tra bind và connect trong thư mục runtime
+## 8. Probing Bind and Connect in the Runtime Directory
 
-Nếu ứng dụng cần dùng UDS thật, probe có giá trị hơn là tạo socket path thử nghiệm trong thư mục runtime mà service sẽ sử dụng.
+If the application needs to use UDS for real, a more valuable probe creates a test socket path in the runtime directory the service will use.
 
-Ví dụ sau kiểm tra mở server, bind socket path, mở client, connect và accept:
+The example below checks opening the server, binding the socket path, opening the client, connecting, and accepting:
 
 ```java
 import java.io.IOException;
@@ -243,7 +243,7 @@ public final class UnixSocketSupportCheck {
                     client.connect(address);
 
                     try (SocketChannel accepted = server.accept()) {
-                        // Kết nối local đã được thiết lập.
+                        // Local connection established.
                     }
                 }
             }
@@ -261,79 +261,79 @@ public final class UnixSocketSupportCheck {
 }
 ```
 
-Probe này kiểm tra nhiều điều kiện hơn việc chỉ mở channel:
+This probe verifies more conditions than simply opening channels:
 
-- Provider mở được server và client channel.
-- Server bind được vào thư mục runtime đã chọn.
-- Client connect được đến địa chỉ UDS.
-- Server accept được kết nối.
-- Socket path do probe tạo được dọn sau khi channel đóng bình thường.
+- The provider can open server and client channels.
+- The server can bind in the chosen runtime directory.
+- The client can connect to the UDS address.
+- The server can accept the connection.
+- The probe-created socket path is cleaned up after channels close normally.
 
-Nếu `verify` ném `IOException`, hãy đọc cause để xác định đó là quyền truy cập, path, bind hay lỗi I/O. Không tự động đổi sang TCP chỉ vì có một lỗi I/O; lỗi đó có thể sửa được trong cấu hình triển khai.
+If `verify` throws `IOException`, inspect the cause to determine whether it is a permissions, path, bind, or I/O error. Do not automatically switch to TCP just because an I/O error occurred; that error might be fixable in deployment configuration.
 
-Hàm nhận thư mục runtime có sẵn và không tự xóa nội dung khác trong thư mục. Nó chỉ tạo một tên probe ngẫu nhiên và xóa path mà chính probe bind thành công.
+The method takes an existing runtime directory and does not delete other contents in the directory. It creates only a random probe name and deletes only the path that the probe itself bound successfully.
 
-## 9. Kiểm tra trong ứng dụng và trong môi trường triển khai
+## 9. Verifying in the Application and Deployment Environment
 
-Một probe lúc khởi động có thể giúp fail fast trước khi ứng dụng nhận request. Tuy nhiên, kiểm tra lúc khởi động không thay thế integration test trên từng nền tảng mục tiêu.
+A startup probe can help fail fast before the application accepts requests. However, a startup check does not replace integration tests on each target platform.
 
-Nên kiểm tra ít nhất:
+At a minimum, verify:
 
-1. Mở `ServerSocketChannel` với family UNIX.
-2. Bind vào thư mục runtime thật hoặc thư mục test có quyền tương đương.
-3. Mở `SocketChannel` và connect đến socket path.
-4. Accept kết nối và trao đổi một ít dữ liệu.
-5. Đóng channel và xác nhận socket path được dọn theo chính sách.
-6. Restart process và kiểm tra stale path.
-7. Chạy lại trong container hoặc service manager giống môi trường production.
+1. Opening `ServerSocketChannel` with the UNIX family.
+2. Binding in the actual runtime directory or a test directory with equivalent permissions.
+3. Opening `SocketChannel` and connecting to the socket path.
+4. Accepting the connection and exchanging some data.
+5. Closing channels and confirming the socket path is cleaned up per policy.
+6. Restarting the process and checking stale path behavior.
+7. Running again inside a container or service manager resembling production.
 
-Kiểm tra bind/connect giúp xác nhận endpoint. Kiểm tra gửi/nhận byte giúp xác nhận giao thức framing, buffer và xử lý I/O của ứng dụng.
+Testing bind/connect verifies the endpoint. Testing byte send/receive verifies the application's framing protocol, buffers, and I/O handling.
 
-Đừng chỉ chạy test trên máy phát triển rồi suy rộng sang mọi môi trường. Một JDK có thể chạy trên Linux developer machine nhưng deployment target dùng Windows, container tối giản hoặc filesystem với quyền khác.
+Do not run tests only on a developer machine and extrapolate to every environment. A JDK may run on a Linux developer machine while the deployment target uses Windows, a minimal container, or a filesystem with different permissions.
 
-## 10. Khả năng hỗ trợ trong container
+## 10. Support in Containers
 
-Container tạo thêm ranh giới filesystem và namespace. Việc hai process cùng chạy trên một host vật lý không bảo đảm chúng nhìn thấy cùng socket path.
+Containers introduce additional filesystem and namespace boundaries. Two processes running on the same physical host does not guarantee they see the same socket path.
 
-### Hai process trong cùng container
+### Two Processes in the Same Container
 
-Nếu cùng filesystem namespace và quyền phù hợp, chúng thường có thể dùng chung socket path trong container.
+If they share the same filesystem namespace and have appropriate permissions, they can typically share a socket path inside the container.
 
-### Hai container khác nhau
+### Two Different Containers
 
-Để client trong container này kết nối UDS server trong container khác, socket path cần được chia sẻ qua volume hoặc mount phù hợp. Hai container cũng cần có quyền truy cập tương ứng.
+For a client in one container to connect to a UDS server in another container, the socket path must be shared via an appropriate volume or mount. Both containers must also have corresponding access permissions.
 
-Cần kiểm tra:
+Things to check:
 
-- Volume có được mount vào cả hai container không?
-- Socket path có giống nhau trong namespace mà mỗi process nhìn thấy không?
-- User/group trong hai container có quyền phù hợp không?
-- Container runtime có cho phép loại socket file này trên mount đó không?
-- Khi server restart, stale socket path được quản lý như thế nào?
+- Is the volume mounted into both containers?
+- Is the socket path the same in the namespace seen by each process?
+- Do the users/groups in both containers have appropriate permissions?
+- Does the container runtime permit this socket file type on that mount?
+- When the server restarts, how is a stale socket path managed?
 
-Nếu không thể chia sẻ socket path một cách an toàn, hãy cân nhắc TCP qua network namespace/container network thay vì cố dùng cùng một path không nhìn thấy được.
+If the socket path cannot be shared safely, consider TCP over the container network/network namespace instead of trying to use an invisible path.
 
-## 11. Quyền truy cập khác nhau giữa các hệ điều hành
+## 11. Access Permissions Differ Across Operating Systems
 
-Trên hệ thống POSIX, quyền truy cập thường liên quan đến owner, group, mode của thư mục cha và socket file. Quyền thư mục cha đặc biệt quan trọng vì process có thể cần quyền truy cập đường dẫn để tìm endpoint.
+On POSIX systems, permissions usually involve the owner, group, and mode of the parent directory and socket file. Parent directory permissions are especially important because a process may need directory traversal/access rights to locate the endpoint.
 
-Trên Windows, cơ chế quyền và bảo mật filesystem không hoàn toàn giống mô hình owner/group/mode POSIX. Không nên giả định một lệnh chmod hoặc một cấu hình permission sẽ có cùng tác dụng trên mọi OS.
+On Windows, filesystem permission and security mechanisms do not map identically to the POSIX owner/group/mode model. Do not assume a `chmod` command or one permission setup will behave the same on every OS.
 
-Java NIO cung cấp API path và channel, nhưng việc cấu hình permission chính xác cần theo nền tảng. Hãy:
+Java NIO provides path and channel APIs, while exact permission configuration must follow the platform. You should:
 
-- Tạo thư mục runtime với quyền tối thiểu cần thiết.
-- Kiểm tra owner và ACL trên OS đích.
-- Kiểm thử connect từ user được phép và user không được phép.
-- Không để user không tin cậy ghi vào thư mục chứa socket.
-- Không xem socket path như một cơ chế xác thực danh tính ứng dụng hoàn chỉnh.
+- Create the runtime directory with the minimum required permissions.
+- Check owner and ACLs on the target OS.
+- Test connecting from an authorized user and an unauthorized user.
+- Never allow untrusted users to write to the directory containing the socket.
+- Never treat the socket path as a complete application-identity authentication mechanism.
 
-UDS không tự mã hóa dữ liệu. Nếu endpoint xử lý lệnh nhạy cảm, vẫn cần xác thực, phân quyền và bảo vệ payload theo threat model.
+UDS does not automatically encrypt data. If the endpoint handles sensitive commands, authentication, authorization, and payload protection matching the threat model are still required.
 
-## 12. Chọn fallback khi UDS không khả dụng
+## 12. Choosing a Fallback When UDS Is Unavailable
 
-Nếu UDS là yêu cầu bắt buộc, ứng dụng nên dừng khởi động với thông báo rõ khi provider hoặc OS không hỗ trợ. Không nên âm thầm mở TCP listener ngoài dự kiến vì điều đó có thể thay đổi phạm vi truy cập và ranh giới bảo mật.
+If UDS is a hard requirement, the application should fail startup with a clear message when the provider or OS does not support it. Do not silently open an unexpected TCP listener, as doing so can alter access scope and security boundaries.
 
-Nếu ứng dụng hỗ trợ cả UDS và TCP, hãy dùng cấu hình rõ ràng:
+If the application supports both UDS and TCP, use explicit configuration:
 
 ```properties
 ipc.transport=unix
@@ -342,107 +342,107 @@ ipc.tcp.host=127.0.0.1
 ipc.tcp.port=7070
 ```
 
-Policy có thể quy định:
+Policy can specify:
 
-- `unix`: bắt buộc UDS; nếu không khả dụng thì fail fast.
-- `tcp-loopback`: dùng TCP loopback theo host/port cấu hình.
-- `auto`: chỉ fallback nếu sản phẩm chủ động cho phép, client và server đồng bộ endpoint, và phạm vi bảo mật của TCP đã được chấp thuận.
+- `unix`: require UDS; if unavailable, fail fast.
+- `tcp-loopback`: use TCP loopback per configured host/port.
+- `auto`: fall back only if the product intentionally allows it, client and server synchronize the endpoint, and TCP's security scope is approved.
 
-Không nên chọn `auto` chỉ bằng cách bắt mọi exception. Phải phân biệt provider không hỗ trợ với lỗi cấu hình có thể sửa, như thư mục không có quyền ghi hoặc socket path bị chiếm.
+Do not implement `auto` simply by catching every exception. Distinguish an unsupported provider from fixable configuration errors, such as an unwritable directory or an occupied socket path.
 
-Nếu fallback sang TCP loopback, hãy bind vào loopback address cụ thể, không bind wildcard. Loopback giới hạn listener ở network interface local nhưng không ngăn process khác trên cùng máy kết nối. Nếu endpoint nhạy cảm, vẫn cần xác thực ở tầng ứng dụng.
+If falling back to TCP loopback, bind to a specific loopback address, not a wildcard. Loopback limits the listener to the local network interface, yet does not stop other processes on the same machine from connecting. If the endpoint is sensitive, application-layer authentication is still needed.
 
-## 13. Thiết kế capability check có thể quan sát được
+## 13. Designing Observable Capability Checks
 
-Khi ứng dụng cần hỗ trợ nhiều môi trường, hãy biến capability thành thông tin vận hành rõ ràng:
+When an application must support multiple environments, turn capability into clear operational information:
 
-- Transport được cấu hình.
-- Provider có mở được channel không.
-- Bind/connect có thành công không.
-- Thư mục runtime nào được sử dụng.
-- Lỗi thuộc nhóm unsupported, permission, path hay I/O.
-- Fallback có được cấu hình và thực sự kích hoạt hay không.
+- The configured transport.
+- Whether the provider could open the channels.
+- Whether bind/connect succeeded.
+- Which runtime directory is used.
+- Whether an error falls under unsupported, permission, path, or I/O.
+- Whether fallback is configured and actually activated.
 
-Không ghi credential hoặc payload vào log. Socket path có thể được ghi nếu nó không chứa thông tin nhạy cảm và policy vận hành cho phép.
+Do not log credentials or payloads. The socket path may be logged if it contains no sensitive data and operational policy allows it.
 
-Nên phân biệt hai trạng thái:
+Distinguish two states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| API unavailable | Provider không triển khai protocol family UNIX |
-| Endpoint unavailable | API có thể được hỗ trợ nhưng endpoint cụ thể không thể bind/connect do path, quyền, namespace hoặc xung đột |
+| API unavailable | The provider does not implement the UNIX protocol family |
+| Endpoint unavailable | The API may be supported, yet the specific endpoint cannot bind/connect due to path, permissions, namespace, or collision |
 
-Sự phân biệt này giúp đội vận hành sửa đúng nguyên nhân. Một lỗi permission không nên bị báo cáo như thiếu tính năng của JDK.
+This distinction helps operations teams fix the right root cause. A permission error should not be reported as a missing JDK feature.
 
-## 14. Kiểm thử trên nhiều nền tảng
+## 14. Testing Across Multiple Platforms
 
-Một ma trận kiểm thử nên phản ánh đúng JDK và OS mà sản phẩm hỗ trợ.
+A test matrix should reflect the exact JDKs and OSes the product supports.
 
-| Môi trường | Kiểm tra |
+| Environment | Checks |
 | --- | --- |
-| Linux host | Mở channel, bind, connect, trao đổi dữ liệu và cleanup |
-| macOS host | Kiểm tra cùng các thao tác UDS và giới hạn path |
-| Windows có hỗ trợ AF_UNIX | Kiểm tra JDK provider, build OS, path và permission thực tế |
-| Container cùng mount | Xác nhận hai process nhìn thấy cùng socket path |
-| Container namespace riêng | Xác nhận path hoặc network endpoint có thể truy cập theo kiến trúc |
-| JDK vendor/version mục tiêu | Kiểm tra provider thực tế, không suy ra từ máy phát triển |
+| Linux host | Open channel, bind, connect, exchange data, and cleanup |
+| macOS host | Check the same UDS operations and path limits |
+| Windows with AF_UNIX support | Check JDK provider, OS build, path, and actual permissions |
+| Containers sharing a mount | Confirm both processes see the same socket path |
+| Containers in separate namespaces | Confirm path or network endpoint is reachable per architecture |
+| Target JDK vendor/version | Test actual provider, do not infer from dev machine |
 
-Không nên bỏ qua test chỉ dựa trên tên OS. Nếu một môi trường là mục tiêu bắt buộc của sản phẩm, test tích hợp UDS trên môi trường đó cần là điều kiện phát hành.
+Do not skip tests solely based on OS name. If an environment is a required product target, UDS integration tests on that environment should be a release gate.
 
-Nếu UDS là tính năng tùy chọn, test suite có thể phân loại môi trường không hỗ trợ thành trạng thái skip có lý do; pipeline dành cho nền tảng bắt buộc vẫn phải xác nhận UDS hoạt động.
+If UDS is an optional feature, the test suite may mark unsupported environments as skipped with a reason; pipelines for required platforms must still verify UDS works.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thấy `StandardProtocolFamily.UNIX` trong JDK rồi giả định mọi OS đều hỗ trợ | Ứng dụng lỗi khi mở channel trên provider không hỗ trợ | Kiểm tra runtime provider và OS mục tiêu |
-| Chỉ kiểm tra `os.name` | Bỏ sót phiên bản OS, JDK, filesystem và container | Thử mở, bind và connect qua API công khai |
-| Chỉ mở channel rồi kết luận endpoint dùng được | Bỏ sót lỗi path và permission | Probe bind/connect trong thư mục runtime |
-| Bắt mọi `IOException` rồi fallback TCP | Che mất lỗi cấu hình có thể sửa và thay đổi bảo mật | Phân loại lỗi; fallback theo policy rõ ràng |
-| Coi `UnsupportedOperationException` như lỗi quyền filesystem | Chẩn đoán sai nguyên nhân | Tách lỗi provider khỏi lỗi I/O/permission |
-| Dùng path quá dài hoặc phụ thuộc working directory | Bind thất bại ở môi trường khác | Dùng path tuyệt đối, ngắn và có cấu hình |
-| Kiểm tra trên host nhưng chạy production trong container | Bỏ qua mount và namespace | Chạy integration test trong container tương ứng |
-| Dựa vào permission POSIX trên Windows | Quyền truy cập không như mong đợi | Kiểm tra ACL và hành vi OS thực tế |
-| Xóa path cũ vô điều kiện khi probe | Có thể làm gián đoạn endpoint khác | Dùng path ngẫu nhiên và chỉ xóa path do probe sở hữu |
-| Chỉ kiểm thử khả năng bind | Không phát hiện lỗi client connect hoặc giao thức | Test cả bind, connect, accept và trao đổi dữ liệu |
+| Seeing `StandardProtocolFamily.UNIX` in the JDK and assuming all OSes support it | App fails when opening channel on unsupported provider | Verify runtime provider and target OS |
+| Checking only `os.name` | Misses OS version, JDK, filesystem, and container issues | Try opening, binding, and connecting via public API |
+| Only opening channels and concluding the endpoint works | Misses path and permission errors | Probe bind/connect in the runtime directory |
+| Catching all `IOException`s and falling back to TCP | Hides fixable config errors and alters security | Classify errors; fall back only per explicit policy |
+| Treating `UnsupportedOperationException` as a filesystem permission error | Misdiagnoses root cause | Separate provider errors from I/O/permission errors |
+| Using overly long paths or relying on working directory | Bind fails in other environments | Use short, configured absolute paths |
+| Testing on host while running production in a container | Misses mounts and namespaces | Run integration tests in a matching container |
+| Relying on POSIX permissions on Windows | Access permissions behave unexpectedly | Check ACLs and actual OS behavior |
+| Unconditionally deleting old path during probe | May disrupt another endpoint | Use a random path and delete only the probe-owned path |
+| Testing only bind capability | Misses client connect or protocol errors | Test bind, connect, accept, and data exchange |
 
-## 16. Bài tập tự luyện
+## 16. Self-Practice Exercises
 
-### Bài 1: API hay khả năng runtime?
+### Exercise 1: API vs. Runtime Capability?
 
-JDK dùng để biên dịch có `StandardProtocolFamily.UNIX`. Có thể kết luận ứng dụng chắc chắn bind được UDS trên máy production không?
+The JDK used for compiling has `StandardProtocolFamily.UNIX`. Can you conclude the application will definitely be able to bind UDS on the production machine?
 
-**Đáp án:** Không. API có sẵn ở compile-time không chứng minh provider, OS, filesystem và quyền runtime hỗ trợ. Cần thử mở channel và bind/connect trên môi trường mục tiêu.
+**Answer:** No. Compile-time API availability does not prove runtime provider, OS, filesystem, and permission support. You must try opening channels and binding/connecting in the target environment.
 
-### Bài 2: Phân biệt lỗi
+### Exercise 2: Distinguishing Errors
 
-Một lệnh mở channel ném `UnsupportedOperationException`. Điều đó thường cho biết điều gì?
+A channel open call throws `UnsupportedOperationException`. What does that typically indicate?
 
-**Đáp án:** Provider không hỗ trợ protocol family hoặc thao tác được yêu cầu. Cần kiểm tra JDK provider và môi trường chạy. Đây khác với `IOException` do path hoặc quyền.
+**Answer:** The provider does not support the requested protocol family or operation. Check the JDK provider and runtime environment. This differs from an `IOException` caused by path or permissions.
 
-### Bài 3: Bind thất bại vì permission
+### Exercise 3: Bind Fails Due to Permissions
 
-Channel mở thành công nhưng bind vào `/run/my-app/control.sock` ném `AccessDeniedException`. Có nên kết luận OS không hỗ trợ UDS không?
+Channels open successfully, yet binding to `/run/my-app/control.sock` throws `AccessDeniedException`. Should you conclude the OS does not support UDS?
 
-**Đáp án:** Không. Đây là lỗi quyền truy cập. Hãy kiểm tra quyền thư mục cha, owner/group hoặc ACL và chạy lại probe trong thư mục runtime có quyền phù hợp.
+**Answer:** No. This is an access permission error. Check parent directory permissions, owner/group, or ACLs and re-run the probe in a runtime directory with proper permissions.
 
-### Bài 4: Container không nhìn thấy socket
+### Exercise 4: Container Cannot See the Socket
 
-Server bind vào `/run/my-app/control.sock` trong container A. Client container B dùng đúng chuỗi path nhưng connect thất bại. Nguyên nhân có thể là gì?
+A server binds to `/run/my-app/control.sock` in container A. A client in container B uses the exact same path string, yet connect fails. What could be the cause?
 
-**Đáp án:** Hai container có filesystem hoặc mount namespace khác nhau. Cần chia sẻ volume/mount chứa socket path và cấp quyền truy cập cho cả hai process.
+**Answer:** The two containers have different filesystem or mount namespaces. Share the volume/mount containing the socket path and grant access permissions to both processes.
 
-### Bài 5: Thiết kế fallback
+### Exercise 5: Designing Fallback
 
-Ứng dụng bắt buộc dùng UDS cho endpoint điều khiển nhạy cảm. Runtime không hỗ trợ UDS. Có nên tự mở TCP loopback không?
+An application requires UDS for a sensitive control endpoint. The runtime does not support UDS. Should it automatically open a TCP loopback listener?
 
-**Đáp án:** Không nên tự động thay đổi transport nếu policy chưa cho phép. Hãy fail fast với lỗi rõ ràng. Nếu sản phẩm cho phép TCP fallback, cần cấu hình tường minh, bind loopback cụ thể, đồng bộ endpoint client/server và đánh giá xác thực.
+**Answer:** Do not automatically switch transports unless policy allows it. Fail fast with a clear error. If the product permits TCP fallback, require explicit configuration, bind specific loopback, synchronize client/server endpoints, and evaluate authentication.
 
-## Ghi nhớ
+## Key Takeaways
 
-`StandardProtocolFamily.UNIX` là API chuẩn từ Java 16, nhưng sự hiện diện của API không bảo đảm mọi runtime đều hỗ trợ. Khả năng thực tế phụ thuộc NIO provider, OS, filesystem, quyền truy cập và namespace của container. `UnsupportedOperationException` thường chỉ ra provider không hỗ trợ; `IOException` cần được phân tích theo path, quyền và endpoint. Hãy kiểm tra bằng cách mở channel, bind và connect trong thư mục runtime thực tế, rồi xác nhận trên từng môi trường triển khai. Chỉ fallback sang TCP khi policy cho phép và client/server được đồng bộ endpoint cùng ranh giới bảo mật.
+`StandardProtocolFamily.UNIX` is a standard API since Java 16, yet the presence of the API does not guarantee every runtime supports it. Actual capability depends on the NIO provider, OS, filesystem, permissions, and container namespaces. `UnsupportedOperationException` usually points to an unsupported provider; `IOException` must be analyzed by path, permissions, and endpoint. Verify by opening channels, binding, and connecting in the actual runtime directory, then validate on each deployment environment. Fall back to TCP only when policy allows and client/server synchronize endpoints and security boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380).
 - [Java API — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardProtocolFamily.html).

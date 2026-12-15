@@ -1,89 +1,89 @@
-# javax.lang.model và mô hình chương trình trong compiler
+# javax.lang.model and the Program Model in the Compiler
 
-## 1. Vì sao trình biên dịch cần một mô hình riêng của chương trình?
+## 1. Why Does the Compiler Need a Separate Model of the Program?
 
-Khi `javac` hoặc một công cụ biên dịch Java xử lý mã nguồn, nó phải hiểu **khai báo** (`class`, `record`, `interface`, method, field, type parameter, package, module...), **kiểu** (primitive, array, generic, wildcard, kiểu khai báo...) và **quan hệ kiểu** (kế thừa, gán được, thay thế tham số generic). Tại thời điểm đó, lớp đang biên dịch **chưa nhất thiết có file `.class` hoặc đối tượng `Class<?>` trong JVM**.
+When `javac` or a Java compilation tool processes source code, it must understand **declarations** (`class`, `record`, `interface`, method, field, type parameter, package, module...), **types** (primitive, array, generic, wildcard, declared type...), and **type relationships** (inheritance, assignability, generic parameter substitution). At that moment, the class being compiled **does not necessarily have a `.class` file or a `Class<?>` object in the JVM**.
 
-Java SE cung cấp **`javax.lang.model`** và các package con làm **mô hình ngữ nghĩa chuẩn** cho công cụ như annotation processor, mã sinh tự động, kiểm tra tính hợp lệ ở compile time và phân tích khai báo Java.
+Java SE provides **`javax.lang.model`** and its subpackages as a **standard semantic model** for tools such as annotation processors, code generators, compile-time validation, and Java declaration analysis.
 
-Ba ý cốt lõi:
+Three core ideas:
 
-1. **`Element` mô tả một khai báo hoặc thành phần của chương trình**: khai báo type, method, field, package, module, record component...
-2. **`TypeMirror` mô tả một kiểu**: `String`, `List<String>`, `T`, `int[]`, wildcard, kiểu của method... Nó không phải `java.lang.Class<?>`.
-3. **`Elements` và `Types` cung cấp phép tra cứu và tính toán ngữ nghĩa**, còn **`ProcessingEnvironment`** và **`RoundEnvironment`** giúp annotation processor truy cập mô hình trong từng lần/round biên dịch.
+1. **`Element` describes a declaration or program component**: declaration of a type, method, field, package, module, record component...
+2. **`TypeMirror` describes a type**: `String`, `List<String>`, `T`, `int[]`, wildcard, method type... It is not `java.lang.Class<?>`.
+3. **`Elements` and `Types` provide lookup and semantic computation operations**, while **`ProcessingEnvironment`** and **`RoundEnvironment`** allow an annotation processor to access the model in each compilation round.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
-Mã nguồn Java + classpath/module path
+Java source code + classpath/module path
                |
                v
-       Trình biên dịch Java
+         Java Compiler
                |
-          Mô hình ngữ nghĩa
+         Semantic model
                |
        +-------+---------+
        |                 |
        v                 v
-   Element          TypeMirror
- (khai báo)          (kiểu)
+    Element          TypeMirror
+ (declaration)         (type)
        |                 |
        v                 v
-   Elements            Types
- (tra cứu)       (quan hệ kiểu)
+    Elements           Types
+   (lookup)      (type relations)
        |                 |
        +-------+---------+
                |
                v
-     Annotation processor
-    diagnostic / sinh mã
+      Annotation processor
+     diagnostic / codegen
                |
                v
         .class / resource
 ~~~
 
-**`javax.lang.model` không phải AST đầy đủ của mọi biểu thức/câu lệnh.** Nó tập trung vào **ngữ nghĩa khai báo và kiểu**. Nếu một công cụ cần duyệt từng `if`, biểu thức cộng, câu lệnh `return` hay vị trí chi tiết trong cú pháp, trình biên dịch JDK còn cung cấp **Compiler Tree API** (`com.sun.source.tree`, `com.sun.source.util.Trees` trong module `jdk.compiler`). Đó là mô hình bổ sung, không thay thế `Element`/`TypeMirror`.
+**`javax.lang.model` is not a full AST of every expression or statement.** It focuses on **declaration and type semantics**. If a tool needs to traverse every `if`, addition expression, `return` statement, or detailed syntactic position, the JDK compiler also provides the **Compiler Tree API** (`com.sun.source.tree`, `com.sun.source.util.Trees` in module `jdk.compiler`). That is a complementary model, not a replacement for `Element`/`TypeMirror`.
 
-## 2. Bản đồ package và các interface quan trọng
+## 2. Package Map and Key Interfaces
 
-| Package / module | Thành phần tiêu biểu | Vai trò |
+| Package / module | Representative members | Role |
 | --- | --- | --- |
-| `javax.lang.model` | `SourceVersion`, `AnnotatedConstruct` | Khả năng của mô hình ngôn ngữ và phiên bản nguồn |
-| `javax.lang.model.element` | `Element`, `TypeElement`, `ExecutableElement`, `VariableElement`, `RecordComponentElement` | Các phần tử **được khai báo** |
-| `javax.lang.model.type` | `TypeMirror`, `DeclaredType`, `ArrayType`, `TypeVariable`, `ExecutableType`, `ErrorType` | Các **kiểu** Java được trình biên dịch hiểu |
-| `javax.lang.model.util` | `Elements`, `Types`, `ElementFilter`, visitor và scanner | Tra cứu, duyệt phần tử, so sánh và tạo kiểu |
-| `javax.annotation.processing` | `Processor`, `AbstractProcessor`, `ProcessingEnvironment`, `RoundEnvironment`, `Messager`, `Filer` | Vòng đời và công cụ annotation processing |
-| `javax.tools` | `JavaCompiler`, `Diagnostic`, `JavaFileObject` | Gọi compiler, quản lý file và diagnostic |
-| **Module `java.compiler`** | Các package chuẩn nêu trên | API Java SE, vẫn được hỗ trợ hiện nay |
+| `javax.lang.model` | `SourceVersion`, `AnnotatedConstruct` | Language model capabilities and source versions |
+| `javax.lang.model.element` | `Element`, `TypeElement`, `ExecutableElement`, `VariableElement`, `RecordComponentElement` | **Declared** elements |
+| `javax.lang.model.type` | `TypeMirror`, `DeclaredType`, `ArrayType`, `TypeVariable`, `ExecutableType`, `ErrorType` | Java **types** understood by the compiler |
+| `javax.lang.model.util` | `Elements`, `Types`, `ElementFilter`, visitors and scanners | Lookup, element traversal, type comparison, and type construction |
+| `javax.annotation.processing` | `Processor`, `AbstractProcessor`, `ProcessingEnvironment`, `RoundEnvironment`, `Messager`, `Filer` | Annotation processing lifecycle and tools |
+| `javax.tools` | `JavaCompiler`, `Diagnostic`, `JavaFileObject` | Invoking the compiler, managing files and diagnostics |
+| **Module `java.compiler`** | The standard packages listed above | Java SE API, still actively supported today |
 
-**Không đổi tên sang `jakarta.lang.model` hoặc `jakarta.annotation.processing`.** Dù nhiều API Jakarta EE khác đã chuyển namespace, những API compiler nêu ở đây vẫn thuộc **Java SE** với tiền tố `javax` trên Java 17+ và các phiên bản hiện hành.
+**Do not rename them to `jakarta.lang.model` or `jakarta.annotation.processing`.** Although many other Jakarta EE APIs have changed namespaces, the compiler APIs listed here still belong to **Java SE** with the `javax` prefix on Java 17+ and current releases.
 
-### 2.1. Từ khai báo đến kiểu
+### 2.1. From Declaration to Type
 
-Một khai báo thường có **một `Element`** và có thể được biểu diễn bằng **`TypeMirror`** khi cần sử dụng như một kiểu:
+A declaration usually has **an `Element`** and can be represented as a **`TypeMirror`** when it needs to be used as a type:
 
 ~~~java
 TypeElement type = elements.getTypeElement("java.util.List");
 TypeMirror declaredForm = type.asType();
 ~~~
 
-Đoạn này là **snippet trong processor**, với biến `elements` đã lấy từ `ProcessingEnvironment`. `TypeElement` mô tả khai báo generic `List<E>`; một `DeclaredType` như `List<String>` là **một cách sử dụng cụ thể của khai báo đó**.
+This is a **snippet inside a processor**, with the variable `elements` already obtained from `ProcessingEnvironment`. `TypeElement` describes the generic declaration `List<E>`; a `DeclaredType` such as `List<String>` is **a specific use of that declaration**.
 
-Không đồng nhất:
+Do not equate them:
 
-- `TypeElement`: “`List` được khai báo với những type parameter, method, interface nào?”
-- `DeclaredType`: “Kiểu `List<String>` cụ thể này có những type argument nào?”
-- `Class<?>`: “Một class đã được JVM nạp lúc chạy là gì?”
+- `TypeElement`: "With what type parameters, methods, and interfaces is `List` declared?"
+- `DeclaredType`: "What type arguments does this specific type `List<String>` have?"
+- `Class<?>`: "What is a class already loaded by the JVM at runtime?"
 
-### 2.2. Phân biệt từ cùng âm: `ElementKind` và `TypeKind`
+### 2.2. Distinguishing Homonyms: `ElementKind` and `TypeKind`
 
-`Element#getKind()` phân loại **khai báo**, ví dụ `CLASS`, `INTERFACE`, `RECORD`, `METHOD`, `FIELD`, `RECORD_COMPONENT`. `TypeMirror#getKind()` phân loại **kiểu**, ví dụ `DECLARED`, `ARRAY`, `INT`, `TYPEVAR`, `WILDCARD`, `ERROR`.
+`Element#getKind()` classifies **declarations**, for example `CLASS`, `INTERFACE`, `RECORD`, `METHOD`, `FIELD`, `RECORD_COMPONENT`. `TypeMirror#getKind()` classifies **types**, for example `DECLARED`, `ARRAY`, `INT`, `TYPEVAR`, `WILDCARD`, `ERROR`.
 
-Một `TypeElement` của `record Student(...)` có `ElementKind.RECORD`, nhưng `Student` được dùng trong một biểu thức kiểu thường là `DeclaredType` với `TypeKind.DECLARED`. Nhìn thấy hai “kind” khác nhau là đúng, vì chúng trả lời hai câu hỏi khác nhau.
+A `TypeElement` for `record Student(...)` has `ElementKind.RECORD`, whereas `Student` used in a type expression is typically a `DeclaredType` with `TypeKind.DECLARED`. Seeing two different "kinds" is expected, because they answer two different questions.
 
-## 3. Hệ thống `Element`: chương trình được tổ chức theo khai báo
+## 3. The `Element` System: How a Program Is Organized by Declarations
 
-Xét ví dụ minh họa độc lập:
+Consider a standalone illustrative example:
 
 ~~~java
 package example;
@@ -101,107 +101,107 @@ public class Box<T> {
 }
 ~~~
 
-Ở cấp mô hình:
+At the model level:
 
-- `PackageElement` biểu diễn `example`.
-- `TypeElement` biểu diễn khai báo `Box<T>`.
-- `TypeParameterElement` biểu diễn type parameter `T`.
-- `VariableElement` biểu diễn field `value` và parameter `value` của constructor.
-- `ExecutableElement` biểu diễn constructor `Box(...)` và method `get()`.
-- `Element#getEnclosingElement()` từ field đưa về type chứa field; `TypeElement#getEnclosedElements()` giúp lấy các phần tử được khai báo trực tiếp trong type.
+- `PackageElement` represents `example`.
+- `TypeElement` represents the declaration `Box<T>`.
+- `TypeParameterElement` represents the type parameter `T`.
+- `VariableElement` represents the field `value` and the constructor parameter `value`.
+- `ExecutableElement` represents the constructor `Box(...)` and the method `get()`.
+- `Element#getEnclosingElement()` from the field navigates back to the type containing the field; `TypeElement#getEnclosedElements()` retrieves the elements declared directly inside the type.
 
-Chương trình trên chỉ là **đối tượng phân tích**, không phải ví dụ chạy độc lập của bài. Ví dụ processor hoàn chỉnh nằm ở mục 7.
+The program above is only the **subject of analysis**, not a standalone runnable example for this lesson. The complete processor example is in Section 7.
 
-### 3.1. API của `Element` và `TypeElement`
+### 3.1. APIs of `Element` and `TypeElement`
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `element.getKind()` | Phân biệt class, record, method, field, parameter... |
-| `element.getSimpleName()` | Tên ngắn của khai báo |
-| `element.getEnclosingElement()` | Phần tử bao trực tiếp (package, class, method...) |
-| `element.getEnclosedElements()` | Các phần tử được khai báo trực tiếp bên trong |
-| `element.getModifiers()` | Tập `Modifier` tương ứng |
-| `element.asType()` | Kiểu liên quan đến phần tử |
-| `element.getAnnotationMirrors()` | Annotation model hiện diện trên phần tử |
-| `type.getQualifiedName()` | Tên đủ theo mô hình ngôn ngữ |
-| `type.getNestingKind()` | Top-level, member, local hoặc anonymous |
-| `type.getTypeParameters()` | Các tham số generic được khai báo |
-| `type.getSuperclass()`, `type.getInterfaces()` | Superclass và các interface trực tiếp |
-| `type.getRecordComponents()` | Các record component của record |
-| `type.getPermittedSubclasses()` | Các subtype được `sealed` type cho phép |
+| `element.getKind()` | Distinguishes class, record, method, field, parameter... |
+| `element.getSimpleName()` | Simple name of the declaration |
+| `element.getEnclosingElement()` | Directly enclosing element (package, class, method...) |
+| `element.getEnclosedElements()` | Elements declared directly inside |
+| `element.getModifiers()` | Corresponding set of `Modifier` values |
+| `element.asType()` | Type associated with the element |
+| `element.getAnnotationMirrors()` | Annotation models present on the element |
+| `type.getQualifiedName()` | Qualified name according to the language model |
+| `type.getNestingKind()` | Top-level, member, local, or anonymous |
+| `type.getTypeParameters()` | Declared generic parameters |
+| `type.getSuperclass()`, `type.getInterfaces()` | Direct superclass and direct interfaces |
+| `type.getRecordComponents()` | Record components of a record |
+| `type.getPermittedSubclasses()` | Subtypes permitted by a `sealed` type |
 
-Với Java 17+, `record` và `sealed class/interface` là thành phần ngôn ngữ chính thức. Vì vậy, **`ElementKind.RECORD`, `RecordComponentElement` và `TypeElement.getPermittedSubclasses()` là kiến thức hiện hành**, không phải trường hợp ngoại lệ dành cho API nội bộ.
+With Java 17+, `record` and `sealed class/interface` are official language features. Therefore, **`ElementKind.RECORD`, `RecordComponentElement`, and `TypeElement.getPermittedSubclasses()` are current knowledge**, not edge cases reserved for internal APIs.
 
-**Lưu ý:** `Element#getEnclosedElements()` nói về khai báo *trực tiếp*, không phải toàn bộ method được kế thừa. Khi cần cả inherited members, dùng `Elements.getAllMembers(TypeElement)`; khi cần lọc nhóm method, field, record component, cân nhắc `ElementFilter`. Không tự kết luận một class chỉ có những method được liệt kê từ `getEnclosedElements()`.
+**Note:** `Element#getEnclosedElements()` refers to *direct* declarations, not all inherited methods. When inherited members are also needed, use `Elements.getAllMembers(TypeElement)`; when filtering groups of methods, fields, or record components, consider `ElementFilter`. Do not conclude that a class only has the methods listed by `getEnclosedElements()`.
 
-### 3.2. Record component không chỉ là field
+### 3.2. Record Components Are Not Just Fields
 
-Trong:
+In:
 
 ~~~java
 public record Student(String name, int age) {}
 ~~~
 
-`name` và `age` xuất hiện trong `TypeElement.getRecordComponents()` dưới dạng `RecordComponentElement`. Trình biên dịch cũng hình thành các phần tử liên quan đến accessor, field và constructor của record; chúng có **vai trò ngữ nghĩa riêng**.
+`name` and `age` appear in `TypeElement.getRecordComponents()` as `RecordComponentElement`. The compiler also models elements related to the record's accessors, fields, and constructor; they have **distinct semantic roles**.
 
-Nếu cần kiểm tra cấu trúc record theo API chính thức, hãy duyệt **`getRecordComponents()`** thay vì tự đoán record component từ tất cả `FIELD` trong `getEnclosedElements()`. Danh sách record component giữ thứ tự thành phần trong header của record và có tên/kiểu của từng component.
+If you need to inspect record structure using the official API, traverse **`getRecordComponents()`** instead of inferring record components from all `FIELD` elements in `getEnclosedElements()`. The record component list preserves the order of components in the record header and carries the name and type of each component.
 
-### 3.3. Tên qualified, binary và module
+### 3.3. Qualified, Binary, and Module Names
 
-Một class lồng nhau có thể có:
+A nested class can have:
 
 ~~~text
 Qualified name:  example.Outer.Inner
 Binary name:     example.Outer$Inner
 ~~~
 
-`Elements.getBinaryName(TypeElement)` dùng để lấy binary name khi cần map sang tên class JVM/file class; tránh tự thay dấu `.` thành `$` một cách tùy tiện. Dùng `Elements.getPackageOf(element)` và `getModuleOf(element)` khi cần biết phạm vi package/module.
+`Elements.getBinaryName(TypeElement)` is used to obtain the binary name when mapping to a JVM class name or class file; avoid arbitrarily replacing `.` with `$`. Use `Elements.getPackageOf(element)` and `getModuleOf(element)` when you need the package or module scope.
 
-Trong ứng dụng có nhiều named module, một tên type có thể cần ngữ cảnh module để phân giải duy nhất. `Elements.getTypeElement(CharSequence)` có thể trả `null` khi không có hoặc không duy nhất trong phạm vi tìm kiếm; có các overload/phương thức dành cho module hoặc mọi khai báo trùng tên. Không giả định compiler luôn hoạt động trong một classpath toàn cục duy nhất.
+In an application with multiple named modules, a type name may require module context to resolve uniquely. `Elements.getTypeElement(CharSequence)` may return `null` when the type does not exist or is not unique in the search scope; there are overloads/methods for a specific module or for all declarations sharing a name. Do not assume the compiler always operates in a single global classpath.
 
-## 4. Hệ thống `TypeMirror`: các kiểu được trình biên dịch phân tích
+## 4. The `TypeMirror` System: Types Analyzed by the Compiler
 
-`TypeMirror` là interface gốc cho mô hình kiểu. Các loại thường gặp:
+`TypeMirror` is the root interface for the type model. Common kinds:
 
-| Mô hình | Trường hợp |
+| Model | Case |
 | --- | --- |
 | `PrimitiveType` | `int`, `boolean`, `long`... |
-| `ArrayType` | `String[]` hoặc `T[]` |
+| `ArrayType` | `String[]` or `T[]` |
 | `DeclaredType` | `String`, `List<String>`, `Student` |
-| `TypeVariable` | `T` trong `Box<T>` hoặc `<T> T method(...)` |
+| `TypeVariable` | `T` in `Box<T>` or `<T> T method(...)` |
 | `WildcardType` | `?`, `? extends Number`, `? super Integer` |
-| `ExecutableType` | Kiểu method/constructor, gồm các tham số và return type |
-| `IntersectionType` | Giao kiểu như ràng buộc `T extends A & B` |
-| `UnionType` | Kiểu union có thể xuất hiện trong multi-catch |
-| `NoType` | Kiểu đặc biệt như `void`, `none`, package/module |
-| `NullType` | Kiểu null theo mô hình |
-| `ErrorType` | Kiểu chưa phân giải được trong môi trường compiler |
+| `ExecutableType` | Method/constructor type, including parameters and return type |
+| `IntersectionType` | Intersection type such as the bound `T extends A & B` |
+| `UnionType` | Union type that can appear in multi-catch |
+| `NoType` | Special types such as `void`, `none`, package/module |
+| `NullType` | The null type in the model |
+| `ErrorType` | Unresolved type in the compiler environment |
 
-Nhiều phần tử có `asType()`, nhưng không phải mọi `TypeMirror` đều có một `TypeElement` tương ứng. Ví dụ `int` là primitive, `List<String>[]` là array, wildcard chỉ là thành phần của một kiểu generic. Vì vậy không ép mọi `TypeMirror` thành `DeclaredType` hoặc suy ra `TypeElement` từ mọi kiểu.
+Many elements have `asType()`, but not every `TypeMirror` has a corresponding `TypeElement`. For example, `int` is a primitive, `List<String>[]` is an array, and a wildcard is only a component of a generic type. Therefore, do not cast every `TypeMirror` to `DeclaredType` or infer a `TypeElement` from every type.
 
-### 4.1. Dùng `Types` để hỏi đúng câu hỏi ngữ nghĩa
+### 4.1. Using `Types` to Ask the Right Semantic Questions
 
-| Phương thức | Câu hỏi |
+| Method | Question |
 | --- | --- |
-| `types.isSameType(a, b)` | Hai kiểu có tương đương theo quy tắc API không? |
-| `types.isSubtype(a, b)` | `a` có phải subtype của `b` không? |
-| `types.isAssignable(a, b)` | Một giá trị kiểu `a` có gán được cho biến kiểu `b` không? |
-| `types.directSupertypes(t)` | Các supertype trực tiếp của kiểu |
-| `types.erasure(t)` | Kiểu sau erasure là gì? |
-| `types.getDeclaredType(element, arguments...)` | Tạo kiểu tham số hóa như `Box<String>` |
-| `types.asElement(t)` | Lấy declaration element tương ứng nếu loại kiểu hỗ trợ |
-| `types.asMemberOf(containing, element)` | Xem kiểu của member **trong ngữ cảnh kiểu chứa** |
-| `types.boxedClass(primitive)`, `types.unboxedType(wrapper)` | Ánh xạ boxing và unboxing |
-| `types.getArrayType(component)` | Tạo mô hình kiểu mảng |
-| `types.isSubsignature(m1, m2)` | Kiểm tra quan hệ chữ ký giữa hai executable types |
+| `types.isSameType(a, b)` | Are the two types equivalent according to API rules? |
+| `types.isSubtype(a, b)` | Is `a` a subtype of `b`? |
+| `types.isAssignable(a, b)` | Is a value of type `a` assignable to a variable of type `b`? |
+| `types.directSupertypes(t)` | Direct supertypes of the type |
+| `types.erasure(t)` | What is the type after erasure? |
+| `types.getDeclaredType(element, arguments...)` | Constructs a parameterized type such as `Box<String>` |
+| `types.asElement(t)` | Gets the corresponding declaration element if the type kind supports it |
+| `types.asMemberOf(containing, element)` | Views the type of a member **in the context of a containing type** |
+| `types.boxedClass(primitive)`, `types.unboxedType(wrapper)` | Boxing and unboxing mappings |
+| `types.getArrayType(component)` | Constructs an array type model |
+| `types.isSubsignature(m1, m2)` | Checks the subsignature relation between two executable types |
 
-**Không dùng `a.toString().equals(b.toString())` hoặc `a.equals(b)` thay thế cho `types.isSameType(a,b)`.** Để kiểm tra một class ứng viên có triển khai một interface, dùng `types.isAssignable(candidate.asType(), contract.asType())` theo **chiều từ ứng viên sang hợp đồng**. Đảo chiều có thể ra kết quả khác.
+**Do not use `a.toString().equals(b.toString())` or `a.equals(b)` as a substitute for `types.isSameType(a, b)`.** To check whether a candidate class implements an interface, use `types.isAssignable(candidate.asType(), contract.asType())` in the **direction from candidate to contract**. Reversing the direction can yield a different result.
 
-`isAssignable` và `isSubtype` không hoàn toàn tương đương: assignment conversion có thể bao gồm các chuyển đổi được phép ngoài quan hệ subtype thuần. Khi một đối số của `isSameType` là wildcard, đặc tả còn có hành vi riêng: nó có thể trả `false` ngay cả nếu truyền lại cùng một wildcard. Hãy dùng phương thức phù hợp câu hỏi của ứng dụng.
+`isAssignable` and `isSubtype` are not completely equivalent: assignment conversion may include conversions permitted beyond pure subtyping. When an argument to `isSameType` is a wildcard, the specification also has special behavior: it can return `false` even if the exact same wildcard is passed twice. Use the method that matches your application's question.
 
-### 4.2. Khai báo generic khác một lần áp dụng generic
+### 4.2. A Generic Declaration Differs from a Generic Application
 
-Với khai báo:
+Given the declaration:
 
 ~~~java
 interface Box<T> {
@@ -209,57 +209,57 @@ interface Box<T> {
 }
 ~~~
 
-`TypeElement Box` chỉ ra generic declaration và parameter `T`. Mô hình `Box<String>` là một `DeclaredType` với type argument `String`.
+`TypeElement Box` indicates the generic declaration and parameter `T`. The model `Box<String>` is a `DeclaredType` with type argument `String`.
 
-Nếu xem trực tiếp `ExecutableElement#getReturnType()` của `get()` tại khai báo `Box<T>`, ta thấy kiểu liên quan đến `T`. Khi xem member ấy **qua `Box<String>`**, cần dùng `Types.asMemberOf(boxOfString, getMethodElement)` để nhận `ExecutableType` với return type tương ứng sau khi thay type argument.
+If you inspect `ExecutableElement#getReturnType()` of `get()` directly on the declaration `Box<T>`, you see a type involving `T`. When viewing that member **through `Box<String>`**, you need to use `Types.asMemberOf(boxOfString, getMethodElement)` to obtain an `ExecutableType` whose return type reflects the type argument substitution.
 
-Điều này quan trọng khi viết source generator, thư viện mapping/serialization, dependency injection hoặc kiểm tra method của subtype generic. Chỉ đọc chuỗi `T` hoặc gọi `erasure` ngay từ đầu làm mất thông tin kiểu cần thiết.
+This matters when writing source generators, mapping/serialization libraries, dependency injection, or checking methods of generic subtypes. Simply reading the string `T` or calling `erasure` upfront discards necessary type information.
 
-## 5. `Elements`: tiện ích tra cứu và phân tích khai báo
+## 5. `Elements`: Utilities for Looking Up and Analyzing Declarations
 
-`Elements` thuộc `javax.lang.model.util`; một processor lấy bằng:
+`Elements` belongs to `javax.lang.model.util`; a processor obtains it via:
 
 ~~~java
 Elements elements = processingEnv.getElementUtils();
 ~~~
 
-Đây là snippet trong processor đã khởi tạo. Một số API quan trọng:
+This is a snippet inside an initialized processor. Some key APIs:
 
-| Phương thức | Kết quả / lưu ý |
+| Method | Result / notes |
 | --- | --- |
-| `getTypeElement("java.lang.String")` | `TypeElement` nếu có và phân giải được |
-| `getPackageElement("java.util")` | `PackageElement` nếu có |
-| `getModuleElement("java.base")` | `ModuleElement` nếu có trong môi trường |
-| `getAllTypeElements(name)` | Tập khai báo type theo tên khi cần xét nhiều module |
-| `getBinaryName(type)` | Tên nhị phân của type |
-| `getPackageOf(element)` | Package chứa element |
-| `getModuleOf(element)` | Module chứa element |
-| `getAllMembers(type)` | Member được khai báo và được thừa kế |
-| `getAllAnnotationMirrors(element)` | Annotation mirrors theo quy tắc mô hình, kể cả inherited annotation phù hợp |
-| `getElementValuesWithDefaults(mirror)` | Giá trị annotation cùng giá trị mặc định |
-| `getDocComment(element)` | Documentation comment nếu có |
+| `getTypeElement("java.lang.String")` | `TypeElement` if present and resolvable |
+| `getPackageElement("java.util")` | `PackageElement` if present |
+| `getModuleElement("java.base")` | `ModuleElement` if present in the environment |
+| `getAllTypeElements(name)` | Set of type declarations by name when considering multiple modules |
+| `getBinaryName(type)` | Binary name of the type |
+| `getPackageOf(element)` | Package containing the element |
+| `getModuleOf(element)` | Module containing the element |
+| `getAllMembers(type)` | Declared and inherited members |
+| `getAllAnnotationMirrors(element)` | Annotation mirrors according to model rules, including applicable inherited annotations |
+| `getElementValuesWithDefaults(mirror)` | Annotation values together with default values |
+| `getDocComment(element)` | Documentation comment if available |
 
-Không nên lưu chuỗi tên rồi dựa vào reflection để tìm lớp đang được biên dịch. `Elements.getTypeElement(...)` cho phép truy cập cả source đang được xử lý và dependency trong compilation environment.
+Do not store string names and rely on reflection to look up classes being compiled. `Elements.getTypeElement(...)` provides access to both sources currently being processed and dependencies in the compilation environment.
 
-### 5.1. Annotation: proxy, mirror và giá trị mặc định
+### 5.1. Annotations: Proxies, Mirrors, and Default Values
 
-Với annotation đơn giản, `element.getAnnotation(Inspect.class)` hoặc `round.getElementsAnnotatedWith(Inspect.class)` có thể tiện dùng. Tuy nhiên, khi annotation có giá trị kiểu `Class<?>`, tên module hoặc kiểu chưa loadable trong JVM chạy processor, không nên ép mọi thuộc tính annotation thành đối tượng runtime; có thể gặp `MirroredTypeException` hoặc `MirroredTypesException`.
+For simple annotations, `element.getAnnotation(Inspect.class)` or `round.getElementsAnnotatedWith(Inspect.class)` can be convenient. However, when an annotation has values of type `Class<?>`, module names, or types not yet loadable in the JVM running the processor, do not force every annotation attribute into a runtime object; this can trigger `MirroredTypeException` or `MirroredTypesException`.
 
-Để xử lý metadata annotation tổng quát, dùng:
+To handle annotation metadata generally, use:
 
-- `element.getAnnotationMirrors()` — tập `AnnotationMirror`.
-- `annotationMirror.getAnnotationType()` — kiểu annotation trong model.
-- `annotationMirror.getElementValues()` — các giá trị được khai báo tường minh.
-- `elements.getElementValuesWithDefaults(annotationMirror)` — kèm giá trị mặc định.
-- `AnnotationValue` và `AnnotationValueVisitor` — thao tác giá trị có cấu trúc.
+- `element.getAnnotationMirrors()` — set/list of `AnnotationMirror`.
+- `annotationMirror.getAnnotationType()` — annotation type in the model.
+- `annotationMirror.getElementValues()` — explicitly declared values.
+- `elements.getElementValuesWithDefaults(annotationMirror)` — including default values.
+- `AnnotationValue` and `AnnotationValueVisitor` — handling structured values.
 
-Đây là lý do source generator tổng quát thường dựa vào **mirror API**, không tìm cách nạp lớp mới bằng `Class.forName()`.
+This is why general-purpose source generators typically rely on the **mirror API** rather than attempting to load new classes with `Class.forName()`.
 
-## 6. Annotation processing gắn mô hình này với compiler ra sao?
+## 6. How Does Annotation Processing Connect This Model to the Compiler?
 
-Processor là chương trình Java **chạy trong môi trường công cụ build/compiler**, trong khi `Element` và `TypeMirror` mô tả **môi trường chương trình đích đang được biên dịch**. Hai môi trường có thể sử dụng classpath/module path khác nhau.
+A processor is a Java program **running inside the build tool/compiler environment**, whereas `Element` and `TypeMirror` describe **the target program environment being compiled**. The two environments may use different classpaths/module paths.
 
-Vòng đời cơ bản:
+Basic lifecycle:
 
 ~~~text
 javac --release 17 ... -processor demo.ModelInspector
@@ -280,37 +280,37 @@ process(annotations, RoundEnvironment round)
         +--> printMessage(NOTE / ERROR, ..., element)
         |
         v
-Round tiếp theo (nếu có nguồn mới) / round cuối
+Next round (if new source is generated) / final round
         |
         v
-Compile .class nếu không có ERROR
+Compile .class if there is no ERROR
 ~~~
 
-`ProcessingEnvironment` là môi trường của **phiên processor**, còn `RoundEnvironment` thay đổi theo **round**. Processor không được mặc định giả định chỉ có một round. Khi một processor dùng `Filer.createSourceFile(...)` sinh thêm source, compiler có thể có round mới để phân tích nguồn vừa sinh và annotation trên chúng.
+`ProcessingEnvironment` is the environment for the **processor session**, whereas `RoundEnvironment` changes per **round**. A processor must not assume there is only a single round. When a processor uses `Filer.createSourceFile(...)` to generate additional sources, the compiler may run a new round to analyze the newly generated sources and annotations on them.
 
-Những quy tắc quan trọng:
+Important rules:
 
-- Kế thừa `AbstractProcessor`, nếu override `init` thì gọi `super.init(env)` trước khi dùng `processingEnv`.
-- Dùng `round.processingOver()` để nhận biết round cuối.
-- Nếu `round.errorRaised()` báo lỗi ở round trước, cân nhắc dừng bước sinh artifact phụ thuộc vào source chưa hợp lệ.
-- Dùng `Messager.printMessage(Diagnostic.Kind.ERROR, message, element)` để IDE/CI có thể gắn chẩn đoán với khai báo liên quan.
-- Không cache `TypeMirror` hoặc `Element` xuyên **những lần biên dịch độc lập**; model là đối tượng của compilation environment, không phải registry toàn cục bất biến.
-- Không sửa AST hay tự ghi file nguồn đã có bằng thao tác tùy ý rồi kỳ vọng compiler tự cập nhật model. Khi sinh file, dùng `Filer` và tuân thủ quy tắc không tạo trùng tệp trong một processing run.
+- Extend `AbstractProcessor`; if overriding `init`, call `super.init(env)` before using `processingEnv`.
+- Use `round.processingOver()` to detect the final round.
+- If `round.errorRaised()` reports an error from a previous round, consider skipping artifact generation that depends on invalid sources.
+- Use `Messager.printMessage(Diagnostic.Kind.ERROR, message, element)` so IDEs/CI can attach diagnostics to the relevant declaration.
+- Do not cache `TypeMirror` or `Element` across **independent compilations**; the model belongs to a compilation environment, not an immutable global registry.
+- Do not modify the AST or arbitrarily overwrite existing source files expecting the compiler to automatically refresh the model. When generating files, use `Filer` and follow the rule against creating duplicate files in a single processing run.
 
-## 7. Ví dụ Java 17+ chạy được: quan sát mô hình của một `record`
+## 7. Runnable Java 17+ Example: Inspecting the Model of a `record`
 
-Ví dụ dùng một processor có nhiệm vụ **đọc mô hình khai báo**, không sử dụng reflection. Nó quan sát `@Inspect` trên một record và:
+This example uses a processor tasked with **reading the declaration model** without using reflection. It inspects `@Inspect` on a record and:
 
-1. Lấy `Elements`, `Types` từ `ProcessingEnvironment`.
-2. Tìm `demo.Named` bằng `Elements.getTypeElement(...)`.
-3. Duyệt khai báo có annotation trong `RoundEnvironment`.
-4. Kiểm tra `ElementKind.RECORD` trước khi ép thành `TypeElement`.
-5. Lấy **record components** bằng `TypeElement.getRecordComponents()`.
-6. Lấy **binary name** bằng `Elements.getBinaryName(...)`.
-7. Dùng `Types.isAssignable(...)` để hỏi record có dùng được như `Named` không.
-8. Xuất `NOTE` cho model; nếu sai hợp đồng, xuất `ERROR` khiến compile thất bại.
+1. Obtains `Elements` and `Types` from `ProcessingEnvironment`.
+2. Looks up `demo.Named` using `Elements.getTypeElement(...)`.
+3. Iterates over annotated declarations in `RoundEnvironment`.
+4. Checks `ElementKind.RECORD` before casting to `TypeElement`.
+5. Retrieves **record components** using `TypeElement.getRecordComponents()`.
+6. Retrieves the **binary name** using `Elements.getBinaryName(...)`.
+7. Uses `Types.isAssignable(...)` to check whether the record can be used as a `Named`.
+8. Emits `NOTE` for the model; if the contract fails, emits `ERROR`, causing compilation to fail.
 
-Cấu trúc project:
+Project structure:
 
 ~~~text
 model-demo/
@@ -321,10 +321,10 @@ model-demo/
 │       ├── ModelInspector.java
 │       ├── Student.java
 │       └── Broken.java
-└── build/          (được tạo khi chạy lệnh)
+└── build/          (created when running commands)
 ~~~
 
-### 7.1. Annotation được xử lý: `src/demo/Inspect.java`
+### 7.1. Processed Annotation: `src/demo/Inspect.java`
 
 ~~~java
 package demo;
@@ -339,9 +339,9 @@ import java.lang.annotation.Target;
 public @interface Inspect {}
 ~~~
 
-`@Retention(SOURCE)` giữ annotation ở bước xử lý nguồn; không bắt buộc lưu nó vào class file runtime. `@Target(TYPE)` cho phép đánh dấu type; processor sẽ kiểm tra thêm `ElementKind.RECORD` để thu hẹp đối tượng được phép.
+`@Retention(SOURCE)` keeps the annotation during source processing; it does not need to be retained in the runtime class file. `@Target(TYPE)` allows marking types; the processor will additionally check `ElementKind.RECORD` to narrow permitted targets.
 
-### 7.2. Hợp đồng: `src/demo/Named.java`
+### 7.2. Contract: `src/demo/Named.java`
 
 ~~~java
 package demo;
@@ -351,7 +351,7 @@ public interface Named {
 }
 ~~~
 
-Đây là interface phải được record ứng viên triển khai. Trong processor, chúng ta sẽ tìm **`TypeElement`** mô tả `demo.Named`, không gọi `Class.forName("demo.Named")`.
+This is the interface that candidate records must implement. In the processor, we will look up the **`TypeElement`** describing `demo.Named`, without calling `Class.forName("demo.Named")`.
 
 ### 7.3. Processor: `src/demo/ModelInspector.java`
 
@@ -437,18 +437,18 @@ public final class ModelInspector extends AbstractProcessor {
 }
 ~~~
 
-**Cách đọc code:**
+**How to read the code:**
 
-- `elements` và `types` là những **utility của compiler**, không được khởi tạo bằng `new`.
-- `elements.getTypeElement("demo.Named")` trả model của hợp đồng. Nếu `null`, processor báo lỗi rõ ràng thay vì dereference `null`.
-- `round.getElementsAnnotatedWith(Inspect.class)` lấy các khai báo có annotation ở **round này**.
-- `record.getRecordComponents()` trả các component của record trong thứ tự khai báo. Mỗi component có `getSimpleName()` và `asType()`.
-- `elements.getBinaryName(record)` trả `demo.Student` trong test này. Nếu type lồng nhau, binary name có thể khác qualified name.
-- `types.isAssignable(record.asType(), contract.asType())` hỏi một giá trị có kiểu `Student` có gán vào biến `Named` được không.
-- `Messager` được dùng để hiển thị thông điệp từ compiler; `NOTE` không làm fail compilation, `ERROR` làm build thất bại.
-- `return true` báo processor **claim** các annotation type được xử lý; nó không có nghĩa rằng mọi annotation hợp lệ.
+- `elements` and `types` are **compiler utilities**, not instantiated with `new`.
+- `elements.getTypeElement("demo.Named")` returns the model of the contract. If `null`, the processor reports a clear error instead of dereferencing `null`.
+- `round.getElementsAnnotatedWith(Inspect.class)` retrieves declarations annotated in **this round**.
+- `record.getRecordComponents()` returns the record's components in declaration order. Each component has `getSimpleName()` and `asType()`.
+- `elements.getBinaryName(record)` returns `demo.Student` in this test. For nested types, the binary name may differ from the qualified name.
+- `types.isAssignable(record.asType(), contract.asType())` asks whether a value of type `Student` can be assigned to a variable of type `Named`.
+- `Messager` is used to emit messages from the compiler; `NOTE` does not fail compilation, while `ERROR` causes the build to fail.
+- `return true` tells the compiler that the processor **claims** the processed annotation types; it does not mean every annotation is valid.
 
-### 7.4. Trường hợp hợp lệ: `src/demo/Student.java`
+### 7.4. Valid Case: `src/demo/Student.java`
 
 ~~~java
 package demo;
@@ -466,9 +466,9 @@ public record Student(String name, int age) implements Named {
 }
 ~~~
 
-Đây là Java record hợp lệ từ Java 16 trở đi, tương thích yêu cầu Java 17+. Record components là `name:java.lang.String` và `age:int`, còn `Student` implements `Named`.
+This is a valid Java record from Java 16 onward, compatible with the Java 17+ requirement. The record components are `name:java.lang.String` and `age:int`, and `Student` implements `Named`.
 
-### 7.5. Trường hợp sai để kiểm thử: `src/demo/Broken.java`
+### 7.5. Invalid Case for Testing: `src/demo/Broken.java`
 
 ~~~java
 package demo;
@@ -477,23 +477,23 @@ package demo;
 public record Broken(String name) {}
 ~~~
 
-`Broken` có annotation và là record hợp lệ, nhưng **không implements `Named`**. Đây là một test negative có chủ đích: chương trình Java trong file này hợp lệ về cú pháp, còn processor chặn lại vì không đáp ứng quy tắc do ứng dụng đặt ra.
+`Broken` has the annotation and is a valid record, but **does not implement `Named`**. This is an intentional negative test: the Java program in this file is syntactically valid, while the processor rejects it because it violates an application-defined rule.
 
-### 7.6. Biên dịch và chạy: test thành công
+### 7.6. Compile and Run: Passing Test
 
-Từ thư mục `model-demo`, tạo các thư mục đầu ra trên Linux/macOS:
+From the `model-demo` directory, create the output directories on Linux/macOS:
 
 ~~~sh
 mkdir -p build/processor build/classes
 ~~~
 
-Trên Windows PowerShell, thay lệnh tạo thư mục bằng:
+On Windows PowerShell, replace the directory creation command with:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/processor,build/classes | Out-Null
 ~~~
 
-Sau đó, các lệnh `javac`/`java` sau chạy tương tự trên Windows, Linux và macOS (đường dẫn chỉ có một directory ở từng option):
+Then, the following `javac`/`java` commands run identically on Windows, Linux, and macOS (each option uses a single directory path):
 
 ~~~sh
 javac --release 17 -d build/processor src/demo/Inspect.java src/demo/ModelInspector.java
@@ -501,84 +501,84 @@ javac --release 17 -cp build/processor -processorpath build/processor -processor
 java -cp build/classes demo.Student
 ~~~
 
-Thứ tự là bắt buộc: processor và annotation phải được biên dịch **trước** để compiler có thể nạp chúng ở bước xử lý source của `Student`. `-cp build/processor` giúp source đang biên dịch nhìn thấy `@Inspect`. `-processorpath build/processor` cho compiler nhìn thấy mã processor. `-processor demo.ModelInspector` **chỉ định tường minh processor phải chạy**; không dựa vào discovery ngầm trên classpath.
+The order is mandatory: the processor and annotation must be compiled **first** so the compiler can load them when processing the source of `Student`. `-cp build/processor` lets the source being compiled see `@Inspect`. `-processorpath build/processor` lets the compiler see the processor code. `-processor demo.ModelInspector` **explicitly specifies which processor must run**; do not rely on implicit discovery on the classpath.
 
-Ở bước `javac` thứ hai, processor tạo diagnostic `NOTE` có **nội dung** chính xác:
+In the second `javac` step, the processor produces a `NOTE` diagnostic with the exact **message content**:
 
 ~~~text
 Model demo.Student kind=RECORD components=[name:java.lang.String, age:int] assignableToNamed=true
 ~~~
 
-Công cụ `javac` thường bổ sung đường dẫn file, dòng, tiền tố `Note:` và dấu caret khi in diagnostic ra terminal; IDE hoặc build tool có thể hiển thị khác. Vì thế trên đây là **phần message của diagnostic**, không phải cam kết toàn bộ console output byte-for-byte giống nhau.
+The `javac` tool normally adds the file path, line number, `Note:` prefix, and caret when printing diagnostics to the terminal; IDEs or build tools may display them differently. Therefore, the line above is the **message portion of the diagnostic**, not a guarantee of byte-for-byte identical full console output.
 
-Sau bước compile, **stdout chính xác của chương trình**:
+After compilation, **exact stdout of the program**:
 
 ~~~text
 Label: Lan:21
 ~~~
 
-Kết quả đã được **biên dịch và chạy trên JDK 24 với `--release 17`**.
+The result has been **compiled and run on JDK 24 with `--release 17`**.
 
-### 7.7. Test lỗi: model vẫn đọc được nhưng quan hệ kiểu không đạt
+### 7.7. Failure Test: Model Is Still Readable, Type Relationship Fails
 
-Chạy riêng:
+Run separately:
 
 ~~~sh
 javac --release 17 -cp build/processor -processorpath build/processor -processor demo.ModelInspector -d build/classes src/demo/Named.java src/demo/Broken.java
 ~~~
 
-Lệnh **phải thất bại**, có exit code khác `0` vì processor tạo `ERROR`. Các diagnostic chứa phần thông điệp:
+The command **must fail**, with a non-`0` exit code because the processor emits `ERROR`. The diagnostics contain the message text:
 
 ~~~text
 Model demo.Broken kind=RECORD components=[name:java.lang.String] assignableToNamed=false
 Record must implement demo.Named
 ~~~
 
-`javac` có thể in tiền tố `Note:` / `error:`, tên file và vị trí khai báo. Đừng coi hai dòng ở trên là stdout của một chương trình `java`: đó là **nội dung diagnostic trong quá trình compilation**. Đã kiểm thử rằng lệnh này kết thúc thất bại đúng như mong muốn.
+`javac` may print `Note:` / `error:` prefixes, the file name, and the declaration location. Do not treat the two lines above as stdout of a `java` program: they are **diagnostic content during compilation**. It has been tested that this command terminates with failure as expected.
 
-**Ý nghĩa học tập:** processor thấy `Broken` như một `TypeElement` và phân tích được `RecordComponentElement` ngay cả khi không hề nạp `Broken.class` vào JVM. Phần `Types` xác định chính xác quan hệ `Broken` → `Named` không hợp lệ và phát diagnostic trước khi đưa mã vào sản phẩm.
+**Learning takeaway:** the processor sees `Broken` as a `TypeElement` and can analyze its `RecordComponentElement` even without ever loading `Broken.class` into the JVM. `Types` accurately determines that the `Broken` → `Named` relationship is invalid and emits a diagnostic before the code reaches production.
 
-## 8. `javax.lang.model` và Reflection: cùng nói về kiểu nhưng ở thời điểm khác nhau
+## 8. `javax.lang.model` and Reflection: Both Describe Types, at Different Times
 
-| Khía cạnh | Compiler model (`javax.lang.model`) | Reflection (`java.lang.reflect` / `Class<?>`) |
+| Aspect | Compiler model (`javax.lang.model`) | Reflection (`java.lang.reflect` / `Class<?>`) |
 | --- | --- | --- |
-| Thời điểm | Trong compilation, annotation processing | Runtime, sau khi JVM có thể nạp lớp |
-| Đối tượng type | `TypeElement`, `TypeMirror`, `DeclaredType` | `Class<?>`, `Type`, `ParameterizedType`... |
-| Source chưa compile | **Có thể phân tích** nếu trong compilation environment | Không thể dùng reflection trên một class chưa loadable |
-| Generics | Thông tin kiểu trong compilation context, có thể xử lý `ErrorType` và type inference | Metadata generic khả dụng ở runtime theo định dạng class file |
-| Đọc annotation `SOURCE` | Có thể qua source/model đang xử lý | Không: không được lưu vào class file |
-| Kiểm tra lỗi kiểu | `Types` dùng luật ngôn ngữ Java | Runtime type/reflective checks, không thay compiler |
-| Kết quả lỗi | `Messager` + diagnostics và build failure | Exception/Error hoặc kiểm tra runtime |
+| Timing | During compilation, annotation processing | Runtime, after the JVM can load the class |
+| Type objects | `TypeElement`, `TypeMirror`, `DeclaredType` | `Class<?>`, `Type`, `ParameterizedType`... |
+| Uncompiled source | **Can analyze** if in the compilation environment | Cannot use reflection on a class that is not yet loadable |
+| Generics | Type information in the compilation context, can handle `ErrorType` and type inference | Generic metadata available at runtime according to class file format |
+| Reading `SOURCE` annotations | Possible via source/model being processed | No: not retained in the class file |
+| Type checking | `Types` uses Java language rules | Runtime type/reflective checks, does not replace the compiler |
+| Error reporting | `Messager` + diagnostics and build failure | Exception/Error or runtime checks |
 
-Đừng xây annotation processor bằng cách gọi `Class.forName(...)` trên tên class đang được biên dịch. Compiler có thể biết mọi thành phần của class trong source trong khi JVM chạy processor **chưa thể nạp nó**.
+Do not build an annotation processor by calling `Class.forName(...)` on the name of a class currently being compiled. The compiler may know every member of the class in source while the JVM running the processor **cannot load it yet**.
 
-Ngược lại, khi ứng dụng chỉ cần kiểm tra object đã có trong runtime, reflection có thể phù hợp hơn. Lựa chọn phụ thuộc **thời điểm và mục tiêu**: compiler model để phân tích/kiểm tra/generate tại build time; reflection cho thao tác với lớp/object ở runtime.
+Conversely, when an application only needs to inspect objects already existing at runtime, reflection may be more appropriate. The choice depends on **timing and goal**: compiler model for analysis/validation/generation at build time; reflection for working with classes/objects at runtime.
 
-## 9. `javax.lang.model` và AST: vì sao có hai API?
+## 9. `javax.lang.model` and AST: Why Are There Two APIs?
 
-Mô hình khai báo và kiểu trả lời:
+The declaration and type model answers:
 
-- “Lớp `Student` có phải record không?”
-- “Record có những component nào?”
-- “`Student` có thể gán cho `Named` không?”
-- “Method này trả về kiểu nào sau khi thay tham số generic?”
-- “Kiểu nào được sealed type cho phép kế thừa?”
+- "Is class `Student` a record?"
+- "What components does the record have?"
+- "Is `Student` assignable to `Named`?"
+- "What type does this method return after substituting generic parameters?"
+- "Which types are permitted by a sealed type to extend/implement it?"
 
-AST hay **Compiler Tree API** trả lời câu hỏi cú pháp:
+An AST, or the **Compiler Tree API**, answers syntactic questions:
 
-- “Trong method có những câu lệnh `if`, `for` hoặc biểu thức nào?”
-- “Một biểu thức `a + b` nằm ở dòng nào và có node tree gì?”
-- “Thứ tự hoặc cấu trúc các câu lệnh trong body là gì?”
+- "What `if`, `for` statements or expressions exist inside a method?"
+- "On which line is an expression `a + b` located and what tree node is it?"
+- "What is the order or structure of statements in the body?"
 
-Trong JDK hiện đại, `com.sun.source.tree.Tree` và `com.sun.source.util.Trees` thuộc API được JDK cung cấp trong **`jdk.compiler`**, nhưng không phải là phần thay thế các interface `Element`/`TypeMirror` của Java SE.
+In modern JDKs, `com.sun.source.tree.Tree` and `com.sun.source.util.Trees` belong to an API provided by the JDK in **`jdk.compiler`**, but they are not a replacement for the Java SE `Element`/`TypeMirror` interfaces.
 
-Processor chỉ cần kiểm tra annotation, record components, method signature, quan hệ generic hoặc sinh class tương ứng thường có thể làm bằng `javax.lang.model` mà không cần parse AST. Nếu thật sự cần body của method hay vị trí `TreePath`, dùng đúng API cây cú pháp và chú ý khác biệt giữa một source tree đang có và declaration được lấy từ `.class` (có thể không có source tree).
+A processor that only needs to check annotations, record components, method signatures, generic relationships, or generate corresponding classes can usually do so with `javax.lang.model` without parsing ASTs. If you truly need method bodies or `TreePath` locations, use the appropriate syntax tree API and pay attention to the difference between an available source tree and a declaration loaded from `.class` (which may have no source tree).
 
-## 10. Visitor, scanner và bộ lọc theo loại phần tử
+## 10. Visitors, Scanners, and Element Filters
 
-Để duyệt hàng loạt phần tử, package `javax.lang.model.util` có `ElementVisitor`-based helpers, `ElementScanner`, `SimpleElementVisitor*`, `TypeVisitor`, `TypeScanner`, `SimpleTypeVisitor*` và `ElementFilter`.
+To traverse elements in bulk, package `javax.lang.model.util` provides `ElementVisitor`-based helpers, `ElementScanner`, `SimpleElementVisitor*`, `TypeVisitor`, `TypeScanner`, `SimpleTypeVisitor*`, and `ElementFilter`.
 
-Ví dụ lọc **các method khai báo trực tiếp** trong một type:
+Example filtering **methods declared directly** in a type:
 
 ~~~java
 import javax.lang.model.element.ExecutableElement;
@@ -592,21 +592,21 @@ for (ExecutableElement method :
 }
 ~~~
 
-Đây là **snippet minh họa trong môi trường processor** với biến `elements` đã sẵn sàng; không phải một chương trình Java độc lập và `System.out` không phải cơ chế báo lỗi được khuyến nghị trong processor. `ElementFilter.methodsIn(...)` lọc những `ExecutableElement` là method trong tập đầu vào; nó không tự thêm inherited methods nếu tập ban đầu là `getEnclosedElements()`. Muốn duyệt cả inherited members, truyền tập từ `elements.getAllMembers(type)`.
+This is an **illustrative snippet in a processor environment** with the variable `elements` already ready; it is not a standalone Java program, and `System.out` is not the recommended error-reporting mechanism in a processor. `ElementFilter.methodsIn(...)` filters those `ExecutableElement` items that are methods in the input collection; it does not automatically add inherited methods if the initial collection is `getEnclosedElements()`. To traverse inherited members as well, pass the collection from `elements.getAllMembers(type)`.
 
-Visitor hữu ích khi muốn phân nhánh theo `TypeMirror` hoặc `Element` mà không viết chuỗi dài `if instanceof`. Khi dùng các base visitor có hậu tố theo version, hãy **chọn phiên bản hỗ trợ loại phần tử/kiểu mà công cụ của bạn cần**. Tránh subclass visitor đời cũ rồi giả định nó sẽ xử lý hoàn toàn chính xác record, module hoặc các loại phần tử tương lai. Mã tương thích Java 17+ nên kiểm thử với `ElementKind.RECORD` và các trường hợp mới liên quan.
+Visitors are useful when branching on `TypeMirror` or `Element` without writing long chains of `if instanceof`. When using version-suffixed base visitors, **choose a version that supports the element/type kinds your tool needs**. Avoid subclassing an older visitor and assuming it will handle records, modules, or future element kinds completely accurately. Java 17+-compatible code should be tested with `ElementKind.RECORD` and related new cases.
 
-## 11. Các tình huống nâng cao cần xử lý cẩn thận
+## 11. Advanced Scenarios Requiring Careful Handling
 
-### 11.1. Kiểu chưa được phân giải: `ErrorType`
+### 11.1. Unresolved Types: `ErrorType`
 
-Trong quá trình biên dịch nhiều round, một source có thể tham chiếu một kiểu mà processor khác **sẽ sinh trong round sau**. Khi đó compiler có thể biểu diễn kiểu chưa phân giải dưới dạng `ErrorType` (có `TypeKind.ERROR`).
+During multi-round compilation, a source may reference a type that another processor **will generate in a later round**. In that case, the compiler may represent the unresolved type as an `ErrorType` (having `TypeKind.ERROR`).
 
-Không ép một `ErrorType` thành `DeclaredType` rồi cho rằng mọi thuộc tính generic đã hợp lệ; cũng không mặc định lỗi ấy không bao giờ được giải quyết. Với processor phụ thuộc mã sinh, cần chiến lược chờ round sau hoặc báo lỗi cuối cùng khi không thể tiếp tục.
+Do not cast an `ErrorType` to `DeclaredType` and assume all generic attributes are valid; nor assume the error will never be resolved. For processors depending on generated code, you need a strategy to wait for a later round or report a final error when processing cannot continue.
 
-### 11.2. Named modules và phạm vi lookup
+### 11.2. Named Modules and Lookup Scope
 
-`Elements.getTypeElement("a.b.C")` có thể không đủ khi cùng tên type thuộc nhiều module. Khi dùng JPMS, cân nhắc lookup theo `ModuleElement`. Các package `javax.lang.model.*` vẫn thuộc module `java.compiler`; với processor là named module:
+`Elements.getTypeElement("a.b.C")` may be insufficient when the same type name exists across multiple modules. When using JPMS, consider looking up via `ModuleElement`. The `javax.lang.model.*` packages still belong to module `java.compiler`; for a processor packaged as a named module:
 
 ~~~java
 module example.processor {
@@ -616,66 +616,66 @@ module example.processor {
 }
 ~~~
 
-Đây là **minh họa định dạng `module-info.java`**, không khớp package `demo` ở ví dụ classpath, nên **không ghép thẳng vào demo rồi mong chạy**. Module provider và package thực tế phải thống nhất. Với ví dụ ở mục 7, đường đơn giản nhất là **classpath + `-processor`**.
+This is an **illustration of `module-info.java` format** and does not match the `demo` package in the classpath example, so **do not drop it straight into the demo and expect it to run**. The module provider and actual package must match. For the example in Section 7, the simplest path is **classpath + `-processor`**.
 
-### 11.3. Generic và annotation trên kiểu
+### 11.3. Generics and Annotations on Types
 
-Đừng trộn annotation trên **khai báo** với annotation ở **type use**. `element.getAnnotationMirrors()` mô tả annotation của phần tử; kiểu cũng có thể có annotation thông qua `TypeMirror` / `AnnotatedConstruct`, tùy vị trí (`@NonNull String`, type argument...). Nếu cần xử lý mọi vị trí của type-use annotation, phải kiểm tra đúng model của kiểu, không chỉ quét annotation trên class hoặc field.
+Do not mix annotations on a **declaration** with annotations on a **type use**. `element.getAnnotationMirrors()` describes annotations on the element; a type can also carry annotations via `TypeMirror` / `AnnotatedConstruct`, depending on position (`@NonNull String`, type argument...). If you need to handle every position of type-use annotations, you must inspect the type's model properly, not just scan annotations on the class or field.
 
-### 11.4. Quy tắc source level và JDK hiện hành
+### 11.4. Source Level Rules and Current JDKs
 
-`SourceVersion` mô tả phiên bản ngôn ngữ, còn `--release 17` chọn các giới hạn compile cho Java 17 (ngôn ngữ, bytecode/API phù hợp). Một processor công bố `@SupportedSourceVersion(RELEASE_17)` phù hợp với ví dụ. Nếu project chuyển sang nguồn JDK mới hơn, cập nhật processor và kiểm thử các model mới thay vì ngầm giả định code hiện tại bao quát mọi tính năng mới.
+`SourceVersion` describes the language version, whereas `--release 17` selects the compilation limits for Java 17 (appropriate language, bytecode, and APIs). A processor declaring `@SupportedSourceVersion(RELEASE_17)` matches the example. If a project moves to a newer JDK source level, update the processor and test the new models rather than implicitly assuming existing code covers every new feature.
 
-Từ JDK 23, annotation processing **không còn tự động được kích hoạt chỉ vì compiler tìm thấy processor trên classpath** khi không có cấu hình processing tường minh. Sử dụng `-processor` hoặc cấu hình processor path/module path/`-proc:full` theo tài liệu `javac`. Demo dùng `-processor demo.ModelInspector` và `-processorpath build/processor` nên không phụ thuộc thay đổi default này.
+Starting with JDK 23, annotation processing **is no longer automatically enabled simply because the compiler finds a processor on the classpath** without explicit processing configuration. Use `-processor` or configure the processor path/module path/`-proc:full` per the `javac` documentation. The demo uses `-processor demo.ModelInspector` and `-processorpath build/processor`, so it does not depend on this default change.
 
-### 11.5. Không xem tên chuỗi là hợp đồng ngữ nghĩa
+### 11.5. Do Not Treat String Names as a Semantic Contract
 
-`Element.toString()` và `TypeMirror.toString()` hữu ích khi hiển thị diagnostic, nhưng muốn kiểm tra subtype, assignability hoặc generic phải gọi đúng API `Types`. Khi chuyển tên class sang binary name, dùng `Elements.getBinaryName(...)` thay vì dựa vào chuỗi in từ `TypeElement`.
+`Element.toString()` and `TypeMirror.toString()` are useful when displaying diagnostics, but to check subtyping, assignability, or generics you must call the appropriate `Types` APIs. When converting a class name to a binary name, use `Elements.getBinaryName(...)` instead of relying on the string printed from `TypeElement`.
 
-### 11.6. Độ ổn định của model trong nhiều round
+### 11.6. Model Stability Across Multiple Rounds
 
-Đối tượng `Element`, `TypeMirror` và các tiện ích `Elements`/`Types` liên kết với môi trường biên dịch. Khi processor làm việc nhiều round, hãy dùng model theo trạng thái mà API cung cấp trong phiên này; không cache các object model để tái sử dụng xuyên job/build khác. Nếu cần persist kết quả, lưu dạng dữ liệu tường minh (tên/metadata) và phân giải lại trong môi trường mới.
+`Element`, `TypeMirror`, and `Elements`/`Types` utilities are tied to a compilation environment. When a processor operates across multiple rounds, use the model in the state provided by the API in the current session; do not cache model objects for reuse across different jobs/builds. If you need to persist results, store them as explicit data (names/metadata) and re-resolve them in the new environment.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Dùng `Class.forName` trong processor để đọc type nguồn | Type có thể chưa được compile/load | Tra cứu `Elements.getTypeElement` |
-| So sánh `TypeMirror.toString()` | Chỉ là hiển thị; không thay quan hệ kiểu | Dùng `Types.isSameType`, `isAssignable`, `isSubtype` |
-| Nhầm `ElementKind.RECORD` với `TypeKind.DECLARED` | Một bên là khai báo, một bên là kiểu | Kiểm tra đúng tầng mô hình |
-| Dùng `getEnclosedElements` và tưởng có inherited methods | Chỉ lấy phần tử khai báo bên trong trực tiếp | Dùng `Elements.getAllMembers` khi cần |
-| Lấy field để tự suy ra record component | Record components có model riêng | `TypeElement.getRecordComponents()` |
-| Đảo đối số `isAssignable` | Tính gán được có chiều | `isAssignable(candidate, contract)` |
-| Đánh mất generic bằng `erasure` quá sớm | Không phân biệt các type arguments | Dùng `getDeclaredType`, `asMemberOf` |
-| Đọc `getTypeElement` mà không xét `null` | Có thể thiếu hoặc không duy nhất | Kiểm tra dependency/module/round |
-| Báo lỗi bằng `System.out.println` | Không gắn diagnostic vào source | `Messager.printMessage(ERROR, ..., element)` |
-| Không kích hoạt processor trên JDK mới | Processor có thể không chạy | `-processor` và cấu hình build tool rõ ràng |
-| Dùng mirror/element cũ qua nhiều compilation | Model phụ thuộc compiler session | Phân giải lại trong mỗi phiên |
-| Dựa vào API nội bộ compiler để làm mọi việc | Tăng phụ thuộc implementation | Ưu tiên API `javax.lang.model` chuẩn |
+| Using `Class.forName` in a processor to read a source type | The type may not be compiled/loaded yet | Look up with `Elements.getTypeElement` |
+| Comparing `TypeMirror.toString()` | Display only; does not replace type relations | Use `Types.isSameType`, `isAssignable`, `isSubtype` |
+| Confusing `ElementKind.RECORD` with `TypeKind.DECLARED` | One is a declaration, the other is a type | Check at the appropriate model layer |
+| Using `getEnclosedElements` expecting inherited methods | Only retrieves directly enclosed elements | Use `Elements.getAllMembers` when needed |
+| Inspecting fields to infer record components | Record components have their own model | `TypeElement.getRecordComponents()` |
+| Reversing arguments to `isAssignable` | Assignability is directional | `isAssignable(candidate, contract)` |
+| Losing generics via premature `erasure` | Fails to distinguish type arguments | Use `getDeclaredType`, `asMemberOf` |
+| Reading `getTypeElement` without checking `null` | May be missing or non-unique | Check dependencies/modules/rounds |
+| Reporting errors via `System.out.println` | Does not attach diagnostics to source | `Messager.printMessage(ERROR, ..., element)` |
+| Not enabling the processor on newer JDKs | The processor may not run | Explicit `-processor` and build tool configuration |
+| Reusing stale mirrors/elements across compilations | Model depends on compiler session | Re-resolve in each session |
+| Relying on internal compiler APIs for everything | Increases implementation coupling | Prefer standard `javax.lang.model` APIs |
 
-## 13. Tự kiểm tra kiến thức
+## 13. Self-Check Questions
 
-**Câu 1:** `TypeElement` và `DeclaredType` khác nhau thế nào?  
-**Trả lời:** `TypeElement` là **khai báo type**, còn `DeclaredType` là **kiểu được dùng** từ khai báo ấy, có thể chứa type arguments như `List<String>`.
+**Question 1:** How do `TypeElement` and `DeclaredType` differ?  
+**Answer:** `TypeElement` is the **type declaration**, whereas `DeclaredType` is a **type use** of that declaration, which may carry type arguments such as `List<String>`.
 
-**Câu 2:** `Student` là record, vậy `ElementKind.RECORD` có đồng nghĩa `TypeKind.RECORD`?  
-**Trả lời:** Không. `ElementKind.RECORD` mô tả khai báo; kiểu `Student` có thể được mô tả bằng `DeclaredType` với `TypeKind.DECLARED`.
+**Question 2:** `Student` is a record, so is `ElementKind.RECORD` synonymous with `TypeKind.RECORD`?  
+**Answer:** No. `ElementKind.RECORD` describes the declaration; the type `Student` can be described by a `DeclaredType` with `TypeKind.DECLARED`.
 
-**Câu 3:** Muốn xác nhận `Student implements Named` trong processor thì dùng API gì?  
-**Trả lời:** Lấy hai `TypeMirror`, rồi dùng `types.isAssignable(student.asType(), named.asType())`. Không cần và không nên dùng reflection để nạp `Student`.
+**Question 3:** If you want to verify `Student implements Named` inside a processor, what API should you use?  
+**Answer:** Obtain both `TypeMirror` instances, then use `types.isAssignable(student.asType(), named.asType())`. You neither need nor should use reflection to load `Student`.
 
-**Câu 4:** Source `Box<T>.get()` trả `T`; khi nhìn từ `Box<String>`, làm sao lấy kiểu return cụ thể?  
-**Trả lời:** Tạo `DeclaredType` tương ứng `Box<String>` và dùng `Types.asMemberOf(...)` để nhận kiểu member trong ngữ cảnh ấy.
+**Question 4:** Source `Box<T>.get()` returns `T`; when viewed from `Box<String>`, how do you get the concrete return type?  
+**Answer:** Construct the `DeclaredType` corresponding to `Box<String>` and use `Types.asMemberOf(...)` to obtain the member's type in that context.
 
-**Câu 5:** `-processorpath` đủ để khiến mã nguồn chắc chắn được kiểm tra trên mọi JDK?  
-**Trả lời:** Nó là một cách cấu hình annotation processing; muốn dễ kiểm thử và rõ processor nào phải chạy, dùng thêm `-processor <FQN>` hoặc cấu hình build tool tường minh. Demo dùng cả hai.
+**Question 5:** Is `-processorpath` sufficient to ensure source code is checked on every JDK?  
+**Answer:** It is one way to configure annotation processing; to make testing straightforward and explicit about which processor must run, also pass `-processor <FQN>` or explicit build tool configuration. The demo uses both.
 
-**Câu 6:** Compiler model có thể xem body của một method như từng biểu thức/câu lệnh hay không?  
-**Trả lời:** `javax.lang.model` chủ yếu mô tả declarations và types; khi cần AST của method body trên `javac`, dùng Compiler Tree API (`com.sun.source.tree` / `Trees`) cho source tương ứng.
+**Question 6:** Can the compiler model inspect the body of a method down to individual expressions and statements?  
+**Answer:** `javax.lang.model` primarily describes declarations and types; when you need the AST of a method body on `javac`, use the Compiler Tree API (`com.sun.source.tree` / `Trees`) for the corresponding source.
 
-**Ghi nhớ:** Mô hình khai báo của Java hiện đại nằm trong **`javax.lang.model`**: `Element` biểu diễn cấu trúc khai báo, `TypeMirror` biểu diễn kiểu, `Elements` tra cứu khai báo, `Types` kiểm tra ngữ nghĩa kiểu. Chúng là công cụ chuẩn để viết annotation processor, đặc biệt với generic, record, sealed type và môi trường có module; **đừng thay chúng bằng reflection hoặc so sánh chuỗi**.
+**Key takeaway:** Java's modern declaration model lives in **`javax.lang.model`**: `Element` represents declaration structure, `TypeMirror` represents types, `Elements` looks up declarations, and `Types` checks type semantics. These are the standard tools for writing annotation processors, especially with generics, records, sealed types, and modular environments; **do not replace them with reflection or string comparison**.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Java SE 26 — javax.lang.model](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/package-summary.html)
 - [Java SE 26 — javax.lang.model.element](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/package-summary.html)
@@ -683,4 +683,4 @@ Từ JDK 23, annotation processing **không còn tự động được kích ho�
 - [Java SE 26 — TypeMirror](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html)
 - [Java SE 26 — Elements](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Elements.html)
 - [Java SE 26 — Types](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Types.html)
-- [Java SE 26 — javac và annotation processing](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html)
+- [Java SE 26 — javac and annotation processing](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html)

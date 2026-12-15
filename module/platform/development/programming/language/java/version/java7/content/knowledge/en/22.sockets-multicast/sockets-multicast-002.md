@@ -1,56 +1,56 @@
-# Socket và multicast trong Java: Tra cứu khả năng hỗ trợ qua supportedOptions()
+# Sockets and Multicast in Java: Querying Support via supportedOptions()
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Goal and Practical Scenario
 
-Một dịch vụ Java cần chạy được trên Windows, Linux và nhiều môi trường container. Nó có các luồng kết nối TCP và một thành phần nhận/gửi UDP multicast. Lập trình viên muốn:
+A Java service must run on Windows, Linux, and various container environments. It has TCP connection streams and a UDP multicast sender/receiver component. The developer wants to:
 
-- Bật `TCP_NODELAY` cho kết nối TCP khi socket hỗ trợ.
-- Cấu hình `SO_RCVBUF` để giảm nguy cơ quá tải khi có nhiều gói UDP.
-- Đặt `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP` hoặc `IP_MULTICAST_IF` khi sử dụng multicast.
-- Xem xét `SO_REUSEPORT` nhưng **không** mặc định mọi hệ điều hành/JDK hỗ trợ.
-- Tránh dùng tùy chọn của TCP cho UDP, hoặc ngược lại.
-- Không coi việc API có tên `setOption` là chứng minh mọi `SocketOption` đều hợp lệ.
+- Enable `TCP_NODELAY` for TCP connections when the socket supports it.
+- Configure `SO_RCVBUF` to reduce the risk of overload when many UDP packets arrive.
+- Set `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP`, or `IP_MULTICAST_IF` when using multicast.
+- Consider `SO_REUSEPORT` without **assuming** every OS/JDK supports it.
+- Avoid using TCP options on UDP, or vice versa.
+- Not treat the existence of an API named `setOption` as proof that every `SocketOption` is valid.
 
-Để khám phá **những tùy chọn socket mà đối tượng mạng hiện tại hỗ trợ**, Java NIO.2 cung cấp:
+To discover **which socket options the current network object supports**, Java NIO.2 provides:
 
 ```java
 Set<SocketOption<?>> options = channel.supportedOptions();
 ```
 
-Đây là **mã minh họa**, `channel` phải là một `NetworkChannel` đã được tạo, và cần import `java.net.SocketOption`, `java.util.Set`. Trên Java 9+, các lớp `Socket`, `ServerSocket` và `DatagramSocket` thuộc `java.net` cũng có phương thức `supportedOptions()` trực tiếp.
+This is **illustrative code**: `channel` must be an already-created `NetworkChannel`, and you must import `java.net.SocketOption` and `java.util.Set`. On Java 9+, the `java.net` classes `Socket`, `ServerSocket`, and `DatagramSocket` also have `supportedOptions()` directly.
 
-**Ý chính:** `supportedOptions()` trả về tập **khả năng được công bố cho chính socket/channel đó**. Tập này có thể phụ thuộc kiểu socket, provider, hệ điều hành và phiên bản JDK. Nó không phải danh sách “các option Java tồn tại”, không phải kết quả kiểm tra quyền mạng thực tế, và **không** bảo đảm mọi giá trị truyền cho `setOption` sẽ được chấp nhận hoặc có hiệu ứng đo được.
+**Key point:** `supportedOptions()` returns the set of **capabilities advertised for that specific socket/channel**. This set can depend on the socket type, provider, operating system, and JDK version. It is not a list of "Java options that exist," not the result of checking actual network permissions, and **does not** guarantee that every value passed to `setOption` will be accepted or have a measurable effect.
 
-Bài sẽ làm rõ cách tra cứu, mô hình kiểu của `SocketOption<T>`, phân biệt TCP/UDP/multicast, kiểm tra trước khi cấu hình, phản ứng với lỗi, và thử nghiệm Java 17 thực tế **không cần gửi gói tin ra mạng**.
+This lesson clarifies how to query capabilities, the type model of `SocketOption<T>`, differences between TCP/UDP/multicast, checking before configuring, responding to errors, and running practical Java 17 tests **without needing to send packets over the network**.
 
-Các API `NetworkChannel`, `SocketOption` và `StandardSocketOptions` có từ **Java 7** và hiện vẫn được sử dụng. Phần mở rộng cho `java.net.Socket/ServerSocket/DatagramSocket.supportedOptions()` có từ **Java 9**. Ví dụ độc lập trong bài biên dịch với `--release 17`.
+The `NetworkChannel`, `SocketOption`, and `StandardSocketOptions` APIs have existed since **Java 7** and are still used today. The extension `java.net.Socket/ServerSocket/DatagramSocket.supportedOptions()` has existed since **Java 9**. The standalone example in this lesson compiles with `--release 17`.
 
-## 2. `NetworkChannel` và hợp đồng `supportedOptions()`
+## 2. `NetworkChannel` and the `supportedOptions()` Contract
 
-`NetworkChannel` thuộc package `java.nio.channels`, đại diện cho channel gắn với network socket. Nó khai báo những phương thức:
+`NetworkChannel` belongs to the `java.nio.channels` package and represents a channel bound to a network socket. It declares these methods:
 
-| Phương thức | Vai trò | Điều cần nhớ |
+| Method | Role | Key Thing to Remember |
 | --- | --- | --- |
-| `supportedOptions()` | Trả `Set<SocketOption<?>>` mà channel hỗ trợ | Tra cứu năng lực, không gửi gói hoặc bind |
-| `getOption(SocketOption<T>)` | Đọc giá trị hiện tại của một option | Cần đúng option; có thể lỗi nếu không hỗ trợ hoặc channel đóng |
-| `setOption(SocketOption<T>,T)` | Yêu cầu cấu hình option | Type-safe theo `T`; vẫn phải xử lý giá trị không hợp lệ/I/O |
-| `bind(SocketAddress)` | Bind local address | Có thể cần đặt một số option **trước bind** |
-| `getLocalAddress()` | Đọc địa chỉ đã bind | Không phải phép tra cứu option |
-| `close()`, `isOpen()` | Quản lý vòng đời channel | `supportedOptions()` vẫn được quy định trả tập sau khi channel đã đóng |
+| `supportedOptions()` | Returns `Set<SocketOption<?>>` supported by the channel | Capability query; does not send packets or bind |
+| `getOption(SocketOption<T>)` | Reads the current value of an option | Requires a valid option; may fail if unsupported or channel is closed |
+| `setOption(SocketOption<T>,T)` | Requests setting an option | Type-safe in `T`; still must handle invalid values/I/O |
+| `bind(SocketAddress)` | Binds local address | Some options may need to be set **before bind** |
+| `getLocalAddress()` | Reads the bound address | Not an option lookup |
+| `close()`, `isOpen()` | Manages channel lifecycle | `supportedOptions()` is specified to still return the set after the channel is closed |
 
-Những implementation chính của `NetworkChannel`:
+Main `NetworkChannel` implementations:
 
 - `SocketChannel`: TCP client/server-side connected stream channel.
-- `ServerSocketChannel`: TCP listener chấp nhận kết nối vào.
-- `DatagramChannel`: UDP unicast/broadcast/multicast tùy loại và cấu hình.
-- `AsynchronousSocketChannel`: socket stream với API I/O bất đồng bộ.
-- `AsynchronousServerSocketChannel`: server socket bất đồng bộ.
+- `ServerSocketChannel`: TCP listener accepting incoming connections.
+- `DatagramChannel`: UDP unicast/broadcast/multicast depending on type and configuration.
+- `AsynchronousSocketChannel`: stream socket with asynchronous I/O API.
+- `AsynchronousServerSocketChannel`: asynchronous server socket.
 
-`MulticastChannel` là subinterface của `NetworkChannel`; `DatagramChannel` triển khai `MulticastChannel` để hỗ trợ việc gia nhập nhóm multicast theo hợp đồng và khả năng nền tảng.
+`MulticastChannel` is a subinterface of `NetworkChannel`; `DatagramChannel` implements `MulticastChannel` to support joining multicast groups according to the contract and platform capabilities.
 
-**Không có một danh sách option bất biến cho mọi implementation.** Ví dụ `IP_MULTICAST_TTL` có ý nghĩa với UDP multicast, không phải tùy chọn cấu hình một `SocketChannel` TCP thông thường.
+**There is no single invariant option list for all implementations.** For example, `IP_MULTICAST_TTL` makes sense for UDP multicast, not as a configuration option for a regular TCP `SocketChannel`.
 
-### 2.1. Đọc toàn bộ danh sách được hỗ trợ
+### 2.1. Reading the Full Supported List
 
 ```java
 try (DatagramChannel udp = DatagramChannel.open()) {
@@ -61,31 +61,31 @@ try (DatagramChannel udp = DatagramChannel.open()) {
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức có xử lý `IOException`**, cần import `DatagramChannel` và `SocketOption`. Phương thức `name()` trả tên option, còn `type()` trả lớp kiểu giá trị. Đừng coi thứ tự duyệt một `Set` là ổn định; nếu cần kết quả dễ đọc và diff, **sắp xếp theo tên**.
+This is an **illustrative snippet inside a method handling `IOException`**, requiring imports for `DatagramChannel` and `SocketOption`. `name()` returns the option name, and `type()` returns the value type's class. Do not rely on the iteration order of a `Set` being stable; if you need readable, diffable output, **sort by name**.
 
-### 2.2. Dùng `contains` thay vì so sánh chuỗi
+### 2.2. Use `contains` Instead of String Comparison
 
 ```java
 if (udp.supportedOptions().contains(
         StandardSocketOptions.IP_MULTICAST_TTL)) {
-    // Có thể xem xét getOption/setOption cho TTL.
+    // Can consider getOption/setOption for TTL.
 }
 ```
 
-Đây là đoạn minh họa với `udp` kiểu `DatagramChannel` và import `StandardSocketOptions`. Sử dụng **đúng hằng `SocketOption`** thay vì `option.name().equals("IP_MULTICAST_TTL")`:
+This is an illustrative snippet with `udp` of type `DatagramChannel` and `StandardSocketOptions` imported. Use **the exact `SocketOption` constant** rather than `option.name().equals("IP_MULTICAST_TTL")`:
 
-- Tránh lỗi chính tả/tên option không khớp.
-- Giữ được thông tin kiểu `SocketOption<Integer>`.
-- Không nhầm option chuẩn với một option do provider định nghĩa có tên gần giống.
-- Code biên dịch bắt lỗi kiểu ở lời gọi `setOption`.
+- Avoids typos/mismatched option names.
+- Preserves the `SocketOption<Integer>` type information.
+- Avoids confusing a standard option with a similarly named provider-defined option.
+- The compiler catches type errors at `setOption` calls.
 
-**Không tự sửa hoặc thêm option vào tập returned.** `supportedOptions` là thông tin năng lực; thêm một `SocketOption` vào một collection của riêng ứng dụng không khiến socket có thêm tính năng native.
+**Do not mutate or add options to the returned set.** `supportedOptions` is capability metadata; adding a `SocketOption` to an application-owned collection does not give the socket additional native features.
 
-### 2.3. `supportedOptions` vẫn tra cứu được sau khi đóng
+### 2.3. `supportedOptions` Remains Queryable After Close
 
-Theo hợp đồng `NetworkChannel`, gọi `supportedOptions()` **sau khi channel đã đóng vẫn trả tập option được hỗ trợ**. Điều này khác với `getOption` hoặc `setOption`: gọi chúng trên channel đã đóng có thể ném `ClosedChannelException`.
+Per the `NetworkChannel` contract, calling `supportedOptions()` **after the channel is closed still returns the set of supported options**. This differs from `getOption` or `setOption`: calling them on a closed channel may throw `ClosedChannelException`.
 
-Vì vậy:
+Therefore:
 
 ```java
 Set<SocketOption<?>> saved = channel.supportedOptions();
@@ -93,37 +93,37 @@ channel.close();
 boolean same = channel.supportedOptions().equals(saved);
 ```
 
-Đây là **đoạn minh họa** với `channel` được khai báo kiểu `NetworkChannel` trong một phương thức có xử lý `IOException`. Nó kiểm tra **metadata khả năng** và không nói rằng channel đã đóng vẫn dùng được để cấu hình hay truyền thông.
+This is an **illustrative snippet** with `channel` declared as `NetworkChannel` inside a method handling `IOException`. It checks **capability metadata** and does not mean a closed channel can still be used for configuration or communication.
 
-## 3. `SocketOption<T>` và kiểu dữ liệu của option
+## 3. `SocketOption<T>` and Option Data Types
 
-`SocketOption<T>` là interface đại diện cho một tùy chọn socket; `T` biểu thị **kiểu dữ liệu của giá trị option**. API có:
+`SocketOption<T>` is an interface representing a socket option; `T` denotes **the data type of the option's value**. The API has:
 
 ```java
 String name();
 Class<T> type();
 ```
 
-Các kiểu thông dụng:
+Common types:
 
-| Hằng option | Kiểu `T` | Ý nghĩa ngắn |
+| Option Constant | Type `T` | Brief Meaning |
 | --- | --- | --- |
-| `StandardSocketOptions.TCP_NODELAY` | `Boolean` | Cho phép/tắt cơ chế Nagle trên TCP |
-| `StandardSocketOptions.SO_KEEPALIVE` | `Boolean` | Bật/tắt TCP keep-alive của OS |
-| `StandardSocketOptions.SO_REUSEADDR` | `Boolean` | Quy tắc reuse local address, tùy hệ thống |
-| `StandardSocketOptions.SO_REUSEPORT` | `Boolean` | Reuse port khi được hệ thống hỗ trợ; có từ Java 9 |
-| `StandardSocketOptions.SO_BROADCAST` | `Boolean` | Cho phép truyền UDP broadcast, không phải multicast |
-| `StandardSocketOptions.SO_RCVBUF` | `Integer` | Gợi ý dung lượng buffer nhận theo byte |
-| `StandardSocketOptions.SO_SNDBUF` | `Integer` | Gợi ý dung lượng buffer gửi theo byte |
-| `StandardSocketOptions.SO_LINGER` | `Integer` | Thời gian chờ khi đóng một số socket có dữ liệu chưa gửi |
-| `StandardSocketOptions.IP_TOS` | `Integer` | IP Type of Service; ý nghĩa phụ thuộc mạng/nền tảng |
-| `StandardSocketOptions.IP_MULTICAST_TTL` | `Integer` | TTL cho datagram IP multicast |
-| `StandardSocketOptions.IP_MULTICAST_LOOP` | `Boolean` | Cấu hình multicast loopback |
-| `StandardSocketOptions.IP_MULTICAST_IF` | `NetworkInterface` | Interface để gửi datagram multicast |
+| `StandardSocketOptions.TCP_NODELAY` | `Boolean` | Enable/disable Nagle's mechanism on TCP |
+| `StandardSocketOptions.SO_KEEPALIVE` | `Boolean` | Enable/disable OS TCP keep-alive |
+| `StandardSocketOptions.SO_REUSEADDR` | `Boolean` | Local address reuse rules, system-dependent |
+| `StandardSocketOptions.SO_REUSEPORT` | `Boolean` | Port reuse when supported by system; since Java 9 |
+| `StandardSocketOptions.SO_BROADCAST` | `Boolean` | Allow UDP broadcast transmission, not multicast |
+| `StandardSocketOptions.SO_RCVBUF` | `Integer` | Receive buffer capacity hint in bytes |
+| `StandardSocketOptions.SO_SNDBUF` | `Integer` | Send buffer capacity hint in bytes |
+| `StandardSocketOptions.SO_LINGER` | `Integer` | Wait time when closing some sockets with unsent data |
+| `StandardSocketOptions.IP_TOS` | `Integer` | IP Type of Service; meaning depends on network/platform |
+| `StandardSocketOptions.IP_MULTICAST_TTL` | `Integer` | TTL for IP multicast datagrams |
+| `StandardSocketOptions.IP_MULTICAST_LOOP` | `Boolean` | Configure multicast loopback |
+| `StandardSocketOptions.IP_MULTICAST_IF` | `NetworkInterface` | Interface for sending multicast datagrams |
 
-Không phải mọi option trong bảng đều được hỗ trợ bởi mọi đối tượng. Bảng chỉ nêu **kiểu và ý nghĩa API của các hằng chuẩn**.
+Not every option in this table is supported by every object. The table only lists **the API types and meanings of standard constants**.
 
-### 3.1. Compiler giúp phát hiện sai kiểu
+### 3.1. The Compiler Helps Catch Type Mismatches
 
 ```java
 SocketOption<Boolean> delay = StandardSocketOptions.TCP_NODELAY;
@@ -132,40 +132,40 @@ SocketOption<NetworkInterface> outgoing =
         StandardSocketOptions.IP_MULTICAST_IF;
 ```
 
-Đây là đoạn minh họa cần import `SocketOption`, `StandardSocketOptions` và `NetworkInterface`. Một lời gọi:
+This is an illustrative snippet requiring imports for `SocketOption`, `StandardSocketOptions`, and `NetworkInterface`. A call like:
 
 ```java
 tcp.setOption(StandardSocketOptions.TCP_NODELAY, Boolean.TRUE);
 ```
 
-đúng về **kiểu Boolean**, nhưng vẫn yêu cầu channel TCP hỗ trợ và đang ở trạng thái phù hợp. Ngược lại, việc truyền một `Integer` cho `TCP_NODELAY` không đúng generic type và bị compiler phát hiện ở code Java có kiểu rõ ràng.
+is valid for the **`Boolean` type**, but still requires the TCP channel to support it and be in a suitable state. Conversely, passing an `Integer` to `TCP_NODELAY` violates the generic type and is caught by the compiler in strongly typed Java code.
 
-### 3.2. Kiểu dữ liệu đúng chưa đủ để cấu hình hợp lệ
+### 3.2. Correct Data Type Is Not Enough for Valid Configuration
 
-`SocketOption<Integer>` không có nghĩa số nguyên nào cũng hợp lệ:
+`SocketOption<Integer>` does not mean any integer is valid:
 
-- `IP_MULTICAST_TTL` có phạm vi TTL được quy định, không thể tự đặt một số âm hay rất lớn và mong được chấp nhận.
-- Buffer size phải theo ràng buộc của provider/OS; giá trị thực tế có thể được điều chỉnh.
-- `SO_LINGER` có ngữ nghĩa riêng cho các giá trị âm hoặc không âm.
-- `IP_TOS` có giá trị hữu ích phụ thuộc giao thức và mạng.
+- `IP_MULTICAST_TTL` has a specified TTL range; you cannot pass a negative or huge number and expect acceptance.
+- Buffer sizes must obey provider/OS constraints; the actual size may be adjusted.
+- `SO_LINGER` has specific semantics for negative vs. non-negative values.
+- `IP_TOS` useful values depend on the protocol and network.
 
-Vì vậy kiểm tra `supportedOptions().contains(option)` chỉ trả lời **có hỗ trợ tên option không**, không phải “giá trị bạn chọn luôn đúng”.
+Thus checking `supportedOptions().contains(option)` only answers **whether the option name is supported**, not "is the value you chose always valid."
 
-## 4. Khác nhau giữa TCP, server TCP và UDP/multicast
+## 4. Differences Among TCP, TCP Server, and UDP/Multicast
 
-| Đối tượng | Option thường liên quan | Không nên giả định |
+| Object | Typically Relevant Options | Do Not Assume |
 | --- | --- | --- |
-| `SocketChannel` | `TCP_NODELAY`, `SO_KEEPALIVE`, `SO_SNDBUF`, `SO_RCVBUF`, `SO_REUSEADDR` | Có mọi option của `DatagramChannel` |
-| `ServerSocketChannel` | `SO_RCVBUF`, `SO_REUSEADDR` và option khác tùy implementation | Listener TCP có thể chỉnh `TCP_NODELAY` trên chính listening channel |
-| `DatagramChannel` | `SO_SNDBUF`, `SO_RCVBUF`, `SO_BROADCAST`, `SO_REUSEADDR`, `IP_MULTICAST_IF/TTL/LOOP` | Hỗ trợ `TCP_NODELAY` hoặc mọi khả năng của mạng |
-| `AsynchronousSocketChannel` | Các option phù hợp stream socket và provider | Set option loại multicast IP chỉ vì tên lớp có socket |
-| `AsynchronousServerSocketChannel` | Các option phù hợp listener TCP và provider | Có tập option giống hệt `AsynchronousSocketChannel` |
+| `SocketChannel` | `TCP_NODELAY`, `SO_KEEPALIVE`, `SO_SNDBUF`, `SO_RCVBUF`, `SO_REUSEADDR` | Has every option of `DatagramChannel` |
+| `ServerSocketChannel` | `SO_RCVBUF`, `SO_REUSEADDR` and others depending on implementation | TCP listener can configure `TCP_NODELAY` on the listening channel itself |
+| `DatagramChannel` | `SO_SNDBUF`, `SO_RCVBUF`, `SO_BROADCAST`, `SO_REUSEADDR`, `IP_MULTICAST_IF/TTL/LOOP` | Supports `TCP_NODELAY` or every network capability |
+| `AsynchronousSocketChannel` | Options suitable for stream sockets and provider | Can set IP multicast options just because the class name has "socket" |
+| `AsynchronousServerSocketChannel` | Options suitable for TCP listeners and provider | Has the exact same option set as `AsynchronousSocketChannel` |
 
-Những tập thực tế **có thể chứa option mở rộng** ngoài `StandardSocketOptions`. Ví dụ một hệ thống có thể hiển thị những option về TCP keep-alive chi tiết hoặc xử lý socket riêng của hệ điều hành. Không hardcode số lượng và tên của tất cả phần tử mà không có kiểm chứng.
+Actual sets **may contain extended options** beyond `StandardSocketOptions`. For example, a system might expose detailed TCP keep-alive options or OS-specific socket handling. Do not hardcode the count or names of all elements without verification.
 
-### 4.1. `SocketChannel` và `TCP_NODELAY`
+### 4.1. `SocketChannel` and `TCP_NODELAY`
 
-`TCP_NODELAY` dùng cho TCP stream socket. Kiểm tra trước khi cấu hình:
+`TCP_NODELAY` applies to TCP stream sockets. Check before configuring:
 
 ```java
 if (tcp.supportedOptions().contains(
@@ -180,17 +180,17 @@ if (tcp.supportedOptions().contains(
 }
 ```
 
-Đây là **đoạn minh họa** với `tcp` kiểu `SocketChannel` còn mở và phương thức xử lý `IOException`. Việc đọc lại giá trị có thể hữu ích để xác nhận ý định cấu hình, nhưng **không** chứng minh một ứng dụng sẽ có latency thấp hơn. Với giao thức request/response, nên đo thêm throughput, packetization và tài nguyên CPU.
+This is an **illustrative snippet** with an open `tcp` of type `SocketChannel` and a method handling `IOException`. Reading the value back can confirm configuration intent, but **does not** prove an application will have lower latency. For request/response protocols, also measure throughput, packetization, and CPU usage.
 
-### 4.2. `ServerSocketChannel` có vai trò listener riêng
+### 4.2. `ServerSocketChannel` Has a Separate Listener Role
 
-Một server socket đang lắng nghe **không giống** một socket kết nối TCP cụ thể. `TCP_NODELAY` ảnh hưởng lên TCP connection, không phải một thiết lập mặc định mà ta cứ gọi trực tiếp trên mọi server listener.
+A listening server socket **is not the same** as a specific connected TCP socket. `TCP_NODELAY` affects a TCP connection, not a default setting you simply invoke directly on every server listener.
 
-Khi cần cấu hình từng kết nối đã được chấp nhận:
+When you need to configure each accepted connection:
 
 ```java
 try (ServerSocketChannel listener = ServerSocketChannel.open()) {
-    // listener.bind(...) ở ngữ cảnh có quyền và địa chỉ phù hợp.
+    // listener.bind(...) in a context with proper permissions and address.
     SocketChannel accepted = listener.accept();
     if (accepted != null) {
         try (accepted) {
@@ -204,157 +204,157 @@ try (ServerSocketChannel listener = ServerSocketChannel.open()) {
 }
 ```
 
-Đây là **mã minh họa chưa chạy độc lập**: cần bind listener trên địa chỉ thích hợp trước khi `accept` và xử lý `IOException`; nếu không có kết nối tới, `accept()` ở blocking mode có thể chờ. Không dùng đoạn này như một bài test tự động không có client.
+This is **illustrative code, not standalone runnable**: you must bind the listener to a suitable address before `accept` and handle `IOException`; if no connection arrives, `accept()` in blocking mode can wait. Do not use this snippet as an automated test without a client.
 
-### 4.3. `DatagramChannel` và các tùy chọn multicast
+### 4.3. `DatagramChannel` and Multicast Options
 
-UDP multicast có các option chuyên biệt:
+UDP multicast has specialized options:
 
-- `IP_MULTICAST_IF` — chọn **network interface gửi** các datagram multicast.
-- `IP_MULTICAST_TTL` — điều chỉnh **TTL/hop-limit** theo hợp đồng option.
-- `IP_MULTICAST_LOOP` — cho phép/điều chỉnh loopback của datagram multicast theo nền tảng.
-- `SO_REUSEADDR` — thường được cân nhắc khi nhiều tiến trình muốn bind địa chỉ/port dùng cho multicast, với semantics phụ thuộc OS.
-- `SO_RCVBUF` — liên quan bộ đệm nhận; không bảo đảm không mất gói nếu ứng dụng xử lý chậm.
+- `IP_MULTICAST_IF` — selects the **outgoing network interface** for multicast datagrams.
+- `IP_MULTICAST_TTL` — adjusts **TTL/hop-limit** per the option contract.
+- `IP_MULTICAST_LOOP` — enables/adjusts loopback of multicast datagrams per platform.
+- `SO_REUSEADDR` — often considered when multiple processes want to bind the address/port used for multicast, with OS-dependent semantics.
+- `SO_RCVBUF` — relates to the receive buffer; does not guarantee zero packet loss if the application processes slowly.
 
-`SO_BROADCAST` liên quan **UDP broadcast** chứ không phải việc tham gia multicast group. Dù cùng nằm trên `DatagramChannel`, không dùng `SO_BROADCAST` làm “cờ bật multicast”.
+`SO_BROADCAST` relates to **UDP broadcast**, not joining a multicast group. Even though it sits on `DatagramChannel`, do not use `SO_BROADCAST` as a "multicast enable flag."
 
-### 4.4. `SO_REUSEPORT` và tính khả dụng
+### 4.4. `SO_REUSEPORT` and Availability
 
-`StandardSocketOptions.SO_REUSEPORT` có từ **Java 9**, không tồn tại trong Java 7/8. Không giả định option này được cung cấp trên mọi hệ điều hành hoặc mọi loại socket. Trước khi thiết kế nhiều listener cùng port, cần:
+`StandardSocketOptions.SO_REUSEPORT` has existed since **Java 9** and does not exist in Java 7/8. Do not assume this option is provided on every OS or every socket type. Before designing multiple listeners on the same port, you need to:
 
-1. Kiểm tra `supportedOptions().contains(SO_REUSEPORT)` **trên đúng socket**.
-2. Cấu hình ở thời điểm phù hợp, thường **trước `bind`**.
-3. Xử lý `setOption`, `bind` và giới hạn quyền/OS.
-4. Kiểm thử thực tế hành vi phân phối traffic và tính nhất quán ứng dụng.
+1. Check `supportedOptions().contains(SO_REUSEPORT)` **on the exact socket**.
+2. Configure at the right time, typically **before `bind`**.
+3. Handle `setOption`, `bind`, and permission/OS restrictions.
+4. Actually test traffic distribution behavior and application consistency.
 
-**`SO_REUSEADDR` không đồng nghĩa với `SO_REUSEPORT`**; semantics của cả hai phụ thuộc nền tảng. Có tên trong `supportedOptions` chưa đủ để bảo đảm thiết kế nhiều socket bind cùng cổng hoạt động giống nhau trên mọi máy.
+**`SO_REUSEADDR` is not synonymous with `SO_REUSEPORT`**; the semantics of both are platform-dependent. Presence in `supportedOptions` is not enough to guarantee that binding multiple sockets to the same port behaves identically on every machine.
 
-## 5. Kiểm tra trước khi cấu hình, nhưng không nuốt lỗi
+## 5. Check Before Configuring, Without Swallowing Errors
 
-Một helper generic hữu ích:
+A useful generic helper:
 
 ```java
 static <T> boolean setWhenAvailable(
         NetworkChannel channel, SocketOption<T> option, T value)
         throws IOException {
     if (!channel.supportedOptions().contains(option)) {
-        return false; // Không có option: caller quyết định fallback.
+        return false; // Option absent: caller decides fallback.
     }
     channel.setOption(option, value);
     return true;
 }
 ```
 
-Đây là phương thức minh họa để đặt vào một lớp Java, với import `NetworkChannel`, `SocketOption` và `IOException`. Trả `false` chỉ khi option **không được liệt kê**; những lỗi `setOption` vẫn được propagate, tránh tình huống báo “không hỗ trợ” để che lỗi tham số, quyền hoặc socket đã đóng.
+This is an illustrative method to place inside a Java class, importing `NetworkChannel`, `SocketOption`, and `IOException`. It returns `false` only when the option **is not listed**; errors from `setOption` still propagate, avoiding the situation of reporting "unsupported" to mask parameter, permission, or closed-socket errors.
 
-Ví dụ dùng helper:
+Example using the helper:
 
 ```java
 boolean configured = setWhenAvailable(
         udp, StandardSocketOptions.IP_MULTICAST_LOOP, true);
 if (!configured) {
-    // Theo chính sách ứng dụng: cảnh báo hoặc từ chối tính năng multicast.
+    // Per application policy: warn or reject multicast feature.
 }
 ```
 
-Đây là đoạn minh họa với `udp` là `DatagramChannel` còn mở, và phương thức xử lý `IOException`. Chọn `true`/`false` chỉ sau khi hiểu nghĩa loopback và nhu cầu sản phẩm; không đặt cờ tuỳ tiện chỉ vì được hỗ trợ.
+This is an illustrative snippet with `udp` as an open `DatagramChannel`, and the method handling `IOException`. Choose `true`/`false` only after understanding loopback semantics and product needs; do not set flags arbitrarily just because they are supported.
 
-### 5.1. Câu hỏi “bắt buộc hay tùy chọn?”
+### 5.1. The Question: "Mandatory or Optional?"
 
-Trước khi viết `if (supported) set...`, hãy phân loại **đòi hỏi nghiệp vụ**:
+Before writing `if (supported) set...`, classify the **business requirement**:
 
-- **Tùy chọn tối ưu hóa**: như một số tunable buffer hoặc TCP_NODELAY. Nếu không hỗ trợ, có thể bỏ qua **và ghi nhận** cho telemetry.
-- **Tính năng bắt buộc**: chẳng hạn một cơ chế truyền thông yêu cầu interface multicast cụ thể. Nếu không hỗ trợ hoặc không cấu hình được, **fail fast** thay vì chạy trong trạng thái không đáp ứng hợp đồng.
-- **Rủi ro bảo mật/phân phối**: như reuse port. Nếu thiếu option, không âm thầm đổi sang phương án mở cổng khác có semantics khác mà không được chấp thuận.
+- **Optimization option**: such as buffer tunables or `TCP_NODELAY`. If unsupported, you can skip **and record** for telemetry.
+- **Mandatory feature**: such as a communication mechanism requiring a specific multicast interface. If unsupported or unconfigurable, **fail fast** instead of running in a state that violates the contract.
+- **Security/distribution risk**: such as port reuse. If the option is missing, do not silently switch to another port-opening approach with different semantics without approval.
 
-Cách quyết định khi không hỗ trợ có thể là fallback, disable feature hoặc báo lỗi cấu hình. **Không có chính sách chung đúng cho tất cả option**.
+The decision when unsupported may be fallback, disabling a feature, or failing configuration. **No single policy fits every option.**
 
-### 5.2. Đừng chỉ catch `UnsupportedOperationException`
+### 5.2. Do Not Catch Only `UnsupportedOperationException`
 
-Lời gọi `setOption` có thể thất bại vì những lý do khác:
+A `setOption` call can fail for other reasons:
 
 ```java
 try {
     udp.setOption(StandardSocketOptions.IP_MULTICAST_TTL, 1);
 } catch (UnsupportedOperationException ex) {
-    // Provider/socket không hỗ trợ tùy chọn.
+    // Provider/socket does not support the option.
 } catch (IllegalArgumentException ex) {
-    // Giá trị không hợp lệ.
+    // Invalid value.
 } catch (java.nio.channels.ClosedChannelException ex) {
-    // Vòng đời channel sai: đã đóng.
+    // Wrong channel lifecycle: already closed.
 } catch (IOException ex) {
-    // Lỗi I/O khi tương tác với hệ thống.
+    // I/O error interacting with the system.
 }
 ```
 
-Đây là đoạn minh họa trong một phương thức có `udp` và import tương ứng. Tùy API, một số điều kiện khác như quyền truy cập có thể gây exception phù hợp. Không gom tất cả vào “option unsupported”: lỗi quyền và lifecycle có thể là sự cố vận hành cần báo nghiêm túc.
+This is an illustrative snippet inside a method with `udp` and corresponding imports. Depending on the API, other conditions such as access permissions may throw appropriate exceptions. Do not lump everything into "option unsupported": permission and lifecycle errors can be operational incidents that must be reported seriously.
 
-### 5.3. `getOption` cũng không phải phép đọc không thể thất bại
+### 5.3. `getOption` Is Not an Unfailable Read Either
 
-`getOption` cũng có thể ném `UnsupportedOperationException`, `ClosedChannelException` hoặc `IOException`. Một lần `supportedOptions()` trả `true` không bảo đảm channel sẽ vẫn đang mở sau đó; thread khác có thể đóng channel ngay trước lệnh đọc.
+`getOption` can also throw `UnsupportedOperationException`, `ClosedChannelException`, or `IOException`. One call to `supportedOptions()` returning `true` does not guarantee the channel stays open afterward; another thread might close the channel right before the read.
 
-**Preflight không thay thế xử lý lỗi tại thao tác thực**.
+**Preflight checks do not replace error handling at the actual operation.**
 
-## 6. Multicast: kiểm tra option không đồng nghĩa join group thành công
+## 6. Multicast: Checking Options Does Not Mean Joining a Group Succeeds
 
-Đây là điểm cần phân biệt trong chương *Socket và multicast*.
+This is a distinction to maintain in the *Sockets and Multicast* chapter.
 
-`DatagramChannel` có thể implements `MulticastChannel` và liệt kê `IP_MULTICAST_TTL`. Nhưng để **nhận datagram gửi tới group**, ứng dụng còn cần một flow khác:
+`DatagramChannel` can implement `MulticastChannel` and list `IP_MULTICAST_TTL`. However, to **receive datagrams sent to a group**, the application also needs a different flow:
 
-1. Kiểm tra **địa chỉ group multicast hợp lệ** và protocol family (IPv4 hoặc IPv6).
-2. Chọn một `NetworkInterface` đang tồn tại và thích hợp; kiểm tra trạng thái/khả năng theo OS và điều kiện mạng.
-3. Tạo `DatagramChannel` cho protocol family phù hợp.
-4. Cân nhắc các option bind/reuse, thường cấu hình **trước bind** khi cần.
-5. Bind local address/port theo mục tiêu.
-6. Gọi `channel.join(groupAddress, networkInterface)` để tham gia group; giữ `MembershipKey` và quản lý drop/đóng.
-7. Gửi/nhận datagram và xử lý timeout, mất gói, network routing, firewall, TTL, loopback theo hợp đồng.
-8. Đóng channel để giải phóng tài nguyên khi ngừng.
+1. Verify a **valid multicast group address** and protocol family (IPv4 or IPv6).
+2. Choose an existing, suitable `NetworkInterface`; verify state/capabilities per OS and network conditions.
+3. Create a `DatagramChannel` for the appropriate protocol family.
+4. Consider bind/reuse options, typically configured **before bind** when needed.
+5. Bind the local address/port per the target.
+6. Call `channel.join(groupAddress, networkInterface)` to join the group; retain the `MembershipKey` and manage drop/close.
+7. Send/receive datagrams and handle timeouts, packet loss, network routing, firewalls, TTL, and loopback per contract.
+8. Close the channel to release resources when done.
 
-`supportedOptions()` chỉ giúp trả lời **socket có expose tùy chọn nào**, **không kiểm tra** rằng router sẽ chuyển multicast, firewall cho phép traffic, NIC hỗ trợ group, hay một lời gọi `join(...)` chắc chắn thành công.
+`supportedOptions()` only answers **which options the socket exposes**; it **does not verify** that routers will forward multicast, firewalls allow traffic, the NIC supports the group, or a `join(...)` call is guaranteed to succeed.
 
-### 6.1. Các loại option và việc tham gia group
+### 6.1. Option Types vs. Joining a Group
 
-| API/khái niệm | Nó làm gì? |
+| API/Concept | What Does It Do? |
 | --- | --- |
-| `supportedOptions()` | Khám phá option mà chính channel công bố |
-| `setOption(IP_MULTICAST_IF, iface)` | Chọn interface để gửi datagram multicast |
-| `setOption(IP_MULTICAST_TTL, ttl)` | Chọn TTL cho datagram multicast |
-| `setOption(IP_MULTICAST_LOOP, flag)` | Cấu hình xử lý multicast loopback |
-| `channel.join(group, iface)` | Yêu cầu tham gia group trên interface và trả `MembershipKey` nếu thành công |
-| `MembershipKey.drop()` | Rời một membership do key đại diện |
-| `channel.send(buffer, destination)` | Gửi datagram tới địa chỉ đích |
-| `channel.receive(buffer)` | Nhận datagram nếu có; có thể block theo mode |
+| `supportedOptions()` | Discovers options advertised by the channel itself |
+| `setOption(IP_MULTICAST_IF, iface)` | Selects the interface for sending multicast datagrams |
+| `setOption(IP_MULTICAST_TTL, ttl)` | Sets the TTL for multicast datagrams |
+| `setOption(IP_MULTICAST_LOOP, flag)` | Configures multicast loopback handling |
+| `channel.join(group, iface)` | Requests joining a group on an interface and returns a `MembershipKey` if successful |
+| `MembershipKey.drop()` | Leaves the membership represented by the key |
+| `channel.send(buffer, destination)` | Sends a datagram to a destination address |
+| `channel.receive(buffer)` | Receives a datagram if available; may block depending on mode |
 
-**Gọi `setOption(IP_MULTICAST_IF,...)` không phải gọi `join`**. Một ứng dụng chỉ gửi multicast có thể cần lựa chọn outgoing interface mà không nhất thiết phải join group để nhận. Một ứng dụng nhận multicast cần mô hình membership và địa chỉ bind thích hợp.
+**Calling `setOption(IP_MULTICAST_IF,...)` is not calling `join`.** A multicast-only sender may need to select an outgoing interface without necessarily joining the group to receive. A multicast receiver needs a membership model and an appropriate bind address.
 
-### 6.2. IPv4/IPv6 phải được chọn đúng
+### 6.2. IPv4/IPv6 Must Be Chosen Correctly
 
-`DatagramChannel.open(StandardProtocolFamily.INET)` yêu cầu IPv4 channel; `INET6` cho IPv6 tùy khả năng hệ thống. Theo hợp đồng API, nếu family không được provider/OS hỗ trợ, `open(family)` có thể ném `UnsupportedOperationException` hoặc lỗi I/O phù hợp.
+`DatagramChannel.open(StandardProtocolFamily.INET)` requests an IPv4 channel; `INET6` requests IPv6 if supported by the system. Per the API contract, if the family is unsupported by the provider/OS, `open(family)` may throw `UnsupportedOperationException` or an appropriate I/O error.
 
-Nếu muốn join group IPv6, đừng chỉ dựa vào một `DatagramChannel.open()` mặc định và tin protocol family chắc chắn phù hợp. Hãy chọn có chủ đích và xử lý lỗi. Không sử dụng địa chỉ multicast IPv4 làm một group IPv6 vì cả hai đều mang chữ “multicast”.
+If you want to join an IPv6 group, do not rely solely on a default `DatagramChannel.open()` and assume the protocol family will fit. Choose deliberately and handle errors. Do not treat an IPv4 multicast address as an IPv6 group simply because both contain the word "multicast."
 
-### 6.3. Kiểm tra `NetworkInterface` chỉ là bước chuẩn bị
+### 6.3. Checking `NetworkInterface` Is Only a Preparatory Step
 
-Nếu ứng dụng cần interface cụ thể, có thể dùng `NetworkInterface.getByName(name)` hoặc các API khám phá interface; sau đó kiểm tra `iface != null` và `iface.supportsMulticast()` khi thích hợp, đồng thời xét trạng thái đang hoạt động và địa chỉ family tương ứng.
+If an application needs a specific interface, it can use `NetworkInterface.getByName(name)` or interface discovery APIs; then check `iface != null` and `iface.supportsMulticast()` as appropriate, along with operational status and matching address family.
 
-Nhưng **`supportsMulticast() == true` không chứng minh đường mạng tới group hoạt động**. Còn có firewall, switch/router và cấu hình membership.
+However, **`supportsMulticast() == true` does not prove the network path to the group works**. There are still firewalls, switches/routers, and membership configurations.
 
-### 6.4. TTL và loopback không phải thước đo thông mạng
+### 6.4. TTL and Loopback Are Not Measures of Network Connectivity
 
-Giá trị `TTL=1` thường được chọn để giữ phạm vi multicast cục bộ, nhưng không thay được phân tích topology. Multicast loopback ảnh hưởng cách xử lý gói gửi trong môi trường máy cục bộ, không có nghĩa mọi tiến trình có thể nhận được hoặc tất cả gói đều được giao.
+`TTL=1` is often chosen to keep multicast scope local, but it does not replace topology analysis. Multicast loopback affects how sent packets are handled in the local host environment; it does not mean every process can receive them or that all packets are delivered.
 
-Muốn chứng minh hoạt động multicast cần **test end-to-end có sender/receiver và mạng phù hợp**, không chỉ `getOption(IP_MULTICAST_TTL)==1`.
+To prove multicast works, you need an **end-to-end test with sender/receiver and a suitable network**, not just `getOption(IP_MULTICAST_TTL)==1`.
 
-## 7. Thời điểm đặt option: trước bind, trước connect và sau khi mở
+## 7. Option Timing: Before Bind, Before Connect, and After Open
 
-Dù option được hỗ trợ, **thời điểm cấu hình** có thể quan trọng:
+Even if an option is supported, **configuration timing** can matter:
 
-- `SO_REUSEADDR` và `SO_REUSEPORT` thường cần được đặt **trước bind** để có hiệu lực như mong đợi. Đổi sau bind có thể không làm thay đổi hành vi của địa chỉ đã được cấp.
-- `SO_RCVBUF`/`SO_SNDBUF` là yêu cầu điều chỉnh kích cỡ buffer; OS có thể kẹp giới hạn hoặc làm tròn. Một số implementation có ràng buộc thời điểm cấu hình.
-- `TCP_NODELAY` thường có thể cấu hình trên stream socket đang mở; hiệu quả thực tế phải đo.
-- `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP` và `IP_MULTICAST_IF` phục vụ datagram multicast và có các điều kiện cụ thể theo provider.
+- `SO_REUSEADDR` and `SO_REUSEPORT` usually need to be set **before bind** to take effect as expected. Changing them after bind may not alter the behavior of an already-bound address.
+- `SO_RCVBUF`/`SO_SNDBUF` are buffer-size adjustment requests; the OS may clamp or round them. Some implementations have timing constraints.
+- `TCP_NODELAY` can generally be configured on an open stream socket; actual effect must be measured.
+- `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP`, and `IP_MULTICAST_IF` serve multicast datagrams and have provider-specific conditions.
 
-Ví dụ bind có kiểm tra capability:
+Example of binding with a capability check:
 
 ```java
 try (DatagramChannel udp = DatagramChannel.open()) {
@@ -363,43 +363,43 @@ try (DatagramChannel udp = DatagramChannel.open()) {
         udp.setOption(StandardSocketOptions.SO_REUSEADDR, true);
     }
     udp.bind(new java.net.InetSocketAddress(0));
-    // Cấu hình và dùng theo hợp đồng sản phẩm.
+    // Configure and use per product contract.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức xử lý `IOException`. `new InetSocketAddress(0)` yêu cầu OS chọn ephemeral port. Không gửi hay join multicast trong đoạn này; nó chỉ cho thấy một option liên quan bind được cấu hình **trước bind** khi có hỗ trợ.
+This is an illustrative snippet inside a method handling `IOException`. `new InetSocketAddress(0)` asks the OS to pick an ephemeral port. Neither sending nor joining multicast occurs here; it merely shows a bind-related option configured **before bind** when supported.
 
-### 7.1. Buffer size là yêu cầu, không phải cam kết tài nguyên
+### 7.1. Buffer Size Is a Request, Not a Resource Guarantee
 
-`SO_SNDBUF`/`SO_RCVBUF` trả `Integer` với số byte nhưng có thể được hệ điều hành điều chỉnh. Do đó khi tối ưu UDP throughput:
+`SO_SNDBUF`/`SO_RCVBUF` return an `Integer` in bytes, but can be adjusted by the OS. Therefore, when optimizing UDP throughput:
 
-1. Đặt giá trị mong muốn (hợp lệ, theo nhu cầu).
-2. Đọc lại qua `getOption`.
-3. Đo dropped packets, throughput, latency, queue và memory.
-4. Không coi giá trị đọc lại đơn lẻ chứng minh ứng dụng không mất gói.
+1. Set the desired value (valid, per requirements).
+2. Read back via `getOption`.
+3. Measure dropped packets, throughput, latency, queues, and memory.
+4. Do not treat the read-back value alone as proof that the application will not lose packets.
 
-Một số hệ điều hành có thể điều chỉnh kích thước lớn hơn/nhỏ hơn. `supportedOptions` không cung cấp số byte tối đa khả thi.
+Some operating systems may adjust sizes larger or smaller. `supportedOptions` does not provide the maximum possible byte size.
 
-### 7.2. Keep-alive không phải bộ kiểm tra kết nối tức thời
+### 7.2. Keep-Alive Is Not an Instant Connection Checker
 
-Nếu `SO_KEEPALIVE` được hỗ trợ và bật, OS có thể kiểm tra peer định kỳ sau khoảng idle theo chính sách nền tảng; nó không phải cơ chế heartbeat với thời hạn cố định của sản phẩm. Đừng giả định `setOption(SO_KEEPALIVE,true)` đồng nghĩa mọi dead connection được phát hiện trong vài giây.
+If `SO_KEEPALIVE` is supported and enabled, the OS may probe the peer periodically after an idle interval per platform policy; it is not an application heartbeat with a fixed deadline. Do not assume `setOption(SO_KEEPALIVE,true)` means every dead connection is detected within seconds.
 
-## 8. Java 7 và Java hiện đại: chọn đúng API, tránh nhầm legacy
+## 8. Java 7 and Modern Java: Choose the Right API, Avoid Legacy Traps
 
-### 8.1. Trên NIO channel
+### 8.1. On NIO Channels
 
-Từ **Java 7**, có thể dùng trực tiếp:
+Since **Java 7**, you can directly use:
 
 ```java
 SocketChannel tcp = SocketChannel.open();
 Set<SocketOption<?>> options = tcp.supportedOptions();
 ```
 
-Đây là đoạn minh họa, cần import và đóng channel. Không cần module bổ sung chỉ để gọi `supportedOptions` trên `NetworkChannel` thông thường.
+This is an illustrative snippet; imports and closing the channel are required. No extra module is needed just to call `supportedOptions` on a standard `NetworkChannel`.
 
-### 8.2. Trên `java.net.Socket`, `ServerSocket` và `DatagramSocket`
+### 8.2. On `java.net.Socket`, `ServerSocket`, and `DatagramSocket`
 
-Từ **Java 9**, các lớp socket truyền thống có API option trực tiếp theo `SocketOption<T>`:
+Since **Java 9**, traditional socket classes have a direct option API using `SocketOption<T>`:
 
 ```java
 try (Socket socket = new Socket()) {
@@ -410,45 +410,45 @@ try (Socket socket = new Socket()) {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức xử lý `IOException`; chưa thực hiện kết nối TCP. `Socket.supportedOptions()` không phải API có từ Java 7. Đoạn tương tự có thể dùng trên `ServerSocket` và `DatagramSocket` theo các option tương ứng.
+This is an illustrative snippet inside a method handling `IOException`; no TCP connection has been made yet. `Socket.supportedOptions()` is not an API from Java 7. Similar code can be used on `ServerSocket` and `DatagramSocket` with their respective options.
 
-### 8.3. Không dùng API deprecated `jdk.net.Sockets` cho code mới
+### 8.3. Do Not Use the Deprecated `jdk.net.Sockets` API in New Code
 
-Module `jdk.net` từng cung cấp tiện ích `jdk.net.Sockets.supportedOptions(Class<?>)` cho các lớp `java.net`. Trên Java hiện đại, tiện ích này đã **deprecated**, và bản `supportedOptions(Class)` được đánh dấu có thể bị loại bỏ.
+The `jdk.net` module previously provided `jdk.net.Sockets.supportedOptions(Class<?>)` for `java.net` classes. In modern Java, this utility is **deprecated**, and `supportedOptions(Class)` is marked for removal.
 
-Với source Java hiện đại, hãy dùng **`socket.supportedOptions()`** trực tiếp (Java 9+) hoặc **`channel.supportedOptions()`** trên `NetworkChannel`. Không cần thiết kế mới phụ thuộc vào tiện ích deprecated của `jdk.net.Sockets` chỉ để dò option.
+In modern Java source code, use **`socket.supportedOptions()`** directly (Java 9+) or **`channel.supportedOptions()`** on `NetworkChannel`. New designs should not depend on deprecated `jdk.net.Sockets` helpers just to probe options.
 
-### 8.4. Tùy chọn mở rộng là dữ liệu phụ thuộc nền tảng
+### 8.4. Extended Options Are Platform-Dependent Data
 
-Một số JDK/OS trả thêm option không nằm trong bộ hằng `StandardSocketOptions`, ví dụ option về TCP keep-alive chi tiết. Các option mở rộng có thể thuộc `jdk.net.ExtendedSocketOptions` hoặc implementation nội bộ.
+Some JDKs/OSes return additional options outside the `StandardSocketOptions` constants, such as detailed TCP keep-alive options. Extended options may belong to `jdk.net.ExtendedSocketOptions` or internal implementations.
 
-Cách tiếp cận an toàn:
+Safe approach:
 
-- Nếu ứng dụng chỉ cần một **option chuẩn**, kiểm tra đúng hằng `StandardSocketOptions`.
-- Nếu chủ động cần một **option mở rộng**, quản lý module availability, phiên bản JDK và fallback rõ ràng.
-- Không parse một chuỗi tên option rồi ép kiểu tùy tiện cho tất cả.
-- Không mặc định một option xuất hiện trên máy A cũng có trên máy B.
-- Không cố gắng set mọi option có trong danh sách; một số có thể read-only hoặc đòi quyền/ngữ cảnh đặc biệt.
+- If the application only needs a **standard option**, check the exact `StandardSocketOptions` constant.
+- If you deliberately need an **extended option**, manage module availability, JDK version, and explicit fallbacks.
+- Do not parse option name strings and cast values arbitrarily for everything.
+- Do not assume an option present on machine A exists on machine B.
+- Do not try to set every option in the list; some may be read-only or require special privileges/contexts.
 
-**Special Note thực hành:** các API chính trong bài đều áp dụng hiện tại. Nhắc tới tiện ích deprecated chỉ để **tránh sử dụng** trong thiết kế mới, không coi nó là giải pháp cần học theo.
+**Practical Special Note:** The main APIs in this lesson are all currently applicable. Deprecated utilities are mentioned only to **avoid using them** in new designs, not as solutions to follow.
 
-## 9. Ví dụ Java 17+ độc lập — khám phá TCP/UDP/async và kiểm tra đúng option
+## 9. Standalone Java 17+ Example — Discovering TCP/UDP/Async and Checking Options
 
-Chương trình này không gửi gói mạng, không bind port công khai, không connect ra Internet và không tham gia multicast group. Nó chỉ:
+This program does not send network packets, does not bind public ports, does not connect to the Internet, and does not join multicast groups. It only:
 
-1. Mở `SocketChannel` (TCP), `ServerSocketChannel`, `DatagramChannel` IPv4, `AsynchronousSocketChannel` và `AsynchronousServerSocketChannel`.
-2. Gọi `supportedOptions()` trên từng channel, in số lượng và danh sách tên đã sort cho TCP/UDP.
-3. Dùng `SocketOption.name()/type()` để chỉ ra kiểu giá trị.
-4. Kiểm tra `TCP_NODELAY` trên TCP, `IP_MULTICAST_TTL` trên UDP và việc option multicast **không có** trên TCP channel ở môi trường kiểm thử.
-5. Với option được hỗ trợ, gọi `setOption/getOption` theo kiểu đúng rồi khôi phục giá trị ban đầu.
-6. Khi một option không được hỗ trợ, kiểm tra `getOption` ném `UnsupportedOperationException` trong trường hợp thử.
-7. Đóng channel và xác nhận `supportedOptions()` vẫn trả metadata sau khi đóng.
-8. Mở `Socket`, `ServerSocket` và `DatagramSocket` dạng `java.net` để minh họa API tra cứu trực tiếp từ Java 9.
-9. Dùng assertion để phát hiện sai kỳ vọng; đóng mọi tài nguyên bằng `try-with-resources`.
+1. Opens `SocketChannel` (TCP), `ServerSocketChannel`, IPv4 `DatagramChannel`, `AsynchronousSocketChannel`, and `AsynchronousServerSocketChannel`.
+2. Calls `supportedOptions()` on each channel, printing the count and sorted name list for TCP/UDP.
+3. Uses `SocketOption.name()/type()` to display value types.
+4. Checks `TCP_NODELAY` on TCP, `IP_MULTICAST_TTL` on UDP, and that the multicast option is **absent** on the TCP channel in the test environment.
+5. For supported options, calls `setOption`/`getOption` with the right type and restores the original value.
+6. When an option is unsupported, verifies `getOption` throws `UnsupportedOperationException` in the test case.
+7. Closes the channel and confirms `supportedOptions()` still returns metadata afterward.
+8. Opens `Socket`, `ServerSocket`, and `DatagramSocket` from `java.net` to illustrate the direct query API available since Java 9.
+9. Uses assertions to catch broken expectations; closes all resources via `try-with-resources`.
 
-**Không hardcode số option hoặc các tên mở rộng làm tiêu chí thành công.** Danh sách trả về khác nhau theo hệ điều hành/JDK; test chỉ cố kiểm chứng những khái niệm API và ví dụ điều kiện hỗ trợ thực tế.
+**Do not hardcode option counts or extended names as success criteria.** The returned list varies by OS/JDK; the test only verifies API concepts and example support conditions.
 
-Tạo file **`SupportedOptionsDemo.java`**:
+Create **`SupportedOptionsDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -575,16 +575,16 @@ public final class SupportedOptionsDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 SupportedOptionsDemo.java
 java SupportedOptionsDemo
 ```
 
-### 9.1. Stdout chính xác của một lượt chạy đã kiểm thử
+### 9.1. Exact Stdout of a Verified Run
 
-Dưới đây là kết quả từ một lần biên dịch và chạy thật trên Windows/JDK 17. **Danh sách option, số lượng và một số giá trị true/false là dữ liệu nền tảng**, không phải stdout được bảo đảm giống hệt trên mọi máy.
+Below is the output from an actual compilation and run on Windows/JDK 17. **The option list, counts, and some true/false values are platform-specific data**, not stdout guaranteed to be identical on every machine.
 
 ```text
 TCP option count = 11
@@ -609,300 +609,300 @@ DatagramSocket direct options available = true
 checks = PASS
 ```
 
-### 9.2. Tại sao tên mở rộng xuất hiện?
+### 9.2. Why Do Extended Names Appear?
 
-Ở môi trường kiểm thử, một số tên như `SO_OOBINLINE`, `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL`, `TCP_KEEPCOUNT` và `IP_DONTFRAGMENT` xuất hiện trong tập option. **Không lấy số 11 và 9 làm ngưỡng assert trên máy khác.** Một implementation có thể bổ sung, bớt hoặc đưa ra tập extended option khác.
+In the test environment, names such as `SO_OOBINLINE`, `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL`, `TCP_KEEPCOUNT`, and `IP_DONTFRAGMENT` appeared in the option set. **Do not use 11 and 9 as assertion thresholds on other machines.** An implementation may add, omit, or expose a different set of extended options.
 
-Những tên được in là **metadata runtime**. Không phải mọi tên trong đó đều nên/được phép set giá trị tùy ý; khi cần thiết kế một tính năng dựa trên option cụ thể, hãy đọc hợp đồng option đó và thử chính thao tác get/set có xử lý lỗi.
+The printed names are **runtime metadata**. Not every name there should or can be set to an arbitrary value; when designing a feature around a specific option, read that option's contract and test the actual get/set operations with error handling.
 
-### 9.3. Vì sao thử `TCP_NODELAY` mà không connect?
+### 9.3. Why Test `TCP_NODELAY` Without Connecting?
 
-Chương trình muốn kiểm chứng **cấu hình option trên socket TCP đang mở**, không đo hành vi mạng. `SocketChannel.open()` tạo một channel chưa kết nối. Provider kiểm thử cho phép get/set `TCP_NODELAY` trên channel này.
+The program aims to verify **option configuration on an open TCP socket**, not to measure network behavior. `SocketChannel.open()` creates an unconnected channel. The tested provider allows getting/setting `TCP_NODELAY` on this channel.
 
-Việc setter và getter hoạt động không chứng minh kết nối tương lai có performance tốt hơn; muốn kết luận về TCP latency phải có bài đo end-to-end với giao thức và workload thật.
+The fact that the setter and getter work does not prove future connections will have better performance; drawing conclusions about TCP latency requires end-to-end benchmarks with a real protocol and workload.
 
-### 9.4. Vì sao `IP_MULTICAST_TTL` xuất hiện trên UDP?
+### 9.4. Why Does `IP_MULTICAST_TTL` Appear on UDP?
 
-`DatagramChannel` mở theo `INET` là channel IP datagram, phù hợp cho multicast khi môi trường hỗ trợ. Trong lần test, `IP_MULTICAST_TTL` nằm trong `supportedOptions()`; code đọc giá trị ban đầu, đặt TTL=1, xác minh qua `getOption`, sau đó khôi phục.
+A `DatagramChannel` opened with `INET` is an IP datagram channel, suitable for multicast when the environment supports it. In the test run, `IP_MULTICAST_TTL` was in `supportedOptions()`; the code read the initial value, set `TTL=1`, verified via `getOption`, and then restored it.
 
-**Chưa có gói nào được gửi** và **chưa có group nào được join**. Đây chỉ là test khả năng và hoạt động của socket option.
+**No packets were sent** and **no group was joined**. This only tests socket option capability and operation.
 
-### 9.5. Vì sao kiểm tra option không hỗ trợ trên TCP?
+### 9.5. Why Check an Unsupported Option on TCP?
 
-Khi `TCP` không liệt kê `IP_MULTICAST_TTL`, code chủ động thử `tcp.getOption(IP_MULTICAST_TTL)` và xác minh `UnsupportedOperationException`. Đây là ví dụ rõ ràng rằng tùy chọn hợp lệ trong `StandardSocketOptions` vẫn có thể **không được một loại channel cụ thể hỗ trợ**.
+Because `TCP` did not list `IP_MULTICAST_TTL`, the code deliberately tried `tcp.getOption(IP_MULTICAST_TTL)` and verified `UnsupportedOperationException`. This clearly shows that a valid constant in `StandardSocketOptions` may still **not be supported by a specific channel type**.
 
-Đoạn thử được bao bởi điều kiện `!supportedOptions().contains(...)` để không ép một giả định thiếu khả chuyển. Nếu provider khác có đặc tính bất thường, test không mặc định nó phải có cùng tập option của Windows.
+This check is guarded by `!supportedOptions().contains(...)` so it does not enforce a non-portable assumption. If another provider has unusual characteristics, the test does not assume it must have the exact same option set as Windows.
 
-### 9.6. Vì sao kiểm tra sau khi đóng channel?
+### 9.6. Why Check After Closing the Channel?
 
-`supportedOptions()` là thao tác truy vấn **tập khả năng được công bố**, theo Java API nó vẫn hoạt động sau close. Test lưu một snapshot của tập UDP, đóng channel qua `try-with-resources` rồi so kết quả.
+`supportedOptions()` is a query of **the advertised capability set**, which per the Java API still works after close. The test saves a snapshot of the UDP set, closes the channel via `try-with-resources`, and compares the result.
 
-Điều này không có nghĩa `getOption` và `setOption` vẫn hoạt động. Sau close, chúng là thao tác I/O/cấu hình trên channel không còn mở và có thể bị từ chối bằng `ClosedChannelException`.
+This does not mean `getOption` and `setOption` still work. After close, those are I/O/configuration operations on a non-open channel and may be rejected with `ClosedChannelException`.
 
-### 9.7. Vì sao còn có `Socket`, `ServerSocket` và `DatagramSocket`?
+### 9.7. Why Include `Socket`, `ServerSocket`, and `DatagramSocket`?
 
-Các lớp socket trong `java.net` có `supportedOptions()` trực tiếp từ Java 9. Chương trình in tình trạng tập option của ba đối tượng này để minh họa API hiện đại, tránh phụ thuộc các tiện ích `jdk.net.Sockets` đã deprecated.
+Socket classes in `java.net` have had `supportedOptions()` directly since Java 9. The program prints the availability of the option sets on these three objects to illustrate the modern API, avoiding dependence on the deprecated `jdk.net.Sockets` utilities.
 
-Đừng hiểu ba constructor chưa connect/bind là một chương trình mạng hoàn chỉnh; mục đích là **capability introspection**, không phải thực hiện giao tiếp.
+Do not mistake three unconnected/unbound constructors for a complete networking program; the goal is **capability introspection**, not performing communication.
 
-### 9.8. Giới hạn của ví dụ
+### 9.8. Limitations of the Example
 
-Môi trường thực thi phải cho phép tạo các channel/socket liên quan và có IPv4 cho `DatagramChannel.open(INET)`. Runtime giới hạn quyền network hoặc thiếu protocol family có thể ném lỗi khi mở. Danh sách option và hành vi một số setter còn chịu sự khác biệt provider/OS.
+The runtime environment must allow creating the relevant channels/sockets and have IPv4 for `DatagramChannel.open(INET)`. A runtime that restricts network permissions or lacks a protocol family may throw an error when opening. The option list and the behavior of some setters also depend on provider/OS differences.
 
-Chương trình sẽ fail test khi một khả năng được công bố nhưng thao tác kiểm chứng của provider không đáp ứng kỳ vọng trong fixture. Đó là **tín hiệu môi trường cần điều tra**, không phải lý do hardcode lại danh sách option.
+The program fails the test if an advertised capability fails the provider's verification operation in the fixture. That is an **environment signal to investigate**, not a reason to hardcode the option list.
 
-## 10. Từ phát hiện capability đến cấu hình an toàn cho sản phẩm
+## 10. From Capability Discovery to Safe Production Configuration
 
-Một hệ thống nên đi qua từng bước:
+A system should proceed step by step:
 
 ```text
-Mục tiêu nghiệp vụ: cần cấu hình option X
+Business goal: need to configure option X
         |
         v
-Chọn đúng socket/channel type và protocol family
+Select the right socket/channel type and protocol family
         |
         v
-Mở socket/channel, xác định ownership
+Open socket/channel, determine ownership
         |
         v
 supportedOptions().contains(X) ?
         |
-        +-- Không --> fallback hoặc báo thiếu tính năng bắt buộc
+        +-- No --> fallback or report missing mandatory feature
         |
-        +-- Có --> kiểm tra giá trị, thời điểm cấu hình, quyền
+        +-- Yes --> check value, configuration timing, permissions
                        |
                        v
                   setOption(X, value)
                        |
-                       +-- Exception --> báo lỗi/rollback/fallback có điều kiện
+                       +-- Exception --> report error/rollback/conditional fallback
                        |
-                       +-- Thành công --> getOption(X) nếu cần xác nhận
+                       +-- Success --> getOption(X) if confirmation needed
                                             |
                                             v
-                                  Kiểm thử hành vi mạng thực tế
+                                  Test actual network behavior
 ```
 
-Sơ đồ chỉ mô tả **luồng ra quyết định**; bước `setOption` được OS/provider chấp nhận chưa đảm bảo network hoạt động theo mong đợi.
+The diagram only describes the **decision flow**; having the OS/provider accept `setOption` does not yet guarantee the network behaves as expected.
 
-### 10.1. Tối ưu hóa tùy chọn khác tính năng bắt buộc
+### 10.1. Optional Optimization vs. Mandatory Feature
 
-Ví dụ, nếu `SO_RCVBUF` không đạt mức mong muốn, ứng dụng có thể vẫn chạy nhưng phải giám sát packet drops. Còn nếu sản phẩm bắt buộc multicast qua một interface và việc chọn `IP_MULTICAST_IF` thất bại, tiếp tục gửi trên interface mặc định có thể gửi dữ liệu sai nơi. Chỉ ứng dụng mới biết fallback nào được phép.
+For example, if `SO_RCVBUF` does not reach the desired size, the application might continue running while monitoring packet drops. By contrast, if a product requires multicast over a specific interface and selecting `IP_MULTICAST_IF` fails, continuing to send on the default interface could send data to the wrong place. Only the application knows which fallbacks are permitted.
 
-### 10.2. Đọc lại chỉ là một bước xác minh
+### 10.2. Reading Back Is Only One Verification Step
 
-Với option định lượng như buffer size, `getOption` có thể trả giá trị hiệu lực đã được điều chỉnh bởi OS. Tính đúng đắn của throughput không được suy ra chỉ từ getter; phải đo tải thật, lỗi, dropped packet, latency và tính khả dụng cuối cùng.
+For quantitative options like buffer sizes, `getOption` can return an effective value adjusted by the OS. Throughput correctness must not be inferred from the getter alone; you must measure real load, errors, dropped packets, latency, and ultimate availability.
 
-### 10.3. Thu thập telemetry hữu ích
+### 10.3. Collecting Useful Telemetry
 
-Trong môi trường nhiều máy, có thể ghi một lần lúc startup:
+In multi-machine environments, you can log once at startup:
 
-- Java version và OS.
-- Kiểu socket/channel và protocol family.
-- Các option **bắt buộc** có mặt hay không.
-- Các option **tối ưu** được bật hay bỏ qua.
-- Giá trị được yêu cầu và giá trị đọc lại (khi có ý nghĩa).
-- Lỗi cấu hình và chính sách fallback.
-- Những tính năng multicast/broadcast/reuse port thật sự đã được test.
+- Java version and OS.
+- Socket/channel type and protocol family.
+- Whether **mandatory** options are present.
+- Which **optimization** options were enabled or skipped.
+- Requested values and read-back values (when meaningful).
+- Configuration errors and fallback policy.
+- Which multicast/broadcast/reuse-port features were actually tested.
 
-Không ghi hoặc gửi ra nơi công khai địa chỉ mạng, interface, topology hay cấu hình nhạy cảm nếu không cần. Không ghi log toàn bộ tập option cho mỗi packet — đó là metadata tương đối ổn định trong vòng đời socket và log lặp sẽ gây tốn tài nguyên.
+Do not log or publicly transmit sensitive network addresses, interfaces, topology, or configurations unless necessary. Do not log the entire option set for every packet — it is relatively static metadata over the socket lifecycle, and repeated logging wastes resources.
 
-## 11. Các giới hạn mà `supportedOptions()` không thể giải quyết
+## 11. Limitations That `supportedOptions()` Cannot Resolve
 
-| Điều cần biết | `supportedOptions()` trả lời được? | Cần làm gì thêm? |
+| Question to Answer | Can `supportedOptions()` Answer It? | What Else Is Needed? |
 | --- | --- | --- |
-| Đối tượng hỗ trợ tên option X? | **Có**, thông qua `contains(X)` | Kiểm tra đúng socket/channel |
-| Giá trị X=Y hợp lệ? | **Không** | Theo docs option và xử lý `setOption` |
-| Option có thể thay đổi sau bind? | **Không đầy đủ** | Đọc hợp đồng và cấu hình đúng thời điểm |
-| OS có điều chỉnh buffer size? | **Không** | `getOption` sau setter; đo thật |
-| Mạng có hỗ trợ multicast qua interface cụ thể? | **Không** | Kiểm tra NIC, join, firewall, routing, test sender/receiver |
-| Hai tiến trình bind được cùng port? | **Không** | Thử cấu hình trước bind, kiểm tra `bind` và semantics OS |
-| Kết nối TCP hoạt động? | **Không** | `connect`/`accept` và I/O thật |
-| UDP có bị mất packet? | **Không** | Sequence numbers, counters, monitoring, đo end-to-end |
-| Socket có đang mở? | **Không** | `isOpen`, đồng thời xử lý race |
-| Một option có cải thiện performance? | **Không** | Benchmark đúng workload |
-| Tập option cố định giữa JDK/OS? | **Không** | Runtime introspection ở môi trường đích |
-| Tham gia group multicast thành công? | **Không** | `join(group, iface)` và xử lý I/O |
-| Một option có yêu cầu quyền đặc biệt? | **Không** | Đọc docs/provider, kiểm tra exception và quyền |
-| Mọi option trong tập đều settable? | **Không** | Có option read-only hoặc hành vi phụ thuộc runtime |
+| Does the object support option name X? | **Yes**, via `contains(X)` | Check on the exact socket/channel |
+| Is value X=Y valid? | **No** | Follow option docs and handle `setOption` |
+| Can the option be changed after bind? | **Not completely** | Read contract and configure at the right time |
+| Does the OS adjust buffer size? | **No** | `getOption` after setter; measure in practice |
+| Does the network support multicast on a specific interface? | **No** | Check NIC, join, firewall, routing, sender/receiver test |
+| Can two processes bind the same port? | **No** | Configure before bind, test `bind` and OS semantics |
+| Does the TCP connection work? | **No** | `connect`/`accept` and real I/O |
+| Is UDP dropping packets? | **No** | Sequence numbers, counters, monitoring, end-to-end measurement |
+| Is the socket open? | **No** | `isOpen`, while handling races |
+| Does an option improve performance? | **No** | Benchmark with the right workload |
+| Is the option set fixed across JDKs/OSes? | **No** | Runtime introspection in the target environment |
+| Does joining a multicast group succeed? | **No** | `join(group, iface)` and handle I/O |
+| Does an option require special privileges? | **No** | Read docs/provider, check exceptions and permissions |
+| Is every option in the set settable? | **No** | Some options are read-only or have runtime-dependent behavior |
 
-**Tập supported là điều kiện để lựa chọn một hướng cấu hình, không phải bằng chứng về mọi điều kiện vận hành**.
+**The supported set is a condition for choosing a configuration path, not proof of every operational condition.**
 
-## 12. Lỗi và exception cần phân biệt
+## 12. Errors and Exceptions to Distinguish
 
-| Lỗi/tình huống | Khi nào có thể xảy ra? | Phản ứng gợi ý |
+| Error/Situation | When Can It Occur? | Suggested Response |
 | --- | --- | --- |
-| `UnsupportedOperationException` | Option không được socket/channel hỗ trợ; hoặc family/provider không hỗ trợ | Feature fallback hoặc từ chối theo hợp đồng |
-| `IllegalArgumentException` | Value không hợp lệ theo option | Sửa cấu hình, không retry cùng value |
-| `ClosedChannelException` | Channel đã đóng khi get/set/bind | Sửa quản lý vòng đời |
-| `IOException` | Lỗi hệ thống I/O hoặc network | Báo nguyên nhân, retry có điều kiện |
-| `SecurityException` | Quyền truy cập bị hạn chế ở môi trường phù hợp | Không tự lách quyền; báo cấu hình |
-| `NullPointerException` | Option name null theo hợp đồng API; tùy trường hợp value null có thể hợp lệ | Không truyền tên null; đọc docs cho value |
-| `AlreadyBoundException` | Cố bind lại khi socket/channel đã bound | Phân biệt bind lifecycle, không giải quyết bằng đổi option tùy tiện |
-| `UnsupportedAddressTypeException` | Loại địa chỉ không phù hợp | Chọn protocol family/address đúng |
-| `FileSystemAlreadyExistsException` | Không thuộc vấn đề socket options | Đừng nhầm lỗi tài nguyên khác với socket capability |
-| `BindException`/`SocketException` | Bind hoặc thao tác mạng thực tế thất bại | Kiểm tra port, quyền, OS, interface và policy |
+| `UnsupportedOperationException` | Option not supported by socket/channel; or unsupported family/provider | Feature fallback or reject per contract |
+| `IllegalArgumentException` | Value invalid for the option | Fix configuration; do not retry the same value |
+| `ClosedChannelException` | Channel already closed during get/set/bind | Fix lifecycle management |
+| `IOException` | System I/O or network error | Report cause, conditional retry |
+| `SecurityException` | Access restricted in environments enforcing it | Do not bypass permissions; report configuration |
+| `NullPointerException` | `null` option name per API contract; in some cases `null` value may be valid | Do not pass `null` name; read docs for values |
+| `AlreadyBoundException` | Attempting to bind an already-bound socket/channel | Fix bind lifecycle; do not solve by tweaking options arbitrarily |
+| `UnsupportedAddressTypeException` | Incompatible address type | Choose matching protocol family/address |
+| `FileSystemAlreadyExistsException` | Not a socket-options issue | Do not confuse other resource errors with socket capabilities |
+| `BindException`/`SocketException` | Bind or actual network operation failed | Check port, permissions, OS, interface, and policy |
 
-Không cần bắt tất cả exception trên mọi đoạn code; hãy bắt **những loại có hành động khôi phục rõ ràng**, còn lại propagate tới tầng quản lý. Tránh dùng `catch (Exception) { }` bỏ qua thất bại rồi tiếp tục như thể cấu hình đã thành công.
+You do not need to catch all exceptions in every snippet; catch **the types with clear recovery actions**, and let the rest propagate to the management layer. Avoid `catch (Exception) { }` that ignores failure and continues as if configuration succeeded.
 
-### 12.1. Thứ tự check và thao tác vẫn có race
+### 12.1. Check-Then-Act Still Has a Race
 
-Nếu thread A gọi `supportedOptions()` rồi thread B đóng channel trước khi A gọi `setOption()`, tập option vẫn có thể ghi là “supported” nhưng lời gọi cấu hình thất bại. Đừng xem preflight hỗ trợ là một transaction khóa trạng thái socket.
+If thread A calls `supportedOptions()` and thread B closes the channel before A calls `setOption()`, the option set may still report "supported," yet the configuration call fails. Do not treat a capability preflight as a transaction locking the socket state.
 
-### 12.2. Đừng suy error là option không được hỗ trợ
+### 12.2. Do Not Treat Every Error as "Option Unsupported"
 
-Một `IOException` khi set option khác với `UnsupportedOperationException`. Ví dụ OS từ chối điều chỉnh buffer hoặc channel đã đóng cần thông tin lỗi riêng; fallback giả bằng cách coi “không hỗ trợ” có thể che bug lifecycle hoặc thiếu quyền hệ thống.
+An `IOException` while setting an option differs from `UnsupportedOperationException`. For instance, an OS refusing a buffer adjustment or a closed channel needs distinct error reporting; faking a fallback by assuming "unsupported" can hide a lifecycle bug or missing system permissions.
 
-## 13. Bài tập và đáp án
+## 13. Exercises and Answers
 
-### Bài 1 — Hỏi capability
+### Exercise 1 — Querying Capability
 
-Muốn biết một `DatagramChannel` có hỗ trợ TTL multicast hay không, sử dụng API nào?
+To find out whether a `DatagramChannel` supports multicast TTL, which API should you use?
 
-**Đáp án:** `udp.supportedOptions().contains(StandardSocketOptions.IP_MULTICAST_TTL)`. Đây là check tên tùy chọn trên chính channel, không phải test multicast end-to-end.
+**Answer:** `udp.supportedOptions().contains(StandardSocketOptions.IP_MULTICAST_TTL)`. This checks the option on the channel itself, not an end-to-end multicast test.
 
-### Bài 2 — TCP và UDP
+### Exercise 2 — TCP and UDP
 
-Một `SocketChannel` TCP được tạo thành công. Có thể suy ra nó hỗ trợ `IP_MULTICAST_TTL` vì đây là hằng trong `StandardSocketOptions` không?
+A TCP `SocketChannel` is created successfully. Can you infer that it supports `IP_MULTICAST_TTL` because it is a constant in `StandardSocketOptions`?
 
-**Đáp án:** Không. Hằng tồn tại trong Java chỉ mô tả một loại option; mỗi channel hỗ trợ tập riêng. UDP multicast và TCP là hai loại khác nhau.
+**Answer:** No. The constant existing in Java only describes an option type; each channel supports its own set. UDP multicast and TCP are two different types.
 
-### Bài 3 — Getter và setter
+### Exercise 3 — Getter and Setter
 
-Sau khi `supportedOptions` có `SO_RCVBUF`, chương trình gọi `setOption(SO_RCVBUF, 10_000_000)`. Có chắc `getOption` trả đúng 10.000.000 không?
+After `supportedOptions` includes `SO_RCVBUF`, the program calls `setOption(SO_RCVBUF, 10_000_000)`. Is `getOption` guaranteed to return exactly `10,000,000`?
 
-**Đáp án:** Không. Buffer sizes có thể được OS kẹp giới hạn hoặc làm tròn. Sau khi set, đọc lại nếu cần rồi đo tải thực.
+**Answer:** No. Buffer sizes can be clamped or rounded by the OS. Read back after setting if needed, and measure real load.
 
-### Bài 4 — Type-safety
+### Exercise 4 — Type-Safety
 
-`StandardSocketOptions.IP_MULTICAST_LOOP` có kiểu `SocketOption<Boolean>` hay `SocketOption<Integer>`?
+Is `StandardSocketOptions.IP_MULTICAST_LOOP` of type `SocketOption<Boolean>` or `SocketOption<Integer>`?
 
-**Đáp án:** `SocketOption<Boolean>`. Đối với TTL là `SocketOption<Integer>`; đối với interface gửi là `SocketOption<NetworkInterface>`.
+**Answer:** `SocketOption<Boolean>`. TTL is `SocketOption<Integer>`; outgoing interface is `SocketOption<NetworkInterface>`.
 
-### Bài 5 — Java 7 và Java 9
+### Exercise 5 — Java 7 and Java 9
 
-Có thể gọi `SocketChannel.supportedOptions()` từ Java 7 không? Có thể dùng `new Socket().supportedOptions()` với source Java 7 không?
+Can you call `SocketChannel.supportedOptions()` in Java 7? Can you use `new Socket().supportedOptions()` with Java 7 source?
 
-**Đáp án:** Cách đầu có thể vì `NetworkChannel` từ Java 7. Cách sau **không**, vì API `supportedOptions` trực tiếp trên `java.net.Socket` có từ Java 9.
+**Answer:** The first is possible because `NetworkChannel` has existed since Java 7. The second is **not**, because the direct `supportedOptions` API on `java.net.Socket` was added in Java 9.
 
-### Bài 6 — Sau close
+### Exercise 6 — After Close
 
-Một channel đã đóng. `supportedOptions()` có thể tiếp tục được gọi không? `getOption()` có bảo đảm hoạt động không?
+A channel is closed. Can `supportedOptions()` still be called? Is `getOption()` guaranteed to work?
 
-**Đáp án:** Theo hợp đồng `NetworkChannel`, `supportedOptions()` vẫn trả tập sau close. `getOption`/`setOption` phụ thuộc channel còn mở và có thể ném `ClosedChannelException`.
+**Answer:** Per the `NetworkChannel` contract, `supportedOptions()` still returns the set after close. `getOption`/`setOption` depend on an open channel and may throw `ClosedChannelException`.
 
-### Bài 7 — Multicast join
+### Exercise 7 — Multicast Join
 
-`IP_MULTICAST_TTL` nằm trong supported set. Có chứng minh sender/receiver đã cùng tham gia group và gói đi qua router không?
+`IP_MULTICAST_TTL` is in the supported set. Does that prove sender and receiver have joined the group and packets cross routers?
 
-**Đáp án:** Không. Cần cấu hình interface, `join` cho receiver, bind đúng, firewall/routing phù hợp và kiểm thử truyền nhận thật.
+**Answer:** No. You need interface configuration, `join` on the receiver, proper binding, appropriate firewall/routing, and real send/receive testing.
 
-### Bài 8 — SO_BROADCAST
+### Exercise 8 — SO_BROADCAST
 
-Bật `SO_BROADCAST` trên UDP có tự động làm socket trở thành thành viên một multicast group không?
+Does enabling `SO_BROADCAST` on UDP automatically make the socket a member of a multicast group?
 
-**Đáp án:** Không. Broadcast và multicast khác nhau. Thành viên group được quản lý bằng `MulticastChannel.join` và `MembershipKey` khi phù hợp.
+**Answer:** No. Broadcast and multicast are different. Group membership is managed via `MulticastChannel.join` and `MembershipKey` when appropriate.
 
-### Bài 9 — Phát hiện capability nhưng set thất bại
+### Exercise 9 — Capability Detected, Set Failed
 
-`supportedOptions.contains(option) == true` nhưng `setOption` ném `IllegalArgumentException`. Có nên kết luận “option unsupported” không?
+`supportedOptions.contains(option) == true`, yet `setOption` throws `IllegalArgumentException`. Should you conclude "option unsupported"?
 
-**Đáp án:** Không. Option có thể hỗ trợ nhưng value không hợp lệ. Cần sửa validation; không gộp lỗi giá trị với lỗi unsupported.
+**Answer:** No. The option may be supported while the value is invalid. Fix validation; do not conflate value errors with unsupported errors.
 
-### Bài 10 — SO_REUSEPORT
+### Exercise 10 — SO_REUSEPORT
 
-Có nên bật `SO_REUSEPORT` vô điều kiện trên mọi máy chạy JDK 17?
+Should `SO_REUSEPORT` be enabled unconditionally on every machine running JDK 17?
 
-**Đáp án:** Không. Đây là option thêm từ Java 9 và khả năng/semantics còn phụ thuộc OS/provider và socket type. Kiểm tra trên instance, set trước bind khi cần, xử lý lỗi và test quy trình bind thực.
+**Answer:** No. This option was added in Java 9, and support/semantics depend on the OS/provider and socket type. Check on the instance, set before bind when needed, handle errors, and test the actual bind workflow.
 
-### Bài 11 — Extended options
+### Exercise 11 — Extended Options
 
-Danh sách của chương trình trên Linux chứa một số option không thấy trên Windows. Có phải Java bị lỗi?
+The list printed on Linux contains several options not seen on Windows. Is Java broken?
 
-**Đáp án:** Không nhất thiết. `supportedOptions()` có thể trả option chuẩn và option mở rộng do implementation/platform cung cấp. Không hardcode số lượng phần tử.
+**Answer:** Not necessarily. `supportedOptions()` may return standard options plus extended options provided by the implementation/platform. Do not hardcode the element count.
 
-### Bài 12 — Kiểu kết quả generic
+### Exercise 12 — Generic Return Type
 
-Vì sao code dùng `Set<SocketOption<?>>` thay cho `Set<SocketOption<Boolean>>`?
+Why does the code use `Set<SocketOption<?>>` instead of `Set<SocketOption<Boolean>>`?
 
-**Đáp án:** Vì một channel có thể có option với nhiều kiểu giá trị khác nhau: Boolean, Integer, NetworkInterface. Wildcard `?` biểu diễn tập không đồng nhất, còn generic type của từng hằng giúp gọi getter/setter an toàn.
+**Answer:** Because a channel can have options of multiple value types: `Boolean`, `Integer`, `NetworkInterface`. The `?` wildcard represents a heterogeneous set, while each constant's generic type keeps getters/setters type-safe.
 
-### Bài 13 — Chọn network interface
+### Exercise 13 — Choosing a Network Interface
 
-Nếu cần multicast trên NIC `eth0` nhưng không tìm thấy interface này, có nên lấy interface bất kỳ rồi tự gửi không?
+If multicast is required on NIC `eth0` and that interface is not found, should you pick an arbitrary interface and send anyway?
 
-**Đáp án:** Không nếu contract yêu cầu NIC cụ thể. Có thể thất bại có thông tin hoặc áp dụng fallback đã được chủ động thiết kế; không gửi dữ liệu trên một NIC bất ngờ.
+**Answer:** Not if the contract requires a specific NIC. Fail informatively or apply an intentionally designed fallback; do not send data over an unexpected NIC.
 
-### Bài 14 — Default của TTL
+### Exercise 14 — Default TTL
 
-`getOption(IP_MULTICAST_TTL)` trả `1` trên một máy. Có thể hardcode rằng default của mọi OS/JDK đều là 1 không?
+`getOption(IP_MULTICAST_TTL)` returns `1` on one machine. Can you hardcode that the default on every OS/JDK is 1?
 
-**Đáp án:** Không chỉ dựa trên một lần quan sát. Hãy đọc contract/provider và cấu hình rõ giá trị mong muốn khi phù hợp, đồng thời xử lý lỗi và giới hạn hệ thống.
+**Answer:** Not from a single observation. Read the contract/provider and explicitly configure the desired value when appropriate, while handling errors and system limits.
 
-### Bài 15 — Introspection và hành vi thực
+### Exercise 15 — Introspection and Actual Behavior
 
-Một channel trả supported `TCP_NODELAY` và `setOption` thành công. Có đủ kết luận throughput hoặc latency luôn tăng không?
+A channel reports `TCP_NODELAY` as supported and `setOption` succeeds. Is that enough to conclude throughput or latency will always improve?
 
-**Đáp án:** Không. Tùy giao thức, packet sizes, workload và mạng. Phải benchmark end-to-end.
+**Answer:** No. It depends on the protocol, packet sizes, workload, and network. Benchmark end-to-end.
 
-### Bài 16 — Không dùng deprecated utility
+### Exercise 16 — Do Not Use Deprecated Utilities
 
-Với Java 17, muốn hỏi option của một `DatagramSocket`, nên dùng `jdk.net.Sockets.supportedOptions(DatagramSocket.class)` hay `datagram.supportedOptions()`?
+In Java 17, to query options on a `DatagramSocket`, should you use `jdk.net.Sockets.supportedOptions(DatagramSocket.class)` or `datagram.supportedOptions()`?
 
-**Đáp án:** Dùng `datagram.supportedOptions()` trực tiếp. Tiện ích `jdk.net.Sockets` đã deprecated, không phải giải pháp hiện đại cho code mới.
+**Answer:** Use `datagram.supportedOptions()` directly. The `jdk.net.Sockets` utility is deprecated and is not the modern solution for new code.
 
-### Bài 17 — Cấu hình trước bind
+### Exercise 17 — Configuring Before Bind
 
-`SO_REUSEADDR` có mặt trong set. Tại sao đặt trước `bind` thường quan trọng?
+`SO_REUSEADDR` is present in the set. Why is setting it before `bind` often important?
 
-**Đáp án:** Vì semantics/hiệu lực có thể được OS áp dụng tại lúc bind; thay đổi sau bind có thể không tạo tác dụng mà ứng dụng muốn. Check supported không thay thế việc chọn đúng thời điểm.
+**Answer:** Because its semantics/effect may be applied by the OS at bind time; changing it after bind may not produce the desired effect. Checking support does not replace choosing the right timing.
 
-### Bài 18 — Test an toàn
+### Exercise 18 — Safe Testing
 
-Vì sao ví dụ hoàn chỉnh chỉ thay TTL và TCP_NODELAY, không tự gửi multicast tới một địa chỉ thật?
+Why does the complete example only toggle TTL and `TCP_NODELAY` without sending multicast to a real address?
 
-**Đáp án:** Mục tiêu bài là **tra cứu hỗ trợ và kiểm thử option getter/setter**, không thử hạ tầng multicast. Gửi hoặc join group có thể đòi network policy và tác động mạng; integration test phải dùng môi trường được phép, có sender/receiver và cleanup rõ.
+**Answer:** The goal of the lesson is **querying support and testing option getters/setters**, not testing multicast infrastructure. Sending or joining a group can require network policies and affect the network; integration tests must use an authorized environment with explicit sender/receiver and cleanup.
 
-## 14. Checklist khi đưa supportedOptions vào ứng dụng
+## 14. Checklist for Adopting supportedOptions in Applications
 
-- [ ] Chọn đúng kiểu: `SocketChannel`, `ServerSocketChannel`, `DatagramChannel` hoặc async channel.
-- [ ] Với Java 7 sử dụng `NetworkChannel.supportedOptions`; với `java.net.Socket` direct API từ Java 9.
-- [ ] Tra cứu trên **instance thực tế**, không dùng tập option đoán từ tên class.
-- [ ] Dùng `contains(StandardSocketOptions.X)` thay vì so chuỗi option name.
-- [ ] Tôn trọng `SocketOption<T>` và đúng kiểu Boolean/Integer/NetworkInterface.
-- [ ] Xử lý trường hợp không được hỗ trợ theo **chính sách sản phẩm**: fallback, disable hoặc fail fast.
-- [ ] Không nhầm option supported với mọi value đều hợp lệ.
-- [ ] Không nhầm get/set option thành xác nhận bind, connect, multicast join hoặc network reachability.
-- [ ] Phân biệt TCP_NODELAY, SO_KEEPALIVE cho TCP với IP_MULTICAST_* cho UDP multicast.
-- [ ] Nhớ `SO_BROADCAST` không tự tham gia multicast group.
-- [ ] Đọc contract và chọn đúng thời điểm cấu hình, đặc biệt các option reuse trước bind.
-- [ ] Với buffer size, đọc lại giá trị hiệu lực và đo workload, không tin setter bảo đảm đúng dung lượng.
-- [ ] Với SO_REUSEPORT, kiểm tra runtime support và xử lý khác biệt Java version/OS.
-- [ ] Kiểm tra IPv4/IPv6 family và network interface phù hợp trước khi join group.
-- [ ] Có xử lý UnsupportedOperationException, IllegalArgumentException, ClosedChannelException, IOException đúng ngữ nghĩa.
-- [ ] Không coi `supportedOptions()` sau close là dấu hiệu channel vẫn có thể dùng.
-- [ ] Không hardcode số lượng/tên extended options từ stdout một máy.
-- [ ] Không phụ thuộc `jdk.net.Sockets` deprecated trong code mới.
-- [ ] Không log toàn bộ option cho mỗi packet; quan sát capability khi startup hoặc khi tạo socket.
-- [ ] Không bao giờ tự động bật mọi option có trong set; có option đặc thù/hạn chế quyền.
-- [ ] Kiểm chứng phần bắt buộc bằng integration test trên network environment thực tế.
-- [ ] Quản lý tài nguyên bằng `try-with-resources`; không tạo/đóng socket không có owner rõ.
-- [ ] Bài test introspection không cần gửi packet hoặc join group; khi test multicast phải có môi trường cho phép.
-- [ ] Dùng JDK 17+ cho ví dụ hoàn chỉnh; API lõi `NetworkChannel` từ Java 7 và `java.net.Socket.supportedOptions` từ Java 9.
+- [ ] Choose the right type: `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, or async channel.
+- [ ] On Java 7 use `NetworkChannel.supportedOptions`; on `java.net.Socket` use the direct API from Java 9.
+- [ ] Query on the **actual instance**, not a guessed set based on class name.
+- [ ] Use `contains(StandardSocketOptions.X)` instead of comparing option name strings.
+- [ ] Respect `SocketOption<T>` and use the right `Boolean`/`Integer`/`NetworkInterface` type.
+- [ ] Handle unsupported cases per **product policy**: fallback, disable, or fail fast.
+- [ ] Do not confuse a supported option with every value being valid.
+- [ ] Do not confuse get/set option with verifying bind, connect, multicast join, or network reachability.
+- [ ] Distinguish `TCP_NODELAY` and `SO_KEEPALIVE` for TCP from `IP_MULTICAST_*` for UDP multicast.
+- [ ] Remember `SO_BROADCAST` does not join a multicast group.
+- [ ] Read the contract and choose the right configuration timing, especially reuse options before bind.
+- [ ] For buffer sizes, read back the effective value and measure workload; do not trust the setter to guarantee exact capacity.
+- [ ] For `SO_REUSEPORT`, check runtime support and handle Java version/OS differences.
+- [ ] Verify IPv4/IPv6 family and a suitable network interface before joining a group.
+- [ ] Handle `UnsupportedOperationException`, `IllegalArgumentException`, `ClosedChannelException`, and `IOException` semantically.
+- [ ] Do not treat `supportedOptions()` after close as a sign the channel is still usable.
+- [ ] Do not hardcode counts/names of extended options from one machine's stdout.
+- [ ] Do not depend on deprecated `jdk.net.Sockets` in new code.
+- [ ] Do not log the full option set on every packet; inspect capabilities at startup or socket creation.
+- [ ] Never automatically enable every option in the set; some options are specialized or restricted by privileges.
+- [ ] Verify mandatory behavior with integration tests in a real network environment.
+- [ ] Manage resources with `try-with-resources`; do not create/close sockets without clear ownership.
+- [ ] Introspection tests do not need to send packets or join groups; multicast tests require an authorized environment.
+- [ ] Use JDK 17+ for complete examples; core `NetworkChannel` API since Java 7 and `java.net.Socket.supportedOptions` since Java 9.
 
-## 15. Tài liệu Java chính thức
+## 15. Official Java Documentation
 
-- [Java SE 17 — NetworkChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/NetworkChannel.html): `supportedOptions`, `getOption`, `setOption`, vòng đời channel và exceptions.
-- [Java SE 17 — SocketOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/SocketOption.html): generic type và `name()/type()`.
-- [Java SE 17 — StandardSocketOptions](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardSocketOptions.html): các option chuẩn và ý nghĩa.
-- [Java SE 17 — DatagramChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/DatagramChannel.html): supported options và UDP/multicast.
-- [Java SE 17 — MulticastChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MulticastChannel.html): gia nhập nhóm và membership.
-- [Java SE 17 — Socket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/Socket.html): API option trực tiếp trên `java.net.Socket` từ Java 9.
-- [Java SE 17 — jdk.net.Sockets](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.net/jdk/net/Sockets.html): thông tin API deprecated để tránh dùng cho code mới.
+- [Java SE 17 — NetworkChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/NetworkChannel.html): `supportedOptions`, `getOption`, `setOption`, channel lifecycle, and exceptions.
+- [Java SE 17 — SocketOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/SocketOption.html): generic type and `name()/type()`.
+- [Java SE 17 — StandardSocketOptions](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/StandardSocketOptions.html): standard options and meanings.
+- [Java SE 17 — DatagramChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/DatagramChannel.html): supported options and UDP/multicast.
+- [Java SE 17 — MulticastChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/MulticastChannel.html): joining groups and membership.
+- [Java SE 17 — Socket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/Socket.html): direct option API on `java.net.Socket` since Java 9.
+- [Java SE 17 — jdk.net.Sockets](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.net/jdk/net/Sockets.html): details on deprecated API to avoid in new code.
 
-## 16. Tổng kết
+## 16. Summary
 
-`supportedOptions()` là công cụ khám phá **khả năng socket thực sự công bố trên đối tượng đang dùng**. Nó trả `Set<SocketOption<?>>` để chương trình kiểm tra đúng hằng của `StandardSocketOptions` và tránh yêu cầu tùy chọn không hợp kiểu hoặc không hỗ trợ. Với TCP, cần quan tâm tới các option như `TCP_NODELAY`; với UDP/multicast, phải phân biệt các option `IP_MULTICAST_IF`, `IP_MULTICAST_TTL` và `IP_MULTICAST_LOOP`. Kết quả có thể thay đổi theo socket type, provider, OS và JDK; extended option không phải hợp đồng chung cho mọi máy.
+`supportedOptions()` is the tool for discovering **the capabilities a socket actually advertises on the object in use**. It returns `Set<SocketOption<?>>` so the program can check the exact `StandardSocketOptions` constants and avoid requesting options with the wrong type or that are unsupported. For TCP, pay attention to options such as `TCP_NODELAY`; for UDP/multicast, distinguish `IP_MULTICAST_IF`, `IP_MULTICAST_TTL`, and `IP_MULTICAST_LOOP`. Results can vary by socket type, provider, OS, and JDK; extended options are not a universal contract across machines.
 
-**Check supported không phải kết thúc quy trình**: phải kiểm tra kiểu và giá trị, gọi `setOption` đúng thời điểm, xử lý exceptions, đọc lại khi thích hợp và đo/test hành vi networking thật. Một UDP socket hỗ trợ TTL multicast chưa chứng minh join group hay truyền gói hoạt động; một TCP socket chấp nhận TCP_NODELAY chưa chứng minh cải thiện latency.
+**Checking support is not the end of the process**: validate types and values, call `setOption` at the right time, handle exceptions, read back when appropriate, and measure/test actual networking behavior. A UDP socket supporting multicast TTL does not prove group join or packet delivery works; a TCP socket accepting `TCP_NODELAY` does not prove latency improved.
 
-Bằng cách tách **khám phá capability → cấu hình an toàn → xác minh tác dụng → kiểm thử end-to-end**, ứng dụng Java giữ được tính khả chuyển mà không rơi vào giả định “mọi socket đều hỗ trợ mọi option” hoặc dùng các API đã deprecated.
+By separating **capability discovery → safe configuration → effect verification → end-to-end testing**, Java applications stay portable without falling into the assumption that "every socket supports every option" or relying on deprecated APIs.

@@ -1,50 +1,50 @@
-# Tệp lớn, backpressure ở mức ứng dụng và giới hạn bộ nhớ (Java 8+)
+# Large Files, Application-Level Backpressure, and Memory Limits (Java 8+)
 
-> **Chủ đề cha:** Tệp và I/O. Xử lý file lớn không chỉ là “đọc được file nhiều GB”: pipeline còn phải **đọc theo từng phần, giới hạn số việc đang đợi, không giữ toàn bộ dữ liệu trong heap, và làm chậm bên sinh dữ liệu khi bên xử lý/ghi không theo kịp**. Đó là *backpressure ở mức ứng dụng*. Bài tập trung vào những API Java NIO/I/O/concurrency vẫn được hỗ trợ, đồng thời phân biệt các tính năng chỉ xuất hiện trên JDK mới hơn Java 8.
+> **Parent topic:** Files and I/O. Processing large files is not merely "being able to read multi-GB files": the pipeline must also **read in chunks, cap pending work, avoid holding all data in heap, and slow down the producer when processing or writing falls behind**. That is *application-level backpressure*. This lesson focuses on Java NIO/I/O/concurrency APIs that remain supported, while distinguishing features that appeared only in JDKs newer than Java 8.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Bạn sẽ biết:
-1. Vì sao `Files.readAllBytes`, `Files.readAllLines`, `collect(toList())` và queue vô hạn có thể gây OOM với file lớn.
-2. Dùng `InputStream`, `BufferedInputStream`, `Files.lines` và `FileChannel` đúng bài toán, đóng resource và giới hạn chunk.
-3. Tránh lỗi tái sử dụng buffer khi reader và worker hoạt động bất đồng bộ.
-4. Thiết kế pipeline `reader → bounded queue → workers → downstream` và giải thích `parallelism`, queue capacity, payload bytes.
-5. Dùng `ArrayBlockingQueue`, `CallerRunsPolicy` hoặc `Semaphore` để tạo backpressure thay vì tích lũy backlog.
-6. Phân biệt giới hạn **số task** và **tổng byte**, xử lý bản ghi dài/UTF-8 nhiều byte.
-7. Quản lý lỗi, timeout, cancellation, output chậm, checkpoints và tài nguyên bộ nhớ.
-8. Kiểm thử chương trình Java 8 xử lý một file mẫu 1 MiB bằng chunk 8 KiB, executor 2 worker và queue capacity 2, có thử nghiệm `CallerRunsPolicy` bão hòa xác định.
+You will learn:
+1. Why `Files.readAllBytes`, `Files.readAllLines`, `collect(toList())`, and unbounded queues can trigger OOM on large files.
+2. How to use `InputStream`, `BufferedInputStream`, `Files.lines`, and `FileChannel` for the right problem, closing resources and bounding chunks.
+3. How to avoid buffer-reuse bugs when reader and workers operate asynchronously.
+4. How to design a `reader → bounded queue → workers → downstream` pipeline and reason about `parallelism`, queue capacity, and payload bytes.
+5. How to use `ArrayBlockingQueue`, `CallerRunsPolicy`, or `Semaphore` to create backpressure instead of accumulating backlogs.
+6. How to distinguish **task count** limits from **total bytes** limits, and handle long records and multi-byte UTF-8 characters.
+7. How to manage errors, timeouts, cancellation, slow output, checkpoints, and memory resources.
+8. How to test a Java 8 program processing a 1 MiB sample file in 8 KiB chunks with a 2-worker executor and queue capacity 2, including a deterministic `CallerRunsPolicy` saturation proof.
 
-## 2. Vấn đề: dung lượng file không thể là yêu cầu RAM
+## 2. Problem: File Size Cannot Dictate RAM Requirements
 
-Một file 10 GiB không thể được đặt nguyên vẹn trong một `byte[]` của ứng dụng có heap 512 MiB. Kể cả file nhỏ hơn heap về mặt số học, dữ liệu còn có thể nhân lên khi decode thành String, parse thành objects, giữ list, future, queue và cache.
+A 10 GiB file cannot fit intact inside a `byte[]` in an application with a 512 MiB heap. Even when a file is numerically smaller than the heap, data multiplies when decoded into `String`s, parsed into objects, and retained in lists, futures, queues, and caches.
 
-### 2.1. Các API đọc hết file không dành cho trường hợp khổng lồ
+### 2.1. Whole-File Reading APIs Are Not Meant for Huge Files
 
 ```java
 byte[] all = Files.readAllBytes(path);
 List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
 ```
 
-JavaDoc nêu rõ `readAllBytes` và `readAllLines` là thao tác tiện lợi, **không dành cho file lớn**. `readAllBytes` có thể ném `OutOfMemoryError` khi không cấp phát được mảng đủ lớn. Không tự ép `Files.size(path)` (trả `long`) về `int` rồi cấp phát một mảng có dung lượng file.
+The Javadoc explicitly states `readAllBytes` and `readAllLines` are convenience methods, **not intended for large files**. `readAllBytes` can throw `OutOfMemoryError` if it cannot allocate a large enough array. Never cast `Files.size(path)` (which returns `long`) to `int` and allocate an array of the entire file size.
 
-**Dùng Stream nhưng vẫn gom vô hạn cũng sai:**
+**Using a Stream yet collecting without bounds is equally wrong:**
 
 ```java
 try (Stream<String> stream = Files.lines(path, StandardCharsets.UTF_8)) {
     List<String> everything = stream.collect(Collectors.toList());
-    // Nguồn lazy nhưng List vẫn giữ mọi dòng trong RAM.
+    // Source is lazy, yet the List still retains every line in RAM.
 }
 ```
 
-`Files.lines` đọc lazy; terminal operation `collect(toList())` mới biến toàn bộ nội dung thành dữ liệu được giữ lại. Những cấu trúc như `ByteArrayOutputStream` ghi toàn file, `StringBuilder` nối mọi dòng, một `List<Future<?>>` cho mọi chunk cũng có vấn đề tăng RAM tương tự.
+`Files.lines` reads lazily; the terminal operation `collect(toList())` turns the entire content into retained data. Structures like a `ByteArrayOutputStream` buffering the whole file, a `StringBuilder` concatenating all lines, or a `List<Future<?>>` per chunk suffer similar RAM growth.
 
-### 2.2. Kích thước dài và đếm bằng long
+### 2.2. Large Sizes and Counting with `long`
 
-`Files.size(path)` và offset của `FileChannel` dùng `long`; tổng bytes/records của file rất lớn cũng nên dùng `long`. Một array/`ByteBuffer` riêng lẻ vẫn có giới hạn kích thước theo `int`: giải pháp là **đọc nhiều chunk nhỏ**, không phải tạo buffer bằng kích thước toàn file. Nếu tính count hoặc tổng số byte bằng `int`, có nguy cơ overflow.
+`Files.size(path)` and `FileChannel` offsets use `long`; byte and record totals for very large files should also use `long`. A single array or `ByteBuffer` still has an `int` size limit: the solution is **reading many small chunks**, not allocating a buffer the size of the file. Counting bytes or totals with `int` risks overflow.
 
-## 3. Streaming với buffer cố định
+## 3. Streaming with a Fixed Buffer
 
-Mẫu đơn luồng (snippet trong method có thể ném `IOException`):
+Single-threaded pattern (snippet inside a method that may throw `IOException`):
 
 ```java
 byte[] buffer = new byte[8 * 1024];
@@ -53,78 +53,78 @@ try (InputStream in = new BufferedInputStream(Files.newInputStream(path))) {
     int n;
     while ((n = in.read(buffer)) != -1) {
         if (n == 0) continue;
-        // Xử lý chính xác buffer[0..n-1].
+        // Process exactly buffer[0..n-1].
         totalBytes += n;
     }
 }
 ```
 
-Đừng cho rằng `read(buffer)` luôn lấp đầy 8 KiB: kết quả có thể ngắn hơn. Với nguồn tùy chỉnh trả 0 nhiều lần, phải tránh vòng lặp busy-spin; các nguồn file thông thường đọc non-empty buffer thường trả dữ liệu hoặc EOF. Dùng `try-with-resources` để đóng file ngay cả khi parse thất bại.
+Never assume `read(buffer)` always fills all 8 KiB: it may return fewer bytes. For custom sources that can return 0 repeatedly, avoid busy-spin loops; standard file streams reading into non-empty buffers normally return data or EOF. Use `try-with-resources` to close the file even when parsing fails.
 
-### 3.1. Giao dữ liệu cho worker phải copy chunk
+### 3.1. Handing Data to Workers Requires Copying the Chunk
 
-Mẫu sai:
+Wrong pattern:
 
 ```java
 byte[] reuse = new byte[8192];
 while ((n = in.read(reuse)) != -1) {
     executor.execute(() -> process(reuse));
-    // Reader sẽ ghi đè reuse khi worker có thể chưa xử lý xong.
+    // Reader will overwrite reuse before the worker may have finished processing.
 }
 ```
 
-Mẫu đúng khi xử lý bất đồng bộ:
+Correct pattern for asynchronous processing:
 
 ```java
 byte[] ownedChunk = Arrays.copyOf(reuse, n);
 executor.execute(() -> process(ownedChunk));
 ```
 
-Các đoạn này là **snippet cần định nghĩa `in`, `n`, `executor` và `process`**; ví dụ đầy đủ bên dưới tự chứa toàn bộ code. `Arrays.copyOf` tạo dữ liệu riêng cho task, tránh race với reader. Nhưng nếu cứ copy hàng triệu chunk vào queue vô hạn thì RAM vẫn cạn: **sở hữu buffer đúng** phải đi cùng **giới hạn số chunk đang tồn tại**.
+These **snippets require defining `in`, `n`, `executor`, and `process`**; the complete example below is self-contained. `Arrays.copyOf` gives each task its own slice, preventing races with the reader. Still, copying millions of chunks into an unbounded queue will exhaust RAM: **proper buffer ownership** must be paired with **bounding the number of live chunks**.
 
-### 3.2. Kích thước chunk không có một số “thần kỳ”
+### 3.2. There Is No "Magic" Chunk Size
 
-Chunk quá nhỏ gây nhiều lời gọi I/O và tasks; chunk quá lớn làm tăng bộ nhớ mỗi item, chi phí copy và độ trễ. Bắt đầu với số đo đại diện (vài KiB đến vài trăm KiB tùy workload), benchmark trên môi trường thật. `8192` trong bài chỉ là kích thước minh họa, không phải khuyến cáo bắt buộc cho mọi đĩa hay dịch vụ.
+Chunks that are too small trigger excessive I/O calls and tasks; chunks that are too large increase per-item memory, copying cost, and latency. Start with a representative size (a few KiB to a few hundred KiB depending on workload) and benchmark in the real environment. `8192` in this lesson is an illustrative size, not a mandatory recommendation for all disks or services.
 
-## 4. Backpressure: chặn đà tăng backlog
+## 4. Backpressure: Stopping Backlog Growth
 
-Giả sử reader tạo 50.000 chunks/s nhưng downstream chỉ tiêu thụ 10.000 chunks/s. Nếu queue không giới hạn, backlog tăng 40.000 chunks/s, đạt 2,4 triệu chunks sau một phút. Mỗi item giữ `byte[]`, Runnable/lambda và metadata. Dù **đọc từng chunk**, cả pipeline vẫn có thể OOM.
+Suppose the reader produces 50,000 chunks/s while downstream consumes only 10,000 chunks/s. With an unbounded queue, the backlog grows by 40,000 chunks/s, reaching 2.4 million chunks in one minute. Each item holds a `byte[]`, a `Runnable`/lambda, and metadata. Even though **reading chunk by chunk**, the pipeline can still OOM.
 
 ```text
-File reader (producer) -> [queue hữu hạn Q item] -> W workers -> output/DB
+File reader (producer) -> [bounded queue Q items] -> W workers -> output/DB
                              |
-                             +-- queue đầy:
-                                 producer đợi / tự xử lý / bị từ chối rõ
+                             +-- queue full:
+                                 producer waits / executes itself / explicitly rejects
 ```
 
-*Backpressure* là truyền áp lực từ tầng xử lý chậm **ngược về producer** để lượng công việc chưa xử lý không tăng vô hạn. Nó phải kéo dài đến **nút cổ chai thật**: nếu queue trước worker hữu hạn nhưng worker đổ tiếp sang một HTTP client có queue vô hạn, bộ nhớ có thể vẫn phình ở tầng sau.
+*Backpressure* pushes pressure from slow processing stages **back to the producer** so pending work does not grow without bound. It must extend to the **true bottleneck**: if the queue before workers is bounded yet workers dump into an HTTP client with an unbounded queue, memory bloat simply moves downstream.
 
-### 4.1. Queue capacity tính item, không phải byte
+### 4.1. Queue Capacity Counts Items, Not Bytes
 
-`new ArrayBlockingQueue<>(10)` giữ tối đa 10 **item**, không biết mỗi item chiếm 1 KiB hay 100 MiB. Cần đồng thời:
-- `MAX_CHUNK_BYTES` hoặc `MAX_RECORD_BYTES`;
-- Giới hạn queued + running + producer-held;
-- Giới hạn tổng bytes trong pipeline khi payload thay đổi kích thước.
+`new ArrayBlockingQueue<>(10)` holds at most 10 **items**, regardless of whether each item takes 1 KiB or 100 MiB. Simultaneously enforce:
+- `MAX_CHUNK_BYTES` or `MAX_RECORD_BYTES`;
+- Bounds on queued + running + producer-held items;
+- Total in-flight byte limits when payload sizes vary.
 
-Một dòng CSV/JSON cực dài hoặc object có nhiều fields có thể gây OOM dù số lượng items rất ít.
+A single huge CSV/JSON line or an object with vast fields can cause OOM even when the item count is tiny.
 
-## 5. Các cách tạo backpressure trong Java 8
+## 5. Ways to Create Backpressure in Java 8
 
 ### 5.1. `BlockingQueue.put` / `offer(timeout)`
 
 ```java
 BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(4);
 
-// Producer chờ nếu queue đầy:
+// Producer waits if queue is full:
 queue.put(ownedChunk);
 
-// Consumer chờ nếu queue rỗng:
+// Consumer waits if queue is empty:
 byte[] item = queue.take();
 ```
 
-`ArrayBlockingQueue` có capacity cố định. `put` chờ chỗ trống, `offer(x,time,unit)` cho phép chờ có hạn rồi trả `false` khi quá tải. Với cancellation, hãy xử lý interrupt, trạng thái lỗi của consumer và quy trình dừng; đừng cho producer chờ mãi ở `put` nếu mọi consumer đã chết.
+`ArrayBlockingQueue` has a fixed capacity. `put` blocks until space is available; `offer(x,time,unit)` waits up to a timeout and returns `false` on overload. For cancellation, handle interrupts, consumer failure states, and shutdown procedures; never let a producer block forever in `put` if all consumers have died.
 
-### 5.2. `ThreadPoolExecutor` hữu hạn + `CallerRunsPolicy`
+### 5.2. Bounded `ThreadPoolExecutor` + `CallerRunsPolicy`
 
 ```java
 ThreadPoolExecutor workers = new ThreadPoolExecutor(
@@ -133,18 +133,18 @@ ThreadPoolExecutor workers = new ThreadPoolExecutor(
         new ThreadPoolExecutor.CallerRunsPolicy());
 ```
 
-Executor này có hai worker và tối đa hai task trong queue. Khi worker đều bận, queue đầy, `CallerRunsPolicy` chạy task bị từ chối ngay trên **thread gọi `execute`**. Nếu thread đó là producer, nó phải làm việc trước khi tiếp tục đọc file: backpressure tự nhiên.
+This executor has two workers and at most two queued tasks. When all workers are busy and the queue is full, `CallerRunsPolicy` executes the rejected task directly on the **thread calling `execute`**. If that thread is the producer, it does the work before reading further: natural backpressure.
 
-**Hai lưu ý quan trọng:**
+**Two important caveats:**
 
-- `CallerRunsPolicy` chạy inline nên callback có thể block producer, làm tăng độ trễ của request đang gửi task; chỉ chọn khi đó là hành vi mong muốn.
-- Khi executor **đã shutdown**, policy này **discard task thay vì chạy**, vì vậy nó không phải một lời hứa “never lose tasks”. Phải dừng intake trước khi shutdown, không submit sau shutdown và có chính sách xử lý tasks bị từ chối rõ ràng.
+- `CallerRunsPolicy` runs inline, so the callback can block the producer and raise latency for the submitting thread/request; choose it only when that behavior is desired.
+- Once the executor **is shut down**, this policy **discards tasks instead of running them**, so it is not a "never lose tasks" promise. Stop intake before shutting down, never submit after shutdown, and define explicit handling for rejected tasks.
 
-`AbortPolicy` là lựa chọn khác: ném `RejectedExecutionException` khi không nhận được task, để caller áp dụng timeout/retry/đưa sang persistent queue. `DiscardPolicy` và `DiscardOldestPolicy` có thể làm mất dữ liệu, thường không phù hợp nếu bắt buộc xử lý mọi record.
+`AbortPolicy` is another option: it throws `RejectedExecutionException` when a task cannot be accepted, letting the caller apply timeouts, retries, or spill to a persistent queue. `DiscardPolicy` and `DiscardOldestPolicy` drop data and are rarely appropriate when every record must be processed.
 
-### 5.3. `Semaphore` giới hạn tổng số in-flight
+### 5.3. `Semaphore` Limiting Total In-Flight Tasks
 
-Một semaphore với N permits có thể chặn producer **trước khi submit** task tiếp theo, bao gồm cả running và queued:
+A semaphore with N permits can block the producer **before submitting** the next task, covering both running and queued work:
 
 ```java
 Semaphore limit = new Semaphore(4);
@@ -163,45 +163,44 @@ try {
 }
 ```
 
-Snippet trên **giả định executor dùng rejection handler ném `RejectedExecutionException`**, không dùng handler silently discard. Cần thiết kế cẩn thận với task exception, cancellation và không được release permit **hai lần**. Nếu một policy thực thi callback inline rồi ném exception, logic xử lý phải kiểm tra quyền sở hữu permit tương ứng. Semaphore theo **số task**; với payload biến thiên rất lớn có thể cần weighted byte-budget riêng.
+The snippet above **assumes the executor uses a rejection handler that throws `RejectedExecutionException`**, not one that silently discards. Handle task exceptions and cancellation carefully, and never release a permit **twice**. If a policy runs the callback inline and then throws, logic must verify permit ownership properly. A semaphore counts **tasks**; for widely varying payloads, you may need a separate weighted byte budget.
 
-## 6. Ước lượng ngân sách bộ nhớ
+## 6. Estimating Memory Budgets
 
-Với `W` worker, queue tối đa `Q`, chunk tối đa `B` bytes, `CallerRuns` có thể làm thêm một task trên producer, và reader có một reusable buffer:
+With `W` workers, maximum queue size `Q`, maximum chunk size `B` bytes, `CallerRuns` running at most one extra task on the producer, and the reader holding one reusable buffer:
 
 ```text
-payload (ước lượng) ~ (W + Q + 1 task trên caller + 1 buffer reader) * B
-                       + metadata/buffer thư viện/runtime khác
+payload (estimate) ~ (W + Q + 1 caller task + 1 reader buffer) * B
+                     + other library/runtime metadata and buffers
 ```
 
-Ví dụ W=2, Q=2, B=8192: phần **payload chính** trong thiết kế demo khoảng `(2+2+1+1)*8192 = 49152` bytes, **không phải giới hạn heap chính xác**. Còn có `BufferedInputStream`, Runnable, queue, JVM/GC, buffers ghi, page cache của OS và các cấu trúc khác. Dùng heap profiler và đo peak memory để kiểm chứng thay vì coi công thức là SLA.
+For W=2, Q=2, B=8192: the **primary payload** in the demo design is roughly `(2+2+1+1)*8192 = 49152` bytes—**not an exact heap limit**. There are also `BufferedInputStream`, `Runnable` objects, queue internals, JVM/GC overhead, output buffers, OS page cache, and other structures. Verify with a heap profiler and peak-memory measurements rather than treating the formula as an SLA.
 
-Công thức chỉ đúng khi task thực sự giữ tối đa B bytes, queue hữu hạn và không có danh sách `Future`, cache, log buffer hay output staging tăng không giới hạn.
+The formula holds only when tasks truly retain at most B bytes, the queue is bounded, and no `Future` lists, caches, log buffers, or output staging structures grow without bound.
 
-### 6.1. File lớn có thể chứa một record khổng lồ
+### 6.1. A Large File May Contain One Huge Record
 
-`BufferedReader.readLine()` có thể tạo một String rất lớn **trước khi code kiểm tra `line.length()`**. Nếu input không đáng tin, phải kiểm tra giới hạn bytes/chars **trong lúc parser nhận từng phần**, chứ không chỉ kiểm tra sau khi đã ghép toàn bộ dòng. Ví dụ CSV một dòng 1 GiB có thể làm OOM ngay cả khi bạn xử lý “từng dòng”.
+`BufferedReader.readLine()` can build a massive `String` **before your code ever checks `line.length()`**. For untrusted input, enforce byte/character limits **while the parser consumes incrementally**, rather than checking only after assembling the whole line. For example, a single-line 1 GiB CSV can cause OOM even when processing "line by line".
 
+## 7. Text, UTF-8, and Chunk Boundaries
 
-## 7. Văn bản, UTF-8 và ranh giới chunk
+When a file is **text**, you cannot arbitrarily convert each raw chunk into an independent `String` and concatenate them without accounting for encoding. A UTF-8 character can span multiple bytes, and a chunk boundary can split that code point in half. Calling `new String(chunk, UTF_8)` per block can emit replacement characters or decode errors at boundaries.
 
-Khi file là **text**, không được biến từng chunk tùy ý thành String độc lập rồi nối lại mà không xét encoding. Một ký tự UTF-8 có thể được mã hóa bằng nhiều bytes; hai chunk có thể chia đôi mã đó. `new String(chunk, UTF_8)` trên từng khối có thể tạo ký tự thay thế hoặc giải mã sai khi gặp ranh giới.
+### 7.1. Two Proper Choices
 
-### 7.1. Hai lựa chọn đúng
-
-**Đọc theo dòng** nếu bản ghi có giới hạn kích thước tin cậy:
+**Read line by line** when records have trusted size bounds:
 
 ```java
 try (BufferedReader reader = Files.newBufferedReader(
         path, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng, không giữ toàn bộ vào List.
+        // Process each line without holding all lines in a List.
     }
 }
 ```
 
-**`Files.lines` (Java 8)** cho pipeline lazy, nhưng **phải đóng Stream**:
+**`Files.lines` (Java 8)** gives a lazy pipeline, yet **you must close the Stream**:
 
 ```java
 try (Stream<String> lines = Files.lines(
@@ -210,21 +209,21 @@ try (Stream<String> lines = Files.lines(
 }
 ```
 
-`Files.lines` không tự bảo đảm giới hạn kích thước một dòng và không tạo backpressure nếu downstream lại `collect(toList())`. Nếu đọc file đang bị writer thay đổi trong khi xử lý, hợp đồng kết quả có thể không còn xác định; nên dùng file đầu vào bất biến/versioned hoặc phối hợp việc ghi.
+`Files.lines` does not automatically bound single-line length and provides no backpressure if downstream calls `collect(toList())`. If reading a file while a writer modifies it, result semantics can become undefined; use immutable/versioned input files or coordinate writes.
 
-Nếu input có record dài không đáng tin cậy, dùng parser tăng dần trên `Reader`/`CharsetDecoder` với một giới hạn bytes/chars **trước khi phân bổ String khổng lồ**. `CharsetDecoder` có khả năng duy trì trạng thái qua ranh giới byte buffers; hãy xử lý `underflow`, `overflow` và malformed input theo policy (reject/replace/report) rõ ràng.
+If inputs may contain untrusted long records, use an incremental parser over `Reader`/`CharsetDecoder` enforcing a byte/character cap **before allocating a huge `String`**. `CharsetDecoder` maintains state across byte-buffer boundaries; explicitly handle `underflow`, `overflow`, and malformed input per policy (reject/replace/report).
 
-### 7.2. File binary không cần decode text
+### 7.2. Binary Files Need No Text Decoding
 
-Chương trình hoàn chỉnh ở phần 11 chỉ đếm byte ASCII `'A'`; do đó cắt file binary thành những chunk 8192 bytes không làm thay đổi ngữ nghĩa. Nó **không giả làm parser CSV/JSON**. Nếu bạn cần parse protobuf/JSON lines hoặc record có cấu trúc, phải giữ phần record chưa hoàn chỉnh qua ranh giới chunk và giới hạn size của phần tích lũy đó.
+The complete program in section 11 simply counts ASCII `'A'` bytes; therefore splitting the binary file into 8192-byte chunks does not alter semantics. It **does not pretend to be a CSV/JSON parser**. To parse protobuf, JSON lines, or structured records, carry incomplete record fragments across chunk boundaries and cap the size of that accumulation buffer.
 
-### 7.3. Một file dài hàng GB cũng có thể đổi khi đang xử lý
+### 7.3. Even a Multi-GB File Can Change While Being Processed
 
-Nếu file bị truncate/append/replace trong lúc đọc, `Files.size` đo trước không còn chắc chắn bằng số bytes thực tế đã đọc. Dùng checksum, version/rename-atomic, immutable object storage hoặc hợp đồng “file đã đóng” tùy hệ thống. Đừng dùng file size làm nguồn sự thật duy nhất khi input có thể thay đổi đồng thời.
+If a file is truncated, appended, or replaced during reading, an upfront `Files.size` is no longer guaranteed to match actual bytes read. Use checksums, versioning/atomic renames, immutable object storage, or a "closed file" contract depending on your system. Never treat file size as a single source of truth when inputs can mutate concurrently.
 
-## 8. `FileChannel`, transfer và memory-mapped file
+## 8. `FileChannel`, Transfers, and Memory-Mapped Files
 
-`FileChannel` có thể dùng khi cần đọc theo vị trí, làm việc với `ByteBuffer`, random access hoặc chuyển bytes giữa channels. `FileChannel.transferTo` có thể hiệu quả cho sao chép/chuyển file theo khả năng hệ điều hành, nhưng **không được mặc định luôn chuyển hết lượng yêu cầu trong một lần**.
+`FileChannel` works well for positional reads, `ByteBuffer` operations, random access, or channel-to-channel transfers. `FileChannel.transferTo` can efficiently copy/transfer files using OS capabilities, yet **never assume it transfers the entire requested amount in a single call**.
 
 ```java
 long position = 0L;
@@ -238,55 +237,54 @@ while (position < size) {
 }
 ```
 
-Snippet này giả định `source` là `FileChannel` đọc, `target` là `WritableByteChannel` phù hợp và method có thể throws `IOException`; khi transfer không tiến triển, production có thể fallback sang copy bằng buffer. Dùng `long` cho offset. Đừng coi `transferTo` là lệnh “đọc cả file vào Java heap”.
+This snippet assumes `source` is a readable `FileChannel`, `target` is an appropriate `WritableByteChannel`, and the method can throw `IOException`; when a transfer makes no progress, production code can fall back to buffered copying. Use `long` for offsets. Do not think of `transferTo` as "reading the whole file into the Java heap".
 
-`MappedByteBuffer` cho truy cập dữ liệu file qua vùng nhớ ánh xạ, nhưng mapping **không phải miễn phí về tài nguyên**: liên quan virtual address space, OS page cache, file lifecycle, unmapping và kích thước mapping. Không mặc định mmap có bộ nhớ tối thiểu hay thích hợp với mọi file, nhất là khi chỉ cần scan tuần tự một lần.
+`MappedByteBuffer` provides access to file data via mapped memory, yet mapping **is not free of resource costs**: it involves virtual address space, OS page cache, file lifecycle, unmapping, and mapping size. Never assume `mmap` uses minimal memory or fits every file, especially for a single sequential scan.
 
-`ByteBuffer.allocateDirect` dùng off-heap/direct memory, vì vậy heap metric riêng có thể trông thấp trong khi process vẫn thiếu bộ nhớ vật lý. Cần theo dõi **heap, direct/native memory và OS page cache** tùy bài toán.
+`ByteBuffer.allocateDirect` uses off-heap/direct memory, so heap metrics alone may look low while the process runs out of physical memory. Monitor **heap, direct/native memory, and OS page cache** as needed.
 
-## 9. Làm gì khi output/DB chậm?
+## 9. What If Output or DB Is Slow?
 
-Nếu reader và CPU workers rất nhanh nhưng mỗi kết quả cuối cùng được gửi sang DB/network có throughput thấp, memory có thể dồn **sau** worker:
+If the reader and CPU workers are fast yet each result is sent to a low-throughput DB or network service, memory can pile up **after** the workers:
 
 ```text
 Disk -> parser -> bounded worker queue -> CPU workers -> [unbounded DB requests]
-                                                     -> OOM dời sang tầng khác
+                                                     -> OOM shifts to downstream layer
 ```
 
-Backpressure cần tới điểm tiêu thụ thực: bounded output queue, số connection/request in-flight, semaphore với byte/task budget và timeout. Khi ghi file, dùng `BufferedOutputStream`/`BufferedWriter` và write theo chunk; không giữ toàn bộ output trong `ByteArrayOutputStream` chỉ để viết một lần.
+Backpressure must reach the true sink: bounded output queues, capped in-flight connections/requests, semaphores with byte/task budgets, and timeouts. When writing files, use `BufferedOutputStream`/`BufferedWriter` and write in chunks; do not accumulate the whole output in a `ByteArrayOutputStream` just to write once.
 
-Các giới hạn nên có: kích thước batch, số batch đang chờ ghi, deadline mỗi operation, downstream concurrency, disk quota cho spill-to-disk, chính sách reject/quarantine/retry có idempotency. Backpressure **không làm tăng tốc dịch vụ đích**; nó ngăn hệ thống tự giết mình khi đích chậm.
+Bounds to consider: batch size, pending write batches, per-operation deadlines, downstream concurrency, disk quotas for spill-to-disk, and reject/quarantine/retry policies with idempotency. Backpressure **does not speed up the destination service**; it stops the system from killing itself when the destination is slow.
 
-## 10. Lỗi và lifecycle là một phần của giới hạn bộ nhớ
+## 10. Errors and Lifecycle Are Part of Memory Limits
 
-### 10.1. Không quên kiểm tra lỗi của worker
+### 10.1. Do Not Forget to Check Worker Errors
 
-Trong demo, worker chỉ đếm byte, hầu như không có lỗi nghiệp vụ. Trong production, task được gửi bằng `execute` có thể ném unchecked exception trên worker; `awaitTermination` **không tự ném lại** exception ấy cho reader. Cần thu lỗi qua `Future`, `CompletionService`, shared `AtomicReference<Throwable>` hoặc kênh lỗi rõ ràng.
+In the demo, workers only count bytes and have virtually no business errors. In production, tasks submitted via `execute` can throw unchecked exceptions on workers; `awaitTermination` **does not rethrow** those exceptions to the reader. Collect errors via `Future`, `CompletionService`, a shared `AtomicReference<Throwable>`, or an explicit error channel.
 
-**Tránh lại tạo lỗi bộ nhớ:** đừng giữ một `List<Future>` cho từng chunk trong file hàng trăm triệu chunks. Dùng giới hạn số futures đang pending, drain completed futures thường xuyên, hoặc một shared error signal và bộ đếm/bộ đồng bộ hoàn tất không tăng theo file size.
+**Avoid creating another memory bug:** do not store a `List<Future>` for every chunk in a file of hundreds of millions of chunks. Bound pending futures, drain completed futures regularly, or use a shared error signal plus completion counters that do not grow with file size.
 
-### 10.2. Thất bại giữa chừng thì sao?
+### 10.2. What Happens on Mid-File Failure?
 
-Nếu đã xử lý 70% file rồi downstream trả lỗi, dừng producer, dừng/đợi workers có kiểm soát, quyết định hủy hay hoàn tất những task đang in-flight, đóng I/O và lưu trạng thái/checkpoint theo record boundary thích hợp. Nếu chạy lại từ đầu sau lỗi, side effects đã hoàn thành có thể **bị lặp**: cần idempotency/deduplication/checkpoint, không coi “đọc file một lần” đồng nghĩa exactly-once.
+If 70% of the file is processed and downstream fails, stop the producer, stop/wait for workers cleanly, decide whether to cancel or finish in-flight tasks, close I/O, and save state/checkpoints at appropriate record boundaries. If rerunning from the beginning after a failure, completed side effects may **duplicate**: you need idempotency/deduplication/checkpoints rather than assuming "reading the file once" equals exactly-once.
 
-Với file UTF-8 hoặc record dài, checkpoint ở offset byte tùy ý có thể nằm giữa ký tự hoặc một bản ghi; phải định nghĩa cách resume đúng ranh giới dữ liệu.
+For UTF-8 files or long records, a checkpoint at an arbitrary byte offset might land mid-character or mid-record; define how resumption aligns to data boundaries.
 
-### 10.3. Interruption và timeout
+### 10.3. Interruption and Timeouts
 
-`BlockingQueue.put/take`, `Semaphore.acquire`, `Future.get` và `awaitTermination` có thể bị interrupt; đừng lờ `InterruptedException`. Khi lớp hiện tại không propagate được, thường restore interrupt flag bằng `Thread.currentThread().interrupt()` rồi thoát theo policy. Timeout của `Future.get(timeout)` không tự đảm bảo cancel I/O hoặc giải phóng socket/file; cần đóng nguồn và hủy tác vụ thật sự.
+`BlockingQueue.put/take`, `Semaphore.acquire`, `Future.get`, and `awaitTermination` can be interrupted; never ignore `InterruptedException`. When the current layer cannot propagate it, typically restore the interrupt flag via `Thread.currentThread().interrupt()` and exit per policy. A `Future.get(timeout)` timeout does not automatically cancel underlying I/O or release sockets/files; close sources and cancel tasks explicitly.
 
-`shutdown()` từ chối task mới nhưng vẫn cho phép các task trước hoàn thành; `shutdownNow()` chỉ **yêu cầu** ngắt, không cam kết chấm dứt mọi I/O. Không gọi shutdown trước khi gửi xong tất cả chunks nếu đang dùng CallerRunsPolicy, vì task gửi sau shutdown có thể bị discard.
+`shutdown()` rejects new tasks while letting prior tasks finish; `shutdownNow()` only **requests** interruption and does not guarantee terminating all I/O. Never call `shutdown` before submitting all chunks when using `CallerRunsPolicy`, because tasks submitted after shutdown may be discarded.
 
-## 11. Chương trình Java 8 hoàn chỉnh có backpressure thật
+## 11. Complete Java 8 Program with Real Backpressure
 
-Ví dụ dùng **file tạm 1.048.576 bytes** (128 chunk × 8192 bytes), tự tạo bằng `Files.newOutputStream` theo mẫu byte `'A','B','A','B'...`. Reader đọc và xử lý từng chunk, **copy đúng số bytes** trước khi submit.
+The example uses a **1,048,576-byte temporary file** (128 chunks × 8192 bytes), generated via `Files.newOutputStream` with pattern `'A','B','A','B'...`. The reader reads and processes chunk by chunk, **copying exact byte counts** before submitting.
 
-Executor có **2 worker**, queue có tối đa **2 Runnable**, và `CallerRunsPolicy` khi bão hòa. Sau khi reader đọc hết, chương trình gọi `shutdown`/`awaitTermination` rồi xác minh tổng bytes và số byte `'A'`, không giả định thứ tự xử lý. File tạm được xóa trong `finally`.
+The executor has **2 workers**, a queue of at most **2 `Runnable`s**, and `CallerRunsPolicy` upon saturation. After the reader finishes, the program calls `shutdown`/`awaitTermination` and verifies total bytes and `'A'` byte count without assuming processing order. The temp file is deleted in `finally`.
 
-Một thử nghiệm thứ hai chứng minh **CallerRuns được kích hoạt thật**, không phụ thuộc timing ngẫu nhiên: pool có 1 worker và queue capacity 1; worker đầu chờ latch, task thứ hai lấp queue, task thứ ba buộc chạy trên thread producer. Sau đó mở latch và đợi worker kết thúc. Thử nghiệm cố định này giải thích cơ chế chứ không đo throughput.
+A second test proves **`CallerRuns` truly activates**, independent of random timing: a pool with 1 worker and queue capacity 1; the first worker waits on a latch, the second task fills the queue, and the third task is forced onto the producer thread. Then the latch is released and the pool terminates. This fixed test demonstrates the mechanism rather than measuring throughput.
 
-**Lưu vào file `LargeFileBackpressureDemo.java`.** Đây là source Java độc lập, không cần thư viện ngoài JDK:
-
+**Save to file `LargeFileBackpressureDemo.java`.** This is standalone Java source requiring no libraries outside the JDK:
 
 ```java
 import java.io.BufferedInputStream;
@@ -340,7 +338,7 @@ public class LargeFileBackpressureDemo {
             if (!workerStarted.await(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("Worker did not start");
             }
-            pool.execute(() -> { }); // Chiếm vị trí duy nhất trong queue.
+            pool.execute(() -> { }); // Occupies the sole slot in the queue.
             pool.execute(() -> ranOnCaller.set(
                     Thread.currentThread() == producerThread));
             releaseWorker.countDown();
@@ -430,15 +428,14 @@ public class LargeFileBackpressureDemo {
 }
 ```
 
-Biên dịch trên JDK 17+ với API/ngôn ngữ Java 8, hoặc dùng `javac` của JDK 8:
+Compile on JDK 17+ targeting Java 8 APIs/language, or use JDK 8's `javac`:
 
 ```bash
 javac --release 8 LargeFileBackpressureDemo.java
 java LargeFileBackpressureDemo
 ```
 
-**Stdout đã kiểm chứng trên OpenJDK 24:**
-
+**Verified stdout on OpenJDK 24:**
 
 ```text
 Input file size: 1048576
@@ -453,99 +450,99 @@ CallerRuns at saturation: true
 Checks passed.
 ```
 
-### 11.1. Phân tích chương trình
+### 11.1. Program Analysis
 
-- File mẫu được **ghi theo 128 lượt** với cùng một mảng 8 KiB, không tạo mảng 1 MiB trước khi ghi. Đây chỉ là file demo, không phải phép kiểm tra tốc độ đĩa.
-- Reader chỉ giữ một reusable buffer và tạo `ownedChunk` dài đúng `size` cho mỗi task. Worker không thấy buffer bị producer ghi đè.
-- Executor dùng 2 workers, queue capacity 2. Khi bão hòa, CallerRuns làm producer xử lý ngay một chunk, nhờ đó không tích lũy tasks vô hạn.
-- `LongAdder` lưu tổng bytes và số byte A; các lần cập nhật này đến từ nhiều threads nhưng chương trình chỉ đọc `sum()` **sau khi mọi task đã kết thúc**, nên kết quả cuối chính xác cho file mẫu không thay đổi.
-- Dữ liệu có nửa số bytes là A (524.288 trong 1.048.576 bytes), tổng chunks là 128. Không in thread name hay thứ tự chunks vì scheduling không được bảo đảm.
-- Thử nghiệm `proveCallerRuns` dùng latch để **chắc chắn** worker đang bận và queue đã đầy, từ đó kiểm tra task thứ ba chạy trong producer thread. Nó không suy ra rằng mọi request trong thực tế đều sẽ chạy ở caller.
-- Sau khi mọi tác vụ kết thúc, queue rỗng; file tạm được xóa trong finally kể cả khi kiểm tra thất bại.
+- The sample file is **written in 128 iterations** using the same 8 KiB array, never allocating a 1 MiB array upfront. It is just a demo file, not a disk-speed benchmark.
+- The reader holds one reusable buffer and creates an `ownedChunk` of exact length `size` for each task. Workers never see the buffer overwritten by the producer.
+- The executor uses 2 workers and queue capacity 2. At saturation, `CallerRuns` runs a chunk directly on the producer, preventing unbounded task accumulation.
+- `LongAdder` tracks total bytes and `'A'` byte count; updates come from multiple threads, yet the program reads `sum()` **only after all tasks finish**, yielding an exact final result for the static sample file.
+- Half the bytes are `'A'` (524,288 of 1,048,576 bytes), and total chunks is 128. Thread names and chunk order are not printed because scheduling order is not guaranteed.
+- `proveCallerRuns` uses latches to **ensure** the worker is busy and the queue is full, proving the third task executes on the producer thread. It does not imply every real-world request will run on the caller.
+- After all tasks finish, the queue is empty; the temporary file is deleted in `finally` even if checks fail.
 
-**Giới hạn của demo:** Worker chỉ đếm bytes, không có lỗi xử lý nghiệp vụ hay ghi DB. Nếu worker thực sự có thể thất bại, phải có kênh thông báo lỗi và stop/cancel policy; đừng coi `awaitTermination` là phép tự thu mọi throwable của `execute`. Khi thay bằng parse text, phải quản lý encoding, record boundaries và max record size riêng.
+**Demo limitation:** workers only count bytes, with no business errors or DB writes. If workers can genuinely fail, include an error-reporting channel and a stop/cancel policy; never treat `awaitTermination` as automatically collecting `Throwable`s from `execute`. When replacing counting with text parsing, manage encoding, record boundaries, and max record size separately.
 
-## 12. Bảng kiểm thử cần làm trên dữ liệu thật
+## 12. Test Matrix Required for Real Data
 
-| Kiểm thử | Cần xác nhận |
+| Test | What to verify |
 | --- | --- |
-| File lớn hơn heap nhiều lần | Peak memory không tăng tuyến tính với file size |
-| Producer nhanh hơn consumer | Queue không vượt capacity; producer bị chậm/reject theo policy |
-| Một record hoặc line cực dài | Bị giới hạn **trước khi** cấp phát object khổng lồ |
-| UTF-8 ký tự nhiều byte cắt giữa chunk | Decoder giữ trạng thái, không hỏng ký tự |
-| File kết thúc ở chunk chưa đầy | Chỉ xử lý `size` bytes thực đọc |
-| Đầu vào thay đổi giữa lúc đọc | Policy snapshot/version được xác định |
-| Worker throw exception | Reader nhận lỗi, dừng/cleanup, không “thành công giả” |
-| Queue đầy khi hủy | Producer/consumer đều có đường thoát |
-| Downstream ghi DB/HTTP chậm | Không có queue ẩn tích lũy vô hạn ở tầng sau |
-| Retry sau xử lý được một phần | Checkpoint/idempotency tránh đếm trùng |
-| Process bị shutdown giữa chừng | Không submit sau shutdown; không discard âm thầm |
-| Buffer direct/mapped | Đo cả native/direct memory, không chỉ Java heap |
+| File many times larger than heap | Peak memory does not grow linearly with file size |
+| Producer faster than consumer | Queue never exceeds capacity; producer slows or rejects per policy |
+| Extremely long record or line | Capped **before** allocating a massive object |
+| Multi-byte UTF-8 char split across chunk boundary | Decoder preserves state without corrupting characters |
+| File ends on partial chunk | Only actual `size` bytes read are processed |
+| Input changes mid-read | Snapshot/versioning policy is enforced |
+| Worker throws exception | Reader sees error, stops/cleans up, no "false success" |
+| Queue full during cancellation | Both producer and consumers have clean exit paths |
+| Downstream DB/HTTP writes slowly | No hidden unbounded queue growing downstream |
+| Retry after partial processing | Checkpoints/idempotency avoid double counting |
+| Process shuts down mid-run | No submissions after shutdown; no silent discards |
+| Direct/mapped buffers | Measure native/direct memory too, not just Java heap |
 
-Theo dõi throughput bytes/s, queue depth, thời gian producer bị chặn, số running/rejected tasks, GC pause, heap sử dụng, direct/native memory, thời gian I/O và p95/p99 latency của downstream. Chọn batch, queue, worker count và timeout theo số đo workload thật, không chỉ theo kích thước file.
+Monitor byte/s throughput, queue depth, producer block duration, running/rejected task counts, GC pauses, heap usage, direct/native memory, I/O time, and downstream p95/p99 latency. Tune batch sizes, queue capacity, worker counts, and timeouts from real workload measurements rather than file size alone.
 
-## 13. Lựa chọn API trên JDK mới hơn
+## 13. API Choices on Newer JDKs
 
-**Java 9+:** `java.util.concurrent.Flow` định nghĩa giao thức Publisher/Subscriber/Subscription; `Subscription.request(n)` cho phép consumer **yêu cầu thêm** n phần tử theo mô hình demand. Nhưng API chỉ cung cấp hợp đồng: một producer triển khai sai vẫn có thể buffer vô hạn. `Flow` không tồn tại trong Java 8, do đó **không** được copy code `Flow` vào project giới hạn Java 8.
+**Java 9+:** `java.util.concurrent.Flow` defines `Publisher`/`Subscriber`/`Subscription`; `Subscription.request(n)` lets consumers **request** `n` more items in a demand-driven model. Still, the API only provides the contract: a buggy producer can still buffer without bound. `Flow` does not exist in Java 8, so **never** copy `Flow` code into a Java 8 restricted project.
 
-**Java 11+:** `HttpClient.sendAsync` cung cấp API bất đồng bộ cho HTTP; cũng không tự động giới hạn số request bạn tạo. Nếu file reader tạo vô hạn futures HTTP, vẫn phải áp dụng semaphore/rate limit/backpressure.
+**Java 11+:** `HttpClient.sendAsync` provides an asynchronous HTTP API; it also does not automatically bound how many requests you create. If a file reader spawns unbounded HTTP futures, you still need semaphores, rate limits, and backpressure.
 
-**Java 21+:** virtual threads rất phù hợp với nhiều task I/O blocking, nhưng **không tự giới hạn số task hay bytes được giữ**. Virtual threads không thay thế bounded queue, record size cap, giới hạn kết nối hoặc chính sách cancellation. Với workload CPU-bound, cần phân tích pool/parallelism riêng.
+**Java 21+:** virtual threads fit many blocking I/O tasks well, yet **do not by themselves bound retained tasks or bytes**. Virtual threads do not replace bounded queues, record-size caps, connection limits, or cancellation policies. For CPU-bound workloads, analyze pooling/parallelism separately.
 
-**Trong Java 8:** `InputStream`, `BufferedInputStream`, `Files.lines`, `FileChannel`, `ArrayBlockingQueue`, `ThreadPoolExecutor`, `Semaphore` đã đủ để xây pipeline streaming có memory bound; không cần dùng API lỗi thời.
+**In Java 8:** `InputStream`, `BufferedInputStream`, `Files.lines`, `FileChannel`, `ArrayBlockingQueue`, `ThreadPoolExecutor`, and `Semaphore` are sufficient to build memory-bounded streaming pipelines without obsolete APIs.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `Files.readAllBytes` với file hàng GB | OOM hoặc array size limit | Đọc theo buffer/chunk |
-| `Files.lines` rồi `collect(toList())` | Vẫn giữ toàn bộ file trong RAM | Xử lý tuần tự/streaming không tích lũy |
-| Quên đóng `Files.lines` | Rò file handle | Try-with-resources |
-| Nhiều tasks nhưng queue không giới hạn | Backlog và heap tăng không dừng | Bounded queue + backpressure |
-| Bounded queue nhưng item cực lớn | Memory vẫn quá hạn | Max record/chunk bytes |
-| Dùng chung reusable `byte[]` với worker | Race, dữ liệu bị ghi đè | `Arrays.copyOf(buffer,n)` |
-| Giả định `read` luôn đầy buffer | Bỏ/sai dữ liệu ở chunk cuối | Dùng chính xác `n` |
-| Decode UTF-8 riêng từng chunk | Hỏng ký tự đa byte | Streaming decoder/Reader đúng |
-| Dùng `readLine` rồi kiểm tra line length | Quá muộn với dòng rất lớn | Chặn size trong parser tăng dần |
-| Dùng `CallerRunsPolicy` sau executor shutdown | Task bị discard | Đóng intake trước, kiểm tra lifecycle |
-| Dùng `DiscardPolicy` cho giao dịch không được mất | Mất records âm thầm | Abort/retry/persistent staging |
-| Giữ mọi `Future` trong list | O(N) memory theo chunks | Bounded in-flight/drain completions |
-| Nghĩ `awaitTermination` tự ném lỗi worker | Lỗi bị che | Thu lỗi explicit |
-| Chỉ giới hạn queue trước CPU, để output queue vô hạn | Dời OOM sang tầng sau | Backpressure end-to-end |
-| Gọi `transferTo` một lần rồi tin copy hết | Có thể chỉ chuyển một phần | Loop/fallback khi no progress |
-| Dùng int cho total file byte count | Overflow | `long` |
-| Nghĩ virtual threads giải quyết memory bound | Tạo vô hạn task vẫn OOM | Byte/task budgets riêng |
+| `Files.readAllBytes` on multi-GB files | OOM or array-size limit | Read in buffered chunks |
+| `Files.lines` then `collect(toList())` | Still holds whole file in RAM | Process sequentially/streaming without accumulation |
+| Forgetting to close `Files.lines` | File-handle leak | Try-with-resources |
+| Many tasks with unbounded queue | Backlog and heap grow endlessly | Bounded queue + backpressure |
+| Bounded queue with huge items | Memory still overflows | Cap max record/chunk bytes |
+| Sharing reusable `byte[]` with workers | Race, overwritten data | `Arrays.copyOf(buffer,n)` |
+| Assuming `read` always fills the buffer | Drops/corrupts trailing chunk | Use exact `n` |
+| Decoding UTF-8 independently per chunk | Corrupts multi-byte characters | Stateful decoder or proper `Reader` |
+| Calling `readLine` then checking line length | Too late for huge lines | Cap size in incremental parser |
+| Using `CallerRunsPolicy` after executor shutdown | Tasks are discarded | Stop intake first, check lifecycle |
+| Using `DiscardPolicy` for lossless workflows | Silent record loss | Abort/retry/persistent staging |
+| Retaining every `Future` in a list | O(N) memory per chunk | Bounded in-flight / drain completions |
+| Thinking `awaitTermination` rethrows worker errors | Errors are hidden | Collect errors explicitly |
+| Bounding queue before CPU while leaving output queue unbounded | Moves OOM downstream | End-to-end backpressure |
+| Calling `transferTo` once assuming full copy | May transfer only part | Loop / fallback on zero progress |
+| Using `int` for total file byte count | Overflow | `long` |
+| Thinking virtual threads solve memory bounds | Spawning unbounded tasks still OOMs | Explicit byte/task budgets |
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-**1.** Có file 6 GiB với heap 512 MiB, nên gọi `Files.readAllBytes`? — Không. Đọc theo chunk nhỏ và xử lý streaming.
+**1.** You have a 6 GiB file with a 512 MiB heap; should you call `Files.readAllBytes`? — No. Read in small chunks and process streaming.
 
-**2.** `Files.lines(path).collect(toList())` có còn memory bound không? — Không. Stream lazy nhưng kết quả bị gom vô hạn.
+**2.** Is `Files.lines(path).collect(toList())` still memory-bounded? — No. The stream is lazy, yet results are collected without bound.
 
-**3.** Producer đọc buffer 8192 bytes rồi submit vào worker và đọc tiếp với cùng mảng; sai ở đâu? — Worker có thể đọc mảng đã bị ghi đè. Copy mỗi chunk hoặc dùng pool buffer với ownership an toàn.
+**3.** The producer reads an 8192-byte buffer, submits to a worker, and keeps reading into the same array; what is wrong? — The worker may read an overwritten array. Copy each chunk or use pooled buffers with safe ownership.
 
-**4.** Queue capacity 3, mỗi record có thể dài 200 MiB. Queue có thật sự “nhỏ” không? — Không. Cần giới hạn payload size và tổng bytes.
+**4.** Queue capacity is 3, and each record can be 200 MiB long. Is the queue truly "small"? — No. You must cap payload size and total bytes.
 
-**5.** Khi pool 2 worker và queue 2 đầy, `CallerRunsPolicy` làm gì? — Thực thi task mới trên thread gọi `execute` **nếu executor chưa shutdown**; nếu đã shutdown, policy discard task.
+**5.** When a 2-worker pool and 2-slot queue are full, what does `CallerRunsPolicy` do? — Executes the new task on the thread calling `execute` **if the executor has not shut down**; if already shut down, the policy discards the task.
 
-**6.** Muốn producer chờ đến khi queue có chỗ thay vì reject? — `ArrayBlockingQueue.put`; nếu cần deadline, `offer(timeout)`.
+**6.** How do you make the producer wait until queue space opens instead of rejecting? — `ArrayBlockingQueue.put`; if a deadline is needed, `offer(timeout)`.
 
-**7.** Một chunk UTF-8 cắt giữa ký tự có thể decode riêng sang String an toàn không? — Không. Dùng decoder có trạng thái hoặc Reader.
+**7.** Can a UTF-8 chunk split mid-character be safely decoded into a `String` independently? — No. Use a stateful decoder or a `Reader`.
 
-**8.** Sau khi `ThreadPoolExecutor.awaitTermination` trả true, có chắc toàn bộ worker thành công không? — Không. Cần kiểm tra kênh errors/results độc lập.
+**8.** Once `ThreadPoolExecutor.awaitTermination` returns `true`, are all workers guaranteed to have succeeded? — No. Check an independent error/result channel.
 
-**9.** `FileChannel.transferTo` trả ít bytes hơn yêu cầu thì sao? — Theo dõi vị trí, tiếp tục vòng lặp/fallback, không bỏ phần còn lại.
+**9.** What if `FileChannel.transferTo` returns fewer bytes than requested? — Track position and loop/fallback rather than dropping the remainder.
 
-**10.** Virtual threads Java 21 có làm queue chứa vô hạn byte trở nên an toàn không? — Không. Vẫn cần giới hạn số lượng/bytes, downstream và lifecycle.
+**10.** Do Java 21 virtual threads make an unbounded-byte queue safe? — No. You still need bounds on counts/bytes, downstream, and lifecycle.
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Official Documentation Still Applicable
 
-- [Oracle Java SE 26 — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `readAllBytes`, `readAllLines`, `lines`, `newInputStream` và đóng resource.
-- [Oracle Java SE 26 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): capacity cố định, `put/take/offer`.
-- [Oracle Java SE 26 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queue, saturation, thread management, rejection.
-- [Oracle Java SE 26 — CallerRunsPolicy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.html): thực thi trên caller khi bão hòa, discard sau shutdown.
-- [Oracle Java SE 26 — FileChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): đọc/ghi theo channel, `transferTo`.
-- [Oracle Java SE 26 — Flow.Subscription](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Flow.Subscription.html): `request(n)` và consumer demand, **chỉ từ Java 9+**.
-- [Oracle Java SE 8 — Files](https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html), [ThreadPoolExecutor](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ThreadPoolExecutor.html): các API runnable tương thích Java 8.
+- [Oracle Java SE 26 — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `readAllBytes`, `readAllLines`, `lines`, `newInputStream`, and resource closing.
+- [Oracle Java SE 26 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): fixed capacity, `put/take/offer`.
+- [Oracle Java SE 26 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queues, saturation, thread management, rejection.
+- [Oracle Java SE 26 — CallerRunsPolicy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.html): caller execution on saturation, discard after shutdown.
+- [Oracle Java SE 26 — FileChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/FileChannel.html): channel read/write, `transferTo`.
+- [Oracle Java SE 26 — Flow.Subscription](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Flow.Subscription.html): `request(n)` and consumer demand, **Java 9+ only**.
+- [Oracle Java SE 8 — Files](https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html), [ThreadPoolExecutor](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ThreadPoolExecutor.html): runnable Java 8 compatible APIs.
 
-**Kết luận:** Muốn xử lý file lớn an toàn, cần **đọc theo chunk hoặc record có giới hạn**, **không tích lũy mọi task/result**, **áp dụng backpressure ở điểm downstream chậm nhất**, và tính ngân sách theo **bytes đang in-flight**, không chỉ số items. Streaming + bounded queue + lifecycle/error handling đúng là một thiết kế; chỉ đổi `readAllBytes` sang `Files.lines` hoặc `supplyAsync` là chưa đủ.
+**Conclusion:** To process large files safely, you must **read in bounded chunks or records**, **avoid accumulating all tasks/results**, **apply backpressure at the slowest downstream point**, and budget by **in-flight bytes**, not just item counts. Streaming + bounded queues + proper lifecycle/error handling form a complete design; simply switching `readAllBytes` to `Files.lines` or `supplyAsync` is not enough.

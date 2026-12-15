@@ -1,28 +1,28 @@
-# Bài tập Class File API: phân tích phương thức và xác minh bytecode sau biến đổi
+# Class-File API Exercise: Analyzing Methods and Verifying Transformed Bytecode
 
-## 1. Mục tiêu và lựa chọn API còn phù hợp
+## 1. Objectives and Still-Applicable API Selection
 
-Bài thực hành thuộc chương **Vận dụng và nâng cấp** của module **JAVA_VERSION_JAVA22 — Học các tính năng được giới thiệu trong Java 22 còn hữu ích ở Java hiện đại**. Bạn sẽ xây dựng một công cụ đọc tệp `.class`, phân tích các phương thức, thay đổi có giới hạn một phép toán và kiểm tra kết quả trước khi ghi thành tệp mới.
+This practice exercise belongs to the **Practice and Migration** chapter of module **JAVA_VERSION_JAVA22 — Learning features introduced in Java 22 that remain useful in modern Java**. You will build a tool that reads a `.class` file, inspects its methods, performs a scoped change on one arithmetic operation, and verifies the result before writing a new file.
 
-Class-File API được giới thiệu ở dạng preview trong Java 22 theo JEP 457. API đã trở thành API chuẩn ở JDK 24 theo JEP 484. Bài dùng cách viết của API chuẩn trong `java.lang.classfile` trên **JDK 24 trở lên**, đồng thời dùng một lớp mẫu có thể biên dịch cho Java 22 để giữ liên hệ với phạm vi module. Xem [thay đổi của JDK 22](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-22.html) và [thay đổi của JDK 24](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-24.html).
+The Class-File API was introduced as a preview feature in Java 22 under JEP 457. It became a standard API in JDK 24 under JEP 484. This exercise uses the standard API in `java.lang.classfile` on **JDK 24 or later**, while keeping a sample target class compilable for Java 22 to maintain alignment with the module scope. See [significant changes in JDK 22](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-22.html) and [significant changes in JDK 24](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-24.html).
 
-Không cần khôi phục chữ ký preview cũ để học các thao tác này. Mã công cụ trong bài không cần `--enable-preview`, `--add-exports` hay thư viện bytecode bên ngoài.
+There is no need to resurrect old preview signatures to learn these operations. The tool code requires no `--enable-preview`, `--add-exports`, or external bytecode libraries.
 
-Sau bài học, bạn cần làm được:
+After this lesson, you should be able to:
 
-- Liệt kê tên, descriptor, access flags, sự hiện diện của thân phương thức và các opcode.
-- Chọn đúng phương thức khi có overload.
-- Dùng `ClassTransform` và `CodeTransform` để thay đổi đúng phạm vi.
-- Xác minh bytecode ở mức API và nạp thử bằng JVM.
-- Kiểm tra hành vi để phân biệt “bytecode hợp lệ” với “biến đổi đúng yêu cầu”.
+- List method names, descriptors, access flags, presence of a method body, and opcodes.
+- Select the exact target method when overloads exist.
+- Use `ClassTransform` and `CodeTransform` to apply changes within an exact scope.
+- Verify bytecode at the API level and test-load it with the JVM.
+- Run behavioral checks to distinguish “valid bytecode” from “transformation matching requirements”.
 
-Các API và lệnh trong bài được đối chiếu với tài liệu Java hiện hành tại ngày **25/11/2026**. Không có kết quả chạy thử nào được giả định sẵn cho máy người học.
+The APIs and commands in this lesson are cross-referenced against current Java documentation as of **2026-11-25**. No pre-run outputs are assumed for the learner's machine.
 
-## 2. Đề bài
+## 2. Problem Statement
 
-### 2.1. Lớp đầu vào
+### 2.1. Input Class
 
-Tạo `src/demo/Calculator.java`:
+Create `src/demo/Calculator.java`:
 
 ```java
 package demo;
@@ -45,22 +45,22 @@ public final class Calculator {
 }
 ```
 
-Lớp này có hai phương thức cùng tên `adjust`. Phương thức hai tham số có nhánh điều kiện để bài thực hành bao phủ cả luồng điều khiển, thay vì chỉ đổi một hàm trả về hằng số.
+This class has two methods named `adjust`. The two-parameter method includes a conditional branch so the exercise covers control flow rather than transforming a trivial constant-returning function.
 
-### 2.2. Phép biến đổi được phép
+### 2.2. Permitted Transformation
 
-Chỉ trong `adjust(int, int)`, đổi phép cộng thành phép trừ:
+Only inside `adjust(int, int)`, replace addition with subtraction:
 
 ```text
-Trước: result = amount + adjustment
-Sau:   result = amount - adjustment
+Before: result = amount + adjustment
+After:  result = amount - adjustment
 ```
 
-Giữ nguyên bước chặn kết quả âm về zero. Không đổi overload `adjust(int)`, constructor, tên lớp hoặc chữ ký phương thức.
+Keep the clamping of negative results to zero intact. Do not modify the `adjust(int)` overload, the constructor, the class name, or method signatures.
 
-Đây là phép thay đổi hành vi **có chủ đích** để quan sát bytecode. Yêu cầu không phải giữ tương đương chức năng với bản gốc.
+This is an **intentional behavioral change** so bytecode effects can be observed. Functional equivalence with the original class is not the goal.
 
-| Lời gọi | Bản gốc | Bản sau biến đổi |
+| Call | Original | Transformed |
 |---|---:|---:|
 | `adjust(10, 3)` | 13 | 7 |
 | `adjust(2, 5)` | 7 | 0 |
@@ -68,74 +68,74 @@ Giữ nguyên bước chặn kết quả âm về zero. Không đổi overload `
 | `adjust(0, 0)` | 0 | 0 |
 | `adjust(4)` | 5 | 5 |
 
-Với các giá trị biên, dùng đúng ngữ nghĩa `int` của Java. Phép cộng hoặc trừ có thể tràn theo biểu diễn 32 bit; bài không thay chúng bằng `Math.addExact` hay `Math.subtractExact`.
+For boundary values, follow standard Java `int` semantics. Addition or subtraction may overflow under 32-bit arithmetic; this exercise does not replace them with `Math.addExact` or `Math.subtractExact`.
 
-### 2.3. Điều kiện chấp nhận
+### 2.3. Acceptance Conditions
 
-Công cụ chỉ được xuất tệp mới khi:
+The tool may emit a new file only when:
 
-1. Đầu vào được kiểm tra và tìm thấy đúng phương thức đích.
-2. Phương thức đích có đúng một `IADD` theo lớp mẫu đã cho.
-3. Sau biến đổi, đúng vị trí đó trở thành `ISUB`.
-4. Bộ phương thức, descriptor, access flags và sự có mặt của `Code` vẫn phù hợp.
-5. `ClassFile.verify` không báo lỗi cho đầu ra.
-6. JVM nạp được hai phiên bản và các phép thử hành vi đều đạt.
-7. Tệp đầu vào được giữ nguyên, đầu ra được ghi ở đường dẫn khác.
+1. The input is validated and the exact target method is found.
+2. The target method contains exactly one `IADD` as in the sample class.
+3. After transformation, that exact position becomes `ISUB`.
+4. The method set, descriptors, access flags, and presence of `Code` still match expectations.
+5. `ClassFile.verify` reports zero errors on the output.
+6. The JVM loads both versions and all behavioral checks pass.
+7. The input file remains untouched and the output is written to a different path.
 
-Nếu không tìm thấy opcode mong đợi hoặc lớp đầu vào đã thay đổi hình dạng, phải báo lỗi. Không được im lặng xuất một tệp chưa thực hiện yêu cầu.
+If the expected opcode is absent or the input class shape has changed, fail explicitly. Never silently emit a file that did not fulfill the requirement.
 
-## 3. Những khái niệm cần dùng
+## 3. Core Concepts Needed
 
-### 3.1. Tên phương thức chưa đủ để chọn đích
+### 3.1. Method Name Alone Is Insufficient to Select the Target
 
-Trong lớp mẫu:
+In the sample class:
 
-| Phương thức | Tên trong class file | Descriptor |
+| Method | Name in Class File | Descriptor |
 |---|---|---|
 | Constructor | `<init>` | `()V` |
 | `int adjust(int, int)` | `adjust` | `(II)I` |
 | `int adjust(int)` | `adjust` | `(I)I` |
 
-Descriptor ghi kiểu tham số trong cặp ngoặc và kiểu trả về sau dấu `)`. `I` là `int`, `V` là `void`. Với một lớp xác định, công cụ chọn phương thức bằng cặp **tên + descriptor**, tránh áp dụng nhầm cho overload. Quy tắc descriptor được quy định trong [JVMS, mục 4.3.3](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.3.3).
+The descriptor encodes parameter types inside parentheses and the return type after `)`. `I` is `int`, `V` is `void`. For a known class, select the method by **name + descriptor** to avoid touching the wrong overload. Descriptor rules are specified in [JVMS, Section 4.3.3](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.3.3).
 
-`MethodModel.methodTypeSymbol()` cung cấp `MethodTypeDesc`, thuận tiện để so sánh bằng descriptor có kiểu thay vì ghép chuỗi thủ công. `MethodModel.code()` trả về `Optional<CodeModel>` vì phương thức abstract hoặc native không có thân bytecode. Xem [MethodModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/MethodModel.html).
+`MethodModel.methodTypeSymbol()` returns a `MethodTypeDesc`, which allows typed descriptor comparison rather than manual string concatenation. `MethodModel.code()` returns `Optional<CodeModel>` because abstract or native methods have no bytecode body. See [MethodModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/MethodModel.html).
 
-### 3.2. Model, builder và transform
+### 3.2. Model, Builder, and Transform
 
-Luồng xử lý chính:
+Main processing pipeline:
 
 ```text
-byte[] đầu vào
+input byte[]
     |
     v
-ClassModel --> phân tích MethodModel và CodeModel
+ClassModel --> inspect MethodModel and CodeModel
     |
     v
-ClassTransform chọn thân phương thức
+ClassTransform selects method body
     |
     v
-CodeTransform thay IADD bằng ISUB
+CodeTransform replaces IADD with ISUB
     |
     v
-byte[] đầu ra
+output byte[]
     |
-    +--> xác minh bằng API
-    +--> kiểm tra phạm vi biến đổi
-    +--> nạp và chạy kiểm tra bằng JVM
+    +--> verify via API
+    +--> check transformation scope
+    +--> load and run behavioral checks via JVM
     |
     v
-ghi tệp mới
+write new file
 ```
 
-Model mô tả đầu vào; transform chuyển các phần tử sang builder để tạo đầu ra. Model không bị sửa trực tiếp tại chỗ. Với mỗi phần tử, transform có thể giữ lại, thay thế hoặc bỏ đi.
+Models describe the input; transforms stream elements to a builder to produce output. Models are not mutated in place. For each element, a transform may keep, replace, or drop it.
 
-Trong một transform tự viết, `builder.with(element)` là thao tác chuyển tiếp phần tử cần giữ. Bỏ quên nhánh này có thể làm mất cả những phần tử không phải lệnh, chẳng hạn nhãn hoặc thông tin dòng. Xem [mô hình biến đổi của Class-File API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html#transforming-classfiles).
+In a custom transform, `builder.with(element)` forwards an element you intend to keep. Forgetting that branch can drop non-instruction elements such as labels or line-number metadata. See the [Class-File API transformation model](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html#transforming-classfiles).
 
-### 3.3. Instruction không phải toàn bộ CodeElement
+### 3.3. Instructions Are Not All CodeElements
 
-`CodeModel` chứa một chuỗi `CodeElement` có thứ tự. Một phần tử có thể là lệnh JVM hoặc thông tin khác phục vụ biểu diễn thân phương thức.
+`CodeModel` contains an ordered sequence of `CodeElement` items. An element may be a JVM instruction or other metadata representing the method body.
 
-Khi đếm opcode:
+When counting opcodes:
 
 ```java
 for (CodeElement element : code) {
@@ -145,29 +145,29 @@ for (CodeElement element : code) {
 }
 ```
 
-Chỉ đếm các phần tử là `Instruction`. Không dùng số phần tử trong `CodeModel` như số lệnh bytecode. Xem [CodeModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html) và [Instruction](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/Instruction.html).
+Count only elements that are `Instruction`. Do not treat the total element count in `CodeModel` as the bytecode instruction count. See [CodeModel](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeModel.html) and [Instruction](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/Instruction.html).
 
-## 4. Tại sao thay IADD bằng ISUB có thể vượt qua verifier?
+## 4. Why Can Replacing IADD with ISUB Pass the Verifier?
 
-Cả hai lệnh đều lấy hai giá trị `int` trên operand stack và đẩy lại một giá trị `int`:
+Both instructions pop two `int` values from the operand stack and push one `int` value back:
 
 ```text
-Trước IADD hoặc ISUB: ..., value1:int, value2:int
-Sau IADD:            ..., (value1 + value2):int
-Sau ISUB:            ..., (value1 - value2):int
+Before IADD or ISUB: ..., value1:int, value2:int
+After IADD:          ..., (value1 + value2):int
+After ISUB:          ..., (value1 - value2):int
 ```
 
-Tác động lên kiểu và số phần tử stack giống nhau, nhưng giá trị được tính khác nhau. Trong lớp mẫu, lệnh lưu kết quả vào biến cục bộ và các nhánh sau đó vẫn nhận một `int` hợp lệ.
+Their effect on operand stack types and depth is identical, while the computed value differs. In the sample class, the next instruction stores the result into a local variable and subsequent branches still receive a valid `int`.
 
-Vì vậy, verifier có thể chấp nhận cả hai phiên bản. Nó không biết hợp đồng nghiệp vụ đang yêu cầu cộng hay trừ. Cũng cần chú ý thứ tự toán hạng: `ISUB` tính `value1 - value2`, không đảo ngược hai giá trị. Xem [ngữ nghĩa IADD và ISUB trong JVMS](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-6.html#jvms-6.5.isub).
+Therefore, the verifier can accept both versions. It does not know whether the business contract calls for addition or subtraction. Also note operand order: `ISUB` computes `value1 - value2`, without swapping the two values. See [IADD and ISUB semantics in JVMS](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-6.html#jvms-6.5.isub).
 
-Trong phép đổi này, hai opcode có cùng độ dài và không thêm nhãn mới. Dù vậy, công cụ vẫn giao việc tạo class file và xử lý dữ liệu dẫn xuất cho API, thay vì sửa thẳng các byte có giá trị trùng với mã lệnh.
+In this replacement, both opcodes have the same byte length and introduce no new labels. Even so, the tool delegates class file construction and derived data handling to the API instead of patching raw bytes matching the opcode value.
 
-Tìm và thay byte thô không đủ an toàn về mặt thuật toán: cùng giá trị byte có thể nằm trong operand, constant pool hoặc attribute. Bài yêu cầu nhận diện instruction trong đúng phương thức.
+Raw byte search-and-replace is algorithmically unsafe: the same byte value can occur in operands, the constant pool, or attributes. The exercise requires identifying the instruction inside the exact target method.
 
-## 5. Lời giải tham khảo hoàn chỉnh
+## 5. Complete Reference Solution
 
-Lưu thành `src/lab/ClassFileLab.java`. Chương trình nhận hai đường dẫn: tệp `.class` gốc và tệp `.class` kết quả.
+Save as `src/lab/ClassFileLab.java`. The program takes two paths: the original `.class` file and the output `.class` file.
 
 ```java
 package lab;
@@ -415,25 +415,25 @@ public final class ClassFileLab {
 }
 ```
 
-### 5.1. Phạm vi của transform
+### 5.1. Scope of the Transform
 
-`ClassTransform.transformingMethodBodies(predicate, transform)` áp dụng biến đổi cho thân những phương thức thỏa predicate và chuyển tiếp các phần tử khác. Lambda `addToSubtract` không tự chọn phương thức; predicate `isTarget` thực hiện việc đó.
+`ClassTransform.transformingMethodBodies(predicate, transform)` applies the transformation to bodies of methods matching the predicate and forwards all other elements unchanged. The lambda `addToSubtract` does not choose the method; the `isTarget` predicate does.
 
-`builder.isub()` phát lệnh thay thế. Nhánh `else` chuyển tiếp mọi phần tử còn lại. Xem [ClassTransform](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html) và [CodeBuilder.isub](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeBuilder.html#isub()).
+`builder.isub()` emits the replacement instruction. The `else` branch forwards every remaining element. See [ClassTransform](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html) and [CodeBuilder.isub](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/CodeBuilder.html#isub()).
 
-### 5.2. Báo cáo phương thức chứng minh điều gì?
+### 5.2. What Does the Method Report Prove?
 
-Báo cáo cho biết tên, descriptor, flags, thân bytecode có tồn tại hay không, số instruction và chuỗi opcode. Đầu vào mẫu có hai `IADD` nếu xét cả hai overload; chỉ `IADD` trong `adjust(II)I` được đổi.
+The report shows method names, descriptors, flags, whether a bytecode body exists, instruction counts, and opcode sequences. Across both overloads, the sample input contains two `IADD` instructions; only the `IADD` inside `adjust(II)I` is replaced.
 
-Kiểm tra `checkScope` so sánh tập phương thức, access flags, sự có mặt của thân và chuỗi opcode. Đây là kiểm tra phạm vi phù hợp với phép đổi nhỏ trong bài. Nó chưa phải phép so sánh đầy đủ mọi operand, constant pool, annotation hay attribute tùy biến.
+`checkScope` compares the method set, access flags, body presence, and opcode sequences. This is a scope check tailored to the small transformation in this lesson. It is not a full comparison of every operand, constant pool entry, annotation, or custom attribute.
 
-Vì vậy, không thể dùng riêng `checkScope` để tuyên bố hai class file bất kỳ tương đương. Khi mở rộng transformer, cần mở rộng cả phép kiểm tra tương ứng với những dữ liệu có thể bị tác động.
+Therefore, `checkScope` alone cannot declare any two arbitrary class files equivalent. When extending a transformer, expand the checks to cover whatever data could be affected.
 
-## 6. Biên dịch và chạy bài thực hành
+## 6. Compiling and Running the Exercise
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Layout
 
-Trong một thư mục thực hành riêng, đặt hai tệp nguồn theo cấu trúc:
+In a dedicated practice directory, place the two source files as follows:
 
 ```text
 classfile-lab/
@@ -448,9 +448,9 @@ classfile-lab/
     transformed/
 ```
 
-Dùng `java -version` và `javac -version` để kiểm tra bộ công cụ. Ví dụ dưới dùng JDK 24 trở lên có hỗ trợ các giá trị `--release` được ghi trong lệnh.
+Run `java -version` and `javac -version` to check your toolset. The example below uses JDK 24 or later supporting the `--release` values in the commands.
 
-Từ thư mục `classfile-lab`:
+From `classfile-lab`:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path out/original, out/tool | Out-Null
@@ -461,19 +461,19 @@ javac --release 24 -g -encoding UTF-8 -d out/tool src/lab/ClassFileLab.java
 java -cp out/tool lab.ClassFileLab out/original/demo/Calculator.class out/transformed/demo/Calculator.class
 ```
 
-Hai giá trị `--release` có mục đích khác nhau:
+The two `--release` values serve different purposes:
 
-- `--release 22` tạo lớp đầu vào phù hợp với Java 22 vì mã `Calculator` chỉ dùng cú pháp và API thông thường.
-- `--release 24` biên dịch công cụ theo API chuẩn từ Java 24.
-- JVM chạy công cụ phải là JDK 24 trở lên. Việc đọc lớp đầu vào Java 22 không làm công cụ tự tương thích ngược với runtime Java 22.
+- `--release 22` produces an input class compatible with Java 22 because `Calculator` uses only ordinary syntax and APIs.
+- `--release 24` compiles the tool against the standard API introduced in Java 24.
+- The JVM running the tool must be JDK 24 or later. Reading a Java 22 input class does not make the tool backward-compatible with a Java 22 runtime.
 
-`--release` kiểm soát mức ngôn ngữ, đích class file và API nền tảng được phép dùng khi biên dịch. Nó không chuyển API mới thành API có sẵn trên JDK cũ. Xem [tùy chọn javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
+`--release` controls the language level, class file target, and allowed platform APIs at compile time. It does not backport new APIs to older JDKs. See [javac options](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html).
 
-Không thêm `out/original` hoặc `out/transformed` vào classpath chạy công cụ. `ByteLoader` nhận trực tiếp mảng byte cần kiểm tra nên không cần tìm `demo.Calculator` từ classpath.
+Do not add `out/original` or `out/transformed` to the classpath when running the tool. `ByteLoader` takes the byte arrays directly, so it does not look up `demo.Calculator` on the classpath.
 
-### 6.2. Kết quả cần quan sát
+### 6.2. Expected Output to Observe
 
-Chương trình phải in được:
+The program should print:
 
 ```text
 before: API verification errors=0
@@ -488,113 +488,113 @@ JVM loading and behavior checks passed
 PASS: wrote ...
 ```
 
-Đây là hình dạng đầu ra dự kiến, không phải log thực thi đã thu thập. Số instruction cụ thể, cách trình bày flags và đường dẫn đầy đủ phụ thuộc tệp biên dịch và môi trường.
+This illustrates the expected output shape, not a captured execution log. Exact instruction counts, flag formatting, and full paths depend on the compiled file and environment.
 
-Ở báo cáo sau biến đổi:
+In the post-transformation report:
 
-- `adjust(II)I` có `ISUB` tại vị trí trước đó là `IADD`.
-- `adjust(I)I` vẫn có `IADD`.
-- Tên, descriptor và access flags của các phương thức không đổi.
-- Constructor vẫn được giữ và có thể gọi.
+- `adjust(II)I` has `ISUB` where `IADD` stood previously.
+- `adjust(I)I` still has `IADD`.
+- Method names, descriptors, and access flags remain unchanged.
+- The constructor is preserved and remains invocable.
 
-Nếu `IADD` dự kiến không có đúng một lần, công cụ dừng ở precondition. Điều này thường có nghĩa bạn đã dùng lớp khác, thay mã nguồn hoặc đưa đầu ra đã biến đổi trở lại làm đầu vào.
+If the expected `IADD` does not appear exactly once, the tool halts at the precondition check. This usually means you passed a different class, modified the source, or fed an already-transformed output back as input.
 
-### 6.3. Đối chiếu bằng javap
+### 6.3. Cross-Checking with javap
 
-Chạy:
+Run:
 
 ```powershell
 javap -p -s -c -v out/original/demo/Calculator.class
 javap -p -s -c -v out/transformed/demo/Calculator.class
 ```
 
-Các tùy chọn giúp quan sát:
+Options to inspect details:
 
-| Tùy chọn | Thông tin |
+| Option | Information |
 |---|---|
-| `-p` | Tất cả các thành viên |
-| `-s` | Descriptor nội bộ |
-| `-c` | Disassembly của bytecode |
-| `-v` | Thông tin chi tiết như version, stack, locals và attributes |
+| `-p` | All members |
+| `-s` | Internal descriptors |
+| `-c` | Bytecode disassembly |
+| `-v` | Verbose details such as version, stack, locals, and attributes |
 
-Xem [tài liệu javap](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html).
+See [javap documentation](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html).
 
-Đọc đúng khối descriptor `(II)I` trước khi tìm `iadd` hoặc `isub`. Tìm kiếm toàn bộ đầu ra rồi thấy vẫn còn `iadd` không chứng minh phép đổi thất bại: overload một tham số phải giữ phép cộng.
+Locate the `(II)I` descriptor block before searching for `iadd` or `isub`. Searching the entire output and still seeing an `iadd` does not mean the transformation failed: the single-parameter overload must keep addition.
 
-Không dùng việc toàn bộ mảng byte đầu ra khác đầu vào làm bằng chứng đủ mạnh. Builder có thể tạo khác biệt ở cách biểu diễn hoặc metadata mà không tương ứng với yêu cầu nghiệp vụ. Trong bài này, bằng chứng chính là thay đổi opcode có giới hạn và kiểm tra hành vi.
+Do not rely on the output byte array differing from the input byte array as sufficient evidence. The builder may emit different constant pool layouts or metadata without matching the business requirement. In this lesson, the primary evidence is the scoped opcode change plus behavioral verification.
 
-## 7. Xác minh sau biến đổi theo từng tầng
+## 7. Layered Verification After Transformation
 
-### 7.1. Parse không đồng nghĩa verify
+### 7.1. Parsing Is Not Verifying
 
-`ClassFile.parse` tạo mô hình để truy cập class file. Việc phân tích có tính lazy: lỗi có thể chỉ xuất hiện khi truy cập sâu vào một cấu trúc, thay vì ngay tại lời gọi `parse`.
+`ClassFile.parse` creates a model to inspect a class file. Parsing is lazy: errors may surface only when traversing deeper structures rather than during the `parse` call itself.
 
-Do đó, câu lệnh sau chưa phải một phép xác minh bytecode hoàn chỉnh:
+Therefore, the statement below is not complete bytecode verification:
 
 ```java
 ClassModel model = ClassFile.of().parse(bytes);
 ```
 
-`ClassFile.verify(bytes)` trả danh sách `VerifyError`; danh sách rỗng nghĩa là bộ kiểm tra không tìm thấy lỗi xác minh. Nếu đầu vào hỏng khiến quá trình phân tích hoặc truy cập model ném ngoại lệ, đó vẫn là thất bại cần ghi nhận. Không biến ngoại lệ thành một danh sách rỗng rồi báo thành công. Xem [ClassFile.parse và verify](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html).
+`ClassFile.verify(bytes)` returns a list of `VerifyError`; an empty list means the verifier found no verification errors. If malformed input causes parsing or model traversal to throw an exception, that is still a failure to report. Never turn an exception into an empty list and report success. See [ClassFile.parse and verify](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html).
 
-Hàm `verifyOrThrow` in từng chẩn đoán và dừng trước khi ghi tệp khi danh sách không rỗng. Kiểu phần tử ở đây là `java.lang.VerifyError`.
+`verifyOrThrow` prints each diagnostic and stops before writing the file when the list is non-empty. The element type here is `java.lang.VerifyError`.
 
-### 7.2. Verifier kiểm tra tính hợp lệ, không kiểm tra ý định
+### 7.2. The Verifier Checks Validity, Not Intent
 
-| Tầng kiểm tra | Câu hỏi trả lời | Giới hạn |
+| Verification Layer | Question Answered | Limitation |
 |---|---|---|
-| Đọc và duyệt model | Có đọc được các cấu trúc cần phân tích không? | Chưa chứng minh các luồng bytecode đều hợp lệ |
-| `ClassFile.verify` | Có tìm thấy lỗi xác minh class file không? | Không biết yêu cầu nghiệp vụ |
-| Kiểm tra phạm vi | Đã thay đúng phương thức và opcode dự kiến chưa? | Chỉ bao phủ các bất biến đã viết |
-| Nạp, liên kết và gọi bằng JVM | Định nghĩa lớp có dùng được trong môi trường thử không? | Một lần chạy không bao phủ mọi tình huống |
-| Kiểm thử hành vi | Các ví dụ và biên đã chọn có đúng hợp đồng không? | Không phải chứng minh đúng cho mọi đầu vào |
+| Reading and traversing the model | Can the structures needed for analysis be read? | Does not prove all bytecode flows are valid |
+| `ClassFile.verify` | Are any class file verification errors detected? | Unaware of business requirements |
+| Scope checking | Were the expected method and opcode changed? | Covers only the invariants explicitly written |
+| Loading, linking, and invoking via JVM | Does the class definition work in the test environment? | A single run does not cover every scenario |
+| Behavioral testing | Do chosen examples and boundary cases satisfy the contract? | Does not prove correctness for all possible inputs |
 
-Ví dụ, nếu vô tình biến cả hai overload từ cộng sang trừ, `ClassFile.verify` vẫn có thể trả danh sách rỗng. `checkScope` và kiểm tra `adjust(4) == 5` mới phát hiện việc sửa vượt phạm vi.
+For instance, if you accidentally flip both overloads from addition to subtraction, `ClassFile.verify` can still return an empty list. Only `checkScope` and checking `adjust(4) == 5` catch the out-of-scope edit.
 
-Ngược lại, nếu không thực hiện biến đổi mà chỉ copy lớp gốc, verifier cũng không phản đối. Kiểm tra chuỗi opcode và kỳ vọng `adjust(10, 3) == 7` phải phát hiện lỗi này.
+Conversely, if you perform no transformation and merely copy the original class, the verifier will not object either. Checking the opcode sequence and expecting `adjust(10, 3) == 7` catches that error.
 
-Các ràng buộc xác minh kiểu và luồng điều khiển được mô tả trong [JVMS, mục 4.10](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.10).
+Type-checking and control-flow verification rules are specified in [JVMS, Section 4.10](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.10).
 
-### 7.3. Vì sao cần hai class loader?
+### 7.3. Why Two Class Loaders Are Needed
 
-Bản gốc và bản sau biến đổi đều có binary name `demo.Calculator`. Để so sánh chúng trong cùng một JVM, chương trình định nghĩa mỗi bản bằng một `ByteLoader` mới.
+Both the original and transformed classes share the binary name `demo.Calculator`. To compare them inside the same JVM, the program defines each version using a fresh `ByteLoader`.
 
-Ở JVM, danh tính lớp gắn với tên và defining class loader. Hai định nghĩa có cùng tên nhưng loader khác nhau là hai kiểu khác nhau. Không định nghĩa cả hai lần trong cùng một loader, và không dùng `Class.forName("demo.Calculator")` để hy vọng nó tự chọn đúng mảng byte. Xem [JVMS về tạo và nạp lớp](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-5.html#jvms-5.3).
+In the JVM, class identity is determined by name plus defining class loader. Two definitions with the same name but different loaders are distinct types. Do not define both in the same loader, and do not call `Class.forName("demo.Calculator")` expecting it to select the right byte array. See [JVMS on class creation and loading](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-5.html#jvms-5.3).
 
-`ByteLoader.define` gọi `defineClass` trực tiếp trên mảng byte, sau đó `resolveClass`. Chương trình tiếp tục tìm constructor, tìm phương thức và gọi chúng. Như vậy, phép thử không dừng ở việc thu được một đối tượng `Class<?>`. Xem [ClassLoader.defineClass và resolveClass](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassLoader.html).
+`ByteLoader.define` invokes `defineClass` directly on the byte array and then `resolveClass`. The program then locates the constructor and methods and invokes them. Thus, testing does not stop at merely obtaining a `Class<?>` object. See [ClassLoader.defineClass and resolveClass](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassLoader.html).
 
-Bài dùng phương thức public static với tham số và giá trị trả về là `int`, nên có thể so sánh kết quả mà không cần truyền các đối tượng `Calculator` qua ranh giới hai loader.
+The exercise uses public static methods taking and returning `int`, allowing results to be compared without passing `Calculator` instances across loader boundaries.
 
-Nếu mở rộng sang kiểu tự định nghĩa, đừng ép một đối tượng được tạo từ loader thứ nhất sang lớp cùng tên của loader thứ hai. Đó là hai kiểu khác nhau.
+If you extend to custom types, never cast an instance created from the first loader to the same-named class from the second loader. They are two separate types.
 
-## 8. Bài đối chứng: cố ý tạo bytecode sai
+## 8. Negative Control Case: Intentionally Producing Broken Bytecode
 
-Một bài thực hành xác minh nên có ít nhất một ca mà pipeline phải từ chối.
+A verification exercise should include at least one case that the pipeline must reject.
 
-### 8.1. Làm mất giá trị trên operand stack
+### 8.1. Dropping a Value from the Operand Stack
 
-Thử thay đoạn xử lý `IADD` bằng:
+Try replacing `IADD` handling with:
 
 ```java
 builder.iadd();
 builder.pop();
 ```
 
-Sau `IADD` có một kết quả `int`. `POP` loại kết quả đó. Ở lớp mẫu, lệnh tiếp theo cần lưu giá trị vào biến cục bộ nhưng stack đã rỗng:
+After `IADD`, there is one `int` result on the stack. `POP` discards that result. In the sample class, the next instruction expects to store a value into a local variable, yet the stack is empty:
 
 ```text
 iload_0       stack: [amount]
 iload_1       stack: [amount, adjustment]
 iadd          stack: [result]
 pop           stack: []
-istore_2      cần một int để lấy ra --> lỗi
+istore_2      needs an int to pop --> error
 ```
 
-Đây là lỗi cấu trúc luồng dữ liệu, khác với việc chọn nhầm cộng hay trừ. Phép đổi vẫn có thể tạo ra các byte có hình dạng là instruction, nhưng chuỗi đó không hợp lệ để thực thi.
+This is a data-flow structural error, unlike choosing addition vs. subtraction. The edit may still emit instruction-shaped bytes, yet the sequence is invalid to execute.
 
-### 8.2. Đoạn kiểm tra đối chứng
+### 8.2. Negative Verification Snippet
 
-Có thể thêm phương thức dưới đây vào `ClassFileLab` và gọi `demonstrateInvalidTransformation(original)` sau kiểm tra hành vi, trước bước ghi đầu ra hợp lệ:
+You can add the method below to `ClassFileLab` and call `demonstrateInvalidTransformation(original)` after behavioral checks, before writing the valid output:
 
 ```java
 private static void demonstrateInvalidTransformation(
@@ -634,105 +634,105 @@ private static void demonstrateInvalidTransformation(
 }
 ```
 
-Ca đối chứng có thể bị từ chối ngay khi sinh stack map hoặc chỉ được báo lỗi ở bước xác minh nếu tạo được mảng byte. Không yêu cầu lúc nào cũng phải nhận một `byte[]` hỏng rồi mới gọi verifier.
+The negative control case may be rejected during stack-map generation or reported during verification if bytes are produced. It is not required that a broken `byte[]` always be emitted before calling the verifier.
 
-Khi ghi báo cáo, lưu **giai đoạn và thông báo thực tế**. Nếu gặp lỗi thiếu dependency hoặc sai phiên bản class file, phải giải quyết lỗi môi trường; không tính lỗi đó là bằng chứng đã phát hiện đúng stack underflow.
+When documenting results, record the **actual stage and message**. If you encounter a missing dependency or class file version error, fix the environment issue first; do not count that error as proof of catching stack underflow.
 
-Tùy chọn sinh stack map và khả năng thất bại trong quá trình tạo mã được mô tả tại [ClassFile.StackMapsOption](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html).
+Stack-map generation options and code-generation failures are documented in [ClassFile.StackMapsOption](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html).
 
-### 8.3. Ca sai ngữ nghĩa nhưng vẫn hợp lệ
+### 8.3. Semantically Wrong Yet Structurally Valid Case
 
-Thử bỏ predicate và áp dụng transform cho mọi thân phương thức:
+Try removing the predicate and applying the transform to all method bodies:
 
 ```java
 ClassTransform.transformingMethodBodies(addToSubtract)
 ```
 
-Khi đó overload `adjust(I)I` cũng có thể bị đổi. Hãy dự đoán:
+Then the `adjust(I)I` overload may also be changed. Predict:
 
-- Verifier có phát hiện việc đổi sai yêu cầu này không?
-- `checkScope` dừng ở đâu?
-- Nếu bỏ `checkScope`, kiểm tra overload nào sẽ thất bại?
+- Will the verifier detect this violation of requirements?
+- Where does `checkScope` stop?
+- If `checkScope` is removed, which overload check fails?
 
-Ca này cho thấy pipeline cần cả xác minh bytecode và kiểm tra yêu cầu biến đổi. Không xem mọi ca thất bại là cùng một loại lỗi.
+This case shows why a pipeline needs both bytecode verification and requirement validation. Do not treat all failures as the same kind of error.
 
-## 9. Stack map, nhãn và phụ thuộc lớp khi mở rộng
+## 9. Stack Maps, Labels, and Class Dependencies When Extending
 
-### 9.1. Giữ phần tử không bị biến đổi
+### 9.1. Preserving Untransformed Elements
 
-Mọi nhãn, thông tin dòng và phần tử khác không được sửa phải đi qua nhánh `builder.with(element)`. Chỉ chuyển tiếp các `Instruction` rồi bỏ các phần tử khác có thể làm hỏng nhánh nhảy hoặc thông tin liên quan đến vùng mã.
+Every label, line-number entry, and other unmodified element must pass through `builder.with(element)`. Forwarding only `Instruction` instances and dropping other elements can corrupt branch targets or code-region metadata.
 
-Giải pháp tham khảo không tự tính offset nhảy hay viết lại `max_stack` và `StackMapTable` bằng tay. Stack map là dữ liệu dẫn xuất mà builder có thể tạo hoặc tái sử dụng khi tương thích.
+The reference solution does not manually recompute jump offsets or rewrite `max_stack` and `StackMapTable`. Stack maps are derived data that the builder can regenerate or reuse when compatible.
 
-Cần phân biệt hai việc:
+Distinguish two responsibilities:
 
-- Giữ các phần tử mô hình cần thiết để mô tả đúng thân phương thức.
-- Để API xử lý dữ liệu dẫn xuất theo tùy chọn đã chọn.
+- Preserving the model elements needed to accurately describe the method body.
+- Letting the API manage derived data according to selected options.
 
-Điều đó không có nghĩa mọi attribute tùy biến đều tự động được sửa đúng sau mọi phép biến đổi. Khi transformer tác động tới cấu trúc phức tạp hơn, phải xem lại chính sách xử lý attribute và bổ sung kiểm tra.
+That does not guarantee every custom attribute is automatically updated correctly after arbitrary transformations. When a transformer alters more complex structures, review attribute-handling policies and add corresponding checks.
 
-### 9.2. Reference type và class hierarchy resolver
+### 9.2. Reference Types and Class Hierarchy Resolver
 
-Lớp mẫu chủ yếu thao tác `int`, nên không có bài toán hợp nhất các kiểu tham chiếu phức tạp ở nhánh điều khiển.
+The sample class operates primarily on `int`, so there is no complex merging of reference types across control-flow branches.
 
-Nếu thêm logic với các lớp ứng dụng, interface hoặc nhiều nhánh tạo kiểu tham chiếu khác nhau, quá trình sinh stack map hoặc verify có thể cần thông tin quan hệ kế thừa. Resolver phải nhìn thấy đúng các kiểu của môi trường đích, nhất là khi công cụ phân tích chạy khác classpath hoặc class loader với ứng dụng.
+If you add logic involving application classes, interfaces, or branches producing distinct reference types, stack-map generation or verification may need inheritance hierarchy information. The resolver must see the types from the target environment, especially when the analysis tool runs under a different classpath or class loader from the application.
 
-Sử dụng `ClassFile.ClassHierarchyResolverOption` và `ClassHierarchyResolver` phù hợp khi có nhu cầu đó. Không chữa lỗi thiếu thông tin hierarchy bằng cách tắt mọi kiểm tra rồi coi đầu ra là hợp lệ. Xem [ClassHierarchyResolver](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassHierarchyResolver.html).
+Use `ClassFile.ClassHierarchyResolverOption` and an appropriate `ClassHierarchyResolver` when needed. Never work around missing hierarchy information by disabling all checks and treating the output as valid. See [ClassHierarchyResolver](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassHierarchyResolver.html).
 
-### 9.3. Thêm lời gọi phương thức là một bài toán lớn hơn
+### 9.3. Adding Method Invocations Is a Larger Problem
 
-Nếu thay phép cộng bằng một lời gọi helper, bạn cần kiểm tra thêm owner, descriptor, loại invocation, khả năng truy cập và dependency runtime của helper. Một helper tồn tại ở classpath của transformer chưa chắc tồn tại trong loader chạy lớp đã biến đổi.
+If you replace addition with a helper method call, you must also handle owner, descriptor, invocation kind, accessibility, and runtime availability of the helper. A helper present on the transformer's classpath may not exist in the loader executing the transformed class.
 
-Bài hiện tại tránh các yếu tố này để tập trung vào phân tích phương thức và xác minh một thay đổi nhỏ. Khi thêm chúng vào phạm vi transformer, hãy thêm cả ca kiểm thử liên kết và thực thi tương ứng.
+This lesson avoids those elements to focus on method analysis and verifying a small change. When adding them to a transformer's scope, add corresponding linking and execution tests.
 
-## 10. Bộ trường hợp kiểm tra cần nộp
+## 10. Test Case Matrix to Submit
 
-| Nhóm | Trường hợp | Kỳ vọng |
+| Group | Case | Expectation |
 |---|---|---|
-| Luồng chính | Đầu vào đúng lớp mẫu | Xuất tệp mới sau khi các bước kiểm tra đạt |
-| Chọn đích | Có hai overload cùng tên | Chỉ `adjust(II)I` thay đổi |
-| Nhánh dương | `adjust(10, 3)` | Gốc 13, mới 7 |
-| Nhánh bị chặn | `adjust(2, 5)` | Gốc 7, mới 0 |
-| Kết quả âm | `adjust(-5, 2)` | Cả hai trả 0 |
-| Biên zero | `adjust(0, 0)` | Cả hai trả 0 |
-| Biên số nguyên | `MAX_VALUE` và `MIN_VALUE` với tham số thứ hai là 1 | Khớp phép toán `int` và chặn âm |
-| Phương thức ngoài phạm vi | `adjust(4)` và constructor | Hành vi giữ như cũ |
-| Đích không phù hợp | Lớp không có descriptor đích hoặc không đúng một `IADD` | Dừng rõ ràng trước khi xuất |
-| Bytecode sai | Thêm `POP` sau `IADD` | Bị từ chối khi tạo mã hoặc xác minh |
-| Biến đổi vượt phạm vi | Áp dụng cho mọi overload | Scope check hoặc kiểm tra hành vi thất bại |
-| Tệp vào và ra trùng nhau | Cùng đường dẫn hoặc cùng tệp đã tồn tại | Dừng trước khi ghi |
+| Main flow | Valid input matching sample class | Writes new file after all checks pass |
+| Target selection | Two overloads with the same name | Only `adjust(II)I` changes |
+| Positive branch | `adjust(10, 3)` | Original 13, new 7 |
+| Clamped branch | `adjust(2, 5)` | Original 7, new 0 |
+| Negative result | `adjust(-5, 2)` | Both return 0 |
+| Zero boundary | `adjust(0, 0)` | Both return 0 |
+| Integer bounds | `MAX_VALUE` and `MIN_VALUE` with second arg 1 | Matches `int` arithmetic and negative clamping |
+| Out-of-scope methods | `adjust(4)` and constructor | Behavior remains unchanged |
+| Mismatched target | Class lacks target descriptor or lacks exactly one `IADD` | Stops clearly before writing |
+| Invalid bytecode | Append `POP` after `IADD` | Rejected during code generation or verification |
+| Out-of-scope edit | Apply transform to every overload | Scope check or behavioral check fails |
+| Identical input and output | Same path or same existing file | Stops before writing |
 
-Không chỉ kiểm tra một cặp giá trị mà cả bản gốc lẫn bản biến đổi đều trả zero. Những trường hợp đó không phân biệt được phép cộng với phép trừ.
+Do not test only pairs of inputs where both original and transformed classes return zero. Those cases fail to distinguish addition from subtraction.
 
-Với phương thức không có `Code`, bộ phân tích phải báo `code=false` mà không ném lỗi vì gọi `Optional.get()` vô điều kiện. Có thể thêm một lớp abstract hoặc native riêng làm đầu vào cho phần **phân tích**, nhưng lớp đó không phải đầu vào hợp lệ của phép biến đổi chuyên biệt `Calculator` trong lời giải.
+For methods without `Code`, the analyzer must report `code=false` without throwing on an unconditional `Optional.get()`. You may add a separate abstract or native class as input to the **analysis** stage, though such a class is not a valid input for the `Calculator`-specific transformation in the solution.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Cần xem lại |
+| Symptom | What to Revisit |
 |---|---|
-| Chỉ lọc theo tên `adjust` | Chưa phân biệt descriptor |
-| Verify trả danh sách rỗng nhưng kết quả sai | Thiếu kiểm tra hành vi hoặc thay sai phạm vi |
-| Bản sau vẫn chạy như bản trước | Chưa đổi opcode, chọn nhầm overload hoặc đã nạp nhầm định nghĩa lớp |
-| Gặp lỗi định nghĩa lớp hai lần | Dùng lại một defining class loader |
-| Nhãn hoặc nhánh điều kiện bị hỏng | Bỏ quên chuyển tiếp `CodeElement` không phải instruction |
-| Parse ban đầu thành công nhưng duyệt thân mới lỗi | Chưa tính đến việc parse lazy |
-| Không biên dịch được `java.lang.classfile` với `--release 22` | Công cụ đang dùng API chuẩn từ Java 24 |
-| Đọc được class file nhưng không chạy được công cụ trên JDK 22 | Nhầm phiên bản tệp đầu vào với phiên bản runtime của transformer |
-| Chạy lần hai trên đầu ra thì precondition thất bại | Phép đổi là một lần: đích không còn `IADD` dự kiến |
-| Dùng byte diff để kết luận mọi metadata đều giữ nguyên | Chưa chọn phép so sánh cấu trúc và hành vi phù hợp |
+| Filtering only by name `adjust` | Did not distinguish descriptors |
+| Verify returns empty list yet output is wrong | Missing behavioral checks or wrong scope edited |
+| Transformed class behaves like original | Failed to swap opcode, picked wrong overload, or loaded wrong class definition |
+| Duplicate class definition error | Reused the same defining class loader |
+| Labels or conditional branches broken | Forgot to forward non-instruction `CodeElement` items |
+| Initial parse succeeds yet traversing body fails | Overlooked lazy parsing |
+| Cannot compile `java.lang.classfile` with `--release 22` | Tool uses the standard API from Java 24 |
+| Can read class file yet cannot run tool on JDK 22 | Confused input file version with transformer runtime version |
+| Second run on output fails precondition | Transform is single-shot: target no longer has expected `IADD` |
+| Using byte diff to claim all metadata stayed intact | Did not choose proper structural and behavioral comparisons |
 
-Phép đổi tham khảo cố ý báo lỗi nếu áp dụng lại trên đầu ra. Nó không được thiết kế như một transform idempotent tự bỏ qua lớp đã xử lý. Nếu cần tính chất đó, hãy định nghĩa dấu hiệu nhận diện và hành vi lần chạy tiếp theo một cách tường minh.
+The reference transform intentionally fails if re-applied to its own output. It is not designed as an idempotent transform that skips already-processed classes. If idempotency is required, define an explicit marker and second-run behavior.
 
-## 12. Bài tập mở rộng và tiêu chí hoàn thành
+## 12. Extension Exercises and Completion Criteria
 
-Sau khi hoàn tất luồng chính, chọn một hướng mở rộng:
+After completing the main flow, pick one extension direction:
 
-1. **Báo cáo chi tiết hơn:** thống kê opcode theo từng phương thức, tách constructor và xử lý phương thức không có thân.
-2. **Kiểm tra operand:** mở rộng scope check để so sánh slot biến cục bộ, đích nhảy hoặc thông tin lời gọi khi biến đổi có thể tác động tới các dữ liệu này.
-3. **Chèn theo dõi thực thi:** thêm lời gọi một helper public static và kiểm tra dependency của helper trong loader thực thi.
-4. **Xử lý nhiều lớp:** ghi riêng trạng thái parse, build, verify và kiểm tra hành vi cho từng lớp; một lớp lỗi không được nhận nhãn thành công.
-5. **Kiểm tra tính lặp:** thiết kế rõ lần chạy thứ hai phải từ chối hay bỏ qua một lớp đã biến đổi, rồi viết ca kiểm tra cho lựa chọn đó.
+1. **Richer reporting:** summarize opcode counts per method, separate constructors, and handle bodyless methods.
+2. **Operand checking:** expand `checkScope` to compare local variable slots, branch targets, or invocation metadata when transformations can affect them.
+3. **Trace injection:** insert a call to a public static helper and test helper resolution inside the target execution loader.
+4. **Multi-class processing:** record parse, build, verify, and behavior results separately per class; one failing class must not receive a success label.
+5. **Repeatability testing:** decide explicitly whether a second run must reject or skip an already-transformed class, then write tests for that policy.
 
-Sản phẩm nộp gồm hai tệp nguồn, lớp gốc, lớp sau biến đổi, báo cáo phương thức trước và sau, chẩn đoán verify và kết quả các ca hành vi. Ghi phiên bản JDK biên dịch/chạy, các giá trị `--release`, lệnh đã dùng và kết quả ca đối chứng.
+Deliverables include both source files, the original class, the transformed class, before/after method reports, verification diagnostics, and behavioral test results. Record the compiler/runtime JDK versions, `--release` flags, exact commands run, and negative control results.
 
-Bài đạt yêu cầu khi bạn giải thích được vì sao phép đổi `IADD → ISUB` vẫn có thể hợp lệ với JVM, chứng minh đã chọn đúng phương thức, và cho thấy các kiểm tra hành vi phát hiện được những lỗi mà verifier không thể hiểu theo yêu cầu nghiệp vụ.
+The exercise is complete when you can explain why `IADD → ISUB` can still be valid to the JVM, prove the right method was targeted, and show how behavioral checks catch errors that the verifier cannot judge against business requirements.

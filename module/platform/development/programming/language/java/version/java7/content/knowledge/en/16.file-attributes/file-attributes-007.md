@@ -1,44 +1,44 @@
-# Thuộc tính DOS trên hệ thống tệp hỗ trợ trong Java
+# DOS Attributes on Supporting File Systems in Java
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong một công cụ làm việc với file, đôi khi các thuộc tính cơ bản như `size`, `lastModifiedTime` hoặc `isRegularFile` chưa đủ. Ví dụ: ứng dụng chạy trên một volume Windows cần biết một tệp đang được đánh dấu **ẩn**, **chỉ đọc**, **hệ thống** hoặc **archive** theo metadata của file-system provider; hoặc cần đánh dấu một tệp tạm là hidden, rồi khôi phục trạng thái ban đầu.
+In a file-handling tool, basic attributes such as `size`, `lastModifiedTime`, or `isRegularFile` are sometimes insufficient. For instance, an application running on a Windows volume may need to know whether a file is marked **hidden**, **read-only**, **system**, or **archive** according to the file-system provider's metadata; or it may need to mark a temporary file as hidden and then restore its initial state.
 
-Java NIO.2 có hai interface hiện hành, được giới thiệu từ **Java 7**:
+Java NIO.2 provides two current interfaces, introduced in **Java 7**:
 
-- **`java.nio.file.attribute.DosFileAttributes`**: giao diện **đọc** các thuộc tính cơ bản cùng bốn cờ DOS.
-- **`java.nio.file.attribute.DosFileAttributeView`**: giao diện xem và **cập nhật** các cờ DOS khi file system/provider hỗ trợ và cho phép thao tác.
+- **`java.nio.file.attribute.DosFileAttributes`**: interface for **reading** basic attributes plus the four DOS flags.
+- **`java.nio.file.attribute.DosFileAttributeView`**: interface for inspecting and **updating** DOS flags when supported by the file system/provider and permitted.
 
-Tên gọi “DOS attributes” xuất phát từ mô hình cờ thuộc tính truyền thống của hệ thống tệp. **Không vì tên gọi lịch sử mà coi API Java này là lỗi thời**: những API `DosFileAttributes`/`DosFileAttributeView` vẫn có trong Java hiện đại và vẫn thích hợp khi làm việc với **provider hỗ trợ DOS attribute view**. Tuy nhiên, **chúng không phải API metadata phổ quát cho tất cả filesystem**. Ứng dụng đa nền tảng phải kiểm tra khả năng hỗ trợ và có phương án thay thế hợp lý.
+The name “DOS attributes” comes from traditional file-system attribute flags. **Do not consider these Java APIs obsolete because of their historical name**: `DosFileAttributes`/`DosFileAttributeView` remain in modern Java and remain appropriate when working with **providers supporting the DOS attribute view**. However, **they are not universal metadata APIs across all file systems**. Cross-platform applications must check support and have sensible alternatives.
 
-Bài này giúp trả lời chính xác:
+This lesson answers accurately:
 
-1. Bốn cờ **`readOnly`, `hidden`, `system`, `archive`** có ý nghĩa gì và **không** có ý nghĩa gì?
-2. Làm sao phát hiện volume/provider có **DOS attribute view** hay không?
-3. Đọc các cờ bằng `Files.readAttributes` hoặc `DosFileAttributeView.readAttributes` như thế nào?
-4. Thay đổi cờ bằng `setReadOnly`, `setHidden`, `setSystem`, `setArchive` ra sao, và vì sao cần khôi phục giá trị cũ?
-5. Phân biệt các cờ này với **quyền bảo mật/ACL**, với `Files.isHidden` và với thuộc tính file cơ bản.
-6. Xử lý symbolic link, lỗi I/O, đồng thời, môi trường không hỗ trợ và kiểm thử thực tế thế nào?
+1. What do the four flags **`readOnly`, `hidden`, `system`, `archive`** mean and what do they **not** mean?
+2. How do you detect whether a volume/provider has the **DOS attribute view**?
+3. How do you read the flags with `Files.readAttributes` or `DosFileAttributeView.readAttributes`?
+4. How do you change flags using `setReadOnly`, `setHidden`, `setSystem`, and `setArchive`, and why should old values be restored?
+5. How do these flags differ from **security permissions/ACLs**, `Files.isHidden`, and basic file attributes?
+6. How do you handle symbolic links, I/O errors, concurrency, unsupported environments, and real-world testing?
 
-**Quy tắc chủ đạo:** Chỉ áp dụng chức năng DOS trên **hệ thống tệp hỗ trợ**. Không viết mã giả định rằng chạy Java trên Windows thì mọi volume/provider luôn hỗ trợ, hoặc chạy trên Unix thì chắc chắn không thể có DOS view. Khả năng được quyết định bởi **file system và provider đang gắn với `Path` cụ thể**.
+**Guiding rule:** Only apply DOS features on **supporting file systems**. Do not write code assuming running Java on Windows means every volume/provider supports it, or running on Unix means a DOS view can never exist. Capability is determined by the **file system and provider attached to the specific `Path`**.
 
-## 2. Nằm ở đâu trong Java NIO.2?
+## 2. Where Does It Fit in Java NIO.2?
 
-Những đối tượng và API liên quan có vai trò khác nhau:
+The related objects and APIs play different roles:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `Path` | Giá trị biểu diễn một đường dẫn thuộc `FileSystem` | `Path.of("reports", "result.bin")` |
-| `Files` | Thao tác I/O, đọc/ghi metadata, lấy file store và attribute view | `Files.readAttributes(path, DosFileAttributes.class)` |
-| `BasicFileAttributes` | Các thuộc tính cơ bản: loại tệp, size, timestamp, file key | `attrs.size()` |
-| `DosFileAttributes` | Mở rộng `BasicFileAttributes` bằng bốn cờ DOS | `attrs.isHidden()` |
-| `BasicFileAttributeView` | Cơ chế truy cập/cập nhật nhóm thuộc tính cơ bản | `readAttributes()` |
-| `DosFileAttributeView` | Mở rộng view cơ bản với các phương thức đặt cờ DOS | `view.setHidden(true)` |
-| `FileStore` | Biểu diễn một file store và hỗ trợ tra cứu loại view mà store cung cấp | `store.supportsFileAttributeView(...)` |
+| `Path` | Value representing a path within a `FileSystem` | `Path.of("reports", "result.bin")` |
+| `Files` | I/O operations, reading/writing metadata, obtaining file stores and attribute views | `Files.readAttributes(path, DosFileAttributes.class)` |
+| `BasicFileAttributes` | Basic attributes: file type, size, timestamps, file key | `attrs.size()` |
+| `DosFileAttributes` | Extends `BasicFileAttributes` with four DOS flags | `attrs.isHidden()` |
+| `BasicFileAttributeView` | Mechanism to access/update basic attribute group | `readAttributes()` |
+| `DosFileAttributeView` | Extends basic view with methods to set DOS flags | `view.setHidden(true)` |
+| `FileStore` | Represents a file store and supports querying views provided by the store | `store.supportsFileAttributeView(...)` |
 
-Các thuộc tính DOS gắn với metadata của **đối tượng filesystem**, không phải các field do chính object `Path` lưu. Tạo `Path` không tạo tệp và không tự đọc cờ DOS; truy vấn thuộc tính phải thực hiện qua provider bằng API `Files` hoặc attribute view.
+DOS attributes belong to metadata of the **file-system object**, not fields stored inside the `Path` object itself. Creating a `Path` does not create a file or read DOS flags; querying attributes must go through the provider via `Files` or an attribute view.
 
-### 2.1. Cấu trúc kế thừa
+### 2.1. Inheritance Hierarchy
 
 ```text
 BasicFileAttributes
@@ -56,72 +56,72 @@ BasicFileAttributeView
           + setArchive(boolean)
 ```
 
-Đây là **sơ đồ interface**, không phải mã Java. Vì `DosFileAttributes` mở rộng `BasicFileAttributes`, cùng một object thuộc tính DOS còn có `isRegularFile()`, `isDirectory()`, `size()`, `lastModifiedTime()`, `creationTime()`, `lastAccessTime()` và `fileKey()`.
+This is an **interface diagram**, not Java code. Because `DosFileAttributes` extends `BasicFileAttributes`, the same DOS attribute object also has `isRegularFile()`, `isDirectory()`, `size()`, `lastModifiedTime()`, `creationTime()`, `lastAccessTime()`, and `fileKey()`.
 
-**Giá trị học tập:** Không nhất thiết cần hai lần gọi metadata riêng biệt chỉ để lấy loại file và cờ DOS; khi view được hỗ trợ, `DosFileAttributes` đã bao gồm phần cơ bản. Tuy nhiên, không được mặc định mọi provider trả metadata theo một snapshot nguyên tử.
+**Learning takeaway:** You do not necessarily need two separate metadata calls just to obtain file type and DOS flags; when the view is supported, `DosFileAttributes` already includes the basic attributes. However, do not assume every provider returns metadata as an atomic snapshot.
 
-### 2.2. Phạm vi phiên bản Java
+### 2.2. Java Version Scope
 
-`DosFileAttributes`, `DosFileAttributeView`, `Files.readAttributes` và `FileStore.supportsFileAttributeView` là các thành phần của Java NIO.2 từ **Java 7** và vẫn áp dụng tới Java hiện đại. Đoạn code hoàn chỉnh ở bài dùng **Java 17+**, nhất là `Path.of` từ Java 11. Nếu cần tương thích source với Java 7/8, dùng `Paths.get` để xây dựng `Path` và điều chỉnh các API tiện ích xuất hiện ở phiên bản sau; không gọi API Java 11 rồi gắn nhãn “chạy trên Java 7”.
+`DosFileAttributes`, `DosFileAttributeView`, `Files.readAttributes`, and `FileStore.supportsFileAttributeView` are Java NIO.2 components since **Java 7** and remain valid into modern Java. Complete code snippets in this lesson use **Java 17+**, particularly `Path.of` from Java 11. If source compatibility with Java 7/8 is needed, construct paths with `Paths.get` and adjust utilities added in later versions; do not call Java 11 APIs and label them “runs on Java 7”.
 
-## 3. Bốn cờ DOS: cách hiểu chính xác
+## 3. The Four DOS Flags: Understanding Them Accurately
 
-| Cờ | Getter của `DosFileAttributes` | Setter của `DosFileAttributeView` | Ý nghĩa thường gặp |
+| Flag | `DosFileAttributes` Getter | `DosFileAttributeView` Setter | Common Meaning |
 | --- | --- | --- | --- |
-| Read-only | `isReadOnly()` | `setReadOnly(boolean)` | Metadata đánh dấu mục là chỉ đọc theo quy tắc DOS |
-| Hidden | `isHidden()` | `setHidden(boolean)` | Metadata đánh dấu mục là ẩn trong cách diễn giải của hệ thống hỗ trợ |
-| System | `isSystem()` | `setSystem(boolean)` | Metadata đánh dấu đối tượng thuộc loại hệ thống theo ngữ nghĩa của provider |
-| Archive | `isArchive()` | `setArchive(boolean)` | Metadata “archive bit”, thường liên quan quy trình đánh dấu đối tượng đã thay đổi/để sao lưu |
+| Read-only | `isReadOnly()` | `setReadOnly(boolean)` | Metadata marking an entry as read-only under DOS rules |
+| Hidden | `isHidden()` | `setHidden(boolean)` | Metadata marking an entry as hidden as interpreted by supporting systems |
+| System | `isSystem()` | `setSystem(boolean)` | Metadata marking an object as system-type per provider semantics |
+| Archive | `isArchive()` | `setArchive(boolean)` | “Archive bit” metadata, often tied to workflows marking objects as modified/for backup |
 
-Mỗi cờ được biểu diễn bằng `boolean`. Chúng là **metadata**, không phải một enum loại file; một regular file có thể đồng thời hidden và archive, hoặc nhiều cờ khác cùng lúc.
+Each flag is represented as a `boolean`. They are **metadata**, not a file-type enum; a regular file can be hidden and archive at the same time, or combine multiple flags simultaneously.
 
-### 3.1. `readOnly` không đồng nghĩa toàn bộ quyền bảo mật
+### 3.1. `readOnly` Does Not Equal Full Security Permissions
 
-`attrs.isReadOnly()` báo cờ DOS readonly. Nó **không phải** một câu trả lời đầy đủ cho “ai được đọc/ghi/xóa file này?”. File system có thể còn ACL, quyền sở hữu, chính sách mount, giới hạn của process hoặc quy tắc khác.
+`attrs.isReadOnly()` reports the DOS readonly flag. It **is not** a complete answer to “who can read/write/delete this file?”. File systems also enforce ACLs, ownership, mount policies, process limits, or other rules.
 
-Ví dụ, đừng suy ra:
+For instance, do not infer:
 
-- `isReadOnly() == false` có nghĩa người dùng hiện tại chắc chắn có quyền ghi.
-- `isReadOnly() == true` tương đương `Files.isWritable(path) == false` trong mọi filesystem.
-- Đặt `setReadOnly(true)` là một cơ chế thay thế cho phân quyền hoặc khóa file an toàn trước người dùng không tin cậy.
-- Bỏ read-only bằng `setReadOnly(false)` có nghĩa ứng dụng đã được phép sửa nội dung ở mọi nơi.
+- `isReadOnly() == false` means the current user definitely has write permission.
+- `isReadOnly() == true` is equivalent to `Files.isWritable(path) == false` across all file systems.
+- Setting `setReadOnly(true)` replaces authorization or securely locks a file against untrusted users.
+- Clearing read-only with `setReadOnly(false)` means the application is now allowed to modify contents everywhere.
 
-Cờ readonly có thể ảnh hưởng thao tác file theo hệ thống tệp, nhưng **không thay thế ACL/security model**. Nếu ứng dụng cần thực thi quyền, dùng cơ chế phân quyền đúng môi trường và để thao tác I/O thật báo lỗi khi không được phép.
+The readonly flag can affect file operations depending on the file system, yet **does not replace ACLs/security models**. When permissions must be enforced, use the environment's proper authorization mechanisms and let real I/O operations report errors when disallowed.
 
-### 3.2. `hidden` khác quy tắc “tên bắt đầu bằng dấu chấm”
+### 3.2. `hidden` Differs from the “Name Starts with a Dot” Rule
 
-`attrs.isHidden()` mô tả cờ **DOS hidden** khi DOS view được hỗ trợ. Nó khác với quy ước tên `.config` hoặc `.gitignore` thường thấy trên Unix.
+`attrs.isHidden()` describes the **DOS hidden** flag when the DOS view is supported. It differs from the `.config` or `.gitignore` naming convention common on Unix.
 
-Không nên nói rằng:
+Do not claim that:
 
 ```java
 path.getFileName().toString().startsWith(".")
 ```
 
-luôn tương đương `attrs.isHidden()`. Đoạn trên chỉ kiểm tra **ký tự đầu của tên**, không truy vấn DOS metadata.
+is always equivalent to `attrs.isHidden()`. That snippet only checks the **first character of the name**, without querying DOS metadata.
 
-Java còn có `Files.isHidden(path)`, nhưng phương thức này là một truy vấn **theo định nghĩa hidden của provider/OS**, không nhất thiết là phép thay thế bất biến cho cờ `DosFileAttributes.isHidden()` trên mọi nền tảng. Nếu mục tiêu nghiệp vụ là **cờ DOS**, dùng `DosFileAttributes`; nếu mục tiêu là “hệ thống coi mục này là hidden”, xem ý nghĩa `Files.isHidden` của provider.
+Java also provides `Files.isHidden(path)`, which queries **hidden status as defined by the provider/OS**, and is not necessarily a universal substitute for `DosFileAttributes.isHidden()` across all platforms. If the business requirement is the **DOS flag**, use `DosFileAttributes`; if the goal is “does the system treat this entry as hidden?”, examine the provider's `Files.isHidden` semantics.
 
-### 3.3. `system` là cờ hệ thống, không phải đặc quyền quản trị
+### 3.3. `system` Is a System Flag, Not Administrative Privilege
 
-`isSystem()` đọc một cờ metadata theo DOS attribute model. Nó **không chứng minh** file do hệ điều hành sở hữu, đang được bảo vệ tuyệt đối, hoặc ứng dụng có/không có quyền quản trị.
+`isSystem()` reads a metadata flag in the DOS attribute model. It **does not prove** the file is owned by the OS, strictly protected, or that the application has/lacks admin privileges.
 
-Thay đổi `setSystem` có thể ảnh hưởng cách phần mềm/OS diễn giải đối tượng; không dùng ví dụ học tập để đổi cờ system của file thật, file cấu hình hệ điều hành hoặc dữ liệu người dùng. Trong chương trình kiểm thử của bài, chúng ta **chỉ đọc** system flag và **không thay đổi** nó.
+Changing `setSystem` can affect how software/OS interprets the entry; never use learning exercises to flip the system flag on real files, OS config files, or user data. In this lesson's test program, we **only read** the system flag and **never change** it.
 
-### 3.4. `archive` không chứng minh file đã được sao lưu
+### 3.4. `archive` Does Not Prove a File Was Backed Up
 
-Cờ `archive` có lịch sử liên quan đến việc đánh dấu file cho quy trình sao lưu; một số phần mềm có thể bật/xóa bit này theo chính sách của chúng. Nhưng:
+The `archive` flag historically relates to marking files for backup workflows; some software sets or clears this bit per its own policy. However:
 
-- `isArchive() == true` **không chứng minh** file đã hoặc chưa được sao lưu trong một hệ thống backup cụ thể.
-- `isArchive() == false` **không chứng minh** backup là bản mới nhất.
-- Việc sao chép, ghi hoặc di chuyển có thể tác động tới cờ tùy filesystem/ứng dụng.
-- Một dịch vụ backup hiện đại có thể dùng snapshot, change journal, hash hoặc metadata nghiệp vụ riêng, thay vì coi archive bit là nguồn sự thật duy nhất.
+- `isArchive() == true` **does not prove** a file has or has not been backed up in a specific backup system.
+- `isArchive() == false` **does not prove** a backup is up to date.
+- Copying, writing, or moving can alter the flag depending on file system/application.
+- Modern backup services often use snapshots, change journals, hashes, or separate business metadata instead of relying on the archive bit as the sole source of truth.
 
-Chỉ dùng archive bit khi bạn biết rõ **hợp đồng với file system và quy trình vận hành**; không tự tạo tính đúng đắn của backup từ một boolean.
+Use the archive bit only when you know the exact **contract with the file system and operations workflow**; never derive backup correctness from a single boolean.
 
-## 4. Trước khi đọc: kiểm tra file store/provider có hỗ trợ không
+## 4. Before Reading: Check Whether the File Store/Provider Supports It
 
-**Đây là bước quan trọng nhất để viết mã đa nền tảng.** Một máy tính có thể dùng nhiều file store: ổ hệ thống, ổ ngoài, volume mạng, file system ảo hoặc provider được cài đặt. Hỗ trợ DOS view không thể suy ra chỉ từ tên OS.
+**This is the most important step for writing cross-platform code.** A machine can have multiple file stores: system drive, external drives, network volumes, virtual file systems, or installed providers. DOS view support cannot be deduced from OS name alone.
 
 ### 4.1. `FileStore.supportsFileAttributeView`
 
@@ -135,19 +135,19 @@ boolean supported = Files.getFileStore(path)
         .supportsFileAttributeView(DosFileAttributeView.class);
 ```
 
-Đây là **mã minh họa nằm trong một phương thức có xử lý `IOException`**; muốn gọi `getFileStore(path)` trong thực tế nên có đường dẫn phù hợp/tồn tại theo hợp đồng provider. `supported` cho biết file store tuyên bố hỗ trợ loại attribute view này.
+This is **illustrative code inside a method handling `IOException`**; in practice `getFileStore(path)` requires an existing/accessible path per provider contract. `supported` indicates whether the file store advertises support for this attribute view type.
 
-Không dùng:
+Do not use:
 
 ```java
 boolean supported = System.getProperty("os.name").contains("Windows");
 ```
 
-làm thay thế cho kiểm tra khả năng hỗ trợ. Đó là **đoạn cố ý không nên áp dụng**: nó vừa phụ thuộc chuỗi hệ điều hành, vừa bỏ qua sự khác nhau giữa các volume/provider.
+as a substitute for checking support. That is **intentionally non-recommended code**: it depends on an OS string and ignores differences across volumes and providers.
 
 ### 4.2. `Files.getFileAttributeView`
 
-Một cách tiếp cận trực tiếp khác:
+Another direct approach:
 
 ```java
 import java.nio.file.LinkOption;
@@ -158,29 +158,29 @@ DosFileAttributeView view = Files.getFileAttributeView(
         LinkOption.NOFOLLOW_LINKS);
 
 if (view == null) {
-    // File system/provider không cung cấp view này cho đường dẫn.
+    // File system/provider does not offer this view for the path.
 } else {
-    // Có thể đọc/cập nhật theo khả năng của view và quyền hiện tại.
+    // Can read/update per view capabilities and current permissions.
 }
 ```
 
-Đây là ví dụ ở trong phương thức có biến `path` kiểu `Path`. Khi không hỗ trợ view, kết quả có thể là `null`; **phải kiểm tra trước khi gọi `view.readAttributes()`**.
+This is an example inside a method with `Path path`. When the view is unsupported, the result can be `null`; **check it before calling `view.readAttributes()`**.
 
-### 4.3. Kiểm tra hỗ trợ không bảo đảm thao tác sẽ thành công
+### 4.3. Checking Support Does Not Guarantee Operations Succeed
 
-Cần tách ba mức:
+Separate three levels:
 
-1. **Khả năng provider/file store:** DOS view được khai báo có hỗ trợ hay không.
-2. **Khả năng đọc thuộc tính của mục cụ thể:** tệp còn tồn tại, provider truy cập được và người chạy đủ quyền hay không.
-3. **Khả năng cập nhật thuộc tính:** setter được cho phép trong hoàn cảnh hiện tại hay bị từ chối bởi quyền, file system, môi trường hoặc trạng thái đối tượng.
+1. **Provider/file-store capability:** whether the DOS view is declared supported.
+2. **Entry metadata readability:** whether the file exists, the provider is reachable, and the caller has sufficient permission.
+3. **Attribute updatability:** whether setters are permitted under current privileges, file system, environment, or object state.
 
-Ngay cả khi `supportsFileAttributeView` trả `true` hoặc có `view != null`, `readAttributes()` và các setter vẫn **có thể ném `IOException`**. Không coi bước capability check là cam kết quyền truy cập hoặc tính ổn định.
+Even when `supportsFileAttributeView` returns `true` or `view != null`, `readAttributes()` and setters **can still throw `IOException`**. Never treat a capability check as a guarantee of permissions or stability.
 
-**Fallback hợp lý:** nếu bài toán chỉ cần biết loại file, size hoặc modified time, có thể đọc `BasicFileAttributes` trên provider không hỗ trợ DOS. Nếu nghiệp vụ **bắt buộc** một cờ DOS, hãy báo rõ chức năng không hỗ trợ, không bịa giá trị `false` cho thuộc tính không đọc được.
+**Reasonable fallback:** if a task only needs file type, size, or modified time, read `BasicFileAttributes` on providers lacking DOS support. If business logic **requires** a DOS flag, clearly report unsupported functionality rather than fabricating `false` for unreadable attributes.
 
-## 5. Đọc theo typed API bằng `Files.readAttributes`
+## 5. Typed Reading via `Files.readAttributes`
 
-Khi đã biết DOS attribute view được hỗ trợ, có thể đọc tất cả thuộc tính bằng một lời gọi:
+Once you know the DOS attribute view is supported, read all attributes in one call:
 
 ```java
 import java.io.IOException;
@@ -193,7 +193,7 @@ static DosFileAttributes readDos(Path path) throws IOException {
 }
 ```
 
-Đây là **phương thức để đặt trong một lớp Java**. Trả về một object triển khai `DosFileAttributes`, cho phép đọc:
+This is a **method to place inside a Java class**. It returns an object implementing `DosFileAttributes`, letting you read:
 
 ```java
 boolean readOnly = attrs.isReadOnly();
@@ -205,11 +205,11 @@ boolean regular = attrs.isRegularFile();
 long bytes = attrs.size();
 ```
 
-Đoạn trên cần biến `attrs` kiểu `DosFileAttributes`. Không coi các getter là phép mở file nội dung; chúng trả về dữ liệu đã được provider đưa vào object attributes.
+This snippet requires `DosFileAttributes attrs`. Do not mistake getters for opening file contents; they return values populated into the attributes object by the provider.
 
-**Với provider không hỗ trợ DOS view**, lời gọi typed này có thể gây `UnsupportedOperationException`. Đây là lý do nên kiểm tra hỗ trợ trước hoặc xử lý trường hợp không có view một cách minh bạch.
+**On a provider lacking DOS view**, this typed call can throw `UnsupportedOperationException`. That is why checking support beforehand or handling missing views transparently is essential.
 
-### 5.1. Đọc qua view đã lấy
+### 5.1. Reading via an Obtained View
 
 ```java
 DosFileAttributeView view = Files.getFileAttributeView(
@@ -221,34 +221,34 @@ if (view != null) {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `throws IOException`. Đọc theo typed `Files.readAttributes` và qua `view.readAttributes()` đều phục vụ mục tiêu tương tự, nhưng view hữu ích khi muốn **đọc rồi thao tác các setter** trên cùng một nhóm API.
+This is an illustrative snippet inside a method declaring `throws IOException`. Typed `Files.readAttributes` and `view.readAttributes()` serve a similar goal, though the view is helpful when you want to **read and then call setters** through the same API object.
 
-### 5.2. Kết quả là metadata tại lúc truy vấn, không phải đối tượng tự cập nhật
+### 5.2. Result Is Metadata at Query Time, Not an Auto-Updating Object
 
-`DosFileAttributes attrs` là giá trị dữ liệu được **đọc** tại một thời điểm. Sau:
+`DosFileAttributes attrs` is a data snapshot **read** at one instant. After:
 
 ```java
 DosFileAttributes before = view.readAttributes();
 view.setHidden(true);
 ```
 
-object `before` không trở thành một “live view” mà tự đổi `before.isHidden()`. Muốn xem trạng thái mới, cần gọi:
+`before` does not become a “live view” that automatically changes `before.isHidden()`. To see the new state, call:
 
 ```java
 DosFileAttributes after = view.readAttributes();
 ```
 
-Phân biệt tên rất quan trọng: **`DosFileAttributeView`** là cơ chế truy cập thuộc tính, còn **`DosFileAttributes`** là object chứa kết quả đọc thuộc tính.
+Distinguishing the names is critical: **`DosFileAttributeView`** is the attribute-access mechanism, while **`DosFileAttributes`** holds the read result.
 
-### 5.3. Đọc thuộc tính trước và sau không phải giao dịch nguyên tử
+### 5.3. Reading Before and After Is Not an Atomic Transaction
 
-Nếu có một tiến trình khác thay đổi cờ giữa các lần đọc, `before` và `after` có thể khác ngoài dự kiến. Việc đọc nhiều thuộc tính trong một lời gọi cũng không được bảo đảm là một snapshot nguyên tử của mọi trường trên mọi provider.
+If another process modifies flags between reads, `before` and `after` can differ unexpectedly. Reading multiple attributes in one call is also not guaranteed to be an atomic snapshot across all fields on every provider.
 
-Không dùng `attrs.isReadOnly() == false` từ vài giây trước làm bảo đảm rằng lệnh ghi tiếp theo không thể bị từ chối.
+Do not use `attrs.isReadOnly() == false` from seconds ago as a guarantee that a subsequent write cannot be denied.
 
-## 6. Viết qua `DosFileAttributeView`
+## 6. Writing via `DosFileAttributeView`
 
-View hỗ trợ các phương thức:
+The view supports these methods:
 
 ```java
 view.setReadOnly(true);
@@ -257,11 +257,11 @@ view.setSystem(false);
 view.setArchive(true);
 ```
 
-Đây là **mã API minh họa**, không phải hướng dẫn chạy nguyên khối trên tệp bất kỳ: mỗi lệnh **thay đổi metadata thật** của đối tượng khi được cho phép. Với code production, chỉ thay cờ có lý do rõ ràng và quyền thao tác phù hợp.
+This is **illustrative API code**, not instructions to run wholesale on arbitrary files: each call **mutates real metadata** on the object when permitted. In production code, change flags only with a clear reason and proper authorization.
 
-Chữ ký đều có thể ném `IOException`. Nếu provider không hỗ trợ view, việc lấy view có thể trả `null`; nếu hỗ trợ nhưng người dùng không đủ quyền hoặc file bị thay đổi, setter cũng có thể thất bại.
+All signatures can throw `IOException`. If the provider does not support the view, fetching the view can return `null`; if supported yet the user lacks privileges or the file changes, setters can still fail.
 
-### 6.1. Thay đổi hidden trên tệp do ứng dụng sở hữu
+### 6.1. Toggling `hidden` on an Application-Owned File
 
 ```java
 DosFileAttributeView view = Files.getFileAttributeView(
@@ -282,42 +282,42 @@ if (view == null) {
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức khai báo `throws IOException`**, có biến `ownedFile` là `Path` của một tệp thử nghiệm mà ứng dụng được phép chỉnh metadata. Khối `finally` cố khôi phục giá trị ban đầu; khôi phục cũng có thể ném `IOException`, nên cần có chính sách xử lý nếu thất bại.
+This is an **illustrative snippet inside a method declaring `throws IOException`**, where `ownedFile` is a `Path` to a test file whose metadata the application is allowed to change. The `finally` block attempts to restore the original value; restoration can also throw `IOException`, so have a policy for handling restoration failures.
 
-**Không mặc định cờ hidden ban đầu là `false`.** Tệp vừa tạo có thể nhận metadata khác nhau theo file system và cách copy/move. Lưu giá trị gốc và khôi phục đúng giá trị đó thay vì ép về `false`.
+**Do not assume the initial hidden flag is `false`.** Newly created files can receive different metadata depending on file system and copy/move operations. Save the original value and restore that exact value rather than forcing `false`.
 
-### 6.2. Read-only và rủi ro khi thử nghiệm
+### 6.2. Read-Only and Risks During Experimentation
 
-`setReadOnly(true)` có thể làm một số thao tác ghi/xóa tệp thất bại tùy filesystem. Nếu đang học API, đừng bật read-only trên thư mục chứa dữ liệu thật hoặc file cần xóa ngay khi test. Nếu nghiệp vụ cần thay cờ này, hãy có kế hoạch khôi phục, xử lý lỗi và kiểm thử trên volume thực sự được hỗ trợ.
+`setReadOnly(true)` can cause subsequent file writes or deletions to fail depending on the file system. When learning the API, do not enable read-only on directories with real data or files that must be deleted immediately in tests. When business logic needs to set this flag, plan restoration, error handling, and testing on a truly supported volume.
 
-Ví dụ trong bài **chỉ đọc `isReadOnly()`**; không thay cờ read-only để tránh tạo một tệp tạm khó xóa hoặc ảnh hưởng một chính sách ngoài phạm vi thí nghiệm.
+The example in this lesson **only reads `isReadOnly()`**; it does not modify the read-only flag, avoiding temp files that are hard to delete or side effects outside the experiment.
 
-### 6.3. Không tùy tiện thay cờ system
+### 6.3. Do Not Arbitrarily Flip the `system` Flag
 
-`setSystem(boolean)` là thao tác hợp lệ của view khi có hỗ trợ, nhưng **thay đổi ý nghĩa metadata** trong hệ sinh thái ứng dụng/OS. Việc chuyển cờ system không biến file thường thành “file của hệ điều hành” theo nghĩa bảo mật; cũng không cấp hoặc thu hồi ACL.
+`setSystem(boolean)` is a valid view operation when supported, but **changes metadata semantics** in the application/OS ecosystem. Setting the system flag does not turn an ordinary file into an “operating system file” in a security sense, nor does it grant or revoke ACLs.
 
-Chỉ thao tác khi có yêu cầu nghiệp vụ và quyền sở hữu rõ ràng. Chương trình kiểm thử độc lập ở phần sau **không gọi `setSystem`**.
+Only use it with explicit business requirements and ownership. The standalone test program later in this lesson **does not call `setSystem`**.
 
-### 6.4. Archive bit phải theo hợp đồng với hệ thống backup
+### 6.4. Archive Bit Must Follow a Contract with the Backup System
 
-`setArchive(true/false)` có thể hữu ích khi tích hợp một quy trình được thiết kế sử dụng cờ archive. Nhưng nếu ứng dụng backup hiện đại dùng cơ chế khác, tự thay archive bit có thể làm nhiễu luồng sao lưu hoặc tạo ra kết luận sai về việc dữ liệu đã được backup.
+`setArchive(true/false)` can be useful when integrating with a workflow specifically designed around the archive flag. However, if a modern backup application uses another mechanism, flipping the archive bit yourself can confuse backup flows or yield false conclusions about whether data was backed up.
 
-Ví dụ thực hành chỉ đảo archive flag của **tệp tạm do chính chương trình tạo**, kiểm tra trạng thái rồi khôi phục. Không chạy những lệnh này trên dữ liệu sản xuất chỉ để thử API.
+The hands-on example only toggles the archive flag of **a temp file created by the program itself**, verifies state, and restores it. Never run these commands on production data just to experiment with the API.
 
-## 7. `NOFOLLOW_LINKS` và symbolic link
+## 7. `NOFOLLOW_LINKS` and Symbolic Links
 
-Đọc các thuộc tính của **mục tiêu mà một link trỏ tới** khác với đọc thuộc tính **chính entry link**.
+Reading attributes of **the target a link points to** differs from reading attributes of **the link entry itself**.
 
-### 7.1. Mặc định có thể theo symbolic link
+### 7.1. Default May Follow Symbolic Links
 
 ```java
 DosFileAttributes attrs =
         Files.readAttributes(path, DosFileAttributes.class);
 ```
 
-Trong ngữ cảnh một symbolic link có target hợp lệ, lời gọi không truyền `LinkOption` thường theo link để lấy thuộc tính của **đối tượng đích**, theo hợp đồng provider. Nếu path trỏ tới tệp thường qua link, `attrs.isRegularFile()` có thể là `true`, và cờ DOS phản ánh đối tượng provider đã thực sự truy vấn.
+When `path` is a symbolic link with a valid target, calling without `LinkOption` typically follows the link to retrieve attributes of **the target object**, per provider contract. If the path resolves to a regular file via a link, `attrs.isRegularFile()` can be `true`, and DOS flags reflect whichever object the provider actually queried.
 
-### 7.2. Yêu cầu không theo symbolic link
+### 7.2. Requesting Not to Follow Symbolic Links
 
 ```java
 import java.nio.file.LinkOption;
@@ -327,9 +327,9 @@ DosFileAttributes attrs =
                 LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là ví dụ trong phương thức có xử lý `IOException`. `NOFOLLOW_LINKS` yêu cầu thao tác trên entry phù hợp **mà không theo symbolic link**. Những attribute view và hành vi cụ thể đối với chính symbolic link vẫn phụ thuộc provider/file system.
+This is an example inside a method handling `IOException`. `NOFOLLOW_LINKS` requests operating on the appropriate entry **without following symbolic links**. Specific attribute views and behaviors on the symbolic link itself still depend on the provider/file system.
 
-Tương tự, lúc lấy view:
+Similarly, when obtaining the view:
 
 ```java
 DosFileAttributeView view = Files.getFileAttributeView(
@@ -338,51 +338,51 @@ DosFileAttributeView view = Files.getFileAttributeView(
         LinkOption.NOFOLLOW_LINKS);
 ```
 
-Chỉ gọi `view.readAttributes()` hoặc setter sau khi kiểm tra `view != null`.
+Call `view.readAttributes()` or setters only after verifying `view != null`.
 
-### 7.3. Một link có thể không có DOS view riêng
+### 7.3. A Link May Lack Its Own DOS View
 
-Không nên mặc định provider có khả năng đọc/ghi bốn cờ trên **chính symbolic link** chỉ vì file đích hỗ trợ DOS. Một provider có thể xử lý symlink theo cách riêng hoặc không hỗ trợ một tổ hợp thuộc tính/link option nhất định. Khi cần đảm bảo hành vi trên symlink, nên có integration test cho đúng hệ điều hành và loại volume.
+Do not assume a provider can read/write the four flags on **the symbolic link itself** simply because the target file supports DOS. Providers may handle symlinks differently or disallow certain combinations of attributes and link options. When symlink behavior must be guaranteed, write integration tests for the exact target OS and volume type.
 
-### 7.4. Không biến capability check thành security check
+### 7.4. Do Not Turn a Capability Check into a Security Check
 
-Giữa lúc kiểm tra một đường dẫn, đọc metadata và mở file, một tiến trình khác có thể thay đổi entry hoặc symbolic link (**TOCTOU — time-of-check/time-of-use**). `NOFOLLOW_LINKS` trong một lần đọc metadata **không khóa đối tượng** và không tạo sandbox bảo mật toàn diện.
+Between checking a path, reading metadata, and opening a file, another process can replace the entry or symbolic link (**TOCTOU — time-of-check/time-of-use**). `NOFOLLOW_LINKS` in a single metadata read **does not lock the object** and does not create a complete security sandbox.
 
-Đối với đầu vào không tin cậy, yêu cầu an toàn đường dẫn còn gồm root đáng tin, quyền truy cập, cách mở tệp, xử lý link, giới hạn tài nguyên và chính sách ownership. Cờ DOS **không được thiết kế để thay thế** các biện pháp này.
+For untrusted inputs, path security also requires trusted roots, access permissions, safe file opening, link handling, resource limits, and ownership policies. DOS flags **were not designed to replace** those measures.
 
-## 8. So sánh DOS attributes, Basic attributes, POSIX permissions và ACL
+## 8. Comparing DOS Attributes, Basic Attributes, POSIX Permissions, and ACLs
 
-| Nhu cầu | API phù hợp hơn | Không được nhầm |
+| Need | More Suitable API | Do Not Confuse |
 | --- | --- | --- |
-| Loại file, byte size, timestamp, file key | `BasicFileAttributes` | Không có getter `isHidden` DOS |
-| Bốn cờ readonly/hidden/system/archive trên filesystem có hỗ trợ | `DosFileAttributes` | Không phải quyền bảo mật đầy đủ |
-| Thay các cờ DOS | `DosFileAttributeView` | Không nên thay ACL thay thế |
-| Quyền POSIX như owner/group/permissions khi được hỗ trợ | `PosixFileAttributes`, `PosixFileAttributeView` | Không áp dụng mặc định cho mọi Windows provider |
-| Quyền ACL theo provider/hệ thống hỗ trợ | `AclFileAttributeView`, `AclEntry` | Không suy từ `isReadOnly()` |
-| Chỉ hỏi OS/provider coi file có hidden không | `Files.isHidden(path)` | Không phải getter DOS `isHidden()` phổ quát |
-| Muốn biết lệnh ghi có thành công | Thử thao tác I/O có xử lý lỗi | `isReadOnly()==false` không bảo đảm có quyền ghi |
+| File type, byte size, timestamps, file key | `BasicFileAttributes` | Has no DOS `isHidden` getter |
+| Four flags: readonly/hidden/system/archive on supporting file systems | `DosFileAttributes` | Not full security permissions |
+| Changing DOS flags | `DosFileAttributeView` | Should not replace ACLs |
+| POSIX permissions like owner/group/permissions when supported | `PosixFileAttributes`, `PosixFileAttributeView` | Not assumed present on every Windows provider |
+| ACL permissions on supporting providers/systems | `AclFileAttributeView`, `AclEntry` | Not inferred from `isReadOnly()` |
+| Simply asking whether OS/provider considers a file hidden | `Files.isHidden(path)` | Not a universal DOS `isHidden()` getter |
+| Knowing if a write command will succeed | Attempt I/O with error handling | `isReadOnly()==false` does not guarantee write access |
 
-Các view có thể **được hỗ trợ đồng thời** hoặc chỉ một phần tùy provider. Đừng suy rằng một volume có DOS view thì không thể có ACL, hoặc có POSIX view thì bắt buộc không có DOS view.
+Views may be **supported simultaneously** or only partially depending on the provider. Do not assume that a volume with a DOS view cannot have ACLs, or that having a POSIX view forbids a DOS view.
 
-### 8.1. `Files.isWritable` khác `isReadOnly` DOS
+### 8.1. `Files.isWritable` Differs from DOS `isReadOnly`
 
-`Files.isWritable(path)` là phép thử khả năng ghi theo provider với các giới hạn của kiểm tra. Nó có thể trả `false` nếu không xác định được quyền; và kết quả vẫn có thể thay đổi trước khi ghi thật.
+`Files.isWritable(path)` is a provider-level writability probe with the inherent limitations of checks. It can return `false` when permissions cannot be determined, and the result can still change before the actual write.
 
-`attrs.isReadOnly()` chỉ báo **DOS attribute bit**. Hai API trả lời **những câu hỏi khác nhau**, có thể ảnh hưởng lẫn nhau nhưng không có bảo đảm luôn là phủ định chính xác của nhau.
+`attrs.isReadOnly()` reports only the **DOS attribute bit**. The two APIs answer **different questions**; they can influence each other, yet there is no guarantee they are exact logical negations of one another.
 
-### 8.2. Không lấy tên file thay cho hidden flag
+### 8.2. Do Not Substitute Filenames for the Hidden Flag
 
-Một file bắt đầu bằng `.` trong tên nhưng không có DOS hidden bit (hoặc không có DOS view) có thể được xem là ẩn theo một quy ước platform. Một file tên bình thường lại có thể mang DOS hidden bit trên provider hỗ trợ. Vì thế khi viết một công cụ quản lý file đa nền tảng, phải xác định câu hỏi nghiệp vụ:
+A file whose name starts with `.` without a DOS hidden bit (or without a DOS view) can be considered hidden under one platform convention. A normally named file can carry the DOS hidden bit on a supporting provider. When building a cross-platform file manager, pin down the business question:
 
-- **“Có cờ DOS hidden?”** → truy vấn `DosFileAttributes.isHidden` với capability check.
-- **“Có được xem là hidden theo OS/provider?”** → nghiên cứu `Files.isHidden` theo hệ thống.
-- **“Tên có bắt đầu bằng dấu chấm?”** → kiểm tra `getFileName` như một quy tắc đặt tên riêng.
+- **“Does it have the DOS hidden flag?”** -> query `DosFileAttributes.isHidden` with capability checking.
+- **“Is it considered hidden by the OS/provider?”** -> check `Files.isHidden` per system semantics.
+- **“Does its name start with a dot?”** -> inspect `getFileName` as a dedicated naming rule.
 
-Ba lựa chọn không thể hoán đổi vô điều kiện.
+These three options are not unconditionally interchangeable.
 
-## 9. API dựa trên tên thuộc tính `"dos:*"`
+## 9. Attribute-Name-Based APIs: `"dos:*"`
 
-Bên cạnh typed interface, Java NIO.2 còn có overload nhận tên thuộc tính dạng chuỗi. Với provider có DOS view:
+Alongside typed interfaces, Java NIO.2 provides overloads accepting string attribute names. On a provider with a DOS view:
 
 ```java
 import java.nio.file.Files;
@@ -392,17 +392,17 @@ Object value = Files.getAttribute(path, "dos:hidden");
 boolean hidden = (Boolean) value;
 ```
 
-Đây là **đoạn minh họa** trong phương thức có biến `path` phù hợp, hỗ trợ DOS và có xử lý `IOException`. Cách gọi này trả về `Object` nên cần biết tên thuộc tính và kiểu dữ liệu trước khi ép kiểu.
+This is an **illustrative snippet** inside a method with an appropriate `path` supporting DOS and `IOException` handling. This call returns `Object`, so you must know the attribute name and data type before casting.
 
-Có thể cập nhật:
+Updating is possible:
 
 ```java
 Files.setAttribute(path, "dos:hidden", Boolean.TRUE);
 ```
 
-Nhưng lệnh thực sự **sửa metadata**, nên chỉ dùng trên file có quyền sở hữu/được phép chỉnh cờ. Đừng coi nó là API “gắn nhãn hidden trong Java” mà không đổi gì trên hệ thống tệp.
+However, this statement actually **modifies metadata**, so use it only on files you own or are authorized to modify. Do not think of it as an API to “tag hidden in Java” without changing anything on the file system.
 
-Đọc một nhóm thuộc tính:
+Reading a group of attributes:
 
 ```java
 java.util.Map<String, Object> values =
@@ -410,31 +410,31 @@ java.util.Map<String, Object> values =
                 "dos:readonly,hidden,system,archive");
 ```
 
-Đây là đoạn minh họa khi view `dos` được hỗ trợ. Các tên chuỗi của thuộc tính theo hợp đồng provider/API, khác tên Java getter: ví dụ **`readonly`** trong attribute string còn getter typed là **`isReadOnly()`**.
+This is an illustrative snippet when the `dos` view is supported. String attribute names follow the provider/API contract and differ from Java getter names: for instance, **`readonly`** in the attribute string versus **`isReadOnly()`** as the typed getter.
 
-**Nên chọn API nào?**
+**Which API should you choose?**
 
-- **Typed `DosFileAttributes`**: thường rõ ràng hơn, compiler kiểm tra tên getter/kiểu dữ liệu, thích hợp khi ứng dụng cần đủ nhóm thuộc tính DOS.
-- **Typed `DosFileAttributeView`**: phù hợp khi cần đọc rồi sửa cờ bằng setter có tên rõ.
-- **String-based `getAttribute/setAttribute/readAttributes`**: hữu ích khi code cần chọn thuộc tính động hoặc tích hợp một giao thức cấu hình, nhưng phải cẩn thận với tên, ép kiểu và provider support.
+- **Typed `DosFileAttributes`**: usually clearer, compiler checks getter names/types, suitable when the app needs the full set of DOS attributes.
+- **Typed `DosFileAttributeView`**: suitable when reading and then changing flags via clearly named setters.
+- **String-based `getAttribute/setAttribute/readAttributes`**: useful when code must pick attributes dynamically or integrate a config protocol, while requiring care with names, casts, and provider support.
 
-Không dùng `Files.readAttributes(path,"dos:*")` trên mọi filesystem mà không kiểm tra hỗ trợ. Với provider thiếu DOS view, thao tác có thể ném `UnsupportedOperationException`.
+Do not call `Files.readAttributes(path,"dos:*")` on arbitrary file systems without checking support. On providers lacking the DOS view, it can throw `UnsupportedOperationException`.
 
-## 10. Ví dụ Java 17+ hoàn chỉnh, có fallback khi không hỗ trợ DOS
+## 10. Complete Java 17+ Example with Fallback When DOS Is Unsupported
 
-Ví dụ này:
+This example:
 
-1. Tạo một thư mục tạm và file nhị phân `sample.bin` gồm ba byte, không đụng tới dữ liệu bên ngoài.
-2. Hỏi file store có hỗ trợ `DosFileAttributeView` không.
-3. Lấy view với `NOFOLLOW_LINKS`; nếu không hỗ trợ, **bỏ các thao tác DOS** chứ không ép một giá trị giả.
-4. Nếu hỗ trợ, đọc bằng `DosFileAttributes`, xác nhận loại file, byte size, timestamp và bốn getter.
-5. Đảo cờ **hidden** và **archive** trên **file tạm riêng**, kiểm tra bằng một lần đọc mới.
-6. Trong `finally`, trả hai cờ về **giá trị ban đầu**, rồi xóa file và thư mục tạm.
-7. Không chỉnh `readOnly` hoặc `system` để giảm tác động phụ không cần thiết.
+1. Creates a temp directory and a 3-byte binary file `sample.bin`, touching no external data.
+2. Asks the file store whether `DosFileAttributeView` is supported.
+3. Obtains the view with `NOFOLLOW_LINKS`; if unsupported, **skips DOS operations** rather than fabricating values.
+4. If supported, reads via `DosFileAttributes`, confirming file type, byte size, timestamps, and the four getters.
+5. Flips **hidden** and **archive** on **its own temp file**, verifying with a fresh read.
+6. In `finally`, restores both flags to their **original values**, then deletes the temp file and temp directory.
+7. Does not change `readOnly` or `system`, minimizing unnecessary side effects.
 
-**Lưu ý:** Đọc view khả dụng **không bảo đảm** tài khoản được phép cập nhật cờ. Nếu setter bị từ chối hoặc hệ thống tệp có vấn đề, chương trình vẫn có thể ném `IOException`; đây là hành vi đúng khi không thể đảm bảo cập nhật/khôi phục.
+**Note:** Seeing the view available **does not guarantee** the account is permitted to update flags. If setters are denied or the file system fails, the program can still throw `IOException`; that is the right behavior when update/restoration cannot be assured.
 
-Tạo file **`DosAttributeDemo.java`**:
+Create **`DosAttributeDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -507,14 +507,14 @@ public final class DosAttributeDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 DosAttributeDemo.java
 java DosAttributeDemo
 ```
 
-**Stdout chính xác đã kiểm thử trên môi trường Windows có DOS attribute view:**
+**Exact stdout verified on a Windows environment with DOS attribute view:**
 
 ```text
 DOS store supported = true
@@ -529,7 +529,7 @@ flags restored = true
 cleanup = done
 ```
 
-Trên file system **không hỗ trợ DOS view**, nhánh đúng dự kiến là:
+On a file system **without DOS view support**, the expected branch prints:
 
 ```text
 DOS store supported = false
@@ -537,82 +537,82 @@ DOS attributes = unavailable
 cleanup = done
 ```
 
-Khối output trên là **mô tả nhánh xử lý theo điều kiện**, không phải kết quả thực nghiệm trên một provider không hỗ trợ. Kết quả cụ thể của phép `supportsFileAttributeView` và việc lấy view do môi trường quyết định; không được mặc định mọi filesystem phi Windows bắt buộc in đúng ba dòng này.
+That output block **describes the conditional branch**, not an empirical run on an unsupported provider. The concrete result of `supportsFileAttributeView` and obtaining the view depends on the environment; never assume every non-Windows file system must print those exact three lines.
 
-### 10.1. Vì sao không in bốn giá trị cờ ban đầu?
+### 10.1. Why Not Print the Four Initial Flag Values?
 
-Một file mới có thể được provider gán archive bit theo chính sách, và các cờ khác cũng có thể khác nhau theo môi trường. Thay vì hardcode rằng bốn cờ luôn `false`, chương trình kiểm tra getter hoạt động, rồi lưu đúng trạng thái **trước khi cập nhật**.
+A new file can receive an archive bit from the provider according to policy, and other flags can also vary by environment. Rather than hardcoding all four flags as `false`, the program checks that the getters work, then saves the exact state **before updating**.
 
-Câu `four flags readable = true` trong test thể hiện hai cách đọc trên cùng file tạm trong môi trường không có tác nhân khác can thiệp đã khớp; nó **không** tuyên bố một byte pattern cố định cho bốn cờ trên mọi máy.
+`four flags readable = true` in the test shows that two reads on the same temp file without external interference agree; it **does not** assert a fixed bit pattern for the four flags across every machine.
 
-### 10.2. Vì sao chỉ đảo hidden và archive?
+### 10.2. Why Toggle Only `hidden` and `archive`?
 
-Đó là hai cờ phù hợp để minh họa setter trên file tạm và khôi phục. `setReadOnly(true)` có thể làm thao tác dọn tệp khác đi theo platform; `setSystem(true)` có ý nghĩa riêng và không cần thiết cho mục tiêu test.
+Those two flags suit demonstrating setters on a temp file and restoring them. `setReadOnly(true)` can alter file-cleanup behavior across platforms; `setSystem(true)` carries special semantics unnecessary for the test's goal.
 
-Mặc dù hidden/archive thường cập nhật được trên Windows file store, mã vẫn để ngoại lệ I/O truyền lên nếu setter bị từ chối. Không viết `catch(IOException)` rồi báo “changed = true” khi việc ghi metadata đã thất bại.
+Although hidden/archive can usually be updated on Windows file stores, the code still lets I/O exceptions propagate if setters are denied. Never write `catch(IOException)` and report “changed = true” when metadata writes failed.
 
-### 10.3. Vì sao dùng `LinkOption.NOFOLLOW_LINKS`?
+### 10.3. Why Use `LinkOption.NOFOLLOW_LINKS`?
 
-File fixture là tệp thường, nhưng việc truyền tùy chọn giúp người đọc nhận ra rằng **follow links là một phần của chính sách truy cập metadata**. Trong ứng dụng dùng input không tin cậy, cần thêm các biện pháp kiểm soát directory và quyền, chứ không coi `NOFOLLOW_LINKS` đơn lẻ là sandbox.
+The fixture file is a regular file, yet passing the option reminds readers that **link-following is part of metadata-access policy**. In applications handling untrusted inputs, add directory and permission controls rather than treating `NOFOLLOW_LINKS` alone as a sandbox.
 
-### 10.4. Vì sao có hai lớp `finally`?
+### 10.4. Why Have Two Nested `finally` Blocks?
 
-`finally` bên trong cố trả cờ hidden/archive về trạng thái gốc khi các bước thay đổi đã bắt đầu. `finally` bên ngoài cố xóa **duy nhất file và thư mục do chương trình tạo**.
+The inner `finally` attempts to restore hidden/archive to their original state once modifications have started. The outer `finally` attempts to delete **only the file and directory created by the program**.
 
-Nếu việc khôi phục cờ gặp lỗi, `IOException` vẫn có thể được ném; tiến trình dọn file có thể thành công hoặc thất bại tùy môi trường. Một chương trình quản lý tài nguyên quan trọng cần ghi nhận cả lỗi chính lẫn lỗi cleanup thay vì nuốt chúng.
+If flag restoration fails, `IOException` can still be thrown; file cleanup may succeed or fail depending on the environment. Programs managing critical resources should record both primary and cleanup errors instead of swallowing them.
 
-### 10.5. Điều gì xảy ra nếu volume không hỗ trợ?
+### 10.5. What Happens If the Volume Lacks Support?
 
-Khi capability check hoặc view không sẵn có, ví dụ **không gọi `DosFileAttributes.class` hoặc setter**. Đây là fallback có chủ đích. Một ứng dụng khác có thể đưa ra thông báo “chức năng này chỉ hoạt động khi file store hỗ trợ DOS attributes” hoặc sử dụng `BasicFileAttributes` nếu chỉ cần size, type và timestamp.
+When capability checks or the view are unavailable, the example **does not call `DosFileAttributes.class` or any setters**. This is an intentional fallback. Another application might display “this feature works only when the file store supports DOS attributes” or fall back to `BasicFileAttributes` if only size, type, and timestamps are needed.
 
-**Không viết code tạo `DosFileAttributes` giả với mọi cờ `false`** cho môi trường unsupported, vì làm mất thông tin “không hỗ trợ” và dễ tạo quyết định nghiệp vụ sai.
+**Do not write code constructing a fake `DosFileAttributes` with all flags `false`** on unsupported environments, as that loses the “unsupported” signal and leads to bad business decisions.
 
-## 11. Những phương thức getter còn thừa hưởng từ `BasicFileAttributes`
+## 11. Getter Methods Inherited from `BasicFileAttributes`
 
-Vì `DosFileAttributes extends BasicFileAttributes`, bạn có thể lấy thêm:
+Because `DosFileAttributes extends BasicFileAttributes`, you also have:
 
-| Phương thức | Ý nghĩa | Điểm cần nhớ |
+| Method | Meaning | Key Point |
 | --- | --- | --- |
-| `isRegularFile()` | Đối tượng được nhận diện là regular file | Không suy từ tên có phần mở rộng |
-| `isDirectory()` | Đối tượng được nhận diện là thư mục | Có thể khác khi follow symlink |
-| `isSymbolicLink()` | Đối tượng là symbolic link ở mức được truy vấn | Hiểu `NOFOLLOW_LINKS` |
-| `isOther()` | Loại entry khác các nhóm cơ bản | Không suy ra quyền truy cập |
-| `size()` | Kích thước logic theo byte do provider báo | Không phải số ký tự hay dung lượng block vật lý |
-| `lastModifiedTime()` | `FileTime` sửa lần cuối | Độ phân giải và chính sách cập nhật tùy provider |
-| `lastAccessTime()` | `FileTime` truy cập lần cuối | Có thể không được hỗ trợ/cập nhật thường xuyên |
-| `creationTime()` | `FileTime` tạo file, có thể fallback | Không phải timestamp nghiệp vụ bất biến |
-| `fileKey()` | Provider-defined identity, có thể `null` | Không phải ID toàn cầu |
+| `isRegularFile()` | Object is identified as a regular file | Do not infer from file extension |
+| `isDirectory()` | Object is identified as a directory | May differ when following symlinks |
+| `isSymbolicLink()` | Object is a symbolic link at the queried level | Understand `NOFOLLOW_LINKS` |
+| `isOther()` | Entry type other than the basic categories | Does not imply access permissions |
+| `size()` | Logical size in bytes reported by the provider | Not character count or physical block allocation |
+| `lastModifiedTime()` | Last modified `FileTime` | Resolution and update policy depend on provider |
+| `lastAccessTime()` | Last access `FileTime` | May not be supported or updated frequently |
+| `creationTime()` | Creation `FileTime`, possibly fallback | Not an immutable business timestamp |
+| `fileKey()` | Provider-defined identity, may be `null` | Not a global ID |
 
-Có thể dùng `attrs.isDirectory()` và `attrs.isHidden()` trong cùng một biểu thức, nhưng đừng suy ra hidden flag làm cho directory không thể bị duyệt hay không thể được chương trình nhìn thấy; việc liệt kê hay đọc directory vẫn chịu quyền và chính sách OS riêng.
+You can combine `attrs.isDirectory()` and `attrs.isHidden()` in the same expression, yet do not assume the hidden flag prevents a directory from being traversed or seen by programs; directory listing and reading remain governed by separate OS permissions and policies.
 
-### 11.1. Đọc nhiều thuộc tính không tự bảo đảm nhất quán toàn file
+### 11.1. Reading Multiple Attributes Does Not Guarantee Whole-File Consistency
 
-Một object `attrs` đã đọc **không tự thay đổi** khi file bị writer khác sửa. Bốn cờ DOS, size và timestamps có thể thay đổi ở những thời điểm khác nhau. Nếu cần xác minh trạng thái sau khi cập nhật, **đọc lại**. Nếu cần một thao tác nguyên tử nhiều cờ, API setter riêng lẻ **không bảo đảm giao dịch toàn bộ bốn cờ**.
+A previously read `attrs` object **does not update itself** when another writer modifies the file. The four DOS flags, size, and timestamps can change at different times. If you need to verify state after an update, **read again**. If an atomic multi-flag update is needed, individual setters **do not guarantee a transaction across all four flags**.
 
-### 11.2. Giá trị `fileKey` không thay cho DOS flags
+### 11.2. `fileKey` Does Not Replace DOS Flags
 
-`fileKey` là thông tin định danh do provider cung cấp và có thể `null`; còn DOS flags là những thuộc tính trạng thái. Không dùng sự hiện diện của file key làm bằng chứng rằng DOS view được hỗ trợ, và không coi `setArchive` làm thay đổi danh tính tệp.
+`fileKey` is provider-supplied identity info and may be `null`; DOS flags are state attributes. Never use the presence of a file key as proof that the DOS view is supported, and never think `setArchive` alters file identity.
 
-## 12. Ngoại lệ và khả năng thất bại
+## 12. Exceptions and Failure Modes
 
-Những tình huống cần phân biệt:
+Cases to distinguish:
 
-| Sự cố | Loại biểu hiện có thể gặp | Cách ứng xử |
+| Incident | Possible Symptom | Handling |
 | --- | --- | --- |
-| DOS view không được provider hỗ trợ | `view == null` hoặc `supportsFileAttributeView == false`; typed/string API có thể `UnsupportedOperationException` | Nhánh unsupported rõ ràng hoặc dừng tính năng bắt buộc |
-| File bị xóa hoặc đường dẫn không tồn tại | `NoSuchFileException` / `IOException` khác theo provider | Xác minh ngữ cảnh thao tác; không coi là unsupported |
-| Quyền truy cập bị từ chối | `AccessDeniedException`, `FileSystemException` hoặc `IOException` | Không tự nâng quyền, ghi nhận lỗi |
-| File system/thiết bị gặp lỗi | `IOException` | Xử lý failure, không thông báo cập nhật thành công |
-| Chuỗi đường dẫn không hợp lệ trước khi I/O | `InvalidPathException` (unchecked) | Xử lý tại ranh giới nhận tên đường dẫn |
-| Thao tác setter bị từ chối dù view có sẵn | Thường `IOException`, tùy provider | Không coi read support là write permission |
-| Đường dẫn thay đổi giữa kiểm tra và dùng | Có thể nhận metadata khác hoặc lỗi I/O | Xử lý race/TOCTOU |
-| Lỗi khi khôi phục cờ hoặc xóa fixture | `IOException` khi cleanup | Ghi nhận đầy đủ; tránh làm mất lỗi chính |
+| DOS view unsupported by provider | `view == null` or `supportsFileAttributeView == false`; typed/string APIs may throw `UnsupportedOperationException` | Explicit unsupported branch or halt mandatory feature |
+| File deleted or path missing | `NoSuchFileException` / other `IOException` per provider | Verify operational context; do not treat as unsupported |
+| Access denied | `AccessDeniedException`, `FileSystemException`, or `IOException` | Do not escalate privileges; record error |
+| File system/device failure | `IOException` | Handle failure; do not report update success |
+| Invalid path string before I/O | `InvalidPathException` (unchecked) | Handle at path-input boundary |
+| Setter denied despite view being available | Usually `IOException`, per provider | Do not equate read support with write permission |
+| Path changed between check and use | May observe different metadata or I/O error | Handle races/TOCTOU |
+| Error restoring flags or deleting fixture | `IOException` during cleanup | Record fully; avoid losing the primary error |
 
-**Cần phân loại đúng:** “không có attribute view” khác “không đủ quyền đọc metadata”. Hai trường hợp không nên bị gộp thành một giá trị boolean `false`.
+**Classify accurately:** “no attribute view” differs from “insufficient permission to read metadata”. Those two cases should never collapse into a single boolean `false`.
 
-### 12.1. Không nhận diện ngoại lệ bằng chuỗi message
+### 12.1. Do Not Identify Exceptions by Message Strings
 
-Không dùng:
+Do not write:
 
 ```java
 if (ex.getMessage().contains("not supported")) {
@@ -620,11 +620,11 @@ if (ex.getMessage().contains("not supported")) {
 }
 ```
 
-làm chiến lược xác định provider support: thông điệp lỗi có thể khác OS, ngôn ngữ hoặc implementation. Đây là **đoạn cố ý không nên áp dụng**. Ưu tiên capability check, `null` view, kiểu exception và thông tin có cấu trúc.
+as a strategy to detect provider support: error messages vary by OS, locale, and implementation. This is **intentionally non-recommended code**. Prefer capability checks, `null` view checks, exception types, and structured info.
 
-### 12.2. Thứ tự catch khi có chính sách riêng
+### 12.2. Catch Order When Policies Differ
 
-Nếu muốn xử lý lỗi đọc metadata theo loại cụ thể:
+To handle metadata read errors by specific type:
 
 ```java
 try {
@@ -643,46 +643,46 @@ try {
 }
 ```
 
-Đây là **mã minh họa trong phương thức có `throws IOException`**, sau khi biết view có hỗ trợ. Các catch đi từ loại cụ thể đến `IOException`. Nếu muốn phân biệt thêm `UnsupportedOperationException` (unchecked), xử lý ở boundary phù hợp, đừng đánh đồng với `NoSuchFileException`.
+This is **illustrative code inside a method declaring `throws IOException`**, after knowing the view is supported. Catch clauses order from specific subtypes to `IOException`. If you also want to distinguish `UnsupportedOperationException` (unchecked), handle it at an appropriate boundary rather than conflating it with `NoSuchFileException`.
 
-### 12.3. Capability check cũng có thể thay đổi
+### 12.3. Capability Checks Can Also Change
 
-`FileStore` và các đối tượng tệp có thể thay đổi theo môi trường gắn kết mount, provider ảo hoặc hệ thống mạng. Một phép check capability không phải hợp đồng bảo đảm mãi mãi. Trong code production, vẫn xử lý lỗi ở **lời gọi đọc/ghi thực tế**, kể cả khi kiểm tra hỗ trợ đã thành công.
+`FileStore` and file objects can change across mounts, virtual providers, or network systems. A capability check is not an eternal contract. In production code, still handle errors at the **actual read/write calls**, even when support checks succeeded.
 
-## 13. Metadata DOS, sao lưu và độ tin cậy của trạng thái
+## 13. DOS Metadata, Backups, and State Reliability
 
-Một hệ thống backup hiện đại thường quan tâm tới:
+Modern backup systems typically care about:
 
-- Nội dung tệp và cách đọc nhất quán.
-- Kích thước và thời gian sửa như heuristic.
-- Danh tính tệp hoặc bản ghi theo hệ thống.
-- Dữ liệu trùng lặp, snapshot, hash, danh sách thay đổi hoặc journal.
-- Quy tắc phân quyền và lưu trữ.
+- File contents and consistent reading.
+- Size and modified time as heuristics.
+- File identity or system records.
+- Deduplication, snapshots, hashes, change lists, or journals.
+- Permission and retention rules.
 
-DOS archive bit có thể là một **tín hiệu metadata**, nhưng không tự mang đủ những điều đó. Một ứng dụng không nên nói “file đã backup” chỉ vì `isArchive() == false`, hoặc tự đánh dấu archive false để “xác nhận backup thành công” khi không có cơ chế commit và xác minh bản sao.
+The DOS archive bit can serve as a **metadata signal**, yet does not carry all of that on its own. An application should not claim “file backed up” merely because `isArchive() == false`, or clear archive to “confirm backup success” without real commit and copy verification mechanisms.
 
-Tương tự, DOS hidden flag không có nghĩa file không thể liệt kê; một chương trình có quyền vẫn có thể đọc nó. System flag không bảo đảm file không thể bị xóa. Readonly flag không có hiệu lực như cơ chế bảo mật toàn diện khi tiến trình có quyền cao hoặc filesystem quy định cách xử lý khác.
+Similarly, the DOS hidden flag does not mean a file cannot be listed; a privileged program can still read it. The system flag does not guarantee a file cannot be deleted. The readonly flag does not act as a comprehensive security boundary against high-privilege processes or differing file-system rules.
 
-**Nếu nghiệp vụ đòi trạng thái chính xác**, thiết kế dữ liệu nghiệp vụ có nguồn xác thực riêng; dùng DOS attributes đúng chỗ như một đặc tính file-system, không làm nguồn sự thật cho mọi chính sách an toàn.
+**When business logic requires exact state**, design business data with its own authoritative source; use DOS attributes in their proper place as file-system characteristics, not as the source of truth for all security policies.
 
-## 14. Kiểm thử và tính đa nền tảng
+## 14. Testing and Cross-Platform Concerns
 
-### 14.1. Tách unit test với integration test
+### 14.1. Separating Unit Tests from Integration Tests
 
-Các getter/nhánh điều kiện có thể được test bằng đối tượng giả lập hoặc dữ liệu đã chuẩn bị. Nhưng việc **file system thật có hỗ trợ DOS view, có cập nhật cờ hay không, và có cho phép thao tác trên symbolic link không** cần được xác minh trên môi trường triển khai.
+Getters and conditional branches can be tested with fakes or prepared fixtures. However, whether **a real file system supports the DOS view, updates flags, and permits symbolic link operations** must be verified on the deployment environment.
 
-Những hệ thống khác nhau có thể có:
+Different environments may have:
 
-- File system mặc định trên Windows hỗ trợ DOS view.
-- Ổ được mount, network share hoặc provider ảo có quy tắc khác.
-- Một số môi trường Unix hoặc provider hỗ trợ mô hình DOS attribute dù OS không phải Windows.
-- Hệ thống không cung cấp DOS attribute view, nơi nhánh fallback phải hoạt động.
+- Windows default file system supporting the DOS view.
+- Mounted drives, network shares, or virtual providers with different rules.
+- Some Unix environments or providers supporting a DOS attribute model even though the OS is not Windows.
+- Systems without the DOS attribute view, where fallback branches must work.
 
-**Không viết test cố định `supported == true` hoặc `supported == false` cho mọi CI**. Chỉ ghi rõ điều kiện cần khi test một provider cụ thể; còn với test đa nền tảng, cho phép nhánh hỗ trợ hoặc unsupported theo kết quả runtime.
+**Do not write tests asserting `supported == true` or `supported == false` across all CI runners.** Document preconditions when testing a specific provider; for cross-platform tests, allow supported or unsupported branches based on runtime capability.
 
-### 14.2. Không giả định giá trị cờ ban đầu
+### 14.2. Do Not Assume Initial Flag Values
 
-Một test như:
+A test like:
 
 ```java
 if (!attrs.isArchive()) {
@@ -690,25 +690,25 @@ if (!attrs.isArchive()) {
 }
 ```
 
-không hợp lệ làm bất biến đa nền tảng, vì cờ archive ban đầu tùy provider, thao tác tạo và chính sách filesystem. Test tốt hơn là:
+is invalid as a cross-platform invariant, because the initial archive flag depends on provider, creation operation, and file-system policy. A better test:
 
-1. Đọc `original.isArchive()`.
-2. Nếu được phép cập nhật, gọi `setArchive(!original.isArchive())`.
-3. Đọc lại và kiểm tra đã đổi.
-4. Trả về giá trị cũ trong `finally`.
-5. Không để test chạm file thật ngoài fixture.
+1. Reads `original.isArchive()`.
+2. If updates are permitted, calls `setArchive(!original.isArchive())`.
+3. Reads back and verifies it changed.
+4. Restores the old value in `finally`.
+5. Never touches real files outside the fixture.
 
-### 14.3. Vì sao không ép quyền file để mô phỏng lỗi?
+### 14.3. Why Not Force File Permissions to Simulate Errors?
 
-Nếu tự sửa ACL hoặc quyền hệ thống trên một file dùng chung, test có thể trở nên nguy hiểm hoặc không chạy được trên CI. Để test lỗi, nên sử dụng fixture tạm do chính chương trình tạo và test riêng những trường hợp permission trong môi trường được kiểm soát.
+Modifying ACLs or system permissions on shared files makes tests dangerous or flaky on CI. To test errors, use isolated temporary fixtures created by the program itself and run permission test cases in a controlled environment.
 
-### 14.4. Cẩn trọng khi kiểm thử symbolic link
+### 14.4. Caution When Testing Symbolic Links
 
-Một số môi trường cần quyền đặc biệt để tạo link hoặc có provider không hỗ trợ đầy đủ `NOFOLLOW_LINKS`. Không nên thiết kế demo cơ bản bắt buộc tạo symbolic link mới chạy được. Có thể thực hiện integration test riêng trên máy và volume cho phép, với preconditions rõ ràng.
+Some environments require special privileges to create links or have providers lacking full `NOFOLLOW_LINKS` support. Basic demos should not require symlink creation to run. Run separate integration tests on machines and volumes that permit it, with explicit preconditions.
 
-### 14.5. Một ví dụ thiết kế helper trả “không hỗ trợ” minh bạch
+### 14.5. Example Helper Returning “Unsupported” Transparently
 
-Khi chỉ cần đọc DOS attrs nếu có:
+When only reading DOS attrs if available:
 
 ```java
 import java.io.IOException;
@@ -729,49 +729,49 @@ static Optional<DosFileAttributes> readDosIfSupported(Path path)
 }
 ```
 
-Đây là **phương thức đầy đủ để đặt trong lớp**, không ghi đè metadata và không bắt rồi che `IOException`. `Optional.empty()` có nghĩa **view không khả dụng**, không có nghĩa “bốn cờ đều false”.
+This is a **complete method to place in a class**, without mutating metadata and without catching and hiding `IOException`. `Optional.empty()` means **the view is unavailable**, not “all four flags are false”.
 
-Lưu ý nếu bài toán cần kiểm soát symbolic link, hãy bổ sung `LinkOption.NOFOLLOW_LINKS` theo chính sách. Một số provider có thể cung cấp view nhưng không đọc được do quyền hoặc lỗi: khi đó `readAttributes()` ném `IOException` và caller phải biết.
+Note that if the task needs symbolic-link control, add `LinkOption.NOFOLLOW_LINKS` per policy. Some providers may supply the view yet fail to read due to permissions or errors: in that case `readAttributes()` throws `IOException` and the caller must know.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Right Understanding |
 | --- | --- | --- |
-| “DOS attributes là API lỗi thời trong Java.” | Interface NIO.2 vẫn được hỗ trợ và dùng khi file system có view này | Dùng theo capability, không theo tên lịch sử |
-| “Ứng dụng chạy trên Windows thì luôn có DOS view.” | Volume/provider/mount có thể khác nhau | Kiểm tra `FileStore` và attribute view |
-| “Ứng dụng chạy trên Unix thì chắc chắn không có DOS view.” | Hỗ trợ phụ thuộc provider, không chỉ OS name | Probe runtime |
-| “Không hỗ trợ DOS nghĩa là tất cả cờ `false`.” | Chưa đọc được, không biết trạng thái | Phân biệt unavailable với false |
-| “`DosFileAttributes` dùng để đặt giá trị cờ.” | Nó chứa kết quả đọc | Setter nằm trên `DosFileAttributeView` |
-| “Đổi cờ qua view làm object attrs cũ tự cập nhật.” | Object attrs là kết quả đọc tại thời điểm đó | Gọi `readAttributes()` lại |
-| “Cờ readonly là quyền bảo mật tuyệt đối.” | ACL, ownership, provider còn quy định quyền | Phân biệt security với metadata |
-| “Cờ system cấp quyền admin.” | Chỉ là metadata DOS | Không dùng làm cơ chế phân quyền |
-| “Cờ hidden luôn đồng nghĩa file bắt đầu bằng dấu `.`.” | Quy tắc tên khác attribute bit | Xác định chính xác nhu cầu |
-| “`Files.isHidden` luôn bằng `attrs.isHidden`.” | `Files.isHidden` phụ thuộc platform/provider | Không hoán đổi vô điều kiện |
-| “Archive bit chứng minh file đã được sao lưu.” | Không có thông tin bản backup, thời điểm hoặc xác thực | Dùng hệ thống backup và metadata nghiệp vụ |
-| “`view != null` bảo đảm setter luôn thành công.” | Quyền, lỗi I/O và trạng thái file vẫn ảnh hưởng | Xử lý `IOException` |
-| “`NOFOLLOW_LINKS` giải quyết hết race.” | File/link có thể đổi sau truy vấn | Thiết kế access an toàn |
-| “DOS view cho biết file chắc chắn là regular file.” | View mô tả thuộc tính, file có thể thuộc loại khác | Dùng `isRegularFile/isDirectory` |
-| “`attrs.size()` là dung lượng vật lý.” | Compression/sparse/metadata khác logical byte size | Không đồng nhất với disk allocation |
-| “Có thể thay mọi flag rồi coi đó là transaction.” | Setter riêng lẻ có thể hoàn tất một phần | Thiết kế rollback và trạng thái lỗi |
-| “Khôi phục luôn đặt hidden/archive về false.” | Có thể xóa mất trạng thái gốc | Lưu và phục hồi giá trị ban đầu |
-| “Lỗi permission bằng với unsupported.” | Hai loại thất bại khác nhau | Không nuốt lỗi, phân nhánh rõ |
-| “Chuyển đường dẫn thành String rồi sửa dấu slash giải quyết provider.” | Mất semantics file-system | Giữ kiểu `Path` và dùng API NIO.2 |
-| “Test nên in fileKey và timestamp cố định.” | Phụ thuộc provider/thời điểm | Test điều kiện phù hợp, không hardcode |
-| “Cờ DOS của link luôn là cờ target.” | Phụ thuộc follow links và hỗ trợ provider | Chọn `LinkOption` rõ ràng |
+| “DOS attributes are a deprecated API in Java.” | NIO.2 interfaces remain supported and used when the file system provides the view | Use by capability, not by historical name |
+| “Running on Windows means the DOS view is always present.” | Volumes/providers/mounts can vary | Check `FileStore` and attribute view |
+| “Running on Unix means the DOS view definitely cannot exist.” | Support depends on provider, not just OS name | Probe at runtime |
+| “Lack of DOS support means all flags are `false`.” | Unreadable; state is unknown | Separate unavailable from false |
+| “`DosFileAttributes` is used to set flag values.” | It holds read results | Setters live on `DosFileAttributeView` |
+| “Changing a flag through the view updates old `attrs` objects.” | `attrs` is a point-in-time read result | Call `readAttributes()` again |
+| “The readonly flag is absolute security permission.” | ACLs, ownership, and providers govern permissions | Separate security from metadata |
+| “The system flag grants admin privileges.” | Only DOS metadata | Never use as an authorization mechanism |
+| “The hidden flag always equals filenames starting with `.`.” | Naming convention differs from attribute bit | Pin down the exact requirement |
+| “`Files.isHidden` always equals `attrs.isHidden`.” | `Files.isHidden` is platform/provider-dependent | Do not swap unconditionally |
+| “The archive bit proves a file was backed up.” | Carries no backup copy, timestamp, or validation info | Use a real backup system and business metadata |
+| “`view != null` guarantees setters always succeed.” | Permissions, I/O errors, and file state still matter | Handle `IOException` |
+| “`NOFOLLOW_LINKS` eliminates all races.” | File/link can change after query | Design safe access |
+| “DOS view proves the file is definitely a regular file.” | View describes attributes; entry may be another type | Use `isRegularFile/isDirectory` |
+| “`attrs.size()` is physical disk usage.” | Compression/sparse/metadata differ from logical byte size | Do not equate with disk allocation |
+| “Changing all flags is a single transaction.” | Individual setters may complete partially | Design rollback and failure state |
+| “Restoring always sets hidden/archive to false.” | Can erase the original state | Save and restore initial values |
+| “Permission error equals unsupported.” | Two different failure classes | Do not swallow errors; branch cleanly |
+| “Converting a path to `String` and fixing slashes solves providers.” | Loses file-system semantics | Keep `Path` and use NIO.2 APIs |
+| “Tests should print fixed `fileKey` and timestamps.” | Depend on provider and clock | Test suitable invariants, avoid hardcoding |
+| “A link's DOS flags always equal the target's flags.” | Depends on link following and provider support | Choose `LinkOption` explicitly |
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practice Exercises with Answers
 
-### Bài 1 — Phát hiện hỗ trợ
+### Exercise 1 — Detecting Support
 
-Hỏi: Cách nào đáng tin cậy hơn để quyết định có đọc DOS flags của một `Path`: nhìn chuỗi `os.name` hay kiểm tra view tại runtime?
+Question: Which is more reliable to decide whether to read DOS flags for a `Path`: inspecting `os.name` or checking the view at runtime?
 
-**Đáp án:** Kiểm tra `FileStore.supportsFileAttributeView(DosFileAttributeView.class)` hoặc lấy `Files.getFileAttributeView(path, DosFileAttributeView.class)` và kiểm tra khác `null`. OS name không phản ánh mọi volume/provider.
+**Answer:** Check `FileStore.supportsFileAttributeView(DosFileAttributeView.class)` or obtain `Files.getFileAttributeView(path, DosFileAttributeView.class)` and check non-null. OS name does not reflect all volumes/providers.
 
-### Bài 2 — Lấy đầy đủ bốn flag
+### Exercise 2 — Fetching All Four Flags
 
-Cho `path` trên một file system hỗ trợ DOS, hãy lấy read-only, hidden, system, archive.
+Given `path` on a DOS-supporting file system, retrieve read-only, hidden, system, and archive.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 DosFileAttributes attrs =
@@ -782,85 +782,85 @@ boolean system = attrs.isSystem();
 boolean archive = attrs.isArchive();
 ```
 
-Đây là các câu lệnh trong phương thức có xử lý `IOException`, sau khi biết DOS view có hỗ trợ.
+These are statements inside a method handling `IOException`, after verifying DOS view support.
 
-### Bài 3 — Vì sao không ép unsupported thành false?
+### Exercise 3 — Why Not Coerce Unsupported to False?
 
-Nếu `Files.getFileAttributeView(...)` trả `null`, có hợp lý tạo một object báo `isHidden()==false` để dùng tiếp không?
+If `Files.getFileAttributeView(...)` returns `null`, is it reasonable to construct an object reporting `isHidden()==false` to continue?
 
-**Đáp án:** Không. `null` ở đây mang ý nghĩa view không khả dụng. “Không biết vì không hỗ trợ” khác với “đã đọc và thấy hidden flag tắt”. Có thể dùng `Optional.empty()` hoặc một kiểu kết quả ghi rõ unavailable.
+**Answer:** No. `null` here means the view is unavailable. “Unknown because unsupported” differs from “read and observed hidden flag off”. Use `Optional.empty()` or a result type explicitly recording unavailability.
 
-### Bài 4 — Thay hidden và phục hồi
+### Exercise 4 — Changing Hidden and Restoring
 
-Để thử setter trên một file tạm riêng, thứ tự nào giảm nguy cơ làm mất metadata ban đầu?
+To test the setter on an isolated temp file, which sequence lowers the risk of losing initial metadata?
 
-**Đáp án:** Đọc `oldHidden = view.readAttributes().isHidden()`, thử `view.setHidden(!oldHidden)`, đọc lại kiểm chứng, rồi `view.setHidden(oldHidden)` trong `finally`. Nếu thao tác khôi phục thất bại, phải ghi nhận và xử lý `IOException`, không báo thành công giả.
+**Answer:** Read `oldHidden = view.readAttributes().isHidden()`, try `view.setHidden(!oldHidden)`, read back to verify, then `view.setHidden(oldHidden)` in `finally`. If restoration fails, record and handle `IOException`, never reporting false success.
 
-### Bài 5 — Quyền và read-only
+### Exercise 5 — Permissions and Read-Only
 
-Nếu `attrs.isReadOnly() == false`, có thể chắc chắn gọi `Files.write` sẽ thành công không?
+If `attrs.isReadOnly() == false`, is `Files.write` guaranteed to succeed?
 
-**Đáp án:** Không. Cờ DOS readonly không bao hàm toàn bộ ACL, quyền truy cập, quota, file lock, mount policy hay lỗi I/O. Việc ghi thực tế phải được thử theo hợp đồng và xử lý thất bại.
+**Answer:** No. The DOS readonly flag does not cover all ACLs, access permissions, quotas, file locks, mount policies, or I/O errors. Actual writing must be attempted per contract and failures handled.
 
-### Bài 6 — Hidden và tên dấu chấm
+### Exercise 6 — Hidden and Leading Dot Names
 
-Một file `.env` trên Unix có thể được xem là hidden. Điều đó có bảo đảm `DosFileAttributes.isHidden()==true` không?
+A `.env` file on Unix may be considered hidden. Does that guarantee `DosFileAttributes.isHidden()==true`?
 
-**Đáp án:** Không. Quy tắc file name bắt đầu bằng dấu chấm và cờ DOS hidden là hai khái niệm khác nhau. Hơn nữa provider đó có thể không cung cấp DOS view.
+**Answer:** No. Leading-dot filename conventions and the DOS hidden flag are two different concepts. Moreover, that provider may not even supply a DOS view.
 
-### Bài 7 — Archive có nghĩa gì?
+### Exercise 7 — What Does Archive Mean?
 
-Một chương trình thấy `attrs.isArchive() == false` và đánh dấu “đã backup thành công”. Kết luận đúng hay sai?
+A program sees `attrs.isArchive() == false` and marks “backup succeeded”. Is that conclusion valid?
 
-**Đáp án:** Không đủ cơ sở. Archive bit không xác thực vị trí, thời điểm hay tính nguyên vẹn bản backup. Muốn xác nhận sao lưu, dùng trạng thái được quản lý trong quy trình backup thực tế và cơ chế kiểm chứng phù hợp.
+**Answer:** Insufficient basis. The archive bit does not verify backup location, timestamp, or integrity. To confirm backups, use state managed within the actual backup workflow and proper verification mechanisms.
 
-### Bài 8 — Vì sao phải đọc lại attrs?
+### Exercise 8 — Why Re-Read `attrs`?
 
-Sau `view.setArchive(true)`, object `attrs` lấy trước setter có tự cập nhật không?
+After `view.setArchive(true)`, does the `attrs` object fetched before the setter update automatically?
 
-**Đáp án:** Không. `DosFileAttributes` là kết quả quan sát metadata tại một thời điểm. Đọc lại bằng `view.readAttributes()` hoặc `Files.readAttributes(...)` nếu cần biết trạng thái mới.
+**Answer:** No. `DosFileAttributes` is a metadata observation at a point in time. Re-read with `view.readAttributes()` or `Files.readAttributes(...)` when the new state is needed.
 
-### Bài 9 — Link hoặc target?
+### Exercise 9 — Link or Target?
 
-Nếu `path` là symlink trỏ tới file khác, vì sao nên quyết định dùng `NOFOLLOW_LINKS` trước khi đọc cờ?
+If `path` is a symlink pointing to another file, why decide on `NOFOLLOW_LINKS` before reading flags?
 
-**Đáp án:** Vì có thể muốn hỏi metadata của **target** hoặc của **chính entry link**, hai câu hỏi khác nhau. Hành vi cụ thể còn phụ thuộc provider; `NOFOLLOW_LINKS` cũng không loại bỏ mọi race condition.
+**Answer:** Because you may want metadata of the **target** or of **the link entry itself**—two different questions. Exact behavior also depends on the provider; `NOFOLLOW_LINKS` also does not eliminate all race conditions.
 
-### Bài 10 — Biến nào có thể `null`?
+### Exercise 10 — Which Value Can Be `null`?
 
-`fileKey()` của thuộc tính DOS được đảm bảo luôn có giá trị không?
+Is `fileKey()` on DOS attributes guaranteed to always have a value?
 
-**Đáp án:** Không. Vì `DosFileAttributes` kế thừa `BasicFileAttributes`, `fileKey()` vẫn mang hợp đồng provider-defined, có thể `null`. Không ép thành kiểu số hoặc ID nghiệp vụ bắt buộc.
+**Answer:** No. Because `DosFileAttributes` extends `BasicFileAttributes`, `fileKey()` keeps the provider-defined contract and can be `null`. Do not force it into a numeric type or mandatory business ID.
 
-### Bài 11 — API typed hay string-based?
+### Exercise 11 — Typed vs. String-Based API
 
-Khi muốn lấy đủ bốn cờ và loại file, bạn nên chọn `Files.readAttributes(path, DosFileAttributes.class)` hay gọi bốn `Files.getAttribute(path, "dos:...")` riêng rẽ?
+When retrieving all four flags and file type, should you choose `Files.readAttributes(path, DosFileAttributes.class)` or four separate `Files.getAttribute(path, "dos:...")` calls?
 
-**Đáp án:** Typed `DosFileAttributes` thường rõ hơn, compiler kiểm tra getter và cùng object chứa thuộc tính cơ bản. String-based hữu ích khi cần chọn tên thuộc tính động, nhưng yêu cầu cast và quản lý tên chuỗi. Cả hai đều cần DOS view được hỗ trợ.
+**Answer:** Typed `DosFileAttributes` is usually clearer, compiler-checked for getters, and includes basic attributes in the same object. String-based is useful when attribute names must be chosen dynamically, yet requires casting and string management. Both require DOS view support.
 
-### Bài 12 — Môi trường không hỗ trợ
+### Exercise 12 — Unsupported Environment
 
-Một utility cần chỉ hiển thị size và modified time khi DOS view không khả dụng. Có thể tiếp tục thế nào?
+A utility only needs to display size and modified time when the DOS view is unavailable. How can it proceed?
 
-**Đáp án:** Đọc `BasicFileAttributes` bằng `Files.readAttributes(path, BasicFileAttributes.class)` nếu provider hỗ trợ nhóm basic; hiển thị những trường thực sự biết. Không giả lập giá trị DOS flags.
+**Answer:** Read `BasicFileAttributes` via `Files.readAttributes(path, BasicFileAttributes.class)` if the provider supports the basic group; display what is genuinely known. Do not fabricate DOS flag values.
 
-### Bài 13 — Kích thước và loại file
+### Exercise 13 — Size and Entry Type
 
-Một directory trên provider có DOS view báo `attrs.size() = 4096`. Có thể kết luận chứa chính xác 4096 byte nội dung file con không?
+A directory on a DOS-supporting provider reports `attrs.size() = 4096`. Can you conclude it holds exactly 4096 bytes of child file content?
 
-**Đáp án:** Không. `size()` là kích thước do provider báo cho **entry**; đối với directory, ý nghĩa không đồng nhất với tổng dung lượng các file con. Muốn thống kê cây phải duyệt và tính theo hợp đồng riêng.
+**Answer:** No. `size()` is the provider-reported size for the **entry**; for directories, its meaning does not equate to the total size of child files. Computing tree totals requires traversing and summing per a separate contract.
 
-### Bài 14 — Test trên Windows và Unix
+### Exercise 14 — Tests on Windows and Unix
 
-Một test chứa `assertTrue(store.supportsFileAttributeView(DosFileAttributeView.class))` rồi chạy trên mọi CI. Có ổn không?
+A test contains `assertTrue(store.supportsFileAttributeView(DosFileAttributeView.class))` and runs on every CI environment. Is that sound?
 
-**Đáp án:** Không nếu không có precondition provider. Test đa nền tảng phải cho phép nhánh unsupported hoặc chỉ chạy assertions yêu cầu DOS trong môi trường đã kiểm soát. Không suy từ OS name.
+**Answer:** Not without provider preconditions. Cross-platform tests must allow the unsupported branch or run assertions requiring DOS only in controlled environments. Do not infer from OS name.
 
-### Bài 15 — Mã kiểm tra khả năng
+### Exercise 15 — Capability-Checking Code
 
-Cho một `Path path`, hãy viết hàm trả kết quả đọc DOS attributes hoặc không khả dụng.
+Given `Path path`, write a method returning the DOS attributes read result or unavailability.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 static java.util.Optional<DosFileAttributes> readIfAvailable(Path path)
@@ -873,31 +873,31 @@ static java.util.Optional<DosFileAttributes> readIfAvailable(Path path)
 }
 ```
 
-Đây là **phương thức để đặt trong lớp có import tương ứng**. Nếu view có sẵn nhưng I/O thất bại, ngoại lệ tiếp tục truyền lên; không diễn giải lỗi truy cập thành “view không khả dụng”.
+This is a **method to place in a class with appropriate imports**. If the view is available yet I/O fails, the exception propagates; never interpret an access error as “view unavailable”.
 
-## 17. Checklist áp dụng trong dự án Java
+## 17. Checklist for Applying in Java Projects
 
-- [ ] Xác định bài toán thực sự cần **cờ DOS** hay chỉ cần basic metadata/quyền truy cập.
-- [ ] Kiểm tra view tại runtime trên **đúng `Path` và `FileStore`**, không suy từ `os.name`.
-- [ ] Phân biệt **unsupported**, **flag false**, **I/O failure**, **permission denied**.
-- [ ] Dùng `DosFileAttributes` để đọc bốn cờ, `DosFileAttributeView` để đặt cờ.
-- [ ] Biết `DosFileAttributes` kế thừa `BasicFileAttributes` và dùng các trường cơ bản khi cần.
-- [ ] Không nhầm read-only DOS với ACL hay bảo đảm ghi được.
-- [ ] Không nhầm DOS hidden với tên dấu chấm hoặc `Files.isHidden` ở mọi provider.
-- [ ] Không xem system flag là chứng nhận file thuộc hệ điều hành hoặc quyền quản trị.
-- [ ] Không xem archive bit là nguồn sự thật của hệ thống backup.
-- [ ] Không thay cờ của file/directory không thuộc quyền quản lý của ứng dụng.
-- [ ] Khi test setter, lưu **giá trị cũ**, khôi phục trong `finally` và xử lý lỗi phục hồi.
-- [ ] Không mặc định update nhiều cờ là một transaction nguyên tử.
-- [ ] Khi thao tác symbolic link, quyết định rõ `NOFOLLOW_LINKS` và giới hạn provider.
-- [ ] Xử lý `IOException`/`UnsupportedOperationException` đúng phân loại, không dựa vào chuỗi message.
-- [ ] Không coi metadata snapshot là file lock hoặc cơ chế chống TOCTOU.
-- [ ] Dùng file tạm có phạm vi rõ khi thử thay hidden/archive; không chỉnh cờ system/readonly tùy tiện.
-- [ ] Kiểm thử nhánh hỗ trợ và không hỗ trợ ở môi trường có preconditions, không hardcode bốn flag ban đầu.
-- [ ] Ghi rõ baseline Java: nhóm DOS attribute API xuất hiện từ Java 7; `Path.of` dùng trong demo từ Java 11; chạy ví dụ với JDK 17+.
+- [ ] Determine whether the task truly needs **DOS flags** or only basic metadata/access permissions.
+- [ ] Check view support at runtime on the **exact `Path` and `FileStore`**, never inferring from `os.name`.
+- [ ] Distinguish **unsupported**, **flag false**, **I/O failure**, and **permission denied**.
+- [ ] Use `DosFileAttributes` to read the four flags and `DosFileAttributeView` to set flags.
+- [ ] Know `DosFileAttributes` extends `BasicFileAttributes` and use basic fields when needed.
+- [ ] Do not confuse DOS read-only with ACLs or a write-permission guarantee.
+- [ ] Do not confuse DOS hidden with leading-dot names or `Files.isHidden` across all providers.
+- [ ] Do not treat the system flag as proof of OS ownership or admin privileges.
+- [ ] Do not treat the archive bit as the source of truth for a backup system.
+- [ ] Do not change flags on files/directories outside the application's management authority.
+- [ ] When testing setters, save **old values**, restore in `finally`, and handle restoration errors.
+- [ ] Do not assume updating multiple flags is an atomic transaction.
+- [ ] When handling symbolic links, decide `NOFOLLOW_LINKS` explicitly and understand provider limits.
+- [ ] Handle `IOException`/`UnsupportedOperationException` by proper type, not by message strings.
+- [ ] Do not treat metadata snapshots as file locks or TOCTOU defenses.
+- [ ] Use scoped temp files when testing hidden/archive changes; do not casually alter system/readonly flags.
+- [ ] Test both supported and unsupported branches in environments with preconditions, without hardcoding the four initial flags.
+- [ ] Document the Java baseline clearly: DOS attribute APIs date from Java 7; `Path.of` used in demos is from Java 11; examples run on JDK 17+.
 
-## 18. Tổng kết
+## 18. Summary
 
-**`DosFileAttributes`** là interface hiện hành để đọc **readonly, hidden, system, archive** cùng những trường thuộc tính cơ bản **trên file system/provider hỗ trợ**. Khi cần thay các cờ, sử dụng **`DosFileAttributeView`** và setter có tên tương ứng. Cần kiểm tra `FileStore.supportsFileAttributeView` hoặc lấy view bằng `Files.getFileAttributeView`, chấp nhận trường hợp unsupported, và xử lý lỗi I/O ngay cả khi capability check thành công.
+**`DosFileAttributes`** is the current interface for reading **readonly, hidden, system, and archive** along with basic attribute fields **on supporting file systems/providers**. When flags must be changed, use **`DosFileAttributeView`** and its correspondingly named setters. Check `FileStore.supportsFileAttributeView` or retrieve the view via `Files.getFileAttributeView`, accept unsupported environments gracefully, and handle I/O errors even after capability checks succeed.
 
-Đừng đồng nhất **cờ DOS** với **ACL/quyền bảo mật**, **trạng thái backup đã xác thực** hoặc **quy ước tên file ẩn**. Đọc metadata không khóa file và không bảo đảm snapshot nguyên tử; cập nhật nhiều cờ không phải transaction. Với Java 17+, phương pháp kiểm tra hỗ trợ, đọc typed attributes, đổi cờ trên file tạm và khôi phục trạng thái ban đầu cho phép viết phần mềm quản lý file thực tế, đa môi trường và ít gây tác dụng phụ hơn. Những nguyên tắc Java NIO.2 từ Java 7 vẫn hoàn toàn hữu ích trong các hệ thống Java hiện đại.
+Never equate **DOS flags** with **ACLs/security permissions**, **verified backup state**, or **hidden filename conventions**. Reading metadata does not lock files or guarantee atomic snapshots; updating multiple flags is not a transaction. With Java 17+, probing support, reading typed attributes, toggling flags on temp files, and restoring initial state enables writing practical, cross-platform file-management software with minimal side effects. These Java NIO.2 principles from Java 7 remain completely relevant in modern Java systems.

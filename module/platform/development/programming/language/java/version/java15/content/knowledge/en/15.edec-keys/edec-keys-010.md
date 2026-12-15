@@ -1,15 +1,15 @@
-# EdECPrivateKey.getBytes(): Optional và khóa riêng không xuất được trong Java
+# EdECPrivateKey.getBytes(): Optional and Non-Exportable Private Keys in Java
 
-> **Bối cảnh Java 15:** JEP 339 bổ sung hỗ trợ EdDSA và các kiểu khóa EdEC, trong đó có interface `java.security.interfaces.EdECPrivateKey`. Phương thức `getBytes()` trả về **`Optional<byte[]>`**, không phải luôn có một mảng byte. Với một số nhà cung cấp khóa (provider), đặc biệt khi private key được giữ trong một hệ thống bảo vệ hoặc được đánh dấu **non-exportable**, giá trị có thể **vắng mặt**. Đây là một trạng thái hợp lệ của API: **không xuất được khóa ≠ khóa hỏng, và không xuất được khóa ≠ không thể ký**.
+> **Java 15 context:** JEP 339 added EdDSA support and EdEC key types, including the `java.security.interfaces.EdECPrivateKey` interface. Its `getBytes()` method returns **`Optional<byte[]>`**, rather than always providing a byte array. With certain key providers—especially when a private key resides in a protected system or is marked **non-exportable**—the value may be **absent**. This is a valid API state: **non-exportable key ≠ broken key, and non-exportable key ≠ unable to sign**.
 
-Bài này trình bày hợp đồng API hiện hành, cách xử lý `Optional` an toàn, sự khác nhau giữa **raw private-key bytes** và **PKCS#8 encoding**, cách sử dụng private key qua JCA `Signature` mà không trích xuất bí mật, cùng các rủi ro bảo mật khi xử lý khóa.
+This article covers the current API contract, handling `Optional` safely, the difference between **raw private-key bytes** and **PKCS#8 encoding**, using private keys via JCA `Signature` without extracting secrets, and security risks when handling keys.
 
-## 1. Khóa EdEC được dùng vào việc gì?
+## 1. What Are EdEC Keys Used For?
 
-EdEC là tên nhóm kiểu khóa dùng cho các thuật toán Edwards-curve trong RFC 8032, chủ yếu **Ed25519** và **Ed448**. Trong Java 15+, EdDSA có thể thực hiện qua JCA:
+EdEC is the family name of key types used for Edwards-curve algorithms in RFC 8032, primarily **Ed25519** and **Ed448**. In Java 15+, EdDSA can be performed via JCA:
 
 ~~~java
-// Mảnh mã nằm trong phương thức có xử lý GeneralSecurityException.
+// Code snippet inside a method handling GeneralSecurityException.
 KeyPair pair = KeyPairGenerator.getInstance("Ed25519")
         .generateKeyPair();
 
@@ -19,11 +19,11 @@ signer.update(messageBytes);
 byte[] signatureBytes = signer.sign();
 ~~~
 
-Private key được đưa **trực tiếp** vào `Signature.initSign(PrivateKey)`. Ứng dụng không cần biết raw key bytes để ký. Đây là nguyên tắc nền tảng khi làm việc với các khóa được quản lý bởi provider, HSM hoặc hệ thống key management.
+The private key is passed **directly** into `Signature.initSign(PrivateKey)`. The application does not need to know the raw key bytes to sign. This is a foundational principle when working with keys managed by providers, HSMs, or key management systems.
 
-EdEC **không** phải cùng loại với `ECPrivateKey` dùng cho các thuật toán elliptic-curve truyền thống như ECDSA. Các interface và cấu trúc tham số khác nhau; đừng ép kiểu hoặc tái dùng key spec cho sai thuật toán.
+EdEC is **not** the same type as `ECPrivateKey` used for traditional elliptic-curve algorithms like ECDSA. Their interfaces and parameter structures differ; do not cast or reuse key specs for the wrong algorithm.
 
-## 2. Hợp đồng chính xác của `EdECPrivateKey.getBytes()`
+## 2. Exact Contract of `EdECPrivateKey.getBytes()`
 
 Interface:
 
@@ -35,188 +35,188 @@ public interface EdECPrivateKey extends EdECKey, java.security.PrivateKey {
 }
 ~~~
 
-Đây là **chữ ký API rút gọn để giải thích**, không phải đoạn cần tự định nghĩa lại trong dự án. Interface đã có trong `java.base` từ Java 15.
+This is an **abbreviated API signature for explanation**, not something to redefine in your project. The interface has been part of `java.base` since Java 15.
 
-Javadoc của `getBytes()` mô tả:
+The Javadoc for `getBytes()` states:
 
-- Trả về **một bản sao của byte array** chứa giá trị private key khi implementation sẵn lòng cung cấp giá trị đó.
-- Kiểu trả về là **`Optional<byte[]>`**.
-- Nếu implementation **không sẵn lòng cung cấp private-key value**, có thể trả **`Optional.empty()`**.
-- `Optional.empty()` là **kết quả bình thường theo hợp đồng**, không phải lỗi giải mã hoặc bằng chứng private key đã mất.
-- Nếu có mảng bytes, **đó là bí mật mật mã**; tuyệt đối không coi nó là dữ liệu log/telemetry vô hại.
+- Returns **a copy of the byte array** containing the private key value when the implementation is willing to provide it.
+- The return type is **`Optional<byte[]>`**.
+- If the implementation **is unwilling to provide the private-key value**, it may return **`Optional.empty()`**.
+- `Optional.empty()` is a **normal result per the contract**, not a decryption error or proof that the private key is lost.
+- If a byte array is present, **it is a cryptographic secret**; never treat it as harmless log/telemetry data.
 
-Nói ngắn gọn:
+In short:
 
 ~~~text
 EdECPrivateKey.getBytes()
            |
-           +--- Optional.of(byte[])  -> Có bản sao giá trị khóa riêng
+           +--- Optional.of(byte[])  -> Copy of private key value is available
            |
-           +--- Optional.empty()     -> Giá trị khóa riêng không được cung cấp
+           +--- Optional.empty()     -> Private key value is not provided
 ~~~
 
-Không được gọi:
+Do not call:
 
 ~~~java
 byte[] secret = edecPrivateKey.getBytes().get();
 ~~~
 
-mà không kiểm tra trước. Nếu `Optional` rỗng, `get()` ném **`NoSuchElementException`**. Nếu bắt exception này rồi gán một mảng 32 byte toàn số 0 để “bù thiếu”, ứng dụng đã biến trạng thái khóa không xuất được thành **một khóa giả** và tạo ra lỗ hổng nghiêm trọng.
+without checking first. If the `Optional` is empty, `get()` throws **`NoSuchElementException`**. If you catch that exception and substitute an all-zero 32-byte array to "fill the gap," the application turns a non-exportable key state into **a fake key** and introduces a severe vulnerability.
 
-### Từ “Optional” nói về **khả năng xuất vật liệu khóa**, không phải “khóa tùy chọn”
+### "Optional" Refers to **Exportability of Key Material**, Not an "Optional Key"
 
-Một private key có thể vẫn được cung cấp cho API ký ở dạng một đối tượng đại diện/handle. `Optional` chỉ thông báo liệu **bytes của private key** có thể được tiết lộ cho caller qua **method này** hay không.
+A private key can still be supplied to the signing API as a representative object/handle. `Optional` only indicates whether the **private key bytes** can be disclosed to the caller through **this method**.
 
-Bởi vậy, thiết kế đúng là:
+Therefore, the proper design is:
 
-- Mục tiêu **ký**: dùng private key object với `Signature.initSign`.
-- Mục tiêu **xuất khóa**: phải có chính sách cho phép rõ ràng, kiểm tra `Optional`, kiểm tra định dạng và bảo vệ bytes.
-- Mục tiêu **xác minh chữ ký**: dùng public key với `Signature.initVerify`, **không cần xuất private-key bytes**.
+- Purpose is **signing**: use the private key object with `Signature.initSign`.
+- Purpose is **key export**: require an explicit permitting policy, check `Optional`, verify format, and protect bytes.
+- Purpose is **signature verification**: use the public key with `Signature.initVerify`, **no need to export private-key bytes**.
 
-## 3. Ba khái niệm cần tách biệt: key object, raw bytes và encoded form
+## 3. Three Concepts to Separate: Key Object, Raw Bytes, and Encoded Form
 
-Đối với một private key Ed25519:
+For an Ed25519 private key:
 
-1. **`PrivateKey` / `EdECPrivateKey` object**: đối tượng Java đại diện cho khóa; có thể chứa vật liệu khóa trong bộ nhớ hoặc chỉ là handle tới khóa do provider khác quản lý.
-2. **`EdECPrivateKey.getBytes()`**: yêu cầu **giá trị byte của private key ở dạng raw/bit-string theo EdEC**, có thể bị từ chối bằng `Optional.empty()`. Không được nhầm bytes này với một file PKCS#8 hoàn chỉnh.
-3. **`Key.getEncoded()`**: yêu cầu **biểu diễn khóa theo format do provider công bố**; với khóa private có thể là PKCS#8, nhưng API `Key` cho phép trả về **`null` nếu khóa không hỗ trợ encoding**.
+1. **`PrivateKey` / `EdECPrivateKey` object**: the Java object representing the key; it may hold key material in memory or merely be a handle to a key managed by another provider.
+2. **`EdECPrivateKey.getBytes()`**: requests **the private key byte value in EdEC raw/bit-string form**, which may be refused via `Optional.empty()`. Do not confuse these bytes with a complete PKCS#8 file.
+3. **`Key.getEncoded()`**: requests **the key representation in the format declared by the provider**; for a private key this may be PKCS#8, yet the `Key` API allows returning **`null` if the key does not support encoding**.
 
-Bảng so sánh:
+Comparison table:
 
-| API / biểu diễn | Kiểu trả về | Nếu không có giá trị | Dùng để làm gì? |
+| API / Representation | Return Type | When Unavailable | What is it used for? |
 | --- | --- | --- | --- |
-| `EdECPrivateKey.getBytes()` | `Optional<byte[]>` | `Optional.empty()` | Giá trị raw của private key EdEC, khi được phép xuất |
-| `Key.getEncoded()` | `byte[]` | `null` nếu key không hỗ trợ encoding | Biểu diễn có format như PKCS#8, nếu provider hỗ trợ |
-| `Key.getFormat()` | `String` | `null` nếu không có format được hỗ trợ | Tên format tương ứng với `getEncoded()` |
-| `EdECPrivateKey.getParams()` | `NamedParameterSpec` | Tham số curve theo hợp đồng phiên bản API | Biết bộ tham số Ed25519/Ed448, **không lộ raw private bytes** |
-| `Signature.initSign(privateKey)` | Không xuất khóa | `InvalidKeyException` nếu provider không dùng được key | Khởi tạo ký trực tiếp từ đối tượng/handle private key |
-| `EdECPrivateKeySpec.getBytes()` | `byte[]` | Không dùng `Optional` | Truy xuất bytes của **key specification minh bạch** đã có vật liệu khóa |
+| `EdECPrivateKey.getBytes()` | `Optional<byte[]>` | `Optional.empty()` | Raw EdEC private key value, when export is allowed |
+| `Key.getEncoded()` | `byte[]` | `null` if key does not support encoding | Formatted representation such as PKCS#8, if provider supports |
+| `Key.getFormat()` | `String` | `null` if no supported format | Format name corresponding to `getEncoded()` |
+| `EdECPrivateKey.getParams()` | `NamedParameterSpec` | Curve parameters per API version contract | Reveals Ed25519/Ed448 parameter set, **without exposing raw private bytes** |
+| `Signature.initSign(privateKey)` | Does not export key | `InvalidKeyException` if provider cannot use the key | Initializes signing directly from private key object/handle |
+| `EdECPrivateKeySpec.getBytes()` | `byte[]` | Does not use `Optional` | Retrieves bytes of a **transparent key specification** that already holds key material |
 
-Một khóa **non-exportable** có thể không cung cấp raw bytes và cũng không hỗ trợ PKCS#8 encoding. Nhưng **đừng suy ra theo chiều ngược**: chỉ vì `getBytes()` rỗng **không được khẳng định** `getEncoded()` chắc chắn `null` trong mọi provider, hoặc ngược lại. Hai API có hợp đồng riêng; kết quả thực tế do provider/chính sách khóa quyết định.
+A **non-exportable** key may neither provide raw bytes nor support PKCS#8 encoding. However, **do not infer the converse**: just because `getBytes()` is empty **does not mean** `getEncoded()` is guaranteed to be `null` across every provider, or vice versa. Both APIs have separate contracts; actual behavior depends on the provider and key policy.
 
-### Raw Ed25519 private bytes không phải mảng `byte[]` PKCS#8
+### Raw Ed25519 Private Bytes Are Not a PKCS#8 `byte[]`
 
-Một raw Ed25519 private seed theo RFC 8032 thường dài **32 byte**; Ed448 có private seed **57 byte**. Những bytes này là **vật liệu khóa bí mật**. Một `PKCS8EncodedKeySpec` thì chứa dữ liệu đã được đóng gói theo cấu trúc **PKCS#8**, gồm metadata thuật toán và các trường tương ứng, không phải đơn thuần mảng raw seed.
+A raw Ed25519 private seed per RFC 8032 is typically **32 bytes**; Ed448 has a **57-byte** private seed. These bytes are **secret key material**. A `PKCS8EncodedKeySpec`, by contrast, contains data packaged in a **PKCS#8** structure, including algorithm metadata and corresponding fields, not merely the raw seed array.
 
-Không thể thay tùy tiện:
+You cannot arbitrarily substitute:
 
 ~~~java
-// Sai về hợp đồng: KHÔNG coi raw EdEC bytes là PKCS#8.
+// Contract error: DO NOT treat raw EdEC bytes as PKCS#8.
 new PKCS8EncodedKeySpec(rawPrivateKeyBytes);
 ~~~
 
-và mong `KeyFactory` nhập khóa đúng. Để dựng từ raw bits khi chính sách cho phép, dùng **`EdECPrivateKeySpec` với `NamedParameterSpec` đúng**; để nhập PKCS#8 thì sử dụng **`PKCS8EncodedKeySpec`** với **bytes đúng định dạng PKCS#8**.
+and expect `KeyFactory` to import the key properly. To construct from raw bits when policy permits, use **`EdECPrivateKeySpec` with the right `NamedParameterSpec`**; to import PKCS#8, use **`PKCS8EncodedKeySpec`** with **properly formatted PKCS#8 bytes**.
 
-## 4. Vì sao một provider không cho lấy raw key?
+## 4. Why Might a Provider Disallow Retrieving Raw Keys?
 
-Nhà cung cấp triển khai khóa có thể **cố ý từ chối export** nhằm bảo vệ private key:
+A key implementation provider may **intentionally refuse export** to protect the private key:
 
-- **HSM (Hardware Security Module):** private key được tạo/lưu bên trong thiết bị và không được phép rời khỏi ranh giới bảo vệ theo chính sách.
-- **Token hoặc smart card:** ứng dụng cầm key handle, còn việc ký được thực thi trong provider/thiết bị.
-- **Cloud KMS hoặc dịch vụ ký chuyên dụng:** ứng dụng gửi yêu cầu ký theo cơ chế được hỗ trợ, không nắm bytes khóa; mức độ tích hợp với JCA phụ thuộc dịch vụ/provider.
-- **Security provider với policy non-extractable:** private key object có thể mang danh tính/handle nhưng không tiết lộ vật liệu.
-- **Hạn chế theo quyền hoặc trạng thái:** policy/provider có thể không cho export trong ngữ cảnh ứng dụng hiện tại.
+- **HSM (Hardware Security Module):** the private key is generated/stored inside hardware and is not allowed to leave the security boundary per policy.
+- **Token or smart card:** the application holds a key handle, while signing executes inside the provider/device.
+- **Cloud KMS or dedicated signing service:** the application sends signing requests via supported mechanisms without holding key bytes; JCA integration depends on the service/provider.
+- **Security provider with non-extractable policy:** the private key object may carry an identity/handle without disclosing material.
+- **Permission or state restrictions:** policy/provider may forbid export in the application's current context.
 
-Không phải **mọi HSM/KMS** đều tích hợp thành `EdECPrivateKey` hoặc hỗ trợ `Signature.getInstance("Ed25519")` bằng cách giống nhau. Chỉ khi **provider tương ứng hỗ trợ EdDSA và chấp nhận đúng đối tượng khóa**, ứng dụng mới dùng được ký trực tiếp theo JCA.
+Not **every HSM/KMS** integrates as an `EdECPrivateKey` or supports `Signature.getInstance("Ed25519")` identically. Only when the **corresponding provider supports EdDSA and accepts that key object** can the application use direct JCA signing.
 
-**Điểm cần nhớ:** `Optional.empty()` có thể là **tín hiệu bảo vệ khóa đúng thiết kế**, không phải trạng thái cần phá vỡ bằng reflection, truy cập trường nội bộ, parse implementation-specific buffer hay chuyển provider để cố export. Những thủ thuật ấy vừa làm mất security boundary vừa phụ thuộc chi tiết runtime.
+**Point to remember:** `Optional.empty()` can be an **intentional key-protection signal**, not a state to bypass via reflection, accessing internal fields, parsing implementation-specific buffers, or switching providers to force export. Such tricks both break security boundaries and depend on runtime internals.
 
-### Không phải khóa bị mất
+### Not a Lost Key
 
-Nên phân biệt:
+Distinguish clearly:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| `getBytes().isEmpty() == true` | Provider **không cung cấp raw bytes qua method này** |
-| `getEncoded() == null` | Key **không hỗ trợ encoded form qua method này** |
-| `Signature.initSign(key)` thành công | Provider/signature engine **chấp nhận khóa để ký** |
-| `Signature.initSign(key)` ném `InvalidKeyException` | Engine hiện tại **không chấp nhận khóa hoặc tham số**, không suy ra raw bytes đã mất |
-| Key handle hết hạn/thiết bị không sẵn sàng | Vấn đề vận hành/provider, có thể không liên quan đến contract của `getBytes()` |
-| Private key bị thu hồi/hủy hoặc không còn accessible | Cần key lifecycle/recovery theo policy; `Optional.empty()` đơn lẻ không chứng minh điều này |
+| `getBytes().isEmpty() == true` | Provider **does not supply raw bytes via this method** |
+| `getEncoded() == null` | Key **does not support an encoded form via this method** |
+| `Signature.initSign(key)` succeeds | Provider/signature engine **accepts the key for signing** |
+| `Signature.initSign(key)` throws `InvalidKeyException` | Current engine **does not accept the key or parameters**; does not imply raw bytes are lost |
+| Key handle expired/device not ready | Operational/provider issue, potentially unrelated to `getBytes()` contract |
+| Private key revoked/destroyed or no longer accessible | Requires key lifecycle/recovery per policy; `Optional.empty()` alone does not prove this |
 
-## 5. Xử lý `Optional<byte[]>` an toàn trong Java
+## 5. Handling `Optional<byte[]>` Safely in Java
 
-### 5.1. Trường hợp chỉ cần biết khóa có xuất được hay không
+### 5.1. Checking Only Whether a Key Is Exportable Without Using the Bytes
 
-Nếu một chức năng **được phép** kiểm tra trạng thái mà không cần dùng bytes:
+If a **specifically authorized** feature checks status without needing the bytes:
 
 ~~~java
-// Mảnh mã minh họa trong một phương thức.
+// Illustrative snippet inside a method.
 EdECPrivateKey key = ...;
 
 boolean exposed = key.getBytes().isPresent();
 if (!exposed) {
-    // Nhà cung cấp không cung cấp raw key bytes qua API này.
+    // Provider does not expose raw key bytes via this API.
 }
 ~~~
 
-Cách này đúng về mặt API, nhưng **đã gọi phương thức có thể xuất bí mật**. Nếu không cần raw key, **đừng gọi `getBytes()` chỉ để quan sát**: xuất một bản sao private bytes không cần thiết có thể mở rộng bề mặt rủi ro. Hãy lấy thông tin policy từ cơ chế quản trị khóa nếu có.
+This is API-correct, yet **it already invokes a method that may export the secret**. If you do not need the raw key, **do not call `getBytes()` merely to observe it**: unnecessarily exporting a copy of private bytes widens the risk surface. Query policy metadata from your key management mechanism if available.
 
-### 5.2. Xử lý đủ hai nhánh
+### 5.2. Handling Both Branches Properly
 
 ~~~java
-// Mảnh minh họa, chỉ thực hiện trong luồng được cho phép export.
+// Illustrative snippet; perform only in an export-authorized flow.
 Optional<byte[]> maybeRaw = key.getBytes();
 
 if (maybeRaw.isPresent()) {
     byte[] raw = maybeRaw.get();
     try {
-        // Xử lý raw bytes theo chính sách an toàn đã cho phép.
-        // Không log, không Base64-in-ra-stdout, không lưu plaintext.
+        // Process raw bytes per authorized security policy.
+        // Do not log, Base64-print to stdout, or store in plaintext.
     } finally {
-        Arrays.fill(raw, (byte) 0); // Xóa bản sao có thể kiểm soát.
+        Arrays.fill(raw, (byte) 0); // Clear controllable copy.
     }
 } else {
-    // Không export được: dùng API ký/khóa provider hoặc báo unsupported.
+    // Non-exportable: use provider signing/key APIs or report unsupported.
 }
 ~~~
 
-**Import** `java.util.Optional` và `java.util.Arrays` nếu đặt trong class.
+**Import** `java.util.Optional` and `java.util.Arrays` when placing inside a class.
 
-Cần hiểu đúng `Arrays.fill(raw, (byte) 0)`:
+Understand `Arrays.fill(raw, (byte) 0)` accurately:
 
-- Chỉ ghi đè **mảng raw mà ứng dụng đang cầm**, không xóa chắc chắn mọi bản sao trong memory, private key nội bộ, backup, pagefile, crash dump hoặc JVM tối ưu hóa.
-- **Không** gọi `destroy()` rồi tuyên bố xóa khóa thành công: giao diện `Destroyable` có quy tắc/provider support riêng.
-- Nếu mã không cần raw bytes, **tránh trích xuất** có tác dụng bảo vệ tốt hơn trích xuất rồi cố “lau sạch”.
+- It only overwrites **the raw array held by the application**, without guaranteeing erasure of all copies in memory, internal private key objects, backups, pagefile, crash dumps, or JVM optimizations.
+- Do **not** call `destroy()` and declare the key wiped: the `Destroyable` interface has its own rules and provider support.
+- If code does not need raw bytes, **avoiding extraction** provides better protection than extracting and trying to "scrub clean."
 
-### 5.3. `ifPresent` dùng được nhưng không tự giải quyết lỗi nghiệp vụ
+### 5.3. `ifPresent` Works, Yet Does Not Solve Business Errors by Itself
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 key.getBytes().ifPresent(raw -> {
     try {
-        // Chỉ khi đã được cho phép xử lý bí mật.
+        // Only when authorized to handle secrets.
     } finally {
         Arrays.fill(raw, (byte) 0);
     }
 });
 ~~~
 
-Đoạn trên chạy yên lặng khi `Optional.empty()`. Với chức năng **backup/export bắt buộc**, im lặng có thể là lỗi. Hãy xử lý nhánh empty **có chủ đích**: hiển thị “khóa không cho phép xuất” hoặc trả về kết quả lỗi nghiệp vụ; không tiếp tục báo backup thành công.
+The snippet above runs silently on `Optional.empty()`. For a **mandatory backup/export** feature, silent omission can be a bug. Handle the empty branch **deliberately**: display "key does not allow export" or return a business error result; never proceed to report backup success.
 
-### 5.4. Không dùng `orElse(new byte[...])` để tạo bí mật giả
+### 5.4. Do Not Use `orElse(new byte[...])` to Fabricate a Secret
 
-Mẫu sai:
+Anti-pattern:
 
 ~~~java
-// Sai: khi key không xuất được, đây là dãy zero, không phải private key.
+// Wrong: when key is non-exportable, this is an all-zero array, not the private key.
 byte[] raw = key.getBytes().orElse(new byte[32]);
 ~~~
 
-Với private key, một fallback như vậy có thể dẫn tới:
+For a private key, such a fallback can cause:
 
-- ký hoặc lưu bằng **một giá trị không phải key dự định**;
-- xuất một backup có vẻ thành công nhưng thực ra vô giá trị;
-- gây mất dữ liệu hoặc phá vỡ ràng buộc định danh của khóa.
+- signing or storing **a value that is not the intended key**;
+- exporting a backup that appears successful yet is actually worthless;
+- data loss or breaking key identity binding.
 
-**Không tự tạo private-key material thay thế để lấp khoảng trống `Optional`**. Nếu không có raw bytes, sử dụng capability ký do provider quản lý, hoặc từ chối export một cách minh bạch.
+**Never fabricate replacement private-key material to fill an `Optional` gap.** If raw bytes are unavailable, use provider-managed signing capabilities or transparently reject the export.
 
-## 6. Khi chỉ cần ký: đừng gọi `getBytes()`
+## 6. When You Only Need to Sign: Do Not Call `getBytes()`
 
-Đây là kiểu code **ưu tiên** trong ứng dụng:
+This is the **preferred** code pattern in applications:
 
 ~~~java
-// Mảnh mã trong phương thức có xử lý GeneralSecurityException.
+// Snippet inside a method handling GeneralSecurityException.
 PrivateKey signingKey = keyStoreOrProviderKey;
 
 Signature s = Signature.getInstance("Ed25519");
@@ -225,7 +225,7 @@ s.update(messageBytes);
 byte[] signature = s.sign();
 ~~~
 
-Bản thân API `Signature` nhận **`PrivateKey`**, không yêu cầu caller bóc vật liệu bí mật thành bytes. Bên xác minh dùng public key:
+The `Signature` API itself accepts **`PrivateKey`**, without requiring the caller to unwrap secret material into bytes. The verifying side uses the public key:
 
 ~~~java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -234,25 +234,25 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(signature);
 ~~~
 
-Trong thực tế, `KeyStore`, provider hoặc KMS/HSM adapter phải hỗ trợ chính xác Ed25519 và có quyền sử dụng khóa. Những trường hợp provider không hỗ trợ có thể dẫn tới `NoSuchAlgorithmException` hoặc `InvalidKeyException`; không sửa bằng cách cố trích xuất private key.
+In practice, the `KeyStore`, provider, or KMS/HSM adapter must genuinely support Ed25519 and hold authorization to use the key. Unsupported providers can cause `NoSuchAlgorithmException` or `InvalidKeyException`; do not attempt to fix this by forcing private key extraction.
 
-**Lưu ý:** một `PrivateKey` opaque có thể **không implement** `EdECPrivateKey`. Vì vậy, code tổng quát dùng khóa provider nên chấp nhận `PrivateKey` theo API, và chỉ `instanceof EdECPrivateKey` khi chức năng thật sự cần thao tác với interface đó. Đừng ép kiểu mù:
+**Note:** an opaque `PrivateKey` might **not implement** `EdECPrivateKey`. Therefore, generic code using provider keys should accept `PrivateKey` per the API, and check `instanceof EdECPrivateKey` only when a feature genuinely needs that interface. Do not blindly cast:
 
 ~~~java
-// Không an toàn với mọi provider:
+// Unsafe across all providers:
 EdECPrivateKey ed = (EdECPrivateKey) arbitraryPrivateKey;
 ~~~
 
-Nếu provider cung cấp key object opaque có implementation khác, dòng trên có thể ném `ClassCastException` dù khóa vẫn có thể ký được qua engine tương ứng.
+If a provider supplies an opaque key object with a different implementation, the line above can throw `ClassCastException` even though the key can still sign via the matching engine.
 
-## 7. Ví dụ chạy được: khóa thật để ký, mock để minh họa Optional.empty()
+## 7. Runnable Example: Real Key to Sign, Mock to Demonstrate Optional.empty()
 
-Để có **stdout ổn định** mà không giả định một máy có HSM, ví dụ tách hai khái niệm:
+To produce **deterministic stdout** without assuming an HSM is attached, the example separates two concepts:
 
-1. Sinh **cặp khóa Ed25519 thật** bằng provider JDK và dùng private key **trực tiếp để ký**, không export.
-2. Tạo một **đối tượng mô phỏng** `EdECPrivateKey` không cung cấp bytes nhằm minh họa đúng contract `Optional.empty()` và `getEncoded() == null`.
+1. Generate a **real Ed25519 key pair** via the JDK provider and use the private key **directly to sign**, without exporting.
+2. Create a **mock** `EdECPrivateKey` that supplies no bytes to accurately illustrate the `Optional.empty()` and `getEncoded() == null` contract.
 
-**Cảnh báo:** mock chỉ phục vụ minh họa API, **không chứa private key thực** và **không thể dùng làm khóa ký**. Nó **không giả lập được bảo mật của HSM**. Chương trình không in hoặc lưu vật liệu private key.
+**Warning:** the mock serves only to demonstrate the API, **contains no real private key**, and **cannot be used as a signing key**. It **does not simulate HSM security**. The program prints or stores no private key material.
 
 ### File `EdECOptionalDemo.java`
 
@@ -267,8 +267,8 @@ import java.security.spec.NamedParameterSpec;
 import java.util.Optional;
 
 public class EdECOptionalDemo {
-    // Chỉ là test double về hợp đồng getBytes(); KHÔNG PHẢI
-    // khóa mật mã có thể dùng để ký.
+    // Only a test double for the getBytes() contract; NOT a
+    // cryptographic key usable for signing.
     private static final class NonExportableView
             implements EdECPrivateKey {
 
@@ -330,13 +330,13 @@ public class EdECOptionalDemo {
         System.out.println("Mock getFormat null: "
                 + (view.getFormat() == null));
 
-        // Không dùng view để gọi initSign:
-        // nó chỉ chứng minh API cho phép Optional.empty().
+        // Do not pass view to initSign:
+        // it only demonstrates that the API permits Optional.empty().
     }
 }
 ~~~
 
-Biên dịch/chạy với **JDK 17+ có Ed25519 provider**:
+Compile and run with **JDK 17+ having an Ed25519 provider**:
 
 ~~~bash
 javac EdECOptionalDemo.java
@@ -353,23 +353,23 @@ Mock getEncoded null: true
 Mock getFormat null: true
 ~~~
 
-Giải thích:
+Explanation:
 
-- Chữ ký Ed25519 có độ dài cố định **64 byte** theo RFC 8032.
-- `Signature.initSign(pair.getPrivate())` ký dữ liệu **mà không gọi `getBytes()` hay `getEncoded()`**.
-- `Signature.verify(...)` dùng public key tương ứng xác minh thành công.
-- `NonExportableView` chứng minh một implementation **có thể** trả `Optional.empty()` từ `getBytes()` và `null` từ các phương thức encoding theo hợp đồng. Việc code biên dịch/chạy **không** có nghĩa mock đại diện cho một private key thực hay tự ký được.
-- Không in trạng thái export của private key do provider cụ thể sinh ra, tránh tạo giả định sai rằng **mọi provider Java** trả cùng một kết quả về khả năng export.
+- An Ed25519 signature has a fixed length of **64 bytes** per RFC 8032.
+- `Signature.initSign(pair.getPrivate())` signs the data **without calling `getBytes()` or `getEncoded()`**.
+- `Signature.verify(...)` succeeds using the corresponding public key.
+- `NonExportableView` demonstrates that an implementation **can** return `Optional.empty()` from `getBytes()` and `null` from encoding methods per contract. Compiling/running the code does **not** mean the mock represents a real private key or can sign by itself.
+- The export status of the provider-generated private key is not printed, avoiding the false assumption that **every Java provider** returns the same exportability result.
 
-Chương trình dùng API từ Java 15 trở đi, không sử dụng preview. Nếu JDK compiler hiện tại còn hỗ trợ target 15:
+The program uses Java 15+ APIs without preview features. If the current JDK compiler supports target 15:
 
 ~~~bash
 javac --release 15 EdECOptionalDemo.java
 ~~~
 
-## 8. Cách kiểm tra khóa thực do provider cung cấp (không tiết lộ bí mật)
+## 8. Checking Real Provider-Supplied Keys (Without Exposing Secrets)
 
-Khi **chức năng chuyên biệt đã được phép** kiểm tra EdEC raw export, có thể xử lý một cách không phụ thuộc provider:
+When a **specialized authorized feature** inspects EdEC raw exportability, it can handle it provider-independently:
 
 ~~~java
 import java.security.PrivateKey;
@@ -402,18 +402,18 @@ public class PrivateKeyAvailability {
 }
 ~~~
 
-Đây là **một class helper biên dịch độc lập**, nhưng không có `main`. Các nhãn trạng thái chỉ mô tả **kết quả hỏi API**, không tuyên bố key hợp lệ hoặc HSM đang ở trạng thái nào.
+This is an **independently compilable helper class**, though it lacks `main`. The status labels merely describe **API query results**, without claiming the key is valid or what state an HSM is in.
 
-Cách dùng trong một service: nếu `classify(key)` trả `RAW_UNAVAILABLE`, thao tác export chuyên biệt phải **dừng với thông báo phù hợp**. Nếu chỉ cần ký, không nên gọi helper này — tiếp tục chuyển `PrivateKey` trực tiếp vào `Signature.initSign`.
+Usage in a service: if `classify(key)` returns `RAW_UNAVAILABLE`, the specialized export operation must **stop with an appropriate message**. If only signing is needed, do not call this helper — continue passing `PrivateKey` directly to `Signature.initSign`.
 
-**Không log** tên file/secret, dump bytes, private key `toString()` hay nội dung backup raw. Bản thân việc gọi `getBytes()` có thể đưa raw bytes vào Java heap, do đó chỉ dùng chức năng này khi có nhu cầu và được cho phép.
+**Do not log** file/secret names, byte dumps, private key `toString()`, or raw backup contents. Simply calling `getBytes()` can bring raw bytes onto the Java heap, so use this capability only when needed and authorized.
 
-## 9. `EdECPrivateKeySpec` là lớp khác: vì sao nó không trả Optional?
+## 9. `EdECPrivateKeySpec` Is a Different Class: Why Doesn't It Return Optional?
 
-Ngoài interface `EdECPrivateKey`, Java còn cung cấp **`java.security.spec.EdECPrivateKeySpec`**. Đây là **key specification mang raw bits** kèm tham số:
+Alongside the `EdECPrivateKey` interface, Java provides **`java.security.spec.EdECPrivateKeySpec`**. This is a **key specification carrying raw bits** plus parameters:
 
 ~~~java
-// Mảnh mã: rawPrivateKeyBits chỉ hợp lệ khi được phép có vật liệu đó.
+// Snippet: rawPrivateKeyBits is valid only when authorized to hold that material.
 EdECPrivateKeySpec spec =
         new EdECPrivateKeySpec(
                 NamedParameterSpec.ED25519,
@@ -424,26 +424,26 @@ byte[] copy = spec.getBytes();
 NamedParameterSpec params = spec.getParams();
 ~~~
 
-**Không phải mã chạy độc lập**; cần import `EdECPrivateKeySpec` và `NamedParameterSpec`, và biến raw bits thực sự hợp lệ.
+**Not standalone runnable code**; requires importing `EdECPrivateKeySpec` and `NamedParameterSpec`, with valid raw bits.
 
-Những khác biệt:
+Differences:
 
 | `EdECPrivateKey` | `EdECPrivateKeySpec` |
 | --- | --- |
-| Là **interface của private key object** | Là **transparent key specification** |
-| `getBytes()` trả **`Optional<byte[]>`** | `getBytes()` trả **`byte[]`**, một bản sao |
-| Có thể không cung cấp private bytes | Key spec đã chứa raw private bytes |
-| Có thể được provider dùng làm key handle/opaque object | Được dùng khi **đã có** private material |
-| Có thể được đưa vào `Signature.initSign` nếu provider hỗ trợ | Không phải `PrivateKey` để đưa trực tiếp vào `initSign` |
-| Cho biết tham số qua `getParams()` | Chứa tham số đã chỉ định khi tạo spec |
+| Is the **interface of a private key object** | Is a **transparent key specification** |
+| `getBytes()` returns **`Optional<byte[]>`** | `getBytes()` returns **`byte[]`**, a copy |
+| May not provide private bytes | Key spec already holds raw private bytes |
+| Can be used by provider as a key handle/opaque object | Used when private material is **already available** |
+| Can be passed to `Signature.initSign` if provider supports | Not a `PrivateKey` to pass directly to `initSign` |
+| Exposes parameters via `getParams()` | Holds the parameters specified when constructing the spec |
 
-Javadoc của `EdECPrivateKeySpec` cho biết constructor **copy mảng input** và `getBytes()` **trả bản sao mới**. Vì vậy, dùng spec không loại bỏ nguy cơ xuất hiện nhiều bản sao dữ liệu bí mật trong heap.
+The `EdECPrivateKeySpec` Javadoc states that the constructor **copies the input array** and `getBytes()` **returns a new copy**. Therefore, using a spec does not eliminate the risk of multiple copies of secret data existing on the heap.
 
-### Chuyển key spec thành private key khi được cho phép
+### Converting a Key Spec into a Private Key When Authorized
 
 ~~~java
-// Mảnh minh họa: chỉ khi đã sở hữu raw key đúng curve,
-// được phép import và provider hỗ trợ KeyFactory.
+// Illustrative snippet: only when owning a valid raw key for the right curve,
+// authorized to import, and provider supports KeyFactory.
 KeyFactory factory = KeyFactory.getInstance("Ed25519");
 PrivateKey privateKey = factory.generatePrivate(
         new EdECPrivateKeySpec(
@@ -453,190 +453,190 @@ PrivateKey privateKey = factory.generatePrivate(
 );
 ~~~
 
-Cần các import `java.security.KeyFactory`, `java.security.PrivateKey` và các key spec. Nếu bytes sai hoặc provider không hỗ trợ, có thể nhận `InvalidKeySpecException`.
+Requires importing `java.security.KeyFactory`, `java.security.PrivateKey`, and the key specs. If the bytes are invalid or the provider lacks support, `InvalidKeySpecException` may be thrown.
 
-**Không thể** tự động biến một khóa non-exportable thành `EdECPrivateKeySpec` nếu không có raw private bytes. Cố `KeyFactory.getKeySpec(opaqueKey, EdECPrivateKeySpec.class)` cũng **không được bảo đảm thành công**; provider có thể không hỗ trợ và/hoặc từ chối tiết lộ vật liệu khóa.
+**You cannot** automatically turn a non-exportable key into an `EdECPrivateKeySpec` without having the raw private bytes. Attempting `KeyFactory.getKeySpec(opaqueKey, EdECPrivateKeySpec.class)` is also **not guaranteed to succeed**; the provider may not support it and/or may refuse to disclose key material.
 
-### `NamedParameterSpec` là thông tin công khai
+### `NamedParameterSpec` Is Public Information
 
-`NamedParameterSpec.ED25519` và `NamedParameterSpec.ED448` mô tả tham số thuật toán. Thông tin **curve** không phải private key. Biết curve và public key **không đủ** để suy ra raw private key.
+`NamedParameterSpec.ED25519` and `NamedParameterSpec.ED448` describe algorithm parameters. **Curve** information is not a private key. Knowing the curve and public key **is not enough** to derive the raw private key.
 
-Không lẫn `EdECPrivateKeySpec` với `XECPrivateKeySpec`: XEC liên quan nhóm thuật toán như X25519 (key agreement), không thay thế EdDSA signature keys.
+Do not confuse `EdECPrivateKeySpec` with `XECPrivateKeySpec`: XEC pertains to algorithm families like X25519 (key agreement) and does not replace EdDSA signature keys.
 
-## 10. PKCS#8: khi nào `getEncoded()` có ý nghĩa?
+## 10. PKCS#8: When Does `getEncoded()` Matter?
 
-`Key.getEncoded()` có thể trả key encoding theo **format chính** được provider công bố. Với một private key có thể export, format phổ biến là **PKCS#8**. Khi `getFormat()` trả `"PKCS#8"` và `getEncoded()` khác `null`, dữ liệu có thể được xử lý theo cấu trúc PKCS#8.
+`Key.getEncoded()` can return the key encoding in the **primary format** declared by the provider. For an exportable private key, the common format is **PKCS#8**. When `getFormat()` returns `"PKCS#8"` and `getEncoded()` is non-`null`, the data can be processed per the PKCS#8 structure.
 
 ~~~java
-// Mảnh minh họa: KHÔNG tự log hoặc lưu plaintext.
+// Illustrative snippet: DO NOT log or store plaintext.
 PrivateKey privateKey = ...;
 
 String format = privateKey.getFormat();
 byte[] encoded = privateKey.getEncoded();
 
 if ("PKCS#8".equals(format) && encoded != null) {
-    // Chỉ đưa vào luồng export được cấp quyền và bảo vệ bí mật.
+    // Route only into authorized export flows with secret protection.
 } else {
-    // Encoding không sẵn có/không đúng format mong muốn.
+    // Encoding unavailable or not in expected format.
 }
 ~~~
 
-**Không tự suy luận** từ `getAlgorithm() == "Ed25519"` rằng `getEncoded()` phải trả raw 32 bytes; đó là sự nhầm lẫn giữa tên thuật toán và encoding.
+**Do not infer** from `getAlgorithm() == "Ed25519"` that `getEncoded()` must return 32 raw bytes; that confuses algorithm names with encodings.
 
-Nếu một ứng dụng **được phép** nhập private key đã có ở định dạng PKCS#8 chuẩn:
+If an application is **authorized** to import an existing private key in standard PKCS#8 format:
 
 ~~~java
-// Mảnh minh họa, pkcs8Bytes được lấy từ nguồn an toàn.
+// Illustrative snippet; pkcs8Bytes retrieved from a secure source.
 KeyFactory factory = KeyFactory.getInstance("Ed25519");
 PrivateKey imported =
         factory.generatePrivate(new PKCS8EncodedKeySpec(pkcs8Bytes));
 ~~~
 
-Sử dụng `PKCS8EncodedKeySpec` (cần import) với **bytes đúng PKCS#8**. Không đưa raw seed vào constructor đó, không convert PKCS#8 về base64 rồi lưu trong source code và không tự giải mã ASN.1 bằng cách cắt một offset cố định.
+Use `PKCS8EncodedKeySpec` (must be imported) with **valid PKCS#8 bytes**. Do not pass a raw seed into that constructor, do not convert PKCS#8 to Base64 and store it in source code, and do not manually decode ASN.1 by slicing at a fixed offset.
 
-Với khóa không export được, **sao lưu nên diễn ra theo cơ chế quản lý khóa chính thức của HSM/KMS**, nếu hệ thống có hỗ trợ. Không thực hiện “backup” bằng cách cố lấy raw bytes từ Java provider trái policy.
+For non-exportable keys, **backups should follow the official key management mechanism of the HSM/KMS**, if supported by the system. Never perform a "backup" by trying to extract raw bytes from a Java provider against policy.
 
-## 11. Phân biệt ba tình huống vận hành
+## 11. Distinguishing Three Operational Scenarios
 
-### Tình huống A — khóa thử nghiệm trong bộ nhớ
+### Scenario A — Test Keys in Memory
 
-Ứng dụng sinh cặp khóa Ed25519 bằng provider phần mềm của JDK để test. Một implementation có thể cho phép gọi `getBytes()` và `getEncoded()`.
+An application generates an Ed25519 key pair using the JDK software provider for testing. An implementation may allow calling `getBytes()` and `getEncoded()`.
 
-**Cách làm tốt:** nếu mục tiêu là ký, **không gọi export**. Chỉ lưu public key/signature và test verify. Khi cần xuất cho migration/test có kiểm soát, dùng format chuẩn và xóa bản sao raw có thể kiểm soát.
+**Best practice:** if the goal is signing, **do not call export**. Save only the public key/signature and test verification. When export is needed for controlled migration/testing, use standard formats and clear controllable raw copies.
 
-### Tình huống B — khóa do HSM/provider quản lý
+### Scenario B — Keys Managed by HSM/Provider
 
-Ứng dụng lấy một `PrivateKey` handle từ KeyStore/provider. Khả năng export bị policy từ chối, còn provider hỗ trợ ký Ed25519.
+An application retrieves a `PrivateKey` handle from a KeyStore/provider. Export is denied by policy, while the provider supports Ed25519 signing.
 
-**Cách làm tốt:** gọi `Signature.initSign(key)` với **đúng provider/engine tương thích**. Việc `getBytes()` rỗng hoặc `getEncoded()` trả null **không phải yêu cầu phải tái tạo khóa**. Đừng in key material để debug.
+**Best practice:** call `Signature.initSign(key)` with **the matching compatible provider/engine**. Having `getBytes()` empty or `getEncoded()` returning null **does not require reconstructing the key**. Do not print key material for debugging.
 
-### Tình huống C — provider không hỗ trợ Ed25519 cho key handle
+### Scenario C — Provider Does Not Support Ed25519 for the Key Handle
 
-Key handle tồn tại, nhưng `Signature.getInstance("Ed25519")` trả engine không chấp nhận handle đó hoặc provider không triển khai EdDSA.
+The key handle exists, yet `Signature.getInstance("Ed25519")` returns an engine that rejects the handle or the provider does not implement EdDSA.
 
-**Cách làm tốt:** kiểm tra provider configuration, key algorithm, slot, quyền, phiên bản token/firmware và danh sách thuật toán hỗ trợ. Không mặc định rằng việc export key ra heap là cách duy nhất để chạy được.
+**Best practice:** check provider configuration, key algorithm, slot, permissions, token/firmware version, and supported algorithm list. Never assume exporting the key to the heap is the only way to make it work.
 
-## 12. Ngoại lệ và lỗi thường gặp
+## 12. Common Exceptions and Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `getBytes().get()` ném `NoSuchElementException` | `Optional.empty()` | Kiểm tra `isPresent()/isEmpty()` hoặc dùng nhánh Optional an toàn |
-| `getBytes()` rỗng trên khóa provider | Policy/implementation không muốn tiết lộ vật liệu | Dùng provider ký, hoặc báo export unsupported |
-| `getEncoded() == null` | Key không hỗ trợ external encoding | Không truyền null vào `PKCS8EncodedKeySpec` |
-| `getFormat() == null` | Không có định dạng encoding được công bố | Không đoán format và không ép giải mã |
-| `ClassCastException` khi cast sang `EdECPrivateKey` | Provider trả `PrivateKey` implementation khác | Dùng `instanceof`, thiết kế theo `PrivateKey` khi chỉ cần ký |
-| `InvalidKeyException` tại `initSign` | Sai loại khóa, provider không nhận key hoặc key/slot unavailable | Kiểm tra algorithm/provider/key capability |
-| `NoSuchAlgorithmException` tại `getInstance` | Provider/JDK thiếu dịch vụ `Ed25519` | Dùng JDK/provider hỗ trợ thuật toán chuẩn |
-| `InvalidKeySpecException` tại `generatePrivate` | Bytes/curve/spec sai hoặc provider không hỗ trợ spec | Kiểm tra raw EdEC vs PKCS#8 và curve |
-| Chữ ký không xác minh được | Message bytes khác, sai public key hoặc thuật toán | Dùng đúng bytes, trusted public key và algorithm |
-| `EdECPrivateKeySpec.getBytes()` luôn có bytes nhưng `EdECPrivateKey.getBytes()` đôi khi rỗng | Hai lớp có hợp đồng API khác nhau | Phân biệt transparent spec và provider-managed key |
-| Đã gọi `Arrays.fill` nhưng nghĩ đã xóa khóa trong HSM | Chỉ xóa bản sao array caller nắm giữ | Quản lý lifecycle bằng provider/HSM policy |
-| Thấy khóa không export được và tạo raw key ngẫu nhiên thay thế | Mất định danh và tạo chữ ký dưới key khác | Không thay khóa một cách âm thầm; dùng quy trình rotation/migration |
-| In `Base64(raw)` để debug | Bí mật bị lộ vào log và hệ thống quan sát | Không xuất raw bytes nếu không cần; bảo vệ logging |
-| Dùng `Optional.orElse(new byte[32])` | Chèn secret giả | Báo unavailable hoặc dùng direct `Signature` |
+| `getBytes().get()` throws `NoSuchElementException` | `Optional.empty()` | Check `isPresent()/isEmpty()` or use safe Optional branching |
+| `getBytes()` empty on provider key | Policy/implementation refuses to disclose material | Sign via provider, or report export unsupported |
+| `getEncoded() == null` | Key does not support external encoding | Do not pass null into `PKCS8EncodedKeySpec` |
+| `getFormat() == null` | No declared encoding format | Do not guess format or force decoding |
+| `ClassCastException` casting to `EdECPrivateKey` | Provider returned a different `PrivateKey` implementation | Use `instanceof`; program against `PrivateKey` when only signing |
+| `InvalidKeyException` at `initSign` | Wrong key type, provider rejects key, or key/slot unavailable | Check algorithm/provider/key capability |
+| `NoSuchAlgorithmException` at `getInstance` | Provider/JDK lacks `Ed25519` service | Use a JDK/provider supporting the standard algorithm |
+| `InvalidKeySpecException` at `generatePrivate` | Wrong bytes/curve/spec or provider lacks spec support | Check raw EdEC vs. PKCS#8 and curve |
+| Signature fails to verify | Message bytes differ, wrong public key, or algorithm mismatch | Use exact bytes, trusted public key, and matching algorithm |
+| `EdECPrivateKeySpec.getBytes()` always has bytes while `EdECPrivateKey.getBytes()` is sometimes empty | Two classes have different API contracts | Distinguish transparent spec from provider-managed key |
+| Called `Arrays.fill` and assumed HSM key was erased | Only cleared the caller's array copy | Manage lifecycle via provider/HSM policy |
+| Saw non-exportable key and generated a random raw key instead | Loses identity and signs under a different key | Never swap keys silently; use rotation/migration procedures |
+| Printed `Base64(raw)` for debugging | Secret leaked into logs and observability systems | Do not export raw bytes needlessly; protect logging |
+| Used `Optional.orElse(new byte[32])` | Injects fake secret | Report unavailable or use direct `Signature` |
 
-### Lỗi từ API ký không hoàn toàn đồng nghĩa lỗi từ API xuất
+### Errors from Signing APIs Are Not Synonymous with Errors from Export APIs
 
-Một số lỗi có thể đến từ các giai đoạn khác nhau:
+Errors can originate at different stages:
 
 ~~~text
-Lấy PrivateKey handle từ provider
+Obtain PrivateKey handle from provider
        |
-       +-- getBytes() = Optional.empty()  -> raw không được cung cấp
+       +-- getBytes() = Optional.empty()  -> raw not provided
        |
-       +-- getEncoded() = null             -> không có external encoding
+       +-- getEncoded() = null             -> no external encoding
        |
-       +-- initSign(key)                    -> provider có nhận key để ký?
+       +-- initSign(key)                    -> does provider accept key for signing?
              |
-             +-- thành công -> sign(...)
+             +-- succeeds -> sign(...)
              |
              +-- InvalidKeyException / provider error
-                 -> kiểm tra key/algorithm/quyền/slot/cấu hình
+                 -> check key/algorithm/permissions/slot/config
 ~~~
 
-Không dùng một cờ boolean `exportable` suy ra tất cả điều kiện ở trên. Ký, lấy raw bytes và lấy encoding có những hợp đồng khác nhau.
+Do not use a single `exportable` boolean flag to infer all conditions above. Signing, retrieving raw bytes, and retrieving encoding have distinct contracts.
 
-## 13. Quy tắc quản trị khóa non-exportable
+## 13. Governance Rules for Non-Exportable Keys
 
-Nếu hệ thống có nhu cầu bảo vệ private key:
+If your system needs to protect private keys:
 
-1. **Sinh khóa ở nơi tin cậy** và chọn policy non-exportable ngay từ đầu khi khả thi. Một khi private key đã xuất ra plaintext ở nhiều nơi, việc “chuyển sang không xuất được” không hoàn tác được các bản sao cũ.
-2. **Không xuất raw bytes theo mặc định.** Các thao tác ký/xác minh không cần biết seed.
-3. **Sử dụng provider chính thức** và kiểm tra Ed25519 support. Nếu công cụ dùng KMS/HSM API riêng, tuân theo API đó thay vì ép tất cả về một giả định JCA.
-4. **Phân quyền ký:** chỉ những dịch vụ/identity được ủy quyền mới có quyền gọi private-key operation.
-5. **Phân phối public key có xác thực:** `Signature.verify` xác minh nội dung theo khóa, nhưng việc ai sở hữu public key phải do trust policy giải quyết.
-6. **Quản lý rotation và thu hồi:** lưu key ID, trạng thái và quy tắc xác minh chữ ký cũ, tránh thay key im lặng.
-7. **Phân biệt backup hợp lệ và export:** HSM/KMS có thể cung cấp backup/replication theo cơ chế bảo vệ riêng mà không tiết lộ raw bytes cho application.
-8. **Log metadata không nhạy cảm:** algorithm, key ID đã được phép ghi, provider name và mã lỗi; không log raw private key, PKCS#8, password hoặc dữ liệu bí mật.
-9. **Giới hạn vòng đời raw copies:** nếu bắt buộc export, dùng vùng xử lý được kiểm soát, không lưu plaintext vào cache/String bất biến, xóa byte arrays mình kiểm soát khi xong.
-10. **Kiểm thử chính sách:** test trường hợp raw available, raw unavailable, encoded null, wrong provider và signer fail. Không đặt giả định rằng tất cả khóa sinh từ API đều export được.
-11. **Tôn trọng ranh giới thiết bị:** provider từ chối export có thể là mục tiêu bảo mật, không phải lỗi cần lách.
-12. **Không dùng exception để thử các cách xâm nhập:** không reflection vào internal fields hoặc parse memory dump để lấy seed.
+1. **Generate keys in a trusted location** and choose a non-exportable policy from the start when feasible. Once a private key has been exported in plaintext to multiple places, "switching to non-exportable" cannot undo old copies.
+2. **Do not export raw bytes by default.** Signing/verifying operations do not need to know the seed.
+3. **Use official providers** and verify Ed25519 support. If tooling uses dedicated KMS/HSM APIs, follow those APIs rather than forcing everything into one JCA assumption.
+4. **Authorize signing:** only authorized services/identities may invoke private-key operations.
+5. **Distribute public keys with authentication:** `Signature.verify` verifies content against a key, while who owns that public key must be resolved by trust policy.
+6. **Manage rotation and revocation:** store key IDs, statuses, and rules for verifying older signatures; avoid silent key swaps.
+7. **Distinguish legitimate backup from export:** an HSM/KMS can provide protected backup/replication mechanisms without disclosing raw bytes to applications.
+8. **Log non-sensitive metadata:** algorithm, loggable key ID, provider name, and error codes; never log raw private keys, PKCS#8, passwords, or secret data.
+9. **Limit lifetime of raw copies:** if export is mandatory, use a controlled processing zone, avoid storing plaintext in caches/immutable `String`s, and zero controllable byte arrays when done.
+10. **Test policies:** test raw available, raw unavailable, encoded null, wrong provider, and signer failure cases. Do not assume all API-generated keys are exportable.
+11. **Respect device boundaries:** a provider refusing export may be a security goal, not a bug to work around.
+12. **Do not abuse exceptions or introspection to bypass controls:** never use reflection on internal fields or parse memory dumps to extract seeds.
 
-### Vì sao không nên chuyển secret sang `String`?
+### Why Shouldn't Secrets Be Converted to `String`?
 
-`String` bất biến, ứng dụng không kiểm soát chính xác khi bộ nhớ chứa nội dung bị thu hồi hoặc ghi đè. Chuyển raw bytes thành `new String(...)`, hex hay Base64 có thể tạo thêm bản sao bí mật trong heap và log. Nếu nhu cầu export là hợp pháp, hãy bảo vệ **dạng bytes** trong phạm vi tối thiểu, theo đúng format và phương thức lưu trữ được phê duyệt.
+`String` is immutable; the application cannot precisely control when memory holding its contents is reclaimed or overwritten. Converting raw bytes into `new String(...)`, hex, or Base64 can create extra secret copies in the heap and logs. If export is legitimately required, protect the **byte form** in minimal scope, using approved formats and storage mechanisms.
 
-## 14. Bài tập thực hành có đáp án
+## 14. Practice Exercises with Answers
 
-**Câu 1.** Tại sao `EdECPrivateKey.getBytes()` trả `Optional<byte[]>` thay vì luôn trả `byte[]`?
+**Question 1.** Why does `EdECPrivateKey.getBytes()` return `Optional<byte[]>` instead of always returning `byte[]`?
 
-**Đáp án:** Provider có thể **không sẵn lòng tiết lộ private-key material** dù vẫn quản lý khóa để thực hiện các thao tác được phép. `Optional.empty()` biểu diễn trạng thái không có raw bytes mà không cần đánh đồng với khóa hỏng.
+**Answer:** The provider may be **unwilling to disclose private-key material** even while managing the key for authorized operations. `Optional.empty()` represents the absence of raw bytes without equating it to a broken key.
 
-**Câu 2.** `getBytes().isEmpty()` có chứng minh khóa đã mất, bị revoke hoặc không còn ký được không?
+**Question 2.** Does `getBytes().isEmpty()` prove the key is lost, revoked, or unable to sign?
 
-**Đáp án:** **Không.** Nó chỉ cho biết method không cung cấp raw bytes. Khả năng ký phải được kiểm tra riêng qua provider và `Signature.initSign`, cùng các trạng thái/quyền vận hành.
+**Answer:** **No.** It only indicates that this method does not supply raw bytes. Signing capability must be checked separately through the provider and `Signature.initSign`, along with operational states/permissions.
 
-**Câu 3.** `EdECPrivateKey.getBytes()` trả Optional chứa 32 bytes; có nên đưa trực tiếp vào `PKCS8EncodedKeySpec` không?
+**Question 3.** `EdECPrivateKey.getBytes()` returns an Optional containing 32 bytes; should you pass it directly to `PKCS8EncodedKeySpec`?
 
-**Đáp án:** **Không.** Đó là raw private-key bytes/bit-string, không phải một PKCS#8-encoded key hoàn chỉnh. Nếu có quyền xử lý raw material, dùng đúng `EdECPrivateKeySpec`/`NamedParameterSpec` hoặc cơ chế export format chuẩn do provider cung cấp.
+**Answer:** **No.** Those are raw private-key bytes/bit-string, not a complete PKCS#8-encoded key. If authorized to handle raw material, use `EdECPrivateKeySpec`/`NamedParameterSpec` or a standard export mechanism provided by the provider.
 
-**Câu 4.** Một khóa `getEncoded() == null` có thể vẫn ký qua `Signature.initSign(key)` không?
+**Question 4.** Can a key with `getEncoded() == null` still sign via `Signature.initSign(key)`?
 
-**Đáp án:** Có thể, nếu provider giữ khóa và hỗ trợ signature operation bằng handle đó. `getEncoded()==null` chỉ mô tả việc không hỗ trợ external encoding qua API `Key`.
+**Answer:** Yes, if the provider holds the key and supports the signature operation with that handle. `getEncoded()==null` only describes lack of external encoding support via the `Key` API.
 
-**Câu 5.** Nếu provider trả một object `PrivateKey` mà không implement `EdECPrivateKey`, ứng dụng còn có thể ký Ed25519 không?
+**Question 5.** If a provider returns a `PrivateKey` object that does not implement `EdECPrivateKey`, can the application still sign with Ed25519?
 
-**Đáp án:** Có thể, nếu provider `Signature` tương thích chấp nhận object `PrivateKey` đó. Không ép kiểu; dùng đúng thuật toán/provider, và chỉ xử lý EdEC-specific interface khi implementation có hỗ trợ.
+**Answer:** Yes, if the compatible `Signature` provider accepts that `PrivateKey` object. Do not force-cast; use the proper algorithm/provider, and handle EdEC-specific interfaces only when the implementation supports them.
 
-**Câu 6.** Vì sao không nên viết `key.getBytes().orElse(new byte[32])`?
+**Question 6.** Why should you not write `key.getBytes().orElse(new byte[32])`?
 
-**Đáp án:** Khi raw không có, fallback tạo một giá trị khác không phải private key thực, gây lỗi định danh, export giả hoặc lỗ hổng bảo mật. Hãy xử lý không sẵn có như một nhánh nghiệp vụ riêng.
+**Answer:** When raw is absent, the fallback produces a different value that is not the real private key, causing identity errors, bogus exports, or security vulnerabilities. Handle unavailability as a dedicated business branch.
 
-**Câu 7.** `EdECPrivateKeySpec.getBytes()` và `EdECPrivateKey.getBytes()` có cùng kiểu trả về không?
+**Question 7.** Do `EdECPrivateKeySpec.getBytes()` and `EdECPrivateKey.getBytes()` have the same return type?
 
-**Đáp án:** Không. Key spec trả **`byte[]`**, còn interface private key trả **`Optional<byte[]>`**. Key spec là biểu diễn minh bạch đã có bytes; private key object có thể opaque.
+**Answer:** No. The key spec returns **`byte[]`**, while the private key interface returns **`Optional<byte[]>`**. The key spec is a transparent representation already holding bytes; the private key object may be opaque.
 
-**Câu 8.** Sau `Arrays.fill(raw, 0)` có chắc toàn bộ private key đã biến mất khỏi RAM và provider không còn khóa không?
+**Question 8.** After `Arrays.fill(raw, 0)`, is it guaranteed that the entire private key has disappeared from RAM and the provider no longer holds the key?
 
-**Đáp án:** **Không.** Chỉ mảng `raw` mà caller có được ghi đè. Provider/HSM có bản thể/handle riêng; JVM có thể có copies/optimized allocations và memory dump khác.
+**Answer:** **No.** Only the `raw` array held by the caller is overwritten. The provider/HSM keeps its own instance/handle; the JVM may retain copies/optimized allocations and memory dumps.
 
-**Câu 9.** Nếu mục tiêu duy nhất là tạo chữ ký cho một thông điệp, có cần gọi `getBytes()` trước `initSign` không?
+**Question 9.** If the sole goal is creating a signature for a message, is it necessary to call `getBytes()` before `initSign`?
 
-**Đáp án:** **Không.** `Signature.initSign(PrivateKey)` nhận key object. Đây là cách ưu tiên để tránh xuất vật liệu khóa.
+**Answer:** **No.** `Signature.initSign(PrivateKey)` accepts the key object. This is the preferred way to avoid exporting key material.
 
-**Câu 10.** Có phải mọi khóa non-exportable trong Java đều implement `EdECPrivateKey` và trả `Optional.empty()`?
+**Question 10.** Does every non-exportable key in Java implement `EdECPrivateKey` and return `Optional.empty()`?
 
-**Đáp án:** **Không.** Một số provider có key classes/handles opaque khác, hoặc không hỗ trợ Ed25519. Chỉ áp dụng hợp đồng `getBytes()` khi object thật sự implement `EdECPrivateKey`.
+**Answer:** **No.** Some providers have other opaque key classes/handles or do not support Ed25519. Apply the `getBytes()` contract only when the object actually implements `EdECPrivateKey`.
 
-## 15. Checklist thiết kế và kiểm thử
+## 15. Design and Testing Checklist
 
-Trước khi phát triển chức năng EdEC key handling, tự kiểm tra:
+Before developing EdEC key-handling features, verify:
 
-- **Chức năng chính có thực sự cần raw bytes?** Nếu chỉ ký/verify thì bỏ mọi bước trích xuất.
-- **Kiểu khóa có đúng không?** `PrivateKey` để ký, `PublicKey` để verify, `EdECPrivateKey` chỉ khi cần thông tin EdEC cụ thể.
-- **Có kiểm tra `instanceof` trước khi cast không?** Không giả định key objects từ mọi provider giống nhau.
-- **`Optional` rỗng đã được xử lý đúng chưa?** Không `get()` mù, không dùng mảng zero làm fallback.
-- **`getEncoded() == null` và `getFormat() == null` đã được xử lý riêng chưa?** Không nhập nhằng với `Optional.empty()`.
-- **Có phân biệt raw EdEC bytes và PKCS#8 không?** Không import nhầm format.
-- **Bản sao private bytes có bị log, serialize, đưa vào String hoặc cache không?** Mọi luồng xuất phải được cấp quyền.
-- **Provider có ký được bằng key handle không?** Test với thiết bị/provider và policy thật, không chỉ key software.
-- **Có test provider không implement `EdECPrivateKey` không?** Giữ code dùng được qua `PrivateKey` ở trường hợp ký thông thường.
-- **Có đảm bảo `Signature.verify` dùng public key được tin cậy không?** Không tin public key bất kỳ do bên gửi cung cấp.
-- **Có quản lý rotation, revoke, backup theo cơ chế chính thức không?** Không cố lách non-export policy.
-- **Có hạn chế logging/memory copy khi buộc phải export không?** `Arrays.fill` chỉ là biện pháp giảm rủi ro có giới hạn.
+- **Does the core feature genuinely need raw bytes?** If only signing/verifying, omit every extraction step.
+- **Are the key types right?** `PrivateKey` for signing, `PublicKey` for verifying, `EdECPrivateKey` only when EdEC-specific details are needed.
+- **Is `instanceof` checked before casting?** Do not assume key objects from every provider look alike.
+- **Is empty `Optional` handled properly?** No blind `get()`, no zero-array fallback.
+- **Are `getEncoded() == null` and `getFormat() == null` handled separately?** Do not conflate with `Optional.empty()`.
+- **Are raw EdEC bytes distinguished from PKCS#8?** Do not import with the wrong format.
+- **Are private byte copies prevented from logging, serialization, Strings, or caching?** All export flows must be authorized.
+- **Can the provider sign using a key handle?** Test against real devices/providers and policies, not just software keys.
+- **Are providers that don't implement `EdECPrivateKey` tested?** Keep regular signing working via `PrivateKey`.
+- **Is `Signature.verify` guaranteed to use a trusted public key?** Never trust an arbitrary sender-supplied public key.
+- **Are rotation, revocation, and backup managed via official mechanisms?** Never try to circumvent a non-export policy.
+- **Are logging/memory copies minimized when export is unavoidable?** `Arrays.fill` is only a limited risk-reduction measure.
 
-## 16. Nguồn tiêu chuẩn và API còn được sử dụng
+## 16. Standards and APIs Still in Use
 
 - **JEP 339 — Edwards-Curve Digital Signature Algorithm (Java 15):** https://openjdk.org/jeps/339
 - **Oracle Java SE 17 — `EdECPrivateKey`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html
@@ -645,6 +645,6 @@ Trước khi phát triển chức năng EdEC key handling, tự kiểm tra:
 - **Oracle Java SE 17 — `EdECPrivateKeySpec`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html
 - **Oracle Java SE 17 — `PKCS8EncodedKeySpec`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html
 - **Oracle Java SE 17 — `Signature`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html
-- **RFC 8032 — EdDSA và private/public key representations:** https://www.rfc-editor.org/rfc/rfc8032
+- **RFC 8032 — EdDSA and private/public key representations:** https://www.rfc-editor.org/rfc/rfc8032
 
-**Kết luận:** `EdECPrivateKey.getBytes()` trả **`Optional<byte[]>`** vì provider có quyền **không cung cấp raw private-key bytes**. Đó là trạng thái hợp lệ, không phải lỗi khóa. `Key.getEncoded()` là một API khác và có thể trả `null` nếu không hỗ trợ encoded form. Khi chỉ muốn ký, **giữ private key trong provider và truyền đối tượng `PrivateKey` vào `Signature.initSign`**, không trích xuất bí mật. Nếu thực sự cần export, phải được cấp quyền, xử lý cả nhánh `Optional.empty()`, chọn đúng raw/PKCS#8 format và bảo vệ vòng đời của mọi bản sao bí mật.
+**Conclusion:** `EdECPrivateKey.getBytes()` returns **`Optional<byte[]>`** because a provider has the right **not to disclose raw private-key bytes**. That is a valid state, not a broken key. `Key.getEncoded()` is a separate API and may return `null` if encoded forms are unsupported. When you only want to sign, **keep the private key inside the provider and pass the `PrivateKey` object to `Signature.initSign`**, without extracting secrets. If export is genuinely required, it must be authorized, handle the `Optional.empty()` branch, choose the right raw/PKCS#8 format, and protect the lifecycle of any secret copies.

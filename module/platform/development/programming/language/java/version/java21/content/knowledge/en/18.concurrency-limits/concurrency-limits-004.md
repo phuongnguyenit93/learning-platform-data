@@ -1,49 +1,49 @@
-# Rate limit, bulkhead và giới hạn gọi dịch vụ bên ngoài
+# Rate Limits, Bulkheads, and Bounding External Service Calls
 
-Khi ứng dụng Java 21 gọi database, HTTP API hoặc một dịch vụ bên ngoài, cần kiểm soát hai đại lượng khác nhau: **tốc độ bắt đầu request** và **số request đang chạy cùng lúc**. Rate limit kiểm soát tốc độ; bulkhead giới hạn tài nguyên hoặc số công việc đồng thời để một downstream chậm không làm cạn toàn bộ hệ thống.
+When a Java 21 application calls a database, HTTP API, or external service, two different quantities must be controlled: **the rate at which requests start** and **the number of requests running concurrently**. Rate limits control speed; bulkheads bound resources or concurrent work so one slow downstream does not exhaust the entire system.
 
-Hai cơ chế bổ sung cho nhau. Một rate limit có thể cho phép 100 request mỗi giây nhưng nếu mỗi request mất vài giây, số request đang in-flight vẫn có thể tăng cao. Ngược lại, một semaphore chỉ cho phép 20 request đồng thời nhưng không giới hạn tốc độ nếu request hoàn tất rất nhanh. Khi tích hợp dịch vụ bên ngoài, thường cần cả rate limit, concurrency limit, timeout, giới hạn hàng đợi và chính sách retry phù hợp.
+These two mechanisms complement each other. A rate limit might allow 100 requests per second, yet if each request takes several seconds, in-flight requests can still pile up. Conversely, a semaphore allowing only 20 concurrent requests does not cap request rate if calls finish very quickly. When integrating with external services, you typically need rate limits, concurrency limits, timeouts, queue bounds, and an appropriate retry policy together.
 
-## 1. Phân biệt rate limit và concurrency limit
+## 1. Distinguishing rate limit from concurrency limit
 
-**Rate limit** giới hạn số lần gọi được chấp nhận trong một khoảng thời gian, ví dụ 50 request/giây hoặc 2.000 request/phút cho một API key. Mục tiêu thường là tuân thủ quota của nhà cung cấp, bảo vệ dịch vụ khỏi burst quá lớn hoặc phân phối công bằng tài nguyên giữa tenant.
+**Rate limit** caps how many calls are accepted over a period of time—for example, 50 requests/second or 2,000 requests/minute per API key. Its goal is usually to comply with provider quotas, protect services from large bursts, or fairly allocate resources among tenants.
 
-**Concurrency limit** giới hạn số lời gọi đang thực hiện tại cùng thời điểm. Ví dụ chỉ cho phép tối đa 20 truy vấn đồng thời đến database hoặc tối đa 8 request đang chờ phản hồi từ một dịch vụ đối tác.
+**Concurrency limit** caps how many calls are executing at the same moment—for example, allowing at most 20 concurrent queries to a database or at most 8 requests awaiting responses from a partner service.
 
-| Cơ chế | Giới hạn | Câu hỏi trả lời | Ví dụ |
+| Mechanism | Limit | Question answered | Example |
 |---|---|---|---|
-| Rate limit | Số lần bắt đầu trong thời gian | Trong một giây/phút được gọi bao nhiêu lần? | Tối đa 100 request/giây/API key |
-| Concurrency limit | Số tác vụ đang in-flight | Cùng lúc được có bao nhiêu lời gọi? | Tối đa 20 request đang chạy |
-| Bulkhead | Mức tài nguyên dành riêng cho một nhóm công việc | Một downstream lỗi/chậm có thể chiếm bao nhiêu tài nguyên? | Pool 8 worker và queue 100 task cho dịch vụ X |
-| Queue limit | Số công việc được phép chờ | Khi hết worker, được giữ lại bao nhiêu task? | Tối đa 100 task chờ trước khi từ chối |
+| Rate limit | Number of starts over time | How many calls are allowed per second/minute? | At most 100 requests/second/API key |
+| Concurrency limit | Number of in-flight tasks | How many calls can be active at once? | At most 20 running requests |
+| Bulkhead | Dedicated resource allocation for a group of work | How much resource can a slow/failing downstream consume? | Pool of 8 workers and queue of 100 tasks for service X |
+| Queue limit | Number of tasks allowed to wait | When workers are full, how many tasks are held? | At most 100 queued tasks before rejecting |
 
-Rate limit không thay thế bulkhead và ngược lại. Một request rate thấp vẫn có thể giữ kết nối lâu; một concurrency limit cao vẫn có thể cho phép burst request quá lớn.
+A rate limit does not replace a bulkhead and vice versa. A low request rate can still hold connections for a long time; a high concurrency limit can still allow large request bursts.
 
-## 2. Vì sao cần giới hạn khi gọi dịch vụ bên ngoài?
+## 2. Why do external service calls need limits?
 
-Giả sử ứng dụng có nhiều virtual threads và mỗi request đều gọi cùng một dịch vụ thanh toán. Nếu dịch vụ đó chỉ xử lý ổn định 30 request đồng thời, việc để hàng nghìn tác vụ cùng gọi sẽ tạo queue, timeout và retry dây chuyền.
+Suppose an application has many virtual threads and every request calls the same payment service. If that service can only handle 30 concurrent requests stably, letting thousands of tasks call it together creates queuing, timeouts, and cascading retries.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- **Quota bị vượt:** nhà cung cấp giới hạn request/giây hoặc request/ngày; ứng dụng gửi quá nhiều sẽ nhận lỗi 429 hoặc bị khóa quota.
-- **Downstream quá tải:** request đến nhanh hơn khả năng xử lý, khiến latency và số request in-flight tăng.
-- **Cạn tài nguyên cục bộ:** connection pool, worker thread, file descriptor hoặc bộ nhớ bị chiếm bởi các lời gọi đang chờ.
-- **Lỗi lan truyền:** một dịch vụ chậm làm giữ request của ứng dụng, khiến các endpoint khác cũng thiếu tài nguyên.
-- **Retry storm:** nhiều request timeout cùng retry, làm downstream đang quá tải nhận thêm request.
+- **Exceeded quota:** providers limit requests/second or requests/day; sending too many yields 429 errors or quota blocks.
+- **Downstream overload:** requests arrive faster than processing capacity, driving up latency and in-flight counts.
+- **Local resource exhaustion:** connection pools, worker threads, file descriptors, or memory get tied up by waiting calls.
+- **Cascading failures:** one slow service ties up application requests, starving other endpoints of resources.
+- **Retry storms:** many timed-out requests retry simultaneously, sending extra load to an already overloaded downstream.
 
-Rate limit và bulkhead tạo ranh giới bảo vệ quanh từng dependency. Mỗi dịch vụ có thể có quota và giới hạn concurrency riêng, phù hợp với năng lực cũng như hợp đồng của nhà cung cấp.
+Rate limits and bulkheads establish protective boundaries around each dependency. Each service can have its own quota and concurrency limit tailored to its capacity and the provider's contract.
 
-## 3. Rate limiting với token bucket
+## 3. Rate limiting with token bucket
 
-Một thuật toán phổ biến là **token bucket**. Bucket có dung lượng tối đa và được bổ sung token theo tốc độ cố định. Mỗi request cần lấy một token trước khi được phép gọi:
+A common algorithm is the **token bucket**. A bucket has a maximum capacity and is refilled with tokens at a fixed rate. Each request must acquire a token before being allowed to proceed:
 
-- Bucket có capacity 10: có thể cho phép một burst tối đa 10 request khi bucket đầy.
-- Tốc độ refill 5 token/giây: sau burst, trung bình có thêm 5 quyền gọi mỗi giây.
-- Nếu không còn token, request bị từ chối hoặc phải chờ theo chính sách ứng dụng.
+- A bucket with capacity 10 allows a burst of up to 10 requests when full.
+- A refill rate of 5 tokens/second adds an average of 5 call permissions per second after a burst.
+- If no token remains, the request is rejected or must wait according to application policy.
 
-Token bucket cho phép burst ngắn nhưng kiểm soát tốc độ trung bình. Đây là điểm khác với fixed window đơn giản, nơi request có thể dồn vào hai phía ranh giới cửa sổ và tạo burst lớn.
+Token bucket allows short bursts while controlling average rate. This differs from a simple fixed window, where requests can cluster on both sides of a window boundary and create a large burst.
 
-Ví dụ minh họa rate limiter trong một JVM:
+Illustrative single-JVM rate limiter example:
 
 ```java
 final class TokenBucketRateLimiter {
@@ -84,7 +84,7 @@ final class TokenBucketRateLimiter {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 TokenBucketRateLimiter limiter = new TokenBucketRateLimiter(10, 5.0);
@@ -96,25 +96,25 @@ if (!limiter.tryAcquire()) {
 callExternalService();
 ```
 
-Ví dụ trên dùng `synchronized` để bảo vệ trạng thái bucket trong một JVM. `System.nanoTime()` phù hợp để đo thời gian trôi qua vì không bị ảnh hưởng bởi việc chỉnh đồng hồ hệ thống. Đây là code minh họa thuật toán; hệ thống production thường nên dùng thư viện rate limiter đã được kiểm thử hoặc API của gateway, đặc biệt khi cần nhiều bucket, quota động, metric và phân phối trên nhiều instance.
+The example above uses `synchronized` to protect bucket state within one JVM. `System.nanoTime()` is suitable for measuring elapsed time because it is unaffected by system clock adjustments. This code illustrates the algorithm; production systems should typically use a battle-tested rate-limiter library or gateway APIs, especially when multiple buckets, dynamic quotas, metrics, and multi-instance distribution are needed.
 
-## 4. Các thuật toán rate limit thường gặp
+## 4. Common rate-limiting algorithms
 
-| Thuật toán | Cách hoạt động | Ưu điểm | Điểm cần lưu ý |
+| Algorithm | How it works | Pros | Considerations |
 |---|---|---|---|
-| Fixed window counter | Đếm request trong từng cửa sổ thời gian cố định | Đơn giản, ít bộ nhớ | Có thể tạo burst ở ranh giới hai cửa sổ |
-| Sliding window log | Lưu timestamp request và loại timestamp đã hết hạn | Kiểm soát chính xác theo cửa sổ trượt | Tốn bộ nhớ khi request nhiều |
-| Sliding window counter | Kết hợp counter cửa sổ hiện tại và cửa sổ trước | Nhẹ hơn log, giảm burst ở ranh giới | Là phép xấp xỉ theo trọng số |
-| Token bucket | Token được refill theo thời gian, request tiêu thụ token | Cho phép burst có giới hạn và kiểm soát tốc độ trung bình | Cần chọn capacity và refill rate phù hợp |
-| Leaky bucket | Xử lý request theo tốc độ thoát ổn định, thường qua queue | Làm mượt tốc độ gửi ra | Queue cần giới hạn; phải định nghĩa hành vi khi đầy |
+| Fixed window counter | Counts requests in fixed time windows | Simple, low memory | Can allow bursts across two adjacent window boundaries |
+| Sliding window log | Stores request timestamps and evicts expired ones | Accurate sliding-window control | High memory usage under heavy request volume |
+| Sliding window counter | Combines current and previous window counters | Lighter than log, reduces boundary bursts | Weighted approximation |
+| Token bucket | Tokens refill over time; requests consume tokens | Allows bounded bursts and controls average rate | Must pick suitable capacity and refill rate |
+| Leaky bucket | Processes requests at a steady outflow rate, often via a queue | Smooths outbound rate | Queue must be bounded; full-queue behavior must be defined |
 
-Không có thuật toán tốt nhất cho mọi trường hợp. Nếu nhà cung cấp cho phép burst ngắn nhưng giới hạn tốc độ trung bình, token bucket thường dễ mô hình hóa. Nếu cần nhịp xử lý đầu ra ổn định, có thể cân nhắc leaky bucket hoặc queue có scheduler.
+No single algorithm is best for every case. If a provider allows short bursts while capping average rate, token bucket is usually easy to model. If a steady outbound cadence is needed, consider leaky bucket or a scheduled queue.
 
-## 5. Bulkhead với Semaphore
+## 5. Bulkhead with Semaphore
 
-Bulkhead pattern lấy ý tưởng từ các khoang kín trên tàu: sự cố ở một khoang không làm toàn bộ tàu chìm. Trong ứng dụng, mỗi dependency hoặc nhóm công việc có thể có giới hạn concurrency riêng để một downstream chậm không chiếm hết tài nguyên phục vụ các dependency khác.
+The bulkhead pattern takes inspiration from watertight compartments on a ship: damage in one compartment does not sink the entire vessel. In applications, each dependency or work group can have its own concurrency limit so a slow downstream does not consume all resources serving other dependencies.
 
-`Semaphore` là cách đơn giản để giới hạn số lời gọi đang chạy:
+`Semaphore` is a simple way to cap concurrent calls:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -135,21 +135,21 @@ final class PaymentClient {
     }
 
     private PaymentResult callPaymentProvider(PaymentRequest request) {
-        // Gọi HTTP API đồng bộ hoặc SDK blocking.
+        // Call synchronous HTTP API or blocking SDK.
         return new PaymentResult();
     }
 }
 ```
 
-`tryAcquire()` từ chối ngay khi hết permit, phù hợp với fail-fast. `finally` bảo đảm permit được trả lại cả khi lời gọi thành công hoặc ném exception. Nếu quên release, số permit giảm dần và bulkhead có thể bị khóa vĩnh viễn.
+`tryAcquire()` rejects immediately when permits are exhausted, fitting fail-fast behavior. `finally` ensures the permit is returned whether the call succeeds or throws an exception. Forgetting to release shrinks available permits and can permanently lock the bulkhead.
 
-Nếu muốn chờ một khoảng thời gian để lấy permit, dùng `tryAcquire(timeout, unit)`. Chỉ chờ theo cách này trên worker thread hoặc virtual thread, không chặn event-loop. Khi chờ hết thời gian, xử lý như quá tải hoặc timeout theo hợp đồng API.
+If you want to wait a short time for a permit, use `tryAcquire(timeout, unit)`. Only wait this way on a worker thread or virtual thread, never blocking an event loop. On timeout, handle it as overload or timeout per the API contract.
 
-Semaphore giới hạn số lời gọi đang giữ permit, không giới hạn tốc độ bắt đầu. Nếu lời gọi hoàn tất rất nhanh, ứng dụng vẫn có thể gửi hàng nghìn request mỗi giây qua 20 permit.
+Semaphore limits the number of calls holding permits, not the start rate. If calls complete very quickly, the application can still send thousands of requests per second through 20 permits.
 
-## 6. Bulkhead bằng executor và queue hữu hạn
+## 6. Bulkhead using a dedicated executor and bounded queue
 
-Một kiểu bulkhead khác là dành executor riêng cho một dependency. Thread pool giới hạn số tác vụ đang chạy; bounded queue giới hạn số tác vụ chờ:
+Another kind of bulkhead dedicates an executor to a dependency. The thread pool bounds running tasks; a bounded queue bounds waiting tasks:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -171,15 +171,15 @@ ThreadPoolExecutor partnerExecutor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ```
 
-Với cấu hình này, tối đa 8 task chạy trên executor và tối đa 100 task chờ trong queue. Khi pool và queue đều đầy, `execute`/`submit` từ chối tác vụ bằng `RejectedExecutionException`.
+With this configuration, at most 8 tasks run on the executor and at most 100 tasks wait in the queue. When both the pool and queue are full, `execute`/`submit` rejects tasks with `RejectedExecutionException`.
 
-Không dùng `CallerRunsPolicy` nếu executor có thể được submit từ event-loop: khi quá tải, policy đó có thể chạy công việc blocking ngay trên thread gọi và chặn event-loop. Queue không giới hạn cũng không phải bulkhead hữu hiệu vì số task chờ và bộ nhớ có thể tăng mãi.
+Do not use `CallerRunsPolicy` if the executor may be submitted to from an event loop: under overload, that policy can run blocking work directly on the calling thread and stall the event loop. An unbounded queue is also not an effective bulkhead because waiting tasks and memory can grow indefinitely.
 
-Executor chuyên biệt phù hợp khi cần cô lập cả worker thread và queue. Semaphore phù hợp khi đã có executor hoặc virtual threads và chỉ cần giới hạn số lời gọi đồng thời đến dependency.
+A dedicated executor works well when both worker threads and queuing need isolation. A semaphore works well when you already have an executor or virtual threads and only need to bound concurrent calls to a dependency.
 
-## 7. Kết hợp rate limit và bulkhead
+## 7. Combining rate limit and bulkhead
 
-Khi gọi một dịch vụ ngoài, thường cần cả hai cơ chế. Ví dụ sau chỉ thực hiện lời gọi nếu còn concurrency permit và còn token rate limit:
+When calling an external service, both mechanisms are often needed. The example below executes the call only if both a concurrency permit and a rate-limit token are available:
 
 ```java
 import java.util.concurrent.Callable;
@@ -208,15 +208,15 @@ final class DownstreamGuard {
 }
 ```
 
-Trong ví dụ, permit concurrency được lấy trước và luôn được trả trong `finally`. Nếu bucket hết token, lời gọi không được thực hiện và semaphore permit được trả ngay. Một token chỉ bị tiêu thụ khi request vượt qua cả hai điều kiện và chuẩn bị gọi downstream.
+In this example, the concurrency permit is acquired first and always released in `finally`. If the bucket is out of tokens, the call is not executed and the semaphore permit is released immediately. A token is consumed only when the request passes both checks and is about to call downstream.
 
-`TokenBucketRateLimiter`, `BulkheadFullException` và `RateLimitExceededException` là các lớp ví dụ đã mô tả hoặc cần định nghĩa trong ứng dụng. `operation.call()` có thể blocking, vì vậy chỉ gọi `DownstreamGuard.call(...)` trên worker/virtual thread phù hợp, không gọi trực tiếp trên event-loop.
+`TokenBucketRateLimiter`, `BulkheadFullException`, and `RateLimitExceededException` are example classes already described or to be defined in the application. `operation.call()` may block, so only invoke `DownstreamGuard.call(...)` on a suitable worker/virtual thread, never directly on an event loop.
 
-## 8. Sử dụng với Virtual Threads trong Java 21
+## 8. Usage with Virtual Threads in Java 21
 
-Virtual threads giúp tạo một virtual thread cho mỗi task mà không cần tạo một platform thread cho mỗi lần chờ. Tuy nhiên, chúng không làm quota hoặc khả năng xử lý của downstream tăng lên.
+Virtual threads let you create one virtual thread per task without needing one platform thread per wait. However, they do not increase a downstream's quota or processing capacity.
 
-Ví dụ, ứng dụng có thể chạy mỗi request trên virtual thread nhưng vẫn giới hạn số lời gọi thanh toán đồng thời bằng semaphore:
+For instance, an application can run each request on a virtual thread while still limiting concurrent payment calls with a semaphore:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -229,102 +229,102 @@ Future<PaymentResult> future = requestExecutor.submit(() ->
         paymentClient.charge(request));
 ```
 
-Trong ví dụ, `paymentClient.charge(...)` cần áp dụng bulkhead và rate limiter như các phần trước. Executor virtual-thread nên được quản lý theo vòng đời ứng dụng và đóng khi ứng dụng dừng, không tạo rồi đóng lại cho từng request.
+In this example, `paymentClient.charge(...)` should apply the bulkhead and rate limiter from previous sections. The virtual-thread executor should be managed with the application lifecycle and closed on shutdown, not created and closed for every request.
 
-Nếu dùng `Semaphore.acquire()` để đợi permit trong virtual thread, thao tác chờ có thể unmount virtual thread khỏi carrier trong trường hợp JVM hỗ trợ. Nhưng không dùng blocking acquire trên event-loop. Nếu không muốn giữ request chờ, dùng `tryAcquire()` để từ chối sớm và trả phản hồi quá tải.
+If using `Semaphore.acquire()` to wait for a permit inside a virtual thread, waiting can unmount the virtual thread from its carrier where supported by the JVM. Still, never use blocking acquire on an event loop. If you do not want to hold requests waiting, use `tryAcquire()` to reject early and return an overload response.
 
-Không tạo một thread pool virtual threads với số thread cố định để giới hạn downstream; mô hình thông dụng là virtual thread-per-task kết hợp semaphore hoặc giới hạn tại connection pool/API client. Số virtual threads có thể lớn, còn tài nguyên bên ngoài vẫn cần giới hạn riêng.
+Do not create a fixed-size virtual-thread pool to limit a downstream; the standard pattern is virtual-thread-per-task combined with a semaphore or limits at the connection pool/API client. Virtual thread count can be large, while external resources still require explicit bounds.
 
-## 9. Giới hạn theo từng tenant, API key hoặc endpoint
+## 9. Limiting per tenant, API key, or endpoint
 
-Rate limit có thể áp dụng ở nhiều phạm vi:
+Rate limits can be applied at several scopes:
 
-- **Global:** giới hạn tổng số request của cả ứng dụng tới một dịch vụ.
-- **Per tenant/API key:** mỗi khách hàng hoặc khóa API có quota riêng.
-- **Per user/IP:** giới hạn theo người dùng hoặc địa chỉ nguồn, khi định danh đó đáng tin cậy.
-- **Per endpoint/operation:** thao tác đắt như tạo báo cáo hoặc gửi thanh toán có quota thấp hơn thao tác đọc thông thường.
+- **Global:** caps total requests from the entire application to a service.
+- **Per tenant/API key:** each customer or API key gets its own quota.
+- **Per user/IP:** caps by user or source address, when that identity is trustworthy.
+- **Per endpoint/operation:** expensive operations such as generating reports or submitting payments have lower quotas than normal reads.
 
-Không nên dùng một bucket duy nhất cho mọi tenant nếu hợp đồng yêu cầu công bằng giữa khách hàng. Ngược lại, tạo bucket không giới hạn theo một key do client tự khai có thể gây tăng bộ nhớ vì client tạo vô số key khác nhau. Cần xác thực danh tính, giới hạn cardinality, chính sách hết hạn và dọn dẹp bucket không còn hoạt động.
+Do not share a single bucket across all tenants if the contract requires fairness among customers. Conversely, creating unbounded buckets keyed by client-supplied values can cause memory growth if clients send arbitrary keys. Authenticate identities, bound cardinality, set expiration policies, and evict inactive buckets.
 
-Nếu ứng dụng chạy nhiều instance, rate limiter lưu trong bộ nhớ từng JVM chỉ giới hạn cục bộ. Ví dụ 5 instance, mỗi instance cho 100 request/giây, có thể cho phép tổng cộng gần 500 request/giây. Nếu quota là global, cần một bộ điều phối dùng chung như API gateway hoặc kho dữ liệu hỗ trợ cập nhật nguyên tử; không chỉ nhân bản cùng một cấu hình local trên mỗi node.
+If the application runs multiple instances, an in-memory rate limiter per JVM only enforces limits locally. For example, 5 instances each allowing 100 requests/second can permit nearly 500 requests/second in total. If a quota is global, use a shared coordinator such as an API gateway or a data store supporting atomic updates; do not simply replicate the same local config on every node.
 
-## 10. Xử lý khi bị rate limit hoặc bulkhead từ chối
+## 10. Handling rate-limit or bulkhead rejections
 
-Hành vi từ chối cần rõ ràng và có thể quan sát:
+Rejection behavior must be explicit and observable:
 
-- Với API nhận request từ client, vượt quota thường được ánh xạ thành HTTP `429 Too Many Requests`; có thể trả `Retry-After` nếu biết thời điểm phù hợp để thử lại.
-- Nếu dịch vụ không thể tiếp nhận vì đang quá tải hoặc bulkhead đầy, HTTP `503 Service Unavailable` thường phù hợp hơn.
-- Với lời gọi nội bộ, có thể ném exception nghiệp vụ riêng để tầng gọi quyết định fallback, queue lại hoặc trả lỗi.
-- Không âm thầm bỏ request nếu hợp đồng yêu cầu kết quả; nếu có cơ chế drop, phải thể hiện rõ trong giao thức và metric.
+- For client-facing APIs, quota exhaustion usually maps to HTTP `429 Too Many Requests`; return `Retry-After` if an appropriate retry time is known.
+- If the service cannot accept work because it is overloaded or its bulkhead is full, HTTP `503 Service Unavailable` is usually more appropriate.
+- For internal calls, throw a domain-specific exception so the calling layer can decide to fall back, re-queue, or return an error.
+- Never silently drop requests if the contract expects a result; if a drop policy exists, make it explicit in the protocol and metrics.
 
-Không retry ngay lập tức khi nhận 429 hoặc 503. Retry nên có exponential backoff, jitter, số lần tối đa và tổng deadline. Tôn trọng `Retry-After` khi nhà cung cấp trả về. Với thao tác có side effect như thanh toán hoặc tạo đơn hàng, cần idempotency key hoặc cơ chế chống thực thi trùng trước khi retry.
+Do not retry immediately upon receiving 429 or 503. Retries should use exponential backoff, jitter, a max attempt count, and an overall deadline. Respect `Retry-After` when returned by the provider. For operations with side effects such as payments or order creation, ensure idempotency keys or duplicate-execution guards before retrying.
 
-## 11. Timeout, permit và vòng đời lời gọi
+## 11. Timeouts, permits, and call lifecycles
 
-Timeout của request và giới hạn concurrency phải được phối hợp. Khi đã lấy semaphore permit, cần giữ permit cho đến khi lời gọi downstream thực sự kết thúc hoặc được xác nhận đã hủy. Không trả permit ngay khi caller timeout nếu công việc nền vẫn đang chạy; nếu làm vậy, ứng dụng có thể khởi chạy thêm lời gọi trong khi các lời gọi cũ vẫn chiếm downstream, khiến giới hạn thực tế bị vượt.
+Request timeouts and concurrency limits must be coordinated. Once a semaphore permit is acquired, hold it until the downstream call actually finishes or is confirmed canceled. Do not release the permit immediately upon caller timeout if background work is still running; doing so lets the application launch new calls while old calls still occupy downstream, exceeding the real limit.
 
-Đặt timeout ở HTTP client, JDBC driver hoặc SDK thực hiện I/O. `Future.get(timeout, unit)` chỉ giới hạn thời gian caller chờ; nó không tự bảo đảm request bên ngoài đã dừng. Cancellation có thể chỉ là yêu cầu hợp tác, tùy API.
+Set timeouts on the HTTP client, JDBC driver, or SDK performing I/O. `Future.get(timeout, unit)` only bounds how long the caller waits; it does not guarantee the external request stopped. Cancellation may only be cooperative depending on the API.
 
-Khi retry, không giữ permit trong thời gian backoff. Trả permit sau khi một attempt kết thúc, chờ theo chính sách retry bên ngoài vùng giữ permit, rồi lấy permit và token mới cho attempt tiếp theo. Mỗi attempt thực sự gửi tới downstream thường phải tiêu thụ quota rate limit.
+When retrying, do not hold a permit during backoff sleeps. Release the permit after an attempt finishes, wait per the retry policy outside the permit-held region, then acquire a fresh permit and token for the next attempt. Each attempt actually sent downstream generally must consume rate-limit quota.
 
-## 12. Chọn giới hạn dựa trên latency và throughput
+## 12. Choosing limits based on latency and throughput
 
-Little's Law giúp ước lượng số request trung bình đang in-flight trong điều kiện ổn định:
+Little's Law helps estimate average in-flight requests under steady state:
 
 \[
 N = \lambda \times W
 \]
 
-Trong đó `N` là số request trung bình trong hệ thống, `λ` là throughput (request/giây) và `W` là latency trung bình (giây). Ví dụ, downstream hoàn tất 40 request/giây với latency trung bình 0,5 giây thì số request trung bình đang in-flight xấp xỉ:
+Where `N` is the average number of requests in the system, `λ` is throughput (requests/second), and `W` is average latency (seconds). For example, if downstream completes 40 requests/second with an average latency of 0.5 seconds, the average in-flight requests is approximately:
 
 \[
 N = 40 \times 0.5 = 20
 \]
 
-Con số 20 là ước lượng trung bình, không phải giới hạn concurrency an toàn mặc định. Cần tính thêm burst, p95/p99 latency, giới hạn connection, timeout, headroom và khả năng phục hồi của downstream. Bắt đầu với giới hạn thận trọng rồi load test và điều chỉnh theo số liệu thực tế.
+The figure 20 is an average estimate, not a default safe concurrency limit. Account for bursts, p95/p99 latency, connection limits, timeouts, headroom, and downstream recovery capacity. Start with conservative limits, then load test and tune from real measurements.
 
-## 13. Metrics cần theo dõi
+## 13. Metrics to monitor
 
-Để biết giới hạn có hoạt động đúng hay đang quá chặt, theo dõi:
+To verify whether limits work properly or are overly tight, monitor:
 
-- Số request được rate limiter cho phép và từ chối theo từng phạm vi quota.
-- Token bucket còn bao nhiêu token hoặc thời gian chờ dự kiến nếu thư viện cung cấp metric.
-- Số lời gọi đang in-flight và số semaphore permit còn lại.
-- Số task đang chạy, queue depth và số lần executor reject.
-- Latency downstream p50/p95/p99, throughput, timeout và error rate.
-- Số lần retry, tổng thời gian backoff và kết quả sau retry.
-- Mức sử dụng connection pool, CPU, heap và số kết nối mạng.
+- Allowed and rejected request counts from the rate limiter per quota scope.
+- Remaining tokens in token buckets or expected wait times if exposed by the library.
+- Active in-flight calls and remaining semaphore permits.
+- Running task count, queue depth, and executor rejection count.
+- Downstream p50/p95/p99 latency, throughput, timeout rate, and error rate.
+- Retry count, total backoff duration, and post-retry outcomes.
+- Connection pool utilization, CPU, heap, and network socket counts.
 
-Tránh gắn nhãn metric bằng giá trị tenant hoặc API key có cardinality rất cao nếu hệ thống giám sát không được thiết kế cho điều đó. Có thể tổng hợp theo nhóm tenant, endpoint hoặc quota tier và lưu định danh chi tiết trong log/tracing có kiểm soát.
+Avoid labeling metrics with high-cardinality tenant IDs or API keys unless the monitoring backend is designed for it. Aggregate by tenant tier, endpoint, or quota tier, and record detailed identifiers in controlled logs/traces.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common errors and fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | Fix |
 |---|---|---|
-| Chỉ dùng rate limit, không giới hạn in-flight | Request chậm tích tụ và giữ tài nguyên | Thêm semaphore hoặc bulkhead riêng cho dependency |
-| Chỉ dùng semaphore, không rate limit | Burst nhanh vẫn có thể vượt quota nhà cung cấp | Thêm rate limiter theo quota |
-| Quên `release()` semaphore | Permit bị mất sau lỗi và bulkhead dần khóa | Đặt release trong `finally` sau khi acquire thành công |
-| Dùng queue không giới hạn | Queue, bộ nhớ và latency tăng khi downstream chậm | Dùng bounded queue và từ chối tải có kiểm soát |
-| Dùng `CallerRunsPolicy` từ event-loop | Blocking task có thể chạy trên event-loop | Dùng rejection policy không chạy task trên caller |
-| Chỉ rate limit trong từng JVM nhưng quota là global | Tổng lưu lượng nhiều instance vượt quota | Dùng gateway hoặc bộ điều phối phân tán có cập nhật nguyên tử |
-| Retry ngay sau 429/503 | Tạo thêm tải trong lúc dịch vụ quá tải | Backoff, jitter, retry budget và tôn trọng `Retry-After` |
-| Trả permit khi caller timeout nhưng request vẫn chạy | Số lời gọi thực tế vượt concurrency limit | Giữ permit đến khi downstream operation kết thúc/hủy thực sự |
-| Dùng blocking acquire trên event-loop | Event-loop bị giữ trong lúc chờ permit | Dùng fail-fast hoặc chuyển việc chờ sang worker/virtual thread |
-| Tạo quá nhiều bucket theo key tùy ý | Tăng bộ nhớ và cardinality | Xác thực key, giới hạn số bucket và dọn dẹp trạng thái |
+| Rate limit only, no in-flight cap | Slow requests pile up and hold resources | Add a semaphore or dedicated bulkhead per dependency |
+| Semaphore only, no rate limit | Fast bursts can still exceed provider quota | Add a rate limiter matching the quota |
+| Forgetting `semaphore.release()` | Permits leak after errors and bulkhead locks up | Put release in `finally` after successful acquire |
+| Using an unbounded queue | Queue, memory, and latency grow when downstream slows | Use bounded queues and controlled load rejection |
+| Using `CallerRunsPolicy` from an event loop | Blocking tasks can run on the event loop | Use a rejection policy that does not run tasks on the caller |
+| Per-JVM rate limiting for a global quota | Aggregate traffic across instances exceeds quota | Use a gateway or distributed coordinator with atomic updates |
+| Retrying immediately after 429/503 | Adds load while service is already overloaded | Use backoff, jitter, retry budgets, and respect `Retry-After` |
+| Releasing permit on caller timeout while request still runs | Actual calls exceed concurrency limit | Hold permit until downstream operation actually completes/cancels |
+| Blocking acquire on an event loop | Event loop stalls waiting for permits | Use fail-fast or offload waiting to worker/virtual threads |
+| Creating unbounded buckets for arbitrary keys | Memory and cardinality grow without bound | Validate keys, cap bucket count, and evict stale state |
 
-## 15. Checklist khi tích hợp dịch vụ bên ngoài
+## 15. External service integration checklist
 
-- Xác định quota theo giây/phút/ngày và phạm vi áp dụng của nhà cung cấp.
-- Đặt rate limit riêng cho global, tenant, API key hoặc endpoint theo hợp đồng.
-- Đặt concurrency limit phù hợp với khả năng xử lý và connection pool của downstream.
-- Dùng token bucket hoặc thuật toán khác phù hợp với burst và tốc độ trung bình cần kiểm soát.
-- Dùng semaphore hoặc bulkhead executor để cô lập tài nguyên của từng dependency.
-- Dùng bounded queue và chính sách từ chối rõ ràng; tránh `CallerRunsPolicy` trên event-loop.
-- Đặt timeout ở API I/O và deadline tổng cho request.
-- Chỉ trả permit khi lời gọi thực sự kết thúc hoặc được hủy; không để timeout caller làm sai số in-flight.
-- Retry có backoff, jitter, giới hạn số lần và idempotency khi có side effect.
-- Nếu chạy nhiều instance, xác định quota là local hay global và chọn cơ chế phối hợp phù hợp.
-- Theo dõi rate, in-flight, queue, rejection, latency, timeout, retry và downstream error.
-- Load test với burst và downstream chậm để xác nhận hệ thống từ chối tải có kiểm soát.
+- Identify the provider's per-second/minute/day quotas and enforcement scopes.
+- Set separate rate limits for global, tenant, API key, or endpoint scopes per contract.
+- Set concurrency limits aligned with downstream capacity and connection pools.
+- Use token bucket or another algorithm matching burst and average-rate needs.
+- Use semaphores or bulkhead executors to isolate each dependency's resources.
+- Use bounded queues and explicit rejection policies; avoid `CallerRunsPolicy` on event loops.
+- Configure timeouts on I/O APIs and an overall request deadline.
+- Release permits only when calls truly finish or are canceled; do not let caller timeouts skew in-flight counts.
+- Retry with backoff, jitter, attempt limits, and idempotency for side-effecting calls.
+- For multi-instance deployments, identify local vs. global quotas and pick matching coordination.
+- Monitor rate, in-flight, queue, rejections, latency, timeouts, retries, and downstream errors.
+- Load test with bursts and slow downstreams to confirm controlled load rejection.
 
-Rate limit kiểm soát tốc độ, bulkhead kiểm soát mức tài nguyên bị chiếm, còn concurrency limit giới hạn số lời gọi đang chạy. Kết hợp chúng với queue hữu hạn, timeout và retry có giới hạn giúp ứng dụng Java 21 bảo vệ dịch vụ bên ngoài và ngăn một dependency chậm làm ảnh hưởng toàn hệ thống.
+Rate limits control speed, bulkheads control resource consumption, and concurrency limits cap running calls. Combining them with bounded queues, timeouts, and bounded retries helps Java 21 applications protect external services and prevent one slow dependency from destabilizing the whole system.

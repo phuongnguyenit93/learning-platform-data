@@ -1,16 +1,16 @@
-# Nhiều tài nguyên trong try-with-resources và thứ tự đóng ngược
+# Multiple Resources in try-with-resources and Reverse Closing Order
 
-Khi một thao tác cần nhiều tài nguyên như file, stream, reader, writer hoặc kết nối cơ sở dữ liệu, Java có thể quản lý chúng trong cùng một câu lệnh **try-with-resources**. Khi khối try kết thúc, Java tự gọi phương thức **close()** cho từng tài nguyên theo thứ tự ngược với thứ tự khai báo. Quy tắc này giúp giải phóng đúng các tài nguyên có quan hệ phụ thuộc.
+When an operation requires multiple resources such as files, streams, readers, writers, or database connections, Java can manage them within a single **try-with-resources** statement. When the try block finishes, Java automatically calls **close()** for each resource in the reverse order of declaration. This rule ensures proper release of resources that have dependency relationships.
 
-## 1. Điều kiện để một đối tượng trở thành resource
+## 1. Requirement for an Object to Become a Resource
 
-Đối tượng được đưa vào try-with-resources phải triển khai **AutoCloseable**. Interface này định nghĩa phương thức close(). **Closeable** kế thừa AutoCloseable và thường được dùng cho tài nguyên I/O có thể phát sinh IOException khi đóng.
+An object placed in try-with-resources must implement **AutoCloseable**. This interface defines the close() method. **Closeable** extends AutoCloseable and is commonly used for I/O resources that may throw IOException when closing.
 
-Ví dụ các kiểu thường gặp triển khai AutoCloseable gồm InputStream, OutputStream, Reader, Writer, BufferedReader, Connection, Statement và ResultSet. Khi rời khỏi khối try, Java chịu trách nhiệm gọi close; thông thường không cần gọi close thủ công trong thân khối.
+Examples of common types implementing AutoCloseable include InputStream, OutputStream, Reader, Writer, BufferedReader, Connection, Statement, and ResultSet. When exiting the try block, Java takes responsibility for calling close; manually calling close inside the block body is usually unnecessary.
 
-## 2. Khai báo nhiều resource và thứ tự đóng
+## 2. Declaring Multiple Resources and Closing Order
 
-Có thể khai báo nhiều resource trong cùng phần đầu của try, ngăn cách bằng dấu chấm phẩy:
+Multiple resources can be declared in the same try header, separated by semicolons:
 
 ~~~java
 try (ResourceA first = openFirst();
@@ -20,25 +20,25 @@ try (ResourceA first = openFirst();
 }
 ~~~
 
-Java xử lý chúng theo hai chiều:
+Java processes them in two directions:
 
-1. **Khởi tạo từ trái sang phải:** first được tạo trước, sau đó second, rồi third.
-2. **Đóng từ phải sang trái:** khi thoát khỏi try, Java đóng third trước, rồi second, cuối cùng first.
+1. **Initialization from left to right:** first is created first, then second, then third.
+2. **Closing from right to left:** when exiting try, Java closes third first, then second, and finally first.
 
-Với ba resource, thứ tự luôn là:
+With three resources, the order is always:
 
 ~~~text
-Mở:  first -> second -> third
-Đóng: third -> second -> first
+Open:  first -> second -> third
+Close: third -> second -> first
 ~~~
 
-Thứ tự đóng ngược đặc biệt hữu ích khi một tài nguyên phụ thuộc vào tài nguyên được tạo trước nó. Ví dụ, một ResultSet phụ thuộc vào Statement, còn Statement phụ thuộc vào Connection. Khai báo Connection trước, Statement sau và ResultSet cuối cùng sẽ khiến Java đóng ResultSet, Statement rồi Connection.
+Reverse closing order is especially useful when one resource depends on a resource created before it. For example, a ResultSet depends on a Statement, and a Statement depends on a Connection. Declaring Connection first, Statement second, and ResultSet last causes Java to close ResultSet, Statement, and then Connection.
 
-Nếu quá trình khởi tạo một resource ở giữa bị lỗi, thân try không chạy. Những resource đã khởi tạo thành công trước đó vẫn được đóng theo thứ tự ngược.
+If initializing a resource in the middle fails, the try body does not execute. Resources that were successfully initialized earlier are still closed in reverse order.
 
-## 3. Ví dụ chạy được: quan sát thứ tự đóng
+## 3. Runnable Example: Observing Closing Order
 
-Lưu chương trình dưới tên **ResourceCloseOrderDemo.java**. Ví dụ dùng Java 17 trở lên và chỉ ghi lại sự kiện để quan sát thứ tự; nó không phụ thuộc vào file hay dịch vụ bên ngoài.
+Save the program as **ResourceCloseOrderDemo.java**. The example uses Java 17 or later and only records events to observe the order; it does not depend on external files or services.
 
 ~~~java
 import java.util.ArrayList;
@@ -77,14 +77,14 @@ public class ResourceCloseOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ResourceCloseOrderDemo.java
 java ResourceCloseOrderDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 open first
@@ -96,11 +96,11 @@ close second
 close first
 ~~~
 
-Ba resource được tạo theo thứ tự first, second, third. Sau khi thân try hoàn tất, Java đóng third, second, first. Bạn có thể thay thứ tự khai báo để thay đổi thứ tự đóng; thứ tự này được xác định bởi vị trí khai báo trong phần resource, không phụ thuộc vào tên biến.
+Three resources are created in the order first, second, third. After the try body finishes, Java closes third, second, first. You can change the declaration order to change the closing order; this order is determined by declaration position in the resource header, not by variable names.
 
-## 4. Cú pháp Java 9: dùng biến resource đã khai báo
+## 4. Java 9 Syntax: Using Already Declared Resource Variables
 
-Từ Java 9, phần resource có thể tham chiếu đến biến đã được khai báo trước đó nếu biến đó là **final hoặc effectively final** (không bị gán lại sau khi khởi tạo). Điều này hữu ích khi một phương thức nhận quyền sở hữu các resource đã được mở ở nơi gọi hoặc khi cần dùng biến có sẵn trong try-with-resources.
+Starting in Java 9, the resource header can reference previously declared variables if those variables are **final or effectively final** (not reassigned after initialization). This is useful when a method receives ownership of resources already opened by the caller or when existing variables need to be used in try-with-resources.
 
 ~~~java
 import java.io.IOException;
@@ -118,9 +118,9 @@ public class CopyStreams {
 }
 ~~~
 
-Đây là một lớp tiện ích biên dịch được bằng Java 9 trở lên. Hai tham số input và output không bị gán lại nên là effectively final, do đó có thể dùng trực tiếp trong phần resource. Khi phương thức kết thúc, Java đóng output trước rồi đóng input. Phương thức InputStream.transferTo(OutputStream) cũng có từ Java 9.
+This is a utility class that compiles with Java 9 or later. The two parameters input and output are not reassigned and are therefore effectively final, so they can be used directly in the resource header. When the method ends, Java closes output first and then closes input. The InputStream.transferTo(OutputStream) method has also been available since Java 9.
 
-Phương thức trên nhận trách nhiệm đóng cả hai stream. Bên gọi cần chuyển quyền sở hữu vòng đời của chúng cho phương thức và không tiếp tục sử dụng chúng sau khi gọi. Khi tự mở nhiều resource trong cùng một phương thức, cách đơn giản và an toàn là khai báo trực tiếp trong phần đầu try:
+This method assumes responsibility for closing both streams. The caller must transfer lifecycle ownership of them to the method and not continue using them after the call. When opening multiple resources within the same method yourself, the simplest and safest approach is to declare them directly in the try header:
 
 ~~~java
 try (InputStream input = Files.newInputStream(source);
@@ -129,19 +129,19 @@ try (InputStream input = Files.newInputStream(source);
 }
 ~~~
 
-Nếu một biến bị gán lại sau khi khởi tạo, biến đó không còn effectively final và không thể được dùng theo cú pháp try (variable). Khi cần thay đổi biến, hãy khai báo resource trực tiếp trong phần đầu try hoặc dùng một biến final/effectively final riêng.
+If a variable is reassigned after initialization, it is no longer effectively final and cannot be used with the try (variable) syntax. When a variable needs to be changed, declare the resource directly in the try header or use a separate final/effectively final variable.
 
-## 5. Ngoại lệ khi đóng nhiều resource
+## 5. Exceptions When Closing Multiple Resources
 
-Try-with-resources xác định rõ ngoại lệ chính và các ngoại lệ phát sinh trong lúc đóng:
+Try-with-resources clearly defines the primary exception and exceptions thrown during closing:
 
-- **Thân try ném ngoại lệ:** ngoại lệ từ thân try được giữ làm ngoại lệ chính. Java vẫn đóng mọi resource đã khởi tạo. Ngoại lệ từ close() được gắn vào ngoại lệ chính dưới dạng *suppressed exception*.
-- **Thân try kết thúc bình thường nhưng close() lỗi:** ngoại lệ từ lần đóng đầu tiên bị lỗi trở thành ngoại lệ được ném ra. Nếu những lần đóng tiếp theo cũng lỗi, các ngoại lệ đó được thêm vào danh sách suppressed của ngoại lệ chính.
-- **Khởi tạo resource lỗi:** những resource đã khởi tạo thành công trước thời điểm lỗi vẫn được đóng. Nếu việc đóng chúng cũng lỗi, các lỗi đóng được giữ dưới dạng suppressed trên ngoại lệ khởi tạo.
+- **Try body throws an exception:** the exception from the try body is kept as the primary exception. Java still closes every initialized resource. Exceptions from close() are attached to the primary exception as *suppressed exceptions*.
+- **Try body completes normally but close() fails:** the exception from the first failed close becomes the thrown primary exception. If subsequent closes also fail, those exceptions are added to the suppressed list of the primary exception.
+- **Resource initialization fails:** resources successfully initialized before the failure are still closed. If closing them also fails, those closing errors are retained as suppressed exceptions on the initialization exception.
 
-Có thể xem các ngoại lệ bị suppressed bằng Throwable.getSuppressed(). Điều này giúp giữ lại lỗi gốc mà không làm mất các lỗi phát sinh trong quá trình dọn dẹp.
+Suppressed exceptions can be inspected using Throwable.getSuppressed(). This preserves the original error without losing errors that occurred during cleanup.
 
-Ví dụ sau cho thấy ngoại lệ của thân try vẫn là ngoại lệ chính, còn lỗi khi đóng được giữ lại theo đúng thứ tự đóng:
+The following example shows that the exception from the try body remains the primary exception, while closing errors are preserved in the exact closing order:
 
 ~~~java
 import java.io.IOException;
@@ -177,7 +177,7 @@ public class SuppressedCloseDemo {
 }
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 primary: body
@@ -185,39 +185,39 @@ suppressed: close second
 suppressed: close first
 ~~~
 
-Thân try ném lỗi body. Java đóng second trước nên lỗi close second được thêm trước; tiếp đó đóng first và thêm lỗi close first. Cả hai lỗi đóng đều được giữ lại, trong khi lỗi body vẫn là ngoại lệ chính.
+The try body throws the body error. Java closes second first, so the close second error is added first; next it closes first and adds the close first error. Both closing errors are preserved, while the body error remains the primary exception.
 
-## 6. Chọn thứ tự khai báo đúng trong thực tế
+## 6. Choosing the Right Declaration Order in Practice
 
-Khi sắp xếp nhiều resource, hãy xác định quan hệ phụ thuộc và khai báo theo thứ tự từ tài nguyên nền tảng đến tài nguyên phụ thuộc:
+When arranging multiple resources, identify dependency relationships and declare from foundational resources to dependent resources:
 
-- Với JDBC, khai báo Connection trước, PreparedStatement sau và ResultSet cuối cùng. Thứ tự đóng sẽ là ResultSet, PreparedStatement, Connection.
-- Với các resource độc lập, chọn thứ tự khai báo rõ ràng và dễ đọc; Java vẫn đóng chúng theo chiều ngược.
-- Nếu một wrapper tự đóng tài nguyên bên dưới của nó, hãy hiểu rõ hợp đồng close() của wrapper trước khi đăng ký cả wrapper và tài nguyên bên dưới thành hai resource riêng. Tránh đóng lặp khi API không bảo đảm thao tác đó an toàn.
+- With JDBC, declare Connection first, PreparedStatement second, and ResultSet last. The closing order will be ResultSet, PreparedStatement, Connection.
+- With independent resources, choose a clear and readable declaration order; Java still closes them in reverse order.
+- If a wrapper closes its underlying resource itself, understand the wrapper's close() contract before registering both the wrapper and the underlying resource as two separate resources. Avoid repeated closing when the API does not guarantee that operation is safe.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-1. Dùng try-with-resources cho mọi tài nguyên có vòng đời cần kết thúc bằng close().
-2. Đặt resource phụ thuộc sau resource mà nó cần, để nó được đóng trước.
-3. Không gọi close() thủ công trong thân try trừ khi API yêu cầu kết thúc sớm một cách rõ ràng; nếu đóng sớm, cần hiểu rằng Java vẫn sẽ gọi close() khi thoát khỏi try.
-4. Khi xử lý lỗi, kiểm tra getSuppressed() nếu cần tìm nguyên nhân phát sinh trong quá trình đóng.
-5. Chỉ đưa vào phần resource những đối tượng có triển khai AutoCloseable và có quyền sở hữu vòng đời mà khối try cần quản lý.
+1. Use try-with-resources for every resource whose lifecycle must end with close().
+2. Place dependent resources after the resources they rely on so that they are closed first.
+3. Do not manually call close() inside the try body unless the API explicitly requires early termination; if closing early, understand that Java will still call close() upon exiting try.
+4. When handling errors, check getSuppressed() if you need to find causes occurring during closing.
+5. Include in the resource header only objects that implement AutoCloseable and whose lifecycle ownership the try block needs to manage.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ rằng resource đóng theo thứ tự khai báo | Tài nguyên phụ thuộc có thể bị đóng quá muộn hoặc tài nguyên nền tảng bị đóng trước | Nhớ quy tắc đóng từ phải sang trái |
-| Khai báo resource phụ thuộc trước resource nền tảng | Thứ tự đóng có thể đi ngược quan hệ phụ thuộc | Khai báo resource nền tảng trước |
-| Dùng biến đã bị gán lại trong cú pháp Java 9 try (variable) | Lỗi biên dịch vì biến không còn effectively final | Không gán lại biến hoặc khai báo resource trong phần đầu try |
-| Chỉ xem ngoại lệ chính và bỏ qua suppressed | Bỏ sót lỗi phát sinh khi đóng resource | Kiểm tra Throwable.getSuppressed() khi chẩn đoán |
-| Đăng ký cả wrapper và đối tượng bên dưới mà không kiểm tra hợp đồng đóng | Có thể gọi close() nhiều lần trên cùng tài nguyên | Kiểm tra tài liệu API và quyền sở hữu resource |
+| Assuming resources close in declaration order | Dependent resources may close too late or foundational resources may close first | Remember the right-to-left closing rule |
+| Declaring a dependent resource before a foundational resource | Closing order may go against dependency relationships | Declare foundational resources first |
+| Using a reassigned variable in Java 9 try (variable) syntax | Compile error because the variable is no longer effectively final | Do not reassign the variable or declare the resource in the try header |
+| Checking only the primary exception and ignoring suppressed | Missing errors that occurred when closing resources | Inspect Throwable.getSuppressed() when diagnosing |
+| Registering both a wrapper and the underlying object without checking the close contract | May call close() multiple times on the same resource | Check API documentation and resource ownership |
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- Nhiều resource có thể nằm trong một try-with-resources, phân tách bằng dấu chấm phẩy.
-- Java khởi tạo resource từ trái sang phải và đóng chúng từ phải sang trái.
-- Resource khai báo sau được đóng trước; hãy dùng quy tắc này để xử lý đúng quan hệ phụ thuộc.
-- Java 9 cho phép dùng biến resource đã khai báo nếu biến là final hoặc effectively final.
-- Ngoại lệ từ thân try được ưu tiên làm ngoại lệ chính; lỗi khi đóng được giữ trong getSuppressed().
-- Cơ chế này áp dụng cho các kiểu triển khai AutoCloseable và vẫn là cách quản lý vòng đời tài nguyên hiện hành trong Java.
+- Multiple resources can appear in a single try-with-resources statement, separated by semicolons.
+- Java initializes resources from left to right and closes them from right to left.
+- Resources declared later are closed first; use this rule to handle dependency relationships properly.
+- Java 9 allows using previously declared resource variables if they are final or effectively final.
+- Exceptions from the try body take precedence as the primary exception; closing errors are retained in getSuppressed().
+- This mechanism applies to types implementing AutoCloseable and remains the current way to manage resource lifecycles in Java.

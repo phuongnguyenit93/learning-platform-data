@@ -1,14 +1,14 @@
-# Runtime.Version.parse và kiểm tra chuỗi phiên bản
+# Runtime.Version.parse and Version String Validation
 
-## 1. Khi nào nên dùng Runtime.Version.parse?
+## 1. When Should You Use Runtime.Version.parse?
 
-Một ứng dụng Java đôi khi phải đọc thông tin phiên bản JDK từ tệp cấu hình, thông báo chẩn đoán, một bản kê môi trường hoặc yêu cầu tương thích. Thay vì tự tách chuỗi như `"21.0.2+13-LTS"` thành từng đoạn rồi đoán ý nghĩa, Java cung cấp API:
+A Java application sometimes needs to read JDK version information from configuration files, diagnostic messages, an environment manifest, or compatibility requirements. Instead of manually splitting a string like `"21.0.2+13-LTS"` into pieces and guessing their meanings, Java provides the API:
 
 ~~~java
 Runtime.Version version = Runtime.Version.parse("21.0.2+13-LTS");
 ~~~
 
-`Runtime.Version.parse(String)` kiểm tra chuỗi có tuân thủ định dạng **Java runtime version string** và tạo đối tượng `Runtime.Version` để đọc, so sánh từng thành phần.
+`Runtime.Version.parse(String)` verifies that the string conforms to the **Java runtime version string** format and creates a `Runtime.Version` object to inspect and compare each component.
 
 ~~~java
 System.out.println(version.feature()); // 21
@@ -19,31 +19,31 @@ System.out.println(version.build().orElse(-1)); // 13
 System.out.println(version.optional().orElse("")); // LTS
 ~~~
 
-Phương thức `Runtime.version()` khác hẳn: nó trả đối tượng mô tả **JVM đang chạy**, không parse một chuỗi do ứng dụng tự đưa vào.
+The `Runtime.version()` method is completely different: it returns an object describing the **running JVM**, rather than parsing a string supplied by the application.
 
-**Mốc phiên bản:** lớp `Runtime.Version` cùng `parse(String)` xuất hiện từ Java 9. Từ Java 10, mô hình phiên bản dựa trên thời gian của **JEP 322** chuẩn hóa bốn tên thành phần `FEATURE`, `INTERIM`, `UPDATE`, `PATCH` và các accessor tương ứng. Những API đó vẫn được hỗ trợ trong Java hiện đại. Chương trình mẫu bên dưới chạy được trên **Java 17+**.
+**Version milestone:** the `Runtime.Version` class and `parse(String)` appeared in Java 9. Starting in Java 10, the time-based versioning model of **JEP 322** standardized the four component names `FEATURE`, `INTERIM`, `UPDATE`, `PATCH` and their corresponding accessors. Those APIs remain supported in modern Java. The sample program below runs on **Java 17+**.
 
-**Giới hạn quan trọng:** parse thành công chỉ chứng minh chuỗi **hợp lệ về cú pháp**. Nó không xác nhận bản JDK có thật, còn được nhà phân phối hỗ trợ, đã được vá mọi lỗ hổng hoặc tương thích với dự án.
+**Important limitation:** successful parsing only proves the string is **syntactically valid**. It does not confirm that a JDK build actually exists, is still supported by its distributor, has patched all vulnerabilities, or is compatible with your project.
 
-## 2. Ngữ pháp của version number: VNUM
+## 2. Grammar of the Version Number: VNUM
 
-Phần cốt lõi của chuỗi là một **version number** (ký hiệu `$VNUM`) gồm các thành phần số nguyên, phân cách bằng dấu chấm.
+The core of the string is a **version number** (denoted `$VNUM`) consisting of integer components separated by dots.
 
 ~~~text
 $FEATURE.$INTERIM.$UPDATE.$PATCH
 ~~~
 
-Bốn vị trí đầu có ý nghĩa theo JEP 322:
+The first four positions have meanings defined by JEP 322:
 
-| Vị trí | Tên | Mục đích |
+| Position | Name | Purpose |
 | --- | --- | --- |
-| 1 | `FEATURE` | Bộ đếm phát hành tính năng |
-| 2 | `INTERIM` | Bộ đếm phát hành trung gian |
-| 3 | `UPDATE` | Bộ đếm bản cập nhật tương thích |
-| 4 | `PATCH` | Bộ đếm bản vá khẩn cấp |
-| 5 trở đi | Phần bổ sung | Do nhà triển khai JDK sử dụng theo quy ước riêng |
+| 1 | `FEATURE` | Feature-release counter |
+| 2 | `INTERIM` | Interim-release counter |
+| 3 | `UPDATE` | Compatible update release counter |
+| 4 | `PATCH` | Emergency patch release counter |
+| 5 onward | Additional elements | Used by JDK implementors per their own conventions |
 
-Không nhất thiết phải nhập đủ bốn vị trí. Thành phần vắng mặt ở cuối có giá trị logic bằng `0` khi đọc qua accessor.
+You do not have to supply all four positions. Absent trailing components have a logical value of `0` when read through the accessors.
 
 ~~~java
 Runtime.Version featureOnly = Runtime.Version.parse("21");
@@ -55,24 +55,24 @@ System.out.println(updated.update());     // 2
 System.out.println(patched.patch());      // 1
 ~~~
 
-### Điều kiện về cách viết
+### Formatting Conditions
 
-Theo Javadoc và JEP 322, phần `$VNUM` có mẫu:
+According to the Javadoc and JEP 322, the `$VNUM` part has the pattern:
 
 ~~~text
 [1-9][0-9]*((\.0)*\.[1-9][0-9]*)*
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Thành phần đầu tiên là **số nguyên dương**, không được là `0`.
-2. Các phần tử phân cách bằng một dấu chấm `.`.
-3. Một phần tử có thể là `0` hoặc là số dương **không có số 0 ở đầu**.
-4. Phần tử **cuối cùng** trong version number phải khác 0.
-5. Dãy có thể dài hơn bốn thành phần, nhưng mỗi thành phần phải biểu diễn được bằng một số nguyên `int`.
-6. Dấu cách, ký tự âm, dấu chấm thừa hoặc phần tử rỗng không hợp lệ.
+1. The first component is a **positive integer**; it cannot be `0`.
+2. Elements are separated by a single dot `.`.
+3. An element can be `0` or a positive number **with no leading zeros**.
+4. The **last** element in the version number must be non-zero.
+5. The sequence may be longer than four components, but each component must be representable as an `int`.
+6. Spaces, negative signs, extra dots, or empty elements are invalid.
 
-Ví dụ chuỗi VNUM hợp lệ theo cú pháp:
+Examples of syntactically valid VNUM strings:
 
 ~~~text
 10
@@ -86,9 +86,9 @@ Ví dụ chuỗi VNUM hợp lệ theo cú pháp:
 21.0.2.1.5
 ~~~
 
-**Chú ý:** `21.2` hoặc `21.0.2.1.5` là ví dụ **có thể parse về mặt cú pháp**, không khẳng định có bản JDK được phát hành với số đó.
+**Note:** `21.2` or `21.0.2.1.5` are examples that **can be parsed syntactically**; this does not assert that JDK releases with those numbers were published.
 
-### Không có số 0 ở cuối
+### No Trailing Zeros
 
 ~~~text
 21.0
@@ -96,7 +96,7 @@ Ví dụ chuỗi VNUM hợp lệ theo cú pháp:
 21.0.2.0
 ~~~
 
-Ba chuỗi trên đều không đúng dạng canonical của số phiên bản Java. Cách viết hợp lệ tương ứng là `21`, `21` và `21.0.2`.
+All three strings above are not in the canonical form of a Java version number. The corresponding valid forms are `21`, `21`, and `21.0.2`.
 
 ~~~java
 try {
@@ -106,14 +106,14 @@ try {
 }
 ~~~
 
-### Số 0 ở giữa phải giữ
+### Middle Zeros Must Be Kept
 
 ~~~text
 21.0.2 -> INTERIM=0, UPDATE=2
 21.2   -> INTERIM=2, UPDATE=0
 ~~~
 
-Hai chuỗi có nghĩa **khác nhau**. Đừng xóa toàn bộ ký tự `0` rồi cho rằng đang chuẩn hóa một version string.
+The two strings have **different** meanings. Do not strip all `0` characters and assume you are normalizing a version string.
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2");
@@ -125,7 +125,7 @@ System.out.println(b.interim()); // 2
 System.out.println(b.update());  // 0
 ~~~
 
-### Số 0 ở đầu phần tử không được phép
+### Leading Zeros in Elements Are Not Allowed
 
 ~~~text
 021
@@ -134,13 +134,13 @@ System.out.println(b.update());  // 0
 21.00.2
 ~~~
 
-`21.0.2` hợp lệ vì thành phần thứ hai là số `0` đúng quy tắc. `21.00.2` không hợp lệ vì `00` có số 0 dư đầu thành phần. Không tự động bỏ các số 0 này khi kiểm dữ liệu cấu hình nếu chính sách đòi đầu vào đúng format.
+`21.0.2` is valid because the second component is the single digit `0`, following the rules. `21.00.2` is invalid because `00` has a leading zero. Do not automatically strip these zeros when validating configuration data if policy requires properly formatted input.
 
-## 3. Cấu trúc version string: PRE, BUILD và OPT
+## 3. Version String Structure: PRE, BUILD, and OPT
 
-Version **number** là dãy số. Version **string** còn có thể mang metadata về trạng thái pre-release, số build và thông tin tùy chọn.
+The version **number** is the numeric sequence. The version **string** may also carry metadata about pre-release status, build number, and optional information.
 
-Theo đặc tả `Runtime.Version`, version string tuân theo một trong các dạng:
+According to the `Runtime.Version` specification, a version string conforms to one of these forms:
 
 ~~~text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
@@ -148,16 +148,16 @@ $VNUM-$PRE(-$OPT)?
 $VNUM(+-$OPT)?
 ~~~
 
-Dấu `?` trong bản mô tả nghĩa là **không bắt buộc có phần đó**.
+The `?` in the notation means **that part is optional**.
 
-| Thành phần | Vai trò | Ví dụ | Method đọc |
+| Component | Role | Example | Reading Method |
 | --- | --- | --- | --- |
-| `$VNUM` | Dãy số phiên bản | `21.0.2` | `version()` và bốn accessor |
-| `$PRE` | Nhãn pre-release | `ea` | `pre()` |
-| `$BUILD` | Số bản build | `13` | `build()` |
-| `$OPT` | Thông tin build tùy chọn | `LTS` | `optional()` |
+| `$VNUM` | Sequence of version numbers | `21.0.2` | `version()` and the four accessors |
+| `$PRE` | Pre-release label | `ea` | `pre()` |
+| `$BUILD` | Build number | `13` | `build()` |
+| `$OPT` | Optional build information | `LTS` | `optional()` |
 
-### 3.1. PRE không phải INTERIM
+### 3.1. PRE Is Not INTERIM
 
 ~~~java
 Runtime.Version early = Runtime.Version.parse("21-ea+3");
@@ -167,11 +167,11 @@ System.out.println(early.pre().orElse("")); // ea
 System.out.println(early.build().orElse(-1)); // 3
 ~~~
 
-`-ea` là dấu hiệu pre-release thường gặp. Nó không thay `FEATURE` hoặc `INTERIM`. Parser không tự đánh giá bản build đó có được chấp nhận dùng trong production hay không.
+`-ea` is a common pre-release indicator. It does not change `FEATURE` or `INTERIM`. The parser does not itself judge whether that build is acceptable for production use.
 
-Phần `$PRE` theo cú pháp gồm ký tự chữ/số ASCII, ví dụ `ea` hoặc `internal`. Có nhiều nhãn phù hợp cú pháp; không suy rằng tất cả nhãn đó đều được công bố trong một phiên bản thực.
+The `$PRE` part syntactically consists of ASCII alphanumeric characters, such as `ea` or `internal`. Many labels fit the syntax; do not assume all such labels were published in a real release.
 
-### 3.2. BUILD không phải UPDATE hay PATCH
+### 3.2. BUILD Is Not UPDATE or PATCH
 
 ~~~java
 var release = Runtime.Version.parse("21.0.2+13");
@@ -181,15 +181,15 @@ System.out.println(release.patch());  // 0
 System.out.println(release.build().orElse(-1)); // 13
 ~~~
 
-Dấu `+` mở phần build number. Số `13` ở đây **không** phải thành phần thứ tư của VNUM. Build number có thể là `0` hoặc số dương không có leading zero.
+The `+` sign introduces the build number. The number `13` here is **not** the fourth component of VNUM. A build number can be `0` or a positive integer without leading zeros.
 
 ~~~text
-21+0    -> hợp lệ về cú pháp, BUILD=0
-21+13   -> hợp lệ về cú pháp, BUILD=13
-21+01   -> không hợp lệ: số build có leading zero
+21+0    -> syntactically valid, BUILD=0
+21+13   -> syntactically valid, BUILD=13
+21+01   -> invalid: build number has a leading zero
 ~~~
 
-### 3.3. OPT và ký hiệu LTS
+### 3.3. OPT and the LTS Label
 
 ~~~java
 var v = Runtime.Version.parse("21.0.2+13-LTS");
@@ -198,11 +198,11 @@ System.out.println(v.build().orElse(-1)); // 13
 System.out.println(v.optional().orElse("")); // LTS
 ~~~
 
-`$OPT` là metadata bổ sung do nhà triển khai cung cấp. Ký hiệu `LTS` trong một chuỗi version có thể được dùng để thể hiện chế độ hỗ trợ dài hạn theo nhà phân phối. Tuy nhiên **việc parse thấy LTS không bảo đảm thời hạn hỗ trợ, lịch vá hoặc chính sách bản quyền** của một gói JDK nào đó.
+`$OPT` is additional metadata provided by the implementor. The `LTS` marker in a version string may be used to indicate long-term support status according to the distributor. However, **parsing `LTS` does not guarantee the support window, patching schedule, or licensing policy** of a given JDK package.
 
-Định dạng còn cho phép trường hợp metadata tùy chọn mà không có build number, ví dụ `21+-LTS`. Không tự đặt quy tắc “sau dấu cộng luôn phải có số build” nếu xử lý đầy đủ format JEP 322.
+The format also allows optional metadata without a build number, such as `21+-LTS`. Do not enforce your own rule that "a plus sign must always be followed by a build number" if handling the full JEP 322 format.
 
-### 3.4. Các dạng thường gặp
+### 3.4. Common Forms
 
 ~~~text
 21
@@ -215,61 +215,61 @@ System.out.println(v.optional().orElse("")); // LTS
 21+-LTS
 ~~~
 
-`Runtime.Version.parse` kiểm tra cấu trúc theo JDK, không kết nối internet và không đối chiếu với danh sách phát hành của Oracle, OpenJDK hay bất kỳ nhà cung cấp nào khác.
+`Runtime.Version.parse` checks structure according to the JDK specification; it does not connect to the internet and does not cross-check against release lists from Oracle, OpenJDK, or any other vendor.
 
-## 4. Những chuỗi sai phải bị từ chối
+## 4. Invalid Strings That Must Be Rejected
 
-Một bộ kiểm thử tốt cần cả input hợp lệ lẫn input sai:
+A good test suite needs both valid and invalid inputs:
 
-| Input | Nguyên nhân sai |
+| Input | Reason Invalid |
 | --- | --- |
-| Chuỗi rỗng | Không có FEATURE |
-| `0` | Thành phần đầu phải dương |
-| `021` | FEATURE có leading zero |
-| `21.01` | Thành phần sau dấu chấm có leading zero |
-| `21.0` | Số 0 ở cuối |
-| `21.0.2.0` | Số 0 ở cuối |
-| `21..2` | Có thành phần rỗng |
-| `21.` | Kết thúc bằng dấu chấm |
-| `.21` | Bắt đầu bằng dấu chấm |
-| `21.-2` | Có số âm |
-| `21+01` | BUILD có leading zero |
-| `21 ` | Có khoảng trắng không thuộc ngữ pháp |
-| `2147483648` | Thành phần số không biểu diễn được bởi `Integer` |
+| Empty string | Missing FEATURE |
+| `0` | First component must be positive |
+| `021` | FEATURE has a leading zero |
+| `21.01` | Component after dot has a leading zero |
+| `21.0` | Trailing zero |
+| `21.0.2.0` | Trailing zero |
+| `21..2` | Empty component |
+| `21.` | Ends with a dot |
+| `.21` | Starts with a dot |
+| `21.-2` | Negative number |
+| `21+01` | BUILD has a leading zero |
+| `21 ` | Contains whitespace outside the grammar |
+| `2147483648` | Numeric component cannot be represented by `Integer` |
 
-Trong những trường hợp sai ngữ pháp, `parse` ném `IllegalArgumentException`; nếu một số quá lớn, nó có thể ném `NumberFormatException` theo Javadoc.
+In syntactically invalid cases, `parse` throws `IllegalArgumentException`; if a number is too large, it can throw `NumberFormatException` per the Javadoc.
 
-Đừng viết hàm tự chia chuỗi bằng regex đơn giản rồi quyết định chỉ bằng số lượng dấu chấm. Cú pháp có `PRE`, `BUILD`, `OPT`, số 0 ở giữa và số 0 cuối, vì vậy cách tự tách thường dễ sai.
+Do not write a custom string-splitting function with a simple regex and decide solely by counting dots. The syntax involves `PRE`, `BUILD`, `OPT`, middle zeros, and trailing zeros, so manual splitting easily gets things wrong.
 
-### Thông điệp cho người dùng
+### User Messages
 
-Nếu người dùng nhập một version string sai, nên báo rõ định dạng ví dụ như `21`, `21.0.2`, `21-ea+3` thay vì âm thầm đổi nó sang một version khác. Việc tự `trim()`, bỏ số 0 hoặc viết lại dấu phân cách chỉ nên là **chính sách chuẩn hóa riêng có công bố** của hệ thống.
+If a user enters an invalid version string, clearly report example formats such as `21`, `21.0.2`, `21-ea+3` instead of silently altering it into a different version. Automatically calling `trim()`, stripping zeros, or rewriting separators should only be an **explicit, documented normalization policy** of the system.
 
-## 5. Xử lý ngoại lệ của Runtime.Version.parse
+## 5. Exception Handling for Runtime.Version.parse
 
-Các loại exception quan trọng theo Javadoc:
+Important exception types according to the Javadoc:
 
-- `IllegalArgumentException`: chuỗi không diễn giải được như version string hợp lệ.
-- `NullPointerException`: đối số truyền vào bằng `null`.
-- `NumberFormatException`: một phần tử số của VNUM hoặc BUILD không chuyển thành `Integer` được. `NumberFormatException` **kế thừa `IllegalArgumentException`**.
+- `IllegalArgumentException`: the string cannot be interpreted as a valid version string.
+- `NullPointerException`: the passed argument is `null`.
+- `NumberFormatException`: a numeric element of VNUM or BUILD cannot be converted to `Integer`. `NumberFormatException` **extends `IllegalArgumentException`**.
 
 ~~~java
-// Mã minh họa trong một phương thức, input được khai báo từ ngoài.
+// Illustrative code inside a method, with input declared externally.
 try {
     Runtime.Version version = Runtime.Version.parse(input);
-    // Sử dụng version nếu parse thành công.
+    // Use version if parsing succeeds.
 } catch (NumberFormatException overflow) {
-    // Số quá lớn để chuyển thành Integer.
+    // Number too large to convert to Integer.
 } catch (IllegalArgumentException invalid) {
-    // Dữ liệu không phù hợp cú pháp phiên bản Java.
+    // Data does not match Java version syntax.
 } catch (NullPointerException missing) {
-    // Chuỗi truyền vào là null.
+    // Passed string is null.
 }
 ~~~
 
-**Thứ tự catch quan trọng:** `NumberFormatException` phải đứng trước `IllegalArgumentException` nếu muốn xử lý riêng. Nếu chỉ cần báo “invalid version string”, có thể bắt `IllegalArgumentException` cho cả trường hợp sai ngữ pháp và tràn số.
+**Catch order matters:** `NumberFormatException` must precede `IllegalArgumentException` if you want to handle it separately. If you only need to report "invalid version string," you can catch `IllegalArgumentException` for both syntax errors and numeric overflow.
 
-### Hàm validate cú pháp bằng parser chuẩn
+### Syntax Validation Helper Using the Standard Parser
 
 ~~~java
 static boolean isValidJavaVersionString(String text) {
@@ -286,11 +286,11 @@ static boolean isValidJavaVersionString(String text) {
 }
 ~~~
 
-Helper trả `false` với null theo hợp đồng do ứng dụng định nghĩa; bản thân `Runtime.Version.parse(null)` sẽ ném `NullPointerException` nếu gọi trực tiếp.
+The helper returns `false` for null per the application-defined contract; `Runtime.Version.parse(null)` itself throws `NullPointerException` if called directly.
 
-### Tránh parse nhiều lần vô ích
+### Avoid Redundant Repeated Parsing
 
-Nếu cần lấy nhiều trường sau khi kiểm tra, giữ đối tượng đã parse:
+If you need to read multiple fields after validation, keep the parsed object:
 
 ~~~java
 Runtime.Version parsed = Runtime.Version.parse(text);
@@ -300,11 +300,11 @@ int update = parsed.update();
 String pre = parsed.pre().orElse("");
 ~~~
 
-Đừng gọi `parse(text)` lặp lại cho mỗi accessor. Với nguồn input không tin cậy, ứng dụng còn có thể đặt giới hạn độ dài hợp lý (theo chính sách riêng) để tránh xử lý một chuỗi khổng lồ.
+Do not call `parse(text)` repeatedly for each accessor. With untrusted input sources, the application can also impose a reasonable length limit (per its own policy) to avoid processing huge strings.
 
-## 6. API đọc thành phần sau khi parse
+## 6. API for Reading Components After Parsing
 
-### 6.1. FEATURE, INTERIM, UPDATE và PATCH
+### 6.1. FEATURE, INTERIM, UPDATE, and PATCH
 
 ~~~java
 Runtime.Version v = Runtime.Version.parse("21.0.2.1");
@@ -315,11 +315,11 @@ System.out.println(v.update()); // 2
 System.out.println(v.patch()); // 1
 ~~~
 
-Mỗi accessor trả một `int`. Với phần tử cuối bị lược (ví dụ PATCH của `21.0.2`), accessor trả `0`.
+Each accessor returns an `int`. For omitted trailing elements (such as PATCH of `21.0.2`), the accessor returns `0`.
 
-Những phương thức mang tên cũ `major()`, `minor()` và `security()` đã được đánh dấu **deprecated từ Java 10** vì không phản ánh đúng mô hình hiện tại. Code mới nên dùng bốn tên ở trên.
+The older methods `major()`, `minor()`, and `security()` were marked **deprecated in Java 10** because they do not accurately reflect the current model. New code should use the four names above.
 
-### 6.2. version() chỉ trả các phần tử đã hiện diện trong VNUM
+### 6.2. version() Only Returns Elements Present in VNUM
 
 ~~~java
 Runtime.Version v = Runtime.Version.parse("21.0.2");
@@ -329,9 +329,9 @@ System.out.println(v.version().size()); // 3
 System.out.println(v.patch()); // 0
 ~~~
 
-Danh sách `version()` là **unmodifiable** và không tự chèn giá trị 0 cho các vị trí vắng ở cuối. Không coi số phần tử của danh sách là luôn bằng bốn.
+The `version()` list is **unmodifiable** and does not insert `0` for absent trailing positions. Do not assume the list size is always four.
 
-### 6.3. PRE, BUILD và OPT là Optional
+### 6.3. PRE, BUILD, and OPT Are Optional
 
 ~~~java
 Runtime.Version v = Runtime.Version.parse("21-ea+3");
@@ -341,9 +341,9 @@ System.out.println(v.build().orElse(-1)); // 3
 System.out.println(v.optional().orElse("none")); // none
 ~~~
 
-Các phần `PRE`, `BUILD`, `OPT` có thể không xuất hiện. Hãy sử dụng `isPresent()` hoặc `orElse(...)` thay vì gọi `get()` một cách không kiểm soát trên Optional rỗng.
+`PRE`, `BUILD`, and `OPT` may be absent. Use `isPresent()` or `orElse(...)` instead of calling `get()` unchecked on an empty Optional.
 
-### 6.4. So với phiên bản đang chạy
+### 6.4. Compared to the Running Version
 
 ~~~java
 Runtime.Version running = Runtime.version();
@@ -352,11 +352,11 @@ System.out.println(running.feature());
 System.out.println(running.update());
 ~~~
 
-Đây là giá trị **phụ thuộc máy chạy**, nên không có một stdout số cụ thể chung cho mọi môi trường. Chương trình hoàn chỉnh phía dưới dùng chuỗi mẫu cố định để tránh phụ thuộc JDK thực đang cài.
+These values **depend on the running machine**, so there is no single concrete numeric stdout across all environments. The complete program below uses fixed sample strings to avoid depending on the actual installed JDK.
 
-## 7. So sánh Runtime.Version đúng cách
+## 7. Comparing Runtime.Version Properly
 
-### Không so version như String
+### Do Not Compare Versions as Strings
 
 ~~~java
 String newer = "21.0.10";
@@ -369,9 +369,9 @@ System.out.println(
 ); // true
 ~~~
 
-`String.compareTo` so ký tự theo thứ tự từ điển; nó không hiểu số nguyên `10` phải lớn hơn `9`. `Runtime.Version.compareTo` so thành phần theo ngữ nghĩa phiên bản JDK.
+`String.compareTo` compares characters in lexicographical order; it does not understand that the integer `10` must be greater than `9`. `Runtime.Version.compareTo` compares components according to JDK version semantics.
 
-### PRE làm phiên bản trước GA có thứ tự thấp hơn
+### PRE Gives Pre-GA Versions a Lower Order
 
 ~~~java
 var early = Runtime.Version.parse("21-ea+3");
@@ -380,13 +380,13 @@ var release = Runtime.Version.parse("21");
 System.out.println(early.compareTo(release) < 0); // true
 ~~~
 
-Cùng VNUM, phiên bản có `PRE` được xem là nhỏ hơn phiên bản không có `PRE`.
+With the same VNUM, a version with `PRE` is considered smaller than a version without `PRE`.
 
-### Build và OPT là thành phần cần hiểu khi so
+### Build and OPT Must Be Understood When Comparing
 
-Theo Javadoc, `compareTo` xét dãy số phiên bản, PRE, BUILD và metadata OPT theo thứ tự ưu tiên. Đừng tự so `update()` riêng lẻ mà bỏ qua FEATURE, PRE hoặc PATCH.
+According to the Javadoc, `compareTo` evaluates the version number sequence, PRE, BUILD, and OPT metadata in order of precedence. Do not compare `update()` alone while ignoring FEATURE, PRE, or PATCH.
 
-Hai version sau khác nhau về `OPT`:
+The following two versions differ in `OPT`:
 
 ~~~java
 var withOpt = Runtime.Version.parse("21.0.2+13-LTS");
@@ -401,19 +401,19 @@ System.out.println(
 ); // true
 ~~~
 
-`compareToIgnoreOptional` chỉ bỏ qua **optional build information**, không có nghĩa bỏ qua `PRE` hoặc BUILD. Khi dùng kết quả để sắp xếp, nên kết hợp với phương thức equality phù hợp (`equals` với `compareTo` hoặc `equalsIgnoreOptional` với `compareToIgnoreOptional`).
+`compareToIgnoreOptional` only ignores **optional build information**; it does not mean ignoring `PRE` or BUILD. When using the result for sorting, pair it with the matching equality method (`equals` with `compareTo` or `equalsIgnoreOptional` with `compareToIgnoreOptional`).
 
-### Không suy từ compareTo sang tính tương thích
+### Do Not Infer Compatibility from compareTo
 
-Một version số cao hơn có thể mang những thay đổi API/JVM khác. `compareTo` đưa ra **thứ tự version string**, không chứng minh ứng dụng sẽ chạy được hoặc một CVE đã được xử lý. Muốn ra quyết định triển khai, cần dùng yêu cầu FEATURE, release notes, test ứng dụng và thông tin nhà phân phối.
+A higher version number may carry different API/JVM changes. `compareTo` gives **version string ordering**, not proof that an application will run or that a CVE has been addressed. To make deployment decisions, rely on FEATURE requirements, release notes, application tests, and distributor information.
 
-## 8. Sau parse còn cần validation nghiệp vụ
+## 8. Business Validation Is Still Needed After Parsing
 
-`Runtime.Version.parse("21-ea+3")` thành công vì cú pháp hợp lệ. Tuy nhiên một hệ thống có thể chỉ muốn chạy trên các bản JDK chính thức và không chấp nhận pre-release.
+`Runtime.Version.parse("21-ea+3")` succeeds because the syntax is valid. However, a system may want to run only on official JDK releases and reject pre-releases.
 
 ~~~java
-// Mã minh họa: chính sách ứng dụng yêu cầu FEATURE >= 17
-// và từ chối bất kỳ chuỗi nào có phần PRE.
+// Illustrative code: application policy requires FEATURE >= 17
+// and rejects any string that has a PRE part.
 static Runtime.Version requireAllowed(String text) {
     Runtime.Version v = Runtime.Version.parse(text);
 
@@ -427,19 +427,19 @@ static Runtime.Version requireAllowed(String text) {
 }
 ~~~
 
-Hai điều kiện này là **quy tắc riêng của ứng dụng**. Không nên mô tả `21-ea+3` là “invalid version string” chỉ vì chính sách không cho dùng bản early access.
+These two conditions are **application-specific rules**. You should not describe `21-ea+3` as an "invalid version string" simply because policy disallows early-access builds.
 
-Tương tự:
+Similarly:
 
-- Parser không xác nhận một bản phát hành **có thật**.
-- Parser không tự kiểm tra **CVE/security advisories**.
-- Parser không kiểm tra **LTS support window**.
-- Parser không kiểm tra **tính tương thích bytecode và thư viện** của chương trình.
-- Parser không khẳng định phiên bản trong file cấu hình chính là runtime thực tế của máy.
+- The parser does not verify that a release **actually exists**.
+- The parser does not automatically check **CVE/security advisories**.
+- The parser does not check the **LTS support window**.
+- The parser does not check **bytecode and library compatibility** of the program.
+- The parser does not confirm that a version in a configuration file is the machine's actual runtime.
 
-Nếu cần xác nhận nhà phân phối hoặc bản vá, hãy kết hợp release notes/catal​og phù hợp và giá trị `Runtime.version()` của môi trường thật. Đừng gộp lỗi không kết nối được nguồn thông tin thành “version syntax invalid”.
+If you need to verify a distributor or patch, combine an appropriate release-notes/catalog source with `Runtime.version()` from the real environment. Do not conflate failure to reach an information source with "version syntax invalid."
 
-### Version trong cấu hình khác version đang chạy
+### Configured Version vs. Running Version
 
 ~~~java
 Runtime.Version required = Runtime.Version.parse("17");
@@ -450,21 +450,21 @@ if (running.feature() < required.feature()) {
 }
 ~~~
 
-Đây là một cách **kiểm ở runtime** khi code có thể thực thi tới điều kiện. Nếu class đã biên dịch thành bytecode Java 17, JVM cũ có thể báo `UnsupportedClassVersionError` trước khi method được gọi. `javac --release 17` và `Runtime.version()` giải quyết hai câu hỏi khác nhau: **khả năng biên dịch nhắm API/bytecode** và **phiên bản JVM thực khi chạy**.
+This is a **runtime check** when code can execute up to the condition. If the class was already compiled to Java 17 bytecode, an older JVM can throw `UnsupportedClassVersionError` before the method is even called. `javac --release 17` and `Runtime.version()` answer two different questions: **compiling for an API/bytecode target** and **the actual JVM version at runtime**.
 
-## 9. Chương trình Java 17+ hoàn chỉnh và stdout xác định
+## 9. Complete Java 17+ Program with Deterministic Stdout
 
-Chương trình dùng các chuỗi cố định nên không phụ thuộc JDK 17/21/phiên bản mới hơn đang cài. Nó kiểm các nhóm:
+The program uses fixed strings, so it does not depend on whether JDK 17, 21, or a newer version is installed. It verifies:
 
-- Parse FEATURE/UPDATE/PATCH.
+- Parsing FEATURE/UPDATE/PATCH.
 - PRE/BUILD/OPT.
-- So sánh numeric và lexicographic.
-- So sánh bỏ qua optional metadata.
-- Kiểm chính sách cấm pre-release và FEATURE thấp.
-- Từ chối input sai, null và số vượt `Integer.MAX_VALUE`.
-- Danh sách `version()` là unmodifiable.
+- Numeric vs. lexicographical comparison.
+- Comparison ignoring optional metadata.
+- Enforcing policies banning pre-releases and low FEATURE versions.
+- Rejecting invalid inputs, null, and numbers exceeding `Integer.MAX_VALUE`.
+- Unmodifiability of the `version()` list.
 
-Lưu tệp đúng tên **`VersionStringValidationDemo.java`**:
+Save the file with the exact name **`VersionStringValidationDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -582,14 +582,14 @@ public class VersionStringValidationDemo {
 }
 ~~~
 
-Biên dịch/chạy trên JDK 17 trở lên:
+Compile/run on JDK 17 or later:
 
 ~~~bash
 javac --release 17 VersionStringValidationDemo.java
 java VersionStringValidationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 onlyFeature=21|0|0|0
@@ -615,153 +615,153 @@ overflowRejected=true
 partsImmutable=true
 ~~~
 
-### Giải thích từng nhóm kết quả
+### Explanation of Each Result Group
 
-1. `parts` là hàm **định dạng để học**, in cả bốn accessor. `21|0|0|0` không phải chuỗi version canonical; đầu vào của parser là `21`.
-2. `numericParts` chỉ chứa những thành phần số thực sự có trong VNUM `21.0.2`, không tự thêm phần tử PATCH=0.
-3. `21-ea+3` có `PRE=ea`, `BUILD=3`. Số `3` không bị nhầm với UPDATE hoặc PATCH.
-4. Hai Version có cùng VNUM và BUILD nhưng khác `OPT` cho `fullEqual=false` và `ignoreOptionalEqual=true`.
-5. `numericGreater=true` còn `lexicalGreater=false` chứng minh việc so chuỗi là sai với phiên bản số có số lượng chữ số khác nhau.
-6. Pre-release được so thấp hơn bản không có PRE cùng VNUM, nên `earlyLessThanGA=true`.
-7. `validExample` và `policyAccepted` cùng true; ngược lại `preDenied` và `featureDenied` là những trường hợp **parse hợp lệ nhưng vi phạm chính sách**.
-8. Sáu input không hợp lệ bị từ chối. Helper tự coi null là invalid, còn `Runtime.Version.parse(null)` trực tiếp sẽ ném `NullPointerException`.
-9. Giá trị số `2147483648` vượt `Integer.MAX_VALUE`, dẫn tới `NumberFormatException` theo hợp đồng parse.
-10. `version()` trả danh sách unmodifiable nên phép `add` ném `UnsupportedOperationException`.
+1. `parts` is a **helper formatted for learning**, printing all four accessors. `21|0|0|0` is not a canonical version string; the input to the parser was `21`.
+2. `numericParts` only contains the numeric components actually present in VNUM `21.0.2`, without adding PATCH=0.
+3. `21-ea+3` has `PRE=ea`, `BUILD=3`. The number `3` is not confused with UPDATE or PATCH.
+4. Two Versions with the same VNUM and BUILD but different `OPT` yield `fullEqual=false` and `ignoreOptionalEqual=true`.
+5. `numericGreater=true` while `lexicalGreater=false` demonstrates that string comparison is wrong for version numbers with differing digit counts.
+6. Pre-release compares lower than a non-PRE version with the same VNUM, so `earlyLessThanGA=true`.
+7. `validExample` and `policyAccepted` are both true; conversely, `preDenied` and `featureDenied` are cases that are **validly parsed but violate policy**.
+8. Six invalid inputs are rejected. The helper treats null as invalid itself, whereas calling `Runtime.Version.parse(null)` directly throws `NullPointerException`.
+9. The numeric value `2147483648` exceeds `Integer.MAX_VALUE`, leading to `NumberFormatException` per the parse contract.
+10. `version()` returns an unmodifiable list, so `add` throws `UnsupportedOperationException`.
 
-Chương trình không dựa vào `Runtime.version()` thật để tạo output, không cần mạng hay thư viện ngoài và không khẳng định các chuỗi mẫu là bản JDK được phát hành thực tế.
+The program does not rely on the real `Runtime.version()` to generate output, requires no network or external libraries, and does not claim the sample strings are real released JDK versions.
 
-## 10. Kiểm thử đầu vào: test matrix nên có
+## 10. Input Testing: Recommended Test Matrix
 
-| Nhóm | Input | Mong đợi |
+| Group | Input | Expected |
 | --- | --- | --- |
-| FEATURE đơn | `21` | Parse được, các phần tử sau mặc định 0 |
-| UPDATE | `21.0.2` | Parse được, update=2 |
-| PATCH | `21.0.2.1` | Parse được, patch=1 |
-| PRE | `21-ea` | Parse được, pre=ea |
-| PRE và BUILD | `21-ea+3` | Parse được, build=3 |
-| BUILD và OPT | `21.0.2+13-LTS` | Parse được, build=13, opt=LTS |
-| BUILD bằng 0 | `21+0` | Hợp lệ |
-| VNUM nhiều vị trí | `21.0.2.1.5` | Hợp lệ về cú pháp |
+| Single FEATURE | `21` | Parses; trailing elements default to 0 |
+| UPDATE | `21.0.2` | Parses; update=2 |
+| PATCH | `21.0.2.1` | Parses; patch=1 |
+| PRE | `21-ea` | Parses; pre=ea |
+| PRE and BUILD | `21-ea+3` | Parses; build=3 |
+| BUILD and OPT | `21.0.2+13-LTS` | Parses; build=13, opt=LTS |
+| BUILD equal to 0 | `21+0` | Valid |
+| Multi-position VNUM | `21.0.2.1.5` | Syntactically valid |
 | FEATURE=0 | `0` | IllegalArgumentException |
 | Leading zero | `021`, `21.01` | IllegalArgumentException |
 | Trailing zero | `21.0`, `21.0.2.0` | IllegalArgumentException |
-| Dấu chấm liên tiếp | `21..2` | IllegalArgumentException |
-| BUILD dẫn số 0 | `21+01` | IllegalArgumentException |
+| Consecutive dots | `21..2` | IllegalArgumentException |
+| BUILD with leading zero | `21+01` | IllegalArgumentException |
 | Empty | `""` | IllegalArgumentException |
 | Null | `null` | NullPointerException |
-| Vượt miền số | `2147483648` | NumberFormatException |
-| Pre-release bị chính sách cấm | `21-ea` | Parse thành công, validation nghiệp vụ từ chối |
+| Numeric overflow | `2147483648` | NumberFormatException |
+| Policy-banned pre-release | `21-ea` | Parses successfully; rejected by business validation |
 
-**Kiểm thử exception:** nên kiểm **loại** ngoại lệ thay vì khẳng định message mặc định của JDK có nội dung nguyên văn không thay đổi qua mọi bản phát hành. Với API ứng dụng, có thể tạo lỗi domain riêng có message và mã lỗi ổn định cho caller.
+**Testing exceptions:** assert the **exception type** rather than asserting that the JDK's default message text remains identical verbatim across all releases. For application APIs, you can create custom domain errors with stable messages and error codes for callers.
 
-### Chuỗi có whitespace
+### Strings with Whitespace
 
-Parser không nhận `" 21"` hay `"21 "` theo ngữ pháp chuẩn. Nếu ứng dụng muốn chấp nhận người dùng vô tình nhập khoảng trắng, `trim()` trước parse là một quyết định chuẩn hóa **có chủ đích**, không phải hành vi của `Runtime.Version.parse`.
+The parser does not accept `" 21"` or `"21 "` under the standard grammar. If an application wants to tolerate accidental user whitespace, calling `trim()` before parsing is an **intentional normalization decision**, not the behavior of `Runtime.Version.parse`.
 
 ~~~java
-// Chỉ áp dụng khi hợp đồng input cho phép xóa khoảng trắng đầu/cuối.
+// Apply only when the input contract permits stripping leading/trailing whitespace.
 String clean = rawInput.trim();
 Runtime.Version parsed = Runtime.Version.parse(clean);
 ~~~
 
-Không nên tự động đổi `21.0.2.0` thành `21.0.2` mà không ghi nhận lỗi format, đặc biệt trong các quy trình xác nhận và triển khai.
+You should not automatically convert `21.0.2.0` to `21.0.2` without recording a format error, especially in verification and deployment workflows.
 
-## 11. Các sai lầm hay gặp
+## 11. Common Mistakes
 
-| Cách hiểu sai | Vì sao sai? | Cách đúng |
+| Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| `parse(String)` chỉ mới có từ Java 10 | Nó đã có từ Java 9; Java 10 bổ sung mô hình/tên accessor chính | Hiểu đúng mốc API và áp dụng quy tắc JEP 322 |
-| `21.0.2.0` là dạng đủ bốn số bắt buộc | Không có trailing zero trong VNUM | Dùng `21.0.2` |
-| `21.2` giống `21.0.2` | INTERIM và UPDATE khác vị trí | Giữ số 0 ở giữa |
-| `+13` nghĩa UPDATE=13 | BUILD nằm ngoài số phiên bản | Đọc `build()` |
-| `-ea` là PATCH | PRE là metadata pre-release | Đọc `pre()` |
-| Parser xác thực bản JDK thực tế | Parser chỉ kiểm định dạng | Xác minh release/vendor khi cần |
-| `LTS` bảo đảm hỗ trợ đến một ngày cụ thể | Metadata không có chính sách support | Kiểm thông tin nhà phân phối |
-| `String.compareTo` đủ để sắp version | Nó so ký tự, không phải numeric components | Dùng `Runtime.Version.compareTo` |
-| `version()` luôn có đúng bốn phần tử | Danh sách chỉ chứa phần hiện diện | Dùng accessor cho phần bị lược |
-| Bắt `IllegalArgumentException` mà không cần xét null | NullPointerException là loại khác | Kiểm null/handle riêng |
-| NumberFormatException không liên quan IllegalArgumentException | Nó là subclass | Bắt cụ thể trước nếu cần |
-| Parse được là chắc chắn chạy được | Còn bytecode, API, thư viện, config | Thử khả năng tương thích thực tế |
-| `Runtime.version()` đọc cấu hình do user nhập | Nó trả phiên bản runtime đang chạy | Dùng `parse(text)` cho chuỗi cấu hình |
-| Java parser phù hợp mọi SemVer của thư viện | Quy tắc các hệ khác nhau | Chọn parser đúng chuẩn nguồn |
-| Tự xây regex đơn giản để thay parser | Dễ sai PRE/BUILD/OPT và quy tắc số 0 | Dùng parser chuẩn của JDK |
+| `parse(String)` only appeared in Java 10 | It existed in Java 9; Java 10 added the primary model/accessor names | Know the API timeline accurately and apply JEP 322 rules |
+| `21.0.2.0` is the required four-number form | Trailing zeros are disallowed in VNUM | Use `21.0.2` |
+| `21.2` is the same as `21.0.2` | INTERIM and UPDATE are different positions | Keep middle zeros |
+| `+13` means UPDATE=13 | BUILD is outside the version number | Read `build()` |
+| `-ea` is PATCH | PRE is pre-release metadata | Read `pre()` |
+| The parser verifies real JDK releases | The parser only checks format | Verify release/vendor when needed |
+| `LTS` guarantees support until a specific date | Metadata carries no support policy | Check distributor documentation |
+| `String.compareTo` is enough to sort versions | It compares characters, not numeric components | Use `Runtime.Version.compareTo` |
+| `version()` always has exactly four elements | The list only contains present elements | Use accessors for omitted elements |
+| Catching `IllegalArgumentException` covers null | NullPointerException is a different type | Check/handle null separately |
+| NumberFormatException is unrelated to IllegalArgumentException | It is a subclass | Catch the specific type first if needed |
+| Parseable means guaranteed runnable | Bytecode, APIs, libraries, and config still matter | Test real compatibility |
+| `Runtime.version()` reads user-supplied config | It returns the running runtime version | Use `parse(text)` for config strings |
+| The Java parser fits every library's SemVer | Rules differ across ecosystems | Choose the parser matching the source standard |
+| Writing a simple regex to replace the parser | Easy to break PRE/BUILD/OPT and zero rules | Use the standard JDK parser |
 
-## 12. Checklist cho code review
+## 12. Code Review Checklist
 
-1. Xác định input là Java Platform version string theo JEP 322, không phải phiên bản thư viện tùy ý.
-2. Dùng `Runtime.Version.parse(text)` khi đọc chuỗi, `Runtime.version()` khi kiểm JVM đang chạy.
-3. Không có số 0 dư đầu thành phần, không có số 0 ở cuối VNUM và không xóa số 0 nằm giữa.
-4. Kiểm và xử lý input null đúng hợp đồng của phương thức.
-5. Xử lý `IllegalArgumentException` và `NumberFormatException` theo mức phân loại cần thiết.
-6. Parse một lần, giữ đối tượng Version để đọc nhiều accessor.
-7. Đọc đúng `feature()`, `interim()`, `update()`, `patch()` và `pre/build/optional`.
-8. Tránh các accessor cũ đã deprecated; không dùng số `minor` theo mô hình trước Java 10.
-9. Khi so sánh, dùng `compareTo` hoặc `compareToIgnoreOptional` theo chính sách, không so String.
-10. Chỉ dùng version string để xác định **cú pháp/metadata**, không suy ra sự tồn tại của bản phát hành.
-11. Kiểm chính sách nghiệp vụ sau parse: FEATURE tối thiểu, có/không PRE, vendor và mức hỗ trợ.
-12. Với ngưỡng patch/security, tham khảo bản build, vendor và advisory thật trước khi quyết định.
-13. Test đủ: valid VNUM, PRE/BUILD/OPT, trailing/leading zero, dấu chấm lỗi, null, overflow.
-14. Nếu lưu kết quả parse vào cache hoặc báo cáo, giữ thông tin đầy đủ cần thiết, không chỉ lấy FEATURE.
-15. Với input không tin cậy, đặt giới hạn kích thước thích hợp trước khi parse để tránh xử lý chuỗi quá lớn.
+1. Confirm the input is a Java Platform version string under JEP 322, not an arbitrary library version.
+2. Use `Runtime.Version.parse(text)` when reading strings, and `Runtime.version()` when inspecting the running JVM.
+3. Ensure no leading zeros on components, no trailing zeros in VNUM, and no stripping of middle zeros.
+4. Check and handle null inputs per the method contract.
+5. Handle `IllegalArgumentException` and `NumberFormatException` at the required level of granularity.
+6. Parse once and retain the `Version` object to read multiple accessors.
+7. Read `feature()`, `interim()`, `update()`, `patch()`, and `pre/build/optional` accurately.
+8. Avoid the older deprecated accessors; do not use `minor` under pre-Java 10 semantics.
+9. When comparing, use `compareTo` or `compareToIgnoreOptional` according to policy, never String comparison.
+10. Use version strings only for **syntax/metadata**, without inferring that a release exists.
+11. Enforce business policy after parsing: minimum FEATURE, PRE allowed/disallowed, vendor, and support status.
+12. For patch/security thresholds, consult actual builds, vendors, and advisories before deciding.
+13. Test thoroughly: valid VNUM, PRE/BUILD/OPT, trailing/leading zeros, malformed dots, null, overflow.
+14. If caching or reporting parsed results, retain all needed information rather than keeping only FEATURE.
+15. For untrusted input, apply an appropriate length limit before parsing to avoid processing oversized strings.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**Câu 1.** `Runtime.Version.parse("21.0.2")` cho bốn accessor chính bao nhiêu?
+**Question 1.** What do the four main accessors return for `Runtime.Version.parse("21.0.2")`?
 
-**Đáp án:** `feature=21`, `interim=0`, `update=2`, `patch=0`.
+**Answer:** `feature=21`, `interim=0`, `update=2`, `patch=0`.
 
-**Câu 2.** `Runtime.Version.parse("21.0.2.0")` có hợp lệ không?
+**Question 2.** Is `Runtime.Version.parse("21.0.2.0")` valid?
 
-**Đáp án:** Không, vì VNUM không cho phép số 0 ở cuối.
+**Answer:** No, because VNUM does not allow trailing zeros.
 
-**Câu 3.** `21.2` có phải cách rút gọn của `21.0.2`?
+**Question 3.** Is `21.2` a shorthand for `21.0.2`?
 
-**Đáp án:** Không; số thứ hai là INTERIM, số thứ ba là UPDATE.
+**Answer:** No; the second number is INTERIM, and the third number is UPDATE.
 
-**Câu 4.** `21-ea+3` có UPDATE=3 không?
+**Question 4.** Does `21-ea+3` have UPDATE=3?
 
-**Đáp án:** Không. `PRE=ea` và `BUILD=3`, còn UPDATE vắng mặt nên bằng 0.
+**Answer:** No. `PRE=ea` and `BUILD=3`, while UPDATE is absent and therefore equals 0.
 
-**Câu 5.** `Runtime.Version.parse(null)` ném gì?
+**Question 5.** What does `Runtime.Version.parse(null)` throw?
 
-**Đáp án:** `NullPointerException`.
+**Answer:** `NullPointerException`.
 
-**Câu 6.** Một số quá lớn so với `Integer.MAX_VALUE` gây gì?
+**Question 6.** What does a number exceeding `Integer.MAX_VALUE` cause?
 
-**Đáp án:** `NumberFormatException` theo Javadoc.
+**Answer:** `NumberFormatException` according to the Javadoc.
 
-**Câu 7.** Vì sao `"21.0.10".compareTo("21.0.9")` không được dùng?
+**Question 7.** Why shouldn't `"21.0.10".compareTo("21.0.9")` be used?
 
-**Đáp án:** Vì so chuỗi theo ký tự cho kết luận khác thứ tự số nguyên; dùng `Runtime.Version.compareTo`.
+**Answer:** Because character-based string comparison produces a different result from integer ordering; use `Runtime.Version.compareTo`.
 
-**Câu 8.** `Runtime.Version.parse("21-ea")` thành công có nghĩa mọi ứng dụng buộc phải chấp nhận bản EA?
+**Question 8.** Does `Runtime.Version.parse("21-ea")` succeeding mean every application must accept EA builds?
 
-**Đáp án:** Không; parser chỉ kiểm cú pháp. Ứng dụng có thể từ chối bằng chính sách `pre().isPresent()`.
+**Answer:** No; the parser only checks syntax. Applications can reject them via a `pre().isPresent()` policy.
 
-**Câu 9.** `version().size()` của `Runtime.Version.parse("21")` là bao nhiêu?
+**Question 9.** What is `version().size()` for `Runtime.Version.parse("21")`?
 
-**Đáp án:** `1`, dù các accessor sau FEATURE trả 0.
+**Answer:** `1`, even though accessors after FEATURE return 0.
 
-**Câu 10.** Khi nào dùng `compareToIgnoreOptional`?
+**Question 10.** When should you use `compareToIgnoreOptional`?
 
-**Đáp án:** Khi muốn so phiên bản và bỏ qua riêng phần `OPT` trong optional metadata, vẫn xét VNUM/PRE/BUILD.
+**Answer:** When you want to compare versions while ignoring only the `OPT` part of optional metadata, still considering VNUM/PRE/BUILD.
 
-**Câu 11.** Parse thành công chuỗi `21.0.2+13-LTS` có chứng minh bản này còn được vendor vá bảo mật?
+**Question 11.** Does successfully parsing `"21.0.2+13-LTS"` prove this version is still receiving vendor security patches?
 
-**Đáp án:** Không. Cần kiểm chính sách hỗ trợ/release notes/advisory từ nhà phân phối cụ thể.
+**Answer:** No. You must check support policies, release notes, and advisories from the specific distributor.
 
-**Câu 12.** Làm sao lấy phiên bản JVM thực đang chạy?
+**Question 12.** How do you obtain the actual running JVM version?
 
-**Đáp án:** Gọi `Runtime.version()`. `parse("21")` chỉ đọc chuỗi do ứng dụng cung cấp, không ảnh hưởng hoặc xác nhận môi trường thực.
+**Answer:** Call `Runtime.version()`. `parse("21")` only reads an application-supplied string and neither affects nor verifies the real environment.
 
-## 13. Tài liệu chính thức vẫn áp dụng
+## 13. Official Documentation Still Applicable
 
-- [Oracle Java SE 17 — Runtime.Version](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html): ngữ pháp số/string phiên bản, `parse`, ngoại lệ, các accessor, compare và `version()`.
-- [Oracle Java SE 26 — Runtime.Version](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html): Javadoc hiện đại xác nhận những API kể trên vẫn được hỗ trợ.
-- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): mô hình FEATURE/INTERIM/UPDATE/PATCH từ Java 10 và các dạng version string.
-- [Oracle Java SE 17 — Runtime.version()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#version()): API lấy phiên bản JVM thực tại thời điểm chạy.
-- [Oracle Java SE 17 — NumberFormatException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NumberFormatException.html): trường hợp parse một thành phần số không phù hợp phạm vi số nguyên.
-- [Oracle Java SE 17 — Java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): lệnh `java --version` để chẩn đoán runtime thực tế.
-- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release` để chọn mức ngôn ngữ/API và class-file khi biên dịch.
+- [Oracle Java SE 17 — Runtime.Version](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html): version number/string grammar, `parse`, exceptions, accessors, comparison, and `version()`.
+- [Oracle Java SE 26 — Runtime.Version](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html): modern Javadoc confirming the APIs listed above remain supported.
+- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): the FEATURE/INTERIM/UPDATE/PATCH model from Java 10 and version string forms.
+- [Oracle Java SE 17 — Runtime.version()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#version()): API for obtaining the real JVM version at runtime.
+- [Oracle Java SE 17 — NumberFormatException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NumberFormatException.html): case where a numeric component does not fit in the integer range.
+- [Oracle Java SE 17 — Java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `java --version` command for diagnosing the actual runtime.
+- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release` to select the language/API level and class-file version during compilation.
 
-**Tổng kết:** `Runtime.Version.parse(String)` là parser chuẩn khi cần kiểm tra **cú pháp chuỗi phiên bản Java Platform** và chuyển nó thành một đối tượng có thể đọc/so sánh. Giữ nguyên ý nghĩa vị trí số, phân biệt VNUM với PRE/BUILD/OPT, xử lý input null và số sai định dạng rõ ràng. Sau khi parse, hãy xác định riêng **chính sách ứng dụng** và **tình trạng hỗ trợ/khả năng triển khai thực tế** thay vì coi mọi chuỗi hợp lệ là phiên bản nên sử dụng.
+**Summary:** `Runtime.Version.parse(String)` is the standard parser when you need to validate **Java Platform version string syntax** and turn it into an inspectable and comparable object. Preserve positional numeric semantics, distinguish VNUM from PRE/BUILD/OPT, and handle null inputs and malformed numbers clearly. After parsing, evaluate **application policy** and **actual support/deployment readiness** separately instead of treating every syntactically valid string as a version fit for use.

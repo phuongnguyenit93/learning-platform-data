@@ -1,16 +1,16 @@
-# Kiểm tra số âm, biên kiểu, NaN và vô cực trong Java
+# Checking Negative Numbers, Type Bounds, NaN, and Infinity in Java
 
-## Mục tiêu
+## Objective
 
-Khi xử lý dữ liệu số, chỉ kiểm tra một giá trị có nhỏ hơn 0 hay không là chưa đủ. Chương trình còn phải xác định giá trị có nằm trong phạm vi kiểu dữ liệu, phép toán có bị tràn, dữ liệu dấu phẩy động có phải NaN hoặc vô cực, và phép chuyển đổi có làm mất thông tin hay không.
+When handling numeric data, simply checking whether a value is less than 0 is not enough. A program also has to determine whether a value falls within the data type's range, whether an operation overflows, whether floating-point data is NaN or infinity, and whether conversions lose information.
 
-Java cung cấp các hằng số giới hạn trong lớp wrapper, các phương thức kiểm tra trong **Float** và **Double**, các phép toán phát hiện tràn trong **Math**, cùng **BigInteger** và **BigDecimal** cho miền giá trị hoặc độ chính xác lớn hơn.
+Java provides limit constants in wrapper classes, inspection methods in **Float** and **Double**, overflow-detecting operations in **Math**, along with **BigInteger** and **BigDecimal** for larger value ranges or higher precision.
 
-Bài này tập trung vào các API còn dùng trong Java hiện đại, với ví dụ chạy trên Java 17+.
+This lesson focuses on APIs used in modern Java, with examples running on Java 17+.
 
-## 1. Kiểm tra một giá trị có âm hay không
+## 1. Checking whether a value is negative
 
-Với kiểu số nguyên, phép so sánh thông thường là đủ:
+For integer types, ordinary comparison is sufficient:
 
 ```java
 int balance = -25;
@@ -20,7 +20,7 @@ if (balance < 0) {
 }
 ```
 
-Với kiểu dấu phẩy động, phép so sánh cũng kiểm tra được số âm hữu hạn và âm vô cực:
+For floating-point types, comparison also catches negative finite numbers and negative infinity:
 
 ```java
 double temperature = -3.5;
@@ -30,13 +30,13 @@ if (temperature < 0.0) {
 }
 ```
 
-Tuy nhiên, trước khi dùng kết quả so sánh làm kiểm tra dữ liệu đầu vào, cần hiểu ba trường hợp đặc biệt:
+However, before using a comparison result as input validation, you need to understand three special cases:
 
-- **NaN** không nhỏ hơn 0, không lớn hơn 0 và cũng không bằng 0. Vì vậy `value < 0.0` trả về false nếu value là NaN.
-- **Negative infinity** nhỏ hơn 0, nên phép so sánh trả về true.
-- **Negative zero (`-0.0`)** được xem là bằng 0 trong phép so sánh số học thông thường: `-0.0 < 0.0` là false.
+- **NaN** is neither less than 0, greater than 0, nor equal to 0. Therefore `value < 0.0` returns false if value is NaN.
+- **Negative infinity** is less than 0, so the comparison returns true.
+- **Negative zero (`-0.0`)** is treated as equal to 0 in ordinary numeric comparisons: `-0.0 < 0.0` is false.
 
-Nếu yêu cầu là "số âm hữu hạn", hãy kiểm tra hữu hạn trước:
+If the requirement is a "negative finite number", check finiteness first:
 
 ```java
 static boolean isNegativeFinite(double value) {
@@ -44,21 +44,21 @@ static boolean isNegativeFinite(double value) {
 }
 ```
 
-Nếu yêu cầu là "giá trị có dấu bit âm", kể cả `-0.0` hoặc âm vô cực, đó là một quy tắc khác. Với double, có thể kiểm tra bit dấu:
+If the requirement is a "value with a negative sign bit", including `-0.0` or negative infinity, that is a different rule. For double, you can check the sign bit:
 
 ```java
 boolean hasNegativeSign = Double.doubleToRawLongBits(value) < 0;
 ```
 
-Không nên dùng một định nghĩa "âm" duy nhất cho mọi nghiệp vụ. Ví dụ, kiểm tra số dư không âm thường muốn loại cả NaN và vô cực; kiểm tra dấu bit trong xử lý số học dấu phẩy động có thể cần phân biệt `-0.0`.
+Do not apply a single definition of "negative" to every business rule. For example, checking a non-negative balance usually wants to reject both NaN and infinity; checking the sign bit in floating-point arithmetic may need to distinguish `-0.0`.
 
-### Với BigInteger và BigDecimal
+### With BigInteger and BigDecimal
 
-Hai lớp số lớn có phương thức `signum()`:
+Both large-number classes provide the `signum()` method:
 
-- Trả về `-1` nếu giá trị âm.
-- Trả về `0` nếu bằng 0.
-- Trả về `1` nếu dương.
+- Returns `-1` if the value is negative.
+- Returns `0` if equal to 0.
+- Returns `1` if positive.
 
 ```java
 BigInteger count = new BigInteger("-100000000000000000000");
@@ -68,20 +68,20 @@ boolean negativeCount = count.signum() < 0;
 boolean negativeAmount = amount.signum() < 0;
 ```
 
-`signum()` hữu ích khi miền giá trị vượt quá `long` hoặc khi cần giữ độ chính xác thập phân.
+`signum()` is useful when the value range exceeds `long` or when decimal precision must be preserved.
 
-## 2. Giới hạn của các kiểu số nguyên
+## 2. Limits of integer types
 
-Các kiểu số nguyên nguyên thủy có miền giá trị cố định:
+Primitive integer types have fixed value ranges:
 
-| Kiểu | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type | Minimum value | Maximum value |
 |---|---:|---:|
 | `byte` | `Byte.MIN_VALUE` (-128) | `Byte.MAX_VALUE` (127) |
 | `short` | `Short.MIN_VALUE` (-32,768) | `Short.MAX_VALUE` (32,767) |
 | `int` | `Integer.MIN_VALUE` (-2³¹) | `Integer.MAX_VALUE` (2³¹ - 1) |
 | `long` | `Long.MIN_VALUE` (-2⁶³) | `Long.MAX_VALUE` (2⁶³ - 1) |
 
-Có thể dùng các hằng số này để kiểm tra một giá trị trước khi chuyển kiểu:
+You can use these constants to check a value before converting types:
 
 ```java
 long input = 2_000_000_000L;
@@ -94,11 +94,11 @@ if (input >= Integer.MIN_VALUE && input <= Integer.MAX_VALUE) {
 }
 ```
 
-Nếu kiểm tra một giá trị `long` trước khi ép sang `int`, hãy so sánh trực tiếp với hai biên. Không nên trừ hoặc cộng để kiểm tra biên vì chính phép tính dùng trong điều kiện có thể bị tràn.
+When checking a `long` value before casting to `int`, compare directly against both bounds. Do not subtract or add in the boundary check because the arithmetic inside the condition itself could overflow.
 
-### Ép kiểu số nguyên không tự báo tràn
+### Integer casting does not report overflow automatically
 
-Ép một `long` lớn hơn miền `int` sang `int` không ném exception. Giá trị bị thu hẹp theo quy tắc chuyển đổi nhị phân của Java và có thể trở thành một số âm hoặc một giá trị khác:
+Casting a `long` larger than the `int` range to `int` does not throw an exception. The value is narrowed according to Java's binary conversion rules and can become a negative number or a different value:
 
 ```java
 long original = (long) Integer.MAX_VALUE + 1;
@@ -107,13 +107,13 @@ int narrowed = (int) original;
 System.out.println(narrowed);
 ```
 
-Với phép chuyển đổi này, kết quả là `-2147483648`. Nếu cần chuyển đổi có kiểm tra, dùng `Math.toIntExact()` thay vì ép kiểu trực tiếp.
+With this conversion, the result is `-2147483648`. If checked conversion is needed, use `Math.toIntExact()` instead of direct casting.
 
-## 3. Phát hiện tràn số khi thực hiện phép toán
+## 3. Detecting overflow during operations
 
-Phép toán số nguyên thông thường trong Java có thể tràn mà không ném exception. Ví dụ, cộng vượt `Integer.MAX_VALUE` sẽ quay vòng theo biểu diễn số nguyên có độ rộng cố định.
+Ordinary integer operations in Java can overflow without throwing an exception. For example, adding past `Integer.MAX_VALUE` wraps around under fixed-width integer representation.
 
-Các phương thức `Math.*Exact` cung cấp lựa chọn phát hiện tràn:
+The `Math.*Exact` methods provide overflow-detection alternatives:
 
 - `Math.addExact(a, b)`
 - `Math.subtractExact(a, b)`
@@ -123,9 +123,9 @@ Các phương thức `Math.*Exact` cung cấp lựa chọn phát hiện tràn:
 - `Math.negateExact(value)`
 - `Math.toIntExact(longValue)`
 
-Các overload phù hợp tồn tại cho `int` và/hoặc `long` tùy phép toán. Nếu kết quả không biểu diễn được trong kiểu trả về, phương thức ném `ArithmeticException`.
+Appropriate overloads exist for `int` and/or `long` depending on the operation. If the result cannot be represented in the return type, the method throws `ArithmeticException`.
 
-Ví dụ:
+Example:
 
 ```java
 int total = Math.addExact(100, 200);
@@ -137,33 +137,33 @@ try {
 }
 ```
 
-Để chuyển `long` sang `int` có kiểm tra:
+To convert `long` to `int` with checking:
 
 ```java
 long id = 2_000_000_000L;
 int intId = Math.toIntExact(id);
 ```
 
-Nếu `id` vượt ngoài miền `int`, `Math.toIntExact()` ném `ArithmeticException`.
+If `id` lies outside the `int` range, `Math.toIntExact()` throws `ArithmeticException`.
 
-### Những trường hợp dễ bỏ sót
+### Cases easily overlooked
 
-`Math.abs()` không thể biểu diễn trị tuyệt đối của giá trị nhỏ nhất đối với kiểu số nguyên có dấu. Vì vậy:
+`Math.abs()` cannot represent the absolute value of the minimum value for signed integer types. Thus:
 
 ```java
 System.out.println(Math.abs(Integer.MIN_VALUE));
 System.out.println(Math.abs(Long.MIN_VALUE));
 ```
 
-Hai kết quả vẫn là số âm tương ứng, do giá trị dương cần thiết vượt quá miền kiểu. Nếu cần phát hiện trường hợp này, có thể kiểm tra giá trị bằng `MIN_VALUE` trước khi gọi `Math.abs()`, hoặc dùng `BigInteger.abs()` cho miền giá trị lớn hơn.
+Both results remain the corresponding negative numbers, because the required positive value exceeds the type's range. If you need to detect this case, check whether the value equals `MIN_VALUE` before calling `Math.abs()`, or use `BigInteger.abs()` for larger ranges.
 
-Phép chia số nguyên cho 0 ném `ArithmeticException`. Phép chia số dấu phẩy động cho 0 lại có quy tắc khác: có thể cho ra vô cực hoặc NaN. Cần phân biệt hai nhóm kiểu này khi kiểm tra lỗi.
+Integer division by 0 throws `ArithmeticException`. Floating-point division by 0 follows different rules: it can produce infinity or NaN. Distinguish these two type categories when checking for errors.
 
-## 4. Dùng BigInteger khi miền số nguyên không đủ
+## 4. Using BigInteger when the integer range is insufficient
 
-`BigInteger` biểu diễn số nguyên có độ lớn tùy ý, giới hạn thực tế phụ thuộc bộ nhớ và tài nguyên. Nó không bị giới hạn ở `Long.MIN_VALUE` và `Long.MAX_VALUE`.
+`BigInteger` represents integers of arbitrary magnitude, limited in practice only by memory and resources. It is not constrained by `Long.MIN_VALUE` and `Long.MAX_VALUE`.
 
-Ví dụ:
+Example:
 
 ```java
 BigInteger maxLong = BigInteger.valueOf(Long.MAX_VALUE);
@@ -173,29 +173,29 @@ System.out.println(beyondLong);
 System.out.println(beyondLong.compareTo(maxLong) > 0);
 ```
 
-Kết quả:
+Output:
 
 ```text
 9223372036854775808
 true
 ```
 
-Các phép toán như `add`, `subtract`, `multiply`, `divide`, `remainder`, `abs` và `compareTo` được cung cấp dưới dạng phương thức. `BigInteger` là immutable: mỗi phép toán trả về một đối tượng kết quả mới.
+Operations such as `add`, `subtract`, `multiply`, `divide`, `remainder`, `abs`, and `compareTo` are provided as methods. `BigInteger` is immutable: each operation returns a new result object.
 
-Khi cần chuyển về kiểu nguyên thủy, dùng phương thức exact:
+When converting back to primitive types, use the exact methods:
 
 - `intValueExact()`
 - `longValueExact()`
 - `shortValueExact()`
 - `byteValueExact()`
 
-Các phương thức này ném `ArithmeticException` nếu giá trị không nằm trong miền kiểu đích. Trong khi đó, `intValue()` hoặc `longValue()` có thể làm mất phần cao của giá trị khi nó vượt miền.
+These methods throw `ArithmeticException` if the value does not fall within the target type's range. Meanwhile, `intValue()` or `longValue()` can drop the upper bits when the value exceeds the range.
 
-## 5. Dùng BigDecimal để kiểm tra giá trị thập phân
+## 5. Using BigDecimal to check decimal values
 
-`float` và `double` lưu số dấu phẩy động theo chuẩn nhị phân. Nhiều số thập phân hữu hạn, chẳng hạn 0.1, không có biểu diễn nhị phân chính xác. Khi cần biểu diễn thập phân chính xác như tiền tệ hoặc số đo theo quy tắc thập phân, dùng `BigDecimal` với đầu vào phù hợp.
+`float` and `double` store floating-point numbers in binary format. Many finite decimal numbers, such as 0.1, have no exact binary representation. When exact decimal representation is needed, such as for currency or measurements following decimal rules, use `BigDecimal` with appropriate inputs.
 
-Nên tạo `BigDecimal` từ chuỗi:
+Create `BigDecimal` from a string:
 
 ```java
 BigDecimal price = new BigDecimal("19.95");
@@ -205,11 +205,11 @@ BigDecimal total = price.multiply(BigDecimal.ONE.add(taxRate));
 System.out.println(total);
 ```
 
-Tránh `new BigDecimal(0.1)` nếu mong muốn đúng giá trị thập phân 0.1, vì constructor đó chuyển chính xác giá trị double nhị phân đang có. Có thể dùng `BigDecimal.valueOf(0.1)` khi đầu vào hiện có là double và muốn dùng dạng chuỗi chuẩn của nó, nhưng nếu nguồn dữ liệu là văn bản thập phân thì tạo trực tiếp từ chuỗi vẫn rõ ràng hơn.
+Avoid `new BigDecimal(0.1)` if you want the exact decimal value 0.1, because that constructor converts the actual binary double value. You can use `BigDecimal.valueOf(0.1)` when the existing input is a double and you want its canonical string form, though creating directly from a string is clearer when the source data is decimal text.
 
-### So sánh BigDecimal
+### Comparing BigDecimal
 
-`compareTo()` so sánh giá trị số, không yêu cầu scale giống nhau. `equals()` kiểm tra cả giá trị và scale:
+`compareTo()` compares numeric value and does not require identical scale. `equals()` checks both value and scale:
 
 ```java
 BigDecimal a = new BigDecimal("2.0");
@@ -226,7 +226,7 @@ true
 false
 ```
 
-Khi kiểm tra biên thập phân, thường dùng `compareTo()`:
+When checking decimal bounds, usually use `compareTo()`:
 
 ```java
 BigDecimal amount = new BigDecimal("125.50");
@@ -238,9 +238,9 @@ boolean inRange =
         amount.compareTo(upper) <= 0;
 ```
 
-### Chuyển BigDecimal về kiểu nguyên thủy có kiểm tra
+### Converting BigDecimal to primitive types with checks
 
-`intValueExact()` và `longValueExact()` kiểm tra cả phần thập phân lẫn giới hạn kiểu:
+`intValueExact()` and `longValueExact()` check both fractional parts and type limits:
 
 ```java
 int whole = new BigDecimal("125.00").intValueExact();
@@ -258,25 +258,25 @@ try {
 }
 ```
 
-Giá trị `125.00` chuyển được vì phần thập phân bằng 0; `125.75` không thể chuyển thành int mà giữ nguyên giá trị, còn `2147483648` vượt miền int.
+The value `125.00` converts cleanly because its fractional part is 0; `125.75` cannot convert to int without losing value, while `2147483648` exceeds the int range.
 
-## 6. NaN và vô cực trong float, double
+## 6. NaN and infinity in float and double
 
-Các kiểu `float` và `double` có những giá trị đặc biệt:
+The `float` and `double` types have special values:
 
-- `Float.NaN`, `Double.NaN`: Not-a-Number, thường xuất hiện từ phép toán không có kết quả số thực hợp lệ như `0.0 / 0.0`.
-- `Float.POSITIVE_INFINITY`, `Double.POSITIVE_INFINITY`: dương vô cực.
-- `Float.NEGATIVE_INFINITY`, `Double.NEGATIVE_INFINITY`: âm vô cực.
+- `Float.NaN`, `Double.NaN`: Not-a-Number, typically arising from operations without a valid real numeric result such as `0.0 / 0.0`.
+- `Float.POSITIVE_INFINITY`, `Double.POSITIVE_INFINITY`: positive infinity.
+- `Float.NEGATIVE_INFINITY`, `Double.NEGATIVE_INFINITY`: negative infinity.
 
-Java cung cấp các phương thức kiểm tra:
+Java provides checking methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `Double.isNaN(value)` / `Float.isNaN(value)` | Giá trị có phải NaN không |
-| `Double.isInfinite(value)` / `Float.isInfinite(value)` | Giá trị có phải vô cực không |
-| `Double.isFinite(value)` / `Float.isFinite(value)` | Giá trị có phải số hữu hạn không |
+| `Double.isNaN(value)` / `Float.isNaN(value)` | Whether the value is NaN |
+| `Double.isInfinite(value)` / `Float.isInfinite(value)` | Whether the value is infinity |
+| `Double.isFinite(value)` / `Float.isFinite(value)` | Whether the value is a finite number |
 
-Ví dụ:
+Example:
 
 ```java
 double invalid = Double.NaN;
@@ -297,40 +297,40 @@ true
 true
 ```
 
-Khi nhận một giá trị double từ phép tính hoặc đầu vào, nếu nghiệp vụ chỉ cho phép số hữu hạn, hãy kiểm tra `Double.isFinite(value)` trước khi kiểm tra miền hoặc lưu dữ liệu. Với float, dùng `Float.isFinite(value)`.
+When receiving a double value from a calculation or input, if business logic only allows finite numbers, check `Double.isFinite(value)` before range checks or persistence. For float, use `Float.isFinite(value)`.
 
-### Quy tắc so sánh NaN
+### NaN comparison rules
 
-NaN có hành vi khác các giá trị số thông thường:
+NaN behaves differently from ordinary numeric values:
 
-- `NaN == NaN` là false.
-- `NaN != NaN` là true.
-- `NaN < value`, `NaN > value`, `NaN <= value` và `NaN >= value` đều là false.
+- `NaN == NaN` is false.
+- `NaN != NaN` is true.
+- `NaN < value`, `NaN > value`, `NaN <= value`, and `NaN >= value` are all false.
 
-Vì vậy, không thể kiểm tra NaN bằng `value == Double.NaN`. Hãy dùng `Double.isNaN(value)`.
+Therefore, you cannot check for NaN using `value == Double.NaN`. Use `Double.isNaN(value)`.
 
-NaN có thể lan truyền qua phép tính. Ví dụ, cộng NaN với một số hữu hạn vẫn cho NaN. Nếu không kiểm tra, một phép tính tổng hợp hoặc so sánh có thể cho kết quả không như mong đợi.
+NaN can propagate through calculations. For example, adding NaN to a finite number still yields NaN. Without checking, an aggregate calculation or comparison can produce unexpected results.
 
-### Vô cực và chia cho 0
+### Infinity and division by zero
 
-Với dấu phẩy động:
+For floating-point numbers:
 
-- Một số hữu hạn dương chia cho `0.0` có thể tạo dương vô cực.
-- Một số hữu hạn âm chia cho `0.0` có thể tạo âm vô cực.
-- `0.0 / 0.0` tạo NaN.
+- A positive finite number divided by `0.0` can produce positive infinity.
+- A negative finite number divided by `0.0` can produce negative infinity.
+- `0.0 / 0.0` produces NaN.
 
-Khác với số nguyên, những phép chia dấu phẩy động này không ném `ArithmeticException`. Hãy dùng `isFinite`, `isInfinite` và `isNaN` để kiểm tra kết quả theo yêu cầu.
+Unlike integers, these floating-point divisions do not throw `ArithmeticException`. Use `isFinite`, `isInfinite`, and `isNaN` to inspect results as required.
 
-## 7. Phân biệt -0.0 và +0.0
+## 7. Distinguishing -0.0 and +0.0
 
-IEEE 754 có hai biểu diễn zero với bit dấu khác nhau:
+IEEE 754 has two zero representations with different sign bits:
 
 - `+0.0`
 - `-0.0`
 
-Trong phép so sánh thông thường, `-0.0 == +0.0` là true và cả hai đều không nhỏ hơn 0. Tuy nhiên, một số phép toán phân biệt chúng, ví dụ `1.0 / +0.0` là dương vô cực còn `1.0 / -0.0` là âm vô cực.
+In ordinary comparisons, `-0.0 == +0.0` is true and neither is less than 0. However, some operations distinguish them—for example, `1.0 / +0.0` is positive infinity whereas `1.0 / -0.0` is negative infinity.
 
-Có thể quan sát dấu zero bằng `Double.doubleToRawLongBits()`:
+You can observe the sign of zero with `Double.doubleToRawLongBits()`:
 
 ```java
 double negativeZero = -0.0;
@@ -349,13 +349,13 @@ false
 true
 ```
 
-Chỉ kiểm tra bit dấu khi nghiệp vụ thực sự cần phân biệt hai zero. Trong hầu hết kiểm tra số âm thông thường, `-0.0` được xem là bằng 0.
+Only inspect the sign bit when business logic genuinely needs to distinguish the two zeros. In most ordinary negative-number checks, `-0.0` is treated as equal to 0.
 
-## 8. Kiểm tra đầu vào và chuyển đổi an toàn
+## 8. Input validation and safe conversion
 
-Các phương thức parse như `Integer.parseInt()`, `Long.parseLong()`, `Float.parseFloat()` và `Double.parseDouble()` có thể ném `NumberFormatException` nếu chuỗi không đúng định dạng hoặc giá trị vượt phạm vi kiểu đích.
+Parsing methods such as `Integer.parseInt()`, `Long.parseLong()`, `Float.parseFloat()`, and `Double.parseDouble()` can throw `NumberFormatException` if the string is malformed or the value exceeds the target type's range.
 
-Ví dụ:
+Example:
 
 ```java
 String text = "2147483648";
@@ -368,21 +368,21 @@ try {
 }
 ```
 
-Đối với chuỗi dấu phẩy động, `Double.parseDouble("NaN")` và `Double.parseDouble("Infinity")` có thể trả về các giá trị đặc biệt tương ứng. Vì vậy, parse thành công không có nghĩa là giá trị hữu hạn hoặc phù hợp với nghiệp vụ. Hãy kiểm tra tiếp `Double.isFinite()` nếu cần.
+For floating-point strings, `Double.parseDouble("NaN")` and `Double.parseDouble("Infinity")` can return the corresponding special values. Thus, successful parsing does not mean the value is finite or valid for business rules. Follow up with `Double.isFinite()` when needed.
 
-Một quy trình xác thực số thường gồm:
+A typical numeric validation workflow includes:
 
-1. Kiểm tra chuỗi có parse được sang kiểu dự kiến không.
-2. Kiểm tra NaN/vô cực nếu kiểu là float hoặc double.
-3. Kiểm tra dấu và miền giá trị theo quy tắc nghiệp vụ.
-4. Dùng phép toán exact hoặc kiểu BigInteger/BigDecimal nếu kết quả có thể vượt giới hạn hoặc cần độ chính xác thập phân.
-5. Chỉ chuyển về kiểu nhỏ hơn sau khi đã xác minh giá trị biểu diễn được.
+1. Checking whether the string parses into the expected type.
+2. Checking for NaN/infinity if the type is float or double.
+3. Checking sign and range against business rules.
+4. Using exact operations or BigInteger/BigDecimal if results can exceed bounds or require decimal precision.
+5. Converting to a narrower type only after verifying the value is representable.
 
-Không nên chỉ bắt `Exception` chung rồi coi đầu vào là hợp lệ. Hãy xử lý các lỗi dự kiến như `NumberFormatException` hoặc `ArithmeticException` theo đúng ý nghĩa.
+Do not merely catch generic `Exception` and treat input as valid. Handle expected failures such as `NumberFormatException` or `ArithmeticException` according to their actual meaning.
 
-## 9. Ví dụ Java hoàn chỉnh
+## 9. Complete Java example
 
-Tạo tệp `NumericChecksDemo.java`:
+Create the file `NumericChecksDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -445,14 +445,14 @@ public class NumericChecksDemo {
 }
 ```
 
-Biên dịch và chạy bằng Java 17+:
+Compile and run with Java 17+:
 
 ```bash
 javac --release 17 NumericChecksDemo.java
 java NumericChecksDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 negative int: true
@@ -472,33 +472,33 @@ negative zero sign bit: true
 out-of-range int text rejected
 ```
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-1. **Chỉ dùng `value < 0` để xác thực double**: NaN không bị phát hiện và `-0.0` không được xem là âm theo phép so sánh thông thường. Kiểm tra hữu hạn và quy tắc dấu riêng.
-2. **Cho rằng ép kiểu sẽ báo tràn**: ép `long` sang `int` có thể làm thay đổi giá trị mà không ném exception. Dùng `Math.toIntExact()` hoặc kiểm tra biên trước.
-3. **Cho rằng phép cộng/trừ số nguyên tự phát hiện overflow**: toán tử thông thường không ném exception khi tràn. Dùng `Math.addExact()` và các phương thức exact tương ứng nếu cần phát hiện.
-4. **Dùng `Math.abs(Integer.MIN_VALUE)` để lấy trị tuyệt đối**: kết quả vẫn âm do trị tuyệt đối vượt miền int. Kiểm tra riêng hoặc dùng BigInteger.
-5. **So sánh NaN bằng `== Double.NaN`**: phép so sánh luôn false. Dùng `Double.isNaN()`.
-6. **Chỉ kiểm tra parse thành công**: chuỗi `"NaN"` hoặc `"Infinity"` có thể parse thành công với double nhưng không phải số hữu hạn. Kiểm tra `Double.isFinite()` khi cần.
-7. **Dùng `new BigDecimal(0.1)` cho số thập phân chính xác**: constructor nhận double và giữ giá trị nhị phân thực tế. Ưu tiên chuỗi thập phân hoặc `BigDecimal.valueOf()` khi phù hợp.
-8. **Dùng `BigDecimal.equals()` để so sánh giá trị số**: `2.0` và `2.00` không equals vì scale khác nhau. Dùng `compareTo() == 0` nếu chỉ quan tâm giá trị.
-9. **Dùng `intValue()` hoặc `longValue()` khi cần bảo toàn dữ liệu**: các phép chuyển đổi này có thể mất phần thập phân hoặc phần cao. Dùng phương thức `*ValueExact()` để kiểm tra.
-10. **Nhầm `Double.MIN_VALUE` với số âm nhỏ nhất**: `Double.MIN_VALUE` là số dương khác 0 nhỏ nhất (subnormal), còn giá trị hữu hạn âm có độ lớn lớn nhất là `-Double.MAX_VALUE`. Dùng đúng hằng số theo mục đích.
+1. **Using only `value < 0` to validate a double**: NaN is not caught and `-0.0` is not considered negative under ordinary comparison. Check finiteness and sign rules separately.
+2. **Assuming casting reports overflow**: casting `long` to `int` can alter the value without throwing an exception. Use `Math.toIntExact()` or check bounds first.
+3. **Assuming integer addition/subtraction automatically detects overflow**: ordinary operators do not throw exceptions on overflow. Use `Math.addExact()` and corresponding exact methods if detection is needed.
+4. **Using `Math.abs(Integer.MIN_VALUE)` to get a positive magnitude**: the result remains negative because the absolute value exceeds the int range. Check separately or use BigInteger.
+5. **Comparing NaN with `== Double.NaN`**: the comparison is always false. Use `Double.isNaN()`.
+6. **Checking only whether parsing succeeded**: strings `"NaN"` or `"Infinity"` parse cleanly into double yet are not finite numbers. Check `Double.isFinite()` when needed.
+7. **Using `new BigDecimal(0.1)` for exact decimal numbers**: the constructor takes a double and retains its actual binary value. Prefer decimal strings or `BigDecimal.valueOf()` when appropriate.
+8. **Using `BigDecimal.equals()` to compare numeric values**: `2.0` and `2.00` are not equal because their scales differ. Use `compareTo() == 0` when only numeric value matters.
+9. **Using `intValue()` or `longValue()` when data integrity must be preserved**: these conversions can drop fractional parts or high bits. Use `*ValueExact()` methods to validate.
+10. **Confusing `Double.MIN_VALUE` with the most negative number**: `Double.MIN_VALUE` is the smallest positive non-zero value (subnormal), while the negative finite value with the largest magnitude is `-Double.MAX_VALUE`. Use the right constant for the purpose.
 
-## 11. Chọn công cụ theo yêu cầu
+## 11. Choosing the right tool for the requirement
 
-| Nhu cầu | Cách phù hợp |
+| Requirement | Appropriate approach |
 |---|---|
-| Kiểm tra số nguyên âm | `value < 0` |
-| Kiểm tra giá trị BigInteger/BigDecimal âm | `signum() < 0` |
-| Kiểm tra biên int/long | `MIN_VALUE`, `MAX_VALUE` |
-| Phát hiện overflow khi tính số nguyên | `Math.*Exact()` |
-| Chuyển long sang int có kiểm tra | `Math.toIntExact()` |
-| Số nguyên vượt miền long | `BigInteger` |
-| Số thập phân cần độ chính xác | `BigDecimal` |
-| Kiểm tra NaN | `Double.isNaN()` / `Float.isNaN()` |
-| Kiểm tra vô cực | `Double.isInfinite()` / `Float.isInfinite()` |
-| Chỉ chấp nhận số dấu phẩy động hữu hạn | `Double.isFinite()` / `Float.isFinite()` |
-| Phân biệt signed zero | `doubleToRawLongBits()` hoặc `floatToRawIntBits()` |
+| Checking a negative integer | `value < 0` |
+| Checking a negative BigInteger/BigDecimal value | `signum() < 0` |
+| Checking int/long bounds | `MIN_VALUE`, `MAX_VALUE` |
+| Detecting overflow in integer arithmetic | `Math.*Exact()` |
+| Converting long to int with validation | `Math.toIntExact()` |
+| Integers exceeding the long range | `BigInteger` |
+| Decimal numbers requiring precision | `BigDecimal` |
+| Checking NaN | `Double.isNaN()` / `Float.isNaN()` |
+| Checking infinity | `Double.isInfinite()` / `Float.isInfinite()` |
+| Accepting only finite floating-point numbers | `Double.isFinite()` / `Float.isFinite()` |
+| Distinguishing signed zero | `doubleToRawLongBits()` or `floatToRawIntBits()` |
 
-Kiểm tra số cần bám theo kiểu dữ liệu và hợp đồng nghiệp vụ. Với số nguyên, quan tâm miền giá trị và overflow; với số dấu phẩy động, cần xét thêm NaN, vô cực và signed zero; với số thập phân chính xác hoặc miền giá trị lớn, cân nhắc BigDecimal và BigInteger.
+Numeric checks should align with the data type and business contract. For integers, pay attention to value ranges and overflow; for floating-point numbers, also account for NaN, infinity, and signed zero; for exact decimals or large ranges, consider BigDecimal and BigInteger.

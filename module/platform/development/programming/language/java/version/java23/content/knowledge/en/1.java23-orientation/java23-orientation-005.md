@@ -1,124 +1,124 @@
-# Java 23 là mốc kiến thức; ví dụ dùng JDK mới hơn phải ghi rõ phiên bản
+# Java 23 as a Knowledge Milestone; Examples Using Newer JDKs Must Specify Their Version
 
-> **Module:** `JAVA_VERSION_JAVA23` · **Chương:** Định hướng Java 23.
+> **Module:** `JAVA_VERSION_JAVA23` · **Chapter:** Java 23 Orientation.
 >
-> **Mục tiêu:** đọc Java 23 như một **mốc lịch sử để hiểu hướng phát triển Java hiện đại**, nhận biết tính năng **chuẩn / preview / incubator / deprecated / chỉ có ở JDK sau**, rồi viết ví dụ và hướng dẫn chạy có **nhãn phiên bản chính xác**. Trọng tâm là các ý tưởng còn áp dụng hiện nay: Markdown Javadoc, công cụ, thư viện chuẩn, tiến hóa ngôn ngữ, quản lý phụ thuộc và nâng cấp runtime.
+> **Objective:** read Java 23 as a **historical milestone to understand modern Java's direction**, identify **standard / preview / incubator / deprecated / newer-JDK-only** features, and write examples and run instructions with **accurate version labels**. The focus is on ideas still applicable today: Markdown Javadoc, tooling, standard libraries, language evolution, dependency management, and runtime upgrades.
 
-**Phạm vi cập nhật: 29/11/2026.** Java 23 được phát hành ngày **17/09/2024** và có **12 JEP**. Nó là **feature release không LTS**, không phải lựa chọn mặc định để triển khai ứng dụng mới lâu dài vào cuối năm 2026. Nhiều ý tưởng của Java 23 đã trở thành API/ngôn ngữ chuẩn ở **JDK 24 hoặc JDK 25**; một số khác vẫn **preview/incubator ở JDK 27**. Vì vậy, **“được giới thiệu ở Java 23” không đồng nghĩa “đang chuẩn hóa ở Java 23” hoặc “chỉ có thể dùng trên JDK 23”**.
+**Currency scope: November 29, 2026.** Java 23 was released on **September 17, 2024** with **12 JEPs**. It is a **non-LTS feature release**, not the default choice for long-term new application deployments in late 2026. Many Java 23 ideas became standard APIs/language features in **JDK 24 or JDK 25**; others remain **preview/incubator in JDK 27**. Therefore, **"introduced in Java 23" does not mean "standardized in Java 23" or "usable only on JDK 23"**.
 
-**Nguyên tắc biên soạn và học tập của bài:** mọi ví dụ dựa vào tính năng theo phiên bản đều phải có **nhãn JDK**, trạng thái ở JDK đó, lệnh **biên dịch**, lệnh **chạy**, yêu cầu preview/incubator nếu có và **hướng sử dụng ở JDK hiện hành**. Không đưa một đoạn code từ JDK 27 vào bài Java 23 rồi mặc nhiên trình bày như thể chạy trên JDK 23.
+**Authoring and learning principle of this lesson:** every version-dependent example must carry a **JDK label**, its status on that JDK, **compile** commands, **run** commands, preview/incubator requirements if any, and **usage guidance on current JDKs**. Never drop a JDK 27 snippet into a Java 23 lesson and imply it runs on JDK 23.
 
-## 1. Vì sao phải xem Java 23 là mốc kiến thức?
+## 1. Why Treat Java 23 as a Knowledge Milestone?
 
-Một bản Java có thể có giá trị học tập sau khi chu kỳ hỗ trợ của nó đã kết thúc. Java 23 minh họa rất rõ quá trình từ **ý tưởng/JEP** đến **API/cú pháp chuẩn hóa**:
+A Java release retains educational value long after its support cycle ends. Java 23 clearly illustrates the journey from **idea/JEP** to **standardized API/syntax**:
 
 ~~~text
-                 JDK 23 — 17/09/2024
+                 JDK 23 — Sep 17, 2024
                    /    |       \
                   /     |        \
-         Đã chuẩn     Preview      Incubator
-         ngay 23      tại 23       tại 23
+          Standard     Preview    Incubator
+          right at 23   at 23      at 23
             |            |             |
       Markdown Javadoc   |         Vector API
             |            |             |
-         Dùng tiếp   Có thể đổi API   Tiếp tục incubate
-            |         qua JDK khác     đến JDK 27
+        Keep using   API may change  Still incubating
+            |        across JDKs     through JDK 27
             |
-        JDK 24: Class-File API, Stream Gatherers thành chuẩn
-        JDK 25: module import, compact source, constructor bodies,
-                Scoped Values thành chuẩn
-        JDK 27: primitive patterns và Structured Concurrency
-                vẫn preview; Vector API vẫn incubator
+        JDK 24: Class-File API, Stream Gatherers standardized
+        JDK 25: module imports, compact source, constructor bodies,
+                Scoped Values standardized
+        JDK 27: primitive patterns and Structured Concurrency
+                still preview; Vector API still incubator
 ~~~
 
-**Học mốc** giúp hiểu lý do một API được thiết kế và tác động tới ứng dụng; **dùng trong sản phẩm** phải căn cứ vào **phiên bản đang chạy**, vendor, maintenance policy, mức ổn định và test thực tế.
+**Studying the milestone** explains why an API was designed and how it affects applications; **production usage** must be grounded in the **running version**, vendor, maintenance policy, stability level, and real tests.
 
-Ba câu hỏi phải luôn tách biệt:
+Three questions must always be kept separate:
 
-1. **Tính năng bắt đầu xuất hiện ở phiên bản nào?** Ví dụ `Markdown Documentation Comments` từ JDK 23.
-2. **Nó có trạng thái gì tại phiên bản đó?** `JEP 467` đã là tính năng chuẩn; `JEP 476` mới là preview.
-3. **Hiện nay dùng như thế nào?** Module import đã chuẩn trong JDK 25; cấu trúc preview JDK 23 phải được biên dịch lại khi chuyển sang compiler mới.
+1. **In which version did the feature first appear?** For example, `Markdown Documentation Comments` in JDK 23.
+2. **What was its status in that version?** `JEP 467` was already standard; `JEP 476` was only a preview.
+3. **How is it used today?** Module imports became standard in JDK 25; JDK 23 preview constructs must be recompiled when moving to newer compilers.
 
-### 1.1. Nguồn đáng tin khi phiên bản thay đổi
+### 1.1. Reliable Sources When Versions Change
 
-Đối với mỗi tính năng, ưu tiên:
+For every feature, prioritize:
 
-- **OpenJDK JEP**: JEP số mấy, tên tính năng, Release, trạng thái Preview/Incubator/Final.
-- **Oracle/OpenJDK JDK release notes** của phiên bản **GA** và **bản cập nhật**: những điểm đã phát hành hoặc bị xóa.
-- **Java Language Updates**, **Javadoc**, **API Specification** của đúng release.
-- **Migration Guide**: khác biệt behavior, runtime options, deprecations và hạn chế compatibility.
-- **Compiler và JVM thực tế**: `javac --version`, `java --version`, test source và artifacts được deploy.
+- **OpenJDK JEP**: JEP number, feature title, Release, and Preview/Incubator/Final status.
+- **Oracle/OpenJDK JDK release notes** for the **GA** release and **updates**: what actually shipped or was removed.
+- **Java Language Updates**, **Javadoc**, and the **API Specification** of the exact release.
+- **Migration Guide**: behavioral differences, runtime options, deprecations, and compatibility limits.
+- **Actual compiler and JVM**: `javac --version`, `java --version`, testing real sources and deployed artifacts.
 
-Không coi blog, slide giới thiệu tính năng hoặc đoạn mã chạy trên **early-access build** là bằng chứng rằng tính năng đó đã chuẩn khi một bản JDK được phát hành chính thức.
+Do not treat blog posts, feature slides, or snippets run on **early-access builds** as proof that a feature is standardized once an official JDK ships.
 
-## 2. Bốn trạng thái khác nhau cần nắm
+## 2. Four Distinct Statuses to Master
 
-| Trạng thái | Ý nghĩa | Cách dùng đúng |
+| Status | Meaning | Correct usage |
 | --- | --- | --- |
-| **Standard / Final** | Đã là phần được hỗ trợ trong Java SE hoặc JDK release tương ứng | Sử dụng theo Java API/Language Specification, không cần `--enable-preview` chỉ vì tính năng này |
-| **Preview** | Cú pháp/API được thử nghiệm qua JEP 12, **có thể thay đổi hoặc rút lại** | Chỉ dùng với đúng JDK và `--enable-preview` khi biên dịch/chạy; kiểm tra lại trên JDK sau |
-| **Incubator** | API trong module incubating, không có cam kết tính ổn định như Java SE standard | Thêm module như `--add-modules jdk.incubator.vector`, xem đúng tài liệu JEP và thử theo JDK |
-| **Deprecated for removal** | API đã được đánh dấu có thể loại bỏ, không còn là lựa chọn cho code mới | Lập kế hoạch thay thế bằng API được hỗ trợ; kiểm tra runtime warnings và release notes |
+| **Standard / Final** | Supported part of the corresponding Java SE or JDK release | Use per Java API/Language Specification; no `--enable-preview` needed for this feature |
+| **Preview** | Experimental syntax/API under JEP 12, **subject to change or withdrawal** | Use only with the exact JDK and `--enable-preview` at compile/run time; re-verify on later JDKs |
+| **Incubator** | API inside an incubating module, lacking Java SE standard stability guarantees | Add the module such as `--add-modules jdk.incubator.vector`, check exact JEP docs, and test per JDK |
+| **Deprecated for removal** | API marked for potential deletion, no longer a choice for new code | Plan replacement with supported APIs; check runtime warnings and release notes |
 
-**Không đánh đồng**:
+**Do not equate:**
 
-- `--enable-preview` áp dụng cho **preview** của đúng Java release, **không** phải cách bật mọi incubator.
-- `--add-modules` giải quyết module incubating hoặc modules không resolve tự động, **không** tự biến preview language syntax thành standard.
-- Một API standard có thể được deprecate sau đó; “standard” không có nghĩa bất biến mãi mãi.
-- “Đã xuất hiện trong JEP” không bảo đảm mọi provider, architecture, framework hoặc Java distribution đều hỗ trợ cùng tính năng ở cùng ngày.
+- `--enable-preview` applies to **previews** of that exact Java release, **not** a switch for every incubator.
+- `--add-modules` resolves incubating modules or modules not resolved by default; it **does not** turn preview language syntax into standard syntax.
+- A standard API can be deprecated later; "standard" does not mean immutable forever.
+- "Appeared in a JEP" does not guarantee every provider, architecture, framework, or Java distribution supports that feature on the same day.
 
-### 2.1. Một ví dụ về tên giống nhau nhưng trạng thái khác nhau
+### 2.1. One Example of Same Name, Different Status
 
-**JEP 473** ở **JDK 23** là **Stream Gatherers (Second Preview)**. Đến **JDK 24**, **JEP 485** chuẩn hóa Stream Gatherers. Vì vậy:
+**JEP 473** in **JDK 23** was **Stream Gatherers (Second Preview)**. In **JDK 24**, **JEP 485** standardized Stream Gatherers. Therefore:
 
-- Một đoạn dùng `Stream.gather` **trên JDK 23** cần preview.
-- Một đoạn dùng `Stream.gather` **trên JDK 24+** không cần preview vì riêng API này đã chuẩn.
-- Không nên viết “Stream Gatherers là tính năng preview của Java” trong tài liệu hiện hành mà không nêu rõ **JDK 23**.
+- Code using `Stream.gather` **on JDK 23** required preview.
+- Code using `Stream.gather` **on JDK 24+** requires no preview because that API is standard.
+- Do not write "Stream Gatherers is a Java preview feature" in current materials without specifying **JDK 23**.
 
-## 3. Ma trận đầy đủ 12 JEP của Java 23 và trạng thái tới JDK 27
+## 3. Full Matrix of All 12 Java 23 JEPs and Status Through JDK 27
 
-| JEP trong JDK 23 | Tính năng / trạng thái **tại JDK 23** | Trạng thái và cách hiểu **đến JDK 27** |
+| JEP in JDK 23 | Feature / status **at JDK 23** | Status and interpretation **through JDK 27** |
 | --- | --- | --- |
-| **455** | Primitive Types in Patterns, `instanceof`, `switch` — **first preview** | Vẫn **fifth preview** ở JDK 27 (**JEP 532**); chưa trình bày như cú pháp chuẩn |
-| **466** | Class-File API — **second preview** | **Chuẩn từ JDK 24**, **JEP 484** |
-| **467** | Markdown Documentation Comments — **chuẩn từ JDK 23** | Dùng được trên các JDK mới qua `javadoc`; không cần preview |
-| **469** | Vector API — **eighth incubator** | **Twelfth incubator** ở JDK 27, **JEP 537**; module và API còn đang phát triển |
-| **471** | Deprecate Memory-Access Methods in `sun.misc.Unsafe` for Removal — **quyết định deprecation** | Từ **JDK 24/JEP 498** có runtime warnings; chuyển sang `VarHandle`/FFM, không dùng API này cho code mới |
-| **473** | Stream Gatherers — **second preview** | **Chuẩn từ JDK 24**, **JEP 485** |
-| **474** | Generational ZGC mặc định khi **chọn ZGC** | Từ JDK 24/**JEP 490** chế độ non-generational bị loại bỏ; không đồng nghĩa ZGC là default GC |
-| **476** | Module Import Declarations — **first preview** | **Chuẩn từ JDK 25**, **JEP 511** |
-| **477** | Implicitly Declared Classes and Instance Main Methods — **third preview** | **Chuẩn từ JDK 25**, đổi tên **Compact Source Files and Instance Main Methods**, **JEP 512** |
-| **480** | Structured Concurrency — **third preview** | **Seventh preview** tại JDK 27, **JEP 533**; các signature/API đã và có thể còn thay đổi |
-| **481** | Scoped Values — **third preview** | **Chuẩn từ JDK 25**, **JEP 506**; dùng API `java.lang.ScopedValue` của JDK 25+ |
-| **482** | Flexible Constructor Bodies — **second preview** | **Chuẩn từ JDK 25**, **JEP 513** |
+| **455** | Primitive Types in Patterns, `instanceof`, `switch` — **first preview** | Still **fifth preview** in JDK 27 (**JEP 532**); do not present as standard syntax |
+| **466** | Class-File API — **second preview** | **Standard since JDK 24**, **JEP 484** |
+| **467** | Markdown Documentation Comments — **standard since JDK 23** | Usable on newer JDKs via `javadoc`; no preview needed |
+| **469** | Vector API — **eighth incubator** | **Twelfth incubator** in JDK 27, **JEP 537**; module and API still evolving |
+| **471** | Deprecate Memory-Access Methods in `sun.misc.Unsafe` for Removal — **deprecation decision** | From **JDK 24/JEP 498** emits runtime warnings; move to `VarHandle`/FFM, avoid in new code |
+| **473** | Stream Gatherers — **second preview** | **Standard since JDK 24**, **JEP 485** |
+| **474** | Generational ZGC default when **selecting ZGC** | From JDK 24/**JEP 490** non-generational mode was removed; does not mean ZGC is the global default GC |
+| **476** | Module Import Declarations — **first preview** | **Standard since JDK 25**, **JEP 511** |
+| **477** | Implicitly Declared Classes and Instance Main Methods — **third preview** | **Standard since JDK 25**, renamed **Compact Source Files and Instance Main Methods**, **JEP 512** |
+| **480** | Structured Concurrency — **third preview** | **Seventh preview** in JDK 27, **JEP 533**; signatures/APIs changed and may still change |
+| **481** | Scoped Values — **third preview** | **Standard since JDK 25**, **JEP 506**; use JDK 25+'s `java.lang.ScopedValue` API |
+| **482** | Flexible Constructor Bodies — **second preview** | **Standard since JDK 25**, **JEP 513** |
 
-**Đặc biệt dễ nhầm:** JDK 23 có **3 nội dung đã có hiệu lực không phải preview** trong bộ JEP của nó: JEP 467 (Markdown Javadoc), JEP 471 (deprecation chính thức), JEP 474 (đổi default mode của ZGC). Nhưng JEP 471/474 là **thay đổi trạng thái/VM**, không phải các API ngôn ngữ mới. Đừng nói tất cả 12 JEP đều là preview hoặc tất cả đều “final feature”.
+**Especially easy to misread:** JDK 23 included **3 active non-preview items** in its JEP set: JEP 467 (Markdown Javadoc), JEP 471 (formal deprecation), and JEP 474 (ZGC default mode change). However, JEP 471/474 are **status/VM changes**, not new language APIs. Never claim all 12 JEPs are previews or all 12 are "final features".
 
-### 3.1. Cách đọc mốc cũ và mốc hiện hành
+### 3.1. Reading Historical Milestones vs. Current Milestones
 
-Ví dụ một tài liệu viết năm 2024: “Class-File API là second preview trong JDK 23.” Đây là **sự thật lịch sử**.
+For example, a 2024 document states: "The Class-File API is a second preview in JDK 23." That is a **historical fact**.
 
-Một tài liệu hướng dẫn người dùng JDK 27 hôm nay phải viết:
+A guide for JDK 27 users today must state:
 
-> Class-File API được thử nghiệm ở JDK 23 qua JEP 466; **đã chuẩn hóa ở JDK 24 qua JEP 484**. Ví dụ sau sử dụng **API chuẩn của JDK 24+**.
+> The Class-File API was tested in JDK 23 via JEP 466; **it was standardized in JDK 24 via JEP 484**. The following example uses the **standard JDK 24+ API**.
 
-Tương tự, với Structured Concurrency **không** thay “preview” bằng “final” chỉ vì đã tồn tại qua nhiều JDK: release notes **JDK 27** vẫn ghi **seventh preview (JEP 533)**.
+Similarly, for Structured Concurrency, **do not** swap "preview" for "final" just because it persisted across many JDKs: **JDK 27** release notes still record **seventh preview (JEP 533)**.
 
-## 4. Quy tắc gắn nhãn phiên bản cho mọi đoạn code
+## 4. Version-Labeling Rules for Every Code Snippet
 
-Trong một tài liệu kỹ thuật, đặt **metadata ngay cạnh ví dụ**, không để người đọc phải đoán từ tiêu đề của cả khóa học:
+In technical documentation, place **metadata directly beside examples**, never leaving readers to guess from a course title:
 
-| Trường gợi ý | Nội dung |
+| Suggested field | Content |
 | --- | --- |
-| **Ví dụ** | Tên file hoặc phần chức năng |
-| **Yêu cầu JDK** | `23`, `24+`, `25+` hoặc chính xác `27` |
-| **Trạng thái tại JDK đó** | Standard / Preview / Incubator |
-| **Lệnh compile** | Lệnh `javac` có `--release`/`--enable-preview` phù hợp |
-| **Lệnh run** | Lệnh `java` và các options cần thiết |
-| **Tương thích** | Cần recompile? Cú pháp/API có đổi không? |
-| **Mục tiêu** | Học lịch sử hay áp dụng trong dự án hiện tại? |
+| **Example** | File name or functional area |
+| **Required JDK** | `23`, `24+`, `25+`, or exact `27` |
+| **Status on that JDK** | Standard / Preview / Incubator |
+| **Compile command** | `javac` command with matching `--release`/`--enable-preview` |
+| **Run command** | `java` command and required options |
+| **Compatibility** | Recompilation needed? Did syntax/API change? |
+| **Purpose** | Historical study or current project adoption? |
 
-Một cách ghi nhãn rõ ràng:
+A clear labeling style:
 
 ~~~text
 [CODE — JDK 23 — STANDARD]
@@ -128,28 +128,28 @@ Một cách ghi nhãn rõ ràng:
 [DISCUSSION — JDK 27 — SEVENTH PREVIEW: JEP 533]
 ~~~
 
-**Không dùng nhãn `Java 23+`** cho đoạn code chỉ có thể biên dịch trên JDK 25+, và cũng không dùng dấu `+` nếu các bản JDK sau có breaking changes trong giai đoạn preview.
+**Never use the label `Java 23+`** for code that only compiles on JDK 25+, and avoid `+` if later JDKs introduce breaking changes during a preview phase.
 
-## 5. Ví dụ A — Markdown Javadoc: tính năng chuẩn ngay từ JDK 23
+## 5. Example A — Markdown Javadoc: A Standard Feature Directly from JDK 23
 
-**Phiên bản:** JDK 23+ · **Trạng thái:** Standard · **JEP:** 467 · **Preview flag:** Không cần.
+**Version:** JDK 23+ · **Status:** Standard · **JEP:** 467 · **Preview flag:** Not required.
 
-Markdown documentation comments sử dụng **những dòng liên tiếp bắt đầu bằng `///`**. Javadoc chuẩn của JDK 23 và các phiên bản mới có thể diễn giải Markdown theo CommonMark với phần mở rộng hỗ trợ tag/link của Javadoc.
+Markdown documentation comments use **consecutive lines beginning with `///`**. Standard Javadoc in JDK 23 and later interprets CommonMark Markdown with extensions supporting Javadoc tags and links.
 
-### 5.1. Mã chạy được: `LineItem.java`
+### 5.1. Runnable Code: `LineItem.java`
 
 ~~~java
-/// Một dòng hàng bất biến của đơn đặt hàng.
+/// An immutable line item of an order.
 ///
-/// - Mã hàng `sku` không được rỗng.
-/// - Số lượng `quantity` không được âm.
+/// - Item code `sku` must not be blank.
+/// - `quantity` must not be negative.
 ///
-/// Ví dụ:
+/// Example:
 ///
 ///     LineItem item = new LineItem("SKU-42", 3);
 ///
-/// @param sku mã hàng do hệ thống định nghĩa
-/// @param quantity số lượng, lớn hơn hoặc bằng 0
+/// @param sku system-defined item code
+/// @param quantity quantity, greater than or equal to 0
 public record LineItem(String sku, int quantity) {
     public LineItem {
         if (sku == null || sku.isBlank()) {
@@ -162,7 +162,7 @@ public record LineItem(String sku, int quantity) {
 }
 ~~~
 
-**Chạy trên JDK 23** hoặc JDK mới hơn:
+**Run on JDK 23** or newer:
 
 ~~~bash
 java --version
@@ -170,29 +170,29 @@ javac --release 23 -encoding UTF-8 LineItem.java
 javadoc -encoding UTF-8 -d docs LineItem.java
 ~~~
 
-Mã `record` bản thân là tính năng chuẩn từ trước JDK 23. Phần **mới của JDK 23 trong ví dụ** là định dạng **`///` Markdown Javadoc**: công cụ `javadoc` có thể tạo HTML document từ các dòng này.
+The `record` construct itself has been standard since before JDK 23. The **new JDK 23 part of the example** is the **`///` Markdown Javadoc** format: the `javadoc` tool generates HTML documentation from these lines.
 
-**Không cần** `--enable-preview` để biên dịch hoặc xuất tài liệu Markdown Javadoc trên JDK 23+. Với ứng dụng đang biên dịch `--release 17` bằng JDK 27, cần kiểm tra hành vi của công cụ `javadoc` và chính sách build; `///` là cú pháp Javadoc của **tool hiện đại**, không biến các API mới thành sẵn có trong nền Java 17.
+**No `--enable-preview` is needed** to compile or generate Markdown Javadoc on JDK 23+. For apps compiling with `--release 17` on JDK 27, check `javadoc` behavior and build policy; `///` is documentation syntax for **modern tooling**, and does not make newer APIs available on a Java 17 runtime.
 
-### 5.2. Tránh lỗi khi viết Markdown Javadoc
+### 5.2. Avoiding Mistakes When Writing Markdown Javadoc
 
-- Các dòng `///` của cùng một comment phải **liền nhau**. Một **dòng trống thật** ngăn cách hai cụm sẽ ngắt comment; muốn thêm dòng trống vào nội dung, viết một dòng chỉ có `///`.
-- Dấu đầu dòng, danh sách, tiêu đề, đoạn code có định dạng Markdown; không bắt buộc dùng HTML thủ công cho mọi trường hợp.
-- Vẫn có thể dùng Javadoc block tags như `@param`, `@return`, `@throws`; không làm mất contract mô tả API.
-- Không tự copy một file `README.md` vào source rồi kỳ vọng mọi đường dẫn hình/link sẽ hoạt động chính xác trong context Javadoc; cần xem link resolution.
-- `javadoc` xử lý comment, **không** phải trình phân tích hợp đồng bảo mật. Thông tin tham số/quyền trong docs phải trùng với code và tests.
+- All `///` lines of the same comment must be **adjacent**. An **actual blank line** between two groups breaks the comment; to insert a blank line in the content, write a line containing only `///`.
+- Bullets, lists, headings, and code blocks use Markdown formatting; manual HTML is unnecessary in most cases.
+- Javadoc block tags such as `@param`, `@return`, and `@throws` remain supported without losing API contract documentation.
+- Do not copy a `README.md` directly into source expecting all image paths and links to resolve accurately in Javadoc context; verify link resolution.
+- `javadoc` processes comments; it is **not** a security contract analyzer. Parameter and permission notes in docs must match actual code and tests.
 
-**Bài học về versioning:** một nguồn thông tin từng giới thiệu “Markdown Javadoc mới trong Java 23” vẫn đúng; nhưng tài liệu mới **không gọi JEP 467 là preview** và không bắt người dùng JDK 27 bật một flag không cần thiết.
+**Versioning lesson:** an older source introducing "new Markdown Javadoc in Java 23" remains accurate; however, modern docs **must not call JEP 467 a preview** or tell JDK 27 users to pass an unnecessary flag.
 
-## 6. Ví dụ B — Module import trong JDK 23 (preview), rồi chuyển sang JDK 25 (standard)
+## 6. Example B — Module Import in JDK 23 (Preview), Then Moving to JDK 25 (Standard)
 
-**Phiên bản lần đầu:** JDK 23 · **Trạng thái lúc đó:** Preview (JEP 476). **Từ JDK 25:** Standard (JEP 511).
+**First version:** JDK 23 · **Status then:** Preview (JEP 476). **Since JDK 25:** Standard (JEP 511).
 
-### 6.1. Tệp `ModuleImport23.java`
+### 6.1. File `ModuleImport23.java`
 
 ~~~java
-// JDK 23: module-import là PREVIEW.
-// JDK 25+: cùng cú pháp cơ bản đã là STANDARD.
+// JDK 23: module-import was PREVIEW.
+// JDK 25+: the same basic syntax is STANDARD.
 import module java.base;
 
 public class ModuleImport23 {
@@ -203,46 +203,46 @@ public class ModuleImport23 {
 }
 ~~~
 
-Vì `import module java.base;` cho phép dùng tên các public types được các package của module này export, source không phải liệt kê riêng `java.util.List`. Tuy nhiên, import không đồng nghĩa tự tạo một **named module** hoặc tự thêm toàn bộ module dependencies của ứng dụng.
+Because `import module java.base;` makes public types exported by that module's packages available by simple name, the source omits a separate `java.util.List` import. However, importing does not create a **named module** or automatically add module dependencies for the application.
 
-**Trên JDK 23 — JEP 476 Preview:**
+**On JDK 23 — JEP 476 Preview:**
 
 ~~~bash
-# javac/java PHẢI là từ JDK 23.
+# javac/java MUST be from JDK 23.
 javac --release 23 --enable-preview ModuleImport23.java
 java --enable-preview ModuleImport23
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 [alpha, beta, gamma]
 ~~~
 
-**Trên JDK 25 hoặc mới hơn — JEP 511 Standard:** Biên dịch lại từ chính source với `javac` của runtime đích:
+**On JDK 25 or later — JEP 511 Standard:** Recompile from source with the target runtime's `javac`:
 
 ~~~bash
-# JDK 25 hoặc mới hơn.
+# JDK 25 or later.
 javac --release 25 ModuleImport23.java
 java ModuleImport23
 ~~~
 
-Không cần preview chỉ vì `import module`. Nếu dùng `javac` của JDK 27 với `--release 25`, compiler phải đảm bảo target theo public Java SE 25; không nên dùng code này để suy rằng các tính năng preview mới của JDK 27 cũng được phép.
+No preview flag is needed for `import module`. When invoking JDK 27's `javac` with `--release 25`, the compiler targets public Java SE 25; do not use this code to assume JDK 27 preview features are also allowed.
 
-### 6.2. Hai điều cần tránh
+### 6.2. Two Things to Avoid
 
-1. **Không chạy class file preview build bằng JDK 23 trên JDK 25** rồi thêm `--enable-preview` để cố “sửa”. Preview class files gắn với Java release tương ứng; **phải biên dịch lại** từ source theo bản JDK mới.
-2. **Không thay `import module` thành `requires`** trong `module-info.java`. `import` quyết định tên type khả dụng trong source; `requires` khai báo quan hệ module/reads khi ứng dụng là một **named module**.
+1. **Do not run preview class files built on JDK 23 on JDK 25** and try adding `--enable-preview` to "fix" it. Preview class files are tied to their exact Java release; you **must recompile** from source for the newer JDK.
+2. **Do not confuse `import module` with `requires`** in `module-info.java`. `import` controls which type names are visible in a source file; `requires` declares module dependencies/readability when the application is a **named module**.
 
-Khi nhiều module export cùng một simple class name, module-import-on-demand có thể gây ambiguity. Với thư viện production, dùng single-type import hoặc fully qualified name nếu cần rõ ràng.
+When multiple modules export the same simple class name, module-import-on-demand can cause ambiguity. In production libraries, use single-type imports or fully qualified names where clarity matters.
 
-## 7. Ví dụ C — Stream Gatherers: bản JDK 24+ chuẩn, không nhầm với JDK 23 preview
+## 7. Example C — Stream Gatherers: Standard JDK 24+ Version, Do Not Confuse with JDK 23 Preview
 
-**Mã sau:** JDK 24+ · **Trạng thái:** Standard · **JEP:** 485. **Không chạy nguyên mã dưới nhãn JDK 23 chuẩn.**
+**Code below:** JDK 24+ · **Status:** Standard · **JEP:** 485. **Do not run verbatim under a standard JDK 23 label.**
 
-Với Stream Gatherers, có thể tạo các intermediate operations mới, chẳng hạn chia một stream thành cửa sổ cố định.
+With Stream Gatherers, you can build custom intermediate operations, such as splitting a stream into fixed-size windows.
 
-**Tệp `Window24.java`:**
+**File `Window24.java`:**
 
 ~~~java
 import java.util.List;
@@ -260,30 +260,30 @@ public class Window24 {
 }
 ~~~
 
-**Chạy bằng JDK 24+**:
+**Run with JDK 24+**:
 
 ~~~bash
 javac --release 24 Window24.java
 java Window24
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [[1, 2], [3, 4], [5]]
 ~~~
 
-**Mốc phát triển:** JDK 23 có **JEP 473 — Stream Gatherers (Second Preview)**, nên code sử dụng API này lúc đó phải theo phiên bản preview; **JDK 24/JEP 485** là lần chuẩn hóa. Không sao chép ví dụ API Preview cũ mà không so với API chuẩn.
+**Evolution milestone:** JDK 23 had **JEP 473 — Stream Gatherers (Second Preview)**, so code using the API back then followed the preview version; **JDK 24/JEP 485** finalized it. Never copy old preview API examples without checking against the standard API.
 
-**Khi ứng dụng chạy JDK 21:** `Stream.gather` chưa thuộc Java SE 21. Có thể viết logic tương đương bằng vòng lặp hoặc thư viện hiện có; không dán source Java 24 vào project `--release 21` rồi bật `--enable-preview` để mong method mới xuất hiện.
+**When an app runs on JDK 21:** `Stream.gather` was not in Java SE 21. Write equivalent logic with loops or existing utilities; do not paste Java 24 source into a `--release 21` project and pass `--enable-preview` expecting the new method to appear.
 
-## 8. Ví dụ D — Scoped Values: chỉ trình bày bản chuẩn JDK 25+
+## 8. Example D — Scoped Values: Present Only the Standard JDK 25+ Version
 
-**Mã sau:** JDK 25+ · **Trạng thái:** Standard · **JEP:** 506. **Không phải ví dụ chạy JDK 23 không preview.**
+**Code below:** JDK 25+ · **Status:** Standard · **JEP:** 506. **Not a non-preview JDK 23 runnable example.**
 
-Scoped Values giúp truyền một giá trị theo **dynamic scope** khi xử lý request; thích hợp với dữ liệu như trace ID hoặc context bất biến. JDK 23 giới thiệu **third preview (JEP 481)**, nhưng ví dụ production nên chọn API cuối cùng của **JDK 25**.
+Scoped Values propagate a value across a **dynamic scope** during request handling, suited for data like trace IDs or immutable context. JDK 23 introduced the **third preview (JEP 481)**, but production examples should target the final API in **JDK 25**.
 
-**Tệp `ScopedTrace25.java`:**
+**File `ScopedTrace25.java`:**
 
 ~~~java
 public class ScopedTrace25 {
@@ -301,28 +301,28 @@ public class ScopedTrace25 {
 }
 ~~~
 
-**Chạy bằng JDK 25+**:
+**Run with JDK 25+**:
 
 ~~~bash
 javac --release 25 ScopedTrace25.java
 java ScopedTrace25
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 trace-42
 ~~~
 
-**Không cần** `--enable-preview` cho riêng `ScopedValue` trên JDK 25+. Tuy nhiên nếu code **còn kết hợp `StructuredTaskScope`**, phần Structured Concurrency ấy **vẫn là preview ở JDK 27** và có thể đòi preview flags riêng. **Một chương trình dùng cả API chuẩn lẫn API preview không tự trở thành “100% standard”.**
+**No `--enable-preview` is needed** for `ScopedValue` alone on JDK 25+. However, if the code **also uses `StructuredTaskScope`**, that Structured Concurrency part **remains preview in JDK 27** and requires preview flags separately. **A program combining standard APIs and preview APIs does not become "100% standard".**
 
-**Cảnh báo thiết kế:** Scoped Values truyền giá trị theo phạm vi; chúng **không tự tạo authorization** và không làm dữ liệu nhạy cảm an toàn chỉ bằng cách lưu ở một context. Context phải bất biến hoặc được kiểm soát phù hợp, quyền truy cập vẫn cần kiểm tra ở tầng ứng dụng.
+**Design warning:** Scoped Values propagate data across a scope; they **do not provide authorization** and do not make sensitive data safe merely by storing it in a context. Context must be immutable or properly controlled, and access permissions must still be enforced at the application boundary.
 
-## 9. Ví dụ E — Compact Source Files: chuẩn từ JDK 25, không viết như JDK 23
+## 9. Example E — Compact Source Files: Standard Since JDK 25, Do Not Write Like JDK 23
 
-**Mã sau:** JDK 25+ · **Trạng thái:** Standard · **JEP:** 512. Dạng JDK 23/JEP 477 chỉ là third preview.
+**Code below:** JDK 25+ · **Status:** Standard · **JEP:** 512. The JDK 23/JEP 477 form was only a third preview.
 
-**Tệp `Hello25.java`:**
+**File `Hello25.java`:**
 
 ~~~java
 void main() {
@@ -330,19 +330,19 @@ void main() {
 }
 ~~~
 
-**Chạy trên JDK 25+**:
+**Run on JDK 25+**:
 
 ~~~bash
 java Hello25.java
 ~~~
 
-Đây là một **compact source file** với instance main, **không cần khai báo class bao ngoài**. Source-file mode của `java` có từ JDK 11; điểm mới được chuẩn hóa ở JDK 25 là dạng source/entry point tiện cho người học.
+This is a **compact source file** with an instance main method, **requiring no enclosing class declaration**. Source-file launcher mode in `java` dates back to JDK 11; what became standard in JDK 25 is this learner-friendly source/entry-point form.
 
-JDK 23 từng gọi là **Implicitly Declared Classes and Instance Main Methods (Third Preview, JEP 477)**. **Không gọi mã JDK 25 “một preview Java 23”** khi dùng thực tế vào cuối 2026.
+JDK 23 called it **Implicitly Declared Classes and Instance Main Methods (Third Preview, JEP 477)**. **Do not call JDK 25 code "a Java 23 preview"** when using it in late 2026.
 
-### 9.1. Thay đổi về `IO` không được mang nguyên từ preview cũ
+### 9.1. Changes to `IO` Must Not Be Carried Verbatim from Old Previews
 
-Trong giai đoạn thử nghiệm, các helper I/O đã thay đổi qua JDK. **JDK 25/JEP 512** đặt class `IO` ở `java.lang` và **không còn tự động static-import** `println`/`readln` vào compact source file. Muốn dùng helper này trên JDK 25+:
+During experimentation, I/O helpers changed across JDKs. **JDK 25/JEP 512** places class `IO` in `java.lang` and **no longer automatically static-imports** `println`/`readln` into compact source files. To use this helper on JDK 25+:
 
 ~~~java
 void main() {
@@ -350,9 +350,9 @@ void main() {
 }
 ~~~
 
-Hoặc dùng `System.out.println` như ví dụ chính để không phụ thuộc vào hành vi auto-import của các phiên bản preview cũ. **Đừng dùng `java.io.IO` của một ví dụ JDK 24 preview như thể nó là API chuẩn JDK 27**.
+Or use `System.out.println` as in the primary example to avoid depending on auto-import behavior from old previews. **Never present `java.io.IO` from a JDK 24 preview article as if it were the standard JDK 27 API.**
 
-## 10. Hai nhóm vẫn đang phát triển tới JDK 27: không dán lại code preview JDK 23
+## 10. Two Tracks Still Evolving Through JDK 27: Do Not Paste JDK 23 Preview Code
 
 ### 10.1. Primitive Types in Patterns, `instanceof`, `switch`
 
@@ -362,17 +362,17 @@ Hoặc dùng `System.out.println` như ví dụ chính để không phụ thuộ
 - **JDK 26:** JEP 530 — fourth preview.
 - **JDK 27:** JEP 532 — **fifth preview**.
 
-Tính năng mở rộng pattern matching và `switch` cho primitive types, có các yêu cầu về conversions, tính tổng quát (exhaustiveness) và matching. **Chưa nên mô tả như cú pháp Java SE đã hoàn thiện ở JDK 27**.
+The feature extends pattern matching and `switch` to primitive types with rules around conversions, exhaustiveness, and matching. **It should not be described as finalized Java SE syntax in JDK 27.**
 
-Nếu phải thử prototype trên JDK 27:
+If prototyping on JDK 27:
 
 ~~~bash
-# Minh họa FLAGS, không phải mẫu source JDK 23.
+# Illustrates FLAGS, not a JDK 23 source sample.
 javac --release 27 --enable-preview PrimitivePatterns27.java
 java --enable-preview PrimitivePatterns27
 ~~~
 
-`PrimitivePatterns27.java` là **tên placeholder của bài thực hành riêng**, không phải file có sẵn trong bài này. Cần kiểm tra cú pháp JEP 532/JLS của **JDK 27** trước khi viết phần source. Không mang một đoạn JEP 455 preview từ JDK 23 sang JDK 27 rồi giả định không phải sửa.
+`PrimitivePatterns27.java` is a **placeholder name for a separate lab**, not an included file in this lesson. Verify JEP 532 / JLS syntax for **JDK 27** before writing source. Do not bring a JEP 455 preview snippet from JDK 23 to JDK 27 assuming zero edits.
 
 ### 10.2. Structured Concurrency
 
@@ -382,95 +382,95 @@ java --enable-preview PrimitivePatterns27
 - **JDK 26:** JEP 525 — sixth preview.
 - **JDK 27:** JEP 533 — **seventh preview**.
 
-Ý tưởng **quản lý vòng đời nhóm tác vụ như một cấu trúc** vẫn rất có giá trị: task cha chịu trách nhiệm chờ/hủy/cập nhật lỗi của các child tasks. Nhưng **API và chi tiết `StructuredTaskScope` trong các preview đã thay đổi**.
+The idea of **managing the lifecycle of a group of tasks as one unit** remains valuable: a parent task coordinates waiting, cancellation, and error handling for child tasks. Yet **the `StructuredTaskScope` API and details changed across previews**.
 
-Vì vậy, đối với bài định hướng:
+Therefore, for an orientation lesson:
 
-- Mô tả **nguyên tắc**: structured lifetime, cancellation, error propagation, observability.
-- Nếu viết code ví dụ, **gắn JDK 27 + JEP 533**, dùng đúng Javadoc/JEP của version đó và bật preview.
-- Không ghi ví dụ dùng `StructuredTaskScope.ShutdownOnFailure` ở JDK cũ như một recipe áp dụng nguyên trạng cho JDK 27.
-- Nếu không cần preview trong sản phẩm, có thể tổ chức tasks theo API chuẩn hiện có, nhưng không gọi chúng là JEP 533.
+- Explain the **principles**: structured lifetime, cancellation, error propagation, observability.
+- If writing sample code, **tie it to JDK 27 + JEP 533**, using that version's exact Javadoc/JEP with preview enabled.
+- Never show old-JDK `StructuredTaskScope.ShutdownOnFailure` examples as a recipe usable verbatim on JDK 27.
+- If previews are disallowed in production, structure tasks using existing standard APIs without labeling them JEP 533.
 
 ### 10.3. Vector API
 
 - **JDK 23:** `jdk.incubator.vector` — JEP 469, eighth incubator.
 - **JDK 27:** JEP 537, twelfth incubator.
 
-**Không trình bày Vector API là standard Java SE ở JDK 27.** Bản incubator có thể phát triển theo Project Panama/Valhalla và cách tối ưu CPU; tùy ứng dụng, cần đo hiệu năng thực tế và có fallback.
+**Never present the Vector API as standard Java SE in JDK 27.** The incubator evolves alongside Project Panama/Valhalla and CPU optimizations; depending on the application, measure real performance and retain a fallback.
 
-Nếu cần thử đúng module incubating trên một JDK hỗ trợ:
+If testing the incubating module on a supporting JDK:
 
 ~~~bash
-# Các lệnh là mẫu tùy module tồn tại trong JDK đang dùng.
+# Sample commands assuming the module exists in the active JDK.
 javac --add-modules jdk.incubator.vector VectorDemo.java
 java --add-modules jdk.incubator.vector VectorDemo
 ~~~
 
-`VectorDemo.java` chỉ là **placeholder của một bài riêng**. Không tự gắn `--enable-preview` thay cho `--add-modules`; nếu ứng dụng còn dùng tính năng preview khác thì phải cấp đúng flags của **hai nhóm**.
+`VectorDemo.java` is only a **placeholder for a separate exercise**. Do not substitute `--enable-preview` for `--add-modules`; if an app also uses a preview feature, supply the flags for **both groups**.
 
-## 11. JDK 23 có thay đổi runtime vẫn quan trọng: ZGC và Unsafe
+## 11. JDK 23 Runtime Changes That Still Matter: ZGC and Unsafe
 
-### 11.1. JEP 474: Generational ZGC mặc định **khi chọn ZGC**
+### 11.1. JEP 474: Generational ZGC Default **When Choosing ZGC**
 
-Ở JDK 23, JEP 474 đổi **mode mặc định của ZGC** sang **generational**. Nhưng:
+In JDK 23, JEP 474 changed **ZGC's default mode** to **generational**. However:
 
 ~~~text
-Không đồng nghĩa:
-  JDK 23 dùng ZGC làm garbage collector mặc định cho mọi chương trình.
+Does NOT mean:
+  JDK 23 uses ZGC as the default garbage collector for every program.
 
-Đúng là:
-  Khi ứng dụng chọn ZGC, mode generational là mặc định ở JDK 23.
+What IS true:
+  When an application selects ZGC, generational mode is the default in JDK 23.
 ~~~
 
-Từ **JDK 24/JEP 490**, **non-generational ZGC bị loại bỏ**. Với runtime mới, dùng `-XX:+UseZGC` nếu chọn ZGC và kiểm tra GC logs; đừng tiếp tục xây config phụ thuộc vào việc bật/tắt mode cũ qua `ZGenerational`.
+As of **JDK 24/JEP 490**, **non-generational ZGC was removed**. On modern runtimes, pass `-XX:+UseZGC` when choosing ZGC and check GC logs; stop writing configs relying on toggling the old mode with `ZGenerational`.
 
 ~~~bash
-# Ví dụ trên JDK 24+ khi ứng dụng đã quyết định chọn ZGC.
+# Example on JDK 24+ once the application has decided to use ZGC.
 java -XX:+UseZGC -Xlog:gc -jar app.jar
 ~~~
 
-Lệnh trên là **minh họa chính sách cấu hình**, không phải một test benchmark cho mọi workload; `app.jar` là placeholder. Một workload có thể phù hợp G1 hơn ZGC; chọn theo pause time, CPU, heap size, throughput và memory headroom. **JDK 27/JEP 523** còn đưa G1 thành collector mặc định ở mọi môi trường, không biến ZGC thành default.
+The command above illustrates **configuration policy**, not a universal benchmark across workloads; `app.jar` is a placeholder. A workload may fit G1 better than ZGC; choose based on pause times, CPU, heap size, throughput, and memory headroom. **JDK 27/JEP 523** even sets G1 as the default collector across all environments rather than making ZGC the default.
 
-### 11.2. JEP 471: bắt đầu loại bỏ phụ thuộc vào Unsafe memory-access
+### 11.2. JEP 471: Beginning the Removal of Unsafe Memory-Access Dependencies
 
-**JDK 23/JEP 471** đánh dấu **các memory-access methods của `sun.misc.Unsafe`** là deprecated for removal. **JDK 24/JEP 498** bổ sung runtime warning cho các lời gọi trong phạm vi bị ảnh hưởng.
+**JDK 23/JEP 471** marked **`sun.misc.Unsafe` memory-access methods** as deprecated for removal. **JDK 24/JEP 498** added runtime warnings for calls within the affected set.
 
-Các hướng thay thế **đã chuẩn hóa và còn phù hợp**:
+Supported, **standardized replacements**:
 
-| Nhu cầu cũ | API mới nên ưu tiên | Tại sao |
+| Legacy need | Preferred modern API | Why |
 | --- | --- | --- |
-| Field/array access, CAS, access modes | `VarHandle` / `java.util.concurrent.atomic` | Có mô hình memory ordering và type safety rõ |
-| Off-heap allocation và access | `java.lang.foreign.MemorySegment`, `Arena` | Có bounds/lifetime, FFM đã final từ JDK 22 |
-| Java object serialization/performance hacks | Phiên bản library được bảo trì, APIs chuẩn | Tránh phụ thuộc vào layout/JVM internals |
+| Field/array access, CAS, access modes | `VarHandle` / `java.util.concurrent.atomic` | Clear memory-ordering model and type safety |
+| Off-heap allocation and access | `java.lang.foreign.MemorySegment`, `Arena` | Explicit bounds/lifetime; FFM finalized in JDK 22 |
+| Java object serialization / performance hacks | Maintained library versions and standard APIs | Avoids coupling to JVM object layouts/internals |
 
-Dùng `jdeps --jdk-internals` để rà static dependencies, kết hợp runtime test với `--sun-misc-unsafe-memory-access=debug` khi tìm call sites trên JDK 24+. Không dùng `--sun-misc-unsafe-memory-access=allow` như biện pháp migration dài hạn.
+Run `jdeps --jdk-internals` to scan static dependencies, paired with runtime testing via `--sun-misc-unsafe-memory-access=debug` when locating call sites on JDK 24+. Never treat `--sun-misc-unsafe-memory-access=allow` as a long-term migration solution.
 
-**Mốc phải ghi đúng:** JDK 23 **deprecate**, JDK 24 **thêm runtime warning**. Viết “JDK 23 tự phát cảnh báo runtime giống JEP 498” là sai phiên bản.
+**Keep milestones exact:** JDK 23 **deprecated**, JDK 24 **added runtime warnings**. Saying "JDK 23 emits JEP 498-style runtime warnings by itself" is version-inaccurate.
 
-## 12. Những kiến thức liên quan Java 23 nên dùng và không nên dùng hiện nay
+## 12. Java 23-Related Practices: What to Use and What to Avoid Today
 
-| Nhóm | Nên làm trong dự án mới | Không nên làm |
+| Area | What to do in new projects | What to avoid |
 | --- | --- | --- |
-| Markdown Javadoc | Viết `///` và @tags rõ nghĩa trong API docs | Nhầm nó là preview và thêm flag không cần |
-| Module imports | Dùng cú pháp final **JDK 25+** khi giúp code dễ đọc | Copy preview JDK 23 mà không test name resolution |
-| Stream Gatherers | Dùng API chuẩn **JDK 24+** khi intermediate operation phù hợp | Gắn vĩnh viễn `--enable-preview` chỉ cho Gatherers |
-| Class-File API | Dùng API chuẩn **JDK 24+** cho tooling bytecode | Dùng APIs JEP 466 preview cũ theo mù quáng |
-| Scoped Values | Dùng API chuẩn **JDK 25+** với scope rõ | Giữ signature preview JDK 23 mà không kiểm tra breaking changes |
-| Compact source files | Dùng JDK 25+ cho scripts/giảng dạy | Tưởng mọi class nên bỏ khai báo class bao ngoài |
-| Flexible constructor bodies | Dùng cú pháp chuẩn **JDK 25+** nếu thực sự cần khởi tạo trước `super(...)` | Sao chép Java 23 preview mà không kiểm tra luật constructor |
-| Primitive patterns | Coi **JDK 27 preview**, cân nhắc policy | Quảng cáo là chuẩn và build không flag |
-| Structured Concurrency | Nắm semantics, thử JDK27 preview có test | Đặt `StructuredTaskScope` preview trong thư viện không chấp nhận breaking changes |
-| Vector API | Benchmark API incubator có fallback | Giả định tối ưu vector luôn nhanh trên mọi CPU/JDK |
-| ZGC | Đo bằng công cụ, hiểu generational-only ở JDK mới | Duy trì cờ non-generational đã bị xóa |
-| Unsafe memory access | Migrate sang `VarHandle`/FFM hoặc update library | Duy trì internal APIs không được hỗ trợ |
+| Markdown Javadoc | Write clear `///` comments and `@` tags in API docs | Mistaking it for preview and adding needless flags |
+| Module imports | Use final **JDK 25+** syntax where it improves readability | Copying JDK 23 preview snippets without checking name resolution |
+| Stream Gatherers | Use standard **JDK 24+** API for suitable intermediate ops | Permanently leaving `--enable-preview` on just for Gatherers |
+| Class-File API | Use standard **JDK 24+** API for bytecode tooling | Blindly relying on older JEP 466 preview APIs |
+| Scoped Values | Use standard **JDK 25+** API with explicit scope | Keeping JDK 23 preview signatures without checking breaking changes |
+| Compact source files | Use **JDK 25+** for scripts/teaching | Assuming every class should drop enclosing class declarations |
+| Flexible constructor bodies | Use standard **JDK 25+** syntax when pre-`super(...)` setup is needed | Copying Java 23 preview code without verifying constructor rules |
+| Primitive patterns | Treat as **JDK 27 preview**, respecting policy | Advertising as standard and building without flags |
+| Structured Concurrency | Learn semantics, test JDK 27 preview with tests | Putting preview `StructuredTaskScope` in libraries disallowing breaking changes |
+| Vector API | Benchmark the incubating API with a fallback | Assuming vectorization is always faster on every CPU/JDK |
+| ZGC | Measure with tooling; remember generational-only on newer JDKs | Keeping removed non-generational flags |
+| Unsafe memory access | Migrate to `VarHandle`/FFM or update libraries | Keeping unsupported internal APIs |
 
-### 12.1. Một ví dụ “không phải lỗi Java 23 nhưng không nên dùng”
+### 12.1. An Example of "Not a Java 23 Bug, Yet Still Not for Use"
 
-**String Templates** từng được preview ở **JDK 21/22** nhưng **không nằm trong 12 JEP JDK 23**, vì thiết kế preview trước đó đã được rút khỏi hướng phát hành này. Đừng đưa ví dụ `STR."..."` cũ vào bài Java 23 và ghi nhãn “Java 23 standard”. Nếu cần string interpolation hôm nay, dùng APIs có hợp đồng hiện hành như `String.format`, `formatted` hoặc formatter/template engine đã được duy trì, tùy nhu cầu escaping/security.
+**String Templates** previewed in **JDK 21/22** yet **is not among the 12 JEPs of JDK 23**, because the earlier preview design was withdrawn from this release track. Never include old `STR."..."` snippets in a Java 23 lesson labeled "Java 23 standard". When string formatting is needed today, use supported APIs like `String.format`, `formatted`, or maintained templating engines depending on escaping and security requirements.
 
-## 13. Chiến lược chạy ví dụ đúng release
+## 13. Strategy for Running Examples on the Exact Release
 
-### 13.1. Kiểm tra bản JDK thật đang dùng
+### 13.1. Verify the Actual Active JDK
 
 ~~~bash
 java --version
@@ -478,47 +478,47 @@ javac --version
 javadoc --version
 ~~~
 
-Cũng cần kiểm tra `JAVA_HOME` và PATH trong terminal, IDE, CI runner, build tool, Docker image. Lệnh `java` và `javac` có thể đến từ **hai JDK khác nhau**; chương trình chạy bằng một JVM khác có thể tạo kết quả khác.
+Also check `JAVA_HOME` and PATH inside terminals, IDEs, CI runners, build tools, and Docker images. `java` and `javac` can come from **two different JDKs**; running on a different JVM can yield different behavior.
 
-### 13.2. Bảng lệnh kiểm thử theo JDK
+### 13.2. Test Command Table by JDK
 
-| Mục tiêu | Biên dịch | Chạy | Trạng thái |
+| Target | Compile | Run | Status |
 | --- | --- | --- | --- |
-| Markdown Javadoc JDK23 | `javac --release 23 LineItem.java` | `javadoc -d docs LineItem.java` | JDK 23 standard |
-| Module Import JDK23 | `javac --release 23 --enable-preview ModuleImport23.java` | `java --enable-preview ModuleImport23` | JDK 23 preview |
-| Gatherers JDK24 | `javac --release 24 Window24.java` | `java Window24` | JDK 24 standard |
-| Module Import JDK25 | `javac --release 25 ModuleImport23.java` | `java ModuleImport23` | JDK 25 standard, **recompile** |
-| Scoped Values JDK25 | `javac --release 25 ScopedTrace25.java` | `java ScopedTrace25` | JDK 25 standard |
-| Compact Source JDK25 | `java Hello25.java` (source launcher) | Cùng lệnh | JDK 25 standard |
-| Structured Concurrency JDK27 | `javac --release 27 --enable-preview ...` | `java --enable-preview ...` | JDK 27 preview; source riêng theo JEP533 |
+| Markdown Javadoc JDK 23 | `javac --release 23 LineItem.java` | `javadoc -d docs LineItem.java` | JDK 23 standard |
+| Module Import JDK 23 | `javac --release 23 --enable-preview ModuleImport23.java` | `java --enable-preview ModuleImport23` | JDK 23 preview |
+| Gatherers JDK 24 | `javac --release 24 Window24.java` | `java Window24` | JDK 24 standard |
+| Module Import JDK 25 | `javac --release 25 ModuleImport23.java` | `java ModuleImport23` | JDK 25 standard, **recompile** |
+| Scoped Values JDK 25 | `javac --release 25 ScopedTrace25.java` | `java ScopedTrace25` | JDK 25 standard |
+| Compact Source JDK 25 | `java Hello25.java` (source launcher) | Same command | JDK 25 standard |
+| Structured Concurrency JDK 27 | `javac --release 27 --enable-preview ...` | `java --enable-preview ...` | JDK 27 preview; source follows JEP 533 |
 
-**Các lệnh trên giả định công cụ `javac`/`java` tương ứng với target**. Ví dụ không chạy `javac --release 25` bằng compiler JDK 23 rồi chờ nó hiểu source release 25. Hơn nữa, một Java 23 preview class file **không được xem là binary portable** sang Java 25/27; cách đúng là **recompile source** theo API cuối cùng.
+**These commands assume `javac`/`java` match the target.** For example, do not run `javac --release 25` on a JDK 23 compiler expecting it to understand release 25 source. Furthermore, a Java 23 preview class file **must not be treated as binary portable** to Java 25/27; the right step is **recompiling source** against the final API.
 
-### 13.3. Incubator có một kiểu lệnh khác
+### 13.3. Incubators Follow a Different Command Pattern
 
-Khi dùng `jdk.incubator.vector`:
+When using `jdk.incubator.vector`:
 
 ~~~bash
-# Dùng với JDK cung cấp module incubating này.
+# Use with a JDK providing this incubating module.
 javac --add-modules jdk.incubator.vector VectorDemo.java
 java --add-modules jdk.incubator.vector VectorDemo
 ~~~
 
-Không cần nhầm `--add-modules` và `--enable-preview`: chúng xử lý hai bài toán khác nhau. Nếu source thực tế dùng thêm preview syntax thì compiler/runtime cần cả flags tương ứng; đừng tự áp một flag cho mọi JEP.
+Never confuse `--add-modules` with `--enable-preview`: they solve two distinct problems. If source also uses preview syntax, compiler and runtime need both sets of flags; never apply one flag universally across all JEPs.
 
-### 13.4. Vì sao `javac --release` không phải phép màu?
+### 13.4. Why `javac --release` Is Not Magic
 
-`javac --release N` định hướng source/language/API target **trong phạm vi compiler hỗ trợ**. Nó **không**:
+`javac --release N` constrains the source/language/API target **within what the compiler supports**. It **does not**:
 
-- Bổ sung API mới của JDK 24 vào một runtime JDK 21.
-- Làm một class preview JDK 23 trở thành class chuẩn của JDK 27.
-- Thay phiên bản GC, tzdb, provider bảo mật hoặc module system trên runtime.
-- Thực thi benchmark thay cho người học.
-- Bảo đảm không có phụ thuộc native/third-party incompatible.
+- Backport new JDK 24 APIs into a JDK 21 runtime.
+- Turn a JDK 23 preview class into a standard JDK 27 class.
+- Alter the runtime's GC, tzdb, security providers, or module system.
+- Run benchmarks on the learner's behalf.
+- Guarantee compatibility of native or third-party dependencies.
 
-Luôn kết hợp **compile check** với **runtime/integration check**, đặc biệt khi triển khai trên JDK khác máy build.
+Always pair **compile checks** with **runtime/integration checks**, especially when deploying on a different JDK than the build machine.
 
-## 14. Phân biệt ba lớp tương thích khi nâng JDK
+## 14. Distinguishing Three Compatibility Layers During a JDK Upgrade
 
 ~~~text
                     Source Code
@@ -536,21 +536,21 @@ Luôn kết hợp **compile check** với **runtime/integration check**, đặc 
                         │
        Integration / security / regression tests
                         │
-               Đo GC, latency, memory
+             Measure GC, latency, memory
 ~~~
 
-| Lớp | Câu hỏi | Một ví dụ Java 23 → JDK mới |
+| Layer | Question | A Java 23 → modern JDK example |
 | --- | --- | --- |
-| **Source** | Cú pháp/API còn biên dịch không? | Module import preview23 đã final25; phải recompile và có thể sửa imports |
-| **Binary** | Class files đã build cũ còn load/link được không? | Preview class files có ràng buộc phiên bản; không dùng binary preview23 trên JDK27 |
-| **Behavioral** | Kết quả/semantics runtime còn phù hợp không? | ZGC generational-only ở JDK24; Unsafe warnings; locale/tzdb update |
-| **Operational** | Runtime, flags, container, libraries có được hỗ trợ không? | JDK23 non-LTS; chọn bản JDK có chính sách bảo trì/vá bảo mật |
+| **Source** | Does the syntax/API still compile? | 23 preview module import finalized in 25; recompile and possibly update imports |
+| **Binary** | Do previously built class files still load/link? | Preview class files are version-locked; never run 23 preview binaries on JDK 27 |
+| **Behavioral** | Are runtime results/semantics still valid? | ZGC generational-only in JDK 24; Unsafe warnings; locale/tzdb updates |
+| **Operational** | Are the runtime, flags, containers, and libraries supported? | JDK 23 is non-LTS; select a JDK with a maintenance/security patch policy |
 
-Đặc biệt, **JDK 25 là LTS** ở các vendor có chương trình hỗ trợ LTS tương ứng; JDK 27 là feature release mới hơn. Khi chọn production runtime, **đọc chính sách hỗ trợ của đúng vendor và bản vá**, đừng chỉ nhìn ngày GA hoặc tên “LTS”.
+In particular, **JDK 25 is LTS** among vendors offering corresponding LTS support programs; JDK 27 is a newer feature release. When selecting a production runtime, **read the exact vendor and patch support policy**, never relying solely on GA dates or the "LTS" label.
 
-## 15. Mẫu ghi chú phiên bản có thể tái sử dụng trong team
+## 15. A Reusable Version-Note Template for Teams
 
-Đối với mọi ví dụ có preview/incubator, nên lưu một bảng cạnh mã nguồn hoặc trong tài liệu:
+For every example involving previews or incubators, store a small metadata block beside the source or inside documentation:
 
 ~~~yaml
 lesson: "Markdown Javadoc"
@@ -565,9 +565,9 @@ compile: "javac --release 23 LineItem.java"
 verify: "javadoc -d docs LineItem.java"
 ~~~
 
-Đây là **metadata mẫu cho người học**, **không phải một YAML file mới được tạo trong module**. Nên phân biệt `minimum_supported_jdk` với `jdk_for_example`: một JEP xuất hiện ở JDK 23 không có nghĩa dự án muốn hỗ trợ từ Java 8 có thể sử dụng trực tiếp tính năng đó.
+This is a **sample metadata template for learners**, **not a new YAML file created in the module**. Keep `minimum_supported_jdk` distinct from `jdk_for_example`: a JEP appearing in JDK 23 does not mean a project supporting back to Java 8 can directly call that feature.
 
-Đối với preview:
+For a preview example:
 
 ~~~yaml
 lesson: "Module Imports — historical preview"
@@ -582,67 +582,67 @@ run: "java --enable-preview ModuleImport23"
 migration: "Recompile with JDK 25+ without preview"
 ~~~
 
-**Quy tắc:** metadata phải đi cùng bài viết thực tế. Nếu mượn một ví dụ từ JDK 25, hãy ghi rõ **JDK 25+** ngay trong text, không chỉ trong một YAML hoặc tên file mà người dùng không nhìn thấy.
+**Rule:** metadata must accompany the actual prose. If borrowing an example from JDK 25, state **JDK 25+** explicitly in the text—not hidden only in YAML or a filename the reader might miss.
 
-## 16. Kế hoạch học Java 23 theo hướng còn hữu ích
+## 16. A Practical Learning Plan for Java 23
 
-Một thứ tự học khuyến nghị:
+A recommended learning sequence:
 
-1. **Mốc và trạng thái**: đọc 12 JEP, phân biệt standard/preview/incubator/deprecation.
-2. **Markdown Javadoc — JDK 23 standard**: viết tài liệu API và dùng `javadoc`.
-3. **Stream Gatherers / Class-File API — JDK 24 standard**: thử API cuối cùng, không phụ thuộc bản preview cũ.
-4. **Module imports / compact source / flexible constructor bodies / Scoped Values — JDK 25 standard**: giải quyết bài toán thực tế bằng API chuẩn.
-5. **Structured Concurrency / primitive patterns — JDK 27 preview**: học hướng thiết kế và thử nghiệm theo JEP mới nhất, không phụ thuộc binary preview cũ.
-6. **Vector API — JDK 27 incubator**: chỉ thử sau khi có workload cần SIMD và phép đo phù hợp CPU.
-7. **ZGC và Unsafe**: đọc thay đổi vận hành, dọn flags và dependencies legacy trước khi nâng.
-8. **Tooling / CI**: `javac --release`, `jdeps --jdk-internals`, `jdeprscan`, integration tests trên bản JDK thực.
+1. **Milestones and statuses**: review the 12 JEPs and separate standard/preview/incubator/deprecation.
+2. **Markdown Javadoc — JDK 23 standard**: write API docs and run `javadoc`.
+3. **Stream Gatherers / Class-File API — JDK 24 standard**: practice the final APIs without relying on older previews.
+4. **Module imports / compact source / flexible constructor bodies / Scoped Values — JDK 25 standard**: solve practical tasks using standard APIs.
+5. **Structured Concurrency / primitive patterns — JDK 27 preview**: study design goals and experiment per latest JEPs without relying on old preview binaries.
+6. **Vector API — JDK 27 incubator**: explore only when workloads require SIMD and CPU measurements are planned.
+7. **ZGC and Unsafe**: review operational changes and clean up legacy flags and dependencies before upgrading.
+8. **Tooling / CI**: `javac --release`, `jdeps --jdk-internals`, `jdeprscan`, and integration tests on actual JDKs.
 
-Cách tiếp cận này tận dụng giá trị của **Java 23 như cột mốc phát triển** mà vẫn giữ tài liệu **đúng với JDK hiện hành**.
+This approach captures **Java 23's value as a milestone** while keeping materials **accurate for current JDKs**.
 
-## 17. Lỗi diễn giải thường gặp
+## 17. Frequent Misinterpretations
 
-| Phát biểu sai | Cách hiểu đúng |
+| False statement | Accurate understanding |
 | --- | --- |
-| “Có trong JEP JDK 23 là Java 23 standard.” | JDK 23 có standard, preview, incubator, deprecation và runtime changes |
-| “`Stream.gather` vẫn preview trên Java 27 vì nó preview ở Java 23.” | Stream Gatherers **đã standard JDK 24** |
-| “Class-File API mới từ Java 23, mọi ví dụ JEP 466 đều chạy nguyên trên JDK 27.” | JEP 466 là preview; dùng **JEP 484 standard từ JDK 24** |
-| “Module imports luôn cần `--enable-preview`.” | Chỉ cần ở JDK 23/24; **standard JDK 25+** |
-| “Scoped Values preview mãi.” | **Standard JDK 25**; structured concurrency dùng kèm vẫn preview nếu có |
-| “Structured Concurrency final vì đã preview nhiều lần.” | **Seventh preview JDK 27**, JEP 533 |
-| “Vector API là Java SE standard sau 12 lần incubator.” | **Vẫn incubator JDK 27** |
-| “Primitive type patterns đã final JDK 27.” | **Fifth preview JDK 27**, JEP 532 |
-| “JDK 23 mặc định chạy ZGC.” | JEP 474 chỉ đổi **mode của ZGC khi được chọn** |
-| “Kể từ JDK 23 mọi Unsafe invocation bị runtime warning.” | JDK23 **deprecate methods**; **JDK24 JEP498** thêm runtime warnings |
-| “`--enable-preview` của JDK27 giúp chạy preview class build bằng JDK23.” | Preview bị ràng buộc release; **biên dịch lại** |
-| “Java 23 không LTS, mọi kiến thức đều hết giá trị.” | Markdown Javadoc vẫn chuẩn và nhiều JEP đã chuẩn hóa trong JDK 24/25 |
-| “`java --source 23` giống `javac --release 23`.” | `java` source launcher và `javac` compiler có options/mục đích khác nhau |
-| “Cứ đặt tất cả ví dụ trong một file Java23 để chạy chung.” | Nên tách theo **version/API status**, nhất là các nhóm preview thay đổi |
-| “String Templates là tính năng Java 23 chuẩn.” | Preview cũ bị rút; không đưa ví dụ `STR` vào code hiện hành |
+| "Being in a JDK 23 JEP means it is Java 23 standard." | JDK 23 includes standard, preview, incubator, deprecation, and runtime changes |
+| "`Stream.gather` is still preview in Java 27 because it previewed in Java 23." | Stream Gatherers **became standard in JDK 24** |
+| "Class-File API debuted in Java 23, so all JEP 466 examples run unchanged on JDK 27." | JEP 466 was preview; use **standard JEP 484 from JDK 24** |
+| "Module imports always need `--enable-preview`." | Needed only in JDK 23/24; **standard in JDK 25+** |
+| "Scoped Values stay preview forever." | **Standard in JDK 25**; paired Structured Concurrency remains preview if used |
+| "Structured Concurrency is final because it previewed many times." | **Seventh preview in JDK 27**, JEP 533 |
+| "The Vector API became Java SE standard after 12 incubators." | **Still incubator in JDK 27** |
+| "Primitive type patterns became final in JDK 27." | **Fifth preview in JDK 27**, JEP 532 |
+| "JDK 23 defaults to running ZGC." | JEP 474 only changed **ZGC's mode when ZGC is selected** |
+| "Since JDK 23, every Unsafe call triggers runtime warnings." | JDK 23 **deprecated the methods**; **JDK 24 JEP 498** added runtime warnings |
+| "JDK 27's `--enable-preview` runs preview classes built on JDK 23." | Previews are release-locked; **recompile** |
+| "Java 23 is non-LTS, so its knowledge has zero value." | Markdown Javadoc remains standard, and many JEPs stabilized in JDK 24/25 |
+| "`java --source 23` equals `javac --release 23`." | The `java` source launcher and `javac` compiler have distinct options and roles |
+| "Put all examples into one Java 23 file and run them together." | Separate examples by **version/API status**, especially evolving previews |
+| "String Templates is a standard Java 23 feature." | The earlier preview was withdrawn; do not put `STR` examples in current code |
 
-## 18. Bộ kiểm thử phiên bản cho tài liệu và CI
+## 18. Version Verification Suite for Documentation and CI
 
-Để khóa học có thể được bảo trì sau một bản Java mới, hãy thiết kế **test matrix**:
+To keep a course maintainable across new Java releases, design a **test matrix**:
 
-| Test | JVM/compiler | Nội dung | Kết quả mong muốn |
+| Test | JVM/compiler | Content | Expected outcome |
 | --- | --- | --- | --- |
-| T01 | JDK 23 | `javadoc -d docs LineItem.java` | Xuất HTML từ `///` không preview |
-| T02 | JDK 23 | Compile `ModuleImport23` **không** preview | Compiler từ chối cú pháp preview |
-| T03 | JDK 23 | Compile `ModuleImport23` **có** preview | Biên dịch/chạy, in `[alpha, beta, gamma]` |
-| T04 | JDK 24 | `Window24` standard | In `[[1, 2], [3, 4], [5]]` |
-| T05 | JDK 25 | Recompile `ModuleImport23` không preview | Thành công với JEP511 standard |
-| T06 | JDK 25 | `ScopedTrace25` | In `trace-42` |
-| T07 | JDK 25 | `Hello25.java` | Chạy không preview |
-| T08 | JDK 27 | Tạo và compile source dùng primitive patterns JEP532 | Cần preview flags, đúng source version |
-| T09 | JDK 27 | Build Structured Concurrency JEP533 | Vẫn preview; không dùng snippets cũ chưa xác minh |
-| T10 | JDK 27 | Kiểm tra module Vector API | Vẫn incubating; cần module theo chính sách JDK |
-| T11 | JDK 24+ | Test runtime dùng Unsafe memory-access | Quan sát warning/call sites đúng JEP498 |
-| T12 | JDK 24+ | Chọn ZGC | Generational-only, không dựa non-gen option cũ |
-| T13 | JDK mục tiêu | `jdeps --jdk-internals` + `jdeprscan` | Kiểm kê third-party dependencies |
-| T14 | JDK mục tiêu | Startup + integration + performance | Xác minh behavioral compatibility |
+| T01 | JDK 23 | `javadoc -d docs LineItem.java` | Generates HTML from `///` without preview |
+| T02 | JDK 23 | Compile `ModuleImport23` **without** preview | Compiler rejects preview syntax |
+| T03 | JDK 23 | Compile `ModuleImport23` **with** preview | Compiles/runs, prints `[alpha, beta, gamma]` |
+| T04 | JDK 24 | Standard `Window24` | Prints `[[1, 2], [3, 4], [5]]` |
+| T05 | JDK 25 | Recompile `ModuleImport23` without preview | Succeeds via standard JEP 511 |
+| T06 | JDK 25 | `ScopedTrace25` | Prints `trace-42` |
+| T07 | JDK 25 | `Hello25.java` | Runs without preview |
+| T08 | JDK 27 | Write and compile primitive patterns JEP 532 source | Requires preview flags, matching source version |
+| T09 | JDK 27 | Build Structured Concurrency JEP 533 | Still preview; avoid unverified legacy snippets |
+| T10 | JDK 27 | Check Vector API module | Still incubating; requires module per JDK policy |
+| T11 | JDK 24+ | Runtime test invoking Unsafe memory access | Observe JEP 498 warnings/call sites |
+| T12 | JDK 24+ | Select ZGC | Generational-only; avoid legacy non-gen options |
+| T13 | Target JDK | `jdeps --jdk-internals` + `jdeprscan` | Inventory third-party dependencies |
+| T14 | Target JDK | Startup + integration + performance | Verify behavioral compatibility |
 
-**Tại sao không chạy một test matrix chỉ bằng JDK 27?** Nó giúp xác minh tính hiện hành nhưng **không chứng minh** một câu “JDK 23 preview” là đúng cú pháp/flags ở năm 2024. Nếu cần kiểm chứng lịch sử, chạy **JDK 23 trong môi trường thực hành cô lập**, không dùng làm runtime production mới.
+**Why not run the test matrix only on JDK 27?** That checks modern applicability, yet **cannot verify** whether a "JDK 23 preview" claim used accurate 2024 syntax and flags. For historical verification, run **JDK 23 in an isolated lab**, never as a new production runtime.
 
-### 18.1. Đề xuất báo cáo kết quả kiểm thử
+### 18.1. Suggested Test Report Format
 
 ~~~text
 Example: ModuleImport23
@@ -662,53 +662,53 @@ Result:
   pass / fail / skipped with reason
 ~~~
 
-Không viết kết quả `pass` nếu chưa chạy kiểm thử. Nội dung bài học cung cấp **lệnh và đầu ra kỳ vọng**, còn quá trình QA thực tế cần bản JDK tương ứng và hệ thống CI riêng.
+Never record `pass` if tests were not actually run. This lesson provides **commands and expected outputs**, whereas real QA requires the matching JDKs and a dedicated CI environment.
 
-## 19. Thực hành và câu hỏi ôn tập
+## 19. Practice Exercises and Review Questions
 
-**Bài 1 — phân loại.** Trong 12 JEP của JDK 23, chỉ ra một JEP standard, một preview ngôn ngữ, một preview library, một incubator và một JEP về deprecation. Giải thích vì sao loại nào cũng có thể xuất hiện trong release notes.
+**Exercise 1 — Classification.** Among JDK 23's 12 JEPs, identify one standard JEP, one language preview, one library preview, one incubator, and one deprecation JEP. Explain why all of them appear in release notes.
 
-**Bài 2 — Markdown Javadoc.** Tạo `LineItem.java` với `///`, tiêu đề Markdown, danh sách và `@param`. Chạy `javadoc` và kiểm tra HTML được sinh; thử chèn một dòng trống **không có `///`** xem comment bị ngắt ra sao.
+**Exercise 2 — Markdown Javadoc.** Create `LineItem.java` using `///`, Markdown headings, a list, and `@param`. Run `javadoc` and inspect the generated HTML; try inserting a blank line **without `///`** to observe how the comment breaks.
 
-**Bài 3 — preview của JDK 23.** Biên dịch `ModuleImport23.java` một lần không có preview và một lần có preview. Ghi lại compiler diagnostics. Tại sao code không cần `--enable-preview` khi recompile bằng JDK 25?
+**Exercise 3 — JDK 23 Preview.** Compile `ModuleImport23.java` once without preview and once with preview. Record the compiler diagnostics. Why does the code no longer need `--enable-preview` when recompiled with JDK 25?
 
-**Bài 4 — so sánh API preview/final.** Tìm JEP 473 (JDK 23) và JEP 485 (JDK 24). Viết `Window24.java`, nêu vì sao version label phải là JDK 24+.
+**Exercise 4 — Comparing Preview vs. Final API.** Look up JEP 473 (JDK 23) and JEP 485 (JDK 24). Write `Window24.java` and explain why its version label must be JDK 24+.
 
-**Bài 5 — Scoped Values.** Chạy `ScopedTrace25.java` trên JDK 25+ và mô tả khi nào binding tồn tại. Có nên dùng nó thay kiểm tra quyền người dùng không? Vì sao?
+**Exercise 5 — Scoped Values.** Run `ScopedTrace25.java` on JDK 25+ and describe when the binding exists. Should it replace user permission checks? Why or why not?
 
-**Bài 6 — compact source.** Chạy `Hello25.java` trên JDK 25; chỉnh thành `IO.println`, giải thích việc `IO` không còn được auto static import như trong một số bài preview trước.
+**Exercise 6 — Compact Source.** Run `Hello25.java` on JDK 25; change it to `IO.println` and explain why `IO` is no longer auto-static-imported as in earlier preview articles.
 
-**Bài 7 — bản JDK 27.** Tra release notes và phân loại **JEP 532**, **JEP 533**, **JEP 537**. Viết ba nhãn ví dụ chuẩn `[CODE/DISCUSSION — JDK ...]`; không đặt tên “standard”.
+**Exercise 7 — JDK 27 Release.** Check release notes and classify **JEP 532**, **JEP 533**, and **JEP 537**. Write three accurate example labels `[CODE/DISCUSSION — JDK ...]`; do not label them "standard".
 
-**Bài 8 — ZGC.** Một file JVM options từ JDK 23 có `-XX:+UseZGC` và `-XX:-ZGenerational`. Điều nào không còn phù hợp ở JDK 24+? Thử startup ở runtime đích và sửa config theo release notes.
+**Exercise 8 — ZGC.** A JDK 23 JVM options file has `-XX:+UseZGC` and `-XX:-ZGenerational`. What no longer works on JDK 24+? Test startup on the target runtime and fix the config per release notes.
 
-**Bài 9 — Unsafe.** Phân biệt JEP 471 (JDK 23) và JEP 498 (JDK 24). Đưa ra cách tìm thư viện phụ thuộc gọi `Unsafe` bằng `jdeps` và runtime diagnostics.
+**Exercise 9 — Unsafe.** Distinguish JEP 471 (JDK 23) from JEP 498 (JDK 24). Outline how to locate dependent libraries calling `Unsafe` via `jdeps` and runtime diagnostics.
 
-**Bài 10 — xây metadata.** Với một ví dụ muốn giới thiệu API `ClassFile`, điền: `introduced_in`, `jdk_for_example`, `status_on_example_jdk`, `preview_flag_required`, `migration`. Chọn JDK 24+ làm bản standard thay vì mượn preview JDK 23.
+**Exercise 10 — Writing Metadata.** For an example introducing the `ClassFile` API, fill in: `introduced_in`, `jdk_for_example`, `status_on_example_jdk`, `preview_flag_required`, and `migration`. Pick JDK 24+ as the standard target rather than borrowing JDK 23 preview.
 
-**Bài 11 — nâng cấp.** Một dự án build Java 21, người phát triển thấy ví dụ module import JDK 25 và copy vào source target 21. Vì sao `--enable-preview` không giúp? Đề xuất hai hướng: nâng target theo policy hoặc giữ imports chuẩn hiện có trên JDK 21.
+**Exercise 11 — Upgrading.** A project builds for Java 21; a developer finds a JDK 25 module-import example and copies it into source targeting 21. Why doesn't `--enable-preview` help? Propose two options: raising the target per policy or keeping existing Java 21 standard imports.
 
-**Bài 12 — review tài liệu.** Đánh dấu câu nào phải sửa: “Scoped Values là preview ở Java 23”, “Scoped Values vẫn preview ở Java 27”, “Javadoc Markdown chuẩn từ Java 23”, “Structured Concurrency standard ở Java 27”. Giải thích mỗi kết luận với JEP/version.
+**Exercise 12 — Documentation Review.** Flag which statements must be corrected: "Scoped Values were preview in Java 23", "Scoped Values remain preview in Java 27", "Javadoc Markdown has been standard since Java 23", "Structured Concurrency is standard in Java 27". Justify each finding with JEP/version details.
 
-## 20. Danh mục nguồn chính thức theo mốc
+## 20. Official Sources by Milestone
 
-1. [OpenJDK — JDK 23 Project](https://openjdk.org/projects/jdk/23/) và [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): 12 JEP, ngày GA 17/09/2024 và trạng thái gốc.
-2. [Oracle — Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-23.html): tổng quan về language, library, tools, deprecations và runtime.
-3. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467) và [Oracle JDK 23 Javadoc Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): `///` đã standard JDK 23.
-4. [OpenJDK JEP 476 — Module Import Declarations (Preview)](https://openjdk.org/jeps/476) và [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): preview JDK 23, final JDK 25.
-5. [OpenJDK JEP 477 — Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) và [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): preview JDK 23, final JDK 25.
-6. [OpenJDK JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466) và [JEP 484 — Class-File API](https://openjdk.org/jeps/484): standard JDK 24.
-7. [OpenJDK JEP 473 — Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) và [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): standard JDK 24.
-8. [OpenJDK JEP 481 — Scoped Values (Third Preview)](https://openjdk.org/jeps/481) và [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): standard JDK 25.
-9. [OpenJDK JEP 482 — Flexible Constructor Bodies (Second Preview)](https://openjdk.org/jeps/482) và [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): standard JDK 25.
-10. [OpenJDK JEP 455 — Primitive Types in Patterns](https://openjdk.org/jeps/455) và [JEP 532 — Fifth Preview](https://openjdk.org/jeps/532): vẫn preview tại JDK 27.
-11. [OpenJDK JEP 480 — Structured Concurrency (Third Preview)](https://openjdk.org/jeps/480) và [JEP 533 — Seventh Preview](https://openjdk.org/jeps/533): vẫn preview tại JDK 27.
-12. [OpenJDK JEP 469 — Vector API (Eighth Incubator)](https://openjdk.org/jeps/469) và [JEP 537 — Twelfth Incubator](https://openjdk.org/jeps/537): vẫn incubator tại JDK 27.
-13. [OpenJDK JEP 471 — Deprecate Unsafe Memory-Access Methods for Removal](https://openjdk.org/jeps/471), [JEP 498 — Runtime Warnings](https://openjdk.org/jeps/498): xác định đúng JDK 23 deprecation và JDK 24 warnings.
-14. [OpenJDK JEP 474 — Generational ZGC by Default](https://openjdk.org/jeps/474), [JEP 490 — Remove Non-Generational ZGC](https://openjdk.org/jeps/490): lịch sử tùy chọn collector và cách nâng cấp.
-15. [Oracle — Significant Changes JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html), [JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html), [JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): kiểm tra tính năng đã chuẩn hóa và những preview/incubator còn hiệu lực.
-16. [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html), [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): tình trạng JEP ở runtime hiện hành.
-17. [Oracle — ScopedValue JDK 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): ví dụ code dùng API chuẩn hiện hành.
-18. [Oracle — JEP 12: Preview Features](https://openjdk.org/jeps/12) và [OpenJDK — JEP 11: Incubator Modules](https://openjdk.org/jeps/11): lý do phải gắn release và lệnh chạy đúng loại thử nghiệm.
+1. [OpenJDK — JDK 23 Project](https://openjdk.org/projects/jdk/23/) and [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): 12 JEPs, Sep 17, 2024 GA date, and original status.
+2. [Oracle — Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-23.html): overview of language, library, tools, deprecations, and runtime.
+3. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467) and [Oracle JDK 23 Javadoc Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): `///` standard in JDK 23.
+4. [OpenJDK JEP 476 — Module Import Declarations (Preview)](https://openjdk.org/jeps/476) and [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): preview JDK 23, final JDK 25.
+5. [OpenJDK JEP 477 — Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) and [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): preview JDK 23, final JDK 25.
+6. [OpenJDK JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466) and [JEP 484 — Class-File API](https://openjdk.org/jeps/484): standard JDK 24.
+7. [OpenJDK JEP 473 — Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) and [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): standard JDK 24.
+8. [OpenJDK JEP 481 — Scoped Values (Third Preview)](https://openjdk.org/jeps/481) and [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): standard JDK 25.
+9. [OpenJDK JEP 482 — Flexible Constructor Bodies (Second Preview)](https://openjdk.org/jeps/482) and [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): standard JDK 25.
+10. [OpenJDK JEP 455 — Primitive Types in Patterns](https://openjdk.org/jeps/455) and [JEP 532 — Fifth Preview](https://openjdk.org/jeps/532): still preview in JDK 27.
+11. [OpenJDK JEP 480 — Structured Concurrency (Third Preview)](https://openjdk.org/jeps/480) and [JEP 533 — Seventh Preview](https://openjdk.org/jeps/533): still preview in JDK 27.
+12. [OpenJDK JEP 469 — Vector API (Eighth Incubator)](https://openjdk.org/jeps/469) and [JEP 537 — Twelfth Incubator](https://openjdk.org/jeps/537): still incubator in JDK 27.
+13. [OpenJDK JEP 471 — Deprecate Unsafe Memory-Access Methods for Removal](https://openjdk.org/jeps/471), [JEP 498 — Runtime Warnings](https://openjdk.org/jeps/498): verifying JDK 23 deprecation vs. JDK 24 warnings.
+14. [OpenJDK JEP 474 — Generational ZGC by Default](https://openjdk.org/jeps/474), [JEP 490 — Remove Non-Generational ZGC](https://openjdk.org/jeps/490): collector flag history and upgrade path.
+15. [Oracle — Significant Changes JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html), [JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html), [JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): checking stabilized features and active previews/incubators.
+16. [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html), [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): JEP status on current runtimes.
+17. [Oracle — ScopedValue JDK 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): sample code using the current standard API.
+18. [Oracle — JEP 12: Preview Features](https://openjdk.org/jeps/12) and [OpenJDK — JEP 11: Incubator Modules](https://openjdk.org/jeps/11): why release pins and mode-specific run commands are mandatory.
 
-**Ghi nhớ:** **Java 23 là mốc kiến thức, không phải chiếc nhãn phiên bản dùng cho mọi ví dụ mới.** **Markdown Javadoc đã standard từ JDK 23**; **Class-File API và Stream Gatherers standard từ JDK 24**; **Module Imports, Compact Source Files, Flexible Constructor Bodies và Scoped Values standard từ JDK 25**; còn **Primitive Patterns và Structured Concurrency vẫn preview, Vector API vẫn incubator ở JDK 27**. Hãy ghi **phiên bản, trạng thái, lệnh compile/run, giới hạn tương thích và hướng migration** ngay cạnh từng ví dụ, đồng thời chọn runtime còn được duy trì để triển khai.
+**Key takeaway:** **Java 23 is a knowledge milestone, not a universal version stamp for new examples.** **Markdown Javadoc has been standard since JDK 23**; **Class-File API and Stream Gatherers became standard in JDK 24**; **Module Imports, Compact Source Files, Flexible Constructor Bodies, and Scoped Values became standard in JDK 25**; while **Primitive Patterns and Structured Concurrency remain preview and the Vector API remains incubator in JDK 27**. Always document **version, status, compile/run commands, compatibility limits, and migration paths** right beside every example, and select a maintained runtime for deployments.

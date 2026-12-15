@@ -1,148 +1,148 @@
-# Java 7 — Kênh mạng bất đồng bộ: Trạng thái đọc ghi đang chờ và giới hạn truy cập bộ đệm
+# Java 7 — Asynchronous Network Channels: Pending Read/Write States and Buffer Access Constraints
 
-## 1. Bài toán thực tế
+## 1. The Practical Problem
 
-Một server Java sử dụng `AsynchronousSocketChannel` có thể gọi `read(buffer)` và nhận về `Future<Integer>` **trước khi** có byte nào từ client. Lúc đó lần đọc **đang chờ** (*outstanding/pending operation*). Nếu code lập tức khởi tạo một lần đọc thứ hai trên **cùng socket channel**, Java có thể ném:
+A Java server using `AsynchronousSocketChannel` may call `read(buffer)` and receive a `Future<Integer>` **before** any byte arrives from the client. At that moment, the read is **pending** (*outstanding/pending operation*). If the code immediately initiates a second read on the **same socket channel**, Java may throw:
 
 ```text
 java.nio.channels.ReadPendingException
 ```
 
-Nếu chương trình gửi tiếp một lệnh ghi mới trong khi lần ghi trước chưa hoàn tất, ngoại lệ tương ứng là:
+If the program submits a new write command while the previous write has not yet completed, the corresponding exception is:
 
 ```text
 java.nio.channels.WritePendingException
 ```
 
-Đây **không phải** “channel chỉ có một thread được truy cập”: `AsynchronousSocketChannel` được thiết kế an toàn để nhiều thread sử dụng, nhưng hợp đồng của nó giới hạn **tối đa một lần đọc đang chờ và tối đa một lần ghi đang chờ** trên mỗi channel. **Một lần đọc và một lần ghi có thể cùng đang chờ** — đó là đặc điểm *full-duplex* hữu ích với TCP.
+This does **not** mean "only one thread can access the channel": `AsynchronousSocketChannel` is designed to be safe for concurrent use by multiple threads, yet its contract limits each channel to **at most one pending read and at most one pending write**. **One read and one write may be pending at the same time** — a useful *full-duplex* feature for TCP.
 
-Song song đó, `ByteBuffer` truyền cho thao tác bất đồng bộ cần được bảo vệ: **không đọc/ghi/thay đổi trạng thái của buffer đó cho đến khi thao tác I/O hoàn thành**. Nếu caller `flip()`, `clear()`, `put()` hoặc tái sử dụng buffer trong lúc read/write vẫn pending, chương trình có thể nhận dữ liệu sai hoặc gây race giữa các thread.
+At the same time, the `ByteBuffer` passed to an asynchronous operation must be protected: **do not read/write/mutate that buffer's state until the I/O operation completes**. If the caller invokes `flip()`, `clear()`, `put()`, or reuses the buffer while a read/write is still pending, the program may observe corrupted data or suffer data races between threads.
 
-Bài này thuộc **Kênh mạng bất đồng bộ** (Java NIO.2), tập trung đúng hai nội dung:
+This lesson belongs to **Asynchronous Network Channels** (Java NIO.2) and focuses specifically on two topics:
 
-- **Trạng thái đọc/ghi đang chờ**: quy tắc một read + một write, `ReadPendingException`, `WritePendingException`, thêm `AcceptPendingException` trên listener và quản lý completion.
-- **Giới hạn truy cập bộ đệm**: ownership của `ByteBuffer` trước, trong và sau operation; `position/limit`, partial transfer, timeout/cancel, liên kết với callback, pooling và lỗi concurrency.
+- **Pending read/write states**: the one-read + one-write rule, `ReadPendingException`, `WritePendingException`, plus `AcceptPendingException` on the listener and completion management.
+- **Buffer access constraints**: ownership of `ByteBuffer` before, during, and after an operation; `position/limit`, partial transfers, timeouts/cancellation, integration with callbacks, pooling, and concurrency bugs.
 
-Các API này có từ Java 7 và **vẫn áp dụng trên Java 17+**. Ví dụ hoàn chỉnh biên dịch theo `--release 17`; không sử dụng lớp nội bộ JDK hoặc kiến thức legacy.
+These APIs have existed since Java 7 and **still apply in Java 17+**. The complete example compiles with `--release 17`; no internal JDK classes or legacy knowledge are used.
 
-## 2. Các thành phần NIO.2 cần biết
+## 2. NIO.2 Components to Know
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `AsynchronousServerSocketChannel` | Đăng ký lắng nghe TCP và chấp nhận kết nối bằng asynchronous `accept` |
-| `AsynchronousSocketChannel` | Kết nối TCP, thực hiện async `connect`, `read`, `write` |
-| `AsynchronousByteChannel` | Interface chuẩn hóa asynchronous byte read/write |
-| `Future<V>` | Đại diện kết quả thao tác chưa/đã hoàn thành; `get()` có thể chặn |
+| `AsynchronousServerSocketChannel` | Listens on TCP and accepts connections via asynchronous `accept` |
+| `AsynchronousSocketChannel` | TCP connection, performs async `connect`, `read`, `write` |
+| `AsynchronousByteChannel` | Interface standardizing asynchronous byte read/write |
+| `Future<V>` | Represents an uncompleted/completed operation result; `get()` can block |
 | `CompletionHandler<V,A>` | Callback `completed(result,attachment)` / `failed(error,attachment)` |
-| `ByteBuffer` | Vùng nhớ nhận byte hoặc cung cấp byte; quản lý position/limit |
-| `ReadPendingException` | Thử bắt đầu read khi **read trước vẫn pending** trên socket |
-| `WritePendingException` | Thử bắt đầu write khi **write trước vẫn pending** trên socket |
-| `AcceptPendingException` | Thử bắt đầu accept khi **accept trước vẫn pending** trên listener |
-| `InterruptedByTimeoutException` | Lỗi khi timeout của asynchronous socket read/write **bên trong API** hết hạn |
-| `AsynchronousChannelGroup` | Nhóm các asynchronous channels với thread pool / lifecycle liên quan |
+| `ByteBuffer` | Memory region receiving or supplying bytes; manages `position/limit` |
+| `ReadPendingException` | Attempted to start a read while a **previous read is still pending** on the socket |
+| `WritePendingException` | Attempted to start a write while a **previous write is still pending** on the socket |
+| `AcceptPendingException` | Attempted to start an accept while a **previous accept is still pending** on the listener |
+| `InterruptedByTimeoutException` | Error when an **API-internal** asynchronous socket read/write timeout expires |
+| `AsynchronousChannelGroup` | Group of asynchronous channels with an associated thread pool / lifecycle |
 
-**Lưu ý:** `AsynchronousSocketChannel` là **completion-based**. Nó không phải `SocketChannel.configureBlocking(false)` với `Selector`. `Selector` báo *readiness*; Future/CompletionHandler báo *completion* của một thao tác đã yêu cầu.
+**Note:** `AsynchronousSocketChannel` is **completion-based**. It is not `SocketChannel.configureBlocking(false)` with a `Selector`. A `Selector` reports *readiness*; `Future/CompletionHandler` reports *completion* of a requested operation.
 
-## 3. “Pending” có nghĩa gì?
+## 3. What Does "Pending" Mean?
 
-Một thao tác đang pending khi đã khởi tạo nhưng **chưa hoàn tất** (thành công hoặc thất bại).
+An operation is pending when it has been initiated but **has not yet completed** (either successfully or with failure).
 
 ```text
                   channel.read(buffer)
                          │
                          ▼
-                  READ đang pending
-                   /           \
-         dữ liệu đến             lỗi/đóng/timeout
+                   READ is pending
+                    /           \
+           data arrives      error/close/timeout
                │                       │
                ▼                       ▼
-        hoàn thành read          hoàn thành lỗi
+         read succeeds           read fails
                │                       │
                └────────┬──────────────┘
                         ▼
-              thao tác read cũ kết thúc
+               prior read operation ends
                         │
-            lúc này mới gửi read tiếp
+             only now issue next read
 ```
 
-Trong khi read đang pending:
+While a read is pending:
 
-- Có thể có **một write khác** đang pending trên **cùng socket**, theo hợp đồng.
-- Không được gửi **read thứ hai** trên cùng socket; có thể ném `ReadPendingException`.
-- Buffer dành cho read **thuộc về operation** cho đến khi read hoàn thành; caller không được tự đụng đến buffer đó.
-- `Future.isDone() == false` cho thấy một Future vẫn chưa hoàn thành. `isDone() == true` không có nghĩa thao tác thành công: Future cũng có thể hoàn tất do lỗi hoặc hủy.
-- Khi dùng callback, một lượt read kết thúc khi handler nhận sự kiện completed/failed tương ứng. Có thể khởi tạo read tiếp từ handler **sau khi thao tác cũ đã hoàn thành**.
+- There can be **another write** pending on **the same socket**, per the contract.
+- A **second read** must not be submitted on the same socket; doing so can throw `ReadPendingException`.
+- The buffer assigned to the read **belongs to the operation** until the read completes; the caller must not touch that buffer.
+- `Future.isDone() == false` indicates a Future has not yet completed. `isDone() == true` does not mean the operation succeeded: a Future can also complete due to an error or cancellation.
+- When using callbacks, a read ends when the handler receives its corresponding `completed/failed` event. The next read can be initiated from the handler **after the prior operation has completed**.
 
-**Không đồng nhất pending operation với “một request HTTP/TCP application đang chờ hoàn tất”.** TCP là byte stream: một logical message có thể cần nhiều lần read sau nhau, còn một read có thể nhận ít hơn số byte mà protocol yêu cầu.
+**Do not equate a pending operation with "an HTTP/TCP application request waiting to complete."** TCP is a byte stream: a single logical message may require multiple sequential reads, while a single read may receive fewer bytes than the protocol requires.
 
-## 4. Giới hạn chính xác của AsynchronousSocketChannel
+## 4. Exact Limits of AsynchronousSocketChannel
 
-Javadoc Java SE 17 nói rõ:
+The Java SE 17 Javadoc explicitly states:
 
-> Một socket channel cho phép đồng thời đọc và ghi, nhưng chỉ một read và một write outstanding tại một thời điểm.
+> A socket channel supports concurrent reading and writing, though at most one read and one write operation may be outstanding at any given time.
 
-Phân tích thành ma trận:
+Broken down into a matrix:
 
-| Channel/operation đang pending | Gửi operation tiếp | Kết quả |
+| Pending channel/operation | Next operation submitted | Result |
 | --- | --- | --- |
-| Không có read | `read(...)` | Có thể bắt đầu read |
-| Đã có read chưa xong | `read(...)` | `ReadPendingException` |
-| Đã có read chưa xong | `write(...)` | **Được phép** bắt đầu một write |
-| Không có write | `write(...)` | Có thể bắt đầu write |
-| Đã có write chưa xong | `write(...)` | `WritePendingException` |
-| Đã có write chưa xong | `read(...)` | **Được phép** bắt đầu một read |
-| Read và write đều đang pending | Read thứ hai hoặc write thứ hai | Bị từ chối theo loại pending tương ứng |
+| No read pending | `read(...)` | Read can start |
+| Unfinished read already pending | `read(...)` | `ReadPendingException` |
+| Unfinished read already pending | `write(...)` | **Allowed** to start a write |
+| No write pending | `write(...)` | Write can start |
+| Unfinished write already pending | `write(...)` | `WritePendingException` |
+| Unfinished write already pending | `read(...)` | **Allowed** to start a read |
+| Both read and write pending | Second read or second write | Rejected according to the corresponding pending type |
 
-Một connection có **hai “slot” I/O độc lập**: một slot đọc, một slot ghi. Đây không phải hai semaphore đếm toàn hệ thống; **mỗi instance `AsynchronousSocketChannel` có giới hạn riêng**. Nhiều socket khác nhau có thể đang xử lý các read/write khác nhau cùng lúc.
+A connection has **two independent I/O "slots"**: one read slot and one write slot. These are not two system-wide counting semaphores; **each `AsynchronousSocketChannel` instance has its own limits**. Many different sockets can process separate reads/writes concurrently.
 
-### 4.1. Khi nào ném ReadPendingException?
+### 4.1. When Is ReadPendingException Thrown?
 
-Ví dụ minh họa trên một `AsynchronousSocketChannel channel` **đã kết nối**:
+Illustrative example on a **connected** `AsynchronousSocketChannel channel`:
 
 ```java
 ByteBuffer firstBuffer = ByteBuffer.allocate(1024);
 Future<Integer> first = channel.read(firstBuffer);
 
-// Nếu first vẫn pending, lệnh này sẽ ném ReadPendingException:
+// If first is still pending, this call will throw ReadPendingException:
 Future<Integer> second = channel.read(ByteBuffer.allocate(1024));
 ```
 
-Đây là **snippet minh họa**, không phải test độc lập có kết quả luôn giống nhau. Nếu read đầu **đã hoàn thành** trước lần read thứ hai, lệnh thứ hai có thể thành công. Muốn test `ReadPendingException` có tính quyết định, phải kiểm soát rằng peer **chưa gửi dữ liệu** và read thứ nhất thực sự pending.
+This is an **illustrative snippet**, not a standalone test guaranteed to always produce the same result. If the first read **already completed** before the second read, the second call can succeed. To test `ReadPendingException` deterministically, ensure the peer **has not sent data yet** so the first read is genuinely pending.
 
-### 4.2. Khi nào ném WritePendingException?
+### 4.2. When Is WritePendingException Thrown?
 
 ```java
 ByteBuffer firstBuffer = ByteBuffer.wrap(bigPayload);
 Future<Integer> first = channel.write(firstBuffer);
 
-// Nếu first vẫn pending, write thứ hai sẽ ném WritePendingException:
+// If first is still pending, the second write will throw WritePendingException:
 Future<Integer> second = channel.write(ByteBuffer.wrap(otherPayload));
 ```
 
-Đây là **snippet minh họa** có `channel` đã kết nối và hai `byte[] bigPayload/otherPayload`. Nó không phải một test bảo đảm `WritePendingException` trên mọi hệ thống: TCP có thể chấp nhận một lần ghi nhỏ rất nhanh, khiến write đầu đã hoàn thành. **Không tăng dung lượng bộ nhớ vô hạn để cố ép socket backlog** chỉ nhằm tạo ngoại lệ; trong unit test, nên kiểm soát scheduling hoặc dùng mock/abstraction có pending-write state.
+This is an **illustrative snippet** assuming a connected `channel` and two `byte[] bigPayload/otherPayload` arrays. It is not a test guaranteed to trigger `WritePendingException` on every system: TCP may accept a small write into the send buffer very quickly, causing the first write to complete immediately. **Do not allocate unbounded memory to force socket backlog congestion** just to provoke the exception; in unit tests, control scheduling or use a mock/abstraction with pending-write state.
 
-### 4.3. Pending là thuộc tính của thao tác, không phải của ByteBuffer
+### 4.3. Pending Is a Property of the Operation, Not of ByteBuffer
 
-Dùng **hai buffer khác nhau** cho hai read **không vượt qua** giới hạn một outstanding read:
+Using **two different buffers** for two reads **does not bypass** the one-outstanding-read limit:
 
 ```java
 channel.read(bufferA);
-channel.read(bufferB); // ReadPendingException nếu A chưa xong.
+channel.read(bufferB); // ReadPendingException if A has not finished.
 ```
 
-Vấn đề là **channel còn read pending**, không phải hai lệnh dùng chung buffer. Ngược lại, dùng **hai channel khác nhau** có thể cho phép hai read song song — miễn mỗi channel tuân thủ own pending limit và các buffers không được chia sẻ sai.
+The issue is that **the channel still has a pending read**, not that the two calls share a buffer. Conversely, using **two different channels** allows two concurrent reads — provided each channel respects its own pending limits and buffers are not improperly shared.
 
-## 5. Giới hạn của AsynchronousServerSocketChannel: một accept
+## 5. Limit of AsynchronousServerSocketChannel: One Accept
 
-`AsynchronousServerSocketChannel` cung cấp:
+`AsynchronousServerSocketChannel` provides:
 
 ```java
 Future<AsynchronousSocketChannel> pending = listener.accept();
 ```
 
-Nếu accept này chưa hoàn tất và code gọi `listener.accept()` lần nữa, nó ném `AcceptPendingException`. Đây là nguyên tắc **một accept đang chờ trên một listener**, tương tự giới hạn read/write trên một socket nhưng là loại operation khác.
+If this accept has not yet completed and the code calls `listener.accept()` again, it throws `AcceptPendingException`. This is the **one pending accept per listener** rule, analogous to the read/write limits on a socket but for a different operation type.
 
-**Ví dụ:**
+**Example:**
 
 ```java
 Future<AsynchronousSocketChannel> firstAccept = listener.accept();
@@ -153,45 +153,45 @@ try {
 }
 ```
 
-Đây là snippet trong phương thức với `listener` đã bind. Để ngoại lệ chắc xảy ra, phải đảm bảo chưa có client kết nối trước lần accept thứ hai. Nếu `firstAccept` hoàn thành ngay do có client đang chờ, bạn có thể bắt đầu accept khác hợp lệ.
+This is an in-method snippet with a bound `listener`. To guarantee the exception occurs, ensure no client connects before the second accept call. If `firstAccept` completes immediately because a client is waiting, you may validly start another accept.
 
-**Không dùng “một accept” để kết luận listener chỉ xử lý một client trong suốt vòng đời.** Sau khi accept hoàn thành, có thể tạo **lần accept kế tiếp** trong khi xử lý client vừa được chấp nhận. Mỗi client được trả về là một `AsynchronousSocketChannel` riêng với giới hạn read/write của riêng nó.
+**Do not use "one accept" to conclude a listener can only handle one client over its entire lifetime.** After an accept completes, you can initiate **the next accept** while handling the newly accepted client. Each returned client is its own `AsynchronousSocketChannel` with its own read/write limits.
 
-## 6. Vòng đời của ByteBuffer trước, trong và sau asynchronous I/O
+## 6. Lifecycle of a ByteBuffer Before, During, and After Asynchronous I/O
 
-Một `ByteBuffer` có ba trạng thái tổ chức quan trọng:
+A `ByteBuffer` has three important organizational phases:
 
-| Giai đoạn | Ai có quyền sử dụng buffer? | Có thể làm gì? |
+| Phase | Who owns the buffer? | What can be done? |
 | --- | --- | --- |
-| Trước khi gọi read/write | Caller | `allocate/wrap`, `put`, `flip`, `clear`, cấu hình position/limit |
-| Sau khi khởi tạo, trước completion | Operation/provider giữ buffer | **Caller không được truy cập hoặc thay đổi buffer đó** |
-| Sau khi hoàn tất và đã quan sát completion | Caller/handler | Đọc count/position, `flip`, decode, xử lý, `clear/compact`, tái sử dụng có kiểm soát |
+| Before calling read/write | Caller | `allocate/wrap`, `put`, `flip`, `clear`, configure `position/limit` |
+| After initiation, before completion | Operation/provider holds the buffer | **Caller must not access or modify that buffer** |
+| After completion is observed | Caller/handler | Read count/position, `flip`, decode, process, `clear/compact`, controlled reuse |
 
-Javadoc `AsynchronousByteChannel`/`AsynchronousSocketChannel` nêu rõ **ByteBuffers không an toàn cho truy cập từ nhiều thread đồng thời**; khi đã bắt đầu read/write, ứng dụng cần tránh đụng buffer cho đến khi operation hoàn thành.
+The `AsynchronousByteChannel`/`AsynchronousSocketChannel` Javadoc explicitly states that **ByteBuffers are not safe for concurrent access from multiple threads**; once a read/write has started, the application must avoid touching the buffer until the operation finishes.
 
-### 6.1. Không chỉ cấm put(): cả flip(), clear() và đổi position cũng sai
+### 6.1. Not Only put() Is Forbidden: flip(), clear(), and Changing position Are Also Wrong
 
-Giả sử:
+Suppose:
 
 ```java
 ByteBuffer dst = ByteBuffer.allocate(1024);
 Future<Integer> pending = channel.read(dst);
 
-// SAI: đây là lúc read còn pending nếu chưa có completion:
+// WRONG: read is still pending before completion:
 dst.flip();
 dst.clear();
 dst.put((byte) 42);
 ```
 
-Đây là **anti-pattern**, không phải đoạn mã hợp lệ cần chạy. Ngoài thay bytes, việc đọc các thuộc tính trạng thái như `position/remaining` từ một thread khác cũng có thể cạnh tranh với provider đang cập nhật buffer. Không có bảo đảm portable cho việc caller can thiệp vào buffer trong thời gian operation đang chờ.
+This is an **anti-pattern**, not valid runnable code. Besides modifying bytes, reading state attributes such as `position/remaining` from another thread can also race with the provider updating the buffer. There is no portable guarantee when the caller touches a buffer while an operation is pending.
 
-### 6.2. Read: buffer ban đầu ở chế độ nhận byte
+### 6.2. Read: Buffer Starts in Byte-Receiving Mode
 
 ```java
 ByteBuffer destination = ByteBuffer.allocate(8);
 Future<Integer> operation = channel.read(destination);
 
-// KHÔNG chạm destination cho đến khi operation hoàn thành.
+// DO NOT touch destination until operation completes.
 int transferred = operation.get(5, TimeUnit.SECONDS);
 
 if (transferred > 0) {
@@ -201,11 +201,11 @@ if (transferred > 0) {
 }
 ```
 
-Đây là snippet trong phương thức với imports `ByteBuffer`, `Future`, `TimeUnit` và xử lý checked exceptions. `get(timeout)` có thể chặn, nhưng sau khi trả thành công nó cho biết operation đã hoàn thành; lúc đó caller mới dùng buffer.
+This is an in-method snippet requiring `ByteBuffer`, `Future`, `TimeUnit` imports and checked exception handling. `get(timeout)` can block, yet once it returns normally it proves the operation has completed; only then may the caller access the buffer.
 
-Nếu `operation.get(...)` ném `TimeoutException`, **không suy operation đã dừng**; không `flip/clear/reuse` buffer ngay, vì operation có thể vẫn đang chạy.
+If `operation.get(...)` throws `TimeoutException`, **do not assume the operation stopped**; do not immediately `flip/clear/reuse` the buffer, as the operation may still be running.
 
-### 6.3. Write: nguồn phải được chuẩn bị để đọc byte
+### 6.3. Write: Source Must Be Prepared for Reading Bytes
 
 ```java
 ByteBuffer source = ByteBuffer.allocate(8);
@@ -215,42 +215,42 @@ source.flip();
 Future<Integer> pendingWrite = channel.write(source);
 int n = pendingWrite.get(5, TimeUnit.SECONDS);
 
-// Sau completion mới kiểm tra source.hasRemaining().
+// Check source.hasRemaining() only after completion.
 if (source.hasRemaining()) {
-    // Cần gửi tiếp phần bytes còn lại, theo thứ tự protocol.
+    // Need to continue sending remaining bytes, per protocol order.
 }
 ```
 
-Đây là snippet trong phương thức, `channel` đã kết nối. Quên `flip()` sau `put` sẽ khiến nguồn ở vị trí cuối, dẫn tới gửi bytes không như mong muốn hoặc chỉ gửi phần remaining không đúng.
+This is an in-method snippet on a connected `channel`. Forgetting `flip()` after `put` leaves the source positioned at the end, sending unintended bytes or an incorrect remaining slice.
 
-### 6.4. Position thay đổi bao nhiêu sau completion?
+### 6.4. How Much Does position Change After Completion?
 
-Theo Java API:
+According to the Java API:
 
-- Tại thời điểm read/write được thực hiện, provider dùng vùng `[position, limit)`.
-- Nếu read/write chuyển **n dương** bytes, sau khi hoàn tất `buffer.position() = positionBanĐầu + n`.
-- `limit()` không tự đổi vì completion.
-- Với `dst.remaining() == 0`, read có thể hoàn thành ngay với **0** và không thực hiện I/O.
-- Với `src.remaining() == 0`, write tương tự có thể hoàn thành với **0**.
-- EOF khi đọc stream được biểu diễn bằng **-1**.
+- When read/write executes, the provider uses the `[position, limit)` range.
+- If read/write transfers a **positive `n`** bytes, after completion `buffer.position() = initialPosition + n`.
+- `limit()` does not automatically change upon completion.
+- If `dst.remaining() == 0`, read may complete immediately with **0** without performing I/O.
+- If `src.remaining() == 0`, write may likewise complete with **0**.
+- EOF when reading a stream is represented by **-1**.
 
-Hệ quả: **một completion không có nghĩa buffer đã đầy hoặc đã gửi hết**. Dùng chính count và `hasRemaining()` sau completion để lên lịch thao tác tiếp.
+Consequence: **one completion does not mean the buffer is full or completely sent**. Use the returned count and `hasRemaining()` after completion to schedule the next operation.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: pending accept, pending read và full-duplex
+## 7. Complete Java 17+ Example: Pending Accept, Pending Read, and Full-Duplex
 
-Chương trình **`PendingSocketDemo.java`** dưới đây không cần kết nối ra Internet: tạo một listener trên **loopback**, port ngẫu nhiên do OS cấp, một client kết nối đến listener và một accepted socket.
+The program **`PendingSocketDemo.java`** below requires no Internet access: it creates a listener on **loopback** with an OS-assigned port, a client connecting to the listener, and an accepted socket.
 
-Kiểm thử:
+Tests performed:
 
-1. Đặt một `accept()` pending rồi cố accept thêm lần nữa → `AcceptPendingException`.
-2. Khi đã kết nối, bắt đầu read trên socket được accept **trước khi client gửi byte**.
-3. Cố bắt đầu read thứ hai → `ReadPendingException`.
-4. Trong khi read đầu đang pending, socket được accept **vẫn write được** `pong` sang client.
-5. Client nhận đủ `pong`, gửi lại `ping`. Read đầu ở server hoàn tất; buffer chỉ được đọc/flip **sau Future.get()**.
-6. Client dùng `shutdownOutput()`; server đọc tiếp và nhận `-1` (EOF) sau khi đã tiêu thụ bytes.
-7. Các socket/listener tự đóng bằng try-with-resources.
+1. Leave an `accept()` pending and try to accept a second time → `AcceptPendingException`.
+2. Once connected, start a read on the accepted socket **before the client sends any byte**.
+3. Attempt to start a second read → `ReadPendingException`.
+4. While the first read is pending, the accepted socket **still writes** `pong` to the client.
+5. The client receives all of `pong` and sends back `ping`. The server's first read completes; the buffer is only read/flipped **after `Future.get()`**.
+6. The client calls `shutdownOutput()`; the server reads again and receives `-1` (EOF) after consuming the bytes.
+7. All sockets/listener close automatically via try-with-resources.
 
-**Tệp: `PendingSocketDemo.java`**
+**File: `PendingSocketDemo.java`**
 
 ```java
 import java.io.IOException;
@@ -349,14 +349,14 @@ public class PendingSocketDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 PendingSocketDemo.java
 java PendingSocketDemo
 ```
 
-**Stdout thực tế được kiểm thử trên Windows, JDK 24, loopback IPv4/IPv6 theo môi trường:**
+**Actual stdout verified on Windows, JDK 24, IPv4/IPv6 loopback per environment:**
 
 ```text
 accept pending rejected = true
@@ -368,37 +368,37 @@ request total bytes = 4
 server EOF = -1
 ```
 
-**Giải thích rõ từng kết quả:**
+**Clear explanation of each result:**
 
-- `accept pending rejected = true`: listener còn `accept()` pending khi code thử accept lần hai.
-- `second read rejected = true`: server socket đã bắt đầu read mà chưa có byte request; read thứ hai bị từ chối.
-- `read and write overlap = true`: một read từ client và một write về client được thực hiện theo hướng **full-duplex** trên cùng server socket, với tổng byte nhận chính xác.
-- Client nhận `pong` và server nhận `ping`. Không cần tin rằng một lần TCP read sẽ trả đầy đủ 4 byte; helper `readExactly` đọc lặp theo **số byte thực nhận**.
-- `request total bytes = 4`: sau completion, helper nhận 4 byte rồi mới caller `flip()`/decode buffer.
-- `server EOF = -1`: sau khi client shutdown output và server đã tiêu thụ hết dữ liệu request, lần read tiếp theo nhận end-of-stream.
+- `accept pending rejected = true`: the listener still had a pending `accept()` when the code attempted a second accept.
+- `second read rejected = true`: the server socket had already started a read without any request bytes arriving; the second read was rejected.
+- `read and write overlap = true`: a read from the client and a write to the client executed **full-duplex** on the same server socket, with exact total bytes received.
+- The client receives `pong` and the server receives `ping`. We do not rely on a single TCP read returning all 4 bytes; the `readExactly` helper loops based on **actual bytes received**.
+- `request total bytes = 4`: after completion, the helper received 4 bytes before the caller invoked `flip()`/decoded the buffer.
+- `server EOF = -1`: after the client shut down output and the server consumed all request data, the next read received end-of-stream.
 
-**Điểm đặc biệt trong helper `readExactly`:** nó gọi `pending.get(...)` **trước khi** kiểm tra `destination.hasRemaining()`. Điều này đảm bảo không có thread khác đọc trạng thái ByteBuffer khi asynchronous read đầu đang pending. Sau khi operation đã hoàn tất, chương trình mới đọc trạng thái và quyết định submit read tiếp. Đây là ownership discipline trọng tâm của bài.
+**Key detail in `readExactly`:** it calls `pending.get(...)` **before** checking `destination.hasRemaining()`. This guarantees no other thread reads the `ByteBuffer`'s state while the first asynchronous read is pending. Only after the operation has completed does the program inspect state and decide to submit the next read. This is the core ownership discipline of this lesson.
 
-**Giới hạn:** Ví dụ cần quyền mở local TCP loopback và provider hỗ trợ async channels. Các timeout 5 giây chỉ phục vụ demo, không phải SLA của mọi OS. Nếu timeout, ngoại lệ được truyền và try-with-resources đóng channels; không báo thành công giả. Không dùng demo này để benchmark performance. Nó cố tình không gây WritePendingException bằng cách đẩy lượng dữ liệu lớn vào socket, vì write nhỏ trên loopback có thể hoàn thành rất nhanh; quy tắc write pending được minh họa riêng bên dưới.
+**Limitations:** The example requires permissions to open local TCP loopback sockets and a provider supporting async channels. The 5-second timeouts are purely for demo safety, not an SLA across all OSes. On timeout, exceptions propagate and try-with-resources closes channels; no false success is reported. Do not use this demo for performance benchmarking. It intentionally avoids triggering `WritePendingException` by flooding large data into the socket, because small writes on loopback can finish very fast; the pending-write rule is illustrated separately below.
 
-## 8. Vì sao ReadPendingException dễ tái hiện hơn WritePendingException?
+## 8. Why Is ReadPendingException Easier to Reproduce Than WritePendingException?
 
-Trong demo, server gọi read khi **client chưa gửi byte nào**, nên có một read đang chờ dữ liệu. Lần read thứ hai xảy ra ngay khi chưa có data và có thể chắc chắn bắt được ReadPendingException.
+In the demo, the server calls read when **the client has not sent any bytes**, so a read stays waiting for data. The second read occurs immediately while no data exists and reliably catches `ReadPendingException`.
 
-Với write, hệ điều hành có thể nhận byte vào send buffer nhanh, dù client chưa đọc. Do đó:
+With write, the OS may accept bytes into the send buffer quickly, even before the client reads. Therefore:
 
 ```java
 Future<Integer> first = channel.write(ByteBuffer.wrap(new byte[] {1, 2}));
 Future<Integer> second = channel.write(ByteBuffer.wrap(new byte[] {3, 4}));
 ```
 
-không phải một bài test portable bảo đảm ném WritePendingException: write đầu có thể hoàn thành **trước** write thứ hai. Nếu first vẫn pending, second bị từ chối theo hợp đồng. Nếu first đã xong, second hợp lệ.
+is not a portable test guaranteed to throw `WritePendingException`: the first write may complete **before** the second write runs. If `first` is still pending, `second` is rejected per contract. If `first` already finished, `second` is valid.
 
-**Cách test đúng:** tách tầng quản lý send queue (chỉ cho phép một write pending) thành logic có thể unit test bằng fake completion; integration test trên OS cụ thể kiểm tra hoạt động thực nhưng không phụ thuộc thời gian/gói TCP để tạo lỗi định kỳ. Không cố flood nhiều megabyte chỉ để làm socket write block trong test bình thường.
+**Proper testing approach:** separate the send-queue management layer (which allows only one pending write) into logic that can be unit-tested with fake completions; use OS-specific integration tests to verify real execution without relying on TCP packet timing to produce deterministic errors. Never flood megabytes just to make socket writes block in normal tests.
 
-### 8.1. Cấu trúc đúng khi có nhiều thông điệp cần gửi
+### 8.1. Proper Structure When Multiple Messages Must Be Sent
 
-Một socket async nên có **outbound queue**:
+An async socket should have an **outbound queue**:
 
 ```text
 Queue(message1, message2, message3)
@@ -416,69 +416,69 @@ Queue(message1, message2, message3)
           /               \
         yes                no
          │                  │
-  write phần còn lại    lấy message2
+  write remaining      take message2
          │                  │
-         └── đợi completion trước khi write tiếp
+         └── wait for completion before next write
 ```
 
-Đây là *ý tưởng state machine*, không phải code mặc định thread-safe. Trong server đa thread cần lock/actor/event-loop để đảm bảo chỉ **một component** được quyền điều phối write và cập nhật `writePending`/queue. Nếu nhiều producer gọi thẳng `channel.write` đồng thời, bạn rất dễ gặp `WritePendingException` và còn khó bảo đảm thứ tự bytes trên TCP stream.
+This is a *state-machine concept*, not thread-safe code by default. In a multi-threaded server, you need locks/actors/an event loop to ensure only **one component** coordinates writes and updates `writePending`/the queue. If multiple producers call `channel.write` directly in parallel, you will easily hit `WritePendingException` and struggle to preserve byte ordering on the TCP stream.
 
-### 8.2. Tương tự cho read
+### 8.2. Similarly for Read
 
-Với đọc, một bộ phận quản lý connection giữ một **receive buffer** và state parser. Mỗi lần read hoàn tất: kiểm tra count, đưa các byte mới qua parser, quyết định cần đọc tiếp hay tạm dừng vì backpressure. Không cho nhiều thread độc lập bắt đầu read trên cùng socket “vì muốn tăng throughput”.
+For reading, one connection component owns a **receive buffer** and parser state. On each read completion: inspect the count, feed new bytes through the parser, and decide whether to read again or pause for backpressure. Never allow multiple independent threads to initiate reads on the same socket "to increase throughput."
 
-## 9. Số byte trả về không phải số byte của một message
+## 9. Returned Byte Count Is Not Message Length
 
-TCP là **byte stream**, không bảo toàn ranh giới các lần `write` của ứng dụng. Khi peer gửi một chuỗi 10 KiB:
+TCP is a **byte stream** that does not preserve application `write` boundaries. When a peer sends a 10 KiB string:
 
-- Một lần `read` có thể chỉ nhận vài byte, vài KiB hoặc phần lớn dữ liệu.
-- Hai lần `write` có thể được đọc chung trong một lần read.
-- Một lần `write` có thể được nhận qua nhiều lần read.
-- `read` thành công trả **n** bytes (n dương), không có nghĩa đã nhận một message ứng dụng đầy đủ.
-- `-1` báo remote output đã đóng và toàn bộ data trước đó đã được nhận/tiêu thụ theo stream semantics.
+- One `read` may receive only a few bytes, a few KiB, or most of the data.
+- Two `write` calls may be read together in a single read.
+- One `write` call may arrive across multiple reads.
+- A successful `read` returning **`n`** bytes (positive `n`) does not mean a complete application message arrived.
+- `-1` indicates the remote output closed and all preceding data was received/consumed per stream semantics.
 
-Vì vậy ứng dụng phải có **framing**. Hai kiểu thường gặp:
+Therefore the application must implement **framing**. Two common approaches:
 
-1. **Length-prefix:** gửi 4 byte header ghi chiều dài N, rồi đúng N byte payload; reader đọc đủ header, validate N, đọc đủ body.
-2. **Delimiter:** ví dụ mỗi message kết thúc bằng newline, nhưng phải quy định escape và giới hạn message size.
+1. **Length-prefix:** send a 4-byte header recording length `N`, followed by exactly `N` payload bytes; the reader reads the header, validates `N`, and reads the full body.
+2. **Delimiter:** e.g., each message ends with a newline, requiring escaping rules and a maximum message size limit.
 
-Không coi `read completed` là `protocol request completed`. Completion chỉ nói về **một I/O operation**.
+Never treat `read completed` as `protocol request completed`. Completion only refers to **one I/O operation**.
 
-### 9.1. Read 0 byte
+### 9.1. Reading 0 Bytes
 
-Khi `dst.remaining() == 0` tại thời điểm đọc, async read có thể hoàn thành tức thì với kết quả `0` mà không làm I/O. Đây không phải EOF. Nếu buffer đầy mà parser chưa tiêu thụ, cần chuyển buffer về chế độ đọc, parse/compact và giải phóng dung lượng **sau completion**, không submit read vô hạn vào buffer không còn chỗ.
+When `dst.remaining() == 0` at read time, an async read can complete immediately with `0` without performing I/O. This is not EOF. If the buffer is full and the parser has not consumed it, switch the buffer to read mode, parse/compact, and free capacity **after completion** rather than submitting infinite reads into a full buffer.
 
-### 9.2. Write 0 byte
+### 9.2. Writing 0 Bytes
 
-Tương tự, nếu `src.remaining() == 0`, write có thể hoàn tất ngay với 0. Đừng dùng một buffer ở position/limit sai rồi thắc mắc vì sao peer không nhận gì.
+Similarly, if `src.remaining() == 0`, a write can complete immediately with `0`. Never submit a buffer with the wrong `position/limit` and wonder why the peer received nothing.
 
-### 9.3. EOF và half-close
+### 9.3. EOF and Half-Close
 
-`AsynchronousSocketChannel.shutdownOutput()` đóng **chiều ghi** của socket mà không nhất thiết đóng toàn bộ kết nối. Peer có thể tiếp tục đọc dữ liệu đã gửi, rồi thấy EOF `-1`. Hai chiều đọc/ghi được tách, phù hợp TCP full-duplex. Không tự cho rằng EOF chiều đọc có nghĩa chiều ghi cũng phải đóng ngay; quy tắc đóng connection là một phần protocol của ứng dụng.
+`AsynchronousSocketChannel.shutdownOutput()` closes the socket's **write direction** without necessarily closing the entire connection. The peer can finish reading already-sent data and then observe EOF `-1`. Read and write directions are separate, matching TCP full-duplex semantics. Never assume read EOF means the write direction must also close immediately; connection closure rules belong to the application protocol.
 
-## 10. Các thao tác ByteBuffer: flip, clear, compact, slice, duplicate
+## 10. ByteBuffer Operations: flip, clear, compact, slice, duplicate
 
-### 10.1. Trước read: dành vùng trống
+### 10.1. Before Read: Reserve Free Space
 
 ```java
 ByteBuffer inbound = ByteBuffer.allocate(8192);
 Future<Integer> f = socket.read(inbound);
 ```
 
-Trong lúc `f` chưa hoàn thành, **không** gọi `inbound.position()`, `flip()`, `clear()`, `put()` hoặc decoder trên buffer đó. Sau khi kết quả read được xác nhận xong, có thể gọi:
+While `f` has not completed, **do not** call `inbound.position()`, `flip()`, `clear()`, `put()`, or run a decoder on that buffer. Once the read result is confirmed complete, you can call:
 
 ```java
 int n = f.get();
 if (n > 0) {
     inbound.flip();
-    // Decode hoặc parse phần dữ liệu đã nhận.
+    // Decode or parse the received data.
     inbound.compact();
 }
 ```
 
-Đây là snippet **trong phương thức**, có `Future<Integer> f` và xử lý checked exceptions. `compact()` chuyển phần chưa parse về đầu buffer và đặt lại vị trí để tiếp tục nhận dữ liệu. Nếu parser đã tiêu thụ toàn bộ, `clear()` có thể phù hợp hơn.
+This is an **in-method** snippet assuming `Future<Integer> f` and checked exception handling. `compact()` shifts unparsed bytes to the start of the buffer and resets `position` to continue receiving data. If the parser consumed everything, `clear()` may be more appropriate.
 
-### 10.2. Trước write: nguồn phải ở chế độ đọc bytes
+### 10.2. Before Write: Source Must Be in Byte-Reading Mode
 
 ```java
 ByteBuffer outbound = ByteBuffer.allocate(16);
@@ -487,170 +487,170 @@ outbound.flip();
 Future<Integer> sending = socket.write(outbound);
 ```
 
-Không gọi `outbound.clear()` để “chuẩn bị message tiếp theo” khi `sending` còn pending. Provider có thể vẫn đang đọc bytes từ buffer. Sau khi Future đã hoàn thành, kiểm tra `outbound.hasRemaining()` để biết còn byte nào cần gửi tiếp.
+Do not call `outbound.clear()` to "prepare the next message" while `sending` is still pending. The provider may still be reading bytes from the buffer. Once the Future finishes, check `outbound.hasRemaining()` to see whether any bytes remain to send.
 
-### 10.3. duplicate() không phải bản sao độc lập
+### 10.3. duplicate() Is Not an Independent Copy
 
-`ByteBuffer.duplicate()` và `slice()` tạo view với position/limit riêng, nhưng thường **chia sẻ cùng vùng nhớ nền**. Tạo duplicate của một buffer đang pending rồi ghi vào duplicate vẫn có thể thay đổi các bytes provider đang đọc/ghi:
+`ByteBuffer.duplicate()` and `slice()` create views with separate `position/limit`, yet they typically **share the same backing memory**. Creating a duplicate of a pending buffer and writing through the duplicate can still alter bytes the provider is reading/writing:
 
 ```java
 ByteBuffer view = outbound.duplicate();
-view.put(0, (byte) 'X'); // SAI nếu outbound vẫn đang được async write dùng.
+view.put(0, (byte) 'X'); // WRONG if outbound is still used by async write.
 ```
 
-Đây là **anti-pattern**. `asReadOnlyBuffer()` ngăn sửa qua view cụ thể nhưng không đóng băng dữ liệu nền: owner vẫn có thể sửa qua buffer gốc hoặc một view khác.
+This is an **anti-pattern**. `asReadOnlyBuffer()` prevents writes via that specific view but does not freeze the backing data: the owner can still mutate bytes through the original buffer or another view.
 
-Nếu nhiều thao tác cần dữ liệu độc lập, phải **copy bytes** sang buffer khác hoặc thiết lập ownership bất biến trong suốt thời gian async operation. Không xem `duplicate/slice` là một snapshot.
+If multiple operations need independent data, **copy bytes** to another buffer or establish immutable ownership for the duration of the async operation. Never treat `duplicate/slice` as a snapshot.
 
-### 10.4. Heap và direct ByteBuffer
+### 10.4. Heap vs. Direct ByteBuffer
 
-`ByteBuffer.allocate(n)` tạo heap buffer; `ByteBuffer.allocateDirect(n)` tạo direct buffer. Cả hai đều phải tuân thủ **giới hạn truy cập trong lúc pending**. Direct buffer không tự khiến một buffer an toàn để thay đổi từ nhiều thread và không xóa chi phí quản lý vòng đời.
+`ByteBuffer.allocate(n)` creates a heap buffer; `ByteBuffer.allocateDirect(n)` creates a direct buffer. Both must obey **pending access constraints**. Direct buffers do not automatically make a buffer thread-safe for concurrent edits and do not eliminate lifecycle management overhead.
 
-Không nhất thiết dùng direct buffers cho mọi message: quyết định theo kích thước, tần suất, chi phí cấp phát/GC, provider và benchmark.
+Do not assume direct buffers are mandatory for every message: decide based on size, frequency, allocation/GC cost, provider behavior, and benchmarks.
 
-### 10.5. ByteBuffer thread safety và Java memory visibility
+### 10.5. ByteBuffer Thread Safety and Java Memory Visibility
 
-ByteBuffer chứa **trạng thái mutable** như position/limit. Async operation có thể cập nhật buffer trên thread khác. Khi caller nhận completion qua Future.get/handler, thời điểm này mới có cơ sở thao tác theo lifecycle của API.
+A `ByteBuffer` holds **mutable state** such as `position/limit`. An async operation may update the buffer on another thread. When the caller observes completion via `Future.get`/handler, only then is it valid to access the buffer per the API lifecycle.
 
-Không dùng volatile flag tự phát để bỏ qua hợp đồng pending và đọc buffer trước completion. Khi handoff buffer từ callback cho worker khác, cần cơ chế đồng bộ như queue thread-safe, CompletableFuture, lock hoặc actor để đảm bảo quyền sở hữu chỉ chuyển sau khi read đã kết thúc.
+Do not use ad-hoc volatile flags to bypass the pending contract and read a buffer before completion. When handing off a buffer from a callback to another worker, use proper synchronization such as a thread-safe queue, `CompletableFuture`, lock, or actor so ownership transfers only after the read finishes.
 
-## 11. CompletionHandler: giữ buffer riêng trong attachment/state
+## 11. CompletionHandler: Keep Dedicated Buffers in Attachment/State
 
-Dạng callback có timeout:
+Callback form with timeout:
 
 ```java
 socket.read(buffer, 5, TimeUnit.SECONDS, state,
         new CompletionHandler<Integer, SessionState>() {
     @Override
     public void completed(Integer n, SessionState session) {
-        // Read đã hoàn thành: bây giờ mới được parse buffer.
-        // Khi cần, submit read tiếp sau khi xử lý n và state.
+        // Read completed: only now may we parse the buffer.
+        // When needed, submit next read after processing n and state.
     }
 
     @Override
     public void failed(Throwable error, SessionState session) {
-        // Report, đóng/cancel session theo chính sách.
+        // Report, close/cancel session per policy.
     }
 });
 ```
 
-Đây là **snippet trong phương thức**, `SessionState` là kiểu nghiệp vụ **giả định** chứa request/session/byte counters; không phải chương trình chạy độc lập. Callback được invoke theo async completion. Bạn có thể giữ buffer/state trong một object của session, nhưng không được có consumer khác đụng buffer trong lúc operation pending.
+This is an **in-method snippet**, where `SessionState` is a **hypothetical** business type holding request/session/byte counters; it is not a standalone runnable program. The callback is invoked upon async completion. You may keep buffers/state inside a session object, provided no other consumer touches the buffer while the operation is pending.
 
-### 11.1. Tại sao chỉ submit read tiếp từ completed callback?
+### 11.1. Why Submit the Next Read Only from the Completed Callback?
 
-Nếu callback báo hoàn thành read với n bytes, operation cũ đã rời trạng thái pending. Lúc đó có thể:
+When the callback reports read completion with `n` bytes, the previous operation has left the pending state. At that moment you can:
 
-1. Kiểm tra n, xử lý EOF khi -1.
-2. Chuyển ByteBuffer sang chế độ đọc; parse phần đã nhận.
-3. Xử lý framing và giữ bytes còn dở.
-4. Quyết định có đủ capacity và cần đọc tiếp không.
-5. Chuẩn bị buffer, rồi **submit read kế tiếp**.
+1. Check `n` and handle EOF when `-1`.
+2. Switch the `ByteBuffer` to read mode and parse received bytes.
+3. Handle framing and preserve partial bytes.
+4. Decide whether sufficient capacity remains and whether to read more.
+5. Prepare the buffer, then **submit the next read**.
 
-Không submit read tiếp từ thread khác chỉ vì thấy một packet đã đến bằng cơ chế dự đoán timing. Cần một scheduler/state machine có concurrency control rõ.
+Never submit the next read from another thread merely because a timing heuristic predicts a packet arrived. Use a scheduler/state machine with explicit concurrency control.
 
-### 11.2. CompletionHandler có thể được gọi trên thread khác
+### 11.2. CompletionHandler May Be Invoked on Another Thread
 
-Thành công và thất bại được dispatch qua nhóm/thread pool gắn với asynchronous channel. Handler không có cam kết luôn chạy trên thread đã submit. Có trường hợp completion xảy ra rất nhanh và code chạy ở thread của pool, handler có thể được gọi trực tiếp. Vì vậy:
+Success and failure are dispatched via the thread pool/group attached to the asynchronous channel. There is no guarantee a handler runs on the submitting thread. When completion happens immediately and the code runs on a pool thread, the handler may be invoked inline. Therefore:
 
-- Không cập nhật UI hoặc dữ liệu không thread-safe từ callback mà không dispatch.
-- Không thực hiện blocking I/O dài trong completion handler làm nghẽn pool.
-- Không giữ lock mà callback có thể phải lấy khi bạn submit operation nếu có khả năng re-entrancy.
-- Không giả định hai callback của hai connections thực thi tuần tự.
+- Do not update UI or non-thread-safe data from callbacks without dispatching.
+- Do not perform long blocking I/O inside a completion handler, which starves the pool.
+- Do not hold locks that the callback might need to acquire when submitting an operation if re-entrancy is possible.
+- Do not assume two callbacks across two connections execute sequentially.
 
-### 11.3. Đối với write, callback phải giải phóng queue slot
+### 11.3. For Writes, the Callback Must Release the Queue Slot
 
-Một write handler nhận n bytes. Nếu buffer còn remaining, handler **đưa tiếp cùng message còn thiếu**, sau khi hoàn thành write trước. Khi buffer hết, có thể lấy message tiếp theo từ outbound queue.
+A write handler receives `n` bytes transferred. If the buffer still has remaining bytes, the handler **resubmits the remaining portion of the same message** after the previous write completes. Once the buffer is drained, it can dequeue the next message from the outbound queue.
 
-Nếu lỗi, handler phải báo request thất bại, dọn buffer/state và quyết định đóng connection/retry theo protocol. Không nuốt `failed` để giữ `writePending=true` mãi khiến connection không bao giờ gửi tiếp.
+On error, the handler must fail the request, clean up buffers/state, and close the connection or retry per protocol. Never swallow `failed` and leave `writePending=true` forever, which permanently stalls sending on the connection.
 
-## 12. Future: hai loại timeout không giống nhau
+## 12. Future: Two Different Types of Timeouts
 
-### 12.1. Timeout của Future.get chỉ giới hạn thời gian chờ caller
+### 12.1. Future.get Timeout Only Limits Caller Wait Time
 
 ```java
 Future<Integer> pending = socket.read(dst);
 try {
     int count = pending.get(3, TimeUnit.SECONDS);
 } catch (TimeoutException waitExpired) {
-    // Chỉ có nghĩa caller không nhận completion trong 3 giây.
-    // read vẫn có thể đang pending.
+    // Only means the caller did not receive completion within 3 seconds.
+    // The read may still be pending.
 }
 ```
 
-Đây là snippet trong phương thức với `Future<Integer> pending`, `ByteBuffer dst`, imports TimeUnit/TimeoutException và xử lý `InterruptedException`, `ExecutionException`. `Future.get(timeout)` **không tự đặt timeout vào thao tác socket**. Nếu nó báo timeout, đừng giả định read slot đã trống hoặc buffer có thể tái sử dụng.
+This is an in-method snippet with `Future<Integer> pending`, `ByteBuffer dst`, `TimeUnit/TimeoutException` imports, and `InterruptedException`/`ExecutionException` handling. `Future.get(timeout)` **does not put a timeout on the socket operation itself**. If it throws `TimeoutException`, do not assume the read slot is free or the buffer can be reused.
 
-### 12.2. Timeout tham số của AsynchronousSocketChannel là timeout operation
+### 12.2. Timeout Parameter on AsynchronousSocketChannel Is an Operation Timeout
 
-API còn có:
+The API also offers:
 
 ```java
 socket.read(dst, 3, TimeUnit.SECONDS, attachment, handler);
 socket.write(src, 3, TimeUnit.SECONDS, attachment, handler);
 ```
 
-Đây là chữ ký minh họa trong phương thức, với buffer/attachment/handler đúng loại. Nếu timeout của operation hết trước khi hoàn thành, operation được hoàn tất với `InterruptedByTimeoutException` qua handler failed. Đây là lỗi của **I/O operation** chứ không chỉ là caller dừng đợi Future.
+These are illustrative in-method signatures with matching buffer/attachment/handler types. If the operation timeout expires before completion, the operation completes with `InterruptedByTimeoutException` via the handler's `failed` method. This is a failure of the **I/O operation**, not merely the caller stopping its wait on a Future.
 
-**Điểm rất quan trọng trong Javadoc Java SE 17:**
+**Critical note in the Java SE 17 Javadoc:**
 
-- Sau timeout read/write, trạng thái của **ByteBuffer liên quan không được định nghĩa**.
-- Nếu provider không chắc byte đã/đang được chuyển, channel có thể vào **implementation-specific error state**.
-- Các read/write cùng loại tiếp theo có thể ném runtime exception không được chuẩn hóa.
-- Giá trị timeout **≤ 0** của các overload có tham số timeout có nghĩa operation **không timeout**.
+- After a read/write timeout, the state of the **associated `ByteBuffer` is undefined**.
+- If the provider cannot be certain whether bytes were/are being transferred, the channel may enter an **implementation-specific error state**.
+- Subsequent reads/writes in the same direction may throw an unspecified runtime exception.
+- A timeout value **≤ 0** in timed overloads means the operation **has no timeout**.
 
-**Chính sách bảo thủ:** khi gặp operation timeout và integrity quan trọng, **không cố tái sử dụng buffer cũ trên channel còn mở**; cân nhắc đóng connection, bỏ buffer, khởi tạo session mới và xử lý retry ở mức protocol sau khi đã xác định idempotency. Không suy từ `position()` sau timeout rằng biết chính xác bytes nào đã tới peer.
+**Conservative policy:** when encountering an operation timeout where data integrity matters, **do not try to reuse the old buffer on the still-open channel**; consider closing the connection, discarding the buffer, establishing a new session, and handling retries at the protocol level after verifying idempotency. Do not infer from `position()` after a timeout exactly which bytes reached the peer.
 
-### 12.3. Vì sao không thử nghiệm timeout bằng cách gọi read rồi đọc buffer?
+### 12.3. Why Not Test Timeout by Calling Read and Inspecting the Buffer?
 
-Vì chính tài liệu API nói buffer state sau I/O timeout có thể không xác định. Một unit test đọc `buffer.position()` ngay khi failure xảy ra không chứng minh ứng dụng có thể tin giá trị đó trong mọi provider. Tốt hơn test rằng handler chuyển session sang trạng thái lỗi/closed và không dùng buffer cũ cho message kế tiếp.
+Because the API documentation itself states that buffer state after an I/O timeout can be undefined. A unit test that inspects `buffer.position()` right when failure occurs does not prove your application can rely on that value across all providers. It is better to test that the handler transitions the session to an error/closed state and does not reuse the old buffer for the next message.
 
-## 13. Cancellation cũng cần chính sách quản lý buffer
+## 13. Cancellation Also Needs a Buffer Management Policy
 
-`Future.cancel(...)` là yêu cầu hủy kết quả Future; nó không tương đương một transaction rollback của TCP. Có những trường hợp byte đã được ghi vào buffer hoặc chuyển tới socket trước khi cancellation được quan sát.
+`Future.cancel(...)` is a request to cancel the Future's result; it is not equivalent to a TCP transaction rollback. Bytes may already have been written into the buffer or transferred to the socket before cancellation is observed.
 
-Không đặt mặc định:
+Do not assume by default:
 
 ```java
 pending.cancel(true);
-buffer.clear();  // Không an toàn nếu chưa chắc mọi I/O với buffer đã dừng.
+buffer.clear();  // Unsafe unless certain all I/O with buffer has stopped.
 ```
 
-Đây là **anti-pattern**. Với socket đã timeout/cancel, chính sách an toàn cho ứng dụng cần tính đúng có thể là **đóng connection và bỏ buffer** thay vì tiếp tục protocol trên một trạng thái không rõ. Với read/write muốn retry, ứng dụng phải phân biệt việc peer đã nhận/đã xử lý message hay chưa; TCP không cung cấp nghiệp vụ “exactly-once message delivery”.
+This is an **anti-pattern**. For a timed-out/cancelled socket, the safe policy when correctness matters may be to **close the connection and discard the buffer** rather than continuing the protocol in an unknown state. To retry reads/writes, the application must know whether the peer already received/processed the message; TCP does not provide business-level "exactly-once message delivery."
 
-### 13.1. Thế nào là “completion đã được quan sát”?
+### 13.1. What Counts as "Completion Has Been Observed"?
 
-- Với Future, khi `get()` **trả thành công**, bạn có thể dùng buffer theo số byte thực nhận.
-- Với CompletionHandler, trong `completed(...)` bạn có thể xử lý buffer của operation đã kết thúc.
-- Với operation lỗi hoặc cancellation, việc tái sử dụng buffer cần xét **hợp đồng lỗi cụ thể**; timeout read/write có cảnh báo mạnh về undefined buffer state.
-- Với shutdown chủ động, tốt hơn dừng nhận nhiệm vụ mới, hoàn tất/hủy có kiểm soát và đóng channel, không cho công việc tiếp tục giữ reference đến buffer đã trả về pool.
+- With a Future, once `get()` **returns normally**, you may use the buffer for the actual transferred byte count.
+- With a `CompletionHandler`, inside `completed(...)` you may process the buffer of the finished operation.
+- On operation error or cancellation, buffer reuse must follow the **specific error contract**; read/write timeouts carry a strong warning about undefined buffer state.
+- On active shutdown, it is safer to stop accepting new work, complete/cancel in a controlled manner, and close channels without letting tasks retain references to buffers returned to a pool.
 
-## 14. Trạng thái kết nối và operation pending không độc lập
+## 14. Connection State and Pending Operations Are Not Independent
 
-### 14.1. Chưa connect thì không read/write được
+### 14.1. Cannot Read/Write Before Connecting
 
-Một `AsynchronousSocketChannel.open()` mới tạo còn chưa connected. Gọi `read/write` trước khi connected có thể ném `NotYetConnectedException`. Cần chờ kết quả của:
+A newly created `AsynchronousSocketChannel.open()` is not yet connected. Calling `read/write` before connecting can throw `NotYetConnectedException`. Wait for the result of:
 
 ```java
 Future<Void> connected = client.connect(remoteAddress);
 connected.get(5, TimeUnit.SECONDS);
 ```
 
-rồi mới gửi read/write. Khi connect đang pending, gọi connect lần hai có thể gặp `ConnectionPendingException`. Đừng dùng `getRemoteAddress()` trả một địa chỉ làm chứng minh mọi I/O trong tương lai sẽ thành công: peer có thể đóng hoặc mạng lỗi ngay sau đó.
+before submitting reads/writes. While connect is pending, a second connect call can throw `ConnectionPendingException`. Do not treat `getRemoteAddress()` returning an address as proof that all future I/O will succeed: the peer may close or the network may fail right afterward.
 
-### 14.2. shutdownInput, shutdownOutput và pending operations
+### 14.2. shutdownInput, shutdownOutput, and Pending Operations
 
-`shutdownInput()` khiến các read mới trả EOF `-1`; tác động lên **read đang outstanding** là **system-dependent** theo Javadoc. `shutdownOutput()` chặn các write mới và có thể làm những write đang outstanding bị ảnh hưởng theo cách không được chuẩn hóa.
+`shutdownInput()` causes new reads to return EOF `-1`; its effect on **already-outstanding reads** is **system-dependent** per the Javadoc. `shutdownOutput()` blocks new writes and may affect outstanding writes in an unspecified way.
 
-Đừng dùng shutdownInput/output như “hủy một operation chắc chắn không tác động buffer”. Khi cần kết thúc session, phải có logic state machine và thông báo lỗi/EOF cho tầng protocol.
+Do not use `shutdownInput/Output` as a way to "cancel an operation guaranteed not to touch the buffer." When ending a session, use explicit state-machine logic and deliver error/EOF signals to the protocol layer.
 
-### 14.3. Đóng socket trong lúc pending
+### 14.3. Closing a Socket While Pending
 
-`channel.close()` có thể khiến Future/handler của những thao tác pending hoàn tất với `AsynchronousCloseException` hoặc lỗi đóng liên quan. Mọi buffer/state của session cần được giải phóng theo vòng đời hợp lý; không giữ task đang chờ vô hạn.
+`channel.close()` can cause Futures/handlers of pending operations to complete with `AsynchronousCloseException` or a related close error. All session buffers/states must be released according to a clean lifecycle; never leave tasks waiting indefinitely.
 
-Lỗi `ReadPendingException` khác với `ClosedChannelException` hoặc EOF. Một lỗi do **vi phạm mô hình concurrency của ứng dụng**, còn lỗi đóng/EOF thường là lifecycle/network condition.
+`ReadPendingException` differs from `ClosedChannelException` or EOF. One results from **violating the application's concurrency contract**, whereas closure/EOF is a lifecycle/network condition.
 
-## 15. Scattering read và gathering write cũng chịu giới hạn pending
+## 15. Scattering Reads and Gathering Writes Are Also Subject to Pending Limits
 
-Ngoài read/write với một ByteBuffer, `AsynchronousSocketChannel` có overload dùng **nhiều buffer**:
+Besides single-`ByteBuffer` read/write, `AsynchronousSocketChannel` has overloads accepting **multiple buffers**:
 
 ```java
 socket.read(dstBuffers, offset, length,
@@ -660,48 +660,48 @@ socket.write(srcBuffers, offset, length,
         timeout, TimeUnit.SECONDS, state, writeHandler);
 ```
 
-Đây là **snippet mô tả API**, với `ByteBuffer[] dstBuffers/srcBuffers`, `int offset/length`, `long timeout`, `state` và `CompletionHandler<Long,A>` tương ứng. Kết quả tổng số byte được chuyển qua callback kiểu **`Long`**, không phải `Integer` như overload single-buffer.
+This is an **API-illustrating snippet** with `ByteBuffer[] dstBuffers/srcBuffers`, `int offset/length`, `long timeout`, `state`, and matching `CompletionHandler<Long,A>`. The total transferred byte count is passed to the callback as **`Long`**, not `Integer` as in single-buffer overloads.
 
-### 15.1. Không phải mỗi buffer có một pending slot
+### 15.1. Not One Pending Slot Per Buffer
 
-Scattering read của nhiều buffers **vẫn là một read operation đang pending** trên socket. Khi nó chưa hoàn thành, submit một read khác sẽ gặp `ReadPendingException`. Gather write tương tự đối với `WritePendingException`.
+A scattering read over multiple buffers is **still one pending read operation** on the socket. While it has not completed, submitting another read causes `ReadPendingException`. Gathering writes behave identically with `WritePendingException`.
 
-### 15.2. Không đụng bất kỳ buffer nào của operation đang pending
+### 15.2. Do Not Touch Any Buffer in a Pending Operation
 
-Với scattering/gathering, **tất cả những ByteBuffer tham gia operation** phải được giữ nguyên cho đến khi completion. Việc chỉ chạm một buffer ở phần sau mảng cũng có thể gây race. Hãy để một session/message frame sở hữu toàn bộ mảng cho tới khi handler callback hoàn thành.
+With scattering/gathering, **every `ByteBuffer` participating in the operation** must remain untouched until completion. Touching even a later buffer in the array can cause a race. Let one session/message frame own the entire array until the handler callback completes.
 
-### 15.3. Hạn chế của hệ điều hành
+### 15.3. Operating System Limits
 
-Javadoc ghi số buffer có thể chuyển trong một operation có thể chịu giới hạn OS; implementation có thể chỉ sử dụng số lượng buffers tối đa được phép trong lần I/O. Không coi một scattering read hay gathering write luôn điền/gửi hết mọi buffer trong mảng. Sau completion, kiểm tra `position/remaining` từng buffer rồi lên lịch phần còn thiếu.
+The Javadoc notes that the number of buffers transferable in a single operation may be bounded by OS limits; an implementation may use only up to the maximum allowed buffers in one I/O call. Do not assume a scattering read or gathering write always fills/sends every buffer in the array. After completion, inspect `position/remaining` of each buffer and schedule any remainder.
 
-## 16. Sự khác nhau giữa asynchronous socket và asynchronous file
+## 16. Differences Between Asynchronous Sockets and Asynchronous Files
 
-Cùng mang chữ `Asynchronous` nhưng có những giới hạn khác:
+Despite both carrying the word `Asynchronous`, they have different constraints:
 
-| Đặc điểm | `AsynchronousSocketChannel` | `AsynchronousFileChannel` |
+| Characteristic | `AsynchronousSocketChannel` | `AsynchronousFileChannel` |
 | --- | --- | --- |
-| Loại dữ liệu | TCP byte stream | File theo offset |
-| Outstanding operations | **Tối đa một read và một write** tại một thời điểm trên một socket | Có thể có nhiều reads/writes outstanding; phải quản lý buffers và overlapping regions |
-| Position | Dựa trên thứ tự bytes stream TCP, không có explicit file offset | Mỗi read/write có `long position` |
-| EOF | Peer shutdown output/đóng stream | Đọc tới/vượt EOF của file |
-| Timeouts ở overload handler | Có read/write timeout và caveat buffer/channel mạnh | API read/write file cơ bản không có cùng overload timed socket |
-| Buffer ownership | Không chạm tới completion | Không chạm tới completion |
-| Thứ tự completion | Không coi callback là message boundary | Có thể hoàn tất không theo submit order |
+| Data model | TCP byte stream | File by offset |
+| Outstanding operations | **At most one read and one write** at a time per socket | Multiple reads/writes can be outstanding; must manage buffers and overlapping regions |
+| Position | Based on TCP stream byte order; no explicit file offset | Every read/write takes a `long position` |
+| EOF | Peer shuts down output / closes stream | Reading at/beyond file EOF |
+| Handler overload timeouts | Has read/write timeouts with strong buffer/channel caveats | Basic file read/write APIs do not have the same timed socket overloads |
+| Buffer ownership | Do not touch until completion | Do not touch until completion |
+| Completion order | Do not treat callbacks as message boundaries | May complete out of submission order |
 
-**Không áp công thức “file cho nhiều outstanding reads ⇒ socket cũng cho nhiều reads”**. Socket giới hạn một read và một write; muốn song song nhiều logical requests trên một connection, ứng dụng cần **multiplex ở tầng protocol**, đọc tuần tự bytes và phân phối message theo ID sau khi parser xác định framing.
+**Do not apply the rule "files allow multiple outstanding reads ⇒ sockets also allow multiple reads."** Sockets allow only one read and one write; to run multiple logical requests concurrently over one connection, the application must **multiplex at the protocol layer**, read bytes sequentially, and dispatch messages by ID once the parser identifies frame boundaries.
 
-## 17. Điều phối đa thread: connection state machine
+## 17. Multi-Threaded Coordination: Connection State Machine
 
-Một application có thể có:
+An application may involve:
 
-- Thread thực hiện accept.
-- Worker xử lý logic nghiệp vụ và enqueue outbound messages.
-- Callback đọc vào buffer, parse message.
-- Callback ghi tiêu thụ pending outbound queue.
-- Timer cho connection idle/deadline.
-- Thread shutdown hoặc cancellation.
+- A thread performing accept.
+- Workers running business logic and enqueuing outbound messages.
+- A read callback filling buffers and parsing messages.
+- A write callback draining the pending outbound queue.
+- A timer for connection idle/deadlines.
+- A shutdown or cancellation thread.
 
-Dù channel an toàn dùng từ nhiều thread, **trạng thái nghiệp vụ** quanh nó chưa chắc thread-safe. Một thiết kế gợi ý:
+Although the channel itself is thread-safe across threads, the **business state** around it is not automatically thread-safe. A suggested design:
 
 ```text
 ConnectionSession
@@ -717,268 +717,268 @@ ConnectionSession
     └── lifecycle: CONNECTED / CLOSING / CLOSED
 ```
 
-Chỉ **một owner/state machine** chuyển `readPending/writePending` từ false sang true và ngược lại. Nhiều producer chỉ **enqueue message**, không gọi channel.write trực tiếp. Callback truyền dữ liệu tới worker hoặc thực hiện một số bước state transition trong synchronized/actor context.
+Only **one owner/state machine** flips `readPending/writePending` from false to true and back. Multiple producers only **enqueue messages** without calling `channel.write` directly. Callbacks hand off data to workers or perform state transitions inside a synchronized/actor context.
 
-### 17.1. Đăng ký writePending phải atomic với submit
+### 17.1. Setting writePending Must Be Atomic with Submitting
 
-Nếu hai worker cùng thấy `writePending=false` rồi đều gọi `write`, một worker có thể gặp `WritePendingException` và queue bị lệch. Phải thiết kế transition an toàn (ví dụ lock hoặc serialized event loop):
+If two workers both observe `writePending=false` and both call `write`, one worker can hit `WritePendingException` and corrupt queue ordering. Design safe transitions (e.g., via a lock or serialized event loop):
 
-1. Dưới lock chọn message và đánh dấu một write đang quản lý.
-2. Thoát lock khi phù hợp rồi submit.
-3. Nếu việc submit **ném ngoại lệ đồng bộ**, rollback/close state theo chính sách.
-4. Khi callback hoàn thành, cập nhật số byte và quyết định submit phần còn lại/next message.
-5. Khi đóng, cấm submit mới và fail những message chưa gửi.
+1. Under the lock, select a message and mark one write as active.
+2. Release the lock if appropriate and then submit.
+3. If submission **throws a synchronous exception**, roll back/close state per policy.
+4. When the callback completes, update byte counts and decide whether to submit remaining bytes or the next message.
+5. On close, disallow new submissions and fail unsent messages.
 
-**Không dùng duy nhất `volatile boolean writePending`** với check-then-act không atomic nếu nhiều thread có thể cùng submit.
+**Never rely solely on `volatile boolean writePending`** with non-atomic check-then-act if multiple threads can submit.
 
-### 17.2. Có nên reset pending flag trước khi parse nặng?
+### 17.2. Should You Reset the Pending Flag Before Heavy Parsing?
 
-Đừng đánh dấu read slot “rảnh để component khác submit” khi buffer còn chưa được parser xử lý nếu việc đó có thể khiến receive buffer bị tái sử dụng sai. Tách khái niệm **I/O operation completed** và **buffer/session đã được bàn giao an toàn**.
+Do not mark the read slot "free for another component to submit" while the receive buffer has not yet been processed by the parser, if doing so could cause the receive buffer to be reused improperly. Separate the concepts of **I/O operation completed** and **buffer/session safely handed off**.
 
 ### 17.3. Backpressure
 
-Một reader có thể nhận dữ liệu nhanh hơn business worker xử lý. Một writer có thể enqueue message nhanh hơn network gửi đi. Cần **giới hạn bytes trong queue**, số message, số connection, timer và chính sách khi queue đầy. Nếu không, ứng dụng có thể gây OOM dù mỗi socket chỉ có một read/one write pending.
+A reader can receive data faster than business workers process it. A writer can enqueue messages faster than the network transmits them. Enforce **limits on queued bytes**, message count, connection count, timers, and queue-full policies. Otherwise the application can suffer OOM even though each socket has only one pending read/write.
 
-Ví dụ áp dụng bounded outbound queue; khi full, từ chối request mới hoặc báo backpressure theo giao thức, không tiếp tục allocate buffers vô hạn.
+For example, use a bounded outbound queue; when full, reject new requests or signal backpressure per protocol instead of allocating buffers unboundedly.
 
-## 18. ByteBuffer pool: tối ưu hóa nhưng dễ trả buffer quá sớm
+## 18. ByteBuffer Pools: An Optimization Where Returning Early Is Dangerous
 
-Giả sử bạn dùng pool có 100 `ByteBuffer` để giảm allocations. Một lỗi rất nguy hiểm là:
+Suppose you use a pool of 100 `ByteBuffer`s to reduce allocations. A very dangerous bug is:
 
 ```java
 ByteBuffer buf = pool.borrow();
 Future<Integer> sending = socket.write(buf);
-pool.release(buf); // SAI: write có thể vẫn đang dùng buf.
+pool.release(buf); // WRONG: write may still be using buf.
 ```
 
-Đây là **anti-pattern minh họa**, `pool` là API giả định của ứng dụng. Phần bytes ở buffer có thể bị request khác ghi đè trong lúc provider đang gửi message cũ.
+This is an **illustrative anti-pattern**, where `pool` is a hypothetical application API. Bytes in the buffer could be overwritten by another request while the provider is still sending the previous message.
 
-**Đúng về lifetime:** chỉ trả buffer về pool khi operation cuối cùng dùng buffer đã kết thúc và không còn callback/worker giữ reference để đọc bytes chưa được xử lý. Với read, chỉ trả sau khi parser đã đọc/copy dữ liệu cần thiết. Với write, chỉ trả sau khi toàn message đã gửi hết hoặc sau khi lỗi được xử lý an toàn.
+**Correct lifetime rule:** only return a buffer to the pool once the last operation using it has finished and no callback/worker holds a reference to read unprocessed bytes. For reads, return it only after the parser has read/copied the needed data. For writes, return it only after the entire message has been sent or after an error has been safely handled.
 
-### 18.1. Không dùng duplicate/slice thay cho quyền sở hữu
+### 18.1. Do Not Substitute duplicate/slice for Ownership
 
-`duplicate()` và `slice()` có views nhưng **chia sẻ backing memory**. Dù mỗi view có position riêng, ghi vào memory qua một view vẫn ảnh hưởng dữ liệu operation của view khác. Nếu cần immutable outbound payload khi nhiều producer sửa dữ liệu, tạo bản sao độc lập và giữ ownership qua completion.
+`duplicate()` and `slice()` create separate views that **share backing memory**. Even though each view has its own position, writing to memory through one view still mutates data for another view's operation. If you need an immutable outbound payload while multiple producers modify data, create an independent copy and retain ownership through completion.
 
-### 18.2. Dọn sau timeout
+### 18.2. Cleanup After Timeout
 
-Với API socket read/write timed, sau `InterruptedByTimeoutException` trạng thái buffer không được định nghĩa theo Javadoc. Trong hệ thống ưu tiên tính đúng, không đưa buffer đó vào pool để một session khác sử dụng khi channel cũ còn mở và tình trạng I/O chưa rõ. Cân nhắc đóng connection, bỏ buffer và chuyển session sang trạng thái lỗi.
+With timed socket read/write APIs, after `InterruptedByTimeoutException` the buffer state is undefined per the Javadoc. In systems prioritizing correctness, do not return that buffer to a pool for another session while the old channel remains open and the I/O status is uncertain. Consider closing the connection, discarding the buffer, and transitioning the session to an error state.
 
-## 19. Các lỗi và cách xử lý đúng
+## 19. Errors and Proper Handling
 
-| Trường hợp | Tín hiệu/exception | Ý nghĩa thực tế |
+| Case | Signal / Exception | Practical Meaning |
 | --- | --- | --- |
-| Read thứ hai trước khi read đầu xong | `ReadPendingException` | Logic application đang vi phạm 1 outstanding read |
-| Write thứ hai trước khi write đầu xong | `WritePendingException` | Cần queue/serialize writes |
-| Accept thứ hai trên listener còn accept pending | `AcceptPendingException` | Cần wait/completion rồi accept tiếp |
-| Connect thứ hai khi connect đầu pending | `ConnectionPendingException` | Quản lý lifecycle connect |
-| Read/write trên socket chưa kết nối | `NotYetConnectedException` | Chờ connect completion |
-| `Future.get(timeout)` hết thời gian | `TimeoutException` | Caller đợi quá lâu; I/O có thể còn pending |
-| Async read/write timed overload hết thời gian | `InterruptedByTimeoutException` | I/O timeout, buffer state có thể undefined |
-| Future completion thất bại | `ExecutionException` | Lỗi thật trong cause |
-| Thread chờ bị interrupt | `InterruptedException` | Xử lý interrupt policy |
-| Callback lỗi | `failed(Throwable,A)` | Báo business failure và release session |
-| Channel bị đóng trong lúc pending | `AsynchronousCloseException`/lỗi đóng tương ứng | Không dùng connection như còn sống |
-| Peer đóng output | Read trả `-1` | EOF, không phải ReadPendingException |
-| Read có buffer read-only | `IllegalArgumentException` | Destination cần writable |
-| Scattering/gathering offset/length không hợp lệ | `IndexOutOfBoundsException` | Validate slice trong mảng |
-| Async channel group đã terminated | `ShutdownChannelGroupException` | Không được mở/submit theo group đã shutdown |
+| Second read before first read finishes | `ReadPendingException` | Application logic violated the 1-outstanding-read rule |
+| Second write before first write finishes | `WritePendingException` | Writes need to be queued/serialized |
+| Second accept on listener with pending accept | `AcceptPendingException` | Wait for completion before accepting again |
+| Second connect while first connect is pending | `ConnectionPendingException` | Manage connect lifecycle |
+| Read/write on unconnected socket | `NotYetConnectedException` | Wait for connect completion |
+| `Future.get(timeout)` expires | `TimeoutException` | Caller waited too long; I/O may still be pending |
+| Timed async read/write overload expires | `InterruptedByTimeoutException` | I/O timeout; buffer state may be undefined |
+| Future completion fails | `ExecutionException` | Real error is in `getCause()` |
+| Waiting thread interrupted | `InterruptedException` | Handle interrupt policy |
+| Callback error | `failed(Throwable,A)` | Report business failure and release session |
+| Channel closed while pending | `AsynchronousCloseException`/close error | Do not treat connection as alive |
+| Peer closes output | Read returns `-1` | EOF, not `ReadPendingException` |
+| Read given a read-only buffer | `IllegalArgumentException` | Destination must be writable |
+| Invalid scattering/gathering offset/length | `IndexOutOfBoundsException` | Validate slice within array |
+| Async channel group already terminated | `ShutdownChannelGroupException` | Cannot open/submit on a shut-down group |
 
-Không bắt toàn bộ `IllegalStateException` rồi retry mù quáng, vì `ReadPendingException`, `WritePendingException` và các lỗi trạng thái khác có thể cùng kế thừa loại unchecked nhưng có nguyên nhân khác. Trong code production, ghi log với connection/request ID và có chính sách rõ cho từng lỗi.
+Do not catch broad `IllegalStateException` and retry blindly, because `ReadPendingException`, `WritePendingException`, and other state errors may share an unchecked superclass while having completely different causes. In production code, log with connection/request IDs and apply an explicit policy per error.
 
-## 20. Giám sát, kiểm thử và tính portable
+## 20. Monitoring, Testing, and Portability
 
-### 20.1. Điều có thể kiểm thử từ hợp đồng API
+### 20.1. What Can Be Tested from the API Contract
 
-- Trên một accepted socket chưa nhận dữ liệu, bắt đầu read rồi cố read thêm ⇒ `ReadPendingException`.
-- Trên listener chưa có incoming connection, bắt đầu accept rồi thử accept nữa ⇒ `AcceptPendingException`.
-- Trong khi một read pending, một write cùng socket được phép.
-- Sau successful completion, `ByteBuffer.position()` tăng theo số bytes đã chuyển.
-- Read trả EOF `-1` khi peer shutdown output và bytes đã tiêu thụ hết.
-- Buffer không được bị caller thay đổi trước completion.
+- On an accepted socket with no incoming data, start a read then attempt another read ⇒ `ReadPendingException`.
+- On a listener with no incoming connection, start an accept then attempt another accept ⇒ `AcceptPendingException`.
+- While a read is pending, a write on the same socket is permitted.
+- After successful completion, `ByteBuffer.position()` advances by the number of transferred bytes.
+- Read returns EOF `-1` when the peer shuts down output and all bytes are consumed.
+- The buffer must not be mutated by the caller before completion.
 
-### 20.2. Điều không nên assert tuyệt đối
+### 20.2. What Should Never Be Asserted Unconditionally
 
-- Viết 4 byte trên TCP sẽ tạo một read duy nhất nhận đúng 4 byte.
-- Write thứ nhất luôn pending đủ lâu để gây `WritePendingException` ở write thứ hai.
-- Callback luôn được chạy trên thread cụ thể.
-- Future.get sẽ hoàn thành trong 10 ms trên mọi máy.
-- Mọi provider/OS có cùng timeout/cancel semantics cấp kernel.
-- Nếu write Future hoàn thành thì remote application đã parse và commit message.
+- Writing 4 bytes over TCP produces a single read of 4 bytes.
+- The first write always stays pending long enough to trigger `WritePendingException` on the second write.
+- Callbacks always run on a specific thread.
+- `Future.get` finishes within 10 ms on every machine.
+- Every provider/OS has identical kernel-level timeout/cancellation semantics.
+- If a write Future completes, the remote application has parsed and committed the message.
 
-### 20.3. Testing chiến lược
+### 20.3. Testing Strategy
 
-Test protocol framing và send queue bằng **unit tests** độc lập với network timing. Dùng integration test trên loopback để kiểm tra Future/callback, full-duplex, pending exceptions và EOF. Test stress/slow peer riêng có giới hạn memory/time, không ép giữ hàng nghìn megabyte để làm queue đầy.
+Test protocol framing and send queues with **unit tests** independent of network timing. Use loopback integration tests to verify Future/callback behavior, full-duplex I/O, pending exceptions, and EOF. Test stress/slow peers separately with bounded memory/time rather than pushing thousands of megabytes to fill queues.
 
-Metrics hữu ích gồm:
+Useful metrics include:
 
-- Số active connections.
-- Số operation pending read/write (theo state machine).
-- Độ dài/bytes của outbound queue.
-- Read/write completion latency, timeout/error count.
-- Số partial transfers và số message còn chờ framing.
-- Buffer pool available/in-use, bytes đang in-flight.
-- Số callbacks/worker queue bị chậm hoặc nghẽn.
+- Active connection count.
+- Pending read/write counts (per state machine).
+- Outbound queue length/bytes.
+- Read/write completion latency, timeout/error counts.
+- Partial transfer counts and messages awaiting framing.
+- Buffer pool available/in-use counts and in-flight bytes.
+- Slow or stalled callbacks/worker queues.
 
-**Không đo pending bằng việc đọc `ByteBuffer.position()` liên tục từ thread khác trong lúc I/O chạy.** Hãy cập nhật metrics từ state machine và callbacks đã đồng bộ.
+**Do not measure pending progress by polling `ByteBuffer.position()` continuously from another thread while I/O is running.** Update metrics from the synchronized state machine and callbacks.
 
-## 21. Những lỗi dễ mắc nhất
+## 21. Most Common Mistakes
 
-**1. “AsynchronousSocketChannel có thể có nhiều read cùng lúc vì thread-safe.”** Sai. Thread-safe access không thay đổi giới hạn **một outstanding read**.
+**1. "`AsynchronousSocketChannel` can run multiple concurrent reads because it is thread-safe."** False. Thread-safe access does not remove the **one outstanding read** limit.
 
-**2. “Chỉ được một operation tổng cộng nên không thể read và write đồng thời.”** Sai. **Một read và một write** được phép cùng pending.
+**2. "Only one operation total is allowed, so you cannot read and write simultaneously."** False. **One read and one write** can be pending concurrently.
 
-**3. “Hai ByteBuffer khác nhau có thể giúp thực hiện hai read pending trên cùng socket.”** Sai. ReadPendingException theo **socket operation slot**, không theo buffer identity.
+**3. "Two different `ByteBuffer`s enable two pending reads on the same socket."** False. `ReadPendingException` tracks the **socket operation slot**, not buffer identity.
 
-**4. “Ghi hai message nhỏ liên tiếp luôn gây WritePendingException.”** Sai; write đầu có thể hoàn thành ngay.
+**4. "Writing two small messages back-to-back always triggers `WritePendingException`."** False; the first write can complete immediately.
 
-**5. “Future.read đã trả về thì buffer được dùng thoải mái.”** Sai; Future trả về chỉ cho biết operation đã được khởi tạo.
+**5. "Once `read` returns a `Future`, the buffer can be freely accessed."** False; returning the Future only means the operation was initiated.
 
-**6. “Đọc `position()` của buffer pending là vô hại.”** Không có bảo đảm an toàn khi provider đang cập nhật buffer.
+**6. "Reading `position()` on a pending buffer is harmless."** There is no safety guarantee while the provider is updating the buffer.
 
-**7. “Có thể gọi `clear()` và tái sử dụng buffer sau khi submit write.”** Sai; có thể ghi đè message chưa gửi.
+**7. "You can call `clear()` and reuse the buffer right after submitting a write."** False; you can overwrite unsent message bytes.
 
-**8. “duplicate() tạo bản sao bytes độc lập.”** Sai; thường chia sẻ backing storage.
+**8. "`duplicate()` makes an independent copy of the bytes."** False; it normally shares backing storage.
 
-**9. “Sau read completed, buffer tự flip.”** Không; ứng dụng cần flip để parse bytes.
+**9. "After read completes, the buffer flips automatically."** No; the application must call `flip()` to parse bytes.
 
-**10. “Một read completion luôn chứa đủ logical message.”** Sai; TCP là byte stream, cần framing.
+**10. "One read completion always holds a complete logical message."** False; TCP is a byte stream requiring framing.
 
-**11. “Write completion nghĩa là peer application đã xử lý dữ liệu.”** Sai; không phải business ACK.
+**11. "Write completion means the peer application processed the data."** False; it is not a business ACK.
 
-**12. “read() trả 0 nghĩa là EOF.”** Sai. Nếu destination không còn remaining thì async read có thể hoàn tất 0; EOF là -1.
+**12. "`read()` returning 0 means EOF."** False. If destination has zero remaining space, async read can complete with 0; EOF is `-1`.
 
-**13. “Future.get(timeout) hủy I/O khi timeout.”** Sai. Nó chỉ giới hạn thời gian chờ.
+**13. "`Future.get(timeout)` cancels I/O on expiration."** False. It only bounds wait time.
 
-**14. “Timed read failure vẫn có thể tin buffer.position.”** Sai; Javadoc cảnh báo buffer state undefined sau timeout.
+**14. "After a timed read fails, `buffer.position` is still trustworthy."** False; the Javadoc warns buffer state is undefined after timeout.
 
-**15. “Timeout operation xong nghĩa là channel chắc chắn dùng bình thường tiếp được.”** Không; có thể vào provider-specific error state.
+**15. "After an operation timeout, the channel is guaranteed usable as normal."** No; it may enter a provider-specific error state.
 
-**16. “Cancel Future cho phép trả ByteBuffer về pool ngay.”** Không nên, nếu chưa xác định được trạng thái outstanding I/O.
+**16. "Cancelling a Future lets you return the `ByteBuffer` to the pool immediately."** You shouldn't, unless the state of the outstanding I/O is known.
 
-**17. “Callback chắc chắn chạy trên caller thread.”** Sai; liên quan async group/thread pool.
+**17. "Callbacks always run on the caller thread."** False; they run via the async group/thread pool.
 
-**18. “CompletionHandler.completed được gọi sau khi mọi protocol message bytes đã tới đủ.”** Sai; chỉ xong **một read/write operation**.
+**18. "`CompletionHandler.completed` is called once all protocol message bytes have arrived."** False; it only finishes **one read/write operation**.
 
-**19. “Hai concurrent writes sẽ giữ thứ tự message.”** Socket không cho phép hai writes pending; cần **serialize writes** từ queue.
+**19. "Two concurrent writes preserve message order."** A socket does not allow two pending writes; you must **serialize writes** from a queue.
 
-**20. “Scattering read cho phép mỗi buffer một read pending.”** Sai; cả mảng là **một operation**.
+**20. "A scattering read gives each buffer its own pending read."** False; the whole array is **one operation**.
 
-**21. “Một listener có thể có nhiều accept pending chỉ vì nhiều clients.”** Không; một accept pending trên mỗi AsynchronousServerSocketChannel.
+**21. "A listener can have multiple pending accepts just because there are multiple clients."** No; one pending accept per `AsynchronousServerSocketChannel`.
 
-**22. “EOF chắc chắn có nghĩa application phải đóng cả hai chiều tức thì.”** Không; half-close có semantics riêng, tùy protocol.
+**22. "EOF definitely means the application must close both directions immediately."** No; half-close has its own semantics depending on the protocol.
 
-**23. “AsynchronousFileChannel có nhiều pending reads nên socket cũng có.”** Sai; API contracts khác nhau.
+**23. "`AsynchronousFileChannel` allows multiple pending reads, so sockets do too."** False; the API contracts differ.
 
-**24. “Chỉ cần volatile boolean cho queue nhiều producers.”** Không đủ với check-then-submit không atomic.
+**24. "A plain `volatile boolean` suffices for a multi-producer queue."** Insufficient for non-atomic check-then-submit races.
 
-**25. “Thread pool lớn là đủ tránh backpressure.”** Không. Cần giới hạn bytes in-flight và số messages.
+**25. "A huge thread pool is enough to avoid backpressure."** No. You must bound in-flight bytes and queued messages.
 
-**26. “Nếu TCP write Future xong thì có thể retry cùng message không cần ID.”** Không; retry cấp protocol cần idempotency/ACK để tránh trùng.
+**26. "If a TCP write Future finishes, you can retry the same message without an ID."** No; protocol-level retries need idempotency/ACKs to avoid duplicates.
 
-## 22. Checklist khi review AsynchronousSocketChannel
+## 22. Checklist When Reviewing AsynchronousSocketChannel Code
 
-- [ ] Một socket có tối đa **một read và một write pending** theo state machine?
-- [ ] Đã phân biệt `ReadPendingException` với `WritePendingException`?
-- [ ] Nhiều producer không gọi `write` đồng thời trên cùng socket mà qua queue?
-- [ ] Có bảo đảm transition `writePending/readPending` an toàn giữa threads?
-- [ ] Sau accept completion, listener mới bắt đầu accept tiếp khi còn cần?
-- [ ] Không bắt đầu read/write trước connect completion?
-- [ ] Không chạm `ByteBuffer` từ caller cho đến Future success/handler completion?
-- [ ] Không `clear/flip/put/get/position` trên buffer của operation còn pending?
-- [ ] Có đảm bảo ByteBuffer pool không tái cấp buffer khi nó vẫn đang dùng?
-- [ ] Có biết `duplicate/slice` chia sẻ backing memory?
-- [ ] Có dùng `flip/compact/clear` đúng trạng thái, sau completion?
-- [ ] Có xử lý partial read/write bằng count và `hasRemaining()`?
-- [ ] Có framing TCP messages thay vì coi một read bằng một message?
-- [ ] Có xử lý `-1` EOF và half-close riêng với 0 byte?
-- [ ] Có giới hạn message size, outbound queue bytes và số operations in-flight?
-- [ ] Có phân biệt `Future.get(timeout)` với timed async read/write?
-- [ ] Sau `InterruptedByTimeoutException` có bỏ buffer/cân nhắc đóng channel thay vì đọc trạng thái undefined?
-- [ ] Có xử lý `ExecutionException`, `InterruptedException`, `failed` callback?
-- [ ] Nếu cancel, đã xác lập buffer/resource lifetime rõ?
-- [ ] Callback có ngắn gọn, không block completion thread pool quá lâu?
-- [ ] Có bảo đảm send queue giữ đúng thứ tự và không drop partial writes?
-- [ ] Có xử lý connection/group shutdown và pending operation failures?
-- [ ] Integration tests có kiểm tra ReadPending, AcceptPending, full-duplex và EOF?
-- [ ] Không viết test bắt buộc WritePendingException khi gửi message nhỏ trên loopback?
-- [ ] Metrics không truy cập buffer mutable đang pending từ thread khác?
-- [ ] Cơ chế retry có protocol ID/ACK/idempotency khi cần tính đúng?
-- [ ] Bản demo chạy Java 17+ mà không cần lớp internal/legacy?
+- [ ] Does each socket have at most **one pending read and one pending write** per the state machine?
+- [ ] Are `ReadPendingException` and `WritePendingException` distinguished?
+- [ ] Are multiple producers prevented from calling `write` concurrently on the same socket without a queue?
+- [ ] Are `writePending/readPending` transitions guaranteed atomic across threads?
+- [ ] Does the listener start the next accept only after accept completion when still needed?
+- [ ] Are reads/writes prevented before connect completion?
+- [ ] Does the caller avoid touching `ByteBuffer` until Future success or handler completion?
+- [ ] Are `clear/flip/put/get/position` avoided on buffers of pending operations?
+- [ ] Does the `ByteBuffer` pool guarantee a buffer is not reallocated while still in use?
+- [ ] Is the team aware that `duplicate/slice` share backing memory?
+- [ ] Are `flip/compact/clear` used in the right state, after completion?
+- [ ] Are partial reads/writes handled using the byte count and `hasRemaining()`?
+- [ ] Are TCP messages framed rather than assuming one read equals one message?
+- [ ] Are `-1` EOF and half-close handled separately from 0 bytes?
+- [ ] Are message sizes, outbound queue bytes, and in-flight operations bounded?
+- [ ] Are `Future.get(timeout)` and timed async read/write distinguished?
+- [ ] After `InterruptedByTimeoutException`, is the buffer discarded and channel closure considered instead of reading undefined state?
+- [ ] Are `ExecutionException`, `InterruptedException`, and `failed` callbacks handled?
+- [ ] When cancelling, are buffer/resource lifetimes clearly established?
+- [ ] Are callbacks concise and free from long blocking on the completion thread pool?
+- [ ] Does the send queue preserve order and avoid dropping partial writes?
+- [ ] Are connection/group shutdown and pending operation failures handled?
+- [ ] Do integration tests verify `ReadPending`, `AcceptPending`, full-duplex, and EOF?
+- [ ] Do tests avoid requiring `WritePendingException` when sending small messages over loopback?
+- [ ] Do metrics avoid reading mutable pending buffers from another thread?
+- [ ] Do retry mechanisms include protocol IDs/ACKs/idempotency where correctness requires it?
+- [ ] Does the demo run on Java 17+ without internal/legacy classes?
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1.** Pending I/O là gì? — Một operation đã bắt đầu nhưng chưa completed/failed.
+**1.** What is pending I/O? — An operation that has started but has not yet completed or failed.
 
-**2.** Một AsynchronousSocketChannel cho bao nhiêu read pending? — **Một**.
+**2.** How many pending reads does one `AsynchronousSocketChannel` allow? — **One**.
 
-**3.** Một AsynchronousSocketChannel cho bao nhiêu write pending? — **Một**.
+**3.** How many pending writes does one `AsynchronousSocketChannel` allow? — **One**.
 
-**4.** Một read và một write trên cùng socket có thể cùng pending? — **Có**, hỗ trợ full-duplex.
+**4.** Can one read and one write on the same socket be pending simultaneously? — **Yes**, supporting full-duplex.
 
-**5.** Lệnh read thứ hai khi read đầu chưa xong gây gì? — `ReadPendingException`.
+**5.** What does a second read throw while the first read is unfinished? — `ReadPendingException`.
 
-**6.** Lệnh write thứ hai khi write đầu chưa xong gây gì? — `WritePendingException`.
+**6.** What does a second write throw while the first write is unfinished? — `WritePendingException`.
 
-**7.** Có chắc hai write nhỏ liên tiếp sẽ gây WritePendingException? — **Không**, write trước có thể đã completed.
+**7.** Will two consecutive small writes always throw `WritePendingException`? — **No**, the first write may already have completed.
 
-**8.** Một listener có thể có hai accept pending đồng thời không? — **Không**, `AcceptPendingException`.
+**8.** Can a listener have two pending accepts simultaneously? — **No**, `AcceptPendingException`.
 
-**9.** Nếu hai reads dùng hai buffer khác nhau trên cùng socket thì sao? — Vẫn vi phạm một pending read.
+**9.** What if two reads use two different buffers on the same socket? — Still violates the single pending read limit.
 
-**10.** Có được gọi `buffer.flip()` khi async read vẫn pending? — **Không**.
+**10.** Can you call `buffer.flip()` while an async read is still pending? — **No**.
 
-**11.** Khi nào có thể đọc buffer sau async read? — **Sau khi** operation hoàn thành và kết quả được nhận.
+**11.** When can you read a buffer after an async read? — **After** the operation completes and its result is observed.
 
-**12.** `Future.get()` có thể chặn không? — **Có**.
+**12.** Can `Future.get()` block? — **Yes**.
 
-**13.** `Future.get(timeout)` timeout có tự động hủy read? — **Không**.
+**13.** Does a `Future.get(timeout)` timeout automatically cancel the read? — **No**.
 
-**14.** Timed asynchronous read hết timeout trả lỗi gì? — `InterruptedByTimeoutException` qua failed callback.
+**14.** What error does a timed asynchronous read report when it expires? — `InterruptedByTimeoutException` via the `failed` callback.
 
-**15.** Sau timed read timeout có tin giá trị buffer.position không? — **Không**, trạng thái buffer có thể undefined.
+**15.** After a timed read times out, can you trust `buffer.position`? — **No**, buffer state may be undefined.
 
-**16.** Channel có thể trở thành error state sau timeout không? — **Có**, tùy provider.
+**16.** Can a channel enter an error state after a timeout? — **Yes**, depending on the provider.
 
-**17.** `duplicate()` có làm dữ liệu buffer thành bản sao độc lập không? — **Không**, chia sẻ backing bytes.
+**17.** Does `duplicate()` make buffer data an independent copy? — **No**, it shares backing bytes.
 
-**18.** Một read có thể nhận ít hơn số byte đợi không? — **Có**, TCP không giữ message boundaries.
+**18.** Can a read receive fewer bytes than expected? — **Yes**, TCP does not preserve message boundaries.
 
-**19.** `read() == -1` có nghĩa gì? — EOF từ stream/peer output.
+**19.** What does `read() == -1` mean? — EOF from the stream/peer output.
 
-**20.** Buffer remaining 0 và read trả 0 có phải EOF không? — **Không**.
+**20.** If buffer remaining is 0 and read returns 0, is that EOF? — **No**.
 
-**21.** Một write completion có nghĩa peer đã xử lý business message không? — **Không**, cần ACK cấp protocol khi cần.
+**21.** Does write completion mean the peer processed the business message? — **No**, a protocol-level ACK is required when needed.
 
-**22.** Callback có nhất thiết chạy trên caller thread không? — **Không**.
+**22.** Must callbacks run on the caller thread? — **No**.
 
-**23.** Scattering read với ba buffers có tạo ba read pending không? — **Không**, một read operation.
+**23.** Does a scattering read with three buffers create three pending reads? — **No**, one read operation.
 
-**24.** Scattering/gathering callback trả số byte kiểu nào? — `Long`.
+**24.** What type does a scattering/gathering callback receive for byte count? — `Long`.
 
-**25.** Vì sao cần outbound queue? — Serialize writes, giữ partial bytes và chống WritePendingException.
+**25.** Why is an outbound queue needed? — To serialize writes, retain partial bytes, and prevent `WritePendingException`.
 
-**26.** Vì sao cần buffer pool ownership? — Tránh gửi dữ liệu bị request khác ghi đè khi write pending.
+**26.** Why is buffer pool ownership needed? — To avoid sending data overwritten by another request while a write is pending.
 
-**27.** Vì sao không dùng một boolean thường cho nhiều thread submit? — Có race giữa check và submit, cần serialization/atomicity.
+**27.** Why not use a plain boolean for multi-thread submissions? — Check-then-submit races; serialization/atomicity is required.
 
-**28.** Tại sao có thể nhận `ReadPendingException` nhưng cùng lúc vẫn gửi `pong`? — Read và write slots độc lập.
+**28.** Why is it possible to get `ReadPendingException` while still sending `pong` at the same time? — Read and write slots are independent.
 
-**29.** Mô hình file async có cùng giới hạn socket không? — Không; `AsynchronousFileChannel` có contract khác và cho phép nhiều outstanding I/O.
+**29.** Does the async file model have the same socket limits? — No; `AsynchronousFileChannel` has a different contract and allows multiple outstanding I/O operations.
 
-**30.** Khi ưu tiên tính đúng sau timeout không rõ dữ liệu, giải pháp thường là gì? — Đóng connection, bỏ buffer không rõ trạng thái và khôi phục theo giao thức có idempotency.
+**30.** When prioritizing correctness after an ambiguous timeout, what is the standard solution? — Close the connection, discard the indeterminate buffer, and recover via an idempotent protocol.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java SE 17 — AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): một outstanding read + một outstanding write, timeout semantics, EOF và overloads Future/CompletionHandler.
-- [Java SE 17 — AsynchronousByteChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousByteChannel.html): buffer ownership trong pending I/O, position/limit, read/write count.
-- [Java SE 17 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): accept lifecycle và AcceptPendingException.
-- [Java SE 17 — ReadPendingException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/ReadPendingException.html): read thứ hai khi read trước chưa completed.
-- [Java SE 17 — WritePendingException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/WritePendingException.html): write thứ hai khi write trước chưa completed.
-- [Java SE 17 — AcceptPendingException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AcceptPendingException.html): accept thứ hai trên listener khi accept trước pending.
+- [Java SE 17 — AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): one outstanding read + one outstanding write, timeout semantics, EOF, and Future/CompletionHandler overloads.
+- [Java SE 17 — AsynchronousByteChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousByteChannel.html): buffer ownership during pending I/O, position/limit, read/write counts.
+- [Java SE 17 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): accept lifecycle and `AcceptPendingException`.
+- [Java SE 17 — ReadPendingException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/ReadPendingException.html): second read while previous read has not completed.
+- [Java SE 17 — WritePendingException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/WritePendingException.html): second write while previous write has not completed.
+- [Java SE 17 — AcceptPendingException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AcceptPendingException.html): second accept on listener while previous accept is pending.
 - [Java SE 17 — InterruptedByTimeoutException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/InterruptedByTimeoutException.html): I/O operation timed out.
-- [Java SE 17 — CompletionHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed, attachment.
+- [Java SE 17 — CompletionHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed`/`failed`, attachment.
 - [Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): position/limit/flip/compact/duplicate/slice.
-- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): get/cancel/isDone và timeouts.
-- [Java SE 17 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): group, thread pool và shutdown lifecycle.
+- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): get/cancel/isDone and timeouts.
+- [Java SE 17 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): groups, thread pools, and shutdown lifecycle.
 
-**Ghi nhớ:** `AsynchronousSocketChannel` cho **một read đang chờ và một write đang chờ**, hai chiều được phép chạy song song. Read thứ hai khi read trước chưa kết thúc gây `ReadPendingException`; write thứ hai tương tự gây `WritePendingException`. `ByteBuffer` của operation **không được caller truy cập hay tái sử dụng trước completion**; sau completion phải dùng count/position và xử lý partial bytes đúng cách. Đặc biệt, **timeout của Future.get khác timeout của async read/write**, và timed I/O có thể để buffer ở trạng thái không xác định. Khi server có nhiều producers, hãy điều phối qua state machine/queues, quản lý buffer ownership và xử lý lỗi/lifecycle rõ ràng.
+**Key takeaway:** `AsynchronousSocketChannel` allows **one pending read and one pending write**, with both directions permitted concurrently. A second read while the first is unfinished throws `ReadPendingException`; a second write similarly throws `WritePendingException`. An operation's `ByteBuffer` **must not be accessed or reused by the caller before completion**; after completion, use the byte count/`position` and handle partial bytes properly. In particular, **`Future.get` timeout differs from async read/write timeout**, and timed I/O may leave buffers in an undefined state. When a server has multiple producers, coordinate via state machines/queues, manage buffer ownership, and handle errors/lifecycles explicitly.

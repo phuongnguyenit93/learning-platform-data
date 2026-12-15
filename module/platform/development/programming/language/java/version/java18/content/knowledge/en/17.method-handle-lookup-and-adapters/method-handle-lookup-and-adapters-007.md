@@ -1,60 +1,60 @@
-# `findSpecial()` và `unreflectSpecial()`: lời gọi đặc biệt khác với virtual dispatch
+# `findSpecial()` and `unreflectSpecial()`: Special Invocation vs. Virtual Dispatch
 
-## 1. Vấn đề: cùng một receiver nhưng có thể chạy hai implementation khác nhau
+## 1. Problem: Same Receiver, Two Possible Implementations
 
-Java thường chọn implementation của một **instance method có thể override** dựa trên kiểu runtime của đối tượng nhận (*receiver*). Chẳng hạn, nếu `Child` override method `greet()` của `Parent`, biểu thức `parentReference.greet()` vẫn chạy `Child.greet()` khi receiver thực tế là `Child`. Đây là **virtual dispatch**.
+Java normally selects the implementation of an **overridable instance method** based on the runtime type of the receiving object (*receiver*). For instance, if `Child` overrides `greet()` from `Parent`, `parentReference.greet()` still executes `Child.greet()` when the actual receiver is a `Child`. That is **virtual dispatch**.
 
-Nhưng trong thân lớp `Child`, biểu thức `super.greet()` có ý nghĩa khác: nó không yêu cầu JVM tìm override cuối cùng trên receiver, mà thực hiện lời gọi đặc biệt theo ngữ cảnh lớp đang gọi. Bytecode JVM sử dụng `invokespecial` cho những trường hợp như gọi implementation của superclass, một số lời gọi private và khởi tạo đối tượng.
+Inside the body of `Child`, however, the expression `super.greet()` has a different meaning: it does not ask the JVM to find the most specific override on the receiver, but instead performs a special invocation in the context of the calling class. JVM bytecode uses `invokespecial` for cases such as invoking a superclass implementation, certain private invocations, and object initialization.
 
-API công khai `java.lang.invoke.MethodHandles.Lookup` cung cấp hai factory để tạo handle có ngữ nghĩa đặc biệt này:
+The public `java.lang.invoke.MethodHandles.Lookup` API provides two factories for creating handles with these special semantics:
 
-- `findSpecial(refc, name, type, specialCaller)`: tìm member theo tên và `MethodType`, tạo handle có hành vi tương tự `invokespecial` từ lớp `specialCaller`.
-- `unreflectSpecial(method, specialCaller)`: nhận đối tượng `java.lang.reflect.Method` đã được tìm trước đó, tạo handle với cùng ngữ nghĩa lời gọi đặc biệt.
+- `findSpecial(refc, name, type, specialCaller)`: looks up a member by name and `MethodType`, creating a handle behaving like `invokespecial` from class `specialCaller`.
+- `unreflectSpecial(method, specialCaller)`: accepts an already-obtained `java.lang.reflect.Method` and creates a handle with the same special invocation semantics.
 
-Hai API **không đơn giản là phiên bản nhanh hơn của `findVirtual()`**. Chúng thay đổi cách chọn implementation, đồng thời yêu cầu kiểm tra quyền truy cập chặt chẽ khi tạo handle.
+These two APIs **are not simply faster versions of `findVirtual()`**. They change how the implementation is selected while enforcing strict access checks when creating the handle.
 
-Bài này nằm trong chương **Lookup và adapter** của mô-đun **JAVA_VERSION_JAVA18**. Mô-đun nghiên cứu những kiến thức từ Java 18 còn có ích trên JDK hiện đại, đặc biệt là kiểm chứng các hợp đồng của Reflection và MethodHandle. Các API và quy tắc trong bài vẫn được hỗ trợ ở JDK hiện hành; không dựa vào quyền truy cập legacy hay chi tiết triển khai JVM cũ.
+This lesson belongs to the **Lookup and Adapters** chapter of module **JAVA_VERSION_JAVA18**. The module covers Java 18 concepts that remain useful on modern JDKs, especially verifying Reflection and MethodHandle contracts. The APIs and rules in this lesson remain supported on current JDKs; it does not rely on legacy access tricks or old JVM implementation details.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `findVirtual`/`unreflect` với `findSpecial`/`unreflectSpecial` qua dispatch thực tế.
-2. Hiểu vai trò riêng của `refc`, `type` và `specialCaller`.
-3. Giải thích vì sao một special handle thường có receiver type là `specialCaller`, không phải `refc`.
-4. Tạo một lời gọi tương đương `super.method(...)` từ lookup có quyền hợp lệ.
-5. Gọi một interface default method theo kiểu đặc biệt khi lớp triển khai đã override.
-6. Dùng `MethodType` và `invokeExact` chính xác, phân biệt lỗi access và lỗi call-site type.
-7. Đánh giá khi nào nên dùng lời gọi đặc biệt và khi nào nên ưu tiên API thông thường.
+1. Distinguish `findVirtual`/`unreflect` from `findSpecial`/`unreflectSpecial` via actual runtime dispatch.
+2. Understand the distinct roles of `refc`, `type`, and `specialCaller`.
+3. Explain why a special handle typically has receiver type `specialCaller` rather than `refc`.
+4. Construct an invocation equivalent to `super.method(...)` from a validly privileged lookup.
+5. Perform a special invocation of an interface default method when an implementing class overrides it.
+6. Use `MethodType` and `invokeExact` accurately, separating access errors from call-site type errors.
+7. Evaluate when to use special invocation and when to prefer ordinary APIs.
 
-## 2. Năm cách gọi dễ bị nhầm với nhau
+## 2. Five Easily Confused Invocation Forms
 
-Giả sử lớp `Base` có method `label(String)` và `Child` override method đó.
+Suppose `Base` declares `label(String)` and `Child` overrides that method.
 
-| Cách lấy handle/lời gọi | Cơ chế chọn implementation | Trường hợp điển hình |
+| How the Handle/Call Is Obtained | Implementation Selection Mechanism | Typical Use Case |
 | --- | --- | --- |
-| `receiver.label("x")` | Virtual dispatch theo kiểu runtime của receiver | Java code thông thường |
-| `lookup.findVirtual(Base.class, "label", mt)` | Virtual dispatch: override trên receiver vẫn được tôn trọng | Bộ gọi phương thức instance động |
-| `lookup.unreflect(baseMethod)` | Với method virtual, override vẫn được tôn trọng | Chuyển một `Method` thành handle thông thường |
-| `lookup.findSpecial(Base.class, "label", mt, Child.class)` | Mô phỏng `invokespecial` từ `Child`; không chạy override chỉ vì receiver là subclass | Tương đương ngữ nghĩa `super.label(...)` ở ngữ cảnh hợp lệ |
-| `lookup.unreflectSpecial(baseMethod, Child.class)` | Cùng hướng dispatch đặc biệt, bắt đầu từ `Method` đã có | Tích hợp Reflection → MethodHandle cần super/default invocation |
+| `receiver.label("x")` | Virtual dispatch by runtime type of receiver | Regular Java code |
+| `lookup.findVirtual(Base.class, "label", mt)` | Virtual dispatch: overrides on receiver are still honored | Dynamic instance method invokers |
+| `lookup.unreflect(baseMethod)` | For virtual methods, overrides are still honored | Converting a `Method` into a normal handle |
+| `lookup.findSpecial(Base.class, "label", mt, Child.class)` | Emulates `invokespecial` from `Child`; does not dispatch to subclass overrides just because receiver is a subclass | Equivalent to `super.label(...)` semantics in a valid context |
+| `lookup.unreflectSpecial(baseMethod, Child.class)` | Same special dispatch direction, starting from an existing `Method` | Reflection → MethodHandle integration needing super/default invocation |
 
-Từ “early-bound” trong tài liệu `findSpecial` đề cập việc lựa chọn implementation không phụ thuộc vào override trên receiver như virtual dispatch. Nó **không có nghĩa** là bỏ kiểm tra kiểu, bỏ quy tắc access hay có thể nhảy tự do tới bất kỳ method private nào.
+The term "early-bound" in the `findSpecial` documentation refers to implementation selection not depending on receiver overrides the way virtual dispatch does. It **does not mean** skipping type checks, bypassing access rules, or jumping freely to arbitrary private methods.
 
 ```mermaid
 flowchart TD
-    A["Receiver runtime: GrandChild"] --> B{"Cách gọi"}
+    A["Runtime receiver: GrandChild"] --> B{"Invocation kind"}
     B --> C["findVirtual / unreflect"]
     B --> D["findSpecial / unreflectSpecial"]
-    C --> E["Tìm override theo receiver"]
+    C --> E["Find override by receiver"]
     E --> F["GrandChild.label(...)"]
-    D --> G["Ngữ nghĩa invokespecial từ Child"]
+    D --> G["invokespecial semantics from Child"]
     G --> H["Base.label(...)"]
 ```
 
-Sơ đồ giả định `Child extends Base` trực tiếp và cả `Child`, `GrandChild` override `label`. Nếu chuỗi kế thừa phức tạp hơn, JVM còn áp dụng quy tắc chọn method của `invokespecial`; đừng hiểu `refc` là một công tắc luôn gọi đúng method khai báo trong bất kỳ tổ tiên xa nào.
+The diagram assumes `Child extends Base` directly and both `Child` and `GrandChild` override `label`. In deeper inheritance hierarchies, the JVM also applies `invokespecial`'s method selection rules; do not treat `refc` as a switch that always invokes the exact method declared on any distant ancestor.
 
-## 3. Phân tích chữ ký `findSpecial` và `unreflectSpecial`
+## 3. Dissecting the Signatures of `findSpecial` and `unreflectSpecial`
 
 ### 3.1. `findSpecial`
 
@@ -67,18 +67,18 @@ MethodHandle findSpecial(
 ) throws NoSuchMethodException, IllegalAccessException;
 ```
 
-Ý nghĩa tham số:
+Parameter meanings:
 
-- `refc`: lớp/interface được dùng làm điểm tham chiếu để phân giải method.
-- `name`: tên method instance cần gọi, ví dụ `"label"`.
-- `type`: kiểu trả về và các **tham số khai báo của method**, **chưa bao gồm receiver**.
-- `specialCaller`: lớp được giả định là nơi phát sinh bytecode `invokespecial`, nên quyết định ngữ cảnh special invocation và kiểm tra access.
+- `refc`: class or interface used as the reference point to resolve the method.
+- `name`: name of the instance method to invoke, e.g. `"label"`.
+- `type`: return type and **declared parameters of the method**, **excluding the receiver**.
+- `specialCaller`: class presumed to contain the `invokespecial` bytecode instruction, determining the special invocation context and access checks.
 
-Ví dụ `Base.label(String)` trả `String`:
+Example where `Base.label(String)` returns `String`:
 
 ```java
 MethodType declared = MethodType.methodType(String.class, String.class);
-// (String)String: chỉ gồm tham số String và kết quả String.
+// (String)String: includes only the String parameter and String result.
 
 MethodHandle special = lookup.findSpecial(
         Base.class,
@@ -86,12 +86,12 @@ MethodHandle special = lookup.findSpecial(
         declared,
         Child.class
 );
-// Kiểu handle thường là (Child,String)String.
+// Handle type is typically (Child,String)String.
 ```
 
-Điều này khác `findVirtual(Base.class, ...)`, nơi handle thông thường có kiểu `(Base,String)String`.
+This differs from `findVirtual(Base.class, ...)`, where the handle typically has type `(Base,String)String`.
 
-**Không** truyền receiver vào `MethodType` của `findSpecial`; lookup tự thêm receiver bị ràng buộc khi tạo handle. Nhưng khi gọi `invokeExact`, receiver trở thành **đối số đầu tiên** và phải có đúng kiểu tĩnh theo `handle.type()`.
+**Do not** include the receiver in the `MethodType` passed to `findSpecial`; the lookup adds the constrained receiver itself when constructing the handle. When calling `invokeExact`, however, the receiver becomes the **first argument** and must have the exact static type matching `handle.type()`.
 
 ### 3.2. `unreflectSpecial`
 
@@ -102,31 +102,31 @@ MethodHandle unreflectSpecial(
 ) throws IllegalAccessException;
 ```
 
-API này nhận trực tiếp `Method` của Core Reflection thay vì tra cứu lại bằng tên và kiểu. Nó cũng mô phỏng `invokespecial` từ `specialCaller` và tạo handle có receiver bị ràng buộc tương ứng.
+This API directly accepts a Core Reflection `Method` instead of looking it up again by name and type. It likewise emulates `invokespecial` from `specialCaller` and produces a handle with the corresponding constrained receiver.
 
 ```java
 Method reflected = Base.class.getMethod("label", String.class);
 MethodHandle special = lookup.unreflectSpecial(reflected, Child.class);
 ```
 
-Lưu ý: `Method.invoke(receiver, args)` và `Lookup.unreflect(reflected)` với method virtual **vẫn thực hiện virtual dispatch**. Chỉ vì bạn có `Method` khai báo trong `Base` không có nghĩa một lời gọi Reflection thông thường sẽ bỏ qua override ở `GrandChild`.
+Note: `Method.invoke(receiver, args)` and `Lookup.unreflect(reflected)` on a virtual method **still perform virtual dispatch**. Simply holding a `Method` declared on `Base` does not cause a normal Reflection call to skip overrides in `GrandChild`.
 
-### 3.3. Quyền tạo handle không phải quyền gọi tùy ý
+### 3.3. Handle-Creation Privileges Do Not Grant Arbitrary Invocation
 
-Theo đặc tả hiện hành, cả hai factory special đều yêu cầu `specialCaller` **trùng lookup class** và lookup có **quyền PRIVATE** cần thiết. Sau đó JVM còn kiểm tra quan hệ lớp/interface, khả năng truy cập method và tính hợp lệ của special invocation.
+Under the current specification, both special factories require `specialCaller` to **match the lookup class** and the lookup to hold the required **`PRIVATE` privilege**. The JVM then checks class/interface relationships, method accessibility, and validity of the special invocation.
 
-Vì vậy:
+Therefore:
 
-- `MethodHandles.lookup()` được tạo **bên trong `Child`** có lookup class là `Child` và thường có đầy đủ quyền private của lớp đó.
-- `MethodHandles.lookup()` được tạo **trong một lớp khác** không thể tự tuyên bố `specialCaller = Child.class` để giả làm `Child`.
-- `MethodHandles.publicLookup()` không có quyền private phù hợp để tạo special handle kiểu này.
-- Nếu library thật sự cần lookup ở một lớp khác, `privateLookupIn` là API hợp lệ khi module và quyền truy cập cho phép, nhưng không phải lối tắt vượt qua strong encapsulation.
+- `MethodHandles.lookup()` created **inside `Child`** has lookup class `Child` and normally has full private privileges for that class.
+- `MethodHandles.lookup()` created **in another class** cannot simply claim `specialCaller = Child.class` to impersonate `Child`.
+- `MethodHandles.publicLookup()` lacks the private privileges required to create such special handles.
+- If a library genuinely needs a lookup on another class, `privateLookupIn` is the valid API when module and access rules allow it, though it is not a shortcut past strong encapsulation.
 
-Handle đã tạo thành công có thể được truyền tới nơi khác để gọi. Việc **kiểm tra quyền truy cập member chủ yếu diễn ra lúc tạo handle**; vì vậy đừng phát tán special handle truy cập member nhạy cảm cho code không đáng tin cậy.
+A handle that has been successfully created can be passed elsewhere for invocation. **Member access checks occur primarily at handle creation time**; therefore do not distribute special handles accessing sensitive members to untrusted code.
 
-## 4. Ví dụ chạy được: Base → Child → GrandChild
+## 4. Runnable Example: Base → Child → GrandChild
 
-Tạo một file `SpecialDispatchDemo.java`. Mọi class con trong ví dụ được khai báo lồng nhau để bạn chỉ cần biên dịch một file.
+Create a file `SpecialDispatchDemo.java`. All helper classes in the example are nested so you only need to compile one file.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -151,7 +151,7 @@ public final class SpecialDispatchDemo {
             return "Child:" + value;
         }
 
-        // Lookup được tạo trong Child nên specialCaller = Child hợp lệ.
+        // Lookup is created inside Child, so specialCaller = Child is valid.
         public static MethodHandle superLabel() throws ReflectiveOperationException {
             return MethodHandles.lookup().findSpecial(
                     Base.class,
@@ -213,7 +213,7 @@ public final class SpecialDispatchDemo {
             action.run();
             throw new AssertionError("Expected WrongMethodTypeException");
         } catch (WrongMethodTypeException expected) {
-            // Đúng: receiver tại call site có kiểu không khớp MethodType.
+            // Expected: receiver at call site has a type not matching MethodType.
         }
     }
 
@@ -226,26 +226,26 @@ public final class SpecialDispatchDemo {
         Base asBase = new GrandChild();
         Child asChild = (Child) asBase;
 
-        // Virtual: kiểu handle là (Base,String)String.
+        // Virtual: handle type is (Base,String)String.
         MethodHandle virtual = MethodHandles.lookup().findVirtual(
                 Base.class, "label", declared
         );
 
-        // Unreflect thông thường vẫn theo virtual dispatch.
+        // Ordinary unreflect still follows virtual dispatch.
         MethodHandle unreflected = MethodHandles.lookup().unreflect(method);
 
-        // Hai special handle được tạo qua lookup CỦA Child.
+        // Two special handles created via Child's lookup.
         MethodHandle special = Child.superLabel();
         MethodHandle specialFromMethod = Child.reflectedSuperLabel(method);
 
         check(virtual.type().equals(MethodType.methodType(
                 String.class, Base.class, String.class)),
-                "Sai kiểu virtual handle");
+                "Wrong virtual handle type");
         check(special.type().equals(MethodType.methodType(
                 String.class, Child.class, String.class)),
-                "Sai kiểu special handle");
+                "Wrong special handle type");
         check(specialFromMethod.type().equals(special.type()),
-                "Hai special handle phải có cùng MethodType");
+                "Both special handles must share the same MethodType");
 
         String normal = asBase.label("Ada");
         String fromVirtual = (String) virtual.invokeExact(asBase, "Ada");
@@ -256,13 +256,13 @@ public final class SpecialDispatchDemo {
         String fromUnreflectSpecial =
                 (String) specialFromMethod.invokeExact(asChild, "Ada");
 
-        check("GrandChild:Ada".equals(normal), "Sai normal dispatch");
-        check("GrandChild:Ada".equals(fromVirtual), "Sai virtual dispatch");
-        check("GrandChild:Ada".equals(fromMethod), "Sai Method.invoke");
-        check("GrandChild:Ada".equals(fromUnreflect), "Sai unreflect");
-        check("Base:Ada".equals(fromSpecial), "Sai findSpecial");
+        check("GrandChild:Ada".equals(normal), "Wrong normal dispatch");
+        check("GrandChild:Ada".equals(fromVirtual), "Wrong virtual dispatch");
+        check("GrandChild:Ada".equals(fromMethod), "Wrong Method.invoke");
+        check("GrandChild:Ada".equals(fromUnreflect), "Wrong unreflect");
+        check("Base:Ada".equals(fromSpecial), "Wrong findSpecial");
         check("Base:Ada".equals(fromUnreflectSpecial),
-                "Sai unreflectSpecial");
+                "Wrong unreflectSpecial");
 
         System.out.println("normal=" + normal);
         System.out.println("findVirtual=" + fromVirtual);
@@ -271,21 +271,21 @@ public final class SpecialDispatchDemo {
         System.out.println("findSpecial=" + fromSpecial);
         System.out.println("unreflectSpecial=" + fromUnreflectSpecial);
 
-        // Bind receiver: kiểu mới là (String)String.
+        // Bind receiver: new type is (String)String.
         MethodHandle bound = special.bindTo(asChild);
-        check(bound.type().equals(declared), "Sai kiểu bound handle");
+        check(bound.type().equals(declared), "Wrong bound handle type");
         String fromBound = (String) bound.invokeExact("Ada");
-        check("Base:Ada".equals(fromBound), "bindTo không được đổi dispatch");
+        check("Base:Ada".equals(fromBound), "bindTo must not change dispatch");
         System.out.println("boundSpecial=" + fromBound);
 
-        // Sai kiểu tĩnh: Base không phải Child tại call site invokeExact.
+        // Wrong static type: Base is not Child at the invokeExact call site.
         expectWrongType(() -> {
             String ignored = (String) special.invokeExact(asBase, "Ada");
             System.out.println(ignored);
         });
         System.out.println("wrongReceiver=WrongMethodTypeException");
 
-        // Lookup từ lớp bao ngoài không được tự nhận specialCaller=Child.
+        // Lookup from enclosing class cannot claim specialCaller=Child.
         try {
             MethodHandles.lookup().findSpecial(
                     Base.class, "label", declared, Child.class
@@ -295,31 +295,31 @@ public final class SpecialDispatchDemo {
             System.out.println("wrongLookup=IllegalAccessException");
         }
 
-        // Default method của interface cũng có special invocation.
+        // Interface default methods also support special invocation.
         TagChild tagged = new TagChild();
         MethodHandle defaultTag = TagChild.defaultTag();
         check(defaultTag.type().equals(MethodType.methodType(
                 String.class, TagChild.class, String.class)),
-                "Sai kiểu handle của interface default");
+                "Wrong interface default handle type");
 
         String virtualTag = tagged.tag("Ada");
         String specialTag = (String) defaultTag.invokeExact(tagged, "Ada");
-        check("TagChild:Ada".equals(virtualTag), "Sai override interface");
-        check("Tagger:Ada".equals(specialTag), "Sai interface default");
+        check("TagChild:Ada".equals(virtualTag), "Wrong interface override");
+        check("Tagger:Ada".equals(specialTag), "Wrong interface default");
         System.out.println("interfaceVirtual=" + virtualTag);
         System.out.println("interfaceSpecial=" + specialTag);
     }
 }
 ```
 
-Chạy trên JDK hiện đại (không cần bật preview):
+Run on a modern JDK (no preview flags needed):
 
 ```bash
 javac --release 18 -encoding UTF-8 SpecialDispatchDemo.java
 java SpecialDispatchDemo
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 normal=GrandChild:Ada
@@ -335,13 +335,13 @@ interfaceVirtual=TagChild:Ada
 interfaceSpecial=Tagger:Ada
 ```
 
-Tất cả assertion sử dụng `AssertionError` nên việc chạy test không phụ thuộc vào flag `-ea`. Nếu kết quả khác dự kiến, kiểm tra phiên bản JDK, file source và `MethodType` trước khi suy luận về tối ưu hóa JIT.
+All assertions throw `AssertionError`, so running the tests does not depend on the `-ea` flag. If output differs from expectations, check your JDK version, source file, and `MethodType` before speculating about JIT optimizations.
 
-## 5. Diễn giải từng kết quả
+## 5. Interpreting Each Result
 
-### 5.1. Virtual dispatch chọn `GrandChild.label`
+### 5.1. Virtual Dispatch Selects `GrandChild.label`
 
-Mặc dù `asBase` có kiểu tĩnh `Base`, đối tượng runtime được tạo bằng `new GrandChild()`. Vì thế:
+Even though `asBase` has static type `Base`, the runtime object was created with `new GrandChild()`. Therefore:
 
 ```java
 Base asBase = new GrandChild();
@@ -349,11 +349,11 @@ String value = asBase.label("Ada");
 // GrandChild:Ada
 ```
 
-`MethodHandles.lookup().findVirtual(Base.class, "label", declared)` tạo handle có receiver type `Base`, nhưng khi gọi với một `GrandChild`, nó vẫn chọn override của `GrandChild`. `Method.invoke` và `Lookup.unreflect` trên method virtual của `Base` cũng tôn trọng overriding.
+`MethodHandles.lookup().findVirtual(Base.class, "label", declared)` produces a handle whose receiver type is `Base`, yet when invoked with a `GrandChild`, it still selects `GrandChild`'s override. `Method.invoke` and `Lookup.unreflect` on `Base`'s virtual method also honor overriding.
 
-### 5.2. Special invocation bỏ qua override trên receiver
+### 5.2. Special Invocation Bypasses Overrides on the Receiver
 
-`Child.superLabel()` tạo handle từ lookup của `Child`, với `refc=Base.class` và `specialCaller=Child.class`. Dùng receiver runtime `GrandChild` vẫn cho ra `Base:Ada`:
+`Child.superLabel()` creates a handle from `Child`'s lookup, with `refc=Base.class` and `specialCaller=Child.class`. Using runtime receiver `GrandChild` still yields `Base:Ada`:
 
 ```java
 Child asChild = new GrandChild();
@@ -362,13 +362,13 @@ String value = (String) special.invokeExact(asChild, "Ada");
 // Base:Ada
 ```
 
-Ngữ nghĩa tương tự khi code **trong `Child`** viết `super.label("Ada")`: bỏ qua `Child.label` và các override ở subclass của receiver để gọi implementation phía superclass theo quy tắc `invokespecial`.
+The semantics mirror writing `super.label("Ada")` in code **inside `Child`**: skipping `Child.label` and subclass overrides on the receiver to invoke the superclass implementation under `invokespecial` rules.
 
-Quan trọng: handle đặc biệt không làm method của `GrandChild` bị xóa, không thay đổi kiểu runtime của receiver, không can thiệp vĩnh viễn vào cơ chế virtual dispatch. Nó chỉ định **đường gọi riêng** cho lời gọi qua handle đó.
+Important: the special handle does not remove `GrandChild`'s method, alter the receiver's runtime type, or permanently interfere with virtual dispatch. It merely specifies a **separate invocation path** for calls through that handle.
 
-### 5.3. `unreflectSpecial` không phải `Method.invoke`
+### 5.3. `unreflectSpecial` Is Not `Method.invoke`
 
-Từ một `Method` cùng trỏ tới `Base.label`:
+Starting from the same `Method` pointing to `Base.label`:
 
 ```java
 Method m = Base.class.getMethod("label", String.class);
@@ -377,21 +377,21 @@ MethodHandle virtual = MethodHandles.lookup().unreflect(m);
 MethodHandle special = Child.reflectedSuperLabel(m);
 ```
 
-- `virtual` gọi override trên receiver thực tế: `GrandChild:Ada`.
-- `special` mô phỏng `invokespecial` từ `Child`: `Base:Ada`.
+- `virtual` calls the override on the actual receiver: `GrandChild:Ada`.
+- `special` emulates `invokespecial` from `Child`: `Base:Ada`.
 
-Truyền `m` vào `unreflectSpecial` **không làm cho mọi method gọi bằng Reflection chuyển thành special**. Việc chọn factory nào là quyết định riêng của mã tích hợp.
+Passing `m` to `unreflectSpecial` **does not turn all Reflection method calls into special calls**. Choosing which factory to use is a deliberate choice of the integration code.
 
-### 5.4. `bindTo` đổi chữ ký, không đổi implementation
+### 5.4. `bindTo` Changes the Signature, Not the Implementation
 
-Với `special.type() == (Child,String)String`, `special.bindTo(asChild)` trả handle mới có kiểu `(String)String`. Receiver đã được gắn vào handle; việc gọi method gốc vẫn giữ special invocation. Nếu muốn virtual dispatch thì phải tạo **virtual handle** ngay từ đầu.
+With `special.type() == (Child,String)String`, `special.bindTo(asChild)` returns a new handle of type `(String)String`. The receiver is bound into the handle; invoking the target method still uses special invocation. If you want virtual dispatch, you must create a **virtual handle** from the start.
 
-## 6. Vai trò của `specialCaller` và quyền của `Lookup`
+## 6. Role of `specialCaller` and `Lookup` Privileges
 
-Đây là điểm dễ gây nhầm nhất trong hai API. `specialCaller` **không phải** một tham số cho phép chọn bất kỳ lớp nào. Nó thể hiện lớp được giả định chứa vị trí gọi `invokespecial`. JVM kiểm tra rằng lookup thực sự có quyền đóng vai lớp ấy.
+This is the most easily misunderstood detail of both APIs. `specialCaller` **is not** a parameter allowing you to pick any arbitrary class. It represents the class assumed to contain the `invokespecial` call site. The JVM verifies that the lookup actually has authority to act on behalf of that class.
 
 ```java
-// Hợp lệ khi thực hiện từ code BÊN TRONG Child:
+// Valid when executed from code INSIDE Child:
 MethodHandles.lookup().findSpecial(
         Base.class,
         "label",
@@ -400,11 +400,11 @@ MethodHandles.lookup().findSpecial(
 );
 ```
 
-Trong chương trình, `Child.superLabel()` là static factory nằm trong chính lớp `Child`. Khi gọi `MethodHandles.lookup()` tại đây, lookup class là `Child`.
+In the program, `Child.superLabel()` is a static factory inside `Child` itself. When `MethodHandles.lookup()` runs there, the lookup class is `Child`.
 
-Nếu thực hiện lời gọi tương tự trong `SpecialDispatchDemo.main`, lookup class là `SpecialDispatchDemo`, **không phải `Child`**. Vì special caller khác lookup class nên có thể nhận `IllegalAccessException` ngay tại bước tạo handle, kể cả `Base.label` public.
+If the same call were executed in `SpecialDispatchDemo.main`, the lookup class would be `SpecialDispatchDemo`, **not `Child`**. Because `specialCaller` differs from the lookup class, it can throw `IllegalAccessException` right at handle creation time, even though `Base.label` is public.
 
-### 6.1. Nhận diện lookup class và quyền
+### 6.1. Identifying the Lookup Class and Privileges
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -413,13 +413,13 @@ System.out.println(lookup.hasFullPrivilegeAccess());
 System.out.println(lookup.lookupModes());
 ```
 
-`lookupClass()` chỉ ra lớp mà quyền lookup được xét theo đó. `hasFullPrivilegeAccess()` và `lookupModes()` giúp chẩn đoán nhưng **không phải lời cam kết** rằng mọi method của mọi module đều có thể bị gọi bằng `findSpecial`.
+`lookupClass()` identifies the class against which lookup privileges are evaluated. `hasFullPrivilegeAccess()` and `lookupModes()` assist diagnostics, yet **are not a guarantee** that every method of every module can be called via `findSpecial`.
 
-`publicLookup()` chỉ có quyền truy cập public phù hợp; nó không phải cách tạo special handle cho tùy ý superclass. `lookup.in(OtherClass.class)` cũng không đơn giản là đổi tên lookup mà giữ nguyên toàn bộ quyền private.
+`publicLookup()` has only appropriate public access; it cannot create special handles for arbitrary superclasses. Nor does `lookup.in(OtherClass.class)` simply rename the lookup while preserving all private privileges.
 
-### 6.2. `privateLookupIn` và named module
+### 6.2. `privateLookupIn` and Named Modules
 
-Trong trường hợp có quyền hợp pháp, có thể lấy một lookup mang danh tính class đích:
+Where legally authorized, you can obtain a lookup bearing the target class's identity:
 
 ```java
 MethodHandles.Lookup childLookup =
@@ -429,29 +429,29 @@ MethodHandles.Lookup childLookup =
         );
 ```
 
-Vì các lớp trong ví dụ cùng nest/module, cách này có thể được áp dụng trong phạm vi quyền phù hợp. Với class thuộc **module khác**, `privateLookupIn` còn phải tuân theo quan hệ đọc module và yêu cầu package được mở đúng module caller. Không tự gắn `--add-opens` rộng rãi rồi coi đó là cơ chế vượt quyền chuẩn.
+Because the classes in this example share the same nest/module, this works within appropriate privilege bounds. For classes in **another module**, `privateLookupIn` must also obey module readability and require the package to be opened to the calling module. Do not add broad `--add-opens` flags and treat them as a standard privilege-bypass mechanism.
 
-Sau khi có `childLookup` thực sự đủ quyền PRIVATE và lookup class là `Child`, mới cân nhắc gọi `childLookup.findSpecial(...)` với `specialCaller=Child.class`. Đối với một public method, factory public/virtual thường đơn giản và an toàn hơn.
+Only after obtaining a `childLookup` that genuinely holds `PRIVATE` access and lookup class `Child` should you consider calling `childLookup.findSpecial(...)` with `specialCaller=Child.class`. For a public method, a public/virtual factory is normally simpler and safer.
 
-### 6.3. Truyền special handle ra ngoài là cấp một khả năng
+### 6.3. Handing Out a Special Handle Grants a Capability
 
-Các kiểm tra quyền truy cập thành viên được thực hiện khi tạo handle. Một object `MethodHandle` được đưa cho module khác có thể cho phép module đó gọi hành vi mà nó không tự lookup được. Vì vậy, hãy hạn chế nơi lưu/truyền handle được tạo bằng lookup có private access.
+Member access checks are performed when creating the handle. A `MethodHandle` object passed to another module can let that module invoke behavior it could not look up on its own. Therefore, restrict where handles created with private-access lookups are stored or passed.
 
-Đây không phải lỗ hổng trong Java: đó là mô hình *capability* có chủ đích. Ứng dụng phải giữ ranh giới tin cậy cho việc công bố handle.
+This is not a vulnerability in Java: it is an intentional *capability* model. Applications must maintain trust boundaries around exposing handles.
 
-## 7. Interface default method: khi override che mất implementation mặc định
+## 7. Interface Default Methods: When an Override Hides the Default Implementation
 
-Một interface có thể cung cấp method `default`. Lớp triển khai có thể override method đó. Lời gọi thông thường:
+An interface can provide a `default` method. An implementing class can override it. A normal invocation:
 
 ```java
 TagChild tagged = new TagChild();
 String a = tagged.tag("Ada");  // TagChild:Ada
 ```
 
-sẽ chọn override của lớp. Tuy nhiên, nếu special caller được phép gọi default method của direct superinterface, `findSpecial` có thể đại diện cho lời gọi tương tự `Tagger.super.tag("Ada")`:
+selects the class's override. However, if the special caller is permitted to invoke a direct superinterface's default method, `findSpecial` can represent the call equivalent to `Tagger.super.tag("Ada")`:
 
 ```java
-// Trong TagChild:
+// Inside TagChild:
 MethodHandle handle = MethodHandles.lookup().findSpecial(
         Tagger.class,
         "tag",
@@ -459,102 +459,102 @@ MethodHandle handle = MethodHandles.lookup().findSpecial(
         TagChild.class
 );
 
-// Handle có receiver TagChild đứng trước tham số String.
+// Handle places the TagChild receiver before the String parameter.
 String value = (String) handle.invokeExact(new TagChild(), "Ada");
 // Tagger:Ada
 ```
 
-Thực tế, các proxy, framework dispatch hoặc bộ kết hợp hành vi có thể cần gọi đúng default implementation thay vì override hiện tại. Tuy nhiên, special dispatch vẫn chịu quy tắc `invokespecial` của JVM, bao gồm yêu cầu về quan hệ lớp/interface và khả năng truy cập. Không thể chọn tùy ý một interface không nằm trong quan hệ hợp lệ.
+In practice, proxies, dispatch frameworks, or behavior combinators may need to invoke the exact default implementation rather than the current override. Still, special dispatch remains bound by JVM `invokespecial` rules, including valid class/interface relationships and accessibility. You cannot arbitrarily choose an interface that is not in a valid relationship.
 
-Nếu có nhiều interface cung cấp default method xung đột, mã Java thông thường buộc lớp triển khai giải quyết xung đột theo quy tắc ngôn ngữ. Không nên dùng special handle như cách tùy tiện vượt qua những quy tắc đó.
+If multiple interfaces supply conflicting default methods, normal Java code forces the implementing class to resolve the conflict under language rules. Do not use special handles as an arbitrary way to bypass those rules.
 
-## 8. Cẩn thận với superclass xa và ngữ nghĩa `invokespecial`
+## 8. Beware Distant Superclasses and `invokespecial` Semantics
 
-Một trực giác sai là: “truyền class nào vào `refc` thì chắc chắn chạy trực tiếp implementation khai báo trong class đó”. Đặc tả `findSpecial` nói rằng handle phải hành xử như bytecode `invokespecial` từ `specialCaller`; quy tắc JVM có thể chọn implementation ở **direct superclass** trong các trường hợp có `ACC_SUPER`.
+A false intuition is: "whichever class I pass as `refc`, the implementation declared directly in that class will definitely run." The `findSpecial` specification states that the handle behaves like an `invokespecial` bytecode instruction from `specialCaller`; JVM rules may select an implementation in a **direct superclass** in cases governed by `ACC_SUPER`.
 
-Ví dụ hình dung:
+Consider the picture:
 
 ```text
 Root
   ^
-Middle (override method)
+Middle (overrides method)
   ^
 Leaf (specialCaller = Leaf)
 ```
 
-Nếu từ `Leaf` tham chiếu một method của `Root` bằng special invocation, đừng mặc định rằng `Middle` sẽ bị bỏ qua và `Root` chắc chắn được gọi. Tùy cấu trúc và quy tắc phân giải `invokespecial`, implementation được chọn có thể là `Middle`. Đây cũng là lý do Javadoc `findSpecial` mô tả hành vi dựa trên ngữ cảnh `specialCaller` thay vì hứa gọi đúng một “declaring method” bất kể quan hệ kế thừa.
+If `Leaf` references a method of `Root` via special invocation, do not assume `Middle` will be skipped and `Root` will definitely be called. Depending on structure and `invokespecial` resolution rules, the chosen implementation may be `Middle`. That is why the `findSpecial` Javadoc describes behavior in terms of the `specialCaller` context rather than promising to invoke a specific "declaring method" regardless of inheritance relationships.
 
-Với use case thông thường, hãy biểu diễn rõ lời gọi `super.method(...)` từ lớp con trực tiếp hoặc một default method có quan hệ hợp lệ; viết test kết quả khi cây kế thừa thay đổi.
+For normal use cases, explicitly express `super.method(...)` from a direct subclass or a validly related default method; write tests verifying results whenever the inheritance hierarchy changes.
 
-## 9. `invokeExact` và receiver type vẫn phải khớp
+## 9. `invokeExact` and the Receiver Type Must Still Match
 
-Khi bạn đã tạo special handle, việc gọi nó vẫn tuân theo `MethodHandle.type()`. Với ví dụ:
+Once you have created a special handle, invoking it still follows `MethodHandle.type()`. For our example:
 
 ```java
 MethodHandle special = Child.superLabel();
 // special.type() == (Child,String)String
 ```
 
-Lời gọi đúng:
+Valid call:
 
 ```java
 Child receiver = new GrandChild();
 String result = (String) special.invokeExact(receiver, "Ada");
 ```
 
-Lời gọi sai dù receiver runtime cũng là `GrandChild`:
+Invalid call, even though the runtime receiver is still `GrandChild`:
 
 ```java
 Base receiver = new GrandChild();
 String result = (String) special.invokeExact(receiver, "Ada");
-// Call site: (Base,String)String, khác handle.type().
+// Call site: (Base,String)String, which differs from handle.type().
 ```
 
-Kết quả là `WrongMethodTypeException`, không phải `IllegalAccessException`. Lỗi đầu xảy ra lúc gọi do lệch `MethodType`, trong khi lỗi access chủ yếu phát sinh lúc tạo special handle.
+The result is `WrongMethodTypeException`, not `IllegalAccessException`. The first occurs at invocation time due to a `MethodType` mismatch, whereas access errors occur primarily when creating the special handle.
 
-Nếu muốn hỗ trợ receiver có kiểu tĩnh `Base` nhưng vẫn giữ special behavior, phải có phép thích nghi hợp lệ và kiểm tra receiver thực tế:
+If you need to accept a receiver with static type `Base` while keeping special behavior, you must apply a valid adaptation and check the runtime receiver:
 
 ```java
 MethodHandle adapted = special.asType(MethodType.methodType(
         String.class, Base.class, String.class
 ));
 
-Base receiver = new GrandChild(); // Runtime vẫn là Child.
+Base receiver = new GrandChild(); // Runtime type is still Child.
 String value = (String) adapted.invokeExact(receiver, "Ada");
 // Base:Ada
 ```
 
-Adapter có thể thực hiện cast runtime để bảo đảm receiver thích hợp. Nếu nhận một `Base` không phải `Child`, nó có thể ném `ClassCastException`. `asType` điều chỉnh kiểu lời gọi, **không** thay đổi method implementation đã chọn bởi special invocation.
+The adapter may perform a runtime cast to ensure an appropriate receiver. If it receives a `Base` that is not a `Child`, it can throw `ClassCastException`. `asType` adjusts the invocation type; it **does not** change the method implementation chosen by special invocation.
 
-## 10. Những lỗi thường gặp và cách phân biệt
+## 10. Common Errors and How to Distinguish Them
 
-| Triệu chứng | Nơi xảy ra | Nguyên nhân/giải pháp |
+| Symptom | Where It Occurs | Cause / Solution |
 | --- | --- | --- |
-| `NoSuchMethodException` khi `findSpecial` | Tạo handle | Sai tên/chữ ký hoặc không có method phù hợp; kiểm tra `MethodType` không chứa receiver |
-| `IllegalAccessException` khi `findSpecial` | Tạo handle | `specialCaller` không phù hợp lookup class, thiếu PRIVATE access hoặc quan hệ/access không hợp lệ |
-| `IllegalAccessException` khi `unreflectSpecial` | Tạo handle | Lookup thiếu quyền gọi đặc biệt đối với `Method` hoặc `specialCaller` |
-| `WrongMethodTypeException` khi `invokeExact` | Gọi handle | Kiểu tĩnh receiver, tham số hoặc kiểu trả về tại call site khác `handle.type()` |
-| `ClassCastException` khi dùng adapter `asType` | Gọi handle | Object runtime không cast được thành kiểu receiver/tham số của target |
-| Kết quả vẫn là override subclass | Chọn factory | Có thể đang dùng `findVirtual`, `unreflect` hoặc `Method.invoke` thay vì special |
-| Kết quả là method ở direct superclass, không phải tổ tiên xa được ghi trong `refc` | Phân giải `invokespecial` | Kiểm tra quy tắc chọn implementation và cấu trúc cây kế thừa |
-| Gọi `"<init>"` bằng `findSpecial` không được | Tạo handle | Dùng `findConstructor` để tạo constructor handle |
-| Quyền module chặn tạo private lookup | Tạo lookup | Kiểm tra `privateLookupIn`, module readability và `opens`; ưu tiên public API |
+| `NoSuchMethodException` on `findSpecial` | Handle creation | Wrong name/signature or no matching method; check that `MethodType` excludes receiver |
+| `IllegalAccessException` on `findSpecial` | Handle creation | `specialCaller` does not match lookup class, lacks `PRIVATE` access, or invalid relation/access |
+| `IllegalAccessException` on `unreflectSpecial` | Handle creation | Lookup lacks special-invocation privileges for the `Method` or `specialCaller` |
+| `WrongMethodTypeException` on `invokeExact` | Handle invocation | Static receiver, parameter, or return type at call site differs from `handle.type()` |
+| `ClassCastException` when using `asType` adapter | Handle invocation | Runtime object cannot be cast to target receiver/parameter type |
+| Result is still the subclass override | Factory choice | Likely used `findVirtual`, `unreflect`, or `Method.invoke` instead of special |
+| Result is a direct superclass method rather than distant ancestor in `refc` | `invokespecial` resolution | Check implementation selection rules and inheritance hierarchy |
+| Calling `"<init>"` with `findSpecial` fails | Handle creation | Use `findConstructor` to create constructor handles |
+| Module permissions block creating private lookup | Lookup creation | Check `privateLookupIn`, module readability, and `opens`; prefer public APIs |
 
-### 10.1. `findSpecial` không phải cách gọi constructor
+### 10.1. `findSpecial` Is Not How You Invoke Constructors
 
-Mặc dù bytecode `invokespecial` cũng liên quan tới constructor, `findSpecial` **không nhận tên JVM `"<init>"` để tạo constructor handle**. API đúng cho trường hợp khởi tạo là `findConstructor(refc, methodType(void.class, ...))`. Hai mục đích phải được phân biệt.
+Although the `invokespecial` bytecode is also used for constructors, `findSpecial` **does not accept the JVM name `"<init>"` to create constructor handles**. The right API for instantiation is `findConstructor(refc, methodType(void.class, ...))`. Keep the two purposes distinct.
 
-### 10.2. Không gọi `setAccessible(true)` một cách mù quáng
+### 10.2. Do Not Call `setAccessible(true)` Blindly
 
-`Method` thu được bằng Core Reflection không tự động cho phép special invocation. `unreflectSpecial` vẫn chịu quyền của lookup và quy tắc special caller. `setAccessible(true)` có thể thất bại dưới JPMS strong encapsulation, và không làm cho một caller không hợp lệ trở thành người gọi `super` hợp lệ.
+A `Method` obtained via Core Reflection does not automatically allow special invocation. `unreflectSpecial` remains subject to lookup privileges and special-caller rules. `setAccessible(true)` can fail under JPMS strong encapsulation and never turns an invalid caller into a valid `super` caller.
 
-### 10.3. Không nhầm lỗi target với lỗi lookup
+### 10.3. Do Not Confuse Target Errors With Lookup Errors
 
-Handle được tạo thành công không có nghĩa method đích luôn thành công. Nếu body `Base.label` ném `IllegalStateException` hoặc exception khác, lời gọi MethodHandle truyền nguyên nhân theo hợp đồng của target, không tự bọc trong `InvocationTargetException` như `Method.invoke`.
+Successfully creating a handle does not mean the target method will always succeed. If the body of `Base.label` throws `IllegalStateException` or another exception, invoking the `MethodHandle` propagates the cause under the target's contract, without wrapping it in `InvocationTargetException` like `Method.invoke`.
 
-## 11. Kiểm thử bằng JUnit Jupiter
+## 11. Testing With JUnit Jupiter
 
-Trong dự án có JUnit Jupiter, ngoài kiểm thử kết quả virtual/special còn phải xác nhận metadata `type()`. Ví dụ:
+In a project using JUnit Jupiter, besides verifying virtual vs. special output, also assert `type()` metadata. For example:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -634,43 +634,43 @@ class SpecialDispatchDemoTest {
 }
 ```
 
-Test trên giả định `SpecialDispatchDemo` từ phần 4 có trong test classpath; dependency JUnit Jupiter và engine đã được cấu hình trong Maven/Gradle. Với mã thư viện public, thêm test cho default method, bound/adapted handle và các trường hợp module access thực tế nếu có.
+The tests above assume `SpecialDispatchDemo` from section 4 is on the test classpath and that the JUnit Jupiter API and engine dependencies are configured in Maven/Gradle. For public library code, add tests for default methods, bound/adapted handles, and actual module-access configurations if applicable.
 
-## 12. Quy trình chẩn đoán khi triển khai
+## 12. Diagnostic Workflow During Implementation
 
-Khi tạo hoặc dùng special handle trong code động:
+When creating or using special handles in dynamic code:
 
-1. **Xác định mục tiêu.** Thực sự cần `super`/default-method semantics, hay chỉ muốn gọi method thường? Nếu gọi thường, dùng `findVirtual`.
-2. **Xác định member.** In tên class, method và `MethodType` khai báo (không gồm receiver).
-3. **Xác định caller.** Đọc `lookup.lookupClass()` và các access mode của `Lookup`.
-4. **Kiểm tra `specialCaller`.** Có trùng lookup class và đáp ứng quan hệ lớp/interface hợp lệ không?
-5. **Tạo handle.** Phân biệt `NoSuchMethodException` với `IllegalAccessException`.
-6. **Kiểm tra `handle.type()`.** Lưu ý receiver type thực tế; không đoán theo `refc`.
-7. **Gọi thử bằng `invokeExact`.** Khớp cả receiver, tham số và kiểu trả về tại call site.
-8. **So sánh với virtual.** Chạy đối chứng `findVirtual` và `Method.invoke` với cùng receiver.
-9. **Kiểm tra kế thừa.** Nếu thêm lớp trung gian hoặc thay đổi default method, chạy lại test để không giả định sai resolution.
-10. **Đánh giá quyền.** Chỉ công bố handle tới mã được tin cậy và dùng public API nếu không thật sự cần special invocation.
+1. **Confirm the goal.** Do you genuinely need `super`/default-method semantics, or just a normal method call? For normal calls, use `findVirtual`.
+2. **Identify the member.** Print the class name, method name, and declared `MethodType` (excluding receiver).
+3. **Identify the caller.** Inspect `lookup.lookupClass()` and the access modes of `Lookup`.
+4. **Verify `specialCaller`.** Does it match the lookup class and satisfy valid class/interface relationships?
+5. **Create the handle.** Distinguish `NoSuchMethodException` from `IllegalAccessException`.
+6. **Inspect `handle.type()`.** Note the actual receiver type; do not guess based on `refc`.
+7. **Test with `invokeExact`.** Match receiver, parameters, and return type at the call site.
+8. **Compare with virtual.** Run `findVirtual` and `Method.invoke` side by side on the same receiver.
+9. **Check inheritance.** If intermediate classes are added or default methods change, re-run tests rather than assuming resolution stays fixed.
+10. **Review permissions.** Expose handles only to trusted code, and prefer public APIs when special invocation is not strictly needed.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. Sửa `GrandChild.label` trả `"NewGrandChild"`. Quan sát `findVirtual` thay đổi nhưng special handle từ `Child` vẫn trả `Base`.
-2. Bỏ override ở `GrandChild` rồi chạy lại. Virtual sẽ chọn implementation nào?
-3. Đổi `Child.superLabel()` sang gọi `findVirtual`; so sánh kiểu receiver và kết quả.
-4. Dùng `Base.class.getMethod("label", String.class)` rồi tạo cả `unreflect` và `unreflectSpecial`; ghi bảng kết quả.
-5. Gọi special handle với biến receiver khai báo `Base`; sửa bằng cast có chủ đích trước khi gọi.
-6. Thay `specialCaller` thành một class không liên quan; giải thích lỗi quyền/quan hệ.
-7. Dùng `TagChild.defaultTag()` và thử thêm một subclass của `TagChild` (bỏ `final` trước). Kiểm tra special invocation có tôn trọng override không.
-8. Thêm một lớp giữa `Base` và `Child` có override `label`; nghiên cứu lại cách `invokespecial` chọn implementation.
-9. Viết JUnit test kiểm tra ngoại lệ khi thiếu PRIVATE access trong `Lookup`.
+1. Change `GrandChild.label` to return `"NewGrandChild"`. Observe `findVirtual` changing while the special handle from `Child` still returns `Base`.
+2. Remove the override in `GrandChild` and re-run. Which implementation will virtual dispatch select?
+3. Change `Child.superLabel()` to call `findVirtual`; compare the receiver type and result.
+4. Use `Base.class.getMethod("label", String.class)` to create both `unreflect` and `unreflectSpecial`; record a table of results.
+5. Invoke the special handle with a receiver variable declared as `Base`; fix it with a deliberate cast before calling.
+6. Replace `specialCaller` with an unrelated class; explain the access/relationship error.
+7. Use `TagChild.defaultTag()` and try adding a subclass of `TagChild` (remove `final` first). Check whether special invocation honors the override.
+8. Insert a class between `Base` and `Child` that overrides `label`; revisit how `invokespecial` selects the implementation.
+9. Write a JUnit test verifying the exception thrown when `Lookup` lacks `PRIVATE` access.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [MethodHandles.Lookup — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): đặc tả `findVirtual`, `findSpecial`, `unreflect`, `unreflectSpecial`, `privateLookupIn` và yêu cầu `specialCaller`.
-- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): cách gọi `invokeExact`/`invoke`, `MethodType` của receiver và khác biệt virtual/non-virtual handle.
-- [MethodType — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): tạo và đọc chữ ký của handle.
-- [Method — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): hợp đồng `Method.invoke`, virtual dispatch và ngoại lệ.
-- [JVMS 25 — `invokespecial`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.invokespecial): ngữ nghĩa và các quy tắc chọn implementation.
-- [JLS 25 — Method Invocation](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.4): cách xác định method được gọi ở runtime, khác biệt với `super` invocation.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh Java 18; không thay đổi hợp đồng public `findSpecial` và `unreflectSpecial`.
+- [MethodHandles.Lookup — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): specification of `findVirtual`, `findSpecial`, `unreflect`, `unreflectSpecial`, `privateLookupIn`, and `specialCaller` requirements.
+- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact`/`invoke`, receiver `MethodType`, and differences between virtual and non-virtual handles.
+- [MethodType — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): creating and reading handle signatures.
+- [Method — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `Method.invoke` contract, virtual dispatch, and exceptions.
+- [JVMS 25 — `invokespecial`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.invokespecial): semantics and implementation selection rules.
+- [JLS 25 — Method Invocation](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.4): how runtime target methods are determined, vs. `super` invocation.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 context; does not alter the public contracts of `findSpecial` and `unreflectSpecial`.
 
-**Ghi nhớ:** `findVirtual`/`unreflect` tuân theo override của receiver runtime; `findSpecial`/`unreflectSpecial` mô phỏng `invokespecial` từ `specialCaller` hợp lệ và bỏ qua override theo quy tắc gọi đặc biệt. `specialCaller` phải phù hợp với lookup class có PRIVATE access; receiver type của special handle có thể là `specialCaller` thay vì `refc`. Hãy kiểm chứng `handle.type()`, chọn factory theo ngữ nghĩa mong muốn và không dùng special lookup như công cụ vượt qua giới hạn quyền truy cập.
+**Key Takeaways:** `findVirtual`/`unreflect` obey overrides on the runtime receiver; `findSpecial`/`unreflectSpecial` emulate `invokespecial` from a valid `specialCaller` and bypass overrides per special-invocation rules. `specialCaller` must align with a lookup class holding `PRIVATE` access; the special handle's receiver type may be `specialCaller` rather than `refc`. Verify `handle.type()`, select the factory matching your intended semantics, and never use special lookup as a tool to bypass access restrictions.

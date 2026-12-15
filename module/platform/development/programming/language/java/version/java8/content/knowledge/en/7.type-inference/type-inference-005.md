@@ -1,10 +1,10 @@
-# Overload mơ hồ với nhiều functional interface trong Java
+# Ambiguous Overloads with Multiple Functional Interfaces in Java
 
-## 1. Vấn đề: cùng một lambda, nhiều kiểu đích có vẻ hợp lệ
+## 1. The Problem: One Lambda, Multiple Apparently Valid Target Types
 
-Java cho phép **overload**: nhiều phương thức cùng tên nhưng danh sách kiểu tham số khác nhau. Java cũng cho phép biểu diễn hành vi bằng **lambda expression** và **method reference**, tương thích với một *functional interface* có đúng một phương thức abstract chức năng (SAM). Hai tính năng này kết hợp rất tiện lợi, nhưng đôi khi trình biên dịch không thể quyết định overload nào được gọi.
+Java supports **overloading**: multiple methods with the same name but different parameter type lists. Java also lets you represent behavior using **lambda expressions** and **method references**, compatible with a *functional interface* having exactly one functional abstract method (SAM). Combining these two features is very convenient, yet sometimes the compiler cannot decide which overload to invoke.
 
-Ví dụ có hai hợp đồng khác tên nhưng cùng nhận một `String` và trả về `boolean`:
+For example, consider two differently named contracts that both accept a `String` and return `boolean`:
 
 ~~~java
 @FunctionalInterface
@@ -18,29 +18,29 @@ interface NameCheck {
 }
 ~~~
 
-Và hai overload:
+And two overloads:
 
 ~~~java
 static void evaluate(NameRule rule) { /* ... */ }
 static void evaluate(NameCheck check) { /* ... */ }
 ~~~
 
-Lời gọi dưới đây là **mã cố ý không biên dịch**:
+The call below is **code intentionally designed not to compile**:
 
 ~~~java
 evaluate(name -> name.length() >= 4);
-// Lỗi: lời gọi evaluate(...) bị mơ hồ giữa hai overload.
+// Error: the call evaluate(...) is ambiguous between the two overloads.
 ~~~
 
-Không phải lambda “không có kiểu”; vấn đề là lambda lấy **kiểu đích (target type)** từ ngữ cảnh. Cả `NameRule` và `NameCheck` đều có descriptor tương thích với `(String) -> boolean`, nên cả hai overload đều là ứng viên hợp lệ. Vì chúng là hai interface không liên quan theo kế thừa, compiler không có đủ căn cứ để chọn một phương thức duy nhất.
+It is not that a lambda "has no type"; the issue is that a lambda gets its **target type** from context. Both `NameRule` and `NameCheck` have descriptors compatible with `(String) -> boolean`, so both overloads are valid candidates. Because they are two unrelated interfaces with no inheritance relationship, the compiler lacks a basis to choose a single method.
 
-**Điểm cốt lõi của bài:** khi nhiều overload nhận nhiều functional interface, hãy phân biệt (1) **tương thích với kiểu đích** của mỗi lambda/method reference, (2) **quy tắc chọn phương thức cụ thể nhất**, và (3) **kỹ thuật làm rõ ý định** của caller. Đừng nghĩ rằng Java “luôn chọn overload khai báo trước” hoặc “chọn tên interface giống nội dung lambda hơn”.
+**Core takeaway of this lesson:** when multiple overloads accept functional interfaces, distinguish (1) **target-type compatibility** of each lambda/method reference, (2) **most-specific method selection rules**, and (3) **techniques to clarify caller intent**. Do not think Java "always picks the overload declared first" or "picks the interface name that looks closer to the lambda body".
 
-Tính năng overload với lambda/method reference đã có từ Java 8, vẫn áp dụng trong Java 17+ và các phiên bản Java hiện đại.
+Overloading with lambdas/method references has been present since Java 8 and still applies in Java 17+ and modern Java versions.
 
-## 2. Ôn lại cơ chế target typing của lambda
+## 2. Reviewing the Lambda Target Typing Mechanism
 
-Lambda trong Java thường là một *poly expression*: ngữ cảnh mà lambda xuất hiện quyết định kiểu chức năng đích cần kiểm tra. Ví dụ:
+A lambda in Java is usually a *poly expression*: the context in which the lambda appears determines the target functional type to check against. Example:
 
 ~~~java
 java.util.function.Predicate<String> nonBlank =
@@ -50,39 +50,39 @@ java.util.function.Function<String, Integer> length =
         text -> text.length();
 ~~~
 
-Với `Predicate<String>`, compiler biết `text` có kiểu `String`, và thân phải phù hợp kiểu kết quả `boolean). Với `Function<String,Integer>`, compiler biết đầu vào là `String` và kết quả phải thích hợp cho `Integer`; `text.length()` trả `int` rồi có thể được boxing thành `Integer`.
+With `Predicate<String>`, the compiler knows `text` has type `String`, and the body must match the `boolean` result type. With `Function<String,Integer>`, the compiler knows the input is `String` and the result must fit `Integer`; `text.length()` returns `int`, which can then be boxed into `Integer`.
 
-`String.isBlank()` có từ Java 11; chương trình dùng API này cần JDK phù hợp. Bản thân nguyên tắc target typing của lambda không hề là tính năng lỗi thời.
+`String.isBlank()` has been available since Java 11; programs using this API need a matching JDK. The target typing principle for lambdas itself is by no means an obsolete feature.
 
-### Lambda không phải một object có “kiểu giao diện mặc định”
+### A Lambda Is Not an Object with a "Default Interface Type"
 
-Không tồn tại một interface duy nhất mặc định cho lambda `x -> x > 0`. Tùy ngữ cảnh, nó có thể hướng tới `Predicate<Integer>`, `IntPredicate`, hoặc một interface riêng có descriptor thích hợp. Trình biên dịch không chọn dựa vào tên biến `valid`, `check` hay `filter`, cũng không dựa vào mục đích nghiệp vụ viết trong comment.
+There is no single default interface for the lambda `x -> x > 0`. Depending on context, it can target `Predicate<Integer>`, `IntPredicate`, or a custom interface with a compatible descriptor. The compiler does not choose based on variable names like `valid`, `check`, or `filter`, nor on business intent written in comments.
 
-Một lambda phải được đặt vào ngữ cảnh có kiểu đích, ví dụ khai báo biến, đối số gọi phương thức, biểu thức ép kiểu hoặc câu lệnh `return` có kiểu xác định.
+A lambda must be placed in a context that supplies a target type, such as a variable declaration, method call argument, cast expression, or a `return` statement with a known type.
 
-### SAM descriptor có ý nghĩa gì?
+### What Does a SAM Descriptor Mean?
 
-Đối với `Predicate<String>`, descriptor là `(String) -> boolean`; đối với `Function<String,Integer>`, descriptor là `(String) -> Integer` theo kiểu generic được thay thế. Hai interface riêng `NameRule` và `NameCheck` có tên phương thức khác nhau nhưng đều mô tả hành vi một `String` sang `boolean`.
+For `Predicate<String>`, the descriptor is `(String) -> boolean`; for `Function<String,Integer>`, the descriptor is `(String) -> Integer` after generic type substitution. The two custom interfaces `NameRule` and `NameCheck` have different method names, yet both describe behavior mapping one `String` to `boolean`.
 
-Một lambda **có thể tương thích với nhiều descriptor**. Chính đặc tính này tạo tiền đề cho overload mơ hồ.
+A single lambda **can be compatible with multiple descriptors**. This property is precisely what creates the conditions for ambiguous overloads.
 
-## 3. Ba giai đoạn nên hình dung khi đọc lỗi overload
+## 3. Three Phases to Picture When Reading Overload Errors
 
-Không cần ghi nhớ toàn bộ đặc tả Java để xử lý phần lớn trường hợp. Có thể suy luận theo ba câu hỏi:
+You do not need to memorize the entire Java specification to handle most cases. You can reason through three questions:
 
-1. **Những overload nào cùng tên và đúng số lượng đối số?** Xác định tập ứng viên. Có xét các phương thức kế thừa, biến thể generic và varargs khi có.
-2. **Lambda/method reference có tương thích với từng tham số functional interface hay không?** Xét số lượng tham số SAM, kiểu tham số suy ra hoặc được viết tường minh, hình dạng thân (trả giá trị hay void), kiểu trả về, checked exception và thông tin kiểu đích.
-3. **Có một overload cụ thể nhất theo quy tắc Java không?** Quan hệ subtype và các quy tắc tính cụ thể của biểu thức chức năng có thể phân định. Nếu còn nhiều ứng viên phù hợp nhưng không có ứng viên duy nhất thắng, compilation thất bại vì **ambiguous method call**.
+1. **Which overloads share the same name and accept the right number of arguments?** Identify the candidate set. Inherited methods, generic variants, and varargs are considered when applicable.
+2. **Is the lambda/method reference compatible with each functional interface parameter?** Consider SAM parameter count, inferred or explicitly written parameter types, body shape (value-returning vs. void), return type, checked exceptions, and target-type information.
+3. **Is there a single most-specific overload under Java's rules?** Subtyping relationships and specificity rules for functional expressions can break ties. If multiple viable candidates remain without a unique winner, compilation fails due to an **ambiguous method call**.
 
-Đây là mô hình học tập, không phải thay thế đặc tả JLS. Không nên kết luận “cùng số tham số và đều nhận lambda tức là mơ hồ” — có nhiều trường hợp compiler chọn được nhờ kiểu tham số, hình dạng thân hoặc quan hệ interface.
+This is a learning model, not a replacement for the JLS specification. Do not conclude "same parameter count and both take lambdas means ambiguous" — there are many cases where the compiler can pick one via parameter types, body shape, or interface relationships.
 
-### Lỗi mơ hồ là lỗi biên dịch
+### Ambiguity Errors Are Compile-Time Errors
 
-Một lời gọi như `evaluate(s -> s.isEmpty())` khi cả `NameRule` và `NameCheck` đều tương thích thường bị từ chối **trước khi chương trình chạy**. Nó không phải một nhánh runtime thay đổi theo dữ liệu. Việc chạy cùng binary trên máy khác không làm overload tự chọn khác, bởi binary chỉ tồn tại sau khi biên dịch thành công.
+A call like `evaluate(s -> s.isEmpty())` when both `NameRule` and `NameCheck` are compatible is rejected **before the program ever runs**. It is not a runtime branch that varies with data. Running the same binary on another machine will not cause a different overload to be picked, because a binary only exists after successful compilation.
 
-## 4. Ví dụ Java hoàn chỉnh 1: hai SAM cùng chữ ký và ba cách giải mơ hồ
+## 4. Complete Java Example 1: Two SAMs with the Same Signature and Three Ways to Resolve Ambiguity
 
-Tạo tệp **AmbiguousSamDemo.java**:
+Create the file **AmbiguousSamDemo.java**:
 
 ~~~java
 public class AmbiguousSamDemo {
@@ -107,7 +107,7 @@ public class AmbiguousSamDemo {
 
     public static void main(String[] args) {
         // evaluate(s -> s.length() >= 4);
-        // Dòng trên cố ý comment vì bị ambiguous.
+        // The line above is intentionally commented out because it is ambiguous.
 
         NameRule longEnough = s -> s.length() >= 4;
         NameCheck startsWithJ = s -> s.startsWith("J");
@@ -126,14 +126,14 @@ public class AmbiguousSamDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17+:
+Compile/run with JDK 17+:
 
 ~~~bash
 javac AmbiguousSamDemo.java
 java AmbiguousSamDemo
 ~~~
 
-Kết quả dự kiến chính xác:
+Expected exact output:
 
 ~~~text
 rule=true
@@ -142,61 +142,61 @@ rule=true
 check=false
 ~~~
 
-Giải thích:
+Explanation:
 
-- `evaluate(longEnough)` chọn overload nhận `NameRule` vì **biến đã có kiểu NameRule**.
-- `evaluate(startsWithJ)` chọn overload nhận `NameCheck`.
-- Ép kiểu `(NameRule) (s -> ...)` cung cấp kiểu đích rõ ràng và loại bỏ nhầm lẫn.
-- `"Java".isBlank()` là `false`, nên dòng `check=false`; ở đây API `String.isBlank()` cần Java 11+.
+- `evaluate(longEnough)` selects the overload taking `NameRule` because **the variable already has type `NameRule`**.
+- `evaluate(startsWithJ)` selects the overload taking `NameCheck`.
+- The cast `(NameRule) (s -> ...)` provides an explicit target type and removes confusion.
+- `"Java".isBlank()` is `false`, producing `check=false`; here the `String.isBlank()` API requires Java 11+.
 
-### Những cách sửa hợp lệ
+### Valid Fixes
 
-**Cách A — Khai báo biến có kiểu tường minh**:
+**Option A — Declare an explicitly typed variable**:
 
 ~~~java
 NameRule rule = name -> name.length() >= 4;
 evaluate(rule);
 ~~~
 
-**Cách B — Ép kiểu lambda tại call site**:
+**Option B — Cast the lambda at the call site**:
 
 ~~~java
 evaluate((NameRule) (name -> name.length() >= 4));
 ~~~
 
-**Cách C — Đổi tên API** nếu hai overload thực sự có ý nghĩa nghiệp vụ khác nhau, ví dụ `evaluateRule(...)` và `evaluateCheck(...)`. Đây thường là cách tốt nhất cho public API khi người dùng thường xuyên truyền lambda.
+**Option C — Rename the API** if the two overloads actually have distinct business meanings, such as `evaluateRule(...)` and `evaluateCheck(...)`. This is usually the best option for public APIs where callers frequently pass lambdas.
 
-Không nên thêm các cast tùy tiện chỉ để ép compiler chấp nhận mà chưa hiểu overload nào phù hợp hợp đồng.
+Do not add arbitrary casts just to force the compiler to accept code without understanding which overload fits the contract.
 
-## 5. Interface `Supplier<T>` và `Callable<T>`: khác checked exception nhưng lambda vẫn mơ hồ
+## 5. `Supplier<T>` and `Callable<T>`: Different Checked Exceptions, Yet Lambdas Remain Ambiguous
 
-Hai interface chuẩn:
+Two standard interfaces:
 
 ~~~java
 java.util.function.Supplier<String> supplier = () -> "hello";
 java.util.concurrent.Callable<String> callable = () -> "hello";
 ~~~
 
-Đều có SAM **không nhận tham số và trả `String`** (sau thay kiểu generic). Khác biệt chính là `Callable.call()` khai báo `throws Exception`, còn `Supplier.get()` không khai báo checked exception.
+Both have a SAM **taking no parameters and returning `String`** (after generic substitution). The main difference is that `Callable.call()` declares `throws Exception`, whereas `Supplier.get()` declares no checked exceptions.
 
-Giả sử overload:
+Suppose we overload:
 
 ~~~java
 static String fetch(Supplier<String> supplier) { /* ... */ }
 static String fetch(Callable<String> callable) throws Exception { /* ... */ }
 ~~~
 
-Lời gọi sau, khi cả hai overload tồn tại, có thể bị mơ hồ:
+The following call, when both overloads exist, can be ambiguous:
 
 ~~~java
-fetch(() -> "hello"); // Mã cố ý không biên dịch: ambiguous.
+fetch(() -> "hello"); // Intentionally does not compile: ambiguous.
 ~~~
 
-Vì thân lambda không ném checked exception, nó **tương thích với cả hai** functional interfaces. Compiler không tự ưu tiên `Supplier` vì ngắn hơn, cũng không tự ưu tiên `Callable` vì có `throws`.
+Because the lambda body throws no checked exceptions, it is **compatible with both** functional interfaces. The compiler does not prefer `Supplier` for being shorter, nor does it prefer `Callable` for having `throws`.
 
-### Ví dụ Java hoàn chỉnh 2: giải bằng kiểu đích
+### Complete Java Example 2: Resolving via Target Type
 
-Tạo tệp **SupplierCallableOverloadDemo.java**:
+Create the file **SupplierCallableOverloadDemo.java**:
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -213,7 +213,7 @@ public class SupplierCallableOverloadDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // fetch(() -> "data"); // ambiguous: không biên dịch.
+        // fetch(() -> "data"); // ambiguous: does not compile.
 
         Supplier<String> supplier = () -> "data";
         Callable<String> callable = () -> "data";
@@ -227,7 +227,7 @@ public class SupplierCallableOverloadDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac SupplierCallableOverloadDemo.java
@@ -243,15 +243,15 @@ supplier:x
 callable:y
 ~~~
 
-**Phân biệt chính sách ngoại lệ:** việc `main` khai báo `throws Exception` là do overload `Callable`; nó không có tác dụng lựa chọn overload cho lời gọi `fetch(() -> "data")`. Với `Supplier`, lambda không thể để một checked exception chưa xử lý thoát ra từ `get()`. Với `Callable`, lambda có thể khai báo/để lan truyền checked exception phù hợp; đây là một khác biệt hợp đồng cần cân nhắc khi thiết kế API.
+**Distinguish the exception policy:** `main` declaring `throws Exception` is required by the `Callable` overload; it has no effect on selecting an overload for `fetch(() -> "data")`. With `Supplier`, a lambda cannot let an unhandled checked exception escape `get()`. With `Callable`, a lambda may throw/propagate matching checked exceptions; this is a contract difference to consider when designing APIs.
 
-**Thiết kế thực tế:** nếu API cho cả hai biến thể `Supplier` và `Callable`, nên dùng hai tên thể hiện có checked exception hay không, hoặc yêu cầu caller cung cấp một biến được định kiểu rõ. Đừng gây áp lực để người dùng phải cast mọi lambda.
+**Practical design:** if an API provides both `Supplier` and `Callable` variants, use two names indicating whether checked exceptions are allowed, or expect callers to pass an explicitly typed variable. Do not pressure users into casting every lambda.
 
-## 6. Hình dạng thân lambda có thể loại bớt overload
+## 6. Lambda Body Shape Can Eliminate Overloads
 
-Không phải mọi overload chứa functional interface đều mơ hồ. Với lambda không nhận tham số, thân được phân loại theo việc **tương thích với hàm trả `void`** hay **trả một giá trị**.
+Not every overload involving functional interfaces is ambiguous. For a zero-parameter lambda, the body is classified by whether it is **compatible with a `void`-returning function** or **returns a value**.
 
-Xét hai overload:
+Consider two overloads:
 
 ~~~java
 static void perform(Runnable runnable) { /* ... */ }
@@ -260,7 +260,7 @@ static void perform(java.util.function.Supplier<String> supplier) {
 }
 ~~~
 
-Lời gọi sau chọn `Runnable`:
+The following call picks `Runnable`:
 
 ~~~java
 perform(() -> {
@@ -268,56 +268,56 @@ perform(() -> {
 });
 ~~~
 
-Thân block này kết thúc bình thường, không trả giá trị; nó phù hợp `void run()`, **không** phù hợp `String get()`.
+This block body completes normally without returning a value; it matches `void run()`, **not** `String get()`.
 
-Lời gọi sau chọn `Supplier<String>`:
+The following call picks `Supplier<String>`:
 
 ~~~java
 perform(() -> "result");
 ~~~
 
-Biểu thức `"result"` là một **String literal**, không phải *statement expression* được dùng làm lệnh Java độc lập. Vì vậy lambda này trả một giá trị thích hợp cho `Supplier<String>` chứ không phù hợp với `Runnable`.
+The expression `"result"` is a **String literal**, not a *statement expression* allowed as a standalone Java statement. Therefore, this lambda returns a value suitable for `Supplier<String>` and is incompatible with `Runnable`.
 
-### Nhưng expression body có thể vừa void-compatible vừa value-compatible
+### However, an Expression Body Can Be Both Void-Compatible and Value-Compatible
 
-Một **method invocation expression** như `doSomething()` được phép đứng một mình thành một statement trong Java, kể cả khi nó trả kết quả. Lambda:
+A **method invocation expression** such as `doSomething()` is allowed to stand alone as a statement in Java, even when it returns a value. The lambda:
 
 ~~~java
 () -> computeText()
 ~~~
 
-có thể tương thích với SAM trả `void` (bỏ qua kết quả) **hoặc** SAM trả `String` (giữ kết quả), nếu `computeText()` trả `String` và các kiểu tham số khác phù hợp. Khi overload có cả `Runnable` và `Supplier<String>`, điều này có thể tạo ra ambiguity.
+can be compatible with a SAM returning `void` (ignoring the result) **or** a SAM returning `String` (keeping the result), provided `computeText()` returns `String` and other parameter types match. When overloads include both `Runnable` and `Supplier<String>`, this can cause ambiguity.
 
-Để chỉ rõ ý định:
-
-~~~java
-perform(() -> {
-    computeText(); // Dạng void-compatible: kết quả bị bỏ qua
-});
-~~~
-
-Hoặc:
+To make intent explicit:
 
 ~~~java
 perform(() -> {
-    return computeText(); // Dạng value-compatible: trả String
+    computeText(); // Void-compatible form: result is discarded
 });
 ~~~
 
-Hai ví dụ dùng `perform` và `computeText` là **mảnh mã minh họa**; cần định nghĩa method trước khi chạy. Phân biệt này rất quan trọng: **“phương thức gọi bên trong có kiểu trả về” không tự động bảo đảm overload chọn interface trả về giá trị**.
+Or:
 
-### Quy tắc cho block lambda
+~~~java
+perform(() -> {
+    return computeText(); // Value-compatible form: returns String
+});
+~~~
 
-- `(x) -> { doWork(x); }` là void-compatible nếu block có thể kết thúc bình thường và không có `return value;`.
-- `(x) -> { return transform(x); }` là value-compatible nếu mọi nhánh cần thiết trả kết quả phù hợp.
-- Một block dùng `return;` không trả giá trị chỉ tương thích SAM void ở các trường hợp phù hợp.
-- Trong biểu thức ngắn, `x -> x.length()` là method invocation expression; nó có thể được điều chỉnh để bỏ qua giá trị khi SAM yêu cầu void, tùy overload cụ thể.
+The two examples using `perform` and `computeText` are **illustrative snippets**; the methods must be defined before running. This distinction is crucial: **"the inner called method has a return type" does not automatically guarantee overload selection picks the value-returning interface**.
 
-Trình biên dịch kiểm tra cú pháp và tính phù hợp kiểu, không “đoán” mục đích nghiệp vụ của lời gọi.
+### Rules for Block Lambdas
 
-## 7. Ví dụ Java hoàn chỉnh 3: chọn overload nhờ hình dạng lambda
+- `(x) -> { doWork(x); }` is void-compatible if the block can complete normally and has no `return value;`.
+- `(x) -> { return transform(x); }` is value-compatible if every necessary path returns a compatible result.
+- A block using `return;` without a value is only compatible with a `void` SAM in appropriate cases.
+- In concise expressions, `x -> x.length()` is a method invocation expression; it can be adapted to discard the value when the SAM expects `void`, depending on the specific overload.
 
-Tạo tệp **LambdaBodyShapeDemo.java**:
+The compiler checks syntax and type compatibility; it does not "guess" the business purpose of the call.
+
+## 7. Complete Java Example 3: Selecting Overloads by Lambda Shape
+
+Create the file **LambdaBodyShapeDemo.java**:
 
 ~~~java
 import java.util.function.Supplier;
@@ -353,12 +353,12 @@ public class LambdaBodyShapeDemo {
         });
 
         // perform(() -> compute());
-        // Dòng trên để comment để tránh overload ambiguous.
+        // The line above is commented out to avoid an ambiguous overload.
     }
 }
 ~~~
 
-Biên dịch/chạy JDK 17+:
+Compile/run JDK 17+:
 
 ~~~bash
 javac LambdaBodyShapeDemo.java
@@ -373,37 +373,37 @@ supplier:literal
 runnable:supplier:value
 ~~~
 
-**Giải thích cần đọc cẩn thận:** Chương trình thực sự có **bốn** lời gọi `perform`; hai lời gọi `Runnable` và hai lời gọi `Supplier`. Vì `perform(Runnable)` dùng `System.out.print` trước `action.run()`, đoạn `perform(() -> { compute(); })` chỉ in `runnable:` rồi **không xuống dòng**; ngay sau đó, overload `Supplier` của lời gọi thứ tư in `supplier:value` trên cùng dòng. Do đó stdout có ba dòng như trên.
+**Explanation to read carefully:** The program actually makes **four** calls to `perform`: two `Runnable` calls and two `Supplier` calls. Because `perform(Runnable)` uses `System.out.print` before `action.run()`, `perform(() -> { compute(); })` only prints `runnable:` **without a newline**; immediately afterward, the fourth call's `Supplier` overload prints `supplier:value` on the same line. Hence stdout has the three lines shown above.
 
-Để dễ theo dõi trong hệ thống sản xuất, nên tránh logging không có newline như ví dụ này; ở đây nó nhấn mạnh rằng stdout phải dựa vào lệnh in thực tế, không dựa vào số lượt gọi.
+For easy tracing in production systems, avoid logging without newlines like in this example; here it highlights that stdout reflects the actual print statements, not the number of calls.
 
-**Lưu ý về comment mơ hồ:** `() -> compute()` là expression lambda với method invocation, phù hợp để bỏ qua hoặc sử dụng `String` trả về, do đó có thể khiến hai overload không xác định được ứng viên tốt nhất.
+**Note on the ambiguous comment:** `() -> compute()` is an expression lambda with a method invocation, suitable for either discarding or using the returned `String`, which prevents the two overloads from yielding a unique best candidate.
 
-## 8. Method reference cũng phụ thuộc target type
+## 8. Method References Also Depend on Target Types
 
-Method reference như `String::trim`, `String::length` hoặc `Integer::parseInt` không mang một kiểu functional interface duy nhất từ trước. Khi gán:
+Method references such as `String::trim`, `String::length`, or `Integer::parseInt` do not carry a single functional interface type in advance. When assigning:
 
 ~~~java
 java.util.function.Function<String, String> trimmed =
         String::trim;
 ~~~
 
-compiler dùng descriptor `(String) -> String` để hiểu `String` là receiver và `trim()` trả `String`.
+the compiler uses descriptor `(String) -> String` to interpret `String` as the receiver and `trim()` as returning `String`.
 
-Một method reference đôi khi cũng tương thích nhiều functional interfaces. Ví dụ, `String::trim` có thể dùng cho một `Consumer<String>` có SAM trả void (kết quả `trim()` được bỏ qua), cũng có thể dùng cho `Function<String,String>` có SAM trả `String`. Vì vậy overload nhận hai interface không liên quan có thể mơ hồ nếu truyền method reference trực tiếp.
+A method reference can also sometimes match multiple functional interfaces. For example, `String::trim` can fit a `Consumer<String>` whose SAM returns `void` (the `trim()` result is discarded), as well as `Function<String,String>` whose SAM returns `String`. Thus, an overload accepting two unrelated interfaces can be ambiguous if the method reference is passed directly.
 
 ~~~java
-// Hai overload giả định:
+// Two hypothetical overloads:
 static void handle(java.util.function.Consumer<String> action) { /*...*/ }
 static void handle(java.util.function.Function<String,String> map) { /*...*/ }
 
-// Có thể mơ hồ:
+// Can be ambiguous:
 handle(String::trim);
 ~~~
 
-Đây là mảnh mã minh họa, không phải chương trình standalone.
+This is an illustrative snippet, not a standalone program.
 
-### Cách làm rõ method reference
+### How to Disambiguate a Method Reference
 
 ~~~java
 java.util.function.Consumer<String> sideEffect = String::trim;
@@ -413,11 +413,11 @@ handle(sideEffect);
 handle(transform);
 ~~~
 
-**Chú ý ý nghĩa:** Dùng `String::trim` làm `Consumer<String>` chỉ thực thi phép trim và bỏ đi `String` kết quả; vì `String` là immutable nên nó **không sửa chuỗi gốc**. Phần lớn tác vụ chuẩn hóa thật sự nên chọn `Function<String,String>` và dùng kết quả, không sử dụng `Consumer` như cách “biến đổi tại chỗ”.
+**Pay attention to semantics:** Using `String::trim` as a `Consumer<String>` executes the trim and discards the resulting `String`; since `String` is immutable, it **does not modify the original string**. Most real normalization tasks should pick `Function<String,String>` and use the result, rather than using `Consumer` as if it were an "in-place mutation".
 
-### Method reference overload bên trong cũng cần phân giải
+### Internal Method Reference Overloads Also Need Resolution
 
-Một kiểu có thể khai báo nhiều phương thức cùng tên. Ví dụ `Integer.valueOf` có overload nhận `String` và nhận `int`. Khi gán:
+A type can declare multiple methods with the same name. For example, `Integer.valueOf` has overloads taking `String` and `int`. When assigning:
 
 ~~~java
 java.util.function.Function<String,Integer> fromText =
@@ -426,11 +426,11 @@ java.util.function.IntFunction<Integer> fromInt =
         Integer::valueOf;
 ~~~
 
-Kiểu đích dẫn compiler tới overload của `valueOf` phù hợp với tham số. Khi thông tin kiểu đích không đủ, một method reference có thể khiến lời gọi overload ở lớp ngoài bị mơ hồ hoặc không áp dụng được. Đừng kết luận mọi method reference đều được phân giải hoàn toàn trước khi compiler xem xét ngữ cảnh.
+The target type guides the compiler to the `valueOf` overload matching the parameter. When target type information is insufficient, a method reference can make an outer overloaded call ambiguous or inapplicable. Do not assume every method reference is completely resolved before the compiler examines the surrounding context.
 
-## 9. Trường hợp không mơ hồ: một kiểu là subtype của kiểu kia
+## 9. Non-Ambiguous Cases: One Type Is a Subtype of the Other
 
-Ví dụ `UnaryOperator<T>` **extends** `Function<T,T>`; hai interface có quan hệ kế thừa. Với các chữ ký phù hợp:
+For example, `UnaryOperator<T>` **extends** `Function<T,T>`; the two interfaces have an inheritance relationship. With matching signatures:
 
 ~~~java
 static void process(java.util.function.Function<String,String> f) {
@@ -442,15 +442,15 @@ static void process(java.util.function.UnaryOperator<String> f) {
 }
 ~~~
 
-Do `UnaryOperator<String>` là subtype của `Function<String,String>`, overload nhận `UnaryOperator<String>` có thể được xem là cụ thể hơn khi cả hai cùng áp dụng. Không nên khẳng định “cứ có hai functional interfaces là ambiguous”.
+Because `UnaryOperator<String>` is a subtype of `Function<String,String>`, the overload accepting `UnaryOperator<String>` can be considered more specific when both apply. Do not assert that "having two functional interfaces is always ambiguous".
 
-Đây là mảnh mã minh họa, không phải lời khuyên tạo các overload na ná nhau. Hai overload kiểu cha/con vẫn có thể khó đọc, nhất là khi mở rộng API thêm chữ ký hoặc generic về sau.
+This is an illustrative snippet, not advice to create nearly identical overloads. Two parent/child overloads can still be hard to read, especially when extending the API later with more signatures or generics.
 
-**Nguyên tắc:** quan hệ subtype có thể cung cấp thứ tự ưu tiên theo quy tắc chọn overload. Khi hai interface không liên quan và đều tương thích, compiler thường thiếu một lựa chọn duy nhất.
+**Principle:** a subtyping relationship can provide precedence under overload selection rules. When two interfaces are unrelated and both compatible, the compiler typically lacks a unique choice.
 
-### Một lambda chỉ tương thích với một interface
+### A Lambda Compatible with Only One Interface
 
-Giả sử có:
+Suppose we have:
 
 ~~~java
 static void select(java.util.function.Predicate<String> rule) { /*...*/ }
@@ -459,15 +459,15 @@ static void select(java.util.function.Function<String,Integer> mapper) {
 }
 ~~~
 
-Lambda `s -> s.isEmpty()` trả `boolean`, không trả `Integer`, nên không tương thích với `Function<String,Integer>` (trong ngữ cảnh này). Overload `Predicate<String>` là lựa chọn tương thích.
+The lambda `s -> s.isEmpty()` returns `boolean`, not `Integer`, so it is incompatible with `Function<String,Integer>` (in this context). The `Predicate<String>` overload is the compatible choice.
 
-Lambda `s -> s.length()` trả `int` có thể boxing thành `Integer`, nhưng không phù hợp `boolean`; do đó chọn `Function<String,Integer>`.
+The lambda `s -> s.length()` returns `int`, which can be boxed into `Integer`, and does not fit `boolean`; therefore `Function<String,Integer>` is selected.
 
-Ví dụ này chứng tỏ **hai overload nhận functional interfaces không nhất thiết tạo lỗi mơ hồ**. Thứ tự lựa chọn được quyết định bằng chữ ký và khả năng chuyển kiểu, không phải compiler ưu ái `Predicate` hay `Function`.
+This example proves that **two overloads taking functional interfaces do not necessarily cause an ambiguity error**. Selection is determined by signatures and type convertibility, not because the compiler favors `Predicate` or `Function`.
 
-## 10. Explicit lambda parameter type có giải quyết được không?
+## 10. Can Explicit Lambda Parameter Types Solve It?
 
-Có khi **có**, có khi **không**. Ví dụ overload:
+Sometimes **yes**, sometimes **no**. Example overloads:
 
 ~~~java
 @FunctionalInterface
@@ -484,7 +484,7 @@ static void inspect(TextConsumer c) { /*...*/ }
 static void inspect(NumberConsumer c) { /*...*/ }
 ~~~
 
-Khi viết:
+When writing:
 
 ~~~java
 inspect((String s) -> {
@@ -492,92 +492,92 @@ inspect((String s) -> {
 });
 ~~~
 
-Khai báo `String s` tường minh loại ứng viên có tham số `Integer`. Điều này có thể giải quyết overload. Nhưng đối với `NameRule` và `NameCheck` trong phần 1, **cả hai SAM đều nhận String**, nên viết:
+The explicit `String s` declaration eliminates the candidate taking `Integer`. This can resolve the overload. However, for `NameRule` and `NameCheck` in section 1, **both SAMs take `String`**, so writing:
 
 ~~~java
 evaluate((String s) -> s.length() >= 4);
 ~~~
 
-vẫn không phân biệt được hai overload. Cần cast tới **interface cụ thể**, gán biến có kiểu rõ hoặc đổi tên API.
+still cannot distinguish the two overloads. You need a cast to a **specific interface**, assignment to an explicitly typed variable, or an API rename.
 
-### Có nên luôn viết kiểu tham số trong lambda?
+### Should You Always Write Parameter Types in Lambdas?
 
-Không cần. Java suy luận kiểu tốt khi ngữ cảnh rõ. Kiểu tường minh có lợi khi cần tăng khả năng đọc hoặc phân biệt các overload có parameter types khác nhau. Nó **không thay thế** được việc giải quyết những interface có cùng functional descriptor.
+No. Java infers types well when context is clear. Explicit types are beneficial when readability needs improvement or when distinguishing overloads with different parameter types. They **are not a substitute** for resolving interfaces that share the exact same functional descriptor.
 
-Từ Java 11, cú pháp `var` trong tham số lambda được hỗ trợ, ví dụ `(var s) -> s.length()`, nhưng `var` không tự biến một lời gọi overload ambiguous thành lời gọi rõ ràng nếu cả hai target types vẫn hợp lệ. Trong Java 8, không có cú pháp `var` ở tham số lambda; những ví dụ Java 17 ở đây không dùng `var` để tránh thêm ràng buộc không cần thiết.
+Since Java 11, `var` syntax in lambda parameters is supported, e.g., `(var s) -> s.length()`, yet `var` does not turn an ambiguous overload call into an unambiguous one if both target types remain valid. In Java 8, `var` syntax in lambda parameters does not exist; the Java 17 examples here avoid `var` to prevent unnecessary constraints.
 
-## 11. Tránh nhầm “overload mơ hồ” với “trùng erasure”
+## 11. Avoid Confusing "Ambiguous Overload" with "Same Erasure"
 
-Không phải mọi chữ ký khác nhau ở generic type argument đều tạo thành hai overload hợp lệ.
+Not every signature differing in generic type arguments forms two valid overloads.
 
-Ví dụ **cố ý không biên dịch**:
+Example **intentionally designed not to compile**:
 
 ~~~java
 static void filter(java.util.function.Predicate<String> a) { }
 static void filter(java.util.function.Predicate<Integer> b) { }
 ~~~
 
-Hai phương thức có cùng tên và cùng **erasure** của tham số, là `Predicate`. Java không cho khai báo cả hai vì **name clash** sau type erasure. Đây là lỗi khai báo overload, **không phải** lỗi chọn giữa hai overload tại lời gọi lambda.
+Both methods share the same name and the same parameter **erasure**, which is `Predicate`. Java forbids declaring both due to a **name clash** after type erasure. This is an overload declaration error, **not** an error choosing between two overloads at a lambda call site.
 
-Muốn phân biệt một predicate cho String và một predicate cho Integer, có thể:
+To distinguish a predicate for `String` from a predicate for `Integer`, you can:
 
-- Đổi tên phương thức như `filterNames`, `filterNumbers`.
-- Tạo một phương thức generic duy nhất nếu hợp đồng thực sự thống nhất.
-- Thêm tham số định danh kiểu/hợp đồng rõ ràng khi thật sự cần một API chung, nhưng tránh thiết kế rườm rà.
+- Rename the methods, such as `filterNames`, `filterNumbers`.
+- Create a single generic method if the contract is genuinely unified.
+- Add a parameter clearly identifying the type/contract when a single shared API is really needed, while avoiding verbose design.
 
-**Đặc biệt:** `Function<String,String>` và `Function<Integer,Integer>` cũng có cùng erased type `Function`. Không dùng kiểu generic arguments khác nhau để “qua mặt” quy tắc overloading của Java.
+**Specifically:** `Function<String,String>` and `Function<Integer,Integer>` also share the same erased type `Function`. Do not use different generic type arguments to "get around" Java's overloading rules.
 
-### Overload theo return type là bất hợp lệ
+### Overloading Only by Return Type Is Illegal
 
-Hai phương thức chỉ khác **kiểu trả về** nhưng có cùng tên và danh sách tham số không thể cùng tồn tại:
+Two methods differing only in **return type** with the same name and parameter list cannot coexist:
 
 ~~~java
-// Cố ý KHÔNG biên dịch:
+// Intentionally DOES NOT compile:
 static String parse(String text) { return text; }
 static Integer parse(String text) { return text.length(); }
 ~~~
 
-Return type không phải yếu tố đủ để định nghĩa hai method signatures khác nhau. Đừng cố giải quyết overload ambiguity bằng cách chỉ đổi kiểu trả về của hai overload.
+The return type is not enough to define two distinct method signatures. Do not try to resolve overload ambiguity merely by changing the return types of two overloads.
 
-## 12. Return-type preference và những trường hợp cần thận trọng
+## 12. Return-Type Preference and Cases Requiring Caution
 
-Quy tắc “cụ thể nhất” của Java bao gồm một số trường hợp đặc biệt đối với kiểu trả về của functional interface, kiểu primitive/reference và lambda hoặc method reference. Vì vậy:
+Java's "most specific" rules include special cases for functional interface return types, primitive/reference types, and lambdas or method references. Therefore:
 
-- Không thể suy ra mơ hồ chỉ từ việc hai interface **không có quan hệ subtype**.
-- Không thể khẳng định compiler chọn overload chỉ vì một method trả `int` còn method khác trả `Integer`.
-- Không thể dự đoán một lời gọi lambda phức tạp bằng cách nhìn riêng tên functional interface.
-- Khi có overload generic, biểu thức kết hợp overload, method references overloaded hoặc chuyển đổi boxing/unboxing, cần kiểm tra compiler của JDK mục tiêu với ví dụ tối giản.
+- You cannot conclude ambiguity solely from two interfaces **having no subtype relationship**.
+- You cannot assert the compiler chooses an overload merely because one method returns `int` while the other returns `Integer`.
+- You cannot predict a complex lambda call just by looking at functional interface names in isolation.
+- When generic overloads, combined overloaded expressions, overloaded method references, or boxing/unboxing conversions are involved, test with the target JDK's compiler using a minimal example.
 
-Nếu đang phân tích trường hợp rắc rối, hãy dựng một class nhỏ chỉ giữ **hai overload**, đúng lambda/method reference gây lỗi, đúng version Java dự án, rồi biên dịch. Trình biên dịch cung cấp chẩn đoán chính xác hơn việc đoán quy tắc dựa trên trực giác từ vài ví dụ đơn giản.
+If analyzing a tricky case, build a small class keeping only the **two overloads**, the exact failing lambda/method reference, and the project's Java version, then compile it. The compiler gives more accurate diagnostics than guessing rules by intuition from a few simple examples.
 
-**Không dùng cast thô để tránh lỗi:** ví dụ `(Predicate) lambda` xóa thông tin generic và có thể gây unchecked warning hoặc rủi ro runtime. Hãy cast tới một **parameterized functional interface** cụ thể khi cần.
+**Do not use raw casts to bypass errors:** for instance, `(Predicate) lambda` erases generic information and can trigger unchecked warnings or runtime risk. Cast to a concrete **parameterized functional interface** when needed.
 
-## 13. Giải mơ hồ an toàn: chọn đúng kỹ thuật theo ngữ cảnh
+## 13. Safe Disambiguation: Choosing the Right Technique for the Context
 
-| Tình huống | Kỹ thuật ưu tiên | Vì sao |
+| Situation | Preferred technique | Why |
 | --- | --- | --- |
-| Hai SAM unrelated cùng descriptor | Gán biến có interface type hoặc cast lambda | Cung cấp target type trực tiếp |
-| API do bạn quản lý có hai overload rất gần nhau | Đổi tên các method | Call site dễ đọc, giảm gánh nặng cast |
-| Hai SAM khác kiểu tham số | Viết kiểu tham số lambda tường minh nếu giúp chọn | Loại overload không tương thích |
-| Một SAM `void`, một SAM có kết quả | Chọn block void hoặc value-return phù hợp | Làm rõ hình dạng callback |
-| Cần checked exception | Thiết kế interface nhận checked exception hoặc chọn `Callable` rõ ràng | Hợp đồng lỗi đúng |
-| Method reference trùng nhiều target types | Gán typed variable trước khi truyền | Tránh phỏng đoán overload |
-| Hai overload chỉ khác generic argument cùng erasure | Đổi tên hoặc thiết kế lại API | Khai báo overload không hợp lệ |
-| Nhiều overload mà caller thường xuyên phải cast | Rà soát API thay vì thêm cast | Tối ưu tính dễ dùng dài hạn |
+| Two unrelated SAMs with the same descriptor | Assign an interface-typed variable or cast the lambda | Supplies target type directly |
+| An API you own has two very similar overloads | Rename the methods | Readable call sites, less casting burden |
+| Two SAMs with different parameter types | Write explicit lambda parameter types if that selects one | Eliminates incompatible overloads |
+| One `void` SAM, one value-returning SAM | Choose an appropriate void or value-returning block | Clarifies callback shape |
+| Checked exceptions are needed | Design a checked-exception interface or choose `Callable` explicitly | Accurate error contract |
+| Method reference matches multiple target types | Assign a typed variable before passing | Avoids overload guessing |
+| Two overloads differ only in generic arguments with the same erasure | Rename or redesign the API | Invalid overload declaration |
+| Many overloads constantly force callers to cast | Review the API instead of adding casts | Optimizes long-term usability |
 
-### Khi nào cast có lợi?
+### When Is a Cast Useful?
 
-Cast là giải pháp cục bộ, minh bạch cho một call site:
+A cast is a local, transparent solution for a single call site:
 
 ~~~java
 runTask((java.util.concurrent.Callable<String>) () -> "ok");
 ~~~
 
-Mảnh mã trên giả định `runTask` có overload nhận `Callable<String>`. Nó nói rõ muốn hợp đồng `Callable`. Tuy nhiên, việc cast không tự làm thân lambda an toàn, không xử lý ngoại lệ giùm caller và không đảm bảo interface đó phù hợp ý nghĩa nghiệp vụ.
+The snippet above assumes `runTask` has an overload accepting `Callable<String>`. It explicitly states the desire for the `Callable` contract. However, casting does not make the lambda body safe on its own, does not handle exceptions for the caller, and does not ensure the interface fits the business meaning.
 
-### Khi nào typed variable tốt hơn?
+### When Is a Typed Variable Better?
 
-Nếu callback dùng nhiều nơi hoặc cần test riêng:
+If the callback is used in multiple places or needs separate testing:
 
 ~~~java
 java.util.function.Supplier<String> createMessage =
@@ -585,50 +585,50 @@ java.util.function.Supplier<String> createMessage =
 String message = createMessage.get();
 ~~~
 
-Biến có tên giúp cả người đọc lẫn compiler hiểu lựa chọn. Đối với một lời gọi duy nhất, cast có thể gọn; đối với public API phức tạp, tên phương thức rõ nghĩa thường tốt hơn cả hai.
+A named variable helps both human readers and the compiler understand the choice. For a single call, a cast can be concise; for complex public APIs, meaningful method names are usually better than both.
 
-## 14. Checked exception, `null` và các trường hợp biên
+## 14. Checked Exceptions, `null`, and Edge Cases
 
-### 14.1. Checked exception không nên bị giấu bởi overload
+### 14.1. Checked Exceptions Should Not Be Hidden by Overloads
 
-`Runnable.run()` không khai báo checked exception, `Supplier.get()` cũng không; `Callable.call()` khai báo `throws Exception`. Lambda chứa thao tác I/O có `IOException` có thể yêu cầu hợp đồng cho phép checked exception hoặc phải xử lý lỗi ngay trong lambda.
+`Runnable.run()` declares no checked exceptions, nor does `Supplier.get()`; `Callable.call()` declares `throws Exception`. A lambda containing an I/O operation that throws `IOException` may require a contract allowing checked exceptions or must handle the error inside the lambda.
 
-Không nên chuyển một lambda đang thực hiện thao tác có thể thất bại thành `Supplier` chỉ để “giảm lỗi compiler” rồi nuốt `IOException` và trả giá trị giả. Hãy định nghĩa rõ API làm gì với thất bại: truyền exception, trả kiểu kết quả chứa lỗi, retry theo chính sách, hay dừng thực thi.
+Do not turn a lambda performing a fallible operation into a `Supplier` just to "reduce compiler errors" and then swallow `IOException` to return a dummy value. Define clearly what the API does on failure: propagate the exception, return a result type containing the error, retry per policy, or halt execution.
 
-### 14.2. `null` đối số cũng có thể gây overload ambiguity
+### 14.2. A `null` Argument Can Also Cause Overload Ambiguity
 
-Nếu hai overload đều nhận interface reference không liên quan:
+If two overloads both take unrelated interface reference types:
 
 ~~~java
 static void evaluate(NameRule rule) { /*...*/ }
 static void evaluate(NameCheck check) { /*...*/ }
 ~~~
 
-Thì:
+Then:
 
 ~~~java
-evaluate(null); // Mơ hồ: null có thể chuyển sang cả hai kiểu reference.
+evaluate(null); // Ambiguous: null can convert to either reference type.
 ~~~
 
-Cast `evaluate((NameRule) null)` có thể làm compiler chọn overload, nhưng nếu method gọi `rule.test(...)` thì **vẫn NPE ở runtime**. Cast giải quyết chọn chữ ký, **không** làm `null` trở thành callback hợp lệ.
+Casting `evaluate((NameRule) null)` lets the compiler pick an overload, yet if the method calls `rule.test(...)` it will **still throw NPE at runtime**. Casting resolves signature selection; it does **not** make `null` a valid callback.
 
-Nếu API không chấp nhận callback null, kiểm tra `Objects.requireNonNull` ở ranh giới và nêu rõ hợp đồng.
+If the API does not accept a null callback, check with `Objects.requireNonNull` at the boundary and document the contract clearly.
 
-### 14.3. Các method có cùng tên nhưng số tham số khác nhau
+### 14.3. Methods with the Same Name but Different Parameter Counts
 
-Nếu `evaluate(NameRule)` và `evaluate(NameRule,String)`, lời gọi một đối số thường không mơ hồ về số tham số. Phạm vi overload được giới hạn trước khi xét kiểu SAM; đừng gán tất cả lỗi lambda cho “có hai functional interface”.
+With `evaluate(NameRule)` and `evaluate(NameRule,String)`, a one-argument call is normally not ambiguous by parameter count. The overload scope is narrowed before examining the SAM type; do not blame every lambda error on "having two functional interfaces".
 
-### 14.4. Constructor method reference
+### 14.4. Constructor Method References
 
-`ArrayList::new` có thể hướng tới `Supplier<ArrayList<T>>` (constructor không tham số) hoặc `IntFunction<ArrayList<T>>` (constructor nhận capacity `int`). Nhưng kiểu SAM có số tham số khác nhau, nên một số overload có thể được phân biệt nhờ số lượng tham số cần cho callback.
+`ArrayList::new` can target `Supplier<ArrayList<T>>` (no-arg constructor) or `IntFunction<ArrayList<T>>` (constructor taking `int` capacity). Because the SAM types have different parameter counts, some overloads can be distinguished by how many parameters the callback requires.
 
-Trong trường hợp constructor overload nhiều kiểu đầu vào, method reference resolution vẫn phụ thuộc target type và có thể phức tạp. Khi cần rõ ràng, dùng typed variable hoặc lambda với tham số khai báo tường minh.
+When constructors are overloaded across multiple input types, method reference resolution still depends on the target type and can be complex. When clarity is needed, use a typed variable or a lambda with explicitly declared parameters.
 
-## 15. Ví dụ Java hoàn chỉnh 4: thiết kế lại API để caller không phải cast
+## 15. Complete Java Example 4: Redesigning an API So Callers Don't Have to Cast
 
-Đôi khi giải pháp đúng nhất không phải sửa lambda, mà là **đặt tên phương thức theo hợp đồng**.
+Sometimes the best solution is not fixing the lambda, but **naming methods by contract**.
 
-Tạo tệp **NamedCallbackApiDemo.java**:
+Create the file **NamedCallbackApiDemo.java**:
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -673,7 +673,7 @@ public class NamedCallbackApiDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac NamedCallbackApiDemo.java
@@ -689,83 +689,83 @@ true
 java
 ~~~
 
-Các tên `getUnchecked` và `getChecked` chỉ là tên minh họa cho **khác biệt checked-exception contract**, không có nghĩa việc chạy `Supplier` không thể gặp unchecked exception. `getUnchecked` vẫn có thể ném `RuntimeException` hoặc `Error` tùy callback.
+The names `getUnchecked` and `getChecked` are merely illustrative names for **different checked-exception contracts**, not a guarantee that running `Supplier` cannot encounter unchecked exceptions. `getUnchecked` can still throw `RuntimeException` or `Error` depending on the callback.
 
-Việc tách `validateText` và `transformText` phản ánh hai hành vi khác nhau: trả kết quả kiểm tra hay tạo dữ liệu mới. Khi tên method rõ nghĩa, code client ít phải dựa vào mẹo ép kiểu để chọn đúng overload.
+Separating `validateText` and `transformText` reflects two distinct behaviors: returning a validation check result versus producing new data. When method names are meaningful, client code rarely has to rely on cast tricks to pick the right overload.
 
-## 16. Trình tự debug lỗi “reference to ... is ambiguous”
+## 16. Debugging Sequence for "reference to ... is ambiguous"
 
-Khi IDE hoặc `javac` báo ambiguous với lambda/method reference, nên làm tuần tự:
+When the IDE or `javac` reports ambiguity with a lambda/method reference, proceed step by step:
 
-1. **Ghi lại chính xác call site** gây lỗi, bao gồm biểu thức lambda, method reference và tất cả các tham số khác.
-2. **Tìm các overload khả dụng** của tên method (trong cùng class, class cha và các nơi liên quan) và đối chiếu arity, generic/varargs.
-3. **Xác định target functional descriptor** của từng candidate (số tham số, kiểu tham số, kiểu trả về, checked exception).
-4. **Đánh dấu ứng viên tương thích** với biểu thức. Nhớ rằng method invocation expression có thể vừa void-compatible vừa value-compatible.
-5. **Kiểm tra quan hệ subtype và độ cụ thể**; không mặc định hai interface khác nhau là mơ hồ.
-6. **Gán lambda/method reference vào một biến có kiểu** đúng overload mong muốn, hoặc cast tường minh và kiểm tra compiler.
-7. **Chạy test về hành vi**, đặc biệt nếu hai overload có logic hoặc quy tắc ngoại lệ khác nhau.
-8. **Rà soát thiết kế API**, nhất là public API yêu cầu người dùng cast quá nhiều lần.
-9. **Thử với JDK mục tiêu**, không sử dụng đặc điểm cú pháp/API mới hơn phiên bản dự án mà không ghi rõ.
+1. **Record the exact call site** causing the error, including the lambda expression, method reference, and all other arguments.
+2. **Find all candidate overloads** of the method name (in the same class, superclasses, and related places) and check arity, generics/varargs.
+3. **Determine the target functional descriptor** of each candidate (parameter count, parameter types, return type, checked exceptions).
+4. **Mark candidates compatible** with the expression. Remember that a method invocation expression can be both void-compatible and value-compatible.
+5. **Check subtyping relationships and specificity**; do not assume two different interfaces are automatically ambiguous.
+6. **Assign the lambda/method reference to a variable typed** as the desired overload, or cast explicitly and check the compiler.
+7. **Run behavioral tests**, especially if the two overloads have different logic or exception rules.
+8. **Review the API design**, especially public APIs forcing users to cast too often.
+9. **Test with the target JDK**, without using syntax/API features newer than the project's version unless explicitly noted.
 
-Ví dụ chẩn đoán thường có nội dung gần như:
+An example diagnostic typically looks something like:
 
 ~~~text
 reference to evaluate is ambiguous
 both method evaluate(NameRule) and method evaluate(NameCheck) match
 ~~~
 
-Đây là **minh họa dạng thông báo**, không cam kết bản văn giống nhau giữa các JDK hoặc IDE.
+This is an **illustrative message format**, with no guarantee of identical wording across JDKs or IDEs.
 
-## 17. Lỗi phổ biến và cách tránh
+## 17. Common Mistakes and How to Avoid Them
 
-| Ngộ nhận | Vì sao sai | Cách sửa |
+| Misconception | Why it is wrong | Fix |
 | --- | --- | --- |
-| “Hai functional interface cùng descriptor sẽ được Java tự chọn theo tên.” | Tên SAM không tạo ưu tiên overload | Gán biến/cast hoặc đổi API |
-| “Lambda có một kiểu cố định ngay khi viết.” | Lambda phụ thuộc target typing | Xem ngữ cảnh, chữ ký overload |
-| “Có hai functional interfaces là chắc chắn ambiguous.” | Compiler còn xét tương thích và most specific | Kiểm tra từng candidate |
-| “`Supplier` luôn ưu tiên hơn `Callable` vì không throws.” | Checked-exception declaration không tự tạo thứ tự ưu tiên | Chọn hợp đồng tường minh |
-| “`() -> methodReturningString()` chỉ có thể là Supplier.” | Method invocation expression có thể void-compatible | Dùng block/typed variable |
-| “`(String s) -> ...` luôn giải quyết mơ hồ.” | Không giúp khi cả hai SAM cùng nhận String | Cast tới interface |
-| “`Predicate<String>` và `Predicate<Integer>` là hai overload hợp lệ.” | Trùng erased signature | Đổi tên hoặc generic method |
-| “Chỉ sửa kiểu trả về của overload là đủ.” | Không overload chỉ theo return type | Sửa tham số hoặc tên |
-| “Cast lambda cũng xử lý null/exception.” | Cast chỉ chọn kiểu đích | Xử lý runtime contract riêng |
-| “Method reference không cần target type.” | Method reference cũng là poly expression | Cung cấp functional interface rõ |
-| “Compiler chọn overload theo thứ tự viết trong file.” | Thứ tự khai báo không có ưu tiên | Dựa vào quy tắc overload |
-| “Các interface khác nhau luôn là các hợp đồng tương đương.” | Tên/exception/ý nghĩa nghiệp vụ có thể khác nhau | Chọn đúng API theo trách nhiệm |
+| "Two functional interfaces with the same descriptor will be chosen by Java based on name." | SAM names do not create overload priority | Assign variable/cast or change API |
+| "A lambda has a fixed type as soon as it is written." | Lambdas depend on target typing | Check context and overload signatures |
+| "Having two functional interfaces is definitely ambiguous." | Compiler also checks compatibility and most-specific rules | Inspect each candidate |
+| "`Supplier` always beats `Callable` because it has no throws." | Checked-exception declarations do not create priority by themselves | Choose contract explicitly |
+| "`() -> methodReturningString()` can only be a Supplier." | A method invocation expression can be void-compatible | Use a block or typed variable |
+| "`(String s) -> ...` always resolves ambiguity." | Does not help when both SAMs accept `String` | Cast to the interface |
+| "`Predicate<String>` and `Predicate<Integer>` are two valid overloads." | Same erased signature | Rename or use a generic method |
+| "Changing only the return type of an overload is enough." | Cannot overload by return type alone | Change parameters or name |
+| "Casting a lambda also handles null/exceptions." | Casting only selects target type | Handle runtime contract separately |
+| "Method references do not need target types." | Method references are also poly expressions | Supply a clear functional interface |
+| "Compiler picks overloads by declaration order in the file." | Declaration order grants no priority | Rely on overload rules |
+| "Different interfaces are always equivalent contracts." | Names/exceptions/business semantics can differ | Pick the right API by responsibility |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Hai SAM tương đương.** Tạo interface `PositiveRule` và `PositiveCheck`, đều có SAM `boolean ... (int n)`. Viết hai overload `test(...)` và gọi `test(n -> n > 0)`. Dự đoán lỗi biên dịch, rồi giải bằng typed variable và cast. Giải thích tại sao đổi tên phương thức abstract trong interface **không** giúp chọn overload.
+**Exercise 1 — Two equivalent SAMs.** Create interfaces `PositiveRule` and `PositiveCheck`, both with SAM `boolean ... (int n)`. Write two overloads `test(...)` and call `test(n -> n > 0)`. Predict the compile error, then solve it with a typed variable and with a cast. Explain why renaming the abstract method in the interface **does not** help choose an overload.
 
-**Bài 2 — Supplier và Callable.** Viết hai overload nhận `Supplier<Integer>` và `Callable<Integer>`. Kiểm tra `() -> 42` và giải bằng biến có kiểu. Tạo một lambda có `IOException` checked và suy nghĩ hợp đồng nào cho phép chuyển lỗi lên caller. Không biến lỗi I/O thành giá trị 0 nếu không được yêu cầu.
+**Exercise 2 — `Supplier` and `Callable`.** Write two overloads taking `Supplier<Integer>` and `Callable<Integer>`. Test `() -> 42` and solve using a typed variable. Create a lambda with a checked `IOException` and consider which contract allows propagating the error to the caller. Do not turn an I/O error into `0` unless required.
 
-**Bài 3 — Shape của thân lambda.** Với overload `perform(Runnable)` và `perform(Supplier<String>)`, thử lần lượt: `() -> "abc"`, `() -> System.out.println("x")`, `() -> compute()` khi `compute()` trả String, `() -> { compute(); }`, `() -> { return compute(); }`. Phân loại tương thích void/value và chỗ nào có thể mơ hồ.
+**Exercise 3 — Lambda body shape.** With overloads `perform(Runnable)` and `perform(Supplier<String>)`, try in turn: `() -> "abc"`, `() -> System.out.println("x")`, `() -> compute()` when `compute()` returns `String`, `() -> { compute(); }`, `() -> { return compute(); }`. Classify void/value compatibility and identify which case can be ambiguous.
 
-**Bài 4 — Kiểu tham số tường minh.** Tạo hai SAM với tham số `String` và `Integer`. Viết `(String s) -> System.out.println(s)` và giải thích ứng viên nào còn phù hợp. Sau đó đổi cả hai SAM về tham số String và kiểm tra xem kiểu tham số tường minh còn phân biệt được không.
+**Exercise 4 — Explicit parameter types.** Create two SAMs with parameters `String` and `Integer`. Write `(String s) -> System.out.println(s)` and explain which candidate remains compatible. Then change both SAMs to take `String` and check whether explicit parameter types can still distinguish them.
 
-**Bài 5 — Name clash.** Thử khai báo hai `filter(Predicate<String>)` và `filter(Predicate<Integer>)`. Đọc lỗi compiler về erasure, rồi thiết kế một giải pháp bằng method generic duy nhất hoặc tên method khác.
+**Exercise 5 — Name clash.** Try declaring both `filter(Predicate<String>)` and `filter(Predicate<Integer>)`. Read the compiler error about erasure, then design a solution using a single generic method or different method names.
 
-**Bài 6 — API dễ dùng.** Bạn sở hữu thư viện với `onSuccess(Consumer<String>)` và `onSuccess(Function<String,String>)`. Hãy phân tích mục tiêu thực tế, đề xuất tên `observeSuccess` cho callback tác động phụ và `mapSuccess` cho biến đổi; kiểm tra liệu overload ban đầu có làm người dùng phải cast method reference hay không.
+**Exercise 6 — Caller-friendly API.** You own a library with `onSuccess(Consumer<String>)` and `onSuccess(Function<String,String>)`. Analyze actual intent, propose names `observeSuccess` for side-effect callbacks and `mapSuccess` for transformations; verify whether the original overloads force users to cast method references.
 
-**Bài 7 — Most specific.** So sánh `Function<String,String>` với subtype `UnaryOperator<String>`. Giải thích tại sao quan hệ kế thừa khiến đây không giống cặp `Supplier<String>` và `Callable<String>`. Thử viết ví dụ tối giản rồi biên dịch để kiểm tra overload được chọn.
+**Exercise 7 — Most specific.** Compare `Function<String,String>` with its subtype `UnaryOperator<String>`. Explain why inheritance makes this different from the `Supplier<String>` and `Callable<String>` pair. Write and compile a minimal example to verify which overload is chosen.
 
-## 19. Checklist khi code review
+## 19. Code Review Checklist
 
-- Các phương thức cùng tên có **functional interface params** với descriptor trùng hoặc gần trùng không?
-- Có khả năng lambda/method reference không chỉ có một target type phù hợp không?
-- Các interface này có quan hệ subtype hay hoàn toàn unrelated?
-- Thân lambda có phải method invocation có thể tương thích cả `void` và value-return không?
-- Có thể dùng typed variable hoặc cast parameterized interface mà không làm mờ ý nghĩa không?
-- Có đang nhầm với erasure clash hoặc overload chỉ khác kiểu trả về không?
-- Checked exception có ảnh hưởng thiết kế API và xử lý lỗi đúng chỗ chưa?
-- Public API có nên đổi tên để caller không cần suy luận phức tạp không?
-- Test có bao phủ hành vi của overload đã chọn không?
-- JDK mục tiêu đã rõ, và các API/cú pháp đang dùng có còn được hỗ trợ hiện nay không?
+- Do methods with the same name have **functional interface parameters** with identical or nearly identical descriptors?
+- Is it possible a lambda/method reference has more than one compatible target type?
+- Do these interfaces have a subtyping relationship, or are they completely unrelated?
+- Is the lambda body a method invocation that could be compatible with both `void` and value-return?
+- Can a typed variable or parameterized interface cast be used without obscuring intent?
+- Is this being confused with an erasure clash or return-type-only overloading?
+- Have checked exceptions been factored into API design and proper error handling?
+- Should the public API be renamed so callers do not need complex type reasoning?
+- Do tests cover the behavior of the selected overload?
+- Is the target JDK clear, and are all syntax/API features used still supported today?
 
-## 20. Tóm tắt
+## 20. Summary
 
-- **Overload mơ hồ với nhiều functional interface** xảy ra khi lambda hoặc method reference tương thích với nhiều chữ ký mà compiler không xác định được overload duy nhất cụ thể nhất.
-- **Target typing** là chìa khóa: cùng một lambda có thể được phân tích theo những SAM descriptors khác nhau, và tên của interface hay tên của method abstract không phải tiêu chí chọn overload.
-- Hai SAM unrelated cùng descriptor dễ gây mơ hồ; `Supplier<T>` và `Callable<T>` là ví dụ thực tế. Nhưng compiler có thể phân biệt khi shape, kiểu tham số/kết quả hoặc quan hệ subtype đủ rõ.
-- Giải pháp cục bộ là **typed variable**, **cast đến interface cụ thể**, hoặc **khai báo kiểu tham số lambda** khi nó thực sự loại ứng viên. Giải pháp dài hạn cho API khó dùng là **đặt tên phương thức khác nhau** theo hợp đồng.
-- Phải phân biệt lỗi **ambiguous invocation** với lỗi **name clash do type erasure**; không che giấu checked exception, null hoặc mục đích nghiệp vụ chỉ để làm code biên dịch.
+- **Ambiguous overloads with multiple functional interfaces** occur when a lambda or method reference matches multiple signatures and the compiler cannot identify a unique most-specific overload.
+- **Target typing** is the key: the same lambda can be analyzed against different SAM descriptors, and the interface name or abstract method name is not an overload selection criterion.
+- Two unrelated SAMs with the same descriptor easily cause ambiguity; `Supplier<T>` and `Callable<T>` are a practical example. However, the compiler can disambiguate when body shape, parameter/return types, or subtyping relationships are clear enough.
+- Local fixes are a **typed variable**, a **cast to a specific interface**, or **explicit lambda parameter types** when they actually eliminate candidates. The long-term fix for awkward APIs is **distinct method names** aligned with contracts.
+- Always distinguish **ambiguous invocation** errors from **name clashes caused by type erasure**; never hide checked exceptions, `null`, or business intent merely to make code compile.

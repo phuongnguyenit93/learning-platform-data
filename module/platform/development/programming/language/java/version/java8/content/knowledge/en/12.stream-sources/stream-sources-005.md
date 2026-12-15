@@ -1,75 +1,75 @@
-# IntStream.range và IntStream.rangeClosed trong Java
+# IntStream.range and IntStream.rangeClosed in Java
 
-## 1. Mục tiêu và điểm khác biệt cần nhớ
+## 1. Purpose and Key Difference to Remember
 
-Trong Java Stream API, `java.util.stream.IntStream` là một luồng các giá trị `int` nguyên thủy (*primitive int stream*). Hai phương thức tạo nguồn rất phổ biến là:
+In the Java Stream API, `java.util.stream.IntStream` is a stream of primitive `int` values. Two very common factory methods are:
 
 ~~~java
 IntStream.range(startInclusive, endExclusive);
 IntStream.rangeClosed(startInclusive, endInclusive);
 ~~~
 
-Cả hai đều là **static factory methods** có từ **Java 8** và vẫn được sử dụng trong Java hiện đại. Chúng tạo các giá trị nguyên liên tiếp, tăng từng bước **1**, không yêu cầu bạn tạo mảng hoặc `List<Integer>` trước.
+Both are **static factory methods** available since **Java 8** and still used in modern Java. They generate consecutive integer values, incrementing by **1** per step, without requiring you to allocate an array or `List<Integer>` beforehand.
 
-Điểm khác biệt là **cận cuối**:
+The difference is the **upper bound**:
 
-- `IntStream.range(a, b)` tạo các giá trị từ **a đến trước b**: khoảng nửa mở `[a, b)`.
-- `IntStream.rangeClosed(a, b)` tạo các giá trị từ **a đến hết b**: khoảng đóng `[a, b]`.
+- `IntStream.range(a, b)` generates values from **a up to before b**: half-open interval `[a, b)`.
+- `IntStream.rangeClosed(a, b)` generates values from **a through b**: closed interval `[a, b]`.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã minh họa, đã import java.util.stream.IntStream.
+// Illustrative code snippet, with java.util.stream.IntStream imported.
 IntStream.range(2, 6);       // 2, 3, 4, 5
 IntStream.rangeClosed(2, 6); // 2, 3, 4, 5, 6
 ~~~
 
-Các biểu thức trên tạo nguồn Stream; để **xem kết quả**, cần gọi một thao tác kết thúc như `toArray()`, `boxed().toList()`, `count()`, `sum()` hoặc `forEach(...)`.
+These expressions create the Stream source; to **inspect results**, call a terminal operation such as `toArray()`, `boxed().toList()`, `count()`, `sum()`, or `forEach(...)`.
 
-Có thể hiểu đơn giản:
+Simply put:
 
 ~~~text
-range(2, 6)         [2, 3, 4, 5]       bỏ 6
-rangeClosed(2, 6)   [2, 3, 4, 5, 6]    có 6
-range(4, 4)         []                rỗng
-rangeClosed(4, 4)   [4]               một phần tử
+range(2, 6)         [2, 3, 4, 5]       excludes 6
+rangeClosed(2, 6)   [2, 3, 4, 5, 6]    includes 6
+range(4, 4)         []                empty
+rangeClosed(4, 4)   [4]               one element
 ~~~
 
-**Quy tắc chọn nhanh:** duyệt **chỉ số từ 0 đến size - 1** thì ưu tiên `range(0, size)`; duyệt **các số từ m đến n có cả n** thì ưu tiên `rangeClosed(m, n)`. Không biến `endExclusive` và `endInclusive` thành hai khái niệm mơ hồ bằng cách gọi cả hai là “end”.
+**Quick selection rule:** when iterating **indices from 0 to size - 1**, prefer `range(0, size)`; when iterating **numbers from m to n inclusive of n**, prefer `rangeClosed(m, n)`. Do not blur `endExclusive` and `endInclusive` into two vague concepts by calling both "end."
 
-## 2. Chữ ký API và kiểu kết quả
+## 2. API Signatures and Return Types
 
-Hai chữ ký trong `IntStream`:
+The two signatures in `IntStream`:
 
 ~~~java
 public static IntStream range(int startInclusive, int endExclusive);
 public static IntStream rangeClosed(int startInclusive, int endInclusive);
 ~~~
 
-Đây là chữ ký API dùng để giải thích, không phải phương thức bạn tự thêm vào class.
+These are API signatures for explanation, not methods you add to a class yourself.
 
-| Thuộc tính | `range(a, b)` | `rangeClosed(a, b)` |
+| Property | `range(a, b)` | `rangeClosed(a, b)` |
 | --- | --- | --- |
-| Cận đầu | Bao gồm `a` | Bao gồm `a` |
-| Cận cuối | Loại trừ `b` | Bao gồm `b` |
-| Các bước tăng | 1 | 1 |
+| Start bound | Inclusive of `a` | Inclusive of `a` |
+| End bound | Exclusive of `b` | Inclusive of `b` |
+| Step increment | 1 | 1 |
 | `a < b` | `a, a+1, ..., b-1` | `a, a+1, ..., b` |
-| `a == b` | Rỗng | Một phần tử `a` |
-| `a > b` | Rỗng | Rỗng |
-| Kiểu phần tử | Primitive `int` | Primitive `int` |
-| Kiểu trả về | `IntStream` | `IntStream` |
-| Có thể gọi `sum`, `average`, `count` | Có | Có |
-| Có dùng cho số âm | Có | Có |
+| `a == b` | Empty | Single element `a` |
+| `a > b` | Empty | Empty |
+| Element type | Primitive `int` | Primitive `int` |
+| Return type | `IntStream` | `IntStream` |
+| Can call `sum`, `average`, `count` | Yes | Yes |
+| Works with negative numbers | Yes | Yes |
 
-Truyền hai đối số `int` có nghĩa ta phải xác định rõ phạm vi biểu diễn được bằng kiểu `int`. Bản thân số lượng phần tử của một khoảng rất rộng có thể lớn hơn `Integer.MAX_VALUE`, nên terminal `count()` trả **`long`**, không phải `int`.
+Passing two `int` arguments means we must account for the representable range of `int`. The element count of a very wide range can itself exceed `Integer.MAX_VALUE`, so the terminal `count()` returns **`long`**, not `int`.
 
-### Các phương thức này là nguồn, không phải terminal
+### These Methods Are Sources, Not Terminals
 
 ~~~java
 IntStream numbers = IntStream.range(1, 5);
 ~~~
 
-Dòng trên tạo một `IntStream`. Chưa có một `List` được trả về. Ta có thể gắn thêm các thao tác trung gian rồi gọi terminal:
+That line creates an `IntStream`. No `List` has been returned yet. You can attach intermediate operations and then invoke a terminal:
 
 ~~~java
 int sum = IntStream.range(1, 5)
@@ -78,11 +78,11 @@ int sum = IntStream.range(1, 5)
         .sum(); // 4 + 16 = 20
 ~~~
 
-Tại đây `range` là **nguồn**, `filter` và `map` là **trung gian**, `sum` là **kết thúc**. Phân biệt ba phần giúp tránh việc tưởng nguồn Range tự tạo sẵn mọi phần tử trong một collection.
+Here `range` is the **source**, `filter` and `map` are **intermediate**, and `sum` is **terminal**. Separating these three parts prevents the misconception that a Range source pre-creates all elements inside a collection.
 
-## 3. Ví dụ chạy đầy đủ 1: cận đóng, cận mở và khoảng rỗng
+## 3. Complete Runnable Example 1: Closed Bounds, Half-Open Bounds, and Empty Ranges
 
-Tạo tệp **IntRangeBasicsDemo.java**:
+Create file **IntRangeBasicsDemo.java**:
 
 ~~~java
 import java.util.stream.IntStream;
@@ -111,14 +111,14 @@ public class IntRangeBasicsDemo {
 }
 ~~~
 
-Biên dịch/chạy trên JDK 17+:
+Compile/run on JDK 17+:
 
 ~~~bash
 javac IntRangeBasicsDemo.java
 java IntRangeBasicsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 exclusive=[2, 3, 4, 5]
@@ -129,65 +129,65 @@ reversed=0
 negative=[-2, -1, 0, 1]
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `range(2,6)`: lấy 2, 3, 4, 5; không lấy 6.
-2. `rangeClosed(2,6)`: thêm 6 vì cận cuối được bao gồm.
-3. `range(4,4)`: không có giá trị nào vì khoảng nửa mở có độ dài 0.
-4. `rangeClosed(4,4)`: vẫn có một giá trị 4.
-5. `rangeClosed(5,2)`: cận đầu lớn hơn cận cuối, kết quả rỗng; không tự tạo dãy giảm.
-6. `range(-2,2)`: hỗ trợ số âm, rồi -1, 0, 1; không gồm 2.
-7. `boxed()` chuyển `IntStream` sang `Stream<Integer>`; `toList()` từ Java 16 tạo danh sách unmodifiable. Các factory `range` và `rangeClosed` vẫn chỉ cần Java 8.
+1. `range(2,6)`: takes 2, 3, 4, 5; excludes 6.
+2. `rangeClosed(2,6)`: includes 6 because the upper bound is inclusive.
+3. `range(4,4)`: yields no values because the half-open interval has length 0.
+4. `rangeClosed(4,4)`: still has one value, 4.
+5. `rangeClosed(5,2)`: start bound exceeds end bound, yielding an empty result; it does not auto-generate a descending sequence.
+6. `range(-2,2)`: supports negative numbers, then -1, 0, 1; excludes 2.
+7. `boxed()` converts `IntStream` to `Stream<Integer>`; `toList()` since Java 16 creates an unmodifiable list. The `range` and `rangeClosed` factories themselves only require Java 8.
 
-Nếu cần hỗ trợ Java 8 thuần, thay phần in danh sách bằng `IntStream.range(...).boxed().collect(Collectors.toList())` (với import tương ứng) hoặc `Arrays.toString(IntStream.range(...).toArray())`. Không ghi nhầm rằng `Stream.toList()` đã có trong JDK 8.
+If you need pure Java 8 support, replace the list-printing parts with `IntStream.range(...).boxed().collect(Collectors.toList())` (with matching imports) or `Arrays.toString(IntStream.range(...).toArray())`. Do not mistakenly claim `Stream.toList()` existed in JDK 8.
 
-## 4. Vì sao Java dùng khoảng nửa mở `[start,end)`?
+## 4. Why Does Java Use Half-Open Intervals `[start,end)`?
 
-Phần lớn cấu trúc chỉ số trong Java dùng quy ước **start inclusive / end exclusive**. Ví dụ:
+Most indexing constructs in Java follow the **start inclusive / end exclusive** convention. For example:
 
-- Chỉ số hợp lệ của danh sách có `size` phần tử: `0` đến `size - 1`.
-- `List.subList(fromIndex, toIndex)`: `fromIndex` bao gồm, `toIndex` loại trừ.
-- Vòng lặp `for (int i = 0; i < size; i++)`: điều kiện `i < size`.
-- `IntStream.range(0, size)`: có các chỉ số đúng cùng phạm vi.
+- Valid indices of a list with `size` elements: `0` to `size - 1`.
+- `List.subList(fromIndex, toIndex)`: `fromIndex` inclusive, `toIndex` exclusive.
+- Loop `for (int i = 0; i < size; i++)`: condition `i < size`.
+- `IntStream.range(0, size)`: produces the exact same index range.
 
-Đây là ba cách nói tương đương về ranh giới chỉ số: số phần tử được duyệt chính xác là `size` nếu `size >= 0`.
+These are equivalent ways of stating index boundaries: the number of traversed elements is exactly `size` when `size >= 0`.
 
-Ví dụ một list có 4 phần tử:
+Example with a 4-element list:
 
 ~~~text
-Giá trị: [A, B, C, D]
-Chỉ số:    0  1  2  3
+Values:  [A, B, C, D]
+Indices:  0  1  2  3
 size = 4
 range(0, 4) -> 0, 1, 2, 3
 ~~~
 
-**Lỗi off-by-one** thường phát sinh khi viết nhầm:
+**Off-by-one errors** often arise from writing this by mistake:
 
 ~~~java
-// CỐ Ý minh họa lời gọi có thể lỗi IndexOutOfBoundsException:
+// INTENTIONALLY illustrates a call that can throw IndexOutOfBoundsException:
 IntStream.rangeClosed(0, items.size())
         .mapToObj(items::get)
         .toList();
 ~~~
 
-Vì cận cuối được bao gồm, `rangeClosed(0,items.size())` đưa cả chỉ số `size` vào pipeline; `items.get(size)` không hợp lệ khi list có phần tử. Với list rỗng, `rangeClosed(0,0)` còn tạo một chỉ số 0 dù list không có phần tử nào.
+Because the upper bound is inclusive, `rangeClosed(0,items.size())` feeds index `size` into the pipeline; `items.get(size)` is invalid when the list has elements. For an empty list, `rangeClosed(0,0)` even produces index 0 despite the list having no elements.
 
-**Sửa đúng**:
+**Correct fix**:
 
 ~~~java
-// Mảnh mã minh họa, items là List<T>:
+// Illustrative code snippet, items is List<T>:
 IntStream.range(0, items.size())
         .mapToObj(items::get)
         .toList();
 ~~~
 
-Nếu chỉ muốn duyệt phần tử mà **không cần index**, `items.stream()` hoặc enhanced `for` thường rõ và có thể hiệu quả hơn. Không dùng `range(0,size)` chỉ để mô phỏng một vòng lặp vô nghĩa.
+If you only want to traverse elements **without needing the index**, `items.stream()` or enhanced `for` is usually clearer and potentially more efficient. Do not use `range(0,size)` merely to imitate a pointless loop.
 
-## 5. Trường hợp sử dụng nổi bật: làm việc với index
+## 5. Prominent Use Case: Working with Indices
 
-`IntStream.range` hữu ích khi **chỉ số là một phần của bài toán**: in số thứ tự, chọn phần tử theo vị trí, ghép hai danh sách tương ứng, tìm index đầu tiên thỏa điều kiện hoặc tạo bảng hai chiều.
+`IntStream.range` is useful when **the index is part of the problem**: printing ordinal positions, selecting elements by position, zipping two aligned lists, finding the first index matching a condition, or building a 2D table.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> labels = List.of("red", "blue", "green");
@@ -198,15 +198,15 @@ List<String> indexed = IntStream.range(0, labels.size())
 // [0:red, 1:blue, 2:green]
 ~~~
 
-Đây là mảnh mã minh họa cho JDK 17+.
+This is an illustrative snippet for JDK 17+.
 
-Tại sao `mapToObj`?
+Why `mapToObj`?
 
-- `IntStream.map(IntUnaryOperator)` phải trả giá trị `int`.
-- `mapToObj(IntFunction<R>)` chuyển từng chỉ số `int` thành một **object** như `String`, record hoặc domain object.
-- `boxed()` chỉ bọc `int` thành `Integer`; nếu muốn `"0:red"` thì `mapToObj` diễn đạt mục tiêu trực tiếp hơn.
+- `IntStream.map(IntUnaryOperator)` must return an `int`.
+- `mapToObj(IntFunction<R>)` transforms each `int` index into an **object** such as a `String`, record, or domain object.
+- `boxed()` only wraps `int` into `Integer`; if you want `"0:red"`, `mapToObj` expresses that intent directly.
 
-### Đừng mất đi lợi ích khi không cần chỉ số
+### Do Not Lose Simplicity When You Do Not Need an Index
 
 ~~~java
 List<String> uppercase = labels.stream()
@@ -214,15 +214,15 @@ List<String> uppercase = labels.stream()
         .toList();
 ~~~
 
-Khi không cần `i`, dùng `labels.stream()` thường đơn giản hơn tạo dãy `0..size-1` rồi gọi `get(i)`.
+When `i` is unneeded, `labels.stream()` is usually simpler than generating `0..size-1` and calling `get(i)`.
 
-### Chi phí của truy cập theo index
+### Cost of Indexed Access
 
-Với `ArrayList`, `get(i)` thường có chi phí O(1). Với `LinkedList`, `get(i)` có thể phải đi qua nhiều node; pattern `IntStream.range(0,list.size()).mapToObj(list::get)` có thể dẫn đến tổng chi phí O(n²) cho list lớn. Khi không cần index, ưu tiên `list.stream()` hoặc enhanced `for`. Nếu phải xử lý index trên linked structure, cân nhắc iterator có đếm chỉ số hoặc cấu trúc dữ liệu phù hợp.
+For `ArrayList`, `get(i)` is typically O(1). For `LinkedList`, `get(i)` may traverse many nodes; the pattern `IntStream.range(0,list.size()).mapToObj(list::get)` can degrade to O(n²) total cost on large lists. When indices are unnecessary, prefer `list.stream()` or enhanced `for`. If indexed processing on a linked structure is required, consider an iterator with an index counter or a suitable data structure.
 
-## 6. Ví dụ chạy đầy đủ 2: ghép tên với chỉ số và tìm vị trí
+## 6. Complete Runnable Example 2: Pairing Names with Indices and Finding Positions
 
-Tạo tệp **IntRangeIndexDemo.java**:
+Create file **IntRangeIndexDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -253,14 +253,14 @@ public class IntRangeIndexDemo {
 }
 ~~~
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ~~~bash
 javac IntRangeIndexDemo.java
 java IntRangeIndexDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 indexed=[0:red, 1:blue, 2:green, 3:cyan]
@@ -268,19 +268,19 @@ first-long=2
 empty-count=0
 ~~~
 
-Giải thích:
+Explanation:
 
-- Chỉ số hợp lệ của list 4 phần tử là 0..3. `range(0,4)` tạo chính xác các vị trí đó.
-- `"green"` dài 5 ký tự và nằm ở index 2; hai chuỗi trước có độ dài 3 và 4. `findFirst()` tìm index đầu tiên đạt điều kiện.
-- `OptionalInt.orElse(-1)` được dùng như một **sentinel đã có chủ đích**: -1 nghĩa là không tìm thấy. Nếu muốn biểu diễn sự vắng mặt minh bạch hơn, trả `OptionalInt`.
-- Với list rỗng, `range(0,0)` rỗng nên `count()` bằng 0; không truy cập bất kỳ chỉ số nào.
+- Valid indices of the 4-element list are 0..3. `range(0,4)` produces exactly those positions.
+- `"green"` has length 5 and sits at index 2; the previous two strings have lengths 3 and 4. `findFirst()` finds the first index meeting the condition.
+- `OptionalInt.orElse(-1)` is used as an **intentional sentinel**: -1 means not found. To represent absence more explicitly, return `OptionalInt`.
+- With an empty list, `range(0,0)` is empty so `count()` equals 0; no index is accessed.
 
-### Ghép hai danh sách cùng vị trí
+### Pairing Two Lists at Matching Positions
 
-Khi có hai list cùng kích thước:
+When you have two lists of equal size:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative code snippet:
 List<String> names = List.of("An", "Binh");
 List<Integer> scores = List.of(8, 9);
 
@@ -290,47 +290,47 @@ List<String> rows = IntStream.range(0, names.size())
 // [An=8, Binh=9]
 ~~~
 
-Trước khi dùng cách này trong ứng dụng, **xác minh hai list có cùng size**. Nếu `scores` ngắn hơn, code sẽ ném `IndexOutOfBoundsException` khi truy cập vị trí thiếu. Nếu dữ liệu được ghép theo ID thực sự chứ không phải theo vị trí, dùng map theo key; đừng “zip bằng index” nếu không có hợp đồng đảm bảo alignment.
+Before using this in an application, **verify that both lists have the same size**. If `scores` is shorter, the code throws `IndexOutOfBoundsException` when accessing missing positions. If data should actually be joined by an ID rather than position, use a map keyed by ID; do not "zip by index" without an alignment guarantee.
 
-## 7. Chọn `rangeClosed` cho bài toán số tự nhiên gồm cả cận trên
+## 7. Choosing `rangeClosed` for Natural Number Problems Including the Upper Bound
 
-Rất nhiều yêu cầu diễn đạt kiểu **“từ 1 đến N”** với N được bao gồm: tính tổng dãy, tính số lần, thử điều kiện trên mọi giá trị trong khoảng, tạo bảng phép tính.
+Many requirements read like **"from 1 to N"** inclusive of N: summing a series, counting trials, testing a condition across all values in an interval, or generating multiplication tables.
 
 ~~~java
 int sum = IntStream.rangeClosed(1, 5).sum();
 // 1 + 2 + 3 + 4 + 5 = 15
 ~~~
 
-Nếu dùng `IntStream.range(1,5)`, kết quả sẽ là `1+2+3+4=10`, thiếu giá trị 5.
+If you use `IntStream.range(1,5)`, the result will be `1+2+3+4=10`, missing value 5.
 
-Có thể dùng `range(1, N+1)` để mô phỏng việc bao gồm N nhưng **dễ off-by-one và có rủi ro overflow nếu N là Integer.MAX_VALUE**. Khi ý định là **bao gồm cận cuối**, `rangeClosed(1,N)` rõ ràng và an toàn hơn về biểu thức ranh giới.
+You could use `range(1, N+1)` to mimic including N, **but it is prone to off-by-one bugs and overflow if N is Integer.MAX_VALUE**. When the intent is **including the upper bound**, `rangeClosed(1,N)` is clearer and safer at boundary expressions.
 
-### Không cộng 1 một cách máy móc
+### Do Not Mechanically Add 1
 
 ~~~java
-// Không nên làm khi end có thể là Integer.MAX_VALUE:
+// Avoid when end could be Integer.MAX_VALUE:
 IntStream.range(start, end + 1);
 ~~~
 
-Trong Java, `int` overflow theo số học 32-bit. Nếu `end == Integer.MAX_VALUE`, thì `end + 1` trở thành `Integer.MIN_VALUE` và dãy kết quả có thể rỗng hoặc sai so với mục đích. Dùng `rangeClosed(start,end)` cho khoảng đóng; API xử lý đúng cận cuối tối đa.
+In Java, `int` overflows using 32-bit wrap-around arithmetic. If `end == Integer.MAX_VALUE`, then `end + 1` becomes `Integer.MIN_VALUE`, making the resulting sequence empty or wrong relative to intent. Use `rangeClosed(start,end)` for closed intervals; the API handles the maximum upper bound properly.
 
-### Kiểm tra cận khi nghiệp vụ có yêu cầu riêng
+### Validate Bounds When Business Logic Has Specific Requirements
 
-`rangeClosed(1,0)` là stream rỗng; Java **không ném IllegalArgumentException** vì cận đầu lớn hơn cận cuối. Nếu một API nghiệp vụ yêu cầu `n >= 1`, tự validate trước:
+`rangeClosed(1,0)` is an empty stream; Java **does not throw IllegalArgumentException** when the start bound exceeds the end bound. If a business API requires `n >= 1`, validate explicitly beforehand:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative code snippet:
 if (n < 1) {
     throw new IllegalArgumentException("n must be positive");
 }
 int sum = IntStream.rangeClosed(1, n).sum();
 ~~~
 
-Hãy phân biệt hành vi hợp lệ của thư viện (khoảng rỗng) với ràng buộc do **bài toán của bạn** yêu cầu.
+Distinguish valid library behavior (empty range) from constraints required by **your domain**.
 
-## 8. Ví dụ chạy đầy đủ 3: terminal `sum`, `count`, `average`
+## 8. Complete Runnable Example 3: Terminal `sum`, `count`, `average`
 
-Tạo tệp **IntRangeAggregationDemo.java**:
+Create file **IntRangeAggregationDemo.java**:
 
 ~~~java
 import java.util.stream.IntStream;
@@ -366,14 +366,14 @@ public class IntRangeAggregationDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac IntRangeAggregationDemo.java
 java IntRangeAggregationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 inclusive-sum=5050
@@ -383,33 +383,33 @@ average=50.5
 even-squares=120
 ~~~
 
-Phân tích:
+Analysis:
 
-- Từ 1 đến 100 bao gồm cả 100, tổng bằng `100 * 101 / 2 = 5050`.
-- `range(1,100)` chỉ tới 99 nên tổng `99 * 100 / 2 = 4950`.
-- `count()` là terminal trả `long`: có 100 giá trị trong `rangeClosed(1,100)`.
-- `average()` trả `OptionalDouble`, vì stream có thể rỗng. Khi có 100 giá trị, trung bình là `50.5`. Với stream rỗng, `orElse(-1.0)` là giá trị fallback của ví dụ, không phải một công thức tổng quát.
-- Các số chẵn từ 0 tới trước 10 là 0, 2, 4, 6, 8; bình phương rồi cộng `0+4+16+36+64=120`.
+- From 1 to 100 inclusive of 100, the sum is `100 * 101 / 2 = 5050`.
+- `range(1,100)` only goes up to 99, so the sum is `99 * 100 / 2 = 4950`.
+- `count()` is a terminal returning `long`: there are 100 values in `rangeClosed(1,100)`.
+- `average()` returns `OptionalDouble`, because a stream may be empty. With 100 values, the average is `50.5`. For an empty stream, `orElse(-1.0)` is an example fallback value, not a universal formula.
+- Even numbers from 0 up to before 10 are 0, 2, 4, 6, 8; squaring and summing gives `0+4+16+36+64=120`.
 
-### Vì sao mỗi phép dùng một `IntStream` mới?
+### Why Does Each Calculation Use a New `IntStream`?
 
-Stream là **one-shot**. Sau terminal như `sum()` hoặc `count()`, không được gọi một terminal khác trên cùng đối tượng Stream:
+Streams are **one-shot**. After a terminal operation such as `sum()` or `count()`, you cannot call another terminal on the same Stream object:
 
 ~~~java
-// CỐ Ý minh họa lỗi runtime:
+// INTENTIONALLY illustrates a runtime error:
 IntStream stream = IntStream.range(1, 10);
 int sum = stream.sum();
 long count = stream.count(); // IllegalStateException
 ~~~
 
-Muốn lấy nhiều phép thống kê trong một lượt, dùng `summaryStatistics()`; hoặc tạo nguồn Range mới như chương trình đầy đủ trên. Range là nguồn dễ tái tạo, nên việc gọi factory nhiều lần thường rõ ràng.
+To retrieve multiple statistics in a single pass, use `summaryStatistics()`, or create a new Range source as in the complete program above. Range is an inexpensive source to recreate, so calling the factory multiple times is often clear.
 
-## 9. `IntSummaryStatistics`: nhiều kết quả từ một terminal
+## 9. `IntSummaryStatistics`: Multiple Results from One Terminal
 
-`IntStream.summaryStatistics()` là một **terminal operation** trả `IntSummaryStatistics`, chứa tổng, số lượng, min, max và trung bình. Khi cần đồng thời các phép này, nó dễ đọc hơn việc cố tái sử dụng một Stream đã kết thúc.
+`IntStream.summaryStatistics()` is a **terminal operation** returning `IntSummaryStatistics`, containing sum, count, min, max, and average. When all of these metrics are needed together, it is more readable than trying to reuse a finished Stream.
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative code snippet:
 java.util.IntSummaryStatistics stats =
         IntStream.rangeClosed(1, 4).summaryStatistics();
 
@@ -420,11 +420,11 @@ System.out.println(stats.getMax());     // 4
 System.out.println(stats.getAverage()); // 2.5
 ~~~
 
-Nó cũng là lựa chọn phù hợp cho stream dữ liệu `int` không phải dãy liên tiếp. Với stream rỗng, xem kỹ contract của `getMin()`, `getMax()` và `getAverage()` thay vì tự suy rằng kết quả phản ánh một giá trị thực trong nguồn.
+It is also suitable for `int` data streams that are not contiguous sequences. For an empty stream, check the contract of `getMin()`, `getMax()`, and `getAverage()` rather than assuming results reflect an actual value in the source.
 
-### `reduce` có cần thiết không?
+### Is `reduce` Necessary?
 
-Ví dụ tích từ 1 đến 5:
+Example product from 1 to 5:
 
 ~~~java
 int product = IntStream.rangeClosed(1, 5)
@@ -432,36 +432,36 @@ int product = IntStream.rangeClosed(1, 5)
 // 120
 ~~~
 
-`1` là identity của phép nhân. Nhưng kiểu `int` có thể overflow rất nhanh khi tính tích; đừng dùng `reduce` chỉ vì có sẵn nếu yêu cầu cần số nguyên lớn hoặc phát hiện tràn. Với những phép đơn giản như tổng, `sum()` rõ ràng hơn `reduce(0,Integer::sum)`.
+`1` is the identity for multiplication. However, `int` can overflow very rapidly when multiplying; do not use `reduce` just because it exists if requirements call for large integers or overflow detection. For simple operations like summation, `sum()` is clearer than `reduce(0,Integer::sum)`.
 
-## 10. Ranh giới của `int`: overflow và số lượng phần tử
+## 10. Limits of `int`: Overflow and Element Counts
 
-Đây là điểm nâng cao nhưng quan trọng. Vì `range` và `rangeClosed` nhận **`int`**, người đọc dễ nhầm rằng số phần tử của stream không thể vượt `Integer.MAX_VALUE`. Điều đó không đúng: khoảng từ `Integer.MIN_VALUE` đến `Integer.MAX_VALUE` chứa **4.294.967.296** giá trị nguyên khác nhau, lớn hơn giới hạn `int` dương.
+This is an advanced but important point. Because `range` and `rangeClosed` accept **`int`**, readers often assume the stream's element count cannot exceed `Integer.MAX_VALUE`. That is false: the range from `Integer.MIN_VALUE` to `Integer.MAX_VALUE` contains **4,294,967,296** distinct integer values, larger than the positive `int` limit.
 
-`IntStream.count()` trả `long`, nên có thể biểu diễn số lượng lớn đó. Tuy nhiên:
+`IntStream.count()` returns `long`, so it can represent that large count. However:
 
-- `sum()` trả **`int`**, có thể overflow ngay cả khi mỗi phần tử là `int` hợp lệ.
-- `average()` trả `OptionalDouble`; cần cân nhắc độ chính xác floating-point với dữ liệu lớn.
-- `rangeClosed(Integer.MAX_VALUE-2,Integer.MAX_VALUE)` phải tạo đúng ba giá trị cuối, không được viết vòng `for` ngây thơ khiến `i++` overflow và chạy sai.
-- Nếu cần miền giá trị `long` thực sự, dùng `LongStream.range` hoặc `LongStream.rangeClosed`, không ép giới hạn miền về int.
-- Không tự gán số lượng phần tử vào `int` nếu độ rộng miền có thể vượt phạm vi của int.
+- `sum()` returns **`int`**, which can overflow even when every element is a valid `int`.
+- `average()` returns `OptionalDouble`; consider floating-point precision on large datasets.
+- `rangeClosed(Integer.MAX_VALUE-2,Integer.MAX_VALUE)` must generate the last three values cleanly, without a naive `for` loop where `i++` overflows and malfunctions.
+- If you truly need a `long` value domain, use `LongStream.range` or `LongStream.rangeClosed`; do not force domain bounds into `int`.
+- Do not assign element counts into `int` when the range width can exceed `int`'s span.
 
-### Vì sao vòng `for (i <= MAX_VALUE)` có thể nguy hiểm?
+### Why Can a `for (i <= MAX_VALUE)` Loop Be Dangerous?
 
 ~~~java
-// CỐ Ý KHÔNG CHẠY:
-// Khi i đạt Integer.MAX_VALUE, i++ overflow thành Integer.MIN_VALUE.
+// INTENTIONALLY DO NOT RUN:
+// When i reaches Integer.MAX_VALUE, i++ overflows to Integer.MIN_VALUE.
 for (int i = Integer.MAX_VALUE - 2;
         i <= Integer.MAX_VALUE; i++) {
     System.out.println(i);
 }
 ~~~
 
-Điều kiện `i <= Integer.MAX_VALUE` luôn đúng cho mọi giá trị `int`, nên vòng lặp không kết thúc chỉ vì đã đạt `MAX_VALUE`. `IntStream.rangeClosed` diễn đạt phạm vi đóng mà không cần bạn tự tăng chỉ số quá cận tối đa.
+The condition `i <= Integer.MAX_VALUE` is always true for every `int` value, so the loop never terminates upon reaching `MAX_VALUE`. `IntStream.rangeClosed` expresses closed ranges without you manually incrementing an index past the maximum bound.
 
-### Tính tổng an toàn hơn với `long`
+### Summing Safely with `long`
 
-Nếu tổng số học có thể vượt `int`, chuyển sang `long` **trước** terminal sum:
+If the arithmetic sum may exceed `int`, convert to `long` **before** the `sum` terminal:
 
 ~~~java
 long total = IntStream.rangeClosed(1, 65_536)
@@ -469,11 +469,11 @@ long total = IntStream.rangeClosed(1, 65_536)
         .sum();
 ~~~
 
-`IntStream.asLongStream()` chuyển mỗi phần tử `int` sang `long`; `LongStream.sum()` trả `long`. Với miền đủ lớn, ngay cả tổng `long` cũng có thể overflow; khi bài toán đòi hỏi tính đúng cho số rất lớn, cân nhắc `BigInteger`, giới hạn đầu vào hoặc thuật toán có kiểm tra tràn.
+`IntStream.asLongStream()` widens each `int` element to `long`; `LongStream.sum()` returns `long`. For sufficiently large ranges, even a `long` sum can overflow; when exactness for huge numbers is required, consider `BigInteger`, input limits, or overflow-checked algorithms.
 
-## 11. Ví dụ chạy đầy đủ 4: khoảng sát `Integer.MAX_VALUE` và tổng an toàn
+## 11. Complete Runnable Example 4: Ranges Near `Integer.MAX_VALUE` and Safe Sums
 
-Tạo tệp **IntRangeBoundaryDemo.java**:
+Create file **IntRangeBoundaryDemo.java**:
 
 ~~~java
 import java.util.stream.IntStream;
@@ -505,14 +505,14 @@ public class IntRangeBoundaryDemo {
 }
 ~~~
 
-Chạy trên JDK 17+:
+Run on JDK 17+:
 
 ~~~bash
 javac IntRangeBoundaryDemo.java
 java IntRangeBoundaryDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 max-tail=[2147483645, 2147483646, 2147483647]
@@ -522,22 +522,22 @@ int-sum=-2147450880
 long-sum=2147516416
 ~~~
 
-Giải thích:
+Explanation:
 
-- `max-tail` gồm ba giá trị int cuối cùng, không wrap thành số âm.
-- `rangeClosed(MAX,MAX)` gồm đúng một phần tử.
-- Độ rộng miền int đầy đủ là `2^32 = 4.294.967.296`; `count()` trả `long`. Trên các JDK hiện đại, thao tác đếm có thể tận dụng metadata kích thước của nguồn thay vì phải materialize bốn tỉ phần tử.
-- Tổng toán học `1+...+65536 = 2.147.516.416`, vượt `Integer.MAX_VALUE = 2.147.483.647`.
-- `IntStream.sum()` dùng kết quả `int` theo số học tràn của Java, nên in `-2147450880`.
-- `asLongStream().sum()` giữ được kết quả toán học trên miền này.
+- `max-tail` contains the last three int values without wrapping negative.
+- `rangeClosed(MAX,MAX)` contains exactly one element.
+- The width of the full int range is `2^32 = 4,294,967,296`; `count()` returns `long`. On modern JDKs, counting can leverage the source's size metadata instead of materializing four billion elements.
+- The mathematical sum `1+...+65536 = 2,147,516,416`, exceeding `Integer.MAX_VALUE = 2,147,483,647`.
+- `IntStream.sum()` produces an `int` result under Java's wrapping overflow arithmetic, printing `-2147450880`.
+- `asLongStream().sum()` preserves the mathematical result over this range.
 
-**Không lấy output `int-sum` làm bằng chứng thuật toán sai**: API đang trả int theo đúng contract. Sai lầm là người gọi chọn kiểu kết quả không đủ lớn cho yêu cầu. Với phép tính tài chính hoặc kiểm soát số lượng quan trọng, xác định giới hạn đầu vào và kiểu số phù hợp trước khi chọn terminal.
+**Do not treat the `int-sum` output as proof of a buggy algorithm**: the API is returning `int` per contract. The mistake is the caller choosing a result type too narrow for the requirement. For financial calculations or critical count checks, determine input limits and appropriate numeric types before choosing a terminal operation.
 
-## 12. Kiểu primitive và chuyển đổi sang object stream
+## 12. Primitive Types and Conversion to Object Streams
 
-`IntStream` chuyên cho số nguyên primitive, có terminal như `sum`, `average`, `min`, `max`, `summaryStatistics`; điều này tránh boxing từng số nếu bạn chỉ cần phép toán số.
+`IntStream` specializes in primitive integers, providing terminals like `sum`, `average`, `min`, `max`, and `summaryStatistics`; this avoids boxing each number when you only need numeric operations.
 
-### Khi nào dùng `boxed()`?
+### When to Use `boxed()`?
 
 ~~~java
 List<Integer> indexes =
@@ -545,9 +545,9 @@ List<Integer> indexes =
 // [0, 1, 2, 3]
 ~~~
 
-`boxed()` trả `Stream<Integer>` để có thể dùng collector hoặc tạo `List<Integer>`. Boxing có chi phí object/representation trong một số workload; không chuyển `IntStream` sang object stream chỉ để tính tổng rồi lại unbox.
+`boxed()` returns `Stream<Integer>` so collectors can be used or a `List<Integer>` created. Boxing carries object/representation overhead in some workloads; do not convert `IntStream` to an object stream just to sum and unbox again.
 
-### Khi nào dùng `mapToObj`?
+### When to Use `mapToObj`?
 
 ~~~java
 List<String> labels = IntStream.range(0, 3)
@@ -556,9 +556,9 @@ List<String> labels = IntStream.range(0, 3)
 // [item-0, item-1, item-2]
 ~~~
 
-`mapToObj` chuyển int thành object bạn định nghĩa, ví dụ String hoặc một record.
+`mapToObj` converts an int into an object you define, such as a String or a record.
 
-### Khi nào dùng `asLongStream()`?
+### When to Use `asLongStream()`?
 
 ~~~java
 long total = IntStream.rangeClosed(1, 100)
@@ -566,62 +566,62 @@ long total = IntStream.rangeClosed(1, 100)
         .sum();
 ~~~
 
-Tránh overflow của tổng `int` với dữ liệu trong giới hạn `long`. Nó khác với `boxed()`, vì `asLongStream` vẫn là **primitive stream**, chỉ chuyển phần tử sang kiểu `long`.
+Avoids `int` sum overflow for data within `long` limits. It differs from `boxed()` because `asLongStream` remains a **primitive stream**, simply widening elements to `long`.
 
-### Khi nào chọn `LongStream.range` ngay từ đầu?
+### When to Choose `LongStream.range` from the Start?
 
-Nếu đầu vào là `long start`, `long end` hoặc giá trị có thể vượt giới hạn int:
+If the inputs are `long start`, `long end`, or values can exceed int limits:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative code snippet:
 java.util.stream.LongStream.range(
         3_000_000_000L, 3_000_000_003L);
 // 3000000000, 3000000001, 3000000002
 ~~~
 
-Không ép `long` xuống `int` trước khi tạo range, vì sẽ làm mất miền giá trị. Với miền cực rộng, việc duyệt toàn bộ phần tử vẫn có thể tốn thời gian rất lớn; chọn stream không làm cho độ phức tạp thuật toán tự biến mất.
+Do not cast `long` down to `int` before creating a range, as that loses the value domain. For ultra-wide ranges, traversing all elements can still take massive time; choosing a stream does not make algorithmic complexity disappear.
 
-## 13. Tính lazy, short-circuit và vì sao không phải mọi phần tử đều được xử lý
+## 13. Laziness, Short-Circuiting, and Why Not Every Element Is Processed
 
-Một `IntStream.range` là nguồn của pipeline. Các phép trung gian như `filter`, `map`, `peek`, `limit` xây đường xử lý; các terminal như `sum`, `count`, `findFirst`, `anyMatch` yêu cầu đánh giá.
+An `IntStream.range` is the source of a pipeline. Intermediate operations like `filter`, `map`, `peek`, and `limit` construct the processing path; terminals like `sum`, `count`, `findFirst`, and `anyMatch` trigger evaluation.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative code snippet:
 IntStream prepared = IntStream.range(0, 10)
         .filter(i -> i % 3 == 0)
         .map(i -> i * 2);
 ~~~
 
-Đến đây thông thường chưa đánh giá toàn bộ từng phần tử; nguồn và pipeline đã được dựng. Khi dùng:
+Up to here, normally no elements have been evaluated yet; only the source and pipeline are built. When calling:
 
 ~~~java
 int first = prepared.findFirst().orElse(-1); // 0
 ~~~
 
-nó có thể dừng ngay khi tìm được phần tử đầu tiên đi qua pipeline.
+it can stop as soon as the first element makes it through the pipeline.
 
-### Cảnh giác với `peek`
+### Beware `peek`
 
 ~~~java
-// Mảnh mã minh họa, không dùng cho audit bắt buộc:
+// Illustrative code snippet, do not use for mandatory auditing:
 long count = IntStream.range(0, 1_000)
         .peek(System.out::println)
         .count();
 ~~~
 
-`count()` có thể dùng đặc tính `SIZED` của nguồn và pipeline để xác định kết quả mà không cần duyệt mỗi phần tử. Vì vậy **không cam kết** `peek` được gọi 1.000 lần. Đây là hành vi tối ưu hợp lệ của Stream API. Việc gọi một terminal không đồng nghĩa mọi lambda trung gian chắc chắn chạy cho mọi phần tử.
+`count()` can use the `SIZED` characteristic of the source and pipeline to determine the result without traversing every element. Therefore, **there is no guarantee** `peek` runs 1,000 times. This is valid optimization behavior under the Stream API. Calling a terminal does not imply every intermediate lambda necessarily executes for every element.
 
-Nếu phải đảm bảo một thao tác xảy ra với mọi số, dùng cấu trúc xử lý tường minh (`for` hoặc `forEach` thích hợp, với chính sách lỗi/thứ tự rõ ràng) thay vì đặt side effect bắt buộc trong `peek`.
+If you must guarantee an action occurs for every number, use an explicit processing construct (`for` or `forEach` appropriately, with clear error/ordering rules) instead of placing mandatory side effects inside `peek`.
 
-### Range lớn không có nghĩa cần tạo mảng khổng lồ
+### A Large Range Does Not Mean Allocating a Giant Array
 
-`IntStream.range(0,1_000_000)` không tự cấp phát mảng một triệu số như `toArray()`. Tuy nhiên, nếu bạn gọi `toArray()`, `boxed().toList()` hoặc một terminal phải giữ toàn bộ phần tử, thì bộ nhớ vẫn tăng theo kích thước kết quả. Tối ưu hóa từ Stream là mô hình xử lý, **không phải phép miễn trừ chi phí bộ nhớ**.
+`IntStream.range(0,1_000_000)` does not allocate a one-million-element array the way `toArray()` does. However, if you call `toArray()`, `boxed().toList()`, or a terminal that retains all elements, memory still grows with the result size. Stream optimization is a processing model, **not an exemption from memory cost**.
 
-## 14. Ví dụ chạy đầy đủ 5: short-circuit trên range
+## 14. Complete Runnable Example 5: Short-Circuiting on a Range
 
-Tạo file **IntRangeShortCircuitDemo.java**:
+Create file **IntRangeShortCircuitDemo.java**:
 
 ~~~java
 import java.util.stream.IntStream;
@@ -648,7 +648,7 @@ public class IntRangeShortCircuitDemo {
 }
 ~~~
 
-Chạy JDK 17+:
+Run on JDK 17+:
 
 ~~~bash
 javac IntRangeShortCircuitDemo.java
@@ -668,18 +668,18 @@ map=4
 first=40
 ~~~
 
-Vì đây là stream tuần tự có encounter order, `findFirst()` yêu cầu phần tử đầu tiên thỏa filter. `1,2,3` bị loại, `4` đi qua mapper thành `40` rồi terminal kết thúc. `5..9` không bị xử lý trong ví dụ này.
+Because this is a sequential stream with encounter order, `findFirst()` requests the first element passing the filter. `1,2,3` are rejected, `4` passes through the mapper to become `40`, and then the terminal completes. `5..9` are never processed in this example.
 
-Đây là một ví dụ để **hiểu cơ chế**, không phải lời khuyên dùng `System.out.println` bên trong pipeline production. Nếu bật `parallel()`, thứ tự đánh giá và log side effect có thể thay đổi; không khẳng định stdout giữ nguyên.
+This example is for **understanding the mechanism**, not advice to put `System.out.println` inside production pipelines. If `parallel()` is enabled, evaluation order and side-effect logs can change; do not claim stdout remains identical.
 
-## 15. `range` so với `rangeClosed` khi tạo lưới hai chiều
+## 15. `range` vs. `rangeClosed` When Building a 2D Grid
 
-Đôi khi cần tạo mọi cặp hàng/cột, ví dụ bảng có `rows` hàng và `columns` cột, đánh số từ 0.
+Sometimes you need all row/column pairs, such as a table with `rows` rows and `columns` columns, 0-indexed.
 
-Với hai kích thước không âm, dùng hai khoảng nửa mở:
+With two non-negative dimensions, use two half-open ranges:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative code snippet:
 List<String> cells = IntStream.range(0, rows)
         .boxed()
         .flatMap(r -> IntStream.range(0, columns)
@@ -687,17 +687,17 @@ List<String> cells = IntStream.range(0, rows)
         .toList();
 ~~~
 
-Ở đây:
+Here:
 
-- Range bên ngoài tạo các chỉ số hàng từ 0 đến `rows-1`.
-- Range bên trong tạo các chỉ số cột từ 0 đến `columns-1` cho từng hàng.
-- `flatMap` trải các dòng thành một `Stream<String>` chứa mọi cặp (r,c).
-- Nếu `rows==0` hoặc `columns==0`, kết quả rỗng, đúng với bảng không có ô.
-- Nếu dữ liệu quá lớn, tạo `List` của toàn bộ các cặp có thể tốn bộ nhớ; có thể xử lý từng hàng bằng vòng lặp khi không cần materialize.
+- The outer range produces row indices from 0 to `rows-1`.
+- The inner range produces column indices from 0 to `columns-1` for each row.
+- `flatMap` flattens the rows into a single `Stream<String>` containing all `(r,c)` pairs.
+- If `rows==0` or `columns==0`, the result is empty, matching a table with no cells.
+- If dimensions are very large, building a `List` of all pairs can consume significant memory; process row by row with loops when materialization is unneeded.
 
-### Ví dụ chạy đầy đủ 6: lưới 2 × 3
+### Complete Runnable Example 6: 2 × 3 Grid
 
-Tạo file **IntRangeGridDemo.java**:
+Create file **IntRangeGridDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -728,7 +728,7 @@ public class IntRangeGridDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac IntRangeGridDemo.java
@@ -743,13 +743,13 @@ size=6
 empty-grid=0
 ~~~
 
-Đối với grid có kích thước lớn, công thức `rows * columns` với `int` có thể overflow trước khi so với size; hãy chuyển sang `long` trước khi nhân nếu cần kiểm tra giới hạn: `(long) rows * columns`. Cần phân biệt **mô hình nguồn** (các index) với **việc lưu kết quả** (List cặp) để tránh cấp phát khổng lồ ngoài ý muốn.
+For large grids, the formula `rows * columns` in `int` can overflow before size checks; cast to `long` before multiplying when checking bounds: `(long) rows * columns`. Distinguish the **source model** (indices) from **storing results** (a List of pairs) to avoid unintended huge allocations.
 
-## 16. Parallel stream: thứ tự và tính đúng đắn
+## 16. Parallel Streams: Ordering and Correctness
 
-`IntStream.range` và `rangeClosed` tạo dãy có thứ tự tự nhiên tăng dần, rất tiện để chia công việc độc lập khi cần xử lý song song. Nhưng **`parallel()` không tự tăng tốc mọi bài toán**.
+`IntStream.range` and `rangeClosed` produce naturally ascending sequences, convenient for splitting independent work when parallel processing is needed. However, **`parallel()` does not automatically speed up every problem**.
 
-Ví dụ tổng hợp thuần:
+Pure aggregation example:
 
 ~~~java
 long total = IntStream.rangeClosed(1, 1_000)
@@ -758,11 +758,11 @@ long total = IntStream.rangeClosed(1, 1_000)
         .sum(); // 500500
 ~~~
 
-Terminal `sum()` phù hợp cho phép gộp có identity và tính kết hợp; với miền này kết quả không phụ thuộc thứ tự chạy worker.
+The `sum()` terminal fits associative reduction with an identity; over this range the result does not depend on worker execution order.
 
-### Encounter order không đồng nghĩa thứ tự thực thi callback
+### Encounter Order Is Not Callback Execution Order
 
-`range` có encounter order. `boxed().toList()` trên pipeline có thứ tự thường trả list theo thứ tự đó, kể cả khi pipeline được xử lý song song. Nhưng:
+`range` has an encounter order. `boxed().toList()` on an ordered pipeline normally returns a list in that order, even when processed in parallel. However:
 
 ~~~java
 IntStream.range(0, 5)
@@ -770,13 +770,13 @@ IntStream.range(0, 5)
         .forEach(System.out::println);
 ~~~
 
-không có stdout thứ tự cố định. Nếu thực sự cần in theo thứ tự gặp phần tử, `forEachOrdered` hỗ trợ điều đó (đổi lại có thể giảm lợi ích parallel).
+has no fixed stdout order. If printing in encounter order is actually required, `forEachOrdered` supports it (at the cost of potentially reducing parallel benefits).
 
-Không dựa vào `peek`, `map` có side effect hoặc một `ArrayList` bị sửa từ nhiều thread để bảo đảm việc xử lý đúng thứ tự. Nếu bài toán có phụ thuộc giữa lần lặp trước/sau, vòng `for` tuần tự hoặc một thiết kế state machine rõ ràng có thể đúng và dễ bảo trì hơn.
+Do not rely on `peek`, side-effecting `map`, or an `ArrayList` mutated across threads to enforce ordered processing. If a problem has step-to-step dependencies, a sequential `for` loop or an explicit state machine is often more accurate and maintainable.
 
-### Ví dụ chạy đầy đủ 7: kết quả song song nhưng có thứ tự
+### Complete Runnable Example 7: Parallel yet Ordered Results
 
-Tạo file **IntRangeParallelDemo.java**:
+Create file **IntRangeParallelDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -802,29 +802,29 @@ public class IntRangeParallelDemo {
 }
 ~~~
 
-Biên dịch/chạy JDK 17+:
+Compile/run JDK 17+:
 
 ~~~bash
 javac IntRangeParallelDemo.java
 java IntRangeParallelDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 sum=500500
 squares=[1, 4, 9, 16, 25]
 ~~~
 
-Đoạn trên chỉ dùng tính toán thuần, không có mutation dùng chung. `toList()` bảo toàn encounter order của nguồn có thứ tự; thứ tự **thực thi** các task song song không cần được dự đoán để xác định thứ tự **kết quả**.
+This snippet uses pure computations with no shared mutation. `toList()` preserves the encounter order of the ordered source; the **execution** order of parallel tasks does not need to be predicted to determine the **result** order.
 
-Nếu mục tiêu chỉ là tổng 1..1000, một công thức số học đơn giản có thể nhanh hơn; ví dụ không nhằm chứng minh `parallel()` là lựa chọn hiệu năng tốt hơn. Hãy đo workload thật bằng một công cụ benchmark như JMH trước khi tối ưu.
+If the goal is merely summing 1..1000, a simple arithmetic formula is faster; the example is not meant to prove `parallel()` is a better performance choice. Measure real workloads with a benchmarking tool like JMH before optimizing.
 
-## 17. `range` chỉ tăng từng bước 1: nếu cần bước nhảy khác thì sao?
+## 17. `range` Only Steps by 1: What If You Need Another Step?
 
-`IntStream.range(a,b)` và `rangeClosed(a,b)` luôn tạo các số nguyên **liên tiếp tăng 1**. Chúng không có đối số `step`.
+`IntStream.range(a,b)` and `rangeClosed(a,b)` always generate **consecutive integers incrementing by 1**. They have no `step` parameter.
 
-Để lấy số chẵn, có thể lọc:
+To get even numbers, you can filter:
 
 ~~~java
 IntStream.range(0, 10)
@@ -832,7 +832,7 @@ IntStream.range(0, 10)
         .toArray(); // [0, 2, 4, 6, 8]
 ~~~
 
-Hoặc ánh xạ một range chỉ số:
+Or map an index range:
 
 ~~~java
 IntStream.range(0, 5)
@@ -840,17 +840,17 @@ IntStream.range(0, 5)
         .toArray(); // [0, 2, 4, 6, 8]
 ~~~
 
-Phương án `map(i -> 2*i)` thuận tiện khi số bước đã biết. Chú ý overflow khi phép nhân vượt giới hạn int.
+Mapping `map(i -> 2*i)` is convenient when the step count is known. Watch for overflow if multiplication can exceed int bounds.
 
-`IntStream.iterate(seed, operator)` có từ Java 8 cho dãy sinh theo hàm chuyển tiếp, và overload có điều kiện dừng `iterate(seed, hasNext, next)` từ Java 9. Dùng `iterate` khi thật sự cần cấp số cộng/cơ chế sinh khác, nhưng phải xem xét điểm dừng, overflow và khả năng stream vô hạn.
+`IntStream.iterate(seed, operator)` exists since Java 8 for transition-generated sequences, and the bounded `iterate(seed, hasNext, next)` overload since Java 9. Use `iterate` when an arithmetic progression or custom generator is genuinely needed, while checking stop conditions, overflow, and unbounded-stream risks.
 
 ~~~java
-// Mảnh mã minh họa JDK 17+:
+// Illustrative JDK 17+ snippet:
 IntStream.iterate(0, i -> i < 10, i -> i + 2)
         .toArray(); // [0, 2, 4, 6, 8]
 ~~~
 
-**Không dùng `rangeClosed(10,0)` để tạo dãy giảm**. Cận đầu lớn hơn cận cuối cho stream rỗng. Nếu cần đếm ngược, dùng dãy chỉ số rồi chuyển đổi, ví dụ:
+**Do not use `rangeClosed(10,0)` to create a descending sequence**. A start bound greater than the end bound yields an empty stream. To count down, use an index range and transform it, for example:
 
 ~~~java
 IntStream.rangeClosed(1, 5)
@@ -858,11 +858,11 @@ IntStream.rangeClosed(1, 5)
         .toArray(); // [5, 4, 3, 2, 1]
 ~~~
 
-Cách chuyển đổi phải xét giới hạn phép tính và contract nếu miền rất lớn.
+Any transformation must check arithmetic limits and contracts when ranges are very large.
 
-## 18. So sánh với vòng `for`: chọn API theo mục tiêu
+## 18. Comparison with `for` Loops: Choosing the API by Goal
 
-Đôi khi `IntStream.range` thay thế vòng `for` có chỉ số:
+Sometimes `IntStream.range` replaces an indexed `for` loop:
 
 ~~~java
 for (int i = 0; i < list.size(); i++) {
@@ -870,34 +870,34 @@ for (int i = 0; i < list.size(); i++) {
 }
 ~~~
 
-và:
+and:
 
 ~~~java
 IntStream.range(0, list.size())
         .forEach(i -> process(i, list.get(i)));
 ~~~
 
-Hai đoạn là mảnh mã minh họa, cần có `list` và `process`.
+These two snippets are illustrative fragments requiring `list` and `process`.
 
-**Chọn Stream** khi các chỉ số dùng để tạo một pipeline dữ liệu rõ ràng, chẳng hạn `mapToObj`, `filter`, `findFirst`, `count`, `sum`. **Chọn vòng lặp** nếu:
+**Choose Stream** when indices drive a clear data pipeline such as `mapToObj`, `filter`, `findFirst`, `count`, or `sum`. **Choose a loop** if:
 
-- Cần `break`, `continue`, `return` khỏi method chứa vòng lặp.
-- Cần xử lý checked exception theo từng phần tử bằng `try/catch`.
-- Công việc chứa nhiều state transition, rollback hoặc checkpoint.
-- Mỗi phần tử phải sinh side effect theo thứ tự với quy tắc lỗi nghiêm ngặt.
-- Cần điều chỉnh biến chỉ số không đơn giản là tăng 1 hoặc thay đổi phạm vi trong quá trình duyệt.
+- You need `break`, `continue`, or `return` from the enclosing method.
+- You need per-element checked exception handling with `try/catch`.
+- The work involves multiple state transitions, rollbacks, or checkpoints.
+- Each element must produce ordered side effects under strict error rules.
+- You need index adjustments other than simple step-1 increments or range changes during traversal.
 
-Đừng cho rằng `forEach` của Stream luôn đồng nghĩa với `for` cổ điển; đặc biệt với parallel, thứ tự và thread thực thi khác. Trái lại, một pipeline `range(0,n).map(...).sum()` có thể cực kỳ ngắn và rõ hơn vòng lặp có accumulator.
+Do not assume Stream's `forEach` is always synonymous with a classic `for` loop; especially with `parallel`, execution order and threads differ. Conversely, a pipeline like `range(0,n).map(...).sum()` can be far shorter and clearer than a loop with an accumulator.
 
-## 19. Kích thước, chi phí bộ nhớ và hiệu năng
+## 19. Size, Memory Cost, and Performance
 
-Bản thân dãy range là một nguồn được mô tả bằng cận; nó không nhất thiết tạo một mảng chứa toàn bộ các số. Nhưng:
+A range itself is a source described by bounds; it does not inherently allocate an array containing all numbers. However:
 
 ~~~java
 int[] all = IntStream.range(0, 1_000_000).toArray();
 ~~~
 
-đòi một mảng một triệu số; và:
+requires a one-million-element array; and:
 
 ~~~java
 List<Integer> boxed = IntStream.range(0, 1_000_000)
@@ -905,87 +905,87 @@ List<Integer> boxed = IntStream.range(0, 1_000_000)
         .toList();
 ~~~
 
-đòi một danh sách nhiều đối tượng/wrapper `Integer` tương ứng. Cần cân nhắc bộ nhớ trước khi materialize dãy lớn.
+requires a corresponding list of many `Integer` wrapper objects. Weigh memory cost before materializing large ranges.
 
-Một pipeline terminal như `sum`, `count`, `average`, `anyMatch` thường không cần lưu tất cả phần tử cùng lúc. Nhưng có thao tác stateful như `sorted` hoặc `distinct` có thể tiêu tốn thêm bộ nhớ; không quy mọi Stream thành O(1) bộ nhớ.
+Terminal pipelines like `sum`, `count`, `average`, and `anyMatch` normally do not need to retain all elements at once. However, stateful operations such as `sorted` or `distinct` can consume extra memory; do not label every Stream O(1) memory.
 
-### `count()` có thể tối ưu
+### `count()` Can Optimize
 
-Nguồn `range` biết số phần tử theo miền, nên `count()` có thể tính số lượng rất nhanh trong các trường hợp phù hợp mà không tạo từng số. Điều này cũng giải thích vì sao **side effects trong `peek` không được dùng làm công việc bắt buộc** nếu terminal không cần thực thi chúng.
+A `range` source knows its element count from its bounds, so `count()` can compute the count very quickly in suitable cases without generating every number. This also explains why **side effects inside `peek` must not be used for mandatory work** when the terminal does not need to execute them.
 
-### `IntStream` so với `Stream<Integer>`
+### `IntStream` vs. `Stream<Integer>`
 
-Trong workload tính số, `IntStream` giúp giảm boxing/unboxing và cung cấp sẵn `sum`, `average`, `summaryStatistics`. Nhưng không tự kết luận một Stream luôn nhanh hơn vòng lặp `for`. Hiệu năng còn phụ thuộc JDK, JIT, data size, kiểu phép biến đổi, bộ nhớ, parallel overhead và cách benchmark.
+In numeric workloads, `IntStream` reduces boxing/unboxing and provides `sum`, `average`, and `summaryStatistics` out of the box. Still, do not automatically conclude a Stream is always faster than a `for` loop. Performance also depends on JDK, JIT, data size, transformation type, memory, parallel overhead, and benchmarking methodology.
 
-### Khi nào cần đo?
+### When Should You Measure?
 
-Nếu một đoạn code nằm trên đường nóng (*hot path*) hoặc xử lý hàng triệu phần tử, dùng JMH và dữ liệu đại diện để kiểm tra. Không rút ra kết luận chung từ một lần `System.nanoTime()` quanh hai đoạn nhỏ vì warm-up/JIT/GC dễ làm số đo sai.
+If code lies on a hot path or processes millions of elements, test with JMH and representative data. Do not draw general conclusions from a single `System.nanoTime()` check around two small snippets, as warm-up, JIT, and GC easily skew measurements.
 
-## 20. Lỗi thường gặp và cách tránh
+## 20. Common Mistakes and How to Avoid Them
 
-| Lỗi/ngộ nhận | Vì sao sai | Cách sửa |
+| Mistake / Misconception | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `range(1,5)` có cả 5 | Cận cuối exclusive | Dùng `rangeClosed(1,5)` |
-| `rangeClosed(0,list.size())` là mọi index hợp lệ | Bao gồm cả `size`, vượt chỉ số cuối | Dùng `range(0,list.size())` |
-| `range(a,a)` có một phần tử | Khoảng nửa mở rỗng | Dùng `rangeClosed(a,a)` nếu muốn một số |
-| `range(a,b)` với a > b tự đếm ngược | Hai factory chỉ tạo dãy tăng | Dùng phép biến đổi hoặc `iterate` có điều kiện đúng |
-| `rangeClosed(1,n)` luôn báo lỗi khi n không dương | Cận đảo cho dãy rỗng, không là validation nghiệp vụ | Validate n riêng |
-| `range(start,end+1)` luôn tương đương `rangeClosed` | `end+1` có thể overflow | Dùng `rangeClosed` trực tiếp |
-| `sum()` luôn tính được tổng số học lớn | `IntStream.sum` trả int | `asLongStream().sum()` hoặc kiểu lớn hơn |
-| `count()` trả int | API trả long | Dùng `long` |
-| Dùng cùng một Stream cho `sum` rồi `count` | Stream one-shot | Tạo nguồn mới hoặc `summaryStatistics` |
-| `peek` luôn chạy một lần mỗi số | Terminal có thể tối ưu, short-circuit | Không để side effect bắt buộc ở `peek` |
-| `range(0,linkedList.size()).mapToObj(linkedList::get)` luôn nhanh | `get(i)` có thể O(n) | Dùng iterator/stream phần tử |
-| `boxed()` giữ primitive int | Chuyển thành `Stream<Integer>` | Chỉ boxing khi cần object |
-| `mapToObj` giống `map` | Một bên trả object stream, bên kia int stream | Chọn theo kiểu output |
-| Parallel `forEach` luôn theo thứ tự tăng | Không có cam kết thứ tự thực thi | `forEachOrdered` hoặc tuần tự |
-| `IntStream.range` tạo sẵn toàn bộ list | Stream source không đồng nghĩa materialization | Chỉ tạo list/array nếu cần |
-| Java 8 có `Stream.toList()` | Được bổ sung ở Java 16 | Nếu target Java 8, dùng `collect(Collectors.toList())` |
+| `range(1,5)` includes 5 | Upper bound is exclusive | Use `rangeClosed(1,5)` |
+| `rangeClosed(0,list.size())` gives all valid indices | Includes `size`, past last index | Use `range(0,list.size())` |
+| `range(a,a)` has one element | Half-open interval is empty | Use `rangeClosed(a,a)` if one number is wanted |
+| `range(a,b)` with a > b counts down automatically | Both factories only generate ascending sequences | Transform values or use bounded `iterate` properly |
+| `rangeClosed(1,n)` always errors when n <= 0 | Reversed bounds yield empty stream, not business validation | Validate `n` explicitly |
+| `range(start,end+1)` is always equivalent to `rangeClosed` | `end+1` can overflow | Use `rangeClosed` directly |
+| `sum()` always computes arbitrarily large sums | `IntStream.sum` returns `int` | `asLongStream().sum()` or wider type |
+| `count()` returns `int` | API returns `long` | Use `long` |
+| Using the same Stream for `sum` then `count` | Stream is one-shot | Create a fresh source or use `summaryStatistics` |
+| `peek` always runs once per number | Terminal may optimize or short-circuit | Do not put mandatory side effects in `peek` |
+| `range(0,linkedList.size()).mapToObj(linkedList::get)` is always fast | `get(i)` can be O(n) | Use an iterator/element stream |
+| `boxed()` keeps primitive `int` | Converts to `Stream<Integer>` | Box only when objects are needed |
+| `mapToObj` is like `map` | One returns an object stream, the other an int stream | Pick based on output type |
+| Parallel `forEach` always runs in ascending order | No execution order promise | `forEachOrdered` or sequential |
+| `IntStream.range` pre-allocates the whole list | Stream source does not imply materialization | Build list/array only if needed |
+| Java 8 has `Stream.toList()` | Added in Java 16 | If targeting Java 8, use `collect(Collectors.toList())` |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài 1 — Đọc cận:** Dự đoán `range(3,7)`, `rangeClosed(3,7)`, `range(5,5)`, `rangeClosed(5,5)`, `rangeClosed(7,3)`. Kiểm chứng bằng `toArray()` và `Arrays.toString`.
+**Exercise 1 — Reading bounds:** Predict `range(3,7)`, `rangeClosed(3,7)`, `range(5,5)`, `rangeClosed(5,5)`, `rangeClosed(7,3)`. Verify with `toArray()` and `Arrays.toString`.
 
-**Bài 2 — Index list:** Với `List.of("a","bb","ccc")`, tạo `List<String>` có dạng `0:a,1:bb,2:ccc` bằng `range(0,size)`. Sau đó dùng `filter` và `findFirst` để tìm index đầu tiên của chuỗi dài ít nhất 2.
+**Exercise 2 — List indices:** Given `List.of("a","bb","ccc")`, build a `List<String>` formatted as `0:a,1:bb,2:ccc` using `range(0,size)`. Then use `filter` and `findFirst` to find the first index of a string with length at least 2.
 
-**Bài 3 — Sửa off-by-one:** Cho đoạn `rangeClosed(0,list.size()).mapToObj(list::get)`; giải thích lỗi trên list ba phần tử và list rỗng. Viết phiên bản dùng `range` đúng.
+**Exercise 3 — Fixing off-by-one:** Given `rangeClosed(0,list.size()).mapToObj(list::get)`, explain the error on a three-element list and on an empty list. Write the correct version using `range`.
 
-**Bài 4 — Tổng và trung bình:** Tính tổng, count và average của 1..N bằng `rangeClosed`. Nêu kiểu kết quả của từng terminal. Kiểm tra N=0, N=1, N=100. Khi nào nên dùng `summaryStatistics()`?
+**Exercise 4 — Sum and average:** Compute sum, count, and average of 1..N with `rangeClosed`. State the return type of each terminal. Test N=0, N=1, N=100. When should `summaryStatistics()` be used?
 
-**Bài 5 — Overflow:** Tính tổng 1..65536 bằng `IntStream.sum()` và `asLongStream().sum()`. Giải thích vì sao hai kết quả khác, và khi nào `long` cũng không đủ.
+**Exercise 5 — Overflow:** Compute the sum of 1..65536 with `IntStream.sum()` and `asLongStream().sum()`. Explain why the two results differ, and when even `long` is insufficient.
 
-**Bài 6 — Cận lớn:** Kiểm tra `rangeClosed(Integer.MAX_VALUE-2,Integer.MAX_VALUE)`, `rangeClosed(MAX,MAX)` và `rangeClosed(MIN,MAX).count()`. Không dùng `for (int i=start; i<=MAX; i++)` vì nguy cơ overflow khiến vòng không kết thúc.
+**Exercise 6 — Large bounds:** Test `rangeClosed(Integer.MAX_VALUE-2,Integer.MAX_VALUE)`, `rangeClosed(MAX,MAX)`, and `rangeClosed(MIN,MAX).count()`. Do not use `for (int i=start; i<=MAX; i++)` because of the overflow risk preventing termination.
 
-**Bài 7 — Bước nhảy 2:** Tạo dãy 0,2,4,6,8 bằng (a) `range` + `filter`, (b) `range` + `map`, và (c) `iterate` có điều kiện dừng ở Java 9+. So sánh độ rõ ràng, thứ tự, rủi ro overflow.
+**Exercise 7 — Step 2:** Generate `0,2,4,6,8` using (a) `range` + `filter`, (b) `range` + `map`, and (c) Java 9+ bounded `iterate`. Compare clarity, ordering, and overflow risks.
 
-**Bài 8 — Grid:** Dùng hai `range(0,n)` với `flatMap` tạo các tọa độ bảng 3×2. Giải thích số phần tử, thứ tự và trường hợp kích thước một chiều bằng 0.
+**Exercise 8 — Grid:** Use two `range(0,n)` streams with `flatMap` to generate coordinates for a 3×2 grid. Explain the element count, order, and the case where one dimension equals 0.
 
-**Bài 9 — Parallel:** So sánh `parallel().map(...).boxed().toList()` với `parallel().forEach(System.out::println)`. Vì sao kết quả danh sách có thứ tự còn thứ tự in lại không được cam kết? Thử `forEachOrdered`.
+**Exercise 9 — Parallel:** Compare `parallel().map(...).boxed().toList()` with `parallel().forEach(System.out::println)`. Why is the list result ordered whereas print order is not guaranteed? Try `forEachOrdered`.
 
-**Bài 10 — Chọn cấu trúc:** Viết cùng một thuật toán tìm lỗi đầu tiên trong một list bằng vòng `for` và bằng `IntStream.range(0,size).filter(...).findFirst()`. So sánh độ dễ đọc khi cần thêm số dòng, checked exception hoặc nhiều bước rollback.
+**Exercise 10 — Choosing constructs:** Write the same algorithm to find the first error in a list using a `for` loop and using `IntStream.range(0,size).filter(...).findFirst()`. Compare readability when adding line numbers, checked exceptions, or multiple rollback steps.
 
-**Bài 11 — Không phụ thuộc peek:** Tạo `IntStream.range(0,100).peek(log).count()` và đọc đặc tả vì sao logging không phải side effect được bảo đảm. Thiết kế phiên bản xử lý bắt buộc cho từng chỉ số bằng vòng lặp hoặc cơ chế action terminal thích hợp.
+**Exercise 11 — Do not rely on peek:** Create `IntStream.range(0,100).peek(log).count()` and read the specification on why logging is not a guaranteed side effect. Design a version guaranteeing processing for each index using a loop or appropriate action terminal.
 
-## 22. Checklist khi dùng range trong sản phẩm
+## 22. Checklist When Using Ranges in Production
 
-- Bạn muốn cận cuối **bao gồm** hay **loại trừ**? API đang phản ánh đúng yêu cầu chưa?
-- Với index list, có dùng `range(0,size)` và xử lý list rỗng không?
-- Có đang dùng `end + 1` gây overflow khi end có thể là `Integer.MAX_VALUE` không?
-- Nếu `start>end` trả stream rỗng, nghiệp vụ có cần báo lỗi riêng không?
-- Có cần primitive `IntStream` hay đã boxing sang `Integer` mà không cần thiết?
-- Nếu cần object đầu ra, nên dùng `mapToObj` hay `boxed`?
-- Tổng có thể vượt `int` không? Đã dùng `long` hoặc kiểu lớn hơn khi cần chưa?
-- `count()` và công thức kích thước có dùng kiểu `long` khi miền rộng không?
-- Có vô tình dùng lại stream sau terminal hay dùng `peek` cho side effect bắt buộc không?
-- Nguồn có thứ tự; terminal/callback trong parallel có đang giả định sai thứ tự thực thi không?
-- Với `List` không hỗ trợ random access hiệu quả, có đang dùng `get(i)` trong range gây O(n²) không?
-- Materialization qua `toArray()`/`boxed().toList()` có phù hợp giới hạn bộ nhớ không?
-- API và cú pháp đang sử dụng có phù hợp JDK mục tiêu không? `range`/`rangeClosed` từ Java 8, `toList()` từ Java 16.
+- Should the upper bound be **inclusive** or **exclusive**? Does the API reflect the exact requirement?
+- For list indices, are you using `range(0,size)` and handling empty lists?
+- Are you doing `end + 1` which can overflow when `end` may be `Integer.MAX_VALUE`?
+- If `start>end` yields an empty stream, does business logic require raising a separate error?
+- Do you need primitive `IntStream` or are you unnecessarily boxing to `Integer`?
+- If object output is needed, should you use `mapToObj` or `boxed`?
+- Can the sum exceed `int`? Are you using `long` or a larger type when needed?
+- Do `count()` and size formulas use `long` when ranges are wide?
+- Are you accidentally reusing a stream after a terminal or putting mandatory side effects in `peek`?
+- The source is ordered; are parallel terminals/callbacks wrongly assuming execution order?
+- For a `List` without efficient random access, is `get(i)` inside `range` causing O(n²)?
+- Does materialization via `toArray()`/`boxed().toList()` fit memory limits?
+- Are the APIs and syntax compatible with the target JDK? `range`/`rangeClosed` are from Java 8, `toList()` from Java 16.
 
-## 23. Tóm tắt
+## 23. Summary
 
-`IntStream.range(startInclusive,endExclusive)` tạo dãy `int` **không có cận cuối**, còn `IntStream.rangeClosed(startInclusive,endInclusive)` **có cận cuối**. Cả hai có từ Java 8 và phù hợp cho việc tạo nguồn số nguyên theo bước tăng 1 trong Java hiện đại.
+`IntStream.range(startInclusive,endExclusive)` generates an `int` sequence **excluding the end bound**, while `IntStream.rangeClosed(startInclusive,endInclusive)` **includes the end bound**. Both exist since Java 8 and fit generating step-1 integer sources in modern Java.
 
-`range(0,size)` là lựa chọn tự nhiên cho **index hợp lệ**; `rangeClosed(1,n)` phù hợp cho bài toán “từ 1 đến n có cả n”. Chú ý khoảng rỗng, cận `Integer.MAX_VALUE`, tổng `int` có thể overflow, `count()` trả `long`, stream chỉ dùng một lần và nguồn không đồng nghĩa dữ liệu đã được materialize.
+`range(0,size)` is the natural choice for **valid indices**; `rangeClosed(1,n)` fits "from 1 to n inclusive of n" problems. Mind empty ranges, `Integer.MAX_VALUE` bounds, `int` sum overflow, `count()` returning `long`, single-use streams, and the fact that a source does not imply pre-materialized data.
 
-Cuối cùng, hãy kết hợp range với terminal phù hợp và giữ các lambda không gây can thiệp nguồn; dùng vòng lặp khi control flow và side effects cần được biểu diễn tường minh. Hiểu cận, kiểu số và thời điểm đánh giá sẽ giúp tránh phần lớn lỗi off-by-one và hành vi khó dự đoán.
+Finally, pair ranges with appropriate terminals and keep lambdas non-interfering; use loops when control flow and side effects must be expressed explicitly. Understanding bounds, numeric types, and evaluation timing prevents most off-by-one bugs and unpredictable behavior.

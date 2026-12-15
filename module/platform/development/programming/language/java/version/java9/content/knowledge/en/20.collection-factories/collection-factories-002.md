@@ -1,12 +1,12 @@
-# Tạo Set bằng Set.of
+# Creating a Set with Set.of
 
-Từ Java 9, interface `Set` cung cấp các phương thức factory tĩnh `Set.of(...)` để tạo một tập hợp nhỏ, có sẵn các phần tử và không cho phép thay đổi cấu trúc sau khi tạo. API này vẫn được hỗ trợ trong các phiên bản Java hiện đại, bao gồm Java 17 và Java 21.
+Since Java 9, the `Set` interface has provided static factory methods `Set.of(...)` to create a small set with known elements that does not allow structural modification after creation. This API remains supported in modern Java versions, including Java 17 and Java 21.
 
-`Set.of` phù hợp khi tập hợp là một tập giá trị cố định như quyền truy cập, trạng thái, tên ngày trong tuần hoặc danh sách mã được phép. Cú pháp ngắn gọn, thể hiện rõ ý định và tránh phải tạo một `HashSet` rồi thêm từng phần tử.
+`Set.of` is suitable when the set represents a fixed collection of values such as access permissions, statuses, days of the week, or allowed codes. The syntax is concise, clearly expresses intent, and avoids creating a `HashSet` and adding elements one by one.
 
-## 1. Cú pháp và các overload
+## 1. Syntax and Overloads
 
-Có thể tạo Set rỗng, Set một phần tử hoặc Set chứa nhiều phần tử:
+You can create an empty Set, a single-element Set, or a Set containing multiple elements:
 
 ~~~java
 import java.util.Set;
@@ -17,29 +17,29 @@ Set<String> permissions = Set.of("READ", "WRITE", "EXPORT");
 Set<Integer> levels = Set.of(1, 2, 3, 4);
 ~~~
 
-API có các overload nhận từ 0 đến 10 phần tử và một overload varargs cho số lượng phần tử lớn hơn. Trình biên dịch chọn overload phù hợp dựa trên số đối số tại vị trí gọi.
+The API has overloads accepting 0 to 10 elements and a varargs overload for larger numbers of elements. The compiler selects the appropriate overload based on the number of arguments at the call site.
 
-Kiểu phần tử thường được suy luận từ các đối số hoặc từ kiểu đích:
+The element type is usually inferred from the arguments or from the target type:
 
 ~~~java
 Set<String> names = Set.of("An", "Bình", "Chi");
 var codes = Set.of("VN", "JP", "SG");
 ~~~
 
-Trong ví dụ đầu, kiểu phần tử là `String`. Trong ví dụ thứ hai, `var` suy luận kiểu biến `codes` thành `Set<String>`.
+In the first example, the element type is `String`. In the second example, `var` infers the type of variable `codes` as `Set<String>`.
 
-Nếu cần tạo một tập hợp từ mảng, có thể truyền các phần tử qua varargs:
+If you need to create a set from an array, you can pass the elements via varargs:
 
 ~~~java
 String[] values = {"RED", "GREEN", "BLUE"};
 Set<String> colors = Set.of(values);
 ~~~
 
-Lời gọi trên truyền các phần tử của mảng vào factory. Nếu mảng có phần tử trùng nhau hoặc chứa `null`, việc tạo Set sẽ thất bại theo các quy tắc ở phần sau.
+The call above passes the array elements into the factory. If the array contains duplicate elements or `null`, Set creation will fail according to the rules in the following sections.
 
-## 2. Set được tạo ra là unmodifiable
+## 2. The Created Set Is Unmodifiable
 
-Set trả về từ `Set.of` là **unmodifiable Set**. Sau khi tạo, không thể thêm, xóa hoặc thay thế phần tử bằng các phương thức sửa đổi của Set.
+The Set returned by `Set.of` is an **unmodifiable Set**. After creation, you cannot add, remove, or replace elements using the Set's mutating methods.
 
 ~~~java
 Set<String> roles = Set.of("ADMIN", "EDITOR");
@@ -47,14 +47,14 @@ Set<String> roles = Set.of("ADMIN", "EDITOR");
 roles.add("VIEWER"); // UnsupportedOperationException
 ~~~
 
-Lệnh `add` ném `UnsupportedOperationException`. Các thao tác sửa đổi khác như `remove`, `clear`, `removeAll`, `retainAll` hoặc `addAll` cũng không phải cách để cập nhật Set này.
+Calling `add` throws `UnsupportedOperationException`. Other mutating operations such as `remove`, `clear`, `removeAll`, `retainAll`, or `addAll` cannot be used to update this Set either.
 
-Cần phân biệt hai khái niệm:
+Two concepts should be distinguished:
 
-- **Unmodifiable:** người gọi không thể sửa cấu trúc tập hợp thông qua API của nó.
-- **Mutable:** tập hợp cho phép thêm hoặc xóa phần tử sau khi tạo.
+- **Unmodifiable:** the caller cannot modify the collection's structure through its API.
+- **Mutable:** the collection allows adding or removing elements after creation.
 
-`Set.of` tạo Set unmodifiable. Nếu nghiệp vụ cần cập nhật tập hợp, hãy tạo một bản sao mutable, chẳng hạn:
+`Set.of` creates an unmodifiable Set. If the business logic requires updating the set, create a mutable copy, for example:
 
 ~~~java
 import java.util.HashSet;
@@ -66,20 +66,20 @@ Set<String> editableRoles = new HashSet<>(fixedRoles);
 editableRoles.add("VIEWER");
 ~~~
 
-Ở đây `fixedRoles` vẫn không thay đổi; `editableRoles` là một `HashSet` mới có thể cập nhật độc lập.
+Here `fixedRoles` remains unchanged; `editableRoles` is a new `HashSet` that can be updated independently.
 
-Unmodifiable chỉ bảo vệ cấu trúc của Set. Nếu phần tử bên trong là đối tượng mutable, trạng thái của chính đối tượng đó vẫn có thể thay đổi. Vì vậy đây không phải cơ chế deep copy hay deep immutability.
+Unmodifiable only protects the structure of the Set. If an element inside is a mutable object, the state of that object itself can still change. Therefore, this is neither a deep copy nor a deep immutability mechanism.
 
-## 3. Không chấp nhận phần tử trùng lặp
+## 3. Does Not Accept Duplicate Elements
 
-Set không lưu các phần tử trùng nhau. Tuy nhiên, factory `Set.of` không âm thầm loại bỏ phần tử trùng lặp trong danh sách đối số. Nếu có hai phần tử bằng nhau theo `equals`, lời gọi sẽ ném `IllegalArgumentException`.
+A Set does not store duplicate elements. However, the `Set.of` factory does not silently deduplicate the argument list. If two elements are equal according to `equals`, the call throws `IllegalArgumentException`.
 
 ~~~java
 Set<String> values = Set.of("A", "B", "A");
 // IllegalArgumentException
 ~~~
 
-Điều này giúp phát hiện sớm dữ liệu đầu vào có vấn đề. Nếu dữ liệu ban đầu có thể chứa phần tử trùng và mục tiêu là loại bỏ trùng lặp, hãy dùng một cách tạo Set có chủ đích như:
+This helps detect problematic input data early. If the initial data might contain duplicates and the goal is deduplication, use an intentional Set creation approach such as:
 
 ~~~java
 import java.util.HashSet;
@@ -90,26 +90,26 @@ List<String> input = List.of("A", "B", "A");
 Set<String> uniqueValues = new HashSet<>(input);
 ~~~
 
-Khi dùng `HashSet`, các phần tử trùng lặp được hợp nhất theo quy tắc của Set. Thứ tự duyệt của `HashSet` cũng không được đảm bảo.
+When using `HashSet`, duplicate elements are merged according to Set rules. The iteration order of `HashSet` is also not guaranteed.
 
-Với đối tượng tự định nghĩa, cần triển khai `equals` và `hashCode` đúng hợp đồng để xác định phần tử trùng lặp nhất quán.
+For custom objects, `equals` and `hashCode` must be implemented according to their contracts to identify duplicate elements consistently.
 
-## 4. Không chấp nhận null
+## 4. Does Not Accept null
 
-`Set.of` không cho phép phần tử `null`. Nếu bất kỳ đối số phần tử nào là `null`, lời gọi sẽ ném `NullPointerException`.
+`Set.of` does not allow `null` elements. If any element argument is `null`, the call throws `NullPointerException`.
 
 ~~~java
 Set<String> values = Set.of("A", null);
 // NullPointerException
 ~~~
 
-Quy tắc này áp dụng cho cả overload nhiều đối số và overload varargs. Hãy kiểm tra hoặc chuẩn hóa dữ liệu đầu vào trước khi gọi factory nếu nguồn dữ liệu có thể chứa `null`.
+This rule applies to both multi-argument overloads and the varargs overload. Validate or normalize input data before calling the factory if the data source may contain `null`.
 
-Nếu nghiệp vụ cho phép `null`, cần chọn một triển khai Set phù hợp với yêu cầu đó và xác định rõ ý nghĩa của giá trị `null`; không thể dùng `Set.of` để biểu diễn trường hợp này.
+If the business logic allows `null`, choose a Set implementation suited to that requirement and clearly define the meaning of `null`; `Set.of` cannot be used to represent this case.
 
-## 5. Không có cam kết về thứ tự duyệt
+## 5. No Guarantee on Iteration Order
 
-`Set` biểu diễn tập hợp, không phải danh sách. `Set.of` không cam kết thứ tự phần tử khi duyệt bằng vòng lặp, iterator hoặc stream.
+`Set` represents a mathematical set, not a list. `Set.of` does not guarantee element order when iterating with a loop, iterator, or stream.
 
 ~~~java
 Set<String> codes = Set.of("VN", "JP", "SG");
@@ -119,13 +119,13 @@ for (String code : codes) {
 }
 ~~~
 
-Không được dựa vào thứ tự đầu ra của đoạn code trên. Thứ tự có thể khác giữa các lần chạy hoặc các phiên bản triển khai. Nếu ứng dụng cần thứ tự ổn định, hãy dùng cấu trúc có hợp đồng về thứ tự, ví dụ `List.of` cho một danh sách cố định hoặc `LinkedHashSet` khi cần một Set có thứ tự chèn.
+Do not rely on the output order of the code above. The order may vary across runs or implementation versions. If the application needs a stable order, use a structure with an ordering contract, such as `List.of` for a fixed list or `LinkedHashSet` when an insertion-ordered Set is needed.
 
-Không nên chuyển Set thành chuỗi rồi so sánh kết quả dựa trên thứ tự hiển thị. Khi kiểm tra nội dung, hãy dùng `contains`, `size` hoặc so sánh Set theo ngữ nghĩa tập hợp.
+Do not convert a Set to a string and compare results based on display order. When checking contents, use `contains`, `size`, or compare Sets using set semantics.
 
-## 6. Ví dụ chạy được với Java 17+
+## 6. Runnable Example with Java 17+
 
-Tạo file **SetOfDemo.java**:
+Create the file **SetOfDemo.java**:
 
 ~~~java
 import java.util.HashSet;
@@ -167,14 +167,14 @@ public class SetOfDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SetOfDemo.java
 java SetOfDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 0
@@ -187,66 +187,66 @@ null rejected
 true
 ~~~
 
-Kết quả không phụ thuộc thứ tự duyệt của Set vì chương trình chỉ in kích thước, kết quả kiểm tra thành viên và thông báo sau khi bắt exception.
+The output does not depend on the Set's iteration order because the program only prints the size, membership check results, and messages after catching exceptions.
 
-## 7. Set.of, HashSet và Set.copyOf
+## 7. Set.of, HashSet, and Set.copyOf
 
-| Cách tạo | Khả năng sửa đổi | Xử lý phần tử trùng | Mục đích |
+| Creation method | Mutability | Duplicate element handling | Purpose |
 |---|---|---|---|
-| `Set.of(a, b, c)` | Unmodifiable | Ném `IllegalArgumentException` | Tạo tập giá trị cố định trực tiếp từ đối số |
-| `new HashSet<>(collection)` | Mutable | Tự loại bỏ trùng | Tạo tập hợp có thể cập nhật từ dữ liệu có sẵn |
-| `Set.copyOf(collection)` | Unmodifiable | Chỉ giữ một phần tử trong các phần tử trùng | Tạo bản Set unmodifiable từ Collection |
+| `Set.of(a, b, c)` | Unmodifiable | Throws `IllegalArgumentException` | Create a fixed set of values directly from arguments |
+| `new HashSet<>(collection)` | Mutable | Automatically removes duplicates | Create an updatable set from existing data |
+| `Set.copyOf(collection)` | Unmodifiable | Keeps only one element among duplicates | Create an unmodifiable Set copy from a Collection |
 
-Một số điểm cần nhớ khi chọn API:
+Points to remember when choosing an API:
 
-- Dùng `Set.of` khi danh sách đối số đã biết và phải không có phần tử trùng hoặc `null`.
-- Dùng `new HashSet<>(collection)` khi cần một Set mutable và muốn loại bỏ phần tử trùng.
-- Dùng `Set.copyOf(collection)` khi đã có Collection và muốn tạo Set unmodifiable. API này không có cùng chính sách duplicate với `Set.of`: phần tử trùng trong Collection nguồn được gộp lại.
-- Cả `Set.of` và `Set.copyOf` đều không cho phép phần tử `null`.
+- Use `Set.of` when the argument list is known and must contain no duplicates or `null`.
+- Use `new HashSet<>(collection)` when you need a mutable Set and want to deduplicate elements.
+- Use `Set.copyOf(collection)` when you already have a Collection and want to create an unmodifiable Set. This API does not share the same duplicate policy as `Set.of`: duplicate elements in the source Collection are merged.
+- Both `Set.of` and `Set.copyOf` disallow `null` elements.
 
-## 8. Đặc tính value-based
+## 8. Value-Based Characteristics
 
-Các Set được tạo bởi factory tĩnh như `Set.of` là value-based. Hãy sử dụng chúng theo giá trị nội dung thay vì dựa vào danh tính đối tượng.
+Sets created by static factories like `Set.of` are value-based. Use them based on content value rather than relying on object identity.
 
-Không nên:
+Do not:
 
-- So sánh hai kết quả factory bằng `==` để kết luận chúng có cùng nội dung.
-- Dùng `System.identityHashCode` làm định danh nội dung.
-- Dùng chính instance Set làm monitor để đồng bộ hóa bằng `synchronized`.
+- Compare two factory results using `==` to conclude they have the same contents.
+- Use `System.identityHashCode` as a content identifier.
+- Use the Set instance itself as a monitor for synchronization with `synchronized`.
 
-Hãy dùng `equals` để so sánh nội dung và các API của Set để kiểm tra thành viên. Factory có thể tái sử dụng instance phù hợp hoặc tạo instance khác; code không nên phụ thuộc vào lựa chọn đó.
+Use `equals` to compare contents and Set APIs to check membership. The factory may reuse an appropriate instance or create a different instance; code should not depend on that choice.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-**Gọi add hoặc remove để cập nhật Set.of**
+**Calling add or remove to update Set.of**
 
-Các thao tác sửa đổi ném `UnsupportedOperationException`. Hãy tạo `HashSet` mới nếu cần thay đổi tập hợp.
+Mutating operations throw `UnsupportedOperationException`. Create a new `HashSet` if you need to modify the set.
 
-**Truyền dữ liệu có phần tử trùng**
+**Passing data with duplicate elements**
 
-`Set.of` ném `IllegalArgumentException`; nó không tự loại bỏ trùng lặp. Nếu muốn loại trùng, tạo `HashSet` từ Collection.
+`Set.of` throws `IllegalArgumentException`; it does not deduplicate automatically. If you want deduplication, create a `HashSet` from a Collection.
 
-**Truyền null**
+**Passing null**
 
-`Set.of` ném `NullPointerException`. Xác thực đầu vào hoặc chọn cấu trúc khác nếu `null` có ý nghĩa trong nghiệp vụ.
+`Set.of` throws `NullPointerException`. Validate input or choose another structure if `null` carries business meaning.
 
-**Giả định thứ tự theo thứ tự truyền vào**
+**Assuming order matches argument order**
 
-Set không đảm bảo thứ tự duyệt. Nếu cần thứ tự, chọn `List` hoặc một Set có hợp đồng thứ tự phù hợp.
+Set does not guarantee iteration order. If order is required, choose `List` or a Set with an appropriate ordering contract.
 
-**Cho rằng unmodifiable đồng nghĩa với deep immutable**
+**Assuming unmodifiable means deep immutable**
 
-Set không cho thêm hoặc xóa phần tử, nhưng đối tượng mutable nằm bên trong vẫn có thể đổi trạng thái. Cân nhắc tính bất biến của cả phần tử nếu cần dữ liệu ổn định.
+The Set does not allow adding or removing elements, but mutable objects inside can still change state. Consider element immutability as well if stable data is required.
 
-## 10. Checklist sử dụng
+## 10. Usage Checklist
 
-Trước khi dùng `Set.of`, xác nhận:
+Before using `Set.of`, verify:
 
-- Tập hợp được tạo từ một số lượng giá trị đã biết tại thời điểm gọi.
-- Không có phần tử `null`.
-- Không có hai phần tử bằng nhau theo `equals`.
-- Ứng dụng không cần thêm hoặc xóa phần tử sau khi tạo.
-- Ứng dụng không phụ thuộc vào thứ tự duyệt.
-- Code không dựa vào identity của instance Set.
+- The set is created from a known number of values at call time.
+- There are no `null` elements.
+- No two elements are equal according to `equals`.
+- The application does not need to add or remove elements after creation.
+- The application does not depend on iteration order.
+- The code does not rely on the identity of the Set instance.
 
-`Set.of` là factory hiện đại, gọn và rõ nghĩa để tạo Set unmodifiable. Hãy dùng nó cho dữ liệu cố định, đồng thời chọn `HashSet`, `LinkedHashSet` hoặc `List` khi yêu cầu về khả năng sửa đổi hay thứ tự khác đi.
+`Set.of` is a modern, concise, and expressive factory for creating unmodifiable Sets. Use it for fixed data, while choosing `HashSet`, `LinkedHashSet`, or `List` when mutability or ordering requirements differ.

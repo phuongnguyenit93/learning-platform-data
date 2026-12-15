@@ -1,110 +1,110 @@
-# Áp dụng mẫu nguyên thủy trong switch với guard phù hợp
+# Applying Primitive Patterns in switch with Appropriate Guards
 
-> **Chương:** Mẫu kiểu nguyên thủy  
-> **Phiên bản trọng tâm:** Java 25 — JEP 507, lần preview thứ ba.  
-> **Mục tiêu:** Dùng primitive type pattern trong `switch`, kết hợp guard `when` để phân loại giá trị theo miền nghiệp vụ và tránh ép kiểu làm mất thông tin.
+> **Chapter:** Primitive Type Patterns  
+> **Focus Version:** Java 25 — JEP 507, Third Preview.  
+> **Objective:** Use primitive type patterns in `switch`, combined with `when` guards to classify values by business ranges and avoid lossy casts.
 
-## 1. Vì sao switch cần mẫu kiểu nguyên thủy?
+## 1. Why Does switch Need Primitive Type Patterns?
 
-Trước Java 25, `switch` hỗ trợ các selector như `byte`, `short`, `char`, `int`, enum, `String` và một số kiểu tham chiếu. Muốn phân loại `long`, `float`, `double` hoặc `boolean` theo nhiều miền giá trị, code thường phải kết hợp `if/else`, ép kiểu hoặc boxing.
+Before Java 25, `switch` supported selectors such as `byte`, `short`, `char`, `int`, enums, `String`, and certain reference types. To classify `long`, `float`, `double`, or `boolean` across multiple value ranges, code usually had to combine `if/else`, casts, or boxing.
 
-Ví dụ, một hệ thống nhận điểm đo dạng `double` cần phân biệt:
+For example, a system receiving `double` measurement scores needs to distinguish:
 
-- Giá trị không phải số (`NaN`).
-- Giá trị nằm ngoài miền cho phép.
-- Giá trị nguyên có thể chuyển chính xác sang `int`.
-- Giá trị thập phân nằm trong miền hợp lệ.
+- Non-numeric values (`NaN`).
+- Values outside the allowed range.
+- Whole numbers convertible exactly to `int`.
+- Fractional values within the valid range.
 
-Một chuỗi ép kiểu trực tiếp như `(int) value` có thể cắt phần thập phân, tràn miền hoặc biến `NaN` thành một giá trị số nguyên. Nếu mục đích là **kiểm tra xem phép chuyển kiểu có an toàn hay không**, ép kiểu trước rồi kiểm tra sau dễ tạo lỗi.
+A direct cast chain such as `(int) value` can truncate fractional digits, overflow the range, or turn `NaN` into an integer value. If the goal is to **check whether a type conversion is safe**, casting first and checking afterward easily introduces bugs.
 
-Primitive type patterns cho phép đưa kiểm tra kiểu và kiểm tra khả năng chuyển đổi vào quá trình pattern matching. Guard `when` bổ sung điều kiện nghiệp vụ sau khi pattern đã khớp.
+Primitive type patterns bring type checking and convertibility checks directly into pattern matching. A `when` guard adds business conditions after the pattern has matched.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng primitive type pattern trong `switch` statement và expression.
-2. Dùng `when` để giới hạn giá trị khớp theo miền nghiệp vụ.
-3. Phân biệt case constant với case pattern.
-4. Hiểu phép testing conversion và điều kiện chuyển đổi chính xác.
-5. Sắp xếp label tránh dominance và bảo đảm switch exhaustive.
-6. Xử lý selector kiểu wrapper có thể là `null`.
-7. Biên dịch và chạy ví dụ theo đúng preview flags của Java 25.
-8. Xác định giới hạn khi nâng cấp sang JDK mới hơn.
+1. Use primitive type patterns in `switch` statements and expressions.
+2. Use `when` to constrain matched values to business ranges.
+3. Distinguish case constants from case patterns.
+4. Understand testing conversions and exact conversion conditions.
+5. Order labels to avoid dominance and ensure an exhaustive switch.
+6. Handle wrapper selectors that may be `null`.
+7. Compile and run examples using the proper Java 25 preview flags.
+8. Identify constraints when upgrading to a newer JDK.
 
-## 2. Trạng thái tính năng: Java 25 vẫn là preview
+## 2. Feature Status: Java 25 Is Still Preview
 
-Primitive types in patterns, `instanceof`, and `switch` được phát triển qua nhiều lần preview:
+Primitive types in patterns, `instanceof`, and `switch` evolved across multiple preview iterations:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
-| Java 23 | JEP 455 | Preview lần 1 |
-| Java 24 | JEP 488 | Preview lần 2 |
-| Java 25 | JEP 507 | Preview lần 3 |
-| Java 26 | JEP 530 | Preview lần 4 |
-| Java 27 | JEP 532 | Preview lần 5 |
+| Java 23 | JEP 455 | Preview 1 |
+| Java 24 | JEP 488 | Preview 2 |
+| Java 25 | JEP 507 | Preview 3 |
+| Java 26 | JEP 530 | Preview 4 |
+| Java 27 | JEP 532 | Preview 5 |
 
-Tại ngày 27-11-2026, tài liệu Java SE 27 vẫn đánh dấu tính năng này là preview. Vì vậy, đây là kiến thức vẫn đang được phát triển và có giá trị học tập, nhưng không được coi là cú pháp Java ổn định để mặc định đưa vào production.
+As of 27-11-2026, Java SE 27 documentation still marks this feature as preview. Therefore, this is evolving knowledge valuable for learning, but not permanent Java syntax to adopt in production by default.
 
-Trong Java 25:
+In Java 25:
 
-- Primitive type patterns là preview.
-- Primitive values làm selector của `switch` (bao gồm `long`, `float`, `double` và `boolean` cùng các wrapper tương ứng) là preview.
-- Guard `when` vốn đã có trong pattern switch từ Java 21; phần mở rộng cho primitive patterns thuộc JEP 507.
-- Không cần nhầm tính năng này với một Java API hay thư viện bên ngoài.
+- Primitive type patterns are preview.
+- Primitive values as `switch` selectors (including `long`, `float`, `double`, and `boolean` along with their corresponding wrappers) are preview.
+- `when` guards have existed in pattern switches since Java 21; extending them to primitive patterns belongs to JEP 507.
+- Do not mistake this feature for a Java API or external library.
 
-**Quan trọng:** cú pháp preview có thể thay đổi giữa các JDK. Bài thực hành bên dưới nhắm đúng Java 25 và dùng JEP 507. Khi dùng Java 26/27, phải biên dịch lại theo preview của release đó và kiểm tra JEP tương ứng; không lấy class file preview của JDK 25 chạy trực tiếp trên JDK khác.
+**Important:** preview syntax can change between JDKs. The lab below targets Java 25 and uses JEP 507. When using Java 26/27, recompile under that release's preview and inspect the corresponding JEP; do not take JDK 25 preview class files and run them directly on another JDK.
 
-## 3. Biên dịch và chạy preview trên JDK 25
+## 3. Compiling and Running Preview on JDK 25
 
-Kiểm tra compiler/runtime:
+Verify compiler/runtime:
 
 ~~~bash
 java --version
 javac --version
 ~~~
 
-Với JDK 25, biên dịch chương trình dùng primitive patterns bằng:
+On JDK 25, compile a program using primitive patterns with:
 
 ~~~bash
 javac --release 25 --enable-preview -d out PrimitiveSwitchDemo.java
 ~~~
 
-Chạy bằng JDK 25 và bật preview:
+Run with JDK 25 and preview enabled:
 
 ~~~bash
 java --enable-preview -cp out PrimitiveSwitchDemo
 ~~~
 
-Hai điều kiện cần giữ đồng bộ:
+Keep two conditions synchronized:
 
-- Khi compile, dùng `--enable-preview` và `--release 25` (hoặc source level 25).
-- Khi run, dùng `--enable-preview` trên đúng JDK 25.
+- At compile time, use `--enable-preview` and `--release 25` (or source level 25).
+- At run time, use `--enable-preview` on the matching JDK 25.
 
-Nếu compiler báo preview feature không được bật, kiểm tra JDK thực tế và hai cờ trên. Nếu chạy class preview bằng JDK release khác, hãy biên dịch lại bằng release mục tiêu và preview flags của release đó.
+If the compiler reports that preview features are not enabled, check the active JDK and both flags. If running preview classes on a different JDK release, recompile using the target release and its preview flags.
 
-## 4. Primitive type pattern trong switch hoạt động ra sao?
+## 4. How Do Primitive Type Patterns Work in switch?
 
-Một type pattern có dạng:
+A type pattern has the form:
 
 ~~~java
 case int value -> ...
 ~~~
 
-Pattern khai báo biến `value` có kiểu `int`. Khi selector khớp pattern, biến được khởi tạo bằng giá trị đã chuyển đổi chính xác sang kiểu pattern.
+The pattern declares a variable `value` of type `int`. When the selector matches the pattern, the variable is initialized with the value converted exactly to the pattern type.
 
-Java 25 cho phép dùng tất cả primitive types làm selector `switch`:
+Java 25 allows all primitive types as `switch` selectors:
 
-| Selector | Ví dụ | Ghi chú |
+| Selector | Example | Notes |
 |---|---|---|
-| `byte`, `short`, `char`, `int` | `switch (count)` | Các kiểu đã được hỗ trợ từ trước; primitive patterns là phần preview mới |
-| `long` | `switch (duration)` | Có thể dùng case constant và primitive type pattern |
-| `float` | `switch (ratio)` | Case constant phải đúng kiểu `float` |
-| `double` | `switch (measurement)` | Case constant phải đúng kiểu `double` |
-| `boolean` | `switch (enabled)` | Có thể phân nhánh theo `true` và `false` |
-| Wrapper tương ứng | `Long`, `Float`, `Double`, `Boolean`... | Có thể có giá trị `null`; phải xét semantics của reference selector |
+| `byte`, `short`, `char`, `int` | `switch (count)` | Previously supported types; primitive patterns are the new preview part |
+| `long` | `switch (duration)` | Can use case constants and primitive type patterns |
+| `float` | `switch (ratio)` | Case constants must be of type `float` |
+| `double` | `switch (measurement)` | Case constants must be of type `double` |
+| `boolean` | `switch (enabled)` | Can branch on `true` and `false` |
+| Corresponding wrappers | `Long`, `Float`, `Double`, `Boolean`... | Can be `null`; must account for reference selector semantics |
 
-Ví dụ với `long`:
+Example with `long`:
 
 ~~~java
 static String classifyDuration(long millis) {
@@ -117,57 +117,57 @@ static String classifyDuration(long millis) {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `case 0L` xử lý một giá trị cụ thể.
-2. `case long value when ...` khớp primitive type pattern rồi kiểm tra guard.
-3. `case long value` là pattern không guard, bắt mọi giá trị còn lại.
-4. Vì pattern cuối bao phủ mọi giá trị `long`, switch expression là exhaustive.
+1. `case 0L` handles a specific value.
+2. `case long value when ...` matches the primitive type pattern and then evaluates the guard.
+3. `case long value` is an unguarded pattern catching all remaining values.
+4. Because the final pattern covers all `long` values, the switch expression is exhaustive.
 
-Dùng hậu tố `L` cho hằng số `long`. Không viết `case 0` trong switch có selector `long`; với các selector `long`, `float` và `double`, case constants phải có đúng kiểu tương ứng.
+Use the `L` suffix for `long` constants. Do not write `case 0` in a switch with a `long` selector; for `long`, `float`, and `double` selectors, case constants must have the exact matching type.
 
-## 5. Guard when: điều kiện được kiểm tra sau pattern
+## 5. when Guards: Conditions Checked After Pattern Match
 
-Guard có dạng:
+A guard has the form:
 
 ~~~java
 case int value when value >= 0 && value <= 100 -> ...
 ~~~
 
-Trình tự xử lý:
+Processing sequence:
 
-1. JVM kiểm tra selector có khớp pattern `int value` bằng testing conversion chính xác hay không.
-2. Nếu pattern không khớp, guard không được đánh giá; JVM xét label tiếp theo.
-3. Nếu pattern khớp, biến `value` được khởi tạo.
-4. Guard `when` được đánh giá.
-5. Guard là `true` thì label được chọn; nếu `false` thì JVM xét label tiếp theo.
+1. The JVM checks whether the selector matches pattern `int value` via exact testing conversion.
+2. If the pattern does not match, the guard is not evaluated; the JVM examines the next label.
+3. If the pattern matches, variable `value` is initialized.
+4. The `when` guard is evaluated.
+5. If the guard is `true`, the label is selected; if `false`, the JVM examines the next label.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Selector value"] --> B{"Khớp primitive pattern?"}
-    B -->|Không| C["Xét case label tiếp theo"]
-    B -->|Có| D["Khởi tạo pattern variable"]
-    D --> E["Đánh giá when guard"]
-    E -->|true| F["Chạy nhánh case"]
+    A["Selector value"] --> B{"Matches primitive pattern?"}
+    B -->|No| C["Check next case label"]
+    B -->|Yes| D["Initialize pattern variable"]
+    D --> E["Evaluate when guard"]
+    E -->|true| F["Execute case branch"]
     E -->|false| C
 ~~~
 
-Guard phải có kiểu `boolean` hoặc `Boolean`. Biến local, parameter hoặc exception parameter được dùng trong guard phải là `final` hoặc effectively final theo quy tắc ngôn ngữ.
+The guard must have type `boolean` or `Boolean`. Any local variable, parameter, or exception parameter referenced in the guard must be `final` or effectively final per language rules.
 
-**Nên giữ guard thuần và dễ đọc.** Một guard nên kiểm tra range, trạng thái hoặc điều kiện nghiệp vụ. Tránh gọi API có side effect, ghi database hoặc gửi message trong guard; thứ tự case và việc guard được đánh giá chỉ sau khi pattern khớp có thể khiến các side effect khó dự đoán.
+**Keep guards pure and readable.** A guard should inspect ranges, state, or business conditions. Avoid calling APIs with side effects, writing to a database, or sending messages inside a guard; label ordering and the fact that guards run only after pattern matching can make side effects hard to predict.
 
-## 6. Ví dụ 1 — Phân loại số nguyên bằng guard
+## 6. Example 1 — Classifying Integers with Guards
 
-Một dịch vụ tính phí cần phân loại số tiền theo đơn vị cent:
+A billing service needs to classify monetary amounts in cents:
 
-- Giá trị âm: dữ liệu không hợp lệ hoặc khoản hoàn tiền cần xử lý riêng.
-- 0: không phát sinh phí.
-- 1 đến 100.000 cent: khoản nhỏ.
-- Lớn hơn 100.000 cent: khoản lớn.
+- Negative values: invalid data or refunds requiring special handling.
+- 0: no fee incurred.
+- 1 to 100,000 cents: small amount.
+- Greater than 100,000 cents: large amount.
 
-Tạo file `PrimitiveSwitchDemo.java`:
+Create file `PrimitiveSwitchDemo.java`:
 
 ~~~java
 public class PrimitiveSwitchDemo {
@@ -197,7 +197,7 @@ public class PrimitiveSwitchDemo {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 negative
@@ -206,20 +206,20 @@ small
 large
 ~~~
 
-Phân tích:
+Analysis:
 
-- `case 0L` là case constant, xử lý chính xác giá trị 0.
-- Guard đầu tiên bắt các giá trị âm.
-- Guard thứ hai bắt giá trị còn lại không lớn hơn 100.000, tức khoảng 1 đến 100.000.
-- Pattern `case long value` cuối là catch-all cho các giá trị còn lại.
+- `case 0L` is a case constant handling the exact value 0.
+- The first guard catches negative values.
+- The second guard catches remaining values not exceeding 100,000, i.e., 1 through 100,000.
+- The final pattern `case long value` is a catch-all for remaining values.
 
-Ví dụ dùng `long` để biểu diễn cent, tránh dùng `double` cho số tiền. Primitive patterns giúp phân loại giá trị; chúng không thay thế quy tắc biểu diễn tiền tệ chính xác của ứng dụng.
+The example uses `long` to represent cents, avoiding `double` for money. Primitive patterns help classify values; they do not replace an application's exact currency representation rules.
 
-## 7. Ví dụ 2 — Kết hợp guard với kiểm tra chuyển đổi chính xác
+## 7. Example 2 — Combining Guards with Exact Conversion Checks
 
-Một điểm quan trọng của primitive patterns là **pattern không đồng nghĩa với ép kiểu thông thường**.
+A key point of primitive patterns is that **a pattern is not synonymous with a regular cast**.
 
-Giả sử selector có kiểu `double` nhưng một nhánh chỉ nhận số nguyên có thể biểu diễn chính xác bằng `int`:
+Suppose the selector has type `double`, yet one branch accepts only whole numbers representable exactly as `int`:
 
 ~~~java
 static String classifyMeasurement(double value) {
@@ -242,7 +242,7 @@ static String classifyMeasurement(double value) {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(classifyMeasurement(42.0d));
@@ -252,7 +252,7 @@ System.out.println(classifyMeasurement(150.0d));
 System.out.println(classifyMeasurement(Double.NaN));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 whole value in range
@@ -262,31 +262,31 @@ above range
 not a number
 ~~~
 
-Vì sao `42.0d` khớp `case int whole` nhưng `42.5d` không khớp?
+Why does `42.0d` match `case int whole` while `42.5d` does not?
 
-- Chuyển `42.0d` sang `int` tạo ra 42 và không mất thông tin; testing conversion là exact.
-- Chuyển `42.5d` sang `int` sẽ bỏ phần thập phân; testing conversion là inexact nên pattern không khớp.
-- Nếu conversion inexact, kết quả chuyển đổi bị loại bỏ như thể pattern chưa từng khớp. Guard của pattern đó không được chạy.
-- Các label sau tiếp tục được xét; pattern `double d` cuối cùng nhận các giá trị còn lại.
+- Converting `42.0d` to `int` produces 42 with no loss of information; the testing conversion is exact.
+- Converting `42.5d` to `int` drops the fractional part; the testing conversion is inexact, so the pattern does not match.
+- When a conversion is inexact, the converted result is discarded as if the pattern had never matched. Its guard does not run.
+- Subsequent labels continue to be evaluated; the final `double d` pattern captures remaining values.
 
-Cơ chế này khác với `(int) value`: ép kiểu số học có thể làm mất phần thập phân hoặc thay đổi giá trị. Primitive pattern dùng kiểm tra exactness để chỉ khớp khi việc chuyển đổi giữ nguyên thông tin.
+This mechanism differs from `(int) value`: an arithmetic cast can discard fractional parts or alter the value. Primitive patterns use exactness checking to match only when the conversion preserves information.
 
-### Bảng minh họa exact conversion
+### Exact Conversion Illustration Table
 
-| Selector `double` | Pattern `int n` có khớp? | Lý do |
+| `double` Selector | Does Pattern `int n` Match? | Reason |
 |---:|---|---|
-| `42.0d` | Có | Giá trị nguyên biểu diễn chính xác |
-| `42.5d` | Không | Mất phần thập phân |
-| `-2.0d` | Có | Chuyển chính xác sang -2; guard range quyết định nhánh |
-| `1.0e20` | Không | Ngoài miền biểu diễn của `int` |
-| `Double.NaN` | Không | Chuyển sang số nguyên không bảo toàn giá trị |
-| `Double.POSITIVE_INFINITY` | Không | Không thể biểu diễn bằng `int` |
+| `42.0d` | Yes | Whole value represented exactly |
+| `42.5d` | No | Loses fractional part |
+| `-2.0d` | Yes | Converts exactly to -2; range guard determines branch |
+| `1.0e20` | No | Outside `int` representation range |
+| `Double.NaN` | No | Converting to integer does not preserve value |
+| `Double.POSITIVE_INFINITY` | No | Cannot be represented as `int` |
 
-Lưu ý: `case int whole` chỉ quyết định khả năng chuyển đổi và khởi tạo biến. Guard vẫn phải kiểm tra miền nghiệp vụ. Ví dụ `-2.0d` khớp pattern `int`, nhưng guard `whole >= 0` là false; label tiếp theo mới xử lý giá trị âm.
+Note: `case int whole` decides only convertibility and initializes the variable. The guard must still check the business range. For example, `-2.0d` matches pattern `int`, yet guard `whole >= 0` is false; a subsequent label handles the negative value.
 
-## 8. Ví dụ 3 — Wrapper có thể null và primitive pattern
+## 8. Example 3 — Potentially Null Wrappers and Primitive Patterns
 
-Một selector kiểu wrapper là reference, vì vậy nó có thể là `null`. Có thể kết hợp `case null` với primitive type pattern:
+A wrapper selector is a reference, so it can be `null`. You can combine `case null` with primitive type patterns:
 
 ~~~java
 static String classifyBoxed(Integer value) {
@@ -306,7 +306,7 @@ static String classifyBoxed(Integer value) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~java
 System.out.println(classifyBoxed(null)); // missing
@@ -315,18 +315,18 @@ System.out.println(classifyBoxed(0));    // zero
 System.out.println(classifyBoxed(8));    // positive
 ~~~
 
-Ở selector `Integer`:
+For an `Integer` selector:
 
-- `case null` xử lý reference null trước khi unboxing.
-- `case int number` dùng testing conversion gồm unboxing từ `Integer` sang `int`.
-- Guard chỉ được chạy khi pattern đã khớp.
-- `default` nhận giá trị không được các guard trước xử lý.
+- `case null` handles a null reference before unboxing.
+- `case int number` uses a testing conversion involving unboxing from `Integer` to `int`.
+- The guard runs only when the pattern matches.
+- `default` receives values not handled by earlier guards.
 
-Nếu selector reference là `null` mà switch không có `case null`, switch sẽ ném `NullPointerException`. Không giả định primitive pattern tự xử lý null thay cho nhánh null tường minh.
+If a reference selector is `null` and the switch lacks `case null`, the switch throws `NullPointerException`. Do not assume a primitive pattern handles null in place of an explicit null branch.
 
-## 9. Case constants và kiểu selector phải tương thích
+## 9. Case Constants and Selector Types Must Be Compatible
 
-Với selector `long`, `float` hoặc `double`, case constant phải có cùng primitive type với selector. Java không tự mở rộng literal khác kiểu trong case constant của các selector này.
+For `long`, `float`, or `double` selectors, case constants must have the same primitive type as the selector. Java does not automatically widen literals of another type in case constants for these selectors.
 
 ~~~java
 static String describeTemperature(double temperature) {
@@ -340,37 +340,37 @@ static String describeTemperature(double temperature) {
 }
 ~~~
 
-Ví dụ sau không hợp lệ với selector `double`:
+The following example is invalid with a `double` selector:
 
 ~~~java
 switch (temperature) {
-    case 0 -> "zero"; // Không dùng int literal cho double selector
+    case 0 -> "zero"; // Cannot use int literal for double selector
     default -> "other";
 }
 ~~~
 
-Hãy viết `0.0d` hoặc `0d` để biểu thị hằng số kiểu `double`. Tương tự:
+Write `0.0d` or `0d` to denote a `double` constant. Similarly:
 
-| Selector | Literal đúng kiểu |
+| Selector | Correctly Typed Literal |
 |---|---|
 | `long` | `0L` |
 | `float` | `0.0f` |
 | `double` | `0.0d` |
-| `boolean` | `true` hoặc `false` |
+| `boolean` | `true` or `false` |
 
-Với selector `boolean`, hai case constants `true` và `false` có thể bao phủ toàn bộ miền giá trị. Không đặt thêm pattern hoặc default dư thừa sau một pattern không guard đã bao phủ mọi giá trị.
+For a `boolean` selector, the two case constants `true` and `false` cover the entire value domain. Do not add redundant patterns or `default` after an unguarded pattern that already covers every value.
 
-## 10. Thứ tự case, dominance và exhaustive switch
+## 10. Case Ordering, Dominance, and Exhaustive Switches
 
-`switch` xét các label theo thứ tự xuất hiện. Compiler cũng kiểm tra dominance: nếu một label trước đó chắc chắn bao phủ mọi giá trị của label sau, label sau là unreachable và gây compile-time error.
+`switch` evaluates labels in order of appearance. The compiler also checks dominance: if an earlier label necessarily covers every value of a later label, the later label is unreachable and causes a compile-time error.
 
-### Thứ tự khuyến nghị
+### Recommended Ordering
 
-Với selector số nguyên, nên đặt:
+For numeric selectors, order cases as:
 
-1. Case constants cụ thể.
-2. Guarded patterns theo miền hẹp đến rộng.
-3. Pattern không guard để nhận phần còn lại.
+1. Specific case constants.
+2. Guarded patterns from narrow to wide ranges.
+3. Unguarded pattern to catch the remainder.
 
 ~~~java
 static String category(int value) {
@@ -383,20 +383,20 @@ static String category(int value) {
 }
 ~~~
 
-### Pattern không guard có thể dominate pattern sau
+### An Unguarded Pattern Can Dominate Subsequent Patterns
 
-Đoạn sau không hợp lệ:
+The following snippet is invalid:
 
 ~~~java
 switch (value) {
     case int n -> "any integer";
-    case int n when n > 0 -> "positive"; // Bị pattern phía trên dominate
+    case int n when n > 0 -> "positive"; // Dominated by the pattern above
 }
 ~~~
 
-`case int n` đầu tiên là pattern không guard và khớp mọi giá trị `int`. Do đó, label phía sau không bao giờ được xét.
+The first `case int n` is unguarded and matches every `int` value. Consequently, the later label is never reached.
 
-Đảo thứ tự để guard được đánh giá trước:
+Reverse the order so the guard is evaluated first:
 
 ~~~java
 switch (value) {
@@ -405,11 +405,11 @@ switch (value) {
 }
 ~~~
 
-Guarded pattern không được coi là dominate một unguarded pattern cùng kiểu chỉ vì cùng khai báo kiểu. Đây là cách phổ biến để phân loại một nhóm con trước, rồi dùng pattern không guard làm nhánh còn lại.
+A guarded pattern is not considered to dominate an unguarded pattern of the same type merely because both declare the same type. This is the standard idiom for classifying a subset first and then using an unguarded pattern as the fallback branch.
 
-### Switch expression phải exhaustive
+### Switch Expressions Must Be Exhaustive
 
-Switch expression luôn phải bao phủ mọi trường hợp. Một pattern không guard có thể làm nhánh cuối:
+A switch expression must always cover every case. An unguarded pattern can serve as the final branch:
 
 ~~~java
 static String label(long value) {
@@ -421,38 +421,38 @@ static String label(long value) {
 }
 ~~~
 
-Pattern cuối `case long n` là unconditional đối với selector `long`, nên switch expression đầy đủ. Với selector wrapper, phải xem xét cả `null`; pattern primitive không làm reference null trở thành một giá trị primitive hợp lệ.
+The final `case long n` pattern is unconditional for a `long` selector, making the switch expression exhaustive. With wrapper selectors, `null` must also be considered; a primitive pattern does not turn a null reference into a valid primitive value.
 
-## 11. Những lỗi thường gặp khi viết guard
+## 11. Common Mistakes When Writing Guards
 
-| Lỗi | Vì sao sai hoặc khó bảo trì | Cách xử lý |
+| Mistake | Why It Fails or Hurts Maintainability | Resolution |
 |---|---|---|
-| Dùng `case int n` trước các guard cụ thể | Pattern không guard có thể dominate các case sau | Đặt guard cụ thể trước pattern tổng quát |
-| Dùng `case 0` cho selector `double` | Case constant không cùng kiểu selector | Dùng `0.0d` |
-| Cho rằng pattern là ép kiểu thông thường | Pattern chỉ khớp khi testing conversion exact | Kiểm tra miền và độ chính xác của phép chuyển |
-| Bỏ qua `NaN` | So sánh `NaN < x` và `NaN > x` đều false | Xử lý `Double.isNaN` trước các range guard |
-| Không xử lý infinity | Infinity có thể lọt qua các guard range nếu viết thiếu | Kiểm tra biên dưới/trên hoặc dùng guard tổng quát |
-| Không xử lý null của wrapper | Switch selector null có thể ném NPE | Thêm `case null` nếu null là đầu vào hợp lệ |
-| Guard có side effect | Guard chỉ chạy sau khi pattern khớp và theo thứ tự label | Giữ guard thuần, không thực hiện I/O |
-| Guard gọi hàm có thể trả Boolean null | Unboxing kết quả guard có thể ném NPE | Trả primitive boolean hoặc bảo đảm không null |
-| Trộn literal số không cùng kiểu | Java 25 yêu cầu case constant đúng kiểu cho long/float/double | Dùng hậu tố L, f, d phù hợp |
-| Dùng preview mà quên cờ compile/run | Compiler hoặc JVM từ chối preview feature | Đồng bộ --release và --enable-preview |
-| Dùng class preview của JDK25 trên JDK27 | Preview class file gắn với release tạo ra nó | Recompile bằng JDK mục tiêu và preview flags của release đó |
+| Putting `case int n` before specific guards | Unguarded pattern can dominate later cases | Place specific guards before general patterns |
+| Using `case 0` for a `double` selector | Case constant does not match selector type | Use `0.0d` |
+| Assuming a pattern acts like a normal cast | Pattern matches only on exact testing conversion | Check range and precision of the conversion |
+| Ignoring `NaN` | Both `NaN < x` and `NaN > x` are false | Handle `Double.isNaN` before range guards |
+| Not handling infinity | Infinity can slip past incomplete range guards | Check upper/lower bounds or use a catch-all guard |
+| Not handling null for wrappers | Null switch selector throws NPE | Add `case null` if null is a valid input |
+| Guard with side effects | Guards run only after pattern match and in label order | Keep guards pure, perform no I/O |
+| Guard calls method returning nullable Boolean | Unboxing guard result can throw NPE | Return primitive boolean or guarantee non-null |
+| Mixing differently typed numeric literals | Java 25 requires exact-type case constants for long/float/double | Use appropriate L, f, d suffixes |
+| Using preview without compile/run flags | Compiler or JVM rejects preview feature | Synchronize --release and --enable-preview |
+| Running JDK 25 preview classes on JDK 27 | Preview class files are tied to their creating release | Recompile with target JDK and its preview flags |
 
-### Guard không phải nơi thay thế validation đầu vào
+### Guards Are Not a Replacement for Input Validation
 
-Guard thích hợp để chọn nhánh theo điều kiện. Nếu input cần được kiểm tra một lần, chuẩn hóa hoặc ghi log nghiệp vụ, hãy thực hiện trước switch. Đừng lặp lại cùng một validation có side effect ở nhiều guard.
+Guards are suitable for selecting branches by condition. If an input needs one-time validation, normalization, or business logging, perform it before the switch. Avoid repeating the same side-effecting validation across multiple guards.
 
-## 12. Hiểu khác biệt giữa pattern matching và cast
+## 12. Understanding the Difference Between Pattern Matching and Casting
 
-| Cách viết | Hành vi |
+| Construct | Behavior |
 |---|---|
-| `int n = (int) value` | Thực hiện cast; có thể cắt phần thập phân hoặc làm mất thông tin |
-| `if (value instanceof int n)` | Kiểm tra testing conversion exact; chỉ khởi tạo `n` nếu chuyển đổi chính xác |
-| `case int n when ...` | Kiểm tra pattern exact trong switch, sau đó đánh giá guard |
-| `case 10 -> ...` | So sánh selector với case constant theo quy tắc tương thích kiểu |
+| `int n = (int) value` | Performs a cast; can truncate fractional parts or lose information |
+| `if (value instanceof int n)` | Checks exact testing conversion; initializes `n` only if conversion is exact |
+| `case int n when ...` | Checks exact pattern in switch, then evaluates guard |
+| `case 10 -> ...` | Compares selector against case constant per type compatibility rules |
 
-Ví dụ safe cast:
+Safe cast example:
 
 ~~~java
 static String safeInt(double value) {
@@ -463,23 +463,23 @@ static String safeInt(double value) {
 }
 ~~~
 
-Đoạn này cũng dùng primitive pattern preview trong Java 25. Khi không khớp, chương trình không thực hiện phép cast gây mất dữ liệu.
+This snippet also uses the Java 25 primitive pattern preview. When it does not match, the program does not perform a lossy cast.
 
-Dùng pattern khi điều kiện cần là **giá trị có thể chuyển đổi chính xác**. Nếu nghiệp vụ muốn làm tròn, cắt phần thập phân hoặc chấp nhận sai số, hãy viết rõ chính sách bằng API số học phù hợp thay vì kỳ vọng pattern tự làm tròn.
+Use a pattern when the requirement is **an exactly convertible value**. If business logic wants rounding, truncation, or an acceptable error margin, write that policy explicitly using appropriate arithmetic APIs rather than expecting a pattern to round automatically.
 
-## 13. Kiểm thử hành vi của switch và guard
+## 13. Testing switch and Guard Behavior
 
-Với preview feature, kiểm thử nên bao phủ:
+For a preview feature, tests should cover:
 
-- Biên dưới, biên trên và giá trị nằm ngay ngoài biên.
-- Giá trị nguyên và giá trị thập phân.
-- Giá trị có thể chuyển đổi chính xác và không chính xác.
-- `NaN`, positive/negative infinity với selector floating point.
-- `null` với selector wrapper.
-- Nhánh guard false để xác nhận label tiếp theo được xét.
-- Các giá trị case constant và pattern tổng quát.
+- Lower bounds, upper bounds, and values just outside bounds.
+- Whole values and fractional values.
+- Values that are exactly convertible and inexactly convertible.
+- `NaN`, positive/negative infinity for floating-point selectors.
+- `null` for wrapper selectors.
+- False guard branches to confirm evaluation falls through to subsequent labels.
+- Case constant values and general catch-all patterns.
 
-Ví dụ test thủ công:
+Manual test example:
 
 ~~~java
 static void verify() {
@@ -496,79 +496,79 @@ static void verify() {
 }
 ~~~
 
-Các assertion trên minh họa các trường hợp cần xác minh; trong dự án thực tế, dùng JUnit hoặc test framework hiện hành để tự động hóa. Không chỉ test các giá trị thông thường: lỗi thường xuất hiện ở biên chuyển đổi kiểu, `NaN`, infinity và wrapper null.
+These assertions illustrate the cases to verify; in real projects, use JUnit or your current test framework to automate them. Do not test only normal values: bugs typically appear at type conversion boundaries, `NaN`, infinity, and null wrappers.
 
-## 14. Checklist và bài tập áp dụng
+## 14. Checklist and Applied Exercises
 
 ### Checklist
 
-- [ ] Xác định rõ JDK mục tiêu; ví dụ trong bài nhắm JDK 25.
-- [ ] Bật preview đúng lúc compile và run.
-- [ ] Dùng primitive type pattern khi muốn kiểm tra kiểu hoặc khả năng chuyển đổi chính xác.
-- [ ] Dùng guard `when` cho điều kiện miền nghiệp vụ sau khi pattern khớp.
-- [ ] Đặt constant labels trước pattern tổng quát.
-- [ ] Đặt guarded patterns trước unguarded catch-all pattern.
-- [ ] Bảo đảm switch expression exhaustive.
-- [ ] Kiểm tra `null` nếu selector là wrapper/reference.
-- [ ] Kiểm tra `NaN` và infinity khi selector là `float`/`double`.
-- [ ] Không dùng primitive pattern như phép ép kiểu có chủ ý làm mất thông tin.
-- [ ] Không dùng guard để thực hiện side effect.
-- [ ] Biên dịch lại khi đổi JDK release; không tái sử dụng preview class file từ release khác.
+- [ ] Clearly identify the target JDK; examples in this lesson target JDK 25.
+- [ ] Enable preview properly at both compile time and run time.
+- [ ] Use primitive type patterns when checking type or exact convertibility.
+- [ ] Use `when` guards for business range conditions after pattern match.
+- [ ] Place constant labels before general patterns.
+- [ ] Place guarded patterns before unguarded catch-all patterns.
+- [ ] Ensure switch expressions are exhaustive.
+- [ ] Check `null` when the selector is a wrapper/reference.
+- [ ] Check `NaN` and infinity when the selector is `float`/`double`.
+- [ ] Do not use primitive patterns as intentional lossy casts.
+- [ ] Do not perform side effects inside guards.
+- [ ] Recompile when switching JDK releases; never reuse preview class files from another release.
 
-### Bài tập A — Phân loại thời gian xử lý
+### Exercise A — Classifying Processing Duration
 
-Viết hàm nhận `long elapsedMillis`:
+Write a method taking `long elapsedMillis`:
 
 - 0: `"instant"`.
-- Âm: `"invalid"`.
-- 1 đến 500: `"fast"`.
-- 501 đến 5.000: `"normal"`.
-- Lớn hơn 5.000: `"slow"`.
+- Negative: `"invalid"`.
+- 1 to 500: `"fast"`.
+- 501 to 5,000: `"normal"`.
+- Greater than 5,000: `"slow"`.
 
-Dùng case constant và primitive pattern có guard. Đảm bảo pattern tổng quát ở cuối.
+Use a case constant and guarded primitive patterns. Ensure the general pattern is last.
 
-### Bài tập B — Chuyển đổi số đo an toàn
+### Exercise B — Safe Measurement Conversion
 
-Viết hàm nhận `double`:
+Write a method taking `double`:
 
-- `NaN`: dữ liệu không hợp lệ.
-- Giá trị nguyên trong miền 0 đến 255: có thể chuyển chính xác sang `byte`.
-- Giá trị ngoài miền: báo vượt ngưỡng.
-- Giá trị có phần thập phân: báo không phải số nguyên.
+- `NaN`: invalid data.
+- Whole values in the range 0 to 255: convertible exactly to `byte`.
+- Out-of-range values: report threshold exceeded.
+- Values with a fractional part: report not an integer.
 
-Dùng `case byte b when ...` và giải thích tại sao 255.0 có thể khớp nhưng 255.5 không khớp pattern `byte`.
+Use `case byte b when ...` and explain why 255.0 can match whereas 255.5 does not match the `byte` pattern.
 
-### Bài tập C — Wrapper có null
+### Exercise C — Nullable Wrapper
 
-Viết hàm nhận `Long` để phân loại:
+Write a method taking `Long` to classify:
 
-- `null`: thiếu dữ liệu.
-- Số âm: số dư âm.
-- 0: không có số dư.
-- Số dương: có số dư.
+- `null`: missing data.
+- Negative: negative balance.
+- 0: zero balance.
+- Positive: positive balance.
 
-Thử dùng primitive pattern `long n` sau nhánh `case null`.
+Try using primitive pattern `long n` after the `case null` branch.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Guard được đánh giá trước hay sau khi primitive type pattern khớp?
-2. Nếu guard trả về false, switch xử lý thế nào?
-3. Vì sao `42.0d` có thể khớp pattern `int n` nhưng `42.5d` không khớp?
-4. Tại sao `(int) value` khác với `case int n`?
-5. Vì sao `case 0` không dùng cho selector `double`?
-6. Khi nào pattern không guard gây dominance error?
-7. Vì sao switch với selector `Integer` cần xem xét `null`?
-8. Primitive patterns trong Java 25 đã là tính năng permanent chưa?
+1. Is a guard evaluated before or after the primitive type pattern matches?
+2. If a guard evaluates to false, how does `switch` proceed?
+3. Why can `42.0d` match pattern `int n` while `42.5d` does not?
+4. How does `(int) value` differ from `case int n`?
+5. Why cannot `case 0` be used for a `double` selector?
+6. When does an unguarded pattern cause a dominance error?
+7. Why must a `switch` with an `Integer` selector account for `null`?
+8. Are primitive patterns in Java 25 a permanent feature yet?
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): phạm vi và thay đổi của tính năng trong JDK 25.
-- [Java SE 25 — Primitive Types in Patterns, instanceof, and switch JLS](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): testing conversion, exactness, guard, dominance và exhaustiveness.
-- [Oracle Java 25 — Type Patterns](https://docs.oracle.com/en/java/javase/25/language/type-patterns.html): ví dụ primitive type patterns và cách dùng trong switch.
-- [Oracle Java 25 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html): cú pháp guard `when`, pattern dominance và scope của pattern variable.
-- [Oracle Java 25 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html): trạng thái JEP 507 là preview lần thứ ba.
-- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): thay đổi ở Java 26.
-- [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): trạng thái tiếp tục preview trong Java 27.
-- [Oracle Java 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): xác nhận primitive patterns vẫn là preview lần thứ năm.
+- [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): scope and changes of the feature in JDK 25.
+- [Java SE 25 — Primitive Types in Patterns, instanceof, and switch JLS](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): testing conversion, exactness, guards, dominance, and exhaustiveness.
+- [Oracle Java 25 — Type Patterns](https://docs.oracle.com/en/java/javase/25/language/type-patterns.html): primitive type pattern examples and usage in switch.
+- [Oracle Java 25 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-switch.html): `when` guard syntax, pattern dominance, and pattern variable scope.
+- [Oracle Java 25 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html): confirms JEP 507 as third preview.
+- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): changes in Java 26.
+- [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): continued preview status in Java 27.
+- [Oracle Java 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): confirms primitive patterns remain fifth preview.
 
-> **Ghi nhớ:** Primitive type pattern kiểm tra phép chuyển đổi có chính xác hay không; guard `when` tiếp tục giới hạn giá trị theo quy tắc nghiệp vụ. Trong Java 25, JEP 507 vẫn là preview nên phải bật preview khi biên dịch và chạy. Tính năng tiếp tục được preview trong JDK 26 và JDK 27; hãy kiểm tra JEP của đúng release trước khi dùng trong dự án.
+> **Remember:** A primitive type pattern tests whether a conversion is exact; a `when` guard further restricts values according to business rules. In Java 25, JEP 507 is still preview, so preview must be enabled when compiling and running. The feature continued in preview in JDK 26 and JDK 27; check the JEP for the exact release before using it in a project.

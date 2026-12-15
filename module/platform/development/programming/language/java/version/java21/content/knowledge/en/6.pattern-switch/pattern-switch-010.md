@@ -1,12 +1,12 @@
-# Phạm vi pattern variable trong guard, nhánh và khối lệnh
+# Scope of Pattern Variables in Guards, Branches, and Blocks
 
-Trong pattern switch của Java 21, một pattern variable chỉ được sử dụng tại những vị trí mà trình biên dịch bảo đảm pattern đã khớp. Phạm vi đó bao gồm guard `when` và phần thân của nhánh `case` tương ứng. Pattern variable không tự động trở thành biến dùng được sau khi kết thúc nhánh hoặc sau toàn bộ câu lệnh `switch`.
+In a Java 21 pattern switch, a pattern variable can only be used in locations where the compiler guarantees the pattern has matched. That scope includes the `when` guard and the body of the corresponding `case` branch. A pattern variable does not automatically become usable after the branch finishes or after the entire `switch` statement.
 
-Quy tắc này áp dụng cho cả `switch` expression và `switch` statement. Java 21 đã chuẩn hóa pattern matching for `switch` qua [JEP 441](https://openjdk.org/jeps/441), vì vậy cú pháp `case ... when ...` và các quy tắc phạm vi dưới đây có thể dùng trong mã nguồn Java 21 mà không cần bật preview.
+This rule applies to both `switch` expressions and `switch` statements. Java 21 standardized pattern matching for `switch` via [JEP 441](https://openjdk.org/jeps/441), so the `case ... when ...` syntax and the scope rules below can be used in Java 21 source code without enabling preview.
 
-## 1. Pattern variable được khai báo trong nhãn `case`
+## 1. Pattern variables declared in a `case` label
 
-Một nhãn `case` có thể khai báo pattern variable bằng type pattern hoặc record pattern. Khi giá trị selector khớp pattern, biến được khởi tạo và có thể dùng trong guard (nếu có) cũng như phần thân của nhánh đó.
+A `case` label can declare pattern variables using a type pattern or a record pattern. When the selector value matches the pattern, the variable is initialized and can be used in the guard (if present) as well as the body of that branch.
 
 ```java
 static String describe(Object value) {
@@ -19,9 +19,9 @@ static String describe(Object value) {
 }
 ```
 
-Trong nhánh `case String text`, biến `text` có kiểu `String` và dùng được ở biểu thức bên phải `->`. Tương tự, `number` chỉ có hiệu lực trong nhánh `Integer` tương ứng. Không thể tham chiếu `text` hoặc `number` sau dấu `};` kết thúc switch expression.
+In the `case String text` branch, the variable `text` has type `String` and is usable in the expression to the right of `->`. Likewise, `number` is in scope only inside the corresponding `Integer` branch. You cannot reference `text` or `number` after the `};` ending the switch expression.
 
-Với switch rule có block, pattern variable dùng được trong toàn bộ block và các block con:
+For a switch rule with a block, the pattern variable is usable throughout the block and any nested sub-blocks:
 
 ```java
 static void printValue(Object value) {
@@ -40,11 +40,11 @@ static void printValue(Object value) {
 }
 ```
 
-Biến `text` được bảo đảm đã khớp khi block của rule bắt đầu chạy. Biến cục bộ `length` được khai báo trong block nên chỉ có phạm vi trong block đó; `text` vẫn là pattern variable của nhãn `case` và có thể được dùng ở các block con bên trong.
+The variable `text` is guaranteed to have matched when the rule's block begins executing. The local variable `length` is declared inside the block, so its scope is limited to that block; `text` remains the pattern variable of the `case` label and can be used inside nested blocks within it.
 
-## 2. Phạm vi của pattern variable trong guard `when`
+## 2. Scope of pattern variables in a `when` guard
 
-Guard là biểu thức boolean đặt sau pattern trong nhãn `case`. Java chỉ đánh giá guard sau khi giá trị selector đã khớp pattern. Vì vậy, pattern variable do pattern khai báo đã được khởi tạo và có thể dùng trực tiếp trong guard.
+A guard is a boolean expression placed after the pattern in a `case` label. Java evaluates the guard only after the selector value has matched the pattern. Therefore, the pattern variables declared by the pattern are already initialized and can be used directly in the guard.
 
 ```java
 static String classify(String value) {
@@ -57,13 +57,13 @@ static String classify(String value) {
 }
 ```
 
-Trong guard `!text.isBlank() && text.length() >= 5`, `text` được lấy từ pattern `String text`. Guard chỉ được đánh giá nếu selector là một `String`. Nếu guard trả về `false`, phần thân của nhánh đầu không chạy và Java tiếp tục xét nhãn `case` tiếp theo. Pattern variable `text` của nhãn đầu không được mang sang nhãn thứ hai; nhãn thứ hai khai báo một pattern variable riêng cũng tên `text`.
+In the guard `!text.isBlank() && text.length() >= 5`, `text` comes from the `String text` pattern. The guard is evaluated only if the selector is a `String`. If the guard returns `false`, the body of the first branch does not run and Java moves on to evaluate the next `case` label. The pattern variable `text` from the first label is not carried over to the second label; the second label declares its own separate pattern variable also named `text`.
 
-Guard phải có kiểu `boolean` hoặc `Boolean`. Mọi biến cục bộ, tham số hoặc exception parameter được guard sử dụng nhưng không được khai báo ngay trong guard phải là `final` hoặc effectively final. Vì vậy, nếu pattern variable của nhãn `case` được dùng trong guard, không gán lại biến đó trong guard.
+A guard must have type `boolean` or `Boolean`. Any local variable, parameter, or exception parameter used by the guard that is not declared inside the guard itself must be `final` or effectively final. Consequently, if a `case` label's pattern variable is used in the guard, do not reassign that variable inside the guard.
 
-### Pattern variable được khai báo ngay trong guard
+### Pattern variables declared right inside a guard
 
-Một guard cũng có thể chứa pattern khác. Nếu pattern variable được khai báo trong guard và guard cho kết quả `true`, biến đó được giới thiệu cho phần thân của nhánh `case`:
+A guard can itself contain another pattern. If a pattern variable is declared inside a guard and the guard evaluates to `true`, that variable is introduced into the body of the `case` branch:
 
 ```java
 static String describe(Object value) {
@@ -76,13 +76,13 @@ static String describe(Object value) {
 }
 ```
 
-`candidate` được khai báo bởi pattern của nhãn `case` và có hiệu lực trong guard. Biến `text` được khai báo bởi `instanceof String text` bên trong guard. Nhờ toán tử `&&`, `text` được bảo đảm đã khớp khi đánh giá `!text.isBlank()`. Nếu toàn bộ guard là `true`, `text` cũng được bảo đảm đã khớp trong phần thân nhánh, nên biểu thức `"Text: " + text.toUpperCase()` hợp lệ.
+`candidate` is declared by the `case` label's pattern and is in scope within the guard. The variable `text` is declared by `instanceof String text` inside the guard. Because of the `&&` operator, `text` is guaranteed to have matched when evaluating `!text.isBlank()`. If the entire guard is `true`, `text` is also guaranteed to have matched in the branch body, so the expression `"Text: " + text.toUpperCase()` is valid.
 
-Một biến được khai báo trong guard chỉ có hiệu lực theo luồng điều khiển mà pattern của nó đã khớp. Ví dụ, với biểu thức `candidate instanceof String text && text.length() > 0`, biến `text` có hiệu lực ở vế phải của `&&` và trong phần thân nhánh nếu guard thành công. Không thể dùng `text` ở một nhánh khác khi guard không thành công.
+A variable declared inside a guard is in scope only along control-flow paths where its pattern has matched. For instance, in the expression `candidate instanceof String text && text.length() > 0`, the variable `text` is in scope on the right-hand side of `&&` and inside the branch body if the guard succeeds. You cannot use `text` in another branch when the guard fails.
 
-## 3. Phạm vi trong switch rule dùng `->`
+## 3. Scope in switch rules using `->`
 
-Java 21 cho phép switch block dùng switch rules với `->`. Với dạng này, pattern variable được bảo đảm đã khớp trong đúng phần thân được gắn với nhãn: biểu thức, block hoặc câu lệnh `throw`.
+Java 21 allows switch blocks to use switch rules with `->`. In this form, a pattern variable is guaranteed to have matched specifically in the body attached to the label: an expression, a block, or a `throw` statement.
 
 ```java
 static int sizeOf(Object value) {
@@ -95,7 +95,7 @@ static int sizeOf(Object value) {
 }
 ```
 
-Ở đây, `text` chỉ dùng trong biểu thức của rule `String`; `items` chỉ dùng trong biểu thức của rule `List<?>`. Hai rule độc lập nên có thể khai báo cùng một tên biến nếu kiểu của pattern khác nhau:
+Here, `text` is used only in the expression of the `String` rule; `items` is used only in the expression of the `List<?>` rule. Because the two rules are independent, they can declare the same variable name even if the pattern types differ:
 
 ```java
 static void print(Object value) {
@@ -108,9 +108,9 @@ static void print(Object value) {
 }
 ```
 
-Hai biến `item` thuộc hai nhãn `case` khác nhau và không có một điểm nào mà cả hai cùng có hiệu lực. Vì thế, dùng lại tên biến ở các switch rule riêng biệt là hợp lệ và thường giúp mã nguồn dễ đọc.
+The two `item` variables belong to two different `case` labels and there is no point where both are in scope at once. Thus, reusing a variable name across separate switch rules is valid and often makes code easier to read.
 
-Không thể dùng pattern variable sau switch để thay thế cho kết quả của nhánh. Nếu cần giữ lại một giá trị, hãy trả về từ switch expression hoặc gán kết quả vào một biến bên ngoài:
+You cannot use a pattern variable after the switch as a substitute for a branch result. If you need to retain a value, return it from a switch expression or assign the result to an outer variable:
 
 ```java
 static String normalized(Object value) {
@@ -120,14 +120,14 @@ static String normalized(Object value) {
         default -> value.toString();
     };
 
-    // result có phạm vi bên ngoài switch; text thì không.
+    // result is in scope outside the switch; text is not.
     return result;
 }
 ```
 
-## 4. Phạm vi trong switch labeled statement group dùng `:`
+## 4. Scope in switch labeled statement groups using `:`
 
-Switch block cũng có thể dùng nhãn `case` với dấu `:`. Khi đó, các câu lệnh từ nhãn hiện tại đến trước nhãn tiếp theo tạo thành một switch labeled statement group. Pattern variable được khai báo bởi nhãn có hiệu lực trong tất cả câu lệnh thuộc group tương ứng.
+A switch block can also use `case` labels with `:`. In that case, the statements from the current label up to the next label form a switch labeled statement group. A pattern variable declared by a label is in scope across all statements belonging to that corresponding group.
 
 ```java
 static void print(Object value) {
@@ -145,21 +145,21 @@ static void print(Object value) {
 }
 ```
 
-Trong group đầu tiên, `text` có hiệu lực ở cả hai câu lệnh `println`. `break` kết thúc group để luồng điều khiển không rơi tiếp vào nhãn `case Integer number`.
+In the first group, `text` is in scope in both `println` statements. `break` ends the group so control flow does not fall through into the `case Integer number` label.
 
-Khi một switch block dùng `:` và nhãn `case` khai báo pattern variable, Java có hai ràng buộc quan trọng để bảo đảm biến luôn được khởi tạo đúng:
+When a switch block uses `:` and a `case` label declares a pattern variable, Java enforces two important constraints to guarantee the variable is always properly initialized:
 
-- Câu lệnh ngay trước nhãn `case` pattern trong switch block không được có khả năng hoàn tất bình thường. Nếu không, luồng điều khiển có thể rơi vào group mà không khớp pattern và không khởi tạo biến.
-- Một statement group khai báo pattern variable không được có nhiều nhãn switch cùng áp dụng cho group đó. Nếu nhiều nhãn dẫn đến cùng một group, không thể bảo đảm pattern variable của nhãn nào đã được khởi tạo.
+- The statement immediately preceding a pattern `case` label in a switch block must not be able to complete normally. Otherwise, control flow could fall through into the group without matching the pattern and without initializing the variable.
+- A statement group declaring a pattern variable must not have multiple switch labels applying to that same group. If multiple labels led to the same group, there would be no guarantee which label's pattern variable was initialized.
 
-Ví dụ sau không hợp lệ vì group `case String text` có thể hoàn tất bình thường và rơi vào group kế tiếp:
+The following example is invalid because the `case String text` group can complete normally and fall through into the next group:
 
 ```java
 static void invalidFallThrough(Object value) {
     switch (value) {
         case String text:
             System.out.println(text);
-            // Thiếu break, throw hoặc cách kết thúc abrupt khác.
+            // Missing break, throw, or other abrupt completion.
         case Integer number: // Compile-time error
             System.out.println(number + 1);
             break;
@@ -169,7 +169,7 @@ static void invalidFallThrough(Object value) {
 }
 ```
 
-Ví dụ sau cũng không hợp lệ vì hai nhãn dẫn đến cùng một statement group, trong khi mỗi nhãn khai báo một pattern variable khác nhau:
+The following example is also invalid because two labels lead to the same statement group while each label declares a different pattern variable:
 
 ```java
 static void invalidSharedGroup(Object value) {
@@ -184,11 +184,11 @@ static void invalidSharedGroup(Object value) {
 }
 ```
 
-Nếu cần nhiều nhánh pattern có phần xử lý chung, dùng switch rule `->` rồi gọi một phương thức chung, hoặc viết các nhánh riêng và kết thúc mỗi group bằng `break`, `return` hay `throw` phù hợp. Không dựa vào fall-through để chia sẻ một pattern variable.
+If multiple pattern branches share common processing, use `->` switch rules and call a shared method, or write separate branches and terminate each group appropriately with `break`, `return`, or `throw`. Do not rely on fall-through to share a pattern variable.
 
-## 5. Flow scoping bên trong phần thân của nhánh
+## 5. Flow scoping inside a branch body
 
-Pattern variable từ nhãn `case` có hiệu lực trong phần thân nhánh, nhưng các pattern lồng trong điều kiện `if`, `while` hoặc biểu thức boolean vẫn tuân theo quy tắc flow scoping riêng. Một biến được khai báo bởi `instanceof` chỉ dùng được tại những vị trí mà trình biên dịch biết phép kiểm tra đã thành công.
+A pattern variable from a `case` label is in scope inside the branch body, but patterns nested inside `if`, `while`, or boolean expressions still follow standard flow-scoping rules. A variable declared by `instanceof` is usable only at locations where the compiler knows the check succeeded.
 
 ```java
 record User(String name, boolean active) {}
@@ -203,7 +203,7 @@ static void handle(Object value) {
                 System.out.println("Active user: " + current.name());
             }
 
-            // current không còn trong phạm vi tại đây.
+            // current is no longer in scope here.
             System.out.println("Handled: " + user.name());
         }
         default -> System.out.println("Not a user");
@@ -211,9 +211,9 @@ static void handle(Object value) {
 }
 ```
 
-`user` được khai báo ở nhãn `case`, vì vậy có hiệu lực trong block của rule. `current` được khai báo trong biểu thức `instanceof`; nó có hiệu lực ở vế phải của `&&` và trong nhánh `if`, nhưng không có hiệu lực ở câu lệnh sau `if`.
+`user` is declared at the `case` label, so it is in scope throughout the rule's block. `current` is declared inside the `instanceof` expression; it is in scope on the right-hand side of `&&` and inside the `if` branch, but is not in scope in the statement after the `if`.
 
-Có thể dùng quy tắc flow scoping để thoát sớm và tiếp tục sử dụng pattern variable sau `if`:
+You can use flow-scoping rules to exit early and continue using a pattern variable after an `if`:
 
 ```java
 static void printName(Object detail) {
@@ -221,16 +221,16 @@ static void printName(Object detail) {
         return;
     }
 
-    // Chỉ có thể tới đây nếu pattern đã khớp.
+    // Can reach here only if the pattern matched.
     System.out.println(user.name());
 }
 ```
 
-Đây là quy tắc flow scoping của pattern variable nói chung, không phải phạm vi đặc biệt chỉ dành cho switch. Nó hữu ích khi xử lý dữ liệu bên trong một switch rule và muốn tránh lồng nhiều cấp `if`.
+This is the general flow-scoping rule for pattern variables, not a special scope unique to switch. It is useful when processing data inside a switch rule and wanting to avoid multiple levels of nested `if` statements.
 
-## 6. Trùng tên, shadowing và giới hạn phạm vi
+## 6. Name collisions, shadowing, and scope limits
 
-Có thể tái sử dụng tên pattern variable ở các nhãn `case` độc lập, nhưng không được khai báo một biến mới trùng tên với biến cục bộ hoặc tham số đang nằm trong phạm vi của nó.
+You can reuse pattern variable names across independent `case` labels, but you cannot declare a new variable with the same name as a local variable or parameter already in scope at that point.
 
 ```java
 static void invalidShadowing(Object value) {
@@ -243,9 +243,9 @@ static void invalidShadowing(Object value) {
 }
 ```
 
-Biến cục bộ `text` đã nằm trong phạm vi của switch block. Pattern variable `text` không thể khai báo để shadow biến cục bộ đó. Hãy chọn tên khác, ví dụ `case String matchedText -> ...`.
+The local variable `text` is already in scope within the switch block. The pattern variable `text` cannot be declared to shadow that local variable. Choose a different name, such as `case String matchedText -> ...`.
 
-Một pattern variable cũng không thể được khai báo lặp lại cùng tên trong cùng cấu trúc pattern. Với record pattern, mỗi component pattern cần tên riêng nếu khai báo biến:
+A pattern variable also cannot be declared repeatedly with the same name within the same pattern structure. With a record pattern, each component pattern needs its own distinct name if declaring variables:
 
 ```java
 record Pair(String first, String second) {}
@@ -259,39 +259,39 @@ static void inspect(Object value) {
 }
 ```
 
-Nếu cần so sánh hai component có bằng nhau hay không, hãy thực hiện phép so sánh trong guard hoặc phần thân nhánh. Pattern variable là tên cho giá trị component; tên biến không phải điều kiện ràng buộc hai component bằng nhau.
+If you need to compare whether two components are equal, perform the comparison in a guard or the branch body. Pattern variables are names for component values; variable names are not constraints forcing two components to be equal.
 
-## 7. Lỗi thường gặp
+## 7. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Dùng biến của một `case` trong nhánh khác | Mỗi nhãn có phạm vi pattern variable riêng. | Đưa xử lý cần dùng chung vào phương thức hoặc tính kết quả trong từng nhánh. |
-| Dùng pattern variable sau switch | Biến chỉ có hiệu lực trong guard và phần thân của nhánh tương ứng. | Trả kết quả từ switch expression hoặc gán vào biến bên ngoài. |
-| Guard không truy cập được biến của pattern | Pattern chưa được khai báo trong nhãn hoặc tên biến bị viết sai. | Khai báo biến ngay trong pattern của `case`, ví dụ `case String text when text.length() > 3`. |
-| Dùng biến khai báo trong guard ở nhánh khác | Biến của guard chỉ được giới thiệu khi guard thành công và chỉ thuộc nhánh đó. | Khai báo pattern phù hợp trong nhãn khác hoặc kiểm tra lại giá trị ở nhánh đó. |
-| Compiler báo lỗi khi dùng `:` với pattern variable | Có thể có fall-through từ group trước hoặc nhiều nhãn cùng dẫn tới group khai báo biến. | Kết thúc group trước bằng `break`, `return` hoặc `throw`; tách các nhãn có biến thành các group riêng. |
-| Selector là `null` dù switch có `default` | Nhãn `default` không khớp với `null`. | Thêm `case null` nếu cần xử lý giá trị null; nếu không, selector null sẽ làm switch ném `NullPointerException`. |
-| Pattern variable trùng tên tham số hoặc local variable | Quy tắc shadowing không cho phép khai báo biến mới trong phạm vi tên đã được dùng. | Đổi tên pattern variable để tránh xung đột. |
-| Dùng biến `instanceof` sau `if` | Luồng điều khiển không bảo đảm pattern đã khớp tại vị trí đó. | Dùng biến bên trong nhánh `if`, hoặc đảo điều kiện và `return`/`throw` khi pattern không khớp. |
+| Using a variable from one `case` in another branch | Each label has its own pattern variable scope. | Extract shared processing into a method or compute the result in each branch. |
+| Using a pattern variable after the switch | The variable is in scope only in the guard and body of its corresponding branch. | Return a result from a switch expression or assign to an outer variable. |
+| Guard cannot access a pattern variable | No pattern was declared in the label or the variable name is misspelled. | Declare the variable directly in the `case` pattern, e.g., `case String text when text.length() > 3`. |
+| Using a variable declared in a guard inside another branch | A guard variable is introduced only when the guard succeeds and belongs only to that branch. | Declare a suitable pattern in the other label or re-check the value in that branch. |
+| Compiler error when using `:` with a pattern variable | There may be fall-through from a prior group or multiple labels leading to a group declaring a variable. | End the prior group with `break`, `return`, or `throw`; separate labels with variables into distinct groups. |
+| Selector is `null` even though the switch has `default` | The `default` label does not match `null`. | Add `case null` if null values must be handled; otherwise, a null selector causes the switch to throw `NullPointerException`. |
+| Pattern variable shares a name with a parameter or local variable | Shadowing rules prohibit declaring a new variable within the scope of an existing name in use. | Rename the pattern variable to avoid the conflict. |
+| Using an `instanceof` variable after an `if` | Control flow does not guarantee the pattern matched at that location. | Use the variable inside the `if` branch, or invert the condition and `return`/`throw` when the pattern does not match. |
 
-## 8. Cách kiểm tra phạm vi trước khi viết switch
+## 8. How to verify scope before writing a switch
 
-Khi một nhánh switch có nhiều pattern và guard, hãy kiểm tra theo thứ tự sau:
+When a switch branch contains multiple patterns and guards, check in the following order:
 
-1. Xác định pattern nào khai báo biến và ghi rõ tên cùng kiểu của từng biến.
-2. Với guard `when`, xác định biến nào đến từ pattern của nhãn và biến nào được khai báo bên trong guard.
-3. Chỉ dùng biến trong phần guard hoặc phần thân mà Java bảo đảm pattern đã khớp.
-4. Với switch rule `->`, coi biểu thức, block hoặc câu lệnh `throw` sau mũi tên là phần thân của nhãn đó.
-5. Với switch labeled statement group `:`, bảo đảm không có fall-through vào nhãn pattern và không gộp nhiều nhãn vào một group có khai báo pattern variable.
-6. Kiểm tra trùng tên với biến cục bộ, tham số và các pattern khác trong cùng phạm vi.
-7. Nếu cần giữ dữ liệu sau switch, trả kết quả từ switch expression hoặc dùng biến cục bộ bên ngoài có kiểu phù hợp.
+1. Identify which patterns declare variables and note each variable's exact name and type.
+2. For a `when` guard, identify which variables come from the label's pattern and which are declared inside the guard.
+3. Use a variable only in the guard or body where Java guarantees the pattern has matched.
+4. For `->` switch rules, treat the expression, block, or `throw` statement after the arrow as that label's body.
+5. For `:` switch labeled statement groups, ensure there is no fall-through into a pattern label and do not combine multiple labels into a group that declares pattern variables.
+6. Check for name collisions with local variables, parameters, and other patterns in the same scope.
+7. If data must be retained after the switch, return a result from a switch expression or use an outer local variable of a compatible type.
 
-## 9. Tài liệu tham khảo chính thức
+## 9. Official references
 
-- [Java Language Specification, Java SE 21 — §6.3.1.6 `switch` Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3.1.6): phạm vi pattern variable trong switch expression.
-- [Java Language Specification, Java SE 21 — §6.3.2.6 `switch` Statements](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3.2.6): phạm vi trong switch rules và switch labeled statement groups.
-- [Java Language Specification, Java SE 21 — §6.3.3 Scope for Pattern Variables in `case` Labels](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3.3): biến được khai báo trong pattern hoặc guard và phạm vi liên quan.
-- [Java Language Specification, Java SE 21 — §6.4 Shadowing](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.4): giới hạn khai báo trùng tên và shadowing.
-- [Java Language Specification, Java SE 21 — §14.11.1 Switch Blocks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1): switch rules, labeled statement groups, guard, fall-through và các lỗi biên dịch liên quan.
-- [Oracle Java 21 — Pattern Matching for `switch`](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): ví dụ guard `when`, pattern label và cách tổ chức nhánh switch.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): đặc tả tính năng pattern matching for switch được hoàn thiện trong Java 21.
+- [Java Language Specification, Java SE 21 — §6.3.1.6 `switch` Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3.1.6): scope of pattern variables in switch expressions.
+- [Java Language Specification, Java SE 21 — §6.3.2.6 `switch` Statements](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3.2.6): scope in switch rules and switch labeled statement groups.
+- [Java Language Specification, Java SE 21 — §6.3.3 Scope for Pattern Variables in `case` Labels](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3.3): variables declared in patterns or guards and related scopes.
+- [Java Language Specification, Java SE 21 — §6.4 Shadowing](https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.4): restrictions on duplicate declarations and shadowing.
+- [Java Language Specification, Java SE 21 — §14.11.1 Switch Blocks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1): switch rules, labeled statement groups, guards, fall-through, and related compile-time errors.
+- [Oracle Java 21 — Pattern Matching for `switch`](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): examples of `when` guards, pattern labels, and organizing switch branches.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): specification of pattern matching for switch finalized in Java 21.

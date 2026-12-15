@@ -1,79 +1,79 @@
-# Giới hạn giả định về thứ tự và độ chính xác đồng hồ
+# Limits on Ordering Assumptions and Clock Accuracy
 
-> **Mốc cập nhật: 27-11-2026.** Java SE 26 bổ sung `UUID.ofEpochMillis(long)` để tạo UUIDv7. API này là API ổn định (Since 26), không phải Preview hay Incubator. Khi dùng timestamp và UUIDv7, cần phân biệt độ chính xác biểu diễn, độ phân giải thực tế, độ đúng so với UTC và tính đơn điệu của đồng hồ. Timestamp mô tả thời điểm gần đúng; nó không tự tạo thứ tự nhân quả hoặc thứ tự toàn cục giữa các thread và máy chủ.
+> **Updated as of: 2026-11-27.** Java SE 26 adds `UUID.ofEpochMillis(long)` to create UUIDv7. This is a stable API (Since 26), not Preview or Incubator. When using timestamps and UUIDv7, distinguish representation precision, actual resolution, accuracy relative to UTC, and clock monotonicity. A timestamp describes an approximate point in time; it does not by itself establish causal order or global order across threads and servers.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Ứng dụng thường ghi timestamp vào log, database, event và identifier. Một giả định dễ mắc phải là hai sự kiện có timestamp lớn hơn thì chắc chắn xảy ra sau nhau, hoặc timestamp có phần nanosecond thì đồng hồ thực sự đo chính xác đến nanosecond.
+Applications routinely record timestamps in logs, databases, events, and identifiers. A common pitfall is assuming that if event B has a greater timestamp than event A, B must have occurred after A, or that a timestamp with a nanosecond field means the clock actually measures time accurately to the nanosecond.
 
-Các giả định đó không được bảo đảm.
+Neither assumption is guaranteed.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt wall clock và monotonic clock.
-- Phân biệt precision, resolution, accuracy và monotonicity.
-- Chọn đúng giữa `Instant`, `Clock`, `InstantSource`, `System.currentTimeMillis()` và `System.nanoTime()`.
-- Hiểu vì sao hai event có thể có cùng timestamp hoặc timestamp bị lùi.
-- Dùng UUIDv7 mới trong JDK 26 với `UUID.ofEpochMillis()`.
-- Biết giới hạn thứ tự của UUIDv7 khi tạo nhiều ID trong cùng millisecond hoặc trên nhiều máy.
-- Thiết kế sequence/offset riêng khi cần thứ tự tuyệt đối hoặc thứ tự nhân quả.
-- Kiểm thử logic thời gian bằng clock injection thay vì phụ thuộc đồng hồ máy thật.
+- Distinguish wall clocks from monotonic clocks.
+- Distinguish precision, resolution, accuracy, and monotonicity.
+- Choose appropriately among `Instant`, `Clock`, `InstantSource`, `System.currentTimeMillis()`, and `System.nanoTime()`.
+- Explain why two events can share the same timestamp or see timestamps step backward.
+- Use the new UUIDv7 API in JDK 26 via `UUID.ofEpochMillis()`.
+- Understand the ordering limits of UUIDv7 when generating multiple IDs in the same millisecond or across multiple machines.
+- Design dedicated sequences/offsets when absolute order or causal order is needed.
+- Test time-dependent logic using clock injection instead of relying on the real machine clock.
 
-## 2. Bốn thuộc tính thời gian thường bị nhầm lẫn
+## 2. Four Commonly Confused Time Properties
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Property | Question Answered | Example |
 |---|---|---|
-| Precision (độ chính xác biểu diễn) | Giá trị có thể biểu diễn đến đơn vị nhỏ nhất nào? | `Instant` lưu nano-of-second. |
-| Resolution / granularity (độ phân giải) | Bao lâu đồng hồ mới có thể trả về một giá trị khác? | `currentTimeMillis()` có thể chỉ đổi sau vài millisecond hoặc lâu hơn. |
-| Accuracy (độ đúng so với thời gian tham chiếu) | Giá trị gần UTC hoặc nguồn thời gian chuẩn đến mức nào? | Đồng hồ VM có thể lệch so với NTP/PTP. |
-| Monotonicity (tính đơn điệu) | Giá trị có luôn tăng hoặc không bao giờ lùi không? | Wall clock có thể lùi khi đồng bộ hoặc chỉnh giờ. |
+| Precision | What is the smallest unit the value can represent? | `Instant` stores nano-of-second. |
+| Resolution / granularity | How often can the clock return a distinct value? | `currentTimeMillis()` might only change every few milliseconds or longer. |
+| Accuracy | How close is the value to UTC or a reference time source? | A VM clock may drift relative to NTP/PTP. |
+| Monotonicity | Does the value always advance or never move backward? | A wall clock can step backward during sync or manual adjustment. |
 
-### 2.1. Precision không đồng nghĩa với resolution
+### 2.1. Precision Is Not Resolution
 
-Một kiểu dữ liệu có thể lưu nanosecond nhưng nguồn thời gian chỉ cập nhật mỗi millisecond hoặc mỗi vài millisecond.
+A data type can store nanoseconds while the time source only updates every millisecond or every several milliseconds.
 
-Ví dụ, `Instant` có trường nano-of-second từ 0 đến 999,999,999. Điều đó chỉ nói về khả năng biểu diễn của object. Nó không bảo đảm `Instant.now()` đọc được thời gian thật với độ phân giải 1 nanosecond.
+For example, `Instant` has a nano-of-second field from 0 to 999,999,999. That only speaks to the object's representational capacity. It does not guarantee `Instant.now()` reads real time at 1-nanosecond resolution.
 
-Tương tự, `System.nanoTime()` trả về một số có đơn vị nanosecond và cung cấp nanosecond precision, nhưng Javadoc nói rõ điều đó không có nghĩa resolution cũng là một nanosecond.
+Similarly, `System.nanoTime()` returns a value in nanoseconds and provides nanosecond precision, yet the Javadoc explicitly notes that this does not guarantee nanosecond resolution.
 
-### 2.2. Accuracy khác monotonicity
+### 2.2. Accuracy Differs from Monotonicity
 
-Một đồng hồ có thể chạy đơn điệu nhưng lệch UTC vài giây. Ngược lại, đồng hồ được đồng bộ gần UTC có thể bị điều chỉnh lùi hoặc tiến để sửa sai lệch.
+A clock can run monotonically yet sit several seconds off from UTC. Conversely, a clock synchronized closely to UTC can be stepped backward or forward to correct drift.
 
-Ví dụ:
+Example:
 
-- Host A nhanh hơn UTC 80 ms.
-- Host B chậm hơn UTC 40 ms.
-- Event thực tế xảy ra ở B trước, nhưng timestamp của A vẫn lớn hơn.
+- Host A is 80 ms ahead of UTC.
+- Host B is 40 ms behind UTC.
+- An event actually occurs on B first, yet A's timestamp is still larger.
 
-Đồng bộ thời gian giúp giảm sai lệch; nó không biến các đồng hồ độc lập thành một đồng hồ toàn cục hoàn hảo.
+Time synchronization reduces drift; it does not turn independent clocks into a single perfect global clock.
 
-## 3. Wall clock và monotonic clock
+## 3. Wall Clocks and Monotonic Clocks
 
-### 3.1. Wall clock: thời gian trên lịch
+### 3.1. Wall Clock: Calendar Time
 
-Wall clock biểu diễn thời điểm theo một mốc thời gian chung, thường là Unix Epoch:
+A wall clock represents points in time relative to a shared time scale, typically the Unix Epoch:
 
-- `1970-01-01T00:00:00Z` là mốc Epoch.
-- `System.currentTimeMillis()` trả số millisecond từ Epoch.
-- `Instant.now()` trả một instant từ system clock.
-- `Clock.systemUTC()` cung cấp wall-clock time theo UTC.
+- `1970-01-01T00:00:00Z` is the Epoch reference.
+- `System.currentTimeMillis()` returns milliseconds since the Epoch.
+- `Instant.now()` returns an instant from the system clock.
+- `Clock.systemUTC()` provides UTC wall-clock time.
 
-Wall clock phù hợp cho:
+Wall clocks are appropriate for:
 
-- Timestamp của log và event.
-- Thời điểm tạo/cập nhật record.
-- Thời hạn nghiệp vụ như ngày hết hạn.
-- Hiển thị lịch sử hoạt động.
-- Tạo UUIDv7 có thành phần thời gian.
+- Log and event timestamps.
+- Record creation/update times.
+- Business deadlines such as expiration dates.
+- Displaying activity history.
+- Generating UUIDv7 with a time component.
 
-Wall clock có thể nhảy tiến hoặc lùi khi hệ điều hành đồng bộ NTP, quản trị viên chỉnh giờ, VM được resume/migrate hoặc nguồn thời gian của máy thay đổi. Vì vậy, không dùng wall clock để đo thời lượng thực thi hoặc quyết định thứ tự nhân quả.
+Wall clocks can jump forward or backward when the OS syncs NTP, an administrator adjusts the time, a VM is resumed/migrated, or the machine's time source changes. Therefore, do not use a wall clock to measure execution durations or determine causal order.
 
-### 3.2. High-resolution source: đo thời lượng
+### 3.2. High-Resolution Source: Measuring Duration
 
-`System.nanoTime()` cung cấp giá trị từ một nguồn thời gian có độ phân giải cao của JVM. Giá trị bắt đầu từ một origin tùy ý, không phải Unix Epoch và không liên quan đến thời gian lịch.
+`System.nanoTime()` provides values from a high-resolution JVM time source. Values start from an arbitrary origin, not the Unix Epoch, and bear no relation to calendar time.
 
-Dùng nó để đo khoảng thời gian:
+Use it to measure intervals:
 
 ~~~java
 long start = System.nanoTime();
@@ -84,7 +84,7 @@ long elapsedNanos = System.nanoTime() - start;
 System.out.println("Elapsed: " + elapsedNanos + " ns");
 ~~~
 
-Để kiểm tra timeout, so sánh hiệu giữa hai lần đọc:
+To check timeouts, compare the difference between two readings:
 
 ~~~java
 long start = System.nanoTime();
@@ -95,30 +95,30 @@ while (System.nanoTime() - start < timeoutNanos) {
 }
 ~~~
 
-Cách tính `now - start` tránh lỗi overflow có thể gặp nếu cộng timeout vào mốc bắt đầu rồi so sánh hai giá trị tuyệt đối.
+Computing `now - start` avoids overflow bugs that can occur if adding the timeout to the start value and comparing two absolute values.
 
-Không dùng giá trị tuyệt đối của `nanoTime()` để:
+Do not use absolute `nanoTime()` values to:
 
-- Lưu timestamp vào database.
-- So sánh thời điểm giữa hai JVM.
-- Gửi sang máy khác.
-- Chuyển thành `Instant`.
-- Tạo ID cần giải mã thành thời gian UTC.
+- Store timestamps in a database.
+- Compare points in time across two JVMs.
+- Send to another machine.
+- Convert into an `Instant`.
+- Generate IDs meant to be decoded as UTC time.
 
-Origin của `nanoTime()` chỉ có ý nghĩa trong cùng một JVM instance; origin của JVM khác có thể khác.
+The origin of `nanoTime()` is meaningful only within the same JVM instance; another JVM's origin may differ.
 
-### 3.3. Chọn API theo mục đích
+### 3.3. Choosing an API by Purpose
 
-| Nhu cầu | API nên dùng | Không nên dùng |
+| Need | API to Use | Avoid |
 |---|---|---|
-| Ghi thời điểm event | `Instant.now(clock)` | `System.nanoTime()` |
-| Đo thời lượng, latency | `System.nanoTime()` | `Instant.now().toEpochMilli()` |
-| Tạo UUIDv7 từ thời gian hiện tại | `UUID.ofEpochMillis(clock.millis())` | `nanoTime()` |
-| Kiểm thử thời gian | `Clock.fixed(...)` hoặc `InstantSource.fixed(...)` | Chờ đồng hồ thật đến một thời điểm cụ thể |
-| Thời gian lịch theo vùng | `ZonedDateTime` với `ZoneId` rõ ràng | `LocalDateTime` như một timestamp toàn cầu |
-| Timeout trong cùng process | `nanoTime() - start` | So sánh `currentTimeMillis()` tuyệt đối |
+| Recording when an event occurred | `Instant.now(clock)` | `System.nanoTime()` |
+| Measuring duration or latency | `System.nanoTime()` | `Instant.now().toEpochMilli()` |
+| Generating UUIDv7 from current time | `UUID.ofEpochMillis(clock.millis())` | `nanoTime()` |
+| Testing time logic | `Clock.fixed(...)` or `InstantSource.fixed(...)` | Waiting for the real clock to reach a target time |
+| Regional calendar time | `ZonedDateTime` with explicit `ZoneId` | `LocalDateTime` as a global timestamp |
+| Timeouts within one process | `nanoTime() - start` | Comparing absolute `currentTimeMillis()` |
 
-## 4. System.currentTimeMillis() và System.nanoTime()
+## 4. System.currentTimeMillis() and System.nanoTime()
 
 ### 4.1. currentTimeMillis()
 
@@ -126,11 +126,11 @@ Origin của `nanoTime()` chỉ có ý nghĩa trong cùng một JVM instance; or
 long epochMillis = System.currentTimeMillis();
 ~~~
 
-Giá trị là số millisecond kể từ `1970-01-01T00:00:00Z`.
+The value is the number of milliseconds since `1970-01-01T00:00:00Z`.
 
-Javadoc cảnh báo rằng dù đơn vị trả về là millisecond, granularity phụ thuộc hệ điều hành và có thể lớn hơn. Một số hệ điều hành có thể đo thời gian theo đơn vị hàng chục millisecond.
+The Javadoc warns that although the return unit is milliseconds, the granularity depends on the underlying operating system and may be larger. Some operating systems measure time in units of tens of milliseconds.
 
-Vì vậy, hai lần gọi liên tiếp có thể trả cùng một số. Giá trị cũng có thể lùi nếu wall clock được điều chỉnh.
+Therefore, two consecutive calls may return the exact same number. The value can also move backward if the wall clock is adjusted.
 
 ### 4.2. nanoTime()
 
@@ -138,15 +138,15 @@ Vì vậy, hai lần gọi liên tiếp có thể trả cùng một số. Giá t
 long tick = System.nanoTime();
 ~~~
 
-Giá trị dùng cho elapsed time và có origin tùy ý. Javadoc quy định:
+The value is for elapsed time and has an arbitrary origin. The Javadoc specifies:
 
-- Đơn vị trả về là nanosecond.
-- Có nanosecond precision nhưng không bảo đảm nanosecond resolution.
-- Giá trị tuyệt đối không phải timestamp.
-- Chỉ hiệu giữa hai giá trị trong cùng JVM có ý nghĩa.
-- Hiệu giữa hai lần đọc cách nhau hơn khoảng 292 năm có thể overflow `long`.
+- The return unit is nanoseconds.
+- Provides nanosecond precision, but does not guarantee nanosecond resolution.
+- Absolute values are not timestamps.
+- Only differences between two values in the same JVM are meaningful.
+- Differences between two readings more than roughly 292 years apart can overflow `long`.
 
-### 4.3. Ví dụ hai API không thể thay thế nhau
+### 4.3. Example Showing Two Non-Interchangeable APIs
 
 ~~~java
 import java.time.Instant;
@@ -164,16 +164,16 @@ public class ClockDifference {
 }
 ~~~
 
-`eventTime` có thể lưu hoặc gửi sang hệ thống khác vì nó dựa trên Epoch. `nanoTimeReading` chỉ có ý nghĩa khi lấy hiệu với một lần đọc khác trong cùng JVM.
+`eventTime` can be stored or sent to another system because it is Epoch-based. `nanoTimeReading` only makes sense when subtracting another reading from the same JVM.
 
-## 5. Instant có nanosecond nhưng đồng hồ không hứa nanosecond
+## 5. Instant Has Nanoseconds, but Clocks Do Not Promise Nanoseconds
 
-`Instant` là một điểm trên timeline. Bên trong, nó lưu:
+`Instant` is a point on the timeline. Internally, it stores:
 
 - `long` epoch-seconds.
-- `int` nano-of-second trong khoảng 0 đến 999,999,999.
+- `int` nano-of-second in the range 0 to 999,999,999.
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant timestamp = Instant.parse("2026-11-27T10:15:30.123456789Z");
@@ -182,28 +182,28 @@ System.out.println(timestamp.getEpochSecond());
 System.out.println(timestamp.getNano());
 ~~~
 
-Giá trị trên biểu diễn được 9 chữ số phần thập phân. Nhưng nếu lấy thời gian bằng `Instant.now()`, độ phân giải và độ đúng phụ thuộc system clock.
+The value above represents 9 fractional digits. However, when obtaining time via `Instant.now()`, resolution and accuracy depend on the system clock.
 
-Javadoc của `Instant` cũng nói implementation JSR-310 không bắt buộc cung cấp clock có độ đúng dưới một giây, hoặc clock chạy đơn điệu/mượt. Đây là lý do không được dùng số chữ số của timestamp để suy ra chất lượng đồng hồ.
+The `Instant` Javadoc also notes that JSR-310 implementations are not required to provide a clock with sub-second accuracy, or a clock that progresses monotonically/smoothly. This is why the number of decimal digits in a timestamp must never be used to infer clock quality.
 
-### 5.1. Java Time-Scale và leap seconds
+### 5.1. Java Time-Scale and Leap Seconds
 
-Java Time-Scale chia mỗi ngày thành đúng 86.400 giây. Trong giai đoạn dựa trên UTC, Java Time-Scale sử dụng UTC-SLS: nếu có leap second, phần điều chỉnh được trải đều trên 1.000 giây cuối ngày để giữ mỗi ngày có 86.400 giây theo mô hình Java.
+The Java Time-Scale divides each day into exactly 86,400 seconds. In the UTC-based era, the Java Time-Scale uses UTC-SLS: when a leap second occurs, the adjustment is spread across the last 1,000 seconds of the day so every day retains 86,400 seconds in the Java model.
 
-Ứng dụng thông thường nên dùng `Instant` và `ZoneId` theo hợp đồng Java Time API, không tự cộng/trừ leap second bằng phép tính thủ công. Implementation của `Clock` không bắt buộc phải thực hiện chính xác UTC-SLS slew hoặc nhận biết leap second; cách xử lý phải được implementation tài liệu hóa.
+Typical applications should use `Instant` and `ZoneId` according to the Java Time API contract, rather than manually adding/subtracting leap seconds. `Clock` implementations are not required to implement the exact UTC-SLS slew or be leap-second aware; their behavior must be documented by the implementation.
 
-## 6. Clock và InstantSource: tiêm nguồn thời gian vào ứng dụng
+## 6. Clock and InstantSource: Injecting Time Sources into Applications
 
-`Clock` và `InstantSource` là abstraction cho phép ứng dụng nhận nguồn thời gian từ bên ngoài. Đây là API ổn định từ các phiên bản Java trước, vẫn áp dụng trong JDK 26/27.
+`Clock` and `InstantSource` are abstractions allowing applications to receive time sources externally. These are stable APIs from earlier Java versions that continue to apply in JDK 26/27.
 
-- Dùng `InstantSource` khi chỉ cần lấy instant.
-- Dùng `Clock` khi cần cả instant và time-zone.
-- Dùng `Clock.systemUTC()` cho timestamp không phụ thuộc múi giờ mặc định.
-- Dùng `Clock.fixed()` cho kiểm thử.
-- Dùng `Clock.offset()` để mô phỏng thời gian trong quá khứ/tương lai.
-- Dùng `Clock.tick()` khi nghiệp vụ chủ động muốn cắt thời gian về một tick.
+- Use `InstantSource` when only instants are needed.
+- Use `Clock` when both instants and time zones are needed.
+- Use `Clock.systemUTC()` for timestamps independent of the default time zone.
+- Use `Clock.fixed()` for testing.
+- Use `Clock.offset()` to simulate past/future times.
+- Use `Clock.tick()` when business rules intentionally truncate time to a tick.
 
-### 6.1. Inject Clock thay vì gọi Instant.now() khắp nơi
+### 6.1. Inject Clock Instead of Calling Instant.now() Everywhere
 
 ~~~java
 import java.time.Clock;
@@ -222,13 +222,13 @@ final class AuditService {
 }
 ~~~
 
-Khởi tạo production:
+Production setup:
 
 ~~~java
 AuditService service = new AuditService(Clock.systemUTC());
 ~~~
 
-Kiểm thử với thời điểm cố định:
+Testing with a fixed point in time:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -244,9 +244,9 @@ if (!service.createdAt().equals(
 }
 ~~~
 
-Test không phụ thuộc thời gian thực, không phải sleep và không bị flaky khi chạy sát ranh giới ngày/tháng.
+Tests do not depend on real time, need no sleeps, and are never flaky when run near day/month boundaries.
 
-### 6.2. InstantSource khi không cần time-zone
+### 6.2. InstantSource When No Time Zone Is Needed
 
 ~~~java
 import java.time.Instant;
@@ -265,24 +265,24 @@ final class EventRecorder {
 }
 ~~~
 
-`InstantSource.system()` sử dụng system clock tốt nhất hiện có. Javadoc lưu ý implementation chuẩn dựa trên cùng underlying system clock với `System.currentTimeMillis()`, có thể có precision nhỏ hơn millisecond nếu nền tảng hỗ trợ, nhưng không bảo đảm nhiều về accuracy. Nếu nghiệp vụ cần nguồn thời gian chính xác hơn, ứng dụng phải tích hợp nguồn ngoài phù hợp, ví dụ time service dựa trên NTP.
+`InstantSource.system()` uses the best available system clock. The Javadoc notes the standard implementation relies on the same underlying system clock as `System.currentTimeMillis()`, which may have sub-millisecond precision if the platform supports it, but offers little guarantee on accuracy. If business logic requires a more accurate time source, the application must integrate an external source such as an NTP-backed time service.
 
-### 6.3. Clock.tick() không tăng độ chính xác
+### 6.3. Clock.tick() Does Not Improve Accuracy
 
 ~~~java
 Clock secondClock = Clock.tickSeconds(ZoneOffset.UTC);
 Clock millisecondClock = Clock.tickMillis(ZoneOffset.UTC);
 ~~~
 
-`tickSeconds()` cắt phần nano và giây về tick nguyên giây. `tickMillis()` cắt về millisecond. Các implementation có thể cache tick; thời điểm bắt đầu một tick quan sát được có thể muộn hơn thời điểm đọc trực tiếp từ clock nền.
+`tickSeconds()` truncates nanoseconds and seconds to whole-second ticks. `tickMillis()` truncates to milliseconds. Implementations may cache ticks; the observed start of a tick can lag behind reading the underlying clock directly.
 
-Dùng tick clock để chuẩn hóa timestamp theo yêu cầu nghiệp vụ hoặc giảm số mức thời gian hiển thị. Không dùng nó để tăng độ phân giải hoặc tạo thứ tự event.
+Use tick clocks to normalize timestamps per business rules or reduce displayed granularity. Do not use them to increase resolution or establish event ordering.
 
-## 7. Vì sao timestamp không bảo đảm thứ tự event?
+## 7. Why Do Timestamps Not Guarantee Event Order?
 
-### 7.1. Nhiều event có thể cùng timestamp
+### 7.1. Multiple Events Can Share the Same Timestamp
 
-Nếu đồng hồ chỉ thay đổi mỗi millisecond, nhiều event trong cùng millisecond sẽ nhận cùng timestamp:
+If the clock updates only every millisecond, multiple events within the same millisecond receive the same timestamp:
 
 ~~~text
 Event A: 2026-11-27T10:15:30.123Z
@@ -290,68 +290,68 @@ Event B: 2026-11-27T10:15:30.123Z
 Event C: 2026-11-27T10:15:30.123Z
 ~~~
 
-Không thể suy ra A xảy ra trước B chỉ từ timestamp. Việc gọi `Instant.now()` nhiều lần không tự cấp một sequence number.
+You cannot infer that A occurred before B from the timestamp alone. Calling `Instant.now()` multiple times does not issue a sequence number.
 
-### 7.2. Timestamp có thể lùi
+### 7.2. Timestamps Can Step Backward
 
-Ví dụ clock được chỉnh từ 10:15:31 về 10:15:29:
+For example, the clock is adjusted from 10:15:31 back to 10:15:29:
 
 ~~~text
 Event A: 10:15:30.900Z
 Event B: 10:15:29.200Z
 ~~~
 
-Event B được xử lý sau A nhưng timestamp nhỏ hơn. Đây là điều có thể xảy ra với wall clock; code không được giả định thời gian luôn tăng.
+Event B is processed after A, yet its timestamp is smaller. This can happen with wall clocks; code must not assume time only moves forward.
 
-### 7.3. Nhiều máy có clock skew
+### 7.3. Multiple Machines Have Clock Skew
 
-Hai node có nguồn thời gian riêng:
+Two nodes have separate time sources:
 
 ~~~text
 Node A clock: +80 ms
 Node B clock: -40 ms
 ~~~
 
-Nếu event B xảy ra sau event A theo thời gian thực nhưng node B chậm hơn, timestamp B có thể nhỏ hơn timestamp A. Đồng bộ NTP/PTP giúp giảm clock skew, nhưng không tạo total order tuyệt đối.
+If event B occurs after event A in real time, yet node B runs slower, B's timestamp can be smaller than A's. NTP/PTP synchronization reduces clock skew, but does not establish an absolute total order.
 
-### 7.4. Thứ tự thực thi khác thứ tự quan sát
+### 7.4. Execution Order Differs from Observed Order
 
-Trong hệ thống concurrent, thread A có thể lấy timestamp trước rồi bị tạm dừng; thread B lấy timestamp sau nhưng hoàn tất ghi database trước. Timestamp ghi nhận lúc bắt đầu xử lý không nhất thiết phản ánh thứ tự commit hoặc thứ tự consumer nhìn thấy dữ liệu.
+In concurrent systems, thread A may capture a timestamp first and then get paused; thread B captures a timestamp later but finishes writing to the database first. The timestamp recorded at the start of processing does not necessarily reflect commit order or the order in which consumers observe the data.
 
-Cần xác định rõ ứng dụng muốn lưu loại thời gian nào:
+Define clearly which kind of time the application intends to store:
 
-- Event time: thời điểm sự kiện được cho là xảy ra.
-- Processing time: thời điểm ứng dụng xử lý.
-- Ingestion time: thời điểm hệ thống nhận dữ liệu.
-- Commit/order sequence: thứ tự được hệ thống lưu trữ hoặc phân phối xác nhận.
+- Event time: when the event is considered to have occurred.
+- Processing time: when the application processed it.
+- Ingestion time: when the system received the data.
+- Commit/order sequence: the order confirmed by the storage or distribution system.
 
-Đừng dùng một trường `createdAt` để đại diện cho tất cả các khái niệm đó.
+Do not use a single `createdAt` field to represent all of those concepts.
 
-## 8. UUIDv7 trong Java 26
+## 8. UUIDv7 in Java 26
 
-Java SE 26 bổ sung API:
+Java SE 26 adds the API:
 
 ~~~java
 UUID id = UUID.ofEpochMillis(timestamp);
 ~~~
 
-Phương thức `UUID.ofEpochMillis(long)` tạo UUID phiên bản 7 theo RFC 9562 từ Unix Epoch timestamp tính bằng millisecond. Đây là API Java SE ổn định, có từ JDK 26.
+`UUID.ofEpochMillis(long)` generates a version 7 UUID per RFC 9562 from a Unix Epoch timestamp in milliseconds. This is a stable Java SE API available starting in JDK 26.
 
-### 8.1. Cấu trúc UUIDv7
+### 8.1. UUIDv7 Structure
 
-UUIDv7 có 128 bit:
+UUIDv7 has 128 bits:
 
-| Thành phần | Số bit | Ý nghĩa |
+| Component | Bits | Meaning |
 |---|---:|---|
-| Unix timestamp | 48 | Millisecond kể từ `1970-01-01T00:00:00Z`, leap seconds excluded. |
-| Version | 4 | Giá trị 7. |
-| Random A | 12 | Dữ liệu ngẫu nhiên hoặc phần bổ sung cho monotonicity theo RFC. |
-| Variant | 2 | Variant RFC 9562. |
-| Random B | 62 | Dữ liệu ngẫu nhiên hoặc counter theo thuật toán generator. |
+| Unix timestamp | 48 | Milliseconds since `1970-01-01T00:00:00Z`, leap seconds excluded. |
+| Version | 4 | Value 7. |
+| Random A | 12 | Random data or supplemental bits for monotonicity per RFC. |
+| Variant | 2 | RFC 9562 variant. |
+| Random B | 62 | Random data or counter per generator algorithm. |
 
-Timestamp nằm ở 48 bit đầu, nên UUIDv7 có tính chất time-ordered ở độ phân giải millisecond. Điều này hữu ích cho index locality và truy vấn theo khoảng thời gian khi database lưu UUID theo thứ tự byte phù hợp.
+The timestamp occupies the first 48 bits, giving UUIDv7 time-ordered characteristics at millisecond resolution. This aids index locality and time-range queries when databases store UUIDs in an appropriate byte order.
 
-### 8.2. Tạo UUIDv7 bằng API JDK 26
+### 8.2. Generating UUIDv7 with the JDK 26 API
 
 ~~~java
 import java.time.Clock;
@@ -375,45 +375,45 @@ public final class UuidV7Example {
 }
 ~~~
 
-Các đặc điểm của `UUID.ofEpochMillis()`:
+Characteristics of `UUID.ofEpochMillis()`:
 
-- Nhận Unix Epoch millisecond.
-- Đưa timestamp vào 48 bit đầu.
-- Đặt version/variant theo UUIDv7.
-- Dùng random data từ cryptographically strong pseudo-random number generator cho 74 bit còn lại.
-- Từ chối timestamp âm hoặc lớn hơn `(1L << 48) - 1`.
-- Có từ Java 26 (`Since: 26`).
+- Accepts Unix Epoch milliseconds.
+- Places the timestamp in the first 48 bits.
+- Sets version/variant for UUIDv7.
+- Uses random data from a cryptographically strong pseudo-random number generator for the remaining 74 bits.
+- Rejects negative timestamps or values greater than `(1L << 48) - 1`.
+- Available since Java 26 (`Since: 26`).
 
-Không cần bật `--enable-preview` để gọi API này.
+No `--enable-preview` is needed to call this API.
 
-### 8.3. UUIDv7 sắp xếp theo thời gian đến mức nào?
+### 8.3. How Time-Ordered Is UUIDv7?
 
-UUIDv7 giúp các ID được tạo ở các millisecond khác nhau có phần timestamp sắp theo thời gian. Nhưng `UUID.ofEpochMillis()` tạo phần còn lại bằng random data.
+UUIDv7 ensures IDs created in different milliseconds have their timestamp portions sorted chronologically. However, `UUID.ofEpochMillis()` fills the remaining portion with random data.
 
-Nếu hai ID được tạo trong cùng một millisecond:
+If two IDs are generated in the same millisecond:
 
 ~~~text
 ID A: timestamp = 1234567890000, random tail = ...
 ID B: timestamp = 1234567890000, random tail = ...
 ~~~
 
-Phần random tail không mã hóa thứ tự tạo. So sánh hai UUID cùng millisecond có thể cho thứ tự bất kỳ.
+The random tail does not encode creation order. Comparing two UUIDs from the same millisecond can yield either order.
 
-Nếu system clock lùi, timestamp truyền vào lần tạo sau có thể nhỏ hơn timestamp trước. Javadoc yêu cầu caller tự bảo đảm timestamp monotonic nếu cần các UUIDv7 sinh sau lớn hơn UUID trước.
+If the system clock moves backward, a timestamp passed in later can be smaller than an earlier timestamp. The Javadoc requires the caller to ensure monotonic timestamps if later UUIDv7s must be greater than earlier ones.
 
-Do đó:
+Therefore:
 
-- UUIDv7 có khả năng sắp xếp gần theo thời gian.
-- UUIDv7 không mặc định là sequence tăng dần trong cùng millisecond.
-- UUIDv7 không bảo đảm thứ tự nhân quả.
-- UUIDv7 từ nhiều node không bảo đảm total order nếu clock skew.
-- UUIDv7 không thay thế sequence/offset do database hoặc message broker cấp.
+- UUIDv7 is roughly time-ordered.
+- UUIDv7 is not by default an incrementing sequence within the same millisecond.
+- UUIDv7 does not guarantee causal order.
+- UUIDv7 from multiple nodes does not guarantee total order under clock skew.
+- UUIDv7 does not replace sequences/offsets issued by databases or message brokers.
 
-### 8.4. Lấy timestamp từ UUIDv7
+### 8.4. Reading the Timestamp from UUIDv7
 
-`UUID.timestamp()` trong Java được định nghĩa cho UUIDv1. Gọi nó với UUIDv7 sẽ ném `UnsupportedOperationException`.
+`UUID.timestamp()` in Java is defined for UUIDv1. Calling it on a UUIDv7 throws `UnsupportedOperationException`.
 
-Nếu cần đọc 48-bit Unix millisecond timestamp từ UUIDv7, kiểm tra version và variant trước:
+To read the 48-bit Unix millisecond timestamp from a UUIDv7, verify version and variant first:
 
 ~~~java
 import java.util.UUID;
@@ -427,30 +427,30 @@ static long uuidV7EpochMillis(UUID id) {
 }
 ~~~
 
-Đây là cách giải mã dựa trên bit layout UUIDv7 của RFC 9562. API `UUID.timestamp()` không phải accessor của UUIDv7.
+This decoding relies on RFC 9562's UUIDv7 bit layout. `UUID.timestamp()` is not an accessor for UUIDv7.
 
-## 9. Monotonicity của UUIDv7 và giới hạn của JDK factory
+## 9. Monotonicity of UUIDv7 and Limits of the JDK Factory
 
-RFC 9562 cho phép generator dùng phần bit còn lại của UUIDv7 theo một số cách:
+RFC 9562 allows generators to use the remaining bits of UUIDv7 in several ways:
 
-- Random bits để tăng tính duy nhất.
-- Counter được seed cẩn thận để tăng thứ tự trong cùng timestamp tick.
-- Một phần sub-millisecond timestamp nếu nguồn thời gian có độ phân giải cao hơn.
+- Random bits to maximize uniqueness.
+- A carefully seeded counter to increase order within the same timestamp tick.
+- Sub-millisecond timestamp bits if the time source offers higher resolution.
 
-Tuy nhiên, `UUID.ofEpochMillis()` của JDK 26/27 sử dụng random data cho phần 74 bit còn lại. Phương thức không nhận counter và không giữ trạng thái giữa các lần gọi.
+However, JDK 26/27's `UUID.ofEpochMillis()` uses random data for the remaining 74 bits. The method accepts no counter and maintains no state across calls.
 
-Vì vậy, code sau tạo UUIDv7 hợp lệ nhưng không cam kết monotonic:
+Thus, the following code generates valid UUIDv7s with no monotonicity guarantee:
 
 ~~~java
 UUID first = UUID.ofEpochMillis(System.currentTimeMillis());
 UUID second = UUID.ofEpochMillis(System.currentTimeMillis());
 ~~~
 
-Hai lần gọi có thể dùng cùng millisecond; random suffix quyết định phần còn lại. Nếu clock lùi, timestamp của ID thứ hai cũng có thể lùi.
+Both calls can share the same millisecond; the random suffix determines the rest. If the clock moves backward, the second ID's timestamp can also move backward.
 
-### 9.1. Khi cần thứ tự trong một process
+### 9.1. When Order Within One Process Is Needed
 
-Nếu nghiệp vụ cần thứ tự tuyệt đối trong một process, lưu sequence riêng thay vì suy ra thứ tự từ UUID:
+If business logic needs absolute order within one process, store a separate sequence rather than inferring order from the UUID:
 
 ~~~java
 import java.time.Instant;
@@ -478,11 +478,11 @@ final class EventFactory {
 }
 ~~~
 
-Trong ví dụ, `sequence` là thứ tự cấp phát trong phạm vi một instance `EventFactory`. Nó không phải thứ tự toàn cục và sẽ bắt đầu lại khi process tạo instance mới, trừ khi state được lưu/đồng bộ ở nơi khác.
+In this example, `sequence` is the allocation order scoped to one `EventFactory` instance. It is not global order and resets when the process creates a new instance, unless state is persisted/synchronized elsewhere.
 
-### 9.2. Khi cần monotonic UUID timestamp trong một generator
+### 9.2. When a Monotonic UUID Timestamp Is Needed in One Generator
 
-Một generator có thể giữ timestamp cuối cùng và không cấp timestamp nhỏ hơn giá trị đã cấp:
+A generator can track the last timestamp and never issue a timestamp smaller than one already issued:
 
 ~~~java
 import java.time.Clock;
@@ -509,76 +509,76 @@ final class LocalMonotonicUuidV7 {
 }
 ~~~
 
-Cách này bảo đảm timestamp được cấp tăng nghiêm ngặt trong cùng instance generator, kể cả khi wall clock đứng yên hoặc lùi. Tuy nhiên, mỗi UUID được tạo trong cùng một millisecond thực có thể đẩy timestamp cấp phát tiến thêm một millisecond. Nếu tốc độ tạo ID cao, timestamp nhân tạo sẽ chạy xa thời gian thực. Cách này chỉ minh họa một trade-off, không phải generator UUIDv7 tổng quát phù hợp mọi production workload.
+This approach ensures issued timestamps strictly increase within the same generator instance, even if the wall clock stalls or steps backward. However, every UUID generated within the same real millisecond pushes the issued timestamp forward by one millisecond. At high ID generation rates, the synthetic timestamp drifts far ahead of real time. This only illustrates a trade-off, not a general-purpose UUIDv7 generator suited for all production workloads.
 
-Với hệ thống có throughput cao, cần monotonic UUIDv7 theo RFC, hãy dùng generator có cơ chế counter/monotonic random được thiết kế và kiểm thử riêng. Nếu chỉ cần thứ tự xử lý, sequence hoặc offset là cách rõ ràng hơn.
+For high-throughput systems requiring RFC-compliant monotonic UUIDv7s, use a generator with a dedicated, tested counter/monotonic-random mechanism. If only processing order is needed, a sequence or offset is clearer.
 
-### 9.3. Thứ tự trên nhiều node
+### 9.3. Ordering Across Multiple Nodes
 
-Một `AtomicLong` trong JVM không phối hợp với process khác. Hai node có thể:
+An `AtomicLong` inside a JVM does not coordinate with other processes. Two nodes can:
 
-- Cấp cùng timestamp millisecond.
-- Có clock skew khác nhau.
-- Restart và mất trạng thái sequence.
-- Tạo ID theo thứ tự khác với thứ tự commit hoặc publish.
+- Issue the same millisecond timestamp.
+- Have different clock skews.
+- Restart and lose sequence state.
+- Generate IDs in an order different from commit or publish order.
 
-Nếu cần total order cho dữ liệu dùng chung, dùng cơ chế cấp thứ tự có thẩm quyền như:
+When total order for shared data is required, use an authoritative ordering mechanism such as:
 
-- Database sequence hoặc commit log.
-- Message broker partition offset.
-- Một sequencer service.
-- Logical clock hoặc Hybrid Logical Clock (HLC) khi bài toán phân tán cần kết hợp physical time và logical counter.
+- A database sequence or commit log.
+- A message broker partition offset.
+- A sequencer service.
+- Logical clocks or Hybrid Logical Clocks (HLC) when distributed problems require combining physical time with logical counters.
 
-Các cơ chế logical clock/HLC cần implementation và protocol riêng; JDK không tự biến `Instant` hoặc UUIDv7 thành đồng hồ phân tán.
+Logical clocks/HLCs require dedicated implementations and protocols; the JDK does not automatically turn `Instant` or UUIDv7 into a distributed clock.
 
-## 10. Chọn loại ID theo mục đích
+## 10. Choosing an ID Type by Purpose
 
-| Loại ID | Đặc điểm | Trường hợp dùng |
+| ID Type | Characteristics | Use Case |
 |---|---|---|
-| UUIDv4 | Random 128-bit theo cơ chế của JDK. | ID không cần sắp xếp theo thời gian; muốn tránh để lộ thời điểm tạo. |
-| UUIDv7 | Timestamp millisecond ở đầu, phần còn lại random trong `UUID.ofEpochMillis()`. | ID có tính time-sortable gần đúng, thuận tiện cho index và truy vấn lịch sử. |
-| Database sequence | Thứ tự cấp phát trong phạm vi database/sequence. | Cần thứ tự do database quản lý. |
-| Message broker offset | Thứ tự record trong một partition. | Cần thứ tự tiêu thụ trong partition. |
-| Logical sequence / HLC | Kết hợp logical counter với thông tin thời gian. | Cần so sánh quan hệ xảy ra trước trong hệ phân tán theo protocol cụ thể. |
+| UUIDv4 | 128-bit random per JDK mechanism. | IDs that do not need chronological sorting; avoiding exposure of creation time. |
+| UUIDv7 | Millisecond timestamp at front, remainder random in `UUID.ofEpochMillis()`. | Roughly time-sortable IDs, convenient for indexing and historical queries. |
+| Database sequence | Allocation order scoped to a database/sequence. | When database-managed order is needed. |
+| Message broker offset | Record order within a partition. | When partition consumption order is needed. |
+| Logical sequence / HLC | Combines logical counter with time information. | Comparing happens-before relationships in distributed systems per a specific protocol. |
 
-UUIDv1 và UUIDv6 chủ yếu hữu ích khi cần tương thích hệ thống cũ. Với hệ thống mới không có yêu cầu tương thích UUIDv1, RFC 9562 khuyến nghị cân nhắc UUIDv7.
+UUIDv1 and UUIDv6 are mainly useful for legacy compatibility. For new systems without UUIDv1 compatibility requirements, RFC 9562 recommends considering UUIDv7.
 
-### 10.1. UUIDv7 có làm lộ thời gian không?
+### 10.1. Does UUIDv7 Expose Time?
 
-Có. Timestamp nằm trong 48 bit đầu, vì vậy người nhận UUIDv7 có thể suy ra millisecond tạo ID gần đúng.
+Yes. The timestamp sits in the first 48 bits, so anyone receiving a UUIDv7 can deduce the approximate millisecond of ID creation.
 
-Không dùng UUIDv7 như:
+Do not use UUIDv7 as:
 
-- Access token.
-- Password reset token.
-- Secret key.
-- Bằng chứng xác thực quyền truy cập.
-- Cơ chế chống replay độc lập.
+- An access token.
+- A password reset token.
+- A secret key.
+- Proof of access authorization.
+- A standalone anti-replay mechanism.
 
-Random tail giúp uniqueness, nhưng ID vẫn công khai phần thời gian. Nếu cần secret không đoán được để cấp quyền, dùng token ngẫu nhiên chuyên dụng và kiểm tra quyền ở server.
+The random tail aids uniqueness, but the ID still exposes the time part publicly. When unguessable secrets are needed for authorization, use dedicated random tokens and enforce authorization on the server.
 
-## 11. Time zone không phải clock accuracy
+## 11. Time Zones Are Not Clock Accuracy
 
-Các kiểu thời gian có mục đích khác nhau:
+Different time types serve different purposes:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `Instant` | Một điểm trên timeline, không mang múi giờ. |
-| `LocalDateTime` | Ngày/giờ địa phương, chưa xác định được instant nếu không có zone/offset. |
-| `OffsetDateTime` | Ngày/giờ cùng UTC offset. |
-| `ZonedDateTime` | Ngày/giờ theo quy tắc của `ZoneId`, bao gồm thay đổi DST. |
-| `Duration` | Khoảng thời gian theo giây/nanosecond. |
-| `Period` | Khoảng thời gian theo ngày/tháng/năm lịch. |
+| `Instant` | A point on the timeline, carrying no time zone. |
+| `LocalDateTime` | Local date/time, does not identify an instant without a zone/offset. |
+| `OffsetDateTime` | Date/time with a UTC offset. |
+| `ZonedDateTime` | Date/time following `ZoneId` rules, including DST transitions. |
+| `Duration` | Time span in seconds/nanoseconds. |
+| `Period` | Calendar span in days/months/years. |
 
-Ví dụ, `2026-11-27T09:00` không có zone chưa đủ để xác định một instant duy nhất. Nếu đó là giờ hẹn tại một địa điểm, lưu thêm `ZoneId` như `Asia/Ho_Chi_Minh` hoặc offset phù hợp.
+For example, `2026-11-27T09:00` without a zone is insufficient to pinpoint a unique instant. If it is an appointment time at a location, store a `ZoneId` such as `Asia/Ho_Chi_Minh` or an appropriate offset alongside it.
 
-Thay đổi time zone hoặc daylight saving time làm thay đổi cách hiển thị local date-time; nó không làm cho đồng hồ vật lý chính xác hơn hoặc làm event xảy ra sớm/muộn hơn.
+Changing time zones or daylight saving time alters how a local date-time is displayed; it does not make the physical clock more accurate or make events happen earlier/later.
 
-## 12. Tránh overflow khi tính thời gian
+## 12. Avoiding Overflow in Time Calculations
 
-Tính toán thời gian cần xét cả giới hạn số nguyên và giới hạn của `Instant`.
+Time calculations must consider both integer limits and `Instant` limits.
 
-Với elapsed timeout, dùng phép trừ `nanoTime()`:
+For elapsed timeouts, use `nanoTime()` subtraction:
 
 ~~~java
 long start = System.nanoTime();
@@ -589,37 +589,37 @@ if (System.nanoTime() - start >= timeout) {
 }
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~java
 if (System.nanoTime() >= start + timeout) {
-    // Có thể sai khi phép cộng overflow.
+    // Can fail when the addition overflows.
 }
 ~~~
 
-Với timestamp lịch, dùng `Instant` và `Duration` thay vì tự cộng số millisecond không kiểm soát:
+For calendar timestamps, use `Instant` and `Duration` rather than unchecked manual millisecond addition:
 
 ~~~java
 Instant deadline = Instant.now(clock).plus(Duration.ofMinutes(15));
 ~~~
 
-Java 26 bổ sung `Instant.plusSaturating(Duration)`, trả về `Instant.MIN` hoặc `Instant.MAX` khi phép cộng vượt phạm vi biểu diễn thay vì ném lỗi do vượt giới hạn. Đây là xử lý overflow của phép toán, không làm clock chính xác hơn và cũng không bảo đảm timestamp monotonic.
+Java 26 adds `Instant.plusSaturating(Duration)`, returning `Instant.MIN` or `Instant.MAX` when addition exceeds the representable range rather than throwing an out-of-bounds error. This is arithmetic overflow handling; it does not make the clock more accurate and does not guarantee monotonic timestamps.
 
-## 13. Kiểm thử các tình huống clock bất thường
+## 13. Testing Abnormal Clock Scenarios
 
-Đừng chỉ test với system clock chạy bình thường. Nên kiểm tra:
+Do not test only with a normally advancing system clock. Test:
 
-- Clock đứng yên: nhiều lần đọc cùng timestamp.
-- Clock lùi: timestamp mới nhỏ hơn timestamp trước.
-- Clock nhảy tiến: deadline có vẻ đã qua sớm hơn dự kiến.
-- Nhiều event cùng millisecond.
-- Hai node có clock offset khác nhau.
-- Test qua ranh giới ngày, tháng, năm và daylight saving time.
-- UUIDv7 timestamp âm hoặc vượt 48-bit range.
-- UUIDv7 nhiều lần cùng timestamp.
-- Sequence reset sau process restart.
+- Stalled clock: multiple reads yielding the same timestamp.
+- Backward-stepping clock: a new timestamp smaller than the previous timestamp.
+- Forward-jumping clock: a deadline appearing to expire sooner than expected.
+- Multiple events in the same millisecond.
+- Two nodes with different clock offsets.
+- Crossing day, month, year, and daylight saving time boundaries.
+- Negative UUIDv7 timestamps or timestamps exceeding the 48-bit range.
+- Multiple UUIDv7s with the same timestamp.
+- Sequence resets after process restart.
 
-Ví dụ test clock lùi bằng `Clock` tùy biến:
+Example testing a backward clock with a custom `Clock`:
 
 ~~~java
 import java.time.Clock;
@@ -663,7 +663,7 @@ final class ScriptedClock extends Clock {
 }
 ~~~
 
-Dùng clock này để kiểm tra code không giả định timestamp luôn tăng:
+Use this clock to verify code does not assume timestamps always increase:
 
 ~~~java
 Clock scripted = new ScriptedClock(List.of(
@@ -679,72 +679,72 @@ if (!second.isBefore(first)) {
 }
 ~~~
 
-Trong unit test, `Clock.fixed()` thường đủ. Custom clock hữu ích khi cần mô phỏng nhiều lần đọc với thời gian tăng, đứng yên hoặc lùi.
+In unit tests, `Clock.fixed()` is usually sufficient. Custom clocks are useful when simulating multiple reads with advancing, stalled, or backward-stepping time.
 
-## 14. Những giả định cần tránh
+## 14. Assumptions to Avoid
 
-| Giả định sai | Thực tế |
+| False Assumption | Reality |
 |---|---|
-| `Instant` có nano nên `Instant.now()` chính xác đến nano. | Object lưu nano; system clock có thể có resolution thô hơn và accuracy không được bảo đảm. |
-| `currentTimeMillis()` luôn tăng. | Wall clock có thể đứng yên hoặc lùi. |
-| `nanoTime()` là Unix timestamp. | Origin tùy ý trong JVM, chỉ dùng hiệu để đo elapsed time. |
-| `nanoTime()` có nanosecond precision nghĩa là resolution 1 ns. | Javadoc phân biệt rõ precision và resolution. |
-| Timestamp lớn hơn luôn có nghĩa event xảy ra sau. | Clock skew, adjustment và concurrency có thể đảo thứ tự quan sát. |
-| UUIDv7 luôn tăng ở mỗi lần gọi `UUID.ofEpochMillis()`. | Timestamp do caller cung cấp; random tail không tạo sequence trong cùng millisecond. |
-| UUIDv7 từ nhiều máy tạo total order. | Clock của các node có thể lệch nhau. |
-| UUIDv7 là secret token. | Timestamp công khai; ID không thay thế cơ chế authorization. |
-| `UUID.timestamp()` đọc được timestamp UUIDv7. | Phương thức đó chỉ dành cho UUIDv1. |
-| `Clock.tickMillis()` tạo đồng hồ chính xác hơn. | Nó cắt giá trị về millisecond và có thể cache. |
-| Đồng bộ NTP tạo một đồng hồ toàn cục tuyệt đối. | Đồng bộ làm giảm skew, vẫn còn sai số và độ trễ. |
+| `Instant` has nanoseconds, so `Instant.now()` is nanosecond-accurate. | The object stores nanoseconds; the system clock may have coarser resolution and accuracy is not guaranteed. |
+| `currentTimeMillis()` always increases. | A wall clock can stall or step backward. |
+| `nanoTime()` is a Unix timestamp. | Arbitrary origin within the JVM; only differences measure elapsed time. |
+| `nanoTime()` having nanosecond precision means 1 ns resolution. | The Javadoc explicitly distinguishes precision from resolution. |
+| A larger timestamp always means the event happened later. | Clock skew, adjustments, and concurrency can invert observed order. |
+| UUIDv7 always increases on every `UUID.ofEpochMillis()` call. | Timestamp comes from the caller; the random tail creates no sequence within the same millisecond. |
+| UUIDv7 from multiple machines creates a total order. | Node clocks can be skewed relative to each other. |
+| UUIDv7 is a secret token. | Timestamp is public; an ID does not replace authorization mechanisms. |
+| `UUID.timestamp()` reads a UUIDv7's timestamp. | That method is only for UUIDv1. |
+| `Clock.tickMillis()` creates a more accurate clock. | It truncates values to milliseconds and may cache them. |
+| NTP synchronization creates an absolute global clock. | Synchronization reduces skew, but error and latency remain. |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-1. Ghi 10.000 giá trị `System.currentTimeMillis()` liên tiếp; đếm số giá trị trùng nhau.
-2. Ghi 10.000 giá trị `System.nanoTime()`; quan sát bước thay đổi, không giả định mỗi bước là 1 ns.
-3. Đo thời lượng một đoạn code bằng `nanoTime()` và so sánh với cách lấy hai `Instant`.
-4. Inject `Clock.systemUTC()` vào service và thay bằng `Clock.fixed()` trong test.
-5. Dùng custom clock trả về thời gian lùi để kiểm tra logic expiration và ordering.
-6. Tạo UUIDv7 bằng `UUID.ofEpochMillis(Instant.now().toEpochMilli())`; kiểm tra `version()` và `variant()`.
-7. Tạo nhiều UUIDv7 trong cùng millisecond; xác nhận timestamp giống nhau nhưng thứ tự phần random không đại diện cho thứ tự tạo.
-8. Đọc timestamp UUIDv7 từ 48 bit đầu và so sánh với giá trị đầu vào.
-9. Gọi `UUID.timestamp()` với UUIDv7; quan sát `UnsupportedOperationException`.
-10. Thử timestamp âm và timestamp lớn hơn `(1L << 48) - 1`; xác nhận `IllegalArgumentException`.
-11. Tạo hai clock giả lập hai node có offset khác nhau; mô phỏng event xảy ra trước nhưng timestamp lớn hơn.
-12. Thiết kế record event có `occurredAt`, `sequence` và `id`; giải thích mỗi field giải quyết loại thứ tự nào.
-13. So sánh UUIDv4 và UUIDv7 về khả năng sort, tính lộ thời gian và mục đích sử dụng.
-14. Đo elapsed timeout bằng `nanoTime()` trong khi thay đổi wall clock của test clock; xác nhận timeout không phụ thuộc wall clock.
-15. Viết quy tắc chọn `Instant`, `ZonedDateTime`, `Clock`, `nanoTime` và UUIDv7 cho một service thực tế.
+1. Record 10,000 consecutive `System.currentTimeMillis()` values; count duplicate values.
+2. Record 10,000 `System.nanoTime()` values; observe step deltas without assuming each step is 1 ns.
+3. Measure the duration of a code block with `nanoTime()` and compare with subtracting two `Instant`s.
+4. Inject `Clock.systemUTC()` into a service and swap in `Clock.fixed()` in tests.
+5. Use a custom clock returning backward-stepping times to test expiration and ordering logic.
+6. Generate UUIDv7s via `UUID.ofEpochMillis(Instant.now().toEpochMilli())`; verify `version()` and `variant()`.
+7. Generate multiple UUIDv7s within the same millisecond; confirm timestamps match while random-tail order does not represent creation order.
+8. Read the UUIDv7 timestamp from the first 48 bits and compare against the input value.
+9. Call `UUID.timestamp()` on a UUIDv7; observe `UnsupportedOperationException`.
+10. Test negative timestamps and timestamps greater than `(1L << 48) - 1`; verify `IllegalArgumentException`.
+11. Create two clocks simulating two nodes with different offsets; simulate an event occurring earlier yet receiving a larger timestamp.
+12. Design an event record with `occurredAt`, `sequence`, and `id`; explain what kind of ordering each field addresses.
+13. Compare UUIDv4 and UUIDv7 regarding sortability, time exposure, and intended use.
+14. Measure an elapsed timeout with `nanoTime()` while shifting a test wall clock; verify the timeout does not depend on the wall clock.
+15. Write selection rules for `Instant`, `ZonedDateTime`, `Clock`, `nanoTime`, and UUIDv7 for a real service.
 
-Bảng ghi kết quả:
+Result recording table:
 
-| Thử nghiệm | Điều cần quan sát | Kết luận |
+| Experiment | What to Observe | Conclusion |
 |---|---|---|
-| `currentTimeMillis()` lặp nhanh | Timestamp trùng | Millisecond không bảo đảm unique. |
-| `nanoTime()` lặp nhanh | Bước thay đổi thực tế | Precision khác resolution. |
-| Clock lùi | Instant giảm | Wall clock không monotonic. |
-| Hai node lệch clock | Timestamp đảo thứ tự | Không có total order toàn cục. |
-| UUIDv7 cùng millisecond | Random tail khác nhau | Không đảm bảo thứ tự trong tick. |
-| UUIDv7 với timestamp monotonic | Timestamp field tăng | Caller chịu trách nhiệm monotonicity. |
-| Sequence tăng | Thứ tự cấp phát trong phạm vi sequence | Dùng sequence khi cần thứ tự xác định. |
+| Rapid `currentTimeMillis()` loop | Duplicate timestamps | Milliseconds do not guarantee uniqueness. |
+| Rapid `nanoTime()` loop | Actual step deltas | Precision differs from resolution. |
+| Backward-stepping clock | `Instant` decreases | Wall clocks are not monotonic. |
+| Two nodes with skewed clocks | Inverted timestamp order | No global total order exists. |
+| UUIDv7 in same millisecond | Different random tails | Order within a tick is not guaranteed. |
+| UUIDv7 with monotonic timestamps | Timestamp field increases | Caller is responsible for monotonicity. |
+| Incrementing sequence | Allocation order within sequence scope | Use sequences when deterministic order is required. |
 
-## 16. Checklist trước khi thiết kế
+## 16. Pre-Design Checklist
 
-- [ ] Đã xác định cần event time, processing time, ingestion time hay elapsed duration.
-- [ ] Dùng `Instant` cho timestamp trên timeline.
-- [ ] Dùng `Clock`/`InstantSource` để inject nguồn thời gian và test.
-- [ ] Dùng `System.nanoTime()` để đo elapsed time trong cùng JVM.
-- [ ] Không so sánh `nanoTime()` tuyệt đối giữa JVM hoặc máy khác nhau.
-- [ ] Không suy ra accuracy/resolution từ số chữ số nano của `Instant`.
-- [ ] Đã chấp nhận khả năng wall clock đứng yên hoặc lùi.
-- [ ] Không suy ra causal order chỉ từ timestamp.
-- [ ] Dùng sequence, broker offset hoặc logical clock khi cần thứ tự xác định.
-- [ ] Dùng UUIDv7 JDK 26+ khi cần ID time-sortable ở độ phân giải millisecond.
-- [ ] Không giả định `UUID.ofEpochMillis()` tự sinh monotonic sequence.
-- [ ] Đã xem xét clock skew và timestamp leakage khi dùng UUIDv7.
-- [ ] Không dùng UUID làm secret hoặc access token.
-- [ ] Đã kiểm thử clock lùi, clock đứng yên, timestamp trùng và nhiều node.
+- [ ] Identified whether event time, processing time, ingestion time, or elapsed duration is needed.
+- [ ] Used `Instant` for timeline timestamps.
+- [ ] Used `Clock`/`InstantSource` to inject time sources and enable testing.
+- [ ] Used `System.nanoTime()` to measure elapsed time within the same JVM.
+- [ ] Avoided comparing absolute `nanoTime()` across different JVMs or machines.
+- [ ] Avoided inferring accuracy/resolution from the number of nanosecond digits in `Instant`.
+- [ ] Accounted for wall clocks stalling or stepping backward.
+- [ ] Avoided inferring causal order solely from timestamps.
+- [ ] Used sequences, broker offsets, or logical clocks when deterministic order is required.
+- [ ] Used JDK 26+ UUIDv7 when millisecond-resolution time-sortable IDs are needed.
+- [ ] Avoided assuming `UUID.ofEpochMillis()` generates a monotonic sequence on its own.
+- [ ] Evaluated clock skew and timestamp leakage when using UUIDv7.
+- [ ] Avoided using UUIDs as secrets or access tokens.
+- [ ] Tested backward clocks, stalled clocks, duplicate timestamps, and multiple nodes.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JDK 26 Release Notes — UUIDv7 support](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html)
 - [UUID API — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/UUID.html)
@@ -754,4 +754,3 @@ Bảng ghi kết quả:
 - [Clock API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html)
 - [InstantSource API — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/InstantSource.html)
 - [RFC 9562: Universally Unique IDentifiers (UUIDs), Sections 5.7 and 6](https://www.rfc-editor.org/rfc/rfc9562.html)
-

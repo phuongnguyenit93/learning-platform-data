@@ -1,27 +1,27 @@
-# Chuyển chuỗi instanceof hoặc if-else sang pattern switch có kiểm soát
+# Controlled Refactoring of instanceof or if-else Chains to Pattern Switch
 
-Khi một phương thức kiểm tra cùng một giá trị qua nhiều nhánh `instanceof`, mã nguồn thường lặp lại điều kiện kiểu và các phép ép kiểu. Pattern switch của Java 21 cho phép gom những nhánh này vào một `switch`, đồng thời khai báo pattern variable ngay tại từng nhánh.
+When a method tests the same value across multiple `instanceof` branches, the source code often repeats type checks and casts. Java 21's pattern switch lets you consolidate these branches into a single `switch`, while declaring pattern variables directly at each branch.
 
-Việc chuyển đổi cần giữ nguyên thứ tự ưu tiên, điều kiện phụ, cách xử lý `null` và số lần đánh giá biểu thức. Một chuỗi `if-else` bất kỳ không phải lúc nào cũng có thể thay bằng `switch` một cách cơ học. Bài này tập trung vào cách nhận diện trường hợp phù hợp, chuyển từng nhánh và kiểm tra lại ngữ nghĩa sau chuyển đổi.
+The conversion must preserve priority order, secondary conditions, `null` handling, and how many times expressions are evaluated. An arbitrary `if-else` chain cannot always be replaced mechanically with `switch`. This lesson focuses on recognizing suitable cases, converting each branch, and verifying semantics after the conversion.
 
-Pattern matching for `switch` là tính năng chính thức từ Java 21. Các ví dụ sử dụng cú pháp `when` của Java 21 và không cần bật preview feature.
+Pattern matching for `switch` has been an official feature since Java 21. The examples use Java 21's `when` syntax and do not require enabling preview features.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện chuỗi `instanceof` phù hợp để chuyển sang pattern switch.
-- Chuyển điều kiện kết hợp `instanceof` và `&&` thành guarded pattern bằng `when`.
-- Giữ nguyên thứ tự nhánh và tránh lỗi dominance.
-- Bảo toàn hành vi khi selector là `null` và khi guard không thỏa mãn.
-- Chọn switch statement hoặc switch expression tùy theo mục đích của đoạn mã.
-- Kiểm tra tính exhaustive và các thay đổi ngữ nghĩa trước khi hoàn tất refactor.
+- Identify `instanceof` chains suitable for converting to pattern switch.
+- Convert combined `instanceof` and `&&` conditions into guarded patterns using `when`.
+- Preserve branch ordering and avoid dominance errors.
+- Preserve behavior when the selector is `null` and when guards are not satisfied.
+- Choose a switch statement or a switch expression depending on the code's purpose.
+- Verify exhaustiveness and semantic changes before completing the refactor.
 
-## 1. Khi nào nên chuyển sang pattern switch?
+## 1. When should you convert to pattern switch?
 
-Pattern switch phù hợp khi nhiều nhánh cùng phân loại một giá trị theo kiểu và thực hiện hành động tương ứng. Ví dụ, một phương thức nhận `Object` và xử lý `String`, `Integer` hoặc các kiểu khác.
+Pattern switch fits when multiple branches classify a single value by type and perform corresponding actions. For example, a method that takes `Object` and handles `String`, `Integer`, or other types.
 
-Một chuỗi điều kiện thường gặp:
+A common conditional chain:
 
 ```java
 static String describe(Object value) {
@@ -41,49 +41,49 @@ static String describe(Object value) {
 }
 ```
 
-Các nhánh trên có cùng selector là `value`, chủ yếu phân loại theo kiểu, và các điều kiện bổ sung chỉ phụ thuộc vào pattern variable vừa được tạo. Đây là cấu trúc phù hợp để chuyển thành pattern switch.
+The branches above share the same selector `value`, classify primarily by type, and have secondary conditions that depend only on the newly created pattern variable. This structure is well-suited for converting into a pattern switch.
 
-Không nên chuyển máy móc khi các nhánh:
+Do not convert mechanically when branches:
 
-- Kiểm tra những biểu thức hoặc đối tượng khác nhau, không có một selector chung.
-- Thay đổi giá trị được kiểm tra trước khi chạy các nhánh tiếp theo.
-- Dựa vào thứ tự đánh giá hoặc side effect của nhiều lời gọi phương thức.
-- Có điều kiện boolean phức tạp không thể biểu diễn tương đương bằng một guard.
-- Dùng các nhánh `if` để thực hiện nhiều bước nghiệp vụ độc lập thay vì phân loại một giá trị.
+- Test different expressions or objects without a single shared selector.
+- Modify the tested value before running subsequent branches.
+- Depend on the evaluation order or side effects of multiple method calls.
+- Have complex boolean conditions that cannot be expressed equivalently with a guard.
+- Use `if` branches to execute multiple independent business steps rather than classifying one value.
 
-Trong các trường hợp đó, hãy giữ cấu trúc điều kiện hoặc tách phần phân loại thành một phương thức riêng trước khi cân nhắc switch.
+In those cases, keep the conditional structure or extract the classification part into a separate method before considering switch.
 
-## 2. Chuyển `instanceof` kết hợp điều kiện thành guarded pattern
+## 2. Converting `instanceof` combined with conditions into guarded patterns
 
-Trong Java 21, guarded pattern dùng từ khóa `when` sau type pattern:
+In Java 21, a guarded pattern uses the `when` keyword after a type pattern:
 
 ```java
 case String text when !text.isBlank() -> "non-blank";
 ```
 
-Phần trước `when` xác định kiểu và tạo pattern variable. Biểu thức guard được đánh giá khi pattern phù hợp; nó có thể sử dụng pattern variable đó. Nếu guard cho kết quả `false`, case label này không được chọn và quá trình xét switch tiếp tục với các label sau.
+The part before `when` specifies the type and creates the pattern variable. The guard expression is evaluated when the pattern matches; it can use that pattern variable. If the guard evaluates to `false`, that case label is not selected and switch evaluation continues with subsequent labels.
 
-Đây là cách chuyển trực tiếp điều kiện `instanceof` kết hợp `&&`:
+Here is the direct conversion of an `instanceof` condition combined with `&&`:
 
 ```java
 if (value instanceof String text && !text.isBlank()) {
-    // xử lý text không rỗng
+    // handle non-blank text
 }
 ```
 
-thành:
+into:
 
 ```java
 case String text when !text.isBlank() -> {
-    // xử lý text không rỗng
+    // handle non-blank text
 }
 ```
 
-Không dùng cú pháp `case String text && ...`. Trong pattern switch Java 21, điều kiện bảo vệ được viết bằng `when`.
+Do not use `case String text && ...` syntax. In Java 21 pattern switch, guard conditions are written using `when`.
 
-### 2.1. Ví dụ chuyển đổi hoàn chỉnh
+### 2.1. Complete conversion example
 
-Phương thức ở phần trước có thể viết lại bằng switch expression:
+The method from the previous section can be rewritten as a switch expression:
 
 ```java
 static String describe(Object value) {
@@ -98,15 +98,15 @@ static String describe(Object value) {
 }
 ```
 
-Hai case `String` tương ứng với hai nhánh kiểm tra `String` trong chuỗi điều kiện ban đầu. Nếu guard `!text.isBlank()` là `false`, switch tiếp tục đến case `String` không có guard. Tương tự, `Integer` âm không khớp guard `number >= 0` và được xử lý bởi case `Integer` tiếp theo.
+The two `String` cases correspond to the two `String` checks in the original conditional chain. If the guard `!text.isBlank()` is `false`, the switch continues to the unguarded `String` case. Likewise, a negative `Integer` fails the `number >= 0` guard and is handled by the next `Integer` case.
 
-`default` xử lý các kiểu còn lại. `case null` giữ nhánh kiểm tra null tường minh ở đầu chuỗi `if-else` ban đầu.
+`default` handles remaining types. `case null` preserves the explicit null check at the start of the original `if-else` chain.
 
-## 3. Giữ đúng thứ tự nhánh và tránh dominance
+## 3. Preserving branch order and avoiding dominance
 
-Chuỗi `if-else` thực thi nhánh đầu tiên có điều kiện đúng. Pattern switch cũng xét các case label theo thứ tự, nhưng compiler áp dụng quy tắc dominance để ngăn một case không thể được chọn vì đã bị case trước bao phủ hoàn toàn.
+An `if-else` chain executes the first branch whose condition is true. Pattern switch also evaluates case labels in order, but the compiler enforces dominance rules to prevent a case that can never be selected because an earlier case completely covers it.
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ```java
 static String describe(Object value) {
@@ -118,9 +118,9 @@ static String describe(Object value) {
 }
 ```
 
-`String` triển khai `CharSequence`. Vì case `CharSequence` không có guard nên mọi giá trị `String` đã khớp ở case trước; case `String` phía sau không thể được chọn.
+`String` implements `CharSequence`. Because the `CharSequence` case has no guard, every `String` value already matches in the earlier case; the subsequent `String` case can never be selected.
 
-Đổi thứ tự để kiểu cụ thể hơn xuất hiện trước:
+Reorder so that the more specific type appears first:
 
 ```java
 static String describe(Object value) {
@@ -132,14 +132,14 @@ static String describe(Object value) {
 }
 ```
 
-Khi chuyển một chuỗi điều kiện, hãy lập lại thứ tự theo quan hệ bao hàm kiểu:
+When converting a conditional chain, organize the order according to type subsumption:
 
-- Đặt kiểu con hoặc kiểu cụ thể trước kiểu cha hoặc kiểu tổng quát.
-- Đặt các case có guard cụ thể trước case không có guard của cùng kiểu.
-- Đặt case fallback sau các trường hợp cần xử lý riêng.
-- Giữ thứ tự giữa các guard nếu nhiều điều kiện có thể cùng đúng.
+- Place subtypes or specific types before supertypes or general types.
+- Place cases with specific guards before unguarded cases of the same type.
+- Place fallback cases after cases requiring dedicated handling.
+- Preserve order among guards if multiple conditions can be true simultaneously.
 
-Ví dụ, các guard sau cần được giữ theo thứ tự ưu tiên ban đầu:
+For instance, the following guards must retain their original priority order:
 
 ```java
 return switch (value) {
@@ -150,15 +150,15 @@ return switch (value) {
 };
 ```
 
-Nếu chuyển case `text.length() > 5` lên trước, các chuỗi dài hơn 20 ký tự cũng khớp case đó và không bao giờ đến case `long`. Guard `false` cho phép switch xét tiếp case sau, vì vậy case không có guard cùng kiểu thường đặt sau các case có guard.
+If you move `text.length() > 5` ahead, strings longer than 20 characters also match that case and never reach the `long` case. A `false` guard allows the switch to keep checking later cases, so an unguarded case of the same type is usually placed after guarded cases.
 
-## 4. Xử lý `null` đúng với chuỗi điều kiện cũ
+## 4. Handling `null` consistently with the legacy conditional chain
 
-Đây là điểm dễ gây lỗi nhất khi refactor. Với pattern switch trên một selector tham chiếu, `null` không khớp type pattern và cũng không được xử lý bởi `default`. Nếu không có `case null`, switch ném `NullPointerException` khi selector là null.
+This is the most error-prone point during refactoring. In a pattern switch on a reference selector, `null` does not match type patterns and is also not handled by `default`. Without `case null`, the switch throws `NullPointerException` when the selector is null.
 
-Trong khi đó, biểu thức `null instanceof String` trả về `false`. Vì vậy, một chuỗi `if-else` không kiểm tra null riêng thường đi đến nhánh `else` cuối cùng.
+Meanwhile, the expression `null instanceof String` evaluates to `false`. Therefore, an `if-else` chain without a separate null check normally falls through to the final `else` branch.
 
-Ví dụ cũ:
+Legacy example:
 
 ```java
 static String classify(Object value) {
@@ -169,7 +169,7 @@ static String classify(Object value) {
 }
 ```
 
-Với `value == null`, phương thức trả về `"not text"`. Khi chuyển sang switch, cần giữ hành vi đó:
+With `value == null`, the method returns `"not text"`. When converting to switch, preserve that behavior:
 
 ```java
 static String classify(Object value) {
@@ -181,7 +181,7 @@ static String classify(Object value) {
 }
 ```
 
-Nếu chuỗi cũ có nhánh null riêng, hãy chuyển nhánh đó thành `case null`:
+If the legacy chain had a dedicated null branch, convert that branch into `case null`:
 
 ```java
 if (value == null) {
@@ -200,11 +200,11 @@ return switch (value) {
 };
 ```
 
-Không giả định `default` thay thế được `case null`. Nếu nghiệp vụ muốn null làm phát sinh lỗi, có thể giữ hành vi đó một cách tường minh bằng kiểm tra trước switch hoặc chủ động để switch ném `NullPointerException`; điều quan trọng là phải có quyết định dựa trên hành vi cũ và hợp đồng của phương thức.
+Do not assume `default` can replace `case null`. If business logic wants null to raise an error, you can keep that behavior explicitly by checking before the switch or intentionally letting the switch throw `NullPointerException`; the important thing is to make a deliberate decision based on legacy behavior and the method's contract.
 
-## 5. Chọn switch expression hay switch statement
+## 5. Choosing switch expression or switch statement
 
-Nếu chuỗi `if-else` trả về một giá trị từ mỗi nhánh, switch expression thường thể hiện ý định rõ ràng hơn:
+If the `if-else` chain returns a value from each branch, a switch expression usually expresses the intent more clearly:
 
 ```java
 static int lengthOf(Object value) {
@@ -217,7 +217,7 @@ static int lengthOf(Object value) {
 }
 ```
 
-Nếu mỗi nhánh thực hiện hành động và không tạo ra một giá trị chung, dùng switch statement:
+If each branch performs an action and does not produce a shared value, use a switch statement:
 
 ```java
 static void logValue(Object value) {
@@ -232,9 +232,9 @@ static void logValue(Object value) {
 }
 ```
 
-Arrow rule (`->`) không có fall-through như nhóm nhãn kiểu dấu hai chấm truyền thống. Đây là lựa chọn phù hợp khi mỗi pattern đại diện cho một nhánh độc lập và giúp tránh vô tình chạy tiếp sang nhánh khác.
+Arrow rules (`->`) have no fall-through like traditional colon-style label groups. This is the right choice when each pattern represents an independent branch and helps prevent accidentally running into the next branch.
 
-Nếu một nhánh của switch expression cần nhiều câu lệnh, dùng block và `yield` để trả về kết quả:
+If a branch of a switch expression needs multiple statements, use a block and `yield` to return the result:
 
 ```java
 static String normalize(Object value) {
@@ -249,9 +249,9 @@ static String normalize(Object value) {
 }
 ```
 
-## 6. Bảo toàn thứ tự đánh giá và side effect
+## 6. Preserving evaluation order and side effects
 
-Một chuỗi `if-else` có thể đánh giá biểu thức ở nhiều vị trí:
+An `if-else` chain may evaluate an expression in multiple places:
 
 ```java
 if (readCurrentValue() instanceof String text) {
@@ -263,7 +263,7 @@ if (readCurrentValue() instanceof String text) {
 }
 ```
 
-`readCurrentValue()` có thể được gọi hai lần nếu nhánh đầu không khớp. Switch chỉ đánh giá selector một lần:
+`readCurrentValue()` may be called twice if the first branch does not match. A switch evaluates its selector only once:
 
 ```java
 switch (readCurrentValue()) {
@@ -274,9 +274,9 @@ switch (readCurrentValue()) {
 }
 ```
 
-Hai đoạn mã chỉ tương đương nếu việc gọi `readCurrentValue()` lặp lại không tạo ra khác biệt quan sát được hoặc giá trị trả về không thay đổi. `case null` và `default` cùng gọi `handleOther()` để giữ nhánh cuối của chuỗi cũ. Nếu lời gọi có side effect, đọc trạng thái có thể thay đổi hoặc trả về giá trị khác nhau theo thời điểm, việc chuyển đổi sẽ thay đổi hành vi.
+The two snippets are equivalent only if calling `readCurrentValue()` repeatedly produces no observable difference and the returned value does not change. Both `case null` and `default` call `handleOther()` to preserve the final branch of the legacy chain. If the call has side effects, reads mutable state, or returns different values over time, the conversion changes behavior.
 
-Trước khi refactor, hãy quyết định rõ giá trị nào cần phân loại. Nếu nghiệp vụ yêu cầu chỉ đọc một lần, lưu kết quả vào biến cục bộ rồi dùng biến đó trong chuỗi điều kiện hoặc switch:
+Before refactoring, decide clearly which value is being classified. If business logic requires reading only once, store the result in a local variable and use that variable in the conditional chain or switch:
 
 ```java
 Object current = readCurrentValue();
@@ -289,13 +289,13 @@ return switch (current) {
 };
 ```
 
-Pattern switch cũng gọi accessor khi gặp record pattern. Nếu accessor có side effect hoặc ném ngoại lệ, việc deconstruction có thể tạo ra hành vi quan sát được. Hãy giữ accessor đơn giản, ổn định và tránh I/O hoặc thay đổi trạng thái trong quá trình matching.
+Pattern switch also invokes accessors when encountering record patterns. If an accessor has side effects or throws an exception, deconstruction can produce observable behavior. Keep accessors simple and stable, and avoid I/O or state mutations during matching.
 
-## 7. Kiểm tra tính exhaustive của switch expression
+## 7. Checking exhaustiveness of switch expressions
 
-Switch expression phải exhaustive: compiler cần xác định rằng mọi giá trị có thể thuộc selector type đều được xử lý bởi một case label. Với kiểu mở như `Object`, thường cần `default` để xử lý các trường hợp còn lại.
+A switch expression must be exhaustive: the compiler must determine that every possible value of the selector type is handled by a case label. For open types like `Object`, `default` is usually needed to handle remaining cases.
 
-Với sealed hierarchy, compiler có thể xác định các kiểu con được phép và cho phép liệt kê đầy đủ mà không cần `default`:
+With a sealed hierarchy, the compiler can determine the permitted subtypes and allow full enumeration without needing `default`:
 
 ```java
 sealed interface Shape permits Circle, Rectangle {}
@@ -311,56 +311,56 @@ static double area(Shape shape) {
 }
 ```
 
-Nếu hierarchy được mở rộng và thêm một kiểu con được phép mới, compiler có thể yêu cầu cập nhật switch expression để xử lý kiểu đó. Đây là lợi ích khi chuyển một chuỗi điều kiện phân loại hierarchy sang switch: thiếu nhánh có thể được phát hiện khi biên dịch.
+If the hierarchy is extended and a new permitted subtype is added, the compiler can require updating the switch expression to handle that type. This is a benefit of converting a hierarchy-classifying conditional chain to switch: missing branches can be caught at compile time.
 
-Tính exhaustive không làm thay đổi quy tắc null. Switch expression trên `Shape` ở ví dụ trên vẫn ném `NullPointerException` nếu `shape` là null. Nếu null là trạng thái hợp lệ của nghiệp vụ, thêm `case null` và trả về hoặc xử lý giá trị phù hợp.
+Exhaustiveness does not change null rules. The switch expression on `Shape` in the example above still throws `NullPointerException` if `shape` is null. If null is a valid business state, add `case null` and return or handle an appropriate value.
 
-Với switch statement, hãy chủ động quyết định cách xử lý trường hợp còn lại và null. Không nên dựa vào việc switch expression hoặc switch statement có kiểm tra exhaustive để thay thế yêu cầu nghiệp vụ về các đầu vào này.
+With switch statements, proactively decide how to handle remaining cases and null. Do not rely on switch expressions or switch statements having exhaustiveness checks to replace business requirements for these inputs.
 
-## 8. Quy trình refactor có kiểm soát
+## 8. Controlled refactoring workflow
 
-Khi chuyển một chuỗi `instanceof` hoặc `if-else`, thực hiện theo các bước sau:
+When converting an `instanceof` or `if-else` chain, follow these steps:
 
-1. **Chọn selector:** xác định chính xác một giá trị được phân loại. Nếu biểu thức được đánh giá nhiều lần, xem xét lưu kết quả vào biến cục bộ và xác định liệu thay đổi số lần đánh giá có ảnh hưởng hành vi hay không.
-2. **Ghi lại thứ tự nhánh:** liệt kê từng kiểu, điều kiện phụ và nhánh fallback theo đúng thứ tự của chuỗi cũ.
-3. **Chuyển điều kiện thành pattern:** thay `instanceof Type variable` bằng `case Type variable`; thay điều kiện kết hợp bằng guard `when` khi biểu thức guard có thể giữ nguyên ý nghĩa.
-4. **Kiểm tra quan hệ kiểu:** đưa kiểu con trước kiểu cha và đặt case có guard trước case không guard cùng kiểu để tránh dominance và giữ ưu tiên.
-5. **Xử lý null:** xác định chuỗi cũ làm gì khi selector null; thêm `case null` nếu cần giữ hành vi đó.
-6. **Chọn dạng switch:** dùng switch expression khi các nhánh tạo ra một giá trị; dùng switch statement khi các nhánh thực hiện hành động.
-7. **Kiểm tra exhaustive:** bảo đảm switch expression bao phủ mọi kiểu có thể có, đặc biệt khi selector là sealed hierarchy.
-8. **So sánh hành vi:** kiểm tra đầu vào cho từng kiểu, kiểu con, guard đúng/sai, null và kiểu không được hỗ trợ; kiểm tra thêm side effect và số lần gọi phương thức.
+1. **Choose the selector:** identify the exact single value being classified. If an expression is evaluated multiple times, consider storing its result in a local variable and determine whether changing the evaluation count affects behavior.
+2. **Record branch order:** list each type, secondary condition, and fallback branch in the exact order of the legacy chain.
+3. **Convert conditions to patterns:** replace `instanceof Type variable` with `case Type variable`; replace combined conditions with `when` guards when the guard expression preserves the exact meaning.
+4. **Check type relationships:** place subtypes before supertypes and guarded cases before unguarded cases of the same type to avoid dominance and preserve priority.
+5. **Handle null:** determine what the legacy chain did when the selector was null; add `case null` if that behavior must be preserved.
+6. **Choose the switch form:** use a switch expression when branches produce a value; use a switch statement when branches perform actions.
+7. **Check exhaustiveness:** ensure the switch expression covers all possible types, especially when the selector is a sealed hierarchy.
+8. **Compare behavior:** test inputs for every type, subtype, true/false guard, null, and unsupported type; also check side effects and method invocation counts.
 
-## 9. Checklist kiểm thử sau chuyển đổi
+## 9. Post-conversion testing checklist
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Mỗi kiểu được hỗ trợ | Chọn đúng case và trả về đúng kết quả như chuỗi cũ |
-| Kiểu con và kiểu cha cùng xuất hiện | Case cụ thể không bị case tổng quát chiếm trước |
-| Guard đúng | Chọn nhánh có guard tương ứng |
-| Guard sai | Tiếp tục xét case sau và cuối cùng đến fallback nếu phù hợp |
-| Giá trị `null` | Giữ đúng hành vi cũ; không vô tình phát sinh `NullPointerException` |
-| Kiểu không được hỗ trợ | Đi vào `default` hoặc hành vi fallback đã xác định |
-| Biểu thức selector có side effect | Số lần đánh giá và thứ tự thực thi không làm thay đổi nghiệp vụ ngoài dự kiến |
-| Sealed hierarchy được mở rộng | Switch expression vẫn exhaustive sau khi thêm subtype |
+| Each supported type | Selects the right case and returns the same result as the legacy chain |
+| Subtype and supertype both appear | Specific case is not preempted by general case |
+| Guard is true | Selects the branch with the matching guard |
+| Guard is false | Continues checking later cases and finally reaches fallback if appropriate |
+| `null` value | Preserves legacy behavior; does not accidentally raise `NullPointerException` |
+| Unsupported type | Enters `default` or the defined fallback behavior |
+| Selector expression with side effects | Evaluation count and execution order do not alter business logic unexpectedly |
+| Sealed hierarchy is extended | Switch expression remains exhaustive after adding a subtype |
 
-Đặc biệt, nên có kiểm thử cho các giá trị nằm ngay ranh giới guard. Với `number >= 0`, hãy kiểm tra cả `0`, số dương và số âm. Với `text.length() > 5`, hãy kiểm tra chuỗi có độ dài 5 và 6 để phát hiện lỗi đổi toán tử hoặc đổi thứ tự nhánh.
+In particular, include tests for values right on guard boundaries. For `number >= 0`, test `0`, positive numbers, and negative numbers. For `text.length() > 5`, test strings of length 5 and 6 to catch operator changes or branch-ordering bugs.
 
-## 10. Nguyên tắc lựa chọn
+## 10. Selection guidelines
 
-- Dùng pattern switch khi nhiều nhánh cùng phân loại một selector theo kiểu và có thể biểu diễn bằng case pattern rõ ràng.
-- Dùng `when` cho điều kiện phụ gắn với pattern variable; không nhét điều kiện vào cú pháp pattern.
-- Giữ thứ tự ưu tiên của chuỗi cũ, đồng thời tuân thủ dominance của case label.
-- Xử lý null tường minh khi cần; `default` không nhận null.
-- Chỉ đổi số lần đánh giá selector sau khi xác nhận không làm thay đổi hành vi quan sát được.
-- Ưu tiên arrow rule để mỗi nhánh độc lập, không fall-through.
-- Dùng switch expression và sealed hierarchy khi muốn compiler hỗ trợ kiểm tra tính exhaustive.
+- Use pattern switch when multiple branches classify a single selector by type and can be expressed with clear pattern cases.
+- Use `when` for secondary conditions tied to pattern variables; do not force conditions into pattern syntax.
+- Preserve the priority order of the legacy chain while complying with case label dominance.
+- Handle null explicitly when needed; `default` does not accept null.
+- Change the selector's evaluation count only after confirming it causes no observable change in behavior.
+- Prefer arrow rules so each branch is independent with no fall-through.
+- Use switch expressions and sealed hierarchies when you want compiler assistance in checking exhaustiveness.
 
-Pattern switch giúp gom logic phân loại vào một cấu trúc dễ đọc và giúp compiler phát hiện một số lỗi về thứ tự hoặc độ bao phủ. Chất lượng của refactor vẫn phụ thuộc vào việc giữ nguyên hợp đồng đầu vào, thứ tự điều kiện, hành vi null và các tác động phụ của chương trình.
+Pattern switch consolidates classification logic into a readable construct and helps the compiler catch certain ordering or coverage errors. The quality of a refactor still depends on preserving the input contract, condition ordering, null behavior, and program side effects.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 21 — §14.11 Switch Statements](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): switch statement, pattern case labels và quy tắc đánh giá.
-- [Java Language Specification, Java SE 21 — §14.11.1.2 Dominance of Case Labels](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.2): quy tắc dominance và thứ tự case label.
-- [Java Language Specification, Java SE 21 — §15.28 Switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28): switch expression, tính exhaustive và kết quả của biểu thức.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): tính năng pattern switch được hoàn thiện trong Java 21, guarded pattern và xử lý null.
-- [Java Language Changes for Java SE 21](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): các thay đổi ngôn ngữ chính thức trong Java 21.
+- [Java Language Specification, Java SE 21 — §14.11 Switch Statements](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): switch statements, pattern case labels, and evaluation rules.
+- [Java Language Specification, Java SE 21 — §14.11.1.2 Dominance of Case Labels](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.2): dominance rules and case label ordering.
+- [Java Language Specification, Java SE 21 — §15.28 Switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28): switch expressions, exhaustiveness, and expression results.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): pattern switch finalized in Java 21, guarded patterns, and null handling.
+- [Java Language Changes for Java SE 21](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): official language changes in Java 21.

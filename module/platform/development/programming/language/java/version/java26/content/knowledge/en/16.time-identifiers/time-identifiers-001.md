@@ -1,31 +1,31 @@
-# Instant.plusSaturating và bài toán vượt giới hạn thời gian
+# Instant.plusSaturating and the Time Range Overflow Problem
 
-Khi cộng một `Duration` vào `Instant`, phép tính có thể vượt miền thời gian mà `Instant` biểu diễn được. Các method thông thường như `plus`, `plusSeconds` hoặc `plusNanos` sẽ ném exception nếu xảy ra tràn số hoặc kết quả vượt giới hạn. Từ **JDK 26**, `Instant.plusSaturating(Duration)` cung cấp cách tính bão hòa: nếu kết quả vượt giới hạn thì trả về `Instant.MIN` hoặc `Instant.MAX`; nếu vẫn nằm trong miền hợp lệ thì trả kết quả cộng bình thường.
+When adding a `Duration` to an `Instant`, the calculation can exceed the time range that `Instant` can represent. Standard methods such as `plus`, `plusSeconds`, or `plusNanos` throw an exception if numeric overflow occurs or the result exceeds the limits. Starting in **JDK 26**, `Instant.plusSaturating(Duration)` provides saturating addition: if the result exceeds the bounds, it returns `Instant.MIN` or `Instant.MAX`; if it remains within the valid range, it returns the normal addition result.
 
-Đây là API Java SE ổn định, không phải preview hay incubator. JDK 27 tiếp tục cung cấp method này. Nó đặc biệt hữu ích khi tính deadline từ thời điểm hiện tại và timeout, hoặc khi ứng dụng cần biểu diễn một thời điểm rất xa trong quá khứ/tương lai mà không để phép cộng làm gián đoạn luồng xử lý.
+This is a final Java SE API, not a preview or incubator feature. JDK 27 continues to provide this method. It is especially useful when computing a deadline from the current instant and a timeout, or when an application needs to represent a point very far in the past or future without letting the addition interrupt the execution flow.
 
-## 1. Instant biểu diễn thời điểm trên timeline
+## 1. Instant Represents a Point on the Timeline
 
-`Instant` đại diện một điểm thời gian trên timeline UTC của Java. Nó lưu hai thành phần:
+`Instant` represents an instantaneous point on Java's UTC timeline. It stores two components:
 
-- Số giây tính từ epoch `1970-01-01T00:00:00Z` bằng `long`.
-- Phần nano giây trong giây hiện tại bằng `int`, luôn từ `0` đến `999_999_999`.
+- The number of seconds from the epoch `1970-01-01T00:00:00Z` as a `long`.
+- The nanosecond-of-second within the current second as an `int`, always from `0` to `999_999_999`.
 
-Miền thời gian của `Instant` rất rộng nhưng vẫn có giới hạn:
+The range of `Instant` is very wide, yet still bounded:
 
-| Hằng số | Giá trị |
+| Constant | Value |
 | --- | --- |
 | `Instant.MIN` | `-1000000000-01-01T00:00:00Z` |
 | `Instant.EPOCH` | `1970-01-01T00:00:00Z` |
 | `Instant.MAX` | `+1000000000-12-31T23:59:59.999999999Z` |
 
-`Instant.MIN` và `Instant.MAX` có thể được dùng như các mốc “rất xa trong quá khứ” và “rất xa trong tương lai”. Chúng không phải giá trị vô hạn theo nghĩa toán học; chúng là hai biên hợp lệ của kiểu `Instant`.
+`Instant.MIN` and `Instant.MAX` can be used as "very far in the past" and "very far in the future" points. They are not infinite values in a mathematical sense; they are the two valid boundaries of the `Instant` type.
 
-`Instant` immutable và thread-safe. Các phép toán như `plus` và `plusSaturating` trả về instance mới, không sửa instance ban đầu.
+`Instant` is immutable and thread-safe. Operations such as `plus` and `plusSaturating` return a new instance without modifying the original instance.
 
-## 2. Vì sao phép cộng thời gian có thể thất bại?
+## 2. Why Can Time Addition Fail?
 
-`Instant.plus(Duration)` thực hiện phép cộng thông thường. Nếu kết quả vượt `Instant.MIN` hoặc `Instant.MAX`, method ném `DateTimeException`. Nếu phép tính số học vượt miền kiểu số, nó có thể ném `ArithmeticException`.
+`Instant.plus(Duration)` performs standard addition. If the result exceeds `Instant.MIN` or `Instant.MAX`, the method throws `DateTimeException`. If the arithmetic calculation overflows the numeric type range, it can throw `ArithmeticException`.
 
 ```java
 import java.time.Duration;
@@ -33,26 +33,26 @@ import java.time.Instant;
 
 Instant almostMax = Instant.MAX.minusSeconds(2);
 
-// Kết quả nằm trong miền hợp lệ.
+// The result stays within the valid range.
 Instant valid = almostMax.plus(Duration.ofSeconds(1));
 
-// Kết quả vượt Instant.MAX nên phép cộng thông thường thất bại.
+// The result exceeds Instant.MAX, so standard addition fails.
 Instant invalid = almostMax.plus(Duration.ofSeconds(10));
 ```
 
-Ví dụ thứ hai ném `DateTimeException`. Trong ứng dụng, exception này có thể xuất hiện khi timeout hoặc thời gian lưu giữ dữ liệu được cấu hình quá lớn, khi cộng một duration lấy từ input bên ngoài, hoặc khi tính toán trên các mốc sentinel như `Instant.MAX`.
+The second example throws `DateTimeException`. In an application, this exception can occur when a timeout or data retention period is configured too large, when adding a duration taken from external input, or when computing on sentinel points such as `Instant.MAX`.
 
-Nếu nghiệp vụ muốn từ chối dữ liệu vượt giới hạn, phép cộng thông thường vẫn phù hợp: exception cho biết giá trị không thể biểu diễn. Nếu nghiệp vụ chấp nhận chặn kết quả tại biên gần nhất, `plusSaturating` phù hợp hơn.
+If the business logic needs to reject out-of-range data, standard addition remains appropriate: the exception indicates that the value cannot be represented. If the business logic accepts clamping the result at the nearest boundary, `plusSaturating` is a better fit.
 
-## 3. plusSaturating hoạt động như thế nào?
+## 3. How Does plusSaturating Work?
 
-Chữ *saturating* có nghĩa là kết quả được giữ ở biên cho phép thay vì tiếp tục vượt biên hoặc ném lỗi do tràn. Quy tắc của `Instant.plusSaturating(Duration)`:
+The word *saturating* means the result is kept at the allowed boundary instead of continuing past the boundary or throwing an error due to overflow. The rules of `Instant.plusSaturating(Duration)`:
 
-- Nếu `this + duration` sớm hơn `Instant.MIN`, trả về `Instant.MIN`.
-- Nếu `this + duration` muộn hơn `Instant.MAX`, trả về `Instant.MAX`.
-- Nếu kết quả nằm trong miền, trả về kết quả tương đương `plus(duration)`.
+- If `this + duration` is earlier than `Instant.MIN`, return `Instant.MIN`.
+- If `this + duration` is later than `Instant.MAX`, return `Instant.MAX`.
+- If the result is within range, return a result equivalent to `plus(duration)`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Duration;
@@ -69,21 +69,21 @@ System.out.println(farFuture.equals(Instant.MAX)); // true
 System.out.println(farPast.equals(Instant.MIN));   // true
 ```
 
-`Duration` có thể dương, âm hoặc bằng zero. Duration âm làm thời điểm lùi về quá khứ; nếu lùi quá `Instant.MIN`, kết quả được chặn tại `Instant.MIN`.
+`Duration` can be positive, negative, or zero. A negative duration moves the point backward into the past; if it goes past `Instant.MIN`, the result is clamped at `Instant.MIN`.
 
-Điểm khác biệt quan trọng: `plusSaturating` không chỉ bắt `DateTimeException` rồi trả về `MAX`. Nó xử lý cả hai hướng vượt biên và cả trường hợp tràn số trong phép cộng. API bảo đảm không ném `ArithmeticException` hoặc `DateTimeException` do numeric overflow hay do kết quả vượt miền `Instant`.
+An important distinction: `plusSaturating` does not merely catch `DateTimeException` and return `MAX`. It handles both directions of out-of-bounds movement as well as numeric overflow during the addition. The API guarantees it will not throw `ArithmeticException` or `DateTimeException` due to numeric overflow or the result exceeding the `Instant` range.
 
-## 4. So sánh plus và plusSaturating
+## 4. Comparing plus and plusSaturating
 
-| Trường hợp | `plus(Duration)` | `plusSaturating(Duration)` |
+| Case | `plus(Duration)` | `plusSaturating(Duration)` |
 | --- | --- | --- |
-| Kết quả nằm trong miền | Trả kết quả | Trả cùng kết quả |
-| Vượt `Instant.MAX` | Ném `DateTimeException` hoặc lỗi tràn số tương ứng | Trả `Instant.MAX` |
-| Sớm hơn `Instant.MIN` | Ném `DateTimeException` hoặc lỗi tràn số tương ứng | Trả `Instant.MIN` |
-| Duration là `null` | Ném `NullPointerException` | Ném `NullPointerException` |
-| Mục tiêu | Phát hiện phép tính không biểu diễn được | Luôn tạo ra một `Instant` trong miền hợp lệ |
+| Result within range | Returns the result | Returns the same result |
+| Exceeds `Instant.MAX` | Throws `DateTimeException` or corresponding overflow error | Returns `Instant.MAX` |
+| Earlier than `Instant.MIN` | Throws `DateTimeException` or corresponding overflow error | Returns `Instant.MIN` |
+| Duration is `null` | Throws `NullPointerException` | Throws `NullPointerException` |
+| Purpose | Detect unrepresentable calculations | Always produce an `Instant` within the valid range |
 
-Ví dụ dùng `plus` khi muốn báo lỗi rõ ràng:
+Example using `plus` when wanting to report an error explicitly:
 
 ```java
 import java.time.Duration;
@@ -100,18 +100,18 @@ try {
 }
 ```
 
-Ví dụ dùng `plusSaturating` khi chấp nhận biên thời gian:
+Example using `plusSaturating` when accepting time boundaries:
 
 ```java
 Instant deadline = start.plusSaturating(timeout);
 schedule(deadline);
 ```
 
-Không nên thay tất cả `plus` bằng `plusSaturating`. Hai method diễn tả hai chính sách nghiệp vụ khác nhau: một bên từ chối kết quả không thể biểu diễn; bên kia chấp nhận giới hạn hóa kết quả.
+Do not replace every `plus` with `plusSaturating`. The two methods express two different business policies: one rejects unrepresentable results; the other accepts clamping the result to bounds.
 
-## 5. Bài toán deadline và timeout
+## 5. The Deadline and Timeout Problem
 
-API note của Java 26 nêu rõ một ứng dụng có thể dùng `plusSaturating` để tính deadline từ một `Instant` và timeout. Đây là tình huống thực tế thường gặp trong HTTP client, job scheduler, cache hoặc quy trình xử lý có hạn chót.
+The Java 26 API note explicitly states that an application can use `plusSaturating` to compute a deadline from an `Instant` and a timeout. This is a common real-world scenario in HTTP clients, job schedulers, caches, or deadline-bound processing workflows.
 
 ```java
 import java.time.Clock;
@@ -136,14 +136,14 @@ final class DeadlineService {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `Clock` cung cấp nguồn thời gian hiện tại.
-2. `Instant.now(clock)` lấy mốc bắt đầu.
-3. `plusSaturating(timeout)` tính deadline mà không để overflow làm hỏng luồng xử lý.
-4. Nếu timeout quá lớn nhưng vẫn là một `Duration` hợp lệ, deadline được chặn ở `Instant.MAX`.
+1. `Clock` provides the current time source.
+2. `Instant.now(clock)` obtains the starting instant.
+3. `plusSaturating(timeout)` computes the deadline without letting overflow break the processing flow.
+4. If the timeout is too large yet still a valid `Duration`, the deadline is clamped at `Instant.MAX`.
 
-Kiểm tra deadline:
+Checking the deadline:
 
 ```java
 static boolean isExpired(Clock clock, Instant deadline) {
@@ -151,11 +151,11 @@ static boolean isExpired(Clock clock, Instant deadline) {
 }
 ```
 
-Với timeout âm, ví dụ đã hết hạn, việc từ chối hay coi như deadline trong quá khứ là chính sách của ứng dụng. Đoạn helper trên chọn từ chối timeout âm để tránh cấu hình sai bị diễn giải âm thầm.
+For negative timeouts—meaning already expired, for example—whether to reject them or treat them as a deadline in the past is an application policy decision. The helper above chooses to reject negative timeouts so misconfigurations are not silently interpreted.
 
-## 6. Kiểm thử thời gian có thể tái lập bằng Clock
+## 6. Reproducible Time Testing with Clock
 
-Không nên buộc unit test phụ thuộc đồng hồ thật. `Instant.now(Clock)` cho phép thay nguồn thời gian bằng `Clock.fixed`, nhờ đó kiểm thử deadline một cách xác định.
+Unit tests should not be tied to the real system clock. `Instant.now(Clock)` allows replacing the time source with `Clock.fixed`, making deadline testing deterministic.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -197,21 +197,21 @@ class DeadlineTest {
 }
 ```
 
-`Clock.fixed` luôn trả cùng một thời điểm, nên test không bị ảnh hưởng bởi thời gian chạy của máy hoặc thời điểm bắt đầu test. Có thể dùng `Clock.offset` để tạo clock dịch chuyển so với một clock khác nếu cần kiểm tra nhiều tình huống.
+`Clock.fixed` always returns the same point in time, so tests are unaffected by machine execution speed or when the test starts. You can use `Clock.offset` to create a clock shifted relative to another clock when testing multiple scenarios.
 
-## 7. Duration cũng có giới hạn riêng
+## 7. Duration Also Has Its Own Limits
 
-`plusSaturating` bảo vệ phép cộng trên `Instant`; nó không làm cho mọi thao tác tạo hoặc biến đổi `Duration` trở nên vô hạn.
+`plusSaturating` protects addition on `Instant`; it does not make every operation that creates or transforms a `Duration` unbounded.
 
-Từ JDK 26, `Duration` có hai hằng biên:
+Starting in JDK 26, `Duration` has two boundary constants:
 
-| Hằng số | Giá trị |
+| Constant | Value |
 | --- | --- |
-| `Duration.MIN` | `Long.MIN_VALUE` giây |
+| `Duration.MIN` | `Long.MIN_VALUE` seconds |
 | `Duration.ZERO` | 0 |
-| `Duration.MAX` | `Long.MAX_VALUE` giây và `999_999_999` nano giây |
+| `Duration.MAX` | `Long.MAX_VALUE` seconds and `999_999_999` nanoseconds |
 
-Ví dụ:
+Example:
 
 ```java
 Instant start = Instant.EPOCH;
@@ -223,43 +223,43 @@ System.out.println(latest.equals(Instant.MAX));   // true
 System.out.println(earliest.equals(Instant.MIN)); // true
 ```
 
-`Duration.MAX` và `Duration.MIN` là các giá trị hợp lệ. Tuy nhiên, việc tạo một duration bằng đơn vị lớn có thể tràn trước khi có `Duration` để truyền vào:
+`Duration.MAX` and `Duration.MIN` are valid values. However, creating a duration using a large unit can overflow before there is a `Duration` to pass in:
 
 ```java
 Duration tooManyDays = Duration.ofDays(Long.MAX_VALUE);
-// ArithmeticException: số ngày không thể chuyển thành số giây trong Duration.
+// ArithmeticException: the number of days cannot be converted to seconds in Duration.
 ```
 
-Phép nhân thủ công cũng có thể tràn trước khi `Duration` được tạo:
+Manual multiplication can also overflow before the `Duration` is created:
 
 ```java
-long seconds = days * 86_400; // Phép nhân long có thể wrap khi overflow.
+long seconds = days * 86_400; // long multiplication can wrap on overflow.
 Duration timeout = Duration.ofSeconds(seconds);
 ```
 
-Nếu phải chuyển đổi thủ công, dùng phép toán có kiểm tra:
+If manual conversion is necessary, use checked arithmetic:
 
 ```java
 long seconds = Math.multiplyExact(days, 86_400);
 Duration timeout = Duration.ofSeconds(seconds);
 ```
 
-Hoặc gọi trực tiếp `Duration.ofDays(days)` để factory kiểm tra giới hạn của `Duration`. `plusSaturating` chỉ bảo vệ phép cộng sau khi một `Duration` hợp lệ đã được tạo; nó không thể khôi phục giá trị dự định sau khi một phép nhân `long` đã wrap.
+Or call `Duration.ofDays(days)` directly so the factory validates the `Duration` limits. `plusSaturating` only protects the addition after a valid `Duration` has been created; it cannot recover the intended value once a `long` multiplication has wrapped.
 
-Tương tự, `Duration.toNanos()` và `Duration.toMillis()` có thể ném `ArithmeticException` nếu tổng thời lượng không vừa kiểu `long` của đơn vị đích. Đừng chuyển một duration rất lớn sang nano giây chỉ để gọi `plusSaturating`; truyền trực tiếp `Duration`.
+Similarly, `Duration.toNanos()` and `Duration.toMillis()` can throw `ArithmeticException` if the total length does not fit in a `long` of the target unit. Do not convert a very large duration to nanoseconds just to call `plusSaturating`; pass the `Duration` directly.
 
-Ví dụ sau dùng một duration lớn nhưng vẫn hợp lệ:
+The following example uses a large yet still valid duration:
 
 ```java
 Duration hugeButValid = Duration.ofSeconds(Long.MAX_VALUE);
 Instant deadline = Instant.now().plusSaturating(hugeButValid);
 ```
 
-`plusSaturating` xử lý được phép cộng này và trả `Instant.MAX`. Nó không thể xử lý lỗi đã xảy ra trong biểu thức tạo `Duration` trước khi method được gọi.
+`plusSaturating` handles this addition and returns `Instant.MAX`. It cannot handle errors that already occurred in the expression constructing the `Duration` before the method was called.
 
-## 8. Duration là thời lượng cố định, không phải khoảng lịch
+## 8. Duration Is a Fixed Amount of Time, Not a Calendar Period
 
-`Duration` đo lượng thời gian theo giây và nano giây. Một ngày trong `Duration` luôn bằng đúng 24 giờ; nó không tự điều chỉnh theo giờ mùa hè (DST) hoặc quy tắc lịch của múi giờ.
+`Duration` measures an amount of time in seconds and nanoseconds. One day in `Duration` is always exactly 24 hours; it does not adjust for Daylight Saving Time (DST) or time zone calendar rules.
 
 ```java
 import java.time.Duration;
@@ -270,56 +270,56 @@ import java.time.ZonedDateTime;
 Instant in24Hours = Instant.now().plusSaturating(Duration.ofDays(1));
 ```
 
-Nếu yêu cầu nghiệp vụ là “cùng giờ địa phương vào ngày mai”, hãy dùng `ZonedDateTime` và phép toán theo lịch:
+If the business requirement is "the same local time tomorrow," use `ZonedDateTime` and calendar arithmetic:
 
 ```java
 ZonedDateTime sameLocalTimeTomorrow =
         ZonedDateTime.now(ZoneId.of("Europe/Paris")).plusDays(1);
 ```
 
-`plusSaturating` nhận `Duration`, không nhận `Period`. Không thay một phép tính theo lịch tháng/ngày bằng một số giây cố định nếu nghiệp vụ phụ thuộc múi giờ hoặc DST.
+`plusSaturating` accepts `Duration`, not `Period`. Do not replace a calendar month/day calculation with a fixed number of seconds when business logic depends on time zones or DST.
 
-## 9. Instant deadline và monotonic timeout là hai khái niệm khác nhau
+## 9. Instant Deadlines and Monotonic Timeouts Are Two Different Concepts
 
-`Instant` biểu diễn thời điểm trên wall clock. Nó phù hợp để lưu deadline, gửi deadline qua API, ghi log hoặc so sánh với một mốc thời gian UTC. Tuy nhiên, đồng hồ hệ thống có thể được điều chỉnh bởi đồng bộ thời gian, quản trị hệ thống hoặc môi trường ảo hóa; Java Time API không yêu cầu clock phải tiến đều hoặc đơn điệu.
+`Instant` represents a point on the wall clock. It is suitable for storing deadlines, sending deadlines across APIs, logging, or comparing against a UTC timestamp. However, the system clock can be adjusted by time synchronization, system administration, or virtualization environments; the Java Time API does not require a clock to advance steadily or monotonically.
 
-Nếu mục tiêu là đo thời lượng đã trôi qua trong một JVM, hãy dùng `System.nanoTime()` thay vì lấy hai `Instant.now()` rồi trừ nhau:
+If the goal is to measure elapsed time within a single JVM, use `System.nanoTime()` instead of taking two `Instant.now()` calls and subtracting them:
 
 ```java
 long startedAt = System.nanoTime();
 long timeoutNanos = Duration.ofSeconds(5).toNanos();
 
-// ... thực hiện công việc ...
+// ... perform work ...
 
 boolean timedOut = System.nanoTime() - startedAt >= timeoutNanos;
 ```
 
-Phép trừ hai giá trị `nanoTime()` là cách so sánh elapsed time an toàn trước overflow của phép cộng mốc tuyệt đối. Không so sánh trực tiếp `System.nanoTime()` với `Instant`, không lưu giá trị `nanoTime()` vào database và không gửi nó sang process/JVM khác: origin của nó chỉ có ý nghĩa trong cùng một JVM instance.
+Subtracting two `nanoTime()` values is the safe way to compare elapsed time against overflow from absolute timestamp addition. Do not compare `System.nanoTime()` directly with `Instant`, do not store `nanoTime()` values in a database, and do not send them to another process/JVM: its origin is only meaningful within the same JVM instance.
 
-Phân biệt mục tiêu:
+Distinguishing the goals:
 
-| Bài toán | Công cụ phù hợp |
+| Problem | Appropriate Tool |
 | --- | --- |
-| Lưu thời điểm sự kiện hoặc deadline UTC | `Instant` |
-| Tính deadline từ một mốc UTC và timeout, có thể vượt biên Instant | `Instant.plusSaturating(Duration)` |
-| Đo thời gian thực thi trong một JVM | `System.nanoTime()` |
-| Tính “ngày mai cùng giờ địa phương” | `ZonedDateTime.plusDays(1)` |
-| Tính số ngày/tháng theo lịch | `Period` hoặc API lịch phù hợp |
+| Storing an event timestamp or UTC deadline | `Instant` |
+| Computing a deadline from a UTC instant and timeout, possibly exceeding Instant bounds | `Instant.plusSaturating(Duration)` |
+| Measuring execution time within a single JVM | `System.nanoTime()` |
+| Computing "tomorrow at the same local time" | `ZonedDateTime.plusDays(1)` |
+| Computing calendar days/months | `Period` or an appropriate calendar API |
 
-`plusSaturating` tạo ra một mốc deadline an toàn trong miền `Instant`; nó không tự lên lịch task, không chờ timeout và không cung cấp đồng hồ đơn điệu.
+`plusSaturating` produces a safe deadline point within the `Instant` range; it does not schedule tasks by itself, wait for timeouts, or provide a monotonic clock.
 
-## 10. Saturation có thể che giấu cấu hình bất thường
+## 10. Saturation Can Hide Abnormal Configuration
 
-Saturation ngăn exception do phép cộng vượt miền, nhưng có thể khiến một timeout sai hoặc cực lớn biến thành `Instant.MAX`. Trong một số hệ thống, điều đó là đúng ý nghĩa “không hết hạn trong miền biểu diễn”; trong hệ thống khác, nó có thể che lỗi cấu hình.
+Saturation prevents exceptions caused by out-of-range addition, but it can turn an invalid or extremely large timeout into `Instant.MAX`. In some systems, that matches the intended meaning of "does not expire within the representable range"; in others, it can mask configuration errors.
 
-Trước khi dùng, hãy quyết định rõ chính sách:
+Before using it, decide the policy explicitly:
 
-- Nếu giá trị vượt giới hạn có nghĩa là “không bao giờ hết hạn”, `Instant.MAX` có thể dùng như sentinel nội bộ.
-- Nếu timeout phải nằm trong giới hạn nghiệp vụ, hãy validate trước khi tính deadline.
-- Nếu dữ liệu được ghi vào database, message broker hoặc hệ thống khác, xác nhận các hệ thống đó có thể lưu/diễn giải `Instant.MAX` hay không. Nhiều kiểu timestamp bên ngoài có miền nhỏ hơn Java `Instant` rất nhiều.
-- Nếu cần phân biệt “không có deadline” với “deadline cực xa”, dùng kiểu dữ liệu rõ ràng như `Optional<Instant>` hoặc một domain type thay vì ngầm quy ước `Instant.MAX`.
+- If an out-of-range value means "never expires," `Instant.MAX` can be used as an internal sentinel.
+- If the timeout must stay within business limits, validate it before computing the deadline.
+- If the data is written to a database, message broker, or external system, verify whether those systems can store/interpret `Instant.MAX`. Many external timestamp types have a much smaller range than Java's `Instant`.
+- If you need to distinguish "no deadline" from "extremely distant deadline," use an explicit data type such as `Optional<Instant>` or a domain type instead of relying on an implicit `Instant.MAX` convention.
 
-Ví dụ validate giới hạn nghiệp vụ:
+Example validating business bounds:
 
 ```java
 import java.time.Clock;
@@ -340,34 +340,34 @@ static Instant createDeadline(Clock clock, Duration timeout) {
 }
 ```
 
-Trong ví dụ, `plusSaturating` vẫn bảo vệ phép cộng, còn validation đảm bảo giá trị đầu vào phù hợp với nghiệp vụ. Hai việc này giải quyết hai vấn đề khác nhau.
+In this example, `plusSaturating` still guards the addition, while validation ensures the input value satisfies business constraints. These two checks solve two different problems.
 
-## 11. Trạng thái API và điều kiện sử dụng
+## 11. API Status and Conditions of Use
 
-| JDK | Trạng thái `Instant.plusSaturating(Duration)` | Cách sử dụng |
+| JDK | Status of `Instant.plusSaturating(Duration)` | How to Use |
 | --- | --- | --- |
-| JDK 25 trở xuống | Chưa có method này | Dùng `plus(Duration)` và xử lý exception hoặc tự áp dụng chính sách biên phù hợp |
-| JDK 26 | API Java SE final, `Since: 26` | Gọi trực tiếp, không cần preview flag |
-| JDK 27 | Tiếp tục là API Java SE final | Gọi trực tiếp, không cần preview flag |
+| JDK 25 and earlier | Method does not exist | Use `plus(Duration)` and handle exceptions or apply an appropriate boundary policy |
+| JDK 26 | Final Java SE API, `Since: 26` | Call directly; no preview flag needed |
+| JDK 27 | Continues as a final Java SE API | Call directly; no preview flag needed |
 
-`Instant.plusSaturating` thuộc module `java.base`, package `java.time`. Không cần `--enable-preview` hoặc `--add-modules`. Khi dự án vẫn phải hỗ trợ JDK 25 trở xuống, không thể biên dịch source gọi method này trực tiếp với `--release 25`; cần giữ một implementation tương thích riêng hoặc đặt baseline JDK tối thiểu là 26.
+`Instant.plusSaturating` belongs to module `java.base`, package `java.time`. Neither `--enable-preview` nor `--add-modules` is needed. When a project must still support JDK 25 or earlier, source code calling this method directly cannot be compiled with `--release 25`; you must maintain a separate compatibility implementation or set the minimum JDK baseline to 26.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `Instant.plus(Duration)` có thể ném `DateTimeException` khi vượt `Instant.MIN/MAX` hoặc `ArithmeticException` khi phép tính số học tràn.
-- `Instant.plusSaturating(Duration)` có từ JDK 26; vượt biên thì trả `Instant.MIN` hoặc `Instant.MAX`, còn trong biên thì cho kết quả như `plus`.
-- `plusSaturating` chấp nhận duration âm; duration âm quá lớn sẽ bị chặn ở `Instant.MIN`.
-- API không ném `ArithmeticException` hoặc `DateTimeException` do overflow/range của phép cộng, nhưng vẫn yêu cầu `Duration` khác `null`.
-- `Duration.MIN` và `Duration.MAX` có từ JDK 26; tạo hoặc chuyển đổi duration vẫn có thể overflow trước khi gọi `plusSaturating`.
-- `Duration.ofDays(1)` là đúng 24 giờ; không thay thế phép cộng theo lịch/múi giờ.
-- Dùng `Instant` cho mốc deadline có thể lưu/truyền; dùng `System.nanoTime()` cho đo elapsed timeout trong cùng JVM.
-- Saturation là chính sách giới hạn hóa kết quả, không thay thế validation đầu vào hoặc kiểm tra khả năng lưu timestamp của hệ thống ngoài.
-- API final trong JDK 26/27, không cần preview flag.
+- `Instant.plus(Duration)` can throw `DateTimeException` when exceeding `Instant.MIN/MAX` or `ArithmeticException` on arithmetic overflow.
+- `Instant.plusSaturating(Duration)` is available from JDK 26; out-of-bounds results return `Instant.MIN` or `Instant.MAX`, while in-range results match `plus`.
+- `plusSaturating` accepts negative durations; overly large negative durations are clamped at `Instant.MIN`.
+- The API does not throw `ArithmeticException` or `DateTimeException` due to addition overflow/range errors, though it still requires a non-`null` `Duration`.
+- `Duration.MIN` and `Duration.MAX` are available from JDK 26; creating or converting a duration can still overflow before `plusSaturating` is called.
+- `Duration.ofDays(1)` is exactly 24 hours; it does not replace calendar/time-zone addition.
+- Use `Instant` for storable/transmittable deadline points; use `System.nanoTime()` for measuring elapsed timeouts within the same JVM.
+- Saturation is a result-bounding policy, not a substitute for input validation or checking external systems' timestamp storage capacity.
+- Final API in JDK 26/27; no preview flag required.
 
-## Tài liệu tham khảo
+## References
 
-- [Instant, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html) — `plusSaturating`, `Instant.MIN/MAX`, hành vi overflow của `plus`.
-- [Instant, Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html) — xác nhận API tiếp tục có trong JDK 27.
-- [Duration, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html) — giới hạn `Duration.MIN/MAX`, tạo duration và overflow khi chuyển đổi đơn vị.
-- [System.nanoTime(), Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#nanoTime()) — đo elapsed time và cách so sánh timeout tránh overflow.
-- [Clock, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html) — clock có thể không đơn điệu; `Clock.fixed` và nguồn thời gian có thể thay thế khi kiểm thử.
+- [Instant, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html) — `plusSaturating`, `Instant.MIN/MAX`, overflow behavior of `plus`.
+- [Instant, Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html) — confirms the API remains available in JDK 27.
+- [Duration, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html) — `Duration.MIN/MAX` bounds, duration creation, and unit conversion overflow.
+- [System.nanoTime(), Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#nanoTime()) — measuring elapsed time and comparing timeouts to avoid overflow.
+- [Clock, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html) — clocks may be non-monotonic; `Clock.fixed` and replaceable time sources for testing.

@@ -1,41 +1,41 @@
-# BodyHandler phù hợp với văn bản, tệp và dữ liệu truyền luồng
+# Choosing the Right BodyHandler for Text, Files, and Streaming Data
 
-Khi gửi request bằng `java.net.http.HttpClient`, bạn phải chọn một `BodyHandler<T>` để quyết định cách nhận response body. Lựa chọn này ảnh hưởng trực tiếp đến kiểu dữ liệu của `HttpResponse<T>`, thời điểm response được trả về, lượng bộ nhớ sử dụng và cách giải phóng tài nguyên.
+When sending a request with `java.net.http.HttpClient`, you must choose a `BodyHandler<T>` to decide how the response body is received. This choice directly determines the type of `HttpResponse<T>`, when the response is returned, memory usage, and how resources are released.
 
-Với response nhỏ như JSON hoặc thông báo lỗi, đọc thành `String` thường tiện nhất. Với nội dung nhị phân hoặc tệp lớn, ghi trực tiếp ra file hoặc đọc theo luồng giúp tránh giữ toàn bộ nội dung trong heap. Với dữ liệu dạng dòng hoặc luồng byte cần xử lý liên tục, dùng các handler streaming để tiêu thụ dữ liệu khi nó đến.
+For small responses such as JSON or error messages, reading into a `String` is usually most convenient. For binary content or large files, writing directly to a file or reading as a stream avoids holding the entire payload in heap memory. For line-delimited data or byte streams requiring continuous processing, use streaming handlers to consume data as it arrives.
 
-## 1. BodyHandler và BodySubscriber làm gì?
+## 1. What Do BodyHandler and BodySubscriber Do?
 
-`BodyHandler<T>` nhận thông tin ban đầu của response, gồm status và headers, rồi chọn một `BodySubscriber<T>`. Subscriber nhận các phần dữ liệu dạng `ByteBuffer` theo thứ tự và chuyển chúng thành kiểu `T` mà chương trình cần. Các lớp tiện ích `HttpResponse.BodyHandlers` và `HttpResponse.BodySubscribers` cung cấp sẵn những cách xử lý phổ biến.
+`BodyHandler<T>` receives the initial response metadata—consisting of status and headers—and selects a `BodySubscriber<T>`. The subscriber receives chunks of data as `ByteBuffer`s in order and converts them into the type `T` needed by the program. The utility classes `HttpResponse.BodyHandlers` and `HttpResponse.BodySubscribers` provide built-in implementations for common cases.
 
-Kiểu `T` quyết định cách sử dụng `response.body()`:
+The type `T` determines how `response.body()` is used:
 
-- `String`, `byte[]` hoặc `Path`: body được tích lũy hoặc ghi xong trước khi response hoàn tất.
-- `InputStream`, `Stream<String>` hoặc `Flow.Publisher`: response có thể được trả về ngay sau khi nhận headers; chương trình tiếp tục tiêu thụ body sau đó.
+- `String`, `byte[]`, or `Path`: the body is accumulated or completely written before the response completes.
+- `InputStream`, `Stream<String>`, or `Flow.Publisher`: the response may be returned as soon as headers are received; the program continues consuming the body afterward.
 
-Các handler dựng sẵn như `ofString()` và `ofFile()` không tự kiểm tra mã trạng thái HTTP. Nếu server trả `404` hoặc `500`, body lỗi vẫn được xử lý theo handler đã chọn. Khi cần hành vi khác nhau theo status hoặc headers, hãy tự tạo `BodyHandler` bằng lambda nhận `ResponseInfo`.
+Built-in handlers such as `ofString()` and `ofFile()` do not check HTTP status codes automatically. If the server returns `404` or `500`, the error body is still processed by the chosen handler. When different behavior is needed based on status or headers, write a custom `BodyHandler` using a lambda that accepts `ResponseInfo`.
 
-## 2. Chọn handler theo loại dữ liệu
+## 2. Choosing a Handler by Data Type
 
-| Loại response | Handler phù hợp | Đặc điểm và lưu ý |
+| Response Type | Recommended Handler | Characteristics and Notes |
 |---|---|---|
-| JSON, XML, văn bản nhỏ | `BodyHandlers.ofString()` | Dễ parse; giữ toàn bộ body trong bộ nhớ |
-| Văn bản cần charset xác định | `BodyHandlers.ofString(charset)` | Chủ động chọn bộ mã ký tự |
-| Tệp nhị phân nhỏ | `BodyHandlers.ofByteArray()` | Tiện xử lý bytes; bộ nhớ tăng theo kích thước body |
-| Tải thẳng xuống tệp | `BodyHandlers.ofFile(path)` | Ghi body ra file, không cần gom cả file vào heap |
-| Tệp có tên do server cung cấp | `BodyHandlers.ofFileDownload(directory)` | Lấy filename từ `Content-Disposition`; phải xem filename là dữ liệu không đáng tin cậy |
-| Dữ liệu văn bản dạng dòng | `BodyHandlers.ofLines()` | Đọc từng dòng; phải đóng `Stream` |
-| Dữ liệu cần xử lý theo khối byte | `BodyHandlers.ofInputStream()` | Đọc từng phần qua `InputStream`; phải đóng stream |
-| Luồng byte theo Flow API | `BodyHandlers.ofPublisher()` | Có backpressure; chỉ được subscribe một lần và phải tiêu thụ hoặc hủy subscription |
-| Không cần body | `BodyHandlers.discarding()` | Bỏ qua body, vẫn nhận status và headers |
+| JSON, XML, small text | `BodyHandlers.ofString()` | Easy to parse; holds the entire body in memory |
+| Text requiring an explicit charset | `BodyHandlers.ofString(charset)` | Explicitly selects the character encoding |
+| Small binary file | `BodyHandlers.ofByteArray()` | Convenient byte handling; memory grows with body size |
+| Download directly to a file | `BodyHandlers.ofFile(path)` | Writes body to file without buffering the entire file in heap |
+| File with server-provided name | `BodyHandlers.ofFileDownload(directory)` | Extracts filename from `Content-Disposition`; treat the filename as untrusted input |
+| Line-oriented text data | `BodyHandlers.ofLines()` | Reads line by line; must close the `Stream` |
+| Data requiring byte-chunk processing | `BodyHandlers.ofInputStream()` | Reads incrementally via `InputStream`; must close the stream |
+| Byte stream using the Flow API | `BodyHandlers.ofPublisher()` | Provides backpressure; may be subscribed to only once and must be consumed or canceled |
+| Body not needed | `BodyHandlers.discarding()` | Discards body while still receiving status and headers |
 
-Không dùng `ofString()` hoặc `ofByteArray()` cho file lớn chỉ vì cách gọi ngắn hơn. Hai handler này phải giữ toàn bộ nội dung trước khi trả body; một response lớn có thể gây tăng heap hoặc `OutOfMemoryError`.
+Do not use `ofString()` or `ofByteArray()` for large files simply because the call is shorter. Both handlers must retain the entire content before returning the body; a large response can inflate the heap or cause an `OutOfMemoryError`.
 
-## 3. Nhận văn bản và JSON
+## 3. Receiving Text and JSON
 
-### 3.1. Dùng charset theo response
+### 3.1. Using the Response Charset
 
-`BodyHandlers.ofString()` đọc charset từ header `Content-Type`. Nếu header không có charset hoặc charset không được hỗ trợ, handler dùng UTF-8. Nếu giao thức của API quy định rõ UTF-8, có thể khai báo tường minh để code thể hiện đúng hợp đồng:
+`BodyHandlers.ofString()` reads the charset from the `Content-Type` header. If the header omits a charset or specifies an unsupported one, the handler falls back to UTF-8. If the API protocol explicitly mandates UTF-8, you can declare it explicitly so the code reflects the contract:
 
 ```java
 import java.net.URI;
@@ -61,11 +61,11 @@ if (response.statusCode() < 200 || response.statusCode() >= 300) {
 String json = response.body();
 ```
 
-Chọn charset tường minh chỉ khi nó phù hợp với giao thức của endpoint. Nếu server trả văn bản theo charset khác, ép UTF-8 sẽ làm sai nội dung. Với JSON trao đổi giữa các hệ thống, UTF-8 là lựa chọn tương thích phổ biến và nên được ghi rõ trong hợp đồng API.
+Specify an explicit charset only when it matches the endpoint's protocol. If the server returns text in a different charset, forcing UTF-8 will corrupt the content. For JSON exchanged between systems, UTF-8 is the standard interoperable choice and should be stated clearly in the API contract.
 
-### 3.2. Giới hạn kích thước response
+### 3.2. Limiting Response Size
 
-Một response văn bản nhỏ có thể trở thành response rất lớn do lỗi server, dữ liệu bất thường hoặc endpoint bị lạm dụng. Từ JDK 25, `BodyHandlers.limiting(downstreamHandler, capacity)` giới hạn số byte body được chuyển đến handler bên dưới. Nếu số byte vượt giới hạn, quá trình xử lý body kết thúc bằng `IOException`.
+An expected small text response can turn into a very large response due to server bugs, malformed data, or endpoint abuse. Since JDK 25, `BodyHandlers.limiting(downstreamHandler, capacity)` bounds the number of body bytes forwarded to the downstream handler. If the byte count exceeds the limit, body processing terminates with an `IOException`.
 
 ```java
 long maxJsonBytes = 2L * 1024 * 1024;
@@ -81,11 +81,11 @@ if (response.statusCode() < 200 || response.statusCode() >= 300) {
 }
 ```
 
-Giới hạn này áp dụng cho byte body thực tế được nhận, kể cả khi server không gửi `Content-Length` hoặc giá trị header không đáng tin cậy. Có thể kiểm tra thêm `Content-Length` để từ chối sớm, nhưng không nên chỉ dựa vào header đó. `limiting` là API chính thức từ JDK 25, có sẵn trên JDK 26 và không cần bật preview.
+This limit applies to the actual body bytes received, even when the server omits `Content-Length` or sends an unreliable header value. You can also check `Content-Length` to fail fast, but do not rely solely on that header. `limiting` is a standard API since JDK 25, available in JDK 26 without preview flags.
 
-### 3.3. Đọc văn bản theo từng dòng
+### 3.3. Reading Text Line by Line
 
-Khi xử lý log, NDJSON hoặc một response văn bản dài được phân tách theo dòng, `ofLines()` trả về `Stream<String>`. Response có thể được trả về trước khi toàn bộ body đến nơi, nên chương trình đọc các dòng dần dần thay vì tạo một `String` lớn.
+When processing logs, NDJSON, or a long line-delimited text response, `ofLines()` returns a `Stream<String>`. The response may return before the entire body arrives, allowing the program to read lines incrementally rather than allocating one huge `String`.
 
 ```java
 import java.util.stream.Stream;
@@ -104,13 +104,13 @@ try (Stream<String> lines = response.body()) {
 }
 ```
 
-`ofLines()` dùng charset theo quy tắc của `ofString()` và tách dòng theo cách tương tự `BufferedReader.readLine()`. Phải đọc stream đến hết hoặc đóng nó. Nếu dừng sớm mà không đóng, request và tài nguyên kết nối có thể chưa được giải phóng; kết nối cũng có thể không tái sử dụng được.
+`ofLines()` determines the charset using the same rules as `ofString()` and splits lines similarly to `BufferedReader.readLine()`. You must read the stream to completion or close it. Stopping early without closing can leave the request and connection resources unreleased and prevent connection reuse.
 
-## 4. Ghi response trực tiếp ra tệp
+## 4. Writing the Response Directly to a File
 
-### 4.1. Dùng ofFile cho file nhị phân hoặc file lớn
+### 4.1. Using ofFile for Binary or Large Files
 
-`BodyHandlers.ofFile(path)` ghi body vào file và trả `HttpResponse<Path>`. Cách gọi mặc định tương đương `ofFile(path, CREATE, WRITE)`. Nếu ghi đè file đã có và muốn loại bỏ phần đuôi còn sót lại từ file cũ, hãy truyền thêm `TRUNCATE_EXISTING`:
+`BodyHandlers.ofFile(path)` writes the body to a file and returns `HttpResponse<Path>`. The default call is equivalent to `ofFile(path, CREATE, WRITE)`. When overwriting an existing file and needing to remove trailing bytes left over from the older file, explicitly pass `TRUNCATE_EXISTING`:
 
 ```java
 import java.nio.file.Files;
@@ -150,13 +150,13 @@ try {
 }
 ```
 
-Ví dụ giới hạn file tải xuống ở 50 MiB. Nếu vượt giới hạn, handler ném `IOException`. Body được ghi vào file tạm; chỉ sau khi response hoàn tất và status hợp lệ, chương trình mới chuyển file tạm sang file đích. Nếu hệ thống file hỗ trợ atomic move, người đọc sẽ không thấy trạng thái file đích bị ghi dở. Khối `finally` xóa file tạm khi có lỗi.
+This example caps the downloaded file at 50 MiB. Exceeding the limit causes the handler to throw `IOException`. The body is written to a temporary file; only after the response finishes with a valid status does the program move the temporary file to the target path. If the filesystem supports atomic moves, readers will never observe a partially written target file. The `finally` block deletes the temporary file on error.
 
-Lưu ý: ví dụ trên dùng `ofFile` trực tiếp nên body lỗi HTTP cũng có thể được ghi vào file trước khi code kiểm tra status. Nếu muốn bỏ body của response lỗi và chỉ mở file khi status thành công, hãy chọn `BodySubscriber` dựa trên `ResponseInfo` như ví dụ tiếp theo.
+Note: because this example uses `ofFile` directly, an HTTP error body may also be written to the file before the code checks the status. If you want to discard error response bodies and open a file only on a successful status, select the `BodySubscriber` based on `ResponseInfo` as shown next.
 
-### 4.2. Chọn subscriber theo status trước khi ghi file
+### 4.2. Selecting a Subscriber by Status Before Writing a File
 
-`BodyHandler` được gọi sau khi nhận status và headers, trước khi xử lý body. Ta có thể trả về subscriber ghi file khi status thành công, hoặc subscriber bỏ qua body khi server trả lỗi. Cách này còn cho phép đặt giới hạn byte ngay tại subscriber:
+`BodyHandler` is invoked after receiving the status and headers, before body processing begins. You can return a file-writing subscriber on a success status or a discarding subscriber when the server returns an error. This approach also lets you apply a byte limit directly on the subscriber:
 
 ```java
 import java.io.IOException;
@@ -179,7 +179,7 @@ HttpResponse<Path> response = client.send(request, info -> {
                 100L * 1024 * 1024);
     }
 
-    // Vẫn nhận status và headers, nhưng bỏ qua body lỗi.
+    // Still receives status and headers, while discarding the error body.
     return HttpResponse.BodySubscribers.replacing(target);
 });
 
@@ -188,19 +188,19 @@ if (response.statusCode() < 200 || response.statusCode() >= 300) {
 }
 ```
 
-Đây là ví dụ tập trung vào cách chọn subscriber. Khi thay file quan trọng, hãy dùng file tạm và bước move sau khi tải thành công thay vì ghi thẳng vào file đích. Nếu server gửi `Content-Length`, có thể kiểm tra trước để từ chối file quá lớn; `limiting` vẫn là lớp bảo vệ chính vì nó đếm số byte thực sự được chuyển tới subscriber.
+This example focuses on subscriber selection. When replacing important files, write to a temporary file and move it after a successful download instead of writing directly to the target file. If the server sends `Content-Length`, you can inspect it upfront to reject oversized files; `limiting` remains the primary safeguard because it counts the actual bytes delivered to the subscriber.
 
-### 4.3. Dùng tên file từ Content-Disposition
+### 4.3. Using Filenames from Content-Disposition
 
-`BodyHandlers.ofFileDownload(directory)` lưu response trong thư mục chỉ định và lấy tên file từ header `Content-Disposition`. Header phải khai báo kiểu `attachment` và tham số `filename`. API chỉ dùng thành phần tên cuối cùng nếu filename chứa nhiều thành phần đường dẫn, nhưng tên file vẫn do server kiểm soát.
+`BodyHandlers.ofFileDownload(directory)` saves the response in the specified directory using the filename from the `Content-Disposition` header. The header must declare type `attachment` and a `filename` parameter. The API takes only the final path component if the filename contains multiple path segments, yet the filename is still server-controlled.
 
-Chỉ dùng handler này khi ứng dụng chấp nhận tên do server đề xuất. Kiểm tra thư mục đích, quyền ghi, loại file và chính sách ghi đè; nếu cần tên file cố định hoặc quy tắc đặt tên riêng, dùng `ofFile(path)` với đường dẫn do ứng dụng quyết định. Không ghép filename từ response vào một đường dẫn tùy ý mà chưa kiểm tra.
+Use this handler only when the application accepts server-suggested names. Verify the destination directory, write permissions, file type, and overwrite policy; if you need a fixed filename or custom naming rules, use `ofFile(path)` with an application-controlled path. Never concatenate a filename from a response into an arbitrary path without validation.
 
-## 5. Xử lý dữ liệu truyền luồng
+## 5. Processing Streaming Data
 
-### 5.1. ofInputStream cho xử lý theo khối byte
+### 5.1. ofInputStream for Byte-Chunk Processing
 
-`BodyHandlers.ofInputStream()` trả `HttpResponse<InputStream>` ngay khi headers đã được nhận. Body tiếp tục được đọc khi chương trình gọi `read()`. Điều này hữu ích khi muốn chuyển dữ liệu theo từng khối sang bộ giải mã, parser, bộ ghi file hoặc một pipeline xử lý khác.
+`BodyHandlers.ofInputStream()` returns `HttpResponse<InputStream>` as soon as headers are received. The body is then read as the program calls `read()`. This is useful when passing data chunk by chunk to a decoder, parser, file writer, or another processing pipeline.
 
 ```java
 import java.io.InputStream;
@@ -239,11 +239,11 @@ try (InputStream body = response.body();
 }
 ```
 
-Vòng lặp chỉ giữ một buffer nhỏ trong bộ nhớ. Thay `output.write(...)` bằng xử lý chunk phù hợp nếu dữ liệu cần được giải mã hoặc phân tích trực tiếp. Luôn đóng `InputStream`, kể cả khi xử lý lỗi hoặc dừng sớm. Đóng stream trước khi đọc đến EOF có thể làm kết nối hiện tại bị đóng thay vì tái sử dụng.
+The loop keeps only a small buffer in memory. Replace `output.write(...)` with appropriate chunk processing if the data needs to be decoded or parsed inline. Always close the `InputStream`, even when handling errors or stopping early. Closing the stream before reaching EOF may cause the underlying connection to be closed instead of reused.
 
-### 5.2. ofPublisher cho Flow API và backpressure
+### 5.2. ofPublisher for Flow API and Backpressure
 
-Khi cần tích hợp với pipeline reactive hoặc muốn kiểm soát số lượng chunk được yêu cầu, `BodyHandlers.ofPublisher()` trả về `Flow.Publisher<List<ByteBuffer>>`:
+When integrating with a reactive pipeline or needing explicit control over how many chunks are requested, `BodyHandlers.ofPublisher()` returns a `Flow.Publisher<List<ByteBuffer>>`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -262,19 +262,19 @@ Flow.Publisher<List<ByteBuffer>> publisher = response.body();
 publisher.subscribe(mySubscriber);
 ```
 
-`mySubscriber` là một `Flow.Subscriber<List<ByteBuffer>>` do ứng dụng cài đặt. Subscriber nhận `Subscription` trong `onSubscribe`, gọi `request(n)` khi sẵn sàng xử lý thêm dữ liệu, xử lý từng danh sách buffer trong `onNext`, rồi hoàn tất ở `onComplete` hoặc xử lý lỗi ở `onError`. Cơ chế `request(n)` là backpressure: consumer điều tiết lượng dữ liệu mà publisher gửi tiếp.
+`mySubscriber` is an application-implemented `Flow.Subscriber<List<ByteBuffer>>`. The subscriber receives a `Subscription` in `onSubscribe`, calls `request(n)` when ready to process more data, handles each buffer list in `onNext`, and finishes in `onComplete` or handles errors in `onError`. The `request(n)` mechanism provides backpressure: the consumer regulates how much data the publisher delivers next.
 
-Publisher từ `ofPublisher()` chỉ được subscribe một lần. Phải subscribe và yêu cầu dữ liệu đến khi hoàn tất, hoặc gọi `cancel()` nếu không thể tiếp tục. Nếu không, request có thể vẫn mở và tài nguyên của client chưa được giải phóng. Nếu chỉ cần đọc byte theo cách tuần tự, `ofInputStream()` thường đơn giản hơn.
+The publisher returned by `ofPublisher()` can be subscribed to only once. You must subscribe and request data until completion, or call `cancel()` if unable to continue. Otherwise, the request may remain open and client resources will not be released. If you only need sequential byte reading, `ofInputStream()` is usually simpler.
 
-### 5.3. Chuyển dữ liệu văn bản theo dòng tới Flow Subscriber
+### 5.3. Forwarding Line-Delimited Text to a Flow Subscriber
 
-Nếu nguồn là văn bản dạng dòng, có thể dùng `BodyHandlers.fromLineSubscriber(subscriber)` để adapter body thành các chuỗi dòng. Handler này phù hợp với bộ phân tích log hoặc bộ xử lý NDJSON đã cài đặt `Flow.Subscriber<String>`. Khi dùng overload có `finisher`, giá trị trả về của hàm finisher trở thành `response.body()` sau khi subscriber hoàn tất.
+If the source is line-delimited text, you can use `BodyHandlers.fromLineSubscriber(subscriber)` to adapt the body into line strings. This handler fits log analyzers or NDJSON processors that already implement `Flow.Subscriber<String>`. With the overload taking a `finisher`, the finisher function's return value becomes `response.body()` after the subscriber completes.
 
-Không dùng `BodyHandlers.ofByteArrayConsumer()` cho consumer xử lý chậm hoặc cần backpressure: API này không flow-controlled, nên consumer phải xử lý kịp lượng dữ liệu được chuyển tới. Với xử lý bất đồng bộ cần điều tiết tốc độ, chọn `ofPublisher()` hoặc tự cài đặt `BodySubscriber` có kiểm soát demand.
+Do not use `BodyHandlers.ofByteArrayConsumer()` for slow consumers or when backpressure is needed: this API is not flow-controlled, so the consumer must keep up with the incoming data rate. For asynchronous processing requiring rate control, choose `ofPublisher()` or implement a custom demand-controlled `BodySubscriber`.
 
-## 6. Tạo BodyHandler tùy chỉnh
+## 6. Creating a Custom BodyHandler
 
-Một `BodyHandler` tùy chỉnh hữu ích khi cần kết hợp nhiều điều kiện: status code, content type, content length hoặc chính sách dung lượng. Ví dụ dưới đây nhận response JSON thành `String` khi status thành công; với response lỗi, body bị bỏ qua. Cả hai nhánh đều có giới hạn byte:
+A custom `BodyHandler` is useful when combining multiple conditions: status code, content type, content length, or size limits. The example below reads a JSON response into a `String` on success; for error responses, the body is discarded. Both branches enforce a byte limit:
 
 ```java
 import java.io.IOException;
@@ -314,33 +314,33 @@ if (response.body().isEmpty()) {
 }
 ```
 
-Trong hệ thống thực tế, kiểm tra `Content-Type` nên xử lý cả tham số như `charset` và các media type JSON có hậu tố `+json` nếu API cho phép. Đoạn code minh họa nguyên tắc chọn subscriber; việc parse JSON vẫn cần thư viện JSON và xử lý lỗi riêng. Nếu endpoint hợp lệ có thể trả JSON rỗng, hãy phân biệt trường hợp đó với việc body bị bỏ qua bằng kiểu kết quả hoặc trạng thái riêng thay vì kiểm tra `isEmpty()`.
+In production systems, `Content-Type` inspection should account for parameters such as `charset` and `+json` suffix media types if the API allows them. This snippet illustrates subscriber selection; JSON parsing still requires a JSON library and dedicated error handling. If a valid endpoint may return an empty JSON body, distinguish that case from a discarded body using a dedicated result type or state rather than checking `isEmpty()`.
 
-## 7. Những lỗi thường gặp và cách tránh
+## 7. Common Mistakes and How to Avoid Them
 
-- **Đọc file lớn bằng `ofByteArray()` hoặc `ofString()`.** Dùng `ofFile()`, `ofInputStream()` hoặc `ofPublisher()` để giới hạn bộ nhớ.
-- **Quên đóng stream.** Đóng `InputStream` hoặc `Stream<String>` bằng try-with-resources; với publisher, tiêu thụ đến hết hoặc cancel subscription.
-- **Giả định handler tự kiểm tra status.** Handler dựng sẵn nhận body ở mọi status. Kiểm tra `statusCode()` hoặc tự chọn subscriber từ `ResponseInfo`.
-- **Ghi đè file nhưng thiếu `TRUNCATE_EXISTING`.** File mới ngắn hơn file cũ có thể còn dữ liệu đuôi. Truyền rõ `CREATE`, `WRITE`, `TRUNCATE_EXISTING` khi muốn thay thế nội dung.
-- **Không giới hạn body.** Dùng `BodyHandlers.limiting()` cho văn bản, stream hoặc file có kích thước tối đa đã biết.
-- **Tin filename từ server.** `Content-Disposition` là dữ liệu bên ngoài; kiểm tra tên file và thư mục đích.
-- **Xử lý chunk quá chậm hoặc giữ quá nhiều chunk.** Với Flow API, chỉ `request(n)` khi consumer sẵn sàng; tránh giữ các buffer không cần thiết.
-- **Tạo `HttpClient` mới cho mỗi request.** Tái sử dụng một client để tận dụng cấu hình và connection pool của client.
+- **Reading large files with `ofByteArray()` or `ofString()`.** Use `ofFile()`, `ofInputStream()`, or `ofPublisher()` to bound memory usage.
+- **Forgetting to close streams.** Close `InputStream` or `Stream<String>` with try-with-resources; for publishers, consume to completion or cancel the subscription.
+- **Assuming handlers automatically validate status codes.** Built-in handlers accept bodies for all statuses. Check `statusCode()` or select the subscriber dynamically from `ResponseInfo`.
+- **Overwriting files without `TRUNCATE_EXISTING`.** A shorter new file may leave trailing data from the old file. Explicitly pass `CREATE`, `WRITE`, and `TRUNCATE_EXISTING` when replacing content.
+- **Leaving bodies unbounded.** Use `BodyHandlers.limiting()` for text, streams, or files with a known maximum size.
+- **Trusting server filenames.** `Content-Disposition` is external data; validate filenames and target directories.
+- **Processing chunks too slowly or retaining too many chunks.** With the Flow API, call `request(n)` only when the consumer is ready; avoid holding unnecessary buffers.
+- **Creating a new `HttpClient` per request.** Reuse a single client to benefit from its configuration and connection pool.
 
-## 8. Quy tắc chọn nhanh cho Java 26
+## 8. Quick Selection Rules for Java 26
 
-| Tình huống | Lựa chọn khuyến nghị |
+| Scenario | Recommended Choice |
 |---|---|
-| REST API trả JSON nhỏ | `ofString(UTF_8)` kết hợp giới hạn dung lượng và kiểm tra status |
-| JSON hoặc văn bản có thể lớn, cần parse theo dòng | `ofLines()` và đóng stream |
-| Download file lớn | `ofFile()` hoặc `ofInputStream()` với giới hạn byte; dùng file tạm nếu cần bảo toàn file đích |
-| Chuyển byte sang parser hoặc pipeline reactive | `ofPublisher()` và `Flow.Subscriber` có backpressure |
-| Response không cần nội dung | `discarding()` |
-| Cần chọn cách đọc theo status/header | Custom `BodyHandler` nhận `ResponseInfo` |
+| REST API returning small JSON | `ofString(UTF_8)` combined with size limiting and status checks |
+| Potentially large JSON or text requiring line-by-line parsing | `ofLines()` and closing the stream |
+| Large file downloads | `ofFile()` or `ofInputStream()` with byte limiting; use a temporary file to protect the target file |
+| Passing bytes to a parser or reactive pipeline | `ofPublisher()` and `Flow.Subscriber` with backpressure |
+| Response content not needed | `discarding()` |
+| Choosing read strategy by status/headers | Custom `BodyHandler` receiving `ResponseInfo` |
 
-`HttpClient`, `BodyHandler` và `BodySubscriber` là API chuẩn từ JDK 11; từng handler cụ thể được bổ sung theo các bản JDK khác nhau. `BodyHandlers.limiting()` và `BodySubscribers.limiting()` là API chuẩn từ JDK 25. Trên JDK 26, các API được giới thiệu trong bài không cần `--enable-preview` hoặc module incubator. Chọn handler theo kích thước và cách tiêu thụ body sẽ giúp ứng dụng sử dụng bộ nhớ có kiểm soát và giải phóng kết nối đúng cách.
+`HttpClient`, `BodyHandler`, and `BodySubscriber` have been standard APIs since JDK 11; specific handlers were added across subsequent JDK releases. `BodyHandlers.limiting()` and `BodySubscribers.limiting()` are standard APIs since JDK 25. On JDK 26, the APIs introduced in this guide require neither `--enable-preview` nor incubator modules. Choosing a handler suited to body size and consumption style keeps application memory bounded and releases connections properly.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
 - [Java SE 26 API: HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html)

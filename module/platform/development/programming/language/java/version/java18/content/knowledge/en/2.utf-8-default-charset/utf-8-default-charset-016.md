@@ -1,74 +1,74 @@
-# BOM, ký tự thay thế và mojibake: các dấu hiệu giúp định vị lỗi mã hóa
+# BOM, Replacement Characters, and Mojibake: Clues for Pinpointing Encoding Errors
 
-> **Chương:** UTF-8 mặc định  
+> **Chapter:** UTF-8 by Default  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Nhận diện byte-order mark (BOM), ký tự thay thế U+FFFD và mojibake; phân biệt lỗi ở bước đọc byte, giải mã, xử lý chuỗi hay ghi dữ liệu. Biết kiểm tra byte/code point, giải mã nghiêm ngặt và xử lý BOM theo định dạng trên JDK hiện đại.
+> **Goal:** Identify byte-order marks (BOM), the U+FFFD replacement character, and mojibake; distinguish bugs occurring during byte reading, decoding, string processing, or data writing. Know how to inspect bytes/code points, perform strict decoding, and handle BOMs per format on modern JDKs.
 
-## 1. Vì sao cần phân biệt BOM, U+FFFD và mojibake?
+## 1. Why Distinguish BOM, U+FFFD, and Mojibake?
 
-Khi văn bản hiển thị sai, nguyên nhân thường nằm ở một trong các bước của chuỗi chuyển đổi:
+When text displays incorrectly, the root cause usually lies in one step of the conversion chain:
 
-1. Dữ liệu được tạo thành byte bằng một charset.
-2. Byte được truyền hoặc lưu trữ.
-3. Một chương trình giải mã byte thành chuỗi Unicode.
-4. Chuỗi được xử lý trong ứng dụng.
-5. Ứng dụng mã hóa chuỗi thành byte để ghi file, gửi HTTP hoặc lưu vào hệ thống khác.
-6. Terminal, trình duyệt hoặc công cụ hiển thị byte/chuỗi đó.
+1. Data is encoded into bytes using a charset.
+2. Bytes are transmitted or stored.
+3. A program decodes bytes into a Unicode string.
+4. The string is processed inside the application.
+5. The application encodes the string into bytes to write a file, send HTTP, or store in another system.
+6. A terminal, browser, or tool renders those bytes/strings.
 
-Ba dấu hiệu thường gặp có ý nghĩa khác nhau:
+Three common symptoms mean different things:
 
-- **BOM** là một chữ ký byte ở đầu luồng trong một số định dạng. Nó có thể giúp xác định byte order hoặc báo hiệu encoding, nhưng không phải mọi encoding đều có BOM.
-- **U+FFFD REPLACEMENT CHARACTER** là ký tự Unicode được dùng để biểu diễn dữ liệu không thể giải mã đúng trong một số chính sách xử lý lỗi. Nó cũng có thể là ký tự thật có trong văn bản.
-- **Mojibake** là văn bản bị hiển thị sai vì byte được giải mã bằng charset không phù hợp hoặc bị chuyển đổi sai nhiều lần. Ví dụ `café` có thể thành `cafÃ©`.
+- **BOM** is a leading byte signature in some formats. It can indicate byte order or signal an encoding, though not every encoding uses a BOM.
+- **U+FFFD REPLACEMENT CHARACTER** is a Unicode character used to represent data that could not be decoded properly under certain error-handling policies. It can also be an actual character present in text.
+- **Mojibake** is garbled text resulting from decoding bytes with an unsuitable charset or misconverting data multiple times. For example, `café` can become `cafÃ©`.
 
-Không thể sửa mọi lỗi bằng cách xóa BOM, thay `�` hoặc đổi charset sang UTF-8. Cần xác định byte gốc và quy tắc encoding của định dạng trước.
+You cannot fix every bug by stripping BOMs, replacing `�`, or switching the charset to UTF-8. You must identify the original bytes and the format's encoding rules first.
 
-## 2. BOM là gì?
+## 2. What Is a BOM?
 
-BOM là viết tắt của *Byte Order Mark*. Trong Unicode, U+FEFF có thể được mã hóa thành một chuỗi byte đặc trưng ở đầu dữ liệu.
+BOM stands for *Byte Order Mark*. In Unicode, U+FEFF can be encoded into a characteristic byte sequence at the start of data.
 
-BOM có hai vai trò lịch sử/chức năng cần phân biệt:
+A BOM has two historical/functional roles to distinguish:
 
-- Với UTF-16/UTF-32, BOM có thể chỉ ra thứ tự byte (big-endian hoặc little-endian).
-- Với UTF-8, BOM không cần thiết để xác định byte order vì UTF-8 không có nhiều byte order. Một số file vẫn đặt chữ ký UTF-8 ở đầu để nhận diện encoding.
+- For UTF-16/UTF-32, a BOM can indicate byte order (big-endian or little-endian).
+- For UTF-8, a BOM is unnecessary for byte order because UTF-8 has only one byte order. Some files still place a UTF-8 signature at the start to signal the encoding.
 
-### 2.1. Các chữ ký BOM thường gặp
+### 2.1. Common BOM Signatures
 
-| Encoding | Byte đầu luồng | Ý nghĩa |
+| Encoding | Leading bytes | Meaning |
 |---|---|---|
-| UTF-8 | `EF BB BF` | Chữ ký UTF-8 tùy chọn |
-| UTF-16 big-endian | `FE FF` | Chỉ byte order big-endian |
-| UTF-16 little-endian | `FF FE` | Chỉ byte order little-endian |
-| UTF-32 big-endian | `00 00 FE FF` | Chỉ byte order big-endian |
-| UTF-32 little-endian | `FF FE 00 00` | Chỉ byte order little-endian |
+| UTF-8 | `EF BB BF` | Optional UTF-8 signature |
+| UTF-16 big-endian | `FE FF` | Indicates big-endian byte order |
+| UTF-16 little-endian | `FF FE` | Indicates little-endian byte order |
+| UTF-32 big-endian | `00 00 FE FF` | Indicates big-endian byte order |
+| UTF-32 little-endian | `FF FE 00 00` | Indicates little-endian byte order |
 
-UTF-8 không yêu cầu BOM. Một file UTF-8 hợp lệ thường bắt đầu trực tiếp bằng byte của ký tự đầu tiên. Việc có hay không có `EF BB BF` không làm thay đổi encoding của phần nội dung còn lại.
+UTF-8 does not require a BOM. A valid UTF-8 file normally starts directly with the bytes of its first character. Whether `EF BB BF` is present or absent does not change the encoding of the remaining content.
 
-Java bảo đảm các charset chuẩn trong `StandardCharsets`, gồm UTF-8 và UTF-16/UTF-16BE/UTF-16LE. UTF-32 không thuộc nhóm sáu charset chuẩn bắt buộc đó; nếu gặp chữ ký UTF-32, hãy kiểm tra provider/runtime và hợp đồng của định dạng trước khi giải mã.
+Java guarantees the standard charsets in `StandardCharsets`, including UTF-8 and UTF-16/UTF-16BE/UTF-16LE. UTF-32 is not among those six mandatory standard charsets; if you encounter a UTF-32 signature, verify provider/runtime support and the format contract before decoding.
 
-### 2.2. BOM không phải bộ nhận diện encoding tổng quát
+### 2.2. A BOM Is Not a General-Purpose Encoding Detector
 
-BOM chỉ hữu ích khi định dạng hoặc producer thực sự sử dụng nó. Nếu file không có BOM, không thể kết luận nó là UTF-8, UTF-16 hay một encoding khác chỉ dựa vào vài byte đầu.
+A BOM is helpful only when the format or producer actually uses it. If a file has no BOM, you cannot conclude it is UTF-8, UTF-16, or another encoding solely from its first few bytes.
 
-Nhiều encoding có chung byte cho văn bản ASCII. Ví dụ chuỗi `Hello` có cùng byte trong UTF-8, US-ASCII và nhiều encoding tương thích ASCII. Vì vậy:
+Many encodings share identical bytes for ASCII text. For example, the string `Hello` has the same bytes in UTF-8, US-ASCII, and many ASCII-compatible encodings. Therefore:
 
-- Có BOM phù hợp: có thêm bằng chứng về encoding hoặc byte order.
-- Không có BOM: cần metadata, đặc tả file/giao thức hoặc cấu hình đáng tin cậy.
-- Byte không hợp lệ theo UTF-8: có thể file dùng encoding khác hoặc dữ liệu đã hỏng; chưa đủ để kết luận nguyên nhân.
+- Matching BOM present: provides extra evidence of encoding or byte order.
+- No BOM present: rely on metadata, file/protocol specification, or trusted configuration.
+- Bytes invalid as UTF-8: the file might use another encoding or data may be corrupted; not enough alone to conclude the cause.
 
-Không dùng heuristic đoán charset làm hợp đồng dữ liệu. Nếu định dạng quy định UTF-8, hãy giải mã UTF-8 và báo lỗi khi byte không hợp lệ.
+Do not use heuristic charset guessing as a data contract. If the format specifies UTF-8, decode as UTF-8 and fail on invalid bytes.
 
-### 2.3. BOM ở đầu luồng khác U+FEFF trong nội dung
+### 2.3. A BOM at Stream Start Differs from U+FEFF Inside Content
 
-BOM có ý nghĩa chữ ký khi nằm đúng vị trí đầu luồng. U+FEFF xuất hiện ở vị trí khác có thể là một code point của nội dung, không phải chữ ký cần tự động xóa.
+A BOM acts as a signature only when positioned at the very start of the stream. U+FEFF appearing elsewhere may be a content code point, not a signature to be stripped automatically.
 
-Do đó, không nên gọi `String.replace("\uFEFF", "")` trên toàn bộ văn bản. Cách này có thể xóa ký tự hợp lệ ở giữa nội dung. Nếu định dạng cho phép BOM, kiểm tra đúng prefix byte tại offset 0 và chỉ bỏ prefix đó theo quy tắc định dạng.
+Therefore, do not call `String.replace("\uFEFF", "")` across the entire text. That can delete valid characters in the middle of content. If the format allows a BOM, check the exact byte prefix at offset 0 and strip only that prefix per format rules.
 
-## 3. Java xử lý BOM UTF-8 như thế nào?
+## 3. How Does Java Handle a UTF-8 BOM?
 
-`StandardCharsets.UTF_8` giải mã byte UTF-8. BOM UTF-8 `EF BB BF` được giải mã thành code point U+FEFF; decoder UTF-8 không tự động coi nó là metadata phải loại bỏ.
+`StandardCharsets.UTF_8` decodes UTF-8 bytes. The UTF-8 BOM `EF BB BF` decodes to code point U+FEFF; the UTF-8 decoder does not automatically treat it as metadata to discard.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -90,7 +90,7 @@ public class Utf8BomExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
@@ -98,17 +98,17 @@ firstCodePoint=U+FEFF
 Hi
 ~~~
 
-Chuỗi `value` có U+FEFF ở đầu. Một số công cụ hiển thị ký tự zero-width này nên người dùng chỉ nhìn thấy `Hi`, trong khi phép so sánh chuỗi hoặc parser có thể vẫn bị ảnh hưởng.
+The string `value` begins with U+FEFF. Some tools render this zero-width character invisibly so a user sees only `Hi`, while string comparisons or parsers can still be affected.
 
-### 3.1. Khi nào nên loại bỏ UTF-8 BOM?
+### 3.1. When Should a UTF-8 BOM Be Stripped?
 
-Chỉ loại bỏ BOM khi định dạng đầu vào cho phép hoặc quy định chữ ký UTF-8. Ví dụ, ứng dụng đọc file cấu hình có thể chủ động chấp nhận UTF-8 BOM để tương thích với file được tạo bởi editor.
+Strip a BOM only when the input format permits or specifies a UTF-8 signature. For instance, an application reading configuration files might deliberately accept a UTF-8 BOM for compatibility with editor-created files.
 
-Nếu giao thức hoặc định dạng yêu cầu byte đầu tiên là nội dung UTF-8, không được tự ý bỏ ba byte đầu chỉ vì chúng trùng chữ ký BOM. Quyết định phải dựa vào hợp đồng của file/giao thức.
+If a protocol or format requires the first byte to be UTF-8 content, do not arbitrarily strip the first three bytes just because they match a BOM signature. Base the decision on the file/protocol contract.
 
-### 3.2. Bỏ BOM ở lớp byte khi định dạng cho phép
+### 3.2. Stripping the BOM at the Byte Layer When Permitted by the Format
 
-Ví dụ helper cho file UTF-8 nhỏ:
+Example helper for small UTF-8 files:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -150,31 +150,31 @@ public final class Utf8BomReader {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hi
 ~~~
 
-Helper này thể hiện một chính sách cụ thể: đầu vào được coi là UTF-8 và UTF-8 BOM ở đầu file được chấp nhận, bỏ qua. Byte còn lại được giải mã nghiêm ngặt; dữ liệu UTF-8 sai cú pháp làm phát sinh `CharacterCodingException` thay vì âm thầm thay ký tự.
+This helper embodies a specific policy: input is treated as UTF-8 and a leading UTF-8 BOM is accepted and skipped. Remaining bytes are decoded strictly; syntactically invalid UTF-8 raises `CharacterCodingException` instead of silently substituting characters.
 
-Với file lớn, không nhất thiết dùng `Files.readAllBytes()`. Có thể đọc một prefix nhỏ để kiểm tra BOM, sau đó tiếp tục giải mã bằng stream/decoder theo cùng chính sách.
+For large files, you do not need `Files.readAllBytes()`. You can read a small prefix to check for the BOM, then continue decoding via stream/decoder under the same policy.
 
-## 4. Nhận diện BOM bằng byte, không dựa vào ký tự nhìn thấy
+## 4. Detecting BOMs by Bytes, Not Visible Characters
 
-Để chẩn đoán, đọc byte thô và hiển thị dạng hexadecimal. Ví dụ với file UTF-8 BOM chứa `Hi`:
+For diagnostics, read raw bytes and display them in hexadecimal. For example, a UTF-8 BOM file containing `Hi`:
 
 ~~~text
 EF BB BF 48 69
 ~~~
 
-Ba byte đầu là BOM; `48 69` là `Hi`.
+The first three bytes are the BOM; `48 69` is `Hi`.
 
-### 4.1. Thứ tự kiểm tra khi có nhiều chữ ký prefix
+### 4.1. Check Order When Multiple Prefix Signatures Exist
 
-UTF-32 little-endian bắt đầu bằng `FF FE 00 00`, cũng có hai byte đầu trùng prefix UTF-16 little-endian `FF FE`. Vì vậy, nếu viết bộ nhận diện chữ ký, kiểm tra mẫu dài hơn trước.
+UTF-32 little-endian starts with `FF FE 00 00`, whose first two bytes match the UTF-16 little-endian prefix `FF FE`. Therefore, when writing a signature detector, check longer patterns first.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class BomDetector {
@@ -211,25 +211,25 @@ public final class BomDetector {
 }
 ~~~
 
-Đây chỉ là bộ nhận diện năm chữ ký đã liệt kê, không phải thuật toán phát hiện mọi encoding. Giá trị `UTF-32BE`/`UTF-32LE` chỉ nhận diện chữ ký; cần charset/provider hỗ trợ và quy tắc định dạng tương ứng trước khi giải mã.
+This only detects the five listed signatures; it is not a general algorithm for detecting every encoding. Returning `UTF-32BE`/`UTF-32LE` only identifies the signature; check charset/provider support and format rules before decoding.
 
-### 4.2. Không strip BOM một cách mù quáng
+### 4.2. Do Not Blindly Strip BOMs
 
-Không được bỏ hai byte đầu chỉ vì file được cho là UTF-16, hoặc ba byte đầu chỉ vì file được cho là UTF-8. Hãy:
+Never discard the first two bytes just because a file is thought to be UTF-16, or the first three bytes just because a file is thought to be UTF-8. Instead:
 
-1. Xác định định dạng cho phép BOM hay không.
-2. Kiểm tra đúng chuỗi byte ở đầu luồng.
-3. Chọn charset và byte order theo metadata/đặc tả.
-4. Bỏ BOM ở lớp byte nếu nó là chữ ký được định dạng quy định.
-5. Giữ nguyên byte gốc khi cần điều tra hoặc lưu trữ forensic.
+1. Determine whether the format permits a BOM.
+2. Inspect the exact byte sequence at the start of the stream.
+3. Choose the charset and byte order per metadata/specification.
+4. Strip the BOM at the byte layer if it is a format-defined signature.
+5. Preserve original bytes when forensic investigation or archiving is required.
 
-BOM sai vị trí hoặc không phù hợp với encoding khai báo có thể là dấu hiệu file bị ghép, bị chuyển đổi hoặc metadata không chính xác.
+A misplaced BOM or one conflicting with the declared encoding can indicate file concatenation, transcoding errors, or inaccurate metadata.
 
-## 5. Ký tự thay thế U+FFFD là gì?
+## 5. What Is the U+FFFD Replacement Character?
 
-U+FFFD có tên Unicode là REPLACEMENT CHARACTER. Ký tự hiển thị phổ biến là `�`. Nó thường xuất hiện khi một byte sequence không thể được giải mã thành ký tự hợp lệ và API đang dùng chính sách thay thế.
+U+FFFD has the Unicode name REPLACEMENT CHARACTER. Its common visual glyph is `�`. It typically appears when a byte sequence cannot be decoded into a valid character and the API uses a replacement policy.
 
-Ví dụ, byte `C3 28` không phải chuỗi UTF-8 hợp lệ: `C3` mở đầu một sequence nhiều byte nhưng `28` (`(`) không phải continuation byte hợp lệ.
+For example, the bytes `C3 28` are not valid UTF-8: `C3` starts a multi-byte sequence, but `28` (`(`) is not a valid continuation byte.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -249,7 +249,7 @@ public class ReplacementCharacterExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 �(
@@ -257,24 +257,24 @@ U+FFFD
 U+0028
 ~~~
 
-Constructor `String(byte[], Charset)` thay thế malformed hoặc unmappable input bằng replacement string của charset. Vì thế, code có thể không ném exception dù dữ liệu nguồn đã sai.
+The `String(byte[], Charset)` constructor replaces malformed or unmappable input with the charset's replacement string. Thus, code can complete without throwing an exception even when source data is invalid.
 
-### 5.1. U+FFFD không phải bằng chứng duy nhất của lỗi decode
+### 5.1. U+FFFD Is Not Proof by Itself of a Decode Error
 
-Một chuỗi có `�` có thể đến từ hai trường hợp:
+A string containing `�` can arise from two cases:
 
-1. Decoder thay một byte sequence không hợp lệ bằng U+FFFD.
-2. Dữ liệu nguồn thực sự chứa ký tự U+FFFD và ký tự đó được mã hóa hợp lệ.
+1. The decoder replaced an invalid byte sequence with U+FFFD.
+2. The source data legitimately contained the U+FFFD character validly encoded.
 
-Hai trường hợp này nhìn giống nhau khi chỉ xem chuỗi cuối cùng. Muốn phân biệt, cần giữ byte gốc và giải mã nghiêm ngặt theo charset được kỳ vọng.
+Both cases look identical when inspecting only the final string. To distinguish them, keep the original bytes and decode strictly using the expected charset.
 
-Ví dụ, U+FFFD thật trong UTF-8 được mã hóa bằng byte `EF BF BD`. Decoder strict vẫn chấp nhận byte này vì nó là encoding hợp lệ của code point U+FFFD. Nếu byte nguồn là `C3 28`, decoder strict báo malformed input.
+For example, a literal U+FFFD in UTF-8 is encoded as the bytes `EF BF BD`. A strict decoder accepts these bytes because they are a valid encoding of code point U+FFFD. If the source bytes are `C3 28`, a strict decoder reports malformed input.
 
-### 5.2. `?` và U+FFFD không giống nhau
+### 5.2. `?` and U+FFFD Are Not the Same
 
-Dấu hỏi ASCII `?` là code point U+003F, byte UTF-8 `3F`. U+FFFD là một code point khác, có byte UTF-8 `EF BF BD`.
+The ASCII question mark `?` is code point U+003F, UTF-8 byte `3F`. U+FFFD is a different code point with UTF-8 bytes `EF BF BD`.
 
-Dấu `?` có thể xuất hiện khi encoder phải thay một ký tự không biểu diễn được trong charset đích. Ví dụ encode `é` bằng US-ASCII có thể thay bằng `?` theo chính sách của API.
+A `?` can appear when an encoder must substitute an unrepresentable character in the target charset. For example, encoding `é` as US-ASCII may replace it with `?` per API policy.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -288,33 +288,33 @@ public class QuestionMarkReplacement {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 63 61 66 3f
 ~~~
 
-Byte `3F` không chứa đủ thông tin để khôi phục ký tự `é`. Nếu dữ liệu đã bị thay bằng `?` rồi ghi đè lên bản gốc, không thể khôi phục nội dung chỉ bằng cách đổi charset ở bước đọc.
+The byte `3F` does not retain enough information to recover `é`. If data was replaced with `?` and overwrote the original, content cannot be recovered simply by changing the charset on read.
 
-### 5.3. Đừng xóa hoặc thay mọi U+FFFD trước khi tìm nguyên nhân
+### 5.3. Do Not Delete or Replace Every U+FFFD Before Finding the Cause
 
-Thao tác xóa `�` có thể làm mất ký tự hợp lệ nếu U+FFFD là nội dung thật. Thay mọi U+FFFD bằng dấu hỏi cũng che mất dấu hiệu dữ liệu bị hỏng.
+Deleting `�` can discard legitimate characters if U+FFFD was real content. Replacing every U+FFFD with a question mark also hides evidence of corrupted data.
 
-Giữ bản byte gốc, xác định encoding dự kiến và dùng decoder strict để kiểm tra trước khi quyết định sửa dữ liệu.
+Preserve the original bytes, determine the expected encoding, and check with a strict decoder before deciding how to fix the data.
 
-## 6. Giải mã nghiêm ngặt bằng CharsetDecoder
+## 6. Strict Decoding with CharsetDecoder
 
-`CharsetDecoder` cho phép chọn cách xử lý malformed input và unmappable character. `CodingErrorAction` có ba chế độ:
+`CharsetDecoder` lets you choose how to handle malformed input and unmappable characters. `CodingErrorAction` has three modes:
 
-| Chế độ | Hành vi | Khi nào dùng |
+| Mode | Behavior | When to use |
 |---|---|---|
-| `REPORT` | Báo lỗi bằng exception | Dữ liệu cần toàn vẹn, file/giao thức có encoding xác định |
-| `REPLACE` | Thay bằng replacement string | Chỉ khi sản phẩm chấp nhận mất thông tin và có chính sách rõ |
-| `IGNORE` | Bỏ qua dữ liệu lỗi | Hiếm khi phù hợp; có thể làm mất dữ liệu âm thầm |
+| `REPORT` | Reports an error via exception | Data requiring integrity, files/protocols with defined encodings |
+| `REPLACE` | Substitutes the replacement string | Only when the product accepts information loss with a clear policy |
+| `IGNORE` | Drops invalid data | Rarely appropriate; can cause silent data loss |
 
-Mặc định của một `CharsetDecoder` mới là `REPORT` cho malformed/unmappable input. Tuy nhiên, các API tiện lợi như constructor `String(byte[], Charset)` có thể chọn hành vi thay thế. Không suy luận chính sách lỗi của một API từ mặc định của `CharsetDecoder`.
+A newly created `CharsetDecoder` defaults to `REPORT` for malformed/unmappable input. However, convenience APIs like the `String(byte[], Charset)` constructor may choose replacement behavior. Do not infer an API's error policy from `CharsetDecoder`'s default.
 
-### 6.1. Ví dụ strict decode
+### 6.1. Strict Decode Example
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -341,15 +341,15 @@ public class StrictUtf8Decode {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 MalformedInputException
 ~~~
 
-Strict decode giúp lỗi xuất hiện tại biên byte-to-text, nơi ứng dụng còn có thể ghi lại byte gốc, tên file, offset hoặc metadata để điều tra.
+Strict decoding surfaces errors right at the byte-to-text boundary, where the application can still log original bytes, filenames, offsets, or metadata for investigation.
 
-### 6.2. Ví dụ REPLACE có chủ đích
+### 6.2. Intentional REPLACE Example
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -372,45 +372,45 @@ public class ReplaceMalformedUtf8 {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 �(
 ~~~
 
-Dùng `REPLACE` khi yêu cầu sản phẩm cho phép hiển thị phần văn bản còn đọc được và chấp nhận thay thế phần hỏng. Với dữ liệu cần lưu trữ, định danh, chữ ký số hoặc trao đổi nghiệp vụ, nên ưu tiên `REPORT` để tránh làm mất dữ liệu mà không biết.
+Use `REPLACE` when product requirements allow showing readable portions of text and tolerate replacing corrupted parts. For archived data, identifiers, digital signatures, or business exchanges, prefer `REPORT` to prevent silent data loss.
 
-### 6.3. Các API đọc text không có cùng chính sách lỗi
+### 6.3. Text-Reading APIs Do Not Share the Same Error Policy
 
-| API | Cách xử lý malformed/unmappable input |
+| API | How malformed/unmappable input is handled |
 |---|---|
-| `new String(bytes, charset)` | Thay bằng replacement string của charset |
-| `String.getBytes(charset)` | Thay ký tự không biểu diễn được bằng replacement bytes |
-| `CharsetDecoder` mới | Mặc định `REPORT`; có thể đổi sang `REPLACE`/`IGNORE` |
-| `Files.readString(path, charset)` | Báo `MalformedInputException` hoặc `UnmappableCharacterException` khi byte không giải mã được |
-| `Files.readString(path)` | Dùng UTF-8 theo hợp đồng API; vẫn báo lỗi với byte UTF-8 malformed |
+| `new String(bytes, charset)` | Replaces with the charset's replacement string |
+| `String.getBytes(charset)` | Replaces unrepresentable characters with replacement bytes |
+| New `CharsetDecoder` | Defaults to `REPORT`; can be changed to `REPLACE`/`IGNORE` |
+| `Files.readString(path, charset)` | Throws `MalformedInputException` or `UnmappableCharacterException` on undecodable bytes |
+| `Files.readString(path)` | Uses UTF-8 per API contract; still fails on malformed UTF-8 bytes |
 
-Hãy đọc Javadoc của API cụ thể trước khi thiết kế test. Đừng giả định mọi API đọc/ghi đều tự thay lỗi hoặc đều ném cùng một exception.
+Read the Javadoc of the specific API before designing tests. Do not assume every read/write API automatically replaces errors or throws the same exception.
 
-## 7. Mojibake là gì?
+## 7. What Is Mojibake?
 
-Mojibake là văn bản bị biến dạng do giải mã byte bằng charset không đúng với charset đã dùng để mã hóa, hoặc do dữ liệu bị encode/decode sai nhiều lần.
+Mojibake is garbled text caused by decoding bytes with a charset different from the one used to encode them, or by repeatedly encoding/decoding data incorrectly.
 
-Ví dụ, chuỗi `café` có byte UTF-8:
+For example, the string `café` has UTF-8 bytes:
 
 ~~~text
 63 61 66 C3 A9
 ~~~
 
-Nếu các byte đó bị đọc như ISO-8859-1, kết quả là:
+If those bytes are read as ISO-8859-1, the result is:
 
 ~~~text
 cafÃ©
 ~~~
 
-Byte `C3` được diễn giải thành `Ã`, còn `A9` thành `©`. Hai ký tự này đều hợp lệ trong ISO-8859-1, nên decoder không có lý do ném lỗi. Đây là lý do mojibake có thể trông như văn bản hợp lệ nhưng sai nội dung.
+Byte `C3` is interpreted as `Ã`, and `A9` as `©`. Both characters are valid in ISO-8859-1, so the decoder has no reason to throw an error. This is why mojibake can look like valid text while holding wrong content.
 
-### 7.1. Tái hiện mojibake bằng Java
+### 7.1. Reproducing Mojibake in Java
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -431,7 +431,7 @@ public class MojibakeExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 63 61 66 c3 a9
@@ -439,45 +439,45 @@ correct=café
 wrong=cafÃ©
 ~~~
 
-Ví dụ này mô phỏng một lần giải mã sai. Trong hệ thống thực tế, lỗi có thể nằm ở HTTP client/server, import/export CSV, database connection, message broker, shell pipeline hoặc editor.
+This example simulates a single wrong decode. In real systems, the bug may lie in an HTTP client/server, CSV import/export, database connection, message broker, shell pipeline, or editor.
 
-### 7.2. Những dấu hiệu mojibake thường gặp
+### 7.2. Common Mojibake Symptoms
 
-| Dấu hiệu nhìn thấy | Nguyên nhân thường gặp | Cần kiểm tra |
+| Visual clue | Common cause | What to check |
 |---|---|---|
-| `Ã©`, `Ã¡`, `Ã´` | UTF-8 bị giải mã như ISO-8859-1/Windows-1252 | Byte UTF-8 gốc và charset ở bước đọc |
-| `â€™`, `â€œ`, `â€“` | Dấu câu UTF-8 bị đọc bằng charset single-byte không phù hợp | Charset metadata của file/HTTP response |
-| `Â` xuất hiện trước dấu cách/ký tự đặc biệt | Byte UTF-8 nhiều byte bị diễn giải sai | Byte sequence và bước chuyển đổi trung gian |
-| `ï»¿` ở đầu văn bản | UTF-8 BOM bị đọc như ký tự của charset single-byte | Ba byte đầu `EF BB BF` |
-| `�` | Decoder thay byte sequence không hợp lệ hoặc nội dung thật chứa U+FFFD | Strict decode trên byte gốc |
-| `?` thay cho chữ có dấu | Encoder không biểu diễn được ký tự và đã thay bằng `?` | Charset ở bước ghi/encode; kiểm tra bản gốc |
+| `Ã©`, `Ã¡`, `Ã´` | UTF-8 decoded as ISO-8859-1/Windows-1252 | Original UTF-8 bytes and charset at the read step |
+| `â€™`, `â€œ`, `â€“` | UTF-8 punctuation read with an unsuitable single-byte charset | Charset metadata of the file/HTTP response |
+| `Â` appearing before spaces/special characters | Multi-byte UTF-8 sequence misinterpreted | Byte sequence and intermediate conversion steps |
+| `ï»¿` at the start of text | UTF-8 BOM read as characters in a single-byte charset | First three bytes `EF BB BF` |
+| `�` | Decoder replaced an invalid byte sequence or real content contains U+FFFD | Strict decode on original bytes |
+| `?` in place of accented letters | Encoder could not represent the character and substituted `?` | Charset at the write/encode step; check original copy |
 
-Đây là dấu hiệu định hướng, không phải quy tắc xác định tuyệt đối. Ví dụ `Ã` có thể là ký tự thật trong ngôn ngữ hoặc dữ liệu; chỉ byte gốc và đặc tả encoding mới xác nhận được mojibake.
+These are diagnostic clues, not absolute deterministic rules. For example, `Ã` can be a real character in a language or dataset; only the original bytes and encoding specification confirm mojibake.
 
-### 7.3. Mojibake có thể bị mã hóa lại nhiều lần
+### 7.3. Mojibake Can Be Re-Encoded Multiple Times
 
-Một chuỗi đã bị đọc sai vẫn có thể được encode lại thành byte hợp lệ. Nếu hệ thống tiếp tục đọc/ghi chuỗi đó, lỗi trở nên khó phục hồi hơn.
+A string already misread can still be re-encoded into valid bytes. If the system keeps reading and writing that string, the bug becomes harder to recover from.
 
-Ví dụ chuỗi sai `cafÃ©` có thể được mã hóa thành UTF-8 hoàn toàn hợp lệ. Một decoder UTF-8 ở bước tiếp theo không biết rằng chuỗi đã sai từ trước; nó chỉ thấy byte hợp lệ của các ký tự `c`, `a`, `f`, `Ã`, `©`.
+For example, the garbled string `cafÃ©` can be encoded into completely valid UTF-8. A downstream UTF-8 decoder cannot tell that the string was already wrong earlier; it only sees valid bytes for the characters `c`, `a`, `f`, `Ã`, `©`.
 
-Do đó, đổi charset ở bước cuối thường không sửa được dữ liệu. Cần tìm nơi đầu tiên mà byte được giải mã bằng charset sai.
+Consequently, changing the charset at the final step usually will not fix the data. You must find the very first place where bytes were decoded with the wrong charset.
 
-## 8. Phân biệt lỗi decode và lỗi encode
+## 8. Distinguishing Decode Errors from Encode Errors
 
-| Giai đoạn | Triệu chứng | Cách điều tra |
+| Stage | Symptom | How to investigate |
 |---|---|---|
-| Byte → String (decode) | `�`, `cafÃ©`, ký tự điều khiển lạ | Giữ byte gốc, kiểm tra charset và decoder action |
-| String → byte (encode) | `?` hoặc replacement byte thay ký tự | Kiểm tra charset đích và khả năng biểu diễn |
-| Byte bị cắt/ghép | `MalformedInputException`, ký tự cuối bị lỗi | Kiểm tra length, framing, chunk boundary và truncation |
-| BOM xử lý sai | U+FEFF ở đầu, `ï»¿`, parser không nhận token đầu tiên | Kiểm tra prefix byte và chính sách BOM |
-| Encode/decode nhiều lần | Chuỗi sai nhưng byte hiện tại vẫn hợp lệ | Truy vết từng boundary và log charset ở mỗi bước |
-| Display/terminal | Byte và code point đúng nhưng hình ảnh sai | Kiểm tra font, terminal encoding và renderer |
+| Bytes → String (decode) | `�`, `cafÃ©`, strange control characters | Preserve original bytes, check charset and decoder action |
+| String → bytes (encode) | `?` or replacement byte instead of character | Check target charset and representability |
+| Truncated/concatenated bytes | `MalformedInputException`, corrupted trailing character | Check lengths, framing, chunk boundaries, and truncation |
+| Mismanaged BOM | Leading U+FEFF, `ï»¿`, parser misses first token | Check byte prefix and BOM policy |
+| Repeated encode/decode | Garbled string yet current bytes are valid | Trace every boundary and log the charset at each step |
+| Display/terminal | Bytes and code points are right yet visual output is wrong | Check fonts, terminal encoding, and renderer |
 
-Một ứng dụng có thể giải mã đúng nhưng terminal hiển thị sai. Ngược lại, terminal có thể hiển thị được văn bản ASCII nhưng dữ liệu Unicode đã bị mất trước đó. Vì vậy, hãy kiểm tra cả byte, code point và nội dung hiển thị.
+An application may decode properly while the terminal displays wrongly. Conversely, a terminal may display ASCII text fine while Unicode data was already lost earlier. Therefore, inspect bytes, code points, and rendered output together.
 
-## 9. Chẩn đoán bằng byte hex và Unicode code point
+## 9. Diagnosing with Hex Bytes and Unicode Code Points
 
-Khi có lỗi, ghi nhận byte trước khi decode. Với file nhỏ:
+When an error occurs, record bytes before decoding. For small files:
 
 ~~~java
 import java.nio.file.Files;
@@ -496,16 +496,16 @@ public class InspectBytes {
 }
 ~~~
 
-Lệnh chạy:
+Run command:
 
 ~~~shell
 javac --release 18 -d out InspectBytes.java
 java -cp out InspectBytes sample.txt
 ~~~
 
-Chỉ in prefix 32 byte giúp phát hiện BOM và xem dữ liệu đầu file. Với dữ liệu nhạy cảm, không ghi toàn bộ byte vào log; chỉ ghi phần cần thiết hoặc hash/offset phù hợp.
+Printing only a 32-byte prefix reveals any BOM and inspects the beginning of the file. For sensitive data, do not log all bytes; log only what is necessary or appropriate hashes/offsets.
 
-### 9.1. In code point của chuỗi
+### 9.1. Printing String Code Points
 
 ~~~java
 public class InspectCodePoints {
@@ -518,7 +518,7 @@ public class InspectCodePoints {
 }
 ~~~
 
-Ví dụ chuỗi `café` có code point:
+For example, the string `café` has code points:
 
 ~~~text
 U+0063
@@ -527,7 +527,7 @@ U+0066
 U+00E9
 ~~~
 
-Mojibake `cafÃ©` có code point khác:
+The mojibake `cafÃ©` has different code points:
 
 ~~~text
 U+0063
@@ -537,34 +537,34 @@ U+00C3
 U+00A9
 ~~~
 
-Nếu terminal không hiển thị được chữ, danh sách code point vẫn cho biết nội dung chuỗi mà JVM đang giữ. Code point không thay thế byte gốc; nó cho biết kết quả sau decode.
+If the terminal cannot render the letters, the code point list still reveals the exact string content the JVM holds. Code points do not replace original bytes; they show the post-decode result.
 
-### 9.2. Một bảng so sánh nhanh
+### 9.2. Quick Comparison Table
 
-| Nội dung mong muốn | Byte UTF-8 | Kết quả khi decode đúng | Kết quả khi decode sai |
+| Desired content | UTF-8 bytes | Result when decoded properly | Result when decoded wrongly |
 |---|---|---|---|
-| `café` | `63 61 66 C3 A9` | `café` | `cafÃ©` khi đọc ISO-8859-1 |
-| `Hi` có UTF-8 BOM | `EF BB BF 48 69` | `U+FEFF` rồi `Hi` nếu giữ BOM | `ï»¿Hi` nếu đọc BOM bằng ISO-8859-1 |
-| Byte malformed | `C3 28` | Strict decoder báo lỗi | `�(` khi dùng API thay thế |
-| Ký tự U+FFFD thật | `EF BF BD` | `�` | Vẫn là `�` nếu decode UTF-8 đúng |
+| `café` | `63 61 66 C3 A9` | `café` | `cafÃ©` when read as ISO-8859-1 |
+| `Hi` with UTF-8 BOM | `EF BB BF 48 69` | `U+FEFF` then `Hi` if BOM is kept | `ï»¿Hi` if BOM is read as ISO-8859-1 |
+| Malformed bytes | `C3 28` | Strict decoder throws error | `�(` when using replacement API |
+| Real U+FFFD character | `EF BF BD` | `�` | Still `�` when decoded properly as UTF-8 |
 
-Bảng này giúp xác định vì sao chỉ nhìn một chuỗi hiển thị không đủ để kết luận byte nguồn.
+This table shows why looking solely at a displayed string is insufficient to deduce the source bytes.
 
-## 10. Quy trình xử lý file UTF-8 có BOM hoặc byte lỗi
+## 10. Workflow for Handling a UTF-8 File with a BOM or Malformed Bytes
 
-Với một file được đặc tả là UTF-8 và có thể chứa BOM tùy chọn, quy trình nên là:
+For a file specified as UTF-8 that may contain an optional BOM, the workflow should be:
 
-1. Đọc một prefix byte hoặc giữ nguyên byte gốc.
-2. Kiểm tra `EF BB BF` tại offset 0.
-3. Nếu định dạng cho phép UTF-8 BOM, bỏ đúng ba byte chữ ký.
-4. Giải mã phần còn lại bằng UTF-8 với `CodingErrorAction.REPORT`.
-5. Nếu có `MalformedInputException`, ghi vị trí/byte liên quan và từ chối hoặc đưa vào quy trình xử lý lỗi.
-6. Nếu decode thành công nhưng có U+FFFD, xác định đó là nội dung thật hay byte đã bị thay thế ở bước trước.
-7. Xác nhận code point/nội dung theo fixture hoặc schema.
-8. Khi ghi lại, dùng `StandardCharsets.UTF_8` explicit theo định dạng.
-9. Không ghi đè file gốc trước khi xác nhận dữ liệu phục hồi đúng.
+1. Read a byte prefix or keep the original bytes intact.
+2. Check for `EF BB BF` at offset 0.
+3. If the format permits a UTF-8 BOM, skip exactly those three signature bytes.
+4. Decode the remainder as UTF-8 with `CodingErrorAction.REPORT`.
+5. If `MalformedInputException` occurs, log the relevant position/bytes and reject or route to an error workflow.
+6. If decoding succeeds yet U+FFFD appears, determine whether it is real content or bytes replaced in an earlier step.
+7. Verify code points/contents against a fixture or schema.
+8. When writing back, use explicit `StandardCharsets.UTF_8` per format.
+9. Do not overwrite the original file before confirming accurate recovery.
 
-Ví dụ đọc file UTF-8 nghiêm ngặt, cho phép BOM:
+Example of strictly reading a UTF-8 file while permitting a BOM:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -594,19 +594,19 @@ public class ReadUtf8FileStrict {
 }
 ~~~
 
-Ví dụ phù hợp với file nhỏ. Với file lớn, dùng stream/channel và decoder incremental; không cần nạp toàn bộ dữ liệu vào heap.
+This example suits small files. For large files, use streams/channels and incremental decoding; there is no need to load the entire dataset onto the heap.
 
-## 11. Phòng tránh mojibake trong ứng dụng
+## 11. Preventing Mojibake in Applications
 
-### 11.1. Chỉ giải mã ở boundary
+### 11.1. Decode Only at Boundaries
 
-Khi byte đi vào ứng dụng, xác định charset theo giao thức/định dạng và giải mã đúng một lần. Sau đó xử lý dữ liệu ở dạng `String`/Unicode trong nội bộ. Khi gửi hoặc lưu ra ngoài, encode theo charset mà đích yêu cầu.
+When bytes enter the application, identify the charset per protocol/format and decode exactly once. Afterward, process data internally as `String`/Unicode. When sending or saving externally, encode in the charset required by the target.
 
-Không chuyển qua lại giữa byte và String bằng default charset một cách tùy tiện.
+Do not convert back and forth between bytes and Strings arbitrarily using the default charset.
 
-### 11.2. Chỉ định charset explicit cho định dạng dữ liệu
+### 11.2. Specify Explicit Charsets for Data Formats
 
-Ví dụ ghi/đọc UTF-8:
+Example reading/writing UTF-8:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -618,98 +618,98 @@ Files.writeString(file, "Xin chào", StandardCharsets.UTF_8);
 String text = Files.readString(file, StandardCharsets.UTF_8);
 ~~~
 
-JEP 400 làm UTF-8 thành default charset trên JDK 18+ theo cấu hình mặc định. Tuy vậy, việc chỉ định charset explicit vẫn quan trọng vì:
+JEP 400 makes UTF-8 the default charset on JDK 18+ in default configuration. Even so, specifying the charset explicitly remains important because:
 
-- Hợp đồng file/giao thức được thể hiện ngay trong code.
-- Code không phụ thuộc vào default charset hoặc compatibility option.
-- Người đọc biết chính xác encoding cần dùng.
-- Test có thể kiểm tra byte output ổn định.
+- File/protocol contracts are visible right in the code.
+- Code does not depend on the default charset or compatibility options.
+- Readers know the exact encoding required.
+- Tests can verify stable byte output.
 
-### 11.3. Kiểm tra metadata tại mỗi boundary
+### 11.3. Validate Metadata at Every Boundary
 
-Tùy loại dữ liệu, charset có thể được quy định bởi:
+Depending on the data type, the charset may be specified by:
 
-- HTTP `Content-Type` parameter `charset`.
-- Đặc tả file hoặc metadata của file import.
-- Cấu hình kết nối/database driver.
+- HTTP `Content-Type` `charset` parameter.
+- File specification or import file metadata.
+- Database connection/driver configuration.
 - Protocol/message schema.
-- API contract của hệ thống tích hợp.
+- Integration system API contract.
 
-Không lấy charset từ một metadata không đáng tin cậy mà không xác thực. Nếu metadata mâu thuẫn với BOM hoặc đặc tả format, báo lỗi hoặc áp dụng quy tắc ưu tiên đã được thiết kế; đừng đoán ngẫu nhiên.
+Do not trust a charset from untrusted metadata without validation. If metadata conflicts with a BOM or format specification, raise an error or apply a designed precedence rule; do not guess randomly.
 
-### 11.4. Không sửa mojibake bằng thay thế chuỗi toàn cục
+### 11.4. Do Not Fix Mojibake with Global String Replacements
 
-Tránh các cách sửa như:
+Avoid fixes such as:
 
-- Thay tất cả `Ã` thành `á`.
-- Xóa mọi `Â`.
-- Thay `�` thành chuỗi rỗng.
-- Encode lại chuỗi sai bằng UTF-8 rồi hy vọng ký tự tự phục hồi.
+- Replacing all `Ã` with `á`.
+- Deleting every `Â`.
+- Replacing `�` with an empty string.
+- Re-encoding the garbled string as UTF-8 hoping characters recover themselves.
 
-Những thao tác này có thể phá văn bản hợp lệ. Nếu còn byte gốc và biết chính xác charset đã dùng sai, có thể tái dựng bằng cách đảo đúng chuỗi decode/encode. Nếu dữ liệu đã bị thay thế bằng `?` hoặc bị mất byte, có thể không thể phục hồi.
+These operations can destroy valid text. If the original bytes remain and you know the exact wrong charset used, you can reconstruct the text by reversing the exact decode/encode chain. If data was already replaced with `?` or bytes were lost, recovery may be impossible.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Nhận diện UTF-8 BOM
+### Exercise 1 — Detecting a UTF-8 BOM
 
-Tạo file chứa `EF BB BF 48 69`. Đọc bằng `new String(bytes, UTF_8)` và in code point đầu tiên.
+Create a file containing `EF BB BF 48 69`. Read it with `new String(bytes, UTF_8)` and print the first code point.
 
-**Tiêu chí đạt:** Nhận diện U+FEFF và giải thích vì sao nó vẫn nằm trong String.
+**Passing criteria:** Identify U+FEFF and explain why it remains in the String.
 
-### Bài 2 — Bỏ BOM theo chính sách file
+### Exercise 2 — Stripping a BOM per File Policy
 
-Dùng `Utf8BomReader` với file có và không có BOM.
+Use `Utf8BomReader` on files with and without a BOM.
 
-**Tiêu chí đạt:** Chỉ bỏ prefix ở đầu luồng khi định dạng cho phép; phần text sau decode giống nhau.
+**Passing criteria:** Strip the prefix only at stream start when permitted by the format; decoded text matches afterward.
 
-### Bài 3 — Phân biệt malformed input với U+FFFD thật
+### Exercise 3 — Distinguishing Malformed Input from Real U+FFFD
 
-Giải mã byte `C3 28` bằng `String` constructor và bằng decoder `REPORT`. Sau đó giải mã byte `EF BF BD` bằng decoder `REPORT`.
+Decode bytes `C3 28` using the `String` constructor and using a `REPORT` decoder. Then decode bytes `EF BF BD` using a `REPORT` decoder.
 
-**Tiêu chí đạt:** Giải thích vì sao trường hợp đầu có lỗi byte còn trường hợp sau là encoding hợp lệ của U+FFFD.
+**Passing criteria:** Explain why the first case is a byte error while the second is a valid encoding of U+FFFD.
 
-### Bài 4 — Tái hiện mojibake
+### Exercise 4 — Reproducing Mojibake
 
-Encode `café` bằng UTF-8 rồi decode cùng byte bằng ISO-8859-1.
+Encode `café` in UTF-8, then decode those same bytes as ISO-8859-1.
 
-**Tiêu chí đạt:** Nhận ra `cafÃ©`, kiểm tra byte hex và code point để xác định sai ở bước decode.
+**Passing criteria:** Recognize `cafÃ©`, inspect hex bytes and code points to pinpoint the error at the decode step.
 
-### Bài 5 — Phân biệt `?` và `�`
+### Exercise 5 — Distinguishing `?` and `�`
 
-Encode `café` bằng US-ASCII và in byte hex. So sánh với chuỗi chứa U+FFFD được encode bằng UTF-8.
+Encode `café` in US-ASCII and print hex bytes. Compare against a string containing U+FFFD encoded in UTF-8.
 
-**Tiêu chí đạt:** Phân biệt U+003F với U+FFFD và giải thích dữ liệu có thể đã mất không thể khôi phục chỉ bằng đổi charset.
+**Passing criteria:** Distinguish U+003F from U+FFFD and explain that data may be lost beyond recovery by merely changing charsets.
 
-### Bài 6 — Viết báo cáo chẩn đoán
+### Exercise 6 — Writing a Diagnostic Report
 
-Chọn một file văn bản hiển thị sai. Ghi byte prefix, BOM, charset theo đặc tả, kết quả strict decode, code point đáng chú ý và bước chuyển đổi nghi ngờ.
+Pick a text file that renders wrongly. Record the byte prefix, BOM, specification charset, strict decode result, notable code points, and suspected conversion step.
 
-**Tiêu chí đạt:** Đưa ra kết luận có bằng chứng từ byte/code point; không chỉ dựa vào ảnh chụp văn bản.
+**Passing criteria:** Present conclusions backed by byte/code-point evidence, not merely screenshots of text.
 
-## 13. Checklist điều tra lỗi mã hóa
+## 13. Encoding Bug Investigation Checklist
 
-- [ ] Giữ bản byte gốc trước khi decode hoặc sửa file.
-- [ ] Xác định encoding theo hợp đồng file/giao thức.
-- [ ] Kiểm tra BOM ở đúng đầu luồng bằng byte hex.
-- [ ] Không suy ra UTF-8 chỉ vì file không có BOM.
-- [ ] Phân biệt U+FFFD thật với ký tự thay thế do decoder tạo.
-- [ ] Phân biệt dấu `?` U+003F với U+FFFD.
-- [ ] Dùng decoder `REPORT` khi cần phát hiện malformed/unmappable input.
-- [ ] Kiểm tra charset của cả bước encode và decode.
-- [ ] Kiểm tra metadata HTTP/file/database tại boundary.
-- [ ] In code point khi terminal/font có thể hiển thị sai.
-- [ ] Không strip mọi U+FEFF hoặc thay mọi `Ã`/`�` theo cách toàn cục.
-- [ ] Chỉ sửa dữ liệu sau khi xác định được chuỗi chuyển đổi sai.
+- [ ] Preserve the original bytes before decoding or editing the file.
+- [ ] Identify the encoding per file/protocol contract.
+- [ ] Check for a BOM at stream start using hex bytes.
+- [ ] Do not assume UTF-8 merely because a file lacks a BOM.
+- [ ] Distinguish real U+FFFD from replacement characters inserted by a decoder.
+- [ ] Distinguish ASCII `?` (U+003F) from U+FFFD.
+- [ ] Use a `REPORT` decoder when malformed/unmappable input must be detected.
+- [ ] Verify charsets for both encode and decode steps.
+- [ ] Check HTTP/file/database metadata at boundaries.
+- [ ] Print code points when terminals/fonts may render wrongly.
+- [ ] Do not strip all U+FEFF or globally replace `Ã`/`�`.
+- [ ] Modify data only after identifying the exact faulty conversion chain.
 
-## 14. Tài liệu chính thức
+## 14. Official Documentation
 
-1. [The Unicode Standard — Byte Order Mark](https://www.unicode.org/faq/utf_bom.html): ý nghĩa BOM và cách sử dụng trong Unicode.
-2. [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): charset, encoder, decoder và charset chuẩn.
-3. [StandardCharsets — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset Java bắt buộc hỗ trợ.
-4. [CharsetDecoder — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed input, unmappable input và CodingErrorAction.
-5. [CodingErrorAction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CodingErrorAction.html): REPORT, REPLACE và IGNORE.
-6. [String — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): hành vi chuyển đổi byte/charset của constructor và `getBytes`.
-7. [Files — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): đọc/ghi chuỗi với charset explicit và lỗi malformed input.
-8. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset UTF-8 từ JDK 18 và lưu ý tương thích.
+1. [The Unicode Standard — Byte Order Mark](https://www.unicode.org/faq/utf_bom.html): BOM meaning and usage in Unicode.
+2. [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): charsets, encoders, decoders, and standard charsets.
+3. [StandardCharsets — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): charsets Java is required to support.
+4. [CharsetDecoder — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed input, unmappable input, and CodingErrorAction.
+5. [CodingErrorAction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CodingErrorAction.html): REPORT, REPLACE, and IGNORE.
+6. [String — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): byte/charset conversion behavior of constructors and `getBytes`.
+7. [Files — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): reading/writing strings with explicit charsets and malformed input errors.
+8. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): UTF-8 default charset since JDK 18 and compatibility notes.
 
-**Kết quả cần đạt:** Có thể nhìn byte hex, BOM, U+FFFD và dấu hiệu mojibake để khoanh vùng lỗi; phân biệt lỗi decode với lỗi encode; dùng strict decoder khi cần toàn vẹn; và chỉ bỏ BOM hoặc phục hồi văn bản theo đúng hợp đồng của định dạng. UTF-8 mặc định từ JDK 18 giúp giảm khác biệt môi trường, nhưng không thay thế việc xác định charset ở từng boundary dữ liệu.
+**Expected outcome:** Be able to inspect hex bytes, BOMs, U+FFFD, and mojibake clues to isolate bugs; distinguish decode errors from encode errors; use strict decoders when integrity is needed; and strip BOMs or recover text only according to the format's contract. UTF-8 by default since JDK 18 reduces environment discrepancies, yet does not replace specifying charsets at each data boundary.

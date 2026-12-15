@@ -1,27 +1,27 @@
-# Nâng từ Java 17 lên Java 21 theo từng thay đổi có thể kiểm chứng
+# Upgrading from Java 17 to Java 21 Through Verifiable Incremental Changes
 
-Nâng ứng dụng từ Java 17 lên Java 21 nên được thực hiện như một thay đổi runtime có kiểm soát: chạy ứng dụng hiện tại trên JDK 21 trước khi biên dịch lại, kiểm tra khác biệt về charset và thư viện, xử lý cảnh báo JVM, sau đó mới bật các API hoặc tính năng mới của Java 21. Phần lớn ứng dụng Java 17 có thể chạy trên Java 21 mà không cần viết lại, nhưng build tool, thư viện thao tác bytecode, agent, mã xử lý văn bản và một số đường chạy đồng thời cần được kiểm tra.
+Upgrading an application from Java 17 to Java 21 should be carried out as a controlled runtime change: run the existing application on JDK 21 before recompiling, check differences in charsets and libraries, resolve JVM warnings, and only then enable new Java 21 APIs or features. Most Java 17 applications can run on Java 21 without rewriting code, but build tools, bytecode manipulation libraries, agents, text-processing code, and certain concurrent code paths need verification.
 
-Bài này tập trung vào những thay đổi đã được chuẩn hóa hoặc thay đổi hành vi có thể quan sát trong quá trình nâng cấp. Các tính năng chỉ ở trạng thái preview/incubator trong Java 21 không được xem là nền tảng cho migration production.
+This lesson focuses on standardized changes or observable behavioral changes during an upgrade. Features that are only in preview/incubator status in Java 21 are not considered a foundation for production migration.
 
-## 1. Chốt phạm vi và lập baseline trên Java 17
+## 1. Lock Down Scope and Establish a Baseline on Java 17
 
-Trước khi thay JDK, ghi lại trạng thái của ứng dụng đang chạy ổn định trên Java 17:
+Before changing the JDK, record the state of the application running stably on Java 17:
 
-- Phiên bản JDK, hệ điều hành, kiến trúc CPU và giới hạn bộ nhớ/container.
-- Lệnh khởi chạy, toàn bộ JVM flags, system properties và biến môi trường.
-- Phiên bản Maven/Gradle, compiler plugin, test plugin, IDE và công cụ đóng gói.
-- Các framework, thư viện, JDBC driver, HTTP client, thư viện xử lý bytecode và agent.
-- Bộ test hiện tại, thời gian build, startup time, throughput, p95/p99 latency, CPU và heap.
-- Các đầu vào/đầu ra nhạy cảm với encoding, locale, timezone, reflection, serialization và native code.
+- JDK version, operating system, CPU architecture, and memory/container limits.
+- Launch command, all JVM flags, system properties, and environment variables.
+- Maven/Gradle versions, compiler plugins, test plugins, IDEs, and packaging tools.
+- Frameworks, libraries, JDBC drivers, HTTP clients, bytecode-processing libraries, and agents.
+- Current test suite results, build time, startup time, throughput, p95/p99 latency, CPU, and heap.
+- Inputs/outputs sensitive to encoding, locale, timezone, reflection, serialization, and native code.
 
-Lưu lại kết quả test và metric này để có mốc so sánh. Nếu không có baseline, rất khó phân biệt lỗi do thay JDK với thay đổi dependency, cấu hình hoặc dữ liệu test.
+Save these test results and metrics as a baseline for comparison. Without a baseline, it is very hard to distinguish errors caused by the JDK change from dependency, configuration, or test-data changes.
 
-## 2. Chạy ứng dụng trên JDK 21 trước khi biên dịch lại
+## 2. Run the Application on JDK 21 Before Recompiling
 
-Oracle khuyến nghị thử chạy ứng dụng trên JDK đích trước, sau đó cập nhật thư viện, biên dịch và phân tích dependency theo từng vòng. Cách này giúp tách lỗi runtime khỏi lỗi source/compiler.
+Oracle recommends trying to run the application on the target JDK first, then updating libraries, compiling, and analyzing dependencies iteratively. This separates runtime errors from source/compiler errors.
 
-Kiểm tra JDK đang được dùng trong terminal và tiến trình:
+Verify which JDK is used in the terminal and running processes:
 
 ~~~shell
 java --version
@@ -29,34 +29,34 @@ javac --version
 jcmd -l
 ~~~
 
-Đặt JAVA_HOME trỏ tới JDK 21 trong môi trường thử nghiệm, cập nhật PATH, rồi chạy đúng artifact đã phát hành trên Java 17:
+Point `JAVA_HOME` to JDK 21 in a test environment, update `PATH`, and run the exact artifact already released on Java 17:
 
 ~~~shell
 java -jar application.jar
 ~~~
 
-Trong lần chạy này, ghi lại:
+During this run, record:
 
-- JVM có khởi động được không; có cảnh báo option hoặc agent mới không.
-- Test smoke và các luồng nghiệp vụ chính có cho cùng kết quả không.
-- Log có lỗi liên quan class loading, reflection, provider mật mã hoặc native library không.
-- Date, currency, văn bản, file và dữ liệu giao tiếp có thay đổi không.
-- Startup time, memory, CPU, throughput và latency có khác baseline đáng kể không.
+- Does the JVM start up; are there new option or agent warnings?
+- Do smoke tests and core business flows produce the same results?
+- Do logs contain errors related to class loading, reflection, cryptographic providers, or native libraries?
+- Do dates, currencies, text, files, or integration data change?
+- Do startup time, memory, CPU, throughput, and latency differ significantly from the baseline?
 
-Nếu JVM không khởi động, kiểm tra các option trong lệnh chạy trước khi sửa code. Nếu ứng dụng khởi động nhưng test thất bại, khoanh vùng theo nhóm thay đổi ở các phần sau.
+If the JVM fails to start, inspect the options in the launch command before modifying code. If the application starts but tests fail, isolate them according to the change categories in the sections below.
 
-## 3. Kiểm tra thay đổi default charset từ JDK 18
+## 3. Check the Default Charset Change Since JDK 18
 
-Một khác biệt runtime quan trọng trên đường từ Java 17 tới Java 21 đến từ JEP 400: từ JDK 18, UTF-8 là default charset của Java SE trên mọi hệ điều hành. Trên JDK 17 và cũ hơn, default charset có thể phụ thuộc môi trường, ví dụ Windows có thể dùng một code page như windows-1252 hoặc windows-31j.
+An important runtime difference along the path from Java 17 to Java 21 comes from JEP 400: starting in JDK 18, UTF-8 is the default charset of Java SE across all operating systems. On JDK 17 and earlier, the default charset could depend on the environment—for example, Windows might use a code page like windows-1252 or windows-31j.
 
-Điều này có thể làm thay đổi dữ liệu khi ứng dụng dùng API không chỉ định charset:
+This can alter data when an application uses APIs that do not specify a charset:
 
-- FileReader và FileWriter.
-- InputStreamReader và OutputStreamWriter khi không truyền charset.
-- new String(byte[]) và String.getBytes() không truyền charset.
-- Một số constructor của Scanner, Formatter và PrintStream.
+- `FileReader` and `FileWriter`.
+- `InputStreamReader` and `OutputStreamWriter` when no charset is passed.
+- `new String(byte[])` and `String.getBytes()` without a charset argument.
+- Certain constructors of `Scanner`, `Formatter`, and `PrintStream`.
 
-Hãy tìm các vị trí chuyển đổi byte/string hoặc đọc/ghi file mà không chỉ rõ encoding. Với file và giao thức có quy định UTF-8, chỉ định charset ngay tại API:
+Locate places that convert between bytes and strings or read/write files without specifying an encoding. For files and protocols specified as UTF-8, pass the charset directly to the API:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -72,9 +72,9 @@ byte[] payload = content.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(payload, StandardCharsets.UTF_8);
 ~~~
 
-Không tự động chuyển mọi file sang UTF-8. Nếu một định dạng tích hợp yêu cầu encoding khác, hãy chỉ định đúng encoding của định dạng đó. Đặc biệt kiểm tra file CSV, dữ liệu nhập từ hệ thống cũ, tên file, nội dung email và giao thức giữa các dịch vụ.
+Do not automatically convert every file to UTF-8. If an integration format requires another encoding, explicitly specify that format's encoding. In particular, check CSV files, data imported from legacy systems, file names, email bodies, and inter-service protocols.
 
-Có thể ghi nhận charset mặc định thực tế trong cả hai môi trường:
+You can check the actual default charset in both environments:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -82,19 +82,19 @@ import java.nio.charset.Charset;
 System.out.println(Charset.defaultCharset());
 ~~~
 
-Trên JDK 21, kết quả mặc định là UTF-8. file.encoding=COMPAT có thể dùng trong thử nghiệm trên JDK 18+ để mô phỏng hành vi phụ thuộc môi trường của JDK 17; đây chỉ là công cụ so sánh, không nên trở thành cách né kiểm tra encoding trong cấu hình dài hạn. Tài liệu Oracle mô tả các giá trị UTF-8 và COMPAT cùng cách kiểm tra tại [Default Charset](https://docs.oracle.com/en/java/javase/21/intl/supported-encodings.html).
+On JDK 21, the default output is UTF-8. `file.encoding=COMPAT` can be used during testing on JDK 18+ to emulate the environment-dependent behavior of JDK 17; this is only a comparison tool and should not become a way to avoid encoding checks in long-term configuration. Oracle's documentation describes the `UTF-8` and `COMPAT` values and how to check them in [Default Charset](https://docs.oracle.com/en/java/javase/21/intl/supported-encodings.html).
 
-## 4. Biên dịch bằng toolchain và API của Java 21
+## 4. Compile with the Java 21 Toolchain and APIs
 
-JDK 21 tạo class file với major version 65. Các thư viện xử lý bytecode như ASM, Byte Buddy, công cụ coverage, mocking, instrumentation và obfuscation cần phiên bản có thể đọc class file Java 21. Nếu compiler tạo được class nhưng một plugin hoặc agent không đọc được bytecode, lỗi có thể xuất hiện ở test, packaging hoặc lúc ứng dụng khởi động.
+JDK 21 produces class files with major version 65. Bytecode-processing libraries such as ASM, Byte Buddy, coverage tools, mocking libraries, instrumentation, and obfuscators need versions that can read Java 21 class files. If the compiler builds the classes but a plugin or agent cannot read the bytecode, errors can appear during tests, packaging, or application startup.
 
-Với ứng dụng chuyển hẳn sang Java 21, dùng --release 21 để compiler kiểm tra đồng thời ngôn ngữ, bytecode và API Java SE theo release đích:
+For applications moving completely to Java 21, use `--release 21` so the compiler enforces language rules, bytecode, and Java SE APIs for the target release:
 
 ~~~shell
 javac --release 21 -d out src/com/example/Main.java
 ~~~
 
-Với Maven, cấu hình release ở compiler plugin:
+With Maven, configure the release in the compiler plugin:
 
 ~~~xml
 <properties>
@@ -102,7 +102,7 @@ Với Maven, cấu hình release ở compiler plugin:
 </properties>
 ~~~
 
-Với Gradle, chọn JDK toolchain và release cho Java compilation:
+With Gradle, select the JDK toolchain and release for Java compilation:
 
 ~~~groovy
 java {
@@ -116,57 +116,57 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Nếu cần tiếp tục phát hành artifact chạy trên Java 17 trong một giai đoạn chuyển tiếp, có thể build bằng JDK mới nhưng phải giữ --release 17 và không sử dụng API Java 21. Artifact biên dịch với release 21 không chạy được trên Java 17.
+If you must continue releasing artifacts that run on Java 17 during a transition period, you can build with the newer JDK but must keep `--release 17` and avoid using Java 21 APIs. Artifacts compiled with release 21 cannot run on Java 17.
 
-Hãy nâng các build plugin, test engine, framework và thư viện bytecode lên phiên bản hỗ trợ JDK 21 theo ma trận tương thích của nhà cung cấp. Không chỉ kiểm tra compiler: test runner, coverage agent, mock maker, APM agent và plugin đóng gói cũng có thể chạy bên trong JVM hoặc phân tích class file.
+Upgrade build plugins, test engines, frameworks, and bytecode libraries to versions supporting JDK 21 according to each vendor's compatibility matrix. Do not check only the compiler: test runners, coverage agents, mock makers, APM agents, and packaging plugins may also execute inside the JVM or parse class files.
 
-## 5. Quét dependency vào JDK internals và API deprecated
+## 5. Scan Dependencies for JDK Internals and Deprecated APIs
 
-jdeps phát hiện dependency tĩnh vào API nội bộ của JDK. Chạy trên artifact và thư viện của ứng dụng:
+`jdeps` detects static dependencies on JDK internal APIs. Run it against the application artifact and libraries:
 
 ~~~shell
 jdeps --jdk-internals --multi-release 21 application.jar
 ~~~
 
-Nếu kết quả có sun.*, com.sun.* hoặc package nội bộ khác, hãy tìm API được hỗ trợ thay thế và cập nhật thư viện sở hữu dependency đó. jdeps là phân tích tĩnh, không phát hiện đầy đủ các truy cập được thực hiện bằng reflection hoặc tên lớp tạo động; vì vậy vẫn cần integration test trên JDK 21.
+If the output reports `sun.*`, `com.sun.*`, or other internal packages, locate a supported replacement API and update the library owning that dependency. `jdeps` performs static analysis and does not fully detect accesses performed via reflection or dynamically constructed class names; integration tests on JDK 21 are still required.
 
-Dùng jdeprscan để tìm API Java SE đã deprecated trong class file hoặc JAR:
+Use `jdeprscan` to find deprecated Java SE APIs in class files or JARs:
 
 ~~~shell
 jdeprscan application.jar
 ~~~
 
-Khi có lỗi hoặc cảnh báo, xác định class và thư viện tạo ra nó trước khi thay thế. Đừng chỉ thêm --add-opens hoặc --add-exports hàng loạt để làm test chạy qua. Các cờ này chỉ nên dùng cho package và module cụ thể khi đã hiểu dependency, có kế hoạch cập nhật và kiểm soát rủi ro.
+When errors or warnings appear, identify the class and library producing them before replacing them. Do not blindly add `--add-opens` or `--add-exports` everywhere just to make tests pass. These flags should only be used for specific packages and modules once you understand the dependency, have an upgrade plan, and control the risk.
 
-Tham khảo [jdeps](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html), [jdeprscan](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeprscan.html) và hướng dẫn [Preparing for Migration](https://docs.oracle.com/en/java/javase/21/migrate/preparing-migration.html).
+Refer to [jdeps](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html), [jdeprscan](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeprscan.html), and the guide [Preparing for Migration](https://docs.oracle.com/en/java/javase/21/migrate/preparing-migration.html).
 
-## 6. Kiểm tra agent và cảnh báo dynamic loading trong Java 21
+## 6. Inspect Agents and Dynamic Loading Warnings in Java 21
 
-JEP 451 thay đổi hành vi chẩn đoán agent: khi Java agent hoặc JVM TI agent được nạp động vào một JVM đang chạy, HotSpot trên JDK 21 in cảnh báo. Agent được nạp lúc JVM khởi động bằng -javaagent hoặc -agentlib không tạo cảnh báo này.
+JEP 451 changes agent diagnostic behavior: when a Java agent or JVM TI agent is dynamically loaded into a running JVM, HotSpot on JDK 21 prints a warning. Agents loaded at JVM startup using `-javaagent` or `-agentlib` do not produce this warning.
 
-Tình huống có thể xuất hiện trong:
+This situation can appear in:
 
-- Test framework hoặc mock framework dùng instrumentation.
-- APM, profiler, debugger và công cụ quan sát.
-- Thư viện tự attach vào JVM để cài agent.
+- Test frameworks or mocking frameworks using instrumentation.
+- APMs, profilers, debuggers, and observability tools.
+- Libraries that attach to the JVM to install an agent.
 
-Khi thấy cảnh báo, tìm thành phần gọi Attach API hoặc nạp agent động. Nếu agent được yêu cầu cho mọi lần chạy, ưu tiên cấu hình nạp agent lúc khởi động:
+When you see the warning, find the component calling the Attach API or loading the agent dynamically. If the agent is required on every run, prefer configuring it at startup:
 
 ~~~shell
 java -javaagent:agent.jar -jar application.jar
 ~~~
 
-Nếu công cụ quản trị thực sự cần nạp agent sau khi JVM chạy, -XX:+EnableDynamicAgentLoading là lựa chọn opt-in trên HotSpot để cho phép hành vi đó và tắt cảnh báo tương ứng. Chỉ bật khi đã xác định công cụ và mục đích. Có thể dùng -Djdk.instrument.traceUsage để truy vết nơi gọi API instrumentation khi cần điều tra.
+If an administrative tool genuinely needs to load an agent after the JVM starts, `-XX:+EnableDynamicAgentLoading` is a HotSpot opt-in option to allow that behavior and suppress the corresponding warning. Enable it only after identifying the tool and purpose. You can use `-Djdk.instrument.traceUsage` to trace instrumentation API call sites during investigation.
 
-Không coi cảnh báo này là lỗi ứng dụng ngay lập tức; hãy xác định agent nào tạo ra nó và kiểm tra agent có hỗ trợ JDK 21. Tài liệu: [JEP 451](https://openjdk.org/jeps/451) và [JDK 21 Release Notes](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html).
+Do not immediately treat this warning as an application bug; identify which agent produces it and verify that the agent supports JDK 21. Documentation: [JEP 451](https://openjdk.org/jeps/451) and [JDK 21 Release Notes](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html).
 
-## 7. Áp dụng các tính năng Java 21 đã finalized
+## 7. Adopt Finalized Java 21 Features
 
-Java 21 có các tính năng ngôn ngữ đã trở thành chính thức, có thể dùng mà không bật preview:
+Java 21 includes language features that are finalized and can be used without enabling preview:
 
 ### Record patterns
 
-Record pattern cho phép kiểm tra kiểu record và lấy component trong cùng một biểu thức:
+Record patterns allow checking a record type and extracting its components in the same expression:
 
 ~~~java
 record Point(int x, int y) {}
@@ -179,11 +179,11 @@ static int manhattanDistance(Object value) {
 }
 ~~~
 
-Điều này có thể làm code xử lý DTO hoặc mô hình dữ liệu dạng record gọn hơn. Trước khi thay đổi, giữ nguyên các kiểm tra null, kiểu dữ liệu và nhánh lỗi của logic hiện tại.
+This can make code handling DTOs or record-based data models more concise. Before refactoring, preserve all existing null checks, type checks, and error branches of the current logic.
 
 ### Pattern matching for switch
 
-Switch có thể chọn nhánh theo kiểu và binding biến, đồng thời hỗ trợ biểu thức switch:
+Switch can select branches by type and bind variables, and supports switch expressions:
 
 ~~~java
 static String describe(Object value) {
@@ -196,15 +196,15 @@ static String describe(Object value) {
 }
 ~~~
 
-Với sealed hierarchy, compiler có thể kiểm tra tính exhaustiveness của switch. Khi thêm subtype mới, các switch cần cập nhật sẽ được phát hiện trong quá trình biên dịch. Hãy kiểm tra các nhánh null và default theo hợp đồng nghiệp vụ; không thêm default một cách máy móc nếu muốn compiler cảnh báo khi hierarchy thay đổi.
+With a sealed hierarchy, the compiler can verify switch exhaustiveness. When a new subtype is added, switches that need updating are caught at compile time. Verify `null` and `default` branches against the business contract; do not add a `default` branch mechanically if you want the compiler to warn when the hierarchy changes.
 
-Hai tính năng trên là finalized trong Java 21 theo [JEP 440](https://openjdk.org/jeps/440) và [JEP 441](https://openjdk.org/jeps/441). Không cần --enable-preview để sử dụng chúng.
+Both features are finalized in Java 21 under [JEP 440](https://openjdk.org/jeps/440) and [JEP 441](https://openjdk.org/jeps/441). `--enable-preview` is not required to use them.
 
-## 8. Kiểm tra tác động của Sequenced Collections
+## 8. Check the Impact of Sequenced Collections
 
-Java 21 bổ sung SequencedCollection, SequencedSet và SequencedMap để biểu diễn rõ encounter order và cung cấp API thống nhất cho phần tử đầu, cuối và view đảo thứ tự.
+Java 21 adds `SequencedCollection`, `SequencedSet`, and `SequencedMap` to explicitly represent encounter order and provide a unified API for first/last elements and reversed views.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.ArrayList;
@@ -223,15 +223,15 @@ System.out.println(last);
 System.out.println(reverseView);
 ~~~
 
-reversed() trả về reverse-ordered view, không phải bản sao độc lập. Với collection có thể sửa, thao tác qua view có thể ghi xuyên xuống collection gốc. Các thao tác thêm/xóa ở hai đầu là optional; collection bất biến hoặc implementation không hỗ trợ có thể ném UnsupportedOperationException.
+`reversed()` returns a reverse-ordered view, not an independent copy. For mutable collections, operations through the view write through to the backing collection. Add/remove operations at both ends are optional; unmodifiable collections or unsupported implementations may throw `UnsupportedOperationException`.
 
-Đặc biệt kiểm tra các lớp tự triển khai List, Set, SortedSet, Map hoặc SortedMap. Các interface mới bổ sung default method như getFirst(), getLast(), reversed(), addFirst() và removeLast(). Method cùng tên trong lớp tự viết có thể vô tình trở thành override, gây xung đột chữ ký hoặc thay đổi cách gọi. Hãy biên dịch lại toàn bộ source, kiểm tra API public của thư viện nội bộ và chạy test thứ tự iteration.
+In particular, inspect custom classes implementing `List`, `Set`, `SortedSet`, `Map`, or `SortedMap`. The new interfaces add default methods such as `getFirst()`, `getLast()`, `reversed()`, `addFirst()`, and `removeLast()`. Methods with the same names in custom classes may unintentionally become overrides, causing signature conflicts or altered dispatch behavior. Recompile all sources, inspect public APIs of internal libraries, and run iteration-order tests.
 
-Các interface này là thay đổi API Java Collections Framework theo [JEP 431](https://openjdk.org/jeps/431). Tài liệu Oracle có phần [Sequenced Collections](https://docs.oracle.com/en/java/javase/21/core/creating-sequenced-collections-sets-and-maps.html).
+These interfaces are a Java Collections Framework API change under [JEP 431](https://openjdk.org/jeps/431). Oracle's documentation includes [Sequenced Collections](https://docs.oracle.com/en/java/javase/21/core/creating-sequenced-collections-sets-and-maps.html).
 
-## 9. Đánh giá virtual threads như một lựa chọn, không phải bước bắt buộc
+## 9. Evaluate Virtual Threads as an Option, Not a Mandatory Step
 
-Virtual threads được finalized trong Java 21. Chúng phù hợp với nhiều tác vụ đồng thời có phần lớn thời gian chờ I/O và giúp giữ mô hình code blocking dễ đọc:
+Virtual threads are finalized in Java 21. They suit workloads with many concurrent tasks that spend most of their time waiting on I/O, helping keep blocking code easy to read:
 
 ~~~java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -243,114 +243,114 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ~~~
 
-Khi thử áp dụng:
+When piloting adoption:
 
-- Tạo một virtual thread cho mỗi task; không tạo pool để tái sử dụng virtual thread.
-- Dùng Semaphore, connection pool hoặc rate limiter để giới hạn tài nguyên thực sự khan hiếm.
-- Rà soát ThreadLocal đang cache object nặng vì mỗi virtual thread có thể tạo một bản riêng.
-- Đo throughput, latency, heap và số tác vụ chờ bằng workload đại diện.
-- Giữ nguyên executor platform thread giới hạn cho tác vụ CPU-bound nếu số lượng song song cần được kiểm soát theo CPU.
+- Create one virtual thread per task; do not pool virtual threads for reuse.
+- Use a `Semaphore`, connection pool, or rate limiter to bound genuinely scarce resources.
+- Audit `ThreadLocal`s caching heavy objects because each virtual thread may create its own copy.
+- Measure throughput, latency, heap, and waiting task counts using representative workloads.
+- Keep bounded platform-thread executors for CPU-bound tasks if parallelism needs to be constrained by CPU cores.
 
-Trên runtime Java 21, blocking trong synchronized hoặc native method có thể pin virtual thread vào carrier và ảnh hưởng khả năng mở rộng. Đo bằng JFR và kiểm tra vùng giữ monitor trước khi thay đổi đồng bộ hóa. Không thay toàn bộ synchronized bằng ReentrantLock nếu chưa xác định invariant được bảo vệ.
+On the Java 21 runtime, blocking inside a `synchronized` block or native method can pin a virtual thread to its carrier thread and affect scalability. Measure with JFR and inspect monitor-holding regions before changing synchronization. Do not replace every `synchronized` with `ReentrantLock` without identifying the protected invariants.
 
-Hành vi pinning phụ thuộc phiên bản runtime: JDK 24 đã thay đổi monitor pinning theo JEP 491. Nếu ứng dụng sau này chạy JDK mới hơn, đánh giá theo tài liệu của runtime thực tế thay vì áp dụng nguyên xi kết luận dành riêng cho Java 21. Xem [Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) và [JEP 444](https://openjdk.org/jeps/444).
+Pinning behavior depends on the runtime version: JDK 24 changed monitor pinning under JEP 491. If the application later runs on a newer JDK, evaluate against the actual runtime's documentation rather than blindly applying conclusions specific to Java 21. See [Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) and [JEP 444](https://openjdk.org/jeps/444).
 
-## 10. Kiểm tra thay đổi về ZGC nếu ứng dụng cần độ trễ thấp
+## 10. Check ZGC Changes If the Application Requires Low Latency
 
-Không cần đổi collector chỉ vì nâng lên Java 21. G1 vẫn là lựa chọn mặc định trên các cấu hình HotSpot thông thường; hãy giữ collector hiện tại làm baseline rồi đo trước khi đổi.
+There is no need to change the garbage collector simply because of upgrading to Java 21. G1 remains the default on typical HotSpot configurations; keep the current collector as the baseline and measure before switching.
 
-Nếu workload cần pause time thấp và đã benchmark cho thấy ZGC phù hợp, Java 21 có thể bật Generational ZGC bằng:
+If a workload requires low pause times and benchmarks show ZGC is suitable, Java 21 enables Generational ZGC with:
 
 ~~~shell
 java -XX:+UseZGC -XX:+ZGenerational -Xmx4g -jar application.jar
 ~~~
 
-Đây là cách bật riêng cho Java 21. Generational ZGC tận dụng khác biệt về tuổi object để thu gom Young Generation thường xuyên hơn. Hãy theo dõi allocation rate, live set, heap headroom, GC CPU, allocation stall và p95/p99 latency.
+This activation syntax is specific to Java 21. Generational ZGC takes advantage of object age differences to collect the Young Generation more frequently. Monitor allocation rate, live set, heap headroom, GC CPU, allocation stalls, and p95/p99 latency.
 
-Phải phân biệt cấu hình theo runtime:
+Distinguish the configuration by runtime:
 
-| Runtime | Cách chọn ZGC |
+| Runtime | How to Select ZGC |
 |---|---|
-| Java 21 | -XX:+UseZGC -XX:+ZGenerational |
-| JDK 23 | Generational mode là mặc định khi chọn ZGC |
-| JDK 24 trở lên | ZGC chỉ còn generational mode; không truyền -XX:+ZGenerational vì option đã bị loại bỏ |
+| Java 21 | `-XX:+UseZGC -XX:+ZGenerational` |
+| JDK 23 | Generational mode is the default when ZGC is selected |
+| JDK 24 and later | ZGC has only generational mode; do not pass `-XX:+ZGenerational` as the option was removed |
 
-Không sao chép cờ Java 21 sang JDK mới hơn mà không kiểm tra. Tài liệu: [JEP 439](https://openjdk.org/jeps/439), [JEP 474](https://openjdk.org/jeps/474), [JEP 490](https://openjdk.org/jeps/490) và [ZGC Tuning Guide](https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html).
+Do not copy Java 21 flags to newer JDKs without checking. Documentation: [JEP 439](https://openjdk.org/jeps/439), [JEP 474](https://openjdk.org/jeps/474), [JEP 490](https://openjdk.org/jeps/490), and [ZGC Tuning Guide](https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html).
 
-## 11. Đánh giá các API mới theo nhu cầu ứng dụng
+## 11. Evaluate New APIs Based on Application Needs
 
-Không cần thay toàn bộ code để dùng API mới. Chỉ áp dụng khi có use case và test phù hợp:
+You do not need to rewrite all code to use new APIs. Adopt them only when there are clear use cases and appropriate tests:
 
-| API/thay đổi | Tác động migration | Cách kiểm chứng |
+| API / Change | Migration Impact | How to Verify |
 |---|---|---|
-| HttpClient triển khai AutoCloseable | Có thể quản lý vòng đời client bằng try-with-resources hoặc lifecycle owner | Kiểm tra shutdown chờ request đang chạy và response body đã được đóng |
-| javax.crypto.KEM | Có API KEM chuẩn trong JCA, thuật toán chuẩn Java 21 là DHKEM | Kiểm tra provider, key/curve và interoperability hai phía |
-| Sequenced Collections | Có API first/last/reversed thống nhất | Kiểm tra encounter order và custom collection implementation |
-| Virtual threads | Có mô hình thread-per-task cho I/O-bound workload | Benchmark và kiểm tra giới hạn tài nguyên |
+| `HttpClient` implements `AutoCloseable` | Client lifecycle can be managed via try-with-resources or a lifecycle owner | Verify shutdown waits for in-flight requests and response bodies are closed |
+| `javax.crypto.KEM` | Standard KEM API in JCA; the standard Java 21 algorithm is DHKEM | Verify providers, keys/curves, and two-party interoperability |
+| Sequenced Collections | Unified first/last/reversed API | Verify encounter order and custom collection implementations |
+| Virtual threads | Thread-per-task model for I/O-bound workloads | Benchmark and check resource limits |
 
-Với KEM, không giả định thuật toán có mặt trên mọi provider hoặc mọi bản phân phối JDK. Java 21 định nghĩa tên DHKEM; Oracle JDK 21 cung cấp implementation trong SunJCE cho các key/curve được tài liệu hóa. Ứng dụng tổng quát nên yêu cầu thuật toán qua JCA mà không hard-code provider trừ khi chính sách triển khai yêu cầu. Tham khảo [KEM API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html) và [JEP 452](https://openjdk.org/jeps/452).
+For KEM, do not assume the algorithm is present in every provider or every JDK distribution. Java 21 defines the name DHKEM; Oracle JDK 21 provides an implementation in SunJCE for documented keys/curves. General-purpose applications should request the algorithm via JCA without hardcoding a provider unless deployment policy requires it. Refer to [KEM API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html) and [JEP 452](https://openjdk.org/jeps/452).
 
-## 12. Kiểm tra thư viện, agent và môi trường triển khai
+## 12. Check Libraries, Agents, and Deployment Environments
 
-Ngoài code ứng dụng, lập danh sách thành phần chạy trong cùng JVM:
+Beyond application code, list all components running inside the same JVM:
 
-- Framework web, DI, ORM và validation.
-- JDBC driver, database pool, HTTP client và messaging client.
-- Logging, metrics, tracing, profiler và APM agent.
-- Bytecode enhancement, mocking, coverage và test runner.
-- JNI/JNA, thư viện native, TLS provider và security provider.
-- Container image, base OS, architecture và memory limit.
+- Web frameworks, DI, ORM, and validation.
+- JDBC drivers, database pools, HTTP clients, and messaging clients.
+- Logging, metrics, tracing, profilers, and APM agents.
+- Bytecode enhancement, mocking, coverage, and test runners.
+- JNI/JNA, native libraries, TLS providers, and security providers.
+- Container images, base OS, architecture, and memory limits.
 
-Xác nhận nhà cung cấp công bố hỗ trợ JDK 21 cho đúng phiên bản. Đặc biệt kiểm tra thư viện tạo hoặc biến đổi bytecode, agent và framework dựa trên reflection. Test trên JDK 21 không thay thế kiểm tra native library theo hệ điều hành/CPU thực tế.
+Confirm the vendor publishes JDK 21 support for the exact version in use. Pay special attention to bytecode-generating or -transforming libraries, agents, and reflection-based frameworks. Testing on JDK 21 does not replace testing native libraries on the actual OS and CPU architecture.
 
-## 13. Chạy bộ kiểm thử theo từng lớp
+## 13. Run the Test Suite Layer by Layer
 
-Sau khi artifact đã chạy được trên JDK 21:
+After the artifact runs on JDK 21:
 
-1. Chạy unit test và integration test bằng đúng JDK 21.
-2. Chạy test encoding với dữ liệu UTF-8 và các encoding tích hợp được quy định.
-3. Chạy test date, time, currency, locale và timezone với locale được production sử dụng.
-4. Chạy test serialization, reflection, classpath/module path, service loading và resource lookup.
-5. Chạy test database, transaction, connection pool, HTTP/TLS và messaging.
-6. Kiểm tra cảnh báo dynamic agent, JVM flags và log khởi động.
-7. Chạy smoke test trên container hoặc máy có cùng kiến trúc và giới hạn tài nguyên production.
-8. Chạy load test để so sánh startup, throughput, p95/p99 latency, CPU, heap và GC với baseline Java 17.
+1. Run unit tests and integration tests using the exact JDK 21 runtime.
+2. Run encoding tests with UTF-8 data and required integration encodings.
+3. Run date, time, currency, locale, and timezone tests with production locales.
+4. Run serialization, reflection, classpath/module path, service loading, and resource lookup tests.
+5. Run database, transaction, connection pool, HTTP/TLS, and messaging tests.
+6. Check dynamic agent warnings, JVM flags, and startup logs.
+7. Run smoke tests on containers or hosts matching production architecture and resource limits.
+8. Run load tests to compare startup, throughput, p95/p99 latency, CPU, heap, and GC against the Java 17 baseline.
 
-Nếu kết quả khác, thay đổi từng yếu tố một. Không đổi JDK, framework, database driver và collector cùng lúc vì sẽ khó tìm nguyên nhân.
+If results differ, change one variable at a time. Do not change the JDK, framework, database driver, and garbage collector simultaneously, as root-cause analysis becomes difficult.
 
-## 14. Quy trình triển khai có thể quay lại
+## 14. Rollback-Ready Deployment Process
 
-Một lần rollout an toàn nên có các mốc xác nhận:
+A safe rollout should define verification gates:
 
-| Giai đoạn | Điều kiện đi tiếp |
+| Stage | Criteria to Proceed |
 |---|---|
-| Local/CI với JDK 21 | Compile, unit test và static analysis thành công |
-| Integration environment | Encoding, database, HTTP, agent và native integration hoạt động đúng |
-| Staging với tải đại diện | Latency, throughput, CPU, memory và GC nằm trong ngưỡng |
-| Canary | Error rate và p95/p99 không vượt ngưỡng rollback |
-| Mở rộng rollout | Không có lỗi mới hoặc xu hướng suy giảm theo thời gian |
+| Local/CI with JDK 21 | Compilation, unit tests, and static analysis succeed |
+| Integration environment | Encoding, database, HTTP, agents, and native integrations work properly |
+| Staging with representative load | Latency, throughput, CPU, memory, and GC are within thresholds |
+| Canary | Error rate and p95/p99 do not exceed rollback thresholds |
+| Expand rollout | No new errors or degradation trends over time |
 
-Giữ artifact Java 17 và cấu hình triển khai cũ trong thời gian rollout để có thể quay lại. Theo dõi cả log JVM lẫn metric nghiệp vụ; ứng dụng khởi động thành công chưa đủ để kết luận migration đã hoàn tất.
+Retain the Java 17 artifact and old deployment configuration throughout the rollout so rollback remains possible. Monitor both JVM logs and business metrics; a successful application startup alone is not enough to declare the migration complete.
 
-## 15. Checklist cuối cùng
+## 15. Final Checklist
 
-- [ ] Ghi lại baseline Java 17 và danh sách toàn bộ JVM flags/dependency/agent.
-- [ ] Chạy artifact hiện tại trên JDK 21 trước khi biên dịch lại.
-- [ ] Kiểm tra default charset UTF-8 và chỉ định charset tại ranh giới file/protocol.
-- [ ] Cập nhật build tool, compiler plugin, test runner và thư viện hỗ trợ class file version 65.
-- [ ] Dùng --release 21 khi mục tiêu phát hành là Java 21.
-- [ ] Chạy jdeps --jdk-internals và jdeprscan trên artifact.
-- [ ] Xử lý cảnh báo dynamic agent theo JEP 451.
-- [ ] Kiểm tra custom collection implementation với default methods mới.
-- [ ] Chỉ bật virtual threads sau khi đo workload và giới hạn tài nguyên.
-- [ ] Giữ cấu hình GC hiện tại làm baseline; benchmark trước khi chuyển ZGC.
-- [ ] Kiểm thử API mới như KEM hoặc HttpClient lifecycle chỉ khi ứng dụng có nhu cầu.
-- [ ] Chạy unit, integration, smoke và load test trên môi trường gần production.
-- [ ] So sánh metric với baseline và chuẩn bị rollback trong rollout.
+- [ ] Record the Java 17 baseline and full list of JVM flags/dependencies/agents.
+- [ ] Run the existing artifact on JDK 21 before recompiling.
+- [ ] Verify UTF-8 default charset and specify charsets explicitly at file/protocol boundaries.
+- [ ] Update build tools, compiler plugins, test runners, and libraries to support class-file version 65.
+- [ ] Use `--release 21` when the release target is Java 21.
+- [ ] Run `jdeps --jdk-internals` and `jdeprscan` on the artifact.
+- [ ] Address dynamic agent warnings per JEP 451.
+- [ ] Verify custom collection implementations against new default methods.
+- [ ] Enable virtual threads only after measuring the workload and resource limits.
+- [ ] Keep the current GC configuration as a baseline; benchmark before switching to ZGC.
+- [ ] Test new APIs such as KEM or `HttpClient` lifecycle only when the application needs them.
+- [ ] Run unit, integration, smoke, and load tests in a production-like environment.
+- [ ] Compare metrics against the baseline and prepare rollback during rollout.
 
-Nâng Java 17 lên Java 21 thành công khi artifact chạy đúng trên runtime mới, build và thư viện tương thích, dữ liệu không đổi ngoài dự kiến và metric nằm trong ngưỡng đã thống nhất. Các tính năng Java 21 như record patterns, switch patterns, sequenced collections và virtual threads là cơ hội cải thiện code sau khi nền tảng migration đã ổn định; không cần áp dụng tất cả trong cùng một lần nâng cấp.
+Upgrading from Java 17 to Java 21 succeeds when the artifact runs properly on the new runtime, builds and libraries are compatible, data does not change unexpectedly, and metrics remain within agreed thresholds. Java 21 features like record patterns, switch patterns, sequenced collections, and virtual threads are opportunities to improve code once the migration foundation is stable; there is no need to adopt all of them in a single upgrade.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 21 Migration Guide](https://docs.oracle.com/en/java/javase/21/migrate/)
 - [Preparing for Migration](https://docs.oracle.com/en/java/javase/21/migrate/preparing-migration.html)

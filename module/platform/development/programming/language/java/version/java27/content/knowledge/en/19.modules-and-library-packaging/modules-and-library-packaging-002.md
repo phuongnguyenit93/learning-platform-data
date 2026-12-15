@@ -1,20 +1,20 @@
-# Module descriptor với `requires`, `exports` và `opens` trong Java 27
+# Module descriptors with `requires`, `exports`, and `opens` in Java 27
 
-Khi một ứng dụng Java lớn dần, việc chỉ chia mã thành các package chưa đủ để nói rõ **thư viện nào phụ thuộc thư viện nào** và **phần nào của thư viện được phép dùng từ bên ngoài**. Java Platform Module System (JPMS) giải quyết vấn đề này bằng **named module** và tệp mô tả `module-info.java`.
+As a Java application grows, merely organizing code into packages is no longer enough to express **which library depends on which library** and **which parts of a library are allowed to be used from outside**. The Java Platform Module System (JPMS) solves this problem with **named modules** and the `module-info.java` descriptor file.
 
-Trong chương **Module và đóng gói thư viện** của lộ trình **Java 27**, ba directive quan trọng nhất trong module descriptor là:
+In the **Modules and Library Packaging** chapter of the **Java 27** track, the three most important directives in a module descriptor are:
 
-- **`requires`**: module này cần đọc module nào để sử dụng các API mà module kia cung cấp.
-- **`exports`**: package nào là API công khai dành cho các module khác sử dụng bằng mã Java thông thường.
-- **`opens`**: package nào cho phép module khác thực hiện **deep reflection** trong lúc chạy, chẳng hạn framework cần truy cập constructor hoặc field không `public`.
+- **`requires`**: which modules this module needs to read in order to use the APIs they provide.
+- **`exports`**: which packages form the public API intended for other modules to use via ordinary Java code.
+- **`opens`**: which packages allow other modules to perform **deep reflection** at runtime, such as a framework needing to access non-`public` constructors or fields.
 
-Ba directive giải quyết ba vấn đề khác nhau. Một module có thể đọc module khác nhưng vẫn không truy cập được package không xuất khẩu; ngược lại, một package có thể được mở cho reflection nhưng không trở thành API công khai để `import` và sử dụng trực tiếp.
+The three directives solve three different problems. One module can read another module yet still be unable to access unexported packages; conversely, a package can be opened for reflection without becoming a public API that can be directly imported and used.
 
-Bài này trình bày các quy tắc của **Java SE 27**, cùng ví dụ tổ chức nhiều module, biên dịch, đóng gói và gỡ lỗi; không dựa vào cơ chế truy cập nội bộ JDK đã lỗi thời.
+This lesson presents the rules of **Java SE 27**, along with examples for organizing multiple modules, compiling, packaging, and debugging; it does not rely on outdated JDK internal access mechanisms.
 
-## 1. `module-info.java` nằm ở đâu và có vai trò gì?
+## 1. Where does `module-info.java` live and what is its role?
 
-Một module có tên thường chứa nhiều package và một module descriptor:
+A named module typically contains multiple packages and one module descriptor:
 
 ```text
 src/
@@ -25,7 +25,7 @@ src/
         └── internal/CatalogStore.java
 ```
 
-Nội dung `module-info.java` là **module declaration**:
+The contents of `module-info.java` are a **module declaration**:
 
 ```java
 module com.example.catalog {
@@ -34,26 +34,26 @@ module com.example.catalog {
 }
 ```
 
-Cú pháp này khai báo tên module, các phụ thuộc và các package mà module muốn công bố. Nó không khai báo một class Java thông thường, không cần `package ...;`, và không nên viết nó như một class có `main()`.
+This syntax declares the module name, dependencies, and packages the module wishes to expose. It does not declare an ordinary Java class, does not need `package ...;`, and should not be written as a class with `main()`.
 
-Khi biên dịch, compiler tạo `module-info.class`. Với **modular JAR**, descriptor đã biên dịch nằm ở gốc JAR và được JVM/công cụ module dùng để dựng **module graph**.
+Upon compilation, the compiler produces `module-info.class`. For a **modular JAR**, the compiled descriptor sits at the root of the JAR and is used by the JVM/module tools to build the **module graph**.
 
-### 1.1. Module khác package và JAR như thế nào?
+### 1.1. How does a module differ from a package and a JAR?
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| Package | Lớp/interface thuộc không gian tên nào? | `com.example.catalog.api` |
-| Module | Nhóm package nào thuộc một đơn vị có dependency và mức đóng gói rõ ràng? | `com.example.catalog` |
-| JAR | Class/resource được đóng trong một tệp phân phối nào? | `catalog.jar` |
-| Module descriptor | Module phụ thuộc ai, xuất hoặc mở package nào? | `module-info.java` |
+| Package | Which namespace does the class/interface belong to? | `com.example.catalog.api` |
+| Module | Which group of packages forms a unit with explicit dependencies and encapsulation? | `com.example.catalog` |
+| JAR | Which distribution archive holds the classes/resources? | `catalog.jar` |
+| Module descriptor | Who does the module depend on, and which packages does it export or open? | `module-info.java` |
 
-Một modular JAR thường chứa một named module. Tuy nhiên, **module không đồng nhất với JAR**: trong lúc phát triển, module có thể nằm trong một thư mục chứa `module-info.class` và các class khác.
+A modular JAR usually contains one named module. However, **a module is not identical to a JAR**: during development, a module can reside in a directory containing `module-info.class` and other classes.
 
-Mặc định, package **không được export** chỉ vì trong package có lớp `public`. Không phải mọi class `public` trong module đều tạo thành API công khai cho module khác.
+By default, a package is **not exported** just because it contains `public` classes. Not every `public` class in a module forms part of the public API for other modules.
 
-### 1.2. Module graph và readability
+### 1.2. Module graph and readability
 
-JPMS giải quyết phụ thuộc bằng việc cấu hình một tập module tại thời điểm biên dịch hoặc chạy. Khi module `com.example.app` đọc module `com.example.catalog`, nó có thể sử dụng những package mà `com.example.catalog` **export tới** `com.example.app`, nếu các quy tắc truy cập Java thông thường cũng cho phép.
+JPMS resolves dependencies by configuring a set of modules at compile time or runtime. When module `com.example.app` reads module `com.example.catalog`, it can use packages that `com.example.catalog` **exports to** `com.example.app`, provided ordinary Java access rules also permit it.
 
 ```text
 com.example.app
@@ -67,11 +67,11 @@ com.example.catalog
 java.logging
 ```
 
-Việc một module được đặt trên `--module-path` **không tự động** khiến mọi module khác đọc được nó. Phải phân biệt **module có thể quan sát**, **module được resolve**, và **readability** giữa các module trong cấu hình.
+Placing a module on `--module-path` **does not automatically** make every other module read it. You must distinguish between an **observable module**, a **resolved module**, and **readability** between modules in the configuration.
 
-## 2. Cú pháp chung của module descriptor
+## 2. General syntax of a module descriptor
 
-Ví dụ một descriptor có nhiều directive:
+Example of a descriptor with multiple directives:
 
 ```java
 module com.example.catalog {
@@ -88,23 +88,23 @@ module com.example.catalog {
 }
 ```
 
-Trong đó:
+Where:
 
-- `requires java.logging`: module cần đọc module `java.logging`.
-- `requires transitive com.example.model`: người đọc `com.example.catalog` cũng đọc được `com.example.model` theo quy tắc readability.
-- `requires static com.example.annotations`: phụ thuộc bắt buộc cho kiểm tra khi biên dịch nhưng **không bắt buộc hiện diện khi chạy**.
-- `exports com.example.catalog.api`: package API có thể được mọi module đọc phù hợp sử dụng.
-- `exports ... to com.example.partner`: chỉ công bố package cho module được nêu tên.
-- `opens ... to com.example.inspector`: cho phép deep reflection từ module cụ thể trong lúc chạy.
-- `uses ...`: công bố việc module tiêu thụ một service interface; phần này thuộc cơ chế service và được đề cập ngắn ở cuối bài.
+- `requires java.logging`: the module needs to read module `java.logging`.
+- `requires transitive com.example.model`: modules reading `com.example.catalog` also read `com.example.model` according to readability rules.
+- `requires static com.example.annotations`: dependency required for compile-time checks but **not required to be present at runtime**.
+- `exports com.example.catalog.api`: API package usable by any module with appropriate readability.
+- `exports ... to com.example.partner`: exposes the package only to the named module.
+- `opens ... to com.example.inspector`: allows deep reflection from the specified module at runtime.
+- `uses ...`: declares that the module consumes a service interface; this belongs to the service mechanism and is briefly covered near the end of the lesson.
 
-Các tên trên mang tính minh họa. Directive chỉ hợp lệ khi những module/package/type được khai báo phù hợp với nội dung thật của dự án.
+The names above are illustrative. Directives are valid only when the declared modules/packages/types match the actual contents of the project.
 
-`java.base` đặc biệt: mọi named module đều **ngầm đọc `java.base`**, vì vậy không cần thêm `requires java.base;` để dùng `String`, `List`, `Objects` hay `System`.
+`java.base` is special: every named module **implicitly reads `java.base`**, so there is no need to add `requires java.base;` to use `String`, `List`, `Objects`, or `System`.
 
-## 3. `requires`: khai báo phụ thuộc và quyền đọc module
+## 3. `requires`: declaring dependencies and module readability
 
-Một khai báo đơn giản:
+A simple declaration:
 
 ```java
 module com.example.billing {
@@ -112,9 +112,9 @@ module com.example.billing {
 }
 ```
 
-Nó cho phép mã trong `com.example.billing` tham chiếu các public API thuộc package được module `java.sql` export. Việc `java.sql` đã có sẵn trong JDK không đồng nghĩa module của bạn tự đọc được nó nếu thiếu `requires`.
+It allows code in `com.example.billing` to reference public APIs in packages exported by module `java.sql`. The fact that `java.sql` is built into the JDK does not mean your module automatically reads it without `requires`.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.billing;
@@ -126,15 +126,15 @@ public interface ConnectionConsumer {
 }
 ```
 
-`java.sql.Connection` thuộc API mà `java.sql` export, nhưng module chứa `ConnectionConsumer` cần readability tới `java.sql`.
+`java.sql.Connection` belongs to an API exported by `java.sql`, but the module containing `ConnectionConsumer` needs readability to `java.sql`.
 
-**Lưu ý:** `requires` không tự cấp quyền truy cập mọi class của module kia. Nó chỉ thiết lập readability; còn `exports`, access modifier của type/member và các quy tắc Java khác vẫn được kiểm tra.
+**Note:** `requires` does not automatically grant access to every class in the other module. It only establishes readability; `exports`, type/member access modifiers, and other Java rules are still checked.
 
-### 3.1. `requires transitive`: phụ thuộc được truyền cho người sử dụng API
+### 3.1. `requires transitive`: propagating dependencies to API consumers
 
-Giả sử `com.example.catalog.api.Catalog` trả về `com.example.model.Item` trong public signature. Người dùng Catalog thường cũng cần truy cập kiểu `Item`.
+Suppose `com.example.catalog.api.Catalog` returns `com.example.model.Item` in a public signature. Callers of Catalog typically also need to access the `Item` type.
 
-Trong `com.example.model/module-info.java`:
+In `com.example.model/module-info.java`:
 
 ```java
 module com.example.model {
@@ -142,7 +142,7 @@ module com.example.model {
 }
 ```
 
-Trong `com.example.catalog/module-info.java`:
+In `com.example.catalog/module-info.java`:
 
 ```java
 module com.example.catalog {
@@ -151,7 +151,7 @@ module com.example.catalog {
 }
 ```
 
-Trong `com.example.app/module-info.java`:
+In `com.example.app/module-info.java`:
 
 ```java
 module com.example.app {
@@ -159,13 +159,13 @@ module com.example.app {
 }
 ```
 
-Mã `com.example.app` có thể sử dụng API public của `com.example.model` vì:
+Code in `com.example.app` can use the public API of `com.example.model` because:
 
-1. `com.example.app` đọc `com.example.catalog`.
-2. `com.example.catalog` có `requires transitive com.example.model`.
-3. `com.example.model` export package `com.example.model`.
+1. `com.example.app` reads `com.example.catalog`.
+2. `com.example.catalog` has `requires transitive com.example.model`.
+3. `com.example.model` exports the package `com.example.model`.
 
-Sơ đồ:
+Diagram:
 
 ```text
 com.example.app
@@ -178,16 +178,16 @@ com.example.catalog
        v
 com.example.model
 
-=> com.example.app được suy ra readability tới com.example.model
+=> com.example.app receives implied readability to com.example.model
 ```
 
-**`requires transitive` không export package hộ module phụ thuộc.** Nếu `com.example.model` không export `com.example.model`, app vẫn không thể tự do import các type trong package đó.
+**`requires transitive` does not export packages on behalf of the dependency module.** If `com.example.model` does not export `com.example.model`, app still cannot freely import types in that package.
 
-Khi nào dùng? Khi kiểu dữ liệu thuộc module phụ thuộc xuất hiện trong **public API** của module hiện tại và người tiêu dùng phải hiểu các kiểu đó. Không nên dùng `transitive` cho mọi phụ thuộc nội bộ, vì nó mở rộng dependency contract của thư viện và làm module graph bị ràng buộc hơn cần thiết.
+When to use it? When types from a dependency module appear in the **public API** of the current module and consumers must work with those types. Do not use `transitive` for every internal dependency, as it widens the library's dependency contract and couples the module graph more tightly than necessary.
 
-### 3.2. `requires static`: phụ thuộc cần lúc biên dịch, tùy chọn khi chạy
+### 3.2. `requires static`: compile-time required, runtime optional
 
-Directive `requires static` không có nghĩa phụ thuộc là một thành viên `static` của Java class. Nó diễn đạt **phụ thuộc giai đoạn biên dịch**.
+The `requires static` directive does not mean the dependency is a `static` member of a Java class. It expresses a **compile-time dependency**.
 
 ```java
 module com.example.billing {
@@ -196,25 +196,25 @@ module com.example.billing {
 }
 ```
 
-Ở đây `com.example.annotations` phải quan sát được khi biên dịch module, nhưng không bắt buộc được resolve hoặc hiện diện khi thực thi ứng dụng.
+Here `com.example.annotations` must be observable when compiling the module, but does not have to be resolved or present when running the application.
 
-Tình huống điển hình: một module có các annotation phục vụ compiler hoặc các công cụ build và không cần đến annotation API đó ở runtime. Hãy cân nhắc retention policy và việc thư viện/framework có tra cứu annotation đó ở runtime hay không trước khi kết luận phụ thuộc có thể vắng mặt.
+Typical scenario: a module uses annotations for the compiler or build tools and does not need that annotation API at runtime. Consider the retention policy and whether any library/framework looks up that annotation at runtime before concluding the dependency can be absent.
 
-**Không nên dùng `requires static` để che giấu một phụ thuộc thật sự cần khi chạy.** Nếu code khởi tạo một class hoặc gọi một API thuộc module tùy chọn khi module ấy vắng mặt, ứng dụng vẫn có thể thất bại vì không tìm được type hoặc vì module không được resolve. Optional dependency đòi hỏi thiết kế feature detection/fallback phù hợp.
+**Do not use `requires static` to hide a dependency that is actually needed at runtime.** If code instantiates a class or calls an API from an optional module when that module is absent, the application can still fail because the type cannot be found or the module was not resolved. Optional dependencies require proper feature detection/fallback design.
 
-### 3.3. Phân biệt ba dạng phụ thuộc
+### 3.3. Distinguishing the three dependency forms
 
-| Directive | Cần cho biên dịch? | Cần được resolve khi chạy? | Truyền readability cho module đọc module hiện tại? |
+| Directive | Required at compile time? | Must be resolved at runtime? | Propagates readability to modules reading the current module? |
 | --- | --- | --- | --- |
-| `requires other.module;` | Có | Có, trong cấu hình liên quan | Không |
-| `requires transitive other.module;` | Có | Có, trong cấu hình liên quan | Có |
-| `requires static other.module;` | Có | Không bắt buộc | Không |
+| `requires other.module;` | Yes | Yes, in the relevant configuration | No |
+| `requires transitive other.module;` | Yes | Yes, in the relevant configuration | Yes |
+| `requires static other.module;` | Yes | Optional | No |
 
-JLS cũng cho phép kết hợp `static` và `transitive`. Trường hợp này có ngữ nghĩa chuyên biệt đối với phụ thuộc tùy chọn và truyền readability; không cần dùng nếu thư viện không có nhu cầu rõ ràng.
+The JLS also allows combining `static` and `transitive`. This case has specialized semantics for optional dependencies and implied readability; there is no need to use it unless the library has a clear requirement.
 
-## 4. `exports`: xác định API ở cấp package
+## 4. `exports`: defining the API at package level
 
-`exports` cho phép **mã trong module khác** truy cập các type `public` và thành viên mà Java thông thường cho phép, với điều kiện bên dùng **đọc được module** đang export.
+`exports` allows **code in other modules** to access `public` types and members permitted by ordinary Java rules, provided the consumer **reads the exporting module**.
 
 ```java
 module com.example.catalog {
@@ -222,23 +222,23 @@ module com.example.catalog {
 }
 ```
 
-Giả sử module có:
+Suppose the module contains:
 
 ```text
 com.example.catalog.api.Catalog       (public class)
 com.example.catalog.internal.Store   (public class)
 ```
 
-Mã trong module khác có thể import `Catalog`, nhưng không thể import `Store` nếu package `internal` không được export, dù `Store` khai báo `public`.
+Code in another module can import `Catalog`, but cannot import `Store` if the `internal` package is not exported, even though `Store` is declared `public`.
 
 ```java
-import com.example.catalog.api.Catalog;       // Hợp lệ khi có readability
-// import com.example.catalog.internal.Store; // Không hợp lệ theo JPMS
+import com.example.catalog.api.Catalog;       // Valid with readability
+// import com.example.catalog.internal.Store; // Invalid under JPMS
 ```
 
-### 4.1. Export package, không export riêng class
+### 4.1. Exporting packages, not individual classes
 
-Cú pháp `exports` nhận **tên package**, không nhận tên class:
+The `exports` syntax takes a **package name**, not a class name:
 
 ```java
 module com.example.catalog {
@@ -246,26 +246,26 @@ module com.example.catalog {
 }
 ```
 
-Không có directive hợp lệ như `exports com.example.catalog.api.Catalog;` nếu đó là tên class. Nếu muốn một class không thành API, có thể đặt nó ở package nội bộ hoặc không khai báo nó `public` (tùy nhu cầu trong package).
+There is no valid directive like `exports com.example.catalog.api.Catalog;` if that is a class name. To keep a class out of the API, place it in an internal package or avoid declaring it `public` (depending on needs within the package).
 
-Export một package **không làm các thành viên `private`, package-private hoặc `protected` trở thành `public`**. Quy tắc truy cập ở cấp type/member vẫn có hiệu lực.
+Exporting a package **does not make `private`, package-private, or `protected` members `public`**. Type/member-level access rules remain in effect.
 
-### 4.2. Export không lan sang subpackage
+### 4.2. Exports do not cascade to subpackages
 
-Nếu `com.example.catalog.api` được export thì package `com.example.catalog.api.internal` **không tự được export**.
+If `com.example.catalog.api` is exported, the package `com.example.catalog.api.internal` is **not automatically exported**.
 
 ```java
 module com.example.catalog {
     exports com.example.catalog.api;
-    // com.example.catalog.api.internal vẫn bị đóng gói
+    // com.example.catalog.api.internal remains encapsulated
 }
 ```
 
-Tên package phân cấp không có nghĩa directive áp dụng đệ quy cho toàn bộ package bắt đầu bằng cùng tiền tố.
+Hierarchical package names do not mean a directive applies recursively to all packages sharing the same prefix.
 
-### 4.3. Qualified exports: chỉ cho module được chỉ định
+### 4.3. Qualified exports: only for specified modules
 
-Đôi khi chỉ một module bạn chọn được phép sử dụng một package hỗ trợ:
+Sometimes only a specific module you choose is allowed to use a supporting package:
 
 ```java
 module com.example.catalog {
@@ -274,22 +274,22 @@ module com.example.catalog {
 }
 ```
 
-`com.example.partner` có thể truy cập package `com.example.catalog.spi` khi có readability, còn module khác không được cấp quyền chỉ bởi directive này.
+`com.example.partner` can access package `com.example.catalog.spi` when it has readability, whereas other modules are not granted access by this directive.
 
-Qualified export hữu ích cho tích hợp có kiểm soát hoặc module bạn sở hữu cùng hệ thống, nhưng cũng tạo một coupling với **tên module đích**. Nếu đổi tên module hoặc tách ứng dụng, cần xem lại descriptor.
+Qualified exports are useful for controlled integration or modules you own in the same system, but they also create coupling to the **target module name**. If a module is renamed or the application is split, the descriptor must be reviewed.
 
-**Không nên coi `exports ... to ...` là hàng rào bảo mật chống mã độc**. JPMS là cơ chế đóng gói và truy cập trong runtime, không phải hệ thống phân quyền truy cập dữ liệu theo người dùng hoặc sandbox bảo mật.
+**Do not treat `exports ... to ...` as a security boundary against malicious code.** JPMS is a runtime encapsulation and access mechanism, not a user-level data authorization system or security sandbox.
 
-## 5. `opens`: mở package cho deep reflection trong lúc chạy
+## 5. `opens`: opening a package for deep reflection at runtime
 
-Nhiều framework cần đọc hoặc khởi tạo đối tượng mà không gọi trực tiếp các method public trong source code. Ví dụ mapper, serializer hoặc dependency injection có thể dùng Reflection API để:
+Many frameworks need to read or instantiate objects without directly calling public methods in source code. For example, mappers, serializers, or dependency injection containers may use the Reflection API to:
 
-- Tìm constructor.
-- Đọc metadata.
-- Cố gắng gọi constructor không `public`.
-- Truy cập field private hoặc method không `public` thông qua `setAccessible(true)`.
+- Find constructors.
+- Read metadata.
+- Attempt to invoke non-`public` constructors.
+- Access private fields or non-`public` methods via `setAccessible(true)`.
 
-`opens` cho phép **suppression of Java language access checks trong runtime** cho một package đối với các module được chỉ định, theo quy tắc API Reflection.
+`opens` enables **suppression of Java language access checks at runtime** for a package toward the specified modules, under Reflection API rules.
 
 ```java
 module com.example.catalog {
@@ -298,13 +298,13 @@ module com.example.catalog {
 }
 ```
 
-Hệ quả:
+Consequences:
 
-1. `com.example.inspector` có thể dùng deep reflection trên package `internal` nếu các bước reflection hợp lệ.
-2. `opens` **không** khiến mã trong `com.example.inspector` được phép `import com.example.catalog.internal.Store;` và gọi Store trực tiếp như một API exported.
-3. Module không được liệt kê trong `to` không được quyền deep reflection chỉ nhờ directive này.
+1. `com.example.inspector` can use deep reflection on the `internal` package if the reflection steps are valid.
+2. `opens` does **not** allow code in `com.example.inspector` to `import com.example.catalog.internal.Store;` and call `Store` directly as an exported API.
+3. Modules not listed in `to` do not receive deep reflection access from this directive.
 
-Nếu muốn mở package cho **tất cả module**, dùng:
+To open a package to **all modules**, use:
 
 ```java
 module com.example.catalog {
@@ -312,33 +312,33 @@ module com.example.catalog {
 }
 ```
 
-### 5.1. Reflection thông thường khác deep reflection
+### 5.1. Ordinary reflection differs from deep reflection
 
-Một package được `exports` có thể được các module có readability truy cập các API `public` theo quy tắc Java. Trong các tình huống Reflection API cho phép, public member của public type trong exported package có thể được invoke mà không cần `opens`.
+An exported package can have its `public` APIs accessed by modules with readability under Java rules. Where the Reflection API allows, public members of public types in an exported package can be invoked without `opens`.
 
-**Deep reflection** là việc bỏ qua rào cản truy cập thông thường, điển hình khi gọi `setAccessible(true)` cho private field/constructor của type thuộc module khác. Trường hợp này **không được cấp quyền chỉ bởi `exports`**.
+**Deep reflection** is bypassing normal access checks, typically by calling `setAccessible(true)` on a private field/constructor of a type in another module. This case is **not granted merely by `exports`**.
 
-Đừng kết luận “hễ dùng reflection là phải opens”. Hãy kiểm tra framework cần truy cập **public API** hay cần **private member**. Mở thêm package khi không cần làm giảm tính đóng gói.
+Do not conclude "using reflection always requires opens." Check whether the framework needs access to **public API** or **private members**. Opening extra packages unnecessarily reduces encapsulation.
 
-### 5.2. `setAccessible(true)` không tự vượt JPMS
+### 5.2. `setAccessible(true)` does not bypass JPMS on its own
 
-Ví dụ module `com.example.inspector` có:
+Suppose module `com.example.inspector` has:
 
 ```java
 Class<?> type =
     Class.forName("com.example.catalog.internal.SecretConfiguration");
 
 var field = type.getDeclaredField("endpoint");
-field.setAccessible(true); // Yêu cầu package đã mở cho module caller
+field.setAccessible(true); // Requires the package to be open to the caller module
 ```
 
-Nếu package `internal` không mở cho caller, lời gọi `setAccessible(true)` có thể ném `InaccessibleObjectException`. Java cũng có `trySetAccessible()`, cho phép kiểm tra khả năng mở truy cập theo API thay vì mặc nhiên giả định sẽ thành công.
+If the `internal` package is not open to the caller, calling `setAccessible(true)` can throw `InaccessibleObjectException`. Java also provides `trySetAccessible()`, allowing code to check whether access can be opened via the API instead of assuming it will succeed.
 
-Thông báo lỗi có thể chứa tên module và package, giúp xác định cần sửa `opens` ở descriptor nào.
+The error message typically names the module and package, helping identify which descriptor needs an `opens` adjustment.
 
-## 6. `exports` và `opens` có thể cùng xuất hiện cho một package
+## 6. `exports` and `opens` can coexist on the same package
 
-Một package vừa là public API vừa cần được framework truy cập sâu có thể được **export** và **open**:
+A package that is both public API and requires deep access by a framework can be **exported** and **opened**:
 
 ```java
 module com.example.api {
@@ -347,27 +347,27 @@ module com.example.api {
 }
 ```
 
-Như vậy:
-- Mọi module đọc `com.example.api` được dùng các public type/member trong `dto`.
-- `com.example.json` còn có quyền deep reflection đối với package `dto`.
-- Các module khác không được deep reflection trên private member chỉ vì package đã được export.
+Thus:
+- Every module reading `com.example.api` can use public types/members in `dto`.
+- `com.example.json` also has deep reflection access to the `dto` package.
+- Other modules do not gain deep reflection on private members merely because the package is exported.
 
-Bảng so sánh:
+Comparison table:
 
-| Thuộc tính | `exports p;` | `opens p;` |
+| Property | `exports p;` | `opens p;` |
 | --- | --- | --- |
-| Cho module khác `import` public type theo readability | Có | Không |
-| Hỗ trợ truy cập trực tiếp các public member theo quy tắc Java | Có | Không tự cấp |
-| Cho deep reflection từ các module được cấp quyền | Không mặc nhiên | Có |
-| Áp dụng lúc biên dịch | Có | Không cấp quyền API trực tiếp |
-| Áp dụng lúc chạy | Có | Có |
-| Có dạng `to module.name` | Có | Có |
+| Allows other modules to `import` public types given readability | Yes | No |
+| Supports direct access to public members under Java rules | Yes | Not granted on its own |
+| Allows deep reflection from authorized modules | Not by default | Yes |
+| Applies at compile time | Yes | Does not grant direct API access |
+| Applies at runtime | Yes | Yes |
+| Supports `to module.name` form | Yes | Yes |
 
-Ghi nhớ: `requires` là hướng **tôi cần đọc ai**, còn `exports` và `opens` là hướng **ai có thể tiếp cận phần nào của tôi**, thông qua hai cơ chế truy cập khác nhau.
+Remember: `requires` is the direction **"who do I need to read"**, while `exports` and `opens` are the direction **"who can access which parts of me"**, through two distinct access mechanisms.
 
-## 7. `open module`: mở mọi package cho reflection
+## 7. `open module`: opening all packages for reflection
 
-Thay vì `module`, có thể khai báo:
+Instead of `module`, you can declare:
 
 ```java
 open module com.example.legacyintegration {
@@ -376,21 +376,21 @@ open module com.example.legacyintegration {
 }
 ```
 
-Đây là **open module**. Khi chạy, **mọi package** trong module đều mở cho deep reflection từ các module khác.
+This is an **open module**. At runtime, **all packages** in the module are open for deep reflection from other modules.
 
-Quan trọng:
-- `open module` **không tự export tất cả package** cho việc import trực tiếp.
-- Nếu muốn code từ module khác dùng public API, vẫn khai báo `exports` cho những package cần thiết.
-- Không được có directive `opens ...` riêng trong một `open module`, vì mọi package đã open theo ngữ nghĩa của khai báo.
-- Việc mở toàn bộ module làm giảm ranh giới đóng gói; nên ưu tiên `opens p to framework.module` theo phạm vi nhỏ nhất có thể.
+Important:
+- `open module` **does not automatically export all packages** for direct importing.
+- To let code in other modules use the public API, you must still declare `exports` for the necessary packages.
+- You cannot include separate `opens ...` directives inside an `open module`, because every package is already open by the semantics of the declaration.
+- Opening the entire module weakens encapsulation boundaries; prefer `opens p to framework.module` with the smallest possible scope.
 
-`open module` có thể là giải pháp chuyển đổi có kiểm soát cho ứng dụng có nhiều công cụ runtime cần deep reflection, nhưng không nên dùng như mặc định cho một thư viện muốn giữ API rõ ràng.
+An `open module` can be a controlled transition measure for applications with many runtime tools needing deep reflection, but it should not be the default for a library aiming to maintain clear API boundaries.
 
-## 8. Ví dụ hoàn chỉnh: 4 module cùng hoạt động
+## 8. Complete example: 4 modules working together
 
-Ví dụ dưới đây minh họa đồng thời ba directive: `requires transitive`, `exports` và `opens to`. Tất cả source đều hợp lệ về cú pháp trong Java 27.
+The example below demonstrates three directives simultaneously: `requires transitive`, `exports`, and `opens to`. All source code is syntactically valid in Java 27.
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory layout
 
 ```text
 project/
@@ -411,7 +411,7 @@ project/
         └── com/example/inspector/Main.java
 ```
 
-### 8.2. Module dữ liệu: `com.example.model`
+### 8.2. Data module: `com.example.model`
 
 `src/com.example.model/module-info.java`:
 
@@ -435,9 +435,9 @@ public record Item(String id) {
 }
 ```
 
-`Item` là một record bất biến dùng làm thành phần trong public API của thư viện Catalog.
+`Item` is an immutable record used as a component in the Catalog library's public API.
 
-### 8.3. Module thư viện: `com.example.catalog`
+### 8.3. Library module: `com.example.catalog`
 
 `src/com.example.catalog/module-info.java`:
 
@@ -477,9 +477,9 @@ public final class SecretConfiguration {
 }
 ```
 
-`SecretConfiguration` được cố ý đặt trong package **không export**. Mục đích là minh họa reflection, không phải cách lưu bí mật thực tế: mã hóa cứng token hoặc thông tin xác thực vào class là một thiết kế bảo mật kém.
+`SecretConfiguration` is intentionally placed in an **unexported** package. The purpose is to illustrate reflection, not how to store real secrets: hardcoding tokens or credentials into classes is poor security design.
 
-### 8.4. Module ứng dụng: `com.example.app`
+### 8.4. Application module: `com.example.app`
 
 `src/com.example.app/module-info.java`:
 
@@ -505,11 +505,11 @@ public class Main {
 }
 ```
 
-Ở đây `com.example.app` **không khai báo** `requires com.example.model;` nhưng vẫn dùng được `Item`: `com.example.catalog` có `requires transitive com.example.model` và `com.example.model` export package công khai của mình.
+Here `com.example.app` **does not declare** `requires com.example.model;` yet still uses `Item`: `com.example.catalog` has `requires transitive com.example.model` and `com.example.model` exports its public package.
 
-Nếu đổi directive trong Catalog thành `requires com.example.model;` thông thường, App phải thêm `requires com.example.model;` nếu muốn trực tiếp gọi tên `Item`.
+If you change the directive in Catalog to an ordinary `requires com.example.model;`, App must add `requires com.example.model;` to reference `Item` directly.
 
-### 8.5. Module dùng reflection: `com.example.inspector`
+### 8.5. Reflection-using module: `com.example.inspector`
 
 `src/com.example.inspector/module-info.java`:
 
@@ -541,56 +541,56 @@ public class Main {
 }
 ```
 
-Dù type `SecretConfiguration` là `public`, package của nó không export, nên App hoặc Inspector không thể import nó như một API thông thường. Tuy nhiên Inspector có quyền deep reflection vì Catalog khai báo:
+Although `SecretConfiguration` is `public`, its package is not exported, so neither App nor Inspector can import it as an ordinary API. However, Inspector has deep reflection permission because Catalog declares:
 
 ```java
 opens com.example.catalog.internal to com.example.inspector;
 ```
 
-Lưu ý: `opens` không khiến mọi phản chiếu đều chắc chắn thành công. Reflection còn phụ thuộc chữ ký, constructor thực tế, lỗi trong constructor và điều kiện khác. Ví dụ trên được thiết kế với một constructor không tham số để tập trung vào kiểm tra quyền.
+Note: `opens` does not guarantee that every reflection call will succeed. Reflection also depends on signatures, actual constructors, exceptions inside constructors, and other conditions. The example above is designed with a no-argument constructor to focus on access checks.
 
-### 8.6. Biên dịch nhiều module
+### 8.6. Compiling multiple modules
 
-Từ thư mục `project`, chạy:
+From the `project` directory, run:
 
 ```text
 javac --module-source-path src -d mods -m com.example.model,com.example.catalog,com.example.app,com.example.inspector
 ```
 
-`--module-source-path src` nhận cấu trúc `src/<module-name>/...`. `-d mods` tạo output cho từng module dưới `mods`. `-m` chỉ định những module cần biên dịch và compiler giải quyết các phụ thuộc cần thiết.
+`--module-source-path src` expects the `src/<module-name>/...` layout. `-d mods` generates output per module under `mods`. `-m` specifies which modules to compile, and the compiler resolves the necessary dependencies.
 
-Chạy hai module:
+Run the two application modules:
 
 ```text
 java --module-path mods -m com.example.app/com.example.app.Main
 java --module-path mods -m com.example.inspector/com.example.inspector.Main
 ```
 
-Kết quả tương ứng:
+Corresponding output:
 
 ```text
 A-42
 https://example.invalid/catalog
 ```
 
-Đường dẫn tệp, dấu phân cách đường dẫn và quoting trong script thực tế phụ thuộc hệ điều hành; lệnh ví dụ không cần dấu phân cách danh sách module path vì `mods` chỉ là một thư mục.
+File paths, path separators, and quoting in real scripts depend on the operating system; the example commands do not need a module path list separator because `mods` is a single directory.
 
-### 8.7. Thử thay đổi descriptor để quan sát khác biệt
+### 8.7. Experimenting with descriptor changes to observe differences
 
-| Thay đổi | Kết quả mong đợi |
+| Change | Expected result |
 | --- | --- |
-| Bỏ `requires com.example.catalog` khỏi App | App không đọc được module Catalog; compile code import Catalog thất bại |
-| Bỏ `exports com.example.catalog.api` khỏi Catalog | App không truy cập trực tiếp Catalog qua package API |
-| Đổi `requires transitive com.example.model` thành `requires com.example.model` | App phải thêm `requires com.example.model` nếu muốn dùng trực tiếp `Item` |
-| Bỏ `opens ... to com.example.inspector` | Lời gọi `setAccessible(true)` trong Inspector không được cấp quyền và có thể ném `InaccessibleObjectException` |
-| Thay `opens` bằng `exports com.example.catalog.internal` | Direct public API access có thể được cấp, nhưng quyền deep reflection vào private field vẫn không được bảo đảm |
-| Thay `exports ...` bằng `opens ...` cho package API | App không được phép import API đó trực tiếp chỉ nhờ `opens` |
+| Remove `requires com.example.catalog` from App | App cannot read Catalog; compiling code importing Catalog fails |
+| Remove `exports com.example.catalog.api` from Catalog | App cannot directly access Catalog through the API package |
+| Change `requires transitive com.example.model` to `requires com.example.model` | App must add `requires com.example.model` to directly use `Item` |
+| Remove `opens ... to com.example.inspector` | `setAccessible(true)` in Inspector is denied and can throw `InaccessibleObjectException` |
+| Replace `opens` with `exports com.example.catalog.internal` | Direct public API access may be granted, but deep reflection on private fields is still not granted |
+| Replace `exports ...` with `opens ...` on an API package | App cannot directly import that API solely through `opens` |
 
-Các tình huống trên cho thấy từng directive là một phần **có thể kiểm tra được** của hợp đồng module.
+These scenarios show that each directive is a **verifiable** part of the module contract.
 
-## 9. Đóng gói thành modular JAR
+## 9. Packaging into modular JARs
 
-Khi đã biên dịch các module vào `mods`, tạo JAR cho từng module. Từ thư mục `project`:
+Once the modules are compiled into `mods`, create a JAR for each module. From the `project` directory:
 
 ```text
 mkdir dist
@@ -601,35 +601,35 @@ jar --create --file dist/com.example.app.jar -C mods/com.example.app .
 jar --create --file dist/com.example.inspector.jar -C mods/com.example.inspector .
 ```
 
-Các JAR này chứa `module-info.class` ở gốc, vì vậy là **modular JAR**. `jar` có khả năng tạo modular JAR và xem module descriptor.
+These JARs contain `module-info.class` at the root, making them **modular JARs**. `jar` can create modular JARs and inspect module descriptors.
 
-Chạy từ JAR:
+Run from the JARs:
 
 ```text
 java --module-path dist -m com.example.app/com.example.app.Main
 java --module-path dist -m com.example.inspector/com.example.inspector.Main
 ```
 
-Xem descriptor của thư viện:
+Inspect the library's descriptor:
 
 ```text
 jar --describe-module --file dist/com.example.catalog.jar
 ```
 
-Descriptor có thể được diễn giải bởi công cụ theo dạng chuẩn hóa khác với thứ tự khai báo trong source, nhưng về ý nghĩa phải thể hiện `requires transitive`, `exports` và `opens` tương ứng.
+The tool may display the descriptor in a normalized form differing from the declaration order in source, but semantically it must reflect the corresponding `requires transitive`, `exports`, and `opens`.
 
-**Không kết luận rằng đặt JAR ở `--module-path` đã đủ để mọi class được load và đọc bởi mọi module.** JVM cấu hình module graph từ root modules và phụ thuộc; tên module, exports và opens vẫn được áp dụng.
+**Do not conclude that placing JARs on `--module-path` is enough for every class to be loaded and read by every module.** The JVM configures the module graph from root modules and dependencies; module names, exports, and opens are still enforced.
 
-## 10. Kiểm tra read edge, exports và opens lúc chạy
+## 10. Checking read edges, exports, and opens at runtime
 
-Java cung cấp API phản ánh thông tin module:
+Java provides an API to reflect on module information:
 
 ```java
 Module current = Main.class.getModule();
 System.out.println(current.getName());
 ```
 
-Có thể kiểm tra readability và quyền truy cập cấp module:
+Readability and module-level access can be checked:
 
 ```java
 Module app = com.example.app.Main.class.getModule();
@@ -639,37 +639,37 @@ System.out.println(app.canRead(catalog));
 System.out.println(catalog.isExported("com.example.catalog.api", app));
 ```
 
-Đoạn kiểm tra trên là **minh họa đặt trong module có quyền tham chiếu các class tương ứng**. Không thể đặt trực tiếp ở mọi module vì mã tham chiếu `com.example.app.Main` có thể không đọc module App; riêng các phương thức `Module` có thể được dùng trong code được tổ chức phù hợp để quan sát module graph.
+The check snippet above is an **illustration placed inside a module that has permission to reference those classes**. It cannot be placed directly in just any module because code referencing `com.example.app.Main` might not read module App; the `Module` methods themselves can be used in appropriately structured code to observe the module graph.
 
-Các API đáng biết:
+Useful APIs:
 
-- `Class::getModule`: lấy `Module` chứa type.
-- `Module::canRead`: kiểm tra read edge.
-- `Module::isExported`: kiểm tra package được export không điều kiện hoặc tới module chỉ định.
-- `Module::isOpen`: kiểm tra package mở không điều kiện hoặc tới module chỉ định.
-- `ModuleDescriptor` (qua `getDescriptor`) mô tả các directive của named module.
+- `Class::getModule`: obtains the `Module` containing the type.
+- `Module::canRead`: checks a read edge.
+- `Module::isExported`: checks whether a package is exported unconditionally or to a specified module.
+- `Module::isOpen`: checks whether a package is open unconditionally or to a specified module.
+- `ModuleDescriptor` (via `getDescriptor`): describes the directives of a named module.
 
-Phân biệt kiểm tra descriptor với kiểm tra runtime: VM có thể áp dụng các tùy chọn bổ sung như `--add-exports`, `--add-opens` hoặc `--add-reads` ngoài các directive được ghi trong JAR.
+Distinguish descriptor checks from runtime checks: the VM may apply additional options such as `--add-exports`, `--add-opens`, or `--add-reads` beyond the directives recorded in the JAR.
 
-## 11. Gỡ lỗi `requires` và module resolution
+## 11. Debugging `requires` and module resolution
 
-### 11.1. “Module not found”
+### 11.1. "Module not found"
 
-Một lỗi phổ biến khi chạy là:
+A common runtime error is:
 
 ```text
 java.lang.module.FindException: Module com.example.catalog not found
 ```
 
-Các câu hỏi cần kiểm tra:
+Questions to check:
 
-1. JAR hoặc thư mục class của module đã có trên `--module-path` chưa?
-2. Tên module trong descriptor có khớp tên bạn khai báo trong `requires` hoặc `-m` không?
-3. Module đã được biên dịch và JAR có chứa `module-info.class` chưa?
-4. Có module phụ thuộc nào chưa được cung cấp hoặc chưa thể resolve không?
-5. Có đặt nhầm thư viện ở classpath thay vì module path không?
+1. Is the module's JAR or class directory on `--module-path`?
+2. Does the module name in the descriptor match the name declared in `requires` or `-m`?
+3. Has the module been compiled and does the JAR contain `module-info.class`?
+4. Is there a dependency module that has not been provided or cannot be resolved?
+5. Was the library mistakenly placed on the classpath instead of the module path?
 
-Lệnh hữu ích:
+Helpful commands:
 
 ```text
 java --module-path dist --list-modules
@@ -677,33 +677,33 @@ java --module-path dist --describe-module com.example.catalog
 jar --describe-module --file dist/com.example.catalog.jar
 ```
 
-Các lệnh này giúp quan sát module có thể nhận diện và descriptor được runtime/công cụ hiểu. `java --describe-module` có thể mô tả một module theo tên và module path đã cung cấp.
+These commands show observable modules and descriptors as understood by the runtime/tools. `java --describe-module` can describe a module by name on the supplied module path.
 
-### 11.2. “package is not visible”
+### 11.2. "package is not visible"
 
-Khi compiler báo một package không visible, thường do **module đích không được đọc** hoặc **package chưa export**:
+When the compiler reports that a package is not visible, it is usually because **the target module is not read** or **the package is not exported**:
 
-- Kiểm tra `requires` ở module sử dụng.
-- Kiểm tra `exports` ở module cung cấp.
-- Kiểm tra target `to` khi dùng qualified exports.
-- Kiểm tra type/member thực sự có quyền `public` thích hợp.
-- Kiểm tra không có hai module gây split-package conflict trong cấu hình.
+- Check `requires` in the consuming module.
+- Check `exports` in the providing module.
+- Check the `to` target when using qualified exports.
+- Check that the type/member actually has appropriate `public` visibility.
+- Check that no two modules cause a split-package conflict in the configuration.
 
-Không giải quyết các lỗi này bằng cách đổi hàng loạt `private` thành `public`. Nếu package không export, đổi access modifier không sửa vấn đề JPMS.
+Do not fix these errors by mass-changing `private` to `public`. If a package is not exported, changing access modifiers will not fix the JPMS issue.
 
 ### 11.3. `InaccessibleObjectException`
 
-Lỗi khi framework cố gọi `setAccessible(true)` thường là dấu hiệu **package chưa được mở tới đúng caller module**.
+An error when a framework attempts `setAccessible(true)` usually indicates that **the package is not opened to the right caller module**.
 
-Cách xử lý:
+How to resolve:
 
-1. Xác định **module chứa type** và **package của type**.
-2. Xác định **module thực sự thực hiện reflection**; không nhất thiết là module ứng dụng chính.
-3. Mở đúng package đến đúng module framework, nếu thật sự cần deep reflection.
-4. Ưu tiên thiết kế public API hoặc constructor thích hợp nếu framework không cần private access.
-5. Viết integration test để phát hiện lỗi này khi cập nhật framework/JDK.
+1. Identify the **module containing the type** and the **type's package**.
+2. Identify the **module actually performing reflection**; it is not necessarily the main application module.
+3. Open the specific package to the specific framework module, if deep reflection is truly needed.
+4. Prefer designing a public API or appropriate constructor if the framework does not need private access.
+5. Write integration tests to catch this error when upgrading frameworks/JDKs.
 
-Ví dụ một descriptor hợp lý:
+Example of a reasonable descriptor:
 
 ```java
 module com.example.orders {
@@ -714,36 +714,36 @@ module com.example.orders {
 }
 ```
 
-Mã source trên chỉ minh họa contract giữa module; không giả định cụ thể một thư viện JSON bất kỳ dùng đúng tên module `com.example.serializer`.
+The source code above only illustrates the contract between modules; do not assume any specific JSON library uses the exact module name `com.example.serializer`.
 
-## 12. Tùy chọn `--add-reads`, `--add-exports`, `--add-opens`
+## 12. Options `--add-reads`, `--add-exports`, and `--add-opens`
 
-Java launcher và compiler có các tùy chọn hỗ trợ **bổ sung cạnh module** trong các trường hợp tích hợp hoặc kiểm thử đặc biệt:
+The Java launcher and compiler provide options to **add module edges** in special integration or testing cases:
 
-| Tùy chọn | Tác động chủ yếu | Khi cần cân nhắc |
+| Option | Primary effect | When to consider |
 | --- | --- | --- |
-| `--add-reads` | Bổ sung khả năng đọc module | Di trú/integration có dependency graph đặc biệt |
-| `--add-exports` | Bổ sung quyền sử dụng public type/member của package | Thử nghiệm hoặc tích hợp đang phụ thuộc package chưa export |
-| `--add-opens` | Bổ sung quyền deep reflection đối với package | Framework/test cần truy cập private member |
+| `--add-reads` | Adds module readability | Migration/integration with special dependency graphs |
+| `--add-exports` | Grants access to public types/members of a package | Testing or integration relying on an unexported package |
+| `--add-opens` | Grants deep reflection access to a package | Framework/tests needing access to private members |
 
-Ví dụ cú pháp runtime:
+Runtime syntax example:
 
 ```text
 java --module-path dist --add-opens=com.example.catalog/com.example.catalog.internal=com.example.inspector -m com.example.inspector/com.example.inspector.Main
 ```
 
-Trong ví dụ hoàn chỉnh ở trên, flag này **không cần**, vì descriptor đã cấp quyền `opens` tương ứng. Nếu loại bỏ directive `opens` để kiểm thử, flag có thể dùng **tạm thời** khi phân tích hành vi.
+In the complete example above, this flag is **not needed**, because the descriptor already grants the corresponding `opens`. If you remove the `opens` directive for testing, the flag can be used **temporarily** when analyzing behavior.
 
-Đây **không phải thay thế mặc định** cho module descriptor đúng. Các flag:
-- Tạo cấu hình runtime khác với contract thể hiện trong source/JAR.
-- Dễ bị quên khi chuyển môi trường hoặc tạo runtime image.
-- Có thể mở rộng phạm vi truy cập hơn cần thiết, đặc biệt khi mở package nội bộ.
+This is **not a default replacement** for a proper module descriptor. These flags:
+- Create a runtime configuration that differs from the contract expressed in source/JARs.
+- Are easily forgotten when switching environments or building runtime images.
+- Can widen access beyond what is needed, especially when opening internal packages.
 
-Trong Java hiện đại, các package nội bộ JDK được đóng gói mạnh theo chính sách hiện hành. Không xây ứng dụng mới dựa vào truy cập trái phép các phần nội bộ JDK hoặc tùy chọn `--illegal-access` theo các hướng dẫn di trú lỗi thời; dùng API public được hỗ trợ.
+In modern Java, JDK internal packages are strongly encapsulated under current policy. Do not build new applications relying on unauthorized access to JDK internals or the `--illegal-access` option from outdated migration guides; use supported public APIs.
 
-## 13. `requires` có phải quản lý phiên bản dependency không?
+## 13. Does `requires` manage dependency versions?
 
-**Không.** Trong `module-info.java`, `requires com.example.catalog;` chỉ định **tên module**, không chỉ định phiên bản tối thiểu/tối đa theo cú pháp kiểu Maven/Gradle:
+**No.** In `module-info.java`, `requires com.example.catalog;` specifies a **module name**, not minimum/maximum version constraints in Maven/Gradle syntax:
 
 ```java
 module com.example.app {
@@ -751,22 +751,22 @@ module com.example.app {
 }
 ```
 
-Việc chọn artifact version, tải dependency, kiểm tra conflict và dựng module path ở build/deployment vẫn do quy trình build, package manager hoặc hệ thống phân phối đảm nhiệm. `module-info.class` có thể mang metadata phiên bản trong một số cách đóng gói, nhưng cú pháp `requires` không cho phép ghi điều kiện phiên bản như `requires catalog >= 2.0;`.
+Selecting artifact versions, downloading dependencies, resolving conflicts, and assembling the module path at build/deployment time remain the responsibility of the build process, package manager, or distribution system. `module-info.class` can carry version metadata in some packaging workflows, but `requires` syntax does not allow version constraints like `requires catalog >= 2.0;`.
 
-Một dependency graph được định nghĩa rõ **không tự** đảm bảo thư viện tương thích về binary/API. Hãy duy trì kiểm thử, quản trị phiên bản và chính sách phát hành riêng.
+A well-defined dependency graph **does not by itself** guarantee binary/API compatibility between libraries. Maintain separate testing, version management, and release policies.
 
-## 14. Qualified exports/opens và kiến trúc thư viện
+## 14. Qualified exports/opens and library architecture
 
-Khi phát triển thư viện modular, chia package theo trách nhiệm sẽ khiến descriptor dễ hiểu hơn:
+When developing a modular library, organizing packages by responsibility makes descriptors easier to understand:
 
 ```text
-com.example.payment.api        API cho client
-com.example.payment.spi        Điểm mở rộng cho tích hợp đã biết
-com.example.payment.internal   Chi tiết triển khai
-com.example.payment.dto        Kiểu dữ liệu mà serializer có thể cần
+com.example.payment.api        API for clients
+com.example.payment.spi        Extension points for known integrations
+com.example.payment.internal   Implementation details
+com.example.payment.dto        Data types that serializers may need
 ```
 
-Descriptor minh họa:
+Illustrative descriptor:
 
 ```java
 module com.example.payment {
@@ -779,32 +779,32 @@ module com.example.payment {
 }
 ```
 
-Chọn directive theo contract:
-- Public API cho mọi client: `exports api`.
-- API cho một số module nội bộ/đối tác đã biết: `exports spi to ...`.
-- Package được một framework cần reflect private state: `opens dto to ...`.
-- Chi tiết triển khai không được bên ngoài truy cập: không export và không open.
-- Dependency xuất hiện trong chữ ký API public: cân nhắc `requires transitive`.
+Choose directives according to the contract:
+- Public API for all clients: `exports api`.
+- API for specific known internal/partner modules: `exports spi to ...`.
+- Package whose private state a framework needs to reflect on: `opens dto to ...`.
+- Implementation details not accessible from outside: neither exported nor opened.
+- Dependency appearing in public API signatures: consider `requires transitive`.
 
-**Không cần export tất cả package.** Mục tiêu của module là **strong encapsulation**: chỉ lộ những phần nằm trong hợp đồng sử dụng thực sự.
+**There is no need to export all packages.** The goal of modules is **strong encapsulation**: expose only what belongs to the actual usage contract.
 
-### 14.1. Tránh split packages
+### 14.1. Avoiding split packages
 
-Đừng đặt cùng một package, ví dụ `com.example.common`, trải trên hai named modules trong một cấu hình module có quan hệ đọc khiến package bị trùng/không thể phân giải hợp lệ.
+Do not place the same package, such as `com.example.common`, across two named modules in a module configuration where read relationships cause package overlap/invalid resolution.
 
-Nên chọn tên package duy nhất theo module hoặc tái cấu trúc thành một module sở hữu package đó. Đặc biệt cẩn thận khi chuyển một JAR lớn sang nhiều module mà nhiều JAR cũ cùng chứa một package.
+Choose unique package names per module or refactor into a single module owning that package. Be especially careful when splitting a large JAR into multiple modules where several legacy JARs shared a package.
 
-### 14.2. Nhiều module không có nghĩa tự động có nhiều class loader
+### 14.2. Multiple modules do not automatically mean multiple class loaders
 
-JPMS quản lý module identity, readability và encapsulation. Module không tương đương quy tắc “mỗi module có class loader riêng”. Class-loader arrangement phụ thuộc module layer và runtime; không thiết kế logic chỉ dựa vào suy đoán một class loader cho mỗi module.
+JPMS manages module identity, readability, and encapsulation. Modules do not equate to a rule of "one class loader per module." Class-loader arrangement depends on module layers and the runtime; do not design logic assuming one class loader per module.
 
-### 14.3. Chia sẻ internal package không phải lựa chọn mặc định
+### 14.3. Sharing internal packages is not the default choice
 
-Nếu liên tục cần `exports internal to ...` cho nhiều module, hãy xem lại boundaries: API hỗ trợ đó có nên chuyển thành một package `spi` được định nghĩa rõ không? Qualified exports là công cụ hữu ích, nhưng không thay thế thiết kế module interface ổn định.
+If you repeatedly need `exports internal to ...` for many modules, revisit the boundaries: should that supporting API become a well-defined `spi` package? Qualified exports are a useful tool, not a substitute for stable module interface design.
 
-## 15. `uses` và `provides`: liên quan nhưng khác phạm vi bài này
+## 15. `uses` and `provides`: related but outside the main scope of this lesson
 
-Một module không chỉ cung cấp class API. Nó có thể khai báo **service consumption** và **service provision**:
+A module does not only provide class APIs. It can declare **service consumption** and **service provision**:
 
 ```java
 module com.example.app {
@@ -813,7 +813,7 @@ module com.example.app {
 }
 ```
 
-Module triển khai:
+Implementation module:
 
 ```java
 module com.example.impl {
@@ -823,92 +823,92 @@ module com.example.impl {
 }
 ```
 
-Đây là contract của `ServiceLoader`. Một `provides` directive không đồng nghĩa phải export package chứa provider implementation như API public. Tuy nhiên **service type** và khả năng đọc module chứa service interface phải được thiết kế phù hợp.
+This is the `ServiceLoader` contract. A `provides` directive does not mean you must export the package containing the provider implementation as a public API. However, the **service type** and readability to the module containing the service interface must be properly designed.
 
-`uses` và `provides` là các directive hợp lệ của module descriptor Java 27, nhưng trọng tâm bài này vẫn là dependency readability (`requires`), API visibility (`exports`) và reflection openness (`opens`). Khi xây dựng plugin architecture, nên học thêm service binding và cách module resolution chọn provider.
+`uses` and `provides` are valid directives in Java 27 module descriptors, though the focus of this lesson remains dependency readability (`requires`), API visibility (`exports`), and reflection openness (`opens`). When building a plugin architecture, study service binding and how module resolution selects providers.
 
-## 16. Classpath, module path và automatic modules khi chuyển đổi
+## 16. Classpath, module path, and automatic modules during migration
 
-Có thể tiếp tục sử dụng thư viện trên **classpath**; code không thuộc named module thường nằm trong **unnamed module**. JPMS không bắt buộc mọi ứng dụng hoặc dependency phải đổi sang named modules ngay lập tức.
+You can continue using libraries on the **classpath**; code outside a named module typically resides in the **unnamed module**. JPMS does not force every application or dependency to convert to named modules immediately.
 
-Với một JAR **chưa có `module-info.class`** trên module path, runtime có thể xem nó là **automatic module**. Automatic module được áp dụng các quy tắc đặc biệt để hỗ trợ chuyển đổi, ví dụ các package được xem như exported và open. Tên module automatic có thể suy ra từ tên JAR hoặc metadata, vì vậy cần xác định tên ổn định trước khi ghi nó vào `requires` của module khác.
+For a JAR **without `module-info.class`** on the module path, the runtime can treat it as an **automatic module**. Automatic modules follow special rules to support migration—for example, their packages are treated as exported and open. An automatic module name can be derived from the JAR filename or metadata, so determine a stable name before writing it into another module's `requires`.
 
-Một số thực hành phù hợp:
-- Với thư viện mới có module contract rõ ràng, cung cấp modular JAR chính thức.
-- Khi dùng thư viện bên thứ ba chưa modular hóa, kiểm tra tên module thực tế bằng `jar --describe-module`.
-- Tránh dựa vào automatic module mãi mãi nếu cần đóng gói mạnh và API ổn định.
-- Đừng nhầm “có JAR trên classpath” với “named module có thể đọc trực tiếp toàn bộ classpath”. Phụ thuộc hỗn hợp thường cần kế hoạch di trú cụ thể.
+Good practices:
+- For new libraries with clear module contracts, provide an official modular JAR.
+- When using unmodularized third-party libraries, inspect the actual module name with `jar --describe-module`.
+- Avoid relying on automatic modules permanently when strong encapsulation and stable APIs are required.
+- Do not confuse "having a JAR on the classpath" with "a named module can directly read the entire classpath." Mixed dependencies usually require a concrete migration plan.
 
-**Không khuyến khích chuyển toàn bộ dự án sang module chỉ vì muốn sử dụng `jar`.** Modularization mang lại ranh giới API và dependency rõ hơn, nhưng cần cân nhắc thư viện bên thứ ba, reflection framework, test tooling và vận hành.
+**Do not convert an entire project to modules just to use `jar`.** Modularization brings clearer API and dependency boundaries, but requires considering third-party libraries, reflection frameworks, test tooling, and operations.
 
-## 17. Thiết kế kiểm thử cho module descriptor
+## 17. Designing tests for module descriptors
 
-Kiểm thử source code không thay thế kiểm thử **module graph khi chạy**. Một API có thể biên dịch và chạy khi tất cả class vô tình nằm trên classpath, nhưng thất bại khi đóng thành modular JAR và đưa lên module path.
+Testing source code does not replace testing the **runtime module graph**. An API may compile and run when all classes happen to sit on the classpath, yet fail when packaged into modular JARs and placed on the module path.
 
-Các ca nên kiểm tra:
+Cases to test:
 
-| Ca kiểm tra | Điều kiện mong đợi |
+| Test case | Expected condition |
 | --- | --- |
-| Client bình thường gọi API public | Module client có `requires`, package API có `exports` |
-| Client cố import internal type | Bị ngăn nếu internal package không export |
-| API public lộ kiểu từ module model | `requires transitive` được dùng khi phù hợp |
-| Framework reflection truy cập private field | Package `opens` đúng tới module framework |
-| Module không có quyền reflection cố `setAccessible` | Truy cập bị từ chối theo quy tắc runtime |
-| Chuyển từ thư mục class sang modular JAR | Descriptor vẫn đúng và chạy với `-m` |
-| Module phụ thuộc vắng mặt | Lỗi được phát hiện trong phân giải module hoặc lúc chạy theo loại phụ thuộc |
-| Đổi tên module framework | Qualified `opens to` được cập nhật đúng |
-| Dùng JAR automatic module | Tên module thật được xác minh, không đoán theo artifact |
-| Hai module chứa package trùng | Công cụ báo vấn đề/được giải quyết bằng cấu trúc hợp lệ |
-| Phân phối release | Dùng module path đúng trên môi trường chạy thực |
+| Normal client calls public API | Client module has `requires`, API package has `exports` |
+| Client tries to import internal type | Blocked if internal package is not exported |
+| Public API exposes type from model module | `requires transitive` is used where appropriate |
+| Reflection framework accesses private field | Package has proper `opens` to framework module |
+| Unauthorized module attempts `setAccessible` | Access is denied by runtime rules |
+| Transition from class directory to modular JAR | Descriptor remains valid and runs with `-m` |
+| Dependency module is absent | Failure is caught during module resolution or runtime depending on dependency kind |
+| Framework module is renamed | Qualified `opens to` is updated accurately |
+| Using an automatic module JAR | Actual module name is verified, not guessed from artifact |
+| Two modules contain overlapping package | Tools report issue / resolved via valid structure |
+| Release distribution | Correct module path used in actual runtime environment |
 
-**Lưu ý với unit test:** một số test engine hoặc mock framework cần deep reflection vào package chứa test hoặc class bị kiểm thử. Hãy mở đúng package đến đúng tên module thực hiện reflection, hoặc dùng cấu hình test-time phù hợp. Tránh mở toàn bộ module chỉ để tất cả test “chạy được” nếu thư viện sản xuất không cần quyền đó.
+**Note on unit tests:** some test engines or mocking frameworks need deep reflection into packages containing tests or classes under test. Open the exact package to the exact module performing reflection, or use appropriate test-time configuration. Avoid opening the entire module just to make all tests "pass" if the production library does not need that permission.
 
-## 18. Bảng lỗi thường gặp
+## 18. Common misconceptions and error table
 
-| Hiểu lầm/lỗi | Sự thật theo Java 27 | Hướng xử lý |
+| Misconception/Error | Truth in Java 27 | Remedy |
 | --- | --- | --- |
-| “Đã `requires` thì import được mọi class của module kia” | Chỉ package được export, type/member đủ quyền mới truy cập trực tiếp được | Kiểm tra `exports`, public visibility |
-| “Class `public` luôn là public API toàn hệ thống” | `public` trong package không export vẫn bị encapsulate giữa module | Đặt API vào package đã export |
-| “`exports` cho phép reflection private field” | Không tự cấp deep reflection | Dùng `opens` khi thật sự cần |
-| “`opens` cho phép import class như bình thường” | Opens chỉ dành cho runtime reflection, không phải compile-time API access | Dùng `exports` cho public API |
-| “`open module` export mọi package” | Nó mở mọi package cho reflection, không tự export mọi package | Export package API tường minh |
-| “`requires transitive` tự export package của dependency” | Nó lan truyền readability, không thay `exports` của dependency | Dependency tự export API cần thiết |
-| “`requires static` bảo đảm module sẽ có lúc chạy” | Đây là phụ thuộc compile-time, runtime có thể vắng mặt | Dùng `requires` nếu runtime bắt buộc |
-| “Có JAR trên module path nghĩa là mọi module đọc được nó” | Module resolution/readability có quy tắc riêng | Kiểm tra module graph |
-| “Exports API package sẽ tự export subpackage” | Package không được export đệ quy | Khai báo đúng từng package |
-| “Module descriptor quản lý version như Maven” | `requires` chỉ tên module | Quản lý version ở build/deployment |
-| “Dùng `--add-opens` lâu dài là cách chuẩn” | Flag là workaround/config bổ sung, dễ làm lệch contract | Sửa module descriptor, dùng API public |
-| “Module mới thì bắt buộc mỗi module một class loader” | Class loading và module graph không tương đương | Không phụ thuộc suy đoán về loader |
-| “Mỗi thư viện JAR bắt buộc có `module-info.java`” | Classpath và automatic module vẫn có chỗ đứng | Chọn migration phù hợp |
+| "Once `requires` is present, every class in that module can be imported" | Only exported packages and accessible types/members can be accessed directly | Check `exports` and public visibility |
+| "A `public` class is always system-wide public API" | `public` inside an unexported package remains encapsulated between modules | Place API in an exported package |
+| "`exports` allows reflection on private fields" | Does not automatically grant deep reflection | Use `opens` when genuinely needed |
+| "`opens` allows importing classes normally" | `opens` is for runtime reflection only, not compile-time API access | Use `exports` for public API |
+| "`open module` exports all packages" | It opens all packages for reflection, not for exporting | Explicitly export API packages |
+| "`requires transitive` exports the dependency's packages" | It propagates readability, not the dependency's `exports` | The dependency must export its own API |
+| "`requires static` guarantees the module is present at runtime" | It is a compile-time dependency; runtime may omit it | Use `requires` if mandatory at runtime |
+| "Having a JAR on the module path means every module reads it" | Module resolution/readability follow explicit rules | Inspect the module graph |
+| "Exporting an API package exports subpackages" | Packages are not exported recursively | Declare each package explicitly |
+| "Module descriptors manage versions like Maven" | `requires` specifies module name only | Manage versions in build/deployment |
+| "Using `--add-opens` long-term is standard practice" | Flags are workarounds/extra config that diverge from the contract | Fix module descriptor, use public API |
+| "Modules require one class loader per module" | Class loading and module graph are not equivalent | Do not rely on loader assumptions |
+| "Every library JAR must have `module-info.java`" | Classpath and automatic modules still have valid roles | Choose an appropriate migration path |
 
-## 19. Checklist thiết kế module descriptor
+## 19. Module descriptor design checklist
 
-Trước khi phát hành một modular library, hãy trả lời:
+Before releasing a modular library, answer:
 
-1. Tên module có ổn định, duy nhất và phù hợp namespace package không?
-2. Public API thực sự nằm trong những package nào? Có export **đúng** các package đó không?
-3. Package internal nào cần được giữ đóng, không export hoặc open?
-4. Public API có dùng type từ module phụ thuộc không? Có cần `requires transitive` không?
-5. Phụ thuộc nào chỉ cần lúc compile? `requires static` có thực sự an toàn lúc chạy không?
-6. Framework có cần deep reflection vào package nào? Có thể thay bằng API public không?
-7. Nếu cần reflection, có dùng `opens ... to module.framework` thay vì mở rộng toàn bộ không?
-8. Test có chạy **trên module path** đúng như production không?
-9. `jar --describe-module` và `java --describe-module` hiển thị module graph như thiết kế không?
-10. Có split-package, automatic-module-name không ổn định hoặc dependency từ classpath khó resolve không?
-11. Build/deploy đã cấp đúng modular JAR và các phụ thuộc runtime cần thiết chưa?
-12. Có đang dùng tùy chọn truy cập nội bộ JDK từ hướng dẫn cũ thay vì API được hỗ trợ không?
+1. Is the module name stable, unique, and aligned with the package namespace?
+2. Which packages actually hold the public API? Are **only** those packages exported?
+3. Which internal packages should stay closed, neither exported nor opened?
+4. Does the public API use types from dependency modules? Is `requires transitive` needed?
+5. Which dependencies are needed only at compile time? Is `requires static` truly safe at runtime?
+6. Does any framework need deep reflection on a package? Can it be replaced with a public API?
+7. If reflection is needed, is `opens ... to module.framework` used instead of opening everything?
+8. Do tests run **on the module path** just like in production?
+9. Do `jar --describe-module` and `java --describe-module` show the module graph as designed?
+10. Are there split packages, unstable automatic-module names, or hard-to-resolve classpath dependencies?
+11. Do build/deploy scripts supply the right modular JARs and required runtime dependencies?
+12. Are old JDK internal access options from legacy guides being used instead of supported APIs?
 
-**Ghi nhớ:** `requires` quy định **module nào được đọc**, `exports` quy định **package nào là API truy cập thông thường**, và `opens` quy định **package nào được truy cập sâu qua reflection**. Một descriptor tốt chỉ cấp những quyền thực sự cần, nên ranh giới thiết kế và lỗi dependency được thể hiện sớm hơn.
+**Remember:** `requires` specifies **which modules are read**, `exports` specifies **which packages are standard API**, and `opens` specifies **which packages allow deep reflection**. A good descriptor grants only the permissions truly needed, surfacing design boundaries and dependency errors earlier.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Java Language Specification 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html): quy tắc module declaration, readability, `requires`, `exports`, `opens`.
-- [JLS 27 §7.7.1 — Dependences](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.1): phụ thuộc `requires`, `transitive` và `static`.
-- [JLS 27 §7.7.2 — Exported and Opened Packages](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.2): export, open và open module.
-- [Java SE 27 API — `java.lang.Module`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): module runtime, `canRead`, `isExported`, `isOpen`.
-- [Java SE 27 API — `ModuleDescriptor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/ModuleDescriptor.html): descriptor của named, open và automatic modules.
-- [Java SE 27 API — `AccessibleObject`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): kiểm tra và bỏ qua access checks khi reflection.
-- [Java SE 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--module-source-path`, `--module-path`, biên dịch named modules.
-- [Java SE 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): khởi chạy module qua `-m`, module path, `--add-exports`, `--add-opens`.
-- [Java SE 27 — `jar` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): modular JAR và `--describe-module`.
-- [Oracle Migration Guide — Strong Encapsulation](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): thay đổi truy cập internal JDK và hướng di trú.
+- [Java Language Specification 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html): rules for module declarations, readability, `requires`, `exports`, and `opens`.
+- [JLS 27 §7.7.1 — Dependences](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.1): `requires`, `transitive`, and `static` dependencies.
+- [JLS 27 §7.7.2 — Exported and Opened Packages](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.2): exporting, opening, and open modules.
+- [Java SE 27 API — `java.lang.Module`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): runtime module representation, `canRead`, `isExported`, `isOpen`.
+- [Java SE 27 API — `ModuleDescriptor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/ModuleDescriptor.html): descriptors of named, open, and automatic modules.
+- [Java SE 27 API — `AccessibleObject`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): checking and suppressing access checks during reflection.
+- [Java SE 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--module-source-path`, `--module-path`, compiling named modules.
+- [Java SE 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): launching modules via `-m`, module path, `--add-exports`, `--add-opens`.
+- [Java SE 27 — `jar` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): modular JARs and `--describe-module`.
+- [Oracle Migration Guide — Strong Encapsulation](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): changes to JDK internal access and migration guidance.

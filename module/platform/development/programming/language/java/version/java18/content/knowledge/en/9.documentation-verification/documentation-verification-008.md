@@ -1,121 +1,121 @@
-# Dùng `doclint`, mức cảnh báo và mã thoát của `javadoc` để phát hiện lỗi tài liệu
+# Using `doclint`, Warning Levels, and `javadoc` Exit Codes to Catch Documentation Errors
 
-## 1. Vì sao cần kiểm tra tài liệu tự động?
+## 1. Why Automate Documentation Checking?
 
-Một dự án Java có thể biên dịch và chạy đúng nhưng tài liệu API vẫn có lỗi: tham chiếu `{@link}` trỏ tới kiểu không tồn tại, tên trong `@param` không khớp chữ ký phương thức, thẻ HTML sai cấu trúc hoặc phần mô tả khó tiếp cận với người dùng công nghệ hỗ trợ. Nếu chỉ mở từng trang HTML để đọc thủ công, nhiều lỗi nhỏ sẽ lọt qua khi API thay đổi.
+A Java project may compile and run properly while its API documentation still contains errors: `{@link}` references pointing to non-existent types, `@param` names that do not match method signatures, malformed HTML tags, or descriptions inaccessible to users of assistive technologies. If you only open HTML pages manually, small issues easily slip through when APIs evolve.
 
-**DocLint** là bộ kiểm tra tích hợp trong `javadoc` và `javac`, giúp phát hiện những vấn đề phổ biến trong documentation comment. Với Javadoc, DocLint được bật mặc định cho các comment thuộc nội dung tài liệu được tạo. Bạn có thể cấu hình rõ nhóm kiểm tra bằng `-Xdoclint` và dùng `-Werror` để biến cảnh báo thành lỗi của lần chạy.
+**DocLint** is a built-in checker in `javadoc` and `javac` that catches common mistakes in documentation comments. In Javadoc, DocLint is enabled by default for comments belonging to generated documentation. You can explicitly configure check groups via `-Xdoclint` and use `-Werror` to promote warnings to build errors.
 
-DocLint đã có từ trước Java 18 và vẫn được hỗ trợ trong JDK hiện đại. Nội dung bài này tập trung vào cách dùng hiện hành để kiểm chứng tài liệu API, kể cả tài liệu có external snippet `{@snippet}` được giới thiệu từ Java 18.
+DocLint existed prior to Java 18 and remains supported in modern JDKs. This lesson focuses on current practices for verifying API documentation, including documentation using Java 18 `{@snippet}` external snippets.
 
-DocLint giúp phát hiện lỗi ở **nguồn comment** và chỉ ra vị trí gần nơi phát sinh vấn đề. Nó không tự sửa comment, không biên dịch hoặc chạy mã trong snippet, và cũng không phải bộ kiểm định đầy đủ cho mọi HTML được sinh ra. Vì thế, quy trình tốt cần kết hợp kiểm tra DocLint, mã thoát của tiến trình và việc rà soát HTML đầu ra.
+DocLint catches errors in **comment sources** and pinpoints lines near the issue. It does not auto-fix comments, does not compile or execute code inside snippets, and is not a full validator for all generated HTML. Consequently, a sound workflow combines DocLint checks, process exit codes, and output HTML inspection.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích DocLint kiểm tra những gì và những gì nằm ngoài phạm vi.
-2. Nhận diện năm nhóm kiểm tra `accessibility`, `html`, `missing`, `reference`, `syntax`.
-3. Chọn `-Xdoclint:all`, nhóm kiểm tra cụ thể hoặc loại trừ nhóm `missing`.
-4. Phân biệt cảnh báo với lỗi và dùng `-Werror` để áp dụng chính sách CI.
-5. Đọc mã thoát của `javadoc` trong shell và PowerShell.
-6. Tránh việc vô tình che giấu lỗi bằng cách tắt DocLint hoặc suppress quá rộng.
+1. Explain what DocLint checks and what falls outside its scope.
+2. Identify the five check groups: `accessibility`, `html`, `missing`, `reference`, and `syntax`.
+3. Select `-Xdoclint:all`, specific check groups, or exclude `missing`.
+4. Distinguish warnings from errors and use `-Werror` to enforce CI policies.
+5. Check `javadoc` exit codes in POSIX shells and PowerShell.
+6. Avoid accidentally masking errors by disabling DocLint or suppressing too broadly.
 
-## 2. DocLint kiểm tra điều gì?
+## 2. What Does DocLint Check?
 
-DocLint đọc documentation comment trong các source mà Javadoc đưa vào tài liệu. Nó phân nhóm vấn đề để có thể bật/tắt theo nhu cầu:
+DocLint parses documentation comments in sources that Javadoc includes in output. It categorizes issues so checks can be toggled as needed:
 
-| Nhóm | Phạm vi kiểm tra | Ví dụ |
+| Group | Check scope | Examples |
 | --- | --- | --- |
-| `accessibility` | Vấn đề tiếp cận nội dung HTML. | Hình ảnh thiếu `alt`; bảng thiếu caption phù hợp. |
-| `html` | Lỗi cấu trúc HTML phổ biến. | Đặt phần tử block trong phần tử inline; thẻ cần đóng nhưng bị bỏ quên. |
-| `missing` | Thiếu comment hoặc tag tài liệu. | Thiếu Javadoc cho khai báo; thiếu `@param` hoặc `@return`. |
-| `reference` | Tham chiếu tới phần tử Java trong tag Javadoc. | `{@link}` không phân giải được; tên `@param` không tồn tại; tag `@throws` mô tả sai kiểu ngoại lệ. |
-| `syntax` | Cú pháp thấp của documentation comment. | Dấu `<`, `>` hoặc `&` không escape đúng; tag Javadoc không hợp lệ. |
+| `accessibility` | HTML content accessibility issues. | Images missing `alt`; tables missing appropriate captions. |
+| `html` | Common HTML structural errors. | Block elements nested inside inline elements; unclosed required tags. |
+| `missing` | Missing comments or documentation tags. | Missing Javadoc on declarations; missing `@param` or `@return`. |
+| `reference` | References to Java elements inside Javadoc tags. | Unresolvable `{@link}`; non-existent `@param` name; `@throws` naming wrong exception type. |
+| `syntax` | Low-level documentation comment syntax. | Unescaped `<`, `>`, or `&`; invalid Javadoc tags. |
 
-DocLint báo lỗi hoặc cảnh báo tùy mức độ. Một tham chiếu tới kiểu Java không tồn tại thường nghiêm trọng vì tạo tài liệu sai, trong khi thiếu một comment có thể chỉ là vấn đề chất lượng. Các lỗi HTML hoặc accessibility được báo là lỗi khi công cụ kiểm tra cho rằng bộ kiểm định đầu ra có thể xem đó là lỗi.
+DocLint reports errors or warnings depending on severity. A reference to a non-existent Java type is usually severe because it produces wrong documentation, whereas a missing comment may be treated as a quality issue. HTML or accessibility mistakes are reported as errors when the checker anticipates output validators would reject them.
 
-### DocLint không thay thế các phép kiểm tra khác
+### DocLint Does Not Replace Other Checks
 
-- Nó không xác minh rằng lời giải thích trong comment đúng về mặt nghiệp vụ.
-- Nó không chạy ví dụ Java hoặc biên dịch mã trong `{@snippet}`.
-- Nó không đảm bảo mọi URL ngoài vẫn hoạt động.
-- Nó không kiểm định toàn bộ HTML được tạo bởi Standard Doclet, taglet tùy chỉnh hoặc nội dung thêm từ build.
-- Nó không thay thế bài kiểm tra hành vi API, kiểm thử hợp đồng hoặc công cụ kiểm tra HTML/accessibility trên trang đã sinh.
+- It does not verify that prose explanations are accurate in business logic.
+- It does not execute Java examples or compile code inside `{@snippet}`.
+- It does not guarantee external URLs remain reachable.
+- It does not validate all HTML produced by the Standard Doclet, custom taglets, or extra build assets.
+- It does not replace API behavior tests, contract tests, or HTML/accessibility validators run on generated pages.
 
-DocLint được thiết kế để phát hiện các lỗi phổ biến ngay tại source, nơi thông báo có thể chỉ tới file, dòng và vị trí cụ thể.
+DocLint is designed to surface common mistakes directly at the source, where diagnostics can point to exact files, lines, and columns.
 
-## 3. Trạng thái mặc định và cách chọn nhóm kiểm tra
+## 3. Defaults and Selecting Check Groups
 
-### 3.1. Javadoc đã bật DocLint mặc định
+### 3.1. Javadoc Enables DocLint by Default
 
-Với `javadoc`, tùy chọn `-Xdoclint` được bật mặc định. Lệnh sau đã chạy các kiểm tra được khuyến nghị:
+In `javadoc`, `-Xdoclint` is enabled by default. The following command already runs recommended checks:
 
 ```bash
 javadoc -d build/docs src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Việc viết rõ `-Xdoclint:all` trong lệnh CI vẫn có ích: nó thể hiện chính sách muốn bật đủ các nhóm và giúp người đọc lệnh không phải suy luận từ mặc định.
+Writing `-Xdoclint:all` explicitly in CI commands is still valuable: it documents the intent to enable all groups so readers do not need to infer defaults.
 
-Phạm vi comment được kiểm tra phụ thuộc vào những khai báo Javadoc đưa vào đầu ra. Mặc định Javadoc tạo tài liệu cho API public và protected; nếu dùng `-private`, `-package` hoặc tùy chọn hiển thị khác, tập khai báo được tài liệu hóa và kiểm tra cũng thay đổi.
+Which comments get checked depends on which declarations Javadoc includes in output. By default Javadoc documents public and protected APIs; if you pass `-private`, `-package`, or other visibility flags, the set of documented and checked declarations changes accordingly.
 
-**Đừng nhầm với `javac`:** DocLint không được bật mặc định trong lệnh `javac`. Khi muốn kiểm tra comment trong bước biên dịch, phải truyền `-Xdoclint...` cho chính `javac`. Bài này tập trung vào bước sinh tài liệu bằng `javadoc`.
+**Do not confuse with `javac`:** DocLint is not enabled by default in `javac`. To check comments during compilation, you must pass `-Xdoclint...` to `javac` itself. This lesson focuses on documentation generation with `javadoc`.
 
-### 3.2. Bật toàn bộ nhóm
+### 3.2. Enabling All Groups
 
 ```bash
 javadoc -Xdoclint:all -d build/docs \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-`all` bao gồm cả `accessibility`, `html`, `missing`, `reference` và `syntax`.
+`all` covers `accessibility`, `html`, `missing`, `reference`, and `syntax`.
 
-### 3.3. Chỉ bật những nhóm cần thiết
+### 3.3. Enabling Only Specific Groups
 
-Ví dụ chỉ kiểm tra HTML, tham chiếu và cú pháp:
+For example, checking only HTML, references, and syntax:
 
 ```bash
 javadoc -Xdoclint:html,reference,syntax -d build/docs \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Có thể dùng nhiều tùy chọn riêng hoặc liệt kê nhiều nhóm trong một tùy chọn. Khi bảo trì cấu hình CI, cách liệt kê trong một tùy chọn thường dễ đọc và ít lặp hơn.
+You can pass multiple separate options or list multiple groups in a single option. In CI configurations, listing them in a single option is usually cleaner and less repetitive.
 
-### 3.4. Bật tất cả nhưng loại trừ nhóm thiếu tài liệu
+### 3.4. Enabling All Groups While Excluding Missing Docs
 
-Trong giai đoạn chuyển đổi một codebase cũ sang chính sách tài liệu đầy đủ, có thể tạm thời loại trừ nhóm `missing`:
+While migrating a legacy codebase toward full documentation coverage, you can temporarily exclude `missing`:
 
 ```bash
 javadoc -Xdoclint:all,-missing -d build/docs \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Các nhóm HTML, accessibility, reference và syntax vẫn được kiểm tra. Cách này có thể giúp đội dự án xử lý lỗi nội dung nghiêm trọng trước, sau đó bổ sung comment và tag còn thiếu rồi bật lại `missing`.
+HTML, accessibility, reference, and syntax checks remain active. This helps teams fix critical content errors first, then add missing comments and tags and re-enable `missing`.
 
-### 3.5. Tắt toàn bộ DocLint
+### 3.5. Disabling DocLint Entirely
 
 ```bash
 javadoc -Xdoclint:none -d build/docs \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-`-Xdoclint:none` tắt toàn bộ nhóm DocLint. Đây là một lựa chọn cấu hình có thật, nhưng không nên dùng như cách xử lý mặc định khi build gặp lỗi. Tắt kiểm tra chỉ làm mất tín hiệu phát hiện; lỗi trong comment vẫn còn đó và có thể được xuất bản.
+`-Xdoclint:none` disables all DocLint groups. While it is a real configuration option, it should not be used as a default workaround when builds fail. Disabling checks only hides the signal; the mistakes in comments remain and get published.
 
-## 4. Hiểu cảnh báo và lỗi
+## 4. Understanding Warnings and Errors
 
-DocLint phân loại chẩn đoán dựa trên mức độ ảnh hưởng. Quy tắc điển hình:
+DocLint classifies diagnostics by impact. Typical rules:
 
-| Vấn đề | Mức thường gặp | Vì sao |
+| Issue | Typical severity | Why |
 | --- | --- | --- |
-| Thiếu comment hoặc tag (`missing`) | Warning | Tài liệu có thể vẫn sinh HTML hợp lệ, nhưng chưa đầy đủ. |
-| Tham chiếu Java sai (`reference`) | Error | Liên kết hoặc mô tả API có thể sai, khiến người đọc hiểu nhầm. |
-| Cú pháp comment sai (`syntax`) | Error | Nội dung có thể bị phân tích hoặc hiển thị không đúng. |
-| HTML sai cấu trúc (`html`) | Thường là error | Có nguy cơ tạo HTML không hợp lệ. |
-| Accessibility (`accessibility`) | Có thể là error | Đầu ra có thể không đáp ứng yêu cầu tiếp cận cơ bản. |
+| Missing comment or tag (`missing`) | Warning | Documentation may still produce valid HTML, though incomplete. |
+| Invalid Java reference (`reference`) | Error | API links or descriptions may be wrong, misleading readers. |
+| Comment syntax error (`syntax`) | Error | Content may be parsed or rendered incorrectly. |
+| Malformed HTML (`html`) | Usually error | Risks emitting invalid HTML. |
+| Accessibility (`accessibility`) | May be error | Output may fail basic accessibility requirements. |
 
-Đây là mức độ điển hình theo loại vấn đề, không phải quy tắc rằng mọi thông báo trong một nhóm luôn có cùng severity. Hãy đọc tiền tố `warning:` hoặc `error:` trong kết quả thực tế.
+These are typical severities per category, not a rule that every message in a group has identical severity. Inspect the `warning:` or `error:` prefix in actual output.
 
-Một chẩn đoán thường có dạng:
+A typical diagnostic looks like:
 
 ```text
 GreetingApi.java:18: warning: no @param for name
@@ -123,95 +123,95 @@ GreetingApi.java:18: warning: no @param for name
                          ^
 ```
 
-Thông báo cung cấp file, dòng và vị trí gần nơi cần sửa. Có thể có nhiều thông báo cho cùng một comment; xử lý lỗi gốc trước rồi chạy lại để xác nhận.
+The message provides the file, line, and caret near the spot to fix. Multiple diagnostics may appear for a single comment; resolve root errors first and re-run to verify.
 
-## 5. Thí nghiệm: tạo lỗi và sửa documentation comment
+## 5. Experiment: Introducing and Fixing Documentation Comment Errors
 
-Tạo file `src/main/java/com/example/docs/GreetingApi.java`:
+Create `src/main/java/com/example/docs/GreetingApi.java`:
 
 ```java
 package com.example.docs;
 
 /**
- * Các thao tác tạo lời chào.
+ * Operations for creating greetings.
  */
 public final class GreetingApi {
     private GreetingApi() {
     }
 
     /**
-     * Tạo lời chào cho một người.
+     * Creates a greeting for a person.
      *
-     * @param user tên người nhận
-     * @throws IllegalArgumentException nếu tên rỗng
+     * @param user recipient name
+     * @throws IllegalArgumentException if name is blank
      */
     public static String greet(String name) {
         if (name.isBlank()) {
             throw new IllegalArgumentException("name must not be blank");
         }
-        return "Xin chào, " + name;
+        return "Hello, " + name;
     }
 
     public static String defaultGreeting() {
-        return "Xin chào";
+        return "Hello";
     }
 }
 ```
 
-Comment của `greet` có lỗi tham chiếu: chữ ký khai báo tham số `name`, nhưng tag lại viết `@param user`. Phương thức `defaultGreeting` không có comment, nên nhóm `missing` có thể báo cảnh báo khi khai báo này nằm trong tập tài liệu được sinh.
+`greet`'s comment has a reference mistake: the signature declares parameter `name`, yet the tag reads `@param user`. `defaultGreeting` lacks a comment, so the `missing` group can warn when this declaration is included in generated docs.
 
-Chạy:
+Run:
 
 ```bash
 javadoc -Xdoclint:all -d build/docs \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Kết quả dự kiến gồm:
+Expected output includes:
 
-- Chẩn đoán thuộc nhóm `reference` vì tên `user` không phải tham số của phương thức.
-- Cảnh báo thuộc nhóm `missing` vì phương thức công khai `defaultGreeting` thiếu comment; tùy nội dung comment còn có thể có cảnh báo tag cần bổ sung.
+- A `reference`-group diagnostic because `user` is not a parameter of the method.
+- A `missing`-group warning because public method `defaultGreeting` lacks a comment; depending on the comment, missing-tag warnings may also appear.
 
-Sửa comment thành:
+Fix the comments to:
 
 ```java
     /**
-     * Tạo lời chào cho một người.
+     * Creates a greeting for a person.
      *
-     * @param name tên người nhận
-     * @return lời chào đã tạo
-     * @throws IllegalArgumentException nếu tên rỗng
+     * @param name recipient name
+     * @return the generated greeting
+     * @throws IllegalArgumentException if name is blank
      */
     public static String greet(String name) {
         if (name.isBlank()) {
             throw new IllegalArgumentException("name must not be blank");
         }
-        return "Xin chào, " + name;
+        return "Hello, " + name;
     }
 
     /**
-     * Trả về lời chào mặc định.
+     * Returns the default greeting.
      *
-     * @return lời chào mặc định
+     * @return the default greeting
      */
     public static String defaultGreeting() {
-        return "Xin chào";
+        return "Hello";
     }
 ```
 
-Sau khi sửa, chạy lại Javadoc. Việc hết cảnh báo ở ví dụ này cho thấy các tag khớp với chữ ký và các phương thức công khai có mô tả cần thiết.
+After fixing, re-run Javadoc. Zero warnings in this example shows that tags match the signatures and public methods carry the required descriptions.
 
-### Một số lỗi cú pháp và HTML thường gặp
+### Common Syntax and HTML Mistakes
 
-Trong comment, biểu thức `n < 0` không nên viết thành văn bản HTML thô vì dấu `<` có thể bị hiểu là mở tag. Hãy dùng `{@code n < 0}` hoặc `&lt;` khi viết trực tiếp trong văn bản.
+In comments, an expression like `n < 0` must not be written as raw HTML text because `<` may be parsed as an opening tag. Use `{@code n < 0}` or `&lt;` when writing directly in prose.
 
-Nếu dùng HTML, bảo đảm tag được lồng đúng và đóng theo yêu cầu. Với ảnh, thêm mô tả `alt` có ý nghĩa; với bảng dữ liệu, cung cấp caption phù hợp. Đây là những ví dụ điển hình thuộc nhóm syntax, html và accessibility.
+When writing HTML, ensure tags are nested properly and closed as required. Add meaningful `alt` descriptions for images; provide appropriate captions for data tables. These are classic checks in the `syntax`, `html`, and `accessibility` groups.
 
-## 6. Dùng `-Werror` để biến cảnh báo thành lỗi build
+## 6. Using `-Werror` to Turn Warnings into Build Errors
 
-Mặc định, một số vấn đề DocLint chỉ là warning. Vì vậy, tiến trình Javadoc có thể vẫn sinh tài liệu và hoàn tất khi chỉ có cảnh báo. Trong CI, điều này có thể khiến tài liệu thiếu `@param` hoặc `@return` lọt qua dù log đã ghi warning.
+By default, some DocLint issues are only warnings. Thus Javadoc can still generate docs and finish cleanly when only warnings exist. In CI, this lets missing `@param` or `@return` tags slip through even though warnings were logged.
 
-Tùy chọn Javadoc `-Werror` thay đổi chính sách đó: **nếu có bất kỳ warning nào, Javadoc báo lỗi**. Kết hợp với DocLint:
+Javadoc's `-Werror` option changes that policy: **if any warning occurs, Javadoc reports an error**. Combined with DocLint:
 
 ```bash
 javadoc -Xdoclint:all -Werror \
@@ -219,9 +219,9 @@ javadoc -Xdoclint:all -Werror \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Khi dùng `-Werror`, warning từ DocLint hoặc warning khác do Javadoc phát ra đều có thể làm lệnh thất bại. Đây là chính sách nghiêm ngặt phù hợp cho CI khi đội dự án đã xử lý các cảnh báo hiện hữu.
+With `-Werror`, warnings from DocLint or other warnings emitted by Javadoc fail the command. This strict policy fits CI once a team has cleared existing warnings.
 
-Nếu codebase đang được cải thiện dần, có thể tạm thời bỏ nhóm `missing` nhưng vẫn coi warning khác là lỗi:
+If a codebase is being cleaned up incrementally, you can temporarily exclude `missing` while still treating other warnings as errors:
 
 ```bash
 javadoc -Xdoclint:all,-missing -Werror \
@@ -229,30 +229,30 @@ javadoc -Xdoclint:all,-missing -Werror \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Khi đã hoàn thiện comment, chuyển về `-Xdoclint:all -Werror`. Không dùng `-Xdoclint:none` chỉ để làm pipeline xanh.
+Once comments are complete, switch back to `-Xdoclint:all -Werror`. Do not use `-Xdoclint:none` merely to make pipelines green.
 
-**Phân biệt với `javac`:** `-Werror` cũng là tùy chọn của `javac`, nhưng hai lệnh có tập chẩn đoán riêng. `javac -Werror` áp dụng cho cảnh báo biên dịch; `javadoc -Werror` áp dụng cho cảnh báo trong quá trình sinh tài liệu. Hãy đặt tùy chọn trên đúng lệnh.
+**Distinguish from `javac`:** `-Werror` is also a `javac` option, yet each tool has its own set of diagnostics. `javac -Werror` applies to compilation warnings; `javadoc -Werror` applies to warnings during documentation generation. Place the option on the right command.
 
-## 7. Suppress có chủ đích và giới hạn số thông báo
+## 7. Intentional Suppression and Limiting Printed Messages
 
-### 7.1. Suppress một nhóm cụ thể
+### 7.1. Suppressing a Specific Group
 
-DocLint nhận diện `@SuppressWarnings` với giá trị `doclint` hoặc `doclint:LIST`. Ví dụ chỉ suppress nhóm `missing` tại một khai báo có lý do rõ ràng:
+DocLint recognizes `@SuppressWarnings` with values `doclint` or `doclint:LIST`. For instance, suppressing only `missing` on a declaration with a clear justification:
 
 ```java
 @SuppressWarnings("doclint:missing")
 public static void generatedHook() {
-    // Điểm móc được sinh tự động; tài liệu được cung cấp ở nơi khác.
+    // Generated hook; documentation is provided elsewhere.
 }
 ```
 
-Chỉ dùng suppression khi thiếu tài liệu là có chủ đích và có giải thích trong dự án. Nó không thay thế việc viết comment cho API công khai mà người dùng cần hiểu.
+Use suppression only when missing documentation is deliberate and explained in the project. It does not substitute for writing comments on public APIs that users must understand.
 
-Lưu ý quan trọng: suppression phù hợp sẽ bỏ qua cả warning **và error** thuộc nhóm được chỉ định. Vì vậy, không suppress `reference`, `syntax`, `html` hoặc `accessibility` một cách rộng rãi chỉ để làm build thành công. Một `@SuppressWarnings("doclint")` trên khai báo bao ngoài còn có thể suppress toàn bộ nhóm cho khai báo đó và các khai báo bên trong.
+Important note: matching suppression ignores both warnings **and errors** in the named group. Therefore, never broadly suppress `reference`, `syntax`, `html`, or `accessibility` merely to pass a build. A `@SuppressWarnings("doclint")` on an enclosing declaration can also suppress all groups for that declaration and everything nested inside it.
 
-### 7.2. Giới hạn số thông báo được in
+### 7.2. Limiting Printed Diagnostics
 
-Javadoc có các tùy chọn nâng cao `-Xmaxerrs` và `-Xmaxwarns` để giới hạn số lỗi hoặc cảnh báo được in:
+Javadoc provides advanced options `-Xmaxerrs` and `-Xmaxwarns` to cap the number of printed errors or warnings:
 
 ```bash
 javadoc -Xmaxerrs 100 -Xmaxwarns 100 \
@@ -260,11 +260,11 @@ javadoc -Xmaxerrs 100 -Xmaxwarns 100 \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Hai tùy chọn này chỉ giới hạn **số thông báo hiển thị**, không phải ngưỡng cho phép dự án có 100 lỗi hoặc 100 cảnh báo. Chúng cũng không biến warning thành error; dùng `-Werror` cho chính sách đó. Đây là tùy chọn nâng cao có tiền tố `-X`, nên hãy kiểm tra `javadoc -X` trên JDK mà CI sử dụng trước khi chuẩn hóa.
+These two options only limit **how many diagnostics are displayed**, not an allowed quota of 100 errors or warnings. They also do not promote warnings to errors; use `-Werror` for that policy. Because these are advanced `-X` options, check `javadoc -X` on your CI JDK before standardizing them.
 
-### 7.3. Giữ log dễ đọc
+### 7.3. Keeping Logs Readable
 
-`-quiet` giảm các thông báo tiến trình thông thường để tập trung vào warning và error:
+`-quiet` suppresses normal progress messages so logs focus on warnings and errors:
 
 ```bash
 javadoc -quiet -Xdoclint:all -Werror \
@@ -272,21 +272,21 @@ javadoc -quiet -Xdoclint:all -Werror \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-`-quiet` không tắt DocLint và không làm warning biến mất. Không dùng nó như một cách thay thế `-Werror` hoặc việc xử lý lỗi.
+`-quiet` does not disable DocLint and does not hide warnings. Do not use it as a substitute for `-Werror` or fixing diagnostics.
 
-## 8. Mã thoát của `javadoc` trong CI
+## 8. `javadoc` Exit Codes in CI
 
-CI cần dựa vào **mã thoát của tiến trình**, không chỉ tìm từ `BUILD SUCCESS` trong log hay kiểm tra thư mục HTML có được tạo hay không.
+CI must rely on the **process exit code**, not just grepping for `BUILD SUCCESS` in logs or checking whether the HTML directory exists.
 
-| Kết quả Javadoc | Không có `-Werror` | Có `-Werror` |
+| Javadoc result | Without `-Werror` | With `-Werror` |
 | --- | --- | --- |
-| Không có warning/error | Thành công, exit code `0`. | Thành công, exit code `0`. |
-| Chỉ có warning | Thường vẫn hoàn tất, exit code có thể là `0`. | Warning được nâng thành lỗi, tiến trình thất bại. |
-| Có error | Tiến trình thất bại, exit code khác `0`. | Tiến trình thất bại, exit code khác `0`. |
+| No warnings/errors | Succeeds, exit code `0`. | Succeeds, exit code `0`. |
+| Warnings only | Usually completes, exit code may be `0`. | Warnings promoted to errors, process fails. |
+| Errors present | Process fails, non-zero exit code. | Process fails, non-zero exit code. |
 
-Không nên xuất bản tài liệu chỉ vì một phần file HTML đã được tạo. Khi có error, Javadoc có thể đã ghi một số file trước khi dừng; mã thoát khác `0` phải làm bước CI thất bại.
+Do not publish documentation merely because some HTML files were created. On errors, Javadoc may already have written partial files before halting; a non-zero exit code must fail the CI step.
 
-### 8.1. Shell POSIX
+### 8.1. POSIX Shell
 
 ```bash
 set -eu
@@ -298,7 +298,7 @@ javadoc -Xdoclint:all -Werror \
 echo "Javadoc validation passed"
 ```
 
-Với `set -e`, shell dừng nếu `javadoc` trả mã thoát khác `0`; dòng thông báo thành công chỉ chạy sau khi Javadoc hoàn tất đạt yêu cầu.
+With `set -e`, the shell stops if `javadoc` returns a non-zero exit code; the success message prints only after Javadoc passes cleanly.
 
 ### 8.2. Windows PowerShell
 
@@ -310,63 +310,63 @@ if ($LASTEXITCODE -ne 0) {
 Write-Output "Javadoc validation passed"
 ```
 
-`$LASTEXITCODE` chứa mã thoát của chương trình native gần nhất. Kiểm tra nó ngay sau lệnh `javadoc`, trước khi chạy một chương trình native khác có thể ghi đè giá trị.
+`$LASTEXITCODE` holds the exit code of the last native program. Inspect it right after `javadoc`, before invoking any other native executable that would overwrite it.
 
-### 8.3. Đưa vào pipeline nhiều bước
+### 8.3. Integrating into a Multi-Step Pipeline
 
 ```mermaid
 flowchart TD
-    A["Thay đổi source hoặc Javadoc"] --> B["javac: biên dịch mã nguồn"]
-    B --> C{"Compile đạt?"}
-    C -- "Không" --> X["Dừng pipeline"]
-    C -- "Có" --> D["javadoc -Xdoclint:all -Werror"]
+    A["Change source or Javadoc"] --> B["javac: compile source code"]
+    B --> C{"Compilation passed?"}
+    C -- "No" --> X["Stop pipeline"]
+    C -- "Yes" --> D["javadoc -Xdoclint:all -Werror"]
     D --> E{"Exit code = 0?"}
-    E -- "Không" --> F["Sửa warning/error trong comment"]
+    E -- "No" --> F["Fix comment warnings/errors"]
     F --> D
-    E -- "Có" --> G["Kiểm tra HTML và liên kết"]
-    G --> H{"HTML đạt?"}
-    H -- "Không" --> I["Sửa đầu ra, taglet hoặc markup"]
-    H -- "Có" --> J["Cho phép đóng gói / xuất bản"]
+    E -- "Yes" --> G["Verify HTML and links"]
+    G --> H{"HTML passed?"}
+    H -- "No" --> I["Fix output, taglets, or markup"]
+    H -- "Yes" --> J["Allow packaging / publishing"]
 ```
 
-Mỗi bước có mã thoát riêng. `javac` xác minh mã Java; `javadoc` cùng DocLint xác minh comment; công cụ kiểm tra HTML sau đó xác minh các trang đã sinh. Không gộp các kết quả này thành một khẳng định chung rằng “tài liệu đã đúng”.
+Each step has its own exit code. `javac` verifies Java code; `javadoc` with DocLint verifies comments; HTML checkers then validate generated pages. Never collapse these into a blanket claim that "the documentation is valid."
 
-## 9. DocLint và kiểm tra HTML đầu ra
+## 9. DocLint and Output HTML Verification
 
-DocLint phân tích documentation comment ở source nên có thể chỉ ra chính xác nơi sửa. Nhưng HTML cuối cùng còn chứa nội dung từ Standard Doclet, stylesheet, taglet và các tùy chọn dòng lệnh. Để kiểm tra đầy đủ hơn, hãy bổ sung:
+DocLint analyzes documentation comments in source files, so it pinpoints exact places to edit. However, the final HTML also includes output from the Standard Doclet, stylesheets, taglets, and command-line options. For fuller coverage, add:
 
-- HTML validator để phát hiện lỗi trong toàn bộ trang được sinh.
-- Kiểm tra accessibility trên HTML thực tế, đặc biệt với bảng, ảnh và nội dung tương tác.
-- Link checker cho liên kết nội bộ và liên kết ra tài liệu bên ngoài.
-- Kiểm tra trực quan một số trang đại diện trên trình duyệt.
-- Kiểm thử biên dịch/chạy riêng cho external snippet và ví dụ mã; DocLint không thay thế các bước này.
+- An HTML validator to catch issues across complete generated pages.
+- Accessibility checks on actual HTML, especially tables, images, and interactive widgets.
+- A link checker for internal links and external documentation links.
+- Visual review of representative pages in a browser.
+- Separate compile/run verification for external snippets and code examples; DocLint does not replace these.
 
-DocLint không bảo đảm tất cả vấn đề đã được phát hiện. Mục tiêu của nó là báo các lỗi phổ biến thuận tiện ngay tại nguồn, còn công cụ kiểm tra đầu ra có thể bao quát nội dung mà DocLint không nhìn thấy.
+DocLint does not guarantee every issue is caught. Its goal is to surface common mistakes conveniently at the source, while output validators cover markup DocLint cannot see.
 
-### Bài tự luyện
+### Practice Exercises
 
-1. Xóa `@return` khỏi `greet`. Xác định nhóm DocLint và mức chẩn đoán thường gặp.
-2. Đổi `@param name` thành `@param user`. Giải thích vì sao đây là lỗi tham chiếu.
-3. Thêm `{@link UnknownApi}`. Xác định nhóm kiểm tra và cách sửa.
-4. Chạy với `-Xdoclint:all,-missing`. Những lỗi nào vẫn được phát hiện và nhóm nào đã bị loại trừ?
-5. Chạy với `-Werror` khi còn một warning. Mã thoát của Javadoc ảnh hưởng pipeline ra sao?
-6. Đặt `@SuppressWarnings("doclint:missing")` trên một khai báo. Vì sao không nên dùng `@SuppressWarnings("doclint")` cho toàn lớp?
-7. Tạo một external snippet sai cú pháp Java nhưng Javadoc vẫn trích được. Bước nào cần chạy để xác minh mã snippet?
-8. Tạo HTML có link sai do taglet tùy chỉnh. Vì sao chỉ chạy DocLint chưa đủ?
+1. Remove `@return` from `greet`. Identify the DocLint group and typical diagnostic severity.
+2. Change `@param name` to `@param user`. Explain why this is a reference error.
+3. Add `{@link UnknownApi}`. Identify the check group and how to fix it.
+4. Run with `-Xdoclint:all,-missing`. Which errors are still caught and which group was excluded?
+5. Run with `-Werror` when one warning remains. How does Javadoc's exit code affect the pipeline?
+6. Place `@SuppressWarnings("doclint:missing")` on one declaration. Why should you avoid `@SuppressWarnings("doclint")` on an entire class?
+7. Create an external snippet with invalid Java syntax that Javadoc still extracts. What step is needed to verify the snippet code?
+8. Generate HTML with a broken link produced by a custom taglet. Why is running DocLint alone insufficient?
 
-## 10. Quy trình khuyến nghị và tài liệu tham khảo
+## 10. Recommended Workflow and References
 
-Với thư viện Java có tài liệu API được duy trì thường xuyên, có thể áp dụng quy trình:
+For Java libraries with actively maintained API documentation, apply this workflow:
 
-1. Giữ DocLint bật; cấu hình rõ `-Xdoclint:all` trong lệnh Javadoc.
-2. Sửa lỗi `reference`, `syntax`, `html` và `accessibility` ngay khi xuất hiện.
-3. Bổ sung comment và tag còn thiếu; khi codebase đã đầy đủ, bật nhóm `missing`.
-4. Dùng `-Werror` trong CI để warning mới làm bước tài liệu thất bại.
-5. Kiểm tra mã thoát của Javadoc, không chỉ sự tồn tại của HTML.
-6. Chạy validator và kiểm tra link trên HTML cuối cùng.
-7. Biên dịch và chạy riêng các ví dụ/external snippet để xác nhận hành vi API.
+1. Keep DocLint enabled; explicitly pass `-Xdoclint:all` in Javadoc commands.
+2. Fix `reference`, `syntax`, `html`, and `accessibility` errors as soon as they appear.
+3. Add missing comments and tags; once the codebase is complete, enable the `missing` group.
+4. Use `-Werror` in CI so new warnings fail the documentation step.
+5. Check Javadoc's exit code, not just whether HTML files exist.
+6. Run validators and link checkers on the final HTML.
+7. Separately compile and run examples/external snippets to verify API behavior.
 
-Lệnh CI cơ bản:
+Basic CI commands:
 
 ```bash
 set -eu
@@ -380,14 +380,14 @@ javadoc --release 18 -encoding UTF-8 \
   src/main/java/com/example/docs/GreetingApi.java
 ```
 
-Nếu đang chuyển đổi codebase cũ, có thể bắt đầu với `-Xdoclint:all,-missing -Werror`, theo dõi phần tài liệu còn thiếu và lên kế hoạch bật lại `missing`. Không để ngoại lệ tạm thời trở thành cấu hình vĩnh viễn mà không có chủ sở hữu.
+While migrating a legacy codebase, you may start with `-Xdoclint:all,-missing -Werror`, track remaining undocumented items, and plan to re-enable `missing`. Never let temporary exceptions become permanent unowned configuration.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `-Xdoclint`, các nhóm kiểm tra, `-Werror`, `-Xmaxerrs`, `-Xmaxwarns` và phạm vi của DocLint.
-- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): cách dùng DocLint trong compiler và sự khác nhau về mặc định so với Javadoc.
-- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): cú pháp và quy tắc documentation comment.
-- [HTML Living Standard](https://html.spec.whatwg.org/): nền tảng kiểm tra cấu trúc HTML đầu ra.
-- [Web Content Accessibility Guidelines (WCAG)](https://www.w3.org/TR/WCAG22/): hướng dẫn đánh giá khả năng tiếp cận nội dung web.
+- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `-Xdoclint`, check groups, `-Werror`, `-Xmaxerrs`, `-Xmaxwarns`, and DocLint scope.
+- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): using DocLint in the compiler and default differences from Javadoc.
+- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): syntax and rules for documentation comments.
+- [HTML Living Standard](https://html.spec.whatwg.org/): foundation for checking output HTML structure.
+- [Web Content Accessibility Guidelines (WCAG)](https://www.w3.org/TR/WCAG22/): guidelines for evaluating web content accessibility.
 
-**Ghi nhớ:** DocLint giúp tìm lỗi comment ngay tại source; `-Werror` khiến warning trở thành lỗi của bước Javadoc; mã thoát khác `0` phải làm CI dừng. Sau đó vẫn cần kiểm tra HTML đầu ra và biên dịch/chạy riêng các snippet để xác minh nội dung mà người dùng tài liệu sẽ thực sự sử dụng.
+**Key Takeaway:** DocLint catches comment errors right at the source; `-Werror` makes warnings fail the Javadoc step; a non-zero exit code must stop CI. Afterward, still inspect the generated HTML and separately compile/run snippets to verify what documentation readers will actually use.

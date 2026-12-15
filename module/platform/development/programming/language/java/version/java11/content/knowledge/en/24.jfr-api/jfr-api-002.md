@@ -1,51 +1,51 @@
-# Configuration và thiết lập sự kiện với JFR API trong Java 11
+# Configuration and Event Settings with the JFR API in Java 11
 
-**Chủ đề cha:** JFR API  
-**Đề bài:** Configuration và thiết lập sự kiện  
-**Phạm vi:** `jdk.jfr.Configuration`, `jdk.jfr.Recording`, `jdk.jfr.EventSettings`, `jdk.jfr.EventType`, `jdk.jfr.SettingDescriptor`, event annotations, JFC và đọc file JFR. Chỉ sử dụng những API **có trên Java 11** và kiến thức còn áp dụng trên Java hiện đại; không dựa vào các API đời sau hoặc công cụ đã lỗi thời.
+**Parent topic:** JFR API  
+**Lesson topic:** Configuration and Event Settings  
+**Scope:** `jdk.jfr.Configuration`, `jdk.jfr.Recording`, `jdk.jfr.EventSettings`, `jdk.jfr.EventType`, `jdk.jfr.SettingDescriptor`, event annotations, JFC, and reading JFR files. Uses only APIs **available on Java 11** and knowledge still applicable on modern Java; does not rely on later-version APIs or deprecated tools.
 
-Java Flight Recorder (JFR) là bộ ghi sự kiện tích hợp vào JVM, phục vụ quan sát GC, CPU, scheduling, I/O, lock, allocation, thread và sự kiện ứng dụng tự định nghĩa. JFR không đơn giản là bật hết mọi event: người vận hành phải chọn **configuration** phù hợp và thiết lập cho từng event để cân bằng thông tin, overhead, kích thước tệp và dữ liệu nhạy cảm. Java 11 có **module `jdk.jfr`** chứa API chuẩn để thực hiện các việc này bằng Java.
+Java Flight Recorder (JFR) is an event recorder built into the JVM for observing GC, CPU, scheduling, I/O, locks, allocations, threads, and application-defined events. JFR is not simply about enabling every event: operators must choose an appropriate **configuration** and tune per-event settings to balance visibility, overhead, file size, and sensitive data. Java 11 includes the **`jdk.jfr` module** containing the standard API to accomplish this in Java.
 
-Có hai cấp điều khiển không được nhầm:
+There are two levels of control that must not be confused:
 
-1. **Event settings:** loại event nào bật/tắt, ngưỡng duration (`threshold`), có lưu stack trace không (`stackTrace`), chu kỳ của periodic event (`period`) và các setting tùy chỉnh.
-2. **Recording options:** khi nào recording bắt đầu/kết thúc, lưu trong memory hay disk repository, mức dung lượng/thời hạn giữ lại, destination/dump.
+1. **Event settings:** which event types are enabled/disabled, duration threshold (`threshold`), whether to capture stack traces (`stackTrace`), periodic event interval (`period`), and custom settings.
+2. **Recording options:** when the recording starts/stops, whether it stores in memory or a disk repository, retention size/age limits, and destination/dumping.
 
-`Configuration` là mô tả một tập event settings, thường đọc từ cấu hình dựng sẵn `default`/`profile` hoặc file `.jfc`. `Recording` là một phiên thu thập thực tế. `EventSettings` giúp override setting qua fluent API; `RecordingFile` cho phép đọc bản ghi `.jfr` để kiểm chứng.
+`Configuration` describes a set of event settings, typically loaded from built-in `default`/`profile` configurations or a `.jfc` file. `Recording` is an actual collection session. `EventSettings` allows overriding settings via a fluent API; `RecordingFile` lets you read `.jfr` recordings for verification.
 
-## 1. Sau bài này bạn biết gì?
+## 1. What Will You Learn After This Lesson?
 
-- Phân biệt `.jfc` (JFR configuration) và `.jfr` (dữ liệu recording).
-- Lấy và khám phá cấu hình qua `Configuration.getConfiguration("default")`, `getConfiguration("profile")`, `getConfigurations()`, `getName/getLabel/getProvider/getContents/getSettings`.
-- Tạo cấu hình bằng `Configuration.create(Reader)` và `Configuration.create(Path)` từ JFC hợp lệ.
-- Dùng `new Recording(Configuration)` hoặc `new Recording(Map<String,String>)`; biết `setSettings(map)` **thay thế toàn bộ** map thay vì merge.
-- Override `enabled`, `threshold`, `stackTrace`, `period` qua `Recording.enable/disable` và `EventSettings.with...`.
-- Khai báo custom JFR event có `@Name`, `@Label`, `@Category`, `@Enabled`, `@Threshold`, `@StackTrace`.
-- Chọn `isEnabled`, `begin/end`, `shouldCommit` và `commit` đúng mục đích để giảm overhead.
-- Kiểm tra setting khả dụng qua `EventType.getSettingDescriptors()`, không suy đoán event nào cũng có `period`.
-- Ghi ba sự kiện custom, lọc bằng threshold, dump thành `.jfr` và đọc lại chính xác bằng `RecordingFile`.
-- Quản lý retention, quyền truy cập và data minimization khi vận hành JFR production.
+- Distinguish `.jfc` (JFR configuration) from `.jfr` (recording data).
+- Retrieve and inspect configurations via `Configuration.getConfiguration("default")`, `getConfiguration("profile")`, `getConfigurations()`, `getName/getLabel/getProvider/getContents/getSettings`.
+- Create configurations using `Configuration.create(Reader)` and `Configuration.create(Path)` from valid JFC.
+- Use `new Recording(Configuration)` or `new Recording(Map<String,String>)`; understand that `setSettings(map)` **replaces the entire** map rather than merging.
+- Override `enabled`, `threshold`, `stackTrace`, `period` via `Recording.enable/disable` and `EventSettings.with...`.
+- Declare custom JFR events with `@Name`, `@Label`, `@Category`, `@Enabled`, `@Threshold`, `@StackTrace`.
+- Choose `isEnabled`, `begin/end`, `shouldCommit`, and `commit` appropriately to reduce overhead.
+- Inspect available settings via `EventType.getSettingDescriptors()` rather than assuming every event has `period`.
+- Record three custom events, filter by threshold, dump to `.jfr`, and read them back accurately with `RecordingFile`.
+- Manage retention, access permissions, and data minimization when operating JFR in production.
 
-## 2. Bắt đầu với module jdk.jfr
+## 2. Getting Started with the jdk.jfr Module
 
-Trên Java 11, các lớp được dùng trong bài thuộc `jdk.jfr` và `jdk.jfr.consumer`. Khi muốn rõ ràng cả compile và runtime module resolution:
+On Java 11, the classes used in this lesson belong to `jdk.jfr` and `jdk.jfr.consumer`. When specifying module resolution explicitly at both compile and runtime:
 
 ```bash
 javac --release 11 --add-modules jdk.jfr -encoding UTF-8 JfrConfigurationDemo.java
 java --add-modules jdk.jfr JfrConfigurationDemo
 ```
 
-Trong một JDK đầy đủ, JFR có sẵn; tuy vậy một runtime image tùy biến có thể không chứa module. Nếu build cho bản Java 11, nên xác nhận runtime mục tiêu thực sự hỗ trợ JFR; không lấy một ví dụ mới chỉ chạy trên Java 17/21 rồi nhận nó có thể biên dịch với `--release 11`.
+In a full JDK, JFR is available; however, a custom runtime image may omit the module. When building for Java 11, verify that the target runtime actually supports JFR; do not take an example that only runs on Java 17/21 and claim it compiles with `--release 11`.
 
-Để hiểu vòng đời, xem:
+To understand the lifecycle, see:
 
 ```text
 Configuration.getConfiguration("default"/"profile")
-                  hoặc Configuration.create(.jfc)
+                  or Configuration.create(.jfc)
                            |
                            v
                   Map<String,String>
-                         event settings
+                     event settings
                            |
         +------------------+--------------------+
         |                                       |
@@ -63,23 +63,23 @@ Configuration.getConfiguration("default"/"profile")
                            |
                     output.jfr
                            |
-                 RecordingFile đọc
+                 RecordingFile read
                            |
                   RecordedEvent
 ```
 
-Chỉ có một `Configuration` chưa tạo bản ghi, và map `enabled=true` chưa đồng nghĩa event đã được commit. Recording phải được start và event phải thỏa các điều kiện thực tế.
+Having a `Configuration` alone does not create a recording, and `enabled=true` in a map does not mean an event has been committed. The recording must be started and the event must satisfy runtime conditions.
 
-## 3. Configuration: hai profile dựng sẵn
+## 3. Configuration: Two Built-in Profiles
 
-Java 11 JFR thường cung cấp hai template:
+Java 11 JFR typically provides two templates:
 
-| Tên | Mục tiêu | Vận hành |
+| Name | Goal | Operations |
 |---|---|---|
-| `default` | Quan sát định kỳ, mức overhead thấp hơn | Thường phù hợp làm cấu hình nền sau khi benchmark |
-| `profile` | Thu chi tiết phục vụ phân tích | Dùng khoảng thời gian giới hạn, theo dõi tài nguyên |
+| `default` | Periodic observation, lower overhead | Often suitable as a baseline configuration after benchmarking |
+| `profile` | Detailed collection for analysis | Use for bounded durations and monitor resources |
 
-`profile` có thể thu dữ liệu dày hơn và tăng chi phí, không nên đặt vô hạn mọi nơi chỉ vì cần thêm thông tin. Không khẳng định số lượng event/setting của hai profile là cố định giữa tất cả vendor, bản cập nhật và module JDK.
+`profile` can collect denser data and increase cost; it should not be left enabled everywhere indefinitely just for extra visibility. Do not claim the event/setting counts of the two profiles are fixed across all vendors, update releases, and JDK modules.
 
 ```java
 Configuration base = Configuration.getConfiguration("default");
@@ -89,40 +89,40 @@ System.out.println(base.getName());
 System.out.println(profiling.getName());
 ```
 
-Đây là **trích đoạn**, cần import `jdk.jfr.Configuration`, đặt trong method có xử lý `IOException`/`ParseException`.
+This is an **excerpt**; it requires importing `jdk.jfr.Configuration` and placing it in a method handling `IOException`/`ParseException`.
 
-### 3.1 Những phương thức của Configuration
+### 3.1 Configuration Methods
 
-| API | Kết quả |
+| API | Result |
 |---|---|
-| `getConfigurations()` | Danh sách các cấu hình dựng sẵn |
-| `getConfiguration(name)` | Một configuration theo tên |
-| `getName()` | Identifier, thường `default` hoặc `profile` |
-| `getLabel()` | Nhãn đọc được |
-| `getDescription()` | Mô tả cấu hình |
-| `getProvider()` | Nhà cung cấp cấu hình |
-| `getSettings()` | Map event setting key/value |
-| `getContents()` | Nội dung text configuration, ví dụ XML JFC |
-| `create(new StringReader(xml))` | Parse cấu hình từ `Reader` |
-| `create(pathToJfc)` | Parse cấu hình từ file JFC |
+| `getConfigurations()` | List of built-in configurations |
+| `getConfiguration(name)` | A configuration by name |
+| `getName()` | Identifier, usually `default` or `profile` |
+| `getLabel()` | Human-readable label |
+| `getDescription()` | Configuration description |
+| `getProvider()` | Configuration provider |
+| `getSettings()` | Event setting key/value map |
+| `getContents()` | Text content of the configuration, e.g. JFC XML |
+| `create(new StringReader(xml))` | Parse configuration from a `Reader` |
+| `create(pathToJfc)` | Parse configuration from a JFC file |
 
-`getContents` và `getSettings` không phải một: JFC có thể chứa thêm metadata và cấu trúc control để công cụ UI chỉnh cấu hình; map settings là representation dùng để thiết lập Recording. Parse từ Reader/Path có thể ném `IOException` hoặc `java.text.ParseException`. Với file không tin cậy, không nạp cấu hình tùy ý vào hệ thống sản xuất.
+`getContents` and `getSettings` are not the same: JFC can contain extra metadata and control structures so UI tools can edit configurations; the settings map is the representation used to configure a Recording. Parsing from Reader/Path can throw `IOException` or `java.text.ParseException`. For untrusted files, never load arbitrary configurations into production systems.
 
-### 3.2 Không sửa default.jfc nằm trong JDK
+### 3.2 Do Not Edit default.jfc Inside the JDK
 
-Template đi kèm JDK có thể thay đổi khi update. Nếu muốn nhiều service dùng một chính sách sự kiện chung, tạo file JFC tùy chỉnh được version-control và kiểm thử, **không chỉnh trực tiếp** `default.jfc` hay `profile.jfc` tại thư mục JDK. Đặt quyền đọc cho service, kiểm soát thay đổi và rollback.
+Templates bundled with the JDK may change on updates. If you want multiple services to share a common event policy, create a version-controlled, tested custom JFC file; **do not edit** `default.jfc` or `profile.jfc` directly in the JDK directory. Set read permissions for services, control changes, and support rollback.
 
-Một cách kiểm tra JFC trước triển khai: parse file qua `Configuration.create(Path)`, lấy `getSettings` và so sánh với yêu cầu cụ thể theo event names. Không yêu cầu toàn bộ nội dung JFC sau serialize phải byte-for-byte giống file gốc; nội dung người viết và control metadata có thể khác với map đã parse.
+One way to verify JFC before deployment: parse the file via `Configuration.create(Path)`, inspect `getSettings`, and compare against specific requirements by event names. Do not expect the serialized JFC contents to match the original file byte-for-byte; human-authored content and control metadata can differ from the parsed map.
 
-## 4. Cấu trúc event setting key/value
+## 4. Event Setting Key/Value Structure
 
-JFR dùng `Map<String,String>` với mẫu khóa:
+JFR uses `Map<String,String>` with the key pattern:
 
 ```text
 <event-name>#<setting-name> = <setting-value>
 ```
 
-Ví dụ **minh họa những cặp setting**, không phải toàn văn XML JFC:
+An example **illustrating setting pairs**, not a full JFC XML document:
 
 ```properties
 training.jfr.WorkEvent#enabled=true
@@ -131,24 +131,24 @@ training.jfr.WorkEvent#stackTrace=false
 jdk.CPULoad#period=1 s
 ```
 
-`event-name` là `EventType.getName()`, thường đến từ `@Name` hoặc fully qualified event class name. Nhãn `@Label` chỉ để hiển thị, không phải tên key. Với nhiều event trùng tên do classloader khác nhau, có thể dùng `<event-id>#<setting-name>`; `EventType.getId()` có phạm vi **JVM runtime hiện tại**, không nên lưu ID đó vĩnh viễn trong cấu hình cross-deployment.
+`event-name` is `EventType.getName()`, usually derived from `@Name` or the fully qualified event class name. The `@Label` annotation is for display only, not the key name. When multiple events share the same name from different class loaders, `<event-id>#<setting-name>` can be used; `EventType.getId()` is scoped to **the current JVM runtime** and should not be persisted permanently in cross-deployment configs.
 
-### Bốn setting tiêu chuẩn
+### Four Standard Settings
 
-| Setting | Ý nghĩa | Giá trị ví dụ | Chú ý |
+| Setting | Meaning | Example Values | Notes |
 |---|---|---|---|
-| `enabled` | Event có được ghi không | `true` / `false` | Recording phải chạy và event phải đáp ứng các filter khác |
-| `threshold` | Thời lượng tối thiểu event phải đạt để được thu | `0 ms`, `10 ms`, `1 s` | Không phải thời gian chờ phát event |
-| `stackTrace` | Gắn stack trace vào event | `true` / `false` | Tăng chi phí thu/lưu/đọc |
-| `period` | Chu kỳ phát periodic event | `1 s`, `20 ms` | Chỉ có ý nghĩa cho event hỗ trợ periodic behavior |
+| `enabled` | Whether the event is recorded | `true` / `false` | Recording must be running and event must pass other filters |
+| `threshold` | Minimum duration an event must reach to be captured | `0 ms`, `10 ms`, `1 s` | Not a delay timer before emitting the event |
+| `stackTrace` | Attach a stack trace to the event | `true` / `false` | Increases collection/storage/reading cost |
+| `period` | Emission interval for periodic events | `1 s`, `20 ms` | Meaningful only for events supporting periodic behavior |
 
-**Không phải mọi event đều hỗ trợ đầy đủ bốn setting**. Ví dụ custom event ghi thủ công bằng `Event.commit()` thường có `enabled`, `threshold`, `stackTrace` nhưng không có `period`. `jdk.CPULoad` là periodic event có `period`. Tìm `EventType.getSettingDescriptors()` để biết hợp đồng thực.
+**Not every event supports all four settings.** For example, a manual custom event recorded with `Event.commit()` typically has `enabled`, `threshold`, and `stackTrace`, but no `period`. `jdk.CPULoad` is a periodic event that has `period`. Inspect `EventType.getSettingDescriptors()` to learn the actual contract.
 
-Các đơn vị threshold/period Java 11 thông dụng gồm `ns`, `us`, `ms`, `s`, `m`, `h`, `d`. Giá trị threshold bằng không có thể được biểu diễn `0`, `0 ms` hoặc `0 s` tùy cách nhập/chuẩn hóa. Đừng dùng so chuỗi mà không xác định semantics thời gian.
+Common Java 11 threshold/period units include `ns`, `us`, `ms`, `s`, `m`, `h`, `d`. A zero threshold may be represented as `0`, `0 ms`, or `0 s` depending on input/normalization. Do not rely on string comparison without resolving time semantics.
 
-## 5. Recording: đưa configuration vào phiên ghi
+## 5. Recording: Applying Configuration to a Recording Session
 
-Có ba kiểu khởi tạo thường gặp:
+There are three common initialization forms:
 
 ```java
 Recording empty = new Recording();
@@ -158,23 +158,23 @@ Recording fromMap = new Recording(
         Configuration.getConfiguration("profile").getSettings());
 ```
 
-Đây là **trích đoạn**, phải đóng tất cả Recording sau khi sử dụng và xử lý checked exceptions. `Recording()` tạo recording không có settings thiết lập tường minh; **không** đồng nghĩa constructor này tự chọn toàn bộ default JFC. Nếu cần baseline cụ thể, dùng `new Recording(Configuration.getConfiguration("default"))`.
+This is an **excerpt**; all Recordings must be closed after use and checked exceptions handled. `Recording()` creates a recording with no explicitly configured settings; it **does not** automatically select the full default JFC. If you need a specific baseline, use `new Recording(Configuration.getConfiguration("default"))`.
 
-**Quy trình dễ quản lý:**
+**Manageable workflow:**
 
-1. Tải base configuration hoặc một JFC tùy chỉnh.
-2. Xác định những event thật sự cần ghi.
-3. Override bằng `enable/disable/with...` hoặc map settings đã copy.
-4. Cài đặt retention, destination, duration phù hợp.
-5. `start()`, chạy workload có đo đạc.
-6. `stop()` và `dump(Path)`/destination theo policy.
-7. Dùng `try-with-resources` để `close()` dù có lỗi.
+1. Load a base configuration or custom JFC.
+2. Identify the events that genuinely need recording.
+3. Override using `enable/disable/with...` or a copied settings map.
+4. Configure appropriate retention, destination, and duration.
+5. `start()`, and run the measured workload.
+6. `stop()` and `dump(Path)`/destination per policy.
+7. Use `try-with-resources` so `close()` runs even on errors.
 
-Oracle Java SE 11 khuyến nghị cấu hình settings **trước `start()`** để dữ liệu nhất quán và giảm chi phí chuyển trạng thái; việc thay settings giữa một recording đang chạy có thể hợp lệ nhưng sẽ tạo hai giai đoạn dữ liệu khác chính sách.
+Oracle Java SE 11 recommends configuring settings **before `start()`** for consistent data and reduced state-transition cost; modifying settings mid-recording may be valid, but produces two phases of data under different policies.
 
-### 5.1 setSettings luôn thay thế toàn bộ map
+### 5.1 setSettings Always Replaces the Entire Map
 
-`Recording.setSettings(Map)` **không merge tự động**:
+`Recording.setSettings(Map)` **does not auto-merge**:
 
 ```java
 Configuration base = Configuration.getConfiguration("default");
@@ -184,36 +184,36 @@ copied.put("training.jfr.WorkEvent#threshold", "0 ms");
 
 try (Recording recording = new Recording(base)) {
     recording.setSettings(copied);
-    // Các setting trong base còn đó vì ta đã copy vào map.
+    // Settings from base remain because we copied them into the map.
 }
 ```
 
-Đây là trích đoạn, import `Map`, `HashMap`, `Recording`, `Configuration`. Nếu gọi `setSettings(Map.of("training.jfr.WorkEvent#enabled","true"))` thì map trả về có thể **chỉ còn entry đó**; settings còn lại trong Recording cũ bị thay thế.
+This is an excerpt; import `Map`, `HashMap`, `Recording`, `Configuration`. Calling `setSettings(Map.of("training.jfr.WorkEvent#enabled","true"))` can result in the returned map **containing only that single entry**; the rest of the old Recording's settings are replaced.
 
-Tương tự, `Configuration.getSettings()` trả map mà sửa nó **không thay đổi đối tượng Configuration gốc**. Muốn thay đổi recording, phải truyền map mới qua constructor/`setSettings` hoặc gọi `Recording.enable(...)`.
+Similarly, `Configuration.getSettings()` returns a map whose modification **does not alter the original Configuration object**. To change a recording, pass the new map via constructor/`setSettings` or call `Recording.enable(...)`.
 
-**Lỗi thứ tự:** `recording.enable(...).withThreshold(...)` rồi gọi `recording.setSettings(oldMap)` sẽ thay thế cả override fluent trước đó. Chọn một chiến lược rõ ràng hoặc thực hiện các overrides sau khi setSettings.
+**Ordering bug:** calling `recording.enable(...).withThreshold(...)` and then `recording.setSettings(oldMap)` replaces the earlier fluent override. Pick one clear strategy or apply overrides after `setSettings`.
 
-### 5.2 Recording options khác event settings
+### 5.2 Recording Options Differ from Event Settings
 
-| Recording option | Ý nghĩa |
+| Recording Option | Meaning |
 |---|---|
-| `setName(String)` | Tên nhận diện phiên |
-| `setToDisk(boolean)` | Dùng disk repository hay buffer trong memory |
-| `setMaxAge(Duration)` | Giới hạn retention theo tuổi |
-| `setMaxSize(long)` | Giới hạn dung lượng dữ liệu giữ lại |
-| `setDuration(Duration)` | Thời gian ghi tự động |
-| `setDestination(Path)` | Đường dẫn dump khi stop |
-| `setDumpOnExit(boolean)` | Dump khi JVM exit theo cấu hình |
-| `start()/stop()` | Bắt đầu/kết thúc ghi |
-| `dump(Path)` | Xuất recording ra JFR file |
-| `close()` | Giải phóng tài nguyên |
+| `setName(String)` | Session identifying name |
+| `setToDisk(boolean)` | Use disk repository or in-memory buffers |
+| `setMaxAge(Duration)` | Age-based retention limit |
+| `setMaxSize(long)` | Retained data size limit |
+| `setDuration(Duration)` | Automatic recording duration |
+| `setDestination(Path)` | Dump path on stop |
+| `setDumpOnExit(boolean)` | Dump on JVM exit as configured |
+| `start()/stop()` | Start/stop capturing |
+| `dump(Path)` | Export recording to a JFR file |
+| `close()` | Release resources |
 
-Các option này **không thay thế** `enabled/threshold/period/stackTrace` của từng event. `setMaxSize` không phải giới hạn size của một event field; `withThreshold` không quyết định file được giữ bao lâu.
+These options **do not replace** per-event `enabled/threshold/period/stackTrace`. `setMaxSize` does not limit the size of an event field; `withThreshold` does not decide how long a file is retained.
 
-## 6. EventSettings: API fluent của Java 11
+## 6. EventSettings: The Java 11 Fluent API
 
-`recording.enable(String)` hoặc `recording.enable(Class<? extends Event>)` trả `EventSettings`. Các phương thức thường dùng:
+`recording.enable(String)` or `recording.enable(Class<? extends Event>)` returns `EventSettings`. Common methods:
 
 ```java
 recording.enable("jdk.CPULoad")
@@ -226,32 +226,32 @@ recording.enable(WorkEvent.class)
 recording.disable("jdk.FileWrite");
 ```
 
-Đây là **trích đoạn**, `recording` đang tồn tại, `WorkEvent` là custom event và cần import `Duration`. `disable` tương tự `enable` nhưng đặt enabled=false. Tên string có thể khớp nhiều loại event trùng tên, trong khi overload dùng `Class` chỉ rõ event type.
+This is an **excerpt** assuming `recording` exists, `WorkEvent` is a custom event, and `Duration` is imported. `disable` is analogous to `enable` but sets enabled=false. The string overload can match multiple event types sharing a name, whereas the `Class` overload specifies an exact event type.
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `with("name","value")` | Đặt một setting cụ thể theo key/value |
-| `withThreshold(Duration)` | Ngưỡng duration |
-| `withoutThreshold()` | Bỏ ngưỡng duration, có thể ghi là `0 s` |
-| `withStackTrace()` | Bật stack trace |
-| `withoutStackTrace()` | Tắt stack trace |
-| `withPeriod(Duration)` | Đặt chu kỳ periodic event |
+| `with("name","value")` | Set a specific setting by key/value |
+| `withThreshold(Duration)` | Duration threshold |
+| `withoutThreshold()` | Remove duration threshold, may be recorded as `0 s` |
+| `withStackTrace()` | Enable stack trace |
+| `withoutStackTrace()` | Disable stack trace |
+| `withPeriod(Duration)` | Set periodic event interval |
 
-**`withPeriod` không tự lên lịch một custom event bình thường.** Một event cần có cơ chế periodic emission do JVM hoặc API phù hợp đăng ký. Dùng `withPeriod` trên loại event không có setting `period` sẽ không tự tạo source event mới.
+**`withPeriod` does not automatically schedule an ordinary custom event.** An event needs a periodic emission mechanism registered by the JVM or appropriate API. Using `withPeriod` on an event type without a `period` setting will not create a new event source.
 
-**Threshold không phải timer:** Nếu một event mất 2 ms và threshold 100 ms, JFR bỏ event đó; nó không giữ event 98 ms rồi mới gửi. Với duration event, `begin/end` đo thời lượng; `shouldCommit()` giúp bỏ qua việc xây field tốn tài nguyên khi threshold không đạt.
+**Threshold is not a timer:** if an event takes 2 ms and the threshold is 100 ms, JFR discards that event; it does not hold the event for 98 ms before sending it. For duration events, `begin/end` measures duration; `shouldCommit()` helps skip building expensive fields when the threshold is not met.
 
-### 6.1 Phân biệt stack trace JFR với exception stack
+### 6.1 Distinguishing JFR Stack Traces from Exception Stacks
 
-`withStackTrace` cấu hình stack trace gắn vào JFR event. Tắt stack trace của event không làm mất Java exception stack trong chương trình và cũng không ẩn event fields do ứng dụng ghi. Khi muốn bật stack trace để điều tra, cân nhắc chi phí CPU, dung lượng và thông tin file/class có thể nhạy cảm.
+`withStackTrace` configures the stack trace attached to a JFR event. Disabling an event's stack trace does not remove Java exception stack traces in the program, nor does it hide event fields written by the application. When enabling stack traces for investigation, consider CPU cost, storage size, and potentially sensitive class/file information.
 
-### 6.2 Nhiều recording song song
+### 6.2 Multiple Concurrent Recordings
 
-Một JVM có thể có nhiều Recording cùng chạy với nhu cầu event settings khác nhau; JFR phải tổng hợp điều kiện effective cho sự kiện. Vì vậy `Event.isEnabled()`/`shouldCommit()` có thể phản ánh nhu cầu của nhiều Recording, không chỉ map cục bộ của một instance `Recording`. Không coi `@Enabled(false)` là biện pháp chặn vĩnh viễn mọi việc thu event nếu một Recording khác được quyền enable.
+One JVM can run multiple Recordings concurrently with different event setting requirements; JFR aggregates effective conditions for the event. Therefore, `Event.isEnabled()`/`shouldCommit()` can reflect requirements across multiple Recordings, not just the local map of a single `Recording` instance. Do not treat `@Enabled(false)` as a permanent block on all event collection if another Recording is allowed to enable it.
 
-## 7. Custom event và annotation defaults
+## 7. Custom Events and Annotation Defaults
 
-Custom JFR event là class `extends jdk.jfr.Event`. Ví dụ:
+A custom JFR event is a class that `extends jdk.jfr.Event`. Example:
 
 ```java
 @Name("training.jfr.OrderEvent")
@@ -268,25 +268,25 @@ static class OrderEvent extends Event {
 }
 ```
 
-Đây là **trích đoạn class nested**; cần imports `jdk.jfr.*`. Metadata/default giải thích:
+This is a **nested class excerpt**; imports `jdk.jfr.*` are required. Metadata/defaults explained:
 
-- `@Name`: định danh nhất quán được dùng cho event settings và công cụ.
-- `@Label`: nhãn trình bày dễ đọc.
-- `@Category`: nhóm phân cấp.
-- `@Description`: mô tả event/field khi thêm annotation.
-- `@Enabled(false)`: disabled theo default, Recording có thể override.
-- `@Threshold("10 ms")`: thời gian chạy tối thiểu mặc định.
-- `@StackTrace(false)`: mặc định không kèm stack trace.
+- `@Name`: consistent identifier used for event settings and tools.
+- `@Label`: human-readable presentation label.
+- `@Category`: hierarchical grouping.
+- `@Description`: describes the event/field when added.
+- `@Enabled(false)`: disabled by default; a Recording can override it.
+- `@Threshold("10 ms")`: default minimum execution duration.
+- `@StackTrace(false)`: no stack trace attached by default.
 
-Các annotation là **default**, không chắc là settings effective nếu recording override. Tên sự kiện nên có namespace ổn định như `myorg.orders.OrderEvent`; không dùng tên giao dịch/người dùng nhạy cảm làm `@Name`.
+Annotations are **defaults**, not guaranteed to be the effective settings if a recording overrides them. Event names should use a stable namespace such as `myorg.orders.OrderEvent`; do not use sensitive transaction/user names as `@Name`.
 
-### 7.1 Commit theo cách tránh overhead không cần thiết
+### 7.1 Committing in a Way That Avoids Unnecessary Overhead
 
 ```java
 OrderEvent event = new OrderEvent();
 if (event.isEnabled()) {
     event.begin();
-    // Chạy thao tác cần đo thời gian.
+    // Run the operation to be timed.
     event.end();
 
     if (event.shouldCommit()) {
@@ -297,21 +297,21 @@ if (event.isEnabled()) {
 }
 ```
 
-Đây là **trích đoạn**, cần khai báo biến `requestId`, `operation`. Trong code thật, nếu exception xảy ra giữa `begin/end`, cân nhắc `try/finally` để kết thúc đo và ghi failure theo policy. Không đưa token, mật khẩu hay toàn bộ request body vào event fields.
+This is an **excerpt**; variables `requestId` and `operation` must be declared. In real code, if an exception occurs between `begin/end`, consider `try/finally` to finish timing and record failures per policy. Never put tokens, passwords, or full request bodies into event fields.
 
-`Event.isEnabled()` giúp tránh xây dữ liệu khi event disabled. `Event.shouldCommit()` còn kiểm tra threshold; khi không đạt, có thể tránh gán/serialize dữ liệu phụ. `commit()` mới là yêu cầu gửi event tới recorder; việc gọi nó khi không có recording hoạt động không ép JVM lưu file.
+`Event.isEnabled()` avoids constructing data when the event is disabled. `Event.shouldCommit()` also checks the threshold; when unmet, you can skip assigning/serializing auxiliary data. `commit()` is the request to submit the event to the recorder; calling it when no recording is active does not force the JVM to save a file.
 
-## 8. Demo chạy được 1 — Configuration, map overrides và EventSettings
+## 8. Runnable Demo 1 — Configuration, Map Overrides, and EventSettings
 
-Demo `JfrConfigurationDemo` dùng API Java 11 để:
+The `JfrConfigurationDemo` demo uses Java 11 APIs to:
 
-1. Nạp `default` và `profile`, xác nhận name/settings/JFC contents.
-2. Copy settings từ `default` sang một map mới, thêm `enabled=true`, `threshold=0 ms`, `stackTrace=false` cho `training.jfr.BusinessEvent`.
-3. `setSettings` lên Recording và đọc lại map; kiểm tra base Configuration vẫn giữ nguyên.
-4. `enable(...).withoutThreshold().withoutStackTrace()` và xem threshold được chuẩn hóa thành `0 s`.
-5. Tạo một Recording khác và gọi `setSettings` với map chỉ có một key để chứng minh method này **thay thế** toàn bộ các setting cũ.
+1. Load `default` and `profile`, confirming names/settings/JFC contents.
+2. Copy settings from `default` into a new map, adding `enabled=true`, `threshold=0 ms`, `stackTrace=false` for `training.jfr.BusinessEvent`.
+3. Call `setSettings` on a Recording and read back the map; verify the base Configuration remains unchanged.
+4. Call `enable(...).withoutThreshold().withoutStackTrace()` and observe the threshold normalized to `0 s`.
+5. Create another Recording and call `setSettings` with a single-key map to prove this method **replaces** all previous settings.
 
-Lưu file **`JfrConfigurationDemo.java`**:
+Save file **`JfrConfigurationDemo.java`**:
 
 ```java
 import jdk.jfr.Configuration;
@@ -375,14 +375,14 @@ public class JfrConfigurationDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 11 --add-modules jdk.jfr -encoding UTF-8 JfrConfigurationDemo.java
 java --add-modules jdk.jfr JfrConfigurationDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 default-name=default
@@ -399,18 +399,18 @@ fluent-stack=false
 setSettings-replaces=true
 ```
 
-**Phân tích:** `base-unchanged=true` nhấn mạnh map copy không sửa Configuration gốc. `setSettings-replaces=true` chứng minh nếu truyền map chỉ một entry thì những settings khác **không được giữ tự động**. `fluent-threshold=0 s` cho thấy `withoutThreshold` có thể dùng biểu diễn thời lượng khác với `0 ms` do bạn đặt trước đó nhưng cùng nghĩa không lọc theo duration.
+**Analysis:** `base-unchanged=true` highlights that copying the map does not modify the original Configuration. `setSettings-replaces=true` proves that passing a single-entry map does **not automatically keep** other settings. `fluent-threshold=0 s` shows that `withoutThreshold` may use a different textual representation than the `0 ms` you set earlier while having the same meaning of no duration filtering.
 
-Demo chỉ kiểm tra cấu hình, **không** `start`/`dump`. Không kết luận JFR đã ghi event chỉ vì map trả đúng giá trị; demo tiếp theo mới kiểm tra file ghi thực tế.
+This demo only inspects configuration; it does **not** `start`/`dump`. Do not conclude JFR recorded events just because the map returns the expected values; the next demo verifies an actual recorded file.
 
-## 9. Demo chạy được 2 — custom event, threshold và file .jfr
+## 9. Runnable Demo 2 — Custom Event, Threshold, and .jfr File
 
-`JfrRecordedEventsDemo` định nghĩa `WorkEvent` với `@Name("training.jfr.WorkEvent")`, `@Label`, `@Category`, `@Threshold("0 ms")` và `@StackTrace(false)`. Hai Recording hoạt động tuần tự, để test rõ ràng và không bị tác động bởi việc nhiều recording cùng merge settings:
+`JfrRecordedEventsDemo` defines `WorkEvent` with `@Name("training.jfr.WorkEvent")`, `@Label`, `@Category`, `@Threshold("0 ms")`, and `@StackTrace(false)`. Two Recordings run sequentially so the test is clear and unaffected by multiple recordings merging settings:
 
-- **Recording A:** bật WorkEvent, `withoutThreshold().withoutStackTrace()`, bắt đầu ghi, `publish(1)`, `publish(2)`, `publish(3)`, dừng và dump. Đọc file bằng `RecordingFile`, lọc đúng event name, nhận chính xác 3 ID và không có stack trace.
-- **Recording B:** bật cùng WorkEvent nhưng `withThreshold(Duration.ofHours(1))`; gửi một event ngắn; stop/dump rồi kiểm tra số WorkEvent bằng **0**, chứng minh threshold lọc event ngắn chứ không hẹn giờ gửi sau.
+- **Recording A:** enables WorkEvent, `withoutThreshold().withoutStackTrace()`, starts recording, calls `publish(1)`, `publish(2)`, `publish(3)`, stops and dumps. Reads the file with `RecordingFile`, filters by exact event name, and gets exactly 3 IDs with no stack traces.
+- **Recording B:** enables the same WorkEvent but with `withThreshold(Duration.ofHours(1))`; emits one short event; stops/dumps and checks that the WorkEvent count equals **0**, proving threshold filters short events rather than scheduling them for later.
 
-Lưu **`JfrRecordedEventsDemo.java`**:
+Save **`JfrRecordedEventsDemo.java`**:
 
 ```java
 import jdk.jfr.Category;
@@ -537,42 +537,42 @@ accepted-no-stack=true
 filtered-count=0
 ```
 
-### 9.1 Vì sao phải lọc theo event type?
+### 9.1 Why Filter by Event Type?
 
-JFR có thể ghi rất nhiều event của JVM do default configuration. Không được assert `RecordingFile` chỉ chứa đúng 3 bản ghi tổng cộng. Chương trình lọc bằng `event.getEventType().getName().equals("training.jfr.WorkEvent")` rồi đọc `event.getInt("requestId")`. Vì vậy expected count là cho **custom event**, không phải tất cả sự kiện hệ thống.
+JFR can record many JVM events due to the default configuration. Do not assert that `RecordingFile` contains only 3 records in total. The program filters using `event.getEventType().getName().equals("training.jfr.WorkEvent")` and then reads `event.getInt("requestId")`. Thus the expected count is for the **custom event**, not all system events.
 
-### 9.2 Đọc recording lớn
+### 9.2 Reading Large Recordings
 
-`RecordingFile.readAllEvents(Path)` thuận tiện cho file nhỏ, nhưng có thể nạp rất nhiều event lên heap. Đối với file lớn, dùng mẫu tuần tự:
+`RecordingFile.readAllEvents(Path)` is convenient for small files, but can load a huge number of events onto the heap. For large files, use the sequential pattern:
 
 ```java
 try (RecordingFile reader = new RecordingFile(path)) {
     while (reader.hasMoreEvents()) {
         RecordedEvent event = reader.readEvent();
-        // Lọc event type rồi xử lý record.
+        // Filter event type and process record.
     }
 }
 ```
 
-Đây là **trích đoạn**, cần `path` và imports JFR consumer. Javadoc Java 11 khuyến cáo chỉ đọc `.jfr` từ **nguồn đáng tin**. Files có thể chứa thread names, class/method/path, hostnames và custom fields nhạy cảm; hạn chế quyền đọc, lưu trữ và chia sẻ.
+This is an **excerpt** requiring `path` and JFR consumer imports. Java 11 Javadoc advises reading `.jfr` files only from **trusted sources**. Files may contain thread names, class/method/paths, hostnames, and sensitive custom fields; restrict read access, storage, and sharing.
 
-### 9.3 Vì sao không test threshold bằng sleep sát ngưỡng?
+### 9.3 Why Not Test Thresholds by Sleeping Close to the Threshold?
 
-`Thread.sleep(10)` không đảm bảo một event luôn có duration chính xác 10 ms trên mọi hệ điều hành/scheduler. Dùng ngưỡng cách xa test event (ví dụ một giờ) hoặc benchmark có ràng buộc thời gian. Demo chọn `Duration.ofHours(1)` để event vài thao tác CPU ngắn không bị ghi, tránh test flaky.
+`Thread.sleep(10)` does not guarantee an event will always have an exact 10 ms duration on every OS/scheduler. Use a threshold far removed from the test event (e.g., one hour) or a time-bounded benchmark. The demo uses `Duration.ofHours(1)` so a brief few-CPU-operation event is not recorded, avoiding flaky tests.
 
-## 10. Demo chạy được 3 — parse JFC, introspect và periodic setting
+## 10. Runnable Demo 3 — Parse JFC, Introspect, and Periodic Settings
 
-`JfrSettingsInspectionDemo` dùng đúng JDK 11 để:
+`JfrSettingsInspectionDemo` uses JDK 11 APIs to:
 
-1. Lấy `getContents()` từ `default`, parse lại bằng `Configuration.create(new StringReader(...))` và so sánh map settings.
-2. Ghi nội dung JFC vào file tạm, parse bằng `Configuration.create(Path)` và xóa file.
-3. Liệt kê `Configuration.getConfigurations()`.
-4. Định nghĩa event `InspectedEvent` có `@Enabled(false)`, `@Threshold("15 ms")`, `@StackTrace(false)`.
-5. Lấy `EventType.getEventType(InspectedEvent.class)`, đọc `SettingDescriptor.getName()`/`getDefaultValue()`.
-6. Xác nhận custom event bình thường không có `period` trong metadata, trong khi `jdk.CPULoad` có thể cấu hình `period`.
-7. Gọi `withPeriod(Duration.ofSeconds(2))` và in biểu diễn thời lượng mà JFR lưu trên runtime thử nghiệm.
+1. Get `getContents()` from `default`, re-parse via `Configuration.create(new StringReader(...))`, and compare settings maps.
+2. Write JFC contents to a temp file, parse with `Configuration.create(Path)`, and delete the file.
+3. List `Configuration.getConfigurations()`.
+4. Define event `InspectedEvent` with `@Enabled(false)`, `@Threshold("15 ms")`, `@StackTrace(false)`.
+5. Call `EventType.getEventType(InspectedEvent.class)` and read `SettingDescriptor.getName()`/`getDefaultValue()`.
+6. Confirm a normal custom event does not have `period` in metadata, whereas `jdk.CPULoad` can configure `period`.
+7. Call `withPeriod(Duration.ofSeconds(2))` and print the duration representation JFR stores on the test runtime.
 
-Lưu **`JfrSettingsInspectionDemo.java`**:
+Save **`JfrSettingsInspectionDemo.java`**:
 
 ```java
 import jdk.jfr.Configuration;
@@ -675,7 +675,7 @@ javac --release 11 --add-modules jdk.jfr -encoding UTF-8 JfrSettingsInspectionDe
 java --add-modules jdk.jfr JfrSettingsInspectionDemo
 ```
 
-**Stdout đã kiểm chứng trên runtime thử nghiệm:**
+**Verified stdout on test runtime:**
 
 ```text
 reader-settings-same=true
@@ -694,17 +694,17 @@ jdk-cpuload-exists=true
 cpu-load-period=2000000000 ns
 ```
 
-**Điểm cần hiểu:** `@Enabled(false)`, `@Threshold("15 ms")` và `@StackTrace(false)` thiết lập **default metadata** của event class, không phải lời hứa rằng một Recording không thể override. `EventType.getSettingDescriptors()` cho biết những setting hỗ trợ và default; `Recording.getSettings()` cho biết map cấu hình của Recording, còn `Event.isEnabled()/shouldCommit()` phụ thuộc trạng thái thu thập đang hoạt động.
+**Key point:** `@Enabled(false)`, `@Threshold("15 ms")`, and `@StackTrace(false)` set the **default metadata** of the event class, not a promise that a Recording cannot override them. `EventType.getSettingDescriptors()` indicates supported settings and defaults; `Recording.getSettings()` shows the Recording's configuration map, while `Event.isEnabled()/shouldCommit()` depend on active collection state.
 
-Một chi tiết quan trọng: trên runtime đã kiểm thử, `withPeriod(Duration.ofSeconds(2))` được JFR biểu diễn thành chuỗi **`"2000000000 ns"`**, không phải `"2 s"`. Hai giá trị đều là 2 giây; test portability không nên so đúng chuỗi hiển thị khi API không bảo đảm dạng textual duy nhất.
+One important detail: on the tested runtime, `withPeriod(Duration.ofSeconds(2))` was represented by JFR as the string **`"2000000000 ns"`**, not `"2 s"`. Both represent 2 seconds; portable tests should not compare exact display strings when the API does not guarantee a single textual form.
 
-**Không dùng `withPeriod` để “tự động hóa” custom event thủ công.** Event chỉ commit khi application gọi `commit` (hoặc được đăng ký đúng cơ chế periodic riêng). Metadata `manual-event-has-period=false` trong stdout minh họa rõ điểm này.
+**Do not use `withPeriod` to "automate" a manual custom event.** An event is committed only when the application calls `commit` (or is registered via a separate periodic mechanism). `manual-event-has-period=false` in stdout clearly illustrates this.
 
-## 11. Ghi nhận sự kiện và dữ liệu đo đúng nghĩa
+## 11. Recording Events and Meaningful Measurements
 
-### 11.1 Threshold cần duration thật
+### 11.1 Threshold Requires Real Duration
 
-Một đoạn code như:
+A snippet like:
 
 ```java
 WorkEvent e = new WorkEvent();
@@ -715,186 +715,186 @@ e.end();
 if (e.shouldCommit()) e.commit();
 ```
 
-là **trích đoạn**, cần implement `doWork`. Nếu `doWork` diễn ra ngắn hơn threshold thì event không được ghi. Nếu cần đo một workflow async, phải xác định rõ đâu là mốc bắt đầu/kết thúc của công việc, không giả định thread đang chạy tương ứng toàn bộ workflow.
+is an **excerpt** requiring `doWork` to be implemented. If `doWork` completes faster than the threshold, the event is not recorded. To measure an async workflow, clearly define the start and end points of the work; do not assume the running thread corresponds to the entire workflow.
 
-### 11.2 Periodic event khác duration event
+### 11.2 Periodic Events Differ from Duration Events
 
-`jdk.CPULoad` có thể phát theo chu kỳ; `jdk.JavaMonitorEnter` là event liên quan contention có threshold duration; `WorkEvent` là event ứng dụng theo lời gọi commit. Chúng có các cơ chế khác nhau. Không đặt `period` lên event không có scheduling và mong `Event.commit` tự được gọi mỗi giây.
+`jdk.CPULoad` can emit periodically; `jdk.JavaMonitorEnter` is a contention event with a duration threshold; `WorkEvent` is an application event emitted via explicit `commit` calls. They use different mechanisms. Do not put `period` on an unscheduled event and expect `Event.commit` to be invoked automatically every second.
 
-### 11.3 Stack trace và privacy
+### 11.3 Stack Trace and Privacy
 
-Stack trace giúp tìm caller path của một event chậm, nhưng tăng data và overhead. Với event lưu ID hoặc nội dung business, bản thân custom fields có thể nhạy cảm ngay cả khi `stackTrace=false`. Không ghi password, token, raw request body, các giá trị nhạy cảm không cần thiết. Đặt quyền bảo vệ `.jfr` tương tự dữ liệu telemetry quan trọng.
+Stack traces help locate the caller path of a slow event, but increase data volume and overhead. For events storing IDs or business content, the custom fields themselves can be sensitive even when `stackTrace=false`. Do not record passwords, tokens, raw request bodies, or unnecessary sensitive values. Restrict `.jfr` file permissions like critical telemetry data.
 
-### 11.4 Runtime concurrency
+### 11.4 Runtime Concurrency
 
-JFR có thể hoạt động với nhiều Recording. Khi hai recording có yêu cầu enabled/threshold khác nhau, JVM phải tổng hợp các điều kiện để thu event. Đừng giả định `Event.shouldCommit()` chỉ phản ánh một Recording bạn đang giữ. Nếu dữ liệu chứa bí mật, thiết kế **field minimization và access control**, không chỉ gắn `@Enabled(false)`.
+JFR can run with multiple Recordings. When two recordings have different enabled/threshold requirements, the JVM must combine conditions for event capture. Do not assume `Event.shouldCommit()` reflects only the single Recording you hold. If data contains secrets, design **field minimization and access control**, rather than relying solely on `@Enabled(false)`.
 
-## 12. SettingDefinition và SettingControl nâng cao
+## 12. Advanced SettingDefinition and SettingControl
 
-Java 11 cũng có `@SettingDefinition` và `SettingControl` để custom event định nghĩa setting riêng, ví dụ lọc một event theo category hoặc một pattern. `SettingControl` có:
+Java 11 also provides `@SettingDefinition` and `SettingControl` so custom events can define their own settings, such as filtering an event by category or pattern. `SettingControl` has:
 
-- `getValue()`: trả default/current setting value hợp lệ; không được null.
-- `setValue(String)`: nhận setting text, kiểm tra value và cập nhật state dùng để lọc event.
-- `combine(Set<String>)`: tổng hợp yêu cầu từ **nhiều Recording** cùng chạy, không tạo side effect, không ném exception, trả giá trị cho phép mỗi Recording thu tối thiểu các event nó yêu cầu.
+- `getValue()`: returns a valid default/current setting value; must not be null.
+- `setValue(String)`: receives setting text, validates the value, and updates state used to filter events.
+- `combine(Set<String>)`: combines requirements from **multiple concurrent Recordings**, with no side effects, throwing no exceptions, returning a value allowing each Recording to capture at least the events it requested.
 
-`@SettingDefinition` đặt trên một method trả `boolean` và nhận một subclass `SettingControl` làm tham số. Nếu method trả true, event được phép commit theo setting custom. Đây là kỹ thuật hạ tầng cho event filter chuyên biệt; nếu chỉ cần enabled/threshold/stackTrace, ưu tiên built-in settings để giảm code và chi phí.
+`@SettingDefinition` is placed on a method returning `boolean` and taking a `SettingControl` subclass as its parameter. If the method returns true, the event is allowed to commit according to the custom setting. This is infrastructure for specialized event filters; if you only need enabled/threshold/stackTrace, prefer built-in settings to reduce code and overhead.
 
-**Không tạo setting tùy ý bằng `with("myFilter","...")` rồi suy rằng JFR biết filter đó.** Event class phải khai báo SettingDefinition/Control hợp lệ. Với filter sử dụng regex, validate pattern và đo hiệu năng; matcher tốn kém trong hot loop có thể làm overhead tăng mạnh.
+**Do not invent arbitrary settings like `with("myFilter","...")` and assume JFR knows that filter.** The event class must declare a valid SettingDefinition/Control. For regex-based filters, validate patterns and benchmark performance; expensive matchers in hot loops can sharply increase overhead.
 
-## 13. Cấu hình file và công cụ CLI
+## 13. Configuration Files and CLI Tools
 
-JFR API hoạt động cùng các công cụ JDK 11. Những lệnh sau là **mẫu vận hành**, không phải phần stdout đã chạy trong ba demo:
+The JFR API works alongside JDK 11 tools. The following commands are **operational patterns**, not part of the stdout executed in the three demos:
 
 ```bash
-# Dùng PID thật của JVM cần thu:
+# Use the real PID of the JVM to capture:
 jcmd <PID> JFR.start name=diag settings=default duration=60s filename=diag.jfr
 jcmd <PID> JFR.check
 jcmd <PID> JFR.dump name=diag filename=diag-current.jfr
 
-# Xem event từ recording file bằng tool JDK:
+# Inspect events from a recording file using the JDK tool:
 jfr print --events jdk.CPULoad diag.jfr
 ```
 
-Thay `<PID>` bằng số thật. `jcmd` cần quyền attach thích hợp và `filename` phải được resolve tại môi trường của JVM bị attach. Nếu process chạy container/remote, phải chú ý volume/quyền file. `default` và `profile` là tên cấu hình được nhận diện bởi JFR; tùy setup, có thể dùng JFC tùy chỉnh.
+Replace `<PID>` with the actual number. `jcmd` requires appropriate attach permissions, and `filename` is resolved in the environment of the attached JVM. If the process runs in a container/remotely, pay attention to volumes/file permissions. `default` and `profile` are configuration names recognized by JFR; depending on setup, custom JFCs can be used.
 
-Khi một ứng dụng vừa có JFR command-line recording vừa có Recording do Java API tạo, hai recording có thể hoạt động đồng thời; phải giám sát CPU/disk/retention và tránh giữ những event không được phép từ recording khác.
+When an application has both a command-line JFR recording and a Recording created via the Java API, the two recordings can run concurrently; monitor CPU/disk/retention and prevent unauthorized capture of events from another recording.
 
-## 14. Kế hoạch vận hành thực tế
+## 14. Practical Operations Plans
 
-**Kịch bản A — giám sát dịch vụ lâu dài:** bắt đầu từ `default`, chọn period của CPU/GC phù hợp, đặt giới hạn size/age/duration hoặc cơ chế quay vòng dữ liệu, đo overhead thực tế, đảm bảo dung lượng repository.
+**Scenario A — Long-running service monitoring:** start from `default`, choose appropriate CPU/GC periods, set size/age/duration limits or data rotation, measure actual overhead, and ensure repository disk capacity.
 
-**Kịch bản B — điều tra lỗi chậm:** bật event ứng dụng có threshold 100 ms và stack trace nếu cần, thu trong khoảng thời gian giới hạn, kiểm tra request ID/operation metadata, không giữ stack trace trên mọi event nhỏ nếu quá đắt.
+**Scenario B — Investigating slow failures:** enable application events with a 100 ms threshold and stack trace if needed, capture over a bounded window, check request ID/operation metadata, and avoid keeping stack traces on every tiny event if too costly.
 
-**Kịch bản C — profiling theo sự cố:** có thể dùng `profile` trong cửa sổ đo ngắn, nhưng không bật vô hạn; so sánh baseline, p95/p99 latency, CPU, allocation và file size.
+**Scenario C — Incident profiling:** you can use `profile` for a short measurement window, but never leave it on indefinitely; compare baseline, p95/p99 latency, CPU, allocation, and file size.
 
-**Kịch bản D — tuân thủ bảo mật:** định nghĩa schema event hạn chế trường nhạy cảm, kiểm soát quyền file và retention, audit người có thể kích hoạt JFR/đọc dữ liệu, không gắn token/PII vào stack/event.
+**Scenario D — Security compliance:** define an event schema excluding sensitive fields, control file permissions and retention, audit who can trigger JFR/read data, and never attach tokens/PII to stacks/events.
 
-### 14.1 Tiêu chí quyết định setting
+### 14.1 Setting Decision Criteria
 
-| Câu hỏi | Quyết định phù hợp |
+| Question | Appropriate Decision |
 |---|---|
-| Có cần event này 24/7? | enabled mặc định và overhead budget |
-| Event phát thường xuyên đến mức nào? | threshold, custom sampling hoặc period nếu event định kỳ |
-| Có cần caller path? | stackTrace chỉ nơi cần |
-| Ghi bao nhiêu dữ liệu? | recording maxAge/maxSize, size quota |
-| Có dữ liệu nhạy cảm không? | schema redaction, quyền truy cập, retention |
-| Cần phân tích tức thời? | Cân nhắc JDK baseline và API tương ứng; Java11 chủ yếu ví dụ Recording/RecordingFile |
-| Có nhiều Recording cùng JVM không? | Kiểm tra effective setting và merge behavior |
-| Cấu hình cần dùng chung nhiều app? | JFC riêng được version-control |
+| Is this event needed 24/7? | Default enabled state and overhead budget |
+| How frequently does the event fire? | Threshold, custom sampling, or period if periodic |
+| Is the caller path needed? | Enable stackTrace only where needed |
+| How much data to keep? | Recording maxAge/maxSize, size quota |
+| Is there sensitive data? | Schema redaction, access control, retention |
+| Need real-time streaming analysis? | Check JDK baseline and APIs; Java 11 primarily uses Recording/RecordingFile |
+| Multiple Recordings in the same JVM? | Check effective settings and merge behavior |
+| Need shared configuration across apps? | Separate version-controlled JFC |
 
-## 15. Ma trận QA
+## 15. QA Matrix
 
-| Ca | Thiết lập | Điều phải kiểm tra |
+| Case | Setup | What to Verify |
 |---|---|---|
-| default | `getConfiguration("default")` | Tên và settings không rỗng |
-| profile | `getConfiguration("profile")` | Có cấu hình trên runtime thử nghiệm |
-| JFC Reader | `create(new StringReader(contents))` | Map tương thích bản gốc |
-| JFC Path | Lưu file tạm `.jfc` rồi `create(path)` | Đọc hợp lệ và dọn file |
-| Map patch | Copy base và put keys | Recording chứa override |
-| No mutation | Sửa map copy | Configuration gốc không thay đổi |
-| setSettings replace | Map một entry | Recording chỉ còn một explicit entry |
-| Fluent | `enable(...).withoutThreshold()` | enabled và threshold tương ứng |
-| enable class | `enable(CustomEvent.class)` | Event class được bật |
-| Stack off | `withoutStackTrace()` | Event không kèm stack |
-| Threshold short | `withThreshold(1h)` | Event cực ngắn bị lọc |
-| Custom events | Commit ba event | IDs 1,2,3 đúng |
-| JFR file | Dump và consume | Đọc đúng type, không đếm event khác |
-| EventType | `getSettingDescriptors()` | Đúng tên setting |
-| Annotation defaults | `@Enabled(false)`... | Default từ metadata chính xác |
-| Manual event period | Custom event thường | Không tự có period |
-| JVM periodic event | `jdk.CPULoad` | period được đặt đúng ý nghĩa |
-| Multi Recording | Hai recording chồng thời gian | Không giả định isolation tuyệt đối |
-| Runtime budget | setMaxAge/maxSize | Retention và dung lượng có quản lý |
-| File privacy | Dump chứa fields | Quyền, retention, không lộ secret |
-| Java11 API | Build `--release 11` | Không dùng class JDK14+ |
+| default | `getConfiguration("default")` | Name and settings non-empty |
+| profile | `getConfiguration("profile")` | Configuration present on test runtime |
+| JFC Reader | `create(new StringReader(contents))` | Map matches original |
+| JFC Path | Save temp `.jfc` then `create(path)` | Parses validly and cleans up file |
+| Map patch | Copy base and put keys | Recording contains overrides |
+| No mutation | Edit copied map | Original Configuration unchanged |
+| setSettings replace | Single-entry map | Recording has only one explicit entry |
+| Fluent | `enable(...).withoutThreshold()` | Corresponding enabled and threshold |
+| enable class | `enable(CustomEvent.class)` | Event class enabled |
+| Stack off | `withoutStackTrace()` | Event has no stack |
+| Threshold short | `withThreshold(1h)` | Ultra-short event filtered |
+| Custom events | Commit three events | IDs 1, 2, 3 match |
+| JFR file | Dump and consume | Read exact type, don't count other events |
+| EventType | `getSettingDescriptors()` | Exact setting names |
+| Annotation defaults | `@Enabled(false)`... | Metadata defaults accurate |
+| Manual event period | Ordinary custom event | Does not automatically have period |
+| JVM periodic event | `jdk.CPULoad` | Period set meaningfully |
+| Multi Recording | Two overlapping recordings | Do not assume absolute isolation |
+| Runtime budget | setMaxAge/maxSize | Retention and size managed |
+| File privacy | Dump containing fields | Permissions, retention, no secret leaks |
+| Java11 API | Build `--release 11` | Do not use JDK14+ classes |
 
-**Độ ổn định test:** không assert số lượng toàn bộ event JVM trong recording, không assert số byte file, không dựa vào chính xác `Thread.sleep` sát threshold và không hardcode chuỗi duration khi provider có thể canonicalize.
+**Test stability:** do not assert total count of all JVM events in a recording, do not assert file byte size, do not rely on exact `Thread.sleep` near a threshold, and do not hardcode duration strings when the provider can canonicalize them.
 
-## 16. Những sai lầm thường gặp và cách sửa
+## 16. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct Practice |
 |---|---|---|
-| Nhầm `.jfc` với `.jfr` | Dùng sai parser | Configuration cho JFC; RecordingFile cho JFR |
-| Dùng Recording() và nghĩ đã nạp default.jfc | Không chắc có base settings mong muốn | Dùng `new Recording(Configuration)` |
-| Sửa map `Configuration.getSettings()` để đổi object gốc | Không đổi Configuration | Copy và truyền vào Recording |
-| Gọi setSettings map một entry và nghĩ merge | Mất các event overrides cũ | Copy map toàn bộ rồi patch |
-| Gọi setSettings cũ sau fluent enable | Ghi đè fluent setting | Kiểm soát thứ tự cấu hình |
-| Dùng label thay event name | Key không khớp | `EventType.getName()` |
-| Lưu ID event qua nhiều JVM | Không ổn định | Sử dụng name hoặc ID hiện tại |
-| Xem threshold là timer | Không hiểu event bị lọc | Duration filter, không tạo periodic event |
-| Xem period áp dụng mọi custom Event | Không có periodic hook | Kiểm tra descriptors và nguồn phát |
-| Cố so bằng chuỗi `"2 s"` | Runtime có thể lưu `"2000000000 ns"` | So ý nghĩa thời lượng |
-| Không cấu hình retention/size | Quá disk/heap budget | MaxAge, MaxSize, Duration, quota |
-| Bật stackTrace mọi event | Overhead và volume lớn | Bật có chọn lọc |
-| Giả định `@Enabled(false)` bảo vệ bí mật tuyệt đối | Recording khác có thể bật | Data minimization, file access controls |
-| Ghi raw token vào custom event | Rò bí mật | Redact và review schema |
-| Đếm tất cả event trong JFR để xác minh custom event | Sai vì JVM events khác | Lọc theo EventType name |
-| `readAllEvents` với file nhiều GB | Tốn heap | RecordingFile đọc tuần tự |
-| Không close Recording/RecordingFile | Rò tài nguyên | try-with-resources |
-| Dùng `RecordingStream` trong code Java 11 | API đó có từ Java14 | Với Java11 dùng Recording/RecordingFile |
-| Bật profile suốt ngày không đo | Latency/data volume cao | Profiling theo cửa sổ có giám sát |
-| Cho phép caller bên ngoài chỉnh JFC tùy ý | Có thể bật thu dữ liệu nhạy cảm | Authn/authz, allowlist, audit |
+| Confusing `.jfc` with `.jfr` | Wrong parser used | Configuration for JFC; RecordingFile for JFR |
+| Using `Recording()` thinking it loaded `default.jfc` | Desired baseline settings may be missing | Use `new Recording(Configuration)` |
+| Mutating `Configuration.getSettings()` to change the original | Configuration does not change | Copy and pass into Recording |
+| Calling `setSettings` with a single-entry map expecting merge | Old event overrides lost | Copy full map then patch |
+| Calling `setSettings` with old map after fluent enable | Overwrites fluent settings | Control configuration order |
+| Using label instead of event name | Key mismatch | Use `EventType.getName()` |
+| Persisting numeric event IDs across JVMs | Unstable across runs | Use name or runtime-scoped ID |
+| Treating threshold as a timer | Misunderstand why events are filtered | Duration filter, does not create periodic events |
+| Assuming period applies to every custom Event | No periodic hook | Check descriptors and emission source |
+| Comparing strictly to string `"2 s"` | Runtime may store `"2000000000 ns"` | Compare duration semantics |
+| Not configuring retention/size | Exceeds disk/heap budget | MaxAge, MaxSize, Duration, quotas |
+| Enabling stackTrace on every event | High overhead and volume | Enable selectively |
+| Assuming `@Enabled(false)` completely protects secrets | Another Recording can enable it | Data minimization, file access controls |
+| Writing raw tokens into custom events | Secret leaks | Redact and review schema |
+| Counting all events in JFR to verify custom events | Wrong due to other JVM events | Filter by EventType name |
+| `readAllEvents` on multi-GB files | Consumes heap | Read sequentially with RecordingFile |
+| Not closing Recording/RecordingFile | Resource leaks | try-with-resources |
+| Using `RecordingStream` in Java 11 code | API introduced in Java 14 | For Java 11 use Recording/RecordingFile |
+| Leaving profile enabled 24/7 unmeasured | High latency/data volume | Monitored, time-boxed profiling |
+| Letting external callers edit arbitrary JFC | May enable sensitive data capture | Authn/authz, allowlist, audit |
 
-## 17. Bài tập có đáp án
+## 17. Exercises with Answers
 
-**1.** File `service.jfc` và `service.jfr` khác nhau như thế nào?  
-**Đáp án:** JFC chứa configuration/settings XML; JFR chứa recorded events. Dùng `Configuration.create` cho JFC và `RecordingFile` cho JFR.
+**1.** How do `service.jfc` and `service.jfr` differ?  
+**Answer:** JFC contains XML configuration/settings; JFR contains recorded events. Use `Configuration.create` for JFC and `RecordingFile` for JFR.
 
-**2.** Sau `new Recording(Configuration.getConfiguration("default"))`, gọi `setSettings(Map.of("x#enabled","true"))` có merge không?  
-**Đáp án:** không, nó thay thế map settings. `x` ở đây chỉ là tên event minh họa, cần tên event thực tế.
+**2.** After `new Recording(Configuration.getConfiguration("default"))`, does calling `setSettings(Map.of("x#enabled","true"))` merge?  
+**Answer:** No, it replaces the settings map. Here `x` is just an illustrative event name; an actual event name is needed.
 
-**3.** Có thể sửa map `config.getSettings()` và coi `config` đã thay đổi không?  
-**Đáp án:** không; cần dùng map mới để tạo/cấu hình Recording.
+**3.** Can you modify `config.getSettings()` and assume `config` has changed?  
+**Answer:** No; use a new map to create/configure a Recording.
 
-**4.** `withThreshold(Duration.ofMillis(20))` trên event duration 3ms có tác dụng gì?  
-**Đáp án:** event bị lọc, không chờ 17ms rồi ghi.
+**4.** What does `withThreshold(Duration.ofMillis(20))` do to an event with a 3 ms duration?  
+**Answer:** The event is filtered out; it does not wait 17 ms before recording.
 
-**5.** `withPeriod(Duration.ofSeconds(1))` có khiến custom event thường tự commit mỗi giây không?  
-**Đáp án:** không; event phải hỗ trợ cơ chế periodic thực sự.
+**5.** Does `withPeriod(Duration.ofSeconds(1))` make a normal custom event auto-commit every second?  
+**Answer:** No; the event must support an actual periodic mechanism.
 
-**6.** Sự kiện có `@Enabled(false)` có thể bật bằng `Recording.enable(MyEvent.class)` không?  
-**Đáp án:** có; annotation là default, Recording có thể override.
+**6.** Can an event with `@Enabled(false)` be enabled via `Recording.enable(MyEvent.class)`?  
+**Answer:** Yes; annotations are defaults, and a Recording can override them.
 
-**7.** Dùng API nào để khám phá event hỗ trợ `stackTrace`, `threshold` và `period`?  
-**Đáp án:** `EventType.getSettingDescriptors()` và `SettingDescriptor.getName()`.
+**7.** Which API discovers whether an event supports `stackTrace`, `threshold`, and `period`?  
+**Answer:** `EventType.getSettingDescriptors()` and `SettingDescriptor.getName()`.
 
-**8.** `@Name("training.jfr.WorkEvent")` và `@Label("Work")`: key enabled là gì?  
-**Đáp án:** `training.jfr.WorkEvent#enabled`, không lấy label.
+**8.** `@Name("training.jfr.WorkEvent")` and `@Label("Work")`: what is the enabled key?  
+**Answer:** `training.jfr.WorkEvent#enabled`, not the label.
 
-**9.** Với 100.000 events ghi vào file, vì sao không nên luôn `RecordingFile.readAllEvents`?  
-**Đáp án:** có thể tiêu thụ nhiều heap; dùng `hasMoreEvents/readEvent` để đọc tuần tự.
+**9.** With 100,000 events recorded in a file, why shouldn't you always use `RecordingFile.readAllEvents`?  
+**Answer:** It can consume substantial heap; use `hasMoreEvents/readEvent` to read sequentially.
 
-**10.** Một service có hai recordings cùng chạy, một muốn event disabled và một muốn enabled. `Event.isEnabled()` có nhất thiết chỉ phản ánh recording thứ nhất không?  
-**Đáp án:** không. JFR tổng hợp nhu cầu từ nhiều recording; cần xét effective setting.
+**10.** A service has two concurrent recordings: one wants an event disabled and one wants it enabled. Does `Event.isEnabled()` necessarily reflect only the first recording?  
+**Answer:** No. JFR aggregates requirements across multiple recordings; consider effective settings.
 
-**11.** Vì sao `cpu-load-period=2000000000 ns` không trái với `Duration.ofSeconds(2)`?  
-**Đáp án:** cả hai cùng thời gian 2 giây. Không suy luận sai vì cách viết chuỗi khác.
+**11.** Why does `cpu-load-period=2000000000 ns` not contradict `Duration.ofSeconds(2)`?  
+**Answer:** Both represent 2 seconds. Do not misinterpret differing string formats.
 
-**12.** Một recording có `stackTrace=false`. Có thể yên tâm rằng JFR file không chứa dữ liệu nhạy cảm?  
-**Đáp án:** không. Custom fields, system events và metadata vẫn có thể nhạy cảm; cần schema và quyền file.
+**12.** A recording has `stackTrace=false`. Can you be confident the JFR file contains no sensitive data?  
+**Answer:** No. Custom fields, system events, and metadata can still be sensitive; enforce schemas and file permissions.
 
-**13.** Bạn muốn cấu hình thống nhất nhiều deployments: sửa file `default.jfc` bên trong JDK?  
-**Đáp án:** không. Tạo bản JFC riêng được version-control và phân phối theo policy.
+**13.** You want a unified configuration across multiple deployments: should you edit `default.jfc` inside the JDK?  
+**Answer:** No. Create a separate version-controlled JFC and distribute it per policy.
 
-**14.** Một snippet sử dụng `jdk.jfr.consumer.RecordingStream` muốn biên dịch với `--release 11`. Có phù hợp không?  
-**Đáp án:** không. RecordingStream có từ Java 14; dùng APIs Java11 trong bài.
+**14.** A snippet using `jdk.jfr.consumer.RecordingStream` is meant to compile with `--release 11`. Is that valid?  
+**Answer:** No. RecordingStream was introduced in Java 14; use the Java 11 APIs in this lesson.
 
-**15.** Tại sao cần `recording.close()` sau khi dump?  
-**Đáp án:** để giải phóng resources JFR; dùng try-with-resources để đảm bảo cleanup cả khi có exception.
+**15.** Why is `recording.close()` needed after dumping?  
+**Answer:** To release JFR resources; use try-with-resources to guarantee cleanup even on exceptions.
 
-## 18. Nguồn chính thức còn áp dụng
+## 18. Official Still-Applicable Sources
 
-- [Java SE 11 — Configuration](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html): built-in/JFC config, map settings và contents.
+- [Java SE 11 — Configuration](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html): built-in/JFC configs, settings map, and contents.
 - [Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): constructors, setSettings, enable/disable, start/stop, dump, retention.
-- [Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): withThreshold, withPeriod, withStackTrace và with().
+- [Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): withThreshold, withPeriod, withStackTrace, and with().
 - [Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): begin/end/isEnabled/shouldCommit/commit.
 - [Java SE 11 — EventType](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html): name, metadata, getSettingDescriptors.
-- [Java SE 11 — SettingDescriptor](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/SettingDescriptor.html): default và tên setting.
-- [Java SE 11 — jdk.jfr package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): cú pháp eventName#setting và cài đặt chuẩn.
-- [Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc events từ file JFR.
-- [Java SE 11 — SettingControl](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/SettingControl.html) và [SettingDefinition](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/SettingDefinition.html): settings tùy chỉnh.
-- [Java SE 14 — RecordingStream](https://docs.oracle.com/en/java/javase/14/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): được giới thiệu Java14, không thuộc baseline Java11.
-- [Java SE 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): JFR CLI và các tùy chọn recording.
-- [Dev.java — Configuring JFR](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): phân cấp recording options/configuration/event settings.
+- [Java SE 11 — SettingDescriptor](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/SettingDescriptor.html): default value and setting name.
+- [Java SE 11 — jdk.jfr package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): eventName#setting syntax and standard settings.
+- [Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading events from JFR files.
+- [Java SE 11 — SettingControl](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/SettingControl.html) and [SettingDefinition](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/SettingDefinition.html): custom settings.
+- [Java SE 14 — RecordingStream](https://docs.oracle.com/en/java/javase/14/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): introduced in Java 14, not part of the Java 11 baseline.
+- [Java SE 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): JFR CLI and recording options.
+- [Dev.java — Configuring JFR](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): hierarchy of recording options, configuration, and event settings.
 
-**Kết luận:** `Configuration` chọn bộ event settings nền, `Recording` tạo phiên ghi và quản lý vòng đời, `EventSettings` override enabled/threshold/stackTrace/period, còn `EventType/SettingDescriptor` xác minh các setting thực sự được hỗ trợ. Trong Java 11, cách thực hành đáng tin là **copy map trước khi gọi setSettings**, đặt event settings trước `start`, chỉ thu thông tin cần thiết, thiết lập quota/retention và đọc file `.jfr` để kiểm chứng. Đừng nhầm threshold với period, map cấu hình với recording đang chạy hay việc JFR enabled với quyền thu dữ liệu nhạy cảm.
+**Conclusion:** `Configuration` selects the baseline set of event settings, `Recording` creates the session and manages its lifecycle, `EventSettings` overrides enabled/threshold/stackTrace/period, and `EventType/SettingDescriptor` verifies which settings are actually supported. In Java 11, reliable practice is to **copy the map before calling `setSettings`**, configure event settings before `start`, collect only necessary data, enforce quotas/retention, and read back `.jfr` files to verify. Never confuse threshold with period, a configuration map with an active recording, or JFR being enabled with permission to capture sensitive data.

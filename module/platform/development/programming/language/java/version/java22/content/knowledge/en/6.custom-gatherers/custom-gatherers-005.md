@@ -1,41 +1,41 @@
-# Thiết kế gatherer tuần tự bằng Gatherer.ofSequential
+# Designing Sequential Gatherers with Gatherer.ofSequential
 
-Stream Gatherers cho phép định nghĩa phép biến đổi trung gian tùy chỉnh trong Stream API. Khi phép biến đổi cần ghi nhớ thông tin giữa các phần tử và phụ thuộc vào thứ tự xử lý, ta có thể thiết kế một gatherer tuần tự bằng @@BT@@Gatherer.ofSequential(...)@@BT@@.
+Stream Gatherers allow defining custom intermediate transformations in the Stream API. When a transformation needs to remember information between elements and depends on processing order, we can design a sequential gatherer using @@BT@@Gatherer.ofSequential(...)@@BT@@.
 
-@@BT@@Gatherer.ofSequential@@BT@@ phù hợp với các tác vụ như tính tổng lũy kế, gom dữ liệu theo lô, loại bỏ phần tử trùng liên tiếp hoặc xử lý một chuỗi sự kiện theo thứ tự. Gatherer giữ state riêng trong một lần chạy pipeline, cập nhật state khi nhận từng phần tử và có thể phát ra kết quả cuối cùng khi nguồn kết thúc.
+@@BT@@Gatherer.ofSequential@@BT@@ is suitable for tasks such as computing running totals, grouping data into batches, removing consecutive duplicates, or processing a sequence of events in order. The gatherer maintains its own state within a single pipeline execution, updates state as it receives each element, and can emit final results when the source ends.
 
-Stream Gatherers từng ở trạng thái preview trong Java 22 và Java 23; API được hoàn thiện trong Java 24 theo JEP 485. Các ví dụ dưới đây dùng API ổn định trong @@BT@@java.util.stream@@BT@@, không cần bật preview feature.
+Stream Gatherers were in preview in Java 22 and Java 23; the API was finalized in Java 24 under JEP 485. The examples below use the stable API in @@BT@@java.util.stream@@BT@@, without needing to enable preview features.
 
-## 1. Khi nào cần Gatherer tuần tự?
+## 1. When is a sequential Gatherer needed?
 
-Các phép biến đổi như @@BT@@map@@BT@@ và @@BT@@filter@@BT@@ xử lý từng phần tử theo quy tắc đơn giản. Khi logic cần ghi nhớ dữ liệu trước đó, ta cần state.
+Transformations such as @@BT@@map@@BT@@ and @@BT@@filter@@BT@@ process each element with simple rules. When the logic needs to remember previous data, we need state.
 
-Ví dụ:
+Examples:
 
-- Tính tổng lũy kế và phát ra tổng sau mỗi phần tử.
-- Gom các phần tử liên tiếp thành từng lô rồi phát ra một kết quả cho mỗi lô.
-- Phát hiện khi giá trị thay đổi so với phần tử liền trước.
-- Xử lý sự kiện theo thứ tự đến, trong đó trạng thái hiện tại phụ thuộc trạng thái trước đó.
+- Computing a running total and emitting the total after each element.
+- Grouping consecutive elements into batches and emitting one result per batch.
+- Detecting when a value changes compared to the immediately preceding element.
+- Processing events in arrival order, where the current state depends on the previous state.
 
-Nếu state không thể chia thành các phần độc lập rồi kết hợp lại một cách chính xác, gatherer nên được thiết kế tuần tự. @@BT@@Gatherer.ofSequential@@BT@@ biểu đạt lựa chọn này trực tiếp: gatherer có initializer và integrator, có thể có thêm finisher, nhưng không có combiner để hợp nhất state của các nhánh song song.
+If the state cannot be split into independent parts and then combined back accurately, the gatherer should be designed as sequential. @@BT@@Gatherer.ofSequential@@BT@@ expresses this choice directly: the gatherer has an initializer and an integrator, and may additionally have a finisher, but has no combiner to merge states from parallel branches.
 
-Các ví dụ trong bài là những đoạn code đặt bên trong một lớp Java. Với lớp đầy đủ, các import thường dùng gồm `java.util.List`, `java.util.Objects`, `java.util.function.BiConsumer`, `java.util.function.Supplier`, `java.util.stream.Gatherer` và `java.util.stream.Stream`.
+The examples in this article are code snippets placed inside a Java class. For a complete class, commonly used imports include `java.util.List`, `java.util.Objects`, `java.util.function.BiConsumer`, `java.util.function.Supplier`, `java.util.stream.Gatherer`, and `java.util.stream.Stream`.
 
-## 2. Cấu trúc Gatherer.ofSequential
+## 2. Structure of Gatherer.ofSequential
 
-Một gatherer có kiểu tổng quát:
+A gatherer has the generic type:
 
 @@BT@@@@BT@@@@BT@@java
 Gatherer<T, A, R>
 @@BT@@@@BT@@@@BT@@
 
-Trong đó:
+Where:
 
-- @@BT@@T@@BT@@: kiểu phần tử đầu vào từ Stream.
-- @@BT@@A@@BT@@: kiểu state nội bộ của gatherer.
-- @@BT@@R@@BT@@: kiểu phần tử mà gatherer phát ra downstream.
+- @@BT@@T@@BT@@: input element type from the Stream.
+- @@BT@@A@@BT@@: internal state type of the gatherer.
+- @@BT@@R@@BT@@: element type that the gatherer emits downstream.
 
-@@BT@@Gatherer.ofSequential@@BT@@ có các overload chính:
+@@BT@@Gatherer.ofSequential@@BT@@ has the main overloads:
 
 @@BT@@@@BT@@@@BT@@java
 Gatherer<T, A, R> ofSequential(
@@ -50,28 +50,28 @@ Gatherer<T, A, R> ofSequential(
 )
 @@BT@@@@BT@@@@BT@@
 
-Overload thứ nhất dành cho gatherer không cần hành động bổ sung khi nguồn kết thúc. Overload thứ hai cho phép xử lý state còn lại sau khi integrator đã nhận hết phần tử, chẳng hạn phát ra lô cuối chưa đủ kích thước.
+The first overload is for gatherers that need no additional action when the source ends. The second overload allows processing the remaining state after the integrator has received all elements, such as emitting a final incomplete batch.
 
-Ba thành phần trong ví dụ có finisher:
+Three components in an example with a finisher:
 
-| Thành phần | Kiểu hàm | Trách nhiệm |
+| Component | Function type | Responsibility |
 |---|---|---|
-| Initializer | @@BT@@Supplier<A>@@BT@@ | Tạo state mới cho một lần chạy |
-| Integrator | @@BT@@Gatherer.Integrator<A, T, R>@@BT@@ | Nhận phần tử, cập nhật state và đẩy kết quả xuống downstream |
-| Finisher | @@BT@@BiConsumer<A, Downstream<? super R>>@@BT@@ | Xử lý state còn lại khi nguồn kết thúc |
+| Initializer | @@BT@@Supplier<A>@@BT@@ | Creates a new state for an execution |
+| Integrator | @@BT@@Gatherer.Integrator<A, T, R>@@BT@@ | Receives elements, updates state, and pushes results downstream |
+| Finisher | @@BT@@BiConsumer<A, Downstream<? super R>>@@BT@@ | Processes remaining state when the source ends |
 
-Một gatherer tuần tự không cần combiner. Vì vậy, nó không thể chia state thành nhiều phần để chạy integrator song song rồi hợp nhất kết quả.
+A sequential gatherer does not need a combiner. Therefore, it cannot split state into multiple parts to run the integrator in parallel and then merge the results.
 
-## 3. Ví dụ: gom các số thành từng lô và tính tổng
+## 3. Example: grouping numbers into batches and summing them
 
-Giả sử một luồng số cần được chia thành các lô liên tiếp có kích thước cố định. Mỗi khi nhận đủ số phần tử trong một lô, gatherer phát ra tổng của lô đó. Nếu nguồn kết thúc khi lô cuối chưa đủ phần tử, finisher phát ra tổng còn lại.
+Suppose a stream of numbers needs to be divided into consecutive batches of fixed size. Whenever enough elements for a batch are received, the gatherer emits the sum of that batch. If the source ends when the last batch does not have enough elements, the finisher emits the remaining sum.
 
-Ta cần lưu hai thông tin trong state:
+We need to store two pieces of information in the state:
 
-- @@BT@@count@@BT@@: số phần tử đã nhận trong lô hiện tại.
-- @@BT@@sum@@BT@@: tổng các phần tử của lô hiện tại.
+- @@BT@@count@@BT@@: number of elements received in the current batch.
+- @@BT@@sum@@BT@@: sum of elements in the current batch.
 
-### Khai báo state
+### Declaring the state
 
 @@BT@@@@BT@@@@BT@@java
 static final class BatchState {
@@ -80,9 +80,9 @@ static final class BatchState {
 }
 @@BT@@@@BT@@@@BT@@
 
-State là đối tượng có thể thay đổi, chỉ được dùng trong quá trình gatherer xử lý một lần chạy Stream. Không lưu state này vào biến static hoặc chia sẻ nó giữa nhiều pipeline.
+The state is a mutable object used only while the gatherer processes a single Stream execution. Do not store this state in a static variable or share it across multiple pipelines.
 
-### Định nghĩa gatherer
+### Defining the gatherer
 
 @@BT@@@@BT@@@@BT@@java
 static Gatherer<Integer, BatchState, Long> sumBatches(int batchSize) {
@@ -117,17 +117,17 @@ static Gatherer<Integer, BatchState, Long> sumBatches(int batchSize) {
 }
 @@BT@@@@BT@@@@BT@@
 
-Cách hoạt động:
+How it works:
 
-1. @@BT@@BatchState::new@@BT@@ tạo state mới, ban đầu @@BT@@count@@BT@@ và @@BT@@sum@@BT@@ đều bằng 0.
-2. Mỗi lần integrator nhận một @@BT@@Integer@@BT@@, nó cộng giá trị vào @@BT@@sum@@BT@@ và tăng @@BT@@count@@BT@@.
-3. Nếu lô chưa đủ phần tử, integrator trả về @@BT@@true@@BT@@ để tiếp tục nhận dữ liệu.
-4. Khi lô đủ kích thước, gatherer lưu tổng cần phát ra, đặt state về trạng thái rỗng để bắt đầu lô tiếp theo, rồi gọi @@BT@@downstream.push(completedSum)@@BT@@.
-5. Khi nguồn kết thúc, finisher phát ra tổng của lô cuối nếu lô đó còn phần tử.
+1. @@BT@@BatchState::new@@BT@@ creates a new state, with @@BT@@count@@BT@@ and @@BT@@sum@@BT@@ initially equal to 0.
+2. Each time the integrator receives an @@BT@@Integer@@BT@@, it adds the value to @@BT@@sum@@BT@@ and increments @@BT@@count@@BT@@.
+3. If the batch does not yet have enough elements, the integrator returns @@BT@@true@@BT@@ to continue receiving data.
+4. When the batch reaches the full size, the gatherer saves the sum to emit, resets the state to empty to begin the next batch, and calls @@BT@@downstream.push(completedSum)@@BT@@.
+5. When the source ends, the finisher emits the sum of the final batch if that batch still has elements.
 
-@@BT@@Math.addExact@@BT@@ được dùng để phát hiện tràn số kiểu @@BT@@long@@BT@@ thay vì âm thầm tạo ra kết quả sai. Nếu tổng vượt phạm vi @@BT@@long@@BT@@, phép cộng ném @@BT@@ArithmeticException@@BT@@.
+@@BT@@Math.addExact@@BT@@ is used to detect @@BT@@long@@BT@@ overflow rather than silently producing an incorrect result. If the sum exceeds the @@BT@@long@@BT@@ range, the addition throws an @@BT@@ArithmeticException@@BT@@.
 
-### Sử dụng trong Stream
+### Using in a Stream
 
 @@BT@@@@BT@@@@BT@@java
 List<Long> batchTotals = Stream.of(4, 7, 2, 9, 1, 5, 3)
@@ -137,64 +137,64 @@ List<Long> batchTotals = Stream.of(4, 7, 2, 9, 1, 5, 3)
 System.out.println(batchTotals); // [13, 15, 3]
 @@BT@@@@BT@@@@BT@@
 
-Diễn biến:
+Progression:
 
-| Lô | Phần tử nhận được | Kết quả |
+| Batch | Elements received | Result |
 |---|---|---:|
 | 1 | 4, 7, 2 | 13 |
 | 2 | 9, 1, 5 | 15 |
 | 3 | 3 | 3 |
 
-Hai lô đầu được phát ra ngay khi đủ ba phần tử. Lô cuối chỉ có một phần tử nên được phát ra trong finisher. Nếu nguồn rỗng, state không có phần tử và finisher không phát ra kết quả nào.
+The first two batches are emitted as soon as three elements are collected. The last batch has only one element, so it is emitted in the finisher. If the source is empty, the state has no elements and the finisher emits no results.
 
-## 4. Vai trò của Integrator và Downstream
+## 4. Roles of Integrator and Downstream
 
-Integrator là nơi xử lý từng phần tử. Nó nhận ba tham số:
+The integrator is where each element is processed. It receives three parameters:
 
 @@BT@@@@BT@@@@BT@@java
 (state, element, downstream) -> {
-    // cập nhật state
-    // có thể đẩy kết quả xuống downstream
+    // update state
+    // optionally push results downstream
     return true;
 }
 @@BT@@@@BT@@@@BT@@
 
-@@BT@@state@@BT@@ là state được tạo bởi initializer. @@BT@@element@@BT@@ là phần tử đầu vào hiện tại. @@BT@@downstream@@BT@@ đại diện cho bước tiếp theo trong pipeline.
+@@BT@@state@@BT@@ is the state created by the initializer. @@BT@@element@@BT@@ is the current input element. @@BT@@downstream@@BT@@ represents the next step in the pipeline.
 
-Phương thức @@BT@@downstream.push(result)@@BT@@ chuyển một kết quả xuống downstream và trả về boolean:
+The @@BT@@downstream.push(result)@@BT@@ method passes a result downstream and returns a boolean:
 
-- @@BT@@true@@BT@@: downstream vẫn chấp nhận dữ liệu.
-- @@BT@@false@@BT@@: downstream không muốn nhận thêm dữ liệu; integrator nên trả về @@BT@@false@@BT@@ để yêu cầu dừng nhận phần tử từ upstream.
+- @@BT@@true@@BT@@: downstream still accepts data.
+- @@BT@@false@@BT@@: downstream wants no more data; the integrator should return @@BT@@false@@BT@@ to request stopping elements from upstream.
 
-Nếu integrator chưa phát ra kết quả, nó thường trả @@BT@@true@@BT@@ để tiếp tục xử lý. Không nên luôn trả @@BT@@true@@BT@@ sau một lần @@BT@@push@@BT@@ trả về @@BT@@false@@BT@@, vì như vậy gatherer không truyền yêu cầu dừng của downstream lên upstream.
+If the integrator has not emitted a result yet, it usually returns @@BT@@true@@BT@@ to continue processing. You should not always return @@BT@@true@@BT@@ after a @@BT@@push@@BT@@ call returns @@BT@@false@@BT@@, because doing so prevents the gatherer from propagating downstream's stop request upstream.
 
-### Tích hợp nhiều kết quả từ một phần tử
+### Integrating multiple results from one element
 
-Một integrator có thể gọi @@BT@@downstream.push(...)@@BT@@ nhiều lần cho một phần tử đầu vào. Điều này hữu ích khi một phần tử chứa nhiều giá trị cần tách ra. Nếu một lần push trả về false, gatherer cần ngừng phát thêm kết quả và trả false từ integrator.
+An integrator can call @@BT@@downstream.push(...)@@BT@@ multiple times for a single input element. This is useful when one element contains multiple values that need to be separated. If any push call returns false, the gatherer must stop emitting further results and return false from the integrator.
 
-### Không giữ Downstream bên ngoài lời gọi
+### Do not retain Downstream outside the invocation
 
-@@BT@@Downstream@@BT@@ chỉ được dùng trong thời gian gọi integrator hoặc finisher tương ứng. Không lưu tham chiếu downstream vào state, biến static hoặc một tác vụ chạy sau. State cũng không được giữ lại hay chia sẻ sang thread khác ngoài vòng đời mà API cho phép.
+@@BT@@Downstream@@BT@@ may only be used during the corresponding integrator or finisher invocation. Do not store the downstream reference in state, a static variable, or a task that runs later. State must also not be retained or shared across threads outside the lifecycle allowed by the API.
 
-## 5. Vai trò của Initializer và Finisher
+## 5. Roles of Initializer and Finisher
 
-### Initializer tạo state mới
+### Initializer creates a new state
 
-Initializer là một @@BT@@Supplier<A>@@BT@@. Nó được gọi để tạo state cho một lần thực thi gatherer:
+The initializer is a @@BT@@Supplier<A>@@BT@@. It is called to create the state for a gatherer execution:
 
 @@BT@@@@BT@@@@BT@@java
 () -> new BatchState()
 @@BT@@@@BT@@@@BT@@
 
-Nên tạo state mới mỗi lần initializer được gọi. Nếu trả về cùng một đối tượng mutable dùng chung cho nhiều lần chạy, dữ liệu từ lần chạy trước có thể rò sang lần chạy sau và gây lỗi khó phát hiện.
+A new state should be created each time the initializer is called. If you return the same shared mutable object for multiple runs, data from a previous run can leak into the next run and cause hard-to-detect bugs.
 
-Có thể dùng một lớp state riêng để đặt tên cho các trường dữ liệu và giữ logic cập nhật tập trung. Với state nhỏ, một mảng hoặc collection cũng có thể dùng được, nhưng lớp riêng thường dễ đọc và dễ bảo trì hơn.
+You can use a dedicated state class to give names to data fields and keep update logic centralized. For small state, an array or collection can also be used, though a dedicated class is usually easier to read and maintain.
 
-### Finisher xử lý phần dữ liệu còn lại
+### Finisher processes remaining data
 
-Finisher chạy sau khi gatherer đã xử lý các phần tử đầu vào mà upstream cung cấp. Nó nhận state cuối cùng và downstream, có thể phát ra thêm kết quả.
+The finisher runs after the gatherer has processed the input elements provided by upstream. It receives the final state and downstream, and can emit additional results.
 
-Trong ví dụ gom lô, finisher kiểm tra @@BT@@count@@BT@@:
+In the batch-summing example, the finisher checks @@BT@@count@@BT@@:
 
 @@BT@@@@BT@@@@BT@@java
 (state, downstream) -> {
@@ -204,30 +204,30 @@ Trong ví dụ gom lô, finisher kiểm tra @@BT@@count@@BT@@:
 }
 @@BT@@@@BT@@@@BT@@
 
-Nếu không có phần tử còn lại, finisher không làm gì. Nếu có một lô chưa đủ kích thước, finisher phát ra tổng của lô đó. Với gatherer khác, finisher có thể flush buffer, phát ra thống kê cuối cùng hoặc hoàn tất một kết quả tích lũy.
+If there are no remaining elements, the finisher does nothing. If there is an incomplete batch, the finisher emits the sum of that batch. For other gatherers, the finisher can flush a buffer, emit final statistics, or finalize an accumulated result.
 
-Nếu gatherer không cần hành động cuối, hãy dùng overload @@BT@@ofSequential(initializer, integrator)@@BT@@ không có finisher.
+If the gatherer needs no final action, use the @@BT@@ofSequential(initializer, integrator)@@BT@@ overload without a finisher.
 
-## 6. Vì sao không có Combiner?
+## 6. Why is there no Combiner?
 
-Một gatherer có thể hỗ trợ song song nếu có combiner để hợp nhất state từ các phần dữ liệu khác nhau. @@BT@@Gatherer.ofSequential@@BT@@ không nhận combiner; nó sử dụng combiner mặc định của Gatherer, vốn chỉ cho phép đánh giá tuần tự.
+A gatherer can support parallelism if it has a combiner to merge states from different data partitions. @@BT@@Gatherer.ofSequential@@BT@@ does not accept a combiner; it uses Gatherer's default combiner, which only allows sequential evaluation.
 
-Điều này phù hợp khi:
+This is appropriate when:
 
-- Kết quả phụ thuộc thứ tự nhận phần tử.
-- State không có phép hợp nhất tương đương giữa các phần.
-- Việc chia dữ liệu sẽ làm thay đổi ngữ nghĩa của phép biến đổi.
-- Cần giữ cách xử lý đơn giản, dễ kiểm chứng.
+- Results depend on element arrival order.
+- The state has no equivalent merge operation across parts.
+- Splitting data would alter the semantics of the transformation.
+- Processing needs to remain simple and easy to verify.
 
-Ví dụ, phép tính tổng lũy kế cần giữ tổng của tất cả phần tử trước đó. Nếu chia nguồn thành nhiều partition, mỗi partition có tổng cục bộ riêng. Muốn chạy song song mà vẫn tạo đúng prefix sum, phải thiết kế thêm bước kết hợp và bù giá trị tích lũy cho từng partition. @@BT@@ofSequential@@BT@@ tránh việc giả định rằng state có thể ghép đơn giản.
+For example, computing a running total requires keeping the sum of all previous elements. If the source is split into multiple partitions, each partition has its own local sum. To run in parallel while still producing the exact prefix sum, an extra combining and offset-compensation step for each partition would have to be designed. @@BT@@ofSequential@@BT@@ avoids assuming that state can be combined trivially.
 
-Nếu bài toán có thể kết hợp state một cách đúng đắn và có lợi khi chạy song song, hãy xem xét @@BT@@Gatherer.of(initializer, integrator, combiner, finisher)@@BT@@. Combiner phải giữ đúng ngữ nghĩa của phép biến đổi; chỉ cộng state hoặc nối collection không phải lúc nào cũng đủ.
+If the problem can combine state correctly and benefits from running in parallel, consider @@BT@@Gatherer.of(initializer, integrator, combiner, finisher)@@BT@@. The combiner must preserve the exact semantics of the transformation; simply summing state or concatenating collections is not always sufficient.
 
-Dù nguồn Stream được tạo bằng @@BT@@parallelStream()@@BT@@, không nên kỳ vọng một gatherer tuần tự được song song hóa. Hãy chọn factory dựa trên đặc tính state, không dựa trên việc muốn bật parallel stream.
+Even if the source Stream is created with @@BT@@parallelStream()@@BT@@, do not expect a sequential gatherer to be parallelized. Choose the factory based on state characteristics, not on wanting to enable a parallel stream.
 
-## 7. Một ví dụ tuần tự khác: chỉ phát ra khi giá trị thay đổi
+## 7. Another sequential example: emitting only when the value changes
 
-Một trường hợp khác là loại bỏ các giá trị liên tiếp trùng nhau. Ta cần nhớ phần tử cuối cùng đã phát ra:
+Another case is removing consecutive duplicate values. We need to remember the last emitted element:
 
 @@BT@@@@BT@@@@BT@@java
 static final class DistinctState<T> {
@@ -251,7 +251,7 @@ static <T> Gatherer<T, DistinctState<T>, T> distinctConsecutive() {
 }
 @@BT@@@@BT@@@@BT@@
 
-Sử dụng:
+Usage:
 
 @@BT@@@@BT@@@@BT@@java
 List<String> result = Stream.of("A", "A", "B", "B", "B", "C", "A", "A")
@@ -261,55 +261,55 @@ List<String> result = Stream.of("A", "A", "B", "B", "B", "C", "A", "A")
 System.out.println(result); // [A, B, C, A]
 @@BT@@@@BT@@@@BT@@
 
-Gatherer chỉ loại bỏ các phần tử trùng liền kề. Giá trị @@BT@@A@@BT@@ xuất hiện lại sau @@BT@@C@@BT@@ vẫn được giữ. Đây không phải phép loại bỏ mọi phần tử trùng lặp trong toàn bộ Stream như @@BT@@distinct()@@BT@@.
+The gatherer only removes adjacent duplicates. The value @@BT@@A@@BT@@ reappearing after @@BT@@C@@BT@@ is still kept. This does not remove all duplicate elements across the entire Stream like @@BT@@distinct()@@BT@@.
 
-State phải cập nhật @@BT@@previous@@BT@@ và @@BT@@hasPrevious@@BT@@ trước khi trả về kết quả từ downstream. Nếu downstream từ chối phần tử, integrator truyền false để kết thúc việc nhận thêm phần tử.
+The state must update @@BT@@previous@@BT@@ and @@BT@@hasPrevious@@BT@@ before returning the result from downstream. If downstream rejects the element, the integrator propagates false to stop receiving further elements.
 
-## 8. Những lưu ý khi thiết kế và sử dụng
+## 8. Considerations when designing and using
 
-| Vấn đề | Cách xử lý |
+| Issue | Solution |
 |---|---|
-| State bị chia sẻ giữa các lần chạy | Tạo đối tượng state mới trong initializer |
-| Kết quả cuối còn nằm trong buffer | Dùng finisher để flush hoặc phát ra phần còn lại |
-| Downstream đã từ chối dữ liệu | Trả lại kết quả false của @@BT@@downstream.push@@BT@@ |
-| Phép biến đổi phụ thuộc encounter order | Dùng gatherer tuần tự trên một nguồn có encounter order |
-| Cần xử lý song song | Thiết kế combiner đúng ngữ nghĩa và dùng @@BT@@Gatherer.of@@BT@@ |
-| Có nguy cơ tràn số | Dùng @@BT@@Math.addExact@@BT@@ hoặc quy tắc kiểm tra phù hợp |
-| Tài nguyên hoặc state có vòng đời riêng | Giải phóng và hoàn tất đúng trong phạm vi xử lý; không giữ downstream sau lời gọi |
+| State shared across runs | Create a new state object in the initializer |
+| Final results still in buffer | Use a finisher to flush or emit the remainder |
+| Downstream rejected data | Return the false result of @@BT@@downstream.push@@BT@@ |
+| Transformation depends on encounter order | Use a sequential gatherer on a source with encounter order |
+| Parallel processing needed | Design a semantically valid combiner and use @@BT@@Gatherer.of@@BT@@ |
+| Overflow risk | Use @@BT@@Math.addExact@@BT@@ or appropriate validation rules |
+| Resources or state with a dedicated lifecycle | Release and finalize properly within processing scope; do not retain downstream after the call |
 
-Một số nguyên tắc thực hành:
+Some practical principles:
 
-- Không lưu state mutable trong field dùng chung của gatherer.
-- Không giả định integrator chỉ được gọi đúng một lần hoặc chỉ nhận một phần tử.
-- Không bỏ qua giá trị boolean trả về từ @@BT@@downstream.push@@BT@@.
-- Giữ initializer, integrator và finisher có hành vi nhất quán, không phụ thuộc dữ liệu ngoài pipeline theo cách gây kết quả không xác định.
-- Xác định rõ cách xử lý nguồn rỗng và phần dữ liệu chưa hoàn chỉnh khi nguồn kết thúc.
-- Nếu thứ tự quan trọng, bảo đảm nguồn có encounter order và tránh loại bỏ thứ tự bằng @@BT@@unordered()@@BT@@.
+- Do not store mutable state in a shared field of the gatherer.
+- Do not assume the integrator is called only once or receives only one element.
+- Do not ignore the boolean value returned from @@BT@@downstream.push@@BT@@.
+- Keep the initializer, integrator, and finisher behaving consistently, without depending on external pipeline data in ways that cause non-deterministic results.
+- Clearly define how empty sources and incomplete data at the end of the source are handled.
+- If order matters, ensure the source has an encounter order and avoid stripping order with @@BT@@unordered()@@BT@@.
 
-## 9. Khi nào nên dùng ofSequential thay vì gatherer dựng sẵn?
+## 9. When to use ofSequential instead of a built-in gatherer?
 
-Java đã cung cấp một số gatherer dựng sẵn trong @@BT@@Gatherers@@BT@@, chẳng hạn @@BT@@scan@@BT@@, @@BT@@fold@@BT@@, @@BT@@windowFixed@@BT@@ và @@BT@@windowSliding@@BT@@. Nên dùng các API đó nếu chúng đã đáp ứng yêu cầu.
+Java already provides several built-in gatherers in @@BT@@Gatherers@@BT@@, such as @@BT@@scan@@BT@@, @@BT@@fold@@BT@@, @@BT@@windowFixed@@BT@@, and @@BT@@windowSliding@@BT@@. Those APIs should be used if they already meet the requirement.
 
-Tự định nghĩa @@BT@@Gatherer.ofSequential@@BT@@ khi logic nghiệp vụ có state riêng, quy tắc phát kết quả hoặc hành động cuối mà gatherer dựng sẵn không thể biểu đạt trực tiếp.
+Define a custom @@BT@@Gatherer.ofSequential@@BT@@ when business logic has custom state, emission rules, or final actions that built-in gatherers cannot express directly.
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Tính prefix accumulation tiêu chuẩn | @@BT@@Gatherers.scan@@BT@@ |
-| Gom cửa sổ cố định | @@BT@@Gatherers.windowFixed@@BT@@ |
-| Gom cửa sổ trượt | @@BT@@Gatherers.windowSliding@@BT@@ |
-| Tích lũy thành một kết quả cuối | @@BT@@Gatherers.fold@@BT@@ |
-| State tùy chỉnh, xử lý tuần tự, có thể flush phần cuối | @@BT@@Gatherer.ofSequential(...)@@BT@@ |
-| State có thể hợp nhất đúng cách để xử lý song song | @@BT@@Gatherer.of(...)@@BT@@ |
+| Standard prefix accumulation | @@BT@@Gatherers.scan@@BT@@ |
+| Fixed-size windows | @@BT@@Gatherers.windowFixed@@BT@@ |
+| Sliding windows | @@BT@@Gatherers.windowSliding@@BT@@ |
+| Accumulating into a single final result | @@BT@@Gatherers.fold@@BT@@ |
+| Custom state, sequential processing, optional final flush | @@BT@@Gatherer.ofSequential(...)@@BT@@ |
+| State that can be validly merged for parallel processing | @@BT@@Gatherer.of(...)@@BT@@ |
 
-## Kết luận
+## Conclusion
 
-@@BT@@Gatherer.ofSequential@@BT@@ là lựa chọn phù hợp để thiết kế phép biến đổi trung gian có state nhưng cần xử lý tuần tự. Initializer tạo state riêng cho một lần chạy, integrator cập nhật state và đẩy kết quả xuống downstream, còn finisher xử lý phần dữ liệu còn lại khi nguồn kết thúc.
+@@BT@@Gatherer.ofSequential@@BT@@ is the right choice for designing stateful intermediate transformations that must be processed sequentially. The initializer creates a dedicated state for an execution, the integrator updates state and pushes results downstream, and the finisher handles any remaining data when the source ends.
 
-Khi thiết kế gatherer, cần xác định rõ state chứa gì, lúc nào phát kết quả, cách kết thúc lô cuối và cách phản hồi khi downstream không nhận thêm dữ liệu. Nếu state không thể kết hợp an toàn, hãy giữ gatherer tuần tự. Nếu cần song song, phải thiết kế combiner có ngữ nghĩa đúng thay vì chỉ thay factory.
+When designing a gatherer, clearly identify what the state holds, when to emit results, how to close out the final batch, and how to respond when downstream stops accepting data. If the state cannot be safely combined, keep the gatherer sequential. If parallelism is needed, you must design a combiner with correct semantics rather than just swapping the factory.
 
-Stream Gatherers đã ổn định từ Java 24. Dùng @@BT@@Gatherer.ofSequential@@BT@@ trong các JDK hiện đại không cần preview flag.
+Stream Gatherers have been stable since Java 24. Using @@BT@@Gatherer.ofSequential@@BT@@ in modern JDKs requires no preview flags.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 461: Stream Gatherers (Preview), JDK 22](https://openjdk.org/jeps/461)
 - [JEP 473: Stream Gatherers (Second Preview), JDK 23](https://openjdk.org/jeps/473)

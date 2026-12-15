@@ -1,38 +1,38 @@
-# Chọn giao thức, thuật toán theo chính sách hiện hành
+# Choosing Protocols and Algorithms According to Current Policy
 
-## 1. Mục tiêu: cấu hình TLS bằng một chính sách có thể kiểm chứng
+## 1. Objective: Configuring TLS with a Verifiable Policy
 
-Một ứng dụng Java dùng TLS không chỉ cần “mở được kết nối HTTPS”. Nó phải **chọn đúng giao thức, nhóm thuật toán mật mã, identity, trust và các điều kiện xác minh**, đồng thời **từ chối** một peer chỉ hỗ trợ cấu hình không còn được phép. Nếu có thể tùy tiện bật lại SSLv3, TLS 1.0/1.1 hoặc một cipher suite không an toàn để vượt qua lỗi handshake, việc dùng TLS không còn đáp ứng mục đích bảo vệ kết nối.
+A Java application using TLS needs to do more than just "open an HTTPS connection". It must **select the right protocols, cryptographic cipher suites, identity, trust, and verification conditions**, while **rejecting** any peer that supports only disallowed configurations. If SSLv3, TLS 1.0/1.1, or an insecure cipher suite can be arbitrarily re-enabled to get past handshake errors, TLS no longer serves its purpose of protecting connections.
 
-**`javax.net.ssl.SSLParameters`** có từ **Java 6**, vẫn là API hiện hành trong **Java SE 26**. Nhưng cách áp dụng cần dựa vào hướng dẫn bảo mật **hiện nay**, không dạy lại những lựa chọn legacy của thời Java 6 như khuyến nghị cho sản phẩm mới.
+**`javax.net.ssl.SSLParameters`** has existed since **Java 6** and remains a current API in **Java SE 26**. However, how it is applied must follow **current** security guidance rather than teaching legacy Java 6 choices as recommendations for new products.
 
-Một policy TLS thực tế nên trả lời:
+A practical TLS policy should answer:
 
-- **Protocol floor**: có yêu cầu **TLS 1.3 only** hay chấp nhận **TLS 1.2** cho các clients còn được hỗ trợ?
-- **Cipher suites**: cho phép **AEAD** như AES-GCM và ChaCha20-Poly1305; nếu dùng TLS 1.2, yêu cầu **ECDHE** cho forward secrecy.
-- **Authentication**: xác minh server certificate chain **và** hostname; nếu có mTLS, xác minh client certificate và quyền ứng dụng.
-- **Algorithms beyond cipher suite**: certificate signature, key size, key exchange groups, signature schemes và policy PKIX/JDK security.
-- **Providers/versions**: algorithm nào được JDK/provider **hỗ trợ**, algorithm nào được **bật mặc định**, algorithm nào bị **cấm** bởi security properties?
-- **Fail closed**: policy yêu cầu một version/suite mà runtime không cung cấp thì **không tự động hạ xuống** phiên bản cũ.
-- **Evidence**: kiểm tra `SSLSession.getProtocol()` và `getCipherSuite()` sau handshake, thay vì chỉ nhìn danh sách đã cấu hình.
+- **Protocol floor**: require **TLS 1.3 only**, or allow **TLS 1.2** for still-supported clients?
+- **Cipher suites**: permit **AEAD** such as AES-GCM and ChaCha20-Poly1305; if TLS 1.2 is used, require **ECDHE** for forward secrecy.
+- **Authentication**: verify the server certificate chain **and** hostname; if using mTLS, verify the client certificate and application permissions.
+- **Algorithms beyond the cipher suite**: certificate signatures, key sizes, key exchange groups, signature schemes, and PKIX/JDK security policies.
+- **Providers/versions**: which algorithms are **supported** by the JDK/provider, which are **enabled by default**, and which are **prohibited** by security properties?
+- **Fail closed**: if the runtime cannot satisfy a required version/suite in the policy, **never automatically downgrade** to an older version.
+- **Evidence**: inspect `SSLSession.getProtocol()` and `getCipherSuite()` after the handshake, rather than looking only at the configured list.
 
-### Mục tiêu sau bài
+### Learning Outcomes
 
-Bạn sẽ:
+You will:
 
-1. Phân biệt `SSLContext.getSupportedSSLParameters()` với `getDefaultSSLParameters()`.
-2. Chọn **TLS 1.3** làm ưu tiên, chỉ giữ **TLS 1.2** khi có yêu cầu tương thích thật và được phép.
-3. Chọn TLS 1.3 AEAD suites, TLS 1.2 `ECDHE_RSA/ECDHE_ECDSA + AES_GCM`, hiểu vì sao phải loại bỏ RSA key transport, CBC/RC4/3DES, NULL/anonymous ciphers.
-4. Phân biệt cipher suite **TLS 1.3** với cipher suite **TLS 1.2**; không suy key exchange/cert type từ tên TLS 1.3 cipher.
-5. Hiểu tầng policy của Java: `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `jdk.tls.legacyAlgorithms` và `SSLParameters.setAlgorithmConstraints`.
-6. Áp dụng policy vào `SSLSocket`, `SSLServerSocket`, `SSLEngine` và những HTTP stacks có API tương ứng.
-7. Thiết kế allowlist **giao với default-enabled và supported**; từ chối tập rỗng thay vì tự mở yếu tố legacy.
-8. Không nhầm `SNI`/ALPN với certificate validation/hostname verification và không dùng trust-all.
-9. Biên dịch/chạy **hai ví dụ Java 17+**: chọn TLS policy và TLS 1.3 handshake thật có negative protocol test.
-10. Thiết kế integration test, audit, certificate rotation và quy trình cập nhật JDK/provider.
+1. Distinguish `SSLContext.getSupportedSSLParameters()` from `getDefaultSSLParameters()`.
+2. Choose **TLS 1.3** as the priority, keeping **TLS 1.2** only when genuinely needed for compatibility and approved.
+3. Choose TLS 1.3 AEAD suites and TLS 1.2 `ECDHE_RSA/ECDHE_ECDSA + AES_GCM`, and understand why RSA key transport, CBC/RC4/3DES, and NULL/anonymous ciphers must be eliminated.
+4. Distinguish **TLS 1.3** cipher suites from **TLS 1.2** cipher suites; do not infer key exchange/cert type from a TLS 1.3 cipher name.
+5. Understand Java's policy layers: `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `jdk.tls.legacyAlgorithms`, and `SSLParameters.setAlgorithmConstraints`.
+6. Apply policy to `SSLSocket`, `SSLServerSocket`, `SSLEngine`, and HTTP stacks with corresponding APIs.
+7. Design an allowlist **intersected with default-enabled and supported**; reject an empty set rather than enabling legacy options automatically.
+8. Avoid confusing `SNI`/ALPN with certificate validation/hostname verification and never use trust-all.
+9. Compile/run **two Java 17+ examples**: TLS policy selection and a real TLS 1.3 handshake with a negative protocol test.
+10. Design integration tests, audits, certificate rotation, and JDK/provider upgrade workflows.
 
 ~~~text
-                    Security policy của sản phẩm
+                    Product Security Policy
                   (versions, suites, trust, identity)
                                 |
               +-----------------+--------------------+
@@ -46,7 +46,7 @@ Bạn sẽ:
               |                                      |
               +---------- SSLParameters --------------+
                                    |
-                       apply trước handshake
+                       apply before handshake
                                    |
                      +-------------+-------------+
                      |                           |
@@ -58,179 +58,179 @@ Bạn sẽ:
                                    |
                      +-------------+-------------+
                      |                           |
-            thành công đúng policy         không tương thích
+            succeeds per policy             incompatible
                      |                           |
                      v                           v
              SSLSession protocol            SSLHandshakeException
-             SSLSession cipher suite         fail closed, không fallback
+             SSLSession cipher suite         fail closed, no fallback
 ~~~
 
-## 2. TLS version hiện hành: TLS 1.3 trước, TLS 1.2 có điều kiện
+## 2. Current TLS Versions: TLS 1.3 First, TLS 1.2 Conditionally
 
-Theo hướng dẫn hiện hành của **OWASP Transport Layer Security Cheat Sheet**, nên mặc định dùng **TLS 1.3** và có thể hỗ trợ **TLS 1.2** nếu cần tương thích. **TLS 1.0/TLS 1.1 đã chính thức bị loại bỏ theo RFC 8996**; SSLv2/SSLv3 cũng không dùng. Các giao thức cũ có các rủi ro đã biết, và hạ cấp về chúng không phải cách sửa lỗi tương thích hợp lệ.
+According to current **OWASP Transport Layer Security Cheat Sheet** guidance, default to **TLS 1.3** and optionally support **TLS 1.2** when compatibility requires it. **TLS 1.0/TLS 1.1 have been formally deprecated by RFC 8996**; SSLv2/SSLv3 are also unused. Legacy protocols have known risks, and downgrading to them is not a valid compatibility fix.
 
-| Protocol | Dùng cho thiết kế mới? | Giải thích |
+| Protocol | Use for New Designs? | Explanation |
 | --- | --- | --- |
-| `TLSv1.3` | **Ưu tiên** | Phiên bản hiện đại, thiết kế handshake và cipher suites tốt hơn |
-| `TLSv1.2` | **Chỉ khi cần và được duyệt** | Có thể bảo vệ tốt với ECDHE + AEAD và chính sách certificate phù hợp |
-| `TLSv1.1` | **Không** | Đã bị loại bỏ, không phù hợp policy mới |
-| `TLSv1` | **Không** | Đã bị loại bỏ, không phù hợp policy mới |
-| `SSLv3` / SSLv2 | **Không** | Giao thức SSL cũ, không an toàn |
-| `SSLv2Hello` | **Không dùng làm lựa chọn policy ứng dụng** | Tên tương thích cũ, không phải TLS security baseline |
+| `TLSv1.3` | **Preferred** | Modern version with improved handshake and cipher suite design |
+| `TLSv1.2` | **Only when needed and approved** | Can be well-secured with ECDHE + AEAD and appropriate certificate policy |
+| `TLSv1.1` | **No** | Deprecated; unsuitable for modern policies |
+| `TLSv1` | **No** | Deprecated; unsuitable for modern policies |
+| `SSLv3` / SSLv2 | **No** | Legacy SSL protocols; insecure |
+| `SSLv2Hello` | **Do not use as an app policy choice** | Legacy compatibility format, not a TLS security baseline |
 
-**Không nên** phát biểu rằng TLS 1.2 luôn yếu hoặc phải xóa mọi nơi: nó vẫn có thể đáp ứng một số hệ thống/chuẩn khi chọn cipher suites, groups, certificates và thuật toán thích hợp. Tuy nhiên, **không giữ TLS 1.2 chỉ vì provider hỗ trợ nó**; phải có nhu cầu interoperability và vòng đời loại bỏ rõ ràng.
+**Do not** state that TLS 1.2 is always weak or must be deleted everywhere: it can still satisfy certain systems/standards when paired with appropriate cipher suites, groups, certificates, and algorithms. However, **do not keep TLS 1.2 simply because the provider supports it**; there must be an explicit interoperability need and a clear deprecation lifecycle.
 
-### 2.1. Hai profile policy hữu ích
+### 2.1. Two Useful Policy Profiles
 
-**Profile A — TLS 1.3 only:** dành cho các endpoint mới có thể yêu cầu clients hiện đại, kiểm soát đầy đủ tích hợp, ít nhu cầu legacy interoperability.
+**Profile A — TLS 1.3 only:** for new endpoints that can mandate modern clients, control integrations fully, and have minimal legacy interoperability needs.
 
 ~~~java
 params.setProtocols(new String[]{"TLSv1.3"});
 ~~~
 
-**Profile B — TLS 1.3 + TLS 1.2:** có chủ ý cho các clients còn hỗ trợ TLS 1.2 và đã được phê duyệt. Phải chọn TLS 1.2 cipher suites mạnh, không bật mọi supported suites.
+**Profile B — TLS 1.3 + TLS 1.2:** deliberately for clients that still rely on TLS 1.2 and are approved. Strong TLS 1.2 cipher suites must be selected, not all supported suites.
 
 ~~~java
 params.setProtocols(new String[]{"TLSv1.3", "TLSv1.2"});
 ~~~
 
-Hai đoạn trích này **chưa phải chương trình độc lập**; `params` là `SSLParameters`. Chúng **chỉ nêu danh sách được phép**, không chứng minh handshake thành công. Ví dụ runnable sẽ kiểm tra policy/ciphers và xác nhận negotiated protocol.
+These two snippets are **not standalone programs**; `params` is an `SSLParameters`. They **only declare the allowed list** and do not prove a handshake succeeds. The runnable examples verify policy/ciphers and confirm the negotiated protocol.
 
-### 2.2. “Prefer TLS 1.3” không đồng nghĩa application tự quyết phiên bản
+### 2.2. "Prefer TLS 1.3" Does Not Mean the Application Decides Alone
 
-Hai phía thương lượng phiên bản chung từ các versions được mỗi phía chấp nhận và policy của TLS stack. Không thể buộc một server chỉ có TLS 1.2 chấp nhận TLS 1.3 bằng việc đặt chuỗi `"TLSv1.3"` trên client. Nếu không có tập giao, handshake phải thất bại.
+Both sides negotiate a common version from the versions accepted by each side and the TLS stack's policy. You cannot force a TLS 1.2-only server to accept TLS 1.3 by passing `"TLSv1.3"` on the client. Without an intersection, the handshake must fail.
 
-### 2.3. Không tạo fallback vòng lặp xuống protocol thấp
+### 2.3. Never Create a Downgrade Fallback Loop to Lower Protocols
 
 ~~~java
-// PHẢN VÍ DỤ: Không làm trong ứng dụng mới.
+// ANTI-PATTERN: Do not do this in new applications.
 try {
     connectWith("TLSv1.3");
 } catch (Exception ignored) {
-    connectWith("TLSv1"); // Hạ cấp không an toàn.
+    connectWith("TLSv1"); // Insecure downgrade.
 }
 ~~~
 
-Đây là pseudo-code minh họa **sai lầm**, không phải chương trình runnable. Thay vì fallback tùy tiện, hãy phân loại lý do handshake fail (version/cipher/certificate/hostname/network), sửa peer hợp lệ hoặc cô lập hệ thống ngoại lệ qua chính sách bảo mật riêng.
+This is pseudo-code illustrating a **mistake**, not a runnable program. Instead of falling back arbitrarily, classify why the handshake failed (version/cipher/certificate/hostname/network), fix valid peers, or isolate exceptional systems behind a separate security policy.
 
-## 3. Cipher suite không chỉ là “thuật toán mã hóa”
+## 3. A Cipher Suite Is Not Merely an "Encryption Algorithm"
 
-Một TLS cipher suite định nghĩa bộ tham số mật mã. Ý nghĩa của tên suite **khác nhau giữa TLS 1.3 và TLS 1.2**.
+A TLS cipher suite defines a set of cryptographic parameters. The meaning of a suite name **differs between TLS 1.3 and TLS 1.2**.
 
-### 3.1. TLS 1.3 cipher suites
+### 3.1. TLS 1.3 Cipher Suites
 
-Ví dụ các lựa chọn AEAD hiện đại:
+Examples of modern AEAD choices:
 
-| Tên JSSE/TLS | Mã hóa dữ liệu | Hash/KDF liên quan |
+| JSSE/TLS Name | Data Encryption | Associated Hash/KDF |
 | --- | --- | --- |
 | `TLS_AES_128_GCM_SHA256` | AES-128-GCM | SHA-256 |
 | `TLS_AES_256_GCM_SHA384` | AES-256-GCM | SHA-384 |
 | `TLS_CHACHA20_POLY1305_SHA256` | ChaCha20-Poly1305 | SHA-256 |
 
-**AEAD** (*Authenticated Encryption with Associated Data*) bảo vệ **tính bí mật và toàn vẹn** của records theo thiết kế. TLS 1.3 bỏ các cipher suites TLS cũ như RC4, CBC, NULL, RSA key transport khỏi tập TLS 1.3.
+**AEAD** (*Authenticated Encryption with Associated Data*) protects both **confidentiality and integrity** of records by design. TLS 1.3 removes older TLS cipher suites such as RC4, CBC, NULL, and RSA key transport from the TLS 1.3 suite set.
 
-**Quan trọng:** một tên TLS 1.3 suite như `TLS_AES_128_GCM_SHA256` **không cho biết** certificate được ký bằng RSA hay ECDSA hoặc key exchange group đã dùng. TLS 1.3 đàm phán key-exchange groups và authentication/signature schemes **qua extension/tầng khác**. Vì vậy không thể suy “server dùng RSA key exchange” chỉ vì certificate có khóa RSA.
+**Important:** a TLS 1.3 suite name such as `TLS_AES_128_GCM_SHA256` **does not indicate** whether the certificate is signed with RSA or ECDSA or which key exchange group was used. TLS 1.3 negotiates key-exchange groups and authentication/signature schemes **through separate extensions/layers**. Thus you cannot infer "server uses RSA key exchange" just because its certificate holds an RSA key.
 
-### 3.2. TLS 1.2 cipher suites (khi thật sự cần)
+### 3.2. TLS 1.2 Cipher Suites (When Truly Needed)
 
-Ví dụ suites có ephemeral key exchange và AEAD:
+Examples of suites with ephemeral key exchange and AEAD:
 
-| TLS 1.2 cipher suite | Ý nghĩa |
+| TLS 1.2 Cipher Suite | Meaning |
 | --- | --- |
 | `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` | ECDHE forward secrecy, RSA certificate authentication, AES-GCM |
 | `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384` | ECDHE + RSA cert, AES-256-GCM |
 | `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` | ECDHE + ECDSA cert, AES-128-GCM |
 | `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` | ECDHE + ECDSA cert, AES-256-GCM |
 
-Phân biệt **`ECDHE_RSA`** (ephemeral ECDHE key agreement, RSA certificate authentication) với **`TLS_RSA_WITH_...`** (RSA key transport kiểu cũ, **không cung cấp forward secrecy**). Dấu `RSA` trong `ECDHE_RSA` không có nghĩa đang dùng RSA key transport.
+Distinguish **`ECDHE_RSA`** (ephemeral ECDHE key agreement, RSA certificate authentication) from **`TLS_RSA_WITH_...`** (legacy RSA key transport, **lacking forward secrecy**). `RSA` inside `ECDHE_RSA` does not mean RSA key transport is being used.
 
-Ứng dụng không nên bật mọi TLS 1.2 cipher suites chỉ vì chúng có trong `getSupportedCipherSuites()`; nên chọn approved ECDHE+AEAD suites tương ứng với loại certificate và triển khai của đối tác.
+Applications should not enable all TLS 1.2 cipher suites simply because they appear in `getSupportedCipherSuites()`; select approved ECDHE+AEAD suites matching the peer's certificate type and deployment.
 
-### 3.3. Những lựa chọn không nên đưa vào policy hiện nay
+### 3.3. Choices That Must Not Be Included in Current Policy
 
-- `TLS_RSA_WITH_*` (static RSA key transport, thiếu forward secrecy).
-- `TLS_DH_*`/`TLS_ECDH_*` dạng key exchange tĩnh (thiếu forward secrecy).
-- `TLS_*_anon_*` (không xác thực server, dễ MITM).
-- `TLS_*_NULL_*` (không mã hóa nội dung).
-- `TLS_*_EXPORT_*` (bộ suite suy yếu theo giới hạn xuất khẩu cũ).
-- RC4, DES/3DES, CBC suites khi thiết kế endpoint mới; đặc biệt ưu tiên AEAD.
-- SSLv2/3, TLS 1.0/1.1 và cryptographic signatures/certificates bị enterprise security policy cấm.
+- `TLS_RSA_WITH_*` (static RSA key transport, lacks forward secrecy).
+- `TLS_DH_*`/`TLS_ECDH_*` static key exchange variants (lack forward secrecy).
+- `TLS_*_anon_*` (no server authentication, vulnerable to MITM).
+- `TLS_*_NULL_*` (no payload encryption).
+- `TLS_*_EXPORT_*` (suites weakened under old export restrictions).
+- RC4, DES/3DES, and CBC suites when designing new endpoints; strongly prefer AEAD.
+- SSLv2/3, TLS 1.0/1.1, and cryptographic signatures/certificates prohibited by enterprise security policy.
 
-Tài liệu Java vẫn có thể liệt kê những tên legacy để giải thích compatibility/provider; **sự tồn tại của một tên trong Javadoc không phải sự chấp thuận bảo mật**.
+Java documentation may still list legacy names to explain compatibility/providers; **a name's presence in Javadoc is not security approval**.
 
-### 3.4. AES-128-GCM có “kém an toàn” vì không phải AES-256?
+### 3.4. Is AES-128-GCM "Less Secure" Because It Is Not AES-256?
 
-AES-128-GCM là một bộ AEAD mạnh và được TLS 1.3 định nghĩa; không bắt buộc chọn AES-256-GCM cho mọi endpoint. Chính sách tổ chức, compliance, hardware acceleration, performance và tương thích có thể làm thay lựa chọn. Đừng suy từ chiều dài key mã hóa đối xứng ra toàn bộ chất lượng bảo mật của handshake/certificate/trust.
+AES-128-GCM is a strong AEAD cipher defined in TLS 1.3; choosing AES-256-GCM for every endpoint is not mandatory. Organizational policy, compliance, hardware acceleration, performance, and compatibility can drive the choice. Do not judge the entire security of handshake/certificate/trust purely from symmetric key length.
 
-### 3.5. ChaCha20-Poly1305 có nên bật không?
+### 3.5. Should ChaCha20-Poly1305 Be Enabled?
 
-`TLS_CHACHA20_POLY1305_SHA256` là TLS 1.3 AEAD hiện đại, có lợi ở một số thiết bị không có tăng tốc AES. Nếu JDK/provider + peers hỗ trợ và enterprise policy cho phép, nó có thể nằm trong allowlist. Ví dụ Java ở mục 10 kiểm tra nó **có trong default-enabled và supported** trước khi đưa vào cấu hình, chứ không giả định mọi JVM đều có.
+`TLS_CHACHA20_POLY1305_SHA256` is a modern TLS 1.3 AEAD suite, advantageous on devices without hardware AES acceleration. If the JDK/provider and peers support it and enterprise policy allows it, it can be included in the allowlist. The Java example in Section 10 checks that it **is present in default-enabled and supported** before configuring it, rather than assuming every JVM includes it.
 
-## 4. Forward secrecy và key exchange groups
+## 4. Forward Secrecy and Key Exchange Groups
 
-**Forward secrecy** nghĩa là việc lộ khóa dài hạn về sau không tự cho phép giải mã những session traffic đã ghi lại trước đó, khi handshake/ephemeral secrets đáp ứng đúng điều kiện. TLS 1.2 dùng ECDHE suites để có đặc tính này; TLS 1.3 hỗ trợ (EC)DHE và cơ chế session resumption hiện đại. **Không khẳng định mọi PSK-only TLS 1.3 handshake đều có forward secrecy**: mode và shared secrets thực tế vẫn quan trọng.
+**Forward secrecy** means that later compromise of a long-term key does not automatically allow decrypting previously recorded session traffic, provided the handshake/ephemeral secrets meet the required conditions. TLS 1.2 uses ECDHE suites for this property; TLS 1.3 supports (EC)DHE and modern session resumption mechanisms. **Do not claim every PSK-only TLS 1.3 handshake has forward secrecy**: the mode and actual shared secrets still matter.
 
-### 4.1. Named groups hiện hành
+### 4.1. Current Named Groups
 
-Những nhóm thường được cân nhắc tùy JDK/provider/compliance:
+Groups commonly considered depending on JDK/provider/compliance:
 
-- `x25519` — một nhóm ECDHE mạnh, thường có hiệu năng tốt.
-- `secp256r1` — NIST P-256, phổ biến và được hỗ trợ rộng rãi.
-- `secp384r1` — NIST P-384, có thể phù hợp policy cụ thể.
+- `x25519` — a strong ECDHE group, typically offering good performance.
+- `secp256r1` — NIST P-256, common and widely supported.
+- `secp384r1` — NIST P-384, suitable for specific compliance policies.
 
-Không tự coi một group đang được provider hỗ trợ là phù hợp mọi yêu cầu; đánh giá enterprise standards và interoperability. Nếu có policy post-quantum/hybrid key exchange ở những JDK/providers mới, kiểm tra tài liệu **đúng phiên bản runtime**, không giả định Java 17 có API/implementation đó.
+Do not assume a provider-supported group satisfies every requirement; evaluate enterprise standards and interoperability. For post-quantum/hybrid key exchange policies in newer JDKs/providers, check documentation for the **exact runtime version**, rather than assuming Java 17 has those APIs/implementations.
 
-### 4.2. Java 17 và APIs mới hơn
+### 4.2. Java 17 and Newer APIs
 
-`SSLParameters` có `setAlgorithmConstraints(AlgorithmConstraints)` từ các bản Java trước, cho phép bổ sung constraints trên những runtime constraints. Nhưng các methods cấp cao như `setNamedGroups(...)` và `setSignatureSchemes(...)` xuất hiện ở những JDK mới hơn, **không tự viết code Java 17 gọi method chưa tồn tại**.
+`SSLParameters` has had `setAlgorithmConstraints(AlgorithmConstraints)` since earlier Java releases, adding constraints on top of runtime constraints. However, higher-level methods such as `setNamedGroups(...)` and `setSignatureSchemes(...)` appeared in newer JDKs; **do not write Java 17 code calling methods that do not exist there**.
 
-Có các system properties/provider-specific properties (ví dụ `jdk.tls.namedGroups` với SunJSSE) cho phép administrators điều chỉnh, nhưng không nên hardcode một danh sách groups tùy tiện rồi vô hiệu hóa nâng cấp TLS mới. **Kiểm thử đúng JDK/provider trước khi chỉnh** và giữ security policy cấp platform có thẩm quyền.
+There are system/provider-specific properties (such as `jdk.tls.namedGroups` in SunJSSE) allowing administrators to tune groups, yet you should not hardcode an arbitrary group list that prevents future TLS upgrades. **Test the exact target JDK/provider before tuning** and keep authoritative platform-level security policies intact.
 
-### 4.3. Một cipher suite an toàn không bù được key/certificate yếu
+### 4.3. A Safe Cipher Suite Cannot Compensate for Weak Keys/Certificates
 
-TLS handshake có thể còn phụ thuộc độ mạnh khóa RSA/ECDSA, signature schemes, PKIX path, certificate usage, trust anchors và hostname. Một `TLS_AES_128_GCM_SHA256` không làm certificate giả/hết hạn/sai SAN trở thành đáng tin. Trong sản phẩm, phải xác minh cả identity và mTLS requirements, không chỉ check cipher.
+A TLS handshake also depends on RSA/ECDSA key strength, signature schemes, PKIX paths, certificate usages, trust anchors, and hostnames. `TLS_AES_128_GCM_SHA256` does not make a forged, expired, or SAN-mismatched certificate trustworthy. In production, verify both identity and mTLS requirements, not just the cipher.
 
-## 5. Security properties của JDK: lớp phòng vệ không nên tắt
+## 5. JDK Security Properties: A Defense Layer You Should Not Disable
 
-### 5.1. Các tầng điều khiển
+### 5.1. Control Layers
 
-| Tầng | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 | --- | --- | --- |
-| Application policy | `SSLParameters.setProtocols/setCipherSuites` | Chỉ chọn từ tập app chấp thuận |
-| Default-enabled policy | `SSLContext.getDefaultSSLParameters()` | Tập mặc định đã bật theo provider/JDK |
-| Capability | `SSLContext.getSupportedSSLParameters()` | Những thứ implementation nhận biết/hỗ trợ |
-| TLS disable policy | `Security.getProperty("jdk.tls.disabledAlgorithms")` | SunJSSE chặn những algorithms/protocols đã bị vô hiệu hóa |
-| Certificate path policy | `jdk.certpath.disabledAlgorithms` | Ràng buộc algorithms/key sizes/certs khi CertPath validation |
-| Legacy preference | `jdk.tls.legacyAlgorithms` | Đánh dấu các legacy algorithms, không coi chúng là modern |
-| Application constraints | `SSLParameters.setAlgorithmConstraints(...)` | Giới hạn bổ sung cho endpoint |
-| Enterprise/config/runtime | `java.security`, provider policies, truststore | Có thể quy định constraints cao hơn app |
+| Application policy | `SSLParameters.setProtocols/setCipherSuites` | Selects only from app-approved sets |
+| Default-enabled policy | `SSLContext.getDefaultSSLParameters()` | Defaults enabled by provider/JDK |
+| Capability | `SSLContext.getSupportedSSLParameters()` | What the implementation recognizes/supports |
+| TLS disable policy | `Security.getProperty("jdk.tls.disabledAlgorithms")` | SunJSSE blocks disabled algorithms/protocols |
+| Certificate path policy | `jdk.certpath.disabledAlgorithms` | Constrains algorithms/key sizes/certs during CertPath validation |
+| Legacy preference | `jdk.tls.legacyAlgorithms` | Marks legacy algorithms; do not treat as modern |
+| Application constraints | `SSLParameters.setAlgorithmConstraints(...)` | Additional restrictions for the endpoint |
+| Enterprise/config/runtime | `java.security`, provider policies, truststores | May enforce stricter constraints than the app |
 
-Điều cốt lõi của Oracle JSSE: ứng dụng **có thể đặt** một cipher suite vào enabled list bằng setter nhưng **không thể dùng nó trong handshake nếu `jdk.tls.disabledAlgorithms` đã cấm**. Ngược lại, không phải cái gì **supported** cũng **enabled mặc định**.
+Core rule of Oracle JSSE: an application **can put** a cipher suite into its enabled list via the setter, yet **cannot use it in a handshake if `jdk.tls.disabledAlgorithms` forbids it**. Conversely, not everything **supported** is **enabled by default**.
 
-### 5.2. Supported, enabled và negotiated không giống nhau
+### 5.2. Supported, Enabled, and Negotiated Are Not the Same
 
 ~~~text
-Supported (provider có khả năng)
+Supported (provider capable)
        |
        v
 Enabled by JDK/provider defaults
        |
        v
-Ứng dụng giới hạn bằng policy allowlist
+Application restricts via policy allowlist
        |
        v
 JDK security / algorithm constraints / trust rules
        |
        v
-Common với peer trong handshake
+Intersection with peer during handshake
        |
        v
 Negotiated (SSLSession.getProtocol/getCipherSuite)
 ~~~
 
-**Một getter không chứng minh kết quả handshake**. Sau kết nối, cần kiểm chứng protocol/cipher thực sự negotiated, và certificate/hostname verification đã qua.
+**A getter does not prove the handshake outcome.** After connecting, verify the protocol/cipher actually negotiated and that certificate/hostname verification passed.
 
-### 5.3. Đọc policy tại runtime
+### 5.3. Reading Policy at Runtime
 
 ~~~java
 String tlsDisabled =
@@ -239,43 +239,43 @@ String certDisabled =
         java.security.Security.getProperty("jdk.certpath.disabledAlgorithms");
 ~~~
 
-**Đoạn trích**, chỉ để kiểm tra môi trường và hỗ trợ audit; không in toàn bộ policy lên endpoint công khai, không tự sửa property tùy tiện khi application đang chạy. Với SunJSSE, cấu hình thường nằm trong `<java-home>/conf/security/java.security` và có thể được override bởi deployment mechanisms. Những properties có thể được **caching** khi JSSE khởi tạo, vì vậy không triển khai chính sách bằng cách thay đổi global state giữa các requests.
+**Snippet**, only for inspecting the environment and assisting audits; do not expose full policies on public endpoints and do not mutate properties arbitrarily at runtime. In SunJSSE, configuration typically resides in `<java-home>/conf/security/java.security` and may be overridden by deployment mechanisms. These properties may be **cached** when JSSE initializes, so do not implement policy by toggling global state between requests.
 
-### 5.4. Không vô hiệu hóa disabledAlgorithms để “fix lỗi”
+### 5.4. Do Not Disable `disabledAlgorithms` to "Fix Errors"
 
-Nếu handshake báo `No appropriate protocol` hoặc `no cipher suites in common`, trước tiên kiểm tra:
-- policy client/server, provider/JDK version;
+If a handshake reports `No appropriate protocol` or `no cipher suites in common`, check first:
+- client/server policy and provider/JDK version;
 - TLS 1.3/1.2 availability;
-- certificate type/supported signature schemes;
+- certificate type and supported signature schemes;
 - truststore/hostname/key sizes/certpath;
-- cấu hình proxy/offload và môi trường peer.
+- proxy/offload configuration and peer environment.
 
-**Không xóa `TLSv1`, `RC4`, `3DES`, `TLS_RSA_*` hoặc key-size restrictions khỏi disabledAlgorithms chỉ để một legacy peer kết nối.** Cần nâng cấp peer hoặc thiết kế exception có phê duyệt, cô lập và hạn chế dữ liệu/permissions nếu compliance cho phép.
+**Never remove `TLSv1`, `RC4`, `3DES`, `TLS_RSA_*`, or key-size restrictions from `disabledAlgorithms` just to let a legacy peer connect.** Upgrade the peer or design an approved, isolated exception with restricted data/permissions if compliance permits.
 
-### 5.5. `setAlgorithmConstraints` không mở khóa thứ đã bị cấm
+### 5.5. `setAlgorithmConstraints` Does Not Unlock Prohibited Algorithms
 
 ~~~java
 SSLParameters parameters = context.getDefaultSSLParameters();
-// Nếu có AlgorithmConstraints chính sách riêng:
+// If using custom policy AlgorithmConstraints:
 // parameters.setAlgorithmConstraints(approvedConstraints);
 ~~~
 
-**Đoạn trích**, `approvedConstraints` phải triển khai `java.security.AlgorithmConstraints` đúng yêu cầu. Constraints này được JSSE dùng **bổ sung** cho runtime security constraints, không phải một “bypass switch”. Không tự viết `permits(...)` trả true cho mọi thứ để cố gắng vô hiệu hóa policy hệ thống.
+**Snippet**, where `approvedConstraints` must properly implement `java.security.AlgorithmConstraints`. These constraints are used by JSSE **in addition to** runtime security constraints, not as a "bypass switch". Never implement `permits(...)` returning `true` for everything in an attempt to override system policy.
 
-## 6. Lựa chọn SSLContext và SSLParameters hiện đại
+## 6. Choosing Modern SSLContext and SSLParameters
 
-### 6.1. SSLContext.getInstance("TLS") nghĩa là gì?
+### 6.1. What Does `SSLContext.getInstance("TLS")` Mean?
 
 ~~~java
 SSLContext context = SSLContext.getInstance("TLS");
 context.init(keyManagers, trustManagers, new SecureRandom());
 ~~~
 
-**Đoạn trích** với key/trust managers được khởi tạo trước. `"TLS"` yêu cầu JSSE TLS implementation; **không đồng nghĩa giao thức thương lượng được cố định ở TLS 1.3**. SSLContext tạo sockets/engines, còn profile protocol cụ thể áp bằng `SSLParameters`.
+**Snippet** with pre-initialized key/trust managers. `"TLS"` requests a JSSE TLS implementation; it **does not pin the negotiated protocol to TLS 1.3**. `SSLContext` creates sockets/engines, while the specific protocol profile is applied via `SSLParameters`.
 
-Nếu đang dùng default truststore của một HTTPS client thông thường, `SSLContext.getDefault()` hoặc context mặc định của framework có thể phù hợp. Nhưng server TLS thực sự phải có **private key/certificate identity**; client trust cần đúng trust anchors, không dùng trust-all manager.
+When using the default truststore for a typical HTTPS client, `SSLContext.getDefault()` or a framework's default context may fit. However, a real TLS server must have **private key/certificate identity**; client trust needs proper trust anchors, not a trust-all manager.
 
-### 6.2. Default và supported là các bản sao (copies)
+### 6.2. Default and Supported Are Copies
 
 ~~~java
 SSLParameters defaults = context.getDefaultSSLParameters();
@@ -286,44 +286,44 @@ String[] enabledSuites = defaults.getCipherSuites();
 String[] availableSuites = supported.getCipherSuites();
 ~~~
 
-**Đoạn trích**. Hai API có từ Java 6 và trả **bản sao** `SSLParameters`. Những mảng protocols/cipher suites trong kết quả từ SSLContext là non-null theo Javadoc. Nhưng một `new SSLParameters()` không tự populate protocols/ciphers, nên getter của object rỗng có thể là null.
+**Snippet**. Both APIs have existed since Java 6 and return **copies** of `SSLParameters`. The protocol/cipher-suite arrays returned from `SSLContext` are non-null per Javadoc. However, `new SSLParameters()` does not auto-populate protocols/ciphers, so getters on an empty object can return `null`.
 
-### 6.3. Chọn theo policy thay vì tự động chọn “mạnh nhất” từ mọi supported
+### 6.3. Select by Policy Rather Than Automatically Picking the "Strongest" from All Supported
 
-Một hướng an toàn:
-1. Đặt hai **allowlists được duyệt**: protocols và cipher suites.
-2. Lấy `getDefaultSSLParameters()` và `getSupportedSSLParameters()` trên **runtime đang chạy**.
-3. Chọn những phần tử **nằm trong cả allowlist + enabled defaults + supported**.
-4. Bảo đảm **có đủ version/cipher bắt buộc** của profile.
-5. Nếu không đủ, **throw/fail closed**; không thêm legacy ngoài allowlist.
-6. Dùng `context.getDefaultSSLParameters()` mới, set hai arrays đã chọn.
-7. Với outbound TLS client raw socket, bật `setEndpointIdentificationAlgorithm("HTTPS")`.
-8. Apply lên endpoint **trước handshake**.
-9. Kiểm tra `SSLSession` sau handshake để xác thực phiên bản/cipher negotiated.
+A safe approach:
+1. Define two **approved allowlists**: protocols and cipher suites.
+2. Query `getDefaultSSLParameters()` and `getSupportedSSLParameters()` on the **running runtime**.
+3. Keep elements **present in allowlist + enabled defaults + supported**.
+4. Ensure **all mandatory versions/ciphers** for the profile are present.
+5. If missing, **throw/fail closed**; never add legacy items outside the allowlist.
+6. Obtain a fresh `context.getDefaultSSLParameters()` and set the two selected arrays.
+7. For outbound raw-socket TLS clients, enable `setEndpointIdentificationAlgorithm("HTTPS")`.
+8. Apply to the endpoint **before the handshake**.
+9. Inspect `SSLSession` after the handshake to confirm negotiated version/cipher.
 
-Đây chính là logic của chương trình `TlsPolicySelectionDemo.java` ở mục 10.
+This is the exact logic of `TlsPolicySelectionDemo.java` in Section 10.
 
-### 6.4. Chọn cipher suites phải phù hợp TLS versions
+### 6.4. Selected Cipher Suites Must Match TLS Versions
 
-Nếu profile **TLS 1.3 only**, không cần đưa các TLS 1.2 suites vào list. Nếu **TLS 1.3 + TLS 1.2**, list có thể chứa suites của **cả hai versions**; JSSE chỉ chọn suite phù hợp với phiên bản negotiated. Đừng kết luận “không thể có TLS 1.3 vì tên cipher suite không chứa RSA/ECDHE”, vì TLS 1.3 đặt key-exchange/signature bên ngoài tên suite.
+For a **TLS 1.3 only** profile, there is no need to include TLS 1.2 suites in the list. For **TLS 1.3 + TLS 1.2**, the list can include suites for **both versions**; JSSE selects a suite matching the negotiated version. Do not conclude "TLS 1.3 is impossible because the cipher suite name lacks RSA/ECDHE", because TLS 1.3 separates key-exchange/signatures from the suite name.
 
-### 6.5. Các ràng buộc tuân thủ
+### 6.5. Compliance Constraints
 
-Một công ty có thể có thêm FIPS, PCI DSS, NIST hoặc các chuẩn nội bộ yêu cầu protocols, certificate profiles, crypto providers và key sizes cụ thể. Những hướng dẫn trong bài là **baseline kỹ thuật để học**, không tự động chứng nhận rằng deployment đáp ứng mọi yêu cầu pháp lý/compliance. Đọc policy chính thức của tổ chức và kiểm thử provider tương ứng trước khi go live.
+An organization may have additional FIPS, PCI DSS, NIST, or internal standards specifying protocols, certificate profiles, crypto providers, and key sizes. The guidelines in this lesson are a **technical learning baseline**, and do not automatically certify that a deployment meets every legal/compliance requirement. Read your organization's official policy and test against the target provider before going live.
 
-## 7. Certificate trust, hostname và identity vẫn bắt buộc
+## 7. Certificate Trust, Hostname, and Identity Remain Mandatory
 
-Một TLS 1.3 cipher suite an toàn **không có nghĩa client đã kết nối đúng server**. Cần:
+A secure TLS 1.3 cipher suite **does not mean the client reached the right server**. You still need:
 
-- Server certificate chain hợp lệ theo trust anchors/PKIX policy;
-- thời hạn certificate hợp lệ, KeyUsage/EKU phù hợp;
-- certificate Subject Alternative Name (SAN) khớp **DNS hostname hoặc IP** kỳ vọng;
-- certificate/CA không bị revoke theo security policy;
-- không dùng trust-all `X509TrustManager`;
-- không vô hiệu hóa hostname verification;
-- nếu có mTLS, server xác minh certificate client và application mapping identity-to-permissions.
+- A server certificate chain valid against trust anchors/PKIX policy;
+- valid certificate dates and appropriate KeyUsage/EKU;
+- certificate Subject Alternative Name (SAN) matching the expected **DNS hostname or IP**;
+- certificate/CA not revoked per security policy;
+- no trust-all `X509TrustManager`;
+- hostname verification never disabled;
+- if mTLS is used, server verifies client certificate and application maps identity to permissions.
 
-### 7.1. Raw SSLSocket/SSLEngine nên bật HTTPS endpoint identification
+### 7.1. Raw SSLSocket/SSLEngine Should Enable HTTPS Endpoint Identification
 
 ~~~java
 SSLParameters clientParams = context.getDefaultSSLParameters();
@@ -333,59 +333,59 @@ socket.setSSLParameters(clientParams);
 socket.startHandshake();
 ~~~
 
-Đây là **đoạn trích**, `socket` là raw client `SSLSocket`. Đặt trước handshake. `"HTTPS"` giúp JSSE kiểm tra peer hostname theo certificate. Nếu server certificate không có SAN đúng, handshake phải fail — không sửa bằng cách tắt xác minh hostname.
+This is a **snippet**; `socket` is a raw client `SSLSocket`. Set it before the handshake. `"HTTPS"` causes JSSE to check the peer hostname against the certificate. If the server certificate lacks a matching SAN, the handshake must fail — never fix it by turning off hostname verification.
 
-### 7.2. SNI không phải hostname verification
+### 7.2. SNI Is Not Hostname Verification
 
-`SNIHostName` gửi tên virtual host mong muốn tới server trong ClientHello. Nó **không chứng minh** certificate nhận về là đúng host, nên SNI phải đi cùng hostname verification. Với DNS hostname hợp lệ có thể cấu hình:
+`SNIHostName` sends the desired virtual host name to the server in `ClientHello`. It **does not prove** the returned certificate matches that host, so SNI must be paired with hostname verification. With a valid DNS hostname, you can configure:
 
 ~~~java
 clientParams.setServerNames(
         java.util.List.of(new javax.net.ssl.SNIHostName("api.example.com")));
 ~~~
 
-**Đoạn trích**. Nếu kết nối theo IP literal, không nhồi IP vào `SNIHostName`; xác minh certificate với SAN IP tương ứng. Trong demo loopback, raw TCP kết nối `127.0.0.1` và layered SSL socket được cấp logical peer host `localhost`, certificate test có DNS SAN localhost và IP SAN 127.0.0.1.
+**Snippet**. When connecting by IP literal, do not stuff the IP into `SNIHostName`; verify the certificate against the corresponding IP SAN. In the loopback demo, raw TCP connects to `127.0.0.1`, while the layered `SSLSocket` is given logical peer host `localhost`, and the test certificate has both DNS SAN `localhost` and IP SAN `127.0.0.1`.
 
-### 7.3. Phân biệt inbound và outbound endpoints
+### 7.3. Distinguish Inbound and Outbound Endpoints
 
-- **Inbound TLS server**: `SSLServerSocket.setSSLParameters` hoặc `HttpsConfigurator` đặt protocols/ciphers, server identity, có thể bật mTLS.
-- **Outbound TLS client**: `SSLSocket/SSLEngine` hoặc Java HttpClient bảo đảm trust/hostname verification, protocols/ciphers, timeouts, SNI.
-- Cùng một application có thể có **hai TLS hops** (reverse proxy → backend), mỗi hop phải được cấu hình, không suy “HTTPS bên ngoài” tức “TLS nội bộ tự an toàn”.
+- **Inbound TLS server**: `SSLServerSocket.setSSLParameters` or `HttpsConfigurator` sets protocols/ciphers, server identity, and optionally mTLS.
+- **Outbound TLS client**: `SSLSocket`/`SSLEngine` or Java `HttpClient` ensures trust/hostname verification, protocols/ciphers, timeouts, and SNI.
+- One application may have **two TLS hops** (reverse proxy -> backend); every hop must be configured — never assume "external HTTPS" implies "internal TLS is automatically secure".
 
-### 7.4. Java HttpClient và ALPN
+### 7.4. Java HttpClient and ALPN
 
-`java.net.http.HttpClient.Builder.sslParameters(...)` có thể chấp nhận custom `SSLParameters` nhưng Javadoc nói **một số tham số do implementation quản lý**, như application protocol list (ALPN), **có thể bị bỏ qua**. Không dùng custom ALPN value để suy rằng HTTP/2 chắc chắn được negotiated. Xem `HttpResponse.version()` và runtime telemetry; vẫn giữ hostname verification.
+`java.net.http.HttpClient.Builder.sslParameters(...)` accepts custom `SSLParameters`, yet the Javadoc notes **certain parameters managed by the implementation**, such as the application protocol list (ALPN), **may be ignored**. Do not use a custom ALPN value to assume HTTP/2 was definitely negotiated. Check `HttpResponse.version()` and runtime telemetry; keep hostname verification active.
 
-## 8. mTLS, key sizes, signature schemes và named groups
+## 8. mTLS, Key Sizes, Signature Schemes, and Named Groups
 
-### 8.1. mTLS không tự động từ cipher suite
+### 8.1. mTLS Does Not Follow Automatically from the Cipher Suite
 
-Một TLS 1.3 hoặc TLS 1.2 `ECDHE_RSA` cipher suite không có nghĩa client đã gửi certificate. Muốn **mutual TLS**:
+A TLS 1.3 or TLS 1.2 `ECDHE_RSA` cipher suite does not mean the client sent a certificate. For **mutual TLS**:
 
 ~~~java
 SSLParameters serverPolicy = serverContext.getDefaultSSLParameters();
 serverPolicy.setNeedClientAuth(true);
 ~~~
 
-**Đoạn trích**. Server còn phải có TrustManagerFactory kiểm tra client certificate, client phải có KeyManagerFactory cung cấp cert/key, và ứng dụng phải map identity của certificate sang authorization. `setWantClientAuth(true)` chỉ yêu cầu **tùy chọn**, không thể coi là mTLS bắt buộc.
+**Snippet**. The server must also have a `TrustManagerFactory` checking client certificates, the client must have a `KeyManagerFactory` supplying its cert/key, and the application must map certificate identity to authorization. `setWantClientAuth(true)` requests it only **optionally** and cannot be treated as mandatory mTLS.
 
-### 8.2. Certificate keys và thuật toán ký
+### 8.2. Certificate Keys and Signature Algorithms
 
-Các lựa chọn thường gặp hiện nay có RSA với key size phù hợp policy (ví dụ RSA-3072 cho test lab), ECDSA dùng curves được duyệt (ví dụ P-256), chữ ký SHA-256/SHA-384 và các RSA-PSS/signature schemes khi provider/protocol hỗ trợ. Không dựa vào SHA-1 signatures, MD5, DSA/TLS 1.3 hoặc key sizes đã bị security policy cấm. Cần kiểm tra certificate chain, leaf EKU và signature schemes/cert types tương thích thật.
+Common current choices include RSA with policy-compliant key sizes (e.g., RSA-3072 for the test lab), ECDSA using approved curves (e.g., P-256), SHA-256/SHA-384 signatures, and RSA-PSS/signature schemes where supported by provider/protocol. Never rely on SHA-1 signatures, MD5, DSA/TLS 1.3, or key sizes prohibited by security policy. Verify certificate chains, leaf EKUs, and actual signature-scheme/cert-type compatibility.
 
-Một cipher suite `TLS_AES_128_GCM_SHA256` **không nói** server certificate là RSA, ECDSA hay public key bao nhiêu bits.
+A cipher suite `TLS_AES_128_GCM_SHA256` **does not tell you** whether the server certificate is RSA, ECDSA, or how many bits the public key has.
 
-### 8.3. Key exchange named groups
+### 8.3. Key Exchange Named Groups
 
-Các nhóm như `x25519`, `secp256r1` và `secp384r1` có thể thích hợp với provider hiện đại. Nếu chọn/giới hạn group bằng JSSE system property hoặc các APIs mới, phải test trên JDK deployment thực tế; **không tự giả định Java 17 có mọi setter xuất hiện ở Javadoc Java 26**.
+Groups such as `x25519`, `secp256r1`, and `secp384r1` can work well with modern providers. If selecting/restricting groups via JSSE system properties or newer APIs, test on the real deployment JDK; **do not assume Java 17 includes every setter shown in Java 26 Javadoc**.
 
-### 8.4. Không tự tạo thuật toán mật mã riêng
+### 8.4. Never Roll Your Own Cryptography
 
-TLS cần chuẩn handshake, record protection, key derivation, certificate parsing, downgrade prevention và session management. Không dùng `javax.crypto.Cipher` tự mã hóa raw TCP rồi gọi đó là TLS. Sử dụng JSSE/provider được cập nhật và cấu hình đúng các public APIs hiện hành.
+TLS requires standardized handshakes, record protection, key derivation, certificate parsing, downgrade prevention, and session management. Never use `javax.crypto.Cipher` directly over raw TCP and call it TLS. Use an up-to-date JSSE/provider and configure current public APIs properly.
 
-## 9. Áp dụng policy vào kết nối
+## 9. Applying Policy to Connections
 
-### 9.1. SSLSocket client
+### 9.1. SSLSocket Client
 
 ~~~java
 try (SSLSocket sslSocket = (SSLSocket)
@@ -399,9 +399,9 @@ try (SSLSocket sslSocket = (SSLSocket)
 }
 ~~~
 
-Đây là **đoạn trích**, không độc lập: `chooseApprovedPolicy` là policy-builder do ứng dụng cung cấp, `context` có trust config phù hợp, `host/port` phải xác định. Quan trọng: **apply trước `startHandshake()`**. Tới khi handshake thành công, thông tin mới là negotiated facts.
+This is a **snippet**, not standalone: `chooseApprovedPolicy` is an application-provided policy builder, `context` has valid trust config, and `host/port` are determined. Critical: **apply before `startHandshake()`**. Only once the handshake succeeds do these values become negotiated facts.
 
-### 9.2. SSLServerSocket server
+### 9.2. SSLServerSocket Server
 
 ~~~java
 try (SSLServerSocket server = (SSLServerSocket)
@@ -411,14 +411,14 @@ try (SSLServerSocket server = (SSLServerSocket)
     try (SSLSocket peer = (SSLSocket) server.accept()) {
         peer.setSoTimeout(5000);
         peer.startHandshake();
-        // Xử lý application protocol nếu handshake hợp lệ.
+        // Handle application protocol if handshake is valid.
     }
 }
 ~~~
 
-**Đoạn trích**. ServerContext cần private key/certificate identity, và `chooseApprovedServerPolicy` do hệ thống định nghĩa. `SSLServerSocket.setSSLParameters` tác động tới **newly accepted** sockets, không thay các kết nối đã handshake. Trong server thực tế cần connection/handshake deadlines, concurrency limits, request framing, graceful shutdown, observability.
+**Snippet**. `serverContext` needs a private key/certificate identity, and `chooseApprovedServerPolicy` is defined by the system. `SSLServerSocket.setSSLParameters` affects **newly accepted** sockets, without modifying already-handshaked connections. Real servers also need connection/handshake deadlines, concurrency limits, request framing, graceful shutdown, and observability.
 
-### 9.3. SSLEngine (non-blocking)
+### 9.3. SSLEngine (Non-Blocking)
 
 ~~~java
 SSLEngine engine = context.createSSLEngine("api.example.com", 443);
@@ -428,27 +428,27 @@ allowed.setEndpointIdentificationAlgorithm("HTTPS");
 engine.setSSLParameters(allowed);
 ~~~
 
-**Đoạn trích**. `SSLEngine` chỉ thực hiện TLS state machine; application phải xử lý `wrap/unwrap`, tasks, packet/application buffers và network transport. Không có TCP/HTTP tự động.
+**Snippet**. `SSLEngine` implements only the TLS state machine; the application must handle `wrap/unwrap`, tasks, packet/application buffers, and network transport. There is no automatic TCP or HTTP handling.
 
-### 9.4. Tránh SSLParameters mutable global singleton
+### 9.4. Avoid Mutable Global Singleton SSLParameters
 
-`SSLParameters` mutable. Nếu nhiều endpoints dùng cùng một object và thread A gọi `setProtocols` trong khi B đang apply lên socket khác, sẽ khó đảm bảo policy đúng. Thiết kế nên lưu một **immutable policy definition** (list/version, cipher allowlist, client/server role) và tạo **new SSLParameters** từ `SSLContext.getDefaultSSLParameters()` cho từng connection/endpoint.
+`SSLParameters` is mutable. If multiple endpoints share one object and thread A calls `setProtocols` while thread B applies it to another socket, policy integrity cannot be guaranteed. Store an **immutable policy definition** (version list, cipher allowlist, client/server role) and construct a **new `SSLParameters`** from `SSLContext.getDefaultSSLParameters()` for each connection/endpoint.
 
-## 10. Java 17+ runnable: chọn protocol và cipher theo allowlist
+## 10. Java 17+ Runnable: Selecting Protocols and Ciphers by Allowlist
 
-Chương trình `TlsPolicySelectionDemo.java` kiểm thử **policy selection**, không thực hiện network handshake:
+The program `TlsPolicySelectionDemo.java` tests **policy selection** without performing a network handshake:
 
-- Hai profiles: `TLS13_ONLY` và `TLS12_13`.
-- Allowlist TLS 1.3 gồm AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305.
-- Allowlist TLS 1.2 gồm ECDHE_RSA/ECDHE_ECDSA + AES-GCM.
-- Giao với **defaults AND supported** của provider trước khi apply.
-- Với TLS13_ONLY, bắt buộc có TLS 1.3 và ít nhất một TLS 1.3 suite; TLS12_13 bắt buộc cả TLS 1.3 và TLS 1.2 cùng ít nhất một suite được duyệt cho mỗi protocol.
-- Bật hostname verification `HTTPS` cho outbound client.
-- Không bao gồm SSLv3/TLS 1.0/1.1 trong policy.
-- Cipher giả không supported → **fail closed**.
-- Kiểm tra `jdk.tls.disabledAlgorithms` property có cấu hình trong JDK test.
+- Two profiles: `TLS13_ONLY` and `TLS12_13`.
+- TLS 1.3 allowlist includes AES-128-GCM, AES-256-GCM, and ChaCha20-Poly1305.
+- TLS 1.2 allowlist includes `ECDHE_RSA`/`ECDHE_ECDSA` + `AES-GCM`.
+- Intersects with **defaults AND supported** of the provider before applying.
+- For `TLS13_ONLY`, requires TLS 1.3 and at least one TLS 1.3 suite; `TLS12_13` requires both TLS 1.3 and TLS 1.2 plus at least one approved suite for each protocol.
+- Enables `HTTPS` hostname verification for the outbound client.
+- Excludes SSLv3/TLS 1.0/1.1 from policy.
+- Fake unsupported cipher -> **fail closed**.
+- Checks that `jdk.tls.disabledAlgorithms` property is configured in the tested JDK.
 
-**Giới hạn:** các suites được cho phép cần tương thích certificate type của peer thực tế. Danh sách ví dụ **không phải chuẩn tuân thủ bất biến cho mọi tổ chức**. Kết quả output là cố định trên JDK test nhưng code có chủ ý fail-closed nếu runtime thiếu TLS 1.3/1.2/cipher bắt buộc.
+**Limitations:** allowed suites must be compatible with the real peer's certificate type. The example list **is not an immutable compliance standard for every organization**. The output is deterministic on the test JDK, while the code deliberately fails closed if a runtime lacks required TLS 1.3/1.2/ciphers.
 
 ### 10.1. File TlsPolicySelectionDemo.java
 
@@ -566,14 +566,14 @@ public final class TlsPolicySelectionDemo {
 }
 ~~~
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 --release 17 TlsPolicySelectionDemo.java
 java TlsPolicySelectionDemo
 ~~~
 
-**Stdout chính xác**, đã chạy trên OpenJDK 24 với target Java 17:
+**Exact stdout**, run on OpenJDK 24 targeting Java 17:
 
 ~~~text
 strict-protocol=TLSv1.3
@@ -587,34 +587,34 @@ jdk-disabled-algorithms-configured=true
 tests=PASS
 ~~~
 
-### 10.3. Diễn giải các assertions
+### 10.3. Interpreting the Assertions
 
-- `strict-protocol=TLSv1.3`: Strict profile chỉ cho TLS 1.3.
-- `strict-ciphers-allowlisted=true`: không có cipher ngoài TLS13_SUITES trong profile.
-- `compatible-protocols=TLSv1.3,TLSv1.2`: profile tương thích có **hai phiên bản**, không có TLSv1/1.1.
-- `compatible-ciphers-allowlisted=true`: chỉ từ hai explicit lists.
-- `legacy-protocols-offered=false`: không đưa các giao thức cũ vào app policy.
-- `hostname-verification=HTTPS`: outbound client SSLParameters đã bật endpoint identification, chưa thực hiện actual peer validation.
-- `invalid-cipher-rejected=true`: allowlist chứa toàn giá trị không thể dùng làm ứng dụng từ chối thay vì tự chọn suite khác.
-- `jdk-disabled-algorithms-configured=true`: runtime cung cấp JDK TLS security property; **không xác minh toàn bộ nội dung property có đúng compliance**, cũng không chứng minh đã handshake.
-- `tests=PASS`: những invariant Java policy ở fixture đã đạt trên JDK test.
+- `strict-protocol=TLSv1.3`: Strict profile permits only TLS 1.3.
+- `strict-ciphers-allowlisted=true`: no cipher outside `TLS13_SUITES` in profile.
+- `compatible-protocols=TLSv1.3,TLSv1.2`: compatible profile has **two versions**, with no TLSv1/1.1.
+- `compatible-ciphers-allowlisted=true`: strictly from the two explicit lists.
+- `legacy-protocols-offered=false`: legacy protocols are excluded from app policy.
+- `hostname-verification=HTTPS`: outbound client `SSLParameters` enabled endpoint identification; actual peer validation has not run yet.
+- `invalid-cipher-rejected=true`: an allowlist containing only unusable values causes the application to reject instead of picking another suite automatically.
+- `jdk-disabled-algorithms-configured=true`: the runtime provides the JDK TLS security property; **does not verify full compliance of its contents**, nor prove a handshake ran.
+- `tests=PASS`: the Java policy invariants in the fixture passed on the test JDK.
 
-**Điểm quan trọng:** Đây là **policy unit test**, chưa chứng minh server certificate đúng, TLS version thật negotiated hay lỗ hổng SSL/TLS network đã được loại bỏ. Bài tiếp tục có live TLS integration test.
+**Key point:** This is a **policy unit test**, not proof that server certificates are valid, that a real TLS version negotiated, or that SSL/TLS network vulnerabilities are absent. Next follows a live TLS integration test.
 
-## 11. Java 17+ runnable: TLS 1.3 handshake và từ chối TLS 1.2-only client
+## 11. Java 17+ Runnable: TLS 1.3 Handshake and Rejecting a TLS 1.2-Only Client
 
-Một policy có thể trông đúng trong `SSLParameters` nhưng khi handshake vẫn có thể thất bại vì certificate/hostname/supported signature/key group. Vì vậy chương trình thứ hai dùng **TCP loopback + SSLSocket/SSLServerSocket thực tế** và truststore riêng:
+A policy may look right in `SSLParameters` yet still fail during handshake due to certificate/hostname/supported signatures/key groups. Hence the second program uses **real TCP loopback + `SSLSocket`/`SSLServerSocket`** and a dedicated truststore:
 
-- Server chỉ bật **TLSv1.3** và `TLS_AES_128_GCM_SHA256`.
-- Client “compatible” cho phép **TLSv1.3 và TLSv1.2**, với cả cipher suites phù hợp.
-- Server dùng certificate RSA-3072 self-signed cho **localhost** và truststore được import certificate test (không trust-all).
-- Client bật `EndpointIdentificationAlgorithm="HTTPS"`, handshake thành công với TLSv1.3, ghi nhận cipher suite negotiated và trao đổi `ping/pong`.
-- Sau đó client thứ hai chỉ bật **TLSv1.2** (với TLS 1.2 ECDHE_RSA+AES-GCM), không có common version với server, nên phải bị **`SSLHandshakeException`**.
-- Kết nối thứ hai bị từ chối có thể khiến phía server gặp `SSLException/SocketException` do peer đóng TCP; code bỏ qua `IOException` **chỉ trên negative test connection**, không bỏ qua lỗi của connection đầu tiên.
+- Server enables only **TLSv1.3** and `TLS_AES_128_GCM_SHA256`.
+- "Compatible" client allows **TLSv1.3 and TLSv1.2**, with matching cipher suites.
+- Server uses a self-signed RSA-3072 certificate for **localhost** and a truststore importing the test certificate (no trust-all).
+- Client enables `EndpointIdentificationAlgorithm="HTTPS"`, handshakes with TLSv1.3, records the negotiated cipher suite, and exchanges `ping/pong`.
+- Then a second client enabling only **TLSv1.2** (with TLS 1.2 `ECDHE_RSA+AES-GCM`) shares no common version with the server, so it must be rejected with **`SSLHandshakeException`**.
+- Rejecting the second connection may cause the server to see `SSLException`/`SocketException` as the peer closes TCP; the code ignores `IOException` **only on the negative test connection**, never ignoring errors on the first connection.
 
-### 11.1. Tạo certificate và truststore (test-only)
+### 11.1. Creating the Certificate and Truststore (Test-Only)
 
-Trong **thư mục trống dành riêng cho bài lab**, chạy:
+In an **empty directory dedicated to this lab**, run:
 
 ~~~powershell
 keytool -genkeypair -alias demo -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -dname "CN=localhost, OU=Training, O=Local Demo, C=VN" -validity 2 -storetype PKCS12 -keystore identity.p12 -storepass changeit -keypass changeit -ext "SAN=dns:localhost,ip:127.0.0.1" -ext "EKU=serverAuth" -noprompt
@@ -622,14 +622,14 @@ keytool -exportcert -alias demo -keystore identity.p12 -storepass changeit -rfc 
 keytool -importcert -alias demo -file cert.pem -keystore trust.p12 -storetype PKCS12 -storepass changeit -noprompt
 ~~~
 
-Ba lệnh tạo:
+The three commands create:
 - `identity.p12`: server **private key + certificate**;
-- `cert.pem`: certificate công khai export;
-- `trust.p12`: client **trust anchor riêng** của bài lab.
+- `cert.pem`: exported public certificate;
+- `trust.p12`: client's **dedicated trust anchor** for the lab.
 
-**Cảnh báo:** mật khẩu `changeit`, self-signed certificate 2 ngày và `identity.p12` chỉ để chạy local fixture. Không commit keystore/private key vào repo; sau test phải xóa. **Không** copy cấu hình trust self-signed hoặc password này lên production.
+**Warning:** the password `changeit`, 2-day self-signed certificate, and `identity.p12` are strictly for running the local fixture. Never commit keystores/private keys to repos; delete them after testing. **Never** copy self-signed trust configs or this password to production.
 
-Client kiểm tra certificate của server theo truststore và DNS SAN `localhost`. Trong chương trình, lớp TCP nối tới `127.0.0.1`, còn layered SSLSocket được cung cấp logical host `localhost` để JSSE xác minh endpoint identity. Đây là test được kiểm soát, không tự động gọi Internet.
+The client verifies the server's certificate against the truststore and DNS SAN `localhost`. In the program, the TCP layer connects to `127.0.0.1`, while the layered `SSLSocket` is given logical host `localhost` so JSSE performs endpoint identity verification. This is a controlled test and makes no automatic Internet calls.
 
 ### 11.2. File TlsVersionNegotiationDemo.java
 
@@ -790,16 +790,16 @@ public final class TlsVersionNegotiationDemo {
 }
 ~~~
 
-### 11.3. Biên dịch và chạy
+### 11.3. Compile and Run
 
-Sau khi chạy keytool ở mục 11.1 trong cùng thư mục:
+After running `keytool` in Section 11.1 inside the same directory:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 TlsVersionNegotiationDemo.java
 java TlsVersionNegotiationDemo identity.p12 trust.p12
 ~~~
 
-**Stdout chính xác** đã được kiểm thử trên OpenJDK 24, target Java 17:
+**Exact stdout** verified on OpenJDK 24, targeting Java 17:
 
 ~~~text
 server-policy=TLSv1.3-only
@@ -812,30 +812,30 @@ tls12-only-client-rejected=true
 tests=PASS
 ~~~
 
-### 11.4. Đọc đúng kết quả
+### 11.4. Reading the Results Properly
 
-- `server-policy=TLSv1.3-only`: server **chỉ cho** TLS 1.3.
-- `client-policy=TLSv1.3,TLSv1.2`: client 1 cho cả hai versions.
-- `negotiated-protocol=TLSv1.3`: **thực tế thương lượng TLS 1.3**, bởi có version chung.
-- `negotiated-cipher=TLS_AES_128_GCM_SHA256`: suite negotiated, lấy từ SSLSession.
-- `hostname-verification=HTTPS`: JSSE check certificate name `localhost`; truststore chứa test certificate được phép.
-- `application-roundtrip=pong`: hai phía đã trao đổi bytes thật qua TLS sau handshake.
-- `tls12-only-client-rejected=true`: client thứ hai chỉ hỗ trợ TLS 1.2, server chỉ chấp nhận TLS 1.3 → **handshake thất bại** thay vì downgrade.
-- `tests=PASS`: các assertions trên fixture đều thành công.
+- `server-policy=TLSv1.3-only`: server **allows only** TLS 1.3.
+- `client-policy=TLSv1.3,TLSv1.2`: client 1 allows both versions.
+- `negotiated-protocol=TLSv1.3`: **actually negotiated TLS 1.3**, as a common version exists.
+- `negotiated-cipher=TLS_AES_128_GCM_SHA256`: negotiated suite, read from `SSLSession`.
+- `hostname-verification=HTTPS`: JSSE verifies certificate name `localhost`; truststore contains the permitted test certificate.
+- `application-roundtrip=pong`: both sides exchanged real bytes over TLS after the handshake.
+- `tls12-only-client-rejected=true`: the second client supports only TLS 1.2 while the server accepts only TLS 1.3 -> **handshake fails** instead of downgrading.
+- `tests=PASS`: fixture assertions all succeeded.
 
-**Giới hạn:** đây là một demo cấu hình được thiết kế để có **không có protocol intersection**; nó **không chứng minh** mọi lỗi certificate/cipher/signature đều được xử lý đúng trong production. Ngoài ra test đầu đã dùng setter trực tiếp trên server `setEnabledProtocols/setEnabledCipherSuites`, tương đương ý tưởng apply allowlist nhưng vẫn cần áp dụng cùng một policy-builder ở hệ thống production.
+**Limitation:** this is a configuration demo designed to have **no protocol intersection**; it **does not prove** all certificate/cipher/signature errors are properly handled in production. In addition, the first test used direct setters `setEnabledProtocols`/`setEnabledCipherSuites` on the server, equivalent in concept to applying an allowlist, though production systems should apply the same policy builder consistently.
 
-### 11.5. Vì sao TLS 1.2-only bị từ chối dù TLS 1.2 vẫn có thể an toàn?
+### 11.5. Why Was TLS 1.2-Only Rejected Even Though TLS 1.2 Can Still Be Secure?
 
-Không phải vì TLS 1.2 “luôn bị cấm”. Nó bị từ chối vì **server của endpoint này được cấu hình TLS 1.3 only**. Nếu policy có yêu cầu tương thích đã được phê duyệt, server có thể cho phép cả TLS 1.2 với suites AEAD+ECDHE. Security correctness nghĩa là **tuân thủ profile đã chọn**, không chạy version thấp hơn hoặc cao hơn ngoài thỏa thuận.
+Not because TLS 1.2 is "always banned". It was rejected because **this endpoint's server was configured as TLS 1.3 only**. If policy has an approved compatibility requirement, the server may allow TLS 1.2 with ECDHE+AEAD suites as well. Security correctness means **enforcing the selected profile**, never silently running an unapproved lower or higher version.
 
-### 11.6. Dọn dẹp môi trường test
+### 11.6. Cleaning Up the Test Environment
 
-Sau bài test, xóa `identity.p12`, `trust.p12` và `cert.pem` khỏi thư mục test. `identity.p12` có **private key**. Mật khẩu `changeit` là public test password; không dùng trong production, không đưa certificate/keys demo vào repository.
+After testing, delete `identity.p12`, `trust.p12`, and `cert.pem` from the test directory. `identity.p12` contains a **private key**. Password `changeit` is a public test password; never use it in production and never commit demo certificates/keys into repositories.
 
-## 12. Xây một policy configuration nhất quán
+## 12. Building a Consistent Policy Configuration
 
-Thay vì mỗi endpoint viết một danh sách chuỗi độc lập, ứng dụng có thể dùng một **immutable definition** (ví dụ `record` Java 17) thể hiện:
+Instead of each endpoint writing an independent list of strings, an application can use an **immutable definition** (such as a Java 17 `record`) representing:
 
 ~~~java
 public record TlsPolicyDefinition(
@@ -851,48 +851,48 @@ public record TlsPolicyDefinition(
 }
 ~~~
 
-Đây là **đoạn trích**, cần `java.util.List`. Chưa phải một policy validator hoàn chỉnh. Lưu definition bất biến và dùng `SSLContext.getDefaultSSLParameters()` để tạo **SSLParameters mới cho mỗi endpoint**, áp intersection/fail-closed. Chỉ mở mTLS trên **server role** theo profile; raw outbound client phải có HTTPS hostname identification. Tránh share một SSLParameters mutable global.
+This is a **snippet** requiring `java.util.List`, not a complete policy validator. Store the immutable definition and use `SSLContext.getDefaultSSLParameters()` to create **fresh `SSLParameters` per endpoint**, applying intersection and fail-closed checks. Enable mTLS only on the **server role** per profile; raw outbound clients must enable HTTPS hostname identification. Avoid sharing a single global mutable `SSLParameters`.
 
-### 12.1. Policy as code
+### 12.1. Policy as Code
 
-Một cấu hình deploy có thể giữ một `tlsProfile` trong file quản lý tập trung, nhưng phải:
+A deployment config may hold a `tlsProfile` in a centrally managed file, but must:
 
-- Validate schema và những giá trị cho phép trước khi start service.
-- Từ chối tên protocol/cipher không được phê duyệt.
-- Không để per-user/per-request input quyết định security policy của outbound client.
-- Dùng runtime allowlist theo JDK/provider, fail ở startup nếu không đáp ứng.
-- Log policy version/hash và negotiated outcomes cho troubleshooting, tránh lộ secrets.
-- Có audit trail và approval cho exceptions.
-- Có kế hoạch rút TLS 1.2 theo dữ liệu client compatibility, không thay đổi mù.
+- Validate schema and allowed values before starting the service.
+- Reject unapproved protocol/cipher names.
+- Never allow per-user/per-request input to decide an outbound client's security policy.
+- Apply runtime allowlists per JDK/provider and fail at startup if unsatisfied.
+- Log policy version/hash and negotiated outcomes for troubleshooting without exposing secrets.
+- Maintain an audit trail and approval process for exceptions.
+- Plan TLS 1.2 retirement based on measured client compatibility data, not blind changes.
 
-### 12.2. Profile selection theo endpoint
+### 12.2. Profile Selection by Endpoint
 
-Ví dụ:
-- **Public API hiện đại**: TLS 1.3 only nếu có thể buộc tất cả clients cập nhật.
-- **Enterprise partner API**: TLS 1.3 + TLS 1.2 ECDHE+AEAD nếu hợp đồng vẫn cần, có deadline loại bỏ, mTLS tùy business.
-- **Internal services**: TLS 1.3 + service identity/mTLS theo zero-trust policy, không dựa vào “nội bộ là an toàn”.
-- **Legacy isolated integration**: cần đánh giá risk acceptance riêng; nếu đối tác không thể nâng cấp, đặt gateway/segment bảo vệ thay vì hạ cấp toàn bộ ứng dụng chính.
+For example:
+- **Modern public API**: TLS 1.3 only if all clients can be required to stay updated.
+- **Enterprise partner API**: TLS 1.3 + TLS 1.2 ECDHE+AEAD if contracts still require it, with a retirement deadline and optional mTLS per business needs.
+- **Internal services**: TLS 1.3 + service identity/mTLS per zero-trust policy, rather than assuming "internal is safe".
+- **Isolated legacy integration**: requires dedicated risk acceptance; if a partner cannot upgrade, place it behind a protected gateway/network segment rather than downgrading the entire main application.
 
-Không đồng nhất “partner dùng TLS 1.2” với “cần bật TLS 1.0”: quyết định interoperability dựa trên **protocol scans và negotiated cipher evidence**.
+Do not equate "partner uses TLS 1.2" with "must enable TLS 1.0": base interoperability decisions on **protocol scans and negotiated cipher evidence**.
 
-### 12.3. Certificate and trust lifecycle không nằm trong SSLParameters
+### 12.3. Certificate and Trust Lifecycle Are Outside SSLParameters
 
-Cấu hình versions/ciphers không giải quyết:
-- leaf certificate hết hạn;
-- certificate SAN sai DNS;
-- private key không match certificate;
-- CA bị xóa khỏi truststore;
-- revocation/status đã thay đổi;
-- mTLS client identity không có quyền thao tác;
-- LB/proxy terminate TLS bằng policy khác.
+Configuring versions/ciphers does not solve:
+- expired leaf certificates;
+- certificate SANs with wrong DNS names;
+- private keys not matching certificates;
+- CAs removed from truststores;
+- changed revocation status;
+- mTLS client identities lacking operational permissions;
+- LBs/proxies terminating TLS under a different policy.
 
-Những yêu cầu này phải được triển khai bằng PKI/key management và kiểm thử end-to-end.
+These requirements must be handled through PKI/key management and end-to-end testing.
 
-## 13. Cách kiểm tra runtime và handshake
+## 13. How to Inspect Runtime and Handshakes
 
-### 13.1. Trước khi kết nối
+### 13.1. Before Connecting
 
-Có thể quan sát versions/suites JDK đang cho phép:
+You can inspect versions/suites the JDK permits:
 
 ~~~java
 SSLContext context = SSLContext.getInstance("TLS");
@@ -903,9 +903,9 @@ System.out.println(Arrays.toString(
         context.getDefaultSSLParameters().getCipherSuites()));
 ~~~
 
-**Đoạn trích**. Không copy output vào tài liệu rồi coi là bất biến. Defaults khác nhau theo JDK version, vendor, provider order, `java.security`, hardware/PKCS#11, runtime flags và client/server role.
+**Snippet**. Never copy output into docs and treat it as immutable. Defaults vary across JDK versions, vendors, provider ordering, `java.security`, hardware/PKCS#11, runtime flags, and client/server roles.
 
-### 13.2. Sau handshake
+### 13.2. After Handshake
 
 ~~~java
 SSLSession session = socket.getSession();
@@ -913,224 +913,224 @@ String protocol = session.getProtocol();
 String cipher = session.getCipherSuite();
 ~~~
 
-**Đoạn trích**. Đây mới là negotiated facts. Không log raw TLS session secrets; nếu muốn metrics, log protocol/cipher values đã chuẩn hóa và hostname/endpoint identifier không chứa secrets. Không để logs sinh cardinality cực cao từ client-supplied strings.
+**Snippet**. These are the negotiated facts. Never log raw TLS session secrets; for metrics, log normalized protocol/cipher values and secret-free hostname/endpoint identifiers. Avoid unbounded log cardinality driven by client-supplied strings.
 
-### 13.3. Kiểm tra ngoài Java process
+### 13.3. Testing Outside the Java Process
 
-Nếu endpoint được public qua reverse proxy, một chương trình Java có policy đúng **không chứng minh public port đã đúng**, vì proxy có thể terminate TLS bằng config khác. Test từng hop TLS bằng công cụ phù hợp và CI security scans, có danh sách protocol/cipher outcomes:
+If an endpoint is exposed via a reverse proxy, a Java program with the right policy **does not prove the public port is right**, because the proxy may terminate TLS with a different config. Test every TLS hop using appropriate tools and CI security scans, checking protocol/cipher outcomes:
 
-- TLS 1.3 compatible client → success.
-- TLS 1.2-only client → fail nếu endpoint strict, success nếu endpoint compatibility cho phép.
-- TLS 1.1/1.0 client → fail.
-- Certificate sai host → fail.
-- Certificate expired/unknown CA → fail.
-- Weak/static RSA cipher → fail theo policy.
-- ALPN app protocol match/mismatch → hành vi application rõ.
-- mTLS missing/untrusted cert → fail khi require.
-- Valid clients qua proxy/backend → end-to-end policy đúng.
+- TLS 1.3 compatible client -> succeeds.
+- TLS 1.2-only client -> fails if endpoint is strict, succeeds if compatibility endpoint permits it.
+- TLS 1.1/1.0 client -> fails.
+- Certificate with wrong host -> fails.
+- Expired/unknown-CA certificate -> fails.
+- Weak/static RSA cipher -> fails per policy.
+- ALPN app protocol match/mismatch -> clear application behavior.
+- mTLS missing/untrusted cert -> fails when required.
+- Valid clients through proxy/backend -> end-to-end policy intact.
 
-## 14. Troubleshooting lỗi TLS theo lớp
+## 14. Layer-by-Layer TLS Error Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra an toàn |
+| Symptom | Possible Cause | Safe Investigation |
 | --- | --- | --- |
-| `No appropriate protocol` | Không còn protocol enabled phù hợp | Kiểm tra SSLParameters, JDK disabledAlgorithms, peer support |
-| `protocol_version` alert | Client/server không có common TLS version | So sánh allowed versions, không tự fallback legacy |
-| `handshake_failure` | Không chung ciphers/groups/signature schemes/cert type | Kiểm tra accepted suites, cert/key/peer logs |
-| `no cipher suites in common` | Policy quá hẹp, certificate type không phù hợp | Xem default+supported, provider, approved allowlists |
-| `PKIX path building failed` | Trust chain không có anchor hợp lệ | Kiểm tra truststore/chain, không trust-all |
-| `No subject alternative DNS name` | Certificate không có SAN cho hostname | Dùng đúng certificate/domain, không disable HTTPS check |
-| `No subject alternative names matching IP` | IP address thiếu SAN kiểu IP | Cấp cert SAN IP hoặc gọi endpoint theo DNS phù hợp |
-| `CertificateExpiredException` | Certificate hoặc chain expired | Rotate certificate/chain |
-| `bad_certificate` | Peer từ chối client/server cert | Kiểm tra mTLS, chain, EKU, trust |
-| `unknown_ca` | Peer không trust CA | Phân phối trust anchor theo PKI policy |
-| `SSLHandshakeException` sau nâng JDK | Provider/security defaults thay đổi | So sánh release notes và java.security properties |
-| TLS 1.3 chạy nhưng HTTP request fail | ALPN/application framing không khớp | Xem HTTP version, server/proxy behavior |
-| Test TLS12-only client bị reject | Endpoint TLS13-only | Đây là **kết quả mong đợi** của strict profile |
-| Supported có cipher nhưng handshake fail | Cipher bị disabled/PKIX/key constraint | Đừng nhầm capability với permission |
-| mTLS client không có cert | Server needClientAuth | Cấu hình client key manager + cert đúng |
-| Kết nối ngắt bất ngờ khi reject | TLS alert/TCP close ở một phía | Phân loại bằng exceptions/counters, tránh nuốt lỗi hợp lệ |
+| `No appropriate protocol` | No suitable enabled protocol remains | Check `SSLParameters`, JDK `disabledAlgorithms`, peer support |
+| `protocol_version` alert | Client/server lack a common TLS version | Compare allowed versions; never auto-fallback to legacy |
+| `handshake_failure` | No shared ciphers/groups/signature schemes/cert type | Check accepted suites, cert/key/peer logs |
+| `no cipher suites in common` | Policy too narrow, incompatible certificate type | Inspect default+supported, provider, approved allowlists |
+| `PKIX path building failed` | Trust chain lacks a valid anchor | Inspect truststore/chain; no trust-all |
+| `No subject alternative DNS name` | Certificate lacks SAN for hostname | Use proper certificate/domain; never disable HTTPS check |
+| `No subject alternative names matching IP` | IP address lacks IP-type SAN | Issue cert with IP SAN or call endpoint via matching DNS |
+| `CertificateExpiredException` | Certificate or chain expired | Rotate certificate/chain |
+| `bad_certificate` | Peer rejected client/server cert | Check mTLS, chain, EKU, trust |
+| `unknown_ca` | Peer does not trust CA | Distribute trust anchor per PKI policy |
+| `SSLHandshakeException` after JDK upgrade | Provider/security defaults changed | Compare release notes and `java.security` properties |
+| TLS 1.3 works yet HTTP request fails | ALPN/application framing mismatch | Check HTTP version, server/proxy behavior |
+| TLS 1.2-only test client rejected | Endpoint is TLS 1.3-only | This is the **expected result** of the strict profile |
+| Supported lists cipher yet handshake fails | Cipher blocked by `disabledAlgorithms`/PKIX/key constraint | Do not confuse capability with permission |
+| mTLS client lacks cert | Server sets `needClientAuth` | Configure client key manager + proper cert |
+| Connection abruptly drops on rejection | TLS alert/TCP close on one side | Classify via exceptions/counters; avoid swallowing real errors |
 
-**Nguyên tắc xử lý:** làm rõ nguyên nhân ở tầng version, cipher, key exchange, certificate, trust, hostname hay network. Đừng dùng lời giải “tắt hết security” như trust-all/hostnameVerifier=true/enable legacy.
+**Troubleshooting principle:** isolate the root cause at the version, cipher, key exchange, certificate, trust, hostname, or network layer. Never reach for "disable all security" workarounds like trust-all/`hostnameVerifier=true`/enabling legacy protocols.
 
-### 14.1. TLS debug logs có thể rất nhạy cảm
+### 14.1. TLS Debug Logs Can Be Very Sensitive
 
-Java có `-Djavax.net.debug=ssl,handshake` để xem handshake trong môi trường dev/test. Debug output có thể lớn và tiết lộ thông tin của kết nối/certificate/metadata; không bật toàn thời gian production hoặc log thẳng vào ticket công khai. Che các thông tin nhạy cảm trước khi chia sẻ.
+Java offers `-Djavax.net.debug=ssl,handshake` to inspect handshakes in dev/test environments. Debug output can be huge and disclose connection/certificate/metadata details; never enable it continuously in production or paste raw output into public tickets. Redact sensitive information before sharing.
 
-### 14.2. Khi gặp “unsupported cipher”
+### 14.2. Encountering "Unsupported Cipher"
 
-Không buộc ứng dụng bật `TLS_FAKE_UNSUPPORTED_SUITE` hoặc toàn bộ supported list. Test fixture cố tình dùng giá trị giả để chứng minh **fail closed**. Với cipher cụ thể nhưng thiếu trên môi trường thật, rà soát JDK version/provider/compliance/certificate type, rồi quyết định policy migration có phê duyệt.
+Do not force the app to enable `TLS_FAKE_UNSUPPORTED_SUITE` or the full supported list. The test fixture deliberately uses a fake value to demonstrate **failing closed**. When a real cipher is missing in a real environment, review JDK version/provider/compliance/certificate type, then decide on an approved policy migration.
 
-## 15. Checklist tích hợp và kiểm thử an ninh
+## 15. Integration and Security Testing Checklist
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| Strict TLS13 policy | Chỉ `TLSv1.3` được offer |
-| Compatibility profile | TLS 1.3 và TLS 1.2 approved, không protocol cũ |
-| TLS13 AES-GCM | Cipher negotiated nằm trong allowlist |
-| TLS13 ChaCha20 | Chỉ dùng khi provider/peer/policy hỗ trợ |
-| TLS12 ECDHE+AES-GCM | Có thể dùng nếu compat approved |
-| TLS12 static RSA key transport | Bị cấm theo policy |
-| TLS1.1/1.0 | Bị từ chối |
-| Unsupported cipher name | Policy selection reject trước connect |
-| Supported-but-disabled suite | Handshake vẫn bị chặn |
-| JDK disabledAlgorithms | Không bị ứng dụng vô hiệu hóa |
-| JDK certpath policy | Certificate yếu/hết hạn/không trusted không qua validation |
-| Runtime security properties changed | App startup validation và rollout theo kiểm soát |
-| RSA/ECDSA server certificate | Signature schemes/cipher TLS12 phù hợp |
-| TLS13 cipher vs certificate type | Không nhầm tên AES suite với RSA cert |
-| TLS13 key exchange | Named group phù hợp peer |
-| TLS session resumption | Security/identity rules giữ nguyên |
-| Client expected DNS host | Certificate SAN DNS đúng |
-| Client expected IP | Certificate SAN IP đúng |
-| Invalid hostname | Handshake fail |
-| Self-signed untrusted cert | Handshake fail |
-| Self-signed test cert đã import | Pass trong fixture riêng, không trust-all |
-| NeedClientAuth server | Client không có cert phải fail |
-| WantClientAuth server | Không được nhầm là mandatory auth |
-| ALPN HTTP/2 | Chỉ advertise khi app stack hỗ trợ |
-| Java HttpClient custom SSLParameters | Không giả định internal ALPN override |
-| SSLServerSocket config | Apply trước accept, policy cho new connections |
-| SSLEngine config | Apply trước beginHandshake, wrap/unwrap đúng |
-| Multiple outbound endpoints | Mỗi endpoint có trust + hostname policy riêng |
-| Proxy TLS termination | Kiểm tra cả public TLS và backend hop |
-| Slow handshake | Deadline/quotas ngăn DoS |
-| Certificate rotation | Chain/issuer/key changes không làm mất availability bất ngờ |
+| Strict TLS 1.3 policy | Only `TLSv1.3` is offered |
+| Compatibility profile | Approved TLS 1.3 and TLS 1.2, no legacy protocols |
+| TLS 1.3 AES-GCM | Negotiated cipher is in allowlist |
+| TLS 1.3 ChaCha20 | Used only when provider/peer/policy support it |
+| TLS 1.2 ECDHE+AES-GCM | Allowed if compat-approved |
+| TLS 1.2 static RSA key transport | Prohibited by policy |
+| TLS 1.1/1.0 | Rejected |
+| Unsupported cipher name | Policy selection rejects before connect |
+| Supported-but-disabled suite | Handshake still blocked |
+| JDK `disabledAlgorithms` | Not overridden by application |
+| JDK `certpath` policy | Weak/expired/untrusted certificates fail validation |
+| Runtime security properties changed | App startup validation and controlled rollout |
+| RSA/ECDSA server certificate | Compatible TLS 1.2 signature schemes/ciphers |
+| TLS 1.3 cipher vs certificate type | Do not confuse AES suite name with RSA cert |
+| TLS 1.3 key exchange | Named group matches peer |
+| TLS session resumption | Security/identity rules preserved |
+| Client expected DNS host | Proper DNS SAN on certificate |
+| Client expected IP | Proper IP SAN on certificate |
+| Invalid hostname | Handshake fails |
+| Self-signed untrusted cert | Handshake fails |
+| Imported self-signed test cert | Passes in isolated fixture, no trust-all |
+| `NeedClientAuth` server | Client without cert must fail |
+| `WantClientAuth` server | Must not be mistaken for mandatory auth |
+| ALPN HTTP/2 | Advertise only when app stack supports it |
+| Java `HttpClient` custom `SSLParameters` | Do not assume internal ALPN override |
+| `SSLServerSocket` config | Apply before accept; policy applies to new connections |
+| `SSLEngine` config | Apply before `beginHandshake`; `wrap`/`unwrap` work properly |
+| Multiple outbound endpoints | Each endpoint has separate trust + hostname policy |
+| Proxy TLS termination | Verify both public TLS and backend hop |
+| Slow handshake | Deadlines/quotas prevent DoS |
+| Certificate rotation | Chain/issuer/key changes without unexpected outage |
 | JDK patch upgrade | Repeat TLS compatibility + security suite |
-| Monitoring | Negotiated versions/ciphers và handshake failures theo thời gian |
+| Monitoring | Track negotiated versions/ciphers and handshake failures over time |
 
-### 15.1. Negative tests đặc biệt quan trọng
+### 15.1. Negative Tests Are Especially Crucial
 
-Một test chỉ có “TLS 1.3 works” **không chứng minh** TLS 1.0/1.1 đã bị chặn. Với security policy, luôn có **negative matrix**:
-- client TLS12-only vs strict server TLS13-only;
-- client TLS10-only;
+A single test showing "TLS 1.3 works" **does not prove** TLS 1.0/1.1 are blocked. For security policy, always maintain a **negative matrix**:
+- TLS 1.2-only client vs. strict TLS 1.3-only server;
+- TLS 1.0-only client;
 - wrong/untrusted/expired certificate;
-- cipher suite ngoài allowlist;
-- mTLS client thiếu cert;
-- host khác SAN;
+- cipher suite outside allowlist;
+- mTLS client missing cert;
+- host mismatched against SAN;
 - invalid algorithm constraints.
 
-Ngoài kết quả reject, cần chắc chắn **không có retry hạ cấp** ở HTTP client, gateway hoặc connection pool.
+Beyond verifying rejection, ensure there is **no downgrade retry** in HTTP clients, gateways, or connection pools.
 
-### 15.2. Đảm bảo production observability không lộ secrets
+### 15.2. Ensuring Production Observability Leaks No Secrets
 
-Metrics hữu ích: TLS handshake success/failure rate, error class, negotiated version/cipher distribution, mTLS auth fail, cert expiry horizon, truststore rotation, latency. Không log private key, session tickets/secrets, Authorization, HTTP Cookie, user passwords. Tên protocol/cipher không phải bí mật, nhưng peer identity/logs có thể chứa dữ liệu cần kiểm soát.
+Useful metrics: TLS handshake success/failure rates, error classes, negotiated version/cipher distributions, mTLS auth failures, cert expiry horizons, truststore rotations, and latency. Never log private keys, session tickets/secrets, `Authorization` headers, HTTP cookies, or user passwords. Protocol/cipher names are not secrets, though peer identities/logs may contain data requiring access control.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-**1.** Java `SSLParameters` có từ khi nào, còn dùng được không?
+**1.** Since when has Java `SSLParameters` existed, and is it still usable?
 
-**Đáp án:** Từ Java 6, vẫn còn trong Java SE 26; dùng cùng JSSE và TLS policy hiện hành.
+**Answer:** Since Java 6, and it remains in Java SE 26; use it alongside current JSSE and TLS policies.
 
-**2.** Giao thức nên mặc định chọn cho endpoint mới?
+**2.** Which protocol should be chosen by default for new endpoints?
 
-**Đáp án:** Ưu tiên TLS 1.3. TLS 1.2 chỉ giữ khi tương thích được yêu cầu và được chấp thuận.
+**Answer:** Prefer TLS 1.3. Keep TLS 1.2 only when compatibility is required and approved.
 
-**3.** TLS 1.0 và TLS 1.1 có nên bật cho hệ thống mới không?
+**3.** Should TLS 1.0 and TLS 1.1 be enabled for new systems?
 
-**Đáp án:** Không; đã bị loại bỏ theo RFC 8996 và không đáp ứng baseline bảo mật hiện đại.
+**Answer:** No; they are deprecated per RFC 8996 and fail modern security baselines.
 
-**4.** TLS 1.3 cipher `TLS_AES_128_GCM_SHA256` có cho biết server dùng RSA certificate không?
+**4.** Does TLS 1.3 cipher `TLS_AES_128_GCM_SHA256` tell you the server uses an RSA certificate?
 
-**Đáp án:** Không. TLS 1.3 tách cipher suite khỏi authentication/signature/key exchange groups.
+**Answer:** No. TLS 1.3 decouples the cipher suite from authentication/signature/key-exchange groups.
 
-**5.** TLS 1.2 `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` khác `TLS_RSA_WITH_AES_128_GCM_SHA256` thế nào?
+**5.** How does TLS 1.2 `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` differ from `TLS_RSA_WITH_AES_128_GCM_SHA256`?
 
-**Đáp án:** Suite đầu dùng ECDHE key exchange có forward secrecy và RSA certificate authentication; suite thứ hai dùng static RSA key transport không có forward secrecy.
+**Answer:** The first uses ECDHE key exchange with forward secrecy and RSA certificate authentication; the second uses static RSA key transport without forward secrecy.
 
-**6.** Có nên dùng toàn bộ `getSupportedSSLParameters().getCipherSuites()`?
+**6.** Should you use all of `getSupportedSSLParameters().getCipherSuites()`?
 
-**Đáp án:** Không. Supported chỉ nói về khả năng implementation, không phải mức an toàn/phê duyệt.
+**Answer:** No. Supported indicates only implementation capability, not security or policy approval.
 
-**7.** Cần dùng default hay supported?
+**7.** Should you use `default` or `supported`?
 
-**Đáp án:** Chính sách nên giao **explicit approved allowlist** với default-enabled/supported, rồi fail-closed khi không đủ bắt buộc.
+**Answer:** Policy should intersect an **explicit approved allowlist** with default-enabled and supported, then fail closed if requirements are unmet.
 
-**8.** `setCipherSuites` có thể mở lại suite bị `jdk.tls.disabledAlgorithms` cấm không?
+**8.** Can `setCipherSuites` re-enable a suite banned by `jdk.tls.disabledAlgorithms`?
 
-**Đáp án:** Không. Setter có thể chấp nhận tên nhưng handshake vẫn bị JSSE chặn theo security property.
+**Answer:** No. The setter may accept the name, but JSSE still blocks the handshake per the security property.
 
-**9.** Cipher suite GCM mạnh có đủ chứng minh server đáng tin không?
+**9.** Is a strong GCM cipher suite enough to prove the server is trustworthy?
 
-**Đáp án:** Không. Cần kiểm tra certificate chain, hostname/SAN, trust, validity và policy.
+**Answer:** No. You must verify the certificate chain, hostname/SAN, trust, validity, and policy.
 
-**10.** SNI có giống hostname verification không?
+**10.** Is SNI the same as hostname verification?
 
-**Đáp án:** Không. SNI nói hostname mong muốn; certificate verification chứng minh peer phù hợp hostname đó.
+**Answer:** No. SNI states the desired hostname; certificate verification proves the peer matches that hostname.
 
-**11.** Nếu server TLS13-only và client TLS12-only, nên làm gì?
+**11.** If the server is TLS 1.3-only and the client is TLS 1.2-only, what should happen?
 
-**Đáp án:** Handshake fail như policy. Nâng cấp client hoặc có exception/compat endpoint được duyệt, không tự bật protocol cũ.
+**Answer:** Handshake fails per policy. Upgrade the client or provision an approved exception/compatibility endpoint rather than enabling deprecated protocols.
 
-**12.** `SSLSession.getProtocol()` khác `SSLParameters.getProtocols()`?
+**12.** How does `SSLSession.getProtocol()` differ from `SSLParameters.getProtocols()`?
 
-**Đáp án:** SSLParameters là tập allowed, SSLSession là phiên bản thực negotiated sau handshake.
+**Answer:** `SSLParameters` is the allowed set; `SSLSession` is the actual negotiated version after handshake.
 
-**13.** Vì sao không mặc định hardcode duy nhất một cipher suite cho mọi hệ thống?
+**13.** Why avoid hardcoding a single cipher suite across all systems?
 
-**Đáp án:** Provider/peer/certificate type/compliance/performance khác nhau và có thể thay khi nâng JDK; cần allowlist có quản lý.
+**Answer:** Providers, peers, certificate types, compliance, and performance vary and can change across JDK upgrades; manage an allowlist instead.
 
-**14.** NeedClientAuth và WantClientAuth có khác nhau không?
+**14.** Do `NeedClientAuth` and `WantClientAuth` differ?
 
-**Đáp án:** Need yêu cầu client cert, Want chỉ muốn/không bắt buộc; cần client truststore và authorization ngoài TLS.
+**Answer:** `Need` requires a client cert, `Want` makes it optional; mTLS also requires a client truststore and authorization outside TLS.
 
-**15.** Java HttpClient chắc chắn dùng ALPN list custom trong SSLParameters không?
+**15.** Does Java `HttpClient` definitely use a custom ALPN list in `SSLParameters`?
 
-**Đáp án:** Không, implementation có thể quản lý ALPN và bỏ qua phần đó của SSLParameters.
+**Answer:** No; the implementation may manage ALPN internally and ignore that part of `SSLParameters`.
 
-**16.** RSA-3072 self-signed certificate trong ví dụ có nên đưa lên production?
+**16.** Should the RSA-3072 self-signed certificate from the example go to production?
 
-**Đáp án:** Không. Nó là vật liệu test nội bộ, truststore và password cũng chỉ phục vụ fixture.
+**Answer:** No. It is internal test material, and the truststore and password are strictly for the fixture.
 
-**17.** Khi cập nhật JDK và phát sinh handshake fail, có nên gỡ disabledAlgorithms?
+**17.** When updating the JDK and hitting a handshake failure, should `disabledAlgorithms` be removed?
 
-**Đáp án:** Không. Phân loại protocol/cipher/cert/trust issues, sửa peer hoặc có exception policy được duyệt; không mở yếu tố legacy.
+**Answer:** No. Classify protocol/cipher/cert/trust issues, fix the peer, or establish an approved policy exception without enabling legacy crypto.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. Chạy `TlsPolicySelectionDemo`, giải thích tập protocol/cipher đã chọn cho strict và compat.
-2. Bỏ TLS 1.3 khỏi wanted list trong strict profile, kiểm tra fail-closed assertion.
-3. Thêm một cipher không supported vào allowlist và xác nhận nó bị bỏ; nếu không còn suite hợp lệ phải reject.
-4. Thử so sánh JDK default-enabled và supported TLS protocols/ciphers; không coi mọi supported đều được phép.
-5. Chạy `TlsVersionNegotiationDemo`, kiểm tra negotiated protocol/cipher.
-6. Sửa server cho phép TLS 1.2 + ECDHE_RSA AES-GCM trong **lab khác**, kiểm tra TLS12-only client có thể handshake.
-7. Sửa server strict chỉ TLS 1.3 rồi thử client TLS1.1-only, xác nhận từ chối; không bật lại TLS1.1.
-8. Đổi truststore client sang truststore trống, xác nhận PKIX path fail.
-9. Cấp certificate thiếu SAN localhost rồi bật HTTPS endpoint identification, xác nhận reject.
-10. Thử certificate expired/cert dùng key size trái policy ở môi trường test.
-11. Tạo server mTLS thật với client PKCS12 identity + truststore, NeedClientAuth true và negative test không có cert.
-12. Dùng JSSE debug logs có kiểm soát, tìm phiên bản TLS và thuật toán trong ClientHello/ServerHello.
-13. Viết immutable TlsPolicyDefinition với List.copyOf, tạo SSLParameters fresh cho từng connection.
-14. Thử hai endpoints client/server song song và xác nhận không rò mutable SSLParameters giữa chúng.
-15. Đo negotiated TLS version/cipher trên reverse proxy và backend TLS hop khác nhau.
-16. Viết test JDK upgrade regression để phát hiện policy đã đổi defaults.
-17. Benchmark TLS 1.3 AES-GCM so với ChaCha20-Poly1305 trên provider/hardware thực, không suy chung chung.
-18. Thêm SNI DNS name và certificate multi-SAN trong lab, xác nhận hostname verification độc lập.
-19. Đọc OWASP và RFC 9325, nêu vì sao TLS 1.2 ECDHE AEAD được chấp thuận có điều kiện.
-20. Tạo kế hoạch migration những clients còn TLS 1.2 sang TLS 1.3 dựa trên measured usage.
+1. Run `TlsPolicySelectionDemo` and explain the selected protocols/ciphers for `strict` and `compat`.
+2. Remove TLS 1.3 from the wanted list in the strict profile and verify the fail-closed assertion.
+3. Add an unsupported cipher to the allowlist and confirm it is dropped; if no valid suite remains, verify rejection.
+4. Compare JDK default-enabled and supported TLS protocols/ciphers; never assume all supported options are permitted.
+5. Run `TlsVersionNegotiationDemo` and verify the negotiated protocol/cipher.
+6. Configure the server to allow TLS 1.2 + `ECDHE_RSA` AES-GCM in a **separate lab** and verify a TLS 1.2-only client can handshake.
+7. Set the server to strict TLS 1.3 only, test a TLS 1.1-only client, and confirm rejection without re-enabling TLS 1.1.
+8. Switch the client truststore to an empty truststore and verify PKIX path failure.
+9. Issue a certificate lacking SAN `localhost`, enable HTTPS endpoint identification, and verify rejection.
+10. Test an expired certificate or a cert with a policy-violating key size in a test environment.
+11. Build a real mTLS server with client PKCS12 identity + truststore, `NeedClientAuth` true, and a negative test with no cert.
+12. Use controlled JSSE debug logs to locate the TLS versions and algorithms in `ClientHello`/`ServerHello`.
+13. Write an immutable `TlsPolicyDefinition` with `List.copyOf`, creating fresh `SSLParameters` per connection.
+14. Test concurrent client/server endpoints and verify no mutable `SSLParameters` leakage between them.
+15. Measure the negotiated TLS version/cipher across both a reverse proxy and a backend TLS hop.
+16. Write a JDK upgrade regression test to detect changed policy defaults.
+17. Benchmark TLS 1.3 AES-GCM vs. ChaCha20-Poly1305 on real hardware/providers instead of guessing.
+18. Add an SNI DNS name and a multi-SAN certificate in the lab, confirming independent hostname verification.
+19. Read OWASP and RFC 9325 and explain why TLS 1.2 ECDHE AEAD is conditionally accepted.
+20. Create a migration plan for remaining TLS 1.2 clients to TLS 1.3 based on measured usage.
 
-## 17. Tài liệu chính thức và nguồn còn áp dụng
+## 17. Official Documentation and Still-Applicable Sources
 
-- [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): chọn protocols/cipher suites/endpoint identity/algorithm constraints.
-- [Oracle Java SE 26 — SSLContext](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): default-supported parameters và context factory.
-- [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): configuration, handshake và session.
-- [Oracle Java SE 26 — SSLServerSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLServerSocket.html): server-side protocol/cipher list.
+- [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): selecting protocols/cipher suites/endpoint identity/algorithm constraints.
+- [Oracle Java SE 26 — SSLContext](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): default-supported parameters and context factory.
+- [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): configuration, handshake, and session.
+- [Oracle Java SE 26 — SSLServerSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLServerSocket.html): server-side protocol/cipher lists.
 - [Oracle Java SE 26 — SSLEngine](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLEngine.html): non-blocking TLS policy.
-- [Oracle Java SE 26 — SSLSession](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSession.html): negotiated version và cipher.
+- [Oracle Java SE 26 — SSLSession](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSession.html): negotiated version and cipher.
 - [Oracle Java SE 26 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): SunJSSE support/protocols/cipher suites.
 - [Oracle Java SE 26 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): canonical protocol/cipher/crypto names.
 - [Oracle Java SE 26 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): server/client certificate identity.
 - [Oracle Java SE 26 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): trust anchors/certpath.
 - [Oracle Java SE 26 — HttpsURLConnection](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/HttpsURLConnection.html): HTTPS client certificate/hostname handling.
-- [Oracle Java SE 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): sslParameters, sslContext và internal application protocols.
+- [Oracle Java SE 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `sslParameters`, `sslContext`, and internal application protocols.
 - [Oracle Java SE 26 — Java Security API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html): security properties.
 - [Oracle Java SE 26 — AlgorithmConstraints](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/AlgorithmConstraints.html): algorithm policy contracts.
 - [Oracle Java SE 26 — SSLHandshakeException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLHandshakeException.html): handshake failures.
 - [Oracle Java SE 26 — keytool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html): test keystore/truststore.
-- [Oracle Java SE 17 — SSLParameters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLParameters.html): API Java17 example availability.
-- [Oracle — Configure JDK and JRE Cryptographic Algorithms](https://www.java.com/en/configure_crypto.html): JDK disabled algorithms và hiện đại hóa chính sách.
+- [Oracle Java SE 17 — SSLParameters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLParameters.html): Java 17 API availability.
+- [Oracle — Configure JDK and JRE Cryptographic Algorithms](https://www.java.com/en/configure_crypto.html): JDK disabled algorithms and policy modernization.
 - [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS 1.3/TLS 1.2, suites, forward secrecy.
 - [IETF RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS 1.3 negotiation/cryptographic design.
 - [IETF RFC 9325 — Recommendations for Secure Use of TLS/DTLS](https://www.rfc-editor.org/rfc/rfc9325.html): secure protocol/cipher guidance.
-- [IETF RFC 8996 — Deprecating TLS 1.0 and TLS 1.1](https://www.rfc-editor.org/rfc/rfc8996.html): status của các giao thức cũ.
+- [IETF RFC 8996 — Deprecating TLS 1.0 and TLS 1.1](https://www.rfc-editor.org/rfc/rfc8996.html): status of legacy protocols.
 
-**Ghi nhớ:** TLS policy hiện đại ưu tiên **TLS 1.3**, cho phép **TLS 1.2 ECDHE+AEAD chỉ khi có lý do được phê duyệt**. Chọn cipher suites từ **explicit allowlist ∩ default-enabled ∩ supported**, nhưng vẫn phải tôn trọng **JDK disabledAlgorithms/certpath policy, certificate chain và hostname verification**. Không bật mọi supported suites, không hạ cấp SSLv3/TLS1.0/1.1, không dùng trust-all. **SSLParameters là allowed policy; SSLSession mới phản ánh negotiated facts.** Hai chương trình Java 17+ đã chứng minh lựa chọn policy fail-closed và TLS 1.3 handshake thực tế từ chối client TLS1.2-only khi server chỉ cho TLS1.3.
+**Key takeaway:** Modern TLS policy prioritizes **TLS 1.3**, permitting **TLS 1.2 ECDHE+AEAD only when approved for compatibility**. Choose cipher suites from **explicit allowlist ∩ default-enabled ∩ supported**, while still respecting **JDK `disabledAlgorithms`/certpath policies, certificate chains, and hostname verification**. Do not enable all supported suites, do not downgrade to SSLv3/TLS 1.0/1.1, and do not use trust-all. **`SSLParameters` is allowed policy; `SSLSession` reflects negotiated facts.** Two Java 17+ programs demonstrated fail-closed policy selection and a real TLS 1.3 handshake rejecting a TLS 1.2-only client when the server accepts only TLS 1.3.

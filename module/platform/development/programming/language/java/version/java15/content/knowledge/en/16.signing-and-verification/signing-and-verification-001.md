@@ -1,76 +1,76 @@
-# Signature.getInstance và chọn provider trong Java: ký, xác minh EdDSA đúng cách
+# Signature.getInstance and Provider Selection in Java: Signing and Verifying EdDSA Properly
 
-> **Ngữ cảnh:** Nội dung thuộc nhóm **Ký và xác minh** của module Java 15. Bài tập trung vào `java.security.Signature.getInstance(...)`, tên thuật toán, cơ chế chọn **security provider**, cách kiểm tra provider thật sự được dùng và xử lý lỗi chọn provider. `Ed25519`/`Ed448` là các thuật toán EdDSA được đưa vào Java 15 và vẫn có trong API Java hiện đại (JDK 17, 21, 25...). Ví dụ dùng **Java 17+**, không sử dụng tính năng preview hoặc API lỗi thời.
+> **Context:** This content belongs to the **Signing and Verification** section of the Java 15 module. The lesson focuses on `java.security.Signature.getInstance(...)`, algorithm names, the **security provider** selection mechanism, how to verify which provider is actually used, and handling provider selection errors. `Ed25519`/`Ed448` are EdDSA algorithms introduced in Java 15 and remain available in modern Java APIs (JDK 17, 21, 25...). Examples use **Java 17+**, without preview features or deprecated APIs.
 
-## 1. Phân biệt thuật toán, engine và provider
+## 1. Distinguishing Algorithm, Engine, and Provider
 
-Java Cryptography Architecture (**JCA**) tách mã sử dụng mật mã khỏi phần hiện thực thuật toán. Khi gọi:
+The Java Cryptography Architecture (**JCA**) separates code that uses cryptography from the algorithm implementation. When calling:
 
 ```java
 Signature signature = Signature.getInstance("Ed25519");
 ```
 
-ba khái niệm cùng xuất hiện:
+three concepts appear together:
 
-1. **Thuật toán** (`"Ed25519"`): tên yêu cầu một **biến thể chữ ký số cụ thể**.
-2. **Engine class** (`Signature`): API thống nhất để khởi tạo bằng khóa, nạp bytes thông điệp và ký/xác minh. Nó cung cấp giao diện, không buộc ứng dụng phụ thuộc vào lớp thực thi mật mã cụ thể.
-3. **Security provider**: một triển khai được JCA đăng ký hoặc được truyền trực tiếp, cung cấp dịch vụ `Signature` cho thuật toán đó. Ví dụ ở Oracle/OpenJDK, provider `SunEC` có hỗ trợ EdDSA.
+1. **Algorithm** (`"Ed25519"`): the name requesting a **specific digital signature variant**.
+2. **Engine class** (`Signature`): a unified API to initialize with a key, feed message bytes, and sign/verify. It provides an interface without forcing the application to depend on a specific cryptographic implementation class.
+3. **Security provider**: an implementation registered with JCA or passed directly, supplying the `Signature` service for that algorithm. For example, in Oracle/OpenJDK, the `SunEC` provider supports EdDSA.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Ứng dụng
+Application
     |
     |  Signature.getInstance("Ed25519")
     v
 JCA engine: java.security.Signature
     |
-    |  tìm dịch vụ type = "Signature"
+    |  find service type = "Signature"
     |  algorithm = "Ed25519"
     v
-Security Provider được chọn
+Selected Security Provider
     |
-    |  SignatureSpi / implementation của provider
+    |  provider's SignatureSpi / implementation
     v
 initSign(privateKey) -> update(messageBytes) -> sign() -> signatureBytes
 initVerify(publicKey) -> update(messageBytes) -> verify(signatureBytes)
 ```
 
-**Điểm chính:** `Signature.getInstance` **không tự ký** và **không tạo khóa**. Nó tạo **đối tượng engine** để dùng trong những bước tiếp theo. Muốn tạo cặp khóa, sử dụng `KeyPairGenerator`; muốn ký, gọi `initSign`/`update`/`sign`; muốn xác minh, gọi `initVerify`/`update`/`verify`.
+**Key point:** `Signature.getInstance` **does not sign by itself** and **does not generate keys**. It creates an **engine object** to be used in the subsequent steps. To generate a key pair, use `KeyPairGenerator`; to sign, call `initSign`/`update`/`sign`; to verify, call `initVerify`/`update`/`verify`.
 
-Provider **không phải** private key hoặc public key. Một provider có thể xử lý khóa, cung cấp thuật toán và tương tác với phần cứng bảo mật, nhưng việc sở hữu một `Signature` chưa đồng nghĩa đã được cấp khóa để ký.
+A provider is **not** a private key or public key. A provider can handle keys, supply algorithms, and interact with security hardware, but obtaining a `Signature` does not mean you have been granted a key to sign with.
 
-### Ví dụ phân biệt tên
+### Examples of Name Distinctions
 
-| Loại | Ví dụ | Có nghĩa là gì? |
+| Kind | Example | What does it mean? |
 | --- | --- | --- |
-| Engine | `Signature` | Loại dịch vụ cần dùng |
-| Algorithm | `Ed25519` | Biến thể EdDSA cần thực thi |
-| Algorithm | `Ed448` | Biến thể EdDSA khác, không trộn khóa với Ed25519 |
-| Algorithm family | `EdDSA` | Tên họ thuật toán, không cố định một curve bằng chính tên đó |
-| Provider | `SunEC` | Provider ECC/EdDSA trong các bản Oracle/OpenJDK có kèm nó |
-| Private key | `KeyPair.getPrivate()` | Dùng khởi tạo phép ký |
-| Public key | `KeyPair.getPublic()` | Dùng khởi tạo phép xác minh |
-| Message | `byte[]` | Bytes **chính xác** được ký và xác minh |
+| Engine | `Signature` | The type of service to use |
+| Algorithm | `Ed25519` | The EdDSA variant to execute |
+| Algorithm | `Ed448` | Another EdDSA variant; do not mix keys with Ed25519 |
+| Algorithm family | `EdDSA` | Algorithm family name; does not pin a curve by that name alone |
+| Provider | `SunEC` | ECC/EdDSA provider in Oracle/OpenJDK builds that include it |
+| Private key | `KeyPair.getPrivate()` | Used to initialize signing |
+| Public key | `KeyPair.getPublic()` | Used to initialize verification |
+| Message | `byte[]` | The **exact** bytes being signed and verified |
 
-**Không** viết `Signature.getInstance("SunEC")` để yêu cầu Ed25519. `SunEC` là **tên provider**, không phải tên thuật toán chữ ký.
+**Do not** write `Signature.getInstance("SunEC")` to request Ed25519. `SunEC` is a **provider name**, not a signature algorithm name.
 
-## 2. Ba dạng `Signature.getInstance(...)` và ý nghĩa lựa chọn
+## 2. Three Forms of `Signature.getInstance(...)` and Selection Semantics
 
-API chính thức có ba overload phổ biến.
+The official API has three common overloads.
 
-### 2.1. Chỉ nêu tên thuật toán: cho JCA lựa chọn
+### 2.1. Algorithm Name Only: Let JCA Choose
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
 ```
 
-- JCA tìm trong các **security providers được đăng ký** hỗ trợ dịch vụ `Signature` cho `Ed25519`, theo quy tắc ưu tiên của runtime.
-- Nếu không có một hiện thực thích hợp, có thể ném `NoSuchAlgorithmException`.
-- Ở JDK Reference Implementation, việc chọn provider cho một số engine, trong đó có `Signature`, có thể được **trì hoãn đến lúc khởi tạo bằng khóa**. Do đó không nên coi provider đã được chốt vĩnh viễn ngay sau `getInstance`.
-- Cách này **thường phù hợp nhất** với mã ứng dụng thông thường: không phụ thuộc vào tên provider cụ thể, cho runtime chọn triển khai có thể xử lý khóa khi có khả năng đó.
+- JCA searches among the **registered security providers** that support the `Signature` service for `Ed25519`, according to the runtime's priority rules.
+- If no suitable implementation exists, it may throw `NoSuchAlgorithmException`.
+- In the JDK Reference Implementation, provider selection for certain engines, including `Signature`, may be **delayed until initialization with a key**. Therefore, you should not assume the provider is permanently locked in immediately after `getInstance`.
+- This approach is **usually best suited** for ordinary application code: it avoids depending on a specific provider name and lets the runtime choose an implementation capable of handling the key when available.
 
-Một bước ký thông thường:
+A typical signing step:
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
@@ -79,23 +79,23 @@ signer.update(messageBytes);
 byte[] signed = signer.sign();
 ```
 
-Đây là snippet, với `privateKey` và `messageBytes` đã tồn tại; cần đặt trong phương thức xử lý ngoại lệ phù hợp. Chương trình runnable có ở phần 6.
+This is a snippet, assuming `privateKey` and `messageBytes` already exist; it needs to be placed inside a method with appropriate exception handling. A runnable program is in Section 6.
 
-### 2.2. Chỉ định tên provider: buộc chọn một provider đã đăng ký
+### 2.2. Specifying a Provider Name: Force a Registered Provider
 
 ```java
 Signature signer = Signature.getInstance("Ed25519", "SunEC");
 ```
 
-- `"SunEC"` là **tên provider đã đăng ký** trong runtime đang chạy, không phải lựa chọn Java SE bắt buộc ở mọi bản phân phối.
-- JCA tìm `Signature` cho `Ed25519` **chỉ trong provider được chỉ rõ**, không tự rơi sang provider khác nếu provider ấy không cung cấp thuật toán hoặc không chấp nhận khóa.
-- Nếu provider có tên đó **chưa đăng ký**, ném `NoSuchProviderException`.
-- Nếu provider có đăng ký nhưng **không có** dịch vụ `Signature` cho thuật toán yêu cầu, ném `NoSuchAlgorithmException`.
-- Nếu tên provider là `null` hoặc chuỗi rỗng, ném `IllegalArgumentException` theo hợp đồng overload.
+- `"SunEC"` is a **registered provider name** in the running runtime, not a mandatory Java SE choice across all distributions.
+- JCA looks up `Signature` for `Ed25519` **only in the specified provider**, without automatically falling back to another provider if that provider does not offer the algorithm or does not accept the key.
+- If a provider with that name is **not registered**, it throws `NoSuchProviderException`.
+- If the provider is registered but **does not have** a `Signature` service for the requested algorithm, it throws `NoSuchAlgorithmException`.
+- If the provider name is `null` or an empty string, it throws `IllegalArgumentException` per the overload contract.
 
-**Khi dùng:** đã có yêu cầu vận hành xác định như một provider FIPS được kiểm định theo chính sách, PKCS#11/HSM cụ thể, hoặc cần chạy trên môi trường đã biết rõ bộ provider và kiểm thử tương thích. Không chọn tên provider chỉ vì một ví dụ trên mạng dùng tên đó.
+**When to use:** when there is a specific operational requirement such as a policy-approved FIPS provider, a specific PKCS#11/HSM, or running in an environment where the provider set is well known and compatibility-tested. Do not choose a provider name simply because an online example uses that name.
 
-### 2.3. Truyền đối tượng `Provider`: dùng instance cụ thể
+### 2.3. Passing a `Provider` Object: Use a Specific Instance
 
 ```java
 Provider p = Security.getProvider("SunEC");
@@ -105,37 +105,37 @@ if (p == null) {
 Signature signer = Signature.getInstance("Ed25519", p);
 ```
 
-Đây là snippet đặt trong phương thức có thể ném `NoSuchAlgorithmException`. `Security.getProvider` có thể trả `null`; ví dụ kiểm tra trạng thái trước khi truyền vào `getInstance`.
+This is a snippet placed in a method that may throw `NoSuchAlgorithmException`. `Security.getProvider` may return `null`; the example checks the state before passing it to `getInstance`.
 
-Khác biệt với overload theo tên:
+Differences from the name-based overload:
 
-- `Signature.getInstance(String algorithm, Provider provider)` dùng **đối tượng provider cụ thể**.
-- Theo API, đối tượng này **không bắt buộc đã đăng ký** trong danh sách provider của hệ thống.
-- Nếu đối tượng provider là `null`, ném `IllegalArgumentException`.
-- Nếu chính đối tượng provider không có implementation cho thuật toán, ném `NoSuchAlgorithmException`.
-- Không tự động “nhảy” sang provider khác khi đã chỉ định đối tượng cụ thể.
+- `Signature.getInstance(String algorithm, Provider provider)` uses a **specific provider object**.
+- Per the API, this object **is not required to be registered** in the system provider list.
+- If the provider object is `null`, it throws `IllegalArgumentException`.
+- If that provider object itself has no implementation for the algorithm, it throws `NoSuchAlgorithmException`.
+- It does not automatically "jump" to another provider when a specific object has been supplied.
 
-Dùng đối tượng `Provider` là phù hợp khi provider đã được cấu hình/khởi tạo bởi ứng dụng hoặc thư viện/hệ thống bảo mật theo quy trình tin cậy. Tránh tự đăng ký provider toàn cục chỉ để gọi một lần nếu overload nhận `Provider` đã phù hợp.
+Using a `Provider` object is appropriate when the provider has been configured/initialized by the application or a security library/system through a trusted process. Avoid registering a provider globally just for a single call when the overload accepting `Provider` already fits.
 
-### Bảng tổng hợp ba overload
+### Summary Table of the Three Overloads
 
-| Lời gọi | Phạm vi chọn provider | Điều kiện đáng chú ý | Cách sử dụng khuyến nghị |
+| Call | Provider Selection Scope | Notable Conditions | Recommended Usage |
 | --- | --- | --- | --- |
-| `getInstance("Ed25519")` | Các provider đã đăng ký; chọn tự động theo runtime | Có thể dùng lựa chọn trì hoãn dựa trên key ở JDK RI | **Mặc định** cho ứng dụng thông thường |
-| `getInstance("Ed25519", "SunEC")` | Provider đăng ký có tên `SunEC` | Tên phải có trong registry; không fallback | Môi trường được quản lý, bắt buộc provider cụ thể |
-| `getInstance("Ed25519", providerObject)` | Chính đối tượng `Provider` được truyền | Không đòi object đã đăng ký, nhưng object phải hỗ trợ thuật toán | Provider được cấu hình ở tầng ứng dụng/HSM/framework |
+| `getInstance("Ed25519")` | Registered providers; chosen automatically by runtime | May use key-based delayed selection in JDK RI | **Default** for ordinary applications |
+| `getInstance("Ed25519", "SunEC")` | Registered provider named `SunEC` | Name must exist in registry; no fallback | Managed environments requiring a specific provider |
+| `getInstance("Ed25519", providerObject)` | The exact `Provider` object passed | Does not require object to be registered, but it must support the algorithm | Provider configured at the application/HSM/framework layer |
 
-**Tách biệt rõ “thuật toán” khỏi “provider”:** mã Java phải nêu thuật toán đúng hợp đồng chữ ký; tên/provider object chỉ quyết định **ai thực thi thuật toán đó**.
+**Clearly separate "algorithm" from "provider":** Java code must state the algorithm matching the signature contract; the provider name/object only decides **who executes that algorithm**.
 
-## 3. Chọn thuật toán: `Ed25519`, `Ed448` hay `EdDSA`?
+## 3. Choosing the Algorithm: `Ed25519`, `Ed448`, or `EdDSA`?
 
-Java cung cấp các tên chuẩn trong danh sách **Java Security Standard Algorithm Names**:
+Java provides standard names in the **Java Security Standard Algorithm Names** list:
 
-- `"Ed25519"`: chữ ký EdDSA với bộ tham số Ed25519.
-- `"Ed448"`: chữ ký EdDSA với bộ tham số Ed448.
-- `"EdDSA"`: tên **họ** thuật toán.
+- `"Ed25519"`: EdDSA signatures with the Ed25519 parameter set.
+- `"Ed448"`: EdDSA signatures with the Ed448 parameter set.
+- `"EdDSA"`: the algorithm **family** name.
 
-Chọn thuật toán **theo giao thức và loại khóa**. Ví dụ ứng dụng đã quy định Ed25519 thì nên viết nhất quán:
+Choose the algorithm **according to the protocol and key type**. For example, if the application specifies Ed25519, write it consistently:
 
 ```java
 KeyPairGenerator kpg =
@@ -144,47 +144,47 @@ Signature signer = Signature.getInstance("Ed25519");
 Signature verifier = Signature.getInstance("Ed25519");
 ```
 
-**Đừng** chọn `Ed448` ở một phía rồi dùng key/signature Ed25519 ở phía còn lại. Việc provider từ chối khóa có thể được báo bằng `InvalidKeyException` ở `initSign`/`initVerify`; khi dữ liệu chữ ký không khớp, `verify` có thể trả `false` hoặc báo lỗi định dạng thích hợp.
+**Do not** choose `Ed448` on one side and use an Ed25519 key/signature on the other. A provider rejecting a key may be reported via `InvalidKeyException` in `initSign`/`initVerify`; when signature bytes do not match, `verify` may return `false` or report an appropriate format error.
 
-### Vì sao tên `EdDSA` đôi khi gây nhầm?
+### Why Does the Name `EdDSA` Sometimes Cause Confusion?
 
-`EdDSA` là tên thuật toán tổng quát. Một provider có thể chọn bộ tham số theo **khóa** hoặc theo các thông số được cung cấp, nhưng **đừng suy luận rằng mọi provider áp dụng cùng mặc định cho mọi lệnh**.
+`EdDSA` is a generic algorithm name. A provider may select the parameter set based on the **key** or supplied parameters, but **do not assume every provider applies the same default to every command**.
 
-Với yêu cầu giao thức xác định, chọn `Ed25519` hoặc `Ed448` rõ ràng giúp:
+With well-defined protocol requirements, explicitly choosing `Ed25519` or `Ed448` helps:
 
-1. Đọc mã thấy ngay biến thể yêu cầu.
-2. Tránh chọn nhầm tham số mặc định của provider khi tạo khóa.
-3. Viết kiểm thử chính xác theo độ dài và định dạng chữ ký.
-4. Ràng buộc chính sách khóa/protocol với lựa chọn được ghi rõ.
+1. Make the required variant immediately clear when reading the code.
+2. Avoid accidentally picking a provider's default parameters during key generation.
+3. Write accurate tests for signature length and format.
+4. Bind key/protocol policy to an explicitly stated choice.
 
-Theo RFC 8032, chữ ký Ed25519 dài **64 bytes**; chữ ký Ed448 dài **114 bytes**. Đó là độ dài **chữ ký thô theo thuật toán**, không phải độ dài public key dạng X.509 SubjectPublicKeyInfo hoặc private key dạng PKCS#8.
+Per RFC 8032, an Ed25519 signature is **64 bytes** long; an Ed448 signature is **114 bytes** long. Those are the lengths of the **raw algorithm signature**, not the length of an X.509 SubjectPublicKeyInfo public key or a PKCS#8 private key.
 
-### Đừng tự sáng chế tên signature algorithm
+### Do Not Invent Signature Algorithm Names
 
-Không dùng các chuỗi không thuộc hợp đồng provider như `"SHA512withEd25519"` với suy nghĩ Ed25519 là một biến thể ghép hash theo mẫu tên RSA. `Ed25519` đã xác định toàn bộ quy trình chữ ký theo RFC 8032; tên JCA chuẩn là `"Ed25519"`.
+Do not use strings outside the provider contract such as `"SHA512withEd25519"` thinking Ed25519 is a hash-combined variant following RSA naming patterns. `Ed25519` already defines the entire signature procedure per RFC 8032; the standard JCA name is `"Ed25519"`.
 
-Tương tự, không tự hash message rồi gọi `Ed25519.sign` trên digest và coi đó là `Ed25519ph`: bạn chỉ đang ký **một message khác**. Nếu giao thức yêu cầu prehash/context theo chuẩn, phải sử dụng cơ chế/provider thực sự hỗ trợ theo hợp đồng tương ứng.
+Similarly, do not hash the message yourself and call `Ed25519.sign` on the digest treating it as `Ed25519ph`: you are simply signing **a different message**. If the protocol requires standard prehash/context, you must use a mechanism/provider that genuinely supports the corresponding contract.
 
-## 4. Làm sao biết runtime có provider nào hỗ trợ?
+## 4. How to Know Which Providers the Runtime Supports?
 
-Danh sách provider được đăng ký có thể truy cập qua:
+The list of registered providers can be accessed via:
 
 ```java
 Provider[] registered = Security.getProviders();
 ```
 
-Với mỗi `Provider`, dịch vụ riêng lẻ có thể kiểm tra bằng:
+For each `Provider`, an individual service can be checked with:
 
 ```java
 Provider.Service service =
         provider.getService("Signature", "Ed25519");
 ```
 
-Nếu `service != null`, provider **quảng bá dịch vụ Signature** cho tên thuật toán được hỏi. Tuy nhiên điều này **không tự bảo đảm** provider chấp nhận mọi loại key hay đáp ứng mọi policy cấu hình: muốn biết có ký/xác minh được với **khóa thực**, hãy thực hiện `initSign`/`initVerify` và một phép thử phù hợp.
+If `service != null`, the provider **advertises a Signature service** for the requested algorithm name. However, this **does not automatically guarantee** the provider accepts every key type or satisfies every configuration policy: to know whether signing/verification works with a **real key**, perform `initSign`/`initVerify` and an appropriate test.
 
-### Ví dụ runnable: khảo sát provider, không hard-code tên
+### Runnable Example: Inspecting Providers Without Hard-Coding Names
 
-Tạo file **`ProviderDiscoveryDemo.java`**:
+Create the file **`ProviderDiscoveryDemo.java`**:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -232,14 +232,14 @@ public class ProviderDiscoveryDemo {
 }
 ```
 
-Chạy trên **JDK 17+**:
+Run on **JDK 17+**:
 
 ```bash
 javac -encoding UTF-8 ProviderDiscoveryDemo.java
 java ProviderDiscoveryDemo
 ```
 
-Khi runtime có provider hỗ trợ `Ed25519` (như Oracle/OpenJDK thông thường có `SunEC`), stdout là:
+When the runtime has a provider supporting `Ed25519` (such as standard Oracle/OpenJDK with `SunEC`), stdout is:
 
 ```text
 provider.found=true
@@ -248,18 +248,18 @@ byObject.same=true
 automatic.algorithm=Ed25519
 ```
 
-Nếu không có provider nào hỗ trợ thuật toán, chương trình **không cố tạo `Signature`**, mà in:
+If no provider supports the algorithm, the program **does not attempt to create `Signature`**, and instead prints:
 
 ```text
 provider.found=false
 Ed25519 unavailable
 ```
 
-**Không in tên provider hoặc số lượng provider cố định vào expected output**, vì chúng là **cấu hình runtime**, thay đổi theo bản phân phối JDK, module có sẵn và danh sách provider được cài đặt.
+**Do not hard-code provider names or provider counts into expected output**, because they are **runtime configuration** and vary by JDK distribution, available modules, and installed provider list.
 
-### Cách in danh sách thật khi chẩn đoán
+### How to Print the Actual List When Diagnosing
 
-Nếu muốn biết tên các provider hiện hành, dùng đoạn code sau **bên trong một phương thức**, sau khi import `java.security.*`:
+If you want to know the names of the current providers, use the following snippet **inside a method**, after importing `java.security.*`:
 
 ```java
 for (Provider provider : Security.getProviders()) {
@@ -272,62 +272,62 @@ for (Provider provider : Security.getProviders()) {
 }
 ```
 
-Output là **dữ liệu môi trường**, không có một chuỗi cố định cho mọi máy. Ví dụ ở một bản Oracle/OpenJDK thường thấy tên `SunEC`, nhưng không nên xem tên ấy là cam kết của chuẩn Java SE cho mọi runtime.
+The output is **environment data**, with no single fixed string across all machines. For instance, on an Oracle/OpenJDK build you typically see the name `SunEC`, but that name should not be treated as a Java SE standard guarantee across all runtimes.
 
-**Chú ý:** Thứ tự từ `Security.getProviders()` thể hiện thứ tự đăng ký thông thường; JDK Reference Implementation còn hỗ trợ security property `jdk.security.provider.preferred` để điều chỉnh ưu tiên cho thuật toán cụ thể. Vì vậy không luôn suy ra provider cuối cùng chỉ bằng cách lấy phần tử đầu tiên trong một danh sách rồi bỏ qua khóa.
+**Note:** The order from `Security.getProviders()` reflects normal registration order; the JDK Reference Implementation also supports the security property `jdk.security.provider.preferred` to adjust priority for specific algorithms. Therefore, do not always infer the final provider merely by taking the first element in a list and ignoring the key.
 
-## 5. Delayed provider selection: tại sao nên gọi `getProvider()` sau khởi tạo?
+## 5. Delayed Provider Selection: Why Call `getProvider()` After Initialization?
 
-JDK Reference Implementation có cơ chế **delayed provider selection** cho một số JCA engines. Với `Signature.getInstance(algorithm)` không chỉ định provider, JDK có thể **chưa chốt provider tại thời điểm tạo object**.
+The JDK Reference Implementation has a **delayed provider selection** mechanism for certain JCA engines. With `Signature.getInstance(algorithm)` without specifying a provider, the JDK may **defer locking in the provider at object creation time**.
 
-Tại sao?
+Why?
 
-- Một private key có thể nằm trong **HSM, token PKCS#11** hoặc một provider cụ thể và **không xuất được**.
-- Provider phần mềm A có thể hỗ trợ `Ed25519` nhưng **không sử dụng được** private key không xuất được của token B.
-- Nếu provider được chọn quá sớm theo danh sách ưu tiên mà không nhìn khóa, `initSign(privateKey)` có thể thất bại không cần thiết.
-- Khi trì hoãn đến bước khởi tạo, JDK có thể dùng thông tin key để lựa chọn implementation chấp nhận khóa, **trong giới hạn provider/capability có sẵn**.
+- A private key may reside in an **HSM, PKCS#11 token**, or a specific provider and be **non-exportable**.
+- Software provider A may support `Ed25519` but **be unable to use** token B's non-exportable private key.
+- If a provider were selected too early based on the priority list without inspecting the key, `initSign(privateKey)` could fail unnecessarily.
+- By delaying until initialization, the JDK can use key information to choose an implementation that accepts the key, **within the limits of available providers/capabilities**.
 
-### Cách viết nên dùng
+### Recommended Pattern
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
-// Chưa vội gọi signer.getProvider() ở đây.
+// Do not rush to call signer.getProvider() here.
 signer.initSign(privateKey);
 Provider selected = signer.getProvider();
-// selected phản ánh provider đã được chọn sau bước initSign.
+// selected reflects the provider chosen after the initSign step.
 ```
 
-**Nguyên tắc:** Nếu không cần cố định provider, hãy **khởi tạo bằng khóa trước**, rồi mới hỏi `getProvider()` để quan sát provider thực sự phục vụ thao tác. Mã này là snippet giả định `privateKey` hợp lệ, với import `java.security.*` và checked exception đã được xử lý.
+**Rule:** If you do not need to pin a provider, **initialize with the key first**, and only then query `getProvider()` to observe the provider actually serving the operation. This code is a snippet assuming a valid `privateKey`, with `java.security.*` imports and checked exceptions handled.
 
-### Điều cần tránh
+### What to Avoid
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
-Provider tooEarly = signer.getProvider(); // Có thể ép chọn provider.
-signer.initSign(privateKey);              // Có thể không còn được chọn lại.
+Provider tooEarly = signer.getProvider(); // May force provider selection.
+signer.initSign(privateKey);              // May no longer be re-selected.
 ```
 
-Trong JDK RI, gọi `getProvider()` **trước khi lựa chọn trì hoãn hoàn tất** có thể làm provider đầu tiên được cố định; provider ấy chưa chắc xử lý được khóa mà bạn truyền sau đó.
+In the JDK RI, calling `getProvider()` **before delayed selection completes** can cause the first provider to be fixed; that provider might not be able to handle the key you pass afterward.
 
-Khi provider đã được chọn (ví dụ sau lần khởi tạo đầu), JDK không tự chuyển provider khác cho các lần khởi tạo tiếp theo trên **cùng instance**. Nếu cần một lựa chọn dựa trên **key mới**, hãy gọi `Signature.getInstance(...)` tạo engine mới rồi `initSign(newKey)`, thay vì tái sử dụng instance đã cố định provider.
+Once a provider has been chosen (for example, after the first initialization), the JDK does not automatically switch to another provider for subsequent initializations on the **same instance**. If you need selection based on a **new key**, call `Signature.getInstance(...)` to create a new engine and then `initSign(newKey)`, rather than reusing an instance with a fixed provider.
 
-**Giới hạn của quy tắc này:** đây là hành vi được tài liệu hóa cho **JDK Reference Implementation**; đừng khẳng định mọi security provider, mọi JVM và mọi engine có đúng cùng thời điểm chọn provider. Với overload chỉ định `providerName` hoặc `Provider`, ứng dụng đã **cố định provider từ đầu**, không có lựa chọn tự động sang provider khác.
+**Scope of this rule:** this is documented behavior for the **JDK Reference Implementation**; do not assert that every security provider, every JVM, and every engine has the exact same provider selection timing. With overloads specifying `providerName` or `Provider`, the application has **pinned the provider upfront**, with no automatic selection of another provider.
 
-### Kiểm tra `getProvider()` và `getAlgorithm()` cho đúng mục đích
+### Inspecting `getProvider()` and `getAlgorithm()` for the Right Purpose
 
-| Phương thức | Câu hỏi trả lời |
+| Method | Question Answered |
 | --- | --- |
-| `signature.getAlgorithm()` | Đối tượng engine được yêu cầu thuật toán/tên algorithm gì? |
-| `signature.getProvider()` | Provider object nào đã được engine sử dụng/chọn? |
-| `signature.getProvider().getName()` | Tên đăng ký hoặc tên do provider công bố |
-| `Security.getProviders()` | Các provider hiện đăng ký với runtime |
-| `provider.getService("Signature", algorithm)` | Provider có quảng bá dịch vụ signature tương ứng không? |
+| `signature.getAlgorithm()` | What algorithm/algorithm name was requested for this engine object? |
+| `signature.getProvider()` | Which provider object was used/selected by the engine? |
+| `signature.getProvider().getName()` | Registered name or name declared by the provider |
+| `Security.getProviders()` | Providers currently registered with the runtime |
+| `provider.getService("Signature", algorithm)` | Does the provider advertise the corresponding signature service? |
 
-`getAlgorithm()` **không phải** cách tìm tên provider. `getProvider()` cũng **không** xác minh rằng private key nằm trong một kho khóa an toàn hay được phép sử dụng; đó là vấn đề quản trị khóa và provider configuration riêng biệt.
+`getAlgorithm()` is **not** a way to find the provider name. `getProvider()` also does **not** verify that a private key resides in a secure keystore or is authorized for use; that is a separate key-governance and provider-configuration concern.
 
-## 6. Ví dụ Java hoàn chỉnh: JCA tự chọn provider để ký/xác minh
+## 6. Complete Java Example: JCA Automatically Selecting a Provider to Sign/Verify
 
-Tạo tệp **`Ed25519AutoProviderDemo.java`**. Ví dụ tránh hard-code tên provider, chỉ dùng `Ed25519` làm hợp đồng thuật toán. Nó minh họa đúng trình tự **tạo khóa → tạo Signature → initSign → lấy provider → update → sign → initVerify → update → verify**.
+Create the file **`Ed25519AutoProviderDemo.java`**. The example avoids hard-coding a provider name and uses only `Ed25519` as the algorithm contract. It demonstrates the proper sequence **generate key → create Signature → initSign → get provider → update → sign → initVerify → update → verify**.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -352,7 +352,7 @@ public class Ed25519AutoProviderDemo {
 
         Signature signer = Signature.getInstance(algorithm);
         signer.initSign(pair.getPrivate());
-        // Lấy provider SAU initSign, tránh ép chọn quá sớm.
+        // Get provider AFTER initSign, avoiding premature selection.
         System.out.println("sign.provider.selected="
                 + (signer.getProvider() != null));
         signer.update(original);
@@ -376,14 +376,14 @@ public class Ed25519AutoProviderDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Ed25519AutoProviderDemo.java
 java Ed25519AutoProviderDemo
 ```
 
-Trên **Oracle/OpenJDK 17+ có Ed25519 hỗ trợ và bộ provider mặc định tương thích**, stdout dự kiến:
+On **Oracle/OpenJDK 17+ with Ed25519 support and compatible default providers**, expected stdout is:
 
 ```text
 sign.provider.selected=true
@@ -393,21 +393,21 @@ algorithm=Ed25519
 signature.length=64
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `KeyPairGenerator.getInstance("Ed25519")` tìm một provider tạo cặp khóa phù hợp.
-2. `Signature.getInstance("Ed25519")` tạo engine có cùng tên thuật toán nhưng **không nhất thiết chọn cùng provider với generator**.
-3. `initSign(pair.getPrivate())` cung cấp private key, giúp engine/provider được khởi tạo cho phép ký.
-4. `signer.getProvider() != null` kiểm chứng đã có provider; tên cụ thể không được in vì tùy môi trường.
-5. `signer.sign()` trả signature bytes; Ed25519 chuẩn dài 64 bytes.
-6. `verifier.initVerify(pair.getPublic())` dùng public key tương ứng và cùng original bytes nên `verify` trả `true`.
-7. Dùng message khác vẫn cùng public key/signature, `verify` trả `false`.
+1. `KeyPairGenerator.getInstance("Ed25519")` finds a suitable provider to generate the key pair.
+2. `Signature.getInstance("Ed25519")` creates an engine with the same algorithm name, though **not necessarily choosing the same provider as the generator**.
+3. `initSign(pair.getPrivate())` supplies the private key, initializing the engine/provider for signing.
+4. `signer.getProvider() != null` verifies a provider was selected; the exact name is not printed because it is environment-dependent.
+5. `signer.sign()` returns the signature bytes; standard Ed25519 is 64 bytes long.
+6. `verifier.initVerify(pair.getPublic())` uses the matching public key and the same original bytes, so `verify` returns `true`.
+7. Using a different message with the same public key/signature causes `verify` to return `false`.
 
-Ví dụ này **không chứng minh** mọi provider đều dùng chung key object được. Trên môi trường token không xuất khóa, HSM hoặc policy đặc biệt, bộ provider có thể yêu cầu lựa chọn hoặc cấu hình khác. Chương trình được kỳ vọng chạy trên JDK có hỗ trợ `Ed25519` bằng provider tương thích như ở môi trường Oracle/OpenJDK thông thường.
+This example **does not prove** every provider can share the same key object. In environments with non-exportable tokens, HSMs, or special policies, the provider set may require different selection or configuration. The program is expected to run on a JDK that supports `Ed25519` via a compatible provider, as in standard Oracle/OpenJDK environments.
 
-## 7. Ví dụ Java hoàn chỉnh: buộc chọn `SunEC` theo tên và theo object
+## 7. Complete Java Example: Forcing `SunEC` by Name and by Object
 
-Tạo file **`Ed25519PinnedProviderDemo.java`**. Ví dụ này minh họa **hai overload cố định provider** một cách minh bạch. Mã kiểm tra `SunEC` có đăng ký và quảng bá cả `Signature.Ed25519` lẫn `KeyPairGenerator.Ed25519`; nếu không có, chương trình báo và kết thúc.
+Create the file **`Ed25519PinnedProviderDemo.java`**. This example transparently demonstrates **the two provider-pinning overloads**. The code checks whether `SunEC` is registered and advertises both `Signature.Ed25519` and `KeyPairGenerator.Ed25519`; if not, the program reports it and exits.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -442,20 +442,20 @@ public class Ed25519PinnedProviderDemo {
         byte[] modified = "account=42;status=NO"
                 .getBytes(StandardCharsets.UTF_8);
 
-        // Cố định SunEC bằng Provider object.
+        // Pin SunEC using a Provider object.
         Signature signer = Signature.getInstance(
                 algorithm, provider);
         signer.initSign(keys.getPrivate());
         signer.update(message);
         byte[] signature = signer.sign();
 
-        // Cố định SunEC bằng tên provider đã đăng ký.
+        // Pin SunEC using a registered provider name.
         Signature verifierByName = Signature.getInstance(
                 algorithm, "SunEC");
         verifierByName.initVerify(keys.getPublic());
         verifierByName.update(message);
 
-        // Cố định lại SunEC bằng chính Provider object.
+        // Pin SunEC again using the same Provider object.
         Signature verifierByObject = Signature.getInstance(
                 algorithm, provider);
         verifierByObject.initVerify(keys.getPublic());
@@ -487,14 +487,14 @@ public class Ed25519PinnedProviderDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Ed25519PinnedProviderDemo.java
 java Ed25519PinnedProviderDemo
 ```
 
-Trên Oracle/OpenJDK 17+ có provider `SunEC` hỗ trợ Ed25519, stdout:
+On Oracle/OpenJDK 17+ with a `SunEC` provider supporting Ed25519, stdout is:
 
 ```text
 SunEC.available=true
@@ -507,84 +507,84 @@ changed.valid=false
 signature.length=64
 ```
 
-Nếu `SunEC` vắng mặt hoặc không có các dịch vụ cần dùng, stdout chỉ là:
+If `SunEC` is absent or lacks the required services, stdout is simply:
 
 ```text
 SunEC.available=false
 ```
 
-Ở nhánh thành công, cả ba engine (signer, verifier theo tên, verifier theo object) đều dùng cùng provider. **Tên provider được in có chủ đích** trong ví dụ này vì đã chọn chính `"SunEC"`. Điều đó khác với ví dụ `getInstance(algorithm)` **không cố định provider**, vốn phải cho phép JDK chọn triển khai tương thích.
+In the success branch, all three engines (signer, verifier by name, verifier by object) use the same provider. **The provider name is intentionally printed** in this example because `"SunEC"` was explicitly chosen. That differs from the `getInstance(algorithm)` example **without provider pinning**, which must allow the JDK to pick a compatible implementation.
 
-### Tại sao lại tạo keypair bằng cùng provider ở ví dụ này?
+### Why Generate the Key Pair Using the Same Provider in This Example?
 
-`KeyPairGenerator` cũng là một JCA engine riêng. Nếu cho generator tự chọn provider khác, đối tượng private/public key được tạo ra **có thể** không tương thích với provider `SunEC` mà bạn cố định cho `Signature` trong một số hệ thống đặc biệt.
+`KeyPairGenerator` is also a separate JCA engine. If you let the generator choose a different provider automatically, the generated private/public key objects **might** not be compatible with the `SunEC` provider you pinned for `Signature` in certain special systems.
 
-Để ví dụ dễ tái lập, mã chọn **cùng `Provider`** khi tạo cặp khóa và khi ký/xác minh. Trong môi trường thực tế dùng HSM, nên tạo hoặc tra cứu khóa **qua provider/token có thẩm quyền**, rồi dùng signature provider tương thích. **Không** xuất private key chỉ để chuyển sang một provider phần mềm khác nếu không được chính sách cho phép.
+To keep the example reproducible, the code chooses the **same `Provider`** for key-pair generation and signing/verification. In a real environment using an HSM, you should generate or look up keys **through the authoritative provider/token**, and then use a compatible signature provider. **Do not** export a private key just to move it to another software provider unless permitted by policy.
 
-**Nhận diện giới hạn kiểm tra availability:** `provider.getService(...) != null` chỉ cho biết dịch vụ được đăng ký; khởi tạo và sử dụng với **khóa thực** vẫn có thể thất bại do quyền token, cấu hình, thuộc tính khóa hoặc provider implementation.
+**Recognizing the limit of availability checks:** `provider.getService(...) != null` only tells you the service is registered; initializing and using it with a **real key** can still fail due to token permissions, configuration, key attributes, or provider implementation.
 
-## 8. Khi nào nên cố định provider, khi nào để JCA tự chọn?
+## 8. When to Pin a Provider vs. Let JCA Choose Automatically?
 
-**Chọn tự động thường là mặc định tốt** nếu:
+**Automatic selection is usually a good default** if:
 
-- Ứng dụng chỉ cần thuật toán `Ed25519` đúng chuẩn, không bị ràng buộc nhà cung cấp.
-- Tổ chức muốn đổi JDK/provider hoặc bổ sung provider theo cấu hình deploy mà không sửa mã.
-- Định dạng key tương thích và thuật toán được provider của runtime hỗ trợ.
-- Không cần bắt buộc một thiết bị token/HSM được chỉ định để ký.
+- The application simply needs standard-compliant `Ed25519`, without vendor lock-in.
+- The organization wants to switch JDK/providers or add providers via deployment configuration without modifying code.
+- Key formats are compatible and the algorithm is supported by the runtime's providers.
+- A specific token/HSM device is not required for signing.
 
-Ví dụ:
+Example:
 
 ```java
 Signature s = Signature.getInstance("Ed25519");
 s.initSign(privateKey);
 ```
 
-Đây là snippet. `initSign` có thể phát sinh `InvalidKeyException` nếu **không provider nào** dùng được khóa cần ký trong cấu hình hiện hành; đó không phải lý do để tự tạo private key mới thay thế một cách âm thầm.
+This is a snippet. `initSign` may throw `InvalidKeyException` if **no provider** can use the signing key in the current configuration; that is not a reason to silently generate a replacement private key.
 
-**Cố định provider có lý do** nếu:
+**Pinning a provider has valid reasons** if:
 
-- Private key phải ở **HSM/token PKCS#11** và provider cụ thể mới có quyền dùng private key.
-- Yêu cầu FIPS/chính sách nội bộ bắt buộc một implementation đã được phê duyệt.
-- Bạn đang kiểm thử một provider cụ thể (tính tương thích, độ chính xác, hiệu năng hoặc cấu hình).
-- Giao thức phụ thuộc vào khả năng đặc thù được provider hỗ trợ rõ ràng.
+- The private key must stay in an **HSM/PKCS#11 token** and only a specific provider has permission to use the private key.
+- FIPS/internal policy requires an approved implementation.
+- You are testing a specific provider (compatibility, correctness, performance, or configuration).
+- The protocol depends on specialized capabilities explicitly supported by a provider.
 
-Khi cố định:
+When pinning:
 
-1. Xác định provider chính xác (theo tên đăng ký hoặc object được tạo từ cấu hình hợp lệ).
-2. Kiểm tra provider cung cấp **`Signature` đúng thuật toán**.
-3. Kiểm tra khóa cần dùng có được provider chấp nhận.
-4. Kiểm tra các thuộc tính bảo mật và capability thực tế ở môi trường triển khai.
-5. Xác minh tên provider **sau khởi tạo**, ghi log metadata phù hợp; không log private key.
-6. Thiết kế chính sách xử lý khi provider không khả dụng: **từ chối ký** hoặc chuyển sang provider khác **chỉ khi chính sách cho phép**. Không fallback ngầm làm mất bảo đảm HSM/FIPS.
+1. Identify the exact provider (by registered name or object created from valid configuration).
+2. Verify the provider supplies **`Signature` for the exact algorithm**.
+3. Verify the key to be used is accepted by the provider.
+4. Verify security attributes and actual capabilities in the deployment environment.
+5. Verify the provider name **after initialization** and log appropriate metadata; never log the private key.
+6. Design an explicit policy for when the provider is unavailable: **refuse to sign** or switch to another provider **only if policy permits**. Do not silently fall back in a way that breaks HSM/FIPS guarantees.
 
-### Vì sao fallback tùy tiện là rủi ro?
+### Why Is Arbitrary Fallback Risky?
 
-Giả sử hệ thống có chính sách “mọi chữ ký thanh toán phải dùng private key trong HSM”. Nếu provider HSM không khả dụng, tự động tạo cặp khóa mới trên phần mềm hoặc chuyển sang provider không được phê duyệt có thể **vi phạm ranh giới tin cậy**, dù `sign()` tạo ra một chữ ký hợp lệ về mặt toán học.
+Suppose a system has a policy: "every payment signature must use a private key inside the HSM." If the HSM provider is unavailable, automatically generating a new software key pair or switching to an unapproved provider can **violate the trust boundary**, even though `sign()` produces a mathematically valid signature.
 
-Ngược lại, nếu ứng dụng không bị ràng buộc provider, việc hard-code `"SunEC"` khiến hệ thống khó chạy trên JDK/vendor khác mà không đem lại giá trị nghiệp vụ. Lựa chọn thuật toán và chính sách provider cần được thiết kế **tách biệt**.
+Conversely, if the application has no provider constraint, hard-coding `"SunEC"` makes the system harder to run on other JDKs/vendors without delivering business value. Algorithm selection and provider policy should be designed **separately**.
 
-## 9. Lỗi chọn provider và ngoại lệ cần nhận diện
+## 9. Provider Selection Errors and Exceptions to Recognize
 
-Các lỗi từ `getInstance` khác với lỗi dùng khóa và chữ ký. Bảng sau nêu các trường hợp đáng học:
+Errors from `getInstance` differ from errors when using keys and signatures. The following table lists notable cases:
 
-| Thao tác | Tình huống | Ngoại lệ/kết quả điển hình | Cách xử lý |
+| Operation | Situation | Typical Exception/Result | How to Handle |
 | --- | --- | --- | --- |
-| `getInstance("UnknownAlgorithm")` | Không provider nào có thuật toán ấy | `NoSuchAlgorithmException` | Sửa tên thuật toán hoặc cấu hình provider |
-| `getInstance("Ed25519", "MissingProvider")` | Tên provider không được đăng ký | `NoSuchProviderException` | Kiểm tra `Security.getProvider(...)` và cấu hình deployment |
-| `getInstance("Ed25519", name)` | Provider đã đăng ký nhưng không hỗ trợ `Ed25519` | `NoSuchAlgorithmException` | Chọn provider có dịch vụ hoặc cấu hình đúng |
-| `getInstance("Ed25519", (Provider) null)` | Provider object `null` | `IllegalArgumentException` | Khởi tạo/kiểm tra object trước khi truyền |
-| `getInstance(null)` | Algorithm name `null` | `NullPointerException` | Bảo đảm thuật toán được cấu hình hợp lệ |
-| `initSign(privateKey)` | Key không được provider chấp nhận | `InvalidKeyException` | Dùng đúng loại khóa, provider/token phù hợp |
-| `initVerify(publicKey)` | Public key không hợp lệ hoặc không tương thích | `InvalidKeyException` | Kiểm tra nguồn key/thuật toán |
-| `sign()` hoặc `update(...)` trước khi khởi tạo | Engine sai trạng thái | `SignatureException` | Khởi tạo với `initSign` hoặc `initVerify` trước |
-| `verify(bytes)` | Bytes signature sai hoặc không khớp | `false` hoặc `SignatureException` theo dữ liệu/provider | Phân biệt chữ ký không hợp lệ với lỗi định dạng |
-| `Security.getProvider("SunEC")` | Không có tên provider ấy | Trả `null` | Không dereference nếu `null` |
+| `getInstance("UnknownAlgorithm")` | No provider has that algorithm | `NoSuchAlgorithmException` | Fix the algorithm name or provider configuration |
+| `getInstance("Ed25519", "MissingProvider")` | Provider name is not registered | `NoSuchProviderException` | Check `Security.getProvider(...)` and deployment configuration |
+| `getInstance("Ed25519", name)` | Provider is registered but does not support `Ed25519` | `NoSuchAlgorithmException` | Choose a provider that has the service or configure properly |
+| `getInstance("Ed25519", (Provider) null)` | Provider object is `null` | `IllegalArgumentException` | Initialize/validate the object before passing it |
+| `getInstance(null)` | Algorithm name is `null` | `NullPointerException` | Ensure the algorithm is validly configured |
+| `initSign(privateKey)` | Key is not accepted by the provider | `InvalidKeyException` | Use the right key type and suitable provider/token |
+| `initVerify(publicKey)` | Public key is invalid or incompatible | `InvalidKeyException` | Check key source/algorithm |
+| `sign()` or `update(...)` before initialization | Engine is in the wrong state | `SignatureException` | Initialize with `initSign` or `initVerify` first |
+| `verify(bytes)` | Signature bytes are wrong or do not match | `false` or `SignatureException` depending on data/provider | Distinguish an invalid signature from a format error |
+| `Security.getProvider("SunEC")` | No provider with that name | Returns `null` | Do not dereference if `null` |
 
-**Không đánh đồng:** `NoSuchAlgorithmException` là thiếu **implementation của thuật toán**, `NoSuchProviderException` là thiếu **provider có tên yêu cầu**, còn `InvalidKeyException` là **khóa không dùng được** trong thao tác cụ thể. Nếu `getInstance` thành công mà `initSign` thất bại, không nên vội kết luận “Java không hỗ trợ Ed25519”.
+**Do not conflate them:** `NoSuchAlgorithmException` means missing **algorithm implementation**, `NoSuchProviderException` means missing **provider with the requested name**, and `InvalidKeyException` means the **key cannot be used** in the specific operation. If `getInstance` succeeds and `initSign` fails, do not jump to the conclusion "Java does not support Ed25519."
 
-### Ví dụ phân biệt hai lỗi tên/provider
+### Example Distinguishing the Two Name/Provider Errors
 
-Các đoạn sau là snippet minh họa **cố tình yêu cầu tên không tồn tại**; đặt trong một phương thức có quyền xử lý checked exceptions:
+The following fragments are snippets illustrating **deliberately requesting non-existent names**; place them inside a method permitted to handle checked exceptions:
 
 ```java
 try {
@@ -600,32 +600,32 @@ try {
 }
 ```
 
-Ở một runtime không có provider nào mang tên huấn luyện và không có thuật toán tưởng tượng này, stdout:
+In a runtime that has neither a provider with the training name nor this fictional algorithm, stdout is:
 
 ```text
 missing provider
 missing algorithm
 ```
 
-Không sử dụng những tên cố tình sai trong ứng dụng thật. Chúng chỉ giúp xác định loại lỗi mà bạn cần bắt và ghi log.
+Do not use intentionally wrong names in real applications. They only help identify the error types you need to catch and log.
 
-### Khi `getProvider()` cho kết quả bạn không mong đợi
+### When `getProvider()` Returns an Unexpected Result
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Đã gọi overload nào? Có chỉ định tên/provider object không?
-2. Nếu tự chọn, đã gọi `getProvider` **trước `initSign`** hay sau?
-3. Provider có được đăng ký, đang hoạt động và có implementation cho algorithm không?
-4. Private key là khóa phần mềm thông thường hay khóa token không xuất được?
-5. Đã tái sử dụng `Signature` object từng khởi tạo với khóa/provider trước đó hay chưa?
-6. Runtime có thiết lập `jdk.security.provider.preferred`, thứ tự provider hoặc chính sách crypto riêng không?
-7. Có cơ chế provider selection ở tầng framework hoặc thư viện ngoài JCA không?
+1. Which overload was called? Was a provider name/object specified?
+2. If auto-selected, was `getProvider` called **before `initSign`** or after?
+3. Is the provider registered, active, and equipped with an implementation for the algorithm?
+4. Is the private key an ordinary software key or a non-exportable token key?
+5. Was a `Signature` object previously initialized with an earlier key/provider reused?
+6. Does the runtime set `jdk.security.provider.preferred`, provider ordering, or a custom crypto policy?
+7. Is there a provider selection mechanism at the framework layer or a library outside JCA?
 
-Đừng sửa thứ tự provider toàn JVM chỉ để “chữa” một lời gọi nếu bạn chưa hiểu hệ quả bảo mật của việc thay đổi đó.
+Do not alter the JVM-wide provider order just to "fix" one call if you do not understand the security consequences of that change.
 
-## 10. Đọc provider thực tế và bảo mật thông tin chẩn đoán
+## 10. Reading the Actual Provider and Securing Diagnostic Information
 
-Một mẫu ghi log an toàn sau khi đã khởi tạo:
+A safe logging pattern after initialization:
 
 ```java
 Signature s = Signature.getInstance("Ed25519");
@@ -638,31 +638,31 @@ System.out.println("algorithm=" + algorithm);
 System.out.println("provider=" + providerName);
 ```
 
-Đây là **snippet** với private key đã được chuẩn bị. Dòng `algorithm=Ed25519` là tên cố định theo yêu cầu; dòng `provider=...` **phụ thuộc runtime** và **không nên hard-code giá trị trong test dùng nhiều JDK**.
+This is a **snippet** with a prepared private key. The line `algorithm=Ed25519` is the fixed requested name; the line `provider=...` **depends on the runtime** and **should not have its value hard-coded in tests across multiple JDKs**.
 
-Thông tin có thể ghi log khi chẩn đoán:
+Information safe to log when diagnosing:
 
-- Thuật toán được yêu cầu và phiên bản giao thức.
-- Provider thực tế theo `getProvider().getName()` và, khi cần, `getVersionStr()`.
-- Trạng thái ký/xác minh và loại ngoại lệ (không tiết lộ thông điệp nhạy cảm).
-- Mã định danh key ID **không bí mật** theo chính sách hệ thống, nếu có.
+- The requested algorithm and protocol version.
+- The actual provider via `getProvider().getName()` and, when needed, `getVersionStr()`.
+- Signing/verification status and exception type (without leaking sensitive messages).
+- **Non-secret** key ID identifier per system policy, if applicable.
 
-**Không log:**
+**Do not log:**
 
-- Giá trị private key hoặc bytes từ `getEncoded()`.
-- Mật khẩu truy cập keystore/token, PIN HSM hoặc credential.
-- Toàn bộ payload giao dịch nhạy cảm chỉ để so sánh provider.
-- Tham số mật mã bí mật của provider hoặc thông tin không được phép công bố.
+- Private key values or bytes from `getEncoded()`.
+- Keystore/token access passwords, HSM PINs, or credentials.
+- Entire sensitive transaction payloads solely to compare providers.
+- Secret provider cryptographic parameters or information not permitted for disclosure.
 
-Provider name là **metadata** để chẩn đoán, không phải bằng chứng duy nhất rằng chữ ký tuân thủ một chính sách an toàn cụ thể. Cần kiểm tra thêm nguồn khóa, chính sách provider, cấu hình và quy trình vận hành.
+The provider name is diagnostic **metadata**, not sole proof that a signature complies with a specific security policy. You must also verify the key source, provider policy, configuration, and operational procedures.
 
-## 11. Provider và vòng đời khóa: những sự khác biệt dễ bỏ sót
+## 11. Provider and Key Lifecycle: Subtle Differences Easy to Miss
 
-### 11.1. Cặp khóa và signature engine có thể từ hai provider khác nhau
+### 11.1. Key Pair and Signature Engine Can Come from Different Providers
 
-`KeyPairGenerator.getInstance("Ed25519")` và `Signature.getInstance("Ed25519")` là **hai lần chọn engine độc lập**. Trong JDK thông thường, sự tương thích giữa key implementation và signature provider được thiết kế để làm việc với nhau. Nhưng trong HSM, key object có thể không thể xuất và chỉ một provider mới chấp nhận nó.
+`KeyPairGenerator.getInstance("Ed25519")` and `Signature.getInstance("Ed25519")` are **two independent engine selections**. In standard JDKs, interoperability between the key implementation and the signature provider is designed to work together. However, in an HSM, the key object may be non-exportable and only one provider will accept it.
 
-Nếu đã chọn provider rõ ràng khi tạo khóa:
+If you explicitly chose a provider when generating keys:
 
 ```java
 KeyPairGenerator generator =
@@ -670,153 +670,153 @@ KeyPairGenerator generator =
 Signature signer = Signature.getInstance("Ed25519", provider);
 ```
 
-Hai snippet này giả định object `provider` đã được cấu hình và thực sự hỗ trợ cả hai dịch vụ. Việc cùng provider giúp nhất quán cấu hình nhưng **không thay thế kiểm tra chính sách và khả năng dùng khóa**.
+These two snippets assume the `provider` object is configured and genuinely supports both services. Using the same provider aids configuration consistency, but **does not replace policy checks and key usability verification**.
 
-### 11.2. Public key không bắt buộc phải dùng cùng provider với signer
+### 11.2. The Public Key Does Not Have to Use the Same Provider as the Signer
 
-Chữ ký số được thiết kế để bên nhận có thể xác minh bằng **cùng thuật toán chuẩn và public key tương ứng**, không nhất thiết cùng máy hay cùng provider. Khả năng tương tác thực tế còn phụ thuộc:
+Digital signatures are designed so a recipient can verify using the **same standard algorithm and corresponding public key**, without necessarily being on the same machine or using the same provider. Practical interoperability also depends on:
 
-- Algorithm và tham số phù hợp (`Ed25519` hoặc `Ed448`).
-- Cách serialize/deserialize public key (ví dụ `X.509 SubjectPublicKeyInfo` nếu provider hỗ trợ).
-- Bytes message chính xác mà hai phía đã ký và xác minh.
-- Định dạng chữ ký theo quy tắc thuật toán.
-- Kiểu public key và các kiểm tra đầu vào mà provider xác minh hỗ trợ.
+- Matching algorithm and parameters (`Ed25519` or `Ed448`).
+- How the public key is serialized/deserialized (for example, `X.509 SubjectPublicKeyInfo` if supported by the provider).
+- The exact message bytes that both sides signed and verified.
+- Signature format per the algorithm rules.
+- Public key type and input checks supported by the verifying provider.
 
-Không tự cho rằng cứ có `PublicKey` là mọi provider đều chấp nhận; kiểm tra `initVerify` trong môi trường thật. **Không** export private key chỉ để verifier dễ sử dụng: public key là đủ để xác minh.
+Do not assume that having any `PublicKey` means every provider accepts it; test `initVerify` in the real environment. **Do not** export a private key just to make things convenient for the verifier: the public key is sufficient for verification.
 
-### 11.3. Không đổi provider để làm mất lỗi chữ ký sai
+### 11.3. Do Not Switch Providers to Make Invalid Signature Errors Disappear
 
-Nếu `verify` trả `false`, trước khi quy lỗi cho provider nên kiểm tra:
+If `verify` returns `false`, before blaming the provider, check:
 
-1. Public key có đúng cặp với private key đã ký không?
-2. Bên ký và bên xác minh có dùng cùng variant Ed25519/Ed448 không?
-3. Message có giống **từng byte** không (charset, newline, dấu cách, JSON serialization)?
-4. Bytes chữ ký có bị sửa khi qua Base64/HTTP/JSON không?
-5. Public key đã được xác thực nguồn chưa?
+1. Does the public key match the private key that signed?
+2. Did signer and verifier use the same Ed25519/Ed448 variant?
+3. Are the message bytes **byte-for-byte** identical (charset, newlines, spaces, JSON serialization)?
+4. Were the signature bytes altered while passing through Base64/HTTP/JSON?
+5. Has the public key's origin been authenticated?
 
-Chuyển provider không làm chữ ký cho **message bị sửa** trở thành hợp lệ, và không phải cách bỏ qua việc xác thực khóa công khai.
+Switching providers will not make a signature over a **modified message** valid, and it is not a way to bypass public key authentication.
 
-### 11.4. Không tái sử dụng `Signature` instance bừa bãi giữa các luồng
+### 11.4. Do Not Recklessly Reuse a `Signature` Instance Across Threads
 
-`Signature` giữ trạng thái nội bộ: chế độ ký/xác minh, key, dữ liệu từ `update` và tham số thuật toán. Đừng chia sẻ một instance mutable cho nhiều luồng nếu không có hợp đồng và cơ chế đồng bộ phù hợp. Thông thường, tạo **instance riêng theo thao tác/yêu cầu** giúp dễ quản lý trạng thái và provider.
+`Signature` holds internal state: signing/verification mode, key, data from `update`, and algorithm parameters. Do not share a single mutable instance across multiple threads without an appropriate contract and synchronization mechanism. Typically, creating a **separate instance per operation/request** makes state and provider management easier.
 
-Sau `sign()` hoặc `verify()`, trạng thái message của engine được reset theo hợp đồng API, nhưng không biến đối tượng thành nơi lưu nhiều luồng dùng chung tùy ý. Khi cần đổi key/provider, khởi tạo instance mới rõ ràng thường an toàn, dễ đọc hơn.
+After `sign()` or `verify()`, the engine's message state is reset per the API contract, but do not turn the object into an arbitrarily shared multi-threaded resource. When you need to change keys/providers, explicitly instantiating a new engine is usually safer and more readable.
 
-## 12. Quy trình lựa chọn provider dành cho dự án thực tế
+## 12. Provider Selection Workflow for Production Projects
 
-Dưới đây là một quy trình ngắn nhưng chặt chẽ:
+Below is a concise yet rigorous workflow:
 
-1. **Chốt thuật toán ở cấp giao thức:** ví dụ ký dữ liệu vận hành bằng `Ed25519`. Đừng để tên thuật toán lấy tùy ý từ đầu vào không tin cậy.
-2. **Xác định nơi giữ private key:** keystore phần mềm, HSM hoặc KMS có hỗ trợ Ed25519; đây là đầu vào quan trọng quyết định provider.
-3. **Chọn chính sách provider:** nếu không có yêu cầu cụ thể, để JCA tự chọn; nếu có policy, cấu hình provider được chấp thuận và dùng overload tương ứng.
-4. **Kiểm tra service:** sử dụng `Security.getProviders()`, `Provider.getService(...)` hoặc danh sách thuật toán của provider; không chỉ nhìn tên.
-5. **Khởi tạo bằng khóa thật:** thử `initSign(privateKey)`/`initVerify(publicKey)` để xác định khả năng sử dụng thực tế.
-6. **Đọc provider đã được chọn sau khởi tạo:** `signature.getProvider()`. Đối với cơ chế trì hoãn, thao tác này tránh ép lựa chọn quá sớm.
-7. **Kiểm tra round-trip:** ký message bytes và verify bằng public key tương ứng; thử sửa một byte và xác nhận phép kiểm tra từ chối.
-8. **Áp dụng chính sách lỗi rõ ràng:** thiếu provider/HSM hay khóa không hợp lệ phải **từ chối xử lý**, không silently fallback sang một khóa không được phê duyệt.
-9. **Kiểm thử trên đúng runtime triển khai:** JDK vendor/version, hệ điều hành, module, cấu hình provider, token, certificate/keystore và chính sách bảo mật.
-10. **Theo dõi thay đổi môi trường:** thêm/xóa provider hoặc đổi thứ tự/priority có thể thay implementation được chọn dù mã Java không đổi.
+1. **Lock the algorithm at the protocol level:** for example, sign operational data with `Ed25519`. Do not let the algorithm name be taken arbitrarily from untrusted input.
+2. **Identify where the private key lives:** software keystore, HSM, or KMS supporting Ed25519; this is a key input that determines the provider.
+3. **Choose the provider policy:** if there is no specific requirement, let JCA choose automatically; if a policy exists, configure the approved provider and use the corresponding overload.
+4. **Check the service:** use `Security.getProviders()`, `Provider.getService(...)`, or the provider's algorithm list; do not look at the name alone.
+5. **Initialize with the real key:** test `initSign(privateKey)`/`initVerify(publicKey)` to determine actual usability.
+6. **Read the selected provider after initialization:** `signature.getProvider()`. With delayed selection, this avoids forcing selection too early.
+7. **Test round-trip:** sign message bytes and verify with the corresponding public key; try modifying one byte and confirm the check rejects it.
+8. **Apply an explicit failure policy:** missing provider/HSM or invalid key must **refuse processing**, never silently fall back to an unapproved key.
+9. **Test on the exact deployment runtime:** JDK vendor/version, operating system, modules, provider configuration, tokens, certificates/keystores, and security policies.
+10. **Monitor environment changes:** adding/removing providers or changing order/priority can alter the selected implementation even if Java code does not change.
 
-### Ma trận ra quyết định
+### Decision Matrix
 
-| Bối cảnh | Cách gọi gợi ý | Lý do |
+| Context | Suggested Call | Rationale |
 | --- | --- | --- |
-| Dịch vụ Java thông thường, không yêu cầu provider cụ thể | `Signature.getInstance("Ed25519")` | Ít phụ thuộc vào vendor, cho JCA tự tìm implementation |
-| JDK Oracle/OpenJDK trong bài thực hành nhằm thử `SunEC` | `Signature.getInstance("Ed25519", "SunEC")` | Chỉ rõ implementation để minh họa |
-| Provider cấu hình riêng trả về `Provider` object | `Signature.getInstance("Ed25519", provider)` | Dùng đúng object được cấu hình, không đòi object nằm trong registry |
-| Private key không xuất được trong token/HSM cụ thể | Chọn provider/token tương thích theo chính sách HSM | Bảo toàn ranh giới khóa và capability |
-| Ứng dụng cần tương thích giữa nhiều runtime | Giữ thuật toán `Ed25519` làm hợp đồng, test key/serialization | Không phụ thuộc tên provider nếu không cần |
-| Runtime không có Ed25519 | Cấu hình/cài provider hiện hành có hỗ trợ hoặc điều chỉnh môi trường được phê duyệt | Không tùy tiện chuyển thuật toán hoặc khóa để “chạy được” |
+| Ordinary Java service with no specific provider requirement | `Signature.getInstance("Ed25519")` | Less vendor coupling; lets JCA find an implementation |
+| Oracle/OpenJDK in a lab exercise specifically testing `SunEC` | `Signature.getInstance("Ed25519", "SunEC")` | Explicitly names the implementation for demonstration |
+| Custom-configured provider returning a `Provider` object | `Signature.getInstance("Ed25519", provider)` | Uses the exact configured object without requiring registry membership |
+| Non-exportable private key in a specific token/HSM | Select compatible provider/token per HSM policy | Preserves key boundary and capabilities |
+| Application needing portability across multiple runtimes | Keep `Ed25519` algorithm as the contract; test keys/serialization | Avoids unnecessary provider-name coupling |
+| Runtime lacks Ed25519 | Configure/install a supported modern provider or adjust approved environment | Do not arbitrarily switch algorithms or keys just to "make it run" |
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Tại sao sai | Sửa thế nào |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Gọi `Signature.getInstance("SunEC")` | `SunEC` là provider, không phải signature algorithm | Dùng `getInstance("Ed25519", "SunEC")` nếu cần chỉ định provider |
-| Hard-code `SunEC` cho mọi JDK | Tên/provider không được Java SE bảo đảm trên mọi runtime | Dùng chọn tự động, hoặc kiểm tra provider và cấu hình rõ |
-| Gọi `getProvider()` trước `initSign` rồi ngạc nhiên khi HSM key bị từ chối | Có thể cố định provider sớm, mất delayed selection | Khởi tạo bằng khóa trước, hỏi provider sau |
-| Cho rằng provider đầu trong `Security.getProviders()` luôn là provider thực tế | Có preferred property và lựa chọn trì hoãn | Đọc provider của instance đã khởi tạo |
-| `getInstance` thành công là chắc chắn ký được | Provider có thuật toán nhưng có thể không dùng được private key | Gọi `initSign` và kiểm thử thật |
-| Cố định provider nhưng mong nó fallback | Overload có provider không làm lựa chọn tự động sang provider khác | Tự xử lý policy fallback, hoặc dùng overload không provider |
-| Dùng `EdDSA` rồi ngầm giả định luôn là Ed25519 | Tên family không chốt biến thể trong mọi provider/cấu hình | Chọn `Ed25519` hoặc `Ed448` theo protocol |
-| Trộn Ed448 key với `Signature("Ed25519")` | Thuật toán/key không khớp | Dùng cùng biến thể EdDSA |
-| Nhầm `NoSuchProviderException` với `NoSuchAlgorithmException` | Một lỗi thiếu provider theo tên, một lỗi thiếu algorithm implementation | Chẩn đoán theo overload và ngoại lệ |
-| Gọi `getAlgorithm()` để in tên provider | Trả algorithm name, không phải provider name | `getProvider().getName()` |
-| Tự đăng ký provider không được tin cậy vào registry toàn JVM | Thay phạm vi trust và lựa chọn mật mã của nhiều thành phần | Quản lý provider qua cấu hình/kiểm định thích hợp |
-| Tự xuất HSM private key để phần mềm ký | Phá khả năng giữ khóa không xuất được | Giữ private key trong token và dùng provider hỗ trợ |
-| Xem `verify=true` là bằng chứng nhận dạng/ủy quyền hoàn chỉnh | Chỉ chứng minh tương quan chữ ký với public key đã chọn | Xác thực nguồn public key, kiểm tra quyền và chống replay |
-| Bỏ qua chính xác bytes của message | Thay newline, encoding hoặc serialization làm đổi message | Ký và verify cùng byte sequence đã quy định |
+| Calling `Signature.getInstance("SunEC")` | `SunEC` is a provider, not a signature algorithm | Use `getInstance("Ed25519", "SunEC")` if pinning the provider |
+| Hard-coding `SunEC` across all JDKs | Provider names are not guaranteed by Java SE across every runtime | Use automatic selection, or check the provider and configure explicitly |
+| Calling `getProvider()` before `initSign` and being surprised when an HSM key is rejected | May pin the provider early, losing delayed selection | Initialize with the key first, query the provider afterward |
+| Assuming the first provider in `Security.getProviders()` is always the actual provider | Preferred properties and delayed selection exist | Read the provider from the initialized instance |
+| Thinking `getInstance` succeeding guarantees signing will work | Provider may have the algorithm but still be unable to use the private key | Call `initSign` and run real tests |
+| Pinning a provider while expecting automatic fallback | Overloads taking a provider do not fall back to another provider | Handle fallback explicitly per policy, or use the no-provider overload |
+| Using `EdDSA` and implicitly assuming it is always Ed25519 | The family name does not pin the variant across all providers/configs | Choose `Ed25519` or `Ed448` per protocol |
+| Mixing an Ed448 key with `Signature("Ed25519")` | Algorithm/key mismatch | Use the same EdDSA variant |
+| Confusing `NoSuchProviderException` with `NoSuchAlgorithmException` | One is a missing named provider; the other is a missing algorithm implementation | Diagnose by overload and exception type |
+| Calling `getAlgorithm()` to print the provider name | Returns the algorithm name, not the provider name | Use `getProvider().getName()` |
+| Registering an untrusted provider in the JVM-wide registry | Alters the trust scope and crypto choices of many components | Manage providers via proper configuration/vetting |
+| Exporting an HSM private key so software can sign | Breaks non-exportable key protection | Keep the private key in the token and use a supporting provider |
+| Treating `verify=true` as complete identity/authorization proof | Only proves correlation between the signature and the chosen public key | Authenticate public key origin, check permissions, and prevent replay |
+| Ignoring exact message bytes | Changing newlines, encoding, or serialization changes the message | Sign and verify the exact specified byte sequence |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**Bài 1.** Phân loại các thành phần trong lời gọi:
+**Exercise 1.** Classify the components in the call:
 
 ```java
 Signature s = Signature.getInstance("Ed25519", "SunEC");
 ```
 
-**Đáp án:** `Signature` là engine class; `"Ed25519"` là algorithm name; `"SunEC"` là tên provider cần **đăng ký** trong runtime. Nếu provider không đăng ký, có thể nhận `NoSuchProviderException`.
+**Answer:** `Signature` is the engine class; `"Ed25519"` is the algorithm name; `"SunEC"` is the provider name that must be **registered** in the runtime. If the provider is not registered, `NoSuchProviderException` may be thrown.
 
-**Bài 2.** Bạn muốn deploy cùng chương trình trên nhiều JDK mà không bắt buộc provider cụ thể. Chọn overload nào?
+**Exercise 2.** You want to deploy the same program across multiple JDKs without forcing a specific provider. Which overload should you choose?
 
-**Đáp án:** `Signature.getInstance("Ed25519")`, sau đó `initSign(privateKey)` hoặc `initVerify(publicKey)` đúng ngữ cảnh. Đọc `getProvider()` sau khởi tạo nếu cần chẩn đoán.
+**Answer:** `Signature.getInstance("Ed25519")`, followed by `initSign(privateKey)` or `initVerify(publicKey)` as appropriate. Read `getProvider()` after initialization if diagnostics are needed.
 
-**Bài 3.** Khi nào `Signature.getInstance("Ed25519", Provider p)` có thể dùng provider chưa được đăng ký?
+**Exercise 3.** When can `Signature.getInstance("Ed25519", Provider p)` use a provider that is not registered?
 
-**Đáp án:** Overload nhận **`Provider` object** không yêu cầu object ấy nằm trong registry. Nhưng chính object vẫn phải cung cấp dịch vụ `Signature` cho thuật toán và tương thích với key thực tế.
+**Answer:** The overload taking a **`Provider` object** does not require that object to be in the registry. However, the object itself must still provide a `Signature` service for the algorithm and be compatible with the actual key.
 
-**Bài 4.** Vì sao `getProvider()` trả một tên trước `initSign` không phải cách tốt nhất để xác minh lựa chọn provider cho HSM private key?
+**Exercise 4.** Why is calling `getProvider()` before `initSign` not the best way to verify provider selection for an HSM private key?
 
-**Đáp án:** JDK Reference Implementation có delayed selection dựa trên key. Gọi `getProvider` quá sớm có thể chốt provider trước khi engine nhìn khóa. Khởi tạo trước rồi hỏi provider sau.
+**Answer:** The JDK Reference Implementation has key-based delayed selection. Calling `getProvider` too early can lock in a provider before the engine inspects the key. Initialize first, then query the provider afterward.
 
-**Bài 5.** `Security.getProvider("SunEC") == null` nói lên điều gì?
+**Exercise 5.** What does `Security.getProvider("SunEC") == null` tell you?
 
-**Đáp án:** Không có provider được **đăng ký dưới tên `SunEC`** trong runtime đó. Nó không tự chứng minh mọi Ed25519 implementation đều vắng mặt; có thể có provider khác hỗ trợ.
+**Answer:** No provider is **registered under the name `SunEC`** in that runtime. It does not by itself prove every Ed25519 implementation is absent; another provider might support it.
 
-**Bài 6.** `Signature.getInstance("Ed25519", "NonExisting")` báo lỗi gì nếu tên chưa đăng ký?
+**Exercise 6.** What error does `Signature.getInstance("Ed25519", "NonExisting")` report if the name is not registered?
 
-**Đáp án:** `NoSuchProviderException`. Nếu tên provider có tồn tại nhưng provider không hỗ trợ `Ed25519`, lỗi đúng là `NoSuchAlgorithmException`.
+**Answer:** `NoSuchProviderException`. If the provider name exists but the provider does not support `Ed25519`, the proper error is `NoSuchAlgorithmException`.
 
-**Bài 7.** Một provider có dịch vụ `Signature.Ed25519`. Có thể khẳng định nó luôn dùng được private key của HSM bất kỳ không?
+**Exercise 7.** A provider has a `Signature.Ed25519` service. Can you assert it can always use any HSM private key?
 
-**Đáp án:** Không. Dịch vụ hỗ trợ algorithm là điều kiện cần nhưng key/token có thể bị ràng buộc provider/capability. Phải kiểm tra bằng `initSign` với key thật.
+**Answer:** No. Algorithm service support is a necessary condition, but keys/tokens can be bound to specific providers/capabilities. You must test with `initSign` using the real key.
 
-**Bài 8.** Cặp khóa được tạo bằng `KeyPairGenerator.getInstance("Ed25519")`. Provider của generator có bắt buộc là provider của `Signature.getInstance("Ed25519")` không?
+**Exercise 8.** A key pair is generated with `KeyPairGenerator.getInstance("Ed25519")`. Must the generator's provider be the same as the provider of `Signature.getInstance("Ed25519")`?
 
-**Đáp án:** Không. Hai engine lựa chọn implementation độc lập; chúng thường tương thích trong JDK thông thường nhưng không thể coi đó là định luật cho mọi HSM/third-party provider.
+**Answer:** No. The two engines select implementations independently; they are usually compatible in standard JDKs, but that cannot be treated as a universal law for every HSM/third-party provider.
 
-**Bài 9.** Phép verify một message đã thay đổi trả `false`. Nên đổi sang một provider khác để nó trả `true` không?
+**Exercise 9.** Verifying a modified message returns `false`. Should you switch to a different provider so it returns `true`?
 
-**Đáp án:** Không. Phải kiểm tra message bytes, public key và signature đã dùng. Một provider đúng chuẩn phải từ chối chữ ký không khớp message/key.
+**Answer:** No. You must inspect the message bytes, public key, and signature used. A compliant provider must reject a signature that does not match the message/key.
 
-**Bài 10.** Một hệ thống dùng `Ed25519` nhưng muốn đổi sang `Ed448`. Chỉ sửa chuỗi truyền vào `Signature.getInstance` có đủ không?
+**Exercise 10.** A system uses `Ed25519` and wants to switch to `Ed448`. Is changing only the string passed to `Signature.getInstance` enough?
 
-**Đáp án:** Không. Cần đổi cả cặp khóa/serialization, định dạng chữ ký, lựa chọn KeyPairGenerator/KeyFactory, hợp đồng protocol, public key phân phối cho verifier và thử nghiệm tương thích.
+**Answer:** No. You must also update key pairs/serialization, signature format expectations, `KeyPairGenerator`/`KeyFactory` selection, the protocol contract, public keys distributed to verifiers, and compatibility tests.
 
-### Checklist kiến thức
+### Knowledge Checklist
 
-- [ ] Tôi phân biệt **algorithm**, **JCA engine** và **security provider**.
-- [ ] Tôi biết ba overload của `Signature.getInstance` và khi nào nên dùng mỗi dạng.
-- [ ] Tôi xác định chính xác `Ed25519`/`Ed448` theo hợp đồng, không phụ thuộc mặc định của `EdDSA`.
-- [ ] Tôi biết khám phá provider qua `Security.getProviders` và `Provider.getService`.
-- [ ] Tôi không giả định `SunEC` hiện diện trong mọi JDK.
-- [ ] Tôi biết cơ chế delayed provider selection trong JDK Reference Implementation và rủi ro gọi `getProvider` quá sớm.
-- [ ] Tôi đọc provider **sau initSign/initVerify** khi cần quan sát implementation được sử dụng.
-- [ ] Tôi biết `KeyPairGenerator` và `Signature` là các engine có lựa chọn provider riêng.
-- [ ] Tôi không trộn private/public key hoặc hai biến thể EdDSA.
-- [ ] Tôi phân biệt `NoSuchAlgorithmException`, `NoSuchProviderException` và `InvalidKeyException`.
-- [ ] Tôi có thể chạy ví dụ chọn tự động và ví dụ cố định `SunEC` với stdout dự kiến.
-- [ ] Tôi biết cách xử lý không khả dụng provider/HSM theo **chính sách bảo mật**, không fallback ngầm.
+- [ ] I distinguish **algorithm**, **JCA engine**, and **security provider**.
+- [ ] I know the three overloads of `Signature.getInstance` and when to use each.
+- [ ] I specify `Ed25519`/`Ed448` explicitly per contract rather than relying on `EdDSA` defaults.
+- [ ] I know how to discover providers via `Security.getProviders` and `Provider.getService`.
+- [ ] I do not assume `SunEC` is present in every JDK.
+- [ ] I understand delayed provider selection in the JDK Reference Implementation and the risk of calling `getProvider` too early.
+- [ ] I read the provider **after `initSign`/`initVerify`** when observing which implementation was used.
+- [ ] I know `KeyPairGenerator` and `Signature` are engines with separate provider selection.
+- [ ] I do not mix private/public keys or the two EdDSA variants.
+- [ ] I distinguish `NoSuchAlgorithmException`, `NoSuchProviderException`, and `InvalidKeyException`.
+- [ ] I can run both the automatic-selection example and the pinned-`SunEC` example with expected stdout.
+- [ ] I know how to handle provider/HSM unavailability according to **security policy**, without silent fallback.
 
-## Tài liệu chính thức, còn áp dụng
+## Official, Currently Applicable References
 
-1. [Java SE 25 — `java.security.Signature`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): ba overload `getInstance`, `getProvider`, `initSign`, `initVerify`, `sign`, `verify` và các ngoại lệ.
-2. [Java SE 25 — `java.security.Security`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Security.html): quản lý và truy vấn providers, `getProviders`/`getProvider`.
-3. [Java SE 25 — `java.security.Provider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Provider.html): danh mục services và `getService`.
-4. [Java SE 25 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): tên `Ed25519`, `Ed448`, `EdDSA` của `Signature` và `KeyPairGenerator`.
-5. [Oracle JDK 25 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html): các dịch vụ EdDSA do `SunEC` cung cấp trong Oracle/OpenJDK.
-6. [Oracle JDK 25 — PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/25/security/pkcs11-reference-guide1.html): **delayed provider selection**, khả năng khóa token không xuất được và lưu ý `getProvider` sau khởi tạo.
-7. [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): cơ chế EdDSA đã được đưa vào Java 15.
-8. [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): đặc tả Ed25519 và Ed448.
+1. [Java SE 25 — `java.security.Signature`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html): the three `getInstance` overloads, `getProvider`, `initSign`, `initVerify`, `sign`, `verify`, and exceptions.
+2. [Java SE 25 — `java.security.Security`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Security.html): managing and querying providers, `getProviders`/`getProvider`.
+3. [Java SE 25 — `java.security.Provider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Provider.html): service catalog and `getService`.
+4. [Java SE 25 — Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): `Ed25519`, `Ed448`, and `EdDSA` names for `Signature` and `KeyPairGenerator`.
+5. [Oracle JDK 25 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html): EdDSA services provided by `SunEC` in Oracle/OpenJDK.
+6. [Oracle JDK 25 — PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/25/security/pkcs11-reference-guide1.html): **delayed provider selection**, non-exportable token key capabilities, and notes on calling `getProvider` after initialization.
+7. [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): EdDSA mechanism introduced in Java 15.
+8. [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): Ed25519 and Ed448 specification.
 
-**Kết luận:** `Signature.getInstance("Ed25519")` nêu **thuật toán cần dùng**; provider là **implementation** được JCA chọn hoặc do ứng dụng chỉ định. Với ứng dụng thông thường, để JCA lựa chọn và kiểm tra `getProvider()` **sau khi khởi tạo bằng khóa** là cách ít phụ thuộc môi trường. Chỉ cố định provider bằng tên hoặc object khi có yêu cầu rõ ràng về khóa, HSM, kiểm định hoặc vận hành; dù `getInstance` thành công, vẫn phải kiểm tra sự tương thích của khóa và xác minh chữ ký trên **cùng message bytes**.
+**Conclusion:** `Signature.getInstance("Ed25519")` specifies **the algorithm to use**; the provider is the **implementation** selected by JCA or specified by the application. For ordinary applications, letting JCA choose and checking `getProvider()` **after initializing with the key** is the least environment-coupled approach. Pin a provider by name or object only when there is a clear key, HSM, compliance, or operational requirement; even when `getInstance` succeeds, you must still verify key compatibility and verify signatures over the **exact same message bytes**.

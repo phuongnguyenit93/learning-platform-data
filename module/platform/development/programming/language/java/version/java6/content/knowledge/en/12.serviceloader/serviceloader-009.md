@@ -1,56 +1,56 @@
-# ServiceLoader: Phạm vi class loader và vòng đời nhà cung cấp
+# ServiceLoader: ClassLoader Scope and Provider Lifecycle
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-`java.util.ServiceLoader<S>` là cơ chế phát hiện và sử dụng các **service provider** (lớp hoặc factory cung cấp implementation của một service). Thay vì gắn chặt ứng dụng với tên class triển khai, code chỉ cần biết hợp đồng của service, chẳng hạn `Greeting` hoặc `Codec`. Khi chạy, `ServiceLoader` tìm những provider được khai báo cho service đó trong phạm vi thích hợp.
+`java.util.ServiceLoader<S>` is the mechanism for discovering and using **service providers** (classes or factories providing implementations of a service). Instead of coupling an application to implementation class names, code only needs to know the service contract, such as `Greeting` or `Codec`. At runtime, `ServiceLoader` locates providers declared for that service within the appropriate scope.
 
-Hai câu hỏi rất quan trọng khi dùng cơ chế này trong hệ thống plugin, server, nhiều ứng dụng chung JVM hoặc JPMS (Java Platform Module System):
+Two critical questions when using this mechanism in plugin systems, servers, multi-application JVMs, or JPMS (Java Platform Module System):
 
-1. **Phạm vi tìm kiếm:** provider nào được nhìn thấy, phụ thuộc vào `ClassLoader` hoặc `ModuleLayer` nào?
-2. **Vòng đời provider:** provider được tạo lúc nào, được cache ở đâu, `reload()` thực sự thay đổi điều gì, và ai phải dọn tài nguyên?
+1. **Search scope:** which providers are visible, depending on which `ClassLoader` or `ModuleLayer`?
+2. **Provider lifecycle:** when are providers instantiated, where are they cached, what does `reload()` actually change, and who must clean up resources?
 
-Kiến thức dưới đây áp dụng cho Java hiện đại (Java **17+**). Phần Java 9+ module system và `ServiceLoader.stream()` cũng được dùng vì đây là API hiện hành. Không cần cơ chế extension directory `jre/lib/ext` đã lỗi thời để hiểu `ServiceLoader`.
+The concepts below apply to modern Java (Java **17+**). Java 9+ module system features and `ServiceLoader.stream()` are also covered as current APIs. You do not need the obsolete `jre/lib/ext` extension directory mechanism to understand `ServiceLoader`.
 
-## 2. Phân biệt ba đối tượng thường bị gọi chung là “loader”
+## 2. Distinguishing three objects often loosely called "loaders"
 
-| Thành phần | Vai trò | Có cache instance provider? |
+| Component | Role | Caches provider instances? |
 | --- | --- | --- |
-| `ClassLoader` | Định nghĩa lớp Java, tìm tài nguyên như `META-INF/services/...`, quyết định visibility/identity của class | Không phải cache provider của `ServiceLoader` |
-| `ModuleLayer` | Tập các named module đã được giải quyết và gán class loader; tạo phạm vi tìm provider theo module | Không phải instance cache của `ServiceLoader` |
-| `ServiceLoader<S>` | Dựa vào phạm vi đã chọn để tìm provider, rồi tạo/cache provider theo nhu cầu | **Có**, thuộc về từng đối tượng `ServiceLoader` |
+| `ClassLoader` | Defines Java classes, locates resources like `META-INF/services/...`, determines class visibility/identity | Not `ServiceLoader`'s provider cache |
+| `ModuleLayer` | Set of resolved named modules mapped to class loaders; defines modular provider lookup scope | Not `ServiceLoader`'s instance cache |
+| `ServiceLoader<S>` | Uses the chosen scope to locate providers, then creates/caches providers on demand | **Yes**, per `ServiceLoader` object |
 
-**Phạm vi tìm kiếm ≠ phạm vi cache.** Hai đối tượng `ServiceLoader<Greeting>` cùng sử dụng một `ClassLoader` có thể nhìn thấy cùng danh sách provider, nhưng cache riêng và có thể tạo **hai instance provider khác nhau**. Ngược lại, thay thread context class loader sau khi tạo một `ServiceLoader` không tự chuyển phạm vi tìm kiếm của đối tượng đã tạo.
+**Search scope ≠ cache scope.** Two `ServiceLoader<Greeting>` objects using the same `ClassLoader` see the same list of providers, yet maintain separate caches and can instantiate **two distinct provider instances**. Conversely, changing the thread context class loader after creating a `ServiceLoader` does not automatically switch the search scope of the already-created loader.
 
-Về **class identity**, một kiểu Java không chỉ được nhận diện bằng tên đầy đủ: trong JVM, định nghĩa class còn gắn với **class loader đã định nghĩa class**. Hai bản `com.example.spi.Greeting` cùng tên do hai class loader khác nhau định nghĩa có thể là hai kiểu khác nhau. Provider nhìn thấy được trên class path vẫn phải tương thích với đúng `Class<Greeting>` mà consumer truyền cho `ServiceLoader`. Vì vậy, trong kiến trúc plugin, service API thường được chia sẻ qua parent/class loader chung, còn class triển khai có thể được nạp bởi loader riêng.
+Regarding **class identity**, a Java type is not identified by its fully qualified name alone: inside the JVM, a class definition is paired with **the class loader that defined it**. Two copies of `com.example.spi.Greeting` with the same name defined by two different class loaders can be two distinct types. A provider visible on the classpath must still be compatible with the exact `Class<Greeting>` passed to `ServiceLoader` by the consumer. Therefore, in plugin architectures, the service API is typically shared via a common/parent class loader, while implementation classes can be loaded by dedicated loaders.
 
-## 3. Các cách chọn phạm vi provider
+## 3. Ways to choose provider scope
 
-### 3.1. `ServiceLoader.load(Service.class)`: dùng thread context class loader (TCCL)
+### 3.1. `ServiceLoader.load(Service.class)`: using the thread context class loader (TCCL)
 
-Lời gọi tiện lợi:
+The convenience call:
 
 ~~~java
 ServiceLoader<Greeting> services = ServiceLoader.load(Greeting.class);
 ~~~
 
-Tương đương về phạm vi với:
+is equivalent in scope to:
 
 ~~~java
 ClassLoader context = Thread.currentThread().getContextClassLoader();
 ServiceLoader<Greeting> services = ServiceLoader.load(Greeting.class, context);
 ~~~
 
-Hai đoạn trên là **minh họa** khi `Greeting` đã được khai báo. TCCL là class loader gắn với thread thực thi **tại thời điểm gọi `load`**. Nó có thể khác loader đã định nghĩa lớp consumer; ví dụ framework/server có thể gán TCCL phù hợp cho ứng dụng đang xử lý.
+Both snippets are **illustrative** assuming `Greeting` is already declared. The TCCL is the class loader attached to the executing thread **at the moment `load` is called**. It can differ from the loader that defined the consumer class; for example, a framework or server may assign an application-specific TCCL for the active request.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Trên những thread có TCCL khác nhau, cùng `ServiceLoader.load(Greeting.class)` có thể tìm ra tập provider khác nhau.
-- Đối tượng `ServiceLoader` được tạo dựa vào loader đã chọn lúc gọi `load`. Nếu thread đổi TCCL sau đó, `reload()` vẫn dùng phạm vi cũ; để tìm theo TCCL mới, hãy tạo **ServiceLoader mới**.
-- Không cache một `ServiceLoader` tạo bằng overload này ở phạm vi **toàn JVM** nếu có nhiều ứng dụng/tenant với TCCL khác nhau. Oracle cảnh báo cả nguy cơ chọn nhầm provider và giữ tham chiếu làm rò rỉ class loader.
+- On threads with different TCCLs, the same `ServiceLoader.load(Greeting.class)` call can discover different sets of providers.
+- The `ServiceLoader` object is bound to the loader chosen when `load` was called. If the thread later changes its TCCL, `reload()` still uses the old scope; to search under the new TCCL, create a **new ServiceLoader**.
+- Do not cache a `ServiceLoader` created with this overload at **JVM-wide** scope when multiple applications/tenants with different TCCLs coexist. Oracle warns against both selecting the wrong provider and holding references that leak class loaders.
 
-Nếu chủ động thay TCCL trong code tích hợp, cần **khôi phục loader cũ trong `finally`** sau tác vụ để tránh làm bẩn thread được tái sử dụng. Trong môi trường executor hoặc async, đừng giả định worker thread luôn có TCCL giống thread gửi tác vụ.
+If integration code actively swaps TCCL, **restore the previous loader in a `finally` block** afterward to avoid polluting a reused thread. In executor or async environments, never assume worker threads automatically share the submitting thread's TCCL.
 
-### 3.2. `ServiceLoader.load(Service.class, classLoader)`: chọn explicit ClassLoader
+### 3.2. `ServiceLoader.load(Service.class, classLoader)`: choosing an explicit ClassLoader
 
 ~~~java
 ClassLoader scope = Greeting.class.getClassLoader();
@@ -58,39 +58,39 @@ ServiceLoader<Greeting> services =
         ServiceLoader.load(Greeting.class, scope);
 ~~~
 
-Đoạn minh họa này không phụ thuộc TCCL. Một plugin host có thể truyền loader dành cho plugin cụ thể để tìm provider. Nhưng phạm vi không đơn giản là “chỉ class trong đúng loader đó”:
+This illustrative snippet does not depend on TCCL. A plugin host can pass a loader dedicated to a specific plugin to find providers. However, the scope is not simply "only classes inside that exact loader":
 
-- Với **classpath/unnamed module**, `ServiceLoader` tìm các file `META-INF/services/<binary-name-of-service>` thông qua `ClassLoader.getResources` và tải tên provider được liệt kê. Provider class phải nhìn thấy được và phải assignable sang service type mà caller yêu cầu.
-- Với **named module**, `ServiceLoader` tìm cả provider được khai báo trong các module gắn với loader, parent loader và (theo quy tắc JPMS) các module cùng module layer mà các loader đó tham gia. Một layer dùng nhiều class loader có thể đóng góp provider từ các loader khác trong **cùng layer**.
-- Thứ tự discovery phụ thuộc quy tắc của API và nguồn resource/module; **không dùng thứ tự tình cờ để biểu thị mức ưu tiên nghiệp vụ**.
+- For **classpath/unnamed modules**, `ServiceLoader` locates `META-INF/services/<binary-name-of-service>` files via `ClassLoader.getResources` and loads listed provider names. Provider classes must be visible and assignable to the service type requested by the caller.
+- For **named modules**, `ServiceLoader` also finds providers declared in modules associated with the loader, parent loaders, and (per JPMS rules) modules in the same module layer that those loaders participate in. A layer spanning multiple class loaders can contribute providers from other loaders in **that same layer**.
+- Discovery order follows API rules and resource/module sources; **never use incidental order to represent business priority**.
 
-Lưu ý: overload nhận `null` cho tham số class loader có quy tắc fallback riêng tới system class loader (hoặc bootstrap nếu cần), không phải cú pháp để yêu cầu “không tìm provider”. Trong ví dụ và ứng dụng thật, nên truyền loader có chủ ý.
+Note: the overload accepts `null` for the class loader parameter with its own fallback to the system class loader (or bootstrap if needed); it is not syntax for "find no providers." In examples and real applications, pass an intentional loader.
 
-### 3.3. `ServiceLoader.load(ModuleLayer, Service.class)`: chọn lớp module
+### 3.3. `ServiceLoader.load(ModuleLayer, Service.class)`: choosing a module layer
 
 ~~~java
 ServiceLoader<Greeting> services =
         ServiceLoader.load(ModuleLayer.boot(), Greeting.class);
 ~~~
 
-Đoạn trên là ví dụ API độc lập về **cách chọn layer**, chưa cung cấp một provider cụ thể. Overload `load(layer, service)`:
+This snippet is a standalone API example of **selecting a layer**, without providing a concrete provider yet. The `load(layer, service)` overload:
 
-- Tìm provider trong **named modules** của layer chỉ định và các **ancestor layers** của nó.
-- **Không tìm** provider từ unnamed modules/classpath chỉ vì chúng tồn tại trong cùng JVM.
-- Có thể có nhiều class loader trong một layer; đây là truy vấn theo **cấu trúc module**, khác với việc đơn thuần duyệt một cây class loader.
-- Không bảo đảm thứ tự tuyệt đối giữa các module cùng layer. Nếu cần lựa chọn theo tính năng/ưu tiên, dùng thông tin mà service/provider tự công bố.
+- Finds providers in **named modules** of the specified layer and its **ancestor layers**.
+- **Does not find** providers from unnamed modules/classpath merely because they exist in the same JVM.
+- A single layer may involve multiple class loaders; this is a query across **module structure**, distinct from simply walking a class loader tree.
+- Guarantees no absolute order across modules in the same layer. When selecting by capability or priority, use information published by the service/provider itself.
 
-Với code consumer trong **explicit named module**, `module-info.java` phải khai báo `uses` cho service; module chứa service phải đọc được (`requires` nếu cần). Module provider khai báo `provides ... with ...`. Ví dụ các **đoạn khai báo minh họa**, mỗi đoạn thuộc một tệp `module-info.java` khác nhau:
+For consumer code inside an **explicit named module**, `module-info.java` must declare `uses` for the service; the module containing the service must be readable (`requires` if needed). The provider module declares `provides ... with ...`. Illustrative **declaration snippets**, each belonging to a different `module-info.java` file:
 
 ~~~java
-// Module API: com.example.spi
+// API module: com.example.spi
 module com.example.spi {
     exports com.example.spi;
 }
 ~~~
 
 ~~~java
-// Module consumer: com.example.app
+// Consumer module: com.example.app
 module com.example.app {
     requires com.example.spi;
     uses com.example.spi.Greeting;
@@ -98,7 +98,7 @@ module com.example.app {
 ~~~
 
 ~~~java
-// Module provider: com.example.greeting.english
+// Provider module: com.example.greeting.english
 module com.example.greeting.english {
     requires com.example.spi;
     provides com.example.spi.Greeting
@@ -106,71 +106,71 @@ module com.example.greeting.english {
 }
 ~~~
 
-Các đoạn module descriptor này minh họa contract nhưng **chưa phải dự án chạy độc lập**, vì chưa có source `Greeting` và `EnglishGreeting` tương ứng. Trong named module, provider có thể được tạo bằng **public no-args constructor** hoặc, nếu áp dụng, public static no-args `provider()` trả về service type. Với provider cấu hình trên **classpath** qua `META-INF/services`, triển khai kiểu provider class public và public no-args constructor như ví dụ ở phần 5.
+These module descriptors illustrate the contract, yet are **not a standalone runnable project** since the `Greeting` and `EnglishGreeting` sources are omitted. In a named module, a provider can be instantiated via a **public no-args constructor** or, where applicable, a public static no-args `provider()` returning the service type. For providers configured on the **classpath** via `META-INF/services`, implement a public provider class with a public no-args constructor as in the Section 5 example.
 
-### 3.4. `loadInstalled` có vai trò khác
+### 3.4. `loadInstalled` serves a different purpose
 
-`ServiceLoader.loadInstalled(Service.class)` trong Java hiện đại dùng **platform class loader** (tương đương truyền `ClassLoader.getPlatformClassLoader()`). Nó thường **không thấy** provider thông thường trên application classpath/module path. Không dùng nó như cách mặc định tìm plugin của ứng dụng; cũng không áp dụng hướng dẫn cũ về thư mục `jre/lib/ext` đã bị loại bỏ.
+`ServiceLoader.loadInstalled(Service.class)` in modern Java uses the **platform class loader** (equivalent to passing `ClassLoader.getPlatformClassLoader()`). It normally **does not see** ordinary providers on the application classpath/module path. Do not use it as the default way to find application plugins, and do not follow outdated advice about the removed `jre/lib/ext` directory.
 
-## 4. Vòng đời: discover → instantiate → cache → reload
+## 4. Lifecycle: discover → instantiate → cache → reload
 
-### 4.1. Tạo đối tượng loader chưa đồng nghĩa tạo provider
+### 4.1. Creating a loader object does not instantiate providers
 
 ~~~text
 ServiceLoader.load(...)
-    │ tạo đối tượng ServiceLoader cho scope đã chọn
+    │ creates a ServiceLoader object for the chosen scope
     ▼
 iterator() / stream()
-    │ tìm provider theo nhu cầu
-    ├─ iterator.next() → tạo instance provider (nếu chưa cache)
-    │                   → cache instance trong ServiceLoader
-    └─ stream() → duyệt các Provider<S> metadata theo nhu cầu
-                  → Provider.get() khi thật sự cần instance
+    │ discovers providers on demand
+    ├─ iterator.next() → instantiates provider (if not cached)
+    │                   → caches instance in ServiceLoader
+    └─ stream() → traverses Provider<S> metadata on demand
+                  → Provider.get() when an instance is actually needed
     ▼
-lặp lại iterator() trên cùng ServiceLoader
-    → dùng lại instance provider đã được cache
+repeating iterator() on the same ServiceLoader
+    → reuses cached provider instances
     ▼
 reload()
-    → xóa cache của ServiceLoader đó
-    → vòng lặp sau tìm/tạo lại theo scope ban đầu
+    → clears that ServiceLoader's cache
+    → next loop re-discovers/re-instantiates within the original scope
 ~~~
 
-`ServiceLoader.load(...)` tạo đối tượng phục vụ discovery; constructor của provider **thường chưa được gọi ngay**. Với `iterator()`, việc tìm/khởi tạo diễn ra khi iterator được tiêu thụ: các provider đã cache được trả trước, provider chưa có được tạo theo nhu cầu.
+`ServiceLoader.load(...)` creates an object for discovery; provider constructors are **usually not invoked immediately**. With `iterator()`, lookup/instantiation happens as the iterator is consumed: cached providers are yielded first, and uncached ones are instantiated on demand.
 
-Điểm khác giữa hai đường dùng:
+Difference between the two access paths:
 
-- `iterator()` trả các **instance `S`**. Đối tượng `ServiceLoader` lưu cache provider instance đã tạo; gọi `iterator()` lần nữa trên **cùng** loader sẽ gặp lại instance đã cache.
-- `stream()` (Java 9+) trả `ServiceLoader.Provider<S>`, cho phép xem `type()`/lọc provider trước khi gọi `get()` để lấy instance. Đừng nhầm cache các entry/descriptor của stream với cam kết rằng mọi lần `Provider.get()` đều phải trả cùng object. Nếu ứng dụng cần lifecycle singleton, hãy quản lý lifecycle riêng theo hợp đồng của nó.
+- `iterator()` yields **`S` instances**. The `ServiceLoader` object caches created provider instances; calling `iterator()` again on the **same** loader returns cached instances.
+- `stream()` (Java 9+) returns `ServiceLoader.Provider<S>`, allowing you to inspect `type()` or filter providers before calling `get()` to obtain an instance. Do not confuse stream entry/descriptor caching with a promise that every `Provider.get()` call must return the exact same object. If the application needs singleton semantics, manage the lifecycle explicitly per its contract.
 
-### 4.2. `reload()` làm gì?
+### 4.2. What does `reload()` do?
 
 ~~~java
 services.reload();
 ~~~
 
-`reload()` **xóa cache provider** của **đúng đối tượng `ServiceLoader` đang gọi**. Lần lặp hoặc stream sau sẽ lại tìm các provider và khởi tạo khi cần. Với kiểu provider có public constructor trả instance mới như ví dụ phần 5, sau `reload` sẽ có instance mới.
+`reload()` **clears the provider cache** of **that exact `ServiceLoader` object**. The next iteration or stream pass re-discovers providers and instantiates them when needed. For a provider with a public constructor returning a fresh instance like the Section 5 example, a new instance is created after `reload`.
 
-`reload()` **không** tự động:
+`reload()` does **not** automatically:
 
-- đóng tài nguyên/`close()` của instance provider cũ;
-- thu hồi các tham chiếu provider mà caller đang giữ;
-- thay class loader/TCCL/module layer mà đối tượng `ServiceLoader` đã chọn;
-- unload class, thay bytecode, cài JAR mới hay xây module layer mới;
-- đồng bộ cache của những `ServiceLoader` khác.
+- close resources/`close()` old provider instances;
+- revoke provider references already held by callers;
+- change the class loader/TCCL/module layer bound to that `ServiceLoader` object;
+- unload classes, replace bytecode, install new JARs, or build new module layers;
+- synchronize caches of other `ServiceLoader` instances.
 
-Nếu ứng dụng thay đổi tập provider động, `reload` chỉ phát huy trong giới hạn provider hiện **có thể được scope class loader/module layer đó phát hiện**. Thường cần cấu hình loader/layer mới phù hợp khi plugin mới không nằm trong scope cũ.
+If an application updates providers dynamically, `reload` only helps to the extent providers are **currently discoverable by that class loader/module layer scope**. Typically a new loader/layer must be configured when new plugins fall outside the old scope.
 
-**Không dùng iterator/stream cũ sau `reload()`.** API yêu cầu loại bỏ chúng; chúng có thể ném `ConcurrentModificationException` khi sử dụng tiếp. Tạo iterator/stream mới sau khi reload.
+**Do not use old iterators/streams after `reload()`.** The API requires discarding them; continuing to use them can throw `ConcurrentModificationException`. Create a new iterator/stream after reloading.
 
-### 4.3. Instance có vòng đời riêng với cache
+### 4.3. Instance lifecycle is separate from the cache
 
-Một provider có thể mở kết nối, thread pool hoặc file handle khi được tạo. `ServiceLoader` chỉ lo **tìm, tạo, giữ cache**; bản thân nó **không cung cấp lifecycle `start/stop/close` thống nhất cho provider**. Nếu service có tài nguyên, thiết kế một contract riêng, ví dụ interface mở rộng `AutoCloseable`, và để component sở hữu provider gọi `close()` khi ngừng dùng.
+A provider may open connections, thread pools, or file handles when instantiated. `ServiceLoader` only handles **discovering, creating, and caching**; it **provides no unified `start/stop/close` lifecycle for providers**. If a service holds resources, design an explicit contract—such as an interface extending `AutoCloseable`—and have the component owning the provider call `close()` when retiring it.
 
-Không giả định việc `reload()` đã giải phóng tài nguyên. Một instance cũ vẫn có thể hoạt động nếu caller còn giữ tham chiếu. Vì mỗi `ServiceLoader` có cache riêng, hai loader nhìn cùng provider class có thể sở hữu **hai instance riêng biệt**, trừ khi chính provider factory chủ động dùng shared instance; API không tự đảm bảo singleton toàn JVM.
+Do not assume `reload()` freed resources. An old instance can remain active if callers retain references. Since each `ServiceLoader` has its own cache, two loaders seeing the same provider class can hold **two distinct instances**, unless the provider factory explicitly returns a shared instance; the API does not automatically enforce a JVM-wide singleton.
 
-## 5. Ví dụ Java 17+ có thể chạy: quan sát cache và vòng đời
+## 5. Runnable Java 17+ example: observing caching and lifecycle
 
-Ví dụ sử dụng **classpath SPI** để chạy bằng JDK mà không cần hệ thống module riêng. Tạo bốn tệp ở đúng cấu trúc:
+This example uses **classpath SPI** to run with the JDK without requiring a separate module setup. Create four files in the exact layout:
 
 ~~~text
 spi-demo/
@@ -182,7 +182,7 @@ spi-demo/
         └── Greeting
 ~~~
 
-**Tệp `Greeting.java`:**
+**File `Greeting.java`:**
 
 ~~~java
 public interface Greeting {
@@ -190,7 +190,7 @@ public interface Greeting {
 }
 ~~~
 
-**Tệp `HelloProvider.java`:**
+**File `HelloProvider.java`:**
 
 ~~~java
 public final class HelloProvider implements Greeting {
@@ -213,15 +213,15 @@ public final class HelloProvider implements Greeting {
 }
 ~~~
 
-**Tệp `META-INF/services/Greeting`** phải chứa đúng một dòng, là binary name của provider. Với ví dụ dùng default package này, tên là:
+**File `META-INF/services/Greeting`** must contain exactly one line, the binary name of the provider. For this default-package example, that name is:
 
 ~~~text
 HelloProvider
 ~~~
 
-Trong dự án thực tế dùng package, tên file phải là **fully qualified binary name của service**, còn mỗi dòng là **binary name của provider**; ví dụ `META-INF/services/com.example.spi.Greeting` chứa `com.example.provider.EnglishGreeting`. File provider-configuration phải có encoding **UTF-8**. Không dùng `module-info.java` trong ví dụ classpath này.
+In real projects using packages, the file name must be the **fully qualified binary name of the service**, while each line is the **binary name of a provider**; e.g., `META-INF/services/com.example.spi.Greeting` containing `com.example.provider.EnglishGreeting`. Provider-configuration files must use **UTF-8** encoding. Do not use `module-info.java` in this classpath example.
 
-**Tệp `Demo.java`:**
+**File `Demo.java`:**
 
 ~~~java
 import java.util.ServiceLoader;
@@ -254,14 +254,14 @@ public final class Demo {
 }
 ~~~
 
-Tại thư mục `spi-demo` (có `META-INF` trực tiếp bên dưới), chạy:
+In the `spi-demo` directory (with `META-INF` directly inside), run:
 
 ~~~bash
 javac Greeting.java HelloProvider.java Demo.java
 java -cp . Demo
 ~~~
 
-Stdout dự kiến **chính xác** khi chỉ có một provider được khai báo trong tệp cấu hình trên và chạy từ thư mục mẫu:
+Expected **exact** stdout when only one provider is declared in the configuration file above and run from the sample directory:
 
 ~~~text
 after load: 0
@@ -275,58 +275,58 @@ constructor #3
 separate cache: true
 ~~~
 
-**Diễn giải từng mốc:**
+**Interpreting each milestone:**
 
-1. Dòng `after load: 0` chứng tỏ tạo `ServiceLoader` không kích hoạt constructor provider.
-2. `iterator().next()` lần đầu tạo `HelloProvider #1`. Lần kế tiếp trên **cùng** `ServiceLoader` trả instance đó (`same cached: true`).
-3. Sau `services.reload()`, lần `next()` tiếp theo tạo `HelloProvider #2`; object `first` vẫn tồn tại và vẫn có thể được gọi.
-4. Tạo đối tượng `ServiceLoader` thứ hai cùng `scope` tạo cache khác, vì thế xuất hiện constructor `#3`. Cùng ClassLoader **không đồng nghĩa cùng provider instance**.
+1. `after load: 0` proves creating a `ServiceLoader` does not trigger the provider constructor.
+2. The first `iterator().next()` creates `HelloProvider #1`. The next call on the **same** `ServiceLoader` returns that instance (`same cached: true`).
+3. After `services.reload()`, the next `next()` creates `HelloProvider #2`; the `first` object still exists and can still be invoked.
+4. Creating a second `ServiceLoader` with the same `scope` creates a separate cache, hence `constructor #3`. Same ClassLoader **does not mean same provider instance**.
 
-**Đầu ra có chủ ý phụ thuộc cấu hình thử nghiệm.** Nếu bạn thêm provider khác hoặc chạy từ classpath chứa file `META-INF/services/Greeting` khác, `iterator().next()` có thể chọn provider khác; khi đó không dùng stdout trên để suy ra thứ tự discovery. Ví dụ bảo đảm tính xác định bằng cách giữ duy nhất cấu hình provider trong thư mục chạy.
+**The output intentionally depends on the test configuration.** If you add another provider or run with a classpath containing a different `META-INF/services/Greeting` file, `iterator().next()` may select a different provider; in that case do not use the stdout above to infer discovery order. The example ensures determinism by keeping only one provider configuration in the working directory.
 
-## 6. Khi tích hợp plugin, phải thiết kế ranh giới vòng đời
+## 6. Designing lifecycle boundaries when integrating plugins
 
-### Phạm vi theo ứng dụng/plugin
+### Scoping per application/plugin
 
-- **Chọn loader/layer theo ngữ cảnh dùng thực tế.** Nếu plugin tách classloader, host nên kiểm soát chỗ khởi tạo `ServiceLoader.load(service, pluginLoader)` hoặc `load(pluginLayer, service)`. Đừng để một `ServiceLoader` global phục vụ lẫn các ứng dụng với scope khác nhau.
-- **Chia sẻ service API phù hợp.** Nếu host và plugin tạo hai bản class `Greeting` độc lập, provider có thể không cast/assign được sang service type của host dù có cùng tên. Ưu tiên để phần API service được nhìn thấy qua loader chung.
-- **Xác định ai sở hữu provider.** Chỉ component có quyền dừng provider và bỏ các reference cần thiết mới nên quản lý lifecycle/close. Nếu có cache hoặc thread pool gắn với provider, phải có kế hoạch giải phóng.
-- **Đừng xem `reload` như hot swap.** Muốn triển khai bản plugin mới cần chiến lược cập nhật classloader/module layer và tham chiếu tới provider cũ; `reload` chỉ reset cache `ServiceLoader`.
-- **Không cache provider/ServiceLoader vô thời hạn** ở singleton toàn JVM khi plugin có thể unload. Reference từ singleton, thread, static holder hoặc cache có thể giữ classloader/plugin không được GC.
+- **Choose loaders/layers per actual usage context.** If plugins have separate class loaders, the host should control where `ServiceLoader.load(service, pluginLoader)` or `load(pluginLayer, service)` is called. Never let a single global `ServiceLoader` serve mixed applications with different scopes.
+- **Share the service API properly.** If host and plugin create two independent copies of the `Greeting` class, the provider may fail to cast/assign to the host's service type despite matching names. Ensure the service API is visible via a shared loader.
+- **Define provider ownership.** Only the component authorized to stop a provider and drop references should manage lifecycle/`close`. If caches or thread pools are tied to a provider, plan their release.
+- **Do not treat `reload` as hot-swap.** Deploying new plugin versions requires a strategy to update class loaders/module layers and references to old providers; `reload` only resets `ServiceLoader`'s cache.
+- **Do not cache providers/ServiceLoaders indefinitely** in a JVM-wide singleton when plugins can be unloaded. References from singletons, threads, static holders, or caches can pin class loaders/plugins and prevent GC.
 
-### Threading và lỗi
+### Threading and errors
 
-- `ServiceLoader` **không thread-safe**. Đừng cho nhiều thread đồng thời gọi `iterator()`, `stream()`, `findFirst()` hoặc `reload()` trên cùng instance mà không có cơ chế đồng bộ phù hợp. Nếu cần song song, thiết kế lifecycle access hoặc loader riêng.
-- Thread safety của **provider instance** là hợp đồng riêng của provider, không tự có vì được `ServiceLoader` khởi tạo hoặc cache.
-- Việc tìm/đọc cấu hình/tạo provider có thể lỗi **khi duyệt**, không chỉ khi gọi `load()`. `ServiceConfigurationError` có thể xuất hiện từ `iterator().hasNext()/next()`, `stream()` khi xử lý, hoặc `Provider.get()`. Nó là **`Error`**, nên xử lý có chủ đích tại ranh giới plugin thay vì bắt mọi `Exception` rồi bỏ qua.
-- Nếu ứng dụng cần chọn provider theo chất lượng, khả năng, version hay ưu tiên, hãy định nghĩa tiêu chí trong service metadata/contract. Không tin rằng `findFirst()` luôn trả implementation “mặc định” ở mọi môi trường.
+- `ServiceLoader` is **not thread-safe**. Do not let multiple threads concurrently call `iterator()`, `stream()`, `findFirst()`, or `reload()` on the same instance without proper synchronization. If parallelism is needed, synchronize lifecycle access or use separate loaders.
+- Thread safety of a **provider instance** is the provider's own contract, not something automatically granted by being instantiated or cached by `ServiceLoader`.
+- Locating/reading config/instantiating providers can fail **during iteration**, not just at `load()`. `ServiceConfigurationError` can come from `iterator().hasNext()/next()`, `stream()` consumption, or `Provider.get()`. Because it is an **`Error`**, handle it purposefully at the plugin boundary instead of catching `Exception` and ignoring it.
+- If the application must select providers by quality, capability, version, or priority, define criteria in service metadata/contracts. Do not assume `findFirst()` always returns a "default" implementation in every environment.
 
-## 7. Lỗi phổ biến và cách nhận diện
+## 7. Common errors and how to identify them
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra phù hợp |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| Không tìm thấy provider trên classpath | Sai tên `META-INF/services`, thiếu resource khi đóng gói, classloader không nhìn thấy JAR | Kiểm tra tên resource, nội dung UTF-8 và classloader được truyền |
-| Có provider nhưng `ServiceConfigurationError` | Class không load được, sai service type, constructor không hợp lệ, provider method thất bại | Xem root cause và stack trace lúc iterator/stream chạy; xác minh service class identity |
-| Dùng TCCL một thread thấy provider, thread khác không | Hai thread có context loader khác nhau | In/quan sát `getContextClassLoader()` ở thời điểm gọi `load` |
-| `reload()` nhưng vẫn không có plugin mới | Provider/JAR không nằm trong scope hiện tại | Kiểm tra classloader/module layer; có thể cần loader/layer mới |
-| Sau `reload()` còn thấy kết nối cũ | Provider cũ vẫn được caller giữ; `reload` không close | Xác định owner và gọi shutdown/close theo contract |
-| Plugin không unload và bộ nhớ tăng | Cache/global reference/thread giữ classloader/provider | Kiểm tra reference graph, giới hạn scope cache và cleanup |
-| Kết quả `findFirst()` thay đổi theo runtime | Không có thứ tự ưu tiên nghiệp vụ được bảo đảm | Chọn theo metadata/rule rõ ràng |
+| No classpath provider found | Wrong `META-INF/services` name, resource missing in packaging, class loader cannot see JAR | Check resource name, UTF-8 content, and passed class loader |
+| Provider exists, yet `ServiceConfigurationError` | Class cannot be loaded, wrong service type, invalid constructor, provider method failed | Inspect root cause and stack trace during iterator/stream execution; verify service class identity |
+| TCCL sees provider on one thread, not on another | Two threads have different context loaders | Print/inspect `getContextClassLoader()` at the moment `load` is called |
+| Called `reload()` yet new plugin still missing | Provider/JAR is outside current scope | Check class loader/module layer; a new loader/layer may be needed |
+| Old connections remain after `reload()` | Old provider is still held by caller; `reload` does not close | Identify owner and invoke shutdown/close per contract |
+| Plugin does not unload and memory grows | Caches/global references/threads retain class loader/provider | Inspect reference graph, bound cache scope, and clean up |
+| `findFirst()` result varies across runtimes | No business priority order is guaranteed | Select using explicit metadata/rules |
 
-## 8. Tự kiểm tra
+## 8. Self-check
 
-1. **Hai `ServiceLoader` cùng tham số `ClassLoader` có bắt buộc dùng chung instance provider?** Không; mỗi `ServiceLoader` quản lý cache riêng.
-2. **Tại sao đổi TCCL trên một thread rồi gọi `reload` ở loader cũ không đổi provider scope?** Vì đối tượng loader đã giữ scope được chọn khi tạo.
-3. **Có thể dùng `load(layer, service)` để tìm provider trong `META-INF/services` trên unnamed module không?** Không; overload này tìm provider từ named modules của layer và ancestors.
-4. **`reload()` có gọi `close()`/`shutdown()` không?** Không; chủ sở hữu provider phải tự thực hiện.
-5. **`stream().filter(p -> ...p.type()...)` có bắt buộc tạo instance trước khi filter?** Không; có thể xem metadata/type trước, rồi mới gọi `Provider.get()`.
-6. **Có nên dùng chung một `ServiceLoader` cho nhiều thread không đồng bộ?** Không; `ServiceLoader` không thread-safe.
-7. **Cùng tên class nhưng khác defining classloader có luôn tương thích kiểu?** Không; cần cùng định nghĩa service API hoặc quan hệ classloader đúng.
+1. **Must two `ServiceLoader`s with the same `ClassLoader` argument share provider instances?** No; each `ServiceLoader` manages its own cache.
+2. **Why does changing TCCL on a thread and calling `reload` on an old loader not change its provider scope?** Because the loader object captured the scope chosen at creation time.
+3. **Can `load(layer, service)` find providers in `META-INF/services` on an unnamed module?** No; that overload searches named modules in the layer and its ancestors.
+4. **Does `reload()` call `close()`/`shutdown()`?** No; the provider's owner must do that explicitly.
+5. **Must `stream().filter(p -> ...p.type()...)` create instances before filtering?** No; metadata/type can be inspected first, calling `Provider.get()` afterward.
+6. **Should one `ServiceLoader` be shared across multiple threads without synchronization?** No; `ServiceLoader` is not thread-safe.
+7. **Are classes with the same name but different defining class loaders always type-compatible?** No; they need the same service API definition or proper class loader delegation.
 
-## 9. Tài liệu API chính thức (đang áp dụng)
+## 9. Official API documentation (currently applicable)
 
-- [Java SE 25 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): overload theo classloader/layer, provider discovery, caching, reload và concurrency.
-- [Java SE 25 — `ServiceLoader.Provider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.Provider.html): xem `type()` và gọi `get()` khi cần instance.
-- [Java SE 25 — `ModuleLayer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): phạm vi các named module và class loader gắn với layer.
+- [Java SE 25 — `ServiceLoader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): class loader/layer overloads, provider discovery, caching, reload, and concurrency.
+- [Java SE 25 — `ServiceLoader.Provider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.Provider.html): inspecting `type()` and calling `get()` when an instance is needed.
+- [Java SE 25 — `ModuleLayer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): scope of named modules and class loaders attached to a layer.
 
-Nhớ ba lớp ranh giới: **ClassLoader/ModuleLayer quyết định chỗ tìm provider; ServiceLoader quản lý cache per-instance; ứng dụng quản lý vòng đời tài nguyên của provider.**
+Remember the three boundary layers: **ClassLoader/ModuleLayer determines where providers are searched; ServiceLoader manages the per-instance cache; the application manages provider resource lifecycles.**

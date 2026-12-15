@@ -1,40 +1,40 @@
-# Annotation processor kiểm tra bất biến, sinh mã và tài nguyên
+# Annotation Processor for Invariant Checking, Code Generation, and Resource Emission
 
-## 1. Tổng quan bài thực hành
+## 1. Practice Overview
 
-Trong một dự án Java lớn, có những quy tắc nên được kiểm tra **ngay lúc biên dịch** thay vì đợi chương trình chạy. Ví dụ: model đã đánh dấu là hợp đồng immutable-style phải có khai báo phù hợp; mỗi hợp đồng cần một `id` đúng quy ước, một `version` hợp lệ; các model hợp lệ phải có source metadata và resource file nhất quán. Khi số lớp tăng lên, kiểm tra thủ công dễ sai, còn kiểm tra bằng runtime reflection quá muộn đối với một số lỗi.
+In a large Java project, certain rules should be verified **at compile time** rather than waiting until runtime. For example: a model marked as an immutable-style contract must have the proper declaration; each contract needs a well-formed `id` and a valid `version`; valid models must emit consistent metadata source code and resource files. As class counts grow, manual checks become error-prone, while runtime reflection catches some errors too late.
 
-**Annotation processing** giải quyết một phần bài toán: `javac` chạy một `Processor` trên các declarations được biểu diễn bằng `Element`/`TypeMirror`, phát ra compile-time diagnostics và dùng `Filer` tạo thêm Java source hoặc resources. API `javax.annotation.processing` và `javax.lang.model` có từ **Java 6** và vẫn được Java SE 26 duy trì. Chúng thuộc module `java.compiler`, không phải APIs legacy đã bị thay thế.
+**Annotation processing** solves part of this problem: `javac` runs a `Processor` over declarations represented by `Element`/`TypeMirror`, emits compile-time diagnostics, and uses `Filer` to generate additional Java sources or resources. The `javax.annotation.processing` and `javax.lang.model` APIs have existed since **Java 6** and remain maintained in Java SE 26. They reside in the `java.compiler` module and are not obsolete legacy APIs.
 
-Bài này xây một processor hoàn chỉnh tên `CheckedModelProcessor` để xử lý `@CheckedModel`:
+This lesson builds a complete processor named `CheckedModelProcessor` to handle `@CheckedModel`:
 
-- **Kiểm tra bất biến cấu trúc:** top-level `public final class`; `id` lowercase kebab-case có 3–32 ký tự; `version > 0`; ít nhất một instance field; mọi instance field `private final`; không cho array fields theo policy minh họa.
-- **Kiểm tra hợp đồng:** không để hai model cùng `id` trong **một invocation** của processor.
-- **Sinh Java source:** với `PurchaseOrder`, tạo `PurchaseOrderContract.java` chứa `MODEL`, `ID`, `VERSION`, `FIELDS`.
-- **Sinh tài nguyên:** tạo `META-INF/contracts/com.example.model.PurchaseOrder.properties` dưới class output.
-- **Kiểm thử dương:** biên dịch hai model hợp lệ, compiler tự build generated sources; một chương trình runtime đọc cả generated class và resource, đối chiếu metadata.
-- **Kiểm thử âm:** compiler từ chối model sai với mã CM002–CM006, phát hiện ID trùng bằng CM008, kiểm tra `-proc:none` không sinh output.
-- **Kiểm thử vòng xử lý:** nhìn thấy ba rounds trên javac: source đầu vào → generated Java sources → final round.
+- **Structural invariant checks:** top-level `public final class`; lowercase kebab-case `id` of 3–32 characters; `version > 0`; at least one instance field; all instance fields `private final`; array fields disallowed under this demo policy.
+- **Contract checks:** prevent two models from sharing the same `id` within **one invocation** of the processor.
+- **Java source generation:** for `PurchaseOrder`, generate `PurchaseOrderContract.java` containing `MODEL`, `ID`, `VERSION`, and `FIELDS`.
+- **Resource generation:** generate `META-INF/contracts/com.example.model.PurchaseOrder.properties` under class output.
+- **Positive tests:** compile two valid models, let the compiler compile the generated sources automatically, and have a runtime program load both the generated class and resource and compare their metadata.
+- **Negative tests:** compiler rejects invalid models with codes `CM002`–`CM006`, catches duplicate IDs with `CM008`, and verifies `-proc:none` emits no output.
+- **Processing rounds check:** observe three rounds on `javac`: initial input sources → generated Java sources → final round.
 
-**Lưu ý về “bất biến”:** các quy tắc trên kiểm tra *khai báo tĩnh* chứ **không chứng minh deep immutability**. Một `private final List<String>` vẫn có thể trỏ tới list mutable. Các bất biến như `amountCents >= 0` vẫn phải được kiểm tra bằng constructor/factory và runtime tests. Processor không thực thi các constructor trong thời gian biên dịch.
+**Note on "immutability":** these rules verify *static declarations*, which **does not prove deep immutability**. A `private final List<String>` can still point to a mutable list. Business invariants such as `amountCents >= 0` must still be enforced by constructors/factories and runtime tests. The processor does not execute constructors at compile time.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa annotation với `@Target(TYPE)`, `@Retention(SOURCE)` và members hợp lệ.
-2. Implement `AbstractProcessor.process`, `@SupportedAnnotationTypes`, `@SupportedSourceVersion`.
-3. Dùng `RoundEnvironment.getElementsAnnotatedWith` để lấy đúng elements qua các rounds.
-4. Dùng `TypeElement`, `ElementKind`, `NestingKind`, `Modifier`, `TypeKind` để kiểm tra cấu trúc.
-5. Gọi `processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ..., element)`, khiến javac fail với diagnostics gắn source.
-6. Gọi `Filer.createSourceFile` để tạo Java source, `Filer.createResource` để tạo metadata resource.
-7. Hiểu vai trò `StandardLocation.CLASS_OUTPUT`, `SOURCE_OUTPUT`, `-d`, `-s` và `originatingElements`.
-8. Chặn duplicate file creation xuyên rounds bằng state của processor.
-9. Biết Java source mới sẽ được compiler xem ở round sau, resource không trở thành annotated source.
-10. Cấu hình `-processor`, `-processorpath` tường minh, nhất là vì **JDK 23+** không còn tự động chạy processors từ classpath khi không có cấu hình phù hợp.
-11. Phân biệt `-proc:none`, `-proc:only` và `-proc:full`.
-12. Thiết kế positive, negative, duplicate-ID, no-processing và clean-build tests.
-13. Hiểu giới hạn compile-time validation, incremental builds, module builds và bảo mật processor dependencies.
+1. Define an annotation with `@Target(TYPE)`, `@Retention(SOURCE)`, and valid members.
+2. Implement `AbstractProcessor.process`, `@SupportedAnnotationTypes`, and `@SupportedSourceVersion`.
+3. Use `RoundEnvironment.getElementsAnnotatedWith` to process the right elements across rounds.
+4. Use `TypeElement`, `ElementKind`, `NestingKind`, `Modifier`, and `TypeKind` to inspect declarations.
+5. Call `processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ..., element)` to fail `javac` with source-linked diagnostics.
+6. Call `Filer.createSourceFile` to emit Java source and `Filer.createResource` to emit metadata resources.
+7. Understand the roles of `StandardLocation.CLASS_OUTPUT`, `SOURCE_OUTPUT`, `-d`, `-s`, and `originatingElements`.
+8. Prevent duplicate file creation across rounds using processor state.
+9. Know that newly generated Java sources are fed into the next compiler round, while resources do not become annotated sources.
+10. Configure `-processor` and `-processorpath` explicitly, especially since **JDK 23+** no longer runs classpath processors automatically without explicit configuration.
+11. Distinguish `-proc:none`, `-proc:only`, and `-proc:full`.
+12. Design positive, negative, duplicate-ID, no-processing, and clean-build tests.
+13. Understand the limits of compile-time validation, incremental builds, module builds, and processor dependency security.
 
 ~~~text
                  Annotated Java sources
@@ -66,57 +66,57 @@ Sau bài, bạn có thể:
                     imports source + reads resource
 ~~~
 
-## 2. Các API hiện hành và trách nhiệm
+## 2. Current APIs and Responsibilities
 
-| API | Trách nhiệm |
+| API | Responsibility |
 | --- | --- |
-| `@interface CheckedModel` | Gắn compile-time contract metadata vào model |
-| `AbstractProcessor` | Base class cho processor implementation |
-| `RoundEnvironment` | Elements và trạng thái của một processing round |
-| `ProcessingEnvironment` | Cung cấp Messager, Filer, Elements, Types, options |
-| `TypeElement` | Biểu diễn class/interface/record declaration |
-| `Modifier` / `ElementKind` / `TypeKind` | Kiểm tra từ khai báo và types, không cần Class.forName |
-| `Messager` | Đưa diagnostics cho compiler/IDE |
-| `Filer.createSourceFile` | Sinh file Java được javac xem ở round sau |
-| `Filer.createResource` | Sinh auxiliary resource, không phải Java source |
-| `StandardLocation.CLASS_OUTPUT` | Đích resource ở thư mục generated class output |
-| `javax.annotation.processing.Generated` | Đánh dấu generated source, API từ Java 9 |
-| `javac -processor` | Chỉ đích danh processor được phép chạy |
-| `javac -processorpath` | Chỉ định nơi chứa processor classes/dependencies |
+| `@interface CheckedModel` | Attaches compile-time contract metadata to a model |
+| `AbstractProcessor` | Base class for processor implementations |
+| `RoundEnvironment` | Elements and state for a single processing round |
+| `ProcessingEnvironment` | Provides `Messager`, `Filer`, `Elements`, `Types`, and options |
+| `TypeElement` | Represents a class/interface/record declaration |
+| `Modifier` / `ElementKind` / `TypeKind` | Inspect declarations and types without `Class.forName` |
+| `Messager` | Reports diagnostics to the compiler/IDE |
+| `Filer.createSourceFile` | Generates a Java file compiled by `javac` in the next round |
+| `Filer.createResource` | Generates an auxiliary resource, not Java source |
+| `StandardLocation.CLASS_OUTPUT` | Resource destination in the generated class output directory |
+| `javax.annotation.processing.Generated` | Marks generated source (API since Java 9) |
+| `javac -processor` | Explicitly names permitted processors |
+| `javac -processorpath` | Specifies where processor classes/dependencies reside |
 
-### 2.1. Khác runtime reflection
+### 2.1. Unlike Runtime Reflection
 
-Annotation processing đọc **declarations đang được compiler biên dịch**. Source class có thể chưa được biên dịch thành một `Class<?>` trong JVM chạy processor; đừng dùng `Class.forName("com.example.model.PurchaseOrder")` để kiểm tra fields ở compile time. Dùng `TypeElement.getEnclosedElements()`, `VariableElement.asType()` và `Types`/`Elements`.
+Annotation processing inspects **declarations currently being compiled**. A source class may not yet be compiled into a `Class<?>` inside the processor's JVM; never call `Class.forName("com.example.model.PurchaseOrder")` to inspect fields at compile time. Use `TypeElement.getEnclosedElements()`, `VariableElement.asType()`, and `Types`/`Elements`.
 
-### 2.2. Không phải runtime code generation
+### 2.2. Not Runtime Code Generation
 
-`createSourceFile` tạo Java source để **javac compile trong cùng build**, không tạo một class mới bằng `ClassLoader#defineClass` khi ứng dụng chạy. Generated class được package vào application output; runtime class không cần biết processor đã hoạt động thế nào. Resource được đọc bằng classloader trong chương trình.
+`createSourceFile` writes Java source so **`javac` compiles it in the same build**; it does not define a class via `ClassLoader#defineClass` at runtime. Generated classes are packaged into application outputs; runtime classes do not need to know how the processor ran. Resources are read by the application's class loader.
 
-### 2.3. SOURCE retention là đủ
+### 2.3. `SOURCE` Retention Is Sufficient
 
-`@Retention(RetentionPolicy.SOURCE)` làm annotation có mặt cho compile-time processing nhưng không giữ nó trong runtime classfile như retention RUNTIME. Không bật runtime retention chỉ vì processor muốn đọc annotation values. Nếu ứng dụng cũng cần reflection runtime, đó là yêu cầu riêng và cần thay retention theo thiết kế.
+`@Retention(RetentionPolicy.SOURCE)` keeps the annotation visible for compile-time processing without retaining it in runtime classfiles like `RUNTIME` retention. Do not switch to runtime retention just so a processor can read annotation values. If runtime reflection is also required, that is a separate design requirement.
 
-### 2.4. Bất biến tĩnh không phải bất biến toàn bộ hệ thống
+### 2.4. Static Immutability Is Not System-Wide Immutability
 
-Một processor có thể xác nhận `private final`, nhưng **không** thể bảo đảm constructor không leak reference, mutable objects không đổi, database uniqueness, access policy hay concurrency correctness. Cần biết giới hạn này khi đặt tên annotation và khi mô tả bảo đảm của nó.
+A processor can verify `private final`, yet **cannot** prove constructors do not leak references, mutable fields remain unmodified, database uniqueness holds, access policies are enforced, or code is concurrency-safe. Keep these boundaries in mind when naming annotations and documenting guarantees.
 
-## 3. Contract của bài: quy tắc và lỗi
+## 3. Lesson Contract: Rules and Error Codes
 
-| Rule | Mô tả | Diagnostic code |
+| Rule | Description | Diagnostic Code |
 | --- | --- | --- |
-| Đúng type | Top-level class, không record/interface/nested | CM001 |
-| Class modifiers | `public final` | CM002 |
-| Contract ID | Regex `[a-z][a-z0-9-]{2,31}` | CM003 |
-| Contract version | Lớn hơn 0 | CM004 |
-| Instance fields | `private final` | CM005 |
-| Array fields | Cấm theo policy ví dụ | CM006 |
-| Có dữ liệu | Ít nhất một instance field | CM007 |
-| Unique ID trong compile | Không trùng trong một processor invocation | CM008 |
-| Sinh file thất bại | IOException/FilerException | CM009 |
+| Valid type | Top-level class, not record/interface/nested | `CM001` |
+| Class modifiers | `public final` | `CM002` |
+| Contract ID | Regex `[a-z][a-z0-9-]{2,31}` | `CM003` |
+| Contract version | Greater than 0 | `CM004` |
+| Instance fields | `private final` | `CM005` |
+| Array fields | Disallowed by sample policy | `CM006` |
+| Non-empty data | At least one instance field | `CM007` |
+| Unique ID in compile | No duplicates within one processor invocation | `CM008` |
+| File generation failure | `IOException`/`FilerException` | `CM009` |
 
-Việc cấm array là một **quyết định policy của bài**, không phải quy định Java rằng mọi array field đều sai. `final` class cũng không tự động là thread-safe. Khi mở rộng processor cho `record` hoặc immutable collections, cần cập nhật contract và tests; không âm thầm bỏ kiểm tra.
+Disallowing arrays is a **sample policy decision**, not a Java rule claiming array fields are inherently wrong. A `final` class is also not automatically thread-safe. If extending the processor to `record`s or immutable collections, update both the contract and tests rather than silently dropping checks.
 
-## 4. Bố cục file của lab
+## 4. Lab File Layout
 
 ~~~text
 lab/
@@ -136,11 +136,11 @@ lab/
   invalid-generated/
 ~~~
 
-`processor-classes` là nơi compile annotation API và processor trước. `generated-sources` được `javac -s` tạo Java files. `classes` chứa compiled model, generated Java classes và generated resource files. Các thư mục thử âm cần cô lập để không giữ lại artifact của run khác.
+`processor-classes` holds the compiled annotation API and processor first. `generated-sources` receives Java files emitted via `javac -s`. `classes` holds compiled models, generated Java classes, and generated resources. Negative-test directories are isolated so artifacts from one run never leak into another.
 
-## 5. File CheckedModel.java
+## 5. File `CheckedModel.java`
 
-Đặt tại `src/api/com/example/contract/CheckedModel.java`:
+Placed at `src/api/com/example/contract/CheckedModel.java`:
 
 ~~~java
 package com.example.contract;
@@ -158,11 +158,11 @@ public @interface CheckedModel {
 }
 ~~~
 
-**Giải thích:** annotation member `id` bắt buộc; `version` mặc định 1. `@Target(TYPE)` chỉ giới hạn annotation vào type declarations; processor vẫn kiểm tra `CLASS` và `TOP_LEVEL`. Annotation tự nó không sinh source, không validate fields và không chạy constructor: những nhiệm vụ đó thuộc processor và ứng dụng.
+**Explanation:** annotation member `id` is required; `version` defaults to 1. `@Target(TYPE)` only restricts the annotation to type declarations; the processor still checks `CLASS` and `TOP_LEVEL`. The annotation itself does not generate code, validate fields, or run constructors — those responsibilities belong to the processor and the application.
 
-## 6. File CheckedModelProcessor.java
+## 6. File `CheckedModelProcessor.java`
 
-Đặt tại `src/processor/com/example/processor/CheckedModelProcessor.java`:
+Placed at `src/processor/com/example/processor/CheckedModelProcessor.java`:
 
 ~~~java
 package com.example.processor;
@@ -312,53 +312,53 @@ public final class CheckedModelProcessor extends AbstractProcessor {
 }
 ~~~
 
-### 6.1. @SupportedAnnotationTypes
+### 6.1. `@SupportedAnnotationTypes`
 
-`@SupportedAnnotationTypes("com.example.contract.CheckedModel")` phải dùng tên annotation fully qualified. Không nên khai báo `"*"` rồi claim toàn bộ annotations một cách vô ý: processor universal có thể ngăn processor khác nhận annotations. Trong bài processor chỉ xử lý đúng `@CheckedModel`.
+`@SupportedAnnotationTypes("com.example.contract.CheckedModel")` must use the fully qualified annotation name. Avoid declaring `"*"` and claiming every annotation unintentionally: a universal processor can prevent other processors from receiving annotations. Here the processor handles only `@CheckedModel`.
 
-### 6.2. @SupportedSourceVersion
+### 6.2. `@SupportedSourceVersion`
 
-`@SupportedSourceVersion(SourceVersion.RELEASE_17)` cho biết processor hỗ trợ source model ở target Java 17. Bài luôn compile app `--release 17`, dù test chạy bằng OpenJDK 24. Muốn biên dịch Java source mới ở JDK 26, cần kiểm tra processor với `ElementKind`/grammar mới và cập nhật supported source version tương ứng.
+`@SupportedSourceVersion(SourceVersion.RELEASE_17)` declares support for Java 17 source models. This lesson always compiles the app with `--release 17`, even though tests run on OpenJDK 24. To process newer Java source grammars at JDK 26, verify the processor against new `ElementKind`/grammar constructs and update the supported source version accordingly.
 
-### 6.3. Diagnostic.Kind.ERROR
+### 6.3. `Diagnostic.Kind.ERROR`
 
-`processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ..., element)` báo lỗi cho javac/IDE, khiến compiler exit nonzero. Với invalid source, nó có thể báo **nhiều mã lỗi** để người viết sửa một lượt. Không dùng `System.out.println` thay compiler diagnostic; standard output không làm compiler tự fail.
+`processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ..., element)` reports errors to `javac`/IDEs and causes the compiler to exit non-zero. On invalid source, it can report **multiple error codes** so developers can fix everything in one pass. Never use `System.out.println` instead of compiler diagnostics; standard output does not fail compilation.
 
-### 6.4. Vì sao không dùng Class.forName?
+### 6.4. Why Not Use `Class.forName`?
 
-Một annotated type vừa được gửi cho compiler có thể chưa được viết thành classfile. `TypeElement`/`Element.getModifiers`/`TypeMirror.getKind` mô tả declaration mà không cần load hay khởi tạo model. Reflection trong processor còn có nguy cơ đọc nhầm class cùng tên phiên bản cũ từ build classpath.
+An annotated type being compiled may not yet exist as a classfile. `TypeElement`, `Element.getModifiers`, and `TypeMirror.getKind` describe the declaration without loading or initializing the model. Reflection inside a processor also risks accidentally loading a stale class of the same name from the build classpath.
 
-### 6.5. processed Set và idOwners Map
+### 6.5. `processed` Set and `idOwners` Map
 
-`generated` lưu fully-qualified types đã xử lý để không gọi `Filer.createSourceFile` lặp lại ở rounds sau. `idOwners` phát hiện ID trùng trong **cùng một compiler/processor invocation**. Map **không** tự có thông tin của modules đã build ở invocation khác, nên không được coi là uniqueness registry toàn hệ thống. Nếu build incremental chỉ truyền một source, duplicate ID có thể không được kiểm tra ở phạm vi project; thiết kế aggregator/registry riêng khi cần.
+`generated` tracks already-processed fully qualified types so `Filer.createSourceFile` is not called again in subsequent rounds. `idOwners` detects duplicate IDs within **a single compiler/processor invocation**. That map has **no** visibility into modules compiled in separate invocations, so it must not be treated as a system-wide uniqueness registry. In incremental builds compiling only one file, duplicate IDs may go unchecked across the project; build a dedicated aggregator/registry if needed.
 
-### 6.6. Sorting deterministic
+### 6.6. Deterministic Sorting
 
-`Collections.sort(fieldNames)` làm `FIELDS` và resource có thứ tự ổn định, ví dụ `amountCents,orderId` bất kể trình tự elements. Generated code không thêm timestamps hoặc random tokens, nên dễ tái tạo và dễ kiểm tra diff. ID regex giới hạn ký tự ASCII để không gặp rủi ro Java-string/Properties-escaping trong fixture. Nếu annotation cho phép arbitrary text, phải escape theo đúng syntax Java/properties hoặc dùng generator chuẩn.
+`Collections.sort(fieldNames)` ensures `FIELDS` and the resource have stable ordering, e.g., `amountCents,orderId`, regardless of declaration order. Generated code omits timestamps and random tokens, making builds reproducible and diffs clean. The ID regex limits characters to ASCII so Java-string and `.properties` escaping issues cannot arise in the fixture. If an annotation permits arbitrary text, escape properly for Java/properties syntax or use a standard generator.
 
-### 6.7. createSourceFile và createResource
+### 6.7. `createSourceFile` and `createResource`
 
-`Filer.createSourceFile(generatedName,type)` tạo source ở `SOURCE_OUTPUT` (thường là `-s`), và close Writer làm compiler nhận diện source mới cho round tiếp theo. `createResource(StandardLocation.CLASS_OUTPUT, "", relativePath, type)` tạo resource ở class output `-d`. Resource **không trở thành Java source** và không có annotation-processing round chỉ vì tồn tại.
+`Filer.createSourceFile(generatedName,type)` creates source in `SOURCE_OUTPUT` (typically `-s`), and closing the `Writer` registers the new source for the next compiler round. `createResource(StandardLocation.CLASS_OUTPUT, "", relativePath, type)` creates a resource in class output `-d`. Resources **do not become Java source** and do not trigger extra annotation-processing rounds on their own.
 
-`type` truyền vào hai methods là **originating element**, một hint quan trọng để build tools biết output phụ thuộc source nào. Tuy nhiên hint này **không tự bảo đảm** mọi incremental tool nhận diện processor là isolating: còn phụ thuộc Gradle/Maven/plugin conventions.
+Passing `type` to both methods supplies the **originating element**, an important hint letting build tools track which source an output depends on. However, this hint alone **does not guarantee** every incremental build tool classifies the processor as isolating: Gradle/Maven/plugin conventions still apply.
 
-### 6.8. Không tạo Java source trong final round
+### 6.8. Never Generate Java Source in the Final Round
 
-`round.processingOver()==true` báo final round. Source được tạo lúc này sẽ không đi qua một annotation-processing round tiếp; do đó processor `return true` mà không sinh files. Với output tổng hợp phải có chiến lược rõ; bài chọn **per-model source/resource** được tạo ngay khi thấy annotated element, tránh phụ thuộc final-round source generation.
+`round.processingOver()==true` indicates the final round. Sources created then will not pass through another annotation-processing round; therefore the processor returns `true` without generating files. Aggregate outputs require an explicit strategy; this lesson emits **per-model source and resource files** as soon as each annotated element is visited, avoiding dependence on final-round source generation.
 
-### 6.9. Tránh FilerException
+### 6.9. Avoiding `FilerException`
 
-Trong một processor run, một pathname chỉ được tạo theo ràng buộc của Filer. Gọi `createSourceFile` hai lần cùng FQN hoặc cố ghi output đè initial input có thể ném `FilerException`. Không fallback sang `Files.write` để ghi thẳng vào source tree hoặc output folder: làm vậy phá tracking của compiler/incremental tools. Báo lỗi CM009, fail build, clean intermediate output và sửa quy tắc naming.
+Within a single processor run, a given pathname may only be created once per `Filer` constraints. Calling `createSourceFile` twice for the same FQN or overwriting initial inputs throws `FilerException`. Never fall back to `Files.write` to write directly into the source tree or output directory: that breaks compiler/incremental tracking. Report `CM009`, fail the build, clean intermediate outputs, and fix the naming rule.
 
-### 6.10. Failure không rollback tất cả files tự động
+### 6.10. Failure Does Not Automatically Roll Back All Files
 
-Nếu source đã tạo thành công nhưng createResource thất bại, intermediate generated source có thể vẫn nằm trong output. Vì `Messager` đã báo ERROR, compilation phải được coi là thất bại; pipeline không được publish các generated artifacts từ failed run. Dùng clean output directory hoặc build isolation để không lẫn stale files với lượt chạy kế.
+If source creation succeeds and `createResource` fails later, intermediate generated sources may remain on disk. Because `Messager` emitted `ERROR`, compilation must be treated as failed; pipelines must never publish artifacts from a failed run. Use clean output directories or build isolation so stale files never bleed into subsequent builds.
 
-### 6.11. @Generated là annotation hiện đại
+### 6.11. `@Generated` Is a Modern Annotation
 
-`@javax.annotation.processing.Generated` (Java 9+) đánh dấu source do tool tạo, có SOURCE retention; nó không tự tạo processor service registration hay thay đổi runtime behavior. Trong bài, generated Java có marker để developer/IDE biết file do processor sở hữu. Không cho developer tự sửa generated file làm source-of-truth vì lần build sau sẽ sinh lại.
+`@javax.annotation.processing.Generated` (Java 9+) marks tool-generated sources with `SOURCE` retention; it neither registers services nor alters runtime behavior. In this lesson, generated Java carries the marker so developers and IDEs recognize the file is processor-owned. Never let developers edit generated files as a source of truth, because the next build overwrites them.
 
-## 7. File PurchaseOrder.java (model hợp lệ)
+## 7. File `PurchaseOrder.java` (Valid Model)
 
 ~~~java
 package com.example.model;
@@ -386,9 +386,9 @@ public final class PurchaseOrder {
 }
 ~~~
 
-Đây là model vượt compile-time rules: `public final`; ID hợp lệ, version dương, hai instance fields `private final`, không có array. Constructor thực hiện **runtime validation**, nên không thể quy toàn bộ correctness cho annotation processor.
+This model satisfies all compile-time rules: `public final`, valid ID, positive version, two `private final` instance fields, and no arrays. The constructor performs **runtime validation**, underscoring that correctness cannot be delegated entirely to the annotation processor.
 
-## 8. File CustomerRef.java (model thứ hai)
+## 8. File `CustomerRef.java` (Second Model)
 
 ~~~java
 package com.example.model;
@@ -410,13 +410,13 @@ public final class CustomerRef {
 }
 ~~~
 
-Model này cho phép kiểm thử processor sinh **hai cặp output độc lập** trong cùng compilation. `customer-ref` khác `purchase-order`, nên không bị CM008. Model có một field, version dương và constructor validation riêng.
+This model tests generating **two independent output pairs** in the same compilation. `customer-ref` differs from `purchase-order`, avoiding `CM008`. It has one field, a positive version, and its own constructor validation.
 
-## 9. Generated Java và generated resource
+## 9. Generated Java and Generated Resource
 
-### 9.1. Kết quả PurchaseOrderContract.java
+### 9.1. Generated `PurchaseOrderContract.java`
 
-`generated-sources/com/example/model/PurchaseOrderContract.java` được processor tạo; **không viết file này bằng tay**:
+`generated-sources/com/example/model/PurchaseOrderContract.java` is emitted by the processor; **do not write this file by hand**:
 
 ~~~java
 package com.example.model;
@@ -431,9 +431,9 @@ public final class PurchaseOrderContract {
 }
 ~~~
 
-Compiler sẽ biên dịch source này thành `classes/com/example/model/PurchaseOrderContract.class`. Những static final constants có thể được inline khi compilation; nếu cần metadata thay đổi động ở runtime, hãy dùng một interface/protocol phù hợp thay vì hằng build-time.
+The compiler compiles this source into `classes/com/example/model/PurchaseOrderContract.class`. `static final` constants can be inlined at compile time; if metadata must change dynamically at runtime, use a suitable interface/protocol instead of build-time constants.
 
-### 9.2. Kết quả resource
+### 9.2. Generated Resource
 
 `classes/META-INF/contracts/com.example.model.PurchaseOrder.properties`:
 
@@ -444,13 +444,13 @@ model.class=com.example.model.PurchaseOrder
 fields=amountCents,orderId
 ~~~
 
-File này ở `CLASS_OUTPUT`, nên nó có thể được đóng vào application JAR cùng các compiled class files. `Properties.load(InputStream)` đọc đúng ASCII properties trong lab. Khi resource chứa Unicode hoặc ký tự `=`, `:`, `\`, newlines, phải áp dụng proper properties encoding/escaping; đừng nối arbitrary annotation text vào file rồi giả định được parse đúng.
+This file sits in `CLASS_OUTPUT`, so it can be packaged into the application JAR alongside compiled `.class` files. `Properties.load(InputStream)` reads ASCII properties cleanly in the lab. When resources contain Unicode or `=`, `:`, `\`, or newlines, apply proper properties encoding/escaping rather than concatenating arbitrary annotation text and assuming valid parsing.
 
-### 9.3. Không nhầm resource với processor service file
+### 9.3. Do Not Confuse Resources with Processor Service Files
 
-`META-INF/contracts/...` là quy ước riêng của ứng dụng. `META-INF/services/javax.annotation.processing.Processor` (nếu dùng) là **file service provider configuration** để javac discover processor. Chúng hoàn toàn khác mục đích; custom resource không tự chạy processor, và processor registration không tự tạo runtime business registry.
+`META-INF/contracts/...` is an application-specific convention. `META-INF/services/javax.annotation.processing.Processor` (if used) is a **service provider configuration file** allowing `javac` to discover processors. Their purposes are completely distinct: a custom resource never runs a processor, and processor registration never builds a runtime business registry.
 
-## 10. File DemoMain.java đọc kết quả thật
+## 10. File `DemoMain.java` Reading Real Outputs
 
 ~~~java
 package com.example.app;
@@ -526,13 +526,13 @@ public final class DemoMain {
 }
 ~~~
 
-**Giải thích:** `Class.forName` kiểm tra generated class đã được compiler tạo và load được; chỉ dùng static final constants có thể bị javac inline, nên kiểm tra này hữu ích. `readResource` kiểm tra CLASS_OUTPUT resource được đóng trên runtime classpath. Các asserts so khớp generated class metadata với resource và kiểm tra runtime constructor invariant. Chúng kiểm tra **hai sản phẩm sinh mã khác nhau**, không chỉ đếm callback của processor.
+**Explanation:** `Class.forName` confirms the generated class was compiled and is loadable; checking only `static final` constants can pass even if inlined, making this check worthwhile. `readResource` confirms the `CLASS_OUTPUT` resource is packaged on the runtime classpath. Assertions cross-check generated class metadata against the resource and test the runtime constructor invariant. They verify **two distinct generated artifacts**, not merely that the processor callback ran.
 
-## 11. Lệnh build và chạy Java 17+ hoàn chỉnh
+## 11. Complete Java 17+ Build and Run Commands
 
-### 11.1. Compile annotation API và processor trước
+### 11.1. Compile the Annotation API and Processor First
 
-Với Bash/Linux/macOS, tại thư mục `lab`:
+With Bash/Linux/macOS inside `lab`:
 
 ~~~bash
 mkdir -p processor-classes classes generated-sources
@@ -550,9 +550,9 @@ New-Item -ItemType Directory -Force -Path processor-classes,classes,generated-so
 javac -encoding UTF-8 --release 17 -proc:none -d processor-classes src/api/com/example/contract/CheckedModel.java src/processor/com/example/processor/CheckedModelProcessor.java
 ~~~
 
-`-proc:none` ở bootstrap tránh compiler tự chạy processor khi đang biên dịch chính processor. Output `processor-classes` có API annotation và compiled processor.
+`-proc:none` during bootstrap prevents the compiler from running processors while compiling the processor itself. `processor-classes` holds the annotation API and compiled processor.
 
-### 11.2. Compile models cùng generated source
+### 11.2. Compile Models with Generated Sources
 
 Bash:
 
@@ -576,11 +576,11 @@ javac -encoding UTF-8 --release 17 -cp processor-classes -processorpath processo
 java -cp "classes;processor-classes" com.example.app.DemoMain
 ~~~
 
-Ở Windows, classpath separator là `;`; Linux/macOS dùng `:`. `-cp` để compiler giải quyết annotation types, `-processorpath` để load processor, `-processor` chỉ chọn processor, `-s` là generated Java source, `-d` là compiled classes/resources.
+On Windows, the classpath separator is `;`; Linux/macOS uses `:`. `-cp` lets the compiler resolve annotation types, `-processorpath` loads the processor, `-processor` selects the processor explicitly, `-s` receives generated Java sources, and `-d` receives compiled classes and resources.
 
-### 11.3. Kết quả rounds trên OpenJDK 24
+### 11.3. Round Output on OpenJDK 24
 
-Bộ kiểm thử đã chạy `-XprintRounds` và quan sát **ba rounds**:
+The test suite ran `-XprintRounds` and observed **three rounds**:
 
 ~~~text
 Round 1: original PurchaseOrder, CustomerRef, DemoMain; @CheckedModel
@@ -588,20 +588,20 @@ Round 2: generated PurchaseOrderContract, CustomerRefContract; @Generated
 Round 3: no new input; processingOver=true (final round)
 ~~~
 
-Đây là bản **tóm tắt** các fields của output compiler, không phải từng ký tự của `-XprintRounds`. Compiler thực tế dùng fully-qualified names, có thể khác thứ tự hoặc số rounds khi thêm processors.
+This is a **summary** of the compiler output fields, not a character-for-character transcript of `-XprintRounds`. Actual compiler output prints fully qualified names and may vary in ordering or round count when additional processors are present.
 
-Bộ kiểm thử còn đếm outputs:
+The test harness also counted outputs:
 
 ~~~text
 generated-java-files=2
 generated-resources=2
 ~~~
 
-Hai dòng này là của test harness, **không phải** stdout do javac tự in. Thử nghiệm có hai classes được annotate và mỗi class sinh một source + một resource.
+These two lines come from the test harness, **not** stdout emitted by `javac`. Two annotated classes exist, and each produces one source and one resource.
 
-### 11.4. Stdout DemoMain chính xác đã kiểm thử
+### 11.4. Verified Exact `DemoMain` Stdout
 
-Chạy thành công trên OpenJDK 24 với `javac --release 17`:
+Executed successfully on OpenJDK 24 with `javac --release 17`:
 
 ~~~text
 generated-class-loadable=true
@@ -619,13 +619,13 @@ negative-amount-rejected=true
 tests=PASS
 ~~~
 
-**Đọc kết quả:** generated Java class có thể load, ID/version/model/field metadata đúng, resource trong CLASS_OUTPUT đọc được và khớp chính xác, model thứ hai cũng có generated artifacts, constructor chặn số tiền âm. Không có external dependency, database hay network.
+**Reading the output:** the generated Java class is loadable, ID/version/model/field metadata are accurate, the `CLASS_OUTPUT` resource is readable and matches identically, the second model also produced artifacts, and the constructor blocks negative amounts. Zero external dependencies, databases, or network calls.
 
-## 12. Kiểm thử âm: InvalidModel.java
+## 12. Negative Test: `InvalidModel.java`
 
-Một processor chỉ sinh đúng với source hợp lệ nhưng không từ chối source sai thì **chưa kiểm tra bất biến**. Ta cần test compiler fail với diagnostic codes đúng.
+A processor that generates code for valid sources but fails to reject invalid ones **does not enforce invariants**. We must test that the compiler fails with the exact diagnostic codes.
 
-Đặt `src/invalid/com/example/invalid/InvalidModel.java`:
+Place `src/invalid/com/example/invalid/InvalidModel.java`:
 
 ~~~java
 package com.example.invalid;
@@ -639,15 +639,15 @@ public class InvalidModel {
 }
 ~~~
 
-Vi phạm cụ thể:
+Specific violations:
 
-- Class không final → `CM002`.
-- ID chứa chữ hoa/khoảng trắng → `CM003`.
-- Version bằng 0 → `CM004`.
-- Field `mutableName` không private final → `CM005`.
-- Field `tags` là array → `CM006`.
+- Class is not `final` → `CM002`.
+- ID contains uppercase/space → `CM003`.
+- Version is 0 → `CM004`.
+- Field `mutableName` is not `private final` → `CM005`.
+- Field `tags` is an array → `CM006`.
 
-### 12.1. Lệnh compile-negative
+### 12.1. Negative-Compile Command
 
 Bash:
 
@@ -661,9 +661,9 @@ javac -encoding UTF-8 --release 17 \
   src/invalid/com/example/invalid/InvalidModel.java
 ~~~
 
-Lệnh này **dự kiến trả exit code khác 0**. Không coi stderr của javac là lỗi bất thường của test runner; test phải assert được exit code và mã diagnostics. Đối với PowerShell 5.1 đang đặt `$ErrorActionPreference='Stop'`, một native tool ghi stderr ở compile-negative có thể gây `NativeCommandError` trước khi đọc diagnostics. Hãy tạm xử lý expected stderr bằng `Continue` trong đúng test và khôi phục state sau đó.
+This command **is expected to return a non-zero exit code**. Do not treat `javac`'s stderr as an abnormal failure of the test runner; tests must assert both the exit code and diagnostic codes. In PowerShell 5.1 with `$ErrorActionPreference='Stop'`, a native tool writing to stderr during negative compilation can throw `NativeCommandError` before diagnostics are read. Temporarily switch to `Continue` for that test and restore afterward.
 
-### 12.2. Kết quả negative harness đã kiểm thử
+### 12.2. Verified Negative Harness Output
 
 ~~~text
 negative-compile-failed=true
@@ -672,19 +672,19 @@ invalid-generated-output-absent=true
 tests=PASS
 ~~~
 
-Đây là **normalized stdout của test harness**, không phải nguyên văn javac diagnostics theo file path/line. Test đọc compiler diagnostics và assert các mã CM002–CM006 có mặt, exit code nonzero; sau đó kiểm tra không có generated source/resource của invalid model trong thư mục test cô lập.
+This is **normalized stdout from the test harness**, not verbatim `javac` diagnostics with file paths and line numbers. The test inspects compiler diagnostics, asserts `CM002`–`CM006` and a non-zero exit code, and verifies no generated source or resource exists for the invalid model in the isolated test directory.
 
-### 12.3. Vì sao báo nhiều lỗi một lần?
+### 12.3. Why Report Multiple Errors in One Pass?
 
-Processor dùng `valid=false` nhưng tiếp tục kiểm tra tất cả instance fields và annotation values, giúp developer sửa nhiều rule violations sau **một lần compile**. Sau khi phát hiện invalid, processor `continue` trước Filer. Không sinh metadata từ một model đã fail validation.
+The processor sets `valid=false` yet keeps checking remaining instance fields and annotation members so the developer can fix all rule violations after **a single compile**. After flagging invalidity, the processor executes `continue` before calling `Filer`. Never generate metadata from a model that failed validation.
 
-### 12.4. Build fail không tự rollback mọi output
+### 12.4. Build Failure Does Not Roll Back All Outputs Automatically
 
-Nếu có một model hợp lệ và một model invalid trong cùng invocation, source/resource của model hợp lệ **có thể đã được tạo trước khi** javac báo compiler error. File trung gian không có nghĩa build thành công. Pipeline phải **chỉ publish khi javac exit=0** và nên build vào clean/isolated output directories để không dùng stale artifacts.
+If one valid model and one invalid model are compiled in the same invocation, the valid model's source/resource **may already have been written before** `javac` reports a compilation error. Presence of intermediate files does not mean the build succeeded. Pipelines must **publish only when `javac` exits 0** and build into clean/isolated output directories to prevent stale artifacts.
 
-## 13. Kiểm thử âm: trùng ID
+## 13. Negative Test: Duplicate ID
 
-Đặt `DuplicateContract.java`:
+Place `DuplicateContract.java`:
 
 ~~~java
 package com.example.invalid;
@@ -697,7 +697,7 @@ public final class DuplicateContract {
 }
 ~~~
 
-Biên dịch file này cùng `PurchaseOrder.java` trong **một** javac invocation; cả hai có `id="purchase-order"`. `Map<String,String> idOwners` phát hiện duplicate, báo CM008 và compiler fail.
+Compile this alongside `PurchaseOrder.java` in **one** `javac` invocation; both specify `id="purchase-order"`. `Map<String,String> idOwners` catches the duplicate, reports `CM008`, and fails compilation.
 
 ~~~bash
 mkdir -p duplicate-classes duplicate-generated
@@ -710,7 +710,7 @@ javac -encoding UTF-8 --release 17 \
   src/invalid/com/example/invalid/DuplicateContract.java
 ~~~
 
-Kết quả test đã được xác minh:
+Verified test output:
 
 ~~~text
 duplicate-id-compile-failed=true
@@ -718,11 +718,11 @@ duplicate-id-diagnostic=CM008
 tests=PASS
 ~~~
 
-**Giới hạn:** thứ tự processor nhìn thấy hai classes không được bảo đảm, nên không assert câu “ID ban đầu thuộc PurchaseOrder” trong diagnostic; chỉ assert CM008 và nonzero exit. Nếu một model được build ở module/lượt incremental khác, processor Map không nhìn thấy ID của nó. Unique ID xuyên project cần aggregation hoặc registry cấp cao hơn.
+**Limitation:** the order in which the processor visits the two classes is not guaranteed, so do not assert "ID originally belonged to PurchaseOrder" in the diagnostic; assert only `CM008` and a non-zero exit code. If a model is compiled in a separate module or incremental run, the processor's `Map` will not see its ID. Project-wide uniqueness requires a higher-level aggregator or registry.
 
-## 14. Kiểm thử -proc:none: không có generated artifacts
+## 14. Testing `-proc:none`: No Generated Artifacts
 
-Với `-proc:none`, compiler chỉ compile annotation-bearing models, **không chạy processor**:
+With `-proc:none`, the compiler compiles annotation-bearing models **without running processors**:
 
 ~~~bash
 mkdir -p no-proc-classes no-proc-generated
@@ -733,260 +733,260 @@ javac -encoding UTF-8 --release 17 -proc:none \
   src/model/com/example/model/CustomerRef.java
 ~~~
 
-Bộ test xác nhận:
+The test verifies:
 
 ~~~text
 proc-none-generated-output-absent=true
 tests=PASS
 ~~~
 
-Nếu compile cả `DemoMain.java` trong **một output sạch** với `-proc:none`, javac sẽ không tìm thấy `PurchaseOrderContract`/`CustomerRefContract`. Nếu một directory còn stale generated classes từ run trước, compiler có thể vô tình thành công; do đó luôn clean output khi kiểm tra annotation processing configuration.
+If `DemoMain.java` is also compiled into a **clean output directory** with `-proc:none`, `javac` will fail to find `PurchaseOrderContract`/`CustomerRefContract`. If stale generated classes remain from a previous run, compilation could accidentally succeed; always clean output directories when testing annotation-processing configuration.
 
-### 14.1. Phân biệt các -proc modes
+### 14.1. Distinguishing `-proc` Modes
 
-| Tùy chọn | Chạy processors? | Compile Java classes? |
+| Option | Runs processors? | Compiles Java classes? |
 | --- | --- | --- |
-| `-proc:none` | Không | Có |
-| `-proc:only` | Có | Không compile source classes |
-| `-proc:full` | Có | Có |
-| `-processor FQN` cùng compilation | Có vì processor cấu hình tường minh | Có nếu không dùng proc:only |
+| `-proc:none` | No | Yes |
+| `-proc:only` | Yes | Does not compile source classes |
+| `-proc:full` | Yes | Yes |
+| `-processor FQN` in compilation | Yes, processor explicitly configured | Yes unless `-proc:only` is set |
 
-Từ **JDK 23**, javac yêu cầu explicit annotation processing configuration thay vì tình cờ quét processors trên classpath. Hãy chỉ định `-processor`/`--processor-path` như lab hoặc cấu hình build tool tương ứng. Không dùng `-proc:full` cộng với classpath chứa processors không được kiểm soát: phiên bản processor nào được chạy vẫn cần xác định.
+Starting in **JDK 23**, `javac` requires explicit annotation-processing configuration instead of implicitly scanning processors on the classpath. Specify `-processor`/`--processor-path` as in the lab or configure your build tool explicitly. Never rely on `-proc:full` with an uncontrolled classpath full of processors: which processor version executes should always remain deterministic.
 
-## 15. Nhiều vòng processing và cách viết an toàn
+## 15. Multiple Processing Rounds and Safe Authoring
 
-### 15.1. Round lifecycle
+### 15.1. Round Lifecycle
 
-`process` có thể được gọi nhiều lần trên **cùng instance**. `RoundEnvironment.getElementsAnnotatedWith` cho tập elements ở round đó. Khi `Filer` đóng generated Java source, source được compiler đưa vào round kế; final round có `processingOver()==true`. Không tạo source mới trong final round vì không có annotation-processing round tiếp theo cho source đó.
+`process` can be called multiple times on the **same processor instance**. `RoundEnvironment.getElementsAnnotatedWith` returns elements for the current round. When `Filer` closes a newly created Java source, the compiler feeds it into the next round; the final round has `processingOver()==true`. Never generate new Java sources in the final round because no subsequent annotation-processing round will process them.
 
-### 15.2. Không duplicate output
+### 15.2. Avoiding Duplicate Output
 
-Trong cùng compilation run, Filer cấm tạo lặp cùng pathname bằng một create method. `Set generated` chống tạo lại `PurchaseOrderContract` ở vòng sau. Nếu vẫn xảy ra `FilerException`, không ghi đè bằng `FileWriter` bên ngoài Filer; hãy báo lỗi CM009 và sửa naming/round state.
+Within one compilation run, `Filer` forbids creating the same pathname twice via a create method. `Set generated` prevents recreating `PurchaseOrderContract` on later rounds. If `FilerException` ever occurs, never overwrite with `FileWriter` outside `Filer`; report `CM009` and fix your naming or round-tracking state.
 
-### 15.3. Nhiều processors phối hợp
+### 15.3. Coordinating Multiple Processors
 
-Một processor khác có thể sinh source chứa `@CheckedModel` ở round 1; `CheckedModelProcessor` có thể thấy nó ở round sau. Việc sinh **một metadata class và resource cho mỗi model** cho phép xử lý từng model qua rounds mà không cần một Java registry tổng hợp được tạo quá sớm. Nếu cần **một** registry tổng hợp mọi generated models, phải thiết kế aggregation cẩn thận và test nhiều rounds/module builds.
+Another processor might generate a source carrying `@CheckedModel` in round 1; `CheckedModelProcessor` will see it in a later round. Generating **one metadata class and resource per model** allows per-model processing across rounds without emitting an aggregate Java registry prematurely. If **one** unified registry across all generated models is needed, design aggregation carefully and test multi-round and multi-module builds.
 
-### 15.4. errorRaised và processingOver
+### 15.4. `errorRaised` and `processingOver`
 
-`round.errorRaised()` nói một lỗi đã được raise ở **round trước**; không thay cho validation của current elements. `round.processingOver()` là điều kiện final round; không được hiểu là toàn compiler run đã publish artifacts thành công.
+`round.errorRaised()` reports that an error was raised in a **previous round**; it does not substitute for validating current-round elements. `round.processingOver()` marks the final round; it does not mean the overall compiler run published artifacts successfully.
 
-### 15.5. Source files và resource files không cùng semantics
+### 15.5. Source Files and Resource Files Have Different Semantics
 
-`Filer.createSourceFile` tạo Java source được compiler/rounds theo dõi; `Filer.createResource` tạo custom auxiliary resource, không tự trở thành Java source và không được compiler compile. Resource có thể được đóng vào final JAR và đọc bởi app classloader; package/output path cần được test, không dựa vào đường dẫn ngẫu nhiên của IDE.
+`Filer.createSourceFile` creates Java source tracked by compiler rounds; `Filer.createResource` creates an auxiliary file that does not become Java source and is not compiled. Resources can be packaged into the final JAR and read by the app's class loader; test packaging and output paths rather than relying on IDE-specific path coincidences.
 
-## 16. Build tool integration và bảo mật
+## 16. Build Tool Integration and Security
 
-### 16.1. Service registration là một lựa chọn khác
+### 16.1. Service Registration as an Alternative
 
-Ngoài `-processor FQN`, processor có thể đăng ký dưới file:
+Instead of `-processor FQN`, a processor can register under:
 
 ~~~text
 META-INF/services/javax.annotation.processing.Processor
 ~~~
 
-với nội dung:
+with contents:
 
 ~~~text
 com.example.processor.CheckedModelProcessor
 ~~~
 
-Đây là **service provider configuration của processor JAR**, không phải custom model resource `META-INF/contracts`. Với JDK 23+, vẫn cấu hình annotation processor path/module path hoặc explicit opt-in theo compiler/tool, không giả định ngầm từ runtime classpath.
+This is the **processor JAR's service provider configuration**, not the custom model resource `META-INF/contracts`. On JDK 23+, still configure the annotation processor path/module path or explicit opt-in per compiler/build tool instead of assuming implicit discovery from the runtime classpath.
 
 ### 16.2. Maven/Gradle
 
-Trong production, đóng annotation API và processor thành artifacts có phiên bản. Gradle dùng configuration `annotationProcessor`; Maven Compiler Plugin có cấu hình processor/dependencies tương ứng. Test rằng IDE và CI cùng chạy processor đã pin version, generated sources nằm dưới build directory và resources được package. Không để processor code/module tình cờ nằm trong application runtime dependencies khi không cần.
+In production, publish the annotation API and processor as versioned artifacts. Gradle uses the `annotationProcessor` configuration; Maven Compiler Plugin has corresponding processor/dependency settings. Verify that both IDE and CI run the pinned processor version, that generated sources go under the build directory, and that resources are packaged. Never leave processor classes/modules unintentionally on the application runtime classpath when not required.
 
-### 16.3. Processor là executable build-time code
+### 16.3. Processors Are Executable Build-Time Code
 
-Processor chạy bằng JVM của javac, có thể có quyền đọc file, env vars, network tùy môi trường. Chỉ cho phép dependencies đã review/pin, chạy trong CI sandbox thích hợp, không dùng annotation strings từ untrusted sources để xây path/Java code tùy ý. Lý do JDK 23 thay đổi default có liên quan **tránh chạy processor ngầm** từ classpath.
+A processor runs inside `javac`'s JVM with build-time permissions to read files, environment variables, or the network depending on the environment. Allow only reviewed/pinned dependencies, run inside an appropriate CI sandbox, and never construct file paths or arbitrary Java code from untrusted annotation strings. A primary reason JDK 23 changed its default was to **prevent implicit execution of classpath processors**.
 
-### 16.4. Incremental compilation
+### 16.4. Incremental Compilation
 
-Truyền `originatingElements` là thực hành tốt, giúp tool biết output gắn source nào. Nhưng chỉ như vậy chưa đủ để tuyên bố processor hỗ trợ incremental isolating/aggregating theo mọi Gradle/Maven plugin. Tests cần bao gồm thêm/xóa/đổi model, xử lý stale outputs và duplicate IDs giữa nhiều compilation tasks.
+Passing `originatingElements` is good practice so build tools know which source produced an output. By itself, however, it is not enough to claim isolating/aggregating incremental support across all Gradle/Maven plugins. Tests must cover adding, deleting, and renaming models, purging stale outputs, and detecting duplicate IDs across separate compilation tasks.
 
-### 16.5. Module path
+### 16.5. Module Path
 
-`javax.annotation.processing` nằm trong `java.compiler`. Một named module triển khai processor có thể cần:
+`javax.annotation.processing` resides in `java.compiler`. A named module implementing a processor may need:
 
 ~~~java
 module com.example.processor {
     requires java.compiler;
-    // provides Processor with implementation nếu dùng processor module path.
+    // provides Processor with implementation if using processor module path.
 }
 ~~~
 
-Đây là **snippet** không phải module-info.java runnable đầy đủ; phải dùng đúng `--processor-module-path` và cung cấp `provides javax.annotation.processing.Processor with com.example.processor.CheckedModelProcessor;` khi dùng kiểu module-service. Lab classpath không cần modules để tập trung vào processor logic.
+This is a **snippet**, not a complete runnable `module-info.java`; use `--processor-module-path` and declare `provides javax.annotation.processing.Processor with com.example.processor.CheckedModelProcessor;` when using modular service discovery. The classpath lab omits modules to keep focus on processor logic.
 
-## 17. Checklist QA và lỗi thường gặp
+## 17. QA Checklist and Common Pitfalls
 
-| Điều kiện | Điều phải quan sát |
+| Condition | What Must Be Observed |
 | --- | --- |
-| Annotation processor compiled trước | `CheckedModelProcessor.class` trong processor path |
-| Annotation type có trên compile classpath | Javac hiểu `@CheckedModel` |
-| Processor được chọn tường minh | `-processor com.example.processor.CheckedModelProcessor` |
-| App compile Java 17 target | `--release 17` |
-| Model `public final` | PASS |
-| Invalid non-final model | CM002 |
-| ID sai format | CM003 |
-| Version ≤0 | CM004 |
-| Instance field mutable/public | CM005 |
-| Array field | CM006 |
-| Không có instance fields | CM007 |
-| Duplicate ID same invocation | CM008 |
-| Duplicate source file creation | FilerException/CM009 |
+| Annotation processor compiled first | `CheckedModelProcessor.class` on processor path |
+| Annotation type on compile classpath | `javac` resolves `@CheckedModel` |
+| Processor selected explicitly | `-processor com.example.processor.CheckedModelProcessor` |
+| App compiled targeting Java 17 | `--release 17` |
+| `public final` model | `PASS` |
+| Invalid non-final model | `CM002` |
+| Malformed ID | `CM003` |
+| Version ≤ 0 | `CM004` |
+| Mutable/public instance field | `CM005` |
+| Array field | `CM006` |
+| Zero instance fields | `CM007` |
+| Duplicate ID in same invocation | `CM008` |
+| Duplicate source file creation | `FilerException`/`CM009` |
 | Round 1 | Annotated models |
 | Round 2 | Generated metadata classes |
-| Final round | processingOver=true |
-| Generated Java source | Two `*Contract.java` |
-| Generated resource | Two `*.properties` |
-| Generated classes compiled | Class.forName success |
-| Generated resource packaged | getResourceAsStream không null |
-| ID/version/model/fields | Metadata source/resource giống nhau |
+| Final round | `processingOver=true` |
+| Generated Java source | Two `*Contract.java` files |
+| Generated resource | Two `*.properties` files |
+| Generated classes compiled | `Class.forName` succeeds |
+| Generated resource packaged | `getResourceAsStream` non-null |
+| ID/version/model/fields | Source and resource metadata match |
 | Field ordering | Alphabetically sorted |
 | Constructor runtime invariant | Negative amount rejected |
-| Invalid model compiler exit | Nonzero |
-| Invalid generated output | Không có trong test isolation |
-| proc:none | Không sinh metadata |
-| Clean build | Không phụ thuộc stale artifacts |
+| Invalid model compiler exit | Non-zero |
+| Invalid generated output | Absent in isolated test dir |
+| `-proc:none` | No metadata generated |
+| Clean build | Independent of stale artifacts |
 | JDK 23+ | Explicit processor configuration |
-| IDE build | Generated source directory được nhận diện |
-| Module builds | Processor path/module path đúng |
-| Security | Trusted/pinned processor dependency |
-| Reproducibility | No timestamps/random/unordered output |
-| Error messages | Diagnostic.Kind.ERROR có code ổn định |
-| Published artifacts | Chỉ sau toàn build PASS |
+| IDE build | Generated source directory recognized |
+| Module builds | Proper processor path / module path |
+| Security | Trusted/pinned processor dependencies |
+| Reproducibility | No timestamps, randomness, or unordered output |
+| Error messages | `Diagnostic.Kind.ERROR` with stable error codes |
+| Published artifacts | Only after entire build passes |
 
-### 17.1. Những lỗi thiết kế phổ biến
+### 17.1. Common Design Mistakes
 
-**Chỉ test callback đã chạy:** chưa kiểm tra output thật. Phải test generated class loadable, resource packaged và dữ liệu khớp.
+**Testing only that the processor callback ran:** fails to verify actual outputs. Test that generated classes are loadable, resources are packaged, and metadata matches.
 
-**Sinh Java source vào src/main/java:** gây trộn generated code với handwritten source và tăng rủi ro ghi đè. Dùng Filer và build output directory.
+**Writing generated Java into `src/main/java`:** mixes generated code with handwritten source and risks overwriting work. Use `Filer` and build output directories.
 
-**Xử lý invalid model nhưng vẫn sinh artifact:** làm compile fail nhưng để lại dữ liệu dễ bị publish nhầm. Không generate cho invalid element, và chỉ publish sau complete build PASS.
+**Generating artifacts for invalid models:** fails compilation while leaving stale outputs that could be published by mistake. Skip generation on invalid elements and publish only after the entire build passes.
 
-**Coi public final là deep immutable:** không đúng, đặc biệt với mutable reference fields. Tách contract structure và business/runtime invariants.
+**Equating `public final` with deep immutability:** false, especially with mutable reference fields. Separate structural contract checks from runtime/business invariants.
 
-**Coi Map ID owners là global:** không đúng với incremental/multi-module builds.
+**Assuming the ID-owners map is global:** false for incremental and multi-module builds.
 
-**Cho phép output file ghi lặp:** FilerException hoặc stale artifacts. Quản lý rounds và stable output names.
+**Allowing repeated creation of the same output file:** causes `FilerException` or stale artifacts. Track rounds and enforce stable output names.
 
-**Dùng reflection Class.forName trong processor:** compiler model và runtime model khác thời điểm/classloader. Dùng Elements/Types API.
+**Using `Class.forName` reflection inside the processor:** compiler models and runtime classes exist at different phases and class loaders. Use the `Elements`/`Types` API.
 
-**Quên explicit processor config trên JDK 23+:** build có thể compile annotated sources nhưng không sinh metadata, lỗi chỉ lộ khi app tham chiếu generated types. Cấu hình processor và negative/clean tests.
+**Forgetting explicit processor config on JDK 23+:** annotated sources compile silently without generating metadata, only breaking when app code references generated types. Configure processors explicitly and keep `-proc:none`/clean-build tests.
 
-**Dựa stderr line number vào compiler-specific output:** harness nên kiểm tra mã lỗi CM002–CM008 và exit code, không phụ thuộc absolute temp path.
+**Depending on compiler-specific stderr line formatting:** test harnesses should check `CM002`–`CM008` codes and exit codes rather than brittle absolute temp paths.
 
-**Viết resource bằng string concat với dữ liệu bất kỳ:** dễ sai escaping/encoding; lab hạn chế ID ASCII và field names hợp lệ, production cần escaping chuẩn.
+**Writing resources by concatenating arbitrary text:** breaks escaping/encoding; the lab restricts IDs to ASCII and valid field names, while production needs standard escaping.
 
-**Giả định toàn bộ generated files rollback khi compiler fail:** Filer/compiler không phải transaction filesystem. Cô lập directories, clean và không publish khi exit nonzero.
+**Assuming all generated files roll back on compiler failure:** `Filer`/compilers are not transactional filesystems. Isolate directories, clean before building, and never publish on non-zero exits.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-**1.** Annotation processor chạy lúc nào? — Trong compilation, không phải khi business application tạo instance.
+**1.** When does an annotation processor run? — During compilation, not when the business application instantiates objects.
 
-**2.** Vì sao SOURCE retention đủ? — Compiler thấy annotation trong source; runtime reflection không cần nó.
+**2.** Why is `SOURCE` retention sufficient? — The compiler sees the annotation in source; runtime reflection does not need it.
 
-**3.** Target.TYPE có loại nested classes/records không? — Không; processor kiểm tra ElementKind/NestingKind.
+**3.** Does `@Target(TYPE)` exclude nested classes or records? — No; the processor explicitly checks `ElementKind` and `NestingKind`.
 
-**4.** AbstractProcessor.process trả true là validation pass? — Không, chỉ claim supported annotation types.
+**4.** Does returning `true` from `AbstractProcessor.process` mean validation passed? — No, it merely claims the supported annotation types.
 
-**5.** Messager.ERROR có tác dụng gì? — Đưa compiler diagnostic và làm build thất bại.
+**5.** What does `Messager` `ERROR` do? — Emits a compiler diagnostic and causes the build to fail.
 
-**6.** createSourceFile khác createResource? — Source tham gia compiler/round kế, resource là auxiliary output.
+**6.** How does `createSourceFile` differ from `createResource`? — Generated source enters subsequent compiler rounds; resources are auxiliary outputs.
 
-**7.** Vì sao truyền originating TypeElement? — Gắn source với generated output để tool quản lý dependency.
+**7.** Why pass the originating `TypeElement`? — Links generated output to its source element so build tools can track dependencies.
 
-**8.** Round 2 có generated metadata vì sao? — Đã tạo và close Java Writer trong round 1.
+**8.** Why does Round 2 see generated metadata? — Because the Java `Writer` was created and closed during Round 1.
 
-**9.** Final round có sinh Java source mới được dùng ở round sau không? — Không; processingOver=true là vòng cuối.
+**9.** Can the final round generate new Java source to be processed in another round? — No; `processingOver=true` is the final round.
 
-**10.** CM005 là lỗi gì? — Instance field không private final.
+**10.** What error is `CM005`? — An instance field is not `private final`.
 
-**11.** Version zero gây gì? — CM004, compile fail.
+**11.** What does version zero trigger? — `CM004`, failing compilation.
 
-**12.** CM008 bảo đảm ID unique toàn repository? — Không, chỉ scope processor invocation.
+**12.** Does `CM008` guarantee ID uniqueness across the entire repository? — No, only within one processor invocation.
 
-**13.** Vì sao sort field names? — Để output deterministic/reproducible.
+**13.** Why sort field names? — For deterministic, reproducible output.
 
-**14.** Vì sao model vẫn kiểm tra runtime amountCents? — Processor không biết input của constructor.
+**14.** Why does the model still check `amountCents` at runtime? — The processor cannot know runtime constructor arguments.
 
-**15.** Vì sao Class.forName generated class là test hữu ích? — Static final constants có thể inline, cần xác nhận class thật sự tồn tại.
+**15.** Why is `Class.forName` on the generated class a useful test? — `static final` constants can be inlined, so confirming the class actually exists is valuable.
 
-**16.** Nếu resource không có trong JAR? — Runtime getResourceAsStream trả null, cần kiểm tra CLASS_OUTPUT/packaging.
+**16.** What happens if the resource is missing from the JAR? — Runtime `getResourceAsStream` returns `null`; check `CLASS_OUTPUT` and packaging.
 
-**17.** -proc:none có làm @CheckedModel source mất hiệu lực? — Annotation source vẫn compile được; chỉ processor không chạy.
+**17.** Does `-proc:none` make `@CheckedModel` sources invalid syntax? — Annotated sources still compile; the processor simply does not run.
 
-**18.** -proc:only khác full? — only xử lý annotations, full còn compile class output.
+**18.** How does `-proc:only` differ from `-proc:full`? — `only` runs annotation processing without compiling classes; `full` does both.
 
-**19.** Từ JDK nào javac thay implicit processor discovery default? — JDK 23.
+**19.** Which JDK changed implicit classpath processor discovery defaults? — JDK 23.
 
-**20.** Có nên dùng một processor JAR không rõ nguồn gốc trong CI? — Không, processor là code thực thi với quyền build-time.
+**20.** Should an unverified processor JAR be used in CI? — No, processors execute arbitrary code with build-time permissions.
 
-**21.** FilerException thường do đâu? — Tạo trùng path/FQN hoặc đụng initial inputs trong cùng compilation.
+**21.** What typically causes `FilerException`? — Creating duplicate paths/FQNs or colliding with initial inputs within one compilation.
 
-**22.** Một lỗi cuối compilation có thể để lại partial generated files không? — Có, cần clean output và fail publish.
+**22.** Can a late compilation failure leave partial generated files behind? — Yes; clean outputs and block publishing on non-zero exit.
 
-**23.** Java records có dùng được với processor không? — API có thể hỗ trợ, nhưng rule của lab chỉ chấp nhận CLASS; phải mở rộng có tests.
+**23.** Can Java records work with an annotation processor? — The API supports them, though this lab's policy accepts only `CLASS`; extending it requires updated rules and tests.
 
-**24.** Có cần third-party library cho ví dụ này không? — Không, toàn bộ dùng Java SE 17+ APIs.
+**24.** Are third-party libraries required for this example? — No, it uses standard Java SE 17+ APIs only.
 
-## 19. Bài tập nâng cao
+## 19. Advanced Exercises
 
-1. Chạy toàn bộ lab trên JDK 17, 21 và 24/26 với `--release 17`; đối chiếu generated artifacts.
-2. Thay `id` bằng `"Bad ID"` và quan sát CM003.
-3. Thử version âm và đo compiler exit code.
-4. Bỏ `final` khỏi model để tái hiện CM002.
-5. Tạo class có public mutable field và assert CM005.
-6. Tạo class chỉ chứa static fields và assert CM007.
-7. Thử array instance field để tái hiện CM006.
-8. Thử annotation trên record, enum và nested class; cập nhật policy nếu muốn hỗ trợ.
-9. Biên dịch hai classes trùng ID trong một invocation; xác nhận CM008.
-10. Biên dịch từng model qua nhiều invocations để thấy giới hạn uniqueness Map.
-11. Thêm processor thứ hai sinh annotated source, kiểm tra model ở round tiếp theo được xử lý.
-12. Thử tạo cùng generated FQN hai lần trong isolated compile, quan sát FilerException.
-13. Chạy `-proc:only`, xác nhận source/resources tạo nhưng app classfiles không compile.
-14. Chạy `-proc:none` với clean output; xác nhận generated class không tồn tại.
-15. Thực hiện hai clean builds và so byte-level hashes của source/resource.
-16. Thay file properties bằng JSON và thêm escaping/reader tương ứng, test roundtrip Unicode.
-17. Tạo một immutable-style model dùng `List.copyOf`, phân biệt compile-time check với runtime deep-copy behavior.
-18. Tạo generated metadata với method thay vì static final constants, xem tradeoff API compatibility.
-19. Tạo service provider file cho processor JAR và cấu hình explicit processor path.
-20. Tích hợp với Gradle `annotationProcessor` và test IDE/CI.
-21. Test module-based processor discovery qua `--processor-module-path`.
-22. Viết một test harness bằng `javax.tools.JavaCompiler` để kiểm tra diagnostics không cần shell.
-23. Kiểm tra generated sources khi một module thay đổi/tên type đổi, đảm bảo stale files được loại.
-24. Thiết kế registry toàn repo nếu cần unique contract IDs xuyên modules.
-25. Review security của processor dependencies/CI secrets/remote network access.
-26. Thêm `@SupportedOptions` và một `-Acheckedmodel.strict=true` option, test behavior.
-27. Viết producer/consumer contract tests kiểm tra resource schema version trong runtime.
-28. Kiểm thử generated Java với reflection để phát hiện unintentional public mutable API.
-29. Ghi nhận performance của processor khi hàng nghìn models được annotate.
-30. Cập nhật policy cho Java 21/26 sources khi cần, nhưng giữ processor compatibility được kiểm thử thay vì tự nâng version.
+1. Run the entire lab on JDK 17, 21, and 24/26 with `--release 17` and compare generated artifacts.
+2. Change `id` to `"Bad ID"` and observe `CM003`.
+3. Test a negative version and inspect the compiler exit code.
+4. Remove `final` from a model to trigger `CM002`.
+5. Add a `public` mutable field and assert `CM005`.
+6. Create a class with only `static` fields and assert `CM007`.
+7. Add an array instance field to trigger `CM006`.
+8. Apply the annotation to a `record`, `enum`, and nested class; update the policy if you choose to support them.
+9. Compile two classes with duplicate IDs in one invocation and verify `CM008`.
+10. Compile each model in separate invocations to observe the limits of the in-memory uniqueness `Map`.
+11. Add a second processor generating an annotated source and verify the model is processed in the next round.
+12. Attempt to create the same generated FQN twice in an isolated compile and observe `FilerException`.
+13. Run with `-proc:only` and confirm sources/resources are emitted without compiling app classfiles.
+14. Run `-proc:none` into a clean output directory and verify generated classes are absent.
+15. Run two clean builds and compare byte-level hashes of generated sources and resources.
+16. Replace the `.properties` resource with JSON, add proper escaping and a reader, and test Unicode roundtrips.
+17. Build an immutable-style model using `List.copyOf`, distinguishing compile-time checks from runtime deep-copy guarantees.
+18. Emit generated metadata using methods instead of `static final` constants and evaluate API compatibility tradeoffs.
+19. Add a `META-INF/services/javax.annotation.processing.Processor` file to the processor JAR and configure an explicit processor path.
+20. Integrate with Gradle `annotationProcessor` and test IDE/CI behavior.
+21. Test module-based processor discovery via `--processor-module-path`.
+22. Write an in-process test harness using `javax.tools.JavaCompiler` to assert diagnostics without shell scripts.
+23. Verify stale generated files are cleaned when a model is renamed or deleted.
+24. Design a repo-wide registry if contract IDs must be unique across modules.
+25. Audit security of processor dependencies, CI secrets, and network access.
+26. Add `@SupportedOptions` and an `-Acheckedmodel.strict=true` flag, and test its behavior.
+27. Write producer/consumer contract tests validating resource schema versions at runtime.
+28. Inspect generated classes via reflection to ensure no unintended public mutable API exists.
+29. Benchmark processor performance when thousands of models are annotated.
+30. Update policies for Java 21/26 sources when needed, keeping processor compatibility tested rather than bumping versions blindly.
 
-## 20. Tài liệu chính thức còn áp dụng
+## 20. Current Official Documentation
 
-- [Oracle Java SE 26 — javax.annotation.processing](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/package-summary.html): compile-time processing APIs vẫn duy trì.
-- [Oracle Java SE 26 — AbstractProcessor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): base processor/process contract.
+- [Oracle Java SE 26 — javax.annotation.processing](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/package-summary.html): maintained compile-time processing APIs.
+- [Oracle Java SE 26 — AbstractProcessor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): base processor/`process` contract.
 - [Oracle Java SE 26 — Processor](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Processor.html): rounds, lifecycle, claim semantics.
-- [Oracle Java SE 26 — ProcessingEnvironment](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): Messager/Filer/Elements/Types/options.
-- [Oracle Java SE 26 — RoundEnvironment](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): processingOver/errorRaised/getElementsAnnotatedWith.
-- [Oracle Java SE 26 — Filer](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html): createSourceFile/createResource, originating elements và output constraints.
+- [Oracle Java SE 26 — ProcessingEnvironment](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `Messager`/`Filer`/`Elements`/`Types`/options.
+- [Oracle Java SE 26 — RoundEnvironment](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): `processingOver`/`errorRaised`/`getElementsAnnotatedWith`.
+- [Oracle Java SE 26 — Filer](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html): `createSourceFile`/`createResource`, originating elements, and output constraints.
 - [Oracle Java SE 26 — FilerException](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/FilerException.html): same-path conflicts.
 - [Oracle Java SE 26 — Messager](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Messager.html): compiler diagnostics.
 - [Oracle Java SE 26 — Generated](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Generated.html): generated source marker.
 - [Oracle Java SE 26 — SupportedAnnotationTypes](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedAnnotationTypes.html): FQN matching.
 - [Oracle Java SE 26 — SupportedSourceVersion](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/SupportedSourceVersion.html): compiler source version.
 - [Oracle Java SE 26 — TypeElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/TypeElement.html): source type representation.
-- [Oracle Java SE 26 — ElementKind](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ElementKind.html): CLASS/FIELD/RECORD kinds.
+- [Oracle Java SE 26 — ElementKind](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ElementKind.html): `CLASS`/`FIELD`/`RECORD` kinds.
 - [Oracle Java SE 26 — Modifier](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Modifier.html): declaration modifiers.
-- [Oracle Java SE 26 — TypeKind](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeKind.html): ARRAY and others.
-- [Oracle Java SE 26 — StandardLocation](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardLocation.html): SOURCE_OUTPUT/CLASS_OUTPUT.
-- [Oracle Java SE 26 — Diagnostic.Kind](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/Diagnostic.Kind.html): ERROR, WARNING, NOTE.
-- [Oracle Java SE 26 — javac](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): processor options, -s/-d, rounds, Java target.
+- [Oracle Java SE 26 — TypeKind](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeKind.html): `ARRAY` and others.
+- [Oracle Java SE 26 — StandardLocation](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardLocation.html): `SOURCE_OUTPUT`/`CLASS_OUTPUT`.
+- [Oracle Java SE 26 — Diagnostic.Kind](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/Diagnostic.Kind.html): `ERROR`, `WARNING`, `NOTE`.
+- [Oracle Java SE 26 — javac](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): processor options, `-s`/`-d`, rounds, Java target.
 - [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): explicit annotation-processing policy change.
 - [OpenJDK Inside Java — JDK 23 annotation processing](https://inside.java/2024/06/18/quality-heads-up/): recommended explicit configuration.
 - [Oracle Java SE 17 — Filer](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/Filer.html): Java 17 lab API availability.
 - [Oracle Java SE 17 — AbstractProcessor](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): Java 17 processor contract.
 
-**Ghi nhớ:** Annotation processing giúp biến **bất biến cấu trúc** thành compiler errors và sinh **Java code + resources** có thể kiểm chứng trong cùng build. `Filer.createSourceFile` tạo source được xử lý ở round kế, `Filer.createResource` tạo auxiliary file ở CLASS_OUTPUT. `Messager.ERROR` phải khiến build fail khi source sai, không sinh metadata cho invalid model. Từ **JDK 23**, cần cấu hình annotation processing tường minh. Một processor tốt có deterministic outputs, quản lý round/duplicate paths, ghi originating elements, có positive/negative/disabled tests và không nhầm `private final` với deep immutable. Business runtime invariants vẫn cần constructor/tests và build phải chỉ publish artifacts khi toàn compilation thành công.
+**Key Takeaway:** Annotation processing turns **structural invariants** into compiler errors and generates verifiable **Java code + resources** within the same build. `Filer.createSourceFile` produces sources processed in subsequent rounds, while `Filer.createResource` produces auxiliary files in `CLASS_OUTPUT`. `Messager.ERROR` must fail the build on invalid sources without emitting metadata for invalid models. Since **JDK 23**, configure annotation processing explicitly. A solid processor emits deterministic outputs, tracks rounds and duplicate paths, records originating elements, includes positive/negative/disabled tests, and never confuses `private final` with deep immutability. Runtime business invariants still belong in constructors and tests, and builds must publish artifacts only when the full compilation succeeds.

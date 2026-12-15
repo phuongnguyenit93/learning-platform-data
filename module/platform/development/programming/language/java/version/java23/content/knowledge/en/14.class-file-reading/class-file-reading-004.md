@@ -1,20 +1,20 @@
-# Quan hệ giữa class file, constant pool, descriptor và instruction
+# Relationship Among Class Files, the Constant Pool, Descriptors, and Instructions
 
-Một file `.class` là dạng biểu diễn nhị phân mà Java Virtual Machine (JVM) đọc để nạp, liên kết, kiểm tra và thực thi một class, interface hoặc module. Bên trong file, bốn thành phần có quan hệ chặt chẽ: **class file** chứa cấu trúc tổng thể; **constant pool** lưu các hằng số và tham chiếu tượng trưng; **descriptor** mô tả kiểu của field và method; **instruction** là các lệnh bytecode dùng những tham chiếu đó để thao tác trên operand stack, local variables và đối tượng.
+A `.class` file is the binary representation that the Java Virtual Machine (JVM) reads to load, link, verify, and execute a class, interface, or module. Inside the file, four components are closely interconnected: the **class file** holds the overall structure; the **constant pool** stores constants and symbolic references; **descriptors** specify the types of fields and methods; and **instructions** are bytecode operations that use those references to manipulate the operand stack, local variables, and objects.
 
-Bài này dùng JVM Specification Java SE 27 và API hiện hành của JDK 27. JDK 27 là bản GA mới nhất tại thời điểm biên soạn; class file do JDK 27 tạo có major version **71**. JDK 28 vẫn ở giai đoạn Early Access, vì vậy không dùng nó làm mốc tương thích phát hành. Class-File API trong `java.lang.classfile` đã ổn định từ JDK 24 theo JEP 484; không cần bật preview khi đọc class file bằng API này.
+This lesson uses the Java SE 27 JVM Specification and the current JDK 27 APIs. JDK 27 is the latest GA release at the time of writing; class files produced by JDK 27 have major version **71**. JDK 28 is still in Early Access, so it is not used as a release compatibility baseline. The Class-File API in `java.lang.classfile` has been stable since JDK 24 under JEP 484; enabling preview is not needed when reading class files with this API.
 
-## 1. Class file là cấu trúc nhị phân có định dạng
+## 1. A Class File Is a Structured Binary Format
 
-Một file `.class` không phải là bản sao văn bản của mã Java. Nó là một luồng byte theo cấu trúc do JVM Specification quy định. Các giá trị nhiều byte được lưu theo thứ tự **big-endian**: byte có trọng số cao đứng trước.
+A `.class` file is not a textual copy of Java code. It is a byte stream structured according to the JVM Specification. Multi-byte values are stored in **big-endian** order: the most significant byte comes first.
 
-Các kiểu số trong đặc tả thường gặp:
+Common numeric types in the specification:
 
-- `u1`: số nguyên không dấu 1 byte.
-- `u2`: số nguyên không dấu 2 byte.
-- `u4`: số nguyên không dấu 4 byte.
+- `u1`: 1-byte unsigned integer.
+- `u2`: 2-byte unsigned integer.
+- `u4`: 4-byte unsigned integer.
 
-Cấu trúc tổng quát của một class file:
+General structure of a class file:
 
 ~~~text
 ClassFile {
@@ -37,19 +37,19 @@ ClassFile {
 }
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `magic` | Dấu nhận diện định dạng, luôn là `0xCAFEBABE` |
-| `minor_version`, `major_version` | Phiên bản định dạng class file |
-| `constant_pool` | Bảng hằng số, tên kiểu, tên member, descriptor và tham chiếu tượng trưng |
-| `access_flags` | Cờ mô tả quyền truy cập và đặc tính của class/interface |
-| `this_class`, `super_class` | Chỉ mục constant pool mô tả lớp hiện tại và lớp cha |
-| `interfaces` | Các interface trực tiếp mà lớp triển khai |
-| `fields` | Mô tả field được khai báo trong lớp |
-| `methods` | Mô tả method được khai báo trong lớp |
-| `attributes` | Metadata bổ sung của class, field, method hoặc code |
+| `magic` | Format identifier, always `0xCAFEBABE` |
+| `minor_version`, `major_version` | Class file format version |
+| `constant_pool` | Table of constants, type names, member names, descriptors, and symbolic references |
+| `access_flags` | Flags describing access permissions and properties of the class/interface |
+| `this_class`, `super_class` | Constant pool indices describing the current class and superclass |
+| `interfaces` | Direct interfaces implemented by the class |
+| `fields` | Descriptions of fields declared in the class |
+| `methods` | Descriptions of methods declared in the class |
+| `attributes` | Additional metadata for the class, fields, methods, or code |
 
-Bốn byte đầu tiên luôn là magic number `CAFEBABE`. JVM dùng cặp major/minor version để xác định định dạng class file và các quy tắc tương ứng. Phiên bản major thường tăng theo từng Java release:
+The first four bytes are always the magic number `CAFEBABE`. The JVM uses the major/minor version pair to determine the class file format and corresponding rules. The major version generally increments with each Java release:
 
 | Java release | Class file major version |
 |---|---:|
@@ -61,71 +61,71 @@ Bốn byte đầu tiên luôn là magic number `CAFEBABE`. JVM dùng cặp major
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-Với class file từ major version 56 trở lên, minor version thường là `0`. Giá trị `65535` biểu thị class file phụ thuộc vào preview feature của đúng Java release tương ứng. Class file preview cần chạy trên JVM của release đó với preview được bật; class file preview của một release cũ không trở thành class file hợp lệ cho release mới hơn chỉ bằng cách bật preview.
+For class files from major version 56 onward, the minor version is normally `0`. The value `65535` indicates that the class file depends on preview features of that specific Java release. A preview class file must run on a JVM of that exact release with preview enabled; a preview class file from an older release does not become valid for a newer release simply by enabling preview.
 
-### Sơ đồ quan hệ tổng thể
+### Overall Relationship Diagram
 
 ~~~mermaid
 flowchart TD
     A["Class file"] --> B["Class metadata"]
     A --> C["Constant pool"]
-    A --> D["Field_info và method_info"]
+    A --> D["Field_info and method_info"]
     D --> E["Descriptor"]
     D --> F["Attributes"]
     F --> G["Code attribute"]
-    G --> H["Instruction bytecode"]
+    G --> H["Bytecode instructions"]
     H --> C
-    C --> I["Tên class / field / method / hằng số"]
+    C --> I["Class / field / method names / constants"]
     E --> C
-    H --> J["Operand stack và local variables"]
+    H --> J["Operand stack and local variables"]
 ~~~
 
-Sơ đồ cho thấy instruction không chứa toàn bộ tên field, method hoặc kiểu dữ liệu dưới dạng chuỗi lặp lại. Instruction thường tham chiếu đến constant pool; các entry trong constant pool kết nối tên và descriptor với class hoặc member tương ứng.
+The diagram shows that instructions do not embed full field names, method names, or data types as repeated strings. Instead, instructions typically reference the constant pool; entries in the constant pool connect names and descriptors to the corresponding class or member.
 
-## 2. Constant pool: nơi lưu thông tin được tham chiếu
+## 2. The Constant Pool: Where Referenced Information Lives
 
-Constant pool là bảng các entry được đánh số từ **1** đến `constant_pool_count - 1`. Chỉ mục `0` không hợp lệ. Mỗi entry bắt đầu bằng một byte `tag` để cho biết loại thông tin được lưu; phần còn lại phụ thuộc vào tag.
+The constant pool is a table of entries indexed from **1** to `constant_pool_count - 1`. Index `0` is invalid. Each entry begins with a 1-byte `tag` identifying the type of information stored; the remainder depends on the tag.
 
-JVM instruction dùng các tham chiếu tượng trưng trong constant pool thay vì phụ thuộc vào bố cục bộ nhớ runtime của class, object hay array.
+JVM instructions use symbolic references in the constant pool rather than depending on the runtime memory layout of classes, objects, or arrays.
 
-### Các loại entry thường gặp
+### Common Entry Types
 
-JVM Specification hiện hành định nghĩa 17 loại constant pool entry:
+The current JVM Specification defines 17 constant pool entry kinds:
 
-| Loại entry | Nội dung |
+| Entry Type | Contents |
 |---|---|
-| `CONSTANT_Utf8` | Chuỗi tên, descriptor, tên attribute và các chuỗi metadata |
-| `CONSTANT_Integer`, `CONSTANT_Float` | Hằng số số nguyên và số thực 32-bit |
-| `CONSTANT_Long`, `CONSTANT_Double` | Hằng số số nguyên và số thực 64-bit |
-| `CONSTANT_Class` | Tên class/interface hoặc descriptor của array type |
-| `CONSTANT_String` | Hằng số chuỗi |
-| `CONSTANT_Fieldref` | Tham chiếu tượng trưng tới field |
-| `CONSTANT_Methodref` | Tham chiếu tượng trưng tới method của class |
-| `CONSTANT_InterfaceMethodref` | Tham chiếu tượng trưng tới method của interface |
-| `CONSTANT_NameAndType` | Cặp tên member và descriptor |
+| `CONSTANT_Utf8` | Names, descriptors, attribute names, and metadata strings |
+| `CONSTANT_Integer`, `CONSTANT_Float` | 32-bit integer and floating-point constants |
+| `CONSTANT_Long`, `CONSTANT_Double` | 64-bit integer and floating-point constants |
+| `CONSTANT_Class` | Class/interface name or array type descriptor |
+| `CONSTANT_String` | String literal constant |
+| `CONSTANT_Fieldref` | Symbolic reference to a field |
+| `CONSTANT_Methodref` | Symbolic reference to a class method |
+| `CONSTANT_InterfaceMethodref` | Symbolic reference to an interface method |
+| `CONSTANT_NameAndType` | Pair of member name and descriptor |
 | `CONSTANT_MethodHandle` | Method handle |
-| `CONSTANT_MethodType` | Method descriptor dùng cho method handle và dynamic invocation |
-| `CONSTANT_Dynamic` | Hằng số được tính động qua bootstrap method |
-| `CONSTANT_InvokeDynamic` | Call site được liên kết động qua bootstrap method |
-| `CONSTANT_Module` | Tên module |
-| `CONSTANT_Package` | Tên package |
+| `CONSTANT_MethodType` | Method descriptor used for method handles and dynamic invocation |
+| `CONSTANT_Dynamic` | Dynamically computed constant via a bootstrap method |
+| `CONSTANT_InvokeDynamic` | Dynamically linked call site via a bootstrap method |
+| `CONSTANT_Module` | Module name |
+| `CONSTANT_Package` | Package name |
 
-Các entry thường tham chiếu đến entry khác. Ví dụ:
+Entries often reference other entries. For example:
 
-- `CONSTANT_Class` tham chiếu tới `CONSTANT_Utf8` chứa internal name của class.
-- `CONSTANT_Fieldref` chứa `class_index` và `name_and_type_index`.
-- `CONSTANT_Methodref` cũng chứa class và name-and-type, nhưng descriptor phải là method descriptor.
-- `CONSTANT_NameAndType` kết nối tên member với descriptor của nó.
+- `CONSTANT_Class` references a `CONSTANT_Utf8` containing the class's internal name.
+- `CONSTANT_Fieldref` contains a `class_index` and a `name_and_type_index`.
+- `CONSTANT_Methodref` also contains a class and a name-and-type, but its descriptor must be a method descriptor.
+- `CONSTANT_NameAndType` links a member's name with its descriptor.
 
-### Ví dụ: một tham chiếu field
+### Example: A Field Reference
 
-Giả sử class có field:
+Suppose a class has a field:
 
 ~~~java
 private int value;
 ~~~
 
-Một phần constant pool có thể biểu diễn liên kết tượng trưng như sau:
+A portion of the constant pool can represent the symbolic link as follows:
 
 ~~~text
 CONSTANT_Fieldref
@@ -138,25 +138,25 @@ CONSTANT_Fieldref
             descriptor -> "I"
 ~~~
 
-`CONSTANT_Fieldref` không chứa địa chỉ bộ nhớ của field. Nó mô tả field nào được tham chiếu bằng class sở hữu, tên và descriptor. JVM sẽ giải quyết tham chiếu này trong quá trình linking/resolution khi cần.
+`CONSTANT_Fieldref` does not contain the memory address of the field. It describes which field is referenced by owning class, name, and descriptor. The JVM resolves this reference during linking/resolution when needed.
 
-### Hai lưu ý khi đọc constant pool
+### Two Caveats When Reading the Constant Pool
 
-**Chỉ mục của long và double chiếm hai slot.** Một entry `CONSTANT_Long` hoặc `CONSTANT_Double` chiếm hai vị trí trong chỉ mục constant pool; vị trí kế tiếp không thể được dùng như một entry độc lập. Vì thế, không giả định mọi chỉ mục đều liên tiếp ứng với một entry có thể đọc.
+**Long and double indices occupy two slots.** A `CONSTANT_Long` or `CONSTANT_Double` entry occupies two positions in the constant pool index table; the immediately following position cannot be used as an independent entry. Therefore, do not assume every consecutive index corresponds to a readable entry.
 
-**CONSTANT_Utf8 dùng Modified UTF-8.** Chuỗi trong constant pool dùng biến thể Modified UTF-8 theo JVM Specification, không phải lúc nào cũng có thể diễn giải trực tiếp bằng bộ giải mã UTF-8 thông thường. Không tự phân tích byte của entry này bằng giả định UTF-8 chuẩn.
+**`CONSTANT_Utf8` uses Modified UTF-8.** Strings in the constant pool use the Modified UTF-8 variant defined by the JVM Specification, which cannot always be interpreted directly by a standard UTF-8 decoder. Do not parse the bytes of this entry manually assuming standard UTF-8.
 
-## 3. Descriptor: cách class file mô tả kiểu dữ liệu
+## 3. Descriptors: How Class Files Describe Data Types
 
-Descriptor là chuỗi mô tả kiểu của một field hoặc method. Descriptor được lưu dưới dạng chuỗi trong constant pool, thường qua `CONSTANT_Utf8`.
+A descriptor is a string describing the type of a field or method. Descriptors are stored as strings in the constant pool, typically via `CONSTANT_Utf8`.
 
-Descriptor không phải tên field hoặc tên method. `CONSTANT_NameAndType` lưu tên và descriptor như hai phần riêng biệt.
+A descriptor is not the field name or method name. `CONSTANT_NameAndType` stores the name and descriptor as two separate parts.
 
-### Field descriptor
+### Field Descriptors
 
-Một field descriptor biểu diễn kiểu của field. Các ký hiệu cơ bản:
+A field descriptor represents the type of a field. Basic notations:
 
-| Descriptor | Kiểu Java |
+| Descriptor | Java Type |
 |---|---|
 | `B` | `byte` |
 | `C` | `char` |
@@ -166,12 +166,12 @@ Một field descriptor biểu diễn kiểu của field. Các ký hiệu cơ b�
 | `J` | `long` |
 | `S` | `short` |
 | `Z` | `boolean` |
-| `Lpkg/Type;` | Kiểu tham chiếu |
-| `[T` | Mảng của kiểu có descriptor `T` |
+| `Lpkg/Type;` | Reference type |
+| `[T` | Array of the type with descriptor `T` |
 
-Ví dụ:
+Examples:
 
-| Kiểu khai báo Java | Field descriptor |
+| Java Declaration Type | Field Descriptor |
 |---|---|
 | `int` | `I` |
 | `long` | `J` |
@@ -180,21 +180,21 @@ Ví dụ:
 | `String[]` | `[Ljava/lang/String;` |
 | `String[][]` | `[[Ljava/lang/String;` |
 
-Tên class trong descriptor dùng internal form: dấu chấm giữa package và class được thay bằng dấu gạch chéo. Ví dụ, `java.lang.String` trở thành `java/lang/String`.
+Class names in descriptors use internal form: dots between packages and classes are replaced with forward slashes. For example, `java.lang.String` becomes `java/lang/String`.
 
-### Method descriptor
+### Method Descriptors
 
-Method descriptor có cấu trúc:
+A method descriptor has the structure:
 
 ~~~text
 (ParameterDescriptor*)ReturnDescriptor
 ~~~
 
-Danh sách descriptor của tham số nằm trong cặp ngoặc tròn. Descriptor trả về nằm ngay sau dấu ngoặc đóng. Nếu method trả về void, phần return descriptor là `V`.
+The list of parameter descriptors is enclosed in parentheses. The return descriptor immediately follows the closing parenthesis. If the method returns void, the return descriptor is `V`.
 
-Ví dụ:
+Examples:
 
-| Chữ ký Java | Method descriptor |
+| Java Signature | Method Descriptor |
 |---|---|
 | `void run()` | `()V` |
 | `int size()` | `()I` |
@@ -202,9 +202,9 @@ Ví dụ:
 | `long add(int a, long b)` | `(IJ)J` |
 | `String format(String name, int count)` | `(Ljava/lang/String;I)Ljava/lang/String;` |
 
-Với method instance, tham chiếu `this` được truyền ngầm trong quá trình gọi method và **không xuất hiện trong method descriptor**. Descriptor chỉ mô tả các tham số được khai báo và kiểu trả về.
+For instance methods, the `this` reference is passed implicitly during method invocation and **does not appear in the method descriptor**. Descriptors describe only the declared parameters and return type.
 
-Ví dụ, method:
+For example, the method:
 
 ~~~java
 public int add(int delta) {
@@ -212,69 +212,69 @@ public int add(int delta) {
 }
 ~~~
 
-có descriptor `(I)I`: nhận một `int` và trả về `int`.
+has the descriptor `(I)I`: it takes an `int` and returns an `int`.
 
-### Descriptor không phải generic Signature
+### A Descriptor Is Not a Generic Signature
 
-Java generics được xóa kiểu (type erasure) khi biểu diễn method/field trong descriptor. Metadata generic có thể được lưu riêng trong `Signature` attribute.
+Java generics undergo type erasure when representing methods/fields in descriptors. Generic metadata can be stored separately in the `Signature` attribute.
 
-Ví dụ:
+For example:
 
 ~~~java
 private List<String> names;
 ~~~
 
-Descriptor của field là:
+The field's descriptor is:
 
 ~~~text
 Ljava/util/List;
 ~~~
 
-Generic signature có thể biểu diễn thêm tham số kiểu:
+The generic signature can additionally represent the type argument:
 
 ~~~text
 Ljava/util/List<Ljava/lang/String;>;
 ~~~
 
-Vì vậy, khi đọc descriptor, không kết luận được đầy đủ tham số generic từ chuỗi descriptor. Hãy kiểm tra `Signature` attribute nếu cần thông tin generic được lưu trong class file.
+Therefore, when reading descriptors, you cannot deduce full generic type arguments from the descriptor string alone. Check the `Signature` attribute if you need the generic information stored in the class file.
 
-## 4. Instruction: bytecode sử dụng constant pool và descriptor
+## 4. Instructions: Bytecode Using the Constant Pool and Descriptors
 
-Instruction là lệnh của JVM được lưu trong `code[]` bên trong `Code` attribute của method. Mỗi instruction có opcode và có thể có operand.
+An instruction is a JVM operation stored in `code[]` inside a method's `Code` attribute. Each instruction has an opcode and may have operands.
 
-Một số nhóm instruction:
+Some instruction groups:
 
-| Nhóm | Ví dụ | Vai trò |
+| Group | Examples | Role |
 |---|---|---|
-| Load/store | `aload`, `iload`, `astore`, `istore` | Đọc/ghi local variable |
-| Constant | `iconst_1`, `bipush`, `ldc` | Đưa hằng số lên operand stack |
-| Field access | `getfield`, `putfield`, `getstatic`, `putstatic` | Đọc/ghi field |
-| Invocation | `invokevirtual`, `invokespecial`, `invokestatic`, `invokeinterface`, `invokedynamic` | Gọi method hoặc call site |
-| Arithmetic | `iadd`, `isub`, `imul`, `idiv` | Tính toán số học |
-| Branch | `ifeq`, `if_icmpge`, `goto`, `tableswitch` | Điều khiển luồng thực thi |
-| Return | `ireturn`, `areturn`, `return` | Trả kết quả hoặc kết thúc method |
+| Load/store | `aload`, `iload`, `astore`, `istore` | Read/write local variables |
+| Constant | `iconst_1`, `bipush`, `ldc` | Push constants onto the operand stack |
+| Field access | `getfield`, `putfield`, `getstatic`, `putstatic` | Read/write fields |
+| Invocation | `invokevirtual`, `invokespecial`, `invokestatic`, `invokeinterface`, `invokedynamic` | Invoke a method or call site |
+| Arithmetic | `iadd`, `isub`, `imul`, `idiv` | Arithmetic computation |
+| Branch | `ifeq`, `if_icmpge`, `goto`, `tableswitch` | Control execution flow |
+| Return | `ireturn`, `areturn`, `return` | Return a result or exit a method |
 
-Instruction có thể tham chiếu constant pool theo nhiều cách:
+Instructions can reference the constant pool in several ways:
 
-- `ldc` có thể tải hằng số từ constant pool.
-- `getfield` và `putfield` dùng tham chiếu field, thường là `CONSTANT_Fieldref`.
-- `invokevirtual`, `invokestatic` và `invokespecial` dùng tham chiếu method.
-- `invokeinterface` dùng tham chiếu method của interface.
-- `invokedynamic` dùng `CONSTANT_InvokeDynamic` để mô tả call site liên kết động.
+- `ldc` can load a constant from the constant pool.
+- `getfield` and `putfield` use a field reference, typically `CONSTANT_Fieldref`.
+- `invokevirtual`, `invokestatic`, and `invokespecial` use a method reference.
+- `invokeinterface` uses an interface method reference.
+- `invokedynamic` uses `CONSTANT_InvokeDynamic` to describe a dynamically linked call site.
 
-Các lệnh branch thường dùng offset tương đối để xác định instruction đích. Một số instruction có operand là local variable index hoặc giá trị immediate. Vì vậy, bytecode là chuỗi lệnh có cấu trúc và offset theo byte, không phải danh sách câu lệnh Java.
+Branch instructions typically use relative offsets to identify the target instruction. Some instructions take a local variable index or an immediate value as an operand. Therefore, bytecode is a structured sequence of instructions with byte offsets, not a list of Java statements.
 
-### Instruction thao tác trên operand stack
+### Instructions Operate on the Operand Stack
 
-Mỗi lần method được gọi, JVM tạo frame có local variable array và operand stack. Instruction lấy toán hạng từ stack, thực hiện thao tác rồi đẩy kết quả trở lại stack.
+Each time a method is invoked, the JVM creates a frame containing a local variable array and an operand stack. Instructions pop operands from the stack, perform an operation, and push the result back onto the stack.
 
-Ví dụ, đoạn:
+For example, the snippet:
 
 ~~~java
 int result = left + right;
 ~~~
 
-có thể được biên dịch thành chuỗi lệnh có dạng:
+can compile to a sequence of instructions of the form:
 
 ~~~text
 iload_1
@@ -283,18 +283,18 @@ iadd
 istore_3
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. `iload_1` đưa local variable ở slot 1 lên operand stack.
-2. `iload_2` đưa local variable ở slot 2 lên operand stack.
-3. `iadd` lấy hai giá trị int trên stack, cộng chúng và đẩy kết quả trở lại.
-4. `istore_3` lấy kết quả trên stack và lưu vào local slot 3.
+1. `iload_1` pushes the local variable at slot 1 onto the operand stack.
+2. `iload_2` pushes the local variable at slot 2 onto the operand stack.
+3. `iadd` pops two `int` values from the stack, adds them, and pushes the result back.
+4. `istore_3` pops the result from the stack and stores it in local slot 3.
 
-Chỉ số slot thực tế phụ thuộc vào method, tham số, biến cục bộ và cách compiler bố trí local variables. `long` và `double` chiếm hai slot trong local variable array.
+Actual slot indices depend on the method, parameters, local variables, and how the compiler allocates local variables. `long` and `double` occupy two slots in the local variable array.
 
-## 5. Ví dụ xuyên suốt: từ Java source tới class file
+## 5. End-to-End Example: From Java Source to Class File
 
-Tạo một lớp đơn giản để thấy quan hệ giữa field descriptor, method descriptor, constant pool reference và bytecode.
+Create a simple class to see the relationship among field descriptors, method descriptors, constant pool references, and bytecode.
 
 ~~~java
 package demo;
@@ -313,26 +313,26 @@ public final class Meter {
 }
 ~~~
 
-Biên dịch bằng JDK 27:
+Compile with JDK 27:
 
 ~~~shell
 javac --release 27 -d out src/demo/Meter.java
 ~~~
 
-Dùng `javap` để xem cấu trúc và bytecode:
+Use `javap` to inspect the structure and bytecode:
 
 ~~~shell
 javap -classpath out -p -s -c -v demo.Meter
 ~~~
 
-Các tùy chọn:
+Options:
 
-- `-p`: hiển thị cả member không public.
-- `-s`: hiển thị descriptor của field và method.
-- `-c`: hiển thị instruction bytecode.
-- `-v`: hiển thị thông tin chi tiết, gồm constant pool và attributes.
+- `-p`: show non-public members as well.
+- `-s`: show field and method descriptors.
+- `-c`: show bytecode instructions.
+- `-v`: show verbose information, including the constant pool and attributes.
 
-Một phần disassembly của constructor có thể có dạng:
+Part of the constructor's disassembly might look like:
 
 ~~~text
 public demo.Meter(int);
@@ -346,7 +346,7 @@ public demo.Meter(int);
      9: return
 ~~~
 
-Và method `add` có thể có dạng:
+And the `add` method might look like:
 
 ~~~text
 public int add(int);
@@ -363,76 +363,76 @@ public int add(int);
     14: ireturn
 ~~~
 
-Các chỉ mục constant pool và offset cụ thể phụ thuộc compiler, phiên bản compiler, debug information và các thành phần được đưa vào class file. Khi đọc output thực tế, hãy dùng các entry được hiển thị trong chính phần `Constant pool` của lệnh `javap` tương ứng.
+Specific constant pool indices and offsets depend on the compiler, compiler version, debug information, and components included in the class file. When reading actual output, use the entries shown in the `Constant pool` section of that same `javap` invocation.
 
-Có thể diễn giải các liên kết quan trọng như sau:
+Key links can be interpreted as follows:
 
-| Instruction | Constant pool entry | Descriptor liên quan |
+| Instruction | Constant Pool Entry | Related Descriptor |
 |---|---|---|
-| `invokespecial` trong constructor | `CONSTANT_Methodref` tới `java/lang/Object.<init>` | `()V` |
-| `putfield` | `CONSTANT_Fieldref` tới `demo/Meter.value` | `I` |
-| `getfield` | Cùng tham chiếu field `demo/Meter.value` | `I` |
-| `iadd` | Không cần constant pool entry | Hai toán hạng int trên stack |
-| `ireturn` | Không cần constant pool entry | Method descriptor trả về `I` |
+| `invokespecial` in constructor | `CONSTANT_Methodref` to `java/lang/Object.<init>` | `()V` |
+| `putfield` | `CONSTANT_Fieldref` to `demo/Meter.value` | `I` |
+| `getfield` | Same field reference `demo/Meter.value` | `I` |
+| `iadd` | No constant pool entry needed | Two `int` operands on the stack |
+| `ireturn` | No constant pool entry needed | Method descriptor returns `I` |
 
-Đọc từng lệnh cùng constant pool sẽ thấy mối quan hệ:
+Reading each instruction alongside the constant pool reveals the relationships:
 
-1. Descriptor `(I)I` cho biết method `add` nhận và trả về int.
-2. `aload_0` đưa tham chiếu object hiện tại lên stack.
-3. `getfield` dùng field reference trong constant pool; descriptor `I` cho JVM biết kiểu giá trị được đọc.
-4. `iload_1` lấy tham số `delta` từ local slot.
-5. `iadd` tính tổng trên operand stack.
-6. `putfield` dùng lại field reference để ghi giá trị int trở lại object.
-7. `ireturn` trả về int theo descriptor của method.
+1. Descriptor `(I)I` states that method `add` accepts and returns an `int`.
+2. `aload_0` pushes the current object reference onto the stack.
+3. `getfield` uses the field reference in the constant pool; descriptor `I` tells the JVM the type of the value being read.
+4. `iload_1` loads the `delta` parameter from a local slot.
+5. `iadd` computes the sum on the operand stack.
+6. `putfield` reuses the field reference to write the `int` value back to the object.
+7. `ireturn` returns an `int` matching the method's descriptor.
 
-Ví dụ cho thấy descriptor là thông tin kiểu được chia sẻ giữa phần mô tả member và các tham chiếu trong instruction. Constant pool giữ liên kết tượng trưng, còn instruction quyết định thao tác nào được thực hiện trên giá trị đó.
+The example shows that descriptors are type information shared between member declarations and instruction references. The constant pool holds symbolic links, while instructions determine what operations are performed on those values.
 
-## 6. Code attribute và các metadata liên quan
+## 6. The `Code` Attribute and Related Metadata
 
-Bytecode của method nằm trong `Code` attribute thuộc `method_info`. Một Code attribute chứa:
+A method's bytecode resides in the `Code` attribute belonging to `method_info`. A `Code` attribute contains:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `max_stack` | Độ sâu tối đa của operand stack trong method |
-| `max_locals` | Số slot local variable được cấp cho method |
-| `code_length`, `code[]` | Độ dài và chuỗi bytecode instruction |
-| `exception_table` | Vùng try/catch và vị trí handler |
-| `attributes` | Metadata bổ sung của code |
+| `max_stack` | Maximum depth of the operand stack in the method |
+| `max_locals` | Number of local variable slots allocated for the method |
+| `code_length`, `code[]` | Length and sequence of bytecode instructions |
+| `exception_table` | `try`/`catch` regions and handler positions |
+| `attributes` | Additional code metadata |
 
-Method `abstract` hoặc `native` không có Code attribute. Method thông thường có phần thân bytecode phải có đúng một Code attribute.
+`abstract` or `native` methods have no `Code` attribute. Regular methods with a bytecode body must have exactly one `Code` attribute.
 
-Các attribute khác cũng cung cấp thông tin cần thiết khi phân tích class file:
+Other attributes also provide essential information when analyzing class files:
 
-- `StackMapTable`: các stack map frame dùng trong bytecode verification.
-- `LineNumberTable`: ánh xạ bytecode offset tới số dòng source khi debug.
-- `LocalVariableTable`: tên và phạm vi local variable nếu compiler ghi debug information.
-- `Signature`: thông tin generic signature.
-- `Exceptions`: checked exception được khai báo trong method.
-- `RuntimeVisibleAnnotations` và `RuntimeInvisibleAnnotations`: annotation được lưu trong class file.
-- `BootstrapMethods`: bootstrap method được dùng bởi `CONSTANT_Dynamic` và `CONSTANT_InvokeDynamic`.
-- `Record`, `PermittedSubclasses` và `Module`: metadata cho record, sealed class và module.
+- `StackMapTable`: stack map frames used in bytecode verification.
+- `LineNumberTable`: mapping from bytecode offsets to source line numbers for debugging.
+- `LocalVariableTable`: names and scopes of local variables if the compiler recorded debug information.
+- `Signature`: generic signature information.
+- `Exceptions`: checked exceptions declared on a method.
+- `RuntimeVisibleAnnotations` and `RuntimeInvisibleAnnotations`: annotations stored in the class file.
+- `BootstrapMethods`: bootstrap methods used by `CONSTANT_Dynamic` and `CONSTANT_InvokeDynamic`.
+- `Record`, `PermittedSubclasses`, and `Module`: metadata for records, sealed classes, and modules.
 
-Không phải mọi metadata đều bắt buộc có trong mọi class file. Ví dụ, tên local variable thường chỉ có khi compiler được cấu hình ghi debug information; không nên giả định tên biến source luôn xuất hiện trong bytecode.
+Not all metadata is required to be present in every class file. For example, local variable names are usually present only when the compiler is configured to emit debug information; do not assume source variable names always appear in bytecode.
 
-## 7. invokedynamic và các tham chiếu động hiện đại
+## 7. `invokedynamic` and Modern Dynamic References
 
-Constant pool không chỉ chứa tên class, field, method và hằng số tĩnh. Định dạng hiện hành còn có:
+The constant pool stores more than static class, field, method names, and constants. The current format also includes:
 
-- `CONSTANT_MethodHandle` và `CONSTANT_MethodType` để mô tả method handle và method type.
-- `CONSTANT_Dynamic` để biểu diễn một hằng số được tính thông qua bootstrap method.
-- `CONSTANT_InvokeDynamic` để biểu diễn một call site được liên kết động.
+- `CONSTANT_MethodHandle` and `CONSTANT_MethodType` to describe method handles and method types.
+- `CONSTANT_Dynamic` to represent a constant computed via a bootstrap method.
+- `CONSTANT_InvokeDynamic` to represent a dynamically linked call site.
 
-`invokedynamic` cho phép JVM liên kết một call site thông qua bootstrap method được mô tả trong `BootstrapMethods` attribute. Cơ chế này được dùng trong các tính năng ngôn ngữ và compiler hiện đại, ví dụ lambda expression và string concatenation.
+`invokedynamic` allows the JVM to link a call site through a bootstrap method described in the `BootstrapMethods` attribute. This mechanism is used in modern language and compiler features such as lambda expressions and string concatenation.
 
-Điều cần nhớ khi đọc bytecode: một biểu thức Java nhìn giống lời gọi method thông thường có thể được biên dịch thành `invokedynamic`. Không phải mọi hành vi đều được biểu diễn bằng `invokevirtual` hoặc `invokestatic`.
+Remember when reading bytecode: a Java expression that looks like a normal method call may compile to `invokedynamic`. Not all behavior is represented by `invokevirtual` or `invokestatic`.
 
-Không nên suy luận ngữ nghĩa source code chỉ từ tên opcode. Hãy lần theo entry trong constant pool, descriptor, bootstrap method và các argument được liên kết.
+Do not infer source-code semantics solely from opcode names. Trace the entry in the constant pool, descriptor, bootstrap method, and associated arguments.
 
-## 8. Đọc class file bằng Class-File API hiện hành
+## 8. Reading Class Files with the Current Class-File API
 
-Từ JDK 24, `java.lang.classfile` là API chuẩn để parse, đọc model, biến đổi và tạo class file. API này từng là preview trong JDK 22 và JDK 23, sau đó được hoàn thiện theo JEP 484 trong JDK 24. Trên JDK 27, có thể sử dụng trực tiếp mà không bật preview.
+Since JDK 24, `java.lang.classfile` is the standard API for parsing, inspecting models, transforming, and generating class files. This API was a preview in JDK 22 and JDK 23, and was finalized under JEP 484 in JDK 24. On JDK 27, it can be used directly without enabling preview.
 
-Ví dụ đọc class file bằng `ClassFile.parse(Path)`:
+Example reading a class file with `ClassFile.parse(Path)`:
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -485,90 +485,90 @@ public class ReadMeterClass {
 }
 ~~~
 
-API mô hình hóa các phần của class file:
+The API models the components of a class file:
 
-| API model | Thành phần class file |
+| API Model | Class-File Component |
 |---|---|
-| `ClassModel` | Toàn bộ class file |
-| `FieldModel` | Một field |
-| `MethodModel` | Một method |
-| `CodeModel` | Code attribute của method |
-| `Instruction` | Một bytecode instruction |
-| `ConstantPool` | Các entry trong constant pool |
-| `ClassEntry`, `FieldRefEntry`, `MethodRefEntry` | Các tham chiếu tượng trưng trong constant pool |
+| `ClassModel` | The entire class file |
+| `FieldModel` | A field |
+| `MethodModel` | A method |
+| `CodeModel` | A method's `Code` attribute |
+| `Instruction` | A bytecode instruction |
+| `ConstantPool` | Entries in the constant pool |
+| `ClassEntry`, `FieldRefEntry`, `MethodRefEntry` | Symbolic references in the constant pool |
 
-`ClassModel` là mô hình bất biến của class file. `MethodModel.code()` trả về `Optional<CodeModel>` vì method abstract hoặc native không có code body. `CodeModel` cho phép duyệt các `CodeElement` theo đúng thứ tự trong code model. Constant pool được đọc theo nhu cầu; accessor có thể phát hiện dữ liệu sai khi entry được truy cập lần đầu.
+`ClassModel` is an immutable model of the class file. `MethodModel.code()` returns `Optional<CodeModel>` because abstract or native methods have no code body. `CodeModel` allows traversing `CodeElement`s in the exact order they appear in the code model. The constant pool is read on demand; accessors may detect invalid data when an entry is first accessed.
 
-Ví dụ duyệt constant pool ở trên dùng iterator do API cung cấp. Cách này tự bỏ qua slot không sử dụng, chẳng hạn slot thứ hai của `long` hoặc `double`, tránh việc coi mọi chỉ mục số là một entry độc lập.
+The constant pool traversal example above uses the iterator provided by the API. This automatically skips unused slots, such as the second slot of a `long` or `double`, avoiding the mistake of treating every numeric index as an independent entry.
 
-### Khi nào dùng javap và khi nào dùng Class-File API?
+### When to Use `javap` vs. the Class-File API?
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable Tool |
 |---|---|
-| Kiểm tra nhanh descriptor, constant pool, attributes và bytecode | `javap -v -c -s` |
-| Viết công cụ phân tích nhiều class file | `ClassFile.parse` và `ClassModel` |
-| Tìm method theo tên/flags và đọc descriptor | `ClassModel.methods()`, `MethodModel` |
-| Duyệt instruction theo chương trình | `MethodModel.code()` và `CodeModel` |
-| Đọc tham chiếu field/method hoặc bootstrap metadata | `ConstantPool` và các entry trong `java.lang.classfile.constantpool` |
-| Kiểm tra bytecode trước khi xử lý tiếp | `ClassFile.verify(...)` |
+| Quick inspection of descriptors, constant pool, attributes, and bytecode | `javap -v -c -s` |
+| Writing a tool to analyze multiple class files | `ClassFile.parse` and `ClassModel` |
+| Finding methods by name/flags and reading descriptors | `ClassModel.methods()`, `MethodModel` |
+| Programmatically traversing instructions | `MethodModel.code()` and `CodeModel` |
+| Reading field/method references or bootstrap metadata | `ConstantPool` and entries in `java.lang.classfile.constantpool` |
+| Checking bytecode before further processing | `ClassFile.verify(...)` |
 
-Nếu chỉ cần đọc thông tin để debug, `javap` thường nhanh và dễ sử dụng. Khi cần xây dựng analyzer, transformer hoặc công cụ kiểm tra class file, Class-File API giúp tránh tự viết parser nhị phân và tự quản lý cấu trúc constant pool.
+If you only need to inspect information for debugging, `javap` is usually faster and easier to use. When you need to build an analyzer, transformer, or class-file validation tool, the Class-File API avoids writing a custom binary parser and managing constant pool structures manually.
 
-## 9. Phân biệt format checking, verification và resolution
+## 9. Distinguishing Format Checking, Verification, and Resolution
 
-Một class file hợp lệ về mặt byte không đồng nghĩa mọi tham chiếu trong đó đều có thể được sử dụng thành công khi chạy.
+A class file that is valid at the byte level does not guarantee that every reference in it can be successfully used at runtime.
 
-| Giai đoạn | Kiểm tra điều gì? | Ví dụ lỗi |
+| Phase | What It Checks | Example Errors |
 |---|---|---|
-| Format checking | Magic, version, cấu trúc bảng, index constant pool, độ dài attribute và descriptor đúng định dạng | Index trỏ ra ngoài constant pool, file bị cắt cụt, descriptor sai cú pháp |
-| Bytecode verification | Cấu trúc instruction, kiểu trên operand stack, local variable, branch target và stack map | Stack không tương thích tại điểm hợp nhất, instruction dùng sai kiểu |
-| Resolution/linking | Giải quyết symbolic reference thành class, field hoặc method thực tế, đồng thời áp dụng các quy tắc truy cập | Không tìm thấy method được tham chiếu hoặc truy cập member không hợp lệ |
-| Execution | Thực thi instruction trong runtime context | Exception do logic chương trình, lỗi dữ liệu hoặc lỗi từ dịch vụ được gọi |
+| Format checking | Magic number, version, table structures, constant pool indices, attribute lengths, and descriptor syntax | Index pointing outside the constant pool, truncated file, malformed descriptor |
+| Bytecode verification | Instruction structure, types on the operand stack, local variables, branch targets, and stack maps | Incompatible stack types at a merge point, instruction operating on the wrong type |
+| Resolution/linking | Resolving symbolic references to actual classes, fields, or methods, and enforcing access rules | Referenced method not found or illegal member access |
+| Execution | Executing instructions in the runtime context | Exceptions from program logic, data errors, or failures from invoked services |
 
-Format checking chỉ bảo đảm các tham chiếu và descriptor có hình dạng hợp lệ. Nó không xác nhận field hoặc method được nhắc tới thực sự tồn tại trong class được chỉ định. Các kiểm tra sâu hơn được thực hiện trong verification và resolution.
+Format checking only ensures that references and descriptors have valid shapes. It does not verify that a mentioned field or method actually exists in the specified class. Deeper checks occur during verification and resolution.
 
-`StackMapTable` hỗ trợ bytecode verifier bằng cách mô tả trạng thái kiểu của local variables và operand stack tại các offset tương ứng. Nó không phải bản sao của source code hay danh sách instruction; đây là metadata phục vụ xác minh tính an toàn của bytecode.
+`StackMapTable` assists the bytecode verifier by describing the type state of local variables and the operand stack at corresponding offsets. It is not a copy of source code or a list of instructions; it is metadata supporting bytecode safety verification.
 
-## 10. Các lỗi thường gặp khi đọc class file
+## 10. Common Mistakes When Reading Class Files
 
-- **Nhầm constant pool index với vị trí byte trong file:** index là chỉ mục logic của bảng; không thể lấy index làm byte offset trực tiếp vì entry có độ dài khác nhau.
-- **Cho rằng constant pool bắt đầu từ index 0:** index 0 không hợp lệ; các entry bắt đầu từ 1.
-- **Bỏ qua slot của long và double:** hai loại entry này chiếm hai slot, slot tiếp theo không sử dụng.
-- **Nhầm descriptor với generic signature:** descriptor phản ánh kiểu sau type erasure; generic metadata có thể nằm trong Signature attribute.
-- **Cho rằng method descriptor chứa this:** receiver của instance method được truyền ngầm, không nằm trong descriptor.
-- **Nhầm tên class nội bộ với tên Java source:** class name trong constant pool dùng dấu `/`, ví dụ `java/lang/String`.
-- **Cho rằng mọi tên biến source đều nằm trong class file:** LocalVariableTable là debug attribute, có thể không được sinh.
-- **Cho rằng mọi lời gọi method đều là invokevirtual:** constructor, static method, interface method và dynamic call site có instruction riêng.
-- **Cho rằng format checking đã xác nhận member tồn tại:** format checking chỉ kiểm tra cấu trúc và tính hợp lệ của symbolic reference; resolution thực hiện bước liên kết sâu hơn.
-- **Tự parse bytecode bằng cách giả định instruction có cùng độ dài:** instruction có operand dài khác nhau; một số lệnh switch còn có padding phụ thuộc offset.
+- **Confusing a constant pool index with a byte offset in the file:** an index is a logical table index; you cannot use an index directly as a byte offset because entries have varying lengths.
+- **Assuming the constant pool starts at index 0:** index 0 is invalid; entries start at 1.
+- **Ignoring slots of `long` and `double`:** these two entry kinds occupy two slots, leaving the next slot unused.
+- **Confusing descriptors with generic signatures:** descriptors reflect types after type erasure; generic metadata may reside in the `Signature` attribute.
+- **Assuming method descriptors include `this`:** the receiver of an instance method is passed implicitly and does not appear in the descriptor.
+- **Confusing internal class names with Java source names:** class names in the constant pool use `/`, such as `java/lang/String`.
+- **Assuming all source variable names exist in the class file:** `LocalVariableTable` is a debug attribute and may not be generated.
+- **Assuming all method calls are `invokevirtual`:** constructors, static methods, interface methods, and dynamic call sites have dedicated instructions.
+- **Assuming format checking confirms member existence:** format checking only checks structure and symbolic reference well-formedness; resolution performs the deeper linking step.
+- **Manually parsing bytecode assuming fixed instruction lengths:** instructions have varying operand lengths; some switch instructions also include offset-dependent padding.
 
-## 11. Quy trình đọc một class file
+## 11. Workflow for Reading a Class File
 
-Có thể áp dụng trình tự sau khi phân tích class file lạ hoặc điều tra lỗi tương thích:
+You can apply the following sequence when analyzing an unfamiliar class file or investigating compatibility errors:
 
-1. Xác định nguồn file và runtime target; kiểm tra major/minor version.
-2. Dùng `javap -v -c -s -p` để xem cấu trúc class, constant pool, descriptor và instruction.
-3. Xác định class name, superclass, interfaces, access flags, fields và methods.
-4. Với mỗi field/method, đọc `name_index` và descriptor tương ứng.
-5. Với instruction có operand constant pool, lần theo entry để biết class, member, tên và descriptor.
-6. Đọc Code attribute, exception table, StackMapTable và debug attributes khi cần.
-7. Phân biệt lỗi định dạng, lỗi verification và lỗi resolution trước khi kết luận nguyên nhân.
-8. Nếu cần tự động hóa, dùng Class-File API đã ổn định từ JDK 24 thay vì dựa vào API preview của JDK 22/23.
+1. Identify the file source and target runtime; check major/minor versions.
+2. Use `javap -v -c -s -p` to view the class structure, constant pool, descriptors, and instructions.
+3. Identify the class name, superclass, interfaces, access flags, fields, and methods.
+4. For each field/method, read its `name_index` and corresponding descriptor.
+5. For instructions with constant pool operands, follow the entries to determine the class, member, name, and descriptor.
+6. Inspect the `Code` attribute, exception table, `StackMapTable`, and debug attributes as needed.
+7. Distinguish format errors, verification errors, and resolution errors before concluding the root cause.
+8. If automation is needed, use the Class-File API stabilized in JDK 24 rather than relying on the JDK 22/23 preview APIs.
 
-## 12. Checklist khi review
+## 12. Review Checklist
 
-- [ ] Xác định đúng major/minor version và runtime có hỗ trợ định dạng đó.
-- [ ] Hiểu magic number, cấu trúc ClassFile và vị trí của constant pool.
-- [ ] Đọc constant pool theo tag và lần theo các entry tham chiếu lẫn nhau.
-- [ ] Nhận diện đúng field descriptor và method descriptor.
-- [ ] Phân biệt descriptor với generic Signature attribute.
-- [ ] Theo dõi instruction operand về constant pool, local slot hoặc branch offset.
-- [ ] Hiểu Code attribute, operand stack, local variables và StackMapTable.
-- [ ] Phân biệt format checking, verification và resolution.
-- [ ] Dùng javap cho việc kiểm tra thủ công và Class-File API ổn định cho công cụ đọc tự động.
-- [ ] Không dựa vào API preview JDK 22/23 cho mã mới.
+- [ ] Correctly identified major/minor versions and whether the runtime supports that format.
+- [ ] Understood the magic number, `ClassFile` structure, and role of the constant pool.
+- [ ] Read constant pool entries by tag and traced chained references across entries.
+- [ ] Accurately recognized field descriptors and method descriptors.
+- [ ] Distinguished descriptors from the generic `Signature` attribute.
+- [ ] Traced instruction operands back to the constant pool, local slots, or branch offsets.
+- [ ] Understood the `Code` attribute, operand stack, local variables, and `StackMapTable`.
+- [ ] Distinguished format checking, verification, and resolution.
+- [ ] Used `javap` for manual inspection and the stable Class-File API for automated reading tools.
+- [ ] Avoided relying on JDK 22/23 preview APIs for new code.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Virtual Machine Specification — Java SE 27, Chapter 4: The class File Format](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html)
 - [Java Virtual Machine Specification — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/index.html)
@@ -580,4 +580,3 @@ Có thể áp dụng trình tự sau khi phân tích class file lạ hoặc đi�
 - [JEP 457 — Class-File API (Preview)](https://openjdk.org/jeps/457)
 - [JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466)
 - [JEP 484 — Class-File API](https://openjdk.org/jeps/484)
-

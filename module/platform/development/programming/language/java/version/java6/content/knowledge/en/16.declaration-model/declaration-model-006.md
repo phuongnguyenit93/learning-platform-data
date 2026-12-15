@@ -1,21 +1,21 @@
-# Types và kiểm tra quan hệ gán, kiểu con, xóa kiểu
+# Types and Checking Assignability, Subtyping, and Type Erasure
 
-## Mục tiêu
+## Goals
 
-Trong mô hình khai báo và xử lý annotation của Java, tên lớp hiển thị bằng chuỗi không đủ để xác định hai kiểu có tương thích hay không. Sau bài học này, bạn có thể:
+In Java's declaration model and annotation processing, class names displayed as strings are insufficient to determine whether two types are compatible. After this lesson, you will be able to:
 
-- Lấy `javax.lang.model.util.Types` từ `ProcessingEnvironment.getTypeUtils()` và lấy `TypeMirror` của trường, lớp hoặc thành phần nguồn qua mô hình `Element`.
-- Phân biệt `Types.isAssignable(from, to)` (có thể gán), `Types.isSubtype(sub, super)` (quan hệ kiểu con) và `Types.isSameType(a, b)` (cùng kiểu theo mô hình compiler).
-- Dùng `Types.erasure(type)` để hiểu **type erasure** của generics; không đánh đồng hai generic types khác tham số chỉ vì erasure của chúng bằng nhau.
-- Nhận biết **bất biến tham số kiểu** (generic invariance), wildcard, widening primitive và boxing; kiểm tra các ví dụ đúng/sai bằng một annotation processor hoạt động thực tế.
-- Áp dụng các API này để kiểm tra field, method hoặc contract trong processor mà không dùng `Class.forName` hay `TypeMirror.toString()` làm phép so sánh ngữ nghĩa.
-- Tránh lỗi với `ErrorType`, wildcard, nguồn chưa phân giải đầy đủ, các kiểu không được một phép toán hỗ trợ và vòng đời annotation processing.
+- Obtain `javax.lang.model.util.Types` from `ProcessingEnvironment.getTypeUtils()` and retrieve the `TypeMirror` of a field, class, or source construct via the `Element` model.
+- Distinguish `Types.isAssignable(from, to)` (assignability), `Types.isSubtype(sub, super)` (subtyping relationship), and `Types.isSameType(a, b)` (same type in the compiler model).
+- Use `Types.erasure(type)` to understand generic **type erasure**; do not equate two generic types with different arguments merely because their erasures match.
+- Recognize **type parameter invariance** (generic invariance), wildcards, primitive widening, and boxing; verify valid/invalid cases with a working annotation processor.
+- Apply these APIs to validate fields, methods, or contracts in a processor without using `Class.forName` or `TypeMirror.toString()` as semantic comparisons.
+- Avoid pitfalls involving `ErrorType`, wildcards, incompletely resolved sources, types unsupported by an operation, and the annotation processing lifecycle.
 
-Các API thuộc module chuẩn `java.compiler`, **vẫn hiện hành và được hỗ trợ trong Java hiện đại**. Bài thực hành tương thích Java 17+ và đã được biên dịch, chạy bằng JDK 24. Không dựa vào cách làm đã legacy.
+These APIs belong to the standard `java.compiler` module, **and remain current and supported in modern Java**. The practice code is Java 17+ compatible and was compiled and run on JDK 24. Do not rely on legacy approaches.
 
-## 1. Types là gì? Vì sao phải dùng mô hình kiểu của compiler?
+## 1. What Is Types? Why Use the Compiler's Type Model?
 
-Trong một annotation processor, bạn có thể đọc:
+In an annotation processor, you might write:
 
 ```java
 TypeElement classElement = processingEnv.getElementUtils()
@@ -24,17 +24,17 @@ TypeMirror type = classElement.asType();
 Types types = processingEnv.getTypeUtils();
 ```
 
-Đây là **đoạn dùng trong processor đã được khởi tạo**, không phải đoạn `main` độc lập: `processingEnv` do `AbstractProcessor` nhận từ môi trường biên dịch.
+This is a **snippet used inside an initialized processor**, not a standalone `main` method: `processingEnv` is received by `AbstractProcessor` from the compilation environment.
 
-Có ba lớp khái niệm:
+There are three conceptual layers:
 
-| Đối tượng | Mục đích | Ví dụ |
+| Object | Purpose | Example |
 | --- | --- | --- |
-| `Element` / `TypeElement` / `VariableElement` | Đại diện **khai báo** trong mã Java: class, interface, trường, method... | Khai báo field `List<String> names` |
-| `TypeMirror` | Đại diện **kiểu** của một biểu thức/khai báo trong mô hình compile-time | Kiểu của field là `java.util.List<java.lang.String>` |
-| `Types` | Các phép toán ngữ nghĩa trên `TypeMirror`: cùng kiểu, kiểu con, gán được, erasure, boxing, v.v. | Kiểm tra `List<String>` có thể gán vào `List<?>` hay không |
+| `Element` / `TypeElement` / `VariableElement` | Represents **declarations** in Java code: classes, interfaces, fields, methods... | Field declaration `List<String> names` |
+| `TypeMirror` | Represents the **type** of an expression/declaration in the compile-time model | The field's type is `java.util.List<java.lang.String>` |
+| `Types` | Semantic operations on `TypeMirror`: same type, subtype, assignable, erasure, boxing, etc. | Checking whether `List<String>` is assignable to `List<?>` |
 
-Sự khác biệt quan trọng là **khai báo** và **kiểu của khai báo** không phải một. Một `TypeElement` cho `java.util.List` biểu diễn khai báo generic `List<E>`. Còn field `List<String>` có một `DeclaredType` thể hiện một lần sử dụng cụ thể của generic đó.
+The key distinction is that a **declaration** and the **type of a declaration** are not the same thing. A `TypeElement` for `java.util.List` represents the generic declaration `List<E>`. Meanwhile, the field `List<String>` has a `DeclaredType` representing one concrete usage of that generic declaration.
 
 ```text
 Java source:
@@ -50,31 +50,31 @@ VariableElement --asType()--> TypeMirror
                                 +--> Types.erasure(...)
 ```
 
-Các API thuộc `javax.lang.model`. Dùng chúng trong **annotation processing/compile-time tooling**, không phải reflection runtime.
+These APIs belong to `javax.lang.model`. Use them in **annotation processing / compile-time tooling**, not runtime reflection.
 
-### So với reflection runtime
+### Compared to Runtime Reflection
 
-- `java.lang.reflect.Type` và `Class<?>` phản ánh thông tin có thể truy cập khi chương trình đã nạp class.
-- `TypeMirror` biểu diễn kiểu **trong compiler**, kể cả nguồn vừa được biên dịch và chưa có class file.
-- `Types` biết quy tắc Java language model, parameterized types, capture và subtype. Nó không phải `java.lang.reflect.Type` hay một helper lấy thông tin từ `Class.forName(...)`.
-- `Class.isAssignableFrom(...)` có **chiều tham số ngược về cách đọc** so với `types.isAssignable(from, to)`, và runtime `Class` không giữ nguyên thông tin `List<String>` so với `List<Integer>` như mô hình compile-time.
+- `java.lang.reflect.Type` and `Class<?>` reflect information accessible once the program has loaded classes.
+- `TypeMirror` represents types **inside the compiler**, including sources currently being compiled that do not yet have class files.
+- `Types` understands Java language model rules, parameterized types, capture, and subtyping. It is not `java.lang.reflect.Type` or a helper querying `Class.forName(...)`.
+- `Class.isAssignableFrom(...)` has the **reversed parameter order in how it reads** compared to `types.isAssignable(from, to)`, and runtime `Class` does not preserve `List<String>` vs. `List<Integer>` information the way the compile-time model does.
 
-Vì vậy, processor muốn xác nhận một trường có thể dùng ở vị trí tham số kiểu nào đó nên dùng `Types`, không chuyển `TypeMirror` thành tên rồi đem so sánh chuỗi.
+Therefore, a processor wanting to verify whether a field can be used for a given parameterized type should use `Types`, rather than converting `TypeMirror` to a name and comparing strings.
 
-## 2. Lấy Types và TypeMirror một cách đúng đắn
+## 2. Obtaining Types and TypeMirror Properly
 
-Trong processor kế thừa `AbstractProcessor`:
+In a processor extending `AbstractProcessor`:
 
 ```java
 Types types = processingEnv.getTypeUtils();
 ```
 
-`processingEnv` chỉ sẵn sàng sau khi công cụ gọi `init(ProcessingEnvironment)`. Đừng dùng nó từ constructor của processor hoặc trước khi được compiler khởi tạo.
+`processingEnv` is only ready after the tool calls `init(ProcessingEnvironment)`. Do not access it from the processor's constructor or before compiler initialization.
 
-Để lấy kiểu từ một field:
+To obtain the type from a field:
 
 ```java
-// Đoạn trong process(...), với Element owner trỏ tới một class.
+// Snippet inside process(...), where Element owner points to a class.
 for (VariableElement field :
         ElementFilter.fieldsIn(owner.getEnclosedElements())) {
     TypeMirror fieldType = field.asType();
@@ -82,49 +82,49 @@ for (VariableElement field :
 }
 ```
 
-Đoạn này cần import `javax.lang.model.element.VariableElement`, `javax.lang.model.type.TypeMirror` và `javax.lang.model.util.ElementFilter`; chỉ là trích đoạn bổ sung, không phải chương trình `main`.
+This snippet requires importing `javax.lang.model.element.VariableElement`, `javax.lang.model.type.TypeMirror`, and `javax.lang.model.util.ElementFilter`; it is an illustrative excerpt, not a `main` program.
 
-Đối với primitive, có thể lấy kiểu trực tiếp:
+For primitives, you can obtain types directly:
 
 ```java
 TypeMirror intType = types.getPrimitiveType(TypeKind.INT);
 TypeMirror longType = types.getPrimitiveType(TypeKind.LONG);
 ```
 
-Đối với declared type của class biết tên:
+For a declared type of a class whose name is known:
 
 ```java
 TypeMirror integerType = processingEnv.getElementUtils()
         .getTypeElement("java.lang.Integer").asType();
 ```
 
-`getTypeElement(...)` có thể trả `null` nếu không tìm được lớp trong environment tương ứng; ứng dụng thật cần kiểm tra `null` trước khi gọi `asType()`. Với những kiểu tham số hóa, lấy `TypeMirror` trực tiếp từ một field/parameter trong mã nguồn hoặc xây qua `Types.getDeclaredType(...)` với đúng số type arguments; không tự lắp tên generic rồi hy vọng compiler phân giải chuỗi đó.
+`getTypeElement(...)` may return `null` if the class cannot be found in the environment; production code should check for `null` before calling `asType()`. For parameterized types, retrieve the `TypeMirror` directly from a field/parameter in source code or build it via `Types.getDeclaredType(...)` with the right number of type arguments; do not manually concatenate generic names and hope the compiler parses the string.
 
-**Không so sánh `TypeMirror` bằng `==` hoặc `equals(...)` để khẳng định cùng kiểu.** API không bảo đảm cùng một kiểu luôn được đại diện bởi cùng một object, và `equals` không phải phép so sánh ngữ nghĩa Java type. Dùng `Types.isSameType(...)`.
+**Do not compare `TypeMirror` with `==` or `equals(...)` to assert type equality.** The API does not guarantee that the same type is always represented by the same object, and `equals` is not Java semantic type comparison. Use `Types.isSameType(...)`.
 
-## 3. `isAssignable(from, to)` — kiểm tra quan hệ gán
+## 3. `isAssignable(from, to)` — Checking Assignability
 
-Chữ ký:
+Signature:
 
 ```java
 boolean isAssignable(TypeMirror from, TypeMirror to)
 ```
 
-Đọc như câu hỏi: **Một giá trị có kiểu `from` có thể được gán vào một biến/đích có kiểu `to` trong assignment context hay không?**
+Read as the question: **Can a value of type `from` be assigned to a variable/target of type `to` in an assignment context?**
 
-Ví dụ Java source:
+Java source example:
 
 ```java
-List<String> a = new ArrayList<String>();  // được phép
-List<?> any = a;                           // được phép
-// List<Integer> bad = a;                   // không hợp lệ
-// List<Object> alsoBad = a;                // không hợp lệ
-Integer boxed = 42;                        // boxing, được phép
+List<String> a = new ArrayList<String>();  // allowed
+List<?> any = a;                           // allowed
+// List<Integer> bad = a;                   // invalid
+// List<Object> alsoBad = a;                // invalid
+Integer boxed = 42;                        // boxing, allowed
 ```
 
-Đây là **đoạn minh họa quy tắc kiểu**, không phải một file độc lập: cần import `java.util.List` và `java.util.ArrayList`; hai dòng sai cố ý được comment để source còn biên dịch.
+This is an **illustrative snippet of type rules**, not a standalone file: it requires importing `java.util.List` and `java.util.ArrayList`; the two invalid lines are intentionally commented out so the source compiles.
 
-Tương ứng trong processor:
+Corresponding checks in a processor:
 
 ```java
 types.isAssignable(arrayListString, listString); // true
@@ -134,26 +134,26 @@ types.isAssignable(listString, listObject);       // false
 types.isAssignable(intType, integerType);         // true (boxing)
 ```
 
-Các biến `TypeMirror` được khai báo trong demo chạy hoàn chỉnh bên dưới. Trong đó:
+These `TypeMirror` variables are declared in the complete runnable demo below. Specifically:
 
-- `ArrayList<String>` implement `List<String>` nên có thể dùng ở vị trí đích `List<String>`.
-- `List<String>` có thể gán vào `List<?>` vì wildcard biểu diễn những phần tử có kiểu chưa biết.
-- `List<String>` **không thể** gán vào `List<Integer>` hoặc `List<Object>` chỉ vì `String` có quan hệ với `Object`. Generic `List<T>` trong trường hợp này **bất biến** theo `T`.
-- `int` có thể gán vào `Integer` nhờ **boxing conversion** (`int` → `Integer`) trong assignment context.
+- `ArrayList<String>` implements `List<String>`, so it can be used where `List<String>` is expected.
+- `List<String>` is assignable to `List<?>` because the wildcard represents elements of an unknown type.
+- `List<String>` **cannot** be assigned to `List<Integer>` or `List<Object>` merely because `String` relates to `Object`. Generic `List<T>` here is **invariant** in `T`.
+- `int` can be assigned to `Integer` via **boxing conversion** (`int` → `Integer`) in an assignment context.
 
-Kết quả `isAssignable` phụ thuộc quy tắc gán của Java (JLS `5.2), không phải chỉ nhìn quan hệ kế thừa trực tiếp. Cần phân biệt phép toán này với **phép ép kiểu tường minh**: có thể cast một số biểu thức khi phép gán trực tiếp không hợp lệ, nhưng `isAssignable` không phải API hỏi “có thể cast hay không”.
+The result of `isAssignable` follows Java assignment rules (JLS §5.2), not merely direct inheritance. Distinguish this operation from **explicit casting**: some expressions can be cast even when direct assignment is illegal, and `isAssignable` is not an API asking "can this be cast?".
 
-**Chiều truyền:** `isAssignable(sourceType, targetType)`. Đảo đối số là hỏi câu khác; đặc biệt dễ sai khi kiểm tra subtype của collection hoặc interface.
+**Argument order:** `isAssignable(sourceType, targetType)`. Reversing the arguments asks a different question; it is especially easy to get backward when checking collections or interface subtypes.
 
-## 4. `isSubtype(sub, super)` — quan hệ kiểu con
+## 4. `isSubtype(sub, super)` — Subtyping Relationship
 
-Chữ ký:
+Signature:
 
 ```java
 boolean isSubtype(TypeMirror sub, TypeMirror sup)
 ```
 
-Đọc là: **`sub` có phải subtype của `sup` theo hệ thống kiểu Java không?**
+Read as: **Is `sub` a subtype of `sup` under the Java type system?**
 
 ```java
 types.isSubtype(arrayListString, listString); // true
@@ -162,61 +162,61 @@ types.isSubtype(intType, longType);            // true
 types.isSubtype(intType, integerType);         // false
 ```
 
-Hai điểm quan trọng:
+Two important points:
 
-1. Với references, subtype xuất phát từ superclass/interface và quan hệ của các parameterized types. `ArrayList<String>` là subtype của `List<String>`. Quan hệ với wildcard như `List<String>` → `List<?>` cũng được hệ thống kiểu Java hỗ trợ.
-2. **Primitive types cũng có quan hệ subtyping trong JLS.** Ví dụ `int` là subtype của `long`, nên `isSubtype(int, long)` là `true`. Đừng ghi nhớ sai rằng `isSubtype` “chỉ nói về class/interface”.
+1. For reference types, subtyping arises from superclasses/interfaces and relationships among parameterized types. `ArrayList<String>` is a subtype of `List<String>`. Relationships with wildcards such as `List<String>` → `List<?>` are also supported by the Java type system.
+2. **Primitive types also have subtyping relationships in the JLS.** For example, `int` is a subtype of `long`, so `isSubtype(int, long)` is `true`. Do not mistakenly remember that `isSubtype` "only applies to classes/interfaces".
 
-### Khác biệt quan trọng giữa `isSubtype` và `isAssignable`
+### Key Difference Between `isSubtype` and `isAssignable`
 
-Với `int` và `Integer`:
+With `int` and `Integer`:
 
 ```java
 types.isSubtype(intType, integerType);     // false
 types.isAssignable(intType, integerType);  // true
 ```
 
-`int` **không phải subtype của `Integer`**, nhưng trong assignment context, boxing cho phép gán giá trị `int` vào `Integer`. Đây là ví dụ rõ ràng rằng **assignability rộng hơn việc chỉ kiểm tra subtype**.
+`int` **is not a subtype of `Integer`**, yet in an assignment context, boxing allows assigning an `int` value to an `Integer`. This clearly shows that **assignability is broader than pure subtyping**.
 
-Với `int` sang `long`, cả hai trả `true` (theo ngữ nghĩa subtype/widening của primitive). Vì thế **không dùng cặp `int`/`long` để minh họa chúng luôn khác nhau**.
+For `int` to `long`, both return `true` (under primitive subtyping/widening semantics). Therefore, **do not use the `int`/`long` pair to illustrate that they always differ**.
 
-Bảng đối chiếu:
+Comparison table:
 
-| From/sub | To/super | `isSubtype` | `isAssignable` | Lý do |
+| From/sub | To/super | `isSubtype` | `isAssignable` | Reason |
 | --- | --- | --- | --- | --- |
 | `ArrayList<String>` | `List<String>` | `true` | `true` | Interface implementation |
-| `List<String>` | `List<Integer>` | `false` | `false` | Generic types không tương thích |
+| `List<String>` | `List<Integer>` | `false` | `false` | Incompatible generic types |
 | `List<String>` | `List<Object>` | `false` | `false` | Generic invariance |
 | `List<String>` | `List<?>` | `true` | `true` | Wildcard supertype |
 | `int` | `long` | `true` | `true` | Primitive widening/subtyping |
-| `int` | `Integer` | `false` | `true` | Boxing là assignment conversion |
+| `int` | `Integer` | `false` | `true` | Boxing is an assignment conversion |
 
-Các giá trị trên là kết quả của chương trình processor chạy kiểm thử trên JDK 24, với `--release 17`.
+The values above are actual results from the processor program tested on JDK 24 with `--release 17`.
 
-## 5. `isSameType(a, b)` — so sánh ngữ nghĩa kiểu
+## 5. `isSameType(a, b)` — Semantic Type Comparison
 
-Chữ ký:
+Signature:
 
 ```java
 boolean isSameType(TypeMirror a, TypeMirror b)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 types.isSameType(listString, listInteger); // false
 types.isSameType(listString, listString);  // true
 ```
 
-Cùng generic declaration `java.util.List` **không đồng nghĩa cùng generic type**:
+Sharing the generic declaration `java.util.List` **does not mean having the same generic type**:
 
-- `List<String>` và `List<Integer>` không phải cùng kiểu.
-- `List<String>` ở hai field khác nhau có thể vẫn là cùng kiểu về mặt ngữ nghĩa, ngay cả khi `TypeMirror` lấy được là hai object khác nhau.
-- `isSameType(...)` là cách API quy định để kiểm tra, thay vì `TypeMirror.equals(...)` hoặc `toString()`.
+- `List<String>` and `List<Integer>` are not the same type.
+- `List<String>` on two different fields can still be semantically the same type, even if the retrieved `TypeMirror`s are two distinct objects.
+- `isSameType(...)` is the API-specified way to check equality, rather than `TypeMirror.equals(...)` or `toString()`.
 
-### Bẫy đặc biệt: wildcard
+### Special Pitfall: Wildcards
 
-Theo hợp đồng của `Types.isSameType`, **nếu một trong hai tham số chính là wildcard type**, phương thức trả `false`, kể cả bạn truyền **cùng một object wildcard** hai lần.
+By the contract of `Types.isSameType`, **if either argument is itself a wildcard type**, the method returns `false`, even if you pass **the exact same wildcard object** twice.
 
 ```java
 TypeMirror wildcard =
@@ -225,28 +225,28 @@ TypeMirror wildcard =
 boolean sameWildcard = types.isSameType(wildcard, wildcard); // false
 ```
 
-`listWildcard` ở đây là `TypeMirror` của `List<?>` trong demo hoàn chỉnh, có `TypeKind.DECLARED` nên có thể ép sang `DeclaredType` và lấy type argument. Đây là một trường hợp **đặc biệt của chính wildcard**, không mâu thuẫn với việc `List<?>` có thể làm target gán cho `List<String>`.
+Here `listWildcard` is the `TypeMirror` of `List<?>` in the complete demo, which has `TypeKind.DECLARED` so it can be cast to `DeclaredType` to extract its type argument. This is a **special rule for wildcards themselves**, and does not contradict `List<?>` serving as an assignment target for `List<String>`.
 
-Không kết luận từ caveat wildcard rằng mọi dạng “kiểu có wildcard” đều không so sánh được. Hãy phân biệt `WildcardType` trực tiếp và `DeclaredType` chứa wildcard arguments; kiểm tra theo contract cụ thể của API.
+Do not infer from the wildcard caveat that no "type containing wildcards" can be compared. Distinguish a direct `WildcardType` from a `DeclaredType` containing wildcard arguments; verify against the API's exact contract.
 
-**Thêm một chi tiết:** annotation gắn lên *type use* không quyết định `isSameType`, vì đó là metadata của type. Khi phân tích type annotations, kiểm tra `getAnnotationMirrors()` riêng thay vì coi `isSameType` là phép so sánh cả annotation.
+**One more detail:** annotations attached to a *type use* do not determine `isSameType`, since they are type metadata. When analyzing type annotations, inspect `getAnnotationMirrors()` separately instead of treating `isSameType` as comparing annotations as well.
 
-## 6. `erasure(type)` — xóa tham số generic, không xóa kiểu nguồn
+## 6. `erasure(type)` — Removing Generic Arguments, Not Source Types
 
-Chữ ký:
+Signature:
 
 ```java
 TypeMirror erasure(TypeMirror type)
 ```
 
-Với hai kiểu parameterized:
+For two parameterized types:
 
 ```text
 List<String>   --erasure-->  java.util.List   (raw type)
 List<Integer>  --erasure-->  java.util.List   (raw type)
 ```
 
-Trong processor:
+In a processor:
 
 ```java
 TypeMirror e1 = types.erasure(listString);
@@ -257,18 +257,18 @@ types.isSameType(e1, e2);                  // true
 System.out.println(e1);                  // java.util.List
 ```
 
-**Điểm cốt lõi:** `erasure` trả một **TypeMirror khác thể hiện kiểu sau xóa generic theo JLS `4.6**, không sửa mã nguồn của người học, không lập tức thay đổi khai báo field, và không làm `List<String>` gán an toàn vào `List<Integer>`.
+**Core point:** `erasure` returns another **`TypeMirror` representing the type after generic erasure per JLS §4.6**; it does not edit the user's source code, does not alter the field declaration, and does not make `List<String>` safely assignable to `List<Integer>`.
 
-### Tại sao hai erasure giống nhau không đủ để cho phép gán?
+### Why Matching Erasures Are Not Enough to Allow Assignment
 
-`List<String>` và `List<Integer>` đều có erasure `List`, nhưng:
+`List<String>` and `List<Integer>` both have erasure `List`, yet:
 
 ```java
 List<String> text = new ArrayList<>();
-// List<Integer> numbers = text; // sai và bị compiler từ chối
+// List<Integer> numbers = text; // invalid and rejected by the compiler
 ```
 
-Nếu processor chỉ so sánh:
+If a processor only checks:
 
 ```java
 types.isSameType(
@@ -276,19 +276,19 @@ types.isSameType(
         types.erasure(listInteger)); // true
 ```
 
-rồi kết luận hai kiểu có thể gán qua lại thì **đã mất thông tin an toàn generic**. Erasure hữu ích khi phân tích binary signature, một số quy tắc override/bridge, hoặc khi cần so sánh generic declarations theo dạng đã xóa tham số; nó không phải phép thay thế cho `isAssignable`.
+and concludes the two types are mutually assignable, it has **thrown away generic type safety information**. Erasure is useful when analyzing binary signatures, certain override/bridge rules, or comparing generic declarations in erased form; it is not a replacement for `isAssignable`.
 
-### Raw types và unchecked conversions
+### Raw Types and Unchecked Conversions
 
-Trong Java còn có **raw types** và **unchecked conversions**. Một assignment liên quan raw generic có thể được phép kèm cảnh báo; kiểu sau erasure giúp hiểu vì sao runtime chỉ thấy raw declaration, nhưng mọi kết luận về việc phép gán cụ thể được compiler cho phép phải hỏi `Types.isAssignable` trên **cặp type thực sự cần kiểm tra**, không suy ra trực tiếp từ `isSameType(erasure(a),erasure(b))`.
+Java also has **raw types** and **unchecked conversions**. An assignment involving a raw generic type may be permitted with a warning; the erased type helps explain why runtime sees only the raw declaration, but any conclusion about whether a specific assignment is permitted by the compiler must query `Types.isAssignable` on the **actual pair of types being checked**, not be inferred directly from `isSameType(erasure(a), erasure(b))`.
 
-Nếu phân tích generic method, type variable có thể erasure về **bound** của nó (nếu không có bound tường minh thì thường là `Object`); với array, erasure được áp dụng trên component type theo quy tắc JLS. Đừng mô tả erasure như một chuỗi thao tác “cắt tất cả phần sau dấu `<`” vì không đúng cho mọi `TypeMirror`.
+When analyzing generic methods, a type variable may erase to its **bound** (if there is no explicit bound, typically `Object`); for arrays, erasure applies to the component type per JLS rules. Do not describe erasure as a string operation that "strips everything after `<`", because that is inaccurate for all `TypeMirror`s.
 
-## 7. Ví dụ chạy được Java 17+: annotation processor kiểm tra 14 trường hợp
+## 7. Runnable Java 17+ Example: Annotation Processor Checking 14 Cases
 
-Ta dùng `javax.annotation.processing.AbstractProcessor` để đọc các field types trong class có annotation `@CheckTypes`. Processor in và **assert kỳ vọng**: nếu phép kiểm tra cho kết quả bất ngờ, nó ném `AssertionError` khiến lệnh javac thất bại. Như vậy phần output được kiểm chứng bằng hành vi thực, không chỉ là log mô tả.
+We use `javax.annotation.processing.AbstractProcessor` to inspect field types in a class annotated with `@CheckTypes`. The processor prints and **asserts expectations**: if a check returns an unexpected value, it throws `AssertionError`, causing the `javac` command to fail. Thus the output is verified by actual execution behavior, not just descriptive logging.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
 ```text
 types-demo/
@@ -301,13 +301,13 @@ types-demo/
 │       ├── CheckTypes.java
 │       └── ModelCases.java
 └── out/
-    ├── processor/  (tạo trong lệnh build)
-    └── classes/    (tạo trong lệnh build)
+    ├── processor/  (created during build commands)
+    └── classes/    (created during build commands)
 ```
 
-Ta **chủ động chỉ định processor** khi gọi javac. Không dựa vào default tự tìm processor trên classpath (đặc biệt với JDK 23+).
+We **explicitly specify the processor** when invoking `javac`. Do not rely on default processor discovery on the classpath (especially with JDK 23+).
 
-### 7.2. Annotation kiểm tra: `src/demo/CheckTypes.java`
+### 7.2. Marker Annotation: `src/demo/CheckTypes.java`
 
 ```java
 package demo;
@@ -322,9 +322,9 @@ import java.lang.annotation.Target;
 public @interface CheckTypes {}
 ```
 
-`@CheckTypes` là marker để processor biết class nào cần kiểm tra. Vì đây là ví dụ compile-time tooling, `RetentionPolicy.SOURCE` là đủ, không cần reflection runtime.
+`@CheckTypes` is a marker telling the processor which class to inspect. Since this is a compile-time tooling example, `RetentionPolicy.SOURCE` suffices without runtime reflection.
 
-### 7.3. Source fixture: `src/demo/ModelCases.java`
+### 7.3. Source Fixture: `src/demo/ModelCases.java`
 
 ```java
 package demo;
@@ -342,9 +342,9 @@ class ModelCases {
 }
 ```
 
-Các field được cố ý khai báo khác nhau để processor lấy `TypeMirror` và kiểm tra thật. Lưu ý `List<String>`, `List<Integer>` và `List<Object>` đều tham chiếu cùng generic interface `List` nhưng khác *type arguments*.
+The fields are intentionally declared with different types so the processor obtains their `TypeMirror`s and runs real checks. Note that `List<String>`, `List<Integer>`, and `List<Object>` all reference the same generic interface `List` with different *type arguments*.
 
-### 7.4. Processor đầy đủ: `processor/demo/processor/TypesInspector.java`
+### 7.4. Complete Processor: `processor/demo/processor/TypesInspector.java`
 
 ```java
 package demo.processor;
@@ -429,22 +429,22 @@ public final class TypesInspector extends AbstractProcessor {
 }
 ```
 
-### Những chi tiết đáng chú ý trong processor
+### Notable Details in the Processor
 
-- `@SupportedAnnotationTypes("demo.CheckTypes")` giúp javac biết processor xử lý marker nào.
-- `@SupportedSourceVersion(RELEASE_17)` khai báo source version được hỗ trợ, thống nhất với `--release 17` của demo. Đây là metadata của processor, **không phải** version của JDK đang khởi động compiler.
-- `round.processingOver()` bỏ qua round cuối. `done` ngăn in và kiểm tra lặp lại ở round sau nếu compiler tạo thêm rounds.
-- `ElementFilter.fieldsIn(parent.getEnclosedElements())` chỉ lấy **field declarations** rồi `asType()` lấy kiểu của chúng.
-- `getTypeUtils()` cung cấp các phép so sánh theo Java type model; `getElementUtils()` cho phép tìm `TypeElement` theo tên đầy đủ.
-- `types.getPrimitiveType(TypeKind.INT)` và `LONG` giúp tạo primitive types mà không cần khai báo thêm field mẫu.
-- `check(...)` so sánh kết quả thực với kỳ vọng và ném `AssertionError` khi sai; đây là phép kiểm thử tự động tối giản.
-- `TypeMirror wildcard` được lấy **từ type argument bên trong `List<?>`**, không phải bản thân `List<?>`; vì thế ví dụ kiểm tra đúng caveat wildcard của `isSameType`.
+- `@SupportedAnnotationTypes("demo.CheckTypes")` tells `javac` which marker the processor handles.
+- `@SupportedSourceVersion(RELEASE_17)` declares the supported source version, matching the demo's `--release 17`. This is processor metadata, **not** the JDK version launching the compiler.
+- `round.processingOver()` skips the final round. `done` prevents duplicate printing and checking if the compiler invokes additional rounds.
+- `ElementFilter.fieldsIn(parent.getEnclosedElements())` extracts only **field declarations**, and `asType()` retrieves their types.
+- `getTypeUtils()` provides comparisons under the Java type model; `getElementUtils()` allows looking up `TypeElement` by fully qualified name.
+- `types.getPrimitiveType(TypeKind.INT)` and `LONG` construct primitive types without needing extra sample fields.
+- `check(...)` compares the actual result against the expectation and throws `AssertionError` on mismatch; this serves as minimal automated verification.
+- `TypeMirror wildcard` is taken **from the type argument inside `List<?>`**, not `List<?>` itself; thus the example accurately tests the `isSameType` wildcard caveat.
 
-**Lưu ý phạm vi:** Processor này dùng `System.out.println` để làm bài thực hành dễ quan sát. Trong processor đưa vào thư viện, ưu tiên `processingEnv.getMessager()` cho cảnh báo/lỗi và quản lý kết quả kiểm tra theo contract ứng dụng; không dựa vào stdout của compiler như một giao thức lâu dài.
+**Scope note:** This processor uses `System.out.println` to keep the hands-on lesson easy to observe. In a production library processor, prefer `processingEnv.getMessager()` for warnings/errors and manage verification results according to the application contract; do not rely on compiler stdout as a long-term protocol.
 
-### 7.5. Lệnh chạy trên Windows PowerShell
+### 7.5. Commands on Windows PowerShell
 
-Đứng ở thư mục `types-demo`:
+From the `types-demo` directory:
 
 ```powershell
 New-Item -ItemType Directory -Force out\processor, out\classes | Out-Null
@@ -454,11 +454,11 @@ javac --release 17 -d out\processor processor\demo\processor\TypesInspector.java
 javac --release 17 -processorpath out\processor -processor demo.processor.TypesInspector -proc:only -d out\classes src\demo\CheckTypes.java src\demo\ModelCases.java
 ```
 
-Đây là hai bước **khác nhau**: trước tiên biên dịch processor thành `.class`, sau đó javac sử dụng processor ấy để phân tích source fixture.
+These are two **distinct** steps: first compile the processor into `.class`, then `javac` uses that processor to analyze the source fixtures.
 
-`-processorpath out\processor` cho công cụ biết nơi tìm processor; `-processor demo.processor.TypesInspector` chọn processor **tường minh**, hoạt động nhất quán với JDK 23+; `-proc:only` yêu cầu chỉ thực hiện annotation processing mà **không phát hành class files của `ModelCases`**. Mục tiêu test là quan hệ kiểu, không phải chạy `ModelCases.main()` (thực tế lớp này không có `main`).
+`-processorpath out\processor` tells the tool where to find the processor; `-processor demo.processor.TypesInspector` selects the processor **explicitly**, working consistently on JDK 23+; `-proc:only` requests annotation processing only without **emitting class files for `ModelCases`**. The test goal is type relationships, not running `ModelCases.main()` (in fact, this class has no `main`).
 
-### 7.6. Lệnh chạy trên Linux/macOS
+### 7.6. Commands on Linux/macOS
 
 ```bash
 mkdir -p out/processor out/classes
@@ -474,9 +474,9 @@ javac --release 17 \
   src/demo/CheckTypes.java src/demo/ModelCases.java
 ```
 
-Lệnh không cần Maven, Gradle hoặc thư viện bên ngoài JDK. Build tool production có thể cấu hình annotation processor path riêng thay vì chạy các lệnh thủ công.
+These commands require no Maven, Gradle, or libraries outside the JDK. Production build tools can configure a dedicated annotation processor path instead of running manual commands.
 
-### 7.7. Kết quả đã biên dịch và chạy với JDK 24
+### 7.7. Compiled and Verified Output on JDK 24
 
 ```text
 subtype:ArrayList<String>->List<String>=true
@@ -495,192 +495,192 @@ assignable:int->Integer=true
 isSameType(wildcard,wildcard)=false
 ```
 
-Đây là các kết quả thực tế từ chương trình JDK 24 biên dịch với `--release 17`. Nếu một phép kiểm tra trả giá trị khác với kỳ vọng, processor ném `AssertionError` và `javac` không hoàn tất thành công; do đó các dòng log không chỉ là mô tả thủ công.
+These are real outputs from the program compiled and run on JDK 24 with `--release 17`. If any check returned a value different from expected, the processor threw `AssertionError` and `javac` would not complete successfully; thus the log lines are not merely manual descriptions.
 
-**Không nhầm với output file:** vì dùng `-proc:only` nên việc không có `out/classes/demo/ModelCases.class` **không phải lỗi**. Nếu muốn cả annotation processing và biên dịch class, dùng cấu hình compiler thực hiện đầy đủ các pha thay vì `-proc:only`.
+**Do not mistake missing output files for an error:** because `-proc:only` is used, the absence of `out/classes/demo/ModelCases.class` **is not an error**. If you want both annotation processing and class compilation, use a compiler configuration that runs all phases instead of `-proc:only`.
 
-## 8. Đọc và phân tích 14 kết quả
+## 8. Reading and Analyzing the 14 Results
 
-### 8.1. Kế thừa và generic interface
+### 8.1. Inheritance and Generic Interfaces
 
-Hai dòng đầu `true` vì `ArrayList<String>` hiện thực `List<String>`. Đây là trường hợp `isSubtype` và `isAssignable` cùng đồng ý.
+The first two lines are `true` because `ArrayList<String>` implements `List<String>`. This is a case where `isSubtype` and `isAssignable` agree.
 
-### 8.2. Generic invariance
+### 8.2. Generic Invariance
 
-`List<String>` → `List<Integer>` và `List<Object>` đều `false` cho phép gán. Không có “generic covariance mặc định” cho `List<E>`: mặc dù `String` là subtype của `Object`, điều đó không biến `List<String>` thành subtype của `List<Object>`.
+`List<String>` → `List<Integer>` and `List<Object>` are both `false` for assignability. There is no "default generic covariance" for `List<E>`: even though `String` is a subtype of `Object`, that does not make `List<String>` a subtype of `List<Object>`.
 
-Tại sao? Nếu cho phép gán rồi gọi `listOfObjects.add(new Object())`, collection vốn khai báo chỉ chứa String sẽ bị phá vỡ type safety. Java dùng invariance cho generic declarations dạng này và cung cấp wildcard để diễn đạt những quan hệ phù hợp.
+Why? If that assignment were permitted and you called `listOfObjects.add(new Object())`, a collection declared to hold only `String`s would have its type safety broken. Java uses invariance for generic declarations of this kind and provides wildcards to express appropriate relationships.
 
-### 8.3. Wildcard làm target tổng quát
+### 8.3. Wildcards as General Targets
 
-`List<String>` có thể gán vào `List<?>`; cả `isAssignable` và `isSubtype` trong demo trả `true`. Nhưng một `List<?>` không có nghĩa consumer được chèn tùy ý một `String` hay `Object` mới vào nó: kiểu phần tử thực sự không biết, nên nhiều thao tác ghi bị type checker từ chối.
+`List<String>` is assignable to `List<?>`; both `isAssignable` and `isSubtype` return `true` in the demo. However, having a `List<?>` does not mean a consumer can arbitrarily insert a new `String` or `Object` into it: the actual element type is unknown, so many write operations are rejected by the type checker.
 
-### 8.4. Erasure có thể giống dù kiểu nguyên bản khác
+### 8.4. Erasures Can Match Even When Original Types Differ
 
-`isSameType(List<String>, List<Integer>)` là `false`. Sau khi erasure, cả hai là `java.util.List`, nên `isSameType(erasure(...), erasure(...))` là `true`. Đây là câu trả lời của **hai câu hỏi khác nhau**, không phải mâu thuẫn.
+`isSameType(List<String>, List<Integer>)` is `false`. After erasure, both are `java.util.List`, so `isSameType(erasure(...), erasure(...))` is `true`. These are answers to **two different questions**, not a contradiction.
 
-### 8.5. Primitive widening so với boxing
+### 8.5. Primitive Widening vs. Boxing
 
-`int` → `long` được công nhận cả về subtyping và assignment. `int` → `Integer` lại khác: assignment được phép do boxing, nhưng không tạo quan hệ subtype giữa primitive `int` và wrapper class `Integer`.
+`int` → `long` is recognized for both subtyping and assignment. `int` → `Integer` is different: assignment is allowed due to boxing, but no subtype relationship exists between primitive `int` and wrapper class `Integer`.
 
-### 8.6. Tình huống wildcard tự so sánh
+### 8.6. Self-Comparison of a Wildcard
 
-`isSameType(wildcard, wildcard) == false` là ngoại lệ được ghi rõ trong hợp đồng của `Types`. Không viết helper giả định tính phản xạ cho mọi `TypeMirror` thuộc kind `WILDCARD` rồi dùng nó để chứng minh hai wildcard là cùng kiểu.
+`isSameType(wildcard, wildcard) == false` is an exception explicitly documented in `Types`' contract. Do not write a helper assuming reflexivity for every `TypeMirror` of kind `WILDCARD` and use it to prove two wildcards are the same type.
 
-## 9. Chọn phương thức nào cho các tình huống thực tế?
+## 9. Which Method to Choose for Real Scenarios?
 
-| Bài toán | API nên dùng | Lưu ý |
+| Problem | API to use | Notes |
 | --- | --- | --- |
-| Field có thể truyền cho tham số method có kiểu `target`? | `isAssignable(fieldType, targetType)` | Phù hợp với assignment conversion; cần đúng chiều. |
-| Field có đúng thuộc một họ kiểu/subtype? | `isSubtype(fieldType, requiredSuperType)` | Có thể chấp nhận subclass/interface. |
-| Hai generic usages có phải cùng kiểu? | `isSameType(a, b)` | Không dùng `equals`; chú ý wildcard trực tiếp. |
-| Hai types có cùng hình dạng sau type erasure? | `isSameType(erasure(a), erasure(b))` | Không dùng để khẳng định generic assignment an toàn. |
-| Muốn kiểm tra từ kiểu `int` sang `Integer`? | `isAssignable(int, integerType)` | Boxing làm `true`; `isSubtype` vẫn `false`. |
-| Muốn biết direct superclass/interfaces? | `directSupertypes(type)` | Không thay thế tổng thể phép kiểm tra subtype. |
-| Muốn phân tích kiểu của một member trong `List<String>`? | `asMemberOf(declaredType, memberElement)` | Áp dụng type substitutions trong ngữ cảnh owner. |
-| Muốn mô hình hóa type tham số hóa theo TypeElement? | `getDeclaredType(typeElem, typeArgs...)` | Bảo đảm số lượng/kiểu arguments đúng. |
+| Can a field be passed to a method parameter of type `target`? | `isAssignable(fieldType, targetType)` | Matches assignment conversion; direction matters. |
+| Does a field belong to a type family/subtype? | `isSubtype(fieldType, requiredSuperType)` | Accepts subclasses/interfaces. |
+| Are two generic usages the same type? | `isSameType(a, b)` | Do not use `equals`; watch out for direct wildcards. |
+| Do two types have the same shape after type erasure? | `isSameType(erasure(a), erasure(b))` | Do not use to claim generic assignment is safe. |
+| Want to check from `int` to `Integer`? | `isAssignable(int, integerType)` | Boxing yields `true`; `isSubtype` remains `false`. |
+| Want direct superclasses/interfaces? | `directSupertypes(type)` | Does not replace full subtype checking. |
+| Want to analyze a member's type inside `List<String>`? | `asMemberOf(declaredType, memberElement)` | Applies type substitutions in the owner's context. |
+| Want to model a parameterized type from a `TypeElement`? | `getDeclaredType(typeElem, typeArgs...)` | Ensure argument count and types match. |
 
-Một processor kiểm tra hợp đồng kiểu nên **đặt tên phép kiểm tra theo câu hỏi thực tế**, ví dụ `canAssignValueTo(fieldType, parameterType)`, thay vì một helper chung tên `isCompatible` không chỉ rõ chiều và quy tắc. Điều này làm code review đơn giản hơn và giảm lỗi đảo đối số.
+A processor checking type contracts should **name check helpers after the real question**, such as `canAssignValueTo(fieldType, parameterType)`, rather than a generic helper named `isCompatible` that obscures direction and rules. This simplifies code reviews and reduces argument-reversal bugs.
 
-## 10. Khi nào cần thêm các thao tác Types khác?
+## 10. When Are Other Types Operations Needed?
 
-Ngoài bốn phép toán chính, `Types` còn có các tiện ích hiện hành:
+Beyond the four primary operations, `Types` includes these current utilities:
 
-- `getPrimitiveType(TypeKind)`: tạo primitive type mirrors cho phép kiểm tra.
-- `boxedClass(PrimitiveType)` và `unboxedType(TypeMirror)`: tra kiểu tương ứng của wrapper và primitive; không tự thực thi phép boxing runtime.
-- `getArrayType(componentType)`: tạo array type.
-- `getDeclaredType(TypeElement, TypeMirror...)`: xây declared type với type arguments, hữu ích nếu không lấy trực tiếp từ source field.
-- `getWildcardType(extendsBound, superBound)`: tạo wildcard type có bounds.
-- `capture(type)`: thực hiện capture conversion trên type model, hữu ích khi phân tích wildcard/generics phức tạp.
-- `directSupertypes(type)`: trả các direct supertypes theo ngữ nghĩa JLS.
-- `asMemberOf(containing, member)`: giải quyết kiểu member trong ngữ cảnh parameterized enclosing type.
+- `getPrimitiveType(TypeKind)`: creates primitive type mirrors for checks.
+- `boxedClass(PrimitiveType)` and `unboxedType(TypeMirror)`: looks up corresponding wrapper and primitive types; does not execute runtime boxing.
+- `getArrayType(componentType)`: constructs an array type.
+- `getDeclaredType(TypeElement, TypeMirror...)`: constructs a declared type with type arguments, useful when not read directly from a source field.
+- `getWildcardType(extendsBound, superBound)`: creates a bounded wildcard type.
+- `capture(type)`: performs capture conversion on the type model, useful when analyzing complex wildcards/generics.
+- `directSupertypes(type)`: returns direct supertypes per JLS semantics.
+- `asMemberOf(containing, member)`: resolves a member's type in the context of a parameterized enclosing type.
 
-Ví dụ về `asMemberOf`: member `List<E>.get(int)` có return type liên quan `E`; khi xem dưới góc `List<String>`, cần nhận return type `String` bằng phép thay thế generic tương ứng, chứ không chỉ lấy declaration ban đầu. Đây là câu hỏi về **kiểu của member trong ngữ cảnh**, khác với `erasure`.
+Example of `asMemberOf`: member `List<E>.get(int)` has a return type involving `E`; when viewed under `List<String>`, you need return type `String` via the appropriate generic substitution rather than reading the initial declaration alone. This asks about the **member's type in context**, which differs from `erasure`.
 
-Không cần ép mọi processor phải dùng toàn bộ API. Với các validation kiểu thông thường, `getTypeUtils`, `isAssignable`, `isSubtype`, `isSameType` và `erasure` đã giải quyết phần lớn tình huống trọng tâm của bài.
+There is no need to force every processor to use the entire API. For typical type validations, `getTypeUtils`, `isAssignable`, `isSubtype`, `isSameType`, and `erasure` solve most core problems of this lesson.
 
-## 11. ErrorType, loại TypeMirror và vòng xử lý
+## 11. ErrorType, TypeMirror Kinds, and Processing Rounds
 
-Trong quá trình biên dịch, một kiểu có thể **chưa được phân giải** do thiếu dependency hoặc do source sinh trong round sau. `TypeMirror.getKind()` có thể là `TypeKind.ERROR`; lớp mô hình `ErrorType` biểu diễn kiểu lỗi. Đây không phải bằng chứng chắc chắn rằng mọi phép so sánh sẽ trả `false` như kiểu không tương thích thông thường.
+During compilation, a type may be **unresolved** due to missing dependencies or sources generated in a later round. `TypeMirror.getKind()` may be `TypeKind.ERROR`; the model interface `ErrorType` represents an erroneous type. This is not guaranteed evidence that every comparison will return `false` like ordinary incompatible types.
 
-**Nên làm:**
+**Recommended practices:**
 
-1. Kiểm tra `TypeKind.ERROR` hoặc các kiểu chưa giải quyết trước khi ra quyết định quan trọng.
-2. Nếu biết một generated type chỉ xuất hiện ở round sau, thiết kế processor để xử lý đúng vòng đời và không lưu giữ quá mức assumptions về type mirrors cũ.
-3. Dùng `Messager` để phát diagnostics hữu ích, thay vì im lặng bỏ qua dependency thiếu.
-4. Chỉ so sánh những loại kiểu mà phương thức được áp dụng cho phép.
+1. Check for `TypeKind.ERROR` or unresolved types before making critical decisions.
+2. If you know a generated type only appears in a later round, design the processor to handle the lifecycle properly and avoid holding excessive assumptions about old type mirrors.
+3. Use `Messager` to emit helpful diagnostics instead of silently ignoring missing dependencies.
+4. Only compare type kinds permitted by the method being called.
 
-Theo Javadoc của `Types`, nhiều phương thức như `isSubtype`, `isAssignable` có thể ném `IllegalArgumentException` với những type không thuộc phạm vi như `ExecutableType`, package hoặc module pseudo-types. `erasure` cũng không được gọi tùy tiện cho package/module types. API không phải một toán tử tổng quát có nghĩa cho **mọi** `TypeMirror`.
+According to the Javadoc of `Types`, many methods such as `isSubtype` and `isAssignable` can throw `IllegalArgumentException` on out-of-scope types like `ExecutableType`, package, or module pseudo-types. `erasure` must likewise not be called arbitrarily on package/module types. The API is not a universal operator defined for **every** `TypeMirror`.
 
-`TypeMirror.toString()` hữu ích để hiển thị, nhưng Javadoc chỉ hứa dạng mô tả phù hợp khi có thể, không biến chuỗi đó thành hệ thống định danh/type checking chuẩn. Dùng `getKind()`, `DeclaredType`, `TypeVariable`, `TypeVisitor` và các phép của `Types` khi cần phân tích ngữ nghĩa.
+`TypeMirror.toString()` is useful for display, though the Javadoc only promises a suitable description where possible and does not make that string a standard identifier/type-checking system. Use `getKind()`, `DeclaredType`, `TypeVariable`, `TypeVisitor`, and `Types` operations when semantic analysis is needed.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-### Sai lầm 1 — Đảo `from` và `to`
+### Mistake 1 — Reversing `from` and `to`
 
-`types.isAssignable(a, b)` hỏi “a có thể gán vào b không?”. Đảo thành `isAssignable(b, a)` có thể đổi kết quả; với quan hệ lớp cha/con, điều này đặc biệt dễ mắc.
+`types.isAssignable(a, b)` asks "can `a` be assigned to `b`?". Reversing it to `isAssignable(b, a)` can flip the result; with superclass/subclass hierarchies, this is particularly easy to get wrong.
 
-### Sai lầm 2 — Coi `isAssignable` và `isSubtype` là đồng nghĩa tuyệt đối
+### Mistake 2 — Treating `isAssignable` and `isSubtype` as Absolute Synonyms
 
-Boxing `int` → `Integer` làm `isAssignable` trả `true` nhưng `isSubtype` trả `false`. Quy tắc assignment context rộng hơn subtype đơn thuần.
+Boxing `int` → `Integer` makes `isAssignable` return `true` while `isSubtype` returns `false`. Assignment context rules are broader than pure subtyping.
 
-### Sai lầm 3 — Nghĩ generic type tham số hóa tự động covariance
+### Mistake 3 — Thinking Parameterized Generic Types Are Automatically Covariant
 
-`List<String>` không gán vào `List<Object>`. Dùng wildcard đúng nếu hợp đồng cần đọc nhiều loại phần tử, hoặc thiết kế API generic phù hợp; không bỏ type safety bằng raw cast.
+`List<String>` is not assignable to `List<Object>`. Use wildcards properly when a contract needs to read multiple element types, or design an appropriate generic API; do not sacrifice type safety with raw casts.
 
-### Sai lầm 4 — So sánh `TypeMirror` bằng `==`, `equals` hoặc chuỗi
+### Mistake 4 — Comparing `TypeMirror` with `==`, `equals`, or Strings
 
-Hai type mirrors có thể không phải cùng object mà vẫn biểu diễn cùng kiểu; `toString()` không phải bộ kiểm tra type compatibility. Dùng `Types.isSameType`.
+Two type mirrors may not be the same object yet represent the same type; `toString()` is not a type-compatibility checker. Use `Types.isSameType`.
 
-### Sai lầm 5 — Dùng erasure để “hợp thức hóa” generic assignment
+### Mistake 5 — Using Erasure to "Legitimize" Generic Assignment
 
-`List<String>` và `List<Integer>` có cùng erasure, nhưng không thể tự ý gán qua lại. Erasure phục vụ một câu hỏi khác.
+`List<String>` and `List<Integer>` share the same erasure, yet cannot be arbitrarily assigned to each other. Erasure answers a different question.
 
-### Sai lầm 6 — Nghĩ primitive không thể có subtype
+### Mistake 6 — Thinking Primitives Cannot Have Subtypes
 
-Trong Java type model, `int` là subtype của `long`. Sự khác biệt boxing cần được minh họa bằng `int` và `Integer`.
+In the Java type model, `int` is a subtype of `long`. The boxing difference should be illustrated with `int` and `Integer`.
 
-### Sai lầm 7 — Coi wildcard trực tiếp là cùng kiểu với chính nó
+### Mistake 7 — Assuming a Direct Wildcard Is the Same Type as Itself
 
-`Types.isSameType(wildcard, wildcard)` trả `false` theo contract. Khi viết thuật toán tổng quát, phải xử lý đặc điểm này.
+`Types.isSameType(wildcard, wildcard)` returns `false` by contract. When writing general-purpose algorithms, handle this behavior explicitly.
 
-### Sai lầm 8 — Cố so sánh kiểu chưa được phân giải như kiểu đã hợp lệ
+### Mistake 8 — Comparing Unresolved Types as Valid Types
 
-`ErrorType` có thể xuất hiện do thiếu class hoặc quá trình generation. Kiểm tra lỗi resolution và rounds, không mặc định mọi phép `Types` sẽ có ý nghĩa như với declared types đầy đủ.
+`ErrorType` can appear due to missing classes or ongoing code generation. Check resolution status and rounds instead of assuming every `Types` call behaves as it does for fully resolved declared types.
 
-### Sai lầm 9 — Dùng reflection để kiểm tra source chưa biên dịch
+### Mistake 9 — Using Reflection to Inspect Uncompiled Source
 
-`Class.forName(...)` chỉ phù hợp với class có thể nạp ở runtime. Annotation processor làm việc trên compiler model, gồm cả class chưa có bytecode. Dùng `Elements` và `Types`.
+`Class.forName(...)` only suits classes loadable at runtime. Annotation processors work on the compiler model, including classes without bytecode yet. Use `Elements` and `Types`.
 
-### Sai lầm 10 — Trông chờ javac tự chạy processor theo default cũ
+### Mistake 10 — Expecting `javac` to Run Processors by Old Defaults
 
-Ví dụ dùng `-processor` và `-processorpath` tường minh. Với JDK 23+, annotation processing không nên được kỳ vọng tự kích hoạt chỉ vì có processor trong classpath. Cấu hình build rõ ràng và chỉ tin cậy processor được phép chạy.
+The example passes `-processor` and `-processorpath` explicitly. With JDK 23+, annotation processing should not be expected to run automatically merely because a processor is on the classpath. Configure builds explicitly and trust only authorized processors.
 
-## 13. Checklist QA cho processor kiểm tra kiểu
+## 13. QA Checklist for Type-Checking Processors
 
-1. Processor được kích hoạt với đúng source version, dependency và annotation types.
-2. Mỗi `TypeMirror` được lấy từ field, parameter, method hoặc `Elements`/`Types` đúng ngữ cảnh.
-3. Dùng `isAssignable(from, to)` nếu cần điều kiện **gán được**.
-4. Dùng `isSubtype(sub, super)` nếu cần quan hệ **kiểu con**.
-5. Dùng `isSameType` nếu cần so sánh **hai kiểu** thay vì object identity.
-6. Dùng `erasure` khi thật sự cần kiểm tra kiểu **sau xóa tham số generic**, không thay cho assignment.
-7. Có test với `List<String>`, `List<Integer>`, `List<?>`, primitive widening và boxing.
-8. Có test cho wildcard caveat của `isSameType` khi viết code tổng quát.
-9. Kiểm tra `TypeKind.ERROR` và các type không hỗ trợ nếu source hoặc dependency có thể lỗi.
-10. Dùng `Messager` báo lỗi tại đúng `Element` khi validation không đạt trong sản phẩm thật.
-11. Thực thi bằng lệnh/build tool tạo môi trường sạch, processor path explicit; kiểm tra cả positive và negative scenarios.
-12. Không chạy mã source từ người dùng chỉ để kiểm tra một quan hệ kiểu: đây là công việc compile-time, không cần class loading runtime.
+1. The processor is activated with the proper source version, dependencies, and annotation types.
+2. Each `TypeMirror` is obtained from fields, parameters, methods, or `Elements`/`Types` in the proper context.
+3. Use `isAssignable(from, to)` when checking **assignability**.
+4. Use `isSubtype(sub, super)` when checking **subtyping**.
+5. Use `isSameType` when comparing **two types** rather than object identity.
+6. Use `erasure` when you genuinely need the type **after generic parameter erasure**, not as a substitute for assignment.
+7. Include tests for `List<String>`, `List<Integer>`, `List<?>`, primitive widening, and boxing.
+8. Include a test for the wildcard caveat of `isSameType` when writing general code.
+9. Check for `TypeKind.ERROR` and unsupported types if source or dependencies may be broken.
+10. Use `Messager` to report errors on the exact `Element` when validation fails in real tooling.
+11. Execute via commands/build tools with clean environments and explicit processor paths; test both positive and negative scenarios.
+12. Never execute user source code just to check a type relationship: this is compile-time work, requiring no runtime class loading.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**1.** Muốn xem `List<String>` có gán vào một biến `List<?>` không, dùng gì?
+**1.** To see if `List<String>` is assignable to a `List<?>` variable, what do you use?
 
-**Đáp:** Lấy `TypeMirror` của cả hai rồi gọi `types.isAssignable(listString, listWildcard)`. Trong ví dụ, kết quả `true`.
+**Answer:** Retrieve the `TypeMirror` of both and call `types.isAssignable(listString, listWildcard)`. In the example, the result is `true`.
 
-**2.** `ArrayList<String>` có là subtype của `List<String>` không?
+**2.** Is `ArrayList<String>` a subtype of `List<String>`?
 
-**Đáp:** Có. `types.isSubtype(arrayListString, listString)` trả `true`.
+**Answer:** Yes. `types.isSubtype(arrayListString, listString)` returns `true`.
 
-**3.** `List<String>` có gán vào `List<Object>` không?
+**3.** Is `List<String>` assignable to `List<Object>`?
 
-**Đáp:** Không. Type argument invariance khiến phép gán đó không hợp lệ; `isAssignable` trả `false`.
+**Answer:** No. Type argument invariance makes that assignment invalid; `isAssignable` returns `false`.
 
-**4.** `int` có là subtype của `long` không?
+**4.** Is `int` a subtype of `long`?
 
-**Đáp:** Có theo quan hệ primitive subtyping của Java; `isSubtype(int,long)` và `isAssignable(int,long)` cùng trả `true` trong demo.
+**Answer:** Yes, under Java's primitive subtyping relation; both `isSubtype(int, long)` and `isAssignable(int, long)` return `true` in the demo.
 
-**5.** `int` có là subtype của `Integer` không? Có thể gán không?
+**5.** Is `int` a subtype of `Integer`? Is it assignable?
 
-**Đáp:** Không là subtype (`false`), nhưng có thể gán (`true`) vì boxing conversion.
+**Answer:** It is not a subtype (`false`), yet it is assignable (`true`) because of boxing conversion.
 
-**6.** Nếu `isSameType(erasure(List<String>), erasure(List<Integer>)) == true`, có thể gán hai generic types này trực tiếp cho nhau không?
+**6.** If `isSameType(erasure(List<String>), erasure(List<Integer>)) == true`, can these two generic types be directly assigned to each other?
 
-**Đáp:** Không suy ra được. Cả hai erasure là raw `List`, nhưng generic usages gốc vẫn khác và `isAssignable(List<String>,List<Integer>)` là `false`.
+**Answer:** That cannot be inferred. Both erasures are raw `List`, yet the original generic usages remain distinct and `isAssignable(List<String>, List<Integer>)` is `false`.
 
-**7.** Tại sao không dùng `typeMirror.equals(...)` để kiểm tra Java type equality?
+**7.** Why should you not use `typeMirror.equals(...)` to check Java type equality?
 
-**Đáp:** `equals` chỉ tuân theo hợp đồng object, không bảo đảm cùng ý nghĩa với type equality. `Types.isSameType` là API chuyên dụng.
+**Answer:** `equals` only follows the object equality contract and does not guarantee equivalence with type equality. `Types.isSameType` is the dedicated API.
 
-**8.** `isSameType(wildcard,wildcard)` luôn `true` nếu cùng object?
+**8.** Is `isSameType(wildcard, wildcard)` always `true` if given the same object?
 
-**Đáp:** Không. API quy định wildcard type trực tiếp là một ngoại lệ: phương thức trả `false`.
+**Answer:** No. The API specifies direct wildcard types as an exception: the method returns `false`.
 
-**9.** Tại sao ví dụ dùng `-proc:only` và không sinh `ModelCases.class`?
+**9.** Why does the example use `-proc:only` and not generate `ModelCases.class`?
 
-**Đáp:** Bài chỉ cần annotation processor phân tích source. `-proc:only` cố ý dừng sau annotation processing, không yêu cầu các class output thông thường.
+**Answer:** The lesson only needs the annotation processor to analyze the source. `-proc:only` intentionally stops after annotation processing without requiring ordinary class outputs.
 
-**10.** Khi một field type chưa giải quyết được vì thiếu thư viện, nên làm gì?
+**10.** When a field type cannot be resolved due to a missing library, what should you do?
 
-**Đáp:** Kiểm tra tình trạng `ErrorType`/`TypeKind.ERROR` và diagnostics của compiler, bảo đảm classpath đúng hoặc xử lý phù hợp các vòng generation. Không coi nó như type hợp lệ rồi đưa ra kết luận ngữ nghĩa thiếu căn cứ.
+**Answer:** Check `ErrorType`/`TypeKind.ERROR` status and compiler diagnostics, ensure the classpath is correct, or handle generation rounds appropriately. Do not treat it as a valid type and draw unfounded semantic conclusions.
 
-## Tài liệu chính thức còn áp dụng
+## Applicable Official Documentation
 
-- [Oracle Java SE 26 — `javax.lang.model.util.Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Types.html): `isAssignable`, `isSubtype`, `isSameType`, `erasure`, `asMemberOf` và các phép toán type model.
-- [Oracle Java SE 26 — `TypeMirror`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html): đại diện kiểu, `getKind()`, ý nghĩa của `equals`.
-- [Oracle Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getTypeUtils()` và `getElementUtils()`.
-- [Oracle Java SE 26 — `ElementFilter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementFilter.html): lọc field declarations bằng `fieldsIn(...)`.
-- [Java Language Specification, Java SE 26 — Type Erasure `4.6](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.6) và [Subtyping `4.10](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.10): cơ sở ngữ nghĩa cho erasure/subtyping.
-- [Java Language Specification, Java SE 26 — Assignment Contexts `5.2](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.2): những phép chuyển đổi có thể có khi gán, gồm boxing.
-- [Oracle Java SE 26 — `RoundEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): các rounds xử lý và phần tử có annotation.
+- [Oracle Java SE 26 — `javax.lang.model.util.Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/Types.html): `isAssignable`, `isSubtype`, `isSameType`, `erasure`, `asMemberOf`, and type model operations.
+- [Oracle Java SE 26 — `TypeMirror`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html): type representation, `getKind()`, meaning of `equals`.
+- [Oracle Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): `getTypeUtils()` and `getElementUtils()`.
+- [Oracle Java SE 26 — `ElementFilter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementFilter.html): filtering field declarations with `fieldsIn(...)`.
+- [Java Language Specification, Java SE 26 — Type Erasure §4.6](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.6) and [Subtyping §4.10](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.10): semantic foundation for erasure/subtyping.
+- [Java Language Specification, Java SE 26 — Assignment Contexts §5.2](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.2): conversions permitted during assignment, including boxing.
+- [Oracle Java SE 26 — `RoundEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): processing rounds and annotated elements.
 
-**Ghi nhớ:** `Types` là công cụ của **compiler type model**. `isSubtype` kiểm tra quan hệ kiểu con, `isAssignable` kiểm tra khả năng gán kể cả một số conversions như boxing, `isSameType` kiểm tra type equality có ngoại lệ wildcard trực tiếp, còn `erasure` trả kiểu sau xóa generics. Hỏi đúng câu hỏi và truyền đúng chiều type mirrors giúp annotation processor kiểm tra hợp đồng Java chính xác thay vì so sánh tên class hay raw generic types.
+**Key takeaway:** `Types` is the tool of the **compiler type model**. `isSubtype` checks subtyping relations, `isAssignable` checks assignability including certain conversions such as boxing, `isSameType` checks type equality with an exception for direct wildcards, and `erasure` returns the type after removing generics. Asking the right question and passing type mirrors in the right direction enables annotation processors to validate Java contracts accurately rather than comparing class names or raw generic types.

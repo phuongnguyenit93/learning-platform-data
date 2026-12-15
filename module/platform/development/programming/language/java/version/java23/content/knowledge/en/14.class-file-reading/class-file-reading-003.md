@@ -1,46 +1,46 @@
-# Bài toán phân tích bytecode bằng API đi cùng JDK
+# The Bytecode Analysis Problem Using the JDK's Built-In API
 
-Một ứng dụng Java có thể cần kiểm tra một file `.class` để biết lớp nào được khai báo, phương thức nào tồn tại, phương thức gọi những API nào, trường nào được đọc hoặc ghi, hay một class file có phiên bản và cấu trúc phù hợp với JDK đang dùng hay không. Các nhu cầu này xuất hiện trong công cụ phân tích dependency, kiểm tra tương thích thư viện, kiểm toán bytecode, plugin build và hệ thống quan sát mã được biên dịch.
+A Java application may need to inspect a `.class` file to determine which class is declared, which methods exist, which APIs a method calls, which fields are read or written, or whether a class file has a version and structure compatible with the JDK in use. These needs arise in dependency analysis tools, library compatibility checkers, bytecode auditing, build plugins, and systems that inspect compiled code.
 
-Trước đây, lập trình viên thường đọc bytecode bằng công cụ dòng lệnh `javap`, tự phân tích định dạng nhị phân hoặc dùng thư viện bytecode bên ngoài. JDK hiện có API chuẩn `java.lang.classfile` để đọc, tạo và biến đổi class file. API này cung cấp mô hình cho lớp, phương thức, trường, thuộc tính, constant pool và các lệnh bytecode, giúp chương trình phân tích dữ liệu có cấu trúc thay vì tự xử lý từng byte và chỉ số constant pool.
+Previously, developers typically read bytecode using the `javap` command-line tool, parsed the binary format manually, or used an external bytecode library. The JDK now includes the standard `java.lang.classfile` API for reading, generating, and transforming class files. This API provides models for classes, methods, fields, attributes, the constant pool, and bytecode instructions, allowing programs to analyze structured data rather than manually handling raw bytes and constant pool indices.
 
-**Trạng thái hiện tại:** Class-File API là tính năng chính thức từ Java 24 theo JEP 484. Java 23 chỉ có bản Preview lần thứ hai theo JEP 466. Trên JDK 24 trở lên, bao gồm JDK 27, có thể dùng API mà không cần `--enable-preview`.
+**Current status:** The Class-File API is a final feature starting in Java 24 under JEP 484. Java 23 only included the second preview under JEP 466. On JDK 24 and later, including JDK 27, the API can be used without `--enable-preview`.
 
-## 1. Bài toán phân tích bytecode
+## 1. The Bytecode Analysis Problem
 
-Sau khi biên dịch, mã Java được biểu diễn trong file `.class` theo định dạng của JVM. File này không chỉ chứa dãy lệnh bytecode. Nó còn có thông tin phiên bản, cờ truy cập, tên lớp cha, interface, trường, phương thức, constant pool và nhiều thuộc tính mô tả metadata.
+After compilation, Java code is represented in a `.class` file according to the JVM format. This file does not contain only a sequence of bytecode instructions. It also includes version information, access flags, superclass and interface names, fields, methods, a constant pool, and many metadata attributes.
 
-Một công cụ phân tích bytecode có thể cần trả lời các câu hỏi như:
+A bytecode analysis tool may need to answer questions such as:
 
-- Lớp này có tên gì, kế thừa lớp nào và triển khai interface nào?
-- Lớp có những trường và phương thức nào? Descriptor của từng phương thức là gì?
-- Phương thức có phần thân bytecode hay là abstract/native?
-- Phương thức gọi những phương thức khác nào và truy cập trường nào?
-- Lệnh `invokedynamic` có bootstrap method và bootstrap arguments gì?
-- File được biên dịch theo phiên bản class file nào? Runtime hiện tại có hỗ trợ phiên bản đó không?
-- File có lỗi định dạng hoặc lỗi verification mà API có thể phát hiện không?
+- What is this class's name, what class does it extend, and which interfaces does it implement?
+- Which fields and methods does the class have? What is the descriptor of each method?
+- Does a method have a bytecode body or is it abstract/native?
+- Which other methods does a method invoke, and which fields does it access?
+- What bootstrap method and bootstrap arguments does an `invokedynamic` instruction have?
+- Which class file version was the file compiled for? Does the current runtime support that version?
+- Does the file contain format errors or verification errors detectable by the API?
 
-Ví dụ, khi một thư viện mới được thêm vào dự án, công cụ có thể quét các class file để lập báo cáo tham chiếu giữa các lớp. Khi nâng cấp JDK, công cụ tương thích có thể kiểm tra major version của class file trước khi đưa nó vào một quy trình xử lý tiếp theo.
+For example, when a new library is added to a project, a tool can scan its class files to report cross-class references. During a JDK upgrade, a compatibility tool can check class file major versions before passing them into a downstream pipeline.
 
-## 2. Vì sao dùng API đi cùng JDK?
+## 2. Why Use the JDK's Built-In API?
 
-Có ba cách phổ biến để quan sát mã đã biên dịch:
+There are three common ways to inspect compiled code:
 
-| Cách tiếp cận | Phù hợp khi nào | Giới hạn chính |
+| Approach | Best Suited When | Key Limitations |
 | --- | --- | --- |
-| `javap` | Cần xem nhanh bytecode, descriptor, constant pool hoặc thuộc tính của một lớp | Đầu ra là văn bản dành cho người đọc; khó dùng làm mô hình dữ liệu trong chương trình |
-| Java Reflection | Cần xem lớp, trường, phương thức và annotation của lớp đã được nạp trong JVM | Không cung cấp danh sách lệnh bytecode; cần class có thể được nạp và liên kết trong môi trường hiện tại |
-| Class-File API | Cần đọc cấu trúc `.class` trực tiếp, duyệt instruction, tạo báo cáo hoặc xử lý tự động | Cần hiểu mô hình class file và xử lý các trường hợp như thuộc tính tùy chỉnh, class file không hợp lệ hoặc phiên bản không được hỗ trợ |
+| `javap` | Quick inspection of a class's bytecode, descriptors, constant pool, or attributes | Text output meant for human reading; awkward as a programmatic data model |
+| Java Reflection | Inspecting classes, fields, methods, and annotations already loaded in the JVM | Does not expose bytecode instruction lists; requires the class to be loadable and linkable in the current environment |
+| Class-File API | Reading `.class` structures directly, traversing instructions, generating reports, or automating processing | Requires understanding the class-file model and handling cases such as custom attributes, invalid class files, or unsupported versions |
 
-Class-File API thuộc module `java.base`, package `java.lang.classfile` và các package con `attribute`, `constantpool`, `instruction`. Vì là API chuẩn của JDK, ứng dụng không cần thêm dependency bên ngoài chỉ để đọc cấu trúc class file cơ bản. API cũng được cập nhật cùng định dạng class file mà JDK hỗ trợ.
+The Class-File API belongs to the `java.base` module, in the `java.lang.classfile` package and its `attribute`, `constantpool`, and `instruction` subpackages. Because it is a standard JDK API, applications do not need external dependencies solely to read basic class-file structures. The API is also updated alongside the class-file formats supported by the JDK.
 
-Điều này không có nghĩa mọi thư viện bytecode bên ngoài đều lỗi thời. Một thư viện như ASM vẫn có thể phù hợp nếu dự án cần hỗ trợ JDK cũ hơn Java 24, cần hệ sinh thái plugin riêng hoặc cần chức năng chuyên biệt. Với công cụ mới chỉ nhắm tới JDK 24 trở lên và nhu cầu đọc class file phổ thông, API chuẩn của JDK là điểm bắt đầu tự nhiên.
+This does not make all external bytecode libraries obsolete. A library such as ASM may still be appropriate if a project needs to support JDKs older than Java 24, relies on its own plugin ecosystem, or needs specialized capabilities. For new tools targeting JDK 24 or later with general class-file reading needs, the JDK's standard API is a natural starting point.
 
-API này làm việc với file nhị phân, không cần nạp lớp đích bằng `ClassLoader` và không thực thi mã trong lớp đó. Điều này hữu ích khi phân tích artifact chưa thể chạy trong môi trường hiện tại hoặc khi chỉ cần kiểm tra cấu trúc đã biên dịch.
+This API operates on binary files without loading the target class via a `ClassLoader` or executing code within that class. This is useful when analyzing artifacts that cannot run in the current environment or when only inspecting compiled structures.
 
-## 3. Mô hình đọc class file
+## 3. The Class-File Reading Model
 
-Điểm vào chính là `ClassFile`. Tạo một context bằng `ClassFile.of()`, sau đó gọi `parse()` để nhận `ClassModel`:
+The primary entry point is `ClassFile`. Create a context with `ClassFile.of()`, then call `parse()` to obtain a `ClassModel`:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -50,49 +50,49 @@ import java.nio.file.Path;
 ClassModel model = ClassFile.of().parse(Path.of("build/classes/java/main/com/example/OrderService.class"));
 ```
 
-`parse()` có hai dạng đầu vào thường dùng:
+`parse()` has two commonly used input forms:
 
-- `parse(Path)`: đọc trực tiếp file `.class` trên filesystem và có thể ném `IOException` nếu xảy ra lỗi I/O.
-- `parse(byte[])`: đọc dữ liệu class file đã có trong bộ nhớ, ví dụ byte array lấy từ một entry trong JAR hoặc từ một nguồn lưu trữ khác.
+- `parse(Path)`: reads a `.class` file directly from the filesystem and may throw `IOException` on I/O errors.
+- `parse(byte[])`: reads class-file data already in memory, such as a byte array extracted from a JAR entry or another storage source.
 
-`ClassModel` là mô hình gốc của class file. Từ đây, có thể truy cập từng phần theo nhu cầu:
+`ClassModel` is the root model of a class file. From it, you can access individual parts on demand:
 
-| Model hoặc accessor | Nội dung |
+| Model or Accessor | Contents |
 | --- | --- |
-| `ClassModel.thisClass()` | Constant-pool entry mô tả tên lớp hiện tại |
-| `ClassModel.superclass()` | Lớp cha, nếu có |
-| `ClassModel.interfaces()` | Các interface được triển khai |
-| `ClassModel.flags()` | Access flags của lớp |
-| `ClassModel.majorVersion()` / `minorVersion()` | Phiên bản định dạng class file |
-| `ClassModel.fields()` | Danh sách trường |
-| `ClassModel.methods()` | Danh sách phương thức |
-| `ClassModel.attributes()` | Các thuộc tính của lớp |
-| `ClassModel.constantPool()` | View chỉ đọc của constant pool |
+| `ClassModel.thisClass()` | Constant-pool entry describing the current class name |
+| `ClassModel.superclass()` | Superclass, if present |
+| `ClassModel.interfaces()` | Implemented interfaces |
+| `ClassModel.flags()` | Access flags of the class |
+| `ClassModel.majorVersion()` / `minorVersion()` | Class file format version |
+| `ClassModel.fields()` | List of fields |
+| `ClassModel.methods()` | List of methods |
+| `ClassModel.attributes()` | Class-level attributes |
+| `ClassModel.constantPool()` | Read-only view of the constant pool |
 
-Các model con tiếp tục mở rộng cây cấu trúc:
+Child models extend the structural tree further:
 
 ```text
 ClassModel
   |
   +-- FieldModel
-  |     +-- tên trường, descriptor, flags, attributes
+  |     +-- field name, descriptor, flags, attributes
   |
   +-- MethodModel
-  |     +-- tên phương thức, method descriptor, flags
-  |     +-- CodeModel (nếu phương thức có phần thân)
+  |     +-- method name, method descriptor, flags
+  |     +-- CodeModel (if the method has a body)
   |           +-- CodeElement / Instruction
   |           +-- exception handlers
-  |           +-- line number và metadata debug
+  |           +-- line numbers and debug metadata
   |
   +-- Class attributes
   +-- ConstantPool
 ```
 
-`MethodModel.code()` trả về `Optional<CodeModel>` vì phương thức abstract hoặc native không có `Code` attribute. Khi duyệt bytecode, cần kiểm tra trường hợp không có code thay vì giả định mọi phương thức đều có phần thân.
+`MethodModel.code()` returns `Optional<CodeModel>` because abstract or native methods have no `Code` attribute. When traversing bytecode, check for the absence of code rather than assuming every method has a body.
 
-## 4. Đọc thông tin lớp và danh sách phương thức
+## 4. Reading Class Information and Method Lists
 
-Ví dụ sau đọc metadata cơ bản từ một class file:
+The following example reads basic metadata from a class file:
 
 ```java
 import java.io.IOException;
@@ -134,20 +134,20 @@ public class ClassSummary {
 }
 ```
 
-`ClassEntry.asInternalName()` trả về tên nội bộ theo quy ước JVM, trong đó dấu `/` phân cách package. Ví dụ `com/example/OrderService` tương ứng với tên nhị phân `com.example.OrderService`.
+`ClassEntry.asInternalName()` returns the JVM internal name, in which `/` separates packages. For example, `com/example/OrderService` corresponds to the binary name `com.example.OrderService`.
 
-`methodType()` trả về method descriptor, chẳng hạn `(Ljava/lang/String;I)Z`. Descriptor mô tả kiểu tham số và kiểu trả về theo định dạng JVM; nó không phải chữ ký Java đã khôi phục đầy đủ. Thông tin generic, nếu được ghi vào class file, nằm trong `Signature` attribute riêng.
+`methodType()` returns a method descriptor, such as `(Ljava/lang/String;I)Z`. The descriptor specifies parameter types and return type in JVM format; it is not a fully reconstructed Java signature. Generic information, if written to the class file, resides in a separate `Signature` attribute.
 
-## 5. Duyệt bytecode để tìm lời gọi phương thức và truy cập trường
+## 5. Traversing Bytecode for Method Calls and Field Accesses
 
-Phần thân của phương thức được biểu diễn bằng `CodeModel`. Khi duyệt `CodeModel`, mỗi phần tử là một `CodeElement`. Có thể kiểm tra kiểu phần tử để xử lý instruction cần quan tâm.
+A method body is represented by `CodeModel`. When iterating over `CodeModel`, each element is a `CodeElement`. You can check the element type to handle the instructions of interest.
 
-Hai instruction hữu ích cho việc phân tích dependency là:
+Two instructions useful for dependency analysis are:
 
-- `InvokeInstruction`: mô tả các lệnh gọi phương thức như `invokevirtual`, `invokestatic`, `invokespecial` và `invokeinterface`.
-- `FieldInstruction`: mô tả các lệnh đọc hoặc ghi trường như `getfield`, `putfield`, `getstatic` và `putstatic`.
+- `InvokeInstruction`: models method invocation instructions such as `invokevirtual`, `invokestatic`, `invokespecial`, and `invokeinterface`.
+- `FieldInstruction`: models field read or write instructions such as `getfield`, `putfield`, `getstatic`, and `putstatic`.
 
-Ví dụ hoàn chỉnh dưới đây nhận đường dẫn một file `.class`, in metadata của lớp và liệt kê các lời gọi phương thức, truy cập trường cùng các call site `invokedynamic` trong từng phương thức:
+The complete example below takes the path to a `.class` file, prints class metadata, and lists method invocations, field accesses, and `invokedynamic` call sites in each method:
 
 ```java
 import java.io.IOException;
@@ -214,52 +214,52 @@ public class BytecodeInspector {
 }
 ```
 
-Chương trình trên chỉ đọc cấu trúc class file. Nó không nạp hoặc khởi tạo lớp đích. Kết quả có thể dùng để lập báo cáo dependency, tìm nơi gọi một API hoặc phát hiện lớp đang truy cập trường của một thành phần khác.
+The program above only reads the class-file structure. It neither loads nor initializes the target class. Its output can be used to build dependency reports, locate callers of an API, or detect classes accessing another component's fields.
 
-### Vì sao cần xử lý riêng `invokedynamic`?
+### Why Must `invokedynamic` Be Handled Separately?
 
-`InvokeInstruction` không đại diện cho opcode `invokedynamic`. API cung cấp `InvokeDynamicInstruction` riêng vì đây là call site được liên kết động thông qua bootstrap method.
+`InvokeInstruction` does not represent the `invokedynamic` opcode. The API provides `InvokeDynamicInstruction` separately because it is a call site linked dynamically through a bootstrap method.
 
-Lambda expression, method reference và một số biểu thức nối chuỗi có thể được biên dịch thành `invokedynamic`. Khi phân tích các trường hợp này, chỉ tìm `InvokeInstruction` là chưa đủ. Có thể đọc thêm:
+Lambda expressions, method references, and certain string concatenation expressions can compile to `invokedynamic`. When analyzing such cases, searching only for `InvokeInstruction` is insufficient. You can also inspect:
 
-- `InvokeDynamicInstruction.name()` và `type()`: tên và descriptor của call site.
-- `InvokeDynamicInstruction.bootstrapMethod()`: bootstrap method.
-- `InvokeDynamicInstruction.bootstrapArgs()`: các bootstrap argument, có thể chứa method handle hoặc thông tin hằng khác.
+- `InvokeDynamicInstruction.name()` and `type()`: name and descriptor of the call site.
+- `InvokeDynamicInstruction.bootstrapMethod()`: the bootstrap method.
+- `InvokeDynamicInstruction.bootstrapArgs()`: the bootstrap arguments, which may contain method handles or other constant information.
 
-Bootstrap method và các argument giúp phân tích sâu hơn cách JVM liên kết call site. Tuy vậy, không nên xem mọi `invokedynamic` là một lời gọi trực tiếp đến một lớp ứng dụng; cần diễn giải bootstrap metadata theo từng loại call site.
+The bootstrap method and arguments enable deeper analysis of how the JVM links the call site. Even so, do not treat every `invokedynamic` as a direct call to an application class; interpret the bootstrap metadata according to each kind of call site.
 
-## 6. Constant pool và attributes chứa thông tin gì?
+## 6. What Information Do the Constant Pool and Attributes Contain?
 
-Constant pool lưu nhiều tham chiếu và hằng số mà class file sử dụng. API cung cấp view chỉ đọc thông qua `ClassModel.constantPool()`. Những entry thường gặp gồm:
+The constant pool stores references and constants used by the class file. The API provides a read-only view via `ClassModel.constantPool()`. Common entries include:
 
-| Entry | Vai trò |
+| Entry | Role |
 | --- | --- |
-| `Utf8Entry` | Chuỗi UTF-8 được class file tham chiếu, như tên, descriptor và chuỗi hằng |
-| `ClassEntry` | Tên lớp hoặc kiểu tham chiếu |
-| `NameAndTypeEntry` | Tên và descriptor của một thành viên |
-| `FieldRefEntry` | Tham chiếu đến trường của lớp hoặc interface |
-| `MethodRefEntry` | Tham chiếu đến phương thức của lớp |
-| `InterfaceMethodRefEntry` | Tham chiếu đến phương thức của interface |
-| `MethodHandleEntry` | Method handle được dùng trong các cấu trúc như bootstrap arguments |
-| `DynamicEntry` / `InvokeDynamicEntry` | Hằng động hoặc call site được liên kết động |
+| `Utf8Entry` | UTF-8 strings referenced by the class file, such as names, descriptors, and string constants |
+| `ClassEntry` | Class or reference type name |
+| `NameAndTypeEntry` | Name and descriptor of a member |
+| `FieldRefEntry` | Reference to a field of a class or interface |
+| `MethodRefEntry` | Reference to a class method |
+| `InterfaceMethodRefEntry` | Reference to an interface method |
+| `MethodHandleEntry` | Method handle used in structures such as bootstrap arguments |
+| `DynamicEntry` / `InvokeDynamicEntry` | Dynamic constant or dynamically linked call site |
 
-Attributes bổ sung metadata ở cấp lớp, trường, phương thức hoặc `Code` attribute. Ví dụ:
+Attributes provide additional metadata at the class, field, method, or `Code` attribute level. For example:
 
-- `Signature`: thông tin generic signature.
-- `RuntimeVisibleAnnotations` và `RuntimeInvisibleAnnotations`: annotation được lưu trong class file.
-- `Exceptions`: danh sách checked exception được khai báo trong metadata phương thức.
-- `LineNumberTable`: ánh xạ vị trí bytecode với số dòng nguồn nếu compiler ghi debug information.
-- `LocalVariableTable`: tên và kiểu biến cục bộ nếu có debug information.
-- `StackMapTable`: metadata phục vụ bytecode verification.
-- `BootstrapMethods`: bootstrap method và argument cho các dynamic call site.
+- `Signature`: generic signature information.
+- `RuntimeVisibleAnnotations` and `RuntimeInvisibleAnnotations`: annotations stored in the class file.
+- `Exceptions`: list of checked exceptions declared in method metadata.
+- `LineNumberTable`: mapping from bytecode positions to source line numbers if the compiler emitted debug information.
+- `LocalVariableTable`: names and types of local variables if debug information is present.
+- `StackMapTable`: metadata used for bytecode verification.
+- `BootstrapMethods`: bootstrap methods and arguments for dynamic call sites.
 
-Nhiều attribute được biểu diễn thành model hoặc element riêng. Một số attribute gắn chặt với phần cấu trúc khác, chẳng hạn `BootstrapMethods` được truy cập thông qua constant pool, còn line number và local-variable metadata được biểu diễn trong quá trình duyệt `CodeModel`.
+Many attributes are modeled as dedicated models or elements. Some attributes are tightly coupled to other structures—for example, `BootstrapMethods` is accessed through the constant pool, while line-number and local-variable metadata are exposed while traversing `CodeModel`.
 
-Không nên giả định mọi file `.class` đều có tên biến cục bộ hoặc số dòng nguồn. Compiler có thể không ghi các debug attribute này, hoặc công cụ đóng gói có thể đã loại bỏ chúng. Phân tích bytecode cần dựa vào metadata thực sự có trong file.
+Do not assume every `.class` file has local variable names or source line numbers. Compilers may omit debug attributes, or packaging tools may strip them. Bytecode analysis must rely on metadata actually present in the file.
 
-## 7. Đọc class file trong JAR
+## 7. Reading Class Files in a JAR
 
-Trong dự án thực tế, class file thường nằm trong JAR thay vì một thư mục riêng. Có thể dùng `JarFile` để lấy byte array của entry `.class`, sau đó đưa cho `ClassFile.parse(byte[])`:
+In real projects, class files usually reside inside JAR archives rather than a standalone directory. You can use `JarFile` to obtain the byte array of a `.class` entry and pass it to `ClassFile.parse(byte[])`:
 
 ```java
 import java.io.InputStream;
@@ -275,7 +275,7 @@ String entryName = "com/example/OrderService.class";
 try (JarFile jar = new JarFile(jarPath.toFile())) {
     JarEntry entry = jar.getJarEntry(entryName);
     if (entry == null) {
-        throw new IllegalArgumentException("Không tìm thấy class: " + entryName);
+        throw new IllegalArgumentException("Class not found: " + entryName);
     }
 
     try (InputStream input = jar.getInputStream(entry)) {
@@ -286,122 +286,122 @@ try (JarFile jar = new JarFile(jarPath.toFile())) {
 }
 ```
 
-Để quét toàn bộ JAR, duyệt `JarFile.entries()`, lọc entry có tên kết thúc bằng `.class`, rồi phân tích từng byte array. Cần xử lý riêng `module-info.class` vì đây là module descriptor chứ không phải lớp ứng dụng thông thường; có thể kiểm tra bằng `ClassModel.isModuleInfo()`.
+To scan an entire JAR, iterate over `JarFile.entries()`, filter entries whose names end with `.class`, and parse each byte array. Handle `module-info.class` separately because it is a module descriptor rather than a regular application class; you can check this via `ClassModel.isModuleInfo()`.
 
-Với multi-release JAR, cùng một lớp có thể có nhiều phiên bản trong các thư mục `META-INF/versions/`. Khi phân tích, cần xác định mục tiêu là xem toàn bộ các biến thể được đóng gói hay xem phiên bản mà runtime cụ thể sẽ chọn.
+For multi-release JARs, the same class may have multiple versions under `META-INF/versions/`. When analyzing, decide whether your goal is to inspect all packaged variants or only the version a specific runtime would select.
 
-## 8. Kiểm tra phiên bản và lỗi class file
+## 8. Checking Versions and Class-File Errors
 
-Class file có major version và minor version. Major version xác định định dạng mà compiler tạo ra; ví dụ major version 67 tương ứng Java 23, 68 tương ứng Java 24, 69 tương ứng Java 25, 70 tương ứng Java 26 và 71 tương ứng Java 27.
+A class file has a major version and a minor version. The major version identifies the format generated by the compiler; for example, major version 67 corresponds to Java 23, 68 to Java 24, 69 to Java 25, 70 to Java 26, and 71 to Java 27.
 
-Với class file dùng preview feature của một Java release, minor version có thể mang giá trị đặc biệt `65535` (từ major version 56 trở lên). Khi phân tích artifact, hãy đọc cả major và minor version; chỉ nhìn major version có thể bỏ qua dấu hiệu file phụ thuộc preview.
+For class files using preview features of a Java release, the minor version can carry the special value `65535` (from major version 56 onward). When analyzing artifacts, read both major and minor versions; looking only at the major version can miss signs that a file depends on preview features.
 
-Có thể đọc hai giá trị này từ model:
+You can read these two values from the model:
 
 ```java
 System.out.printf("major=%d, minor=%d%n",
         model.majorVersion(), model.minorVersion());
 ```
 
-Hoặc hỏi runtime hiện tại hỗ trợ major version mới nhất nào:
+Or query the highest major version supported by the current runtime:
 
 ```java
 int supportedMajor = ClassFile.latestMajorVersion();
 System.out.println("Latest supported major version: " + supportedMajor);
 ```
 
-Trên JDK 27, `ClassFile.JAVA_27_VERSION` có giá trị 71. Không nên tự giả định mọi JDK đều đọc được class file được biên dịch bởi một JDK mới hơn; `parse()` ném `IllegalArgumentException` nếu file sai định dạng hoặc có phiên bản không được runtime hiện tại hỗ trợ.
+On JDK 27, `ClassFile.JAVA_27_VERSION` has the value 71. Do not assume every JDK can read class files compiled by a newer JDK; `parse()` throws `IllegalArgumentException` if the file is malformed or has a version unsupported by the current runtime.
 
-Class-File API cũng cung cấp `verify()` để nhận danh sách `VerifyError` mà API phát hiện:
+The Class-File API also provides `verify()` to obtain a list of `VerifyError`s detected by the API:
 
 ```java
 var verificationErrors = ClassFile.of().verify(Path.of("Target.class"));
 
 if (verificationErrors.isEmpty()) {
-    System.out.println("Không phát hiện verification error.");
+    System.out.println("No verification errors detected.");
 } else {
     verificationErrors.forEach(System.err::println);
 }
 ```
 
-Đây là bước kiểm tra bổ sung. Kết quả không phát hiện lỗi không chứng minh ứng dụng sẽ chạy đúng trong mọi môi trường: liên kết dependency, quyền truy cập module, dữ liệu đầu vào và hành vi lúc chạy vẫn cần được kiểm tra riêng.
+This is an additional check. Finding no errors does not prove the application will run properly in every environment: dependency linking, module access permissions, input data, and runtime behavior still need separate verification.
 
-### Xử lý lỗi khi parse
+### Error Handling During Parsing
 
-Hai nhóm lỗi thường cần xử lý:
+Two error categories commonly need handling:
 
-- `IOException`: không thể đọc đường dẫn hoặc entry từ nguồn lưu trữ.
-- `IllegalArgumentException`: class file sai định dạng hoặc có phiên bản không được runtime hỗ trợ.
+- `IOException`: unable to read the path or entry from the storage source.
+- `IllegalArgumentException`: malformed class file or a version unsupported by the runtime.
 
-Việc parse được thực hiện theo nhu cầu (*lazy parsing*). Vì vậy, một số dữ liệu lỗi chỉ được phát hiện khi chương trình gọi accessor tương ứng, không nhất thiết ngay ở dòng `parse()`. Khi xây dựng công cụ quét nhiều file, nên đặt ranh giới xử lý lỗi theo từng file để một artifact lỗi không làm dừng toàn bộ báo cáo.
+Parsing is performed on demand (*lazy parsing*). Therefore, some corrupted data is detected only when the program calls the corresponding accessor, not necessarily on the `parse()` line itself. When building a tool that scans multiple files, establish per-file error-handling boundaries so one corrupted artifact does not halt the entire report.
 
-Các model và element có biểu diễn bất biến, nhưng dữ liệu được nạp dần khi truy cập. Không nên mặc định một `ClassModel` chưa được duyệt hoàn toàn có thể được nhiều thread dùng đồng thời; nếu cần xử lý song song, có thể phân chia theo file và parse model riêng trong từng tác vụ.
+Models and elements have immutable representations, yet data is inflated gradually upon access. Do not assume an incompletely traversed `ClassModel` can be used concurrently by multiple threads; if parallel processing is needed, split work by file and parse separate models per task.
 
-## 9. Khi nào dùng `javap`, Reflection hoặc Class-File API?
+## 9. When to Use `javap`, Reflection, or the Class-File API?
 
-`javap` vẫn là công cụ có sẵn trong JDK và rất tiện khi kiểm tra thủ công. Ví dụ:
+`javap` remains a built-in JDK tool and is very convenient for manual inspection. For example:
 
 ```shell
 javap -p -c -v build/classes/java/main/com/example/OrderService.class
 ```
 
-- `-p`: hiển thị cả thành viên private.
-- `-c`: hiển thị bytecode của phương thức.
-- `-v`: hiển thị thông tin chi tiết như constant pool, flags và attributes.
+- `-p`: displays private members as well.
+- `-c`: displays method bytecode.
+- `-v`: displays verbose details such as the constant pool, flags, and attributes.
 
-Khi chỉ cần trả lời nhanh một câu hỏi, `javap` thường là đủ. Khi cần lặp lại phân tích trên hàng trăm hoặc hàng nghìn class file, kết xuất báo cáo JSON, kiểm tra quy tắc nội bộ hoặc tích hợp vào build pipeline, Class-File API thuận tiện hơn vì trả về các model có kiểu dữ liệu rõ ràng.
+When you just need a quick answer to a question, `javap` is usually enough. When you need to repeat analysis across hundreds or thousands of class files, export JSON reports, enforce internal rules, or integrate into a build pipeline, the Class-File API is more convenient because it returns strongly typed models.
 
-Reflection phù hợp khi cần hỏi về đối tượng hoặc lớp đã được nạp trong JVM, chẳng hạn gọi `getDeclaredMethods()` hoặc đọc annotation runtime. Reflection không cung cấp chuỗi bytecode của từng phương thức. Nếu mục tiêu là kiểm tra `.class` chưa nạp, phân tích opcode hoặc lập quan hệ tham chiếu từ bytecode, Class-File API là lựa chọn phù hợp hơn.
+Reflection is appropriate when querying objects or classes already loaded in the JVM, such as calling `getDeclaredMethods()` or reading runtime annotations. Reflection does not provide the bytecode instruction sequence of methods. If the goal is to inspect unloaded `.class` files, analyze opcodes, or construct reference graphs from bytecode, the Class-File API is the better choice.
 
-## 10. Những giới hạn cần tính đến khi phân tích dependency
+## 10. Limitations to Consider in Dependency Analysis
 
-Ví dụ ở phần 5 phát hiện lời gọi phương thức, truy cập trường và `invokedynamic` xuất hiện trong `CodeModel`. Đây là một tập thông tin hữu ích nhưng chưa phải toàn bộ dependency của ứng dụng.
+The example in Section 5 detects method calls, field accesses, and `invokedynamic` appearing in `CodeModel`. This is a useful set of information, but it is not the entire dependency set of an application.
 
-Một tham chiếu có thể xuất hiện trong constant pool, annotation, generic signature, bootstrap argument, class literal hoặc metadata khác mà không được biểu diễn bằng một lệnh `InvokeInstruction` hay `FieldInstruction` thông thường. Mã sử dụng reflection, `ServiceLoader`, tên lớp được cấu hình bằng chuỗi hoặc class được tạo lúc chạy cũng có thể tạo dependency mà phân tích bytecode tĩnh không suy ra chắc chắn.
+A reference can appear in the constant pool, annotations, generic signatures, bootstrap arguments, class literals, or other metadata without being represented by an ordinary `InvokeInstruction` or `FieldInstruction`. Code using reflection, `ServiceLoader`, string-configured class names, or classes generated at runtime can also create dependencies that static bytecode analysis cannot reliably infer.
 
-Class-File API đọc tham chiếu được ghi trong file, nhưng việc nhìn thấy một `ClassEntry` hoặc method reference không chứng minh lớp hay phương thức đó có mặt và có thể liên kết trong runtime đích. Muốn đánh giá khả năng chạy, cần kết hợp classpath/module path thực tế, class loader, quyền truy cập và kiểm thử trong môi trường triển khai.
+The Class-File API reads references recorded in the file, but seeing a `ClassEntry` or method reference does not prove that the class or method exists and is linkable in the target runtime. Assessing runnability requires combining the actual classpath/module path, class loaders, access permissions, and testing in the deployment environment.
 
-Do đó, cần xác định rõ mục tiêu phân tích:
+Therefore, define your analysis goal clearly:
 
-- Nếu chỉ tìm lời gọi trực tiếp trong method body, duyệt `InvokeInstruction` là điểm bắt đầu hợp lý.
-- Nếu cần quan hệ truy cập trường, bổ sung `FieldInstruction`.
-- Nếu cần phân tích lambda, method reference hoặc call site động, đọc `InvokeDynamicInstruction`, bootstrap method và bootstrap arguments.
-- Nếu cần phân tích annotation, generic type, module hoặc record, đọc attributes và các model tương ứng.
-- Nếu cần đồ thị dependency đầy đủ ở mức ứng dụng, kết hợp nhiều class file, metadata đóng gói, cấu hình runtime và các cơ chế nạp lớp động.
+- If you only look for direct calls inside method bodies, traversing `InvokeInstruction` is a reasonable starting point.
+- If you need field-access relationships, include `FieldInstruction`.
+- If you need to analyze lambdas, method references, or dynamic call sites, inspect `InvokeDynamicInstruction`, bootstrap methods, and bootstrap arguments.
+- If you need to analyze annotations, generic types, modules, or records, read the corresponding attributes and models.
+- If you need a complete application-level dependency graph, combine multiple class files, packaging metadata, runtime configuration, and dynamic class-loading mechanisms.
 
-Không nên gọi kết quả của một lần quét instruction đơn giản là toàn bộ dependency graph. Hãy mô tả rõ quy tắc thu thập và những loại tham chiếu mà công cụ chưa bao phủ.
+Do not label the result of a simple instruction scan a complete dependency graph. Clearly state the collection rules and which kinds of references the tool does not cover.
 
-## 11. Cách bắt đầu với Class-File API
+## 11. Getting Started with the Class-File API
 
-Với JDK 24 trở lên, có thể biên dịch ví dụ `BytecodeInspector` bằng API ổn định mà không bật preview:
+On JDK 24 or later, you can compile the `BytecodeInspector` example with the stable API without enabling preview:
 
 ```shell
 javac --release 24 BytecodeInspector.java
 java BytecodeInspector build/classes/java/main/com/example/OrderService.class
 ```
 
-Nếu dùng JDK 27 để biên dịch, vẫn có thể dùng `--release 24` nhằm giới hạn API ở mức Java 24. Nếu chương trình được biên dịch và chạy trên JDK 27 theo mặc định, API vẫn ổn định và không cần `--enable-preview`.
+If compiling with JDK 27, you can still use `--release 24` to restrict the API surface to Java 24. If the program is compiled and run on JDK 27 by default, the API remains stable and does not require `--enable-preview`.
 
-Lịch sử tính năng:
+Feature history:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| Java 22 | JEP 457 | Preview lần đầu |
-| Java 23 | JEP 466 | Preview lần thứ hai |
-| Java 24 | JEP 484 | Chính thức, không cần bật preview |
-| Java 25 trở lên | — | Tiếp tục là API ổn định |
+| Java 22 | JEP 457 | First preview |
+| Java 23 | JEP 466 | Second preview |
+| Java 24 | JEP 484 | Final, no preview flag required |
+| Java 25 and later | — | Continues as a stable API |
 
-Nếu phải duy trì chương trình chạy trên JDK 23, cần lưu ý Class-File API ở phiên bản đó vẫn là Preview và phải bật preview khi biên dịch lẫn chạy. Với công cụ mới nhắm tới JDK 24 trở lên, hãy dùng API đã final và không sao chép import, chữ ký hoặc ví dụ từ các bản preview cũ mà chưa đối chiếu tài liệu hiện hành.
+If you must maintain a program running on JDK 23, remember that the Class-File API was still in preview in that release and required enabling preview at both compile and run time. For new tools targeting JDK 24 or later, use the finalized API and do not copy imports, signatures, or examples from older preview releases without checking current documentation.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — lần giới thiệu đầu tiên trong Java 22.
-- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — thay đổi của bản preview Java 23.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — API được chuẩn hóa trong Java 24.
-- [Package `java.lang.classfile` (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html) — mô hình đọc class file, duyệt model và constant pool.
-- [ClassFile (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — `of`, `parse`, `verify`, class-file version và các tùy chọn xử lý.
-- [ClassModel (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — metadata lớp, trường, phương thức và phiên bản.
-- [MethodModel (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — method descriptor, flags và `CodeModel`.
-- [CodeModel (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — duyệt instruction và các phần tử của `Code` attribute.
-- [InvokeInstruction (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html), [FieldInstruction](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/FieldInstruction.html) và [InvokeDynamicInstruction](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeDynamicInstruction.html) — các loại instruction thường dùng khi phân tích tham chiếu.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — thông tin phát hành JDK 27 và trạng thái GA.
+- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — initial introduction in Java 22.
+- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — changes in the Java 23 preview.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — API standardized in Java 24.
+- [Package `java.lang.classfile` (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html) — model for reading class files, traversing models, and inspecting the constant pool.
+- [ClassFile (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — `of`, `parse`, `verify`, class-file versions, and processing options.
+- [ClassModel (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — class metadata, fields, methods, and version.
+- [MethodModel (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — method descriptor, flags, and `CodeModel`.
+- [CodeModel (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — traversing instructions and elements of the `Code` attribute.
+- [InvokeInstruction (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html), [FieldInstruction](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/FieldInstruction.html), and [InvokeDynamicInstruction](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/InvokeDynamicInstruction.html) — instruction types commonly used when analyzing references.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — JDK 27 release details and GA status.

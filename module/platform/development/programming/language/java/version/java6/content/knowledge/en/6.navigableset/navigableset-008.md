@@ -1,17 +1,17 @@
-# View liên kết với tập hợp gốc và giới hạn phần tử trong khoảng
+# Views Linked to the Backing Set and Bounded Elements Within a Range
 
-## 1. Một cửa sổ làm việc trên cùng dữ liệu
+## 1. A Working Window Over the Same Data
 
-Giả sử tập hợp điểm đang có `[10, 20, 30, 40, 50]`. Một chức năng chỉ xử lý các điểm từ 20 đến 40, bao gồm cả hai đầu.
+Suppose a set of scores currently contains `[10, 20, 30, 40, 50]`. A feature only processes scores from 20 to 40, inclusive at both ends.
 
-Có hai cách tổ chức dữ liệu khác nhau:
+There are two different ways to organize the data:
 
-- Tạo một tập hợp riêng chứa các điểm hiện thuộc khoảng đó.
-- Tạo một **khung nhìn (view)** chỉ cho thấy phần thuộc khoảng, nhưng vẫn liên kết với tập hợp ban đầu.
+- Create a separate set containing the scores currently within that range.
+- Create a **view** that shows only the portion in the range, yet remains linked to the original set.
 
-Các phương thức lấy khoảng của `NavigableSet` phục vụ cách thứ hai. Với `TreeSet`, khung nhìn được hỗ trợ bởi dữ liệu gốc: thay đổi ở gốc có thể xuất hiện trong khung nhìn, và thay đổi qua khung nhìn có thể sửa chính tập hợp gốc. Xem hợp đồng [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html).
+`NavigableSet`'s range methods serve the second approach. With `TreeSet`, the view is backed by the original data: changes in the backing set can appear in the view, and changes through the view can mutate the backing set itself. See the [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html) contract.
 
-Khai báo minh họa trong phương thức:
+Illustrative declaration inside a method:
 
 ```java
 NavigableSet<Integer> scores =
@@ -20,72 +20,72 @@ NavigableSet<Integer> window =
         scores.subSet(20, true, 40, true);
 ```
 
-Đoạn này cần import `NavigableSet`, `TreeSet`, `List` từ `java.util`.
+This snippet requires importing `NavigableSet`, `TreeSet`, and `List` from `java.util`.
 
-Mô hình cần giữ là: **một tập dữ liệu được lưu → nhiều cách nhìn → mỗi khung nhìn có quy tắc phạm vi → thao tác được áp dụng lên dữ liệu chung**. Đây là hành vi vẫn áp dụng trong Java hiện đại; ví dụ độc lập phía dưới dùng Java 17 trở lên.
+The model to keep in mind is: **one stored dataset → multiple views → each view has a range rule → operations apply to shared data**. This behavior still applies in modern Java; the standalone example below uses Java 17 or later.
 
-## 2. Liên kết hai chiều thể hiện như thế nào?
+## 2. How Does Bidirectional Linking Manifest?
 
-Với `window` đại diện khoảng đóng `[20, 40]`:
+With `window` representing the closed interval `[20, 40]`:
 
-| Thao tác | Ảnh hưởng quan sát được |
+| Operation | Observed effect |
 | --- | --- |
-| `scores.add(25)` | 25 xuất hiện trong cả gốc và window |
-| `scores.add(60)` | 60 có ở gốc, không xuất hiện trong window |
-| `window.add(35)` | 35 được thêm vào gốc |
-| `window.remove(30)` | 30 bị xóa khỏi gốc |
-| `window.clear()` | Các phần tử hiện thuộc [20, 40] bị xóa khỏi gốc |
+| `scores.add(25)` | 25 appears in both backing set and window |
+| `scores.add(60)` | 60 is in backing set, does not appear in window |
+| `window.add(35)` | 35 is added to backing set |
+| `window.remove(30)` | 30 is removed from backing set |
+| `window.clear()` | Elements currently in [20, 40] are removed from backing set |
 
-Tạo khung nhìn không tự thêm, xóa hay sao chép các phần tử. Nếu ứng dụng giữ biến `window` qua nhiều bước xử lý, nội dung nhìn thấy không bị cố định ở thời điểm tạo.
+Creating a view does not add, remove, or copy elements on its own. If an application holds the `window` variable across multiple steps, the visible contents are not frozen at creation time.
 
-Có thể hình dung:
+You can visualize it as:
 
 ```text
 scores: 10 | 20  25  30  35  40 | 50  60
             <---- window ---->
 ```
 
-Đây là quan hệ dữ liệu, không có nghĩa phải gọi một hàm “đồng bộ khung nhìn” sau mỗi thay đổi. Cũng không phải hai tập hợp riêng đang gửi sự kiện cho nhau.
+This is a data relationship, not something requiring a "sync view" call after every change. Nor are these two separate sets sending events to each other.
 
-Liên kết hai chiều cần được xét khi thiết kế hàm. Một hàm nhận `window` rồi gọi `clear()` thực sự có thể xóa một phần dữ liệu mà nơi khác đang giữ qua `scores`.
+Bidirectional linking must be accounted for in function design. A function that accepts `window` and calls `clear()` can actually delete part of the data held elsewhere via `scores`.
 
-## 3. Phạm vi của view là một điều kiện cố định
+## 3. A View's Range Is a Fixed Condition
 
-Trong ví dụ, giới hạn luôn là `20 ≤ điểm ≤ 40`, theo thứ tự tự nhiên của số nguyên. Nó không đổi thành “từ phần tử đầu hiện tại đến phần tử cuối hiện tại” sau mỗi thao tác.
+In the example, the bound is always `20 ≤ score ≤ 40` in natural integer order. It does not change to "from the current first element to the current last element" after each operation.
 
-Nếu xóa hết nội dung của `window`:
+If all contents of `window` are deleted:
 
-- Khung nhìn trở thành rỗng.
-- Điều kiện `[20, 40]` vẫn còn.
-- Thêm 28 qua khung nhìn vẫn hợp lệ và làm 28 xuất hiện ở gốc.
-- Thêm 45 qua khung nhìn vẫn không hợp lệ, dù khung nhìn đang rỗng.
+- The view becomes empty.
+- The condition `[20, 40]` remains intact.
+- Adding 28 via the view is still valid and makes 28 appear in the backing set.
+- Adding 45 via the view is still invalid, even though the view is empty.
 
-Các biên cũng không cần đang tồn tại trong dữ liệu. Khung nhìn `[22, 38]` có thể ban đầu chỉ chứa 30; nếu sau đó gốc được thêm 25, khung nhìn thấy thêm 25.
+Bounds also do not need to exist in the data. A view `[22, 38]` might initially contain only 30; if 25 is later added to the backing set, the view sees 25 as well.
 
-Phạm vi ảnh hưởng đến cả truy vấn. Nếu gốc có 10 nhưng khung nhìn chỉ chứa 22, `window.lower(22)` trả `null`; truy vấn không vượt ra ngoài cửa sổ để lấy 10.
+The range affects queries too. If the backing set has 10 while the view contains only 22, `window.lower(22)` returns `null`; queries do not step outside the window to fetch 10.
 
-## 4. Thêm ngoài khoảng khác với kiểm tra/xóa ngoài khoảng
+## 4. Adding Out of Range Differs from Checking/Removing Out of Range
 
-Đối với khung nhìn khoảng trên `TreeSet<Integer>`, với các đối số số nguyên hợp lệ:
+For a range view on `TreeSet<Integer>`, with valid integer arguments:
 
-| Lời gọi trên window=[20, 40] | Kết quả |
+| Call on window=[20, 40] | Result |
 | --- | --- |
-| `window.contains(10)` | `false`, dù gốc có 10 |
-| `window.remove(10)` | `false`, gốc vẫn giữ 10 |
-| `window.add(45)` | Ném `IllegalArgumentException` |
-| `window.add(20)` khi đã có 20 | `false`, vì phần tử đã tồn tại và vẫn nằm trong khoảng |
+| `window.contains(10)` | `false`, even though backing set has 10 |
+| `window.remove(10)` | `false`, backing set keeps 10 |
+| `window.add(45)` | Throws `IllegalArgumentException` |
+| `window.add(20)` when 20 is present | `false`, because element already exists and is within range |
 
-Điểm quan trọng là **thêm ngoài phạm vi không phải thao tác bị bỏ qua**. Khung nhìn không mở rộng biên để nhận phần tử đó.
+The key point is that **adding out of range is not a no-op**. The view does not widen its bounds to accept that element.
 
-Nếu biên trên là loại trừ, chẳng hạn `subSet(20, true, 40, false)`, thêm 40 cũng là thêm ngoài phạm vi. Điều này vẫn đúng khi 40 đã nằm trong tập hợp gốc.
+If an upper bound is exclusive, such as `subSet(20, true, 40, false)`, adding 40 is also out of range. This holds true even when 40 is already present in the backing set.
 
-Các phương thức lấy khoảng và cờ bao gồm biên được quy định trong [NavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html). Ở đây cần đọc cả biên lẫn cờ, không chỉ so giá trị nhỏ nhất/lớn nhất đang nhìn thấy.
+Range methods and boundary-inclusion flags are specified in [NavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html). Here you must read both the bounds and the flags, not just compare the smallest/largest visible values.
 
-## 5. Chương trình chạy được: theo dõi gốc, view và bản sao
+## 5. Runnable Program: Tracking Base, View, and Copy
 
-Chương trình tạo một khung nhìn có thể sửa, một lớp bọc chỉ đọc trên khung nhìn ấy, và một bản sao riêng. Nó cố ý thử thao tác ngoài phạm vi để quan sát ngoại lệ.
+The program creates a modifiable view, a read-only wrapper around that view, and a separate copy. It deliberately tests out-of-range operations to observe exceptions.
 
-Lưu tệp `LinkedSetViewDemo.java`:
+Save file `LinkedSetViewDemo.java`:
 
 ```java
 import java.util.Collections;
@@ -159,7 +159,7 @@ public class LinkedSetViewDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 LinkedSetViewDemo.java
@@ -193,61 +193,61 @@ view.restored=[28]
 readonly.restored=[28]
 ```
 
-Các quan sát quan trọng:
+Key observations:
 
-1. Kiểm tra/xóa 10 qua khung nhìn không đụng đến 10 ở gốc.
-2. 25 được thêm ở gốc xuất hiện ngay trong cả `window` và `readOnly`, nhưng không có trong `copy`.
-3. Thêm 35 và xóa 30 qua khung nhìn thay đổi tập hợp gốc.
-4. `clear()` chỉ xóa cửa sổ đang nhìn; 10 và 50 vẫn ở gốc.
-5. Sau khi gốc được xóa hết, chính khung nhìn cũ vẫn dùng được để thêm 28 đúng phạm vi.
+1. Checking/removing 10 via the view does not touch 10 in the backing set.
+2. 25 added in the backing set appears immediately in both `window` and `readOnly`, but not in `copy`.
+3. Adding 35 and removing 30 via the view mutates the backing set.
+4. `clear()` deletes only the visible window; 10 and 50 remain in the backing set.
+5. After the backing set is completely cleared, that same old view still works to add 28 within its range.
 
-Hai khối `catch` phục vụ quan sát hợp đồng trong ví dụ. Trong ứng dụng, nên kiểm soát quyền sửa và điều kiện đầu vào trước khi thực hiện thay đổi.
+The two `catch` blocks serve to observe the contract in the example. In applications, validate mutation permissions and input conditions before making changes.
 
-## 6. View chỉ đọc vẫn có thể thay đổi nội dung nhìn thấy
+## 6. A Read-Only View Can Still Change What It Sees
 
-`Collections.unmodifiableNavigableSet(window)` ngăn thao tác sửa qua lớp bọc đó. Nó không đóng băng tập hợp nguồn: khi nguồn thay đổi, bên đọc vẫn thấy dữ liệu mới. Xem [Collections.unmodifiableNavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableNavigableSet(java.util.NavigableSet)).
+`Collections.unmodifiableNavigableSet(window)` prevents mutations through that wrapper. It does not freeze the source set: when the source changes, readers still see the new data. See [Collections.unmodifiableNavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableNavigableSet(java.util.NavigableSet)).
 
-Phân biệt ba ý định:
+Distinguish three intents:
 
-| Ý định | Cách tổ chức |
+| Intent | Organization |
 | --- | --- |
-| Cho phép sửa trực tiếp một phần dữ liệu gốc | Dùng khung nhìn khoảng |
-| Chỉ cho đọc nhưng tiếp tục thấy thay đổi ở gốc | Bọc khung nhìn bằng `unmodifiableNavigableSet` |
-| Giữ tập phần tử riêng tại thời điểm lấy | Tạo `new TreeSet<>(window)` |
+| Allow directly mutating part of the backing data | Use a range view |
+| Allow reading only while continuing to see backing changes | Wrap the view with `unmodifiableNavigableSet` |
+| Keep a separate set of elements at retrieval time | Create `new TreeSet<>(window)` |
 
-Nếu cần bản sao riêng và không cho sửa cấu trúc qua kết quả, có thể bọc bản sao:
+If you need a separate copy that cannot be structurally modified through the result, wrap the copy:
 
 ```java
 NavigableSet<Integer> snapshot =
         Collections.unmodifiableNavigableSet(new TreeSet<>(window));
 ```
 
-Đây là đoạn minh họa trong phương thức với các import đã có. `window` có kiểu `NavigableSet<Integer>`, nên constructor nhận nguồn đã sắp xếp giữ quy tắc thứ tự của nguồn.
+This is an illustrative snippet inside a method with the existing imports. `window` has type `NavigableSet<Integer>`, so the constructor accepting a sorted source preserves the source's ordering rule.
 
-Bản sao cấu trúc không phải bản sao sâu. Nếu phần tử là đối tượng có thể thay đổi, hai tập hợp vẫn có thể tham chiếu cùng đối tượng. Lớp bọc chỉ đọc cũng không tự làm cho các trường bên trong phần tử trở thành bất biến.
+A structural copy is not a deep copy. If elements are mutable objects, both sets can still reference the same objects. Nor does a read-only wrapper make fields inside elements immutable.
 
-## 7. Khung nhìn con chỉ thu hẹp trong giới hạn được cấp
+## 7. Sub-Views Only Narrow Within Granted Bounds
 
-Ví dụ chương trình tạo `inner=[25,35]` từ `window=[20,40]`. Thêm 33 qua `inner` xuất hiện trong cả `window` lẫn `scores`: các lớp khung nhìn cùng dựa trên dữ liệu chung.
+The example program creates `inner=[25,35]` from `window=[20,40]`. Adding 33 via `inner` appears in both `window` and `scores`: layered views rest on shared data.
 
-Nhưng không được dùng khung nhìn cha để yêu cầu một khoảng vượt biên của nó. Nếu cần `[10,45]`, phải bắt đầu từ tập hợp nguồn phù hợp; yêu cầu khoảng ấy trên `window` bị từ chối bằng `IllegalArgumentException`.
+However, you cannot use a parent view to request a range outside its bounds. If you need `[10,45]`, you must start from an appropriate source set; requesting that range on `window` is rejected with `IllegalArgumentException`.
 
-Quy tắc này xét phạm vi được định nghĩa, không chỉ các phần tử hiện có. Cho dù gốc không có phần tử nào từ 41 đến 45, yêu cầu mở rộng biên trên từ 40 lên 45 vẫn không hợp lệ.
+This rule checks the defined range, not just currently present elements. Even if the backing set contains no elements between 41 and 45, requesting to widen the upper bound from 40 to 45 is still invalid.
 
-Nếu khung nhìn cha loại biên 40, khung nhìn con không được biến 40 thành biên được bao gồm. Vì thế khi thao tác qua nhiều tầng, cần giữ cả giá trị biên và cờ bao gồm/loại trừ.
+If the parent view excludes bound 40, a child view cannot turn 40 into an included bound. Therefore, when working across layers, preserve both boundary values and inclusion/exclusion flags.
 
-Một `descendingSet()` lấy từ khung nhìn cũng vẫn liên kết với dữ liệu chung; nó đổi hướng quan sát, không tạo tập hợp riêng và không loại bỏ giới hạn khoảng hiện có.
+A `descendingSet()` taken from a view also remains linked to the shared data; it reverses observation direction without creating a separate set or removing existing range bounds.
 
-## 8. Sửa dữ liệu khi đang duyệt
+## 8. Mutating Data While Traversing
 
-Việc khung nhìn liên kết với gốc không có nghĩa một iterator đang chạy có thể tùy ý chịu mọi thay đổi ở gốc.
+The fact that a view is linked to the backing set does not mean a running iterator can arbitrarily tolerate any change in the backing set.
 
-Với `TreeSet`, sửa cấu trúc trong lúc duyệt bằng một đường truy cập khác có thể làm iterator báo `ConcurrentModificationException`. Cơ chế phát hiện này không phải bảo đảm an toàn giữa các luồng và không nên được dùng làm điều kiện đúng đắn của chương trình.
+With `TreeSet`, mutating structure during traversal via another access path can cause the iterator to report `ConcurrentModificationException`. This detection mechanism is not a cross-thread safety guarantee and should not be relied on as a program correctness condition.
 
-Nếu cần xóa phần tử hiện đang duyệt, dùng chính iterator của tập hợp có hỗ trợ xóa:
+If you need to remove the currently visited element, use the iterator of a set that supports removal:
 
 ```java
-// Minh họa: window là view trên TreeSet có thể sửa.
+// Illustrative: window is a view over a modifiable TreeSet.
 for (Iterator<Integer> it = window.iterator(); it.hasNext();) {
     int score = it.next();
     if (score < 30) {
@@ -256,29 +256,29 @@ for (Iterator<Integer> it = window.iterator(); it.hasNext();) {
 }
 ```
 
-Đoạn này cần thêm import `java.util.Iterator`. Nó xóa các phần tử dưới 30 đang thuộc khung nhìn, đồng thời xóa chúng ở gốc. Theo hợp đồng [Iterator.remove](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html#remove()), thao tác xóa áp dụng cho phần tử vừa được `next()` trả về và không được gọi hai lần cho cùng một lần `next()`.
+This snippet requires importing `java.util.Iterator`. It removes elements below 30 belonging to the view, and removes them from the backing set as well. Under the [Iterator.remove](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html#remove()) contract, removal applies to the element just returned by `next()` and cannot be called twice for the same `next()` call.
 
-Không suy luận rằng thay đổi ở gốc “nằm ngoài khoảng đang duyệt” luôn vô hại đối với iterator của lớp cài đặt cụ thể. Nếu cần thay đổi dữ liệu theo nhiều bước, tổ chức thời điểm duyệt và thời điểm sửa rõ ràng.
+Do not assume that a change in the backing set "outside the range being iterated" is always harmless to a specific implementation's iterator. If data must be mutated across multiple steps, keep traversal phases and mutation phases clearly separated.
 
-## 9. Những giả định dễ làm sai nghiệp vụ
+## 9. Assumptions That Easily Break Business Logic
 
-- **Xóa trên kết quả lọc tưởng chỉ xóa bản tạm:** với view, dữ liệu gốc bị tác động. Đặt tên biến như `activeRangeView` hoặc tạo bản sao khi cần độc lập.
-- **Kiểm tra rỗng rồi coi view hết tác dụng:** rỗng chỉ là trạng thái dữ liệu hiện tại; giới hạn và liên kết vẫn tồn tại.
-- **Dùng add ngoài phạm vi như phép thử trả false:** vi phạm giới hạn ném ngoại lệ; `false` của add thường diễn đạt phần tử đã có.
-- **Cho rằng lớp bọc chỉ đọc là ảnh chụp dữ liệu:** lớp bọc vẫn nhìn qua nguồn đang sống.
-- **Giả định addAll là giao dịch:** việc thêm nhiều phần tử không mặc nhiên có nghĩa tất cả thành công hoặc không thay đổi gì. Nếu có phần tử ngoài phạm vi, không dựa vào giả định tự hoàn tác các thay đổi trước đó.
-- **Cho rằng view có cơ chế đồng bộ riêng:** dữ liệu dùng chung vẫn chịu các điều kiện truy cập đồng thời của cấu trúc nguồn. Chia sẻ view không tự giải quyết việc nhiều luồng sửa cùng tập hợp.
+- **Deleting from a filtered result thinking it only deletes a temporary copy:** with a view, the backing data is affected. Name variables like `activeRangeView` or create a copy when independence is required.
+- **Checking empty and thinking the view is defunct:** empty is just the current data state; bounds and linkage persist.
+- **Using out-of-range add as a check that returns false:** violating bounds throws an exception; `false` from add generally indicates the element already exists.
+- **Assuming a read-only wrapper is a data snapshot:** the wrapper still looks through a live source.
+- **Assuming addAll is transactional:** adding multiple elements does not automatically mean all succeed or nothing changes. If an out-of-range element is encountered, do not assume prior changes were rolled back.
+- **Assuming a view has its own synchronization:** shared data remains subject to the concurrency conditions of the source structure. Sharing a view does not solve multiple threads mutating the same set.
 
-## 10. Thực hành
+## 10. Practice
 
-Tạo gốc `[5, 10, 15, 20, 25]` và khung nhìn `[10,20)`:
+Create base `[5, 10, 15, 20, 25]` and view `[10,20)`:
 
-1. Thêm 12 qua gốc rồi dự đoán view.
-2. Xóa 15 qua view rồi dự đoán gốc.
-3. Gọi `view.remove(25)`: giá trị trả về là gì, gốc còn 25 không?
-4. Thêm 20 qua view có hợp lệ không?
-5. Tạo bản sao view, rồi gọi `view.clear()`: phần nào còn tồn tại ở mỗi nơi?
+1. Add 12 via the base and predict the view.
+2. Remove 15 via the view and predict the base.
+3. Call `view.remove(25)`: what is the return value, and does the base still have 25?
+4. Is adding 20 via the view valid?
+5. Make a copy of the view, then call `view.clear()`: what remains in each place?
 
-Định hướng theo đúng thứ tự thao tác: (1) view thành `[10,12,15]`; (2) gốc thành `[5,10,12,20,25]`; (3) trả `false`, gốc còn 25; (4) không, biên 20 bị loại; (5) bản sao giữ `[10,12]`, gốc còn `[5,20,25]`, view rỗng.
+Guide in exact operation order: (1) view becomes `[10,12,15]`; (2) base becomes `[5,10,12,20,25]`; (3) returns `false`, base keeps 25; (4) no, bound 20 is excluded; (5) copy retains `[10,12]`, base has `[5,20,25]`, view is empty.
 
-Trước khi truyền một kết quả lấy khoảng sang hàm khác, hãy xác định đó là view hay bản sao, hàm nhận có được sửa không, và các biên cho phép những phần tử nào.
+Before passing a range result to another function, determine whether it is a view or a copy, whether the recipient is allowed to mutate it, and which elements the bounds permit.

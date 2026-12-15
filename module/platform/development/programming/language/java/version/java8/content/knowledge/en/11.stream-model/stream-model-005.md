@@ -1,30 +1,30 @@
-# Stateless, stateful và short-circuit trong mô hình Java Stream
+# Stateless, Stateful, and Short-Circuiting Operations in the Java Stream Model
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Stream API, được giới thiệu từ Java 8 và **vẫn được sử dụng rộng rãi trên JDK hiện đại**, cung cấp cách mô tả một chuỗi xử lý dữ liệu dưới dạng **pipeline**. Để viết code đúng và có thể dự đoán hiệu năng, cần phân biệt **ba khái niệm không đồng nghĩa**:
+The Stream API, introduced in Java 8 and **still widely used on modern JDKs**, provides a way to describe a sequence of data-processing steps as a **pipeline**. To write correct code with predictable performance, you must distinguish **three non-synonymous concepts**:
 
-1. **Stateless intermediate operation** — thao tác trung gian xử lý phần tử mà không cần nhớ dữ liệu của phần tử trước đó; ví dụ `filter`, `map`.
-2. **Stateful intermediate operation** — thao tác trung gian cần trạng thái giữa nhiều phần tử hoặc phải quan sát một phần/lượng lớn đầu vào; ví dụ `distinct`, `sorted`, `skip`, `limit`.
-3. **Short-circuiting operation** — thao tác *có khả năng* kết thúc mà không cần xử lý toàn bộ đầu vào, hoặc biến luồng vô hạn thành luồng hữu hạn. Ví dụ `limit` (intermediate), `findFirst`, `anyMatch` (terminal).
+1. **Stateless intermediate operation** — an intermediate operation that processes an element without needing to remember data from earlier elements; e.g., `filter`, `map`.
+2. **Stateful intermediate operation** — an intermediate operation that requires state across multiple elements or must observe part/much of the input; e.g., `distinct`, `sorted`, `skip`, `limit`.
+3. **Short-circuiting operation** — an operation *capable* of finishing without processing the entire input, or turning an infinite stream into a finite one. Examples: `limit` (intermediate), `findFirst`, `anyMatch` (terminal).
 
-Một operation **có thể vừa stateful vừa short-circuiting**, như `limit(n)`. Ngược lại, `sorted()` là stateful nhưng **không phải short-circuiting**; `skip(n)` cũng stateful nhưng **không** được phân loại là short-circuiting. Đây là khác biệt cốt lõi của bài.
+An operation **can be both stateful and short-circuiting**, such as `limit(n)`. Conversely, `sorted()` is stateful yet **not short-circuiting**; `skip(n)` is also stateful yet **not** classified as short-circuiting. This is the core distinction of this lesson.
 
-Sau khi học, bạn sẽ:
+After studying this lesson, you will be able to:
 
-- Nhận diện pipeline gồm nguồn, intermediate operations và terminal operation.
-- Phân loại chính xác những method phổ biến, kể cả `takeWhile`/`dropWhile` của Java 9+.
-- Hiểu lazy evaluation, fusion, buffering và vì sao có những thao tác không thể phát output sớm.
-- Biết khi nào một pipeline chứa short-circuit vẫn **không thể kết thúc** trên nguồn vô hạn.
-- Tránh side effects và stateful lambda, đặc biệt trong parallel stream.
-- Phân tích tác động của encounter order tới `distinct`, `limit`, `findFirst` và parallel processing.
-- Chạy chương trình Java đầy đủ có stdout xác định và tự thiết kế test cho các tình huống biên.
+- Identify a pipeline's source, intermediate operations, and terminal operation.
+- Correctly classify common methods, including `takeWhile`/`dropWhile` from Java 9+.
+- Understand lazy evaluation, fusion, buffering, and why some operations cannot emit output early.
+- Know when a pipeline containing a short-circuiting operation still **cannot terminate** on an infinite source.
+- Avoid side effects and stateful lambdas, especially in parallel streams.
+- Analyze the impact of encounter order on `distinct`, `limit`, `findFirst`, and parallel processing.
+- Run a complete Java program with deterministic stdout and design tests for edge cases.
 
-Bài dùng các quy tắc đang được mô tả trong **Java Stream API chính thức hiện hành**. Ví dụ đầy đủ chỉ cần Java 8 APIs để chạy dễ dàng trên JDK được bảo trì với `--release 8`; những tính năng xuất hiện từ Java 9 trở đi được đánh dấu riêng, không giả vờ có trong Java 8.
+This lesson uses rules currently specified in the **modern official Java Stream API**. The complete example requires only Java 8 APIs so it runs easily on maintained JDKs with `--release 8`; features introduced from Java 9 onward are marked separately and not claimed to exist in Java 8.
 
-## 2. Một Stream pipeline thực sự hoạt động thế nào?
+## 2. How Does a Stream Pipeline Actually Work?
 
-Cấu trúc tổng quát:
+General structure:
 
 ~~~text
 Source (List / array / IntStream / generator / I/O)
@@ -45,7 +45,7 @@ Terminal: collect(...) / count() / findFirst() / anyMatch()
 Result
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> output = Arrays.asList(1, 2, 3, 4, 5, 6)
@@ -57,43 +57,43 @@ List<Integer> output = Arrays.asList(1, 2, 3, 4, 5, 6)
 // output = [20, 40]
 ~~~
 
-Đoạn trên minh họa pipeline, không phải file Java độc lập. Cách diễn giải:
+The snippet above illustrates a pipeline, not a standalone Java file. Interpretation:
 
-- **Nguồn:** `List<Integer>` có encounter order `1,2,3,4,5,6`.
-- **`filter`:** chỉ giữ số chẵn, một operation trung gian **stateless**.
-- **`map`:** nhân 10 cho số đã qua filter, operation trung gian **stateless**.
-- **`limit(2)`:** chỉ cho tối đa hai kết quả đi tiếp, operation trung gian **stateful + short-circuiting**.
-- **`collect`:** terminal operation bắt đầu thực thi pipeline và tập hợp kết quả.
+- **Source:** `List<Integer>` with encounter order `1,2,3,4,5,6`.
+- **`filter`:** keeps only even numbers, a **stateless** intermediate operation.
+- **`map`:** multiplies numbers passing `filter` by 10, a **stateless** intermediate operation.
+- **`limit(2)`:** lets at most two results proceed, a **stateful + short-circuiting** intermediate operation.
+- **`collect`:** terminal operation that starts pipeline execution and gathers the results.
 
-### Lazy evaluation là đặc tính nền
+### Lazy Evaluation Is the Foundational Property
 
-Intermediate operations nói chung **không xử lý phần tử ngay khi bạn gọi** `filter/map/limit`. Chúng tạo mô tả pipeline; phần lớn công việc xảy ra khi terminal operation khởi chạy.
+Intermediate operations in general **do not process elements immediately when you call** `filter`/`map`/`limit`. They build a pipeline description; most work occurs when the terminal operation initiates execution.
 
 ~~~java
 java.util.stream.Stream<Integer> pipeline =
     java.util.stream.Stream.of(1, 2, 3)
-        .map(n -> n * 10);       // Chưa bắt đầu duyệt nguồn.
+        .map(n -> n * 10);       // Has not started traversing the source yet.
 
 java.util.List<Integer> list =
     pipeline.collect(java.util.stream.Collectors.toList());
 // list = [10, 20, 30]
 ~~~
 
-Với pipeline tuần tự gồm các thao tác stateless, framework thường có thể xử lý một phần tử qua nhiều stage trước khi chuyển sang phần tử tiếp theo. Cách triển khai có thể được tối ưu; **không** xem số lần thực thi lambda hoặc thứ tự side effects là hợp đồng công khai cho mọi pipeline.
+With a sequential pipeline of stateless operations, the framework can typically process one element through multiple stages before moving to the next element. Implementations may optimize execution; **never** treat lambda execution count or side-effect ordering as a public contract for all pipelines.
 
-**Stream không phải collection.** Stream thường không chứa toàn bộ dữ liệu như một `List` và một đối tượng stream được thiết kế để **tiêu thụ một lần**. Sau khi chạy terminal operation, hãy tạo stream mới nếu cần phân tích cùng dữ liệu theo cách khác.
+**A Stream is not a collection.** A Stream does not usually hold all data like a `List`, and a stream object is designed to be **consumed once**. After running a terminal operation, create a new stream if you need to analyze the same data differently.
 
-## 3. Stateless operations: không cần nhớ các phần tử trước
+## 3. Stateless Operations: No Need to Remember Earlier Elements
 
-**Stateless intermediate operation** không giữ trạng thái từ các phần tử đã đi qua để quyết định cách xử lý phần tử hiện tại. Các ví dụ phổ biến:
+A **stateless intermediate operation** retains no state from previously seen elements to decide how to process the current element. Common examples:
 
-| Operation | Chức năng | Phân loại |
+| Operation | Function | Classification |
 | --- | --- | --- |
-| `filter(Predicate)` | Chọn phần tử thỏa predicate | Stateless intermediate |
-| `map(Function)` | Chuyển từng phần tử sang giá trị khác | Stateless intermediate |
-| `mapToInt`, `mapToLong`, `mapToDouble` | Ánh xạ sang primitive stream | Stateless intermediate |
-| `flatMap(Function)` | Thay một phần tử bằng các phần tử từ stream khác | Stateless intermediate |
-| `peek(Consumer)` | Quan sát phần tử đi qua để debug/side effect | Stateless intermediate, **không** bảo đảm mọi action đều chạy |
+| `filter(Predicate)` | Selects elements matching predicate | Stateless intermediate |
+| `map(Function)` | Transforms each element to another value | Stateless intermediate |
+| `mapToInt`, `mapToLong`, `mapToDouble` | Maps to a primitive stream | Stateless intermediate |
+| `flatMap(Function)` | Replaces one element with elements from another stream | Stateless intermediate |
+| `peek(Consumer)` | Observes passing elements for debugging/side effects | Stateless intermediate, **does not** guarantee every action runs |
 
 ~~~java
 java.util.List<String> names =
@@ -106,11 +106,11 @@ java.util.List<String> normalized = names.stream()
 // [Lan, Minh]
 ~~~
 
-Lưu ý `"  An".trim()` thành `"An"` có độ dài 2 nên bị loại. Mỗi lần gọi `trim` và kiểm độ dài chỉ cần **giá trị đang xét**, không phải kết quả từ phần tử trước.
+Note `"  An".trim()` becomes `"An"` with length 2 and is dropped. Each `trim` and length check needs only **the current value being examined**, not results from earlier elements.
 
-### Stateless operation khác stateless lambda
+### A Stateless Operation Differs from a Stateless Lambda
 
-Một thao tác `map` **được định nghĩa** là stateless nhưng **lambda truyền vào có thể vi phạm yêu cầu stateless**:
+A `map` operation **is defined** as stateless, yet **the lambda passed into it can violate the stateless requirement**:
 
 ~~~java
 int[] counter = {0};
@@ -120,9 +120,9 @@ java.util.List<Integer> bad =
         .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Code này không phải một lựa chọn an toàn cho stream pipeline: lambda thay đổi trạng thái được chia sẻ, khiến kết quả phụ thuộc cách duyệt, tối ưu hóa và nhất là parallel execution. Dù bạn thấy một output cụ thể trên máy mình, **không nên biến nó thành hợp đồng của pipeline**.
+This code is not a safe choice for a stream pipeline: the lambda mutates shared state, making the result depend on traversal strategy, optimizations, and especially parallel execution. Even if you observe a specific output on your machine, **do not turn it into a pipeline contract**.
 
-Viết thuần hàm:
+Write it functionally:
 
 ~~~java
 java.util.List<Integer> good =
@@ -132,25 +132,25 @@ java.util.List<Integer> good =
 // [2, 4, 6]
 ~~~
 
-**Non-interfering** nghĩa là các behavioral parameters không được thay đổi nguồn dữ liệu đang được stream duyệt (trừ trường hợp nguồn concurrent được thiết kế phù hợp). **Stateless** nghĩa là kết quả của phép xử lý không được phụ thuộc trạng thái thay đổi theo quá trình pipeline. Hai điều kiện này liên quan nhưng **không đồng nhất**.
+**Non-interfering** means behavioral parameters must not modify the data source being traversed by the stream (except for properly designed concurrent sources). **Stateless** means the processing result must not depend on state that changes during pipeline execution. These two conditions are related, yet **not identical**.
 
-## 4. Stateful operations: phải nhớ, sắp xếp hoặc đếm phần tử
+## 4. Stateful Operations: Must Remember, Sort, or Count Elements
 
-**Stateful intermediate operation** có thể cần nhớ thông tin từ các phần tử trước đó, giữ buffer, hoặc quan sát đủ đầu vào trước khi phát một số kết quả.
+A **stateful intermediate operation** may need to remember information from earlier elements, hold buffers, or observe enough input before emitting certain results.
 
-| Operation | Vì sao stateful? | Có short-circuit không? |
+| Operation | Why Stateful? | Short-Circuiting? |
 | --- | --- | --- |
-| `distinct()` | Cần biết giá trị nào đã gặp, dùng quan hệ `equals` (và thường `hashCode`) | Không được phân loại short-circuit |
-| `sorted()` | Cần đủ dữ liệu để quyết định thứ tự sắp xếp | Không |
-| `sorted(Comparator)` | Cần so sánh/sắp xếp nhiều phần tử | Không |
-| `limit(n)` | Phải đếm đã phát bao nhiêu phần tử | **Có** |
-| `skip(n)` | Phải đếm đã bỏ bao nhiêu phần tử | Không |
-| `takeWhile(predicate)` — Java 9+ | Cần biết ranh giới prefix phù hợp | **Có** |
-| `dropWhile(predicate)` — Java 9+ | Cần biết đã qua prefix cần bỏ chưa | Không |
+| `distinct()` | Must know which values have been seen, using `equals` (and usually `hashCode`) | Not classified as short-circuiting |
+| `sorted()` | Needs sufficient data to determine sort order | No |
+| `sorted(Comparator)` | Must compare/sort multiple elements | No |
+| `limit(n)` | Must count how many elements have been emitted | **Yes** |
+| `skip(n)` | Must count how many elements have been skipped | No |
+| `takeWhile(predicate)` — Java 9+ | Must track the matching prefix boundary | **Yes** |
+| `dropWhile(predicate)` — Java 9+ | Must track whether the prefix to drop has passed | No |
 
-**Quan trọng:** Stateful **không tự động** có nghĩa phải buffer **toàn bộ** input. `limit` và `skip` chủ yếu cần trạng thái đếm; `distinct` có thể cần tập giá trị đã thấy; `sorted` thường cần tất cả dữ liệu hữu hạn trước khi có thể sắp xếp chính xác. Nhu cầu bộ nhớ và mức chặn dữ liệu khác nhau rất lớn.
+**Important:** Stateful **does not automatically** mean buffering the **entire** input. `limit` and `skip` mainly require counting state; `distinct` may require a set of seen values; `sorted` normally needs all finite data before it can sort accurately. Memory needs and blocking behavior vary widely.
 
-### 4.1. `distinct()`: uniqueness và encounter order
+### 4.1. `distinct()`: Uniqueness and Encounter Order
 
 ~~~java
 java.util.List<Integer> values =
@@ -162,11 +162,11 @@ java.util.List<Integer> unique = values.stream()
 // [3, 1, 2]
 ~~~
 
-Với **ordered stream**, `distinct` giữ phần tử đầu tiên trong encounter order trong nhóm bằng nhau. Với unordered stream, không có bảo đảm “giữ occurrence đầu tiên”. Khi làm việc với object của ứng dụng, correctness của `equals`/`hashCode` đặc biệt quan trọng; một object mutable đổi hash khi đang được xử lý có thể làm kết quả khó dự đoán.
+For an **ordered stream**, `distinct` retains the first element in encounter order among equal elements. For an unordered stream, there is no guarantee of "keeping the first occurrence." When working with application objects, correctness of `equals`/`hashCode` is crucial; a mutable object whose hash changes during processing can make results unpredictable.
 
-Ở parallel pipeline có encounter order, bảo đảm stable distinct có thể tốn buffer và synchronization hơn sequential processing. Chỉ dùng `unordered()` nếu nghiệp vụ **không cần** bảo toàn thứ tự.
+In parallel pipelines with encounter order, preserving stable distinctness can cost more buffering and synchronization than sequential processing. Use `unordered()` only if business logic **does not require** preserving order.
 
-### 4.2. `sorted()`: phải nhìn đủ input
+### 4.2. `sorted()`: Must See Sufficient Input
 
 ~~~java
 java.util.List<Integer> sorted =
@@ -177,11 +177,11 @@ java.util.List<Integer> sorted =
 // [1, 2, 3, 4, 5]
 ~~~
 
-Muốn khẳng định phần tử nhỏ nhất của dữ liệu, bộ sắp xếp cần xét toàn bộ nguồn hữu hạn tương ứng. Vì thế, với **nguồn vô hạn**, pipeline `Stream.iterate(...).sorted().findFirst()` thường không thể trả về kết quả dù có `findFirst` ở cuối: operation `sorted` phải xác định thứ tự trước.
+To be certain of the smallest element in the data, the sorter must inspect the corresponding entire finite source. Therefore, with an **infinite source**, a pipeline like `Stream.iterate(...).sorted().findFirst()` normally cannot return a result even with `findFirst` at the end: `sorted` must determine the order first.
 
-`sorted()` không comparator yêu cầu các phần tử tương thích với natural ordering; nếu không, việc thực thi có thể ném `ClassCastException`. `sorted(comparator)` yêu cầu comparator nhất quán và không can thiệp vào nguồn; nếu comparator dùng state thay đổi, correctness có thể hỏng.
+`sorted()` without a comparator requires elements compatible with natural ordering; otherwise execution may throw `ClassCastException`. `sorted(comparator)` requires a consistent, non-interfering comparator; if the comparator uses changing state, correctness can break.
 
-### 4.3. `limit(n)`: stateful **và** short-circuit
+### 4.3. `limit(n)`: Stateful **and** Short-Circuiting
 
 ~~~java
 java.util.List<Integer> firstThree =
@@ -191,11 +191,11 @@ java.util.List<Integer> firstThree =
 // [10, 11, 12]
 ~~~
 
-`Stream.iterate(seed, next)` có thể sinh vô hạn, nhưng `limit(3)` giữ **tối đa** 3 phần tử nên kết quả của pipeline này hữu hạn. Đây là ví dụ mạnh cho short-circuit intermediate. Nếu `n == 0`, output rỗng; nếu `n < 0`, `limit` ném `IllegalArgumentException`.
+`Stream.iterate(seed, next)` can generate indefinitely, yet `limit(3)` retains **at most** 3 elements, making the pipeline's result finite. This is a strong example of a short-circuiting intermediate. If `n == 0`, output is empty; if `n < 0`, `limit` throws `IllegalArgumentException`.
 
-Ở parallel ordered stream, `limit(n)` có thể tốn kém vì phải giữ **n phần tử đầu theo encounter order**, không phải bất kỳ n phần tử nào. `unordered()` chỉ thích hợp nếu thay đổi về thứ tự được nghiệp vụ cho phép.
+In parallel ordered streams, `limit(n)` can be expensive because it must retain **the first `n` elements in encounter order**, not just any `n` elements. `unordered()` is only appropriate if changes in ordering are permitted by business logic.
 
-### 4.4. `skip(n)`: stateful nhưng không short-circuit
+### 4.4. `skip(n)`: Stateful Yet Not Short-Circuiting
 
 ~~~java
 java.util.List<Integer> page =
@@ -206,30 +206,30 @@ java.util.List<Integer> page =
 // [3, 4, 5, 6]
 ~~~
 
-`skip(2)` nhớ rằng cần bỏ hai phần tử đầu, nhưng sau đó vẫn để các phần tử còn lại đi tiếp: **nó không giới hạn luồng đầu ra thành hữu hạn** nếu nguồn ban đầu vô hạn.
+`skip(2)` remembers to drop the first two elements, then lets all remaining elements pass through: **it does not bound an output stream to be finite** if the initial source is infinite.
 
 ~~~java
-// Vẫn tạo ra vô hạn nếu terminal cần thu toàn bộ:
+// Still produces an infinite stream if the terminal needs to collect everything:
 // Stream.iterate(0, n -> n + 1).skip(100).collect(Collectors.toList());
 ~~~
 
-Khi muốn phân trang trên nguồn hữu hạn, có thể kết hợp `skip(offset).limit(pageSize)` nhưng phải cân nhắc chi phí bỏ qua offset lớn, và semantics ổn định của nguồn giữa nhiều lần phân trang.
+For pagination on a finite source, `skip(offset).limit(pageSize)` can be combined, though you should consider the cost of skipping a large offset and source stability semantics across multiple pagination calls.
 
-## 5. Short-circuit là thuộc tính độc lập với stateful/stateless
+## 5. Short-Circuiting Is Orthogonal to Stateful/Stateless
 
-Một **intermediate operation** là *short-circuiting* nếu, khi nhận một nguồn vô hạn, nó **có thể** tạo stream hữu hạn. Một **terminal operation** là *short-circuiting* nếu, khi nhận nguồn vô hạn, nó **có thể** hoàn tất trong thời gian hữu hạn.
+An **intermediate operation** is *short-circuiting* if, given an infinite input, it **can** produce a finite stream. A **terminal operation** is *short-circuiting* if, given an infinite input, it **can** complete in finite time.
 
-Từ **có thể** quan trọng: không phải mọi lần chạy đều thoát sớm. Chẳng hạn `anyMatch(x -> x < 0)` trên dãy số nguyên không âm vô hạn sẽ không tìm thấy phần tử phù hợp; dù `anyMatch` là short-circuit terminal, nó có thể **không bao giờ kết thúc**.
+The word **can** is important: not every execution exits early. For instance, `anyMatch(x -> x < 0)` on an infinite sequence of non-negative integers will find no matching element; even though `anyMatch` is a short-circuiting terminal, it may **never terminate**.
 
-### Các terminal short-circuit thường dùng
+### Common Short-Circuiting Terminals
 
-| Terminal | Trả về | Điều kiện có thể dừng sớm |
+| Terminal | Returns | Early-Stop Condition |
 | --- | --- | --- |
-| `anyMatch(predicate)` | `boolean` | Tìm thấy ít nhất một phần tử phù hợp |
-| `allMatch(predicate)` | `boolean` | Tìm thấy ít nhất một phần tử **không** phù hợp |
-| `noneMatch(predicate)` | `boolean` | Tìm thấy ít nhất một phần tử phù hợp |
-| `findFirst()` | `Optional<T>` | Tìm phần tử đầu theo encounter order nếu được xác định |
-| `findAny()` | `Optional<T>` | Tìm một phần tử bất kỳ, hữu ích khi parallel |
+| `anyMatch(predicate)` | `boolean` | Finds at least one matching element |
+| `allMatch(predicate)` | `boolean` | Finds at least one **non**-matching element |
+| `noneMatch(predicate)` | `boolean` | Finds at least one matching element |
+| `findFirst()` | `Optional<T>` | Finds the first element in encounter order if defined |
+| `findAny()` | `Optional<T>` | Finds any element, useful in parallel |
 
 ~~~java
 java.util.List<Integer> numbers =
@@ -242,15 +242,15 @@ java.util.Optional<Integer> firstEven =
     numbers.stream().filter(n -> n % 2 == 0).findFirst();      // Optional[2]
 ~~~
 
-Mỗi terminal dùng **một stream mới**, không tái sử dụng stream sau terminal. Những lời gọi này có thể dừng sớm theo điều kiện, nhưng Stream implementation có thể duyệt/đánh giá khác trong parallel mode và có quyền tối ưu hóa theo hợp đồng.
+Each terminal uses **a fresh stream**, never reusing a stream after a terminal. These calls can terminate early depending on conditions, though Stream implementations may traverse/evaluate differently in parallel mode and are free to optimize per contract.
 
-### Các terminal thường không short-circuit
+### Terminals That Usually Do Not Short-Circuit
 
-`collect`, `toArray`, `count`, `reduce`, `sum` (primitive stream), `forEach` thường cần xử lý toàn bộ input còn lại để tạo kết quả tổng thể. Một số terminal như `count` có thể được tối ưu hóa nhờ biết kích thước nguồn mà **không gọi các lambda trung gian**; điều này không khiến `count` trở thành một general short-circuit operation.
+`collect`, `toArray`, `count`, `reduce`, `sum` (primitive stream), and `forEach` typically need to process all remaining inputs to produce an aggregate result. Some terminals like `count` can optimize using known source size **without invoking intermediate lambdas**; this does not make `count` a general short-circuiting operation.
 
-Đừng dự đoán số lần gọi `peek`/`map` dựa trên `count`: Java được phép loại bớt các stage khi có thể chứng minh kết quả không đổi.
+Do not predict how many times `peek`/`map` are invoked based on `count`: Java is allowed to omit stages when it can prove the result remains unchanged.
 
-### Trường hợp stream rỗng: vacuous truth
+### Empty Stream Case: Vacuous Truth
 
 ~~~java
 boolean any = java.util.stream.Stream.<Integer>empty()
@@ -263,15 +263,15 @@ boolean none = java.util.stream.Stream.<Integer>empty()
     .noneMatch(n -> n > 0);   // true
 ~~~
 
-- `anyMatch` là false vì không có phần tử thỏa.
-- `allMatch` là true vì **không có phản ví dụ**.
-- `noneMatch` là true vì không phần tử nào thỏa.
+- `anyMatch` is false because no element matches.
+- `allMatch` is true because there is **no counterexample**.
+- `noneMatch` is true because no element matches.
 
-Đây là quy tắc logic đúng của Stream API, không phải bug. Các predicate ở đây không cần được gọi trên stream rỗng.
+This is correct logical behavior of the Stream API, not a bug. Predicates here do not need to be invoked on an empty stream.
 
-## 6. Lazy + short-circuit: vì sao xử lý ít phần tử hơn?
+## 6. Lazy + Short-Circuit: Why Are Fewer Elements Processed?
 
-Xét pipeline tuần tự, nguồn ordered:
+Consider a sequential pipeline with an ordered source:
 
 ~~~java
 java.util.List<Integer> numbers =
@@ -285,9 +285,9 @@ java.util.List<Integer> result = numbers.stream()
 // result = [20, 40]
 ~~~
 
-Đối với việc duyệt tuần tự bằng pipeline này, hai giá trị thỏa đầu tiên xuất hiện sau khi đọc `1,2,3,4`. Sau khi có hai phần tử qua `limit`, nguồn không cần được duyệt tiếp để trả kết quả. Khi tối ưu hóa, **đúng kết quả cuối cùng** là hợp đồng; không nên nói mọi implementation/parallel mode chắc chắn gọi một lambda đúng 4 lần trong mọi trường hợp.
+For sequential traversal of this pipeline, the first two qualifying values appear after reading `1,2,3,4`. Once two elements pass `limit`, the source need not be traversed further to return the result. Under optimization, **correctness of the final result** is the contract; do not claim every implementation or parallel mode is guaranteed to call a lambda exactly 4 times in every case.
 
-Sơ đồ minh họa cho duyệt tuần tự:
+Illustrative diagram for sequential traversal:
 
 ~~~text
 Source   filter even?   map *10   limit(2)   collect
@@ -298,9 +298,9 @@ Source   filter even?   map *10   limit(2)   collect
 5..8     not needed in this sequential traversal
 ~~~
 
-Một ưu điểm quan trọng của **stateless intermediate operations** là có thể kết hợp theo từng phần tử (*fusion*) mà không cần materialize list giữa `filter` và `map`. Stateful stages như `sorted` có thể tạo một **barrier** khiến không thể truyền kết quả ngay theo kiểu đó.
+A major advantage of **stateless intermediate operations** is that they can be combined element-by-element (*fusion*) without materializing a list between `filter` and `map`. Stateful stages like `sorted` can introduce a **barrier** preventing immediate element-by-element forwarding.
 
-### Thứ tự stage có thể đổi cả hiệu năng và kết quả
+### Stage Order Can Change Both Performance and Result
 
 ~~~java
 java.util.List<Integer> a = java.util.Arrays.asList(5, 1, 4, 2, 3)
@@ -314,24 +314,24 @@ java.util.List<Integer> b = java.util.Arrays.asList(5, 1, 4, 2, 3)
 // [1, 2]
 ~~~
 
-- `limit(2).sorted()` chọn hai phần tử **theo encounter order trước**, rồi sắp xếp chúng.
-- `sorted().limit(2)` sắp xếp **toàn bộ nguồn trước**, rồi chọn hai phần tử nhỏ nhất.
+- `limit(2).sorted()` picks the first two elements **in encounter order first**, then sorts them.
+- `sorted().limit(2)` sorts **the entire source first**, then picks the two smallest elements.
 
-Đây là hai bài toán khác nhau. Không “tối ưu” bằng cách hoán vị operations mà chưa chứng minh tương đương về semantics.
+These are two different problems. Never "optimize" by swapping operations without proving semantic equivalence.
 
-## 7. Nguồn vô hạn và nguyên tắc kết thúc
+## 7. Infinite Sources and Termination Rules
 
-Nguồn vô hạn thường gặp:
+Common infinite source:
 
 ~~~java
 java.util.stream.Stream<Integer> infinite =
     java.util.stream.Stream.iterate(0, n -> n + 1);
 ~~~
 
-Đừng gọi một terminal bắt buộc tiêu thụ toàn bộ nguồn trên stream vô hạn, trừ khi pipeline **bảo đảm** chặn lại. So sánh:
+Never call a terminal that requires consuming the entire source on an infinite stream unless the pipeline **guarantees** bounding it. Compare:
 
 ~~~java
-// Hoàn tất: cắt xuống hữu hạn trước khi sort.
+// Finishes: truncates to finite before sorting.
 java.util.List<Integer> ok =
     java.util.stream.Stream.iterate(0, n -> n + 1)
         .limit(5)
@@ -341,47 +341,47 @@ java.util.List<Integer> ok =
 ~~~
 
 ~~~java
-// KHÔNG chạy: sorted() cần toàn bộ nguồn vô hạn trước limit().
+// DO NOT run: sorted() needs the entire infinite source before limit().
 // Stream.iterate(0, n -> n + 1)
 //     .sorted()
 //     .limit(5)
 //     .collect(Collectors.toList());
 ~~~
 
-Dòng thứ hai được **comment** vì có thể không kết thúc và/hoặc tiêu tốn tài nguyên. `limit` đứng sau `sorted` không thể giúp `sorted` hoàn thành trên nguồn vô hạn chưa được ràng buộc.
+The second snippet is **commented out** because it may never terminate and/or exhaust resources. `limit` placed after `sorted` cannot help `sorted` finish on an unbounded infinite source.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
-// Không có phần tử âm nào: dù anyMatch là short-circuit,
-// pipeline không tìm được điều kiện dừng trên luồng này.
+// No negative elements: even though anyMatch is short-circuiting,
+// the pipeline never finds a stopping condition on this stream.
 // Stream.iterate(0, n -> n + 1)
 //     .anyMatch(n -> n < 0);
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~java
 boolean found = java.util.stream.Stream.iterate(0, n -> n + 1)
     .anyMatch(n -> n == 3);
-// true: có thể dừng khi thấy số 3.
+// true: can stop when seeing 3.
 ~~~
 
-**Quy tắc thực dụng:** Có short-circuit ở đâu đó trong pipeline là **điều kiện có thể cần**, không phải bảo đảm đủ để một tính toán trên stream vô hạn kết thúc. Xem cả các stage ở trước nó và việc điều kiện dừng có bao giờ được thỏa hay không.
+**Practical rule:** having a short-circuit somewhere in the pipeline is a **potentially necessary condition**, not a sufficient guarantee that a computation on an infinite stream will terminate. Inspect all preceding stages and whether the stopping condition can ever be satisfied.
 
-### Nguồn vô hạn thực sự và rủi ro overflow
+### Truly Infinite Sources and Overflow Risk
 
-`Stream.iterate(0, n -> n + 1)` là nguồn không có điều kiện chấm dứt; với `Integer`, nếu một chương trình duyệt đủ lâu, phép cộng có thể overflow theo luật Java. Ví dụ sử dụng nó **chỉ** với giới hạn/dừng sớm ở số rất nhỏ, không gợi ý xây một lịch sử số nguyên vô hạn có giá trị tăng không giới hạn.
+`Stream.iterate(0, n -> n + 1)` is an unbounded source; with `Integer`, if a program traverses long enough, addition can overflow under Java rules. Examples use it **only** with small limits/early stops, not to suggest building an unbounded history of increasing integers.
 
-## 8. Java 9+: `takeWhile` và `dropWhile` không phải `filter`
+## 8. Java 9+: `takeWhile` and `dropWhile` Are Not `filter`
 
-Hai operations này xuất hiện từ **Java 9** và vẫn có trong Stream API hiện đại. Chúng hoạt động với **prefix** trên ordered stream, khác `filter` xét từng phần tử độc lập.
+These two operations appeared in **Java 9** and remain in the modern Stream API. They operate on a **prefix** in an ordered stream, unlike `filter` which tests each element independently.
 
 ~~~java
 java.util.List<Integer> values =
     java.util.Arrays.asList(1, 2, 3, 0, 4, 5);
 
-// Dùng JDK 9+:
+// Requires JDK 9+:
 java.util.List<Integer> taken = values.stream()
     .takeWhile(n -> n > 0)
     .collect(java.util.stream.Collectors.toList());
@@ -398,57 +398,57 @@ java.util.List<Integer> filtered = values.stream()
 // [1, 2, 3, 4, 5]
 ~~~
 
-- `takeWhile` trên ordered stream trả **longest matching prefix**: gặp số 0 thì dừng phần prefix và không lấy 4/5. Đây là **short-circuiting stateful intermediate**.
-- `dropWhile` trên ordered stream **bỏ** matching prefix cho đến số 0, rồi cho các phần tử tiếp theo đi qua, kể cả nếu chúng thỏa predicate. Đây là **stateful nhưng không short-circuiting**.
-- `filter` giữ mọi số dương ở bất kỳ vị trí nào, là **stateless**, không làm việc theo prefix.
+- `takeWhile` on an ordered stream returns the **longest matching prefix**: encountering `0` stops the prefix and skips `4` and `5`. It is a **short-circuiting stateful intermediate**.
+- `dropWhile` on an ordered stream **drops** the matching prefix up to `0`, then lets subsequent elements pass through even if they match the predicate. It is **stateful but not short-circuiting**.
+- `filter` keeps all positive numbers at any position; it is **stateless** and does not work by prefix.
 
-Không biên dịch các đoạn này với `--release 8` vì Java 8 **chưa có** `takeWhile`/`dropWhile`. Sử dụng `javac --release 17` hoặc release khác thật sự được dự án hỗ trợ khi minh họa code Java 9+.
+Do not compile these snippets with `--release 8` because Java 8 **does not have** `takeWhile`/`dropWhile`. Use `javac --release 17` or another release actually supported by the project when illustrating Java 9+ code.
 
-### Với unordered stream, kết quả có thể khác
+### On an Unordered Stream, Results Can Differ
 
-Trên **unordered stream**, không có “longest prefix” theo encounter order để áp dụng giống `List.stream()`. Javadoc cho phép `takeWhile` lấy một **subset** phù hợp (có thể rỗng), `dropWhile` loại một **subset** phù hợp (có thể rỗng), không có nghĩa lấy/bỏ một prefix ổn định. Nếu nghiệp vụ yêu cầu “lấy mọi phần tử thỏa predicate”, dùng `filter` thay vì `takeWhile` trên unordered stream.
+On an **unordered stream**, there is no "longest prefix" by encounter order to apply like `List.stream()`. The Javadoc allows `takeWhile` to take a matching **subset** (possibly empty) and `dropWhile` to drop a matching **subset** (possibly empty), not a stable prefix. If business logic requires "take every element matching the predicate," use `filter` instead of `takeWhile` on an unordered stream.
 
-## 9. Encounter order, unordered và parallel stream
+## 9. Encounter Order, Unordered, and Parallel Streams
 
-**Encounter order** là thứ tự phần tử được nguồn/pipeline xác định. `List.stream()` và array stream có thứ tự; một số nguồn khác như `HashSet` không cung cấp encounter order hữu ích. `unordered()` có thể bỏ yêu cầu duy trì thứ tự, nhưng **không có nghĩa đảo ngược hay ngẫu nhiên hóa dữ liệu một cách bắt buộc**.
+**Encounter order** is the element order defined by the source/pipeline. `List.stream()` and array streams are ordered; other sources like `HashSet` do not provide a meaningful encounter order. `unordered()` can relax the requirement to preserve order, which **does not mean forcibly reversing or randomizing data**.
 
-| Thao tác | Có order | Không có order |
+| Operation | Ordered | Unordered |
 | --- | --- | --- |
-| `findFirst()` | Đảm bảo phần tử đầu theo encounter order nếu có phần tử | Không có phần tử “đầu” có nghĩa cố định |
-| `findAny()` | Có thể trả bất kỳ phần tử phù hợp | Có thể trả bất kỳ phần tử phù hợp |
-| `distinct()` | Stable: giữ occurrence đầu của mỗi giá trị | Không đảm bảo occurrence đầu |
-| `limit(n)` | Lấy n phần tử đầu theo order nếu có | Có thể lấy bất kỳ n phần tử phù hợp của nguồn |
-| `skip(n)` | Bỏ n phần tử đầu theo order | Không có khái niệm “n phần tử đầu” ổn định |
-| `takeWhile`/`dropWhile` | Xử lý longest matching prefix | Semantics subset theo Javadoc |
-| `forEach()` trong parallel | Không đảm bảo thứ tự action | Không đảm bảo thứ tự action |
+| `findFirst()` | Guarantees the first element in encounter order if non-empty | No fixed meaningful "first" element |
+| `findAny()` | May return any matching element | May return any matching element |
+| `distinct()` | Stable: keeps first occurrence of each value | Does not guarantee first occurrence |
+| `limit(n)` | Takes first `n` elements in order if available | May take any `n` matching elements from the source |
+| `skip(n)` | Skips first `n` elements in order | No stable concept of "first `n` elements" |
+| `takeWhile`/`dropWhile` | Processes longest matching prefix | Subset semantics per Javadoc |
+| `forEach()` in parallel | Does not guarantee action order | Does not guarantee action order |
 
-### `findFirst` và `findAny` trong parallel
+### `findFirst` and `findAny` in Parallel
 
 ~~~java
 java.util.List<Integer> numbers =
     java.util.Arrays.asList(10, 20, 30, 40);
 
 int first = numbers.parallelStream()
-    .findFirst().orElse(-1);   // 10: List là ordered stream.
+    .findFirst().orElse(-1);   // 10: List is an ordered stream.
 ~~~
 
-`findFirst()` phải tuân thủ encounter order khi stream có order. `findAny()` cố ý cho phép chọn bất kỳ phần tử nào và thường giảm ràng buộc đồng bộ trong parallel processing. Đừng viết test khẳng định `findAny()` luôn là 10, hoặc luôn chọn phần tử từ thread cụ thể.
+`findFirst()` must obey encounter order when the stream is ordered. `findAny()` intentionally allows picking any element and typically reduces synchronization constraints in parallel processing. Do not write tests asserting `findAny()` is always `10`, or always picks from a specific thread.
 
-### Parallel không đương nhiên nhanh hơn
+### Parallel Is Not Automatically Faster
 
-Các stateful operations có thể đòi buffer/synchronization và xử lý nhiều bước. Với `distinct` trên ordered parallel stream, tính ổn định có thể buộc dùng full barrier/bộ nhớ lớn. Với `limit`/`skip` trên ordered parallel stream, việc đảm bảo **đúng n phần tử đầu** có thể đắt.
+Stateful operations can require buffering/synchronization and multi-step execution. With `distinct` on an ordered parallel stream, stability may force a full barrier and large memory usage. With `limit`/`skip` on an ordered parallel stream, ensuring **exact first `n` elements** can be costly.
 
-Cân nhắc `unordered()` nếu kết quả không cần order, nhưng chỉ sau khi test lại **semantics**. Nếu order là một phần API contract, không thể đổi `unordered()` đơn thuần vì benchmark nhanh hơn.
+Consider `unordered()` if the result does not need order, but only after re-testing **semantics**. If order is part of the API contract, you cannot add `unordered()` simply because a benchmark runs faster.
 
-### Khác biệt giữa `forEach` và `forEachOrdered`
+### Difference Between `forEach` and `forEachOrdered`
 
-`forEach` ở parallel stream có thể chạy action ở nhiều thread và không theo encounter order. `forEachOrdered` tôn trọng encounter order cho action trên ordered stream, nhưng không có nghĩa tất cả operations trước đó đều được thực hiện tuần tự, hoặc tất cả lambda chạy trên cùng thread. Nếu cần danh sách kết quả có thứ tự, `collect` vào container thích hợp thường rõ hơn một tác dụng phụ `println`.
+`forEach` on a parallel stream can run actions on multiple threads without following encounter order. `forEachOrdered` respects encounter order for the action on an ordered stream, though that does not mean all preceding operations run sequentially or all lambdas run on the same thread. If you need an ordered list of results, `collect` into an appropriate container is usually clearer than a `println` side effect.
 
-## 10. Side effects và tối ưu hóa pipeline
+## 10. Side Effects and Pipeline Optimizations
 
-Stream API khuyến khích các behavioral parameters **non-interfering** và **stateless**. Những side effects như tăng counter, ghi vào một `ArrayList` dùng chung, gọi network hoặc mutate object đang ở nguồn có thể làm pipeline khó kiểm thử và đặc biệt dễ sai trong parallel mode.
+The Stream API encourages **non-interfering** and **stateless** behavioral parameters. Side effects like incrementing counters, writing to a shared `ArrayList`, making network calls, or mutating objects in the source make pipelines hard to test and especially error-prone in parallel mode.
 
-### `peek` không phải contract của chương trình
+### `peek` Is Not a Program Contract
 
 ~~~java
 long count = java.util.Arrays.asList(1, 2, 3)
@@ -457,20 +457,20 @@ long count = java.util.Arrays.asList(1, 2, 3)
     .count();
 ~~~
 
-Đừng khẳng định chương trình này luôn in ba dòng. Với một nguồn `SIZED` và pipeline không làm đổi số phần tử, Stream implementation có thể xác định `count() == 3` mà không cần duyệt phần tử hoặc thực hiện action của `peek`. Javadoc nêu rõ một số behavioral parameters có thể **không được gọi** nếu việc bỏ qua không làm đổi kết quả.
+Do not assert that this program always prints three lines. With a `SIZED` source and a pipeline that does not alter element count, a Stream implementation can determine `count() == 3` without traversing elements or executing the `peek` action. The Javadoc explicitly notes that some behavioral parameters may **not be invoked** if omitting them does not change the result.
 
-Dùng `peek` chủ yếu cho debug, đừng đặt audit, billing, metrics bắt buộc hay cập nhật trạng thái nghiệp vụ chỉ trong `peek`. Muốn bảo đảm xử lý một hành động cho mọi phần tử theo contract, thiết kế terminal operation phù hợp hoặc sử dụng vòng lặp rõ ràng, nhưng vẫn cần quản lý lỗi, concurrency và idempotence.
+Use `peek` primarily for debugging; never place auditing, billing, mandatory metrics, or business state updates solely inside `peek`. To guarantee an action runs for every element under a contract, design an appropriate terminal operation or use an explicit loop, still managing errors, concurrency, and idempotence.
 
-### Vì sao stateful lambdas nguy hiểm?
+### Why Are Stateful Lambdas Dangerous?
 
 ~~~java
 java.util.List<Integer> output = new java.util.ArrayList<Integer>();
 
-// Tránh dùng trên parallel stream:
+// Avoid using on parallel streams:
 // numbers.parallelStream().forEach(output::add);
 ~~~
 
-`ArrayList` thông thường không thread-safe. Ghi đồng thời có thể mất phần tử, lỗi hoặc kết quả sai. Sử dụng:
+A regular `ArrayList` is not thread-safe. Concurrent writes can lose elements, throw errors, or yield wrong results. Use:
 
 ~~~java
 java.util.List<Integer> output =
@@ -479,15 +479,15 @@ java.util.List<Integer> output =
         .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Dùng collector thích hợp để tránh mutable shared accumulator do chính ứng dụng quản lý. `Collectors.toList()` không cam kết concrete list type hoặc mutability; nếu cần một `ArrayList` mutable cụ thể, chọn collector phù hợp, ví dụ `Collectors.toCollection(ArrayList::new)`.
+Use an appropriate collector to avoid application-managed mutable shared accumulators. `Collectors.toList()` does not promise a concrete list type or mutability; if a specific mutable `ArrayList` is needed, pick a suitable collector such as `Collectors.toCollection(ArrayList::new)`.
 
-### Đừng dựa vào số lần chạy của predicate trong parallel
+### Do Not Rely on Predicate Execution Count in Parallel
 
-`anyMatch` và `findAny` có thể đạt kết quả mà không cần đánh giá mọi phần tử, nhưng các tác vụ song song đã bắt đầu có thể chạy đồng thời và kiểm tra nhiều phần tử hơn số tối thiểu. Viết test theo **giá trị trả về** hoặc hiệu ứng được contract bảo đảm, không theo một số đếm predicate tưởng tượng.
+`anyMatch` and `findAny` can reach a result without evaluating every element, yet already-started parallel tasks may run concurrently and test more elements than the minimum. Write tests against **return values** or contract-guaranteed effects, not an imagined predicate call count.
 
-## 11. Chương trình Java chạy độc lập: quan sát ba loại operation
+## 11. Standalone Java Program: Observing the Three Operation Modes
 
-Tạo file **`StreamOperationModesDemo.java`** với UTF-8. Chương trình dùng APIs có từ Java 8; biên dịch được trên một JDK hiện đại có hỗ trợ target Java 8.
+Create the file **`StreamOperationModesDemo.java`** with UTF-8 encoding. The program uses APIs available since Java 8; it compiles on any modern JDK supporting target Java 8.
 
 ~~~java
 import java.util.Arrays;
@@ -561,14 +561,14 @@ public final class StreamOperationModesDemo {
 }
 ~~~
 
-**Chạy bằng javac/java:**
+**Run with `javac`/`java`:**
 
 ~~~text
 javac --release 8 -encoding UTF-8 StreamOperationModesDemo.java
 java StreamOperationModesDemo
 ~~~
 
-**Stdout dự kiến chính xác (12 dòng):**
+**Exact expected stdout (12 lines):**
 
 ~~~text
 lazy-before: 0
@@ -585,23 +585,23 @@ noneMatch-empty: true
 infinite-first: [10, 11, 12, 13]
 ~~~
 
-### Giải thích tại sao ra đúng output
+### Explanation of Why This Output Is Produced
 
-1. Trước terminal `collect`, lazy pipeline chưa được duyệt: counter bằng 0.
-2. Trên **sequential ordered pipeline trong ví dụ**, `filter` xét `1,2,3,4` để tìm hai số chẵn đầu tiên; `map` tạo 20 và 40; `limit(2)` chặn các phần tử tiếp theo. Vì vậy in `visited: 4`. Đây là **minh họa việc duyệt của trường hợp cụ thể**, không phải lời hứa số lần gọi với mọi optimizer/parallel stream.
-3. `distinct` trên ordered stream giữ các giá trị lần đầu gặp: `3,1,2`.
-4. `sorted` đợi các giá trị hữu hạn để sắp xếp tự nhiên: `1,2,3,4,5`.
-5. `skip(2).limit(3)` bỏ 1 và 2, lấy 3,4,5.
-6. `findFirst` sau filter `n > 3` trả `Optional[4]`.
-7. `anyMatch(n -> n == 7)` trả true vì có phần tử 7.
-8. Ba kết quả trên stream rỗng là false/true/true theo logic `anyMatch`/`allMatch`/`noneMatch`.
-9. `Stream.iterate` tạo nguồn không có giới hạn nội tại; `limit(4)` đưa ra bốn giá trị 10–13 rồi dừng.
+1. Before terminal `collect`, the lazy pipeline has not been traversed: counter is 0.
+2. In the **sequential ordered pipeline of this example**, `filter` inspects `1,2,3,4` to find the first two even numbers; `map` produces `20` and `40`; `limit(2)` blocks further elements. Hence `visited: 4` is printed. This **illustrates traversal in this concrete case**, not a promise of invocation counts for all optimizers/parallel streams.
+3. `distinct` on an ordered stream keeps values in order of first appearance: `3,1,2`.
+4. `sorted` waits for finite values to sort naturally: `1,2,3,4,5`.
+5. `skip(2).limit(3)` skips 1 and 2, taking 3, 4, 5.
+6. `findFirst` after filter `n > 3` returns `Optional[4]`.
+7. `anyMatch(n -> n == 7)` returns true because element 7 exists.
+8. The three empty-stream results are false/true/true per `anyMatch`/`allMatch`/`noneMatch` logic.
+9. `Stream.iterate` creates a source without an intrinsic bound; `limit(4)` yields four values 10–13 and stops.
 
-**Không dùng AtomicInteger như một thiết kế stream production chỉ để đếm predicate calls.** Nó được dùng để biểu diễn lazy evaluation và điểm dừng trong một test giáo dục tuần tự. Một chương trình thật thường không cần quan sát side effects của lambda như một output nghiệp vụ.
+**Do not use `AtomicInteger` as a production stream design merely to count predicate calls.** It is used here to demonstrate lazy evaluation and stopping points in a sequential educational test. A real program normally should not observe lambda side effects as a business output.
 
-## 12. Test sau khi hiểu khái niệm: phân loại đúng hơn là nhớ tên
+## 12. Concept Checks: Proper Classification Matters More Than Memorizing Names
 
-### Tình huống A — Pipeline toàn stateless, terminal đầy đủ
+### Scenario A — All-Stateless Pipeline, Exhaustive Terminal
 
 ~~~java
 long count = java.util.Arrays.asList("a", "bb", "ccc").stream()
@@ -611,9 +611,9 @@ long count = java.util.Arrays.asList("a", "bb", "ccc").stream()
 // 2
 ~~~
 
-`map` và `filter` là stateless. `count` là terminal; pipeline hữu hạn nên kết thúc. **Không** suy ra map luôn được gọi một lần cho mọi phần tử trong mọi biến thể, vì optimizer được phép thay đổi cách duyệt nếu kết quả giữ nguyên.
+`map` and `filter` are stateless. `count` is terminal; the pipeline is finite so it finishes. Do **not** infer that `map` always runs once for every element across all variants, because the optimizer is permitted to change traversal if the result stays the same.
 
-### Tình huống B — Stateful sorted trước limit
+### Scenario B — Stateful `sorted` Before `limit`
 
 ~~~java
 java.util.List<Integer> topTwo = java.util.Arrays.asList(9, 1, 8, 2)
@@ -622,9 +622,9 @@ java.util.List<Integer> topTwo = java.util.Arrays.asList(9, 1, 8, 2)
 // [1, 2]
 ~~~
 
-Hai operation trung gian đều stateful, nhưng chỉ `limit` là short-circuit. `sorted` phải có đủ dữ liệu đầu vào để xác định đầu ra. Trên nguồn vô hạn, `limit` đứng sau `sorted` không “cứu” được pipeline.
+Both intermediate operations are stateful, yet only `limit` is short-circuiting. `sorted` must have sufficient input data to determine output. On an infinite source, `limit` placed after `sorted` cannot "save" the pipeline.
 
-### Tình huống C — Kết hợp filter và anyMatch
+### Scenario C — Combining `filter` and `anyMatch`
 
 ~~~java
 boolean result = java.util.Arrays.asList(1, 2, 3, 4, 5)
@@ -634,9 +634,9 @@ boolean result = java.util.Arrays.asList(1, 2, 3, 4, 5)
 // true
 ~~~
 
-`filter` stateless; `anyMatch` terminal short-circuit. Nó có thể trả true khi gặp số 4 và không cần xét giá trị 5 ở pipeline tuần tự này.
+`filter` is stateless; `anyMatch` is a short-circuiting terminal. It can return true upon seeing `4` without inspecting `5` in this sequential pipeline.
 
-### Tình huống D — `distinct` trước limit
+### Scenario D — `distinct` Before `limit`
 
 ~~~java
 java.util.List<Integer> result =
@@ -648,9 +648,9 @@ java.util.List<Integer> result =
 // [2, 4]
 ~~~
 
-`distinct` nhớ giá trị đã gặp, `limit` đếm kết quả **sau khi distinct**. Vì vậy cần xét đủ phần tử để thấy **hai giá trị khác nhau**, không chỉ hai phần tử đầu tiên của nguồn.
+`distinct` remembers seen values and `limit` counts results **after `distinct`**. Therefore enough elements must be inspected to see **two distinct values**, not just the first two source elements.
 
-### Tình huống E — `limit` trước distinct
+### Scenario E — `limit` Before `distinct`
 
 ~~~java
 java.util.List<Integer> result =
@@ -662,117 +662,117 @@ java.util.List<Integer> result =
 // [2]
 ~~~
 
-Lúc này `limit(2)` lấy `2,2`, rồi `distinct` rút còn một giá trị. Hai pipeline D và E **không tương đương**.
+Here `limit(2)` takes `2,2`, then `distinct` collapses them to a single value. Pipelines D and E are **not equivalent**.
 
-### Tình huống F — Invalid arguments
+### Scenario F — Invalid Arguments
 
 ~~~java
-// Khi terminal kích hoạt operation, các giá trị âm là không hợp lệ:
+// When the terminal triggers the operation, negative values are invalid:
 // Stream.of(1, 2, 3).limit(-1);
 // Stream.of(1, 2, 3).skip(-2);
 ~~~
 
-`limit` và `skip` nhận số nguyên không âm; truyền số âm ném `IllegalArgumentException`. Không đưa offset/page size chưa validate từ người dùng thẳng vào pipeline.
+`limit` and `skip` accept non-negative integers; passing negative values throws `IllegalArgumentException`. Never pass unvalidated user offsets/page sizes straight into a pipeline.
 
-## 13. Hiệu năng, bộ nhớ và cách chọn pipeline
+## 13. Performance, Memory, and Choosing Pipelines
 
-Không có quy tắc “stateful luôn xấu” hoặc “parallel luôn nhanh”. Chọn operations theo **nghĩa vụ nghiệp vụ** trước, rồi benchmark trường hợp thực:
+There is no rule saying "stateful is always bad" or "parallel is always fast." Choose operations by **business semantics** first, then benchmark real cases:
 
-1. **Đẩy filter hợp lý lên trước một phép sort đắt tiền**, nếu việc đổi thứ tự giữ nguyên semantics, để giảm số phần tử cần sắp xếp.
-2. Nếu chỉ cần top-k, đánh giá thuật toán heap/selection thay vì luôn `sorted().limit(k)` trên dataset cực lớn; nhưng phải giữ đúng comparator, tie-breaking và contract.
-3. **`distinct` có thể dùng bộ nhớ theo số giá trị duy nhất**; với dữ liệu rất lớn hoặc không giới hạn, xác định rõ chiến lược kích thước/tài nguyên.
-4. **`skip(offset)` với offset lớn** vẫn cần đi qua phần bị bỏ; trên nguồn lớn hoặc DB pagination, cân nhắc pagination tại nguồn/kho dữ liệu thay vì stream toàn bộ rồi skip.
-5. Với **ordered parallel stream**, `distinct`/`limit`/`skip` có thể tạo overhead do stable encounter order. Chỉ bỏ order khi bảo đảm được tính đúng.
-6. Nếu nguồn là I/O, stream traversal có thể mở tài nguyên; dùng `try-with-resources` khi Stream cần đóng (ví dụ `Files.lines`). Không giả định short-circuit làm resource tự đóng; phải đóng stream theo hợp đồng nguồn.
-7. Tránh pipeline trên nguồn vô hạn đặt trước các **blocking stateful operations** không thể hoàn tất.
-8. Benchmark có warm-up và workload đại diện; đừng đánh giá tốc độ dựa trên một lần chạy nhỏ hoặc số thread quan sát được từ `peek`.
+1. **Push reasonable filters ahead of an expensive sort**, if reordering preserves semantics, to reduce the number of elements sorted.
+2. If you only need top-k, evaluate a heap/selection algorithm rather than always doing `sorted().limit(k)` on massive datasets; ensure you preserve comparator, tie-breaking, and contract.
+3. **`distinct` can consume memory proportional to unique values**; for very large or unbounded data, define a clear size/resource strategy.
+4. **`skip(offset)` with large offsets** still traverses skipped elements; on large sources or DB pagination, consider paginating at the source/data store rather than streaming everything and skipping.
+5. With **ordered parallel streams**, `distinct`/`limit`/`skip` can incur overhead due to stable encounter order. Drop order only when correctness is guaranteed.
+6. If the source is I/O, stream traversal may open resources; use `try-with-resources` when a Stream requires closing (e.g., `Files.lines`). Do not assume short-circuiting auto-closes resources; close the stream per the source contract.
+7. Avoid pipelines on infinite sources placed before **blocking stateful operations** that cannot complete.
+8. Benchmark with warm-up and representative workloads; never judge speed from one small run or thread counts observed via `peek`.
 
-Ví dụ bảo vệ resource khi chỉ cần dòng đầu tiên phù hợp:
+Example protecting resources when only the first matching line is needed:
 
 ~~~java
-// Java 8+, fragment trong method có xử lý IOException:
+// Java 8+, fragment inside a method handling IOException:
 try (java.util.stream.Stream<String> lines =
          java.nio.file.Files.lines(path)) {
     java.util.Optional<String> found = lines
         .filter(s -> s.startsWith("ERROR"))
         .findFirst();
-    // Xử lý found; stream được đóng sau block.
+    // Use found; stream is closed after the block.
 }
 ~~~
 
-`findFirst` có thể dừng traversal sớm, nhưng **không thay thế** `close()` cho stream do I/O tạo ra. Với stream từ `List` thông thường, close thường không cần cho tài nguyên bên ngoài.
+`findFirst` can stop traversal early, yet it **does not replace** `close()` for I/O-created streams. With normal `List` streams, `close` is usually unnecessary for external resources.
 
-## 14. Các lỗi thường gặp và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Hiểu sai | Điều đúng |
+| Misconception | Correct Fact |
 | --- | --- |
-| “Stateful nghĩa là short-circuit.” | `sorted` và `distinct` stateful nhưng không short-circuit; `limit` vừa stateful vừa short-circuit |
-| “`skip(n)` cắt luồng vô hạn về hữu hạn.” | `skip` chỉ bỏ prefix số lượng n; phần còn lại vẫn có thể vô hạn |
-| “Đặt `limit` sau `sorted` là đủ cho stream vô hạn.” | `sorted` phải xem toàn bộ nguồn đầu vào trước, nên không hoàn tất |
-| “`takeWhile` giống `filter`.” | Trên ordered stream, `takeWhile` xử lý prefix; `filter` giữ phần tử thỏa ở mọi vị trí |
-| “`dropWhile` short-circuit.” | `dropWhile` là stateful, nhưng vẫn để phần sau prefix đi tiếp |
-| “`map` luôn chạy ngay khi được gọi.” | Intermediate operations lazy; terminal khởi chạy việc tiêu thụ |
-| “`peek` luôn được gọi trên mọi phần tử.” | Optimizer hoặc short-circuit có thể bỏ qua các lời gọi |
-| “`findAny` trong parallel trả phần tử đầu.” | Không có bảo đảm đó; cần `findFirst` nếu bắt buộc encounter order |
-| “Thêm `unordered()` không đổi semantics.” | Có thể đổi phần tử được chọn và tính ổn định; chỉ dùng khi order không quan trọng |
-| “Lambda dùng mutable counter là an toàn vì `map` stateless.” | Operation stateless nhưng lambda có shared mutable state là sai thiết kế |
-| “Có short-circuit nên vô hạn luôn kết thúc.” | Chỉ có khả năng; điều kiện không thỏa hoặc stage trước chặn vẫn có thể không kết thúc |
-| “Có thể dùng lại một stream đã terminal.” | Stream dùng một lần; tạo stream mới từ source |
-| “Parallel chắc chắn nhanh hơn.” | Stateful barriers, ordering, thread scheduling có thể làm chậm |
-| “`Collectors.toList()` luôn trả `ArrayList` mutable.” | API không cam kết implementation/mutability cụ thể |
+| "Stateful means short-circuiting." | `sorted` and `distinct` are stateful but not short-circuiting; `limit` is both stateful and short-circuiting |
+| "`skip(n)` truncates an infinite stream to finite." | `skip` only drops a prefix of `n` elements; the remainder can still be infinite |
+| "Placing `limit` after `sorted` suffices for an infinite stream." | `sorted` must inspect the entire input source first, so it never finishes |
+| "`takeWhile` is the same as `filter`." | On an ordered stream, `takeWhile` processes a prefix; `filter` keeps matching elements at any position |
+| "`dropWhile` short-circuits." | `dropWhile` is stateful, yet lets elements after the prefix pass through |
+| "`map` always runs as soon as it is called." | Intermediate operations are lazy; the terminal starts consumption |
+| "`peek` is always called on every element." | Optimizer or short-circuiting can omit calls |
+| "`findAny` in parallel returns the first element." | No such guarantee; use `findFirst` if encounter order is mandatory |
+| "Adding `unordered()` never changes semantics." | It can change selected elements and stability; use only when order does not matter |
+| "A lambda using a mutable counter is safe because `map` is stateless." | The operation is stateless, yet a lambda with shared mutable state is flawed design |
+| "Having a short-circuit guarantees an infinite stream finishes." | Only makes it possible; an unmet condition or preceding blocking stage can still fail to terminate |
+| "You can reuse a stream after a terminal operation." | Streams are single-use; create a new stream from the source |
+| "Parallel is guaranteed to be faster." | Stateful barriers, ordering, and thread scheduling can slow it down |
+| "`Collectors.toList()` always returns a mutable `ArrayList`." | The API does not promise a concrete implementation or mutability |
 
-### Checklist review code
+### Code Review Checklist
 
-- [ ] Source hữu hạn hay có thể vô hạn; terminal operation có chặn được không?
-- [ ] Các intermediate được phân loại stateless/stateful, có barrier hay buffer lớn không?
-- [ ] Short-circuit nằm trước hay sau blocking stateful stage?
-- [ ] Có cần encounter order không? Có dùng `findFirst` hay `findAny` phù hợp không?
-- [ ] Predicate/mapper/comparator không can thiệp nguồn và không phụ thuộc mutable shared state?
-- [ ] Không đặt logic quan trọng trong `peek` hoặc giả định số lần gọi lambda?
-- [ ] Tài nguyên I/O stream được đóng ngay cả khi short-circuit?
-- [ ] Các giới hạn `limit/skip` không âm, đã được validate?
-- [ ] Stream chỉ được tiêu thụ một lần?
-- [ ] Dùng API phù hợp release: `takeWhile`/`dropWhile` chỉ Java 9+, `toList()` của Stream chỉ Java 16+?
-- [ ] Nếu dùng parallel, đã kiểm cả correctness, ordering, memory và performance trên dữ liệu thực?
+- [ ] Is the source finite or potentially infinite; can the terminal operation bound it?
+- [ ] Are intermediate operations classified as stateless/stateful, and are there barriers or large buffers?
+- [ ] Is short-circuiting placed before or after any blocking stateful stage?
+- [ ] Is encounter order needed? Are `findFirst` vs. `findAny` used appropriately?
+- [ ] Are predicates/mappers/comparators non-interfering and independent of mutable shared state?
+- [ ] Is critical logic kept out of `peek`, with no assumptions about lambda invocation counts?
+- [ ] Are I/O stream resources closed even when short-circuiting occurs?
+- [ ] Are `limit/skip` bounds non-negative and validated?
+- [ ] Is each Stream consumed only once?
+- [ ] Are APIs matched to the release: `takeWhile`/`dropWhile` Java 9+ only, `Stream.toList()` Java 16+ only?
+- [ ] If using parallel, have correctness, ordering, memory, and performance all been verified on real data?
 
-## 15. Bài tập và hướng dẫn đáp án
+## 15. Exercises and Answer Guidelines
 
-**Bài 1 — Phân loại.** Với `filter`, `map`, `distinct`, `sorted`, `limit`, `skip`, `findFirst`, `anyMatch`, lập bảng stateless/stateful/intermediate/terminal/short-circuit. Đáp án cốt lõi: `filter/map` stateless intermediate; `distinct/sorted/skip` stateful intermediate không short-circuit; `limit` stateful intermediate short-circuit; `findFirst/anyMatch` terminal short-circuit.
+**Exercise 1 — Classification.** For `filter`, `map`, `distinct`, `sorted`, `limit`, `skip`, `findFirst`, `anyMatch`, make a table of stateless/stateful/intermediate/terminal/short-circuit. Core answer: `filter`/`map` stateless intermediate; `distinct`/`sorted`/`skip` stateful non-short-circuiting intermediate; `limit` stateful short-circuiting intermediate; `findFirst`/`anyMatch` short-circuiting terminal.
 
-**Bài 2 — Thứ tự operation.** Tính kết quả `Stream.of(5,1,4,2,3).limit(2).sorted()` so với `sorted().limit(2)`. Đáp án: `[1,5]` và `[1,2]`; hai pipeline không tương đương.
+**Exercise 2 — Operation order.** Compute the result of `Stream.of(5,1,4,2,3).limit(2).sorted()` vs. `sorted().limit(2)`. Answer: `[1,5]` and `[1,2]`; the two pipelines are not equivalent.
 
-**Bài 3 — Distinct vs limit.** Trên `[2,2,2,4,4,6]`, tính `distinct().limit(2)` so với `limit(2).distinct()`. Đáp án: `[2,4]` và `[2]`.
+**Exercise 3 — `distinct` vs. `limit`.** On `[2,2,2,4,4,6]`, compute `distinct().limit(2)` vs. `limit(2).distinct()`. Answer: `[2,4]` and `[2]`.
 
-**Bài 4 — Dừng sớm trên tập hữu hạn.** Từ `1..100`, tìm số chia hết cho 13 bằng `anyMatch`. Đáp án: true; trên sequential stream có thể dừng khi gặp 13. Không dùng biến side-effect để xác định số lần gọi như API contract.
+**Exercise 4 — Early stop on a finite set.** From `1..100`, find a number divisible by 13 using `anyMatch`. Answer: true; on a sequential stream it can stop upon encountering 13. Do not use a side-effect variable to treat invocation counts as an API contract.
 
-**Bài 5 — Stream rỗng.** Dự đoán `anyMatch`, `allMatch`, `noneMatch` trên `Stream.empty()`. Đáp án: false/true/true.
+**Exercise 5 — Empty stream.** Predict `anyMatch`, `allMatch`, `noneMatch` on `Stream.empty()`. Answer: false/true/true.
 
-**Bài 6 — Nguồn vô hạn.** Giải thích vì sao `Stream.iterate(0,n->n+1).sorted().limit(5).collect(...)` không hoàn tất trong mô hình thông thường. Đáp án: blocking stateful sort cần toàn bộ nguồn; đổi thành `limit(5).sorted()` nếu ý nghĩa cần sắp xếp năm phần tử đầu.
+**Exercise 6 — Infinite source.** Explain why `Stream.iterate(0,n->n+1).sorted().limit(5).collect(...)` does not complete under the normal model. Answer: blocking stateful sort requires the entire source; change to `limit(5).sorted()` if the intent is to sort the first five elements.
 
-**Bài 7 — Java 9+ prefix.** Cho `[1,2,0,3,4]`, tính `takeWhile(n>0)`, `dropWhile(n>0)`, `filter(n>0)` trên ordered stream. Đáp án: `[1,2]`, `[0,3,4]`, `[1,2,3,4]`.
+**Exercise 7 — Java 9+ prefix.** Given `[1,2,0,3,4]`, compute `takeWhile(n>0)`, `dropWhile(n>0)`, and `filter(n>0)` on an ordered stream. Answer: `[1,2]`, `[0,3,4]`, `[1,2,3,4]`.
 
-**Bài 8 — Parallel ordering.** So sánh `findFirst`/`findAny` trên parallel stream lấy từ `List`. Kết luận: `findFirst` bảo toàn first theo encounter order; `findAny` không bảo đảm phần tử nào. Không viết test cố định kết quả `findAny` khi có nhiều phần tử.
+**Exercise 8 — Parallel ordering.** Compare `findFirst`/`findAny` on a parallel stream backed by a `List`. Conclusion: `findFirst` preserves the first in encounter order; `findAny` makes no guarantee on which element is returned. Do not write tests asserting a fixed `findAny` result when multiple elements match.
 
-**Bài 9 — Debugging.** Giải thích tại sao `stream.peek(System.out::println).count()` không nhất thiết in mọi phần tử từ `List`. Đáp án: optimizer có thể dùng kích thước đã biết để trả `count` mà không gọi `peek`.
+**Exercise 9 — Debugging.** Explain why `stream.peek(System.out::println).count()` does not necessarily print every element from a `List`. Answer: the optimizer can use the known size to return `count` without calling `peek`.
 
-**Bài 10 — Side effects.** Sửa code `parallelStream().forEach(sharedArrayList::add)`. Đáp án: dùng `collect(Collectors.toList())` (với yêu cầu thứ tự phù hợp) hoặc collector được thiết kế, không mutate list không thread-safe từ nhiều task.
+**Exercise 10 — Side effects.** Fix `parallelStream().forEach(sharedArrayList::add)`. Answer: use `collect(Collectors.toList())` (with appropriate ordering requirements) or a properly designed collector; do not mutate a non-thread-safe list from multiple tasks.
 
-**Bài 11 — Pagination.** Với ordered `1..10`, tính `skip(3).limit(4)`. Đáp án: `[4,5,6,7]`; `skip` không short-circuit nhưng `limit` đặt sau làm output hữu hạn.
+**Exercise 11 — Pagination.** On ordered `1..10`, compute `skip(3).limit(4)`. Answer: `[4,5,6,7]`; `skip` does not short-circuit, but `limit` placed afterward makes the output finite.
 
-**Bài 12 — I/O stream.** Viết `try-with-resources` dùng `Files.lines`, `filter`, `findFirst`. Chứng minh stream được đóng khi kết thúc scope, kể cả khi findFirst dừng sớm.
+**Exercise 12 — I/O stream.** Write a `try-with-resources` using `Files.lines`, `filter`, and `findFirst`. Show that the stream is closed when leaving scope, even when `findFirst` stops early.
 
-**Bài 13 — Lựa chọn thuật toán.** Cần lấy 100 bản ghi có điểm cao nhất từ 10 triệu bản ghi. Nêu khi nào `sorted().limit(100)` hợp lệ về semantics, và vì sao có thể dùng heap top-k để giảm bộ nhớ/chi phí nếu dữ liệu, comparator và tie-breaking cho phép.
+**Exercise 13 — Algorithm choice.** You need the top 100 highest-scoring records out of 10 million records. State when `sorted().limit(100)` is semantically valid, and why a top-k heap can reduce memory/cost if data, comparator, and tie-breaking allow.
 
-**Bài 14 — Runtime mới, syntax cũ.** Viết ví dụ `takeWhile/dropWhile` dưới `javac --release 8` và ghi nhận compile không hỗ trợ. Đổi target sang Java 17 hoặc mới hơn được dự án hỗ trợ; giải thích sự khác nhau giữa giới thiệu Stream ở Java 8 và thêm operations ở Java 9.
+**Exercise 14 — New runtime, old syntax.** Write a `takeWhile`/`dropWhile` example under `javac --release 8` and observe the compile error. Change the target to Java 17 or newer supported by the project; explain the difference between Stream's introduction in Java 8 and operations added in Java 9.
 
-**Tiêu chí đạt:** Bạn không đánh đồng stateful với short-circuit; dự đoán đúng kết quả khi hoán đổi `sorted/limit` và `distinct/limit`, hiểu lazy và side effects, phân tích nguồn vô hạn, giữ được semantics order trong parallel stream, và chạy chương trình ở mục 11 khớp **12 dòng stdout**.
+**Passing criteria:** You do not equate stateful with short-circuiting; you accurately predict results when swapping `sorted`/`limit` and `distinct`/`limit`, understand laziness and side effects, analyze infinite sources, preserve ordering semantics in parallel streams, and run the program in Section 11 matching all **12 lines of stdout**.
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Authoritative Documentation Still Applicable
 
-- **Java SE 25, package `java.util.stream`** — pipeline, stateless/stateful, short-circuit, non-interference, ordering, side effects: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
-- **Java SE 25, `java.util.stream.Stream`** — Javadoc cho `filter`, `map`, `distinct`, `sorted`, `limit`, `skip`, `takeWhile`, `dropWhile`, `findFirst`, `findAny`, `anyMatch`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
-- **Dev.java — Intermediate operations** (tài liệu học Java hiện đại): https://dev.java/learn/api/streams/intermediate-operation/
-- **Java SE 25, `BaseStream`** — encounter order và sequential/parallel: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html
-- **Java SE 25, `Collectors`** — các collector và hợp đồng kết quả: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
+- **Java SE 25, package `java.util.stream`** — pipelines, stateless/stateful, short-circuiting, non-interference, ordering, side effects: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
+- **Java SE 25, `java.util.stream.Stream`** — Javadoc for `filter`, `map`, `distinct`, `sorted`, `limit`, `skip`, `takeWhile`, `dropWhile`, `findFirst`, `findAny`, `anyMatch`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
+- **Dev.java — Intermediate operations** (modern Java learning documentation): https://dev.java/learn/api/streams/intermediate-operation/
+- **Java SE 25, `BaseStream`** — encounter order and sequential/parallel: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html
+- **Java SE 25, `Collectors`** — collectors and result contracts: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
 
-**Ghi nhớ:** **Stateless/stateful** mô tả lượng trạng thái mà *intermediate stage* cần giữ trong quá trình xử lý; **short-circuit** mô tả *khả năng dừng mà không tiêu thụ hết nguồn*. Hãy kiểm cả ba yếu tố — **stage type, encounter order và điều kiện kết thúc** — trước khi tối ưu hóa pipeline, đặc biệt với nguồn vô hạn hoặc parallel streams.
+**Remember:** **Stateless/stateful** describes how much state an *intermediate stage* needs to maintain during processing; **short-circuiting** describes *the capability to stop without consuming the entire source*. Check all three factors — **stage type, encounter order, and termination condition** — before optimizing a pipeline, especially with infinite sources or parallel streams.

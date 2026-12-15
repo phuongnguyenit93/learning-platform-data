@@ -1,8 +1,8 @@
-# NavigableMap: ánh xạ có thứ tự khóa và các truy vấn điều hướng
+# NavigableMap: Key-Ordered Maps and Navigation Queries
 
-## 1. Khi tra đúng khóa là chưa đủ
+## 1. When Exact Key Lookup Is Not Enough
 
-Một `Map<K, V>` lưu quan hệ **khóa → giá trị**. Ví dụ:
+A `Map<K, V>` stores **key → value** associations. For example:
 
 ```text
 0   -> "base"
@@ -10,71 +10,71 @@ Một `Map<K, V>` lưu quan hệ **khóa → giá trị**. Ví dụ:
 500 -> "premium"
 ```
 
-`get(100)` lấy giá trị gắn đúng khóa 100. Nhưng nếu người dùng nhập 320 và ta cần cấu hình bắt đầu có hiệu lực gần nhất mà không vượt 320, khóa cần tìm là 100. `get(320)` không tự làm việc đó.
+`get(100)` retrieves the value associated with the exact key 100. However, if a user enters 320 and we need the nearest configuration that becomes effective without exceeding 320, the key to find is 100. `get(320)` does not do that on its own.
 
-`NavigableMap<K, V>` bổ sung các câu hỏi dựa trên thứ tự khóa: khóa ngay trước một mốc, khóa không vượt mốc, khóa đầu tiên đạt mốc hoặc khóa ngay sau mốc. Khi cần cả dữ liệu đi kèm, nó trả luôn cặp khóa–giá trị tương ứng.
+`NavigableMap<K, V>` adds queries based on key order: the key immediately before a target, the greatest key not exceeding a target, the first key reaching a target, or the key immediately after a target. When the associated data is also needed, it directly returns the corresponding key–value pair.
 
-Phân biệt các vai trò:
+Distinguish the roles:
 
-| Kiểu | Trọng tâm |
+| Type | Focus |
 | --- | --- |
-| `Map<K, V>` | Ánh xạ và tra đúng khóa |
-| `SortedMap<K, V>` | Ánh xạ có thứ tự khóa, đầu/cuối và các góc nhìn khoảng |
-| `NavigableMap<K, V>` | Bổ sung tìm hàng xóm, chọn đầu mốc có/không nhận bằng và chiều đảo |
-| `TreeMap<K, V>` | Một cách cài đặt cụ thể dựa trên cây cân bằng |
+| `Map<K, V>` | Mapping and exact-key lookup |
+| `SortedMap<K, V>` | Key-ordered mapping, endpoints, and range views |
+| `NavigableMap<K, V>` | Adds neighbor lookup, inclusive/exclusive bound selection, and reverse order |
+| `TreeMap<K, V>` | A concrete implementation based on a balanced tree |
 
-Ta thường khai báo theo nhu cầu hành vi:
+We usually declare variables according to the needed behavior:
 
 ```java
-// Đoạn minh họa, cần import java.util.NavigableMap và TreeMap.
+// Illustrative snippet; requires importing java.util.NavigableMap and TreeMap.
 NavigableMap<Integer, String> tiers = new TreeMap<>();
 ```
 
-Nếu biến chỉ có kiểu `Map`, các phương thức như `floorEntry` không hiện diện trên kiểu đó, dù đối tượng thực tế là `TreeMap`.
+If the variable only has type `Map`, methods such as `floorEntry` are not present on that type, even if the actual object is a `TreeMap`.
 
-Các ví dụ trong bài chạy bằng Java 17 trở lên và dùng API hiện hành.
+The examples in this article run on Java 17 or later and use current APIs.
 
-## 2. Có thứ tự theo khóa nghĩa là gì?
+## 2. What Does Key-Ordered Mean?
 
-### 2.1. Không phải thứ tự thêm hoặc thứ tự giá trị
+### 2.1. Not Insertion Order or Value Order
 
-Đưa các khóa vào lần lượt 500, 0, 100 vẫn cho thứ tự khóa tự nhiên:
+Inserting keys in the order 500, 0, 100 still produces the natural key order:
 
 ```text
 {0=base, 100=standard, 500=premium}
 ```
 
-Thứ tự được quyết định bởi:
+The order is determined by:
 
-- Thứ tự tự nhiên của K, nếu không cung cấp comparator.
-- Hoặc `Comparator<? super K>` được cấu hình khi tạo map.
+- The natural ordering of K, if no comparator is provided.
+- Or the `Comparator<? super K>` configured when creating the map.
 
-Giá trị V không cần tự so sánh được và không tham gia quyết định vị trí. Thay `"standard"` bằng `"updated"` không chuyển khóa 100 sang vị trí khác. Hai khóa khác nhau cũng được phép cùng ánh xạ tới một giá trị.
+The value V does not need to be comparable and does not participate in determining position. Replacing `"standard"` with `"updated"` does not move key 100 to another position. Two different keys are also allowed to map to the same value.
 
-Đây không phải cách “sắp xếp map theo value”. Nếu cần tìm giá trị nhỏ nhất hoặc xếp giá theo một thuộc tính trong V, phải có cấu trúc chỉ mục hoặc thuật toán phù hợp khác.
+This is not a way to "sort a map by value". If you need to find the minimum value or rank prices by an attribute in V, another suitable index structure or algorithm is required.
 
-### 2.2. Tính duy nhất cũng theo phép so sánh khóa
+### 2.2. Key Uniqueness Also Follows Key Comparison
 
-Với `TreeMap`, các khóa có kết quả so sánh bằng 0 được xem là cùng một vị trí ánh xạ. `put` vào vị trí ấy thay giá trị trước đó, thay vì thêm một ánh xạ độc lập.
+With `TreeMap`, keys whose comparison result is 0 are treated as the same mapping position. Calling `put` at that position replaces the previous value instead of adding an independent mapping.
 
-Thứ tự nên nhất quán với `equals` của khóa để tuân thủ hợp đồng chung của `Map`. Không dùng comparator chỉ theo một trường rồi giả định mọi đối tượng khác `equals` vẫn có khóa riêng. Đồng thời không sửa trường tham gia so sánh của một khóa đang nằm trong cây: cấu trúc không tự sắp xếp lại sau khi đối tượng bị đổi.
+The ordering should be consistent with the key's `equals` method to comply with the general `Map` contract. Do not use a comparator based on only a single field and assume that all objects unequal by `equals` still have separate keys. Also, do not mutate a field involved in comparison of a key while it is in the tree: the structure does not automatically re-sort itself after the object changes.
 
-Những đặc điểm về thứ tự và quan hệ bằng của khóa được mô tả trong [TreeMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
+These characteristics regarding ordering and key equality are described in the [TreeMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
 
-## 3. Bốn hướng tìm quanh một mốc
+## 3. Four Search Directions Around a Target
 
-Giả sử map dùng khóa số tăng dần. Với mốc x, quy tắc là:
+Suppose the map uses ascending numeric keys. For a target x, the rules are:
 
-| Phía cần tìm | Điều kiện khóa k | Chỉ lấy khóa | Lấy cả khóa và giá trị |
+| Search side | Condition on key k | Key only | Both key and value |
 | --- | --- | --- | --- |
-| Ngay trước, không nhận bằng | k lớn nhất với `k < x` | `lowerKey(x)` | `lowerEntry(x)` |
-| Phía trước, nhận bằng | k lớn nhất với `k <= x` | `floorKey(x)` | `floorEntry(x)` |
-| Phía sau, nhận bằng | k nhỏ nhất với `k >= x` | `ceilingKey(x)` | `ceilingEntry(x)` |
-| Ngay sau, không nhận bằng | k nhỏ nhất với `k > x` | `higherKey(x)` | `higherEntry(x)` |
+| Immediately before, exclusive | Greatest k with `k < x` | `lowerKey(x)` | `lowerEntry(x)` |
+| Before, inclusive | Greatest k with `k <= x` | `floorKey(x)` | `floorEntry(x)` |
+| After, inclusive | Least k with `k >= x` | `ceilingKey(x)` | `ceilingEntry(x)` |
+| Immediately after, exclusive | Least k with `k > x` | `higherKey(x)` | `higherEntry(x)` |
 
-Không có ứng viên thì phương thức trả `null`. Mốc không cần tồn tại trong map. Các phương thức này chỉ tìm, không xóa ánh xạ. Hợp đồng nằm trong [NavigableMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+If there is no candidate, the method returns `null`. The target does not need to exist in the map. These methods only search; they do not remove mappings. The contract is specified in the [NavigableMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Với khóa `[0, 100, 500]`:
+With keys `[0, 100, 500]`:
 
 | x | lowerKey | floorKey | ceilingKey | higherKey |
 | --- | --- | --- | --- | --- |
@@ -85,18 +85,18 @@ Với khóa `[0, 100, 500]`:
 | 500 | 100 | 500 | 500 | null |
 | 600 | 500 | 500 | null | null |
 
-Tại x = 100, `floor` và `ceiling` nhận chính mốc 100; `lower` và `higher` bỏ qua nó. Tại x = 320, không có khóa bằng mốc nên hai phương thức mỗi phía trả cùng khóa.
+At x = 100, `floor` and `ceiling` accept the target 100 itself; `lower` and `higher` skip it. At x = 320, no key equals the target, so the two methods on each side return the same key.
 
-Các từ “trước”, “sau”, “nhỏ”, “lớn” luôn phải được hiểu theo comparator của map. Với thứ tự đảo, chúng không còn đồng nghĩa trực tiếp với nhỏ/lớn về giá trị số.
+The terms "before", "after", "smaller", and "larger" must always be understood according to the map's comparator. Under a reversed order, they are no longer directly synonymous with smaller/larger in numeric value.
 
-## 4. Chọn Key hay Entry?
+## 4. Choosing Key or Entry?
 
-### 4.1. Khi cần giá trị đi kèm, Entry diễn đạt trực tiếp hơn
+### 4.1. When the Associated Value Is Needed, Entry Expresses Intent More Directly
 
-Có thể lấy khóa rồi gọi `get`:
+You can retrieve the key and then call `get`:
 
 ```java
-// Đoạn minh họa, tiers có kiểu NavigableMap<Integer, String>.
+// Illustrative snippet; tiers has type NavigableMap<Integer, String>.
 Integer key = tiers.floorKey(320);
 if (key != null) {
     String value = tiers.get(key);
@@ -104,10 +104,10 @@ if (key != null) {
 }
 ```
 
-Nhưng nếu mục tiêu là tìm cấu hình có hiệu lực, `floorEntry` diễn đạt đầy đủ hơn:
+However, if the goal is to find the effective configuration, `floorEntry` expresses it more completely:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Map.Entry<Integer, String> selected = tiers.floorEntry(320);
 if (selected != null) {
     System.out.println(selected.getKey());
@@ -115,100 +115,100 @@ if (selected != null) {
 }
 ```
 
-Cách dùng Entry tránh một lần tra lại khóa và giữ rõ quan hệ khóa–giá trị được chọn trong lần gọi. Nó không biến toàn bộ nghiệp vụ nhiều bước thành một giao dịch hoặc khóa dữ liệu khỏi thay đổi đồng thời.
+Using Entry avoids looking up the key a second time and keeps the selected key–value association clear for that call. It does not turn an entire multi-step business operation into a transaction or lock the data against concurrent modification.
 
-Nếu chỉ cần mốc để hiển thị hoặc tiếp tục một phép tính, dùng dạng Key là đủ.
+If only the key threshold is needed for display or further calculation, the Key form is sufficient.
 
-### 4.2. Null entry khác với entry có value null
+### 4.2. A Null Entry Differs from an Entry with a Null Value
 
-`TreeMap` cho phép value null. Vì vậy phải phân biệt:
+`TreeMap` allows null values. Therefore, you must distinguish:
 
 ```text
 entry == null
-    -> Không có ánh xạ thỏa điều kiện điều hướng.
+    -> No mapping satisfies the navigation condition.
 
-entry != null và entry.getValue() == null
-    -> Có ánh xạ; giá trị được lưu tại đó là null.
+entry != null and entry.getValue() == null
+    -> A mapping exists; the value stored there is null.
 ```
 
-Trong khi đó, `get(key)` trả null có thể nghĩa là không có khóa hoặc có khóa với value null. Dùng `containsKey` khi cần phân biệt hai trường hợp ấy.
+Meanwhile, `get(key)` returning null can mean either the key is absent or the key is present with a null value. Use `containsKey` when you need to distinguish those two cases.
 
-Với map khóa `Integer`, tránh gán thẳng một kết quả điều hướng có thể null vào `int`: quá trình tự mở hộp sẽ gây `NullPointerException`.
+With `Integer`-keyed maps, avoid assigning a potentially null navigation result directly to `int`: unboxing will throw `NullPointerException`.
 
-Các ví dụ chính không dùng khóa null. `TreeMap` theo thứ tự tự nhiên không chấp nhận khóa null; chính sách của comparator tùy chỉnh hoặc cách cài đặt khác cần được xét riêng.
+The main examples do not use null keys. A `TreeMap` using natural ordering does not accept null keys; the policy of a custom comparator or another implementation must be examined separately.
 
-### 4.3. Entry điều hướng là ảnh chụp ánh xạ
+### 4.3. A Navigation Entry Is a Snapshot of the Mapping
 
-Entry nhận từ `floorEntry`, `ceilingEntry`, `lowerEntry`, `higherEntry`, `firstEntry` hoặc `lastEntry` biểu diễn ánh xạ tại thời điểm gọi. Trên `TreeMap`, chúng không hỗ trợ `setValue`; muốn cập nhật map, dùng thao tác map phù hợp như `put`.
+An entry returned by `floorEntry`, `ceilingEntry`, `lowerEntry`, `higherEntry`, `firstEntry`, or `lastEntry` represents the mapping at the time of the call. On `TreeMap`, they do not support `setValue`; to update the map, use an appropriate map operation such as `put`.
 
-Ví dụ:
+For example:
 
 ```text
-Lấy floorEntry(320) -> 100=standard
-Sau đó put(100, "updated")
+Call floorEntry(320) -> 100=standard
+Then put(100, "updated")
 
-Entry đã lấy       -> vẫn 100=standard
-Ánh xạ hiện tại    -> 100=updated
+Saved entry          -> still 100=standard
+Current mapping      -> 100=updated
 ```
 
-Đây là ảnh chụp **nông** của cặp tham chiếu. Nếu V là một đối tượng mutable, việc sửa chính đối tượng ấy vẫn có thể quan sát được qua tham chiếu đã lấy. Nó không phải bản sao sâu của toàn bộ dữ liệu.
+This is a **shallow** snapshot of the reference pair. If V is a mutable object, modifying that object itself can still be observed through the retrieved reference. It is not a deep copy of all data.
 
-Không suy ra mọi `Map.Entry` trong Java có cùng khả năng sửa đổi. Entry nhận qua các API khác, chẳng hạn iterator của một cách cài đặt map cụ thể, có thể có hợp đồng khác.
+Do not infer that every `Map.Entry` in Java has the same mutability. Entries obtained through other APIs, such as an iterator of a specific map implementation, may have a different contract.
 
-## 5. Đầu, cuối và thao tác lấy rồi xóa
+## 5. First, Last, and Poll Operations
 
-| Mục đích | Phương thức | Khi map rỗng |
+| Purpose | Method | When map is empty |
 | --- | --- | --- |
-| Xem ánh xạ đầu | `firstEntry()` | `null` |
-| Xem ánh xạ cuối | `lastEntry()` | `null` |
-| Lấy khóa đầu | `firstKey()` | Ném `NoSuchElementException` |
-| Lấy khóa cuối | `lastKey()` | Ném `NoSuchElementException` |
-| Lấy và xóa ánh xạ đầu | `pollFirstEntry()` | `null` |
-| Lấy và xóa ánh xạ cuối | `pollLastEntry()` | `null` |
+| View first mapping | `firstEntry()` | `null` |
+| View last mapping | `lastEntry()` | `null` |
+| Get first key | `firstKey()` | Throws `NoSuchElementException` |
+| Get last key | `lastKey()` | Throws `NoSuchElementException` |
+| Get and remove first mapping | `pollFirstEntry()` | `null` |
+| Get and remove last mapping | `pollLastEntry()` | `null` |
 
-“Đầu” và “cuối” theo thứ tự hiện tại. Trên map khóa tự nhiên tăng dần, đầu có khóa nhỏ nhất và cuối có khóa lớn nhất.
+"First" and "last" follow the current ordering. On a map with ascending natural keys, first has the smallest key and last has the largest key.
 
-Đừng thay `lastEntry` bằng `pollLastEntry` chỉ để đọc phần tử cuối: `poll` làm thay đổi dữ liệu. Các thao tác xóa còn phụ thuộc map hoặc góc nhìn có cho sửa hay không.
+Do not replace `lastEntry` with `pollLastEntry` just to read the last element: `poll` mutates the data. Removal operations also depend on whether the map or view allows modification.
 
-## 6. Các góc nhìn liên quan đến thứ tự
+## 6. Order-Related Views
 
-### 6.1. Bộ khóa có khả năng điều hướng
+### 6.1. Navigable Key Set
 
-`navigableKeySet()` trả `NavigableSet<K>` là góc nhìn các khóa. Nó hữu ích khi chỉ cần điều hướng giữa các mốc, không cần V.
+`navigableKeySet()` returns a `NavigableSet<K>` that is a view of the keys. It is useful when you only need to navigate among key bounds without needing V.
 
-`descendingKeySet()` cho thứ tự khóa đảo; `descendingMap()` cho cả ánh xạ theo thứ tự đảo.
+`descendingKeySet()` gives the reversed key order; `descendingMap()` gives the entire map in reversed order.
 
-Đây là góc nhìn liên kết. Xóa một khóa qua bộ khóa có hỗ trợ xóa sẽ xóa ánh xạ tương ứng khỏi map. Không thể thêm khóa qua bộ khóa để tự tạo một V chưa được xác định; hãy thêm ánh xạ bằng `put`.
+These are backed views. Removing a key through a key set that supports removal removes the corresponding mapping from the map. You cannot add a key through the key set to invent an unspecified V; add mappings using `put`.
 
-### 6.2. Khoảng có đầu nhận hoặc loại
+### 6.2. Ranges with Inclusive or Exclusive Bounds
 
-Với khóa tăng dần:
+With ascending keys:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 NavigableMap<Integer, String> window =
         tiers.subMap(100, true, 500, false);
 ```
 
-Góc nhìn chỉ nhận các khóa thuộc `[100, 500)`. Hai boolean quyết định có nhận từng đầu mốc hay không.
+The view accepts only keys in `[100, 500)`. The two booleans decide whether each endpoint is included.
 
-- Thay một ánh xạ qua window ảnh hưởng map gốc.
-- Thêm khóa nằm ngoài khoảng qua window bị từ chối.
-- Truy vấn điều hướng trên window chỉ xét khóa thuộc khoảng ấy.
+- Changing a mapping through window affects the backing map.
+- Inserting a key outside the range through window is rejected.
+- Navigation queries on window only consider keys within that range.
 
-Nếu map gốc có khóa 500 nhưng window loại 500, `window.ceilingKey(300)` có thể trả null dù `tiers.ceilingKey(300)` trả 500.
+If the backing map has key 500 but window excludes 500, `window.ceilingKey(300)` may return null even though `tiers.ceilingKey(300)` returns 500.
 
-Đây không phải bản sao độc lập; thay đổi map gốc trong phạm vi cũng xuất hiện ở window. `headMap` và `tailMap` tạo góc nhìn một phía tương tự.
+This is not an independent copy; changes to the backing map within the range also appear in window. `headMap` and `tailMap` create similar one-sided views.
 
-### 6.3. Thứ tự đảo cũng đảo hướng điều hướng
+### 6.3. Reversed Order Also Reverses Navigation Direction
 
-Nếu khóa hiện có là `[0, 100, 200, 500]`, góc nhìn đảo có thứ tự `[500, 200, 100, 0]`.
+If the existing keys are `[0, 100, 200, 500]`, the reversed view has the order `[500, 200, 100, 0]`.
 
-Trên góc nhìn đó, `lowerKey(100)` trả 200: 200 đứng trước 100 theo thứ tự đảo. Khi tạo khoảng trên map đảo, hai đầu cũng phải hợp lệ theo comparator đảo, không theo thứ tự số tăng mặc định.
+On that view, `lowerKey(100)` returns 200: 200 comes before 100 in the reversed order. When creating a range on a reversed map, the two bounds must also be valid according to the reversed comparator, not the default ascending numeric order.
 
-## 7. Chương trình hoàn chỉnh
+## 7. Complete Program
 
-Lưu thành **NavigableMapOverview.java**. Phần `pollLastEntry` cố ý chạy trên bản sao để quan sát thao tác lấy/xóa mà không làm mất ánh xạ trong biến tiers dùng để đối chiếu.
+Save as **NavigableMapOverview.java**. The `pollLastEntry` part intentionally runs on a copy so we can observe the get-and-remove operation without losing a mapping in `tiers` used for comparison.
 
 ```java
 import java.util.Map;
@@ -278,14 +278,14 @@ public class NavigableMapOverview {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 NavigableMapOverview.java
 java NavigableMapOverview
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Map: {0=base, 100=standard, 500=premium}
@@ -318,63 +318,63 @@ Empty firstEntry: null
 Empty floorKey: null
 ```
 
-Dòng `Saved entry` đối chiếu với `Current mapping` cho thấy ảnh chụp entry khác góc nhìn map liên kết. Dòng `Base after view.put` cho thấy window sửa được dữ liệu gốc. Hai cơ chế này không nên bị nhầm lẫn chỉ vì đều trả về một đối tượng Java.
+Comparing the `Saved entry` line with `Current mapping` shows that an entry snapshot differs from a backed map view. The `Base after view.put` line shows that a window can modify the backing data. These two mechanisms should not be confused merely because both return a Java object.
 
-## 8. Ứng dụng và giới hạn của phép tìm theo khóa
+## 8. Applications and Limits of Key-Based Lookup
 
-### 8.1. Cấu hình bắt đầu có hiệu lực từ một mốc
+### 8.1. Configurations Effective from a Threshold
 
-Nếu cấu hình tại khóa k có hiệu lực từ k cho đến trước mốc kế tiếp, dùng `floorEntry(x)`. Tại đúng mốc 100, cấu hình của 100 phải được chọn; `lowerEntry(100)` sẽ lấy sai mốc trước.
+If the configuration at key k takes effect from k until before the next threshold, use `floorEntry(x)`. At the exact threshold 100, the configuration for 100 must be chosen; `lowerEntry(100)` would pick the wrong previous threshold.
 
-Phải xác định hành vi khi x nhỏ hơn mọi mốc: có cấu hình mặc định, từ chối yêu cầu hay báo thiếu dữ liệu. Không mặc định rằng lúc nào cũng có một khóa 0 nếu miền dữ liệu còn cho giá trị âm.
+You must define the behavior when x is smaller than every threshold: whether there is a default configuration, the request is rejected, or missing data is reported. Do not assume there is always a key 0 if the domain also permits negative values.
 
-### 8.2. Chọn mức tối thiểu đáp ứng yêu cầu
+### 8.2. Choosing the Minimum Level That Meets a Requirement
 
-Nếu khóa là dung lượng, còn V là cấu hình gói dịch vụ, `ceilingEntry(requested)` chọn dung lượng nhỏ nhất vẫn đủ đáp ứng. Nếu không có ứng viên thì trả null; cần xử lý trường hợp hết mức hỗ trợ.
+If the key is capacity and V is the service plan configuration, `ceilingEntry(requested)` chooses the smallest capacity that is still sufficient. If there is no candidate, it returns null; the out-of-supported-range case must be handled.
 
-### 8.3. Điều hướng qua các phiên bản hoặc mốc
+### 8.3. Navigating Across Versions or Thresholds
 
-`higherEntry(currentKey)` lấy phiên bản có khóa tiếp theo, còn `lowerEntry(currentKey)` lấy phiên bản trước. Không dùng `ceilingEntry` nếu yêu cầu phải đi tiếp qua mốc hiện tại; nó có thể trả lại chính mốc đang đứng.
+`higherEntry(currentKey)` gets the version with the next key, while `lowerEntry(currentKey)` gets the previous version. Do not use `ceilingEntry` if the requirement is to move past the current threshold; it can return the current threshold itself.
 
-Các hàm điều hướng không giữ vị trí duyệt. Gọi lặp với cùng mốc trên cùng dữ liệu không đổi sẽ tiếp tục trả cùng kết quả.
+Navigation functions do not maintain traversal state. Repeated calls with the same target on unchanged data will continue to return the same result.
 
-### 8.4. Không tự suy ra khoảng cách hoặc ngữ nghĩa khoảng
+### 8.4. Do Not Infer Distance or Interval Semantics
 
-“Gần nhất” trong hợp đồng là ứng viên sát mốc ở một phía theo thứ tự, không phải ứng viên có khoảng cách số học nhỏ nhất. Muốn gần nhất theo khoảng cách, phải lấy cả hai phía và áp dụng quy tắc riêng.
+"Closest" in the contract means the candidate adjacent to the target on one side according to the ordering, not the candidate with the smallest arithmetic distance. To get the closest by distance, you must fetch both sides and apply your own rule.
 
-Tương tự, nếu khóa là thời điểm bắt đầu còn V chứa cả thời điểm kết thúc của một lịch hẹn, `floorEntry(time)` chỉ tìm lịch có mốc bắt đầu phù hợp gần nhất. Nó không tự chứng minh lịch đó còn hiệu lực hoặc giải quyết các khoảng chồng lấn. Phải kiểm tra thêm thông tin trong V hoặc dùng mô hình chỉ mục khác.
+Similarly, if the key is the start time and V also holds the end time of an appointment, `floorEntry(time)` only finds the appointment with the nearest suitable start threshold. It does not prove that the appointment is still active or resolve overlapping intervals. You must check additional fields in V or use a different indexing model.
 
-## 9. Chi phí và truy cập đồng thời
+## 9. Cost and Concurrent Access
 
-`TreeMap` dựa trên cây đỏ–đen. `get`, `put`, `remove` và `containsKey` có thời gian O(log n). Các truy vấn điều hướng cũng tìm dọc chiều cao cây, nên có chi phí O(log n) lần so sánh; tổng chi phí còn phụ thuộc comparator.
+`TreeMap` is based on a red–black tree. `get`, `put`, `remove`, and `containsKey` run in O(log n) time. Navigation queries also search along the height of the tree, so they cost O(log n) comparisons; total cost also depends on the comparator.
 
-Nếu chỉ cần tra đúng khóa và không cần quan hệ thứ tự, hãy cân nhắc đặc tính của một cấu trúc như `HashMap`. Không có lợi ích khi chọn cây chỉ để kỳ vọng tra khóa trung bình hằng số.
+If you only need exact-key lookup and do not need ordering relationships, consider the characteristics of a structure like `HashMap`. There is no benefit to choosing a tree expecting constant-time average key lookup.
 
-Để duyệt mọi ánh xạ, dùng iterator/for-each trên `entrySet` theo thứ tự mong muốn thay vì liên tục gọi `higherEntry` cho từng khóa. Tìm lại n lần có thể tốn O(n log n), trong khi duyệt toàn bộ cây theo iterator có thời gian O(n).
+To iterate over all mappings, use an iterator or for-each loop on `entrySet` in the desired order rather than repeatedly calling `higherEntry` for each key. Searching n times can cost O(n log n), whereas traversing the entire tree via an iterator takes O(n) time.
 
-`NavigableMap` là giao diện, không ép mọi cách cài đặt cùng hiệu năng hoặc chính sách đồng thời. `TreeMap` không tự đồng bộ truy cập nhiều luồng. Chuỗi “tìm ứng viên, kiểm tra, cập nhật” không tự nguyên tử; ảnh chụp entry cũng không khóa ánh xạ đó cho bên gọi. Khi có truy cập đồng thời, cần cơ chế sở hữu hoặc đồng bộ phù hợp với cả nghiệp vụ.
+`NavigableMap` is an interface and does not force every implementation to have the same performance or concurrency policy. `TreeMap` does not synchronize multi-threaded access. A sequence of "find candidate, check, update" is not automatically atomic; an entry snapshot also does not lock that mapping for the caller. Under concurrent access, an ownership or synchronization mechanism appropriate for the entire business operation is required.
 
-## 10. Lỗi thường gặp và thực hành
+## 10. Common Mistakes and Practice
 
-| Lỗi | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Nghĩ map sắp theo value | Đọc comparator của khóa |
-| Dùng `get` để tìm mốc gần nhất | Chọn phương thức điều hướng theo phía và nhận bằng |
-| Dùng `higher` thay `ceiling` | Thử đầu vào bằng đúng một khóa hiện có |
-| Tự mở hộp kết quả null | Giữ kiểu đối tượng, kiểm tra trước |
-| Nhầm value null với không có ánh xạ | Kiểm tra entry hoặc `containsKey` phù hợp |
-| Gọi `setValue` trên entry điều hướng | Cập nhật qua map, tuân thủ hợp đồng cụ thể |
-| Dùng `poll` chỉ để xem | Dùng `firstEntry` hoặc `lastEntry` |
-| Coi subMap là bản sao | Nhận diện quan hệ liên kết và giới hạn khóa |
-| Dùng comparator chỉ theo một phần định danh | Xác định lại ý nghĩa khóa duy nhất |
-| Coi entry được chọn là tài nguyên đã đặt chỗ | Thiết kế đồng bộ cho cả thao tác nghiệp vụ |
+| Thinking the map is sorted by value | Check the key comparator |
+| Using `get` to find the nearest threshold | Choose the navigation method by side and inclusivity |
+| Using `higher` instead of `ceiling` | Test with an input equal to an existing key |
+| Unboxing a null result | Keep the wrapper type and check first |
+| Confusing a null value with a missing mapping | Check the entry or `containsKey` appropriately |
+| Calling `setValue` on a navigation entry | Update through the map, following its contract |
+| Using `poll` just to peek | Use `firstEntry` or `lastEntry` |
+| Treating `subMap` as a copy | Recognize the backed relationship and key bounds |
+| Using a comparator on only part of the identity | Redefine what makes a key unique |
+| Treating a selected entry as a reserved resource | Design synchronization for the whole business operation |
 
-Bài tập tự kiểm chứng:
+Self-check exercises:
 
-1. Với `{10=A, 30=B, 50=C}`, dự đoán bốn truy vấn Key cho mốc 30 và 40. Tại 30 phải nhận `10, 30, 30, 50`; tại 40 nhận `30, 30, 50, 50`.
-2. Chọn `floorEntry(40)`, rồi thay giá trị tại khóa 30. Xác minh entry đã chọn và giá trị hiện tại có thể khác nhau.
-3. Tạo `subMap(10, true, 50, false)`. Giải thích vì sao truy vấn `ceilingKey(40)` trên góc nhìn trả null dù tập gốc có khóa 50.
-4. Thêm một khóa có value null, rồi phân biệt “entry tồn tại với value null” và “không có entry”. Không gọi `getValue` khi entry là null.
-5. Dùng một bản sao map để thử `pollFirstEntry` cho đến khi rỗng. Xác minh mỗi lần lấy làm số ánh xạ giảm một và lần gọi cuối trả null.
+1. With `{10=A, 30=B, 50=C}`, predict the four Key queries for targets 30 and 40. At 30 you should get `10, 30, 30, 50`; at 40 you should get `30, 30, 50, 50`.
+2. Select `floorEntry(40)`, then change the value at key 30. Verify that the saved entry and the current value can differ.
+3. Create `subMap(10, true, 50, false)`. Explain why querying `ceilingKey(40)` on the view returns null even though the backing map has key 50.
+4. Add a key with a null value, then distinguish "an entry exists with a null value" from "no entry exists". Do not call `getValue` when the entry is null.
+5. Use a copy of the map to test `pollFirstEntry` until empty. Verify that each poll reduces the number of mappings by one and the final call returns null.
 
-Khi chọn một truy vấn điều hướng, hãy xác định rõ thứ tự khóa, phía cần tìm, có nhận bằng không, cần chỉ khóa hay cả giá trị, và hành vi khi không có ánh xạ. Đó là nền tảng để dùng `NavigableMap` đúng với dữ liệu nghiệp vụ.
+When choosing a navigation query, clearly determine the key ordering, the search side, whether equality is accepted, whether only the key or both key and value are needed, and the behavior when no mapping exists. That is the foundation for using `NavigableMap` accurately with your business data.

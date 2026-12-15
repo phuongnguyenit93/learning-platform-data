@@ -1,46 +1,46 @@
-# Đặt `filter`, `map`, `sorted` theo ý nghĩa và chi phí trong Java Stream
+# Ordering `filter`, `map`, and `sorted` by Meaning and Cost in Java Streams
 
-Trong Java Stream, **thứ tự các phép biến đổi là một quyết định về tính đúng đắn trước khi là quyết định tối ưu hiệu năng**. Không có quy tắc luôn đặt `filter → map → sorted` cho mọi bài toán. Hãy xác định điều kiện lọc áp dụng lên dữ liệu gốc hay dữ liệu đã biến đổi, tiêu chí sắp xếp dựa trên giá trị nào, và kết quả cần có thứ tự gì; sau đó mới giảm số phần tử/công việc phải xử lý.
+In Java Streams, **the order of transformation operations is a correctness decision before it is a performance optimization decision**. There is no rule that says always put `filter → map → sorted` for every problem. Determine whether the filter condition applies to the original data or the transformed data, which value the sorting criterion is based on, and what order the output requires; only then reduce the number of elements or amount of work to process.
 
-Các nguyên tắc dưới đây áp dụng cho Stream API từ Java 8 đến Java hiện đại; ví dụ dùng các API tương thích Java 8, không dựa vào hành vi đã lỗi thời.
+The principles below apply to the Stream API from Java 8 through modern Java; the examples use Java 8-compatible APIs and do not rely on deprecated behavior.
 
-## 1. Vai trò và chi phí của ba phép toán
+## 1. Roles and Costs of the Three Operations
 
-| Phép toán | Ý nghĩa | Đặc điểm thực thi | Chi phí thường gặp |
+| Operation | Meaning | Execution Characteristics | Typical Cost |
 | --- | --- | --- | --- |
-| `filter(Predicate<T>)` | Giữ phần tử thỏa điều kiện; không đổi kiểu phần tử. | Trung gian (*intermediate*), lazy, stateless. | Duyệt tối đa `n` phần tử; xấp xỉ `O(n × chi phí predicate)`. |
-| `map(Function<T,R>)` | Biến đổi từng phần tử từ `T` sang `R`, giữ nguyên số phần tử nếu pipeline đi hết. | Trung gian, lazy, stateless. | Xấp xỉ `O(n × chi phí mapper)`; có thể cấp phát đối tượng mới. |
-| `sorted()` / `sorted(comparator)` | Sắp xếp theo thứ tự tự nhiên hoặc `Comparator`. | Trung gian, lazy nhưng **stateful**: cần nắm các phần tử đầu vào trước khi phát ra kết quả đã sắp xếp. | Với `k` phần tử đến bước sort: thường `O(k log k)` thời gian, `O(k)` bộ nhớ đệm; còn phụ thuộc comparator và triển khai. |
+| `filter(Predicate<T>)` | Keeps elements satisfying the condition; does not change element type. | Intermediate, lazy, stateless. | Traverses up to `n` elements; roughly `O(n × predicate cost)`. |
+| `map(Function<T,R>)` | Transforms each element from `T` to `R`, keeping the same element count if the pipeline runs to completion. | Intermediate, lazy, stateless. | Roughly `O(n × mapper cost)`; may allocate new objects. |
+| `sorted()` / `sorted(comparator)` | Sorts by natural order or `Comparator`. | Intermediate, lazy, but **stateful**: needs to see input elements before emitting sorted results. | For `k` elements reaching the sort step: typically `O(k log k)` time, `O(k)` buffer memory; also depends on comparator and implementation. |
 
-`n` là số phần tử đi vào pipeline, `k` là số phần tử còn lại trước `sorted`. Độ phức tạp nêu trên là ước lượng để thiết kế, **không phải lời bảo đảm về thuật toán cụ thể của Java API**. Bước cuối như `collect` cũng có chi phí lưu kết quả.
+`n` is the number of elements entering the pipeline, and `k` is the number of elements remaining before `sorted`. The complexities above are design estimates, **not guarantees about a specific algorithm in the Java API**. The final step, such as `collect`, also has a cost for storing results.
 
-Một pipeline có dạng:
+A pipeline has the form:
 
 ~~~text
-nguồn dữ liệu → filter/map/sorted (0 hoặc nhiều bước) → terminal operation
+data source → filter/map/sorted (0 or more steps) → terminal operation
 ~~~
 
-Các bước trung gian **chưa chạy** khi chỉ khai báo. Khi có terminal operation như `collect`, `count` hoặc `forEach`, Stream mới được tiêu thụ. Với chuỗi các bước stateless, Java thường xử lý từng phần tử xuyên qua các bước thay vì tạo danh sách trung gian ở mỗi bước. `sorted` tạo điểm chặn cần giữ dữ liệu để sắp xếp. Stream sau khi tiêu thụ không dùng lại được; muốn chạy pipeline khác, tạo stream mới từ nguồn.
+Intermediate steps **do not run** when merely declared. When a terminal operation such as `collect`, `count`, or `forEach` is invoked, the Stream is consumed. For a chain of stateless steps, Java typically processes each element through all steps rather than creating an intermediate list at every step. `sorted` introduces a barrier that must buffer data to sort it. Once consumed, a Stream cannot be reused; to run another pipeline, create a new stream from the source.
 
-## 2. Chọn thứ tự dựa trên ý nghĩa
+## 2. Choosing Order Based on Meaning
 
-### Trường hợp A — Điều kiện lọc thuộc về dữ liệu gốc: `filter` trước `map`
+### Case A — Filter Condition Belongs to Original Data: `filter` Before `map`
 
-Ví dụ yêu cầu: “Chỉ lấy số chẵn, đổi chúng thành trị tuyệt đối, rồi xếp tăng dần”.
+Example requirement: "Take only even numbers, convert them to their absolute values, then sort in ascending order."
 
 ~~~java
 List<Integer> result = numbers.stream()
-    .filter(n -> n % 2 == 0)  // điều kiện trên số gốc
-    .map(Math::abs)           // chỉ biến đổi số còn lại
+    .filter(n -> n % 2 == 0)  // condition on original numbers
+    .map(Math::abs)           // only transform remaining numbers
     .sorted()
     .collect(Collectors.toList());
 ~~~
 
-Đặt `filter` sớm giúp tránh chạy `map` trên phần tử bị bỏ. Đây cũng là cách đọc đúng yêu cầu: **lọc số chẵn của dữ liệu đầu vào**, rồi biến đổi. Nếu mapper nặng hoặc cấp phát đối tượng, phần tiết kiệm càng đáng kể.
+Placing `filter` early avoids running `map` on discarded elements. This also reads accurately according to the requirement: **filter even numbers from the input data**, then transform them. If the mapper is expensive or allocates objects, the savings are even more significant.
 
-### Trường hợp B — Điều kiện lọc thuộc về giá trị sau biến đổi: `map` trước `filter`
+### Case B — Filter Condition Belongs to Transformed Values: `map` Before `filter`
 
-Ví dụ yêu cầu: “Chuẩn hóa chuỗi bằng `trim()`, rồi bỏ các tên rỗng và sắp xếp”.
+Example requirement: "Normalize strings with `trim()`, then drop empty names and sort."
 
 ~~~java
 List<String> names = rawNames.stream()
@@ -50,41 +50,41 @@ List<String> names = rawNames.stream()
     .collect(Collectors.toList());
 ~~~
 
-Nếu lọc chuỗi rỗng **trước** bước chuẩn hóa, chuỗi chỉ gồm dấu cách (`"   "`) vẫn vượt qua kiểm tra `isEmpty()` và thành chuỗi rỗng sau `trim()`. Như vậy hai thứ tự cho kết quả khác nhau. Với Java 11+ có thể chọn `String::strip` khi cần xử lý khoảng trắng Unicode; `trim()` vẫn là API hợp lệ và có ý nghĩa trong ví dụ tương thích Java 8.
+If empty strings were filtered **before** normalization, a whitespace-only string (`"   "`) would pass the `isEmpty()` check and become an empty string after `trim()`. Thus, the two orderings produce different results. In Java 11+, you can choose `String::strip` when Unicode whitespace handling is needed; `trim()` remains a valid and meaningful API in Java 8-compatible examples.
 
-### Trường hợp C — Sắp xếp theo dữ liệu gốc hay dữ liệu đã biến đổi?
+### Case C — Sort by Original Data or Transformed Data?
 
 ~~~java
-// Sắp xếp số gốc rồi lấy trị tuyệt đối:
+// Sort original numbers then take absolute value:
 numbers.stream().sorted().map(Math::abs)
 
-// Lấy trị tuyệt đối rồi sắp xếp theo trị tuyệt đối:
+// Take absolute value then sort by absolute value:
 numbers.stream().map(Math::abs).sorted()
 ~~~
 
-Hai pipeline có thể cho **thứ tự kết quả khác nhau**. Không được chuyển `map` qua `sorted` chỉ vì muốn tối ưu. Với phép biến đổi không bảo toàn thứ tự (ví dụ `abs`, đổi đơn vị có làm tròn, lấy độ dài chuỗi), vị trí `sorted` quyết định “đang sắp xếp theo tiêu chí nào”.
+The two pipelines can produce **different result orders**. Do not move `map` past `sorted` just to optimize. For transformations that do not preserve order (such as `abs`, unit conversions with rounding, or taking string lengths), the position of `sorted` determines "what criterion we are sorting by."
 
-Với đối tượng nghiệp vụ, `sorted(Comparator.comparingInt(...))` thể hiện tiêu chí rõ hơn. Nếu muốn sắp xếp theo thuộc tính của đối tượng gốc, có thể lọc rồi sắp xếp đối tượng trước khi trích xuất trường; nếu muốn sắp xếp theo giá trị được tạo ra bởi `map`, cần đặt sort sau phép biến đổi đó. Luôn kiểm tra kiểu phần tử tại điểm gọi `sorted`.
+For business objects, `sorted(Comparator.comparingInt(...))` expresses the criterion more clearly. If you want to sort by a property of the original object, you can filter and sort the objects before extracting a field; if you want to sort by the value produced by `map`, you must place the sort after that transformation. Always check the element type at the point where `sorted` is called.
 
-### Trường hợp D — `filter` và `sorted`
+### Case D — `filter` and `sorted`
 
-Khi predicate chỉ phụ thuộc từng phần tử, comparator và predicate không có side effect, và yêu cầu cuối là sắp xếp **các phần tử được giữ lại theo cùng comparator**, thường nên:
+When the predicate depends only on each individual element, neither the comparator nor the predicate has side effects, and the final requirement is to sort **the retained elements by the same comparator**, you should generally prefer:
 
 ~~~java
 stream.filter(predicate).sorted(comparator)
 ~~~
 
-thay vì:
+instead of:
 
 ~~~java
 stream.sorted(comparator).filter(predicate)
 ~~~
 
-Lọc sớm làm `k` nhỏ hơn trước bước sort. Chẳng hạn 100.000 phần tử, chỉ 2.000 phần tử hợp lệ: sort 2.000 phần tử thường rẻ hơn sort 100.000 phần tử. Tuy nhiên, khi có `limit`/`skip`, phụ thuộc thứ tự, comparator xử lý giá trị khác nhau, hoặc các hàm có side effect, **không được tự ý hoán đổi** mà không chứng minh kết quả tương đương.
+Filtering early makes `k` smaller before the sort step. For example, out of 100,000 elements, if only 2,000 are valid, sorting 2,000 elements is typically cheaper than sorting 100,000 elements. However, when `limit`/`skip` is involved, when order dependencies exist, when the comparator treats values differently, or when functions have side effects, **do not swap them arbitrarily** without proving the results are equivalent.
 
-## 3. Ví dụ hoàn chỉnh: cùng dữ liệu, khác thứ tự, khác kết quả
+## 3. Complete Example: Same Data, Different Order, Different Results
 
-Lưu mã sau vào tệp `StreamOrderExample.java`:
+Save the following code to `StreamOrderExample.java`:
 
 ~~~java
 import java.util.Arrays;
@@ -138,14 +138,14 @@ public class StreamOrderExample {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+ (mã cũng dùng được với Java 8):
+Compile and run with JDK 17+ (the code also works with Java 8):
 
 ~~~bash
 javac -encoding UTF-8 StreamOrderExample.java
 java StreamOrderExample
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 cleaned = [An, Lan, Nam, Nga]
@@ -156,50 +156,50 @@ greatest3 = [7, 4, 2]
 first3Sorted = [2, -3, -10]
 ~~~
 
-Giải thích:
+Explanation:
 
-- `cleaned` cần chuẩn hóa trước khi xác định “rỗng”.
-- `evenAbs` chỉ biến đổi các số chẵn của dữ liệu gốc và sau đó mới sắp xếp kết quả.
-- `sortThenAbs` giữ thứ tự theo **số gốc**, còn `absThenSort` sắp xếp theo **trị tuyệt đối**.
-- `greatest3` lấy ba giá trị lớn nhất của toàn bộ đầu vào (với dữ liệu này). `first3Sorted` chỉ lấy ba phần tử **đầu tiên theo encounter order**, rồi sắp xếp ba phần tử đó. Đảo `sorted` và `limit` làm đổi bài toán.
+- `cleaned` needs normalization before checking whether a name is "empty."
+- `evenAbs` transforms only the even numbers from the original data and sorts the results afterward.
+- `sortThenAbs` keeps the order based on the **original numbers**, whereas `absThenSort` sorts by **absolute value**.
+- `greatest3` takes the three largest values across the entire input (for this dataset). `first3Sorted` only takes the **first three elements in encounter order**, and then sorts those three elements. Swapping `sorted` and `limit` changes the problem entirely.
 
-## 4. Cân nhắc chi phí khi xây dựng pipeline
+## 4. Cost Considerations When Building a Pipeline
 
-**Ưu tiên giảm số phần tử trước công việc đắt đỏ khi đúng ngữ nghĩa.** Một predicate rẻ, có khả năng loại nhiều phần tử, nên thường đứng trước mapper nặng hoặc sort. Nếu có nhiều filter độc lập, có thể cân nhắc độ chọn lọc và chi phí mỗi predicate; nhưng đừng đổi thứ tự nếu điều kiện phụ thuộc kết quả bước trước, có thể ném lỗi khác nhau, hoặc yêu cầu nghiệp vụ đòi đúng trình tự.
+**Prefer reducing the element count before expensive work when semantically valid.** A cheap predicate that can eliminate many elements should generally come before a heavy mapper or a sort. If there are multiple independent filters, you can consider the selectivity and cost of each predicate; however, do not reorder them if a condition depends on the previous step's result, could throw different exceptions, or if business requirements mandate a specific order.
 
-**Chỉ sort khi cần thứ tự.** `filter` và `map` thông thường không cần giữ tất cả phần tử trong bộ đệm; `sorted` thì cần. Nếu chỉ cần tổng/đếm/kiểm tra tồn tại, thường không cần `sorted` trước `sum`, `count`, `anyMatch`. Đừng thêm sort chỉ để kết quả “trông đẹp” khi không có yêu cầu thứ tự.
+**Only sort when order is needed.** `filter` and `map` normally do not need to buffer all elements; `sorted` does. If you only need a sum, count, or existence check, you usually do not need `sorted` before `sum`, `count`, or `anyMatch`. Do not add a sort just to make intermediate results "look nice" when no ordering is required.
 
-**Đừng nhầm “top K” với sort rẻ.** `sorted(comparator).limit(k)` biểu đạt đúng việc lấy K phần tử đứng đầu **sau khi sắp xếp**; cách triển khai thông thường vẫn cần xử lý dữ liệu để sort. Với dữ liệu rất lớn và K nhỏ, thuật toán dùng hàng đợi ưu tiên kích thước K có thể giảm chi phí xuống khoảng `O(n log K)` và bộ nhớ `O(K)`, nhưng đó là thiết kế thuật toán khác, cần chứng minh kết quả và đo đạc. `limit(k).sorted()` không tương đương vì nó chỉ sắp xếp tiền tố K phần tử đầu vào.
+**Do not confuse "top K" with a cheap sort.** `sorted(comparator).limit(k)` accurately expresses taking the top K elements **after sorting**; typical implementations still need to process the data to sort it. For very large datasets and small K, a priority-queue algorithm of size K can reduce cost to roughly `O(n log K)` time and `O(K)` memory, though that is a different algorithmic design that requires proving equivalence and benchmarking. `limit(k).sorted()` is not equivalent because it only sorts the prefix of the first K input elements.
 
-**Chú ý chi phí Comparator.** Với `sorted(Comparator.comparingInt(Item::getScore))`, comparator có thể được gọi nhiều lần. Tránh tính toán phức tạp, truy vấn I/O hoặc thay đổi trạng thái bên trong comparator. Nếu khóa sort rất đắt để tính, có thể tính một lần thành cấu trúc chứa phần tử và khóa rồi sắp xếp cấu trúc đó. Viết comparator đúng hợp đồng so sánh; không dùng phép trừ `a - b` để so sánh số nguyên vì có nguy cơ tràn số: dùng `Integer.compare(a, b)` hoặc `Comparator.comparingInt(...)`.
+**Watch Comparator cost.** With `sorted(Comparator.comparingInt(Item::getScore))`, the comparator may be invoked many times. Avoid complex computations, I/O queries, or state mutations inside the comparator. If the sort key is expensive to compute, you can compute it once into a structure holding the element and key, then sort that structure. Write comparators conforming to the comparison contract; do not use subtraction `a - b` to compare integers because of overflow risk: use `Integer.compare(a, b)` or `Comparator.comparingInt(...)`.
 
-**Kiểm soát bộ nhớ và tính hữu hạn.** Sort trên tập phần tử khổng lồ gây áp lực bộ nhớ; với stream vô hạn, yêu cầu sắp xếp toàn bộ trước khi xuất kết quả không thể hoàn tất. Đảm bảo nguồn có giới hạn hoặc giới hạn dữ liệu **theo đúng ngữ nghĩa** trước khi sort.
+**Control memory and finiteness.** Sorting huge element sets puts pressure on memory; on infinite streams, requesting a full sort before emitting results cannot complete. Ensure the source is bounded or limit the data **with the right semantics** before sorting.
 
-**Không tự động chuyển sang parallel stream.** `sorted` là bước stateful gây đồng bộ/đệm đáng kể trong pipeline song song; nguồn nhỏ, mapper nhẹ hoặc comparator đắt có thể khiến `parallelStream()` chậm hơn. Chỉ áp dụng sau khi đo bằng dữ liệu đại diện; tối ưu hóa theo số liệu, không theo số dòng code.
+**Do not switch to a parallel stream automatically.** `sorted` is a stateful step that introduces significant synchronization/buffering in parallel pipelines; small sources, lightweight mappers, or expensive comparators can make `parallelStream()` slower. Only apply it after measuring on representative data; optimize by numbers, not by lines of code.
 
-## 5. Các lỗi dễ gặp và cách tránh
+## 5. Common Mistakes and How to Avoid Them
 
-1. **Đặt `filter` trước khi tạo ra trường cần lọc.** Hỏi predicate đang nói về phần tử gốc hay phần tử sau `map`; với chuẩn hóa, chuyển kiểu hoặc tính điểm, đáp án có thể là “map trước”.
-2. **Tự ý chuyển `sorted` qua `map`.** Chỉ hợp lệ khi có thể chứng minh tiêu chí và thứ tự kết quả không đổi. Ví dụ `Math::abs` cho thấy điều ngược lại.
-3. **Cho rằng `sorted` giống `filter`/`map` về bộ nhớ.** `sorted` là stateful và có thể đệm toàn bộ dữ liệu; chi phí đáng kể nhất thường nằm ở đây.
-4. **Đổi `sorted` với `limit`/`skip` mà không xem lại yêu cầu.** “Lấy K lớn nhất” khác “lấy K đầu tiên rồi sắp xếp”. Nguồn `List` có encounter order; nhiều nguồn như `HashSet` không có thứ tự duyệt bảo đảm.
-5. **Cho rằng kết quả đã `sorted` thì `forEach` luôn in theo thứ tự.** Đặc biệt với parallel stream, `forEach` không bảo đảm thứ tự; nếu cần thứ tự quan sát được, dùng `forEachOrdered` hoặc gom kết quả vào danh sách có thứ tự.
-6. **Sử dụng `sorted()` cho kiểu không có natural ordering, hoặc comparator không xử lý null.** Các phần tử phải so sánh được bằng `Comparable` hoặc cần `Comparator` phù hợp; với null, cân nhắc `Comparator.nullsFirst`/`nullsLast` theo nghiệp vụ.
-7. **Dựa vào side effect trong `filter`, `map`, comparator hoặc `peek`.** Stream có thể tối ưu bỏ một số lần gọi, hoặc chạy trên các thread khác nhau; hàm xử lý nên non-interfering và stateless, không sửa nguồn đang duyệt.
-8. **Nhầm hai API gom danh sách.** `collect(Collectors.toList())` tương thích Java 8 nhưng không bảo đảm danh sách trả về có thể sửa được; `Stream.toList()` (Java 16+) trả danh sách không sửa được. Lựa chọn theo môi trường và hợp đồng kết quả, không thay máy móc.
+1. **Placing `filter` before creating the field needed for filtering.** Ask whether the predicate speaks about the original element or the post-`map` element; for normalization, type conversion, or computed scores, the answer may be "`map` first."
+2. **Arbitrarily moving `sorted` past `map`.** Only valid when you can prove the criterion and result order do not change. The `Math::abs` example demonstrates the opposite.
+3. **Assuming `sorted` has the same memory profile as `filter`/`map`.** `sorted` is stateful and may buffer all data; the most significant cost often lies here.
+4. **Swapping `sorted` with `limit`/`skip` without reviewing requirements.** "Take the K largest" differs from "take the first K and then sort them." A `List` source has encounter order; many sources like `HashSet` have no guaranteed traversal order.
+5. **Assuming `sorted` output makes `forEach` always print in order.** Especially with parallel streams, `forEach` does not guarantee order; if observable order is needed, use `forEachOrdered` or collect results into an ordered list.
+6. **Using `sorted()` on a type without natural ordering, or a comparator that does not handle null.** Elements must be comparable via `Comparable` or require an appropriate `Comparator`; for nulls, consider `Comparator.nullsFirst`/`nullsLast` according to business rules.
+7. **Relying on side effects inside `filter`, `map`, comparator, or `peek`.** Streams may optimize away some calls or run across different threads; processing functions should be non-interfering and stateless, never modifying the traversed source.
+8. **Confusing the two list-collecting APIs.** `collect(Collectors.toList())` is Java 8-compatible but does not guarantee the returned list is modifiable; `Stream.toList()` (Java 16+) returns an unmodifiable list. Choose according to environment and output contract rather than substituting mechanically.
 
-## 6. Checklist chọn thứ tự trong thực tế
+## 6. Practical Checklist for Choosing Order
 
-1. Viết rõ **điều kiện chọn** (trên dữ liệu gốc hay sau chuyển đổi), **giá trị cần tạo**, **khóa cần sort**, và có cần giữ encounter order không.
-2. Vẽ luồng dữ liệu theo kiểu phần tử: `Stream<T>` → (lọc `T`) → `Stream<T>` → (map thành `R`) → `Stream<R>` → (sort theo `R`).
-3. Chỉ đẩy filter lên trước mapper/sort nếu predicate còn đúng trên kiểu và giá trị ở vị trí mới.
-4. Chỉ đẩy sort trước/sau map nếu tiêu chí sắp xếp vẫn đúng; xem riêng các trường hợp có `limit`, `skip` và các giá trị bằng nhau.
-5. Ước lượng số phần tử vào mỗi bước, chi phí của predicate/mapper/comparator, nhu cầu bộ nhớ; bỏ sort nếu terminal không cần thứ tự.
-6. Kiểm tra với dữ liệu biên: danh sách rỗng, trùng khóa, số âm, null (nếu được phép), nguồn không có encounter order, số lượng rất lớn. Khi hiệu năng quan trọng, đo trên dữ liệu thực tế.
+1. Clearly write down the **selection condition** (on original data or after transformation), **value to produce**, **sort key**, and whether encounter order must be preserved.
+2. Trace the data flow by element type: `Stream<T>` → (filter `T`) → `Stream<T>` → (map to `R`) → `Stream<R>` → (sort by `R`).
+3. Only move `filter` before mapper/sort if the predicate remains valid on the type and values at the new position.
+4. Only move `sorted` before/after `map` if the sorting criterion remains valid; inspect cases involving `limit`, `skip`, and equal values separately.
+5. Estimate the number of elements entering each step, the cost of predicate/mapper/comparator, and memory needs; omit `sorted` if the terminal does not need order.
+6. Test with boundary data: empty lists, duplicate keys, negative numbers, nulls (if permitted), sources without encounter order, and very large counts. When performance matters, benchmark on real data.
 
-**Nguyên tắc cần nhớ:** Đặt phép toán theo **ngữ nghĩa của dữ liệu và kết quả**; khi nhiều cách là tương đương, ưu tiên lọc sớm trước biến đổi/sắp xếp tốn kém. `sorted` là điểm cần chú ý nhất về chi phí và bộ nhớ.
+**Key rule to remember:** Place operations according to **the semantics of the data and output**; when multiple orderings are equivalent, prefer filtering early before expensive transformations or sorting. `sorted` is the step requiring the most attention for cost and memory.
 
-## Tài liệu chuẩn để đối chiếu
+## Official Reference Documentation
 
 - [Java Stream API — `filter`, `map`, `sorted`, `limit`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
 - [Java `java.util.stream` — pipeline, laziness, stateless/stateful, ordering, side effects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)

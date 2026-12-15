@@ -1,213 +1,213 @@
-# Kết hợp KEM với giao thức có xác thực và mã hóa đối xứng theo thiết kế đã đánh giá
+# Combining KEM with Authenticated Protocols and Evaluated Symmetric Encryption
 
-Key Encapsulation Mechanism (KEM) tạo shared secret giữa bên gửi và bên nhận, nhưng KEM tự nó không xác thực danh tính người gửi. Khi kết hợp KEM với mã hóa đối xứng, ứng dụng còn phải xác định ai được phép tạo thông điệp, public key của bên nhận có đáng tin cậy hay không, dữ liệu có bị sửa đổi hoặc phát lại hay không và hai bên có đang dùng cùng một phiên bản giao thức hay không.
+A Key Encapsulation Mechanism (KEM) establishes a shared secret between sender and recipient, but KEM itself does not authenticate the sender's identity. When combining KEM with symmetric encryption, the application must also determine who is permitted to create messages, whether the recipient's public key is trustworthy, whether data has been modified or replayed, and whether both parties are using the same protocol version.
 
-Một thiết kế an toàn cần kết hợp đúng các vai trò: xác thực public key và danh tính, KEM để thiết lập secret, KDF để dẫn xuất khóa theo ngữ cảnh, AEAD để bảo vệ dữ liệu, cùng cơ chế quản lý phiên và chống replay. Trong thực tế, nên ưu tiên giao thức chuẩn đã được đánh giá như TLS 1.3 hoặc HPKE với chế độ xác thực phù hợp thay vì tự ghép các primitive thành một giao thức mới.
+A secure design properly combines distinct responsibilities: authenticating public keys and identities, using KEM to establish the secret, using a KDF to derive context-bound keys, and using AEAD to protect data, alongside session management and replay protection. In practice, prefer evaluated standard protocols such as TLS 1.3 or HPKE with an appropriate authentication mode instead of composing primitives into a custom protocol.
 
-Bài viết tập trung vào Java 21, API `javax.crypto.KEM`, chữ ký số, AEAD và cách lựa chọn giao thức. Các ví dụ minh họa nguyên tắc liên kết thông điệp; chúng không thay thế một giao thức hoàn chỉnh đã được kiểm định.
+This article focuses on Java 21, the `javax.crypto.KEM` API, digital signatures, AEAD, and protocol selection. The examples illustrate message-binding principles; they do not replace a complete, audited protocol.
 
-## 1. Vì sao KEM cần được kết hợp với xác thực?
+## 1. Why Must KEM Be Combined with Authentication?
 
-KEM cho phép bên gửi sử dụng public key của bên nhận để tạo shared secret và encapsulation message. Bên nhận dùng private key tương ứng để khôi phục secret. Người quan sát mạng không thể tính secret chỉ từ public key và encapsulation message nếu thuật toán và khóa an toàn.
+KEM allows a sender to use the recipient's public key to generate a shared secret and an encapsulation message. The recipient uses the corresponding private key to recover the secret. A network observer cannot compute the secret solely from the public key and encapsulation message if the algorithm and keys are secure.
 
-Tuy nhiên, public key của bên nhận thường là dữ liệu công khai. Bất kỳ ai có public key đó cũng có thể tạo encapsulation mới và mã hóa một thông điệp cho bên nhận. Vì vậy, việc bên nhận giải mã thành công không tự chứng minh ai đã gửi thông điệp.
+However, the recipient's public key is typically public information. Anyone holding that public key can create a new encapsulation and encrypt a message to the recipient. Thus, the recipient decrypting successfully does not by itself prove who sent the message.
 
-Ví dụ, nếu ứng dụng chỉ thực hiện KEM rồi dùng AES-GCM:
+For example, if an application only performs KEM followed by AES-GCM:
 
-1. Alice lấy public key của Bob.
-2. Alice encapsulate để tạo shared secret.
-3. Alice dùng secret làm khóa AES-GCM và mã hóa dữ liệu.
-4. Bob decapsulate bằng private key và giải mã thành công.
+1. Alice fetches Bob's public key.
+2. Alice encapsulates to create a shared secret.
+3. Alice uses the secret as an AES-GCM key and encrypts the data.
+4. Bob decapsulates with his private key and decrypts successfully.
 
-Quy trình này bảo vệ bí mật và tính toàn vẹn của ciphertext đối với người không có secret. Nhưng Mallory cũng có thể lấy public key của Bob, tự encapsulate, tự tạo secret của mình và gửi một ciphertext hợp lệ cho Bob. Bob có thể decapsulate và giải mã thông điệp do Mallory tạo. AEAD xác nhận thông điệp được tạo bởi người biết khóa của phiên đó; vì bất kỳ ai có public key của Bob đều có thể tạo một phiên KEM mới, điều này không xác định danh tính người gửi.
+This workflow protects the confidentiality and integrity of the ciphertext against anyone lacking the secret. However, Mallory can also grab Bob's public key, encapsulate herself, create her own secret, and send a valid ciphertext to Bob. Bob can decapsulate and decrypt the message created by Mallory. AEAD confirms the message was created by someone who knows that session's key; because anyone with Bob's public key can initiate a new KEM session, this does not identify the sender.
 
-Do đó cần phân biệt:
+Therefore, distinguish the following properties:
 
-- **Confidentiality:** chỉ bên có khóa phù hợp mới đọc được dữ liệu.
-- **Integrity:** phát hiện dữ liệu bị thay đổi.
-- **Sender authentication:** xác định thông điệp được tạo bởi bên sở hữu khóa xác thực đã được tin cậy.
-- **Recipient public-key authentication:** bảo đảm bên gửi đang dùng đúng public key của người nhận.
-- **Replay protection:** ngăn thông điệp hợp lệ cũ bị gửi lại để kích hoạt tác dụng phụ lần nữa.
+- **Confidentiality:** only the party with the matching key can read the data.
+- **Integrity:** detects whether data has been altered.
+- **Sender authentication:** verifies the message was created by a party holding a trusted authentication key.
+- **Recipient public-key authentication:** ensures the sender is using the intended recipient's genuine public key.
+- **Replay protection:** prevents an old valid message from being re-sent to trigger side effects again.
 
-Một thiết kế chỉ có KEM và AEAD không tự cung cấp tất cả các thuộc tính này.
+A design containing only KEM and AEAD does not automatically provide all of these properties.
 
-## 2. Vai trò của từng thành phần trong giao thức mật mã lai
+## 2. Role of Each Component in a Hybrid Cryptography Protocol
 
-Một giao thức KEM kết hợp xác thực và mã hóa đối xứng thường cần các thành phần sau:
+A KEM protocol combining authentication and symmetric encryption typically requires the following components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Xác thực public key | Bảo đảm public key của bên nhận thuộc đúng danh tính hoặc dịch vụ mong muốn |
-| KEM | Thiết lập shared secret mà không truyền secret trực tiếp |
-| KDF | Dẫn xuất khóa theo phiên, vai trò và mục đích sử dụng |
-| AEAD | Mã hóa payload và xác thực ciphertext cùng associated data |
-| Chữ ký số hoặc chế độ KEM xác thực | Xác thực người gửi theo mô hình khóa đã tin cậy |
-| Transcript/context binding | Liên kết thuật toán, vai trò, định danh khóa và dữ liệu phiên vào cùng một ngữ cảnh |
-| Replay protection | Phát hiện thông điệp trùng lặp hoặc hết hạn |
-| Key lifecycle | Quản lý tạo, phân phối, lưu trữ, rotation và thu hồi khóa |
+| Public key authentication | Ensures the recipient's public key belongs to the intended identity or service |
+| KEM | Establishes a shared secret without transmitting the secret directly |
+| KDF | Derives keys per session, role, and intended usage |
+| AEAD | Encrypts the payload and authenticates ciphertext alongside associated data |
+| Digital signature or authenticated KEM mode | Authenticates the sender under a trusted key model |
+| Transcript/context binding | Binds algorithms, roles, key identifiers, and session data into one context |
+| Replay protection | Detects duplicate or expired messages |
+| Key lifecycle | Manages generation, distribution, storage, rotation, and revocation |
 
-Luồng tổng quát:
+High-level flow:
 
 ~~~text
-Bên gửi                                             Bên nhận
---------                                            --------
-Xác minh public key của bên nhận
+Sender                                              Recipient
+------                                              ---------
+Verify recipient's public key
        |
        v
-Encapsulate bằng KEM
+Encapsulate with KEM
        |
        +---- shared secret
        |
        +---- encapsulation message -------------------->
        |                                               |
-Dẫn xuất khóa bằng KDF                                |
+Derive keys with KDF                                   |
        |                                               v
-Mã hóa payload bằng AEAD                         Decapsulate
+Encrypt payload with AEAD                         Decapsulate
        |                                               |
-Tạo chữ ký / chế độ xác thực                           +--> shared secret
+Create signature / auth mode                           +--> shared secret
        |                                               |
-Gửi envelope ---------------------------------------->|
+Send envelope ---------------------------------------->|
                                                        v
-                                             Dẫn xuất cùng khóa
+                                              Derive same keys
                                                        |
-                                             Xác minh sender / AEAD
+                                              Verify sender / AEAD
                                                        |
-                                             Kiểm tra replay và context
+                                              Check replay & context
                                                        |
                                                        v
-                                               Chấp nhận payload
+                                                Accept payload
 ~~~
 
-Thứ tự cụ thể phụ thuộc giao thức. Chẳng hạn, chữ ký có thể bao phủ toàn bộ envelope để người nhận xác minh trước khi xử lý payload; HPKE Auth mode tích hợp xác thực sender trong cơ chế KEM. Không tự chọn thứ tự tùy ý nếu đang triển khai một chuẩn.
+The exact order depends on the protocol. For example, a signature may cover the entire envelope so the recipient verifies it before processing the payload; HPKE Auth mode integrates sender authentication into the KEM mechanism. Do not pick an arbitrary ordering when implementing a standard.
 
-## 3. Xác thực public key của bên nhận trước khi encapsulate
+## 3. Authenticating the Recipient's Public Key Before Encapsulating
 
-Bên gửi phải biết public key mà nó sử dụng thực sự thuộc về bên nhận dự kiến. Nếu kẻ tấn công thay public key của Bob bằng key của Mallory, Alice có thể encapsulate và mã hóa dữ liệu cho Mallory mà vẫn nhận được kết quả kỹ thuật thành công.
+The sender must know that the public key it uses genuinely belongs to the intended recipient. If an attacker replaces Bob's public key with Mallory's key, Alice can encapsulate and encrypt data for Mallory while still seeing a technically successful outcome.
 
-Các cách phân phối và xác thực public key thường gặp:
+Common ways to distribute and authenticate public keys:
 
-- **PKI và chứng thư số:** kiểm tra chuỗi chứng thư, thời hạn, mục đích sử dụng, tên dịch vụ và trạng thái thu hồi theo chính sách.
-- **Key pinning:** đối chiếu public key hoặc fingerprint với giá trị đã được tin cậy qua một kênh độc lập.
-- **Authenticated directory:** lấy public key từ dịch vụ danh bạ có xác thực và kiểm tra tính toàn vẹn.
-- **Cấu hình tin cậy được quản lý:** dùng public key đã được triển khai qua quy trình quản trị khóa có kiểm soát.
+- **PKI and digital certificates:** validate the certificate chain, validity period, key usage, service name, and revocation status per policy.
+- **Key pinning:** compare the public key or fingerprint against a value trusted via an independent channel.
+- **Authenticated directory:** retrieve the public key from an authenticated directory service and verify integrity.
+- **Managed trusted configuration:** use public keys deployed via a controlled key governance process.
 
-Chỉ tải public key từ cùng một kết nối chưa được xác thực rồi dùng nó để bảo vệ dữ liệu không tạo ra xác thực. Kẻ tấn công có thể thay key trong chính kết nối đó.
+Simply downloading a public key over the same unauthenticated connection and using it to protect data does not establish authentication. An attacker can replace the key within that very connection.
 
-Với Java, việc đọc một public key từ certificate hoặc keystore chỉ là bước nạp key. Ứng dụng vẫn cần xác minh certificate chain, hostname hoặc fingerprint theo chính sách trước khi truyền key cho `KEM.newEncapsulator(publicKey)`.
+In Java, reading a public key from a certificate or keystore is only the key-loading step. The application must still verify the certificate chain, hostname, or fingerprint per policy before passing the key to `KEM.newEncapsulator(publicKey)`.
 
-## 4. Xác thực người gửi bằng chữ ký số
+## 4. Sender Authentication via Digital Signatures
 
-Một cách kết hợp KEM với xác thực là để sender ký lên transcript của thông điệp. Bên nhận xác minh chữ ký bằng public key đã được tin cậy của sender.
+One way to combine KEM with authentication is for the sender to sign the message transcript. The recipient verifies the signature using the sender's trusted public key.
 
-Chữ ký phải ràng buộc đủ dữ liệu để ngăn việc thay đổi hoặc chuyển thông điệp sang ngữ cảnh khác. Tùy giao thức, transcript thường bao gồm:
+The signature must bind enough data to prevent altering or transplanting the message into another context. Depending on the protocol, the transcript usually includes:
 
-- Protocol identifier và phiên bản.
-- Thuật toán KEM, KDF và AEAD đã chọn.
-- Sender key identifier và recipient key identifier.
+- Protocol identifier and version.
+- Selected KEM, KDF, and AEAD algorithms.
+- Sender key identifier and recipient key identifier.
 - Encapsulation message.
-- Nonce hoặc sequence number.
-- Associated data và metadata quan trọng.
-- Ciphertext hoặc hash được định nghĩa rõ của ciphertext.
+- Nonce or sequence number.
+- Associated data and critical metadata.
+- Ciphertext or a well-defined hash of the ciphertext.
 
-Không ký một chuỗi ghép tùy tiện có thể gây nhập nhằng ranh giới trường. Dùng serialization có định dạng xác định, có length prefix hoặc một encoding chuẩn đã được giao thức quy định. Hai bên phải tạo cùng một transcript byte-for-byte.
+Do not sign an ad-hoc concatenated string that could introduce ambiguous field boundaries. Use deterministic serialization, length prefixes, or a protocol-specified standard encoding. Both parties must construct the exact same byte-for-byte transcript.
 
-Chữ ký cần được xác minh bằng public key sender lấy từ nguồn tin cậy. Một public key không rõ nguồn gốc không xác minh được danh tính, dù phép kiểm tra chữ ký trả về thành công.
+The signature must be verified with a sender public key obtained from a trusted source. A public key of unknown origin cannot verify identity even if the signature check returns true.
 
-### Chữ ký và AEAD có vai trò khác nhau
+### Signatures and AEAD Serve Different Roles
 
-| Cơ chế | Xác nhận điều gì? |
+| Mechanism | What Does It Confirm? |
 |---|---|
-| AEAD tag | Ciphertext và associated data khớp với khóa bí mật của phiên |
-| Chữ ký số | Thông điệp đã ký được tạo bởi bên nắm private signing key tương ứng với public key đã tin cậy |
-| Chứng thư số/PKI | Liên kết public key với danh tính theo chính sách tin cậy |
-| KEM | Hai phía có thể thiết lập cùng shared secret theo key pair và encapsulation |
+| AEAD tag | Ciphertext and associated data match the session's secret key |
+| Digital signature | The signed message was created by the holder of the private signing key matching a trusted public key |
+| Digital certificate/PKI | Binds a public key to an identity according to trust policy |
+| KEM | Two parties can establish the same shared secret given the key pair and encapsulation |
 
-AEAD không thay chữ ký khi cần danh tính sender. Chữ ký cũng không thay AEAD: chữ ký không tự mã hóa payload và không cung cấp cùng cách xác thực dữ liệu đối xứng trong phiên.
+AEAD does not replace signatures when sender identity is required. Nor do signatures replace AEAD: signatures do not encrypt payloads by themselves and do not provide the same symmetric data authentication within a session.
 
-## 5. Liên kết transcript và ngăn lỗi nhầm ngữ cảnh
+## 5. Transcript Binding and Preventing Context Confusion
 
-Một lỗi thiết kế phổ biến là ký hoặc xác thực ciphertext nhưng bỏ sót thông tin cho biết ciphertext thuộc giao thức, người nhận hoặc phiên nào. Điều này có thể tạo cơ hội chuyển thông điệp sang một ngữ cảnh khác.
+A common design mistake is signing or authenticating the ciphertext while omitting information indicating which protocol, recipient, or session the ciphertext belongs to. This can open opportunities to replay or redirect the message into a different context.
 
-Transcript/context binding giúp mọi thành phần liên quan được liên kết:
+Transcript/context binding ensures all relevant components are tied together:
 
-- Protocol name và version.
-- Sender/recipient role.
-- Sender và recipient key identifier.
+- Protocol name and version.
+- Sender/recipient roles.
+- Sender and recipient key identifiers.
 - KEM/KDF/AEAD identifiers.
 - Encapsulation message.
-- Session identifier hoặc sequence number.
-- Nonce và associated data.
-- Các tham số thương lượng ảnh hưởng tới cách giải mã.
+- Session identifier or sequence number.
+- Nonce and associated data.
+- Negotiated parameters affecting decryption.
 
-Với AEAD, những metadata không cần mã hóa nhưng phải được bảo vệ khỏi sửa đổi có thể đặt trong associated data (AAD). Ví dụ: phiên bản envelope, key identifier, loại message hoặc tenant identifier.
+With AEAD, metadata that does not require encryption but must be protected from tampering can be placed in associated data (AAD). Examples include envelope version, key identifier, message type, or tenant identifier.
 
-Nếu dùng chữ ký số, transcript đã ký cũng phải bao phủ các trường quan trọng đó. Chỉ đưa metadata vào AAD bảo vệ nó bằng khóa AEAD của phiên; chữ ký hoặc authenticated mode mới liên kết nó với danh tính sender theo mô hình xác thực đã chọn.
+If using digital signatures, the signed transcript must also cover those critical fields. Putting metadata only in AAD protects it with the session's AEAD key; a signature or authenticated mode is what binds it to the sender's identity under the chosen authentication model.
 
-Không tự thiết kế định dạng transcript nếu giao thức chuẩn đã định nghĩa key schedule và context binding.
+Do not design a custom transcript format if a standard protocol already defines the key schedule and context binding.
 
-## 6. Dùng AEAD để mã hóa dữ liệu sau khi thiết lập khóa
+## 6. Using AEAD to Encrypt Data After Key Establishment
 
-Sau khi KEM tạo shared secret, giao thức dùng KDF hoặc cơ chế dẫn xuất được chuẩn hóa để tạo khóa AEAD. Các thuật toán AEAD phổ biến gồm:
+After KEM produces a shared secret, the protocol uses a KDF or standardized derivation mechanism to generate AEAD keys. Common AEAD algorithms include:
 
 - AES-GCM.
 - ChaCha20-Poly1305.
 
-AEAD cung cấp đồng thời confidentiality và integrity cho payload. Nó cũng cho phép xác thực AAD mà không cần mã hóa phần metadata đó.
+AEAD provides simultaneous confidentiality and integrity for the payload. It also authenticates AAD without encrypting that metadata.
 
-Khi sử dụng AES-GCM:
+When using AES-GCM:
 
-- Nonce phải duy nhất cho mỗi lần mã hóa với cùng một khóa.
-- Không tái sử dụng nonce dưới cùng một khóa.
-- Authentication tag phải được kiểm tra thành công trước khi sử dụng plaintext.
-- Nếu tag không hợp lệ, coi toàn bộ thông điệp là thất bại; không sử dụng plaintext một phần.
-- AAD khi giải mã phải giống chính xác AAD khi mã hóa.
+- The nonce must be unique for every encryption under the same key.
+- Never reuse a nonce under the same key.
+- The authentication tag must verify successfully before using the plaintext.
+- If the tag is invalid, treat the entire message as failed; never consume partial plaintext.
+- The AAD during decryption must be byte-for-byte identical to the AAD during encryption.
 
-Trong giao thức nhiều bản tin, không nên chỉ dùng một khóa và tự tạo nonce ngẫu nhiên mà không có phân tích xác suất va chạm. Hãy theo nonce strategy và key schedule của chuẩn đang dùng, bao gồm sequence number và giới hạn số lần sử dụng khóa.
+In multi-message protocols, avoid using a single key with randomly generated nonces without collision-probability analysis. Follow the nonce strategy and key schedule of the chosen standard, including sequence numbers and key usage limits.
 
-## 7. HPKE: chuẩn kết hợp KEM, KDF và AEAD
+## 7. HPKE: A Standard Combining KEM, KDF, and AEAD
 
-HPKE (Hybrid Public Key Encryption, RFC 9180) định nghĩa một cấu trúc chuẩn kết hợp KEM, KDF và AEAD. HPKE giúp tránh việc mỗi ứng dụng tự phát minh cách kết hợp các primitive.
+HPKE (Hybrid Public Key Encryption, RFC 9180) defines a standard structure combining KEM, KDF, and AEAD. HPKE prevents each application from inventing its own way of composing primitives.
 
-HPKE định nghĩa bốn mode:
+HPKE defines four modes:
 
-| Mode | Thành phần | Mô hình xác thực |
+| Mode | Components | Authentication Model |
 |---|---|---|
-| Base | KEM + KDF + AEAD | Không xác thực danh tính sender |
-| PSK | Base + pre-shared key | Xác thực dựa trên việc biết PSK; không phân biệt sender nếu PSK dùng chung |
-| Auth | KEM với static key của sender + KDF + AEAD | Xác thực sender với điều kiện recipient đã tin cậy public key sender |
-| AuthPSK | Auth + pre-shared key | Kết hợp xác thực bằng sender key và PSK |
+| Base | KEM + KDF + AEAD | No sender identity authentication |
+| PSK | Base + pre-shared key | Authentication based on knowing the PSK; does not distinguish senders if PSK is shared |
+| Auth | KEM with sender's static key + KDF + AEAD | Authenticates sender provided the recipient already trusts the sender's public key |
+| AuthPSK | Auth + pre-shared key | Combines sender key authentication and PSK |
 
-### Chọn mode phù hợp
+### Choosing the Right Mode
 
-- Dùng **Base** khi chỉ cần mã hóa tới public key của recipient và không cần xác thực sender ở lớp HPKE.
-- Dùng **PSK** khi hai phía đã có một secret chia sẻ an toàn và cần kết hợp nó vào thiết lập khóa.
-- Dùng **Auth** khi recipient cần xác thực sender thông qua public key sender đã biết.
-- Dùng **AuthPSK** khi thiết kế cần cả sender key authentication và PSK.
+- Use **Base** when you only need to encrypt to a recipient's public key and do not need sender authentication at the HPKE layer.
+- Use **PSK** when both sides already share a secure secret and need to incorporate it into key establishment.
+- Use **Auth** when the recipient needs to authenticate the sender via a known sender public key.
+- Use **AuthPSK** when the design needs both sender key authentication and a PSK.
 
-Trong Auth mode, sender dùng static private key của mình cùng public key recipient để tạo encapsulation. Recipient cần public key sender đáng tin cậy để decapsulate theo cùng chế độ. Điều này xác thực sender với recipient; nó không tự động chứng minh cho sender rằng recipient là đúng danh tính. Sender vẫn cần xác minh public key recipient trước khi dùng.
+In Auth mode, the sender uses its own static private key along with the recipient's public key to create the encapsulation. The recipient needs the sender's trusted public key to decapsulate in the same mode. This authenticates the sender to the recipient; it does not automatically prove to the sender that the recipient has the right identity. The sender must still verify the recipient's public key before use.
 
-PSK mode chỉ chứng minh bên tham gia biết PSK. Nếu cùng một PSK được chia sẻ cho nhiều client, việc xác thực bằng PSK không cho biết client cụ thể nào đã tạo thông điệp.
+PSK mode only proves a participant knows the PSK. If the same PSK is shared among multiple clients, PSK authentication does not identify which specific client created the message.
 
-### HPKE không giải quyết mọi chính sách ứng dụng
+### HPKE Does Not Solve Every Application Policy
 
-HPKE cung cấp cơ chế mã hóa và xác thực theo mode đã chọn, nhưng ứng dụng vẫn phải quản lý:
+HPKE provides encryption and authentication mechanisms per the selected mode, yet the application must still manage:
 
-- Phân phối và xác minh public key.
-- Danh tính và quyền truy cập của sender.
-- Key identifier, rotation và thu hồi.
-- Replay protection, sequence number hoặc message expiry.
-- Cách xử lý lỗi, retry và tác dụng phụ nghiệp vụ.
-- Serialization và framing của thông điệp trong giao thức ứng dụng.
+- Distribution and verification of public keys.
+- Sender identity and authorization.
+- Key identifiers, rotation, and revocation.
+- Replay protection, sequence numbers, or message expiry.
+- Error handling, retries, and business side effects.
+- Serialization and framing of messages in the application protocol.
 
-HPKE không phải một giao thức đăng nhập, không thay thế PKI và không tự cung cấp chính sách chống replay cho mọi ứng dụng.
+HPKE is not a login protocol, does not replace PKI, and does not automatically supply a replay-protection policy for every application.
 
-## 8. TLS 1.3 cho kết nối client-server có xác thực
+## 8. TLS 1.3 for Authenticated Client-Server Connections
 
-Nếu mục tiêu là bảo vệ một kết nối mạng tương tác giữa client và server, TLS 1.3 thường là lựa chọn phù hợp hơn tự ghép KEM, chữ ký và AEAD.
+If the goal is to protect an interactive network connection between client and server, TLS 1.3 is usually a better choice than assembling KEM, signatures, and AEAD manually.
 
-TLS 1.3 cung cấp handshake để thương lượng key material và bảo vệ record bằng AEAD; khi dùng certificate-based authentication, handshake xác thực server bằng certificate và chữ ký. Nếu cần xác thực client, có thể cấu hình mutual TLS (mTLS) với client certificate. TLS 1.3 cũng có các chế độ dựa trên PSK theo RFC 8446.
+TLS 1.3 provides a handshake to negotiate key material and protects records with AEAD; when using certificate-based authentication, the handshake authenticates the server via certificate and signature. If client authentication is needed, mutual TLS (mTLS) can be configured with client certificates. TLS 1.3 also offers PSK-based modes per RFC 8446.
 
-Java 21 hỗ trợ TLS thông qua JSSE, `SSLContext`, `SSLSocket` và `SSLEngine`. Ví dụ khởi tạo client context:
+Java 21 supports TLS via JSSE, `SSLContext`, `SSLSocket`, and `SSLEngine`. Example initializing a client context:
 
 ```java
 import javax.net.ssl.SSLContext;
@@ -216,29 +216,29 @@ SSLContext context = SSLContext.getInstance("TLS");
 context.init(keyManagers, trustManagers, null);
 ```
 
-Trong ứng dụng thực tế, `keyManagers` và `trustManagers` cần được cấu hình từ key material và trust anchors đã được quản lý. Không dùng trust manager chấp nhận mọi certificate trong production.
+In real applications, `keyManagers` and `trustManagers` must be configured from managed key material and trust anchors. Never use a trust manager that accepts all certificates in production.
 
-TLS 1.3 trong JSSE quản lý handshake, xác thực và mã hóa record. Nó không yêu cầu ứng dụng tự gọi `javax.crypto.KEM` để tạo khóa phiên. Key exchange cốt lõi của TLS 1.3 theo RFC 8446 sử dụng (EC)DHE hoặc PSK modes; không nên nhầm API KEM của Java 21 với việc TLS 1.3 mặc định đã sử dụng KEM. Hỗ trợ thuật toán mở rộng hoặc hybrid key exchange phụ thuộc phiên bản giao thức, provider và cấu hình triển khai.
+TLS 1.3 in JSSE manages the handshake, authentication, and record encryption. It does not require applications to call `javax.crypto.KEM` manually to create session keys. Core TLS 1.3 key exchange per RFC 8446 uses (EC)DHE or PSK modes; do not confuse Java 21's KEM API with TLS 1.3 using KEM by default. Support for extended algorithms or hybrid key exchange depends on protocol version, providers, and deployment configuration.
 
-Dùng TLS 1.3 khi cần bảo vệ luồng kết nối client-server. Dùng HPKE khi cần mã hóa thông điệp tới public key của recipient mà không nhất thiết phải duy trì kết nối tương tác.
+Use TLS 1.3 when protecting a client-server connection stream. Use HPKE when encrypting messages to a recipient's public key without necessarily maintaining an interactive connection.
 
-## 9. Ví dụ Java 21: ràng buộc chữ ký sender với envelope KEM + AES-GCM
+## 9. Java 21 Example: Binding a Sender Signature to a KEM + AES-GCM Envelope
 
-Ví dụ sau minh họa nguyên tắc liên kết chữ ký với một envelope đã mã hóa. Bên gửi:
+The following example illustrates the principle of binding a signature to an encrypted envelope. The sender:
 
-1. Dùng public key recipient đã được xác thực để encapsulate bằng DHKEM.
-2. Dùng khóa AES sinh ra để mã hóa payload bằng AES-GCM.
-3. Tạo transcript xác định từ protocol version, key identifiers, KEM message, nonce và ciphertext.
-4. Ký transcript bằng Ed25519.
+1. Uses the recipient's authenticated public key to encapsulate with DHKEM.
+2. Uses the generated AES key to encrypt the payload with AES-GCM.
+3. Builds a deterministic transcript from protocol version, key identifiers, KEM message, nonce, and ciphertext.
+4. Signs the transcript using Ed25519.
 
-Bên nhận:
+The recipient:
 
-1. Kiểm tra sender key identifier và recipient key identifier.
-2. Xác minh chữ ký bằng public signing key sender đã được tin cậy.
-3. Decapsulate bằng private key recipient.
-4. Xác thực AAD và giải mã AES-GCM.
+1. Checks the sender key identifier and recipient key identifier.
+2. Verifies the signature using the sender's trusted public signing key.
+3. Decapsulates using the recipient's private key.
+4. Authenticates AAD and decrypts AES-GCM.
 
-Đoạn mã là ví dụ học tập về binding giữa các primitive, không phải định dạng giao thức được chuẩn hóa. Ứng dụng production nên dùng HPKE Auth hoặc giao thức đã được đánh giá thay vì triển khai envelope riêng.
+This code is an educational example of binding between primitives, not a standardized protocol format. Production applications should use HPKE Auth or an evaluated protocol instead of deploying a custom envelope.
 
 ```java
 import javax.crypto.Cipher;
@@ -393,7 +393,7 @@ public class AuthenticatedKemEnvelope {
         );
         cipher.updateAAD(header);
 
-        // doFinal chỉ trả plaintext khi AEAD authentication thành công.
+        // doFinal only returns plaintext when AEAD authentication succeeds.
         return cipher.doFinal(envelope.ciphertext());
     }
 
@@ -443,113 +443,113 @@ public class AuthenticatedKemEnvelope {
 }
 ```
 
-Điều kiện tin cậy quan trọng của ví dụ:
+Key trust preconditions of the example:
 
-- `trustedRecipientKemPublicKey` phải được xác minh trước khi sender gọi `seal`.
-- `trustedSenderSigningPublicKey` phải được liên kết với sender identity qua PKI, pinning hoặc trust store đã quản lý.
-- Key identifier phải được tra cứu và kiểm tra theo chính sách, không chỉ so sánh một chuỗi do message tự khai báo.
-- Sender signature bao phủ header, encapsulation, nonce và ciphertext; AAD của AES-GCM là header tương tự.
-- Nếu tag GCM không hợp lệ, `doFinal` ném lỗi xác thực và plaintext không được chấp nhận.
+- `trustedRecipientKemPublicKey` must be verified before the sender calls `seal`.
+- `trustedSenderSigningPublicKey` must be bound to the sender identity via PKI, pinning, or a managed trust store.
+- Key identifiers must be looked up and checked against policy, not merely compared against a self-declared string from the message.
+- The sender signature covers the header, encapsulation, nonce, and ciphertext; AES-GCM's AAD is the same header.
+- If the GCM tag is invalid, `doFinal` throws an authentication error and plaintext is rejected.
 
-Ví dụ chưa triển khai replay cache, message expiry, key rotation, mutual authentication, canonical wire framing hoàn chỉnh hoặc key confirmation cho sender. Các phần đó phải được định nghĩa bởi giao thức. Không dùng đoạn mã này như giao thức production chỉ vì các primitive riêng lẻ là API chuẩn.
+The example does not yet implement a replay cache, message expiry, key rotation, mutual authentication, complete canonical wire framing, or key confirmation for the sender. Those parts must be defined by the protocol. Do not use this snippet as a production protocol merely because the individual primitives are standard APIs.
 
-## 10. Key confirmation và xác thực hai chiều
+## 10. Key Confirmation and Mutual Authentication
 
-Sender có thể tạo ciphertext hợp lệ bằng shared secret mà nó tự tạo với public key recipient. Nhưng sender không thể chỉ từ việc tạo ciphertext biết chắc recipient đã decapsulate thành công hoặc đang giữ đúng private key.
+A sender can produce a valid ciphertext using the shared secret it generated with the recipient's public key. However, the sender cannot tell solely from generating the ciphertext whether the recipient successfully decapsulated it or holds the right private key.
 
-Nếu ứng dụng cần sender biết recipient đã nhận và khôi phục cùng key, cần một bước **key confirmation**. Ví dụ, recipient gửi một phản hồi được xác thực bằng khóa phiên hoặc một khóa dẫn xuất riêng theo chiều recipient-to-sender. Phản hồi phải gắn với session identifier và transcript để không thể chuyển từ phiên khác.
+If the application needs the sender to know the recipient received and recovered the same key, a **key confirmation** step is required. For example, the recipient sends a response authenticated using the session key or a separate key derived for the recipient-to-sender direction. The response must be bound to the session identifier and transcript so it cannot be transplanted from another session.
 
-Nếu cần xác thực hai chiều, cần xác minh cả hai danh tính theo giao thức. Chữ ký sender chỉ xác thực sender với recipient; nó không xác thực recipient với sender. Có thể dùng mutual TLS, một giao thức trao đổi khóa có xác thực hai chiều hoặc một thiết kế HPKE kết hợp cơ chế phản hồi được xác thực phù hợp.
+If mutual authentication is required, both identities must be verified per protocol. A sender signature only authenticates the sender to the recipient; it does not authenticate the recipient to the sender. You can use mutual TLS, a mutually authenticated key exchange protocol, or an HPKE design combined with an appropriately authenticated response mechanism.
 
-Không tự dùng cùng một khóa AEAD cho hai chiều nếu giao thức yêu cầu tách khóa. KDF/key schedule cần dẫn xuất khóa riêng cho từng hướng và từng mục đích.
+Do not reuse the same AEAD key for both directions if the protocol requires key separation. The KDF/key schedule should derive distinct keys per direction and per purpose.
 
-## 11. Replay protection và quản lý trạng thái phiên
+## 11. Replay Protection and Session State Management
 
-Chữ ký hợp lệ và AEAD tag hợp lệ không có nghĩa thông điệp chưa từng được xử lý. Kẻ tấn công có thể ghi lại một envelope hợp lệ rồi gửi lại. Nếu thông điệp kích hoạt thanh toán, thay đổi trạng thái hoặc thực hiện lệnh, replay có thể gây tác dụng phụ lặp.
+A valid signature and a valid AEAD tag do not mean a message has never been processed before. An attacker can record a valid envelope and send it again. If the message triggers a payment, alters state, or executes a command, a replay can cause repeated side effects.
 
-Giao thức ứng dụng nên dùng một hoặc nhiều cơ chế:
+The application protocol should use one or more mechanisms:
 
-- Session ID hoặc challenge gắn với phiên.
-- Sequence number đơn điệu theo phiên.
-- Message ID duy nhất và kho lưu dấu message đã xử lý.
-- Timestamp/expiry với đồng hồ và chính sách sai lệch được xác định.
-- Idempotency key cho thao tác có tác dụng phụ.
+- Session ID or challenge bound to the session.
+- Monotonic sequence number per session.
+- Unique message ID and a store recording processed messages.
+- Timestamp/expiry with defined clocks and skew policies.
+- Idempotency key for operations with side effects.
 
-Thông tin chống replay cần được liên kết mật mã vào transcript, chữ ký hoặc AAD. Chỉ đặt sequence number trong metadata không được xác thực sẽ cho phép kẻ tấn công thay đổi nó.
+Anti-replay information must be cryptographically bound into the transcript, signature, or AAD. Placing a sequence number only in unauthenticated metadata allows an attacker to alter it.
 
-KEM không tự chống replay. HPKE cũng không thay thế chính sách replay của ứng dụng; HPKE context quản lý việc mã hóa theo sequence trong context, nhưng ứng dụng vẫn phải quyết định cách xử lý message trùng, context mới và tác dụng phụ nghiệp vụ.
+KEM does not prevent replay on its own. Nor does HPKE replace the application's replay policy; an HPKE context manages encryption by sequence within the context, yet the application must still decide how to handle duplicate messages, new contexts, and business side effects.
 
-## 12. Lựa chọn giữa HPKE và TLS 1.3
+## 12. Choosing Between HPKE and TLS 1.3
 
-Hai công nghệ phục vụ các mô hình giao tiếp khác nhau:
+The two technologies serve different communication models:
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Typically Suitable Choice |
 |---|---|
-| Bảo vệ kết nối client-server hai chiều | TLS 1.3 |
-| Xác thực server bằng certificate | TLS 1.3 với trust validation đúng |
-| Xác thực cả client và server | TLS 1.3 mutual authentication (mTLS) |
-| Mã hóa một thông điệp tới public key recipient | HPKE |
-| Mã hóa thông điệp và xác thực sender bằng static sender key | HPKE Auth mode |
-| Xác thực dựa trên secret đã chia sẻ | HPKE PSK/AuthPSK theo mô hình phù hợp |
-| Tự xây dựng KEM + signature + AEAD envelope | Chỉ khi có thiết kế giao thức được đánh giá và kiểm thử chuyên môn |
+| Protecting a bidirectional client-server connection | TLS 1.3 |
+| Authenticating the server with a certificate | TLS 1.3 with proper trust validation |
+| Authenticating both client and server | TLS 1.3 mutual authentication (mTLS) |
+| Encrypting a message to a recipient's public key | HPKE |
+| Encrypting a message and authenticating the sender via a static sender key | HPKE Auth mode |
+| Authenticating based on a pre-shared secret | HPKE PSK/AuthPSK per appropriate model |
+| Building a custom KEM + signature + AEAD envelope | Only with an audited protocol design and expert testing |
 
-TLS 1.3 thường là lựa chọn cho kết nối liên tục, quản lý handshake, xác thực certificate và bảo vệ nhiều record. HPKE phù hợp cho mã hóa message tới recipient mà không cần một kết nối TLS đang mở, chẳng hạn dữ liệu lưu trữ hoặc message gửi qua hệ thống trung gian.
+TLS 1.3 is usually the right choice for persistent connections, handshake management, certificate validation, and multi-record protection. HPKE suits encrypting messages to a recipient without requiring an open TLS connection, such as stored data or messages routed through intermediaries.
 
-Java 21 cung cấp JSSE cho TLS và `javax.crypto.KEM` cho primitive KEM. Việc có KEM API không có nghĩa Java 21 có sẵn API HPKE hoàn chỉnh. Nếu cần HPKE, chọn thư viện triển khai RFC 9180 được duy trì và đánh giá; kiểm tra hỗ trợ mode, KEM, KDF, AEAD và encoding của thư viện.
+Java 21 provides JSSE for TLS and `javax.crypto.KEM` for KEM primitives. Having the KEM API does not mean Java 21 includes a complete HPKE API out of the box. If HPKE is needed, pick a maintained, vetted library implementing RFC 9180; verify its support for modes, KEM, KDF, AEAD, and encodings.
 
-## 13. Quản lý key lifecycle và rotation
+## 13. Managing Key Lifecycle and Rotation
 
-Xác thực chỉ có ý nghĩa nếu key lifecycle được quản lý đúng:
+Authentication is only meaningful if key lifecycles are managed properly:
 
-- Tạo key bằng thuật toán và tham số được chấp thuận.
-- Bảo vệ private key bằng keystore, HSM hoặc dịch vụ quản lý khóa phù hợp.
-- Phân phối public key qua nguồn có xác thực.
-- Gắn key identifier và thời hạn sử dụng.
-- Hỗ trợ rotation mà không nhầm key mới với key cũ.
-- Thu hồi key khi nghi ngờ lộ lọt.
-- Giới hạn thời gian và số lượng phiên dùng một key theo chính sách thuật toán.
-- Không ghi private key, shared secret hoặc khóa AEAD vào log.
+- Generate keys with approved algorithms and parameters.
+- Protect private keys with a keystore, HSM, or suitable key management service.
+- Distribute public keys through authenticated sources.
+- Assign key identifiers and validity periods.
+- Support rotation without confusing new keys with old keys.
+- Revoke keys when compromise is suspected.
+- Limit the lifetime and number of sessions using a key per algorithm policy.
+- Never log private keys, shared secrets, or AEAD keys.
 
-Trong giai đoạn rotation, bên nhận có thể cần nhận diện nhiều key ID trong một khoảng chuyển tiếp. Mỗi message phải chỉ rõ recipient key ID đã được xác thực và server chỉ tra cứu trong tập key còn hiệu lực. Không chấp nhận một key ID tùy ý do sender cung cấp nếu nó không nằm trong chính sách tin cậy.
+During rotation, the recipient may need to recognize multiple key IDs over a transition window. Every message must clearly specify an authenticated recipient key ID, and the server should look up only within the set of currently valid keys. Never accept an arbitrary key ID supplied by the sender if it falls outside the trust policy.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ KEM tự xác thực sender | Bất kỳ ai có recipient public key đều có thể tạo encapsulation | Dùng HPKE Auth, chữ ký hoặc giao thức xác thực phù hợp |
-| Nghĩ AEAD tag chứng minh danh tính sender | Tag chỉ chứng minh biết khóa phiên | Liên kết sender identity bằng chữ ký hoặc authenticated mode |
-| Dùng public key tải từ nguồn chưa xác thực | Có thể mã hóa cho key của attacker | Xác minh certificate, pinning hoặc authenticated directory |
-| Chỉ ký ciphertext, bỏ metadata quan trọng | Có thể nhầm protocol, key ID hoặc phiên | Ký transcript có cấu trúc và ràng buộc context |
-| Ghép byte bằng nối chuỗi không phân định | Có thể tạo transcript nhập nhằng | Dùng serialization xác định với length prefix hoặc chuẩn encoding |
-| Dùng một khóa cho mọi hướng và mục đích | Tăng nguy cơ key/nonce misuse | Dùng KDF/key schedule để tách khóa |
-| Cho rằng chữ ký ngăn replay | Một message đã ký vẫn có thể bị gửi lại | Dùng sequence number, message ID, expiry và replay store |
-| Tự ghép KEM, KDF và AEAD thành giao thức mới | Dễ bỏ sót xác thực, context, key confirmation và replay | Ưu tiên TLS/HPKE hoặc thiết kế được đánh giá |
-| Cho rằng Java 21 KEM API đồng nghĩa có HPKE API | Dùng nhầm primitive với giao thức hoàn chỉnh | Dùng thư viện HPKE phù hợp hoặc JSSE TLS |
+| Thinking KEM authenticates the sender automatically | Anyone with the recipient's public key can create an encapsulation | Use HPKE Auth, signatures, or an appropriate authentication protocol |
+| Thinking an AEAD tag proves sender identity | The tag only proves knowledge of the session key | Bind sender identity via signatures or an authenticated mode |
+| Using a public key downloaded from an unauthenticated source | May encrypt for an attacker's key | Verify certificates, pinning, or an authenticated directory |
+| Signing only the ciphertext and omitting critical metadata | Can confuse protocol, key ID, or session | Sign a structured transcript and bind context |
+| Combining bytes via ambiguous string concatenation | Can create ambiguous transcripts | Use deterministic serialization with length prefixes or standard encoding |
+| Using one key for every direction and purpose | Increases risk of key/nonce misuse | Use a KDF/key schedule to separate keys |
+| Assuming signatures prevent replay | A signed message can still be re-sent | Use sequence numbers, message IDs, expiry, and a replay store |
+| Composing KEM, KDF, and AEAD into a custom protocol | Easy to miss authentication, context, key confirmation, and replay | Prefer TLS/HPKE or an evaluated design |
+| Assuming the Java 21 KEM API means there is an HPKE API | Confuses primitives with a full protocol | Use a suitable HPKE library or JSSE TLS |
 
-## 15. Checklist trước khi đưa vào production
+## 15. Pre-Production Checklist
 
-Trước khi triển khai giao thức KEM kết hợp xác thực và mã hóa đối xứng, hãy xác nhận:
+Before deploying a protocol combining KEM with authentication and symmetric encryption, verify:
 
-1. Mục tiêu là bảo vệ kết nối hay mã hóa message; đã chọn TLS 1.3 hoặc HPKE nếu phù hợp chưa?
-2. Public key recipient được xác minh bằng PKI, pinning hoặc nguồn tin cậy nào?
-3. Sender authentication dựa trên chữ ký, HPKE Auth hay PSK?
-4. Public key sender được liên kết với danh tính và quyền truy cập ra sao?
-5. KEM, KDF, AEAD và parameter set có được thống nhất và hỗ trợ bởi provider/thư viện không?
-6. Transcript có ràng buộc protocol version, role, key ID, encapsulation và thuật toán không?
-7. Nonce và sequence number có được quản lý theo đúng hợp đồng AEAD không?
-8. Có replay protection và idempotency cho message có tác dụng phụ không?
-9. Có key confirmation hoặc mutual authentication nếu nghiệp vụ yêu cầu không?
-10. Có key rotation, revocation, logging an toàn và xử lý lỗi thống nhất không?
-11. Đã kiểm thử message bị sửa, sai chữ ký, sai key ID, replay, sai nonce, sai tag và downgrade thuật toán chưa?
-12. Thiết kế đã được review bởi người có chuyên môn mật mã trước khi dùng để bảo vệ dữ liệu production chưa?
+1. Is the goal protecting a connection or encrypting messages; have TLS 1.3 or HPKE been chosen if appropriate?
+2. How is the recipient's public key verified via PKI, pinning, or a trusted source?
+3. Is sender authentication based on signatures, HPKE Auth, or PSK?
+4. How is the sender's public key bound to identity and authorization?
+5. Are KEM, KDF, AEAD, and parameter sets agreed upon and supported by providers/libraries?
+6. Does the transcript bind protocol version, roles, key IDs, encapsulation, and algorithms?
+7. Are nonces and sequence numbers managed per the AEAD contract?
+8. Are replay protection and idempotency enforced for messages with side effects?
+9. Are key confirmation or mutual authentication present if business requirements demand them?
+10. Are key rotation, revocation, safe logging, and consistent error handling in place?
+11. Have tampered messages, invalid signatures, wrong key IDs, replays, wrong nonces, invalid tags, and algorithm downgrades been tested?
+12. Has the design been reviewed by someone with cryptographic expertise before protecting production data?
 
-## Kết luận
+## Conclusion
 
-KEM thiết lập shared secret nhưng không tự xác thực sender. Để bảo vệ một giao thức hoàn chỉnh, cần xác thực public key recipient, xác thực sender bằng chữ ký hoặc mode phù hợp, dẫn xuất khóa theo context bằng KDF, dùng AEAD để mã hóa và xác thực payload, đồng thời quản lý replay và key lifecycle.
+KEM establishes a shared secret, but does not authenticate the sender by itself. To protect a complete protocol, authenticate the recipient's public key, authenticate the sender using signatures or an appropriate mode, derive context-bound keys with a KDF, use AEAD to encrypt and authenticate payloads, and manage replay and key lifecycles.
 
-Với Java 21, `javax.crypto.KEM` cung cấp primitive KEM và JSSE cung cấp TLS. HPKE là chuẩn kết hợp KEM, KDF và AEAD với các mode xác thực được định nghĩa rõ. Ưu tiên giao thức đã được chuẩn hóa và triển khai được đánh giá; chỉ xây envelope riêng khi có thiết kế, serialization, kiểm thử và review mật mã đầy đủ.
+With Java 21, `javax.crypto.KEM` provides the KEM primitive and JSSE provides TLS. HPKE is the standard combining KEM, KDF, and AEAD with well-defined authentication modes. Prefer standardized protocols and evaluated implementations; build a custom envelope only with thorough design, serialization, testing, and cryptographic review.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API — KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)
 - [Java SE 21 API — Signature](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/Signature.html)

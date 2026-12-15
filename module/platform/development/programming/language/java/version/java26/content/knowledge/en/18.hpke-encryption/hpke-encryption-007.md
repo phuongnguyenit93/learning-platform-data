@@ -1,91 +1,91 @@
-# Phát hiện bản mã bị thay đổi hoặc tham số không khớp
+# Detecting Tampered Ciphertext or Mismatched Parameters
 
-HPKE (*Hybrid Public Key Encryption*) không chỉ mã hóa dữ liệu. Nó kết hợp KEM, KDF và AEAD để người nhận vừa khôi phục được khóa phiên, vừa kiểm tra tính toàn vẹn và tính xác thực của từng thông điệp. Nếu byte của ciphertext, thẻ xác thực hoặc dữ liệu xác thực liên kết bị thay đổi, thao tác giải mã phải thất bại và ứng dụng không được sử dụng plaintext.
+HPKE (*Hybrid Public Key Encryption*) does more than encrypt data. It combines KEM, KDF, and AEAD so the recipient can both recover the session key and verify the integrity and authenticity of every message. If any byte of the ciphertext, authentication tag, or associated authenticated data is modified, decryption must fail and the application must not use the plaintext.
 
-Khi tích hợp HPKE, một lỗi khó chẩn đoán thường xuất hiện dù hai bên đều dùng đúng private/public key: sender và recipient đã cấu hình khác `info`, ciphersuite, PSK, PSK ID, authentication key hoặc key encapsulation message. Một số sai lệch bị phát hiện ngay khi khởi tạo `Cipher`; một số khác chỉ biểu hiện ở bước xác thực AEAD khi gọi `doFinal()`.
+When integrating HPKE, a hard-to-diagnose error often arises even when both sides use the right private/public keys: sender and recipient configured different `info`, ciphersuites, PSKs, PSK IDs, authentication keys, or key encapsulation messages. Some mismatches are caught immediately when initializing `Cipher`; others surface only during the AEAD verification step when calling `doFinal()`.
 
-Bài này dùng API HPKE chuẩn trong Java 26 để phân biệt hai giai đoạn lỗi, kiểm tra ciphertext bị sửa, kiểm tra tham số không khớp và thiết kế cách báo lỗi an toàn.
+This lesson uses the standard HPKE API in Java 26 to distinguish the two failure stages, test tampered ciphertext, test mismatched parameters, and design safe error reporting.
 
-## 1. HPKE phát hiện thay đổi dữ liệu như thế nào?
+## 1. How does HPKE detect data tampering?
 
-HPKE theo RFC 9180 kết hợp ba thành phần:
+HPKE per RFC 9180 combines three components:
 
-1. **KEM (Key Encapsulation Mechanism):** sender dùng public key của recipient để tạo shared secret và thông điệp encapsulation `enc`; recipient dùng private key tương ứng cùng `enc` để khôi phục shared secret.
-2. **KDF (Key Derivation Function):** hai bên dẫn xuất khóa AEAD, nonce cơ sở và exporter secret từ shared secret cùng context của HPKE.
-3. **AEAD (Authenticated Encryption with Associated Data):** mã hóa plaintext và tạo thẻ xác thực. Khi giải mã, recipient kiểm tra thẻ trước khi chấp nhận plaintext.
+1. **KEM (Key Encapsulation Mechanism):** the sender uses the recipient's public key to produce a shared secret and encapsulation message `enc`; the recipient uses the corresponding private key along with `enc` to recover the shared secret.
+2. **KDF (Key Derivation Function):** both sides derive the AEAD key, base nonce, and exporter secret from the shared secret and the HPKE context.
+3. **AEAD (Authenticated Encryption with Associated Data):** encrypts plaintext and generates an authentication tag. Upon decryption, the recipient verifies the tag before accepting the plaintext.
 
 ```mermaid
 flowchart LR
-    S[Sender: recipient public key] --> K[KEM tạo shared secret và enc]
-    K --> D[KDF dẫn xuất key và nonce]
-    D --> A[AEAD mã hóa plaintext]
+    S[Sender: recipient public key] --> K[KEM creates shared secret and enc]
+    K --> D[KDF derives key and nonce]
+    D --> A[AEAD encrypts plaintext]
     A --> E[enc + ciphertext + tag]
     E --> R[Recipient: enc + private key]
-    R --> K2[KEM khôi phục shared secret]
-    K2 --> D2[KDF với cùng context]
-    D2 --> V[AEAD xác minh tag]
-    V -->|Hợp lệ| P[Chấp nhận plaintext]
-    V -->|Sai tag / sai context| X[Từ chối thông điệp]
+    R --> K2[KEM recovers shared secret]
+    K2 --> D2[KDF with same context]
+    D2 --> V[AEAD verifies tag]
+    V -->|Valid| P[Accept plaintext]
+    V -->|Invalid tag / wrong context| X[Reject message]
 ```
 
-Nếu ciphertext hoặc tag bị sửa, AEAD không xác minh được tag và `doFinal()` ném exception. Nếu dữ liệu tạo khóa khác nhau, hai bên có key/nonce khác nhau; tag cũng không hợp lệ. Ứng dụng không nên tự giải mã một phần, bỏ qua lỗi tag hoặc cố “cứu” plaintext bằng cách thử nhiều cấu hình.
+If ciphertext or tag is modified, AEAD fails tag verification and `doFinal()` throws an exception. If the key-derivation inputs differ, the two sides obtain different keys/nonces, and the tag is likewise invalid. Applications must never partially decrypt, ignore tag errors, or try to "rescue" plaintext by probing multiple configurations.
 
-HPKE dùng AEAD nên có cả tính bí mật và kiểm tra tính toàn vẹn của thông điệp. Tuy nhiên, chế độ `mode_base` không xác thực danh tính sender: bất kỳ ai có public key của recipient đều có thể tạo một HPKE ciphertext hợp lệ gửi cho recipient. Nếu cần xác thực nguồn gửi, phải dùng chế độ Auth/PSK/AuthPSK và quản lý khóa xác thực tương ứng.
+Because HPKE uses AEAD, it provides both confidentiality and message integrity verification. However, `mode_base` does not authenticate the sender's identity: anyone holding the recipient's public key can craft a valid HPKE ciphertext addressed to the recipient. If source authentication is needed, use Auth/PSK/AuthPSK mode and manage the corresponding authentication keys.
 
-## 2. Những thành phần phải khớp giữa sender và recipient
+## 2. Components that must match between sender and recipient
 
-Hai bên phải tái tạo cùng HPKE context. Các tham số quan trọng gồm:
+Both sides must reconstruct the exact same HPKE context. Key parameters include:
 
-| Thành phần | Sender | Recipient | Nếu không khớp |
+| Component | Sender | Recipient | If mismatched |
 |---|---|---|---|
-| KEM ID | Chọn KEM và public key recipient | Chọn cùng KEM và private key tương ứng | Có thể lỗi ngay ở `init()` nếu key không phù hợp; nếu decapsulation vẫn tạo output khác thì AEAD thất bại |
-| KDF ID | Chọn cùng KDF | Chọn cùng KDF | Dẫn xuất key khác, thường thất bại ở `doFinal()` nếu cấu hình được chấp nhận |
-| AEAD ID | Chọn cùng AEAD | Chọn cùng AEAD | Không giải mã được/tag không hợp lệ hoặc suite bị từ chối khi init |
-| `enc` | Lấy từ `senderCipher.getIV()` sau khi init | Đưa vào `withEncapsulation(enc)` | Decapsulation có thể lỗi ở init hoặc chỉ tạo secret không khớp để AEAD phát hiện sau đó, tùy KEM |
-| `info` | Dùng byte array theo giao thức ứng dụng | Dùng đúng byte array đó | Key schedule khác nhau; thường thất bại khi xác minh AEAD |
-| PSK và `psk_id` | Cung cấp nếu dùng PSK/AuthPSK | Cùng PSK và cùng ID | Key schedule khác nhau; AEAD thất bại |
-| Authentication key | Private key sender trong Auth mode | Public key sender tương ứng | Có thể bị phát hiện ở decapsulation hoặc khi AEAD xác minh |
-| Per-message AAD | Gửi đúng dữ liệu AAD | Cung cấp đúng AAD trước ciphertext | AEAD xác minh thất bại |
-| Thứ tự thông điệp | Gọi `doFinal()` theo thứ tự | Gọi `doFinal()` cùng thứ tự | Sequence number khác nhau, AEAD xác minh thất bại |
+| KEM ID | Selects KEM and recipient public key | Selects same KEM and matching private key | May fail immediately at `init()` if key is incompatible; if decapsulation still yields different output, AEAD fails |
+| KDF ID | Selects same KDF | Selects same KDF | Derives different keys, typically failing at `doFinal()` if config was accepted |
+| AEAD ID | Selects same AEAD | Selects same AEAD | Cannot decrypt / invalid tag, or suite rejected at init |
+| `enc` | Obtained from `senderCipher.getIV()` after init | Passed into `withEncapsulation(enc)` | Decapsulation may fail at init or merely produce a mismatched secret caught later by AEAD, depending on KEM |
+| `info` | Uses application-protocol byte array | Uses exact same byte array | Different key schedule; usually fails during AEAD verification |
+| PSK and `psk_id` | Supplied if using PSK/AuthPSK | Same PSK and same ID | Different key schedule; AEAD fails |
+| Authentication key | Sender private key in Auth mode | Sender's corresponding public key | May be caught at decapsulation or during AEAD verification |
+| Per-message AAD | Feeds exact AAD data | Supplies exact AAD before ciphertext | AEAD verification fails |
+| Message order | Calls `doFinal()` in order | Calls `doFinal()` in same order | Sequence numbers differ; AEAD verification fails |
 
-Các tham số cần khớp theo byte, không chỉ theo nội dung nhìn giống nhau. Ví dụ, chuỗi `"tenant-7"` mã hóa UTF-8 và một chuỗi cùng ký tự được mã hóa bằng charset khác không phải cùng byte array. Với `info`, PSK ID và AAD, hãy thống nhất encoding và serialization ở cả hai phía.
+Parameters must match byte-for-byte, not just look visually alike. For instance, `"tenant-7"` encoded as UTF-8 and a string with the same characters in another charset are not the same byte array. For `info`, PSK ID, and AAD, agree on encoding and serialization on both sides.
 
-### 2.1. `enc` không phải ciphertext và không phải nonce AEAD
+### 2.1. `enc` is neither ciphertext nor an AEAD nonce
 
-HPKE có hai dữ liệu thường được truyền riêng trong envelope:
+HPKE has two pieces of data commonly carried separately in an envelope:
 
-- `enc`: thông điệp encapsulation do KEM tạo. Java cho phép lấy nó từ `senderCipher.getIV()` sau khi `init(ENCRYPT_MODE, ...)`.
-- `ciphertext`: kết quả của `senderCipher.doFinal(plaintext)`, bao gồm dữ liệu mã hóa và phần tag xác thực AEAD.
+- `enc`: encapsulation message produced by the KEM. Java exposes it via `senderCipher.getIV()` after `init(ENCRYPT_MODE, ...)`.
+- `ciphertext`: output of `senderCipher.doFinal(plaintext)`, containing the encrypted data plus the AEAD authentication tag.
 
-Tên `getIV()` là API dùng chung của `Cipher`, nhưng với HPKE, giá trị này là KEM encapsulation message theo hợp đồng của `HPKEParameterSpec`; không nên tự xử lý nó như một IV AES-GCM thông thường. HPKE tự quản lý nonce theo sequence number nội bộ của context.
+The name `getIV()` is a shared `Cipher` API method, but for HPKE this value is the KEM encapsulation message per the `HPKEParameterSpec` contract; do not treat it like a conventional AES-GCM IV. HPKE manages nonces internally via the context's sequence number.
 
-Nếu `enc` bị thay đổi, recipient có thể không decapsulate được hoặc tạo shared secret khác. Nếu ciphertext bị thay đổi, recipient không xác minh được tag. Cả hai trường hợp đều phải dẫn tới từ chối dữ liệu.
+If `enc` is modified, the recipient either cannot decapsulate or derives a different shared secret. If the ciphertext is modified, the recipient fails tag verification. Both cases must result in rejecting the data.
 
-## 3. API HPKE trên Java 26
+## 3. HPKE API on Java 26
 
-Java 26 bổ sung `javax.crypto.spec.HPKEParameterSpec` và chuẩn hóa tên cipher là `"HPKE"` trong JCA. API này là API Java SE 26 chính thức, không phải preview hoặc incubator; không cần `--enable-preview` hay `--add-modules`.
+Java 26 adds `javax.crypto.spec.HPKEParameterSpec` and standardizes the cipher name `"HPKE"` in JCA. This API is an official Java SE 26 API, not preview or incubator; neither `--enable-preview` nor `--add-modules` is needed.
 
 ```java
 Cipher sender = Cipher.getInstance("HPKE");
 Cipher recipient = Cipher.getInstance("HPKE");
 ```
 
-Không dùng tên transformation kiểu `"HPKE/GCM/NoPadding"`. HPKE tự xác định KEM, KDF và AEAD qua `HPKEParameterSpec`.
+Do not use transformation names like `"HPKE/GCM/NoPadding"`. HPKE specifies KEM, KDF, and AEAD through `HPKEParameterSpec`.
 
-Tạo bộ tham số bằng `HPKEParameterSpec.of(kemId, kdfId, aeadId)`, rồi bổ sung các giá trị nếu cần:
+Build a parameter spec using `HPKEParameterSpec.of(kemId, kdfId, aeadId)`, then attach additional values as needed:
 
-- `withInfo(byte[])` cho application-supplied information.
-- `withEncapsulation(byte[])` để cung cấp `enc` ở phía recipient.
-- `withPsk(SecretKey, byte[])` cho PSK và PSK ID.
-- `withAuthKey(AsymmetricKey)` cho khóa xác thực sender.
+- `withInfo(byte[])` for application-supplied information.
+- `withEncapsulation(byte[])` to supply `enc` on the recipient side.
+- `withPsk(SecretKey, byte[])` for PSK and PSK ID.
+- `withAuthKey(AsymmetricKey)` for the sender authentication key.
 
-`HPKEParameterSpec` là immutable; các phương thức `with...` trả về một instance mới. `info`, `encapsulation` và `psk_id` được sao chép để tránh caller sửa mảng sau khi tạo spec.
+`HPKEParameterSpec` is immutable; the `with...` methods return a new instance. `info`, `encapsulation`, and `psk_id` are copied to prevent callers from mutating arrays after creating the spec.
 
-Lưu ý khả năng provider: API định nghĩa các ID chuẩn, nhưng một HPKE implementation có thể hỗ trợ tất cả, một phần hoặc không hỗ trợ các ID đó. JDK 26 có HPKE trong SunJCE; khi dùng provider khác, hãy xác minh ciphersuite thực tế bằng integration test. Không giả định mọi provider đều hỗ trợ cùng KEM, KDF, AEAD hoặc các mode Auth.
+Note on provider capabilities: the API defines standard IDs, yet an HPKE implementation may support all, some, or none of those IDs. JDK 26 includes HPKE in SunJCE; when using other providers, verify the actual ciphersuite with integration tests. Never assume every provider supports the same KEMs, KDFs, AEADs, or Auth modes.
 
-## 4. Tạo một cặp thông điệp hợp lệ
+## 4. Producing a valid message pair
 
-Ví dụ sau dùng X25519, HKDF-SHA256 và AES-128-GCM theo ví dụ trong Java SE 26 Security Guide:
+The following example uses X25519, HKDF-SHA256, and AES-128-GCM following the Java SE 26 Security Guide example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -112,7 +112,7 @@ HPKEParameterSpec senderParams = HPKEParameterSpec.of(
 Cipher sender = Cipher.getInstance("HPKE");
 sender.init(Cipher.ENCRYPT_MODE, recipientKeys.getPublic(), senderParams);
 
-// KEM encapsulation message: gửi cùng envelope với ciphertext.
+// KEM encapsulation message: send in the envelope alongside the ciphertext.
 byte[] enc = sender.getIV();
 byte[] ciphertext = sender.doFinal(plaintext);
 
@@ -130,11 +130,11 @@ byte[] recovered = recipient.doFinal(ciphertext);
 assert Arrays.equals(plaintext, recovered);
 ```
 
-Trong ứng dụng, `enc`, ciphertext và metadata cần thiết phải được đóng gói thành một envelope có định dạng xác định. Ví dụ chỉ minh họa luồng API; không hard-code private key, PSK hoặc dữ liệu nhạy cảm vào source code.
+In an application, `enc`, ciphertext, and required metadata must be packaged into a well-defined envelope format. The example only demonstrates the API flow; never hard-code private keys, PSKs, or sensitive data in source code.
 
-## 5. Phát hiện ciphertext bị thay đổi
+## 5. Detecting tampered ciphertext
 
-Thử thay đổi một byte trong ciphertext. Ví dụ dưới đây lật một bit ở byte cuối cùng; với ciphersuite AES-GCM, byte cuối thuộc vùng xác thực tag:
+Try modifying one byte in the ciphertext. The example below flips a bit in the final byte; with the AES-GCM ciphersuite, the trailing bytes belong to the authentication tag:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -173,15 +173,15 @@ try {
 }
 ```
 
-`BadPaddingException` là kiểu exception cha được khai báo bởi `Cipher.doFinal()` cho lỗi giải mã; một implementation AEAD có thể ném subtype `AEADBadTagException`. Bắt `BadPaddingException` giúp code xử lý được cả subtype đó mà không phụ thuộc provider cụ thể.
+`BadPaddingException` is the parent exception type declared by `Cipher.doFinal()` for decryption failures; an AEAD implementation may throw its subtype `AEADBadTagException`. Catching `BadPaddingException` lets the code handle that subtype without depending on a specific provider.
 
-Không chỉ thay tag mới gây lỗi. Sửa bất kỳ byte nào trong ciphertext được xác thực đều phải khiến tag không khớp, trừ xác suất giả mạo không đáng kể theo bảo đảm mật mã của AEAD. Nếu ciphertext bị cắt ngắn hoặc sai định dạng, implementation cũng có thể báo `BadPaddingException`, `IllegalBlockSizeException` hoặc lỗi giải mã phù hợp khác. Không dựa vào đúng một exception subtype để phân loại chính xác nguyên nhân do attacker gây ra.
+It is not only tag changes that cause errors. Modifying any byte in the authenticated ciphertext must cause tag mismatch, except with negligible forgery probability per AEAD's cryptographic guarantees. If the ciphertext is truncated or malformed, the implementation may also report `BadPaddingException`, `IllegalBlockSizeException`, or another appropriate decryption exception. Do not rely on one exact exception subtype to classify precisely what an attacker modified.
 
-## 6. Phát hiện `info` không khớp
+## 6. Detecting mismatched `info`
 
-`info` tham gia vào HPKE key schedule để tách biệt mục đích sử dụng hoặc context của khóa. Hai bên phải dùng đúng cùng byte array. `info` không được gửi tự động trong ciphertext và không phải bí mật; ứng dụng phải tạo hoặc lấy giá trị này từ hợp đồng giao thức.
+`info` participates in the HPKE key schedule to separate key usage purposes or contexts. Both sides must use the exact same byte array. `info` is not automatically sent inside the ciphertext and is not secret; the application must construct or obtain this value from the protocol contract.
 
-Ví dụ sender dùng `billing-service:invoice:v1`, nhưng recipient lại dùng `billing-service:invoice:v2`:
+For example, suppose the sender uses `billing-service:invoice:v1`, while the recipient uses `billing-service:invoice:v2`:
 
 ```java
 byte[] wrongInfo = "billing-service:invoice:v2"
@@ -191,42 +191,42 @@ try {
     decryptOnce(recipientKeys.getPrivate(), enc, wrongInfo, ciphertext);
     throw new AssertionError("Mismatched info was unexpectedly accepted");
 } catch (BadPaddingException expected) {
-    // Hai bên dẫn xuất context/key khác nhau; AEAD không xác minh được tag.
+    // Both sides derived different contexts/keys; AEAD cannot verify the tag.
 }
 ```
 
-Đây thường không phải lỗi cấu trúc `HPKEParameterSpec`, nên `Cipher.init()` vẫn có thể thành công. Sai lệch được phát hiện khi recipient kiểm tra ciphertext trong `doFinal()`.
+This is generally not a structural error in `HPKEParameterSpec`, so `Cipher.init()` can still succeed. The mismatch is caught when the recipient verifies the ciphertext in `doFinal()`.
 
-Nên dùng `info` để gắn mục đích và context cấp phiên, ví dụ tên giao thức, phiên bản giao thức, tenant hoặc loại dữ liệu. Hãy serialize theo định dạng xác định, có version và encoding thống nhất; không nối các trường tùy ý mà không có phân cách/length prefix vì có thể tạo ra cùng một chuỗi byte cho hai bộ trường khác nhau.
+Use `info` to bind session-level purpose and context, such as protocol name, protocol version, tenant, or data type. Serialize it in a deterministic, versioned format with consistent encoding; never concatenate arbitrary fields without delimiters or length prefixes, as two distinct field sets could yield the same byte string.
 
-RFC 9180 khuyến nghị giới hạn `info` tối đa 64 byte để bảo đảm khả năng tương thích. Hãy dùng cấu trúc ngắn, ổn định và có version; không đưa toàn bộ payload hoặc dữ liệu không giới hạn vào `info`.
+RFC 9180 recommends keeping `info` to at most 64 bytes for interoperability. Use a short, stable, versioned structure; never place full payloads or unbounded data into `info`.
 
-## 7. Những sai lệch tham số khác
+## 7. Other parameter mismatches
 
-Không phải mọi sai lệch đều được phát hiện ở cùng thời điểm:
+Not every mismatch is detected at the same stage:
 
-| Sai lệch | Thời điểm có thể phát hiện | Hành vi thường gặp |
+| Mismatch | When it may be detected | Typical behavior |
 |---|---|---|
-| Thiếu `HPKEParameterSpec` | `Cipher.init()` | `InvalidKeyException` theo hợp đồng `HPKEParameterSpec` |
-| Dùng sai loại key cho KEM hoặc key không phù hợp | `Cipher.init()` | `InvalidKeyException` |
-| KEM/KDF/AEAD ID không được provider hỗ trợ | `Cipher.init()` | `InvalidAlgorithmParameterException` |
-| Đưa `enc` vào phía sender hoặc thiếu `enc` phía recipient | `Cipher.init()` | `InvalidAlgorithmParameterException` |
-| Gọi Auth mode với key không tương thích hoặc KEM không hỗ trợ mode đó | `Cipher.init()` | `InvalidAlgorithmParameterException` |
-| `enc` bị sửa hoặc không hợp lệ | Decapsulation trong `init()` hoặc AEAD ở `doFinal()` | Tùy KEM/provider; không giả định luôn cùng một exception |
-| `info` khác nhau | Thường ở `doFinal()` | `BadPaddingException`/lỗi xác thực AEAD |
-| PSK hoặc `psk_id` khác nhau | Thường ở `doFinal()` | Context/key khác nhau, AEAD thất bại |
-| Auth sender key không khớp | Có thể ở decapsulation hoặc `doFinal()` | Context không khớp, AEAD thất bại |
-| Ciphertext/tag bị sửa | `doFinal()` | Lỗi xác thực AEAD |
-| AAD khác nhau | `doFinal()` | Lỗi xác thực AEAD |
-| Sai thứ tự hoặc bỏ mất message trong cùng context | `doFinal()` | Sequence number khác nhau, AEAD thất bại |
+| Missing `HPKEParameterSpec` | `Cipher.init()` | `InvalidKeyException` per `HPKEParameterSpec` contract |
+| Wrong key type for KEM or incompatible key | `Cipher.init()` | `InvalidKeyException` |
+| KEM/KDF/AEAD ID unsupported by provider | `Cipher.init()` | `InvalidAlgorithmParameterException` |
+| Passing `enc` on sender or omitting `enc` on recipient | `Cipher.init()` | `InvalidAlgorithmParameterException` |
+| Using Auth mode with incompatible key or unsupported KEM | `Cipher.init()` | `InvalidAlgorithmParameterException` |
+| Tampered or invalid `enc` | Decapsulation in `init()` or AEAD in `doFinal()` | Depends on KEM/provider; do not assume always the same exception |
+| Different `info` | Usually in `doFinal()` | `BadPaddingException`/AEAD authentication failure |
+| Different PSK or `psk_id` | Usually in `doFinal()` | Different context/key, AEAD fails |
+| Mismatched Auth sender key | May be in decapsulation or `doFinal()` | Context mismatch, AEAD fails |
+| Tampered ciphertext/tag | `doFinal()` | AEAD authentication failure |
+| Different AAD | `doFinal()` | AEAD authentication failure |
+| Out-of-order or dropped message in same context | `doFinal()` | Sequence number mismatch, AEAD fails |
 
-JDK 26 quy định `Cipher.init()` có thể ném `InvalidKeyException` nếu không có HPKE implementation hỗ trợ key type; `InvalidAlgorithmParameterException` nếu parameter spec không được chấp nhận, ví dụ ID không hỗ trợ, sai vai trò của encapsulation hoặc Auth mode không được KEM hỗ trợ.
+JDK 26 specifies that `Cipher.init()` may throw `InvalidKeyException` if no HPKE implementation supports the key type, and `InvalidAlgorithmParameterException` if the parameter spec is rejected, e.g., unsupported ID, wrong encapsulation role, or Auth mode unsupported by the KEM.
 
-RFC 9180 cũng lưu ý rằng không phải KEM nào cũng có thể kiểm tra một public key hoặc encapsulation không hợp lệ trước khi chạy AEAD. Một số lỗi decapsulation có thể biểu hiện thành lỗi xác thực ở bước `Open()`. Vì thế, ứng dụng nên xử lý mọi thất bại của quá trình HPKE như một kết quả từ chối thông điệp, thay vì cố suy ra chắc chắn attacker đã sửa byte nào.
+RFC 9180 also notes that not every KEM can detect an invalid public key or invalid encapsulation before running AEAD. Some decapsulation errors surface as authentication failures in `Open()`. Therefore, applications should treat any HPKE processing failure as a message rejection rather than attempting to deduce precisely which byte an attacker altered.
 
-## 8. Kiểm tra PSK và PSK ID
+## 8. Checking PSK and PSK ID
 
-Khi dùng PSK mode, cả hai phía phải có cùng PSK và `psk_id`. PSK phải được tạo từ nguồn ngẫu nhiên an toàn và có ít nhất 32 byte entropy theo RFC 9180; `psk_id` là định danh công khai nhưng phải giống nhau ở cả hai phía. Java API kiểm tra một số điều kiện hình dạng như PSK không ngắn hơn 32 byte và PSK ID không rỗng; API không thể chứng minh entropy của khóa. RFC 9180 khuyến nghị giới hạn kích thước PSK và độ dài `psk_id` tối đa 64 byte để tương thích.
+When using PSK mode, both sides must have the same PSK and `psk_id`. The PSK must come from a secure random source with at least 32 bytes of entropy per RFC 9180; `psk_id` is a public identifier that must match on both sides. The Java API enforces structural checks such as PSK length at least 32 bytes and non-empty PSK ID; the API cannot prove key entropy. RFC 9180 recommends capping PSK and `psk_id` lengths at 64 bytes for interoperability.
 
 ```java
 HPKEParameterSpec senderParams = HPKEParameterSpec.of(
@@ -245,11 +245,11 @@ HPKEParameterSpec recipientParams = HPKEParameterSpec.of(
     .withEncapsulation(enc);
 ```
 
-Nếu recipient dùng PSK khác hoặc `psk_id` khác, KDF context khác và AEAD không xác minh được ciphertext. Không ghi PSK hoặc nội dung bí mật của khóa vào log. PSK ID có thể dùng để tra cứu key trong kho bí mật, nhưng phải được xác thực trong context của HPKE.
+If the recipient uses a different PSK or `psk_id`, the KDF context differs and AEAD cannot verify the ciphertext. Never log PSKs or secret key contents. A PSK ID can be used to look up keys in a secret store, and it is authenticated within the HPKE context.
 
-## 9. Kiểm tra ciphersuite và key role
+## 9. Checking ciphersuite and key roles
 
-Một ciphersuite HPKE gồm ba ID: KEM, KDF và AEAD. Java 26 cung cấp hằng số để tránh ghi số ID trực tiếp:
+An HPKE ciphersuite consists of three IDs: KEM, KDF, and AEAD. Java 26 provides constants to avoid writing raw numeric IDs:
 
 ```java
 HPKEParameterSpec.KEM_DHKEM_X25519_HKDF_SHA256
@@ -257,17 +257,17 @@ HPKEParameterSpec.KDF_HKDF_SHA256
 HPKEParameterSpec.AEAD_AES_128_GCM
 ```
 
-Nếu sender dùng một suite khác recipient, provider có thể từ chối cấu hình ngay ở `init()`. Nếu cả hai suite đều được provider chấp nhận nhưng không giống nhau, recipient có thể dẫn xuất key khác và thất bại ở AEAD verification. Hãy lưu suite ID trong metadata envelope để recipient biết phải chọn suite nào, đồng thời áp dụng allowlist suite ở tầng giao thức.
+If the sender uses a different suite from the recipient, the provider may reject the configuration right at `init()`. If both suites are accepted by the provider yet differ, the recipient derives different keys and fails AEAD verification. Store suite IDs in envelope metadata so the recipient knows which suite to pick, while enforcing a suite allowlist at the protocol layer.
 
-Đừng dùng thử lần lượt nhiều suite cho cùng ciphertext cho tới khi một suite giải mã được. Việc fallback như vậy có thể tạo downgrade path và khiến protocol khó kiểm soát. Nếu cần thay đổi suite, hãy thương lượng/định nghĩa phiên bản giao thức rõ ràng và bind thông tin suite vào context đã xác thực.
+Never try suites one after another on the same ciphertext until one decrypts. Such fallback creates downgrade paths and makes the protocol hard to reason about. When suites must change, negotiate or define explicit protocol versions and bind suite information into an authenticated context.
 
-Trong Auth mode, sender phải cấu hình private key xác thực của chính mình bằng `withAuthKey(senderPrivateKey)`; recipient phải dùng public key sender tương ứng. Nếu dùng nhầm public key của recipient hoặc một key khác, hai bên không tạo cùng context. RFC 9180 lưu ý một số sai lệch sender public key trong DHKEM Auth có thể chỉ được phát hiện khi AEAD decryption. Ứng dụng vẫn phải xác minh public key đó thuộc đúng danh tính sender qua PKI, pinning hoặc kho khóa tin cậy; HPKE không tự ánh xạ public key thành danh tính người dùng.
+In Auth mode, the sender must configure its own authentication private key using `withAuthKey(senderPrivateKey)`; the recipient must use the matching sender public key. Passing the recipient's public key or another key by mistake prevents both sides from deriving the same context. RFC 9180 notes that some sender public key mismatches in DHKEM Auth may only be detected during AEAD decryption. The application must still verify that the public key belongs to the proper sender identity via PKI, pinning, or a trusted key store; HPKE does not map public keys to user identities automatically.
 
-## 10. Dùng AAD để xác thực metadata của từng message
+## 10. Using AAD to authenticate per-message metadata
 
-`info` phù hợp với context dùng chung cho một HPKE context. Với dữ liệu thay đổi theo từng message, có thể dùng Additional Authenticated Data (AAD) qua `Cipher.updateAAD()` trước khi đưa ciphertext vào `doFinal()`.
+`info` suits context shared across an entire HPKE context. For data that varies per message, use Additional Authenticated Data (AAD) via `Cipher.updateAAD()` before feeding ciphertext into `doFinal()`.
 
-Ví dụ metadata như message type, record ID hoặc sequence number cần được bảo vệ nhưng không cần mã hóa:
+For example, metadata such as message type, record ID, or sequence number that needs protection without encryption:
 
 ```java
 byte[] aad = "invoice:42:message:1"
@@ -280,69 +280,69 @@ recipient.updateAAD(aad);
 byte[] plaintextAgain = recipient.doFinal(ciphertext);
 ```
 
-Hai bên phải cung cấp đúng cùng AAD. Gọi `updateAAD()` trước `update()` hoặc `doFinal()` của message tương ứng. Nếu AAD khác, tag không hợp lệ dù ciphertext không bị sửa.
+Both sides must provide the exact same AAD. Call `updateAAD()` before `update()` or `doFinal()` for that message. If AAD differs, the tag is invalid even when the ciphertext itself is untouched.
 
-AAD không được mã hóa, nên không đặt bí mật vào đó. Nó phù hợp cho metadata mà bên nhận cần đọc trước khi giải mã, nhưng muốn chắc chắn metadata không bị thay đổi. `info` và AAD không thay thế chữ ký số hoặc cơ chế xác thực danh tính sender trong Base mode.
+AAD is not encrypted, so never place secrets in it. It fits metadata that the receiving side needs to inspect prior to decryption while ensuring the metadata was not altered. `info` and AAD do not replace digital signatures or sender identity authentication in Base mode.
 
-## 11. Sequence number, thứ tự message và replay
+## 11. Sequence numbers, message order, and replay
 
-Sau khi `Cipher` được khởi tạo, HPKE có thể xử lý nhiều message bằng các lần `doFinal()` liên tiếp. Mỗi lần gọi tạo hoặc sử dụng một nonce khác nhau từ sequence counter nội bộ. Recipient phải gọi `doFinal()` cho đúng một ciphertext hoàn chỉnh ở mỗi lần; số lượng và thứ tự lời gọi phải khớp với sender.
+Once `Cipher` is initialized, HPKE can process multiple messages via consecutive `doFinal()` calls. Each call creates or consumes a distinct nonce from the internal sequence counter. The recipient must call `doFinal()` on exactly one complete ciphertext per call; the count and order of calls must match the sender.
 
-Điều đó có nghĩa:
+This means:
 
-- Không ghép ciphertext của nhiều message thành một lần `doFinal()`.
-- Không đổi thứ tự ciphertext khi dùng cùng context.
-- Không bỏ một message rồi tiếp tục giải mã message sau bằng cùng context như thể không có gì xảy ra.
-- Không tạo một recipient context mới cho từng message nếu sender đang dùng một context duy nhất với sequence counter tăng dần.
-- Nếu cần thử lại sau lỗi xác thực, tạo context/cipher mới và xử lý lại theo đúng sequence của giao thức; không giả định state của cipher sau exception vẫn có thể tiếp tục an toàn.
+- Never concatenate ciphertexts of multiple messages into a single `doFinal()` call.
+- Never reorder ciphertexts when reusing the same context.
+- Never drop one message and keep decrypting subsequent messages with the same context as if nothing happened.
+- Never create a fresh recipient context per message if the sender is using one continuous context with an incrementing sequence counter.
+- If retrying after an authentication failure, create a new context/cipher and process again according to protocol sequencing; do not assume cipher state after an exception remains safe to continue.
 
-HPKE không tự cung cấp chống replay, chống mất message hoặc chống reorder ở tầng ứng dụng. Nếu hệ thống cần chống replay, hãy dùng message ID hoặc sequence number do ứng dụng quản lý, đưa giá trị đó vào AAD, rồi duy trì trạng thái đã xử lý một cách bền vững sau khi xác thực thành công. RFC 9180 cũng không tự ngăn downgrade; giao thức phải quy định chính sách suite và phiên bản.
+HPKE does not automatically provide application-level anti-replay, anti-loss, or anti-reordering. If the system requires replay protection, use application-managed message IDs or sequence numbers, place them in AAD, and durably persist processed state after authentication succeeds. RFC 9180 also does not prevent downgrades automatically; the protocol must enforce suite and version policies.
 
-## 12. Xử lý lỗi an toàn, tránh tạo oracle
+## 12. Handling errors safely and avoiding oracles
 
-Không phân biệt công khai lỗi “sai private key”, “ciphertext bị sửa”, “sai PSK” hoặc “sai info” cho một client không đáng tin cậy. Các tình huống đó có thể đều là một thông điệp không thể xác thực. Nếu API trả thông báo khác nhau hoặc thời gian xử lý khác biệt rõ rệt, attacker có thể thu thập thông tin về cấu hình hoặc trạng thái khóa.
+Never publicly distinguish errors like "wrong private key", "tampered ciphertext", "wrong PSK", or "wrong info" to untrusted clients. All of those cases represent an unauthenticatable message. If an API returns different error messages or exhibits significantly different timing, an attacker can harvest information about key state or configuration.
 
-Ở ranh giới giao thức, trả một kết quả chung như `invalid encrypted message`. Bên trong hệ thống, có thể ghi nhận nhóm lỗi kỹ thuật để vận hành, nhưng không log:
+At the protocol boundary, return a generic result such as `invalid encrypted message`. Internally, log technical error categories for operations, while never logging:
 
-- Private key, PSK hoặc key material dẫn xuất.
-- Plaintext trước khi tag được xác minh.
-- Toàn bộ ciphertext hoặc encapsulation nếu chúng có thể chứa dữ liệu nhạy cảm của giao thức.
-- Thông tin chi tiết giúp attacker phân biệt khóa, tenant hoặc ciphersuite bí mật.
+- Private keys, PSKs, or derived key material.
+- Plaintext before the tag is verified.
+- Full ciphertexts or encapsulations if they could expose sensitive protocol details.
+- Detailed clues helping an attacker distinguish keys, tenants, or secret ciphersuites.
 
-Các exception thường cần xử lý:
+Exceptions commonly handled:
 
-| Exception | Ý nghĩa thực tế | Xử lý |
+| Exception | Practical meaning | Handling |
 |---|---|---|
-| `NoSuchAlgorithmException` | Provider không có cipher `HPKE` hoặc thuật toán được yêu cầu | Kiểm tra JDK/provider và cấu hình triển khai |
-| `InvalidKeyException` | Key không phù hợp với KEM hoặc role | Kiểm tra key type, cặp public/private và hướng encrypt/decrypt |
-| `InvalidAlgorithmParameterException` | HPKEParameterSpec không được chấp nhận | Kiểm tra ID, `enc`, PSK/Auth mode và khả năng provider |
-| `BadPaddingException` | AEAD verification/decryption thất bại; có thể là tag mismatch | Từ chối toàn bộ message, không dùng plaintext |
-| `AEADBadTagException` | Subtype cụ thể khi AEAD tag không hợp lệ | Xử lý như lỗi xác thực chung; không bắt buộc mọi provider phải ném subtype này |
-| `IllegalBlockSizeException` | Dữ liệu không thể xử lý theo kích thước/format yêu cầu | Từ chối message, kiểm tra framing và độ dài |
+| `NoSuchAlgorithmException` | Provider lacks `HPKE` cipher or requested algorithm | Check JDK/provider and deployment configuration |
+| `InvalidKeyException` | Key incompatible with KEM or role | Check key type, public/private pair, and encrypt/decrypt direction |
+| `InvalidAlgorithmParameterException` | HPKEParameterSpec rejected | Check IDs, `enc`, PSK/Auth mode, and provider capabilities |
+| `BadPaddingException` | AEAD verification/decryption failed; possibly tag mismatch | Reject entire message; discard plaintext |
+| `AEADBadTagException` | Specific subtype when AEAD tag is invalid | Handle as a generic auth failure; do not require every provider to throw this subtype |
+| `IllegalBlockSizeException` | Data cannot be processed with expected size/format | Reject message; check framing and lengths |
 
-Không bắt `GeneralSecurityException` rồi trả `null` hoặc chuỗi rỗng như thể giải mã thành công. Phân biệt rõ kết quả hợp lệ và lỗi xác thực. Nếu một message không được xác minh, mọi byte output liên quan phải bị bỏ và không được ghi vào database, gửi email hoặc thực hiện side effect.
+Never catch `GeneralSecurityException` and return `null` or an empty string as if decryption succeeded. Clearly separate valid results from authentication failures. If a message fails verification, discard all related output bytes and never write to a database, send emails, or trigger side effects.
 
-## 13. Kiểm thử phát hiện tampering và mismatch
+## 13. Testing tampering and mismatch detection
 
-Một bộ integration test nên tạo context mới cho từng tình huống để không bị ảnh hưởng bởi sequence counter của lần giải mã trước. Các trường hợp cần có:
+An integration test suite should create fresh contexts for each scenario so sequence counters from prior decryptions do not interfere. Cases to include:
 
-| Test case | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 |---|---|---|
-| Round trip | Sender encrypt, recipient dùng đúng key/enc/suite/info | Plaintext khớp chính xác |
-| Sửa byte ciphertext | Lật một bit trong body hoặc tag | `doFinal()` từ chối |
-| Cắt ngắn ciphertext | Bỏ một phần byte/tag | Từ chối, không trả plaintext |
-| Sửa `enc` | Thay một byte trong encapsulation | Decapsulation hoặc AEAD thất bại |
-| Sai `info` | Recipient dùng byte array khác | AEAD thất bại |
-| Sai PSK/PSK ID | Dùng PSK hoặc ID không khớp | AEAD thất bại |
-| Sai recipient private key | Dùng key pair khác | Decapsulation hoặc AEAD thất bại |
-| Sai suite | Thay KEM/KDF/AEAD ID | Init bị từ chối hoặc AEAD thất bại |
-| Sai AAD | Hai phía dùng metadata khác nhau | AEAD thất bại |
-| Đảo thứ tự message | Giải mã message thứ hai trước message thứ nhất trong cùng context | AEAD thất bại |
-| Replay | Gửi lại một envelope đã xử lý | Ứng dụng từ chối bằng message ID/sequence store |
+| Round trip | Sender encrypts, recipient uses exact key/enc/suite/info | Plaintext matches exactly |
+| Modify ciphertext byte | Flip one bit in body or tag | `doFinal()` rejects |
+| Truncate ciphertext | Drop one or more bytes/tag | Rejects, returns no plaintext |
+| Modify `enc` | Alter one byte in encapsulation | Decapsulation or AEAD fails |
+| Wrong `info` | Recipient uses a different byte array | AEAD fails |
+| Wrong PSK/PSK ID | Use mismatched PSK or ID | AEAD fails |
+| Wrong recipient private key | Use a different key pair | Decapsulation or AEAD fails |
+| Wrong suite | Change KEM/KDF/AEAD ID | Init rejected or AEAD fails |
+| Wrong AAD | Both sides supply different metadata | AEAD fails |
+| Reordered messages | Decrypt second message before first in same context | AEAD fails |
+| Replay | Resend an already processed envelope | Application rejects via message ID/sequence store |
 
-Test tampering không nên chỉ kiểm tra rằng “có exception bất kỳ” trong mọi trường hợp; hãy tách lỗi cấu hình provider ở `init()` khỏi lỗi xác thực message ở `doFinal()`. Tuy nhiên, không khẳng định mọi KEM/provider đều phát hiện malformed `enc` ở cùng giai đoạn.
+Tamper tests should not merely assert "some exception occurred" for every case; separate provider configuration failures in `init()` from message authentication failures in `doFinal()`. However, do not assert that every KEM/provider detects malformed `enc` at the exact same stage.
 
-Một kiểm thử tối thiểu cho `info` mismatch và ciphertext tamper nên tạo recipient `Cipher` mới mỗi lần:
+A minimal test for `info` mismatch and tampered ciphertext should create a fresh recipient `Cipher` each time:
 
 ```java
 assertThrows(BadPaddingException.class, () ->
@@ -352,33 +352,33 @@ assertThrows(BadPaddingException.class, () ->
         decryptOnce(recipientKeys.getPrivate(), enc, info, tampered));
 ```
 
-`assertThrows` ở đây là JUnit assertion. Nếu provider trả về một lỗi khác theo hợp đồng cho một dạng encapsulation sai, hãy kiểm tra exception phù hợp với API của provider và vẫn yêu cầu không có plaintext được chấp nhận.
+`assertThrows` here is a JUnit assertion. If a provider returns a different documented error for a specific malformed encapsulation, assert the exception matching that provider's contract while still requiring zero plaintext acceptance.
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-- [ ] Dùng `Cipher.getInstance("HPKE")` và `HPKEParameterSpec` theo Java SE 26.
-- [ ] Chọn KEM, KDF và AEAD ID rõ ràng; kiểm tra provider hỗ trợ ciphersuite đó.
-- [ ] Sender dùng recipient public key; recipient dùng private key tương ứng.
-- [ ] Truyền `enc` từ `senderCipher.getIV()` cùng envelope và đặt vào `withEncapsulation()` phía recipient.
-- [ ] Đồng bộ `info`, PSK, PSK ID và authentication key đúng mode.
-- [ ] Bind protocol version, message type, tenant/resource context vào `info` hoặc AAD theo thiết kế giao thức.
-- [ ] Gọi `updateAAD()` trước dữ liệu ciphertext nếu dùng AAD.
-- [ ] Chỉ chấp nhận plaintext sau khi `doFinal()` hoàn tất không có exception.
-- [ ] Khi tag không hợp lệ hoặc tham số không khớp, từ chối toàn bộ message; không dùng plaintext một phần.
-- [ ] Dùng thông báo lỗi bên ngoài thống nhất để tránh oracle.
-- [ ] Dùng message ID/sequence bền vững nếu cần chống replay; HPKE không tự cung cấp replay protection.
-- [ ] Giữ đúng số lượng và thứ tự `doFinal()` của hai phía trong cùng HPKE context.
-- [ ] Kiểm thử tamper ciphertext, tag, `enc`, `info`, PSK, AAD, suite và sai thứ tự message.
+- [ ] Use `Cipher.getInstance("HPKE")` and `HPKEParameterSpec` per Java SE 26.
+- [ ] Select KEM, KDF, and AEAD IDs explicitly; verify provider supports that ciphersuite.
+- [ ] Sender uses recipient public key; recipient uses the matching private key.
+- [ ] Transmit `enc` from `senderCipher.getIV()` in the envelope and pass into `withEncapsulation()` on the recipient.
+- [ ] Synchronize `info`, PSK, PSK ID, and authentication keys per mode.
+- [ ] Bind protocol version, message type, and tenant/resource context into `info` or AAD per protocol design.
+- [ ] Call `updateAAD()` before ciphertext data if using AAD.
+- [ ] Accept plaintext only after `doFinal()` completes without exception.
+- [ ] On invalid tag or mismatched parameters, reject the entire message; never use partial plaintext.
+- [ ] Return uniform external error messages to avoid oracles.
+- [ ] Use persistent message IDs/sequences if replay protection is needed; HPKE does not provide replay protection on its own.
+- [ ] Keep `doFinal()` counts and order identical on both sides within the same HPKE context.
+- [ ] Test tampering of ciphertext, tag, `enc`, `info`, PSK, AAD, suite, and out-of-order messages.
 
-## 15. Trạng thái API và điều kiện sử dụng trên JDK 26
+## 15. API status and usage conditions on JDK 26
 
-`HPKEParameterSpec` có `Since: 26` trong Java SE API. Đây là API final của JDK 26, không cần preview hoặc incubator flag. Các ví dụ trong bài dùng `Cipher`, `KeyPairGenerator`, `HPKEParameterSpec` và các exception JCA chuẩn.
+`HPKEParameterSpec` has `Since: 26` in the Java SE API. It is a final JDK 26 API requiring no preview or incubator flags. Examples in this lesson use standard `Cipher`, `KeyPairGenerator`, `HPKEParameterSpec`, and standard JCA exceptions.
 
-Khả năng thực thi ciphersuite vẫn phụ thuộc provider. `HPKEParameterSpec` định nghĩa các ID theo RFC 9180/IANA, nhưng API cho phép provider hỗ trợ tất cả, một phần hoặc không hỗ trợ các ID. Khi triển khai production, hãy xác minh JDK vendor, provider và ciphersuite trên đúng runtime image; không suy luận rằng code compile thành công đồng nghĩa suite đã được provider hỗ trợ.
+Ciphersuite execution remains provider-dependent. `HPKEParameterSpec` defines IDs per RFC 9180/IANA, yet the API permits providers to support all, some, or none of those IDs. In production deployments, verify the JDK vendor, provider, and ciphersuite on the actual runtime image; never assume compiling successfully means the provider supports the suite.
 
-HPKE là cơ chế mã hóa dữ liệu ở tầng ứng dụng, không thay thế TLS cho bảo vệ kênh truyền. Nếu cần xác thực peer, quản lý danh tính, chống replay, chống downgrade, phân quyền và xoay vòng khóa, các phần đó vẫn cần được thiết kế ở tầng giao thức/ứng dụng.
+HPKE is an application-layer data encryption mechanism, not a substitute for TLS transport protection. Requirements like peer authentication, identity management, anti-replay, anti-downgrade, authorization, and key rotation must still be designed at the protocol/application layer.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: HPKEParameterSpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html)
 - [Java SE 26 API: Cipher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html)

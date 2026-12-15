@@ -1,105 +1,105 @@
-# Quan sát độ trễ và nhu cầu ước lượng với SubmissionPublisher
+# Observing Estimated Lag and Demand with SubmissionPublisher
 
-## 1. SubmissionPublisher cung cấp số liệu giám sát nào?
+## 1. What Monitoring Metrics Does SubmissionPublisher Provide?
 
-`SubmissionPublisher<T>` là implementation của `Flow.Publisher<T>`, được bổ sung trong Java 9. Publisher gửi item bất đồng bộ đến các subscriber thông qua một `Executor`. Mỗi subscriber có buffer riêng, vì producer và các consumer có thể xử lý dữ liệu với tốc độ khác nhau.
+`SubmissionPublisher<T>` is an implementation of `Flow.Publisher<T>`, introduced in Java 9. The publisher delivers items asynchronously to subscribers via an `Executor`. Each subscriber has its own buffer, because producers and consumers can process data at different speeds.
 
-Khi vận hành publisher, thường cần biết:
+When operating a publisher, you often need to know:
 
-- Có bao nhiêu subscriber đang đăng ký?
-- Có bao nhiêu item đã được gửi nhưng subscriber chậm nhất chưa tiêu thụ?
-- Các subscriber còn bao nhiêu demand đã yêu cầu nhưng producer chưa đáp ứng?
+- How many subscribers are currently registered?
+- How many items have been submitted but not yet consumed by the slowest subscriber?
+- How much demand have subscribers requested that the producer has not yet satisfied?
 
-Java 9 cung cấp hai phương thức ước lượng dành cho việc quan sát:
+Java 9 provides two estimation methods intended for observation:
 
-- `estimateMaximumLag()`: ước lượng số item lớn nhất đã được publish nhưng chưa được consume trong số các subscriber hiện tại.
-- `estimateMinimumDemand()`: ước lượng demand nhỏ nhất đã được subscriber yêu cầu bằng `request(n)` nhưng producer chưa đáp ứng, xét trên các subscriber hiện tại.
+- `estimateMaximumLag()`: estimates the largest number of items published but not yet consumed across current subscribers.
+- `estimateMinimumDemand()`: estimates the smallest demand requested by subscribers via `request(n)` that the producer has not yet fulfilled, across current subscribers.
 
-Hai giá trị này bổ sung cho nhau: lag nhìn về phía dữ liệu đang chờ được tiêu thụ; demand nhìn về phía số lượng item mà subscriber vẫn cho phép publisher gửi tiếp.
+These two values complement each other: lag looks at data waiting to be consumed; demand looks at how many items subscribers still allow the publisher to deliver.
 
-## 2. estimateMaximumLag: quan sát lượng dữ liệu đang chờ
+## 2. estimateMaximumLag: Observing Queued Data
 
-Chữ ký:
+Signature:
 
 ```java
 public int estimateMaximumLag()
 ```
 
-Phương thức trả về ước lượng số item lớn nhất đã được tạo/gửi nhưng chưa được tiêu thụ trong tất cả subscriber hiện tại.
+The method returns an estimate of the largest number of items produced/submitted but not yet consumed across all current subscribers.
 
-Ví dụ, nếu có ba subscriber và backlog ước lượng lần lượt là 2, 0 và 7 item, maximum lag phản ánh mức lớn nhất là khoảng 7 item, không phải tổng backlog 9 item.
+For example, if there are three subscribers with estimated backlogs of 2, 0, and 7 items respectively, maximum lag reflects the largest level of about 7 items, not the total backlog of 9 items.
 
-Cách đọc số liệu:
+How to read the metric:
 
-- Giá trị thấp và ổn định thường cho thấy consumer theo kịp producer.
-- Giá trị tăng liên tục có thể báo hiệu một hoặc nhiều consumer xử lý chậm, executor thiếu năng lực hoặc tốc độ producer vượt tốc độ tiêu thụ.
-- Giá trị cao nhưng giảm dần có thể cho thấy consumer đang xử lý phần backlog đã tích lũy.
-- Giá trị 0 không chứng minh toàn bộ hệ thống không có độ trễ; nó chỉ là snapshot ước lượng backlog theo định nghĩa của API tại thời điểm đọc.
+- Low and steady values usually indicate consumers are keeping up with the producer.
+- Steadily rising values may signal one or more slow consumers, an under-provisioned executor, or a producer rate exceeding consumption rate.
+- High but decreasing values can indicate consumers are draining accumulated backlog.
+- A value of 0 does not prove the entire system has zero latency; it is only an estimated backlog snapshot as defined by the API at read time.
 
-`estimateMaximumLag()` đo số lượng item, không đo thời gian. Một backlog 20 item có thể được xử lý trong vài millisecond hoặc vài giây, tùy kích thước công việc và tốc độ consumer. Vì vậy không được gọi giá trị này là latency tính bằng thời gian.
+`estimateMaximumLag()` measures item counts, not time. A backlog of 20 items might be processed in a few milliseconds or several seconds depending on work size and consumer speed. Therefore, never call this value latency measured in time.
 
-## 3. estimateMinimumDemand: quan sát nhu cầu còn lại
+## 3. estimateMinimumDemand: Observing Remaining Demand
 
-Chữ ký:
+Signature:
 
 ```java
 public long estimateMinimumDemand()
 ```
 
-Phương thức trả về ước lượng số item nhỏ nhất mà các subscriber đã yêu cầu bằng `Flow.Subscription.request(n)` nhưng publisher chưa gửi để đáp ứng demand đó.
+The method returns an estimate of the smallest number of items that subscribers have requested via `Flow.Subscription.request(n)` but the publisher has not yet submitted to satisfy that demand.
 
-Đây là giá trị nhỏ nhất trên các subscriber, không phải tổng demand của tất cả subscriber:
+This is the minimum across subscribers, not the sum of demand across all subscribers:
 
-- Nếu subscriber A còn demand 8 và subscriber B còn demand 3, minimum demand phản ánh khoảng 3.
-- Nếu một subscriber không có demand còn lại, minimum demand có thể bằng 0 dù subscriber khác vẫn còn demand.
-- Nếu không có subscriber, phương thức trả về 0.
+- If subscriber A has 8 remaining demand and subscriber B has 3 remaining demand, minimum demand reflects about 3.
+- If one subscriber has no remaining demand, minimum demand may be 0 even if other subscribers still have demand.
+- If there are no subscribers, the method returns 0.
 
-Ví dụ với một subscriber:
+Example with one subscriber:
 
 ```java
 subscription.request(5);
 long demand = publisher.estimateMinimumDemand();
 ```
 
-Ngay sau khi yêu cầu được ghi nhận và trước khi producer gửi item, ước lượng demand có thể là 5. Khi producer gửi item để đáp ứng một phần demand, giá trị có thể giảm. Vì đây là ước lượng concurrent, không nên yêu cầu một snapshot phải bằng chính xác số phép tính mà ứng dụng vừa thực hiện.
+Right after the request is recorded and before the producer submits items, the demand estimate may be 5. As the producer submits items to satisfy part of the demand, the value can decrease. Because this is a concurrent estimate, do not require a snapshot to match the exact arithmetic your application just performed.
 
-Minimum demand hữu ích để phát hiện subscriber không yêu cầu thêm dữ liệu hoặc demand còn lại đang thấp. Nó không phải tốc độ xử lý, không phải số slot buffer còn trống và cũng không phải số item đã được xử lý thành công.
+Minimum demand is useful for detecting subscribers that stop requesting items or whose remaining demand is running low. It is not processing throughput, not the count of free buffer slots, and not the count of successfully processed items.
 
-## 4. Phân biệt lag, demand, buffer và latency
+## 4. Distinguishing Lag, Demand, Buffer, and Latency
 
-| Số liệu | Ý nghĩa | Đơn vị |
+| Metric | Meaning | Unit |
 |---|---|---|
-| `estimateMaximumLag()` | Backlog lớn nhất ước lượng trong các subscriber | Item |
-| `estimateMinimumDemand()` | Demand nhỏ nhất còn chưa được đáp ứng | Item |
-| `getNumberOfSubscribers()` | Số subscriber hiện tại | Subscriber |
-| `getMaxBufferCapacity()` | Sức chứa tối đa của buffer mỗi subscriber | Item |
-| Queue wait time tự đo | Thời gian từ lúc publish đến lúc subscriber nhận item | Thời gian |
-| Processing time tự đo | Thời gian subscriber xử lý một item | Thời gian |
+| `estimateMaximumLag()` | Estimated maximum backlog among subscribers | Items |
+| `estimateMinimumDemand()` | Minimum remaining unfulfilled demand | Items |
+| `getNumberOfSubscribers()` | Current number of subscribers | Subscribers |
+| `getMaxBufferCapacity()` | Maximum buffer capacity per subscriber | Items |
+| Self-measured queue wait time | Time from publish until subscriber receives item | Time |
+| Self-measured processing time | Time subscriber spends processing one item | Time |
 
-Mỗi subscriber có buffer riêng. Do đó một subscriber chậm có thể làm tăng maximum lag và gây áp lực lên thao tác publish, dù các subscriber còn lại vẫn xử lý nhanh.
+Each subscriber has its own buffer. Therefore, a single slow subscriber can raise maximum lag and put pressure on publishing operations even while remaining subscribers keep up quickly.
 
-Không nên suy luận latency chỉ từ buffer capacity hoặc demand. Buffer là giới hạn lưu trữ; demand là số item subscriber cho phép nhận; lag là lượng dữ liệu chưa được tiêu thụ. Ba khái niệm này liên quan nhưng không thay thế nhau.
+Do not infer latency solely from buffer capacity or demand. Buffer is a storage limit; demand is the item count a subscriber permits receiving; lag is the amount of unconsumed data. These three concepts are related, not interchangeable.
 
-## 5. Các phương thức giám sát subscriber khác
+## 5. Other Subscriber Monitoring Methods
 
-Ngoài hai số liệu ước lượng, `SubmissionPublisher` có các phương thức hữu ích:
+In addition to the two estimation metrics, `SubmissionPublisher` provides helpful methods:
 
-- `hasSubscribers()`: kiểm tra publisher hiện có subscriber hay không.
-- `getNumberOfSubscribers()`: lấy số subscriber hiện tại.
-- `getSubscribers()`: lấy danh sách subscriber hiện tại để monitoring và tracking.
-- `isSubscribed(subscriber)`: kiểm tra một subscriber cụ thể còn đăng ký hay không.
-- `getMaxBufferCapacity()`: lấy sức chứa tối đa của buffer mỗi subscriber.
-- `isClosed()` và `getClosedException()`: quan sát trạng thái đóng của publisher.
+- `hasSubscribers()`: checks whether the publisher currently has any subscribers.
+- `getNumberOfSubscribers()`: gets the current subscriber count.
+- `getSubscribers()`: gets a list of current subscribers for monitoring and tracking.
+- `isSubscribed(subscriber)`: checks whether a specific subscriber is still subscribed.
+- `getMaxBufferCapacity()`: gets the maximum buffer capacity per subscriber.
+- `isClosed()` and `getClosedException()`: observe the publisher's closed state.
 
-Danh sách từ `getSubscribers()` chỉ dành cho việc giám sát và tracking. Không gọi các phương thức của `Flow.Subscriber` trên các phần tử lấy từ danh sách đó. Việc yêu cầu demand hoặc hủy subscription phải được thực hiện qua `Flow.Subscription` mà subscriber nhận trong `onSubscribe`.
+The list returned by `getSubscribers()` is strictly for monitoring and tracking. Do not invoke `Flow.Subscriber` methods on elements obtained from that list. Requesting demand or cancelling a subscription must go through the `Flow.Subscription` the subscriber received in `onSubscribe`.
 
-Các phương thức trên cung cấp ảnh chụp trạng thái tại thời điểm gọi. Subscriber có thể đăng ký hoặc hủy trong khi chương trình đang quan sát, nên cần xử lý việc số lượng thay đổi giữa hai lần đọc.
+These methods provide a snapshot of state at call time. Subscribers may subscribe or cancel while the program is observing, so handle counts changing between two reads.
 
-## 6. Lag không phải latency: tự đo thời gian giao nhận
+## 6. Lag Is Not Latency: Measuring Delivery Time Yourself
 
-`SubmissionPublisher` không cung cấp một phương thức trả về độ trễ theo millisecond hoặc nanosecond. Nếu cần đo thời gian từ publish đến khi subscriber nhận item, hãy gắn timestamp vào dữ liệu.
+`SubmissionPublisher` does not provide a method returning latency in milliseconds or nanoseconds. If you need to measure the time from publishing until a subscriber receives an item, attach a timestamp to the data.
 
-Dùng `System.nanoTime()` để đo khoảng thời gian trong cùng JVM:
+Use `System.nanoTime()` to measure elapsed time within the same JVM:
 
 ```java
 final class TimedItem<T> {
@@ -112,15 +112,15 @@ final class TimedItem<T> {
     }
 }
 
-// Phía producer:
+// Producer side:
 publisher.submit(new TimedItem<>(value, System.nanoTime()));
 
-// Trong Flow.Subscriber.onNext:
+// Inside Flow.Subscriber.onNext:
 long queueDelayNanos =
         System.nanoTime() - item.publishedAtNanos;
 ```
 
-Có thể đo thêm thời gian xử lý:
+You can also measure processing time:
 
 ```java
 long startedAt = System.nanoTime();
@@ -128,38 +128,38 @@ process(item.value);
 long processingNanos = System.nanoTime() - startedAt;
 ```
 
-Hai số liệu có ý nghĩa khác nhau:
+The two metrics mean different things:
 
-- Queue delay: thời gian từ lúc producer đóng dấu item đến lúc subscriber bắt đầu nhận/xử lý item.
-- Processing time: thời gian subscriber thực hiện logic xử lý item.
+- Queue delay: elapsed time from when the producer stamped the item until the subscriber begins receiving/processing it.
+- Processing time: time the subscriber spends executing the item's processing logic.
 
-Nếu cần đánh giá chất lượng dịch vụ, hãy thu thập histogram hoặc phân vị p50/p95/p99, thay vì chỉ nhìn giá trị trung bình. Với item đi qua nhiều stage, có thể gắn timestamp tại từng stage để tách thời gian chờ và thời gian xử lý.
+If you need to assess service quality, collect histograms or p50/p95/p99 percentiles rather than looking only at averages. For items traversing multiple stages, you can attach timestamps at each stage to separate wait time from processing time.
 
-`System.nanoTime()` dùng để đo thời lượng, không phải đồng hồ lịch. Không lưu nó làm timestamp tuyệt đối để so sánh giữa các máy hoặc sau khi JVM khởi động lại.
+`System.nanoTime()` is for measuring elapsed duration, not wall-clock time. Do not store it as an absolute timestamp for comparisons across machines or across JVM restarts.
 
-## 7. Dùng số liệu để phát hiện tình trạng producer-consumer mất cân bằng
+## 7. Using Metrics to Detect Producer-Consumer Imbalance
 
-Có thể kết hợp hai ước lượng để đọc tình trạng hệ thống:
+You can combine the two estimates to interpret system health:
 
-| Maximum lag | Minimum demand | Cách diễn giải có thể xảy ra |
+| Maximum Lag | Minimum Demand | Possible Interpretation |
 |---|---|---|
-| Thấp | Cao | Subscriber còn demand và backlog nhỏ; publisher có thể đang gửi nhanh hơn nhịp consume nhưng chưa tích lũy nhiều |
-| Cao, tăng liên tục | Thấp hoặc 0 | Ít nhất một subscriber có thể đang chậm hoặc không yêu cầu thêm item |
-| Cao | Cao | Vẫn còn demand nhưng producer đã tạo nhiều item chưa được tiêu thụ; kiểm tra tốc độ xử lý và kích thước công việc |
-| Thấp | Thấp hoặc 0 | Có thể subscriber đang xử lý hết dữ liệu đã yêu cầu và chưa yêu cầu thêm; không nhất thiết là lỗi |
-| Dao động mạnh | Dao động mạnh | Tải hoặc lịch thực thi không ổn định; cần quan sát theo cửa sổ thời gian |
+| Low | High | Subscribers still have demand and backlog is small; publisher may be emitting faster than consumption pace without much accumulation yet |
+| High, rising steadily | Low or 0 | At least one subscriber may be slow or not requesting more items |
+| High | High | Demand remains, yet producer has created many unconsumed items; check processing speed and work size |
+| Low | Low or 0 | Subscribers may be finishing requested items and have not requested more yet; not necessarily an error |
+| Fluctuating wildly | Fluctuating wildly | Unstable load or scheduling; observe over time windows |
 
-Đây là các dấu hiệu để điều tra, không phải kết luận chắc chắn. Nên lấy mẫu theo chu kỳ phù hợp, lưu cùng timestamp và đối chiếu với tốc độ publish, số item xử lý, thời gian xử lý và số lần drop.
+These are signals for investigation, not definitive conclusions. Sample at an appropriate interval, store with timestamps, and correlate with publish rate, processed item counts, processing duration, and drop counts.
 
-Một snapshot duy nhất thường không đủ để kết luận consumer đang chậm. Xu hướng theo thời gian có giá trị hơn: lag tăng trong nhiều chu kỳ liên tiếp đáng quan tâm hơn một lần lag cao thoáng qua.
+A single snapshot is rarely enough to conclude a consumer is slow. Trends over time are more valuable: lag rising across multiple consecutive intervals deserves more attention than a brief spike.
 
-## 8. Liên hệ với submit, offer và backpressure
+## 8. Relationship to submit, offer, and Backpressure
 
-`SubmissionPublisher` hỗ trợ hai chính sách publish chính:
+`SubmissionPublisher` supports two primary publishing policies:
 
 ### submit(item)
 
-`submit(item)` gửi item đến subscriber hiện tại và có thể block không ngắt được khi buffer của subscriber chưa có tài nguyên. Phương thức trả về ước lượng maximum lag sau lần publish. Nếu có subscriber, kết quả tính cả item vừa submit và ít nhất là 1; nếu không có subscriber, kết quả là 0.
+`submit(item)` delivers the item to current subscribers and can block uninterruptibly when a subscriber's buffer lacks resources. The method returns the estimated maximum lag after publishing. If there are subscribers, the result includes the newly submitted item and is at least 1; if there are no subscribers, the result is 0.
 
 ```java
 int lag = publisher.submit(item);
@@ -167,24 +167,24 @@ int lag = publisher.submit(item);
 
 ### offer(item, onDrop)
 
-`offer` cố gắng publish mà không chờ vô hạn khi buffer bị bão hòa. Nếu không thể gửi cho một số subscriber, drop handler được gọi; handler có thể yêu cầu thử lại một lần.
+`offer` attempts to publish without waiting indefinitely when buffers saturate. If delivery cannot proceed for some subscribers, the drop handler is called; the handler can request a single retry.
 
-Giá trị trả về có ý nghĩa:
+Return value meaning:
 
-- Số âm: số lần gửi bị drop được biểu diễn bằng số âm.
-- Không âm: ước lượng maximum lag.
+- Negative: number of dropped deliveries expressed as a negative integer.
+- Non-negative: estimated maximum lag.
 
-Overload có timeout cho phép chờ tài nguyên trong khoảng thời gian giới hạn trước khi gọi drop handler. Cần chọn chính sách dựa trên yêu cầu dữ liệu:
+The timed overload lets you wait for resources for a bounded duration before invoking the drop handler. Choose the policy based on data requirements:
 
-- Dữ liệu không được phép mất: cân nhắc `submit` và chấp nhận backpressure/blocking.
-- Dữ liệu có thể bỏ qua hoặc thay thế: cân nhắc `offer` với drop handler và ghi nhận số lần drop.
-- Cần giới hạn thời gian chờ: dùng overload `offer` có timeout và định nghĩa rõ hành vi khi hết thời gian.
+- Data must not be lost: consider `submit` and accept backpressure/blocking.
+- Data can be skipped or superseded: consider `offer` with a drop handler and track drop counts.
+- Need bounded wait time: use the timed `offer` overload and clearly define timeout behavior.
 
-Không dùng `estimateMaximumLag()` để tự triển khai một phép kiểm tra kiểu “nếu lag thấp thì submit, nếu lag cao thì dừng”. Kết quả ước lượng có thể cũ ngay sau khi đọc; producer khác hoặc subscriber khác có thể thay đổi trạng thái trước khi hành động xảy ra. Dùng trực tiếp chính sách `submit`/`offer` và demand của Flow để điều khiển luồng dữ liệu.
+Do not use `estimateMaximumLag()` to implement a check like "if lag is low then submit, if lag is high then stop." The estimate can become stale immediately after being read; other producers or subscribers can alter state before the action runs. Use `submit`/`offer` policies and Flow demand directly to regulate data flow.
 
-## 9. Ví dụ Java chạy được: quan sát demand và lag có kiểm soát
+## 9. Runnable Java Example: Observing Demand and Lag Under Control
 
-Ví dụ dùng một subscriber cố ý tạm dừng trong `onNext`. Producer chỉ gửi một item, nhờ đó có thể quan sát backlog khi callback chưa hoàn tất. Các latch làm cho thời điểm đọc số liệu có thể kiểm soát được, không phụ thuộc vào việc consumer xử lý quá nhanh.
+The example uses a subscriber that intentionally pauses inside `onNext`. The producer submits just one item so backlog can be observed while the callback has not yet completed. Latches make the timing of reading metrics deterministic instead of depending on consumers running too quickly.
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -301,14 +301,14 @@ public class SubmissionPublisherMetricsDemo {
 }
 ```
 
-Lưu mã nguồn trong `SubmissionPublisherMetricsDemo.java`, biên dịch và chạy bằng Java 9 trở lên:
+Save the source code in `SubmissionPublisherMetricsDemo.java`, compile and run with Java 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all SubmissionPublisherMetricsDemo.java
 java SubmissionPublisherMetricsDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 subscriber count = 1
@@ -319,35 +319,35 @@ maximum lag while onNext is blocked = 1
 minimum demand while onNext is blocked = 2
 ```
 
-Subscriber bắt đầu với demand bằng 0. Sau khi yêu cầu 3 item, minimum demand được ước lượng là 3. Producer gửi một item và subscriber bắt đầu `onNext`, nhưng callback đang bị giữ lại bởi latch. Tại thời điểm đó, một item chưa được consume nên maximum lag là 1; demand còn lại được ước lượng là 2.
+The subscriber starts with demand equal to 0. After requesting 3 items, minimum demand is estimated at 3. The producer submits one item and the subscriber enters `onNext`, where the callback is held by the latch. At that moment, one item has not yet been consumed, so maximum lag is 1; remaining demand is estimated at 2.
 
-Ví dụ chủ động giữ callback để quan sát trạng thái. Trong ứng dụng thật, không block `onNext` bằng latch; hãy giữ callback ngắn, xử lý dữ liệu phù hợp hoặc chuyển công việc sang executor riêng có giới hạn.
+The example deliberately holds the callback to observe state. In real applications, do not block `onNext` with latches; keep callbacks short, process data appropriately, or offload work to a bounded dedicated executor.
 
-## 10. Những giới hạn cần nhớ khi đọc số liệu
+## 10. Limitations to Keep in Mind When Reading Metrics
 
-- **Chỉ là ước lượng:** lag và demand có thể phản ánh trạng thái cũ hoặc không chính xác tuyệt đối do publisher và subscriber hoạt động đồng thời.
-- **Chỉ dành cho monitoring:** không dùng chúng làm khóa, điều kiện đồng bộ, hay bảo đảm rằng lần publish tiếp theo chắc chắn thành công.
-- **Là số liệu tổng hợp:** maximum lag là mức lớn nhất giữa các subscriber; minimum demand là mức nhỏ nhất giữa các subscriber. Chúng không cho biết đầy đủ trạng thái riêng của từng subscriber.
-- **Không phải thời gian:** lag tính theo item; muốn đo latency cần timestamp hoặc metric riêng.
-- **Buffer độc lập:** mỗi subscriber có buffer riêng; một subscriber chậm có thể tạo áp lực dù subscriber khác vẫn theo kịp.
-- **Executor ảnh hưởng delivery:** thread pool quá nhỏ, bị nghẽn hoặc từ chối task có thể làm subscriber nhận item chậm hoặc khiến quá trình notify thất bại.
-- **Không gọi phương thức subscriber từ getSubscribers():** danh sách trả về chỉ dành cho monitoring/tracking; demand và cancellation đi qua subscription.
+- **Estimates only:** lag and demand may reflect stale state or not be strictly exact because publisher and subscribers operate concurrently.
+- **Monitoring only:** do not use them as locks, synchronization conditions, or guarantees that the next publish call will succeed.
+- **Aggregate metrics:** maximum lag is the highest level across subscribers; minimum demand is the lowest level across subscribers. They do not reveal the full individual state of each subscriber.
+- **Not time:** lag is measured in items; measuring latency requires timestamps or separate metrics.
+- **Independent buffers:** each subscriber has its own buffer; a single slow subscriber can create pressure even while other subscribers keep up.
+- **Executor affects delivery:** a thread pool that is too small, congested, or rejecting tasks can delay item delivery to subscribers or cause notification failures.
+- **Do not call subscriber methods from getSubscribers():** the returned list is strictly for monitoring/tracking; demand and cancellation go through the subscription.
 
-## 11. Checklist khi vận hành
+## 11. Operations Checklist
 
-1. Đã theo dõi số subscriber và trạng thái publisher đóng/mở chưa?
-2. Maximum lag có tăng liên tục qua nhiều lần lấy mẫu không?
-3. Minimum demand có thường xuyên về 0 ở một publisher có subscriber không?
-4. Có đo queue delay và processing time riêng bằng timestamp không?
-5. Đã phân biệt backlog với buffer capacity và demand chưa?
-6. Chính sách publish là block bằng `submit` hay drop có kiểm soát bằng `offer`?
-7. Có ghi nhận số item bị drop và lỗi từ executor/subscriber không?
-8. Có tránh dùng số liệu ước lượng để quyết định đồng bộ hoặc đảm bảo correctness không?
+1. Are subscriber counts and publisher open/closed state being tracked?
+2. Is maximum lag rising continuously across multiple samples?
+3. Does minimum demand frequently drop to 0 on a publisher with active subscribers?
+4. Are queue delay and processing time measured separately with timestamps?
+5. Are backlog, buffer capacity, and demand clearly distinguished?
+6. Is the publishing policy blocking via `submit` or controlled dropping via `offer`?
+7. Are dropped item counts and executor/subscriber errors being recorded?
+8. Are estimated metrics avoided for synchronization decisions or correctness guarantees?
 
-`estimateMaximumLag()` và `estimateMinimumDemand()` là các chỉ số quan sát hữu ích cho luồng reactive. Hãy dùng xu hướng của chúng để phát hiện mất cân bằng producer-consumer, rồi kết hợp timestamp và metric của từng subscriber để đo latency thực tế và quyết định cách xử lý backpressure.
+`estimateMaximumLag()` and `estimateMinimumDemand()` are useful observability indicators for reactive streams. Use their trends to detect producer-consumer imbalances, and combine them with timestamps and per-subscriber metrics to measure actual latency and decide how to handle backpressure.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [SubmissionPublisher — Java SE 9 API](https://cr.openjdk.org/~jjg/java-javafx-jdk-docs.OLD/api/java/util/concurrent/SubmissionPublisher.html)
-- [SubmissionPublisher — Java SE API hiện hành](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html)
+- [SubmissionPublisher — Current Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html)
 - [Flow — Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Flow.html)

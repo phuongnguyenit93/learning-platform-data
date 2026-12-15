@@ -1,37 +1,37 @@
-# Khác biệt kết quả dấu phẩy động và yêu cầu về sai số khi vector hóa
+# Floating-Point Result Differences and Error Tolerance Requirements When Vectorizing
 
-## Phạm vi và phiên bản sử dụng
+## Scope and Version Used
 
-Bài học thuộc chương **Vector API** của module **JAVA_VERSION_JAVA22**, dành cho việc học những tính năng có mặt ở Java 22 và còn hữu ích trong Java hiện đại. Trọng tâm là xác định khi nào kết quả số thực có thể thay đổi sau vector hóa, cách định nghĩa sai số chấp nhận được và cách giữ hợp đồng số học của ứng dụng.
+This lesson belongs to the **Vector API** chapter of module **JAVA_VERSION_JAVA22**, focused on learning features present in Java 22 that remain useful in modern Java. The focus is on determining when floating-point results can change after vectorization, how to define acceptable error, and how to preserve the application's arithmetic contract.
 
-Vector API đã hiện diện trong Java 22 dưới dạng module incubator `jdk.incubator.vector`; đây không phải lần đầu API xuất hiện. Bối cảnh được mô tả trong [module Vector API của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
+The Vector API was already present in Java 22 as the incubator module `jdk.incubator.vector`; this was not the API's first appearance. Context is described in the [Java 22 Vector API module](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
 
-**Mốc đối chiếu của bài là ngày 25/11/2026. Các ví dụ dùng JDK 27**, nơi Vector API vẫn ở trạng thái incubator, lần ươm tạo thứ mười hai. Bài sử dụng các phép toán đang được tài liệu hiện hành mô tả, không dựa vào biến thể API cũ hoặc tùy chọn JVM không còn phù hợp. Trạng thái phiên bản được xác nhận trong [các thay đổi của JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
+**The reference baseline for this lesson is November 25, 2026. Examples use JDK 27**, where the Vector API remains in incubator status, in its twelfth incubation. The lesson uses operations documented in the current release, without relying on legacy API variants or obsolete JVM options. Version status is confirmed in [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
 
-## 1. Định nghĩa kết quả đúng trước khi tối ưu
+## 1. Define Correct Results Before Optimizing
 
-Một phiên bản vector có thể cho kết quả khác phiên bản scalar ở một số bit cuối, thậm chí khác đáng kể với dữ liệu có triệt tiêu mạnh. Muốn đánh giá đúng, trước hết phải xác định ứng dụng yêu cầu điều gì.
+A vectorized version may produce results differing from the scalar version in the least-significant bits, or even significantly on data with heavy cancellation. To evaluate properly, first define what the application requires.
 
-| Loại yêu cầu | Điều cần giữ |
+| Requirement type | What must be preserved |
 | --- | --- |
-| Khớp từng bit với một thuật toán đã chỉ định | Giữ đúng kiểu trung gian, cách làm tròn, thứ tự kết hợp và quy tắc cho giá trị đặc biệt. |
-| Độ chính xác số học theo một dung sai | Sai số so với giá trị tham chiếu phải nằm trong giới hạn đã định nghĩa. |
-| Chất lượng đầu ra của ứng dụng | Ngoài sai số số học, kết quả phải đáp ứng yêu cầu như ngưỡng quyết định hoặc chất lượng tín hiệu. |
+| Bit-exact match with a specified algorithm | Keep exact intermediate types, rounding mode, associativity order, and special-value rules. |
+| Numerical accuracy within a tolerance | Error relative to a reference value must stay within defined bounds. |
+| Application output quality | Beyond numerical error, results must satisfy criteria such as decision thresholds or signal quality. |
 
-“Gần giống mã cũ” và “gần giá trị toán học hơn” là hai tiêu chí riêng. Nếu mã scalar đã mất thông tin do làm tròn, ép phiên bản vector khớp nó từng bit có thể giữ lại sai số đó. Ngược lại, khi hợp đồng bắt buộc tương thích từng bit, một kết quả gần giá trị toán học hơn vẫn có thể không đáp ứng hợp đồng.
+"Close to legacy code" and "closer to the mathematical value" are two distinct criteria. If scalar code already loses information due to rounding, forcing the vector version to match it bit-for-bit may preserve that error. Conversely, when a contract mandates bit-for-bit compatibility, a result closer to the mathematical value may still violate the contract.
 
-Cần phân biệt thêm hai đại lượng:
+Also distinguish two quantities:
 
-- **Độ lệch giữa các phiên bản:** chênh lệch giữa kết quả vector và kết quả scalar.
-- **Sai số đối với tham chiếu:** chênh lệch giữa kết quả tính được và giá trị tham chiếu đủ chính xác cho bài toán.
+- **Cross-version discrepancy:** difference between the vector result and the scalar result.
+- **Error relative to reference:** difference between the computed result and a reference value accurate enough for the problem.
 
-Vòng lặp scalar đơn giản thường là baseline dễ đọc, nhưng không tự trở thành một tham chiếu số học chính xác tuyệt đối.
+A simple scalar loop is often a readable baseline, yet it does not automatically become an exact mathematical reference.
 
-## 2. Vì sao phép cộng dấu phẩy động không có tính kết hợp?
+## 2. Why Is Floating-Point Addition Not Associative?
 
-`float` dùng định dạng nhị phân 32 bit với độ chính xác phần định trị 24 bit; `double` dùng định dạng 64 bit với độ chính xác 53 bit. Không phải mọi số thực đều biểu diễn được. Sau nhiều phép toán, kết quả phải được làm tròn về tập giá trị của kiểu đó. Các đặc điểm kiểu được quy định trong [JLS về kiểu dấu phẩy động](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.2.3).
+`float` uses a 32-bit binary format with 24 bits of significand precision; `double` uses a 64-bit format with 53 bits of precision. Not every real number is representable. After operations, results must be rounded to the representable set of that type. Type specifications are defined in the [JLS on floating-point types](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.2.3).
 
-Ví dụ sau dùng các đầu vào biểu diễn chính xác được bằng `float`:
+The following example uses inputs exactly representable as `float`:
 
 ```java
 float a = 16_777_216f; // 2^24
@@ -42,52 +42,52 @@ System.out.println((a + b) + c); // 0.0
 System.out.println(a + (b + c)); // 1.0
 ```
 
-Tại `2^24`, khoảng cách tới số `float` lớn hơn kế tiếp là `2`. Tổng `a + b` nằm giữa hai giá trị biểu diễn được và làm tròn về `a`, nên lần cộng với `c` sau đó cho `0`.
+At `2^24`, the gap to the next larger `float` is `2`. The sum `a + b` falls halfway between two representable values and rounds to `a`, so adding `c` afterward yields `0`.
 
-Trong biểu thức còn lại, `b + c` là `-16_777_215`, biểu diễn được chính xác. Cộng với `a` cho `1`.
+In the other expression, `b + c` is `-16_777_215`, which is exactly representable. Adding `a` yields `1`.
 
 ```text
-Cách nhóm thứ nhất:     (16_777_216 + 1) + (-16_777_216)
-                               ↓ làm tròn
+First grouping:        (16_777_216 + 1) + (-16_777_216)
+                               ↓ round
                            16_777_216 + (-16_777_216) = 0
 
-Cách nhóm thứ hai:      16_777_216 + (1 + (-16_777_216))
-                                           ↓
+Second grouping:        16_777_216 + (1 + (-16_777_216))
+                                          ↓
                        16_777_216 + (-16_777_215) = 1
 ```
 
-Theo số học thực, cả hai đều bằng `1`. Theo số học dấu phẩy động, cách đặt ngoặc quyết định những lần làm tròn trung gian.
+In exact real arithmetic, both equal `1`. In floating-point arithmetic, parenthesization dictates intermediate roundings.
 
-Java không cho phép trình biên dịch tùy ý dùng tính kết hợp của số thực để viết lại một biểu thức scalar thành biểu thức có kết quả quan sát được khác. Quy tắc bảo toàn dấu ngoặc và thứ tự phép tính được nêu trong [JLS về thứ tự đánh giá](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.7.3). Khi đổi thuật toán sang nhiều bộ tích lũy hoặc reduction, chính mã mới đã chọn một cách nhóm phép tính khác.
+Java does not permit the compiler to arbitrarily apply floating-point associativity to rewrite a scalar expression into one with an observably different result. Rules preserving parenthesization and evaluation order are stated in the [JLS on evaluation order](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html#jls-15.7.3). When rewriting an algorithm to use multiple accumulators or reductions, the new code itself chooses a different grouping of operations.
 
-## 3. Phép toán theo lane và reduction có hợp đồng khác nhau
+## 3. Lane-wise Operations and Reductions Have Different Contracts
 
-### 3.1. Phép toán theo lane
+### 3.1. Lane-wise Operations
 
-Với một phép cộng hai vector, mỗi lane thực hiện phép cộng của cặp giá trị tương ứng. Nếu thuật toán giữ cùng kiểu dữ liệu và cùng chuỗi phép toán trên từng phần tử, việc gom các phần tử độc lập vào vector không mặc nhiên làm mọi kết quả thay đổi.
+In a two-vector addition, each lane performs the addition of its corresponding pair of values. If an algorithm keeps the same data type and the same per-element operation sequence, grouping independent elements into vectors does not by itself alter results.
 
-Ví dụ:
+Example:
 
 ```text
-Scalar trên từng vị trí:       out[i] = a[i] + b[i]
-Vector theo lane:              kết quả[k] = a[k] + b[k]
+Scalar per position:           out[i] = a[i] + b[i]
+Vector lane-wise:              result[k] = a[k] + b[k]
 ```
 
-Đặc tả của `VectorOperators` yêu cầu phép toán dấu phẩy động theo lane tuân theo độ chính xác và tính đơn điệu của phép toán Java tương ứng, trừ trường hợp tài liệu chỉ rõ khác. Không có quyền tự do làm tròn tùy ý chỉ vì phép toán chạy bằng SIMD.
+The `VectorOperators` specification requires lane-wise floating-point operations to adhere to the precision and monotonicity of the corresponding Java operations, unless explicitly documented otherwise. There is no license to round arbitrarily simply because an operation executes via SIMD.
 
-### 3.2. Reduction giữa các lane
+### 3.2. Cross-Lane Reductions
 
-Một tổng vector cần gom nhiều lane thành một giá trị. Với `ADD` và `MUL` trong reduction số thực, thứ tự kết hợp **không được đặc tả cố định**. Điều này cho phép runtime chọn cách thực hiện phù hợp với nền tảng.
+A vector sum must combine multiple lanes into a single value. For `ADD` and `MUL` in floating-point reductions, the association order is **unspecified**. This allows the runtime to choose an implementation suited to the platform.
 
-Hợp đồng đó không bảo đảm luôn cộng lần lượt từ lane `0` tới lane cuối. Không nên dựa vào việc một bản JDK hoặc một CPU hiện tại tình cờ dùng thứ tự nào đó. Quy tắc được nêu trực tiếp trong [VectorOperators: operations on floating point vectors](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
+That contract does not guarantee sequential addition from lane `0` to the last lane. Do not rely on a current JDK or CPU happening to use a particular order. The rule is stated directly in [`VectorOperators`: operations on floating point vectors](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
 
-Ngoài reduction cuối, bản thân vòng lặp tích lũy theo lane cũng nhóm lại dữ liệu. Với `L` lane, lane `0` có thể cộng các phần tử `0, L, 2L, ...`, lane `1` cộng `1, L+1, 2L+1, ...`. Đây đã là thứ tự khác với một biến tổng duy nhất đi từ đầu mảng đến cuối mảng.
+Beyond the final reduction, a lane-wise accumulator loop itself regroups data. With `L` lanes, lane `0` may accumulate elements `0, L, 2L, ...`, while lane `1` accumulates `1, L+1, 2L+1, ...`. That is already a different evaluation order from a single sum variable traversing the array from start to end.
 
-## 4. Ví dụ đầy đủ: tổng scalar bằng 0, tổng vector bằng 1
+## 4. Complete Example: Scalar Sum Equals 0, Vector Sum Equals 1
 
-Ví dụ này chủ động đặt hai số lớn trái dấu vào cùng lane ở hai lượt xử lý. Giá trị `1` nằm ở lane khác. Các phần tử còn lại bằng `0`.
+This example deliberately places two large opposite-signed numbers into the same lane across two iterations. The value `1` sits in a different lane. All remaining elements are `0`.
 
-Lưu thành `VectorRoundingDemo.java` trong môi trường học có JDK 27:
+Save as `VectorRoundingDemo.java` in a learning environment with JDK 27:
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -134,7 +134,7 @@ public class VectorRoundingDemo {
     public static void main(String[] args) {
         int lanes = SPECIES.length();
         if (lanes < 2) {
-            throw new IllegalStateException("Ví dụ cần ít nhất hai lane");
+            throw new IllegalStateException("Example requires at least two lanes");
         }
 
         float[] values = new float[2 * lanes + 1];
@@ -150,14 +150,14 @@ public class VectorRoundingDemo {
 }
 ```
 
-Biên dịch và chạy bằng công cụ của cùng JDK 27:
+Compile and run using tools from the same JDK 27:
 
 ```shell
 javac --add-modules jdk.incubator.vector VectorRoundingDemo.java
 java --add-modules jdk.incubator.vector VectorRoundingDemo
 ```
 
-Ví dụ kết quả khi species có tám lane:
+Example output when the species has eight lanes:
 
 ```text
 lanes=8
@@ -166,21 +166,21 @@ vector=1.0
 wider=1.0
 ```
 
-Số lane phụ thuộc nền tảng; cách dựng dữ liệu trong ví dụ thích nghi với số lane được chọn. Các giá trị `scalar`, `vector` và `wider` ở đây được giải thích từ chính bộ dữ liệu, không phải số liệu benchmark.
+Lane count depends on the platform; the data construction adapts to the selected lane count. The `scalar`, `vector`, and `wider` values here are explained by the dataset itself, not benchmark numbers.
 
-Ở phiên bản vector, hai số lớn triệt tiêu trong lane `0` thành `0`, còn lane `1` giữ `1`. Reduction cuối chỉ gom một giá trị `1` với các giá trị `0`, nên ví dụ này không phụ thuộc vào việc reduction chọn cây cộng cụ thể nào. Phần đuôi có một số `0`.
+In the vector version, the two large numbers cancel in lane `0` to `0`, while lane `1` preserves `1`. The final reduction merely combines one `1` with zeros, so this example does not depend on which reduction tree order is chosen. The tail contains a single `0`.
 
-Ở phiên bản scalar, `1` đã bị làm tròn mất ngay sau số lớn đầu tiên. Trong ví dụ này, tổng tích lũy bằng `double` giữ được kết quả chính xác là `1`. Điều đó không biến mọi phép cộng bằng `double` thành một tham chiếu chính xác cho mọi mảng đầu vào.
+In the scalar version, `1` was rounded away immediately after the first large number. In this example, accumulating in `double` preserves the exact result `1`. That does not make `double` summation an exact reference for every possible input array.
 
-`SPECIES_PREFERRED`, số lane và giới hạn vòng lặp được mô tả trong [VectorSpecies](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html). Việc phân giải module khi biên dịch và chạy được mô tả trong [javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) và [java launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html). Riêng ví dụ Vector API với mảng này không yêu cầu `--enable-preview`.
+`SPECIES_PREFERRED`, lane count, and loop bounds are documented in [`VectorSpecies`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html). Module resolution during compile and run is documented in [`javac`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) and [the `java` launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html). This array-based Vector API example does not require `--enable-preview`.
 
-## 5. FMA và hai lần làm tròn của nhân rồi cộng
+## 5. FMA vs. Double Rounding of Multiply Then Add
 
-FMA, tức fused multiply-add, tính `a * b + c` như một phép toán có kết quả trung gian chính xác rồi làm tròn một lần về kiểu kết quả. Chuỗi nhân rồi cộng riêng thực hiện làm tròn sau phép nhân, sau đó làm tròn tiếp sau phép cộng.
+FMA, or fused multiply-add, computes `a * b + c` as a single operation with an exact intermediate product, rounded once to the result type. Separate multiply then add rounds after the multiplication and rounds again after the addition.
 
-Hai cách vì thế có thể khác nhau ngay trên một phần tử, trước khi xuất hiện reduction.
+The two approaches can therefore differ even on a single element, before any reduction occurs.
 
-Đặt đoạn sau trong một phương thức của lớp ví dụ, nơi đã có `SPECIES`:
+Place the following snippet in a method of the example class where `SPECIES` is defined:
 
 ```java
 float delta = 0x1.0p-23f;
@@ -201,7 +201,7 @@ System.out.println(Float.toHexString(vectorSeparate));
 System.out.println(Float.toHexString(vectorFused));
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 0x0.0p0
@@ -210,113 +210,113 @@ Kết quả dự kiến:
 -0x1.0p-46
 ```
 
-Tích thực của hai đầu vào là `(1 + 2^-23) * (1 - 2^-23) = 1 - 2^-46`. Nhân riêng làm tròn tích về `1`, rồi trừ `1` cho `0`. FMA giữ phần `-2^-46` đến lúc làm tròn cuối cùng.
+The exact product of the two inputs is `(1 + 2^-23) * (1 - 2^-23) = 1 - 2^-46`. Separate multiplication rounds the product to `1`, and subtracting `1` produces `0`. FMA retains the `-2^-46` term until the single final rounding.
 
-FMA trong trường hợp này gần giá trị toán học hơn, nhưng chuyển từ chuỗi nhân-cộng sang FMA vẫn là thay đổi ngữ nghĩa làm tròn cần được hợp đồng cho phép. Mô tả của các phép FMA vector nằm trong [FloatVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) và [DoubleVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html).
+FMA is closer to the mathematical value in this case, yet switching from separate multiply-add to FMA is still a change in rounding semantics that the contract must allow. Vector FMA methods are described in [`FloatVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) and [`DoubleVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html).
 
-Khi dùng FMA ở phần vector của một kernel theo phần tử, phần đuôi scalar cũng cần chọn cùng ngữ nghĩa nếu ứng dụng yêu cầu nhất quán:
+When using FMA in the vector portion of an element-wise kernel, the scalar tail should also use the same semantics if consistency is required:
 
 ```java
 out[i] = Math.fma(a[i], b[i], c[i]);
 ```
 
-Nếu phần vector dùng `.fma(...)` còn phần đuôi dùng `a[i] * b[i] + c[i]`, cùng một bộ giá trị có thể được tính theo hai cách làm tròn tùy vị trí của nó so với biên nhóm lane.
+If the vector section uses `.fma(...)` while the tail uses `a[i] * b[i] + c[i]`, the same input values can undergo two different roundings depending on their position relative to the lane-group boundary.
 
-## 6. Những nguồn khác làm kết quả thay đổi
+## 6. Other Sources of Result Differences
 
-### 6.1. Thay số lane hoặc số bộ tích lũy
+### 6.1. Changing Lane Count or Accumulator Count
 
-Đổi species, CPU, cách chia khối hoặc số bộ tích lũy có thể đổi nhóm các số được cộng trước. Với tổng hoặc tích vô hướng, sự thay đổi này ảnh hưởng các giá trị trung gian và mức triệt tiêu.
+Changing species, CPU, blocking strategy, or accumulator count changes which numbers are added first. For sums or dot products, this affects intermediate values and cancellation behavior.
 
-Chọn một species cố định chỉ cố định một phần cấu trúc. Nó không tự ép `reduceLanes(ADD)` dùng một thứ tự mà đặc tả không cam kết. Ngay cả trên cùng nền tảng, không nên coi một kết quả reduction quan sát được là hợp đồng bất biến qua mọi thay đổi runtime.
+Selecting a fixed species fixes only part of the structure. It does not force `reduceLanes(ADD)` to follow an ordering that the specification does not guarantee. Even on the same platform, an observed reduction result should not be treated as an immutable contract across runtime changes.
 
-### 6.2. Thời điểm chuyển từ float sang double
+### 6.2. Timing of `float` to `double` Conversion
 
-Hai dòng sau không có cùng ý nghĩa về độ chính xác:
+These two lines do not have the same precision semantics:
 
 ```java
 double productAfterRounding = (double) (a * b);
 double productInDouble = (double) a * (double) b;
 ```
 
-Giả sử `a` và `b` là `float`: dòng đầu đã nhân và làm tròn theo `float` trước khi mở rộng. Dòng sau mở rộng đầu vào rồi nhân theo `double`. Mở rộng sau cùng không khôi phục phần đã mất trước đó.
+Assuming `a` and `b` are `float`: the first line multiplies and rounds in `float` before widening. The second widens the inputs first and multiplies in `double`. Widening afterward does not recover precision already lost.
 
-Việc mở rộng một giá trị `float` hữu hạn sang `double` giữ chính xác giá trị nhị phân đã lưu; thu hẹp từ `double` sang `float` có thể mất độ chính xác hoặc miền biểu diễn. Quy tắc chuyển kiểu được nêu trong [JLS về chuyển đổi primitive](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html#jls-5.1.2).
+Widening a finite `float` to `double` preserves the exact stored binary value; narrowing from `double` to `float` can lose precision or overflow range. Conversion rules are defined in the [JLS on primitive conversions](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html#jls-5.1.2).
 
-### 6.3. Hàm toán học có hợp đồng sai số riêng
+### 6.3. Math Functions Have Their Own Error Contracts
 
-Các hàm như `sin`, `exp` hoặc `log` có yêu cầu độ chính xác riêng. Những triển khai hợp lệ có thể khác một số bit trong phạm vi đặc tả. Không được áp một quy tắc duy nhất rằng mọi hàm vector phải khớp từng bit với một hàm scalar bất kỳ.
+Functions such as `sin`, `exp`, or `log` have individual accuracy specifications. Valid implementations may differ by a few bits within spec bounds. You cannot apply a blanket rule that every vector math function must match an arbitrary scalar function bit-for-bit.
 
-Nếu baseline gọi một hàm thuộc `StrictMath`, hãy đối chiếu đúng hợp đồng của nó với toán tử vector định dùng. Một số hàm của `StrictMath` yêu cầu kết quả theo thuật toán được chỉ định, nhưng yêu cầu đó không tự truyền sang một phép gọi vector khác. Xem [StrictMath của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/StrictMath.html).
+If the baseline calls a `StrictMath` method, check its exact contract against the vector operator you plan to use. Some `StrictMath` methods mandate results per a specific algorithm, and that requirement does not carry over to a different vector call. See [Java 27 `StrictMath`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/StrictMath.html).
 
-### 6.4. Overflow, underflow và triệt tiêu
+### 6.4. Overflow, Underflow, and Cancellation
 
-Đổi thứ tự phép tính còn có thể làm một kết quả trung gian vượt miền biểu diễn, hoặc trở nên quá nhỏ rồi mất thông tin. Vì vậy, khác biệt không luôn giới hạn ở một vài ULP cuối cùng.
+Reordering operations can also push an intermediate result out of representable range or make it too small and lose information. Differences are therefore not always bounded to a few trailing ULPs.
 
-Triệt tiêu xảy ra khi lấy tổng hoặc hiệu của những giá trị lớn gần đối nhau và chỉ còn một kết quả nhỏ. Những sai số đã có trong các thành phần có thể trở nên lớn khi so với phần kết quả còn lại. Với dữ liệu như vậy, một tiêu chí chỉ dùng sai số tương đối của tổng cuối thường không đủ.
+Cancellation happens when summing or subtracting large nearly-opposite values leaving a small remainder. Existing errors in the terms can become large relative to that remainder. For such data, a criterion relying solely on relative error of the final sum is often insufficient.
 
-## 7. Chọn thước đo sai số phù hợp
+## 7. Choosing an Appropriate Error Metric
 
-### 7.1. Sai số tuyệt đối
+### 7.1. Absolute Error
 
-Với giá trị tham chiếu `r` và kết quả `x`:
+Given reference value `r` and computed result `x`:
 
 ```text
 absoluteError = |x - r|
 ```
 
-Sai số tuyệt đối có cùng đơn vị với dữ liệu. Nó đặc biệt hữu ích khi kết quả ở gần `0`, nơi chia cho độ lớn của tham chiếu dễ làm sai số tương đối rất lớn hoặc không xác định.
+Absolute error has the same units as the data. It is especially useful when the result is near `0`, where dividing by the reference magnitude easily causes relative error to blow up or become undefined.
 
-Một giới hạn tuyệt đối cần xuất phát từ ý nghĩa đầu ra. Chẳng hạn, một hệ xử lý tín hiệu cần đánh giá lượng nhiễu chấp nhận được theo đơn vị tín hiệu, thay vì chọn số chữ số thập phân tùy ý.
+An absolute bound should come from the meaning of the output. For example, a signal-processing pipeline should evaluate acceptable noise in signal units rather than picking an arbitrary number of decimal digits.
 
-### 7.2. Sai số tương đối
+### 7.2. Relative Error
 
-Khi `r` khác `0`, cách định nghĩa thường gặp là:
+When `r` is non-zero, a common definition is:
 
 ```text
 relativeError = |x - r| / |r|
 ```
 
-Nó cho biết độ lệch so với quy mô của kết quả. Một sai số tuyệt đối bằng `1` có ý nghĩa khác nhau nếu đầu ra ở quy mô `10^9` hoặc `10^-9`.
+It measures deviation relative to the scale of the result. An absolute error of `1` means something very different when outputs are on the scale of `10^9` versus `10^-9`.
 
-Nếu dùng một tiêu chí so sánh đối xứng, có thể lấy quy mô từ cả hai giá trị. Bài sử dụng quy tắc kết hợp sau cho các giá trị hữu hạn:
+If using a symmetric comparison criterion, scale can be taken from both values. This lesson uses the following combined rule for finite values:
 
 ```text
 |x - r| <= absTol + relTol * max(|x|, |r|)
 ```
 
-`absTol` có cùng đơn vị với kết quả; `relTol` không có đơn vị. Đây là một chính sách so sánh cụ thể. Một hệ thống chọn quy tắc dùng riêng độ lớn tham chiếu hoặc chọn `max` giữa hai ngưỡng cần ghi rõ và dùng nhất quán chính sách của nó.
+`absTol` has the same units as the output; `relTol` is dimensionless. This is a specific comparison policy. Any system choosing a rule based solely on reference magnitude or `max` of two thresholds should state and apply its policy consistently.
 
 ### 7.3. ULP
 
-ULP là đơn vị gắn với khoảng cách giữa những giá trị dấu phẩy động biểu diễn được tại một quy mô nhất định. Nó giúp nói về độ lệch ở mức biểu diễn thay vì một số chữ số thập phân cố định.
+ULP is the unit tied to the spacing between representable floating-point values at a given scale. It helps express deviation at the representation level rather than a fixed number of decimal places.
 
-Ví dụ với `float`, `Math.ulp(1.0f)` bằng `2^-23`; tại `0`, kết quả là giá trị `float` dương nhỏ nhất, `Float.MIN_VALUE`. Định nghĩa và các trường hợp đặc biệt nằm trong [Math.ulp](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html).
+For instance, in `float`, `Math.ulp(1.0f)` equals `2^-23`; at `0`, the result is the smallest positive `float`, `Float.MIN_VALUE`. Definitions and edge cases are in [`Math.ulp`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html).
 
-Ngưỡng ULP phù hợp cho một số phép toán có hợp đồng độ chính xác cục bộ. Với một tổng dài có triệt tiêu, yêu cầu kết quả phải cách baseline một số ULP nhỏ có thể không phản ánh đúng bài toán. Nếu cần đếm số bước biểu diễn giữa hai giá trị, phải xử lý riêng dấu, số không và NaN; không lấy hiệu hai mẫu bit có dấu một cách trực tiếp.
+ULP thresholds suit certain operations with local precision contracts. For a long sum with cancellation, requiring results within a small number of ULPs of a baseline may not reflect the problem properly. If counting representation steps between two values, handle signs, zeros, and NaNs separately; do not subtract two signed bit patterns directly.
 
-### 7.4. Không có một epsilon chung cho mọi kernel
+### 7.4. There Is No Universal Epsilon for All Kernels
 
-Độ chính xác của kiểu dữ liệu chỉ là một phần của yêu cầu. Ngưỡng chấp nhận còn phụ thuộc:
+Type precision is only one part of the requirement. Acceptable thresholds also depend on:
 
-- Số lượng phép toán và cách tổ chức reduction.
-- Miền giá trị đầu vào và mức triệt tiêu.
-- Kiểu dùng cho trung gian, tích lũy và đầu ra.
-- Việc có dùng FMA hoặc hàm toán học với sai số riêng hay không.
-- Mức sai số mà bước xử lý sau có thể chịu được.
+- Number of operations and reduction structure.
+- Input value range and cancellation severity.
+- Types used for intermediates, accumulators, and outputs.
+- Whether FMA or math functions with separate tolerances are used.
+- Error tolerance of downstream processing steps.
 
-Không tăng dung sai chỉ vì một phiên bản mới chưa vượt qua phép đối chiếu. Trước hết cần xác định nguyên nhân: thay đổi phép tính hợp lệ, lỗi mask, bỏ sót phần đuôi, sai chuyển kiểu hay bản thân thuật toán không đủ ổn định.
+Do not widen tolerances merely because a new version failed validation. First diagnose the cause: valid computation reordering, mask bug, dropped tail, wrong conversion, or inherent numerical instability of the algorithm.
 
-## 8. Mẫu so sánh float có chính sách rõ ràng
+## 8. A `float` Comparison Helper with an Explicit Policy
 
-Hàm dưới đây dùng quy tắc kết hợp ở mục trước. Nó nhận hai kết quả `float`, tính độ lệch bằng `double` và quy định rõ:
+The helper below applies the combined rule from the previous section. It takes two `float` results, computes differences in `double`, and explicitly specifies:
 
-- Từ chối NaN ở cả hai phía.
-- Chấp nhận vô cực khi hai phía cùng dấu.
-- Coi `+0.0f` và `-0.0f` là tương đương về giá trị.
-- Yêu cầu `absTol` hữu hạn, không âm; `relTol` hữu hạn trong `[0, 1]`.
+- Reject NaN on either side.
+- Accept infinity when both sides have the same sign.
+- Treat `+0.0f` and `-0.0f` as equivalent in value.
+- Require `absTol` finite and non-negative; `relTol` finite within `[0, 1]`.
 
-Đây là hàm tiện ích có thể đặt trong lớp ví dụ; các ngưỡng phải do hợp đồng của ứng dụng cung cấp:
+This utility can be placed in the example class; tolerances must come from the application's contract:
 
 ```java
 static boolean closeFloat(
@@ -326,14 +326,14 @@ static boolean closeFloat(
         double relTol) {
     if (!Double.isFinite(absTol) || absTol < 0.0
             || !Double.isFinite(relTol) || relTol < 0.0 || relTol > 1.0) {
-        throw new IllegalArgumentException("Dung sai không hợp lệ");
+        throw new IllegalArgumentException("Invalid tolerances");
     }
 
     if (Float.isNaN(expected) || Float.isNaN(actual)) {
         return false;
     }
 
-    // Bao gồm cùng dấu vô cực và hai số không có dấu khác nhau.
+    // Covers same-sign infinities and signed zeros of different signs.
     if (expected == actual) {
         return true;
     }
@@ -351,51 +351,51 @@ static boolean closeFloat(
 }
 ```
 
-Hàm mở rộng hai đầu vào hữu hạn từ `float` sang `double` trước khi trừ, nên tránh tràn trong phép trừ sai số của hai số `float` lớn trái dấu. Đây là một lựa chọn dành cho miền đầu vào `float`; không sao chép máy móc rồi đổi tham số thành `double` mà bỏ qua nguy cơ overflow của phép trừ hoặc ngưỡng so sánh.
+The method widens both finite `float` inputs to `double` before subtracting, avoiding subtraction overflow for large opposite-sign `float` values. This choice is tailored to the `float` input range; do not copy it mechanically and switch the parameters to `double` without accounting for subtraction overflow or comparison-threshold overflow.
 
-Hành vi kiểm tra NaN, giá trị hữu hạn và biểu diễn bit được mô tả trong [Float](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Float.html) và [Double](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Double.html).
+Checking NaN, finiteness, and bit representations is documented in [`Float`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Float.html) and [`Double`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Double.html).
 
-Các quy tắc của hàm là lựa chọn của bài, không phải một chuẩn bắt buộc cho mọi ứng dụng. Nếu NaN là kết quả được phép cho một miền đầu vào, hãy tách tiêu chí kiểm tra NaN khỏi so sánh dung sai. Nếu cần phân biệt số không có dấu, hãy xử lý dấu của số không trước nhánh `expected == actual`.
+The rules in this helper are choices of this lesson, not a mandatory standard for every application. If NaN is a valid output for a domain, separate NaN checking from tolerance comparison. If signed zero must be distinguished, inspect the sign of zero before the `expected == actual` branch.
 
-Quan hệ “gần nhau” theo dung sai cũng không nhất thiết có tính bắc cầu. Không dùng hàm này làm định nghĩa `equals` tổng quát cho khóa của `Map` hoặc phần tử của `Set`.
+Tolerance-based "closeness" is also not guaranteed to be transitive. Do not use this method as a general `equals` definition for `Map` keys or `Set` elements.
 
-## 9. NaN, vô cực, số không có dấu và phần đuôi
+## 9. NaN, Infinity, Signed Zero, and Tails
 
-### 9.1. Giá trị đặc biệt cần chính sách riêng
+### 9.1. Special Values Need Explicit Policies
 
-| Giá trị hoặc tình huống | Điều cần quyết định |
+| Value or scenario | Decision needed |
 | --- | --- |
-| NaN | Có được phép xuất hiện không; cần hai phía cùng NaN hay yêu cầu từ chối dữ liệu đó. |
-| Vô cực | Có phải kết quả hợp lệ theo miền đầu vào không; phải giữ dấu khi so sánh. |
-| `+0.0` và `-0.0` | Có được coi tương đương không, nhất là khi kết quả còn đi vào phép nghịch đảo. |
-| Số subnormal | Thuật toán có cần giữ các giá trị rất nhỏ và độ nhạy gần underflow không. |
-| Overflow của trung gian | Có làm kết quả đổi thành vô cực hoặc NaN dù một cách nhóm khác cho giá trị hữu hạn không. |
+| NaN | Whether it is permitted; whether both sides must be NaN or such inputs should be rejected. |
+| Infinity | Whether it is a valid output for the input domain; signs must match when comparing. |
+| `+0.0` and `-0.0` | Whether they are considered equivalent, especially if results later feed into reciprocals. |
+| Subnormal numbers | Whether the algorithm must preserve tiny values and sensitivity near underflow. |
+| Intermediate overflow | Whether it turns the result into infinity or NaN even when a different grouping yields a finite value. |
 
-`+0.0f == -0.0f` là `true`, nhưng `1.0f / +0.0f` và `1.0f / -0.0f` cho hai vô cực khác dấu. Còn NaN không bằng chính nó theo phép `==`. Vì vậy, chỉ nhìn một phép so sánh bằng hoặc một chuỗi số đã định dạng có thể bỏ qua điều hợp đồng thực sự cần giữ.
+`+0.0f == -0.0f` is `true`, yet `1.0f / +0.0f` and `1.0f / -0.0f` yield opposite-sign infinities. Meanwhile, NaN does not equal itself under `==`. Looking only at an equality check or formatted decimal output can miss what the contract actually requires.
 
-Khi cần khớp bit, phải chỉ định có chuẩn hóa NaN hay giữ mẫu bit thô. Phép toán dấu phẩy động không cung cấp một cam kết chung rằng payload NaN đầu vào sẽ được bảo toàn qua mọi phép tính.
+When bit-level matching is required, specify whether NaNs are canonicalized or raw bit patterns are preserved. Floating-point operations do not provide a general guarantee that input NaN payloads are preserved across all computations.
 
-### 9.2. Mask bảo vệ biên không tự bảo vệ mọi phép tính số học
+### 9.2. Bounds Masks Do Not Automatically Protect Every Arithmetic Operation
 
-Load có mask thường tạo giá trị `0` ở các lane không hoạt động. Những giá trị đó không luôn là đầu vào vô hại cho các bước tiếp theo.
+Masked loads typically place `0` into inactive lanes. Those zeros are not always harmless inputs to subsequent steps.
 
-Ví dụ, một kernel tính nghịch đảo ở nhóm cuối có thể nạp `0` vào lane ngoài biên. Nếu lấy `1 / 0` ở lane đó rồi reduction không có mask, vô cực của lane không hợp lệ có thể đi vào kết quả tổng. Hoặc một phép nhân với vô cực tại lane đệm `0` có thể sinh NaN.
+For example, a kernel computing reciprocals in the final chunk may load `0` into out-of-bounds lanes. Computing `1 / 0` in those lanes followed by an unmasked reduction lets infinities from invalid lanes leak into the sum. Or multiplying by infinity in a zero-padded lane can produce NaN.
 
-Cần mang mask hợp lệ tới những phép toán và reduction có hợp đồng cho phép chọn lane, hoặc tổ chức phần đuôi scalar để loại những lane đó khỏi kết quả. Chỉ mask thao tác ghi mảng không đủ nếu reduction đã nhận dữ liệu của lane ngoài phạm vi.
+Propagate the validity mask to operations and reductions whose contracts support lane selection, or use a scalar tail to keep invalid lanes out of the result. Masking only the array store is not enough if a reduction has already consumed out-of-range lanes.
 
-Ngay cả khi điền `0` không ảnh hưởng tổng thông thường, thêm phép cộng với `0` vẫn cần xét riêng nếu ứng dụng có yêu cầu nghiêm ngặt về dấu của số không. Với tích, min hoặc max, phần tử trung hòa lại khác. Hợp đồng reduction có mask và các giá trị trả về khi không có lane nào được chọn được mô tả trong [DoubleVector.reduceLanes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html).
+Even when filling `0` does not affect a normal sum, adding `0` still warrants checking if the application has strict signed-zero rules. For products, min, or max, the identity elements differ. Masked reduction contracts and return values when no lanes are selected are described in [`DoubleVector.reduceLanes`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html).
 
-## 10. Xây dựng giá trị tham chiếu phù hợp
+## 10. Constructing an Appropriate Reference Value
 
-### 10.1. Phân biệt đầu vào đã lưu và số thập phân mong muốn
+### 10.1. Distinguish Stored Inputs from Intended Decimal Numbers
 
-Một mảng `float` chứa những giá trị nhị phân đã được làm tròn khi nhập. Nếu mục tiêu là đánh giá sai số của kernel trên mảng đó, tham chiếu cần bắt đầu từ chính các giá trị đã lưu.
+A `float` array contains binary values already rounded on input. If the goal is to measure a kernel's error on that array, the reference must start from those exact stored binary values.
 
-Chuyển chúng thành chuỗi thập phân ngắn để rồi tính lại có thể thay đổi bài toán tham chiếu: chuỗi in ra bảo đảm đọc lại được giá trị, nhưng số thập phân mà chuỗi mô tả không nhất thiết bằng chính xác giá trị nhị phân ban đầu.
+Converting them to short decimal strings and re-evaluating can alter the reference problem: printed strings guarantee round-tripping back to the `float`, yet the decimal number a string represents is not necessarily equal to the exact original binary value.
 
-### 10.2. Tham chiếu chính xác cho tổng các float hữu hạn
+### 10.2. Exact Reference for Sums of Finite `float`s
 
-Với một tập dữ liệu đối chiếu vừa phải, có thể dùng số học thập phân tùy ý để tính tổng chính xác của những giá trị nhị phân hữu hạn đã lưu. Cần import `java.math.BigDecimal` cho phương thức sau:
+For a moderately sized reference dataset, arbitrary-precision decimal arithmetic can compute the exact sum of stored finite binary values. Import `java.math.BigDecimal` for the following method:
 
 ```java
 static BigDecimal exactSumOfStoredFloats(float[] values) {
@@ -403,11 +403,11 @@ static BigDecimal exactSumOfStoredFloats(float[] values) {
 
     for (float value : values) {
         if (!Float.isFinite(value)) {
-            throw new IllegalArgumentException("Chỉ nhận float hữu hạn");
+            throw new IllegalArgumentException("Only finite floats accepted");
         }
 
-        // float -> double giữ nguyên giá trị nhị phân đã lưu.
-        // Constructor này chuyển đúng giá trị double đó sang thập phân.
+        // float -> double preserves the exact stored binary value.
+        // This constructor converts that exact double value to decimal.
         BigDecimal exactValue = new BigDecimal((double) value);
         sum = sum.add(exactValue);
     }
@@ -416,50 +416,50 @@ static BigDecimal exactSumOfStoredFloats(float[] values) {
 }
 ```
 
-Phương thức không đặt `MathContext`, nên các phép cộng ở đây được tính chính xác. Mục đích là tạo tham chiếu ngoài kernel tối ưu, không phải đặt `BigDecimal` vào vòng SIMD cần hiệu năng.
+This method specifies no `MathContext`, so additions here are exact. The purpose is generating an offline reference outside the optimized kernel, not placing `BigDecimal` inside a performance-critical SIMD loop.
 
-Trong trường hợp này, chọn `new BigDecimal((double) value)` là có chủ đích: constructor giữ đúng giá trị nhị phân của đầu vào. `BigDecimal.valueOf(double)` đi qua biểu diễn chuỗi chuẩn, có ý nghĩa khác. Hai cách chuyển đổi được phân biệt trong [tài liệu BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html).
+Here, choosing `new BigDecimal((double) value)` is deliberate: the constructor preserves the exact binary value of the input. `BigDecimal.valueOf(double)` goes through the canonical string representation, which has a different meaning. The two conversions are contrasted in the [`BigDecimal` documentation](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html).
 
-Nếu đầu ra cần một `float` được làm tròn từ tổng chính xác, đó là một hợp đồng riêng với việc tái hiện từng bước cộng bằng `float`. Với tích vô hướng hoặc thuật toán nhiều giai đoạn, cũng phải xác định tham chiếu đang đánh giá tích chính xác của đầu vào, tích đã làm tròn theo `float`, hay một chuỗi FMA cụ thể.
+If the output requires a `float` rounded from the exact sum, that is a separate contract from reproducing step-by-step `float` additions. For dot products or multi-stage algorithms, likewise define whether the reference evaluates the exact product of inputs, `float`-rounded products, or a specific FMA sequence.
 
-Mẫu `closeFloat` nhận tham chiếu đã là `float`. Nếu cần đo sai số trực tiếp so với tham chiếu độ chính xác cao, hãy giữ độ chính xác đó trong bước tính sai số thay vì ép nó về `float` quá sớm.
+The `closeFloat` helper takes a reference that is already a `float`. If you need to measure error directly against a high-precision reference, retain that precision during error calculation rather than casting it to `float` prematurely.
 
-## 11. Chọn cách giảm sai số và giữ khả năng tái lập
+## 11. Reducing Error and Maintaining Reproducibility
 
-Có thể thay đổi thuật toán để tăng độ chính xác thay vì chỉ nới ngưỡng so sánh:
+You can adjust the algorithm to improve accuracy rather than merely loosening comparison thresholds:
 
-| Cách tổ chức | Lợi ích có thể đạt được | Giới hạn cần nhớ |
+| Technique | Potential benefit | Limitations to keep in mind |
 | --- | --- | --- |
-| Tích lũy bằng kiểu rộng hơn | Giảm mất thông tin ở các bước cộng trung gian | Không khôi phục sai số đã xảy ra trước khi mở rộng. |
-| Cộng theo cây hoặc theo khối phù hợp | Có thể giảm một số dạng tích lũy sai số | Thay đổi thứ tự; cần đánh giá theo dữ liệu và hợp đồng. |
-| Dùng thuật toán cộng bù | Theo dõi một phần thông tin bị mất do làm tròn | Thêm chi phí và cần thiết kế riêng khi chia thành nhiều lane. |
-| Dùng FMA khi hợp đồng cho phép | Giảm một lần làm tròn trong nhân-cộng | Có thể khác kết quả của chuỗi nhân rồi cộng cũ. |
-| Chuẩn hóa hoặc đổi công thức ổn định hơn | Hạn chế overflow, underflow hoặc triệt tiêu không cần thiết | Phải phân tích lại công thức và miền đầu vào. |
+| Accumulate in a wider type | Reduces information loss in intermediate additions | Does not recover error incurred before widening. |
+| Tree or structured block summation | Can reduce certain forms of error accumulation | Changes evaluation order; evaluate per data and contract. |
+| Compensated summation algorithms | Tracks part of the rounding loss | Adds overhead and needs dedicated design across lanes. |
+| Use FMA when contract permits | Eliminates one rounding in multiply-add | Can differ from legacy separate multiply-then-add results. |
+| Normalize or reformulate stably | Mitigates unnecessary overflow, underflow, or cancellation | Requires re-analyzing the formula and input domain. |
 
-Tài liệu [DoubleStream.sum](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/DoubleStream.html#sum()) cũng thảo luận việc dùng kỹ thuật cộng bù và ảnh hưởng của thứ tự cộng. Đây là bối cảnh về lựa chọn thuật toán; không phải cam kết rằng gọi một API tổng khác sẽ khớp thuật toán vector đang viết.
+The [`DoubleStream.sum`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/DoubleStream.html#sum()) documentation also discusses compensated summation and the impact of addition order. That provides context on algorithmic options; it is not a promise that calling another summation API will match your vector algorithm.
 
-Nếu yêu cầu là tái lập từng bit giữa các môi trường, cần đặc tả đầy đủ cấu trúc phép tính, kiểu dữ liệu, chính sách FMA, hàm toán học và xử lý giá trị đặc biệt. Một reduction có thứ tự không được đặc tả không đủ để bảo đảm yêu cầu này, kể cả khi cố định số lane.
+If bit-for-bit reproducibility across environments is required, fully specify operation structure, data types, FMA policy, math functions, and special-value handling. A reduction with unspecified order cannot satisfy this requirement, even with a fixed lane count.
 
-Có thể giữ một đường tính toán có thứ tự được kiểm soát cho những đầu ra cần tương thích nghiêm ngặt, đồng thời dùng vector cho các bước theo phần tử mà hợp đồng cho phép. Quyết định này phải được đánh giá cùng hiệu năng và mức chính xác cần thiết của từng đầu ra.
+You can maintain a controlled-order path for outputs demanding strict compatibility while using vectors for element-wise stages permitted by the contract. This decision must be evaluated alongside performance and accuracy requirements for each output.
 
-## 12. Ghi rõ hợp đồng sai số khi đưa kernel vào ứng dụng
+## 12. Document the Error Contract When Deploying a Kernel
 
-Một mô tả đủ dùng cho người bảo trì cần nêu:
+A description sufficient for maintainers should state:
 
-1. Miền đầu vào: kích thước, khoảng giá trị, NaN, vô cực và subnormal có được phép hay không.
-2. Công thức số học: kiểu trung gian, kiểu tích lũy, thứ tự hoặc quyền thay đổi thứ tự và chính sách FMA.
-3. Tham chiếu: tái hiện mã cũ hay đánh giá độ chính xác toán học của đầu vào đã lưu.
-4. Tiêu chí: khớp bit, sai số tuyệt đối, tương đối, ULP hoặc chỉ tiêu chất lượng đầu ra nào.
-5. Phạm vi cam kết: những cấu hình JDK, CPU, species và miền dữ liệu mà yêu cầu áp dụng.
+1. Input domain: sizes, value ranges, and whether NaN, infinities, and subnormals are permitted.
+2. Arithmetic formula: intermediate types, accumulator types, ordering or reordering permission, and FMA policy.
+3. Reference: reproducing legacy code or measuring mathematical accuracy of stored inputs.
+4. Criterion: bit-exact match, absolute error, relative error, ULP, or specific output quality metric.
+5. Scope of guarantee: JDK, CPU, species configurations, and data domains to which the requirement applies.
 
-Các nhóm dữ liệu giúp làm rõ giới hạn của một kernel gồm giá trị cùng dấu, giá trị lớn nhỏ xen kẽ, các cặp gần triệt tiêu, dữ liệu gần ngưỡng quyết định, trường hợp đặc biệt được phép và độ dài nằm quanh biên một nhóm lane. Chỉ dùng dữ liệu ngẫu nhiên vừa phải có thể bỏ qua chính những trường hợp làm thuật toán nhạy với thứ tự tính.
+Datasets that expose a kernel's limits include same-sign values, alternating large and small magnitudes, near-canceling pairs, values near decision thresholds, permitted edge cases, and lengths around lane-group boundaries. Relying solely on moderate random inputs can miss the exact cases sensitive to evaluation order.
 
-| Hiện tượng | Hướng phân tích |
+| Symptom | Analysis direction |
 | --- | --- |
-| Kết quả thay đổi khi đổi số lane | Xem lại nhóm tích lũy, reduction và cách ghép phần đuôi. |
-| Chỉ phần đuôi khác phần vector | Đối chiếu FMA, chuyển kiểu và mask ở hai đường. |
-| Sai số tương đối rất lớn khi kết quả gần 0 | Xem mức triệt tiêu và tiêu chí sai số tuyệt đối theo đơn vị đầu ra. |
-| Kết quả đột ngột thành NaN hoặc vô cực | Kiểm tra trung gian, lane ngoài biên và miền của phép toán. |
-| Vector khác baseline nhưng gần tham chiếu hơn | Xác định lại hợp đồng đang yêu cầu độ chính xác hay tương thích với baseline. |
-| Cùng số chữ số in ra nhưng yêu cầu khớp bit thất bại | Quan sát biểu diễn bit, số không có dấu và quy tắc chuẩn hóa NaN. |
-| Cần dung sai lớn hơn sau mỗi lần thay mã | Tìm nguyên nhân thay đổi và đánh giá lại thuật toán trước khi sửa ngưỡng. |
+| Results change when lane count changes | Review accumulator grouping, reduction, and tail integration. |
+| Only the tail differs from the vector section | Compare FMA, type conversions, and masks across both paths. |
+| Huge relative error near 0 | Check cancellation severity and absolute error criteria in output units. |
+| Sudden NaN or infinity outputs | Inspect intermediates, out-of-bounds lanes, and operation domains. |
+| Vector differs from baseline yet is closer to reference | Clarify whether the contract requires accuracy or baseline compatibility. |
+| Printed digits match yet bit-match fails | Inspect bit representations, signed zero, and NaN canonicalization rules. |
+| Larger tolerances needed after every code edit | Identify the root cause and re-evaluate the algorithm before relaxing thresholds. |

@@ -1,19 +1,19 @@
-# Khả năng đọc mô-đun và khả năng truy cập kiểu trong JPMS
+# Module Readability and Type Accessibility in JPMS
 
-## Mục tiêu
+## Objectives
 
-Trong Java Platform Module System (JPMS), một lớp được khai báo public chưa chắc đã dùng được từ mô-đun khác. Việc truy cập qua ranh giới mô-đun cần thỏa mãn hai nhóm điều kiện:
+In the Java Platform Module System (JPMS), a class declared `public` is not necessarily usable from another module. Accessing across a module boundary must satisfy two sets of conditions:
 
-- **Readability (khả năng đọc mô-đun):** mô-đun gọi có đọc được mô-đun chứa kiểu cần dùng hay không.
-- **Accessibility (khả năng truy cập):** package chứa kiểu có được xuất cho mô-đun gọi hay không, và kiểu/thành viên có thỏa quy tắc access modifier của Java hay không.
+- **Readability:** whether the calling module can read the module containing the type to be used.
+- **Accessibility:** whether the package containing the type is exported to the calling module, and whether the type/member satisfies Java's access modifier rules.
 
-Readability được khai báo bằng requires; exports công khai package; public, protected, package-private và private tiếp tục kiểm soát quyền truy cập ở cấp ngôn ngữ. Khi cần framework truy cập sâu bằng reflection, opens có vai trò riêng ở runtime.
+Readability is declared with `requires`; `exports` exposes a package; `public`, `protected`, package-private, and `private` continue to govern access at the language level. When frameworks need deep reflective access, `opens` plays a separate role at runtime.
 
-## 1. Điều kiện để sử dụng một kiểu từ mô-đun khác
+## 1. Conditions to Use a Type from Another Module
 
-Giả sử ứng dụng com.acme.app muốn sử dụng lớp Point thuộc mô-đun com.acme.geometry.
+Suppose application `com.acme.app` wants to use class `Point` belonging to module `com.acme.geometry`.
 
-Mô-đun cung cấp:
+Providing module:
 
 ~~~java
 module com.acme.geometry {
@@ -21,7 +21,7 @@ module com.acme.geometry {
 }
 ~~~
 
-Mô-đun gọi:
+Calling module:
 
 ~~~java
 module com.acme.app {
@@ -29,7 +29,7 @@ module com.acme.app {
 }
 ~~~
 
-Kiểu API:
+API type:
 
 ~~~java
 package com.acme.geometry.api;
@@ -39,25 +39,25 @@ public final class Point {
 }
 ~~~
 
-Ứng dụng sử dụng được Point khi đồng thời thỏa ba điều kiện:
+The application can use `Point` when three conditions are satisfied simultaneously:
 
-1. com.acme.app đọc được com.acme.geometry.
-2. com.acme.geometry xuất package com.acme.geometry.api cho com.acme.app.
-3. Point và constructor được gọi có quyền truy cập phù hợp theo quy tắc Java.
+1. `com.acme.app` reads `com.acme.geometry`.
+2. `com.acme.geometry` exports package `com.acme.geometry.api` to `com.acme.app`.
+3. `Point` and the invoked constructor have appropriate access rights under Java's rules.
 
-| Lớp kiểm soát | Cơ chế | Câu hỏi |
+| Control Layer | Mechanism | Question |
 |---|---|---|
-| Readability | requires và các biến thể | Mô-đun gọi có đọc được mô-đun cung cấp không? |
-| Module accessibility | exports | Package có được công khai cho mô-đun gọi không? |
-| Java accessibility | public, protected, package-private, private | Kiểu hoặc thành viên có được phép truy cập theo quy tắc ngôn ngữ không? |
+| Readability | `requires` and its variants | Can the calling module read the providing module? |
+| Module accessibility | `exports` | Is the package exposed to the calling module? |
+| Java accessibility | `public`, `protected`, package-private, `private` | Is the type or member allowed to be accessed under language rules? |
 
-requires không tự xuất package. exports cũng không tự tạo quan hệ readability từ mô-đun gọi đến mô-đun cung cấp. Cần cấu hình đúng cả hai phía.
+`requires` does not automatically export packages. Likewise, `exports` does not automatically create a readability relationship from the calling module to the providing module. Both sides must be configured properly.
 
-## 2. Khả năng đọc mô-đun (readability)
+## 2. Module Readability
 
-Readability là quan hệ trong đồ thị mô-đun. Một mô-đun đọc được mô-đun khác khi quan hệ phụ thuộc được khai báo và mô-đun được phân giải thành công.
+Readability is a relationship in the module graph. One module reads another when the dependency is declared and the module is successfully resolved.
 
-### requires: phụ thuộc trực tiếp
+### `requires`: Direct Dependency
 
 ~~~java
 module com.acme.app {
@@ -66,15 +66,15 @@ module com.acme.app {
 }
 ~~~
 
-Khai báo requires cho biết mô-đun hiện tại cần đọc các mô-đun được liệt kê. Trình biên dịch dùng quan hệ này khi kiểm tra kiểu và API; module resolver dùng đồ thị phụ thuộc khi khởi chạy ứng dụng modular.
+A `requires` declaration states that the current module needs to read the listed modules. The compiler uses this relationship when checking types and APIs; the module resolver uses the dependency graph when launching a modular application.
 
-java.base được mọi mô-đun yêu cầu ngầm định, vì vậy thông thường không cần khai báo requires java.base.
+`java.base` is implicitly required by every module, so declaring `requires java.base` is normally unnecessary.
 
-### requires transitive: truyền khả năng đọc cho consumer
+### `requires transitive`: Propagating Readability to Consumers
 
-Giả sử API public của com.acme.geometry có kiểu thuộc com.acme.units trong chữ ký method. Consumer chỉ khai báo requires com.acme.geometry nhưng cũng cần đọc com.acme.units để sử dụng API đó.
+Suppose the public API of `com.acme.geometry` has a type from `com.acme.units` in a method signature. A consumer only declares `requires com.acme.geometry` but also needs to read `com.acme.units` to use that API.
 
-Geometry có thể khai báo:
+Geometry can declare:
 
 ~~~java
 module com.acme.geometry {
@@ -83,15 +83,15 @@ module com.acme.geometry {
 }
 ~~~
 
-Khi mô-đun khác yêu cầu com.acme.geometry, requires transitive làm cho consumer đó cũng đọc được com.acme.units.
+When another module requires `com.acme.geometry`, `requires transitive` causes that consumer to also read `com.acme.units`.
 
-Lưu ý:
+Notes:
 
-- requires transitive truyền readability của dependency đến các mô-đun phụ thuộc vào mô-đun hiện tại.
-- Nó không tự xuất package của dependency. com.acme.units vẫn phải exports package mà consumer cần sử dụng.
-- Chỉ dùng transitive khi dependency là một phần của hợp đồng API mà người tiêu thụ cần đọc trực tiếp, chẳng hạn kiểu của dependency xuất hiện trong chữ ký public.
+- `requires transitive` propagates readability of the dependency to modules that depend on the current module.
+- It does not automatically export the dependency's packages. `com.acme.units` must still export the packages the consumer needs to use.
+- Use `transitive` only when the dependency is part of the API contract that consumers must read directly, such as when a type from the dependency appears in a public signature.
 
-### requires static: dependency tùy chọn ở runtime
+### `requires static`: Optional Dependency at Runtime
 
 ~~~java
 module com.acme.geometry {
@@ -100,17 +100,17 @@ module com.acme.geometry {
 }
 ~~~
 
-requires static khai báo dependency cần có khi biên dịch nhưng có thể không cần hiện diện lúc chạy. Trường hợp phù hợp là annotation hoặc công cụ chỉ cần ở compile-time. Nếu logic thực thi thực sự gọi dependency đó, nó vẫn phải có mặt khi chạy; khi đó dùng requires thông thường.
+`requires static` declares a dependency required at compile time that may be absent at runtime. Suitable cases are annotations or tools needed only at compile time. If execution logic actually calls that dependency, it still must be present at runtime; in that case use an ordinary `requires`.
 
-### Readability không tự truyền qua mọi requires
+### Readability Does Not Propagate Across Every `requires`
 
-Giả sử app khai báo requires service và service khai báo requires model. app đọc service nhưng không mặc nhiên đọc model chỉ vì service đọc model. Nếu kiểu của model xuất hiện trong API mà consumer cần dùng, service có thể cần khai báo requires transitive model.
+Suppose `app` declares `requires service` and `service` declares `requires model`. `app` reads `service`, but does not by default read `model` merely because `service` reads `model`. If a type from `model` appears in an API that the consumer must use, `service` may need to declare `requires transitive model`.
 
-Hãy chọn requires transitive dựa trên hợp đồng API, không dùng nó cho mọi dependency.
+Choose `requires transitive` based on the API contract; do not use it for every dependency.
 
-## 3. exports: công khai package
+## 3. `exports`: Exposing Packages
 
-Một mô-đun có thể chứa nhiều package, nhưng chỉ package được xuất mới trở thành API có thể sử dụng từ mô-đun khác đọc mô-đun đó.
+A module can contain many packages, but only exported packages become APIs usable from other modules that read that module.
 
 ~~~java
 module com.acme.geometry {
@@ -118,11 +118,11 @@ module com.acme.geometry {
 }
 ~~~
 
-Package com.acme.geometry.api được xuất. Package com.acme.geometry.internal vẫn được giữ nội bộ nếu không có chỉ thị exports tương ứng. Điều này giúp thư viện thay đổi implementation mà ít ảnh hưởng đến consumer.
+Package `com.acme.geometry.api` is exported. Package `com.acme.geometry.internal` stays internal without a corresponding `exports` directive. This lets a library change its implementation with minimal impact on consumers.
 
-### Qualified exports
+### Qualified Exports
 
-Có thể chỉ xuất package cho mô-đun được chỉ định:
+A package can be exported only to specified modules:
 
 ~~~java
 module com.acme.geometry {
@@ -130,11 +130,11 @@ module com.acme.geometry {
 }
 ~~~
 
-Đây là qualified exports. com.acme.plugin được phép truy cập package com.acme.geometry.spi nếu nó đọc com.acme.geometry. Các mô-đun khác không được cấp quyền qua chỉ thị này.
+This is a qualified export. `com.acme.plugin` is allowed to access package `com.acme.geometry.spi` if it reads `com.acme.geometry`. Other modules are not granted access by this directive.
 
-Qualified exports hữu ích cho SPI hoặc hợp đồng giữa một số mô-đun được kiểm soát. Với API công khai rộng rãi, dùng exports thông thường.
+Qualified exports are useful for SPIs or contracts among a controlled set of modules. For a broadly public API, use regular `exports`.
 
-### exports không biến mọi kiểu thành public
+### `exports` Does Not Make Every Type Public
 
 ~~~java
 package com.acme.geometry.api;
@@ -152,31 +152,31 @@ public class Point {
 }
 ~~~
 
-Nếu package đã được xuất, mô-đun bên ngoài có thể dùng lớp public Point, gọi constructor public và gọi x(). Nó vẫn không thể gọi internalCode() vì method này có package-private access.
+If the package is exported, external modules can use the `public` class `Point`, invoke the `public` constructor, and call `x()`. They still cannot call `internalCode()` because this method has package-private access.
 
-JPMS quyết định package có thể được truy cập qua ranh giới mô-đun; Java access modifier quyết định kiểu và thành viên nào được truy cập bên trong package đó.
+JPMS decides whether a package can be accessed across a module boundary; Java access modifiers decide which types and members are accessible within that package.
 
-## 4. Access modifier của Java vẫn được áp dụng
+## 4. Java Access Modifiers Still Apply
 
-| Modifier | Phạm vi chính |
+| Modifier | Primary Scope |
 |---|---|
-| public | Mã gọi có readability, package được xuất và thỏa các quy tắc Java khác |
-| protected | Cùng package hoặc theo quy tắc truy cập từ subclass |
-| Không ghi modifier (package-private) | Chỉ trong cùng package |
-| private | Trong lớp khai báo và các trường hợp nestmate được Java cho phép |
+| `public` | Calling code has readability, package is exported, and other Java rules are met |
+| `protected` | Same package or subclass access rules |
+| No modifier (package-private) | Within the same package only |
+| `private` | Within the declaring class and nestmate cases permitted by Java |
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Lớp public trong package không được xuất: mô-đun khác không thể dùng lớp đó qua JPMS.
-- Lớp public trong package đã xuất nhưng constructor package-private: consumer nhìn thấy kiểu nhưng không thể gọi constructor.
-- Thành viên private không thể được gọi trực tiếp từ mã Java bên ngoài lớp theo access control thông thường.
-- Thành viên protected vẫn chịu quy tắc subclass; exports không bỏ qua quy tắc này.
+- `public` class in an unexported package: other modules cannot use that class across JPMS.
+- `public` class in an exported package with a package-private constructor: the consumer sees the type but cannot invoke the constructor.
+- `private` members cannot be called directly from Java code outside the class under normal access control.
+- `protected` members remain subject to subclass rules; `exports` does not bypass this rule.
 
-Với named module, một package không được chia tùy tiện giữa nhiều mô-đun. Tránh split package vì nó có thể làm việc biên dịch hoặc phân giải mô-đun thất bại.
+With named modules, a package must not be arbitrarily split across multiple modules. Avoid split packages because they can cause compilation or module resolution to fail.
 
-## 5. exports khác opens
+## 5. `exports` vs. `opens`
 
-exports phục vụ truy cập API thông thường qua ranh giới mô-đun. opens phục vụ truy cập phản chiếu sâu (deep reflection) ở runtime.
+`exports` serves regular API access across module boundaries. `opens` serves deep reflection access at runtime.
 
 ~~~java
 module com.acme.domain {
@@ -185,30 +185,30 @@ module com.acme.domain {
 }
 ~~~
 
-Package com.acme.domain.api được công khai để mô-đun đọc domain sử dụng các kiểu public. Package com.acme.domain.model được mở cho com.acme.orm để framework có thể dùng reflection truy cập thành viên không công khai khi cần ánh xạ object.
+Package `com.acme.domain.api` is exposed so modules reading `domain` can use `public` types. Package `com.acme.domain.model` is opened to `com.acme.orm` so the framework can use reflection to access non-public members when object mapping is needed.
 
-opens không thay thế exports cho việc import và gọi API thông thường trong mã nguồn. Ngược lại, exports không cấp quyền deep reflection vào field hoặc method private.
+`opens` does not replace `exports` for importing and calling ordinary APIs in source code. Conversely, `exports` does not grant permission for deep reflection on `private` fields or methods.
 
-Nếu cần mở mọi package cho reflection, có thể khai báo open module. Đây là phạm vi rộng hơn; với framework, nên mở đúng package và đúng mô-đun đích.
+If all packages need to be opened for reflection, `open module` can be declared. That is a broader scope; for frameworks, open only the specific packages to the specific target modules.
 
-## 6. Khi thiếu một điều kiện
+## 6. When a Condition Is Missing
 
-| Tình huống | Nguyên nhân | Hướng kiểm tra |
+| Scenario | Cause | What to Check |
 |---|---|---|
-| Không tìm thấy mô-đun dependency khi chạy | Mô-đun không có trên module path hoặc không được phân giải | Kiểm tra --module-path và tên mô-đun |
-| Package không nhìn thấy trong mô-đun gọi | Thiếu requires hoặc mô-đun chưa đọc được | Kiểm tra module-info.java của mô-đun gọi |
-| Mô-đun đọc được dependency nhưng không truy cập được package | Package chưa được exports cho consumer | Kiểm tra exports hoặc qualified exports |
-| Kiểu public dùng được nhưng method không gọi được | Modifier của thành viên không cho phép truy cập | Kiểm tra access modifier |
-| Framework không truy cập được field private | Package chưa được mở cho deep reflection | Kiểm tra opens có phạm vi phù hợp |
-| Consumer không đọc được kiểu dependency trong chữ ký API | Readability chưa được truyền qua hợp đồng API | Xem xét requires transitive |
+| Dependency module not found at runtime | Module is missing from module path or not resolved | Check `--module-path` and module name |
+| Package not visible in calling module | Missing `requires` or module is not readable | Check `module-info.java` of the calling module |
+| Module reads dependency but cannot access package | Package is not `exports`ed to the consumer | Check `exports` or qualified exports |
+| `public` type is usable but method cannot be called | Member's modifier does not permit access | Check access modifiers |
+| Framework cannot access `private` fields | Package is not opened for deep reflection | Check `opens` with appropriate scope |
+| Consumer cannot read dependency type in API signature | Readability is not propagated across the API contract | Consider `requires transitive` |
 
-Thông báo lỗi chính xác có thể khác theo phiên bản JDK và cách biên dịch. Nguyên nhân thường thuộc một trong ba nhóm: mô-đun không đọc được, package không được xuất hoặc access modifier của Java không cho phép.
+Exact error messages may vary by JDK version and compilation setup. Causes typically fall into one of three groups: unreadable module, unexported package, or Java access modifier disallowing access.
 
-## 7. Ví dụ chạy được với hai mô-đun
+## 7. Runnable Example with Two Modules
 
-Ví dụ này minh họa readability, exports và Java access modifier. Mô-đun geometry xuất package API và giữ package internal ở bên trong; app đọc geometry và sử dụng Point.
+This example illustrates readability, `exports`, and Java access modifiers. The `geometry` module exports an API package and keeps an `internal` package private; `app` reads `geometry` and uses `Point`.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -221,7 +221,7 @@ src/
     └── com/acme/app/Main.java
 ~~~
 
-**Mô-đun geometry — src/com.acme.geometry/module-info.java:**
+**Geometry module — `src/com.acme.geometry/module-info.java`:**
 
 ~~~java
 module com.acme.geometry {
@@ -229,7 +229,7 @@ module com.acme.geometry {
 }
 ~~~
 
-**Kiểu public trong package API — src/com.acme.geometry/com/acme/geometry/api/Point.java:**
+**Public type in API package — `src/com.acme.geometry/com/acme/geometry/api/Point.java`:**
 
 ~~~java
 package com.acme.geometry.api;
@@ -257,7 +257,7 @@ public final class Point {
 }
 ~~~
 
-**Kiểu public trong package nội bộ — src/com.acme.geometry/com/acme/geometry/internal/DebugInfo.java:**
+**Public type in internal package — `src/com.acme.geometry/com/acme/geometry/internal/DebugInfo.java`:**
 
 ~~~java
 package com.acme.geometry.internal;
@@ -269,9 +269,9 @@ public final class DebugInfo {
 }
 ~~~
 
-DebugInfo là public nhưng package của nó không được xuất.
+`DebugInfo` is `public`, but its package is not exported.
 
-**Mô-đun ứng dụng — src/com.acme.app/module-info.java:**
+**Application module — `src/com.acme.app/module-info.java`:**
 
 ~~~java
 module com.acme.app {
@@ -279,7 +279,7 @@ module com.acme.app {
 }
 ~~~
 
-**Lớp chạy — src/com.acme.app/com/acme/app/Main.java:**
+**Runner class — `src/com.acme.app/com/acme/app/Main.java`:**
 
 ~~~java
 package com.acme.app;
@@ -294,58 +294,58 @@ public class Main {
 }
 ~~~
 
-Mở terminal tại thư mục chứa src/, dùng JDK 17 trở lên và chạy:
+Open a terminal in the directory containing `src/`, use JDK 17 or later, and run:
 
 ~~~bash
 javac --release 17 -d out --module-source-path src -m com.acme.geometry,com.acme.app
 java --module-path out -m com.acme.app/com.acme.app.Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 x=3, y=4
 ~~~
 
-Ứng dụng chạy được vì app khai báo requires geometry, geometry xuất package api, và Point cùng các thành viên được gọi đều có quyền truy cập public.
+The application runs because `app` declares `requires geometry`, `geometry` exports the `api` package, and `Point` along with the invoked members have `public` access.
 
-### Thử bỏ từng điều kiện
+### Trying to Remove Each Condition
 
-Các thay đổi sau dùng để chẩn đoán:
+The following changes are for diagnostics:
 
-- Bỏ requires com.acme.geometry khỏi module descriptor của app: app không đọc được geometry nên không thể tham chiếu Point.
-- Bỏ exports com.acme.geometry.api khỏi geometry: app có readability nhưng package API không được xuất.
-- Import com.acme.geometry.internal.DebugInfo: dù DebugInfo là public, package internal không được xuất nên app không thể sử dụng.
-- Gọi point.internalCode(): package API đã được xuất và Point public, nhưng method package-private không cho phép mã ở package app gọi.
+- Remove `requires com.acme.geometry` from `app`'s module descriptor: `app` cannot read `geometry` and thus cannot reference `Point`.
+- Remove `exports com.acme.geometry.api` from `geometry`: `app` has readability, but the API package is not exported.
+- Import `com.acme.geometry.internal.DebugInfo`: even though `DebugInfo` is `public`, the `internal` package is not exported so `app` cannot use it.
+- Call `point.internalCode()`: the API package is exported and `Point` is `public`, but the package-private method does not allow code in package `app` to call it.
 
-Các phép thử đã được biên dịch bằng JDK 24. Trường hợp hợp lệ chạy với stdout x=3, y=4; các trường hợp thiếu readability, truy cập package chưa export và gọi method package-private đều bị trình biên dịch từ chối như mong đợi.
+These tests were compiled with JDK 24. The valid case runs with stdout `x=3, y=4`; the cases with missing readability, accessing an unexported package, and calling a package-private method are all rejected by the compiler as expected.
 
-## 8. Readability trong classpath và module path
+## 8. Readability on the Classpath and Module Path
 
-JPMS vẫn hỗ trợ mã Java chạy từ classpath để duy trì khả năng tương thích:
+JPMS continues to support Java code running from the classpath to maintain compatibility:
 
-- Mã trên classpath thuộc unnamed module của class loader tương ứng.
-- Unnamed module có thể đọc các named module đã được phân giải.
-- Named module không tự động đọc unnamed module.
-- JAR có module descriptor khi đặt trên module path có thể được phân giải như explicit module; JAR không có descriptor có thể được xử lý như automatic module trên module path.
+- Code on the classpath belongs to the unnamed module of the corresponding class loader.
+- The unnamed module can read resolved named modules.
+- Named modules do not automatically read the unnamed module.
+- A JAR with a module descriptor placed on the module path can be resolved as an explicit module; a JAR without a descriptor can be treated as an automatic module on the module path.
 
-Với ứng dụng modular, nên khai báo dependency rõ ràng trong module descriptor. Khi một phần hệ thống vẫn chạy trên classpath, cần hiểu ranh giới unnamed module để không giả định rằng quan hệ phụ thuộc của classpath và named module giống hệt nhau.
+For modular applications, declare dependencies explicitly in module descriptors. When part of a system still runs on the classpath, understand the unnamed module boundary so you do not assume classpath and named-module dependency relationships are identical.
 
-Không nên xuất package nội bộ chỉ để làm cho mã bên ngoài biên dịch được. Hãy xác định package đó có thực sự là hợp đồng được hỗ trợ hay không, rồi quyết định exports, qualified exports hoặc giữ package ở phạm vi nội bộ.
+Do not export internal packages just to make external code compile. Determine whether that package is genuinely a supported contract, then decide on `exports`, qualified exports, or keeping the package internal.
 
-## 9. Quy trình chẩn đoán
+## 9. Diagnostic Workflow
 
-Khi compiler báo một kiểu hoặc package không thể truy cập, kiểm tra theo thứ tự:
+When the compiler reports that a type or package is inaccessible, check in order:
 
-1. **Xác định mô-đun sở hữu kiểu:** xem package và module descriptor của thư viện.
-2. **Kiểm tra readability:** mô-đun gọi đã khai báo requires chưa? Dependency có trên module path không?
-3. **Kiểm tra exports:** package có được xuất không? Nếu là qualified exports, mô-đun gọi có nằm trong danh sách được phép không?
-4. **Kiểm tra kiểu:** class, interface hoặc record có phải public không?
-5. **Kiểm tra thành viên:** constructor, method hoặc field có modifier cho phép truy cập không?
-6. **Kiểm tra reflection:** nếu framework truy cập private member, package có được opens cho mô-đun framework không?
-7. **Kiểm tra runtime:** module path lúc chạy có khớp cấu hình biên dịch và dependency cần thiết không?
+1. **Identify the module owning the type:** inspect the library's package and module descriptor.
+2. **Check readability:** has the calling module declared `requires`? Is the dependency on the module path?
+3. **Check `exports`:** is the package exported? If it is a qualified export, is the calling module in the allowed list?
+4. **Check the type:** is the class, interface, or record `public`?
+5. **Check the member:** does the constructor, method, or field have a modifier permitting access?
+6. **Check reflection:** if a framework accesses private members, is the package `opens`ed to the framework module?
+7. **Check runtime:** does the runtime module path match the compile configuration and required dependencies?
 
-Có thể dùng công cụ JDK để quan sát mô-đun và dependency:
+JDK tools can be used to inspect modules and dependencies:
 
 ~~~bash
 java --show-module-resolution --module-path out -m com.acme.app/com.acme.app.Main
@@ -353,22 +353,22 @@ jar --describe-module --file geometry.jar
 jdeps --module-path libs --check com.acme.app
 ~~~
 
-Các lệnh này giúp xem quá trình phân giải mô-đun, descriptor của JAR và tính nhất quán dependency. Hãy điều chỉnh module descriptor trước khi cân nhắc tùy chọn mở quyền ở dòng lệnh. --add-exports và --add-opens có thể hữu ích trong quá trình chuyển đổi hoặc tích hợp framework, nhưng không nên thay thế lâu dài cho hợp đồng mô-đun được thiết kế rõ ràng.
+These commands help inspect module resolution, JAR descriptors, and dependency consistency. Adjust module descriptors before considering command-line permission flags. `--add-exports` and `--add-opens` can be helpful during migration or framework integration, but should not serve as permanent replacements for a well-designed module contract.
 
-## 10. Nguyên tắc thiết kế API modular
+## 10. Modular API Design Principles
 
-- Xuất package chứa API ổn định mà consumer cần dùng.
-- Giữ package implementation không xuất nếu không có nhu cầu công khai.
-- Chỉ dùng qualified exports khi cần giới hạn consumer cụ thể.
-- Dùng requires transitive khi dependency là một phần của chữ ký API mà consumer cần đọc.
-- Dùng requires static cho dependency chỉ cần ở compile-time và thực sự tùy chọn khi chạy.
-- Dùng opens có phạm vi hẹp cho framework cần deep reflection.
-- Tiếp tục dùng access modifier của Java để kiểm soát kiểu và thành viên bên trong package đã xuất.
+- Export packages containing stable APIs that consumers need.
+- Keep implementation packages unexported if there is no need to expose them.
+- Use qualified exports only when needing to restrict specific consumers.
+- Use `requires transitive` when a dependency is part of an API signature that consumers must read.
+- Use `requires static` for dependencies needed only at compile time and genuinely optional at runtime.
+- Use narrowly scoped `opens` for frameworks needing deep reflection.
+- Continue using Java access modifiers to control types and members inside exported packages.
 
-Một API modular dễ bảo trì khi người tiêu thụ chỉ nhìn thấy những package và kiểu được chủ ý công khai. Readability, exports và access modifier là các lớp kiểm soát bổ sung; mỗi lớp cần được khai báo đúng với vai trò của nó.
+A modular API is easier to maintain when consumers see only intentionally published packages and types. Readability, `exports`, and access modifiers are complementary layers of control; each must be declared appropriately for its role.
 
-## Kết luận
+## Conclusion
 
-Readability trả lời mô-đun gọi có được phép đọc mô-đun cung cấp hay không. exports quyết định package nào được công khai qua ranh giới mô-đun. Access modifier của Java quyết định kiểu và thành viên nào có thể được gọi. Với reflection, opens cung cấp quyền truy cập sâu ở runtime theo phạm vi được khai báo.
+Readability answers whether the calling module is permitted to read the providing module. `exports` decides which packages are exposed across the module boundary. Java access modifiers decide which types and members can be called. For reflection, `opens` grants deep runtime access according to the declared scope.
 
-Khi một kiểu không truy cập được, hãy kiểm tra lần lượt requires, exports và modifier của kiểu/thành viên. Cách phân tách này giúp chẩn đoán lỗi nhanh, thiết kế API JPMS rõ ràng và giữ phần triển khai nội bộ được đóng gói trong Java hiện đại.
+When a type is inaccessible, check `requires`, `exports`, and type/member modifiers in turn. This separation speeds up error diagnosis, yields clear JPMS API design, and keeps internal implementations encapsulated in modern Java.

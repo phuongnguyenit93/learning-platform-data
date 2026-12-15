@@ -1,126 +1,126 @@
-# Xác minh hỗ trợ collector và công cụ chẩn đoán trên bản JDK phân phối
+# Verifying Collector Support and Diagnostic Tools on a JDK Distribution
 
-Khả năng chọn garbage collector (GC) và dùng công cụ chẩn đoán phụ thuộc vào JVM implementation, nhà cung cấp JDK, phiên bản, hệ điều hành và cách runtime được đóng gói. Hai bản JDK cùng ghi Java 25 không nhất thiết có cùng collector hoặc cùng bộ công cụ. Trước khi cấu hình production, cần xác định VM thực tế, kiểm tra các tùy chọn được hỗ trợ, xác nhận collector đang chạy và thử các lệnh chẩn đoán trên đúng tiến trình ứng dụng.
+The ability to select a garbage collector (GC) and use diagnostic tools depends on the JVM implementation, JDK vendor, version, operating system, and how the runtime is packaged. Two JDK builds both labeled Java 25 do not necessarily include the same collectors or the same set of tools. Before configuring production, identify the actual VM, verify supported options, confirm which collector is running, and test diagnostic commands against the actual application process.
 
-Các ví dụ HotSpot trong bài sử dụng những collector và công cụ còn được duy trì trên JDK hiện đại. Java 16 là feature release đã qua thời gian hỗ trợ thông thường; với production, hãy dùng JDK LTS còn được nhà cung cấp duy trì và kiểm tra tài liệu của đúng bản phân phối. Không áp dụng máy móc các cờ HotSpot cho OpenJ9 hoặc một JVM implementation khác.
+The HotSpot examples in this article use collectors and tools still maintained on modern JDKs. Java 16 is a feature release past its regular support period; for production, use an LTS JDK maintained by a vendor and check the documentation of that exact distribution. Do not mechanically apply HotSpot flags to OpenJ9 or another JVM implementation.
 
-## 1. Vì sao phải xác minh trên đúng bản phân phối JDK?
+## 1. Why verify on the exact JDK distribution?
 
-JDK là một bản phân phối gồm JVM, thư viện Java và các công cụ. Nhà cung cấp có thể chọn HotSpot hoặc một VM implementation khác, bật/tắt một số tính năng theo nền tảng, và đóng gói bộ công cụ khác nhau giữa JDK đầy đủ, JRE và runtime image tối giản.
+A JDK is a distribution containing a JVM, Java libraries, and tools. Vendors may choose HotSpot or another VM implementation, enable/disable features per platform, and package different sets of tools across a full JDK, a JRE, and a minimal runtime image.
 
-Các khác biệt thường gặp:
+Common differences:
 
-- **VM implementation:** HotSpot và OpenJ9 có tập cờ GC, cơ chế log và diagnostic command khác nhau.
-- **Collector được build:** một bản HotSpot có thể cung cấp Shenandoah, trong khi bản phân phối khác không tích hợp collector này.
-- **OS/CPU:** một collector có thể chỉ được nhà cung cấp hỗ trợ trên một số tổ hợp Linux, Windows, macOS, x64 hoặc ARM64.
-- **Bộ công cụ:** JDK đầy đủ thường có `jcmd`, `jfr` và các công cụ khác; JRE hoặc runtime image được tạo tối giản có thể không có.
-- **Phiên bản:** cờ và chế độ GC có thể thay đổi giữa các major release. Ví dụ, ZGC trên JDK hiện đại chỉ còn chế độ generational.
+- **VM implementation:** HotSpot and OpenJ9 have different GC flag sets, logging mechanisms, and diagnostic commands.
+- **Built collectors:** one HotSpot build may ship Shenandoah, while another distribution does not include that collector.
+- **OS/CPU:** a collector may only be supported by the vendor on certain combinations of Linux, Windows, macOS, x64, or ARM64.
+- **Tooling:** a full JDK usually includes `jcmd`, `jfr`, and other tools; a JRE or minimally built runtime image may omit them.
+- **Version:** GC flags and modes can change across major releases. For example, ZGC on modern JDKs only offers generational mode.
 
-Do đó, cần lưu lại vendor, version, VM name, OS/architecture và danh sách công cụ khi tạo image hoặc triển khai service.
+Therefore, record the vendor, version, VM name, OS/architecture, and list of tools when creating images or deploying services.
 
-## 2. Xác định JVM implementation và phiên bản đang chạy
+## 2. Identifying the running JVM implementation and version
 
-Chạy các lệnh sau trên chính môi trường sẽ chạy ứng dụng:
+Run the following commands in the exact environment that will run the application:
 
 ```sh
 java -version
 java -XshowSettings:properties -version
 ```
 
-Các thông tin quan trọng gồm:
+Key properties include:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `java.vendor` | Nhà cung cấp JDK |
-| `java.runtime.version` | Phiên bản runtime đầy đủ |
-| `java.vm.name` | Tên VM implementation, thường nhận diện được HotSpot hoặc OpenJ9 |
-| `java.vm.vendor` | Nhà cung cấp VM |
-| `os.name` | Hệ điều hành |
-| `os.arch` | Kiến trúc tiến trình Java đang chạy |
-| `java.home` | Runtime thực tế được JVM sử dụng |
+| `java.vendor` | JDK vendor |
+| `java.runtime.version` | Full runtime version |
+| `java.vm.name` | VM implementation name, usually identifying HotSpot or OpenJ9 |
+| `java.vm.vendor` | VM vendor |
+| `os.name` | Operating system |
+| `os.arch` | Architecture of the running Java process |
+| `java.home` | Actual runtime used by the JVM |
 
-Trên PowerShell, có thể lọc các thuộc tính:
+In PowerShell, you can filter the properties:
 
 ```powershell
 java -XshowSettings:properties -version 2>&1 |
     Select-String 'java.vendor|java.runtime.version|java.vm.name|java.vm.vendor|java.home|os.name|os.arch'
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```sh
 java -XshowSettings:properties -version 2>&1 \
   | grep -E 'java.vendor|java.runtime.version|java.vm.name|java.vm.vendor|java.home|os.name|os.arch'
 ```
 
-Nếu `java.vm.name` không cho biết HotSpot, không dùng các ví dụ `-XX:+UseG1GC`, `-Xlog:gc*` hoặc lệnh `jcmd` đặc thù HotSpot trước khi kiểm tra tài liệu của VM đó. Tên lệnh `java` giống nhau không có nghĩa mọi JVM đều dùng chung tùy chọn.
+If `java.vm.name` does not indicate HotSpot, do not use HotSpot-specific examples like `-XX:+UseG1GC`, `-Xlog:gc*`, or HotSpot `jcmd` commands without consulting that VM's documentation. Sharing the same `java` command name does not mean all JVMs share the same options.
 
-## 3. Những collector HotSpot còn được dùng trên JDK hiện đại
+## 3. HotSpot collectors still used on modern JDKs
 
-Các collector phổ biến của HotSpot có mục tiêu khác nhau. Tên và cờ dưới đây là cờ HotSpot; chỉ sử dụng khi bản JDK phân phối có hỗ trợ collector đó.
+Common HotSpot collectors target different goals. The names and flags below are HotSpot flags; use them only if the JDK distribution supports that collector.
 
-| Collector | Cờ chọn trên HotSpot | Đặc điểm chính | Workload thường cân nhắc |
+| Collector | HotSpot selection flag | Key characteristics | Typical workloads to consider |
 |---|---|---|---|
-| Serial GC | `-XX:+UseSerialGC` | GC chạy tuần tự trên một luồng; footprint và overhead thấp | Ứng dụng nhỏ, heap nhỏ hoặc môi trường ít CPU |
-| Parallel GC | `-XX:+UseParallelGC` | Dừng ứng dụng trong các pha GC nhưng tận dụng nhiều luồng để tăng throughput | Batch, xử lý nền hoặc workload ưu tiên throughput |
-| G1 GC | `-XX:+UseG1GC` | Thu gom theo region, kết hợp xử lý song song và concurrent; cân bằng throughput với pause time | Server application tổng quát; thường là lựa chọn mặc định trên máy server-class của HotSpot |
-| ZGC | `-XX:+UseZGC` | Collector concurrent, hướng đến pause rất ngắn; có thể tiêu thụ thêm CPU để đạt độ trễ thấp | Dịch vụ nhạy latency, heap lớn hoặc yêu cầu pause thấp |
-| Shenandoah | `-XX:+UseShenandoahGC` | Collector concurrent với mục tiêu pause thấp; mức hỗ trợ tùy bản build | Dịch vụ cần pause thấp khi JDK phân phối có Shenandoah |
+| Serial GC | `-XX:+UseSerialGC` | Runs GC sequentially on a single thread; low footprint and overhead | Small applications, small heaps, or low-CPU environments |
+| Parallel GC | `-XX:+UseParallelGC` | Pauses the app during GC phases but uses multiple threads to increase throughput | Batch, background processing, or throughput-focused workloads |
+| G1 GC | `-XX:+UseG1GC` | Region-based collection combining parallel and concurrent work; balances throughput and pause time | General server applications; usually the default on HotSpot server-class machines |
+| ZGC | `-XX:+UseZGC` | Concurrent collector aiming for very short pauses; may consume more CPU for low latency | Latency-sensitive services, large heaps, or low-pause requirements |
+| Shenandoah | `-XX:+UseShenandoahGC` | Concurrent collector targeting low pauses; availability depends on the build | Services needing low pauses when the JDK distribution includes Shenandoah |
 
-G1 thường là mặc định trên cấu hình server-class của HotSpot, còn Serial có thể được chọn ở cấu hình nhỏ hơn. Không nên giả định mặc định giống nhau ở mọi máy hoặc mọi vendor; hãy xem cờ runtime và GC initialization log.
+G1 is typically the default on HotSpot server-class configurations, while Serial may be chosen on smaller configurations. Do not assume defaults are identical on every machine or vendor; inspect runtime flags and GC initialization logs.
 
-### Các cập nhật cần biết ở JDK hiện đại
+### Important updates on modern JDKs
 
-- ZGC có chế độ generational từ JDK 21; generational trở thành mặc định ở JDK 23 và chế độ non-generational đã bị loại bỏ ở JDK 24. Trên JDK 24+, `-XX:+UseZGC` chọn ZGC generational.
-- Generational Shenandoah trở thành product feature trong JDK 25. Nếu bản JDK có hỗ trợ, có thể bật bằng `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational`.
-- Shenandoah không có trong mọi bản phân phối. Ví dụ, một số bản JDK của nhà cung cấp có thể không tích hợp nó dù cùng dựa trên OpenJDK/HotSpot.
-- CMS và các cờ liên quan như `-XX:+UseConcMarkSweepGC` thuộc hướng dẫn cũ; CMS đã bị loại khỏi HotSpot từ JDK 14. Không sao chép cấu hình CMS/ParNew từ tài liệu Java cũ vào runtime hiện nay.
+- ZGC introduced generational mode in JDK 21; generational became the default in JDK 23, and non-generational mode was removed in JDK 24. On JDK 24+, `-XX:+UseZGC` selects generational ZGC.
+- Generational Shenandoah became a product feature in JDK 25. If supported by the JDK build, it can be enabled with `-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational`.
+- Shenandoah is not present in every distribution. For example, some vendor JDKs may omit it even though they are based on OpenJDK/HotSpot.
+- CMS and related flags like `-XX:+UseConcMarkSweepGC` belong to legacy guides; CMS was removed from HotSpot in JDK 14. Do not copy CMS/ParNew configurations from old Java docs into current runtimes.
 
-## 4. Chọn collector theo mục tiêu, không theo tên gọi
+## 4. Choosing a collector by goal, not by name
 
-Collector không có một thứ hạng hiệu năng cố định. Cần đo trên workload đại diện, với cùng heap, CPU limit, tốc độ cấp phát, tập dữ liệu sống và mức tải.
+There is no fixed performance ranking among collectors. Measure on representative workloads with the same heap, CPU limits, allocation rate, live dataset, and load level.
 
-| Mục tiêu chính | Điểm bắt đầu để thử | Chỉ số cần theo dõi |
+| Primary goal | Starting point to test | Metrics to monitor |
 |---|---|---|
-| Footprint thấp, ứng dụng nhỏ | Serial | RSS, heap committed, thời gian pause và CPU |
-| Throughput cao, chấp nhận pause dài hơn | Parallel | Requests/second hoặc records/second, CPU, tổng thời gian GC |
-| Cân bằng cho service tổng quát | G1 | p95/p99 latency, pause distribution, throughput, heap occupancy |
-| Pause thấp cho service nhạy latency | ZGC hoặc Shenandoah nếu có | p99/p999 latency, pause max, CPU overhead, allocation rate và footprint |
+| Low footprint, small apps | Serial | RSS, committed heap, pause times, and CPU |
+| High throughput, tolerates longer pauses | Parallel | Requests/second or records/second, CPU, total GC time |
+| Balanced for general services | G1 | p95/p99 latency, pause distribution, throughput, heap occupancy |
+| Low pauses for latency-sensitive services | ZGC or Shenandoah if available | p99/p999 latency, max pause, CPU overhead, allocation rate, and footprint |
 
-Quy trình lựa chọn:
+Selection workflow:
 
-1. Chạy với collector mặc định của JDK và ghi nhận baseline.
-2. Đặt heap limit thực tế, bao gồm giới hạn container và native memory.
-3. Thu GC log hoặc JFR trong cùng một kịch bản tải.
-4. Thử collector khác khi baseline không đáp ứng mục tiêu.
-5. So sánh throughput, latency tail, CPU, RSS, allocation rate và pause time.
-6. Lặp lại trên đúng JDK vendor, kiến trúc và runtime image sẽ triển khai.
+1. Run with the JDK's default collector and record a baseline.
+2. Set realistic heap limits, accounting for container limits and native memory.
+3. Capture GC logs or JFR under the same load scenario.
+4. Try another collector if the baseline does not meet targets.
+5. Compare throughput, latency tail, CPU, RSS, allocation rate, and pause times.
+6. Repeat on the exact JDK vendor, architecture, and runtime image to be deployed.
 
-Không chọn ZGC hoặc Shenandoah chỉ vì tên gọi “low pause”. Collector concurrent có thể sử dụng nhiều CPU hơn và làm thay đổi throughput. Kết quả cần được đánh giá theo SLO của ứng dụng.
+Do not pick ZGC or Shenandoah purely because of the "low pause" label. Concurrent collectors may use more CPU and alter throughput. Results must be evaluated against the application's SLOs.
 
-## 5. Xác minh collector có trong bản JDK
+## 5. Verifying collectors present in a JDK build
 
-### Liệt kê các cờ GC
+### Listing GC flags
 
-HotSpot có thể in danh sách VM flags:
+HotSpot can print its list of VM flags:
 
 ```sh
 java -XX:+PrintFlagsFinal -version 2>&1 \
   | grep -E 'UseSerialGC|UseParallelGC|UseG1GC|UseZGC|UseShenandoahGC|ShenandoahGCMode'
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 java -XX:+PrintFlagsFinal -version 2>&1 |
     Select-String 'UseSerialGC|UseParallelGC|UseG1GC|UseZGC|UseShenandoahGC|ShenandoahGCMode'
 ```
 
-Danh sách flag giúp biết VM có công bố tùy chọn tương ứng hay không và giá trị mặc định hiện tại. Tuy nhiên, việc một tên flag xuất hiện không thay thế cho bước khởi chạy thử collector trên đúng nền tảng.
+The flag list indicates whether the VM exposes the corresponding option and its current default value. However, seeing a flag name does not replace test-launching the collector on the exact platform.
 
-### Thử khởi động VM với từng collector
+### Test-starting the VM with each collector
 
-Có thể kiểm tra khả năng nhận flag bằng lệnh `java -version`:
+You can test flag acceptance using `java -version`:
 
 ```sh
 java -XX:+UseG1GC -Xlog:gc+init=info -version
@@ -129,7 +129,7 @@ java -XX:+UseSerialGC -Xlog:gc+init=info -version
 java -XX:+UseZGC -Xlog:gc+init=info -version
 ```
 
-Nếu bản build có Shenandoah và hỗ trợ chế độ generational trên JDK 25+:
+If the build includes Shenandoah and supports generational mode on JDK 25+:
 
 ```sh
 java -XX:+UseShenandoahGC \
@@ -138,32 +138,32 @@ java -XX:+UseShenandoahGC \
   -version
 ```
 
-Kết quả thành công cần cho thấy VM khởi động và log khởi tạo xác nhận collector mong muốn. Nếu xuất hiện `Unrecognized VM option`, `Option ... not supported` hoặc thông báo collector không có trong build, không dùng cờ đó trong cấu hình production. `-version` chỉ là kiểm tra khởi tạo cơ bản; sau đó vẫn cần chạy ứng dụng thử và quan sát collector thực tế.
+A successful result should show the VM starting and the initialization log confirming the desired collector. If `Unrecognized VM option`, `Option ... not supported`, or a message that the collector is absent from the build appears, do not use that flag in production configurations. `-version` is only a basic initialization check; you still need to run the actual application and observe the real collector.
 
-### Xác minh cờ được chọn bởi VM
+### Verifying flags selected by the VM
 
-`PrintCommandLineFlags` hiển thị một số flag được VM chọn hoặc đặt qua ergonomics:
+`PrintCommandLineFlags` displays certain flags chosen by the VM or set via ergonomics:
 
 ```sh
 java -XX:+PrintCommandLineFlags -version
 ```
 
-Khi ứng dụng đang chạy, có thể xem cờ của tiến trình bằng `jcmd` ở phần tiếp theo. Dùng GC initialization log để xác nhận collector thực sự được khởi tạo, đặc biệt khi cấu hình có nhiều cờ hoặc script launcher bổ sung tùy chọn.
+While the application is running, you can inspect process flags using `jcmd` as shown in the next section. Use the GC initialization log to confirm which collector was actually initialized, especially when configurations have many flags or launcher scripts add options.
 
-## 6. Công cụ chẩn đoán có trong JDK
+## 6. Diagnostic tools included in a JDK
 
-Trên HotSpot JDK, các công cụ thường dùng gồm:
+On HotSpot JDKs, commonly used tools include:
 
-| Công cụ | Công dụng |
+| Tool | Purpose |
 |---|---|
-| `jcmd` | Gửi diagnostic command đến JVM đang chạy; xem flags, heap, thread, JFR và thông tin VM |
-| `jfr` | Tóm tắt và xuất nội dung file Java Flight Recorder |
-| `jps` | Liệt kê JVM process có thể nhận diện trong môi trường hiện tại |
-| `jstat` | Đọc một số bộ đếm GC/performance của HotSpot; hữu ích trong một số workflow giám sát hiện có |
-| `jconsole` | Giám sát JVM qua JMX |
-| `jhsdb` | Phân tích nâng cao, thường dùng cho core dump hoặc tiến trình bị treo |
+| `jcmd` | Send diagnostic commands to a running JVM; view flags, heap, threads, JFR, and VM info |
+| `jfr` | Summarize and print contents of Java Flight Recorder files |
+| `jps` | List discoverable JVM processes in the current environment |
+| `jstat` | Read certain HotSpot GC/performance counters; useful in some existing monitoring workflows |
+| `jconsole` | Monitor a JVM over JMX |
+| `jhsdb` | Advanced analysis, typically used for core dumps or hung processes |
 
-Không phải mọi runtime image đều có đủ công cụ trên. JRE hoặc runtime image được tạo bằng `jlink` có thể đã lược bỏ các module công cụ để giảm kích thước. Hãy kiểm tra thư mục `bin` của runtime thực tế:
+Not every runtime image includes all the tools above. A JRE or a runtime image built with `jlink` may omit tool modules to reduce size. Inspect the `bin` directory of the actual runtime:
 
 Linux/macOS:
 
@@ -181,31 +181,31 @@ Get-Command java, jcmd, jfr, jps -ErrorAction SilentlyContinue |
     Select-Object Name, Source
 ```
 
-Nếu runtime production không chứa công cụ, có thể dùng JDK diagnostic image riêng hoặc công cụ tương ứng từ cùng vendor/major version và cùng kiến trúc. Công cụ phải có quyền attach đến JVM mục tiêu và chạy trong môi trường nhìn thấy process đó.
+If the production runtime lacks tools, you can use a separate diagnostic JDK image or matching tools from the same vendor/major version and architecture. Tools must have permission to attach to the target JVM and run in an environment that can see that process.
 
-## 7. Dùng jcmd làm điểm bắt đầu chẩn đoán
+## 7. Using jcmd as the starting point for diagnostics
 
-`jcmd` là công cụ ưu tiên cho nhiều tác vụ chẩn đoán HotSpot hiện đại. Nó cho phép hỏi chính tiến trình JVM về các lệnh mà VM đó hỗ trợ.
+`jcmd` is the preferred tool for many modern HotSpot diagnostic tasks. It lets you query the JVM process itself for the commands that VM supports.
 
-Liệt kê process:
+List processes:
 
 ```sh
 jcmd -l
 ```
 
-Xem lệnh có sẵn của một process:
+View available commands for a process:
 
 ```sh
 jcmd 12345 help
 ```
 
-Xem trợ giúp chi tiết của một lệnh:
+View detailed help for a command:
 
 ```sh
 jcmd 12345 help GC.heap_info
 ```
 
-Các lệnh thường hữu ích:
+Commonly useful commands:
 
 ```sh
 jcmd 12345 VM.version
@@ -216,22 +216,22 @@ jcmd 12345 GC.heap_info
 jcmd 12345 Thread.print
 ```
 
-Ý nghĩa:
+Meanings:
 
-- `VM.version`: phiên bản VM đang chạy.
-- `VM.command_line`: đối số khởi động JVM.
-- `VM.flags`: flag đang dùng; có thể dùng `VM.flags -all` để xem thêm trạng thái flag.
-- `VM.info`: thông tin tổng quan của VM, hữu ích khi xác minh cấu hình runtime.
-- `GC.heap_info`: thông tin heap và collector theo khả năng của VM.
-- `Thread.print`: thread dump để tìm thread bị block, deadlock hoặc chờ tài nguyên.
+- `VM.version`: running VM version.
+- `VM.command_line`: JVM startup arguments.
+- `VM.flags`: active flags; `VM.flags -all` can show additional flag states.
+- `VM.info`: overall VM summary, useful for verifying runtime configuration.
+- `GC.heap_info`: heap and collector info as supported by the VM.
+- `Thread.print`: thread dump to find blocked threads, deadlocks, or resource waits.
 
-Danh sách lệnh thay đổi theo JVM và phiên bản. Luôn dùng `jcmd PID help` trước khi dựa vào một diagnostic command cụ thể.
+The command list varies by JVM and version. Always run `jcmd PID help` before relying on a specific diagnostic command.
 
-`jcmd` phải chạy trên cùng máy với JVM và thường cần cùng effective user/group với tiến trình mục tiêu. Trong container, `jcmd -l` trên host có thể không thấy JVM ở PID namespace riêng; chạy công cụ trong container hoặc cấu hình quyền/namespace phù hợp. Không mở quyền attach rộng hơn cần thiết trong production.
+`jcmd` must run on the same host as the JVM and usually requires the same effective user/group as the target process. In containers, `jcmd -l` on the host may not see JVMs in separate PID namespaces; run tools inside the container or configure appropriate permissions/namespaces. Do not grant broader attach permissions than necessary in production.
 
-## 8. Bật GC log bằng Unified Logging
+## 8. Enabling GC logs with Unified Logging
 
-Với HotSpot JDK hiện đại, Unified Logging là cách chuẩn để ghi log GC và safepoint. Ví dụ:
+With modern HotSpot JDKs, Unified Logging is the standard way to log GC and safepoints. Example:
 
 ```sh
 java \
@@ -241,22 +241,22 @@ java \
   -jar app.jar
 ```
 
-Log có thể giúp trả lời:
+Logs can help answer:
 
-- Collector nào được khởi tạo?
-- Young, mixed hoặc full collection xảy ra khi nào?
-- Pause kéo dài bao lâu và có ảnh hưởng đến latency không?
-- Heap occupancy trước/sau collection thay đổi ra sao?
-- Có allocation failure, evacuation failure hoặc concurrent cycle kéo dài không?
-- Safepoint nào làm ứng dụng dừng và trong bao lâu?
+- Which collector was initialized?
+- When do young, mixed, or full collections occur?
+- How long do pauses last and do they affect latency?
+- How does heap occupancy change before/after collections?
+- Are there allocation failures, evacuation failures, or prolonged concurrent cycles?
+- Which safepoints pause the application and for how long?
 
-Không nên bật mức log quá chi tiết trong thời gian dài nếu chưa đo overhead và dung lượng log. Cấu hình rotation/retention phù hợp, bảo đảm thư mục log có quyền ghi và không làm đầy filesystem.
+Do not keep overly verbose log levels enabled long-term without measuring overhead and log volume. Configure proper rotation/retention, ensure the log directory is writable, and avoid filling the filesystem.
 
-Unified Logging với `-Xlog` là cú pháp HotSpot. Một JVM implementation khác có thể dùng cơ chế log riêng; không chuyển nguyên cấu hình `-Xlog:gc*` sang OpenJ9 hoặc VM khác nếu chưa kiểm tra tài liệu.
+Unified Logging with `-Xlog` is HotSpot syntax. Another JVM implementation may use its own logging mechanism; do not copy `-Xlog:gc*` verbatim to OpenJ9 or other VMs without checking their documentation.
 
-## 9. Dùng Java Flight Recorder để phân tích GC và ứng dụng
+## 9. Using Java Flight Recorder to analyze GC and the application
 
-JDK Flight Recorder (JFR) ghi sự kiện runtime như GC, allocation, thread scheduling, lock contention, class loading và nhiều hoạt động khác. Có thể bắt đầu một recording trên JVM đang chạy bằng `jcmd`:
+JDK Flight Recorder (JFR) records runtime events such as GC, allocations, thread scheduling, lock contention, class loading, and many other activities. You can start a recording on a running JVM using `jcmd`:
 
 ```sh
 jcmd 12345 JFR.start \
@@ -266,13 +266,13 @@ jcmd 12345 JFR.start \
   filename=gc-profile.jfr
 ```
 
-Sau khi recording hoàn tất, xem tóm tắt:
+After the recording completes, view a summary:
 
 ```sh
 jfr summary gc-profile.jfr
 ```
 
-Lọc các sự kiện GC thường quan tâm:
+Filter GC events of interest:
 
 ```sh
 jfr print \
@@ -280,15 +280,15 @@ jfr print \
   gc-profile.jfr
 ```
 
-`settings=profile` thu thập nhiều dữ liệu hơn cấu hình mặc định; hãy đo overhead trên workload thực tế và tránh ghi dữ liệu nhạy cảm vào file recording. JFR có thể chứa thông tin về class, thread, đường dẫn hoặc hoạt động ứng dụng; bảo vệ file `.jfr` như một artifact vận hành có thể chứa dữ liệu nội bộ.
+`settings=profile` collects more data than the default configuration; measure overhead on real workloads and avoid capturing sensitive data into recording files. JFR can contain information about classes, threads, paths, or application activity; protect `.jfr` files as operational artifacts that may contain internal data.
 
-Một workflow thường dùng là bật GC log để quan sát liên tục, sau đó ghi JFR trong một khoảng thời gian tái hiện được vấn đề. Dùng JDK Mission Control (JMC) hoặc công cụ đọc JFR phù hợp để phân tích sâu hơn. JMC là công cụ riêng, không nên giả định mọi runtime image đều cài sẵn.
+A common workflow is to keep GC logging enabled for continuous observation, then capture a JFR recording during a window that reproduces an issue. Use JDK Mission Control (JMC) or a suitable JFR reader for deeper analysis. JMC is a separate tool; do not assume every runtime image includes it.
 
-## 10. Native Memory Tracking và heap diagnostics
+## 10. Native Memory Tracking and heap diagnostics
 
 ### Native Memory Tracking
 
-Native Memory Tracking (NMT) của HotSpot theo dõi các nhóm cấp phát bộ nhớ nội bộ của JVM. Cần bật từ lúc khởi động:
+HotSpot's Native Memory Tracking (NMT) tracks internal JVM memory allocation categories. It must be enabled at startup:
 
 ```sh
 java \
@@ -296,28 +296,28 @@ java \
   -jar app.jar
 ```
 
-Sau đó lấy thống kê:
+Then retrieve statistics:
 
 ```sh
 jcmd 12345 VM.native_memory summary
 ```
 
-NMT có thể giúp phân biệt mức dùng heap với một số nhóm native memory do JVM quản lý. Nó không theo dõi mọi allocation do thư viện native bên ngoài JVM thực hiện; khi điều tra JNI/native leak, vẫn cần công cụ của hệ điều hành hoặc profiler phù hợp. NMT có overhead, vì vậy chỉ bật khi có nhu cầu đo và đánh giá chi phí trên môi trường mục tiêu.
+NMT can help distinguish heap usage from several categories of native memory managed by the JVM. It does not track every allocation made by native libraries outside the JVM; when investigating JNI/native leaks, OS tools or suitable profilers are still needed. NMT carries overhead, so enable it only when measurement is needed and evaluate its cost in the target environment.
 
-### Heap histogram và heap dump
+### Heap histograms and heap dumps
 
-Các lệnh sau có thể hữu ích khi điều tra object giữ lại nhiều bộ nhớ:
+The following commands can be useful when investigating objects retaining large amounts of memory:
 
 ```sh
 jcmd 12345 GC.class_histogram
 jcmd 12345 GC.heap_dump heap.hprof
 ```
 
-Đây là thao tác có thể tốn thời gian, CPU, I/O và dung lượng; heap dump thường gây tác động lớn và có thể chứa dữ liệu nhạy cảm trong object. Không chạy tùy tiện trên hệ thống đang chịu tải cao. Xem `jcmd 12345 help GC.class_histogram` hoặc `help GC.heap_dump` để kiểm tra option của phiên bản VM.
+These operations can consume significant time, CPU, I/O, and disk space; a heap dump often has a major impact and can contain sensitive data inside objects. Do not run them arbitrarily on heavily loaded systems. Check `jcmd 12345 help GC.class_histogram` or `help GC.heap_dump` to inspect options for your VM version.
 
-## 11. Theo dõi collector qua Java Management API
+## 11. Monitoring collectors via the Java Management API
 
-Ứng dụng có thể đọc thống kê collector qua `GarbageCollectorMXBean`. Cách này hữu ích để thu thập count và time vào metrics, nhưng tên collector là thông tin do implementation cung cấp, không phải định danh chuẩn để điều khiển logic nghiệp vụ.
+Applications can read collector statistics via `GarbageCollectorMXBean`. This is useful for exporting counts and times into metrics, though collector names are implementation-provided information rather than standard identifiers for driving business logic.
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -337,74 +337,74 @@ public class GcMetricsSnapshot {
 }
 ```
 
-`getCollectionCount()` và `getCollectionTime()` có thể trả về giá trị âm nếu VM không cung cấp thống kê tương ứng. Thời gian được báo cáo là thời gian collection tích lũy theo định nghĩa của VM, không nhất thiết bằng toàn bộ thời gian pause quan sát được của request. Dùng GC log/JFR khi cần phân tích pause và phase chi tiết.
+`getCollectionCount()` and `getCollectionTime()` may return negative values if the VM does not provide corresponding statistics. Reported time is cumulative collection time as defined by the VM, not necessarily equal to total request-observed pause time. Use GC logs/JFR when detailed pause and phase analysis is needed.
 
-## 12. Khác biệt giữa HotSpot và OpenJ9
+## 12. Differences between HotSpot and OpenJ9
 
-Các ví dụ collector flag và Unified Logging trong bài là ví dụ HotSpot. Một số bản phân phối Java dùng Eclipse OpenJ9, có collector, cờ và công cụ riêng. OpenJ9 có các GC policy và diagnostic tooling khác; không nên giả định `UseG1GC`, `UseZGC`, `ShenandoahGCMode` hoặc mọi lệnh HotSpot đều có.
+The collector flag and Unified Logging examples in this article are HotSpot examples. Some Java distributions use Eclipse OpenJ9, which has its own collectors, flags, and tools. OpenJ9 uses different GC policies and diagnostic tooling; do not assume `UseG1GC`, `UseZGC`, `ShenandoahGCMode`, or all HotSpot commands exist.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Đọc `java.vm.name` và `java.vm.vendor`.
-2. Xem `java -X` và `java -XX:+PrintFlagsFinal -version` nếu VM hỗ trợ cách liệt kê tương ứng.
-3. Kiểm tra `jcmd PID help` trên đúng tiến trình.
-4. Dùng hướng dẫn GC/diagnostics của nhà cung cấp và VM implementation.
-5. Chạy thử cờ trong môi trường staging với workload đại diện.
+1. Read `java.vm.name` and `java.vm.vendor`.
+2. Inspect `java -X` and `java -XX:+PrintFlagsFinal -version` if the VM supports those listing mechanisms.
+3. Run `jcmd PID help` on the actual process.
+4. Follow the GC/diagnostics guide of your vendor and VM implementation.
+5. Test flags in staging with a representative workload.
 
-Nếu dùng bản phân phối HotSpot, vẫn cần kiểm tra collector cụ thể có được build và hỗ trợ trên target OS/CPU hay không. “Dựa trên OpenJDK” không bảo đảm mọi collector hoặc công cụ đều có trong mọi binary.
+Even when using a HotSpot distribution, verify whether a specific collector is built and supported on the target OS/CPU. "Based on OpenJDK" does not guarantee every collector or tool is present in every binary.
 
-## 13. Runtime image tối giản và diagnostic sidecar
+## 13. Minimal runtime images and diagnostic sidecars
 
-Một runtime image được tạo bằng `jlink` chỉ chứa các module đã chọn. Khi chỉ thêm `java.base` và module ứng dụng, các công cụ như `jcmd` hoặc `jfr` có thể không được đóng gói. Các module liên quan gồm `jdk.jcmd` và `jdk.jfr`; kiểm tra module graph và nội dung image thực tế trước khi quyết định thêm chúng.
+A runtime image built with `jlink` contains only selected modules. When adding only `java.base` and application modules, tools like `jcmd` or `jfr` may be omitted. Relevant modules include `jdk.jcmd` and `jdk.jfr`; inspect the module graph and actual image contents before deciding to include them.
 
-Kiểm tra module trong runtime:
+List modules in the runtime:
 
 ```sh
 runtime/bin/java --list-modules
 ```
 
-Kiểm tra công cụ:
+Check tools:
 
 ```sh
 ls runtime/bin/jcmd runtime/bin/jfr
 ```
 
-Trên Windows, dùng `Get-ChildItem` trong `runtime\bin` để kiểm tra file `.exe`. Nếu production image cần nhỏ và không nên chứa công cụ chẩn đoán, có thể duy trì một diagnostic image riêng với JDK cùng vendor/major version và kiến trúc, rồi chạy nó trong môi trường có quyền attach hợp lệ. Không copy ngẫu nhiên `jcmd.exe` hoặc thư viện từ một JDK khác vào runtime image.
+On Windows, use `Get-ChildItem` in `runtime\bin` to inspect `.exe` files. If the production image must stay small and should not include diagnostic tools, you can maintain a separate diagnostic image with a JDK of the same vendor/major version and architecture, and run it in an environment with valid attach permissions. Do not randomly copy `jcmd.exe` or libraries from another JDK into a runtime image.
 
-## 14. Quy trình xác minh trước khi phát hành
+## 14. Pre-release verification process
 
-1. Ghi nhận JDK vendor, version, VM name, OS và architecture.
-2. Xác nhận VM implementation là HotSpot hay một VM khác.
-3. Liệt kê GC flags và thử khởi động collector cần dùng trên đúng binary.
-4. Ghi GC initialization log để xác nhận collector được khởi tạo.
-5. Chạy workload đại diện và so sánh throughput, pause, latency tail, CPU và RSS.
-6. Xác nhận `jcmd`, `jfr` và các công cụ cần thiết có trong JDK/runtime image hoặc diagnostic image.
-7. Thử `jcmd PID help`, `VM.flags`, `GC.heap_info` và JFR recording trong staging.
-8. Kiểm tra NMT nếu cần, và bật từ lúc khởi động.
-9. Đánh giá tác động của heap dump/histogram trước khi dùng trên production.
-10. Ghi vendor/version, cờ GC, kết quả benchmark và lệnh chẩn đoán vào runbook vận hành.
+1. Record JDK vendor, version, VM name, OS, and architecture.
+2. Confirm whether the VM implementation is HotSpot or another VM.
+3. List GC flags and test-launch the intended collector on the exact binary.
+4. Capture GC initialization logs to confirm the collector initialized.
+5. Run representative workloads and compare throughput, pauses, latency tail, CPU, and RSS.
+6. Confirm `jcmd`, `jfr`, and needed tools are present in the JDK/runtime image or diagnostic image.
+7. Test `jcmd PID help`, `VM.flags`, `GC.heap_info`, and JFR recordings in staging.
+8. Verify NMT if needed, and enable it at startup.
+9. Evaluate the impact of heap dumps/histograms before using them in production.
+10. Document vendor/version, GC flags, benchmark results, and diagnostic commands in the operational runbook.
 
-Không đưa cờ GC mới vào production chỉ vì VM chấp nhận chúng. Một lựa chọn collector chỉ nên được chốt sau khi đo bằng ứng dụng, dữ liệu và giới hạn tài nguyên tương tự production.
+Do not ship new GC flags to production merely because the VM accepts them. A collector choice should only be finalized after measuring with an application, data, and resource limits similar to production.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Collector và diagnostic command phụ thuộc VM implementation, vendor, JDK version, OS/CPU và cách đóng gói runtime.
-- HotSpot phổ biến có Serial, Parallel, G1 và ZGC; Shenandoah chỉ có ở những bản build tích hợp nó.
-- ZGC trên JDK 24+ là generational; generational Shenandoah trở thành product feature từ JDK 25 nếu bản phân phối có hỗ trợ.
-- CMS đã bị loại khỏi HotSpot; không dùng hướng dẫn hoặc cờ CMS cũ.
-- Xác minh collector bằng flag list, thử khởi động và GC initialization log.
-- Dùng `jcmd` để hỏi lệnh có sẵn và kiểm tra JVM đang chạy; dùng JFR/GC log để phân tích.
-- NMT phải bật lúc khởi động và không theo dõi mọi native allocation bên ngoài JVM.
-- Heap histogram và heap dump có thể gây tác động lớn, cần kiểm soát quyền truy cập file.
-- Runtime image tối giản có thể không chứa công cụ; kiểm tra hoặc duy trì diagnostic image riêng.
-- Đo collector trên workload thực tế trước khi chọn cho production.
+- Collectors and diagnostic commands depend on the VM implementation, vendor, JDK version, OS/CPU, and runtime packaging.
+- HotSpot commonly provides Serial, Parallel, G1, and ZGC; Shenandoah is only available in builds that include it.
+- ZGC on JDK 24+ is generational; generational Shenandoah became a product feature starting in JDK 25 if supported by the distribution.
+- CMS has been removed from HotSpot; do not use outdated CMS guides or flags.
+- Verify the collector via flag listings, startup tests, and GC initialization logs.
+- Use `jcmd` to query available commands and inspect running JVMs; use JFR/GC logs for analysis.
+- NMT must be enabled at startup and does not track all native allocations outside the JVM.
+- Heap histograms and heap dumps can have major impact, and file access must be controlled.
+- Minimal runtime images may omit tools; check them or maintain a separate diagnostic image.
+- Measure collectors on real workloads before selecting one for production.
 
-## Tài liệu tham khảo
+## References
 
-- [JDK 25 HotSpot GC Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/index.html) — collector, ergonomics và cách chọn GC.
-- [Available Collectors in HotSpot](https://docs.oracle.com/en/java/javase/25/gctuning/available-collectors.html) — Serial, Parallel, G1, ZGC và hướng dẫn lựa chọn.
-- [JDK 25 Diagnostic Tools](https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html) — `jcmd`, JFR, NMT và các công cụ chẩn đoán.
-- [jcmd Command Reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html) — cú pháp, quyền attach và diagnostic commands.
-- [JEP 490: ZGC — Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — ZGC generational-only từ JDK 24.
-- [JEP 521: Generational Shenandoah](https://openjdk.org/jeps/521) — generational Shenandoah thành product feature trong JDK 25.
-- [Java 25: Generational Shenandoah release notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_eclipse_temurin_25/openjdk25-features) — hỗ trợ và cách bật chế độ generational trong bản phân phối OpenJDK 25.
+- [JDK 25 HotSpot GC Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/index.html) — collectors, ergonomics, and how to choose a GC.
+- [Available Collectors in HotSpot](https://docs.oracle.com/en/java/javase/25/gctuning/available-collectors.html) — Serial, Parallel, G1, ZGC, and selection guidelines.
+- [JDK 25 Diagnostic Tools](https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html) — `jcmd`, JFR, NMT, and diagnostic tools.
+- [jcmd Command Reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html) — syntax, attach permissions, and diagnostic commands.
+- [JEP 490: ZGC — Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — generational-only ZGC from JDK 24.
+- [JEP 521: Generational Shenandoah](https://openjdk.org/jeps/521) — generational Shenandoah as a product feature in JDK 25.
+- [Java 25: Generational Shenandoah release notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_eclipse_temurin_25/openjdk25-features) — support and how to enable generational mode in OpenJDK 25 distributions.

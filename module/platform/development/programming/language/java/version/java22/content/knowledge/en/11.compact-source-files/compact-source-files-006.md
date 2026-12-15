@@ -1,22 +1,22 @@
-# Đọc đầu vào, xuất kết quả và xử lý lỗi cho chương trình dòng lệnh nhỏ
+# Reading Input, Printing Output, and Error Handling for Small Command-Line Programs
 
-Từ Java 25, các chương trình console nhỏ có thể dùng `java.lang.IO` để đọc từng dòng từ standard input và ghi kết quả ra standard output. Kết hợp với compact source file và instance main method, ta có thể viết một tiện ích dòng lệnh mà không cần khai báo class tường minh hoặc viết `public static void main(String[] args)`.
+Starting from Java 25, small console programs can use `java.lang.IO` to read line by line from standard input and write results to standard output. Combined with compact source files and instance main methods, you can write a command-line utility without an explicit class declaration or `public static void main(String[] args)`.
 
-`IO` là API stable từ JDK 25 theo JEP 512. JDK 27 tiếp tục hỗ trợ API này; không cần preview flag. Bài tập trung vào cách đọc dữ liệu, kiểm tra đầu vào, xuất thông báo và xử lý ba tình huống thường gặp: người dùng nhập sai định dạng, kết thúc luồng đầu vào (EOF) và lỗi I/O.
+`IO` has been a stable API since JDK 25 under JEP 512. JDK 27 continues to support this API; no preview flag is needed. This lesson focuses on reading data, validating input, printing messages, and handling three common situations: invalid user format, end of input stream (EOF), and I/O errors.
 
-## 1. API console đơn giản với java.lang.IO
+## 1. Simple Console API with `java.lang.IO`
 
-`java.lang.IO` là class chứa các phương thức static để làm việc với `System.in` và `System.out` theo từng dòng.
+`java.lang.IO` is a class containing static methods for working with `System.in` and `System.out` line by line.
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `IO.print(value)` | Ghi nội dung ra standard output, không tự xuống dòng |
-| `IO.println(value)` | Ghi nội dung rồi xuống dòng |
-| `IO.println()` | Chỉ ghi ký tự xuống dòng |
-| `IO.readln()` | Đọc một dòng từ standard input |
-| `IO.readln(prompt)` | Ghi lời nhắc rồi đọc một dòng |
+| `IO.print(value)` | Writes content to standard output without automatically starting a new line |
+| `IO.println(value)` | Writes content and then starts a new line |
+| `IO.println()` | Writes only a newline character |
+| `IO.readln()` | Reads a line from standard input |
+| `IO.readln(prompt)` | Writes a prompt and then reads a line |
 
-Ví dụ:
+Example:
 
 ```java
 void main() {
@@ -26,22 +26,22 @@ void main() {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello, Java!
 This is a new line.
 ```
 
-`print` hữu ích khi cần hiển thị nhiều phần trên cùng một dòng. `println` phù hợp với thông báo hoặc kết quả cần kết thúc dòng.
+`print` is useful when you need to display multiple parts on the same line. `println` is suitable for messages or results that need a line ending.
 
-Trong compact source file, tên class `IO` có sẵn vì nó thuộc `java.lang`. Tuy nhiên, các phương thức static của class không được tự động static import. Vì vậy, hãy gọi `IO.println(...)` hoặc `IO.readln(...)`, không viết trần `println(...)`.
+In a compact source file, the `IO` class name is available because it belongs to `java.lang`. However, the static methods of the class are not automatically static-imported. Therefore, call `IO.println(...)` or `IO.readln(...)`, and do not write bare `println(...)`.
 
-## 2. Đọc một dòng và xử lý trường hợp EOF
+## 2. Reading a Line and Handling the EOF Case
 
-`IO.readln()` trả về một `String` không chứa ký tự kết thúc dòng. Nếu đã đến cuối luồng đầu vào mà không đọc được ký tự nào, phương thức trả về `null`.
+`IO.readln()` returns a `String` without the line terminator characters. If the end of the input stream has been reached without reading any characters, the method returns `null`.
 
-Overload `IO.readln(prompt)` hiển thị lời nhắc rồi đọc dữ liệu:
+The `IO.readln(prompt)` overload displays a prompt and then reads input:
 
 ```java
 void main() {
@@ -57,19 +57,19 @@ void main() {
 }
 ```
 
-Khi chạy, chương trình hiển thị lời nhắc và chờ người dùng nhập một dòng. Nếu người dùng gửi EOF (ví dụ `Ctrl+D` trên Unix-like terminal hoặc `Ctrl+Z` rồi Enter trên Windows console), `readln` có thể trả về `null`.
+When run, the program displays the prompt and waits for the user to enter a line. If the user sends EOF (for example `Ctrl+D` on a Unix-like terminal or `Ctrl+Z` then Enter on a Windows console), `readln` may return `null`.
 
-EOF là trạng thái kết thúc đầu vào bình thường, không phải chuỗi rỗng và cũng không phải lỗi định dạng. Cần kiểm tra `null` trước khi gọi `trim()`, `strip()` hoặc các phương thức xử lý chuỗi khác.
+EOF is a normal end-of-input state, not an empty string and not a format error. Check for `null` before calling `trim()`, `strip()`, or other string-processing methods.
 
-Chuỗi rỗng (`""`) là trường hợp người dùng gửi một dòng không có ký tự. Nó khác với EOF. Tùy nghiệp vụ, chương trình có thể yêu cầu nhập lại khi chuỗi rỗng.
+An empty string (`""`) is the case where the user submits a line with no characters. It differs from EOF. Depending on the business logic, the program may prompt for re-entry on an empty string.
 
-## 3. Nhập số: phân tích và xác thực dữ liệu
+## 3. Reading Numbers: Parsing and Validating Data
 
-`readln` luôn trả về chuỗi. Nếu cần một số nguyên, hãy phân tích chuỗi bằng `Integer.parseInt` hoặc `Integer.valueOf`.
+`readln` always returns a string. If you need an integer, parse the string using `Integer.parseInt` or `Integer.valueOf`.
 
-Các chuỗi như `""` (rỗng), `abc` hoặc `12.5` không phải biểu diễn hợp lệ của số nguyên và sẽ gây `NumberFormatException`.
+Strings such as `""` (empty), `abc`, or `12.5` are not valid integer representations and will cause a `NumberFormatException`.
 
-Ví dụ chỉ phân tích một lần:
+Example parsing only once:
 
 ```java
 void main() {
@@ -89,7 +89,7 @@ void main() {
 }
 ```
 
-Đối với chương trình tương tác, thường nên yêu cầu người dùng nhập lại thay vì kết thúc ngay khi có lỗi định dạng. Có thể đóng gói vòng lặp này trong một method trợ giúp:
+For interactive programs, it is usually better to prompt the user to re-enter rather than exiting immediately on a format error. You can encapsulate this loop in a helper method:
 
 ```java
 Integer readPositiveInt(String prompt) {
@@ -107,7 +107,7 @@ Integer readPositiveInt(String prompt) {
                 return value;
             }
         } catch (NumberFormatException ignored) {
-            // Chuỗi không biểu diễn được một số nguyên.
+            // The string does not represent an integer.
         }
 
         IO.println("Enter a positive whole number and try again.");
@@ -115,16 +115,16 @@ Integer readPositiveInt(String prompt) {
 }
 ```
 
-Method trả về:
+The method returns:
 
-- Một số nguyên dương nếu người dùng nhập hợp lệ.
-- `null` nếu đầu vào kết thúc trước khi nhận được giá trị hợp lệ.
+- A positive integer if the user enters a valid value.
+- `null` if the input ends before a valid value is received.
 
-`NumberFormatException` chỉ được bắt quanh thao tác phân tích số. Không nên bắt mọi `RuntimeException` hoặc mọi `Exception` để che khuất lỗi lập trình không liên quan đến dữ liệu nhập.
+`NumberFormatException` is caught only around the number-parsing operation. Do not catch every `RuntimeException` or every `Exception` and mask programming bugs unrelated to input data.
 
-## 4. Ví dụ hoàn chỉnh: tính tổng tiền cho một mặt hàng
+## 4. Complete Example: Calculating the Total Price for an Item
 
-Chương trình sau hỏi tên mặt hàng, số lượng và đơn giá. Chương trình kiểm tra dữ liệu, yêu cầu nhập lại nếu số không hợp lệ, xử lý EOF và phát hiện tràn số khi nhân số lượng với đơn giá.
+The following program asks for an item name, quantity, and unit price. It validates input, prompts again if a number is invalid, handles EOF, and detects integer overflow when multiplying quantity by unit price.
 
 ```java
 import java.io.IOError;
@@ -162,7 +162,7 @@ Integer readPositiveInt(String prompt) {
                 return value;
             }
         } catch (NumberFormatException ignored) {
-            // Yêu cầu người dùng nhập lại.
+            // Ask the user to re-enter.
         }
 
         IO.println("Enter a positive whole number.");
@@ -216,91 +216,91 @@ void main() {
 }
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-1. `readRequiredText` loại bỏ khoảng trắng ở đầu và cuối, sau đó yêu cầu giá trị không rỗng.
-2. `readPositiveInt` chỉ trả về khi phân tích được số nguyên dương.
-3. Các method trả về `null` để báo cho `main` biết luồng nhập đã kết thúc.
-4. `NumberFormatException` được xử lý tại nơi phân tích số để người dùng có thể thử lại.
-5. `Math.multiplyExact` phát hiện tràn số nguyên và ném `ArithmeticException` thay vì trả về một tổng sai do overflow.
-6. `IOError` được bắt ở cấp `main` để xử lý lỗi đọc standard input.
+1. `readRequiredText` strips leading and trailing whitespace, then requires a non-empty value.
+2. `readPositiveInt` returns only when a positive integer is parsed.
+3. The methods return `null` to notify `main` that the input stream has ended.
+4. `NumberFormatException` is handled at the site of number parsing so the user can retry.
+5. `Math.multiplyExact` detects integer overflow and throws `ArithmeticException` instead of returning an incorrect overflowed total.
+6. `IOError` is caught at the `main` level to handle errors when reading standard input.
 
-Ví dụ dùng kiểu `int` để giữ phần tính toán đơn giản. Với tiền tệ thực tế, nên dùng `BigDecimal` và quy tắc làm tròn phù hợp với nghiệp vụ thay vì dùng số thực nhị phân hoặc giả định mọi giá trị tiền đều vừa với `int`.
+The example uses `int` to keep the arithmetic simple. For real-world currency, use `BigDecimal` and rounding rules appropriate to the domain rather than binary floating-point numbers or assuming every monetary value fits in an `int`.
 
-## 5. Phân biệt lỗi nhập liệu, EOF và lỗi I/O
+## 5. Distinguishing Input Format Errors, EOF, and I/O Errors
 
-Ba tình huống này cần được xử lý riêng vì ý nghĩa của chúng khác nhau:
+These three cases must be handled separately because their meanings differ:
 
-| Tình huống | Dấu hiệu | Cách xử lý thường dùng |
+| Situation | Signal | Typical Handling |
 |---|---|---|
-| Người dùng nhập sai định dạng | `NumberFormatException` khi parse | Hiển thị hướng dẫn và yêu cầu nhập lại |
-| Người dùng kết thúc input | `readln` trả `null` | Dừng nhập, kết thúc chương trình hoặc hủy thao tác hiện tại |
-| Có lỗi khi đọc dữ liệu | `IOError` | Hiển thị lỗi phù hợp và kết thúc thao tác đọc |
+| User enters invalid format | `NumberFormatException` when parsing | Display guidance and prompt for re-entry |
+| User ends input | `readln` returns `null` | Stop reading input, exit program, or cancel current operation |
+| Error occurred while reading data | `IOError` | Display an appropriate error and stop the read operation |
 
-`IOError` là một `Error`, không phải checked exception. Tuy vậy, có thể bắt đúng loại lỗi này tại ranh giới I/O để chương trình console hiển thị thông báo dễ hiểu. Tránh bắt `Error` quá rộng vì có thể che khuất các lỗi nghiêm trọng của JVM hoặc lỗi lập trình.
+`IOError` is an `Error`, not a checked exception. Nevertheless, catching this specific error type at the I/O boundary allows a console program to show a clear message. Avoid catching `Error` too broadly, as that can mask serious JVM errors or programming bugs.
 
-Không nên dùng chuỗi đặc biệt như `-1` để biểu diễn EOF nếu `-1` cũng có thể là dữ liệu hợp lệ. Dùng `null` từ `readln` hoặc một kiểu kết quả rõ ràng giúp tránh nhầm lẫn.
+Do not use a special string or value like `-1` to represent EOF if `-1` could also be valid data. Using `null` from `readln` or an explicit result type avoids confusion.
 
-## 6. Không trộn nhiều cách đọc trên System.in
+## 6. Do Not Mix Multiple Reading Mechanisms on `System.in`
 
-Sau lần gọi `IO.readln` đầu tiên, `IO` khởi tạo bộ giải mã charset và có thể đọc đệm thêm byte từ `System.in`. Vì vậy, tài liệu API quy định việc tiếp tục dùng `System.in` bằng một cách đọc khác sau đó có hành vi không xác định.
+After the first call to `IO.readln`, `IO` initializes a charset decoder and may buffer additional bytes from `System.in`. Therefore, the API documentation specifies that continuing to use `System.in` via another reading mechanism afterward has undefined behavior.
 
-Trong cùng một chương trình, không nên trộn:
+In the same program, avoid mixing:
 
-- `IO.readln()` với `Scanner(System.in)`.
-- `IO.readln()` với `BufferedReader` bọc `System.in`.
-- `IO.readln()` với việc tự đọc byte từ `System.in`.
+- `IO.readln()` with `Scanner(System.in)`.
+- `IO.readln()` with a `BufferedReader` wrapping `System.in`.
+- `IO.readln()` with manually reading bytes from `System.in`.
 
-Hãy chọn một cơ chế đọc cho toàn bộ standard input. Nếu chương trình cần parsing phức tạp, định dạng đặc biệt hoặc đọc byte, hãy thiết kế toàn bộ luồng nhập bằng API phù hợp ngay từ đầu thay vì chuyển qua lại giữa nhiều reader.
+Choose one reading mechanism for all of standard input. If a program needs complex parsing, special formatting, or byte reading, design the entire input flow with the appropriate API from the start rather than switching back and forth between multiple readers.
 
-`IO.readln` đọc theo dòng và bỏ ký tự kết thúc dòng. Charset được chọn theo thuộc tính `stdin.encoding`; nếu thuộc tính không tồn tại hoặc không nạp được charset được chỉ định, UTF-8 được dùng làm mặc định. Các chuỗi byte không hợp lệ được thay bằng ký tự thay thế của charset.
+`IO.readln` reads line by line and strips line terminators. The charset is chosen from the `stdin.encoding` property; if the property does not exist or the specified charset cannot be loaded, UTF-8 is used as the default. Invalid byte sequences are replaced with the charset's replacement character.
 
-## 7. Khi nào nên dùng IO và khi nào cần API khác?
+## 7. When to Use `IO` and When Another API Is Needed?
 
-`java.lang.IO` phù hợp với chương trình console nhỏ cần đọc và ghi văn bản theo dòng. Nó không phải API tổng quát cho mọi loại I/O.
+`java.lang.IO` is suitable for small console programs that need to read and write line-oriented text. It is not a general-purpose API for every kind of I/O.
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 |---|---|
-| Đọc một dòng từ console | `IO.readln()` |
-| Hiển thị lời nhắc và đọc một dòng | `IO.readln(prompt)` |
-| In thông báo console | `IO.print/println` |
-| Đọc và ghi tệp văn bản | `Files` cùng charset tường minh, hoặc reader/writer phù hợp |
-| Đọc dữ liệu nhị phân | `InputStream`, `ByteBuffer` hoặc API I/O chuyên biệt |
-| Giao tiếp mạng | `java.net.http` hoặc API socket phù hợp |
-| Nhập mật khẩu không hiển thị ký tự | `System.console().readPassword()` khi môi trường cung cấp console |
+| Read a line from the console | `IO.readln()` |
+| Display a prompt and read a line | `IO.readln(prompt)` |
+| Print console messages | `IO.print/println` |
+| Read and write text files | `Files` with an explicit charset, or an appropriate reader/writer |
+| Read binary data | `InputStream`, `ByteBuffer`, or specialized I/O APIs |
+| Network communication | `java.net.http` or an appropriate socket API |
+| Password input without echoing characters | `System.console().readPassword()` when the environment provides a console |
 
-Nếu cần nhập mật khẩu, không nên dùng `IO.readln` vì ký tự người dùng nhập được gửi qua luồng console thông thường. `System.console()` có thể trả về `null` trong IDE, service hoặc môi trường không có console tương tác; cần xử lý trường hợp đó trước khi gọi `readPassword`.
+If you need password input, do not use `IO.readln` because characters typed by the user are sent through the regular console stream. `System.console()` may return `null` inside an IDE, service, or environment without an interactive console; handle that case before calling `readPassword`.
 
-`System.out.println` và `System.in` vẫn là API hợp lệ cho các trường hợp cần kiểm soát thấp hơn. `IO` là tiện ích cho console line-oriented, không phải lý do để thay thế mọi API I/O khác.
+`System.out.println` and `System.in` remain valid APIs for cases requiring lower-level control. `IO` is a convenience for line-oriented console I/O, not a reason to replace all other I/O APIs.
 
-## 8. Phiên bản và ranh giới stable/preview trên JDK hiện đại
+## 8. Versions and the Stable/Preview Boundary on Modern JDKs
 
-Tại ngày 25/11/2026:
+As of November 25, 2026:
 
-- JDK 27 là feature release mới nhất, GA ngày 15/09/2026.
-- JDK 25 là LTS mới nhất.
-- Compact Source Files và Instance Main Methods (JEP 512) là tính năng final từ Java 25. `java.lang.IO` là class stable trong `java.lang` từ Java 25.
-- Scoped Values (JEP 506) cũng final từ Java 25. `ScopedValue` hữu ích khi cần truyền dữ liệu ngữ cảnh bất biến qua các lời gọi phương thức trong một phạm vi thực thi; chương trình console đọc từng dòng không cần dùng nó.
-- Structured Concurrency vẫn là preview API trên JDK 27 theo JEP 533 (Seventh Preview). Không coi `StructuredTaskScope` là API stable và không cần đưa nó vào một chương trình console tuần tự.
+- JDK 27 is the latest feature release, GA on September 15, 2026.
+- JDK 25 is the latest LTS.
+- Compact Source Files and Instance Main Methods (JEP 512) has been a final feature since Java 25. `java.lang.IO` has been a stable class in `java.lang` since Java 25.
+- Scoped Values (JEP 506) has also been final since Java 25. `ScopedValue` is useful when passing immutable contextual data across method calls within an execution scope; a console program reading line by line does not need it.
+- Structured Concurrency is still a preview API on JDK 27 under JEP 533 (Seventh Preview). Do not treat `StructuredTaskScope` as a stable API, and there is no need to introduce it into a sequential console program.
 
-Nếu một ứng dụng khác thực sự thử `StructuredTaskScope` trên JDK 27, phải bật preview cả khi biên dịch lẫn chạy:
+If another application actually tries `StructuredTaskScope` on JDK 27, preview must be enabled for both compiling and running:
 
 ```bash
 javac --enable-preview --release 27 Example.java
 java --enable-preview Example
 ```
 
-Preview chỉ áp dụng cho JDK release tương ứng; class file phụ thuộc preview của một release không phải artifact tương thích để chạy trên JDK release khác. Các ví dụ `IO` trong bài này là stable từ Java 25 nên không dùng các cờ trên.
+Previews apply only to the corresponding JDK release; class files depending on a preview of one release are not compatible artifacts to run on another JDK release. The `IO` examples in this article have been stable since Java 25, so they do not use these flags.
 
-Lưu ý về lịch sử: `IO` từng xuất hiện dưới dạng preview trong package `java.io` ở Java 22–24. API stable từ Java 25 chuyển sang `java.lang.IO` và dùng `System.in/System.out`. Khi viết code mới, dùng API final của JDK 25 trở lên thay vì sao chép import hoặc giả định từ các ví dụ preview cũ.
+Historical note: `IO` previously appeared as a preview in the `java.io` package in Java 22–24. The stable API since Java 25 moved to `java.lang.IO` and uses `System.in/System.out`. When writing new code, use the final API of JDK 25 and later rather than copying imports or assumptions from old preview examples.
 
-## Kết luận
+## Conclusion
 
-Với chương trình dòng lệnh nhỏ, `IO.readln` đọc dữ liệu theo dòng, `IO.print/println` xuất kết quả và `java.lang.IO` cung cấp một cách làm gọn, stable từ Java 25. Cần phân biệt chuỗi rỗng, EOF (`null`), lỗi định dạng (`NumberFormatException`) và lỗi I/O (`IOError`).
+For small command-line programs, `IO.readln` reads data line by line, `IO.print/println` writes output, and `java.lang.IO` provides a concise approach that has been stable since Java 25. You should distinguish empty strings, EOF (`null`), format errors (`NumberFormatException`), and I/O errors (`IOError`).
 
-Hãy xác thực dữ liệu ngay tại nơi phân tích, chỉ bắt loại exception dự kiến, dừng có kiểm soát khi EOF và không trộn nhiều cơ chế đọc `System.in`. Cách tổ chức này giúp chương trình console ngắn gọn mà vẫn xử lý được những tình huống nhập liệu thường gặp trên JDK hiện đại.
+Validate data directly at the parsing point, catch only expected exception types, stop cleanly on EOF, and do not mix multiple `System.in` reading mechanisms. Organizing code this way keeps console programs concise while handling common input scenarios on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512)
 - [JEP 506: Scoped Values](https://openjdk.org/jeps/506)

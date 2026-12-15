@@ -1,54 +1,54 @@
-# Bảo vệ dữ liệu nhạy cảm và kiểm soát overhead khi thu thập chẩn đoán
+# Protecting Sensitive Data and Controlling Overhead During Diagnostic Collection
 
-Trong Java 21, các công cụ quan sát runtime như Java Flight Recorder (JFR), logging, JMX, thread dump, heap dump và GC log giúp tìm nguyên nhân sự cố. Tuy nhiên, dữ liệu chẩn đoán có thể chứa thông tin nhạy cảm hoặc làm tăng tải nếu thu thập quá rộng, ghi quá lâu hay lưu trữ thiếu kiểm soát.
+In Java 21, runtime observability tools such as Java Flight Recorder (JFR), logging, JMX, thread dumps, heap dumps, and GC logs help locate the root cause of incidents. However, diagnostic data can contain sensitive information or increase load if collected too broadly, recorded too long, or stored without control.
 
-Một quy trình chẩn đoán an toàn cần trả lời hai câu hỏi: dữ liệu nào thực sự cần để điều tra và chi phí của việc thu thập dữ liệu đó là bao nhiêu? Hãy giảm dữ liệu ngay từ nguồn, giới hạn phạm vi và thời gian thu thập, bảo vệ artifact sau khi tạo, rồi chỉ cấp quyền truy cập cho người cần thiết.
+A safe diagnostic workflow must answer two questions: what data is genuinely needed to investigate, and what is the cost of collecting that data? Reduce data at the source, limit collection scope and duration, protect artifacts after creation, and grant access only to those who need it.
 
-## 1. Dữ liệu chẩn đoán có thể tiết lộ điều gì?
+## 1. What can diagnostic data reveal?
 
-Không chỉ log ứng dụng mới có nguy cơ chứa dữ liệu nhạy cảm. Mỗi loại artifact có thể tiết lộ một phần khác nhau của môi trường và dữ liệu đang chạy.
+Application logs are not the only artifacts at risk of containing sensitive data. Each type of artifact can expose a different part of the running environment and data.
 
-| Nguồn chẩn đoán | Dữ liệu có thể xuất hiện | Rủi ro |
+| Diagnostic source | Data that may appear | Risk |
 |---|---|---|
-| Application log | User ID, email, request path, query string, nội dung lỗi, token bị ghi nhầm | Lộ dữ liệu cá nhân, credential hoặc nghiệp vụ |
-| JFR recording | Stack trace, thread name, class/method, socket metadata, custom event fields, thông tin môi trường | Tiết lộ cấu trúc ứng dụng, host, endpoint hoặc dữ liệu do ứng dụng tự ghi vào event |
-| Heap dump | Object graph, chuỗi trong heap, request/response, session, access token, khóa hoặc dữ liệu người dùng còn trong bộ nhớ | Có thể chứa lượng lớn dữ liệu nhạy cảm ở dạng có thể khôi phục |
-| Thread dump | Thread name, stack trace, class name, lock/monitor và thông tin trạng thái thread | Tiết lộ cấu trúc xử lý, tên dịch vụ, đường dẫn hoặc định danh được đưa vào thread name |
-| GC log | Thời điểm GC, dung lượng heap, pause, tên collector và thông tin runtime | Tiết lộ mô hình tải, kích thước dữ liệu và nhịp hoạt động |
-| JMX/MBean | Runtime arguments, system properties, thread/heap metrics, thông tin MBean và thao tác quản trị | Có thể lộ cấu hình hoặc mở quyền điều khiển runtime nếu endpoint bị truy cập trái phép |
-| Core dump | Trạng thái bộ nhớ tiến trình tại thời điểm dump | Có thể chứa secret, dữ liệu heap và thông tin nhạy cảm khác |
+| Application logs | User IDs, emails, request paths, query strings, error contents, accidentally logged tokens | Exposure of personal data, credentials, or business information |
+| JFR recordings | Stack traces, thread names, classes/methods, socket metadata, custom event fields, environment info | Reveals application structure, hosts, endpoints, or data written by the application into events |
+| Heap dumps | Object graphs, strings in heap, requests/responses, sessions, access tokens, keys, or user data still in memory | Can contain large amounts of sensitive data in recoverable form |
+| Thread dumps | Thread names, stack traces, class names, locks/monitors, and thread state info | Reveals processing structure, service names, paths, or identifiers placed in thread names |
+| GC logs | GC timestamps, heap sizes, pauses, collector name, and runtime info | Reveals load patterns, data sizes, and activity cadence |
+| JMX/MBeans | Runtime arguments, system properties, thread/heap metrics, MBean info, and management operations | Can expose configuration or allow runtime control if the endpoint is accessed without authorization |
+| Core dumps | Process memory state at dump time | Can contain secrets, heap data, and other sensitive information |
 
-Một heap dump có thể chứa chuỗi dữ liệu ứng dụng đang giữ trong bộ nhớ. Ví dụ, access token, nội dung request, mật khẩu tạm thời hoặc dữ liệu cá nhân có thể còn tồn tại trong object graph. Thread dump thường tập trung vào stack và trạng thái đồng bộ, không phải bản chụp giá trị mọi local variable; tuy vậy, tên thread, tên class, stack frame và lock metadata vẫn có thể tiết lộ thông tin nội bộ.
+A heap dump can contain application data strings held in memory. For example, access tokens, request contents, temporary passwords, or personal data may still exist in the object graph. Thread dumps generally focus on stacks and synchronization state rather than capturing values of all local variables; nevertheless, thread names, class names, stack frames, and lock metadata can still expose internal information.
 
-Hãy xem artifact chẩn đoán của production là dữ liệu cần bảo vệ, ngay cả khi công cụ tạo ra nó được cung cấp bởi JDK.
+Treat production diagnostic artifacts as data requiring protection, even when the tool generating them is provided by the JDK.
 
-## 2. Phân loại dữ liệu trước khi bật thu thập
+## 2. Classifying data before enabling collection
 
-Trước khi bật một event, thêm log field hoặc tạo dump, xác định dữ liệu thuộc nhóm nào:
+Before enabling an event, adding a log field, or taking a dump, identify which category the data falls into:
 
-- **Thông tin vận hành:** thời gian xử lý, số lượng request, trạng thái thành công/thất bại, kích thước queue.
-- **Thông tin định danh nội bộ:** service name, hostname, thread name, tenant ID, user ID, key ID.
-- **Dữ liệu cá nhân hoặc nghiệp vụ:** email, số điện thoại, địa chỉ, nội dung giao dịch, request body.
-- **Bí mật xác thực:** password, access token, refresh token, cookie, API key, private key, session secret.
+- **Operational information:** processing duration, request counts, success/failure status, queue size.
+- **Internal identifying information:** service name, hostname, thread name, tenant ID, user ID, key ID.
+- **Personal or business data:** email, phone number, address, transaction content, request body.
+- **Authentication secrets:** password, access token, refresh token, cookie, API key, private key, session secret.
 
-Chỉ thu thập trường tối thiểu để trả lời câu hỏi vận hành. Ví dụ, khi điều tra endpoint chậm, thường cần route template, status class, duration và trace ID; không cần ghi toàn bộ URL có query string, request body hoặc authorization header.
+Collect only the minimum fields needed to answer the operational question. For example, when investigating a slow endpoint, you typically need the route template, status class, duration, and trace ID; you do not need to record the full URL with query strings, request body, or authorization header.
 
-Không ghi bí mật vào log, JFR event, thread name, system property hoặc tên file. Tránh truyền secret qua command line như `-Dapi.password=...`, vì command line có thể xuất hiện trong process inspection hoặc runtime diagnostics. Dùng secret manager, keystore hoặc cơ chế cấp secret phù hợp với nền tảng triển khai.
+Do not record secrets in logs, JFR events, thread names, system properties, or filenames. Avoid passing secrets via command-line flags like `-Dapi.password=...`, because command lines can appear in process inspection or runtime diagnostics. Use a secret manager, keystore, or secret provisioning mechanism appropriate to the deployment platform.
 
-Nếu cần liên kết nhiều sự kiện, dùng correlation ID ngẫu nhiên hoặc định danh đã được token hóa. Không dùng access token, email hoặc dữ liệu cá nhân làm correlation ID.
+If multiple events need to be correlated, use a random correlation ID or a tokenized identifier. Do not use access tokens, emails, or personal data as correlation IDs.
 
-## 3. Logging an toàn: giảm dữ liệu ngay từ nguồn
+## 3. Safe logging: reducing data at the source
 
-Logging nên ghi lại sự kiện và kết quả xử lý, không sao chép toàn bộ input của người dùng. Một bản ghi hữu ích thường gồm:
+Logging should record events and processing outcomes, not copy entire user inputs. A useful log entry typically contains:
 
-- Timestamp và severity.
-- Tên operation hoặc route template đã được chuẩn hóa.
-- Kết quả ở mức phân loại, chẳng hạn success, validation_error, timeout.
-- Duration và các số đo cần thiết.
-- Correlation ID không chứa thông tin xác thực.
-- Mã lỗi ổn định thay cho nội dung exception có thể chứa dữ liệu đầu vào.
+- Timestamp and severity.
+- Normalized operation name or route template.
+- Categorized outcome, such as success, validation_error, timeout.
+- Duration and necessary measurements.
+- A correlation ID containing no authentication information.
+- A stable error code instead of raw exception messages that might contain input data.
 
-Ví dụ dùng `System.Logger` của JDK với các trường đã được kiểm soát:
+Example using the JDK's `System.Logger` with controlled fields:
 
 ~~~java
 public final class RequestLogging {
@@ -73,68 +73,68 @@ public final class RequestLogging {
 }
 ~~~
 
-Trong ví dụ, `operation` và `outcome` nên đến từ tập giá trị được phép, còn `correlationId` phải được tạo theo chính sách không chứa PII hoặc secret. Không đưa raw URL, query string, request body, cookie hoặc authorization header vào các tham số này.
+In this example, `operation` and `outcome` should come from an allowed value set, and `correlationId` must be generated under a policy excluding PII and secrets. Do not pass raw URLs, query strings, request bodies, cookies, or authorization headers into these parameters.
 
-### Redaction và chuẩn hóa
+### Redaction and normalization
 
-Nếu nghiệp vụ bắt buộc ghi một định danh, hãy cân nhắc:
+If business requirements compel logging an identifier, consider:
 
-- Thay bằng token định danh nội bộ không thể đảo ngược trong hệ thống log.
-- Chỉ ghi một phần giá trị khi đủ cho việc đối chiếu.
-- Áp dụng allowlist field thay vì cố gắng blacklist mọi trường nhạy cảm.
-- Chuẩn hóa ký tự điều khiển để ngăn log injection.
-- Không ghi nội dung exception nguyên văn nếu exception có thể nhúng dữ liệu người dùng hoặc secret.
+- Replacing it with an irreversible internal identifier token in the logging system.
+- Logging only a partial value when sufficient for correlation.
+- Applying a field allowlist instead of trying to blacklist every sensitive field.
+- Normalizing control characters to prevent log injection.
+- Not logging verbatim exception messages if exceptions can embed user data or secrets.
 
-Redaction ở tầng xử lý log cuối cùng không phải lúc nào cũng đủ. Dữ liệu gốc có thể đã đi qua queue bất đồng bộ, buffer hoặc hệ thống trung chuyển. Tốt nhất là không đưa dữ liệu nhạy cảm vào log event ngay từ đầu.
+Redaction at the final log processing layer is not always sufficient. Original data may already have passed through asynchronous queues, buffers, or intermediate systems. It is best not to put sensitive data into log events in the first place.
 
-### Retention và quyền truy cập log
+### Retention and log access permissions
 
-Log production nên có:
+Production logs should have:
 
-- Quyền đọc giới hạn theo vai trò.
-- Mã hóa khi truyền và khi lưu nếu hạ tầng hỗ trợ.
-- Retention theo mục đích điều tra và yêu cầu lưu trữ.
-- Rotation theo dung lượng/thời gian để tránh đầy đĩa.
-- Audit trail cho việc truy cập hoặc xuất dữ liệu nhạy cảm.
-- Quy trình xóa an toàn theo chính sách khi hết hạn.
+- Role-based restricted read access.
+- Encryption in transit and at rest if supported by the infrastructure.
+- Retention aligned with investigation purposes and archival requirements.
+- Size/time-based rotation to avoid filling disks.
+- An audit trail for accessing or exporting sensitive data.
+- A secure deletion workflow per policy upon expiration.
 
-Không gửi log production sang máy cá nhân hoặc kênh chia sẻ công khai để tiện điều tra. Khi cần chia sẻ, tạo bản đã lọc/redact và kiểm tra nội dung trước khi chuyển.
+Do not send production logs to personal machines or public sharing channels for convenience during investigation. When sharing is necessary, create a filtered/redacted copy and inspect its contents before transfer.
 
-## 4. JFR: thu thập sâu nhưng có giới hạn
+## 4. JFR: deep collection with limits
 
-Java Flight Recorder là công cụ profiling và diagnostics tích hợp trong JDK. JFR có thể ghi event về JVM, garbage collection, thread, class loading, execution sample, lock contention và các event do ứng dụng định nghĩa.
+Java Flight Recorder is a profiling and diagnostics tool built into the JDK. JFR can record events about the JVM, garbage collection, threads, class loading, execution samples, lock contention, and application-defined events.
 
-JFR được thiết kế để có overhead thấp trong nhiều cấu hình production, nhưng không có nghĩa overhead bằng không. Cấu hình event, tần suất, stack trace, thời gian recording và tải ghi file đều ảnh hưởng tới chi phí.
+JFR is designed for low overhead in many production configurations, though that does not mean zero overhead. Event configuration, frequency, stack traces, recording duration, and file-writing load all affect cost.
 
-JDK cung cấp hai cấu hình thường dùng:
+The JDK provides two commonly used configurations:
 
-| Cấu hình | Mục đích | Đặc điểm |
+| Configuration | Purpose | Characteristics |
 |---|---|---|
-| `default.jfc` / `settings=default` | Theo dõi liên tục hoặc thu thập ban đầu | Ít chi tiết hơn, thường có overhead thấp hơn |
-| `profile.jfc` / `settings=profile` | Điều tra sâu hơn trong khoảng thời gian giới hạn | Thu thập nhiều chi tiết hơn và có thể tốn overhead hơn |
+| `default.jfc` / `settings=default` | Continuous monitoring or initial collection | Less detail, typically lower overhead |
+| `profile.jfc` / `settings=profile` | Deeper investigation over a bounded period | Collects more detail and may incur higher overhead |
 
-Hãy bắt đầu bằng cấu hình `default` cho recording dài hạn. Chỉ dùng `profile` hoặc bật thêm event/stack trace khi có câu hỏi điều tra cụ thể. Đo overhead trên workload gần production trước khi triển khai cấu hình tùy chỉnh rộng.
+Start with the `default` configuration for long-term recordings. Only use `profile` or enable additional events/stack traces when there is a specific investigation question. Measure overhead on a production-like workload before rolling out custom configurations broadly.
 
-### Bắt đầu recording có thời hạn bằng jcmd
+### Starting a time-bounded recording with jcmd
 
-Có thể điều khiển JFR của một JVM đang chạy bằng `jcmd`:
+You can control JFR on a running JVM using `jcmd`:
 
 ~~~text
 jcmd <pid> JFR.check
 jcmd <pid> JFR.start name=incident settings=default duration=5m filename=/secure/diagnostics/incident.jfr maxage=30m maxsize=256m
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `<pid>` là process ID của JVM cần điều tra.
-- `settings=default` chọn cấu hình mặc định.
-- `duration=5m` giới hạn thời gian recording.
-- `filename` chỉ tới thư mục chẩn đoán đã được bảo vệ.
-- `maxage` và `maxsize` giới hạn tuổi và dung lượng recording lưu trên đĩa.
+- `<pid>` is the process ID of the JVM to investigate.
+- `settings=default` selects the default configuration.
+- `duration=5m` limits the recording duration.
+- `filename` points to a secured diagnostic directory.
+- `maxage` and `maxsize` limit the age and size of the recording stored on disk.
 
-Các tùy chọn cần được kiểm tra theo loại recording và phiên bản JDK đang chạy. Dung lượng và thời gian ở ví dụ chỉ là giá trị minh họa; chọn theo tốc độ phát sinh event và ngân sách lưu trữ.
+Options must be verified against the recording type and running JDK version. The sizes and durations in the example are illustrative; choose values based on event generation rate and storage budget.
 
-Có thể kiểm tra recording, dump dữ liệu hoặc dừng recording:
+You can check recordings, dump data, or stop a recording:
 
 ~~~text
 jcmd <pid> JFR.check
@@ -142,35 +142,35 @@ jcmd <pid> JFR.dump name=incident filename=/secure/diagnostics/incident-snapshot
 jcmd <pid> JFR.stop name=incident
 ~~~
 
-Sau khi thu thập, dùng công cụ `jfr` để xem tổng quan hoặc lọc event:
+After collection, use the `jfr` tool to view a summary or filter events:
 
 ~~~text
 jfr summary /secure/diagnostics/incident.jfr
 jfr print --events jdk.GarbageCollection,jdk.ExecutionSample /secure/diagnostics/incident.jfr
 ~~~
 
-Chỉ trích xuất các event cần thiết. Một bản recording đầy đủ có thể chứa stack trace, tên thread, tên class, địa chỉ hoặc metadata môi trường; hãy áp dụng cùng chính sách phân loại và bảo vệ như với log.
+Extract only the needed events. A full recording can contain stack traces, thread names, class names, addresses, or environment metadata; apply the same classification and protection policies as for logs.
 
-## 5. Chọn event và stack trace theo câu hỏi điều tra
+## 5. Choosing events and stack traces by investigation question
 
-Không bật mọi event với stack trace chỉ vì muốn có dữ liệu đầy đủ. Hãy bắt đầu từ câu hỏi:
+Do not enable every event with stack traces merely to have complete data. Start from the question:
 
-| Câu hỏi | Dữ liệu có thể cần |
+| Question | Data that may be needed |
 |---|---|
-| Có GC pause bất thường không? | Garbage collection, GC phase và pause duration |
-| Thread đang tiêu tốn CPU ở đâu? | Execution samples và stack trace phù hợp |
-| Có lock contention không? | Java monitor/lock events và thời gian chờ |
-| Có allocation pressure không? | Allocation events với ngưỡng và sampling phù hợp |
-| Task chờ I/O lâu ở đâu? | Socket/file I/O duration và event liên quan, tùy mức hỗ trợ |
-| Ứng dụng xử lý request nào chậm? | Custom event chứa operation đã chuẩn hóa, duration và outcome |
+| Are there abnormal GC pauses? | Garbage collection, GC phases, and pause duration |
+| Where are threads consuming CPU? | Execution samples and appropriate stack traces |
+| Is there lock contention? | Java monitor/lock events and wait durations |
+| Is there allocation pressure? | Allocation events with appropriate thresholds and sampling |
+| Where are tasks waiting long on I/O? | Socket/file I/O duration and related events, depending on support |
+| Which requests is the application processing slowly? | Custom events containing normalized operation, duration, and outcome |
 
-Stack trace hữu ích khi cần xác định call path nhưng làm tăng kích thước recording và chi phí thu thập/ghi. Các event tần suất cao có thể tạo lượng dữ liệu lớn, đặc biệt khi bật stack trace cho mọi occurrence.
+Stack traces are helpful when identifying call paths, but increase recording size and collection/write costs. High-frequency events can generate huge data volumes, especially when stack traces are enabled for every occurrence.
 
-Có thể cấu hình event bằng JFR settings hoặc custom configuration. Nên đặt threshold, period, stack trace và enabled state theo câu hỏi cụ thể. Không ghi payload, token, nội dung SQL có dữ liệu nhạy cảm hoặc URL đầy đủ vào event.
+Events can be configured using JFR settings or a custom configuration. Set threshold, period, stack trace, and enabled state according to the specific question. Do not record payloads, tokens, SQL text with sensitive data, or full URLs into events.
 
-## 6. Custom JFR event: chỉ ghi trường đã được cho phép
+## 6. Custom JFR events: record only allowed fields
 
-Ứng dụng có thể định nghĩa event riêng bằng API `jdk.jfr`. Event nên ghi các số đo vận hành và giá trị đã chuẩn hóa, không ghi raw request hoặc dữ liệu xác thực.
+Applications can define custom events using the `jdk.jfr` API. Events should record operational measurements and normalized values, not raw requests or authentication data.
 
 ~~~java
 import jdk.jfr.Category;
@@ -228,91 +228,91 @@ final class RequestMetrics {
 }
 ~~~
 
-Ví dụ dùng `shouldCommit()` để bỏ qua việc gán và commit khi event không được bật hoặc không cần ghi theo cấu hình hiện tại. `@StackTrace(false)` tắt stack trace cho event này, giúp giảm lượng dữ liệu và tránh thu thập call path không cần thiết.
+The example uses `shouldCommit()` to skip field assignment and commit when the event is not enabled or does not need to be recorded under the current configuration. `@StackTrace(false)` disables stack traces for this event, reducing data volume and avoiding unnecessary call-path collection.
 
-Các nguyên tắc cho custom event:
+Principles for custom events:
 
-- Chỉ thêm field có mục đích vận hành rõ ràng.
-- Dùng enum hoặc allowlist thay cho raw string từ request.
-- Không ghi access token, session ID bí mật, request body, email hoặc dữ liệu thanh toán.
-- Không đưa exception message nguyên văn vào field.
-- Đặt tên event ổn định và có namespace riêng.
-- Đo overhead nếu event được commit với tần suất cao.
+- Add only fields with a clear operational purpose.
+- Use enums or allowlists instead of raw strings from requests.
+- Do not record access tokens, secret session IDs, request bodies, emails, or payment data.
+- Do not put verbatim exception messages into fields.
+- Give events stable names with a dedicated namespace.
+- Measure overhead if events are committed at high frequency.
 
-JFR event là một kênh lưu dữ liệu. Việc event chỉ được bật trong một recording ngắn không làm cho dữ liệu nhạy cảm trở nên an toàn; file recording vẫn phải được bảo vệ.
+JFR events are a data storage channel. Enabling an event only during a short recording does not make sensitive data safe; the recording file must still be protected.
 
-## 7. Heap dump: artifact có mức nhạy cảm cao
+## 7. Heap dumps: high-sensitivity artifacts
 
-Heap dump ghi lại object graph của heap tại thời điểm thu thập. Đây là một trong những artifact có nguy cơ lộ dữ liệu cao nhất vì có thể chứa object và chuỗi do ứng dụng giữ.
+A heap dump records the heap's object graph at the moment of capture. It is one of the artifacts with the highest risk of data exposure because it can contain objects and strings held by the application.
 
-Có thể tạo heap dump bằng `jcmd`:
+You can create a heap dump using `jcmd`:
 
 ~~~text
 jcmd <pid> GC.heap_dump /secure/diagnostics/heap.hprof
 ~~~
 
-Có thể cấu hình JVM tạo heap dump khi gặp OutOfMemoryError:
+You can configure the JVM to generate a heap dump on an OutOfMemoryError:
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/secure/diagnostics
 ~~~
 
-Lưu ý:
+Notes:
 
-- Heap dump có thể rất lớn; cần kiểm tra dung lượng đĩa trước khi bật.
-- Việc tạo dump có thể làm ứng dụng tạm dừng hoặc giảm throughput đáng kể tùy heap size, collector và môi trường.
-- Dump có thể chứa dữ liệu nhạy cảm vẫn còn trong heap.
-- Chỉ người được ủy quyền mới được đọc hoặc sao chép file.
-- Không gửi dump qua kênh chat, ticket hoặc kho file dùng chung nếu chưa có quy trình bảo vệ.
-- Xác định retention và cách xóa sau khi điều tra.
+- Heap dumps can be very large; check disk space before enabling.
+- Creating a dump can pause the application or significantly reduce throughput depending on heap size, collector, and environment.
+- Dumps can contain sensitive data still residing in the heap.
+- Only authorized personnel may read or copy the file.
+- Do not send dumps via chat channels, tickets, or shared file repositories without a protection workflow.
+- Define retention and deletion procedures after the investigation.
 
-Không nên tạo heap dump theo lịch dày đặc chỉ để quan sát thường xuyên. Dùng metrics, JFR và GC logs trước; chỉ tạo heap dump khi cần phân tích object retention, memory leak hoặc OutOfMemoryError và đã có kế hoạch lưu trữ an toàn.
+Do not schedule frequent heap dumps just for routine monitoring. Use metrics, JFR, and GC logs first; only create a heap dump when investigating object retention, memory leaks, or OutOfMemoryError with a secure storage plan in place.
 
-## 8. Thread dump và chẩn đoán virtual thread
+## 8. Thread dumps and virtual thread diagnostics
 
-Thread dump giúp điều tra deadlock, lock contention, thread bị block hoặc task không tiến triển. Nội dung có thể tiết lộ thread name, stack trace, class/method, monitor và lock đang chờ.
+Thread dumps help investigate deadlocks, lock contention, blocked threads, or stalled tasks. Their contents can expose thread names, stack traces, classes/methods, monitors, and awaited locks.
 
-Với Java 21, `jcmd` có lệnh dump thread hỗ trợ cả virtual thread:
+With Java 21, `jcmd` provides a thread dump command supporting both virtual threads:
 
 ~~~text
 jcmd <pid> Thread.dump_to_file -format=json /secure/diagnostics/threads.json
 ~~~
 
-Có thể dùng định dạng text nếu phù hợp:
+You can use text format if appropriate:
 
 ~~~text
 jcmd <pid> Thread.dump_to_file -format=text /secure/diagnostics/threads.txt
 ~~~
 
-Định dạng JSON hữu ích cho công cụ phân tích tự động. Tuy nhiên, một ứng dụng tạo rất nhiều virtual thread có thể sinh thread dump rất lớn. Việc dump cũng cần CPU, bộ nhớ và I/O để thu thập/ghi dữ liệu; không nên kích hoạt liên tục trong vòng giám sát ngắn.
+The JSON format is helpful for automated analysis tools. However, an application creating very many virtual threads can produce very large thread dumps. Dumping also requires CPU, memory, and I/O to collect and write data; do not trigger it continuously on a short monitoring loop.
 
-Thread dump thường không chứa giá trị của mọi local variable, nhưng vẫn cần bảo vệ vì stack, tên thread và lock metadata có thể tiết lộ tên người dùng, tenant, endpoint, cấu trúc hệ thống hoặc thông tin nội bộ nếu ứng dụng đưa chúng vào tên thread.
+Thread dumps generally do not contain the values of all local variables, but still require protection because stacks, thread names, and lock metadata can reveal usernames, tenants, endpoints, system structure, or internal info if the application embeds them in thread names.
 
-## 9. GC log và unified logging
+## 9. GC logs and unified logging
 
-Java 21 dùng unified logging với tùy chọn `-Xlog`. Ví dụ bật GC và safepoint log có rotation:
+Java 21 uses unified logging with the `-Xlog` option. Example enabling GC and safepoint logs with rotation:
 
 ~~~text
 -Xlog:gc*,safepoint:file=/secure/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `gc*` thu thập nhóm event GC.
-- `safepoint` ghi thông tin safepoint.
-- `time`, `uptime`, `level`, `tags` là các decorator.
-- `filecount=5` và `filesize=20M` giới hạn số file và kích thước mỗi file theo cơ chế rotation.
+- `gc*` collects the GC event group.
+- `safepoint` records safepoint information.
+- `time`, `uptime`, `level`, `tags` are decorators.
+- `filecount=5` and `filesize=20M` limit the file count and size per file for rotation.
 
-GC log thường ít nhạy cảm hơn heap dump, nhưng vẫn có thể tiết lộ thời điểm hoạt động, kích thước heap, workload và cấu hình runtime. Lưu ở thư mục có quyền truy cập phù hợp và kiểm soát retention.
+GC logs are generally less sensitive than heap dumps, yet can still reveal activity timing, heap size, workload, and runtime configuration. Store them in a directory with appropriate access permissions and control retention.
 
-Không bật mọi tag ở mức trace trong production nếu chưa đánh giá lượng dữ liệu và overhead. Bắt đầu từ tag cần thiết, mở rộng khi có câu hỏi điều tra cụ thể.
+Do not enable all tags at trace level in production without evaluating data volume and overhead. Start with needed tags and expand when there is a specific investigation question.
 
-## 10. JMX: bảo vệ kênh quản trị và MBean
+## 10. JMX: protecting the management channel and MBeans
 
-JMX cung cấp khả năng quan sát và quản lý JVM thông qua MBean. Remote JMX có thể cho phép đọc metrics, xem runtime information và thực hiện một số thao tác quản trị. Vì vậy, endpoint JMX phải được xem như một giao diện quản trị nhạy cảm.
+JMX provides visibility and management of the JVM through MBeans. Remote JMX can allow reading metrics, viewing runtime information, and executing certain management operations. Therefore, JMX endpoints must be treated as sensitive administrative interfaces.
 
-Khi bật remote JMX, cấu hình xác thực và TLS rõ ràng. Các thuộc tính thường dùng của management agent gồm:
+When enabling remote JMX, configure authentication and TLS explicitly. Commonly used management agent properties include:
 
 ~~~text
 -Dcom.sun.management.jmxremote.port=7091
@@ -322,109 +322,109 @@ Khi bật remote JMX, cấu hình xác thực và TLS rõ ràng. Các thuộc t�
 -Dcom.sun.management.jmxremote.access.file=/secure/jmx/jmxremote.access
 ~~~
 
-Các giá trị trên chỉ là ví dụ cấu hình. Hãy tham khảo tài liệu JDK 21 và chính sách vận hành để thiết lập RMI port, certificate, password/access file, quyền file và firewall phù hợp với môi trường.
+The values above are illustrative configuration examples. Refer to JDK 21 documentation and operational policies to configure RMI ports, certificates, password/access files, file permissions, and firewalls appropriate to your environment.
 
-Nguyên tắc bảo vệ:
+Protection principles:
 
-- Không mở JMX trực tiếp ra Internet.
-- Giới hạn truy cập bằng network policy, firewall hoặc tunnel quản trị.
-- Bật authentication và TLS theo cấu hình được hỗ trợ.
-- Dùng tài khoản có quyền tối thiểu; chỉ cấp quyền ghi/thao tác khi thực sự cần.
-- Bảo vệ password file bằng quyền filesystem chặt chẽ.
-- Không đưa password, token hoặc private key vào MBean attribute.
-- Audit các phiên truy cập và thao tác quản trị.
-- Ưu tiên local management hoặc kênh quản trị được bảo vệ khi không cần remote access.
+- Do not expose JMX directly to the Internet.
+- Restrict access using network policies, firewalls, or administrative tunnels.
+- Enable authentication and TLS in supported configurations.
+- Use least-privilege accounts; grant write/operation permissions only when genuinely required.
+- Protect password files with strict filesystem permissions.
+- Do not expose passwords, tokens, or private keys in MBean attributes.
+- Audit access sessions and administrative operations.
+- Prefer local management or secured management channels when remote access is unnecessary.
 
-Một MBean tự định nghĩa cũng cần xem xét dữ liệu trả về. Không expose system properties chứa secret hoặc object nhạy cảm chỉ để thuận tiện debug.
+Custom MBeans must also have their returned data reviewed. Do not expose system properties containing secrets or sensitive objects merely for debugging convenience.
 
-## 11. Giảm overhead bằng sampling, threshold và giới hạn thời gian
+## 11. Reducing overhead via sampling, thresholds, and time limits
 
-Overhead đến từ nhiều nguồn: instrument event, lấy stack trace, đồng bộ giữa thread, ghi file, serialize dữ liệu và tải xử lý của công cụ phân tích.
+Overhead comes from multiple sources: event instrumentation, capturing stack traces, cross-thread synchronization, file writes, data serialization, and processing load from analysis tools.
 
-Các biện pháp kiểm soát:
+Control measures:
 
-1. Bắt đầu với JFR `default` hoặc metrics có chi phí thấp.
-2. Chỉ bật event cần thiết theo câu hỏi điều tra.
-3. Dùng threshold để bỏ qua event quá ngắn hoặc ít giá trị.
-4. Giới hạn thời gian recording và dung lượng file.
-5. Hạn chế stack trace ở event tần suất cao.
-6. Dùng sampling khi mục tiêu là xác định xu hướng CPU hoặc allocation.
-7. Tránh tạo heap dump trừ khi cần phân tích memory retention.
-8. Đo throughput và latency trước/sau khi bật cấu hình.
-9. Theo dõi dung lượng log và recording để tránh đầy đĩa.
-10. Tắt recording hoặc event tạm thời sau khi kết thúc điều tra.
+1. Start with JFR `default` or low-cost metrics.
+2. Enable only events needed for the investigation question.
+3. Use thresholds to skip events that are too short or of low value.
+4. Limit recording duration and file size.
+5. Limit stack traces on high-frequency events.
+6. Use sampling when the goal is identifying CPU or allocation trends.
+7. Avoid taking heap dumps unless memory retention analysis is needed.
+8. Measure throughput and latency before and after enabling the configuration.
+9. Monitor log and recording disk usage to prevent filling storage.
+10. Stop temporary recordings or events once the investigation concludes.
 
-Đừng đồng nhất “overhead thấp” với “không ảnh hưởng”. Cấu hình tốt trên staging có thể tạo tải khác trên production do số thread, tần suất event, tốc độ request và heap size khác nhau.
+Do not equate "low overhead" with "zero impact." A configuration that performs well on staging can produce different load in production due to differences in thread count, event frequency, request rate, and heap size.
 
-## 12. Bảo vệ artifact sau khi thu thập
+## 12. Protecting artifacts after collection
 
-Ngay cả khi đã giảm dữ liệu nhạy cảm trong nguồn, file chẩn đoán vẫn cần được quản lý như một bản sao dữ liệu production.
+Even after reducing sensitive data at the source, diagnostic files must still be managed like a copy of production data.
 
-| Kiểm soát | Cách áp dụng |
+| Control | How to apply |
 |---|---|
-| Access control | Thư mục riêng, quyền đọc theo nhóm điều tra được phê duyệt |
-| Encryption at rest | Mã hóa volume/object storage hoặc artifact theo chính sách |
-| Encryption in transit | Truyền qua kênh TLS hoặc hệ thống chuyển file được quản lý |
-| Retention | Đặt thời hạn ngắn phù hợp với mục đích điều tra |
-| Integrity | Ghi nhận checksum/metadata để phát hiện artifact bị thay đổi |
-| Audit | Ghi lại ai tạo, tải, đọc hoặc xóa artifact |
-| Redaction | Lọc dữ liệu trước khi chia sẻ; không sửa file gốc nếu cần giữ bằng chứng điều tra |
-| Disposal | Xóa theo quy trình lưu trữ và chính sách bảo mật |
+| Access control | Dedicated directory, read permissions scoped to the approved investigation group |
+| Encryption at rest | Encrypt volumes/object storage or artifacts per policy |
+| Encryption in transit | Transfer over TLS channels or managed file transfer systems |
+| Retention | Set short expiration periods suited to the investigation purpose |
+| Integrity | Record checksums/metadata to detect artifact tampering |
+| Audit | Log who created, downloaded, read, or deleted artifacts |
+| Redaction | Filter data before sharing; do not alter the original file if investigation evidence must be preserved |
+| Disposal | Delete according to storage lifecycle procedures and security policy |
 
-Không đặt heap dump, JFR recording hoặc thread dump trong thư mục web server có thể tải công khai. Không gắn artifact vào ticket có phạm vi người đọc rộng hơn nhóm điều tra.
+Do not place heap dumps, JFR recordings, or thread dumps in web server directories that are publicly downloadable. Do not attach artifacts to tickets with an audience broader than the investigation team.
 
-Khi cần chia sẻ với nhóm khác hoặc nhà cung cấp, chỉ chuyển bản đã được phê duyệt, giới hạn người nhận và dùng kênh trao đổi bảo mật.
+When sharing with another team or vendor is required, transfer only approved copies, restrict recipients, and use a secure exchange channel.
 
-## 13. Quy trình chẩn đoán production theo mức độ xâm lấn
+## 13. Production diagnostic workflow by invasiveness
 
-Nên đi từ biện pháp ít xâm lấn đến biện pháp tạo artifact lớn:
+Progress from less invasive measures to measures producing large artifacts:
 
-1. **Metrics và health indicators:** kiểm tra CPU, heap usage, GC pause, thread count, request latency, error rate và queue depth.
-2. **Log đã chuẩn hóa:** dùng correlation ID để tìm nhóm request lỗi mà không cần ghi payload.
-3. **JFR default recording:** thu một khoảng thời gian có giới hạn để xem GC, execution sample, lock và event liên quan.
-4. **Thread dump:** dùng khi cần hiểu thread đang chờ ở đâu hoặc có deadlock; với virtual thread, chọn lệnh dump phù hợp của JDK 21.
-5. **JFR profile hoặc event chi tiết:** chỉ bật khi cần xác định call path, allocation hoặc lock contention sâu hơn.
-6. **Heap dump:** chỉ tạo khi cần phân tích memory leak, object retention hoặc OutOfMemoryError và đã chuẩn bị dung lượng, quyền truy cập, retention.
+1. **Metrics and health indicators:** inspect CPU, heap usage, GC pauses, thread counts, request latency, error rates, and queue depth.
+2. **Normalized logs:** use correlation IDs to locate failing request groups without logging payloads.
+3. **JFR default recording:** capture a bounded time window to examine GC, execution samples, locks, and related events.
+4. **Thread dump:** use when you need to understand where threads are waiting or whether there is a deadlock; for virtual threads, choose the appropriate JDK 21 dump command.
+5. **JFR profile or detailed events:** enable only when deeper insight into call paths, allocations, or lock contention is needed.
+6. **Heap dump:** create only when analyzing memory leaks, object retention, or OutOfMemoryError after preparing disk space, access permissions, and retention.
 
-Mỗi lần thu thập nên ghi lại incident ID, JVM PID, phiên bản JDK, thời gian bắt đầu/kết thúc, cấu hình JFR và người thực hiện. Không ghi secret vào metadata điều tra.
+Each collection should record the incident ID, JVM PID, JDK version, start/end timestamps, JFR configuration, and operator. Do not record secrets in investigation metadata.
 
-## 14. Kiểm tra trước khi bật chẩn đoán
+## 14. Pre-collection checklist before enabling diagnostics
 
-Trước khi thu thập dữ liệu trên production, hãy xác nhận:
+Before collecting data in production, confirm:
 
-- Câu hỏi điều tra cụ thể là gì?
-- Event hoặc artifact tối thiểu nào trả lời được câu hỏi đó?
-- Có trường nào chứa PII, credential, payload hoặc thông tin nội bộ không?
-- JFR dùng `default` hay `profile`; recording kéo dài bao lâu?
-- Stack trace và custom event fields có thực sự cần thiết không?
-- Heap dump hoặc thread dump có thể lớn đến mức nào?
-- Thư mục lưu có đủ dung lượng, quyền truy cập và encryption phù hợp không?
-- Ai được phép tải và phân tích file?
-- Retention và quy trình xóa đã được xác định chưa?
-- Có cách tắt recording hoặc thu thập sau khi điều tra không?
-- Overhead đã được đánh giá trên workload đại diện chưa?
+- What is the specific investigation question?
+- What is the minimum event or artifact that answers that question?
+- Do any fields contain PII, credentials, payloads, or internal information?
+- Is JFR using `default` or `profile`; how long will the recording run?
+- Are stack traces and custom event fields genuinely necessary?
+- How large might the heap dump or thread dump be?
+- Does the storage directory have sufficient capacity, access permissions, and appropriate encryption?
+- Who is authorized to download and analyze the file?
+- Have retention and deletion procedures been defined?
+- Is there a way to turn off the recording or collection after the investigation?
+- Has overhead been evaluated on a representative workload?
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Ghi toàn bộ request/response vào log | Lộ PII, token và dữ liệu nghiệp vụ | Chỉ ghi metadata allowlist |
-| Đưa secret vào system property hoặc command line | Secret có thể xuất hiện trong process/runtime diagnostics | Dùng secret manager hoặc cơ chế lưu trữ được bảo vệ |
-| Bật JFR profile liên tục mà không đo | Tăng event volume, file size và overhead | Dùng default cho recording dài hạn; profile có thời hạn |
-| Ghi raw URL hoặc exception message vào JFR | Recording chứa dữ liệu nhạy cảm | Chuẩn hóa field và loại bỏ payload |
-| Tạo heap dump thường xuyên | Pause, I/O lớn và nhiều bản sao dữ liệu nhạy cảm | Chỉ dump khi có mục tiêu điều tra cụ thể |
-| Mở remote JMX không bảo vệ | Lộ runtime data hoặc cho phép thao tác trái phép | Authentication, TLS, firewall và least privilege |
-| Lưu artifact trong thư mục chia sẻ rộng | Người không liên quan có thể đọc dữ liệu production | Thư mục riêng, audit và retention |
-| Không rotation log/JFR | Đầy đĩa và gián đoạn dịch vụ | Giới hạn dung lượng, tuổi file và theo dõi storage |
-| Bật mọi event/stack trace | Overhead và lượng dữ liệu vượt nhu cầu | Chọn event theo giả thuyết điều tra |
+| Logging entire requests/responses | Exposes PII, tokens, and business data | Log only allowlisted metadata |
+| Passing secrets in system properties or command lines | Secrets may appear in process/runtime diagnostics | Use a secret manager or protected storage mechanism |
+| Running JFR profile continuously without measuring | Increases event volume, file size, and overhead | Use default for long-term recordings; keep profile time-bounded |
+| Recording raw URLs or exception messages in JFR | Recording contains sensitive data | Normalize fields and strip payloads |
+| Taking heap dumps frequently | Pauses, heavy I/O, and multiple copies of sensitive data | Dump only with a specific investigation goal |
+| Leaving remote JMX exposed without protection | Exposes runtime data or permits unauthorized operations | Authentication, TLS, firewall, and least privilege |
+| Storing artifacts in broadly shared directories | Unauthorized users can read production data | Dedicated directory, audit, and retention |
+| No log/JFR rotation | Disk exhaustion and service outage | Limit file size, age, and monitor storage |
+| Enabling all events/stack traces | Overhead and data volume exceed needs | Select events according to the investigation hypothesis |
 
-## Kết luận
+## Conclusion
 
-Quan sát runtime an toàn trong Java 21 cần cân bằng khả năng tìm nguyên nhân sự cố với bảo vệ dữ liệu và chi phí thu thập. Hãy giảm dữ liệu nhạy cảm ngay từ nguồn, dùng JFR default cho recording dài hạn và profile có giới hạn, chỉ tạo heap dump khi cần, bảo vệ thread dump/GC log/JMX và kiểm soát quyền truy cập, retention, encryption.
+Safe runtime observability in Java 21 requires balancing incident root-cause investigation against data protection and collection overhead. Reduce sensitive data at the source, use JFR default for long-term recordings and time-bounded profile recordings, create heap dumps only when needed, protect thread dumps/GC logs/JMX, and enforce access control, retention, and encryption.
 
-JFR và các công cụ JDK giúp thu thập chẩn đoán hiệu quả, nhưng artifact vẫn có thể tiết lộ dữ liệu production. Một quy trình tốt luôn xác định mục tiêu, phạm vi, thời hạn, overhead, người được truy cập và cách xóa dữ liệu trước khi bắt đầu thu thập.
+JFR and JDK tools enable effective diagnostic collection, yet artifacts can still expose production data. A sound workflow always defines the goal, scope, duration, overhead, authorized users, and data disposal method before collection begins.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API — jdk.jfr](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/module-summary.html)
 - [Java SE 21 — JFR Runtime Guide](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-runtime-guide.html)

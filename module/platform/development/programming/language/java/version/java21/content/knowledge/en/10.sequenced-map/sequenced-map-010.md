@@ -1,14 +1,14 @@
-# Entry snapshot từ các thao tác hai đầu và khả năng cập nhật giá trị
+# Entry Snapshots from Two-Ended Operations and Value Updating Capabilities
 
-Trong Java 21, `SequencedMap` cung cấp `firstEntry()`, `lastEntry()`, `pollFirstEntry()` và `pollLastEntry()` để đọc hoặc lấy mapping ở hai đầu encounter order. Điểm quan trọng là cả bốn phương thức đều trả về một `Map.Entry` snapshot tại thời điểm gọi. Snapshot này không phải một entry đang liên kết để cập nhật map bằng `setValue()`.
+In Java 21, `SequencedMap` provides `firstEntry()`, `lastEntry()`, `pollFirstEntry()`, and `pollLastEntry()` to read or retrieve mappings at both ends of the encounter order. An important point is that all four methods return a `Map.Entry` snapshot taken at the time of the call. This snapshot is not a connected entry for updating the map via `setValue()`.
 
-Muốn cập nhật giá trị của mapping, hãy dùng các phương thức cập nhật của map như `put()`, `replace()`, `compute()` hoặc `merge()`. Có một trường hợp khác: entry lấy trong lúc duyệt `entrySet()` hoặc `sequencedEntrySet()` có thể cập nhật map qua `setValue()` nếu implementation hỗ trợ, nhưng không nên dựa vào liên kết đó sau khi vòng lặp kết thúc.
+To update a mapping's value, use the map's update methods such as `put()`, `replace()`, `compute()`, or `merge()`. There is another case: entries obtained while iterating over `entrySet()` or `sequencedEntrySet()` can update the map via `setValue()` if the implementation supports it, though you should not rely on that connection after the loop finishes.
 
-## 1. SequencedMap và các thao tác ở hai đầu
+## 1. SequencedMap and Operations at Both Ends
 
-`SequencedMap<K,V>` là một `Map<K,V>` có encounter order xác định. Thứ tự này áp dụng cho các mapping (cặp key-value), cho phép truy cập mapping đầu/cuối, thêm mapping ở hai đầu và duyệt theo thứ tự đảo ngược.
+`SequencedMap<K,V>` is a `Map<K,V>` with a well-defined encounter order. This order applies to mappings (key-value pairs), enabling access to the first/last mapping, inserting mappings at both ends, and iterating in reverse order.
 
-Ví dụ, với một map có thứ tự:
+For example, given a map with order:
 
 ~~~text
 first                                  last
@@ -17,26 +17,26 @@ first                                  last
 [("A", 10), ("B", 20), ("C", 30), ("D", 40)]
 ~~~
 
-Java 21 cung cấp các phương thức chính sau:
+Java 21 provides the following primary methods:
 
-| Phương thức | Hành vi | Map có bị thay đổi? |
+| Method | Behavior | Is the map modified? |
 |---|---|---|
-| `firstEntry()` | Trả về mapping đầu tiên | Không |
-| `lastEntry()` | Trả về mapping cuối cùng | Không |
-| `pollFirstEntry()` | Xóa và trả về mapping đầu tiên | Có |
-| `pollLastEntry()` | Xóa và trả về mapping cuối cùng | Có |
-| `putFirst(key, value)` | Thêm hoặc cập nhật mapping rồi đặt ở đầu | Có |
-| `putLast(key, value)` | Thêm hoặc cập nhật mapping rồi đặt ở cuối | Có |
+| `firstEntry()` | Returns the first mapping | No |
+| `lastEntry()` | Returns the last mapping | No |
+| `pollFirstEntry()` | Removes and returns the first mapping | Yes |
+| `pollLastEntry()` | Removes and returns the last mapping | Yes |
+| `putFirst(key, value)` | Inserts or updates the mapping and places it at the beginning | Yes |
+| `putLast(key, value)` | Inserts or updates the mapping and places it at the end | Yes |
 
-Bốn phương thức đọc/lấy entry trả về `null` nếu map rỗng. Hai phương thức `poll*` là optional operations: implementation không hỗ trợ xóa có thể ném `UnsupportedOperationException`.
+The four read/poll entry methods return `null` if the map is empty. The two `poll*` methods are optional operations: implementations that do not support removal may throw `UnsupportedOperationException`.
 
-## 2. Entry snapshot là gì?
+## 2. What Is an Entry Snapshot?
 
-Snapshot là một đối tượng `Map.Entry` đại diện cho key và value của mapping tại thời điểm phương thức được gọi. Nó giữ lại cặp key-value đó để caller đọc, kể cả khi map sau đó thay đổi hoặc mapping đã bị xóa.
+A snapshot is a `Map.Entry` object representing the key and value of a mapping at the moment the method is called. It retains that key-value pair for the caller to read, even if the map later changes or the mapping is removed.
 
-Các phương thức `firstEntry()`, `lastEntry()`, `pollFirstEntry()` và `pollLastEntry()` đều trả về snapshot. Snapshot không hỗ trợ cập nhật mapping trong map thông qua `setValue()`.
+`firstEntry()`, `lastEntry()`, `pollFirstEntry()`, and `pollLastEntry()` all return snapshots. A snapshot does not support updating the mapping in the map through `setValue()`.
 
-Ví dụ với `LinkedHashMap`:
+Example with `LinkedHashMap`:
 
 ~~~java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -51,7 +51,7 @@ System.out.println(first.getKey());   // An
 System.out.println(first.getValue()); // 8
 ~~~
 
-`first` là snapshot của mapping `An -> 8`. Nếu cập nhật map sau đó:
+`first` is a snapshot of the mapping `An -> 8`. If the map is updated afterward:
 
 ~~~java
 scores.put("An", 10);
@@ -60,27 +60,27 @@ System.out.println(scores.get("An")); // 10
 System.out.println(first.getValue()); // 8
 ~~~
 
-Snapshot vẫn giữ giá trị đã ghi nhận lúc gọi `firstEntry()`. Nó không tự biến thành entry mới của mapping `An -> 10`.
+The snapshot still holds the value recorded when `firstEntry()` was called. It does not automatically become a new entry for the `An -> 10` mapping.
 
-Gọi `setValue()` trên snapshot không phải cách cập nhật map:
+Calling `setValue()` on a snapshot is not a way to update the map:
 
 ~~~java
 Map.Entry<String, Integer> first = scores.firstEntry();
 
-// Không hỗ trợ cập nhật mapping của scores:
-first.setValue(11); // Ném UnsupportedOperationException
+// Updating the scores mapping is not supported:
+first.setValue(11); // Throws UnsupportedOperationException
 ~~~
 
-Hợp đồng Java 21 quy định snapshot không hỗ trợ mutation của map qua `setValue()`. Không nên dựa vào implementation cụ thể để mong thao tác này cập nhật được map.
+The Java 21 contract specifies that snapshots do not support mutating the map via `setValue()`. You should not rely on a specific implementation hoping this operation will update the map.
 
-## 3. Phân biệt first/last với pollFirst/pollLast
+## 3. Distinguishing first/last from pollFirst/pollLast
 
-Hai nhóm phương thức có điểm chung là đều trả về snapshot, nhưng khác nhau ở tác động lên map:
+The two groups of methods share the fact that both return snapshots, but differ in their effect on the map:
 
-- `firstEntry()` và `lastEntry()` chỉ đọc mapping ở đầu hoặc cuối.
-- `pollFirstEntry()` và `pollLastEntry()` xóa mapping tương ứng khỏi map rồi trả về snapshot của mapping vừa bị xóa.
+- `firstEntry()` and `lastEntry()` only read the mapping at the beginning or end.
+- `pollFirstEntry()` and `pollLastEntry()` remove the corresponding mapping from the map and return a snapshot of the removed mapping.
 
-Ví dụ:
+Example:
 
 ~~~java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -96,21 +96,21 @@ System.out.println(scores);        // {Bình=9, Chi=7}
 System.out.println(removed.getValue()); // 8
 ~~~
 
-Sau khi `pollFirstEntry()` trả về, mapping `An -> 8` đã bị loại khỏi map. Snapshot vẫn có thể được dùng để đọc key và value đã lấy ra. Gọi `removed.setValue(...)` cũng không thể thêm lại hoặc thay đổi mapping trong map.
+After `pollFirstEntry()` returns, the mapping `An -> 8` has been removed from the map. The snapshot can still be used to read the extracted key and value. Calling `removed.setValue(...)` cannot re-add or modify the mapping in the map either.
 
-Nếu cần đưa mapping trở lại map, hãy dùng key và value của snapshot với phương thức map phù hợp:
+If you need to put the mapping back into the map, use the snapshot's key and value with an appropriate map method:
 
 ~~~java
 scores.putFirst(removed.getKey(), removed.getValue());
 ~~~
 
-Đoạn code trên thêm mapping trở lại đầu nếu implementation hỗ trợ `putFirst`. Nó là một thao tác mới trên map, không phải thao tác sửa snapshot.
+The code above adds the mapping back to the front if the implementation supports `putFirst`. It is a new operation on the map, not an edit to the snapshot.
 
-## 4. Cập nhật value bằng các phương thức của Map
+## 4. Updating Values Using Map Methods
 
-Để thay đổi giá trị đang gắn với một key, sử dụng API cập nhật của `Map`. Cách này có hợp đồng rõ ràng và không phụ thuộc vào việc một `Map.Entry` có đang liên kết với map hay không.
+To change the value associated with a key, use `Map`'s update APIs. This approach has a clear contract and does not depend on whether a `Map.Entry` is connected to the map.
 
-### put và replace
+### put and replace
 
 ~~~java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -120,20 +120,20 @@ scores.put("Bình", 9);
 
 Map.Entry<String, Integer> first = scores.firstEntry();
 
-// Cập nhật mapping theo key:
+// Update mapping by key:
 scores.put(first.getKey(), 10);
 
-// Hoặc chỉ thay thế khi key đã tồn tại:
+// Or only replace when the key already exists:
 scores.replace(first.getKey(), 11);
 
 System.out.println(scores.get("An")); // 11
 ~~~
 
-`put(key, value)` thêm mapping nếu key chưa có hoặc thay value nếu key đã tồn tại. `replace(key, value)` chỉ thay value khi key đã có. Các phương thức này thay đổi mapping trong map; snapshot được lấy trước đó vẫn giữ dữ liệu tại thời điểm nó được tạo.
+`put(key, value)` inserts the mapping if the key is absent or replaces the value if the key already exists. `replace(key, value)` only replaces the value when the key already exists. These methods modify the mapping in the map; snapshots obtained earlier still retain the data from when they were created.
 
-### compute và merge
+### compute and merge
 
-Dùng `compute` khi giá trị mới phụ thuộc vào key và giá trị hiện tại:
+Use `compute` when the new value depends on the key and current value:
 
 ~~~java
 scores.compute("An", (key, oldValue) ->
@@ -141,7 +141,7 @@ scores.compute("An", (key, oldValue) ->
 );
 ~~~
 
-Dùng `merge` khi muốn gộp giá trị mới với giá trị hiện có:
+Use `merge` when you want to combine a new value with an existing value:
 
 ~~~java
 scores.merge("Bình", 2, Integer::sum);
@@ -149,19 +149,19 @@ scores.merge("Bình", 2, Integer::sum);
 
 ### replaceAll
 
-`replaceAll` cập nhật giá trị của các mapping theo encounter order:
+`replaceAll` updates the values of mappings in encounter order:
 
 ~~~java
 scores.replaceAll((key, value) -> value + 1);
 ~~~
 
-Các thao tác này cập nhật map trực tiếp. Chúng là lựa chọn phù hợp khi mục tiêu là thay đổi value, còn các phương thức `firstEntry()` và `lastEntry()` chỉ cung cấp snapshot để đọc.
+These operations update the map directly. They are the right choice when the goal is to change values, whereas `firstEntry()` and `lastEntry()` only provide read-only snapshots.
 
-## 5. putFirst và putLast: cập nhật value kèm thay đổi vị trí
+## 5. putFirst and putLast: Updating Value Along with Position Change
 
-`SequencedMap` có `putFirst(key, value)` và `putLast(key, value)`. Hai phương thức này không chỉ là alias cho `put`: khi hoàn tất bình thường, mapping được chỉ định sẽ nằm ở đầu hoặc cuối encounter order.
+`SequencedMap` has `putFirst(key, value)` and `putLast(key, value)`. These two methods are not merely aliases for `put`: upon normal completion, the specified mapping sits at the beginning or end of the encounter order.
 
-Với các map có thứ tự chèn như `LinkedHashMap`, nếu key đã tồn tại, `putFirst` hoặc `putLast` có thể cập nhật value đồng thời di chuyển mapping đến vị trí được yêu cầu:
+With insertion-ordered maps such as `LinkedHashMap`, if the key already exists, `putFirst` or `putLast` can update the value while moving the mapping to the requested position:
 
 ~~~java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -176,17 +176,17 @@ System.out.println(scores);
 // {Chi=10, An=8, Bình=9}
 ~~~
 
-`Chi` được cập nhật thành `10` và chuyển lên đầu. Nếu chỉ muốn cập nhật value mà không chủ động yêu cầu vị trí đầu/cuối, dùng `put`, `replace`, `compute` hoặc `merge`.
+`Chi` is updated to `10` and moved to the front. If you only want to update the value without explicitly requesting the first/last position, use `put`, `replace`, `compute`, or `merge`.
 
-Không phải mọi `SequencedMap` đều có thể đặt mapping ở vị trí tùy ý. Với các implementation có thứ tự được quyết định bởi comparator, chẳng hạn `TreeMap`, `putFirst` và `putLast` ném `UnsupportedOperationException` vì vị trí phải tuân theo thứ tự sắp xếp.
+Not every `SequencedMap` can place mappings at arbitrary positions. For implementations whose order is determined by a comparator, such as `TreeMap`, `putFirst` and `putLast` throw `UnsupportedOperationException` because positions must follow sorted order.
 
-## 6. Entry lấy từ sequencedEntrySet có giống snapshot không?
+## 6. Is an Entry Obtained from sequencedEntrySet the Same as a Snapshot?
 
-`sequencedEntrySet()` trả về một `SequencedSet<Map.Entry<K,V>>` view của các mapping theo encounter order. View này liên kết với map: thay đổi được hỗ trợ qua view sẽ phản ánh vào map và ngược lại.
+`sequencedEntrySet()` returns a `SequencedSet<Map.Entry<K,V>>` view of the mappings in encounter order. This view is connected to the map: supported modifications through the view are reflected in the map and vice versa.
 
-Tuy nhiên, cần phân biệt view với từng đối tượng `Map.Entry` lấy từ view.
+However, you must distinguish the view from individual `Map.Entry` objects obtained from the view.
 
-Khi duyệt `entrySet()` hoặc `sequencedEntrySet()`, các entry nhận được có liên kết với map trong thời gian duyệt. Nếu implementation hỗ trợ `setValue()`, gọi phương thức đó trong lúc duyệt sẽ cập nhật value của mapping tương ứng:
+When iterating over `entrySet()` or `sequencedEntrySet()`, the received entries are connected to the map during iteration. If the implementation supports `setValue()`, calling that method during iteration updates the corresponding mapping's value:
 
 ~~~java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -204,22 +204,22 @@ for (Map.Entry<String, Integer> entry : scores.sequencedEntrySet()) {
 System.out.println(scores.get("Bình")); // 10
 ~~~
 
-Ví dụ này dùng `LinkedHashMap`, implementation cho phép cập nhật value qua entry khi duyệt.
+This example uses `LinkedHashMap`, an implementation that permits updating values through an entry during iteration.
 
-Nhưng hợp đồng của `SequencedMap` không bảo đảm mọi entry lấy từ view đều còn liên kết với map sau khi kết thúc vòng lặp. Nó cũng không quy định rằng `setValue()` trên entry lấy bằng `sequencedEntrySet().getFirst()` chắc chắn cập nhật map hay chắc chắn ném exception. Hành vi đó phụ thuộc implementation.
+However, the `SequencedMap` contract does not guarantee that every entry obtained from a view remains connected to the map after the loop ends. Nor does it specify that `setValue()` on an entry retrieved via `sequencedEntrySet().getFirst()` is guaranteed to update the map or guaranteed to throw an exception. That behavior depends on the implementation.
 
-Vì vậy:
+Therefore:
 
-- Dùng `setValue()` trong lúc duyệt nếu implementation và hợp đồng của map cho phép.
-- Dùng `put`, `replace`, `compute` hoặc `merge` nếu cần cập nhật map một cách rõ ràng sau khi đã lấy entry.
-- Không giả định entry lấy từ `sequencedEntrySet().getFirst()` tương đương snapshot của `firstEntry()`.
-- Không giữ entry từ iterator để dùng như một handle cập nhật lâu dài sau khi iterator đã kết thúc.
+- Use `setValue()` during iteration if the map's implementation and contract permit it.
+- Use `put`, `replace`, `compute`, or `merge` if you need to explicitly update the map after obtaining an entry.
+- Do not assume an entry obtained from `sequencedEntrySet().getFirst()` is equivalent to a `firstEntry()` snapshot.
+- Do not retain an entry from an iterator to use as a long-lived update handle after the iterator has finished.
 
-## 7. Snapshot là nông, không sao chép sâu object value
+## 7. Snapshots Are Shallow, Not Deep Copies of Value Objects
 
-Snapshot của `Map.Entry` ghi nhận key và value tại thời điểm gọi. Nó không có nghĩa Java sao chép sâu object được tham chiếu bởi value.
+A `Map.Entry` snapshot records the key and value at the time of the call. It does not mean Java deep-copies the object referenced by the value.
 
-Ví dụ map lưu một `List<String>`:
+For example, a map storing a `List<String>`:
 
 ~~~java
 SequencedMap<String, List<String>> groups = new LinkedHashMap<>();
@@ -230,7 +230,7 @@ groups.put("backend", members);
 Map.Entry<String, List<String>> snapshot = groups.firstEntry();
 ~~~
 
-Snapshot không cho phép thay mapping qua `setValue()`. Tuy nhiên, `snapshot.getValue()` vẫn tham chiếu đến chính object list đang được map lưu. Vì thế, nếu object value có thể sửa đổi:
+The snapshot does not allow replacing the mapping via `setValue()`. However, `snapshot.getValue()` still references the exact same list object stored by the map. Therefore, if the value object is mutable:
 
 ~~~java
 snapshot.getValue().add("Chi");
@@ -238,24 +238,24 @@ snapshot.getValue().add("Chi");
 System.out.println(groups.get("backend")); // [An, Bình, Chi]
 ~~~
 
-Map vẫn giữ cùng mapping `backend -> members`; nội dung object list đã thay đổi. Đây là thay đổi trạng thái của object value, không phải thay thế value của mapping.
+The map still holds the same `backend -> members` mapping; the contents of the list object changed. This is a state mutation of the value object, not a replacement of the mapping's value.
 
-Nếu cần snapshot độc lập cả nội dung value, phải tự tạo bản sao phù hợp với kiểu dữ liệu. Với object lồng nhau, sao chép nông một collection ngoài cùng chưa chắc tạo được bản sao sâu.
+If you need a snapshot that is also independent of value contents, you must create an appropriate copy for the data type yourself. With nested objects, shallow-copying an outer collection may not produce a deep copy.
 
-## 8. Cách chọn API theo mục tiêu
+## 8. Choosing an API by Goal
 
-| Mục tiêu | Cách làm phù hợp |
+| Goal | Appropriate approach |
 |---|---|
-| Đọc mapping đầu/cuối mà không xóa | `firstEntry()` / `lastEntry()` |
-| Lấy và loại mapping đầu/cuối | `pollFirstEntry()` / `pollLastEntry()` |
-| Cập nhật value theo key | `put()` / `replace()` |
-| Tính value mới từ value hiện tại | `compute()` / `merge()` |
-| Cập nhật toàn bộ mapping | `replaceAll()` |
-| Cập nhật value trong lúc duyệt | `Map.Entry.setValue()` nếu implementation hỗ trợ |
-| Cập nhật value đồng thời đưa mapping lên đầu/cuối | `putFirst()` / `putLast()` nếu implementation hỗ trợ |
-| Đọc mapping theo encounter order dưới dạng view | `sequencedEntrySet()` |
+| Read first/last mapping without removing | `firstEntry()` / `lastEntry()` |
+| Retrieve and remove first/last mapping | `pollFirstEntry()` / `pollLastEntry()` |
+| Update value by key | `put()` / `replace()` |
+| Compute new value from current value | `compute()` / `merge()` |
+| Update all mappings | `replaceAll()` |
+| Update value during iteration | `Map.Entry.setValue()` if supported by implementation |
+| Update value while moving mapping to front/back | `putFirst()` / `putLast()` if supported by implementation |
+| Read mappings in encounter order as a view | `sequencedEntrySet()` |
 
-Một quy trình an toàn khi cần cập nhật mapping ở đầu map:
+A safe procedure when you need to update the mapping at the front of the map:
 
 ~~~java
 Map.Entry<String, Integer> first = scores.firstEntry();
@@ -268,23 +268,23 @@ if (first != null) {
 }
 ~~~
 
-Ở đây `firstEntry()` chỉ dùng để đọc key và value; `replace()` mới là thao tác cập nhật mapping. Kiểm tra `null` vì map rỗng sẽ không có entry đầu tiên.
+Here `firstEntry()` is only used to read the key and value; `replace()` is the operation that updates the mapping. Check for `null` because an empty map has no first entry.
 
-Nếu nhiều thread cùng truy cập map, không được xem cặp thao tác đọc snapshot rồi cập nhật theo key là một giao dịch nguyên tử. Cần dùng cơ chế đồng bộ hoặc implementation concurrent phù hợp với yêu cầu nhất quán của ứng dụng.
+If multiple threads access the map concurrently, do not treat the pair of reading a snapshot and updating by key as an atomic transaction. Use synchronization or a concurrent implementation suited to the application's consistency requirements.
 
-## 9. Checklist khi làm việc với Map.Entry
+## 9. Checklist When Working with Map.Entry
 
-- [ ] Xác định entry lấy từ `firstEntry`, `lastEntry`, `pollFirstEntry` hay `pollLastEntry`.
-- [ ] Xem bốn phương thức này là snapshot; không dùng `setValue()` để cập nhật map.
-- [ ] Nhớ rằng `poll*Entry()` xóa mapping, còn `firstEntry()` và `lastEntry()` chỉ đọc.
-- [ ] Kiểm tra `null` trước khi truy cập entry vì map rỗng trả về `null`.
-- [ ] Dùng `put`, `replace`, `compute` hoặc `merge` để cập nhật value theo key.
-- [ ] Chỉ dùng `setValue()` trên entry đang được duyệt khi implementation hỗ trợ.
-- [ ] Không giả định entry lấy từ `sequencedEntrySet().getFirst()` có hợp đồng giống `firstEntry()`.
-- [ ] Phân biệt snapshot mapping với bản sao sâu của object value.
-- [ ] Chỉ dùng `putFirst`/`putLast` khi muốn thay đổi cả vị trí encounter order và implementation hỗ trợ thao tác đó.
+- [ ] Identify whether the entry came from `firstEntry`, `lastEntry`, `pollFirstEntry`, or `pollLastEntry`.
+- [ ] Treat these four methods as snapshots; do not use `setValue()` to update the map.
+- [ ] Remember that `poll*Entry()` removes the mapping, whereas `firstEntry()` and `lastEntry()` only read.
+- [ ] Check for `null` before accessing the entry because an empty map returns `null`.
+- [ ] Use `put`, `replace`, `compute`, or `merge` to update values by key.
+- [ ] Only use `setValue()` on an entry during iteration when supported by the implementation.
+- [ ] Do not assume an entry obtained from `sequencedEntrySet().getFirst()` has the same contract as `firstEntry()`.
+- [ ] Distinguish a mapping snapshot from a deep copy of the value object.
+- [ ] Only use `putFirst`/`putLast` when you also want to change the encounter-order position and the implementation supports that operation.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — SequencedMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html)
 - [Java SE 21 API — Map.Entry](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.Entry.html)
@@ -293,4 +293,3 @@ Nếu nhiều thread cùng truy cập map, không được xem cặp thao tác �
 - [Java SE 21 API — TreeMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html)
 - [Oracle Java 21 Core Libraries — Creating Sequenced Collections, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-sequenced-collections-sets-and-maps.html)
 - [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431)
-

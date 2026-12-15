@@ -1,80 +1,80 @@
-# Đánh giá workload dùng G1 bằng GC log và số liệu hiệu năng
+# Evaluating G1 Workloads with GC Logs and Performance Metrics
 
-> **Phạm vi cập nhật — 29/11/2026.** [JEP 475 — Late Barrier Expansion for G1](https://openjdk.org/jeps/475) được tích hợp **chính thức từ JDK 24**; đây là cải tiến **nội bộ của HotSpot C2 JIT**, không phải preview API và không yêu cầu ứng dụng bật một tùy chọn `late barrier` riêng. Bài ưu tiên quy trình đánh giá thực tế trên **JDK 25 LTS hoặc JDK 27**, dùng **Unified JVM Logging, JDK Flight Recorder (JFR), `jcmd` và số liệu ứng dụng** còn áp dụng hiện nay. Không dùng các cờ GC logging cũ như `-XX:+PrintGCDetails` làm hướng dẫn chính.
+> **Currency scope — November 29, 2026.** [JEP 475 — Late Barrier Expansion for G1](https://openjdk.org/jeps/475) was **officially integrated in JDK 24**; it is an **internal HotSpot C2 JIT enhancement**, not a preview API, and requires no separate `late barrier` option from applications. This guide prioritizes practical evaluation workflows on **JDK 25 LTS or JDK 27**, using **Unified JVM Logging, JDK Flight Recorder (JFR), `jcmd`, and current application metrics**. Do not rely on legacy GC logging flags such as `-XX:+PrintGCDetails` as primary guidance.
 
-## 1. Bài toán cần trả lời
+## 1. Questions an Evaluation Must Answer
 
-**G1 (Garbage-First GC)** là garbage collector mặc định trên các cấu hình HotSpot server thông dụng, cân bằng throughput và mục tiêu thời gian dừng (*pause-time goal*). Một phiên bản JDK mới có thể cải tiến cả JIT, GC, thư viện, thread scheduling và runtime. Do đó khi đánh giá workload đang dùng G1, **không đủ** để chỉ xem ứng dụng “nhanh hơn” hoặc GC log “ít dòng hơn”.
+**G1 (Garbage-First GC)** is the default garbage collector on common HotSpot server configurations, balancing throughput with a *pause-time goal*. A new JDK release can improve the JIT, GC, libraries, thread scheduling, and runtime together. Consequently, when evaluating a workload running G1, it is **not enough** merely to observe that the application seems “faster” or the GC log has “fewer lines.”
 
-Một đánh giá tốt cần trả lời:
+A sound evaluation answers:
 
-1. **Tính đúng:** phiên bản mới chạy đúng cùng nghiệp vụ, không phát sinh `OutOfMemoryError`, dữ liệu sai hoặc thay đổi ngữ nghĩa.
-2. **Khởi động và warm-up:** mất bao lâu để đạt readiness/throughput ổn định; CPU và bộ nhớ tiêu tốn trong giai đoạn C2 compilation là bao nhiêu?
-3. **Throughput:** xử lý được bao nhiêu request/s hoặc operation/s ở mức tải đại diện, sau khi hệ thống ổn định?
-4. **Latency:** p50/p95/p99 của request, **GC pause** và safepoint có đáp ứng SLO riêng không?
-5. **Bộ nhớ:** allocation rate, heap occupancy, RSS, số lần Full GC và xu hướng old/humongous regions ra sao?
-6. **Nguyên nhân:** kết quả có phải do bản JDK, thay đổi heap, workload, compiler warm-up hay log overhead, thay vì do một cải tiến JEP đơn lẻ?
+1. **Correctness:** does the new version execute the same business logic without `OutOfMemoryError`, data corruption, or semantic drift?
+2. **Startup and warm-up:** how long does it take to reach readiness and stable throughput; how much CPU and memory are spent during C2 compilation?
+3. **Throughput:** how many requests/s or operations/s are sustained at representative load after stabilizing?
+4. **Latency:** do request p50/p95/p99, **GC pauses**, and safepoints satisfy your SLOs?
+5. **Memory:** what do allocation rate, heap occupancy, RSS, Full GC count, and old/humongous region trends look like?
+6. **Attribution:** are differences driven by the JDK build, heap changes, workload shifts, compiler warm-up, or logging overhead rather than a single JEP?
 
-### Ba nhóm công cụ quan sát
+### Three Observation Tool Groups
 
-| Nhóm | Công cụ | Loại bằng chứng |
+| Group | Tools | Type of evidence |
 |---|---|---|
-| **GC / safepoint** | `-Xlog:gc*,safepoint=info`, `-Xlog:gc*=debug` | GC type, duration, memory trước–sau, pause phases, CPU trong pause, humongous regions, full collections. |
-| **Runtime / compiler** | JFR, `jcmd`, `jstat` (nếu cần) | CPU, heap, allocation, JIT compilation/code cache, các sự kiện JVM có timestamp. |
-| **Ứng dụng / hệ điều hành** | Load generator, metrics service, OS/container telemetry | RPS/ops/s, request latency, error rate, readiness, process CPU, RSS, cgroup memory/CPU throttling. |
+| **GC / safepoint** | `-Xlog:gc*,safepoint=info`, `-Xlog:gc*=debug` | GC type, duration, memory before/after, pause phases, CPU in pauses, humongous regions, full collections. |
+| **Runtime / compiler** | JFR, `jcmd`, `jstat` (as needed) | CPU, heap, allocation, JIT compilation/code cache, timestamped JVM events. |
+| **Application / OS** | Load generator, service metrics, OS/container telemetry | RPS/ops/s, request latency, error rate, readiness, process CPU, RSS, cgroup memory/CPU throttling. |
 
-**Mục tiêu của bài** là xây dựng một quy trình đối chiếu **workload + log + số liệu**, đủ để quyết định tiếp tục dùng G1 mặc định, điều chỉnh giới hạn hợp lý hay điều tra một bottleneck khác.
+**The goal of this lesson** is to build a **workload + logs + metrics** correlation workflow sufficient to decide whether to stay on default G1, tune sensible bounds, or investigate another bottleneck.
 
-## 2. JEP 475 thay đổi gì và không thay đổi gì?
+## 2. What Does JEP 475 Change—and What Does It Not Change?
 
-### 2.1. G1 barriers là gì?
+### 2.1. What Are G1 Barriers?
 
-Trong quá trình ứng dụng chạy, bộ thu gom G1 cần biết những tham chiếu object quan trọng cho việc xác định vùng nhớ còn sống và quản lý quan hệ giữa các heap regions.
+While an application runs, G1 needs to track object references relevant for identifying live memory and managing relationships across heap regions.
 
-Các **barrier** do JVM/JIT chèn quanh một số thao tác truy cập/ghi tham chiếu để duy trì thông tin mà collector cần. Nói khái quát:
+**Barriers** are inserted by the JVM/JIT around certain reference accesses/writes to maintain information required by the collector. Broadly:
 
-- **Pre-write barrier** giúp duy trì thông tin cần thiết cho thuật toán đánh dấu đồng thời kiểu *snapshot-at-the-beginning* (SATB) khi phù hợp.
-- **Post-write barrier** hỗ trợ việc ghi nhận thay đổi tham chiếu, đặc biệt các quan hệ giữa heap regions, để G1 cập nhật cấu trúc theo dõi như card table/remembered sets.
-- Không phải **mọi** phép gán đều phải thực thi cùng một chuỗi barrier: JIT có thể chứng minh thao tác không cần một số bước hoặc tối ưu hóa theo ngữ cảnh.
+- **Pre-write barriers** preserve data needed for *snapshot-at-the-beginning* (SATB) concurrent marking when applicable.
+- **Post-write barriers** support recording reference updates—especially cross-region relationships—so G1 can update tracking structures like the card table and remembered sets.
+- Not **every** assignment runs the same barrier sequence: the JIT can prove certain steps unnecessary or optimize based on context.
 
 ```text
 Java: olderNode.child = newlyAllocatedNode;
                |
                v
-    C2 biểu diễn phép ghi object reference
+    C2 represents the object reference write
                |
                v
-    Phân tích / tối ưu hóa IR
+    IR analysis / optimization
                |
                v
-    Chèn / mở rộng logic barrier khi sinh mã
+    Insert / expand barrier logic during code emission
                |
                v
-    Machine instructions + G1 bookkeeping khi cần
+    Machine instructions + G1 bookkeeping when needed
 ```
 
-Trong cách triển khai cũ, một phần lớn logic barrier được **mở rộng sớm trong C2 intermediate representation (IR)**. Những node/barrier phức tạp đó phải đi qua nhiều vòng tối ưu hóa, làm tăng chi phí xử lý compiler.
+In the older implementation, much of the barrier logic was **expanded early in the C2 intermediate representation (IR)**. Those complex barrier nodes had to pass through multiple optimization passes, increasing compiler processing cost.
 
-**JEP 475** chuyển **barrier expansion** sang **giai đoạn muộn hơn** trong C2, giúp IR trong phần lớn compilation pipeline gọn và dễ tối ưu hơn. Theo tài liệu [Inside Java — Performance Improvements in JDK 24](https://inside.java/2025/03/19/performance-improvements-in-jdk24/), lợi ích quan sát đáng kể là giảm **thời gian và bộ nhớ dùng cho C2 compilation**, nhất là ở **startup/warm-up**.
+**JEP 475** moves **barrier expansion** to a **later stage** in C2, keeping the IR leaner and easier to optimize across most of the compilation pipeline. According to [Inside Java — Performance Improvements in JDK 24](https://inside.java/2025/03/19/performance-improvements-in-jdk24/), a notable observed benefit is reduced **time and memory spent on C2 compilation**, especially during **startup/warm-up**.
 
-### 2.2. Những điều không được suy diễn
+### 2.2. Conclusions You Must Not Draw
 
-| Nhận định | Đánh giá đúng |
+| Claim | Accurate assessment |
 |---|---|
-| “JEP 475 là một thuật toán GC mới.” | **Sai.** G1 vẫn là G1; thay đổi nằm chủ yếu ở cách **C2 JIT triển khai barrier**, không thay thế collector hay cấu trúc heap. |
-| “JEP 475 chắc chắn làm mọi GC pause ngắn hơn.” | **Không có bảo đảm.** Pause của G1 phụ thuộc kích thước/live set, evacuation, remembered sets, reference processing, CPU, heap và workload. |
-| “Có thể bật/tắt JEP 475 bằng một cờ ứng dụng để A/B test.” | **Không phải một user-facing tuning flag được khuyến nghị.** Muốn quy kết riêng thay đổi compiler phải dùng bản build/đối chứng chuyên biệt, không phải chuyển `-XX:+UseG1GC`. |
-| “Nếu dùng interpreter/C1 thì lợi ích C2 giống ứng dụng C2-heavy.” | **Không.** Mức tác động phụ thuộc giai đoạn compilation và lượng code được C2 tối ưu. |
-| “GC log sẽ trực tiếp hiện ‘late barrier expansion = X ms’.” | **Không.** GC log báo hoạt động collector; việc giảm C2 compile cost cần JFR/compiler telemetry hoặc benchmark warm-up. |
-| “JDK 25 và JDK 27 khác nhau chủ yếu vì JEP 475.” | **Sai về quy kết.** Cả hai đã có JEP 475; các thay đổi khác giữa các bản JDK vẫn tác động kết quả. |
+| “JEP 475 is a new GC algorithm.” | **False.** G1 is still G1; the change lies mainly in how **C2 JIT implements barriers**, not replacing the collector or heap structure. |
+| “JEP 475 guarantees shorter GC pauses everywhere.” | **No guarantee.** G1 pauses depend on heap/live-set size, evacuation, remembered sets, reference processing, CPU, heap config, and workload. |
+| “You can toggle JEP 475 with an application flag to A/B test it.” | **Not a recommended user-facing tuning flag.** Isolating that compiler change requires specialized comparison builds, not flipping `-XX:+UseG1GC`. |
+| “Interpreter/C1 workloads get the same C2 benefit as C2-heavy apps.” | **No.** Impact depends on compilation tier and how much code C2 optimizes. |
+| “GC logs will directly print ‘late barrier expansion = X ms’.” | **No.** GC logs report collector activity; measuring C2 compile-cost reductions requires JFR/compiler telemetry or warm-up benchmarks. |
+| “JDK 25 and JDK 27 differ mainly because of JEP 475.” | **Wrong attribution.** Both already include JEP 475; other changes between JDK releases drive differences. |
 
-Vì yêu cầu chỉ dùng kiến thức **còn áp dụng hiện tại**, bài dùng JEP 475 làm **bối cảnh kiến trúc**. Khi nâng cấp, cách làm đúng là **đo đầu cuối trên JDK đang được hỗ trợ**, không cố tìm các cờ nội bộ hoặc tái hiện pipeline compiler trước Java 24 trong production.
+Because only **currently applicable** guidance should be used, this lesson treats JEP 475 as **architectural context**. When upgrading, the right practice is **measuring end-to-end on supported JDKs**, not hunting for internal flags or trying to recreate pre-Java 24 compiler pipelines in production.
 
-## 3. GC log cho biết gì — và không cho biết gì?
+## 3. What GC Logs Show—and What They Do Not Show
 
-### Những dòng G1 thường gặp
+### Common G1 Log Lines
 
-Với Unified Logging, một phần của log G1 có thể trông như sau (**số liệu hoàn toàn minh họa, không phải benchmark thật**):
+With Unified Logging, a snippet of G1 output might look like this (**purely illustrative numbers, not a real benchmark**):
 
 ```text
 [0.410s][info][gc] Using G1
@@ -86,65 +86,65 @@ Với Unified Logging, một phần của log G1 có thể trông như sau (**s�
 [5.113s][info][gc,cpu] GC(7) User=0.06s Sys=0.01s Real=0.01s
 ```
 
-**Cách đọc:**
+**How to read this:**
 
-- `GC(7)` là **ID của một GC event**, dùng để liên hệ nhiều dòng về cùng collection; không phải số thứ tự request.
-- `Pause Young` là một **stop-the-world (STW)** collection ở thế hệ trẻ; `Pause Young (Mixed)` (nếu có) còn thu hồi một phần old regions.
-- `230M->86M(512M)` biểu thị **dung lượng heap đã dùng trước → sau GC (kích thước heap của JVM tại thời điểm đó)**; đây **không phải RSS toàn process**.
-- `11.200ms` là duration của pause đó; **không phải p99**, không phải tổng GC trong cả phiên chạy.
-- `User/Sys/Real` là thời gian CPU user/kernel và elapsed wall time của **các worker trong lần pause**. Khi GC làm việc song song, `User` có thể **lớn hơn `Real`** mà không có lỗi.
+- `GC(7)` is the **GC event ID**, tying related lines to the same collection; it is not a request sequence number.
+- `Pause Young` is a **stop-the-world (STW)** young-generation collection; `Pause Young (Mixed)` (when present) also reclaims some old regions.
+- `230M->86M(512M)` indicates **heap used before → after GC (JVM heap size at that point)**; it is **not total process RSS**.
+- `11.200ms` is the duration of that pause; it is **not p99**, nor total GC time across the run.
+- `User/Sys/Real` are user/kernel CPU time and elapsed wall time of **GC workers during the pause**. When GC runs in parallel, `User` can **exceed `Real`** without any error.
 
-### Các dấu hiệu cần tìm trước khi tuning
+### Signals to Look For Before Tuning
 
-| Dấu hiệu trong log | Gợi ý điều tra |
+| Log signal | Investigation direction |
 |---|---|
-| `Pause Young (Normal)` rất thường xuyên | Allocation rate cao, young-gen sizing/heap size hoặc workload tạo nhiều object ngắn hạn. |
-| `Pause Young (Mixed)` kéo dài | Evacuation phải xử lý cả old regions; xem `gc+phases` và live-set. |
-| `Pause Full (G1 Compaction Pause)` | Tình huống cần điều tra nghiêm túc, thường có áp lực old-generation, allocation/evacuation failure hoặc `System.gc()`. |
-| `to-space exhausted` / `Evacuation Failure` | Có thể không đủ không gian di chuyển object; kiểm tra heap occupancy, live set, pinning/humongous, tốc độ cấp phát. |
-| `Humongous regions: X->Y` lớn | Object rất lớn tiêu thụ nhiều regions, có thể gây áp lực phân mảnh và tiến trình đánh dấu. |
-| `Scan Heap Roots` / `Merge Heap Roots` chiếm nhiều thời gian | Remembered-set/card scanning đáng quan tâm; có thể liên quan workload cập nhật tham chiếu qua nhiều regions. |
-| `Concurrent Mark Cycle` kéo dài hoặc dồn dập | Old/live-set lớn, allocation áp lực hoặc thiếu CPU cho background GC work. |
-| `gc,cpu`: `Sys` cao hoặc `Real` quá lớn so với CPU work | Nghi ngờ hệ điều hành, memory page faults, contention, I/O log, CPU throttling/container. |
+| Frequent `Pause Young (Normal)` | High allocation rate, young-gen/heap sizing, or short-lived object churn. |
+| Long `Pause Young (Mixed)` | Evacuation handling old regions as well; inspect `gc+phases` and live set. |
+| `Pause Full (G1 Compaction Pause)` | Serious condition to investigate; often old-generation pressure, allocation/evacuation failure, or `System.gc()`. |
+| `to-space exhausted` / `Evacuation Failure` | Insufficient space to relocate objects; inspect heap occupancy, live set, pinning/humongous objects, allocation speed. |
+| Large `Humongous regions: X->Y` | Very large objects spanning multiple regions, adding fragmentation and marking pressure. |
+| High `Scan Heap Roots` / `Merge Heap Roots` | Significant remembered-set/card scanning; may reflect heavy cross-region reference updates. |
+| Long or frequent `Concurrent Mark Cycle` | Large old/live set, allocation pressure, or insufficient CPU for background GC work. |
+| `gc,cpu`: high `Sys` or `Real` far exceeding CPU work | Suspect OS overhead, page faults, contention, log I/O, or container CPU throttling. |
 
-**Lưu ý:** tên chính xác của GC phases và một số chuỗi log thay đổi qua JDK release; đây **không phải API bất biến**. Khi xây hệ thống phân tích tự động, phải version parser, lưu raw logs và kiểm thử trên đúng JDK/vendor.
+**Note:** exact GC phase names and log formats can change across JDK releases; logs are **not an immutable API**. When building automated log parsers, version your parser, archive raw logs, and test against your exact JDK/vendor.
 
-## 4. Thiết kế phép đo đúng trước khi tối ưu
+## 4. Designing Proper Measurements Before Optimizing
 
-GC log là **một trong nhiều nguồn chứng cứ**. Kết luận từ một log đơn lẻ dễ bị sai vì workload không tương đồng, startup chưa warm, CPU bị throttling hoặc ảnh hưởng của các options JVM khác.
+GC logs are **one piece of evidence among many**. Concluding from a single log easily misleads when workloads differ, warm-up is incomplete, CPU is throttled, or other JVM flags interfere.
 
-### Ma trận số liệu tối thiểu
+### Minimum Metric Matrix
 
-| Nhóm | Metric | Cách lấy | Ý nghĩa |
+| Category | Metric | How to collect | Meaning |
 |---|---|---|---|
-| **Kết quả nghiệp vụ** | Throughput (`requests/s`, `ops/s`); error rate | Load generator và application metrics | Năng lực xử lý **thực tế** ở cùng mức tải. |
-| **Latency** | Request p50/p95/p99/p99.9, timeout | Histogram từ service/load test | Mức đáp ứng SLO, bao gồm thời gian chờ ngoài GC. |
-| **GC latency** | Pause p50/p95/p99/max, số STW events | Parse `-Xlog:gc*` hoặc JFR GC pause events | Tần suất và tail latency của collector. |
-| **GC cost** | Tổng pause duration / wall-clock, GC CPU, concurrent activity | GC log, JFR, OS metrics | Chi phí GC so với thời gian chạy; cần phân biệt STW và concurrent work. |
-| **Memory** | Allocation `bytes/s`, heap before/after, live set, old/humongous occupancy | JFR, GC log, `jcmd GC.heap_info` | Tốc độ cấp phát và mức áp lực heap. |
-| **Runtime/compiler** | Compiler CPU/time, số compilation, code cache, warm-up time | JFR compilation events, `jcmd Compiler.codecache`, CPU telemetry | Quan trọng đặc biệt khi đánh giá lợi ích liên quan **JEP 475**. |
-| **Process/OS** | CPU utilization, RSS, container memory, CPU throttling | OS/cgroup/container metrics | Phân biệt GC/JIT bottleneck với giới hạn hạ tầng. |
-| **Deployment** | Startup / time to ready / first-request latency | Readiness probes và timestamps | Đánh giá tác động từ khởi động đến phục vụ traffic. |
+| **Business outcome** | Throughput (`requests/s`, `ops/s`); error rate | Load generator and application metrics | **Actual** processing capacity under the same load. |
+| **Latency** | Request p50/p95/p99/p99.9, timeouts | Service / load-test histograms | SLO compliance, including non-GC wait times. |
+| **GC latency** | Pause p50/p95/p99/max, STW event count | Parse `-Xlog:gc*` or JFR GC pause events | Collector frequency and tail latency. |
+| **GC cost** | Total pause duration / wall-clock, GC CPU, concurrent work | GC logs, JFR, OS metrics | GC cost relative to runtime; separate STW and concurrent work. |
+| **Memory** | Allocation `bytes/s`, heap before/after, live set, old/humongous occupancy | JFR, GC logs, `jcmd GC.heap_info` | Allocation rate and heap pressure. |
+| **Runtime / compiler** | Compiler CPU/time, compilation count, code cache, warm-up time | JFR compilation events, `jcmd Compiler.codecache`, CPU telemetry | Especially important when checking effects related to **JEP 475**. |
+| **Process / OS** | CPU utilization, RSS, container memory, CPU throttling | OS/cgroup/container metrics | Distinguishes GC/JIT bottlenecks from infrastructure limits. |
+| **Deployment** | Startup / time to ready / first-request latency | Readiness probes and timestamps | Measures impact from launch to serving traffic. |
 
-### Các biến cần cố định giữa các lượt chạy
+### Variables to Hold Constant Across Runs
 
-1. **Cùng workload:** dữ liệu, endpoint mix, số request/concurrency, payload, tỷ lệ read/write và quy trình ramp-up giống nhau.
-2. **Cùng tài nguyên:** CPU quota, RAM, NUMA/architecture, OS, container base image, giới hạn cgroup, hệ thống I/O và background tasks.
-3. **Cùng ứng dụng:** dependency, flags nghiệp vụ, cấu hình DB/cache, dataset, JVM arguments, các agent monitoring/tracing.
-4. **Cùng collector:** ghi rõ `-XX:+UseG1GC` ở các lượt thử thay vì đoán default, đặc biệt khi so sánh vendor/runtime.
-5. **Cùng heap:** ban đầu cố định `-Xms`/`-Xmx` để giảm biến nhiễu; sau đó đánh giá sizing linh hoạt của production trong một thử nghiệm khác.
-6. **Cùng giai đoạn:** tách **cold start**, **warm-up** (C2/JIT hoạt động mạnh) và **steady-state**; không trộn startup cùng số liệu throughput ở phút cuối.
-7. **Nhiều lần chạy độc lập:** trộn thứ tự các phiên bản A/B theo lịch ngẫu nhiên, ghi median/phân tán và kiểm tra outliers; không lấy “lần thứ hai nhanh hơn” làm bằng chứng.
+1. **Same workload:** data, endpoint mix, request rate/concurrency, payloads, read/write ratio, and ramp-up profile.
+2. **Same resources:** CPU quota, RAM, NUMA/architecture, OS, container base image, cgroup limits, I/O subsystem, and background tasks.
+3. **Same application:** dependencies, feature flags, DB/cache configuration, dataset, JVM arguments, and monitoring/tracing agents.
+4. **Same collector:** pass `-XX:+UseG1GC` explicitly across test runs instead of assuming defaults, especially across vendors/runtimes.
+5. **Same heap:** start with fixed `-Xms`/`-Xmx` to reduce noise; evaluate elastic production sizing in a separate experiment.
+6. **Same phase:** separate **cold start**, **warm-up** (heavy C2/JIT activity), and **steady-state**; never blend startup into final-minute throughput numbers.
+7. **Multiple independent runs:** interleave A/B JDK order randomly, report medians/dispersion, and inspect outliers; never treat “the second run was faster” as proof.
 
-**Mốc so sánh hợp lý hiện nay** là một bản **JDK 25 LTS được hỗ trợ** với một bản **JDK mới** (ví dụ 27) theo chính sách nâng cấp, vì cả hai đã bao gồm JEP 475. Kết quả cho biết **hiệu quả nâng JDK tổng thể**, không cho biết đóng góp độc lập của JEP 475. Để gán nguyên nhân riêng JEP cần **các bản HotSpot build kiểm soát cùng mọi biến trừ patch compiler**, vốn không phải workflow sản phẩm thông thường.
+**A sensible modern comparison** pairs a supported **JDK 25 LTS** release with a **newer JDK** (e.g., 27) under your upgrade policy, since both include JEP 475. Results reflect **the overall JDK upgrade effect**, not JEP 475 in isolation. Attributing impact solely to one JEP requires **controlled HotSpot builds identical except for the compiler patch**, which is outside normal product workflows.
 
-## 5. Workload mẫu: cấp phát object và cập nhật tham chiếu
+## 5. Sample Workload: Allocating Objects and Updating References
 
-Để luyện đọc GC log, ta tạo một chương trình **có nhiều object ngắn hạn**, nhưng giữ lại một mảng object sống tương đối lâu. Các object lâu sống liên tục cập nhật field tham chiếu, tạo thao tác liên quan tới công việc barrier của G1.
+To practice reading GC logs, we create a program that **allocates many short-lived objects** while retaining an array of longer-lived objects. Those long-lived objects continuously update a reference field, exercising operations tied to G1 barrier work.
 
-Đây là **workload tổng hợp phục vụ học tập**, không mô phỏng chính xác một hệ thống web/database thật. Việc nhiều reference writes không đồng nghĩa sẽ quan sát được lợi ích độc lập của JEP 475; JEP này tác động tới **cách C2 biên dịch barrier**, còn GC log cho biết diễn biến cấp phát và thu gom khi chương trình chạy.
+This is a **synthetic learning workload**, not a faithful model of a real web service or database. Having many reference writes does not guarantee observing JEP 475 in isolation; JEP 475 affects **how C2 compiles barriers**, whereas GC logs show allocation and collection behavior at runtime.
 
-Tạo file **`G1Workload.java`**:
+Create **`G1Workload.java`**:
 
 ```java
 import java.util.Locale;
@@ -173,7 +173,7 @@ public final class G1Workload {
         }
     }
 
-    // Cho phép dữ liệu live được quan sát từ ngoài phương thức main.
+    // Keep live data observable outside main.
     private static volatile Slot[] retained;
     private static volatile long checksum;
 
@@ -197,12 +197,12 @@ public final class G1Workload {
         long deadline = start + TimeUnit.SECONDS.toNanos(seconds);
 
         while (System.nanoTime() < deadline) {
-            // Kiểm tra đồng hồ theo batch để giảm overhead đo đạc.
+            // Check the clock in batches to reduce measurement overhead.
             for (int j = 0; j < 4096; j++) {
                 int index = (int) operations & SLOT_MASK;
                 Payload payload = new Payload(operations);
 
-                // Ghi tham chiếu vào object giữ lâu (G1 barriers khi cần).
+                // Write reference into a long-lived holder (G1 barriers when needed).
                 slots[index].reference = payload;
 
                 if ((operations & 1023) == 0) {
@@ -223,17 +223,17 @@ public final class G1Workload {
 }
 ```
 
-### Đọc đúng vai trò của từng phần
+### Understanding Each Part Accurately
 
-- `Payload` được cấp phát liên tục: nó kích thích các young collections và tạo số liệu allocation.
-- `Slot[]` được giữ qua field `volatile retained`: object chứa tham chiếu có thể tồn tại lâu hơn object mới, qua các chu kỳ GC.
-- Dòng `slots[index].reference = payload` là **reference write**, phù hợp để thảo luận cơ chế G1 barriers. C2 vẫn có quyền tối ưu theo kiến thức của compiler; chương trình không ép mọi phép ghi tạo mọi loại barrier.
-- `checksum` có chủ đích ngăn kết quả tính toán thành hoàn toàn vô nghĩa dưới tối ưu hóa. Dù vậy đây **không thay thế** phương pháp benchmark chuyên nghiệp như JMH.
-- `seconds` kiểm soát **thời lượng**, không kiểm soát tổng số operation. Khi CPU/GC nhanh hơn, chương trình sẽ thực hiện nhiều operation hơn; dùng `ops_per_sec` để đánh giá throughput.
+- `Payload` is allocated continuously: it triggers young collections and generates allocation metrics.
+- `Slot[]` is retained via the `volatile retained` field: objects holding references can outlive newly allocated objects across GC cycles.
+- `slots[index].reference = payload` is a **reference write**, suitable for discussing G1 barrier mechanics. C2 still retains full authority to optimize; the program does not force every write to execute every barrier path.
+- `checksum` prevents the computation from collapsing into completely dead work under optimization. Even so, this **does not replace** proper microbenchmarking tools like JMH.
+- `seconds` controls **duration**, not total operation count. When CPU/GC are faster, the program executes more operations; use `ops_per_sec` to compare throughput.
 
-**Không** dùng bài này như một benchmark “100% G1 barrier cost”: cấp phát, loop, JIT, cache hierarchy, GC, CPU và memory subsystem đều tham gia. Nếu muốn kiểm tra riêng chi phí compiler, hãy bổ sung **sự kiện JFR compilation** và benchmark C2/JIT chuyên biệt.
+**Never** treat this program as a “100% G1 barrier cost” benchmark: allocation, loops, JIT, cache hierarchy, GC, CPU, and the memory subsystem all participate. To examine compiler costs specifically, add **JFR compilation events** and targeted C2/JIT benchmarks.
 
-### Biên dịch trên JDK 25 LTS hoặc mới hơn
+### Compiling on JDK 25 LTS or Newer
 
 ```bash
 java -version
@@ -241,13 +241,13 @@ javac -version
 javac --release 25 G1Workload.java
 ```
 
-Không có preview API. Nếu chạy bằng JDK 27 nhưng cần hỗ trợ bytecode Java 25, `--release 25` giữ baseline; **không** có nghĩa các tối ưu HotSpot lúc chạy bị cố định ở mức JDK 25. Để so sánh các JVM, biên dịch **một lần**, sau đó chạy **cùng tệp `.class`** với runtime mục tiêu.
+No preview APIs are used. When running on JDK 27 while targeting Java 25 bytecode compatibility, `--release 25` sets the class/API baseline; it **does not** lock HotSpot's runtime optimizations to JDK 25 behavior. To compare JVMs, compile **once** and run **the same `.class` file** on each target runtime.
 
-## 6. Thu GC log chuẩn hiện hành bằng Unified Logging
+## 6. Collecting Modern GC Logs with Unified Logging
 
-### 6.1. Đo một lần với G1
+### 6.1. Single Measurement Run with G1
 
-Tạo trước thư mục `logs`. Trên **Bash (Linux/macOS)**:
+Create the `logs` directory first. On **Bash (Linux/macOS)**:
 
 ```bash
 mkdir -p logs
@@ -256,30 +256,30 @@ java -Xms512m -Xmx512m -XX:+UseG1GC \
      G1Workload 60
 ```
 
-Trên **PowerShell (Windows)**:
+On **PowerShell (Windows)**:
 
 ```powershell
 New-Item -ItemType Directory -Force logs | Out-Null
 java -Xms512m -Xmx512m -XX:+UseG1GC "-Xlog:gc*,safepoint=info:file=logs/g1-run.log:time,uptime,level,tags:filecount=5,filesize=20M" G1Workload 60
 ```
 
-Giải thích:
+Explanation:
 
-| Tham số | Tác dụng | Điều cần nhớ |
+| Option | Effect | Things to remember |
 |---|---|---|
-| `-Xms512m -Xmx512m` | Cố định heap size ở mức 512 MiB cho bài thực nghiệm. | Để so sánh có kiểm soát; **không mặc định** phù hợp mọi service, nhất là container hạn chế RAM. |
-| `-XX:+UseG1GC` | Chọn collector **G1** tường minh. | Ghi nhận `Using G1` trong log; không suy collector chỉ từ số bản Java. |
-| `-Xlog:gc*` | Ghi các thông điệp có tag `gc` (và tag kết hợp) ở mức `info`. | Đủ để bắt đầu với pause, memory, event và nhiều phase summaries. |
-| `safepoint=info` | Ghi các sự kiện safepoint. | **Không** đánh đồng mọi safepoint với GC pause. |
-| `file=...` | Ghi log vào file riêng. | Thư mục phải tồn tại và process phải có quyền ghi. |
-| `time,uptime,level,tags` | Ghi wall-clock, JVM uptime, mức log và tag. | Giúp đồng bộ với application/server metrics và xác định loại dòng. |
-| `filecount=5,filesize=20M` | Quay vòng log, mỗi tệp giới hạn kích thước xấp xỉ 20 MiB. | Log dài có thể **ghi đè sự kiện cũ**; tăng retention trước test kéo dài. |
+| `-Xms512m -Xmx512m` | Fixes heap size at 512 MiB for the experiment. | For controlled comparisons; **not automatically appropriate** for every service, especially RAM-constrained containers. |
+| `-XX:+UseG1GC` | Selects the **G1** collector explicitly. | Logs `Using G1`; never infer collector solely from Java version. |
+| `-Xlog:gc*` | Logs messages tagged `gc` (and combined tags) at `info` level. | Sufficient to start analyzing pauses, memory, events, and phase summaries. |
+| `safepoint=info` | Logs safepoint events. | **Do not** equate every safepoint with a GC pause. |
+| `file=...` | Writes logs to a dedicated file. | Directory must exist and the process must have write permissions. |
+| `time,uptime,level,tags` | Includes wall-clock time, JVM uptime, level, and tags. | Helps correlate with application/server metrics and classify log lines. |
+| `filecount=5,filesize=20M` | Rotates logs, keeping up to 5 files of ~20 MiB each. | Long runs can **overwrite older events**; increase retention before lengthy tests. |
 
-**Đây là bộ cờ đánh giá G1 hợp lệ trên JDK 25–27.** Cú pháp kiểu `-XX:+PrintGCDetails` hay `-Xloggc:old.log` thuộc cách logging cũ/deprecated; dùng `-Xlog` hiện hành để tránh parser và cấu hình lỗi thời.
+**These flags are valid for G1 evaluation on JDK 25–27.** Flags such as `-XX:+PrintGCDetails` or `-Xloggc:old.log` belong to older/deprecated logging syntax; use current `-Xlog` to avoid obsolete parsers and configs.
 
-### 6.2. Khi cần điều tra chi tiết hơn
+### 6.2. When Deeper Investigation Is Needed
 
-Chỉ bật mức `debug` trong một lượt chẩn đoán riêng:
+Enable `debug` level only in a separate diagnostic run:
 
 ```bash
 java -Xms512m -Xmx512m -XX:+UseG1GC \
@@ -287,13 +287,13 @@ java -Xms512m -Xmx512m -XX:+UseG1GC \
      G1Workload 60
 ```
 
-Tùy JDK và workload, output sẽ có thêm thông tin về **GC phases**, worker/regions, heuristics và remembered sets. Theo hướng dẫn Oracle G1, `-Xlog:gc*=debug` là điểm khởi đầu hợp lý khi điều tra vấn đề GC chi tiết.
+Depending on the JDK and workload, output will include additional detail on **GC phases**, workers/regions, heuristics, and remembered sets. Per Oracle G1 guidance, `-Xlog:gc*=debug` is a solid starting point when investigating GC issues in detail.
 
-**Lưu ý:** `debug` sinh log lớn, gây I/O/CPU overhead và có thể ảnh hưởng phép đo throughput. **Không** đem số liệu throughput của lượt `debug` so trực tiếp với lượt `info` rồi kết luận ứng dụng bị thoái lui. Dùng một mức logging cố định cho các lần benchmark chính, một lượt riêng để phân tích.
+**Note:** `debug` produces large logs, adds I/O/CPU overhead, and can distort throughput measurements. **Never** compare throughput from a `debug` run directly against an `info` run and claim a regression. Keep logging level constant across primary benchmark runs, and run `debug` separately for diagnosis.
 
-### 6.3. Tách log của từng lượt chạy
+### 6.3. Separating Logs Across Runs
 
-Không dùng cùng `logs/g1-run.log` cho nhiều lượt nếu file có thể bị ghi đè/quay vòng. Ví dụ định danh:
+Do not reuse the same `logs/g1-run.log` across runs where rotation or overwriting could occur. Example layout:
 
 ```text
 results/
@@ -305,71 +305,71 @@ results/
   jdk27-run01/metadata.txt
 ```
 
-Đây là **quy ước lưu số liệu đề xuất**, không phải tệp mà bài học tự tạo. `metadata.txt` nên chứa version/vendor/OS/CPU/heap/cgroup/JVM flags và digest code; dữ liệu này giúp đối chiếu khi kết quả khác nhau. Tuyệt đối không công bố log có chứa argument, đường dẫn hoặc metadata nhạy cảm nếu môi trường vận hành có chính sách bảo mật tương ứng.
+This is a **recommended storage convention**, not files generated automatically by the sample. `metadata.txt` should record version/vendor/OS/CPU/heap/cgroup/JVM flags and code digests to aid root-cause checks when runs differ. Never publish logs containing sensitive arguments, paths, or metadata if your operational security policies restrict them.
 
-## 7. Đọc log có hệ thống: event, phase, heap và CPU
+## 7. Reading Logs Systematically: Events, Phases, Heap, and CPU
 
-### 7.1. Tách đúng các GC event
+### 7.1. Isolating Distinct GC Events
 
-Các dòng `gc,start` báo **bắt đầu** một GC; dòng `gc` ở cuối event thường chứa **tên collection + heap trước/sau + duration**. Nếu cộng tất cả dòng có chuỗi `Pause` trong một tệp, có thể **đếm trùng** thời gian collection hoặc lẫn những phase khác.
+`gc,start` lines mark the **beginning** of a GC; the `gc` summary line at the end usually contains **collection name + heap before/after + duration**. Summing every line containing `Pause` in a file can **double-count** collection time or mix in sub-phases.
 
-Quy trình đọc:
+Reading workflow:
 
-1. Phân loại `GC(n)` theo event ID.
-2. Lấy dòng tổng kết collection tương ứng (`Pause Young`, `Pause Full`, ...).
-3. Tách duration và heap trước/sau khi format cung cấp.
-4. Ghép các dòng `gc,phases`, `gc,heap` và `gc,cpu` của **cùng ID** để phân tích nguyên nhân.
-5. Phân biệt pause **STW** với các công việc **concurrent**; không cộng duration concurrent mark vào tổng STW.
+1. Group lines by `GC(n)` event ID.
+2. Extract the corresponding collection summary line (`Pause Young`, `Pause Full`, ...).
+3. Parse duration and heap before/after according to the log format.
+4. Correlate `gc,phases`, `gc,heap`, and `gc,cpu` lines with the **same ID** to analyze causes.
+5. Separate **STW** pauses from **concurrent** work; never add concurrent-mark duration into total STW pause time.
 
-Trên **Bash**:
+On **Bash**:
 
 ```bash
 grep -E 'Pause Young|Pause Full|Evacuation Failure|to-space exhausted' logs/g1-run.log
 grep -E 'Humongous regions|Scan Heap Roots|Merge Heap Roots' logs/g1-run.log
 ```
 
-Trên **PowerShell**:
+On **PowerShell**:
 
 ```powershell
 Select-String -Path logs/g1-run.log -Pattern 'Pause Young','Pause Full','Evacuation Failure','to-space exhausted'
 Select-String -Path logs/g1-run.log -Pattern 'Humongous regions','Scan Heap Roots','Merge Heap Roots'
 ```
 
-Các lệnh trên chỉ **lọc dòng để quan sát**, không tự tạo histogram hoặc tính p99. Chúng có thể cho kết quả rỗng nếu workload không gây ra loại event đang tìm: ví dụ **không có Full GC** thường là tín hiệu tích cực trong phép thử đủ dài, chứ không phải lỗi của lệnh grep.
+These commands merely **filter lines for inspection**; they do not build histograms or compute p99. Empty output is normal if the workload did not trigger those events—for instance, **zero Full GCs** is typically good news in a long test, not a `grep` failure.
 
-### 7.2. Phân biệt GC phases có độ trễ lớn
+### 7.2. Distinguishing High-Latency GC Phases
 
-G1 có nhiều hoạt động khi di chuyển objects trong collection set. Các log `gc,phases` có thể cho thấy:
+G1 performs multiple steps when moving objects in the collection set. `gc,phases` lines can show:
 
-| Phase / trường | Ngữ nghĩa thường gặp | Hướng điều tra |
+| Phase / field | Typical meaning | Investigation focus |
 |---|---|---|
-| `Pre Evacuate Collection Set` | Chuẩn bị trước khi di chuyển object. | Kiểm tra chi tiết `gc+phases=debug` nếu bất thường. |
-| `Evacuate Collection Set` | Di chuyển object sống từ các regions được thu gom. | Live data nhiều, tham chiếu phức tạp, số GC workers và băng thông bộ nhớ. |
-| `Post Evacuate Collection Set` | Công việc hoàn tất sau evacuation, gồm cleanup/reference-related work. | Phân tích sub-phases như reference processing. |
-| `Merge Heap Roots` | Kết hợp các tập heap roots/remembered sets phục vụ evacuation. | Mức độ cross-region references và remembered-set cost. |
-| `Scan Heap Roots` | Quét các tham chiếu từ heap khác vào collection set. | Xem scanned/pending cards, lượng cập nhật tham chiếu, kích thước regions. |
-| `Object Copy` | Sao chép các object sống. | Tỷ lệ survivor/live-set lớn; có thể cần giảm retention hoặc điều chỉnh heap. |
-| `gc+cpu: User/Sys/Real` | CPU và wall time của một GC pause. | CPU contention, swapping/page faults, storage logging, oversubscription. |
+| `Pre Evacuate Collection Set` | Setup before moving objects. | Inspect `gc+phases=debug` details if unusually high. |
+| `Evacuate Collection Set` | Relocates live objects out of collected regions. | High live data, complex references, GC worker count, and memory bandwidth. |
+| `Post Evacuate Collection Set` | Completion work after evacuation, including cleanup and reference processing. | Analyze sub-phases such as reference processing. |
+| `Merge Heap Roots` | Combines heap-root/remembered-set data for evacuation. | Cross-region reference volume and remembered-set cost. |
+| `Scan Heap Roots` | Scans references from other heap areas into the collection set. | Check scanned/pending cards, reference-update volume, region size. |
+| `Object Copy` | Copies surviving objects. | High survivor/live-set ratio; may need lower retention or heap adjustment. |
+| `gc+cpu: User/Sys/Real` | CPU and wall time of a GC pause. | CPU contention, swapping/page faults, log storage I/O, oversubscription. |
 
-Ví dụ workload trong bài ghi liên tục vào `slots[index].reference`, vì vậy **có thể** tạo áp lực lên các cơ chế remembered sets khi các đối tượng trải qua nhiều thế hệ/regions. Nhưng **không được suy** “`Scan Heap Roots` tăng là bug của JEP 475”: phase đó thuộc hoạt động G1 GC, còn JEP 475 thay đổi **thời điểm mở rộng machine-code barrier trong C2**.
+Because this lesson's sample workload repeatedly writes `slots[index].reference`, it **can** stress remembered-set mechanisms as objects age across regions. However, **never conclude** “increased `Scan Heap Roots` is a JEP 475 bug”: that phase belongs to G1 GC runtime work, whereas JEP 475 changes **when C2 expands machine-code barriers**.
 
-### 7.3. Đọc occupancy đúng mức
+### 7.3. Reading Occupancy Properly
 
-Dòng:
+The line:
 
 ```text
 GC(7) Pause Young (...) 230M->86M(512M) 11.200ms
 ```
 
-cho thấy **heap đã dùng giảm** qua một collection. `86M` **không phải lúc nào cũng là live set chính xác** của toàn bộ heap: một young GC chưa quét mọi old region và có thể giữ dữ liệu chưa cần thu hồi ở old generation. Nếu `heap after GC` cứ tăng qua **nhiều GC cycles tương đương**, hãy điều tra tỷ lệ object sống lâu, cache ứng dụng, queue backlog hoặc leak, nhưng đừng kết luận leak chỉ từ hai sự kiện liên tiếp.
+shows **heap used decreased** across a collection. `86M` is **not always the exact live set** of the entire heap: a young GC does not collect every old region and may leave reclaimable garbage in the old generation. If `heap after GC` climbs steadily across **many comparable GC cycles**, investigate long-lived object retention, application caches, queue backlogs, or leaks—never diagnose a leak from just two consecutive events.
 
-Với G1, quan sát thêm `Eden regions`, `Survivor regions`, `Old regions` và `Humongous regions`. Một ứng dụng có tổng heap lớn nhưng **không** bị GC pressure nếu allocation rate thấp và live set ổn định; ngược lại heap nhỏ có thể làm G1 collection liên tục dù RSS chưa chạm giới hạn container.
+With G1, also monitor `Eden regions`, `Survivor regions`, `Old regions`, and `Humongous regions`. An application with a large heap may experience **zero** GC pressure if allocation rate is low and live set is stable; conversely, a tight heap can force frequent G1 collections even before RSS approaches container limits.
 
-## 8. Tính số liệu đúng từ log — không nhầm mẫu với kết quả thật
+## 8. Computing Metrics Correctly from Logs—Don't Confuse Samples with Reality
 
-### 8.1. Tổng duration và GC pause percentiles
+### 8.1. Total Duration and GC Pause Percentiles
 
-Giả sử một phép đo có `N` lần dừng STW với durations `d1, d2, …, dN` (milliseconds). Những metric cơ bản:
+Suppose a run has `N` STW pauses with durations `d1, d2, …, dN` (milliseconds). Basic metrics:
 
 ```text
 Total pause time (ms) = d1 + d2 + ... + dN
@@ -378,52 +378,52 @@ Max pause (ms)        = max(d1, ..., dN)
 STW pause ratio (%)   = Total pause time / elapsed wall time * 100
 ```
 
-Trong công thức cuối, **wall time phải cùng đơn vị milliseconds**. Đây là tỷ lệ thời gian ứng dụng bị dừng do **những GC STW events đã đo**, **không** bao gồm toàn bộ chi phí CPU của GC concurrent, JIT hoặc mọi safepoint ngoài GC.
+In the last formula, **wall time must also be in milliseconds**. This ratio measures the share of application execution halted by **the measured STW GC events**, **not** total CPU spent on concurrent GC, JIT, or non-GC safepoints.
 
-Để tính p95/p99:
+To compute p95/p99:
 
-1. Chọn chính xác tập pauses cần đo (ví dụ **tất cả STW G1 pauses**, hoặc tách young/mixed/full).
-2. Sắp xếp tăng dần durations.
-3. Sử dụng một định nghĩa quantile thống nhất (nearest-rank, linear interpolation hoặc định nghĩa của công cụ), ghi rõ phương pháp.
-4. Báo cáo cả **N**, **max** và khoảng thời gian đo. p99 trên 10 lần GC là số liệu rất kém ổn định.
+1. Select the exact pause set (e.g., **all STW G1 pauses**, or separate young/mixed/full).
+2. Sort durations in ascending order.
+3. Apply a consistent quantile definition (nearest-rank, linear interpolation, or your tool's definition) and document it.
+4. Report **N**, **max**, and the measurement window. A p99 computed from 10 GCs is statistically noisy.
 
-Ví dụ **giả định**, trong một lượt chạy dài 60 giây có tổng thời gian các GC STW pauses là **1.200 ms**:
+As a **hypothetical example**, if a 60-second run accumulates **1,200 ms** of STW GC pauses:
 
 ```text
-STW pause ratio = 1.200 ms / 60.000 ms × 100 = 2%
+STW pause ratio = 1,200 ms / 60,000 ms × 100 = 2%
 ```
 
-Số `2%` chỉ nói về tổng thời gian pause trong ví dụ; **không có nghĩa** “GC chỉ tiêu thụ 2% CPU”, vì các GC worker có thể chạy song song và G1 còn có concurrent work.
+That `2%` refers only to total pause time in the example; **it does not mean** “GC consumed only 2% of CPU,” because GC workers run in parallel and G1 performs concurrent work.
 
-### 8.2. Throughput và allocation rate
+### 8.2. Throughput and Allocation Rate
 
-Ở ví dụ `G1Workload`:
+In `G1Workload`:
 
 ```text
 ops_per_sec = operations / elapsed_seconds
 ```
 
-Đây là **throughput trung bình trên cả 60 giây**, bao gồm thời kỳ JIT warm-up đầu tiên. Nếu JDK A có C2 compilation nhanh hơn, số này có thể nhạy với warm-up; điều đó **hợp lý** nhưng chưa đủ để phân biệt compiler improvements và GC changes.
+This is **average throughput across the full 60 seconds**, including initial JIT warm-up. If JDK A compiles faster with C2, this metric can respond to warm-up; that is **plausible**, yet insufficient alone to separate compiler improvements from GC changes.
 
-**Allocation rate** biểu thị số byte cấp phát trong một khoảng thời gian:
+**Allocation rate** measures bytes allocated per unit of time:
 
 ```text
 allocation_rate_MBps = allocated_bytes_in_interval / interval_seconds / 1_000_000
 ```
 
-GC logs chứa thông tin thay đổi heap và region sizes, nhưng **không cho một phép đếm chính xác mọi byte cấp phát của application trong mọi tình huống**. Muốn đo allocation chính xác hơn theo thread/type, dùng **JFR allocation events**, profiler hoặc counters có ý nghĩa rõ ràng, rồi kiểm tra overhead đo. **Không** suy ra allocation bytes bằng cách lấy `heap_before - heap_after`: đó là lượng heap giảm trong một collection, không phải lượng đã cấp phát.
+GC logs show heap and region changes, but **do not give an exact count of every application-allocated byte in all scenarios**. To measure allocation more accurately by thread or type, use **JFR allocation events**, a profiler, or well-defined counters, checking measurement overhead. **Never** compute allocated bytes as `heap_before - heap_after`: that is the drop in heap usage during a collection, not total allocation.
 
-### 8.3. Vì sao latency ứng dụng và GC pause p99 khác nhau?
+### 8.3. Why Application Latency and GC Pause p99 Differ
 
-Ví dụ một request mất 300 ms trong khi GC pause dài nhất là 20 ms. Phần lớn 300 ms có thể nằm ở database, network, lock contention hoặc CPU queueing. GC pause chỉ là một thành phần trễ. Ngược lại, một GC pause xảy ra lúc không có request đang chờ có thể không tạo ra spike rõ trên biểu đồ request latency.
+Suppose a request takes 300 ms while the longest GC pause is 20 ms. Most of that 300 ms may lie in database calls, network I/O, lock contention, or CPU queuing. GC pause time is just one latency component. Conversely, a GC pause occurring when no requests are in flight may leave no obvious spike in request latency charts.
 
-**Luôn đặt GC events và ứng dụng metrics trên cùng timeline**, so sánh timestamps, load level và CPU metrics. Nếu p99 request tăng còn GC pauses không tăng, chuyển hướng điều tra sang I/O, queue/thread pool, lock, JIT warm-up, Linux scheduling hoặc hạ tầng — đừng tiếp tục vặn các tùy chọn G1 chỉ vì service viết bằng Java.
+**Always align GC events and application metrics on the same timeline**, comparing timestamps, load levels, and CPU usage. If request p99 rises while GC pauses remain flat, shift your investigation to I/O, queues/thread pools, locks, JIT warm-up, OS scheduling, or infrastructure—stop tweaking G1 flags just because the service runs on Java.
 
-## 9. Thu thêm JFR, `jcmd` và `jstat`
+## 9. Collecting Additional Data with JFR, `jcmd`, and `jstat`
 
-### 9.1. JFR: bổ sung dữ liệu compiler và allocation
+### 9.1. JFR: Adding Compiler and Allocation Telemetry
 
-JDK Flight Recorder (*JFR*) cho phép lưu sự kiện JVM có timestamp với overhead tương đối thấp khi cấu hình hợp lý. Để ghi **một lượt thử riêng** với JFR (không trộn số liệu throughput với lượt không bật JFR nếu chưa kiểm soát overhead):
+JDK Flight Recorder (*JFR*) captures timestamped JVM events at relatively low overhead when configured sensibly. Record **a dedicated run** with JFR (avoid mixing throughput from JFR-enabled runs with non-JFR runs unless overhead is accounted for):
 
 ```bash
 java -Xms512m -Xmx512m -XX:+UseG1GC \
@@ -438,20 +438,20 @@ PowerShell:
 java -Xms512m -Xmx512m -XX:+UseG1GC "-Xlog:gc*:file=logs/g1-jfr.log:time,uptime,level,tags:filecount=3,filesize=20M" "-XX:StartFlightRecording=filename=logs/g1-run.jfr,settings=default,dumponexit=true" G1Workload 60
 ```
 
-Đọc kết quả:
+Inspect results:
 
 ```bash
 jfr summary logs/g1-run.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause,jdk.Compilation logs/g1-run.jfr
 ```
 
-Một số event không xuất hiện nếu chúng không xảy ra hoặc cấu hình `.jfc` không bật chúng. Để **profiling sâu trong thời gian ngắn**, có thể dùng `settings=profile`, xem bằng **Java Mission Control (JMC)** hoặc xuất các sự kiện phù hợp; thường có thêm overhead so với `settings=default`. Không bật heap statistics/histogram chỉ để đo pause vì tính năng đó có thể gây thêm các GC đáng kể.
+Some events will not appear if they never occurred or are disabled in the `.jfc` profile. For **short-duration deep profiling**, you can use `settings=profile`, inspect in **JDK Mission Control (JMC)**, or print targeted events; expect slightly higher overhead than `settings=default`. Do not enable heap statistics/histograms solely while measuring pauses, as those can trigger extra GCs.
 
-**Đánh giá JEP 475:** JFR compilation events, compiler CPU và quá trình warm-up **có liên quan trực tiếp hơn** tới JEP 475 so với tổng số dòng GC. Có thể kết hợp JFR với profiler/JMH để phân tích CPU sample và compilation overhead, nhưng tránh kết luận nhân quả từ một con số đơn lẻ.
+**Evaluating JEP 475:** JFR compilation events, compiler CPU, and warm-up behavior **relate more directly** to JEP 475 than raw GC log line counts. You can combine JFR with a profiler/JMH to analyze CPU samples and compilation overhead, while avoiding causal claims from a single metric.
 
-### 9.2. `jcmd`: quan sát JVM đang chạy
+### 9.2. `jcmd`: Inspecting a Live JVM
 
-Với process ứng dụng có PID `12345` (thay bằng PID thật):
+For a running process with PID `12345` (substitute the real PID):
 
 ```bash
 jcmd 12345 VM.version
@@ -462,216 +462,216 @@ jcmd 12345 Compiler.queue
 jcmd 12345 JFR.check
 ```
 
-Các lệnh này **không yêu cầu chương trình Java tự chứa logic introspection**, nhưng cần quyền truy cập phù hợp và `jcmd` có trong JDK/container. `GC.heap_info` là snapshot, không đủ để chứng minh không leak. `Compiler.codecache` và `Compiler.queue` hỗ trợ nhận biết code cache/compilation queue nhưng chỉ là các lát cắt thời điểm; ghép chúng với timeline warm-up.
+These commands **require no introspection code in your Java program**, though they require proper permissions and `jcmd` availability in the JDK/container. `GC.heap_info` is a point-in-time snapshot and cannot prove the absence of leaks. `Compiler.codecache` and `Compiler.queue` reveal code cache and compilation queue state as snapshots; correlate them against the warm-up timeline.
 
-Nếu service chưa bật JFR, có thể bắt đầu một recording có thời lượng từ ngoài:
+If JFR was not started at launch, you can start a timed recording externally:
 
 ```bash
 jcmd 12345 JFR.start name=g1check settings=default duration=60s filename=g1check.jfr
 ```
 
-Chỉ gọi khi có quyền quản lý process và được phép tạo dữ liệu chẩn đoán. Recording có thể chứa stack traces, đường dẫn và metadata đáng bảo vệ. Nếu container thiếu `jcmd`, không nên thay image runtime production chỉ vì một lệnh demo; dùng công cụ quản trị/profiling được phê duyệt trong môi trường đó.
+Run this only with process-management authorization and permission to capture diagnostics. Recordings can include stack traces, paths, and sensitive metadata. If a container image omits `jcmd`, do not swap production runtime images just for a demo command; use your environment's approved profiling/admin tooling.
 
-### 9.3. `jstat`: mẫu counters nhanh
+### 9.3. `jstat`: Quick Counter Sampling
 
 ```bash
 jstat -gcutil 12345 1000 10
 ```
 
-Lệnh lấy **10 samples**, cách nhau khoảng **1.000 ms**, của các GC utilization/counters có sẵn. Nó hữu ích để quan sát xu hướng YGC/FGC, trạng thái generations, nhưng **không cho histogram p99 GC pause** hoặc ngữ cảnh nguyên nhân như `gc+phases`. Các cột và ý nghĩa chi tiết có thể khác theo collector/JDK; đọc help của phiên bản dùng thật.
+This collects **10 samples**, roughly **1,000 ms** apart, of available GC utilization counters. It helps observe YGC/FGC trends and generation occupancy, though it **does not provide a p99 GC pause histogram** or phase context like `gc+phases`. Exact columns and meanings vary by collector/JDK; check the tool help for your target version.
 
-**Không chạy `jcmd GC.run` để “chuẩn hóa” trước mỗi benchmark**: đó là yêu cầu một GC thủ công, làm nhiễu kết quả và không đại diện cho ứng dụng production. Nếu cần trạng thái heap nhất quán, hãy thiết kế quy trình warm-up và so sánh một cách có kiểm soát.
+**Never run `jcmd GC.run` to “normalize” before every benchmark**: that triggers a manual GC, skewing results and misrepresenting production behavior. To establish consistent heap state, design controlled warm-up and comparison procedures.
 
-## 10. So sánh JDK 25 LTS và JDK mới mà không quy kết sai cho JEP 475
+## 10. Comparing JDK 25 LTS and Newer JDKs Without Misattributing to JEP 475
 
-### 10.1. Tách ba giai đoạn quan sát
+### 10.1. Separate Three Observation Phases
 
-| Giai đoạn | Điều nên đo | Vì sao |
+| Phase | What to measure | Why |
 |---|---|---|
-| **Cold start** | Time to ready, first-request latency, process CPU/RSS, compilation activity, GC đầu tiên. | JDK/runtime/class loading và startup pressure có thể chi phối. |
-| **Warm-up** | Thời gian đạt throughput/latency ổn định, JFR `jdk.Compilation`, compiler queue/code cache, GC behavior. | JEP 475 hướng tới giảm overhead **C2 compile time và memory**; cần quan sát đúng giai đoạn này. |
-| **Steady-state** | Throughput, request latency histogram, GC pause distribution, allocation rate, process CPU/RSS. | Xác định ứng dụng chịu tải lâu dài như thế nào; tránh được lợi ngắn hạn rồi thoái lui sau nhiều giờ. |
+| **Cold start** | Time to ready, first-request latency, process CPU/RSS, compilation activity, early GCs. | JDK/runtime/class loading and startup pressure can dominate. |
+| **Warm-up** | Time to reach stable throughput/latency, JFR `jdk.Compilation`, compiler queue/code cache, GC behavior. | JEP 475 targets reducing **C2 compile time and memory** overhead; focus on this phase. |
+| **Steady-state** | Throughput, request latency histogram, GC pause distribution, allocation rate, process CPU/RSS. | Shows how the application handles sustained load; avoids short-term gains followed by long-term degradation. |
 
-Chương trình `G1Workload` ở mục 5 đo `ops_per_sec` **trung bình trong một lượt chạy**, bao gồm warm-up. Để có **steady-state** đáng tin cậy cho ứng dụng thực, dùng load generator duy trì traffic và phân tích riêng **cửa sổ thời gian sau khi các metrics đã ổn định**. Đừng chạy một JVM 15 giây rồi tắt và nghĩ lần khởi động JVM tiếp theo “đã warm”: JIT compilation state của process đã bị xóa khi nó thoát, trừ các cơ chế AOT chuyên biệt được cấu hình tương thích.
+`G1Workload` in section 5 reports average `ops_per_sec` **over an entire run**, including warm-up. For reliable **steady-state** measurements on real services, drive steady traffic with a load generator and analyze **the window after metrics have stabilized**. Never run a JVM for 15 seconds, exit, and assume the next JVM launch is “already warm”: a process's JIT compilation state is discarded on exit unless compatible AOT mechanisms are configured.
 
-### 10.2. Quy trình A/B có thể lặp lại
+### 10.2. Repeatable A/B Workflow
 
-1. **Khóa build ứng dụng:** biên dịch một artifact dùng API tương thích JDK 25 (ví dụ `--release 25`) và lưu checksum.
-2. **Chọn hai JVM:** một JDK 25 LTS đang được cập nhật và bản JDK mới định nâng cấp. Ghi rõ vendor, patch/build, OS, architecture, container image.
-3. **Giữ nguyên cấu hình hợp lệ:** `-XX:+UseG1GC`, `-Xms/-Xmx`, nguồn workload, service dependencies, network, CPU quota, memory limit và logging level.
-4. **Tắt biến nhiễu không cần thiết:** không thay cùng lúc AOT cache, GC collector, heap size, tracing agent hoặc framework config. Nếu cần thay, làm thành experiment riêng.
-5. **Warm-up có kiểm soát:** với service, dùng một số phút traffic định trước và ghi timestamp khi ổn định; với microbenchmark, ưu tiên JMH thay vì chỉ đo một vòng lặp.
-6. **Đo ít nhất vài lần độc lập:** xen kẽ thứ tự bản JDK (A, B, B, A, …) để giảm bias từ CPU nhiệt, filesystem cache hoặc background load; nếu chỉ có một lượt, ghi rõ kết quả là sơ bộ.
-7. **Thu cả hai loại dữ liệu:** GC log + JFR/JIT + application load-test metrics; phân tích bằng cùng parser/cách tính percentiles.
-8. **So sánh với SLO:** không kết luận tốt hơn chỉ dựa vào một chỉ số. Nếu request p99 xấu dù throughput tăng, tính phù hợp tùy mục tiêu sản phẩm.
-9. **Xem xét đổi hành vi ngoài JEP 475:** JDK mới có thể đổi heuristics, compiler optimization, runtime support hoặc logging format; đọc release notes của cả hai bản.
-10. **Rollout có khả năng rollback:** canary với cùng chính sách heap/CPU, theo dõi errors, GC, CPU/RSS và SLO thực tế trước khi tăng traffic.
+1. **Freeze the application build:** compile one artifact using JDK 25-compatible APIs (e.g., `--release 25`) and record its checksum.
+2. **Select two JVMs:** a maintained JDK 25 LTS build and the newer target JDK. Record vendor, patch/build, OS, architecture, and container image.
+3. **Hold valid settings constant:** `-XX:+UseG1GC`, `-Xms/-Xmx`, workload source, service dependencies, network, CPU quota, memory limit, and logging level.
+4. **Eliminate unnecessary confounding changes:** do not simultaneously change AOT cache, GC collector, heap size, tracing agents, or framework settings. Test such changes in separate experiments.
+5. **Controlled warm-up:** for services, apply a fixed warm-up period of traffic and record when stability begins; for microbenchmarks, prefer JMH over a custom loop.
+6. **Run multiple independent trials:** alternate JDK order (A, B, B, A, …) to mitigate thermal, filesystem-cache, or background-load drift; if only one trial was run, mark results preliminary.
+7. **Capture both datasets:** GC logs + JFR/JIT + application load-test metrics; analyze using the same parser and percentile method.
+8. **Evaluate against SLOs:** never declare a winner from one metric alone. If request p99 degrades even as throughput climbs, suitability depends on product goals.
+9. **Account for changes beyond JEP 475:** newer JDKs may change heuristics, compiler optimizations, runtime support, or log formats; read release notes for both versions.
+10. **Rollback-ready rollout:** canary with identical heap/CPU policies, monitoring errors, GC, CPU/RSS, and actual SLOs before ramping traffic.
 
-### 10.3. Bảng ghi kết quả cần có trong báo cáo
+### 10.3. Reporting Table for Results
 
-Điền các số **đo thật**, không thay bằng “nhanh hơn cảm giác”:
+Fill in **actually measured** numbers—never substitute “feels faster”:
 
-| Metric | JDK 25 LTS | JDK mới | Đánh giá/giới hạn |
+| Metric | JDK 25 LTS | Newer JDK | Assessment / caveats |
 |---|---|---|---|
-| Run count và measurement window | … | … | Giống thời lượng và mức tải |
-| Throughput trung vị (requests/s) | … | … | Cao hơn tốt nếu error rate tương đương |
-| Request p95/p99 (ms) | … | … | So với SLO latency |
-| GC pause p95/p99/max (ms) | … | … | Có đủ số lượng pauses để tin cậy? |
-| Tổng STW pause ratio (%) | … | … | Chỉ phản ánh STW, không toàn GC CPU |
-| Young / mixed / full GC count | … | … | Xem lý do khi Full GC tăng |
-| Allocation (MB/s), old/humongous regions | … | … | Phân biệt workload thay đổi |
-| CPU/RSS/cgroup throttling | … | … | Có bottleneck hạ tầng? |
-| Compiler activity/warm-up time | … | … | Quan trọng với kỳ vọng về JEP 475 |
-| Time to ready và error rate | … | … | Điều kiện chấp nhận nâng cấp |
+| Run count and measurement window | … | … | Same duration and load level |
+| Median throughput (requests/s) | … | … | Higher is better given comparable error rates |
+| Request p95/p99 (ms) | … | … | Compared against latency SLO |
+| GC pause p95/p99/max (ms) | … | … | Enough pause samples for stability? |
+| Total STW pause ratio (%) | … | … | Reflects STW only, not total GC CPU |
+| Young / mixed / full GC count | … | … | Investigate cause if Full GC increases |
+| Allocation (MB/s), old/humongous regions | … | … | Distinguish workload shifts |
+| CPU / RSS / cgroup throttling | … | … | Any infrastructure bottlenecks? |
+| Compiler activity / warm-up time | … | … | Key for JEP 475 expectations |
+| Time to ready and error rate | … | … | Upgrade acceptance criteria |
 
-Nếu kết quả chỉ là ứng dụng tổng hợp `G1Workload`, phải ghi rõ **đó là micro/workload demonstration**; đừng chuyển số đo ops/s thành lời hứa tăng request/s cho hệ thống thật.
+If the test used only the synthetic `G1Workload`, clearly label it a **micro/workload demonstration**; do not convert `ops/s` into promised `requests/s` gains for production systems.
 
-### 10.4. Muốn biết **riêng JEP 475** đóng góp bao nhiêu?
+### 10.4. Want to Know How Much **JEP 475 Alone** Contributed?
 
-Hai bản **JDK 25** và **JDK 27** đều đã áp dụng JEP 475. Phép so sánh của chúng đánh giá **toàn bộ thay đổi của HotSpot/JDK**, không phải phép đo before/after của riêng JEP. Để nghiên cứu nhân quả cần bản build đối chứng có/không có thay đổi JEP 475 trong các điều kiện khác tương đương, đồng thời profile compiler (C2), startup/warm-up và memory use. Đây là công việc chuyên sâu của JVM engineering, **không phải** một phép thử bằng GC flags thông thường.
+Both **JDK 25** and **JDK 27** already include JEP 475. Comparing them measures **the net change across HotSpot/JDK**, not a before/after test of JEP 475 alone. Causal attribution requires controlled builds with/without the JEP 475 patch under identical conditions, profiling C2 compilation, startup/warm-up, and memory usage. That is specialized JVM engineering work, **not** something achievable with standard GC flags.
 
-Trong báo cáo nên dùng câu: **“Workload G1 trên JDK mới thay đổi chỉ số X dưới cấu hình Y”**; tránh câu **“JEP 475 làm p99 GC pause giảm X%”** trừ khi thực sự có bằng chứng đối chứng cô lập.
+In reports, write: **“The G1 workload on the newer JDK changed metric X under configuration Y”**; avoid saying **“JEP 475 cut p99 GC pauses by X%”** unless backed by isolated controlled evidence.
 
-## 11. Khi nào nên điều chỉnh G1 và điều chỉnh điều gì?
+## 11. When to Tune G1—and What to Tune
 
-Theo hướng dẫn [Oracle G1 Tuning cho JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html), điểm bắt đầu được khuyến nghị là **G1 với các giá trị mặc định**, có thể đặt `-Xmx` và **pause-time goal** phù hợp. Không nên bê nguyên bộ flags tuning của một collector/JDK cũ sang môi trường mới khi chưa có log chứng minh.
+Per [Oracle G1 Tuning for JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html), the recommended starting point is **G1 with default settings**, optionally specifying `-Xmx` and an appropriate **pause-time goal**. Never blindly copy tuning flags from an older collector or JDK into a new environment without log evidence.
 
-### Chỉ chỉnh một biến tại một thời điểm
+### Change Only One Variable at a Time
 
-| Quan sát thực tế | Định hướng ưu tiên | Không nên làm ngay |
+| Observed behavior | Priority direction | What NOT to do immediately |
 |---|---|---|
-| **GC pause p99 cao** nhưng throughput tốt | Phân loại young/mixed/full; xem `gc+phases`, CPU contention; cân nhắc `-XX:MaxGCPauseMillis` **như mục tiêu mềm**. | Không đặt target cực nhỏ rồi cam kết mọi pause dưới ngưỡng. |
-| **Throughput thấp** và GC tần suất lớn | Kiểm tra allocation rate/object churn, heap size, GC CPU. Có thể thử heap lớn hơn hoặc nới pause-time goal **sau khi đo**. | Không giảm young-gen cố định chỉ để “GC nhanh hơn”. |
-| **Full GC** hoặc evacuation failure | Kiểm tra old occupancy, humongous allocations, allocation/marking balance; cân nhắc giảm live set hoặc tăng heap. | Không che sự cố bằng cách tăng heap vô hạn. |
-| **GC `Sys` hoặc `Real` bất thường** | Xem CPU throttling, swapping/page faults, memory commit, filesystem logging và OS metrics. | Không vặn remembered-set flags trước khi kiểm tra hạ tầng. |
-| **Humongous regions quá nhiều** | Tìm object lớn, giảm kích thước/chia nhỏ payload; chỉ xem `G1HeapRegionSize` khi đã có lý do. | Không tăng region size cho mọi workload như một mẹo chung. |
-| **C2 warm-up dài, compiler queue lớn** nhưng GC pauses ổn | Profile JIT/compiler, startup CPU và code-cache; benchmark đúng phase. | Không cố “sửa” compile cost chỉ bằng `MaxGCPauseMillis`. |
-| **Request p99 cao** nhưng GC log bình thường | Kiểm tra DB, network, queueing, lock contention, thread pool, virtual-thread scheduling. | Không kết luận G1 là thủ phạm vì thấy ứng dụng có GC log. |
+| **High GC pause p99** with good throughput | Classify young/mixed/full; inspect `gc+phases` and CPU contention; consider `-XX:MaxGCPauseMillis` **as a soft goal**. | Do not set an impossibly tiny target expecting every pause below it. |
+| **Low throughput** and frequent GCs | Check allocation rate/object churn, heap size, GC CPU. Try a larger heap or relax the pause goal **after measuring**. | Do not pin a tiny young gen just to make individual GCs “faster.” |
+| **Full GC** or evacuation failure | Check old occupancy, humongous allocations, allocation/marking balance; consider cutting live set or raising heap. | Do not mask leaks by raising heap indefinitely. |
+| **Abnormal GC `Sys` or `Real`** | Check CPU throttling, swapping/page faults, memory commits, log I/O, and OS metrics. | Do not tweak remembered-set flags before checking infrastructure. |
+| **Excessive humongous regions** | Locate oversized objects, shrink or split payloads; evaluate `G1HeapRegionSize` only with clear justification. | Do not raise region size across every workload as a blanket trick. |
+| **Long C2 warm-up, large compile queue**, normal GC pauses | Profile JIT/compiler, startup CPU, and code cache; benchmark the right phase. | Do not try to “fix” compile cost via `MaxGCPauseMillis`. |
+| **High request p99** with normal GC logs | Inspect DB, network, queuing, lock contention, thread pools, virtual-thread scheduling. | Do not blame G1 merely because GC log lines exist. |
 
-### Các cờ nên dùng đúng bối cảnh
+### Flags Used in Appropriate Context
 
-| Cờ | Ý nghĩa | Lưu ý khi áp dụng |
+| Flag | Meaning | Caveats when applying |
 |---|---|---|
-| `-XX:+UseG1GC` | Chọn G1. | Nên cố định trong benchmark để tránh đổi collector ngầm. |
-| `-Xmx` / `-Xms` | Giới hạn heap tối đa/ban đầu. | Heap quá nhỏ gây GC dày; heap quá lớn có thể tăng RSS hoặc vượt memory cgroup. |
-| `-XX:MaxGCPauseMillis=200` | Đặt **soft goal** cho GC pauses ở mức 200 ms; không phải giới hạn cứng. | G1 điều chỉnh young generation để cố đáp ứng; target thấp có thể giảm throughput. |
-| `-XX:+AlwaysPreTouch` | Yêu cầu OS-backed pages sớm hơn, khi phù hợp với heap sizing. | Có thể tăng startup time/RSS ban đầu; đo rõ trước khi dùng. |
-| `-XX:G1HeapRegionSize=...` | Điều chỉnh kích thước heap region. | Cờ tuning chuyên sâu; chỉ khi log cho thấy nhu cầu, đặc biệt humongous/remembered sets. |
-| `-XX:G1IHOP=...` | Tên option hiện hành về IHOP trong **JDK 27**. | Tên cũ `InitiatingHeapOccupancyPercent` là alias **deprecated** trên JDK 27; chỉ can thiệp khi log cho thấy cần, ưu tiên adaptive IHOP mặc định. |
+| `-XX:+UseG1GC` | Selects G1. | Fix explicitly in benchmarks to prevent silent collector changes. |
+| `-Xmx` / `-Xms` | Maximum / initial heap limits. | Too small causes frequent GC; too large can raise RSS or breach container cgroup memory. |
+| `-XX:MaxGCPauseMillis=200` | Sets a **soft goal** for GC pauses at 200 ms; not a hard cap. | G1 resizes young generation to try to meet it; overly aggressive targets can hurt throughput. |
+| `-XX:+AlwaysPreTouch` | Requests OS-backed pages earlier when appropriate for heap sizing. | Can raise startup time and initial RSS; measure before enabling. |
+| `-XX:G1HeapRegionSize=...` | Adjusts heap region size. | Advanced tuning flag; use only when logs demonstrate need, especially for humongous objects or remembered sets. |
+| `-XX:G1IHOP=...` | Current option name for IHOP in **JDK 27**. | Legacy `InitiatingHeapOccupancyPercent` is a **deprecated** alias in JDK 27; override only when logs show need, preferring default adaptive IHOP. |
 
-**Tránh cờ khóa kích thước young generation** như `-Xmn`, `-XX:NewRatio` cho G1 trong thử nghiệm cơ bản: chúng làm mất hoặc giảm khả năng G1 **tự điều chỉnh young generation để đạt pause goal**, theo hướng dẫn Oracle. Đồng thời đừng sử dụng các cờ nội bộ C2/GC chưa được ghi nhận là supported public tuning interface chỉ để “bật JEP 475”: cải tiến đó đã nằm trong implementation từ JDK 24.
+**Avoid flags that lock young-generation size** such as `-Xmn` or `-XX:NewRatio` with G1 in baseline tests: per Oracle guidance, they disable or limit G1's ability to **adapt young generation sizing toward the pause goal**. Likewise, never rely on undocumented internal C2/GC flags to “enable JEP 475”: the feature has been built into the implementation since JDK 24.
 
-### Ví dụ thí nghiệm về pause-time goal
+### Example Pause-Time Goal Experiment
 
-Giữ nguyên app, heap, JDK và logging level, chỉ đổi một cờ:
+Keep app, heap, JDK, and logging level constant, changing just one flag:
 
 ```bash
-# Lượt A: không override pause goal, cho G1 dùng mặc định.
+# Run A: do not override pause goal, let G1 use its default.
 java -Xms512m -Xmx512m -XX:+UseG1GC G1Workload 60
 
-# Lượt B: đặt soft pause goal thấp hơn, kiểm tra trade-off.
+# Run B: set a lower soft pause goal to inspect the trade-off.
 java -Xms512m -Xmx512m -XX:+UseG1GC \
      -XX:MaxGCPauseMillis=100 G1Workload 60
 ```
 
-Hai lệnh trên minh họa **so sánh một biến**; để thật sự phân tích GC, hãy thêm **cùng `-Xlog` options** vào cả hai và thu kết quả ở **các log khác tên**. Đừng tự kết luận lượt B “tốt hơn” nếu chưa đo throughput, pause distribution và CPU. `100` ms chỉ là mục tiêu mềm được chọn để làm thí nghiệm, không phải giá trị khuyến nghị chung cho mọi hệ thống.
+These two commands illustrate **a single-variable comparison**; for actual GC analysis, pass **the same `-Xlog` options** to both and save to **distinct log files**. Never assume Run B is “better” without comparing throughput, pause distributions, and CPU. `100` ms is simply a soft target chosen for the experiment, not a universal recommendation.
 
-## 12. Ánh xạ loại workload tới metric đáng ưu tiên
+## 12. Mapping Workload Types to Priority Metrics
 
-| Loại workload | Tín hiệu nên quan sát | Rủi ro đánh giá sai |
+| Workload type | Signals to prioritize | Risk of misjudgment |
 |---|---|---|
-| **Startup/warm-up nhiều class/method** | Time to ready, compilation time, compiler CPU/memory, JFR `jdk.Compilation`, GC đầu chạy. | Chỉ đo GC pause sẽ bỏ qua lợi ích C2 của JEP 475. |
-| **Reference-write-heavy** (object graph, cache/queues, actor state) | ops/s, CPU, GC `Scan Heap Roots`/`Merge Heap Roots`, heap/old-regions. | Mặc định mọi reference write đều dẫn đến chi phí barrier giống nhau. |
-| **Allocation-heavy ngắn hạn** (serialization, streaming data) | allocation rate, young GC frequency, pause p95/p99, live set. | Tăng heap để che object churn mà không đo chi phí memory. |
-| **Object retention / cache lớn** | old occupancy, mixed GC, concurrent marking, Full GC, RSS. | Đồng nhất heap sau young GC với live set chính xác. |
-| **Object kích thước rất lớn** | humongous regions, fragmentation, old pressure, Full GC. | Dùng cùng region size/heap flags cho mọi ứng dụng. |
-| **Web I/O, nhiều virtual threads** | request latency, blocking/scheduling, network/DB times, GC CPU, heap. | Đổ mọi độ trễ của request cho GC. |
-| **Compute thuần, ít allocation** | CPU profiles, C2 optimization, throughput, code cache, compiler warm-up. | Dùng GC log làm nguồn duy nhất cho hiệu năng. |
+| **Startup / warm-up with many classes/methods** | Time to ready, compilation time, compiler CPU/memory, JFR `jdk.Compilation`, early GCs. | Measuring only GC pauses misses JEP 475's C2 benefits. |
+| **Reference-write-heavy** (object graphs, caches/queues, actor state) | `ops/s`, CPU, GC `Scan Heap Roots`/`Merge Heap Roots`, heap/old regions. | Assuming every reference write incurs identical barrier cost. |
+| **Short-lived allocation-heavy** (serialization, data streaming) | Allocation rate, young GC frequency, pause p95/p99, live set. | Enlarging heap to hide object churn without measuring memory cost. |
+| **High retention / large caches** | Old occupancy, mixed GC, concurrent marking, Full GC, RSS. | Equating post-young-GC heap size with exact live set. |
+| **Very large objects** | Humongous regions, fragmentation, old pressure, Full GC. | Reusing the same region size/heap flags across all apps. |
+| **Web I/O, many virtual threads** | Request latency, blocking/scheduling, network/DB times, GC CPU, heap. | Blaming all request latency on GC. |
+| **Pure compute, low allocation** | CPU profiles, C2 optimization, throughput, code cache, compiler warm-up. | Using GC logs as the sole performance lens. |
 
-Mỗi dịch vụ có thể kết hợp nhiều kiểu, nên **chia workload theo endpoint/traffic mix**. Một vài request “đọc dữ liệu nhỏ” không đại diện cho công việc “import 100.000 records và xây object graph”. Nếu sự khác nhau về traffic mix lớn hơn lợi ích tối ưu của JDK, kết luận performance sẽ không đáng tin.
+A single service often mixes several profiles, so **segment workloads by endpoint and traffic mix**. A handful of small read requests does not represent importing 100,000 records and building an object graph. If traffic-mix differences outweigh JDK optimization gains, performance conclusions will be unreliable.
 
-## 13. Quy trình triage khi GC log và hiệu năng bất thường
+## 13. Triage Workflow for Abnormal GC Logs and Performance
 
-### Tình huống A — Thấy `Pause Full` trong giờ cao điểm
+### Scenario A — Seeing `Pause Full` During Peak Hours
 
-1. Xác nhận đây là **G1 Full GC** thực sự bằng tên event `Pause Full (G1 Compaction Pause)`, không phải một phase khác có chữ Full.
-2. Ghép các event trước đó: `Evacuation Failure`, `to-space exhausted`, `Humongous regions` hoặc `System.gc()`.
-3. Đối chiếu memory metrics với **heap size**, old/live occupancy, allocation rate và application cache/backlog.
-4. Kiểm tra container OOM/throttling, không chỉ JVM heap. Native memory, metaspace và code cache cũng sử dụng bộ nhớ process ngoài Java heap.
-5. Đề xuất **thay đổi một yếu tố** (ví dụ giảm giữ object lâu, giới hạn queue, tăng heap nếu có RAM) và benchmark lại; chỉ can thiệp G1 reserve/region-size nếu có dữ liệu chi tiết.
+1. Confirm it is a true **G1 Full GC** via the event name `Pause Full (G1 Compaction Pause)`, not merely another phase containing the word Full.
+2. Check preceding events: `Evacuation Failure`, `to-space exhausted`, `Humongous regions`, or `System.gc()`.
+3. Compare memory metrics against **heap size**, old/live occupancy, allocation rate, and application caches/queues.
+4. Check container OOM/throttling, not just JVM heap. Native memory, metaspace, and code cache also consume process memory outside the Java heap.
+5. Propose **a single targeted change** (e.g., trim long-lived retention, cap queues, increase heap if RAM allows) and re-benchmark; touch G1 reserve or region-size flags only with detailed evidence.
 
-### Tình huống B — Request p99 tăng nhưng GC pause không tăng
+### Scenario B — Request p99 Spikes While GC Pauses Stay Flat
 
-1. Đối chiếu timestamps từ GC log với request-latency graph.
-2. Xem p99 của DB/network, lock waits, thread pool queue, CPU saturation, container throttling.
-3. Dùng JFR/JMC để điều tra stall, allocation hotspots và compiler activity.
-4. Kiểm tra startup/warm-up riêng nếu spike chỉ xuất hiện lúc service vừa mở; **JEP 475 liên quan compilation hơn là một metric pause đơn lẻ**.
-5. Không đổi GC flags khi chưa có bằng chứng GC là bottleneck.
+1. Align GC log timestamps against request-latency graphs.
+2. Inspect DB/network p99, lock waits, thread-pool queues, CPU saturation, and container throttling.
+3. Use JFR/JMC to inspect stalls, allocation hotspots, and compiler activity.
+4. Check startup/warm-up separately if spikes occur right after launch; **JEP 475 relates more to compilation than to isolated pause metrics**.
+5. Do not change GC flags without evidence that GC is the bottleneck.
 
-### Tình huống C — Throughput tăng nhưng RSS cũng tăng
+### Scenario C — Throughput Increases, but RSS Also Rises
 
-1. Xem **heap committed/resident**, native memory, metaspace, code cache, threads và cấu hình `-Xms/-Xmx`; **RSS khác heap used**.
-2. Kiểm tra cùng số lượng request và dataset. Nếu JDK mới xử lý nhiều hơn trong một khoảng thời gian, số byte cấp phát tổng cũng có thể lớn hơn dù allocation **trên mỗi operation** không đổi.
-3. So sánh `bytes allocated/request` và `RSS at steady state`, không chỉ MB/s.
-4. Đọc JDK release notes nếu có thay đổi heap sizing/GC ergonomics; giữ khả năng rollback khi vượt memory budget của container.
+1. Inspect **committed/resident heap**, native memory, metaspace, code cache, threads, and `-Xms/-Xmx`; **RSS differs from heap used**.
+2. Compare equal request counts and datasets. If the newer JDK processes more traffic per second, total allocated bytes per second can rise even if allocation **per operation** is unchanged.
+3. Compare `bytes allocated/request` and `RSS at steady state`, not just MB/s.
+4. Check JDK release notes for heap sizing or GC ergonomics changes; keep a rollback path ready if container memory budgets are exceeded.
 
-### Tình huống D — G1 chiếm nhiều thời gian ở `Scan Heap Roots`
+### Scenario D — G1 Spends Excessive Time in `Scan Heap Roots`
 
-1. Bật `gc*=debug` trong một lượt riêng và xem `Pending Cards`, `Scanned Cards`, `Merge Heap Roots`, `Object Copy`.
-2. Xác định workload có cập nhật nhiều **cross-region references** hoặc giữ object graph phức tạp không.
-3. Kiểm tra allocation rate, region-size, live-set, CPU/GC workers — không kết luận một barrier compiler optimization gây lỗi.
-4. Ưu tiên giảm việc tạo/cập nhật object graph không cần thiết ở ứng dụng; chỉ đổi G1 region/refinement settings khi có thử nghiệm kiểm soát.
+1. Enable `gc*=debug` in an isolated run and inspect `Pending Cards`, `Scanned Cards`, `Merge Heap Roots`, and `Object Copy`.
+2. Determine whether the workload mutates many **cross-region references** or holds complex object graphs.
+3. Inspect allocation rate, region size, live set, and CPU/GC workers—do not blame a compiler barrier optimization for a bug.
+4. Prefer reducing unnecessary object-graph creation/mutation in the application; adjust G1 region or refinement settings only under controlled experiments.
 
-## 14. Checklist hoàn thành một báo cáo G1 performance
+## 14. Checklist for Completing a G1 Performance Report
 
-- [ ] Ghi chính xác **JDK version/vendor/build**, OS/CPU, container limits và JVM flags; xác nhận `Using G1`.
-- [ ] Ghi rõ **dữ liệu thử**, mức traffic, endpoint mix, concurrency, warm-up duration và measurement window.
-- [ ] Bảo đảm các lượt chạy dùng **cùng ứng dụng và artifact**, cùng heap/tuning/log level, không đổi các cờ khác cùng lúc.
-- [ ] Thu và lưu **GC log có timestamp** bằng `-Xlog`; quản lý file rotation và dung lượng để không mất dữ liệu quan trọng.
-- [ ] Phân loại **young/mixed/full GC**, STW vs concurrent, GC pause distribution, GC CPU và heap trước/sau.
-- [ ] Kiểm tra **allocation rate**, old/humongous occupancy và xu hướng heap qua nhiều chu kỳ.
-- [ ] Thu throughput, request p50/p95/p99, error rate, readiness, CPU, RSS và container throttling.
-- [ ] Có số liệu JFR/compiler để đánh giá **warm-up/C2** nếu muốn liên hệ JEP 475.
-- [ ] Tính GC pause ratio với **đúng đơn vị** và phân biệt nó với tổng CPU GC hoặc request latency.
-- [ ] Đo **nhiều lượt độc lập**, báo cáo median/distribution và bất thường; giữ cùng phương pháp quantile.
-- [ ] Tách **tác động nâng JDK tổng thể** khỏi **đóng góp riêng của JEP 475**; không đưa ra kết luận nhân quả thiếu đối chứng.
-- [ ] Đề xuất một thay đổi có mục tiêu, đo trước–sau và ghi rollback plan nếu p99, CPU/RSS hoặc error rate không đáp ứng SLO.
+- [ ] Record exact **JDK version/vendor/build**, OS/CPU, container limits, and JVM flags; confirm `Using G1`.
+- [ ] Document **test data**, traffic levels, endpoint mix, concurrency, warm-up duration, and measurement window.
+- [ ] Ensure runs use the **same application and artifact**, identical heap/tuning/logging levels, and no concurrent flag changes.
+- [ ] Collect and store **timestamped GC logs** via `-Xlog`; manage file rotation and size so critical events are not overwritten.
+- [ ] Classify **young/mixed/full GCs**, STW vs. concurrent, GC pause distributions, GC CPU, and heap before/after.
+- [ ] Inspect **allocation rate**, old/humongous occupancy, and heap trends across multiple cycles.
+- [ ] Record throughput, request p50/p95/p99, error rate, readiness, CPU, RSS, and container throttling.
+- [ ] Include JFR/compiler data to evaluate **warm-up/C2** if referencing JEP 475.
+- [ ] Compute GC pause ratio in **consistent units** and distinguish it from total GC CPU or request latency.
+- [ ] Run **multiple independent trials**, reporting medians/distributions and anomalies; keep the quantile method constant.
+- [ ] Separate **overall JDK upgrade impact** from **JEP 475's isolated contribution**; avoid unsupported causal claims.
+- [ ] Propose one targeted change, measure before/after, and specify a rollback plan if p99, CPU/RSS, or error rates miss SLOs.
 
-### Mẫu kết luận phù hợp
+### Appropriate Conclusion Template
 
-> Trên workload W, cùng heap H và cùng tải C, cấu hình G1 với JDK mới cho kết quả throughput/latency/CPU/RSS ghi ở bảng. GC logs cho thấy các loại collection và thời gian pause như đã phân tích; JFR cung cấp bằng chứng compiler/warm-up. Vì cả hai JDK đều đã tích hợp JEP 475, đây là **đánh giá nâng cấp JDK tổng thể**, **không** phải phép đo cô lập riêng JEP 475. Quyết định triển khai dựa trên SLO và ngân sách tài nguyên, có điều kiện rollback rõ ràng.
+> On workload W, with heap H and load C, the G1 configuration on the newer JDK yielded the throughput/latency/CPU/RSS metrics recorded in the table. GC logs show collection types and pause durations as analyzed; JFR provides compiler/warm-up evidence. Because both JDKs already include JEP 475, this represents an **overall JDK upgrade evaluation**, **not** an isolated measurement of JEP 475 alone. Deployment is gated on SLOs and resource budgets, with an explicit rollback path.
 
-Không điền số `“giảm 20% pause”`, `“tăng 15% throughput”` nếu chưa đo trong đúng môi trường. Kết luận có ích nhất phải **truy vết được tới log, số liệu ứng dụng và cấu hình đã lưu**.
+Never fill in `“20% lower pause”` or `“15% higher throughput”` unless actually measured in the target environment. The most useful conclusions **trace directly back to archived logs, application metrics, and recorded configurations**.
 
-## 15. Câu hỏi tự kiểm tra và bài tập
+## 15. Self-Check Questions and Exercises
 
-1. **JEP 475 thay đổi bước nào của C2?** Vì sao GC pause log không đo trực tiếp chi phí compiler IR?
-2. Trong dòng `GC(7) Pause Young ... 230M->86M(512M) 11.200ms`, ba con số về heap biểu thị gì? `11.200ms` có phải request p99 không?
-3. Nếu GC log có `User=0.18s` và `Real=0.02s` trong một pause, đó có phải lỗi đo thời gian không? Giải thích mối quan hệ với parallel GC workers.
-4. Hãy phân biệt **STW pause ratio**, **GC CPU usage**, **allocation rate** và **request p99**. Metric nào dùng để đánh giá throughput bị giảm vì compiler warm-up?
-5. Vì sao `-Xlog:gc*=debug` có thể làm nhiễu benchmark throughput nếu chỉ bật cho một trong hai bản JDK?
-6. Workload tham chiếu ở mục 5 giữ một mảng `Slot[]` và thay `reference` liên tục nhằm minh họa điều gì? Vì sao vẫn chưa đủ để chứng minh JEP 475 tăng tốc một tỉ lệ cụ thể?
-7. Một log có rất nhiều `Pause Young` nhưng không có `Pause Full`. Thông tin nào còn thiếu trước khi quyết định tăng `-Xmx`?
-8. Nếu GC pause p99 thấp nhưng service request p99 tăng gấp đôi khi đổi JDK, bạn sẽ tìm dữ liệu gì trước khi tuning G1?
-9. Vì sao không dùng `-Xmn` để cố định young generation khi mục tiêu là để G1 tự thích nghi với pause-time goal?
-10. Khi JDK 27 báo tên `-XX:InitiatingHeapOccupancyPercent` deprecated, tên mới cần đối chiếu là gì? Có nên đổi IHOP mặc định trong mọi hệ thống không?
-11. Thiết kế ba bộ test cho service: **cold start**, **warm-up** và **steady-state**, chỉ rõ metric cùng khoảng thời gian đo của từng bộ.
-12. Hai bản JDK 25 và 27 đều đã có JEP 475. Nếu throughput khác nhau, cần thêm kiểu đối chứng nào mới có thể nói riêng JEP 475 là nguyên nhân?
+1. **Which C2 step does JEP 475 change?** Why do GC pause logs not directly measure compiler IR cost?
+2. In `GC(7) Pause Young ... 230M->86M(512M) 11.200ms`, what do the three heap numbers represent? Is `11.200ms` request p99?
+3. If a GC log shows `User=0.18s` and `Real=0.02s` for one pause, is that a timing bug? Explain the relationship to parallel GC workers.
+4. Distinguish **STW pause ratio**, **GC CPU usage**, **allocation rate**, and **request p99**. Which metric helps evaluate throughput dips caused by compiler warm-up?
+5. Why can `-Xlog:gc*=debug` distort throughput benchmarks if enabled on only one of two tested JDKs?
+6. What does the reference workload in section 5 illustrate by retaining `Slot[]` and overwriting `reference` repeatedly? Why is it still insufficient to prove a specific percentage speedup from JEP 475?
+7. A log shows many `Pause Young` events and zero `Pause Full` events. What information is still missing before deciding to raise `-Xmx`?
+8. If GC pause p99 is low yet service request p99 doubles after a JDK change, which data would you examine before tuning G1?
+9. Why avoid locking the young generation with `-Xmn` when you want G1 to adapt to a pause-time goal?
+10. When JDK 27 marks `-XX:InitiatingHeapOccupancyPercent` deprecated, what is the current replacement option name? Should default IHOP be overridden in every system?
+11. Design three test suites for a service—**cold start**, **warm-up**, and **steady-state**—specifying metrics and measurement windows for each.
+12. Both JDK 25 and JDK 27 already include JEP 475. If their throughput differs, what kind of controlled comparison would be needed before attributing the cause specifically to JEP 475?
 
-## 16. Tài liệu chính thức và nguồn kiểm chứng
+## 16. Official Documentation and Verification Sources
 
-- [OpenJDK — JEP 475: Late Barrier Expansion for G1](https://openjdk.org/jeps/475): thiết kế và mục tiêu chuyển G1 barrier expansion sang cuối pipeline C2; tính năng **chính thức trong Java 24**.
-- [Oracle — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): xác nhận JEP 475 thuộc **performance and runtime improvements**, không phải API preview.
-- [Inside Java — Performance Improvements in JDK 24](https://inside.java/2025/03/19/performance-improvements-in-jdk24/): mô tả lợi ích giảm overhead **C2 compilation time/memory** ở startup và warm-up.
-- [Oracle — G1 Garbage Collector Tuning, JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): hướng dẫn default tuning, `gc*=debug`, Full GC, humongous, pause phases, throughput và heap sizing.
-- [Oracle — Garbage-First (G1) Garbage Collector, JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): cấu trúc G1, heap regions, pause phases và công việc concurrent.
-- [Oracle — GC Logging Examples, JDK 25](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-collector-implementation.html): ví dụ Unified Logging `gc*`, GC event và `gc+cpu`.
-- [Oracle — `java` launcher, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-Xlog`, file rotation, các JVM options và cách bật G1.
-- [Oracle — `java` launcher, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): xác minh cú pháp logging và GC flags còn áp dụng hiện nay.
-- [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): thay đổi tên option `-XX:G1IHOP`; tên `-XX:InitiatingHeapOccupancyPercent` trở thành alias deprecated.
-- [Oracle — Troubleshoot Performance Issues Using JFR, JDK 25](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): cách phân tích GC pauses, CPU, allocation và các nguyên nhân phi GC.
-- [Oracle — Diagnostic Tools, JDK 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): dùng `jcmd`, `jfr` và công cụ chẩn đoán JVM.
-- [Dev.java — Getting Started with JDK Flight Recorder](https://dev.java/learn/jvm/jfr/getting-started/): ví dụ ghi, dừng và đọc JFR qua launcher/`jcmd`.
-- [OpenJDK — Java Microbenchmark Harness (JMH)](https://openjdk.org/projects/code-tools/jmh/): framework benchmark khi cần nghiên cứu micro-level thay vì dựa vào một vòng lặp tự viết.
+- [OpenJDK — JEP 475: Late Barrier Expansion for G1](https://openjdk.org/jeps/475): design and goals for moving G1 barrier expansion to the end of the C2 pipeline; **official in Java 24**.
+- [Oracle — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): confirms JEP 475 under **performance and runtime improvements**, not a preview API.
+- [Inside Java — Performance Improvements in JDK 24](https://inside.java/2025/03/19/performance-improvements-in-jdk24/): describes reduced **C2 compilation time/memory** overhead at startup and warm-up.
+- [Oracle — G1 Garbage Collector Tuning, JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html): guidance on default tuning, `gc*=debug`, Full GC, humongous objects, pause phases, throughput, and heap sizing.
+- [Oracle — Garbage-First (G1) Garbage Collector, JDK 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html): G1 structure, heap regions, pause phases, and concurrent work.
+- [Oracle — GC Logging Examples, JDK 25](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-collector-implementation.html): Unified Logging `gc*`, GC event, and `gc+cpu` examples.
+- [Oracle — `java` launcher, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-Xlog`, file rotation, JVM options, and enabling G1.
+- [Oracle — `java` launcher, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): verifies current logging syntax and GC flags.
+- [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): `-XX:G1IHOP` option rename; `-XX:InitiatingHeapOccupancyPercent` becomes a deprecated alias.
+- [Oracle — Troubleshoot Performance Issues Using JFR, JDK 25](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): analyzing GC pauses, CPU, allocation, and non-GC causes.
+- [Oracle — Diagnostic Tools, JDK 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): using `jcmd`, `jfr`, and JVM diagnostic tools.
+- [Dev.java — Getting Started with JDK Flight Recorder](https://dev.java/learn/jvm/jfr/getting-started/): examples of starting, stopping, and reading JFR via launcher/`jcmd`.
+- [OpenJDK — Java Microbenchmark Harness (JMH)](https://openjdk.org/projects/code-tools/jmh/): benchmark framework for micro-level studies instead of relying on custom loops.
 
-**Ghi nhớ:** JEP 475 giúp HotSpot **mở rộng G1 barriers muộn hơn trong C2**, với lợi ích quan trọng liên quan **thời gian và bộ nhớ biên dịch ở startup/warm-up**. Để đánh giá **workload G1**, phải kết hợp **GC logs, JFR/compiler telemetry, throughput, latency và tài nguyên process**. Hãy đo trên JDK mới được hỗ trợ, giữ cấu hình kiểm soát, phân biệt **GC pause** với **GC CPU** và **compiler overhead**, rồi tuning/rollout dựa trên SLO chứ không dựa trên kỳ vọng về một JEP đơn lẻ.
+**Key takeaway:** JEP 475 lets HotSpot **expand G1 barriers later in C2**, with key benefits around **compilation time and memory during startup/warm-up**. Evaluating **G1 workloads** requires combining **GC logs, JFR/compiler telemetry, throughput, latency, and process resources**. Measure on a maintained JDK under controlled settings, separate **GC pauses** from **GC CPU** and **compiler overhead**, and base tuning or rollout decisions on SLOs rather than expectations about a single JEP.

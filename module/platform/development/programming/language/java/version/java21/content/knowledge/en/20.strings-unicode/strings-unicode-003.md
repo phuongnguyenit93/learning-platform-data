@@ -1,14 +1,14 @@
-# Pattern.splitWithDelimiters và tái sử dụng regular expression
+# Pattern.splitWithDelimiters and Reusing Regular Expressions
 
-Java 21 bổ sung `Pattern.splitWithDelimiters`, cho phép tách chuỗi theo regular expression nhưng vẫn giữ lại các đoạn khớp với biểu thức chính quy trong kết quả. Tính năng này hữu ích khi cần phân tích chuỗi mà vẫn phải giữ dấu phân cách để xử lý tiếp, chẳng hạn tách biểu thức thành token và toán tử, phân tích log hoặc chia văn bản thành các phần xen kẽ với dấu câu.
+Java 21 adds `Pattern.splitWithDelimiters`, allowing you to split a string by a regular expression while still preserving the segments that match the regular expression in the result. This feature is useful when you need to parse a string and retain separators for further processing, such as tokenizing an expression into values and operators, parsing logs, or dividing text into segments alternating with punctuation.
 
-Khi một regular expression được dùng nhiều lần, nên biên dịch nó thành `Pattern` một lần rồi tái sử dụng. `Pattern` là immutable và an toàn khi chia sẻ giữa nhiều thread; mỗi lần tách hoặc mỗi thao tác cần trạng thái khớp sẽ sử dụng matcher riêng. Cách tổ chức này vừa tránh biên dịch lặp lại, vừa giữ được ranh giới rõ ràng giữa cấu hình regex và trạng thái của một lần xử lý.
+When a regular expression is used multiple times, it should be compiled into a `Pattern` once and reused. `Pattern` is immutable and safe to share across multiple threads; each split or operation requiring match state uses its own matcher. This organization avoids repeated compilation while keeping a clear boundary between regex configuration and the state of an individual processing run.
 
-## 1. split() và splitWithDelimiters() khác nhau thế nào?
+## 1. How do split() and splitWithDelimiters() differ?
 
-`Pattern.split(input, limit)` tách chuỗi theo các đoạn khớp regex và loại bỏ các delimiter khỏi kết quả. `Pattern.splitWithDelimiters(input, limit)` cũng tách theo regex nhưng thêm từng delimiter đã khớp vào mảng kết quả, xen giữa các phần văn bản.
+`Pattern.split(input, limit)` splits a string at segments matching the regex and strips the delimiters from the result. `Pattern.splitWithDelimiters(input, limit)` also splits by regex, but includes each matched delimiter in the resulting array, interleaved between the text segments.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Arrays;
@@ -25,21 +25,21 @@ System.out.println(Arrays.toString(
 // [red, ,, green, ;, blue]
 ```
 
-Kết quả của `splitWithDelimiters` có thứ tự:
+The result of `splitWithDelimiters` has the following order:
 
-1. Phần văn bản trước delimiter đầu tiên.
-2. Delimiter khớp đầu tiên.
-3. Phần văn bản giữa delimiter thứ nhất và thứ hai.
-4. Delimiter khớp tiếp theo.
-5. Tiếp tục xen kẽ cho đến phần văn bản cuối cùng.
+1. The text segment before the first delimiter.
+2. The first matched delimiter.
+3. The text segment between the first and second delimiters.
+4. The next matched delimiter.
+5. Continuing to alternate until the final text segment.
 
-Delimiter trong kết quả là toàn bộ chuỗi con khớp với pattern. Nếu regex có capturing group, các group không được đưa thành các phần tử riêng; chỉ toàn bộ match được giữ lại.
+The delimiter in the result is the entire substring matched by the pattern. If the regex contains capturing groups, the groups are not emitted as separate elements; only the entire match is preserved.
 
-## 2. Khi nào nên giữ delimiter?
+## 2. When should delimiters be kept?
 
-Giữ delimiter hữu ích khi bước tiếp theo cần biết không chỉ các token mà còn cả ký hiệu nối giữa chúng.
+Keeping delimiters is useful when the next step needs to know not only the tokens, but also the symbols connecting them.
 
-Ví dụ, khi tách một chuỗi biểu thức đơn giản:
+For example, when splitting a simple expression string:
 
 ```java
 Pattern operator = Pattern.compile("[+*/-]");
@@ -50,23 +50,23 @@ System.out.println(Arrays.toString(parts));
 // [12, +, 7, *, 3, -, 2]
 ```
 
-Kết quả giữ được cả toán hạng và toán tử. Một bước phân tích tiếp theo có thể duyệt mảng để phân loại token, tạo node cú pháp hoặc áp dụng quy tắc nghiệp vụ.
+The result preserves both operands and operators. A subsequent parsing step can iterate over the array to classify tokens, build syntax nodes, or apply business rules.
 
-`splitWithDelimiters` không phải parser hoàn chỉnh. Ví dụ trên chỉ tách theo ký tự toán tử, chưa xử lý thứ tự ưu tiên, dấu ngoặc, số âm, chuỗi literal hoặc escape. Với ngôn ngữ có cú pháp phức tạp, hãy dùng tokenizer/parser phù hợp thay vì mở rộng một regex đơn lẻ thành bộ phân tích cú pháp.
+`splitWithDelimiters` is not a complete parser. The example above only splits by operator characters and does not handle operator precedence, parentheses, negative numbers, string literals, or escapes. For languages with complex syntax, use an appropriate tokenizer/parser rather than expanding a single regex into a full parser.
 
-## 3. Cách dùng Pattern.splitWithDelimiters
+## 3. How to use Pattern.splitWithDelimiters
 
-Phương thức có dạng:
+The method has the signature:
 
 ```java
 String[] splitWithDelimiters(CharSequence input, int limit)
 ```
 
-- `input`: chuỗi cần tách; có thể là `String` hoặc một `CharSequence` khác.
-- `limit`: giới hạn số lần pattern được áp dụng và ảnh hưởng đến việc giữ chuỗi rỗng ở cuối.
-- Kết quả: mảng `String` chứa các đoạn văn bản và delimiter theo thứ tự xuất hiện.
+- `input`: the character sequence to split; can be a `String` or another `CharSequence`.
+- `limit`: limits how many times the pattern is applied and affects whether trailing empty strings are kept.
+- Result: a `String` array containing the text segments and delimiters in order of appearance.
 
-Ví dụ với dấu phân cách nhiều ký tự:
+Example with a multi-character separator:
 
 ```java
 Pattern arrow = Pattern.compile("->");
@@ -77,21 +77,21 @@ System.out.println(Arrays.toString(tokens));
 // [source, ->, transform, ->, destination]
 ```
 
-Pattern có thể khớp delimiter là một ký tự hoặc một chuỗi nhiều ký tự. Vì vậy, nếu cần giữ nguyên delimiter gồm nhiều ký tự, hãy đặt cả delimiter trong cùng một pattern match.
+A `Pattern` can match a single-character delimiter or a multi-character sequence. Therefore, if you need to keep a multi-character delimiter intact, place the entire delimiter within a single pattern match.
 
-## 4. Hiểu chính xác tham số limit
+## 4. Understanding the limit parameter precisely
 
-`limit` quyết định số lần pattern được áp dụng. Khi delimiter được giữ lại, số phần tử trong mảng có thể nhiều hơn số phần văn bản.
+`limit` controls how many times the pattern is applied. When delimiters are kept, the number of elements in the array can be larger than the number of text segments.
 
-| Giá trị `limit` | Số lần áp dụng pattern | Hành vi với phần cuối |
+| `limit` value | Number of pattern applications | Trailing behavior |
 |---|---|---|
-| `limit > 0` | Tối đa `limit - 1` lần | Phần còn lại sau delimiter cuối cùng được giữ trong phần tử cuối |
-| `limit == 0` | Nhiều lần nhất có thể | Loại bỏ các chuỗi rỗng ở cuối kết quả |
-| `limit < 0` | Nhiều lần nhất có thể | Giữ các chuỗi rỗng ở cuối kết quả |
+| `limit > 0` | At most `limit - 1` times | The remainder after the last delimiter is kept in the last element |
+| `limit == 0` | As many times as possible | Discards trailing empty strings at the end of the result |
+| `limit < 0` | As many times as possible | Keeps trailing empty strings at the end of the result |
 
-Với `limit` dương, mảng có tối đa `2 * limit - 1` phần tử vì mỗi lần khớp có thể đóng góp một đoạn văn bản và một delimiter, sau đó còn phần văn bản cuối cùng.
+With a positive `limit`, the array has at most `2 * limit - 1` elements because each match can contribute one text segment and one delimiter, followed by the final text segment.
 
-### limit dương
+### Positive limit
 
 ```java
 Pattern comma = Pattern.compile(",");
@@ -102,9 +102,9 @@ System.out.println(Arrays.toString(
 // [one, ,, two,three,four]
 ```
 
-Với `limit = 2`, pattern được áp dụng tối đa một lần. Kết quả gồm phần trước delimiter, delimiter đó và toàn bộ phần còn lại. `limit = 1` không áp dụng pattern lần nào, nên kết quả chỉ có nguyên chuỗi đầu vào.
+With `limit = 2`, the pattern is applied at most once. The result consists of the segment before the delimiter, that delimiter, and the entire remainder. `limit = 1` does not apply the pattern at all, so the result contains only the original input string.
 
-### limit bằng 0 và số âm
+### Zero and negative limit
 
 ```java
 Pattern comma = Pattern.compile(",");
@@ -119,15 +119,15 @@ System.out.println(Arrays.toString(
 // [one, ,, two, ,, ]
 ```
 
-Với `limit = 0`, chuỗi rỗng ở cuối bị loại bỏ, nhưng delimiter đã khớp vẫn được giữ lại. Với `limit = -1`, phần văn bản rỗng sau delimiter cuối cùng cũng được giữ.
+With `limit = 0`, the trailing empty string is discarded, but the matched delimiter is still kept. With `limit = -1`, the empty text segment after the last delimiter is also preserved.
 
-Nếu cần phân biệt rõ một trường cuối rỗng với việc không có trường cuối, hãy dùng `limit` âm. Nếu chỉ quan tâm các token có nội dung, `limit = 0` thường thuận tiện hơn.
+If you need to clearly distinguish an empty trailing field from the absence of a trailing field, use a negative `limit`. If you only care about non-empty content tokens, `limit = 0` is often more convenient.
 
-## 5. Chuỗi rỗng, delimiter liên tiếp và zero-width match
+## 5. Empty strings, consecutive delimiters, and zero-width matches
 
-Các trường hợp biên ảnh hưởng đến cấu trúc kết quả và cần được kiểm tra khi thiết kế regex.
+Boundary cases affect the result structure and should be tested when designing a regex.
 
-### Delimiter liên tiếp
+### Consecutive delimiters
 
 ```java
 Pattern comma = Pattern.compile(",");
@@ -138,9 +138,9 @@ System.out.println(Arrays.toString(
 // [a, ,, , ,, b]
 ```
 
-Hai delimiter liên tiếp tạo ra một phần văn bản rỗng ở giữa. Các phần tử rỗng này có ý nghĩa: chúng cho biết trong đầu vào có hai dấu phân cách đứng cạnh nhau.
+Two consecutive delimiters produce an empty text segment in between. These empty elements are meaningful: they indicate that two separators appear side by side in the input.
 
-### Delimiter ở đầu chuỗi
+### Delimiter at the start of the string
 
 ```java
 Pattern comma = Pattern.compile(",");
@@ -151,13 +151,13 @@ System.out.println(Arrays.toString(
 // [, ,, alpha, ,, beta]
 ```
 
-Một match có độ rộng dương ngay đầu chuỗi tạo ra phần văn bản rỗng ở trước delimiter. Điều này giúp giữ đúng vị trí delimiter trong chuỗi gốc.
+A positive-width match right at the beginning of the string produces an empty text segment before the delimiter. This preserves the exact position of the delimiter in the original string.
 
-### Zero-width match
+### Zero-width matches
 
-Pattern có thể khớp tại một vị trí mà không tiêu thụ ký tự nào, ví dụ lookahead. Một zero-width match ở đầu input không tạo phần tử văn bản rỗng đứng trước nó. Quy tắc này tránh việc sinh ra một chuỗi rỗng dẫn đầu chỉ vì pattern khớp tại vị trí đầu tiên mà không tiêu thụ ký tự.
+A pattern can match at a position without consuming any characters, such as a lookahead. A zero-width match at the start of the input does not create a leading empty text element before it. This rule prevents generating a spurious leading empty string simply because the pattern matched at position zero without consuming characters.
 
-Ví dụ dùng lookahead để tách trước chữ số:
+Example using lookahead to split before a digit:
 
 ```java
 Pattern beforeDigit = Pattern.compile("(?=\\d)");
@@ -167,15 +167,15 @@ System.out.println(Arrays.toString(
         beforeDigit.splitWithDelimiters(input, -1)));
 ```
 
-Đây là zero-width delimiter nên các phần tử delimiter được giữ lại dưới dạng chuỗi rỗng. Với pattern zero-width, cần xem kỹ kết quả và kiểm tra các trường hợp input rỗng, match ở đầu hoặc cuối để tránh cấu trúc token khó hiểu. Trong nhiều bài toán, delimiter có độ rộng dương sẽ dễ kiểm soát hơn.
+Because this is a zero-width delimiter, the delimiter elements are kept as empty strings. With zero-width patterns, inspect the output carefully and test empty inputs, leading matches, and trailing matches to avoid confusing token structures. In many problems, positive-width delimiters are easier to control.
 
-Nếu pattern không khớp input, kết quả là mảng chỉ có một phần tử chứa toàn bộ input. Với input rỗng, kết quả cũng chứa một chuỗi rỗng, trừ trường hợp pattern khớp chuỗi rỗng ngay đầu input theo quy tắc zero-width nói trên.
+If the pattern does not match the input, the result is a single-element array containing the entire input. For an empty input, the result also contains a single empty string, except when a zero-width pattern matches the empty string at the start according to the rule above.
 
-## 6. Tái sử dụng Pattern thay vì compile regex liên tục
+## 6. Reusing Pattern instead of repeatedly compiling regexes
 
-`Pattern.compile(regex)` tạo một đối tượng biểu diễn regular expression đã biên dịch. Nếu cùng regex được sử dụng cho nhiều input, hãy tạo pattern một lần và giữ nó để tái sử dụng.
+`Pattern.compile(regex)` creates an object representing the compiled regular expression. If the same regex is used for multiple inputs, create the pattern once and keep it for reuse.
 
-Không nên:
+Avoid:
 
 ```java
 String[] splitLine(String line) {
@@ -184,9 +184,9 @@ String[] splitLine(String line) {
 }
 ```
 
-Mỗi lần gọi `splitLine` lại biên dịch cùng một regex.
+Each call to `splitLine` recompiles the same regex.
 
-Nên:
+Prefer:
 
 ```java
 private static final Pattern FIELD_DELIMITER =
@@ -197,20 +197,20 @@ String[] splitLine(String line) {
 }
 ```
 
-`Pattern` là immutable và thread-safe. Có thể dùng chung một instance `static final` cho nhiều request hoặc nhiều thread mà không cần đồng bộ hóa việc gọi `splitWithDelimiters`.
+`Pattern` is immutable and thread-safe. You can share a single `static final` instance across multiple requests or threads without synchronizing calls to `splitWithDelimiters`.
 
-Tái sử dụng `Pattern` đặc biệt hữu ích khi regex phức tạp, được áp dụng thường xuyên hoặc nằm trong đường xử lý có throughput cao. Nó tránh chi phí compile lặp lại và giúp regex trở thành cấu hình rõ ràng của thành phần xử lý.
+Reusing `Pattern` is especially useful when the regex is complex, applied frequently, or located on a high-throughput processing path. It avoids repeated compilation cost and makes the regex an explicit part of the component's configuration.
 
-## 7. Pattern an toàn để chia sẻ, Matcher thì không
+## 7. Pattern is safe to share, Matcher is not
 
-`Pattern` mô tả biểu thức đã biên dịch. `Matcher` giữ trạng thái của một lần khớp cụ thể như vị trí hiện tại, nhóm khớp và kết quả lần tìm gần nhất.
+`Pattern` describes the compiled expression. `Matcher` holds the state of a specific match run, such as current position, matched groups, and the result of the latest search.
 
-- Một `Pattern` có thể được chia sẻ giữa nhiều thread.
-- Một `Matcher` không được thiết kế để nhiều thread cùng sử dụng đồng thời.
-- Mỗi lần gọi `pattern.matcher(input)` tạo matcher riêng cho input đó.
-- Các phương thức `split` và `splitWithDelimiters` thực hiện thao tác tách từ pattern, không yêu cầu ứng dụng chia sẻ matcher toàn cục.
+- A `Pattern` can be shared across multiple threads.
+- A `Matcher` is not designed for concurrent use by multiple threads.
+- Each call to `pattern.matcher(input)` creates a separate matcher for that input.
+- The `split` and `splitWithDelimiters` methods perform splitting directly from the pattern and do not require the application to share a global matcher.
 
-Ví dụ khi cần dùng matcher cho nhiều lần tìm:
+Example when a matcher is needed for repeated searches:
 
 ```java
 private static final Pattern ID_PATTERN =
@@ -221,11 +221,11 @@ boolean containsId(String input) {
 }
 ```
 
-Mỗi lần gọi `containsId` tạo một `Matcher` mới. Không lưu matcher trong field static rồi dùng lại giữa các request, vì trạng thái của lần tìm trước có thể ảnh hưởng lần tìm sau và không an toàn khi chạy đồng thời.
+Each call to `containsId` creates a new `Matcher`. Do not store a matcher in a static field and reuse it across requests, because state from a previous search can affect subsequent searches and is not safe under concurrency.
 
-## 8. Dùng String.splitWithDelimiters khi chỉ cần một lần tách
+## 8. Using String.splitWithDelimiters for a one-off split
 
-Java 21 cũng cung cấp `String.splitWithDelimiters(String regex, int limit)`. Đây là cách gọi thuận tiện khi không cần giữ một `Pattern` để tái sử dụng:
+Java 21 also provides `String.splitWithDelimiters(String regex, int limit)`. This is a convenient call when you do not need to keep a `Pattern` for reuse:
 
 ```java
 String input = "north|south|west";
@@ -235,13 +235,13 @@ System.out.println(Arrays.toString(parts));
 // [north, |, south, |, west]
 ```
 
-Khi regex được dùng nhiều lần, `Pattern` vẫn phù hợp hơn vì có thể compile một lần. `String.splitWithDelimiters` không thay đổi semantics của `limit`; nó là phương thức tiện ích trên `String` sử dụng regular expression.
+When a regex is used repeatedly, `Pattern` remains preferable because it can be compiled once. `String.splitWithDelimiters` does not change the semantics of `limit`; it is a convenience method on `String` that uses regular expressions.
 
-## 9. Delimiter literal và Pattern.quote
+## 9. Literal delimiters and Pattern.quote
 
-Đối số của `Pattern.compile` là regular expression, không phải chuỗi delimiter literal. Những ký tự như `.`, `|`, `*`, `+`, `?`, `(`, `)` và `[` có ý nghĩa đặc biệt trong regex.
+The argument to `Pattern.compile` is a regular expression, not a literal delimiter string. Characters such as `.`, `|`, `*`, `+`, `?`, `(`, `)`, and `[` have special meaning in regex.
 
-Nếu delimiter do người dùng hoặc cấu hình cung cấp và cần được hiểu như văn bản nguyên nghĩa, dùng `Pattern.quote`:
+If a delimiter is supplied by a user or configuration and must be treated as literal text, use `Pattern.quote`:
 
 ```java
 String delimiter = "||";
@@ -254,15 +254,15 @@ System.out.println(Arrays.toString(parts));
 // [left, ||, middle, ||, right]
 ```
 
-Không nối trực tiếp delimiter tùy ý vào regex. `Pattern.quote` tránh việc ký tự đặc biệt bị diễn giải thành toán tử regex và giúp xử lý đầu vào cấu hình an toàn hơn.
+Do not concatenate arbitrary delimiters directly into a regex. `Pattern.quote` prevents special characters from being interpreted as regex operators and makes handling configuration inputs safer.
 
-## 10. Unicode và lớp ký tự trong regular expression
+## 10. Unicode and character classes in regular expressions
 
-Chuỗi Java lưu dữ liệu dưới dạng UTF-16. Một ký tự Unicode ngoài Basic Multilingual Plane có thể chiếm hai `char` (một surrogate pair), còn một ký tự hiển thị có thể được tạo từ nhiều code point, ví dụ chữ cái kết hợp dấu.
+Java strings store data as UTF-16. A Unicode character outside the Basic Multilingual Plane can occupy two `char`s (a surrogate pair), while a display character can be formed from multiple code points, such as a base letter combined with a diacritic.
 
-Regex làm việc theo quy tắc Unicode của `Pattern`, nhưng các lớp ký tự viết tắt như `\s`, `\w` và `\d` cần được hiểu theo flag đang bật. Mặc định, các lớp predefined và POSIX có hành vi tương thích ASCII; nếu cần phân loại Unicode, có thể bật `UNICODE_CHARACTER_CLASS` bằng flag `(?U)` hoặc `Pattern.UNICODE_CHARACTER_CLASS`.
+Regex operates according to `Pattern`'s Unicode rules, but shorthand character classes such as `\s`, `\w`, and `\d` must be understood according to the active flags. By default, predefined and POSIX classes have ASCII-compatible behavior; if Unicode classification is needed, you can enable `UNICODE_CHARACTER_CLASS` using the embedded flag `(?U)` or `Pattern.UNICODE_CHARACTER_CLASS`.
 
-Ví dụ tách theo nhóm khoảng trắng Unicode:
+Example splitting on Unicode whitespace groups:
 
 ```java
 Pattern whitespace = Pattern.compile("(?U)\\s+");
@@ -272,9 +272,9 @@ String[] parts = whitespace.splitWithDelimiters(input, -1);
 System.out.println(Arrays.toString(parts));
 ```
 
-Trong ví dụ, `\u00A0` là non-breaking space và `\t` là tab. Flag `(?U)` làm `\s` nhận diện lớp khoảng trắng theo Unicode, phù hợp hơn khi xử lý văn bản có nhiều loại whitespace.
+In this example, `\u00A0` is a non-breaking space and `\t` is a tab. The `(?U)` flag makes `\s` recognize the Unicode whitespace class, which is more suitable when processing text containing diverse whitespace characters.
 
-Regex không tự chuẩn hóa Unicode. Hai chuỗi nhìn giống nhau có thể dùng cách mã hóa khác nhau, chẳng hạn một ký tự dựng sẵn hoặc một chữ cái cộng combining mark. Nếu nghiệp vụ yêu cầu so sánh hoặc tách theo dạng chuẩn Unicode, cân nhắc chuẩn hóa bằng `java.text.Normalizer` trước khi xử lý.
+Regex does not automatically normalize Unicode. Two visually identical strings can use different encodings, such as a precomposed character or a base letter plus a combining mark. If business logic requires matching or splitting by canonical Unicode form, consider normalizing with `java.text.Normalizer` before processing.
 
 ```java
 import java.text.Normalizer;
@@ -282,26 +282,26 @@ import java.text.Normalizer;
 String normalized = Normalizer.normalize(input, Normalizer.Form.NFC);
 ```
 
-Không nhầm code point với grapheme cluster: một ký tự mà người dùng nhìn thấy có thể gồm nhiều code point. Nếu yêu cầu là xử lý đơn vị ký tự hiển thị, cần một cách phân đoạn grapheme phù hợp thay vì giả định mỗi `char` hoặc mỗi code point là một ký tự hoàn chỉnh.
+Do not confuse code points with grapheme clusters: a user-perceived character can consist of multiple code points. If the requirement is to process display character units, use an appropriate grapheme segmentation approach rather than assuming every `char` or every code point is a complete character.
 
-## 11. Hiệu năng và an toàn khi dùng regex
+## 11. Performance and safety when using regex
 
-Tái sử dụng `Pattern` tránh compile lại regex, nhưng không làm mọi regex trở nên nhanh hoặc an toàn. Thời gian thực thi còn phụ thuộc cấu trúc biểu thức và kích thước input.
+Reusing `Pattern` avoids recompiling the regex, but it does not make every regex fast or safe. Execution time also depends on the structure of the expression and the size of the input.
 
-Một số nguyên tắc:
+Some guidelines:
 
-1. Compile regex cố định một lần và tái sử dụng `Pattern`.
-2. Dùng pattern đơn giản, rõ ràng; tránh các nhóm lặp lồng nhau có thể gây backtracking lớn.
-3. Nếu delimiter là literal, dùng `Pattern.quote` thay vì ghép chuỗi regex tùy tiện.
-4. Kiểm tra input lớn hoặc không đáng tin cậy; Java regex không cung cấp timeout tổng quát cho một lần match.
-5. `limit` giới hạn số lần áp dụng pattern, không giới hạn độ dài input và không phải cơ chế chống ReDoS.
-6. Đo hiệu năng với dữ liệu đại diện nếu regex nằm trên đường xử lý nóng.
+1. Compile fixed regexes once and reuse the `Pattern`.
+2. Use simple, clear patterns; avoid nested repetition groups that can cause heavy backtracking.
+3. If the delimiter is literal, use `Pattern.quote` instead of arbitrary regex string concatenation.
+4. Validate large or untrusted inputs; Java regex does not provide a general timeout for a single match.
+5. `limit` restricts the number of pattern applications; it does not limit input length and is not an anti-ReDoS mechanism.
+6. Benchmark with representative data if the regex lies on a hot path.
 
-Nếu cần tách định dạng dữ liệu có quy tắc escape, quote hoặc nested structure, hãy dùng parser chuyên dụng. Ví dụ CSV có dấu phẩy bên trong trường được quote không thể được phân tích đúng bằng cách split đơn giản theo dấu phẩy.
+If you need to split data formats that have escaping, quoting, or nested structures, use a dedicated parser. For instance, CSV with commas inside quoted fields cannot be parsed reliably by simply splitting on commas.
 
-## 12. Ví dụ tổng hợp: phân tích log nhưng vẫn giữ dấu phân cách
+## 12. Comprehensive example: parsing logs while keeping delimiters
 
-Giả sử log dùng dấu `|` để phân chia các trường và bước tiếp theo cần giữ lại separator để tái dựng hoặc đánh dấu vị trí:
+Suppose a log uses `|` to separate fields and the next processing step needs to keep the separators to reconstruct the line or mark positions:
 
 ```java
 import java.util.Arrays;
@@ -324,20 +324,20 @@ public final class LogTokenizer {
 }
 ```
 
-Kết quả giữ nguyên từng dấu `|` giữa các trường. `PIPE` được compile một lần và dùng lại cho mọi dòng log. Vì `Pattern` immutable, cùng tokenizer có thể được gọi từ nhiều thread mà không chia sẻ một `Matcher` mutable.
+The result preserves each `|` between fields. `PIPE` is compiled once and reused for all log lines. Because `Pattern` is immutable, the same tokenizer can be called from multiple threads without sharing a mutable `Matcher`.
 
-Ví dụ này chỉ minh họa việc giữ delimiter. Nếu cần parse log có escaping hoặc trường chứa chính ký tự `|`, hãy định nghĩa format có quoting/escaping và dùng parser tương ứng.
+This example only demonstrates preserving delimiters. If you need to parse logs with escaping or fields containing the `|` character itself, define a format with quoting/escaping and use an appropriate parser.
 
-## 13. Tổng kết
+## 13. Summary
 
-`Pattern.splitWithDelimiters` trong Java 21 tách chuỗi theo regular expression và giữ lại toàn bộ delimiter đã khớp xen giữa các phần văn bản. Tham số `limit` điều khiển số lần khớp; với limit dương, pattern được áp dụng tối đa `limit - 1` lần và mảng có tối đa `2 * limit - 1` phần tử. `limit = 0` bỏ chuỗi rỗng ở cuối, còn limit âm giữ chúng.
+`Pattern.splitWithDelimiters` in Java 21 splits a string by a regular expression and keeps all matched delimiters interleaved between text segments. The `limit` parameter controls the number of matches; with a positive `limit`, the pattern is applied at most `limit - 1` times and the array has at most `2 * limit - 1` elements. `limit = 0` discards trailing empty strings, while a negative `limit` preserves them.
 
-Để xử lý hiệu quả, hãy compile regex thành `Pattern` một lần rồi tái sử dụng. `Pattern` immutable và thread-safe; tạo `Matcher` riêng cho mỗi lần tìm hoặc xử lý trạng thái khớp. Với dữ liệu Unicode, chú ý lớp ký tự như `\s`, chuẩn hóa Unicode khi nghiệp vụ yêu cầu và không nhầm code point với ký tự hiển thị. Tái sử dụng pattern giúp tránh compile lặp lại, nhưng vẫn cần thiết kế regex an toàn và kiểm tra input thực tế.
+For efficient processing, compile the regex into a `Pattern` once and reuse it. `Pattern` is immutable and thread-safe; create a separate `Matcher` for each search or match-state operation. With Unicode data, pay attention to character classes like `\s`, apply Unicode normalization when business rules require it, and do not confuse code points with display characters. Reusing patterns avoids repeated compilation, though you still need safe regex design and validation on real inputs.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — Pattern.splitWithDelimiters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html#splitWithDelimiters(java.lang.CharSequence,int)) — semantics của delimiter, limit, trailing empty strings và zero-width match.
-- [Java SE 21 API — String.splitWithDelimiters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#splitWithDelimiters(java.lang.String,int)) — phương thức tiện ích trên String được bổ sung trong Java 21.
-- [Java SE 21 API — Pattern](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html) — compile, flags, Unicode character classes, Pattern immutability và thread safety.
-- [Java SE 21 API — Matcher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Matcher.html) — trạng thái match và lưu ý Matcher không thread-safe.
-- [Java SE 21 API — Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html) — chuẩn hóa chuỗi Unicode.
+- [Java SE 21 API — Pattern.splitWithDelimiters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html#splitWithDelimiters(java.lang.CharSequence,int)) — semantics of delimiters, limit, trailing empty strings, and zero-width matches.
+- [Java SE 21 API — String.splitWithDelimiters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#splitWithDelimiters(java.lang.String,int)) — convenience method on `String` added in Java 21.
+- [Java SE 21 API — Pattern](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html) — compilation, flags, Unicode character classes, `Pattern` immutability, and thread safety.
+- [Java SE 21 API — Matcher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Matcher.html) — match state and note that `Matcher` is not thread-safe.
+- [Java SE 21 API — Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html) — Unicode string normalization.

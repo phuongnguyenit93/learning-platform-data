@@ -1,104 +1,104 @@
-# Tra cứu hợp đồng API, mốc xuất hiện và tình trạng hỗ trợ
+# Looking Up API Contracts, Introduction Milestones, and Support Status
 
-## Mục tiêu
+## Objectives
 
-Khi sử dụng Java, chỉ biết tên class hoặc method là chưa đủ. Cần xác định API đó được công bố trong phiên bản nào, cam kết hành vi của nó là gì, có đang bị deprecated hay không, có phải preview/incubator/internal API không và phiên bản JDK chứa API đó còn được nhà cung cấp hỗ trợ hay không.
+When using Java, simply knowing the name of a class or method is not enough. You need to determine which version introduced the API, what its behavioral contract commits to, whether it is currently deprecated, whether it is a preview/incubator/internal API, and whether the JDK version containing that API is still supported by the vendor.
 
-Bài này hướng dẫn một quy trình tra cứu có thể lặp lại bằng tài liệu API chính thức, Javadoc, JEP và các công cụ JDK. Trọng tâm là phân biệt **hợp đồng API**, **lịch sử phiên bản của API** và **vòng đời hỗ trợ của bản JDK**. Ba thông tin này liên quan nhưng không thay thế cho nhau.
+This article walks through a repeatable lookup process using official API documentation, Javadoc, JEPs, and JDK tools. The focus is on separating the **API contract**, **API version history**, and **JDK release support lifecycle**. These three pieces of information are related, yet none replaces the others.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tìm đúng tài liệu API theo phiên bản Java mục tiêu.
-- Đọc hợp đồng của class, method, constructor và package.
-- Xác định mốc xuất hiện qua `@since` và lịch sử JEP.
-- Diễn giải `@Deprecated`, `since` và `forRemoval`.
-- Phân biệt API chuẩn, preview, incubator, internal và API đã bị loại bỏ.
-- Kiểm tra khả năng tương thích bằng `javac --release`, `jdeprscan` và `jdeps`.
-- Tra cứu chính xác tình trạng hỗ trợ của JDK theo nhà cung cấp.
+- Find the right API documentation for the target Java version.
+- Read the contract of a class, method, constructor, and package.
+- Identify when an API appeared via `@since` and JEP history.
+- Interpret `@Deprecated`, `since`, and `forRemoval`.
+- Distinguish standard, preview, incubator, internal, and removed APIs.
+- Verify compatibility using `javac --release`, `jdeprscan`, and `jdeps`.
+- Accurately look up JDK support status by vendor.
 
-## 1. Ba câu hỏi phải trả lời khi tra cứu một API
+## 1. Three Questions to Answer When Looking Up an API
 
-Khi gặp một API như `java.net.http.HttpClient`, hãy tách việc tra cứu thành ba câu hỏi.
+When encountering an API such as `java.net.http.HttpClient`, split the lookup into three questions.
 
-### 1.1. Hợp đồng API quy định điều gì?
+### 1.1. What Does the API Contract Specify?
 
-Hợp đồng API (API contract) là phần mô tả chính thức về cách chương trình được phép sử dụng API và hành vi mà API cam kết. Nó có thể bao gồm:
+An API contract is the official specification of how a program is permitted to use the API and the behavior the API commits to. It may include:
 
-- Tên class/interface, package, module và modifier.
-- Constructor, method, field, kiểu generic và kiểu trả về.
-- Ý nghĩa tham số, giá trị trả về và ngoại lệ được khai báo.
-- Điều kiện đầu vào, giới hạn và hành vi khi tham số không hợp lệ.
-- Quy tắc về null, thứ tự phần tử, khả năng sửa đổi và vòng đời đối tượng.
-- Hành vi đồng bộ/bất đồng bộ, blocking, thread-safety và trạng thái chia sẻ nếu tài liệu quy định.
-- Tác dụng phụ, quyền truy cập, bảo mật và các giới hạn vận hành.
+- Class/interface name, package, module, and modifiers.
+- Constructors, methods, fields, generic types, and return types.
+- Parameter meanings, return values, and declared exceptions.
+- Input preconditions, constraints, and behavior on invalid arguments.
+- Rules regarding null, element ordering, mutability, and object lifecycle.
+- Synchronous/asynchronous behavior, blocking, thread-safety, and shared state if specified by documentation.
+- Side effects, access permissions, security, and operational limits.
 
-Ví dụ, chỉ biết `List.of(...)` tạo một List là chưa đủ. Hợp đồng còn quy định danh sách trả về không thể sửa đổi và không chấp nhận phần tử null. Nếu code cố gọi `add` hoặc truyền null, chương trình sẽ gặp hành vi đã được API tài liệu hóa, không phải một chi tiết tùy ý của implementation.
+For example, knowing only that `List.of(...)` creates a `List` is insufficient. The contract also specifies that the returned list is unmodifiable and does not accept `null` elements. If code tries to call `add` or pass `null`, the program will encounter behavior already documented by the API, not an arbitrary implementation detail.
 
-Không suy luận hợp đồng từ tên method, cách implementation đang chạy trên một JDK cụ thể hoặc một bài viết không chính thức. Tài liệu API của đúng phiên bản là nguồn chính để xác định cam kết công khai.
+Do not infer a contract from a method name, how an implementation happens to behave on one specific JDK, or an unofficial article. The API documentation for the exact target version is the primary source for determining public guarantees.
 
-### 1.2. API xuất hiện từ phiên bản nào?
+### 1.2. Which Version Introduced the API?
 
-Mốc xuất hiện thường được ghi bằng Javadoc tag `@since`. Trong trang Javadoc đã sinh, thông tin này thường hiển thị dưới mục **Since**.
+The introduction milestone is usually recorded with the `@since` Javadoc tag. In generated Javadoc pages, this information typically appears under the **Since** section.
 
-Ví dụ:
+Examples:
 
-- `java.util.List.of` được giới thiệu trong Java 9.
-- `java.net.http.HttpClient` là API chuẩn từ Java 11.
-- Một API của thư viện bên thứ ba có thể dùng số phiên bản riêng, không nhất thiết trùng số phiên bản JDK.
+- `java.util.List.of` was introduced in Java 9.
+- `java.net.http.HttpClient` became a standard API in Java 11.
+- A third-party library API may use its own version numbering that does not match JDK version numbers.
 
-Mốc `@since` cho biết API được tài liệu hóa từ phiên bản nào. Nó không tự cho biết API có còn được hỗ trợ, có bị deprecated hay có được nhà cung cấp duy trì hay không.
+The `@since` milestone states which version documented the API. It does not by itself tell you whether the API is still supported, deprecated, or maintained by a vendor.
 
-### 1.3. API và JDK hiện có tình trạng hỗ trợ nào?
+### 1.3. What Support Status Do the API and JDK Currently Have?
 
-Phải xác định riêng:
+You must determine separately:
 
-- API đang là API chuẩn, deprecated, preview, incubator, internal hay đã bị loại bỏ?
-- Bản JDK đang dùng thuộc dòng phát hành nào và nhà cung cấp nào?
-- Nhà cung cấp còn cập nhật bảo mật, sửa lỗi và hỗ trợ kỹ thuật cho bản JDK đó đến khi nào?
-- Ứng dụng có phụ thuộc vào API chỉ tồn tại trong một JDK hoặc một bản phân phối cụ thể không?
+- Is the API standard, deprecated, preview, incubator, internal, or removed?
+- Which release line and vendor does the JDK in use belong to?
+- Until when does the vendor provide security updates, bug fixes, and technical support for that JDK release?
+- Does the application depend on an API that exists only in a specific JDK or distribution?
 
-Một API có thể vẫn là API chuẩn dù phiên bản JDK cũ chứa nó đã hết thời hạn hỗ trợ. Ngược lại, một JDK còn được nhà cung cấp hỗ trợ không làm cho API internal hoặc incubator tự trở thành API ổn định.
+An API can remain a standard API even if the old JDK version that introduced it has reached end-of-support. Conversely, a vendor-supported JDK does not make an internal or incubator API stable.
 
-## 2. Tìm đúng tài liệu API chính thức
+## 2. Finding the Right Official API Documentation
 
-### 2.1. Chọn đúng phiên bản tài liệu
+### 2.1. Selecting the Right Documentation Version
 
-Javadoc của Java SE được phát hành theo từng phiên bản. Khi kiểm tra tương thích, hãy mở tài liệu của **phiên bản mục tiêu**, không chỉ mở trang mới nhất.
+Java SE Javadoc is published per version. When checking compatibility, open the documentation of the **target version**, not only the latest page.
 
-Ví dụ:
+Examples:
 
-| Mục đích | Tài liệu nên dùng |
+| Purpose | Documentation to Use |
 |---|---|
-| Kiểm tra ứng dụng phải chạy trên Java 17 | Java SE 17 API Specification |
-| Kiểm tra ứng dụng phải chạy trên Java 21 | Java SE 21 API Specification |
-| Xem API mới nhất của nền tảng Java SE 26 | Java SE 26 API Specification |
-| Xem module và package thuộc JDK | Trang module/package trong Javadoc của đúng bản JDK |
+| Verify application must run on Java 17 | Java SE 17 API Specification |
+| Verify application must run on Java 21 | Java SE 21 API Specification |
+| View latest APIs of the Java SE 26 platform | Java SE 26 API Specification |
+| Inspect JDK modules and packages | Module/package pages in the Javadoc of that exact JDK |
 
-Trang API tổng thể của Java SE 26:
+Java SE 26 top-level API page:
 
 https://docs.oracle.com/en/java/javase/26/docs/api/
 
-Các bản tài liệu khác có cùng cấu trúc URL theo số phiên bản, ví dụ:
+Other documentation releases share the same URL structure by version number, for example:
 
 - https://docs.oracle.com/en/java/javase/17/docs/api/
 - https://docs.oracle.com/en/java/javase/21/docs/api/
 - https://docs.oracle.com/en/java/javase/25/docs/api/
 
-Nếu ứng dụng phải tương thích Java 17, việc một method xuất hiện trong tài liệu Java 26 không có nghĩa ứng dụng có thể gọi method đó khi chạy trên Java 17.
+If the application must be compatible with Java 17, a method appearing in Java 26 documentation does not mean the application can call that method when running on Java 17.
 
-### 2.2. Tìm từ package đến method
+### 2.2. Navigating from Package to Method
 
-Một quy trình tra cứu thực tế:
+A practical lookup workflow:
 
-1. Tìm tên đầy đủ của class/interface, ví dụ `java.net.http.HttpClient`.
-2. Mở trang API của class trong đúng phiên bản JDK.
-3. Xác định module và package chứa class.
-4. Đọc phần mô tả tổng quan trước khi xem từng method.
-5. Tìm method cần dùng trong phần Method Summary và Method Details.
-6. Kiểm tra tham số, kết quả, ngoại lệ, ghi chú và mốc Since.
-7. Đọc phần See Also, superclass/interface và các API liên quan.
+1. Find the fully qualified name of the class/interface, e.g., `java.net.http.HttpClient`.
+2. Open the class's API page in the exact target JDK version.
+3. Identify the module and package containing the class.
+4. Read the overview description before inspecting individual methods.
+5. Locate the target method in the Method Summary and Method Details sections.
+6. Check parameters, return values, exceptions, notes, and the Since entry.
+7. Read See Also, superclasses/interfaces, and related APIs.
 
-Với Java modular, cần chú ý cả module sở hữu package. Ví dụ `java.net.http` là module chứa package `java.net.http`; khi viết named module, ứng dụng cần khai báo dependency thích hợp:
+With modular Java, pay attention to the module owning the package as well. For instance, `java.net.http` is the module containing the `java.net.http` package; when writing a named module, the application must declare the appropriate dependency:
 
 ~~~java
 module com.example.client {
@@ -106,27 +106,27 @@ module com.example.client {
 }
 ~~~
 
-Tên package và tên module có thể giống hoặc khác nhau. Đừng suy ra tên module chỉ từ package.
+Package names and module names may be identical or different. Do not infer a module name solely from a package name.
 
-### 2.3. Đọc Method Details thay vì chỉ nhìn Method Summary
+### 2.3. Reading Method Details Instead of Only Method Summary
 
-Method Summary hữu ích để tìm nhanh tên và chữ ký. Method Details mới cung cấp phần giải thích hành vi quan trọng.
+Method Summary is useful for quickly finding names and signatures. Method Details is where critical behavioral explanations are provided.
 
-Ví dụ khi đọc một method gửi HTTP request, cần kiểm tra:
+For instance, when reading an HTTP request-sending method, verify:
 
-- Request phải được tạo như thế nào?
-- Method có blocking hay trả về một `CompletableFuture`?
-- Những trạng thái lỗi nào được biểu diễn bằng exception?
-- Response body được xử lý theo kiểu nào?
-- Có yêu cầu về executor, timeout hoặc client lifecycle không?
+- How must the request be constructed?
+- Does the method block or return a `CompletableFuture`?
+- Which error states are represented by exceptions?
+- How is the response body handled by type?
+- Are there requirements on executor, timeout, or client lifecycle?
 
-Nếu Javadoc ghi rõ một điều kiện, hãy xem đó là phần hợp đồng. Nếu tài liệu không nói đến một hành vi, không tự biến hành vi quan sát được trên một implementation thành cam kết chung.
+If Javadoc explicitly states a condition, treat it as part of the contract. If documentation does not mention a behavior, do not turn behavior observed on one implementation into a general guarantee.
 
-## 3. Xác định mốc xuất hiện bằng `@since`
+## 3. Determining Introduction Milestones via `@since`
 
-### 3.1. Javadoc tag `@since`
+### 3.1. The `@since` Javadoc Tag
 
-`@since` là Javadoc tag mô tả phiên bản mà API hoặc phần tử tài liệu được đưa vào. Ví dụ:
+`@since` is a Javadoc tag describing the version in which an API or documented element was introduced. Example:
 
 ~~~java
 /**
@@ -139,71 +139,71 @@ static <E> List<E> of(E e1, E e2) {
 }
 ~~~
 
-Đây là ví dụ minh họa cách ghi Javadoc; không phải mã nguồn triển khai thật của JDK.
+This is an illustrative example of Javadoc syntax, not actual JDK implementation source code.
 
-Trong Javadoc được sinh, tag này thường tạo mục **Since**. Hãy kiểm tra ở cấp phần tử cụ thể vì một class có thể đã tồn tại từ lâu nhưng một method overload hoặc constant mới được bổ sung ở phiên bản sau.
+In generated Javadoc, this tag usually produces a **Since** section. Check at the specific member level because a class may have existed for a long time while a new method overload or constant was added in a later version.
 
-Không chỉ xem `@since` ở class. Cần tra đúng constructor, method, field hoặc nested type đang sử dụng.
+Do not inspect `@since` only on the class. Look up the exact constructor, method, field, or nested type being used.
 
-### 3.2. Không nhầm `@since` với phiên bản đang được hỗ trợ
+### 3.2. Do Not Confuse `@since` with Supported Version
 
-Ví dụ, nếu method có `@since 9`, điều đó có nghĩa method đã xuất hiện từ Java 9. Nó không có nghĩa:
+For example, if a method has `@since 9`, it means the method has existed since Java 9. It does not mean:
 
-- Java 9 vẫn còn được hỗ trợ.
-- Method chỉ chạy trên Java 9.
-- Method đã bị deprecated.
-- Method chắc chắn còn tồn tại trong mọi JDK tương lai.
-- Mọi nhà cung cấp đều hỗ trợ cùng một thời hạn.
+- Java 9 is still supported.
+- The method runs only on Java 9.
+- The method has been deprecated.
+- The method is guaranteed to exist in every future JDK.
+- Every vendor supports it for the same duration.
 
-Một method từ Java 9 có thể tiếp tục là API chuẩn trên Java 26. Mốc xuất hiện và tình trạng hiện tại phải được tra ở hai nơi khác nhau.
+A method from Java 9 can continue to be a standard API on Java 26. Introduction milestones and current status must be looked up in two separate places.
 
-### 3.3. Khi thiếu `@since`
+### 3.3. When `@since` Is Missing
 
-Một số API hoặc thư viện không ghi đầy đủ tag `@since`. Khi đó:
+Some APIs or libraries omit complete `@since` tags. In such cases:
 
-- Kiểm tra tài liệu phát hành của thư viện hoặc JDK.
-- Kiểm tra release notes và lịch sử thay đổi chính thức.
-- Tìm JEP nếu thay đổi thuộc một tính năng được đặc tả qua JEP.
-- So sánh Javadoc của các phiên bản liền kề.
-- Kiểm tra source tag hoặc lịch sử repository chính thức nếu dự án công khai mã nguồn.
+- Check the library's or JDK's release documentation.
+- Check official release notes and changelogs.
+- Search for a JEP if the change belongs to a JEP-specified feature.
+- Compare Javadoc across adjacent versions.
+- Check source tags or official repository history if the project's source is public.
 
-Không tự gán mốc phiên bản dựa trên ngày của một bài blog hoặc ngày phát hành của một artifact có tên tương tự.
+Do not assign a version milestone based on the date of a blog post or the release date of a similarly named artifact.
 
-## 4. Dùng JEP và release notes để hiểu lịch sử API
+## 4. Using JEPs and Release Notes to Understand API History
 
-JEP (JDK Enhancement Proposal) mô tả đề xuất, mục tiêu, phạm vi và tiến trình của một thay đổi trong JDK. JEP hữu ích để tìm hiểu vì sao API xuất hiện, thay đổi qua các bản preview/incubator như thế nào và quyết định chuẩn hóa được thực hiện ở đâu.
+A JEP (JDK Enhancement Proposal) describes the proposal, goals, scope, and progression of a change in the JDK. JEPs are helpful for understanding why an API appeared, how it evolved across preview/incubator releases, and where standardization occurred.
 
-Tuy nhiên, JEP không thay thế hợp đồng API. Khi code dựa vào một method cụ thể, vẫn phải đọc Javadoc của method trong phiên bản Java mục tiêu.
+However, a JEP does not replace the API contract. When code relies on a specific method, you must still read the method's Javadoc in the target Java version.
 
-### Ví dụ: HTTP Client
+### Example: HTTP Client
 
-HTTP Client là ví dụ tốt về một tính năng trải qua giai đoạn incubator trước khi trở thành API chuẩn:
+HTTP Client is a good example of a feature that went through an incubator stage before becoming a standard API:
 
-| Mốc | Tình trạng | Ý nghĩa |
+| Milestone | Status | Meaning |
 |---|---|---|
-| Java 9 | Incubator, module `jdk.incubator.httpclient` | API thử nghiệm được cung cấp để thu thập phản hồi và tiếp tục hoàn thiện |
-| Java 10 | Tiếp tục incubator | API vẫn có thể thay đổi trước khi chuẩn hóa |
-| Java 11 | API chuẩn trong module `java.net.http` | HTTP Client được chuẩn hóa thành API Java SE |
+| Java 9 | Incubator, module `jdk.incubator.httpclient` | Experimental API provided to gather feedback and continue refinement |
+| Java 10 | Continued incubator | API could still change prior to standardization |
+| Java 11 | Standard API in module `java.net.http` | HTTP Client standardized into a Java SE API |
 
-Các tài liệu lịch sử chính:
+Primary historical documents:
 
 - JEP 110 — HTTP/2 Client (Incubator): https://openjdk.org/jeps/110
 - JEP 321 — HTTP Client (Standard): https://openjdk.org/jeps/321
 
-Khi tra cứu một API lịch sử, đừng chỉ tìm tên class. Hãy tìm cả module/package của từng giai đoạn. Tên package và module có thể thay đổi khi API chuyển từ incubator sang chuẩn hóa.
+When researching a historical API, do not search only for the class name. Search for the module/package at each stage as well. Package and module names can change when an API transitions from incubator to standard.
 
-Với ứng dụng mới, hãy dùng API chuẩn hiện hành `java.net.http.HttpClient` và tài liệu của Java SE mục tiêu. Chỉ đọc API incubator cũ khi cần duy trì hoặc di trú một ứng dụng Java 9/10 đã tồn tại.
+For new applications, use the current standard API `java.net.http.HttpClient` and the target Java SE documentation. Only read legacy incubator APIs when maintaining or migrating an existing Java 9/10 application.
 
-## 5. Diễn giải trạng thái deprecated
+## 5. Interpreting Deprecation Status
 
-### 5.1. Javadoc `@deprecated` và annotation `@Deprecated`
+### 5.1. Javadoc `@deprecated` and `@Deprecated` Annotation
 
-Hai dạng này có liên quan nhưng vai trò khác nhau:
+These two forms are related but serve different roles:
 
-- Javadoc tag `@deprecated` nằm trong comment và giải thích vì sao API không còn được khuyến nghị, đồng thời chỉ ra lựa chọn thay thế nếu có.
-- Annotation `@Deprecated` gắn vào declaration để compiler, IDE và công cụ phân tích có thể nhận biết API deprecated.
+- The Javadoc `@deprecated` tag sits inside the comment and explains why the API is no longer recommended, while pointing out alternatives if available.
+- The `@Deprecated` annotation attaches to the declaration so compilers, IDEs, and analysis tools can detect deprecated APIs.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
@@ -217,13 +217,13 @@ public void oldOperation() {
 }
 ~~~
 
-Đây là ví dụ minh họa trong code do ứng dụng định nghĩa.
+This is an illustrative example in application-defined code.
 
-### 5.2. Thuộc tính `since`
+### 5.2. The `since` Attribute
 
-Từ Java 9, annotation `@Deprecated` có thuộc tính `since` để ghi phiên bản mà API được đánh dấu deprecated.
+Starting in Java 9, the `@Deprecated` annotation has a `since` attribute to record the version in which the API was marked deprecated.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Deprecated(since = "9")
@@ -231,11 +231,11 @@ public void oldOperation() {
 }
 ~~~
 
-Giá trị `since` là metadata về mốc deprecated, không phải ngày kết thúc hỗ trợ và cũng không phải mốc API lần đầu xuất hiện.
+The `since` value is metadata about the deprecation milestone, not an end-of-support date and not the milestone when the API first appeared.
 
-### 5.3. Thuộc tính `forRemoval`
+### 5.3. The `forRemoval` Attribute
 
-`forRemoval` cho biết API được dự kiến loại bỏ trong một bản phát hành tương lai:
+`forRemoval` indicates whether the API is slated for removal in a future release:
 
 ~~~java
 @Deprecated(since = "21", forRemoval = true)
@@ -243,18 +243,18 @@ public void oldOperation() {
 }
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `forRemoval = false`: API đã deprecated nhưng không được đánh dấu rõ là dự kiến loại bỏ.
-- `forRemoval = true`: API được đánh dấu là dự kiến loại bỏ trong tương lai.
-- `forRemoval = true` không chỉ định chính xác phiên bản sẽ xóa API.
-- Deprecated không đồng nghĩa với removed. API vẫn có thể tồn tại và chạy trong nhiều phiên bản sau khi bị deprecated.
+- `forRemoval = false`: The API is deprecated but not explicitly marked as scheduled for removal.
+- `forRemoval = true`: The API is marked as scheduled for removal in the future.
+- `forRemoval = true` does not specify the exact version in which the API will be deleted.
+- Deprecated does not mean removed. An API may continue to exist and run across many versions after being deprecated.
 
-Khi gặp API deprecated, hãy đọc phần `@deprecated` trong Javadoc để biết lý do và cách di trú. Đừng chỉ bỏ warning bằng `@SuppressWarnings("deprecation")` mà không đánh giá rủi ro.
+When encountering a deprecated API, read the `@deprecated` section in Javadoc to understand the reason and migration path. Do not simply silence warnings with `@SuppressWarnings("deprecation")` without evaluating the risk.
 
-### 5.4. Kiểm tra bằng reflection
+### 5.4. Inspecting via Reflection
 
-Annotation `Deprecated` có thể được đọc ở runtime:
+The `Deprecated` annotation can be read at runtime:
 
 ~~~java
 Deprecated info =
@@ -267,262 +267,262 @@ if (info != null) {
 }
 ~~~
 
-Đoạn mã minh họa cách đọc metadata của một method. Nếu method không được gắn annotation, kết quả là null. Reflection chỉ đọc metadata; nó không cho biết ngày loại bỏ thực tế hoặc thời hạn hỗ trợ của JDK.
+This snippet illustrates reading metadata from a method. If the method does not have the annotation attached, the result is `null`. Reflection only reads metadata; it does not tell you the actual removal date or the JDK's support duration.
 
-## 6. Phân biệt API chuẩn, preview, incubator và internal
+## 6. Distinguishing Standard, Preview, Incubator, and Internal APIs
 
-Các trạng thái này ảnh hưởng trực tiếp đến độ ổn định của hợp đồng mà ứng dụng có thể dựa vào.
+These statuses directly affect the stability of the contract an application can rely on.
 
-| Trạng thái | Ý nghĩa | Cách sử dụng |
+| Status | Meaning | How to Use |
 |---|---|---|
-| Standard API | API công khai thuộc Java SE hoặc một API được JDK công bố ổn định | Có thể dựa vào hợp đồng và quy tắc tương thích đã công bố |
-| Preview feature | Tính năng được phát hành để thử nghiệm, có thể thay đổi hoặc bị loại bỏ | Phải bật preview đúng phiên bản và đánh giá rủi ro trước khi dùng |
-| Incubator API/module | API đang được thử nghiệm trong module incubator | Chỉ dùng khi chấp nhận khả năng thay đổi và di trú |
-| Internal API | API nội bộ của implementation JDK | Tránh phụ thuộc; không có cam kết ổn định như API công khai |
-| Deprecated API | API không còn được khuyến nghị | Lập kế hoạch thay thế; kiểm tra `forRemoval` và hướng dẫn di trú |
-| Removed API | API đã bị loại bỏ khỏi phiên bản đang tra cứu | Không thể biên dịch/chạy dựa vào API đó trên phiên bản này |
+| Standard API | Public API belonging to Java SE or an API published as stable by the JDK | Can rely on published contracts and compatibility rules |
+| Preview feature | Feature released for evaluation, subject to change or removal | Must enable preview for the exact version and evaluate risks before use |
+| Incubator API/module | API under experimentation in an incubator module | Use only when accepting potential changes and migration |
+| Internal API | Internal API of the JDK implementation | Avoid depending on it; lacks stability guarantees of public APIs |
+| Deprecated API | API no longer recommended | Plan replacement; check `forRemoval` and migration guidance |
+| Removed API | API removed from the release being inspected | Cannot compile/run against that API on this version |
 
 ### Preview
 
-Preview feature được phát hành để người dùng thử nghiệm trước khi quyết định hoàn thiện. Tài liệu Javadoc hoặc tài liệu tính năng sẽ đánh dấu trạng thái preview.
+Preview features are released for users to try before deciding on finalization. Javadoc or feature documentation marks the preview status.
 
-Khi biên dịch và chạy code dùng preview, phải bật `--enable-preview` cho đúng bản phát hành hỗ trợ tính năng đó. Không nên giả định code preview của một bản Java sẽ tự động hoạt động trên bản kế tiếp.
+When compiling and running code using preview features, `--enable-preview` must be enabled for the exact release supporting that feature. Do not assume preview code from one Java release will automatically work on the next release.
 
-Ví dụ dạng lệnh tổng quát:
+General command pattern:
 
 ~~~bash
 javac --release 26 --enable-preview -d out src/Main.java
 java --enable-preview -cp out Main
 ~~~
 
-Chỉ dùng lệnh này khi code thực sự dùng preview feature của đúng JDK 26. Ví dụ trên minh họa cấu trúc lệnh, không khẳng định một API cụ thể là preview trong Java 26.
+Use these commands only when the code actually uses a preview feature of JDK 26. The example above illustrates command structure and does not claim a specific API is preview in Java 26.
 
 ### Incubator
 
-Incubator API thường được đóng gói trong module có tên thể hiện trạng thái thử nghiệm, ví dụ `jdk.incubator.*`. Ứng dụng cần đưa module đó vào cấu hình khi biên dịch/chạy, thường bằng `--add-modules`.
+Incubator APIs are usually packaged in modules whose names indicate experimental status, such as `jdk.incubator.*`. Applications must include that module in compile/run configurations, typically with `--add-modules`.
 
-Incubator có thể đổi package, chữ ký hoặc bị loại bỏ. Khi API được chuẩn hóa, hãy tra lại tên module/package và hợp đồng mới thay vì giữ nguyên code cũ.
+Incubators can change packages, signatures, or be removed. When an API is standardized, look up the new module/package name and new contract rather than keeping legacy code unchanged.
 
 ### Internal API
 
-Các package như `sun.*` hoặc `jdk.internal.*` thường thuộc implementation nội bộ của JDK. Chúng có thể bị đóng gói, thay đổi hoặc loại bỏ mà không tuân theo cam kết tương thích của API Java SE.
+Packages such as `sun.*` or `jdk.internal.*` typically belong to internal JDK implementations. They can be encapsulated, modified, or removed without following Java SE API compatibility commitments.
 
-Không xem việc một class internal đang public hoặc có thể import được là bằng chứng nó được hỗ trợ. Dùng API công khai tương ứng nếu có.
+Do not treat the fact that an internal class is `public` or importable as proof that it is supported. Use the corresponding public API if available.
 
-## 7. Kiểm tra API có tồn tại và tương thích với phiên bản mục tiêu
+## 7. Checking API Availability and Target Compatibility
 
-### 7.1. Dùng `javac --release`
+### 7.1. Using `javac --release`
 
-Khi code cần chạy trên Java 17, biên dịch bằng:
+When code must run on Java 17, compile with:
 
 ~~~bash
 javac --release 17 -d out src/Main.java
 ~~~
 
-`--release N` yêu cầu compiler kiểm tra theo ngôn ngữ, class-file target và tập API nền tảng công khai của release N. Đây là cách thực tế để phát hiện code vô tình gọi API chỉ xuất hiện ở phiên bản mới hơn.
+`--release N` instructs the compiler to check against the language rules, class-file target, and public platform API set of release `N`. This is a practical way to catch code that accidentally calls an API introduced only in a newer version.
 
-Ví dụ, `List.of` có từ Java 9 nên phù hợp với `--release 9` trở lên. `HttpClient` chuẩn có từ Java 11 nên không thể dùng khi biên dịch với `--release 9`.
+For example, `List.of` has existed since Java 9, so it fits `--release 9` and later. Standard `HttpClient` has existed since Java 11, so it cannot be used when compiling with `--release 9`.
 
-Không nên thay `--release` bằng cách chỉ đặt `-source` và `-target` khi cần kiểm tra API nền tảng. Hai tùy chọn đó không cung cấp cùng một kiểm tra API theo release.
+Do not substitute `--release` with setting only `-source` and `-target` when platform API checking is needed. Those two options do not provide the same per-release API verification.
 
-### 7.2. Dùng `jdeprscan`
+### 7.2. Using `jdeprscan`
 
-`jdeprscan` là công cụ JDK để quét class/JAR nhằm phát hiện việc sử dụng các API đã deprecated trong JDK.
+`jdeprscan` is a JDK tool that scans classes/JARs to detect usage of JDK APIs that have been deprecated.
 
-Ví dụ:
+Example:
 
 ~~~bash
 jdeprscan --release 17 app.jar
 ~~~
 
-Công cụ này giúp tìm các dependency đã deprecated trong phạm vi release được chọn. Kết quả có thể cần đối chiếu với source code và tài liệu migration để chọn API thay thế phù hợp.
+This tool helps locate deprecated dependencies within the scope of the selected release. Results may need to be cross-referenced with source code and migration documentation to choose an appropriate replacement API.
 
-### 7.3. Dùng `jdeps`
+### 7.3. Using `jdeps`
 
-`jdeps` phân tích dependency của class hoặc JAR. Tùy chọn `--jdk-internals` giúp phát hiện dependency vào API nội bộ JDK:
+`jdeps` analyzes class or JAR dependencies. The `--jdk-internals` option helps detect dependencies on internal JDK APIs:
 
 ~~~bash
 jdeps --jdk-internals app.jar
 ~~~
 
-Đây là bước hữu ích trước khi nâng cấp JDK. Nếu ứng dụng phụ thuộc vào internal API, hãy tìm API công khai thay thế và kiểm tra hướng dẫn di trú.
+This is a useful step before upgrading a JDK. If an application depends on internal APIs, find public replacement APIs and review migration guides.
 
-### 7.4. Dùng `javap`
+### 7.4. Using `javap`
 
-`javap` hiển thị chữ ký bytecode của class:
+`javap` displays the bytecode signatures of a class:
 
 ~~~bash
 javap -public java.util.List
 ~~~
 
-Nó hữu ích để kiểm tra signature và modifier trong một JDK cụ thể. Tuy nhiên, `javap` không thay thế Javadoc: nó không cung cấp đầy đủ precondition, postcondition, ví dụ, ngoại lệ và hợp đồng hành vi.
+It is useful for inspecting signatures and modifiers in a specific JDK. However, `javap` does not replace Javadoc: it does not provide complete preconditions, postconditions, examples, exceptions, or behavioral contracts.
 
-### 7.5. Dùng module descriptor
+### 7.5. Using Module Descriptors
 
-Với ứng dụng modular, kiểm tra module sở hữu API:
+For modular applications, check which module owns an API:
 
 ~~~bash
 jar --describe-module --file library.jar
 ~~~
 
-Hoặc xem các module hệ thống có sẵn:
+Or view available system modules:
 
 ~~~bash
 java --list-modules
 ~~~
 
-Những lệnh này giúp xác nhận module name và cấu trúc module. Chúng không tự chứng minh một API đang được nhà cung cấp duy trì.
+These commands confirm module names and module structure. They do not by themselves prove an API is actively maintained by a vendor.
 
-## 8. Phân biệt hỗ trợ API với hỗ trợ phiên bản JDK
+## 8. Distinguishing API Support from JDK Version Support
 
-Đây là phần dễ nhầm nhất khi lập kế hoạch nâng cấp.
+This is the easiest part to confuse when planning upgrades.
 
-### 8.1. Vòng đời của API
+### 8.1. API Lifecycle
 
-API có thể được phân loại theo tình trạng công bố:
+An API can be classified by its published status:
 
-- Standard và đang được duy trì theo hợp đồng công khai.
-- Deprecated nhưng chưa bị loại bỏ.
-- Deprecated và được đánh dấu `forRemoval`.
-- Preview hoặc incubator.
-- Internal hoặc implementation-specific.
-- Đã bị loại bỏ trong release đang xem xét.
+- Standard and maintained under a public contract.
+- Deprecated but not yet removed.
+- Deprecated and marked `forRemoval`.
+- Preview or incubator.
+- Internal or implementation-specific.
+- Removed in the release under review.
 
-Tình trạng phải được kiểm tra theo đúng phiên bản Java và tài liệu chính thức. Một API có thể vẫn xuất hiện trong bản JDK mới dù đã deprecated từ nhiều năm trước.
+Status must be checked against the exact Java version and official documentation. An API may still appear in a newer JDK release even though it was deprecated years earlier.
 
-### 8.2. Vòng đời hỗ trợ của JDK
+### 8.2. JDK Support Lifecycle
 
-JDK là một bản phân phối phần mềm có vòng đời hỗ trợ riêng. Thời gian hỗ trợ có thể khác nhau theo:
+A JDK is a software distribution with its own support lifecycle. Support timelines can vary by:
 
-- Nhà cung cấp/bản phân phối (Oracle JDK, Eclipse Temurin, Amazon Corretto, Azul Zulu, Red Hat build of OpenJDK, v.v.).
-- Phiên bản JDK và mô hình phát hành.
-- Gói dịch vụ miễn phí/thương mại.
-- Chính sách cập nhật bảo mật, sửa lỗi và hỗ trợ kỹ thuật.
-- Hệ điều hành, kiến trúc và môi trường triển khai.
+- Vendor/distribution (Oracle JDK, Eclipse Temurin, Amazon Corretto, Azul Zulu, Red Hat build of OpenJDK, etc.).
+- JDK version and release model.
+- Free vs. commercial service tiers.
+- Policies for security updates, bug fixes, and technical support.
+- Operating system, architecture, and deployment environment.
 
-Vì vậy, không có một ngày hết hỗ trợ duy nhất áp dụng cho mọi bản phân phối Java.
+Therefore, there is no single end-of-support date that applies to every Java distribution.
 
-Để tra cứu, hãy ghi rõ vendor và version, sau đó mở support roadmap hoặc lifecycle policy của chính vendor đó. Ví dụ Oracle Java SE Support Roadmap là chính sách của Oracle:
+To look this up, record the exact vendor and version, then open that vendor's support roadmap or lifecycle policy. For example, the Oracle Java SE Support Roadmap is Oracle's policy:
 
 https://www.oracle.com/java/technologies/java-se-support-roadmap.html
 
-Nếu đang chạy Temurin, Corretto hoặc một bản phân phối khác, hãy tra chính sách của nhà cung cấp tương ứng. Không lấy thời hạn của Oracle JDK để kết luận thời hạn hỗ trợ của một bản phân phối khác.
+If running Temurin, Corretto, or another distribution, look up the corresponding vendor's policy. Do not use Oracle JDK timelines to conclude the support period of a different distribution.
 
-### 8.3. LTS không phải trạng thái của từng API
+### 8.3. LTS Is Not the Status of Each Individual API
 
-LTS (Long-Term Support) mô tả chiến lược hỗ trợ của một dòng phát hành JDK theo chính sách của nhà cung cấp. Nó không có nghĩa:
+LTS (Long-Term Support) describes a vendor's support strategy for a JDK release line. It does not mean:
 
-- Mọi API trong bản LTS đều được đảm bảo tồn tại mãi mãi.
-- API deprecated trở lại thành API được khuyến nghị.
-- Mọi nhà cung cấp đều có cùng thời hạn hỗ trợ.
-- Ứng dụng không cần kiểm tra tương thích khi nâng cấp.
+- Every API in an LTS release is guaranteed to exist forever.
+- Deprecated APIs become recommended again.
+- Every vendor shares the same support duration.
+- Applications do not need compatibility testing when upgrading.
 
-API lifecycle và JDK support lifecycle phải được ghi thành hai dòng riêng trong báo cáo kỹ thuật.
+API lifecycle and JDK support lifecycle must be recorded as two separate lines in technical reports.
 
-## 9. Quy trình tra cứu mẫu
+## 9. Sample Lookup Workflow
 
-Giả sử một dự án cần dùng `HttpClient` và phải chạy trên Java 17.
+Suppose a project needs to use `HttpClient` and must run on Java 17.
 
-### Bước 1: Xác định API
+### Step 1: Identify the API
 
-Tên đầy đủ: `java.net.http.HttpClient`.
+Fully qualified name: `java.net.http.HttpClient`.
 
 Module: `java.net.http`.
 
 Package: `java.net.http`.
 
-### Bước 2: Mở Javadoc đúng release
+### Step 2: Open Javadoc for the Right Release
 
-Mở Java SE 17 API Specification và tìm class `HttpClient`. Đọc class description, method details và mục Since.
+Open the Java SE 17 API Specification and locate the `HttpClient` class. Read the class description, method details, and the Since entry.
 
-### Bước 3: Xác nhận mốc xuất hiện
+### Step 3: Confirm the Introduction Milestone
 
-API chuẩn hóa từ Java 11. Lịch sử chuyển đổi từ incubator sang chuẩn hóa được mô tả trong JEP 110 và JEP 321.
+Standardized API since Java 11. The transition history from incubator to standard is described in JEP 110 and JEP 321.
 
-### Bước 4: Kiểm tra trạng thái
+### Step 4: Check the Status
 
-Xác nhận class đang được công bố trong module chuẩn `java.net.http` của Java SE 17. Đọc Javadoc để kiểm tra method cụ thể có bị deprecated hoặc có điều kiện sử dụng đặc biệt không.
+Confirm that the class is published in the standard `java.net.http` module of Java SE 17. Read the Javadoc to verify whether specific methods are deprecated or have special usage conditions.
 
-### Bước 5: Kiểm tra compile target
+### Step 5: Verify the Compile Target
 
-Biên dịch với `javac --release 17`. Nếu code dùng API chỉ có ở Java 21 hoặc Java 26, compiler sẽ báo lỗi khi API đó không thuộc release 17.
+Compile with `javac --release 17`. If code uses an API available only in Java 21 or Java 26, the compiler will report an error when that API does not belong to release 17.
 
-### Bước 6: Kiểm tra runtime và support policy
+### Step 6: Verify Runtime and Support Policy
 
-Chạy thử trên bản JDK 17 thực tế được triển khai. Sau đó tra vendor, build version và support roadmap của nhà cung cấp JDK đang dùng.
+Test on the actual JDK 17 distribution being deployed. Then look up the vendor, build version, and support roadmap of the JDK vendor in use.
 
-### Kết luận mẫu
+### Sample Summary
 
-| Hạng mục | Kết quả tra cứu |
+| Item | Lookup Result |
 |---|---|
 | API | `java.net.http.HttpClient` |
 | Module | `java.net.http` |
-| API chuẩn từ | Java 11 |
-| Java mục tiêu | Java 17 |
-| Compile compatibility | Phải xác nhận bằng `javac --release 17` |
-| Deprecated/preview/internal | Kiểm tra Javadoc Java 17 của class và method cụ thể |
-| JDK support | Tra theo vendor và build đang triển khai |
+| Standard API since | Java 11 |
+| Target Java | Java 17 |
+| Compile compatibility | Must be confirmed via `javac --release 17` |
+| Deprecated/preview/internal | Check Java 17 Javadoc for the specific class and methods |
+| JDK support | Look up by deployed vendor and build |
 
-Bảng này tách dữ kiện API khỏi dữ kiện vận hành, giúp người review thấy rõ đâu là thông tin được tài liệu Java SE bảo đảm và đâu là chính sách của nhà cung cấp.
+This table separates API facts from operational facts, helping reviewers clearly distinguish what is guaranteed by Java SE documentation from vendor policies.
 
-## 10. Mẫu checklist khi review một dependency/API
+## 10. Checklist Template When Reviewing a Dependency/API
 
-Trước khi đưa API vào production hoặc nâng cấp JDK, ghi lại:
+Before introducing an API to production or upgrading the JDK, record:
 
-- [ ] Tên đầy đủ class/method và module/package.
-- [ ] Link Javadoc của đúng phiên bản mục tiêu.
-- [ ] Hợp đồng: tham số, kết quả, ngoại lệ, null, mutability, blocking và thread-safety khi liên quan.
-- [ ] Mốc `@since` của phần tử cụ thể.
-- [ ] Có `@Deprecated` không? Giá trị `since` là gì?
-- [ ] `forRemoval` là true hay false?
-- [ ] Có phải preview/incubator/internal API không?
-- [ ] Nếu có JEP, đã đọc JEP và release notes liên quan chưa?
-- [ ] Đã biên dịch với `javac --release N` cho phiên bản mục tiêu chưa?
-- [ ] Đã chạy `jdeprscan` và `jdeps --jdk-internals` khi cần chưa?
-- [ ] Vendor, JDK build và support policy đã được xác định chưa?
-- [ ] Có API thay thế hoặc kế hoạch di trú nếu API deprecated/removed không?
+- [ ] Fully qualified class/method name and module/package.
+- [ ] Link to Javadoc for the exact target version.
+- [ ] Contract: parameters, return values, exceptions, null handling, mutability, blocking, and thread-safety where relevant.
+- [ ] `@since` milestone of the specific element.
+- [ ] Is `@Deprecated` present? What is the `since` value?
+- [ ] Is `forRemoval` `true` or `false`?
+- [ ] Is it a preview/incubator/internal API?
+- [ ] If there is a JEP, have the JEP and related release notes been read?
+- [ ] Has it been compiled with `javac --release N` for the target version?
+- [ ] Have `jdeprscan` and `jdeps --jdk-internals` been run where needed?
+- [ ] Have the vendor, JDK build, and support policy been identified?
+- [ ] Is there a replacement API or migration plan if the API is deprecated/removed?
 
-Checklist này có thể được dùng trong pull request, review dependency, migration plan hoặc báo cáo tương thích Java.
+This checklist can be used in pull requests, dependency reviews, migration plans, or Java compatibility reports.
 
-## 11. Những lỗi tra cứu thường gặp
+## 11. Common Lookup Mistakes
 
-### Chỉ tìm trên công cụ tìm kiếm rồi dùng kết quả đầu tiên
+### Searching in a Search Engine and Using the First Result
 
-Trang kết quả có thể thuộc JDK cũ, thư viện khác hoặc bài viết đã lỗi thời. Hãy xác nhận tên đầy đủ, module và phiên bản Javadoc.
+The result page may belong to an old JDK, a different library, or an outdated article. Verify the fully qualified name, module, and Javadoc version.
 
-### Dùng tài liệu mới nhất cho ứng dụng chạy trên JDK cũ
+### Using Latest Documentation for Apps Running on Older JDKs
 
-API có thể mới hơn runtime mục tiêu. Mở Javadoc đúng release và biên dịch bằng `--release` để kiểm tra.
+An API may be newer than the target runtime. Open the Javadoc of the exact release and compile with `--release` to verify.
 
-### Nhầm `@since` với thời hạn hỗ trợ
+### Confusing `@since` with Support Duration
 
-`@since` chỉ ghi mốc xuất hiện. Nó không xác nhận API vẫn được khuyến nghị hoặc JDK chứa nó còn nhận bản vá.
+`@since` only records the introduction milestone. It does not confirm that the API is still recommended or that a JDK containing it still receives patches.
 
-### Nghĩ deprecated nghĩa là đã bị xóa
+### Thinking Deprecated Means Deleted
 
-Deprecated chỉ là trạng thái không còn được khuyến nghị. Kiểm tra `forRemoval` và tài liệu migration; chỉ gọi là removed khi API thật sự không còn trong release đang xét.
+Deprecated only indicates a status of no longer being recommended. Check `forRemoval` and migration docs; only call an API removed when it is truly absent from the release under review.
 
-### Nghĩ `forRemoval = true` cho biết ngày xóa
+### Thinking `forRemoval = true` Gives a Deletion Date
 
-Annotation không ghi phiên bản loại bỏ cụ thể. Hãy kiểm tra release notes, JEP hoặc tài liệu của release đã loại bỏ API.
+The annotation does not state a specific removal version. Check release notes, JEPs, or documentation of the release that removed the API.
 
-### Nhầm JEP với hợp đồng API
+### Confusing a JEP with an API Contract
 
-JEP mô tả đề xuất và tiến trình tính năng. Chữ ký, ngoại lệ và hành vi được cam kết phải lấy từ API Specification/Javadoc của release mục tiêu.
+A JEP describes a feature proposal and progression. Guaranteed signatures, exceptions, and behavior must come from the API Specification/Javadoc of the target release.
 
-### Nhầm hỗ trợ của vendor với tình trạng API
+### Confusing Vendor Support with API Status
 
-Một vendor có thể còn hỗ trợ JDK cũ trong khi API trong đó đã deprecated. Một API chuẩn có thể tồn tại trên nhiều JDK nhưng các bản JDK có thời hạn hỗ trợ khác nhau.
+A vendor may still support an older JDK while an API inside it is already deprecated. A standard API may exist across many JDKs, yet different JDK releases have different support durations.
 
-### Dùng internal API vì thấy nó đang hoạt động
+### Using an Internal API Because It Currently Works
 
-Internal API có thể đổi hoặc bị đóng mà không có cam kết tương thích. Hãy tìm public replacement và kiểm tra bằng `jdeps --jdk-internals`.
+Internal APIs can change or become encapsulated without compatibility guarantees. Look for public replacements and inspect with `jdeps --jdk-internals`.
 
-## Tóm tắt
+## Summary
 
-Tra cứu một API Java cần ba lớp thông tin: hợp đồng hành vi trong Javadoc, mốc xuất hiện và lịch sử qua `@since`/JEP, cùng tình trạng hiện tại của API và vòng đời hỗ trợ của JDK. `@Deprecated(since, forRemoval)` giúp nhận diện API không còn được khuyến nghị và ý định loại bỏ; preview, incubator và internal API có mức ổn định khác API chuẩn. Dùng tài liệu của đúng Java release, `javac --release`, `jdeprscan` và `jdeps` để kiểm tra code trước khi triển khai. Khi báo cáo support, luôn ghi rõ vendor và build JDK thay vì suy ra từ `@since` hoặc nhãn LTS.
+Looking up a Java API requires three layers of information: the behavioral contract in Javadoc, introduction milestone and history via `@since`/JEP, and the current status of the API alongside the JDK support lifecycle. `@Deprecated(since, forRemoval)` helps identify unrecommended APIs and removal intent; preview, incubator, and internal APIs have different stability levels from standard APIs. Use documentation for the exact Java release, `javac --release`, `jdeprscan`, and `jdeps` to verify code before deployment. When reporting support, always state the vendor and JDK build rather than inferring from `@since` or an LTS label.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 26 API Specification](https://docs.oracle.com/en/java/javase/26/docs/api/)
 - [Java SE 17 API Specification](https://docs.oracle.com/en/java/javase/17/docs/api/)

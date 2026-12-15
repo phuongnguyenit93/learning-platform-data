@@ -1,272 +1,272 @@
-# Guard bằng when để bổ sung điều kiện nghiệp vụ
+# Guards with when to Add Business Conditions
 
-Trong pattern switch, một pattern xác định cấu trúc hoặc kiểu dữ liệu mà một giá trị cần khớp. Tuy nhiên, đôi khi chỉ khớp kiểu là chưa đủ: chương trình còn cần kiểm tra một điều kiện nghiệp vụ, chẳng hạn chuỗi phải không rỗng, số tiền phải vượt ngưỡng hoặc trạng thái đơn hàng phải là `PAID`.
+In a pattern switch, a pattern specifies the structure or data type that a value must match. However, matching the type alone is sometimes not enough: the program also needs to check a business condition, such as a string being non-empty, an amount exceeding a threshold, or an order status being `PAID`.
 
-Java 21 cho phép bổ sung điều kiện đó bằng guard sử dụng từ khóa `when` ngay sau pattern trong nhãn `case`. Một nhãn guarded pattern chỉ khớp khi cả pattern và guard đều thành công. Nhờ vậy, nhiều nhánh xử lý có thể được mô tả trực tiếp trong `switch`, với điều kiện rõ ràng và biến pattern đã có kiểu an toàn.
+Java 21 lets you add such conditions using a guard with the `when` keyword immediately after the pattern in a `case` label. A guarded pattern label matches only when both the pattern and the guard succeed. As a result, multiple handling branches can be described directly in `switch`, with clear conditions and type-safe pattern variables.
 
-## 1. Cú pháp guard với when
+## 1. Guard syntax with when
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```java
 case Pattern patternVariable when booleanExpression -> result;
 ```
 
-Trong đó:
+Where:
 
-- `Pattern` xác định kiểu hoặc cấu trúc mà giá trị selector phải khớp.
-- `patternVariable` là biến được binding khi pattern thành công; tên và dạng khai báo phụ thuộc pattern.
-- `when` mở đầu guard, tức biểu thức điều kiện bổ sung.
-- `booleanExpression` quyết định nhãn `case` có được chọn sau khi pattern khớp hay không.
+- `Pattern` defines the type or structure that the selector value must match.
+- `patternVariable` is the variable bound when the pattern succeeds; its name and declaration form depend on the pattern.
+- `when` introduces the guard, i.e., the additional condition expression.
+- `booleanExpression` determines whether the `case` label is selected after the pattern matches.
 
-Ví dụ:
+Example:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Không có giá trị";
+        case null -> "No value";
         case String text when text.isBlank() ->
-            "Chuỗi rỗng hoặc chỉ chứa khoảng trắng";
+            "Empty or whitespace-only string";
         case String text when text.length() >= 20 ->
-            "Chuỗi dài";
+            "Long string";
         case String text ->
-            "Chuỗi thông thường";
+            "Regular string";
         default ->
-            "Kiểu dữ liệu khác";
+            "Other data type";
     };
 }
 ```
 
-Khi selector là một String:
+When the selector is a String:
 
-1. Java thử pattern `String text`.
-2. Nếu pattern khớp, biến `text` được binding và guard `text.isBlank()` được đánh giá.
-3. Nếu guard đúng, nhánh đầu tiên được chọn.
-4. Nếu guard sai, Java tiếp tục xét nhãn `case` tiếp theo.
-5. Nhãn `case String text` không có guard sẽ xử lý những chuỗi còn lại.
+1. Java tests the `String text` pattern.
+2. If the pattern matches, the variable `text` is bound and the guard `text.isBlank()` is evaluated.
+3. If the guard is true, the first branch is selected.
+4. If the guard is false, Java continues evaluating the next `case` label.
+5. The unguarded `case String text` label handles the remaining strings.
 
-Guard không thay thế pattern. Pattern xác nhận kiểu; guard bổ sung điều kiện để quyết định nhánh xử lý.
+A guard does not replace a pattern. The pattern verifies the type; the guard adds a condition to decide the handling branch.
 
-## 2. Trình tự đánh giá pattern và guard
+## 2. Evaluation order of patterns and guards
 
-Các nhãn `case` được xét theo thứ tự xuất hiện trong khối `switch`. Với một guarded pattern label, quá trình đánh giá có thể hiểu như sau:
+`case` labels are evaluated in the order they appear in the `switch` block. For a guarded pattern label, evaluation proceeds as follows:
 
-1. Đánh giá pattern với giá trị selector.
-2. Nếu pattern không khớp, bỏ qua guard và xét nhãn tiếp theo.
-3. Nếu pattern khớp, binding các biến pattern và đánh giá guard.
-4. Nếu guard đúng, chọn nhánh hiện tại.
-5. Nếu guard sai, tiếp tục xét các nhãn phía sau.
+1. Evaluate the pattern against the selector value.
+2. If the pattern does not match, skip the guard and evaluate the next label.
+3. If the pattern matches, bind the pattern variables and evaluate the guard.
+4. If the guard is true, select the current branch.
+5. If the guard is false, continue evaluating subsequent labels.
 
-Ví dụ với kiểu số nguyên:
+Example with an integer type:
 
 ```java
 static String classify(Integer value) {
     return switch (value) {
-        case null -> "Không có giá trị";
-        case 0 -> "Bằng không";
-        case Integer number when number < 0 -> "Số âm";
-        case Integer number -> "Số dương";
+        case null -> "No value";
+        case 0 -> "Zero";
+        case Integer number when number < 0 -> "Negative number";
+        case Integer number -> "Positive number";
     };
 }
 ```
 
-Các trường hợp được xử lý lần lượt:
+Cases are handled in sequence:
 
-| Giá trị | Nhãn được chọn |
+| Value | Selected label |
 |---:|---|
 | `null` | `case null` |
 | `0` | `case 0` |
 | `-5` | `case Integer number when number < 0` |
 | `12` | `case Integer number` |
 
-Guard `number < 0` chỉ được đánh giá sau khi selector đã khớp kiểu `Integer`. Với số âm, guard đúng và nhánh tương ứng được chọn. Với số dương, guard sai nên Java tiếp tục đến pattern `Integer number` không có guard.
+The guard `number < 0` is evaluated only after the selector has matched type `Integer`. For negative numbers, the guard is true and the corresponding branch is selected. For positive numbers, the guard is false, so Java proceeds to the unguarded `Integer number` pattern.
 
-Ví dụ này cũng cho thấy nhãn hằng như `case 0` nên được đặt trước pattern tổng quát `case Integer number`. Nếu pattern tổng quát xuất hiện trước, nó có thể bao phủ giá trị mà nhãn hằng muốn xử lý.
+This example also shows that constant labels such as `case 0` should be placed before the general pattern `case Integer number`. If the general pattern appears first, it can cover values that the constant label intends to handle.
 
-## 3. Biến pattern trong guard
+## 3. Pattern variables in guards
 
-Biến được khai báo bởi pattern có thể được sử dụng ngay trong guard và trong phần thân của nhánh `case` tương ứng.
+Variables declared by a pattern can be used immediately in the guard and in the body of the corresponding `case` branch.
 
 ```java
 static String validate(Object value) {
     return switch (value) {
-        case null -> "Giá trị null";
+        case null -> "Null value";
         case String text when !text.isBlank()
                 && text.length() <= 40 ->
-            "Hợp lệ: " + text.strip();
+            "Valid: " + text.strip();
         case String text when text.isBlank() ->
-            "Không được để trống";
+            "Must not be blank";
         case String text ->
-            "Chuỗi vượt quá độ dài cho phép";
+            "String exceeds allowed length";
         default ->
-            "Giá trị phải là String";
+            "Value must be a String";
     };
 }
 ```
 
-Trong guard đầu tiên, `text` đã có kiểu `String`, vì vậy có thể gọi `isBlank()`, `length()` và các method khác của String mà không cần ép kiểu.
+In the first guard, `text` already has type `String`, so `isBlank()`, `length()`, and other String methods can be called without casting.
 
-Toán tử `&&` trong ví dụ là toán tử logic bên trong biểu thức guard. Nó tận dụng short-circuit evaluation: nếu `!text.isBlank()` là `false`, Java không cần đánh giá tiếp điều kiện độ dài.
+The `&&` operator in the example is a logical operator inside the guard expression. It leverages short-circuit evaluation: if `!text.isBlank()` is `false`, Java does not need to evaluate the length condition.
 
-Phạm vi của biến pattern chỉ bao gồm guard và phần xử lý của nhãn tương ứng. Không thể sử dụng biến `text` từ một nhãn `case` trong nhãn khác hoặc sau toàn bộ câu lệnh `switch`.
+The scope of a pattern variable covers only the guard and handler of the corresponding label. You cannot use the `text` variable from one `case` label in another label or after the entire `switch` statement.
 
-## 4. Dùng guard để diễn đạt điều kiện nghiệp vụ
+## 4. Using guards to express business conditions
 
-Guard hữu ích khi một kiểu dữ liệu có thể được chia thành nhiều nhóm theo điều kiện nghiệp vụ. Thay vì tạo nhiều lớp con chỉ để phân biệt các trạng thái, chương trình có thể giữ nguyên kiểu dữ liệu và thể hiện điều kiện ngay tại nhãn `case`.
+Guards are useful when a single data type can be divided into multiple groups by business conditions. Instead of creating multiple subclasses just to distinguish states, a program can keep the data type intact and express conditions right at the `case` label.
 
-Ví dụ phân loại yêu cầu:
+Request routing example:
 
 ```java
 record Request(String type, int payloadSize) {}
 
 static String route(Object input) {
     return switch (input) {
-        case null -> "Đầu vào null";
+        case null -> "Null input";
         case Request request
                 when "PAYMENT".equals(request.type())
                 && request.payloadSize() > 100_000 ->
-            "Chuyển đến bộ xử lý thanh toán lớn";
+            "Route to large payment processor";
 
         case Request request
                 when "PAYMENT".equals(request.type()) ->
-            "Chuyển đến bộ xử lý thanh toán thông thường";
+            "Route to standard payment processor";
 
         case Request request
                 when request.payloadSize() == 0 ->
-            "Yêu cầu không có dữ liệu";
+            "Request has no data";
 
         case Request request ->
-            "Bộ xử lý yêu cầu chung";
+            "General request handler";
 
         default ->
-            "Đầu vào không phải Request";
+            "Input is not a Request";
     };
 }
 ```
 
-Các nhánh đều bắt đầu từ cùng kiểu `Request`, nhưng guard tách các trường hợp theo loại yêu cầu và kích thước payload. Nhánh tổng quát cuối cùng đóng vai trò xử lý những Request không thỏa mãn các điều kiện trước đó.
+All branches start from the same `Request` type, but the guards split cases by request type and payload size. The final general branch serves to handle Requests that do not satisfy the preceding conditions.
 
-Trong ứng dụng thực tế, điều kiện guard nên thể hiện một phép phân loại rõ ràng. Nếu biểu thức trở nên dài hoặc chứa nhiều quy tắc nghiệp vụ, có thể chuyển phần kiểm tra thành method có tên dễ hiểu, ví dụ `isLargePayment(request)`, rồi gọi method đó trong guard.
+In real applications, a guard condition should represent a clear classification check. If an expression becomes long or contains multiple business rules, you can move the check into a clearly named method, such as `isLargePayment(request)`, and call that method in the guard.
 
-## 5. Guard kết hợp với record pattern
+## 5. Guards combined with record patterns
 
-Guard có thể đi sau record pattern. Các biến được binding từ component pattern có thể được dùng trực tiếp trong guard để kiểm tra các trường của record.
+A guard can follow a record pattern. Variables bound by component patterns can be used directly in the guard to check the record's fields.
 
 ```java
 record Order(String status, long total) {}
 
 static String summarize(Object value) {
     return switch (value) {
-        case null -> "Không có dữ liệu";
+        case null -> "No data";
         case Order(String status, long total)
                 when status.equals("PAID") && total >= 1_000_000 ->
-            "Đơn hàng giá trị lớn đã thanh toán";
+            "Paid high-value order";
 
         case Order(String status, long total)
                 when status.equals("PAID") ->
-            "Đơn hàng đã thanh toán";
+            "Paid order";
 
         case Order(String status, long total) ->
-            "Đơn hàng chưa thanh toán";
+            "Unpaid order";
 
         default ->
-            "Dữ liệu không phải Order";
+            "Data is not an Order";
     };
 }
 ```
 
-Trong nhãn đầu tiên:
+In the first label:
 
-- `Order(String status, long total)` khớp một record `Order` và binding hai thành phần.
-- `status` có kiểu `String`, `total` có kiểu `long`.
-- Guard kiểm tra đồng thời trạng thái thanh toán và tổng giá trị.
-- Khi guard đúng, nhánh xử lý đơn hàng giá trị lớn đã thanh toán được chọn.
+- `Order(String status, long total)` matches an `Order` record and binds two components.
+- `status` has type `String`, and `total` has type `long`.
+- The guard checks both payment status and total amount simultaneously.
+- When the guard is true, the branch handling paid high-value orders is selected.
 
-Nếu guard đầu tiên sai nhưng record pattern vẫn khớp, Java xét nhãn Order tiếp theo. Nhờ vậy, cùng một cấu trúc record có thể được phân loại theo nhiều quy tắc mà không cần viết lại các câu lệnh kiểm tra kiểu ở bên ngoài `switch`.
+If the first guard is false while the record pattern still matches, Java evaluates the next Order label. Thus, the same record structure can be classified according to multiple rules without rewriting type-checking statements outside `switch`.
 
-Lưu ý: component pattern `String status` chỉ khớp khi thành phần có giá trị là String. Nếu thành phần `status` là `null`, record pattern này không khớp; guard `status.equals(...)` sẽ không được đánh giá. Nếu mô hình cho phép trạng thái null, cần xác định rõ cách xử lý bằng component pattern phù hợp hoặc một nhánh dự phòng.
+Note: the component pattern `String status` matches only when the component value is a String. If the `status` component is `null`, this record pattern does not match; the guard `status.equals(...)` will not be evaluated. If the model allows a null status, decide explicitly how to handle it using an appropriate component pattern or fallback branch.
 
-## 6. Thứ tự nhãn case, dominance và guard
+## 6. Case label ordering, dominance, and guards
 
-Thứ tự nhãn ảnh hưởng trực tiếp đến nhánh được chọn. Java cũng có quy tắc dominance để phát hiện nhãn không bao giờ được chọn vì đã bị nhãn đứng trước bao phủ.
+Label ordering directly affects which branch is selected. Java also enforces dominance rules to detect labels that can never be selected because they are already covered by an earlier label.
 
-Có ba nguyên tắc thực hành quan trọng:
+There are three important practical principles:
 
-1. Đặt các nhãn hằng cụ thể trước pattern tổng quát có thể bao phủ chúng.
-2. Đặt guarded pattern trước pattern không có guard cùng kiểu hoặc pattern rộng hơn có thể xử lý phần còn lại.
-3. Đặt pattern tổng quát không có guard sau các trường hợp cụ thể.
+1. Place specific constant labels before general patterns that could cover them.
+2. Place guarded patterns before unguarded patterns of the same type or broader patterns that could handle the remainder.
+3. Place general unguarded patterns after specific cases.
 
-Ví dụ thứ tự hợp lý:
+Reasonable order example:
 
 ```java
 static String describe(Integer value) {
     return switch (value) {
         case null -> "null";
-        case 1 -> "một";
-        case Integer number when number > 0 -> "số dương khác một";
-        case Integer number -> "số không dương";
+        case 1 -> "one";
+        case Integer number when number > 0 -> "positive number other than one";
+        case Integer number -> "non-positive number";
     };
 }
 ```
 
-Nếu viết `case Integer number` trước `case 1`, nhãn `case 1` bị pattern tổng quát phía trước bao phủ và compiler báo lỗi dominance. Pattern không guard này khớp mọi giá trị Integer khác null, bao gồm cả giá trị 1.
+If `case Integer number` is written before `case 1`, the `case 1` label is covered by the preceding general pattern and the compiler reports a dominance error. This unguarded pattern matches every non-null Integer value, including 1.
 
-Guarded pattern có thể đứng trước pattern tổng quát vì guard có thể sai, cho phép các giá trị còn lại tiếp tục được xét:
+A guarded pattern can precede a general pattern because the guard can be false, allowing remaining values to continue being evaluated:
 
 ```java
 static String describeText(Object value) {
     return switch (value) {
         case null -> "null";
-        case String text when text.isBlank() -> "Chuỗi trống";
-        case CharSequence sequence -> "Dữ liệu dạng chuỗi";
-        default -> "Kiểu khác";
+        case String text when text.isBlank() -> "Blank string";
+        case CharSequence sequence -> "Character sequence data";
+        default -> "Other type";
     };
 }
 ```
 
-Nếu giá trị là String trống, nhãn đầu tiên khớp. Nếu là String không trống, guard sai và nhãn `CharSequence` xử lý giá trị đó. Các kiểu khác triển khai `CharSequence` cũng được xử lý ở nhánh thứ hai.
+If the value is a blank String, the first label matches. If it is a non-blank String, the guard is false and the `CharSequence` label handles that value. Other types implementing `CharSequence` are also handled by the second branch.
 
-Ngược lại, nếu đặt `case CharSequence sequence` không guard trước `case String text`, nhãn String phía sau bị dominance vì mọi String đều là CharSequence.
+Conversely, placing an unguarded `case CharSequence sequence` before `case String text` causes the subsequent String label to be dominated because every String is a CharSequence.
 
-### 6.1. Vì sao nên đặt nhãn hằng trước guarded pattern?
+### 6.1. Why place constant labels before guarded patterns?
 
-Guard thường chứa biểu thức runtime mà compiler không thể chứng minh đầy đủ kết quả cho mọi giá trị. Do đó, compiler không nhất thiết báo lỗi khi một nhãn hằng xuất hiện sau một guarded pattern có thể khớp giá trị đó.
+Guards often contain runtime expressions whose outcome the compiler cannot fully prove for every value. Therefore, the compiler does not necessarily report an error when a constant label appears after a guarded pattern that might match that value.
 
-Ví dụ, cách viết sau có thể khiến nhãn `case 1` không bao giờ được chạy khi guard đầu tiên đúng:
+For example, the following code can cause the `case 1` label never to execute when the first guard is true:
 
 ```java
 static String describeNumber(Integer value) {
     return switch (value) {
         case null -> "null";
-        case Integer number when number > 0 -> "số dương";
-        case 1 -> "một";
-        case Integer number -> "số khác";
+        case Integer number when number > 0 -> "positive number";
+        case 1 -> "one";
+        case Integer number -> "other number";
     };
 }
 ```
 
-Với giá trị 1, guard `number > 0` đúng và nhánh đầu tiên được chọn. Nhãn `case 1` phía sau không có cơ hội xử lý giá trị này. Đặt nhãn hằng cụ thể trước guard sẽ làm ý định rõ ràng hơn:
+With the value 1, the guard `number > 0` is true and the first branch is selected. The subsequent `case 1` label never gets a chance to handle this value. Placing the specific constant label before the guard makes the intent clearer:
 
 ```java
 static String describeNumber(Integer value) {
     return switch (value) {
         case null -> "null";
-        case 1 -> "một";
-        case Integer number when number > 0 -> "số dương khác một";
-        case Integer number -> "số khác";
+        case 1 -> "one";
+        case Integer number when number > 0 -> "positive number other than one";
+        case Integer number -> "other number";
     };
 }
 ```
 
-Đây là quy tắc sắp xếp để mã dễ dự đoán và bảo trì, kể cả khi compiler không phát hiện được mọi trường hợp guard làm nhãn phía sau không thể xảy ra.
+This is an ordering rule for predictable and maintainable code, even when the compiler does not detect every case where a guard makes a later label unreachable.
 
-## 7. Guard false và tính exhaustive của switch
+## 7. False guards and switch exhaustiveness
 
-Guard chỉ bổ sung điều kiện cho một pattern. Nếu pattern khớp nhưng guard trả về `false`, nhãn đó không xử lý giá trị; Java tiếp tục tìm nhãn khác.
+A guard only adds a condition to a pattern. If the pattern matches but the guard returns `false`, that label does not handle the value; Java continues searching for another label.
 
-Vì vậy, một guarded pattern không tự động bao phủ mọi giá trị thuộc kiểu của nó. Trong Java 21, khối pattern switch dùng nhãn pattern hoặc nhãn null phải exhaustive; với switch expression, nhánh được chọn còn phải tạo ra giá trị hoặc kết thúc bằng một thao tác như `throw`.
+Therefore, a guarded pattern does not automatically cover every value of its type. In Java 21, a pattern switch block using pattern labels or null labels must be exhaustive; for a switch expression, the selected branch must also produce a value or complete abruptly with an action such as `throw`.
 
-Ví dụ:
+Example:
 
 ```java
 sealed interface Payment permits CardPayment, CashPayment {}
@@ -276,28 +276,28 @@ record CashPayment(long amount) implements Payment {}
 
 static String describePayment(Payment payment) {
     return switch (payment) {
-        case null -> "Không có thông tin thanh toán";
+        case null -> "No payment information";
         case CardPayment card when card.amount() > 0 ->
-            "Thanh toán thẻ có giá trị dương";
+            "Card payment with positive amount";
         case CardPayment card ->
-            "Thanh toán thẻ không dương";
+            "Card payment with non-positive amount";
         case CashPayment cash ->
-            "Thanh toán tiền mặt";
+            "Cash payment";
     };
 }
 ```
 
-Hai pattern `CardPayment` xử lý cả trường hợp guard đúng và sai. `CashPayment` xử lý loại còn lại trong sealed hierarchy. Vì các kiểu được phép triển khai `Payment` đã được khai báo đầy đủ, switch expression có thể exhaustive mà không cần `default`.
+The two `CardPayment` patterns handle both true and false guard outcomes. `CashPayment` handles the remaining type in the sealed hierarchy. Because the permitted types implementing `Payment` are fully covered, the switch expression is exhaustive without needing `default`.
 
-Nếu bỏ nhãn `case CardPayment card` không guard, switch sẽ thiếu trường hợp CardPayment có số tiền không lớn hơn 0. Guard có thể sai tại runtime, nên compiler không thể coi guarded pattern là đã bao phủ toàn bộ CardPayment.
+If you omit the unguarded `case CardPayment card` label, the switch would miss the case of a CardPayment whose amount is not greater than 0. A guard can evaluate to false at runtime, so the compiler cannot treat a guarded pattern as covering all CardPayment values.
 
-Nếu selector có thể là `null`, cần thêm nhãn `case null` khi muốn xử lý trường hợp đó. Nhãn `default` không khớp với null; nếu không có `case null`, switch trên giá trị null sẽ ném `NullPointerException`.
+If the selector can be `null`, add a `case null` label when you want to handle that case. The `default` label does not match null; without `case null`, switching on a null value throws `NullPointerException`.
 
-## 8. Guard trong switch statement và switch expression
+## 8. Guards in switch statements and switch expressions
 
-Guard dùng cùng một cách trong cả switch statement và switch expression.
+Guards work the same way in both switch statements and switch expressions.
 
-Switch expression trả về một giá trị:
+A switch expression returns a value:
 
 ```java
 static String category(Object value) {
@@ -310,33 +310,33 @@ static String category(Object value) {
 }
 ```
 
-Switch statement thực hiện hành động:
+A switch statement performs an action:
 
 ```java
 static void logValue(Object value) {
     switch (value) {
         case null ->
-            System.out.println("Không có giá trị");
+            System.out.println("No value");
 
         case String text when text.startsWith("ERR") ->
-            System.out.println("Lỗi: " + text);
+            System.out.println("Error: " + text);
 
         case String text ->
-            System.out.println("Thông tin: " + text);
+            System.out.println("Info: " + text);
 
         default ->
-            System.out.println("Kiểu dữ liệu khác");
+            System.out.println("Other data type");
     }
 }
 ```
 
-Với pattern switch, nên ưu tiên cú pháp arrow rule (`->`) để mỗi nhãn có phạm vi xử lý riêng và tránh nhầm lẫn do fall-through của nhóm câu lệnh dùng dấu hai chấm.
+With pattern switches, prefer arrow rule syntax (`->`) so each label has its own handling scope and avoids confusion from fall-through in colon-delimited statement groups.
 
-## 9. Guard nên đơn giản và không có side effect
+## 9. Guards should be simple and free of side effects
 
-Guard được đánh giá trong quá trình tìm nhãn phù hợp. Một guard có thể không được chạy nếu pattern không khớp hoặc một nhãn trước đó đã được chọn. Vì vậy, guard nên là phép kiểm tra điều kiện, không nên thực hiện hành động làm thay đổi trạng thái chương trình.
+A guard is evaluated while searching for a matching label. A guard may not run at all if the pattern does not match or an earlier label has already been selected. Therefore, a guard should be a conditional check and should not perform actions that mutate program state.
 
-Nên viết:
+Prefer writing:
 
 ```java
 case Order(String status, long total)
@@ -344,61 +344,61 @@ case Order(String status, long total)
     processLargePaidOrder();
 ```
 
-Tránh đặt thao tác thay đổi dữ liệu hoặc gửi yêu cầu ra ngoài trong guard:
+Avoid placing data-mutating operations or external requests inside a guard:
 
 ```java
-// Không nên: guard có side effect và phụ thuộc thứ tự đánh giá.
+// Avoid: guard has side effects and depends on evaluation order.
 case Order(String status, long total)
         when chargeCustomer(total) ->
     processOrder();
 ```
 
-Nếu guard gọi method và method đó ném exception, quá trình đánh giá switch kết thúc bằng exception; Java không tự chuyển sang nhãn kế tiếp. Hãy giữ guard dễ dự đoán, nhanh và tập trung vào điều kiện. Đặt hành động như ghi log, cập nhật database hoặc gọi dịch vụ vào phần thân của nhánh sau khi pattern đã được chọn.
+If a guard calls a method and that method throws an exception, switch evaluation terminates with that exception; Java does not automatically move on to the next label. Keep guards predictable, fast, and focused on conditions. Place actions such as logging, updating databases, or calling services in the branch body after the pattern has been selected.
 
-## 10. Cú pháp Java 21 và cú pháp preview cũ
+## 10. Java 21 syntax vs. older preview syntax
 
-Pattern matching for switch trở thành tính năng chính thức trong Java 21 qua JEP 441. Khi viết code cho Java 21, guard được đặt sau pattern bằng từ khóa `when`:
-
-```java
-case String text when text.length() > 5 -> "Chuỗi dài";
-```
-
-Không dùng cú pháp guard preview cũ:
+Pattern matching for switch became an official feature in Java 21 via JEP 441. When writing code for Java 21, guards are placed after the pattern using the `when` keyword:
 
 ```java
-// Cú pháp preview cũ, không dùng cho mã nguồn Java 21 hiện hành:
-// case String text && text.length() > 5 -> "Chuỗi dài";
+case String text when text.length() > 5 -> "Long string";
 ```
 
-Trong cú pháp Java 21, toán tử `&&` vẫn được dùng bên trong biểu thức guard nếu cần kết hợp nhiều điều kiện, nhưng từ khóa `when` là dấu phân cách giữa pattern và guard. Tính năng pattern matching for switch trong Java 21 không cần bật `--enable-preview`.
+Do not use older preview guard syntax:
 
-## 11. Các lỗi thường gặp
+```java
+// Old preview syntax, do not use in current Java 21 source code:
+// case String text && text.length() > 5 -> "Long string";
+```
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+In Java 21 syntax, the `&&` operator is still used inside the guard expression if multiple conditions need to be combined, but the `when` keyword is the separator between the pattern and the guard. Pattern matching for switch in Java 21 does not require enabling `--enable-preview`.
+
+## 11. Common errors
+
+| Issue | Cause | Resolution |
 |---|---|---|
-| Dùng `&&` thay cho `when` ngay sau pattern | Sao chép cú pháp từ các bản preview cũ | Dùng `case Type value when condition ->` |
-| Dùng biến pattern trong guard nhưng khai báo pattern không có biến phù hợp | Guard không có biến cần thiết trong scope | Khai báo biến trong pattern hoặc dùng record component pattern |
-| Guard đúng nhưng nhánh mong muốn không chạy | Một nhãn phía trước đã khớp và được chọn | Kiểm tra thứ tự các nhãn `case` |
-| Nhãn cụ thể bị compiler báo dominated | Pattern không guard phía trước đã bao phủ kiểu hoặc giá trị đó | Đưa nhãn cụ thể lên trước pattern tổng quát |
-| Switch expression không exhaustive | Guard có thể trả về false và không có nhánh dự phòng | Thêm pattern không guard hoặc nhãn phù hợp để bao phủ trường hợp còn lại |
-| Switch trên null bị `NullPointerException` | `default` không xử lý null | Thêm `case null` nếu null là đầu vào hợp lệ |
-| Guard thực hiện thao tác ngoài dự kiến | Guard chứa side effect hoặc method có thể ném exception | Chuyển hành động sang thân nhánh và giữ guard là phép kiểm tra |
+| Using `&&` instead of `when` right after the pattern | Copying syntax from older preview releases | Use `case Type value when condition ->` |
+| Using a pattern variable in a guard without declaring a suitable variable in the pattern | The guard lacks the required variable in scope | Declare the variable in the `case` pattern or use record component patterns |
+| Guard is true, yet the expected branch does not run | An earlier label already matched and was selected | Check the ordering of `case` labels |
+| Specific label reported as dominated by compiler | An earlier unguarded pattern already covered that type or value | Move the specific label before the general pattern |
+| Switch expression is not exhaustive | The guard can return false and there is no fallback branch | Add an unguarded pattern or appropriate label to cover remaining cases |
+| Switch on null causes `NullPointerException` | `default` does not handle null | Add `case null` if null is a valid input |
+| Guard performs unexpected operations | The guard contains side effects or methods that may throw exceptions | Move actions into the branch body and keep the guard as a check |
 
-## 12. Cách áp dụng trong Java 21
+## 12. How to apply in Java 21
 
-Khi thiết kế pattern switch có guard, hãy thực hiện theo trình tự:
+When designing a pattern switch with guards, follow this sequence:
 
-1. Chọn pattern thể hiện đúng kiểu hoặc cấu trúc dữ liệu cần xử lý.
-2. Viết guard bằng `when` để bổ sung điều kiện nghiệp vụ.
-3. Dùng biến pattern trong guard và phần thân nhánh tương ứng.
-4. Sắp xếp nhãn hằng, guarded pattern và pattern tổng quát theo thứ tự dễ hiểu.
-5. Bổ sung nhánh không guard hoặc nhãn khác để switch xử lý đầy đủ các trường hợp.
-6. Quyết định rõ cách xử lý `null` nếu selector là kiểu tham chiếu có thể nhận null.
-7. Giữ guard đơn giản, không có side effect; thực hiện hành động trong nhánh được chọn.
+1. Choose a pattern that accurately reflects the type or data structure to handle.
+2. Write guards with `when` to add business conditions.
+3. Use pattern variables inside the guard and the corresponding branch body.
+4. Order constant labels, guarded patterns, and general patterns in an easy-to-understand sequence.
+5. Add unguarded branches or other labels so the switch handles all cases completely.
+6. Decide explicitly how to handle `null` if the selector has a reference type that can receive null.
+7. Keep guards simple and free of side effects; perform actions inside the selected branch.
 
-Guard bằng `when` giúp pattern switch diễn đạt cả cấu trúc dữ liệu và điều kiện nghiệp vụ ngay trong nhãn `case`. Khi hiểu đúng thứ tự đánh giá, dominance, null và exhaustiveness, mã Java 21 sẽ rõ ràng hơn, giảm các phép kiểm tra lồng nhau và vẫn giữ được kiểm tra kiểu ở compile time.
+Guards with `when` allow pattern switches to express both data structures and business conditions right inside the `case` label. By properly understanding evaluation order, dominance, null handling, and exhaustiveness, Java 21 code becomes clearer, reduces nested checks, and preserves compile-time type checking.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html)
 - [Oracle Java SE 21 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html)

@@ -1,26 +1,26 @@
-# Escape bát phân và giới hạn biểu diễn trong text block Java 15
+# Octal Escapes and Representation Limits in Java 15 Text Blocks
 
-> **Mục tiêu:** Hiểu chính xác cú pháp escape bát phân (*octal escape*) trong `String`, `char` và đặc biệt **text block** từ Java 15; biết vì sao `\040` giữ được dấu cách cuối dòng, giới hạn `\000`–`\377`, cách Java phân tích chuỗi số dài hơn giới hạn, và khi nào nên dùng giải pháp rõ nghĩa hơn trên Java hiện đại. Nội dung chỉ bàn về cơ chế **vẫn được hỗ trợ và sử dụng đúng ngày nay**, không yêu cầu API preview hay dựa vào cách viết đã lỗi thời.
+> **Goal:** Understand the exact syntax of *octal escapes* in `String`, `char`, and especially Java 15+ **text blocks**; understand why `\040` preserves trailing spaces, the `\000`–`\377` range limit, how Java parses digit sequences exceeding that limit, and when to prefer clearer alternatives in modern Java. This material covers only mechanisms **still supported and valid today**, without requiring preview APIs or relying on deprecated patterns.
 
-## 1. Escape bát phân là gì?
+## 1. What Is an Octal Escape?
 
-Trong Java, escape bát phân biểu diễn **một ký tự** bằng một dấu gạch chéo ngược `\` và từ **một đến ba chữ số hệ 8**. Các chữ số bát phân chỉ gồm `0` đến `7`. Ví dụ:
+In Java, an octal escape represents **a single character** using a backslash `\` followed by **one to three base-8 digits**. Octal digits only include `0` through `7`. For example:
 
 ~~~java
-String space = "\040";  // một dấu cách U+0020, mã thập phân 32
-String tab   = "\011";  // một tab U+0009, mã thập phân 9
-String lf    = "\012";  // một LF U+000A, mã thập phân 10
-String nul   = "\000";  // một NUL U+0000
-char letter  = '\101';  // ký tự 'A', mã thập phân 65
+String space = "\040";  // one space U+0020, decimal 32
+String tab   = "\011";  // one tab U+0009, decimal 9
+String lf    = "\012";  // one LF U+000A, decimal 10
+String nul   = "\000";  // one NUL U+0000
+char letter  = '\101';  // character 'A', decimal 65
 ~~~
 
-`"\040"` không chứa bốn ký tự `\`, `0`, `4`, `0`. Sau khi mã Java được biên dịch, giá trị `String` chỉ chứa **một dấu cách thực**. Tương tự, `'\101'` là một `char` có giá trị `'A'`.
+`"\040"` does not contain the four characters `\`, `0`, `4`, `0`. After Java code is compiled, the `String` value contains **one literal space**. Likewise, `'\101'` is a `char` whose value is `'A'`.
 
-**Ứng dụng hiện đại:** Escape bát phân vẫn hợp lệ trong cả string literal, character literal và text block, hữu ích khi cần biểu diễn ký tự điều khiển hoặc giữ khoảng trắng có ý nghĩa. Tuy nhiên, trong code mới, các escape có tên như `\s`, `\t`, `\n`, `\r` thường **dễ đọc hơn**; hãy sử dụng bát phân khi nó thực sự làm rõ ý nghĩa hoặc tương thích với dữ liệu được mô tả bằng các giá trị cụ thể.
+**Modern usage:** Octal escapes remain valid in string literals, character literals, and text blocks, and are useful when representing control characters or preserving meaningful whitespace. However, in new code, named escapes such as `\s`, `\t`, `\n`, and `\r` are usually **more readable**; use octal when it genuinely clarifies intent or aligns with data specified in numeric values.
 
-## 2. Quy tắc cú pháp: không phải ba chữ số tùy ý
+## 2. Syntax Rules: Not Just Any Three Digits
 
-Đặc tả Java Language Specification `3.10.7` định nghĩa chính xác ba dạng:
+The Java Language Specification `3.10.7` defines exactly three forms:
 
 ~~~text
 OctalEscape = "\" + (0..7)
@@ -28,39 +28,39 @@ OctalEscape = "\" + (0..7)
             | "\" + (0..3)(0..7)(0..7)
 ~~~
 
-Đây là **ký pháp mô tả**, không phải Java code. Hiểu theo cách đọc thực tế:
+This is **descriptive notation**, not Java code. In practical reading:
 
-1. **Một chữ số:** `\0` đến `\7`.
-2. **Hai chữ số:** `\00` đến `\77`, chữ số đầu có thể từ 0 đến 7.
-3. **Ba chữ số:** `\000` đến `\377`, nhưng chữ số **đầu chỉ được từ 0 đến 3**.
+1. **One digit:** `\0` through `\7`.
+2. **Two digits:** `\00` through `\77`, where the first digit can be 0 through 7.
+3. **Three digits:** `\000` through `\377`, where the **first digit can only be 0 through 3**.
 
-Không có escape bát phân Java gồm bốn chữ số. Các giá trị một ký tự biểu diễn bằng cú pháp này nằm trong **U+0000 đến U+00FF** (0 đến 255 thập phân). Dùng một ký tự Unicode ngoài miền đó phải chọn cách biểu diễn khác.
+There is no four-digit Java octal escape. Single characters representable with this syntax fall within **U+0000 to U+00FF** (0 to 255 decimal). Any Unicode character outside that range must use another representation.
 
-| Escape | Giá trị thập phân / ký tự | Nhận xét |
+| Escape | Decimal value / character | Notes |
 | --- | --- | --- |
-| `\0`, `\00`, `\000` | 0 / U+0000 | Cùng một ký tự NUL |
-| `\7`, `\07`, `\007` | 7 / U+0007 | Cùng giá trị |
-| `\40`, `\040` | 32 / dấu cách U+0020 | Rõ ràng khi cần giữ space cuối dòng |
-| `\11`, `\011` | 9 / tab U+0009 | Có thể thay bằng `\t` |
-| `\12`, `\012` | 10 / LF U+000A | Có thể thay bằng `\n` |
-| `\15`, `\015` | 13 / CR U+000D | Có thể thay bằng `\r` |
-| `\77` | 63 / dấu hỏi `?` | Tối đa cho dạng hai chữ số |
-| `\100` | 64 / chữ `@` | Dạng ba chữ số hợp lệ |
-| `\377` | 255 / U+00FF (`ÿ`) | Mức lớn nhất có thể biểu diễn trực tiếp |
+| `\0`, `\00`, `\000` | 0 / U+0000 | Same NUL character |
+| `\7`, `\07`, `\007` | 7 / U+0007 | Same value |
+| `\40`, `\040` | 32 / space U+0020 | Explicit when preserving trailing spaces |
+| `\11`, `\011` | 9 / tab U+0009 | Can be replaced by `\t` |
+| `\12`, `\012` | 10 / LF U+000A | Can be replaced by `\n` |
+| `\15`, `\015` | 13 / CR U+000D | Can be replaced by `\r` |
+| `\77` | 63 / question mark `?` | Maximum for the two-digit form |
+| `\100` | 64 / at sign `@` | Valid three-digit form |
+| `\377` | 255 / U+00FF (`ÿ`) | Largest value directly representable |
 
-**Cảnh giác với số ở ranh giới:** `\400` **không** phải một escape có giá trị 256. Java có thể diễn giải nó thành `\40` (space) rồi ký tự thường `0`, tức chuỗi gồm **hai ký tự**. Tương tự `\777` tương ứng `\77` (dấu `?`) rồi ký tự `7`. Các ví dụ này **có thể biên dịch thành công** nhưng dễ tạo dữ liệu sai. Trái lại, `\8` hoặc `\9` là escape không hợp lệ vì sau dấu gạch chéo ngược không có ký tự escape được Java cho phép.
+**Watch out for boundary numbers:** `\400` is **not** a single escape with value 256. Java parses it as `\40` (space) followed by the ordinary character `0`—a string of **two characters**. Similarly, `\777` parses as `\77` (`?`) followed by `7`. These **compile cleanly** yet silently produce wrong data. By contrast, `\8` or `\9` is an invalid escape because Java does not permit those characters directly after a backslash.
 
-**Quy tắc an toàn:** Không tạo escape bát phân bằng cách ghép một số bất kỳ sau dấu `\`. Nếu buộc dùng dạng bát phân, kiểm tra miền 0–255, chọn đúng dạng một/hai/ba chữ số, và thêm test đối chiếu ký tự hoặc byte đích.
+**Safety rule:** Never construct an octal escape by concatenating an arbitrary number after `\`. If you must use octal, verify the 0–255 range, choose the proper one/two/three-digit form, and add a test checking the resulting characters or bytes.
 
-## 3. Java 15 làm gì với escape trong text block?
+## 3. What Does Java 15 Do with Escapes in Text Blocks?
 
-Text block (`"""`) được chuẩn hóa từ **JDK 15** (JEP 378). Trong Java hiện đại, trình biên dịch xử lý nội dung text block theo trình tự:
+Text blocks (`"""`) were standardized in **JDK 15** (JEP 378). In modern Java, the compiler processes text block content in sequence:
 
-1. Chuẩn hóa các dấu kết thúc dòng ở mã nguồn thành LF.
-2. Xóa *incidental indentation* và các dấu cách/tab **ở cuối từng dòng** nguồn (*trailing whitespace*).
-3. **Sau cùng** mới diễn giải escape của Java, gồm `\040`, `\011`, `\012`, `\s`, `\n` và escape nối dòng.
+1. Normalize source line terminators to LF.
+2. Strip *incidental indentation* and spaces/tabs **at the end of each source line** (*trailing whitespace*).
+3. **Finally**, interpret Java escapes, including `\040`, `\011`, `\012`, `\s`, `\n`, and line continuation.
 
-Nhờ thứ tự này, một space được sinh từ `\040` ở bước 3 sẽ **không bị bước 2 xóa**. Trong text block, đây là một trường hợp vẫn rất hữu ích của escape bát phân.
+Thanks to this order, a space produced by `\040` in step 3 is **not stripped in step 2**. In text blocks, this remains a genuinely useful case for octal escapes.
 
 ~~~java
 String padded = """
@@ -71,9 +71,9 @@ String padded = """
 System.out.println(padded.equals("A  \nB\n")); // true
 ~~~
 
-Giá trị `padded` thực sự có **hai dấu cách** sau `A` trước LF. Nếu thay `\040\040` bằng hai dấu cách thật gõ ở cuối dòng nguồn, trình biên dịch sẽ loại bỏ chúng trước khi tạo `String`.
+The value of `padded` actually contains **two spaces** after `A` before the LF. If `\040\040` were replaced by two literal spaces typed at the end of the source line, the compiler would strip them before creating the `String`.
 
-Một cách **rõ nghĩa hơn đối với space** trong Java mới là `\s`:
+A **more expressive form for spaces** in newer Java is `\s`:
 
 ~~~java
 String withOctal = """
@@ -89,15 +89,15 @@ String withNamedEscape = """
 System.out.println(withOctal.equals(withNamedEscape)); // true
 ~~~
 
-Hai cách đều hợp lệ và cho cùng giá trị. Với code cần bảo trì lâu dài, `\s` thường giúp người đọc hiểu ngay “một space có chủ đích”, còn `\040` nói rõ giá trị bát phân 040. Không có lý do phải chuyển mọi `\s` sang `\040`.
+Both approaches are valid and yield the exact same value. For long-term maintainability, `\s` immediately tells readers "an intentional space," whereas `\040` explicitly states the octal value 040. There is no need to convert every `\s` into `\040`.
 
-### Một chi tiết về Unicode escape
+### A Detail About Unicode Escapes
 
-**`\u0020` không thay thế an toàn cho `\040` ở cuối dòng text block.** Java xử lý Unicode escapes ngay từ giai đoạn đọc mã nguồn, trước bước text block loại bỏ trailing whitespace. Khi đó `\u0020` có thể trở thành một dấu cách nguồn rồi bị loại. `\040` và `\s` lại được xử lý **sau** bước loại bỏ khoảng trắng nên giữ được giá trị. Đừng suy luận rằng mọi escape đều được áp dụng cùng một lúc.
+**`\u0020` is not a safe substitute for `\040` at the end of a text block line.** Java processes Unicode escapes right during source reading, before the text block step that strips trailing whitespace. Thus `\u0020` can become a source space and get stripped away. `\040` and `\s`, however, are processed **after** whitespace stripping and therefore survive. Do not assume all escapes are applied at the same stage.
 
-## 4. Ví dụ hoàn chỉnh, chạy được trên Java 17+
+## 4. Complete Runnable Example on Java 17+
 
-Tạo file **OctalEscapeDemo.java** (mã nguồn UTF-8):
+Create the file **OctalEscapeDemo.java** (UTF-8 source):
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -148,14 +148,14 @@ public class OctalEscapeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 OctalEscapeDemo.java
 java OctalEscapeDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 sample=A··\nB\tC\nD\r\nE\n
@@ -171,81 +171,81 @@ tabEquals=true
 nullLength=3
 ~~~
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-- Trong `sample`, `\040\040` tạo hai dấu cách, `\011` tạo tab, còn `\015\012` tạo CRLF có chủ đích **bên trong** nội dung text block. Các lần xuống dòng bình thường của text block vẫn tạo LF.
-- `values` cho thấy hai dạng escape dài ngắn khác nhau đều tạo một ký tự và có thể đọc dưới dạng giá trị số nguyên của ký tự.
-- `wide400` và `wide777` cho thấy **cú pháp phân tách chuỗi** khi vượt miền octal hợp lệ; không nên mặc định trình biên dịch luôn báo lỗi để bảo vệ bạn.
-- `\377` là ký tự U+00FF có mã 255, nhưng khi encode theo UTF-8 nó tạo bytes `c3bf` — **không phải byte đơn `ff`**.
-- `\u0100` tạo ký tự U+0100 (giá trị 256), nằm ngoài miền có thể biểu diễn bằng một octal escape.
-- `String.translateEscapes()` xử lý chuỗi chứa **ký tự escape dưới dạng text lúc runtime**; nó không hoạt động y hệt giai đoạn Unicode preprocessing của compiler.
-- `"A\040\n"` và `"A\s\n"` bằng nhau: cả hai chứa `A`, một space và LF.
-- `"A\000B"` có độ dài **3**; NUL là một ký tự nằm giữa chuỗi, **không** phải ký tự kết thúc chuỗi Java.
+- In `sample`, `\040\040` creates two spaces, `\011` creates a tab, and `\015\012` creates an intentional CRLF **inside** the text block content. Normal line breaks in the text block still produce LF.
+- `values` shows that shorter and longer octal escape forms each create a single character whose numeric value can be inspected.
+- `wide400` and `wide777` demonstrate **splitting syntax** when exceeding the valid octal range; do not assume the compiler will always reject out-of-range numbers to protect you.
+- `\377` is U+00FF with code 255, yet when encoded as UTF-8 it produces bytes `c3bf` — **not a single byte `ff`**.
+- `\u0100` creates U+0100 (value 256), outside the range representable by a single octal escape.
+- `String.translateEscapes()` processes a string containing **escape characters as runtime text**; it does not behave like the compiler's early Unicode preprocessing stage.
+- `"A\040\n"` and `"A\s\n"` are equal: both contain `A`, one space, and LF.
+- `"A\000B"` has length **3**; NUL is a character in the middle of the string, **not** a Java string terminator.
 
-Hàm `show` thay whitespace bằng ký hiệu dễ quan sát, phục vụ học tập và debug. Đối với dữ liệu có ký tự `·` hay các chuỗi `\t` thật, cách hiển thị này **không phải mã hóa đảo ngược hoàn hảo**; khi kiểm thử tính toàn vẹn, hãy đối chiếu `String.equals`, mã ký tự và bytes.
+The `show` method replaces whitespace with visible symbols for study and debugging. For data that may contain literal `·` or `\t` text, this display is **not a lossless round-trip encoding**; when testing integrity, compare with `String.equals`, character codes, and bytes.
 
-## 5. Giới hạn biểu diễn: 255 là giới hạn **ký tự**, không phải “byte đầu ra”
+## 5. Representation Limit: 255 Is a **Character** Limit, Not an "Output Byte"
 
-Cần phân biệt ba khái niệm:
+Three concepts must be kept distinct:
 
-| Khái niệm | Trong ví dụ `\377` | Điều cần nhớ |
+| Concept | In the `\377` example | Key takeaway |
 | --- | --- | --- |
-| Giá trị octal của escape | 377 (hệ 8) = 255 (hệ 10) | Miền 0–255 cho **một octal escape** Java |
-| Ký tự Unicode được tạo trong `String` | U+00FF (`ÿ`), một UTF-16 code unit | Đó là giá trị ký tự Java, chưa phải dãy byte truyền đi |
-| Byte sau mã hóa UTF-8 | `C3 BF` (hai bytes) | Encoding quyết định byte đầu ra; không tự lấy giá trị 255 làm byte `FF` |
+| Octal value of the escape | 377 (base 8) = 255 (base 10) | Range 0–255 for **one Java octal escape** |
+| Unicode character created in `String` | U+00FF (`ÿ`), one UTF-16 code unit | That is a Java character value, not yet a transmitted byte sequence |
+| Bytes after UTF-8 encoding | `C3 BF` (two bytes) | The encoding determines output bytes; never treat 255 as a raw byte `FF` |
 
-Vì Java `String` lưu văn bản Unicode theo các đơn vị UTF-16, octal escape không phải cơ chế khai báo “một byte bất kỳ” cho giao thức nhị phân. Cách dùng octal dễ gây sai khi ánh xạ một sơ đồ byte trực tiếp sang `String`, nhất là với giá trị 128–255.
+Because a Java `String` stores Unicode text as UTF-16 units, octal escapes are not a mechanism for declaring "an arbitrary byte" for a binary protocol. Using octal often causes bugs when mapping a byte layout directly to `String`, especially for values 128–255.
 
-Ví dụ:
+For example:
 
 ~~~java
-String text = "\377"; // một ký tự U+00FF
+String text = "\377"; // one U+00FF character
 byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-// Hai byte: C3 BF (hex), không phải một byte FF
+// Two bytes: C3 BF (hex), not a single byte FF
 ~~~
 
-Nếu **dữ liệu đích thực sự là bytes** (file nhị phân, giao thức mạng, checksum trên bytes), biểu diễn trực tiếp với `byte[]`, `ByteBuffer` hoặc API tương ứng; khi cần byte `FF`:
+If the **target data really is bytes** (binary files, network protocols, byte checksums), represent it directly with `byte[]`, `ByteBuffer`, or the appropriate API; when you need byte `FF`:
 
 ~~~java
-byte[] payload = {(byte) 0xFF}; // đúng một byte có bit pattern FF
+byte[] payload = {(byte) 0xFF}; // exactly one byte with bit pattern FF
 ~~~
 
-Không đi đường vòng qua `String` rồi mặc định encoder sẽ giữ nguyên giá trị octal. Khi chuyển bytes thành text, hãy xác định rõ **charset** và xem dữ liệu có thực sự là văn bản hợp lệ hay không.
+Do not detour through `String` assuming an encoder will preserve octal values verbatim. When converting bytes to text, explicitly specify the **charset** and check whether the data is genuinely valid text.
 
-## 6. Với ký tự vượt U+00FF, nên viết thế nào?
+## 6. How Should Characters Above U+00FF Be Written?
 
-Một octal escape Java không vượt `\377`. Nếu cần Unicode ngoài miền U+0000–U+00FF:
+A Java octal escape cannot exceed `\377`. If you need Unicode outside U+0000–U+00FF:
 
-- Dùng **ký tự Unicode trực tiếp** trong mã nguồn UTF-8 (khi định dạng source của dự án cho phép).
-- Dùng **Unicode escape** `\uXXXX` cho một UTF-16 code unit khi thật sự cần viết bằng ASCII; hiểu rằng escape này được xử lý rất sớm trong quá trình dịch nguồn Java.
-- Với **Unicode code point ngoài BMP** (trên U+FFFF), có thể dùng `Character.toChars(codePoint)` hoặc `StringBuilder.appendCodePoint(codePoint)` để tạo chuỗi đúng cặp surrogate.
+- Use **direct Unicode characters** in UTF-8 source files (when the project's source format allows).
+- Use a **Unicode escape** `\uXXXX` for a UTF-16 code unit when ASCII source is genuinely required; keep in mind it is processed very early during Java source compilation.
+- For **Unicode code points outside the BMP** (above U+FFFF), use `Character.toChars(codePoint)` or `StringBuilder.appendCodePoint(codePoint)` to build the proper surrogate pair.
 
 ~~~java
-String latinExtended = "\u0100";  // U+0100 (Ā), ngoài octal range
+String latinExtended = "\u0100";  // U+0100 (Ā), outside octal range
 String emoji = new String(Character.toChars(0x1F600)); // 😀
 ~~~
 
-Lưu ý `\u000A` trong nguồn Java **không phải** cách thay thế `\n` trong string literal: nó được chuyển thành **dấu xuống dòng thật trước bước phân tích chuỗi**, có thể khiến source không hợp lệ. Dùng `\n` cho LF, `\r` cho CR, `\t` cho tab và `\s` cho dấu cách.
+Note that `\u000A` in Java source is **not** a substitute for `\n` inside a string literal: it is converted into an **actual line break before string parsing**, which can render the source invalid. Use `\n` for LF, `\r` for CR, `\t` for tab, and `\s` for space.
 
-**Không nhầm với integer literal:** `0377` viết ngoài chuỗi là một **số nguyên bát phân** có giá trị 255; `"\377"` là một `String` chứa ký tự U+00FF. Chúng là những loại dữ liệu khác nhau dù cùng xuất phát từ hệ 8.
+**Do not confuse with integer literals:** `0377` outside quotes is an **octal integer** with value 255; `"\377"` is a `String` containing U+00FF. They are different types even though both use base 8.
 
-## 7. Escape bát phân, ký tự điều khiển và line endings
+## 7. Octal Escapes, Control Characters, and Line Endings
 
-Bảng tham chiếu hữu ích khi đọc text block hoặc chương trình tích hợp:
+Useful reference table when reading text blocks or integration code:
 
-| Ý định | Escape bát phân | Escape nên ưu tiên khi có tên | Lưu ý |
+| Intent | Octal escape | Preferred named escape when available | Notes |
 | --- | --- | --- | --- |
-| NUL | `\000` | Không có tên riêng ngắn tương đương | Có thể gây vấn đề khi đưa sang API native hoặc định dạng không chấp nhận NUL |
-| Tab | `\011` | `\t` | Độ rộng hiển thị tab phụ thuộc môi trường |
-| LF | `\012` | `\n` | Tương đương về ký tự khi đã diễn giải |
-| CR | `\015` | `\r` | Khi cần CRLF, dùng `\r\n` rõ ràng |
-| Space | `\040` | `\s` | Cả hai có thể giữ trailing spaces trong text block |
-| Double quote | `\042` | `\"` hoặc dấu `"` trực tiếp khi hợp lệ | Text block thường không cần escape từng dấu nháy kép |
-| Backslash | `\134` | `\\` | Được dùng khi cần một dấu `\` thật |
+| NUL | `\000` | No short named equivalent | Can cause issues when passed to native APIs or formats that disallow NUL |
+| Tab | `\011` | `\t` | Tab display width depends on environment |
+| LF | `\012` | `\n` | Equivalent character once decoded |
+| CR | `\015` | `\r` | When CRLF is needed, use explicit `\r\n` |
+| Space | `\040` | `\s` | Both can preserve trailing spaces in text blocks |
+| Double quote | `\042` | `\"` or direct `"` when valid | Text blocks usually do not need each double quote escaped |
+| Backslash | `\134` | `\\` | Used when a literal `\` is needed |
 
-### CRLF trong text block
+### CRLF in Text Blocks
 
-Java chuẩn hóa dấu xuống dòng **có trong mã nguồn** text block về LF (`\n`). Ngược lại, ký tự CR và LF **sinh ra từ escape** như `\015\012`, hoặc cách rõ ràng hơn là `\r\n`, được tạo sau khi chuẩn hóa và vì thế vẫn tồn tại trong giá trị chuỗi cuối cùng.
+Java normalizes line endings **present in text block source code** to LF (`\n`). By contrast, CR and LF characters **produced by escapes** such as `\015\012`, or more clearly `\r\n`, are generated after normalization and thus remain in the final string value.
 
 ~~~java
 String mixed = """
@@ -256,37 +256,37 @@ String mixed = """
 // mixed.equals("first\r\nsecond\nthird\n") == true
 ~~~
 
-Điều này có ích khi phải tương tác với một định dạng văn bản quy định CRLF. Tuy vậy, nếu cần bảo toàn **từng byte nguyên bản của file**, dùng bytes/tài nguyên phù hợp sẽ rõ ràng hơn text block.
+This is useful when interoperating with a text format that mandates CRLF. However, if you need to preserve **the exact original bytes of a file**, reading bytes or resources directly is clearer than using a text block.
 
-### NUL không kết thúc String Java
+### NUL Does Not Terminate a Java `String`
 
-`\000` tạo U+0000 như một ký tự bình thường trong Java `String`. `String.length()` vẫn đếm nó và `String.equals()` vẫn so sánh nó. Nhưng một hệ thống native, parser hoặc định dạng đầu ra có thể không cho phép NUL; hãy kiểm tra đặc tả của hệ thống nhận dữ liệu thay vì gửi NUL chỉ vì Java tạo được.
+`\000` creates U+0000 as an ordinary character inside a Java `String`. `String.length()` still counts it and `String.equals()` still compares it. However, a native system, parser, or output format may forbid NUL; verify the receiving system's specification rather than sending NUL merely because Java allows it.
 
-## 8. `String.translateEscapes()`: giải mã escape tại runtime
+## 8. `String.translateEscapes()`: Decoding Escapes at Runtime
 
-Bên cạnh escape trong mã nguồn, Java 15 có phương thức `String.translateEscapes()`, vẫn là API hiện hành. Nó dịch các escape thông thường (gồm octal escapes) trong một **chuỗi đã tồn tại lúc runtime**. Ví dụ:
+Alongside source escapes, Java 15 introduced `String.translateEscapes()`, which remains a current API. It translates standard escapes (including octal escapes) inside an **existing string at runtime**. For example:
 
 ~~~java
-String raw = "\\040\\011";        // 8 ký tự: \ 0 4 0 \ 0 1 1
+String raw = "\\040\\011";        // 8 characters: \ 0 4 0 \ 0 1 1
 String translated = raw.translateEscapes();
 
 System.out.println(translated.equals(" \t")); // true
 ~~~
 
-Ở `raw`, mỗi dấu `\\` trong string literal tạo ra **một** backslash thật; vì vậy `raw` chứa hai mẫu chữ `\040` và `\011`. Khi gọi `translateEscapes()`, chúng lần lượt được đổi thành space và tab.
+In `raw`, each `\\` in the string literal produces **one** literal backslash; therefore `raw` holds the literal text `\040` and `\011`. Calling `translateEscapes()` turns them into a space and a tab, respectively.
 
-**Giới hạn sử dụng:**
+**Usage limitations:**
 
-- Phương thức này hiểu **Java escape syntax**, không phải bộ giải mã tổng quát cho JSON, YAML, URL encoding hay HTML entities.
-- Nó **không** dịch Unicode escape `\uXXXX` từ text runtime theo cùng cơ chế xử lý sớm của javac.
-- Escape không hợp lệ (chẳng hạn text runtime chứa `\8`) có thể khiến phương thức ném `IllegalArgumentException`. Hãy kiểm tra hoặc bắt lỗi khi xử lý dữ liệu bên ngoài.
-- Không tự động đưa dữ liệu không đáng tin qua `translateEscapes()` với giả định “đây là sanitization”; thao tác có thể biến backslash và ký tự văn bản thành ký tự điều khiển thật.
+- This method understands **Java escape syntax**, not general-purpose decoding for JSON, YAML, URL encoding, or HTML entities.
+- It does **not** translate `\uXXXX` Unicode escapes from runtime text using `javac`'s early preprocessing rules.
+- Invalid escapes (such as runtime text containing `\8`) can cause the method to throw `IllegalArgumentException`. Validate or catch errors when handling external input.
+- Do not pass untrusted input through `translateEscapes()` assuming "this is sanitization"; doing so can convert backslashes and text into real control characters.
 
-Nếu đọc JSON, hãy dùng JSON parser; nếu xử lý SQL, dùng tham số `PreparedStatement`; nếu tạo nội dung có encoding cụ thể, dùng encoder tương ứng. `translateEscapes()` phù hợp khi **hợp đồng đầu vào thật sự là cú pháp escape của Java**.
+When reading JSON, use a JSON parser; when running SQL, use `PreparedStatement` parameters; when producing encoded output, use the corresponding encoder. `translateEscapes()` fits when **the input contract genuinely specifies Java escape syntax**.
 
-## 9. Tình huống chọn lựa trong code Java hiện đại
+## 9. Decision Scenarios in Modern Java Code
 
-**Tình huống A — mẫu văn bản nhiều dòng cần hai dấu cách cuối dòng.** Dùng text block với `\s\s`; `\040\040` đúng nhưng ít rõ nghĩa hơn:
+**Scenario A — Multiline text template needing two trailing spaces.** Use a text block with `\s\s`; `\040\040` is valid but less self-documenting:
 
 ~~~java
 String markdown = """
@@ -295,47 +295,47 @@ String markdown = """
         """;
 ~~~
 
-Giá trị chứa `"Dòng một  \nDòng hai\n"`. Nếu bạn chỉ gõ hai dấu cách nguồn ở cuối dòng, javac có thể xóa chúng.
+The value contains `"Dòng một  \nDòng hai\n"`. If you only type two source spaces at the end of the line, `javac` can strip them.
 
-**Tình huống B — dữ liệu có tab, newline hoặc CRLF.** Dùng các escape có tên `\t`, `\n`, `\r\n` để người đọc dễ nhìn ra chức năng. `\011`, `\012` và `\015` vẫn có nghĩa chính xác nhưng không nên làm code khó hiểu khi không cần thiết.
+**Scenario B — Data with tabs, newlines, or CRLF.** Use named escapes `\t`, `\n`, `\r\n` so readers immediately recognize their purpose. `\011`, `\012`, and `\015` have the exact same meaning but should not obscure code unnecessarily.
 
-**Tình huống C — một API yêu cầu đúng các bytes.** Tạo `byte[]` trực tiếp hoặc mã hóa chuỗi bằng charset được giao thức xác định; kiểm thử bytes đích. Tránh suy luận `\377` là một byte `FF` khi encode UTF-8.
+**Scenario C — An API requiring exact bytes.** Build a `byte[]` directly or encode the string with the protocol's specified charset; test the target bytes. Avoid assuming `\377` yields a single `FF` byte under UTF-8.
 
-**Tình huống D — Unicode ngoài ký tự Latin-1.** Dùng Unicode source, `\uXXXX` hoặc API code point như `Character.toChars`. Không tìm cách ghi bốn chữ số bát phân trong một escape.
+**Scenario D — Unicode outside Latin-1.** Use UTF-8 source characters, `\uXXXX`, or code point APIs such as `Character.toChars`. Do not attempt four octal digits in one escape.
 
-**Tình huống E — bảo trì code có octal escapes.** Khi thấy `\040`, xác nhận giá trị thật và vai trò của nó trong text block trước khi đổi thành `\s`; khi thấy `\400`, kiểm tra ngay xem có lỗi chủ ý/nhầm tách escape hay không. Giữ regression test để chứng minh đầu ra không đổi.
+**Scenario E — Maintaining legacy code with octal escapes.** When encountering `\040`, verify its actual value and role in a text block before replacing it with `\s`; when encountering `\400`, check immediately whether the split escape was intentional or a bug. Keep regression tests proving output remains unchanged.
 
-## 10. Lỗi thường gặp và cách tránh
+## 10. Common Mistakes and How to Avoid Them
 
-1. **Cho rằng mọi escape `\xyz` ba chữ số đều hợp lệ.** Chỉ ba chữ số mà chữ số đầu từ 0–3; `\400` và `\777` có thể bị tách thành một escape ngắn cộng ký tự thường.
-2. **Nhầm `\377` với byte `FF` sau UTF-8 encoding.** `\377` tạo Unicode U+00FF; UTF-8 tạo `C3 BF`.
-3. **Dùng `\8`, `\9` hoặc `\x41` như trong ngôn ngữ khác.** Đây không phải octal escape/escape hợp lệ trong string literal Java.
-4. **Dùng `\u0020` để bảo toàn trailing whitespace trong text block.** Unicode preprocessing diễn ra trước khi loại bỏ whitespace, khiến ý định giữ dấu cách có thể thất bại.
-5. **Nghĩ text block sẽ giữ dấu cách cuối dòng chỉ vì editor còn hiển thị chúng.** Trình biên dịch chủ động xóa trailing whitespace nguồn; `\s` hoặc `\040` mới là biểu diễn tường minh.
-6. **Nhầm `\012` và dấu xuống dòng nguồn.** Cùng là LF ở giá trị cuối, nhưng một cái là escape được xử lý muộn; một cái chịu bước chuẩn hóa của text block.
-7. **Đưa NUL `\000` sang hệ thống khác mà không kiểm tra.** Java `String` chứa NUL được, nhưng nhiều giao thức, parser hoặc native API có ràng buộc riêng.
-8. **Dùng `translateEscapes()` như trình giải mã phổ dụng.** Nó tuân theo Java escape syntax và có thể báo lỗi trên chuỗi không hợp lệ.
-9. **Để số lượng dấu cách/tab là nội dung “ẩn”.** Tạo assertion về `String.equals()` hoặc bytes, và bổ sung ví dụ hiển thị whitespace khi debug.
-10. **Cố dùng octal vì bài học thuộc Java 15.** Ngày nay `\s`, `\t`, `\n`, `\r`, Unicode source và các API phù hợp thường mô tả ý định tốt hơn; octal vẫn có vị trí khi giá trị số cụ thể thật sự quan trọng.
+1. **Assuming every three-digit `\xyz` escape is valid.** Only three-digit sequences starting with 0–3 work as one escape; `\400` and `\777` split into a shorter escape plus an ordinary character.
+2. **Confusing `\377` with byte `FF` after UTF-8 encoding.** `\377` produces Unicode U+00FF; UTF-8 encodes it as `C3 BF`.
+3. **Using `\8`, `\9`, or `\x41` as in other languages.** These are not valid octal/hex escapes in Java string literals.
+4. **Using `\u0020` to preserve trailing whitespace in text blocks.** Unicode preprocessing runs before whitespace stripping, causing the intended trailing space to disappear.
+5. **Thinking text blocks keep trailing spaces just because an editor displays them.** The compiler intentionally strips source trailing whitespace; `\s` or `\040` makes it explicit.
+6. **Confusing `\012` with a source line break.** Both produce LF in the final value, but one is an escape processed late and the other goes through text block normalization.
+7. **Passing NUL `\000` to another system without checking.** Java `String` supports NUL, but many protocols, parsers, and native APIs impose restrictions.
+8. **Using `translateEscapes()` as a universal decoder.** It follows Java escape syntax and will fail on invalid escape sequences.
+9. **Leaving space/tab counts "invisible."** Add assertions on `String.equals()` or bytes, and use visible whitespace helpers when debugging.
+10. **Forcing octal escapes just because a lesson mentions Java 15.** Today `\s`, `\t`, `\n`, `\r`, UTF-8 source characters, and dedicated APIs usually express intent better; octal still has a place when exact numeric values truly matter.
 
-## 11. Bài tự luyện và tiêu chí đạt
+## 11. Practice Exercises and Pass Criteria
 
-**Bài 1 — Giới hạn cú pháp.** Dự đoán giá trị `"\7"`, `"\77"`, `"\377"`, `"\400"` và `"\777"`. Viết code in `length()` và mã số từng ký tự, rồi chạy để kiểm chứng. **Đạt** khi giải thích được tại sao hai mẫu cuối không tạo một ký tự có mã 256 hoặc 511.
+**Exercise 1 — Syntax limits.** Predict the values of `"\7"`, `"\77"`, `"\377"`, `"\400"`, and `"\777"`. Write code to print `length()` and each character's code point, then run it to verify. **Pass** if you can explain why the last two do not create a single character with code 256 or 511.
 
-**Bài 2 — Bảo toàn dấu cách cuối dòng.** Viết text block hai dòng, dòng đầu cần đúng ba dấu cách trước LF. So sánh phương án `\040\040\040` với `\s\s\s` bằng `equals()`. **Đạt** khi cả hai bằng chuỗi thường kỳ vọng `"A   \nB\n"` mà không yêu cầu giữ dấu cách vô hình trong mã nguồn.
+**Exercise 2 — Preserving trailing spaces.** Write a two-line text block where the first line needs exactly three spaces before LF. Compare `\040\040\040` with `\s\s\s` using `equals()`. **Pass** if both equal the expected regular string `"A   \nB\n"` without relying on invisible trailing spaces in source.
 
-**Bài 3 — Phân biệt ký tự với bytes.** Lấy `"\377"`, in mã ký tự và các bytes sau `getBytes(StandardCharsets.UTF_8)`. **Đạt** khi chỉ ra được U+00FF khác với một byte `FF`, và giá trị UTF-8 là `C3 BF`.
+**Exercise 3 — Distinguishing characters from bytes.** Take `"\377"`, print its character code and the bytes from `getBytes(StandardCharsets.UTF_8)`. **Pass** if you show why U+00FF differs from a single byte `FF` and the UTF-8 bytes are `C3 BF`.
 
-**Bài 4 — Chuẩn hóa newline có chủ đích.** Xây dựng text block chứa CRLF bằng `\015\012` hoặc `\r\n`, đồng thời giữ một LF nguồn ở dòng khác. **Đạt** khi kiểm tra `equals("first\r\nsecond\n")` hoặc chuỗi kỳ vọng tương ứng, không suy luận dựa vào console.
+**Exercise 4 — Intentional newline control.** Build a text block containing CRLF using `\015\012` or `\r\n`, while keeping a source LF on another line. **Pass** if verified with `equals("first\r\nsecond\n")` or the matching expected string, without inferring from console output.
 
-**Bài 5 — API runtime.** Cho chuỗi `"\\040\\011"`, gọi `translateEscapes()` và kiểm tra kết quả bằng `" \t"`. Sau đó thử đầu vào có `\8` được đọc từ dữ liệu ngoài để xác định cách xử lý ngoại lệ. **Đạt** khi phân biệt được giai đoạn biên dịch literal và giải mã escape lúc runtime.
+**Exercise 5 — Runtime API.** Given `"\\040\\011"`, call `translateEscapes()` and verify the result equals `" \t"`. Then test an external input containing `\8` to determine how to handle the exception. **Pass** if you clearly distinguish literal compilation from runtime escape decoding.
 
-## 12. Tham khảo đặc tả chính thức
+## 12. Official Specification References
 
-- [Java Language Specification 25 — `3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7): dạng một/hai/ba chữ số, giới hạn U+0000–U+00FF, và escape hợp lệ.
-- [Java Language Specification 15 — `3.10.7](https://docs.oracle.com/javase/specs/jls/se15/html/jls-3.html#jls-3.10.7): cùng nguyên tắc ở thời điểm Java 15.
-- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): xử lý nội dung text block, dấu cách và escape sau khi loại incidental whitespace.
-- [Oracle Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): ví dụ `\040`, `\s`, chuẩn hóa line terminators và `String.translateEscapes()`.
-- [Java SE 25 API — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): API `translateEscapes()` và xử lý chuỗi.
+- [Java Language Specification 25 — §3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7): one/two/three-digit forms, U+0000–U+00FF range, and valid escapes.
+- [Java Language Specification 15 — §3.10.7](https://docs.oracle.com/javase/specs/jls/se15/html/jls-3.html#jls-3.10.7): same rules as of Java 15.
+- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text block content processing, spaces, and escape translation after stripping incidental whitespace.
+- [Oracle Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): examples of `\040`, `\s`, line terminator normalization, and `String.translateEscapes()`.
+- [Java SE 25 API — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `translateEscapes()` API and string handling.
 
-**Ghi nhớ:** Escape bát phân trong Java vẫn hợp lệ nhưng chỉ biểu diễn **một ký tự U+0000–U+00FF**, với quy tắc tối đa ba chữ số và chữ số đầu của dạng ba chữ số phải từ 0–3. Trong text block, `\040` tồn tại sau bước loại bỏ trailing whitespace nên có thể giữ space có ý nghĩa. Khi mục đích là space, tab, newline, Unicode hoặc bytes, hãy chọn biểu diễn dễ hiểu và đúng với hợp đồng dữ liệu hiện đại.
+**Key takeaway:** Octal escapes in Java remain valid but only represent **one character in U+0000–U+00FF**, using up to three digits where the first digit of a three-digit escape must be 0–3. Inside a text block, `\040` survives trailing-whitespace removal and can preserve meaningful spaces. When your goal is spaces, tabs, newlines, Unicode, or raw bytes, choose the clearest representation that matches modern data contracts.

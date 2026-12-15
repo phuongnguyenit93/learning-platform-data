@@ -1,16 +1,16 @@
-# Các import ngầm định và sử dụng lớp java.lang.IO trên JDK hỗ trợ bản chính thức
+# Implicit Imports and Using the java.lang.IO Class on JDKs Supporting the Official Feature
 
-## Trạng thái tính năng trên JDK hiện hành
+## Feature Status on Current JDKs
 
-Trong module `JAVA_VERSION_JAVA22`, nội dung này tập trung vào cách viết chương trình Java nhỏ gọn nhưng vẫn phù hợp với JDK hiện đại. Compact Source Files và Instance Main Methods được hoàn thiện theo JEP 512 và trở thành tính năng ngôn ngữ chính thức từ JDK 25. Tại thời điểm hiện tại, JDK 27 là feature release mới nhất và JDK 25 là LTS mới nhất; cú pháp trong bài dùng phiên bản stable từ JDK 25 trở lên, không cần bật `--enable-preview`.
+In module `JAVA_VERSION_JAVA22`, this topic focuses on writing compact Java programs that remain appropriate for modern JDKs. Compact Source Files and Instance Main Methods were finalized under JEP 512 and became an official language feature starting in JDK 25. Currently, JDK 27 is the latest feature release and JDK 25 is the latest LTS; the syntax in this article uses the stable version from JDK 25 and later, without needing to enable `--enable-preview`.
 
-JEP 512 không chỉ cho phép bỏ phần khai báo lớp bao quanh các thành viên của một chương trình nhỏ. Tính năng còn bổ sung cơ chế tự động import các kiểu trong module `java.base` cho compact source files và giới thiệu lớp `java.lang.IO` để đọc, ghi console theo dòng.
+JEP 512 does more than allow omitting the enclosing class declaration around the members of a small program. The feature also adds automatic importing of types in the `java.base` module for compact source files and introduces the `java.lang.IO` class for line-oriented console reading and writing.
 
-## 1. Compact source file là gì?
+## 1. What Is a Compact Source File?
 
-Compact source file là tệp Java có các khai báo thành viên như field, method, class hoặc interface ở cấp cao nhất của tệp, không đặt bên trong một khai báo `class` tường minh. Compiler ngầm khai báo một lớp top-level để chứa những thành viên đó.
+A compact source file is a Java file that has member declarations such as fields, methods, classes, or interfaces at the top level of the file, not placed inside an explicit `class` declaration. The compiler implicitly declares a top-level class to contain those members.
 
-Ví dụ chương trình Java truyền thống:
+Traditional Java program example:
 
 ```java
 public class Hello {
@@ -20,7 +20,7 @@ public class Hello {
 }
 ```
 
-Với compact source file, có thể viết:
+With a compact source file, you can write:
 
 ```java
 void main() {
@@ -28,24 +28,24 @@ void main() {
 }
 ```
 
-Lớp được khai báo ngầm là lớp `final`, thuộc unnamed package, kế thừa `Object`, có constructor mặc định không tham số và chứa các field/method viết trực tiếp trong tệp. Lớp này phải có một launchable `main` method. Trong ví dụ, `main` là instance method; Java launcher tạo instance của lớp ngầm định rồi gọi method đó.
+The implicitly declared class is a `final` class belonging to the unnamed package, extending `Object`, having a default no-argument constructor, and containing the fields and methods written directly in the file. This class must have a launchable `main` method. In the example, `main` is an instance method; the Java launcher creates an instance of the implicit class and then calls that method.
 
-Có thể chạy trực tiếp tệp nguồn bằng JDK 25 trở lên:
+You can run the source file directly with JDK 25 or later:
 
 ```bash
 java Hello.java
 ```
 
-Compact source file phù hợp với bài học, script nhỏ, ví dụ minh họa và tiện ích đơn giản. Khi chương trình cần API công khai, package rõ ràng, nhiều lớp được tái sử dụng hoặc kiến trúc module, hãy chuyển sang khai báo lớp và package tường minh.
+Compact source files are suitable for lessons, small scripts, illustrative examples, and simple utilities. When a program needs a public API, clear packages, multiple reusable classes, or modular architecture, transition to explicit class and package declarations.
 
-## 2. Hai cơ chế import ngầm định cần phân biệt
+## 2. Two Implicit Import Mechanisms to Distinguish
 
-Java có hai cơ chế khác nhau:
+Java has two different mechanisms:
 
-1. **Import ngầm định package `java.lang`:** source file thông thường có sẵn các kiểu trong `java.lang` bằng tên đơn giản. Vì vậy, những kiểu như `String`, `Math`, `System`, `Object` và `IO` không cần import tường minh.
-2. **Import ngầm định module `java.base`:** compact source file tự động import theo nhu cầu tất cả public top-level class và interface trong các package được `java.base` export, như thể có `import module java.base;`. Cơ chế này cũng làm cho các kiểu trong `java.lang` có thể được dùng bằng tên đơn giản trong compact source file.
+1. **Implicit import of the `java.lang` package:** ordinary source files have types in `java.lang` available by their simple names. Therefore, types such as `String`, `Math`, `System`, `Object`, and `IO` do not need explicit imports.
+2. **Implicit import of the `java.base` module:** compact source files automatically import on demand all public top-level classes and interfaces in the packages exported by `java.base`, as if `import module java.base;` were present. This mechanism also makes the types in `java.lang` usable by simple name in compact source files.
 
-Ví dụ, compact source file sau không cần viết import cho `List`, `Map`, `Stream`, `Collectors` hoặc `Function`:
+For example, the following compact source file does not need imports for `List`, `Map`, `Stream`, `Collectors`, or `Function`:
 
 ```java
 List<String> languages = List.of("Java", "Kotlin", "Scala");
@@ -61,13 +61,13 @@ void main() {
 }
 ```
 
-Các kiểu `List`, `Map`, `Collectors` và `Function` nằm trong các package được `java.base` export. `String` và `IO` thuộc `java.lang`. Đây là các import theo nhu cầu (on-demand): compiler cho phép dùng tên đơn giản của các kiểu phù hợp, không chèn một khai báo import riêng cho từng class.
+The types `List`, `Map`, `Collectors`, and `Function` reside in packages exported by `java.base`. `String` and `IO` belong to `java.lang`. These are on-demand imports: the compiler allows using the simple names of matching types without inserting a separate import declaration for each class.
 
-### Những package nào được tự động import?
+### Which Packages Are Automatically Imported?
 
-`java.base` là module nền tảng được mọi chương trình Java sử dụng. Nó export nhiều package thường gặp như:
+`java.base` is the foundational module used by every Java program. It exports many common packages such as:
 
-| Package | Một số kiểu có thể dùng trực tiếp trong compact source file |
+| Package | Some types usable directly in a compact source file |
 | --- | --- |
 | `java.lang` | `String`, `Math`, `System`, `IO`, `Object`, `RuntimeException` |
 | `java.util` | `List`, `Map`, `Set`, `Optional`, `UUID`, `Scanner` |
@@ -77,13 +77,13 @@ Các kiểu `List`, `Map`, `Collectors` và `Function` nằm trong các package 
 | `java.time` | `LocalDate`, `LocalDateTime`, `Instant`, `Duration` |
 | `java.math` | `BigDecimal`, `BigInteger`, `RoundingMode` |
 
-Danh sách trên chỉ là ví dụ, không phải toàn bộ `java.base`. Điều kiện là kiểu phải là public top-level class hoặc interface nằm trong package được module export.
+The list above is only illustrative, not all of `java.base`. The condition is that the type must be a public top-level class or interface located in a package exported by the module.
 
-### Những package không được tự động import
+### Which Packages Are Not Automatically Imported?
 
-Compact source file không tự động import mọi module của JDK. Các package thuộc module khác như `java.sql`, `java.desktop` hoặc module thư viện bên ngoài vẫn cần import tường minh và module tương ứng phải được đọc bởi chương trình.
+A compact source file does not automatically import every module of the JDK. Packages belonging to other modules such as `java.sql`, `java.desktop`, or external library modules still require explicit imports and the corresponding module must be readable by the program.
 
-Ví dụ, nếu cần `Connection` từ JDBC, có thể import kiểu cụ thể:
+For example, if you need `Connection` from JDBC, you can import the specific types:
 
 ```java
 import java.sql.Connection;
@@ -97,132 +97,132 @@ void main() throws Exception {
 }
 ```
 
-Hoặc trên JDK 25 trở lên, có thể dùng module import declaration nếu muốn import các package được module export:
+Or on JDK 25 and later, you can use a module import declaration if you want to import the packages exported by a module:
 
 ```java
 import module java.sql;
 
 void main() {
-    // Có thể dùng tên đơn giản của các kiểu public được module java.sql
-    // và các module mà nó đọc gián tiếp export.
+    // Can use simple names of public types exported by module java.sql
+    // and the modules it reads transitively.
 }
 ```
 
-Module import declaration là tính năng riêng theo JEP 511, đã stable từ JDK 25. Trong compact source file, `java.base` đã được import tự động nên không cần viết thêm `import module java.base;`.
+Module import declarations are a separate feature under JEP 511, stable since JDK 25. In a compact source file, `java.base` is already imported automatically, so there is no need to write `import module java.base;`.
 
-## 3. Lớp java.lang.IO
+## 3. The `java.lang.IO` Class
 
-`java.lang.IO` là lớp `public final` cung cấp các phương thức static đơn giản để đọc và ghi console theo dòng. Lớp này được bổ sung trong JDK 25 theo JEP 512 và thuộc module `java.base`.
+`java.lang.IO` is a `public final` class providing simple static methods for line-oriented console reading and writing. This class was added in JDK 25 under JEP 512 and belongs to the `java.base` module.
 
-Vì `IO` thuộc package `java.lang`, tên lớp `IO` có sẵn bằng tên đơn giản trong mọi source file: source file thông thường có import ngầm định `java.lang`, còn compact source file tự động import module `java.base`. Không cần viết:
+Because `IO` belongs to the `java.lang` package, the class name `IO` is available by its simple name in every source file: ordinary source files have an implicit import of `java.lang`, while compact source files automatically import the `java.base` module. There is no need to write:
 
 ```java
-import java.lang.IO; // Không cần thiết
+import java.lang.IO; // Unnecessary
 ```
 
-Điểm cần nhớ: **lớp `IO` được import ngầm định, nhưng các phương thức static của nó không được import ngầm định.** Vì vậy, cú pháp hiện hành là `IO.println(...)`, `IO.print(...)` hoặc `IO.readln(...)`.
+Point to remember: **the `IO` class is implicitly imported, but its static methods are not implicitly imported.** Therefore, the current syntax is `IO.println(...)`, `IO.print(...)`, or `IO.readln(...)`.
 
-### Các phương thức chính
+### Main Methods
 
-| Phương thức | Chức năng |
+| Method | Functionality |
 | --- | --- |
-| `IO.print(Object)` | Ghi biểu diễn chuỗi của đối tượng ra standard output, không thêm ký tự xuống dòng. |
-| `IO.println(Object)` | Ghi biểu diễn chuỗi của đối tượng và thêm line separator. |
-| `IO.println()` | Chỉ ghi line separator. |
-| `IO.readln()` | Đọc một dòng từ standard input. |
-| `IO.readln(String prompt)` | Ghi lời nhắc, sau đó đọc một dòng từ standard input. |
+| `IO.print(Object)` | Writes the string representation of the object to standard output without appending a newline character. |
+| `IO.println(Object)` | Writes the string representation of the object and appends a line separator. |
+| `IO.println()` | Writes only a line separator. |
+| `IO.readln()` | Reads a line from standard input. |
+| `IO.readln(String prompt)` | Writes a prompt, then reads a line from standard input. |
 
-Các phương thức đọc trả về `String`. Nếu đã đến cuối luồng trước khi đọc được ký tự nào, `readln()` trả về `null`. Khi có lỗi I/O, phương thức có thể ném `IOError`.
+The read methods return `String`. If the end of the stream has been reached before any characters are read, `readln()` returns `null`. When an I/O error occurs, the methods may throw `IOError`.
 
-### Ví dụ đọc tên người dùng
+### Example Reading the User's Name
 
-Tệp `Greeting.java`:
+File `Greeting.java`:
 
 ```java
 void main() {
-    String name = IO.readln("Tên của bạn: ");
+    String name = IO.readln("Your name: ");
 
     if (name == null) {
-        IO.println("Không còn dữ liệu đầu vào.");
+        IO.println("No input remaining.");
         return;
     }
 
     name = name.strip();
     if (name.isEmpty()) {
-        IO.println("Bạn chưa nhập tên.");
+        IO.println("You did not enter a name.");
         return;
     }
 
-    IO.println("Xin chào, " + name + "!");
+    IO.println("Hello, " + name + "!");
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java Greeting.java
 ```
 
-`IO.readln("Tên của bạn: ")` hiển thị prompt rồi chờ một dòng. Sau khi đọc, chương trình kiểm tra EOF và chuỗi rỗng trước khi tạo lời chào.
+`IO.readln("Your name: ")` displays the prompt and waits for a line. After reading, the program checks for EOF and an empty string before constructing the greeting.
 
-### Ví dụ nhập nhiều giá trị
+### Example Reading Multiple Values
 
 ```java
 void main() {
-    String first = IO.readln("Số thứ nhất: ");
-    String second = IO.readln("Số thứ hai: ");
+    String first = IO.readln("First number: ");
+    String second = IO.readln("Second number: ");
 
     if (first == null || second == null) {
-        IO.println("Thiếu dữ liệu đầu vào.");
+        IO.println("Missing input data.");
         return;
     }
 
     try {
         int a = Integer.parseInt(first.strip());
         int b = Integer.parseInt(second.strip());
-        IO.println("Tổng = " + (a + b));
+        IO.println("Sum = " + (a + b));
     } catch (NumberFormatException e) {
-        IO.println("Vui lòng nhập số nguyên hợp lệ.");
+        IO.println("Please enter valid integers.");
     }
 }
 ```
 
-`Integer` thuộc `java.lang`, vì vậy không cần import. Ví dụ cũng dùng `IO.println` để hiển thị cả kết quả và thông báo lỗi.
+`Integer` belongs to `java.lang`, so no import is needed. The example also uses `IO.println` to display both the result and the error message.
 
-## 4. Sử dụng IO trong source file thông thường
+## 4. Using IO in Ordinary Source Files
 
-`IO` không phải tính năng chỉ dành cho compact source file. Vì `java.lang.*` được import ngầm định trong mọi source file, một class thông thường cũng có thể gọi `IO.println` mà không cần import `java.lang.IO`.
+`IO` is not a feature restricted to compact source files. Because `java.lang.*` is implicitly imported in every source file, an ordinary class can also call `IO.println` without importing `java.lang.IO`.
 
 ```java
 import java.util.List;
 
 public class Main {
     public static void main(String[] args) {
-        List<String> names = List.of("An", "Bình", "Chi");
+        List<String> names = List.of("An", "Binh", "Chi");
         IO.println(names);
     }
 }
 ```
 
-Trong ví dụ này, `List` vẫn cần import vì source file thông thường không tự động import toàn bộ `java.base`. `IO` dùng được trực tiếp vì nó thuộc `java.lang`.
+In this example, `List` still needs an import because ordinary source files do not automatically import all of `java.base`. `IO` can be used directly because it belongs to `java.lang`.
 
-Nếu dùng JDK 25 trở lên, source file thông thường có thể khai báo module import một cách tường minh:
+If using JDK 25 or later, an ordinary source file can declare a module import explicitly:
 
 ```java
 import module java.base;
 
 public class Main {
     public static void main(String[] args) {
-        IO.println(List.of("An", "Bình", "Chi"));
+        IO.println(List.of("An", "Binh", "Chi"));
     }
 }
 ```
 
-Đây là import được viết rõ trong source file thông thường. Compact source file đã có hiệu ứng tương đương cho `java.base` mà không cần khai báo này.
+This is an import written explicitly in an ordinary source file. Compact source files already have the equivalent effect for `java.base` without this declaration.
 
-## 5. Có thể import static các phương thức của IO không?
+## 5. Can `IO` Methods Be Statically Imported?
 
-Có. Mặc dù các phương thức static không được tự động import, Java vẫn cho phép static import tường minh:
+Yes. Although static methods are not automatically imported, Java still allows explicit static imports:
 
 ```java
 import static java.lang.IO.println;
@@ -232,54 +232,54 @@ void main() {
 }
 ```
 
-Hoặc import tất cả static member:
+Or import all static members:
 
 ```java
 import static java.lang.IO.*;
 
 void main() {
     println("Hello");
-    print("Nhập tên: ");
+    print("Enter name: ");
     String name = readln();
-    println("Xin chào " + name);
+    println("Hello " + name);
 }
 ```
 
-Static import là lựa chọn tường minh do lập trình viên viết. Trong tài liệu hướng dẫn và chương trình có nhiều API, cách gọi `IO.println(...)` thường dễ đọc hơn vì người xem nhận ra ngay nguồn của phương thức.
+Static import is an explicit choice written by the programmer. In tutorials and programs with multiple APIs, calling `IO.println(...)` is often easier to read because the reader immediately recognizes the origin of the method.
 
-## 6. Lưu ý về encoding và việc đọc System.in
+## 6. Notes on Encoding and Reading `System.in`
 
-Các phương thức `IO.readln` đọc byte từ `System.in` và giải mã thành ký tự. Charset được chọn theo system property `stdin.encoding`; nếu property không tồn tại hoặc charset chỉ định không tải được, UTF-8 được dùng làm mặc định.
+The `IO.readln` methods read bytes from `System.in` and decode them into characters. The charset is selected according to the system property `stdin.encoding`; if the property does not exist or the specified charset cannot be loaded, UTF-8 is used as the default.
 
-Việc thiết lập bộ giải mã diễn ra ở lần gọi `readln` đầu tiên. Quá trình đọc có thể buffer thêm byte ngoài phần đã chuyển thành chuỗi trả về. Do đó, sau khi đã gọi `IO.readln`, việc tiếp tục đọc `System.in` bằng cách khác có hành vi không được đặc tả.
+Setting up the decoder takes place on the first call to `readln`. Reading may buffer additional bytes beyond what was converted into the returned string. Therefore, after calling `IO.readln`, continuing to read `System.in` through another mechanism has unspecified behavior.
 
-Ví dụ, tránh trộn hai cách đọc sau trong cùng một luồng nhập:
+For example, avoid mixing the following two reading approaches on the same input stream:
 
 ```java
 void main() {
-    String name = IO.readln("Tên: ");
-    Scanner scanner = new Scanner(System.in); // Không nên trộn cách đọc này
+    String name = IO.readln("Name: ");
+    Scanner scanner = new Scanner(System.in); // Should not mix this way of reading
 }
 ```
 
-Hãy chọn một cơ chế đọc cho standard input. `IO.readln` phù hợp với chương trình nhỏ cần đọc từng dòng; với parser phức tạp, đọc token, đọc dữ liệu nhị phân hoặc quản lý encoding chi tiết, dùng API I/O phù hợp như `BufferedReader`, `Scanner` hoặc `InputStream` từ đầu chương trình.
+Choose a single reading mechanism for standard input. `IO.readln` is suitable for small programs that need line-by-line reading; for complex parsers, reading tokens, reading binary data, or fine-grained encoding management, use an appropriate I/O API such as `BufferedReader`, `Scanner`, or `InputStream` from the start of the program.
 
-## 7. Những thay đổi quan trọng so với các bản preview
+## 7. Important Changes Compared to Preview Releases
 
-Compact Source Files và Instance Main Methods từng được preview nhiều lần trước khi hoàn thiện. Một số cú pháp trong ví dụ preview cũ không còn là cách dùng mặc định trên JDK hiện hành.
+Compact Source Files and Instance Main Methods were previewed several times before being finalized. Some syntax seen in older preview examples is no longer the default way of writing code on current JDKs.
 
-| Phiên bản | Trạng thái |
+| Version | Status |
 | --- | --- |
-| JDK 21 | Preview đầu tiên: JEP 445. |
-| JDK 22 | Preview tiếp theo: JEP 463. |
-| JDK 23 | Preview tiếp theo: JEP 477. |
-| JDK 24 | Preview tiếp theo: JEP 495. |
-| JDK 25 | Stable: JEP 512; `IO` chuyển sang package `java.lang`, static methods không còn được import ngầm định. |
-| JDK 26 và 27 | Tiếp tục dùng tính năng stable của JDK 25. |
+| JDK 21 | First preview: JEP 445. |
+| JDK 22 | Next preview: JEP 463. |
+| JDK 23 | Next preview: JEP 477. |
+| JDK 24 | Next preview: JEP 495. |
+| JDK 25 | Stable: JEP 512; `IO` moved to the `java.lang` package, static methods are no longer implicitly imported. |
+| JDK 26 and 27 | Continue using the stable feature of JDK 25. |
 
-Trong các bản preview trước JDK 25, lớp I/O từng nằm trong package `java.io` và các static method được import ngầm định trong compact source file. Từ JDK 25, lớp chính thức là `java.lang.IO`, implementation dựa trên `System.in` và `System.out`, và lời gọi phương thức phải ghi rõ tên lớp hoặc có static import tường minh.
+In preview releases prior to JDK 25, the I/O class resided in the `java.io` package and its static methods were implicitly imported in compact source files. Starting in JDK 25, the official class is `java.lang.IO`, the implementation is based on `System.in` and `System.out`, and method calls must explicitly include the class name or have an explicit static import.
 
-Mã preview cũ dạng:
+Old preview code of the form:
 
 ```java
 void main() {
@@ -287,7 +287,7 @@ void main() {
 }
 ```
 
-nên được chuyển thành dạng hiện hành:
+should be updated to the current form:
 
 ```java
 void main() {
@@ -295,23 +295,23 @@ void main() {
 }
 ```
 
-Không dùng `java.io.IO` hoặc dựa vào static import ngầm định của preview cũ trong mã mới.
+Do not use `java.io.IO` or rely on the implicit static import of old previews in new code.
 
-## 8. Xử lý tên kiểu bị trùng khi import nhiều module
+## 8. Handling Type Name Collisions When Importing Multiple Modules
 
-Import ngầm định `java.base` giúp giảm số dòng import, nhưng nếu compact source file còn import thêm module khác thì hai module có thể export các kiểu trùng tên đơn giản.
+Implicitly importing `java.base` reduces import lines, but if a compact source file also imports another module, the two modules may export types with the same simple name.
 
-Ví dụ, `java.util.List` trong `java.base` và `java.awt.List` trong `java.desktop` cùng có tên đơn giản `List`. Nếu viết:
+For example, `java.util.List` in `java.base` and `java.awt.List` in `java.desktop` share the simple name `List`. If you write:
 
 ```java
 import module java.desktop;
 
 void main() {
-    List<String> names = List.of("Java"); // Có thể mơ hồ với java.awt.List
+    List<String> names = List.of("Java"); // May be ambiguous with java.awt.List
 }
 ```
 
-compiler có thể báo tên `List` mơ hồ. Hãy import tường minh kiểu cần dùng để giải quyết:
+the compiler may report that the name `List` is ambiguous. Explicitly import the required type to resolve this:
 
 ```java
 import module java.desktop;
@@ -323,26 +323,26 @@ void main() {
 }
 ```
 
-Single-type import có thể shadow tên kiểu được đưa vào bằng module import. Khi có nhiều module, không nên import toàn bộ nếu chỉ cần một vài class; import tường minh giúp code dễ đọc và tránh xung đột tên.
+A single-type import can shadow a type name brought in by a module import. When multiple modules are involved, avoid importing an entire module if only a few classes are needed; explicit imports keep code readable and prevent name conflicts.
 
-## 9. Khi nào nên dùng java.lang.IO?
+## 9. When Should You Use `java.lang.IO`?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| In một dòng kết quả hoặc thông báo đơn giản | `IO.println(...)` |
-| In prompt không xuống dòng | `IO.print(...)` hoặc `IO.readln(prompt)` |
-| Đọc một dòng từ bàn phím trong ví dụ nhỏ | `IO.readln()` hoặc `IO.readln(prompt)` |
-| Đọc dữ liệu có cấu trúc, token hoặc cần tùy chỉnh encoding | `BufferedReader`, `Scanner` hoặc API I/O chuyên dụng |
-| Dùng `List`, `Map`, `Stream` trong compact source file | Không cần import riêng vì compact source file tự động import `java.base` |
-| Dùng package từ module khác | Import tường minh hoặc dùng module import declaration phù hợp |
+| Print a single line of output or a simple message | `IO.println(...)` |
+| Print a prompt without a newline | `IO.print(...)` or `IO.readln(prompt)` |
+| Read a line from the keyboard in a small example | `IO.readln()` or `IO.readln(prompt)` |
+| Read structured data, tokens, or customize encoding | `BufferedReader`, `Scanner`, or specialized I/O APIs |
+| Use `List`, `Map`, `Stream` in a compact source file | No separate import needed because compact source files automatically import `java.base` |
+| Use packages from another module | Explicit import or an appropriate module import declaration |
 
-`java.lang.IO` hướng đến console I/O cơ bản theo dòng. Nó giúp ví dụ học tập ngắn gọn, nhưng không thay thế các API I/O đầy đủ khi chương trình cần kiểm soát buffering, encoding, tokenization, file hoặc luồng nhị phân.
+`java.lang.IO` is aimed at basic line-oriented console I/O. It keeps learning examples concise, but it does not replace full I/O APIs when a program needs control over buffering, encoding, tokenization, files, or binary streams.
 
-## Kết luận
+## Conclusion
 
-Trên JDK 25 trở lên, Compact Source Files và Instance Main Methods đã là tính năng stable theo JEP 512. Compact source file tự động import các public top-level type thuộc package được `java.base` export; mọi source file đều có `java.lang.*` ngầm định. Vì `IO` nằm trong `java.lang`, có thể gọi `IO.println`, `IO.print` và `IO.readln` mà không cần import class. Các static method của `IO` không được import ngầm định, nên phải ghi `IO.` hoặc dùng static import tường minh. Hãy phân biệt cơ chế này với các bản preview JDK 21–24 để tránh mang cú pháp cũ sang ứng dụng hiện hành.
+On JDK 25 and later, Compact Source Files and Instance Main Methods have been a stable feature under JEP 512. Compact source files automatically import public top-level types in packages exported by `java.base`; every source file has `java.lang.*` implicitly. Because `IO` resides in `java.lang`, you can call `IO.println`, `IO.print`, and `IO.readln` without importing the class. Static methods of `IO` are not implicitly imported, so you must write `IO.` or use an explicit static import. Distinguish this mechanism from the JDK 21–24 previews to avoid carrying outdated syntax into current applications.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512)
 - [Java SE 27 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html)

@@ -1,34 +1,34 @@
-# Bảo toàn hoặc xử lý attribute khi biến đổi lớp
+# Preserving or Handling Attributes When Transforming Classes
 
-> **Phạm vi và tính cập nhật (29/11/2026).** Class-File API thuộc `java.lang.classfile` đã trở thành **API chính thức trong Java 24** ([JEP 484](https://openjdk.org/jeps/484)) và tiếp tục được hỗ trợ trên JDK 25–27. Bài này dùng ví dụ chạy trên **JDK 25 LTS trở lên**, không cần `--enable-preview`. Java 24 không LTS được nhắc tới như cột mốc chuẩn hóa, không phải lời khuyên chọn JDK 24 làm runtime mới. Nội dung chỉ sử dụng các API còn áp dụng hiện nay: `ClassFile`, `ClassModel`, `ClassTransform`, `Attribute`, `AttributeMapper` và các tùy chọn xử lý attribute.
+> **Scope and Currency (29/11/2026).** The Class-File API in `java.lang.classfile` became a **standard API in Java 24** ([JEP 484](https://openjdk.org/jeps/484)) and continues to be supported on JDK 25–27. This lesson uses examples running on **JDK 25 LTS or newer**, without needing `--enable-preview`. Non-LTS Java 24 is cited as the standardization milestone, not as a recommendation for choosing JDK 24 as a new runtime. Content uses only currently applicable APIs: `ClassFile`, `ClassModel`, `ClassTransform`, `Attribute`, `AttributeMapper`, and attribute-processing options.
 
-## 1. Vì sao biến đổi class phải quan tâm tới attribute?
+## 1. Why Must Class Transformations Care About Attributes?
 
-Class file không chỉ gồm tên class, field, method và bytecode. Theo [Java Virtual Machine Specification §4.7](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7), **attribute** là những cấu trúc metadata được gắn ở các vị trí như class, field, method, code hoặc thành phần của record. Một số attribute ảnh hưởng trực tiếp đến hành vi/runtime; số khác phục vụ reflection, generic signatures, debugger, framework, công cụ phân tích và build.
+A class file does not consist solely of class name, fields, methods, and bytecode. Per [Java Virtual Machine Specification §4.7](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7), **attributes** are metadata structures attached at locations such as classes, fields, methods, code, or record components. Some attributes directly affect runtime behavior; others serve reflection, generic signatures, debuggers, frameworks, analysis tools, and builds.
 
-Ví dụ về các nhóm attribute:
+Examples of attribute groups:
 
-| Vị trí / mục đích | Ví dụ thường gặp | Vì sao cần xem xét khi transform? |
+| Location / Purpose | Common Examples | Why Consider During Transform? |
 |---|---|---|
-| Class | `SourceFile`, `NestMembers`, `PermittedSubclasses`, `Record` | Liên quan source mapping, quan hệ lồng nhau, sealed hierarchy, record metadata. |
-| Field / method | `Signature`, `RuntimeVisibleAnnotations`, `RuntimeInvisibleAnnotations`, `Deprecated` | Có thể được compiler, reflection, framework, serialization hoặc công cụ kiểm tra API sử dụng. |
-| Method body (`Code`) | `StackMapTable`, `LineNumberTable`, `LocalVariableTable` | Liên quan xác minh bytecode, debug info và mapping vị trí lệnh. |
-| Constant pool / linkage | `BootstrapMethods` | Liên quan `invokedynamic` và dynamic constants; không thể coi là các byte độc lập với class. |
-| Nhà cung cấp công cụ riêng | Attribute tùy biến (`custom` hoặc `unknown`) | Payload có thể tham chiếu constant pool, bytecode offset, hoặc cấu trúc mà Class-File API không biết cách chỉnh sửa. |
+| Class | `SourceFile`, `NestMembers`, `PermittedSubclasses`, `Record` | Related to source mapping, nesting relationships, sealed hierarchies, and record metadata. |
+| Field / method | `Signature`, `RuntimeVisibleAnnotations`, `RuntimeInvisibleAnnotations`, `Deprecated` | May be read by compilers, reflection, frameworks, serialization, or API-checking tools. |
+| Method body (`Code`) | `StackMapTable`, `LineNumberTable`, `LocalVariableTable` | Related to bytecode verification, debug info, and instruction-location mapping. |
+| Constant pool / linkage | `BootstrapMethods` | Related to `invokedynamic` and dynamic constants; cannot be treated as bytes independent of the class. |
+| Vendor-specific tools | Custom or unknown attributes (`custom` or `unknown`) | Payloads may reference the constant pool, bytecode offsets, or structures the Class-File API does not know how to adjust. |
 
-**Bài toán:** công cụ instrument bytecode, optimizer, bytecode generator hay công cụ xử lý thư viện cần xác định metadata nào **giữ nguyên**, metadata nào **tái tạo theo cấu trúc mới**, metadata nào **phải bỏ**, và trường hợp nào **cần hiểu định dạng custom** rồi viết lại.
+**The challenge:** bytecode instrumentation tools, optimizers, bytecode generators, or library-processing tools must determine which metadata to **keep unchanged**, which to **regenerate for the new structure**, which to **drop**, and when to **understand a custom format** and rewrite it.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc danh sách attribute của class, field và method bằng `ClassModel`, `FieldModel`, `MethodModel`.
-2. Viết transform giữ nguyên phần tử mặc định và transform loại một attribute cụ thể, không làm mất metadata ngoài ý muốn.
-3. Phân biệt `PASS_ALL_ATTRIBUTES`, `DROP_UNKNOWN_ATTRIBUTES`, `DROP_UNSTABLE_ATTRIBUTES`; hiểu tính ổn định dữ liệu `AttributeStability`.
-4. Biết lúc nào phải đăng ký `AttributeMapper` cho custom attribute, thay vì sao chép payload mù quáng.
-5. Thiết kế quy trình kiểm thử **round-trip, verifier, metadata và runtime/framework** sau khi biến đổi.
+1. Read attribute lists of classes, fields, and methods via `ClassModel`, `FieldModel`, and `MethodModel`.
+2. Write transforms that preserve elements by default and transforms that drop a specific attribute without unintentionally losing metadata.
+3. Distinguish `PASS_ALL_ATTRIBUTES`, `DROP_UNKNOWN_ATTRIBUTES`, and `DROP_UNSTABLE_ATTRIBUTES`; understand `AttributeStability`.
+4. Know when to register an `AttributeMapper` for custom attributes rather than blindly copying payloads.
+5. Design a verification workflow covering **round-trip, verifier, metadata, and runtime/framework** checks after transformation.
 
-## 2. Đọc attribute qua mô hình Class-File API
+## 2. Reading Attributes via the Class-File API Model
 
-Đầu vào của API là byte[] hoặc đường dẫn `.class`; mô hình được tạo từ:
+Input to the API is a `byte[]` or `.class` path; the model is created via:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -38,60 +38,60 @@ ClassFile cf = ClassFile.of();
 ClassModel model = cf.parse(classBytes);
 ```
 
-Các model tuân theo phân cấp và phần lớn dữ liệu được giải mã **lười** (*lazy parsing*). Có thể dùng:
+Models follow a hierarchy and most data is decoded **lazily** (*lazy parsing*). You can use:
 
-- `ClassModel.attributes()` để nhận danh sách attribute gắn vào class.
-- `FieldModel.attributes()` để xem attribute của từng field.
-- `MethodModel.attributes()` để xem attribute của từng method.
-- `AttributedElement.findAttribute(Attributes.sourceFile())` để tìm attribute biết trước, khi cần một instance.
-- `AttributedElement.findAttributes(mapper)` khi định dạng cho phép nhiều instance cùng tên.
-- `Attribute.attributeName().stringValue()` để xem tên attribute.
+- `ClassModel.attributes()` to get the list of attributes attached to the class.
+- `FieldModel.attributes()` to inspect attributes of each field.
+- `MethodModel.attributes()` to inspect attributes of each method.
+- `AttributedElement.findAttribute(Attributes.sourceFile())` to look up a known attribute when expecting at most one instance.
+- `AttributedElement.findAttributes(mapper)` when the format allows multiple instances with the same name.
+- `Attribute.attributeName().stringValue()` to check an attribute's name.
 
-**Chú ý quan trọng:** không phải mọi attribute đều xuất hiện như một `ClassElement`, `MethodElement` hoặc `CodeElement` độc lập khi duyệt cây. `BootstrapMethods` được xử lý gắn với constant pool; `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable` và `StackMapTable` gắn chặt với cấu trúc code và có thể được biểu diễn qua pseudo-instructions, metadata code hoặc kết quả sinh lại. Muốn bảo toàn thông tin debug, phải kiểm tra thêm các option dành cho debug/line numbers, không chỉ đếm số attribute gắn trực tiếp vào class.
+**Important note:** not every attribute appears as a standalone `ClassElement`, `MethodElement`, or `CodeElement` during tree traversal. `BootstrapMethods` is handled in association with the constant pool; `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, and `StackMapTable` are tightly bound to code structure and may be represented as pseudo-instructions, code metadata, or regenerated outputs. To preserve debug information, check options for debug/line numbers as well, rather than merely counting attributes directly attached to the class.
 
-Đối với những attribute có cấu trúc đã biết, package `java.lang.classfile.attribute` cung cấp model, ví dụ `SourceFileAttribute`, `RuntimeVisibleAnnotationsAttribute` và `SignatureAttribute`. Các mapper tương ứng nằm trong `Attributes`; chúng biết đọc và viết lại tham chiếu symbol/constant pool theo cấu trúc của loại attribute đó.
+For attributes with known structure, `java.lang.classfile.attribute` provides models such as `SourceFileAttribute`, `RuntimeVisibleAnnotationsAttribute`, and `SignatureAttribute`. Corresponding mappers live in `Attributes`; they know how to read and rewrite symbol/constant-pool references according to each attribute's schema.
 
-### Ba nhóm cần nhận diện
+### Three Categories to Identify
 
-| Nhóm | Được mô hình hóa như | Cách xử lý thông thường |
+| Category | Modeled As | Typical Handling |
 |---|---|---|
-| **Standard / recognized** | Model cụ thể cùng mapper tích hợp trong `Attributes` | Giữ khi không ảnh hưởng hợp đồng; tái tạo/sửa khi transform làm đổi nội dung tham chiếu. |
-| **Custom đã được công cụ hiểu** | Lớp kế thừa `CustomAttribute<T>` với `AttributeMapper<T>` do công cụ đăng ký | Parse có hiểu cấu trúc, chuyển đổi tham chiếu nếu cần, serialize lại theo schema đã biết. |
-| **Unknown** | `UnknownAttribute` có `contents()` là `byte[]` payload chưa diễn giải | Có thể giữ nguyên khi chứng minh an toàn hoặc bỏ theo chính sách; **không thể tự điều chỉnh tham chiếu không biết định dạng**. |
+| **Standard / recognized** | Concrete model with built-in mapper in `Attributes` | Keep if contract-safe; regenerate/update when transforms alter referenced content. |
+| **Custom understood by the tool** | Subclass of `CustomAttribute<T>` with a tool-registered `AttributeMapper<T>` | Parse with structural understanding, remap references as needed, and re-serialize per known schema. |
+| **Unknown** | `UnknownAttribute` holding raw `byte[]` `contents()` | Can be kept verbatim if proven safe or dropped per policy; **cannot automatically update references of unknown format**. |
 
-Một attribute **unknown** không có nghĩa là không cần thiết. Nó có thể là metadata chuyên dụng của một công cụ build, framework hoặc ngôn ngữ trên JVM. Nếu xóa mà không kiểm tra, một consumer phía sau có thể mất khả năng hoạt động.
+An **unknown** attribute does not mean an unnecessary one. It could be specialized metadata for a build tool, framework, or JVM language. Dropping it without checking can break downstream consumers.
 
-## 3. Bảo toàn là hai quyết định khác nhau
+## 3. Preservation Involves Two Distinct Decisions
 
-Có hai tầng quyết định:
+There are two decision layers:
 
-**Tầng 1 — logic biến đổi:** `ClassTransform` nhận từng `ClassElement` và quyết định gửi nó tiếp đến `ClassBuilder`, thay thế nó hoặc không gửi. Ví dụ:
+**Layer 1 — transformation logic:** `ClassTransform` receives each `ClassElement` and decides whether to forward it to `ClassBuilder`, replace it, or omit it. For example:
 
 ```java
 ClassFile cf = ClassFile.of();
 ClassModel original = cf.parse(input);
 
-// Chuyển tiếp tất cả phần tử: không chủ đích thay class.
+// Forward all elements: no intentional class edits.
 byte[] copy = cf.transformClass(original, ClassTransform.ACCEPT_ALL);
 ```
 
-`ClassTransform.ACCEPT_ALL` có nghĩa là **transform không tự loại phần tử nào**. Nó tương đương việc một transform khác gọi `builder.with(element)` cho từng phần tử class-level mà nó nhận; không đồng nghĩa output chắc chắn giống hệt input theo từng byte. Class-File API có quyền viết lại cách biểu diễn, constant pool, một số metadata hoặc phần tử liên quan theo hợp đồng và option tương ứng.
+`ClassTransform.ACCEPT_ALL` means **the transform itself drops no elements**. It is equivalent to another transform calling `builder.with(element)` for every class-level element it receives; it does not mean the output is guaranteed to be byte-for-byte identical to the input. The Class-File API may rewrite representations, the constant pool, certain metadata, or related elements according to its contract and options.
 
-**Tầng 2 — chính sách đối với attribute có độ ổn định đáng ngờ:** tạo context bằng `ClassFile.of(AttributesProcessingOption.X)`. Mặc định là **`PASS_ALL_ATTRIBUTES`**, tức **cố giữ tất cả attribute gốc** trong một transform. Tuy nhiên, giữ nguyên metadata chưa chắc giữ được **ý nghĩa** của metadata nếu transform đã đổi số thứ tự interface, vị trí code, cấu trúc type hoặc những tham chiếu mà thư viện không thể theo dõi.
+**Layer 2 — policy for attributes of questionable stability:** construct a context via `ClassFile.of(AttributesProcessingOption.X)`. The default is **`PASS_ALL_ATTRIBUTES`**, meaning **attempt to retain all original attributes** during a transform. However, keeping raw metadata does not guarantee preserving its **meaning** if the transform changed interface indices, code positions, type structures, or references the library cannot track.
 
-Ví dụ một custom attribute chứa thẳng một chỉ số constant pool dạng số. Khi tạo constant pool mới, các chỉ số có thể thay đổi. Nếu API không biết payload có tham chiếu ấy, việc giữ nguyên byte[] có thể khiến attribute trỏ tới entry sai; verifier bytecode thông thường có thể không phát hiện.
+For instance, a custom attribute might embed a numeric constant-pool index directly. When building a new constant pool, indices can shift. If the API does not know the payload contains that reference, keeping the raw `byte[]` can point the attribute at the wrong entry; standard bytecode verifiers might not detect it.
 
-## 4. Ba chính sách `AttributesProcessingOption`
+## 4. The Three `AttributesProcessingOption` Policies
 
-`ClassFile.AttributesProcessingOption` (chú ý **Attributes** ở dạng số nhiều) có ba giá trị tồn tại từ Java 24 và vẫn được tài liệu Java 25/27 mô tả:
+`ClassFile.AttributesProcessingOption` (note plural **Attributes**) has three values available since Java 24 and still documented in Java 25/27:
 
-| Option | Cơ chế khi **transform** | Khi nào cân nhắc |
+| Option | Behavior During **Transform** | When to Consider |
 |---|---|---|
-| `PASS_ALL_ATTRIBUTES` | **Mặc định**: giữ các attribute gốc, kể cả attribute `UNKNOWN` và `UNSTABLE`. | Round-trip ít thay đổi, yêu cầu bảo toàn metadata, có khả năng xác minh ngữ nghĩa sau transform. |
-| `DROP_UNKNOWN_ATTRIBUTES` | Bỏ những attribute có `AttributeStability.UNKNOWN`. Attribute `UNSTABLE` đã biết vẫn có thể được giữ. | Công cụ không hiểu unknown payload, có nguy cơ sai sau biến đổi và đã chấp nhận chi phí mất metadata unknown. |
-| `DROP_UNSTABLE_ATTRIBUTES` | Bỏ attribute có stability **`UNSTABLE` trở lên**, bao gồm `UNKNOWN`. | Transform thay đổi mạnh cấu trúc không thể theo dõi và chính sách sản phẩm cho phép bỏ metadata này. |
+| `PASS_ALL_ATTRIBUTES` | **Default**: preserves original attributes, including `UNKNOWN` and `UNSTABLE` attributes. | Minimal-change round-trips, requirements to preserve metadata, ability to verify semantics post-transform. |
+| `DROP_UNKNOWN_ATTRIBUTES` | Drops attributes with `AttributeStability.UNKNOWN`. Known `UNSTABLE` attributes may still be kept. | Tool does not understand unknown payloads, risk of post-transform corruption exists, and loss of unknown metadata is accepted. |
+| `DROP_UNSTABLE_ATTRIBUTES` | Drops attributes with stability **`UNSTABLE` or higher**, including `UNKNOWN`. | Transform heavily alters untracked structures and product policy permits dropping this metadata. |
 
-Ví dụ chọn context:
+Example selecting contexts:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -110,29 +110,29 @@ byte[] result = preserve.transformClass(
         preserve.parse(input), ClassTransform.ACCEPT_ALL);
 ```
 
-Các biến `dropUnknown` và `dropUnstable` ở đoạn trích chỉ minh họa chọn option; để áp dụng chúng cần gọi `transformClass` trên context tương ứng. **Không** hiểu `DROP_UNSTABLE_ATTRIBUTES` là thao tác làm output “an toàn tuyệt đối”: việc bỏ metadata có thể đổi hành vi reflection, annotation processing, framework, debug info hoặc consumer ngoài JVM.
+Variables `dropUnknown` and `dropUnstable` in the snippet merely illustrate selecting the option; to apply them, call `transformClass` on the corresponding context. **Do not** treat `DROP_UNSTABLE_ATTRIBUTES` as making output "completely safe": dropping metadata can alter reflection, annotation processing, frameworks, debug info, or external JVM consumers.
 
-### Năm mức `AttributeMapper.AttributeStability`
+### Five Levels of `AttributeMapper.AttributeStability`
 
-Một mapper khai báo mức phụ thuộc của payload vào các phần khác của class file:
+A mapper declares how much its payload depends on other parts of the class file:
 
-| Mức | Payload phụ thuộc vào gì? | Ảnh hưởng khi transform |
+| Level | What Does the Payload Depend On? | Effect During Transform |
 |---|---|---|
-| `STATELESS` | Chỉ chứa dữ liệu độc lập; không tham chiếu phần khác ngoài tên attribute. | Có thể sao chép payload trực tiếp dù cấu trúc class/constant pool thay đổi (nếu định dạng thật sự độc lập). |
-| `CP_REFS` | Có tham chiếu constant pool hoặc `BootstrapMethods`. | Có thể copy trực tiếp khi giữ tương thích chỉ số constant pool; nếu pool đổi phải **giải mã và viết lại chỉ số**. |
-| `LABELS` | Có cả tham chiếu vị trí bytecode trong `Code`. | Khi code offsets/labels thay đổi, cần mở model, remap labels và serialize chính xác. |
-| `UNSTABLE` | Có tham chiếu cấu trúc mà thư viện không quản lý/không thể tự điều chỉnh đầy đủ. | Ngay cả khi giải mã lại, một số tham chiếu vẫn có thể sai sau transform; phải đánh giá riêng. |
-| `UNKNOWN` | Không hiểu định dạng/payload. | Không thể biết chắc có các phụ thuộc nào; có thể giữ/bỏ theo chính sách nhưng **không xác thực được tính đúng của payload**. |
+| `STATELESS` | Contains only self-contained data; references nothing outside the attribute name. | Payload can be copied directly even when class/constant-pool structure changes (if format is truly independent). |
+| `CP_REFS` | References the constant pool or `BootstrapMethods`. | Can copy directly if constant-pool indices remain compatible; if pool changes, must **decode and rewrite indices**. |
+| `LABELS` | Also references bytecode positions inside `Code`. | When code offsets/labels change, must open model, remap labels, and serialize accurately. |
+| `UNSTABLE` | References structures the library does not manage or cannot fully adjust automatically. | Even when re-decoded, some references may become invalid post-transform; must evaluate case-by-case. |
+| `UNKNOWN` | Format/payload is not understood. | Cannot determine dependencies; can keep/drop per policy, but **cannot validate payload correctness**. |
 
-**Stability không phải thứ hạng chất lượng của dữ liệu.** Nó mô tả mức độ có thể sao chép hoặc hiệu chỉnh khi thay đổi class. Chọn stability sai cho custom mapper có thể dẫn tới output sai ngay cả khi phép transform không có ngoại lệ.
+**Stability is not a quality ranking of data.** It describes how safely an attribute can be copied or adjusted when a class changes. Picking the wrong stability on a custom mapper can produce invalid output even if the transform throws no exceptions.
 
-## 5. Thực hành hoàn chỉnh: audit và round-trip attribute
+## 5. Complete Hands-On: Auditing and Round-Tripping Attributes
 
-Mục tiêu là **đọc một class**, xem attribute ở class/field/method, biến đổi có chọn lọc, rồi **so sánh trước–sau**. Tất cả lệnh dùng `JDK 25 LTS` hoặc JDK mới hơn còn hỗ trợ `--release 25`. Không dùng bytecode framework ngoài JDK.
+Goal: **read a class**, inspect attributes on class/field/method, selectively transform, and **compare before–after**. All commands use `JDK 25 LTS` or a newer JDK still supporting `--release 25`. No bytecode frameworks outside the JDK are used.
 
-### 5.1. Tạo class đầu vào
+### 5.1. Creating an Input Class
 
-Tạo file **`Sample.java`**:
+Create **`Sample.java`**:
 
 ```java
 @Deprecated
@@ -147,23 +147,23 @@ public class Sample {
 }
 ```
 
-Biên dịch với debug metadata:
+Compile with debug metadata:
 
 ```bash
 javac --release 25 -g Sample.java
 javap -v -p Sample.class
 ```
 
-`javap -v` cho biết các attribute như `SourceFile`, `Deprecated`, `RuntimeVisibleAnnotations`, cùng metadata code/debug do compiler tạo. Danh sách thực tế phụ thuộc trình biên dịch, tùy chọn `-g` và cấu trúc source; không nên lấy một danh sách cố định làm hợp đồng cho mọi compiler.
+`javap -v` reveals attributes such as `SourceFile`, `Deprecated`, `RuntimeVisibleAnnotations`, along with compiler-generated code/debug metadata. The exact list depends on the compiler, `-g` option, and source structure; do not treat one fixed list as a contract across all compilers.
 
-### 5.2. Viết công cụ `AttributeAudit.java`
+### 5.2. Writing the `AttributeAudit.java` Tool
 
-Chương trình dưới đây có bốn chế độ:
+The program below supports four modes:
 
-- `keep`: passthrough tất cả class elements, dùng chính sách mặc định `PASS_ALL_ATTRIBUTES`.
-- `drop-unknown`: yêu cầu API bỏ unknown attributes trong transform.
-- `drop-unstable`: yêu cầu API bỏ unstable lẫn unknown attributes trong transform.
-- `drop-source`: **chủ động** bỏ `SourceFileAttribute` ở class-level nhưng giữ các phần tử còn lại; đây là ví dụ có chủ đích để thấy sự khác nhau giữa **filter theo loại attribute** và **option về stability**.
+- `keep`: passes through all class elements using the default `PASS_ALL_ATTRIBUTES` policy.
+- `drop-unknown`: tells the API to drop unknown attributes during transformation.
+- `drop-unstable`: tells the API to drop both unstable and unknown attributes during transformation.
+- `drop-source`: **explicitly** drops class-level `SourceFileAttribute` while keeping remaining elements; this intentionally contrasts **attribute-type filtering** with **stability options**.
 
 ```java
 import java.lang.classfile.Attribute;
@@ -251,11 +251,11 @@ public class AttributeAudit {
 }
 ```
 
-**Giải thích code:** `AttributedElement` là abstraction chung cho class/field/method; `attributes()` trả metadata trực tiếp gắn ở entity tương ứng. `ClassTransform.dropping(...)` chỉ loại các phần tử `ClassElement` thỏa predicate. Ở đây `SourceFileAttribute` là một `ClassElement` nên việc bỏ nó không đụng các field/method. Còn `AttributesProcessingOption` áp dụng chính sách giữ/bỏ những attribute có độ ổn định cần cân nhắc trong quá trình transform.
+**Code explanation:** `AttributedElement` is the shared abstraction for class/field/method; `attributes()` returns metadata directly attached to that entity. `ClassTransform.dropping(...)` drops only `ClassElement` items matching the predicate. Here `SourceFileAttribute` is a `ClassElement`, so dropping it leaves fields/methods untouched. Meanwhile, `AttributesProcessingOption` applies keep/drop policy for attributes of sensitive stability during transformation.
 
-### 5.3. Biên dịch, chạy và so sánh
+### 5.3. Compiling, Running, and Comparing
 
-Trong cùng thư mục chứa hai file `Sample.java` và `AttributeAudit.java`:
+In the directory containing `Sample.java` and `AttributeAudit.java`:
 
 **PowerShell (Windows):**
 
@@ -277,31 +277,31 @@ javap -v -p out/keep/Sample.class
 javap -v -p out/no-source/Sample.class
 ```
 
-**Kết quả cần quan sát:**
+**Expected observations:**
 
-- Ở chế độ `keep`, báo cáo attribute class/field/method của `BEFORE` và `AFTER` nên tương ứng nhau, dù file output **không bắt buộc giống hệt input theo từng byte**.
-- Ở chế độ `drop-source`, attribute `SourceFile` không còn ở phần class-level của bản output; các attribute còn lại của `Sample` không bị transform chủ động loại bỏ.
-- Khi chạy `drop-unknown` hay `drop-unstable` trên class `Sample` bình thường do `javac` sinh, **có thể không nhìn thấy khác biệt**: nếu không có attribute `UNKNOWN`/`UNSTABLE` ở vị trí liên quan, không có gì để loại. Muốn chứng minh chính sách này hoạt động phải dùng đầu vào chứa đúng loại attribute.
-- `javap -v` giúp kiểm tra biểu diễn class file; kết quả `cf.verify(changed)` không có lỗi là **điều kiện cần**, chưa đủ để kết luận mọi custom metadata có ý nghĩa đúng.
+- In `keep` mode, the class/field/method attribute reports for `BEFORE` and `AFTER` should match, even though the output file **need not be byte-for-byte identical to the input**.
+- In `drop-source` mode, the `SourceFile` attribute is gone from the class-level section of the output; remaining attributes on `Sample` are not intentionally removed by the transform.
+- Running `drop-unknown` or `drop-unstable` on a normal `javac`-compiled `Sample` class **may show no difference**: if no `UNKNOWN`/`UNSTABLE` attributes are present at the relevant locations, there is nothing to drop. To demonstrate those policies in action, use inputs containing those attribute kinds.
+- `javap -v` helps inspect the class-file representation; an error-free `cf.verify(changed)` is a **necessary condition**, not sufficient to conclude all custom metadata remains semantically valid.
 
-Không thay thế bản gốc đang triển khai ngay sau bước này. Output phải được đóng gói vào bản build thử riêng, kiểm tra hash/log, so sánh hành vi và chỉ phát hành khi có bằng chứng tương thích.
+Do not replace the deployed original immediately after this step. Outputs must be packaged in a separate test build, checked via hashes/logs, behavior-tested, and released only with compatibility evidence.
 
-## 6. Khi transform thay đổi cấu trúc: giữ nguyên có thể thành sai
+## 6. When Transforms Alter Structure: Keeping Can Become Wrong
 
-Hãy xét bốn kiểu thay đổi thường gặp:
+Consider four common structural modifications:
 
-| Thao tác biến đổi | Attribute cần xem xét | Nguy cơ khi giữ nguyên mù quáng |
+| Transformation | Attributes to Review | Risk of Blind Retention |
 |---|---|---|
-| Thêm/xóa/sắp xếp lại method, field | `Signature`, annotations, parameter metadata, custom references | Metadata không còn mô tả đúng API hoặc consumer đọc sai đối tượng. |
-| Thay instruction hoặc vị trí label | `LineNumberTable`, `LocalVariableTable`, `StackMapTable`, type annotations có target offset | Debug mapping, biến local, xác minh stack maps hoặc target của annotation sai. |
-| Đổi constant pool | `SourceFile`, `Signature`, annotations, custom attributes chứa chỉ số CP | Chỉ số nguyên trong payload có thể trỏ sang entry khác nếu không được remap. |
-| Đổi interfaces, type parameter, nested relationship | Type annotations, `InnerClasses`, `NestMembers`, `PermittedSubclasses` hoặc metadata tùy biến | Metadata có thể dùng vị trí/số thứ tự mà API không thể tự kiểm chứng. |
+| Add/remove/reorder methods, fields | `Signature`, annotations, parameter metadata, custom references | Metadata no longer matches the API or consumers read the wrong target. |
+| Change instructions or label positions | `LineNumberTable`, `LocalVariableTable`, `StackMapTable`, type annotations with target offsets | Debug mapping, local variables, stack-map verification, or annotation targets break. |
+| Modify constant pool | `SourceFile`, `Signature`, annotations, custom attributes containing CP indices | Raw integer indices in payloads may point to wrong entries if not remapped. |
+| Change interfaces, type parameters, nesting relationships | Type annotations, `InnerClasses`, `NestMembers`, `PermittedSubclasses`, or custom metadata | Metadata may rely on indices/ordinals the API cannot automatically validate. |
 
-**Class-File API không bảo đảm tự sửa mọi tham chiếu trong mọi attribute.** Với những attribute đã biết và chỉ phụ thuộc CP hoặc code labels, API có cơ chế chuyển đổi model và viết lại chỉ số khi cần. Tuy nhiên, một số attribute **UNSTABLE** (ví dụ các trường hợp type annotations tham chiếu cấu trúc thay đổi) có dữ liệu mà thư viện không quản lý đầy đủ. Giữ chúng có thể được yêu cầu để bảo toàn thông tin, nhưng không được đồng nhất “có mặt trong file output” với “metadata còn hợp lệ về ngữ nghĩa”.
+**The Class-File API does not guarantee fixing every reference in every attribute.** For known attributes that depend only on CP or code labels, the API has mechanisms to convert models and rewrite indices as needed. However, some **UNSTABLE** attributes (e.g., cases of type annotations referencing altered structures) contain data the library does not fully manage. Keeping them may be requested to preserve info, yet "present in output file" must not be equated with "semantically valid metadata."
 
-### Constant pool: `SHARED_POOL` và `NEW_POOL`
+### Constant Pool: `SHARED_POOL` and `NEW_POOL`
 
-`ClassFile.ConstantPoolSharingOption` mặc định là **`SHARED_POOL`** khi gọi `transformClass`: constant pool mới mở rộng từ pool cũ, giúp giữ ổn định các chỉ số gốc và giảm lượng rewriting. Có thể chọn **`NEW_POOL`** để tạo constant pool mới khi biến đổi, nhưng lúc đó các chỉ số cũ không nhất thiết trùng với chỉ số mới.
+`ClassFile.ConstantPoolSharingOption` defaults to **`SHARED_POOL`** in `transformClass`: the new constant pool extends the old pool, stabilizing original indices and reducing rewriting. You can choose **`NEW_POOL`** to build a fresh constant pool during transformation, in which case old indices will not necessarily match new indices.
 
 ```java
 ClassFile shared = ClassFile.of(
@@ -316,21 +316,21 @@ byte[] freshBytes = fresh.transformClass(
         fresh.parse(input), ClassTransform.ACCEPT_ALL);
 ```
 
-Đoạn trên minh họa **tác động của chính sách constant pool**, không khuyên dùng `NEW_POOL` chỉ để giảm kích thước output. Với recognized attributes có stability `CP_REFS`, API có thể decode/rewrite tham chiếu. Với `UnknownAttribute` chứa các chỉ số ẩn bên trong payload, API **không biết** quy tắc remap; vì thế thay pool có thể làm nội dung unknown trở nên sai. Ngay cả `SHARED_POOL` cũng không chứng minh unknown attribute an toàn nếu code offsets hay cấu trúc khác thay đổi.
+This snippet illustrates **the effect of constant-pool policy**, not a recommendation to use `NEW_POOL` merely to shrink output size. For recognized attributes with `CP_REFS` stability, the API can decode/rewrite references. For an `UnknownAttribute` hiding indices inside its payload, the API **does not know** the remapping rules; thus switching pools can corrupt unknown contents. Even `SHARED_POOL` does not prove an unknown attribute is safe if code offsets or other structures changed.
 
-### Metadata code không luôn là attribute độc lập
+### Code Metadata Is Not Always a Standalone Attribute
 
-Khi transform code, các thông tin như line numbers hoặc local-variable scopes được mô hình hóa gắn với `CodeModel`/pseudo-instructions. Tài liệu hiện hành có các tùy chọn riêng:
+When transforming code, info such as line numbers or local-variable scopes is modeled in association with `CodeModel`/pseudo-instructions. Current documentation provides dedicated options:
 
-- `ClassFile.DebugElementsOption`: điều khiển cách xử lý phần tử debug, chẳng hạn thông tin biến local.
-- `ClassFile.LineNumbersOption`: điều khiển line-number metadata.
-- `ClassFile.StackMapsOption`: điều khiển việc tạo stack maps trong những trường hợp yêu cầu.
+- `ClassFile.DebugElementsOption`: controls handling of debug elements, such as local-variable info.
+- `ClassFile.LineNumbersOption`: controls line-number metadata.
+- `ClassFile.StackMapsOption`: controls stack-map generation where required.
 
-**Không nên chỉ dùng `ClassModel.attributes().size()` để đánh giá “đã bảo toàn toàn bộ attributes”**, vì nhiều metadata ở lớp con `Code`, hoặc được API xử lý như một phần cấu trúc đặc biệt. Khi đã sửa control flow hoặc bytecode, hãy kiểm thử verifier và debugger trên output, không chỉ so sánh tên attribute.
+**Do not use `ClassModel.attributes().size()` alone to judge "all attributes were preserved"**, because much metadata lives under `Code` or is handled by the API as part of special structures. After editing control flow or bytecode, test both the verifier and debugger on the output rather than comparing attribute names alone.
 
-## 7. Custom attribute: khi nào cần `AttributeMapper`?
+## 7. Custom Attributes: When Is `AttributeMapper` Needed?
 
-Giả sử một công cụ nội bộ gắn attribute tên `AcmePolicy` vào class và payload chứa:
+Suppose an internal tool attaches an attribute named `AcmePolicy` to a class whose payload contains:
 
 ```text
 u2 policyNameConstantPoolIndex
@@ -338,14 +338,14 @@ u2 methodStartOffset
 u1 flags
 ```
 
-Đây chỉ là **định dạng giả định để minh họa**, không phải attribute của JVM. Payload tham chiếu cả constant pool lẫn vị trí bytecode; nếu giữ nguyên sau khi công cụ sửa code hoặc tạo pool mới, các chỉ số có thể sai. Chính sách khả thi:
+This is solely a **hypothetical illustrative format**, not a JVM attribute. The payload references both the constant pool and a bytecode offset; keeping it verbatim after the tool edits code or rebuilds the pool can corrupt indices. Viable policies:
 
-1. Nếu bạn **sở hữu định dạng** và phải giữ metadata, hãy định nghĩa lớp con `CustomAttribute<T>` và triển khai `AttributeMapper<T>`.
-2. Mapper đặt `name()` để nhận diện attribute, `readAttribute(...)` để giải mã/làm model, `writeAttribute(...)` để viết lại, và `stability()` theo loại phụ thuộc dữ liệu **thực tế**.
-3. Đăng ký mapper bằng `ClassFile.AttributeMapperOption.of(Function<Utf8Entry, AttributeMapper<?>>)` cho context dùng khi parse/transform.
-4. Khi dựng output, mapper có trách nhiệm chuyển các tham chiếu cần chuyển; nếu không thể bảo đảm tính đúng, **từ chối phép biến đổi hoặc bỏ attribute theo chính sách đã được duyệt**, không báo thành công giả.
+1. If you **own the format** and must preserve the metadata, define a `CustomAttribute<T>` subclass and implement `AttributeMapper<T>`.
+2. The mapper specifies `name()` to recognize the attribute, `readAttribute(...)` to decode/model it, `writeAttribute(...)` to serialize it, and `stability()` matching its **actual** data dependencies.
+3. Register the mapper via `ClassFile.AttributeMapperOption.of(Function<Utf8Entry, AttributeMapper<?>>)` on the context used for parsing/transforming.
+4. When emitting output, the mapper is responsible for translating required references; if correctness cannot be guaranteed, **reject the transform or drop the attribute per approved policy** instead of reporting false success.
 
-Ví dụ **đăng ký mapper đã triển khai sẵn** (đây là phương thức dùng được nếu truyền một mapper đúng hợp đồng; không triển khai định dạng `AcmePolicy` trong bài):
+Example **registering an already-implemented mapper** (this method is usable if given a contract-compliant mapper; this lesson does not implement the `AcmePolicy` format):
 
 ```java
 import java.lang.classfile.AttributeMapper;
@@ -361,19 +361,19 @@ static ClassFile withCustomMapper(AttributeMapper<?> customMapper) {
 }
 ```
 
-`AttributeMapperOption` được gọi bằng tên attribute dạng `Utf8Entry`. Mapper của người dùng **không ghi đè được** mapper built-in trong `Attributes`. Nếu tên không được nhận diện bởi built-in hay mapper bạn đăng ký, nó được biểu diễn thành `UnknownAttribute`. Đăng ký một mapper mới **không tự chứng minh payload hợp lệ**; schema parse/write và versioning của attribute phải được thiết kế và kiểm thử.
+`AttributeMapperOption` is invoked with the attribute name as a `Utf8Entry`. User mappers **cannot override** built-in mappers in `Attributes`. If a name is recognized by neither built-in nor registered mappers, it is represented as `UnknownAttribute`. Registering a new mapper **does not automatically prove payloads are valid**; parse/write schemas and attribute versioning must be designed and tested.
 
-Một mapper cần đáp ứng các hợp đồng quan trọng:
+A mapper must satisfy key contracts:
 
-- `name()` phải khớp tên attribute được chọn.
-- `readAttribute(AttributedElement, ClassReader, int)` được API gọi trong lúc tạo model; tránh làm quá nhiều việc hoặc truy cập các thuộc tính của chính enclosing element khi chúng chưa sẵn sàng; mô hình nên hỗ trợ *lazy parsing* khi thích hợp.
-- `writeAttribute(BufWriter, attr)` phải viết đúng **u2 attribute_name_index, u4 attribute_length và payload**, với độ dài chỉ tính phần payload. `BufWriter` hỗ trợ cập nhật độ dài sau khi viết.
-- `allowMultiple()` khai báo liệu cùng entity có được chứa nhiều attribute cùng tên không. Mặc định là `false`; khi builder nhận nhiều instance, attribute cuối có thể thay thế các instance trước.
-- `stability()` phải chọn đúng mức `STATELESS`, `CP_REFS`, `LABELS`, `UNSTABLE` hoặc `UNKNOWN`. Đừng trả `STATELESS` chỉ để tránh bị loại nếu payload thực ra chứa chỉ số CP/offset.
+- `name()` must match the target attribute name.
+- `readAttribute(AttributedElement, ClassReader, int)` is called by the API during model creation; avoid doing heavy work or accessing properties of the enclosing element before it is ready; models should support *lazy parsing* where appropriate.
+- `writeAttribute(BufWriter, attr)` must write exact **u2 attribute_name_index, u4 attribute_length, and payload**, where length counts only the payload. `BufWriter` supports patching length after writing.
+- `allowMultiple()` declares whether the same entity may hold multiple attributes with the same name. Default is `false`; when a builder receives multiple instances, the last attribute may replace earlier ones.
+- `stability()` must accurately choose `STATELESS`, `CP_REFS`, `LABELS`, `UNSTABLE`, or `UNKNOWN`. Never return `STATELESS` just to avoid dropping if the payload actually embeds CP indices or offsets.
 
-### Giữ unknown payload: khi nào được?
+### Keeping Unknown Payloads: When Is It Acceptable?
 
-`UnknownAttribute.contents()` trả về `byte[]` nguyên thủy không được giải nghĩa. Có thể nhận diện và thống kê unknown attribute tại một entity:
+`UnknownAttribute.contents()` returns the uninterpreted raw `byte[]`. You can identify and count unknown attributes on an entity:
 
 ```java
 import java.lang.classfile.AttributedElement;
@@ -390,32 +390,32 @@ static void warnUnknown(AttributedElement element) {
 }
 ```
 
-Đây là **đoạn phương thức phụ**, không phải tệp Java chạy độc lập. Không nên in toàn bộ payload vào log vì attribute có thể chứa dữ liệu công cụ nội bộ hoặc dữ liệu nhạy cảm. Chỉ dựa vào một `byte[]` không thể biết chính xác những tham chiếu cần sửa; phải hiểu **định dạng và producer/consumer** trước khi cho phép giữ qua biến đổi mạnh.
+This is a **helper method snippet**, not a standalone runnable Java file. Avoid dumping entire payloads to logs because attributes may hold internal tooling data or sensitive values. From a raw `byte[]` alone, you cannot tell which references need fixing; you must understand the **format and producer/consumer** before permitting retention across heavy transformations.
 
-## 8. Quy trình ra quyết định bảo toàn hay loại attribute
+## 8. Decision Workflow for Keeping vs. Dropping Attributes
 
-Một công cụ transform nên có chính sách rõ theo **mức độ thay đổi cấu trúc** và **hợp đồng metadata**:
+A transformation tool should have an explicit policy based on **extent of structural changes** and **metadata contracts**:
 
-| Trường hợp | Đề xuất ban đầu | Điều kiện đi kèm |
+| Scenario | Initial Recommendation | Accompanying Conditions |
 |---|---|---|
-| Audit/round-trip gần như không thay đổi class | `PASS_ALL_ATTRIBUTES` + `ACCEPT_ALL` | So sánh trước–sau; test với class thật; không giả định binary-identical. |
-| Chỉ thay metadata `SourceFile` vì cần ẩn tên file nguồn | `ClassTransform.dropping(e -> e instanceof SourceFileAttribute)` | Quyết định có chủ đích; ghi nhận việc mất thông tin debug source. |
-| Thêm tracing vào method body, đổi offset/labels | Transform code với builder và tùy chọn stack maps/debug phù hợp | Kiểm tra bytecode verifier, line mappings, annotations target code; xử lý custom attr theo schema. |
-| Đổi constant pool / cấu trúc lớp, xuất hiện unknown payload | Cân nhắc `DROP_UNKNOWN_ATTRIBUTES` hoặc mapper đúng chuẩn | Chỉ drop khi không vi phạm hợp đồng consumer; nếu unknown bắt buộc, cần mapper hoặc dừng transform. |
-| Có attribute `UNSTABLE` và đổi interfaces/type parameters | Đánh giá kỹ `DROP_UNSTABLE_ATTRIBUTES` so với tự sửa metadata | Có thể ảnh hưởng type annotations và công cụ đọc metadata; kiểm thử reflection/framework. |
-| Chuyển đổi code trên dữ liệu bên ngoài không đáng tin cậy | Xem xét hạn chế tài nguyên, kiểm soát input và lỗi parse | Không tự thực thi class vừa đọc; xác minh output và chạy kiểm thử trong môi trường cách ly. |
+| Audit / round-trip with minimal class changes | `PASS_ALL_ATTRIBUTES` + `ACCEPT_ALL` | Compare before–after; test on real classes; do not assume byte-identical output. |
+| Dropping only `SourceFile` metadata to hide source filenames | `ClassTransform.dropping(e -> e instanceof SourceFileAttribute)` | Intentional decision; document loss of source debug info. |
+| Adding tracing to method bodies, changing offsets/labels | Transform code with builders and proper stack-map/debug options | Verify bytecode, line mappings, code-targeted annotations; handle custom attrs per schema. |
+| Rebuilding constant pool / class structure with unknown payloads | Consider `DROP_UNKNOWN_ATTRIBUTES` or proper mapper | Drop only if consumer contracts permit; if unknown attr is mandatory, provide a mapper or abort transform. |
+| `UNSTABLE` attributes present while altering interfaces/type parameters | Carefully weigh `DROP_UNSTABLE_ATTRIBUTES` vs updating metadata | Can impact type annotations and metadata readers; test reflection/frameworks. |
+| Transforming code from untrusted external inputs | Enforce resource limits, input validation, and parse error handling | Never execute parsed classes directly; verify output and test in an isolated environment. |
 
-**Nguyên tắc thực hành:** chính sách `PASS_ALL_ATTRIBUTES` mặc định ưu tiên bảo toàn, còn hai chính sách drop là **quyết định nghiệp vụ về việc chấp nhận mất metadata**, không phải mẹo “sửa lỗi bằng cách xóa attribute”. Nếu consumer cần metadata, giữ/bỏ không thể quyết định dựa trên việc JVM có load class thành công hay không.
+**Practical rule:** the default `PASS_ALL_ATTRIBUTES` prioritizes preservation, whereas the two drop policies are **business decisions accepting metadata loss**, not tricks to "fix errors by deleting attributes." If a consumer requires metadata, keep/drop cannot be decided solely by whether the JVM loads the class successfully.
 
-## 9. Kiểm thử đúng: structural validity khác semantic validity
+## 9. Testing Properly: Structural Validity Differs from Semantic Validity
 
-### Ba tầng kiểm tra sau transform
+### Three Verification Layers Post-Transform
 
-1. **Đối chiếu cấu trúc:** dùng `ClassModel.attributes()`, `fields()`, `methods()`; kiểm tra các attribute được phép giữ, được phép bỏ, dấu hiệu mất metadata. Nếu cần, parse sâu các code models hoặc record components.
-2. **Kiểm tra class file:** dùng `ClassFile.verify(bytes)`, `javap -v -p`, rồi thử nạp trên JDK đích. Một verifier báo rỗng **không xác nhận** unknown/custom payload còn đúng ngữ nghĩa.
-3. **Kiểm thử hành vi consumer:** chạy unit/integration tests, reflection, serialization, framework proxy/DI, debugging, code coverage hoặc tool downstream thực sự dùng metadata. So sánh trạng thái trước và sau khi instrument.
+1. **Structural comparison:** use `ClassModel.attributes()`, `fields()`, `methods()`; verify expected retained attributes, expected dropped attributes, and signs of metadata loss. When needed, inspect nested code models or record components.
+2. **Class-file check:** run `ClassFile.verify(bytes)`, `javap -v -p`, and attempt loading on the target JDK. An empty verifier result **does not confirm** unknown/custom payloads remain semantically valid.
+3. **Consumer behavior testing:** run unit/integration tests, reflection, serialization, framework proxies/DI, debugging, code coverage, or downstream tools that actually read the metadata. Compare before and after instrumentation.
 
-Ví dụ assertion có chủ đích (có thể đưa vào một công cụ test viết riêng):
+Example targeted assertion (can be placed in a dedicated test utility):
 
 ```java
 ClassFile cf = ClassFile.of(
@@ -436,43 +436,43 @@ if (before.isPresent() != after.isPresent()) {
 }
 ```
 
-Đây là **trích đoạn kiểm thử**, cần các import tương ứng từ `java.lang.classfile` và biến `originalBytes`. Kiểm tra riêng sự hiện diện của `SourceFile` **chưa đủ** để chứng minh nội dung giống nhau: nên so sánh nội dung attribute có ý nghĩa, số lượng annotation, target/type paths và kết quả của consumer.
+This is a **test snippet**, requiring the corresponding imports from `java.lang.classfile` and an `originalBytes` variable. Checking only whether `SourceFile` is present is **insufficient** to prove contents are identical: compare meaningful attribute payloads, annotation counts, target/type paths, and consumer outcomes.
 
-### Lỗi hay gặp
+### Common Pitfalls
 
-| Dấu hiệu / cách làm | Vấn đề | Cách khắc phục |
+| Symptom / Practice | Problem | Fix |
 |---|---|---|
-| “`ACCEPT_ALL` bảo đảm file output giống input từng byte.” | Parser/builder có thể viết lại biểu diễn hoặc constant pool; transform bảo toàn các element, không cam kết cùng dãy byte. | So sánh semantic model, test behavior, và dùng diff nhị phân chỉ để chẩn đoán. |
-| “`PASS_ALL_ATTRIBUTES` tự sửa được mọi attribute.” | Một số metadata `UNSTABLE` hoặc `UNKNOWN` tham chiếu cấu trúc mà thư viện không biết cách remap. | Xác định stability, dùng mapper chuẩn, test consumer hoặc drop có chủ đích. |
-| “`DROP_UNSTABLE_ATTRIBUTES` chỉ xóa unknown.” | Option này còn có thể bỏ metadata `UNSTABLE` đã biết. | Chọn đúng giữa `DROP_UNKNOWN_ATTRIBUTES` và `DROP_UNSTABLE_ATTRIBUTES`. |
-| “Unknown attribute chắc chắn thừa.” | Có thể là hợp đồng của plugin, framework hoặc công cụ tạo class. | Kiểm tra producer/consumer và yêu cầu tương thích trước khi bỏ. |
-| “`javap` chỉ hiện `SourceFile` nên class không còn attribute nào khác.” | Nhiều attribute nằm trên field/method/code hoặc được API xử lý đặc biệt. | Xem `javap -v -p` đầy đủ và mô hình code khi cần. |
-| “Verifier không lỗi tức metadata đã đúng.” | Verifier kiểm tra tính hợp lệ class/bytecode, không hiểu mọi custom payload. | Kiểm thử API reflection, serialization, debug và plugin consumer. |
-| “Đổi `NEW_POOL` rồi giữ raw unknown bytes vẫn luôn đúng.” | Chỉ số constant pool nằm trong unknown payload có thể bị hỏng. | Dùng mapper hiểu định dạng, giữ điều kiện ổn định hoặc loại attribute khi được phép. |
+| "`ACCEPT_ALL` guarantees output equals input byte-for-byte." | Parser/builder may rewrite representations or constant pool; transform preserves elements, not exact byte sequences. | Compare semantic models, test behavior, and use binary diffs only for diagnostics. |
+| "`PASS_ALL_ATTRIBUTES` automatically fixes every attribute." | Some `UNSTABLE` or `UNKNOWN` metadata references structures the library cannot remap. | Check stability, use proper mappers, test consumers, or drop intentionally. |
+| "`DROP_UNSTABLE_ATTRIBUTES` only removes unknown attributes." | This option can also drop known `UNSTABLE` metadata. | Choose intentionally between `DROP_UNKNOWN_ATTRIBUTES` and `DROP_UNSTABLE_ATTRIBUTES`. |
+| "Unknown attributes are definitely redundant." | May be part of a plugin, framework, or code-generator contract. | Check producer/consumer and compatibility requirements before dropping. |
+| "`javap` shows only `SourceFile`, so the class has no other attributes." | Many attributes live on fields/methods/code or have special API handling. | Inspect full `javap -v -p` output and code models when needed. |
+| "Verifier passed, so metadata must be right." | Verifier checks class/bytecode validity, not custom payload semantics. | Test reflection, serialization, debugging, and plugin consumers. |
+| "Switching to `NEW_POOL` and keeping raw unknown bytes is always fine." | Constant pool indices inside unknown payloads may break. | Use a format-aware mapper, keep pool indices stable, or drop the attribute if permitted. |
 
-## 10. Câu hỏi và bài tập tự kiểm tra
+## 10. Self-Check Questions and Exercises
 
-1. Tại sao chuyển tiếp tất cả phần tử qua `ClassTransform.ACCEPT_ALL` vẫn chưa đủ để bảo đảm unknown attribute còn đúng nếu tool thay constant pool?
-2. Giải thích sự khác nhau giữa `DROP_UNKNOWN_ATTRIBUTES` và `DROP_UNSTABLE_ATTRIBUTES`. Loại nào có thể bỏ cả metadata đã được JDK nhận diện?
-3. Khi sửa offset của bytecode, vì sao attribute có stability `LABELS` cần xử lý khác với `STATELESS`?
-4. Từ chương trình `AttributeAudit`, thêm thống kê số lượng `RuntimeVisibleAnnotations` ở class, field và method; xác minh vẫn giữ được sau `keep`.
-5. Chạy `drop-source` và dùng `javap -v` so sánh. Thông tin nào biến mất và tác dụng phụ đối với debug source là gì?
-6. Thiết kế một custom mapper cho attribute chỉ chứa `u4 buildId` không tham chiếu constant pool hay code offset. Nên chọn stability nào? Vì sao phải viết đúng attribute length?
-7. Nếu custom attribute chứa danh sách offset lệnh, bạn có thể để `STATELESS` không? Nếu tool thêm bytecode trước mỗi method, cần biện pháp nào?
-8. Lập ma trận kiểm thử cho một tool thêm instrumentation vào phương thức được annotate và dùng framework dependency injection. Vì sao cần cả metadata audit và integration tests?
+1. Why is forwarding all elements via `ClassTransform.ACCEPT_ALL` insufficient to guarantee an unknown attribute stays valid if the tool changes the constant pool?
+2. Explain the difference between `DROP_UNKNOWN_ATTRIBUTES` and `DROP_UNSTABLE_ATTRIBUTES`. Which one can also drop metadata already recognized by the JDK?
+3. When shifting bytecode offsets, why does an attribute with stability `LABELS` need different handling than `STATELESS`?
+4. Extend `AttributeAudit` to count `RuntimeVisibleAnnotations` on class, fields, and methods; verify counts are preserved under `keep`.
+5. Run `drop-source` and compare with `javap -v`. What information disappears and what is the side effect on source debugging?
+6. Design a custom mapper for an attribute storing only `u4 buildId` with no references to constant pool or code offsets. Which stability level should it choose? Why must the attribute length be written accurately?
+7. If a custom attribute holds a list of instruction offsets, can you mark it `STATELESS`? If a tool inserts bytecode at the start of every method, what measures are required?
+8. Build a test matrix for a tool adding instrumentation to annotated methods used by a dependency-injection framework. Why are both metadata audits and integration tests needed?
 
-## 11. Tài liệu chính thức để đối chiếu khi nâng JDK
+## 11. Official Documentation for JDK Upgrades
 
-- [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484): API trở thành **chính thức trong Java 24**.
-- [Oracle — Java SE 25 `java.lang.classfile` package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html): hướng dẫn chính thức về đọc, transform, attribute, custom mapper, debug info và các options.
-- [Oracle — Java SE 25 `ClassFile`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html): `of`, `parse`, `transformClass` và `verify`.
-- [Oracle — Java SE 25 `ClassTransform`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassTransform.html): `ACCEPT_ALL`, `dropping` và các lựa chọn transform.
-- [Oracle — Java SE 25 `AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html): ba chính sách giữ/bỏ metadata đáng ngờ.
-- [Oracle — Java SE 27 `AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html): đối chiếu API và ngữ nghĩa vẫn còn áp dụng.
-- [Oracle — Java SE 25 `AttributeMapper.AttributeStability`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/AttributeMapper.AttributeStability.html): năm mức phụ thuộc dữ liệu.
-- [Oracle — Java SE 25 `AttributeMapper`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/AttributeMapper.html), [`ClassFile.AttributeMapperOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.AttributeMapperOption.html), [`CustomAttribute`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/CustomAttribute.html): thiết kế, triển khai và đăng ký mapper.
-- [Oracle — Java SE 25 `UnknownAttribute`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/attribute/UnknownAttribute.html): biểu diễn raw payload của attribute không nhận diện.
-- [Oracle — Java SE 25 `ConstantPoolSharingOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.ConstantPoolSharingOption.html): phân biệt `SHARED_POOL` và `NEW_POOL`.
-- [Java Virtual Machine Specification 25 — §4.7 Attributes](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7): quy định định dạng và vị trí lưu attribute trong class file.
+- [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484): API became **standard in Java 24**.
+- [Oracle — Java SE 25 `java.lang.classfile` package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html): official guide to reading, transforming, attributes, custom mappers, debug info, and options.
+- [Oracle — Java SE 25 `ClassFile`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html): `of`, `parse`, `transformClass`, and `verify`.
+- [Oracle — Java SE 25 `ClassTransform`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassTransform.html): `ACCEPT_ALL`, `dropping`, and transform options.
+- [Oracle — Java SE 25 `AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html): three policies for keeping/dropping risky metadata.
+- [Oracle — Java SE 27 `AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html): confirms API and semantics remain applicable.
+- [Oracle — Java SE 25 `AttributeMapper.AttributeStability`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/AttributeMapper.AttributeStability.html): five data-dependency levels.
+- [Oracle — Java SE 25 `AttributeMapper`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/AttributeMapper.html), [`ClassFile.AttributeMapperOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.AttributeMapperOption.html), [`CustomAttribute`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/CustomAttribute.html): designing, implementing, and registering mappers.
+- [Oracle — Java SE 25 `UnknownAttribute`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/attribute/UnknownAttribute.html): raw payload representation for unrecognized attributes.
+- [Oracle — Java SE 25 `ConstantPoolSharingOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.ConstantPoolSharingOption.html): distinguishing `SHARED_POOL` and `NEW_POOL`.
+- [Java Virtual Machine Specification 25 — §4.7 Attributes](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7): format and storage locations of attributes in class files.
 
-**Ghi nhớ:** Khi biến đổi bytecode bằng Class-File API, **giữ lại attribute** và **giữ đúng ý nghĩa attribute** là hai mục tiêu khác nhau. `ClassTransform` kiểm soát phần tử nào đi vào class đầu ra; `AttributesProcessingOption` kiểm soát rủi ro từ `UNKNOWN`/`UNSTABLE`; `AttributeMapper` giúp hiểu và viết lại custom metadata. Luôn kiểm tra constant pool, code offsets, thuộc tính gắn với class/field/method/code và hành vi của consumer trước khi phát hành output.
+**Key takeaway:** When transforming bytecode with the Class-File API, **retaining an attribute** and **preserving the attribute's meaning** are two distinct goals. `ClassTransform` controls which elements enter the output class; `AttributesProcessingOption` manages risks from `UNKNOWN`/`UNSTABLE` metadata; `AttributeMapper` allows understanding and rewriting custom metadata. Always check the constant pool, code offsets, attributes attached to class/field/method/code, and consumer behavior before releasing output.

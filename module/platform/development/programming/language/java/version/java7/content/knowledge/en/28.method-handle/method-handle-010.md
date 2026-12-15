@@ -1,43 +1,43 @@
-# MethodHandle trong Java: CallSite và vai trò của invokedynamic
+# MethodHandle in Java: CallSite and the Role of invokedynamic
 
-## 1. Tại sao Java cần CallSite và invokedynamic?
+## 1. Why Does Java Need CallSite and invokedynamic?
 
-Trong mã Java quen thuộc, compiler thường biết loại lời gọi method và tạo bytecode phù hợp như `invokevirtual`, `invokestatic`, `invokeinterface` hoặc `invokespecial`. Tuy nhiên, các runtime cần cơ chế **liên kết (link) hành vi của một điểm gọi khi chương trình thực thi**: ví dụ compiler của ngôn ngữ động trên JVM, biểu thức lambda, method reference, hoặc cách thực hiện tối ưu phép nối chuỗi.
+In ordinary Java code, the compiler typically knows the kind of method invocation and emits the corresponding bytecode instruction such as `invokevirtual`, `invokestatic`, `invokeinterface`, or `invokespecial`. However, runtimes also need a mechanism to **link a call site's behavior when the program executes**: for example, dynamic-language compilers targeting the JVM, lambda expressions, method references, or optimized string concatenation.
 
-Từ **Java 7**, JVM có lệnh bytecode `invokedynamic` và package `java.lang.invoke`, gồm `MethodHandle`, `MethodType` và `CallSite`. Tính năng **vẫn được sử dụng trong Java 17+**, không phải API đã legacy. Những tính năng hiện đại xây trên cơ chế đó bao gồm:
-- **Lambda expressions/method references** được Java 8 giới thiệu, thường link qua `LambdaMetafactory`.
-- **Nối chuỗi `+`** trong bytecode do Java 9+ `javac` phát sinh, thường link qua `StringConcatFactory`.
-- Runtime của các ngôn ngữ và framework có thể dùng custom bootstrap methods để quản lý điểm gọi động.
+Since **Java 7**, the JVM includes the `invokedynamic` bytecode instruction and the `java.lang.invoke` package, comprising `MethodHandle`, `MethodType`, and `CallSite`. This feature **is still actively used in Java 17+**, not a legacy API. Modern features built on top of it include:
+- **Lambda expressions/method references** introduced in Java 8, typically linked via `LambdaMetafactory`.
+- **String concatenation `+`** in bytecode emitted by Java 9+ `javac`, typically linked via `StringConcatFactory`.
+- Language runtimes and frameworks that use custom bootstrap methods to manage dynamic call sites.
 
-Bài **“CallSite và vai trò của invokedynamic”** thuộc chủ đề **“MethodHandle”**. Cần phân biệt ba đối tượng:
+The lesson **"CallSite and the Role of invokedynamic"** belongs to the **"MethodHandle"** topic. Three distinct objects must be separated:
 
-1. **`MethodHandle`** — một tham chiếu có kiểu đến hành vi có thể gọi được; giống một “function pointer” được JVM quản lý, nhưng có type và access checks của Java.
-2. **`CallSite`** — vật chứa một `MethodHandle` đích (*target*) của một điểm gọi động. Đích có thể cố định hoặc thay đổi tùy subclass.
-3. **`invokedynamic`** — lệnh JVM mà lúc link sẽ nhận một `CallSite` từ *bootstrap method* rồi thực thi theo target của site đó.
+1. **`MethodHandle`** — a typed reference to an invocable behavior; similar to a JVM-managed "function pointer," with Java typing and access checks.
+2. **`CallSite`** — a holder for a target `MethodHandle` (*target*) of a dynamic call site. The target may be constant or mutable depending on the subclass.
+3. **`invokedynamic`** — a JVM instruction that, upon linking, obtains a `CallSite` from a *bootstrap method* and then executes via that site's target.
 
-**Câu chốt:** `MethodHandle` mô tả **gọi gì**, `CallSite` mô tả **điểm gọi hiện liên kết tới handle nào**, còn `invokedynamic` là **bytecode sử dụng liên kết động do bootstrap thiết lập**.
+**Key takeaway:** `MethodHandle` specifies **what to invoke**, `CallSite` specifies **which handle the call site currently links to**, and `invokedynamic` is the **bytecode instruction using dynamic linkage established by a bootstrap**.
 
-## 2. Các khối xây dựng trong `java.lang.invoke`
+## 2. Building Blocks in `java.lang.invoke`
 
-### 2.1. `MethodType`: chữ ký chính xác của điểm gọi
+### 2.1. `MethodType`: exact signature of a call site
 
-Một `MethodType` mô tả return type và các parameter types:
+A `MethodType` describes a return type and parameter types:
 
 ```java
 MethodType type =
         MethodType.methodType(String.class, String.class);
 ```
 
-`type` trên là `(String)String`: nhận một `String` và trả một `String`. Trong Java source có generic parameters, nhưng `MethodType` mang kiểu JVM thực sự sau erasure, gồm primitives và reference classes, không phải mô tả đầy đủ generic signatures.
+`type` above is `(String)String`: accepts one `String` and returns one `String`. While Java source uses generic parameters, `MethodType` carries the actual JVM types after erasure, including primitives and reference classes, rather than full generic signatures.
 
-Ví dụ:
-- `MethodType.methodType(void.class)` là `()void`.
-- `MethodType.methodType(int.class, int.class, int.class)` là `(int,int)int`.
-- `MethodType.methodType(String.class, String.class)` là `(String)String`.
+Examples:
+- `MethodType.methodType(void.class)` is `()void`.
+- `MethodType.methodType(int.class, int.class, int.class)` is `(int,int)int`.
+- `MethodType.methodType(String.class, String.class)` is `(String)String`.
 
-### 2.2. `MethodHandles.Lookup`: bối cảnh quyền truy cập
+### 2.2. `MethodHandles.Lookup`: access control context
 
-`MethodHandles.lookup()` tạo `Lookup` gắn với vị trí caller, dùng để tìm `MethodHandle` theo các quy tắc access control/module boundaries của Java. Ví dụ:
+`MethodHandles.lookup()` creates a `Lookup` bound to the caller's location, used to find `MethodHandle`s under Java's access-control and module boundaries. For example:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -47,30 +47,30 @@ MethodHandle target = lookup.findStatic(
         MethodType.methodType(String.class, String.class));
 ```
 
-Đây là **snippet minh họa**, `SomeClass.work(String)` phải thật sự tồn tại và caller phải có quyền tìm. Nếu sai tên, sai chữ ký hoặc không được phép truy cập, `findStatic` có thể ném `NoSuchMethodException` hoặc `IllegalAccessException`.
+This is an **illustrative snippet**; `SomeClass.work(String)` must exist and the caller must have permission to look it up. If the name or signature is wrong, or access is denied, `findStatic` throws `NoSuchMethodException` or `IllegalAccessException`.
 
-**Không coi MethodHandle là phương pháp hợp lệ để tự động vượt quyền `private` hoặc rào cản module.** Một bootstrap method cũng nhận `Lookup` đúng context do JVM cung cấp.
+**Do not treat `MethodHandle` as a valid way to bypass `private` access or module boundaries automatically.** A bootstrap method also receives an appropriately scoped `Lookup` provided by the JVM.
 
-### 2.3. `MethodHandle`: đối tượng có thể gọi
+### 2.3. `MethodHandle`: the invocable object
 
-`MethodHandle.invokeExact(...)` dùng chữ ký **tại call site của chính lời gọi Java**, phải khớp chính xác type của handle. Một call site Java có thể phải cast kết quả để compiler tạo descriptor đúng.
+`MethodHandle.invokeExact(...)` uses the signature **at the Java call site itself**, which must match the handle's type strictly. A Java call site may require a cast on the result so the compiler emits the exact descriptor.
 
 ```java
 String output = (String) target.invokeExact("Ada");
 ```
 
-Đây là snippet trong method khai báo `throws Throwable` hoặc xử lý lỗi. Nếu expected descriptor tại call site Java không tương thích, có thể gặp `WrongMethodTypeException`. `invoke(...)` có khả năng type adaptation hơn `invokeExact`, nhưng không biến mọi conversion thành hợp lệ.
+This is a snippet inside a method declaring `throws Throwable` or handling errors. If the expected descriptor at the Java call site is incompatible, `WrongMethodTypeException` occurs. `invoke(...)` offers broader type adaptation than `invokeExact`, yet does not make arbitrary conversions valid.
 
-### 2.4. `CallSite`: vật chứa target
+### 2.4. `CallSite`: holder of the target
 
-`java.lang.invoke.CallSite` là lớp trừu tượng. Ba subclass chuẩn trong Java 17:
-- `ConstantCallSite` — target **cố định**.
-- `MutableCallSite` — target thay đổi như một field thông thường; có `syncAll(...)` cho công bố cập nhật.
-- `VolatileCallSite` — target thay đổi với **volatile memory semantics**.
+`java.lang.invoke.CallSite` is an abstract class. Three standard subclasses in Java 17:
+- `ConstantCallSite` — **fixed** target.
+- `MutableCallSite` — target mutates like an ordinary field; provides `syncAll(...)` to publish updates.
+- `VolatileCallSite` — target mutates with **volatile memory semantics**.
 
-Một `CallSite` có `type()`, `getTarget()`, `setTarget(...)` (theo subclass), và `dynamicInvoker()`. Điểm gọi động có thể gắn với một lệnh `invokedynamic` **hoặc tồn tại độc lập** dưới dạng object Java (*free-floating CallSite*).
+A `CallSite` provides `type()`, `getTarget()`, `setTarget(...)` (depending on subclass), and `dynamicInvoker()`. A call site may be linked to an `invokedynamic` instruction **or exist standalone** as a Java object (*free-floating CallSite*).
 
-## 3. Sơ đồ vai trò: Bootstrap Method → CallSite → MethodHandle
+## 3. Role Diagram: Bootstrap Method → CallSite → MethodHandle
 
 ```text
 Java source / other-language compiler
@@ -101,25 +101,25 @@ Java source / other-language compiler
                    Java behavior
 ```
 
-Khác biệt với lời gọi tĩnh: bytecode `invokedynamic` **không cố định sẵn method đích giống một lệnh `invokestatic` thông thường**. Khi liên kết, JVM nhờ bootstrap method tạo đối tượng CallSite đúng chữ ký. Sau đó những lần thực thi điểm gọi sử dụng target do CallSite cung cấp.
+Unlike static calls, `invokedynamic` bytecode **does not hard-code a target method like an ordinary `invokestatic` instruction**. At link time, the JVM asks a bootstrap method to produce a `CallSite` matching the signature. Subsequent executions at that call site invoke the target provided by the `CallSite`.
 
-Nếu CallSite là `ConstantCallSite`, đích cố định; nếu là `MutableCallSite` hoặc `VolatileCallSite`, runtime có thể đổi target nhưng **không được đổi method type của điểm gọi**.
+If the `CallSite` is a `ConstantCallSite`, the target is permanent; if it is a `MutableCallSite` or `VolatileCallSite`, runtime code can switch the target, yet **cannot alter the call site's `MethodType`**.
 
-### 3.1. Hai tầng thời điểm
+### 3.1. Two distinct phases
 
-**Linkage phase:** JVM resolve symbolic reference của điểm gọi, chuẩn bị bootstrap arguments và lấy CallSite. Không phải mỗi lần gọi method lại chạy bootstrap.
+**Linkage phase:** The JVM resolves the call site's symbolic reference, prepares bootstrap arguments, and obtains a `CallSite`. The bootstrap does not rerun on every method invocation.
 
-**Invocation phase:** các operands runtime được truyền tới target MethodHandle. Lời gọi có thể xảy ra nhiều lần sau khi linkage hoàn tất.
+**Invocation phase:** Runtime operands are passed to the target `MethodHandle`. Invocations can execute repeatedly once linkage completes.
 
-**Lưu ý tinh tế:** khi có các threads cùng race để resolve một symbolic reference, JVMS cho phép liên quan đến việc bootstrap được gọi nhiều hơn một lần trong quá trình tranh chấp, nhưng **kết quả resolution được dùng để link chỉ là một kết quả hợp lệ theo quy tắc JVM**. Do đó không xây logic nghiệp vụ đòi hỏi bootstrap “chính xác chỉ có một side effect” trong mọi tình huống cạnh tranh. Kịch bản thông thường chạy lại cùng điểm gọi không re-run bootstrap.
+**Subtle note:** when multiple threads race to resolve the same symbolic reference, the JVMS allows the bootstrap method to be invoked more than once during contention, while **only one valid resolved `CallSite` is selected to link the call site per JVM rules**. Therefore, never build business logic assuming a bootstrap executes with "strictly one side effect" under concurrent races. In normal operation, repeated invocations at an already-linked call site do not rerun the bootstrap.
 
-### 3.2. Linkage không phải reflection mỗi lần gọi
+### 3.2. Linkage is not reflection on every call
 
-Tại mỗi invocation, JVM không bắt buộc thực hiện một lượt `Class.getMethod()` hoặc reflection lookup đầy đủ. Bootstrap đã tạo target có kiểu, JVM có thể tối ưu hóa chuỗi lời gọi. Chi tiết JIT/inlining thay đổi theo runtime và phiên bản; **không khẳng định mọi invokedynamic đều nhanh hơn lời gọi bình thường**.
+On each invocation, the JVM does not perform a fresh `Class.getMethod()` or full reflection lookup. The bootstrap already resolved a typed target, enabling the JVM to optimize the call chain. Exact JIT/inlining behavior varies by runtime and version; **do not claim every `invokedynamic` is always faster than ordinary calls**.
 
-## 4. Contract của `CallSite`
+## 4. Contract of `CallSite`
 
-Một CallSite giữ target:
+A `CallSite` holds a target:
 
 ```java
 CallSite site = new ConstantCallSite(target);
@@ -128,32 +128,32 @@ MethodHandle current = site.getTarget();
 MethodHandle dynamic = site.dynamicInvoker();
 ```
 
-Đây là snippet yêu cầu `target` đã được tạo và không null.
+This snippet requires `target` to be already created and non-null.
 
-### 4.1. `type()` không thay đổi khi relink
+### 4.1. `type()` never changes when relinking
 
-CallSite type được xác định khi tạo; `setTarget(newTarget)` trên mutable/volatile site đòi **`newTarget.type().equals(site.type())`**. Sai type có thể ném `WrongMethodTypeException`.
+A `CallSite`'s type is fixed at creation time; `setTarget(newTarget)` on a mutable/volatile site requires **`newTarget.type().equals(site.type())`**. Type mismatch throws `WrongMethodTypeException`.
 
-Ví dụ site có type `(String)String` không thể chuyển target thành `(int)int` bằng một `setTarget` đơn thuần. Nếu ý định chuyển đổi loại tham số, cần một `MethodHandle` được **thích ứng có kiểm tra** (ví dụ `asType` nếu hợp lệ), để target cuối vẫn mang chữ ký chính xác.
+For example, a site of type `(String)String` cannot switch its target to `(int)int` via a simple `setTarget`. If parameter adaptation is intended, supply a **checked adapted `MethodHandle`** (e.g., via `asType` where valid) so the final target still has the exact signature.
 
-### 4.2. `getTarget()` và `dynamicInvoker()` không giống nhau
+### 4.2. `getTarget()` and `dynamicInvoker()` are not the same
 
-- `getTarget()` lấy một `MethodHandle` là **target tại thời điểm đọc** (và theo memory semantics của subclass).
-- `dynamicInvoker()` tạo hoặc trả handle **chuyển tiếp lời gọi đến target hiện tại của site**.
+- `getTarget()` reads a `MethodHandle` representing the **target at the instant of the read** (with subclass memory semantics).
+- `dynamicInvoker()` creates or returns a handle that **forwards invocations to the site's current target**.
 
-Với `ConstantCallSite`, vì target không đổi, `dynamicInvoker()` có thể trả thẳng target vĩnh viễn. Với mutable/volatile site, handle dynamic invoker **theo target đang được liên kết**, nên nó khác với một reference chụp trước bằng `getTarget`.
+For `ConstantCallSite`, because the target never changes, `dynamicInvoker()` can simply return the permanent target. For mutable/volatile sites, the dynamic invoker **tracks the currently linked target**, differing from a handle snapshot captured earlier via `getTarget()`.
 
-### 4.3. Không nhầm CallSite với một biến function tùy ý
+### 4.3. Do not confuse CallSite with an arbitrary function variable
 
-Một `CallSite` mang **chữ ký method cố định**, có quy tắc liên kết và được JVM sử dụng bởi `invokedynamic`. Nó không phải `Object` có thể lưu một giá trị bất kỳ rồi gọi với mọi kiểu. Điều đó quan trọng cho:
+A `CallSite` carries a **fixed method signature**, linkage rules, and JVM integration with `invokedynamic`. It is not an `Object` holding arbitrary functions callable with any types. This matters for:
 - Bootstrap type checks.
-- Khả năng tối ưu hóa của JVM.
-- Quy tắc thay thế target khi đổi hành vi.
-- Các lỗi `WrongMethodTypeException` khi signature sai.
+- JVM optimization potential.
+- Target replacement rules when changing behavior.
+- `WrongMethodTypeException` when signatures mismatch.
 
-## 5. `ConstantCallSite`: liên kết cố định
+## 5. `ConstantCallSite`: Permanent Linkage
 
-`ConstantCallSite` giữ target vĩnh viễn:
+`ConstantCallSite` holds a permanent target:
 
 ```java
 MethodHandle hello = lookup.findStatic(
@@ -164,49 +164,49 @@ String result =
         (String) site.dynamicInvoker().invokeExact("Ada");
 ```
 
-Đây là snippet mô tả, `Demo.hello` và biến `lookup` phải tồn tại. Chương trình hoàn chỉnh bên dưới dùng class `CallSiteIndyDemo`.
+This is an illustrative snippet; `Demo.hello` and `lookup` must exist. The complete program below uses `CallSiteIndyDemo`.
 
-**Đặc trưng:**
-- `getTarget()` không chuyển qua handle khác sau khi tạo.
-- `setTarget(...)` **luôn ném `UnsupportedOperationException`**.
-- `dynamicInvoker()` trả target cố định (xem Javadoc).
-- Phù hợp cho bootstrap khi một điểm gọi có thể liên kết một lần rồi giữ target lâu dài.
+**Characteristics:**
+- `getTarget()` never switches to another handle after construction.
+- `setTarget(...)` **always throws `UnsupportedOperationException`**.
+- `dynamicInvoker()` returns the constant target (see Javadoc).
+- Ideal for bootstraps where a call site links once and keeps its target indefinitely.
 
-Cần phân biệt **target reference không thay đổi** với **hành vi bên trong target luôn trả cùng kết quả**. Một method được target tham chiếu vẫn có thể đọc tham số, state hoặc nguồn dữ liệu biến thiên. `ConstantCallSite` không biến logic target thành hàm toán học thuần.
+Distinguish **an unchanging target reference** from **a target method always returning the same value**. The referenced method can still read parameters, mutable state, or varying data sources. `ConstantCallSite` does not make the target's logic a pure mathematical function.
 
-### 5.1. Vì sao không sửa target?
+### 5.1. Why not modify the target?
 
-Vì JVM có thể khai thác thông tin rằng liên kết là bất biến. Nếu cần thay target theo runtime, phải chọn subclass cho phép relink thay vì cố thay bằng reflection/unsafe.
+Because the JVM can exploit the invariant that the linkage is immutable. If runtime target switching is needed, select a relinkable `CallSite` subclass rather than trying to mutate it with reflection or `Unsafe`.
 
-### 5.2. Khi nào thích hợp?
+### 5.2. When is it appropriate?
 
-- Bootstrap lambda factory tạo CallSite cố định.
-- String concat factory liên kết một kiểu biểu thức.
-- Method dispatch mà rule không đổi cho điểm gọi đó.
-- Custom language runtime với liên kết ổn định.
+- Lambda factory bootstraps creating fixed `CallSite`s.
+- String concatenation factories linking a concatenation expression.
+- Method dispatch whose target rule never changes for that call site.
+- Custom language runtimes with stable linkages.
 
-Không phải mọi lambda trong Java tạo class theo một cơ chế triển khai cứng nhắc; đặc tả cho phép nhiều phương thức tạo function object. Điều quan trọng là *contract* của CallSite và chức năng của bootstrap.
+Not every lambda in Java generates an inner class under a rigid old scheme; the specification permits multiple strategies for producing function objects. What matters is the `CallSite` *contract* and the bootstrap's function.
 
-## 6. `MutableCallSite`: thay target mà giữ chữ ký
+## 6. `MutableCallSite`: Changing Targets While Preserving Signature
 
-Khởi tạo:
+Initialization:
 
 ```java
 MutableCallSite site = new MutableCallSite(handleA);
 MethodHandle invoker = site.dynamicInvoker();
 
-// Lúc đầu: invoker chuyển lời gọi tới handleA.
+// Initially: invoker forwards calls to handleA.
 site.setTarget(handleB);
 MutableCallSite.syncAll(new MutableCallSite[]{site});
 
-// Sau synchronization: những lời gọi phù hợp sẽ dùng target mới.
+// After synchronization: subsequent calls use the new target.
 ```
 
-Đây là snippet, `handleA` và `handleB` phải có cùng `MethodType`. Việc `setTarget` không phải thao tác đổi signature.
+This snippet assumes `handleA` and `handleB` share the exact same `MethodType`. `setTarget` is not a signature-changing operation.
 
-### 6.1. Tại sao lưu `dynamicInvoker` khác với lưu `getTarget`?
+### 6.1. Why does saving `dynamicInvoker` differ from saving `getTarget`?
 
-Nếu bạn giữ `MethodHandle saved = site.getTarget()` rồi đổi site sang target mới, `saved` **vẫn là handle cũ**. Nhưng handle từ `site.dynamicInvoker()` luôn gọi theo target được site quản lý.
+If you save `MethodHandle saved = site.getTarget()` and later relink the site, `saved` **still points to the old handle**. By contrast, the handle from `site.dynamicInvoker()` always dispatches through the target currently managed by the site.
 
 ```text
 site.target = HELLO
@@ -220,100 +220,100 @@ saved.invokeExact(...)          -> HELLO
 dynamic.invokeExact(...)        -> GOODBYE
 ```
 
-Đây là thay đổi **liên kết của CallSite**, không phải thay nội dung `MethodHandle` đã được lưu trước đó.
+This updates the **CallSite's binding**, not the contents of any previously saved `MethodHandle`.
 
-### 6.2. `MutableCallSite` có volatile semantics không?
+### 6.2. Does `MutableCallSite` have volatile semantics?
 
-**Không.** `getTarget()/setTarget()` hoạt động như đọc/ghi một field thông thường. Nếu thread A `setTarget` và thread B gọi site, **không có synchronization phù hợp**, thread B có thể tiếp tục thấy target cũ mà không có giới hạn thời gian rõ ràng.
+**No.** `getTarget()/setTarget()` behave like reads/writes of an ordinary non-volatile field. If thread A calls `setTarget` and thread B invokes the site **without proper synchronization**, thread B may continue observing the stale target indefinitely.
 
-Java SE 17 cung cấp `MutableCallSite.syncAll(MutableCallSite[] sites)` để buộc các readers bỏ những target đã cache theo quy tắc của API.
+Java SE 17 provides `MutableCallSite.syncAll(MutableCallSite[] sites)` to force readers to discard cached targets per the API contract.
 
-### 6.3. Cách dùng `syncAll`
+### 6.3. Using `syncAll`
 
 ```java
 site.setTarget(newTarget);
 MutableCallSite.syncAll(new MutableCallSite[]{site});
 ```
 
-Sau `syncAll`, các readers tương lai nhận được cập nhật mục tiêu theo contract. Tuy nhiên:
-- Lời gọi đã bắt đầu trên old target **không bị tua ngược**.
-- Giữa `setTarget` và `syncAll`, một thread **có thể đã thấy target mới** trong khi thread khác chưa.
-- `syncAll` **không tạo transaction nguyên tử** khi thay nhiều CallSites; nó buộc công bố chứ không bảo đảm toàn bộ điểm gọi đổi cùng một khoảnh khắc.
-- Nên phối hợp `setTarget`/`syncAll` bằng mutual exclusion thích hợp để tránh các writers cạnh tranh.
-- `syncAll` có thể tốn chi phí và nên dùng tiết kiệm; nếu có thể, gom nhiều cập nhật thay vì sync liên tục.
+After `syncAll`, future readers observe the updated target per the contract. However:
+- In-flight calls already executing the old target **are not rewound**.
+- Between `setTarget` and `syncAll`, one thread **may see the new target** while another still sees the old one.
+- `syncAll` **does not form an atomic transaction** across multiple CallSites; it forces publication, not simultaneous cutover across all sites.
+- Coordinate `setTarget`/`syncAll` with appropriate mutual exclusion to avoid racing writers.
+- `syncAll` can be expensive and should be used sparingly; batch multiple updates where possible rather than syncing continuously.
 
-### 6.4. `MutableCallSite(MethodType)` tạo đích ban đầu đặc biệt
+### 6.4. `MutableCallSite(MethodType)` creates a special initial target
 
 ```java
 MutableCallSite blank = new MutableCallSite(
         MethodType.methodType(String.class, String.class));
 ```
 
-Constructor với type chưa có method thực; initial target là một handle **ném `IllegalStateException` khi gọi**. Trước khi dùng CallSite (hoặc trả từ bootstrap) thường phải `setTarget(...)` tới một MethodHandle đúng type. Không coi một site mới có MethodType là đã “link thành công” chỉ vì constructor trả về.
+The type-only constructor does not link a real method yet; the initial target is a handle that **throws `IllegalStateException` when invoked**. Before using the `CallSite` (or returning it from a bootstrap), call `setTarget(...)` with a `MethodHandle` of the exact type. Never assume a site constructed from `MethodType` is already "successfully linked" merely because the constructor returned.
 
-## 7. `VolatileCallSite`: relink với volatile visibility
+## 7. `VolatileCallSite`: Relinking with Volatile Visibility
 
-`VolatileCallSite` có API gần giống `MutableCallSite`, nhưng việc đọc/ghi target có **memory semantics như field `volatile`**:
+`VolatileCallSite` has an API similar to `MutableCallSite`, except reading and writing the target has **`volatile` field memory semantics**:
 
 ```java
 VolatileCallSite site = new VolatileCallSite(handleA);
 MethodHandle invoker = site.dynamicInvoker();
-site.setTarget(handleB); // volatile write đối với target
+site.setTarget(handleB); // volatile write to target
 ```
 
-Khi thread khác đọc target/dynamic invoker, các cập nhật được quan sát theo volatile semantics; **không cần `VolatileCallSite.syncAll`**, và class này không cung cấp method `syncAll`.
+When another thread reads the target or invokes via `dynamicInvoker`, updates are observed under volatile semantics; **`VolatileCallSite.syncAll` is unnecessary**, and the class does not define `syncAll`.
 
-### 7.1. Trade-off
+### 7.1. Trade-offs
 
-| Tiêu chí | MutableCallSite | VolatileCallSite |
+| Criterion | MutableCallSite | VolatileCallSite |
 | --- | --- | --- |
-| target có thể đổi | Có | Có |
-| Memory semantics | Field thông thường | Field volatile |
-| Công bố giữa threads | Cần sync thích hợp; `syncAll` khi cần | Target reads/writes có volatile semantics |
-| API syncAll | Có | Không |
-| Cost/optimization | Có thể tiết kiệm cho relink hiếm | Có thể chịu chi phí volatile access |
-| Nên dùng khi | Cập nhật ít, batch relink có kiểm soát | Cập nhật cần các readers thấy nhanh, thường xuyên |
+| Target can change | Yes | Yes |
+| Memory semantics | Ordinary field | Volatile field |
+| Cross-thread publication | Needs explicit sync; `syncAll` when required | Target reads/writes have volatile semantics |
+| `syncAll` API | Yes | No |
+| Cost/optimization | Can optimize well for rare relinks | May incur volatile access cost |
+| When to use | Infrequent updates, controlled batch relinking | Frequent updates requiring prompt cross-thread visibility |
 
-Không đoán hiệu năng chỉ từ tên class. Benchmark thực tế và đặc điểm workload quyết định. `VolatileCallSite` không tự khiến **toàn bộ dữ liệu mutable mà target truy cập** trở thành thread-safe; nó chỉ mô tả tính đồng bộ của target và các happens-before tương ứng.
+Never guess performance from class names alone. Real benchmarks and workload characteristics decide. `VolatileCallSite` does not make **all mutable data accessed by the target** thread-safe; it only governs target-reference synchronization and its happens-before edges.
 
-### 7.2. Volatile không làm lời gọi đang chạy thay code giữa chừng
+### 7.2. Volatile does not swap an in-progress invocation mid-flight
 
-Nếu một thread đã vào old target, thay CallSite target ở thread khác **không hủy/restart** lời gọi đang chạy. Những invocation tiếp theo dùng target theo memory semantics được bảo đảm, không phải một cơ chế hot-swap transaction cho toàn bộ logic chương trình.
+If one thread has already entered the old target, replacing the `CallSite` target in another thread **does not abort or restart** the active call. Subsequent invocations pick up the new target per guaranteed memory semantics; it is not a hot-swap transaction over arbitrary program logic.
 
-## 8. Bảng so sánh ba CallSite
+## 8. Comparison Table of All Three CallSites
 
-| API / quy tắc | ConstantCallSite | MutableCallSite | VolatileCallSite |
+| API / rule | ConstantCallSite | MutableCallSite | VolatileCallSite |
 | --- | --- | --- | --- |
-| Target ban đầu từ MethodHandle | Có | Có | Có |
-| Có constructor nhận MethodType | Protected-special hook | Có, target ném IllegalStateException khi chưa set | Có, target ném IllegalStateException khi chưa set |
-| `type()` cố định | Có | Có | Có |
-| `getTarget()` | Target cố định | Đọc như ordinary field | Đọc như volatile field |
-| `setTarget(newTarget)` | Luôn UnsupportedOperationException | Có, type phải khớp | Có, type phải khớp |
-| `dynamicInvoker()` | Có, cố định | Theo current target | Theo current target |
-| `syncAll` | Không | Có | Không cần / không có |
-| Target đổi làm MethodType đổi? | Không | Không | Không |
-| Phù hợp cho | Liên kết cố định | Relink có batch synchronization | Liên kết cần cross-thread visibility chặt |
-| Thread khác tự thấy update ngay? | Không có update | Không bảo đảm nếu thiếu synchronization | Theo volatile semantics |
+| Initial target from MethodHandle | Yes | Yes | Yes |
+| Constructor taking MethodType | Protected-special hook | Yes, target throws `IllegalStateException` until set | Yes, target throws `IllegalStateException` until set |
+| Fixed `type()` | Yes | Yes | Yes |
+| `getTarget()` | Fixed target | Reads like ordinary field | Reads like volatile field |
+| `setTarget(newTarget)` | Always `UnsupportedOperationException` | Yes, type must match | Yes, type must match |
+| `dynamicInvoker()` | Yes, fixed | Tracks current target | Tracks current target |
+| `syncAll` | No | Yes | Not needed / absent |
+| Does changing target change MethodType? | No | No | No |
+| Best suited for | Fixed linkage | Batch-synchronized relinking | Relinking needing strict cross-thread visibility |
+| Do other threads see updates automatically? | No updates | Not guaranteed without synchronization | Yes, per volatile semantics |
 
-**Tất cả thuộc `java.lang.invoke`, tồn tại trong Java 7 và vẫn được hỗ trợ trong Java 17+.** Không xếp chúng vào API đã lỗi thời.
+**All three belong to `java.lang.invoke`, existed in Java 7, and remain supported in Java 17+.** Do not classify them as deprecated APIs.
 
-## 9. invokedynamic thực sự làm gì khi JVM link điểm gọi?
+## 9. What Does invokedynamic Actually Do When the JVM Links a Call Site?
 
-### 9.1. Trong class file có gì?
+### 9.1. What is inside the class file?
 
-Một `invokedynamic` instruction tham chiếu đến một entry **`CONSTANT_InvokeDynamic_info`** trong constant pool. Entry đó chứa:
-- `bootstrap_method_attr_index` trỏ vào `BootstrapMethods` attribute.
-- `name_and_type_index` xác định **tên** và **method descriptor** của điểm gọi.
+An `invokedynamic` instruction references a **`CONSTANT_InvokeDynamic_info`** entry in the constant pool. That entry contains:
+- `bootstrap_method_attr_index` pointing into the `BootstrapMethods` attribute.
+- `name_and_type_index` specifying the **name** and **method descriptor** of the call site.
 
-Bootstrap method có thể nhận:
-1. `MethodHandles.Lookup` trong context của điểm gọi.
-2. `String` tên symbolic.
-3. `MethodType` mô tả chữ ký của điểm gọi.
-4. Các **static bootstrap arguments** bổ sung được compiler đưa vào constant pool nếu bootstrap cần.
+A bootstrap method can receive:
+1. `MethodHandles.Lookup` in the call site's context.
+2. `String` symbolic name.
+3. `MethodType` describing the call site's signature.
+4. Additional **static bootstrap arguments** placed in the constant pool by the compiler if needed by the bootstrap.
 
-Bootstrap trả **`CallSite`** có method type phù hợp với điểm gọi. JVM liên kết điểm gọi với CallSite đó và thực thi theo target; target không nhất thiết được quyết định tại thời điểm compile.
+The bootstrap returns a **`CallSite`** whose `MethodType` matches the call site. The JVM links the call site to that `CallSite` and executes via its target; the target need not be determined at compile time.
 
-### 9.2. Tách static bootstrap arguments với runtime operands
+### 9.2. Separating static bootstrap arguments from runtime operands
 
 ```text
 Static linkage data (class file):
@@ -325,33 +325,33 @@ Static linkage data (class file):
                        v
                     CallSite
 
-Runtime operands (khi invokedynamic chạy):
+Runtime operands (when invokedynamic executes):
     args for target.invoke(...)
                        |
                        v
              target MethodHandle
 ```
 
-Đừng nhầm arguments để **xây CallSite** với arguments truyền vào **target mỗi lần gọi**. Ví dụ lambda capture có operands động để tạo function object; static args mô tả functional interface và implementation method.
+Do not confuse arguments used to **construct the `CallSite`** with arguments passed to the **target on every invocation**. For instance, lambda capture passes dynamic operands to construct a function object, while static args describe the functional interface and implementation method.
 
-### 9.3. Mismatch và lỗi linkage
+### 9.3. Mismatches and linkage errors
 
-Các vấn đề thường gặp:
-- Bootstrap không trả đúng một CallSite.
-- CallSite target type khác descriptor mà `invokedynamic` yêu cầu.
-- Bootstrap không truy cập được method cần link.
-- Bootstrap ném exception hoặc tự khởi tạo sai.
-- Target bị set sang MethodType không tương thích.
+Common issues:
+- Bootstrap fails to return a valid `CallSite`.
+- `CallSite` target type differs from the descriptor required by `invokedynamic`.
+- Bootstrap lacks access to the target method to link.
+- Bootstrap throws an exception or fails initialization.
+- Target is set to an incompatible `MethodType`.
 
-Trong JVM linkage, lỗi bootstrap có thể biểu hiện bằng **`BootstrapMethodError`**. Các lời gọi `MethodHandle.invokeExact`/`CallSite.setTarget` cũng có thể gặp `WrongMethodTypeException` khi chữ ký không phù hợp; nơi và loại exception phụ thuộc bước đang lỗi. Không “fix” các lỗi type bằng ép cast vô căn cứ.
+During JVM linkage, bootstrap failures surface as **`BootstrapMethodError`**. Invocations via `MethodHandle.invokeExact` or `CallSite.setTarget` can also raise `WrongMethodTypeException` on signature mismatches; the exact exception and timing depend on which step failed. Never "fix" type errors with baseless casts.
 
-### 9.4. Không viết trực tiếp `invokedynamic` bằng cú pháp Java thông thường
+### 9.4. invokedynamic cannot be written directly in ordinary Java syntax
 
-Không có statement Java source kiểu `invokedynamic x()` để bạn tự gọi như một method. Compiler/JVM bytecode sử dụng instruction này. Nếu muốn **tạo điểm gọi invokedynamic tùy biến**, thường cần compiler, class-file generator hoặc bytecode library phù hợp và được kiểm thử rõ. Không thêm thư viện chỉ để hiểu nguyên lý; `CallSite.dynamicInvoker()` có thể mô phỏng semantics chuyển tiếp ở Java code.
+There is no Java source statement like `invokedynamic x()` to call like an ordinary method. Compilers and JVM bytecode emit this instruction. To **generate custom `invokedynamic` call sites**, you normally use a compiler, class-file generator, or tested bytecode library. Do not add external libraries just to understand the concept; `CallSite.dynamicInvoker()` demonstrates forwarding semantics directly in Java code.
 
-## 10. Bootstrap method tự viết: hiểu chính xác vai trò
+## 10. Custom Bootstrap Methods: Understanding Their Exact Role
 
-Một bootstrap method đơn giản có thể mang dạng:
+A simple bootstrap method may look like:
 
 ```java
 static CallSite bootstrap(
@@ -371,31 +371,31 @@ static CallSite bootstrap(
 }
 ```
 
-Đây là **snippet minh họa**, `Demo.hello` phải tồn tại và caller phải được phép truy cập. Việc `asType(type)` được dùng nhằm làm target có signature khớp type; nếu adaptation không hợp lệ sẽ có lỗi.
+This is an **illustrative snippet**; `Demo.hello` must exist and `caller` must have access. `asType(type)` ensures the target matches `type`; invalid adaptations fail with an error.
 
-Khi JVM xử lý một `invokedynamic` thực, nó cung cấp ba arguments đầu (và bootstrap static args tùy call site), rồi dùng CallSite trả về để link. **Gọi `bootstrap(...)` trực tiếp từ Java chỉ thử logic bootstrap**; không sinh ra một instruction `invokedynamic` mới.
+When the JVM executes an actual `invokedynamic`, it supplies the first three arguments (plus any static bootstrap args at the call site) and uses the returned `CallSite` to link. **Calling `bootstrap(...)` directly from Java only tests the bootstrap logic**; it does not emit a new `invokedynamic` instruction.
 
-### 10.1. Tác dụng của `Lookup caller`
+### 10.1. Purpose of `Lookup caller`
 
-Bootstrap có thể tìm member theo quyền truy cập của caller. Nó không có quyền tùy ý vượt module encapsulation. Không đưa một `Lookup` nhạy cảm cho code chưa tin cậy mà không đánh giá phạm vi quyền.
+The bootstrap looks up members using the caller's access privileges. It cannot arbitrarily bypass module encapsulation. Never pass a sensitive `Lookup` to untrusted code without evaluating its privilege scope.
 
-### 10.2. Điều gì phải được kiểm trước khi return?
+### 10.2. What must be validated before returning?
 
-- `name` và metadata liên kết được hiểu đúng.
-- `type` là chữ ký point of call và target có đúng signature.
-- MethodHandle không null.
-- Quyền truy cập hợp lệ.
-- Static arguments được validate, tránh tạo method handles đến hành vi ngoài ý định.
-- Side effects tối thiểu, tránh phụ thuộc call-count của bootstrap.
-- Nếu cache bootstrap results, có lifecycle và classloader considerations phù hợp.
+- `name` and linkage metadata are recognized.
+- `type` matches the call-site signature and target signature.
+- `MethodHandle` is non-null.
+- Access rights are valid.
+- Static arguments are validated so handles to unintended behaviors are never created.
+- Side effects are minimal, avoiding reliance on bootstrap invocation counts.
+- If caching bootstrap results, handle lifecycle and classloader boundaries properly.
 
-### 10.3. Khi nào không cần viết bootstrap thủ công?
+### 10.3. When is writing a manual bootstrap unnecessary?
 
-Đa số Java application code **không cần** tự tạo CallSite. Viết lambda, method reference, chuỗi nối hay dùng standard libraries đã khiến compiler/runtime sử dụng cơ chế cần thiết. Custom bootstrap chỉ cần cho language runtime, bytecode tooling hoặc các hệ thống dynamic dispatch có requirements rõ.
+Most Java application code **never needs** to construct `CallSite`s manually. Writing lambdas, method references, string concatenation, or using standard libraries already prompts the compiler and runtime to use the necessary mechanisms. Custom bootstraps are needed mainly for language runtimes, bytecode tooling, or dynamic-dispatch frameworks with explicit requirements.
 
-## 11. Lambda expression: một ứng dụng thật của invokedynamic
+## 11. Lambda Expressions: A Real Application of invokedynamic
 
-Với Java 8+:
+In Java 8+:
 
 ```java
 Function<String, String> upper =
@@ -404,20 +404,20 @@ Function<String, String> upper =
 String result = upper.apply("abc"); // ABC
 ```
 
-Đây là snippet cần import `java.util.Locale` và `java.util.function.Function`.
+This snippet requires importing `java.util.Locale` and `java.util.function.Function`.
 
-Compiler Java thường biểu diễn lambda bằng một **`invokedynamic`** được link bởi `LambdaMetafactory.metafactory` (hoặc `altMetafactory`). Mục tiêu ở đây là **tạo một object thực thi functional interface**; nó khác với việc gọi `Function.apply` sau đó.
+Java compilers typically compile lambdas into an **`invokedynamic`** linked by `LambdaMetafactory.metafactory` (or `altMetafactory`). Its goal is to **produce an object implementing the functional interface**, which is distinct from invoking `Function.apply` afterward.
 
-Ba giai đoạn quan trọng:
-1. **Linkage:** metafactory chuẩn bị CallSite để tạo function object.
-2. **Capture:** thực thi invokedynamic để tạo/nhận function object, lấy các giá trị captured variables nếu có.
-3. **Invocation:** gọi abstract method của functional interface trên object; code implementation đã chọn được thực thi.
+Three key stages:
+1. **Linkage:** metafactory prepares a `CallSite` that constructs the function object.
+2. **Capture:** executing `invokedynamic` creates/returns the function object, capturing any enclosing variables.
+3. **Invocation:** calling the functional interface's abstract method on that object executes the chosen implementation method.
 
-Không mặc định mỗi lambda expression sẽ sinh một anonymous inner class tĩnh theo bytecode cũ. Runtime có quyền tối ưu hóa hoặc tái sử dụng function objects theo contract; đừng so sánh `==` giữa hai lambdas làm logic nghiệp vụ.
+Do not assume every lambda expression generates a static anonymous inner class as in older bytecode. The runtime is free to optimize or reuse function objects per specification; never rely on `==` identity comparison between two lambdas in business logic.
 
-## 12. String concat: một ứng dụng phổ biến trong Java hiện đại
+## 12. String Concatenation: A Common Application in Modern Java
 
-Ví dụ:
+Example:
 
 ```java
 String name = "Mia";
@@ -425,30 +425,30 @@ int number = 7;
 String text = name + "#" + number; // Mia#7
 ```
 
-Trên **JDK 17 với javac mặc định**, expression nối chuỗi với operands không phải hằng số được compiler biên dịch theo cơ chế `invokedynamic`, thường tham chiếu bootstrap `StringConcatFactory.makeConcatWithConstants`.
+On **JDK 17 with default `javac`**, string concatenation expressions with non-constant operands are compiled using `invokedynamic`, typically referencing the bootstrap `StringConcatFactory.makeConcatWithConstants`.
 
-Điều này cho phép runtime chọn/điều chỉnh chiến lược thực thi phép nối chuỗi thay vì compiler phải luôn phát sinh một chuỗi `new StringBuilder`/`append` cứng nhắc trong bytecode.
+This lets the runtime choose or tune the concatenation strategy rather than forcing the compiler to emit a rigid `new StringBuilder`/`append` sequence in bytecode.
 
-**Giới hạn cần nói rõ:**
-- Đây là một lựa chọn của **javac/JDK** đối với code phù hợp; không cam kết mọi compiler/version luôn phát bytecode y hệt.
-- Câu nối toàn hằng số có thể được compiler **constant-fold** và không tạo `invokedynamic`.
-- Việc compiler dùng StringConcatFactory không làm `+` trở thành lời gọi bảo mật hoặc thay đổi semantics của String concatenation trong Java source.
+**Clarifying limits:**
+- This is a **`javac`/JDK compilation choice** for eligible code; specifications do not promise every compiler/version emits identical bytecode.
+- Purely constant concatenation expressions may be **constant-folded** by the compiler with no `invokedynamic`.
+- Using `StringConcatFactory` does not make `+` a security primitive or alter Java source semantics for string concatenation.
 
-Dùng `javap -c -v` để kiểm chứng **class file thật** đang chạy.
+Use `javap -c -v` to inspect the **actual compiled class file**.
 
-## 13. Ví dụ Java 17+ độc lập: cả ba CallSite, bootstrap thủ công, lambda và concat
+## 13. Standalone Java 17+ Example: All Three CallSites, Manual Bootstrap, Lambda, and Concat
 
-Chương trình **`CallSiteIndyDemo.java`** không cần thư viện ngoài JDK. Nó minh họa:
+The program **`CallSiteIndyDemo.java`** requires no external libraries outside the JDK. It demonstrates:
 
-1. `ConstantCallSite` giữ target `hello`; `setTarget` bị từ chối.
-2. `MutableCallSite` được đổi target `hello → goodbye`, sau đó gọi `syncAll`; `dynamicInvoker` thấy target mới nhưng `getTarget` đã lưu trước vẫn gọi old target.
-3. Thay target bằng MethodHandle `(int)int` bị từ chối khi site cần `(String)String`.
-4. `MutableCallSite(MethodType)` chưa set target sẽ ném `IllegalStateException` khi gọi, sau setTarget chạy đúng.
-5. `VolatileCallSite` target được đổi ở main thread và được một worker nhận thông qua dynamic invoker; test dùng `CountDownLatch` để phối hợp thời gian.
-6. Gọi `manualBootstrap` thủ công tạo `ConstantCallSite` và dùng `dynamicInvoker`. **Đây không phải lệnh invokedynamic**.
-7. Java lambda và string concat thật trong source; `javap -c -v` trên class file xác nhận có `invokedynamic` cùng bootstrap của LambdaMetafactory và StringConcatFactory.
+1. `ConstantCallSite` holding `hello`; `setTarget` is rejected.
+2. `MutableCallSite` switching target `hello → goodbye`, followed by `syncAll`; `dynamicInvoker` sees the new target while a previously saved `getTarget` still calls the old target.
+3. Setting a `(int)int` `MethodHandle` is rejected when the site requires `(String)String`.
+4. `MutableCallSite(MethodType)` with no target yet throws `IllegalStateException` when invoked, then succeeds after `setTarget`.
+5. `VolatileCallSite` target updated on the main thread and read by a worker via `dynamicInvoker`; test uses `CountDownLatch` for timing coordination.
+6. Calling `manualBootstrap` directly to create a `ConstantCallSite` and invoke `dynamicInvoker`. **This is not an `invokedynamic` instruction**.
+7. Real Java lambda and string concatenation in source; `javap -c -v` on the class file confirms `invokedynamic` with `LambdaMetafactory` and `StringConcatFactory` bootstraps.
 
-### 13.1. File `CallSiteIndyDemo.java` đầy đủ
+### 13.1. Complete `CallSiteIndyDemo.java` file
 
 ```java
 import java.lang.invoke.*;
@@ -601,7 +601,7 @@ public final class CallSiteIndyDemo {
 }
 ```
 
-### 13.2. Lệnh biên dịch, chạy và xem bytecode
+### 13.2. Compile, run, and inspect bytecode commands
 
 ```bash
 javac -encoding UTF-8 CallSiteIndyDemo.java
@@ -609,9 +609,9 @@ java CallSiteIndyDemo
 javap -c -v CallSiteIndyDemo
 ```
 
-Các lệnh này **đã được chạy thành công** với JDK 17+. `javap -c -v` in thông tin constant pool, code và `BootstrapMethods`. Output đầy đủ của `javap` rất dài, thay đổi theo compiler; không ghi cứng từng constant-pool index hoặc bytecode offset.
+These commands **ran successfully** on JDK 17+. `javap -c -v` prints constant pool entries, bytecode, and `BootstrapMethods`. Full `javap` output is lengthy and varies by compiler; do not hard-code specific constant-pool indices or bytecode offsets.
 
-### 13.3. Stdout chính xác của `java CallSiteIndyDemo` đã kiểm chứng
+### 13.3. Verified exact stdout of `java CallSiteIndyDemo`
 
 ```text
 constant.value=hello:Ada
@@ -631,52 +631,52 @@ concat.output=Mia#7
 checks=PASS
 ```
 
-Chương trình chạy **exit code 0** và in `checks=PASS`. Đây là dữ liệu test thực tế trên JDK trong môi trường chạy bài, không phải stdout phỏng đoán.
+The program exited with **exit code 0** and printed `checks=PASS`. This is actual test output on the JDK in the lesson environment, not speculative stdout.
 
-### 13.4. Đọc kết quả của `ConstantCallSite`
+### 13.4. Reading `ConstantCallSite` results
 
-`constant.value=hello:Ada` vì target ban đầu trỏ tới `hello(String)`. Khi gọi `constant.setTarget(goodbye)`, API ném `UnsupportedOperationException`, nên in `constant.relinkRejected=true`. Điều này minh họa **liên kết cố định ở level CallSite**, không ngăn method target đọc tham số bất kỳ.
+`constant.value=hello:Ada` because the initial target points to `hello(String)`. Calling `constant.setTarget(goodbye)` throws `UnsupportedOperationException`, printing `constant.relinkRejected=true`. This demonstrates **permanent linkage at the CallSite level**, without preventing the target method from reading arbitrary arguments.
 
-### 13.5. Đọc kết quả của `MutableCallSite`
+### 13.5. Reading `MutableCallSite` results
 
-`mutable.before=hello:Ada` và `mutable.after=goodbye:Ada` cho thấy **cùng dynamic invoker** đã chuyển từ target cũ sang target mới. `mutable.savedOldTarget=hello:Ada` minh họa một `MethodHandle` đã lưu từ `getTarget()` **không tự đổi** theo CallSite.
+`mutable.before=hello:Ada` and `mutable.after=goodbye:Ada` show **the same dynamic invoker** switching from the old target to the new target. `mutable.savedOldTarget=hello:Ada` illustrates that a `MethodHandle` saved from `getTarget()` **does not automatically update** with the CallSite.
 
-`mutable.wrongTypeRejected=true` là kết quả từ việc thử chuyển sang handle kiểu `(int)int`. `mutable.uninitializedThrows=true` chứng minh constructor nhận MethodType ban đầu tạo target ném lỗi nếu chưa khởi tạo.
+`mutable.wrongTypeRejected=true` comes from attempting to switch to an `(int)int` handle. `mutable.uninitializedThrows=true` proves the `MethodType` constructor creates a throwing initial target until initialized.
 
-### 13.6. Đọc kết quả của `VolatileCallSite`
+### 13.6. Reading `VolatileCallSite` results
 
-Worker thread chờ một latch rồi gọi `volatileSite.dynamicInvoker()` sau khi main đã `setTarget(goodbye)`. Kết quả `volatile.otherThreadAfterUpdate=goodbye:Ada`.
+The worker thread waits on a latch and calls `volatileSite.dynamicInvoker()` after `main` calls `setTarget(goodbye)`. Output is `volatile.otherThreadAfterUpdate=goodbye:Ada`.
 
-**Không được khẳng định test này riêng rẽ chứng minh chính xác hiệu ứng volatile:** bài test cũng sử dụng `CountDownLatch` để tạo thứ tự chạy và memory visibility. **Bảo đảm volatile đến từ Javadoc và Java Memory Model**, còn chương trình xác minh API và một tình huống thread coordination hợp lệ.
+**Do not claim this test in isolation proves volatile memory effects:** the test also uses `CountDownLatch` for ordering and memory visibility. **The volatile guarantee comes from the Javadoc and Java Memory Model**, while the program verifies the API and a valid thread-coordination scenario.
 
-### 13.7. Đọc kết quả `bootstrap.manualCallSite`
+### 13.7. Reading `bootstrap.manualCallSite` results
 
-`manualBootstrap(...)` tạo một `ConstantCallSite` rồi Java code gọi `constructed.dynamicInvoker()`, trả `hello:Bao`. Dòng này minh họa bootstrap **trả một CallSite đúng type**. **Đây không phải một instruction JVM `invokedynamic` tự viết**.
+`manualBootstrap(...)` constructs a `ConstantCallSite`, and Java code calls `constructed.dynamicInvoker()`, returning `hello:Bao`. This line illustrates a bootstrap **returning a CallSite of the right type**. **It is not a hand-written JVM `invokedynamic` instruction**.
 
-### 13.8. Tại sao `lambda.output` và `concat.output` xuất hiện?
+### 13.8. Why do `lambda.output` and `concat.output` appear?
 
-Hai tính năng của ngôn ngữ Java được compiler JDK 17 sử dụng để tạo bytecode gọi động. Kết quả:
+Both Java language features are compiled by JDK 17 into dynamic invocation bytecode. Outputs:
 - `lambda.output=ABC`.
 - `concat.output=Mia#7`.
 
-Không suy từ hai kết quả stdout rằng bytecode chắc chắn chứa `invokedynamic`; cần **`javap`** kiểm chứng class file. Việc kiểm tra `javap` dưới đây chính là bằng chứng đó.
+Do not infer from stdout alone that bytecode uses `invokedynamic`; inspect the class file with **`javap`**. The `javap` check below provides that proof.
 
-## 14. Dùng `javap -c -v` để thấy invokedynamic thật
+## 14. Using `javap -c -v` to Observe Real invokedynamic
 
-Sau khi biên dịch:
+After compiling:
 
 ```bash
 javap -c -v CallSiteIndyDemo
 ```
 
-Hãy tìm:
-- Dòng opcode **`invokedynamic`** trong phần `Code`.
-- `InvokeDynamic` entries trong constant pool.
+Look for:
+- Opcode **`invokedynamic`** in the `Code` sections.
+- `InvokeDynamic` entries in the constant pool.
 - `BootstrapMethods` attribute.
-- Một bootstrap method handle tên **`LambdaMetafactory.metafactory`** cho lambda.
-- Một bootstrap method handle tên **`StringConcatFactory.makeConcatWithConstants`** cho phép nối chuỗi.
+- A bootstrap method handle named **`LambdaMetafactory.metafactory`** for the lambda.
+- A bootstrap method handle named **`StringConcatFactory.makeConcatWithConstants`** for string concatenation.
 
-Môi trường kiểm thử đã xác nhận:
+The test environment verified:
 
 ```text
 javap.invokedynamicPresent=true
@@ -684,76 +684,76 @@ javap.lambdaBootstrapPresent=true
 javap.stringConcatBootstrapPresent=true
 ```
 
-Ba dòng này là **tóm tắt boolean do lệnh PowerShell kiểm tra output `javap`**, không phải output gốc của `javap` và không phải phần stdout của chương trình Java. Kết quả dựa trên class file được biên dịch trong môi trường thử nghiệm. Constant-pool indices, tên synthetic methods và số lượng opcode có thể đổi giữa compiler/JDK versions.
+These three lines are a **boolean summary from a PowerShell check over `javap` output**, not raw `javap` output or stdout of the Java program. Results reflect the class file compiled in the test environment. Constant-pool indices, synthetic method names, and opcode counts may vary across compilers and JDK versions.
 
-### 14.1. Vì sao Java demo có MethodHandle mà vẫn phải xem bytecode?
+### 14.1. Why inspect bytecode even though the Java demo uses MethodHandle?
 
-Lời gọi:
+Calling:
 
 ```java
 String x = (String) someHandle.invokeExact("Ada");
 ```
 
-không giống một instruction `invokedynamic` do mình tự viết. `invokeExact` là method *signature-polymorphic* đặc biệt, và bytecode callsite có semantics riêng; **chỉ thao tác với đối tượng `MethodHandle`/`CallSite` ở Java source không tự chèn opcode invokedynamic**.
+is not the same as emitting your own `invokedynamic` instruction. `invokeExact` is a special *signature-polymorphic* method with its own call-site semantics; **merely working with `MethodHandle`/`CallSite` objects in Java source does not emit `invokedynamic` opcodes**.
 
-Trong class demo, bằng chứng `invokedynamic` đến từ những phép xây **lambda** và **string concatenation** mà compiler biến đổi. Phân biệt này giúp không nhầm một mô phỏng runtime linkage với việc đã tạo custom indy bytecode.
+In the demo class, the `invokedynamic` evidence comes from **lambda** and **string concatenation** expressions compiled by `javac`. Keeping this distinction avoids confusing a Java-level runtime-linkage simulation with generating custom `invokedynamic` bytecode.
 
-### 14.2. Vì sao số lượng opcode không là tiêu chí QA?
+### 14.2. Why is opcode count not a QA criterion?
 
-Việc Java source có nhiều phép `String + ...` trong các câu `System.out.println` cũng có thể tạo thêm invokedynamic string concatenation. Đếm opcode/indices không phải một phần cố định của ngôn ngữ Java. QA nên kiểm tra **có sự xuất hiện của instruction và bootstrap phù hợp**, không assert số lượng 38 hay một offset cụ thể qua mọi phiên bản JDK.
+Having several `String + ...` expressions inside `System.out.println` statements in Java source can emit additional `invokedynamic` string-concatenation sites. Exact opcode counts or constant-pool indices are not fixed parts of the Java language. QA should assert **the presence of the instruction and expected bootstraps**, rather than hard-coding counts like 38 or specific offsets across JDK releases.
 
-## 15. Những lỗi loại và lỗi liên kết thường gặp
+## 15. Common Type and Linkage Errors
 
-### 15.1. `WrongMethodTypeException` lúc relink
+### 15.1. `WrongMethodTypeException` on relink
 
-`MutableCallSite` có type cố định, ví dụ `(String)String`. Chuyển target thành `(int)int` ném `WrongMethodTypeException`:
+A `MutableCallSite` has a fixed type, e.g., `(String)String`. Switching its target to `(int)int` throws `WrongMethodTypeException`:
 
 ```java
 try {
     mutable.setTarget(intTarget); // intTarget: (int)int
 } catch (WrongMethodTypeException expected) {
-    // Target không cùng MethodType.
+    // Target does not share the same MethodType.
 }
 ```
 
-Đây là snippet, các biến được tạo trong chương trình chính. Cần dùng MethodHandle có `type()` đúng, hoặc dùng adaptation hợp lệ như `asType` để target mới mang chữ ký site đòi hỏi.
+This is a snippet; the variables are created in the main program. Supply a `MethodHandle` with the exact `type()`, or apply a valid adaptation such as `asType` so the new target matches the site's required signature.
 
-### 15.2. `invokeExact` và expected return type
+### 15.2. `invokeExact` and expected return type
 
-`invokeExact` có cơ chế match descriptor mạnh. Trong Java, biểu thức:
+`invokeExact` enforces strict descriptor matching. In Java, the expression:
 
 ```java
 String result = (String) invoker.invokeExact("Ada");
 ```
 
-mang expected return `String`. Gọi dưới dạng `Object` hoặc không capture return như cùng một chữ ký có thể tạo một descriptor khác và dẫn đến `WrongMethodTypeException`. Không sửa bằng việc truyền `null` hoặc ép cast vô tội vạ.
+carries expected return `String`. Assigning to `Object` or discarding the return value generates a different descriptor and throws `WrongMethodTypeException`. Never fix this by passing `null` or adding reckless casts.
 
 ### 15.3. `NoSuchMethodException` / `IllegalAccessException`
 
-`Lookup.findStatic/findVirtual` đòi tên, type, access quyền hợp lệ. Xem:
+`Lookup.findStatic/findVirtual` requires valid names, types, and access rights. Check:
 - Static vs instance method handle type.
 - Primitive vs wrapper types.
-- Quy tắc `private/protected/package/public`.
-- Java module exports/opens và caller lookup privileges.
-- Khả năng nhìn thấy declaring class từ module/classloader.
+- `private/protected/package/public` rules.
+- Java module `exports`/`opens` and caller lookup privileges.
+- Visibility of the declaring class from the module/classloader.
 
 ### 15.4. `BootstrapMethodError`
 
-Khi JVM không link được một `invokedynamic` vì bootstrap thất bại hoặc trả CallSite sai, lỗi có thể xuất hiện dưới dạng `BootstrapMethodError`. Trong code generator/bytecode tooling, kiểm tra `BootstrapMethods` attribute, constant pool descriptors, static args và bootstrap signature, thay vì chỉ nhìn stack trace ở target.
+When the JVM fails to link an `invokedynamic` because the bootstrap fails or returns an invalid `CallSite`, the error surfaces as `BootstrapMethodError`. In code generators and bytecode tooling, inspect the `BootstrapMethods` attribute, constant-pool descriptors, static arguments, and bootstrap signature rather than looking only at the target stack trace.
 
-### 15.5. `IllegalStateException` với blank CallSite
+### 15.5. `IllegalStateException` with a blank CallSite
 
-`MutableCallSite(MethodType)` hoặc `VolatileCallSite(MethodType)` ban đầu chứa một target ném `IllegalStateException`. Hãy `setTarget` tới handle hợp lệ **trước khi điểm gọi được thực thi**.
+`MutableCallSite(MethodType)` or `VolatileCallSite(MethodType)` initially holds a target throwing `IllegalStateException`. Call `setTarget` with a valid handle **before the call site executes**.
 
-### 15.6. Không lẫn các lỗi với vấn đề classloader
+### 15.6. Do not confuse type errors with classloader issues
 
-Trong hệ thống plugins/dynamic loaders, các class có cùng tên nhưng do hai classloaders khác nhau định nghĩa vẫn là **hai types khác nhau**. Một `MethodType` mang `Class<?>` identity thật, không chỉ chuỗi tên class; lookup/linkage cần đúng loader/module context.
+In plugin systems or dynamic loaders, classes with the same name defined by two different classloaders are **two distinct types**. A `MethodType` holds real `Class<?>` identity, not just class-name strings; lookup and linkage require the matching loader and module context.
 
-## 16. Concurrency: thay target và quan sát giữa threads
+## 16. Concurrency: Switching Targets and Cross-Thread Visibility
 
-### 16.1. MutableCallSite không bảo đảm nhìn thấy cập nhật nếu thiếu synchronization
+### 16.1. MutableCallSite does not guarantee visibility without synchronization
 
-Không đúng:
+Incorrect:
 
 ```java
 // Thread A:
@@ -762,222 +762,222 @@ mutable.setTarget(newTarget);
 // Thread B:
 while (true) {
     mutable.dynamicInvoker().invokeExact(...);
-    // Không có synchronization; không bảo đảm nhanh thấy target mới.
+    // No synchronization; no timely visibility guarantee for new target.
 }
 ```
 
-Đây là **pseudocode phản ví dụ**, không phải chương trình Java biên dịch nguyên xi. Với Java Memory Model, `MutableCallSite` target là ordinary field; thread B có thể tiếp tục dùng cached target. Thực tế có thể nhìn thấy update sớm, nhưng không có guarantee dùng được để xây giao thức dừng/đổi rule.
+This is **counterexample pseudocode**, not compilable verbatim Java. Under the Java Memory Model, `MutableCallSite`'s target is an ordinary field; thread B may keep observing a cached target. It might eventually notice the update in practice, yet there is no guarantee usable for building stop/switch protocols.
 
-### 16.2. Khi cần công bố cập nhật qua MutableCallSite
+### 16.2. When publishing updates via MutableCallSite
 
-Dùng:
+Use:
 
 ```java
 mutable.setTarget(newTarget);
 MutableCallSite.syncAll(new MutableCallSite[]{mutable});
 ```
 
-Phối hợp các writers theo cùng protocol/mutual exclusion; không gọi `syncAll` trong hot loop trên mọi request nếu không có lý do. `syncAll` không hủy old in-flight call, không là transaction nguyên tử qua nhiều sites.
+Coordinate writers with shared protocol/mutual exclusion; avoid calling `syncAll` in hot loops on every request without cause. `syncAll` does not abort in-flight old calls and is not an atomic multi-site transaction.
 
-### 16.3. Khi dùng VolatileCallSite
+### 16.3. When using VolatileCallSite
 
-`VolatileCallSite.setTarget` có hiệu ứng volatile write, `getTarget` tương ứng volatile read. Nếu cập nhật đích thường xuyên hoặc yêu cầu readers kịp nhận target mới, đây là lựa chọn có memory semantics mạnh hơn. Tuy nhiên thay target không đồng bộ mọi side effect của target method bên trong; shared state khác vẫn phải tuân thủ JMM.
+`VolatileCallSite.setTarget` performs a volatile write, and `getTarget` performs a volatile read. When target updates occur frequently or readers must see updates promptly, this gives stronger memory semantics. Still, updating the target does not synchronize internal side effects of target methods; other shared state must still obey the JMM.
 
-### 16.4. Bất biến nhiều CallSites
+### 16.4. Multi-CallSite invariants
 
-Giả sử dispatcher có hai call sites cần thay đồng bộ vì một business rule gồm hai phần. Gọi `setTarget` trên site A rồi B không bảo đảm một reader luôn thấy “cả A mới + B mới”. `MutableCallSite.syncAll` cũng không trở thành multi-object atomic transaction. Nếu invariant yêu cầu cả hai thay đồng thời, thiết kế một immutable dispatch table/snapshot và chuyển atomic reference ở một vị trí, hoặc một khóa/giao thức version phù hợp.
+Suppose a dispatcher has two call sites that must switch together for a two-part business rule. Calling `setTarget` on site A then site B does not guarantee a reader sees "both new A + new B." `MutableCallSite.syncAll` is not a multi-object atomic transaction either. If an invariant requires both to change atomically, use an immutable dispatch table/snapshot swapped via a single atomic reference, or a lock/versioning protocol.
 
-## 17. CallSite giúp gì cho runtime, và không giúp gì?
+## 17. What CallSite Helps Runtimes Do—and What It Does Not
 
-### 17.1. Mục đích đáng dùng
+### 17.1. Worthwhile use cases
 
-- **Ngôn ngữ động trên JVM:** compiler/runtime có thể chọn target theo kiểu runtime và tối ưu hóa dispatch.
-- **Biểu thức lambda/method references:** metafactory liên kết factory của function object.
-- **String concatenation trong Java 9+:** bootstrap chuẩn bị đường nối chuỗi phù hợp với call descriptor.
-- **Framework/code generator có dynamic linkage:** nếu đã có compiler/bytecode tooling và có yêu cầu hiệu năng/thay đổi target rõ.
+- **Dynamic languages on the JVM:** compilers/runtimes select targets by runtime type and optimize dispatch.
+- **Lambda expressions / method references:** metafactories link function-object factories.
+- **String concatenation in Java 9+:** bootstraps prepare concatenation pipelines matching the call descriptor.
+- **Frameworks/code generators needing dynamic linkage:** when compiler/bytecode tooling is already in use and target-switching or performance requirements are clear.
 
-### 17.2. Nó không tự làm
+### 17.2. What it does not do automatically
 
-- Không cho phép bypass security/module checks.
-- Không đảm bảo runtime tự cập nhật target theo từng request nếu code không thiết kế lại target.
-- Không biến một `MethodHandle` có signature sai thành tương thích.
-- Không làm mọi target method thread-safe.
-- Không cung cấp durability/transaction/business rollback khi relink.
-- Không bắt buộc mỗi lần gọi chạy lại bootstrap method.
-- Không bảo đảm luôn nhanh hơn trực tiếp `invokevirtual`/`invokestatic`; JVM có thể tối ưu hóa tùy tình huống.
+- Does not bypass security or module checks.
+- Does not auto-update targets per request unless code explicitly relinks the target.
+- Does not turn an incompatible `MethodHandle` signature into a valid one.
+- Does not make arbitrary target methods thread-safe.
+- Does not provide durability, transactions, or business rollback upon relinking.
+- Does not rerun the bootstrap method on every call.
+- Does not guarantee faster execution than direct `invokevirtual`/`invokestatic`; JVM optimizations vary by situation.
 
-### 17.3. Lựa chọn thay thế cho ứng dụng thường ngày
+### 17.3. Alternatives for everyday applications
 
-Nếu chỉ cần inject một hành vi và chuyển logic đơn giản, **functional interfaces**, strategy objects, ordinary polymorphism hoặc `Map<Key,Handler>` thường dễ hiểu và dễ debug hơn. Không nên đưa `CallSite` vào mọi service chỉ vì nó “động”.
+If you simply need to inject behavior or switch simple logic, **functional interfaces**, strategy objects, ordinary polymorphism, or `Map<Key,Handler>` are usually easier to understand and debug. Do not introduce `CallSite` into every service simply for the sake of being "dynamic."
 
-## 18. Những nhầm lẫn hay gặp
+## 18. Common Misconceptions
 
-| Nhầm lẫn | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “CallSite là MethodHandle.” | CallSite **chứa** target MethodHandle, có type và lifecycle linkage |
-| “invokedynamic gọi bootstrap mỗi lần.” | Bootstrap dùng để link; execution sau dùng CallSite target |
-| “Chỉ tạo new CallSite trong Java là đã phát opcode invokedynamic.” | Free-floating CallSite không tự tạo bytecode instruction |
-| “getTarget và dynamicInvoker luôn là một.” | Saved getTarget có thể giữ target cũ; dynamicInvoker theo current target |
-| “ConstantCallSite target có thể set bằng reflection.” | API không cho đổi, `setTarget` UnsupportedOperationException |
-| “MutableCallSite.setTarget làm các threads thấy ngay.” | Không có volatile guarantee; dùng `syncAll` hoặc sync khác |
-| “MutableCallSite.syncAll hủy mọi old calls.” | Những lời gọi đã bắt đầu trên old target vẫn có thể hoàn tất |
-| “syncAll đổi nhiều sites atomically.” | Không, không phải multi-site transaction |
-| “VolatileCallSite tự thread-safe hóa target method.” | Nó chỉ đồng bộ target reference theo volatile semantics |
-| “Relink được target sang mọi chữ ký.” | Site `type()` không đổi; mismatch dẫn đến WrongMethodTypeException |
-| “Blank MutableCallSite(MethodType) có sẵn method hữu ích.” | Initial target ném IllegalStateException |
-| “invokeExact tự ép mọi kiểu.” | InvokeExact đòi descriptor khớp chính xác |
-| “Lambda là Java 7.” | invokedynamic/CallSite từ Java 7, lambda Java 8 |
-| “StringConcatFactory có từ Java 7.” | String concat factory được đưa vào về sau, được JDK 17 sử dụng |
-| “Có stdout đúng thì đã chứng minh bytecode dùng indy.” | Cần kiểm tra `javap`/class file |
-| “Custom bootstrap luôn chỉ chạy đúng một lần dưới mọi race.” | Resolution có quy tắc cạnh tranh; tránh side effects dựa call count |
-| “Java source có keyword invokedynamic.” | Nó là JVM bytecode instruction, không phải Java statement |
-| “MethodHandles có thể vượt quyền module tùy ý.” | Lookup và module access controls vẫn áp dụng |
-| “Mọi JDK biên dịch concat giống nhau.” | Bytecode strategy có thể thay đổi theo compiler/release |
+| "CallSite is a MethodHandle." | `CallSite` **contains** a target `MethodHandle`, with fixed type and linkage lifecycle |
+| "invokedynamic calls the bootstrap on every invocation." | Bootstrap runs for linkage; subsequent calls use the linked `CallSite` target |
+| "Simply calling `new CallSite` in Java emits an `invokedynamic` opcode." | A free-floating `CallSite` does not emit bytecode instructions |
+| "`getTarget` and `dynamicInvoker` are always identical." | A saved `getTarget` retains the old target; `dynamicInvoker` tracks the current target |
+| "`ConstantCallSite` target can be changed via reflection." | The API forbids changes; `setTarget` throws `UnsupportedOperationException` |
+| "`MutableCallSite.setTarget` makes all threads see it immediately." | No volatile guarantee; use `syncAll` or explicit synchronization |
+| "`MutableCallSite.syncAll` aborts all old calls." | In-flight calls already on the old target can still finish |
+| "`syncAll` updates multiple sites atomically." | No, it is not a multi-site transaction |
+| "`VolatileCallSite` makes the target method thread-safe." | It only synchronizes the target reference with volatile semantics |
+| "Relinking can switch to any signature." | Site `type()` is immutable; mismatches throw `WrongMethodTypeException` |
+| "A blank `MutableCallSite(MethodType)` starts with a useful method." | Initial target throws `IllegalStateException` |
+| "`invokeExact` coerces types automatically." | `invokeExact` demands an exact descriptor match |
+| "Lambdas arrived in Java 7." | `invokedynamic`/`CallSite` arrived in Java 7; lambdas arrived in Java 8 |
+| "`StringConcatFactory` existed in Java 7." | String concat factory was added later and is used by JDK 17 |
+| "Correct stdout proves bytecode uses indy." | Must verify with `javap` / class file inspection |
+| "Custom bootstraps always run strictly once under races." | Resolution permits contention races; avoid side effects counting bootstrap calls |
+| "Java source has an `invokedynamic` keyword." | It is a JVM bytecode instruction, not a Java statement |
+| "`MethodHandles` can bypass module access arbitrarily." | `Lookup` and module access controls still apply |
+| "Every JDK compiles concat identically." | Bytecode strategy may vary by compiler and release |
 
-## 19. Kiểm thử và QA
+## 19. Testing and QA
 
-### 19.1. Test contract của từng CallSite
+### 19.1. Testing the contract of each CallSite
 
-| Test | Kỳ vọng |
+| Test | Expected behavior |
 | --- | --- |
-| ConstantCallSite target String→String | `dynamicInvoker.invokeExact` trả kết quả của target cố định |
-| ConstantCallSite.setTarget | UnsupportedOperationException |
-| MutableCallSite trước relink | Target ban đầu |
-| MutableCallSite sau setTarget + syncAll | Dynamic invoker gọi target mới |
-| Saved handle từ getTarget trước relink | Vẫn gọi method cũ |
-| Thay target khác type | WrongMethodTypeException |
-| MutableCallSite(MethodType) trước setTarget | IllegalStateException khi invoke |
-| MutableCallSite sau setTarget đúng type | Gọi thành công |
-| VolatileCallSite setTarget | Target mới đọc theo volatile semantics |
-| Manual bootstrap | Trả CallSite đúng MethodType |
-| Java lambda | Function object hoạt động đúng |
-| String concat | Java source semantics đúng |
-| `javap -c -v` | Có `invokedynamic`, `BootstrapMethods`, LambdaMetafactory và StringConcatFactory |
-| Bootstrap fail | Lỗi linkage được xử lý theo JVM/JDK contract |
-| Multi-thread target updates | Sử dụng syncAll/volatile hoặc protocol khác |
-| Multi-site rule changes | Không dựa vào atomicity mặc định |
+| `ConstantCallSite` target `String→String` | `dynamicInvoker.invokeExact` returns the fixed target's result |
+| `ConstantCallSite.setTarget` | `UnsupportedOperationException` |
+| `MutableCallSite` before relink | Initial target |
+| `MutableCallSite` after `setTarget` + `syncAll` | Dynamic invoker calls new target |
+| Saved handle from `getTarget` before relink | Still invokes the old method |
+| Setting target with different type | `WrongMethodTypeException` |
+| `MutableCallSite(MethodType)` before `setTarget` | `IllegalStateException` upon invocation |
+| `MutableCallSite` after `setTarget` of matching type | Invokes successfully |
+| `VolatileCallSite` `setTarget` | New target read per volatile semantics |
+| Manual bootstrap | Returns `CallSite` with matching `MethodType` |
+| Java lambda | Function object behaves correctly |
+| String concat | Java source semantics are accurate |
+| `javap -c -v` | Shows `invokedynamic`, `BootstrapMethods`, `LambdaMetafactory`, and `StringConcatFactory` |
+| Bootstrap failure | Linkage error handled per JVM/JDK contract |
+| Multi-thread target updates | Uses `syncAll`/volatile or explicit protocol |
+| Multi-site rule changes | Does not assume default cross-site atomicity |
 
-### 19.2. Dùng JDK tool đúng mục tiêu
+### 19.2. Using the right JDK tools for the job
 
-- `javac -encoding UTF-8 ...` kiểm tra cú pháp/tên class/type.
-- `java ...` kiểm tra hành vi observable của demo.
-- `javap -c -v ...` xem bytecode, constant pool, bootstrap method references.
-- Xem thêm `javap -p` nếu muốn nhìn synthetic implementation methods trong class.
-- Dùng `-Xlog` hoặc JVM diagnostic flags chỉ khi thực sự cần; không dựa vào flags nội bộ/không ổn định của một runtime làm hướng dẫn cốt lõi cho module Java 17+.
+- `javac -encoding UTF-8 ...` checks syntax, class names, and types.
+- `java ...` verifies observable runtime behavior of demos.
+- `javap -c -v ...` inspects bytecode, constant pool, and bootstrap method references.
+- Add `javap -p` if you want to inspect synthetic implementation methods in the class.
+- Use `-Xlog` or JVM diagnostic flags only when genuinely needed; do not rely on internal/unstable flags of one runtime as core guidance for Java 17+.
 
-### 19.3. Không dùng benchmark làm proof về semantics
+### 19.3. Do not use benchmarks as proof of semantics
 
-JIT compilation, inlining, call-site relinking và CPU/cache effects có thể thay đổi hiệu năng mạnh giữa các phiên bản. Một microbenchmark tự viết bằng `System.nanoTime` không chứng minh `ConstantCallSite` luôn nhanh hơn `VolatileCallSite`. Nếu cần đo, dùng công cụ benchmark phù hợp và quan sát workload thật, không chuyển kết quả một máy thành bảo đảm API.
+JIT compilation, inlining, call-site relinking, and CPU/cache effects can shift performance dramatically across versions. A quick `System.nanoTime` microbenchmark does not prove `ConstantCallSite` is always faster than `VolatileCallSite`. When measurement is needed, use proper benchmarking tools on real workloads rather than turning single-machine numbers into API guarantees.
 
-### 19.4. Test đồng thời nên có deadline
+### 19.4. Concurrency tests should have deadlines
 
-Đừng viết `while(!seenUpdate){}` để xác minh visibility. Trong demo, `CountDownLatch` và `Future.get(timeout)` kiểm soát lúc worker chạy và kết thúc; `ExecutorService.shutdownNow` cùng `awaitTermination` dọn threads. Một test mãi không kết thúc làm CI treo và không chứng minh được JMM contract.
+Never write `while(!seenUpdate){}` to test visibility. In the demo, `CountDownLatch` and `Future.get(timeout)` coordinate worker execution and completion; `ExecutorService.shutdownNow` plus `awaitTermination` clean up threads. An unbounded test hangs CI and proves nothing about JMM contracts.
 
 ## 20. FAQ
 
-**1. `CallSite` là gì?**  
-Là object chứa target `MethodHandle` của một điểm gọi động và có method type cố định.
+**1. What is a `CallSite`?**  
+An object holding the target `MethodHandle` of a dynamic call site, with an immutable `MethodType`.
 
-**2. `invokedynamic` là gì?**  
-Là JVM bytecode instruction liên kết hành vi điểm gọi bằng bootstrap method trả `CallSite`.
+**2. What is `invokedynamic`?**  
+A JVM bytecode instruction that links a call site's behavior through a bootstrap method returning a `CallSite`.
 
-**3. Có thể tạo `CallSite` mà không có `invokedynamic` không?**  
-Có. Đó là free-floating CallSite; gọi qua `dynamicInvoker` từ Java.
+**3. Can you create a `CallSite` without `invokedynamic`?**  
+Yes. That is a free-floating `CallSite`, invoked via `dynamicInvoker` from Java.
 
-**4. Mọi lần invokedynamic có gọi bootstrap không?**  
-Không. Bootstrap phục vụ linkage, các lần gọi sau sử dụng site đã được link.
+**4. Does every `invokedynamic` call run the bootstrap?**  
+No. The bootstrap performs linkage; subsequent calls use the already-linked site.
 
-**5. `ConstantCallSite` có đổi target được không?**  
-Không. `setTarget` luôn UnsupportedOperationException.
+**5. Can `ConstantCallSite` change its target?**  
+No. `setTarget` always throws `UnsupportedOperationException`.
 
-**6. `MutableCallSite` có đổi target được không?**  
-Có nếu MethodType khớp; để công bố đáng tin cho threads khác dùng `syncAll`/synchronization phù hợp.
+**6. Can `MutableCallSite` change its target?**  
+Yes, if the `MethodType` matches; to publish reliably to other threads, use `syncAll` or proper synchronization.
 
-**7. `VolatileCallSite` khác gì?**  
-Target có volatile memory semantics, phù hợp khi cần các threads thấy cập nhật trực tiếp.
+**7. How does `VolatileCallSite` differ?**  
+Its target has volatile memory semantics, suitable when threads must observe updates directly.
 
-**8. Vì sao `type()` bất biến?**  
-Vì chữ ký invokedynamic/site được cố định ở linkage; target phải tương thích với method descriptor.
+**8. Why is `type()` immutable?**  
+Because the `invokedynamic`/site signature is fixed at linkage; any target must match that method descriptor.
 
-**9. `dynamicInvoker()` khác `getTarget()` thế nào?**  
-Dynamic invoker chuyển tới target hiện tại; một MethodHandle đã lưu từ getTarget có thể tiếp tục gọi target cũ.
+**9. How does `dynamicInvoker()` differ from `getTarget()`?**  
+`dynamicInvoker` delegates to the current target; a `MethodHandle` previously saved from `getTarget()` continues invoking the old target.
 
-**10. MethodHandle có giống Java reflection không?**  
-Cùng có thể tham chiếu method nhưng API, kiểu gọi, access checks và tối ưu hóa khác nhau; không đồng nhất chúng.
+**10. Is `MethodHandle` the same as Java reflection?**  
+Both can reference methods, yet their APIs, invocation typing, access checks, and optimizations differ; do not treat them as identical.
 
-**11. Có thể dùng `invokeExact` mà không xử lý Throwable không?**  
-Không thể bỏ qua checked Throwable của MethodHandle invocation trong code được compile, trừ khi method khai báo/handling thích hợp.
+**11. Can you call `invokeExact` without handling `Throwable`?**  
+No, compiled code cannot ignore the checked `Throwable` on `MethodHandle` invocations unless the enclosing method declares or handles it appropriately.
 
-**12. Lambda có dùng invokedynamic không?**  
-Compiler Java hiện đại thông thường sử dụng LambdaMetafactory và invokedynamic cho lambda/method reference; xác minh bằng javap.
+**12. Do lambdas use `invokedynamic`?**  
+Modern Java compilers typically use `LambdaMetafactory` and `invokedynamic` for lambdas and method references; verify with `javap`.
 
-**13. String concat có dùng invokedynamic không?**  
-Trong JDK 17 `javac` thường có, thông qua StringConcatFactory; phép nối toàn hằng số có thể bị constant-fold.
+**13. Does string concatenation use `invokedynamic`?**  
+In JDK 17 `javac`, typically yes, via `StringConcatFactory`; constant-only concatenations may be constant-folded.
 
-**14. Bootstrap method có bắt buộc nhận ba parameters đầu không?**  
-Mô hình phổ biến dùng Lookup, String, MethodType cùng static args bổ sung tùy CallSite; JVM bootstrap linkage có quy tắc về signature/adaptation.
+**14. Must a bootstrap method take the first three parameters?**  
+The common pattern takes `Lookup`, `String`, `MethodType`, plus optional static args per `CallSite`; JVM bootstrap linkage defines signature and adaptation rules.
 
-**15. Tại sao `BootstrapMethodError` xuất hiện?**  
-Khi JVM linkage qua bootstrap không thành công theo contract, ví dụ bootstrap ném lỗi hoặc trả kết quả không hợp lệ.
+**15. Why does `BootstrapMethodError` occur?**  
+When JVM bootstrap linkage fails its contract, e.g., the bootstrap throws an error or returns an invalid result.
 
-**16. `syncAll` có làm update atomically qua nhiều CallSites không?**  
-Không. Nó phục vụ công bố target values chứ không là transaction đa site.
+**16. Does `syncAll` update multiple `CallSite`s atomically?**  
+No. It publishes target values rather than providing a multi-site transaction.
 
-**17. Có nên dùng CallSite cho ứng dụng CRUD thông thường không?**  
-Thường không cần. Dùng methods, interfaces và ordinary dispatch trước, chỉ chọn dynamic linkage nếu có nhu cầu rõ.
+**17. Should `CallSite` be used in ordinary CRUD applications?**  
+Usually no. Use ordinary methods, interfaces, and standard dispatch first; pick dynamic linkage only when there is a clear requirement.
 
-**18. Các API này có lỗi thời trong Java 17+ không?**  
-Không. `java.lang.invoke`, CallSite và invokedynamic vẫn là hạ tầng quan trọng của JVM hiện đại.
+**18. Are these APIs deprecated in Java 17+?**  
+No. `java.lang.invoke`, `CallSite`, and `invokedynamic` remain foundational infrastructure of the modern JVM.
 
-## 21. Checklist thiết kế và code review
+## 21. Design and Code Review Checklist
 
-- [ ] Đã phân biệt `MethodHandle`, `MethodType`, `CallSite` và `invokedynamic`.
-- [ ] CallSite target có signature chính xác với site `type()`.
-- [ ] `Lookup` được tạo ở đúng context và không vi phạm access controls.
-- [ ] Nếu target không đổi, xem `ConstantCallSite`.
-- [ ] Nếu target đổi hiếm và có sync control, xem `MutableCallSite` và `syncAll`.
-- [ ] Nếu cần volatile visibility, xem `VolatileCallSite`.
-- [ ] Không giả định `MutableCallSite.setTarget` tự khiến mọi thread thấy cập nhật.
-- [ ] Không dùng `syncAll` như atomic transaction đa site.
-- [ ] Không tưởng in-flight calls tự dừng khi thay target.
-- [ ] Không lưu `getTarget()` rồi mong handle cũ đổi theo site.
-- [ ] Nếu dùng `invokeExact`, xác minh kiểu argument và return của call site Java.
-- [ ] Với `MutableCallSite(MethodType)`, set target trước khi invoke.
-- [ ] Validate bootstrap name/type/static args và kiểm tra null.
-- [ ] Không dựa vào số lần bootstrap chạy cho external side effects.
-- [ ] Không đưa `Lookup` có quyền quá rộng cho code không tin cậy.
-- [ ] Phân biệt manual bootstrap invocation và JVM dynamic linkage.
-- [ ] Nếu claim Java bytecode chứa indy, có `javap -c -v` evidence.
-- [ ] Không assert constant pool indexes hoặc số lượng invokedynamic cố định giữa compilers.
-- [ ] Kiểm tra runtime/driver không liên quan; demo dùng JDK 17+ thuần.
-- [ ] Tests có deadlines, không busy-spin không kiểm soát.
-- [ ] Đối với performance, đo thực tế thay vì suy từ tên class.
-- [ ] Chỉ dùng kiến thức/API còn hiệu lực cho Java 17+.
+- [ ] Distinguished `MethodHandle`, `MethodType`, `CallSite`, and `invokedynamic`.
+- [ ] `CallSite` target matches the site's exact `type()`.
+- [ ] `Lookup` is created in the proper context and respects access controls.
+- [ ] If target never changes, considered `ConstantCallSite`.
+- [ ] If target changes infrequently with synchronized control, considered `MutableCallSite` and `syncAll`.
+- [ ] If volatile visibility is required, considered `VolatileCallSite`.
+- [ ] Not assuming `MutableCallSite.setTarget` automatically propagates updates to all threads.
+- [ ] Not treating `syncAll` as a multi-site atomic transaction.
+- [ ] Not assuming in-flight calls abort when switching targets.
+- [ ] Not saving `getTarget()` expecting the old handle to track subsequent site updates.
+- [ ] When using `invokeExact`, verified Java call-site argument and return types.
+- [ ] With `MutableCallSite(MethodType)`, set target before invoking.
+- [ ] Validated bootstrap `name`/`type`/static args and checked for `null`.
+- [ ] Not relying on bootstrap call counts for external side effects.
+- [ ] Never handing an overly broad `Lookup` to untrusted code.
+- [ ] Distinguished manual bootstrap calls from JVM dynamic linkage.
+- [ ] If claiming Java bytecode contains `invokedynamic`, backed it with `javap -c -v` evidence.
+- [ ] Not asserting fixed constant-pool indices or `invokedynamic` counts across compilers.
+- [ ] Checked for unrelated dependencies; demo uses pure JDK 17+.
+- [ ] Tests have deadlines and avoid unbounded busy-spinning.
+- [ ] For performance, measured directly instead of guessing from class names.
+- [ ] Used only knowledge and APIs valid for Java 17+.
 
-## 22. Tổng kết và tài liệu chính thức Java 17
+## 22. Summary and Official Java 17 Documentation
 
-**Tóm tắt một câu:** `invokedynamic` là instruction cho phép JVM liên kết động một điểm gọi qua **bootstrap method**, kết quả là **`CallSite` giữ target `MethodHandle`** có chữ ký cố định.
+**One-sentence summary:** `invokedynamic` is the instruction enabling the JVM to dynamically link a call site via a **bootstrap method**, producing a **`CallSite` holding a target `MethodHandle`** of fixed signature.
 
-Những điểm thực hành:
-- `ConstantCallSite`: target cố định, không thể relink.
-- `MutableCallSite`: target đổi được; `syncAll` giúp công bố tới readers khác theo contract.
-- `VolatileCallSite`: target đổi được với volatile semantics.
-- `getTarget` là snapshot handle; `dynamicInvoker` chuyển tiếp theo target hiện tại.
-- Java 17 `javac` dùng invokedynamic cho lambda/method reference và nhiều biểu thức nối chuỗi.
-- Người học có thể tự tạo CallSite để hiểu API, nhưng **chưa đồng nghĩa phát sinh một custom invokedynamic instruction**.
-- Type checks, access control, thread visibility và lifecycle vẫn quan trọng khi xây runtime có dynamic dispatch.
+Practical points:
+- `ConstantCallSite`: fixed target, cannot be relinked.
+- `MutableCallSite`: relinkable target; `syncAll` publishes updates to other readers per contract.
+- `VolatileCallSite`: relinkable target with volatile semantics.
+- `getTarget` returns a snapshot handle; `dynamicInvoker` delegates to the current target.
+- Java 17 `javac` uses `invokedynamic` for lambdas/method references and many string-concatenation expressions.
+- Developers can instantiate `CallSite`s manually to explore the API, though **doing so does not emit a custom `invokedynamic` instruction**.
+- Type checks, access control, thread visibility, and lifecycle remain critical when building dynamic-dispatch runtimes.
 
-### Tài liệu chính thức
+### Official documentation
 
-- [Oracle Java SE 17 — `CallSite`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/CallSite.html): khái niệm, target, dynamic invoker, abstract contract.
-- [`ConstantCallSite`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/ConstantCallSite.html): immutable target và UnsupportedOperationException.
-- [`MutableCallSite`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MutableCallSite.html): relink, ordinary field memory semantics, `syncAll`.
+- [Oracle Java SE 17 — `CallSite`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/CallSite.html): concept, target, dynamic invoker, abstract contract.
+- [`ConstantCallSite`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/ConstantCallSite.html): immutable target and `UnsupportedOperationException`.
+- [`MutableCallSite`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MutableCallSite.html): relinking, ordinary-field memory semantics, `syncAll`.
 - [`VolatileCallSite`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/VolatileCallSite.html): volatile target reads/writes.
-- [`MethodHandle`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invoke`/`invokeExact` và signature-polymorphic behavior.
+- [`MethodHandle`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invoke`/`invokeExact` and signature-polymorphic behavior.
 - [`MethodType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodType.html): method descriptors.
-- [`MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): quyền truy cập và factory các handles.
-- [`LambdaMetafactory`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/LambdaMetafactory.html): bootstrap lambda và method references.
-- [`StringConcatFactory`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/StringConcatFactory.html): bootstrap phép nối chuỗi.
-- [Oracle Java SE 17 — JVM Support for Non-Java Languages](https://docs.oracle.com/en/java/javase/17/vm/support-non-java-languages.html): giải thích invokedynamic, bootstrap linking và CallSite.
-- [JVMS Java SE 17 `5.4.3.6 — Dynamically-Computed Call Site](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html#jvms-5.4.3.6): resolution và linkage rules.
-- [JVMS Java SE 17 `6.5 — invokedynamic](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html#jvms-6.5.invokedynamic): instruction semantics.
+- [`MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): access privileges and handle factories.
+- [`LambdaMetafactory`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/LambdaMetafactory.html): bootstrap for lambdas and method references.
+- [`StringConcatFactory`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/StringConcatFactory.html): bootstrap for string concatenation.
+- [Oracle Java SE 17 — JVM Support for Non-Java Languages](https://docs.oracle.com/en/java/javase/17/vm/support-non-java-languages.html): explanation of `invokedynamic`, bootstrap linking, and `CallSite`.
+- [JVMS Java SE 17 §5.4.3.6 — Dynamically-Computed Call Site](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-5.html#jvms-5.4.3.6): resolution and linkage rules.
+- [JVMS Java SE 17 §6.5 — invokedynamic](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html#jvms-6.5.invokedynamic): instruction semantics.

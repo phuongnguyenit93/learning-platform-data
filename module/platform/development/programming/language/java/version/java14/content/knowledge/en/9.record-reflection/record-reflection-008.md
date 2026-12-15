@@ -1,45 +1,45 @@
-# Quyền truy cập khi `record` nằm trong mô-đun (JPMS và Reflection)
+# Access Control When a `record` Resides in a Module (JPMS and Reflection)
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Khi dùng `record` trong Java hiện đại, việc một lớp có modifier `public` **không tự động** đồng nghĩa mọi mô-đun khác đều có quyền dùng hoặc gọi các thành phần của nó bằng reflection. Java Platform Module System (JPMS) có thêm ranh giới **package/module** bên cạnh các modifier `public`, `private`, `protected` và package-private.
+When using `record` in modern Java, having a `public` modifier on a class **does not automatically** mean every other module has permission to use or invoke its members via reflection. The Java Platform Module System (JPMS) adds **package/module** boundaries alongside the `public`, `private`, `protected`, and package-private modifiers.
 
-Một record thường có:
+A record typically has:
 
-- Tên kiểu, header và các **record component**, ví dụ `record Employee(String name, int level)`.
-- Constructor chuẩn (*canonical constructor*) để khởi tạo toàn bộ thành phần.
-- Accessor public tương ứng với từng component, ví dụ `name()`, `level()`.
-- Các trường lưu component là `private final` và những phương thức `equals`, `hashCode`, `toString` được sinh theo ngữ nghĩa record nếu không override.
+- Type name, header, and **record components**, e.g. `record Employee(String name, int level)`.
+- A *canonical constructor* to initialize all components.
+- Public accessors corresponding to each component, e.g. `name()`, `level()`.
+- Component backing fields that are `private final` and `equals`, `hashCode`, `toString` methods generated per record semantics unless overridden.
 
-Tuy nhiên, khi record nằm trong **named module**, quyền truy cập của mã ở mô-đun khác còn phụ thuộc vào `module-info.java`:
+However, when a record resides in a **named module**, access permissions for code in another module also depend on `module-info.java`:
 
-- **`requires`:** mô-đun dùng cần đọc mô-đun chứa record.
-- **`exports`:** công bố package cho việc dùng kiểu `public` và các thành phần `public` theo ngữ nghĩa Java thông thường, kể cả reflection công khai.
-- **`opens`:** cho phép **deep reflection** đến package được mở, chẳng hạn yêu cầu bỏ qua kiểm tra Java access bằng `setAccessible(true)`.
-- **Không `exports` / không `opens`:** package được đóng với mô-đun khác, dù một lớp bên trong được khai báo `public`.
+- **`requires`:** the consuming module must read the module containing the record.
+- **`exports`:** exposes a package for using `public` types and `public` members under normal Java semantics, including public reflection.
+- **`opens`:** permits **deep reflection** into the opened package, such as requesting to bypass Java access checks via `setAccessible(true)`.
+- **Neither `exports` nor `opens`:** the package is encapsulated against other modules, even if a class inside is declared `public`.
 
-Record lần đầu xuất hiện dạng preview ở Java 14, nhưng **đã chính thức từ Java 16**. Reflection API `Class.isRecord()`, `Class.getRecordComponents()` và `java.lang.reflect.RecordComponent` được sử dụng ổn định trên JDK 17/21+. Bài sử dụng cú pháp chuẩn hiện hành, không cần `--enable-preview` hay giải pháp phụ thuộc preview cũ.
+Records first appeared in preview in Java 14, yet **have been official since Java 16**. The reflection APIs `Class.isRecord()`, `Class.getRecordComponents()`, and `java.lang.reflect.RecordComponent` are used stably on JDK 17/21+. This lesson uses current standard syntax, without `--enable-preview` or workarounds tied to old preview releases.
 
-## 2. Đừng nhầm bốn lớp quyền truy cập
+## 2. Do Not Confuse the Four Access Layers
 
-| Cơ chế | Quyết định điều gì? | Ví dụ |
+| Mechanism | What does it govern? | Example |
 | --- | --- | --- |
-| `public record` | Kiểu record có accessibility `public` ở cấp Java | `public record Employee(...) {}` |
-| `requires module.name;` | Mô-đun người dùng đọc mô-đun được yêu cầu | `requires com.acme.records;` |
-| `exports package.name;` | Cho phép mô-đun khác sử dụng các kiểu/thành phần `public` trong package | `exports com.acme.records.api;` |
-| `opens package.name to module.name;` | Cho phép mô-đun được nêu làm **deep reflection** vào package tại runtime | `opens com.acme.records.internal to com.acme.records.consumer;` |
+| `public record` | The record type has `public` accessibility at the Java language level | `public record Employee(...) {}` |
+| `requires module.name;` | The consuming module reads the required module | `requires com.acme.records;` |
+| `exports package.name;` | Allows other modules to use `public` types/members in the package | `exports com.acme.records.api;` |
+| `opens package.name to module.name;` | Allows the named module to perform **deep reflection** into the package at runtime | `opens com.acme.records.internal to com.acme.records.consumer;` |
 
-Có hai sự phân biệt quan trọng:
+There are two critical distinctions:
 
-**Thứ nhất, `public` vẫn phải đi cùng ranh giới package.** Một `public record` trong package **không được export** sẽ không thể được mã ở mô-đun khác `import` và dùng trực tiếp, dù mô-đun kia có `requires`. Mô-đun đọc được mô-đun nguồn không có nghĩa là mọi package của nguồn đã được công bố.
+**First, `public` still goes hand in hand with package boundaries.** A `public record` in a package that is **not exported** cannot be `import`-ed and used directly by code in another module, even if that other module has `requires`. Reading a source module does not mean all packages of that source module are exposed.
 
-**Thứ hai, `exports` khác `opens`.** `exports` chủ yếu cho **API công khai, truy cập tại biên dịch và runtime**; `opens` dành cho **reflection tại runtime**, kể cả khi reflection muốn truy cập thành phần không public bằng `setAccessible(true)`. `opens` một package **không** tự làm cho các kiểu trong package được phép `import` từ mô-đun khác. Có thể cấu hình cả hai khi cần, nhưng không nên mở nội bộ nếu không có lý do.
+**Second, `exports` differs from `opens`.** `exports` is mainly for **public APIs, compile-time and runtime access**; `opens` is for **runtime reflection**, including when reflection wants to access non-public members via `setAccessible(true)`. Opening (`opens`) a package **does not** allow types in that package to be `import`-ed from another module. Both can be configured when necessary, though internals should not be opened without reason.
 
-Lệnh `setAccessible(true)` **không phải chìa khóa vượt mọi ranh giới mô-đun**. Trong named module, JVM có thể từ chối yêu cầu khi package chưa được mở phù hợp, thường với `InaccessibleObjectException`.
+Calling `setAccessible(true)` **is not a master key bypassing all module boundaries**. Inside a named module, the JVM can reject the request when the package has not been appropriately opened, typically with `InaccessibleObjectException`.
 
-## 3. Reflection nhìn thấy những gì của record?
+## 3. What Does Reflection See of a Record?
 
-Các API tiêu biểu:
+Typical APIs:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -56,26 +56,26 @@ if (isRecord) {
 }
 ```
 
-Đây là **đoạn minh họa đặt trong một phương thức**, với `SomeRecord` là record mà mã gọi có thể tham chiếu hợp lệ. Các API:
+This is an **illustrative snippet placed inside a method**, where `SomeRecord` is a record the calling code can validly reference. The APIs:
 
-- `Class.isRecord()` trả `true` nếu `Class<?>` mô tả một record.
-- `Class.getRecordComponents()` trả **mảng `RecordComponent[]` theo thứ tự thành phần khai báo**; với lớp không phải record, kết quả là `null` (nên kiểm tra `isRecord()` trước).
-- `RecordComponent.getName()` lấy tên thành phần, `getType()` lấy kiểu thô, `getGenericType()` trả thông tin kiểu tổng quát (nếu có).
-- `RecordComponent.getAccessor()` lấy đối tượng `Method` tương ứng với accessor, ví dụ phương thức `name()` của `record Employee(String name, int level)`.
-- `Class.getDeclaredConstructor(...)` tìm constructor theo kiểu tham số; `Constructor.newInstance(...)` gọi constructor bằng reflection.
+- `Class.isRecord()` returns `true` if `Class<?>` describes a record.
+- `Class.getRecordComponents()` returns a **`RecordComponent[]` array in declared component order**; for non-record classes, the result is `null` (check `isRecord()` first).
+- `RecordComponent.getName()` gets the component name, `getType()` gets the raw type, and `getGenericType()` returns generic type info (if any).
+- `RecordComponent.getAccessor()` gets the `Method` object corresponding to the accessor, e.g., method `name()` of `record Employee(String name, int level)`.
+- `Class.getDeclaredConstructor(...)` finds a constructor by parameter types; `Constructor.newInstance(...)` invokes the constructor reflectively.
 
-**Đọc được metadata không đồng nghĩa có quyền gọi phương thức hoặc tạo đối tượng.** Việc sở hữu một đối tượng `Class<?>` hoặc `Method` chưa bỏ qua kiểm tra quyền truy cập. Với JPMS, bước gọi `Method.invoke(...)` / `Constructor.newInstance(...)` hoặc cố `setAccessible(true)` vẫn chịu quy tắc của module và package.
+**Being able to read metadata does not mean having permission to call methods or instantiate objects.** Possessing a `Class<?>` or `Method` object does not bypass access checks. Under JPMS, calling `Method.invoke(...)` / `Constructor.newInstance(...)` or attempting `setAccessible(true)` remains governed by module and package rules.
 
-Điểm này đặc biệt quan trọng khi một framework phát hiện record bằng `isRecord()` rồi muốn tạo record qua canonical constructor. Framework cần có quyền thích hợp đối với package chứa record; việc phát hiện một record không tự cấp quyền thực thi mọi thao tác lên nó.
+This point is especially important when a framework detects a record with `isRecord()` and then wants to instantiate it via the canonical constructor. The framework must have appropriate access to the package containing the record; discovering a record does not automatically grant permission to execute every operation on it.
 
-## 4. Ví dụ hoàn chỉnh: ba package, hai mô-đun
+## 4. Complete Example: Three Packages, Two Modules
 
-Để thấy khác biệt giữa `exports`, `opens` và package đóng, dùng dự án nhỏ có **hai named module**:
+To observe the difference between `exports`, `opens`, and a closed package, use a small project with **two named modules**:
 
-- `com.acme.records` chứa ba record trong ba package: API công khai, nội bộ mở cho reflection và package đóng.
-- `com.acme.records.consumer` là mô-đun dùng record công khai, đồng thời thực hiện reflection thử nghiệm.
+- `com.acme.records` contains three records across three packages: public API, internal opened for reflection, and a closed package.
+- `com.acme.records.consumer` is the module consuming the public record while also running reflective experiments.
 
-### 4.1 Cấu trúc tệp
+### 4.1 File Structure
 
 ```text
 src/
@@ -90,9 +90,9 @@ src/
     └── com/acme/records/consumer/Main.java
 ```
 
-Tên module và tên package ở ví dụ là tên minh họa. Cách tổ chức thư mục `src/<module-name>/...` được `javac --module-source-path` sử dụng.
+The module and package names in this example are illustrative. The `src/<module-name>/...` directory layout is used by `javac --module-source-path`.
 
-### 4.2 Module cung cấp record
+### 4.2 Module Providing the Records
 
 **`src/com.acme.records/module-info.java`**
 
@@ -103,11 +103,11 @@ module com.acme.records {
 }
 ```
 
-Ba package có chính sách khác nhau:
+The three packages have different policies:
 
-1. `com.acme.records.api` **export** cho mọi mô-đun đọc `com.acme.records`.
-2. `com.acme.records.internal` **open** cho riêng `com.acme.records.consumer` để mô-đun đó có thể làm deep reflection, nhưng không export.
-3. `com.acme.records.secret` không xuất hiện trong `exports` hoặc `opens`, nên vẫn là package đóng với consumer.
+1. `com.acme.records.api` is **exported** to every module that reads `com.acme.records`.
+2. `com.acme.records.internal` is **opened** specifically to `com.acme.records.consumer` so that module can perform deep reflection, without being exported.
+3. `com.acme.records.secret` appears in neither `exports` nor `opens`, so it remains a closed package to the consumer.
 
 **`src/com.acme.records/com/acme/records/api/Employee.java`**
 
@@ -133,9 +133,9 @@ package com.acme.records.secret;
 public record SecretKey(String code) {}
 ```
 
-Cả ba record đều được khai báo `public`, đều có accessor và canonical constructor. **Chính module-info quyết định phạm vi mà mô-đun consumer có thể dùng chúng.** Trong ví dụ, record không khai báo thêm validation để việc thử quyền truy cập không bị lẫn với logic nghiệp vụ.
+All three records are declared `public`, and all have accessors and canonical constructors. **It is `module-info` that governs the scope within which the consumer module can use them.** In this example, the records declare no extra validation so access-permission checks are not mixed up with business logic.
 
-### 4.3 Module sử dụng record
+### 4.3 Module Consuming the Records
 
 **`src/com.acme.records.consumer/module-info.java`**
 
@@ -145,7 +145,7 @@ module com.acme.records.consumer {
 }
 ```
 
-`requires` cho consumer đọc mô-đun cung cấp. Nó không tự export các package `internal` và `secret`.
+`requires` allows the consumer to read the provider module. It does not automatically export the `internal` and `secret` packages.
 
 **`src/com.acme.records.consumer/com/acme/records/consumer/Main.java`**
 
@@ -196,17 +196,17 @@ public class Main {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- Có thể `import com.acme.records.api.Employee` và gọi `employee.name()` vì package `api` được `exports` và consumer có `requires`.
-- `Employee.class.getRecordComponents()` nhận metadata; `getAccessor().invoke(employee)` gọi các accessor `public` thành công theo quyền truy cập công khai của package đã export.
-- `Class.forName("com.acme.records.internal.InternalKey")` tìm lớp khi mô-đun đã được phân giải và lớp khả dụng cho class loader. Ta có thể kiểm tra `isRecord()` và metadata. Package `internal` không export, nhưng đã `opens ... to com.acme.records.consumer` nên `setAccessible(true)` cho canonical constructor và accessor được phép, rồi `newInstance`/`invoke` thành công.
-- `Class.forName("com.acme.records.secret.SecretKey")` vẫn có thể lấy đối tượng `Class<?>` trong bố cục chạy minh họa. Việc đọc metadata `code` **không cấp quyền deep reflection**. `setAccessible(true)` đối với constructor của `SecretKey` bị từ chối vì package `secret` không export hoặc open cho consumer.
-- Bắt `InaccessibleObjectException` cho thấy **thiếu quyền ở ranh giới module**; không nên coi đây là lỗi constructor do record hay vì tham số `"INT-7"`.
+- You can `import com.acme.records.api.Employee` and call `employee.name()` because package `api` is `exports`-ed and the consumer has `requires`.
+- `Employee.class.getRecordComponents()` retrieves metadata; `getAccessor().invoke(employee)` invokes the `public` accessors successfully under the public access of the exported package.
+- `Class.forName("com.acme.records.internal.InternalKey")` finds the class once the module is resolved and the class is visible to the class loader. We can inspect `isRecord()` and metadata. Package `internal` is not exported, yet has `opens ... to com.acme.records.consumer`, so `setAccessible(true)` on the canonical constructor and accessor is permitted, and `newInstance`/`invoke` succeed.
+- `Class.forName("com.acme.records.secret.SecretKey")` can still obtain the `Class<?>` object in this illustrative runtime layout. Reading metadata `code` **does not grant deep reflection permission**. `setAccessible(true)` on `SecretKey`'s constructor is denied because package `secret` is neither exported nor opened to the consumer.
+- Catching `InaccessibleObjectException` indicates **missing permission at the module boundary**; do not mistake this for a record constructor bug or an issue with argument `"INT-7"`.
 
-### 4.4 Biên dịch và chạy
+### 4.4 Compile and Run
 
-Đặt terminal tại thư mục chứa `src`. Dùng JDK 17 trở lên. Lệnh dưới đây liệt kê rõ các tệp, nên không phụ thuộc trình shell có hỗ trợ glob mở rộng hay không:
+Open a terminal in the directory containing `src`. Use JDK 17 or later. The command below lists files explicitly so it does not depend on whether the shell supports extended globbing:
 
 ```bash
 javac --release 17 -encoding UTF-8 --module-source-path src -d mods \
@@ -221,9 +221,9 @@ java --module-path mods \
   -m com.acme.records.consumer/com.acme.records.consumer.Main
 ```
 
-Lệnh nhiều dòng dùng dấu `\` để nối dòng theo shell Bash; trên PowerShell/Windows có thể viết mỗi lệnh thành **một dòng** và giữ nguyên các đường dẫn tương ứng. Cú pháp Java `--module-source-path`, `--module-path` và `-m` là chung cho các nền tảng.
+The multi-line command uses `\` for line continuation in Bash; on PowerShell/Windows you can write each command on **a single line** while keeping the corresponding paths. Java's `--module-source-path`, `--module-path`, and `-m` syntax is identical across platforms.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 exported.name=Lan
@@ -238,13 +238,13 @@ closed.component=code
 closed.deepReflection=denied
 ```
 
-Ví dụ đã kiểm thử với trình biên dịch ở chế độ `--release 17`: cả hai module biên dịch thành công, chương trình chạy được và sinh ra đúng 10 dòng trên.
+The example has been verified with the compiler in `--release 17` mode: both modules compile cleanly, the program runs, and it produces the exact 10 lines above.
 
-## 5. So sánh hai thao tác: xem metadata và sử dụng thành phần
+## 5. Comparing Two Operations: Inspecting Metadata vs. Using Components
 
-Một hệ thống quét kiểu có thể làm hai việc rất khác nhau:
+A type-scanning system can do two very different things:
 
-**Chỉ mô tả cấu trúc record:**
+**Only describing record structure:**
 
 ```java
 Class<?> type =
@@ -258,64 +258,64 @@ if (type.isRecord()) {
 }
 ```
 
-Đây là đoạn nằm trong một phương thức, giả định module đã được phân giải và `Class.forName` nạp được lớp. Trong ví dụ, nó có thể in `code: String` dù package `secret` chưa mở. Khả năng truy vấn metadata **không phải** bảo đảm quyền truy cập phương thức hoặc constructor.
+This snippet is inside a method, assuming the module has been resolved and `Class.forName` loads the class. In the example, it can print `code: String` even though package `secret` is not opened. Being able to query metadata **does not** guarantee permission to access methods or constructors.
 
-**Khởi tạo đối tượng bằng reflection:**
+**Instantiating an object via reflection:**
 
 ```java
 Class<?> type =
         Class.forName("com.acme.records.internal.InternalKey");
 var ctor = type.getDeclaredConstructor(String.class);
-ctor.setAccessible(true); // Được phép vì package đã opens cho module này.
+ctor.setAccessible(true); // Permitted because package is opened to this module.
 Object obj = ctor.newInstance("ABC");
 ```
 
-Cùng thao tác `setAccessible(true)` trên constructor của `SecretKey` trong package đóng sẽ bị từ chối trong ví dụ. Đặc biệt, **đừng bắt mọi lỗi `InaccessibleObjectException` rồi lặng lẽ bỏ qua**: cần xác định cấu hình module, package, đối tượng cần truy cập và nơi thực hiện reflection.
+The same `setAccessible(true)` operation on `SecretKey`'s constructor in the closed package is rejected in the example. In particular, **never catch all `InaccessibleObjectException` errors and silently ignore them**: determine the module configuration, package, target object, and where reflection is performed.
 
-### Các trường hợp cần phân biệt
+### Cases to Distinguish
 
-| Thao tác | Package chỉ `exports` | Package chỉ `opens` cho caller | Package không `exports` và không `opens` |
+| Operation | Package only `exports` | Package only `opens` to caller | Package neither `exports` nor `opens` |
 | --- | --- | --- | --- |
-| Import và dùng `public record` ở compile time | Có, nếu module đọc được | Không | Không |
-| Gọi public constructor/accessor bằng API Java thông thường | Có | Không thể viết tham chiếu trực tiếp từ module khác | Không |
-| Reflection vào public member với kiểm tra truy cập bình thường | Có, với public class/member | Không nên giả định; dùng cơ chế deep reflection nếu cần | Không |
-| `setAccessible(true)` cho private member hay constructor của non-exported public type | Không chỉ nhờ `exports` | Có thể được phép cho caller đã được mở đúng package | Bị từ chối theo strong encapsulation |
-| Đọc metadata record khi đã có `Class<?>` | Có thể | Có thể | Có thể, nhưng không cấp quyền sử dụng |
+| Import and use `public record` at compile time | Yes, if module reads it | No | No |
+| Call public constructor/accessor via normal Java API | Yes | Cannot write direct reference from another module | No |
+| Reflect on public members with normal access checks | Yes, for public classes/members | Do not assume; use deep reflection if needed | No |
+| `setAccessible(true)` on private members or constructor of non-exported public type | Not via `exports` alone | May be permitted for a caller granted `opens` on that package | Denied under strong encapsulation |
+| Read record metadata once `Class<?>` is obtained | Possible | Possible | Possible, yet grants no usage rights |
 
-Trong bảng, "có thể" về metadata nghĩa là **sau khi đã lấy được đối tượng Class**. Việc tìm/khởi tạo lớp còn phụ thuộc module resolution, class loader, lớp tồn tại hay không và các điều kiện runtime khác.
+In the table, "possible" for metadata means **after the `Class` object has already been obtained**. Finding/loading the class still depends on module resolution, class loader, whether the class exists, and other runtime conditions.
 
-## 6. Record component có `private final`: `opens` không làm nó mutable
+## 6. Record Components Are `private final`: `opens` Does Not Make Them Mutable
 
-Đối với:
+For:
 
 ```java
 public record Employee(String name, int level) {}
 ```
 
-Java sinh các trường lưu trữ component `private final` (tương ứng với `name` và `level`) và các accessor public `name()`, `level()`. Nếu một module có quyền deep reflection thích hợp, reflection có thể **đọc** các trường private khi các kiểm tra access được cho phép. Tuy nhiên, **final field của record là non-modifiable final field** theo API reflection: `setAccessible(true)` không trao quyền ghi lại component đã được khởi tạo.
+Java generates `private final` component backing fields (corresponding to `name` and `level`) and public accessors `name()`, `level()`. If a module has appropriate deep reflection permissions, reflection can **read** private fields when access checks pass. However, **record final fields are non-modifiable final fields** under the reflection API: `setAccessible(true)` does not grant permission to overwrite an initialized component.
 
-Ví dụ sau chỉ **minh họa ý định không hợp lệ** chứ không phải chương trình nên chạy:
+The example below only **illustrates an invalid intent**, not code that should be run:
 
 ```java
-// Không dùng reflection để cập nhật component của record.
+// Do not use reflection to mutate record components.
 var field = Employee.class.getDeclaredField("name");
-field.setAccessible(true); // Còn phụ thuộc package/module access.
-field.set(employee, "Khác"); // Không hợp lệ: trường component final của record.
+field.setAccessible(true); // Also depends on package/module access.
+field.set(employee, "Other"); // Invalid: final component field of a record.
 ```
 
-Trong Java hiện đại, muốn "thay đổi" dữ liệu một record, hãy **tạo record mới** bằng constructor thích hợp. Đừng thiết kế framework dựa trên giả định rằng có thể khởi tạo rỗng rồi điền component qua reflection giống một bean có setter.
+In modern Java, to "change" a record's data, **create a new record** using the appropriate constructor. Do not design frameworks assuming they can create an empty instance and populate components via reflection like a setter-based bean.
 
-## 7. Nếu framework cần reflection: mở package nào?
+## 7. If a Framework Needs Reflection: Which Packages to Open?
 
-Khi triển khai serializer, mapper, dependency injection, ORM, validator hoặc thư viện tạo đối tượng từ metadata, cần xác định **phạm vi reflection thực sự**:
+When implementing a serializer, mapper, dependency injector, ORM, validator, or metadata-driven object factory, determine the **actual scope of reflection required**:
 
-1. **Đọc/ghi qua API công khai và canonical constructor của public record:** nếu framework có thể hoạt động bằng các API public, mô hình sử dụng `exports` và lời gọi public phù hợp thường là điểm xuất phát rõ ràng. Không tự động mở toàn bộ module nếu chưa cần.
-2. **Framework cần `setAccessible(true)` vào loại/member không công khai hoặc package không export:** cần cân nhắc `opens` package đó đến **tên module của framework** nếu tích hợp cho phép. Trong ví dụ, tên consumer là `com.acme.records.consumer`; dự án thực tế phải dùng đúng tên module đích.
-3. **Chỉ một vài module được phép deep reflection:** ưu tiên `opens some.package to target.module;` thay vì mở cho mọi module.
-4. **Package là API dùng trực tiếp bởi người tiêu thụ:** công bố bằng `exports` (nếu cần), không thay `exports` bằng `opens` rồi mong mã bên ngoài có thể `import` kiểu.
-5. **Framework có hỗ trợ record theo constructor binding:** ưu tiên cơ chế đó khi phù hợp; không giả định framework cần sửa trường `private final` bằng reflection.
+1. **Reading/writing via public API and public record's canonical constructor:** if the framework can operate using public APIs, using `exports` and normal public calls is usually the clearest starting point. Do not open entire modules automatically if unnecessary.
+2. **Framework needs `setAccessible(true)` on non-public types/members or non-exported packages:** consider `opens` on that package to the **framework's module name** if integration allows. In the example, the consumer name is `com.acme.records.consumer`; real projects must use the exact target module name.
+3. **Only specific modules are allowed deep reflection:** prefer `opens some.package to target.module;` instead of opening to all modules.
+4. **Package is public API consumed directly:** publish with `exports` (if needed); do not replace `exports` with `opens` and expect external code to `import` types.
+5. **Framework supports records via constructor binding:** prefer that mechanism when suitable; do not assume the framework needs to mutate `private final` fields via reflection.
 
-Ví dụ lược đồ module (chỉ minh họa cú pháp, các tên không phải API của một framework cụ thể):
+Illustrative module descriptor (syntax illustration only; names are not from a specific framework):
 
 ```java
 module demo.domain {
@@ -324,15 +324,15 @@ module demo.domain {
 }
 ```
 
-Lược đồ trên giả định hai package `demo.domain.api` và `demo.domain.dto` thực sự tồn tại, cùng một named module có tên `demo.serializer` được dùng để truy cập theo reflection. Khi dùng Java module path, cần cấu hình các module sao cho mô-đun liên quan được phân giải đúng.
+The descriptor assumes the two packages `demo.domain.api` and `demo.domain.dto` actually exist, along with a named module `demo.serializer` used to perform reflective access. When using the Java module path, configure modules so the relevant modules resolve properly.
 
-**Không mở cả module chỉ để khắc phục một lỗi đơn lẻ.** Java hỗ trợ cú pháp `open module ...` cho phép deep reflection vào mọi package, nhưng chính sách này rộng hơn `opens some.package to ...`; khi xử lý dữ liệu nhạy cảm hoặc mô-đun thư viện, nên ưu tiên mở phạm vi tối thiểu.
+**Do not open an entire module just to fix a single error.** Java supports `open module ...` syntax allowing deep reflection into all packages, but that policy is broader than `opens some.package to ...`; when handling sensitive data or library modules, prefer minimal-scope opening.
 
-## 8. Vì sao `--add-opens` không phải thiết kế mặc định?
+## 8. Why `--add-opens` Is Not a Default Design
 
-Một số dự án cũ hoặc thư viện chưa được cấu hình đầy đủ dùng JVM option `--add-opens` để mở package tại runtime. Cơ chế này có thể hữu ích trong quá trình thử nghiệm, tương thích có kiểm soát hoặc di chuyển hệ thống, nhưng **không nên xem là thay thế lâu dài cho thiết kế `module-info.java` đúng đắn** nếu bạn kiểm soát mã nguồn module.
+Some legacy projects or insufficiently configured libraries use the JVM option `--add-opens` to open packages at runtime. This mechanism can be helpful during testing, controlled compatibility work, or system migration, yet **should not be treated as a long-term substitute for proper `module-info.java` design** if you control the module source code.
 
-Ví dụ cú pháp minh họa:
+Illustrative syntax example:
 
 ```bash
 java --add-opens com.acme.records/com.acme.records.secret=com.acme.records.consumer \
@@ -340,29 +340,29 @@ java --add-opens com.acme.records/com.acme.records.secret=com.acme.records.consu
   -m com.acme.records.consumer/com.acme.records.consumer.Main
 ```
 
-Tùy option mở package, **chương trình kiểm thử ở trên có thể đổi kết quả** tại bước `closed.deepReflection`. Đây là hành vi mong đợi khi cấp thêm quyền runtime, chứ không chứng minh package được export hoặc cho phép import từ source. Không sử dụng option này nếu không hiểu mô-đun nguồn, package, mô-đun đích và tác động đến strong encapsulation.
+Depending on the package-opening option, **the test program above can change its output** at the `closed.deepReflection` step. This is expected behavior when granting extra runtime permissions, not proof that the package is exported or importable from source. Do not use this option without understanding the source module, package, target module, and impact on strong encapsulation.
 
-Không dùng `--illegal-access` như một giải pháp cho code mới: hãy dùng `exports`/`opens`, API public hoặc cấu hình framework đúng phiên bản Java hiện đại. `--illegal-access` không còn là cách làm thích hợp để dựa vào trên JDK hiện hành.
+Do not use `--illegal-access` as a solution for new code: use `exports`/`opens`, public APIs, or modern Java framework configuration instead. `--illegal-access` is no longer an appropriate approach to rely on in current JDKs.
 
-## 9. Lỗi phổ biến và cách xử lý
+## 9. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách tiếp cận |
+| Symptom | Possible cause | Approach |
 | --- | --- | --- |
-| Không thể `import` public record trong named module khác | Package chưa `exports`, dù module đã `requires` | Cấu hình `exports` (có thể qualified exports) nếu loại đó là API |
-| `Class.forName` thất bại | Module chưa được phân giải, tên lớp sai, class loader không thấy lớp | Kiểm tra module path, `requires`, package/class name, loader |
-| `Class.isRecord()` trả `true` nhưng `Method.invoke` lỗi | Metadata và quyền thực thi là hai bước khác nhau | Kiểm tra package `exports`/`opens` và Java access của member |
-| `setAccessible(true)` ném `InaccessibleObjectException` | Package không mở cho module gọi | Giới hạn việc phản chiếu hoặc bổ sung `opens ... to ...` phù hợp |
-| Cấp `opens` nhưng import vẫn lỗi | `opens` không công bố API ở compile time | Cân nhắc `exports` nếu thực sự cần tham chiếu trực tiếp |
-| Dùng `exports` rồi cố đọc private field bằng deep reflection | `exports` không tự cho phép bỏ qua `private` | Dùng API public, hoặc `opens` phạm vi thích hợp nếu cần |
-| Cố dùng `Field.set(...)` để sửa component của record | Trường component là non-modifiable `final` | Tạo instance record mới |
-| Thấy `getRecordComponents() == null` rồi duyệt như mảng | Kiểu đang xét không phải record | Kiểm tra `isRecord()` hoặc `null` trước |
-| Mở mọi package bằng `open module` khi chỉ cần một DTO | Cấp quyền reflection quá rộng | Mở package và module đích ở phạm vi tối thiểu |
+| Cannot `import` a public record in another named module | Package is not `exports`-ed, even though the module has `requires` | Configure `exports` (possibly qualified exports) if the type is API |
+| `Class.forName` fails | Module not resolved, wrong class name, class loader cannot see class | Check module path, `requires`, package/class name, loader |
+| `Class.isRecord()` returns `true` yet `Method.invoke` fails | Metadata and execution permission are two separate steps | Check package `exports`/`opens` and Java member accessibility |
+| `setAccessible(true)` throws `InaccessibleObjectException` | Package is not open to the calling module | Limit reflection or add appropriate `opens ... to ...` |
+| Added `opens`, yet import still fails | `opens` does not expose API at compile time | Consider `exports` if direct references are truly needed |
+| Used `exports`, then tried reading private fields via deep reflection | `exports` does not grant permission to bypass `private` | Use public API, or `opens` the appropriate scope if needed |
+| Tried using `Field.set(...)` to modify a record component | Component fields are non-modifiable `final` | Create a new record instance |
+| Saw `getRecordComponents() == null` and iterated as an array | The inspected type is not a record | Check `isRecord()` or `null` first |
+| Opened all packages with `open module` when only one DTO needed it | Reflection permissions granted too broadly | Open only the minimal packages and target modules |
 
-Để chẩn đoán access error, cần phân biệt **lỗi biên dịch**, **`IllegalAccessException` khi gọi reflection**, và **`InaccessibleObjectException` khi thử làm accessible một member**. Các lỗi có thể có thông điệp khác nhau nhưng cần xử lý theo quyền truy cập cụ thể, không thay `setAccessible` một cách máy móc.
+To diagnose access errors, distinguish **compile errors**, **`IllegalAccessException` during reflection invocation**, and **`InaccessibleObjectException` when attempting to make a member accessible**. Errors can have different messages and must be handled according to the specific access boundary, rather than mechanically adding `setAccessible`.
 
-## 10. Thử kiểm tra quyền ở runtime bằng API module
+## 10. Checking Permissions at Runtime with the Module API
 
-Ngoài `module-info.java`, Java cung cấp một số API để kiểm tra trạng thái của một module:
+Besides `module-info.java`, Java provides APIs to inspect a module's state:
 
 ```java
 Module owner = Employee.class.getModule();
@@ -376,7 +376,7 @@ System.out.println(owner.isOpen(
         "com.acme.records.secret", caller));
 ```
 
-Đoạn này **chỉ áp dụng trong lớp `Main` của ví dụ đa mô-đun** ở trên và có các kiểu đã được import. Với khai báo `module-info.java` như trên, ba giá trị lần lượt là:
+This snippet **applies only inside the `Main` class of the multi-module example** above with those types imported. With the `module-info.java` declarations above, the three values are:
 
 ```text
 true
@@ -384,23 +384,23 @@ true
 false
 ```
 
-`Module.isExported(packageName, otherModule)` kiểm tra package có export cho mô-đun đích hay không; `Module.isOpen(packageName, otherModule)` kiểm tra package có mở cho mô-đun đích hay không. Chúng hữu ích để làm rõ các giả định access, nhưng **không tự mở package** và không thay thế việc kiểm tra actual invocation. Việc một module có quyền mở package không có nghĩa mọi lời gọi reflection đều thành công: đối tượng, chữ ký phương thức, tham số và quy tắc reflection khác vẫn phải đúng.
+`Module.isExported(packageName, otherModule)` checks whether a package is exported to the target module; `Module.isOpen(packageName, otherModule)` checks whether a package is open to the target module. They are useful for clarifying access assumptions, yet **do not open packages themselves** and do not replace testing actual invocations. A module having permission to open a package does not mean every reflection call will succeed: target object, method signature, arguments, and other reflection rules must still hold.
 
-## 11. Quy trình gợi ý khi viết mã với record trong module
+## 11. Recommended Workflow When Writing Modular Record Code
 
-1. **Xác định record nào là API công khai.** Record nằm trong package export nếu mô-đun khác cần import và gọi accessor/constructor ở cấp Java thông thường.
-2. **Xác định ai thực hiện reflection và mục đích.** Chỉ đọc metadata qua `Class.isRecord()`/`getRecordComponents()` hay cần thật sự tạo instance và truy cập member?
-3. **Chọn `exports` hay `opens` theo nhu cầu**, không dùng một trong hai như từ đồng nghĩa. Dùng `opens ... to ...` khi chỉ một module được phép deep reflection.
-4. **Giữ các component ở trạng thái hợp lệ khi tạo**. Record có thể dùng compact constructor để validate/normalize, không dựa vào việc sửa `private final` bằng reflection sau khi tạo.
-5. **Kiểm thử trên module path thực sự**. Chạy bài test trên classpath có thể làm mất bối cảnh của named module và che giấu lỗi cấu hình `exports`/`opens`. Với JPMS, nên biên dịch/chạy bằng `--module-source-path`, `--module-path` và `-m` như ví dụ.
-6. **Kiểm thử ít nhất ba nhóm:** package exported, package chỉ opened cho reflective caller, package đóng; so sánh metadata discovery với việc thực sự gọi constructor/accessor.
+1. **Identify which records are public API.** Put records in exported packages if other modules need to import them and call accessors/constructors at normal Java level.
+2. **Identify who performs reflection and why.** Only reading metadata via `Class.isRecord()`/`getRecordComponents()`, or actually instantiating objects and accessing members?
+3. **Choose `exports` or `opens` according to need**, not treating the two as synonyms. Use `opens ... to ...` when only a single module should be allowed deep reflection.
+4. **Keep components valid at creation time.** Records can use compact constructors to validate/normalize, rather than relying on mutating `private final` fields via reflection after creation.
+5. **Test on the actual module path.** Running tests on the classpath can lose named-module context and hide `exports`/`opens` misconfigurations. With JPMS, compile/run using `--module-source-path`, `--module-path`, and `-m` as in the example.
+6. **Test at least three categories:** exported package, package opened only to the reflective caller, and closed package; compare metadata discovery against actual constructor/accessor invocations.
 
-**Ghi nhớ:** Record vẫn chịu đầy đủ quy tắc quyền truy cập Java và JPMS. `public` quy định khả năng truy cập ở cấp lớp/member; `requires` xác định quan hệ đọc module; `exports` công bố API; `opens` cho phép deep reflection ở runtime. Có thể thấy metadata của một record mà vẫn **không có quyền tạo hoặc truy cập instance**, và `setAccessible(true)` không tự vượt strong encapsulation. Thiết kế module đúng phạm vi là cách an toàn và bền vững trên Java hiện đại.
+**Takeaway:** Records remain fully subject to Java and JPMS access-control rules. `public` governs accessibility at the class/member level; `requires` establishes module reading; `exports` publishes API; `opens` permits deep reflection at runtime. You can inspect a record's metadata and still **lack permission to instantiate or access instances**, and `setAccessible(true)` does not bypass strong encapsulation. Designing properly scoped modules is the safe and sustainable approach in modern Java.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Java Language Specification — Record Classes (JLS `8.10)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
-- [Java Language Specification — Modules (JLS `7.7)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-7.html#jls-7.7)
+- [Java Language Specification — Record Classes (JLS §8.10)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
+- [Java Language Specification — Modules (JLS §7.7)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-7.html#jls-7.7)
 - [Java Platform Module System — ModuleDescriptor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/module/ModuleDescriptor.html)
 - [Java SE — RecordComponent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/RecordComponent.html)
 - [Java SE — AccessibleObject.setAccessible](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/AccessibleObject.html#setAccessible(boolean))

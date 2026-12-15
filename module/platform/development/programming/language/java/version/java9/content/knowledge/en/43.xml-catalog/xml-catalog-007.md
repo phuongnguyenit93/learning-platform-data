@@ -1,79 +1,79 @@
-# Quan hệ giữa XML Catalog và giới hạn truy cập tài nguyên ngoài trong JAXP (Java 9+)
+# Relationship Between XML Catalog and External Resource Access Limits in JAXP (Java 9+)
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Khi đọc XML, trình xử lý JAXP có thể gặp tham chiếu đến DTD/entity, XSD hoặc XSLT nằm bên ngoài tài liệu. Ví dụ: `<!DOCTYPE message SYSTEM "https://example.invalid/vocab/message.dtd">` yêu cầu tìm một DTD có định danh là URL HTTPS. Nếu ứng dụng tự truy cập URL đó, nó có thể phụ thuộc mạng, làm chậm xử lý hoặc tạo đường tấn công XXE/SSRF và đọc tài nguyên ngoài ý muốn.
+When reading XML, a JAXP processor may encounter references to external DTDs/entities, XSDs, or XSLTs outside the document. For example: `<!DOCTYPE message SYSTEM "https://example.invalid/vocab/message.dtd">` asks to locate a DTD identified by an HTTPS URL. If the application accesses that URL on its own, it may depend on the network, slow down processing, or create an XXE/SSRF attack path and read unintended resources.
 
-Từ **Java 9**, module `java.xml` cung cấp **XML Catalog API** (`javax.xml.catalog`), hỗ trợ chuẩn OASIS XML Catalog 1.1. Catalog ánh xạ định danh tài nguyên trong tài liệu XML sang tài nguyên được kiểm soát, thường là file đi kèm ứng dụng. Song song, JAXP có **External Access Properties (EAP)** để giới hạn các giao thức mà trình xử lý được phép tự dùng khi kết nối ra ngoài.
+Since **Java 9**, the `java.xml` module provides the **XML Catalog API** (`javax.xml.catalog`), supporting the OASIS XML Catalog 1.1 standard. Catalog maps resource identifiers in XML documents to controlled resources, typically files bundled with the application. Alongside it, JAXP provides **External Access Properties (EAP)** to restrict the protocols a processor is allowed to use on its own when connecting externally.
 
-Hai cơ chế bổ sung cho nhau:
+The two mechanisms complement each other:
 
-- **Catalog trả lời “tài nguyên có định danh này nên được giải quyết ở đâu?”** Ví dụ, URL DTD trong tài liệu được ánh xạ đến `local.dtd` đã đóng gói.
-- **External Access Properties trả lời “nếu JAXP phải tự mở một tài nguyên ngoài, giao thức nào được phép?”** Ví dụ, `ACCESS_EXTERNAL_DTD=""` không cho trình xử lý tự kết nối qua HTTP, HTTPS hay `file` để lấy DTD.
-- **Cấu hình xử lý khi Catalog không tìm thấy mục khớp** quyết định tiếp tục tìm theo cơ chế thông thường, bỏ qua tài nguyên hay phát sinh lỗi. Đây là quyết định khác với danh sách giao thức EAP.
+- **Catalog answers "where should a resource with this identifier be resolved?"** For example, the DTD URL in the document is mapped to a packaged `local.dtd`.
+- **External Access Properties answer "if JAXP has to open an external resource itself, which protocols are permitted?"** For example, `ACCESS_EXTERNAL_DTD=""` prevents the processor from connecting over HTTP, HTTPS, or `file` to fetch a DTD.
+- **The configuration for when Catalog finds no matching entry** decides whether to continue normal resolution, skip the resource, or throw an error. This is a separate decision from the EAP protocol list.
 
-Catalog **không phải tường lửa**, còn EAP **không phải công cụ ánh xạ URL**. Muốn sử dụng tài nguyên nội bộ đã được kiểm duyệt trong khi chặn truy cập tùy ý, hãy cấu hình cả hai trên đúng bộ xử lý XML.
+Catalog **is not a firewall**, and EAP **is not a URL mapping tool**. To use vetted internal resources while blocking arbitrary access, configure both on the appropriate XML processors.
 
-## 2. Dòng xử lý và điểm kiểm soát
+## 2. Processing Flow and Control Points
 
-Với một tham chiếu ngoài được trình xử lý JDK hỗ trợ Catalog, hãy hình dung thứ tự:
+For an external reference handled by a Catalog-capable JDK processor, picture the sequence:
 
-1. XML/XSD/XSLT đưa ra `systemId`, `publicId` hoặc một URI cần giải quyết.
-2. Nếu ứng dụng đã gắn **resolver tùy chỉnh**, JDK gọi resolver đó trước. Nếu nó trả về nguồn hợp lệ (khác `null`), nguồn đó được dùng; Catalog thường không cần tham gia.
-3. Nếu resolver tùy chỉnh không xử lý, và `XMLConstants.USE_CATALOG` được bật với Catalog đã cấu hình, JDK tìm mục phù hợp trong Catalog, chẳng hạn `<system systemId="..." uri="local.dtd"/>`.
-4. **Khớp Catalog:** trình xử lý sử dụng tài nguyên mà Catalog trả về (trong ví dụ là DTD nội bộ); không cần tải DTD từ URL gốc.
-5. **Không khớp Catalog:** `javax.xml.catalog.resolve` xác định cách xử lý:
-   - `strict` (mặc định của Catalog API): báo lỗi `CatalogException` khi không tìm được mục phù hợp.
-   - `continue`: cho phép trình xử lý tiếp tục cơ chế giải quyết bình thường.
-   - `ignore`: yêu cầu bỏ qua tham chiếu chưa được giải quyết khi loại trình xử lý hỗ trợ.
-6. Nếu quy trình đi đến bước **JAXP tự mở tài nguyên bên ngoài**, EAP tương ứng kiểm tra giao thức. Không được phép thì việc truy cập bị từ chối và thường phát sinh ngoại lệ riêng của bộ xử lý.
+1. XML/XSD/XSLT presents a `systemId`, `publicId`, or URI to resolve.
+2. If the application attached a **custom resolver**, the JDK calls that resolver first. If it returns a valid (non-`null`) source, that source is used; Catalog generally does not participate.
+3. If the custom resolver did not handle it, and `XMLConstants.USE_CATALOG` is enabled with a configured Catalog, the JDK searches for a matching entry in Catalog, such as `<system systemId="..." uri="local.dtd"/>`.
+4. **Catalog match:** the processor uses the resource returned by Catalog (the local DTD in the example); there is no need to fetch the DTD from the original URL.
+5. **Catalog miss:** `javax.xml.catalog.resolve` determines how to proceed:
+   - `strict` (Catalog API default): throws `CatalogException` when no matching entry is found.
+   - `continue`: lets the processor proceed with its normal resolution mechanism.
+   - `ignore`: requests skipping the unresolved reference when the processor type supports it.
+6. If the flow reaches the step where **JAXP opens an external resource itself**, the corresponding EAP checks the protocol. If disallowed, access is denied and a processor-specific exception is usually raised.
 
-**Điểm tinh tế:** Theo tài liệu bảo mật JAXP, EAP không kiểm soát các nguồn mà resolver đã trả về thành công (nguồn khác `null`). Vì thế, khi Catalog hoặc resolver đưa ra đường dẫn nội bộ, hãy coi **nội dung và đích ánh xạ của resolver/Catalog là đầu vào cần được tin cậy và kiểm duyệt**. Không được diễn giải `ACCESS_EXTERNAL_DTD=""` thành “mọi đường dẫn file đều bị cấm ngay cả khi một resolver chủ động cung cấp file đó”.
+**Subtle point:** According to the JAXP security documentation, EAP does not govern sources already successfully returned by a resolver (non-`null` sources). Therefore, when Catalog or a resolver supplies a local path, treat **the contents and mapping targets of the resolver/Catalog as trusted, vetted inputs**. Do not interpret `ACCESS_EXTERNAL_DTD=""` as "all file paths are forbidden even when a resolver explicitly supplies that file."
 
-### Bảng hành vi quan trọng
+### Key Behavior Table
 
-| Catalog / resolver | Cấu hình khi không khớp | EAP áp dụng khi tự truy cập | Hệ quả chính |
+| Catalog / Resolver | Setting When Unmatched | EAP Applied on Direct Access | Main Consequence |
 | --- | --- | --- | --- |
-| Catalog khớp URL với file nội bộ tin cậy | `strict` hoặc `continue` | Không cần truy cập URL gốc | Dùng bản nội bộ do Catalog chọn |
-| Không có mục khớp | `strict` | Chưa tới bước tải URL gốc | Báo lỗi Catalog, hữu ích với danh sách tài nguyên cho phép |
-| Không có mục khớp | `continue` | `ACCESS_EXTERNAL_DTD=""` | Trình xử lý không được tự tải DTD qua giao thức ngoài |
-| Không có mục khớp | `continue` | `ACCESS_EXTERNAL_DTD="file"` | Có thể truy cập DTD qua `file:`, nhưng không qua `http:`/`https:` |
-| Resolver tùy chỉnh trả về nguồn | Bất kỳ | EAP không chặn nguồn resolver đã cung cấp | Phải tự bảo đảm resolver chỉ trả nguồn an toàn |
-| Catalog bị tắt (`USE_CATALOG=false`) | Không áp dụng | EAP vẫn có hiệu lực với kết nối do JAXP thực hiện | Không có ánh xạ Catalog, nên tham chiếu gốc phải được xử lý theo chính sách còn lại |
+| Catalog matches URL to trusted local file | `strict` or `continue` | No need to access original URL | Uses local copy chosen by Catalog |
+| No matching entry | `strict` | Does not reach fetching original URL | Throws Catalog error, useful for resource allowlists |
+| No matching entry | `continue` | `ACCESS_EXTERNAL_DTD=""` | Processor cannot fetch DTD via external protocols itself |
+| No matching entry | `continue` | `ACCESS_EXTERNAL_DTD="file"` | May access DTD via `file:`, but not `http:`/`https:` |
+| Custom resolver returns a source | Any | EAP does not block a source already provided by the resolver | You must ensure the resolver only returns safe sources |
+| Catalog disabled (`USE_CATALOG=false`) | Not applicable | EAP still applies to connections made by JAXP | No Catalog mapping, so original reference is handled by remaining policy |
 
-Không nên lấy “không có kết nối mạng” làm bằng chứng rằng ứng dụng đã an toàn trước mọi XXE: bộ xử lý còn có thể đọc file cục bộ hoặc mở nguồn do resolver cung cấp; entity expansion cũng có thể gây tiêu tốn tài nguyên mà không cần mạng.
+Do not treat "no network connection" as proof that the application is safe from all XXE attacks: the processor can still read local files or open resolver-supplied sources; entity expansion can also exhaust resources without any network.
 
-## 3. Thuộc tính cấu hình cần nắm
+## 3. Configuration Properties to Master
 
-### 3.1. Giới hạn truy cập ngoài (EAP)
+### 3.1. External Access Properties (EAP)
 
-| API/thuộc tính | Nơi dùng tiêu biểu | Loại truy cập bị kiểm soát |
+| API / Property | Typical Usage | Type of Access Controlled |
 | --- | --- | --- |
-| `XMLConstants.ACCESS_EXTERNAL_DTD` / `javax.xml.accessExternalDTD` | DOM, SAX, trình xử lý có tham chiếu DTD/entity | DTD ngoài và thực thể XML ngoài |
-| `XMLConstants.ACCESS_EXTERNAL_SCHEMA` / `javax.xml.accessExternalSchema` | `SchemaFactory`/validator | XSD tham chiếu qua `schemaLocation`, `xs:include`, `xs:import`... |
-| `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` / `javax.xml.accessExternalStylesheet` | `TransformerFactory`/XSLT | Stylesheet ngoài, `xsl:include`, `xsl:import`, `document()`... |
+| `XMLConstants.ACCESS_EXTERNAL_DTD` / `javax.xml.accessExternalDTD` | DOM, SAX, processors handling DTD/entity references | External DTDs and external XML entities |
+| `XMLConstants.ACCESS_EXTERNAL_SCHEMA` / `javax.xml.accessExternalSchema` | `SchemaFactory`/validator | XSDs referenced via `schemaLocation`, `xs:include`, `xs:import`, etc. |
+| `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` / `javax.xml.accessExternalStylesheet` | `TransformerFactory`/XSLT | External stylesheets, `xsl:include`, `xsl:import`, `document()`, etc. |
 
-Giá trị là danh sách **giao thức** cách nhau bằng dấu phẩy: `""` nghĩa là không cho phép giao thức nào; `"file"` chỉ cho phép `file:`; `"file,https"` cho hai giao thức tương ứng; `"all"` cho mọi giao thức. Đây là chính sách theo giao thức, **không phải danh sách đường dẫn hay tên miền cho phép**. Chỉ cho `file` không có nghĩa là chỉ đọc một thư mục cụ thể.
+Values are comma-separated lists of **protocols**: `""` means no protocols are allowed; `"file"` allows only `file:`; `"file,https"` allows those two protocols; `"all"` allows all protocols. This is a protocol-based policy, **not a path or domain allowlist**. Allowing `file` does not restrict reading to a specific directory.
 
-Nên cấu hình trực tiếp tại factory/processor của luồng xử lý cần bảo vệ; cấu hình qua system property hoặc file JAXP hữu ích khi áp dụng cho toàn JVM. Thứ tự ưu tiên trong JAXP hiện hành: **API của factory/processor > system property > file cấu hình JAXP tùy chọn > `$JAVA_HOME/conf/jaxp.properties` > mặc định**. Đừng dựa vào giá trị mặc định giữa môi trường hoặc phiên bản JDK.
+Configure directly on the factory/processor of the flow being protected; configuring via system properties or a JAXP file is useful when applying JVM-wide. Precedence order in current JAXP: **factory/processor API > system property > optional JAXP configuration file > `$JAVA_HOME/conf/jaxp.properties` > default**. Do not rely on defaults across environments or JDK versions.
 
-### 3.2. Thuộc tính XML Catalog
+### 3.2. XML Catalog Properties
 
-| API / system property | Ý nghĩa |
+| API / System Property | Meaning |
 | --- | --- |
-| `CatalogFeatures.Feature.FILES` / `javax.xml.catalog.files` | URI của một hay nhiều file Catalog |
-| `CatalogFeatures.Feature.RESOLVE` / `javax.xml.catalog.resolve` | `strict`, `continue`, `ignore` khi không tìm thấy mục |
-| `CatalogFeatures.Feature.PREFER` / `javax.xml.catalog.prefer` | Quy tắc ưu tiên tìm `public`/`system` theo chuẩn Catalog |
-| `CatalogFeatures.Feature.DEFER` / `javax.xml.catalog.defer` | Có trì hoãn nạp Catalog được tham chiếu hay không |
-| `XMLConstants.USE_CATALOG` / `javax.xml.useCatalog` | Bật/tắt dùng Catalog; mặc định là `true` trong JDK hiện đại |
+| `CatalogFeatures.Feature.FILES` / `javax.xml.catalog.files` | URI(s) of one or more Catalog files |
+| `CatalogFeatures.Feature.RESOLVE` / `javax.xml.catalog.resolve` | `strict`, `continue`, `ignore` when no entry is found |
+| `CatalogFeatures.Feature.PREFER` / `javax.xml.catalog.prefer` | Lookup priority rule for `public`/`system` per the Catalog standard |
+| `CatalogFeatures.Feature.DEFER` / `javax.xml.catalog.defer` | Whether to defer loading referenced Catalogs |
+| `XMLConstants.USE_CATALOG` / `javax.xml.useCatalog` | Enable/disable Catalog usage; defaults to `true` in modern JDKs |
 
-Trong trường hợp thông dụng, chỉ cần `FILES` và lựa chọn rõ `RESOLVE`. Bản thân Catalog có thể chứa mục `system`, `public`, `uri`, `rewriteSystem`, `rewriteURI` hoặc `nextCatalog`; dùng loại mục phù hợp định danh thực sự xuất hiện trong tài liệu. Tùy tình huống, Catalog có thể phục vụ DTD, XSD, XSLT và các URI khác, nhưng loại tham chiếu và API xử lý phải hỗ trợ cách ánh xạ tương ứng.
+In common cases, only `FILES` and an explicit `RESOLVE` choice are needed. The Catalog itself may contain `system`, `public`, `uri`, `rewriteSystem`, `rewriteURI`, or `nextCatalog` entries; use entry types matching the identifiers that actually appear in documents. Depending on the scenario, Catalog can serve DTD, XSD, XSLT, and other URIs, provided the reference type and processing API support the corresponding mapping.
 
-**Phân biệt hai thuộc tính dễ nhầm:** `javax.xml.catalog.resolve=strict` quy định *không tìm thấy thì thất bại*; `javax.xml.accessExternalDTD=""` quy định *không tự kết nối ra giao thức ngoài để lấy DTD*. Thiết lập một thuộc tính không thay thế thuộc tính còn lại.
+**Distinguish two easily confused properties:** `javax.xml.catalog.resolve=strict` specifies *fail if not found*; `javax.xml.accessExternalDTD=""` specifies *do not connect over external protocols yourself to fetch a DTD*. Setting one property does not replace the other.
 
-## 4. Ví dụ Java 17+: dùng DTD nội bộ và từ chối truy cập ngoài
+## 4. Java 17+ Example: Using a Local DTD and Denying External Access
 
-Tạo **bốn file cùng thư mục**. URL `example.invalid` chỉ là định danh trong XML, không cần và không nên truy cập mạng.
+Create **four files in the same directory**. The `example.invalid` URL is only an identifier in the XML; it neither requires nor should trigger network access.
 
 **File `input.xml`:**
 
@@ -83,14 +83,14 @@ Tạo **bốn file cùng thư mục**. URL `example.invalid` chỉ là định d
 <message>&greeting;</message>
 ```
 
-**File `local.dtd`:** đây là nguồn nội bộ được kiểm soát; trình phân tích sẽ lấy khai báo `greeting` từ file này.
+**File `local.dtd`:** this is the controlled local source; the parser reads the `greeting` declaration from this file.
 
 ```dtd
 <!ELEMENT message (#PCDATA)>
 <!ENTITY greeting "Xin chào từ DTD nội bộ">
 ```
 
-**File `catalog.xml`:** ánh xạ chính xác `systemId` trong `input.xml` sang đường dẫn tương đối cạnh Catalog.
+**File `catalog.xml`:** maps the exact `systemId` in `input.xml` to a relative path beside the Catalog.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -119,7 +119,7 @@ public class CatalogSecurityDemo {
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         factory.setFeature(XMLConstants.USE_CATALOG, true);
 
-        // Catalog phải trỏ bằng URI; các mục tương đối tính từ URI này.
+        // Catalog must be referenced by URI; relative entries resolve against this URI.
         factory.setAttribute(
             CatalogFeatures.Feature.FILES.getPropertyName(),
             catalog.toUri().toString()
@@ -129,7 +129,7 @@ public class CatalogSecurityDemo {
             "strict"
         );
 
-        // Không cho JAXP tự mở DTD/entity hoặc schema bên ngoài.
+        // Do not allow JAXP to open external DTDs/entities or schemas itself.
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
@@ -143,37 +143,37 @@ public class CatalogSecurityDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa cả bốn file bằng JDK 17 trở lên:
+Compile and run from the directory containing all four files using JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 CatalogSecurityDemo.java
 java CatalogSecurityDemo
 ```
 
-**Đầu ra chuẩn:**
+**Standard output:**
 
 ```text
 Xin chào từ DTD nội bộ
 ```
 
-Giải thích: parser gặp URL DTD trong `input.xml`, dùng Catalog để tìm `local.dtd`, sau đó mở rộng entity `&greeting;` bằng khai báo từ file nội bộ. Không cần truy xuất URL `https://example.invalid/...`. Cấu hình EAP rỗng ngăn các kết nối DTD/schema ngoài do JAXP tự thực hiện nếu phát sinh.
+Explanation: the parser encounters the DTD URL in `input.xml`, uses the Catalog to locate `local.dtd`, and then expands the `&greeting;` entity using the declaration from the local file. No access to `https://example.invalid/...` is needed. Empty EAP settings block external DTD/schema connections attempted directly by JAXP if they occur.
 
-### 4.1. Kiểm chứng trường hợp không có ánh xạ
+### 4.1. Verifying the Unmapped Case
 
-Hãy thử **đổi riêng `systemId` trong `input.xml`** thành `https://example.invalid/vocab/unknown.dtd`, giữ nguyên Catalog và `RESOLVE="strict"`. Kết quả mong đợi là **xử lý thất bại**, thường với `CatalogException` hoặc một ngoại lệ parser bao bọc lỗi đó, vì Catalog không có mục khớp. Đây là phép thử chặn tài nguyên chưa được duyệt, không phải lỗi của DTD nội bộ.
+Try **changing only `systemId` in `input.xml`** to `https://example.invalid/vocab/unknown.dtd`, keeping the same Catalog and `RESOLVE="strict"`. The expected result is **processing failure**, typically with a `CatalogException` or a parser exception wrapping that error, because the Catalog has no matching entry. This tests blocking unapproved resources, not a defect in the local DTD.
 
-Tiếp theo, nếu đổi `RESOLVE` sang `continue` mà vẫn giữ `ACCESS_EXTERNAL_DTD=""`, Catalog sẽ nhường việc xử lý tham chiếu không khớp cho parser; **parser vẫn không được tự tải DTD ngoài**. Ngoại lệ có thể nêu rõ giao thức `https` không được phép bởi `accessExternalDTD`. Đừng dùng `"all"` để “sửa” lỗi này khi xử lý XML không tin cậy.
+Next, if you change `RESOLVE` to `continue` while keeping `ACCESS_EXTERNAL_DTD=""`, Catalog hands handling of the unmatched reference back to the parser; **the parser is still not allowed to fetch the external DTD itself**. The exception may explicitly state that the `https` protocol is disallowed by `accessExternalDTD`. Do not use `"all"` to "fix" this error when processing untrusted XML.
 
-Nếu đặt `USE_CATALOG=false` thì Catalog không tham gia; việc parser có truy cập được DTD hay không phụ thuộc chính sách EAP và các cấu hình XML khác. Trên JDK, thuộc tính `USE_CATALOG` có từ Java 9 và mặc định bật, nhưng ví dụ khai báo tường minh để dễ kiểm tra.
+If `USE_CATALOG=false` is set, Catalog does not participate; whether the parser can access the DTD depends on the EAP policy and other XML settings. On the JDK, `USE_CATALOG` has existed since Java 9 and is enabled by default, though the example sets it explicitly for clarity.
 
-## 5. Áp dụng đúng với XSD, XSLT và các resolver khác
+## 5. Applying Properly to XSD, XSLT, and Other Resolvers
 
-- **XSD:** dùng `SchemaFactory`/`Validator` với `ACCESS_EXTERNAL_SCHEMA` và, khi có DTD/entity, cả `ACCESS_EXTERNAL_DTD`. Catalog có thể ánh xạ URI `xs:import`/`xs:include` đến XSD đã đóng gói. Với `SchemaFactory`, cấu hình Catalog qua `setProperty(CatalogFeatures.Feature.FILES.getPropertyName(), catalogUri)`. Nếu ứng dụng chủ động gọi `newSchema` với một `Source` thì phải tự kiểm soát nguồn đầu vào; EAP không thay một chính sách kiểm soát đầu vào do ứng dụng tự cấp.
-- **XSLT:** dùng `TransformerFactory` và `ACCESS_EXTERNAL_STYLESHEET` cho `xsl:import`, `xsl:include`, `document()` hoặc stylesheet liên quan; có thể gắn Catalog theo cơ chế hỗ trợ của JDK. Chỉ cấu hình `ACCESS_EXTERNAL_DTD` không đủ để bảo vệ các phép tải stylesheet.
-- **Resolver tùy chỉnh:** `EntityResolver` (SAX/DOM), `XMLResolver` (StAX), `LSResourceResolver` (Schema) và `URIResolver` (XSLT) có thể được gọi trước Catalog. Khi resolver tùy chỉnh trả nguồn, hãy kiểm soát URL/path, không để dữ liệu từ XML quyết định tùy ý file hoặc máy chủ cần đọc.
-- **Trình xử lý và thư viện khác nhau:** các API JAXP có cách đặt thuộc tính khác nhau (`setAttribute`, `setProperty`, `setFeature`). Xác minh thư viện thực tế hỗ trợ thuộc tính đang dùng, và cấu hình trên **từng điểm tạo parser/validator/transformer** của ứng dụng. Chỉ thay đổi một factory không tự động bảo vệ mọi XML processor khác.
+- **XSD:** use `SchemaFactory`/`Validator` with `ACCESS_EXTERNAL_SCHEMA` and, when DTDs/entities may appear, `ACCESS_EXTERNAL_DTD`. Catalog can map `xs:import`/`xs:include` URIs to packaged XSDs. With `SchemaFactory`, configure Catalog via `setProperty(CatalogFeatures.Feature.FILES.getPropertyName(), catalogUri)`. If the application explicitly calls `newSchema` with a `Source`, it must control that input source itself; EAP does not replace an input-validation policy for application-supplied sources.
+- **XSLT:** use `TransformerFactory` and `ACCESS_EXTERNAL_STYLESHEET` for `xsl:import`, `xsl:include`, `document()`, or related stylesheets; Catalog can be attached via the JDK-supported mechanism. Setting only `ACCESS_EXTERNAL_DTD` is insufficient to guard stylesheet loading.
+- **Custom resolvers:** `EntityResolver` (SAX/DOM), `XMLResolver` (StAX), `LSResourceResolver` (Schema), and `URIResolver` (XSLT) may be called before Catalog. When a custom resolver returns a source, validate URLs/paths and never let data from XML arbitrarily decide which file or server to read.
+- **Different processors and libraries:** JAXP APIs use different property-setting methods (`setAttribute`, `setProperty`, `setFeature`). Verify that the actual library supports the properties used, and configure **every place where a parser/validator/transformer is created** in the application. Changing a single factory does not automatically protect all other XML processors.
 
-Ví dụ ngắn cho một `SchemaFactory` sử dụng XSD có Catalog (đây là **đoạn cấu hình**, không phải một chương trình độc lập):
+Short example for a `SchemaFactory` using XSD with Catalog (this is a **configuration snippet**, not a standalone program):
 
 ```java
 SchemaFactory schemaFactory =
@@ -190,36 +190,36 @@ schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ```
 
-Để biên dịch đoạn trên khi đưa vào lớp Java, cần import `javax.xml.validation.SchemaFactory` cùng `java.nio.file.Path`, `javax.xml.XMLConstants` và `javax.xml.catalog.CatalogFeatures`. Với XSD, nội dung Catalog phải có mục phù hợp chính xác URI được tham chiếu; không thể dùng nguyên `catalog.xml` của ví dụ DTD rồi kỳ vọng nó tự ánh xạ mọi schema.
+To compile the snippet above inside a Java class, import `javax.xml.validation.SchemaFactory` along with `java.nio.file.Path`, `javax.xml.XMLConstants`, and `javax.xml.catalog.CatalogFeatures`. For XSD, the Catalog contents must have an entry matching the exact referenced URI; you cannot reuse the DTD example's `catalog.xml` unchanged and expect it to map every schema automatically.
 
-## 6. Những giới hạn bảo mật không được bỏ qua
+## 6. Security Boundaries That Must Not Be Overlooked
 
-1. **Không cần DTD thì nên không xử lý DTD.** Với XML không tin cậy mà nghiệp vụ không cần DOCTYPE/entities, cấu hình parser từ chối DOCTYPE và external entity theo API/implementation đang dùng sẽ giảm bề mặt tấn công hơn so với cố gắng Catalog hóa mọi URL.
-2. **Catalog là cấu hình tin cậy, cần kiểm soát phiên bản.** Đóng gói Catalog và các file đích cùng ứng dụng; dùng đường dẫn cục bộ cố định, xem xét các mục `rewrite*` và `nextCatalog`, tránh để người dùng nhập tùy ý nội dung Catalog hay `uri` đích. Catalog ánh xạ đến một file nhạy cảm vẫn có thể dẫn tới rủi ro, dù URL gốc là HTTPS.
-3. **Giới hạn giao thức không giới hạn đường dẫn.** `ACCESS_EXTERNAL_DTD="file"` cho phép giao thức `file:` trên phạm vi bộ xử lý liên quan, không khóa vào thư mục ứng dụng. Khi cần khóa đường dẫn thật sự, kiểm duyệt đích và áp dụng quyền truy cập ở lớp ứng dụng/hệ điều hành.
-4. **Giữ `FEATURE_SECURE_PROCESSING` và giới hạn tài nguyên.** FSP hỗ trợ kiểm soát hoạt động XML tốn CPU/bộ nhớ; ví dụ `jdk.xml.entityExpansionLimit` hữu ích trong môi trường có nguy cơ XML bomb. FSP được bật mặc định cho một số factory trong JDK nhưng **không nên suy luận rằng mọi kết nối ngoài đều bị chặn mặc định**; đặt EAP tường minh.
-5. **EAP áp dụng cho truy cập do JAXP thực hiện.** Nếu mã ứng dụng chủ động tạo `URL.openStream()`, tự đọc file, hoặc resolver tự tải qua HTTP, phải kiểm soát các thao tác đó bằng cơ chế riêng. EAP không tự biến thành bộ lọc mạng toàn JVM.
-6. **Thử cả nhánh thành công và nhánh bị chặn.** Một kiểm thử tốt phải chứng minh: tài nguyên được cho phép thì tìm đúng file nội bộ; URL lạ không được phép có kết quả thất bại dự đoán được; đổi cấu hình Catalog/EAP không âm thầm mở ra truy cập mạng.
+1. **If DTDs are not needed, do not process DTDs.** For untrusted XML where business logic does not require `DOCTYPE`/entities, configuring the parser to reject `DOCTYPE` and external entities per the active API/implementation reduces the attack surface more than trying to catalog every URL.
+2. **Catalog is trusted configuration and requires version control.** Package Catalog and target files with the application; use fixed local paths, review `rewrite*` and `nextCatalog` entries, and never let users supply arbitrary Catalog contents or target `uri` values. A Catalog mapping to a sensitive file still poses a risk, even if the original URL is HTTPS.
+3. **Protocol restrictions do not restrict paths.** `ACCESS_EXTERNAL_DTD="file"` allows the `file:` protocol across the affected processor, without locking it to the application directory. When strict path confinement is required, vet targets and enforce access permissions at the application/OS layer.
+4. **Keep `FEATURE_SECURE_PROCESSING` and resource limits.** FSP helps constrain CPU/memory-heavy XML operations; e.g., `jdk.xml.entityExpansionLimit` is useful where XML bomb risks exist. FSP is enabled by default for several JDK factories, but **do not infer that all external connections are blocked by default**; set EAP explicitly.
+5. **EAP applies to accesses performed by JAXP.** If application code manually calls `URL.openStream()`, reads files itself, or a resolver fetches over HTTP, those operations must be controlled separately. EAP does not turn into a JVM-wide network filter.
+6. **Test both allowed and blocked paths.** A good test suite proves that allowed resources resolve to the right local file, unknown unapproved URLs fail predictably, and changing Catalog/EAP settings does not silently open network access.
 
-## 7. Lỗi thường gặp và cách sửa
+## 7. Common Mistakes and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Catalog có file nhưng không ánh xạ | `systemId`/URI không khớp tuyệt đối, sai loại mục `system`/`uri` hoặc Catalog chưa được gắn vào parser | So sánh định danh thực tế, kiểm tra URI Catalog, dùng `RESOLVE=strict` khi thử |
-| Không tìm thấy `local.dtd` | Đường dẫn `uri` tương đối dựa trên vị trí file Catalog, không nhất thiết là thư mục đang chạy | Đặt file đích cạnh Catalog hoặc dùng URI cục bộ rõ ràng |
-| Bị chặn bởi `accessExternalDTD` | Catalog không khớp, bị tắt hoặc resolver trả `null` rồi parser tự mở URL | Kiểm tra `USE_CATALOG`, `FILES`, loại mục, `RESOLVE` trước khi xem xét nới EAP |
-| Cài Catalog nhưng vẫn thấy kết nối ra ngoài | Có tham chiếu ngoài khác không khớp; `resolve=continue`; bộ xử lý khác chưa cấu hình; hoặc custom resolver tự truy cập | Kiểm tra luồng thực tế, các factory/processor và quyền truy cập |
-| Đặt `ACCESS_EXTERNAL_DTD=""` nhưng XSLT vẫn tải file | Thiếu `ACCESS_EXTERNAL_STYLESHEET` trên `TransformerFactory` | Khóa đúng thuộc tính theo loại tài nguyên |
-| Cấu hình xử lý XML khác nhau giữa máy | Dựa vào mặc định hoặc system properties/file JAXP khác nhau | Đặt thuộc tính tường minh tại điểm khởi tạo và kiểm thử trong runtime thật |
+| Catalog file exists, but does not map | `systemId`/URI does not match strictly, wrong entry type `system`/`uri`, or Catalog not attached to parser | Compare actual identifier, check Catalog URI, test with `RESOLVE=strict` |
+| Cannot find `local.dtd` | Relative `uri` path is based on Catalog file location, not necessarily the current working directory | Place target file beside Catalog or use an explicit local URI |
+| Blocked by `accessExternalDTD` | Catalog missed, disabled, or resolver returned `null` so parser tried to open URL | Check `USE_CATALOG`, `FILES`, entry type, and `RESOLVE` before relaxing EAP |
+| Catalog configured, yet outbound connections still occur | Another unmatched external reference exists; `resolve=continue`; another processor unconfigured; or custom resolver connects itself | Inspect actual flow, all factories/processors, and access permissions |
+| Set `ACCESS_EXTERNAL_DTD=""`, yet XSLT still loads files | Missing `ACCESS_EXTERNAL_STYLESHEET` on `TransformerFactory` | Lock down the matching property for each resource type |
+| XML processing behavior differs across machines | Relying on defaults or differing system properties/JAXP files | Set properties explicitly at initialization and test in the real runtime |
 
-**Gợi ý thiết kế:** đối với tài liệu XML có bộ DTD/XSD cố định, ưu tiên Catalog cục bộ với `RESOLVE=strict` và EAP rỗng; chỉ nới quyền khi có nhu cầu có lý do rõ ràng, sau khi đánh giá tác động trên đúng processor. Đối với XML đầu vào không cần DTD, ưu tiên vô hiệu hóa khả năng xử lý DTD.
+**Design tip:** for XML documents with a fixed set of DTDs/XSDs, prefer a local Catalog with `RESOLVE=strict` and empty EAP; relax permissions only for justified needs after evaluating impact on the specific processor. For input XML that does not need DTDs, prefer disabling DTD processing entirely.
 
-## Tài liệu tham khảo đang được duy trì
+## Actively Maintained References
 
-- [Oracle: XML Catalog API – Java SE Core Libraries](https://docs.oracle.com/en/java/javase/25/core/xml-catalog-api1.html) — API chuẩn có từ Java 9.
-- [Oracle: Use Catalog with XML Processors](https://docs.oracle.com/en/java/javase/25/core/use-catalog-xml-processors.html) — cấu hình Catalog với DOM/SAX và các processor.
-- [Oracle: JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html) — external access, resolver, xử lý bảo mật XML.
-- [Java SE 25: XMLConstants](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/XMLConstants.html) — các hằng số EAP, `USE_CATALOG` và ý nghĩa giá trị.
-- [Java SE 25: java.xml module](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/module-summary.html) — cấu hình, thứ tự ưu tiên thuộc tính JAXP.
+- [Oracle: XML Catalog API – Java SE Core Libraries](https://docs.oracle.com/en/java/javase/25/core/xml-catalog-api1.html) — standard API available since Java 9.
+- [Oracle: Use Catalog with XML Processors](https://docs.oracle.com/en/java/javase/25/core/use-catalog-xml-processors.html) — configuring Catalog with DOM/SAX and other processors.
+- [Oracle: JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html) — external access, resolvers, secure XML processing.
+- [Java SE 25: XMLConstants](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/XMLConstants.html) — EAP constants, `USE_CATALOG`, and value meanings.
+- [Java SE 25: java.xml module](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/module-summary.html) — JAXP configuration and property precedence order.
 
-Các nguyên tắc và API chính ở trên áp dụng từ Java 9 đến JDK hiện hành; ví dụ thực hành sử dụng cú pháp Java 17+ và tránh các cơ chế đã lỗi thời.
+The principles and core APIs above apply from Java 9 through current JDKs; hands-on examples use Java 17+ syntax and avoid deprecated mechanisms.

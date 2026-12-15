@@ -1,51 +1,51 @@
-# Giữ nguyên cơ chế suppressed exception trong Java
+# Preserving the Suppressed Exception Mechanism in Java
 
-## Mục tiêu
+## Objective
 
-Trong Java, một thao tác có thể phát sinh nhiều exception liên quan đến cùng một lần xử lý tài nguyên. Ví dụ: phần thân `try` gặp lỗi khi đọc dữ liệu, sau đó `close()` của tài nguyên cũng gặp lỗi. Cần giữ lại cả hai thông tin để chẩn đoán: lỗi trong phần thân là exception chính, còn lỗi khi đóng tài nguyên được ghi nhận dưới dạng *suppressed exception*.
+In Java, an operation can throw multiple exceptions related to a single resource-handling step. For example, the `try` body encounters an error while reading data, and then the resource's `close()` also fails. Both pieces of information must be preserved for diagnostics: the error in the body is the primary exception, while the error while closing the resource is recorded as a *suppressed exception*.
 
-Cơ chế này được tích hợp trong `try-with-resources` và vẫn là cách quản lý tài nguyên chuẩn trong các phiên bản Java hiện hành. Các API cần biết là `Throwable.addSuppressed(Throwable)` và `Throwable.getSuppressed()`.
+This mechanism is built into `try-with-resources` and remains the standard way to manage resources in current Java versions. The APIs to know are `Throwable.addSuppressed(Throwable)` and `Throwable.getSuppressed()`.
 
-## Suppressed exception là gì?
+## What Is a Suppressed Exception?
 
-Một `Throwable` có thể giữ:
+A `Throwable` can hold:
 
-- **Cause**: nguyên nhân mà exception hiện tại bọc lại, truy cập bằng `getCause()`.
-- **Suppressed exceptions**: các lỗi phụ phát sinh trong quá trình xử lý hoặc dọn dẹp, được gắn vào exception chính và truy cập bằng `getSuppressed()`.
+- **Cause**: the underlying cause that the current exception wraps, accessed via `getCause()`.
+- **Suppressed exceptions**: secondary errors thrown during processing or cleanup, attached to the primary exception and accessed via `getSuppressed()`.
 
-Hai quan hệ này khác nhau. Suppressed exception không tự động trở thành cause. Khi đọc log hoặc xử lý exception, cần xem cả exception chính, cause và danh sách suppressed nếu tình huống có thể phát sinh nhiều lỗi.
+These two relationships are different. A suppressed exception does not automatically become a cause. When reading logs or handling exceptions, examine the primary exception, the cause, and the suppressed list if the situation can produce multiple errors.
 
-## Cách `try-with-resources` giữ lỗi khi đóng tài nguyên
+## How `try-with-resources` Preserves Errors When Closing Resources
 
-`try-with-resources` tự gọi `close()` cho từng tài nguyên sau khi phần thân `try` kết thúc. Những tài nguyên được khai báo sau sẽ được đóng trước.
+`try-with-resources` automatically calls `close()` for each resource after the `try` body finishes. Resources declared later are closed first.
 
-Hành vi phụ thuộc vào việc phần thân `try` có ném exception hay không:
+Behavior depends on whether the `try` body throws an exception or not:
 
-1. **Phần thân `try` ném exception và `close()` cũng ném exception:** exception từ phần thân được giữ làm exception chính. Exception phát sinh trong từng lần `close()` được thêm vào danh sách suppressed của exception chính.
-2. **Phần thân `try` kết thúc bình thường nhưng `close()` ném exception:** exception đầu tiên phát sinh khi đóng tài nguyên trở thành exception chính. Nếu những lần đóng tiếp theo cũng lỗi, các lỗi sau được thêm vào danh sách suppressed của exception chính đó.
-3. **Có nhiều tài nguyên:** Java đóng chúng theo thứ tự ngược với thứ tự khai báo. Vì vậy thứ tự các suppressed exception phản ánh thứ tự lỗi xuất hiện trong quá trình đóng.
+1. **The `try` body throws an exception and `close()` also throws an exception:** the exception from the body is kept as the primary exception. Exceptions thrown during each `close()` call are added to the primary exception's suppressed list.
+2. **The `try` body finishes normally but `close()` throws an exception:** the first exception thrown when closing a resource becomes the primary exception. If subsequent closes also fail, those later errors are added to that primary exception's suppressed list.
+3. **Multiple resources exist:** Java closes them in the reverse order of declaration. Therefore, the order of suppressed exceptions reflects the order in which errors occurred during closing.
 
-Cơ chế này cũng áp dụng khi việc khởi tạo một tài nguyên phía sau thất bại: những tài nguyên đã khởi tạo thành công trước đó vẫn được đóng, và lỗi khi đóng được giữ cùng exception gây ra việc khởi tạo thất bại.
+This mechanism also applies when initializing a later resource fails: resources successfully initialized earlier are still closed, and any errors during closing are preserved alongside the exception that caused initialization to fail.
 
-## Dùng biến tài nguyên có sẵn từ Java 9
+## Using Existing Resource Variables Since Java 9
 
-Từ Java 9, `try-with-resources` cho phép tham chiếu một biến tài nguyên đã được khai báo bên ngoài, miễn là biến đó là `final` hoặc *effectively final* (không bị gán lại sau khi khởi tạo):
+Since Java 9, `try-with-resources` allows referencing an externally declared resource variable, provided that the variable is `final` or *effectively final* (not reassigned after initialization):
 
 ```java
 DemoResource resource = new DemoResource("existing");
 
 try (resource) {
-    // Sử dụng resource trong phạm vi này.
+    // Use resource within this scope.
 }
 ```
 
-Java vẫn tự gọi `close()` khi rời khỏi khối. Quy tắc giữ exception chính và gắn lỗi đóng tài nguyên vào `getSuppressed()` không thay đổi.
+Java still calls `close()` automatically when leaving the block. The rules for keeping the primary exception and attaching resource-closing errors to `getSuppressed()` do not change.
 
-## Ví dụ chạy được
+## Runnable Example
 
-Ví dụ dưới đây tạo hai tài nguyên. Phần thân `try` ném `IOException`; cả hai lần `close()` cũng ném `IOException`. Chương trình in exception chính và các suppressed exception để thấy rõ thứ tự.
+The example below creates two resources. The `try` body throws an `IOException`; both `close()` calls also throw `IOException`. The program prints the primary exception and the suppressed exceptions to clearly show their order.
 
-**Tệp `SuppressedExceptionDemo.java`:**
+**File `SuppressedExceptionDemo.java`:**
 
 ```java
 import java.io.IOException;
@@ -81,14 +81,14 @@ public class SuppressedExceptionDemo {
 }
 ```
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ```bash
 javac SuppressedExceptionDemo.java
 java SuppressedExceptionDemo
 ```
 
-**Kết quả chuẩn:**
+**Expected output:**
 
 ```text
 body
@@ -99,40 +99,40 @@ suppressed: close second
 suppressed: close first
 ```
 
-`second` được khai báo sau nên được đóng trước. Lỗi `body failed` vẫn là exception chính; hai lỗi từ `close()` được giữ theo thứ tự phát sinh trong danh sách suppressed. Không có lỗi nào bị âm thầm thay thế lỗi ban đầu.
+`second` is declared later so it is closed first. The `body failed` error remains the primary exception; the two errors from `close()` are preserved in the order they occurred in the suppressed list. No error silently replaces the original error.
 
-## Đọc và xử lý suppressed exception
+## Reading and Handling Suppressed Exceptions
 
-Dùng `getSuppressed()` trên exception chính để lấy các lỗi phụ:
+Use `getSuppressed()` on the primary exception to retrieve secondary errors:
 
 ```java
 try {
     process();
 } catch (Exception primary) {
     for (Throwable suppressed : primary.getSuppressed()) {
-        System.err.println("Lỗi khi dọn dẹp: " + suppressed);
+        System.err.println("Cleanup error: " + suppressed);
     }
     throw primary;
 }
 ```
 
-Đoạn trên minh họa cách quan sát suppressed exception; trong mã ứng dụng, chỉ bắt exception khi có xử lý phù hợp. Nếu chỉ cần ghi log, có thể truyền exception đầy đủ cho logger hoặc ghi stack trace. Stack trace do `Throwable.printStackTrace()` tạo ra hiển thị các suppressed exception bằng dòng `Suppressed:`.
+The snippet above demonstrates how to observe suppressed exceptions; in application code, catch exceptions only when appropriate handling is performed. If you only need to log, you can pass the full exception to the logger or print the stack trace. Stack traces generated by `Throwable.printStackTrace()` display suppressed exceptions with a `Suppressed:` line.
 
-`getSuppressed()` trả về mảng các exception đã được gắn vào exception hiện tại. Nó không tự đi sâu vào cause. Nếu exception được bọc trong một exception khác, hãy kiểm tra cause tương ứng:
+`getSuppressed()` returns an array of exceptions attached to the current exception. It does not automatically traverse into the cause. If an exception is wrapped inside another exception, inspect the corresponding cause:
 
 ```java
 Throwable original = wrapper.getCause();
 
 if (original != null) {
     for (Throwable suppressed : original.getSuppressed()) {
-        System.err.println("Lỗi phụ: " + suppressed);
+        System.err.println("Secondary error: " + suppressed);
     }
 }
 ```
 
-## Giữ suppressed exception khi bọc exception
+## Preserving Suppressed Exceptions When Wrapping Exceptions
 
-Khi chuyển một exception sang loại exception khác, hãy giữ exception gốc làm cause:
+When translating an exception into another exception type, keep the original exception as the cause:
 
 ```java
 final class DataAccessException extends RuntimeException {
@@ -142,31 +142,31 @@ final class DataAccessException extends RuntimeException {
 }
 
 DataAccessException translate(IOException original) {
-    return new DataAccessException("Không thể truy cập dữ liệu", original);
+    return new DataAccessException("Unable to access data", original);
 }
 ```
 
-Nếu `original` có suppressed exception, chúng vẫn nằm trên `original` và có thể được truy cập qua `translated.getCause().getSuppressed()`. Chúng không tự chuyển lên `translated.getSuppressed()` vì quan hệ cause và suppressed là hai danh sách riêng.
+If `original` has suppressed exceptions, they remain on `original` and can be accessed via `translated.getCause().getSuppressed()`. They do not automatically move onto `translated.getSuppressed()` because cause and suppressed are two separate lists.
 
-Không tạo exception mới chỉ với message khi cần giữ nguyên thông tin lỗi. Cách đó làm mất liên kết tới exception gốc và các suppressed exception của nó. Nếu có thể truyền exception gốc trực tiếp, hãy ném lại chính exception đó; nếu cần chuyển loại, hãy truyền nó vào constructor làm cause.
+Do not create a new exception with only a message when you need to preserve error details. That loses the link to the original exception and its suppressed exceptions. If the original exception can be propagated directly, rethrow that exception; if type conversion is needed, pass it into the constructor as the cause.
 
-## Lưu ý với exception tự định nghĩa
+## Notes on Custom Exceptions
 
-Các constructor thông dụng như `Exception(String, Throwable)` và `RuntimeException(String, Throwable)` bật cơ chế suppression theo mặc định. `Throwable` cũng có constructor protected cho phép lớp con chủ động cấu hình suppression và stack trace.
+Common constructors such as `Exception(String, Throwable)` and `RuntimeException(String, Throwable)` enable suppression by default. `Throwable` also has a protected constructor that lets subclasses explicitly configure suppression and stack traces.
 
-Nếu một lớp exception tự định nghĩa tắt suppression, các lỗi phụ không được lưu như mong đợi. Vì vậy, exception dùng làm exception chính trong luồng quản lý tài nguyên nên giữ suppression được bật, trừ khi có lý do thiết kế cụ thể để tắt nó.
+If a custom exception class disables suppression, secondary errors are not recorded as expected. Therefore, exceptions used as primary exceptions in resource-management flows should keep suppression enabled unless there is a specific design reason to disable it.
 
-`addSuppressed()` dùng để gắn thủ công một lỗi phụ khi tự xây dựng cơ chế tổng hợp lỗi. Với `try-with-resources`, Java đã thực hiện việc này tự động; thông thường không cần gọi thêm. Không truyền `null` và không thêm chính exception đó vào nó, vì thao tác tự suppress sẽ gây `IllegalArgumentException`.
+`addSuppressed()` is used to manually attach a secondary error when building custom error aggregation. With `try-with-resources`, Java already performs this automatically; extra calls are usually unnecessary. Do not pass `null` and do not add an exception to itself, because self-suppression throws an `IllegalArgumentException`.
 
-## Thực hành tốt
+## Best Practices
 
-- Dùng `try-with-resources` cho đối tượng triển khai `AutoCloseable`; để Java quản lý việc đóng và ghi nhận lỗi.
-- Khai báo các tài nguyên trong cùng câu lệnh `try` khi chúng thuộc cùng một phạm vi sử dụng. Java sẽ đóng chúng theo thứ tự ngược khi rời khỏi khối.
-- Để `close()` báo lỗi có ý nghĩa khi việc giải phóng tài nguyên thất bại; tránh nuốt exception khiến thông tin dọn dẹp biến mất.
-- Khi bắt rồi chuyển exception sang loại khác, luôn giữ exception gốc làm cause.
-- Khi điều tra lỗi, kiểm tra `getSuppressed()` của exception chính và của cause liên quan. Chỉ đọc `getMessage()` có thể bỏ sót chi tiết quan trọng.
-- Viết kiểm thử cho trường hợp phần thân và `close()` cùng lỗi, đồng thời xác nhận exception chính và danh sách suppressed đúng thứ tự.
+- Use `try-with-resources` for objects implementing `AutoCloseable`; let Java manage closing and error recording.
+- Declare resources in the same `try` statement when they belong to the same usage scope. Java will close them in reverse order upon leaving the block.
+- Let `close()` report meaningful errors when releasing a resource fails; avoid swallowing exceptions so cleanup information does not disappear.
+- When catching and translating an exception to another type, always preserve the original exception as the cause.
+- When investigating errors, check `getSuppressed()` on the primary exception and on relevant causes. Reading only `getMessage()` can miss critical details.
+- Write tests for cases where both the body and `close()` fail, and verify that the primary exception and suppressed list are in the correct order.
 
-## Ghi nhớ
+## Key Takeaways
 
-Suppressed exception giúp Java giữ lại lỗi phát sinh trong quá trình đóng tài nguyên mà không làm mất exception đã khiến thao tác chính thất bại. Với `try-with-resources`, hãy để cơ chế ngôn ngữ thực hiện việc đóng theo thứ tự ngược và gắn các lỗi phụ. Khi bắt hoặc bọc exception, giữ nguyên exception gốc để toàn bộ thông tin suppressed vẫn có thể truy cập được.
+Suppressed exceptions allow Java to retain errors thrown while closing resources without losing the exception that caused the primary operation to fail. With `try-with-resources`, let the language mechanism perform reverse-order closing and attach secondary errors. When catching or wrapping exceptions, preserve the original exception so all suppressed information remains accessible.

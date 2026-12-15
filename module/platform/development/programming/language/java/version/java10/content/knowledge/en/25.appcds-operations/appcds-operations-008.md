@@ -1,218 +1,218 @@
-# Nhật ký CDS để xác minh lớp được nạp từ kho chia sẻ
+# CDS Logs for Verifying Classes Are Loaded from a Shared Archive
 
-## 1. Câu hỏi vận hành cần trả lời
+## 1. Operational Question to Answer
 
-Khi bật **Class Data Sharing (CDS)** hoặc **Application Class-Data Sharing (AppCDS)** trong HotSpot JVM, câu hỏi quan trọng không phải chỉ là “có file archive hay chưa?” mà là:
+When enabling **Class Data Sharing (CDS)** or **Application Class-Data Sharing (AppCDS)** in the HotSpot JVM, the key question is not merely "does the archive file exist?" but:
 
-**“Trong lần khởi chạy này, lớp ứng dụng cụ thể có thực sự được nạp từ kho dữ liệu lớp chia sẻ hay vẫn được nạp từ JAR?”**
+**"In this launch, was a specific application class actually loaded from the shared class data archive, or was it still loaded from the JAR?"**
 
-AppCDS được giới thiệu trong **Java 10** qua **JEP 310**. Đây là cơ chế lưu một phần class metadata đã được chuẩn bị vào archive, để các JVM phù hợp có thể memory-map và dùng lại. Tính năng CDS/AppCDS vẫn được sử dụng trong JDK hiện đại, bên cạnh những khả năng **AOT cache** mới hơn. Bài thuộc chủ đề **Vận hành AppCDS**, tập trung vào **nhật ký CDS để xác minh lớp được nạp từ kho chia sẻ**, không chỉ giải thích lý thuyết archive.
+AppCDS was introduced in **Java 10** via **JEP 310**. It stores pre-prepared class metadata in an archive so compatible JVMs can memory-map and reuse it. CDS/AppCDS remains in active use in modern JDKs alongside newer **AOT cache** capabilities. This lesson belongs to **AppCDS Operations**, focusing on **CDS logs to verify classes load from the shared archive**, rather than only explaining archive theory.
 
-Một số sự thật dễ nhầm:
+Commonly confused facts:
 
-- Một file `app.jsa` **tồn tại** nhưng chưa chắc runtime **đã dùng nó**.
-- JVM **mở/memory-map archive thành công** không chứng minh **mọi lớp ứng dụng** được nạp từ archive đó.
-- Các lớp lõi JDK có thể dùng **CDS archive mặc định**, trong khi lớp ứng dụng **vẫn nạp từ JAR**.
-- Lần chạy **tạo archive** và lần chạy **sử dụng archive** có thể khác JDK, JAR, classpath, flags hoặc workload.
-- Ứng dụng cho stdout đúng **không chứng minh** archive được dùng; CDS là tối ưu hóa, không được đổi kết quả nghiệp vụ.
-- Một lần chạy nhanh hơn **không đủ chứng minh** AppCDS hoạt động: còn tác động của filesystem cache, CPU, mạng, framework và JIT.
+- An `app.jsa` file **existing** does not ensure runtime **used it**.
+- The JVM **opening/memory-mapping an archive successfully** does not prove **every application class** loaded from that archive.
+- Core JDK classes may use the **default CDS archive** while application classes **still load from the JAR**.
+- The **archive creation** run and **archive usage** run may differ in JDK, JAR, classpath, flags, or workload.
+- The application producing correct stdout **does not prove** the archive was used; CDS is an optimization and must never change business output.
+- One faster run **is not sufficient proof** that AppCDS works: filesystem cache, CPU, network, frameworks, and JIT also affect timing.
 
-Để có kết luận đáng tin, chúng ta phối hợp hai nguồn:
+To draw reliable conclusions, combine two sources:
 
-1. **`-Xlog:cds`**: thông tin JVM mở, kiểm tra, map archive nào và vì sao có thể dùng hoặc không dùng.
-2. **`-Xlog:class+load`**: thông tin **từng lớp** đã load và **source** của lớp đó. Đây là bằng chứng trực tiếp để kiểm tra “lớp X có đến từ shared archive không?”.
+1. **`-Xlog:cds`**: information on which archive the JVM opens, checks, and maps, and why it can or cannot be used.
+2. **`-Xlog:class+load`**: information on **each loaded class** and that class's **source**. This is direct evidence for checking "did class X come from the shared archive?".
 
-Trên các HotSpot/JDK hỗ trợ **AOT cache**, `-Xlog:aot` còn giúp theo dõi cache AOT. Không đồng nhất log AOT với log per-class của AppCDS; cần xem đúng cơ chế và phiên bản JDK đang dùng.
+On HotSpot/JDKs supporting **AOT cache**, `-Xlog:aot` also tracks AOT cache usage. Do not equate AOT logs with AppCDS per-class logs; verify according to the exact mechanism and JDK version in use.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **CDS của JDK** và **AppCDS của ứng dụng** khi xem log.
-- Đọc được `source: shared objects file`, `source: shared objects file (top)` và `source: file:/.../app.jar`.
-- Bật Unified Logging đúng cách bằng `-Xlog:cds=info` và `-Xlog:class+load=info`.
-- Tạo JAR, tạo dynamic archive, chạy lại có log rồi so sánh với `-Xshare:off` bằng ví dụ **Java 17+ chạy được**.
-- Biết nên kết luận gì khi **thấy/không thấy** tên lớp trong log.
-- Phân biệt xác minh **archive được mở**, **archive được map**, **lớp cụ thể được nạp từ archive** và **hiệu năng cải thiện**.
-- Chẩn đoán những sai khác do classpath, JDK build, archive, flags, modules và container.
-- Giảm độ ồn/log rotation, bảo vệ thông tin đường dẫn nội bộ và ghi báo cáo kỹ thuật có phạm vi.
-- Hiểu vai trò của AOT cache từ JDK 24+ và logging hiện đại trên JDK 25+.
+- Distinguish **JDK CDS** from **application AppCDS** when reading logs.
+- Interpret `source: shared objects file`, `source: shared objects file (top)`, and `source: file:/.../app.jar`.
+- Enable Unified Logging properly with `-Xlog:cds=info` and `-Xlog:class+load=info`.
+- Build a JAR, create a dynamic archive, replay with logging, and compare against `-Xshare:off` using a **runnable Java 17+ example**.
+- Know what to conclude when a class name **appears or is absent** in logs.
+- Distinguish verifying **archive opened**, **archive mapped**, **specific class loaded from archive**, and **performance improved**.
+- Diagnose discrepancies caused by classpath, JDK build, archive, flags, modules, and containers.
+- Reduce noise/configure log rotation, protect internal path details, and write properly scoped technical reports.
+- Understand the role of AOT cache from JDK 24+ and modern logging on JDK 25+.
 
-## 2. Thang bằng chứng: từ file trên đĩa đến lớp được chia sẻ
+## 2. Ladder of Evidence: From File on Disk to Shared Class
 
-Các mức bằng chứng sau **không tương đương**:
+The following levels of evidence are **not equivalent**:
 
 ~~~text
-File demo.jsa đã tồn tại
+demo.jsa file exists
          |
          v
-JVM thử mở demo.jsa
+JVM attempts to open demo.jsa
          |
          v
-JVM mở và map vùng archive phù hợp
+JVM opens and maps eligible archive regions
          |
          v
-Lớp ứng dụng X được load từ shared archive
+Application class X is loaded from shared archive
          |
          v
-Ứng dụng đo được mức tiết kiệm startup/RAM
+Application achieves measured startup/RAM savings
 ~~~
 
-| Bằng chứng | Chỉ cho phép kết luận |
+| Evidence | Only Allows Concluding |
 | --- | --- |
-| `demo.jsa` tồn tại | Có một file archive tại thời điểm kiểm tra. |
-| `cds` log nói `Opened archive ...demo.jsa` | JVM đã mở được file archive đó. |
-| `cds` log nói các vùng archive đã được map | Một số vùng archive được ánh xạ thành công. |
-| `class+load` log cho **lớp X** nói `source: shared objects file (top)` | Lớp X trong lượt chạy này được nạp từ **top/dynamic archive** theo định dạng log HotSpot đó. |
-| `class+load` log cho **lớp X** nói `source: shared objects file` | Lớp X được nạp từ shared archive; cần biết đó là base/static archive trong cấu hình cụ thể. |
-| `class+load` log cho **lớp X** nói `source: file:/.../app.jar` | Lớp X lấy từ JAR theo đường nạp thông thường trong lượt chạy đó. |
-| Một lần chạy nhanh hơn | **Không đủ** để xác nhận nguồn nạp từng lớp hoặc tỷ lệ cải thiện ổn định. |
+| `demo.jsa` exists | An archive file was present at check time. |
+| `cds` log says `Opened archive ...demo.jsa` | The JVM succeeded in opening that archive file. |
+| `cds` log says archive regions were mapped | Certain archive regions mapped successfully. |
+| `class+load` log for **class X** says `source: shared objects file (top)` | Class X in this run loaded from the **top/dynamic archive** per that HotSpot log format. |
+| `class+load` log for **class X** says `source: shared objects file` | Class X loaded from a shared archive; identify whether it is base/static in that configuration. |
+| `class+load` log for **class X** says `source: file:/.../app.jar` | Class X came from the JAR via normal loading in that run. |
+| One faster run | **Insufficient** to confirm per-class loading source or a stable improvement rate. |
 
-**Chốt nguyên tắc:** Nếu yêu cầu là **“xác minh lớp X đã dùng kho chia sẻ”**, hãy lấy **sự kiện nạp lớp X** trong `class+load` làm bằng chứng chính. Log `cds` là bằng chứng hỗ trợ về trạng thái archive, không thay thế per-class event.
+**Core rule:** When asked to **"verify class X used the shared archive,"** take the **loading event for class X** in `class+load` as primary evidence. `cds` logs provide supporting evidence on archive status, not a substitute for per-class events.
 
-### 2.1. Vì sao log của lớp `java.*` có thể gây hiểu lầm?
+### 2.1. Why Can Logs for `java.*` Classes Be Misleading?
 
-Một JDK hiện đại thường có sẵn archive CDS mặc định. Kết quả như:
+Modern JDKs usually include a default CDS archive. Output like:
 
 ~~~text
 [info][class,load] java.lang.Object source: shared objects file
 [info][class,load] java.lang.String source: shared objects file
 ~~~
 
-chỉ xác nhận một số **lớp JDK** đến từ shared archive. Nó **không xác nhận** các lớp `com.company.*` hay `demo.*` thuộc ứng dụng đã dùng AppCDS.
+only confirms certain **JDK classes** came from the shared archive. It **does not confirm** application classes like `com.company.*` or `demo.*` used AppCDS.
 
-Nếu đồng thời có:
+If at the same time you see:
 
 ~~~text
 [info][class,load] com.example.Main source: file:/.../app.jar
 ~~~
 
-thì `com.example.Main` **đã được nạp từ JAR**, dù các lớp của JDK dùng CDS thành công.
+then `com.example.Main` **was loaded from the JAR**, even though JDK classes used CDS successfully.
 
-## 3. Unified Logging: cờ hiện hành cần dùng
+## 3. Unified Logging: Active Flags to Use
 
-HotSpot sử dụng **JVM Unified Logging** với cú pháp tổng quát:
+HotSpot uses **JVM Unified Logging** with general syntax:
 
 ~~~text
 -Xlog:<tag-selector>=<level>:<output>:<decorators>:<output-options>
 ~~~
 
-Những phần chính:
+Main components:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| `tag-selector` | Chọn loại thông tin. | `cds`, `class+load`, `aot`. |
-| `level` | Độ chi tiết log. | `info`, `debug`, `trace`. |
-| `output` | Console hoặc file. | `stdout`, `stderr`, `file=cds.log`. |
-| `decorators` | Thời gian, level, tags, v.v. | `uptime,level,tags`. |
-| `output-options` | Giới hạn file và xoay vòng. | `filecount=5,filesize=10M`. |
+| `tag-selector` | Selects message categories. | `cds`, `class+load`, `aot`. |
+| `level` | Log verbosity level. | `info`, `debug`, `trace`. |
+| `output` | Console or file. | `stdout`, `stderr`, `file=cds.log`. |
+| `decorators` | Timestamp, level, tags, etc. | `uptime,level,tags`. |
+| `output-options` | File limits and rotation. | `filecount=5,filesize=10M`. |
 
-Những lệnh cơ bản:
+Basic commands:
 
 ~~~bash
 java -Xlog:cds=info -cp demo.jar CdsLogProof
 java -Xlog:class+load=info -cp demo.jar CdsLogProof
 ~~~
 
-Dùng một lệnh có cả hai log, mỗi nguồn ở file riêng:
+Single command capturing both logs into separate files:
 
 ~~~bash
 java -XX:SharedArchiveFile=demo.jsa -Xlog:cds=info:file=cds-use.log -Xlog:class+load=info:file=class-use.log -cp demo.jar CdsLogProof
 ~~~
 
-Lưu ý:
+Notes:
 
-- `cds` là tag của hoạt động Class Data Sharing.
-- `class+load` là **tổ hợp hai tag** `class` và `load`; dấu cộng có ý nghĩa trong selector.
-- Mức `info` phù hợp để xác minh nguồn nạp lớp trong demo.
-- `debug` có thể cung cấp chi tiết hơn, nhưng log lớn hơn.
-- Không bật `-Xlog:all=trace` lâu dài chỉ để tìm một lớp.
-- Những lệnh này áp dụng cho **HotSpot/OpenJDK** với hệ thống log tương ứng, không phải lời cam kết tất cả JVM khác hãng hỗ trợ đúng cú pháp.
+- `cds` is the tag for Class Data Sharing activity.
+- `class+load` is a **combination of two tags** `class` and `load`; the plus sign is significant in selectors.
+- Level `info` is suitable for verifying class loading sources in demos.
+- `debug` provides more detail, at the cost of larger logs.
+- Do not leave `-Xlog:all=trace` enabled long-term just to find one class.
+- These commands apply to **HotSpot/OpenJDK** with its unified logging framework, not a guarantee that every other vendor's JVM supports identical syntax.
 
-### 3.1. Hỏi JVM đang dùng có hỗ trợ tag/level nào
+### 3.1. Querying Which Tags/Levels Your JVM Supports
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Lệnh liệt kê tag, level, decorator và output option **thực sự được bản JVM đó hỗ trợ**. Dùng khi triển khai trên JDK/VM không giống máy phát triển.
+Lists tags, levels, decorators, and output options **actually supported by that JVM binary**. Use it when deploying to a JDK/VM different from your dev machine.
 
-### 3.2. Đừng dùng các cờ logging cũ đã bị thay thế
+### 3.2. Do Not Use Legacy Replaced Logging Flags
 
-Với HotSpot hiện đại, `-Xlog:class+load=info` là lựa chọn thích hợp để theo dõi nạp lớp. Những cờ logging cũ đã được thay bằng Unified Logging có thể không còn được chấp nhận. Bài này **không** dùng cờ đã bị loại bỏ làm giải pháp vận hành.
+In modern HotSpot, `-Xlog:class+load=info` is the right choice for tracing class loads. Legacy logging flags replaced by Unified Logging may no longer be accepted. This lesson **does not** use removed flags as operational solutions.
 
-### 3.3. Hiểu định dạng một dòng log
+### 3.3. Understanding a Log Line's Format
 
-Một dòng đã quan sát trên JDK 24:
+A line observed on JDK 24:
 
 ~~~text
 [0.036s][info][class,load] CdsLogProof source: shared objects file (top)
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `0.036s`: thời gian tính từ lúc JVM bắt đầu; thay đổi giữa các lượt chạy.
+- `0.036s`: elapsed time since JVM startup; varies across runs.
 - `info`: log level.
-- `class,load`: nhóm tags.
-- `CdsLogProof`: tên lớp đã được nạp.
-- `source: shared objects file (top)`: nguồn lớp là **dynamic/top shared archive** trong thử nghiệm.
+- `class,load`: tag set.
+- `CdsLogProof`: loaded class name.
+- `source: shared objects file (top)`: class source is the **dynamic/top shared archive** in the experiment.
 
-**Đừng assert timestamp, thứ tự mọi dòng, địa chỉ bộ nhớ hoặc đường dẫn tuyệt đối** trong kiểm thử đa nền tảng. Tên lớp + nguồn nạp + đúng lượt chạy có giá trị chứng minh cao hơn.
+**Do not assert timestamps, exact ordering of all lines, memory addresses, or absolute paths** in cross-platform tests. Class name + loading source + exact run context provide far stronger proof.
 
-## 4. Cách hiểu ba loại `source` quan trọng
+## 4. Interpreting the Three Important `source` Types
 
 ### 4.1. `source: shared objects file`
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.Object source: shared objects file
 ~~~
 
-Đây là dấu hiệu lớp được lấy từ một CDS archive. Trong một cấu hình **base + top** của HotSpot, dấu hiệu **không có `(top)`** thường là archive nền/static.
+Indicates the class came from a CDS archive. In a HotSpot **base + top** setup, the label **without `(top)`** typically refers to the base/static archive.
 
-**Không viết rule:** “mọi lớp có `source: shared objects file` đều chỉ là lớp JDK.” Một **static archive do ứng dụng tạo** cũng có thể chứa lớp ứng dụng; khi ấy cần nhìn topology/cấu hình archive để hiểu nguồn. Dấu hiệu chỉ chứng minh **shared archive**.
+**Do not write a rule saying:** "every class with `source: shared objects file` is only a JDK class." A **static archive built for an application** can also hold application classes; inspect the archive topology/configuration to know the source. The label alone proves **shared archive**.
 
 ### 4.2. `source: shared objects file (top)`
 
-Ví dụ:
+Example:
 
 ~~~text
 CdsLogProof source: shared objects file (top)
 CdsLogProof$Worker source: shared objects file (top)
 ~~~
 
-Đây là dấu hiệu đặc trưng của **dynamic/top archive** trong JDK 24 được kiểm chứng. Nếu lớp này thuộc JAR demo, đó là **chứng cứ trực tiếp AppCDS cho lớp cụ thể ấy**.
+This is the characteristic indicator of the **dynamic/top archive** on the verified JDK 24 runtime. If that class belongs to the demo JAR, this is **direct AppCDS proof for that specific class**.
 
-Nhưng không nên suy rộng “mọi JDK và mọi kiểu archive phải có `(top)`”. Static archive chứa lớp ứng dụng có thể cho dạng nguồn khác.
+However, do not generalize "every JDK and every archive type must print `(top)`." A static archive holding application classes can report a different source format.
 
 ### 4.3. `source: file:/.../demo.jar`
 
-Ví dụ:
+Example:
 
 ~~~text
 CdsLogProof source: file:/.../demo.jar
 ~~~
 
-Điều này có nghĩa lớp được nạp từ file/JAR thông thường trong lượt chạy. **Không phải lỗi chức năng**; JVM vẫn hoàn toàn có thể chạy đúng. Nếu mục tiêu là tối ưu AppCDS cho lớp đó, bạn cần kiểm tra lý do nó không được lấy từ archive.
+Means the class loaded normally from the file/JAR in that run. **Not a functional error**; the JVM still executes correctly. If your goal is AppCDS optimization for that class, investigate why it was not loaded from the archive.
 
-Các lớp từ module image hoặc class loader tùy chỉnh có thể có source khác; không cứng hóa bộ parser log để coi mọi source ngoài ba nhãn trên là lỗi.
+Classes from the module image or custom class loaders may show other sources; do not hardcode log parsers to treat any source outside these three labels as an error.
 
-### 4.4. Lớp lambda/generated class có thể làm test mong manh
+### 4.4. Lambda/Generated Classes Can Make Tests Brittle
 
-Nếu chương trình dùng Stream lambda, log có thể chứa một tên dạng:
+If a program uses Stream lambdas, logs may contain names like:
 
 ~~~text
 CdsLogProof$$Lambda/... source: shared objects file (top)
 ~~~
 
-Tên, số thứ tự, hậu tố địa chỉ và nguồn nạp **có thể thay đổi** giữa JDK, VM flags và kiểu tối ưu. Muốn xác minh ổn định hơn, hãy chọn **lớp application tự định nghĩa**, như `CdsLogProof` hoặc `CdsLogProof$Worker`.
+Names, indices, address suffixes, and loading sources **can vary** across JDKs, VM flags, and optimizations. For more stable verification, pick **explicitly defined application classes**, such as `CdsLogProof` or `CdsLogProof$Worker`.
 
-## 5. Bài lab Java 17+: nguồn, JAR, archive, log và đối chứng
+## 5. Java 17+ Lab: Source, JAR, Archive, Logs, and Control Run
 
-Đây là một chương trình độc lập, đã **biên dịch và chạy bằng HotSpot JDK 24**. Bài thử tạo dynamic archive, sử dụng archive và đối chứng khi tắt CDS. Ngoài JDK, không cần thư viện phụ.
+This is a standalone program, **compiled and run on HotSpot JDK 24**. The exercise builds a dynamic archive, uses the archive, and runs a control check with CDS disabled. Beyond the JDK, no extra libraries are needed.
 
-### 5.1. Tạo `CdsLogProof.java`
+### 5.1. Create `CdsLogProof.java`
 
 ~~~java
 import java.util.List;
@@ -236,16 +236,16 @@ public class CdsLogProof {
 }
 ~~~
 
-Stdout của chương trình khi chạy đúng:
+Expected stdout when run properly:
 
 ~~~text
 status=ready
 total=10
 ~~~
 
-Hai dòng trên phản ánh **logic ứng dụng**, không phải bằng chứng CDN/CDS. Bằng chứng class sharing sẽ nằm trong file log JVM ở các bước sau.
+These two lines reflect **application logic**, not CDS evidence. Class sharing proof resides in the JVM log files in subsequent steps.
 
-### 5.2. Compile và đóng gói thành JAR
+### 5.2. Compile and Package into a JAR
 
 Linux/macOS:
 
@@ -263,19 +263,19 @@ javac -encoding UTF-8 -d classes CdsLogProof.java
 jar --create --file demo.jar -C classes .
 ~~~
 
-Lệnh `javac` tạo class chính và class lồng trong thư mục `classes`. Lệnh `jar` đóng gói chúng vào `demo.jar`.
+`javac` emits the main class and nested class inside `classes`. `jar` packages them into `demo.jar`.
 
-**Vì sao dùng JAR thay vì `-cp classes`?** Tài liệu CDS hiện hành quy định những giới hạn với classpath/module path khi tạo archive, gồm trường hợp **non-empty directories**. Dùng JAR bất biến giúp demo đơn giản và tránh phụ thuộc vào đường tải lớp không được hỗ trợ trong kịch bản archive cụ thể.
+**Why use a JAR instead of `-cp classes`?** Current CDS documentation specifies restrictions on classpaths/module paths during archive creation, including **non-empty directories**. Using an immutable JAR keeps the demo simple and avoids relying on class loading paths unsupported in specific archive scenarios.
 
-Có thể xem các entry:
+Inspect entries:
 
 ~~~bash
 jar --list --file demo.jar
 ~~~
 
-Bạn sẽ thấy các file class, trong đó có `CdsLogProof.class` và `CdsLogProof$Worker.class`.
+You will see the class files, including `CdsLogProof.class` and `CdsLogProof$Worker.class`.
 
-### 5.3. Chạy bình thường
+### 5.3. Normal Run
 
 ~~~bash
 java -cp demo.jar CdsLogProof
@@ -288,45 +288,45 @@ status=ready
 total=10
 ~~~
 
-JDK hiện đại có thể **đã dùng default CDS archive** cho lớp JDK ở bước này; “chạy bình thường” không đồng nghĩa “CDS tắt hoàn toàn”.
+Modern JDKs may **already use the default CDS archive** for JDK classes at this step; "normal run" does not imply "CDS is completely off."
 
-### 5.4. Tạo dynamic AppCDS archive
+### 5.4. Create Dynamic AppCDS Archive
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=demo.jsa -cp demo.jar CdsLogProof
 ~~~
 
-Trên JDK hỗ trợ, JVM ghi một **dynamic archive** lúc ứng dụng kết thúc bình thường. Khi dùng base archive mặc định, top archive chỉ cần ghi những lớp phù hợp chưa có trong base.
+On supported JDKs, the JVM writes a **dynamic archive** when the application exits normally. Using the default base archive, the top archive only needs to record eligible classes missing from the base.
 
-Kết quả đã kiểm chứng trên JDK 24:
+Verified result on JDK 24:
 
 - Exit code `0`.
-- File `demo.jsa` được tạo.
-- Stdout vẫn là `status=ready`, `total=10`.
+- `demo.jsa` file created.
+- Stdout remains `status=ready`, `total=10`.
 
-**Giới hạn:** File tạo thành công không chứng minh mọi class trong JAR đều được archive. Chỉ các lớp được kích hoạt và đủ điều kiện mới có cơ hội được ghi.
+**Limitation:** Successful file creation does not prove every class in the JAR was archived. Only classes triggered and eligible have a chance to be written.
 
-### 5.5. Chạy với archive và bật đúng hai nguồn log
+### 5.5. Run with Archive and Both Log Streams Enabled
 
 ~~~bash
 java -XX:SharedArchiveFile=demo.jsa -Xlog:cds=info:file=cds-use.log -Xlog:class+load=info:file=class-use.log -cp demo.jar CdsLogProof
 ~~~
 
-Chương trình tiếp tục in:
+The program continues printing:
 
 ~~~text
 status=ready
 total=10
 ~~~
 
-Hai file có vai trò khác nhau:
+The two files play distinct roles:
 
-- `cds-use.log`: xác nhận trạng thái mở/ánh xạ archive.
-- `class-use.log`: quan sát source của từng class được load.
+- `cds-use.log`: confirms archive open/mapping status.
+- `class-use.log`: inspects the source of each loaded class.
 
-**Đừng chạy lại `-XX:ArchiveClassesAtExit` ở bước xác minh rồi cho rằng log training là log production**. Đây là một **lượt runtime riêng** dùng `-XX:SharedArchiveFile`.
+**Do not re-run `-XX:ArchiveClassesAtExit` in the verification step and treat training logs as production logs.** This is a **separate runtime run** using `-XX:SharedArchiveFile`.
 
-### 5.6. Trích log trên Linux/macOS
+### 5.6. Filtering Logs on Linux/macOS
 
 ~~~bash
 grep 'CdsLogProof' class-use.log
@@ -342,7 +342,7 @@ Select-String -Path class-use.log -Pattern 'java.lang.Object'
 Select-String -Path cds-use.log -Pattern 'Opened archive|Mapped'
 ~~~
 
-**Trích log thực tế được kiểm chứng trên JDK 24**, bỏ timestamp và đường dẫn máy:
+**Actual log excerpt verified on JDK 24**, with timestamps and machine paths elided:
 
 ~~~text
 [info][class,load] CdsLogProof source: shared objects file (top)
@@ -352,51 +352,51 @@ Select-String -Path cds-use.log -Pattern 'Opened archive|Mapped'
 [info][cds] Opened archive .../demo.jsa.
 ~~~
 
-Các dòng `Opened archive` đến từ `cds-use.log`, còn `source` đến từ `class-use.log`. Chúng không nhất thiết xuất hiện theo thứ tự trên trong file gốc.
+The `Opened archive` lines come from `cds-use.log`, while `source` lines come from `class-use.log`. They need not appear in the exact order shown above in the original files.
 
-Kết luận đúng: **CdsLogProof và Worker đã nạp từ dynamic/top shared archive trong lượt chạy thử nghiệm**, còn `java.lang.Object` đến từ shared archive nền. Các log mapping cho biết JVM mở được các archive liên quan.
+Correct conclusion: **CdsLogProof and Worker loaded from the dynamic/top shared archive in the test run**, while `java.lang.Object` came from the base shared archive. The mapping logs confirm the JVM opened the relevant archives.
 
-### 5.7. Đối chứng với `-Xshare:off`
+### 5.7. Control Run with `-Xshare:off`
 
 ~~~bash
 java -Xshare:off -Xlog:class+load=info:file=class-off.log -cp demo.jar CdsLogProof
 ~~~
 
-Stdout vẫn là:
+Stdout remains:
 
 ~~~text
 status=ready
 total=10
 ~~~
 
-Nhưng trong `class-off.log`, kết quả quan sát cho lớp ứng dụng chuyển thành:
+However, in `class-off.log`, observed sources for application classes switch to:
 
 ~~~text
 [info][class,load] CdsLogProof source: file:/.../demo.jar
 [info][class,load] CdsLogProof$Worker source: file:/.../demo.jar
 ~~~
 
-Đó là **đối chứng có ý nghĩa**: cùng JAR và code có output như nhau, trong khi nguồn nạp lớp thay đổi. Không có `-Xshare:off`, việc một app chạy thành công không đủ để kết luận archive hoạt động.
+This is a **meaningful control comparison**: identical JAR and code produce identical output, while the class loading source changes. Without `-Xshare:off`, an app running successfully is insufficient to conclude the archive worked.
 
-### 5.8. Bảng kết quả kiểm chứng
+### 5.8. Verification Summary Table
 
-| Hoạt động | Kết quả JDK 24 thử nghiệm |
+| Activity | Tested JDK 24 Outcome |
 | --- | --- |
-| Compile bằng `javac` | Thành công. |
-| Tạo `demo.jar` | Thành công. |
-| Tạo `demo.jsa` với `ArchiveClassesAtExit` | Exit code 0, file tồn tại. |
-| Chạy lại với `SharedArchiveFile` | Exit code 0, stdout đúng. |
-| `cds-use.log` | Có `Opened archive` cho base archive và `demo.jsa`. |
-| `class-use.log` | Lớp chính và lớp lồng có `source: shared objects file (top)`. |
-| `class-use.log` | `java.lang.Object` có `source: shared objects file`. |
-| `class-off.log` | Lớp ứng dụng có `source: file:/.../demo.jar`. |
-| Stdout ở train/use/off | Luôn hai dòng `status=ready` và `total=10`. |
+| Compile with `javac` | Succeeded. |
+| Package `demo.jar` | Succeeded. |
+| Create `demo.jsa` via `ArchiveClassesAtExit` | Exit code 0, file exists. |
+| Replay with `SharedArchiveFile` | Exit code 0, stdout matches. |
+| `cds-use.log` | Shows `Opened archive` for base archive and `demo.jsa`. |
+| `class-use.log` | Main and nested classes show `source: shared objects file (top)`. |
+| `class-use.log` | `java.lang.Object` shows `source: shared objects file`. |
+| `class-off.log` | Application classes show `source: file:/.../demo.jar`. |
+| Stdout across train/use/off | Consistently two lines `status=ready` and `total=10`. |
 
-Trong thử nghiệm này, các bước đã được tự động đối chiếu và có **exit code 0**. Trên JVM/JDK/OS khác, **timestamp, log order, tên file archive nền, địa chỉ ảo và path** có thể khác; hãy đọc log thực tế thay vì sao chép kết quả máy thử.
+In this test, all steps were automatically verified with **exit code 0**. On another JVM/JDK/OS, **timestamps, log ordering, base archive filenames, virtual addresses, and paths** may differ; read actual logs rather than copying the test machine's output.
 
-## 6. Đọc log `cds`: mở được file chưa có nghĩa lớp X dùng file đó
+## 6. Reading `cds` Logs: Opening a File Does Not Mean Class X Used It
 
-Một số dòng `cds-use.log` có thể giống:
+Some lines in `cds-use.log` may look like:
 
 ~~~text
 [info][cds] trying to map .../classes.jsa
@@ -406,420 +406,420 @@ Một số dòng `cds-use.log` có thể giống:
 [info][cds] Mapped static region #1 ... (ReadOnly)
 ~~~
 
-Thông tin trên chứng minh JVM **đã thử mở/mapping archive**. Dù như vậy, vẫn cần kiểm tra **`class+load`** của lớp đích.
+This proves the JVM **attempted to open and map the archives**. Even so, you must still inspect **`class+load`** for target classes.
 
-Bảng phân công:
+Responsibility matrix:
 
-| Bạn đang hỏi | Nguồn log nên xem |
+| Question You Are Asking | Log Source to Check |
 | --- | --- |
-| JVM có mở đúng `demo.jsa` không? | `-Xlog:cds=info`. |
-| JVM có map các vùng của archive không? | `-Xlog:cds=info` và tăng `debug` nếu cần. |
-| Class X được nạp từ JAR hay shared archive? | `-Xlog:class+load=info`. |
-| X có đến từ dynamic top archive không? | `class+load`, tìm X với `source: shared objects file (top)`. |
-| JDK chỉ đang dùng base archive? | `cds` để xem topology, `class+load` để kiểm tra lớp app. |
-| Cache AOT mới trên JDK 25+ có dùng được không? | `-Xlog:aot` và docs AOT của JDK đó. |
-| Startup có cải thiện đáng kể không? | Benchmark riêng, không suy từ log class source. |
+| Did the JVM open the right `demo.jsa`? | `-Xlog:cds=info`. |
+| Did the JVM map the archive regions? | `-Xlog:cds=info`, escalate to `debug` if needed. |
+| Did class X load from JAR or shared archive? | `-Xlog:class+load=info`. |
+| Did X come from the dynamic top archive? | `class+load`, look for X with `source: shared objects file (top)`. |
+| Is the JDK only using the base archive? | `cds` to check topology, `class+load` to inspect app classes. |
+| Is the new AOT cache on JDK 25+ usable? | `-Xlog:aot` and AOT docs for that JDK. |
+| Did startup improve significantly? | Dedicated benchmark, not inferred from class source logs. |
 
-**Một kết luận chính xác phải ghi rõ:** lớp nào, JVM instance nào, lệnh chạy nào, build JDK nào, và nguồn nạp trong log.
+**An accurate conclusion must specify:** which class, which JVM instance, which launch command, which JDK build, and which loading source appeared in the log.
 
-### 6.1. Không đồng nhất “nạp từ shared archive” với “metadata đã chia sẻ RAM vật lý”
+### 6.1. Do Not Equate "Loaded from Shared Archive" with "Metadata Shared in Physical RAM"
 
-CDS lưu dữ liệu lớp đã chuẩn bị vào archive và runtime có thể memory-map chúng. Log nạp lớp xác nhận **nguồn lớp**; nó không tự đo số **physical pages** được chia sẻ với JVM khác.
+CDS stores prepared class data in an archive and the runtime can memory-map it. Class loading logs confirm the **class source**; they do not measure how many **physical pages** are shared with another JVM.
 
-Với nhiều tiến trình, dùng metric như RSS/PSS/private mappings theo công cụ OS tương ứng khi phân tích memory footprint. Không diễn giải một dòng log thành “đã tiết kiệm đúng X MiB”.
+With multiple processes, use metrics such as RSS/PSS/private mappings via OS tools when analyzing memory footprint. Never translate a single log line into "saved exactly X MiB."
 
-## 7. Nếu không thấy lớp ứng dụng trong log?
+## 7. What If the Application Class Is Missing from the Log?
 
-Giả sử lệnh:
+Suppose:
 
 ~~~bash
 grep 'com.example.ReportService' class-use.log
 ~~~
 
-không trả dòng nào. Đó là dấu hiệu **chưa có bằng chứng**, không nhất thiết là “ReportService không được archive”.
+returns no lines. That means **no evidence yet**, not necessarily "ReportService wasn't archived."
 
-Các khả năng:
+Possibilities:
 
-1. Workload không chạy code dùng lớp này, nên lớp **chưa load**.
-2. Bạn xem log của **JVM khác** hoặc thời điểm khác.
-3. Logging được bật không đúng level/tag, hoặc sau khi lớp đã load.
-4. File log ở đường dẫn khác, đã bị xoay vòng, hoặc bộ thu thập log đã loại bớt.
-5. Tên lớp không đúng: nested class dùng `$`, lambda có tên generated.
-6. Một classloader/tầng framework khác tạo tên lớp mà bạn không dự kiến.
+1. The workload did not execute code using this class, so the class **has not loaded yet**.
+2. You are inspecting logs from a **different JVM** or different time window.
+3. Logging was enabled at the wrong level/tag, or attached after the class loaded.
+4. The log file is at another path, rotated out, or truncated by a log collector.
+5. Incorrect class name: nested classes use `$`, lambdas have generated names.
+6. Another classloader/framework layer generated a class name you didn't anticipate.
 
-**Quy trình:** kích hoạt một workload chắc chắn sử dụng lớp, xem một event class-load cho nó, rồi mới xét `source`. Nếu hoàn toàn không có event, chưa có đủ thông tin để kết luận **từ archive** hay **từ JAR**.
+**Procedure:** trigger a workload guaranteed to use the class, observe a class-load event for it, and only then examine `source`. With no event at all, there is insufficient evidence to conclude **from archive** vs. **from JAR**.
 
-### 7.1. Nếu có event lớp app nhưng source là JAR?
+### 7.1. What If the App Class Event Exists, but Source Is JAR?
 
-Lúc đó có thể nói chính xác: “Trong lượt chạy đang xem, lớp này được nạp từ JAR.” Nhưng nguyên nhân có thể khác nhau:
+Then you can accurately state: "In the observed run, this class loaded from the JAR." However, root causes vary:
 
-- App archive **không có lớp** này do training run không kích hoạt nó.
-- Archive bị bỏ qua do JDK/JAR/classpath thay đổi.
-- Classloader/agent/custom loading không đủ điều kiện dùng archived copy.
-- Startup flags chưa thực sự truyền app archive.
-- Lớp bị transform hoặc có ràng buộc khác theo HotSpot.
+- The app archive **lacks the class** because the training run never triggered it.
+- The archive was skipped due to JDK/JAR/classpath changes.
+- Classloader/agent/custom loading was ineligible to use the archived copy.
+- Startup flags did not actually pass the app archive.
+- The class was transformed or hit another HotSpot constraint.
 
-Lúc này mới đọc **`cds` log** để điều tra nguyên nhân. Đừng mặc định lỗi luôn do một nguyên nhân như “archive hỏng”.
+At this point, read **`cds` logs** to investigate why. Do not assume a single cause like "corrupted archive."
 
-### 7.2. Nếu chỉ thấy `java.lang.Object` từ shared archive?
+### 7.2. What If Only `java.lang.Object` Appears from the Shared Archive?
 
-Có thể trả lời **base CDS đang có tác dụng với lớp này**; chưa có bằng chứng AppCDS của ứng dụng hoạt động. Hãy lọc thêm tên lớp app và xem top archive có được mở không.
+You can state **base CDS is active for this class**; there is not yet evidence that application AppCDS is active. Filter additionally for application class names and check whether the top archive opened.
 
-### 7.3. Nếu ứng dụng chạy tốt nhưng archive không được dùng?
+### 7.3. What If the App Runs Fine Even Though the Archive Wasn't Used?
 
-Trong nhiều cấu hình JVM cho phép **fallback** sang đường nạp thông thường. Đây có thể là hành vi chủ ý để ứng dụng vẫn hoạt động khi cache không phù hợp. Cần phân biệt mục tiêu **availability** với mục tiêu **startup optimization**.
+Many JVM configurations allow **fallback** to normal loading. This can be intentional behavior to keep the application running when a cache is incompatible. Distinguish **availability** goals from **startup optimization** goals.
 
-## 8. Log của lượt **huấn luyện** và lượt **sử dụng** khác nhau
+## 8. Logs from **Training** Runs and **Usage** Runs Differ
 
-| Giai đoạn | Ví dụ lệnh | Thứ cần xác minh |
+| Phase | Example Command | What to Verify |
 | --- | --- | --- |
-| Tạo archive | `-XX:ArchiveClassesAtExit=demo.jsa` | Archive được ghi sau một workload; có file phù hợp để dùng thử. |
-| Dùng archive | `-XX:SharedArchiveFile=demo.jsa` | JVM có mở/map đúng archive không và từng lớp có source từ archive không? |
-| Đối chứng | `-Xshare:off` | Ứng dụng vẫn chạy đúng, lớp từ nguồn thường; dùng để so benchmark. |
+| Create archive | `-XX:ArchiveClassesAtExit=demo.jsa` | Archive is written after a workload; a valid file exists to test. |
+| Use archive | `-XX:SharedArchiveFile=demo.jsa` | Did the JVM open/map the right archive, and do individual classes show archive sources? |
+| Control | `-Xshare:off` | App still runs properly with normal sources; used for benchmark comparisons. |
 
-Lỗi thường gặp: xem log `class+load` của **training run** rồi báo “production đã nạp lớp X từ archive”. Đó là hai process với hai giai đoạn khác nhau.
+Common mistake: inspecting `class+load` logs of the **training run** and reporting "production loaded class X from the archive." Those are two separate processes in two separate phases.
 
-Cũng không được suy luận “một lớp đã nạp khi training thì chắc chắn được archive” — việc ghi vào archive còn phụ thuộc điều kiện HotSpot và môi trường.
+Nor can you infer "a class loaded during training is guaranteed to be archived" — inclusion in the archive still depends on HotSpot eligibility rules and environment.
 
-### 8.1. Để log của từng giai đoạn ở file khác nhau
+### 8.1. Keep Logs from Each Phase in Separate Files
 
-Nếu cần log training:
+If training logs are needed:
 
 ~~~bash
 java -Xlog:cds=info:file=cds-train.log -XX:ArchiveClassesAtExit=demo.jsa -cp demo.jar CdsLogProof
 ~~~
 
-Khi dùng:
+When using:
 
 ~~~bash
 java -XX:SharedArchiveFile=demo.jsa -Xlog:cds=info:file=cds-use.log -Xlog:class+load=info:file=class-use.log -cp demo.jar CdsLogProof
 ~~~
 
-Không dùng chung một file log cho các lượt nếu điều đó khiến khó phân biệt lệnh hoặc thời điểm nào tạo ra thông điệp.
+Do not reuse the same log file across runs if doing so makes it hard to tell which command or timestamp produced which messages.
 
-## 9. Những điều kiện làm archive không còn áp dụng được
+## 9. Conditions That Invalidate an Archive
 
-AppCDS archive có liên hệ chặt với **JDK build và nội dung ứng dụng**. Những điểm cần kiểm tra khi log không có shared source:
+AppCDS archives are tightly bound to the **JDK build and application contents**. Check these when logs show no shared source:
 
-| Yếu tố | Rủi ro | Cách xác minh |
+| Factor | Risk | How to Verify |
 | --- | --- | --- |
-| **JDK build** | Build khác có thể không hiểu archive cũ. | Đối chiếu JDK thực tế và log CDS; tạo lại khi đổi JDK. |
-| **JAR** | Thay đổi content khiến metadata không còn khớp. | Giữ JAR immutable sau khi dump, đối chiếu digest/version. |
-| **Classpath** | Sai thứ tự/phần tử, đường dẫn khác kịch bản hỗ trợ. | Xem startup command thật và restrictions của JDK. |
-| **Module path/options** | Module graph/options không nhất quán. | Đối chiếu các options giữa train/use. |
-| **OS/CPU** | Archive phụ thuộc nền tảng/runtime. | Tạo/test ở môi trường tương thích với deployment. |
-| **Classloader/agent** | Lớp transform hoặc custom loading có thể không dùng archive. | Xem event class source và log từ loader/agent. |
-| **Archive permissions/path** | File không đọc được hay không mount trong container. | Đọc lỗi trong `cds` log, kiểm tra quyền. |
-| **VM flags** | Một số flags khiến CDS không dùng được hoặc giảm phạm vi. | Xem log compatibility và Java launcher docs. |
+| **JDK build** | A different build may not accept the old archive. | Check actual JDK and CDS logs; regenerate on JDK change. |
+| **JAR** | Content changes break metadata match. | Keep JAR immutable after dump; check digest/version. |
+| **Classpath** | Wrong order/entries or unsupported path layout. | Inspect actual startup command and JDK restrictions. |
+| **Module path/options** | Inconsistent module graph/options. | Compare options between train and use. |
+| **OS/CPU** | Archive depends on platform/runtime. | Build/test in an environment matching deployment. |
+| **Classloader/agent** | Transformed or custom-loaded classes may skip archive. | Check class source events and loader/agent logs. |
+| **Archive permissions/path** | Unreadable file or missing container mount. | Read errors in `cds` log; check permissions. |
+| **VM flags** | Some flags disable CDS or narrow scope. | Check compatibility logs and Java launcher docs. |
 
-Đây là **các nhóm nguyên nhân để điều tra**, không phải lời cam kết mọi thay đổi trong bảng đều gây lỗi mọi JDK.
+These are **categories to investigate**, not a claim that every change in the table fails on every JDK.
 
-### 9.1. `-Xshare:auto`, `-Xshare:on` và `-Xshare:off`
+### 9.1. `-Xshare:auto`, `-Xshare:on`, and `-Xshare:off`
 
-| Cờ | Hành vi | Phù hợp |
+| Flag | Behavior | Suitability |
 | --- | --- | --- |
-| `-Xshare:auto` | Dùng archive nếu phù hợp, có thể tiếp tục bình thường nếu không dùng được. | Thường phù hợp production; JDK hiện đại bật CDS tự động. |
-| `-Xshare:on` | Buộc dùng CDS; có thể khiến JVM thoát nếu không thể dùng. | QA/fail-fast diagnostics, **không phải mặc định production**. |
-| `-Xshare:off` | Tắt CDS. | Đối chứng benchmark và điều tra nạp lớp. |
+| `-Xshare:auto` | Uses archive if suitable, proceeds normally if unusable. | Usually appropriate for production; modern JDKs enable CDS automatically. |
+| `-Xshare:on` | Forces CDS usage; exits JVM if unusable. | QA/fail-fast diagnostics, **not a production default**. |
+| `-Xshare:off` | Disables CDS. | Benchmark baselines and class-loading investigations. |
 
-Tài liệu Oracle cảnh báo `-Xshare:on` có thể gây lỗi startup khi archive hoặc VM options không tương thích. Đừng đặt production vào trạng thái không khởi động được chỉ để buộc một tối ưu hoạt động.
+Oracle documentation warns `-Xshare:on` can cause startup failures when archives or VM options are incompatible. Do not put production at risk of failing to start just to force an optimization.
 
-### 9.2. Static archive so với dynamic/top archive
+### 9.2. Static Archive vs. Dynamic/Top Archive
 
-Archive **base/static** có thể chứa cả lớp JDK và lớp ứng dụng theo quy trình tạo. Archive **dynamic/top** bổ sung những lớp được quan sát trong training run dựa vào base. Khi dùng top archive, có thể chỉ truyền:
+A **base/static** archive can store both JDK classes and application classes depending on how it was built. A **dynamic/top** archive adds classes observed during a training run on top of a base. When using a top archive, you can often pass only:
 
 ~~~bash
 java -XX:SharedArchiveFile=demo.jsa -cp demo.jar CdsLogProof
 ~~~
 
-vì archive động mang thông tin base tương ứng theo tài liệu JDK. Nếu cấu hình dùng hai archive tường minh, tham số có thể có dạng `base.jsa:top.jsa` trên Unix hoặc `base.jsa;top.jsa` trên Windows.
+because the dynamic archive records corresponding base metadata per JDK documentation. When specifying two archives explicitly, the parameter takes `base.jsa:top.jsa` on Unix or `base.jsa;top.jsa` on Windows.
 
-**Không nhầm** hậu tố `(top)` trong log với một chuỗi bắt buộc phải xuất hiện khi dùng **static archive** chứa lớp ứng dụng.
+**Do not mistake** the `(top)` suffix in logs as a required string when using a **static archive** containing application classes.
 
-## 10. Khi cần log chi tiết hơn và cách kiểm soát độ ồn
+## 10. When More Detailed Logs Are Needed and How to Control Noise
 
-Bật log với `info` trước:
+Start with `info` logging:
 
 ~~~bash
 java -Xlog:cds=info -Xlog:class+load=info -cp demo.jar CdsLogProof
 ~~~
 
-Nếu gặp lỗi mapping/compatibility khó hiểu, có thể dùng `-Xlog:cds=debug` trong một lần tái hiện kiểm soát. Với ứng dụng lớn, log tất cả lớp có thể rất nhiều, nên nên ghi ra file riêng và dùng rotation.
+For puzzling mapping/compatibility errors, `-Xlog:cds=debug` can be used during a controlled reproduction. For large applications, logging all classes is voluminous, so write to a separate file with rotation.
 
-### 10.1. Ví dụ xoay vòng log
+### 10.1. Log Rotation Example
 
 ~~~bash
 java -Xlog:class+load=info:file=classload.log:uptime,level,tags:filecount=5,filesize=10M -cp demo.jar CdsLogProof
 ~~~
 
-Theo Unified Logging, tham số cuối cho phép **giữ một số file log luân phiên** với kích thước được giới hạn; cần kiểm tra cú pháp/khả năng hỗ trợ ở JDK triển khai.
+Under Unified Logging, the last parameters **keep a bounded set of rotated log files**; verify syntax and support on your deployed JDK.
 
-Lưu ý `filecount=5` không có nghĩa tổng log luôn chính xác 50 MiB trong mọi trường hợp; còn tính đến file hiện tại, rotation policy và filesystem. Mục tiêu là tránh ghi log vô hạn.
+Note that `filecount=5` does not mean total logs never exceed 50 MiB under all conditions; the active file, rotation policy, and filesystem also play a part. The goal is preventing unbounded log growth.
 
-### 10.2. Lọc đúng lớp và không mất ngữ cảnh
+### 10.2. Filter for Target Classes Without Losing Context
 
-Nếu chỉ cần lớp đích:
+If you only need target classes:
 
 ~~~bash
 grep 'CdsLogProof' class-use.log
 ~~~
 
-Nếu cần điều tra nguyên nhân archive không dùng được, **giữ cả `cds-use.log`** để thấy warning/error trước khi lớp được nạp.
+When investigating why an archive went unused, **keep `cds-use.log` as well** to see warnings/errors logged prior to class loading.
 
-Không nên chỉ trích dòng `source` rồi xóa log gốc ngay nếu chưa ghi lại **JDK build, JVM flags, path, thời điểm, workload và instance**. Chẩn đoán archive cần một tập chứng cứ nhất quán.
+Do not extract only the `source` line and immediately discard original logs without recording **JDK build, JVM flags, paths, timestamp, workload, and instance**. Archive diagnostics need a consistent body of evidence.
 
-### 10.3. Bảo mật log
+### 10.3. Log Security
 
-Class-load logs có thể chứa tên package nội bộ, đường dẫn JAR, thư mục cài đặt hoặc username trong path. Hạn chế quyền đọc, thời gian lưu giữ và **ẩn đường dẫn nhạy cảm khi chia sẻ log ra bên ngoài**. Checksum archive như CRC không thay thế bảo vệ nguồn gốc artifact hoặc phân quyền.
+Class-load logs can expose internal package names, JAR paths, installation directories, or usernames in paths. Restrict read access, limit retention, and **redact sensitive paths before sharing logs externally**. Archive checksums like CRC do not replace artifact provenance protection or access control.
 
-## 11. Vận hành trong CI/CD, container và nhiều JVM
+## 11. Operating in CI/CD, Containers, and Multi-JVM Environments
 
-Trong CI/CD, một ảnh container có thể chứa cả JAR và archive, nhưng phải kiểm chứng trong **runtime image cuối**:
+In CI/CD, a container image can include both JAR and archive, yet verification must occur in the **final runtime image**:
 
-1. Build JAR bất biến.
-2. Tạo archive bằng JDK/build tương thích.
-3. Đưa archive vào image với đường dẫn/quyền thích hợp.
-4. Chạy cùng flags ứng dụng dùng trong môi trường thật.
-5. Thu `cds` log và `class+load` log của **đúng process**.
-6. Tìm lớp ứng dụng đích và `source`, ghi lại kết quả.
-7. Benchmark startup/footprint trong điều kiện so sánh hợp lý.
+1. Build an immutable JAR.
+2. Create the archive with a compatible JDK/build.
+3. Place the archive into the image with appropriate paths/permissions.
+4. Run with the exact application flags used in the real environment.
+5. Capture `cds` and `class+load` logs from the **exact process**.
+6. Find target application classes and their `source`, and record the result.
+7. Benchmark startup/footprint under fair comparison conditions.
 
-Các lỗi thường gặp trong container:
+Common container mistakes:
 
-- Training ở một image khác JDK hoặc kiến trúc.
-- `demo.jsa` nằm ở thư mục khác khi container chạy.
-- Entry-point không truyền JVM flag.
-- Filesystem read-only khiến không thể tạo file `cds-use.log`.
-- Log được ghi trong container nhưng hệ thống quan sát chỉ thu stdout.
-- Nhiều pod và process khác nhau khiến người vận hành xem nhầm log.
+- Training in an image with a different JDK or architecture.
+- `demo.jsa` located at a different path when the container runs.
+- Entrypoint failing to forward JVM flags.
+- Read-only filesystem preventing `cds-use.log` creation.
+- Logs written inside the container while observability only scrapes stdout.
+- Multiple pods and processes causing operators to inspect the wrong log.
 
-**Không dùng log từ máy build làm bằng chứng cho pod production.** Phải kiểm chứng JVM đang hoạt động ở môi trường triển khai thật.
+**Do not use logs from a build machine as proof for production pods.** Verify the JVM running inside the actual deployment environment.
 
-### 11.1. AppCDS và nhiều JVM
+### 11.1. AppCDS and Multiple JVMs
 
-Memory-mapped class metadata có thể chia sẻ các trang file-backed giữa **những JVM trên cùng host**. Nhưng log class source **không tự đo** số lượng trang vật lý được dùng chung.
+Memory-mapped class metadata can share file-backed pages across **JVMs on the same host**. However, class source logs **do not measure** how many physical pages are shared.
 
-RSS của từng process có thể tính cả trang shared; nếu cộng RSS lại, có khả năng đếm trùng. Trên OS hỗ trợ, PSS/shared/private mappings có thể giúp phân tích. Hai container ở **hai host khác nhau** không chia sẻ cùng RAM dù dùng một JAR và archive giống nhau.
+Each process's RSS may count shared pages; summing RSS risks double-counting. On supported OSes, PSS/shared/private mappings assist analysis. Two containers on **two different hosts** never share physical RAM even when running the exact same JAR and archive.
 
-### 11.2. Phân biệt mức tiết kiệm startup và bằng chứng load
+### 11.2. Separating Startup Savings from Loading Evidence
 
-Ngay cả khi đã thấy:
+Even after seeing:
 
 ~~~text
 CdsLogProof source: shared objects file (top)
 ~~~
 
-bạn vẫn chỉ biết **lớp này nạp từ top archive**. Chưa thể khẳng định startup nhanh hơn 20% hay giảm 100 MiB heap. Muốn có kết luận hiệu năng, phải đo nhiều lần với cùng CPU, memory, JDK, JAR, workload, cache tình trạng nóng/lạnh và điểm đo “application ready” rõ ràng.
+you only know **this class loaded from the top archive**. You cannot yet claim startup is 20% faster or RAM dropped by 100 MiB. Performance claims require repeated measurements with consistent CPU, memory, JDK, JAR, workload, cold/warm cache state, and a clear "application ready" milestone.
 
-## 12. JDK hiện đại: AOT cache và `-Xlog:aot`
+## 12. Modern JDKs: AOT Cache and `-Xlog:aot`
 
-CDS/AppCDS Java 10 vẫn là kiến thức có giá trị, nhưng không nên coi **`.jsa` dynamic archive** là tất cả công cụ tối ưu khởi động của JDK hiện đại.
+Java 10 CDS/AppCDS remains valuable knowledge, yet **`.jsa` dynamic archives** are not the whole startup optimization toolkit of modern JDKs.
 
-- **JDK 24, JEP 483**: Ahead-of-Time Class Loading & Linking mở rộng khả năng chuẩn bị công việc nạp/liên kết lớp.
-- **JDK 25, JEP 514**: đơn giản hóa quy trình tạo AOT cache bằng command-line ergonomics mới.
-- **AOT cache** có phạm vi artifact rộng hơn AppCDS truyền thống; các cờ/cache file và log phải được đọc theo **đúng bản JDK**.
+- **JDK 24, JEP 483**: Ahead-of-Time Class Loading & Linking expands pre-prepared class loading/linking work.
+- **JDK 25, JEP 514**: simplifies AOT cache creation with new command-line ergonomics.
+- **AOT cache** covers a broader set of artifacts than traditional AppCDS; flags, cache files, and logs must match the **exact JDK release**.
 
-Ví dụ lệnh **chỉ dành cho JDK 25+**, không phải phần đã kiểm chứng bằng JDK 24:
+Example commands **for JDK 25+ only**, not part of what was verified on JDK 24:
 
 ~~~bash
 java -XX:AOTCacheOutput=app.aot -cp demo.jar CdsLogProof
 java -XX:AOTCache=app.aot -Xlog:aot -Xlog:class+load=info -cp demo.jar CdsLogProof
 ~~~
 
-Phân biệt:
+Distinctions:
 
-| Công cụ/cờ | Ý nghĩa |
+| Tool/Flag | Meaning |
 | --- | --- |
-| `-XX:ArchiveClassesAtExit=demo.jsa` | Tạo dynamic CDS archive theo workflow CDS. |
-| `-XX:SharedArchiveFile=demo.jsa` | Chạy dùng CDS archive đã tạo. |
-| `-Xlog:cds` | Chẩn đoán CDS archives. |
-| `-Xlog:class+load` | Xem lớp được nạp từ nguồn nào. |
-| `-XX:AOTCacheOutput=app.aot` | Tạo AOT cache theo workflow JDK mới. |
-| `-XX:AOTCache=app.aot` | Yêu cầu sử dụng AOT cache. |
-| `-Xlog:aot` | Chẩn đoán trạng thái sử dụng AOT cache ở JVM hỗ trợ. |
+| `-XX:ArchiveClassesAtExit=demo.jsa` | Creates a dynamic CDS archive via CDS workflow. |
+| `-XX:SharedArchiveFile=demo.jsa` | Runs using a created CDS archive. |
+| `-Xlog:cds` | Diagnoses CDS archives. |
+| `-Xlog:class+load` | Inspects which source loaded each class. |
+| `-XX:AOTCacheOutput=app.aot` | Creates an AOT cache via newer JDK workflow. |
+| `-XX:AOTCache=app.aot` | Requests using an AOT cache. |
+| `-Xlog:aot` | Diagnoses AOT cache usage status on supported JVMs. |
 
-Không tuyên bố mọi dòng `aot` đều có nghĩa một lớp đã đến từ `shared objects file (top)`. **AOT cache không phải tên mới cho cùng một file `.jsa`**, và cách log mô tả class loading có thể thay đổi khi JDK tối ưu hóa sâu hơn.
+Do not claim every `aot` log line means a class came from `shared objects file (top)`. **An AOT cache is not a new name for the same `.jsa` file**, and how logs describe class loading can evolve as JDK optimizations deepen.
 
-Tài liệu Java launcher hiện đại khuyến khích cấu hình AOT ở chế độ có thể fallback phù hợp production và dùng chế độ fail-fast khi cần kiểm tra lỗi cấu hình. Hãy xem tài liệu của đúng JDK/framework nếu triển khai tính năng này.
+Modern Java launcher docs encourage configuring AOT in a fallback-capable mode suitable for production and using fail-fast mode when checking misconfigurations. Consult exact JDK/framework documentation before adopting this feature.
 
-## 13. Mẫu báo cáo xác minh lớp được nạp từ archive
+## 13. Sample Report Verifying Classes Loaded from an Archive
 
-Một báo cáo vận hành tốt cần có phạm vi cụ thể:
+A solid operational report should have explicit scope:
 
 ~~~text
-Runtime: HotSpot JDK 24.x (môi trường thử nghiệm)
-Application JAR: demo.jar, không đổi giữa train/use
+Runtime: HotSpot JDK 24.x (test environment)
+Application JAR: demo.jar, unchanged between train/use
 Archive: demo.jsa (dynamic/top)
 Command: java -XX:SharedArchiveFile=demo.jsa ...
-CDS log: mở được base và demo.jsa
+CDS log: opened base and demo.jsa
 Classload evidence:
   CdsLogProof source: shared objects file (top)
   CdsLogProof$Worker source: shared objects file (top)
 Baseline -Xshare:off:
   CdsLogProof source: file:/.../demo.jar
-Functional stdout: giống nhau ở cả hai lượt
-Conclusion: Hai lớp ứng dụng đã được nạp từ dynamic archive trong lượt thử nghiệm.
-Not concluded: Không tuyên bố mọi lớp đều archive hay tiết kiệm X% RAM.
+Functional stdout: identical across both runs
+Conclusion: Two application classes loaded from the dynamic archive in the test run.
+Not concluded: Does not claim all classes were archived or X% RAM was saved.
 ~~~
 
-Thông tin trong mẫu dựa trên demo đã thực chạy; khi dùng cho ứng dụng khác, phải thay bằng chứng **đúng JDK, log, lớp và workload của ứng dụng đó**.
+The report details reflect the demo actually run; for another application, substitute evidence from **that application's actual JDK, logs, classes, and workload**.
 
-### 13.1. Các tiêu chí “PASS” hợp lý
+### 13.1. Reasonable "PASS" Criteria
 
-Đối với mục tiêu **kiểm tra AppCDS per-class**, một bộ kiểm tra có thể yêu cầu:
+For **per-class AppCDS verification**, a test suite may require:
 
-- Lệnh tạo archive hoàn tất, file tồn tại.
-- Lượt chạy với archive kết thúc thành công.
-- `cds` log xác nhận archive mong đợi đã được mở/mapping.
-- `class+load` log có **đúng lớp ứng dụng đã được nạp** và source là shared archive tương ứng.
-- Lượt `-Xshare:off` vẫn chạy đúng cùng logic (đối chứng).
+- Archive creation completes and the file exists.
+- The archived run exits cleanly.
+- `cds` log confirms the expected archive opened/mapped.
+- `class+load` log shows the **exact loaded application classes** with the matching shared archive source.
+- The `-Xshare:off` control run still produces the same functional output.
 
-**Không** kiểm tra timestamp, địa chỉ hex, đường dẫn tạm hoặc toàn bộ số lượng lớp; các chi tiết đó không phải hợp đồng ổn định trên mọi HotSpot/JDK.
+**Do not** assert timestamps, hex addresses, temporary paths, or exact total class counts; those details are not stable contracts across HotSpot/JDK builds.
 
-## 14. Những lỗi phổ biến cần tránh
+## 14. Common Mistakes to Avoid
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Thấy file `demo.jsa` và kết luận “CDS đã dùng”. | Runtime có thể không mở file. | Kiểm tra `cds` log khi chạy. |
-| Thấy `Opened archive` và kết luận lớp X từ archive. | Mở archive chưa phải per-class evidence. | Kiểm tra `class+load` cho X. |
-| Chỉ thấy `java.lang.Object` từ shared archive và báo AppCDS thành công cho ứng dụng. | Đây có thể là CDS mặc định của JDK. | Kiểm tra class app, không chỉ class JDK. |
-| Bắt buộc mọi AppCDS log có `(top)`. | Static archive chứa ứng dụng có thể không phải top. | Xem topology của archive. |
-| Kết quả app khác nhau khi bật/tắt CDS được cho là bình thường. | CDS không được đổi semantics nghiệp vụ. | Điều tra đầu vào, runtime state hoặc lỗi ứng dụng. |
-| Dùng log training run để báo runtime. | Hai quá trình khác nhau. | Thu log ở lần dùng archive. |
-| Không thấy tên lớp trong log là kết luận lớp đã fallback. | Lớp có thể chưa load. | Kích hoạt workload và kiểm tra logging. |
-| `source: file:...jar` được coi là lỗi Java. | Đây là đường nạp bình thường. | Chỉ đánh dấu AppCDS per-class chưa áp dụng. |
-| Lạm dụng `-Xshare:on` ở production. | Archive không phù hợp có thể làm JVM thoát. | Dùng auto, chỉ fail-fast khi cần QA. |
-| Bật `-Xlog:all=trace` lâu dài. | Log quá lớn, gây overhead và lộ thông tin. | Chọn tag/level cụ thể, rotation. |
-| Đóng đinh tên lambda và thời gian log. | JVM sinh tên/địa chỉ/thứ tự khác nhau. | Chọn lớp ứng dụng ổn định. |
-| Đổi JDK/JAR sau khi dump nhưng dùng archive cũ. | Không bảo đảm tương thích. | Tạo lại archive và đọc log mới. |
-| Dùng log CDS như phép đo RAM tiết kiệm. | Không biết shared physical pages hay heap. | Dùng benchmark và OS memory metrics. |
-| Dùng `-Xlog:cds` để khẳng định mọi AOT optimization. | AOT cache có phạm vi khác. | Xem `-Xlog:aot` của JDK mới. |
-| Chia sẻ log đường dẫn nội bộ công khai. | Có thể lộ cấu trúc ứng dụng và tài khoản. | Scrub path và quản lý quyền/retention. |
+| Seeing `demo.jsa` and concluding "CDS was used." | Runtime may never have opened the file. | Check `cds` logs at runtime. |
+| Seeing `Opened archive` and concluding class X came from archive. | Opening an archive is not per-class evidence. | Check `class+load` for X. |
+| Seeing only `java.lang.Object` from shared archive and reporting AppCDS succeeded. | That can be just the JDK's default CDS. | Check app classes, not just JDK classes. |
+| Requiring every AppCDS log to contain `(top)`. | A static archive with app classes may not be a top layer. | Check archive topology. |
+| Treating different app output with CDS on/off as normal. | CDS must never alter business semantics. | Investigate inputs, runtime state, or app bugs. |
+| Using training run logs to report runtime state. | Two distinct processes. | Collect logs from the archive-using run. |
+| Class missing from log means class fell back. | The class may never have loaded. | Trigger the workload and verify logging. |
+| Treating `source: file:...jar` as a Java error. | That is the normal loading path. | Simply mark per-class AppCDS as unapplied. |
+| Abusing `-Xshare:on` in production. | Incompatible archive can abort JVM startup. | Use auto; reserve fail-fast for QA as needed. |
+| Leaving `-Xlog:all=trace` enabled long-term. | Huge logs, overhead, and info exposure. | Pick specific tags/levels and rotation. |
+| Pinning lambda names and log timestamps. | JVM varies generated names/addresses/order. | Pick stable application class names. |
+| Changing JDK/JAR after dump while keeping old archive. | Compatibility not guaranteed. | Rebuild archive and read fresh logs. |
+| Treating CDS logs as a RAM savings measurement. | Shows neither shared physical pages nor heap. | Use benchmarks and OS memory metrics. |
+| Using `-Xlog:cds` to verify all AOT optimizations. | AOT cache has a different scope. | Inspect `-Xlog:aot` on newer JDKs. |
+| Sharing logs with internal paths publicly. | May expose app layout and account names. | Scrub paths and manage permissions/retention. |
 
-## 15. Bài tập thực hành và đáp án
+## 15. Practice Exercises and Answers
 
-### Bài 1 — Chỉ có lớp JDK được chia sẻ
+### Exercise 1 — Only JDK Classes Shared
 
 ~~~text
 java.lang.Object source: shared objects file
 com.example.App source: file:/opt/app/app.jar
 ~~~
 
-**Đáp án:** Có bằng chứng CDS nền cho `Object`; `App` lấy từ JAR. **Chưa** có bằng chứng AppCDS cho lớp `App`.
+**Answer:** There is base CDS evidence for `Object`; `App` loaded from the JAR. **No** AppCDS evidence exists yet for `App`.
 
-### Bài 2 — Top archive
+### Exercise 2 — Top Archive
 
 ~~~text
 CdsLogProof source: shared objects file (top)
 ~~~
 
-**Đáp án:** Trên HotSpot được dùng trong bài, lớp `CdsLogProof` đã được nạp từ dynamic/top shared archive **trong lượt chạy ghi log**.
+**Answer:** On the HotSpot runtime used in this lesson, `CdsLogProof` loaded from the dynamic/top shared archive **during the logged run**.
 
-### Bài 3 — Archive file tồn tại
+### Exercise 3 — Archive File Exists
 
-Bạn thấy `demo.jsa` tồn tại nhưng không có log runtime. Có đủ kết luận không?
+You see `demo.jsa` on disk but have no runtime logs. Is that enough to conclude?
 
-**Đáp án:** Không. Phải chạy với `-XX:SharedArchiveFile` và xem log `cds`/`class+load`.
+**Answer:** No. You must run with `-XX:SharedArchiveFile` and inspect `cds`/`class+load` logs.
 
-### Bài 4 — Log `Opened archive`
+### Exercise 4 — `Opened archive` Log
 
-`cds-use.log` ghi `Opened archive demo.jsa` nhưng lớp app có `source: file:/.../demo.jar`.
+`cds-use.log` prints `Opened archive demo.jsa`, yet app classes show `source: file:/.../demo.jar`.
 
-**Đáp án:** JVM đã mở archive nhưng lớp app đó **không được nạp từ archive** trong lượt chạy; cần điều tra điều kiện app/classloader/classpath nếu muốn tối ưu.
+**Answer:** The JVM opened the archive, but those app classes **did not load from the archive** in that run; investigate app/classloader/classpath conditions if you want them optimized.
 
-### Bài 5 — Không thấy lớp
+### Exercise 5 — Class Not Found
 
-`grep ReportService class-use.log` không cho kết quả.
+`grep ReportService class-use.log` returns nothing.
 
-**Đáp án:** Chưa đủ thông tin. Cần biết lớp có thực sự được load không, log có bật đúng JVM/file và tên lớp có chính xác không.
+**Answer:** Insufficient information. Determine whether the class was actually loaded, whether logging was enabled on the right JVM/file, and whether the class name spelling is exact.
 
-### Bài 6 — Chọn log
+### Exercise 6 — Choosing the Log
 
-Muốn biết một lớp cụ thể đến từ đâu, chọn `-Xlog:cds` hay `-Xlog:class+load`?
+To know where a specific class came from, choose `-Xlog:cds` or `-Xlog:class+load`?
 
-**Đáp án:** `class+load` cho **per-class source**. `cds` giúp biết archive được kiểm tra/mapping thế nào. Nên phối hợp cả hai.
+**Answer:** `class+load` for **per-class source**. `cds` shows how the archive was validated/mapped. Combine both.
 
-### Bài 7 — Đối chứng
+### Exercise 7 — Control Run
 
-Chạy `-Xshare:off` cho cùng stdout như chạy với shared archive. Điều đó chứng minh gì?
+Running `-Xshare:off` produces the exact same stdout as running with the shared archive. What does that prove?
 
-**Đáp án:** Hành vi chức năng giống nhau khi tắt/bật CDS, như kỳ vọng. Để chứng minh nguồn lớp khác nhau, phải xem log của mỗi lượt.
+**Answer:** Functional behavior is identical with CDS off and on, as expected. To prove class loading sources differed, inspect the logs of each run.
 
-### Bài 8 — Fail-fast
+### Exercise 8 — Fail-Fast
 
-Có nên đặt `-Xshare:on` vào mọi container production?
+Should `-Xshare:on` be put on every production container?
 
-**Đáp án:** Không nên mặc định. JVM có thể thất bại startup khi archive không phù hợp; dùng chính sách auto/fallback trong production, còn `on` cho test chủ động.
+**Answer:** Not by default. The JVM can fail startup when an archive mismatches; use auto/fallback policy in production and `on` for deliberate tests.
 
-### Bài 9 — Top hay static?
+### Exercise 9 — Top or Static?
 
-Một static archive có lớp `com.example.Main` và log ghi `source: shared objects file`, không có `(top)`. Nó có nghĩa lớp không được chia sẻ?
+A static archive contains `com.example.Main`, and the log says `source: shared objects file` without `(top)`. Does that mean the class wasn't shared?
 
-**Đáp án:** Không. Dạng không `(top)` vẫn có thể là lớp từ shared static archive; xem cấu hình/topology archive.
+**Answer:** No. Output without `(top)` can still come from a shared static archive; check archive configuration/topology.
 
-### Bài 10 — Thay JAR sau huấn luyện
+### Exercise 10 — Modifying JAR After Training
 
-Bạn đổi JAR nhưng giữ `demo.jsa` cũ.
+You rebuild the JAR while keeping the old `demo.jsa`.
 
-**Đáp án:** Không được tin archive vẫn dùng được. Cần tạo lại archive với JAR/JDK phù hợp, sau đó xác minh qua log runtime.
+**Answer:** Do not trust the archive to remain usable. Rebuild the archive with the matching JAR/JDK, then verify via runtime logs.
 
-### Bài 11 — Hiệu năng
+### Exercise 11 — Performance
 
-Một log lớp có `source: shared objects file (top)`, liệu có được nói ứng dụng đã tăng tốc 25%?
+A class log shows `source: shared objects file (top)`; can you state the application sped up by 25%?
 
-**Đáp án:** Không. Log chỉ chứng minh nguồn nạp của lớp đó. Hiệu năng cần benchmark có baseline và nhiều lượt chạy.
+**Answer:** No. The log only proves that class's loading source. Performance requires benchmarks with baselines and multiple runs.
 
-### Bài 12 — JDK 25+ AOT cache
+### Exercise 12 — JDK 25+ AOT Cache
 
-Ứng dụng dùng `app.aot`. Có được coi mọi dòng `aot` là per-class CDS evidence không?
+An application uses `app.aot`. Can every `aot` line be treated as per-class CDS evidence?
 
-**Đáp án:** Không. Phải đọc `-Xlog:aot` cho trạng thái cache, đọc tài liệu của JDK cụ thể và xem nguồn lớp được log phù hợp; không đánh đồng `.aot` với `.jsa` top archive.
+**Answer:** No. Read `-Xlog:aot` for cache status, check documentation for that specific JDK, and examine logged class sources appropriately; do not equate `.aot` with a `.jsa` top archive.
 
-### Bài 13 — Lambda
+### Exercise 13 — Lambda
 
-Log có `CdsLogProof$$Lambda/0x...`. Có nên assert toàn bộ tên đó?
+Logs show `CdsLogProof$$Lambda/0x...`. Should you assert that full name?
 
-**Đáp án:** Không. Generated class name và hậu tố có thể thay đổi; chọn tên lớp ứng dụng ổn định hơn.
+**Answer:** No. Generated class names and suffixes can change; pick stable application class names instead.
 
-### Bài 14 — Nhiều container
+### Exercise 14 — Multiple Containers
 
-Hai container trên hai host đều ghi lớp app từ shared archive. Có nghĩa chúng đang chia sẻ cùng trang RAM vật lý?
+Two containers on two hosts both log app classes coming from a shared archive. Does that mean they share the same physical RAM pages?
 
-**Đáp án:** Không. Cùng host mới có cơ hội dùng chung file-backed physical pages; mỗi host vẫn có RAM riêng. Log chứng minh nguồn lớp trong từng JVM, không chứng minh RAM liên host.
+**Answer:** No. Only processes on the same host can share file-backed physical pages; each host has its own RAM. Logs prove class sources per JVM, not cross-host RAM sharing.
 
-## 16. Checklist chốt QA
+## 16. Final QA Checklist
 
-- [ ] Tôi biết rõ đây là log của **lượt runtime dùng archive**, không chỉ training run.
-- [ ] Tôi xác định JDK build, JAR, archive path, VM flags, workload và JVM instance.
-- [ ] Tôi chọn **lớp ứng dụng thật** làm mục tiêu, không chỉ một lớp `java.*`.
-- [ ] Tôi dùng `-Xlog:class+load=info` để xác minh **source** của lớp đó.
-- [ ] Tôi dùng `-Xlog:cds=info` để biết trạng thái archive, không coi `Opened` là đủ.
-- [ ] Tôi hiểu `source: shared objects file` và `source: shared objects file (top)` theo topology.
-- [ ] Tôi hiểu `source: file:/...jar` nghĩa là lớp dùng nguồn JAR ở lượt đó.
-- [ ] Tôi không kết luận lớp fallback khi chưa biết lớp có load hay không.
-- [ ] Tôi giữ cả log gốc khi cần điều tra compatibility/error.
-- [ ] Tôi thử `-Xshare:off` khi cần đối chứng và kiểm tra logic không đổi.
-- [ ] Tôi không bật `-Xshare:on` bừa trên production.
-- [ ] Tôi không dùng kết quả log lớp để suy ra mức tăng hiệu năng cụ thể.
-- [ ] Tôi biết các archive có thể phụ thuộc JDK/JAR/classpath/modules.
-- [ ] Tôi không hard-code timestamp, absolute path, generated lambda name.
-- [ ] Tôi ghi log file riêng và cấu hình rotation/quyền truy cập phù hợp.
-- [ ] Tôi không lộ log chứa thông tin nội bộ không cần thiết.
-- [ ] Tôi kiểm chứng chính container/runtime image mà ứng dụng chạy.
-- [ ] Nếu dùng JDK mới, tôi phân biệt AppCDS `.jsa` và AOT cache `.aot`.
-- [ ] Tôi nêu kết luận chính xác: **lớp X lấy từ archive Y ở lượt chạy Z**, không phóng đại phạm vi.
+- [ ] I am certain these logs come from the **runtime run using the archive**, not merely the training run.
+- [ ] I recorded JDK build, JAR, archive path, VM flags, workload, and JVM instance.
+- [ ] I picked **real application classes** as targets, not just a `java.*` class.
+- [ ] I used `-Xlog:class+load=info` to verify the **source** of those classes.
+- [ ] I used `-Xlog:cds=info` for archive status, without treating `Opened` as sufficient proof.
+- [ ] I understand `source: shared objects file` and `source: shared objects file (top)` relative to topology.
+- [ ] I understand `source: file:/...jar` means the class used the JAR source on that run.
+- [ ] I do not conclude a class fell back without knowing whether it even loaded.
+- [ ] I kept full original logs when investigating compatibility/errors.
+- [ ] I tested `-Xshare:off` as a control and verified logic stayed unchanged.
+- [ ] I avoided enabling `-Xshare:on` casually in production.
+- [ ] I did not infer concrete performance gains solely from class source logs.
+- [ ] I understand archives can depend on JDK/JAR/classpath/modules.
+- [ ] I did not hardcode timestamps, absolute paths, or generated lambda names.
+- [ ] I wrote logs to separate files with appropriate rotation and access permissions.
+- [ ] I avoided leaking internal path info in logs unnecessarily.
+- [ ] I verified inside the exact container/runtime image where the application runs.
+- [ ] On newer JDKs, I distinguished AppCDS `.jsa` from AOT cache `.aot`.
+- [ ] I stated precise conclusions: **class X came from archive Y in run Z**, without overstating scope.
 
-## 17. Nguồn tham khảo chính thức đang được hỗ trợ
+## 17. Supported Official References
 
-1. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): AppCDS được bổ sung trong Java 10.
-2. [Oracle Java SE 25 — The java Command: Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): hướng dẫn static/dynamic archive và **xác minh trực tiếp bằng `-Xlog:class+load`**.
-3. [Oracle Java SE 25 — The java Command: Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#enable-logging-with-the-jvm-unified-logging-framework): cú pháp `-Xlog`, level, tags, output file, decorators, rotation.
-4. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): cơ chế map archive, các cờ `-Xshare:auto/on/off`, lưu ý production.
-5. [Oracle Java SE 25 — The java Command: Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#ahead-of-time-cache): AOT cache flags, `-Xlog:aot` và cách fallback.
-6. [OpenJDK JEP 341 — Default CDS Archives](https://openjdk.org/jeps/341): default archive được đưa vào quy trình phân phối JDK.
-7. [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): tạo dynamic archive trên base archive.
-8. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): khả năng AOT trên JDK 24.
-9. [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): workflow cache tiện lợi hơn ở JDK 25.
-10. [Oracle Java SE 25 — CDS classpath restrictions](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#restrictions-on-class-path-and-module-path): các ràng buộc khi tạo/đọc archive.
+1. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): AppCDS added in Java 10.
+2. [Oracle Java SE 25 — The java Command: Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): static/dynamic archive guide and **direct verification with `-Xlog:class+load`**.
+3. [Oracle Java SE 25 — The java Command: Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#enable-logging-with-the-jvm-unified-logging-framework): `-Xlog` syntax, levels, tags, file output, decorators, rotation.
+4. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): archive mapping mechanism, `-Xshare:auto/on/off` flags, production cautions.
+5. [Oracle Java SE 25 — The java Command: Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#ahead-of-time-cache): AOT cache flags, `-Xlog:aot`, and fallback behavior.
+6. [OpenJDK JEP 341 — Default CDS Archives](https://openjdk.org/jeps/341): default archive included in JDK distribution builds.
+7. [OpenJDK JEP 350 — Dynamic CDS Archives](https://openjdk.org/jeps/350): creating dynamic archives on top of a base archive.
+8. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT capabilities in JDK 24.
+9. [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): more ergonomic cache workflow in JDK 25.
+10. [Oracle Java SE 25 — CDS classpath restrictions](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#restrictions-on-class-path-and-module-path): constraints when creating/reading archives.
 
-**Kết luận:** Trong vận hành AppCDS, **file archive tồn tại** hay log `Opened archive` chưa chứng minh lớp ứng dụng đã được dùng lại. Để xác minh **lớp cụ thể**, đọc `-Xlog:class+load=info` trong **lượt chạy với archive** và tìm `source: shared objects file` hoặc `source: shared objects file (top)` phù hợp kiểu archive. Dùng `-Xlog:cds=info` để hiểu archive được mở/map, `-Xshare:off` làm đối chứng, và `-Xlog:aot` cho AOT cache ở những JDK mới. Kết luận phải gắn với đúng lớp, JDK, JVM instance và workload; hiệu năng là một phép đo độc lập.
+**Conclusion:** In AppCDS operations, **an archive file existing** or an `Opened archive` log does not prove application classes were reused. To verify a **specific class**, inspect `-Xlog:class+load=info` during the **archive-using run** and look for `source: shared objects file` or `source: shared objects file (top)` matching the archive type. Use `-Xlog:cds=info` to see how archives open/map, `-Xshare:off` as a control, and `-Xlog:aot` for AOT cache on newer JDKs. Conclusions must be scoped to the exact class, JDK, JVM instance, and workload; performance requires an independent benchmark.

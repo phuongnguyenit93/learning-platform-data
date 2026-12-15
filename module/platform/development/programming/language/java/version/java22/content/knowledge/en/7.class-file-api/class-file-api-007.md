@@ -1,45 +1,45 @@
-# Constant pool, mô tả hằng và các tham chiếu ký hiệu trong bytecode
+# Constant Pool, Constant Descriptors, and Symbolic References in Bytecode
 
-Constant pool là bảng dữ liệu trong mỗi Java class file. Bảng này lưu các giá trị hằng và thông tin ký hiệu mà bytecode cần dùng, chẳng hạn tên lớp, tên trường, tên phương thức, descriptor, chuỗi, số và các điểm liên kết động. Thay vì nhúng địa chỉ bộ nhớ hoặc bố cục đối tượng tại thời điểm biên dịch, bytecode tham chiếu tới các mục trong constant pool bằng chỉ số. JVM dùng các thông tin đó để nạp, phân giải và liên kết lớp, trường, phương thức hoặc call site khi cần.
+The constant pool is a data table inside every Java class file. This table stores constant values and symbolic information needed by bytecode, such as class names, field names, method names, descriptors, strings, numbers, and dynamic linkage points. Instead of embedding memory addresses or object layouts at compile time, bytecode references entries in the constant pool by index. The JVM uses that information to load, resolve, and link classes, fields, methods, or call sites when needed.
 
-Class-File API cung cấp mô hình Java có kiểu cho constant pool. API xuất hiện ở dạng preview trong JDK 22 qua JEP 457, preview lần thứ hai trong JDK 23 qua JEP 466 và trở thành API chính thức từ JDK 24 qua JEP 484. Trên JDK 24 trở lên, có thể dùng `java.lang.classfile` và `java.lang.classfile.constantpool` mà không cần bật preview. Bài này tập trung vào cấu trúc constant pool hiện hành và cách đọc các mục bằng API ổn định.
+The Class-File API provides a typed Java model for the constant pool. The API appeared in preview in JDK 22 through JEP 457, in a second preview in JDK 23 through JEP 466, and became an official API starting in JDK 24 through JEP 484. On JDK 24 and later, `java.lang.classfile` and `java.lang.classfile.constantpool` can be used without enabling preview. This article focuses on the current constant pool structure and how to read entries using the stable API.
 
-## 1. Constant pool nằm ở đâu trong class file?
+## 1. Where is the constant pool in a class file?
 
-Một class file có cấu trúc tổng quát gồm phần header, constant pool, thông tin truy cập và lớp cha, danh sách interface, field, method và attribute. Trong header, `constant_pool_count` cho biết giới hạn chỉ số của bảng. Các mục hợp lệ bắt đầu từ index 1; index 0 được dành riêng để biểu diễn trường hợp không có tham chiếu.
+A class file has a general structure consisting of a header, constant pool, access and superclass information, list of interfaces, fields, methods, and attributes. In the header, `constant_pool_count` indicates the upper bound of indices in the table. Valid entries start at index 1; index 0 is reserved to represent the absence of a reference.
 
-Mỗi mục constant pool bắt đầu bằng một byte `tag` cho biết loại mục, tiếp theo là dữ liệu có cấu trúc theo loại đó. Các mục có thể tham chiếu tới mục khác trong cùng bảng. Ví dụ, một tham chiếu phương thức kết hợp mục mô tả lớp sở hữu với mục chứa tên và descriptor của phương thức.
+Each constant pool entry begins with a `tag` byte indicating the entry kind, followed by structured data for that kind. Entries can reference other entries in the same table. For example, a method reference combines an entry describing the owning class with an entry holding the method's name and descriptor.
 
-Một chi tiết của định dạng class file cần nhớ: `CONSTANT_Long` và `CONSTANT_Double` chiếm hai slot liên tiếp. Slot kế tiếp sau chúng không thể được dùng làm một mục độc lập. Vì vậy, chỉ số constant pool không phải số lượng mục có thể lặp liên tiếp mà không có khoảng trống; `PoolEntry.width()` của Class-File API cho biết một mục chiếm một hay hai slot.
+One detail of the class-file format to remember: `CONSTANT_Long` and `CONSTANT_Double` occupy two consecutive slots. The slot immediately following them cannot be used as an independent entry. Thus, constant pool indices are not a contiguous count of entries without gaps; `PoolEntry.width()` in the Class-File API tells you whether an entry occupies one or two slots.
 
-## 2. Các nhóm mục constant pool hiện hành
+## 2. Current groups of constant pool entries
 
-Định dạng class file hiện hành định nghĩa 17 loại constant pool entry. Có thể chia chúng theo mục đích như sau:
+The current class-file format defines 17 kinds of constant pool entries. They can be grouped by purpose as follows:
 
-| Nhóm | Loại entry | Ý nghĩa |
+| Group | Entry kind | Meaning |
 | --- | --- | --- |
-| Văn bản và tên | `CONSTANT_Utf8` | Chuỗi Modified UTF-8 dùng cho tên, descriptor, chuỗi và dữ liệu văn bản trong class file. |
-| Giá trị số | `CONSTANT_Integer`, `CONSTANT_Float`, `CONSTANT_Long`, `CONSTANT_Double` | Các giá trị số nguyên và số thực. `Long` và `Double` chiếm hai slot. |
-| Kiểu và chuỗi | `CONSTANT_Class`, `CONSTANT_String` | Tham chiếu kiểu lớp/interface/array và string literal. |
-| Mô tả thành viên | `CONSTANT_NameAndType` | Tên trường hoặc phương thức cùng descriptor của nó. |
-| Tham chiếu thành viên | `CONSTANT_Fieldref`, `CONSTANT_Methodref`, `CONSTANT_InterfaceMethodref` | Tham chiếu ký hiệu tới trường, phương thức lớp hoặc phương thức interface. |
-| Method handle và method type | `CONSTANT_MethodHandle`, `CONSTANT_MethodType` | Mô tả tham chiếu tới thành viên và kiểu chữ ký phương thức. |
-| Liên kết động | `CONSTANT_Dynamic`, `CONSTANT_InvokeDynamic` | Hằng hoặc call site được tạo thông qua bootstrap method. |
-| Module | `CONSTANT_Module`, `CONSTANT_Package` | Tên module và package trong class file có thông tin module. |
+| Text and names | `CONSTANT_Utf8` | Modified UTF-8 string used for names, descriptors, strings, and text data in the class file. |
+| Numeric values | `CONSTANT_Integer`, `CONSTANT_Float`, `CONSTANT_Long`, `CONSTANT_Double` | Integer and floating-point values. `Long` and `Double` occupy two slots. |
+| Types and strings | `CONSTANT_Class`, `CONSTANT_String` | Class/interface/array type references and string literals. |
+| Member descriptors | `CONSTANT_NameAndType` | Name of a field or method together with its descriptor. |
+| Member references | `CONSTANT_Fieldref`, `CONSTANT_Methodref`, `CONSTANT_InterfaceMethodref` | Symbolic reference to a field, class method, or interface method. |
+| Method handles and method types | `CONSTANT_MethodHandle`, `CONSTANT_MethodType` | Describes a reference to a member and a method signature type. |
+| Dynamic linkage | `CONSTANT_Dynamic`, `CONSTANT_InvokeDynamic` | Constant or call site produced via a bootstrap method. |
+| Modules | `CONSTANT_Module`, `CONSTANT_Package` | Module and package names in class files containing module information. |
 
-Các loại entry này đều còn xuất hiện trong class file Java hiện đại. Một số loại đã được bổ sung ở các phiên bản Java sau này: method handle, method type và invoke dynamic từ Java 7; module và package từ Java 9; dynamic constant từ Java 11. Khi đọc class file cũ, không phải loại entry nào cũng có thể xuất hiện vì mỗi loại chỉ hợp lệ từ phiên bản class file đã định nghĩa nó.
+All of these entry kinds still appear in modern Java class files. Some kinds were added in later Java releases: method handle, method type, and invoke dynamic since Java 7; module and package since Java 9; dynamic constant since Java 11. When reading older class files, not every entry kind can appear because each kind is only valid from the class-file version that defined it.
 
-`CONSTANT_Utf8` dùng Modified UTF-8 theo đặc tả class file, không phải UTF-8 tiêu chuẩn mà ứng dụng thường dùng khi đọc file văn bản. Vì thế, khi phân tích class file nên để Class-File API giải mã mục này thay vì tự đọc byte và giả định encoding.
+`CONSTANT_Utf8` uses Modified UTF-8 per the class-file specification, not standard UTF-8 typically used when reading text files in applications. Therefore, when parsing a class file, let the Class-File API decode this entry instead of reading raw bytes and assuming an encoding.
 
-## 3. Giá trị hằng và mô tả kiểu
+## 3. Constant values and type descriptors
 
-Không phải mọi mục trong constant pool đều là giá trị sẽ được đẩy trực tiếp lên operand stack. Một số mục là mô tả hoặc thành phần để JVM tìm một lớp hay thành viên. Có thể phân biệt ba trường hợp:
+Not every entry in the constant pool is a value to be pushed directly onto the operand stack. Some entries are descriptors or building blocks for the JVM to look up a class or member. Three cases can be distinguished:
 
-- **Giá trị có thể nạp:** số, chuỗi, class literal, method handle, method type và dynamic constant có thể được bytecode nạp để sử dụng.
-- **Mô tả ký hiệu:** tên lớp, tên thành viên, descriptor và tham chiếu tới thành viên khác; chúng hỗ trợ JVM phân giải liên kết.
-- **Thông tin bootstrap:** method handle và các đối số đi kèm trong `BootstrapMethods` dùng để tạo hằng hoặc call site động.
+- **Loadable values:** numbers, strings, class literals, method handles, method types, and dynamic constants can be loaded by bytecode for use.
+- **Symbolic descriptors:** class names, member names, descriptors, and references to other members; they help the JVM resolve linkages.
+- **Bootstrap information:** method handles and accompanying arguments in `BootstrapMethods` used to produce dynamic constants or call sites.
 
-Ví dụ, câu lệnh Java:
+For example, the Java statements:
 
 ```java
 String label = "ready";
@@ -47,35 +47,35 @@ int retryLimit = 3;
 long timeout = 30_000L;
 ```
 
-có thể khiến compiler đưa các mục biểu diễn chuỗi và số vào constant pool. String literal được biểu diễn bằng `CONSTANT_String` trỏ tới `CONSTANT_Utf8`. Với số, compiler có thể dùng hằng nhúng trực tiếp trong instruction như `iconst_3`, `bipush` hoặc `sipush`, hoặc dùng mục số trong constant pool rồi nạp bằng `ldc`/`ldc_w`. `long` và `double` không có nhiều dạng hằng nhúng trực tiếp; ngoài `lconst_0`, `lconst_1`, `dconst_0` và `dconst_1`, các giá trị khác thường được nạp bằng `ldc2_w`.
+may cause the compiler to place entries representing the string and numbers into the constant pool. A string literal is represented by `CONSTANT_String` pointing to `CONSTANT_Utf8`. For numbers, the compiler may embed constants directly in instructions such as `iconst_3`, `bipush`, or `sipush`, or use a numeric entry in the constant pool and load it with `ldc`/`ldc_w`. `long` and `double` do not have many directly embedded forms; aside from `lconst_0`, `lconst_1`, `dconst_0`, and `dconst_1`, other values are typically loaded with `ldc2_w`.
 
-Class literal như `String.class` cũng được biểu diễn bằng một `CONSTANT_Class` và có thể được nạp bằng `ldc`. `CONSTANT_Class` không chỉ dành cho class literal; nó còn được dùng làm kiểu tham chiếu trong các lệnh như `new`, `checkcast`, `instanceof` và trong tham chiếu thành viên.
+Class literals such as `String.class` are also represented by a `CONSTANT_Class` and can be loaded with `ldc`. `CONSTANT_Class` is not only for class literals; it is also used as a reference type in instructions such as `new`, `checkcast`, `instanceof`, and in member references.
 
-## 4. Symbolic reference: lớp, thành viên, tên và descriptor
+## 4. Symbolic references: class, member, name, and descriptor
 
-Một symbolic reference mô tả một thành viên theo danh tính của nó, không chứa địa chỉ trực tiếp tới vùng nhớ hoặc mã máy. Với tham chiếu thành viên, constant pool thường kết hợp hai thành phần:
+A symbolic reference describes a member by its identity rather than containing a direct pointer to memory or machine code. For member references, the constant pool typically combines two components:
 
 ```text
 Fieldref / Methodref / InterfaceMethodref
-    ├── ClassEntry: lớp hoặc interface sở hữu
+    ├── ClassEntry: owning class or interface
     └── NameAndTypeEntry
-          ├── Utf8Entry: tên thành viên
+          ├── Utf8Entry: member name
           └── Utf8Entry: descriptor
 ```
 
-Ví dụ một tham chiếu phương thức có thể được hiểu như sau:
+For example, a method reference can be understood as:
 
 ```text
 java/io/PrintStream.println:(Ljava/lang/String;)V
 ```
 
-Nó chỉ ra lớp sở hữu `java/io/PrintStream`, tên phương thức `println` và descriptor `(Ljava/lang/String;)V`. Descriptor cho biết phương thức nhận một `String` và trả về `void`. JVM dùng thông tin này trong quá trình resolution để tìm thành viên phù hợp theo quy tắc của JVM, access control và class loader.
+It identifies the owning class `java/io/PrintStream`, the method name `println`, and the descriptor `(Ljava/lang/String;)V`. The descriptor states that the method accepts a `String` and returns `void`. The JVM uses this information during resolution to locate the matching member according to JVM rules, access control, and class loaders.
 
-### Descriptor của field và method
+### Field and method descriptors
 
-Descriptor là biểu diễn kiểu ở cấp class file. Một số ký hiệu thường gặp:
+A descriptor is the class-file-level type representation. Common notations:
 
-| Kiểu Java | Descriptor |
+| Java Type | Descriptor |
 | --- | --- |
 | `boolean` | `Z` |
 | `byte` | `B` |
@@ -89,46 +89,46 @@ Descriptor là biểu diễn kiểu ở cấp class file. Một số ký hiệu 
 | `int[]` | `[I` |
 | `String[][]` | `[[Ljava/lang/String;` |
 
-Descriptor của phương thức có dạng `(tham-số...)kiểu-trả-về`. Ví dụ:
+A method descriptor has the form `(parameters...)return-type`. For example:
 
 ```text
 (Ljava/lang/String;I)Z
 ```
 
-nghĩa là phương thức nhận `String` và `int`, trả về `boolean`. Với constructor, tên trong constant pool là `<init>` và descriptor vẫn mô tả tham số cùng kiểu trả về `V`.
+means the method takes `String` and `int` and returns `boolean`. For constructors, the name in the constant pool is `<init>` and the descriptor still describes the parameters along with return type `V`.
 
-### Ba loại tham chiếu thành viên
+### Three kinds of member references
 
-| Entry | Tham chiếu tới | Bytecode thường dùng |
+| Entry | References | Common bytecode |
 | --- | --- | --- |
-| `Fieldref` | Field của class hoặc kiểu được mô tả như class | `getfield`, `putfield`, `getstatic`, `putstatic` |
-| `Methodref` | Method của class | `invokevirtual`, `invokestatic`, `invokespecial` theo quy tắc tương ứng |
-| `InterfaceMethodref` | Method của interface | `invokeinterface`; một số dạng `invokestatic` hoặc `invokespecial` trên interface cũng có thể tham chiếu loại này |
+| `Fieldref` | Field of a class or a type described as a class | `getfield`, `putfield`, `getstatic`, `putstatic` |
+| `Methodref` | Method of a class | `invokevirtual`, `invokestatic`, `invokespecial` according to the corresponding rules |
+| `InterfaceMethodref` | Method of an interface | `invokeinterface`; some forms of `invokestatic` or `invokespecial` on interfaces can also reference this kind |
 
-Ví dụ `getstatic` không chứa tên trường dạng text trực tiếp. Operand của nó là chỉ số tới một `Fieldref`. Từ entry này, JVM xác định lớp sở hữu, tên field và descriptor, rồi thực hiện resolution. Tương tự, `invokevirtual` dùng symbolic reference tới method; lựa chọn implementation cuối cùng còn chịu cơ chế dynamic dispatch theo class thực tế của receiver.
+For example, `getstatic` does not embed the field name directly as text. Its operand is an index to a `Fieldref`. From this entry, the JVM determines the owning class, field name, and descriptor, and then performs resolution. Similarly, `invokevirtual` uses a symbolic reference to a method; choosing the final implementation is also subject to dynamic dispatch based on the receiver's actual class.
 
-## 5. MethodHandle, MethodType và liên kết động
+## 5. MethodHandle, MethodType, and dynamic linkage
 
-`CONSTANT_MethodHandle` mô tả một handle tới field hoặc method. Nó chứa reference kind, cho biết cách truy cập hoặc gọi thành viên, cùng một tham chiếu tới `Fieldref`, `Methodref` hoặc `InterfaceMethodref` thích hợp. `CONSTANT_MethodType` lưu method descriptor và được biểu diễn trong API bằng `MethodTypeDesc`.
+`CONSTANT_MethodHandle` describes a handle to a field or method. It contains a reference kind, indicating how to access or invoke the member, together with a reference to an appropriate `Fieldref`, `Methodref`, or `InterfaceMethodref`. `CONSTANT_MethodType` stores a method descriptor and is represented in the API by `MethodTypeDesc`.
 
-Hai loại entry này là nền tảng cho các cơ chế như `java.lang.invoke` và bootstrap method. Chúng cũng xuất hiện trong class file do compiler tạo ra cho lambda expression, method reference và các cấu trúc cần call site linh hoạt.
+These two entry kinds form the foundation for mechanisms such as `java.lang.invoke` and bootstrap methods. They also appear in class files generated by the compiler for lambda expressions, method references, and constructs requiring flexible call sites.
 
-### CONSTANT_Dynamic và CONSTANT_InvokeDynamic
+### CONSTANT_Dynamic and CONSTANT_InvokeDynamic
 
-`CONSTANT_Dynamic` và `CONSTANT_InvokeDynamic` không lưu sẵn giá trị cuối hoặc đích gọi cố định theo cách của hằng số thông thường. Chúng tham chiếu tới một bootstrap method trong attribute `BootstrapMethods` và một `NameAndType`:
+`CONSTANT_Dynamic` and `CONSTANT_InvokeDynamic` do not pre-store a final value or fixed call target the way ordinary constants do. They reference a bootstrap method in the `BootstrapMethods` attribute and a `NameAndType`:
 
-- `CONSTANT_Dynamic` đại diện cho một hằng được tính khi JVM resolve entry, theo descriptor của field.
-- `CONSTANT_InvokeDynamic` đại diện cho một call site được tạo khi JVM resolve entry, theo method descriptor.
+- `CONSTANT_Dynamic` represents a constant computed when the JVM resolves the entry, according to a field descriptor.
+- `CONSTANT_InvokeDynamic` represents a call site created when the JVM resolves the entry, according to a method descriptor.
 
-Ví dụ, lambda expression thường được compiler biểu diễn bằng `invokedynamic` kết hợp với bootstrap method như `LambdaMetafactory`. String concatenation trong class file hiện đại cũng có thể dùng `invokedynamic` và bootstrap method tương ứng. Đây là chi tiết triển khai của compiler và class file, không nên dựa vào một chuỗi bytecode cố định để nhận diện mọi lambda hoặc phép nối chuỗi.
+For example, lambda expressions are typically represented by the compiler using `invokedynamic` combined with a bootstrap method such as `LambdaMetafactory`. String concatenation in modern class files can also use `invokedynamic` and a corresponding bootstrap method. These are compiler and class-file implementation details; you should not rely on a fixed bytecode sequence to recognize every lambda or string concatenation.
 
-Với `CONSTANT_Dynamic`, lệnh `ldc` có thể kích hoạt quá trình resolve và đẩy giá trị đã được bootstrap tạo ra lên stack. Với `CONSTANT_InvokeDynamic`, lệnh `invokedynamic` dùng call site đã được bootstrap liên kết để thực hiện lời gọi. Vì vậy, khi đọc constant pool, cần xem thêm bảng bootstrap method để hiểu đầy đủ các tham chiếu động.
+With `CONSTANT_Dynamic`, the `ldc` instruction can trigger resolution and push the bootstrapped value onto the stack. With `CONSTANT_InvokeDynamic`, the `invokedynamic` instruction uses the call site linked by the bootstrap to perform the call. Therefore, when reading the constant pool, also inspect the bootstrap methods table to fully understand dynamic references.
 
-## 6. Đọc constant pool bằng Class-File API
+## 6. Reading the constant pool with the Class-File API
 
-Class-File API chính thức từ JDK 24 nằm trong module `java.base`, package `java.lang.classfile` và `java.lang.classfile.constantpool`. `ClassFile.parse(byte[])` phân tích byte array thành `ClassModel`; `ClassModel.constantPool()` cung cấp góc nhìn chỉ đọc về constant pool.
+The official Class-File API from JDK 24 lives in the `java.base` module, packages `java.lang.classfile` and `java.lang.classfile.constantpool`. `ClassFile.parse(byte[])` parses a byte array into a `ClassModel`; `ClassModel.constantPool()` provides a read-only view of the constant pool.
 
-Ví dụ sau đọc một file `.class`, duyệt các entry và in ra các thông tin ký hiệu quan trọng:
+The following example reads a `.class` file, traverses the entries, and prints key symbolic information:
 
 ```java
 import java.io.IOException;
@@ -183,26 +183,26 @@ public class ConstantPoolInspector {
 }
 ```
 
-Chạy ví dụ trên JDK 24 trở lên với đường dẫn class file:
+Run the example on JDK 24 or later with the path to a class file:
 
 ```bash
 javac ConstantPoolInspector.java
 java ConstantPoolInspector path/to/Example.class
 ```
 
-`PoolEntry.index()` là chỉ số trong constant pool, `tag()` là tag theo định dạng class file và `width()` là số slot mà entry chiếm. `Utf8Entry.stringValue()` trả về nội dung đã giải mã. `ClassEntry.asInternalName()` trả về tên lớp ở dạng nội bộ, ví dụ `java/lang/String`. `MemberRefEntry` cho phép xem lớp sở hữu, tên thành viên và descriptor.
+`PoolEntry.index()` is the index in the constant pool, `tag()` is the tag per the class-file format, and `width()` is the number of slots the entry occupies. `Utf8Entry.stringValue()` returns the decoded content. `ClassEntry.asInternalName()` returns the class name in internal form, such as `java/lang/String`. `MemberRefEntry` allows inspecting the owning class, member name, and descriptor.
 
-Constant pool được đọc theo kiểu lazy: nội dung entry chỉ được mở rộng khi cần. Vì vậy, lỗi dữ liệu class file không hợp lệ có thể xuất hiện khi truy cập một entry, không nhất thiết xuất hiện ngay lúc gọi `parse`. Khi chỉ cần so sánh văn bản, API có các phương thức như `Utf8Entry.equalsString(String)` để tránh chuyển đổi toàn bộ entry thành `String` không cần thiết.
+The constant pool is read lazily: entry contents are only expanded when needed. Therefore, errors from invalid class-file data may surface when accessing an entry rather than immediately at the `parse` call. When only text comparison is needed, the API provides methods such as `Utf8Entry.equalsString(String)` to avoid unnecessary conversion of the entire entry to a `String`.
 
-### Truy cập theo index
+### Accessing by index
 
-Khi bytecode operand cung cấp một constant pool index, có thể dùng `entryByIndex` để lấy entry. Nếu biết trước loại entry mong đợi, overload có tham số `Class<T>` giúp kiểm tra kiểu:
+When a bytecode operand supplies a constant pool index, `entryByIndex` can be used to retrieve the entry. If the expected entry kind is known in advance, the overload taking a `Class<T>` parameter performs a type check:
 
 ```java
 var pool = classModel.constantPool();
 PoolEntry entry = pool.entryByIndex(12);
 
-// Khi biết index 12 phải là tham chiếu method:
+// When index 12 is known to be a method reference:
 var methodRef = pool.entryByIndex(12,
         java.lang.classfile.constantpool.MethodRefEntry.class);
 System.out.println(methodRef.owner().asInternalName());
@@ -210,37 +210,37 @@ System.out.println(methodRef.name().stringValue());
 System.out.println(methodRef.type().stringValue());
 ```
 
-Index `12` ở đây chỉ là ví dụ. Index thật phải lấy từ operand của bytecode hoặc từ entry đã đọc. Index 0, index ngoài giới hạn hoặc slot không sử dụng sau `LongEntry`/`DoubleEntry` sẽ không hợp lệ. Không nên giả định một index luôn chỉ cùng entry giữa hai lần biên dịch khác nhau.
+Index `12` here is just an example. Actual indices must come from bytecode operands or previously read entries. Index 0, out-of-bounds indices, or the unused slot after a `LongEntry`/`DoubleEntry` are invalid. Do not assume an index always refers to the same entry across different compilations.
 
-## 7. Tạo và biến đổi constant pool bằng API
+## 7. Building and transforming the constant pool with the API
 
-Khi tạo class file, phần lớn trường hợp không cần tự thêm từng entry hoặc tự tính chỉ số. Các builder của Class-File API nhận thông tin ký hiệu như `ClassDesc`, `MethodTypeDesc`, tên và descriptor; `ConstantPoolBuilder` tự tạo hoặc tái sử dụng entry phù hợp.
+When creating class files, in most cases you do not need to manually add individual entries or compute indices. Class-File API builders accept symbolic information such as `ClassDesc`, `MethodTypeDesc`, names, and descriptors; `ConstantPoolBuilder` automatically creates or reuses appropriate entries.
 
-`ConstantPoolBuilder` cung cấp quyền đọc và ghi cho constant pool đang xây dựng. Việc thêm entry là append-only và idempotent: index mới tăng dần, còn lời gọi tạo một entry tương đương có thể trả lại entry đã có. Khi transform một class file, API cũng có cơ chế chia sẻ constant pool từ class gốc để tái sử dụng dữ liệu và giảm việc sao chép không cần thiết.
+`ConstantPoolBuilder` provides read and write access to the constant pool under construction. Adding entries is append-only and idempotent: new indices increase monotonically, while a call to create an equivalent entry may return an existing entry. When transforming a class file, the API also has a mechanism to share the constant pool from the original class to reuse data and avoid unnecessary copying.
 
-Nên ưu tiên các factory method nhận thông tin ký hiệu đã có kiểu thay vì tự ghép `Utf8Entry`, `ClassEntry` và `NameAndTypeEntry` bằng tay. Cách này giúp API kiểm tra kiểu và descriptor, đồng thời tránh lỗi do tham chiếu nhầm index. Chỉ làm việc trực tiếp với entry cấp thấp khi cần đọc phân tích class file hoặc khi thật sự cần kiểm soát cấu trúc constant pool.
+Prefer factory methods that accept typed symbolic information instead of manually assembling `Utf8Entry`, `ClassEntry`, and `NameAndTypeEntry`. This lets the API validate types and descriptors while avoiding errors from referencing wrong indices. Work directly with low-level entries only when reading for class-file analysis or when explicit control over constant pool structure is truly required.
 
-Một nguyên tắc quan trọng khi transform là không coi chỉ số constant pool là định danh bền vững. Builder có thể thêm, tái sử dụng hoặc chuyển đổi entry tương đương; class file được sinh ra có thể có index khác với đầu vào nhưng vẫn giữ ngữ nghĩa. Hãy tham chiếu entry thông qua object API hoặc descriptor ký hiệu, không hard-code index trong logic ứng dụng.
+An important principle when transforming is not to treat constant pool indices as stable identifiers. Builders may add, reuse, or convert equivalent entries; the generated class file may have different indices from the input while preserving semantics. Reference entries through API objects or symbolic descriptors; do not hard-code indices in application logic.
 
-## 8. Những điểm cần cẩn trọng khi phân tích bytecode
+## 8. Precautions when analyzing bytecode
 
-1. **Không nhầm UTF-8 với string literal.** `Utf8Entry` có thể là tên lớp, tên field, descriptor, attribute text hoặc nội dung phục vụ một `StringEntry`; không phải mọi UTF8 entry đều là chuỗi Java được nạp ở runtime.
-2. **Không nhầm symbolic reference với object reference.** `Fieldref` và `Methodref` mô tả thành viên cần phân giải; chúng không chứa địa chỉ instance hoặc địa chỉ mã native.
-3. **Không giả định index liên tiếp.** `Long` và `Double` chiếm hai slot; index kế tiếp bị bỏ trống. Index 0 cũng không hợp lệ.
-4. **Đọc descriptor cùng owner.** Tên `get` hoặc `valueOf` không đủ xác định method; cần cả lớp sở hữu và method descriptor.
-5. **Theo dõi bootstrap method khi gặp dynamic entry.** `Dynamic` và `InvokeDynamic` không thể hiểu đầy đủ chỉ bằng `NameAndType`; cần xem bootstrap method table và arguments.
-6. **Không giả định thứ tự hoặc index ổn định sau transform.** Hãy dùng Class-File API và các entry có kiểu thay vì thao tác byte offset thủ công khi không có lý do đặc biệt.
-7. **Xử lý class file không tin cậy cẩn thận.** Việc parse có thể phát hiện lỗi cấu trúc theo từng bước lazy access. Công cụ phân tích nên xử lý exception và giới hạn tài nguyên khi đọc file đầu vào không rõ nguồn gốc.
+1. **Do not confuse UTF-8 with string literals.** A `Utf8Entry` can be a class name, field name, descriptor, attribute text, or the backing content for a `StringEntry`; not every UTF8 entry is a Java string loaded at runtime.
+2. **Do not confuse symbolic references with object references.** `Fieldref` and `Methodref` describe members to be resolved; they do not contain instance addresses or native code addresses.
+3. **Do not assume contiguous indices.** `Long` and `Double` occupy two slots; the subsequent index is left unused. Index 0 is also invalid.
+4. **Read descriptors together with the owner.** A name like `get` or `valueOf` is not enough to identify a method; both the owning class and the method descriptor are needed.
+5. **Follow bootstrap methods when encountering dynamic entries.** `Dynamic` and `InvokeDynamic` cannot be fully understood from `NameAndType` alone; you must inspect the bootstrap method table and arguments.
+6. **Do not assume stable ordering or indices after transformation.** Use the Class-File API and typed entries instead of manual byte-offset manipulation when there is no special reason to do so.
+7. **Handle untrusted class files carefully.** Parsing may uncover structural errors incrementally during lazy access. Analysis tools should handle exceptions and resource limits when reading input files of unknown origin.
 
-Constant pool là lớp liên kết giữa bytecode và các thực thể Java được mô tả bằng tên cùng descriptor. Nắm được cấu trúc entry và quan hệ symbolic reference giúp đọc bytecode, phân tích dependency, xây dựng công cụ kiểm tra hoặc transform class file. Với ứng dụng hiện đại, Class-File API từ JDK 24 trở lên là cách tiếp cận có kiểu và an toàn hơn so với tự phân tích từng byte của class file.
+The constant pool is the linking layer between bytecode and Java entities described by names and descriptors. Understanding entry structures and symbolic reference relationships helps with reading bytecode, analyzing dependencies, building inspection tools, or transforming class files. For modern applications, the Class-File API from JDK 24 onward is a typed and safer approach than manually parsing class-file bytes.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — lần preview đầu tiên trong JDK 22.
-- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — lần preview thứ hai trong JDK 23.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — hoàn thiện API trong JDK 24.
-- [Class-File API, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html) — mô hình parse, build và transform class file.
-- [ConstantPool, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/constantpool/ConstantPool.html) — đọc constant pool theo index.
-- [PoolEntry, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/constantpool/PoolEntry.html) — tag, index và width của entry.
-- [Constant pool package, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html) — các kiểu entry và cách đọc/ghi constant pool.
-- [JVM Specification, Chapter 4: The class File Format](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html) — định dạng constant pool và các cấu trúc class file.
+- [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — first preview in JDK 22.
+- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — second preview in JDK 23.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — finalized API in JDK 24.
+- [Class-File API, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html) — model for parsing, building, and transforming class files.
+- [ConstantPool, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/constantpool/ConstantPool.html) — reading the constant pool by index.
+- [PoolEntry, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/constantpool/PoolEntry.html) — entry tag, index, and width.
+- [Constant pool package, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html) — entry types and reading/writing the constant pool.
+- [JVM Specification, Chapter 4: The class File Format](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html) — constant pool format and class-file structures.

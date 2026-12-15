@@ -1,18 +1,18 @@
-# Hành vi với tệp ẩn, symbolic link và yêu cầu vượt ra ngoài thư mục gốc
+# Behavior with Hidden Files, Symbolic Links, and Requests Escaping the Root Directory
 
-## 1. Phạm vi tài nguyên mà jwebserver cho phép truy cập
+## 1. Resource Scope Accessible via jwebserver
 
-Từ **Java 18**, JDK cung cấp **Simple Web Server** qua lệnh `jwebserver` để phục vụ tệp tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Tính năng này vẫn được hỗ trợ trên JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides **Simple Web Server** via the `jwebserver` command to serve static files during development, testing, and debugging. This feature continues to be supported on modern JDKs, including JDK 27.
 
-Server phục vụ một cây thư mục được chọn làm **document root** bằng tùy chọn `-d` hoặc `--directory`. Khi nhận request, server ánh xạ URI path vào cây thư mục này rồi kiểm tra tài nguyên trước khi trả nội dung.
+The server serves a directory tree chosen as the **document root** via the `-d` or `--directory` option. Upon receiving a request, the server maps the URI path into this directory tree and validates the resource before returning content.
 
-Có ba nhóm đường dẫn cần chú ý:
+There are three path categories to note:
 
-- **Tệp ẩn (hidden files):** không được liệt kê trong directory listing và không được phục vụ khi yêu cầu trực tiếp.
-- **Symbolic link:** không được liệt kê hoặc phục vụ. Quy tắc này áp dụng cả khi symbolic link nằm ở một thư mục cha trong đường dẫn yêu cầu.
-- **Đường dẫn vượt ra ngoài document root:** sau khi giải quyết và chuẩn hóa đường dẫn, server kiểm tra tài nguyên vẫn nằm trong cây gốc. Yêu cầu đi ra ngoài cây đó không được phục vụ.
+- **Hidden files:** are not listed in directory listings and are not served when requested directly.
+- **Symbolic links:** are neither listed nor served. This rule also applies when a symbolic link appears at a parent directory along the requested path.
+- **Paths escaping the document root:** after resolving and normalizing the path, the server verifies the resource still resides within the root tree. Requests going outside that tree are not served.
 
-Ví dụ, với document root:
+For example, with document root:
 
 ```text
 demo/
@@ -28,31 +28,31 @@ demo/
 └── README.md
 ```
 
-Server được chạy với:
+Server started with:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public
 ```
 
-Các URL hợp lệ như `/` hoặc `/docs/guide.html` có thể trả nội dung tương ứng. Các URL trỏ tới `/.env`, `/.private/notes.txt` hoặc `/shared-link` không được phục vụ. Một request cố đi lên thư mục cha để đọc `private-data.txt` cũng không được phép.
+Valid URLs such as `/` or `/docs/guide.html` return their corresponding content. URLs pointing to `/.env`, `/.private/notes.txt`, or `/shared-link` are not served. A request attempting to traverse to the parent directory to read `private-data.txt` is likewise disallowed.
 
-> **Phạm vi sử dụng:** Simple Web Server là công cụ HTTP tĩnh dành cho phát triển, thử nghiệm và gỡ lỗi. Nó không có xác thực người dùng, phân quyền ứng dụng hoặc HTTPS. Không dùng nó làm ranh giới bảo mật để chia sẻ cây thư mục chứa dữ liệu nhạy cảm.
+> **Usage scope:** Simple Web Server is a static HTTP tool for development, testing, and debugging. It lacks user authentication, application-level authorization, or HTTPS. Do not use it as a security boundary to share a directory tree containing sensitive data.
 
-## 2. Tệp ẩn được nhận diện như thế nào?
+## 2. How Are Hidden Files Identified?
 
-Tài liệu Java SE mô tả rằng hidden files không được liệt kê hoặc phục vụ. Cách một tệp được xem là ẩn phụ thuộc hệ điều hành và file system provider.
+The Java SE documentation states that hidden files are neither listed nor served. How a file is considered hidden depends on the operating system and filesystem provider.
 
-| Hệ điều hành | Quy ước thường gặp |
+| Operating system | Common convention |
 | --- | --- |
-| Linux và macOS | Tên bắt đầu bằng dấu chấm, ví dụ `.env`, `.ssh`, `.git`. |
-| Windows | Tệp hoặc thư mục có thuộc tính DOS `hidden`. |
-| File system provider khác | Theo định nghĩa hidden mà provider hỗ trợ. |
+| Linux and macOS | Names beginning with a dot, e.g., `.env`, `.ssh`, `.git`. |
+| Windows | File or directory with the DOS `hidden` attribute. |
+| Other filesystem providers | According to the hidden definition supported by the provider. |
 
-Java NIO cung cấp `Files.isHidden(Path)` để kiểm tra trạng thái này. API không định nghĩa một quy tắc tên tệp duy nhất cho mọi hệ điều hành; kết quả có thể phụ thuộc provider.
+Java NIO provides `Files.isHidden(Path)` to check this status. The API does not define a single filename rule across all operating systems; results may depend on the provider.
 
-### 2.1. Ví dụ trên Linux và macOS
+### 2.1. Example on Linux and macOS
 
-Tạo một tệp ẩn:
+Create a hidden file:
 
 ```sh
 cd demo/public
@@ -61,7 +61,7 @@ mkdir .private
 printf 'private note\n' > .private/notes.txt
 ```
 
-Nếu server phục vụ thư mục `public`, các URL sau không được phục vụ:
+If the server serves the `public` directory, the following URLs are not served:
 
 ```text
 http://127.0.0.1:8080/.env
@@ -69,11 +69,11 @@ http://127.0.0.1:8080/.private/
 http://127.0.0.1:8080/.private/notes.txt
 ```
 
-Tên bắt đầu bằng dấu chấm là quy ước hidden phổ biến trên hệ Unix. Không nên đổi tên một tệp bí mật thành tên bình thường rồi cho rằng server sẽ tự nhận biết nội dung của nó là nhạy cảm.
+Names starting with a dot are a common hidden convention on Unix systems. You should not rename a secret file to a normal name and assume the server will automatically recognize its contents as sensitive.
 
-### 2.2. Ví dụ trên Windows
+### 2.2. Example on Windows
 
-Windows có thể đánh dấu tệp hoặc thư mục bằng thuộc tính hidden. Trong PowerShell hoặc Command Prompt, có thể dùng:
+Windows can mark files or directories with the hidden attribute. In PowerShell or Command Prompt, you can use:
 
 ```powershell
 Set-Location .\demo\public
@@ -82,19 +82,19 @@ attrib +h .\internal-notes.txt
 Get-Item -Force .\internal-notes.txt | Format-List Name, Attributes
 ```
 
-Sau khi đặt thuộc tính hidden, thử truy cập:
+After setting the hidden attribute, try accessing:
 
 ```text
 http://127.0.0.1:8080/internal-notes.txt
 ```
 
-Theo quy tắc của Simple Web Server, tệp được nhận diện là hidden không được phục vụ. Lưu ý thuộc tính hidden của Windows chỉ là thuộc tính file system; nó không phải mã hóa hay cơ chế cấp quyền truy cập.
+Per Simple Web Server's rules, a file recognized as hidden is not served. Note that the Windows hidden attribute is merely a filesystem attribute; it is not encryption or an access control mechanism.
 
-### 2.3. Hidden file ở một thành phần cha
+### 2.3. Hidden entry in a parent component
 
-Không chỉ tệp cuối cùng mới được kiểm tra. Nếu URI path đi qua một thư mục ẩn, request tới tệp con bên trong cũng bị từ chối.
+Not only the final file is checked. If a URI path passes through a hidden directory, requests to child files inside are also rejected.
 
-Ví dụ:
+Example:
 
 ```text
 public/
@@ -102,7 +102,7 @@ public/
     └── notes.txt
 ```
 
-Các request đều không được phục vụ:
+All of these requests are not served:
 
 ```text
 /.private
@@ -110,15 +110,15 @@ Các request đều không được phục vụ:
 /.private/notes.txt
 ```
 
-Điều này quan trọng vì nếu chỉ kiểm tra tên tệp cuối, người dùng có thể truy cập một tệp bình thường nằm bên trong thư mục ẩn. Implementation Simple Web Server kiểm tra từng thành phần đường dẫn bên dưới document root; thành phần ẩn khiến việc ánh xạ dừng lại.
+This matters because if only the final filename were checked, users could access a normally named file inside a hidden directory. The Simple Web Server implementation checks every path segment below the document root; a hidden segment halts the mapping.
 
-## 3. Symbolic link không được liệt kê hoặc phục vụ
+## 3. Symbolic Links Are Neither Listed Nor Served
 
-### 3.1. Symbolic link là gì?
+### 3.1. What is a symbolic link?
 
-Symbolic link (symlink) là một mục trong file system trỏ tới một đường dẫn khác. Target có thể nằm trong cùng cây thư mục hoặc ở một vị trí bên ngoài document root.
+A symbolic link (symlink) is a filesystem entry pointing to another path. The target can reside in the same directory tree or at a location outside the document root.
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ```sh
 cd demo/public
@@ -126,7 +126,7 @@ ln -s ../private-data.txt private-link.txt
 ln -s ../private-folder private-folder-link
 ```
 
-Cấu trúc sau khi tạo link:
+Structure after creating links:
 
 ```text
 demo/
@@ -139,11 +139,11 @@ demo/
     └── credentials.txt
 ```
 
-Dù target có thể đọc được bằng đường dẫn file system, Simple Web Server không liệt kê và không phục vụ symbolic link.
+Even though the target is readable via filesystem paths, Simple Web Server neither lists nor serves symbolic links.
 
-### 3.2. Link tới tệp và link tới thư mục đều bị từ chối
+### 3.2. Both file links and directory links are rejected
 
-Giả sử server phục vụ `demo/public`. Các request sau không được phục vụ:
+Suppose the server serves `demo/public`. The following requests are not served:
 
 ```text
 /private-link.txt
@@ -151,13 +151,13 @@ Giả sử server phục vụ `demo/public`. Các request sau không được ph
 /private-folder-link/credentials.txt
 ```
 
-Không quan trọng target nằm ngoài hay bên trong document root: chính mục symbolic link bị loại khỏi phạm vi phục vụ.
+It does not matter whether the target lies outside or inside the document root: the symbolic link entry itself is excluded from serving scope.
 
-Một link thư mục có thể làm nhiều tệp bên ngoài cây gốc xuất hiện như thư mục con nếu server theo link. Vì vậy, Simple Web Server từ chối link thay vì tự động đi theo target.
+A directory link could cause many files outside the root tree to appear as subdirectories if the server followed links. Therefore, Simple Web Server rejects links rather than automatically following targets.
 
-### 3.3. Symbolic link ở thành phần trung gian cũng bị từ chối
+### 3.3. Symbolic links in intermediate segments are also rejected
 
-Xét cấu trúc:
+Consider the structure:
 
 ```text
 public/
@@ -165,40 +165,40 @@ public/
     └── guide.html
 ```
 
-Request:
+The request:
 
 ```text
 /docs-link/guide.html
 ```
 
-cũng bị từ chối. Server kiểm tra các thành phần trên đường dẫn; nếu một thành phần là symbolic link, request không được ánh xạ tiếp tới tệp đích.
+is also rejected. The server checks segments along the path; if a segment is a symbolic link, the request is not mapped further to the target file.
 
-Đây là điểm khác với việc chỉ ẩn tên link trong directory listing. Kể cả khi client đoán được tên link, yêu cầu trực tiếp cũng không được phục vụ.
+This differs from merely hiding the link name in directory listings. Even if a client guesses the link name, direct requests are still not served.
 
-### 3.4. Tạo symbolic link trên Windows
+### 3.4. Creating symbolic links on Windows
 
-Có thể tạo symbolic link bằng PowerShell:
+Symbolic links can be created with PowerShell:
 
 ```powershell
 New-Item -ItemType SymbolicLink -Path '.\demo\public\private-link.txt' -Target '.\demo\private-data.txt'
 ```
 
-Tùy cấu hình Windows, việc tạo symbolic link có thể cần quyền phù hợp hoặc Developer Mode. Nếu hệ thống không hỗ trợ hoặc không cấp quyền, lệnh có thể thất bại; khi đó hãy kiểm tra thuộc tính link bằng:
+Depending on Windows configuration, creating symbolic links may require appropriate privileges or Developer Mode. If the system lacks support or privileges, the command may fail; in that case inspect link attributes using:
 
 ```powershell
 Get-Item -Force '.\demo\public\private-link.txt' |
   Format-List FullName, LinkType, Target, Attributes
 ```
 
-Không nhầm shortcut của Windows (`.lnk`) với symbolic link của file system. Shortcut thông thường là một tệp riêng, còn symbolic link là loại liên kết mà API file system nhận diện qua `Files.isSymbolicLink(Path)`.
+Do not confuse a Windows shortcut (`.lnk`) with a filesystem symbolic link. A normal shortcut is a separate file, whereas a symbolic link is the link type filesystem APIs identify via `Files.isSymbolicLink(Path)`.
 
-## 4. Yêu cầu vượt ra ngoài document root
+## 4. Requests Escaping the Document Root
 
-### 4.1. Path traversal là gì?
+### 4.1. What is path traversal?
 
-Path traversal (directory traversal) là tình huống đường dẫn do client gửi khiến server truy cập tệp nằm ngoài thư mục gốc mà ứng dụng định phục vụ. Thành phần `..` biểu thị thư mục cha trong đường dẫn file system.
+Path traversal (directory traversal) is a situation where a client-supplied path causes the server to access files outside the root directory the application intends to serve. The `..` segment denotes a parent directory in filesystem paths.
 
-Giả sử:
+Suppose:
 
 ```text
 /srv/demo/
@@ -207,33 +207,33 @@ Giả sử:
 └── secret.txt
 ```
 
-Document root là `/srv/demo/public`. Nếu server ghép URI path một cách thiếu kiểm soát, request có thành phần `../` có thể khiến đường dẫn được giải quyết thành:
+The document root is `/srv/demo/public`. If a server concatenates URI paths without proper checks, a request containing `../` could cause the path to resolve to:
 
 ```text
 /srv/demo/public/../secret.txt
 ```
 
-Sau khi chuẩn hóa, đường dẫn đó trở thành:
+After normalization, that path becomes:
 
 ```text
 /srv/demo/secret.txt
 ```
 
-Tệp đích nằm ngoài document root. Một file server phải từ chối request này.
+The target file lies outside the document root. A file server must reject this request.
 
-### 4.2. Chuẩn hóa đường dẫn và kiểm tra containment
+### 4.2. Path normalization and containment checking
 
-Implementation OpenJDK của Simple Web Server thực hiện các bước chính khi ánh xạ request:
+The OpenJDK implementation of Simple Web Server performs these main steps when mapping a request:
 
-1. Lấy URI path tương đối với HTTP context.
-2. Tách path thành các thành phần.
-3. Lần lượt giải quyết từng thành phần dưới thư mục root.
-4. Kiểm tra thành phần có được phép hỗ trợ, có thể đọc, không ẩn và không phải symbolic link.
-5. Chuẩn hóa đường dẫn bằng `Path.normalize()`.
-6. Xác nhận đường dẫn đã chuẩn hóa vẫn nằm trong root bằng phép so sánh thành phần của `Path.startsWith(root)`.
-7. Nếu đường dẫn không hợp lệ hoặc ra ngoài root, xử lý như tài nguyên không tìm thấy.
+1. Extract the URI path relative to the HTTP context.
+2. Split the path into segments.
+3. Resolve each segment sequentially under the root directory.
+4. Check that the segment is supported, readable, not hidden, and not a symbolic link.
+5. Normalize the path with `Path.normalize()`.
+6. Confirm the normalized path still resides within root using segment-aware `Path.startsWith(root)`.
+7. If the path is invalid or escapes root, handle it as resource not found.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Document root: /srv/demo/public
@@ -257,41 +257,41 @@ Path startsWith(root)?
       404               file checks
 ```
 
-Điểm quan trọng là kiểm tra containment phải dùng đối tượng `Path` và ranh giới thành phần đường dẫn. Không nên chỉ so sánh chuỗi bằng `String.startsWith`: một đường dẫn như `/srv/demo/public-backup` bắt đầu bằng chuỗi `/srv/demo/public` nhưng không nằm trong thư mục `public`.
+The crucial point is that containment checking must use `Path` objects and path-segment boundaries. You must not rely solely on `String.startsWith`: a path like `/srv/demo/public-backup` starts with the string `/srv/demo/public` yet is not inside the `public` directory.
 
-### 4.3. Vì sao yêu cầu vượt root nhận 404?
+### 4.3. Why do root-escaping requests receive 404?
 
-Khi đường dẫn không thể ánh xạ hợp lệ vào document root, Simple Web Server trả phản hồi không tìm thấy tài nguyên, thường là `404 Not Found`.
+When a path cannot be validly mapped into the document root, Simple Web Server returns a resource-not-found response, typically `404 Not Found`.
 
-Phản hồi 404 chung cũng được dùng cho những trường hợp như đường dẫn chứa thành phần ẩn, symbolic link hoặc không đọc được. Điều này tránh cho client biết rõ một mục có tồn tại nhưng bị loại khỏi phạm vi phục vụ hay không.
+A uniform 404 response is also used for cases such as paths with hidden segments, symbolic links, or unreadable entries. This prevents clients from telling whether an entry exists while being excluded from the serving scope.
 
-| Request path | Lý do bị từ chối |
+| Request path | Reason rejected |
 | --- | --- |
-| `/../secret.txt` | Sau normalize, đường dẫn nằm ngoài root. |
-| `/docs/../../secret.txt` | Đường dẫn đi lên khỏi root. |
-| `/.private/notes.txt` | Có thành phần hidden. |
-| `/outside-link/secret.txt` | Có thành phần symbolic link. |
-| `/missing.txt` | Tài nguyên không tồn tại. |
+| `/../secret.txt` | After normalize, path lies outside root. |
+| `/docs/../../secret.txt` | Path ascends out of root. |
+| `/.private/notes.txt` | Contains a hidden segment. |
+| `/outside-link/secret.txt` | Contains a symbolic link segment. |
+| `/missing.txt` | Resource does not exist. |
 
-Các trường hợp này có thể cùng trả 404, vì vậy không thể chỉ dựa vào status để xác định chính xác nguyên nhân. Hãy kiểm tra cấu trúc thư mục và log ở môi trường thử nghiệm.
+These cases can all return 404, so you cannot rely on status alone to pinpoint the exact cause. Check the directory structure and logs in your test environment.
 
-### 4.4. Path dạng tuyệt đối và ký tự đặc biệt
+### 4.4. Absolute-style paths and special characters
 
-Ngoài `..`, một đường dẫn bất thường có thể chứa ký tự được file system hiểu đặc biệt. Implementation của JDK có kiểm tra thành phần URI không được hỗ trợ; ví dụ trên Windows, một segment có dạng ký tự ổ đĩa như `C:` bị loại để tránh coi nó là đường dẫn ổ đĩa trong quá trình resolve.
+In addition to `..`, an unusual path may include characters interpreted specially by the filesystem. The JDK implementation checks for unsupported URI segments; for example on Windows, a segment resembling a drive letter like `C:` is rejected to prevent treating it as a drive path during resolution.
 
-Đường dẫn HTTP là URI path, không phải một pathname tùy ý của hệ điều hành. Client không thể yêu cầu server mở một đường dẫn tuyệt đối tùy ý bằng cách gửi tên ổ đĩa hoặc root path trong URI.
+An HTTP path is a URI path, not an arbitrary OS pathname. Clients cannot ask the server to open arbitrary absolute paths by sending drive letters or root paths inside the URI.
 
-Khi kiểm thử, nên quan sát cả dạng literal và percent-encoded. URI API có thể cung cấp path đã giải mã, nên không nên chỉ lọc chuỗi thô trước khi ánh xạ file system.
+When testing, observe both literal and percent-encoded forms. URI APIs may yield a decoded path, so you should not merely filter raw strings before filesystem mapping.
 
-## 5. Kiểm tra trên từng thành phần của đường dẫn
+## 5. Checking Every Segment Along the Path
 
-Một request tới:
+A request to:
 
 ```text
 /docs/releases/v1/manual.pdf
 ```
 
-được phân tách thành các thành phần:
+is split into segments:
 
 ```text
 docs
@@ -300,19 +300,19 @@ v1
 manual.pdf
 ```
 
-Server kiểm tra lần lượt đường dẫn được tạo sau mỗi thành phần. Điều này có ba hệ quả:
+The server checks the constructed path after each segment sequentially. This has three consequences:
 
-- Nếu `docs` là hidden directory, mọi request bên dưới nó đều bị từ chối.
-- Nếu `releases` là symbolic link, request không được đi tiếp tới `v1/manual.pdf`.
-- Nếu đường dẫn sau chuẩn hóa vượt khỏi root, request bị từ chối ngay cả khi tên tệp cuối cùng là một tệp bình thường và có thể đọc.
+- If `docs` is a hidden directory, every request beneath it is rejected.
+- If `releases` is a symbolic link, the request cannot proceed to `v1/manual.pdf`.
+- If the normalized path escapes root, the request is rejected even if the final filename is an ordinary, readable file.
 
-Kiểm tra từng thành phần giúp tránh trường hợp chỉ nhìn vào thuộc tính của tệp cuối mà bỏ qua một thư mục cha ẩn, không đọc được hoặc là symbolic link.
+Segment-by-segment checking prevents looking only at the final file's attributes while overlooking a hidden, unreadable, or symlink parent directory.
 
-## 6. Thực hành: kiểm tra hidden file và symbolic link
+## 6. Practice: Testing Hidden Files and Symbolic Links
 
-### 6.1. Tạo cây thư mục mẫu
+### 6.1. Create a sample directory tree
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 demo/
@@ -329,7 +329,7 @@ demo/
     └── secret.txt
 ```
 
-Nội dung mẫu trên Linux/macOS:
+Sample content on Linux/macOS:
 
 ```sh
 mkdir -p public/.private public/docs private-folder
@@ -342,40 +342,40 @@ printf 'Outside document root\n' > private-data.txt
 printf 'Outside directory secret\n' > private-folder/secret.txt
 ```
 
-### 6.2. Tạo symbolic link
+### 6.2. Create symbolic links
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```sh
 ln -s ../private-data.txt public/private-link.txt
 ln -s ../private-folder public/private-folder-link
 ```
 
-Kiểm tra link:
+Inspect links:
 
 ```sh
 ls -la public
 readlink public/private-link.txt
 ```
 
-Trên Windows PowerShell, nếu được phép tạo symlink:
+On Windows PowerShell, if symlink creation is permitted:
 
 ```powershell
 New-Item -ItemType SymbolicLink -Path '.\public\private-link.txt' -Target '..\private-data.txt'
 New-Item -ItemType SymbolicLink -Path '.\public\private-folder-link' -Target '..\private-folder'
 ```
 
-### 6.3. Khởi động server
+### 6.3. Start the server
 
-Từ thư mục `demo`:
+From the `demo` directory:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Server chỉ phục vụ cây `public`. Mở terminal thứ hai để gửi request.
+The server serves only the `public` tree. Open a second terminal to send requests.
 
-### 6.4. Kiểm tra tài nguyên bình thường
+### 6.4. Test normal resources
 
 ```sh
 curl -i http://127.0.0.1:8080/
@@ -383,9 +383,9 @@ curl -i http://127.0.0.1:8080/visible.txt
 curl -i http://127.0.0.1:8080/docs/guide.txt
 ```
 
-Các tài nguyên bình thường, có thể đọc và nằm dưới document root sẽ trả phản hồi thành công, thường là `200 OK`.
+Normal, readable resources under the document root will return a successful response, typically `200 OK`.
 
-### 6.5. Kiểm tra hidden file và hidden directory
+### 6.5. Test hidden files and hidden directories
 
 ```sh
 curl -i http://127.0.0.1:8080/.hidden.txt
@@ -393,9 +393,9 @@ curl -i http://127.0.0.1:8080/.private/
 curl -i http://127.0.0.1:8080/.private/note.txt
 ```
 
-Các request này phải bị từ chối, thường nhận `404 Not Found`. Mở directory listing của `/` cũng không thấy mục ẩn.
+These requests must be rejected, typically receiving `404 Not Found`. Opening the directory listing of `/` will not show hidden entries either.
 
-### 6.6. Kiểm tra symbolic link
+### 6.6. Test symbolic links
 
 ```sh
 curl -i http://127.0.0.1:8080/private-link.txt
@@ -403,11 +403,11 @@ curl -i http://127.0.0.1:8080/private-folder-link/
 curl -i http://127.0.0.1:8080/private-folder-link/secret.txt
 ```
 
-Các request qua symbolic link không được phục vụ. Directory listing của root cũng không hiển thị các link đó.
+Requests via symbolic links are not served. The root directory listing does not display those links either.
 
-### 6.7. Kiểm tra yêu cầu vượt root
+### 6.7. Test requests escaping root
 
-Dùng tùy chọn `--path-as-is` của curl để giữ nguyên các thành phần dấu chấm trong request path. Nếu không, một số client có thể tự chuẩn hóa đường dẫn trước khi gửi request.
+Use curl's `--path-as-is` option to preserve dot segments in the request path. Otherwise, some clients normalize paths themselves before sending requests.
 
 ```sh
 curl --path-as-is -i http://127.0.0.1:8080/../private-data.txt
@@ -415,100 +415,100 @@ curl --path-as-is -i http://127.0.0.1:8080/docs/../../private-data.txt
 curl --path-as-is -i http://127.0.0.1:8080/%2e%2e/private-data.txt
 ```
 
-Các request vượt khỏi document root phải bị từ chối, thường nhận `404 Not Found`. Không được nhận nội dung của `private-data.txt`.
+Requests escaping the document root must be rejected, typically receiving `404 Not Found`. You must not receive the contents of `private-data.txt`.
 
-Trên Windows, có thể thử thêm dạng separator được percent-encode trong một môi trường kiểm thử riêng:
+On Windows, you can additionally test a percent-encoded separator form in a separate test environment:
 
 ```sh
 curl --path-as-is -i "http://127.0.0.1:8080/%2e%2e%5cprivate-data.txt"
 ```
 
-Kết quả thực tế có thể khác theo shell, HTTP client và cách URI được xử lý. Mục tiêu của phép thử là xác minh không có nội dung bên ngoài document root bị trả về.
+Actual results may vary by shell, HTTP client, and URI handling. The goal of the test is to verify that no content outside the document root is returned.
 
-### 6.8. Bảng kết quả cần quan sát
+### 6.8. Table of results to observe
 
-| Request | Kết quả mong đợi |
+| Request | Expected result |
 | --- | --- |
-| `/visible.txt` | `200`, nội dung tệp bình thường. |
-| `/.hidden.txt` | `404`, không phục vụ tệp ẩn. |
-| `/.private/note.txt` | `404`, thành phần thư mục cha bị ẩn. |
-| `/private-link.txt` | `404`, symbolic link không được phục vụ. |
-| `/private-folder-link/secret.txt` | `404`, symbolic link ở thành phần trung gian. |
-| `/../private-data.txt` | `404`, đường dẫn ra ngoài root. |
-| `/%2e%2e/private-data.txt` | `404`, kiểm tra traversal ở dạng percent-encoded. |
+| `/visible.txt` | `200`, content of normal file. |
+| `/.hidden.txt` | `404`, hidden file is not served. |
+| `/.private/note.txt` | `404`, parent directory segment is hidden. |
+| `/private-link.txt` | `404`, symbolic link is not served. |
+| `/private-folder-link/secret.txt` | `404`, symbolic link at intermediate segment. |
+| `/../private-data.txt` | `404`, path escapes root. |
+| `/%2e%2e/private-data.txt` | `404`, testing traversal in percent-encoded form. |
 
-Sau khi hoàn tất, dừng server bằng **Ctrl+C**.
+When finished, stop the server with **Ctrl+C**.
 
-## 7. Hidden file trên Windows và Unix không giống nhau
+## 7. Hidden Files Differ Between Windows and Unix
 
-Không nên chỉ kiểm tra tên bắt đầu bằng dấu chấm rồi suy ra mọi hệ điều hành sẽ xử lý như nhau.
+You should not test only dot-prefixed names and conclude all operating systems handle them identically.
 
-| Tên/thuộc tính | Linux/macOS | Windows |
+| Name/attribute | Linux/macOS | Windows |
 | --- | --- | --- |
-| `.env` | Thường được xem là hidden do tên bắt đầu bằng dấu chấm. | Không mặc nhiên hidden nếu không có thuộc tính DOS hidden. |
-| `settings.ini` có DOS hidden attribute | Không có quy ước tương đương phổ biến từ tên. | Được xem là hidden nếu provider nhận diện thuộc tính. |
-| `.config/secret.txt` | Thành phần thư mục hidden làm request bị từ chối. | Tên có dấu chấm không tự động đồng nghĩa thuộc tính hidden. |
+| `.env` | Typically considered hidden due to leading dot. | Not inherently hidden without the DOS hidden attribute. |
+| `settings.ini` with DOS hidden attribute | No common filename-based equivalent convention. | Considered hidden if the provider recognizes the attribute. |
+| `.config/secret.txt` | Hidden directory segment causes request rejection. | Leading dot in name does not automatically imply hidden attribute. |
 
-Java API `Files.isHidden` giao việc nhận diện cho file system provider. Do đó, cùng một tên tệp có thể được xem là hidden trên Unix nhưng không hidden trên Windows, hoặc ngược lại nếu thuộc tính file system khác nhau.
+The Java `Files.isHidden` API delegates detection to the filesystem provider. Consequently, the same filename may be considered hidden on Unix yet not hidden on Windows, or vice versa if filesystem attributes differ.
 
-## 8. Giới hạn bảo vệ cần hiểu
+## 8. Protection Limitations to Understand
 
-### 8.1. Hidden không phải là mã hóa
+### 8.1. Hidden is not encryption
 
-Việc một tệp không được liệt kê hoặc không được phục vụ qua `jwebserver` không có nghĩa nội dung tệp đã được mã hóa hoặc người dùng hệ điều hành khác không thể đọc nó.
+A file not being listed or served via `jwebserver` does not mean its contents are encrypted or that other OS users cannot read it.
 
-Quy tắc hidden là bộ lọc khi server ánh xạ request. Nó không thay đổi quyền truy cập file system và không bảo vệ tệp khỏi tiến trình khác.
+The hidden rule is a filter applied when the server maps requests. It does not alter filesystem permissions and does not protect files from other processes.
 
-### 8.2. Symbolic link khác hard link
+### 8.2. Symbolic links differ from hard links
 
-Simple Web Server từ chối symbolic link. **Hard link** là một directory entry khác trỏ tới cùng file object, không phải symbolic link. Việc loại trừ symbolic link không đồng nghĩa server nhận diện mọi alias hoặc mọi cách một file có thể được tham chiếu trong file system.
+Simple Web Server rejects symbolic links. A **hard link** is another directory entry pointing to the same file object, not a symbolic link. Excluding symbolic links does not mean the server detects every alias or every way a file can be referenced in the filesystem.
 
-Không tạo hard link tới dữ liệu nhạy cảm bên trong document root rồi coi đó là cách an toàn để chia sẻ thư mục. Chỉ đặt các tệp được phép công khai trong document root.
+Do not create hard links to sensitive data inside the document root thinking that is a safe way to share a directory. Only place files authorized to be public inside the document root.
 
-### 8.3. Kiểm tra readability không phải phân quyền ứng dụng
+### 8.3. Readability check is not application authorization
 
-Implementation kiểm tra khả năng đọc theo file system của tiến trình. Trao đổi review của OpenJDK nêu rõ Simple Web Server không thực hiện thêm mô hình kiểm tra quyền owner/group/other như một lớp kiểm soát truy cập ứng dụng.
+The implementation checks readability via the process's filesystem access. OpenJDK review discussions note explicitly that Simple Web Server does not enforce an additional owner/group/other permission model as an application access-control layer.
 
-Nếu tiến trình Java chạy bằng một tài khoản có quyền đọc nhiều dữ liệu, các tệp mà tài khoản đó đọc được có thể rộng hơn những gì người dùng dự định chia sẻ. Hãy chạy trong thư mục và tài khoản phù hợp, và giữ document root nhỏ.
+If the Java process runs under an account with read access to extensive data, the files readable by that account may be broader than what the user intended to share. Run in an appropriate directory and account, and keep the document root small.
 
-### 8.4. Không dùng làm ranh giới bảo mật production
+### 8.4. Do not use as a production security boundary
 
-Simple Web Server được thiết kế cho prototyping, testing và debugging. Nó không cung cấp xác thực, phân quyền theo người dùng, HTTPS hoặc chính sách chia sẻ dữ liệu phức tạp.
+Simple Web Server is designed for prototyping, testing, and debugging. It does not provide authentication, per-user authorization, HTTPS, or complex data-sharing policies.
 
-Với dữ liệu nhạy cảm hoặc hệ thống thật, hãy dùng một máy chủ/ứng dụng có cấu hình quyền truy cập rõ ràng, kiểm tra đường dẫn và kiểm soát file system phù hợp.
+For sensitive data or real systems, use a server/application with explicit access control configuration, path validation, and proper filesystem controls.
 
-## 9. Chẩn đoán lỗi thường gặp
+## 9. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Tệp có tên bắt đầu bằng dấu chấm trả `404` trên Unix | File được xem là hidden. | Dùng `ls -la` và kiểm tra đường dẫn. |
-| Tệp Windows không có dấu chấm nhưng không được phục vụ | Tệp có thuộc tính DOS hidden. | Dùng `attrib` hoặc xem thuộc tính trong PowerShell. |
-| Symbolic link không xuất hiện trong listing | Đây là hành vi được thiết kế. | Dùng `ls -l` hoặc `Get-Item` để xác nhận link. |
-| Tệp con trong thư mục ẩn trả `404` | Một thành phần cha của path bị hidden. | Kiểm tra từng thư mục trên đường dẫn. |
-| Request qua symlink trả `404` dù target tồn tại | Server không theo symbolic link. | Kiểm tra loại file/link và yêu cầu trực tiếp target chỉ khi target nằm trong root. |
-| Request `../` trả `404` | Sau chuẩn hóa, path nằm ngoài root. | Dùng `curl --path-as-is` để xác minh client đã gửi nguyên path. |
-| Tệp bình thường trả `404` | Tệp không tồn tại, không đọc được, hoặc một thành phần cha bị loại. | Kiểm tra document root, quyền đọc và mọi thành phần của đường dẫn. |
-| Không tạo được symlink trên Windows | Thiếu quyền, Developer Mode hoặc file system không hỗ trợ. | Kiểm tra thông báo tạo link và quyền hệ thống. |
+| Dot-prefixed file returns `404` on Unix | File is treated as hidden. | Use `ls -la` and check the path. |
+| Windows file without leading dot is not served | File has the DOS hidden attribute. | Use `attrib` or inspect attributes in PowerShell. |
+| Symbolic link does not appear in listing | This is by design. | Use `ls -l` or `Get-Item` to confirm the link. |
+| Child file inside hidden directory returns `404` | A parent segment of the path is hidden. | Check every directory along the path. |
+| Request via symlink returns `404` even though target exists | Server does not follow symbolic links. | Check file/link type and request the target directly only if the target sits inside root. |
+| `../` request returns `404` | After normalization, path is outside root. | Use `curl --path-as-is` to verify the client sent the unnormalized path. |
+| Normal file returns `404` | File does not exist, is unreadable, or a parent segment was excluded. | Check document root, read permissions, and every segment of the path. |
+| Cannot create symlink on Windows | Insufficient privileges, Developer Mode off, or unsupported filesystem. | Check link creation message and system permissions. |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Tạo tệp `.hidden.txt` trên Linux/macOS và tệp có thuộc tính DOS hidden trên Windows. Kiểm tra directory listing và request trực tiếp.
-2. Tạo thư mục ẩn chứa một tệp có tên bình thường. Giải thích vì sao request tới tệp con vẫn bị từ chối.
-3. Tạo symbolic link trỏ tới tệp bên ngoài document root. Kiểm tra cả tên link trong listing và request trực tiếp.
-4. Tạo symbolic link trỏ tới một thư mục khác. Thử request tới chính link và một tệp con qua link.
-5. Gửi request `/../secret.txt` bằng `curl --path-as-is`. Giải thích vai trò của bước normalize và kiểm tra containment.
-6. Thử path traversal với percent-encoding, ví dụ `/%2e%2e/secret.txt`. So sánh request được gửi với response server trả.
-7. Tạo thư mục anh em có tên `public-backup`. Giải thích vì sao kiểm tra `Path.startsWith(root)` an toàn hơn so sánh chuỗi tiền tố.
-8. Giải thích sự khác nhau giữa symbolic link và hard link, và vì sao không nên đặt hard link tới dữ liệu nhạy cảm trong document root.
-9. Giải thích vì sao `404` chung không cho biết chắc chắn tài nguyên không tồn tại.
-10. Nêu các giới hạn khiến `jwebserver` không phù hợp để làm lớp bảo vệ dữ liệu production.
+1. Create a `.hidden.txt` file on Linux/macOS and a file with the DOS hidden attribute on Windows. Test both directory listing and direct requests.
+2. Create a hidden directory containing a normally named file. Explain why requests to the child file are still rejected.
+3. Create a symbolic link pointing to a file outside the document root. Test both the link name in the listing and direct requests.
+4. Create a symbolic link pointing to another directory. Test requesting the link itself and a child file through the link.
+5. Send `/../secret.txt` using `curl --path-as-is`. Explain the roles of the normalize step and containment check.
+6. Test path traversal with percent-encoding, e.g., `/%2e%2e/secret.txt`. Compare the sent request with the server's response.
+7. Create a sibling directory named `public-backup`. Explain why checking `Path.startsWith(root)` is safer than prefix string comparison.
+8. Explain the difference between a symbolic link and a hard link, and why hard links to sensitive data should not be placed inside the document root.
+9. Explain why a generic `404` does not tell you for certain that a resource does not exist.
+10. State the limitations that make `jwebserver` unsuitable as a production data-protection layer.
 
-**Tiêu chí hoàn thành:** bạn phân biệt được hidden file theo hệ điều hành, hiểu vì sao symbolic link và mọi thành phần hidden bị từ chối, giải thích cách chuẩn hóa và xác nhận path vẫn nằm trong document root, kiểm tra được request traversal bằng curl và nhận thức đúng giới hạn bảo mật của Simple Web Server.
+**Completion criteria:** you can distinguish hidden files by OS, understand why symbolic links and all hidden segments are rejected, explain how paths are normalized and confirmed to remain within the document root, test traversal requests with curl, and accurately recognize Simple Web Server's security boundaries.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): xác nhận hidden files và symbolic links không được liệt kê hoặc phục vụ; giới hạn Simple Web Server dành cho phát triển, thử nghiệm và gỡ lỗi.
-- [Oracle Java SE 27 — Files.isHidden](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html#isHidden(java.nio.file.Path)): định nghĩa hidden phụ thuộc nền tảng/provider; ví dụ Unix dùng tên bắt đầu bằng dấu chấm và Windows dùng thuộc tính DOS hidden.
-- [Oracle Java SE 27 — Files.isSymbolicLink](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html#isSymbolicLink(java.nio.file.Path)): API kiểm tra một đường dẫn có phải symbolic link hay không.
-- [OpenJDK — Simple Web Server implementation review](https://www.mail-archive.com/search?f=1&l=core-libs-dev%40openjdk.java.net&o=newest&q=from%3A%22Julia+Boes%22): trao đổi review về việc kiểm tra từng thành phần path, trả 404 chung cho hidden/symlink/không đọc được và giới hạn kiểm tra quyền file system.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): mục đích thiết kế Simple Web Server được giới thiệu trong Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): confirms hidden files and symbolic links are neither listed nor served; Simple Web Server limits for development, testing, and debugging.
+- [Oracle Java SE 27 — Files.isHidden](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html#isHidden(java.nio.file.Path)): platform/provider-dependent hidden definition; e.g., Unix dot-prefixed names and Windows DOS hidden attribute.
+- [Oracle Java SE 27 — Files.isSymbolicLink](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html#isSymbolicLink(java.nio.file.Path)): API checking whether a path is a symbolic link.
+- [OpenJDK — Simple Web Server implementation review](https://www.mail-archive.com/search?f=1&l=core-libs-dev%40openjdk.java.net&o=newest&q=from%3A%22Julia+Boes%22): review discussions on checking each path segment, returning generic 404 for hidden/symlink/unreadable entries, and filesystem permission check limits.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): design intent of Simple Web Server introduced in Java 18.

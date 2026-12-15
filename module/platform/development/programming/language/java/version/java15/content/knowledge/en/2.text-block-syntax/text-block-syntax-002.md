@@ -1,10 +1,10 @@
-# Dấu mở và dấu đóng bằng ba dấu nháy kép trong Java text block
+# Opening and Closing Triple Double-Quote Delimiters in Java Text Blocks
 
-Text block là cách viết giá trị `String` bằng cặp dấu phân định ba dấu nháy kép `"""`. Cú pháp này phù hợp khi chuỗi có nhiều dòng, chẳng hạn HTML, JSON hoặc thông báo nhiều dòng. Các quy tắc dưới đây áp dụng cho Java 15 trở lên, bao gồm các bản Java hiện đại.
+A text block is a way of writing a `String` value using a pair of triple double-quote delimiters `"""`. This syntax is well suited when a string spans multiple lines, such as HTML, JSON, or multi-line messages. The rules below apply to Java 15 and later, including modern Java releases.
 
-## 1. Nhận biết dấu mở và dấu đóng
+## 1. Recognizing the Opening and Closing Delimiters
 
-Dạng cơ bản:
+Basic form:
 
 ```java
 String message = """
@@ -13,28 +13,28 @@ String message = """
         """;
 ```
 
-- **Dấu mở**: ba dấu nháy kép liên tiếp `"""`, tiếp theo có thể là khoảng trắng ngang (dấu cách, tab, form feed), rồi **bắt buộc là ký tự kết thúc dòng**. Nội dung chỉ bắt đầu ở dòng kế tiếp.
-- **Dấu đóng**: ba dấu nháy kép liên tiếp `"""`, kết thúc phần nội dung của text block. Dấu đóng có thể nằm trên dòng riêng hoặc ngay sau ký tự nội dung cuối cùng.
-- **Dấu chấm phẩy** `;` trong ví dụ kết thúc câu lệnh gán của Java, không thuộc dấu đóng.
-- Giá trị tạo ra có kiểu `String`; đây không phải cú pháp nội suy biến hoặc một kiểu chuỗi mới.
+- **Opening delimiter**: three consecutive double quotes `"""`, optionally followed by horizontal whitespace (space, tab, form feed), and then a **mandatory line terminator**. Content starts only on the following line.
+- **Closing delimiter**: three consecutive double quotes `"""`, terminating the content of the text block. The closing delimiter may be placed on its own line or immediately after the last content character.
+- **Semicolon** `;` in the example terminates the Java assignment statement; it is not part of the closing delimiter.
+- The resulting value has type `String`; this is neither variable interpolation syntax nor a new string type.
 
-Chữ `Dòng thứ nhất` và `Dòng thứ hai` ở ví dụ trên trở thành hai dòng trong chuỗi. Khi bỏ phần thụt lề phụ do mã nguồn, giá trị tương đương `"Dòng thứ nhất\nDòng thứ hai\n"`.
+The text `Dòng thứ nhất` and `Dòng thứ hai` in the example above become two lines in the string. After removing the incidental indentation from source formatting, the value is equivalent to `"Dòng thứ nhất\nDòng thứ hai\n"`.
 
-## 2. Quy tắc bắt buộc của dấu mở
+## 2. Mandatory Rule for the Opening Delimiter
 
-**Phải xuống dòng sau dấu mở.** Không được đặt ký tự nội dung ngay sau `"""` trên cùng một dòng:
+**A line break must follow the opening delimiter.** You must not place content characters immediately after `"""` on the same line:
 
 ```java
-// SAI: không có ký tự xuống dòng sau dấu mở.
+// INVALID: no newline after the opening delimiter.
 String a = """Xin chào""";
 
-// SAI: có chữ ngay sau dấu mở, dù phần còn lại xuống dòng.
+// INVALID: text immediately follows the opening delimiter, even though the rest wraps to a new line.
 String b = """Xin chào
         mọi người
         """;
 ```
 
-Cách đúng:
+Correct form:
 
 ```java
 String a = """
@@ -46,35 +46,35 @@ String b = """
         """;
 ```
 
-Với `a`, chuỗi chỉ chứa `Xin chào`. Với `b`, hai dòng văn bản được ngăn bởi `\n`, và chuỗi còn có một `\n` ở cuối. Dấu xuống dòng bắt buộc ngay sau dấu mở **không tự thêm một dòng trống ở đầu chuỗi**: nó chỉ đánh dấu ranh giới bắt đầu nội dung.
+For `a`, the string contains only `Xin chào`. For `b`, the two lines of text are separated by `\n`, and the string also has a `\n` at the end. The mandatory newline right after the opening delimiter **does not add a leading blank line to the string**: it only marks the boundary where content begins.
 
-Khoảng trắng ngang sau dấu mở, trước ký tự kết thúc dòng, là hợp lệ nhưng không hữu ích trong hầu hết trường hợp. Viết `"""` rồi xuống dòng ngay sẽ rõ ràng hơn.
+Horizontal whitespace after the opening delimiter and before the line terminator is valid, though not useful in most cases. Writing `"""` followed immediately by a newline is clearer.
 
-## 3. Vị trí dấu đóng quyết định dòng mới cuối chuỗi
+## 3. Closing Delimiter Placement Determines the Trailing Newline
 
-Hai dạng sau đều hợp lệ và tạo giá trị khác nhau:
+Both of the following forms are valid and produce different values:
 
 ```java
-// Dấu đóng ở dòng riêng: giữ ký tự xuống dòng sau "Hello".
+// Closing delimiter on its own line: preserves the newline after "Hello".
 String withFinalNewline = """
         Hello
         """;
 
-// Dấu đóng ngay sau "Hello": không có ký tự xuống dòng cuối.
+// Closing delimiter right after "Hello": no trailing newline.
 String withoutFinalNewline = """
         Hello""";
 ```
 
-Giá trị chính xác:
+Exact values:
 
-| Biến | Biểu diễn giá trị (viết `\n` cho ký tự xuống dòng) | Độ dài |
+| Variable | Value representation (showing `\n` for newline) | Length |
 | --- | --- | ---: |
 | `withFinalNewline` | `Hello\n` | 6 |
 | `withoutFinalNewline` | `Hello` | 5 |
 
-Quy tắc nhớ: **dấu đóng ở dòng riêng** thường giữ ký tự xuống dòng ở cuối dòng nội dung trước nó; **dấu đóng cùng dòng với ký tự cuối** sẽ không tự tạo dòng mới cuối chuỗi. Điều này rất quan trọng khi so sánh chuỗi, ghi file hoặc tạo nội dung gửi qua mạng.
+Rule of thumb: **a closing delimiter on its own line** typically preserves the newline at the end of the preceding content line; **a closing delimiter on the same line as the last character** does not add a trailing newline. This is crucial when comparing strings, writing files, or building payloads sent over a network.
 
-Một text block có thể rỗng:
+A text block can be empty:
 
 ```java
 String empty = """
@@ -82,14 +82,14 @@ String empty = """
 System.out.println(empty.isEmpty()); // true
 ```
 
-## 4. Chương trình Java chạy được và kết quả chính xác
+## 4. Runnable Java Program and Exact Output
 
-Lưu nội dung sau thành file `TextBlockDelimiters.java` (mã hóa UTF-8):
+Save the following code as `TextBlockDelimiters.java` (UTF-8 encoding):
 
 ```java
 public class TextBlockDelimiters {
     private static String show(String value) {
-        // Hiển thị ký tự xuống dòng thực bằng hai ký tự \ và n.
+        // Display actual newline characters as the two characters \ and n.
         return value.replace("\n", "\\n");
     }
 
@@ -114,14 +114,14 @@ public class TextBlockDelimiters {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 TextBlockDelimiters.java
 java TextBlockDelimiters
 ```
 
-Đầu ra (các chuỗi `\n` được in thành hai ký tự `\${T} và `n` nhờ hàm `show`):
+Output (the `\n` sequences are printed as the two characters `\` and `n` via the `show` method):
 
 ```text
 withNewline=Xin chào\n
@@ -130,11 +130,11 @@ twoLines=Dòng 1\nDòng 2\n
 emptyLength=0
 ```
 
-Như vậy, ký tự xuống dòng của dấu mở không đứng ở đầu giá trị; còn việc có `\n` cuối giá trị phụ thuộc cách đặt dấu đóng và nội dung thực tế.
+Thus, the newline of the opening delimiter does not appear at the start of the value; whether a trailing `\n` exists at the end of the value depends on where the closing delimiter is placed and the actual content.
 
-## 5. Dấu đóng liên quan thế nào tới thụt lề?
+## 5. How Does the Closing Delimiter Relate to Indentation?
 
-Trong text block, Java tự loại bỏ **thụt lề phụ** của mã nguồn. Với dấu đóng trên một dòng riêng, khoảng thụt lề trước dấu đóng cũng tham gia xác định phần thụt lề phụ được loại bỏ:
+In a text block, Java automatically removes **incidental indentation** from the source code. When the closing delimiter is on its own line, the indentation before the closing delimiter also participates in determining the incidental indentation to strip:
 
 ```java
 String noLeadingSpaces = """
@@ -146,16 +146,16 @@ String fourLeadingSpaces = """
         """;
 ```
 
-- `noLeadingSpaces` có giá trị `"<p>Xin chào</p>\n"`.
-- `fourLeadingSpaces` có **bốn dấu cách ở đầu** rồi đến `<p>Xin chào</p>` và `\n`. Dòng nội dung được thụt vào sâu hơn dòng dấu đóng bốn dấu cách nên bốn dấu cách đó còn lại trong chuỗi.
+- `noLeadingSpaces` has the value `"<p>Xin chào</p>\n"`.
+- `fourLeadingSpaces` has **four leading spaces**, followed by `<p>Xin chào</p>` and `\n`. The content line is indented four spaces deeper than the closing delimiter line, so those four spaces remain in the string.
 
-Khi đặt dấu đóng ngay sau nội dung, không có dòng dấu đóng riêng để xác định lề; Java vẫn loại thụt lề phụ theo các dòng nội dung. Vì thế, **đừng coi mọi khoảng trắng nhìn thấy trong code là một phần của `String`**. Hãy kiểm tra giá trị thực nếu bố cục khoảng trắng quan trọng.
+When the closing delimiter is placed immediately after the content, there is no separate closing delimiter line to define a margin; Java still strips incidental indentation based on the content lines. Therefore, **do not assume every space visible in code is part of the `String`**. Inspect the actual value whenever whitespace layout matters.
 
-Dù file nguồn dùng LF hay CRLF, ký tự kết thúc dòng bên trong text block được chuẩn hóa thành `\n`. Các khoảng trắng ở cuối dòng nội dung thường bị loại bỏ trong quá trình xử lý; muốn giữ chúng cần dùng escape thích hợp, ví dụ `\s`. Đây là xử lý vẫn áp dụng trong Java hiện đại.
+Whether the source file uses LF or CRLF, line terminators inside a text block are normalized to `\n`. Trailing spaces on content lines are normally stripped during processing; to keep them, use an appropriate escape such as `\s`. This processing continues to apply in modern Java.
 
-## 6. Có thể dùng dấu nháy kép bên trong nội dung không?
+## 6. Can Double Quotes Be Used Inside the Content?
 
-Có. Một hoặc hai dấu nháy kép trong nội dung text block không cần escape:
+Yes. One or two consecutive double quotes inside text block content do not need to be escaped:
 
 ```java
 String json = """
@@ -163,7 +163,7 @@ String json = """
         """;
 ```
 
-Nhưng **ba dấu nháy kép liên tiếp không được viết nguyên trạng trong nội dung**, vì chúng có thể bị hiểu là dấu đóng. Khi cần hiển thị chính bộ ba dấu nháy kép, hãy escape một dấu, chẳng hạn dấu đầu:
+However, **three consecutive double quotes must not be written literally in the content**, because they may be interpreted as the closing delimiter. When you need to represent the triple double-quote sequence itself, escape one of the quotes, such as the first one:
 
 ```java
 String explanation = """
@@ -171,24 +171,24 @@ String explanation = """
         """;
 ```
 
-Giá trị của `explanation` là dòng chữ `Dấu mở của text block là """` và một ký tự xuống dòng cuối. Dấu `\${T} trước dấu nháy kép là escape của Java; nó không xuất hiện trong chuỗi kết quả. Text block vẫn xử lý escape như chuỗi Java thông thường nên nó **không phải raw string**.
+The value of `explanation` is the text `Dấu mở của text block là """` followed by a trailing newline. The `\` before the double quote is a Java escape; it does not appear in the resulting string. Because text blocks still process escapes like ordinary Java strings, they are **not raw strings**.
 
-## 7. Lỗi thường gặp và cách sửa
+## 7. Common Errors and Fixes
 
-| Lỗi | Vì sao sai hoặc gây bất ngờ | Cách sửa |
+| Error | Why It Fails or Surprises | How to Fix |
 | --- | --- | --- |
-| Viết `"""abc"""` trên một dòng | Thiếu ký tự kết thúc dòng bắt buộc của dấu mở | Xuống dòng ngay sau ba dấu nháy mở |
-| Viết chữ ngay sau dấu mở rồi mới xuống dòng | Dấu mở chỉ cho phép khoảng trắng ngang trước ký tự kết thúc dòng | Đưa chữ xuống dòng tiếp theo |
-| Chỉ dùng một hoặc hai dấu nháy khi muốn kết thúc | Text block yêu cầu bộ ba dấu nháy kép làm dấu đóng | Dùng đúng `"""` |
-| Đặt dấu đóng ở dòng riêng nhưng quên `\n` cuối | Dòng nội dung trước dấu đóng có ký tự xuống dòng thực | Đưa dấu đóng lên sau ký tự cuối nếu không muốn newline cuối |
-| Giả định thụt lề trong source luôn được giữ nguyên | Java tự loại thụt lề phụ | Xác định lề của nội dung và dấu đóng; kiểm tra kết quả |
-| Chèn ba dấu nháy kép liên tiếp vào nội dung mà không escape | Có thể bị nhận là dấu đóng sớm | Escape một trong ba dấu nháy kép |
+| Writing `"""abc"""` on one line | Missing the mandatory line terminator after the opening delimiter | Add a newline immediately after the opening triple quotes |
+| Writing text right after the opening delimiter before the newline | The opening delimiter only allows horizontal whitespace before the line terminator | Move the text to the next line |
+| Using only one or two quotes to end the block | Text blocks require triple double quotes as the closing delimiter | Use `"""` |
+| Placing the closing delimiter on its own line while not expecting a trailing `\n` | The content line before the closing delimiter has an actual newline | Move the closing delimiter immediately after the last character if no trailing newline is wanted |
+| Assuming source indentation is always preserved | Java strips incidental indentation automatically | Check the indentation of both content and closing delimiter; verify the result |
+| Including three consecutive double quotes in content without escaping | May be parsed as an early closing delimiter | Escape one of the three double quotes |
 
-**Lưu ý về chọn cú pháp:** Nếu chuỗi chỉ có một dòng ngắn, cú pháp thông thường `"Xin chào"` dễ đọc hơn. Text block vẫn có thể chứa một dòng nội dung, nhưng dấu mở của nó vẫn bắt buộc có ký tự kết thúc dòng.
+**Note on choosing syntax:** If a string has only a single short line, traditional syntax `"Xin chào"` is more readable. A text block can still contain a single line of content, but its opening delimiter still requires a line terminator.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-Đọc đoạn mã hợp lệ sau:
+Read the following valid code snippet:
 
 ```java
 String first = """
@@ -201,10 +201,10 @@ String second = """
         B""";
 ```
 
-1. Biểu diễn giá trị chính xác của `first` và `second` bằng cách hiện ký tự xuống dòng là `\n`?
-2. Chuỗi nào có ký tự xuống dòng ở cuối?
-3. Có được đổi dòng đầu thành `String first = """A` hay không?
+1. Write the exact value representation of `first` and `second`, showing newline characters as `\n`.
+2. Which string has a trailing newline?
+3. Can the first line be changed to `String first = """A`?
 
-**Đáp án:** (1) `first` là `A\nB\n`; `second` là `A\nB`. (2) Chỉ `first`. (3) Không, vì dấu mở bắt buộc theo sau bởi ký tự kết thúc dòng trước khi có nội dung.
+**Answers:** (1) `first` is `A\nB\n`; `second` is `A\nB`. (2) Only `first`. (3) No, because the opening delimiter must be followed by a line terminator before any content appears.
 
-**Tài liệu đối chiếu:** [Oracle — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html), [Java Language Specification §3.10.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).
+**Reference documentation:** [Oracle — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html), [Java Language Specification §3.10.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).

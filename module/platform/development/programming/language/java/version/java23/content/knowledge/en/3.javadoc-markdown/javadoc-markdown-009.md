@@ -1,29 +1,29 @@
-# Kết hợp Markdown với @param, @return, @throws và inline tag
+# Combining Markdown with `@param`, `@return`, `@throws`, and Inline Tags
 
-## 1. Vì sao cần kết hợp Markdown và các tag Javadoc?
+## 1. Why Combine Markdown and Javadoc Tags?
 
-**JEP 467 — Markdown Documentation Comments** đưa cú pháp `///` vào công cụ Javadoc dưới dạng **tính năng chính thức từ Java 23**, không phải preview hay incubator. Một nhóm dòng `///` liền nhau đặt ngay trước khai báo Java có thể chứa **CommonMark**, bảng đơn giản, **block tags** Javadoc (`@param`, `@return`, `@throws`) và **inline tags** (`{@link}`, `{@code}`, `{@inheritDoc}`...).
+**JEP 467 — Markdown Documentation Comments** brings `///` syntax to the Javadoc tool as an **official feature since Java 23**, not preview or incubator. A contiguous group of `///` lines placed immediately before a Java declaration can contain **CommonMark**, simple tables, Javadoc **block tags** (`@param`, `@return`, `@throws`), and **inline tags** (`{@link}`, `{@code}`, `{@inheritDoc}`, etc.).
 
-Với thư viện Java, sự kết hợp này mang lại hai lợi ích đồng thời: **source comment dễ đọc** và **HTML API documentation có cấu trúc**. Nội dung Markdown cung cấp mô tả, tiêu đề, danh sách, ví dụ; các tag giúp `javadoc` hiểu tham số, giá trị trả về, exception và liên kết tới phần tử Java.
+For Java libraries, this combination delivers two benefits at once: **readable source comments** and **structured HTML API documentation**. Markdown supplies descriptions, headings, lists, and examples; tags tell `javadoc` about parameters, return values, exceptions, and links to Java elements.
 
-Bài thuộc chương **Javadoc Markdown** của module **`JAVA_VERSION_JAVA23`**, tập trung vào những khả năng Java 23 **vẫn áp dụng cho Java hiện đại**. Bạn sẽ học cách:
+This lesson belongs to the **Javadoc Markdown** chapter of module **`JAVA_VERSION_JAVA23`**, focusing on Java 23 capabilities that **still apply to modern Java**. You will learn how to:
 
-1. Viết Markdown comment đúng quy tắc `///` liên tiếp.
-2. Dùng `@param`, `@return`, `@throws` như **block tags** ở cuối comment, đồng thời dùng Markdown trong mô tả của tag.
-3. Kết hợp `{@link}`, `{@linkplain}`, `{@code}`, `{@literal}`, `{@return}` và `{@inheritDoc}`.
-4. Hiểu chỗ nào tag **được xử lý** và chỗ nào chỉ là **văn bản literal**.
-5. Sinh tài liệu với `javadoc`, bật `-Xdoclint:all -Werror` và kiểm tra HTML tạo ra.
+1. Write Markdown comments following contiguous `///` rules.
+2. Use `@param`, `@return`, and `@throws` as **block tags** at the end of a comment while using Markdown inside tag descriptions.
+3. Combine `{@link}`, `{@linkplain}`, `{@code}`, `{@literal}`, `{@return}`, and `{@inheritDoc}`.
+4. Understand where tags **are processed** versus where they remain **literal text**.
+5. Generate docs with `javadoc`, enable `-Xdoclint:all -Werror`, and inspect generated HTML.
 
-> **Trạng thái đến tháng 11/2026:** Markdown Javadoc là **final từ JDK 23** và vẫn dùng trên JDK 24–27. JDK 23 và 24 là bản non-LTS cũ, chỉ nên dùng để tái hiện bài học/migration. Với thư viện mới hãy dùng JDK còn được hỗ trợ, ví dụ **JDK 25 LTS**; **không cần `--enable-preview`, `--add-modules` hoặc API incubator** chỉ để viết `///`.
+> **Status as of November 2026:** Markdown Javadoc has been **final since JDK 23** and remains used on JDK 24–27. JDK 23 and 24 are older non-LTS releases, suitable only for reproducing lessons/migrations. For new libraries, use a supported JDK such as **JDK 25 LTS**; **no `--enable-preview`, `--add-modules`, or incubator APIs are needed** just to write `///`.
 
-## 2. Hai dạng documentation comment còn hợp lệ
+## 2. Two Documentation Comment Styles Still Valid
 
-| Kiểu | Dạng source | Cách xử lý |
+| Style | Source Form | How Processed |
 | --- | --- | --- |
-| **Truyền thống** | `/** ... */` | Văn bản, HTML và Javadoc tags theo quy tắc truyền thống; **không** coi toàn bộ comment là CommonMark |
-| **Markdown Javadoc** | Các dòng liên tiếp bắt đầu `///` | CommonMark, GFM pipe tables đơn giản, Markdown links mở rộng và **Javadoc tags** |
+| **Traditional** | `/** ... */` | Text, HTML, and Javadoc tags per traditional rules; **does not** parse the whole comment as CommonMark |
+| **Markdown Javadoc** | Consecutive lines starting with `///` | CommonMark, simple GFM pipe tables, extended Markdown links, and **Javadoc tags** |
 
-**Kiểu truyền thống vẫn hợp lệ:**
+**Traditional style remains valid:**
 
 ```java
 /**
@@ -37,129 +37,129 @@ public static String asText(int value) {
 }
 ```
 
-**Kiểu Markdown đã chuẩn hóa từ Java 23:**
+**Markdown style standardized since Java 23:**
 
 ```java
-/// Chuyển số nguyên sang dạng **chuỗi thập phân**.
+/// Converts an integer to its **decimal string** form.
 ///
-/// - Không có side effect.
-/// - Xem thêm [Integer#toString(int)].
+/// - No side effects.
+/// - See also [Integer#toString(int)].
 ///
-/// @param value số nguyên cần chuyển
-/// @return chuỗi thập phân, ví dụ `"42"`
+/// @param value integer to convert
+/// @return decimal string, e.g., `"42"`
 public static String asText(int value) {
     return Integer.toString(value);
 }
 ```
 
-Trong ví dụ thứ hai, `@param` và `@return` vẫn là **block tags**; ký hiệu `**...**` và code spans trong nội dung được render thành Markdown. `[Integer#toString(int)]` là **Markdown reference link mở rộng của Javadoc** tới phần tử Java, không chỉ là văn bản trong ngoặc.
+In the second example, `@param` and `@return` remain **block tags**; `**...**` and code spans inside their content render as Markdown. `[Integer#toString(int)]` is **Javadoc's extended Markdown reference link** to a Java element, not mere bracketed text.
 
-### Quy tắc quan trọng của `///`
+### Important `///` Rules
 
-- Mỗi dòng có thể có whitespace rồi đến **ba dấu slash** `///`; các dòng tạo thành một **nhóm liên tục**.
-- Dòng trống **bên trong** comment phải là `///`, không dùng dòng trắng thuần xen vào.
-- Comment phải xuất hiện **ngay trước khai báo** module/package/class/interface/field/constructor/method..., không đặt trong body method.
-- Javadoc chuẩn hóa indentation theo dòng ít thụt nhất, nhưng các khoảng trắng còn lại vẫn có ý nghĩa đối với Markdown.
-- Có thể dùng cả hai dạng trong một file; nếu nhiều doc comments cùng cạnh một declaration, Javadoc nhận comment **gần khai báo nhất**.
+- Each line may start with whitespace followed by **three slashes** `///`; lines form one **contiguous group**.
+- Blank lines **inside** a comment must be `///`, without plain blank lines inserted in between.
+- The comment must appear **immediately before a declaration** (module, package, class, interface, field, constructor, method, etc.), not inside a method body.
+- Javadoc normalizes indentation based on the least-indented line, while remaining whitespace still matters to Markdown.
+- Both styles may appear in one file; if multiple doc comments sit next to one declaration, Javadoc takes the comment **closest to the declaration**.
 
-**Sai — nhóm bị tách bởi dòng trắng thuần:**
+**Wrong — group split by a plain blank line:**
 
 ```java
-/// Mô tả mục đích.
+/// Describes purpose.
 
-/// @param input dữ liệu nguồn
-/// @return dữ liệu không đổi
+/// @param input source data
+/// @return unchanged data
 public static String identity(String input) {
     return input;
 }
 ```
 
-**Đúng — giữ nhóm liên tiếp:**
+**Correct — keep the group contiguous:**
 
 ```java
-/// Mô tả mục đích.
+/// Describes purpose.
 ///
-/// @param input dữ liệu nguồn
-/// @return dữ liệu không đổi
+/// @param input source data
+/// @return unchanged data
 public static String identity(String input) {
     return input;
 }
 ```
 
-Chú ý: đây là những **method fragments** dùng để minh họa; một chương trình hoàn chỉnh ở mục sau.
+Note: these are **method fragments** for illustration; a complete program appears in a later section.
 
-## 3. Vị trí của block tags và main description
+## 3. Placement of Block Tags and the Main Description
 
-Một documentation comment gồm **mô tả chính** trước, sau đó là các **block tags**:
-
-```text
-/// Summary sentence ngắn, nêu chức năng của method.
-///
-/// # Chi tiết
-///
-/// - Một ý Markdown.
-/// - Liên kết tới Java API.
-///
-/// @param first mô tả tham số thứ nhất
-/// @param second mô tả tham số thứ hai
-/// @return mô tả kết quả
-/// @throws SomeException điều kiện phát sinh exception
-```
-
-Block tag bắt đầu ở **đầu một dòng**, bỏ qua whitespace và prefix comment. **`@param`** hoặc **`@throws`** nằm giữa câu văn không được hiểu như block tag nếu không ở vị trí bắt đầu dòng. Một khi gặp **block tag đầu tiên**, main description **đã kết thúc**; nội dung tiếp theo thuộc về block tag gần nhất cho tới khi gặp block tag khác hoặc hết comment.
-
-Vì vậy, **không** viết đoạn giải thích mới sau `@throws` rồi nghĩ nó trở lại main description. Để dễ bảo trì, nên thống nhất:
-
-1. **Summary sentence** đầu tiên (trình bày mục đích rõ ràng).
-2. **Markdown body** chứa mô tả, ví dụ, link, heading.
-3. **`@param` cho từng tham số** (kể cả type parameters nếu có).
-4. **`@return`** cho method trả giá trị.
-5. **`@throws`** cho ngoại lệ cần mô tả; có thể thêm `@since` hoặc `@see` nếu thực sự hữu ích.
-
-**Thứ tự trên là quy ước viết dễ đọc**, không phải tuyên bố parser chỉ hoạt động khi sắp các tag theo đúng thứ tự. Quan trọng là mọi tag có nội dung chính xác và nằm **sau main description**.
-
-## 4. `@param`: mô tả tham số bằng Markdown
-
-**Cú pháp:**
+A documentation comment consists of the **main description** first, followed by **block tags**:
 
 ```text
-/// @param tenThamSo mô tả của tham số
+/// Short summary sentence stating what the method does.
+///
+/// # Details
+///
+/// - A Markdown point.
+/// - Link to a Java API.
+///
+/// @param first first parameter description
+/// @param second second parameter description
+/// @return return value description
+/// @throws SomeException condition raising the exception
 ```
 
-`tenThamSo` phải trùng **chính xác** với tham số được khai báo trong Java. Đổi tên từ `value` thành `input` mà quên đổi `@param` khiến tài liệu có tham chiếu sai. Nội dung mô tả sau tên có thể dùng **nhấn mạnh, code spans, danh sách** và **links**.
+A block tag starts at the **beginning of a line**, ignoring leading whitespace and comment prefix. **`@param`** or **`@throws`** mid-sentence is not treated as a block tag unless positioned at the start of a line. Once the **first block tag** appears, the main description **has ended**; subsequent content belongs to the latest block tag until the next block tag or the end of the comment.
+
+Therefore, **do not** write a new explanatory paragraph after `@throws` assuming it returns to the main description. For maintainability, follow a consistent order:
+
+1. Opening **summary sentence** (stating purpose clearly).
+2. **Markdown body** containing details, examples, links, and headings.
+3. **`@param` for each parameter** (including type parameters if present).
+4. **`@return`** for value-returning methods.
+5. **`@throws`** for documented exceptions; optionally `@since` or `@see` when genuinely helpful.
+
+**That ordering is a readability convention**, not a claim that the parser only works in that exact order. What matters is accurate tag content placed **after the main description**.
+
+## 4. `@param`: Documenting Parameters with Markdown
+
+**Syntax:**
+
+```text
+/// @param paramName parameter description
+```
+
+`paramName` must match the Java-declared parameter **exactly**. Renaming `value` to `input` while forgetting `@param` leaves a broken reference in docs. Description text after the name may use **emphasis, code spans, lists**, and **links**.
 
 ```java
-/// Bỏ khoảng trắng Unicode ở hai đầu chuỗi.
+/// Strips Unicode whitespace from both ends of a string.
 ///
-/// Tương tự [String#strip()], nhưng **không** chuyển
-/// giá trị `null` thành chuỗi rỗng.
+/// Similar to [String#strip()], yet does **not** convert
+/// `null` values into empty strings.
 ///
-/// @param value chuỗi đầu vào, **không được** là `null`.
-///   Có thể dùng [String#isBlank()] để kiểm tra trước.
-/// @return chuỗi đã xử lý, có thể rỗng
-/// @throws NullPointerException nếu `value` là `null`
+/// @param value input string, **must not** be `null`.
+///   Use [String#isBlank()] to check beforehand.
+/// @return processed string, possibly empty
+/// @throws NullPointerException if `value` is `null`
 public static String normalize(String value) {
     return java.util.Objects.requireNonNull(value).strip();
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- Phần mô tả `@param value` được render bằng Markdown, gồm **bold** và code spans.
-- `[String#isBlank()]` được JavaDoc giải quyết tới phần tử `String`, tạo link.
-- Dòng tiếp theo mở đầu bằng `///   Có thể ...` vẫn thuộc **phần mô tả của `@param value`**, không phải quay lại phần body.
+- The `@param value` description renders as Markdown, including **bold** and code spans.
+- `[String#isBlank()]` is resolved by JavaDoc to `String`, producing a link.
+- The next line starting with `///   Use ...` still belongs to **`@param value`'s description**, rather than returning to the body.
 
-### Tham số generic: `@param <T>`
+### Generic Parameters: `@param <T>`
 
-Một generic method có thể dùng **type-parameter tag**:
+A generic method can use a **type-parameter tag**:
 
 ```java
-/// Lấy phần tử đầu tiên của danh sách không rỗng.
+/// Retrieves the first element of a non-empty list.
 ///
-/// @param <T> kiểu của phần tử
-/// @param values danh sách phần tử, **không được rỗng**
-/// @return phần tử tại vị trí `0`
-/// @throws java.util.NoSuchElementException nếu danh sách rỗng
+/// @param <T> element type
+/// @param values element list, **must not be empty**
+/// @return element at index `0`
+/// @throws java.util.NoSuchElementException if the list is empty
 public static <T> T first(java.util.List<T> values) {
     if (values.isEmpty()) {
         throw new java.util.NoSuchElementException("empty");
@@ -168,28 +168,28 @@ public static <T> T first(java.util.List<T> values) {
 }
 ```
 
-`@param <T>` mô tả **type parameter**, không phải biến thường tên `T`. Còn `@param values` là **value parameter**. `@param <T>` là cú pháp tag mà Javadoc hiểu trực tiếp; **không** cần escape dấu `<` và `>` trong vị trí tên type parameter của tag.
+`@param <T>` documents the **type parameter**, not an ordinary variable named `T`, whereas `@param values` is a **value parameter**. `@param <T>` is tag syntax recognized directly by Javadoc; there is **no** need to escape `<` and `>` in the tag's type-parameter name position.
 
-**Đừng thêm tag cho tham số không tồn tại** hoặc viết tên sai chữ hoa/chữ thường. Với một API public, nên kiểm tra danh sách `@param` mỗi khi refactor chữ ký method.
+**Do not add tags for nonexistent parameters** or misspell casing. For public APIs, review `@param` lists whenever refactoring method signatures.
 
-## 5. `@return` và inline `{@return ...}`
+## 5. `@return` and Inline `{@return ...}`
 
-**`@return`** là block tag mô tả **ngữ nghĩa giá trị được trả về**:
+**`@return`** is a block tag describing the **semantics of the returned value**:
 
 ```text
-/// @return kết quả và các bảo đảm mà caller cần biết
+/// @return result and guarantees callers need to know
 ```
 
-Đừng chỉ viết “returns a list” khi return type đã là `List<String>`. Những cam kết quan trọng hơn gồm **có thể là null không**, **giữ thứ tự không**, **có mutable không**, **trường hợp rỗng** và **xử lý dữ liệu biên**.
+Do not merely write “returns a list” when the return type is already `List<String>`. More important guarantees include **nullability**, **order preservation**, **mutability**, **empty cases**, and **boundary handling**.
 
 ```java
-/// Tách chuỗi theo một dấu phân cách literal.
+/// Splits a string using a literal delimiter.
 ///
-/// @param input chuỗi nguồn, không được là `null`
-/// @param delimiter dấu phân cách, **không được rỗng**
-/// @return danh sách **không thể sửa đổi**, giữ cả các trường rỗng cuối
-/// @throws NullPointerException nếu input hoặc delimiter là `null`
-/// @throws IllegalArgumentException nếu delimiter rỗng
+/// @param input source string, must not be `null`
+/// @param delimiter separator, **must not be empty**
+/// @return **unmodifiable** list retaining trailing empty fields
+/// @throws NullPointerException if input or delimiter is `null`
+/// @throws IllegalArgumentException if delimiter is empty
 public static java.util.List<String> split(
         String input, String delimiter) {
     java.util.Objects.requireNonNull(input, "input");
@@ -203,145 +203,145 @@ public static java.util.List<String> split(
 }
 ```
 
-Hai bảo đảm ở `@return` — **không thể chỉnh sửa** và **giữ trường rỗng ở cuối** — không thể suy từ chữ ký Java, nên cần được ghi thành hợp đồng rõ ràng.
+The two guarantees in `@return`—**unmodifiable** and **retaining trailing empty fields**—cannot be inferred from the Java signature alone, so they must be stated explicitly in the contract.
 
-### Inline tag `{@return}`: tính năng đã ổn định
+### Inline Tag `{@return}`: Already Stable
 
-Javadoc hỗ trợ inline `{@return description}` từ **JDK 16**; nó hoạt động đặc biệt: đặt ở **đầu main description của method**, vừa tạo **summary sentence**, vừa tạo nội dung phần **Returns** mà không cần lặp block `@return`.
+Javadoc has supported inline `{@return description}` since **JDK 16**; it behaves specially: placed at the **start of a method's main description**, it generates both the **summary sentence** and the **Returns** section without repeating block `@return`.
 
 ```java
-/// {@return số Unicode code points trong chuỗi}
+/// {@return number of Unicode code points in the string}
 ///
-/// @param text chuỗi cần đếm, không được là `null`
+/// @param text string to count, must not be `null`
 public static int codePointLength(String text) {
     return text.codePointCount(0, text.length());
 }
 ```
 
-**Chỉ dùng một trong hai cách**: hoặc block `@return`, hoặc inline `{@return ...}` ở đúng vị trí. Không dùng inline `{@return}` trong comment constructor, field hoặc ở giữa body của method. Nếu một method trả `void`, **không** ghi `@return`/`{@return}`.
+**Use only one of the two forms**: either block `@return`, or inline `{@return ...}` in the right spot. Do not use inline `{@return}` in constructor/field comments or mid-body. If a method returns `void`, **do not** write `@return`/`{@return}`.
 
-## 6. `@throws` và `@exception`: mô tả điều kiện lỗi
+## 6. `@throws` and `@exception`: Documenting Error Conditions
 
-**Cú pháp:**
+**Syntax:**
 
 ```text
-/// @throws SomeException điều kiện phát sinh ngoại lệ
+/// @throws SomeException condition causing the exception
 ```
 
-`@exception` là alias đã tồn tại từ lâu của `@throws`, nhưng với tài liệu mới nên **thống nhất dùng `@throws`**. Ghi rõ **điều kiện** dẫn tới lỗi, không chỉ lặp tên exception.
+`@exception` is a long-standing alias for `@throws`, yet for new docs you should **standardize on `@throws`**. State the exact **condition** leading to failure rather than repeating the exception name.
 
-**Không đủ thông tin:**
+**Not informative enough:**
 
 ```java
-/// @throws IllegalArgumentException nếu có lỗi
+/// @throws IllegalArgumentException if an error occurs
 ```
 
-**Hữu ích cho caller:**
+**Helpful to callers:**
 
 ```java
-/// @throws IllegalArgumentException nếu `delimiter` là chuỗi rỗng;
-///   dấu phân cách **khác rỗng** luôn được so khớp literal,
-///   không diễn giải như regex pattern.
+/// @throws IllegalArgumentException if `delimiter` is empty;
+///   a **non-empty** delimiter is always matched literally,
+///   not interpreted as a regex pattern.
 ```
 
-Mô tả `@throws` có thể trải nhiều dòng, dùng Markdown và **inline links**. Ví dụ câu `{@link IllegalArgumentException}` trong phần mô tả có thể tạo link tới exception type. **Javadoc không tự chứng minh logic method có thực sự ném exception đã viết hay không**: cần test runtime riêng để xác minh hợp đồng, đặc biệt checked exceptions, error branches và validation behavior.
+`@throws` descriptions can span multiple lines and use Markdown plus **inline links**. For instance, `{@link IllegalArgumentException}` in prose links to the exception type. **Javadoc does not verify whether method logic actually throws the documented exception**: separate runtime tests are needed to verify contracts, especially checked exceptions, error branches, and validation behavior.
 
-## 7. Các inline tag còn hữu ích trên JDK hiện đại
+## 7. Other Useful Inline Tags on Modern JDKs
 
-**Inline tag** có dạng `{@tenTag noiDung}`, xuất hiện trong main description hoặc trong phần mô tả của block tag phù hợp.
+An **inline tag** has the form `{@tagName content}`, appearing inside the main description or an appropriate block tag's description.
 
-| Inline tag | Chức năng | Cách sử dụng |
+| Inline Tag | Purpose | How Used |
 | --- | --- | --- |
-| `{@link java.util.List}` | Tạo API hyperlink với nhãn dạng code | Dẫn đến type, method hoặc field |
-| `{@linkplain java.util.List a list}` | Tạo hyperlink với nhãn văn bản thường | Viết một câu tự nhiên |
-| `{@code value}` | In code literal, escape HTML | Ký hiệu hoặc mảnh code |
-| `{@literal <value>}` | In literal text, escape HTML | Ký hiệu không dùng code font |
-| `{@inheritDoc}` | Kế thừa tài liệu từ method cha phù hợp | Method override |
-| `{@return result}` | Summary và Returns section | Chỉ tại đầu main description của method |
-| `{@snippet : ... }` | Ví dụ mã với hỗ trợ snippets | Khi cần highlight/regions |
-| `{@value}` | Hiển thị giá trị constant field | Tài liệu của hằng số |
+| `{@link java.util.List}` | Creates an API hyperlink with a code-style label | Points to a type, method, or field |
+| `{@linkplain java.util.List a list}` | Creates a hyperlink with a plain-text label | Reads naturally in prose |
+| `{@code value}` | Prints literal code, escapes HTML | Symbols or short code fragments |
+| `{@literal <value>}` | Prints literal text, escapes HTML | Symbols without code font |
+| `{@inheritDoc}` | Inherits documentation from eligible parent method | Method overrides |
+| `{@return result}` | Summary and Returns section | Only at start of method's main description |
+| `{@snippet : ... }` | Code example with snippet support | When highlights/regions are needed |
+| `{@value}` | Displays constant field value | Constant field documentation |
 
-**Code spans** của Markdown như `null`, `String` hay `<T>` cũng rất hữu ích khi chỉ cần trình bày literal code, nhưng **không tự tạo hyperlink** tới Java API.
+Markdown **code spans** such as `null`, `String`, or `<T>` are also handy when only presenting literal code, yet **do not auto-generate hyperlinks** to Java APIs.
 
-### `{@link}` trong block tags
+### `{@link}` Inside Block Tags
 
 ```java
-/// Sao chép collection vào danh sách không chỉnh sửa được.
+/// Copies a collection into an unmodifiable list.
 ///
-/// @param values dữ liệu nguồn;
-///   xem {@link java.util.List#copyOf(java.util.Collection)}
-///   để hiểu quy định về phần tử null
-/// @return một {@link java.util.List} không sửa đổi được
-/// @throws NullPointerException nếu `values` là `null`
+/// @param values source data;
+///   see {@link java.util.List#copyOf(java.util.Collection)}
+///   for rules regarding null elements
+/// @return an unmodifiable {@link java.util.List}
+/// @throws NullPointerException if `values` is `null`
 public static <T> java.util.List<T> immutableCopy(
         java.util.Collection<? extends T> values) {
     return java.util.List.copyOf(values);
 }
 ```
 
-`{@link}` có thể xuất hiện trong `@param`, `@return` và `@throws`. Với method overload hoặc generics, dùng **Javadoc reference syntax** cho đúng; không chèn tùy ý chữ ký generic quá phức tạp vào label.
+`{@link}` can appear inside `@param`, `@return`, and `@throws`. For overloaded methods or generics, use valid **Javadoc reference syntax**; avoid stuffing overly complex generic signatures into labels.
 
-### `{@code}`, `{@literal}` và ký tự đặc biệt
+### `{@code}`, `{@literal}`, and Special Characters
 
 ```java
-/// Nếu điều kiện `x < 10`, trả về {@code true}.
+/// If condition `x < 10`, returns {@code true}.
 ///
-/// - Dạng generic được viết là `<T>`.
-/// - Nội dung {@literal <not-an-html-tag>} là literal text.
-/// - Xem {@link java.util.Objects#requireNonNull(Object)}.
+/// - Generic form is written `<T>`.
+/// - Text {@literal <not-an-html-tag>} is literal text.
+/// - See {@link java.util.Objects#requireNonNull(Object)}.
 ```
 
-Đây là fragment documentation comment để minh họa. `{@code}` tạo cách hiển thị code, `{@literal}` giữ văn bản mà không mặc định dùng font code; Markdown code span thường ngắn gọn hơn. Khi inline tag có dấu ngoặc nhọn, phải giữ **balanced braces** để Javadoc nhận ra điểm kết thúc.
+This is an illustrative documentation comment fragment. `{@code}` renders in code style, while `{@literal}` keeps text without defaulting to code font; Markdown code spans are often shorter. When inline tags contain curly braces, maintain **balanced braces** so Javadoc finds the closing delimiter.
 
-## 8. Markdown reference links tới Java elements
+## 8. Markdown Reference Links to Java Elements
 
-Javadoc mở rộng CommonMark reference links để hiểu **references tới phần tử Java**:
+Javadoc extends CommonMark reference links to recognize **references to Java elements**:
 
 ```java
-/// Tham khảo [String], [String#strip()] và [java.util.List].
+/// See [String], [String#strip()], and [java.util.List].
 ///
-/// Dùng [một collection][java.util.Collection] để hiển thị
-/// nhãn thân thiện với người đọc.
+/// Use [a collection][java.util.Collection] to display
+/// a reader-friendly label.
 ///
-/// @param text chuỗi nguồn; tham khảo [String#isBlank()]
-/// @return giá trị kiểu [String]
+/// @param text source string; see [String#isBlank()]
+/// @return value of type [String]
 ```
 
-- `[String]` hoặc `[String#strip()]`: tham chiếu Java type/method để sinh API link.
-- `[một collection][java.util.Collection]`: link Java với nhãn thay thế.
-- `[Oracle](https://www.oracle.com/)`: link Markdown thường tới URL.
-- `{@link java.util.List}`: Javadoc inline tag tương đương cho nhiều trường hợp.
+- `[String]` or `[String#strip()]`: Java type/method reference generating an API link.
+- `[a collection][java.util.Collection]`: Java link with custom label.
+- `[Oracle](https://www.oracle.com/)`: regular Markdown link to a URL.
+- `{@link java.util.List}`: traditional inline Javadoc tag equivalent for many cases.
 
-**Quy tắc khi viết links:**
+**Rules when writing links:**
 
-1. **Phần tử được tham chiếu phải tồn tại/resolve được**. Nếu tên ngắn không đủ, dùng tên có package hoặc chữ ký method đầy đủ.
-2. Với method có **array parameter**, escape dấu ngoặc vuông bên trong reference label: `[String#copyValueOf(char\[\])]`.
-3. Một **explicit reference definition** như `[guide]: https://example.org` phải nằm cùng phần được xử lý (main description hoặc riêng một inline/block tag) với reference sử dụng nó; không khai báo ở main description rồi dùng chéo trong `@param`.
-4. **Implicit Java-element references** như `[String]` không cần URL definition nếu tên Java hợp lệ.
-5. Nếu muốn nhãn văn bản thường thay vì kiểu code, dùng `[nhãn][String]` hoặc `{@linkplain ...}`.
+1. **The referenced element must exist/resolve.** If a short name is ambiguous, use a package-qualified name or full method signature.
+2. For methods with an **array parameter**, escape square brackets inside the reference label: `[String#copyValueOf(char\[\])]`.
+3. An **explicit reference definition** such as `[guide]: https://example.org` must sit in the same processed section (main description or a specific inline/block tag) as the reference using it; do not define it in the main description and cross-use it inside `@param`.
+4. **Implicit Java-element references** like `[String]` need no URL definition if the Java name is valid.
+5. For a plain-text label instead of code font, use `[label][String]` or `{@linkplain ...}`.
 
-**Không tắt doclint để giấu link sai**. Các reference không resolve phải được sửa, hoặc đổi thành URL/định danh đúng ngữ cảnh.
+**Do not disable doclint to hide broken links.** Unresolved references must be fixed, or changed to valid URLs/identifiers in context.
 
-### Bảng Markdown trong Javadoc
+### Markdown Tables in Javadoc
 
 ```java
-/// | Input | Kết quả |
+/// | Input | Result |
 /// | --- | --- |
 /// | `"a"` | `"A"` |
 /// | `"b"` | `"B"` |
 ```
 
-Javadoc hỗ trợ **GFM pipe tables đơn giản**, nhưng bảng cần caption hoặc cấu trúc accessibility phức tạp vẫn có thể cần HTML phù hợp.
+Javadoc supports **simple GFM pipe tables**, though tables needing captions or complex accessibility structure may still need appropriate HTML.
 
-## 9. Vùng code literal không phân tích Javadoc tags
+## 9. Literal Code Regions Do Not Parse Javadoc Tags
 
-Trong **Markdown code span**, **indented code block** hoặc **fenced code block**, Javadoc tags **không được diễn giải**.
+Inside a **Markdown code span**, **indented code block**, or **fenced code block**, Javadoc tags **are not interpreted**.
 
 ```java
-/// Ví dụ mô tả annotation.
+/// Example describing an annotation.
 ///
-/// Ngoài code span: {@link java.lang.Override} là link API.
-/// Trong code span: `{@link java.lang.Override}` chỉ là text.
+/// Outside code span: {@link java.lang.Override} is an API link.
+/// Inside code span: `{@link java.lang.Override}` is just text.
 ///
 /// ```java
 /// @Override
@@ -350,22 +350,22 @@ Trong **Markdown code span**, **indented code block** hoặc **fenced code block
 /// }
 /// ```
 ///
-/// @return kết quả của method có comment này
+/// @return result of the method carrying this comment
 ```
 
-Trong ví dụ, `@Override` và `{@link ...}` ở **bên trong fenced block** chỉ là đoạn code hiển thị. **Sau khi đóng fence**, `@return` đầu dòng trở lại là block tag. Từng dòng bên trong code fence vẫn **phải bắt đầu bằng `///`** để không làm đứt nhóm documentation comment.
+Above, `@Override` and `{@link ...}` **inside the fenced block** are merely displayed code. **After closing the fence**, `@return` at the start of the line acts as a block tag again. Every line inside the code fence must still **start with `///`** so the documentation comment group stays unbroken.
 
-| Dạng trình bày | Ưu điểm | Giới hạn |
+| Presentation Form | Advantage | Limitation |
 | --- | --- | --- |
-| Code span `code` | Ngắn, dễ đọc trong câu | Không tự liên kết đến Java element |
-| Fenced block `java ...` | Dễ viết nhiều dòng CommonMark | Không có markup chuyên dụng của Javadoc snippets |
-| `{@snippet : ... }` | Có thể dùng regions, highlighting và snippet files | Cần cú pháp snippet riêng |
+| Code span `code` | Short, easy to read inline | Does not automatically link to Java elements |
+| Fenced block `java ...` | Easy multi-line CommonMark | Lacks specialized Javadoc snippet markup |
+| `{@snippet : ... }` | Supports regions, highlighting, and snippet files | Requires snippet-specific syntax |
 
-**Chọn giải pháp đơn giản nhất:** với ví dụ vài dòng, code span/fenced block thường đủ. Khi cần dẫn code mẫu từ file độc lập hoặc liên kết/highlight, dùng `{@snippet}` — đây là một cơ chế Javadoc đã có trước Java 23, **không cần preview**.
+**Pick the simplest solution:** for a few lines of example code, code spans/fenced blocks usually suffice. When pulling sample code from standalone files or needing links/highlights, use `{@snippet}`—a Javadoc mechanism present since before Java 23, **requiring no preview**.
 
-## 10. Ví dụ Java hoàn chỉnh: hợp đồng API và HTML Javadoc
+## 10. Complete Java Example: API Contract and Javadoc HTML
 
-Tạo file **`DocContractDemo.java`**. File dùng **Java SE API đã ổn định**, không cần preview hoặc module incubator:
+Create **`DocContractDemo.java`**. It uses **stable Java SE APIs**, requiring no preview or incubator modules:
 
 ```java
 import java.util.Arrays;
@@ -374,35 +374,35 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
-/// Một tập hợp phép xử lý chuỗi minh họa **Markdown Javadoc**.
+/// A collection of string operations demonstrating **Markdown Javadoc**.
 ///
-/// # Hợp đồng tài liệu
+/// # Documentation Contract
 ///
-/// - Dùng Markdown để mô tả và liên kết [String], [List].
-/// - Dùng JavaDoc tags để diễn tả tham số, giá trị và lỗi.
-/// - Không cần preview trên Java 23 hoặc các JDK mới.
+/// - Uses Markdown for prose and links to [String], [List].
+/// - Uses JavaDoc tags for parameters, return values, and errors.
+/// - No preview needed on Java 23 or newer JDKs.
 public final class DocContractDemo {
     private DocContractDemo() {}
 
-    /// Tách chuỗi theo một dấu phân cách **literal**.
+    /// Splits a string by a **literal** delimiter.
     ///
-    /// # Đặc tính
+    /// # Characteristics
     ///
-    /// - Giữ cả phần tử rỗng ở cuối.
-    /// - Danh sách trả về **không sửa đổi được**.
-    /// - Xem [Pattern#quote(String)] để hiểu escape delimiter.
+    /// - Retains trailing empty elements.
+    /// - Returned list is **unmodifiable**.
+    /// - See [Pattern#quote(String)] for delimiter escaping.
     ///
     /// ```text
     /// split("a|b|", "|") -> ["a", "b", ""]
     /// ```
     ///
-    /// @param input chuỗi đầu vào, không được là `null`
-    /// @param delimiter dấu phân cách **không được rỗng**;
-    ///   được hiểu như literal, không phải regex
-    /// @return một [List] theo thứ tự xuất hiện;
-    ///   không hỗ trợ thêm, xóa hoặc thay phần tử
-    /// @throws NullPointerException nếu `input` hoặc `delimiter` là `null`
-    /// @throws IllegalArgumentException nếu `delimiter` rỗng
+    /// @param input input string, must not be `null`
+    /// @param delimiter separator, **must not be empty**;
+    ///   treated literally, not as a regex
+    /// @return a [List] in encounter order;
+    ///   does not support adding, removing, or replacing elements
+    /// @throws NullPointerException if `input` or `delimiter` is `null`
+    /// @throws IllegalArgumentException if `delimiter` is empty
     public static List<String> split(String input, String delimiter) {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(delimiter, "delimiter");
@@ -414,25 +414,25 @@ public final class DocContractDemo {
         return List.copyOf(Arrays.asList(parts));
     }
 
-    /// {@return số Unicode code points của `text`}
+    /// {@return number of Unicode code points in `text`}
     ///
-    /// Phân biệt [String#length()] tính UTF-16 code units
-    /// với [String#codePointCount(int, int)].
+    /// Distinguish [String#length()] counting UTF-16 code units
+    /// from [String#codePointCount(int, int)].
     ///
-    /// @param text chuỗi nguồn, không được là `null`
-    /// @throws NullPointerException nếu `text` là `null`
+    /// @param text source string, must not be `null`
+    /// @throws NullPointerException if `text` is `null`
     public static int countCodePoints(String text) {
         Objects.requireNonNull(text, "text");
         return text.codePointCount(0, text.length());
     }
 
-    /// Lấy phần tử đầu tiên của danh sách.
+    /// Returns the first element of the list.
     ///
-    /// @param <T> kiểu của phần tử
-    /// @param values danh sách nguồn, **không được rỗng**
-    /// @return phần tử ở vị trí `0`
-    /// @throws NullPointerException nếu `values` là `null`
-    /// @throws NoSuchElementException nếu danh sách rỗng
+    /// @param <T> element type
+    /// @param values source list, **must not be empty**
+    /// @return element at index `0`
+    /// @throws NullPointerException if `values` is `null`
+    /// @throws NoSuchElementException if the list is empty
     public static <T> T first(List<T> values) {
         Objects.requireNonNull(values, "values");
         if (values.isEmpty()) {
@@ -441,9 +441,9 @@ public final class DocContractDemo {
         return values.get(0);
     }
 
-    /// Thực thi ba phép thử mẫu.
+    /// Runs three sample checks.
     ///
-    /// @param args tham số dòng lệnh, không dùng trong demo
+    /// @param args command-line arguments, unused in demo
     public static void main(String[] args) {
         System.out.println(split("a|b|", "|"));
         System.out.println(split("a|b|", "|").size());
@@ -453,15 +453,15 @@ public final class DocContractDemo {
 }
 ```
 
-**Kiểm tra logic của ví dụ:**
+**Verifying example logic:**
 
-- `split` dùng `Pattern.quote(delimiter)` để delimiter được xử lý literal và `String.split(..., -1)` để **giữ các trường rỗng cuối**.
-- `List.copyOf` trả danh sách **không thể sửa đổi qua giao diện List**, phù hợp mô tả `@return`.
-- `countCodePoints` dùng **inline `{@return}`**, không lặp thêm block `@return`.
-- `first` có `@param <T>` cho type parameter, hai `@throws` cho điều kiện lỗi.
-- `main` trả `void`, nên **không ghi `@return`**.
+- `split` uses `Pattern.quote(delimiter)` so delimiters are literal and `String.split(..., -1)` to **keep trailing empty fields**.
+- `List.copyOf` returns a list **unmodifiable via the List interface**, matching `@return`.
+- `countCodePoints` uses **inline `{@return}`**, without repeating a block `@return`.
+- `first` has `@param <T>` for the type parameter and two `@throws` for error conditions.
+- `main` returns `void`, so **no `@return` is written**.
 
-### Biên dịch và chạy
+### Compile and Run
 
 ```bash
 java -version
@@ -470,9 +470,9 @@ javac --release 23 DocContractDemo.java
 java DocContractDemo
 ```
 
-Đây là các lệnh khi dùng **JDK 23 compiler/runtime**. Với **JDK 25** hoặc **JDK 27**, có thể dùng compiler của phiên bản đó để biên dịch source API chuẩn. Nếu mục tiêu là class file Java 23, compiler mới vẫn có thể chọn `--release 23` trong phạm vi target release được hỗ trợ.
+These commands apply when using the **JDK 23 compiler/runtime**. With **JDK 25** or **JDK 27**, use that version's compiler to build standard API source. If targeting Java 23 class files, a newer compiler still supports `--release 23` within its supported target range.
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ```text
 [a, b, ]
@@ -481,37 +481,37 @@ java DocContractDemo
 first
 ```
 
-Đầu ra dạng `[a, b, ]` có thể gây nhầm vì phần tử cuối là chuỗi rỗng; dòng tiếp theo `3` xác nhận thực sự có **ba phần tử**. Emoji có **một Unicode code point** dù chiếm hai UTF-16 code units.
+Output `[a, b, ]` can look deceptive since the final element is an empty string; the next line `3` confirms **three elements** exist. The emoji has **one Unicode code point** even though it occupies two UTF-16 code units.
 
-### Sinh Javadoc HTML và bật DocLint
+### Generate Javadoc HTML and Enable DocLint
 
 ```bash
-# Dùng bộ javadoc của JDK 23 trở lên.
+# Use javadoc from JDK 23 or newer.
 javadoc -encoding UTF-8 -d docs/jdk23 \
     -Xdoclint:all -Werror DocContractDemo.java
 ```
 
-**Windows PowerShell** dùng một dòng:
+**Windows PowerShell** single-line command:
 
 ```powershell
 javadoc -encoding UTF-8 -d docs/jdk23 -Xdoclint:all -Werror DocContractDemo.java
 ```
 
-**Không cần `--enable-preview`** cho Markdown comment. Nếu chạy trên JDK 25/27, có thể chọn đường dẫn `docs/jdk25` hoặc `docs/jdk27` để tránh ghi đè HTML từ công cụ khác phiên bản. Kiểm tra trong trang **`docs/jdk23/DocContractDemo.html`** (hoặc đường dẫn tương ứng) rằng:
+**No `--enable-preview` needed** for Markdown comments. When running on JDK 25/27, pick `docs/jdk25` or `docs/jdk27` to avoid overwriting HTML from another tool version. Verify on **`docs/jdk23/DocContractDemo.html`** (or corresponding path) that:
 
-1. Phần mô tả class render **heading và bullet list**.
-2. `split` có **Parameters** gồm `input` và `delimiter`.
-3. `split` có **Returns** thể hiện collection không sửa đổi được.
-4. `split` có **Throws** gồm `NullPointerException` và `IllegalArgumentException`.
-5. API references như `List`, `Pattern#quote(String)` được giải quyết thành links.
-6. `countCodePoints` có **Returns** dù source dùng `{@return ...}` thay vì `@return`.
-7. Code fence trong comment `split` hiển thị literal, không biến nội dung code thành tag.
+1. The class description renders the **heading and bullet list**.
+2. `split` has **Parameters** containing `input` and `delimiter`.
+3. `split` has **Returns** stating the collection is unmodifiable.
+4. `split` has **Throws** listing `NullPointerException` and `IllegalArgumentException`.
+5. API references like `List` and `Pattern#quote(String)` resolve into links.
+6. `countCodePoints` has **Returns** even though source used `{@return ...}` instead of `@return`.
+7. The code fence in `split` renders literally without turning code content into tags.
 
-**`-Xdoclint:all`** yêu cầu kiểm tra các nhóm như **syntax, reference, missing, HTML và accessibility**; **`-Werror`** khiến warnings dẫn đến kết quả command lỗi, hữu ích cho CI. Một dự án có docs cũ có thể cần sửa nhiều cảnh báo tồn tại trước khi bật quy tắc nghiêm ngặt. Đừng tùy tiện dùng `-Xdoclint:none` để ẩn các link/tag sai.
+**`-Xdoclint:all`** checks groups including **syntax, reference, missing, HTML, and accessibility**; **`-Werror`** turns warnings into a failing command exit, useful for CI. A project with older docs may need existing warnings fixed before enabling strict rules. Never use `-Xdoclint:none` arbitrarily to hide broken links/tags.
 
-## 11. Kế thừa tài liệu giữa comment truyền thống và Markdown
+## 11. Inheriting Documentation Between Traditional and Markdown Comments
 
-`{@inheritDoc}` **không phụ thuộc** việc comment ở parent dùng `/** ... */` hay comment ở override dùng `///`. Nó kế thừa tài liệu của **method có quan hệ override hợp lệ**, không dùng để copy docs từ hai method không liên quan.
+`{@inheritDoc}` **does not depend** on whether the parent uses `/** ... */` or the override uses `///`. It inherits documentation from a **validly overridden method**, never copying docs between unrelated methods.
 
 ```java
 import java.util.Locale;
@@ -539,18 +539,18 @@ final class UpperFormatter implements Formatter {
 }
 ```
 
-**Điều gì xảy ra?**
+**What happens?**
 
-- Interface định nghĩa tài liệu bằng **comment truyền thống**.
-- Override dùng **Markdown `///`** và inline `{@inheritDoc}`.
-- Javadoc có thể kế thừa mô tả, Parameters, Returns và Throws của method cha, đồng thời ghi thêm thông tin implementation vào main description khi thích hợp.
+- The interface documents using **traditional comments**.
+- The override uses **Markdown `///`** and inline `{@inheritDoc}`.
+- Javadoc inherits the description, Parameters, Returns, and Throws from the parent method while appending implementation details to the main description as appropriate.
 
-**Lưu ý thực tế:** Nếu override **thay đổi ràng buộc hoặc cách xử lý exception**, đừng chỉ kế thừa nội dung cũ khi không còn đúng. Hãy tài liệu hóa những thay đổi theo hợp đồng và kiểm tra bằng DocLint.
+**Practical note:** if an override **changes constraints or exception handling**, do not merely inherit outdated text when it no longer holds. Document contract changes explicitly and verify with DocLint.
 
-### `{@inheritDoc}` bên trong một block tag
+### `{@inheritDoc}` Inside a Block Tag
 
 ```java
-/// Biến đổi văn bản thành chữ hoa.
+/// Converts text to uppercase.
 ///
 /// @param input {@inheritDoc}
 /// @return {@inheritDoc}
@@ -560,188 +560,188 @@ public String format(String input) {
 }
 ```
 
-Đây là **method fragment của một class implement `Formatter`**, không phải file hoàn chỉnh độc lập. `{@inheritDoc}` trong `@param`/`@return`/`@throws` cho phép **kế thừa phần mô tả cụ thể**, không có nghĩa mọi comment có tag này đều hợp lệ. Chỉ sử dụng khi có method cha/thành phần tương ứng để kế thừa.
+This is a **method fragment of a class implementing `Formatter`**, not a standalone complete file. `{@inheritDoc}` inside `@param`/`@return`/`@throws` **inherits specific descriptions**, which does not mean every comment with that tag is valid—use it only when an eligible parent method/member exists to inherit from.
 
-## 12. Các trường hợp khó: multiline tags, Markdown list và vị trí `@`
+## 12. Tricky Cases: Multiline Tags, Markdown Lists, and `@` Position
 
-### Multiline `@param` có list
+### Multiline `@param` with a List
 
-**Một block tag có thể chứa nhiều dòng, thậm chí nhiều đoạn Markdown.** Điều này hữu ích khi tham số có nhiều ràng buộc:
-
-```java
-/// Ghi dữ liệu theo các tùy chọn đã khai báo.
-///
-/// @param options tập hợp cấu hình, trong đó:
-///
-///   - `retryCount` phải không âm.
-///   - `timeout` cần lớn hơn `0`.
-///   - `charset` nên là UTF-8 nếu dữ liệu là văn bản.
-///
-/// @throws IllegalArgumentException nếu bất kỳ giá trị
-///   bắt buộc nào không nằm trong miền hợp lệ
-```
-
-Đây là **đoạn comment minh họa**, chưa kèm chữ ký method. Dòng `///` trống và list tiếp theo **không** tự kết thúc `@param`; chỉ khi đến `@throws` mới bắt đầu một block tag khác. Khi soạn một list trong tag, cần kiểm tra HTML vì **indentation theo CommonMark** quyết định đây là danh sách hay indented code.
-
-### Phân biệt ký hiệu `@` trong văn bản với block tag
-
-Một block tag được nhận khi `@tênTag` nằm ở **đầu dòng nội dung**. Ví dụ:
+**A block tag can span multiple lines, even multiple Markdown blocks.** This is useful when a parameter has several constraints:
 
 ```java
-/// Giá trị email có thể chứa dấu @, như a@example.org.
+/// Writes data according to configured options.
 ///
-/// `@param` trong code span là văn bản hiển thị.
+/// @param options configuration set, where:
 ///
-/// @param email địa chỉ được yêu cầu
-/// @return địa chỉ sau khi loại khoảng trắng thừa
+///   - `retryCount` must be non-negative.
+///   - `timeout` must be greater than `0`.
+///   - `charset` should be UTF-8 for text data.
+///
+/// @throws IllegalArgumentException if any required
+///   value falls outside its valid range
 ```
 
-Nếu muốn một dòng bắt đầu bằng ký hiệu `@` nhưng **không** trở thành tag, bạn có thể viết nó **trong code fence** hoặc dùng HTML entity **`&#064;`** khi phù hợp. Đừng viết một dòng `/// @param ...` làm ví dụ literal bên ngoài code block rồi mong Javadoc không xem đó là block tag.
+This is an **illustrative comment snippet** without the method signature. The empty `///` line and subsequent list **do not** end `@param`; only `@throws` starts a new block tag. When putting a list inside a tag, inspect HTML because **CommonMark indentation** decides whether it is a list or indented code.
 
-### Tên method, link và tag trong block mô tả
+### Distinguishing `@` in Prose from Block Tags
 
-Khi muốn nói đến chính method đang được mô tả:
+A block tag is recognized when `@tagName` sits at the **start of a content line**. Example:
 
 ```java
-/// Dùng phương thức [#normalize(String)] để xử lý dữ liệu.
+/// Email values may contain @, such as a@example.org.
 ///
-/// @param input nội dung đầu vào, xem {@link java.util.Objects}
-/// @return chuỗi kết quả; tham khảo [String#strip()]
+/// `@param` inside a code span is display text.
+///
+/// @param email required address
+/// @return address after stripping excess whitespace
 ```
 
-**`[#normalize(String)]`** chỉ resolve khi type chứa method thực sự có một method **`normalize(String)`** phù hợp. Đây là **lời nhắc về kiểm tra references**, không phải đoạn comment gắn với một class trong ví dụ này. Khi chưa chắc tên overload, dùng phương thức qua fully qualified name hoặc kiểm tra HTML sau khi sinh.
+To start a line with `@` **without** creating a tag, place it **inside a code fence** or use HTML entity **`&#064;`** where appropriate. Do not write `/// @param ...` as a literal example outside a code block expecting Javadoc to ignore it as a block tag.
 
-## 13. Kiểm soát chất lượng Javadoc trong dự án
+### Method Names, Links, and Tags Inside Description Blocks
 
-### 13.1. Những gì DocLint kiểm tra và không kiểm tra
+When referring to the method itself being documented:
 
-| Nhóm | Có thể kiểm tra | Không được coi là đã chứng minh |
+```java
+/// Uses [#normalize(String)] to process data.
+///
+/// @param input input content, see {@link java.util.Objects}
+/// @return resulting string; see [String#strip()]
+```
+
+**`[#normalize(String)]`** resolves only if the enclosing type actually declares a matching **`normalize(String)`** method. This is a **reminder about reference checks**, not a comment attached to a class in this example. When unsure about overload names, use a fully qualified method name or inspect generated HTML.
+
+## 13. Controlling Javadoc Quality in Projects
+
+### 13.1. What DocLint Checks vs. Does Not Check
+
+| Group | Can Check | Should Not Be Treated as Proven |
 | --- | --- | --- |
-| **syntax** | Cấu trúc tag, cú pháp Javadoc comment | Tính đúng đắn thuật toán |
-| **reference** | Phần tử Java được `{@link}` hay Markdown reference trỏ đến | Tính ổn định của external URLs theo thời gian |
-| **missing** | Thiếu comment/tag theo mức visibility và quy tắc doclint | Mọi ngữ nghĩa API đã được diễn giải đủ |
-| **html** | Một số lỗi HTML trong tài liệu | Mọi sự khác biệt rendering theo trình duyệt |
-| **accessibility** | Một số vấn đề cấu trúc có thể phát hiện | Mọi nhu cầu của người sử dụng assistive technology |
+| **syntax** | Tag structure, Javadoc comment syntax | Algorithmic correctness |
+| **reference** | Java elements targeted by `{@link}` or Markdown references | Long-term stability of external URLs |
+| **missing** | Missing comments/tags per visibility and doclint rules | Whether API semantics are explained sufficiently |
+| **html** | Certain HTML errors inside documentation | Cross-browser rendering differences |
+| **accessibility** | Detectable structural issues | All needs of assistive technology users |
 
-**Quy trình đề xuất:**
+**Recommended workflow:**
 
-1. Chạy unit tests/integration tests cho **hành vi thực của method**.
-2. Sinh Javadoc bằng **toolchain thực sự dùng để phát hành**.
-3. Bật **`-Xdoclint:all -Werror`** trong job kiểm tra tài liệu nếu dự án đã giải quyết các cảnh báo nền tảng.
-4. Đọc **HTML được sinh** để xác nhận Summary, Parameters, Returns, Throws và hyperlinks.
-5. Khi đổi method signature hoặc generic type parameters, cập nhật `@param` và liên kết rồi chạy lại documentation job.
-6. Khi nâng JDK/doclet, so sánh phần **hợp đồng tài liệu**, không yêu cầu HTML từ các version phải giống nhau từng byte.
+1. Run unit/integration tests for **actual method behavior**.
+2. Generate Javadoc using the **exact toolchain used for releases**.
+3. Enable **`-Xdoclint:all -Werror`** in documentation check jobs once baseline warnings are resolved.
+4. Inspect **generated HTML** to confirm Summary, Parameters, Returns, Throws, and hyperlinks.
+5. Whenever changing method signatures or generic type parameters, update `@param` and links, then re-run the documentation job.
+6. When upgrading JDK/doclet, compare the **documentation contract** rather than expecting byte-for-byte HTML equivalence across versions.
 
-### 13.2. Các công cụ và phiên bản cần tách bạch
+### 13.2. Tools and Versions Must Be Kept Distinct
 
 ```bash
-# Nên đến cùng bản JDK khi thử tái hiện Java 23:
+# Use the same JDK when reproducing Java 23:
 java -version
 javac -version
 javadoc --version
 
-# Document job trong CI:
+# Doc job in CI:
 javadoc -encoding UTF-8 -d docs/api \
     -Xdoclint:all -Werror DocContractDemo.java
 ```
 
-`javac --release 23` từ một JDK mới giúp đặt target **ngôn ngữ/API/class file**, **không** biến `javadoc` JDK 22 trở xuống thành một tool hiểu `///`. Nếu build server cài nhiều JDK, gọi **đúng `bin/javadoc`** của JDK muốn dùng, hoặc cấu hình Maven/Gradle Javadoc toolchain rõ ràng.
+`javac --release 23` on a newer JDK sets the **language/API/class-file target**—it **does not** make JDK 22-and-earlier `javadoc` understand `///`. If a build server hosts multiple JDKs, invoke the **exact `bin/javadoc`** of the intended JDK, or configure Maven/Gradle Javadoc toolchains explicitly.
 
-**Với Maven:** dùng phiên bản **Maven Javadoc Plugin** tương thích compiler/toolchain JDK mục tiêu, và cấu hình DocLint theo chính sách dự án. **Với Gradle:** dùng tác vụ `Javadoc` và đúng Java Toolchain/Javadoc tool. Đừng coi `maven.compiler.release` hay `java.sourceCompatibility` tự động chọn binary `javadoc`.
+**With Maven:** use a **Maven Javadoc Plugin** version compatible with the target compiler/toolchain JDK, and configure DocLint per project policy. **With Gradle:** configure the `Javadoc` task with the right Java Toolchain/Javadoc tool. Never assume `maven.compiler.release` or `java.sourceCompatibility` automatically selects the `javadoc` binary.
 
-**Nếu dùng doclet tùy chỉnh:** hỗ trợ Markdown `///` có thể khác **standard doclet**. JEP 467 và Javadoc guide mô tả hành vi của **standard doclet**, vì vậy cần xác minh plugin/doclet bạn đang sử dụng.
+**If using a custom doclet:** `///` Markdown support may differ from the **standard doclet**. JEP 467 and the Javadoc guide specify **standard doclet** behavior, so verify your plugin/doclet.
 
-### 13.3. Khi chuyển tài liệu cũ sang Markdown
+### 13.3. Migrating Legacy Docs to Markdown
 
-Không cần chuyển toàn bộ `/** ... */` sang `///` trong một lần. Hai kiểu comment có thể tồn tại song song, kể cả khi **override kế thừa docs từ interface cũ**. Đề xuất chuyển dần theo nguyên tắc:
+You do not need to convert all `/** ... */` to `///` at once. Both styles can coexist, even when **an override inherits docs from an older interface**. Migrate incrementally by these principles:
 
-- Ưu tiên các **API public** đang được sửa hoặc có tài liệu khó đọc.
-- Giữ nguyên **meaning** của `@param`, `@return`, `@throws`; thay phần trình bày, không tự đổi hợp đồng.
-- Chuyển HTML lists/paragraphs thông thường sang Markdown, nhưng **không chuyển mù quáng** bảng phức tạp có caption/accessibility.
-- Thay API links bằng `{@link}` hoặc Markdown reference links **có thể resolve**.
-- Review **summary sentence** và khu vực dành cho block tags trước khi commit.
-- Kiểm tra rằng `///` không bị đứt nhóm bởi dòng trắng thuần, formatter hay linter.
-- Dùng **source control diff** để kiểm tra tài liệu mới không làm mất ngoại lệ hoặc điều kiện biên vốn có.
+- Prioritize **public APIs** currently being modified or hard to read.
+- Preserve the **meaning** of `@param`, `@return`, `@throws`; modernize presentation without altering contracts.
+- Convert ordinary HTML lists/paragraphs to Markdown, yet **never blindly convert** complex tables with captions/accessibility.
+- Switch API links to **resolvable** `{@link}` or Markdown reference links.
+- Review **summary sentences** and block-tag sections before committing.
+- Check that `///` groups are not broken by blank lines, formatters, or linters.
+- Use **source control diffs** to ensure new docs do not drop existing exceptions or edge-case conditions.
 
-**Không cố lưu comment Markdown bằng cú pháp cũ `/** ... */` rồi hy vọng doclet tự suy ra CommonMark.** Sử dụng `///` khi muốn dùng cú pháp Markdown Javadoc chuẩn, hoặc dùng kiểu truyền thống cùng HTML/Javadoc tags vốn vẫn được hỗ trợ.
+**Do not stuff Markdown syntax inside `/** ... */` hoping the doclet infers CommonMark.** Use `///` for standard Markdown Javadoc syntax, or keep traditional comments with HTML/Javadoc tags, which remain fully supported.
 
-## 14. Sai lầm thường gặp và cách xử lý
+## 14. Common Mistakes and Troubleshooting
 
-| Vấn đề | Nguyên nhân điển hình | Cách sửa |
+| Issue | Typical Cause | Fix |
 | --- | --- | --- |
-| `///` không render Markdown trong HTML | Đang chạy `javadoc` từ JDK trước 23 hoặc doclet không hỗ trợ | Dùng **standard doclet JDK 23+** và xác minh toolchain |
-| Mất đoạn mô tả đầu comment | Có dòng trống thuần làm tách hai nhóm `///` | Thay bằng một dòng `///` |
-| `@param` xuất hiện như text hoặc bị bỏ qua | Tag viết ở vị trí không đúng hoặc nằm trong code fence | Đặt tag ở đầu dòng **ngoài code fence**, sau main description |
-| `@return` bị gắn vào phần `@throws` | Dòng bắt đầu không đúng hoặc tag bị đưa vào code block | Sửa block tag placement, xem output HTML |
-| DocLint báo unknown parameter | Tên trong `@param` không khớp chữ ký method | Sửa tên, bao gồm chữ hoa/thường |
-| Generic docs thiếu type parameter | Quên `@param <T>` | Tài liệu hóa type parameter nếu API có `<T>` |
-| Javadoc có hai mô tả Returns | Dùng cả `{@return}` và `@return` không cần thiết | Chọn **một cách** mô tả |
-| Dùng `@return` cho `void` method | Không có giá trị trả về | Bỏ `@return`; mô tả side effects và exceptions |
-| `@throws` nói “nếu lỗi xảy ra” | Thiếu điều kiện cụ thể | Ghi đúng input/state nào dẫn đến lỗi |
-| `{@link}` xuất hiện nguyên văn trong HTML | Tag nằm trong code span/code fence | Đưa ra ngoài literal code nếu muốn link thật |
-| Link `[Type#method()]` không resolve | Sai tên, signature, import hoặc accessibility | Sửa reference, dùng fully qualified name khi cần |
-| Link đến method nhận mảng không hoạt động | Quên escape `[`/`]` bên trong Markdown reference | Ví dụ `[String#copyValueOf(char\[\])]` |
-| Text sau `@throws` bị gộp vào Throws | Main description không được tiếp tục sau block tags | Di chuyển mô tả lên phía trước mọi block tags |
-| `{@inheritDoc}` không có nội dung | Không có method cha phù hợp hoặc không có docs để kế thừa | Viết docs trực tiếp hoặc sửa inheritance source |
-| Bảng Markdown có accessibility không đạt | Pipe table không có caption/semantics cần thiết | Dùng HTML table có caption/header hợp lệ |
-| Javadoc job thất bại khi bật `-Werror` | Có warning DocLint hoặc doclet khác | Sửa nguyên nhân; chỉ giảm mức check có chủ đích |
-| Đổi Java 23 sang 25 vẫn dùng preview flag cho `///` | Hiểu nhầm Markdown Javadoc là preview | Xóa cờ không cần thiết; `///` đã final từ JDK 23 |
+| `///` does not render Markdown in HTML | Running pre-JDK 23 `javadoc` or unsupported doclet | Use **JDK 23+ standard doclet** and verify toolchain |
+| Opening paragraph lost | Plain blank line split two `///` groups | Replace with a `///` line |
+| `@param` renders as text or is ignored | Tag written in wrong spot or inside code fence | Place tag at start of line **outside code fence**, after main description |
+| `@return` merges into `@throws` | Wrong line start or tag swallowed into code block | Fix block tag placement, inspect HTML |
+| DocLint reports unknown parameter | Name in `@param` mismatches method signature | Fix name, including casing |
+| Generic docs miss type parameter | Forgot `@param <T>` | Document type parameter when API declares `<T>` |
+| Javadoc has two Returns descriptions | Used both `{@return}` and `@return` redundantly | Pick **one** style |
+| Used `@return` on `void` method | No return value exists | Remove `@return`; describe side effects and exceptions |
+| `@throws` says “if an error occurs” | Lacks specific condition | State exact input/state triggering the error |
+| `{@link}` appears verbatim in HTML | Tag sits inside code span/fence | Move outside literal code for a real link |
+| `[Type#method()]` fails to resolve | Wrong name, signature, import, or visibility | Fix reference; use fully qualified name when needed |
+| Link to array-parameter method fails | Forgot to escape `[`/`]` inside Markdown reference | Example `[String#copyValueOf(char\[\])]` |
+| Prose after `@throws` merges into Throws | Main description cannot resume after block tags | Move description above all block tags |
+| `{@inheritDoc}` produces no content | No eligible parent method or no parent docs | Write docs directly or fix inheritance source |
+| Markdown table fails accessibility | Pipe table lacks needed captions/semantics | Use HTML table with valid caption/headers |
+| Javadoc job fails with `-Werror` | DocLint warnings or doclet mismatch | Fix root cause; only relax checks deliberately |
+| Upgraded Java 23 to 25 yet kept preview flag for `///` | Mistook Markdown Javadoc for preview | Remove unnecessary flag; `///` has been final since JDK 23 |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Sửa nhóm `///` bị ngắt
+### Exercise 1 — Fix a Split `///` Group
 
-Cho một comment có dòng trắng thuần xen giữa body và `@param`. **Cách sửa:** thay dòng trắng đó bằng **`///`**. Sau đó sinh lại Javadoc và kiểm tra mô tả chính/Parameters cùng tồn tại.
+Given a comment with a plain blank line between body and `@param`. **Fix:** replace that blank line with **`///`**. Then regenerate Javadoc and confirm both main description and Parameters appear.
 
-### Bài tập 2 — Mô tả đúng hợp đồng
+### Exercise 2 — Document the Exact Contract
 
-Method trả về `List<String>` không thể sửa đổi và luôn giữ phần tử rỗng cuối. **Câu `@return` tốt** phải nêu **cả hai** bảo đảm này, không chỉ nói “trả về danh sách”.
+A method returns an unmodifiable `List<String>` and always retains trailing empty elements. A **good `@return` sentence** must state **both** guarantees, not just “returns a list.”
 
-### Bài tập 3 — Type parameter
+### Exercise 3 — Type Parameter
 
-Method `public static <T> T first(List<T> values)` cần mô tả những gì? **`@param <T>`** cho kiểu, **`@param values`** cho danh sách, **`@return`** và `@throws` cho các trường hợp rỗng/null.
+What must `public static <T> T first(List<T> values)` document? **`@param <T>`** for the type, **`@param values`** for the list, and **`@return`** plus `@throws` for empty/null cases.
 
-### Bài tập 4 — Inline `{@return}`
+### Exercise 4 — Inline `{@return}`
 
-Có nên vừa viết `{@return result}` ở đầu method comment, vừa viết block `@return result` không? **Không cần**: inline tag đã tạo Returns section. Chọn một cách nhất quán.
+Should you write both `{@return result}` at the top of a method comment and block `@return result`? **No**: the inline tag already builds the Returns section. Pick one consistently.
 
-### Bài tập 5 — Code fence
+### Exercise 5 — Code Fence
 
-Nếu một fenced Java code block chứa `@Override` và `{@link String}`, Javadoc có hiểu đây là block/inline tags không? **Không**; đó là literal code trong Markdown fence.
+If a fenced Java code block contains `@Override` and `{@link String}`, does Javadoc treat them as block/inline tags? **No**; they are literal code inside the Markdown fence.
 
-### Bài tập 6 — API reference
+### Exercise 6 — API Reference
 
-Muốn tham chiếu `String.copyValueOf(char[])` bằng Markdown link, phải escape gì? **Hai dấu ngoặc vuông** của kiểu mảng bên trong reference label; sử dụng `[String#copyValueOf(char\[\])]`.
+To reference `String.copyValueOf(char[])` with a Markdown link, what must you escape? **Both square brackets** of the array type inside the reference label: `[String#copyValueOf(char\[\])]`.
 
-### Bài tập 7 — Comment ở method override
+### Exercise 7 — Comment on Method Override
 
-Interface dùng `/** ... */`, implementation dùng `/// {@inheritDoc}` có được không? **Có**, khi đây là override hợp lệ và tài liệu có thể kế thừa.
+Can an interface use `/** ... */` while an implementation uses `/// {@inheritDoc}`? **Yes**, when it is a valid override and inheritable documentation exists.
 
-### Bài tập 8 — Chọn công cụ
+### Exercise 8 — Choosing Tools
 
-Ứng dụng dùng JDK 25 nhưng CI chạy `javadoc` từ JDK 22; có nên thêm `--enable-preview` để hiểu `///` không? **Không**. Chọn **javadoc tool JDK 23+** phù hợp; Markdown Javadoc là tính năng final, không cần preview.
+An app runs JDK 25 while CI invokes `javadoc` from JDK 22; should you add `--enable-preview` to parse `///`? **No**. Select an appropriate **JDK 23+ `javadoc` tool**; Markdown Javadoc is final and needs no preview.
 
-### Checklist trước khi merge tài liệu
+### Checklist Before Merging Documentation
 
-- [ ] Đã xác minh `java -version`, `javac -version` và **`javadoc --version`**.
-- [ ] Mỗi Markdown doc comment có các dòng `///` **liên tiếp**, kể cả dòng trống.
-- [ ] Có **summary sentence** và Markdown body rõ ràng trước block tags.
-- [ ] Từng `@param` khớp chính xác với formal parameter; type parameter dùng `@param <T>` khi có.
-- [ ] Method trả giá trị có mô tả `@return` hoặc inline `{@return}` đúng vị trí.
-- [ ] `@throws` nêu **điều kiện lỗi**, không chỉ lặp tên exception.
-- [ ] Không đặt Javadoc tags muốn được xử lý vào code span/fence.
-- [ ] Mọi `{@link}`/Markdown API links đều resolve được.
-- [ ] `{@inheritDoc}` chỉ dùng trong quan hệ override có tài liệu nguồn.
-- [ ] Chọn code fence, snippet hoặc HTML theo nhu cầu; không ép mọi ví dụ thành cấu trúc phức tạp.
-- [ ] Chạy `javadoc -Xdoclint:all -Werror` theo policy và xem **HTML thực tế**.
-- [ ] Không dùng preview/incubator flags cho Markdown Javadoc final từ Java 23.
+- [ ] Verified `java -version`, `javac -version`, and **`javadoc --version`**.
+- [ ] Every Markdown doc comment has **contiguous** `///` lines, including blank lines.
+- [ ] Clear **summary sentence** and Markdown body precede block tags.
+- [ ] Each `@param` matches its formal parameter; type parameters use `@param <T>` when present.
+- [ ] Value-returning methods have `@return` or inline `{@return}` in the right spot.
+- [ ] `@throws` states **error conditions**, not merely repeating exception names.
+- [ ] No active Javadoc tags placed inside code spans/fences.
+- [ ] All `{@link}`/Markdown API links resolve.
+- [ ] `{@inheritDoc}` used only in overrides with parent documentation.
+- [ ] Chose code fences, snippets, or HTML by need; avoid overcomplicating examples.
+- [ ] Ran `javadoc -Xdoclint:all -Werror` per policy and inspected **actual HTML**.
+- [ ] No preview/incubator flags used for Markdown Javadoc final since Java 23.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-1. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467): cú pháp `///` chính thức từ Java 23, kết hợp CommonMark/Javadoc tags.
-2. [Oracle Java 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): dòng `///` liên tiếp, bảng Markdown, links, code blocks và sử dụng block/inline tags.
-3. [Oracle Java 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): main description, `@param`, `@return`, `@throws`, `{@link}`, `{@inheritDoc}` và references.
-4. [Oracle Java 23 — The `javadoc` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): `-encoding`, `-d`, `-Xdoclint:all` và `-Werror`.
-5. [Oracle Java 25 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/25/javadoc/using-markdown-documentation-comments.html): hành vi Markdown Javadoc tiếp tục hỗ trợ trong JDK LTS.
-6. [Oracle Java 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): cách liên kết Java elements, vị trí tags và tương tác CommonMark ở JDK mới.
-7. [Oracle Java 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): xác minh cú pháp chuẩn tiếp tục sử dụng ở JDK 27.
+1. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467): official `///` syntax since Java 23, combining CommonMark and Javadoc tags.
+2. [Oracle Java 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): contiguous `///` lines, Markdown tables, links, code blocks, and block/inline tags.
+3. [Oracle Java 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): main description, `@param`, `@return`, `@throws`, `{@link}`, `{@inheritDoc}`, and references.
+4. [Oracle Java 23 — The `javadoc` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): `-encoding`, `-d`, `-Xdoclint:all`, and `-Werror`.
+5. [Oracle Java 25 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/25/javadoc/using-markdown-documentation-comments.html): Markdown Javadoc behavior continuing in LTS JDK.
+6. [Oracle Java 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): linking Java elements, tag positions, and CommonMark interactions on newer JDKs.
+7. [Oracle Java 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): verifying standard syntax remains in use on JDK 27.

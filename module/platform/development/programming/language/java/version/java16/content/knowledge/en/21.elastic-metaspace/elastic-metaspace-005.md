@@ -1,111 +1,111 @@
-# Thu hồi class và trả vùng nhớ metaspace không dùng về hệ điều hành
+# Reclaiming Classes and Returning Unused Metaspace Memory to the Operating System
 
-## 1. Elastic Metaspace giải quyết vấn đề gì?
+## 1. What Problem Does Elastic Metaspace Solve?
 
-Mỗi class Java được JVM nạp đều cần metadata để mô tả cấu trúc và hành vi của class. HotSpot lưu phần metadata này trong vùng native memory gọi là Metaspace. Khi ứng dụng tạo nhiều class, đặc biệt qua nhiều class loader ngắn hạn như plugin, ứng dụng server hoặc hệ thống triển khai lại module, lượng metadata có thể tăng đáng kể.
+Every Java class loaded by the JVM needs metadata to describe the class's structure and behavior. HotSpot stores this metadata in a native memory area called Metaspace. When an application creates many classes, especially via many short-lived class loaders such as plugins, application servers, or module redeployment systems, metadata usage can grow significantly.
 
-Trước JDK 16, cơ chế quản lý Metaspace có thể giữ lại nhiều vùng nhớ đã được giải phóng để tái sử dụng nội bộ. Điều đó hữu ích cho các lần nạp class tiếp theo, nhưng có thể khiến bộ nhớ đã không còn cần thiết vẫn được giữ ở trạng thái committed.
+Prior to JDK 16, the Metaspace management mechanism could retain large amounts of freed memory for internal reuse. That helped subsequent class loads, but it could keep unneeded memory in a committed state.
 
-JEP 387, được tích hợp trong JDK 16, tái thiết kế bộ cấp phát Metaspace với tên gọi **Elastic Metaspace**. Mục tiêu là giảm overhead của metadata và trả các vùng nhớ không còn cần dùng về hệ điều hành kịp thời hơn sau khi class được unload. Lợi ích dễ thấy trong ứng dụng tạo và hủy nhiều class loader nhỏ, chẳng hạn hệ thống plugin hoặc môi trường triển khai ứng dụng nhiều lần.
+JEP 387, integrated in JDK 16, redesigned the Metaspace allocator under the name **Elastic Metaspace**. The goal is to reduce metadata overhead and return unneeded memory regions to the operating system more promptly after classes are unloaded. The benefit is visible in applications that create and discard many small class loaders, such as plugin systems or environments that repeatedly deploy applications.
 
-Đây vẫn là cơ chế nền tảng trong HotSpot hiện đại. Việc thu hồi thực tế phụ thuộc vào vòng đời class loader, khả năng class unloading của GC và cấu trúc các vùng nhớ đã cấp phát.
+This remains the foundational mechanism in modern HotSpot. Actual reclamation depends on class loader lifecycles, GC's class unloading capability, and the layout of allocated memory regions.
 
-## 2. Metaspace lưu gì và nằm ở đâu?
+## 2. What Does Metaspace Store and Where Does It Live?
 
-Metaspace chứa metadata nội bộ của class như cấu trúc class, method, runtime constant pool và thông tin cần thiết để JVM thực thi. Vùng nhớ này nằm trong native memory của tiến trình, tách biệt với Java heap.
+Metaspace contains internal class metadata such as class structure, methods, runtime constant pools, and information required for the JVM to execute. This memory region resides in the process's native memory, separate from the Java heap.
 
-Điều này tạo ra hai điểm cần nhớ:
+This creates two points to remember:
 
-- Tăng hoặc giảm Java heap bằng `-Xms`/`-Xmx` không trực tiếp tăng hoặc giảm giới hạn Metaspace.
-- Một ứng dụng có thể còn nhiều heap trống nhưng vẫn gặp `OutOfMemoryError: Metaspace` nếu vùng metadata bị giới hạn hoặc native memory không còn đủ.
+- Increasing or decreasing the Java heap with `-Xms`/`-Xmx` does not directly increase or decrease the Metaspace limit.
+- An application can have plenty of free heap yet still encounter `OutOfMemoryError: Metaspace` if the metadata area is capped or native memory runs out.
 
-Trên HotSpot, metadata được quản lý theo các vùng/chunk gắn với class loader. Class loader yêu cầu không gian để chứa metadata của những class mà nó định nghĩa. Khi loader được thu hồi, các chunk liên quan có thể được tái sử dụng hoặc trả lại cho hệ thống quản lý bộ nhớ của Metaspace.
+In HotSpot, metadata is managed in regions/chunks associated with class loaders. A class loader requests space to hold metadata for the classes it defines. When the loader is reclaimed, the associated chunks can be reused or returned to Metaspace memory management.
 
-Không nên đồng nhất Metaspace với bộ nhớ heap hoặc tổng RSS của tiến trình. RSS còn bao gồm Java heap, code cache, thread stack, thư viện native, direct buffer và nhiều vùng native khác.
+Do not equate Metaspace with heap memory or total process RSS. RSS also includes the Java heap, code cache, thread stacks, native libraries, direct buffers, and many other native regions.
 
-## 3. Vòng đời class gắn với class loader
+## 3. Class Lifecycle Is Tied to Class Loaders
 
-Một class không được unload chỉ vì không còn biến nào đang giữ một instance của class đó. Điều kiện quan trọng là **defining class loader** của class phải có thể được garbage collector thu hồi.
+A class is not unloaded merely because no variable still holds an instance of that class. The critical requirement is that the class's **defining class loader** must be reclaimable by the garbage collector.
 
-Quy trình khái quát:
+General process:
 
-1. Class loader nạp class.
-2. JVM tạo metadata cho class trong Metaspace.
-3. Class loader và các class do nó định nghĩa được dùng trong suốt vòng đời tính năng hoặc plugin.
-4. Khi không còn đường tham chiếu mạnh từ GC roots tới class loader, loader có thể trở thành đối tượng đủ điều kiện thu hồi.
-5. Trong một chu kỳ GC có thực hiện class unloading, JVM có thể unload các class do loader đó định nghĩa.
-6. Metadata của các class được unload được giải phóng khỏi arena/chunk của loader.
-7. Các chunk trống được tái sử dụng; những vùng đủ điều kiện có thể được uncommit và trả bộ nhớ về hệ điều hành.
+1. The class loader loads classes.
+2. The JVM creates metadata for the classes in Metaspace.
+3. The class loader and the classes it defines are used throughout the lifetime of a feature or plugin.
+4. When no strong reference paths from GC roots remain to the class loader, the loader becomes eligible for reclamation.
+5. During a GC cycle that performs class unloading, the JVM can unload the classes defined by that loader.
+6. Metadata of unloaded classes is freed from the loader's arena/chunks.
+7. Empty chunks are reused; eligible regions can be uncommitted and memory returned to the operating system.
 
-Theo Java Language Specification, một implementation có thể unload class khi và chỉ khi defining class loader có thể được garbage collector thu hồi. Class do bootstrap class loader định nghĩa không được unload. Việc unload là tối ưu hóa của JVM, vì vậy chương trình không được phụ thuộc vào thời điểm class bị unload.
+According to the Java Language Specification, an implementation may unload a class if and only if its defining class loader can be reclaimed by the garbage collector. Classes defined by the bootstrap class loader are not unloaded. Unloading is a JVM optimization, so programs must not depend on when a class is unloaded.
 
-Điều này giải thích vì sao class loader của ứng dụng chính thường sống đến khi JVM kết thúc, còn class loader dành cho plugin có thể được thu hồi sau khi plugin dừng và mọi tham chiếu liên quan được giải phóng.
+This explains why the main application class loader usually lives until JVM shutdown, whereas a class loader dedicated to a plugin can be reclaimed after the plugin stops and all associated references are released.
 
-## 4. Elastic Metaspace trả bộ nhớ về hệ điều hành như thế nào?
+## 4. How Does Elastic Metaspace Return Memory to the Operating System?
 
-JEP 387 chuyển sang cách quản lý Metaspace dựa trên chunk linh hoạt hơn. Có thể hình dung theo các bước:
+JEP 387 moved to a more flexible chunk-based Metaspace management scheme. It can be pictured in steps:
 
-1. Mỗi class loader có vùng cấp phát metadata riêng.
-2. Khi cần thêm metadata, vùng cấp phát nhận các chunk từ bộ quản lý chung.
-3. Khi class loader bị thu hồi, các chunk của nó được trả về bộ quản lý chung.
-4. Chunk rảnh có thể được cấp lại cho class loader khác mà không cần yêu cầu thêm bộ nhớ từ hệ điều hành.
-5. Khi các chunk rảnh có thể hợp nhất thành vùng phù hợp, JVM có thể uncommit các granule không còn cần thiết.
+1. Each class loader has its own metadata allocation arena.
+2. When more metadata is needed, the allocator obtains chunks from a shared manager.
+3. When the class loader is reclaimed, its chunks are returned to the shared manager.
+4. Free chunks can be reassigned to another class loader without requesting additional memory from the operating system.
+5. When free chunks can merge into suitable regions, the JVM can uncommit unneeded granules.
 
-Vì vậy, có hai kết quả khác nhau:
+Hence, there are two distinct outcomes:
 
-- **Tái sử dụng nội bộ:** chunk được giải phóng khỏi loader cũ nhưng vẫn được giữ committed để loader khác dùng sau này.
-- **Trả về hệ điều hành:** vùng nhớ được uncommit, làm giảm lượng Metaspace committed mà JVM đang giữ.
+- **Internal reuse:** chunks are freed from the old loader but kept committed for another loader to use later.
+- **Return to the operating system:** memory regions are uncommitted, reducing the amount of committed Metaspace the JVM holds.
 
-Không phải mọi class unload đều khiến RSS của tiến trình giảm ngay. Nếu một chunk còn chứa metadata đang dùng, hoặc vùng rảnh chưa thể hợp nhất thành đơn vị có thể uncommit, JVM có thể giữ lại để tái sử dụng. Cơ chế elastic giúp thu hồi linh hoạt hơn, nhưng không bảo đảm mọi byte được trả ngay sau mỗi lần unload.
+Not every class unload causes process RSS to drop immediately. If a chunk still contains metadata in use, or free regions cannot yet coalesce into an uncommittable unit, the JVM may keep them for reuse. The elastic mechanism makes reclamation more flexible, but it does not guarantee every byte is returned immediately after each unload.
 
-## 5. Phân biệt used, capacity, committed và reserved
+## 5. Distinguishing used, capacity, committed, and reserved
 
-Khi đọc log hoặc kết quả chẩn đoán Metaspace, cần hiểu đúng các chỉ số:
+When reading Metaspace logs or diagnostic outputs, understand the metrics accurately:
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | How to Interpret |
 | --- | --- | --- |
-| `used` | Metadata đang được sử dụng bởi các class đã nạp | Gần với lượng metadata sống |
-| `capacity` | Không gian có thể dùng trong các chunk hiện được cấp | Có thể lớn hơn `used` vì còn chỗ trống trong chunk |
-| `committed` | Bộ nhớ đã commit để JVM dùng cho Metaspace | Phần JVM đang giữ sẵn để cấp phát metadata |
-| `reserved` | Không gian địa chỉ ảo đã reserve | Không có nghĩa toàn bộ vùng này đang chiếm RAM vật lý |
+| `used` | Metadata currently in use by loaded classes | Close to the amount of live metadata |
+| `capacity` | Usable space in currently allocated chunks | Can be larger than `used` due to free space inside chunks |
+| `committed` | Memory committed for the JVM to use for Metaspace | Portion the JVM holds ready to allocate metadata |
+| `reserved` | Virtual address space reserved | Does not mean this entire region occupies physical RAM |
 
-Ví dụ log có thể có dạng:
+Log output may look like:
 
 ~~~text
 Metaspace used 18M, committed 24M, reserved 1G
 ~~~
 
-Con số chỉ mang tính minh họa. `reserved 1G` không có nghĩa ứng dụng đang dùng 1 GB RAM cho Metaspace. Khi class unload:
+The numbers are illustrative only. `reserved 1G` does not mean the application uses 1 GB of RAM for Metaspace. When classes unload:
 
-- `used` có thể giảm vì metadata của class đã được giải phóng.
-- `capacity` có thể giảm hoặc thay đổi khi chunk được thu hồi/tái cấu trúc.
-- `committed` có thể giảm khi JVM uncommit vùng không cần nữa; cũng có thể giữ nguyên nếu vùng trống được giữ để tái sử dụng.
-- `reserved` có thể vẫn giữ nguyên vì JVM vẫn giữ vùng địa chỉ ảo cho các lần cấp phát sau.
+- `used` can decrease because class metadata has been freed.
+- `capacity` can decrease or change when chunks are reclaimed/reorganized.
+- `committed` can decrease when the JVM uncommits unneeded regions; it can also stay unchanged if free regions are retained for reuse.
+- `reserved` can remain unchanged because the JVM retains the virtual address region for future allocations.
 
-Do đó, không kết luận có memory leak chỉ vì `reserved` không giảm. Hãy theo dõi xu hướng `used`, số class/class loader còn sống và `committed` sau các chu kỳ tải/xả ổn định.
+Therefore, do not conclude a memory leak simply because `reserved` does not drop. Monitor trends in `used`, live class/class loader counts, and `committed` across stable load/unload cycles.
 
-## 6. Vì sao class loader leak ngăn Metaspace được thu hồi?
+## 6. Why Do Class Loader Leaks Prevent Metaspace Reclamation?
 
-Nếu một class loader vẫn reachable, các class do nó định nghĩa không thể được unload. Một tham chiếu còn sót lại có thể giữ cả loader và metadata của hàng nghìn class.
+If a class loader remains reachable, the classes it defined cannot be unloaded. A single leftover reference can retain an entire loader and metadata for thousands of classes.
 
-Các nguồn giữ tham chiếu thường gặp:
+Common reference sources:
 
-- **Static registry/cache:** class thuộc application loader giữ lại instance, `Class<?>`, reflection object hoặc callback của plugin loader.
-- **Thread context class loader:** thread pool sống lâu giữ context class loader trỏ tới loader của plugin đã dừng.
-- **ThreadLocal:** giá trị trong ThreadLocal của thread dùng chung giữ object hoặc class thuộc loader cũ.
-- **Thread chưa dừng:** thread được plugin tạo vẫn chạy, stack hoặc context của thread giữ class loader.
-- **Listener/callback chưa đăng ký hủy:** framework hoặc event bus giữ listener được tạo bởi plugin.
-- **MBean, logging handler hoặc shutdown hook:** đăng ký toàn cục vẫn giữ class/instance thuộc loader cũ.
-- **JNI global reference:** mã native giữ tham chiếu tới object hoặc class Java.
-- **Cache của framework:** cache giữ class, method handle, proxy hoặc metadata reflection mà không có cơ chế xóa theo vòng đời loader.
+- **Static registry/cache:** a class in the application loader retains an instance, `Class<?>`, reflection object, or callback from the plugin loader.
+- **Thread context class loader:** a long-lived thread pool holds a context class loader pointing to a stopped plugin's loader.
+- **ThreadLocal:** a value in a shared thread's ThreadLocal holds an object or class from an old loader.
+- **Unstopped threads:** a thread created by the plugin keeps running; its stack or context retains the class loader.
+- **Unregistered listeners/callbacks:** a framework or event bus retains a listener created by the plugin.
+- **MBeans, logging handlers, or shutdown hooks:** global registrations still hold classes/instances from the old loader.
+- **JNI global references:** native code holds references to Java objects or classes.
+- **Framework caches:** caches retain classes, method handles, proxies, or reflection metadata without eviction tied to loader lifecycle.
 
-Một class loader leak thường biểu hiện bằng số class loader hoặc số class tăng dần sau mỗi lần deploy/reload, dù chức năng cũ đã dừng.
+A class loader leak typically manifests as a climbing number of class loaders or classes after each deploy/reload, even though the old functionality has stopped.
 
-## 7. Đóng URLClassLoader không đồng nghĩa class đã unload
+## 7. Closing URLClassLoader Does Not Mean Classes Have Unloaded
 
-`URLClassLoader` triển khai `Closeable`. Gọi `close()` đóng các JAR/file resource mà loader đã mở và ngăn loader mở thêm resource từ các URL đó. Tuy nhiên, `close()` không trực tiếp unload class và không bảo đảm Metaspace được thu hồi ngay.
+`URLClassLoader` implements `Closeable`. Calling `close()` closes JAR/file resources opened by the loader and prevents it from opening more resources from those URLs. However, `close()` does not directly unload classes and does not guarantee immediate Metaspace reclamation.
 
-Ví dụ quản lý vòng đời plugin:
+Plugin lifecycle management example:
 
 ~~~java
 import java.net.URL;
@@ -123,168 +123,168 @@ public class PluginRunner {
             Object plugin = pluginType.getDeclaredConstructor()
                     .newInstance();
 
-            // Gọi API plugin và hoàn tất công việc trước khi rời scope.
+            // Invoke plugin API and complete work before leaving scope.
             pluginType.getMethod("run").invoke(plugin);
         }
     }
 }
 ~~~
 
-Sau khi method kết thúc, local reference trong scope không còn được dùng. Tuy nhiên, loader chỉ đủ điều kiện thu hồi nếu không có tham chiếu nào khác giữ nó, class hoặc instance của nó. Nếu plugin đăng ký thread, listener hoặc object vào registry toàn cục, cần hủy đăng ký và dọn dẹp các tài nguyên đó trước khi kết thúc vòng đời plugin.
+After the method exits, local references in scope are no longer used. However, the loader is only eligible for reclamation if no other references hold it, its classes, or its instances. If the plugin registered threads, listeners, or objects into a global registry, those resources must be unregistered and cleaned up before ending the plugin lifecycle.
 
-Trong ứng dụng thật, nên có lifecycle API rõ ràng như `start()`/`stop()` hoặc `close()` để plugin có thể dừng thread, đóng executor, gỡ listener, deregister MBean và xóa cache.
+In a real application, there should be a clear lifecycle API such as `start()`/`stop()` or `close()` so the plugin can stop threads, close executors, remove listeners, deregister MBeans, and clear caches.
 
-## 8. Không thể dùng System.gc() để bảo đảm unload ngay
+## 8. System.gc() Cannot Guarantee Immediate Unloading
 
-Gọi `System.gc()` chỉ là yêu cầu JVM cân nhắc thực hiện garbage collection. JVM có thể bỏ qua yêu cầu, và việc chạy full GC chỉ để cố unload class có thể gây pause hoặc ảnh hưởng throughput.
+Calling `System.gc()` is only a request for the JVM to consider performing garbage collection. The JVM may ignore the request, and running a full GC solely to try to unload classes can cause pauses or affect throughput.
 
-Class unloading diễn ra trong chu kỳ GC phù hợp khi defining class loader có thể được thu hồi và cơ chế class unloading được bật. Không có API Java chuẩn để yêu cầu unload một class cụ thể ngay lập tức.
+Class unloading occurs during an appropriate GC cycle when the defining class loader can be reclaimed and the class unloading mechanism is enabled. There is no standard Java API to force a specific class to unload immediately.
 
-HotSpot theo dõi ngưỡng cấp phát metadata và có thể khởi chạy GC khi mức sử dụng chạm high-water mark. Sau GC, ngưỡng này được điều chỉnh theo lượng metadata thu hồi được. Vì vậy, việc đóng plugin không làm class unload đồng bộ ngay tại lệnh `close()`; thời điểm thu hồi phụ thuộc vào khả năng reachability và chu kỳ GC.
+HotSpot tracks a metadata allocation threshold and may initiate GC when usage hits the high-water mark. After GC, this threshold is adjusted according to the amount of metadata reclaimed. Thus, closing a plugin does not unload classes synchronously at the `close()` call; reclamation timing depends on reachability and GC cycles.
 
-Với HotSpot hiện đại, class unloading được bật mặc định. Không tắt nó bằng `-XX:-ClassUnloading` trong ứng dụng thông thường, vì điều đó ngăn JVM thu hồi class metadata của các loader đã không còn dùng. Nếu cấu hình collector hoặc VM khác mặc định, hãy kiểm tra tài liệu của collector và giá trị flag đang chạy.
+In modern HotSpot, class unloading is enabled by default. Do not disable it with `-XX:-ClassUnloading` in normal applications, as doing so prevents the JVM from reclaiming class metadata of unused loaders. If a collector or VM configuration differs from the default, check the collector documentation and running flag values.
 
-Đối với ứng dụng plugin, mục tiêu đúng là giải phóng mọi tham chiếu và tài nguyên thuộc plugin. Hãy để GC thực hiện thu hồi theo chu kỳ phù hợp thay vì buộc full GC sau mỗi lần reload.
+For plugin applications, the right goal is to release all references and resources belonging to the plugin. Let GC perform reclamation in its natural cycles rather than forcing a full GC after every reload.
 
-## 9. Theo dõi class unloading bằng unified logging
+## 9. Monitoring Class Unloading with Unified Logging
 
-Có thể bật log class load/unload để xác nhận class thực sự được unload:
+You can enable class load/unload logging to confirm classes are actually unloaded:
 
 ~~~powershell
 java -Xlog:class+unload=info -jar app.jar
 ~~~
 
-Để xem thêm hoạt động Metaspace, cú pháp log phụ thuộc phiên bản JDK:
+To see additional Metaspace activity, logging syntax depends on the JDK version:
 
-| Phiên bản | Log class unload và Metaspace |
+| Version | Class Unload and Metaspace Logging |
 | --- | --- |
 | JDK 16–24 | `-Xlog:class+unload=info,gc+metaspace=info` |
-| JDK 25 trở lên | `-Xlog:class+unload=info,metaspace=info` |
+| JDK 25 and later | `-Xlog:class+unload=info,metaspace=info` |
 
-Từ JDK 25, log Metaspace được tách khỏi nhóm GC logging và dùng tag `metaspace`. Nội dung log vẫn cung cấp thông tin Metaspace nhưng không còn được trình bày như một phần của heap logging. Khi nâng JDK, cần cập nhật cấu hình log và parser tương ứng.
+Starting in JDK 25, Metaspace logging was separated from the GC logging group and uses the `metaspace` tag. The log content still provides Metaspace information but is no longer presented as part of heap logging. When upgrading the JDK, update logging configurations and parsers accordingly.
 
-Có thể ghi log ra file và giới hạn dung lượng:
+You can write logs to a file and limit size:
 
 ~~~powershell
 java "-Xlog:class+unload=info,metaspace=info:file=logs/metaspace.log:time,level,tags:filecount=5,filesize=10M" -jar app.jar
 ~~~
 
-Ví dụ này dùng tag Metaspace của JDK 25 trở lên. Nếu chạy JDK 16–24, thay bằng tag `gc+metaspace` theo bảng trên. Chỉ bật mức log chi tiết khi điều tra hoặc trong môi trường đã đánh giá overhead và dung lượng log.
+This example uses the Metaspace tag for JDK 25 and later. If running JDK 16–24, replace it with the `gc+metaspace` tag per the table above. Only enable verbose logging when investigating or in an environment where overhead and log volume have been evaluated.
 
-## 10. Dùng jcmd để xem Metaspace và class loader
+## 10. Using jcmd to Inspect Metaspace and Class Loaders
 
-`jcmd` là công cụ chẩn đoán hiện hành để gửi lệnh tới JVM đang chạy. Chạy công cụ trên cùng máy và bằng cùng effective user/group đã khởi chạy tiến trình Java.
+`jcmd` is the current diagnostic tool for sending commands to a running JVM. Run the tool on the same machine and under the same effective user/group that started the Java process.
 
-Liệt kê tiến trình Java:
+List Java processes:
 
 ~~~powershell
 jcmd -l
 ~~~
 
-Xem tóm tắt Metaspace:
+View Metaspace summary:
 
 ~~~powershell
 jcmd 12345 VM.metaspace basic=true
 ~~~
 
-Xem mức sử dụng theo class loader:
+View usage by class loader:
 
 ~~~powershell
 jcmd 12345 VM.metaspace show-loaders=true
 ~~~
 
-Muốn xem thêm class được nạp bởi từng loader:
+To also view classes loaded by each loader:
 
 ~~~powershell
 jcmd 12345 VM.metaspace show-loaders=true show-classes=true
 ~~~
 
-Thống kê riêng về class loader:
+Statistics specifically on class loaders:
 
 ~~~powershell
 jcmd 12345 VM.classloader_stats
 ~~~
 
-Thay `12345` bằng PID thực tế. `VM.metaspace` có thể cung cấp tóm tắt, mức sử dụng theo loader, class, chunk và vùng địa chỉ ảo. Chọn mức chi tiết phù hợp vì việc liệt kê nhiều class có thể tạo thêm chi phí chẩn đoán.
+Replace `12345` with the actual PID. `VM.metaspace` can provide summaries, per-loader usage, classes, chunks, and virtual address spaces. Choose an appropriate level of detail because listing many classes can incur extra diagnostic cost.
 
-## 11. Thay đổi chẩn đoán quan trọng từ JDK 25
+## 11. Important Diagnostic Change Starting in JDK 25
 
-Trước JDK 25, một phần thông tin Metaspace thường xuất hiện trong kết quả `jcmd GC.heap_info` cùng thông tin heap. Từ JDK 25, thông tin Metaspace được tách ra vì Metaspace nằm trong native memory, không phải Java heap.
+Prior to JDK 25, part of Metaspace information typically appeared in `jcmd GC.heap_info` output alongside heap information. Starting in JDK 25, Metaspace information was separated because Metaspace resides in native memory, not the Java heap.
 
-Khi cần xem Metaspace trên JDK 25 trở lên, dùng:
+When you need to inspect Metaspace on JDK 25 and later, use:
 
 ~~~powershell
 jcmd 12345 VM.metaspace
 ~~~
 
-Không dựa vào `GC.heap_info` để lấy đầy đủ số liệu Metaspace trên JDK 25+. Dùng `VM.metaspace` để theo dõi vùng nhớ này và dùng `GC.heap_info` cho thông tin heap tương ứng.
+Do not rely on `GC.heap_info` to obtain complete Metaspace metrics on JDK 25+. Use `VM.metaspace` to monitor this memory region and use `GC.heap_info` for corresponding heap information.
 
-Đây là thay đổi trong công cụ quan sát, không phải thay đổi cách class loader được thu hồi. JEP 387 vẫn là nền tảng của cơ chế Elastic Metaspace kể từ JDK 16.
+This is a change in observation tools, not a change in how class loaders are reclaimed. JEP 387 remains the foundation of the Elastic Metaspace mechanism since JDK 16.
 
-## 12. Nhận biết class unloading hoạt động hay đang có leak
+## 12. Recognizing Whether Class Unloading Works or a Leak Exists
 
-Một bài kiểm tra hữu ích cho ứng dụng plugin là lặp lại chu trình:
+A useful test for a plugin application is to repeat the cycle:
 
-1. Nạp plugin bằng class loader riêng.
-2. Chạy chức năng plugin.
-3. Dừng plugin, đóng loader và gỡ mọi đăng ký/tài nguyên.
-4. Đợi các chu kỳ GC tự nhiên trong điều kiện tải ổn định.
-5. Ghi nhận log unload, số class loader, số class và Metaspace.
-6. Lặp lại nhiều lần để so sánh xu hướng.
+1. Load a plugin using a dedicated class loader.
+2. Run plugin functionality.
+3. Stop the plugin, close the loader, and remove all registrations/resources.
+4. Wait for natural GC cycles under stable load conditions.
+5. Record unload logs, class loader count, class count, and Metaspace.
+6. Repeat multiple times to compare trends.
 
-Các dấu hiệu cần phân biệt:
+Signs to distinguish:
 
-| Quan sát | Diễn giải có thể |
+| Observation | Possible Interpretation |
 | --- | --- |
-| Log có class unload, số loader giảm, `used` giảm | Loader đã được thu hồi; metadata tương ứng được giải phóng |
-| `used` giảm nhưng `committed` giữ nguyên | Chunk rảnh được giữ lại để tái sử dụng; chưa đủ để kết luận leak |
-| Số loader tăng sau mỗi lần reload | Có thể còn tham chiếu giữ loader cũ |
-| Số class và `used` tăng đều qua nhiều chu kỳ | Có thể có class loader leak hoặc ứng dụng liên tục sinh class mới |
-| `used` ổn định nhưng `committed` cao | JVM có thể đang giữ capacity để tái sử dụng |
-| Không có class unload dù plugin đã dừng | Kiểm tra reachability, GC cycle và cấu hình class unloading |
+| Logs show class unloads, loader count drops, `used` drops | Loaders were reclaimed; corresponding metadata was freed |
+| `used` drops while `committed` stays unchanged | Free chunks are retained for reuse; insufficient to conclude a leak |
+| Loader count grows after each reload | References may still be retaining old loaders |
+| Class count and `used` climb steadily across many cycles | Possible class loader leak or the application continuously generates new classes |
+| `used` is stable while `committed` is high | The JVM may be keeping capacity for reuse |
+| No class unloads despite the plugin stopping | Check reachability, GC cycles, and class unloading configuration |
 
-Không kết luận từ một ảnh chụp duy nhất. Hãy so sánh sau nhiều chu kỳ tải/xả, cùng mức tải và cùng điều kiện GC.
+Do not conclude from a single snapshot. Compare across multiple load/unload cycles, under the same load and the same GC conditions.
 
-## 13. Phân biệt OOME Metaspace với nhu cầu cấp phát hợp lệ
+## 13. Distinguishing Metaspace OOME from Legitimate Allocation Demand
 
-`OutOfMemoryError: Metaspace` có thể xuất hiện khi metadata cần thiết vượt giới hạn `-XX:MaxMetaspaceSize` hoặc JVM không thể cấp thêm native memory. Lỗi này không tự chứng minh ứng dụng có leak.
+`OutOfMemoryError: Metaspace` can occur when needed metadata exceeds the `-XX:MaxMetaspaceSize` limit or the JVM cannot allocate additional native memory. This error does not by itself prove the application has a leak.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Ứng dụng thật sự có số lượng class lớn, framework tạo proxy/bytecode nhiều.
-- Nhiều class loader được tạo liên tục nhưng không được thu hồi.
-- Class loader cũ bị giữ bởi thread, ThreadLocal, static cache, listener hoặc registry.
-- `MaxMetaspaceSize` được đặt thấp hơn nhu cầu hợp lệ của ứng dụng.
-- Tiến trình hoặc container thiếu native memory dù giới hạn Metaspace chưa chạm tới.
+- The application genuinely has a large number of classes, or frameworks generate many proxies/bytecodes.
+- Many class loaders are created continuously without being reclaimed.
+- Old class loaders are retained by threads, ThreadLocals, static caches, listeners, or registries.
+- `MaxMetaspaceSize` is set lower than the application's legitimate demand.
+- The process or container is out of native memory even though the Metaspace limit has not been reached.
 
-Hãy dùng `jcmd VM.metaspace` và class loader statistics để xác định số metadata đang sống, loader nào chiếm nhiều nhất và xu hướng sau GC. Nếu số class/loader tăng không ngừng, tìm và sửa leak trước khi chỉ tăng giới hạn.
+Use `jcmd VM.metaspace` and class loader statistics to determine live metadata volume, which loader occupies the most, and the trend after GC. If class/loader counts grow endlessly, find and fix the leak before simply raising the limit.
 
-`-XX:MaxMetaspaceSize` vẫn là tùy chọn hiện hành để giới hạn native memory dùng cho class metadata. Nếu ứng dụng có nhu cầu hợp lệ và đã xác minh không có leak, có thể đặt giới hạn phù hợp với ngân sách bộ nhớ của tiến trình/container. Không chọn một con số tùy ý chỉ để che cảnh báo.
+`-XX:MaxMetaspaceSize` remains the current option to limit native memory used for class metadata. If the application has legitimate demand and no leak is confirmed, you can set a limit fitting the process/container memory budget. Do not pick an arbitrary number merely to mask alerts.
 
-Phân biệt với `-XX:MetaspaceSize`: tùy chọn này đặt high-water mark ban đầu để JVM cân nhắc GC do áp lực metadata, không phải dung lượng Metaspace được cấp cố định và cũng không phải giới hạn tối đa. `-XX:MaxMetaspaceSize` mới là giới hạn trên. Hãy giữ mặc định của JVM trừ khi số liệu tải thực tế cho thấy cần điều chỉnh.
+Distinguish this from `-XX:MetaspaceSize`: that option sets the initial high-water mark for the JVM to consider GC due to metadata pressure, not a fixed allocated Metaspace size and not the maximum limit. `-XX:MaxMetaspaceSize` is the upper cap. Keep the JVM default unless real load metrics show tuning is required.
 
-## 14. Không dùng lại tùy chọn MetaspaceReclaimPolicy cũ
+## 14. Do Not Reuse the Legacy MetaspaceReclaimPolicy Option
 
-JDK 16 Release Notes từng giới thiệu `-XX:MetaspaceReclaimPolicy=(balanced|aggressive|none)` để tinh chỉnh cách thu hồi Metaspace. Tuy nhiên, tùy chọn này đã bị obsoleted trong JDK 21 và bị bỏ qua khi chạy; không dùng nó trong cấu hình JVM hiện đại.
+JDK 16 Release Notes introduced `-XX:MetaspaceReclaimPolicy=(balanced|aggressive|none)` to tune Metaspace reclamation behavior. However, this option was obsoleted in JDK 21 and is ignored at runtime; do not use it in modern JVM configurations.
 
-Elastic Metaspace vẫn hoạt động mà không cần bật một reclaim policy riêng. Hãy dựa vào cơ chế mặc định, vòng đời class loader và số liệu quan sát. Nếu gặp vấn đề bộ nhớ, kiểm tra loader reachability, `used`/`committed` và giới hạn native memory thay vì thêm flag đã lỗi thời.
+Elastic Metaspace still works without enabling a separate reclaim policy. Rely on the default mechanism, class loader lifecycles, and observed metrics. If memory issues occur, check loader reachability, `used`/`committed`, and native memory limits instead of adding an obsolete flag.
 
-## 15. Quy trình thực hành chẩn đoán Metaspace
+## 15. Practical Workflow for Diagnosing Metaspace
 
-1. Ghi nhận phiên bản JDK, collector, PID và các JVM flags đang dùng.
-2. Bật `-Xlog:class+unload=info`; thêm tag Metaspace phù hợp phiên bản JDK.
-3. Dùng `jcmd PID VM.metaspace basic=true` để lấy baseline.
-4. Dùng `jcmd PID VM.metaspace show-loaders=true` để tìm loader sử dụng nhiều metadata.
-5. Dùng `jcmd PID VM.classloader_stats` để theo dõi số loader và số class.
-6. Lặp lại chu trình deploy/reload plugin dưới tải ổn định.
-7. Kiểm tra class unload log và xu hướng `used`, `committed` sau các chu kỳ GC.
-8. Nếu loader cũ còn sống, tìm tham chiếu giữ loader và dọn thread, ThreadLocal, listener, registry hoặc cache.
-9. Chỉ điều chỉnh `-XX:MaxMetaspaceSize` sau khi phân biệt nhu cầu hợp lệ với leak.
-10. Trên JDK 25+, lấy số liệu bằng `VM.metaspace` thay vì trông chờ `GC.heap_info` hiển thị Metaspace.
+1. Record the JDK version, collector, PID, and active JVM flags.
+2. Enable `-Xlog:class+unload=info`; add the Metaspace tag appropriate for the JDK version.
+3. Use `jcmd PID VM.metaspace basic=true` to establish a baseline.
+4. Use `jcmd PID VM.metaspace show-loaders=true` to find loaders using large amounts of metadata.
+5. Use `jcmd PID VM.classloader_stats` to monitor loader and class counts.
+6. Repeat plugin deploy/reload cycles under stable load.
+7. Check class unload logs and `used`, `committed` trends after GC cycles.
+8. If old loaders stay alive, find references holding the loaders and clean up threads, ThreadLocals, listeners, registries, or caches.
+9. Only adjust `-XX:MaxMetaspaceSize` after distinguishing legitimate demand from a leak.
+10. On JDK 25+, collect metrics using `VM.metaspace` rather than expecting `GC.heap_info` to display Metaspace.
 
-**Ghi nhớ:** Elastic Metaspace từ JDK 16 giúp JVM tái sử dụng chunk và trả vùng committed không còn cần thiết về hệ điều hành sau class unloading. Class chỉ có thể unload khi defining class loader đủ điều kiện được GC thu hồi; vì vậy, dọn vòng đời plugin và loại bỏ tham chiếu giữ loader là điều kiện cốt lõi. Theo dõi `used`, `committed`, class unload log và thống kê loader; không nhầm `reserved` với RAM đang dùng. Trên JDK 25+, dùng log tag `metaspace` và `jcmd VM.metaspace`. Không dùng `MetaspaceReclaimPolicy` vì tùy chọn này đã bị obsoleted từ JDK 21.
+**Key takeaway:** Elastic Metaspace from JDK 16 helps the JVM reuse chunks and return unneeded committed regions to the operating system after class unloading. Classes can only unload when their defining class loader is eligible for GC reclamation; therefore, cleaning up plugin lifecycles and eliminating references retaining loaders are essential requirements. Track `used`, `committed`, class unload logs, and loader statistics; do not confuse `reserved` with RAM in use. On JDK 25+, use the `metaspace` log tag and `jcmd VM.metaspace`. Do not use `MetaspaceReclaimPolicy` because this option was obsoleted in JDK 21.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [JEP 387: Elastic Metaspace](https://openjdk.org/jeps/387)
 - [Consolidated JDK 16 Release Notes — JEP 387](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)

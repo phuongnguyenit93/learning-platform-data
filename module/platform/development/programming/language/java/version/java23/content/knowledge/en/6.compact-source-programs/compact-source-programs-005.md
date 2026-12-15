@@ -1,12 +1,12 @@
-# Instance `main` có hoặc không có tham số `String[]`: viết chương trình Java gọn đúng cách
+# Instance `main` With or Without `String[]` Parameter: Writing Compact Java Programs Properly
 
-> **Chương:** Chương trình gọn  
-> **Module:** `JAVA_VERSION_JAVA23` — khảo sát các cải tiến được giới thiệu quanh Java 23 còn giá trị đối với Java hiện đại, nhất là Javadoc Markdown, công cụ, thư viện và xu hướng phát triển ngôn ngữ; luôn phân biệt cơ chế đã chuẩn hóa với preview/incubator.  
-> **Trạng thái đối chiếu:** 29/11/2026. **Java 23/JEP 477** cung cấp *Implicitly Declared Classes and Instance Main Methods* ở **Third Preview**. Kể từ **Java 25/JEP 512**, tính năng đã được **chuẩn hóa** dưới tên *Compact Source Files and Instance Main Methods* và tiếp tục có trong **JDK 27**. Các ví dụ áp dụng trong bài nhắm **JDK 25+**, **không** dùng `--enable-preview`. Cú pháp/IO từ JDK 23 chỉ được nói đến để tránh nhầm khi nâng cấp, không phải cách được khuyến nghị triển khai mới.
+> **Chapter:** Compact Source Programs  
+> **Module:** `JAVA_VERSION_JAVA23` — examines improvements introduced around Java 23 that remain valuable for modern Java, especially Javadoc Markdown, tooling, libraries, and language evolution trends; always distinguishes standardized mechanisms from preview/incubator features.  
+> **Reference Status:** 29/11/2026. **Java 23/JEP 477** provided *Implicitly Declared Classes and Instance Main Methods* in **Third Preview**. Starting in **Java 25/JEP 512**, the feature was **standardized** under the name *Compact Source Files and Instance Main Methods* and continues in **JDK 27**. The applied examples in this lesson target **JDK 25+**, **without** `--enable-preview`. Syntax/IO from JDK 23 are mentioned solely to avoid confusion during upgrades, not as the recommended approach for new deployments.
 
-## 1. Vì sao Java không còn bắt đầu bằng `public static void main(String[] args)`?
+## 1. Why Does Java No Longer Start With `public static void main(String[] args)`?
 
-Mẫu quen thuộc đã có từ lâu:
+The familiar pattern has existed for a long time:
 
 ```java
 public class HelloTraditional {
@@ -16,9 +16,9 @@ public class HelloTraditional {
 }
 ```
 
-Mẫu này **vẫn đúng và vẫn được hỗ trợ** trên JDK hiện hành. Tuy nhiên, nó buộc người mới phải học ngay nhiều khái niệm chưa cần thiết cho một ví dụ nhỏ: `public`, `class`, `static`, kiểu mảng `String[]` và cú pháp tham số phương thức.
+This pattern is **still valid and still supported** on current JDKs. However, it forces beginners to immediately learn many concepts unnecessary for a small example: `public`, `class`, `static`, the `String[]` array type, and method parameter syntax.
 
-Từ **JDK 25**, một *compact source file* có thể chỉ gồm:
+Starting in **JDK 25**, a *compact source file* can consist solely of:
 
 ```java
 void main() {
@@ -26,19 +26,19 @@ void main() {
 }
 ```
 
-Lưu nội dung này thành `HelloCompact.java` rồi dùng JDK 25, 26 hoặc 27:
+Save this content as `HelloCompact.java` and run with JDK 25, 26, or 27:
 
 ```bash
 java HelloCompact.java
 ```
 
-Kết quả **dự kiến**:
+**Expected** output:
 
 ```text
 Xin chào Java!
 ```
 
-Khi cần lấy đối số truyền qua command line, chỉ việc khai báo phiên bản khác:
+When needing to retrieve arguments passed on the command line, simply declare the other variant:
 
 ```java
 void main(String[] args) {
@@ -46,63 +46,63 @@ void main(String[] args) {
 }
 ```
 
-**Hai mẫu đều là instance main hợp lệ**, vì không có modifier `static`. Khác biệt cốt lõi của bài là **có hay không có tham số `String[]`**, ảnh hưởng tới cách chương trình nhận đối số và quy tắc lựa chọn entry point của Java launcher.
+**Both patterns are valid instance `main` methods**, as neither has the `static` modifier. The core distinction in this lesson is **with or without the `String[]` parameter**, which affects how the program receives arguments and the Java launcher's entry-point selection rules.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài học, người đọc phải:
+After this lesson, the reader should be able to:
 
-1. Viết được **`void main()`**, **`void main(String[] args)`** và biến thể `String... args` trên **JDK 25+**.
-2. Hiểu **instance method** khác **static method** ở chỗ launcher phải tạo đối tượng khi gọi instance `main`.
-3. Biết **đối số CLI** được truyền vào `String[]` và khi chạy `main()` thì chúng **không được truyền** vào phương thức.
-4. Giải thích đúng **quy tắc ưu tiên**: `main(String[])` được chọn trước `main()`, **không ưu tiên static theo thứ tự riêng**.
-5. Phân biệt *compact source file* (không khai báo class tường minh) với *ordinary/named class* cũng có thể chứa instance `main`.
-6. Nêu các yêu cầu còn áp dụng: kiểu trả về `void`, tham số hợp lệ, quyền truy cập **không `private`**, constructor không tham số khi cần khởi tạo một named class.
-7. Dùng đúng lệnh `java File.java`, `javac --release 25 File.java` và `java ClassName`; biết khác nhau giữa **JVM options** và **program arguments**.
-8. Chuyển ví dụ preview JDK 23 sang API/cú pháp ổn định hiện tại, không còn phụ thuộc preview flags hoặc import IO cũ.
+1. Write **`void main()`**, **`void main(String[] args)`**, and the `String... args` variant on **JDK 25+**.
+2. Understand how an **instance method** differs from a **static method** in that the launcher must instantiate an object when calling instance `main`.
+3. Know that **CLI arguments** are passed into `String[]` and when running `main()` they are **not passed** into the method.
+4. Correctly explain the **priority rule**: `main(String[])` is chosen before `main()`, **without giving `static` separate precedence**.
+5. Distinguish a *compact source file* (no explicit class declaration) from an *ordinary/named class*, which can also contain an instance `main`.
+6. State the remaining requirements: `void` return type, valid parameters, **non-`private`** access, and a no-argument constructor when a named class needs instantiation.
+7. Correctly use `java File.java`, `javac --release 25 File.java`, and `java ClassName`; know the difference between **JVM options** and **program arguments**.
+8. Migrate JDK 23 preview examples to current stable APIs/syntax, no longer relying on preview flags or legacy IO imports.
 
-## 2. Timeline: Java 23 là bản preview, Java 25 mới là mốc chuẩn
+## 2. Timeline: Java 23 Was Preview, Java 25 Is the Standard Milestone
 
-| JDK | JEP | Trạng thái khi phát hành | Ý nghĩa đối với bài học |
+| JDK | JEP | Status at Release | Meaning for This Lesson |
 |---|---|---|---|
-| **21** | [JEP 445](https://openjdk.org/jeps/445) | First Preview | Bắt đầu khảo sát unnamed classes và instance `main`. |
-| **22** | [JEP 463](https://openjdk.org/jeps/463) | Second Preview | Tiếp tục thử nghiệm launch protocol và source program gọn. |
-| **23** | [JEP 477](https://openjdk.org/jeps/477) | **Third Preview** | Mốc lịch sử của module Java 23; còn yêu cầu preview flags ở thời điểm đó. |
-| **24** | [JEP 495](https://openjdk.org/jeps/495) | Fourth Preview | Vẫn chưa là ngôn ngữ Java SE chính thức. |
-| **25** | [JEP 512](https://openjdk.org/jeps/512) | **Final / Permanent** | *Compact Source Files and Instance Main Methods* thành cơ chế chuẩn. |
-| **26–27** | Tiếp tục tính năng đã final | **Standard** | Có thể chạy các ví dụ bài này mà không cần `--enable-preview`. |
+| **21** | [JEP 445](https://openjdk.org/jeps/445) | First Preview | Began exploring unnamed classes and instance `main`. |
+| **22** | [JEP 463](https://openjdk.org/jeps/463) | Second Preview | Continued prototyping launch protocol and compact source programs. |
+| **23** | [JEP 477](https://openjdk.org/jeps/477) | **Third Preview** | Historical milestone of the Java 23 module; still required preview flags at that time. |
+| **24** | [JEP 495](https://openjdk.org/jeps/495) | Fourth Preview | Still not an official Java SE language feature. |
+| **25** | [JEP 512](https://openjdk.org/jeps/512) | **Final / Permanent** | *Compact Source Files and Instance Main Methods* became a standard mechanism. |
+| **26–27** | Continues finalized feature | **Standard** | Examples in this lesson can run without `--enable-preview`. |
 
-**Vì sao không dùng nguyên bài hướng dẫn JDK 23?**
+**Why not use the JDK 23 guide verbatim?**
 
-- Cơ chế năm 2024 được phân loại **preview**, có thể thay đổi giữa các vòng và chỉ chạy với cặp **compiler/runtime đúng phiên bản preview**.
-- Từ JDK 25, tên chính thức là **compact source files**; một số chi tiết I/O thay đổi. Trong JDK 23 preview, các static methods của `java.io.IO` từng được tự import trong chương trình gọn. Trong bản final, **`java.lang.IO`** là class chuẩn và cần gọi **`IO.println(...)`** (hoặc import static tường minh), không mặc định gọi trần `println(...)`.
-- Không cần `--enable-preview` khi dùng riêng tính năng này ở JDK 25–27. Thêm cờ để “cho chắc” là không cần thiết và làm khó đánh giá chính sách build.
-- Một class file phụ thuộc preview Java 23 **không trở thành portable** chỉ bằng cách chạy nó trên JVM mới; hãy **port source và biên dịch lại** theo JDK mục tiêu.
+- The 2024 mechanism was classified as **preview**, subject to change across rounds and runnable only with the matching **preview compiler/runtime version**.
+- Starting in JDK 25, the official name is **compact source files**, and certain I/O details changed. In the JDK 23 preview, static methods of `java.io.IO` were auto-imported in compact programs. In the final version, **`java.lang.IO`** is the standard class and requires calling **`IO.println(...)`** (or explicit static import), rather than unqualified `println(...)` by default.
+- `--enable-preview` is unnecessary when using only this feature on JDK 25–27. Adding the flag “just to be safe” is unnecessary and complicates build policy evaluation.
+- A class file depending on Java 23 preview **does not become portable** merely by running on a newer JVM; **port the source and recompile** for the target JDK.
 
-### 2.1. Chọn công cụ phát triển
+### 2.1. Choosing Development Tools
 
 ```bash
 java --version
 javac --version
 ```
 
-**Yêu cầu cho các ví dụ dưới đây:** JDK **25 trở lên**, tốt nhất một vendor/build còn được hỗ trợ trong vòng đời sản phẩm. **JDK 25 là LTS**, nên thường phù hợp cho dự án cần chu kỳ bảo trì dài hơn; JDK 27 là feature release mới ở thời điểm bài viết. Luôn kiểm chính sách support của nhà cung cấp, không suy ra mọi feature release đều có cùng thời gian cập nhật bảo mật.
+**Requirement for the examples below:** JDK **25 or later**, ideally a vendor/build supported throughout the product lifecycle. **JDK 25 is LTS**, so it usually fits projects needing longer maintenance cycles; JDK 27 is a recent feature release at the time of writing. Always check the vendor's support policy, rather than assuming every feature release has the same security update duration.
 
-## 3. Compact source file thực sự là gì?
+## 3. What Is a Compact Source File Really?
 
-Một **compact source file** chứa declarations không nằm trong khai báo `class` tường minh. Compiler coi chúng là các thành viên của một **implicitly declared class**. Điều này **không có nghĩa Java trở thành một ngôn ngữ scripting khác**: phương thức vẫn ở trong class theo mô hình Java, vẫn được biên dịch thành bytecode/JVM class.
+A **compact source file** contains declarations outside an explicit `class` declaration. The compiler treats them as members of an **implicitly declared class**. This **does not mean Java has become a different scripting language**: methods still live inside a class under Java's model and still compile into bytecode/JVM classes.
 
-Theo [Oracle JDK 27 Language Guide](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html), implicitly declared class:
+Per the [Oracle JDK 27 Language Guide](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html), an implicitly declared class:
 
-- Là **top-level final class** trong **unnamed package** thuộc **unnamed module**.
-- Kế thừa `java.lang.Object`, không tự khai báo `extends` hay `implements`.
-- Có **default constructor không tham số**, không được định nghĩa các constructor khác.
-- Chứa các fields, methods và các nested member types xuất hiện trong compact source file.
-- **Phải có một launchable `main`**; thiếu sẽ bị compiler từ chối.
-- **Không thể được gọi theo tên** của nó từ Java source; không thể `new ImplicitClass()` để sử dụng như public API.
-- Có thể dùng `this` trong instance methods và truy cập instance fields/methods bình thường.
+- Is a **top-level final class** in the **unnamed package** belonging to the **unnamed module**.
+- Extends `java.lang.Object`; cannot explicitly declare `extends` or `implements`.
+- Has a **default no-argument constructor**; other constructors cannot be defined.
+- Contains the fields, methods, and nested member types appearing in the compact source file.
+- **Must have a launchable `main`**; omitting it is rejected by the compiler.
+- **Cannot be referenced by its name** from Java source; you cannot `new ImplicitClass()` to use it as a public API.
+- Can use `this` in instance methods and access instance fields/methods normally.
 
-Ví dụ file `Greeting.java`:
+Example `Greeting.java`:
 
 ```java
 String greeting = "Xin chào";       // instance field
@@ -116,36 +116,36 @@ void main() {                       // instance main
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java Greeting.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Minh!
 ```
 
-**Điểm cần nhớ:** `greeting` và `format` không phải static vì khai báo trong compact source. `main` là instance method nên có thể gọi trực tiếp `format(...)` hoặc dùng `this.format(...)`. JVM/launcher chịu trách nhiệm khởi tạo instance ngầm.
+**Key point:** `greeting` and `format` do not need `static` because they are declared in compact source. `main` is an instance method, so it can directly invoke `format(...)` or `this.format(...)`. The JVM/launcher is responsible for instantiating the implicit instance.
 
-### 3.1. Bảng so sánh compact và ordinary class
+### 3.1. Comparison Table: Compact vs. Ordinary Class
 
-| Tiêu chí | Compact source file | Ordinary/named class |
+| Criterion | Compact Source File | Ordinary / Named Class |
 |---|---|---|
-| Khai báo `class` tường minh | **Không cần**. | **Có**. |
-| Tên class trong source | Không tham chiếu được bằng tên do compiler chọn. | Tên định danh tường minh, dùng cho imports/creation/API. |
-| `void main()` | **Hợp lệ, final từ JDK 25**. | **Cũng hợp lệ** trên JDK 25+. |
-| `void main(String[] args)` | Hợp lệ và đọc được CLI arguments. | Hợp lệ và đọc được CLI arguments. |
-| Constructor | Default no-args; không khai báo mới. | Có thể định nghĩa constructors; instance main cần tạo được object. |
-| Field/helper method | Là các member của implicit class. | Là các member của named class. |
-| Package/module | Implicit class ở unnamed package/module. | Có thể là named package/module phù hợp. |
-| Lựa chọn dùng | Học nhập môn, CLI ngắn, demo, scripts Java nhỏ. | Library/public API, framework, service nhiều packages/modules. |
+| Explicit `class` declaration | **Not needed**. | **Required**. |
+| Class name in source | Compiler-chosen name cannot be referenced. | Explicit identifier name, usable for imports/creation/APIs. |
+| `void main()` | **Valid, final starting in JDK 25**. | **Also valid** on JDK 25+. |
+| `void main(String[] args)` | Valid and reads CLI arguments. | Valid and reads CLI arguments. |
+| Constructor | Default no-args; cannot declare new ones. | Can define constructors; instance main needs object instantiation. |
+| Fields / helper methods | Members of the implicit class. | Members of the named class. |
+| Package / module | Implicit class in unnamed package/module. | Can reside in an appropriate named package/module. |
+| When to use | Introductory learning, short CLIs, demos, small Java scripts. | Libraries/public APIs, frameworks, multi-package/module services. |
 
-**Quan trọng:** Tính năng **instance main không giới hạn trong compact source file**. Một class đặt tên có `void main()` là một chương trình hợp lệ từ Java 25+.
+**Important:** **Instance main is not restricted to compact source files**. A named class with `void main()` is a valid program from Java 25+.
 
-## 4. Trường hợp A — `void main()` không nhận tham số
+## 4. Case A — Parameterless `void main()`
 
 File `HelloNoArgs.java`:
 
@@ -155,37 +155,37 @@ void main() {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 java HelloNoArgs.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello từ instance main()!
 ```
 
-Không có `public`, `static` hoặc `String[] args`. Trên JDK 25+, method này **launchable** vì có tên `main`, trả về `void`, không có tham số và có quyền truy cập package-private (do không ghi modifier). Launcher tạo instance của implicit class rồi gọi phương thức.
+No `public`, `static`, or `String[] args`. On JDK 25+, this method is **launchable** because its name is `main`, it returns `void`, has no parameters, and has package-private access (since no modifier is written). The launcher instantiates the implicit class and calls the method.
 
-### 4.1. Nếu người dùng vẫn truyền đối số thì sao?
+### 4.1. What If the User Passes Arguments Anyway?
 
 ```bash
 java HelloNoArgs.java alpha "beta gamma"
 ```
 
-Program vẫn chỉ in:
+The program still prints only:
 
 ```text
 Hello từ instance main()!
 ```
 
-**Lý do:** `java` launcher vẫn nhận các token sau source-file làm **program arguments**, nhưng phương thức được chọn là `main()` **không có tham số để nhận mảng này**. Không có biến `args` nào được tạo trong phạm vi method. Các đối số **không tự thành biến toàn cục**, không được tự đưa vào I/O và không tạo lỗi chỉ vì số lượng > 0.
+**Reason:** the `java` launcher still collects the tokens after the source-file as **program arguments**, but the selected method `main()` **has no parameter to receive that array**. No `args` variable is created inside the method scope. The arguments **do not become global variables**, are not automatically fed into I/O, and do not cause an error simply because count > 0.
 
-Điều đó **không** biến `void main()` thành một công cụ CLI có khả năng đọc arguments mà không cần mã khác: nếu yêu cầu parse command line, hãy viết **`void main(String[] args)`**.
+That **does not** turn `void main()` into a CLI tool capable of reading arguments without other code: if command-line parsing is required, write **`void main(String[] args)`**.
 
-### 4.2. Instance state khi gọi `main()`
+### 4.2. Instance State When Calling `main()`
 
 File `CounterNoArgs.java`:
 
@@ -203,27 +203,27 @@ void main() {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java CounterNoArgs.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 counter=2
 ```
 
-Đây là **instance state** của một đối tượng được launcher tạo. Không cần đổi mọi field/helper method thành `static` chỉ để gọi từ `main`. Tuy nhiên, **đừng nhầm một instance tạo lúc startup với application-scoped singleton**: mỗi lần khởi động JVM mới có một vòng đời khác; việc khởi chạy nhiều lần không bảo toàn trạng thái giữa các process.
+This is **instance state** of an object created by the launcher. There is no need to change every field/helper method to `static` just to call it from `main`. However, **do not confuse a startup-created instance with an application-scoped singleton**: each new JVM launch has a separate lifecycle; multiple runs do not preserve state across processes.
 
-### 4.3. Khi nào nên chọn `main()`?
+### 4.3. When Should `main()` Be Chosen?
 
-Chọn khi chương trình **không cần** nhận tham số bên ngoài, chẳng hạn một bài học in dữ liệu, test một API, hoặc CLI chạy một tác vụ cố định. Đây là cách viết **chủ động bỏ tham số**, không phải một phiên bản “kém chính thức” hơn `main(String[])`.
+Choose it when the program **does not need** external arguments, such as a data-printing lesson, testing an API, or a CLI running a fixed task. This is an **intentional omission of parameters**, not a “less official” version of `main(String[])`.
 
-Khi cần cấu hình, có thể đọc config/environment như một ứng dụng bình thường, nhưng **đừng giấu yêu cầu arguments trong các biến môi trường không được tài liệu hóa**. Nếu CLI phải hỗ trợ `--help`, `--input`, filenames hoặc batch sizes, dùng `main(String[])` rõ ràng sẽ tốt hơn.
+When configuration is needed, config/environment can be read like a normal application, but **do not hide argument requirements in undocumented environment variables**. If the CLI must support `--help`, `--input`, filenames, or batch sizes, explicit `main(String[])` is much better.
 
-## 5. Trường hợp B — `void main(String[] args)` nhận đối số
+## 5. Case B — `void main(String[] args)` Receiving Arguments
 
 File `HelloArgs.java`:
 
@@ -236,13 +236,13 @@ void main(String[] args) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java HelloArgs.java alpha "beta gamma" 42
 ```
 
-Kết quả:
+Output:
 
 ```text
 Số đối số = 3
@@ -251,29 +251,29 @@ args[1] = beta gamma
 args[2] = 42
 ```
 
-**Vì sao `"beta gamma"` là một phần tử?** Shell nhóm các ký tự trong cặp nháy thành **một argument**; launcher nhận danh sách từ OS rồi đưa thành `String[]`, không tách lại theo dấu cách. Trên PowerShell cũng nên đặt phần có dấu cách trong dấu nháy:
+**Why is `"beta gamma"` one element?** The shell groups characters inside quotes into **one argument**; the launcher receives the list from the OS and puts it into `String[]`, without re-splitting on spaces. On PowerShell, parts with spaces should likewise be quoted:
 
 ```powershell
 java HelloArgs.java alpha "beta gamma" 42
 ```
 
-**Dữ liệu CLI luôn là chuỗi**. Giá trị `42` đến Java ở dạng `String "42"`, không tự chuyển thành `int`; nếu muốn số học phải parse và validate.
+**CLI data is always strings**. The value `42` arrives in Java as `String "42"`, not automatically converted to `int`; if arithmetic is wanted, parse and validate it.
 
-### 5.1. Mảng `args` không có phần tử khi không nhập gì
+### 5.1. Empty `args` Array When Nothing Is Passed
 
 ```bash
 java HelloArgs.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Số đối số = 0
 ```
 
-**Đừng viết `args[0]` ngay khi chưa kiểm `args.length`.** Khi mảng rỗng, truy cập phần tử 0 ném `ArrayIndexOutOfBoundsException`. Không cần kiểm `args == null` trong luồng launcher chuẩn, vì launcher truyền **mảng hợp lệ** cho signature `String[]`; nhưng helper method do code khác gọi trực tiếp có thể nhận `null`, khi đó hãy đặt contract riêng.
+**Do not write `args[0]` without first checking `args.length`.** When the array is empty, accessing index 0 throws `ArrayIndexOutOfBoundsException`. Checking `args == null` is unnecessary in the standard launcher flow, as the launcher passes a **valid array** for the `String[]` signature; however, a helper method called directly by other code might receive `null`, in which case set an explicit contract.
 
-### 5.2. CLI có kiểm tra tham số: ví dụ cộng hai số
+### 5.2. Validated CLI: Adding Two Numbers Example
 
 File `AddNumbers.java`:
 
@@ -299,26 +299,26 @@ void main(String[] args) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java AddNumbers.java 12 -4
 # Tổng = 8
 
 java AddNumbers.java 12
-# In thông báo Usage và trả exit code 2.
+# Prints Usage message and returns exit code 2.
 
 java AddNumbers.java ten 5
-# In lỗi số nguyên và trả exit code 2.
+# Prints integer error and returns exit code 2.
 ```
 
-**Tính đúng:** `Long.parseLong` bắt đầu từ chuỗi, không chấp nhận `ten`; `Math.addExact` phát hiện overflow thay vì âm thầm wrap-around. Với một CLI thật, cân nhắc trả mã lỗi nhất quán, ghi ra stderr, có `--help`, giới hạn kích thước đầu vào và tránh in dữ liệu nhạy cảm từ args lên logs.
+**Correctness:** `Long.parseLong` parses from string, rejecting `ten`; `Math.addExact` detects overflow instead of silently wrapping around. For a real CLI, consider returning consistent exit codes, writing to stderr, providing `--help`, bounding input size, and avoiding logging sensitive data from args.
 
-**Giới hạn của `System.exit`:** nó kết thúc **toàn bộ JVM**, nên không nên dùng trong một method được gọi như thư viện hoặc unit test cần giữ process. Ở ứng dụng nhỏ độc lập, có thể dùng; trong sản phẩm lớn, thường tách business logic ra helper có thể test và đặt việc quyết định exit code ở lớp launcher.
+**Limitation of `System.exit`:** it terminates the **entire JVM**, so it should not be used in a method called like a library or in a unit test needing to keep the process alive. In a standalone small app it is usable; in large products, separate business logic into testable helpers and keep exit-code decisions in the launcher layer.
 
-## 6. Một cách viết tham số tương đương: `String... args`
+## 6. Equivalent Parameter Form: `String... args`
 
-Java cho phép khai báo **varargs** thay cho tham số mảng:
+Java allows declaring **varargs** instead of an array parameter:
 
 File `VarargsMain.java`:
 
@@ -328,68 +328,68 @@ void main(String... args) {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 java VarargsMain.java red blue green
 ```
 
-Kết quả:
+Output:
 
 ```text
 Các tham số: [red, blue, green]
 ```
 
-Trong ngữ cảnh **launcher**, `void main(String... args)` có cùng mô hình nhận đối số với `void main(String[] args)`; ở mức khai báo phương thức Java, varargs được biểu diễn thành tham số **mảng `String[]`**.
+In the **launcher** context, `void main(String... args)` has the exact same argument-receiving model as `void main(String[] args)`; at the Java method declaration level, varargs is represented as a **`String[]` array** parameter.
 
-**Không thể khai báo cả hai signature trong cùng một class:**
+**Cannot declare both signatures in the same class:**
 
 ```java
-// Ví dụ SAI, chỉ để nhận diện lỗi "method main(String[]) is already defined".
+// INVALID example, only to recognize the "method main(String[]) is already defined" error.
 void main(String[] args) { }
 void main(String... args) { }
 ```
 
-Hai method trên có **cùng signature** sau khi varargs được biểu diễn thành array, nên compiler từ chối **trùng khai báo**. Nó **không** phải hai overload có thứ tự ưu tiên khác nhau.
+The two methods have the **same signature** once varargs is desugared to an array, so the compiler rejects the **duplicate declaration**. They are **not** two overloads with different precedence.
 
-### 6.1. Ký hiệu tên tham số không quan trọng
+### 6.1. Parameter Variable Name Does Not Matter
 
-`void main(String[] items)`, `void main(String[] args)`, `void main(String... values)` đều hợp lệ. `args` là **tên tham số do lập trình viên đặt**, không phải từ khóa. Kiểu phải là **mảng `java.lang.String`** (hoặc varargs tương đương), không phải một `String` đơn.
+`void main(String[] items)`, `void main(String[] args)`, and `void main(String... values)` are all valid. `args` is a **programmer-chosen parameter name**, not a keyword. The type must be an **array of `java.lang.String`** (or equivalent varargs), not a single `String`.
 
-## 7. Quy tắc chọn `main`: ưu tiên tham số, không ưu tiên `static`
+## 7. `main` Selection Rule: Prioritize Parameter, Not `static`
 
-Đây là quy tắc **quan trọng nhất khi có nhiều `main`**. Theo **Java Language Specification 27 §12.1.4**, launcher tìm một *candidate main method* trả về `void`, có quyền truy cập `public`, `protected` hoặc package-private, và có một trong hai dạng:
+This is the **most important rule when multiple `main`s exist**. Per **Java Language Specification 27 §12.1.4**, the launcher looks for a *candidate main method* returning `void`, with `public`, `protected`, or package-private access, and having one of two forms:
 
-- **Một tham số** kiểu `String[]` hoặc `String...`.
-- **Không có tham số**.
+- **One parameter** of type `String[]` or `String...`.
+- **No parameters**.
 
-Trong cả hai trường hợp, method có thể là **static hoặc instance**. Khi tồn tại nhiều candidate, launcher áp dụng thứ tự:
+In both cases, the method can be **static or instance**. When multiple candidates exist, the launcher applies this order:
 
-1. Chọn **`main(String[])`** nếu có.
-2. Chỉ nếu không có dạng trên, mới chọn **`main()`**.
-3. **Sau** khi chọn, nếu là `static` thì gọi trực tiếp; nếu là **instance** thì tạo đối tượng của class ban đầu rồi gọi method.
+1. Select **`main(String[])`** if present.
+2. Only if no such form exists, select **`main()`**.
+3. **After** selection, if `static`, invoke directly; if **instance**, instantiate an object of the initial class and invoke the method.
 
-**Không có quy tắc “static thắng instance” trước việc so tham số.** Vì vậy `void main(String[] args)` có thể **thắng** `static void main()`.
+**There is no “static beats instance” rule prior to parameter matching.** Therefore, `void main(String[] args)` can **beat** `static void main()`.
 
-### 7.1. Sơ đồ ra quyết định
+### 7.1. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Launcher nhận initial class / compact source"] --> B{"Có candidate void main(String[] / String...)?"}
-    B -->|"Có"| C["Chọn main(String[])"]
-    B -->|"Không"| D{"Có candidate void main()?"}
-    D -->|"Có"| E["Chọn main()"]
-    D -->|"Không"| F["Lỗi: không có launchable main"]
-    C --> G{"Method đã chọn là static?"}
+    A["Launcher receives initial class / compact source"] --> B{"Has candidate void main(String[] / String...)?"}
+    B -->|"Yes"| C["Select main(String[])"]
+    B -->|"No"| D{"Has candidate void main()?"}
+    D -->|"Yes"| E["Select main()"]
+    D -->|"No"| F["Error: no launchable main"]
+    C --> G{"Is selected method static?"}
     E --> G
-    G -->|"Có"| H["Gọi static main"]
-    G -->|"Không"| I["Tạo instance bằng no-arg constructor"]
-    I --> J["Gọi instance main"]
+    G -->|"Yes"| H["Invoke static main"]
+    G -->|"No"| I["Create instance via no-arg constructor"]
+    I --> J["Invoke instance main"]
 ```
 
-**Lưu ý:** sơ đồ giản lược đi các chi tiết về inherited candidates, class initialization và lỗi khởi tạo class; các quy tắc lựa chọn cốt lõi ở trên vẫn đúng trên JDK 25–27. Chọn signature không phụ thuộc số lượng đối số thực tế được truyền.
+**Note:** the diagram simplifies inherited candidates, class initialization, and class-loading errors; the core selection rules above remain accurate on JDK 25–27. Signature selection does not depend on the actual number of arguments passed.
 
-### 7.2. Hai instance methods cùng tên: `String[]` thắng
+### 7.2. Two Instance Methods With the Same Name: `String[]` Wins
 
 File `ChooseInstance.java`:
 
@@ -403,23 +403,23 @@ void main(String[] args) {
 }
 ```
 
-Chạy cả hai trường hợp:
+Run both cases:
 
 ```bash
 java ChooseInstance.java
 java ChooseInstance.java one two
 ```
 
-Kết quả lần lượt:
+Respective outputs:
 
 ```text
 main(String[]) được chọn; count=0
 main(String[]) được chọn; count=2
 ```
 
-**Không có đối số vẫn chọn `main(String[])`** vì việc chọn method dựa trên **candidate signatures**, **không dựa trên `args.length`**.
+**Even with zero arguments, `main(String[])` is chosen** because method selection is based on **candidate signatures**, **not on `args.length`**.
 
-### 7.3. `static main()` và instance `main(String[])`: instance thắng
+### 7.3. `static main()` vs. Instance `main(String[])`: Instance Wins
 
 File `ChooseMixed.java`:
 
@@ -437,15 +437,15 @@ void main(String[] args) {
 java ChooseMixed.java x y
 ```
 
-Kết quả:
+Output:
 
 ```text
 instance main(String[]) được chọn
 ```
 
-Đây là phản ví dụ cho cách nhớ sai **“JVM luôn ưu tiên static main”**. Quy tắc mới ở JDK 25 chọn **theo tham số trước**.
+This is a counterexample to the misconception **“the JVM always prioritizes static main”**. The new JDK 25 rule selects **by parameters first**.
 
-### 7.4. `static main(String[])` và instance `main()`: chọn static do có tham số
+### 7.4. `static main(String[])` vs. Instance `main()`: Static Chosen Due to Parameter
 
 File `ChooseStatic.java`:
 
@@ -463,35 +463,35 @@ void main() {
 java ChooseStatic.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 static main(String[]) được chọn
 ```
 
-Tình huống này **không chứng minh static có độ ưu tiên cao hơn**, chỉ chứng minh **mẫu có `String[]` ưu tiên**. Cả hai code `ChooseMixed.java` và `ChooseStatic.java` cần được hiểu cùng nhau.
+This scenario **does not prove static has higher priority**; it only proves the **`String[]` pattern takes precedence**. Both `ChooseMixed.java` and `ChooseStatic.java` must be understood together.
 
-### 7.5. Bảng tổng hợp những cặp hợp lệ
+### 7.5. Summary Table of Valid Pairs
 
-| Một class có những methods nào? | Candidate được launcher chọn | Vì sao? |
+| What Methods Does a Class Have? | Candidate Selected by Launcher | Why? |
 |---|---|---|
-| `void main()` | Instance `main()` | Chỉ có dạng không tham số. |
-| `void main(String[])` | Instance `main(String[])` | Chỉ có dạng có mảng. |
-| `static void main()` | Static `main()` | Chỉ có dạng không tham số. |
-| `static void main(String[])` | Static `main(String[])` | Chỉ có dạng có mảng. |
-| `void main()` + `void main(String[])` | Instance `main(String[])` | Ưu tiên mảng. |
-| `static void main()` + `void main(String[])` | Instance `main(String[])` | Mảng thắng mặc dù method kia là static. |
-| `static void main(String[])` + `void main()` | Static `main(String[])` | Ưu tiên mảng. |
-| `static void main(String[])` + `static void main()` | Static `main(String[])` | Ưu tiên mảng. |
-| `void main(String[])` + `void main(String...)` | **Lỗi compile** | Trùng signature. |
+| `void main()` | Instance `main()` | Only parameterless form exists. |
+| `void main(String[])` | Instance `main(String[])` | Only array form exists. |
+| `static void main()` | Static `main()` | Only parameterless form exists. |
+| `static void main(String[])` | Static `main(String[])` | Only array form exists. |
+| `void main()` + `void main(String[])` | Instance `main(String[])` | Array prioritized. |
+| `static void main()` + `void main(String[])` | Instance `main(String[])` | Array wins even though the other method is static. |
+| `static void main(String[])` + `void main()` | Static `main(String[])` | Array prioritized. |
+| `static void main(String[])` + `static void main()` | Static `main(String[])` | Array prioritized. |
+| `void main(String[])` + `void main(String...)` | **Compile error** | Duplicate signature. |
 
-**Không nên khai báo nhiều `main` trong chương trình mới nếu không có nhu cầu minh họa.** Việc overload có thể hợp lệ nhưng dễ khiến người đọc hiểu nhầm method nào sẽ chạy; trong production hãy giữ **một entry point rõ ràng**.
+**Do not declare multiple `main` methods in new programs unless demonstrating this rule.** Overloading may be valid, yet easily confuses readers over which method runs; in production, keep **one clear entry point**.
 
-## 8. Instance main khác static main về vòng đời đối tượng
+## 8. Instance `main` Differs From Static `main` in Object Lifecycle
 
-Các method **static** thuộc class nên launcher gọi mà **không tạo instance để gọi method**. Các method **instance** được gọi trên **đối tượng đã được tạo**; constructor và instance-field initializers sẽ chạy khi khởi tạo.
+**Static** methods belong to the class, so the launcher calls them **without instantiating an object to invoke the method**. **Instance** methods are invoked on a **created object**; constructors and instance-field initializers run during instantiation.
 
-### 8.1. Compact source có constructor mặc định
+### 8.1. Compact Source Has a Default Constructor
 
 File `LifecycleCompact.java`:
 
@@ -512,16 +512,16 @@ void main() {
 java LifecycleCompact.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Khởi tạo instance field
 main đọc field: 7
 ```
 
-**Giải thích:** đối tượng được tạo trước khi instance `main()` chạy, nên `instanceNumber` được khởi tạo xong. Trong một compact source file **không được khai báo constructor tường minh**, chỉ có constructor không tham số do compiler cung cấp.
+**Explanation:** the object is instantiated before instance `main()` runs, so `instanceNumber` is initialized first. In a compact source file, **explicit constructors cannot be declared**; only the compiler-supplied no-argument constructor exists.
 
-### 8.2. Ordinary class cũng có instance `main` — và constructor do ta viết
+### 8.2. Ordinary Classes Also Have Instance `main` — and User-Written Constructors
 
 File `NamedApp.java`:
 
@@ -541,13 +541,13 @@ class NamedApp {
 }
 ```
 
-Chạy JDK 25+:
+Run on JDK 25+:
 
 ```bash
 java NamedApp.java a b
 ```
 
-Kết quả:
+Output:
 
 ```text
 constructor chạy
@@ -555,17 +555,17 @@ Xin chào từ constructor
 argc=2
 ```
 
-Đây là **ordinary/named class** vì có `class NamedApp` tường minh. Dù không có `public static`, Java launcher vẫn có thể chọn **instance main** từ JDK 25+, tạo instance với **constructor không tham số truy cập được** rồi gọi `main(args)`.
+This is an **ordinary/named class** because `class NamedApp` is explicit. Even without `public static`, the Java launcher can select **instance main** from JDK 25+, instantiate it with an **accessible no-argument constructor**, and call `main(args)`.
 
-**Không lấy ví dụ này để suy ra launcher sẽ truyền tham số CLI vào constructor**: constructor luôn được gọi **không có tham số**. Nếu cần cấu hình instance qua args, phải parse trong `main(String[])` hoặc truyền args tới helper/factory do chính mã chương trình quản lý.
+**Do not extrapolate from this example that the launcher passes CLI arguments into the constructor**: the constructor is always invoked **with zero arguments**. If an instance must be configured via args, parse them inside `main(String[])` or pass args to a helper/factory managed by the program's own code.
 
-### 8.3. Vì sao không dùng `private` constructor cho named instance main?
+### 8.3. Why Not Use a `private` Constructor for a Named Instance `main`?
 
-Nếu một named class chỉ có constructor `NamedApp(String config)`, launcher không biết tạo instance vì không có **no-arg constructor**. Nếu constructor duy nhất là `private NamedApp()`, hành vi chi tiết từng bản runtime đã có thay đổi giữa JDK 25 và JDK 27; **không dùng pattern này** làm entry point portable giữa các JDK.
+If a named class only has a `NamedApp(String config)` constructor, the launcher has no way to instantiate it because there is no **no-arg constructor**. If the sole constructor is `private NamedApp()`, exact runtime details varied between JDK 25 and JDK 27; **do not use this pattern** as a portable entry point across JDKs.
 
-**Khuyến nghị hiện hành:** khi chủ đích dùng named **instance main**, cung cấp một **no-argument constructor không private**, với initialization không có side effects nguy hiểm. Nếu class cần constructor chỉ có tham số (dependency injection, config), dùng **static main** làm composition root để tự xây object theo hợp đồng rõ ràng.
+**Current recommendation:** when intentionally using a named **instance main**, provide a **non-private no-argument constructor**, whose initialization has no dangerous side effects. If the class requires parameterized constructors (dependency injection, config), use **static main** as a composition root to build the object under an explicit contract.
 
-### 8.4. Thực hành static entry point để tự quản lý khởi tạo
+### 8.4. Practicing a Static Entry Point to Manage Initialization Yourself
 
 File `ServiceBootstrap.java`:
 
@@ -589,88 +589,88 @@ public class ServiceBootstrap {
 }
 ```
 
-Đây **vẫn là code Java hiện đại hợp lệ**; không nên thay mọi `public static void main(String[])` bằng instance main chỉ vì cú pháp mới. Một entry point static thường hữu ích cho các ứng dụng cần **dependency injection, application lifecycle management, logging/tracing và cleanup có kiểm soát**.
+This **remains valid modern Java code**; do not replace every `public static void main(String[])` with instance main merely because of the new syntax. A static entry point is often helpful for apps needing **dependency injection, application lifecycle management, logging/tracing, and controlled cleanup**.
 
-## 9. Cách chạy: source-file mode và compile trước thành class file
+## 9. How to Run: Source-File Mode and Precompiling to Class Files
 
-### 9.1. Source-file mode: `java File.java`
+### 9.1. Source-File Mode: `java File.java`
 
-Đối với compact source:
+For compact source:
 
 ```bash
 java HelloArgs.java Alice "Da Nang"
 ```
 
-Quy trình launcher: nhận source file, biên dịch trong bộ nhớ bằng compiler thuộc JDK đang chạy, tìm class ban đầu và gọi main theo quy tắc phần 7. **Không cần gọi `javac` trước**; mặc định không ghi ra `.class` trong cùng thư mục khi dùng lệnh source-file trực tiếp.
+Launcher workflow: takes the source file, compiles it in memory using the running JDK's compiler, finds the initial class, and invokes main per Section 7 rules. **No need to run `javac` first**; by default it does not write `.class` into the same directory when launching the source file directly.
 
-Các chuỗi `Alice` và `Da Nang` sau source filename là **program arguments**. Nếu dùng command-line option của JVM/launcher, hãy đặt nó **trước** tên source file:
+The strings `Alice` and `Da Nang` after the source filename are **program arguments**. When passing JVM/launcher command-line options, put them **before** the source filename:
 
 ```bash
-# -D được phân tích là JVM option khi đặt TRƯỚC source file.
+# -D is parsed as a JVM option when placed BEFORE the source file.
 java -Dapp.env=demo HelloArgs.java alpha
 
-# Từ sau tên file, token này trở thành argument của app,
-# KHÔNG phải cách cấu hình property của JVM:
+# After the filename, this token becomes an app argument,
+# NOT a way to set a JVM property:
 java HelloArgs.java -Dapp.env=demo
 ```
 
-Nếu ứng dụng cần phân biệt `--help`/`--version` là **arguments của nó**, parser nằm trong `main(String[])`, không được tự đưa vào tập tùy chọn của Java launcher.
+If an application must treat `--help`/`--version` as **its own arguments**, the parser lives inside `main(String[])`, not automatically passed to the Java launcher's options.
 
-### 9.2. Compile trước bằng `javac`, chạy bằng tên class
+### 9.2. Precompile With `javac`, Run by Class Name
 
-Từ một thư mục thực hành sạch:
+From a clean practice directory:
 
 ```bash
 javac --release 25 HelloArgs.java
 java HelloArgs one two
 ```
 
-**`--release 25`** yêu cầu compiler của **JDK 25 trở lên**, khóa source level, available platform APIs và target bytecode ở Java 25. Nếu bạn dùng JDK 27 nhưng muốn build ứng dụng yêu cầu **JDK 25 LTS**, cách đặt `--release 25` giúp phát hiện việc vô tình dùng API chỉ có ở 26/27.
+**`--release 25`** requires a **JDK 25 or newer** compiler, locking source level, available platform APIs, and target bytecode to Java 25. If running JDK 27 while building an app targeting **JDK 25 LTS**, setting `--release 25` catches accidental use of APIs introduced only in 26/27.
 
-Trong các compiler JDK hiện hành, việc biên dịch compact file `HelloArgs.java` tạo class tương ứng để launcher chạy với tên cơ sở của file. **Tên của implicit class là chi tiết implementation phục vụ biên dịch/chạy**, không phải một type người lập trình có thể đưa vào public API hay tham chiếu bằng `new HelloArgs()` từ Java source.
+In current JDK compilers, compiling the compact file `HelloArgs.java` generates a corresponding class for the launcher to run under the file's base name. **The implicit class's name is an implementation detail for compiling/running**, not a type a programmer can expose as public API or reference via `new HelloArgs()` from Java source.
 
-### 9.3. Đừng nhầm option `--release` với `--source`
+### 9.3. Do Not Confuse `--release` With `--source`
 
-| Nhiệm vụ | Mẫu lệnh | Chức năng |
+| Task | Command Pattern | Function |
 |---|---|---|
-| Chạy source code trực tiếp với JDK hiện hành | `java HelloArgs.java foo` | Dùng compiler của launcher, không tạo file class cạnh source theo mặc định. |
-| Buộc source-file mode dùng nền tảng Java 25 | `java --source 25 HelloArgs.java foo` | Khi launcher JDK mới hỗ trợ, chọn source/API level 25 cho source file. |
-| Tạo class files target Java25 | `javac --release 25 HelloArgs.java` | Compile kiểm source/API của Java25 và bytecode cho target 25. |
-| Chạy compiled class | `java HelloArgs foo` | Tải class đã compile từ classpath, **không biên dịch lại nguồn**. |
-| Bật Java23 preview cho file mới | **Không khuyến nghị** | JEP512 đã final trong JDK25, không cần preview. |
+| Run source code directly with current JDK | `java HelloArgs.java foo` | Uses launcher compiler; does not emit class files next to source by default. |
+| Force source-file mode to use Java 25 platform | `java --source 25 HelloArgs.java foo` | When supported by newer JDK launcher, selects Java 25 source/API level for the source file. |
+| Emit class files targeting Java 25 | `javac --release 25 HelloArgs.java` | Compiles checking Java 25 source/APIs and bytecode for target 25. |
+| Run compiled class | `java HelloArgs foo` | Loads compiled class from classpath, **does not recompile source**. |
+| Enable Java 23 preview for new files | **Not recommended** | JEP 512 is final in JDK 25; preview is unnecessary. |
 
-Khi dùng Maven/Gradle cho project nhiều modules, nên cấu hình **Java toolchain và target release** trong build thay vì phụ thuộc máy cá nhân đang chọn JDK nào. Đừng nhầm `--source 25` ở *source-file launcher* với `--release 25` ở *javac* dù chúng có liên hệ về source/API constraints.
+When using Maven/Gradle for multi-module projects, configure the **Java toolchain and target release** in the build rather than depending on whichever JDK a personal machine happens to select. Do not confuse `--source 25` in the *source-file launcher* with `--release 25` in *javac*, even though both relate to source/API constraints.
 
-### 9.4. File name, packages và thư mục
+### 9.4. Filenames, Packages, and Directories
 
-Đặt compact source file trong một đường dẫn dễ hiểu như `examples/HelloArgs.java`. Nó **không có package declaration** và không được dùng như một thư viện public với type name riêng. Nếu project cần `package com.example;`, test source độc lập, classes tái sử dụng và module descriptors, hãy **chuyển sang ordinary class** và build tooling thích hợp.
+Place compact source files in a clear path such as `examples/HelloArgs.java`. It **has no package declaration** and must not be used as a public library with its own type name. If the project needs `package com.example;`, standalone test sources, reusable classes, and module descriptors, **switch to an ordinary class** and appropriate build tooling.
 
-**Không nên nghĩ `java HelloArgs.java` là một script shell “bỏ qua Java compiler”.** Nó vẫn **compile Java source** và có thể báo compile errors; chỉ là compiler được gọi thông qua Java launcher.
+**Do not think of `java HelloArgs.java` as a shell script that “skips the Java compiler”.** It still **compiles Java source** and can report compile errors; the compiler is simply invoked through the Java launcher.
 
-## 10. Quyền truy cập, tham số, kiểu trả về: thế nào là *launchable main*?
+## 10. Access, Parameters, Return Type: What Makes a *Launchable `main`*?
 
-Từ Java 25, Java Language Specification cho phép nhiều dạng entry point hơn trước. Điều kiện cơ bản của candidate:
+Starting in Java 25, the Java Language Specification allows more entry-point forms than before. Basic candidate conditions:
 
-| Thuộc tính | Hợp lệ? | Giải thích |
+| Form | Valid? | Explanation |
 |---|---|---|
-| `void main()` | **Có** | Instance, package-private, không tham số. |
-| `void main(String[] args)` | **Có** | Instance, package-private, nhận mảng đối số. |
-| `void main(String... args)` | **Có** | Varargs tương đương `String[]`. |
-| `static void main()` | **Có** | Static, không tham số. |
-| `static void main(String[] args)` | **Có** | Static, nhận mảng đối số. |
-| `public void main()` | **Có** | Instance, public. |
-| `protected void main(String[] args)` | **Có** | Instance, protected. |
-| `private void main()` | **Không** | `private` không tạo candidate launcher. |
-| `int main()` | **Không** | Sai kiểu trả về, launcher yêu cầu `void`. |
-| `String main(String[] args)` | **Không** | Cũng không trả về `void`. |
-| `void main(String name)` | **Không** | Một `String` không phải mảng `String[]`. |
-| `void main(int[] numbers)` | **Không** | Sai loại phần tử mảng. |
-| `void main(String[] args, int count)` | **Không** | Hai tham số không phải signature launcher chọn. |
-| `void main(String[] args) throws Exception` | **Có** | `throws` clause không làm mất tính launchable. |
+| `void main()` | **Yes** | Instance, package-private, no parameters. |
+| `void main(String[] args)` | **Yes** | Instance, package-private, receives argument array. |
+| `void main(String... args)` | **Yes** | Varargs equivalent to `String[]`. |
+| `static void main()` | **Yes** | Static, no parameters. |
+| `static void main(String[] args)` | **Yes** | Static, receives argument array. |
+| `public void main()` | **Yes** | Instance, public. |
+| `protected void main(String[] args)` | **Yes** | Instance, protected. |
+| `private void main()` | **No** | `private` does not create a launcher candidate. |
+| `int main()` | **No** | Wrong return type; launcher requires `void`. |
+| `String main(String[] args)` | **No** | Also does not return `void`. |
+| `void main(String name)` | **No** | A single `String` is not a `String[]` array. |
+| `void main(int[] numbers)` | **No** | Wrong array element type. |
+| `void main(String[] args, int count)` | **No** | Two parameters is not a launcher-selectable signature. |
+| `void main(String[] args) throws Exception` | **Yes** | `throws` clause does not disqualify launchability. |
 
-**Phân biệt Java compile và launch:** một named class có thể chứa một `private void main()` hoặc `int main()` hợp lệ như phương thức nội bộ nếu code Java hợp lệ, nhưng **Java launcher không coi chúng là entry point**. Trong compact source, compiler còn yêu cầu phải có **ít nhất một `main` launchable**, do đó một file chỉ có `int main()` hoặc `private void main()` sẽ bị lỗi khi compile.
+**Distinguish Java compilation from launch:** a named class can contain a `private void main()` or `int main()` as a valid internal method if the Java code is legal, yet the **Java launcher does not treat them as entry points**. In compact source, the compiler additionally requires **at least one launchable `main`**, so a file containing only `int main()` or `private void main()` fails at compile time.
 
-### 10.1. Ví dụ `throws` hợp lệ
+### 10.1. Valid `throws` Example
 
 File `ThrowingMain.java`:
 
@@ -688,14 +688,14 @@ java ThrowingMain.java ok
 # ok
 
 java ThrowingMain.java
-# Thất bại với IllegalArgumentException (khác exit 0).
+# Fails with IllegalArgumentException (non-zero exit).
 ```
 
-Launcher có thể gọi một `main` có `throws` clause. **Ngoại lệ chưa được xử lý sẽ làm chương trình thất bại**; đừng nhầm việc method được chọn là launchable với sự bảo đảm chạy thành công trên mọi input.
+The launcher can invoke a `main` with a `throws` clause. **An unhandled exception causes the program to fail**; do not confuse a method being selectable as launchable with a guarantee of succeeding on every input.
 
-### 10.2. Không nên dùng `private main` trong CLI
+### 10.2. Do Not Use `private main` in a CLI
 
-File `PrivateMain.java` (được cố ý minh họa lỗi ở bước launch):
+File `PrivateMain.java` (intentionally illustrates a launch-step failure):
 
 ```java
 class PrivateMain {
@@ -705,18 +705,18 @@ class PrivateMain {
 }
 ```
 
-Đoạn này **có thể biên dịch như Java class bình thường**, vì một method private tên `main` tự thân không sai. Nhưng chạy:
+This **can compile as a normal Java class**, because a private method named `main` is not illegal by itself. However, running:
 
 ```bash
 javac --release 25 PrivateMain.java
 java PrivateMain
 ```
 
-sẽ thất bại vì **không có candidate `main` non-private**. **Không sửa bằng cách thêm `--enable-preview`**; cần đổi access modifier hoặc thêm một main hợp lệ.
+will fail because there is **no non-private `main` candidate**. **Do not fix by adding `--enable-preview`**; change the access modifier or add a valid `main`.
 
-### 10.3. Constructor của named class là một điều kiện riêng
+### 10.3. Named Class Constructor Is a Separate Condition
 
-File `NeedsDependency.java` (phản ví dụ chạy sai):
+File `NeedsDependency.java` (runtime failure counterexample):
 
 ```java
 class NeedsDependency {
@@ -730,18 +730,18 @@ class NeedsDependency {
 }
 ```
 
-Java code có thể **compile** với `javac --release 25`, nhưng launcher cần một instance để gọi `main()` mà class **chỉ có constructor nhận `String`**. Do đó **không có constructor không tham số** để launcher gọi và chương trình không khởi động được.
+The Java code can **compile** with `javac --release 25`, but the launcher needs an instance to call `main()` while the class **only has a constructor taking `String`**. Hence there is **no no-argument constructor** for the launcher to call and the program fails to start.
 
-**Sửa phù hợp:** thêm một no-arg constructor non-private có khởi tạo hợp lệ, **hoặc** đổi sang một `static main(String[])` làm entry point và tự truyền config tới constructor.
+**Proper fix:** add a non-private no-arg constructor with valid initialization, **or** switch to a `static main(String[])` entry point and pass `config` to the constructor yourself.
 
-## 11. `java.lang.IO` và import tự động trong compact source từ JDK 25
+## 11. `java.lang.IO` and Automatic Imports in Compact Source Since JDK 25
 
-Ví dụ đầu bài dùng `IO.println(...)` thay cho `System.out.println(...)`. `java.lang.IO` là class **chuẩn** từ JDK 25. Hai điều cần nhớ:
+Earlier examples used `IO.println(...)` instead of `System.out.println(...)`. `java.lang.IO` is a **standard** class starting in JDK 25. Two things to remember:
 
-1. **`IO` thuộc package `java.lang`**, được import ngầm như những Java class phổ thông khác (ví dụ `String`, `Math`).
-2. **Static methods của `IO` không tự được import**. Cú pháp gọi trần `println("text")` **không hợp lệ** trong compact source nếu bạn không tự import static hoặc định nghĩa helper cùng tên.
+1. **`IO` belongs to package `java.lang`**, implicitly imported like other common Java classes (e.g., `String`, `Math`).
+2. **Static methods of `IO` are not auto-imported**. Calling bare `println("text")` **is invalid** in compact source unless you explicitly static-import it or define a helper of the same name.
 
-Ví dụ đúng trên JDK 25+:
+Valid example on JDK 25+:
 
 ```java
 void main() {
@@ -750,7 +750,7 @@ void main() {
 }
 ```
 
-Ví dụ cố ý sai (không nên chạy như mã mẫu chính):
+Intentionally invalid example (do not run as main sample code):
 
 ```java
 void main() {
@@ -758,7 +758,7 @@ void main() {
 }
 ```
 
-### 11.1. Nếu muốn gọi `println` không có prefix
+### 11.1. If You Want to Call `println` Without a Prefix
 
 File `ExplicitStaticImport.java`:
 
@@ -770,9 +770,9 @@ void main() {
 }
 ```
 
-Đây là cú pháp Java chuẩn, nhưng không phải yêu cầu của compact source. Trong bài nhập môn, **`IO.println(...)` trực quan hơn** vì người đọc nhìn thấy class sở hữu method.
+This is standard Java syntax, not a special requirement of compact source. In introductory lessons, **`IO.println(...)` is more transparent** because readers see the class owning the method.
 
-### 11.2. Đọc một dòng console trong `main()`
+### 11.2. Reading One Console Line in `main()`
 
 File `ReadName.java`:
 
@@ -791,13 +791,13 @@ void main() {
 java ReadName.java
 ```
 
-Người chạy tương tác nhập một dòng rồi Enter; ví dụ kiểm `null` để xử lý EOF. **Không đưa ví dụ gọi `IO.readln` vào CI không có stdin** mà không cung cấp input/timeout, vì chương trình có thể phải đợi người dùng nhập dữ liệu.
+An interactive user types one line and presses Enter; the example checks `null` to handle EOF. **Do not put an `IO.readln` example into a CI step without stdin** unless supplying input/timeouts, as the program may block waiting for user input.
 
-Với app cần đọc dữ liệu lớn, xử lý encoding cụ thể, tài nguyên file/network hoặc I/O bất đồng bộ, tiếp tục dùng **`BufferedReader`, `Files`, NIO và các thư viện phù hợp**; `IO` là tiện ích console đơn giản, **không thay thế toàn bộ java.io/java.nio**.
+For apps needing to read large datasets, handle specific encodings, file/network resources, or asynchronous I/O, continue using **`BufferedReader`, `Files`, NIO, and appropriate libraries**; `IO` is a simple console utility, **not a replacement for all of java.io/java.nio**.
 
-### 11.3. Automatic import từ `java.base`
+### 11.3. Automatic Imports From `java.base`
 
-Một compact source file được hưởng import theo module `java.base`, nên có thể dùng các tên như `List`, `Map`, `Stream` mà **không cần import tường minh**:
+A compact source file benefits from `java.base` module import, allowing names like `List`, `Map`, and `Stream` **without explicit imports**:
 
 File `ListCompact.java`:
 
@@ -812,47 +812,47 @@ void main() {
 java ListCompact.java
 ```
 
-Đây là cách hoạt động chính thức gắn với JEP 512, gần tương đương `import module java.base;` — cú pháp module import cũng đã final ở **JDK 25** theo [JEP 511](https://openjdk.org/jeps/511). **Không suy ra rằng mọi class trong toàn bộ installed modules đều được import tự động**: tính năng này gắn với **exported packages của `java.base`**, không nhập sẵn thư viện của ứng dụng hay bên thứ ba.
+This is the official behavior tied to JEP 512, closely equivalent to `import module java.base;` — module import syntax also became final in **JDK 25** under [JEP 511](https://openjdk.org/jeps/511). **Do not infer that every class across all installed modules is auto-imported**: this feature applies to **exported packages of `java.base`**, and does not pre-import application or third-party libraries.
 
-**Lời khuyên cho production:** với named classes/public APIs nhiều dependencies, dùng import tường minh khi giúp giảm ambiguity và làm code review rõ hơn. Compact source là tiện lợi, **không phải lý do xóa mọi import trong hệ thống lớn**.
+**Production advice:** in named classes/public APIs with many dependencies, use explicit imports when they reduce ambiguity and make code review clearer. Compact source is a convenience, **not a reason to delete all imports in large systems**.
 
-## 12. Source-file arguments và JVM options: lỗi CLI dễ bỏ qua
+## 12. Source-File Arguments and JVM Options: Easy-to-Miss CLI Bugs
 
-Đặt cạnh nhau hai lệnh:
+Place two commands side by side:
 
 ```bash
 java -Dapp.env=stage HelloArgs.java --user "Mai Lan"
 java HelloArgs.java -Dapp.env=stage --user "Mai Lan"
 ```
 
-Ở lệnh thứ nhất, `-Dapp.env=stage` được Java launcher hiểu là **JVM system property**; các token sau `HelloArgs.java` vào `String[] args`: `--user` và `Mai Lan`. Ở lệnh thứ hai, `-Dapp.env=stage` cũng chỉ là một **program argument**, không đặt system property.
+In the first command, `-Dapp.env=stage` is interpreted by the Java launcher as a **JVM system property**; the tokens after `HelloArgs.java` go into `String[] args`: `--user` and `Mai Lan`. In the second command, `-Dapp.env=stage` is merely a **program argument**, setting no system property.
 
-### 12.1. Đối số có dấu cách, chuỗi rỗng và path
+### 12.1. Arguments With Spaces, Empty Strings, and Paths
 
-| Cách gọi | Giá trị có thể thấy trong `args` | Điều cần ghi nhớ |
+| Invocation | Values Seen in `args` | Things to Keep in Mind |
 |---|---|---|
-| `java HelloArgs.java alpha beta` | Hai phần tử `alpha`, `beta`. | Shell tách theo tokens. |
-| `java HelloArgs.java "alpha beta"` | Một phần tử `alpha beta`. | Dấu nháy grouping. |
-| `java HelloArgs.java ""` | Một phần tử **chuỗi rỗng**. | `args.length == 1`, `args[0].isEmpty()` là `true`. |
-| `java HelloArgs.java 2 10` | Hai strings `"2"`, `"10"`. | Không tự parse integers. |
-| `java HelloNoArgs.java a b` | Method `main()` không nhận array. | Không phát sinh biến `args` trong method. |
-| `java HelloArgs.java --help` | Một phần tử `"--help"`. | Ứng dụng tự parse `--help`. |
+| `java HelloArgs.java alpha beta` | Two elements `alpha`, `beta`. | Shell splits by tokens. |
+| `java HelloArgs.java "alpha beta"` | One element `alpha beta`. | Quotes group tokens. |
+| `java HelloArgs.java ""` | One **empty string** element. | `args.length == 1`, `args[0].isEmpty()` is `true`. |
+| `java HelloArgs.java 2 10` | Two strings `"2"`, `"10"`. | Does not auto-parse integers. |
+| `java HelloNoArgs.java a b` | `main()` method receives no array. | No `args` variable is generated in the method. |
+| `java HelloArgs.java --help` | One element `"--help"`. | Application parses `--help` itself. |
 
-**Khác biệt hệ điều hành:** Bash, Zsh, PowerShell và Windows CMD có quy tắc quoting/escaping riêng cho dấu nháy, dấu backslash và wildcard. Luôn **test lệnh trên shell thực** và dùng array-based process APIs khi tạo subprocess từ chương trình khác để tránh lỗi quote/command injection.
+**OS differences:** Bash, Zsh, PowerShell, and Windows CMD have their own quoting/escaping rules for quotes, backslashes, and wildcards. Always **test commands on the real shell** and use array-based process APIs when spawning subprocesses from another program to prevent quote/command-injection bugs.
 
-### 12.2. Không biến CLI arguments thành secrets trong logs
+### 12.2. Do Not Turn CLI Arguments Into Secrets in Logs
 
-Tránh viết:
+Avoid writing:
 
 ```java
 void main(String[] args) {
-    IO.println(java.util.Arrays.toString(args)); // Chỉ demo, không log token thật.
+    IO.println(java.util.Arrays.toString(args)); // Demo only, do not log real tokens.
 }
 ```
 
-nếu ứng dụng nhận password, API token hoặc thông tin cá nhân qua command line. Command-line arguments có thể được OS/process monitoring hoặc logs nhìn thấy. Nên dùng **mô hình cung cấp secrets do platform quản lý**, và không in raw `args` trong production diagnostics.
+if the application receives passwords, API tokens, or personal data via command line. Command-line arguments can be observed by OS/process monitoring or logs. Use a **platform-managed secret provisioning model**, and do not print raw `args` in production diagnostics.
 
-### 12.3. Một CLI parsing demo an toàn hơn
+### 12.3. A Safer CLI Parsing Demo
 
 File `GreetingCli.java`:
 
@@ -874,13 +874,13 @@ java GreetingCli.java
 # Usage + exit code 2.
 ```
 
-**Thiết kế kiểm thử:** kiểm cả argc = 0, = 1, > 1; tên trắng, Unicode và chính sách tránh injection vào câu lệnh OS hoặc SQL nếu dữ liệu được dùng ở bước sau. **Không** ghép chuỗi args thành shell command rồi chạy lại khi chưa escaping/sanitization theo API đúng.
+**Test design:** test argc = 0, = 1, > 1; blank names, Unicode, and policies to prevent injection into OS commands or SQL if the data is used downstream. **Do not** concatenate `args` strings into a shell command and execute it without proper API-level escaping/sanitization.
 
-## 13. Phát triển từ compact source thành named class khi chương trình lớn dần
+## 13. Growing From Compact Source to Named Class as the Program Expands
 
-Compact source giúp nhập môn, nhưng khi có nhiều files, layers, packages, plugins, test suites và public interfaces, **ordinary classes** vẫn là cấu trúc phù hợp.
+Compact source aids onboarding, but when there are multiple files, layers, packages, plugins, test suites, and public interfaces, **ordinary classes** remain the appropriate structure.
 
-**Phiên bản compact ban đầu**, file `BudgetSmall.java`:
+**Initial compact version**, file `BudgetSmall.java`:
 
 ```java
 long base = 100;
@@ -891,7 +891,7 @@ void main(String[] args) {
 }
 ```
 
-**Phiên bản named class**, file `BudgetApp.java`:
+**Named class version**, file `BudgetApp.java`:
 
 ```java
 package example.cli;
@@ -915,47 +915,47 @@ public final class BudgetApp {
 }
 ```
 
-**Vì sao static entry point ở bản sau?** Nó làm rõ **đầu vào CLI → parse → tạo object với constructor cần args → gọi business logic**. Logic `total(...)` giờ dễ viết unit test độc lập, không lệ thuộc cách launcher tạo implicit instance. Bản named class cũng có package để các components khác có thể import.
+**Why a static entry point in the later version?** It makes **CLI entry → parse → instantiate object with required args → call business logic** explicit. The `total(...)` logic is now easy to unit test independently, without relying on how the launcher constructs an implicit instance. The named class also has a package so other components can import it.
 
-**Không nhất thiết phải dùng static:** nếu named class có no-arg constructor phù hợp và startup không cần cấu hình dependency qua constructor, một instance `main(String[])` vẫn hợp lệ. Quyết định dựa vào **architecture/readability/testability**, không dựa trên độ mới của syntax.
+**Static is not mandatory:** if a named class has an appropriate no-arg constructor and startup needs no constructor-injected dependencies, an instance `main(String[])` remains valid. Base the decision on **architecture/readability/testability**, not on syntax novelty.
 
-### 13.1. Test logic độc lập với entry point
+### 13.1. Testing Logic Independently of the Entry Point
 
-Lý tưởng là **parse arguments** và **business logic** tách nhau:
+Ideally **argument parsing** and **business logic** are separated:
 
-- `main(String[])`: kiểm số lượng arguments, parse dữ liệu, quyết định error/exit codes.
-- `BudgetApp.total(long)`: tính tổng với hợp đồng rõ; tests gọi trực tiếp method.
-- `BudgetApp(long)`: quản lý object state/dependencies.
-- CI: chạy unit tests với edge cases (0, số âm, overflow), và một smoke test CLI.
+- `main(String[])`: checks argument count, parses data, decides error/exit codes.
+- `BudgetApp.total(long)`: computes the sum with an explicit contract; tests invoke the method directly.
+- `BudgetApp(long)`: manages object state/dependencies.
+- CI: runs unit tests with edge cases (0, negative numbers, overflow), plus a CLI smoke test.
 
-**Đừng viết mọi business logic vào `main()` chỉ vì compact source làm source ngắn**. Một chương trình gọn là điểm vào học tập, không phải lời khuyên tổ chức code monolithic.
+**Do not put all business logic inside `main()` just because compact source makes files short**. A compact program is a learning entry point, not advice to write monolithic code.
 
-### 13.2. Packages/modules và tên implicit class
+### 13.2. Packages/Modules and Implicit Class Names
 
-Với compact source, implicit class luôn ở unnamed package; bạn **không đặt** `package example.cli;` vào cùng compact source file. Khi cần named package hoặc public API library, chuyển code sang `class BudgetApp` và đặt đường dẫn phù hợp:
+With compact source, the implicit class is always in the unnamed package; you **do not put** `package example.cli;` inside the same compact source file. When needing a named package or public API library, move the code into `class BudgetApp` at the matching path:
 
 ```text
 src/main/java/example/cli/BudgetApp.java
 ```
 
-Từ thư mục project gốc, một project không dùng module có thể compile thủ công:
+From the project root directory, a non-modular project can compile manually:
 
 ```bash
 javac --release 25 -d out src/main/java/example/cli/BudgetApp.java
 java -cp out example.cli.BudgetApp 50
 ```
 
-Kết quả:
+Output:
 
 ```text
 Total = 150
 ```
 
-Đây là ví dụ named class có package và CLI, **không còn là compact source file**. `-cp out` giúp launcher tìm compiled class theo fully-qualified name.
+This is a packaged named class with a CLI, **no longer a compact source file**. `-cp out` tells the launcher where to find the compiled class by fully-qualified name.
 
-## 14. Kiểm thử cặp `main()` / `main(String[])` bằng CLI thật
+## 14. Testing the `main()` / `main(String[])` Pair With a Real CLI
 
-Để chứng minh **method nào được launcher gọi**, không cần giải thích bằng suy đoán. Hãy dùng một mẫu tích hợp có thể chạy từ terminal.
+To prove **which method the launcher calls**, do not rely on guesswork. Use an integration sample runnable from the terminal.
 
 ### 14.1. File `MainSelectionLab.java`
 
@@ -973,21 +973,21 @@ void main(String[] args) {
 }
 ```
 
-Chạy hai lần:
+Run twice:
 
 ```bash
 java MainSelectionLab.java
 java MainSelectionLab.java alpha "beta gamma"
 ```
 
-Output **kỳ vọng lần thứ nhất**:
+**Expected** output for the first run:
 
 ```text
 SELECTED=args
 COUNT=0
 ```
 
-Output **kỳ vọng lần thứ hai**:
+**Expected** output for the second run:
 
 ```text
 SELECTED=args
@@ -996,11 +996,11 @@ ARG0=alpha
 ARG1=beta gamma
 ```
 
-Nếu output hiện `SELECTED=no-args` thì kết quả **không khớp** với launch protocol được đặc tả cho JDK 25–27, và phải xác minh **đang dùng JVM nào, source đang chạy nào, có compiled class cũ hay không**. Không kết luận hệ điều hành chọn overload theo số lượng args.
+If output shows `SELECTED=no-args`, the result **does not match** the launch protocol specified for JDK 25–27, and you must verify **which JVM is running, which source is running, and whether stale compiled classes exist**. Do not conclude the OS selects overloads based on argument count.
 
-### 14.2. Thử bỏ `main(String[])`
+### 14.2. Experiment: Removing `main(String[])`
 
-Trong một bản sao lab để thử nghiệm, tạm **xóa method có tham số**, giữ lại:
+In a test copy of the lab, temporarily **delete the parameterized method**, keeping:
 
 ```java
 void main() {
@@ -1008,20 +1008,20 @@ void main() {
 }
 ```
 
-Khi chạy `java MainSelectionLab.java x y`, chương trình vẫn in **`SELECTED=no-args`**; nó không bị launcher từ chối vì có arguments nhưng entry point không nhận tham số. Từ đây phân biệt hai sự thật:
+When running `java MainSelectionLab.java x y`, the program still prints **`SELECTED=no-args`**; it is not rejected by the launcher for having arguments when the entry point takes no parameters. From this, distinguish two facts:
 
-- **Có `String[]`** → launcher cấp array các arguments nếu method đó được chọn.
-- **Không có `String[]`** → method chạy với **zero formal parameters**; những arguments có mặt trên CLI **không tự chảy vào logic**.
+- **With `String[]`** → the launcher supplies the arguments array when that method is selected.
+- **Without `String[]`** → the method runs with **zero formal parameters**; CLI arguments present on the command line **do not automatically flow into logic**.
 
-### 14.3. Bash assertions cho các trường hợp quan trọng
+### 14.3. Bash Assertions for Key Cases
 
-Ví dụ shell script người học có thể tạo **trong thư mục lab riêng** (không phải file STEP 4 tự sinh):
+Example shell script a learner can create **in a separate lab directory** (not an auto-generated STEP 4 file):
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Chạy từ thư mục chứa MainSelectionLab.java với JDK25+.
+# Run from the directory containing MainSelectionLab.java on JDK 25+.
 actual="$(java MainSelectionLab.java)"
 expected="$(printf 'SELECTED=args\nCOUNT=0')"
 test "$actual" = "$expected"
@@ -1033,133 +1033,133 @@ test "$actual" = "$expected"
 echo "Main selection smoke tests: PASS"
 ```
 
-**Không coi lệnh `echo PASS` tự nó là bài test.** Đây là smoke test có so sánh stdout thực với expected. Trong CI chính thức nên ghi exit code, JDK build và stderr, bổ sung test cases về exceptions/edge cases, đồng thời tránh lưu thông tin nhạy cảm từ user arguments.
+**Do not treat `echo PASS` by itself as a test.** This is a smoke test comparing actual stdout against expected stdout. In formal CI, record exit codes, JDK build, and stderr, add exception/edge-case tests, and avoid storing sensitive user argument data.
 
-### 14.4. Dùng JUnit khi chương trình phát triển
+### 14.4. Using JUnit as the Program Grows
 
-Một compact source file có thể đủ cho bài học, nhưng nếu muốn test **business logic** lâu dài, hãy đưa logic vào **named class** với method trả về kết quả và kiểm thử bằng JUnit Jupiter hoặc framework hiện có. **Không cần** spin-up một JVM cho mỗi phép cộng đơn giản chỉ để unit test. Phân biệt:
+A compact source file may suffice for a lesson, but to test **business logic** long-term, place logic in a **named class** with methods returning values and test with JUnit Jupiter or your existing framework. **There is no need** to spin up a JVM per simple addition just to unit test. Distinguish:
 
-| Tầng kiểm thử | Kiểm gì? | Ví dụ |
+| Testing Layer | What Is Tested? | Example |
 |---|---|---|
-| **Unit** | Logic không phụ thuộc launcher. | `BudgetApp.total(50) == 150`. |
-| **CLI integration** | Entry point được chọn và arguments tới đúng method. | `java MainSelectionLab.java foo` in `COUNT=1`. |
-| **Negative launch** | Sai signature/access/constructor bị từ chối. | `private main`, constructor không có no-arg. |
-| **Compatibility** | Có chạy trên JDK tối thiểu không? | Compile target 25, run JDK25 và JDK27. |
+| **Unit** | Logic independent of launcher. | `BudgetApp.total(50) == 150`. |
+| **CLI integration** | Entry point chosen and arguments reach the right method. | `java MainSelectionLab.java foo` prints `COUNT=1`. |
+| **Negative launch** | Invalid signature/access/constructor rejected. | `private main`, constructor lacking no-arg. |
+| **Compatibility** | Does it run on the minimum JDK? | Compile target 25, run on JDK 25 and JDK 27. |
 
-**JUnit không nằm sẵn trong JDK.** Khi dùng, cần khai báo và khóa dependency/version phù hợp, rồi để Maven/Gradle/test runner chạy tests. Bài học này không yêu cầu thêm thư viện chỉ để kiểm quy tắc launch.
+**JUnit is not bundled in the JDK.** When using it, declare and pin the appropriate dependency/version, and let Maven/Gradle/test runners execute tests. This lesson does not require adding libraries merely to test launch rules.
 
-## 15. Ma trận negative tests: lỗi thuộc compiler hay launcher?
+## 15. Negative Test Matrix: Is the Error From the Compiler or Launcher?
 
-Các ví dụ sau là **phản ví dụ có chủ đích**. Không chép chung vào file demo cần chạy thành công.
+The following examples are **intentional counterexamples**. Do not copy them into demo files expected to run successfully.
 
-| Ca | Source pattern | Điểm thất bại dự kiến | Cách sửa |
+| Case | Source Pattern | Expected Failure Point | Fix |
 |---|---|---|---|
-| N1 | Compact file chỉ có `void help()`. | **Compiler**: compact source không có launchable main. | Khai báo `void main()` hoặc `void main(String[])`. |
-| N2 | Compact file chỉ có `int main()`. | **Compiler**: kiểu trả về không phải void; không có main hợp lệ. | Sửa return type thành `void`. |
-| N3 | Compact file chỉ có `private void main()`. | **Compiler**: method private không launchable. | Xóa `private`. |
-| N4 | Compact file có `package example;`. | **Compiler**: implicit class phải ở unnamed package. | Dùng named class nếu cần package. |
-| N5 | Named class chỉ có `private void main()`. | **Launcher** không tìm candidate, dù source có thể compile. | Dùng non-private main phù hợp. |
-| N6 | Named class có instance main nhưng chỉ constructor nhận arguments. | **Launcher** không tạo được instance. | Thêm no-arg constructor non-private hoặc static bootstrap. |
-| N7 | Có `main(String[])` và `main(String...)` cùng class. | **Compiler**: trùng signature. | Chỉ giữ một dạng. |
-| N8 | `main(String[] args)` truy cập `args[0]` khi rỗng. | **Runtime** `ArrayIndexOutOfBoundsException`. | Kiểm `args.length` trước. |
-| N9 | Dùng `Integer.parseInt("abc")`. | **Runtime** `NumberFormatException`. | Validate/parsing và xử lý lỗi. |
-| N10 | `java HelloCompact.java` với JDK trước 25 nhưng không preview. | **Compiler/source launcher** từ chối tính năng chưa final. | Dùng JDK25+ với source final; không khuyên preview như giải pháp dài hạn. |
-| N11 | Gọi trần `println(...)` trong compact source JDK25+ mà không import. | **Compiler** không tìm thấy method. | Dùng `IO.println(...)` hoặc import static rõ ràng. |
-| N12 | `java HelloArgs` khi chưa compile thành `.class`. | **Launcher** không tìm class. | Dùng `java HelloArgs.java` hoặc compile rồi run class. |
+| N1 | Compact file with only `void help()`. | **Compiler**: compact source lacks launchable main. | Declare `void main()` or `void main(String[])`. |
+| N2 | Compact file with only `int main()`. | **Compiler**: return type is not void; no valid main. | Change return type to `void`. |
+| N3 | Compact file with only `private void main()`. | **Compiler**: private method is not launchable. | Remove `private`. |
+| N4 | Compact file with `package example;`. | **Compiler**: implicit class must be in unnamed package. | Use a named class when needing a package. |
+| N5 | Named class with only `private void main()`. | **Launcher** finds no candidate, though source may compile. | Use an appropriate non-private main. |
+| N6 | Named class with instance main but only parameterized constructor. | **Launcher** cannot instantiate object. | Add non-private no-arg constructor or static bootstrap. |
+| N7 | Both `main(String[])` and `main(String...)` in same class. | **Compiler**: duplicate signature. | Keep only one form. |
+| N8 | `main(String[] args)` accesses `args[0]` when empty. | **Runtime** `ArrayIndexOutOfBoundsException`. | Check `args.length` first. |
+| N9 | Calling `Integer.parseInt("abc")`. | **Runtime** `NumberFormatException`. | Validate/parse and handle errors. |
+| N10 | `java HelloCompact.java` on JDK < 25 without preview. | **Compiler/source launcher** rejects non-final feature. | Use JDK 25+ with final source; do not advise preview as long-term fix. |
+| N11 | Bare `println(...)` in JDK 25+ compact source without import. | **Compiler** cannot find method. | Use `IO.println(...)` or explicit static import. |
+| N12 | `java HelloArgs` before compiling to `.class`. | **Launcher** cannot find class. | Use `java HelloArgs.java` or compile then run class. |
 
-### 15.1. Vì sao cần phân biệt giai đoạn xảy ra lỗi?
+### 15.1. Why Distinguish the Stage Where Failure Occurs?
 
-- **Compile error** xảy ra khi source không hợp lệ với ngữ pháp/API/semantics của Java compiler; **không có class file khả dụng** từ build đó.
-- **Launcher error** có thể xảy ra với **class đã biên dịch hợp lệ** nhưng entry point/constructor/classpath không phù hợp.
-- **Application runtime error** xảy ra **sau khi launcher gọi main**: ví dụ mảng rỗng, parse lỗi, IO exception hoặc business logic fail.
+- **Compile error** occurs when source violates Java compiler grammar/API/semantics; **no usable class file** is produced by that build.
+- **Launcher error** can occur on a **validly compiled class** whose entry point/constructor/classpath is unsuitable.
+- **Application runtime error** occurs **after the launcher calls main**: e.g., empty array, parse failure, IO exception, or business logic failure.
 
-**Không dùng `--enable-preview` như một “băng dán” cho mọi lỗi.** Cờ đó chỉ bật **preview features của đúng phiên bản JDK** khi thực sự sử dụng chúng. Compact source và instance main bản chuẩn JDK 25+ **không cần cờ**.
+**Do not use `--enable-preview` as a “band-aid” for every error.** That flag only enables **preview features of that exact JDK version** when actually used. Final JDK 25+ compact source and instance main **need no flag**.
 
-### 15.2. Tình huống constructor `private` thay đổi giữa bản runtime
+### 15.2. `private` Constructor Behavior Changing Across Runtime Versions
 
-Các hành vi chi tiết quanh **private no-arg constructor** của named classes có ghi nhận khác nhau giữa JDK 25 và JDK 27 khi launch instance main. Đừng dạy việc khai thác một hành vi tình cờ của một vendor build như là **hợp đồng Java SE ổn định**. Quy tắc thực hành **trên mọi JDK đang nhắm**:
+Specific behaviors around a **private no-arg constructor** on named classes differed between JDK 25 and JDK 27 when launching instance main. Do not teach exploiting an incidental behavior of one vendor build as a **stable Java SE contract**. Practical rules **across all target JDKs**:
 
-1. Với named instance main, **đặt constructor no-arg non-private**.
-2. Nếu class có constructor private để bảo vệ factory/singleton, giữ **static `main(String[])`** và xây object qua factory theo ý định.
-3. Test launcher trên **đúng JDK vendor/build**, không chỉ chạy `javac`.
+1. For a named instance main, **make the no-arg constructor non-private**.
+2. If the class has a private constructor to protect a factory/singleton, keep **static `main(String[])`** and construct the object via the intended factory.
+3. Test the launcher on the **actual target JDK vendor/build**, not just by running `javac`.
 
-Với compact source, implicit class **tự có no-arg constructor**; người viết source không được khai báo constructor của implicit class bằng tên, nên nhánh xử lý này đơn giản hơn.
+With compact source, the implicit class **automatically gets a no-arg constructor**; source authors cannot declare a constructor for the implicit class by name, keeping this branch simpler.
 
-## 16. Compatibility: final không đồng nghĩa code chạy trên mọi JDK
+## 16. Compatibility: Final Does Not Mean Code Runs on Every JDK
 
-| Thành phần | JDK tối thiểu / trạng thái | Điều cần nhớ |
+| Component | Minimum JDK / Status | Points to Remember |
 |---|---|---|
-| `public static void main(String[] args)` | Có từ Java cổ điển; vẫn là lựa chọn chuẩn. | Tương thích rộng và đặc biệt phù hợp khi làm bootstrap. |
-| `void main()` instance launchable | **Final từ Java 25**. | Nếu nhắm release cũ hơn 25, không viết như feature đã chuẩn hóa. |
-| `void main(String[] args)` instance launchable | **Final từ Java 25**. | JVM runtime cũng cần hỗ trợ quy tắc launch mới. |
-| Compact source file không có `class` | **Final từ Java 25**. | Implicit class unnamed package/module. |
-| `java.lang.IO` | **Java 25**. | Không có trên JDK 23 final APIs; tên class/package khác preview cũ. |
-| Auto-import `java.base` cho compact source | **Final từ Java 25**. | Không import tùy ý third-party classes. |
-| JDK 23/JEP477 | **Third Preview tại JDK23**. | Chỉ là nguồn gốc lịch sử, không dạy triển khai mới qua preview flags cũ. |
+| `public static void main(String[] args)` | Exists since classic Java; remains standard choice. | Broadly compatible and especially suited as a bootstrap. |
+| Launchable instance `void main()` | **Final from Java 25**. | If targeting releases older than 25, do not write as a standardized feature. |
+| Launchable instance `void main(String[] args)` | **Final from Java 25**. | The JVM runtime must also support the new launch rules. |
+| Compact source file without `class` | **Final from Java 25**. | Implicit class in unnamed package/module. |
+| `java.lang.IO` | **Java 25**. | Not in JDK 23 final APIs; class/package name differs from old preview. |
+| Auto-import `java.base` for compact source | **Final from Java 25**. | Does not arbitrarily import third-party classes. |
+| JDK 23 / JEP 477 | **Third Preview in JDK 23**. | Historical origin only; do not teach new deployments via old preview flags. |
 
-### 16.1. Class-file major version
+### 16.1. Class-File Major Version
 
-JDK 25 compile target Java 25 thông thường tạo class file có **major version 69**, còn JDK 27 target Java 27 có **major version 71**. Nếu code dùng `--release 25`, dù compiler chạy trên JDK 27, target class files vẫn tương ứng version **69**, nhưng cần test API và startup behavior thực trên runtime 25.
+JDK 25 targeting Java 25 normally emits class files with **major version 69**, while JDK 27 targeting Java 27 emits **major version 71**. If code uses `--release 25`, even when compiled on JDK 27, target class files still correspond to version **69**, though actual APIs and startup behavior should be tested on runtime 25.
 
 ```bash
 javac --release 25 HelloArgs.java
 javap -verbose HelloArgs.class
 ```
 
-Trong output `javap`, tìm `major version: 69`. Bài viết **không dựa vào việc class name của implicit class là một API được phép import**; `HelloArgs` ở đây chỉ là tên file/class artifact mà compiler/launcher dùng để chạy.
+In `javap` output, look for `major version: 69`. This lesson **does not rely on the implicit class's class name being an importable API**; `HelloArgs` here is solely the file/class artifact name used by the compiler/launcher to execute.
 
-**Đừng áp cách kiểm preview class minor = 65535 ở Java23 cho source final JDK25.** Khi dùng tính năng đã final, không cần `--enable-preview` và không cần phát hành một preview-marked binary cho tính năng này.
+**Do not apply Java 23 preview checks (`minor = 65535`) to JDK 25 final source.** When using the finalized feature, `--enable-preview` is unnecessary and there is no preview-marked binary to distribute for this feature.
 
-### 16.2. Không nhầm source compatibility với runtime compatibility
+### 16.2. Do Not Confuse Source Compatibility With Runtime Compatibility
 
-Thực hành phân biệt ba câu:
+Practice distinguishing three questions:
 
-1. **Source compile được?** Compiler nhận cú pháp compact và instance main; API từ Java target tồn tại.
-2. **Binary có chạy được?** JVM hỗ trợ class file version và kiểu entry point? Ví dụ runtime trước 25 không có hợp đồng instance main final.
-3. **Chương trình chạy đúng?** Arguments/constructor/logic/IO đều hợp lệ với input thật?
+1. **Does source compile?** Does the compiler recognize compact syntax and instance main; do APIs from the Java target exist?
+2. **Can the binary run?** Does the JVM support the class file version and entry-point style? For instance, runtimes prior to 25 lack the final instance-main contract.
+3. **Does the program run correctly?** Are arguments/constructors/logic/IO all valid against real inputs?
 
-Một công cụ build chỉ báo “compile PASS” là **chưa đủ** để xác nhận shell entry point hoạt động. Với CLI production, phải có **smoke test chạy bằng chính lệnh launcher sẽ được đóng gói hoặc deploy**.
+A build tool reporting “compile PASS” is **not enough** to verify the shell entry point works. For production CLIs, include a **smoke test invoked via the exact launcher command that will be packaged or deployed**.
 
-### 16.3. Preview ở Java 23: chỉ dùng để đọc mã cũ
+### 16.3. Java 23 Preview: Only for Reading Legacy Code
 
-Trong một repository năm 2024, bạn có thể gặp:
+In a 2024 repository, you might encounter:
 
 ```bash
-# Minh họa lịch sử JDK 23 third preview; KHÔNG khuyên dùng mới.
+# Historical JDK 23 third preview illustration; NOT recommended for new code.
 javac --enable-preview --release 23 Example23.java
 java --enable-preview Example23
 ```
 
-Hãy xem đó như **dấu hiệu cần migration**:
+Treat that as a **migration signal**:
 
-- Kiểm code có dùng cú pháp `println(...)` không có `IO.` từ preview cũ.
-- Đổi sang `IO.println(...)` hoặc `System.out.println(...)`.
-- Biên dịch lại với **`javac --release 25`** hoặc target đang hỗ trợ, **không thêm preview flag nếu chỉ dùng JEP 512 final**.
-- Chạy lại các smoke tests trên JDK mục tiêu, kiểm command-line args, overload selection và constructor.
-- Không dùng trực tiếp `.class` đã build bằng preview JDK23 rồi kỳ vọng bật flag trên JDK27 sẽ làm nó tương thích.
+- Check whether code uses `println(...)` without `IO.` from the old preview.
+- Update to `IO.println(...)` or `System.out.println(...)`.
+- Recompile with **`javac --release 25`** or a supported target, **without adding preview flags if only using JEP 512 final**.
+- Re-run smoke tests on the target JDK, checking command-line args, overload selection, and constructors.
+- Do not take `.class` files built with JDK 23 preview expecting an option on JDK 27 to make them compatible.
 
-Nếu ứng dụng còn dùng **một preview feature khác** trong JDK27, việc đó có thể đòi `--enable-preview` riêng, nhưng **không phải yêu cầu của compact source/instance main**.
+If the application also uses **another preview feature** in JDK 27, that feature may require `--enable-preview` separately, but **it is not a requirement of compact source/instance main**.
 
-## 17. CI/CD và quản trị dự án nhỏ
+## 17. CI/CD and Managing Small Projects
 
-### 17.1. Matrix kiểm thử thực tế
+### 17.1. Practical Test Matrix
 
-| Job | Command/target | Mục tiêu PASS |
+| Job | Command / Target | PASS Goal |
 |---|---|---|
-| **Toolchain check** | `java --version`, `javac --version` | JDK 25+ và vendor/build đúng policy. |
-| **No-args compact** | `java HelloNoArgs.java a b` | Chạy dù có arguments, không tự đọc chúng. |
-| **Args compact** | `java HelloArgs.java alpha "beta gamma"` | `args.length=2`, giữ nguyên khoảng trắng trong argument thứ hai. |
-| **Varargs entry** | `java VarargsMain.java x y` | `String...` nhận 2 values. |
-| **Overload selection** | `java ChooseInstance.java` | Chọn method có `String[]` ngay cả khi argc = 0. |
-| **Mixed static/instance** | `java ChooseMixed.java x` | Chọn instance `main(String[])` thay vì static `main()`. |
-| **Instance constructor** | `java NamedApp.java a b` | Constructor chạy trước instance `main`. |
-| **Bad input** | `java AddNumbers.java ten 5` | Exit nonzero, lỗi parse rõ, không in kết quả sai. |
-| **Compiled target** | `javac --release 25 ...` và `java ClassName` | Chạy được trên runtime JDK25 và JDK27 theo matrix. |
-| **Production API unit** | Build tool/test runner với named class | Business logic tách khỏi startup được kiểm độc lập. |
+| **Toolchain check** | `java --version`, `javac --version` | JDK 25+ and vendor/build matching policy. |
+| **No-args compact** | `java HelloNoArgs.java a b` | Runs despite arguments, does not read them automatically. |
+| **Args compact** | `java HelloArgs.java alpha "beta gamma"` | `args.length=2`, preserves space inside second argument. |
+| **Varargs entry** | `java VarargsMain.java x y` | `String...` receives 2 values. |
+| **Overload selection** | `java ChooseInstance.java` | Selects `String[]` method even when argc = 0. |
+| **Mixed static/instance** | `java ChooseMixed.java x` | Selects instance `main(String[])` over static `main()`. |
+| **Instance constructor** | `java NamedApp.java a b` | Constructor runs before instance `main`. |
+| **Bad input** | `java AddNumbers.java ten 5` | Exits nonzero, clear parse error, prints no bogus result. |
+| **Compiled target** | `javac --release 25 ...` and `java ClassName` | Runs on JDK 25 and JDK 27 runtimes per matrix. |
+| **Production API unit** | Build tool/test runner with named class | Business logic separated from startup tested independently. |
 
-### 17.2. Minimal Bash smoke suite
+### 17.2. Minimal Bash Smoke Suite
 
-Người học có thể tạo script `verify-main.sh` trong **một thư mục chứa đúng các file minh họa**:
+Learners can create `verify-main.sh` in **a directory containing the exact demo files**:
 
 ```bash
 #!/usr/bin/env bash
@@ -1167,7 +1167,7 @@ set -euo pipefail
 
 java --version
 
-# Mỗi phép đo lại compile source in memory, không phụ thuộc .class cũ.
+# Each run recompiles source in memory, independent of old .class files.
 actual="$(java HelloNoArgs.java alpha)"
 test "$actual" = "Hello từ instance main()!"
 
@@ -1178,7 +1178,7 @@ test "$actual" = "$expected"
 actual="$(java ChooseMixed.java anything)"
 test "$actual" = "instance main(String[]) được chọn"
 
-# Lệnh lỗi phải trả về nonzero, không phải chỉ in thông báo.
+# Failing command must return nonzero, not just print a message.
 if java AddNumbers.java ten 5 >/dev/null 2>&1; then
     echo "FAIL: invalid integer must be rejected" >&2
     exit 1
@@ -1187,51 +1187,51 @@ fi
 echo "MAIN CONTRACT SMOKE TESTS: PASS"
 ```
 
-**Không bật shell script bằng cách tự động chạy các lệnh trong workspace STEP 4**; đây là **nội dung hướng dẫn**. Khi dùng trong CI, thêm timeout cho chương trình có thể block, clean workspace, lưu version/hardware và fail job ngay nếu bất kỳ assertion nào sai.
+**Do not enable shell scripts by automatically running commands inside the STEP 4 workspace**; this is **instructional content**. When used in CI, add timeouts for programs that might block, clean workspaces, record version/hardware, and fail the job immediately if any assertion fails.
 
-### 17.3. Tự động hóa xây source thay vì mang JDK preview cũ
+### 17.3. Automating Source Builds Instead of Carrying Old Preview JDKs
 
-Với dự án có GitHub Actions/GitLab/Jenkins, nên:
+For projects on GitHub Actions/GitLab/Jenkins, you should:
 
-1. Pin **JDK vendor và major release** trong CI toolchain.
-2. Cấu hình **`--release 25`** hoặc minimum supported runtime tương ứng.
-3. Không bật `--enable-preview` toàn repository chỉ vì bài học 2024 nhắc Java23.
-4. Chạy tests cho **named modules/library components**, và CLI smoke tests cho entry class.
-5. Dùng tagged builds, kết quả test và source commit để tái lập docs/artifacts.
-6. Khi cập nhật runtime, kiểm **launcher precedence và constructor assumptions**; không suy luận chỉ từ version của compiler.
+1. Pin the **JDK vendor and major release** in the CI toolchain.
+2. Configure **`--release 25`** or the corresponding minimum supported runtime.
+3. Do not enable `--enable-preview` repository-wide merely because 2024 lessons mentioned Java 23.
+4. Run unit tests for **named modules/library components**, and CLI smoke tests for entry classes.
+5. Use tagged builds, test results, and source commits to reproduce docs/artifacts.
+6. When updating the runtime, verify **launcher precedence and constructor assumptions**; do not infer solely from compiler version.
 
-Đối với **production CLI** quan trọng, nên có một điểm khởi động và đường quản lý lỗi/exit code rõ ràng; compact source dùng để dạy và thử nghiệm là tốt nhưng không bắt buộc cho application architecture.
+For critical **production CLIs**, maintain a clear startup point and error/exit-code handling path; compact source is great for teaching and experimentation, not mandatory for application architecture.
 
-## 18. Troubleshooting: nhận diện lỗi và hướng khắc phục
+## 18. Troubleshooting: Identifying Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có khả năng nhất | Hành động |
+| Symptom | Most Likely Cause | Action |
 |---|---|---|
-| JDK 23 báo `preview feature disabled` cho `void main()` | JEP 477 mới third preview năm 2024. | Chọn JDK 25+ để dùng JEP 512 **final**, không biến preview JDK23 thành baseline mới. |
-| `error: cannot find symbol: println` | `java.lang.IO` không tự import static methods trong JDK25+. | Đổi `println(...)` thành `IO.println(...)`. |
-| `error: cannot find symbol: IO` | Compiler/runtime <25 hoặc code đang dùng vị trí package cũ. | Dùng JDK25+ và `java.lang.IO` chuẩn, hoặc `System.out.println`. |
-| `Error: Could not find or load main class HelloArgs` | Chạy `java HelloArgs` nhưng class chưa compile/classpath sai. | `java HelloArgs.java`, hoặc `javac ...` rồi `java HelloArgs`. |
-| Không có launchable main | Method sai return type, `private`, sai số/kiểu tham số. | Dùng `void main()` hoặc `void main(String[]/String...)` non-private. |
-| `private void main()` hợp lệ trong named class nhưng launcher không chạy | Java class có member private hợp lệ nhưng không có **candidate**. | Đổi access, dùng một main launchable. |
-| Instance main fail với constructor cần `String` | Launcher tạo object bằng **no-arg constructor**. | Cung cấp no-arg non-private, hoặc dùng static bootstrap. |
-| `main()` không thấy `args` | Method không khai báo tham số, không có biến args. | Dùng `main(String[] args)` khi CLI phải nhận arguments. |
-| Có hai overload nhưng `main()` không được gọi | `main(String[])` có ưu tiên cao hơn. | Chỉ giữ một entry point hoặc đổi sang helper method tên khác. |
-| `args[0]` báo lỗi | Không có arguments; mảng rỗng. | Kiểm `args.length`, in usage. |
-| Lệnh `java HelloArgs.java "two words"` tạo một element | Shell quote grouping. | Là hành vi đúng; đừng tự tách chuỗi có dấu cách nếu không yêu cầu. |
-| Lệnh `java HelloArgs.java -Dfoo=bar` không set property | Option đứng **sau** source file, thành app argument. | Đưa `-Dfoo=bar` **trước** source file. |
-| `main(String[] args)` nhận số dưới dạng text | CLI đưa vào mảng `String`. | Parse bằng `Integer/Long.parse...` rồi kiểm lỗi/overflow. |
-| Named class package được nhưng compact source có `package` lại lỗi | Implicit class được đặt trong unnamed package. | Dùng ordinary class có tên khi cần package/module. |
-| Code compile trên JDK27 nhưng chạy JDK25 lỗi class version | Đã tạo class major 71 khi không đặt target. | `javac --release 25` và chạy test trên JDK25 thực. |
-| Cảnh báo/flag preview khi port mã năm 2024 | Source/artifact còn phụ thuộc JEP477 preview cũ hoặc preview khác. | Chuyển mã JEP512 final, kiểm các feature preview khác độc lập. |
-| Javadoc không document implicit class như public API | Implicit class không có tên source để các class khác import; chỉ là entry point. | Dùng named class cho public API và library docs. |
-| `java --source 25` vẫn báo syntax lỗi | Source code thật sai hoặc dùng JDK không hỗ trợ release/feature. | Kiểm `java --version`, `javac`, code và launcher diagnostics. |
+| JDK 23 reports `preview feature disabled` for `void main()` | JEP 477 was third preview in 2024. | Choose JDK 25+ to use **final** JEP 512, rather than making JDK 23 preview the new baseline. |
+| `error: cannot find symbol: println` | `java.lang.IO` does not auto-import static methods in JDK 25+. | Change `println(...)` to `IO.println(...)`. |
+| `error: cannot find symbol: IO` | Compiler/runtime < 25 or code using legacy package location. | Use JDK 25+ and standard `java.lang.IO`, or `System.out.println`. |
+| `Error: Could not find or load main class HelloArgs` | Running `java HelloArgs` when class is uncompiled or classpath is wrong. | `java HelloArgs.java`, or `javac ...` then `java HelloArgs`. |
+| No launchable main | Method has wrong return type, `private`, or wrong parameter count/type. | Use non-private `void main()` or `void main(String[]/String...)`. |
+| `private void main()` valid in named class yet launcher won't run | Java class has a valid private member, but no **candidate**. | Change access, provide a launchable main. |
+| Instance main fails with constructor needing `String` | Launcher instantiates object via **no-arg constructor**. | Provide non-private no-arg constructor, or use static bootstrap. |
+| `main()` does not see `args` | Method declares no parameter, so no `args` variable exists. | Use `main(String[] args)` when CLI must accept arguments. |
+| Both overloads exist yet `main()` is not called | `main(String[])` has higher precedence. | Keep only one entry point or rename helper method. |
+| `args[0]` throws error | No arguments; empty array. | Check `args.length`, print usage. |
+| `java HelloArgs.java "two words"` produces one element | Shell quote grouping. | Intended behavior; do not split space-containing strings unless required. |
+| `java HelloArgs.java -Dfoo=bar` does not set property | Option placed **after** source file, becoming an app argument. | Put `-Dfoo=bar` **before** source file. |
+| `main(String[] args)` receives numbers as text | CLI passes a `String` array. | Parse via `Integer/Long.parse...` and check errors/overflow. |
+| Named class package works, yet compact source with `package` errors | Implicit class is placed in unnamed package. | Use a named ordinary class when a package/module is needed. |
+| Code compiled on JDK 27 fails on JDK 25 with class version error | Emitted class major 71 without specifying target. | `javac --release 25` and test on real JDK 25. |
+| Preview warnings/flags when porting 2024 code | Source/artifact still depends on legacy JEP 477 preview or another preview. | Migrate code to final JEP 512, check any other preview features independently. |
+| Javadoc does not document implicit class as public API | Implicit class has no source name for other classes to import; entry point only. | Use named classes for public APIs and library docs. |
+| `java --source 25` still reports syntax error | Actual source code is invalid or JDK does not support release/feature. | Check `java --version`, `javac`, code, and launcher diagnostics. |
 
-**Nguyên tắc chẩn đoán:** tách lỗi **Java compiler**, **launcher/constructor**, **program arguments** và **business logic**. Không sửa nhầm bằng cách bật mọi JVM flag hoặc copy code preview cũ.
+**Diagnostic principle:** separate **Java compiler**, **launcher/constructor**, **program arguments**, and **business logic** errors. Do not mistakenly “fix” by turning on every JVM flag or copying legacy preview code.
 
-## 19. Góc nâng cao: các candidate `main` có thể được kế thừa
+## 19. Advanced Corner: `main` Candidates Can Be Inherited
 
-Theo [JLS 27 §12.1.4](https://docs.oracle.com/javase/specs/jls/se27/html/jls-12.html#jls-12.1.4), candidate `main` có thể được khai báo **trực tiếp** hoặc **kế thừa** ở initial class. Vì vậy tên method `main` không nhất thiết xuất hiện trực tiếp trong file class được launch.
+Per [JLS 27 §12.1.4](https://docs.oracle.com/javase/specs/jls/se27/html/jls-12.html#jls-12.1.4), a `main` candidate can be **directly declared** or **inherited** in the initial class. Therefore, the `main` method name does not necessarily appear directly inside the launched class's file.
 
-File `InheritedMain.java` (named classes, không phải compact source):
+File `InheritedMain.java` (named classes, not compact source):
 
 ```java
 class BaseMain {
@@ -1247,250 +1247,250 @@ class InheritedMain extends BaseMain {
 }
 ```
 
-Trên JDK 25–27, người học có thể biên dịch và launch:
+On JDK 25–27, learners can compile and launch:
 
 ```bash
 javac --release 25 InheritedMain.java
 java InheritedMain hello
 ```
 
-Kết quả **theo quy tắc lựa chọn**:
+Output **per selection rules**:
 
 ```text
 INHERITED ARRAY MAIN, count=1
 ```
 
-**Giải thích:** `InheritedMain` kế thừa `main(String[])` từ `BaseMain`; mặc dù khai báo một `main()` tại chỗ, launcher vẫn chọn candidate có mảng trước. Điều này có thể gây bất ngờ nếu thư viện/base class vô tình giới thiệu một method có signature launchable.
+**Explanation:** `InheritedMain` inherits `main(String[])` from `BaseMain`; even though it declares a local `main()`, the launcher still selects the array candidate first. This can be surprising if a library/base class accidentally introduces a method with a launchable signature.
 
-**Production guidance:** tránh xây một hệ thống entry point dựa trên việc kế thừa và overload các methods tên `main`. Tốt hơn là có **entry point rõ ràng** và sử dụng helper methods với tên mô tả ý nghĩa. Đây là bài nâng cao để hiểu đặc tả, không phải pattern cần nhân rộng.
+**Production guidance:** avoid building an entry-point system relying on inheriting and overloading methods named `main`. Better to keep an **explicit entry point** and use descriptively named helper methods. This is an advanced exercise for understanding the spec, not a pattern to replicate.
 
-### 19.1. Có bao nhiêu dạng `main` được Java 25 chấp nhận?
+### 19.1. How Many Forms of `main` Are Accepted by Java 25?
 
-Nếu chỉ tính các lựa chọn độc lập:
+Counting only independent choices:
 
-- 3 mức truy cập hợp lệ: **`public`, `protected`, package-private**.
-- 2 hình thức: **`static` hoặc instance**.
-- 2 dạng tham số: **không có**, hoặc **một mảng `String[]`**.
+- 3 valid access levels: **`public`, `protected`, package-private**.
+- 2 forms: **`static` or instance**.
+- 2 parameter variants: **none**, or **one `String[]` array**.
 
-Ta có **3 × 2 × 2 = 12 hình thức** launchable candidate. `String...` là **một cách viết khác cho `String[]`**, **không** cộng thêm 6 chữ ký mới. Những method `private` hoặc trả kiểu khác `void` không được tính.
+There are **3 × 2 × 2 = 12 forms** of launchable candidates. `String...` is **an alternative syntax for `String[]`**, **not** adding 6 new signatures. Methods that are `private` or return a non-`void` type do not count.
 
-Đây cũng là lý do ngôn ngữ Java mới cho phép nhiều kiểu entry point hơn trước, nhưng **sự linh hoạt không buộc ta phải sử dụng tất cả biến thể**. Với code team quy mô lớn, **`public static void main(String[])` vẫn dễ nhận biết** và thích hợp.
+This explains why modern Java permits more entry-point forms than before, yet **flexibility does not compel using every variant**. In large team codebases, **`public static void main(String[])` remains easily recognizable** and appropriate.
 
-## 20. Bài tập thực hành theo cấp độ
+## 20. Progressive Practice Exercises
 
-### Bài 1 — Chương trình không tham số
+### Exercise 1 — Parameterless Program
 
-Viết file compact `HelloNoArgs.java` chỉ gồm `void main()` in `Xin chào`. Chạy với JDK 25+, không dùng preview flags. Chứng minh file source không cần tường minh khai báo `class`.
+Write a compact file `HelloNoArgs.java` containing only `void main()` printing `Xin chào`. Run with JDK 25+, without preview flags. Prove the source file needs no explicit `class` declaration.
 
-**Điểm đạt:** `java HelloNoArgs.java` chạy, output chính xác.
+**Pass criterion:** `java HelloNoArgs.java` runs with exact output.
 
-### Bài 2 — Truyền arguments tới instance method
+### Exercise 2 — Passing Arguments to an Instance Method
 
-Viết `void main(String[] args)` in `args.length` và từng `args[i]`. Chạy với ba arguments, trong đó có một giá trị chứa dấu cách.
+Write `void main(String[] args)` printing `args.length` and each `args[i]`. Run with three arguments, one containing a space.
 
-**Điểm đạt:** dấu nháy shell giữ được argument nhiều từ trong một phần tử.
+**Pass criterion:** shell quotes preserve the multi-word argument inside a single element.
 
-### Bài 3 — Không có arguments
+### Exercise 3 — No Arguments
 
-Chạy một chương trình có `void main(String[] args)` nhưng không truyền gì. Sau đó cho code đọc `args[0]` mà không kiểm tra để quan sát negative case trong project thử nghiệm.
+Run a program with `void main(String[] args)` without passing anything. Then make the code read `args[0]` unchecked to observe the negative case in an experimental project.
 
-**Điểm đạt:** hiểu mảng rỗng và cách kiểm `args.length` trước khi index.
+**Pass criterion:** understand empty arrays and checking `args.length` before indexing.
 
-### Bài 4 — `String... args`
+### Exercise 4 — `String... args`
 
-Đổi signature từ `String[] args` sang `String... args` mà không sửa business logic. Vì sao CLI output không đổi? Hãy thử khai báo cả hai method trong cùng class và ghi compiler error.
+Change the signature from `String[] args` to `String... args` without altering business logic. Why does the CLI output stay the same? Try declaring both methods in the same class and note the compiler error.
 
-**Điểm đạt:** giải thích varargs/array là cùng signature launcher.
+**Pass criterion:** explain varargs/array share the same launcher signature.
 
-### Bài 5 — Hai instance methods
+### Exercise 5 — Two Instance Methods
 
-Tạo file có cả `void main()` và `void main(String[])`, mỗi method in thông báo khác nhau. Chạy với **0** và **2** arguments.
+Create a file with both `void main()` and `void main(String[])`, each printing a different message. Run with **0** and **2** arguments.
 
-**Điểm đạt:** lần nào cũng chọn `main(String[])`, không phụ thuộc `args.length`.
+**Pass criterion:** `main(String[])` is chosen both times, regardless of `args.length`.
 
-### Bài 6 — Static và instance trộn lẫn
+### Exercise 6 — Mixing Static and Instance
 
-Tạo `static void main()` và `void main(String[])`. Dự đoán method được gọi trước khi chạy.
+Create `static void main()` and `void main(String[])`. Predict which method is invoked before running.
 
-**Điểm đạt:** instance `main(String[])` thắng static `main()`.
+**Pass criterion:** instance `main(String[])` beats static `main()`.
 
-### Bài 7 — Lifecycle của instance
+### Exercise 7 — Instance Lifecycle
 
-Tạo một **named class** có constructor no-args in thông báo và instance `main(String[])` đọc một field khởi tạo trong constructor.
+Create a **named class** with a no-args constructor printing a message and an instance `main(String[])` reading a field initialized in the constructor.
 
-**Điểm đạt:** output chứng minh constructor chạy trước instance main; class compile/run JDK25+.
+**Pass criterion:** output proves the constructor runs before instance main; class compiles/runs on JDK 25+.
 
-### Bài 8 — Không có constructor thích hợp
+### Exercise 8 — No Suitable Constructor
 
-Một named class có only constructor `App(String config)` và `void main()`. Nó compile được không? Launcher có gọi được không? Đề xuất cách sửa.
+A named class has only the constructor `App(String config)` and `void main()`. Does it compile? Can the launcher invoke it? Propose a fix.
 
-**Điểm đạt:** phân biệt compiler với launcher; cung cấp no-args non-private hoặc static bootstrap.
+**Pass criterion:** distinguish compiler from launcher; provide non-private no-args constructor or static bootstrap.
 
-### Bài 9 — Sai access modifier
+### Exercise 9 — Invalid Access Modifier
 
-So sánh `private void main()` ở compact source với ở named class. Nếu không có main nào khác, compiler/launcher báo lỗi ở giai đoạn nào?
+Compare `private void main()` in compact source vs. in a named class. If no other `main` exists, at which stage does the compiler/launcher report an error?
 
-**Điểm đạt:** compact cần một main launchable nên compile fail; named class có thể compile nhưng launch fail.
+**Pass criterion:** compact requires a launchable main so compile fails; named class can compile yet launch fails.
 
-### Bài 10 — Lệnh `java` và `javac`
+### Exercise 10 — `java` vs. `javac` Commands
 
-Chạy một compact file theo hai cách: `java File.java` và `javac --release 25 File.java` rồi `java File`. Phân biệt compilation-in-memory với file class lưu ra đĩa.
+Run a compact file both ways: `java File.java` and `javac --release 25 File.java` then `java File`. Distinguish in-memory compilation from class files written to disk.
 
-**Điểm đạt:** hiểu cả hai workflow, runtime cùng JDK release.
+**Pass criterion:** understand both workflows, running on the same JDK release.
 
-### Bài 11 — `java.lang.IO` bản final
+### Exercise 11 — Final `java.lang.IO`
 
-Tạo source với `IO.println(...)`, rồi cố thay bằng `println(...)` không có static import. Khi nào cần `import static java.lang.IO.println;`?
+Create source with `IO.println(...)`, then try replacing it with `println(...)` without static import. When is `import static java.lang.IO.println;` required?
 
-**Điểm đạt:** không dùng kiến thức preview `java.io.IO` của Java 23.
+**Pass criterion:** do not use Java 23 preview `java.io.IO` knowledge.
 
-### Bài 12 — Tính tổng có validation
+### Exercise 12 — Validated Summation
 
-Xây `AddNumbers.java` nhận đúng hai arguments, parse kiểu `long` và dùng `Math.addExact`. Test các ca argc = 0/1/2/3, input không phải số và overflow.
+Build `AddNumbers.java` accepting exactly two arguments, parsing as `long`, and using `Math.addExact`. Test argc = 0/1/2/3, non-numeric input, and overflow.
 
-**Điểm đạt:** exit nonzero khi invalid, không âm thầm trả kết quả sai.
+**Pass criterion:** nonzero exit on invalid input, never silently printing wrong results.
 
-### Bài 13 — JVM property so với program argument
+### Exercise 13 — JVM Property vs. Program Argument
 
-So sánh `java -Dmode=test HelloArgs.java x` với `java HelloArgs.java -Dmode=test x`. Kiểm bằng `System.getProperty("mode")` và `Arrays.toString(args)`.
+Compare `java -Dmode=test HelloArgs.java x` with `java HelloArgs.java -Dmode=test x`. Inspect with `System.getProperty("mode")` and `Arrays.toString(args)`.
 
-**Điểm đạt:** biết option JVM đặt **trước** filename, arguments đặt **sau** filename.
+**Pass criterion:** know JVM options go **before** filename, program arguments go **after** filename.
 
-### Bài 14 — Migrate từ Java23 preview sang Java25+
+### Exercise 14 — Migrating From Java 23 Preview to Java 25+
 
-Một bài giảng năm 2024 dùng `--enable-preview` và `println("Hello")` trong implicitly declared class. Chỉ ra **hai thay đổi cụ thể** cần làm cho cách viết ổn định ở JDK25+.
+A 2024 lecture used `--enable-preview` and `println("Hello")` in an implicitly declared class. Point out **two concrete changes** needed for the stable JDK 25+ style.
 
-**Điểm đạt:** bỏ preview flags, dùng `IO.println` hoặc `System.out.println` bản chuẩn.
+**Pass criterion:** remove preview flags, use standard `IO.println` or `System.out.println`.
 
-### Bài 15 — Chuyển thành ordinary class
+### Exercise 15 — Converting to an Ordinary Class
 
-Cho một compact source có field, helper method và `void main(String[])`. Hãy chuyển nó thành named class trong package `example.cli` và thêm unit test cho helper. Có thể giữ instance main không?
+Given a compact source with a field, helper method, and `void main(String[])`, convert it into a named class in package `example.cli` and add a unit test for the helper. Can instance main be retained?
 
-**Điểm đạt:** named instance main vẫn hợp lệ nếu có constructor no-args truy cập được; hoặc dùng static composition root để quản lý dependencies.
+**Pass criterion:** named instance main remains valid if an accessible no-args constructor exists; or use a static composition root to manage dependencies.
 
-### Bài 16 — Chọn entry point khi kế thừa
+### Exercise 16 — Entry-Point Selection With Inheritance
 
-Cho class `BaseMain` có `public void main(String[])`, subclass có `void main()`. Dự đoán launcher gọi method nào khi launch subclass và giải thích theo JLS.
+Given class `BaseMain` with `public void main(String[])` and a subclass with `void main()`. Predict which method the launcher invokes when launching the subclass and explain per JLS.
 
-**Điểm đạt:** candidate kế thừa `main(String[])` thắng local `main()`.
+**Pass criterion:** inherited candidate `main(String[])` beats local `main()`.
 
-### Bài 17 — Chính sách team và khả năng nâng cấp
+### Exercise 17 — Team Policy and Upgradeability
 
-Thiết kế checklist cho một CLI nhỏ viết bằng JDK25 final: toolchain, signature, input validation, error codes, classpath, regression tests và kế hoạch chuyển sang packages/modules nếu cần.
+Design a checklist for a small CLI written in JDK 25 final: toolchain, signature, input validation, error codes, classpath, regression tests, and plan to migrate to packages/modules if needed.
 
-**Điểm đạt:** không phụ thuộc preview JDK23, có source-level compatibility và smoke tests thật.
+**Pass criterion:** no reliance on JDK 23 preview; includes source-level compatibility and real smoke tests.
 
-## 21. Đáp án định hướng và rubric
+## 21. Guided Answers and Rubric
 
-### 21.1. Đáp án nhanh
+### 21.1. Quick Answers
 
-| Nhóm bài | Đáp án cốt lõi |
+| Exercise Group | Core Answer |
 |---|---|
-| **1–3** | `void main()` hợp lệ, không nhận args; `void main(String[])` nhận mảng, argc=0 khi không có đối số và không đọc phần tử 0 nếu rỗng. |
-| **4–6** | `String...` và `String[]` cùng signature; method có array được chọn trước no-args dù static/instance. |
-| **7–9** | Instance main cần object/no-arg constructor; compact có constructor mặc định; `private main` không launchable. |
-| **10–11** | `java File.java` compile trực tiếp; `javac --release 25` tạo class; `java.lang.IO` dùng `IO.println` trên JDK25+. |
-| **12–13** | Parse/validate arguments; `Math.addExact`; JVM options trước source filename, program args sau. |
-| **14–15** | JEP512 final JDK25 nên không preview flags; port IO theo final, dùng named class cho package/API hoặc DI. |
-| **16–17** | Inherited `main(String[])` được ưu tiên; team policy có smoke tests, release pinning và lifecycle rõ. |
+| **1–3** | `void main()` is valid, receives no args; `void main(String[])` receives array, argc=0 with no args, and must not read index 0 if empty. |
+| **4–6** | `String...` and `String[]` share the same signature; array method is chosen before no-args regardless of static/instance. |
+| **7–9** | Instance main needs an object/no-arg constructor; compact has default constructor; `private main` is not launchable. |
+| **10–11** | `java File.java` compiles directly; `javac --release 25` creates class; `java.lang.IO` uses `IO.println` on JDK 25+. |
+| **12–13** | Parse/validate arguments; `Math.addExact`; JVM options before source filename, program args after. |
+| **14–15** | JEP 512 is final in JDK 25 so no preview flags; port IO to final, use named class for packages/APIs or DI. |
+| **16–17** | Inherited `main(String[])` is prioritized; team policy includes smoke tests, release pinning, and clear lifecycle. |
 
-### 21.2. Tiêu chí chấm điểm
+### 21.2. Grading Rubric
 
-| Tiêu chí | Trọng số | Mức đạt |
+| Criterion | Weight | Passing Standard |
 |---|---:|---|
-| **Nhận diện phiên bản** | 15% | Phân biệt JDK23 preview với JDK25+ final, IO đúng package. |
-| **Hai dạng instance main** | 20% | Viết, chạy `main()` và `main(String[])`; hiểu args/varargs. |
-| **Launcher precedence** | 20% | Dự đoán đúng overload với static/instance, argc 0/2. |
-| **Object lifecycle/access** | 15% | Named class, no-arg constructor, non-private method, static bootstrap. |
+| **Version awareness** | 15% | Distinguishes JDK 23 preview from JDK 25+ final; IO uses proper package. |
+| **Two instance main forms** | 20% | Writes and runs `main()` and `main(String[])`; understands args/varargs. |
+| **Launcher precedence** | 20% | Correctly predicts overload with static/instance, argc 0/2. |
+| **Object lifecycle / access** | 15% | Named class, no-arg constructor, non-private method, static bootstrap. |
 | **CLI correctness** | 15% | Validation, quoting, error codes, no secret logging. |
-| **Toolchain/testing** | 15% | Source-file mode, `--release 25`, CI smoke tests, compatibility. |
+| **Toolchain / testing** | 15% | Source-file mode, `--release 25`, CI smoke tests, compatibility. |
 
-**Tổng: 100%.** Không cho điểm đầy đủ chỉ vì chương trình biên dịch nếu người học **chưa chứng minh** main nào thực sự chạy và arguments có đi vào đúng method không.
+**Total: 100%.** Do not award full credit merely because a program compiles if the learner **has not verified** which `main` actually ran and whether arguments reached the right method.
 
-## 22. Checklist trước khi dùng compact source trong sản phẩm
+## 22. Pre-Production Checklist for Compact Source
 
 ```text
-[ ] Biết Java 23/JEP477 chỉ là Third Preview lịch sử.
-[ ] Dùng JDK25+ cho JEP512 Compact Source Files and Instance Main Methods final.
-[ ] Không bật --enable-preview nếu chỉ sử dụng JEP512 stable.
-[ ] Đã ghi JDK vendor, major/patch/build và minimum runtime support.
-[ ] Biết compact file không cần khai báo class, nhưng vẫn là Java class ngầm.
-[ ] Compact source nằm unnamed package/module; không khai báo package.
-[ ] Không tham chiếu tên implicit class như một public API để import/new.
-[ ] Mỗi compact source phải có ít nhất một launchable main.
-[ ] Nếu CLI không cần arguments, void main() hợp lệ.
-[ ] Nếu CLI cần arguments, void main(String[] args) hoặc String... args hợp lệ.
-[ ] Một String[] không bao giờ tự chuyển giá trị sang int/long.
-[ ] Không đọc args[0] khi chưa kiểm args.length.
-[ ] Biết main(String[]) được chọn trước main() dù không truyền args.
-[ ] Biết chọn static/instance sau khi chọn signature, không mặc định static thắng.
-[ ] Không khai báo main(String[]) và main(String...) cùng class.
-[ ] main phải trả void và không private; public/protected/package được phép.
-[ ] Instance main trong named class có no-arg constructor non-private rõ ràng.
-[ ] Dùng static bootstrap khi cần constructor có tham số/dependency injection.
-[ ] JDK25+ gọi IO.println thay vì println không import static.
-[ ] Không dùng java.io.IO preview JDK23 như cách được khuyến nghị mới.
-[ ] Hiểu java File.java khác java File sau khi javac đã build class.
-[ ] Khi target Java25, dùng javac --release 25 và test runtime JDK25 thực.
-[ ] JVM options (-D/--...) đặt trước tên source file, app args đặt sau.
-[ ] Quote arguments chứa dấu cách đúng shell, không tự ý split.
-[ ] Có invalid input/overflow/exit-code tests cho CLI.
-[ ] Không log secrets/raw arguments không an toàn.
-[ ] Source/file/JVM version được pin trong CI và reproducible.
-[ ] Có smoke tests cho startup method/constructor/args selection.
-[ ] Có kế hoạch chuyển compact program thành named class khi project lớn.
-[ ] Code lỗi, preview lịch sử và negative fixtures không bị ship nhầm.
+[ ] Know Java 23/JEP 477 was only historical Third Preview.
+[ ] Use JDK 25+ for final JEP 512 Compact Source Files and Instance Main Methods.
+[ ] Do not enable --enable-preview if using only stable JEP 512.
+[ ] Recorded JDK vendor, major/patch/build, and minimum runtime support.
+[ ] Know compact file needs no class declaration, yet is still an implicit Java class.
+[ ] Compact source lives in unnamed package/module; do not declare package.
+[ ] Do not reference implicit class name as a public API to import/new.
+[ ] Every compact source must have at least one launchable main.
+[ ] If CLI needs no arguments, void main() is valid.
+[ ] If CLI needs arguments, void main(String[] args) or String... args is valid.
+[ ] A String[] never auto-converts values to int/long.
+[ ] Do not read args[0] before checking args.length.
+[ ] Know main(String[]) is selected before main() even when passing no args.
+[ ] Know static/instance is handled after signature selection; static does not win by default.
+[ ] Do not declare both main(String[]) and main(String...) in the same class.
+[ ] main must return void and not be private; public/protected/package are allowed.
+[ ] Instance main in named class has an explicit non-private no-arg constructor.
+[ ] Use static bootstrap when parameterized constructors/dependency injection are needed.
+[ ] On JDK 25+, call IO.println instead of println without static import.
+[ ] Do not use JDK 23 preview java.io.IO as a newly recommended approach.
+[ ] Understand java File.java differs from java File after javac builds the class.
+[ ] When targeting Java 25, use javac --release 25 and test on real JDK 25 runtime.
+[ ] Put JVM options (-D/--...) before source filename, app args after.
+[ ] Quote arguments containing spaces properly per shell; do not split manually.
+[ ] Have invalid input/overflow/exit-code tests for CLI.
+[ ] Do not log secrets/raw arguments unsafely.
+[ ] Source/file/JVM versions are pinned in CI and reproducible.
+[ ] Have smoke tests for startup method/constructor/args selection.
+[ ] Have a plan to convert compact program to named class as the project grows.
+[ ] Broken code, historical previews, and negative fixtures are not accidentally shipped.
 ```
 
-## 23. Tóm tắt trực quan: chọn loại entry point nào?
+## 23. Visual Summary: Which Entry Point to Choose?
 
-| Nhu cầu | Cú pháp | Nên chọn khi |
+| Need | Syntax | When to Choose |
 |---|---|---|
-| In kết quả/tác vụ cố định, không cần CLI args | `void main()` trong compact source | Bài tập, demo, chương trình ngắn, JDK25+. |
-| Đọc một hoặc nhiều CLI arguments | `void main(String[] args)` trong compact source | CLI đơn giản, parse/validate args rõ ràng. |
-| Dùng varargs với cùng semantics | `void main(String... args)` | Ưa cú pháp `...`; không có lợi thế launch riêng. |
-| Entry point nằm trong named class, state nhỏ | `void main(String[] args)` trong named class | Có constructor không tham số phù hợp, muốn instance state. |
-| Entry point tạo service object với dependencies | `public static void main(String[] args)` | Ứng dụng lớn, DI/config, public tooling, legacy compatibility. |
-| Có cả `main()` và `main(String[])` | Launcher chọn **`String[]`** | Chỉ để hiểu overload/legacy; tránh nhiều entry points trong production. |
-| Chỉ có `private main`/`int main`/constructor nhận tham số | **Không phải entry point hợp lệ** trong trường hợp không có candidate khác | Sửa method/constructor thay vì thêm preview flags. |
+| Print result/fixed task, no CLI args needed | `void main()` in compact source | Exercises, demos, short programs, JDK 25+. |
+| Read one or more CLI arguments | `void main(String[] args)` in compact source | Simple CLI, clear args parsing/validation. |
+| Use varargs with identical semantics | `void main(String... args)` | Prefer `...` syntax; no distinct launch advantage. |
+| Entry point inside named class, small state | `void main(String[] args)` in named class | Has suitable no-arg constructor, wants instance state. |
+| Entry point builds service object with dependencies | `public static void main(String[] args)` | Large apps, DI/config, public tooling, legacy compatibility. |
+| Both `main()` and `main(String[])` present | Launcher picks **`String[]`** | Only to understand overloads/legacy; avoid multiple entry points in production. |
+| Only `private main` / `int main` / parameterized ctor | **Not a valid entry point** if no other candidate exists | Fix method/constructor rather than adding preview flags. |
 
-### 23.1. Quy tắc nhớ ngắn
+### 23.1. Short Rule of Thumb
 
-> **Có mảng thì chọn `main(String[])`; không có mảng mới chọn `main()`. Sau khi chọn, `static` thì gọi trực tiếp, instance thì tạo đối tượng.**
+> **Array present → pick `main(String[])`; no array → pick `main()`. Once picked, `static` invokes directly, instance instantiates an object.**
 
-Quy tắc này **không thay đổi** chỉ vì command line có 0 hay 10 arguments. `main()` không nhận mảng, nhưng vẫn chạy khi user truyền thêm command-line tokens.
+This rule **does not change** whether the command line has 0 or 10 arguments. `main()` does not receive the array, yet still runs when the user passes command-line tokens.
 
-## 24. Kết luận áp dụng cho Java hiện hành
+## 24. Conclusion Applicable to Current Java
 
-**Java 23** đóng vai trò **bước preview lịch sử** cho *Implicitly Declared Classes and Instance Main Methods*. Đến **Java 25**, [JEP 512](https://openjdk.org/jeps/512) đã hoàn tất, trở thành **Compact Source Files and Instance Main Methods** với những biểu đạt ngắn gọn như `void main()` và `void main(String[] args)`; các khả năng này **tiếp tục áp dụng trên JDK 27**. Không cần preview/incubator options để dùng chính tính năng này.
+**Java 23** served as a **historical preview step** for *Implicitly Declared Classes and Instance Main Methods*. By **Java 25**, [JEP 512](https://openjdk.org/jeps/512) completed it into **Compact Source Files and Instance Main Methods** with concise forms like `void main()` and `void main(String[] args)`; these capabilities **continue to apply on JDK 27**. No preview/incubator options are needed to use this feature itself.
 
-Hai biến thể **có hoặc không có `String[]`** khác nhau ở **giao diện nhận program arguments**:
+The two variants **with or without `String[]`** differ in the **interface for receiving program arguments**:
 
-- **`void main()`** thích hợp cho chương trình không có yêu cầu CLI arguments.
-- **`void main(String[] args)`** thích hợp cho chương trình cần xử lý tokens command line, kèm kiểm tra số lượng, kiểu, phạm vi giá trị và lỗi.
-- **`void main(String... args)`** là cách viết varargs cùng kiểu mảng, không phải một overload có thứ tự khác.
+- **`void main()`** suits programs with no CLI argument requirements.
+- **`void main(String[] args)`** suits programs needing to process command-line tokens, along with checks for count, type, value range, and errors.
+- **`void main(String... args)`** is varargs syntax of the same array type, not an overload with separate precedence.
 
-Khi cả hai signature cùng tồn tại, **launcher ưu tiên `main(String[])`**, ngay cả nếu no-args là static và array signature là instance. Với instance main, JVM/launcher cần khởi tạo object; implicit class có constructor mặc định, còn named class cần constructor không tham số phù hợp. **Không nhầm tính hợp lệ của một Java method với điều kiện để Java launcher chọn nó.**
+When both signatures coexist, **the launcher prioritizes `main(String[])`**, even if the no-args method is static and the array signature is instance. With instance main, the JVM/launcher needs to instantiate an object; an implicit class has a default constructor, while a named class needs a suitable no-argument constructor. **Do not confuse the validity of a Java method with the conditions for the Java launcher to select it.**
 
-**Cách triển khai được khuyến nghị năm 2026**: dùng JDK 25 LTS hoặc JDK còn được vendor hỗ trợ; học compact source trên code ngắn; dùng `IO.println(...)` từ `java.lang.IO` bản final; biên dịch target rõ với `--release`, chạy CLI smoke tests; khi ứng dụng phát triển thành API/service nhiều modules, **chuyển sang named class và entry point thích hợp**, không gắng giữ mọi thứ trong một compact source.
+**Recommended practice in 2026**: use JDK 25 LTS or a vendor-supported JDK; learn compact source on short code; use `IO.println(...)` from final `java.lang.IO`; compile explicit targets with `--release` and run CLI smoke tests; when an application grows into a multi-module API/service, **migrate to named classes and an appropriate entry point**, rather than forcing everything into one compact source.
 
-## 25. Tài liệu chính thức và nguồn kiểm chứng
+## 25. Official Documentation and Verification Sources
 
-1. [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — tính năng được hoàn thiện trong JDK 25, cú pháp chuẩn và mục tiêu giảm boilerplate.
+1. [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — feature finalized in JDK 25, standard syntax, and goal of reducing boilerplate.
 2. [Oracle JDK 27 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html) — implicit class, `void main()`, `void main(String[] args)`, I/O, automatic imports, source-file invocation, selection rules.
-3. [Oracle JDK 25 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — tài liệu bản final đầu tiên, đối chiếu hành vi khi triển khai trên JDK 25 LTS.
-4. [Java Language Specification SE 27 §12.1.4 — Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se27/html/jls-12.html#jls-12.1.4) — định nghĩa candidate, quyền truy cập, kiểu trả về, static/instance và **ưu tiên String[] trước no-args**.
-5. [Java Language Specification SE 27 §8.1.8 — Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.1.8) — class ngầm, unnamed package, constructor, member restrictions.
+3. [Oracle JDK 25 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — documentation of the initial final release, reference behavior when deploying on JDK 25 LTS.
+4. [Java Language Specification SE 27 §12.1.4 — Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se27/html/jls-12.html#jls-12.1.4) — candidate definition, access rights, return type, static/instance, and **`String[]` priority before no-args**.
+5. [Java Language Specification SE 27 §8.1.8 — Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.1.8) — implicit class, unnamed package, constructor, member restrictions.
 6. [Oracle JDK 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — source-file mode, program arguments, options, class launch, `--source`.
-7. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release N`, source/API/bytecode target, compiler diagnostics.
-8. [Oracle JDK 27 — The javap Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html) — kiểm bytecode, major/minor class file version sau khi compile.
-9. [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — JEP 512 final, `java.lang.IO` và thay đổi liên quan đến `println`.
-10. [Oracle JDK 27 — java.lang.IO API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/IO.html) — `IO.println`, `IO.print` và `IO.readln`.
-11. [OpenJDK — JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) — giai đoạn **JDK 23 preview**, chỉ dùng đối chiếu lịch sử.
-12. [Oracle JDK 23 — Implicitly Declared Classes and Instance Main Methods](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — cú pháp/thay đổi đã từng là preview JDK 23, không dùng như hướng dẫn production mới.
-13. [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495) — giai đoạn JDK 24 trước khi final.
-14. [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — module import final từ JDK 25, liên hệ với implicit import `java.base` của compact source.
-15. [OpenJDK — JEP 458: Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458) — source-file launcher và phát triển chương trình nhỏ qua nhiều source files.
-16. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — cân nhắc LTS, vendor updates và minimum runtime khi triển khai.
+7. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release N`, source/API/bytecode targets, compiler diagnostics.
+8. [Oracle JDK 27 — The javap Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html) — inspect bytecode, major/minor class file versions after compilation.
+9. [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — final JEP 512, `java.lang.IO`, and changes regarding `println`.
+10. [Oracle JDK 27 — java.lang.IO API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/IO.html) — `IO.println`, `IO.print`, and `IO.readln`.
+11. [OpenJDK — JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) — **JDK 23 preview** phase, for historical comparison only.
+12. [Oracle JDK 23 — Implicitly Declared Classes and Instance Main Methods](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — syntax/changes that were JDK 23 preview, not for new production guidance.
+13. [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495) — JDK 24 phase prior to final.
+14. [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — module import final in JDK 25, related to implicit `java.base` import in compact source.
+15. [OpenJDK — JEP 458: Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458) — source-file launcher and growing small programs across multiple source files.
+16. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — LTS, vendor updates, and minimum runtime considerations for deployment.
 
-> **Giới hạn công việc STEP 4:** Các file `HelloNoArgs.java`, `HelloArgs.java`, `ChooseMixed.java` và những tên tương tự là **ví dụ được viết trong Markdown để người học tự tạo**; worker **không tạo thêm source files trong workspace, chưa chạy compiler/JVM/smoke tests và chưa thực hiện Content QA chuyên môn STEP 6**. Mọi output được ghi là **kỳ vọng cần xác minh** với JDK/toolchain đích; bước QA và test thực tế diễn ra riêng.
+> **STEP 4 Scope Limitation:** Files `HelloNoArgs.java`, `HelloArgs.java`, `ChooseMixed.java`, and similar names are **examples written in Markdown for learners to create themselves**; the worker **did not create additional source files in the workspace, has not run the compiler/JVM/smoke tests, and has not performed STEP 6 domain Content QA**. All outputs are **expected outputs requiring verification** with the target JDK/toolchain; QA and actual test execution occur separately.

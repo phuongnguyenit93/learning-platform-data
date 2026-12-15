@@ -1,37 +1,37 @@
-# Gatherers.windowFixed để chia luồng thành các cửa sổ không chồng lấn
+# Gatherers.windowFixed for Splitting Streams into Non-Overlapping Windows
 
-Khi xử lý dữ liệu theo lô, ta thường cần gom các phần tử liên tiếp của một luồng thành những nhóm có kích thước cố định. Ví dụ, một dịch vụ nhập 1.000 bản ghi có thể gửi từng lô 100 bản ghi đến hệ thống lưu trữ. Java Stream trước đây không có phép trung gian dựng sẵn chuyên cho việc chia luồng thành các cửa sổ như vậy.
+When processing data in batches, we often need to group consecutive elements of a stream into fixed-size groups. For example, a service ingesting 1,000 records might send batches of 100 records at a time to a storage system. Previously, Java Streams had no built-in intermediate operation dedicated to splitting a stream into such windows.
 
-`Gatherers.windowFixed(int windowSize)` cung cấp khả năng đó. Gatherer nhận các phần tử theo thứ tự xuất hiện, gom đủ `windowSize` phần tử thành một `List`, phát danh sách xuống bước tiếp theo rồi bắt đầu cửa sổ mới. Các cửa sổ **không chồng lấn**; nếu cuối luồng còn ít phần tử hơn kích thước yêu cầu, cửa sổ cuối vẫn được phát với số phần tử còn lại.
+`Gatherers.windowFixed(int windowSize)` provides that capability. The gatherer receives elements in encounter order, collects up to `windowSize` elements into a `List`, emits the list to the next step, and starts a new window. The windows are **non-overlapping**; if fewer elements than the requested size remain at the end of the stream, the final window is still emitted with the remaining elements.
 
-Stream Gatherers được giới thiệu ở trạng thái preview trong Java 22 theo JEP 461 và trở thành API ổn định trong Java 24 theo JEP 485. Khi dùng JDK 24 trở lên, `Gatherers.windowFixed` là API final, không cần bật `--enable-preview`.
+Stream Gatherers was introduced as a preview feature in Java 22 under JEP 461 and became a stable API in Java 24 under JEP 485. On JDK 24 and later, `Gatherers.windowFixed` is a final API and does not require `--enable-preview`.
 
-## 1. Cách windowFixed chia dữ liệu
+## 1. How windowFixed Splits Data
 
-Giả sử luồng đầu vào chứa các số từ 1 đến 8 và kích thước cửa sổ là 3:
+Suppose the input stream contains the numbers 1 through 8 and the window size is 3:
 
 ```text
-Đầu vào:       1  2  3  4  5  6  7  8
+Input:         1  2  3  4  5  6  7  8
                 \____/  \____/  \__/
-Cửa sổ:        [1,2,3] [4,5,6] [7,8]
+Windows:       [1,2,3] [4,5,6] [7,8]
 ```
 
-Phần tử trong một cửa sổ được giữ nguyên thứ tự xuất hiện. Sau khi phát một cửa sổ, phần tử tiếp theo sẽ bắt đầu cửa sổ kế tiếp. Vì vậy, một phần tử không xuất hiện trong nhiều cửa sổ như cách hoạt động của cửa sổ trượt.
+Elements within a window preserve their encounter order. After a window is emitted, the next element starts the following window. Therefore, an element does not appear in multiple windows as it does with a sliding window.
 
-| Đặc điểm | Hành vi của `windowFixed(3)` |
+| Characteristic | Behavior of `windowFixed(3)` |
 | --- | --- |
-| Kích thước cửa sổ | Tối đa 3 phần tử |
-| Các cửa sổ | Không chồng lấn |
-| Thứ tự phần tử | Giữ encounter order của luồng |
-| Luồng rỗng | Không tạo cửa sổ nào |
-| Phần còn lại cuối luồng | Tạo cửa sổ cuối nhỏ hơn nếu còn phần tử |
-| `windowSize` nhỏ hơn 1 | Ném `IllegalArgumentException` |
+| Window size | At most 3 elements |
+| Windows | Non-overlapping |
+| Element order | Preserves stream encounter order |
+| Empty stream | Creates no windows |
+| Remainder at end of stream | Creates a smaller final window if elements remain |
+| `windowSize` less than 1 | Throws `IllegalArgumentException` |
 
-Ví dụ: với 8 phần tử và kích thước 3, kết quả có 3 cửa sổ: hai cửa sổ đủ 3 phần tử và một cửa sổ cuối gồm 2 phần tử.
+For example, with 8 elements and size 3, the result has 3 windows: two full windows of 3 elements and one final window of 2 elements.
 
-## 2. Ví dụ đầu tiên với Stream.gather
+## 2. First Example with Stream.gather
 
-Đoạn chương trình sau chia luồng số nguyên thành các nhóm 3 phần tử:
+The following program splits an integer stream into groups of 3 elements:
 
 ```java
 import java.util.List;
@@ -50,63 +50,63 @@ public class WindowFixedExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2, 3], [4, 5, 6], [7, 8]]
 ```
 
-Giải thích từng phần:
+Step-by-step explanation:
 
-1. `IntStream.rangeClosed(1, 8)` tạo luồng số nguyên từ 1 đến 8, bao gồm cả hai đầu mút.
-2. `boxed()` chuyển `IntStream` thành `Stream<Integer>` để có thể tạo các danh sách `List<Integer>`.
-3. `gather(Gatherers.windowFixed(3))` gom ba phần tử liên tiếp thành một cửa sổ.
-4. `toList()` là thao tác kết thúc, kích hoạt pipeline và thu các cửa sổ thành một danh sách.
+1. `IntStream.rangeClosed(1, 8)` creates an integer stream from 1 to 8, inclusive of both endpoints.
+2. `boxed()` converts the `IntStream` into a `Stream<Integer>` so `List<Integer>` lists can be created.
+3. `gather(Gatherers.windowFixed(3))` groups three consecutive elements into a window.
+4. `toList()` is the terminal operation, triggering the pipeline and collecting the windows into a list.
 
-Kiểu kết quả là `List<List<Integer>>`: danh sách bên ngoài chứa các cửa sổ, mỗi cửa sổ là một danh sách các phần tử đầu vào.
+The result type is `List<List<Integer>>`: the outer list holds the windows, and each window is a list of input elements.
 
-## 3. Quy trình xử lý bên trong pipeline
+## 3. Internal Processing Flow in the Pipeline
 
-`gather(...)` là một phép trung gian của Stream. Nó không cần xử lý toàn bộ luồng ngay tại thời điểm tạo pipeline; việc duyệt dữ liệu diễn ra khi có terminal operation như `toList()`, `forEach()` hoặc `count()`.
+`gather(...)` is an intermediate Stream operation. It does not need to process the entire stream at the moment the pipeline is constructed; data traversal happens when a terminal operation such as `toList()`, `forEach()`, or `count()` runs.
 
-Với `windowFixed(3)`, có thể hình dung quy trình như sau:
+For `windowFixed(3)`, the flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận phần tử tiếp theo] --> B[Thêm vào cửa sổ hiện tại]
-    B --> C{Đã đủ 3 phần tử?}
-    C -- Chưa --> A
-    C -- Đủ --> D[Phát List xuống downstream]
-    D --> E[Tạo cửa sổ mới]
+    A[Receive next element] --> B[Add to current window]
+    B --> C{3 elements reached?}
+    C -- No --> A
+    C -- Yes --> D[Emit List downstream]
+    D --> E[Create new window]
     E --> A
-    A --> F[Kết thúc upstream]
-    F --> G{Còn phần tử trong cửa sổ?}
-    G -- Có --> H[Phát cửa sổ cuối chưa đủ]
-    G -- Không --> I[Kết thúc gatherer]
+    A --> F[Upstream ends]
+    F --> G{Elements left in window?}
+    G -- Yes --> H[Emit incomplete final window]
+    G -- No --> I[Finish gatherer]
     H --> I
 ```
 
-Gatherer duy trì trạng thái cho cửa sổ đang mở. Integrator nhận từng phần tử và cập nhật trạng thái đó. Khi đủ số lượng, cửa sổ được chuyển xuống downstream. Khi upstream kết thúc, finisher phát nốt phần còn lại nếu cửa sổ hiện tại chưa rỗng.
+The gatherer maintains state for the currently open window. The integrator receives each element and updates that state. When the count reaches the target size, the window is pushed downstream. When upstream finishes, the finisher emits the remaining items if the current window is non-empty.
 
-Ví dụ với `windowSize = 3`:
+Example with `windowSize = 3`:
 
-| Phần tử nhận vào | Cửa sổ đang tích lũy | Hành động |
+| Incoming Element | Accumulated Window | Action |
 | --- | --- | --- |
-| 1 | `[1]` | Chưa phát |
-| 2 | `[1, 2]` | Chưa phát |
-| 3 | `[1, 2, 3]` | Phát `[1, 2, 3]`, mở cửa sổ mới |
-| 4 | `[4]` | Chưa phát |
-| 5 | `[4, 5]` | Chưa phát |
-| 6 | `[4, 5, 6]` | Phát `[4, 5, 6]`, mở cửa sổ mới |
-| 7 | `[7]` | Chưa phát |
-| 8 | `[7, 8]` | Chưa phát |
-| Hết dữ liệu | `[7, 8]` | Finisher phát cửa sổ cuối |
+| 1 | `[1]` | Not emitted yet |
+| 2 | `[1, 2]` | Not emitted yet |
+| 3 | `[1, 2, 3]` | Emit `[1, 2, 3]`, open new window |
+| 4 | `[4]` | Not emitted yet |
+| 5 | `[4, 5]` | Not emitted yet |
+| 6 | `[4, 5, 6]` | Emit `[4, 5, 6]`, open new window |
+| 7 | `[7]` | Not emitted yet |
+| 8 | `[7, 8]` | Not emitted yet |
+| End of data | `[7, 8]` | Finisher emits the final window |
 
-Nếu số phần tử chia hết cho `windowSize`, mọi cửa sổ đều đủ kích thước. Nếu không chia hết, chỉ cửa sổ cuối có thể ngắn hơn.
+If the number of elements is divisible by `windowSize`, every window is full-sized. If not divisible, only the final window can be shorter.
 
-## 4. Ứng dụng: xử lý dữ liệu theo từng batch
+## 4. Application: Batch Data Processing
 
-Một tình huống phổ biến là chia danh sách đơn hàng thành từng lô để gọi dịch vụ xử lý. Ví dụ dưới đây gom tối đa 100 đơn hàng vào mỗi batch:
+A common scenario is splitting a list of orders into batches to call a processing service. The example below groups up to 100 orders into each batch:
 
 ```java
 import java.util.List;
@@ -122,21 +122,21 @@ class OrderBatchJob {
     }
 
     private static void sendBatch(List<Order> batch) {
-        System.out.println("Gửi batch có " + batch.size() + " đơn hàng");
-        // Gọi repository hoặc API nhận batch ở đây.
+        System.out.println("Sending batch with " + batch.size() + " orders");
+        // Call repository or batch-ingestion API here.
     }
 }
 ```
 
-Nếu có 235 đơn hàng, `sendBatch` được gọi ba lần với kích thước lần lượt là 100, 100 và 35. Không cần tự viết vòng lặp chỉ số hoặc tự quản lý danh sách tạm.
+If there are 235 orders, `sendBatch` is called three times with sizes 100, 100, and 35, respectively. There is no need to write index loops manually or manage temporary lists.
 
-Trong ứng dụng thực tế, phương thức xử lý batch nên có chiến lược riêng cho lỗi, retry và transaction. `windowFixed` chỉ chịu trách nhiệm chia phần tử thành nhóm; nó không tự thực hiện transaction, retry hoặc bảo đảm batch được lưu thành công.
+In real-world applications, the batch-processing method should have its own strategy for errors, retries, and transactions. `windowFixed` is only responsible for splitting elements into groups; it does not handle transactions, retries, or guarantee that a batch is persisted successfully.
 
-## 5. Kết hợp với các phép trung gian khác
+## 5. Combining with Other Intermediate Operations
 
-Vị trí của `gather` trong pipeline quyết định phần tử nào được đưa vào cửa sổ. Những phép trung gian đứng trước `gather` tác động lên luồng đầu vào; những phép đứng sau `gather` làm việc với từng danh sách cửa sổ.
+The position of `gather` in the pipeline determines which elements enter the windows. Intermediate operations placed before `gather` affect the input stream; operations placed after `gather` work on each window list.
 
-### 5.1. Lọc trước khi chia cửa sổ
+### 5.1. Filtering Before Windowing
 
 ```java
 import java.util.List;
@@ -152,9 +152,9 @@ System.out.println(windows);
 // [[2, 4], [6, 8]]
 ```
 
-`filter` chạy trước `gather`, vì vậy chỉ các số chẵn được đưa vào cửa sổ. Các cửa sổ được tạo từ chuỗi `[2, 4, 6, 8]`.
+`filter` runs before `gather`, so only even numbers enter the windows. The windows are formed from the sequence `[2, 4, 6, 8]`.
 
-### 5.2. Lọc cửa sổ sau khi chia
+### 5.2. Filtering Windows After Splitting
 
 ```java
 import java.util.List;
@@ -170,22 +170,22 @@ System.out.println(windows);
 // [[1, 2, 3], [4, 5, 6]]
 ```
 
-Ở đây, `filter` nhận từng `List<Integer>`. Cửa sổ cuối `[7, 8]` bị loại vì không đủ 3 phần tử.
+Here, `filter` receives each `List<Integer>`. The final window `[7, 8]` is excluded because it has fewer than 3 elements.
 
-### 5.3. Phân biệt limit trước và sau gather
+### 5.3. Distinguishing limit Before and After gather
 
 ```java
 import java.util.stream.Gatherers;
 import java.util.stream.Stream;
 
-// Chỉ lấy tối đa 6 phần tử đầu vào rồi mới chia cửa sổ.
+// Take at most 6 input elements before splitting into windows.
 var firstSix = Stream.of(1, 2, 3, 4, 5, 6, 7, 8, 9)
         .limit(6)
         .gather(Gatherers.windowFixed(3))
         .toList();
 // [[1, 2, 3], [4, 5, 6]]
 
-// Chia thành cửa sổ trước, sau đó chỉ lấy tối đa 2 cửa sổ.
+// Split into windows first, then take at most 2 windows.
 var firstTwoWindows = Stream.of(1, 2, 3, 4, 5, 6, 7, 8, 9)
         .gather(Gatherers.windowFixed(3))
         .limit(2)
@@ -193,11 +193,11 @@ var firstTwoWindows = Stream.of(1, 2, 3, 4, 5, 6, 7, 8, 9)
 // [[1, 2, 3], [4, 5, 6]]
 ```
 
-Hai ví dụ cho cùng kết quả với dữ liệu này, nhưng ý nghĩa khác nhau: `limit` trước `gather` giới hạn số phần tử đầu vào; `limit` sau `gather` giới hạn số cửa sổ đầu ra.
+The two examples produce the same output for this dataset, but their meanings differ: `limit` before `gather` limits the number of input elements; `limit` after `gather` limits the number of output windows.
 
-## 6. Xử lý cửa sổ cuối và luồng rỗng
+## 6. Handling the Final Window and Empty Streams
 
-Hai trường hợp biên cần được hiểu rõ khi dùng API:
+Two edge cases should be clearly understood when using the API:
 
 ```java
 import java.util.stream.Gatherers;
@@ -219,33 +219,33 @@ var exactWindows = Stream.of(10, 20, 30, 40, 50, 60)
 // [[10, 20, 30], [40, 50, 60]]
 ```
 
-- Luồng rỗng không sinh ra danh sách rỗng bên trong; kết quả chỉ là danh sách cửa sổ rỗng.
-- Nếu luồng có ít phần tử hơn kích thước cửa sổ, một cửa sổ chứa toàn bộ phần tử sẽ được phát khi luồng kết thúc.
-- Nếu luồng kết thúc ngay sau một cửa sổ đầy, không có cửa sổ phụ nào được tạo.
+- An empty stream does not produce an empty inner list; the result is simply an empty list of windows.
+- If a stream has fewer elements than the window size, a single window containing all elements is emitted when the stream ends.
+- If a stream ends right after a full window, no extra window is created.
 
-Đối với luồng vô hạn, upstream không kết thúc nên không có cửa sổ cuối chưa đủ được phát. Chỉ các cửa sổ đã đủ kích thước mới được chuyển xuống downstream. Có thể dùng `limit` sau `gather` để yêu cầu một số lượng cửa sổ hữu hạn.
+For infinite streams, upstream never ends, so no incomplete trailing window is emitted. Only full-sized windows are pushed downstream. You can use `limit` after `gather` to request a finite number of windows.
 
-## 7. Khác biệt giữa windowFixed và windowSliding
+## 7. Differences Between windowFixed and windowSliding
 
-Hai phương thức đều tạo các cửa sổ theo thứ tự xuất hiện, nhưng quy tắc dịch chuyển khác nhau.
+Both methods create windows in encounter order, but their shifting rules differ.
 
-| Đầu vào `[1, 2, 3, 4, 5, 6, 7]`, kích thước 3 | Kết quả |
+| Input `[1, 2, 3, 4, 5, 6, 7]`, size 3 | Result |
 | --- | --- |
 | `Gatherers.windowFixed(3)` | `[[1, 2, 3], [4, 5, 6], [7]]` |
 | `Gatherers.windowSliding(3)` | `[[1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6], [5, 6, 7]]` |
 
-`windowFixed` tiêu thụ các phần tử theo từng nhóm rời nhau. `windowSliding` dịch cửa sổ từng phần tử; cửa sổ kế tiếp giữ lại các phần tử cũ gần nhất và thêm phần tử mới. Vì vậy:
+`windowFixed` consumes elements in disjoint batches. `windowSliding` advances the window one element at a time; each subsequent window retains the most recent prior elements and appends the new element. Therefore:
 
-- Chọn `windowFixed` khi cần batch không chồng lấn, ví dụ gửi từng lô bản ghi hoặc xử lý từng nhóm sự kiện.
-- Chọn `windowSliding` khi cần phân tích một khoảng dữ liệu liên tục, ví dụ tính trung bình trượt hoặc so sánh các lần đo liền kề.
+- Choose `windowFixed` when you need non-overlapping batches, such as sending batches of records or processing groups of events.
+- Choose `windowSliding` when you need to analyze a continuous range of data, such as computing a moving average or comparing adjacent measurements.
 
-Không dùng `windowSliding` để thay thế batch cố định nếu yêu cầu là mỗi phần tử chỉ thuộc một batch.
+Do not use `windowSliding` as a substitute for fixed batching if the requirement is that each element belongs to only one batch.
 
-## 8. Giới hạn và lưu ý khi sử dụng
+## 8. Limitations and Usage Notes
 
-### 8.1. Kích thước cửa sổ phải dương
+### 8.1. Window Size Must Be Positive
 
-`windowFixed` ném `IllegalArgumentException` nếu `windowSize` nhỏ hơn 1. Nếu kích thước đến từ cấu hình hoặc đầu vào người dùng, hãy kiểm tra và báo lỗi rõ ràng:
+`windowFixed` throws `IllegalArgumentException` if `windowSize` is less than 1. If the size comes from configuration or user input, validate it and report a clear error:
 
 ```java
 import java.util.List;
@@ -254,16 +254,16 @@ import java.util.stream.Stream;
 
 static <T> Stream<List<T>> fixedWindows(Stream<T> source, int windowSize) {
     if (windowSize < 1) {
-        throw new IllegalArgumentException("windowSize phải lớn hơn 0");
+        throw new IllegalArgumentException("windowSize must be greater than 0");
     }
 
     return source.gather(Gatherers.windowFixed(windowSize));
 }
 ```
 
-### 8.2. Các cửa sổ được trả về là danh sách không sửa được
+### 8.2. Returned Windows Are Unmodifiable Lists
 
-Mỗi `List` do `windowFixed` phát ra là unmodifiable. Các thao tác thay đổi như `add`, `remove` hoặc `clear` sẽ ném `UnsupportedOperationException`.
+Each `List` emitted by `windowFixed` is unmodifiable. Mutating operations such as `add`, `remove`, or `clear` throw `UnsupportedOperationException`.
 
 ```java
 import java.util.ArrayList;
@@ -277,37 +277,37 @@ var windows = Stream.of(1, 2, 3)
 // windows.get(0).add(99); // UnsupportedOperationException
 
 var mutableCopy = new ArrayList<>(windows.get(0));
-mutableCopy.add(99); // Hợp lệ vì đây là ArrayList mới.
+mutableCopy.add(99); // Valid because this is a new ArrayList.
 ```
 
-Nếu bước xử lý tiếp theo chỉ đọc dữ liệu, hãy dùng trực tiếp cửa sổ. Chỉ tạo bản sao có thể sửa khi thực sự cần thay đổi nội dung.
+If the next processing step only reads data, use the window directly. Create a modifiable copy only when you genuinely need to alter its contents.
 
-### 8.3. Cân nhắc bộ nhớ với cửa sổ lớn
+### 8.3. Memory Considerations with Large Windows
 
-Tài liệu API lưu ý các cửa sổ có thể được cấp phát liên tiếp và sớm vì lý do hiệu năng. Chọn kích thước cửa sổ quá lớn có thể dùng nhiều bộ nhớ trong thời gian đánh giá phép toán. Ngoài ra, nếu gọi `toList()` trên toàn pipeline, danh sách bên ngoài sẽ giữ lại tất cả cửa sổ và các phần tử của chúng.
+The API documentation notes that windows may be allocated contiguously and eagerly for performance reasons. Choosing a very large window size can consume substantial memory while the operation is evaluated. In addition, calling `toList()` on the entire pipeline causes the outer list to retain all windows and their elements.
 
-Với nguồn dữ liệu lớn, cân nhắc xử lý từng cửa sổ ngay khi nó được phát xuống downstream thay vì luôn thu toàn bộ kết quả vào `List<List<T>>`. Chọn kích thước batch theo giới hạn bộ nhớ, giới hạn request của dịch vụ đích và chi phí mỗi lần xử lý.
+For large data sources, consider processing each window as soon as it is emitted downstream rather than always collecting all results into a `List<List<T>>`. Choose a batch size based on memory limits, target service request limits, and per-batch processing cost.
 
-### 8.4. Thứ tự và xử lý song song
+### 8.4. Ordering and Parallel Processing
 
-`windowFixed` gom các phần tử theo encounter order. Nếu nghiệp vụ phụ thuộc thứ tự, hãy dùng nguồn có encounter order xác định và tránh loại bỏ thứ tự bằng `unordered()` trước khi chia cửa sổ.
+`windowFixed` groups elements in encounter order. If business logic depends on order, use a source with a defined encounter order and avoid stripping order with `unordered()` before windowing.
 
-Việc chia cửa sổ phụ thuộc ranh giới phần tử trước và sau trong luồng. Gatherer `windowFixed` không cung cấp combiner để ghép trạng thái của các phân vùng song song; vì vậy bản thân bước gom cửa sổ được thực hiện tuần tự. Gọi `parallel()` trên stream không biến thao tác chia batch này thành phép chia nhóm độc lập có thể ghép tùy ý. Nếu cần tăng thông lượng, hãy đo toàn pipeline và cân nhắc xử lý song song các batch sau khi đã xác định rõ thứ tự, tính độc lập và giới hạn tài nguyên của tác vụ.
+Windowing depends on element boundaries before and after in the stream. The `windowFixed` gatherer does not provide a combiner to merge the states of parallel partitions; hence, the grouping step itself executes sequentially. Calling `parallel()` on the stream does not turn this batching operation into independent groupings that can be merged arbitrarily. If higher throughput is needed, profile the entire pipeline and consider processing the batches in parallel after clearly establishing ordering, independence, and task resource limits.
 
-## 9. Khi nào nên dùng Gatherers.windowFixed?
+## 9. When Should You Use Gatherers.windowFixed?
 
-| Nhu cầu | Có phù hợp không? | Giải thích |
+| Requirement | Suitable? | Explanation |
 | --- | --- | --- |
-| Chia danh sách thành các batch tối đa N phần tử | Có | Đây là mục đích trực tiếp của API |
-| Gửi bản ghi đến API theo lô | Có | Mỗi lần downstream nhận một danh sách có kích thước giới hạn |
-| Gom các sự kiện liên tiếp theo từng nhóm cố định | Có | Giữ encounter order và không chồng lấn |
-| Tính toán trung bình trượt của N lần đo gần nhất | Không phù hợp | Dùng `windowSliding(N)` vì cần các cửa sổ chồng lấn |
-| Nhóm phần tử theo giá trị khóa như mã khách hàng | Không phù hợp | Cần grouping theo khóa, không phải chia theo vị trí |
-| Chia dữ liệu thành các nhóm có kích thước thay đổi theo điều kiện | Không phù hợp | Cần logic gom nhóm tùy chỉnh hoặc một phép biến đổi khác |
+| Split a list into batches of at most N elements | Yes | This is the direct purpose of the API |
+| Send records to an API in batches | Yes | Each downstream step receives a size-bounded list |
+| Group consecutive events into fixed-size chunks | Yes | Preserves encounter order and does not overlap |
+| Compute a moving average of the last N measurements | Not suitable | Use `windowSliding(N)` because overlapping windows are required |
+| Group elements by a key value such as customer ID | Not suitable | Requires key-based grouping rather than positional splitting |
+| Split data into variable-size groups based on a condition | Not suitable | Requires custom grouping logic or a different transformation |
 
-`Gatherers.windowFixed` phù hợp nhất khi quy tắc nhóm được xác định bằng số lượng phần tử liên tiếp. Nếu điều kiện kết thúc nhóm phụ thuộc nội dung phần tử, thời gian hoặc khóa nghiệp vụ, hãy chọn phép xử lý phù hợp với quy tắc đó.
+`Gatherers.windowFixed` fits best when the grouping rule is determined by a count of consecutive elements. If the group-ending condition depends on element content, timestamps, or business keys, choose an operation suited to that rule.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
 - [JEP 461 — Stream Gatherers (Preview in Java 22)](https://openjdk.org/jeps/461)
 - [JEP 485 — Stream Gatherers (Final in Java 24)](https://openjdk.org/jeps/485)

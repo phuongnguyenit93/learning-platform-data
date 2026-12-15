@@ -1,51 +1,51 @@
-# Xử lý null, tính đầy đủ và nhánh không thể tiếp cận trong Pattern Matching Java
+# Null Handling, Exhaustiveness, and Unreachable Branches in Java Pattern Matching
 
-Pattern matching giúp mã Java kiểm tra cấu trúc hoặc kiểu của một giá trị rồi trực tiếp sử dụng các thành phần đã khớp. Khi kết hợp với `switch`, lập trình viên có thể biểu diễn các biến thể dữ liệu rõ ràng, thay thế nhiều khối ép kiểu thủ công.
+Pattern matching helps Java code test the structure or type of a value and directly use the matched components. Combined with `switch`, developers can express data variants clearly, replacing verbose manual cast blocks.
 
-Tuy nhiên, một câu lệnh `switch` dùng pattern chỉ đúng khi chúng ta hiểu ba quy tắc:
+However, a `switch` statement using patterns is only correct when we understand three rules:
 
-1. Giá trị `null` được xử lý thế nào?
-2. Các nhánh đã **đủ** để bao phủ mọi trường hợp cần xét hay chưa (*exhaustiveness*)?
-3. Có nhánh nào bị một nhánh trước đó bao phủ hoàn toàn, nên không bao giờ được chọn (*dominance*, thường được mô tả là nhánh không thể tiếp cận)?
+1. How are `null` values handled?
+2. Are the branches **complete** enough to cover every case that must be considered (*exhaustiveness*)?
+3. Is any branch completely covered by an earlier branch so that it can never be selected (*dominance*, often described as an unreachable branch)?
 
-Bài học nằm trong chương **Pattern matching**, thuộc module **Java 27 và các kiến thức liên quan**. Các ví dụ tập trung vào `instanceof` pattern (chính thức từ Java 16), `switch` pattern (chính thức từ Java 21), record pattern (chính thức từ Java 21), `sealed` type và `switch` expression. Đây đều là những tính năng đã được chuẩn hóa, không yêu cầu bật preview. Chúng tiếp tục là kiến thức nền tảng phù hợp khi học Java 27; không dựa vào đề xuất preview hoặc tính năng thử nghiệm chưa ổn định.
+This lesson is part of the **Pattern matching** chapter in the **Java 27 and Related Knowledge** module. Examples focus on `instanceof` patterns (official since Java 16), `switch` patterns (official since Java 21), record patterns (official since Java 21), `sealed` types, and `switch` expressions. These are all standardized features that do not require enabling preview. They remain foundational knowledge when learning Java 27, without relying on preview proposals or unstable experimental features.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-| Khái niệm | Câu hỏi kiểm tra | Hệ quả thường gặp |
+| Concept | Question to Check | Common Consequence |
 |---|---|---|
-| **Null handling** | Khi biểu thức cần kiểm tra có giá trị `null`, nhánh nào được chọn? | `NullPointerException`, nhánh `case null`, hoặc `false` với `instanceof` |
-| **Exhaustiveness** | Cấu trúc có thể tạo kết quả/hành vi cho mọi giá trị trong miền cần xét không? | Compiler yêu cầu đủ nhánh ở `switch` expression và pattern `switch` statement |
-| **Dominance** | Một nhánh trước đã bắt hết giá trị có thể đến nhánh sau chưa? | Compiler báo lỗi do nhánh sau bị bao phủ |
-| **Reachability** | Một dòng lệnh có thể được thực thi theo luồng điều khiển không? | Có thể phát sinh lỗi unreachable statement, nhưng không đồng nghĩa hoàn toàn với dominance |
+| **Null handling** | When the expression being tested is `null`, which branch is selected? | `NullPointerException`, `case null` branch, or `false` with `instanceof` |
+| **Exhaustiveness** | Can the construct produce a result/behavior for every value in the target domain? | Compiler requires complete branches in `switch` expressions and pattern `switch` statements |
+| **Dominance** | Has an earlier branch already caught all values that could reach a later branch? | Compiler reports an error because the later branch is covered |
+| **Reachability** | Can a line of code be executed under control flow? | May produce an unreachable statement error, though not entirely identical to dominance |
 
-Ví dụ đầu tiên:
+First example:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Không có dữ liệu";
-        case String text -> "Chuỗi: " + text;
-        case Integer number -> "Số nguyên: " + number;
-        default -> "Đối tượng khác";
+        case null -> "No data";
+        case String text -> "String: " + text;
+        case Integer number -> "Integer: " + number;
+        default -> "Other object";
     };
 }
 ```
 
-Hành vi:
+Behavior:
 
-| Đầu vào | Kết quả |
+| Input | Result |
 |---|---|
-| `null` | `"Không có dữ liệu"` |
-| `"Java"` | `"Chuỗi: Java"` |
-| `42` | `"Số nguyên: 42"` |
-| `3.5` | `"Đối tượng khác"` |
+| `null` | `"No data"` |
+| `"Java"` | `"String: Java"` |
+| `42` | `"Integer: 42"` |
+| `3.5` | `"Other object"` |
 
-`case null` xử lý giá trị không có tham chiếu; các type pattern xử lý đối tượng không `null` phù hợp; `default` xử lý phần còn lại.
+`case null` handles missing references; type patterns handle matching non-`null` objects; `default` handles the rest.
 
-## 2. Null trong instanceof pattern matching
+## 2. Null in instanceof Pattern Matching
 
-Với cú pháp `instanceof` pattern:
+With `instanceof` pattern syntax:
 
 ```java
 Object input = "Java";
@@ -55,9 +55,9 @@ if (input instanceof String text) {
 }
 ```
 
-Biến pattern `text` được khai báo khi phép kiểm tra kiểu khớp, không cần ép kiểu `(String) input` bằng tay.
+The pattern variable `text` is declared when the type check matches, without needing a manual `(String) input` cast.
 
-### 2.1. Giá trị null luôn không khớp với instanceof type pattern
+### 2.1. A null Value Never Matches an instanceof Type Pattern
 
 ```java
 Object input = null;
@@ -65,45 +65,45 @@ Object input = null;
 if (input instanceof String text) {
     System.out.println(text.length());
 } else {
-    System.out.println("Không phải String khác null");
+    System.out.println("Not a non-null String");
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Không phải String khác null
+Not a non-null String
 ```
 
-Biểu thức `input instanceof String text` trả về `false` khi `input == null`, chứ không ném `NullPointerException`.
+The expression `input instanceof String text` returns `false` when `input == null`, rather than throwing `NullPointerException`.
 
-Điều này cũng đúng với kiểm tra `instanceof String` truyền thống: `null instanceof String` là `false`.
+This is also true for traditional `instanceof String` checks: `null instanceof String` is `false`.
 
-### 2.2. Phân biệt null và sai kiểu
+### 2.2. Distinguishing null from Wrong Type
 
-Nếu cần báo lỗi khác nhau cho trường hợp không có dữ liệu và trường hợp sai kiểu, phải kiểm tra tường minh:
+If you need different error reporting for missing data versus wrong type, check explicitly:
 
 ```java
 static int lengthOfString(Object input) {
     if (input == null) {
-        throw new IllegalArgumentException("Thiếu giá trị");
+        throw new IllegalArgumentException("Missing value");
     }
 
     if (input instanceof String text) {
         return text.length();
     }
 
-    throw new IllegalArgumentException("Yêu cầu String");
+    throw new IllegalArgumentException("String required");
 }
 ```
 
-Nếu chỉ viết một nhánh `if (input instanceof String text) ... else ...`, cả `null` lẫn đối tượng không phải String đều vào `else`.
+If you only write `if (input instanceof String text) ... else ...`, both `null` and non-String objects enter `else`.
 
-### 2.3. Scope của pattern variable và điều kiện kết hợp
+### 2.3. Pattern Variable Scope and Compound Conditions
 
-Biến pattern chỉ có mặt tại vị trí mà compiler xác định pattern chắc chắn đã khớp (*flow scoping*).
+A pattern variable exists only where the compiler determines the pattern has definitely matched (*flow scoping*).
 
-Hợp lệ:
+Valid:
 
 ```java
 static boolean hasLongName(Object value) {
@@ -111,104 +111,104 @@ static boolean hasLongName(Object value) {
 }
 ```
 
-`&&` đánh giá vế phải khi vế trái là `true`, nên `name` đã được xác định và khác `null`.
+`&&` evaluates the right-hand side only when the left-hand side is `true`, so `name` is defined and non-`null`.
 
-Không hợp lệ:
+Invalid:
 
 ```java
-// Không biên dịch: vế phải của || có thể chạy khi pattern không khớp.
+// Does not compile: the right-hand side of || can run when the pattern did not match.
 // if (value instanceof String name || name.isEmpty()) {
 //     ...
 // }
 ```
 
-Điều kiện `||` cần kiểm tra vế phải khi vế trái `false`, lúc đó `name` chưa chắc được khai báo trong phạm vi hợp lệ.
+The `||` condition must evaluate the right-hand side when the left-hand side is `false`, at which point `name` is not guaranteed to be declared in valid scope.
 
-**Quy tắc thực hành:** không suy đoán scope của pattern variable chỉ từ dấu ngoặc; hãy xét luồng đánh giá boolean mà Java kiểm tra ở thời điểm biên dịch.
+**Practical rule:** do not guess pattern variable scope from parentheses alone; examine the boolean evaluation flow that Java checks at compile time.
 
-## 3. Null trong switch có pattern
+## 3. Null in Pattern switch
 
-Khác `instanceof`, một `switch` với selector kiểu tham chiếu thường **ném `NullPointerException` khi selector là `null`**, trừ khi có nhãn `case null` phù hợp.
+Unlike `instanceof`, a `switch` with a reference-type selector normally **throws `NullPointerException` when the selector is `null`**, unless an appropriate `case null` label is present.
 
 ```java
 static String classify(Object value) {
     return switch (value) {
         case String text -> "String: " + text;
         case Integer number -> "Integer: " + number;
-        default -> "Khác";
+        default -> "Other";
     };
 }
 ```
 
-Các lời gọi:
+Calls:
 
 ```java
 classify("hello"); // "String: hello"
 classify(12);      // "Integer: 12"
-classify(2.5);     // "Khác"
-// classify(null); // ném NullPointerException
+classify(2.5);     // "Other"
+// classify(null); // throws NullPointerException
 ```
 
-Điểm dễ nhầm: **`default` không phải là nhánh xử lý `null`**. Nó xử lý những giá trị không `null` mà các case khác chưa bao phủ, theo quy tắc của `switch`.
+Common pitfall: **`default` is not a branch for handling `null`**. It handles non-`null` values not covered by other cases, according to `switch` rules.
 
-### 3.1. Xử lý null trực tiếp bằng case null
+### 3.1. Handling null Directly with case null
 
 ```java
 static String classifyNullable(Object value) {
     return switch (value) {
-        case null -> "Thiếu dữ liệu";
+        case null -> "No data";
         case String text -> "String: " + text;
         case Integer number -> "Integer: " + number;
-        default -> "Khác";
+        default -> "Other";
     };
 }
 ```
 
-Lúc này:
+Now:
 
 ```java
-System.out.println(classifyNullable(null)); // Thiếu dữ liệu
+System.out.println(classifyNullable(null)); // No data
 ```
 
-`case null` là nhãn cho giá trị null, không phải một type pattern thông thường. Nó có thể đứng trước các case còn lại để người đọc thấy rõ chính sách xử lý thiếu dữ liệu.
+`case null` is a label for the null value, not an ordinary type pattern. It can be placed before the remaining cases so readers immediately see the policy for missing data.
 
-### 3.2. Null có thể là dữ liệu hợp lệ hoặc một lỗi API
+### 3.2. Null Can Be Valid Input or an API Error
 
-Không phải API nào cũng nên trả chuỗi thông báo khi nhận `null`. Có ít nhất ba chính sách phù hợp tùy hợp đồng:
+Not every API should return a message string when given `null`. There are at least three appropriate policies depending on the contract:
 
-- **Chấp nhận null:** `case null` trả một giá trị có nghĩa, chẳng hạn `"Chưa có trạng thái"`.
-- **Từ chối null:** kiểm tra `Objects.requireNonNull(value)` hoặc cho phép `switch` ném `NullPointerException`, nếu API đã mô tả null là không hợp lệ.
-- **Biểu diễn sự vắng mặt bằng kiểu khác:** khi việc vắng dữ liệu là một trường hợp nghiệp vụ thường xuyên, cân nhắc `Optional<T>` ở vị trí phù hợp hoặc một biến thể trong mô hình dữ liệu.
+- **Accept null:** `case null` returns a meaningful value, such as `"No status yet"`.
+- **Reject null:** check `Objects.requireNonNull(value)` or let `switch` throw `NullPointerException`, if the API specifies null as invalid.
+- **Represent absence with another type:** when absent data is a frequent business case, consider `Optional<T>` where appropriate or a dedicated variant in the data model.
 
-Tránh thêm `case null -> ...` một cách máy móc chỉ để "chống lỗi": nếu `null` là vi phạm hợp đồng, trả về một giá trị giả có thể che giấu bug ở nơi gọi.
+Avoid mechanically adding `case null -> ...` just to "prevent errors": if `null` is a contract violation, returning a dummy value can hide bugs at the call site.
 
-### 3.3. Nhãn case null, default
+### 3.3. The case null, default Label
 
-Trong cú pháp pattern `switch` đã chuẩn hóa, có thể dùng nhãn đặc biệt:
+In standardized pattern `switch` syntax, a special combined label can be used:
 
 ```java
 static String display(Object value) {
     return switch (value) {
         case String text -> text;
-        case null, default -> "Không có nội dung hiển thị";
+        case null, default -> "No displayable content";
     };
 }
 ```
 
-Nhãn kết hợp `case null, default` dùng chung hành vi cho `null` và mọi giá trị còn lại. Đây là cú pháp đặc biệt; không nên suy ra rằng có thể ghép bất kỳ hai nhãn tùy ý với mọi type pattern.
+The combined label `case null, default` shares the same behavior for `null` and all remaining values. This is special syntax; do not assume arbitrary pairs of labels can be combined with any type pattern.
 
-Khi ý nghĩa của `null` khác với các trường hợp không được nhận diện, **ưu tiên viết hai nhánh tách biệt**:
+When the meaning of `null` differs from unrecognized cases, **prefer writing two separate branches**:
 
 ```java
-case null -> "Thiếu dữ liệu";
-default -> "Loại dữ liệu không được hỗ trợ";
+case null -> "No data";
+default -> "Unsupported data type";
 ```
 
-Hai dòng trên là các nhãn minh họa bên trong một `switch`; chúng không phải một file Java độc lập.
+These two lines are illustrative labels inside a `switch`; they are not a standalone Java file.
 
-## 4. Type pattern không tự khớp null
+## 4. Type Patterns Do Not Match null Automatically
 
-Một type pattern, kể cả type pattern rất rộng như `Object`, chỉ khớp những đối tượng thích hợp **khác null**.
+A type pattern, even a very broad one such as `Object`, matches only appropriate **non-null** objects.
 
 ```java
 static String inspect(Object value) {
@@ -219,88 +219,88 @@ static String inspect(Object value) {
 }
 ```
 
-Ở đây, `case Object object` bao phủ mọi giá trị **khác null** trong miền của `Object`. Không cần `default`: mọi đối tượng khác null được nhánh thứ hai bao phủ, còn null đã có nhánh riêng.
+Here, `case Object object` covers every **non-null** value in the `Object` domain. No `default` is needed: every non-null object is covered by the second branch, while null has its own branch.
 
-Nếu bỏ `case null`, một `switch` chỉ có `case Object object` vẫn có thể đầy đủ về **miền kiểu không null**, nhưng truyền null sẽ ném `NullPointerException`.
+If `case null` is omitted, a `switch` with only `case Object object` can still be exhaustive over the **non-null type domain**, yet passing null throws `NullPointerException`.
 
-### 4.1. Tránh dùng null như một nhánh ngầm của default
+### 4.1. Avoid Treating null as an Implicit Branch of default
 
-Mã sau **không** diễn đạt chính xác việc "null hoặc loại khác":
+The following code does **not** accurately express "null or another type":
 
 ```java
 return switch (value) {
     case String text -> text;
-    default -> "null hoặc không phải String";
+    default -> "null or not a String";
 };
 ```
 
-Chuỗi trong `default` gây hiểu lầm: nếu `value == null`, thông thường code không đi vào default mà ném exception.
+The string in `default` is misleading: if `value == null`, the code normally does not enter `default` but throws an exception instead.
 
-Sửa theo đúng mục tiêu:
+Fix to match the intended goal:
 
 ```java
 return switch (value) {
-    case null -> "Không có dữ liệu";
+    case null -> "No data";
     case String text -> text;
-    default -> "Không phải String";
+    default -> "Not a String";
 };
 ```
 
-## 5. Tính đầy đủ (exhaustiveness) là gì?
+## 5. What Is Exhaustiveness?
 
-Một `switch` đầy đủ khi compiler có thể xác định mọi trường hợp thuộc miền selector thích hợp đều có nhánh xử lý. Việc xác định này dựa trên kiểu của biểu thức selector và các nhãn `case`, không dựa trên việc lập trình viên "nghĩ rằng giá trị ấy sẽ không bao giờ xảy ra".
+A `switch` is exhaustive when the compiler can determine that every case in the applicable selector domain has a handling branch. This determination is based on the selector expression's type and the `case` labels, not on the developer "thinking a value will never occur."
 
-### 5.1. Switch expression phải đầy đủ
+### 5.1. Switch Expressions Must Be Exhaustive
 
-`switch` expression luôn phải tạo ra kết quả hoặc kết thúc theo một cách hợp lệ cho tất cả trường hợp được xem xét. Ví dụ không hợp lệ:
+A `switch` expression must always produce a result or complete in a valid way for all considered cases. Invalid example:
 
 ```java
 enum Color {
     RED, GREEN, BLUE
 }
 
-// Không biên dịch: bỏ sót GREEN và BLUE.
+// Does not compile: omits GREEN and BLUE.
 // static String nameOf(Color color) {
 //     return switch (color) {
-//         case RED -> "Đỏ";
+//         case RED -> "Red";
 //     };
 // }
 ```
 
-Bản hợp lệ:
+Valid version:
 
 ```java
 static String nameOf(Color color) {
     return switch (color) {
-        case RED -> "Đỏ";
-        case GREEN -> "Xanh lá";
-        case BLUE -> "Xanh dương";
+        case RED -> "Red";
+        case GREEN -> "Green";
+        case BLUE -> "Blue";
     };
 }
 ```
 
-Vì tất cả hằng `Color` được liệt kê, compiler xem `switch` expression này là exhaustive dù không có `default`.
+Because all `Color` constants are listed, the compiler treats this `switch` expression as exhaustive even without `default`.
 
-Tuy nhiên, `nameOf(null)` vẫn ném `NullPointerException`. **Đầy đủ về các hằng enum không đồng nghĩa đã xử lý null.**
+However, `nameOf(null)` still throws `NullPointerException`. **Being exhaustive over enum constants does not mean null is handled.**
 
-### 5.2. Khác biệt giữa switch statement cổ điển và pattern switch statement
+### 5.2. Difference Between Classic switch Statements and Pattern switch Statements
 
-Các `switch` statement không dùng pattern hoặc null label vẫn có thể hợp lệ dù không liệt kê hết mọi trường hợp:
+`switch` statements that do not use patterns or null labels can still be valid even without listing every case:
 
 ```java
 static void logColor(Color color) {
     switch (color) {
-        case RED -> System.out.println("Đỏ");
+        case RED -> System.out.println("Red");
     }
 }
 ```
 
-Nếu `color` là `GREEN`, statement không thực hiện hành động nào.
+If `color` is `GREEN`, the statement takes no action.
 
-Ngược lại, một **pattern switch statement** yêu cầu exhaustiveness:
+By contrast, a **pattern switch statement** requires exhaustiveness:
 
 ```java
-// Không biên dịch: thiếu các kiểu khác String.
+// Does not compile: missing types other than String.
 // static void logObject(Object obj) {
 //     switch (obj) {
 //         case String s -> System.out.println(s);
@@ -308,30 +308,30 @@ Ngược lại, một **pattern switch statement** yêu cầu exhaustiveness:
 // }
 ```
 
-Sửa:
+Fix:
 
 ```java
 static void logObject(Object obj) {
     switch (obj) {
         case String s -> System.out.println(s);
-        default -> System.out.println("Không phải String");
+        default -> System.out.println("Not a String");
     }
 }
 ```
 
-Việc thêm `default` làm statement bao phủ các giá trị không null còn lại. Nếu muốn chấp nhận null, thêm `case null` riêng.
+Adding `default` makes the statement cover the remaining non-null values. To accept null as well, add a separate `case null`.
 
-### 5.3. Exhaustiveness là kiểm tra tại thời điểm biên dịch
+### 5.3. Exhaustiveness Is a Compile-Time Check
 
-Khi source code được biên dịch lại sau khi bổ sung một enum constant hay một subtype được phép, compiler có thể buộc cập nhật một `switch` expression không có nhánh bao quát phù hợp.
+When source code is recompiled after adding an enum constant or a permitted subtype, the compiler can force updating a `switch` expression that lacks a suitable catch-all branch.
 
-Đây là lợi thế: những vị trí cần xử lý biến thể mới được phát hiện rõ ràng, thay vì tự động rơi vào một nhánh `default` làm mất tín hiệu rằng mô hình đã mở rộng.
+This is an advantage: places needing to handle the new variant are surfaced explicitly, rather than silently falling into a `default` branch that hides the fact that the model expanded.
 
-Nhưng đây **không phải chứng minh rằng nghiệp vụ đã xử lý đúng**. Một nhánh có thể tồn tại mà vẫn trả sai dữ liệu, gây side effect sai hoặc ném exception ngoài ý muốn.
+However, this is **not proof that business logic is handled correctly**. A branch can exist while still returning wrong data, causing wrong side effects, or throwing unexpected exceptions.
 
-## 6. Exhaustiveness với sealed interface
+## 6. Exhaustiveness with Sealed Interfaces
 
-`sealed` interface cho phép liệt kê tập subtype được phép trực tiếp hoặc gián tiếp theo quy tắc của Java. Khi tập các nhánh kiểu đã được xác định, compiler có thể xem `switch` là exhaustive mà không cần `default`.
+A `sealed` interface lets you list the permitted direct or indirect subtypes according to Java's rules. Once the set of type branches is defined, the compiler can consider the `switch` exhaustive without `default`.
 
 ```java
 sealed interface PaymentResult
@@ -344,45 +344,45 @@ record PaymentFailed(String reason)
         implements PaymentResult {}
 ```
 
-Một `switch` expression xử lý đủ hai loại:
+A `switch` expression covering both types:
 
 ```java
 static String message(PaymentResult result) {
     return switch (result) {
         case PaymentSucceeded ok ->
-                "Đã thanh toán: " + ok.transactionId();
+                "Paid: " + ok.transactionId();
         case PaymentFailed failed ->
-                "Bị từ chối: " + failed.reason();
+                "Rejected: " + failed.reason();
     };
 }
 ```
 
-Compiler có thể kết luận mỗi giá trị `PaymentResult` khác null đều thuộc một subtype được phép và đã có case phù hợp.
+The compiler can conclude that every non-null `PaymentResult` value belongs to a permitted subtype and already has a matching case.
 
-### 6.1. Xử lý null tách biệt với tính đầy đủ kiểu
+### 6.1. Separating Null Handling from Type Exhaustiveness
 
-Như với enum, `message(null)` ném `NullPointerException`. Nếu API chấp nhận null, ghi rõ:
+As with enums, `message(null)` throws `NullPointerException`. If the API accepts null, state it explicitly:
 
 ```java
 static String messageNullable(PaymentResult result) {
     return switch (result) {
-        case null -> "Chưa nhận được kết quả";
+        case null -> "No result received yet";
         case PaymentSucceeded ok ->
-                "Đã thanh toán: " + ok.transactionId();
+                "Paid: " + ok.transactionId();
         case PaymentFailed failed ->
-                "Bị từ chối: " + failed.reason();
+                "Rejected: " + failed.reason();
     };
 }
 ```
 
-Không thêm `default` khi chỉ cần hỗ trợ null: một nhánh `case null` riêng vẫn giữ lợi ích kiểm tra đầy đủ các biến thể khi mã nguồn được cập nhật.
+Do not add `default` when you only need to support null: a dedicated `case null` branch preserves the benefit of exhaustiveness checking for variants when source code is updated.
 
-### 6.2. Thêm subtype mới và lợi ích kiểm tra exhaustiveness
+### 6.2. Adding New Subtypes and the Benefit of Exhaustiveness Checking
 
-Ví dụ nếu sau này có thêm trạng thái `PaymentPending`, cần cập nhật khai báo `permits` và các nhánh `switch` cần xử lý biến thể này:
+For example, if a `PaymentPending` state is added later, the `permits` declaration must be updated and `switch` branches must handle this variant:
 
 ```java
-// Phác thảo thay đổi mô hình:
+// Sketch of model change:
 // sealed interface PaymentResult
 //         permits PaymentSucceeded, PaymentFailed, PaymentPending {}
 //
@@ -390,149 +390,149 @@ Ví dụ nếu sau này có thêm trạng thái `PaymentPending`, cần cập nh
 //         implements PaymentResult {}
 ```
 
-Khi biên dịch lại toàn bộ mã, những `switch` biểu thức thiếu nhánh xử lý subtype mới có thể bị báo lỗi. Đây là một cơ chế hỗ trợ bảo trì hữu ích.
+When all code is recompiled, `switch` expressions missing a branch for the new subtype can be flagged as errors. This is a helpful maintainability mechanism.
 
-**Lưu ý về binary compatibility:** mã đã được biên dịch từ trước có thể chạy với phiên bản class hoặc thư viện mới. Nếu xuất hiện một biến thể không được `switch` cũ dự tính, một `switch` từng được compiler xem là exhaustive có thể gặp `MatchException` lúc chạy khi không có nhánh áp dụng. Vì vậy, không nên nhầm kiểm tra exhaustiveness của source với cam kết tương thích nhị phân tuyệt đối.
+**Note on binary compatibility:** previously compiled code may run against a newer version of a class or library. If a variant appears that the older `switch` did not anticipate, a `switch` previously deemed exhaustive at compile time can encounter `MatchException` at runtime when no branch applies. Therefore, do not confuse source-level exhaustiveness checks with an absolute binary compatibility guarantee.
 
-## 7. Exhaustiveness không đồng nghĩa mọi guard đã đúng
+## 7. Exhaustiveness Does Not Mean Every Guard Is Sufficient
 
-Pattern `case ... when condition` được gọi là **guarded pattern**: một nhánh chỉ được chọn khi type pattern phù hợp và biểu thức guard trả về `true`.
+A pattern `case ... when condition` is called a **guarded pattern**: a branch is selected only when the type pattern matches and the guard expression returns `true`.
 
 ```java
 static String label(Object value) {
     return switch (value) {
         case null -> "NULL";
-        case String s when s.isBlank() -> "Chuỗi trắng";
-        case String s -> "Chuỗi: " + s;
-        default -> "Kiểu khác";
+        case String s when s.isBlank() -> "Blank string";
+        case String s -> "String: " + s;
+        default -> "Other type";
     };
 }
 ```
 
-Luồng chọn nhánh:
+Branch selection flow:
 
-1. Nếu `value == null`, chọn `case null`.
-2. Nếu là `String`, guard `s.isBlank()` được đánh giá.
-3. Nếu guard đúng, chọn `"Chuỗi trắng"`.
-4. Nếu guard sai, xét nhánh `case String s` tiếp theo.
-5. Những đối tượng khác chọn `default`.
+1. If `value == null`, select `case null`.
+2. If it is a `String`, evaluate the guard `s.isBlank()`.
+3. If the guard is true, select `"Blank string"`.
+4. If the guard is false, evaluate the next `case String s` branch.
+5. Other objects select `default`.
 
-Với chuỗi `""` hoặc `"   "`, guard đúng. Với `"Java"`, nhánh `case String s` không guard xử lý.
+For `""` or `"   "`, the guard is true. For `"Java"`, the unguarded `case String s` branch handles it.
 
-### 7.1. Guarded case không nhất thiết bao phủ mọi giá trị của kiểu
+### 7.1. A Guarded Case Does Not Necessarily Cover All Values of a Type
 
-Đoạn sau **không exhaustive** cho mọi `String`:
+The following snippet is **not exhaustive** for all `String` values:
 
 ```java
-// Không biên dịch: một String không rỗng không có nhánh.
+// Does not compile: a non-empty String has no branch.
 // static String bad(String value) {
 //     return switch (value) {
-//         case String s when s.isEmpty() -> "Rỗng";
+//         case String s when s.isEmpty() -> "Empty";
 //     };
 // }
 ```
 
-Compiler không được phép suy ra `s.isEmpty()` luôn đúng. Một điều kiện nghiệp vụ có thể thay đổi theo đầu vào và không thay cho nhánh không guard.
+The compiler is not allowed to deduce that `s.isEmpty()` is always true. A business condition can vary by input and does not replace an unguarded branch.
 
-Bản đúng:
+Correct version:
 
 ```java
 static String describeText(String value) {
     return switch (value) {
-        case null -> "Thiếu";
-        case String s when s.isEmpty() -> "Rỗng";
-        case String s -> "Có nội dung";
+        case null -> "Missing";
+        case String s when s.isEmpty() -> "Empty";
+        case String s -> "Has content";
     };
 }
 ```
 
-`case String s` phía sau bao phủ mọi chuỗi không null còn lại. Nhánh `case null` xử lý null riêng biệt.
+The trailing `case String s` covers all remaining non-null strings. The `case null` branch handles null separately.
 
-### 7.2. Guard chỉ chạy sau khi pattern khớp
+### 7.2. Guards Run Only After the Pattern Matches
 
-Trong nhánh `case String s when s.length() >= 3`, biến `s` chắc chắn là tham chiếu `String` khác null ở lúc guard chạy. Không cần kiểm tra `s != null` chỉ để tránh null của chính giá trị selector.
+In `case String s when s.length() >= 3`, variable `s` is guaranteed to be a non-null `String` reference when the guard executes. You do not need to check `s != null` just to guard against null on the selector value itself.
 
-Tuy nhiên, **các field hoặc giá trị mà method trả về có thể vẫn null**:
+However, **fields or values returned by methods can still be null**:
 
 ```java
 record User(String name) {}
 
 static String displayUser(Object value) {
     return switch (value) {
-        case null -> "Không có người dùng";
+        case null -> "No user";
         case User u when u.name() != null && !u.name().isBlank() ->
                 u.name();
-        case User u -> "Người dùng chưa có tên";
-        default -> "Không phải User";
+        case User u -> "Unnamed user";
+        default -> "Not a User";
     };
 }
 ```
 
-Ở đây, pattern `User u` kiểm tra đối tượng `User`, chứ không đảm bảo `u.name()` luôn khác null. Guard kiểm tra dữ liệu con trước khi sử dụng.
+Here, the `User u` pattern checks the `User` object, not that `u.name()` is always non-null. The guard checks the nested data before using it.
 
-## 8. Dominance: nhánh bị bao phủ là gì?
+## 8. Dominance: What Is a Covered Branch?
 
-Một nhánh `case` bị **dominated** khi mọi giá trị có thể khớp với nhánh ấy đã khớp với một nhánh đứng trước trong cùng `switch`. Java từ chối loại nhánh không thể được chọn này tại thời điểm biên dịch.
+A `case` branch is **dominated** when every value that could match it already matches an earlier branch in the same `switch`. Java rejects this kind of unselectable branch at compile time.
 
-Ví dụ:
+Example:
 
 ```java
-// Không hợp lệ: String là một CharSequence.
+// Invalid: String is a CharSequence.
 // static String wrong(Object value) {
 //     return switch (value) {
-//         case CharSequence sequence -> "Chuỗi ký tự";
-//         case String text -> "String"; // bị nhánh trước bao phủ
-//         default -> "Khác";
+//         case CharSequence sequence -> "Character sequence";
+//         case String text -> "String"; // covered by earlier branch
+//         default -> "Other";
 //     };
 // }
 ```
 
-Mọi `String` đều triển khai `CharSequence`. Khi `case CharSequence sequence` đứng trước, một `String` sẽ khớp tại đó; nhánh `case String text` không có cơ hội được chọn.
+Every `String` implements `CharSequence`. When `case CharSequence sequence` comes first, a `String` matches right there; `case String text` never gets a chance to be selected.
 
-Sửa bằng cách đưa trường hợp cụ thể lên trước:
+Fix by putting the specific case first:
 
 ```java
 static String classifyText(Object value) {
     return switch (value) {
-        case null -> "Thiếu";
+        case null -> "Missing";
         case String text -> "String: " + text;
-        case CharSequence sequence -> "CharSequence khác String";
-        default -> "Khác";
+        case CharSequence sequence -> "CharSequence other than String";
+        default -> "Other";
     };
 }
 ```
 
-**Quy tắc đọc:** từ cụ thể đến tổng quát thường là thứ tự hợp lý khi nhiều type pattern có quan hệ kế thừa. Compiler mới là bên kiểm tra dominance thực tế, không chỉ dựa trên tên case.
+**Reading rule:** specific to general is usually the sensible order when multiple type patterns have an inheritance relationship. Ultimately, the compiler enforces actual dominance, not just case names.
 
-### 8.1. Nhánh Object đứng trước các kiểu cụ thể
+### 8.1. An Object Branch Placed Before Specific Types
 
 ```java
-// Không hợp lệ:
+// Invalid:
 // switch (value) {
-//     case Object obj -> "Bất kỳ đối tượng khác null";
+//     case Object obj -> "Any non-null object";
 //     case Integer n -> "Integer"; // dominated
 // }
 ```
 
-`case Object obj` áp dụng cho mọi đối tượng khác null. Vì vậy, không nên đặt nó trước các type pattern hẹp hơn mà vẫn muốn xử lý riêng.
+`case Object obj` applies to every non-null object. Therefore, do not place it ahead of narrower type patterns that still need separate handling.
 
-`case Object obj` cũng được gọi là **unconditional pattern** trong trường hợp nó bao phủ tất cả giá trị không null của kiểu selector. Nó có thể làm vai trò nhánh cuối.
+`case Object obj` is also called an **unconditional pattern** when it covers all non-null values of the selector type. It can serve as the final branch.
 
-### 8.2. Unconditional pattern và default xung đột
+### 8.2. Unconditional Pattern and default Conflict
 
-Câu lệnh sau không hợp lệ:
+The following statement is invalid:
 
 ```java
-// Không hợp lệ: switch có cả unconditional pattern và default.
+// Invalid: switch has both an unconditional pattern and default.
 // return switch (value) {
 //     case Object obj -> obj.toString();
-//     default -> "Khác";
+//     default -> "Other";
 // };
 ```
 
-Khi `case Object obj` đã bao phủ mọi đối tượng khác null, `default` không còn trường hợp không null để xử lý. Theo quy tắc switch, không thể đặt đồng thời một unconditional pattern và một default label trong cùng switch block.
+When `case Object obj` already covers every non-null object, `default` has no non-null cases left to handle. Under switch rules, an unconditional pattern and a `default` label cannot both appear in the same switch block.
 
-Nếu vẫn cần xử lý null, dùng một `case null` riêng:
+If null still needs handling, use a separate `case null`:
 
 ```java
 static String stringify(Object value) {
@@ -543,22 +543,22 @@ static String stringify(Object value) {
 }
 ```
 
-### 8.3. Hai nhánh cho cùng một kiểu
+### 8.3. Two Branches for the Same Type
 
 ```java
-// Không hợp lệ:
+// Invalid:
 // switch (value) {
 //     case String first -> "1";
-//     case String second -> "2"; // bị dominated
-//     default -> "Khác";
+//     case String second -> "2"; // dominated
+//     default -> "Other";
 // }
 ```
 
-Hai type pattern cùng kiểu và đều không có guard không phải là hai trường hợp riêng biệt. Hãy xóa nhánh trùng hoặc phân biệt bằng guarded pattern có ý nghĩa.
+Two unguarded type patterns for the same type do not represent two distinct cases. Remove the duplicate branch or distinguish them with a meaningful guarded pattern.
 
-### 8.4. Guarded pattern và dominance
+### 8.4. Guarded Patterns and Dominance
 
-Guard làm một nhánh hẹp hơn điều kiện khớp kiểu, vì vậy thứ tự phổ biến là:
+A guard narrows a branch beyond the type match condition, so the common ordering is:
 
 ```java
 static String categorizeString(Object value) {
@@ -572,105 +572,105 @@ static String categorizeString(Object value) {
 }
 ```
 
-Những nhánh có guard chỉ xử lý tập con của `String`, sau đó nhánh `case String s` không có guard xử lý phần còn lại.
+The guarded branches handle subsets of `String`, and then the unguarded `case String s` branch handles the rest.
 
-Ngược lại, thứ tự này sai:
+Conversely, this order is wrong:
 
 ```java
-// Không hợp lệ: nhánh unguarded đã bao phủ String.
+// Invalid: unguarded branch already covers String.
 // switch (value) {
 //     case String s -> "String";
 //     case String s when s.isBlank() -> "Blank"; // dominated
-//     default -> "Khác";
+//     default -> "Other";
 // }
 ```
 
-Một nhánh unguarded đã nhận mọi `String`, nên nhánh guarded phía sau không thể được chọn.
+An unguarded branch already accepts every `String`, so the guarded branch below can never be chosen.
 
-**Điểm tinh tế:** compiler không cố giải toàn bộ logic nghiệp vụ trong guard. Nó áp dụng quy tắc của ngôn ngữ về những điều kiện có thể được xem là bao phủ, không phải một bộ giải toán tổng quát. Không nên trông đợi compiler chứng minh rằng hai điều kiện `when` tùy ý luôn đối nghịch nhau và vì vậy đủ bao phủ một kiểu.
+**Subtle point:** the compiler does not try to solve arbitrary business logic inside guards. It applies the language's rules on which conditions count as covering, rather than acting as a general theorem prover. Do not expect the compiler to prove that two arbitrary `when` conditions are mutually opposite and therefore cover a type exhaustively.
 
-## 9. Dominance khác unreachable statement
+## 9. Dominance Differs from Unreachable Statements
 
-Hai khái niệm liên quan nhưng không giống nhau.
+The two concepts are related but not identical.
 
-### 9.1. Dominance thuộc về lựa chọn case
+### 9.1. Dominance Belongs to Case Selection
 
 ```java
-// case CharSequence -> ... đứng trước case String -> ...
+// case CharSequence -> ... before case String -> ...
 ```
 
-Đó là quan hệ bao phủ giữa các label trong pattern `switch`, được compiler kiểm tra theo các quy tắc cụ thể của switch.
+This is a coverage relationship between labels in a pattern `switch`, checked by the compiler under switch-specific rules.
 
-### 9.2. Unreachable statement thuộc về luồng điều khiển
+### 9.2. Unreachable Statements Belong to Control Flow
 
 ```java
-// Không hợp lệ: câu lệnh phía sau return không thể chạy.
+// Invalid: statement after return cannot execute.
 // static int calculate() {
 //     return 10;
-//     // System.out.println("Không bao giờ chạy");
+//     // System.out.println("Never runs");
 // }
 ```
 
-Dù đều liên quan đến "không thể tới", **không nên sửa lỗi dominance bằng cách thêm code tùy tiện**. Hãy sửa **thứ tự, kiểu hoặc guard của case** để các nhánh biểu đạt những trường hợp thực sự phân biệt.
+Although both relate to "cannot be reached", **do not fix a dominance error by adding arbitrary code**. Fix the **order, types, or guards of the cases** so branches express genuinely distinct cases.
 
-### 9.3. Nhánh hợp lệ nhưng không phát sinh trong dữ liệu thực tế
+### 9.3. A Branch That Is Valid Even If It Never Occurs in Real Data
 
-Một nhánh có thể không bao giờ xảy ra trong hệ thống hiện tại mà vẫn **không bị dominated** theo luật Java:
+A branch might never occur in the current system yet still **not be dominated** under Java rules:
 
 ```java
 static String fromInput(Object input) {
     return switch (input) {
         case String s -> s;
-        case Integer i -> "Số: " + i;
-        default -> "Loại khác";
+        case Integer i -> "Number: " + i;
+        default -> "Other type";
     };
 }
 ```
 
-Nếu toàn bộ ứng dụng hiện chỉ truyền `String`, điều đó không khiến `case Integer` bị compiler coi là dominated. Compiler xét miền **kiểu và quy tắc switch**, không xét dữ liệu sản xuất đã quan sát được.
+If the entire application currently passes only `String`, that does not cause `case Integer` to be considered dominated by the compiler. The compiler inspects the **type domain and switch rules**, not observed production data.
 
-## 10. Record pattern và xử lý dữ liệu lồng nhau
+## 10. Record Patterns and Nested Data Handling
 
-Record pattern dùng để kiểm tra một giá trị record rồi trích xuất các thành phần:
+A record pattern tests a record value and extracts its components:
 
 ```java
 record Point(int x, int y) {}
 
 static String describePoint(Object value) {
     return switch (value) {
-        case null -> "Không có điểm";
-        case Point(int x, int y) -> "Điểm (" + x + ", " + y + ")";
-        default -> "Không phải Point";
+        case null -> "No point";
+        case Point(int x, int y) -> "Point (" + x + ", " + y + ")";
+        default -> "Not a Point";
     };
 }
 ```
 
-Trong nhánh `case Point(int x, int y)`, compiler biết đối tượng `Point` khớp và có thể dùng hai thành phần `x`, `y`. Ở đây hai thành phần là `int`, nên không phát sinh câu hỏi về null của chúng.
+In `case Point(int x, int y)`, the compiler knows the `Point` object matched and can use the two components `x` and `y`. Here both components are `int`, so no nullability question arises for them.
 
-### 10.1. Record pattern không thay thế mọi kiểm tra null nghiệp vụ
+### 10.1. Record Patterns Do Not Replace All Business Null Checks
 
-Nếu record có field tham chiếu, record có thể chứa `null` trừ khi constructor đã cấm. Với logic cần rõ chính sách thiếu dữ liệu, type pattern cộng accessor có thể là lựa chọn dễ đọc:
+If a record has reference fields, the record may contain `null` unless the constructor forbids it. For logic that needs a clear missing-data policy, a type pattern plus accessors can be a readable option:
 
 ```java
 record Customer(String name, String email) {}
 
 static String emailOf(Object value) {
     return switch (value) {
-        case null -> "Thiếu khách hàng";
-        case Customer c when c.email() == null -> "Thiếu email";
+        case null -> "Missing customer";
+        case Customer c when c.email() == null -> "Missing email";
         case Customer c -> c.email();
-        default -> "Không phải khách hàng";
+        default -> "Not a customer";
     };
 }
 ```
 
-Ở đây `null` ở mức selector (`value == null`) khác với `null` ở một thành phần bên trong record (`c.email() == null`). Đây là hai điều kiện nghiệp vụ khác nhau và nên được diễn đạt riêng.
+Here `null` at the selector level (`value == null`) differs from `null` in an internal record component (`c.email() == null`). These are two distinct business conditions and should be expressed separately.
 
-Khi dùng nested record pattern, các quy tắc khớp của từng pattern con cũng phải được xem xét. Không nên giả định "record ngoài khác null" đồng nghĩa "mọi thành phần lồng bên trong đều khác null".
+When using nested record patterns, the matching rules of each subpattern must also be considered. Do not assume "outer record is non-null" means "every nested component inside is non-null."
 
-### 10.2. Record pattern và exhaustiveness của sealed type
+### 10.2. Record Patterns and Exhaustiveness of Sealed Types
 
-Ta có thể kết hợp sealed hierarchy với record pattern:
+You can combine a sealed hierarchy with record patterns:
 
 ```java
 sealed interface Shape permits Circle, Rectangle {}
@@ -686,13 +686,13 @@ static double area(Shape shape) {
 }
 ```
 
-Trong ví dụ, các thành phần record là primitive và cả hai subtype được phép đều có case. Vì vậy, ví dụ minh họa rõ việc record pattern lấy dữ liệu đồng thời sealed type giúp compiler xác định exhaustiveness.
+In this example, the record components are primitives and both permitted subtypes have cases. Thus, the example clearly demonstrates record patterns extracting data while sealed types allow the compiler to verify exhaustiveness.
 
-Một `switch` đầy đủ về kiểu vẫn không tự kiểm tra bán kính âm, `NaN` hoặc chiều dài âm. **Kiểm tra hợp lệ của dữ liệu** nên nằm trong constructor hoặc tầng domain phù hợp; exhaustiveness chỉ giải quyết việc bao phủ trường hợp lựa chọn.
+A type-exhaustive `switch` still does not automatically check for negative radius, `NaN`, or negative dimensions. **Data validation** belongs in constructors or the appropriate domain layer; exhaustiveness only addresses covering selection cases.
 
-## 11. Default: khi nào nên có, khi nào nên tránh?
+## 11. Default: When to Include It, When to Avoid It?
 
-`default` có vai trò hữu ích khi selector được thiết kế cố ý mở hoặc kiểu của nó rộng, chẳng hạn `Object`:
+`default` is useful when the selector is intentionally open or has a broad type, such as `Object`:
 
 ```java
 static String humanReadable(Object input) {
@@ -705,45 +705,45 @@ static String humanReadable(Object input) {
 }
 ```
 
-Ở đây, `Object` cho phép nhiều kiểu ngoài `String` và `Number`, nên một fallback là hợp lý.
+Here, `Object` allows many types beyond `String` and `Number`, so a fallback is reasonable.
 
-Ngược lại, với `enum` hay `sealed` hierarchy đóng, dùng `default` rộng có thể che giấu việc bổ sung biến thể mới:
+Conversely, with a closed `enum` or `sealed` hierarchy, a broad `default` can hide the addition of new variants:
 
 ```java
 enum JobState {
     QUEUED, RUNNING, FINISHED
 }
 
-// Ít hỗ trợ phát hiện bổ sung trạng thái:
+// Weak support for detecting added states:
 static String weakLabel(JobState state) {
     return switch (state) {
-        case QUEUED -> "Chờ";
-        default -> "Khác";
+        case QUEUED -> "Queued";
+        default -> "Other";
     };
 }
 ```
 
-Khi thêm `FAILED`, code có thể tiếp tục biên dịch mà không nhắc người viết bổ sung nhãn chính xác.
+When `FAILED` is added, the code can continue compiling without reminding the author to add an accurate label.
 
-Nếu mục tiêu là mỗi trạng thái có hành vi riêng, nên viết:
+If the goal is for each state to have its own behavior, write:
 
 ```java
 static String preciseLabel(JobState state) {
     return switch (state) {
-        case QUEUED -> "Chờ";
-        case RUNNING -> "Đang chạy";
-        case FINISHED -> "Hoàn tất";
+        case QUEUED -> "Queued";
+        case RUNNING -> "Running";
+        case FINISHED -> "Finished";
     };
 }
 ```
 
-Khi mô hình thay đổi và được biên dịch lại, thiếu case mới có thể trở thành lỗi biên dịch.
+When the model changes and is recompiled, a missing new case becomes a compilation error.
 
-Tóm lại: **dùng default khi miền thực sự mở hoặc fallback là một phần cố ý của hợp đồng; tránh default bao trùm khi muốn compiler giúp phát hiện thay đổi ở tập biến thể đóng.**
+In summary: **use default when the domain is genuinely open or a fallback is an intentional part of the contract; avoid catch-all default when you want the compiler to help catch changes in a closed set of variants.**
 
-## 12. Ví dụ Java hoàn chỉnh: xử lý null, exhaustiveness và guard
+## 12. Complete Java Example: Null Handling, Exhaustiveness, and Guards
 
-Lưu đoạn mã sau thành file `PatternMatchingDemo.java`. Chương trình dùng sealed interface, hai record cho kết quả thanh toán, xử lý null tường minh, các guarded case và các nhánh không guard giúp bao phủ hết tập kiểu.
+Save the following code as `PatternMatchingDemo.java`. The program uses a sealed interface, two records for payment outcomes, explicit null handling, guarded cases, and unguarded branches covering the full type set.
 
 ```java
 sealed interface PaymentOutcome
@@ -757,23 +757,23 @@ public class PatternMatchingDemo {
 
     public static String describe(PaymentOutcome outcome) {
         return switch (outcome) {
-            case null -> "Không có kết quả thanh toán";
+            case null -> "No payment outcome";
 
             case Approved approved
                     when approved.transactionId() != null
                          && !approved.transactionId().isBlank() ->
-                    "Thành công: " + approved.transactionId();
+                    "Succeeded: " + approved.transactionId();
 
             case Approved approved ->
-                    "Đã thành công nhưng mã giao dịch chưa hợp lệ";
+                    "Succeeded but transaction ID is invalid";
 
             case Rejected rejected
                     when rejected.reason() != null
                          && !rejected.reason().isBlank() ->
-                    "Thất bại: " + rejected.reason();
+                    "Failed: " + rejected.reason();
 
             case Rejected rejected ->
-                    "Thất bại: không có lý do cụ thể";
+                    "Failed: no specific reason";
         };
     }
 
@@ -781,7 +781,7 @@ public class PatternMatchingDemo {
         PaymentOutcome[] samples = {
             new Approved("TX-1001"),
             new Approved(null),
-            new Rejected("Không đủ số dư"),
+            new Rejected("Insufficient balance"),
             new Rejected(""),
             null
         };
@@ -793,73 +793,73 @@ public class PatternMatchingDemo {
 }
 ```
 
-Biên dịch và chạy với một JDK hỗ trợ đầy đủ tính năng này (Java 21 trở lên):
+Compile and run with a JDK that fully supports these features (Java 21 or newer):
 
 ```bash
 javac PatternMatchingDemo.java
 java PatternMatchingDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-Thành công: TX-1001
-Đã thành công nhưng mã giao dịch chưa hợp lệ
-Thất bại: Không đủ số dư
-Thất bại: không có lý do cụ thể
-Không có kết quả thanh toán
+Succeeded: TX-1001
+Succeeded but transaction ID is invalid
+Failed: Insufficient balance
+Failed: no specific reason
+No payment outcome
 ```
 
-### 12.1. Vì sao ví dụ exhaustive?
+### 12.1. Why Is the Example Exhaustive?
 
-`PaymentOutcome` là sealed interface chỉ cho phép `Approved` và `Rejected`. Mỗi kiểu có một nhánh không guard:
+`PaymentOutcome` is a sealed interface permitting only `Approved` and `Rejected`. Each type has an unguarded branch:
 
 ```java
 case Approved approved -> ...
 case Rejected rejected -> ...
 ```
 
-Các nhánh có guard đứng **trước** nhánh không guard cùng kiểu, nên không bị dominated. Mọi đối tượng `PaymentOutcome` khác null đều được bao phủ; null có `case null` riêng.
+The guarded branches come **before** the unguarded branch of the same type, so they are not dominated. Every non-null `PaymentOutcome` object is covered; null has a dedicated `case null`.
 
-### 12.2. Thử đổi thứ tự để thấy lỗi dominance
+### 12.2. Try Reordering to See a Dominance Error
 
-Nếu đặt:
+If you place:
 
 ```java
 case Approved approved -> ...
 ```
 
-trước:
+before:
 
 ```java
 case Approved approved when approved.transactionId() != null -> ...
 ```
 
-thì nhánh guarded sẽ bị dominated. Compiler sẽ không cho phép thứ tự ấy.
+then the guarded branch becomes dominated. The compiler will disallow that order.
 
-### 12.3. Thử bỏ nhánh tổng quát để thấy lỗi exhaustiveness
+### 12.3. Try Removing the General Branches to See an Exhaustiveness Error
 
-Nếu chỉ giữ các guarded case cho `Approved` và `Rejected`, một kết quả có mã/ràng buộc không đạt guard sẽ không còn nhánh xử lý. Compiler không xem các guard tùy ý là bao phủ tất cả giá trị của kiểu.
+If you keep only the guarded cases for `Approved` and `Rejected`, an outcome whose ID or constraint fails the guard would have no handling branch. The compiler does not treat arbitrary guards as covering all values of a type.
 
-### 12.4. Thử bỏ case null
+### 12.4. Try Removing case null
 
-Nếu xóa `case null`, hai nhánh kiểu không guard vẫn làm cho pattern switch exhaustive đối với giá trị không null, nhưng `describe(null)` sẽ ném `NullPointerException`.
+If you delete `case null`, the two unguarded type branches still make the pattern switch exhaustive for non-null values, but `describe(null)` will throw `NullPointerException`.
 
-Đây là ba bài kiểm tra độc lập giúp phân biệt **null handling**, **exhaustiveness** và **dominance**.
+These are three independent checks to distinguish **null handling**, **exhaustiveness**, and **dominance**.
 
-## 13. Kết hợp pattern matching với API nhận dữ liệu ngoài
+## 13. Combining Pattern Matching with External Data APIs
 
-Dữ liệu JSON, message queue, database hoặc các hệ thống khác có thể mang giá trị thiếu và trường hợp chưa được nhận diện. Dù một đối tượng trong Java có kiểu chính xác tại thời điểm biên dịch, dữ liệu đầu vào ở ranh giới hệ thống vẫn phải được kiểm tra.
+Data from JSON, message queues, databases, or other systems may contain missing values and unrecognized cases. Even though a Java object has a concrete type at compile time, input data at system boundaries still needs validation.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Parse và validate đầu vào**: phân biệt field thiếu, `null` được phép, sai kiểu, sai định dạng.
-2. **Chuyển thành mô hình Java có hợp đồng rõ**: record hoặc sealed type phù hợp.
-3. **Dùng pattern matching** trên mô hình đã được kiểm tra, không trộn mọi lỗi dữ liệu vào một default mơ hồ.
-4. **Định nghĩa chính sách tương thích**: khi thêm biến thể ở API, quyết định phía tiêu thụ báo lỗi, bỏ qua, lưu giữ hay xử lý fallback.
-5. **Ghi test** bao gồm cả null, biến thể mới và dữ liệu không đạt guard.
+1. **Parse and validate input**: distinguish missing fields, permitted `null`, wrong types, and invalid formats.
+2. **Convert into a Java model with a clear contract**: an appropriate record or sealed type.
+3. **Use pattern matching** on the validated model without lumping all data errors into a vague default.
+4. **Define a compatibility policy**: when variants are added to an API, decide whether consumers fail, ignore, preserve, or fall back.
+5. **Write tests** covering null, new variants, and data failing guards.
 
-Ví dụ một bộ phân loại đơn giản:
+Example of a simple classifier:
 
 ```java
 static String classifyInput(Object input) {
@@ -873,73 +873,73 @@ static String classifyInput(Object input) {
 }
 ```
 
-Đây là bước phân loại tại ranh giới nhận dữ liệu động, không có nghĩa mọi tầng nội bộ nên dùng `Object`. Sau khi xác minh, nên chuyển sang kiểu domain cụ thể để compiler phát huy hiệu quả của hệ kiểu.
+This is a classification step at a dynamic-input boundary, not an endorsement of using `Object` across all internal layers. After verification, convert to concrete domain types so the compiler can leverage the type system effectively.
 
-## 14. Trường hợp enum và sealed có bổ sung giá trị ở thời gian chạy
+## 14. Enums and Sealed Types Adding Values at Runtime
 
-Exhaustiveness được quyết định ở lúc biên dịch với thông tin về kiểu đã biết. Trong hệ thống có nhiều phiên bản thư viện, mã client cũ có thể gặp enum constant hoặc subtype mới mà nó chưa biết.
+Exhaustiveness is decided at compile time using known type information. In systems with multiple library versions, older client code may encounter new enum constants or subtypes it does not yet know about.
 
-Tình huống minh họa:
+Illustrative scenario:
 
 ```text
-Thời điểm T1:
+Time T1:
   enum Status { NEW, DONE }
-  client được biên dịch với switch có đủ NEW, DONE
+  client is compiled with a switch covering NEW, DONE
 
-Thời điểm T2:
-  thư viện chứa thêm Status.FAILED
-  client cũ không được biên dịch lại
+Time T2:
+  library adds Status.FAILED
+  old client is not recompiled
 ```
 
-Tùy thay đổi kiểu và ngữ cảnh chạy, khi một `switch` được xem là exhaustive ở lúc biên dịch nhưng không có case phù hợp ở lúc chạy, Java hiện đại có thể ném `MatchException`.
+Depending on the type change and runtime context, when a `switch` considered exhaustive at compile time has no matching case at runtime, modern Java can throw `MatchException`.
 
-Điều này **khác** `NullPointerException`: NPE liên quan đến việc selector là null mà không có case null; `MatchException` có thể phát sinh khi assumptions về tính bao phủ tại runtime không còn đúng.
+This **differs** from `NullPointerException`: NPE concerns a null selector with no `case null`; `MatchException` can arise when runtime coverage assumptions no longer hold.
 
-Hướng xử lý:
+How to handle:
 
-- Với ứng dụng kiểm soát được toàn bộ mã: biên dịch lại và cập nhật `switch` khi mở rộng miền kiểu.
-- Với API nhiều phiên bản: định nghĩa chiến lược tương thích và kiểm thử tích hợp giữa các phiên bản.
-- Không dùng `default` chỉ để che mọi lỗi phiên bản; dùng fallback khi chính hợp đồng yêu cầu xử lý biến thể chưa biết.
+- For applications where you control all code: recompile and update `switch` statements when extending the type domain.
+- For multi-version APIs: define a compatibility strategy and run cross-version integration tests.
+- Do not use `default` just to mask all version mismatches; use a fallback when the contract itself requires handling unknown variants.
 
-## 15. Các lỗi phổ biến và cách sửa
+## 15. Common Errors and Fixes
 
-| Vấn đề | Nguyên nhân | Cách sửa |
+| Issue | Cause | Fix |
 |---|---|---|
-| Tưởng `default` xử lý null | Null selector thường ném NPE nếu không có `case null` | Viết `case null` hoặc từ chối null trước khi switch |
-| Tưởng `instanceof` ném NPE với null | `instanceof` trả false cho null | Tách nhánh null khi cần |
-| Biến pattern ngoài scope | Kiểu chưa chắc khớp trên mọi đường đi | Dùng `&&`, cấu trúc `if` hoặc `switch` phù hợp |
-| Thiếu nhánh của switch expression | Expression phải exhaustive | Thêm trường hợp còn thiếu hoặc fallback đúng hợp đồng |
-| Chỉ viết guarded cases | Guard không tự bao phủ mọi giá trị của kiểu | Thêm nhánh unguarded phù hợp |
-| `case CharSequence` trước `case String` | Nhánh tổng quát đứng trước nhánh cụ thể | Đảo thứ tự |
-| `case Object` trước `case Integer` | Object đã nhận hết đối tượng không null | Đưa kiểu cụ thể lên trước |
-| Unconditional pattern cùng `default` | Hai nhánh bao trùm xung đột | Chỉ giữ một nhánh bao quát |
-| `case String` lặp không guard | Nhánh sau bị dominated | Gộp hoặc thêm guard có ý nghĩa trước nhánh chung |
-| Tin rằng exhaustive đồng nghĩa null-safe | Tính đầy đủ kiểu không tự xử lý null | Tách chính sách null |
-| Dùng default rộng với sealed/enum | Che chỗ cần bổ sung khi thêm biến thể | Liệt kê rõ các trường hợp nếu muốn compiler hỗ trợ |
-| Dùng `when` trên dữ liệu con có thể null | Guard có thể ném NPE | Kiểm tra thành phần nullable trong guard |
-| Nhầm dominance với unreachable statement | Hai loại kiểm tra khác nhau | Sửa thứ tự/cấu trúc case thay vì sửa luồng bất kỳ |
-| Chỉ dựa vào exhaustiveness cho bảo đảm nghiệp vụ | Compiler không kiểm tra tính đúng đắn của kết quả | Thêm validation và unit/property tests |
+| Thinking `default` handles null | Null selector normally throws NPE if there is no `case null` | Write `case null` or reject null before switching |
+| Thinking `instanceof` throws NPE on null | `instanceof` returns false for null | Separate a null branch when needed |
+| Pattern variable out of scope | Type not guaranteed to match along all paths | Use `&&`, an `if` structure, or an appropriate `switch` |
+| Missing branch in a switch expression | Expressions must be exhaustive | Add missing cases or a contract-appropriate fallback |
+| Writing only guarded cases | Guards do not automatically cover all values of a type | Add an appropriate unguarded branch |
+| `case CharSequence` before `case String` | General branch precedes specific branch | Swap their order |
+| `case Object` before `case Integer` | Object already catches all non-null objects | Move specific types earlier |
+| Unconditional pattern alongside `default` | Two catch-all branches conflict | Keep only one catch-all branch |
+| Duplicate unguarded `case String` | Later branch is dominated | Merge or add a meaningful guard before the general branch |
+| Believing exhaustiveness implies null-safety | Type exhaustiveness does not handle null automatically | Separate the null policy |
+| Using broad default with sealed/enum | Masks places needing updates when variants are added | List cases explicitly if you want compiler assistance |
+| Using `when` on potentially null nested data | Guard can throw NPE | Check nullable components inside the guard |
+| Confusing dominance with unreachable statements | Two different kinds of checks | Fix case ordering/structure rather than arbitrary control flow |
+| Relying solely on exhaustiveness for business correctness | Compiler does not verify result correctness | Add validation and unit/property tests |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1: Phân biệt null và sai kiểu
+### Exercise 1: Distinguishing Null and Wrong Type
 
-Viết method `render(Object input)` theo các quy tắc:
+Write a method `render(Object input)` following these rules:
 
-- `null` trả `"(missing)"`.
-- `String` rỗng hoặc toàn khoảng trắng trả `"(blank)"`.
-- `String` khác trả chính chuỗi.
-- `Number` trả `"number:"` kèm giá trị.
-- Các kiểu khác trả `"(unsupported)"`.
+- `null` returns `"(missing)"`.
+- Empty or whitespace-only `String` returns `"(blank)"`.
+- Other `String` values return the string itself.
+- `Number` returns `"number:"` followed by the value.
+- Other types return `"(unsupported)"`.
 
-Dùng `switch` expression với `case null`, guarded pattern và `default`.
+Use a `switch` expression with `case null`, a guarded pattern, and `default`.
 
-### Bài 2: Sửa nhánh dominated
+### Exercise 2: Fixing Dominated Branches
 
-Giải thích lỗi và viết lại để mỗi loại dữ liệu có kết quả riêng:
+Explain the error and rewrite so each data type has its own result:
 
 ```java
-// Code không hợp lệ:
+// Invalid code:
 switch (value) {
     case Object o -> "object";
     case String s -> "string";
@@ -948,55 +948,55 @@ switch (value) {
 }
 ```
 
-Gợi ý: đặt `String` trước `CharSequence`, rồi quyết định cần `Object` **hay** `default`, không giữ cả hai trong trường hợp một nhánh là unconditional pattern.
+Hint: put `String` before `CharSequence`, then decide whether you want `Object` **or** `default`—do not keep both when one branch is an unconditional pattern.
 
-### Bài 3: Switch exhaustive với enum
+### Exercise 3: Exhaustive switch with enum
 
-Định nghĩa enum `DeliveryState` gồm `CREATED`, `IN_TRANSIT`, `DELIVERED`. Viết `switch` expression trả nhãn tiếng Việt, không dùng `default`. Sau đó thêm `RETURNED` và quan sát điều gì xảy ra khi biên dịch lại mà không cập nhật nhánh.
+Define an enum `DeliveryState` with `CREATED`, `IN_TRANSIT`, `DELIVERED`. Write a `switch` expression returning labels without using `default`. Then add `RETURNED` and observe what happens when recompiling without updating the branches.
 
-### Bài 4: Sealed result
+### Exercise 4: Sealed Result
 
-Tạo sealed interface `FetchResult` gồm ba record `Found(String value)`, `Missing(String key)`, `Failed(String reason)`. Viết method `message(FetchResult result)` xử lý đủ ba kiểu và `null`, không dùng default. Với `Found`, xử lý trường hợp `value` có thể null bằng guard và nhánh không guard.
+Create a sealed interface `FetchResult` with three records `Found(String value)`, `Missing(String key)`, and `Failed(String reason)`. Write a method `message(FetchResult result)` handling all three types and `null`, without `default`. For `Found`, handle the case where `value` can be null using a guard and an unguarded branch.
 
-### Bài 5: Nhánh guard có bao phủ hết không?
+### Exercise 5: Do Guarded Branches Cover Everything?
 
-Cho kiểu `String`, hãy phân tích ba nhánh:
+For type `String`, analyze these two branches:
 
 ```java
 case String s when s.length() > 10 -> "long";
 case String s when s.length() <= 10 -> "short";
 ```
 
-Compiler có thể chứng minh hai guard đó luôn bao phủ toàn bộ String hay không? Hãy thêm một nhánh để đảm bảo tính đầy đủ mà không làm nhánh trước bị dominated.
+Can the compiler prove that those two guards always cover every `String`? Add a branch to guarantee exhaustiveness without dominating the preceding branches.
 
-### Bài 6: Thiết kế hợp đồng null
+### Exercise 6: Designing a Null Contract
 
-Với API nhận `PaymentOutcome`, đề xuất hai phiên bản:
+For an API taking `PaymentOutcome`, propose two versions:
 
-1. Một API không bao giờ chấp nhận null và mô tả lỗi khi nhận null.
-2. Một API cho phép null, xem đó là "chưa có kết quả".
+1. An API that never accepts null and documents the error when receiving null.
+2. An API that allows null, treating it as "no result yet".
 
-Viết một `switch` phù hợp với mỗi hợp đồng và giải thích vì sao thêm `case null` không phải lúc nào cũng là thay đổi tốt.
+Write an appropriate `switch` for each contract and explain why adding `case null` is not always a good change.
 
-### Bài 7: Phân biệt dữ liệu đầu vào và miền kiểu
+### Exercise 7: Distinguishing Raw Input Data from Domain Types
 
-Viết method nhận `Object`, phân loại `String`, `Number` và các giá trị khác bằng pattern switch. Sau đó mô hình hóa miền nghiệp vụ bằng sealed interface với những record cụ thể để bỏ `default` rộng. So sánh lợi ích về kiểm tra exhaustiveness.
+Write a method taking `Object`, classifying `String`, `Number`, and other values with a pattern switch. Then model a business domain using a sealed interface with concrete records to eliminate the broad `default`. Compare the benefits of exhaustiveness checking.
 
-## 17. Tóm tắt
+## 17. Summary
 
-**Null handling** trả lời điều gì xảy ra khi selector hoặc biểu thức được xét là `null`. `instanceof` pattern trả `false` với null; `switch` trên tham chiếu thường ném `NullPointerException` nếu không có `case null`. `default` không tự thay cho `case null`.
+**Null handling** answers what happens when the selector or tested expression is `null`. An `instanceof` pattern returns `false` for null; a `switch` on a reference type normally throws `NullPointerException` without `case null`. `default` does not substitute for `case null`.
 
-**Exhaustiveness** bảo đảm `switch` expression và pattern switch statement có đủ trường hợp xử lý theo quy tắc compiler. Enum và sealed hierarchy thường cho phép liệt kê toàn bộ biến thể mà không cần default, giúp phát hiện thiếu nhánh khi thay đổi mô hình. Việc một switch exhaustive không chứng minh guard hoặc logic nghiệp vụ đúng và không đồng nghĩa đã xử lý null.
+**Exhaustiveness** ensures `switch` expressions and pattern switch statements have complete handling cases under compiler rules. Enums and sealed hierarchies often allow listing all variants without default, helping detect missing branches when the model changes. An exhaustive switch does not prove guards or business logic are right, nor does it mean null is handled.
 
-**Dominance** xảy ra khi nhánh `case` trước bao phủ toàn bộ giá trị mà nhánh sau có thể nhận. Thứ tự từ kiểu cụ thể đến kiểu tổng quát và đặt guarded case trước unguarded case cùng kiểu giúp tránh nhiều lỗi phổ biến. Compiler kiểm tra dominance theo quy tắc ngôn ngữ; nó không phải bộ giải mọi điều kiện nghiệp vụ.
+**Dominance** occurs when an earlier `case` branch covers every value a later branch could accept. Ordering from specific types to general types and placing guarded cases before unguarded cases of the same type avoids many common errors. The compiler checks dominance according to language rules; it is not a solver for all business conditions.
 
-Khi viết pattern matching trong Java hiện đại, hãy định nghĩa rõ chính sách null, khai thác exhaustiveness của miền kiểu đóng, sắp xếp nhánh có chủ đích và kiểm thử cả trường hợp biên lẫn tương thích phiên bản.
+When writing pattern matching in modern Java, define your null policy clearly, leverage exhaustiveness on closed type domains, order branches intentionally, and test both boundary cases and version compatibility.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 441 — Pattern Matching for switch (chính thức từ Java 21)](https://openjdk.org/jeps/441)
-- [JEP 440 — Record Patterns (chính thức từ Java 21)](https://openjdk.org/jeps/440)
-- [JEP 394 — Pattern Matching for instanceof (chính thức từ Java 16)](https://openjdk.org/jeps/394)
-- [JEP 409 — Sealed Classes (chính thức từ Java 17)](https://openjdk.org/jeps/409)
+- [JEP 441 — Pattern Matching for switch (official since Java 21)](https://openjdk.org/jeps/441)
+- [JEP 440 — Record Patterns (official since Java 21)](https://openjdk.org/jeps/440)
+- [JEP 394 — Pattern Matching for instanceof (official since Java 16)](https://openjdk.org/jeps/394)
+- [JEP 409 — Sealed Classes (official since Java 17)](https://openjdk.org/jeps/409)
 - [Java Language Specification — §14.11 The switch Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.11)
 - [Java Language Specification — §15.28 The switch Expression](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28)

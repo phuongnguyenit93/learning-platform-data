@@ -1,33 +1,33 @@
-# Truy cập hoặc xóa phần tử ở hai đầu của set
+# Accessing or Removing Elements at Both Ends of a Set
 
-Java 21 bổ sung **SequencedSet<E>**, một interface biểu diễn tập hợp vừa bảo đảm tính duy nhất của Set vừa có thứ tự duyệt xác định. Nhờ đó, có thể đọc hoặc lấy bỏ phần tử ở đầu và cuối bằng các phương thức chung **getFirst()**, **getLast()**, **removeFirst()** và **removeLast()**.
+Java 21 adds **SequencedSet<E>**, an interface representing a collection that both guarantees Set uniqueness and has a defined iteration order. As a result, elements at the beginning and end can be read or removed using the common methods **getFirst()**, **getLast()**, **removeFirst()**, and **removeLast()**.
 
-Các thao tác này đặc biệt hữu ích với tập hợp có thứ tự gặp phần tử, chẳng hạn danh sách công việc theo thứ tự thêm vào hoặc tập giá trị được sắp xếp. Ý nghĩa của "đầu" và "cuối" phụ thuộc vào thứ tự mà implementation duy trì. Không nên dùng một Set không có thứ tự xác định rồi giả định phần tử đầu hoặc cuối luôn giống nhau.
+These operations are particularly useful for collections with an encounter order, such as a task list ordered by insertion or a sorted set of values. The meaning of "first" and "last" depends on the order maintained by the implementation. Do not use a Set without a defined order and assume the first or last element will always be the same.
 
-## 1. SequencedSet là gì?
+## 1. What Is SequencedSet?
 
-**SequencedSet<E>** được giới thiệu trong Java 21 cùng nhóm Sequenced Collections. Interface này mở rộng cả **SequencedCollection<E>** và **Set<E>**:
+**SequencedSet<E>** was introduced in Java 21 with the Sequenced Collections group. This interface extends both **SequencedCollection<E>** and **Set<E>**:
 
-- Kế thừa hợp đồng của Set: không chứa các phần tử trùng nhau theo quy tắc equals.
-- Có encounter order: thứ tự mà iterator và các thao tác duyệt nhìn thấy.
-- Có thể truy cập hoặc loại bỏ phần tử ở hai đầu theo cùng một API.
-- Có phương thức **reversed()** trả về một view có encounter order ngược lại.
+- Inherits the Set contract: contains no duplicate elements according to equals rules.
+- Has an encounter order: the order observed by iterators and traversal operations.
+- Can access or remove elements at both ends through the same API.
+- Has a **reversed()** method returning a view with the reversed encounter order.
 
-Các phương thức đầu/cuối được định nghĩa trong SequencedCollection và được SequencedSet sử dụng:
+The first/last methods defined in SequencedCollection and used by SequencedSet:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| **getFirst()** | Trả về phần tử đầu tiên mà không xóa |
-| **getLast()** | Trả về phần tử cuối cùng mà không xóa |
-| **removeFirst()** | Xóa và trả về phần tử đầu tiên |
-| **removeLast()** | Xóa và trả về phần tử cuối cùng |
-| **reversed()** | Trả về view có thứ tự duyệt đảo ngược |
+| **getFirst()** | Returns the first element without removing it |
+| **getLast()** | Returns the last element without removing it |
+| **removeFirst()** | Removes and returns the first element |
+| **removeLast()** | Removes and returns the last element |
+| **reversed()** | Returns a view with reversed iteration order |
 
-Nếu set rỗng, bốn phương thức get/remove ở hai đầu đều ném **NoSuchElementException**. Vì vậy, nếu phần tử có thể không tồn tại, hãy kiểm tra **isEmpty()** trước khi gọi hoặc chủ động xử lý exception phù hợp.
+If the set is empty, all four get/remove methods at either end throw **NoSuchElementException**. Therefore, if an element might not exist, check **isEmpty()** before calling or handle the exception appropriately.
 
-## 2. Dùng getFirst và getLast để đọc hai đầu
+## 2. Using getFirst and getLast to Read Both Ends
 
-**LinkedHashSet** là một implementation của SequencedSet từ Java 21. Nó duy trì encounter order theo thứ tự chèn thông thường. Có thể khai báo biến bằng kiểu interface SequencedSet để gọi trực tiếp các phương thức mới:
+**LinkedHashSet** is an implementation of SequencedSet starting in Java 21. It maintains encounter order according to normal insertion order. Variables can be declared using the SequencedSet interface type to call the new methods directly:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -42,17 +42,17 @@ class ReadSetEnds {
         String first = steps.getFirst();
         String last = steps.getLast();
 
-        System.out.println("Đầu: " + first); // compile
-        System.out.println("Cuối: " + last); // package
+        System.out.println("First: " + first); // compile
+        System.out.println("Last: " + last); // package
     }
 }
 ~~~
 
-Hai phương thức chỉ đọc phần tử, không thay đổi số lượng hay encounter order của set. Với LinkedHashSet, phần tử đầu thường là phần tử được thêm sớm nhất còn hiện diện; phần tử cuối là phần tử được thêm gần nhất còn hiện diện, có xét đến các thao tác đặt phần tử ở hai đầu.
+Both methods only read elements without changing the size or encounter order of the set. With LinkedHashSet, the first element is generally the earliest-added element still present; the last element is the most recently added element still present, accounting for any operations placing elements at either end.
 
-### Kiểu khai báo của biến quyết định API có thể gọi
+### The Declared Variable Type Determines the Callable API
 
-Nếu khai báo đối tượng bằng kiểu **Set<E>**, compiler chỉ cho phép gọi các phương thức được khai báo trên Set. Dù đối tượng thực tế là LinkedHashSet, biến Set không thể gọi getFirst() trực tiếp:
+If an object is declared with the type **Set<E>**, the compiler only allows calling methods declared on Set. Even though the actual object is a LinkedHashSet, a Set variable cannot call getFirst() directly:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -62,7 +62,7 @@ import java.util.Set;
 class SetStaticType {
     static void example() {
         Set<String> names = new LinkedHashSet<>();
-        // names.getFirst(); // Lỗi biên dịch: Set không khai báo getFirst()
+        // names.getFirst(); // Compile error: Set does not declare getFirst()
 
         SequencedSet<String> orderedNames = new LinkedHashSet<>();
         orderedNames.add("An");
@@ -71,11 +71,11 @@ class SetStaticType {
 }
 ~~~
 
-Khi cần thao tác theo hai đầu, hãy thể hiện yêu cầu thứ tự ngay trong kiểu biến bằng **SequencedSet<E>**. Không ép kiểu một HashSet sang SequencedSet: HashSet không cung cấp encounter order và không triển khai interface này.
+When two-ended operations are needed, express the ordering requirement directly in the variable type with **SequencedSet<E>**. Do not cast a HashSet to SequencedSet: HashSet does not provide an encounter order and does not implement this interface.
 
-## 3. Dùng removeFirst và removeLast để lấy bỏ phần tử
+## 3. Using removeFirst and removeLast to Retrieve and Remove Elements
 
-Hai phương thức removeFirst() và removeLast() vừa trả về phần tử ở vị trí tương ứng vừa loại bỏ phần tử đó khỏi set. Điều này phù hợp khi xử lý phần tử ở đầu hoặc cuối của một hàng đợi có tính duy nhất.
+The two methods removeFirst() and removeLast() both return the element at the corresponding position and remove it from the set. This is suitable when processing elements at the front or back of a queue with uniqueness.
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -97,11 +97,11 @@ class RemoveSetEnds {
 }
 ~~~
 
-Sau mỗi lần xóa, phần tử đầu và cuối được xác định lại theo encounter order mới. Nếu chỉ còn một phần tử, gọi removeFirst() hoặc removeLast() sẽ lấy bỏ chính phần tử đó và làm set rỗng.
+After each removal, the first and last elements are re-determined according to the new encounter order. If only one element remains, calling removeFirst() or removeLast() removes that element and leaves the set empty.
 
-### Xử lý set rỗng
+### Handling an Empty Set
 
-Không gọi trực tiếp các phương thức get/remove ở hai đầu nếu set có thể rỗng mà chưa có chính sách xử lý:
+Do not call the first/last get/remove methods directly if the set may be empty without a handling policy:
 
 ~~~java
 import java.util.SequencedSet;
@@ -109,21 +109,21 @@ import java.util.SequencedSet;
 class TaskProcessor {
     static void processNext(SequencedSet<String> tasks) {
         if (tasks.isEmpty()) {
-            System.out.println("Không còn công việc");
+            System.out.println("No tasks remaining");
             return;
         }
 
         String task = tasks.removeFirst();
-        System.out.println("Đang xử lý: " + task);
+        System.out.println("Processing: " + task);
     }
 }
 ~~~
 
-Kiểm tra isEmpty() giúp xử lý trường hợp rỗng theo luồng nghiệp vụ mong muốn. Nếu có nhiều luồng cùng thay đổi một set, kiểm tra rồi xóa không tự trở thành một thao tác nguyên tử; cần đồng bộ hóa hoặc dùng cấu trúc dữ liệu đồng thời phù hợp với yêu cầu của ứng dụng.
+Checking isEmpty() handles the empty case according to the desired business flow. If multiple threads concurrently modify a set, checking and then removing does not automatically become an atomic operation; synchronization or a concurrent data structure suited to the application's requirements is needed.
 
-## 4. Đảo thứ tự bằng reversed()
+## 4. Reversing Order with reversed()
 
-**reversed()** trả về một view có encounter order ngược với set ban đầu. Đây là view được hỗ trợ bởi set gốc, không phải một bản sao độc lập. Thay đổi qua view được phản ánh vào set ban đầu và ngược lại.
+**reversed()** returns a view whose encounter order is the reverse of the original set. This is a view backed by the original set, not an independent copy. Changes made through the view are reflected in the original set and vice versa.
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -140,7 +140,7 @@ class ReversedSetView {
         System.out.println(reversed.getFirst()); // Chi
         System.out.println(reversed.getLast());  // An
 
-        String removed = reversed.removeFirst(); // Xóa Chi
+        String removed = reversed.removeFirst(); // Removes Chi
 
         System.out.println(removed);
         System.out.println(names); // [An, Bình]
@@ -148,20 +148,20 @@ class ReversedSetView {
 }
 ~~~
 
-Trong view đảo ngược, phần tử đầu tương ứng với phần tử cuối của set gốc và ngược lại. Vì view chia sẻ dữ liệu với collection ban đầu, thao tác removeFirst() trên view sẽ xóa phần tử cuối trong thứ tự của set gốc.
+In the reversed view, the first element corresponds to the last element of the original set and vice versa. Because the view shares data with the original collection, calling removeFirst() on the view removes the last element in the original set's order.
 
-Sử dụng reversed() khi cần duyệt hoặc thao tác từ cuối về đầu mà không phải tự tạo một set mới rồi sao chép phần tử. Nếu cần một bản sao độc lập, hãy tạo collection mới và thêm các phần tử theo thứ tự mong muốn; đừng nhầm view đảo chiều với bản sao.
+Use reversed() when you need to iterate or operate from back to front without creating a new set and copying elements manually. If you need an independent copy, create a new collection and add the elements in the desired order; do not confuse a reversed view with a copy.
 
-## 5. Thứ tự của LinkedHashSet và TreeSet khác nhau
+## 5. LinkedHashSet and TreeSet Have Different Orders
 
-SequencedSet xác định API cho encounter order, nhưng không quy định mọi implementation phải dùng cùng một cách sắp xếp. Cần hiểu quy tắc của implementation đang sử dụng:
+SequencedSet defines an API for encounter order, but does not require every implementation to use the same ordering method. Understand the rules of the implementation being used:
 
-| Implementation | Encounter order | Ý nghĩa của getFirst/getLast |
+| Implementation | Encounter Order | Meaning of getFirst/getLast |
 |---|---|---|
-| **LinkedHashSet** | Thứ tự chèn, có thể điều chỉnh hai đầu | Phần tử đầu/cuối trong thứ tự chèn hiện tại |
-| **TreeSet** | Thứ tự tăng dần theo natural ordering hoặc Comparator | Phần tử nhỏ nhất/lớn nhất theo comparator |
+| **LinkedHashSet** | Insertion order, adjustable at both ends | First/last element in the current insertion order |
+| **TreeSet** | Ascending order by natural ordering or Comparator | Smallest/largest element according to the comparator |
 
-**TreeSet** triển khai NavigableSet; trong Java 21, SortedSet mở rộng SequencedSet nên TreeSet cũng có thể dùng các phương thức truy cập hai đầu.
+**TreeSet** implements NavigableSet; in Java 21, SortedSet extends SequencedSet, so TreeSet can also use the two-ended access methods.
 
 ~~~java
 import java.util.SequencedSet;
@@ -187,27 +187,27 @@ class SortedSetEnds {
 }
 ~~~
 
-Với TreeSet, "đầu" và "cuối" được xác định bởi thứ tự sắp xếp, không phải thứ tự thêm vào. Nếu truyền Comparator đảo ngược, ý nghĩa đầu/cuối cũng đảo theo comparator đó.
+With TreeSet, "first" and "last" are determined by the sorting order, not the insertion order. If a reversed Comparator is passed, the meaning of first/last also reverses according to that comparator.
 
-TreeSet không cho phép tùy ý đặt phần tử vào đầu hoặc cuối bằng addFirst() và addLast(), vì vị trí phải tuân theo quy tắc sắp xếp. Các thao tác đó có thể ném UnsupportedOperationException trên sorted set. Việc đọc hoặc xóa phần tử đầu/cuối vẫn có ý nghĩa và được hỗ trợ.
+TreeSet does not allow arbitrarily placing an element at the front or end with addFirst() and addLast(), because positions must obey sorting rules. Those operations may throw UnsupportedOperationException on a sorted set. Reading or removing the first/last elements remains meaningful and is supported.
 
-Với LinkedHashSet, addFirst(e) và addLast(e) có thể đặt phần tử ở đầu hoặc cuối encounter order. Vì đây vẫn là Set, nếu e đã có mặt thì implementation di chuyển phần tử hiện có tới vị trí được yêu cầu thay vì tạo một phần tử trùng lặp. Hành vi đặt vị trí này không áp dụng được cho TreeSet vì comparator quyết định vị trí.
+With LinkedHashSet, addFirst(e) and addLast(e) can place an element at the beginning or end of the encounter order. Since it is still a Set, if e is already present, the implementation moves the existing element to the requested position instead of creating a duplicate. This positioning behavior does not apply to TreeSet because the comparator determines positions.
 
-## 6. Phân biệt SequencedSet với các kiểu Set khác
+## 6. Distinguishing SequencedSet from Other Set Types
 
-Không phải mọi Set đều có encounter order:
+Not every Set has an encounter order:
 
-- **HashSet** không bảo đảm thứ tự duyệt; không dùng nó khi logic phụ thuộc vào đầu/cuối.
-- **LinkedHashSet** duy trì encounter order và phù hợp với thao tác hai đầu.
-- **TreeSet** duy trì thứ tự theo Comparable hoặc Comparator; đầu/cuối là hai cực của thứ tự sắp xếp.
+- **HashSet** does not guarantee iteration order; do not use it when logic depends on first/last elements.
+- **LinkedHashSet** maintains encounter order and fits two-ended operations.
+- **TreeSet** maintains order according to Comparable or Comparator; first/last are the two extremes of the sorted order.
 
-Set vẫn giữ quy tắc không trùng phần tử. SequencedSet bổ sung thứ tự gặp phần tử, nhưng không biến Set thành List: không có truy cập theo chỉ số và không cho phép hai phần tử bằng nhau cùng tồn tại. Hợp đồng equals/hashCode của Set vẫn dựa trên các phần tử, không dựa vào thứ tự gặp phần tử.
+Set still keeps its no-duplicates rule. SequencedSet adds encounter order, but does not turn a Set into a List: there is no index-based access and two equal elements cannot coexist. The equals/hashCode contract of Set remains based on elements, not encounter order.
 
-## 7. Chọn giữa removeFirst/removeLast và pollFirst/pollLast
+## 7. Choosing Between removeFirst/removeLast and pollFirst/pollLast
 
-Nếu biến có kiểu **SequencedSet<E>**, dùng removeFirst() hoặc removeLast() để diễn đạt thao tác lấy bỏ ở đầu/cuối theo hợp đồng chung. Các phương thức này ném NoSuchElementException khi set rỗng.
+If a variable has type **SequencedSet<E>**, use removeFirst() or removeLast() to express removing from the front/back under the common contract. These methods throw NoSuchElementException when the set is empty.
 
-Với biến có kiểu **NavigableSet<E>**, các phương thức pollFirst() và pollLast() vẫn là API hiện hành. Chúng trả về null khi set rỗng. Chỉ dùng null làm tín hiệu không có phần tử nếu implementation hoặc Comparator không cho phép null là một phần tử hợp lệ:
+With a variable of type **NavigableSet<E>**, the pollFirst() and pollLast() methods remain current APIs. They return null when the set is empty. Only use null as an absent-element signal if the implementation or Comparator does not allow null as a valid element:
 
 ~~~java
 import java.util.NavigableSet;
@@ -219,33 +219,33 @@ class PollSortedSet {
 
         Integer first = values.pollFirst();
         if (first == null) {
-            System.out.println("Set đang rỗng");
+            System.out.println("Set is empty");
         }
     }
 }
 ~~~
 
-Đây không phải API lỗi thời. Hãy chọn theo hợp đồng mong muốn: removeFirst/removeLast báo lỗi khi rỗng; pollFirst/pollLast trả về null khi rỗng và chỉ có trên NavigableSet. Nếu cấu hình Comparator cho phép null trong set, giá trị null trả về không đủ để phân biệt set rỗng với phần tử null được lấy ra.
+These are not deprecated APIs. Choose according to the desired contract: removeFirst/removeLast signal an error when empty; pollFirst/pollLast return null when empty and only exist on NavigableSet. If a Comparator is configured to allow null in the set, a returned null value is insufficient to distinguish an empty set from a retrieved null element.
 
-## 8. Lưu ý về khả năng thay đổi và đồng bộ
+## 8. Notes on Mutability and Synchronization
 
-SequencedSet là interface mô tả thứ tự và thao tác, không bảo đảm mọi implementation đều hỗ trợ mọi kiểu thay đổi. Các wrapper không sửa đổi có thể từ chối thao tác xóa; sorted set có thể từ chối việc chèn vào một vị trí cụ thể. Hãy đọc hợp đồng của implementation và wrapper đang dùng.
+SequencedSet is an interface describing order and operations; it does not guarantee every implementation supports every kind of mutation. Unmodifiable wrappers may reject removal; sorted sets may reject insertion at a specific position. Read the contracts of the implementation and wrappers in use.
 
-Các phương thức getFirst(), getLast(), removeFirst() và removeLast() không tự đồng bộ hóa một chuỗi thao tác gồm kiểm tra, đọc và xóa. Nếu nhiều thread cùng truy cập và cập nhật set, cần chọn cơ chế đồng bộ phù hợp; không coi SequencedSet là collection thread-safe chỉ vì có API hai đầu.
+The getFirst(), getLast(), removeFirst(), and removeLast() methods do not automatically synchronize a sequence of check, read, and remove operations. If multiple threads concurrently access and update the set, choose an appropriate synchronization mechanism; do not treat SequencedSet as a thread-safe collection simply because it has two-ended APIs.
 
-## 9. Checklist thao tác với hai đầu của set
+## 9. Checklist for Operating on Both Ends of a Set
 
-- [ ] Dùng SequencedSet<E> khi cần API truy cập hai đầu.
-- [ ] Chọn implementation có encounter order phù hợp với nghiệp vụ.
-- [ ] Dùng getFirst/getLast để đọc mà không xóa.
-- [ ] Dùng removeFirst/removeLast để lấy và loại bỏ phần tử.
-- [ ] Xử lý NoSuchElementException hoặc kiểm tra isEmpty() khi set có thể rỗng.
-- [ ] Hiểu rằng reversed() trả về view đảo thứ tự, không phải bản sao.
-- [ ] Nhớ rằng TreeSet dùng thứ tự comparator và không hỗ trợ tùy ý addFirst/addLast.
-- [ ] Không dựa vào thứ tự của HashSet.
-- [ ] Đồng bộ hóa phù hợp nếu nhiều thread cùng sửa set.
+- [ ] Use SequencedSet<E> when two-ended access APIs are needed.
+- [ ] Choose an implementation whose encounter order matches business requirements.
+- [ ] Use getFirst/getLast to read without removing.
+- [ ] Use removeFirst/removeLast to retrieve and remove elements.
+- [ ] Handle NoSuchElementException or check isEmpty() when the set may be empty.
+- [ ] Understand that reversed() returns a reverse-ordered view, not a copy.
+- [ ] Remember that TreeSet uses comparator order and does not support arbitrary addFirst/addLast.
+- [ ] Do not rely on the order of HashSet.
+- [ ] Synchronize appropriately if multiple threads modify the set concurrently.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API: SequencedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html)
 - [Java SE 21 API: SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html)

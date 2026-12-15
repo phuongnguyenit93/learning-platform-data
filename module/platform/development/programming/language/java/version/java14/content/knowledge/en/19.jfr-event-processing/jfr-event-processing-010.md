@@ -1,66 +1,66 @@
-# Kiểm thử sự kiện JFR bị thiếu do cấu hình, ngưỡng hoặc thời điểm quan sát
+# Testing Missing JFR Events Due to Configuration, Thresholds, or Observation Timing
 
-## 1. Bài toán: không thấy event chưa chắc ứng dụng không phát event
+## 1. Problem: Not Seeing an Event Does Not Mean the App Never Emitted It
 
-Trong **Java Flight Recorder (JFR)**, một sự kiện có thể đã được ứng dụng tạo ra nhưng **không xuất hiện trong kết quả phân tích**. Nguyên nhân không chỉ nằm ở code phát sự kiện: bản ghi có thể chưa chạy, event type bị tắt, duration không đủ ngưỡng, event chưa được `commit()`, phạm vi thời gian quá hẹp, callback lọc sai tên, stream chưa được bắt đầu hoặc file được đọc không phải file vừa ghi.
+In **Java Flight Recorder (JFR)**, an event may have been produced by the application yet **not appear in analysis output**. Causes go beyond event-emitting code: the recording may not be running, the event type may be disabled, duration may fall short of the threshold, the event may never have called `commit()`, the time range may be too narrow, the callback may filter on the wrong name, the stream may not have started, or the file being read may not be the newly dumped file.
 
-Muốn kiểm thử đúng, hãy tách **hai tầng**:
+To test properly, separate **two layers**:
 
-1. **Tầng ghi (*production/recording*)**: JVM có tạo và lưu event vào recording không? Kiểm tra trạng thái `Recording`, setting `enabled`, `threshold`, cơ chế `period` khi có periodic event, thời điểm `commit()` và phạm vi dữ liệu được giữ.
-2. **Tầng đọc (*consumption/observation*)**: event có tồn tại trong tệp `.jfr` nhưng bị loại khỏi phần ta đang xem hay không? Kiểm tra `EventStream.openFile`, `onEvent`, `setStartTime`, `setEndTime`, `start`/`startAsync`, tên event, thời điểm flush và đúng tệp nguồn.
+1. **Recording layer (*production/recording*)**: Did the JVM create and save the event into the recording? Check `Recording` state, `enabled` setting, `threshold`, `period` mechanics for periodic events, `commit()` timing, and retained data range.
+2. **Reading layer (*consumption/observation*)**: Does the event exist in the `.jfr` file while being excluded from what we inspect? Check `EventStream.openFile`, `onEvent`, `setStartTime`, `setEndTime`, `start`/`startAsync`, event name, flush timing, and the exact source file.
 
-**Nguyên tắc kiểm thử:** không thấy callback **không đồng nghĩa** event không có trong file; thấy `event.isEnabled() == true` **không đồng nghĩa** event sẽ qua threshold; đặt `withPeriod` cũng **không bảo đảm** số lần phát chính xác trong một khoảng thời gian ngắn.
+**Testing principle:** seeing no callback **does not mean** the event is absent from the file; seeing `event.isEnabled() == true` **does not mean** the event will pass the threshold; setting `withPeriod` also **does not guarantee** an exact emission count within a short interval.
 
-Bài dùng các API JFR **ổn định, còn áp dụng trong Java hiện đại**, với chương trình biên dịch bằng **Java 17+**. Event Streaming có từ JDK 14 (JEP 349), nhưng các ví dụ ở đây không dùng preview, API nội bộ hoặc cơ chế legacy.
+This lesson uses **stable JFR APIs still applicable in modern Java**, compiled with **Java 17+**. Event Streaming appeared in JDK 14 (JEP 349), though examples here use no preview features, internal APIs, or legacy mechanisms.
 
-## 2. Bản đồ các điểm một event có thể “biến mất”
+## 2. Map of Points Where an Event Can "Disappear"
 
 ```text
-Ứng dụng muốn ghi sự kiện
+Application wants to record an event
           │
           ▼
-[1] Recording đang chạy?
-    ├─ Không → sự kiện không được ghi vào recording đó
-    └─ Có
+[1] Is the Recording running?
+    ├─ No → event is not recorded into that recording
+    └─ Yes
           │
           ▼
-[2] Event type đã enabled?
-    ├─ Không → không ghi
-    └─ Có
+[2] Is the event type enabled?
+    ├─ No → not recorded
+    └─ Yes
           │
           ▼
-[3] Event có được commit và vượt điều kiện lọc?
-    ├─ Chưa commit / duration dưới threshold → không ghi
-    └─ Có
+[3] Was the event committed and did it pass filters?
+    ├─ Not committed / duration below threshold → not recorded
+    └─ Yes
           │
           ▼
-[4] Event nằm trong dữ liệu retained/dumped?
-    ├─ Không → không có trong file được phân tích
-    └─ Có → sự kiện tồn tại trong .jfr
+[4] Is the event in retained/dumped data?
+    ├─ No → absent from the analyzed file
+    └─ Yes → event exists in .jfr
           │
           ▼
-[5] File/stream đang đọc có đúng nguồn?
-    ├─ Không → không quan sát được sự kiện mong muốn
-    └─ Có
+[5] Is the file/stream reading the right source?
+    ├─ No → expected event cannot be observed
+    └─ Yes
           │
           ▼
-[6] Có lọc sai tên hoặc sai cửa sổ thời gian?
-    ├─ Có → callback không thấy event dù file có event
-    └─ Không
+[6] Wrong name filter or time window?
+    ├─ Yes → callback misses event even though file has it
+    └─ No
           │
           ▼
-[7] Stream đã start, xử lý xong và chưa bị close sớm?
-    ├─ Không → xử lý không đầy đủ hoặc không có callback
-    └─ Có → consumer nhận event
+[7] Stream started, finished processing, not closed early?
+    ├─ No → incomplete processing or no callbacks
+    └─ Yes → consumer receives event
 ```
 
-Sơ đồ là **quy trình chẩn đoán**, không mô tả thứ tự chính xác của mọi bộ lọc bên trong JVM. Các yếu tố khác như nhiều recording đồng thời, file hỏng, hệ thống hết dung lượng, event metadata, mức lưu trữ hoặc chính code callback cũng có thể ảnh hưởng.
+This diagram is a **diagnostic workflow**, not an exact sequence of every internal JVM filter. Other factors such as multiple concurrent recordings, file corruption, out-of-disk conditions, event metadata, storage levels, or callback code itself can also affect outcomes.
 
-**Cách chứng minh nguyên nhân:** xây dựng **một sự kiện đối chứng được kỳ vọng có mặt** và một sự kiện **cố ý bị loại**. Đọc file với bộ lọc tối thiểu trước, rồi mới thêm các điều kiện quan sát để xác định tầng gây thiếu.
+**How to prove the cause:** construct **a control event expected to be present** and an event **intentionally filtered out**. Read the file with minimal filters first, then add observation conditions to pinpoint which layer dropped the event.
 
-## 3. Thiết lập một baseline có thể lặp lại
+## 3. Setting Up a Repeatable Baseline
 
-Giả sử dùng ba event types tự định nghĩa:
+Suppose we use three custom-defined event types:
 
 ```java
 import jdk.jfr.Event;
@@ -82,58 +82,58 @@ class Hidden extends Event {
 }
 ```
 
-Đây là **khai báo minh họa**, không phải tệp chạy độc lập; toàn bộ các class, vòng đời recording và kiểm thử được cung cấp tại mục 10.
+These are **illustrative declarations**, not a standalone runnable file; the full classes, recording lifecycle, and tests appear in section 10.
 
-Mục tiêu baseline:
+Baseline goals:
 
-- `demo.Work`: một công việc **nhanh hơn ngưỡng** bị loại, một công việc **dài hơn ngưỡng** được ghi.
-- `demo.Marker`: hai instant events phát **trong thời gian recording chạy**; sự kiện trước `start()` và sau `stop()` không thuộc recording đó.
-- `demo.Hidden`: type bị `disable`; gọi `commit()` cũng không làm nó xuất hiện trong recording.
-- Khi đọc file, callback dùng đúng tên `demo.Marker` nhìn thấy hai marker; callback dùng tên sai `demo.Makr` nhận 0; bộ lọc `setStartTime(...)` đặt giữa hai marker chỉ giữ marker sau.
+- `demo.Work`: one task **faster than the threshold** is dropped; one task **longer than the threshold** is recorded.
+- `demo.Marker`: two instant events emitted **while the recording is running**; events before `start()` and after `stop()` do not belong to that recording.
+- `demo.Hidden`: type is `disable`d; even calling `commit()` will not make it appear in the recording.
+- When reading the file, a callback using exact name `demo.Marker` sees two markers; a callback using misspelled `demo.Makr` sees 0; `setStartTime(...)` placed between the two markers retains only the later marker.
 
-Bộ kiểm thử này tạo **dữ liệu nguồn xác định**, nên dễ phân biệt thiếu do recorder và thiếu do consumer. Không nên dùng một built-in event như `jdk.CPULoad` làm kiểm thử duy nhất nếu lượng hoạt động của JVM thay đổi theo môi trường.
+This test suite generates **deterministic source data**, making it easy to distinguish recorder omissions from consumer omissions. Do not use a built-in event like `jdk.CPULoad` as your sole test if JVM activity varies across environments.
 
-## 4. Thiếu do recording chưa chạy hoặc đã dừng
+## 4. Missing Because Recording Has Not Started or Already Stopped
 
-### 4.1. `Recording.start()` và `Recording.stop()` xác lập phạm vi thu thập
+### 4.1. `Recording.start()` and `Recording.stop()` define the collection span
 
 ```java
 try (Recording recording = new Recording()) {
     recording.enable("demo.Marker").withoutThreshold();
 
-    // Event commit trước thời điểm này không thuộc recording.
+    // Events committed before this point do not belong to the recording.
     recording.start();
 
-    // Event commit trong khoảng recording đang chạy có thể được thu thập.
+    // Events committed while the recording runs can be collected.
 
     recording.stop();
-    // Event commit sau thời điểm này không thuộc recording vừa dừng.
+    // Events committed after this point do not belong to the stopped recording.
 }
 ```
 
-Một sự kiện `Event.commit()` chỉ có thể được ghi vào JFR khi điều kiện ghi của runtime cho phép, trong đó ít nhất một recording cần đang chạy và event type được bật. Đối với ví dụ **chỉ có một recording**, `new Marker().isEnabled()` sẽ trả `false` trước `start()` và sau `stop()`, còn trong khoảng ghi có thể trả `true`.
+An `Event.commit()` can be recorded into JFR only when runtime conditions permit, requiring at least one running recording with the event type enabled. In an example with **only one recording**, `new Marker().isEnabled()` returns `false` before `start()` and after `stop()`, while inside the active span it can return `true`.
 
-**Lưu ý về nhiều recording:** `Event.isEnabled()` hỏi trạng thái hiệu lực ở **JVM**: nó có thể trả `true` nếu một recording khác vẫn đang chạy và bật loại event. Vì vậy khi kiểm thử việc một recording cụ thể thiếu event, cần cô lập các recording hoặc xác nhận thiết lập của từng recording; không dùng một lần `isEnabled()` làm bằng chứng tuyệt đối về dữ liệu trong file riêng.
+**Note on multiple recordings:** `Event.isEnabled()` queries the effective state in the **JVM**: it can return `true` if another recording is still running and enables that event type. Thus, when testing why one specific recording lacks an event, isolate recordings or check each recording's settings; do not rely on a single `isEnabled()` call as absolute proof about one file's contents.
 
-### 4.2. Mốc thời gian cần ghi rõ
+### 4.2. Explicitly mark timeline milestones
 
-| Hành động | Ý nghĩa khi kiểm thử một recording duy nhất |
+| Action | Meaning when testing a single recording |
 | --- | --- |
-| `event.commit()` trước `recording.start()` | Không thể được thu thập vào recording chưa chạy |
-| `event.commit()` sau `recording.start()` và trước `stop()` | Có cơ hội được ghi nếu enabled, qua threshold và các điều kiện khác |
-| `event.commit()` sau `recording.stop()` | Không thuộc recording đã dừng |
-| `recording.dump(path)` sau `stop()` | Xuất dữ liệu đã được thu thập/giữ lại vào tệp JFR |
-| `recording.getStartTime()` và `getStopTime()` | Hỗ trợ xác định thời điểm recording, nhưng không thay thế việc kiểm tra timestamp từng event |
+| `event.commit()` before `recording.start()` | Cannot be collected into a recording that has not started |
+| `event.commit()` after `recording.start()` and before `stop()` | Eligible to be recorded if enabled, above threshold, and other conditions hold |
+| `event.commit()` after `recording.stop()` | Does not belong to the stopped recording |
+| `recording.dump(path)` after `stop()` | Exports collected/retained data into a JFR file |
+| `recording.getStartTime()` and `getStopTime()` | Helps identify recording bounds, though does not replace inspecting individual event timestamps |
 
-**Đừng suy ra từ thời gian tạo file:** một file `.jfr` có thể được dump sau khi event xảy ra. Metadata của file hoặc thời gian sửa file không phải bằng chứng rằng từng event diễn ra lúc đó.
+**Do not infer from file creation time:** a `.jfr` file can be dumped after events occurred. File metadata or modification timestamps do not prove when individual events took place.
 
-### 4.3. `commit()` không đồng nghĩa “chắc chắn có trong file”
+### 4.3. `commit()` does not mean "guaranteed to be in the file"
 
-Ngay cả khi một event được tạo bên trong khoảng recording chạy, nó vẫn có thể không xuất hiện vì type chưa enabled, duration dưới threshold, điều kiện JFR khác hoặc dữ liệu bị loại theo retention. Hãy xem cả **settings** lẫn **file được dump**, không chỉ số lần gọi constructor của event.
+Even when an event is created during an active recording, it may still be absent because the type was not enabled, duration fell below threshold, other JFR conditions applied, or retention evicted it. Check both **settings** and the **dumped file**, not merely constructor call counts.
 
-## 5. Thiếu do `enabled`: event type bị tắt hoặc sai tên
+## 5. Missing Due to `enabled`: Event Type Disabled or Wrong Name
 
-Bật và tắt loại event trong một recording:
+Enabling and disabling event types on a recording:
 
 ```java
 try (Recording recording = new Recording()) {
@@ -141,115 +141,115 @@ try (Recording recording = new Recording()) {
     recording.disable("demo.Hidden");
 
     recording.start();
-    // Tạo các event ở đây.
+    // Emit events here.
     recording.stop();
 }
 ```
 
-`recording.disable("demo.Hidden")` đặt loại event tương ứng thành disabled cho recording này; `new Hidden().commit()` vẫn là lời gọi Java hợp lệ, nhưng **không làm event đó xuất hiện trong recording đã tắt loại event**.
+`recording.disable("demo.Hidden")` marks that event type as disabled for this recording; `new Hidden().commit()` remains a valid Java call, yet **will not cause the event to appear in the recording where it was disabled**.
 
-### 5.1. Kiểm tra settings theo tên event
+### 5.1. Checking settings by event name
 
 ```java
 String enabled = recording.getSettings().get("demo.Work#enabled");
 String threshold = recording.getSettings().get("demo.Work#threshold");
 ```
 
-Đây là **trích đoạn trong phạm vi có biến `recording`**. Khi dùng `enable("tên-event")`/`disable("tên-event")`, `Recording.getSettings()` chứa các khóa có dạng `eventName#settingName` cho các setting đã cấu hình. Nếu dùng overload `enable(MyEvent.class)`, runtime có thể dùng **event ID** thay cho tên trong key. Đừng hardcode ID này hoặc giả định rằng map hiển thị mọi setting mặc định chưa được thiết lập tường minh.
+This is a **snippet in a scope having variable `recording`**. When using `enable("event-name")`/`disable("event-name")`, `Recording.getSettings()` contains keys of the form `eventName#settingName` for configured settings. If you use the `enable(MyEvent.class)` overload, the runtime may use an **event ID** instead of the name in the key. Do not hardcode that ID or assume the map displays every default setting not explicitly configured.
 
-Trong lỗi thực tế, hãy đối chiếu:
+In real bugs, cross-check:
 
-- `@Name("demo.Work")` trong class khai báo event.
-- Chuỗi dùng cho `Recording.enable("demo.Work")`.
-- Chuỗi dùng trong `EventStream.onEvent("demo.Work", callback)`.
-- `EventType.getName()` của sự kiện **thực sự có trong file**.
+- `@Name("demo.Work")` on the event declaration class.
+- The string passed to `Recording.enable("demo.Work")`.
+- The string passed to `EventStream.onEvent("demo.Work", callback)`.
+- `EventType.getName()` of events **actually inside the file**.
 
-Lỗi `"demo.Makr"` thay `"demo.Marker"` sẽ khiến callback tên sai nhận **0** sự kiện, **ngay cả khi file vẫn có các event `demo.Marker`**. Đây là lỗi **quan sát**, không phải lỗi ghi.
+A typo `"demo.Makr"` instead of `"demo.Marker"` causes the misnamed callback to receive **0** events, **even though the file contains `demo.Marker` events**. That is an **observation** bug, not a recording bug.
 
-### 5.2. `isEnabled()` và `shouldCommit()` không tương đương
+### 5.2. `isEnabled()` and `shouldCommit()` are not equivalent
 
-`jdk.jfr.Event` cung cấp hai phép kiểm tra:
+`jdk.jfr.Event` provides two checks:
 
-| API | Ý nghĩa | Điều nó **không** chứng minh |
+| API | Meaning | What it does **NOT** prove |
 | --- | --- | --- |
-| `event.isEnabled()` | Có recording đang chạy và setting `enabled` cho event type cho phép ghi ở mức JVM | Không chứng minh duration qua threshold hoặc event đã `commit()` |
-| `event.shouldCommit()` | Event đang đáp ứng điều kiện enabled và duration threshold hiệu lực | Không chứng minh file cuối cùng đang đọc là file đúng hoặc đã chứa event |
-| `event.commit()` | Đề nghị ghi dữ liệu event vào JFR | Không bảo đảm event xuất hiện trong mọi recording hoặc mọi cửa sổ consumer |
+| `event.isEnabled()` | A running recording and `enabled` setting allow recording this event type at the JVM level | Does not prove duration exceeded threshold or that `commit()` was called |
+| `event.shouldCommit()` | The event satisfies effective enabled state and duration threshold | Does not prove the final file being read is the right file or already contains the event |
+| `event.commit()` | Requests writing the event data to JFR | Does not guarantee the event appears in every recording or every consumer window |
 
-**Lưu ý:** `shouldCommit()` phản ánh mức ngưỡng hiệu lực của **các recording đang chạy** (minimum threshold khi có nhiều recording phù hợp), không nhất thiết biểu diễn đúng ngưỡng của **một file đích** nếu nhiều recording có settings khác nhau. Khi cần kiểm chứng chính xác một recording, kiểm soát các recording đồng thời và kiểm tra dữ liệu dump.
+**Note:** `shouldCommit()` reflects the effective threshold across **running recordings** (the minimum threshold when multiple matching recordings exist), not necessarily the exact threshold of **one target file** if concurrent recordings differ. To test one recording accurately, isolate concurrent recordings and inspect dumped data.
 
-### 5.3. Event chưa được `commit()`
+### 5.3. Event never called `commit()`
 
 ```java
 Work work = new Work();
 work.label = "notCommitted";
-// Thiếu work.commit();
+// Missing work.commit();
 ```
 
-Chỉ tạo object event hoặc gọi `begin()/end()` mà **không `commit()`** chưa đủ để ghi một custom event. Ngược lại, `commit()` có thể tự kết thúc duration nếu đã `begin()` nhưng chưa `end()`, theo hợp đồng `jdk.jfr.Event`. Đừng dùng việc tạo đối tượng làm tín hiệu “đã gửi event”.
+Merely constructing an event object or calling `begin()/end()` without **`commit()`** is insufficient to record a custom event. Conversely, `commit()` can automatically end duration if `begin()` was called without `end()`, per `jdk.jfr.Event`'s contract. Do not treat object instantiation as proof an event was emitted.
 
-## 6. Thiếu do `threshold`: sự kiện quá ngắn
+## 6. Missing Due to `threshold`: Event Was Too Short
 
-`EventSettings.withThreshold(Duration)` đặt thời lượng **tối thiểu** để event đủ điều kiện được ghi vào recording. Ví dụ:
+`EventSettings.withThreshold(Duration)` sets the **minimum** duration required for an event to qualify for recording. Example:
 
 ```java
 recording.enable("demo.Work")
         .withThreshold(Duration.ofMillis(30));
 ```
 
-Trong một test, có thể tạo hai trường hợp:
+In a test, you can create two cases:
 
 ```java
 Work quick = new Work();
 quick.label = "short";
-quick.commit(); // Duration = 0, nằm dưới threshold 30 ms.
+quick.commit(); // Duration = 0, below the 30 ms threshold.
 
 Work slow = new Work();
 slow.label = "long";
 slow.begin();
 Thread.sleep(100);
 slow.end();
-slow.commit(); // Duration > 30 ms trên môi trường test thông thường.
+slow.commit(); // Duration > 30 ms in normal test environments.
 ```
 
-Trong ví dụ trên, `quick` bị loại do duration dưới threshold. `slow` được đo trong khoảng `begin()` đến `end()` và vượt ngưỡng, nên đủ điều kiện ghi. Khi debug, việc **`quick.isEnabled() == true` vẫn có thể xảy ra**, vì enabled và threshold kiểm tra hai thuộc tính khác nhau.
+In the example above, `quick` is dropped because its duration is below threshold. `slow` is measured between `begin()` and `end()` and exceeds the threshold, so it qualifies for recording. While debugging, **`quick.isEnabled() == true` can still occur**, because `enabled` and `threshold` check two distinct properties.
 
-Với `slow`, có thể kiểm tra **sau khi `end()` nhưng trước khi `commit()`**:
+For `slow`, you can check **after `end()` but before `commit()`**:
 
 ```java
 boolean allowed = slow.shouldCommit();
 ```
 
-Trên một recording đang chạy, type enabled và threshold 30 ms, `allowed` sẽ là `true` khi duration đo được đã đạt ngưỡng.
+With a running recording, enabled type, and 30 ms threshold, `allowed` will be `true` once the measured duration reaches the threshold.
 
-### 6.1. `withoutThreshold()` có tác dụng gì?
+### 6.1. What does `withoutThreshold()` do?
 
 ```java
 recording.enable("demo.Marker").withoutThreshold();
 ```
 
-Điều này tương đương đặt threshold bằng 0, do đó **instant event** của `demo.Marker` có duration 0 sẽ không bị loại vì ngưỡng dương. Nó **không** có nghĩa là recorder bắt buộc ghi mọi event bất chấp enabled, retention hay thời điểm quan sát.
+This is equivalent to setting threshold to 0, so **instant events** of `demo.Marker` with duration 0 are not filtered out by a positive threshold. It does **not** force the recorder to capture every event regardless of enabled state, retention, or observation timing.
 
-### 6.2. Nên kiểm thử threshold như thế nào?
+### 6.2. How should thresholds be tested?
 
-- Một event **duration 0** đối chiếu với ngưỡng dương là ca âm tính rõ ràng.
-- Một event duration dài hơn ngưỡng với **khoảng cách đủ lớn** là ca dương tính; đừng kiểm tra đúng 30 ms khi ngưỡng cũng là 30 ms vì scheduling/timing jitter.
-- Khi thật sự kiểm thử ranh giới bằng nanoseconds/microseconds, dùng thời lượng ghi trong `RecordedEvent.getDuration()` hoặc công cụ chuyên dụng, không suy luận dựa vào thời gian `Thread.sleep` tuyệt đối.
-- `withThreshold(Duration.ZERO)` hay `withoutThreshold()` hữu ích để **bỏ lọc duration trong bài test chẩn đoán**, nhưng có thể tạo nhiều dữ liệu/overhead trong production.
+- A **0-duration** event against a positive threshold is a clear negative test case.
+- An event whose duration exceeds the threshold by a **wide margin** is a clear positive case; do not test exactly 30 ms against a 30 ms threshold due to scheduling/timing jitter.
+- When genuinely testing boundary behavior at nanosecond/microsecond precision, inspect `RecordedEvent.getDuration()` or use specialized tools rather than inferring from absolute `Thread.sleep` durations.
+- `withThreshold(Duration.ZERO)` or `withoutThreshold()` is useful for **disabling duration filtering in diagnostic tests**, yet can add data volume/overhead in production.
 
-**Công thức tư duy:** **period ≠ threshold**. `withPeriod` dành cho loại event định kỳ; `withThreshold` lọc theo thời lượng. Đổi `withPeriod(Duration.ofMillis(30))` không tương đương “chỉ ghi công việc chậm hơn 30 ms”.
+**Mental formula:** **period ≠ threshold**. `withPeriod` applies to periodic event types; `withThreshold` filters by duration. Switching to `withPeriod(Duration.ofMillis(30))` does not mean "only record tasks slower than 30 ms."
 
-## 7. Thiếu do thời điểm phát và độ dài cửa sổ quan sát
+## 7. Missing Due to Emission Timing and Observation Window Length
 
-Có ít nhất **ba cửa sổ thời gian** cần phân biệt:
+At least **three time windows** must be distinguished:
 
-1. **Cửa sổ recording**: từ `Recording.start()` đến `Recording.stop()`, cùng retention và điều kiện thu thập.
-2. **Thời điểm sự kiện được tạo/commit**: custom event phải thực sự xảy ra khi recording đang hoạt động và đáp ứng settings.
-3. **Cửa sổ đọc**: khi consumer gọi `EventStream.setStartTime(Instant)`/`setEndTime(Instant)` hoặc khi một stream trực tiếp chỉ theo dõi phần dữ liệu mới.
+1. **Recording window**: from `Recording.start()` to `Recording.stop()`, subject to retention and collection conditions.
+2. **Event creation/commit time**: custom events must actually execute while the recording is active and satisfy settings.
+3. **Reading window**: when consumers call `EventStream.setStartTime(Instant)`/`setEndTime(Instant)` or when a live stream tracks only newly arriving data.
 
-### 7.1. Một file có event nhưng bộ lọc chỉ hiển thị phần sau
+### 7.1. A file contains events, yet the filter displays only later ones
 
-Giả sử tạo hai marker:
+Suppose we emit two markers:
 
 ```java
 mark("first");
@@ -259,9 +259,9 @@ Thread.sleep(30);
 mark("second");
 ```
 
-Các lời gọi này nằm trong code có recording đang chạy và `mark(...)` là hàm commit custom `Marker`. `cutoff` được lấy **sau marker thứ nhất, trước marker thứ hai**.
+These calls run while the recording is active, and `mark(...)` commits a custom `Marker`. `cutoff` is captured **after the first marker and before the second marker**.
 
-Khi đọc toàn bộ file:
+When reading the entire file:
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -271,7 +271,7 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ```
 
-Ta nhận **first** và **second**. Nhưng khi đặt lọc thời gian:
+We see **first** and **second**. However, when setting a time filter:
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -283,44 +283,44 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ```
 
-Chỉ marker **second** xuất hiện. Event **first** vẫn có trong file! Đây là ví dụ rõ ràng của **consumer-side omission**.
+Only marker **second** appears. Event **first** is still inside the file! This is a textbook **consumer-side omission**.
 
-Cả hai là **trích đoạn**; chương trình hoàn chỉnh có `mark`/`cutoff`/`file` và chính xác các output ở mục 10.
+Both are **snippets**; the complete program with `mark`/`cutoff`/`file` and exact outputs is in section 10.
 
-### 7.2. `setEndTime(Instant)` cũng có thể loại dữ liệu mới hơn
+### 7.2. `setEndTime(Instant)` can also exclude newer data
 
-`setEndTime` đặt mốc kết thúc cửa sổ stream. Nếu mốc quá sớm, event xảy ra sau đó không được dispatch. Phải cấu hình `setStartTime`/`setEndTime` **trước** `start()` hoặc `startAsync()`.
+`setEndTime` sets the stream window's end bound. If the bound is too early, events occurring afterward are not dispatched. Configure `setStartTime`/`setEndTime` **before** `start()` or `startAsync()`.
 
-Khi kiểm tra test fail, ghi lại:
-- Mốc `startTime` và `endTime` của stream;
-- Thời điểm `getStartTime()`/`getEndTime()` của các `RecordedEvent` thực;
-- Múi giờ **chỉ ở lớp trình bày**; `Instant` là thời điểm tuyệt đối;
-- Nguồn file và recording thực tế, không nhầm với thời gian file được dump.
+When diagnosing failing tests, record:
+- The stream's `startTime` and `endTime` bounds;
+- Actual `getStartTime()`/`getEndTime()` of the `RecordedEvent`s;
+- Timezone **only at the presentation layer**; `Instant` is an absolute timeline point;
+- The actual file source and recording, not confusing them with when the file was dumped.
 
-Đừng ép ranh giới test chính xác bằng thời gian cực sát nhau, vì việc lấy timestamp và chạy event ở các thread khác nhau có sai số đo/lịch; hãy dùng **khoảng cách đủ rõ** và xác minh dữ liệu thực.
+Do not place test boundaries razor-close together, because timestamp reads and event execution across threads have measurement/scheduling jitter; use **clear margins** and inspect actual recorded data.
 
-### 7.3. `EventStream.openRepository()` không giống `openFile()`
+### 7.3. `EventStream.openRepository()` differs from `openFile()`
 
-- `EventStream.openFile(file)` mặc định đọc từ **event đầu tiên trong file**, phù hợp kiểm thử offline.
-- `EventStream.openRepository()` mặc định bắt đầu từ **event kế tiếp được flush** trong JFR repository của JVM. Mở stream **sau khi sự kiện đã trôi qua** có thể không thấy event đó nếu không đặt mốc phù hợp.
-- `RecordingStream` dùng cho một recording do ứng dụng tạo và quan sát trong vòng đời chạy; cần bảo đảm stream đã start/ready khi workload phát event.
+- `EventStream.openFile(file)` starts reading from the **first event in the file** by default, suitable for offline testing.
+- `EventStream.openRepository()` starts by default from the **next flushed event** in the JVM's JFR repository. Opening the stream **after events have already occurred** may miss them unless an appropriate start time is set.
+- `RecordingStream` manages its own recording and observes during its active lifecycle; ensure the stream has started/is ready before the workload emits events.
 
-Vì vậy, khi nghi **bỏ lỡ do thời điểm đăng ký listener**, hãy đọc lại một **file dump hoàn chỉnh** bằng `openFile`/`RecordingFile` trước khi khẳng định recorder không phát event.
+Therefore, when suspecting **missed events due to late listener registration**, read a **complete dumped file** with `openFile`/`RecordingFile` before concluding the recorder failed to emit events.
 
-## 8. `period` và sự kiện định kỳ: thiếu do quan sát quá ngắn
+## 8. `period` and Periodic Events: Missing Because Observation Was Too Short
 
-Với một built-in periodic event (ví dụ `jdk.CPULoad`):
+For a built-in periodic event (such as `jdk.CPULoad`):
 
 ```java
 recording.enable("jdk.CPULoad")
         .withPeriod(Duration.ofSeconds(1));
 ```
 
-Cấu hình này yêu cầu chu kỳ khoảng 1 giây cho loại periodic event; nó **không bảo đảm** cứ 1 giây sẽ có chính xác một event ở mọi runtime/tải.
+This configuration requests an approximate 1-second period for the periodic event type; it **does not guarantee** exactly one event every 1 second across all runtimes and loads.
 
-Nếu recording chỉ chạy **100 ms**, test yêu cầu `jdk.CPULoad` xuất hiện là không đáng tin: có thể chưa đến lần phát/flush phù hợp.
+If the recording runs for only **100 ms**, a test requiring `jdk.CPULoad` to appear is unreliable: the scheduled emission or flush may not have occurred yet.
 
-Với **custom periodic event**, phải đăng ký hook phát event:
+For **custom periodic events**, an emission hook must be registered:
 
 ```java
 @Name("demo.Tick")
@@ -330,59 +330,59 @@ class Tick extends Event {
 }
 ```
 
-Cấu hình `@Period` hoặc `withPeriod` **không tự chạy constructor/commit** của ứng dụng. Cần cơ chế `FlightRecorder.addPeriodicEvent(Tick.class, hook)` rồi trong hook tạo/commit event và tháo hook khi không dùng nữa.
+`@Period` or `withPeriod` **does not automatically run your constructor/commit**. You need `FlightRecorder.addPeriodicEvent(Tick.class, hook)` to instantiate and commit the event inside the hook, and remove the hook when no longer needed.
 
-Khi test loại event định kỳ:
-- Cho stream/recording **thời gian quan sát đủ dài** so với period.
-- Xác nhận event type enabled và hook đã được đăng ký (nếu custom).
-- Không assert đúng `N` events trong `N × period`; kiểm tra **có ít nhất một event** hoặc tiêu chí thống kê phù hợp.
-- Không biến event `period` thành duration event rồi gán ý nghĩa threshold sai.
+When testing periodic event types:
+- Give the stream/recording an **observation window long enough** relative to the period.
+- Verify the event type is enabled and the hook is registered (for custom events).
+- Do not assert exactly `N` events in `N × period`; assert **at least one event** or suitable statistical criteria.
+- Do not confuse `period` events with duration events and apply invalid threshold semantics.
 
-### 8.1. Streaming/buffering/flush không phải “sự kiện đã mất”
+### 8.1. Streaming/buffering/flushing is not "lost events"
 
-JFR có thể thu thập dữ liệu rồi **flush theo batch/chunk** trước khi consumer thấy. Trong EventStream, `onFlush(Runnable)` giúp biết một batch đã được đẩy qua quá trình dispatch; đây không phải cơ chế tạo event. Một stream live chưa gọi flush hoặc chưa đến batch có thể tạm thời không thấy dữ liệu, trong khi file sau khi stop/dump vẫn có.
+JFR can collect data and **flush in batches/chunks** before consumers see it. In `EventStream`, `onFlush(Runnable)` indicates a batch finished dispatching; it is not an event-generation mechanism. A live stream that has not flushed or reached a batch boundary may temporarily see no data, while a post-stop/dumped file still contains it.
 
-Khi kiểm tra, cần tách:
-- Event có trong recording/file hoàn chỉnh hay không?
-- Consumer live có nhận được sau thời điểm flush hay không?
-- Async handler đã kịp xử lý chưa trước khi kiểm tra biến kết quả?
+When checking, separate:
+- Is the event in the complete recording/file?
+- Does the live consumer receive it after a flush?
+- Has the async handler finished processing before checking result variables?
 
-Không mặc định “đợi 100 ms là đủ”; điều này phụ thuộc period, flush, môi trường và workload.
+Never assume "waiting 100 ms is enough"; that depends on period, flush, environment, and workload.
 
-## 9. Khác biệt giữa missing event ở recorder và missing callback ở consumer
+## 9. Distinguishing Missing Events at the Recorder vs. Missing Callbacks at the Consumer
 
-| Quan sát | Giải thích khả dĩ | Cách kiểm chứng |
+| Observation | Possible explanation | How to verify |
 | --- | --- | --- |
-| `isEnabled() == false` | Không recording phù hợp đang chạy hoặc loại event không enabled | Kiểm tra `Recording.getState()`, `getSettings()`, event name |
-| `isEnabled() == true` nhưng `shouldCommit() == false` | Duration chưa đạt threshold | Đo `begin/end`, xem ngưỡng, thử `withoutThreshold` |
-| Event không gọi `commit()` | Chỉ tạo object chứ chưa yêu cầu ghi | Thêm commit ở đúng điểm, đối chiếu số lần |
-| Event trước start/sau stop không có | Nằm ngoài cửa sổ recording | Ghi mốc start/stop, đặt đối chứng trong cửa sổ |
-| `RecordingFile.readAllEvents` không có event đích | Event không được ghi/giữ trong file hiện tại | Kiểm tra enabled, threshold, file nguồn, retention |
-| `RecordingFile` có event nhưng callback không thấy | Sai event name, filter giờ hoặc lifecycle stream | Dùng callback tổng quát, bỏ time filter, kiểm tra start/close |
-| Filter từ cutoff chỉ có event thứ hai | Event thứ nhất cũ hơn cửa sổ đọc | Bỏ `setStartTime` hoặc đổi mốc |
-| Periodic event có 0 bản ghi | Không hook, chưa đến chu kỳ, bị disabled hoặc quá ngắn | Tăng thời gian quan sát và kiểm tra period/hook |
-| Live stream không thấy ngay | Chưa có flush hoặc stream chưa sẵn sàng/đã đóng sớm | Đọc file dump sau stop, awaitTermination nếu async |
-| File chứa dữ liệu nhưng tên event không đúng | Callback `onEvent("tên sai", ...)` không match | So sánh `EventType.getName()` từ dữ liệu thật |
+| `isEnabled() == false` | No matching recording is running or event type is not enabled | Check `Recording.getState()`, `getSettings()`, event name |
+| `isEnabled() == true` yet `shouldCommit() == false` | Duration did not reach threshold | Measure `begin/end`, inspect threshold, test `withoutThreshold` |
+| Event never called `commit()` | Object created without requesting recording | Add `commit()` at the right place, compare counts |
+| Events before start / after stop absent | Outside the recording window | Record start/stop bounds, place control events inside window |
+| `RecordingFile.readAllEvents` lacks target event | Event was not recorded/retained in this file | Check enabled, threshold, source file, retention |
+| `RecordingFile` has event yet callback sees none | Wrong event name, time filter, or stream lifecycle | Use catch-all callback, drop time filters, check start/close |
+| Filter from cutoff sees only second event | First event is older than reading window | Remove `setStartTime` or adjust cutoff |
+| Periodic event has 0 records | Missing hook, period not elapsed, disabled, or too short | Increase observation window and check period/hook |
+| Live stream does not see it immediately | Not flushed yet, or stream not ready / closed early | Read dumped file after stop; `awaitTermination` if async |
+| File has data yet event name mismatches | `onEvent("wrongName", ...)` does not match | Compare actual `EventType.getName()` from data |
 
-`RecordingFile.readAllEvents(path)` tải **toàn bộ** các event từ tệp vào danh sách; hữu ích cho kiểm thử file nhỏ, nhưng đối với file lớn nên đọc tăng dần bằng `RecordingFile` hoặc `EventStream` để tránh dùng nhiều bộ nhớ.
+`RecordingFile.readAllEvents(path)` loads **all** events from the file into a list; handy for small test files, though for large files read incrementally with `RecordingFile` or `EventStream` to avoid heavy memory usage.
 
-### 9.1. Chuỗi chẩn đoán ngắn gọn
+### 9.1. Concise diagnostic sequence
 
-**Kiểm tra recorder trước:** bật loại event bằng tên đúng, bảo đảm `start` trước khi phát, đặt threshold 0 cho instant events hoặc duration đủ dài cho event chậm, gọi `commit`, `stop` rồi `dump`. Sau đó đọc file bằng cơ chế không có time filter và đếm event theo **`EventType.getName()`**.
+**Check the recorder first:** enable the event type by exact name, ensure `start` precedes emission, set threshold 0 for instant events or sufficiently long duration for slow events, call `commit`, `stop`, then `dump`. Read the file without time filters and count events by **`EventType.getName()`**.
 
-**Kiểm tra consumer sau:** nếu file đã có event nhưng callback là 0, kiểm tra tên `onEvent`, thời gian `setStartTime`/`setEndTime`, `start()`/`startAsync()`, `awaitTermination()` và `onError`. Không sửa settings recorder khi vấn đề thật ra là bộ lọc đọc.
+**Check the consumer second:** if the file contains events yet callbacks count 0, inspect the `onEvent` name, `setStartTime`/`setEndTime`, `start()`/`startAsync()`, `awaitTermination()`, and `onError`. Do not tweak recorder settings when the real issue is a consumer read filter.
 
-## 10. Chương trình Java 17+ hoàn chỉnh: tái hiện ba nguyên nhân thiếu event
+## 10. Complete Java 17+ Program: Reproducing Three Causes of Missing Events
 
-Ví dụ tạo và kiểm tra đồng thời:
+The example creates and verifies simultaneously:
 
-- **Cấu hình:** `demo.Hidden` bị disable → không xuất hiện trong file.
-- **Ngưỡng:** `demo.Work` có threshold 30 ms → instant event `short` bị loại, duration event `long` được ghi.
-- **Thời điểm ghi:** `beforeStart` và `afterStop` không thuộc recording.
-- **Thời điểm đọc:** file có hai marker `first`/`second`, nhưng `setStartTime(cutoff)` chỉ nhận `second`.
-- **Lọc tên sai:** callback `"demo.Makr"` nhận 0 event dù file có `demo.Marker`.
+- **Configuration:** `demo.Hidden` is disabled → absent from file.
+- **Threshold:** `demo.Work` has a 30 ms threshold → instant event `short` is dropped, duration event `long` is recorded.
+- **Recording timing:** `beforeStart` and `afterStop` are outside the recording.
+- **Reading timing:** the file has both markers `first`/`second`, yet `setStartTime(cutoff)` delivers only `second`.
+- **Misspelled name filter:** callback `"demo.Makr"` receives 0 events even though the file has `demo.Marker`.
 
-Lưu tệp với tên **`JfrMissingEventsDemo.java`**:
+Save the file as **`JfrMissingEventsDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -429,7 +429,7 @@ public class JfrMissingEventsDemo {
                         .withoutThreshold();
                 recording.disable("demo.Hidden");
 
-                mark("beforeStart"); // Không có trong recording này.
+                mark("beforeStart"); // Absent from this recording.
                 recording.start();
 
                 hiddenEnabled = new Hidden().isEnabled();
@@ -457,7 +457,7 @@ public class JfrMissingEventsDemo {
                 mark("second");
 
                 recording.stop();
-                mark("afterStop"); // Không có trong recording vừa dừng.
+                mark("afterStop"); // Absent from the stopped recording.
                 afterEnabled = new Marker().isEnabled();
                 recording.dump(file);
             }
@@ -501,14 +501,14 @@ public class JfrMissingEventsDemo {
 }
 ```
 
-### 10.1. Biên dịch và chạy
+### 10.1. Compile and run
 
 ```bash
 javac --release 17 JfrMissingEventsDemo.java
 java JfrMissingEventsDemo
 ```
 
-**Stdout đã kiểm chứng (chạy hai lần trên JDK 17):**
+**Verified stdout (run twice on JDK 17):**
 
 ```text
 beforeEnabled=false
@@ -523,58 +523,58 @@ afterCutoff=[second]
 fileValid=true
 ```
 
-### 10.2. Đọc từng dòng để xác định nguyên nhân
+### 10.2. Reading each line to identify causes
 
-| Kết quả | Ý nghĩa thực tế |
+| Result | Practical meaning |
 | --- | --- |
-| `beforeEnabled=false` | Trước khi recording start, trong môi trường test không có recording khác đang thu sự kiện `Marker` |
-| `hiddenEnabled=false` | `Hidden` bị `disable` trong recording đang chạy |
-| `afterEnabled=false` | Sau khi stop, không còn recording nào khác bật `Marker` trong môi trường test |
-| `shortShouldCommit=false` | Instant event `Work` với duration 0 bị threshold 30 ms loại |
-| `longShouldCommit=true` | Work duration ~100 ms vượt threshold 30 ms |
-| `work=[long]` | File có duration event `long`, **không có** `short` |
-| `markers=[first, second]` | File chứa hai marker trong cửa sổ recording |
-| `badNameEvents=0` | Callback dùng tên không tồn tại `demo.Makr`, không phải lỗi recorder |
-| `afterCutoff=[second]` | Consumer áp dụng `setStartTime` nên không thấy `first` dù file có nó |
-| `fileValid=true` | Tệp được dump có dữ liệu; việc đọc stream thành công cũng cho thấy nó là JFR file hợp lệ cho bài test |
+| `beforeEnabled=false` | Before recording start, no other recording in the test environment is collecting `Marker` events |
+| `hiddenEnabled=false` | `Hidden` is `disable`d in the active recording |
+| `afterEnabled=false` | After stop, no other recording enables `Marker` in the test environment |
+| `shortShouldCommit=false` | Instant event `Work` with duration 0 is filtered by the 30 ms threshold |
+| `longShouldCommit=true` | Work duration ~100 ms exceeds the 30 ms threshold |
+| `work=[long]` | File contains duration event `long`, **not** `short` |
+| `markers=[first, second]` | File contains both markers committed within the recording window |
+| `badNameEvents=0` | Callback uses non-existent name `demo.Makr`, not a recorder bug |
+| `afterCutoff=[second]` | Consumer applied `setStartTime`, so it misses `first` even though the file has it |
+| `fileValid=true` | Dumped file is non-empty; successful stream reading also indicates it is a valid JFR file for the test |
 
-**Vì sao không thấy `beforeStart`/`afterStop`?** Chúng được gọi ngoài vòng đời của recording duy nhất. Nếu có recording khác đang thu `demo.Marker` đồng thời, kết quả cần đánh giá lại trong ngữ cảnh nhiều recording; ví dụ giả định **chỉ có recording do chương trình tạo**.
+**Why are `beforeStart`/`afterStop` absent?** They were invoked outside the single recording's lifecycle. If another concurrent recording captures `demo.Marker`, results must be interpreted in a multi-recording context; the example assumes **only the program's own recording exists**.
 
-**Vì sao không thấy `hidden`?** `recording.disable("demo.Hidden")` loại event type đó ngay tại tầng ghi. **Vì sao không thấy `short`?** Nó nằm dưới threshold, không phải vì consumer lọc tên. **Vì sao `first` biến mất ở `afterCutoff`?** Vì cửa sổ đọc bắt đầu sau khi `first` đã được commit; file gốc vẫn chứa `first`.
+**Why is `hidden` absent?** `recording.disable("demo.Hidden")` excludes that event type at the recording layer. **Why is `short` absent?** It falls below the threshold, not because of consumer name filtering. **Why did `first` vanish in `afterCutoff`?** Because the reading window starts after `first` was committed; the underlying file still contains `first`.
 
-Ví dụ này đã dùng `EventStream.openFile` với `start()` **đồng bộ**, trích xuất **`String` ngay trong callback**. Nó không giữ `RecordedEvent` để dùng sau callback, nên không cần `setReuse(false)`. Nếu bạn lưu `RecordedEvent` vào list để dùng lâu dài, phải tắt reuse hoặc chỉ lưu dữ liệu đã trích xuất, vì `EventStream` có thể tái sử dụng object event.
+This example used `EventStream.openFile` with **synchronous** `start()`, extracting the **`String` immediately inside the callback**. It does not retain `RecordedEvent` past the callback, so `setReuse(false)` is unnecessary. If you store `RecordedEvent` in a list for later use, disable reuse or save only extracted values, because `EventStream` may reuse event objects.
 
-### 10.3. Hạn chế thời gian của test demo
+### 10.3. Timing limitations of the demo test
 
-`Thread.sleep(100)` vượt xa threshold 30 ms để test không phụ thuộc vào một ranh giới cực sát; `Thread.sleep(30)` trước/sau `Instant.now()` tạo khoảng cách hai phía của cutoff. Trên hệ thống tải quá nặng, bộ lập lịch hoặc độ phân giải timestamp có thể khiến test cần khoảng cách dài hơn. Điều này là **giới hạn của test dựa trên thời gian thực**, không phải của `EventSettings`.
+`Thread.sleep(100)` stays well clear of the 30 ms threshold so the test does not depend on a razor-thin boundary; `Thread.sleep(30)` before and after `Instant.now()` separates both sides of the cutoff. Under heavy system load, scheduler or clock resolution may require wider margins. This is a **limitation of wall-clock-based tests**, not of `EventSettings`.
 
-Nếu muốn test có độ tin cậy cao trong CI: tránh assert **thời lượng bằng chính xác 100 ms**; chỉ kiểm tra event đủ ngưỡng và label mong đợi. Nếu cần kiểm thử chính xác ranh giới threshold, đo dữ liệu `RecordedEvent.getDuration()` thay vì suy luận từ lệnh sleep.
+For reliable CI tests: avoid asserting **duration equals exactly 100 ms**; only assert the event meets the threshold and carries the expected label. To test exact threshold boundaries, inspect `RecordedEvent.getDuration()` directly rather than inferring from sleep durations.
 
-## 11. Viết bộ test positive/negative có thể hành động được
+## 11. Writing Actionable Positive/Negative Tests
 
-Thay vì một phép assert “số sự kiện > 0”, hãy phân chia test theo nguyên nhân:
+Instead of a single assertion "event count > 0," organize tests by cause:
 
-| Test case | Cấu hình/kịch bản | Kỳ vọng trên file đầy đủ | Kỳ vọng consumer |
+| Test case | Configuration/scenario | Expected in full file | Expected in consumer |
 | --- | --- | --- | --- |
-| **P1 — baseline** | Marker enabled, commit khi recording chạy | Hai marker có mặt | Callback đúng tên nhận hai |
-| **N1 — disabled** | `disable("demo.Hidden")`, vẫn gọi commit | Không có `demo.Hidden` trong recording | Callback Hidden = 0 |
-| **N2 — threshold** | Work instant duration 0, threshold 30 ms | Không có `short` | Callback Work chỉ có `long` |
-| **P2 — duration pass** | Work begin/end ~100 ms, threshold 30 ms | `long` xuất hiện | `work=[long]` |
-| **N3 — trước start** | Marker commit trước `start()` | Không có `beforeStart` | Không được dispatch |
-| **N4 — sau stop** | Marker commit sau `stop()` | Không có `afterStop` | Không được dispatch |
-| **N5 — cutoff** | Hai marker có trong file, startTime ở giữa | **Cả hai vẫn tồn tại** trong file | Filter chỉ nhận `second` |
-| **N6 — sai tên** | Callback đăng ký `demo.Makr` | File **vẫn có** `demo.Marker` | Callback tên sai = 0 |
-| **P3 — bỏ bộ lọc** | Đọc lại cùng file không đặt cutoff | Hai marker có mặt | Cả `first` và `second` |
-| **N7 — thiếu commit** | Tạo event nhưng không `commit()` | Không có event đó | Callback = 0 |
+| **P1 — baseline** | Marker enabled, committed while recording runs | Both markers present | Correctly named callback receives both |
+| **N1 — disabled** | `disable("demo.Hidden")`, commit still called | No `demo.Hidden` in recording | Hidden callback = 0 |
+| **N2 — threshold** | Work instant duration 0, threshold 30 ms | No `short` | Work callback sees only `long` |
+| **P2 — duration pass** | Work begin/end ~100 ms, threshold 30 ms | `long` appears | `work=[long]` |
+| **N3 — before start** | Marker committed before `start()` | No `beforeStart` | Not dispatched |
+| **N4 — after stop** | Marker committed after `stop()` | No `afterStop` | Not dispatched |
+| **N5 — cutoff** | Both markers in file, startTime in between | **Both still exist** in file | Filter receives only `second` |
+| **N6 — wrong name** | Callback registered for `demo.Makr` | File **still has** `demo.Marker` | Misnamed callback = 0 |
+| **P3 — remove filter** | Re-read same file without cutoff | Both markers present | Both `first` and `second` |
+| **N7 — missing commit** | Create event without calling `commit()` | Event absent | Callback = 0 |
 
-Đối với test threshold, chọn **một ca dương rõ ràng** thay vì chỉ có event bị loại. Đối với test time filter, hãy chứng minh file đầy đủ có event **trước và sau** mốc; nếu không, kết quả filter 0 không đủ để khẳng định nguyên nhân.
+For threshold tests, include **a clear positive case** instead of only dropped events. For time-filter tests, prove the full file contains events **before and after** the cutoff; otherwise, seeing 0 filtered events cannot establish the cause.
 
-### 11.1. Các assertion nên kiểm tra
+### 11.1. Recommended assertions
 
-Trong một bộ test JUnit hoặc test framework tương thích, các ý tưởng cốt lõi là:
+In a JUnit or compatible test suite, the core ideas are:
 
 ```java
-// PSEUDOCODE mô tả điều kiện, KHÔNG phải file JUnit độc lập:
+// PSEUDOCODE illustrating assertions, NOT a standalone JUnit file:
 assertTrue(allMarkers.contains("first"));
 assertTrue(allMarkers.contains("second"));
 assertEquals(List.of("second"), markersAfterCutoff);
@@ -582,11 +582,11 @@ assertEquals(List.of("long"), recordedWorkLabels);
 assertEquals(0, callbackWithWrongNameCount);
 ```
 
-Để tránh test flaky, tạo file riêng mỗi lần chạy, phân biệt event name của ứng dụng và không dựa vào thứ tự của các built-in JVM events. Đừng dùng file JFR cũ từ lần test trước.
+To avoid flaky tests, create a separate file per test run, isolate application event names, and do not depend on the ordering of built-in JVM events. Never reuse stale JFR files from prior test runs.
 
-### 11.2. Đọc tệp bằng `RecordingFile` để xác minh độc lập
+### 11.2. Reading files with `RecordingFile` for independent verification
 
-Nếu nghi callback sai, có thể kiểm tra file mà **không dùng cùng callback đang bị nghi lỗi**:
+If you suspect a callback is wrong, inspect the file **without using the suspected callback**:
 
 ```java
 import jdk.jfr.consumer.RecordedEvent;
@@ -604,24 +604,24 @@ long markerCount = events.stream()
 System.out.println(markerCount);
 ```
 
-Đây là **đoạn mã minh họa đặt trong method**; cần một file `capture.jfr` thực. `RecordingFile.readAllEvents` lưu toàn bộ event vào RAM, phù hợp file test nhỏ. Với file lớn, dùng `RecordingFile` incremental (`hasMoreEvents`/`readEvent`) hoặc `EventStream` đọc tuần tự.
+This is an **illustrative snippet inside a method**; it requires an actual `capture.jfr` file. `RecordingFile.readAllEvents` loads all events into RAM, suitable for small test files. For large files, use incremental `RecordingFile` (`hasMoreEvents`/`readEvent`) or sequential `EventStream`.
 
-Nếu file đọc được có event nhưng callback không hoạt động, hãy kiểm tra **tầng consumer**. Nếu file không có, quay lại **tầng producer/config/retention**.
+If the file contains events yet callbacks fail to fire, inspect the **consumer layer**. If the file lacks them, inspect the **producer/config/retention layer**.
 
-## 12. Kiểm thử với EventStream/RecordingStream bất đồng bộ
+## 12. Testing Asynchronous `EventStream`/`RecordingStream`
 
-Một nguồn false negative rất phổ biến là **kiểm tra kết quả trước khi stream chạy xong**:
+A very common source of false negatives is **checking results before the stream finishes**:
 
 ```java
-// KHÔNG an toàn nếu muốn đọc hết file:
+// UNSAFE if you want to read the whole file:
 try (EventStream stream = EventStream.openFile(file)) {
     stream.onEvent("demo.Marker", e -> counter.incrementAndGet());
     stream.startAsync();
 }
-// try đóng stream ngay, có thể chưa dispatch xong.
+// try closes the stream immediately; dispatch may not have finished.
 ```
 
-Đoạn trên chỉ có ý nghĩa khi đã có `Path file` và `AtomicInteger counter`. Cách sử dụng async rõ ràng:
+This snippet assumes `Path file` and `AtomicInteger counter` exist. Clear async usage:
 
 ```java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -634,162 +634,162 @@ try (EventStream stream = EventStream.openFile(file)) {
 System.out.println(counter.get());
 ```
 
-`startAsync()` xử lý event trên thread khác; `awaitTermination()` chờ stream kết thúc. Nếu muốn đọc một **tệp hữu hạn** và không cần song song, **`start()` đồng bộ** thường đơn giản và ít rủi ro hơn.
+`startAsync()` processes events on another thread; `awaitTermination()` waits for the stream to end. When reading a **finite file** without needing concurrency, **synchronous `start()`** is simpler and less error-prone.
 
-**Cẩn thận:** `awaitTermination(Duration timeout)` là thời gian **chờ tối đa**, không cam kết stream đã xử lý xong khi timeout hết. Kiểm tra trạng thái/lifecycle thay vì tuyên bố đã đủ dữ liệu chỉ vì đã hết thời gian đợi.
+**Be careful:** `awaitTermination(Duration timeout)` is a **maximum wait time**, not a guarantee the stream finished processing when the timeout expires. Check state/lifecycle instead of declaring data complete simply because the timeout elapsed.
 
-Khi theo dõi JVM live bằng `RecordingStream`, listener cần được thiết lập và stream thực sự chạy trước khi workload phát event. Không dùng `Thread.sleep(50)` như một cơ chế đồng bộ chắc chắn cho mọi môi trường; dùng tín hiệu readiness/lifecycle có ý nghĩa hoặc thiết kế test theo file dump để cô lập vấn đề.
+When monitoring a live JVM with `RecordingStream`, listeners must be registered and the stream actually running before the workload emits events. Never use `Thread.sleep(50)` as a reliable synchronization mechanism across environments; use meaningful readiness/lifecycle signals or design tests around dumped files to isolate issues.
 
-## 13. Kiểm tra settings thực và file, không suy luận từ ý định cấu hình
+## 13. Inspect Actual Settings and Files, Not Configuration Intent
 
 ### 13.1. `Recording.getSettings()`
 
-Ví dụ khi đã dùng `recording.enable("demo.Work").withThreshold(Duration.ofMillis(30))`:
+Example after calling `recording.enable("demo.Work").withThreshold(Duration.ofMillis(30))`:
 
 ```java
 Map<String, String> actualSettings = recording.getSettings();
 System.out.println(actualSettings.get("demo.Work#threshold"));
 ```
 
-**Đây là trích đoạn**, không phải một method độc lập. Giá trị thường được chuẩn hóa thành chuỗi theo đơn vị như `"30000000 ns"` trên JDK đã thử, nhưng **không hardcode đơn vị/format** làm điều kiện correctness xuyên các JDK. Map settings cho thấy **cấu hình của recording**, không chứng minh số event thực có trong file.
+**This is a snippet**, not a standalone method. Values are typically normalized to unit strings such as `"30000000 ns"` on the tested JDK, though **do not hardcode unit formatting** as a cross-JDK correctness assertion. The settings map shows **recording configuration**, not how many events actually exist in the file.
 
-### 13.2. `jfr print` để kiểm tra file từ CLI
+### 13.2. `jfr print` to inspect files from CLI
 
-Ngoài Java API, JDK cung cấp công cụ `jfr`:
+Beyond the Java API, the JDK includes the `jfr` tool:
 
 ```bash
 jfr print --events demo.Marker capture.jfr
 ```
 
-Với file đúng và runtime hỗ trợ, lệnh hiển thị các event thuộc loại đã chọn, giúp kiểm tra độc lập callback trong ứng dụng. Trong môi trường thực tế, hãy xem `jfr help print` của chính JDK đang chạy để xác nhận cú pháp/option. **Chỉ mở file từ nguồn đáng tin**, vì file JFR là dữ liệu nhị phân có thể chứa thông tin kỹ thuật nhạy cảm.
+With a valid file and supported runtime, this prints events of the selected type, independently verifying application callbacks. In real environments, consult `jfr help print` on your exact JDK to confirm syntax and options. **Open files only from trusted sources**, as JFR files are binary artifacts that can hold sensitive technical details.
 
-### 13.3. Dữ liệu có thể bị loại do retention hoặc chọn nhầm file
+### 13.3. Data can be evicted by retention or read from the wrong file
 
-Một recording có thể giới hạn kích thước/thời gian lưu bằng `setMaxSize` hoặc `setMaxAge`. Nếu dữ liệu cũ bị loại khỏi recording do retention, việc dump file sau đó không khôi phục được phần đã mất. Không nên nhầm **retention** với **time filter của EventStream**.
+A recording can cap size or retention age using `setMaxSize` or `setMaxAge`. If older data ages out of the recording due to retention, dumping the file afterward cannot recover lost events. Do not confuse **retention** with **`EventStream` time filters**.
 
-Trước khi kết luận sự kiện thiếu do Java:
-- Xác nhận `Path` và file đang đọc đúng run, đúng recording/host.
-- Xác nhận recording đã start/stop và dump thành công.
-- Xem cài đặt giữ dữ liệu, thời điểm thu thập và kích thước file.
-- Bảo đảm callback không tự lọc thêm theo label, category, duration hoặc điều kiện nghiệp vụ không được log.
+Before concluding Java lost an event:
+- Confirm `Path` and file belong to the right run, recording, and host.
+- Confirm the recording started, stopped, and dumped successfully.
+- Check retention settings, collection window, and file size.
+- Ensure callbacks do not apply additional unlogged filters on label, category, duration, or business logic.
 
-## 14. Những lỗi thường gặp cần tránh
+## 14. Common Mistakes to Avoid
 
-### Lỗi A — Dựa duy nhất vào `isEnabled()`
+### Mistake A — Relying solely on `isEnabled()`
 
-`isEnabled() == true` không chứng minh duration qua ngưỡng. Dùng thêm `shouldCommit()` và kiểm tra file kết quả; lưu ý nhiều recording có thể ảnh hưởng effective settings.
+`isEnabled() == true` does not prove duration passed threshold. Also check `shouldCommit()` and inspect the output file; remember concurrent recordings can influence effective settings.
 
-### Lỗi B — Gọi `withThreshold` cho instant events rồi bất ngờ không thấy dữ liệu
+### Mistake B — Calling `withThreshold` for instant events and wondering why data vanishes
 
-Instant event có duration 0, nên ngưỡng dương lọc nó. Dùng `withoutThreshold()` hoặc `withThreshold(Duration.ZERO)` trong test cần instant events. Trong code thật, chọn threshold theo mục tiêu đo.
+Instant events have duration 0, so a positive threshold filters them out. Use `withoutThreshold()` or `withThreshold(Duration.ZERO)` in tests requiring instant events. In production, select thresholds matching measurement goals.
 
-### Lỗi C — Dùng `withPeriod` để thử duration threshold
+### Mistake C — Using `withPeriod` to test a duration threshold
 
-`period` điều khiển loại event **định kỳ**; không thay `threshold` và không phát event một cách tự động nếu custom periodic hook không được đăng ký.
+`period` controls **periodic** event types; it does not replace `threshold` and does not emit events automatically unless a custom periodic hook is registered.
 
-### Lỗi D — Nghĩ ghi event trước start cũng thuộc recording
+### Mistake D — Thinking events emitted before start belong to the recording
 
-Event commit trước `Recording.start` không thuộc recording đó; tương tự commit sau stop. Đặt event đối chứng rõ ràng **bên trong** thời gian recording.
+Events committed before `Recording.start` do not belong to that recording; similarly for events committed after `stop`. Place control events clearly **inside** the recording span.
 
-### Lỗi E — Chưa `commit()` nhưng mong thấy custom event
+### Mistake E — Expecting custom events without calling `commit()`
 
-Chỉ `new Work()` hoặc `begin()/end()` không đủ. Cần `commit()`; dù đã commit, sự kiện vẫn phải đủ điều kiện để ghi.
+Merely `new Work()` or `begin()/end()` is not enough. `commit()` is required; even when committed, the event must still qualify to be recorded.
 
-### Lỗi F — Callback dùng sai event name
+### Mistake F — Callback uses the wrong event name
 
-`onEvent("demo.Makr", ...)` sẽ không nhận `demo.Marker`. Kiểm tra `@Name` và `EventType.getName()` thực, tránh tên label hoặc tên Java class không khớp.
+`onEvent("demo.Makr", ...)` will not receive `demo.Marker`. Check `@Name` and actual `EventType.getName()`, avoiding mismatched labels or Java class names.
 
-### Lỗi G — Quên bỏ `setStartTime`/`setEndTime` trong kiểm thử baseline
+### Mistake G — Forgetting to remove `setStartTime`/`setEndTime` in baseline checks
 
-Nếu cắt khoảng quan sát quá hẹp, file có event nhưng callback không thấy. Đọc lại toàn bộ file không filter thời gian để phân biệt.
+If the observation window is too narrow, the file has events yet callbacks miss them. Re-read the entire file without time filters to isolate.
 
-### Lỗi H — Mở live stream sau khi event đã phát
+### Mistake H — Opening a live stream after events were emitted
 
-`EventStream.openRepository` mặc định theo dõi sự kiện flush tiếp theo. Nếu bắt đầu muộn, không thấy lịch sử cũ. Đọc file dump bằng `openFile` hoặc đặt khoảng thời gian được hỗ trợ.
+`EventStream.openRepository` defaults to following the next flushed events. Starting late misses past history. Read a dumped file with `openFile` or configure a supported start time.
 
-### Lỗi I — `startAsync` rồi kết luận quá sớm
+### Mistake I — Using `startAsync` and asserting too early
 
-Callback chạy ở thread khác. Chờ kết thúc hoặc có cơ chế đồng bộ; không đọc counter khi callback chưa chạy hoặc đóng stream quá sớm.
+Callbacks run on another thread. Wait for completion or synchronize properly; do not read counters before callbacks run or close the stream prematurely.
 
-### Lỗi J — Đếm chính xác sự kiện định kỳ theo đồng hồ
+### Mistake J — Counting exact periodic events by wall clock
 
-Với `period=1 s`, recording chạy một giây không bảo đảm chính xác một tick. Chọn thời gian quan sát đủ, kiểm tra có event thay vì count tuyệt đối khi thời gian/lịch không được kiểm soát.
+With `period=1 s`, running a recording for one second does not guarantee exactly one tick. Choose an adequate observation window and assert presence rather than exact counts when timing/scheduling is uncontrolled.
 
-### Lỗi K — Tự coi file có kích thước > 0 là đã có event cần tìm
+### Mistake K — Assuming file size > 0 proves target events are present
 
-File JFR có thể chứa metadata hoặc loại sự kiện khác. Cần đọc `EventType.getName()`/fields thực và đếm **loại event đích**.
+A JFR file can contain only metadata or other event types. Inspect actual `EventType.getName()`/fields and count the **target event type**.
 
-### Lỗi L — Quên `onError` hoặc lỗi callback bị bỏ qua
+### Mistake L — Forgetting `onError` or ignoring callback errors
 
-Nếu callback có exception mà không theo dõi `onError`/stderr, test có thể hiểu nhầm là thiếu sự kiện. Với job tự động, chuyển lỗi callback/stream thành trạng thái thất bại rõ ràng.
+If a callback throws without `onError`/stderr monitoring, tests may misinterpret the failure as missing events. In automated jobs, surface callback/stream errors as explicit failures.
 
-### Lỗi M — Gộp lỗi do nhiều recording đồng thời
+### Mistake M — Conflating effects from concurrent recordings
 
-Một event type có thể enabled vì recording khác đang chạy; `shouldCommit()` dùng ngưỡng hiệu lực từ các recording. Cần cô lập hoặc ghi rõ các recording đồng thời khi test file riêng, tránh kết luận sai từ một lần kiểm tra method.
+An event type may be enabled because another recording is active; `shouldCommit()` reflects the effective threshold across recordings. Isolate or account for concurrent recordings when testing individual files, avoiding false conclusions from a single method check.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** `Work.isEnabled()` trả true, nhưng event không có trong file. Có thể vì sao?
+**Question 1.** `Work.isEnabled()` returns true, yet the event is missing from the file. Why could this happen?
 
-**Đáp án:** Type enabled không đảm bảo duration qua threshold, code đã commit, file đúng recording hay dữ liệu còn được giữ. Kiểm tra `shouldCommit()`, duration, vòng đời và nội dung file.
+**Answer:** An enabled type does not guarantee duration passed threshold, `commit()` was called, the right file was read, or data remained retained. Check `shouldCommit()`, duration, lifecycle, and file contents.
 
-**Câu 2.** Vì sao `Work` duration 0 bị threshold 30 ms loại nhưng `Work` duration 100 ms được ghi?
+**Question 2.** Why is `Work` with duration 0 dropped under a 30 ms threshold while `Work` with duration 100 ms is recorded?
 
-**Đáp án:** Threshold là thời lượng tối thiểu. `0 ms < 30 ms` còn `100 ms > 30 ms`. Đây là lọc **theo duration**, không phải period.
+**Answer:** Threshold is the minimum duration. `0 ms < 30 ms` while `100 ms > 30 ms`. This is **duration-based** filtering, not a period.
 
-**Câu 3.** File có `demo.Marker` nhưng `onEvent("demo.Makr", ...)` không chạy. Đây là lỗi ở tầng nào?
+**Question 3.** The file contains `demo.Marker`, yet `onEvent("demo.Makr", ...)` never runs. Which layer has the bug?
 
-**Đáp án:** Tầng **consumer**, do sai event name. Sửa tên callback theo `EventType.getName()` thực trong file.
+**Answer:** The **consumer** layer, due to a misspelled event name. Fix the callback name to match the actual `EventType.getName()` in the file.
 
-**Câu 4.** Vì sao `setStartTime(cutoff)` chỉ nhận `second` dù file có cả `first`?
+**Question 4.** Why does `setStartTime(cutoff)` receive only `second` even though the file has both `first` and `second`?
 
-**Đáp án:** Consumer chỉ dispatch các event trong cửa sổ đã cấu hình, còn bản thân file vẫn giữ cả hai. Bỏ filter sẽ thấy cả hai.
+**Answer:** The consumer dispatches only events within the configured window, while the file itself still holds both. Removing the filter reveals both.
 
-**Câu 5.** Đã gọi `new Hidden().commit()` thì `Hidden` có phải được ghi không?
+**Question 5.** If `new Hidden().commit()` was called, must `Hidden` be recorded?
 
-**Đáp án:** Không. Loại event bị `disable` sẽ không được ghi vào recording đó, bất kể code vẫn gọi `commit()`.
+**Answer:** No. An event type that was `disable`d is not recorded into that recording, regardless of calling `commit()`.
 
-**Câu 6.** Với một custom periodic event, có `@Period("1 s")` nhưng không có periodic hook, có chắc event được phát không?
+**Question 6.** For a custom periodic event with `@Period("1 s")` but no periodic hook, is the event guaranteed to fire?
 
-**Đáp án:** Không. Cần `FlightRecorder.addPeriodicEvent` với hook thực sự tạo và commit event. Period không tự sinh logic ứng dụng.
+**Answer:** No. You need `FlightRecorder.addPeriodicEvent` with a hook that actually instantiates and commits the event. Period alone does not run application logic.
 
-**Câu 7.** `RecordingFile.readAllEvents` thấy event nhưng EventStream callback không thấy. Nên kiểm tra gì trước?
+**Question 7.** `RecordingFile.readAllEvents` sees the event, yet the `EventStream` callback does not. What should you check first?
 
-**Đáp án:** Tên event của `onEvent`, `setStartTime`/`setEndTime`, `start()`/`startAsync()`, việc đóng stream quá sớm, callback exceptions. File đã có event nên không nên sửa threshold recorder trước.
+**Answer:** The `onEvent` event name, `setStartTime`/`setEndTime`, `start()`/`startAsync()`, premature stream closure, and callback exceptions. Since the file already contains the event, do not adjust recorder thresholds first.
 
-**Câu 8.** Vì sao phải làm test positive và negative song song?
+**Question 8.** Why write positive and negative tests side by side?
 
-**Đáp án:** Nếu mọi case đều nhận 0, test chưa chứng minh được file/consumer có hoạt động. Positive control khẳng định pipeline có thể thu thập và đọc event; negative control xác nhận bộ lọc đang làm đúng phần việc.
+**Answer:** If every case returns 0, the test has not proven the file/consumer works at all. Positive controls confirm the pipeline collects and reads events; negative controls confirm filters drop the intended cases.
 
-**Câu 9.** Dùng `Thread.sleep(100)` có chứng minh event duration chính xác bằng 100 ms không?
+**Question 9.** Does calling `Thread.sleep(100)` prove the event duration is exactly 100 ms?
 
-**Đáp án:** Không. Độ trễ thực tế chịu ảnh hưởng scheduler và runtime. Hãy tạo khoảng cách đủ với threshold và chỉ assert điều kiện đạt ngưỡng, hoặc đọc `RecordedEvent.getDuration()`.
+**Answer:** No. Actual elapsed duration is affected by the scheduler and runtime. Leave ample margin around thresholds and assert threshold satisfaction or inspect `RecordedEvent.getDuration()`.
 
-**Câu 10.** Trong production, không thấy event trước đó khi vừa gọi `openRepository` có phải bug Java không?
+**Question 10.** In production, is not seeing earlier events immediately after calling `openRepository` a Java bug?
 
-**Đáp án:** Chưa chắc. Stream repository mặc định bắt đầu từ các sự kiện được flush tiếp theo, không mặc định hồi cứu mọi event cũ. Dùng file dump hoặc cấu hình start time phù hợp khi cần điều tra lịch sử.
+**Answer:** Not necessarily. Repository streams default to starting from the next flushed events rather than replaying all past events. Use a file dump or configure an appropriate start time when investigating history.
 
-## 16. Checklist gỡ lỗi khi thiếu event JFR
+## 16. Debugging Checklist for Missing JFR Events
 
-- [ ] Xác định rõ event type, `@Name` và tên callback; không nhầm label với name.
-- [ ] Có **positive control** đã biết sẽ được ghi và **negative control** bị lọc có chủ đích.
-- [ ] Kiểm tra recording `start/stop`, event `commit`, và phạm vi timestamp.
-- [ ] Kiểm tra type enabled trong recording và mọi recording đồng thời có thể ảnh hưởng `isEnabled/shouldCommit`.
-- [ ] Với duration event, kiểm tra `withThreshold` và `RecordedEvent.getDuration()`; với instant event kiểm tra ngưỡng 0.
-- [ ] Với periodic event, kiểm tra period, hook, độ dài recording và cơ chế flush.
-- [ ] Dump file đầy đủ sau khi stop và xác nhận file từ đúng run/host/recording.
-- [ ] Đọc một lượt không filter bằng `EventStream.openFile` hoặc `RecordingFile` trước khi thử time filters.
-- [ ] Nếu chỉ consumer thiếu, xem `setStartTime/setEndTime`, `onEvent`, `start/startAsync`, `awaitTermination`, `onError` và việc đóng sớm.
-- [ ] Không dùng file size > 0 như bằng chứng event đích đã có trong file.
-- [ ] Tránh assertion đúng số periodic events và thời gian sleep tuyệt đối khi runtime không deterministic.
-- [ ] Ghi nhận settings/threshold/observation window trong test report, và bảo vệ quyền truy cập file `.jfr`.
+- [ ] Clearly identify event type, `@Name`, and callback name; do not confuse label with name.
+- [ ] Include a **positive control** known to record and a **negative control** intentionally filtered.
+- [ ] Check recording `start/stop`, event `commit`, and timestamp span.
+- [ ] Check type enabled state in the recording and any concurrent recordings affecting `isEnabled/shouldCommit`.
+- [ ] For duration events, check `withThreshold` and `RecordedEvent.getDuration()`; for instant events, verify threshold 0.
+- [ ] For periodic events, check period, hook registration, recording length, and flush mechanics.
+- [ ] Dump the complete file after stopping and verify the file comes from the right run/host/recording.
+- [ ] Do an unfiltered pass with `EventStream.openFile` or `RecordingFile` before applying time filters.
+- [ ] If only the consumer misses events, inspect `setStartTime/setEndTime`, `onEvent`, `start/startAsync`, `awaitTermination`, `onError`, and early closing.
+- [ ] Do not treat file size > 0 as proof that the target event is in the file.
+- [ ] Avoid asserting exact periodic event counts or exact sleep durations when runtime is nondeterministic.
+- [ ] Record settings/thresholds/observation windows in test reports, and protect `.jfr` file permissions.
 
-## 17. Tài liệu chính thức vẫn còn áp dụng
+## 17. Still-Applicable Official Documentation
 
-1. [Oracle Java SE 26 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/Event.html): `begin`, `end`, `commit`, `isEnabled`, `shouldCommit` và ý nghĩa ngưỡng.
-2. [Oracle Java SE 26 — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withThreshold`, `withoutThreshold`, `withPeriod` và cấu hình stack trace.
-3. [Oracle Java SE 26 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `disable`, `start`, `stop`, `dump`, `getSettings`, retention và trạng thái.
+1. [Oracle Java SE 26 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/Event.html): `begin`, `end`, `commit`, `isEnabled`, `shouldCommit`, and threshold semantics.
+2. [Oracle Java SE 26 — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withThreshold`, `withoutThreshold`, `withPeriod`, and stack trace settings.
+3. [Oracle Java SE 26 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `disable`, `start`, `stop`, `dump`, `getSettings`, retention, and state.
 4. [Oracle Java SE 26 — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openFile`, `openRepository`, `onEvent`, `setStartTime`, `setEndTime`, `startAsync`, `awaitTermination`, `onError`.
-5. [Oracle Java SE 26 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc từng event, `readAllEvents` và đối chiếu tệp ghi.
-6. [OpenJDK — JEP 349: JFR Event Streaming](https://openjdk.org/jeps/349): API streaming được bổ sung ở JDK 14, vẫn được hỗ trợ.
-7. [Dev.java — Configuring the JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): ý nghĩa setting `enabled`, `period`, `threshold` và tùy chọn recording hiện đại.
+5. [Oracle Java SE 26 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading individual events, `readAllEvents`, and verifying dumped files.
+6. [OpenJDK — JEP 349: JFR Event Streaming](https://openjdk.org/jeps/349): streaming API added in JDK 14, still supported.
+7. [Dev.java — Configuring the JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): semantics of `enabled`, `period`, `threshold`, and modern recording options.

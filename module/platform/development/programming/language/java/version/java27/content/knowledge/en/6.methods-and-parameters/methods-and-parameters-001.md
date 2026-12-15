@@ -1,12 +1,12 @@
-# Khai báo phương thức, kiểu trả về và phạm vi truy cập trong Java
+# Method Declarations, Return Types, and Access Scope in Java
 
-Phương thức (method) là thành phần mô tả một hành vi có thể được gọi trong chương trình Java. Một phương thức có thể nhận tham số, thực hiện xử lý, trả về kết quả hoặc chỉ thực hiện một hành động mà không trả về giá trị. Khi khai báo phương thức, cần xác định tên, kiểu trả về, danh sách tham số, phần thân và các modifier như `public`, `private` hoặc `static`.
+A method is a construct that describes a behavior that can be invoked in a Java program. A method can accept parameters, perform processing, return a result, or simply perform an action without returning a value. When declaring a method, you must specify its name, return type, parameter list, body, and modifiers such as `public`, `private`, or `static`.
 
-Trong Java 27, phương thức thường được khai báo bên trong class, interface, enum hoặc record. Compact source file cũng cho phép viết method declaration ở cấp cao nhất của file; compiler xem các khai báo này là thành viên của class được khai báo ngầm. Những quy tắc dưới đây áp dụng cho Java hiện hành và không dựa vào cú pháp đã bị loại bỏ.
+In Java 27, methods are typically declared inside a class, interface, enum, or record. Compact source files also allow writing method declarations at the top level of the file; the compiler treats these declarations as members of an implicitly declared class. The rules below apply to current Java and do not rely on removed syntax.
 
-## 1. Cấu trúc khai báo phương thức
+## 1. Structure of a Method Declaration
 
-Một khai báo phương thức trong class có dạng tổng quát:
+A method declaration in a class has the general form:
 
 ```java
 [access-modifier] [other-modifiers] ReturnType methodName(
@@ -16,7 +16,7 @@ Một khai báo phương thức trong class có dạng tổng quát:
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 public static int calculateTotal(int price, int quantity) {
@@ -24,25 +24,25 @@ public static int calculateTotal(int price, int quantity) {
 }
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Access modifier | `public` | Xác định nơi có thể truy cập phương thức |
-| Modifier khác | `static` | Khai báo phương thức thuộc class |
-| Kiểu trả về | `int` | Kiểu giá trị phương thức trả về |
-| Tên phương thức | `calculateTotal` | Tên dùng khi gọi phương thức |
-| Tham số | `int price, int quantity` | Dữ liệu đầu vào |
-| Phần thân | `{ return ...; }` | Các câu lệnh được thực hiện khi gọi |
-| Mệnh đề throws | `throws IOException` | Khai báo các exception có thể được ném ra |
+| Access modifier | `public` | Determines where the method can be accessed |
+| Other modifier | `static` | Declares that the method belongs to the class |
+| Return type | `int` | The type of value the method returns |
+| Method name | `calculateTotal` | The name used when calling the method |
+| Parameters | `int price, int quantity` | Input data |
+| Body | `{ return ...; }` | The statements executed when invoked |
+| Throws clause | `throws IOException` | Declares the exceptions that may be thrown |
 
-Trong ví dụ trên, phương thức nhận hai tham số kiểu `int`, nhân chúng với nhau và trả về kết quả kiểu `int`.
+In the example above, the method accepts two `int` parameters, multiplies them together, and returns an `int` result.
 
-Tên phương thức thường được đặt theo camelCase và nên diễn tả hành động, chẳng hạn `calculateTotal`, `findUserById`, `isEligible` hoặc `printReport`. Phương thức kiểm tra một điều kiện thường có tên bắt đầu bằng `is`, `has`, `can` hoặc `should`.
+Method names are conventionally written in camelCase and should describe an action, such as `calculateTotal`, `findUserById`, `isEligible`, or `printReport`. Methods that test a condition often have names starting with `is`, `has`, `can`, or `should`.
 
-### 1.1. Phương thức được khai báo ở đâu?
+### 1.1. Where Are Methods Declared?
 
-Trong compilation unit thông thường, method declaration phải nằm trong một kiểu như class, interface, enum hoặc record. Ví dụ:
+In a normal compilation unit, a method declaration must reside inside a type such as a class, interface, enum, or record. Example:
 
 ```java
 public class Calculator {
@@ -52,9 +52,9 @@ public class Calculator {
 }
 ```
 
-Một class có thể khai báo nhiều phương thức. Mỗi phương thức có thể có quyền truy cập, kiểu trả về, tham số và modifier riêng.
+A class can declare multiple methods. Each method can have its own access level, return type, parameters, and modifiers.
 
-Từ Java 25, compact source file cho phép viết các khai báo method trực tiếp trong file mà không cần tự khai báo class:
+Since Java 25, compact source files allow writing method declarations directly in the file without explicitly declaring a class:
 
 ```java
 int add(int first, int second) {
@@ -66,15 +66,15 @@ void main() {
 }
 ```
 
-Trong JDK 27, đây là tính năng ngôn ngữ chính thức. Compiler đặt các method và field ở cấp cao nhất này vào class được khai báo ngầm. Khi tổ chức ứng dụng nhiều class hoặc xây dựng API cần được kiểu khác tham chiếu, nên dùng các kiểu được khai báo tường minh.
+In JDK 27, this is an official language feature. The compiler places these top-level methods and fields into an implicitly declared class. When organizing a multi-class application or building an API that needs to be referenced by other types, you should use explicitly declared types.
 
-## 2. Kiểu trả về của phương thức
+## 2. Method Return Types
 
-Kiểu trả về (return type) cho biết kiểu giá trị mà phương thức cung cấp cho nơi gọi. Java cho phép kiểu trả về là kiểu nguyên thủy, kiểu tham chiếu hoặc `void`.
+The return type indicates the type of value that the method provides to its caller. Java allows the return type to be a primitive type, a reference type, or `void`.
 
-### 2.1. Phương thức trả về kiểu nguyên thủy
+### 2.1. Methods Returning a Primitive Type
 
-Phương thức có thể trả về `int`, `long`, `double`, `boolean`, `char` và các kiểu nguyên thủy khác:
+A method can return `int`, `long`, `double`, `boolean`, `char`, and other primitive types:
 
 ```java
 public class Temperature {
@@ -88,7 +88,7 @@ public class Temperature {
 }
 ```
 
-Khi gọi phương thức, biểu thức gọi có kiểu trả về được khai báo:
+When invoking the method, the invocation expression has the declared return type:
 
 ```java
 Temperature temperature = new Temperature();
@@ -97,11 +97,11 @@ double fahrenheit = temperature.toFahrenheit(25.0);
 boolean freezing = temperature.isFreezing(-2.0);
 ```
 
-Biến nhận kết quả phải tương thích với kiểu trả về. Java có thể áp dụng các chuyển kiểu được phép trong ngữ cảnh gán, nhưng không tự động cho phép mọi chuyển đổi thu hẹp.
+The variable receiving the result must be compatible with the return type. Java can apply permitted conversions in an assignment context, but it does not automatically allow arbitrary narrowing conversions.
 
-### 2.2. Phương thức trả về kiểu tham chiếu
+### 2.2. Methods Returning a Reference Type
 
-Phương thức cũng có thể trả về một đối tượng, mảng, interface hoặc kiểu tham chiếu khác:
+A method can also return an object, array, interface, or other reference type:
 
 ```java
 public class UserService {
@@ -115,7 +115,7 @@ public class UserService {
 }
 ```
 
-Kiểu trả về có thể là một interface, giúp phương thức giảm phụ thuộc vào cách triển khai cụ thể:
+The return type can be an interface, helping the method reduce coupling to a specific implementation:
 
 ```java
 import java.util.List;
@@ -127,11 +127,11 @@ public class CourseService {
 }
 ```
 
-Phương thức trả về một tham chiếu có thể trả về `null` nếu hợp đồng của phương thức cho phép. Tuy nhiên, cần xác định rõ ý nghĩa của `null`; với API hiện đại, có thể cân nhắc `Optional<T>` khi muốn biểu đạt rõ một kết quả có thể không tồn tại.
+A method returning a reference can return `null` if the method's contract permits it. However, the meaning of `null` should be clearly defined; in modern APIs, you can consider `Optional<T>` when you want to explicitly express that a result may not exist.
 
-### 2.3. Phương thức `void`
+### 2.3. `void` Methods
 
-`void` cho biết phương thức không cung cấp giá trị kết quả cho nơi gọi. Phương thức loại này thường thực hiện hành động như in thông tin, cập nhật trạng thái hoặc ghi dữ liệu:
+`void` indicates that the method does not supply a result value to the caller. This kind of method typically performs an action such as printing information, updating state, or writing data:
 
 ```java
 public class MessagePrinter {
@@ -141,7 +141,7 @@ public class MessagePrinter {
 }
 ```
 
-Trong phương thức `void`, có thể dùng `return;` để kết thúc sớm:
+Inside a `void` method, `return;` can be used to exit early:
 
 ```java
 public void printName(String name) {
@@ -153,11 +153,11 @@ public void printName(String name) {
 }
 ```
 
-Không được viết `return expression;` trong phương thức `void`. Ngược lại, phương thức có kiểu trả về khác `void` phải trả về một giá trị tương thích trên mọi đường thực thi có thể kết thúc bình thường.
+You must not write `return expression;` in a `void` method. Conversely, a method with a non-`void` return type must return a compatible value on every execution path that can complete normally.
 
-### 2.4. Câu lệnh return
+### 2.4. The `return` Statement
 
-Câu lệnh `return` kết thúc lần gọi phương thức hiện tại. Nếu phương thức có kiểu trả về, biểu thức sau `return` phải tương thích với kiểu đó:
+The `return` statement terminates the current method invocation. If the method has a return type, the expression after `return` must be compatible with that type:
 
 ```java
 public int max(int first, int second) {
@@ -169,10 +169,10 @@ public int max(int first, int second) {
 }
 ```
 
-Nếu mọi nhánh đều không trả về giá trị, compiler báo lỗi:
+If not every branch returns a value, the compiler reports an error:
 
 ```java
-// Không hợp lệ: có đường thực thi đi đến cuối phương thức.
+// Invalid: an execution path reaches the end of the method.
 public int classify(int value) {
     if (value > 0) {
         return 1;
@@ -180,7 +180,7 @@ public int classify(int value) {
 }
 ```
 
-Có thể sửa bằng cách xử lý đầy đủ trường hợp còn lại:
+This can be fixed by handling the remaining case completely:
 
 ```java
 public int classify(int value) {
@@ -192,14 +192,14 @@ public int classify(int value) {
 }
 ```
 
-Với kiểu trả về tham chiếu, giá trị trả về phải có thể chuyển đổi sang kiểu đã khai báo. Ví dụ, phương thức khai báo trả về `Number` có thể trả về một đối tượng `Integer`, vì `Integer` là lớp con của `Number`.
+With a reference return type, the returned value must be convertible to the declared type. For example, a method declared to return `Number` can return an `Integer` object, because `Integer` is a subclass of `Number`.
 
-### 2.5. Kiểu trả về không thuộc chữ ký phương thức
+### 2.5. The Return Type Is Not Part of the Method Signature
 
-Kiểu trả về là một phần của khai báo phương thức nhưng không được dùng một mình để phân biệt các overload. Hai phương thức không thể chỉ khác nhau ở kiểu trả về:
+The return type is part of a method declaration, but it is not used on its own to distinguish overloads. Two methods cannot differ only in their return types:
 
 ```java
-// Không hợp lệ: cùng tên và cùng danh sách tham số.
+// Invalid: same name and same parameter list.
 int calculate(int value) {
     return value;
 }
@@ -209,27 +209,27 @@ int calculate(int value) {
 // }
 ```
 
-Khi cần cung cấp kết quả khác nhau, hãy đổi danh sách tham số hoặc đặt tên phương thức khác.
+When you need to provide different results, change the parameter list or give the method a different name.
 
-## 3. Tham số và đối số
+## 3. Parameters and Arguments
 
-Tham số (parameter) là biến được khai báo trong danh sách tham số của phương thức. Đối số (argument) là giá trị hoặc biểu thức được truyền vào khi gọi phương thức.
+A parameter is a variable declared in the method's parameter list. An argument is the value or expression passed in when calling the method.
 
 ```java
-public int multiply(int number, int factor) { // number và factor là tham số
+public int multiply(int number, int factor) { // number and factor are parameters
     return number * factor;
 }
 
-int result = multiply(6, 7); // 6 và 7 là đối số
+int result = multiply(6, 7); // 6 and 7 are arguments
 ```
 
-### 3.1. Tham số bắt buộc và nhiều tham số
+### 3.1. Required Parameters and Multiple Parameters
 
-Một phương thức có thể không có tham số hoặc có một hay nhiều tham số:
+A method may have no parameters, one parameter, or multiple parameters:
 
 ```java
 public void reset() {
-    // Không nhận đầu vào.
+    // Takes no input.
 }
 
 public double calculateArea(double width, double height) {
@@ -237,15 +237,15 @@ public double calculateArea(double width, double height) {
 }
 ```
 
-Khi gọi phương thức có tham số, số lượng và kiểu đối số phải phù hợp với một cách gọi hợp lệ. Thứ tự đối số tương ứng với thứ tự tham số.
+When calling a method with parameters, the number and types of arguments must match a valid invocation. The order of arguments corresponds to the order of parameters.
 
-Java không có cú pháp khai báo giá trị mặc định cho tham số như một số ngôn ngữ khác. Nếu cần nhiều cách gọi, có thể dùng overload hoặc tự xử lý giá trị tùy chọn trong thân phương thức.
+Java does not have syntax for declaring default parameter values as some other languages do. If multiple calling forms are needed, you can use overloading or handle optional values in the method body.
 
-### 3.2. Truyền tham số theo giá trị
+### 3.2. Passing Parameters by Value
 
-Java luôn truyền đối số theo giá trị (pass-by-value). Với kiểu nguyên thủy, giá trị được sao chép vào tham số. Với kiểu tham chiếu, giá trị tham chiếu được sao chép; tham số và biến bên ngoài có thể cùng tham chiếu một đối tượng, nhưng việc gán lại tham số không làm biến bên ngoài trỏ sang đối tượng mới.
+Java always passes arguments by value (pass-by-value). For primitive types, the value is copied into the parameter. For reference types, the reference value is copied; the parameter and the caller's variable may refer to the same object, but reassigning the parameter does not make the caller's variable point to a new object.
 
-Ví dụ với kiểu nguyên thủy:
+Example with a primitive type:
 
 ```java
 public class ParameterDemo {
@@ -261,7 +261,7 @@ public class ParameterDemo {
 }
 ```
 
-Ví dụ với tham chiếu:
+Example with a reference type:
 
 ```java
 import java.util.ArrayList;
@@ -269,11 +269,11 @@ import java.util.List;
 
 public class ParameterDemo {
     static void addItem(List<String> items) {
-        items.add("Java"); // thay đổi đối tượng được tham chiếu
+        items.add("Java"); // modifies the referenced object
     }
 
     static void replaceList(List<String> items) {
-        items = new ArrayList<>(); // chỉ gán lại bản sao tham chiếu
+        items = new ArrayList<>(); // only reassigns the copy of the reference
         items.add("SQL");
     }
 
@@ -287,24 +287,24 @@ public class ParameterDemo {
 }
 ```
 
-Phương thức `addItem` thay đổi đối tượng chung nên thay đổi được nhìn thấy ở nơi gọi. `replaceList` chỉ gán lại biến tham số cục bộ, vì vậy biến `languages` vẫn tham chiếu danh sách ban đầu.
+The `addItem` method mutates the shared object, so the change is visible at the call site. `replaceList` only reassigns the local parameter variable, so `languages` still refers to the original list.
 
-### 3.3. Tham số final
+### 3.3. `final` Parameters
 
-Có thể khai báo tham số với modifier `final`. Khi đó, không thể gán lại biến tham số trong thân phương thức:
+A parameter can be declared with the `final` modifier. When this is done, the parameter variable cannot be reassigned within the method body:
 
 ```java
 public int addTax(final int price, final int tax) {
-    // price = 100; // lỗi: price là final
+    // price = 100; // error: price is final
     return price + tax;
 }
 ```
 
-Với tham số tham chiếu `final`, không thể gán tham số sang một đối tượng khác, nhưng vẫn có thể thay đổi trạng thái của đối tượng nếu kiểu đối tượng cho phép.
+For a `final` reference parameter, you cannot assign the parameter to another object, but you can still modify the object's state if the object's type allows it.
 
-### 3.4. Tham số biến độ dài (varargs)
+### 3.4. Variable-Length Parameters (varargs)
 
-Varargs cho phép truyền số lượng đối số thay đổi cho tham số cuối cùng. Cú pháp dùng dấu ba chấm sau kiểu:
+Varargs allows passing a variable number of arguments for the last parameter. The syntax uses an ellipsis after the type:
 
 ```java
 public int sum(int... numbers) {
@@ -318,7 +318,7 @@ public int sum(int... numbers) {
 }
 ```
 
-Có thể gọi với không, một hoặc nhiều đối số:
+It can be called with zero, one, or multiple arguments:
 
 ```java
 int empty = sum();
@@ -326,7 +326,7 @@ int one = sum(5);
 int many = sum(1, 2, 3, 4);
 ```
 
-Bên trong phương thức, tham số varargs được xử lý như một mảng. Mỗi khai báo phương thức chỉ có tối đa một tham số varargs và tham số này phải đứng cuối danh sách tham số:
+Inside the method, a varargs parameter is treated as an array. Each method declaration can have at most one varargs parameter, and that parameter must appear at the end of the parameter list:
 
 ```java
 public void log(String category, String... messages) {
@@ -336,24 +336,24 @@ public void log(String category, String... messages) {
 }
 ```
 
-Khi gọi một overload có tham số varargs, Java ưu tiên các cách phân giải overload phù hợp không cần dùng varargs trước. Vì vậy, nhiều overload có thể làm lời gọi trở nên khó hiểu hoặc mơ hồ; hãy thiết kế danh sách tham số rõ ràng.
+When invoking an overload with a varargs parameter, Java prioritizes applicable overload resolutions that do not require varargs first. Therefore, having many overloads can make calls confusing or ambiguous; design parameter lists clearly.
 
-## 4. Modifier truy cập và phạm vi truy cập
+## 4. Access Modifiers and Access Scope
 
-Access modifier quyết định mã nguồn ở vị trí nào có thể truy cập một phương thức. Java có bốn mức truy cập: `public`, `protected`, package-private (không ghi modifier) và `private`.
+Access modifiers determine where source code can access a method. Java has four access levels: `public`, `protected`, package-private (no modifier written), and `private`.
 
-| Modifier | Trong class khai báo | Class khác cùng package | Subclass ở package khác | Class không liên quan ở package khác |
+| Modifier | Within declaring class | Other class in same package | Subclass in another package | Unrelated class in another package |
 |---|---|---|---|---|
-| `public` | Có | Có | Có | Có, nếu kiểu và package được phép truy cập |
-| `protected` | Có | Có | Có, theo quy tắc protected | Không |
-| Package-private | Có | Có | Không | Không |
-| `private` | Có | Không | Không | Không |
+| `public` | Yes | Yes | Yes | Yes, if the type and package are accessible |
+| `protected` | Yes | Yes | Yes, per protected rules | No |
+| Package-private | Yes | Yes | No | No |
+| `private` | Yes | No | No | No |
 
-Quyền truy cập thực tế còn phụ thuộc vào khả năng truy cập của kiểu bao ngoài và ranh giới module. Ví dụ, một phương thức `public` trong một package không được module export vẫn không thể được module khác sử dụng như API công khai.
+Actual access also depends on the accessibility of the enclosing type and module boundaries. For example, a `public` method in a package that is not exported by its module still cannot be used by other modules as public API.
 
-### 4.1. public
+### 4.1. `public`
 
-`public` cho phép mã nguồn có quyền truy cập đến kiểu chứa phương thức gọi phương thức đó, miễn là các quy tắc package và module cũng được đáp ứng:
+`public` allows any code that has access to the enclosing type to invoke the method, provided package and module rules are also satisfied:
 
 ```java
 package com.example.service;
@@ -365,11 +365,11 @@ public class UserService {
 }
 ```
 
-Một class ở package khác có thể gọi phương thức này nếu class `UserService` và package chứa nó được phép truy cập.
+A class in another package can call this method if the `UserService` class and its containing package are accessible.
 
-### 4.2. private
+### 4.2. `private`
 
-`private` giới hạn truy cập vào phạm vi kiểu khai báo và các kiểu lồng trong cùng top-level nest theo quy tắc truy cập của Java. Đây là cách đóng gói logic nội bộ:
+`private` restricts access to the declaring type and nested types within the same top-level nest according to Java's access rules. This is how internal logic is encapsulated:
 
 ```java
 public class BankAccount {
@@ -387,27 +387,27 @@ public class BankAccount {
 }
 ```
 
-Mã bên ngoài không thể truy cập trực tiếp `balance`, nhưng có thể tương tác thông qua các phương thức được cung cấp. Các thành viên khác trong cùng class có thể truy cập thành viên private; Java cũng cho phép các instance của cùng class truy cập private member của nhau.
+External code cannot access `balance` directly, but can interact with it through the provided methods. Other members in the same class can access private members; Java also allows instances of the same class to access each other's private members.
 
 ### 4.3. Package-private
 
-Nếu không ghi access modifier, phương thức có quyền truy cập package-private. Chỉ mã trong cùng package mới truy cập được phương thức này (ngoài class khai báo):
+If no access modifier is written, the method has package-private access. Only code in the same package can access this method (outside the declaring class):
 
 ```java
 package com.example.internal;
 
 class CacheStore {
     void clearExpiredEntries() {
-        // Chỉ dùng bên trong package.
+        // Used only within the package.
     }
 }
 ```
 
-Package-private phù hợp với các phương thức hỗ trợ nội bộ mà các class trong cùng package cần dùng, nhưng không muốn công bố ra API bên ngoài.
+Package-private is suitable for internal helper methods that classes in the same package need to use, without exposing them in the external API.
 
-### 4.4. protected
+### 4.4. `protected`
 
-`protected` cho phép truy cập từ class khai báo, các class cùng package và các subclass theo quy tắc của Java. Khi subclass nằm ở package khác, quyền truy cập protected có giới hạn theo ngữ cảnh subclass; không thể xem nó như quyền truy cập công khai với mọi đối tượng.
+`protected` allows access from the declaring class, classes in the same package, and subclasses according to Java's rules. When a subclass is in a different package, protected access is restricted by the subclass context; it cannot be treated as public access for arbitrary objects.
 
 ```java
 package com.example.base;
@@ -426,21 +426,21 @@ import com.example.base.Vehicle;
 
 public class Car extends Vehicle {
     public void start() {
-        startEngine(); // truy cập protected qua kế thừa
+        startEngine(); // protected access via inheritance
     }
 }
 ```
 
-Hãy dùng `protected` khi một phương thức là điểm mở rộng dành cho subclass hoặc là thành phần cần chia sẻ trong package. Tránh dùng nó chỉ vì muốn cho phép mọi class khác truy cập.
+Use `protected` when a method is an extension point for subclasses or a member that needs to be shared within the package. Avoid using it merely because you want to allow every other class to access it.
 
-## 5. Phạm vi (scope) và khả năng truy cập (accessibility)
+## 5. Scope and Accessibility
 
-Scope và access modifier có liên quan nhưng không đồng nghĩa:
+Scope and access modifiers are related, but they are not synonymous:
 
-- **Scope** xác định vùng mã nguồn mà một tên được khai báo có thể được sử dụng.
-- **Accessibility** xác định một khai báo có thể được truy cập từ vị trí mã nguồn hiện tại theo quy tắc thành viên, package và module hay không.
+- **Scope** determines the region of source code in which a declared name can be used.
+- **Accessibility** determines whether a declaration can be accessed from the current source location according to member, package, and module rules.
 
-Tên phương thức là thành viên của kiểu khai báo nó. Một lời gọi có thể dùng tên đơn giản trong ngữ cảnh phù hợp hoặc dùng qua đối tượng/tên class:
+A method name is a member of the type that declares it. A call can use the simple name in an appropriate context, or call it through an object or class name:
 
 ```java
 class Formatter {
@@ -449,12 +449,12 @@ class Formatter {
     }
 
     String format(String text) {
-        return trim(text); // gọi phương thức cùng instance
+        return trim(text); // calls method on the same instance
     }
 }
 ```
 
-Với phương thức instance, lời gọi không ghi receiver thường tương đương gọi trên `this` trong ngữ cảnh instance. Với phương thức static, có thể gọi qua tên class:
+For an instance method, a call without an explicit receiver is usually equivalent to calling on `this` in an instance context. For a static method, it can be called via the class name:
 
 ```java
 class NumberTools {
@@ -466,9 +466,9 @@ class NumberTools {
 int result = NumberTools.square(5);
 ```
 
-### 5.1. Phạm vi của tham số và biến cục bộ
+### 5.1. Scope of Parameters and Local Variables
 
-Tham số có phạm vi trong thân phương thức. Biến cục bộ có phạm vi từ vị trí khai báo đến hết block chứa nó:
+Parameters are in scope throughout the method body. Local variables are in scope from their point of declaration to the end of their enclosing block:
 
 ```java
 public int calculate(int input) {
@@ -479,25 +479,25 @@ public int calculate(int input) {
         result += bonus;
     }
 
-    // bonus không còn trong scope ở đây
+    // bonus is no longer in scope here
     return result;
 }
 ```
 
-Biến cục bộ phải được gán chắc chắn trước khi đọc. Khác với field, biến cục bộ không tự nhận giá trị mặc định:
+Local variables must be definitely assigned before they are read. Unlike fields, local variables do not automatically receive a default value:
 
 ```java
 public int invalidExample() {
     int result;
-    // return result; // lỗi: result chưa được gán chắc chắn
+    // return result; // error: result might not have been initialized
     result = 0;
     return result;
 }
 ```
 
-### 5.2. Static và instance method
+### 5.2. Static and Instance Methods
 
-Phương thức instance được gọi trên một đối tượng và có thể truy cập trạng thái instance thông qua `this`. Phương thức static thuộc class và không có `this`:
+Instance methods are invoked on an object and can access instance state via `this`. Static methods belong to the class and do not have `this`:
 
 ```java
 public class Counter {
@@ -522,7 +522,7 @@ public class Counter {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Counter first = new Counter();
@@ -532,26 +532,26 @@ System.out.println(first.getValue());
 System.out.println(Counter.getCreatedCount());
 ```
 
-Một static method không thể truy cập trực tiếp field hoặc method instance khi không có đối tượng. Nếu cần dùng trạng thái instance, hãy nhận đối tượng qua tham số hoặc gọi phương thức instance trên một đối tượng cụ thể.
+A static method cannot directly access instance fields or instance methods without an object. If it needs to use instance state, accept an object via a parameter or call the instance method on a specific object.
 
-## 6. Modifier khác của phương thức
+## 6. Other Method Modifiers
 
-Ngoài access modifier, method declaration có thể có modifier khác để xác định cách sử dụng.
+In addition to access modifiers, a method declaration can have other modifiers to specify how it is used.
 
-| Modifier | Ý nghĩa |
+| Modifier | Meaning |
 |---|---|
-| `static` | Phương thức thuộc class, không có `this` |
-| `final` | Subclass không thể override phương thức đó |
-| `abstract` | Khai báo phương thức chưa có phần thân; kiểu chứa phải cho phép phương thức abstract |
-| `synchronized` | Thực thi phương thức theo cơ chế khóa monitor của đối tượng hoặc class |
-| `default` | Khai báo phương thức có phần thân trong interface |
-| `private` trong interface | Phương thức hỗ trợ nội bộ cho các method khác trong interface |
+| `static` | The method belongs to the class, with no `this` |
+| `final` | Subclasses cannot override the method |
+| `abstract` | Declares a method without a body; the enclosing type must allow abstract methods |
+| `synchronized` | Executes the method under the monitor lock of the object or class |
+| `default` | Declares a method with a body inside an interface |
+| `private` in an interface | Internal helper method for other methods in the interface |
 
-Không phải mọi modifier đều có thể kết hợp tùy ý. Ví dụ, phương thức không thể vừa `abstract` vừa `final`, vì một bên yêu cầu subclass cung cấp phần triển khai còn bên kia cấm override. Phương thức `abstract` cũng không có phần thân thực thi.
+Not all modifiers can be combined arbitrarily. For example, a method cannot be both `abstract` and `final`, because one requires subclasses to provide an implementation while the other forbids overriding. An `abstract` method also has no execution body.
 
-### 6.1. Abstract method
+### 6.1. Abstract Methods
 
-Abstract method chỉ khai báo chữ ký, kết thúc bằng dấu chấm phẩy. Class thông thường chứa abstract method phải được khai báo là abstract; interface cũng có thể khai báo abstract method. Enum có quy tắc riêng: nếu enum khai báo abstract method, mỗi enum constant phải cung cấp phần triển khai trong constant-specific class body.
+An abstract method declares only the signature, ending with a semicolon. A normal class containing an abstract method must be declared abstract; interfaces can also declare abstract methods. Enums have their own rule: if an enum declares an abstract method, each enum constant must provide an implementation in a constant-specific class body.
 
 ```java
 abstract class Shape {
@@ -563,7 +563,7 @@ abstract class Shape {
 }
 ```
 
-Class cụ thể kế thừa `Shape` phải triển khai các abstract method còn thiếu:
+A concrete class extending `Shape` must implement the missing abstract methods:
 
 ```java
 class Circle extends Shape {
@@ -580,13 +580,13 @@ class Circle extends Shape {
 }
 ```
 
-### 6.2. Method trong interface
+### 6.2. Methods in Interfaces
 
-Interface có thể khai báo abstract method, default method, static method và private method:
+An interface can declare abstract methods, default methods, static methods, and private methods:
 
 ```java
 interface Auditable {
-    void audit(); // public abstract ngầm định
+    void audit(); // implicitly public abstract
 
     default void auditWithMessage(String message) {
         System.out.println(message);
@@ -604,11 +604,11 @@ interface Auditable {
 }
 ```
 
-Các method không có body trong interface mặc định là `public abstract`. Default method có body và được instance của class triển khai kế thừa. Static method được gọi qua tên interface; private method chỉ phục vụ logic bên trong interface.
+Methods without a body in an interface are `public abstract` by default. Default methods have a body and are inherited by instances of implementing classes. Static methods are called via the interface name; private methods serve only internal logic within the interface.
 
-### 6.3. Final method và override
+### 6.3. Final Methods and Overriding
 
-Một final method không thể bị override trong subclass:
+A final method cannot be overridden in a subclass:
 
 ```java
 class BaseService {
@@ -618,7 +618,7 @@ class BaseService {
 }
 ```
 
-Khi override một method kế thừa, phương thức mới không được giảm mức truy cập của phương thức gốc. Annotation `@Override` giúp compiler kiểm tra rằng method thực sự override một method có thể override:
+When overriding an inherited method, the new method must not reduce the access level of the original method. The `@Override` annotation helps the compiler verify that the method actually overrides an overridable method:
 
 ```java
 class Parent {
@@ -635,11 +635,11 @@ class Child extends Parent {
 }
 ```
 
-Ví dụ này dùng kiểu trả về hiệp biến (covariant return type): phương thức override có thể trả về một kiểu tham chiếu con của kiểu trả về được khai báo ở phương thức gốc.
+This example uses a covariant return type: the overriding method can return a subtype reference of the return type declared by the original method.
 
-## 7. Nạp chồng phương thức (method overloading)
+## 7. Method Overloading
 
-Overloading cho phép khai báo nhiều phương thức cùng tên trong cùng kiểu, miễn là danh sách tham số khác nhau về số lượng, kiểu hoặc thứ tự kiểu tham số:
+Overloading allows declaring multiple methods with the same name in the same type, provided their parameter lists differ in number, types, or order of parameter types:
 
 ```java
 public class Converter {
@@ -661,18 +661,18 @@ public class Converter {
 }
 ```
 
-Lời gọi được compiler chọn dựa trên tên phương thức và các kiểu đối số tại thời điểm biên dịch. Đây là overload resolution.
+The call is chosen by the compiler based on the method name and argument types at compile time. This is overload resolution.
 
-Các quy tắc quan trọng:
+Important rules:
 
-- Có thể khác nhau về số lượng tham số.
-- Có thể khác nhau về kiểu tham số.
-- Có thể khác nhau về thứ tự kiểu tham số.
-- Chỉ đổi tên biến tham số không tạo overload mới.
-- Chỉ đổi kiểu trả về không tạo overload mới.
-- Thêm hoặc bỏ modifier truy cập/static cũng không tạo overload mới.
+- They can differ in the number of parameters.
+- They can differ in the types of parameters.
+- They can differ in the order of parameter types.
+- Changing only parameter variable names does not create a new overload.
+- Changing only the return type does not create a new overload.
+- Adding or removing access/`static` modifiers also does not create a new overload.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```java
 class InvalidOverload {
@@ -680,27 +680,27 @@ class InvalidOverload {
         return id;
     }
 
-    // Không hợp lệ: chỉ khác kiểu trả về.
+    // Invalid: differs only in return type.
     // long find(int id) {
     //     return id;
     // }
 }
 ```
 
-Tránh thiết kế các overload khiến một lời gọi có thể phù hợp với nhiều phương thức ngang nhau. Ví dụ, lời gọi truyền `null` có thể mơ hồ nếu có overload nhận hai kiểu tham chiếu không liên quan:
+Avoid designing overloads where a single call can match multiple methods equally well. For example, a call passing `null` can be ambiguous if there are overloads accepting two unrelated reference types:
 
 ```java
 void print(String value) { }
 void print(Integer value) { }
 
-// print(null); // lỗi: lời gọi mơ hồ
+// print(null); // error: reference to print is ambiguous
 ```
 
-Có thể giải quyết bằng cách ép kiểu rõ ràng hoặc thiết kế API với tên/phân nhóm tham số khác.
+This can be resolved by explicit casting or by designing the API with different method names or parameter groupings.
 
-## 8. Mệnh đề throws và exception
+## 8. The `throws` Clause and Exceptions
 
-Phương thức có thể khai báo các checked exception mà nó có thể ném ra bằng mệnh đề `throws`. Điều này thông báo cho nơi gọi rằng cần xử lý hoặc tiếp tục khai báo exception đó:
+A method can declare the checked exceptions it may throw using a `throws` clause. This informs callers that they need to handle or further declare those exceptions:
 
 ```java
 import java.io.IOException;
@@ -714,7 +714,7 @@ public class FileReaderService {
 }
 ```
 
-Nơi gọi có thể dùng `try-catch`:
+Callers can use `try-catch`:
 
 ```java
 try {
@@ -725,21 +725,21 @@ try {
 }
 ```
 
-Mệnh đề `throws` không phải kiểu trả về và không thuộc chữ ký dùng để phân biệt overload. Các unchecked exception như `RuntimeException` không bắt buộc phải khai báo trong `throws`.
+The `throws` clause is not a return type and is not part of the signature used to distinguish overloads. Unchecked exceptions such as `RuntimeException` are not required to be declared in `throws`.
 
-## 9. Chữ ký phương thức và phân biệt với constructor
+## 9. Method Signatures and Distinguishing Them from Constructors
 
-Chữ ký (method signature) được dùng trong các quy tắc overload và override. Về cơ bản, chữ ký gồm tên phương thức và các kiểu tham số hình thức, có xét đến các quy tắc kiểu tổng quát của Java.
+The method signature is used in overloading and overriding rules. Essentially, a signature consists of the method name and the formal parameter types, taking into account Java's generic type rules.
 
-Chữ ký không bao gồm:
+A signature does not include:
 
-- Kiểu trả về.
-- Tên biến tham số.
-- Modifier truy cập.
-- Modifier `static`, `final` hoặc `synchronized`.
-- Mệnh đề `throws`.
+- The return type.
+- Parameter variable names.
+- Access modifiers.
+- `static`, `final`, or `synchronized` modifiers.
+- The `throws` clause.
 
-Constructor không phải method. Constructor có tên gắn với class, không khai báo kiểu trả về và được gọi khi tạo đối tượng bằng `new`. Ví dụ:
+A constructor is not a method. A constructor has a name tied to the class, declares no return type, and is invoked when creating an object with `new`. Example:
 
 ```java
 class Product {
@@ -755,22 +755,22 @@ class Product {
 }
 ```
 
-Không viết `void Product(...)` nếu muốn khai báo constructor; cú pháp đó sẽ khai báo một method có tên `Product` và kiểu trả về `void`.
+Do not write `void Product(...)` if you intend to declare a constructor; that syntax declares a method named `Product` with return type `void`.
 
-## 10. Thiết kế phương thức dễ sử dụng và bảo trì
+## 10. Designing Usable and Maintainable Methods
 
-Một phương thức tốt nên có trách nhiệm rõ ràng, tên dễ hiểu và danh sách tham số vừa đủ. Một số nguyên tắc thực tế:
+A good method should have a clear responsibility, an understandable name, and a reasonable parameter list. Some practical guidelines:
 
-- Dùng động từ mô tả hành động: `calculatePrice`, `sendNotification`, `findById`.
-- Chọn kiểu trả về thể hiện đúng kết quả; dùng `void` khi chỉ cần thực hiện hành động.
-- Giữ mức truy cập hẹp nhất đáp ứng nhu cầu sử dụng. Chỉ công khai method khi nó thực sự thuộc API cần cung cấp.
-- Tách xử lý phức tạp thành các method nhỏ có tên rõ nghĩa.
-- Tránh method có quá nhiều tham số; cân nhắc gom các dữ liệu liên quan vào một kiểu phù hợp.
-- Tránh thay đổi trạng thái ngoài ý muốn; mô tả rõ tác dụng phụ nếu phương thức cập nhật dữ liệu.
-- Dùng `@Override` khi override method để compiler hỗ trợ phát hiện lỗi.
-- Tránh overload mơ hồ hoặc các method có ý nghĩa gần giống nhưng quy tắc tham số khó đoán.
+- Use verbs that describe actions: `calculatePrice`, `sendNotification`, `findById`.
+- Choose a return type that accurately represents the result; use `void` when only performing an action.
+- Keep the access level as narrow as possible to satisfy usage needs. Only expose a method publicly when it truly belongs to the API to be provided.
+- Break complex processing into small methods with clear names.
+- Avoid methods with too many parameters; consider grouping related data into an appropriate type.
+- Avoid unintended state mutations; clearly document side effects if the method updates data.
+- Use `@Override` when overriding methods so the compiler can help detect errors.
+- Avoid ambiguous overloads or methods with similar meanings but hard-to-predict parameter rules.
 
-Ví dụ một class có API công khai nhỏ và các bước xử lý nội bộ:
+Example of a class with a small public API and internal processing steps:
 
 ```java
 public class OrderService {
@@ -793,57 +793,57 @@ public class OrderService {
 }
 ```
 
-Nơi sử dụng chỉ cần biết cách gọi `calculateFinalPrice`. Các bước kiểm tra và tính chiết khấu được đóng gói trong các method private.
+Callers only need to know how to invoke `calculateFinalPrice`. The validation and discount calculation steps are encapsulated in private methods.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | How to Fix |
 |---|---|---|
-| Thiếu `return` | Method có kiểu trả về nhưng một đường thực thi kết thúc bình thường mà không trả kết quả | Bổ sung return tương thích cho mọi nhánh |
-| Trả về sai kiểu | Biểu thức sau return không chuyển được sang kiểu trả về | Chọn kiểu phù hợp hoặc chuyển đổi rõ ràng |
-| Dùng `return value;` trong method `void` | `void` không có giá trị kết quả | Dùng `return;` hoặc bỏ return nếu chạy đến cuối |
-| Gọi private method từ class khác | Phạm vi truy cập bị giới hạn trong kiểu khai báo | Cung cấp method public/protected phù hợp nếu đó là API cần thiết |
-| Gọi instance method từ static context mà không có đối tượng | Static method không có `this` | Tạo/nhận đối tượng rồi gọi method trên đối tượng |
-| Nghĩ Java truyền object theo tham chiếu | Tham số nhận bản sao của giá trị tham chiếu | Hiểu rằng Java luôn pass-by-value |
-| Tạo overload chỉ khác kiểu trả về | Kiểu trả về không phân biệt chữ ký overload | Thay đổi danh sách tham số hoặc tên method |
-| Dùng varargs ở giữa danh sách | Varargs phải là tham số cuối cùng | Chuyển varargs về cuối danh sách |
-| Override làm giảm quyền truy cập | Quy tắc override không cho thu hẹp mức truy cập | Giữ mức truy cập bằng hoặc rộng hơn |
-| Nhầm constructor là method | Constructor không có kiểu trả về | Phân biệt cú pháp constructor và method |
+| Missing `return` | A method has a return type, but an execution path completes normally without returning a result | Add a compatible return statement for all branches |
+| Returning the wrong type | The expression after return cannot be converted to the return type | Choose the appropriate type or convert explicitly |
+| Using `return value;` in a `void` method | `void` has no result value | Use `return;` or omit return if execution reaches the end |
+| Calling a private method from another class | Access scope is restricted to the declaring type | Provide an appropriate public/protected method if it is needed as API |
+| Calling an instance method from a static context without an object | Static methods have no `this` | Create/receive an object and call the method on that object |
+| Thinking Java passes objects by reference | The parameter receives a copy of the reference value | Understand that Java is always pass-by-value |
+| Creating overloads that differ only by return type | The return type does not distinguish overload signatures | Change the parameter list or method name |
+| Putting varargs in the middle of the parameter list | Varargs must be the last parameter | Move the varargs parameter to the end of the list |
+| Overriding with a narrower access level | Overriding rules disallow reducing access | Keep the access level equal or broader |
+| Confusing a constructor with a method | Constructors have no return type | Distinguish constructor and method syntax |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1: Khai báo phương thức tính diện tích
+### Exercise 1: Declaring a Method to Calculate Area
 
-Tạo class `Rectangle` với method `calculateArea` nhận chiều rộng và chiều cao kiểu `double`, trả về diện tích. Nếu một trong hai kích thước âm, hãy xử lý bằng cách ném `IllegalArgumentException`.
+Create a `Rectangle` class with a `calculateArea` method that accepts width and height of type `double` and returns the area. If either dimension is negative, handle it by throwing `IllegalArgumentException`.
 
-### Bài 2: Phân biệt void và kiểu trả về
+### Exercise 2: Distinguishing `void` and Return Types
 
-Viết hai method:
+Write two methods:
 
-- `printSummary(String name, int score)` in thông tin ra màn hình và có kiểu trả về `void`.
-- `isPassed(int score)` trả về `boolean` dựa trên ngưỡng điểm do bạn chọn.
+- `printSummary(String name, int score)` that prints information to the screen and has return type `void`.
+- `isPassed(int score)` that returns a `boolean` based on a score threshold of your choice.
 
-### Bài 3: Kiểm soát truy cập
+### Exercise 3: Access Control
 
-Tạo class `Account` có field `balance` là private, method `deposit` là public và method `validateAmount` là private. Giải thích vì sao mã bên ngoài không thể gọi trực tiếp `validateAmount`.
+Create an `Account` class with a private `balance` field, a public `deposit` method, and a private `validateAmount` method. Explain why external code cannot call `validateAmount` directly.
 
-### Bài 4: Overloading
+### Exercise 4: Overloading
 
-Tạo class `MessageFormatter` có ba overload tên `format`: nhận một `String`, nhận một `String` và một `int`, nhận một tham số varargs `String...`. Thử các lời gọi khác nhau và giải thích overload nào được chọn.
+Create a `MessageFormatter` class with three overloads named `format`: one taking a `String`, one taking a `String` and an `int`, and one taking a varargs `String...` parameter. Try different calls and explain which overload is selected.
 
-### Bài 5: Pass-by-value
+### Exercise 5: Pass-by-Value
 
-Viết method nhận một biến `int` và một `List<String>`. Thử thay đổi giá trị tham số nguyên, thêm phần tử vào danh sách và gán lại tham số danh sách. Quan sát sự khác nhau ở nơi gọi.
+Write a method that takes an `int` variable and a `List<String>`. Try changing the integer parameter's value, adding an element to the list, and reassigning the list parameter. Observe the differences at the call site.
 
-## 13. Tóm tắt
+## 13. Summary
 
-Khai báo phương thức xác định tên, kiểu trả về, tham số, phần thân và các modifier. Kiểu trả về có thể là kiểu nguyên thủy, kiểu tham chiếu hoặc `void`; method có kiểu trả về phải cung cấp giá trị tương thích trên mọi đường thực thi bình thường. Tham số nhận đối số theo cơ chế pass-by-value; varargs cho phép nhận số lượng đối số thay đổi và phải nằm cuối danh sách tham số.
+A method declaration specifies the name, return type, parameters, body, and modifiers. The return type can be a primitive type, a reference type, or `void`; a method with a return type must provide a compatible value on every normal execution path. Parameters receive arguments via pass-by-value; varargs allow receiving a variable number of arguments and must be placed at the end of the parameter list.
 
-Bốn mức truy cập của Java là `public`, `protected`, package-private và `private`. Scope xác định vùng mã nguồn mà tên được khai báo có thể được dùng, còn accessibility xác định mã ở vị trí đó có được phép truy cập thành viên hay không. Modifier `static`, `final`, `abstract` và các modifier liên quan điều chỉnh cách method hoạt động.
+Java's four access levels are `public`, `protected`, package-private, and `private`. Scope determines the region of source code where a declared name can be used, whereas accessibility determines whether code at that location is permitted to access the member. Modifiers such as `static`, `final`, `abstract`, and related modifiers control how a method behaves.
 
-Overloading phân biệt phương thức bằng danh sách tham số, không phải kiểu trả về. Constructor là thành phần riêng để khởi tạo đối tượng, không phải method. Khi thiết kế API, hãy chọn tên rõ nghĩa, kiểu trả về chính xác và phạm vi truy cập hẹp nhất đáp ứng nhu cầu.
+Overloading distinguishes methods by their parameter lists, not their return types. Constructors are separate constructs for initializing objects, not methods. When designing an API, choose descriptive names, accurate return types, and the narrowest access scope that meets your requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — §8.4 Method Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4)
 - [Java Language Specification, Java SE 27 — §8.4.2 Method Signature](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.2)

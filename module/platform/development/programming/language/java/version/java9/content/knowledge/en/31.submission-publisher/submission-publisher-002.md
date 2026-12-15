@@ -1,14 +1,14 @@
-# Chọn Executor và dung lượng bộ đệm cho `SubmissionPublisher`
+# Choosing an Executor and Buffer Capacity for `SubmissionPublisher`
 
-`SubmissionPublisher<T>` là một implementation của `Flow.Publisher<T>` được bổ sung trong Java 9. Publisher gửi phần tử bất đồng bộ đến các `Flow.Subscriber` theo cơ chế demand của Flow API. Khi cấu hình publisher, hai quyết định quan trọng là executor thực thi các callback của subscriber và dung lượng buffer dành cho từng subscriber.
+`SubmissionPublisher<T>` is an implementation of `Flow.Publisher<T>` introduced in Java 9. The publisher delivers items asynchronously to `Flow.Subscriber` instances according to the Flow API demand mechanism. When configuring the publisher, two critical decisions are the executor that runs subscriber callbacks and the buffer capacity allocated per subscriber.
 
-Executor quyết định callback được chạy trên những thread nào và mức độ cô lập giữa các subscriber. Buffer quyết định publisher có thể giữ bao nhiêu phần tử đang chờ một subscriber tiêu thụ. Hai cấu hình này có liên quan nhưng là hai nguồn giới hạn khác nhau: tăng buffer không làm executor xử lý nhanh hơn, còn tăng số worker không giải quyết được subscriber liên tục yêu cầu dữ liệu chậm hơn tốc độ phát.
+The executor determines which threads run callbacks and the level of isolation between subscribers. The buffer determines how many items the publisher can hold while waiting for a subscriber to consume them. These two configurations are related, but they represent different limits: increasing the buffer does not make the executor process faster, and adding more workers does not fix a subscriber that consistently requests data slower than the publishing rate.
 
-## 1. `SubmissionPublisher` tổ chức việc phân phối như thế nào?
+## 1. How Does `SubmissionPublisher` Organize Delivery?
 
-Publisher nhận phần tử qua `submit()` hoặc `offer()` rồi phân phối bất đồng bộ đến các subscriber hiện tại. Mỗi subscriber có buffer riêng. Subscriber chỉ nhận dữ liệu khi đã yêu cầu demand thông qua `Flow.Subscription.request(n)`.
+The publisher accepts items via `submit()` or `offer()` and distributes them asynchronously to current subscribers. Each subscriber has its own buffer. A subscriber only receives items once it has requested demand through `Flow.Subscription.request(n)`.
 
-Luồng dữ liệu có thể hình dung như sau:
+The data flow can be visualized as follows:
 
 ```text
 Producer
@@ -17,57 +17,57 @@ Producer
 SubmissionPublisher
    |                         |
    v                         v
-Buffer của subscriber A     Buffer của subscriber B
+Subscriber A's buffer     Subscriber B's buffer
    |                         |
    v                         v
-Executor chạy callback      Executor chạy callback
+Executor runs callbacks   Executor runs callbacks
    |                         |
    v                         v
-onNext(item)                 onNext(item)
+onNext(item)              onNext(item)
 ```
 
-Buffer là vùng đệm cho các phần tử đã được publisher nhận nhưng subscriber chưa tiêu thụ. Demand không phải dung lượng buffer: demand cho biết subscriber sẵn sàng nhận bao nhiêu phần tử; buffer giới hạn số phần tử có thể chờ được giao cho subscriber đó.
+The buffer is a staging area for items accepted by the publisher that the subscriber has not yet consumed. Demand is not buffer capacity: demand indicates how many items the subscriber is ready to receive; the buffer limits how many items can wait to be delivered to that subscriber.
 
-Subscriber có thể yêu cầu từng phần tử, một số lượng hữu hạn hoặc gần như không giới hạn bằng `request(Long.MAX_VALUE)`. Nếu subscriber không yêu cầu thêm dữ liệu, phần tử mới sẽ tiếp tục nằm trong buffer cho đến khi buffer đầy.
+A subscriber can request one item at a time, a finite batch, or virtually unlimited items using `request(Long.MAX_VALUE)`. If the subscriber does not request more items, newly submitted items remain in the buffer until the buffer fills up.
 
-## 2. Chọn Executor
+## 2. Choosing an Executor
 
-Constructor cho phép chỉ định executor:
+The constructor lets you specify an executor:
 
 ```java
 SubmissionPublisher<T> publisher =
         new SubmissionPublisher<>(executor, maxBufferCapacity);
 ```
 
-Executor được dùng để thực thi các tác vụ phân phối tín hiệu đến subscriber, chẳng hạn `onNext`, `onError` và `onComplete`. Vì callback có thể chạy bất đồng bộ, producer không nên giả định rằng `submit()` sẽ gọi `onNext()` ngay trên thread đang submit.
+The executor runs tasks that deliver signals to subscribers, such as `onNext`, `onError`, and `onComplete`. Because callbacks can run asynchronously, the producer should not assume `submit()` will invoke `onNext()` immediately on the submitting thread.
 
-Constructor mặc định dùng `ForkJoinPool.commonPool()` và dung lượng buffer mặc định lấy từ `Flow.defaultBufferSize()`. Đây là lựa chọn thuận tiện cho callback ngắn, không block và tải vừa phải. Khi callback thực hiện I/O blocking, xử lý lâu hoặc cần cách ly với công việc khác trong JVM, hãy cân nhắc truyền executor riêng.
+The default constructor uses `ForkJoinPool.commonPool()` and the default buffer capacity from `Flow.defaultBufferSize()`. This is a convenient choice for short, non-blocking callbacks under moderate load. When callbacks perform blocking I/O, long-running work, or require isolation from other JVM work, consider passing a dedicated executor.
 
-### Executor cho callback ngắn và thiên về CPU
+### Executor for Short, CPU-Bound Callbacks
 
-Với callback thực hiện phép biến đổi nhỏ, tính toán nhanh hoặc cập nhật trạng thái trong bộ nhớ, một pool có số worker hữu hạn thường dễ kiểm soát. Có thể bắt đầu bằng số worker gần số CPU khả dụng rồi đo throughput và độ trễ dưới tải thực tế.
+For callbacks that perform small transformations, fast computations, or in-memory state updates, a pool with a bounded number of workers is usually easy to control. You can start with a worker count close to the number of available CPUs and then measure throughput and latency under realistic load.
 
-Không tăng số thread chỉ vì thấy buffer tăng. Nếu công việc chủ yếu dùng CPU, quá nhiều worker có thể làm tăng context switching và tranh chấp tài nguyên.
+Do not increase thread counts simply because you see buffers growing. If the work is primarily CPU-bound, too many workers can increase context switching and resource contention.
 
-### Executor cho callback có blocking I/O
+### Executor for Callbacks with Blocking I/O
 
-Nếu `onNext()` đọc file, gọi dịch vụ mạng hoặc chờ database, thread xử lý có thể bị giữ trong lúc chờ I/O. Dùng executor riêng giúp cô lập các callback đó khỏi common pool hoặc pool dành cho tính toán.
+If `onNext()` reads files, calls network services, or waits on a database, the processing thread can be held while waiting on I/O. Using a dedicated executor isolates those callbacks from the common pool or compute pools.
 
-Không nên để callback block chờ một tác vụ khác cần chính executor đó. Ví dụ, nếu tất cả worker đều đang chạy `onNext()` và gọi `Future.get()` để chờ tác vụ được submit vào cùng pool, các tác vụ được chờ có thể không còn worker để chạy. Đây là một dạng thread starvation.
+Never let a callback block waiting on another task that requires the same executor. For example, if all workers are running `onNext()` and call `Future.get()` to wait for tasks submitted to that same pool, the awaited tasks may have no workers left to run. This is a form of thread starvation.
 
-Giữ callback ngắn khi có thể. Nếu cần xử lý tiếp ở một executor khác, hãy thiết kế việc chuyển giao có giới hạn và vẫn kiểm soát demand; đừng yêu cầu thêm dữ liệu ngay sau khi chỉ mới đưa công việc vào một queue khác nếu mục tiêu là backpressure phải phản ánh thời gian xử lý thực tế.
+Keep callbacks short whenever possible. If further processing is needed on another executor, design a bounded handoff and still control demand; do not request more items right after merely placing work onto another queue if the goal is for backpressure to reflect actual processing time.
 
-### Executor phải có năng lực tiếp nhận tác vụ
+### The Executor Must Be Able to Accept Tasks
 
-Executor riêng nên có chính sách rõ ràng về số worker, queue và rejection. Queue không giới hạn có thể tăng mãi khi tốc độ submit vượt khả năng phân phối. Queue quá nhỏ có thể từ chối tác vụ khi hệ thống có burst.
+A dedicated executor should have explicit policies for worker count, queue, and rejection. An unbounded queue can grow forever when the submission rate exceeds delivery capacity. A queue that is too small can reject tasks during bursts.
 
-`SubmissionPublisher` có buffer riêng cho từng subscriber, còn queue của `ThreadPoolExecutor` là hàng đợi tác vụ của executor. Không được cộng hai con số này thành một dung lượng chung hoặc coi chúng thay thế nhau. Nếu executor bị bão hòa và từ chối tác vụ phân phối, việc giao tín hiệu đến subscriber có thể không hoàn tất như mong đợi; cần kiểm thử rejection behavior của cấu hình thực tế.
+`SubmissionPublisher` maintains its own per-subscriber buffers, whereas a `ThreadPoolExecutor`'s queue is the executor's task queue. Do not add these two numbers together into a combined capacity or treat them as interchangeable. If the executor becomes saturated and rejects delivery tasks, signal delivery to subscribers may fail to complete as expected; test the rejection behavior of your actual configuration.
 
-Tránh chọn `CallerRunsPolicy` một cách máy móc. Chính sách này có thể làm thread gọi `submit()` chạy tác vụ bị từ chối, khiến producer bất ngờ thực hiện callback và bị chặn bởi công việc của subscriber. Chọn rejection policy dựa trên latency, luồng gọi và cách ứng dụng xử lý quá tải.
+Avoid blindly picking `CallerRunsPolicy`. That policy can cause the thread calling `submit()` to execute the rejected task, unexpectedly forcing the producer to run subscriber callbacks and block on subscriber work. Choose a rejection policy based on latency requirements, calling threads, and how the application handles overload.
 
-## 3. Chọn dung lượng buffer
+## 3. Choosing Buffer Capacity
 
-Tham số `maxBufferCapacity` trong constructor là dung lượng tối đa của buffer cho **mỗi subscriber**. Nó không phải tổng dung lượng dùng chung cho toàn publisher.
+The `maxBufferCapacity` constructor parameter is the maximum buffer capacity **per subscriber**. It is not a shared total capacity for the entire publisher.
 
 ```java
 SubmissionPublisher<Integer> publisher =
@@ -76,69 +76,69 @@ SubmissionPublisher<Integer> publisher =
 System.out.println(publisher.getMaxBufferCapacity());
 ```
 
-Dung lượng yêu cầu được làm tròn lên lũy thừa của hai gần nhất. Vì vậy, yêu cầu `3` có dung lượng thực tế là `4`; dùng `getMaxBufferCapacity()` để kiểm tra giá trị publisher đang sử dụng. Dung lượng phải là số dương.
+The requested capacity is rounded up to the nearest power of two. Therefore, requesting `3` results in an actual capacity of `4`; use `getMaxBufferCapacity()` to inspect the value the publisher uses. Capacity must be positive.
 
-Buffer lớn có thể hấp thụ burst tốt hơn và giảm số lần producer phải chờ hoặc phải bỏ phần tử. Đổi lại, mỗi subscriber có thể giữ nhiều tham chiếu đến phần tử chưa được tiêu thụ hơn, làm tăng bộ nhớ và có thể giữ object sống lâu hơn. Buffer lớn cũng có thể che giấu subscriber chậm trong một khoảng thời gian, khiến độ trễ tích lũy trước khi vấn đề lộ rõ.
+A larger buffer absorbs bursts better and reduces how often the producer must wait or drop items. In return, each subscriber may retain references to more unconsumed items, increasing memory usage and potentially keeping objects alive longer. A large buffer can also mask a slow subscriber for a while, allowing latency to accumulate before the issue becomes visible.
 
-Buffer nhỏ giới hạn bộ nhớ và làm áp lực từ subscriber chậm xuất hiện sớm hơn. Producer có thể phải chờ thường xuyên hơn khi dùng `submit()`, hoặc phải xử lý việc drop khi dùng `offer()`.
+A smaller buffer limits memory usage and surfaces pressure from slow subscribers earlier. The producer may have to wait more frequently when using `submit()`, or handle drops when using `offer()`.
 
-### Ước lượng bộ nhớ
+### Estimating Memory
 
-Với `S` subscriber, capacity thực tế `C` và kích thước tham chiếu/phần tử trung bình `M`, lượng dữ liệu được giữ trong các buffer có thể ước lượng sơ bộ theo `S × C × M`, cộng thêm overhead của buffer, subscriber và executor. Đây chỉ là ước lượng: publisher giữ tham chiếu đến object, không nhất thiết tạo bản sao độc lập của từng phần tử cho từng subscriber.
+With `S` subscribers, actual capacity `C`, and average reference/item size `M`, the amount of data held across buffers can be roughly estimated as `S × C × M`, plus overhead for the buffers, subscribers, and executor. This is only an estimate: the publisher holds references to objects and does not necessarily create independent copies of each item per subscriber.
 
-Ví dụ, capacity 256 với 100 subscriber có thể giữ đến khoảng 25.600 vị trí phần tử đang chờ trên toàn bộ các buffer, chưa tính overhead và queue của executor. Nếu phần tử chứa object lớn hoặc giữ theo một đồ thị object lớn, tác động bộ nhớ có thể cao hơn nhiều so với kích thước tham chiếu.
+For example, a capacity of 256 with 100 subscribers can hold up to roughly 25,600 queued item slots across all buffers, excluding overhead and the executor's queue. If items contain large objects or retain large object graphs, the memory impact can be much higher than just the reference size.
 
-## 4. Demand, subscriber chậm và backpressure
+## 4. Demand, Slow Subscribers, and Backpressure
 
-Subscriber điều khiển tốc độ nhận dữ liệu bằng subscription:
+A subscriber controls its receive rate through its subscription:
 
 ```java
 subscription.request(1);
 ```
 
-Trong ví dụ trên, subscriber chỉ yêu cầu thêm một phần tử sau khi xử lý phần tử hiện tại. Cách này giúp demand phản ánh sát hơn khả năng xử lý thực tế. Nếu gọi `request(Long.MAX_VALUE)`, subscriber báo rằng nó sẵn sàng nhận mọi phần tử publisher có thể giao; điều đó không có nghĩa callback thực sự xử lý vô hạn nhanh hoặc buffer không còn cần thiết.
+In this example, the subscriber requests only one more item after processing the current one. This keeps demand closely aligned with actual processing capacity. Calling `request(Long.MAX_VALUE)` signals that the subscriber is ready to receive every item the publisher can deliver; that does not mean callbacks actually run infinitely fast or that buffering is unnecessary.
 
-Mỗi subscriber có buffer riêng nên tốc độ tiêu thụ của từng subscriber có thể khác nhau. Một subscriber chậm sẽ làm buffer của chính nó đầy trước. Với nhiều subscriber, cần quyết định publisher phải chờ subscriber chậm hay chấp nhận bỏ dữ liệu cho subscriber đó.
+Because each subscriber has its own buffer, consumption rates can vary across subscribers. A slow subscriber will fill its own buffer first. With multiple subscribers, you must decide whether the publisher should wait for the slow subscriber or accept dropping items for that subscriber.
 
-Backpressure chỉ có tác dụng nếu producer tôn trọng tín hiệu quá tải. Nếu producer tiếp tục tạo và giữ dữ liệu ở một queue khác không giới hạn, buffer của `SubmissionPublisher` không thể bảo vệ toàn bộ ứng dụng khỏi tăng bộ nhớ.
+Backpressure is only effective if the producer respects overload signals. If the producer keeps generating and buffering data in another unbounded queue, `SubmissionPublisher`'s buffers cannot protect the rest of the application from memory growth.
 
-## 5. `submit()` hay `offer()`?
+## 5. `submit()` or `offer()`?
 
-`submit(item)` gửi phần tử đến các subscriber hiện tại. Khi buffer của subscriber không còn chỗ, lời gọi có thể block cho đến khi có chỗ trống. Việc chờ này là uninterruptible trong lúc tài nguyên chưa sẵn sàng; nếu thread bị interrupt trong khi chờ, trạng thái interrupt được khôi phục trước khi phương thức trả về. Vì vậy, không nên gọi `submit()` trên event loop hoặc thread nhạy cảm với latency nếu subscriber có thể chậm.
+`submit(item)` sends the item to current subscribers. When a subscriber's buffer has no room left, the call can block until space becomes available. This wait is uninterruptible while resources are unavailable; if the thread is interrupted while waiting, the interrupt status is restored before the method returns. Therefore, do not call `submit()` on an event loop or latency-sensitive thread if a subscriber might be slow.
 
-Phương thức trả về một ước lượng về độ trễ lớn nhất (số phần tử đã gửi nhưng subscriber chưa tiêu thụ) trong các subscriber hiện tại. Đây là số liệu ước lượng để quan sát, không phải cam kết đồng bộ về trạng thái của tất cả subscriber.
+The method returns an estimate of the maximum lag (number of items submitted but not yet consumed) among current subscribers. This is an observational metric, not a synchronous guarantee about the state of all subscribers.
 
-`offer(item, onDrop)` thử gửi mà không chờ vô hạn. Nếu buffer của một subscriber đầy, phần tử có thể bị bỏ cho subscriber đó và callback `onDrop` được gọi để ứng dụng xử lý. Có overload nhận timeout để chờ buffer trong một khoảng thời gian giới hạn trước khi quyết định bỏ phần tử.
+`offer(item, onDrop)` attempts to send without waiting indefinitely. If a subscriber's buffer is full, the item can be dropped for that subscriber and the `onDrop` callback is invoked for the application to handle. A timed overload is available to wait on the buffer for a bounded duration before deciding to drop the item.
 
-Giá trị trả về của `offer()` là ước lượng lag; giá trị âm cho biết phần tử đã bị bỏ đối với ít nhất một subscriber. Hãy đọc kết quả và thiết kế chính sách drop rõ ràng, ví dụ ghi metric, đếm số lần drop, bỏ dữ liệu cũ hoặc yêu cầu producer giảm tốc độ.
+The return value of `offer()` is a lag estimate; a negative value indicates the item was dropped for at least one subscriber. Read the result and design an explicit drop policy—such as recording metrics, counting drops, discarding stale data, or asking the producer to slow down.
 
-| API | Hành vi khi subscriber hết chỗ | Khi phù hợp |
+| API | Behavior When Subscriber Runs Out of Space | When Appropriate |
 | --- | --- | --- |
-| `submit(item)` | Có thể block đến khi có chỗ | Không được phép mất dữ liệu và producer có thể chờ |
-| `offer(item, onDrop)` | Thử gửi, xử lý drop qua callback | Cần tránh block vô hạn và có chính sách drop |
-| `offer(item, timeout, unit, onDrop)` | Chờ có giới hạn rồi xử lý drop | Chấp nhận một thời gian chờ tối đa rõ ràng |
+| `submit(item)` | May block until space is available | Zero data loss required and producer can wait |
+| `offer(item, onDrop)` | Attempts send, handles drops via callback | Must avoid unbounded blocking and have a drop policy |
+| `offer(item, timeout, unit, onDrop)` | Waits up to a bound, then handles drops | An explicit maximum wait time is acceptable |
 
-Không có lựa chọn nào đúng cho mọi ứng dụng. Dữ liệu tài chính hoặc sự kiện nghiệp vụ quan trọng có thể cần chờ hoặc lưu bền vững thay vì drop. Telemetry hoặc cập nhật trạng thái mới nhất có thể chấp nhận drop có kiểm soát nếu dữ liệu cũ không còn giá trị.
+No single choice fits every application. Financial data or critical business events may require waiting or durable persistence instead of dropping. Telemetry or latest-state updates can tolerate controlled drops when stale data no longer matters.
 
-## 6. Cấu hình capacity theo workload
+## 6. Configuring Capacity Based on Workload
 
-Không nên chọn capacity chỉ dựa trên một con số mặc định. Hãy xem xét:
+Do not pick capacity based solely on a default number. Consider:
 
-1. **Burst size:** producer có thể gửi dồn bao nhiêu phần tử trong khoảng thời gian subscriber chưa kịp xử lý?
-2. **Tốc độ tiêu thụ:** subscriber xử lý trung bình bao nhiêu phần tử mỗi giây?
-3. **Số subscriber:** mỗi subscriber có buffer riêng nên tổng bộ nhớ tăng theo số subscriber.
-4. **Kích thước phần tử:** phần tử lớn hoặc giữ nhiều object khác có thể chiếm bộ nhớ đáng kể.
-5. **Độ trễ cho phép:** buffer lớn có thể giữ sự kiện lâu hơn trước khi subscriber xử lý.
-6. **Chính sách quá tải:** producer được phép block, chờ có timeout hay phải bỏ phần tử?
-7. **Năng lực executor:** callback có đủ worker và thời gian CPU/I/O để tiêu thụ dữ liệu không?
+1. **Burst size:** how many items can the producer emit in a burst while the subscriber has not yet caught up?
+2. **Consumption rate:** how many items per second does the subscriber process on average?
+3. **Subscriber count:** each subscriber has its own buffer, so total memory scales with subscriber count.
+4. **Item size:** large items or items retaining many other objects can consume substantial memory.
+5. **Acceptable latency:** a large buffer can hold events longer before the subscriber processes them.
+6. **Overload policy:** may the producer block, wait with a timeout, or must it drop items?
+7. **Executor capacity:** do callbacks have enough workers and CPU/I/O time to consume the items?
 
-Nếu tốc độ producer lâu dài cao hơn tốc độ consumer, mọi buffer hữu hạn cuối cùng cũng đầy. Tăng capacity chỉ kéo dài thời gian trước khi áp lực xuất hiện; cần tăng năng lực xử lý, giảm tốc độ phát, phân phối tải hoặc thay đổi chính sách quá tải.
+If the long-term producer rate exceeds the consumer rate, any finite buffer will eventually fill up. Increasing capacity only extends the time before pressure appears; you must increase processing capacity, slow down emission, distribute load, or change the overload policy.
 
-## 7. Ví dụ hoàn chỉnh: cấu hình Executor và kiểm tra capacity thực tế
+## 7. Complete Example: Configuring the Executor and Checking Actual Capacity
 
-Ví dụ sau dùng `ThreadPoolExecutor` có hai worker và queue giới hạn. Publisher được yêu cầu capacity 3; chương trình đọc capacity thực tế qua `getMaxBufferCapacity()`. Subscriber yêu cầu từng phần tử, ghi nhận dữ liệu nhận được rồi yêu cầu phần tiếp theo.
+The following example uses a `ThreadPoolExecutor` with two workers and a bounded queue. The publisher is requested with capacity 3; the program reads the actual capacity via `getMaxBufferCapacity()`. The subscriber requests one item at a time, records received data, and then requests the next.
 
-Tạo tệp `SubmissionPublisherCapacityDemo.java`:
+Create file `SubmissionPublisherCapacityDemo.java`:
 
 ```java
 import java.util.List;
@@ -224,14 +224,14 @@ public class SubmissionPublisherCapacityDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run using JDK 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all SubmissionPublisherCapacityDemo.java
 java SubmissionPublisherCapacityDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Actual buffer capacity: 4
@@ -240,53 +240,53 @@ Received items: [10, 20, 30]
 Completed: true
 ```
 
-Constructor nhận capacity `3` nhưng publisher báo capacity thực tế `4` vì giá trị được làm tròn lên lũy thừa của hai. Subscriber yêu cầu từng phần tử và nhận đủ ba phần tử. Khi publisher được đóng, subscriber nhận `onComplete()` sau các phần tử đã được gửi. Executor chỉ được shutdown sau khi subscriber hoàn tất.
+The constructor receives capacity `3`, but the publisher reports an actual capacity of `4` because the value is rounded up to a power of two. The subscriber requests one item at a time and receives all three items. When the publisher is closed, the subscriber receives `onComplete()` after the submitted items. The executor is shut down only after the subscriber completes.
 
-Queue 32 trong `ThreadPoolExecutor` là queue của executor; capacity 4 là buffer riêng của subscriber. Chúng phục vụ hai mục đích khác nhau và cần được điều chỉnh độc lập.
+The queue of 32 in `ThreadPoolExecutor` is the executor's queue; the capacity of 4 is the subscriber's private buffer. They serve two different purposes and need to be tuned independently.
 
-## 8. Quan sát và điều chỉnh khi chạy thực tế
+## 8. Observing and Tuning in Production
 
-`SubmissionPublisher` cung cấp một số phương thức hỗ trợ quan sát:
+`SubmissionPublisher` provides several methods to support observation:
 
-- `getMaxBufferCapacity()` trả về capacity tối đa thực tế của mỗi subscriber.
-- `getNumberOfSubscribers()` trả về số subscriber hiện tại.
-- `hasSubscribers()` cho biết hiện có subscriber hay không.
-- `estimateMaximumLag()` ước lượng lag lớn nhất giữa các subscriber.
-- `estimateMinimumDemand()` ước lượng demand nhỏ nhất trong các subscriber.
+- `getMaxBufferCapacity()` returns the actual maximum capacity per subscriber.
+- `getNumberOfSubscribers()` returns the current subscriber count.
+- `hasSubscribers()` indicates whether there are currently any subscribers.
+- `estimateMaximumLag()` estimates the maximum lag across subscribers.
+- `estimateMinimumDemand()` estimates the minimum demand among subscribers.
 
-Các giá trị lag và demand là ước lượng tại thời điểm gọi; không dùng chúng như phép kiểm tra khóa hoặc điều kiện đảm bảo rằng trạng thái không đổi ngay sau đó. Chúng hữu ích cho metric, log và quyết định điều chỉnh tải.
+Lag and demand values are estimates at the time of the call; do not use them as locking checks or conditions guaranteeing that state will not change immediately afterward. They are useful for metrics, logs, and load-tuning decisions.
 
-Nên theo dõi thêm số lần `offer()` drop, thời gian `submit()` bị block, queue size của executor, active worker, rejection count, thời gian callback và độ trễ từ lúc phát đến lúc xử lý. Kết hợp các số liệu này để xác định bottleneck nằm ở subscriber, buffer hay executor.
+You should also monitor `offer()` drop counts, time spent blocked in `submit()`, executor queue size, active workers, rejection counts, callback duration, and end-to-end delay from submission to processing. Combine these metrics to identify whether the bottleneck lies in the subscriber, buffer, or executor.
 
-## 9. Đóng publisher và quản lý vòng đời Executor
+## 9. Closing the Publisher and Managing Executor Lifecycle
 
-`SubmissionPublisher` triển khai `AutoCloseable`. Dùng try-with-resources để đóng publisher và báo hoàn tất cho subscriber. `close()` báo kết thúc bình thường sau các phần tử đã submit; `closeExceptionally(error)` kết thúc luồng bằng lỗi và subscriber nhận `onError()` theo hợp đồng Flow.
+`SubmissionPublisher` implements `AutoCloseable`. Use try-with-resources to close the publisher and signal completion to subscribers. `close()` signals normal completion after submitted items; `closeExceptionally(error)` terminates the stream with an error and subscribers receive `onError()` per the Flow contract.
 
-Executor truyền vào constructor do ứng dụng cung cấp và ứng dụng vẫn chịu trách nhiệm quản lý vòng đời của executor đó. Đóng publisher không đồng nghĩa executor được shutdown. Hãy đợi subscriber xử lý xong và nhận `onComplete()` khi cần, sau đó mới shutdown executor do mình sở hữu.
+The executor passed to the constructor is supplied by the application, and the application remains responsible for managing that executor's lifecycle. Closing the publisher does not shut down the executor. Wait for subscribers to finish processing and receive `onComplete()` when needed, and only then shut down the executor you own.
 
-Không shutdown common pool hoặc executor dùng chung của thành phần khác. Nếu nhiều publisher cùng sử dụng một executor, cần có một thành phần cấp cao hơn quản lý việc shutdown để publisher còn lại không mất khả năng phân phối.
+Do not shut down the common pool or an executor shared by other components. If multiple publishers share one executor, a higher-level component must manage shutdown so remaining publishers do not lose their ability to deliver.
 
-## 10. Những lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-- **Nhầm capacity là tổng dung lượng:** capacity áp dụng cho từng subscriber; tổng lượng buffer tăng theo số subscriber.
-- **Chỉ tăng buffer khi consumer chậm:** buffer lớn không tăng throughput và có thể làm tăng bộ nhớ/độ trễ.
-- **Dùng common pool cho callback blocking:** callback có thể chiếm worker dùng chung và làm chậm các tác vụ khác.
-- **Dùng executor có queue không giới hạn:** backlog có thể tăng đến khi cạn bộ nhớ.
-- **Bỏ qua demand:** subscriber không gọi `request()` sẽ không tiêu thụ dữ liệu, khiến buffer đầy.
-- **Dùng `submit()` trên thread nhạy cảm với latency:** producer có thể bị block bởi subscriber chậm.
-- **Dùng `offer()` nhưng không xử lý drop:** dữ liệu có thể bị bỏ cho một hoặc nhiều subscriber mà ứng dụng không nhận biết.
-- **Shutdown executor quá sớm:** publisher có thể chưa phân phối xong tín hiệu hoặc subscriber chưa nhận `onComplete()`.
-- **Cho rằng tăng worker luôn giải quyết quá tải:** nếu bottleneck là database, mạng hoặc subscriber xử lý chậm, thêm worker có thể làm tài nguyên đích quá tải hơn.
+- **Mistaking capacity for total capacity:** capacity applies per subscriber; total buffered items scale with the number of subscribers.
+- **Only increasing the buffer when consumers are slow:** a larger buffer does not increase throughput and can increase memory/latency.
+- **Using the common pool for blocking callbacks:** callbacks can occupy shared workers and slow down unrelated tasks.
+- **Using an executor with an unbounded queue:** backlog can grow until memory is exhausted.
+- **Ignoring demand:** a subscriber that does not call `request()` will not consume data, causing its buffer to fill up.
+- **Calling `submit()` on latency-sensitive threads:** the producer can be blocked by a slow subscriber.
+- **Using `offer()` without handling drops:** items may be dropped for one or more subscribers without the application noticing.
+- **Shutting down the executor too early:** the publisher may not have finished delivering signals or subscribers may not have received `onComplete()`.
+- **Assuming adding workers always solves overload:** if the bottleneck is a database, network, or slow subscriber processing, adding workers can overload the downstream target further.
 
-## 11. Quy trình chọn cấu hình
+## 11. Configuration Selection Workflow
 
-1. Đo thời gian và loại công việc trong subscriber: CPU-bound, blocking I/O hay callback rất ngắn.
-2. Chọn executor phù hợp và xác định rõ số worker, queue, thread factory và rejection policy.
-3. Ước lượng burst, số subscriber, kích thước phần tử và thời gian consumer có thể chưa kịp nhận dữ liệu.
-4. Chọn `maxBufferCapacity` theo giới hạn bộ nhớ và độ trễ; kiểm tra giá trị thực tế bằng `getMaxBufferCapacity()`.
-5. Quyết định dùng `submit()` để tạo backpressure bằng cách chờ hay `offer()` để áp dụng chính sách drop có kiểm soát.
-6. Kiểm tra subscriber có request đúng theo tiến độ xử lý và callback không block chờ công việc cần cùng executor.
-7. Theo dõi lag, demand, thời gian submit, queue executor và số lần drop dưới tải thực tế.
-8. Kiểm thử subscriber chậm, không request, hủy subscription, executor quá tải và shutdown publisher.
+1. Measure duration and workload type inside the subscriber: CPU-bound, blocking I/O, or very short callbacks.
+2. Select an appropriate executor and explicitly define worker count, queue, thread factory, and rejection policy.
+3. Estimate bursts, subscriber count, item size, and how long a consumer may lag behind.
+4. Choose `maxBufferCapacity` within memory and latency budgets; verify the actual value using `getMaxBufferCapacity()`.
+5. Decide between `submit()` to apply backpressure by waiting or `offer()` to apply a controlled drop policy.
+6. Verify that subscribers request items in line with processing progress and that callbacks do not block waiting on work requiring the same executor.
+7. Monitor lag, demand, submit duration, executor queue, and drop counts under realistic load.
+8. Test slow subscribers, non-requesting subscribers, subscription cancellation, executor saturation, and publisher shutdown.
 
-Chọn Executor và dung lượng buffer là hai phần của cùng một chiến lược điều tiết tải cho `SubmissionPublisher`. Executor phải có khả năng chạy callback đúng loại workload; buffer phải đủ hấp thụ burst nhưng vẫn nằm trong giới hạn bộ nhớ và độ trễ. Khi kết hợp demand, `submit()`/`offer()` và metric phù hợp, ứng dụng có thể kiểm soát rõ cách xử lý subscriber chậm và tình trạng quá tải.
+Choosing the Executor and buffer capacity are two parts of the same load-regulation strategy for `SubmissionPublisher`. The executor must be capable of running callbacks for the right workload type; the buffer must be large enough to absorb bursts while staying within memory and latency bounds. When combined with demand, `submit()`/`offer()`, and proper metrics, the application can clearly control how slow subscribers and overload conditions are handled.

@@ -1,43 +1,43 @@
-# Xử lý BindException, ConnectException và lỗi quyền hệ tệp
+# Handling BindException, ConnectException, and Filesystem Permission Errors
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Vận hành socket  
-**Áp dụng:** Java 16 trở lên; ví dụ Unix-domain socket dùng API NIO chuẩn, phần chẩn đoán quyền tập trung vào Linux/POSIX.
+**Chapter:** Socket Operations  
+**Applies to:** Java 16 and later; Unix-domain socket examples use standard NIO APIs, and permission diagnostics focus on Linux/POSIX.
 
-Unix-domain socket cho phép các tiến trình trên cùng máy giao tiếp qua một pathname trong filesystem. Khi triển khai, lỗi thường xuất hiện ở ba giai đoạn khác nhau: server bind địa chỉ, client connect tới địa chỉ và hệ điều hành kiểm tra quyền truy cập pathname.
+Unix-domain sockets allow processes on the same machine to communicate via a filesystem pathname. During deployment, errors commonly arise at three distinct stages: when the server binds the address, when the client connects to the address, and when the operating system checks pathname access permissions.
 
-Ba nhóm lỗi dễ gặp là:
+Three common error groups are:
 
-- `BindException`: server không thể bind pathname, thường do địa chỉ đang được dùng hoặc entry đã tồn tại.
-- `ConnectException`: client không thể thiết lập kết nối tới endpoint, ví dụ server chưa listen hoặc pathname không trỏ tới listener có thể kết nối.
-- Lỗi quyền hệ tệp: tiến trình không có quyền traverse thư mục cha, tạo/xóa socket entry hoặc kết nối theo quyền của socket file.
+- `BindException`: the server cannot bind the pathname, typically because the address is already in use or the entry already exists.
+- `ConnectException`: the client cannot establish a connection to the endpoint, for example because the server is not listening yet or the pathname does not point to a connectable listener.
+- Filesystem permission errors: the process lacks permission to traverse parent directories, create/delete the socket entry, or connect according to the socket file's permissions.
 
-Không nên xử lý tất cả bằng cách xóa socket file rồi thử lại. Cần xác định thao tác thất bại, exception class, cause, trạng thái server và quyền thực tế của user chạy process. Một pathname tồn tại có thể thuộc server đang hoạt động; xóa nhầm sẽ làm mất endpoint của server đó.
+You should not handle all of these by deleting the socket file and retrying. Identify the failing operation, exception class, cause, server state, and effective permissions of the process's user. An existing pathname might belong to a running server; deleting it by mistake will remove that server's endpoint.
 
-## 1. Xác định lỗi theo thao tác và exception class
+## 1. Identify errors by operation and exception class
 
-Các exception thường gặp trong Java NIO:
+Common exceptions in Java NIO:
 
-| Exception | Quan hệ kế thừa | Tình huống thường gặp |
+| Exception | Inheritance hierarchy | Common situations |
 | --- | --- | --- |
-| `BindException` | `SocketException` → `IOException` | Bind thất bại vì pathname đã được dùng hoặc OS từ chối bind vì xung đột địa chỉ |
-| `ConnectException` | `SocketException` → `IOException` | Không thiết lập được kết nối tới listener |
-| `SocketException` | `IOException` | Lỗi socket ở mức hệ điều hành/provider, có thể gồm lỗi quyền hoặc trạng thái endpoint |
-| `AccessDeniedException` | `FileSystemException` → `IOException` | Thao tác filesystem bị từ chối, ví dụ tạo thư mục hoặc đặt permission |
-| `NoSuchFileException` | `FileSystemException` → `IOException` | Pathname hoặc thành phần thư mục không tồn tại khi thao tác filesystem |
-| `FileSystemException` | `IOException` | Lỗi file có thông tin file/reason phụ thuộc filesystem |
-| `UnsupportedOperationException` | Runtime exception | Nền tảng hoặc filesystem không hỗ trợ thao tác/API được yêu cầu |
+| `BindException` | `SocketException` → `IOException` | Bind fails because pathname is already in use or OS rejects bind due to address conflict |
+| `ConnectException` | `SocketException` → `IOException` | Unable to establish connection to listener |
+| `SocketException` | `IOException` | OS/provider-level socket error, potentially including permission errors or endpoint state |
+| `AccessDeniedException` | `FileSystemException` → `IOException` | Filesystem operation denied, e.g., creating directory or setting permissions |
+| `NoSuchFileException` | `FileSystemException` → `IOException` | Pathname or directory component does not exist during filesystem operation |
+| `FileSystemException` | `IOException` | File error with filesystem-dependent file/reason details |
+| `UnsupportedOperationException` | Runtime exception | Platform or filesystem does not support the requested operation/API |
 
-`ServerSocketChannel.bind` và `SocketChannel.connect` khai báo ném `IOException`. Lớp exception cụ thể và thông điệp phụ thuộc OS, filesystem và provider. Vì vậy:
+`ServerSocketChannel.bind` and `SocketChannel.connect` are declared to throw `IOException`. The exact exception class and message depend on the OS, filesystem, and provider. Therefore:
 
-- Ghi nhận class của exception, message, cause chain, operation và pathname.
-- Dùng exception class để phân loại trước; dùng message để bổ sung chẩn đoán.
-- Không viết logic nghiệp vụ dựa trên việc so sánh chính xác chuỗi như `"Address already in use"` hoặc `"Permission denied"`.
-- Không giả định lỗi quyền khi connect luôn là `AccessDeniedException`; thao tác socket có thể trả về `SocketException` hoặc một subclass `IOException` khác.
+- Record the exception class, message, cause chain, operation, and pathname.
+- Use the exception class to classify first; use the message for supplementary diagnostics.
+- Do not write business logic that depends on exact string matching like `"Address already in use"` or `"Permission denied"`.
+- Do not assume permission errors during `connect` are always `AccessDeniedException`; socket operations may throw `SocketException` or another `IOException` subclass.
 
-## 2. Xử lý BindException khi server khởi động
+## 2. Handle BindException on server startup
 
-Server bind một pathname bằng `ServerSocketChannel`:
+A server binds a pathname with `ServerSocketChannel`:
 
 ```java
 import java.io.IOException;
@@ -64,24 +64,24 @@ static void startServer(Path socketPath) throws IOException {
 }
 
 static void serve(ServerSocketChannel server) throws IOException {
-    // Vòng lặp accept và xử lý client của service.
+    // Service's accept loop and client handling.
 }
 ```
 
-Nếu bind thất bại, kiểm tra các khả năng:
+If binding fails, check these possibilities:
 
-1. Một instance khác của service đã bind cùng pathname.
-2. Một process cũ vẫn đang chạy dù lần khởi động mới được kích hoạt.
-3. Socket file còn sót từ lần chạy trước sau crash.
-4. Pathname hiện có là regular file, directory hoặc symbolic link, không phải socket mong đợi.
-5. Thư mục cha không tồn tại hoặc service account không có quyền tạo entry.
-6. Pathname quá dài hoặc nền tảng/filesystem không hỗ trợ kiểu địa chỉ đang dùng.
+1. Another instance of the service has already bound the same pathname.
+2. An old process is still running even though a new startup was triggered.
+3. A leftover socket file remains from a previous run after a crash.
+4. The existing pathname is a regular file, directory, or symbolic link rather than the expected socket.
+5. The parent directory does not exist or the service account lacks permission to create the entry.
+6. The pathname is too long or the platform/filesystem does not support the address type being used.
 
-`BindException` không tự chứng minh socket file là stale. Trước khi dọn, xác minh service instance đang hoạt động và quyền sở hữu pathname. Nếu dùng single-instance lock, lấy lock trước khi kiểm tra hoặc xóa stale path và giữ lock xuyên suốt vòng đời listener.
+`BindException` alone does not prove a socket file is stale. Before cleaning up, verify active service instances and pathname ownership. If using a single-instance lock, acquire the lock before checking or deleting stale paths and hold the lock throughout the listener's lifecycle.
 
-## 3. Kiểm tra pathname trước khi quyết định cleanup
+## 3. Inspect the pathname before deciding to clean up
 
-Có thể đọc thuộc tính mà không đi theo symbolic link:
+You can read attributes without following symbolic links:
 
 ```java
 import java.io.IOException;
@@ -111,15 +111,15 @@ static void inspectSocketPath(Path socketPath) throws IOException {
         throw new IOException("Path exists but is not a socket entry");
     }
     if (attributes.isOther()) {
-        // Special file: cần xác minh loại file bằng metadata của OS.
+        // Special file: must verify file type using OS metadata.
         System.out.println("Path is a special filesystem entry");
     }
 }
 ```
 
-`BasicFileAttributes.isOther()` không xác nhận entry đó chắc chắn là Unix socket. FIFO và loại special file khác cũng có thể được phân loại là `other`. Java NIO chuẩn không cung cấp một phép kiểm tra portable để nhận diện socket file trên mọi filesystem.
+`BasicFileAttributes.isOther()` does not confirm the entry is definitely a Unix socket. FIFOs and other special file types can also be classified as `other`. Standard Java NIO does not provide a portable check to identify socket files across all filesystems.
 
-Trên Linux, có thể kiểm tra file type bằng thuộc tính Unix-specific `unix:mode` và owner bằng `unix:uid`. Ví dụ:
+On Linux, you can check file type using the Unix-specific attribute `unix:mode` and owner using `unix:uid`. Example:
 
 ```java
 import java.io.IOException;
@@ -142,21 +142,21 @@ static boolean isLinuxSocketOwnedBy(Path path, int expectedUid)
 }
 ```
 
-Đây là kiểm tra đặc thù Linux/Unix, không phải giải pháp portable. Ngay cả khi loại file và owner khớp, vẫn phải xác định không có process sống đang sử dụng endpoint trước khi xóa. Kiểm tra thuộc tính rồi xóa cũng có thể gặp TOCTOU nếu user khác được quyền ghi thư mục cha.
+This is a Linux/Unix-specific check, not a portable solution. Even when file type and owner match, you must still determine that no live process is using the endpoint before deleting. Checking attributes and then deleting can also suffer from TOCTOU if other users have write permission on the parent directory.
 
-Chỉ cleanup stale path khi:
+Only clean up a stale path when:
 
-- Instance hiện tại đã giành được lock single-instance.
-- Thư mục runtime được bảo vệ, user không tin cậy không thể thay entry.
-- Pathname đúng với socket path do service cấu hình.
-- Loại file và owner được xác minh theo nền tảng.
-- Không có instance đang hoạt động sở hữu endpoint.
+- The current instance has acquired the single-instance lock.
+- The runtime directory is protected so untrusted users cannot replace entries.
+- The pathname matches the socket path configured by the service.
+- The file type and owner are verified according to the platform.
+- No running instance owns the endpoint.
 
-Nếu không đủ bằng chứng, dừng startup và báo lỗi để quản trị viên kiểm tra. Không xóa chỉ để làm cho lần bind tiếp theo thành công.
+If evidence is insufficient, halt startup and report an error for an administrator to inspect. Do not delete merely to make the next bind succeed.
 
-## 4. Xử lý ConnectException ở client
+## 4. Handle ConnectException on the client
 
-Client kết nối tới pathname:
+A client connects to a pathname:
 
 ```java
 import java.io.IOException;
@@ -183,30 +183,30 @@ static SocketChannel openConnection(Path socketPath) throws IOException {
 }
 ```
 
-`ConnectException` thường cần kiểm tra:
+`ConnectException` usually requires checking:
 
-- Server chưa khởi động hoặc chưa bind/listen xong.
-- Client dùng sai pathname hoặc cấu hình khác với server.
-- Socket file đã bị xóa trong khi server vẫn đang giữ channel.
-- Socket file còn sót nhưng không có listener hoạt động phía sau.
-- Client không có quyền traverse một thư mục cha hoặc quyền connect theo socket file.
-- Server đã đóng listener hoặc đang restart.
+- The server has not started or has not finished binding/listening yet.
+- The client is using the wrong pathname or a configuration differing from the server's.
+- The socket file was deleted while the server still holds the channel.
+- The socket file is leftover with no active listener behind it.
+- The client lacks traverse permission on a parent directory or connect permission per the socket file.
+- The server has closed its listener or is restarting.
 
-Thông điệp hệ điều hành có thể khác nhau. Pathname không tồn tại có thể được báo qua `ConnectException` hoặc lỗi `IOException` khác tùy nền tảng/provider. Hãy kiểm tra exception class và cause chain, sau đó xác minh path và trạng thái server.
+Operating system messages may vary. A non-existent pathname may be reported via `ConnectException` or another `IOException` depending on the platform/provider. Inspect the exception class and cause chain, then verify the path and server state.
 
-## 5. Phân biệt server chưa sẵn sàng với socket stale
+## 5. Distinguish an unready server from a stale socket
 
-Một client được khởi động cùng lúc với server có thể connect quá sớm. Nếu kiến trúc cho phép startup song song, dùng readiness signal của service manager hoặc một cơ chế health/readiness ở tầng ứng dụng.
+A client started simultaneously with the server may connect too early. If the architecture allows parallel startup, use a service manager readiness signal or an application-layer health/readiness mechanism.
 
-Nếu cần retry:
+If retrying is necessary:
 
-- Chỉ retry lỗi có thể tạm thời, chẳng hạn server đang khởi động hoặc restart.
-- Giới hạn số lần thử; dùng exponential backoff có jitter để tránh nhiều client thử lại đồng thời.
-- Giữ nguyên pathname cấu hình; không dò hoặc thử xóa các pathname khác.
-- Không retry vô hạn với lỗi permission, sai path, protocol hoặc cấu hình.
-- Không xem một lần connect thất bại là bằng chứng socket file stale.
+- Retry only potentially transient errors, such as a server starting up or restarting.
+- Bound the number of attempts; use exponential backoff with jitter to avoid many clients retrying simultaneously.
+- Keep the configured pathname unchanged; do not probe or try deleting other pathnames.
+- Do not retry indefinitely on permission, wrong path, protocol, or configuration errors.
+- Do not treat a single failed connect as proof that the socket file is stale.
 
-Ví dụ retry với số lần thử giới hạn:
+Example of bounded retries:
 
 ```java
 import java.io.IOException;
@@ -259,39 +259,39 @@ static boolean hasConnectFailure(Throwable failure) {
 
 static void sendRequest(Path socketPath) throws IOException, InterruptedException {
     try (SocketChannel client = connectWithRetry(socketPath, 5)) {
-        // Gửi request và đọc response theo protocol của ứng dụng.
+        // Send request and read response per the application protocol.
     }
 }
 ```
 
-`openConnection` là phương thức ở ví dụ trước: nó trả về channel đang kết nối thành công và đóng channel nếu connect thất bại. `sendRequest` sở hữu channel trả về và đóng nó sau khi hoàn tất. Mẫu này giới hạn số lần thử, nhưng không đặt deadline cho từng lần `connect()` blocking. Nếu cần deadline end-to-end nghiêm ngặt, dùng non-blocking channel với `Selector` và deadline monotonic như bài timeout trước. Ứng dụng thực tế nên dùng readiness signal nếu có, thêm jitter vào delay và xác định rõ lỗi nào trong môi trường đích được xem là transient. Không retry mọi `IOException` vì điều đó có thể che giấu lỗi cấu hình hoặc quyền.
+`openConnection` is the method from the previous example: it returns a connected channel on success and closes the channel if connect fails. `sendRequest` owns the returned channel and closes it upon completion. This pattern bounds the number of attempts, though it does not set a deadline on each blocking `connect()` call. If a strict end-to-end deadline is required, use a non-blocking channel with `Selector` and a monotonic deadline as in the previous timeout lesson. Real applications should use a readiness signal if available, add jitter to delays, and clearly define which errors in the target environment are considered transient. Do not retry every `IOException`, as doing so can mask configuration or permission errors.
 
-## 6. Hiểu đúng lỗi quyền trên đường dẫn
+## 6. Understand path permission errors accurately
 
-Trên Linux, client kết nối tới pathname socket cần:
+On Linux, a client connecting to a socket pathname needs:
 
-- Quyền search/execute (`x`) trên từng thư mục cha trong đường dẫn.
-- Quyền write (`w`) trên socket pathname theo quy tắc pathname socket của Linux.
+- Search/execute (`x`) permission on each parent directory in the path.
+- Write (`w`) permission on the socket pathname per Linux's pathname socket rules.
 
-Client không cần quyền write trên thư mục chứa socket chỉ để connect. Quyền write trên thư mục cha cho phép tạo, xóa hoặc đổi tên entry; đó là quyền quản lý pathname và thường chỉ service account cần.
+The client does not need write permission on the directory containing the socket just to connect. Write permission on the parent directory allows creating, deleting, or renaming entries; that is pathname management permission and typically only the service account needs it.
 
-Server cần quyền write và execute trên thư mục chứa socket để tạo entry khi bind và xóa entry khi cleanup. Các thư mục cha khác cũng cần quyền traverse.
+The server needs write and execute permissions on the directory containing the socket to create the entry on bind and delete it on cleanup. Other parent directories also require traverse permission.
 
-Ví dụ mô hình Linux:
+Linux model example:
 
 ```sh
 sudo install -d -o appsvc -g appclients -m 2710 /run/myapp
 ```
 
-Sau khi bind, socket có thể được cấp mode phù hợp, ví dụ `0660` với owner là service và group là client được phép. Cấu hình thực tế phải kiểm tra cả group, ACL, umask và chính sách của service manager.
+After binding, the socket can be assigned an appropriate mode, such as `0660` with the service as owner and authorized clients as group. Actual configurations must check group, ACL, umask, and service manager policy.
 
-Không cấp `777` cho thư mục hoặc socket để “sửa nhanh” lỗi permission. Cách đó mở rộng quyền tạo/xóa/thay endpoint cho user không liên quan và che giấu nguyên nhân cấu hình.
+Do not grant `777` to a directory or socket as a "quick fix" for permission errors. Doing so opens up permissions to create/delete/replace endpoints to unrelated users and masks the underlying configuration cause.
 
-## 7. Phân biệt AccessDeniedException và lỗi socket-level
+## 7. Distinguish AccessDeniedException from socket-level errors
 
-Các thao tác filesystem như tạo thư mục, đọc metadata, đặt POSIX permission hoặc xóa pathname có thể ném `AccessDeniedException`, `SecurityException` hoặc `IOException` khác.
+Filesystem operations such as creating directories, reading metadata, setting POSIX permissions, or deleting pathnames can throw `AccessDeniedException`, `SecurityException`, or another `IOException`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.IOException;
@@ -320,17 +320,17 @@ static void setSocketPermissions(Path socketPath) throws IOException {
 }
 ```
 
-Với thao tác `SocketChannel.connect`, OS/provider có thể báo từ chối quyền bằng `SocketException` hoặc một subclass `IOException` khác thay vì `AccessDeniedException`. Vì vậy, hãy phân biệt:
+For `SocketChannel.connect`, the OS/provider may report a permission denial via `SocketException` or another `IOException` subclass rather than `AccessDeniedException`. Therefore, distinguish:
 
-- Lỗi thao tác file: xem exception filesystem, file path, owner và quyền thư mục.
-- Lỗi bind/connect: xem socket exception, trạng thái listener và quyền trên pathname.
-- Lỗi runtime/security policy: kiểm tra `SecurityException` và chính sách sandbox/runtime nếu môi trường còn áp dụng.
+- File operation errors: inspect filesystem exceptions, file path, owner, and directory permissions.
+- Bind/connect errors: inspect socket exceptions, listener state, and permissions on the pathname.
+- Runtime/security policy errors: inspect `SecurityException` and sandbox/runtime policies if still enforced by the environment.
 
-Java 16 trở lên vẫn dùng NIO permission APIs chuẩn; `Files.setPosixFilePermissions` chỉ hoạt động trên filesystem hỗ trợ POSIX. Không giả định mode POSIX có cùng semantics trên Windows hoặc mọi filesystem.
+Java 16 and later still use standard NIO permission APIs; `Files.setPosixFilePermissions` only works on filesystems supporting POSIX. Do not assume POSIX modes have the same semantics on Windows or every filesystem.
 
-## 8. Chẩn đoán trên Linux bằng công cụ hệ thống
+## 8. Diagnose on Linux with system tools
 
-Khi gặp lỗi, chạy các lệnh dưới đúng host/container namespace và user liên quan:
+When encountering errors, run the commands below in the exact host/container namespace and under the relevant user:
 
 ```sh
 namei -l /run/myapp/service.sock
@@ -339,68 +339,68 @@ getfacl /run/myapp /run/myapp/service.sock
 ss -xlpn
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `namei -l` hiển thị từng thành phần đường dẫn và quyền traverse.
-- `stat` cho biết loại file, mode, owner và group.
-- `getfacl` hiển thị ACL bổ sung ngoài mode truyền thống.
-- `ss -xlpn` liệt kê Unix socket và thông tin process nếu quyền hệ thống cho phép.
+- `namei -l` displays each path component and traverse permissions.
+- `stat` shows file type, mode, owner, and group.
+- `getfacl` displays additional ACLs beyond traditional modes.
+- `ss -xlpn` lists Unix sockets and process info if system privileges permit.
 
-Nếu chạy trong container, kiểm tra từ namespace thực tế của service và client. Host có thể nhìn thấy pathname hoặc process khác với container. Kiểm tra cả bind mount, user namespace, group mapping và runtime directory mà container nhận được.
+If running in a container, inspect from the actual namespaces of the service and client. The host may see different pathnames or processes than the container. Also verify bind mounts, user namespaces, group mappings, and the runtime directory provided to the container.
 
-Trên hệ thống bật SELinux hoặc AppArmor, mode POSIX đúng vẫn chưa chắc đủ. Policy bảo mật có thể chặn truy cập; cần xem audit log và label/profile thay vì nới mode filesystem.
+On systems with SELinux or AppArmor enabled, a correct POSIX mode may not be enough. Security policies can block access; inspect audit logs and labels/profiles instead of loosening filesystem modes.
 
-## 9. Quy trình chẩn đoán theo từng lỗi
+## 9. Diagnostic workflow by error type
 
-| Triệu chứng | Kiểm tra trước | Hướng xử lý |
+| Symptom | Check first | How to handle |
 | --- | --- | --- |
-| `BindException` | Có instance đang listen không? Path đã tồn tại và thuộc loại file nào? | Nếu listener đang hoạt động, không xóa. Nếu stale đã xác minh, cleanup dưới single-instance lock rồi bind lại một lần. |
-| `ConnectException` | Server đã ready chưa? Path có đúng không? Có listener không? | Sửa path/startup order; retry có giới hạn nếu lỗi thực sự transient. |
-| `AccessDeniedException` khi tạo/xóa/đặt mode | Owner, group, ACL và quyền thư mục cha | Sửa quyền đúng service account/group, không cấp quyền rộng. |
-| `SocketException` khi connect có reason permission | Quyền traverse mọi thư mục, socket mode/ACL, SELinux/AppArmor | Kiểm tra quyền từ đúng user và namespace. |
-| `NoSuchFileException` | Parent directory có tồn tại không? Runtime directory đã được tạo chưa? | Provision thư mục trước khi bind hoặc sửa cấu hình path. |
-| `UnsupportedOperationException` | OS/filesystem/provider có hỗ trợ Unix socket hoặc POSIX attribute không? | Dùng nền tảng/filesystem hỗ trợ hoặc chọn transport phù hợp. |
+| `BindException` | Is an instance already listening? Does the path already exist and what file type is it? | If a listener is active, do not delete. If verified stale, clean up under a single-instance lock then bind once again. |
+| `ConnectException` | Is the server ready? Is the path correct? Is there a listener? | Fix path/startup order; use bounded retries if the error is genuinely transient. |
+| `AccessDeniedException` when creating/deleting/setting mode | Owner, group, ACL, and parent directory permissions | Fix permissions for the proper service account/group; do not grant broad permissions. |
+| `SocketException` on connect with permission reason | Traverse permissions on all directories, socket mode/ACL, SELinux/AppArmor | Check permissions from the exact user and namespace. |
+| `NoSuchFileException` | Does the parent directory exist? Has the runtime directory been created? | Provision the directory before binding or fix path configuration. |
+| `UnsupportedOperationException` | Do the OS/filesystem/provider support Unix sockets or POSIX attributes? | Use a supported platform/filesystem or choose a suitable transport. |
 
-Luôn ghi nhận operation (`bind`, `connect`, `set permissions`, `delete`), pathname, exception class, message và cause. Không ghi dữ liệu nhạy cảm trong request hoặc thông tin xác thực vào log.
+Always record the operation (`bind`, `connect`, `set permissions`, `delete`), pathname, exception class, message, and cause. Do not log sensitive request data or authentication credentials.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Common misconceptions to avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| `BindException` luôn có nghĩa socket cũ và có thể xóa ngay. | **Sai** | Một server khác có thể đang sử dụng pathname. |
-| `ConnectException` luôn có nghĩa server đã tắt. | **Sai** | Sai path, stale entry, quyền hoặc trạng thái khởi động cũng có thể gây lỗi kết nối. |
-| Mọi lỗi permission khi connect đều là `AccessDeniedException`. | **Sai** | Socket-level error có thể được biểu diễn bằng `SocketException` hoặc subclass khác. |
-| Client cần quyền ghi thư mục chứa socket để connect trên Linux. | **Sai** | Client cần traverse thư mục cha và quyền trên socket pathname; không cần quản lý entry trong thư mục. |
-| `BasicFileAttributes.isOther()` chứng minh pathname là socket. | **Sai** | Đây chỉ là phân loại special file tổng quát. |
-| `Files.isWritable` là bằng chứng đầy đủ cho mọi ACL/security policy. | **Sai** | Đây là tín hiệu kiểm tra access hữu ích nhưng cần đối chiếu ACL và policy của OS. |
-| Retry ConnectException vô hạn sẽ làm startup ổn định hơn. | **Sai** | Cần giới hạn số lần thử hoặc deadline tổng, backoff và phân loại lỗi transient. |
-| Lock single-instance giúp tránh hai instance cùng cleanup pathname. | **Đúng** | Điều kiện là mọi instance tuân thủ cùng lock và giữ lock xuyên suốt lifecycle. |
+| `BindException` always means an old socket that can be deleted immediately. | **False** | Another server may currently be using the pathname. |
+| `ConnectException` always means the server has shut down. | **False** | Wrong path, stale entry, permissions, or startup state can also cause connection errors. |
+| Every permission error on connect is `AccessDeniedException`. | **False** | Socket-level errors may be represented as `SocketException` or another subclass. |
+| Clients need write permission on the socket directory to connect on Linux. | **False** | Clients need traverse permission on parent directories and permission on the socket pathname; they do not need to manage entries in the directory. |
+| `BasicFileAttributes.isOther()` proves a pathname is a socket. | **False** | It is only a general special-file classification. |
+| `Files.isWritable` is sufficient proof for all ACLs/security policies. | **False** | It is a useful access-check signal, but OS ACLs and policies must still be cross-checked. |
+| Retrying `ConnectException` infinitely makes startup more reliable. | **False** | You need bounded attempts or an overall deadline, backoff, and transient error classification. |
+| A single-instance lock prevents two instances from cleaning up the pathname simultaneously. | **True** | Provided every instance obeys the same lock and holds it throughout the lifecycle. |
 
-## 11. Checklist xử lý lỗi
+## 11. Error handling checklist
 
-1. Lỗi xảy ra ở `bind`, `connect`, thao tác filesystem hay bước set permission?
-2. Đã ghi nhận exception class, message, cause chain và pathname chưa?
-3. Nếu là `BindException`, đã kiểm tra listener và owner trước khi cleanup chưa?
-4. Nếu là `ConnectException`, đã xác minh server readiness và đúng pathname chưa?
-5. Có kiểm tra mọi thư mục cha và quyền traverse của user client không?
-6. Server account có quyền tạo/xóa entry trong runtime directory không?
-7. Socket owner/group/mode và ACL có đúng chính sách không?
-8. Có phân biệt stale socket với regular file, symlink và special file khác không?
-9. Cleanup stale path có được bảo vệ bởi single-instance lock không?
-10. Có kiểm tra container namespace, SELinux/AppArmor khi mode POSIX đã đúng không?
-11. Retry có giới hạn số lần thử hoặc deadline tổng và chỉ áp dụng cho lỗi transient không?
-12. Có tránh cấp `777` hoặc xóa pathname mù quáng không?
+1. Did the error occur at `bind`, `connect`, a filesystem operation, or the permission-setting step?
+2. Are the exception class, message, cause chain, and pathname recorded?
+3. If `BindException`, were the listener and owner checked before cleanup?
+4. If `ConnectException`, were server readiness and the exact pathname verified?
+5. Were all parent directories and the client user's traverse permissions checked?
+6. Does the server account have permission to create/delete entries in the runtime directory?
+7. Are socket owner/group/mode and ACLs compliant with policy?
+8. Are stale sockets distinguished from regular files, symlinks, and other special files?
+9. Is stale path cleanup protected by a single-instance lock?
+10. Were container namespaces and SELinux/AppArmor checked when POSIX modes already appear correct?
+11. Are retries bounded by attempt count or total deadline and applied only to transient errors?
+12. Have you avoided granting `777` or blindly deleting pathnames?
 
-**Ghi nhớ:** Xử lý `BindException`, `ConnectException` và lỗi quyền bằng cách xác định chính xác thao tác thất bại, kiểm tra listener, pathname, owner/group/ACL và quyền traverse. Chỉ xóa stale socket khi đã xác minh nó thuộc service và đang giữ single-instance lock. Với client, xác nhận server đã ready và retry có giới hạn số lần thử hoặc deadline tổng. Không dựa vào message text, không cấp quyền rộng và không xóa endpoint chỉ để làm cho bind thành công.
+**Key takeaway:** Handle `BindException`, `ConnectException`, and permission errors by pinpointing the failing operation and inspecting the listener, pathname, owner/group/ACL, and traverse permissions. Only delete a stale socket after verifying it belongs to the service and while holding a single-instance lock. On the client, verify server readiness and retry with bounded attempts or an overall deadline. Do not rely on message text, do not grant broad permissions, and do not delete endpoints just to make bind succeed.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Java SE 26 API — `BindException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/BindException.html).
 - [Java SE 26 API — `ConnectException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/ConnectException.html).
 - [Java SE 26 API — `SocketChannel.connect`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html#connect(java.net.SocketAddress)).
 - [Java SE 26 API — `ServerSocketChannel.bind`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html#bind(java.net.SocketAddress,int)).
-- [Java SE 26 API — `AccessDeniedException` và `FileSystemException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/AccessDeniedException.html).
-- [Java SE 26 API — `Files.readAttributes` và `LinkOption.NOFOLLOW_LINKS`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#readAttributes(java.nio.file.Path,java.lang.Class,java.nio.file.LinkOption...)).
+- [Java SE 26 API — `AccessDeniedException` and `FileSystemException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/AccessDeniedException.html).
+- [Java SE 26 API — `Files.readAttributes` and `LinkOption.NOFOLLOW_LINKS`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#readAttributes(java.nio.file.Path,java.lang.Class,java.nio.file.LinkOption...)).
 - [JEP 380 — Unix-Domain Socket Channels, Java 16](https://openjdk.org/jeps/380).
 - [Linux man-pages — `unix(7)`, pathname socket permissions](https://man7.org/linux/man-pages/man7/unix.7.html).
 - [Linux man-pages — `path_resolution(7)`, directory search permissions](https://man7.org/linux/man-pages/man7/path_resolution.7.html).

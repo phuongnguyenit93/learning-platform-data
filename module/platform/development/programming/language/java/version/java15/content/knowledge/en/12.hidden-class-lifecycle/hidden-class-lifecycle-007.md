@@ -1,24 +1,24 @@
-# Ảnh hưởng của hidden class đến stack trace và công cụ chẩn đoán (Java 15+)
+# Impact of Hidden Classes on Stack Traces and Diagnostic Tools (Java 15+)
 
-## 1. Vấn đề cần hiểu
+## 1. The problem to understand
 
-**Hidden class** được Java hỗ trợ chính thức từ **Java 15** (JEP 371), thường được tạo động bằng `MethodHandles.Lookup.defineHiddenClass(...)`. Chúng hữu ích cho runtime sinh mã, các framework, và những triển khai cần lớp có vòng đời linh hoạt nhưng **không muốn các lớp đó được khám phá bằng tên như class thông thường**.
+**Hidden classes** have been officially supported in Java since **Java 15** (JEP 371), typically created dynamically via `MethodHandles.Lookup.defineHiddenClass(...)`. They are useful for code-generating runtimes, frameworks, and implementations that need classes with flexible lifecycles while **not wanting those classes to be discoverable by name like ordinary classes**.
 
-Khả năng này có hệ quả trực tiếp đối với **debugging, stack trace, logging, profiler và Java agent**:
+This capability has direct consequences for **debugging, stack traces, logging, profilers, and Java agents**:
 
-- Một exception có thể thực sự phát sinh bên trong hidden class nhưng **stack trace thông thường không hiện frame** đó.
-- `StackWalker` có chế độ hiển thị frame bị ẩn, cho phép phân tích sâu hơn khi đang ở **đúng thread và thời điểm chạy**.
-- Tên trả về từ `Class.getName()` của hidden class **không phải binary name thông thường**, nên việc tra cứu lớp theo chuỗi tên có thể thất bại.
-- Công cụ truy vấn **toàn bộ class trong JVM** có thể thấy hidden class, trong khi cơ chế chỉ tìm class **qua tên/class loader** lại không thấy.
-- Hidden class có thể được dỡ khi không còn được giữ sống theo các quy tắc của JVM. Vì vậy danh sách lớp quan sát tại những thời điểm khác nhau có thể khác nhau.
+- An exception may actually originate inside a hidden class, yet **standard stack traces omit that frame**.
+- `StackWalker` has a mode to show hidden frames, enabling deeper analysis when running on **the exact thread and execution point**.
+- The name returned by `Class.getName()` for a hidden class is **not an ordinary binary name**, so looking up the class by string name can fail.
+- Tools querying **all classes in the JVM** can see hidden classes, whereas mechanisms that only search classes **by name/class loader** cannot see them.
+- A hidden class can be unloaded when no longer kept alive under JVM rules. Therefore, the list of classes observed at different points in time can differ.
 
-**Thông điệp quan trọng:** *hidden* nghĩa là ẩn khỏi những cách tra cứu và khung stack mặc định nhất định; **không** có nghĩa mã không thực thi, exception không xảy ra, hay debugger/profiler hoàn toàn không thể quan sát lớp đó.
+**Key message:** *hidden* means hidden from certain default lookups and stack frames; it does **not** mean the code does not execute, exceptions do not happen, or debuggers/profilers are completely unable to observe the class.
 
-Tất cả các API được dùng trong bài (`defineHiddenClass`, `Class.isHidden`, `StackWalker`, `Instrumentation` và JVM TI) đều còn có ý nghĩa trong Java hiện hành. Ví dụ biên dịch được ở Java 15 và chạy tốt trên Java 17+.
+All APIs used in this lesson (`defineHiddenClass`, `Class.isHidden`, `StackWalker`, `Instrumentation`, and JVM TI) remain relevant in current Java. Examples compile in Java 15 and run cleanly on Java 17+.
 
-## 2. Định danh hidden class: không thể suy ra từ tên như lớp thường
+## 2. Identifying a hidden class: cannot be inferred from its name like an ordinary class
 
-Sau khi định nghĩa:
+After definition:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -26,34 +26,34 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hidden = hiddenLookup.lookupClass();
 ~~~
 
-Đây là **mã minh họa**, trong đó `classBytes` phải là bytecode class file hợp lệ thuộc cùng runtime package và `Lookup` phải có full privilege (`PRIVATE` và `MODULE`). `hiddenLookup` là đối tượng `Lookup` mới trỏ đến hidden class; từ nó có thể lấy `Class<?>` hoặc tìm `MethodHandle`.
+This is an **illustrative snippet**, in which `classBytes` must be valid class-file bytecode belonging to the same runtime package and `Lookup` must have full privileges (`PRIVATE` and `MODULE`). `hiddenLookup` is a new `Lookup` object pointing to the hidden class; from it you can retrieve `Class<?>` or look up a `MethodHandle`.
 
-Một số thuộc tính:
+Some properties:
 
 ~~~java
 hidden.isHidden();                // true
-hidden.getName().contains("/");  // true đối với tên được JVM tạo
+hidden.getName().contains("/");  // true for JVM-generated names
 ~~~
 
-`Class.getName()` đối với hidden class trả chuỗi có ký tự gạch chéo `/` và hậu tố do JVM tạo, ví dụ theo dạng mô tả:
+`Class.getName()` for a hidden class returns a string containing a slash character `/` and a JVM-generated suffix, for example in the descriptive form:
 
 ~~~text
-com.example.Template/0x...      (phần hậu tố không ổn định)
+com.example.Template/0x...      (unstable suffix)
 ~~~
 
-**Không** lấy chuỗi trên làm binary name chuẩn hoặc dùng nó làm ID ổn định. Đặc biệt:
+**Do not** treat the string above as a standard binary name or use it as a stable ID. Specifically:
 
 ~~~java
 Class.forName(hidden.getName()); // ClassNotFoundException
 ~~~
 
-Đây là kết quả **đúng thiết kế**, không chứng minh hidden class chưa từng được định nghĩa hay đã bị dỡ. Hidden class không thể được tìm lại qua `Class.forName` hoặc `ClassLoader.loadClass` theo tên thông thường.
+This result is **by design**, and does not prove the hidden class was never defined or was already unloaded. A hidden class cannot be looked up again via `Class.forName` or `ClassLoader.loadClass` by ordinary name.
 
-**Để chẩn đoán**, giữ `Class<?>` hoặc `MethodHandles.Lookup`/`MethodHandle` trả về từ lần định nghĩa. Nếu cần log định danh ổn định ở mức nghiệp vụ, tạo ID riêng cho **bản sinh mã**, ví dụ tên component, generation ID và version, thay vì chỉ trông vào hậu tố `/0x...` của JVM.
+**For diagnostics**, retain the `Class<?>` or `MethodHandles.Lookup`/`MethodHandle` returned from the definition call. If you need to log a stable business-level identifier, generate a dedicated ID for **the code-generation instance**—such as component name, generation ID, and version—instead of relying on the JVM's `/0x...` suffix.
 
-## 3. Exception stack trace có thể bỏ qua frame của hidden class
+## 3. Exception stack traces may omit frames of hidden classes
 
-Xét đường thực thi:
+Consider the execution path:
 
 ~~~text
 HiddenClassDiagnosticsDemo.main()
@@ -62,44 +62,44 @@ HiddenClassDiagnosticsDemo.main()
               └─ throw new IllegalArgumentException("boom")
 ~~~
 
-Ở runtime, `fail()` **thực sự chạy bên trong hidden class**. Tuy nhiên, trên JDK 24 (HotSpot) dùng ở ví dụ kiểm chứng, các frame của hidden class bị lọc khỏi `Throwable.getStackTrace()` và stack trace dạng in ra thông thường. Frame đầu nhìn thấy có thể là `main` — nơi thực hiện lời gọi `MethodHandle`.
+At runtime, `fail()` **actually runs inside the hidden class**. However, on JDK 24 (HotSpot) used in the verification example, hidden class frames are filtered out of `Throwable.getStackTrace()` and standard printed stack traces. The first visible frame may be `main`—where the `MethodHandle` invocation took place.
 
-Điều này giải thích tình huống phổ biến khi lỗi từ mã sinh động xuất hiện với một trace ngắn, hoặc trace bắt đầu tại bộ điều phối/framework thay vì phương thức sinh ra lỗi.
+This explains the common situation where an error from dynamically generated code appears with a short trace, or where the trace starts at the dispatcher/framework rather than the generated method that threw the error.
 
 ~~~java
 try {
-    // Gọi MethodHandle trỏ vào phương thức hidden class...
+    // Invoke a MethodHandle targeting a hidden class method...
 } catch (IllegalArgumentException ex) {
     ex.printStackTrace();
 }
 ~~~
 
-`catch` vẫn nhận được đúng exception. **Nội dung thông điệp lỗi, cause, suppressed exceptions và kiểu exception không tự biến mất chỉ vì frame của hidden class bị ẩn**. Nhưng stack trace dùng mặc định có thể thiếu đoạn call chain giúp xác định vị trí sinh lỗi.
+`catch` still receives the exact exception. **The error message, cause, suppressed exceptions, and exception type do not disappear simply because the hidden class frame is hidden.** However, the default stack trace may lack the portion of the call chain that helps pinpoint the throw site.
 
-**Không suy luận từ việc frame vắng mặt rằng hidden class đã bị garbage collected**: stack trace là một cách trình bày lời gọi; vòng đời class là vấn đề độc lập.
+**Do not infer from an absent frame that the hidden class was garbage collected:** a stack trace is a presentation of call frames; class lifecycle is an independent matter.
 
-### Stack trace thông thường không phải bằng chứng đầy đủ về call stack
+### A standard stack trace is not complete proof of the call stack
 
-Các cơ chế lấy stack khác nhau có thể lọc frame theo những quy tắc và tùy chọn khác nhau. Ví dụ mặc định ở trên được kiểm chứng bằng chương trình trong mục 6; không nên giả định mọi debugger, JFR configuration, native agent hay JVM vendor đều sẽ hiển thị đúng cùng một tập frame.
+Different stack-capture mechanisms may filter frames using different rules and options. The default behavior above is verified by the program in section 6; do not assume every debugger, JFR configuration, native agent, or JVM vendor displays the exact same set of frames.
 
-## 4. Dùng `StackWalker` để xem frame ẩn
+## 4. Using `StackWalker` to inspect hidden frames
 
-`java.lang.StackWalker` có từ Java 9 và vẫn là API chuẩn để duyệt **stack của thread hiện tại**. Hai tùy chọn liên quan nhất:
+`java.lang.StackWalker` has existed since Java 9 and remains the standard API for traversing the **current thread's stack**. The two most relevant options:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `StackWalker.Option.SHOW_HIDDEN_FRAMES` | Yêu cầu hiển thị mọi hidden frame, bao gồm các reflection/implementation frame thường bị lọc |
-| `StackWalker.Option.RETAIN_CLASS_REFERENCE` | Cho phép gọi `StackFrame.getDeclaringClass()` để nhận `Class<?>` thật, kể cả để kiểm tra `isHidden()` |
+| `StackWalker.Option.SHOW_HIDDEN_FRAMES` | Requests displaying all hidden frames, including reflection/implementation frames normally filtered out |
+| `StackWalker.Option.RETAIN_CLASS_REFERENCE` | Allows calling `StackFrame.getDeclaringClass()` to obtain the real `Class<?>`, including checking `isHidden()` |
 
-### 4.1. Mặc định: bỏ hidden frames
+### 4.1. Default: omits hidden frames
 
 ~~~java
 StackWalker normalWalker = StackWalker.getInstance();
 ~~~
 
-`normalWalker.walk(...)` không đưa hidden frames vào luồng frame, theo cấu hình mặc định. Ngay cả khi chỉ thêm `RETAIN_CLASS_REFERENCE`, điều đó **không bật hiển thị frame ẩn**.
+`normalWalker.walk(...)` excludes hidden frames from the frame stream under the default configuration. Even if you only add `RETAIN_CLASS_REFERENCE`, that **does not enable displaying hidden frames**.
 
-### 4.2. Muốn nhìn thấy hidden class thì bật cả hai tùy chọn
+### 4.2. To see hidden classes, enable both options
 
 ~~~java
 import java.lang.StackWalker;
@@ -115,36 +115,36 @@ boolean containsHidden = detailedWalker.walk(
                 frame -> frame.getDeclaringClass().isHidden()));
 ~~~
 
-Đây là **mã minh họa**, chạy tại thread mà bạn đang muốn quan sát. Nếu đang thực thi bên trong một hidden class, `containsHidden` có thể là `true`.
+This is an **illustrative snippet**, executed on the thread you want to observe. If currently executing inside a hidden class, `containsHidden` can be `true`.
 
-- `SHOW_HIDDEN_FRAMES` có thể làm xuất hiện cả những frame nội bộ liên quan tới reflection hoặc MethodHandle; **không phải tất cả hidden frames đều là frame của hidden class do bạn sinh**.
-- Để tìm đúng một hidden class đã biết, so sánh `frame.getDeclaringClass() == hiddenClass`, thay vì lọc các tên chứa `/`.
-- `getDeclaringClass()` cần `RETAIN_CLASS_REFERENCE`; nếu bỏ tùy chọn này mà gọi phương thức, bạn có thể nhận `UnsupportedOperationException`.
-- `StackWalker.walk(...)` chỉ làm việc trên **stack đang hoạt động tại thời điểm gọi**; nếu hidden method đã chạy xong, không thể gọi một `StackWalker` mới ở bên ngoài rồi mong xem lại lịch sử frame đã biến mất.
-- Đừng đưa `Stream<StackFrame>` nhận từ `walk(...)` ra ngoài callback để duyệt muộn: luồng stack này chỉ hợp lệ trong thời gian callback được thực hiện.
+- `SHOW_HIDDEN_FRAMES` can also surface internal frames related to reflection or `MethodHandle`; **not all hidden frames belong to hidden classes you generated**.
+- To locate a specific known hidden class, compare `frame.getDeclaringClass() == hiddenClass` rather than filtering names containing `/`.
+- `getDeclaringClass()` requires `RETAIN_CLASS_REFERENCE`; omitting this option and calling the method can raise `UnsupportedOperationException`.
+- `StackWalker.walk(...)` only operates on the **live stack at the moment of the call**; once a hidden method has returned, you cannot invoke a new `StackWalker` outside it and expect to inspect disappeared frame history.
+- Do not pass the `Stream<StackFrame>` received from `walk(...)` outside the callback for deferred traversal: the stack stream is only valid during callback execution.
 
-### 4.3. Không nhầm `getCallerClass()` với `walk()`
+### 4.3. Do not confuse `getCallerClass()` with `walk()`
 
-`StackWalker.getCallerClass()` lọc các frame reflection, MethodHandle và hidden frames ngay cả khi walker có `SHOW_HIDDEN_FRAMES`. Nếu mục tiêu là **quan sát chính hidden frames**, hãy dùng `walk(...)` với option phù hợp, không dùng `getCallerClass()` như một API thay thế.
+`StackWalker.getCallerClass()` filters out reflection, `MethodHandle`, and hidden frames even when the walker has `SHOW_HIDDEN_FRAMES`. If your goal is to **observe hidden frames themselves**, use `walk(...)` with the appropriate options rather than `getCallerClass()` as a substitute API.
 
-## 5. Quan sát được frame chưa chắc có đủ thông tin mã nguồn
+## 5. Observing a frame does not guarantee complete source-code information
 
-Khi một công cụ xem được hidden frame, việc hiển thị **file nguồn, dòng, bytecode index hay method name** phụ thuộc metadata trong class file và khả năng của công cụ.
+When a tool can inspect a hidden frame, whether it displays the **source file, line number, bytecode index, or method name** depends on metadata inside the class file and the tool's capabilities.
 
-- `StackWalker.StackFrame.getFileName()` trả tên file nguồn từ metadata như `SourceFile` nếu có, ngược lại có thể trả `null`.
-- `getLineNumber()` đọc thông tin debug như `LineNumberTable`; nếu không có dòng tương ứng, có thể trả giá trị âm.
-- `getMethodName()` là tên phương thức tại frame; `getByteCodeIndex()` trả vị trí bytecode khi có thông tin phù hợp.
-- Nếu một framework **tự sinh bytecode** mà không thêm metadata debug, dù đã bật `SHOW_HIDDEN_FRAMES`, công cụ vẫn có thể không biết dòng code nguồn ứng với lệnh bytecode.
+- `StackWalker.StackFrame.getFileName()` returns the source file name from metadata such as `SourceFile` if present; otherwise it can return `null`.
+- `getLineNumber()` reads debug info such as `LineNumberTable`; if no corresponding line exists, it can return a negative value.
+- `getMethodName()` is the method name at the frame; `getByteCodeIndex()` returns the bytecode offset when appropriate information is available.
+- If a framework **generates bytecode itself** without emitting debug metadata, even with `SHOW_HIDDEN_FRAMES` enabled, tools still cannot know which source line corresponds to a bytecode instruction.
 
-Để hỗ trợ chẩn đoán lớp sinh động, nếu phù hợp hãy sinh metadata nguồn/line number đúng chuẩn và lưu mapping **generation ID → nguồn tạo ra bytecode → phiên bản template/script → method**. Không nên ghi log toàn bộ bytecode hoặc nội dung nhạy cảm chỉ để debug.
+To support diagnosing dynamically generated classes, emit standard source/line-number metadata where appropriate and maintain a mapping **generation ID → bytecode generation source → template/script version → method**. Avoid logging full bytecode or sensitive content merely for debugging.
 
-## 6. Ví dụ Java hoàn chỉnh: so sánh lớp thường và hidden class
+## 6. Complete Java example: comparing an ordinary class and a hidden class
 
-Chương trình dưới đây tạo một lớp `Template` thông thường, lấy bytes của `Template.class` và định nghĩa lại chúng thành **hidden class**. Hai biến thể có cùng bytecode nhưng khác **danh tính lớp và quy tắc hiển thị stack**.
+The program below creates an ordinary `Template` class, reads the bytes of `Template.class`, and redefines them as a **hidden class**. Both variants share identical bytecode yet differ in **class identity and stack visibility rules**.
 
-Trong `Template.inspect()`, chương trình gọi `StackWalker` ngay **khi phương thức đang chạy**, kiểm tra lớp hiện tại có xuất hiện trong walker mặc định và walker có `SHOW_HIDDEN_FRAMES` hay không; sau đó tạo exception để kiểm tra `getStackTrace()`.
+Inside `Template.inspect()`, the program calls `StackWalker` right **while the method is executing**, checking whether the current class appears in the default walker and in a walker with `SHOW_HIDDEN_FRAMES`; it then constructs an exception to check `getStackTrace()`.
 
-Tên tệp: **`HiddenClassDiagnosticsDemo.java`**.
+File name: **`HiddenClassDiagnosticsDemo.java`**.
 
 ~~~java
 import java.io.InputStream;
@@ -232,14 +232,14 @@ public class HiddenClassDiagnosticsDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and run
 
 ~~~bash
 javac --release 17 -encoding UTF-8 HiddenClassDiagnosticsDemo.java
 java HiddenClassDiagnosticsDemo
 ~~~
 
-Các API sử dụng ở đây đều có trong Java 15, nên cũng biên dịch được với `javac --release 15 ...`. Chương trình đã được kiểm chứng bằng chế độ `--release 15`, `--release 17` và JVM JDK 24. **Đầu ra chính xác của lần kiểm chứng**:
+The APIs used here all exist in Java 15, so it also compiles with `javac --release 15 ...`. The program was verified using `--release 15`, `--release 17`, and a JDK 24 JVM. **Exact output of the verified run**:
 
 ~~~text
 ordinaryDefaultSeesSelf=true
@@ -256,128 +256,128 @@ firstTraceClass=HiddenClassDiagnosticsDemo
 checks=true
 ~~~
 
-### Giải thích kết quả
+### Explanation of output
 
-1. `ordinaryDefaultSeesSelf=true` và `ordinaryThrowableSeesSelf=true`: với `Template` bình thường, các API stack đang thử có thể tìm thấy frame của lớp đó.
-2. `isHidden=true`: `defineHiddenClass` thật sự định nghĩa hidden class mới từ class file của `Template`.
-3. `nameHasSlash=true`: tên runtime của hidden class có hậu tố dạng `/0x...`; không in toàn bộ vì mỗi lần chạy có thể khác.
-4. `defaultWalkerSeesHidden=false`: walker **không** bật `SHOW_HIDDEN_FRAMES` đã bỏ qua frame của hidden class hiện tại.
-5. `showHiddenWalkerSeesHidden=true`: walker bật **cả** `SHOW_HIDDEN_FRAMES` và `RETAIN_CLASS_REFERENCE` tìm thấy đúng đối tượng `Class<?>` của hidden class.
-6. `capturedThrowableSeesHidden=false`: exception tạo ngay trong hidden class vẫn không cho thấy frame của lớp đó trong `Throwable.getStackTrace()` ở JVM kiểm chứng.
-7. `classForName=notFound`: không tìm lại được hidden class bằng chuỗi tên của nó.
-8. `caughtMessage=boom`: exception phát sinh trong hidden class vẫn đi ra và bị bắt bình thường.
-9. `caughtTraceSeesHidden=false` và `firstTraceClass=HiddenClassDiagnosticsDemo`: frame hidden bị lọc trong trace mặc định; frame của nơi gọi trở thành vị trí đầu tiên nhìn thấy trong ví dụ.
-10. `checks=true`: kiểm tra lại những điều kiện chính bằng biểu thức boolean.
+1. `ordinaryDefaultSeesSelf=true` and `ordinaryThrowableSeesSelf=true`: for ordinary `Template`, the tested stack APIs locate that class's frame.
+2. `isHidden=true`: `defineHiddenClass` genuinely defines a new hidden class from `Template`'s class file.
+3. `nameHasSlash=true`: the hidden class's runtime name has a `/0x...` suffix; the full name is not printed because it can differ on every run.
+4. `defaultWalkerSeesHidden=false`: a walker **without** `SHOW_HIDDEN_FRAMES` skipped the current hidden class's frame.
+5. `showHiddenWalkerSeesHidden=true`: a walker with **both** `SHOW_HIDDEN_FRAMES` and `RETAIN_CLASS_REFERENCE` finds the exact `Class<?>` object of the hidden class.
+6. `capturedThrowableSeesHidden=false`: an exception created inside the hidden class still does not show that class's frame in `Throwable.getStackTrace()` on the tested JVM.
+7. `classForName=notFound`: the hidden class cannot be found again by its name string.
+8. `caughtMessage=boom`: an exception thrown inside the hidden class still propagates out and is caught normally.
+9. `caughtTraceSeesHidden=false` and `firstTraceClass=HiddenClassDiagnosticsDemo`: the hidden frame is filtered out in the default trace; the caller's frame becomes the first visible position in the example.
+10. `checks=true`: re-verifies the main conditions via a boolean expression.
 
-**Không nhầm hai loại hidden:** `SHOW_HIDDEN_FRAMES` là tùy chọn **lọc frame**, còn `Class.isHidden()` là thuộc tính của **lớp**. Một frame do JVM ẩn để đơn giản hóa stack trace không nhất thiết thuộc hidden class mà ứng dụng định nghĩa.
+**Do not confuse two kinds of hidden:** `SHOW_HIDDEN_FRAMES` is a **frame-filtering** option, whereas `Class.isHidden()` is a property of a **class**. A frame hidden by the JVM to simplify stack traces does not necessarily belong to an application-defined hidden class.
 
-**Lưu ý về file phụ:** khi biên dịch, `javac` tạo `HiddenClassDiagnosticsDemo.class` và `HiddenClassDiagnosticsDemo$Template.class`. Chương trình đọc class file thứ hai từ classpath bằng `getResourceAsStream(...)`. Không cần thư viện ngoài hoặc kết nối mạng.
+**Note on auxiliary files:** during compilation, `javac` creates `HiddenClassDiagnosticsDemo.class` and `HiddenClassDiagnosticsDemo$Template.class`. The program reads the second class file from the classpath via `getResourceAsStream(...)`. No external libraries or network connectivity are needed.
 
-## 7. Công cụ chẩn đoán: “không tìm bằng tên” khác “không hiện trong JVM”
+## 7. Diagnostic tools: "not findable by name" differs from "absent from the JVM"
 
-### 7.1. Java agent và `java.lang.instrument.Instrumentation`
+### 7.1. Java agents and `java.lang.instrument.Instrumentation`
 
-Với **một Java agent thực sự đã được khởi tạo** và có đối tượng `Instrumentation`:
+With **an initialized Java agent** holding an `Instrumentation` instance:
 
-| API | Hidden class được bao gồm? | Ý nghĩa |
+| API | Are hidden classes included? | Meaning |
 | --- | --- | --- |
-| `Instrumentation.getAllLoadedClasses()` | **Có**, nếu lớp đang được JVM giữ và liệt kê tại lúc gọi | Danh sách toàn bộ lớp đang có trong JVM bao gồm hidden classes |
-| `Instrumentation.getInitiatedClasses(loader)` | **Không** | API này trả các lớp được class loader tìm được theo tên, nên loại hidden classes |
-| `Class.forName(hidden.getName())` | **Không tìm được** | Không phải cách tra hidden class |
-| `Class.isHidden()` trên một đối tượng `Class<?>` | **Có thể nhận diện** | Cách xác định trực tiếp đối tượng lớp đang giữ |
+| `Instrumentation.getAllLoadedClasses()` | **Yes**, if the class is retained by the JVM and present at call time | List of all classes currently in the JVM, including hidden classes |
+| `Instrumentation.getInitiatedClasses(loader)` | **No** | This API returns classes discoverable by name via the class loader, so it excludes hidden classes |
+| `Class.forName(hidden.getName())` | **Cannot find it** | Not a valid way to look up a hidden class |
+| `Class.isHidden()` on a `Class<?>` object | **Can identify it** | Direct way to check a held class object |
 
-Điều này giải thích vì sao một profiler hoặc công cụ instrumentation có thể phát hiện hidden class dù ứng dụng không gọi `Class.forName` để tìm nó được.
+This explains why a profiler or instrumentation tool can detect a hidden class even though the application cannot call `Class.forName` to locate it.
 
-`getAllLoadedClasses()` chỉ dùng được nếu bạn đang viết/điều khiển **agent**, không phải một phương thức tĩnh có thể gọi từ bất kỳ code ứng dụng nào. Nếu muốn inspect từ ứng dụng bình thường, nên lưu `Class<?>` hoặc method handle trong hệ thống sinh mã từ đầu.
+`getAllLoadedClasses()` is only available if you are writing/controlling an **agent**, not as a static method callable from arbitrary application code. If you want to inspect from normal application code, retain the `Class<?>` or method handle in the code-generation system from the start.
 
-**Giới hạn instrumentation:** khả năng *liệt kê* không có nghĩa có thể sửa bytecode của hidden class bằng `redefineClasses`/`retransformClasses`. Hidden classes không phải mục tiêu sửa đổi lớp theo cơ chế instrumentation thông thường; với code cần tái tạo, thiết kế đường sinh **một hidden class mới** từ nguồn/bytecode mới thay vì giả định hot-redefine lớp cũ. Khi dùng agent, kiểm tra chính sách và `isModifiableClass(Class<?>)` trước mọi hành động sửa lớp.
+**Instrumentation limitation:** being able to *enumerate* does not mean you can modify a hidden class's bytecode with `redefineClasses`/`retransformClasses`. Hidden classes are not valid class-modification targets under standard instrumentation mechanisms; for code requiring regeneration, design a path to generate **a new hidden class** from new source/bytecode rather than assuming hot-redefinition of the old class. When using an agent, check policy and `isModifiableClass(Class<?>)` before any class-modification attempt.
 
 ### 7.2. JVM Tool Interface (JVMTI)
 
-Trong đặc tả JVM TI hiện hành:
+In the current JVM TI specification:
 
-- `GetLoadedClasses` bao gồm hidden classes nếu chúng có mặt trong JVM tại thời điểm liệt kê.
-- `GetClassLoaderClasses` **không** bao gồm hidden classes, vì loader không thể tìm chúng bằng tên thông thường.
-- `GetClassSignature` cho hidden class có dạng **khác JNI type signature chuẩn** của named class; không thể giả định mọi chuỗi signature đều hợp lệ như type descriptor của lớp bình thường.
+- `GetLoadedClasses` includes hidden classes if they are present in the JVM at enumeration time.
+- `GetClassLoaderClasses` does **not** include hidden classes, because the loader cannot find them by ordinary name.
+- `GetClassSignature` for a hidden class has a form **different from standard JNI type signatures** of named classes; do not assume every signature string is valid as an ordinary class type descriptor.
 
-Vì vậy, **đừng viết debugger/agent dựa duy nhất vào danh sách lớp tra được theo tên** để kết luận hidden class không tồn tại. Tương tự, đừng ép tên chứa `/` của hidden class thành tên class để tự gọi `ClassLoader.loadClass`.
+Therefore, **do not write debuggers/agents relying solely on name-discoverable class lists** to conclude a hidden class does not exist. Likewise, do not coerce a hidden class name containing `/` into a class name to pass to `ClassLoader.loadClass`.
 
-### 7.3. JFR, debugger và profilers
+### 7.3. JFR, debuggers, and profilers
 
-Java Flight Recorder (JFR), debugger dùng JDWP/JVMTI và profilers có các điểm quan sát khác `Throwable.getStackTrace()`. Việc chúng thấy lớp/frame nào phụ thuộc **loại sự kiện, cách lấy stack, các tùy chọn ghi nhận, thời điểm lấy mẫu, phiên bản JDK và khả năng của công cụ**.
+Java Flight Recorder (JFR), debuggers using JDWP/JVMTI, and profilers have different observation points from `Throwable.getStackTrace()`. Which classes/frames they see depends on **event type, stack-capture method, recording options, sampling moment, JDK version, and tool capabilities**.
 
-Không nên hứa rằng chỉ bật JFR là mọi frame hidden sẽ hiện, hoặc rằng vì `Throwable` đã lọc frame thì JVM TI/JFR không thể ghi nhận lớp. Cách thực hành đúng là xác minh bằng chính **bản JDK và công cụ** đang chạy sản phẩm, lưu tên/cấu hình tool trong kết quả điều tra.
+Do not promise that merely enabling JFR will make every hidden frame appear, or that because `Throwable` filtered a frame, JVM TI/JFR cannot record the class. The right practice is to verify with the exact **JDK version and tools** running in production, recording tool names/configurations in investigation findings.
 
-Với HotSpot/JDK hỗ trợ Unified Logging, có thể xem hoạt động class loading khi cần:
+With HotSpot/JDK supporting Unified Logging, class loading activity can be inspected when needed:
 
 ~~~bash
 java -Xlog:class+load=info -cp . HiddenClassDiagnosticsDemo
 ~~~
 
-Lệnh này có thể tạo **rất nhiều dòng log**, trong đó có thông tin tải lớp, nên dùng khi chẩn đoán và lọc theo phạm vi phù hợp. Đừng nhầm log “đã định nghĩa class” với bằng chứng class còn sống mãi. Có thể cấu hình thêm class unloading logging tùy JDK, nhưng sample ngắn trên **không bảo đảm sẽ có một sự kiện unload**.
+This command can produce **many log lines**, including class-loading info, so use it during diagnostics and filter to an appropriate scope. Do not confuse a "class defined" log entry with proof that the class remains alive forever. Class-unloading logging can also be configured depending on the JDK, though the short sample above **does not guarantee an unload event will occur**.
 
-## 8. Tác động đến vòng đời và việc chẩn đoán sau khi lớp được giải phóng
+## 8. Lifecycle impact and diagnosing after a class is freed
 
-Theo cơ chế hidden class, JVM có thể dỡ một hidden class **không strong** khi nó không còn được tham chiếu theo những quy tắc hiện hành; `ClassOption.STRONG` thay đổi quan hệ giữ sống giữa class và class loader.
+Under the hidden class mechanism, the JVM can unload a **non-strong** hidden class when it is no longer referenced under current rules; `ClassOption.STRONG` changes the retention relationship between the class and the class loader.
 
-**Đối với chẩn đoán:**
+**For diagnostics:**
 
-- Một hidden class xuất hiện trong lần chụp danh sách JVM trước nhưng không còn ở lần sau **không tự động có nghĩa rò rỉ hay lỗi**. Nó có thể đã được dỡ hợp lệ.
-- Khi còn tham chiếu mạnh tới `Class<?>`, đối tượng của class, method handle hoặc những cấu trúc khác giữ lớp sống, hành vi unload sẽ khác. Đừng dùng `System.gc()` làm kiểm chứng có tính quyết định về thời điểm dỡ lớp.
-- Nếu ứng dụng sinh rất nhiều hidden classes, theo dõi **số lượng tạo, số lượng còn sống, tần suất sinh mã, tải metaspace, class unloading và thời gian GC** theo khả năng quan sát của runtime. Chỉ nhìn trace ngắn không đủ để đánh giá metaspace.
-- Nếu cần kiểm tra lỗi xảy ra muộn, log **generation ID, script/template version, nguồn bytecode, tên lớp chủ sinh và vị trí call site** ngay khi sinh code. Không cố khôi phục lớp từ hậu tố tên sau khi frame hoặc class đã biến mất.
+- A hidden class appearing in an earlier JVM class-list snapshot and disappearing in a later one **does not automatically indicate a leak or bug**. It may have been validly unloaded.
+- While strong references remain to `Class<?>`, instances of the class, method handles, or other structures keeping the class alive, unloading behavior will differ. Do not use `System.gc()` as a deterministic check on unloading timing.
+- If an application generates many hidden classes, monitor **creation count, live count, generation frequency, metaspace load, class unloading, and GC time** using runtime observability. Looking only at short traces is not enough to evaluate metaspace.
+- If you need to investigate late-occurring errors, log **generation ID, script/template version, bytecode source, generating host class name, and call-site location** right at code-generation time. Do not attempt to reconstruct the class from a name suffix after frames or classes have disappeared.
 
-`STRONG` **không** phải công tắc giúp stack trace hiện hidden frames, và `SHOW_HIDDEN_FRAMES` **không** phải công tắc điều khiển vòng đời class.
+`STRONG` is **not** a switch making stack traces show hidden frames, and `SHOW_HIDDEN_FRAMES` is **not** a switch controlling class lifecycle.
 
-## 9. Hướng dẫn điều tra một lỗi từ mã sinh động
+## 9. Guide to investigating an error from dynamically generated code
 
-Giả sử hệ thống gọi một `MethodHandle` trỏ tới hidden class và log chỉ xuất hiện lỗi ở lớp dispatcher.
+Suppose a system invokes a `MethodHandle` pointing to a hidden class and logs show an error only at the dispatcher class.
 
-**Quy trình hợp lý:**
+**Sensible workflow:**
 
-1. **Bảo toàn exception thật:** ghi lại loại exception, thông điệp, cause, suppressed exceptions và context nghiệp vụ; không thay mọi lỗi thành một exception chung làm mất thông tin.
-2. **Gắn context tại biên sinh mã:** tạo generation ID và ghi mapping đến nguồn/template, phiên bản, component và class/method mục tiêu. Đừng dùng mỗi `hiddenClass.getName()` làm khóa truy vết.
-3. **Giữ handle trực tiếp:** dùng `Lookup`/`Class<?>`/`MethodHandle` khi cần kiểm tra. Không gọi `Class.forName` trên tên hidden.
-4. **Khi cần xem stack thật**, bổ sung điểm chụp `StackWalker` **bên trong đường thực thi đang sống** với `SHOW_HIDDEN_FRAMES`; nếu cần biết class nào là hidden, thêm `RETAIN_CLASS_REFERENCE`.
-5. **Kiểm tra metadata debug** trong class file do framework tạo; nếu thiếu tên file/dòng, tính năng hiển thị frame không thể tự đoán ra mapping với mã nguồn.
-6. **Nếu dùng agent**, so sánh `getAllLoadedClasses` với các API loader-discoverable. Đừng dùng danh sách initiated classes làm số liệu tổng lớp trong JVM.
-7. **Khi nghi metaspace/classloader leak**, dùng số liệu class loading/unloading và bộ nhớ theo thời gian; phân biệt hidden class mạnh/yếu và các tham chiếu giữ sống.
-8. **Với code sinh động kém tin cậy**, không bật logging tràn lan thông tin nhạy cảm. Chỉ ghi metadata cần thiết, giới hạn truy cập và lưu log theo chính sách bảo mật.
+1. **Preserve the real exception:** record exception class, message, cause, suppressed exceptions, and business context; do not replace every error with a generic exception that strips information.
+2. **Attach context at the code-generation boundary:** create a generation ID and record a mapping to the source/template, version, component, and target class/method. Do not rely solely on `hiddenClass.getName()` as a trace key.
+3. **Keep direct handles:** use `Lookup`/`Class<?>`/`MethodHandle` when inspection is needed. Do not call `Class.forName` on hidden names.
+4. **When you need to see the real stack**, add a `StackWalker` capture point **inside the live execution path** with `SHOW_HIDDEN_FRAMES`; if you need to identify which classes are hidden, add `RETAIN_CLASS_REFERENCE`.
+5. **Inspect debug metadata** in class files produced by the framework; if source file/line info is missing, frame display features cannot guess source mappings automatically.
+6. **If using an agent**, compare `getAllLoadedClasses` with loader-discoverable APIs. Do not treat initiated class lists as total classes in the JVM.
+7. **When suspecting metaspace/classloader leaks**, examine class loading/unloading metrics and memory over time; distinguish strong/weak hidden classes and retaining references.
+8. **For less-trusted generated code**, avoid flooding logs with sensitive details. Log only necessary metadata, restrict access, and store logs per security policy.
 
-### Các nhầm lẫn dễ gặp
+### Common misconceptions
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Stack trace không hiện phương thức sinh mã, vậy nó không chạy” | Hidden frames có thể bị lọc khỏi trace mặc định |
-| “`getName()` trả chuỗi thì có thể `Class.forName` lại” | Tên hidden class không là binary name tìm được qua loader |
-| “Bật `RETAIN_CLASS_REFERENCE` là sẽ hiện hidden frame” | Cần **`SHOW_HIDDEN_FRAMES`** để không lọc chúng |
-| “`SHOW_HIDDEN_FRAMES` chỉ hiển thị hidden classes của ứng dụng” | Có thể hiện cả reflection và hidden implementation frames |
-| “`getCallerClass()` sẽ trả hidden caller nếu bật SHOW_HIDDEN_FRAMES” | `getCallerClass()` vẫn lọc hidden/MethodHandle/reflection frames |
-| “Công cụ JVM TI không thấy hidden class vì Class.forName thất bại” | `GetLoadedClasses` bao gồm hidden classes |
-| “`getAllLoadedClasses` và `getInitiatedClasses` luôn có cùng tập” | Hidden classes thuộc nhóm khác biệt quan trọng |
-| “Có thể sửa trực tiếp hidden class như lớp thường trong mọi agent” | Không được suy ra khả năng sửa từ khả năng liệt kê |
-| “Mất frame nghĩa là class đã unload” | Lọc stack và vòng đời class là hai vấn đề độc lập |
-| “Bật `STRONG` sẽ làm stack trace đầy đủ” | STRONG liên quan quan hệ giữ sống, không phải hiển thị frame |
+| "The stack trace doesn't show the generated method, so it didn't run" | Hidden frames can be filtered out of default traces |
+| "`getName()` returns a string, so `Class.forName` can load it again" | A hidden class name is not a binary name discoverable via a loader |
+| "Enabling `RETAIN_CLASS_REFERENCE` makes hidden frames appear" | **`SHOW_HIDDEN_FRAMES`** is needed so they are not filtered out |
+| "`SHOW_HIDDEN_FRAMES` only shows application hidden classes" | It can also reveal reflection and hidden implementation frames |
+| "`getCallerClass()` will return a hidden caller if `SHOW_HIDDEN_FRAMES` is on" | `getCallerClass()` still filters out hidden/`MethodHandle`/reflection frames |
+| "JVM TI tools can't see hidden classes because `Class.forName` fails" | `GetLoadedClasses` includes hidden classes |
+| "`getAllLoadedClasses` and `getInitiatedClasses` always return the same set" | Hidden classes are an important point of divergence |
+| "Hidden classes can be modified directly like ordinary classes in any agent" | Modifiability must not be inferred from enumerability |
+| "Missing frame means the class has already unloaded" | Stack filtering and class lifecycle are two independent issues |
+| "Enabling `STRONG` makes stack traces complete" | `STRONG` governs liveness retention, not frame visibility |
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Câu 1.** Một exception được ném trong hidden class, nhưng `ex.getStackTrace()[0]` lại là phương thức dispatcher. Điều này có thể đúng không? **Có**. Stack trace mặc định có thể lọc frame của hidden class.
+**Question 1.** An exception is thrown inside a hidden class, yet `ex.getStackTrace()[0]` is the dispatcher method. Can this be valid? **Yes**. Default stack traces can filter out hidden class frames.
 
-**Câu 2.** Muốn xét `getDeclaringClass().isHidden()` trên các frame bị ẩn, cần những option nào? **`SHOW_HIDDEN_FRAMES` và `RETAIN_CLASS_REFERENCE`**.
+**Question 2.** To check `getDeclaringClass().isHidden()` on hidden frames, which options are needed? **`SHOW_HIDDEN_FRAMES` and `RETAIN_CLASS_REFERENCE`**.
 
-**Câu 3.** Tại sao `Class.forName(hidden.getName())` thất bại trong khi agent vẫn liệt kê được class? Vì hidden class **không tìm được theo tên thông thường**, nhưng JVM vẫn có đối tượng class và các API enumerate-all có thể thấy nó.
+**Question 3.** Why does `Class.forName(hidden.getName())` fail while an agent can still list the class? Because hidden classes are **not discoverable by ordinary name**, yet the JVM still has the class object and enumerate-all APIs can see it.
 
-**Câu 4.** Có thể chờ đến sau khi hidden method đã trả về rồi gọi `StackWalker` từ main để xem lại frame cũ không? **Không**. `StackWalker` duyệt stack của thread hiện tại tại lúc gọi; cần chụp stack trong lúc phương thức còn hoạt động hoặc dùng điểm quan sát khác.
+**Question 4.** Can you wait until after a hidden method returns and then call `StackWalker` from `main` to inspect the old frame? **No**. `StackWalker` walks the current thread's stack at the time of the call; you must capture the stack while the method is still active or use another observation point.
 
-**Câu 5.** Một hidden frame hiện ra nhưng không có line number. `SHOW_HIDDEN_FRAMES` có thể tự khôi phục nguồn không? **Không**. Công cụ còn phụ thuộc metadata debug và mapping của hệ thống sinh mã.
+**Question 5.** A hidden frame appears without a line number. Can `SHOW_HIDDEN_FRAMES` automatically recover the source? **No**. Tools also depend on debug metadata and mappings from the code-generation system.
 
-## Tài liệu chuẩn còn áp dụng
+## Applicable official documentation
 
-- Oracle Java SE 26, **`MethodHandles.Lookup#defineHiddenClass`** và tùy chọn `STRONG`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- Oracle Java SE 25, **`StackWalker`** (lọc hidden frames mặc định, `getCallerClass`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StackWalker.html
+- Oracle Java SE 26, **`MethodHandles.Lookup#defineHiddenClass`** and the `STRONG` option: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
+- Oracle Java SE 25, **`StackWalker`** (default filtering of hidden frames, `getCallerClass`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StackWalker.html
 - Oracle Java SE 25, **`StackWalker.Option`** (`SHOW_HIDDEN_FRAMES`, `RETAIN_CLASS_REFERENCE`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StackWalker.Option.html
 - Oracle Java SE 25, **`StackWalker.StackFrame`** (`getDeclaringClass`, `getFileName`, `getLineNumber`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StackWalker.StackFrame.html
-- Oracle Java SE 26, **`Instrumentation`** (`getAllLoadedClasses` và `getInitiatedClasses`): https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html
+- Oracle Java SE 26, **`Instrumentation`** (`getAllLoadedClasses` and `getInitiatedClasses`): https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html
 - Oracle Java SE 26, **JVM Tool Interface** (`GetLoadedClasses`, `GetClassLoaderClasses`, `GetClassSignature`): https://docs.oracle.com/en/java/javase/26/docs/specs/jvmti.html
-- Oracle Java 15 Release Notes, **JEP 371 Hidden Classes** (tên hidden class không phải binary name): https://www.oracle.com/java/technologies/javase/15-relnote-issues.html
-- OpenJDK **JEP 371: Hidden Classes**, chuẩn hóa từ Java 15: https://openjdk.org/jeps/371
+- Oracle Java 15 Release Notes, **JEP 371 Hidden Classes** (hidden class name is not a binary name): https://www.oracle.com/java/technologies/javase/15-relnote-issues.html
+- OpenJDK **JEP 371: Hidden Classes**, standardized in Java 15: https://openjdk.org/jeps/371

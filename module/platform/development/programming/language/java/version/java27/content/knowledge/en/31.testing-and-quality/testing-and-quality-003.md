@@ -1,79 +1,79 @@
-# Parameterized test, dữ liệu biên và kiểm thử dựa trên thuộc tính
+# Parameterized Tests, Boundary Data, and Property-Based Testing
 
-## 1. Ba cách tăng độ tin cậy cho kiểm thử
+## 1. Three Ways to Increase Test Confidence
 
-Một chương trình có thể vượt qua mọi ví dụ quen thuộc nhưng sai ở **giá trị biên**, **null**, **chuỗi Unicode**, **số nguyên tràn**, **ngày nhuận** hoặc **tổ hợp nhiều điều kiện**. Với Java 27, xây dựng bộ kiểm thử tốt đòi hỏi trả lời hai câu hỏi: hệ thống có thực hiện đúng những ví dụ trong hợp đồng không, và những bất biến nào vẫn đúng với rất nhiều đầu vào khác?
+A program may pass all familiar examples yet fail on **boundary values**, **null**, **Unicode strings**, **integer overflow**, **leap days**, or **multi-condition combinations**. In Java 27, building a strong test suite requires answering two questions: does the system satisfy the examples in its contract, and which invariants hold across a wide variety of other inputs?
 
-Ba phương pháp bổ sung cho nhau:
+Three complementary approaches:
 
-- **Parameterized testing**: chạy cùng một test method với nhiều bộ dữ liệu có expected result được xác định.
-- **Boundary value analysis**: tập trung vào nơi hành vi có thể đổi, ví dụ min, max, ngay trong/ngoài biên.
-- **Property-based testing (PBT)**: sinh nhiều đầu vào trong một miền rồi kiểm tra thuộc tính chung; khi phát hiện phản ví dụ, framework có thể thử thu nhỏ (*shrinking*).
+- **Parameterized testing**: running the same test method across multiple datasets with defined expected results.
+- **Boundary value analysis**: focusing on points where behavior can change, such as min, max, and just inside/outside boundaries.
+- **Property-based testing (PBT)**: generating many inputs within a domain and checking general properties; when a counterexample is found, the framework can attempt to minimize it (*shrinking*).
 
 ~~~mermaid
 flowchart TD
-    S["Đặc tả / hợp đồng"] --> P["Các phân lớp đầu vào"]
-    P --> B["Ca thử ví dụ + dữ liệu biên"]
-    P --> I["Bất biến / property"]
+    S["Specification / contract"] --> P["Input partitions"]
+    P --> B["Example cases + boundary data"]
+    P --> I["Invariants / properties"]
     B --> J["JUnit parameterized tests"]
     I --> G["Generator"]
     G --> T["PBT engine"]
     T --> K["Counterexample + shrinking"]
-    K --> R["Regression case cố định"]
+    K --> R["Fixed regression case"]
     J --> C["CI"]
     R --> C
 ~~~
 
-**Không thay thế hoàn toàn phương pháp nào bằng phương pháp khác.** Một generator có thể không tạo được trường hợp cực hiếm; một bảng ví dụ có thể không bao phủ hết miền; một property thiếu chặt chẽ có thể được thỏa mãn bởi một implementation sai.
+**Do not replace any approach completely with another.** A generator might miss an ultra-rare case; an example table might not cover the whole domain; an overly weak property could be satisfied by a buggy implementation.
 
-## 2. Framework hiện hành và ranh giới tương thích
+## 2. Current Frameworks and Compatibility Boundaries
 
-**JUnit Jupiter 6.1.3** là phiên bản ổn định được phát hành năm 2026, hỗ trợ Java 17 trở lên và thích hợp để kiểm thử mã nguồn dành cho Java 27. Những API ổn định được dùng ở đây gồm **@ParameterizedTest**, **@ValueSource**, **@CsvSource**, **@MethodSource**, **@CsvFileSource**, **@NullAndEmptySource** và **Assertions**.
+**JUnit Jupiter 6.1.3** is a stable version released in 2026, supporting Java 17 and above and suited for testing code targeting Java 27. The stable APIs used here include **@ParameterizedTest**, **@ValueSource**, **@CsvSource**, **@MethodSource**, **@CsvFileSource**, **@NullAndEmptySource**, and **Assertions**.
 
-**jqwik 1.10.2** là framework PBT hiện hành với **@Property**, **@ForAll**, **@Provide**, **Arbitrary**, shrinking và seed để tái hiện. Phiên bản này theo tài liệu của dự án dùng dòng **JUnit Platform 1.14.x**.
+**jqwik 1.10.2** is a current PBT framework featuring **@Property**, **@ForAll**, **@Provide**, **Arbitrary**, shrinking, and seeds for replay. Per the project's documentation, this version targets the **JUnit Platform 1.14.x** line.
 
-**Cần đặc biệt lưu ý:** JUnit **6.1.3** sử dụng **JUnit Platform 6.x**, trong khi jqwik **1.10.2** được tài liệu hóa với Platform **1.14.x**. Hai ví dụ build trong bài là **hai phương án cấu hình độc lập**. Không ghép chúng vào cùng test runtime khi chưa có xác nhận compatibility và chưa kiểm tra dependency resolution. Các khái niệm kiểm thử vẫn áp dụng ở nhiều phiên bản framework, nhưng các con số version không được phép trộn tùy tiện.
+**Important note:** JUnit **6.1.3** uses **JUnit Platform 6.x**, whereas jqwik **1.10.2** is documented with Platform **1.14.x**. The two build examples in this lesson are **two independent configuration options**. Do not combine them into the same test runtime without confirming compatibility and checking dependency resolution. Testing concepts apply across framework versions, but version numbers must not be mixed arbitrarily.
 
-| Mục tiêu | Phương tiện ưu tiên | Lý do |
+| Goal | Preferred Tool | Reason |
 |---|---|---|
-| Danh sách các ví dụ nhỏ | @ValueSource | Một tham số cho mỗi invocation |
-| Bảng value/min/max/expected | @CsvSource | Một hàng là một case |
-| Tạo object hoặc dữ liệu liên quan | @MethodSource | Dễ biểu đạt bằng Java |
-| Bảng được quản lý riêng | @CsvFileSource | Dễ review và tái sử dụng |
-| null/empty/blank | @NullAndEmptySource + ValueSource | Rõ ràng về giá trị đặc biệt |
-| Nhiều input hợp lệ sinh tự động | jqwik @Property | Generator + shrinking |
-| Sinh dữ liệu có seed không dùng PBT engine | JUnit @Test + SplittableRandom | Dễ áp dụng, không tự shrink |
+| Small list of examples | @ValueSource | One argument per invocation |
+| Table of value/min/max/expected | @CsvSource | One row per case |
+| Creating objects or related data | @MethodSource | Easy to express in Java |
+| Separately managed table | @CsvFileSource | Easy to review and reuse |
+| null/empty/blank | @NullAndEmptySource + ValueSource | Explicit handling of special values |
+| Many automatically generated valid inputs | jqwik @Property | Generators + shrinking |
+| Seeded data generation without a PBT engine | JUnit @Test + SplittableRandom | Easy to adopt, no automatic shrinking |
 
-Dự án mới nên ưu tiên Jupiter thay vì **JUnit Vintage** — engine chủ yếu phục vụ di chuyển kiểm thử JUnit cũ và đã bị đánh dấu deprecated trong tài liệu JUnit 6.
+New projects should prefer Jupiter over **JUnit Vintage** — an engine primarily intended for migrating legacy JUnit tests and marked deprecated in JUnit 6 documentation.
 
-## 3. Test oracle: điều gì chứng minh kết quả đúng?
+## 3. Test Oracle: What Proves a Result Is Correct?
 
-**Test oracle** là cơ sở để xác định một lần chạy thành công hay thất bại. Với các ví dụ, oracle có thể là expected value cụ thể; với PBT, đó là một phát biểu phải đúng cho mọi đầu vào hợp lệ.
+A **test oracle** is the basis for deciding whether an execution passes or fails. For examples, the oracle can be a concrete expected value; for PBT, it is a statement that must hold for all valid inputs.
 
-Ví dụ quy tắc **clamp(value, min, max)**:
+Example rules for **clamp(value, min, max)**:
 
-1. **min <= max** là điều kiện để đoạn [min, max] hợp lệ.
-2. Kết quả luôn nằm trong [min, max].
-3. Nếu value < min, kết quả bằng min.
-4. Nếu value > max, kết quả bằng max.
-5. Nếu value ở trong đoạn, kết quả bằng value.
-6. Nếu min > max, ném **IllegalArgumentException**.
-7. Trường hợp min == max là một đoạn chỉ có một phần tử và vẫn hợp lệ.
+1. **min <= max** is required for the interval [min, max] to be valid.
+2. The result always lies in [min, max].
+3. If value < min, the result equals min.
+4. If value > max, the result equals max.
+5. If value is inside the interval, the result equals value.
+6. If min > max, throw **IllegalArgumentException**.
+7. The case min == max is a valid single-element interval.
 
 ~~~text
-Ví dụ cụ thể:
+Concrete example:
   clamp(15, 1, 10) = 10
 
-Thuộc tính:
-  với mọi value, min, max mà min <= max:
+Property:
+  for all value, min, max where min <= max:
   min <= clamp(value, min, max) <= max
 ~~~
 
-Cần hạn chế test mà **expected được tính bằng chính thuật toán của implementation**. Nếu hai bản cùng sai, bộ test vẫn có thể xanh. Hãy lấy hợp đồng làm nguồn oracle chính.
+Avoid tests where **expected values are computed using the exact same algorithm as the implementation**. If both share the same flaw, the test suite can still pass. Use the contract as the primary oracle.
 
-## 4. Class Java được kiểm thử xuyên suốt
+## 4. The Java Class Tested Throughout
 
-**Tệp src/main/java/example/RangeLimiter.java:**
+**File src/main/java/example/RangeLimiter.java:**
 
 ~~~java
 package example;
@@ -81,7 +81,7 @@ package example;
 public final class RangeLimiter {
     private RangeLimiter() {}
 
-    /** Kẹp giá trị vào đoạn đóng [min, max]. */
+    /** Clamps value into the closed interval [min, max]. */
     public static int clamp(int value, int min, int max) {
         if (min > max) {
             throw new IllegalArgumentException("min must not exceed max");
@@ -91,8 +91,8 @@ public final class RangeLimiter {
     }
 
     /**
-     * Mã kỹ thuật dài từ 1 đến 8 ký tự ASCII.
-     * Bắt đầu bằng A-Z; phần sau gồm A-Z, 0-9 hoặc dấu -.
+     * Technical code of 1 to 8 ASCII characters.
+     * Starts with A-Z; remaining characters are A-Z, 0-9, or -.
      */
     public static boolean isValidCode(String raw) {
         return raw != null
@@ -102,13 +102,13 @@ public final class RangeLimiter {
 }
 ~~~
 
-Đây là hàm thuần Java, không I/O, không state dùng chung. Nó phù hợp để học cơ chế parameterization và property testing mà không cần mock.
+These are pure Java functions with no I/O and no shared state. They are well suited for learning parameterization and property testing without needing mocks.
 
-**Không áp dụng grammar ASCII này cho tên người hoặc văn bản tiếng Việt.** Mỗi trường đầu vào cần chính sách phù hợp; một mã định danh kỹ thuật có thể hạn chế ký tự, còn display name thường cần hỗ trợ Unicode.
+**Do not apply this ASCII grammar to personal names or Vietnamese text.** Each input field needs an appropriate policy; a technical identifier may restrict characters, whereas a display name usually needs Unicode support.
 
-## 5. Cấu hình JUnit Jupiter bằng Gradle
+## 5. Configuring JUnit Jupiter with Gradle
 
-Ví dụ cấu hình **build.gradle (Groovy DSL)** để chạy các ví dụ JUnit:
+Example **build.gradle (Groovy DSL)** configuration to run the JUnit examples:
 
 ~~~groovy
 plugins {
@@ -130,25 +130,25 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Dependency tổng hợp **junit-jupiter** kéo theo Jupiter API, engine và **junit-jupiter-params**; không cần thêm params nếu đã dùng aggregator đúng phiên bản.
+The aggregator dependency **junit-jupiter** pulls in the Jupiter API, engine, and **junit-jupiter-params**; there is no need to add params separately when using the matching aggregator version.
 
-Cách chạy khi dự án đã có Gradle Wrapper:
+How to run when the project already has the Gradle Wrapper:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat test
 ~~~
 
-Những lệnh chỉ minh họa cách chạy khi setup đã tồn tại; bước viết kiến thức này không chạy Gradle và không sửa build files của dự án khác.
+These commands only illustrate how to run tests once a setup exists; authoring this knowledge content does not run Gradle or modify build files of other projects.
 
-## 6. @ParameterizedTest tạo nhiều test invocations
+## 6. @ParameterizedTest Creates Multiple Test Invocations
 
-Một parameterized test có cùng test body, nhưng được gọi nhiều lần với những argument khác nhau.
+A parameterized test shares one test body but is invoked multiple times with different arguments.
 
 ~~~java
 package example;
@@ -170,13 +170,13 @@ class RangeLimiterBasicTest {
 }
 ~~~
 
-JUnit thực hiện năm invocations. Tên có **{index}** và **{0}** cho biết lần chạy và giá trị đối số đầu, giúp đọc báo cáo kiểm thử.
+JUnit performs five invocations. The display name with **{index}** and **{0}** shows the invocation number and first argument value, making test reports easier to read.
 
-**Lợi ích:** không phải sao chép năm phương thức test giống nhau. **Giới hạn:** nếu các giá trị đều từ cùng một phân lớp, nhiều invocation chưa chắc làm tăng khả năng phát hiện lỗi.
+**Benefit:** avoids duplicating five identical test methods. **Limitation:** if all values come from the same partition, adding invocations does not necessarily increase bug detection.
 
-## 7. @ValueSource: một cột dữ liệu đơn giản
+## 7. @ValueSource: A Simple Single Column of Data
 
-**@ValueSource** cung cấp các literal của một kiểu cho **một tham số**, ví dụ int, long, String, char hoặc Class trong những loại được hỗ trợ.
+**@ValueSource** supplies literals of a single type for **one parameter**, such as int, long, String, char, or Class among the supported types.
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -195,9 +195,9 @@ class ValidCodeTest {
 }
 ~~~
 
-Bảng trên có trường hợp dài tối thiểu, có dấu gạch, dài tối đa và chuỗi vẫn hợp lệ dù gồm nhiều dấu gạch. Nếu cần thay đổi **nhiều tham số cùng lúc**, không lạm dụng ValueSource; dùng CsvSource hoặc MethodSource.
+This table includes minimum length, hyphen usage, maximum length, and a string that remains valid despite multiple hyphens. When you need to vary **multiple parameters simultaneously**, do not abuse ValueSource; use CsvSource or MethodSource instead.
 
-## 8. @CsvSource: test nhiều cột tương ứng
+## 8. @CsvSource: Testing Multiple Corresponding Columns
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -229,18 +229,18 @@ class ClampCsvTest {
 }
 ~~~
 
-Mỗi dòng CSV tương ứng một bộ **value/min/max/expected**. JUnit chuyển các giá trị dạng text thành int theo bộ converter đã hỗ trợ.
+Each CSV row maps to a **value/min/max/expected** tuple. JUnit converts text values into int using its built-in argument converters.
 
-Bảng bao phủ: cực trị kiểu int, ngay ngoài biên, tại biên, ngay trong biên, trường hợp giữa đoạn và đoạn một điểm. Các expected được viết tường minh, không dựa vào việc gọi lại thuật toán kẹp của code đang test.
+The table covers: int extremes, just outside boundaries, at boundaries, just inside boundaries, mid-interval, and a single-point interval. Expected values are written explicitly rather than calling the clamping logic under test.
 
-## 9. Bẫy null và chuỗi rỗng trong CSV
+## 9. Null and Empty String Pitfalls in CSV
 
-Ở **@CsvSource**, theo quy tắc mặc định:
+In **@CsvSource**, under default rules:
 
-- Một cột **để trống và không quote** được diễn giải thành **null**.
-- Một cột **rỗng nhưng được quote bằng cặp dấu nháy đơn** là chuỗi **""**.
-- Các cột text không quote có thể được trim theo quy tắc whitespace của source.
-- Dấu phân cách mặc định là dấu phẩy.
+- An **unquoted empty** column is interpreted as **null**.
+- An **empty column quoted with single quotes** becomes the empty string **""**.
+- Unquoted text columns may be trimmed per the source's whitespace rules.
+- The default delimiter is a comma.
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -264,11 +264,11 @@ class CsvNullVsEmptyTest {
 }
 ~~~
 
-**Không truyền null cho tham số primitive như int:** JUnit sẽ thất bại ở bước chuyển arguments. Nếu cần kiểm tra null, hãy dùng wrapper như Integer hoặc String tùy contract.
+**Do not pass null to a primitive parameter such as int:** JUnit will fail during argument conversion. If you need to test null, use a wrapper like Integer or String depending on the contract.
 
-Với **@CsvFileSource**, dấu quote mặc định thường là **dấu nháy kép**, khác @CsvSource. Đừng mặc định hai source có cùng quy tắc CSV dù dữ liệu trông giống nhau.
+With **@CsvFileSource**, the default quote character is typically **double quotes**, unlike @CsvSource. Never assume both sources share identical CSV parsing rules even when data looks similar.
 
-## 10. @NullAndEmptySource và blank strings
+## 10. @NullAndEmptySource and Blank Strings
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -289,15 +289,15 @@ class InvalidCodeTest {
 }
 ~~~
 
-Ba nhóm cần phân biệt:
+Three categories to distinguish:
 
-- **null:** thiếu reference.
-- **empty:** chuỗi length = 0.
-- **blank:** có ký tự nhưng chỉ gồm whitespace theo quy tắc được chọn.
+- **null:** missing reference.
+- **empty:** string with length = 0.
+- **blank:** non-empty characters consisting only of whitespace under the chosen rule.
 
-**@NullSource** và **@EmptySource** có thể dùng riêng hoặc kết hợp qua **@NullAndEmptySource**. EmptySource chỉ hỗ trợ một tập kiểu xác định như String, array và các collection tương thích; không có nghĩa mọi loại object đều được tự động tạo một giá trị rỗng.
+**@NullSource** and **@EmptySource** can be used individually or combined via **@NullAndEmptySource**. EmptySource supports only a defined set of types such as String, arrays, and compatible collections; it does not automatically synthesize an empty value for arbitrary object types.
 
-## 11. @MethodSource cho object và dữ liệu có quan hệ
+## 11. @MethodSource for Objects and Related Data
 
 ~~~java
 package example;
@@ -330,13 +330,13 @@ class ClampMethodSourceTest {
 }
 ~~~
 
-Với test instance lifecycle mặc định của Jupiter, source method trong cùng test class thường cần **static**. Có những quy tắc khác khi dùng **PER_CLASS**; chỉ đổi lifecycle nếu có lý do rõ ràng.
+Under Jupiter's default test instance lifecycle, a source method in the same test class normally must be **static**. Different rules apply with **PER_CLASS**; switch lifecycle only when there is a clear reason.
 
-MethodSource tiện khi có **records**, **lists**, **dates**, **complex objects** hoặc việc xây expected có nhiều trường. Không nên gọi production database hoặc mạng để tạo input cho một unit test vốn cần chạy nhanh và độc lập.
+MethodSource is convenient when working with **records**, **lists**, **dates**, **complex objects**, or multi-field expected values. Do not call a production database or network to generate inputs for a unit test that ought to stay fast and independent.
 
-## 12. @CsvFileSource khi bảng dữ liệu dài
+## 12. @CsvFileSource for Large Data Tables
 
-Có thể đặt dữ liệu vào **src/test/resources/clamp-cases.csv**:
+You can place data in **src/test/resources/clamp-cases.csv**:
 
 ~~~csv
 input,min,max,expected
@@ -347,7 +347,7 @@ input,min,max,expected
 11,-10,10,10
 ~~~
 
-Sau đó dùng:
+Then use:
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -369,9 +369,9 @@ class ClampFileTest {
 }
 ~~~
 
-Ưu điểm của file dữ liệu riêng: dễ review bảng case khi nhiều người cùng viết đặc tả. Nhưng phải lưu file vào version control, kiểm tra delimiter/quote/charset và gắn những case quan trọng với lý do nghiệp vụ để dễ bảo trì.
+Advantage of an external data file: case tables are easy to review when multiple people collaborate on specifications. However, keep the file under version control, verify delimiter/quote/charset settings, and document the business reason behind critical rows for maintainability.
 
-## 13. @EnumSource cho trạng thái
+## 13. @EnumSource for States
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -390,85 +390,85 @@ class DeliveryModeTests {
 }
 ~~~
 
-Đây là ví dụ cơ chế source, **chưa phải assertion nghiệp vụ tốt**. Trong thực tế nên kiểm tra mỗi mode có chính sách giá, thời gian giao hàng hoặc quyền hợp lệ theo hợp đồng. Chỉ kiểm tra **enum.name() != null** sẽ không phát hiện được những sai lệch ấy.
+This example shows the source mechanism, **not yet a strong business assertion**. In practice, verify that each mode has valid pricing, delivery time, or permission rules per the contract. Checking only **enum.name() != null** will not catch discrepancies in those rules.
 
-## 14. Phân lớp tương đương (equivalence partitioning)
+## 14. Equivalence Partitioning
 
-**Phân lớp tương đương** gom những input mà hệ thống được kỳ vọng xử lý theo cùng quy tắc. Với một trường **quantity** là số nguyên trong đoạn [1, 100]:
+**Equivalence partitioning** groups inputs that the system is expected to handle by the same rule. For an integer **quantity** field in [1, 100]:
 
-| Phân lớp | Đại diện | Kết quả cần kiểm tra |
+| Partition | Representative | Outcome to Verify |
 |---|---|---|
-| Không cung cấp | null | Từ chối theo API contract |
-| Rỗng/blank | "", " " | Từ chối hoặc xử lý theo chính sách |
-| Giá trị âm | -5 | Từ chối |
-| Bằng 0 | 0 | Từ chối |
-| Hợp lệ thấp | 1 | Chấp nhận |
-| Hợp lệ giữa | 50 | Chấp nhận |
-| Hợp lệ cao | 100 | Chấp nhận |
-| Trên giới hạn | 101 | Từ chối |
-| Rất lớn | Integer.MAX_VALUE | Từ chối |
-| Sai kiểu | "one", 1.5 | Lỗi parse/schema |
+| Omitted | null | Reject per API contract |
+| Empty/blank | "", " " | Reject or handle per policy |
+| Negative value | -5 | Reject |
+| Zero | 0 | Reject |
+| Valid low | 1 | Accept |
+| Valid mid | 50 | Accept |
+| Valid high | 100 | Accept |
+| Above limit | 101 | Reject |
+| Very large | Integer.MAX_VALUE | Reject |
+| Wrong type | "one", 1.5 | Parse/schema error |
 
-Một đại diện của phân lớp chỉ là điểm xuất phát. Nếu code có quy tắc cho số chẵn, ngày nhuận hoặc ký tự Unicode, cần chia nhỏ miền theo những quy tắc đó.
+One representative per partition is only a starting point. If code has rules for even numbers, leap days, or Unicode characters, subdivide the domain according to those rules.
 
-## 15. Phân tích giá trị biên
+## 15. Boundary Value Analysis
 
-Với đoạn nguyên đóng **[L, U]**, chọn tối thiểu các điểm sau khi có thể biểu diễn:
+For a closed integer interval **[L, U]**, select at least the following points whenever representable:
 
 ~~~text
-L-1  |  L  |  L+1  |  giữa miền  |  U-1  |  U  |  U+1
-     ngoài    trong                  trong      ngoài
+L-1  |  L  |  L+1  |  mid-domain  |  U-1  |  U  |  U+1
+     outside  inside                 inside       outside
 ~~~
 
-Ví dụ [1,100]:
+Example [1,100]:
 
-| Giá trị | Vị trí | Kỳ vọng |
+| Value | Position | Expectation |
 |---:|---|---|
-| 0 | Ngay dưới min | Sai |
-| 1 | Chính min | Đúng |
-| 2 | Ngay trên min | Đúng |
-| 50 | Đại diện nội miền | Đúng |
-| 99 | Ngay dưới max | Đúng |
-| 100 | Chính max | Đúng |
-| 101 | Ngay trên max | Sai |
+| 0 | Just below min | Invalid |
+| 1 | Exact min | Valid |
+| 2 | Just above min | Valid |
+| 50 | Interior representative | Valid |
+| 99 | Just below max | Valid |
+| 100 | Exact max | Valid |
+| 101 | Just above max | Invalid |
 
-Không tùy tiện tính **L - 1** nếu L là **Integer.MIN_VALUE**, hoặc **U + 1** nếu U là **Integer.MAX_VALUE**: chính biểu thức tạo test data có thể bị overflow.
+Do not blindly compute **L - 1** when L is **Integer.MIN_VALUE**, or **U + 1** when U is **Integer.MAX_VALUE**: the test data expression itself can overflow.
 
-Với số thực, một đơn vị cộng thêm có thể quá lớn; dùng các giá trị sát biên theo độ chính xác hợp đồng hoặc **Math.nextUp/Math.nextDown** khi phù hợp.
+For floating-point numbers, adding one whole unit may be far too large; use values adjacent to the boundary according to contract precision or **Math.nextUp/Math.nextDown** when appropriate.
 
-## 16. Biên không chỉ là số nguyên
+## 16. Boundaries Are Not Just Integers
 
-Những ranh giới đáng test:
+Boundaries worth testing:
 
-- **Kích thước:** list 0/1/n phần tử, chuỗi đúng max và vượt một đơn vị, payload đúng giới hạn byte và vượt một byte.
-- **Thời gian:** 23:59:59, cuối tháng, 29/02, DST gap/overlap, deadline vừa tới, timeout.
-- **Kiểu số:** MIN_VALUE, MAX_VALUE, số âm/zero, giá trị gây overflow, precision/scale.
-- **Text:** null/empty/blank, Unicode composed/decomposed, emoji nhiều code points, malformed UTF-8.
-- **Trạng thái:** chuyển trạng thái hợp lệ, chuyển sai, thao tác lặp và hủy giữa chừng.
-- **Concurrency:** 0/1/n threads, hàng đợi vừa đầy, task đã hủy hoặc bị interrupt.
-- **Quyền:** principal không có quyền, tài nguyên thuộc tenant khác, token vừa hết hạn.
+- **Size:** lists of 0/1/n items, strings at exact max and one unit over, payloads at byte limit and one byte over.
+- **Time:** 23:59:59, end of month, Feb 29, DST gap/overlap, exact deadline, timeouts.
+- **Numeric types:** MIN_VALUE, MAX_VALUE, negative/zero, values triggering overflow, precision/scale.
+- **Text:** null/empty/blank, composed/decomposed Unicode, multi-code-point emoji, malformed UTF-8.
+- **State:** valid transitions, invalid transitions, repeated operations, mid-flight cancellation.
+- **Concurrency:** 0/1/n threads, queue at capacity, cancelled or interrupted tasks.
+- **Authorization:** unprivileged principal, resource owned by another tenant, freshly expired token.
 
-Dữ liệu biên phải suy ra từ hợp đồng của API, không chọn một bộ giá trị -1/0/1 duy nhất cho mọi chức năng.
+Boundary data must be derived from the API contract rather than picking a single `-1/0/1` set for every feature.
 
-## 17. Điều kiện nhiều chiều và tổ hợp rủi ro
+## 17. Multi-Dimensional Conditions and Risky Combinations
 
-Nếu một chức năng có năm tham số, mỗi tham số ba giá trị, toàn bộ tổ hợp có **3^5 = 243** trường hợp. Với số chiều lớn hơn, số lượng tăng rất nhanh.
+If a feature has five parameters with three values each, the full Cartesian product has **3^5 = 243** combinations. With higher dimensionality, combinations grow rapidly.
 
-Có thể dùng **pairwise testing** để phủ các cặp điều kiện với ít case hơn. Nhưng lỗi chỉ phát sinh khi **ba hoặc nhiều điều kiện tương tác** có thể không được pairwise bao phủ.
+You can use **pairwise testing** to cover parameter pairs with fewer cases. However, bugs triggered only when **three or more conditions interact** may not be caught by pairwise coverage.
 
-Ví dụ các kết hợp nên ưu tiên:
+Examples of combinations worth prioritizing:
 
-- Coupon tối đa và quantity tối đa.
-- Không có quyền nhưng ID đối tượng hợp lệ.
-- Deadline đúng lúc thay đổi timezone.
-- File đúng giới hạn bytes nhưng giải nén vượt quota.
-- Một khoản tiền vừa chạm giới hạn đồng thời có phí bổ sung.
+- Maximum coupon and maximum quantity.
+- Unauthorized user with a valid object ID.
+- Deadline landing right on a timezone transition.
+- File within byte limit whose decompressed content exceeds quota.
+- An amount right on a threshold combined with an extra surcharge.
 
-**Tư duy dựa trên rủi ro** là trọng tâm: số lượng invocation lớn không tự bảo đảm phát hiện đúng lỗi có tác động lớn.
+**Risk-based thinking** is central: a large invocation count does not automatically guarantee catching high-impact defects.
 
-## 18. Negative tests kiểm tra chính xác cách từ chối
+## 18. Negative Tests Verify the Exact Rejection Contract
 
-Với **min > max**, hợp đồng yêu cầu **IllegalArgumentException**:
+For **min > max**, the contract requires **IllegalArgumentException**:
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -492,73 +492,73 @@ class InvalidRangeTest {
 }
 ~~~
 
-**assertThrowsExactly** yêu cầu loại exception chính xác; **assertThrows** cho phép subtype. Chọn theo hợp đồng, không chỉ theo việc test viết dễ hay khó.
+**assertThrowsExactly** demands the exact exception class; **assertThrows** allows subtypes. Choose based on the contract, not merely convenience.
 
-Ở tầng HTTP, còn phải kiểm tra status code, error code công khai, không tiết lộ dữ liệu nhạy cảm và không gây side effects khi yêu cầu bị từ chối.
+At the HTTP layer, also verify status codes, public error codes, absence of sensitive data leaks, and absence of side effects when a request is rejected.
 
-## 19. Property và invariant có ý nghĩa gì?
+## 19. What Do Properties and Invariants Mean?
 
-Thay vì liệt kê expected cho từng input, một property kiểm tra quy tắc đúng cho nhiều giá trị trong miền:
+Instead of listing expected outputs per input, a property checks a rule across many values in a domain:
 
 ~~~text
-Với min <= max:
+With min <= max:
 
 1. min <= clamp(x, min, max) <= max
 
 2. clamp(clamp(x, min, max), min, max)
    == clamp(x, min, max)
 
-3. Nếu a <= b thì
+3. If a <= b then
    clamp(a, min, max) <= clamp(b, min, max)
 
-4. Nếu min <= x <= max thì
+4. If min <= x <= max then
    clamp(x, min, max) == x
 ~~~
 
-Các loại thuộc tính khác:
+Other categories of properties:
 
-| Loại property | Mô tả |
+| Property Kind | Description |
 |---|---|
 | **Idempotence** | f(f(x)) = f(x) |
-| **Monotonicity** | Input có thứ tự thì output có quan hệ thứ tự tương ứng |
-| **Round-trip** | deserialize(serialize(x)) giữ thông tin quan trọng |
-| **Commutativity** | f(a,b) = f(b,a), chỉ với phép có giao hoán |
-| **Associativity** | f(f(a,b),c) = f(a,f(b,c)), nếu phép có kết hợp |
-| **Metamorphic** | Biến đổi input tạo quan hệ dự kiến giữa output |
-| **State invariant** | Sau mỗi thao tác hợp lệ, trạng thái vẫn thỏa điều kiện |
+| **Monotonicity** | Ordered inputs yield correspondingly ordered outputs |
+| **Round-trip** | deserialize(serialize(x)) preserves essential information |
+| **Commutativity** | f(a,b) = f(b,a), only for commutative operations |
+| **Associativity** | f(f(a,b),c) = f(a,f(b,c)), if associative |
+| **Metamorphic** | Transforming inputs yields a predictable relationship between outputs |
+| **State invariant** | After every valid operation, state still satisfies constraints |
 
-**Một implementation luôn trả min vẫn có thể vượt qua property kết quả trong đoạn.** Vì vậy, phải có thêm property giữ nguyên giá trị trong đoạn và những directed tests đã biết.
+**An implementation that always returns min can still pass the "result within interval" property.** Therefore, you also need the property preserving interior values and known directed tests.
 
-## 20. Quy trình property-based testing
+## 20. Property-Based Testing Workflow
 
-**Property-based testing** biến một quy tắc tổng quát thành phép thử thực tế:
+**Property-based testing** turns a general rule into practical tests:
 
-1. Xác định **miền dữ liệu hợp lệ**.
-2. Định nghĩa **Arbitrary/generator** tạo ra những input nằm trong miền đó.
-3. Viết **property/oracle** từ hợp đồng.
-4. Thực thi property nhiều lần với dữ liệu sinh tự động.
-5. Khi thất bại, ghi lại **counterexample**.
-6. Dùng **shrinking** để tìm tình huống đơn giản hơn, nếu framework hỗ trợ.
-7. Đưa phản ví dụ thành **deterministic regression test**.
-8. Tiếp tục chạy property sau khi sửa lỗi.
+1. Identify the **valid data domain**.
+2. Define an **Arbitrary/generator** producing inputs inside that domain.
+3. Write the **property/oracle** from the contract.
+4. Execute the property many times with generated data.
+5. On failure, record the **counterexample**.
+6. Use **shrinking** to find a simpler case, if supported by the framework.
+7. Turn the counterexample into a **deterministic regression test**.
+8. Keep running the property after fixing the bug.
 
 ~~~mermaid
 flowchart TD
-    A["Property + miền dữ liệu"] --> B["Generator"]
-    B --> C["Giá trị được sinh"]
-    C --> D["Gọi code cần test"]
-    D --> E{"Bất biến đúng?"}
-    E -->|"Đúng"| F["Sinh dữ liệu tiếp"]
-    E -->|"Sai"| G["Counterexample"]
-    G --> H["Shrink / tối giản"]
-    H --> I["Giữ seed + ca regression"]
+    A["Property + data domain"] --> B["Generator"]
+    B --> C["Generated values"]
+    C --> D["Invoke code under test"]
+    D --> E{"Invariant holds?"}
+    E -->|"Yes"| F["Generate next data"]
+    E -->|"No"| G["Counterexample"]
+    G --> H["Shrink / minimize"]
+    H --> I["Save seed + regression case"]
 ~~~
 
-PBT là **kiểm thử dựa trên dữ liệu**, **không phải chứng minh toán học**. Dù một property đã qua một nghìn lần thử, không có nghĩa nó được chứng minh đúng với mọi giá trị trong miền.
+PBT is **data-driven testing**, **not a mathematical proof**. Even if a property passes a thousand tries, that does not prove it holds for every value in the domain.
 
-## 21. Cấu hình jqwik độc lập với JUnit 6
+## 21. Configuring jqwik Independently from JUnit 6
 
-Đây là **cấu hình build.gradle riêng** cho jqwik **1.10.2**, dựa trên dòng JUnit Platform 1.14.x mà tài liệu jqwik nêu ra:
+This is a **separate build.gradle configuration** for jqwik **1.10.2**, based on the JUnit Platform 1.14.x line referenced by jqwik's documentation:
 
 ~~~groovy
 plugins {
@@ -579,13 +579,13 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**Không dán trực tiếp cấu hình này vào cùng cấu hình JUnit Jupiter 6.1.3 ở mục 5.** Nếu dự án cần đồng thời parameterized và property tests, hãy chọn một tập phiên bản engine/Platform tương thích được nhà phát hành hỗ trợ, sau đó kiểm tra dependency graph và chạy kiểm thử. Một lựa chọn phù hợp với tài liệu jqwik 1.10.2 là nhánh Jupiter 5.14.x trên dòng Platform 1.x, nếu dự án cần Jupiter trong cùng runtime; cũng có thể chờ một phiên bản PBT engine xác nhận hỗ trợ JUnit Platform 6.
+**Do not paste this configuration directly into the JUnit Jupiter 6.1.3 configuration from section 5.** If a project needs both parameterized and property tests simultaneously, choose a compatible set of engine/Platform versions supported by the maintainers, then inspect the dependency graph and run tests. One option aligned with jqwik 1.10.2 docs is the Jupiter 5.14.x branch on Platform 1.x if Jupiter is needed in the same runtime; alternatively, wait for a PBT engine release confirmed to support JUnit Platform 6.
 
-Phần code property bên dưới dùng **boolean property** của jqwik, nên không cần nhập Assertions từ Jupiter và không ngầm tạo dependency xuyên dòng Platform.
+The property code below uses jqwik's **boolean properties**, so it does not import Jupiter's Assertions or implicitly introduce cross-Platform-line dependencies.
 
-## 22. @Property và @ForAll
+## 22. @Property and @ForAll
 
-Test jqwik đơn giản nhất:
+The simplest jqwik test:
 
 ~~~java
 package example;
@@ -603,18 +603,18 @@ class ClampSimpleProperties {
 }
 ~~~
 
-- **@Property** khai báo property mà engine của jqwik sẽ thực thi.
-- **@ForAll int value** yêu cầu sinh đầu vào cho parameter.
-- **boolean true** nghĩa property thỏa; **false** là một trường hợp bác bỏ.
-- **tries = 300** đặt ngân sách số lần thử theo quy tắc generator hiện hành.
+- **@Property** declares a property executed by the jqwik engine.
+- **@ForAll int value** requests generated inputs for the parameter.
+- **boolean true** means the property holds; **false** falsifies it.
+- **tries = 300** sets the attempt budget under current generator rules.
 
-jqwik thường dùng **1.000 tries mặc định** nếu không cấu hình khác, nhưng số checks thực tế có thể chịu tác động từ assumptions, cách sinh dữ liệu hoặc việc framework chọn exhaustive generation cho miền nhỏ.
+jqwik typically defaults to **1,000 tries** if unconfigured, though actual checks can be influenced by assumptions, generation strategy, or exhaustive generation for small domains.
 
-**Một property chỉ đúng khi input sinh ra nằm trong miền mà property được phát biểu.** Ví dụ nếu hàm yêu cầu min <= max, đừng cho generator tạo min > max rồi bắt hàm phải trả một giá trị thay vì ném exception.
+**A property holds only when generated inputs lie within the domain for which the property is stated.** For example, if a function requires min <= max, do not let the generator produce min > max and expect the function to return a value instead of throwing.
 
-## 23. @Provide và Arbitrary tạo dữ liệu có ràng buộc
+## 23. @Provide and Arbitrary for Constrained Data Generation
 
-Với property cần hai đầu mốc **min <= max**, cách tốt là sinh hai endpoint rồi sắp xếp chúng ngay trong generator:
+For properties requiring two endpoints with **min <= max**, a clean approach is generating two endpoints and sorting them inside the generator:
 
 ~~~java
 package example;
@@ -673,7 +673,7 @@ class RangeLimiterProperties {
     boolean lowerBoundSaturates(
             @ForAll("ranges") Range range) {
 
-        // min >= -1000 nên phép trừ 1 an toàn.
+        // min >= -1000 so subtracting 1 is safe.
         int below = range.min() - 1;
 
         return RangeLimiter.clamp(
@@ -695,27 +695,27 @@ class RangeLimiterProperties {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Arbitraries.integers().between(-1000, 1000)** giới hạn miền số.
-- **Combinators.combine** tạo hai giá trị có thể kết hợp thành một đối tượng domain.
-- **@Provide** là nguồn được **@ForAll("ranges")** tham chiếu.
-- **Range** là record biểu diễn một đoạn hợp lệ.
-- Các phép cộng/trừ trong ví dụ đều không tràn vì generator bị giới hạn ở [-1000,1000].
+- **Arbitraries.integers().between(-1000, 1000)** bounds the numeric domain.
+- **Combinators.combine** pairs generated values into a domain object.
+- **@Provide** defines the source referenced by **@ForAll("ranges")**.
+- **Range** is a record representing a valid interval.
+- The additions/subtractions in the example cannot overflow because the generator is bounded to [-1000,1000].
 
-Không cần mở database, network hoặc dựa vào đồng hồ thật. Generator nên càng thuần túy càng tốt để việc tái hiện và shrinking ổn định.
+No database, network, or real clock is needed. Generators should be as pure as possible so replay and shrinking stay reliable.
 
-## 24. Metamorphic test và tính đơn điệu
+## 24. Metamorphic Tests and Monotonicity
 
-Một cách kiểm tra mà không cần biết output chính xác là xét quan hệ giữa kết quả của hai input có liên hệ với nhau.
+One way to test without knowing the exact output is checking the relationship between outputs of two related inputs.
 
-Với clamp, nếu **a <= b** thì:
+For clamp, if **a <= b** then:
 
 ~~~text
 clamp(a, min, max) <= clamp(b, min, max)
 ~~~
 
-Thêm phương thức sau vào **RangeLimiterProperties** ở mục 23:
+Add the following method to **RangeLimiterProperties** in section 23:
 
 ~~~java
 @Property(tries = 500)
@@ -739,70 +739,70 @@ boolean clampingIsMonotonic(
 }
 ~~~
 
-Đây là một **metamorphic relation**: biến đổi input theo một quan hệ có kiểm soát và so sánh hai kết quả.
+This is a **metamorphic relation**: transforming inputs in a controlled way and comparing two outputs.
 
-Những ví dụ khác:
+Other examples:
 
-| Tính năng | Quan hệ có thể kiểm tra |
+| Feature | Checkable Relation |
 |---|---|
-| Chuẩn hóa text | normalize(normalize(s)) = normalize(s) |
-| Sắp xếp | Sort lần thứ hai không đổi kết quả |
-| Serialize/deserialize | Giá trị round-trip tương đương theo hợp đồng |
-| Tập hợp | Thêm phần tử đã có không đổi tập hợp |
-| Pagination trên snapshot cố định | Kết hợp các trang không bỏ/trùng dữ liệu |
-| Permission filtering | Giảm quyền không làm tập quyền truy cập lớn hơn |
+| Text normalization | normalize(normalize(s)) = normalize(s) |
+| Sorting | Sorting a second time does not change the result |
+| Serialize/deserialize | Round-trip value is equivalent per contract |
+| Sets | Adding an already-present element leaves the set unchanged |
+| Pagination over a fixed snapshot | Combining pages neither drops nor duplicates data |
+| Permission filtering | Reducing permissions never yields a larger accessible set |
 
-Không tự coi mọi quan hệ trên là đúng khi nghiệp vụ không có invariant đó. Ví dụ phép chia, tiền tệ có làm tròn hoặc phân trang trên dữ liệu liên tục thay đổi có những điều kiện riêng.
+Do not assume any of these relations holds if the business domain lacks that invariant. For instance, division, rounded currency, or pagination over live mutating data each have specific conditions.
 
-## 25. Shrinking: từ lỗi khó hiểu đến phản ví dụ nhỏ
+## 25. Shrinking: From Cryptic Failures to Small Counterexamples
 
-Khi một property thất bại, jqwik có thể cố giảm kích thước/độ phức tạp input:
+When a property fails, jqwik can attempt to reduce input size or complexity:
 
 ~~~text
-Input ban đầu:
+Initial input:
   list = [45, -1002, 8, 0, 11, 6, 9, ...]
 
-Sau shrinking (minh họa):
+After shrinking (illustrative):
   list = [-1]
 
-Giả thuyết: code xử lý sai phần tử âm.
+Hypothesis: code mishandles negative elements.
 ~~~
 
-Shrinking có thể thu gọn list, giảm số nguyên về gần 0, rút ngắn chuỗi hoặc thay cấu trúc theo các luật của Arbitrary.
+Shrinking can shorten lists, push integers toward 0, shorten strings, or simplify structures according to the Arbitrary's rules.
 
-**Shrinking không bảo đảm tìm được input nhỏ nhất tuyệt đối.** Kết quả chịu ảnh hưởng của miền generator, cấu trúc dữ liệu, cách kết hợp arbitrary, tính ổn định của lỗi và ngân sách shrinking. Một test bị race hoặc phụ thuộc network có thể khiến shrinking không tái hiện nhất quán.
+**Shrinking is not guaranteed to find the global minimum input.** Results depend on generator domain, data structure, arbitrary combinators, bug determinism, and shrinking budget. A racy or network-dependent test can prevent shrinking from reproducing consistently.
 
-Không viết một Arbitrary tùy biến bằng generator không hỗ trợ shrink mà vẫn kỳ vọng kết quả tự tối giản như generator có cấu trúc do framework hỗ trợ.
+Do not write a custom Arbitrary with a non-shrinkable generator and still expect framework-grade structural minimization.
 
-## 26. Ghi seed, replay và giữ regression case
+## 26. Recording Seeds, Replaying, and Keeping Regression Cases
 
-Khi jqwik báo một counterexample, cần lưu:
+When jqwik reports a counterexample, record:
 
-- Property name và input tối giản.
-- Seed đã được báo.
-- Phiên bản jqwik, JUnit Platform và JDK.
-- Generator/configuration tương ứng.
-- Điều kiện môi trường ảnh hưởng tới lỗi.
+- Property name and minimized input.
+- Reported seed.
+- Versions of jqwik, JUnit Platform, and JDK.
+- Relevant generator/configuration details.
+- Environmental conditions affecting the failure.
 
-Trình tự hữu ích:
+Useful workflow:
 
-1. Chạy lại theo **seed** và cấu hình của framework để tái hiện.
-2. Xem phản ví dụ sau shrinking có làm lộ điều kiện sai thật không.
-3. Viết một **test dữ liệu cố định** với phản ví dụ đó.
-4. Xác nhận test cố định thất bại trước khi sửa code.
-5. Sửa lỗi, xác minh directed test và property đều xanh.
-6. Giữ regression test lâu dài ngay cả khi thay generator.
+1. Replay using the framework's **seed** and configuration to reproduce.
+2. Inspect whether the shrunk counterexample reveals the true failing condition.
+3. Write a **fixed-data test** with that counterexample.
+4. Confirm the fixed test fails before fixing the code.
+5. Fix the defect and verify both directed test and property pass.
+6. Keep the regression test permanently even if generators change later.
 
-Một seed không bảo đảm tái hiện nếu generator/framework/data bên ngoài thay đổi. **Ca lỗi cố định** là biện pháp giữ tri thức bền hơn một dòng seed duy nhất.
+A seed does not guarantee replay if the generator, framework, or external data changes. A **fixed failure case** preserves knowledge far more durably than a lone seed string.
 
-Không dùng random seed không ghi lại rồi báo “CI thỉnh thoảng đỏ”; test không tái hiện được làm chậm việc điều tra.
+Never use unrecorded random seeds and shrug off "CI is occasionally red"; non-reproducible tests slow down investigation.
 
-## 27. Tránh generator bỏ quá nhiều mẫu
+## 27. Avoiding Generators That Discard Too Many Samples
 
-Một cách chưa tốt:
+A poor approach:
 
 ~~~java
-// Minh họa anti-pattern trong jqwik.
+// Illustrating an anti-pattern in jqwik.
 @Property
 boolean validRanges(
         @ForAll int min,
@@ -814,43 +814,43 @@ boolean validRanges(
 }
 ~~~
 
-Đoạn này cần import **net.jqwik.api.Assume** và các annotations; không phải ví dụ tích hợp hoàn chỉnh.
+This snippet requires importing **net.jqwik.api.Assume** and the annotations; it is not a complete standalone example.
 
-Vì **@ForAll int** sinh trong miền rất rộng, hầu hết cặp số bị bỏ bởi Assume. Framework có thể **discard** quá nhiều mẫu và không chạy đủ trường hợp hợp lệ.
+Because **@ForAll int** generates across a huge range, almost every pair is rejected by Assume. The framework may **discard** too many samples and fail to execute enough valid cases.
 
-Tốt hơn: xây trực tiếp **Arbitrary<Range>** như mục 23. Filtering có thể hợp lý khi điều kiện loại bỏ hiếm, nhưng generator có cấu trúc thường giúp diễn đạt miền rõ hơn và shrinking hoạt động hiệu quả hơn.
+Better: build **Arbitrary<Range>** directly as in section 23. Filtering can be reasonable when the exclusion condition is rare, but structured generators usually express the domain more cleanly and shrink more effectively.
 
-## 28. Property không thay thế test biên cố định
+## 28. Properties Do Not Replace Fixed Boundary Tests
 
-Một nghìn lượt thử chưa chắc chứa:
+A thousand tries might still miss:
 
-- **Integer.MIN_VALUE** hoặc **Integer.MAX_VALUE**.
-- Một chuỗi đúng 1.024 byte UTF-8.
-- Ngày **29/02** của năm nhuận.
-- Ngày có chuyển DST vào đúng giờ gap/overlap.
-- Một số đầu vào min == max trong cấu hình cụ thể.
-- File nén ngắn nhưng giải nén vượt hàng trăm MB.
-- Trạng thái hủy đúng lúc một tác vụ vừa hoàn tất.
+- **Integer.MIN_VALUE** or **Integer.MAX_VALUE**.
+- A string of exactly 1,024 UTF-8 bytes.
+- **Feb 29** of a leap year.
+- A date with a DST transition right on the gap/overlap hour.
+- An input with min == max in a specific configuration.
+- A tiny compressed file that expands past hundreds of MB.
+- Cancellation arriving right as a task finishes.
 
-PBT frameworks có thể trộn edge cases vào generation, nhưng không được phụ thuộc xác suất để đảm bảo từng trường hợp hiếm sẽ xuất hiện trong mọi lần chạy.
+PBT frameworks may inject edge cases during generation, but you must not rely on probability to ensure every rare case appears in every run.
 
-Nên kết hợp:
+Combine:
 
-- **Directed boundary tests** chạy chắc chắn.
-- **PBT** khám phá nhiều input trong miền.
-- **Regression tests** lưu những ca lỗi trước.
-- **Integration tests** kiểm chứng ranh giới I/O và framework.
-- **Stress/concurrency tests** cho rủi ro lịch thực thi.
+- **Directed boundary tests** that always run.
+- **PBT** to explore wide input domains.
+- **Regression tests** preserving past failures.
+- **Integration tests** verifying I/O and framework boundaries.
+- **Stress/concurrency tests** for scheduling risks.
 
-## 29. Overflow có thể bác bỏ một property tưởng đúng
+## 29. Overflow Can Falsify an Intuitively True Property
 
-Phát biểu:
+Statement:
 
 ~~~text
-Với mọi số nguyên int x: Math.abs(x) >= 0.
+For every int x: Math.abs(x) >= 0.
 ~~~
 
-Nghe có vẻ đúng trong toán học nhưng sai với **int**:
+Sounds mathematically true, yet fails for **int**:
 
 ~~~java
 int value = Integer.MIN_VALUE;
@@ -859,15 +859,15 @@ System.out.println(value);           // -2147483648
 System.out.println(Math.abs(value)); // -2147483648
 ~~~
 
-Giá trị tuyệt đối của **Integer.MIN_VALUE** không biểu diễn được dưới dạng int không âm. Hành vi tràn số ở đây khiến kết quả vẫn âm.
+The absolute value of **Integer.MIN_VALUE** cannot be represented as a non-negative `int`. Overflow here leaves the result negative.
 
-Bài học: trước khi viết property, phải xác định **loại số, chính sách overflow và miền đầu vào**. Một property có thể đúng trên **BigInteger** nhưng sai với int/long khi giới hạn biểu diễn được vượt quá.
+Lesson: before writing a property, specify the **numeric type, overflow policy, and input domain**. A property may hold for **BigInteger** yet fail for `int`/`long` when representation limits are exceeded.
 
-Một PBT generator có thể không chạm đúng MIN_VALUE trong ngân sách nhỏ. Hãy giữ thêm directed test để bắt chắc chắn trường hợp này.
+A PBT generator might not hit `MIN_VALUE` within a small budget. Keep directed tests to catch this reliably.
 
-## 30. Khi chưa dùng PBT engine: test ngẫu nhiên có seed
+## 30. When Not Using a PBT Engine: Seeded Random Tests
 
-**SplittableRandom** trong JDK có thể tạo input có seed tái hiện được. JUnit @Test dùng vòng lặp cho nhiều mẫu vẫn có ích:
+JDK's **SplittableRandom** can produce inputs with a reproducible seed. A JUnit `@Test` looping over many samples is still helpful:
 
 ~~~java
 package example;
@@ -904,23 +904,23 @@ class SeededExplorationTest {
 }
 ~~~
 
-**Giới hạn:** test này không có engine shrinking tự động; việc phân phối và chọn trường hợp đặc biệt hoàn toàn do bạn tự lập trình. Nếu có lỗi, thông báo chứa seed và input giúp tạo lại một test cụ thể.
+**Limitation:** this test has no automatic shrinking engine; distribution and special cases are entirely your responsibility. On failure, the message includes the seed and input so you can extract a concrete test.
 
-**Không dựa vào Java keyword assert** khi không chắc JVM đã bật **-ea**; ưu tiên JUnit Assertions hoặc trả boolean trong @Property.
+**Do not rely on Java's assert keyword** when you cannot guarantee the JVM runs with **-ea**; prefer JUnit Assertions or returning boolean in `@Property`.
 
-## 31. Biên với số thực và BigDecimal
+## 31. Floating-Point and BigDecimal Boundaries
 
-Với **double**, cần cân nhắc:
+For **double**, consider:
 
-- **NaN**: so sánh thông thường có hành vi khác số hữu hạn.
+- **NaN**: normal comparisons behave differently from finite numbers.
 - **Positive/negative infinity**.
-- **-0.0 và +0.0**.
-- Các giá trị sát biên theo biểu diễn floating-point.
-- Sai số tích lũy và quy tắc làm tròn.
+- **-0.0 and +0.0**.
+- Values near floating-point representation boundaries.
+- Accumulated rounding error and rounding rules.
 
-Không so sánh phép tính floating-point phức tạp bằng một equality tuyệt đối nếu hợp đồng chỉ yêu cầu sai số trong ngưỡng cho phép. Nhưng cũng **không chọn epsilon ngẫu nhiên** để che lỗi.
+Do not compare complex floating-point results with strict equality if the contract only requires accuracy within a tolerance. At the same time, **do not pick an arbitrary epsilon** to hide bugs.
 
-Với tiền tệ, dùng **BigDecimal** và quy tắc scale/rounding cụ thể:
+For currency, use **BigDecimal** with explicit scale and rounding rules:
 
 ~~~java
 import java.math.BigDecimal;
@@ -936,11 +936,11 @@ BigDecimal rounded = amount.setScale(
 System.out.println(rounded); // 10.01
 ~~~
 
-Test ở gần ranh giới làm tròn như 10.004, 10.005, 10.006, số âm và nhiều scale. Đừng dùng **new BigDecimal(0.1)** như cách biểu diễn chữ số thập phân chính xác được người dùng nhập.
+Test near rounding boundaries such as 10.004, 10.005, 10.006, negative numbers, and varying scales. Never use **new BigDecimal(0.1)** to represent exact decimal digits entered by a user.
 
-## 32. Biên thời gian, locale và Unicode
+## 32. Time, Locale, and Unicode Boundaries
 
-**Thời gian:** cuối tháng, năm nhuận, DST, Instant deadline. Dùng **Clock.fixed** cho test phụ thuộc thời điểm hiện tại:
+**Time:** month-end, leap years, DST, Instant deadlines. Use **Clock.fixed** for tests depending on the current time:
 
 ~~~java
 import java.time.*;
@@ -953,67 +953,67 @@ Clock fixed = Clock.fixed(
 Instant deadline = Instant.parse("2026-11-27T10:00:00Z");
 
 boolean expired = !Instant.now(fixed).isBefore(deadline);
-// true nếu thời điểm bằng deadline đã được coi là hết hạn
+// true if being at the deadline counts as expired
 ~~~
 
-**Locale:** kết quả định dạng số và thời gian có thể khác với **Locale.US**, **vi-VN** và môi trường mặc định CI. Truyền Locale/ZoneId rõ ràng nếu đó là một phần của test.
+**Locale:** number and date formatting can differ across **Locale.US**, **vi-VN**, and default CI environments. Pass Locale/ZoneId explicitly when relevant to the test.
 
-**Unicode:** String.length tính UTF-16 code units; **codePointCount** đếm codepoints; UTF-8 byte length là khái niệm khác. Một emoji hoặc chữ tiếng Việt có dấu có thể khiến các con số khác nhau.
+**Unicode:** `String.length` counts UTF-16 code units; **codePointCount** counts code points; UTF-8 byte length is yet another measure. An emoji or accented Vietnamese character can cause these counts to diverge.
 
-PBT cho string/date/time cần generator **phù hợp dữ liệu thật**, không chỉ chuỗi ASCII hoặc timestamp ngẫu nhiên không gắn timezone.
+PBT for strings/dates/times needs generators **matching realistic data**, not just ASCII strings or timezone-less random timestamps.
 
-## 33. Stateful testing: kiểm tra chuỗi hành động
+## 33. Stateful Testing: Checking Sequences of Actions
 
-Nhiều hệ thống có trạng thái, nên test một lời gọi đơn lẻ không đủ.
+Many systems are stateful, so testing a single call in isolation is insufficient.
 
-Ví dụ tài khoản:
+Account example:
 
 ~~~text
-Số dư đầu: 100
+Initial balance: 100
 deposit(50) → 150
 withdraw(20) → 130
 withdraw(130) → 0
-withdraw(1) → rejected, số dư giữ nguyên
+withdraw(1) → rejected, balance unchanged
 ~~~
 
-Properties có thể là:
+Possible properties:
 
-- Số dư không âm sau thao tác được chấp nhận.
-- Thao tác bị từ chối không đổi trạng thái.
-- Chuyển tiền giữa hai tài khoản giữ nguyên tổng nếu không có phí.
-- Cùng chuỗi lệnh trên cùng trạng thái ban đầu dẫn đến kết quả nhất quán.
-- Một command có idempotency key không được thực thi ghi lặp theo hợp đồng.
+- Balance remains non-negative after every accepted operation.
+- Rejected operations leave state unchanged.
+- Transfers between two accounts preserve total balance if there are no fees.
+- Running the same command sequence from the same initial state yields consistent results.
+- A command with an idempotency key does not execute duplicate writes per contract.
 
-Stateful PBT dùng **model** tham chiếu và generator cho **sequence of actions**. Không coi việc sinh các actions độc lập là đủ, vì nhiều action chỉ hợp lệ sau một số trạng thái nhất định.
+Stateful PBT uses a reference **model** and a generator for a **sequence of actions**. Generating independent actions blindly is not enough, because many actions are only valid in certain states.
 
-Với hệ thống có database, tách model-level tests ra khỏi integration tests dùng transaction và hạ tầng thật.
+For database-backed systems, separate model-level tests from integration tests exercising real transactions and infrastructure.
 
-## 34. Property tests và concurrency
+## 34. Property Tests and Concurrency
 
-Một property trên nhiều input không tự phát hiện mọi race condition vì lỗi concurrency phụ thuộc **thread interleavings**, không chỉ giá trị tham số.
+Running a property over many inputs does not automatically detect all race conditions, because concurrency defects depend on **thread interleavings**, not just parameter values.
 
-Ví dụ nhiều thread cùng thực hiện **counter++** trên state không được đồng bộ có thể mất cập nhật.
+For instance, multiple threads executing **counter++** on unsynchronized state can lose updates.
 
-Khi kiểm thử concurrency:
+When testing concurrency:
 
-1. Định nghĩa rõ invariants như không mất cập nhật/không duplicate.
-2. Dùng **CountDownLatch**, **Future.get(timeout)**, barrier hoặc công cụ đồng bộ phù hợp.
-3. Không dùng **Thread.sleep** để giả định chắc thread khác đã chạy.
-4. Kiểm tra cancellation, interruption, timeout và resource cleanup.
-5. Thử trên nhiều tải khi cần, không coi một lần xanh là đã chứng minh thread safety.
-6. Với Memory Model phức tạp, cân nhắc công cụ kiểm thử concurrency chuyên biệt.
+1. Clearly define invariants such as no lost updates or no duplicates.
+2. Use **CountDownLatch**, **Future.get(timeout)**, barriers, or suitable synchronization primitives.
+3. Never use **Thread.sleep** to assume another thread has already run.
+4. Test cancellation, interruption, timeouts, and resource cleanup.
+5. Run under varied load when needed, without treating a single green run as proof of thread safety.
+6. For tricky Memory Model cases, consider specialized concurrency testing tools.
 
-PBT input generation có thể hỗ trợ chọn chuỗi thao tác, nhưng không thay thế việc kiểm soát và quan sát lịch thực thi.
+PBT input generation can help vary operation sequences, but it does not replace controlling and observing execution schedules.
 
-## 35. Test phải độc lập và failure report phải hữu ích
+## 35. Tests Must Be Independent and Failure Reports Useful
 
-Một parameterized invocation tốt cần hiển thị đủ:
+A good parameterized invocation should clearly show:
 
-- Trường hợp nào thất bại.
-- Input và expected/actual.
-- Bất biến/hợp đồng bị vi phạm.
-- Cách tái hiện, nếu là dữ liệu sinh.
-- Dữ liệu nào có thể log mà không lộ thông tin nhạy cảm.
+- Which case failed.
+- Input and expected/actual.
+- Violated invariant/contract.
+- How to reproduce, if generated data.
+- Which data can be logged safely without exposing sensitive information.
 
 ~~~java
 @ParameterizedTest(name = "case {index}: value={0}")
@@ -1032,31 +1032,31 @@ void reportsUsefulFailure(
 }
 ~~~
 
-Đoạn này cần các imports JUnit tương ứng như những lớp test đầy đủ đã minh họa.
+This snippet requires the matching JUnit imports as shown in the full test classes.
 
-**Ngăn flaky tests:** không chia sẻ mutable static state giữa các case, không phụ thuộc thứ tự, không gọi live API trong unit test, không dựa giờ thực hoặc timezone mặc định, đóng executor/file/socket và reset fixture đúng cách.
+**Preventing flaky tests:** do not share mutable static state across cases, do not rely on execution order, do not call live APIs in unit tests, do not rely on real time or default timezones, and properly close executors/files/sockets and reset fixtures.
 
-Parameterized tests **không tự bảo đảm** cô lập toàn bộ resources bên ngoài. Nếu bật parallel execution, kiểm tra thread-safety của dữ liệu và cấu hình.
+Parameterized tests **do not automatically isolate** external resources. If parallel execution is enabled, verify thread safety of data and configuration.
 
-## 36. Coverage và mutation testing
+## 36. Coverage and Mutation Testing
 
-**Line coverage** cho biết code đã được thực thi, không bảo đảm code đã được xác minh đúng bằng assertions.
+**Line coverage** indicates which code executed; it does not guarantee code was verified by proper assertions.
 
 ~~~java
 @Test
 void lowValueTest() {
     RangeLimiter.clamp(100, 0, 10);
-    // Không assertion: dù kết quả sai, test có thể vẫn xanh.
+    // No assertion: even if the result is wrong, the test still passes.
 }
 ~~~
 
-**Mutation testing** tạo các thay đổi nhỏ trong production code (đảo toán tử, bỏ nhánh, thay điều kiện...) rồi xem test có phát hiện sai lệch không. Trong Java, **PIT** là một công cụ mutation testing hiện hành cần kiểm tra phiên bản tương thích với JDK/build cụ thể.
+**Mutation testing** introduces small changes in production code (flipping operators, dropping branches, altering conditions, etc.) to see whether tests catch the discrepancies. In Java, **PIT** is a current mutation testing tool whose compatibility with your specific JDK/build must be checked.
 
-Một bộ test có coverage cao nhưng yếu có thể không phát hiện việc đổi **<=** thành **<** hoặc bỏ kiểm tra invalid range. **Boundary tests + properties + mutation signals** giúp đánh giá chất lượng tốt hơn việc chỉ theo đuổi tỷ lệ dòng đã chạy.
+A weak test suite with high coverage can fail to detect changing **<=** to **<** or removing invalid-range checks. **Boundary tests + properties + mutation signals** evaluate quality far better than chasing line-execution percentages alone.
 
-## 37. Ví dụ tổng hợp: suite JUnit cho RangeLimiter
+## 37. Capstone Example: JUnit Suite for RangeLimiter
 
-Cấu trúc tối thiểu:
+Minimal layout:
 
 ~~~text
 project/
@@ -1069,7 +1069,7 @@ project/
         └── SeededExplorationTest.java
 ~~~
 
-**Tệp src/test/java/example/RangeLimiterTest.java:**
+**File src/test/java/example/RangeLimiterTest.java:**
 
 ~~~java
 package example;
@@ -1125,93 +1125,93 @@ class RangeLimiterTest {
 }
 ~~~
 
-Dùng class **RangeLimiter.java** ở mục 4 và **build.gradle** ở mục 5 để thực thi bộ test trên một dự án đã được tạo sẵn.
+Use **RangeLimiter.java** from section 4 and **build.gradle** from section 5 to run this test suite in a prepared project.
 
-**jqwik RangeLimiterProperties** ở mục 23 dùng **cấu hình riêng của mục 21**. Chỉ đưa các class của hai công nghệ vào cùng một test runtime sau khi chọn phiên bản JUnit Platform và engines tương thích.
+**jqwik RangeLimiterProperties** in section 23 uses the **separate configuration from section 21**. Place classes from both tools in the same test runtime only after selecting compatible JUnit Platform and engine versions.
 
-## 38. Sai lầm thường gặp và cách sửa
+## 38. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why It Is Dangerous | Fix |
 |---|---|---|
-| Chỉ test một giá trị bình thường | Bỏ lỡ điều kiện biên | Dùng phân lớp và bảng biên |
-| Có hàng trăm case cùng một phân lớp | Chi phí cao, ít thêm ý nghĩa | Chọn dữ liệu có rủi ro khác nhau |
-| Dùng ValueSource cho nhiều biến phụ thuộc | Khó diễn đạt expected | CsvSource/MethodSource |
-| Nhầm null với empty trong CSV | Test input khác dự định | Kiểm tra quy tắc quote |
-| Truyền NullSource cho int | Lỗi argument conversion | Dùng wrapper hoặc nguồn phù hợp |
-| Expected dùng đúng thuật toán SUT | Có thể cùng sai | Oracle từ hợp đồng, properties độc lập |
-| PBT không ghi seed | Không tái hiện được | Lưu seed và counterexample |
-| Generator bỏ quá nhiều mẫu | Ít kiểm thử hợp lệ | Sinh miền hợp lệ trực tiếp |
-| Property quá yếu | Test xanh dù code sai | Thêm nhiều invariant độc lập |
-| Chỉ PBT mà không có biên cố định | Trường hợp hiếm có thể không xuất hiện | Directed boundary tests |
-| Coi shrinking luôn tối ưu toàn cục | Có thể bỏ qua lỗi phức tạp | Hiểu shrink strategy và miền |
-| Ghép JUnit 6 và jqwik Platform 1.x tùy tiện | Runtime/dependency conflict | Chọn tập phiên bản tương thích |
-| Shared mutable fixture | Flaky, phụ thuộc thứ tự | Khởi tạo/reset độc lập |
-| Dùng clock hệ thống khi test expiry | Thất bại tùy thời điểm CI | Inject Clock |
-| Dùng live network trong unit tests | Không ổn định và chậm | Fake/stub; integration tests riêng |
-| Chạy random vô hạn trong CI | Không kiểm soát chi phí | Tries/time budget xác định |
-| Chỉ coi coverage là chất lượng | Assertion có thể không kiểm tra gì | Mutation và property/boundary tests |
-| Không giữ phản ví dụ PBT | Lỗi có thể tái xuất hiện | Thêm regression test |
+| Testing only one normal value | Misses boundary conditions | Use partitions and boundary tables |
+| Hundreds of cases from one partition | High cost, little added value | Choose data covering distinct risks |
+| Using ValueSource for multiple coupled inputs | Hard to express expected results | CsvSource/MethodSource |
+| Confusing null with empty in CSV | Test receives unintended input | Check quoting rules |
+| Passing NullSource to int | Argument conversion failure | Use wrapper type or suitable source |
+| Computing expected with SUT algorithm | Both can share the same bug | Derive oracle from contract, independent properties |
+| PBT without recording seeds | Cannot reproduce failures | Save seed and counterexample |
+| Generator discards too many samples | Few valid runs executed | Generate valid domain directly |
+| Weak properties | Tests pass even on broken code | Add multiple independent invariants |
+| PBT without fixed boundary tests | Rare cases may not appear | Directed boundary tests |
+| Assuming shrinking is globally optimal | May miss complex failures | Understand shrink strategies and domains |
+| Mixing JUnit 6 and jqwik Platform 1.x arbitrarily | Runtime/dependency conflicts | Select a compatible set of versions |
+| Shared mutable fixtures | Flaky, order-dependent | Independent setup/reset |
+| Using system clock when testing expiry | Fails depending on CI execution time | Inject Clock |
+| Using live network in unit tests | Unstable and slow | Fakes/stubs; separate integration tests |
+| Running unbounded random tries in CI | Unpredictable cost | Fixed tries/time budget |
+| Treating coverage alone as quality | Assertions may check nothing | Mutation and property/boundary tests |
+| Not keeping PBT counterexamples | Bugs can resurface | Add permanent regression tests |
 
-## 39. Bài tập thực hành
+## 39. Practice Exercises
 
-**Bài 1 — Các biên số nguyên:** Viết hàm chấp nhận pageSize từ 1 đến 100; tạo ít nhất bảy dữ liệu quanh hai biên, và dùng @CsvSource với expected rõ ràng.
+**Exercise 1 — Integer boundaries:** Write a function accepting `pageSize` from 1 to 100; create at least seven inputs around both boundaries and use `@CsvSource` with explicit expected values.
 
-**Bài 2 — Null, empty, blank:** Dùng @NullAndEmptySource và ValueSource để kiểm tra tên kỹ thuật. Giải thích sự khác nhau giữa ba loại input.
+**Exercise 2 — Null, empty, blank:** Use `@NullAndEmptySource` and `ValueSource` to validate a technical identifier. Explain the difference among the three input categories.
 
-**Bài 3 — MethodSource:** Kiểm tra giá giao hàng theo trọng lượng, vùng và loại dịch vụ. Dùng nhiều Arguments.of có expected cùng lời mô tả case.
+**Exercise 3 — MethodSource:** Test shipping fees based on weight, region, and service tier. Use multiple `Arguments.of` entries with expected outputs and case descriptions.
 
-**Bài 4 — CSV resource:** Chuyển bảng test sang resources, thêm trường hợp chứa dấu phẩy và chuỗi rỗng; quan sát quote semantics của CsvFileSource.
+**Exercise 4 — CSV resource:** Move a test table to `resources`, add cases containing commas and empty strings; observe `CsvFileSource` quoting semantics.
 
-**Bài 5 — Property clamp:** Tạo Arbitrary<Range>, kiểm tra within-bounds, idempotence, monotonicity và giữ nguyên điểm bên trong đoạn.
+**Exercise 5 — Clamp properties:** Create `Arbitrary<Range>` and check within-bounds, idempotence, monotonicity, and preservation of interior points.
 
-**Bài 6 — Phản ví dụ overflow:** Kiểm tra Math.abs(Integer.MIN_VALUE); phân biệt thuộc tính toán học với hành vi kiểu int.
+**Exercise 6 — Overflow counterexample:** Test `Math.abs(Integer.MIN_VALUE)`; distinguish mathematical properties from `int` behavior.
 
-**Bài 7 — Unicode:** Với display name tối đa 30 codepoints và 120 UTF-8 bytes, viết test cho chữ tiếng Việt, emoji và combining marks.
+**Exercise 7 — Unicode:** For a display name capped at 30 code points and 120 UTF-8 bytes, write tests covering Vietnamese characters, emoji, and combining marks.
 
-**Bài 8 — Thời gian:** Dùng Clock.fixed kiểm thử expiry đúng bằng deadline, trước và sau deadline; bổ sung lịch cuối tháng và DST khi liên quan nghiệp vụ.
+**Exercise 8 — Time:** Use `Clock.fixed` to test expiration exactly at deadline, before, and after; add month-end and DST boundaries when relevant to the domain.
 
-**Bài 9 — Stateful:** Sinh chuỗi add/remove sản phẩm vào giỏ hàng; xác minh số lượng không âm và thao tác lỗi không đổi trạng thái.
+**Exercise 9 — Stateful:** Generate sequences of `add`/`remove` item calls on a shopping cart; verify non-negative quantities and that failed operations do not alter state.
 
-**Bài 10 — Đánh giá suite:** Tìm một method đã có coverage nhưng ít assertions; thêm directed boundaries và một property độc lập, sau đó thử mutation testing trên môi trường được phép.
+**Exercise 10 — Suite evaluation:** Find a method with existing coverage but weak assertions; add directed boundaries and an independent property, then run mutation testing in an allowed environment.
 
-## 40. Checklist chất lượng trước khi merge
+## 40. Quality Checklist Before Merge
 
-- [ ] Test dựa trên **hợp đồng**, không sao chép implementation vào expected.
-- [ ] Có phân lớp valid/invalid/missing/special.
-- [ ] Có min, max, ngay bên trong và ngay bên ngoài biên khi có thể.
-- [ ] Có null/empty/blank và Unicode nếu miền cho phép.
-- [ ] Chọn đúng Value/Csv/Method/CsvFile source.
-- [ ] Hiểu quoting/null conventions của CsvSource và CsvFileSource.
-- [ ] Không truyền null tới tham số primitive.
-- [ ] Negative tests kiểm tra đúng exception/error contract.
-- [ ] Property có miền xác định và invariant thực sự có ý nghĩa.
-- [ ] Generator sinh dữ liệu hợp lệ, không discard quá nhiều.
-- [ ] Giới hạn tries/time budget cho CI.
-- [ ] Lưu seed, input tối giản và môi trường khi property thất bại.
-- [ ] Chuyển counterexample thành regression test cố định.
-- [ ] Không xem PBT như thay thế kiểm thử biên.
-- [ ] Dùng fixed clock và locale/ZoneId khi test ngày giờ.
-- [ ] Không có shared mutable state hoặc thứ tự test ẩn.
-- [ ] Không phụ thuộc live production services trong unit tests.
-- [ ] Có kiểm thử integration/concurrency riêng theo rủi ro.
-- [ ] Các phiên bản JUnit Platform, engines và PBT framework đã được align.
-- [ ] Báo cáo lỗi chứa case, input và expected/actual nhưng không lộ secrets.
-- [ ] Coverage và mutation score chỉ là tín hiệu bổ sung.
-- [ ] Chạy CI trên JDK và build tool được dự án hỗ trợ.
+- [ ] Tests are derived from the **contract**, not copied from implementation into expected values.
+- [ ] Partitions cover valid/invalid/missing/special inputs.
+- [ ] Min, max, just inside, and just outside boundaries are tested where possible.
+- [ ] Null/empty/blank and Unicode are tested if permitted by the domain.
+- [ ] Appropriate Value/Csv/Method/CsvFile source is chosen.
+- [ ] Quoting/null conventions of CsvSource and CsvFileSource are understood.
+- [ ] Null is never passed to primitive parameters.
+- [ ] Negative tests check exact exception/error contracts.
+- [ ] Properties have well-defined domains and meaningful invariants.
+- [ ] Generators produce valid data without excessive discards.
+- [ ] Tries/time budgets are bounded for CI.
+- [ ] Seed, minimized input, and environment details are saved on property failures.
+- [ ] Counterexamples are converted into fixed regression tests.
+- [ ] PBT is not treated as a substitute for boundary testing.
+- [ ] Fixed clocks and explicit locales/ZoneIds are used for date/time tests.
+- [ ] No shared mutable state or hidden test ordering exists.
+- [ ] Unit tests do not depend on live production services.
+- [ ] Separate integration/concurrency tests exist according to risk.
+- [ ] Versions of JUnit Platform, engines, and PBT frameworks are aligned.
+- [ ] Failure reports include case, input, and expected/actual without leaking secrets.
+- [ ] Coverage and mutation scores serve only as supplementary signals.
+- [ ] CI runs on project-supported JDK and build tools.
 
-**Kết luận:** Parameterized tests diễn đạt những **ví dụ có chủ đích và giá trị biên**, còn PBT cho phép kiểm tra **bất biến trên nhiều dữ liệu được sinh** và tìm phản ví dụ dễ phân tích hơn nhờ shrinking. Sự kết hợp hiệu quả cho mã Java 27 là dùng oracle độc lập, generator đúng miền, regression tests cho lỗi đã phát hiện, và quản lý phiên bản test engines một cách nhất quán. Một bộ test tốt không chỉ chạy xanh mà còn có khả năng bắt lỗi khi hợp đồng bị phá vỡ.
+**Conclusion:** Parameterized tests express **intentional examples and boundary values**, whereas PBT verifies **invariants across many generated inputs** and finds easier-to-analyze counterexamples via shrinking. An effective combination for Java 27 code uses independent oracles, domain-accurate generators, regression tests for discovered bugs, and consistent test engine version management. A good test suite does not just pass—it catches failures whenever the contract is broken.
 
-## Tài liệu tham khảo
+## References
 
-- [JUnit 6.1.3 — Parameterized Classes and Tests](https://docs.junit.org/6.1.3/writing-tests/parameterized-classes-and-tests.html): @ParameterizedTest, @ValueSource, @CsvSource, @MethodSource, @NullAndEmptySource và chuyển kiểu tham số.
-- [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html): cấu hình Gradle, BOM, Jupiter aggregator, Platform launcher.
-- [JUnit 6.1.3 — Overview](https://docs.junit.org/6.1.3/overview.html): JUnit Platform/Jupiter/Vintage và runtime Java hỗ trợ.
-- [JUnit 6.1.3 — Release Notes](https://docs.junit.org/6.1.3/release-notes): phiên bản ổn định, các thay đổi và ghi chú phát hành.
+- [JUnit 6.1.3 — Parameterized Classes and Tests](https://docs.junit.org/6.1.3/writing-tests/parameterized-classes-and-tests.html): @ParameterizedTest, @ValueSource, @CsvSource, @MethodSource, @NullAndEmptySource, and argument conversion.
+- [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html): Gradle configuration, BOM, Jupiter aggregator, Platform launcher.
+- [JUnit 6.1.3 — Overview](https://docs.junit.org/6.1.3/overview.html): JUnit Platform/Jupiter/Vintage and supported Java runtimes.
+- [JUnit 6.1.3 — Release Notes](https://docs.junit.org/6.1.3/release-notes): stable release, changes, and release notes.
 - [JUnit 6.1.3 — CsvSource API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.params/org/junit/jupiter/params/provider/CsvSource.html): quoting, null, empty, delimiter.
-- [JUnit 6.1.3 — CsvFileSource API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.params/org/junit/jupiter/params/provider/CsvFileSource.html): nguồn CSV file và thiết lập quote.
+- [JUnit 6.1.3 — CsvFileSource API](https://docs.junit.org/6.1.3/api/org.junit.jupiter.params/org/junit/jupiter/params/provider/CsvFileSource.html): CSV file source and quote settings.
 - [jqwik 1.10.2 — User Guide](https://jqwik.net/docs/1.10.2/user-guide.html): @Property, Arbitrary, @ForAll, @Provide, shrinking, seed, stateful properties.
-- [jqwik — Release Notes](https://jqwik.net/release-notes.html): phiên bản và tương thích runtime.
-- [Java SE 27 — SplittableRandom](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SplittableRandom.html): dữ liệu ngẫu nhiên có seed.
-- [Java SE 27 — Math](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html): Math.min, Math.max, Math.abs và xử lý giới hạn.
-- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): đồng hồ xác định cho unit tests.
-- [PIT — Mutation Testing for Java](https://pitest.org/): đánh giá khả năng phát hiện sai lệch của test suite.
+- [jqwik — Release Notes](https://jqwik.net/release-notes.html): versions and runtime compatibility.
+- [Java SE 27 — SplittableRandom](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SplittableRandom.html): seeded random data.
+- [Java SE 27 — Math](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html): Math.min, Math.max, Math.abs, and boundary handling.
+- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): deterministic clocks for unit tests.
+- [PIT — Mutation Testing for Java](https://pitest.org/): evaluating a test suite's fault-detection strength.

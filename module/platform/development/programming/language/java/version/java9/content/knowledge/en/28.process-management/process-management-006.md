@@ -1,43 +1,43 @@
-# Theo dõi kết thúc qua onExit và CompletableFuture
+# Monitoring Termination via onExit and CompletableFuture
 
-Khi tạo tiến trình con bằng `ProcessBuilder`, chương trình thường cần biết tiến trình đã kết thúc hay chưa, lấy mã thoát, cập nhật trạng thái công việc hoặc khởi chạy bước tiếp theo. `Process.waitFor()` thực hiện việc chờ theo kiểu blocking; từ Java 9, `Process.onExit()` cung cấp một cách theo dõi bất đồng bộ bằng cách trả về `CompletableFuture<Process>`.
+When creating a child process with `ProcessBuilder`, a program often needs to know whether the process has terminated, obtain its exit code, update job status, or launch the next step. `Process.waitFor()` performs blocking waiting; since Java 9, `Process.onExit()` provides an asynchronous tracking mechanism by returning a `CompletableFuture<Process>`.
 
-Khi tiến trình kết thúc, future hoàn tất với chính đối tượng `Process`. Có thể nối các hành động bằng `thenApply()`, `thenAccept()`, `whenComplete()` hoặc các phương thức composition khác mà không cần tự tạo một vòng lặp polling.
+When the process exits, the future completes with the `Process` object itself. You can chain actions using `thenApply()`, `thenAccept()`, `whenComplete()`, or other composition methods without writing a custom polling loop.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu hợp đồng và thời điểm hoàn tất của `Process.onExit()`.
-- Kết hợp kết quả kết thúc tiến trình với `CompletableFuture`.
-- Lấy mã thoát an toàn sau khi tiến trình đã kết thúc.
-- Chọn giữa callback bất đồng bộ và chờ đồng bộ bằng `get()` hoặc `join()`.
-- Xử lý lỗi, timeout, hủy future và dừng tiến trình đúng cách.
-- Quản lý stdout/stderr để tránh pipe bị đầy và tiến trình bị treo.
-- Phân biệt `Process.onExit()` với `ProcessHandle.onExit()`.
+- Understand the contract and completion timing of `Process.onExit()`.
+- Combine process termination results with `CompletableFuture`.
+- Safely retrieve the exit code after the process has terminated.
+- Choose between asynchronous callbacks and synchronous waiting with `get()` or `join()`.
+- Handle errors, timeouts, future cancellation, and process termination properly.
+- Manage stdout/stderr to prevent full pipes and hung processes.
+- Distinguish `Process.onExit()` from `ProcessHandle.onExit()`.
 
-## 1. Chờ tiến trình kết thúc: waitFor và onExit
+## 1. Waiting for Process Termination: waitFor and onExit
 
-`Process` đại diện cho một tiến trình do ứng dụng tạo ra. Sau khi gọi `ProcessBuilder.start()`, tiến trình có thể đang chạy trong khi luồng Java tiếp tục làm công việc khác.
+`Process` represents a process created by the application. After calling `ProcessBuilder.start()`, the process may be running while the Java thread continues doing other work.
 
-### 1.1. `waitFor()` là cách chờ blocking
+### 1.1. `waitFor()` Is a Blocking Wait
 
-`waitFor()` không tham số chặn luồng gọi cho đến khi tiến trình kết thúc, sau đó trả về mã thoát:
+The parameterless `waitFor()` blocks the calling thread until the process exits, then returns the exit code:
 
 ~~~java
 Process process = new ProcessBuilder("some-command").start();
 int exitCode = process.waitFor();
 ~~~
 
-Đây là cách đơn giản khi luồng hiện tại có thể chờ. Overload `waitFor(timeout, unit)` cho phép chờ trong thời hạn; nó trả `false` nếu hết thời gian mà tiến trình chưa kết thúc. Hết thời gian chờ không tự động dừng tiến trình.
+This is a simple approach when the current thread can afford to wait. The `waitFor(timeout, unit)` overload allows waiting within a time limit; it returns `false` if the timeout elapses before the process exits. Timing out does not automatically stop the process.
 
-### 1.2. `onExit()` cung cấp future
+### 1.2. `onExit()` Provides a Future
 
-Java 9 bổ sung:
+Java 9 added:
 
 ~~~java
 CompletableFuture<Process> exitFuture = process.onExit();
 ~~~
 
-`onExit()` trả về một `CompletableFuture<Process>`. Future hoàn tất khi tiến trình kết thúc và cung cấp đối tượng `Process` tương ứng. Có thể đăng ký hành động tiếp theo ngay sau khi tạo future:
+`onExit()` returns a `CompletableFuture<Process>`. The future completes when the process exits and supplies the corresponding `Process` object. You can register follow-up actions right after obtaining the future:
 
 ~~~java
 process.onExit().thenAccept(exited ->
@@ -45,34 +45,34 @@ process.onExit().thenAccept(exited ->
 );
 ~~~
 
-Đăng ký callback không yêu cầu luồng gọi phải chờ tại chỗ. Khi tiến trình kết thúc, hành động phụ thuộc được thực thi theo cơ chế của `CompletableFuture`.
+Registering a callback does not require the calling thread to wait in place. When the process exits, the dependent action is executed according to `CompletableFuture`'s mechanism.
 
-### 1.3. `exitValue()` chỉ an toàn sau khi kết thúc
+### 1.3. `exitValue()` Is Safe Only After Termination
 
-`Process.exitValue()` trả mã thoát của tiến trình. Nếu tiến trình vẫn đang chạy, phương thức ném `IllegalThreadStateException`. Khi nhận `Process` từ future đã hoàn tất, tiến trình đã kết thúc nên có thể lấy mã thoát:
+`Process.exitValue()` returns the exit code of the process. If the process is still running, the method throws `IllegalThreadStateException`. When receiving `Process` from the completed future, the process has already exited so the exit code can be retrieved:
 
 ~~~java
 CompletableFuture<Integer> exitCode = process.onExit()
     .thenApply(Process::exitValue);
 ~~~
 
-Đoạn mã này biến `CompletableFuture<Process>` thành `CompletableFuture<Integer>`. Kết quả có thể được chuyển tiếp tới các bước xử lý sau.
+This snippet transforms `CompletableFuture<Process>` into `CompletableFuture<Integer>`. The result can be passed along to subsequent processing stages.
 
-## 2. Kết hợp onExit với CompletableFuture
+## 2. Combining onExit with CompletableFuture
 
-`CompletableFuture` biểu diễn một kết quả có thể có trong tương lai. Các phương thức stage cho phép nối công việc khi future hoàn tất.
+`CompletableFuture` represents a potential future result. Stage methods allow chaining work when the future completes.
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 | --- | --- |
-| `thenApply(fn)` | Chuyển đổi kết quả và tạo future mới |
-| `thenAccept(action)` | Thực hiện hành động nhận kết quả, không tạo giá trị kết quả mới |
-| `thenRun(action)` | Thực hiện hành động không cần nhận kết quả trước đó |
-| `thenCompose(fn)` | Nối một bước bất đồng bộ khác và làm phẳng future lồng nhau |
-| `whenComplete(action)` | Quan sát kết quả hoặc lỗi khi hoàn tất, giữ nguyên kết quả của stage |
-| `handle(fn)` | Xử lý cả kết quả thành công lẫn lỗi và tạo kết quả mới |
-| `exceptionally(fn)` | Phục hồi hoặc chuyển đổi lỗi thành kết quả thay thế |
+| `thenApply(fn)` | Transforms the result and creates a new future |
+| `thenAccept(action)` | Performs an action receiving the result, producing no new result value |
+| `thenRun(action)` | Performs an action without needing the previous result |
+| `thenCompose(fn)` | Chains another asynchronous step and flattens nested futures |
+| `whenComplete(action)` | Observes the result or error on completion, preserving the stage's result |
+| `handle(fn)` | Handles both successful results and errors and produces a new result |
+| `exceptionally(fn)` | Recovers from or maps an error to a fallback result |
 
-### 2.1. Lấy mã thoát rồi xử lý
+### 2.1. Getting the Exit Code and Processing It
 
 ~~~java
 CompletableFuture<Integer> exitCode = process.onExit()
@@ -87,22 +87,22 @@ CompletableFuture<Void> report = exitCode.thenAccept(code -> {
 });
 ~~~
 
-`exitCode` đại diện cho mã thoát trong tương lai. `report` đại diện cho bước báo cáo sau khi có mã thoát. Có thể nối thêm các stage mà không phải gọi `waitFor()` trong từng bước.
+`exitCode` represents the future exit code. `report` represents the reporting step after the exit code is available. Additional stages can be chained without calling `waitFor()` at each step.
 
-### 2.2. Nối một thao tác bất đồng bộ khác
+### 2.2. Chaining Another Asynchronous Operation
 
-Nếu bước sau cũng trả về `CompletableFuture`, dùng `thenCompose()` để tránh tạo cấu trúc `CompletableFuture<CompletableFuture<T>>`:
+If the next step also returns a `CompletableFuture`, use `thenCompose()` to avoid creating a `CompletableFuture<CompletableFuture<T>>` structure:
 
 ~~~java
 CompletableFuture<String> summary = process.onExit()
     .thenCompose(exited -> loadSummaryAsync(exited.exitValue()));
 ~~~
 
-Trong ví dụ này, `loadSummaryAsync()` là phương thức của ứng dụng trả về `CompletableFuture<String>`. `thenCompose()` nối trực tiếp kết quả của future bên trong vào pipeline ngoài.
+In this example, `loadSummaryAsync()` is an application method returning `CompletableFuture<String>`. `thenCompose()` connects the inner future's result directly into the outer pipeline.
 
-### 2.3. Quan sát thành công và lỗi
+### 2.3. Observing Success and Errors
 
-`whenComplete()` hữu ích khi cần ghi log hoặc cập nhật trạng thái dù tiến trình hoàn tất bình thường hay future thất bại:
+`whenComplete()` is useful when you need to log or update status regardless of whether the process completed normally or the future failed:
 
 ~~~java
 CompletableFuture<Process> exitFuture = process.onExit();
@@ -116,17 +116,17 @@ exitFuture.whenComplete((exited, error) -> {
 });
 ~~~
 
-`whenComplete()` là bước quan sát; nếu cần biến lỗi thành kết quả phục hồi, dùng `exceptionally()` hoặc `handle()` theo chính sách ứng dụng.
+`whenComplete()` is an observation step; if you need to turn an error into a recovery result, use `exceptionally()` or `handle()` according to application policy.
 
-## 3. Không blocking và blocking ở đâu?
+## 3. Where Is It Non-Blocking and Where Is It Blocking?
 
-`onExit()` cho phép đăng ký callback rồi trả quyền điều khiển về cho luồng gọi. Tuy nhiên, các phương thức chờ kết quả của future vẫn có thể blocking:
+`onExit()` lets you register a callback and return control to the calling thread. However, methods that wait for the future's result can still block:
 
-- `future.get()` chờ hoàn tất và khai báo `InterruptedException`, `ExecutionException`.
-- `future.join()` chờ hoàn tất và ném `CompletionException` nếu stage thất bại.
-- `thenApply()` và `thenAccept()` đăng ký công việc phụ thuộc; chúng không tự chặn luồng gọi để chờ tiến trình.
+- `future.get()` waits for completion and declares `InterruptedException` and `ExecutionException`.
+- `future.join()` waits for completion and throws `CompletionException` if the stage fails.
+- `thenApply()` and `thenAccept()` register dependent work; they do not themselves block the calling thread to wait for the process.
 
-Ví dụ, `join()` phù hợp ở điểm chương trình thực sự cần kết quả:
+For example, `join()` is suitable at the point where the program actually needs the result:
 
 ~~~java
 CompletableFuture<Integer> exitCode = process.onExit()
@@ -136,28 +136,28 @@ int code = exitCode.join();
 System.out.println(code);
 ~~~
 
-Đoạn mã vẫn chờ, vì `join()` là thao tác blocking. Lợi ích của future là có thể kết hợp công việc và chỉ chờ ở ranh giới thật sự cần kết quả.
+The code still waits because `join()` is a blocking operation. The benefit of a future is being able to compose work and wait only at the boundary where the result is genuinely required.
 
-### 3.1. Khi nào dùng callback async?
+### 3.1. When to Use Async Callbacks?
 
-Các biến thể như `thenApplyAsync()` và `thenAcceptAsync()` thực thi hành động phụ thuộc qua executor thay vì mặc định chạy theo thread hoàn tất stage. Chọn executor phù hợp nếu callback tốn CPU hoặc có thao tác blocking:
+Variants such as `thenApplyAsync()` and `thenAcceptAsync()` execute the dependent action via an executor rather than defaulting to the thread that completes the stage. Choose an appropriate executor if the callback is CPU-intensive or performs blocking operations:
 
 ~~~java
 exitCode.thenAcceptAsync(code -> updateLargeReport(code), executor);
 ~~~
 
-Các callback không có hậu tố `Async` có thể chạy trên thread hoàn tất future hoặc thread đăng ký callback nếu future đã hoàn tất. Vì vậy, tránh đặt công việc blocking dài trong callback không async, đặc biệt khi không kiểm soát executor.
+Callbacks without the `Async` suffix may run on the thread completing the future or on the registering thread if the future has already completed. Therefore, avoid placing long blocking work in non-async callbacks, especially when you do not control the executor.
 
-## 4. Xử lý lỗi và mã thoát
+## 4. Handling Errors and Exit Codes
 
-Cần phân biệt hai loại kết quả:
+Two kinds of outcomes must be distinguished:
 
-- **Mã thoát khác 0:** tiến trình đã kết thúc bình thường theo cơ chế hệ điều hành, nhưng ứng dụng con báo trạng thái thất bại hoặc một kết quả nghiệp vụ khác.
-- **Future hoàn tất exceptional:** lỗi xảy ra trong quá trình quản lý hoặc xử lý future, ví dụ một stage ném exception. Đây không đồng nghĩa với mã thoát khác 0.
+- **Non-zero exit code:** the process exited normally at the OS level, but the child application reported a failure status or another business outcome.
+- **Exceptionally completed future:** an error occurred while managing or processing the future, for example a stage threw an exception. This is not synonymous with a non-zero exit code.
 
-`Process.onExit()` thông thường hoàn tất với `Process` khi tiến trình kết thúc; sau đó ứng dụng kiểm tra `exitValue()` để quyết định thành công hay thất bại theo quy ước của lệnh con.
+`Process.onExit()` normally completes with `Process` when the process exits; the application then inspects `exitValue()` to determine success or failure according to the child command's convention.
 
-### 4.1. Xử lý exception của stage
+### 4.1. Handling Stage Exceptions
 
 ~~~java
 CompletableFuture<Integer> exitCode = process.onExit()
@@ -169,11 +169,11 @@ CompletableFuture<Integer> safeCode = exitCode.exceptionally(error -> {
 });
 ~~~
 
-Giá trị `-1` ở đây chỉ là quy ước phục hồi của ví dụ; ứng dụng cần chọn cách biểu diễn lỗi phù hợp. Không gộp lỗi khởi chạy, lỗi đọc output và mã thoát của tiến trình thành một trạng thái duy nhất nếu hệ thống cần phân biệt chúng.
+The value `-1` here is only the example's recovery convention; applications should choose an appropriate error representation. Do not collapse launch errors, output reading errors, and process exit codes into a single state if the system needs to distinguish them.
 
-### 4.2. Giữ trạng thái interrupted
+### 4.2. Preserving Interrupted Status
 
-Nếu dùng `get()` và thread bị interrupt, hãy xử lý `InterruptedException` theo chính sách của ứng dụng. Với tác vụ không thể tiếp tục, thường nên khôi phục cờ interrupt trước khi truyền lỗi lên:
+If using `get()` and the thread is interrupted, handle `InterruptedException` according to application policy. For tasks that cannot continue, usually restore the interrupt flag before propagating the error:
 
 ~~~java
 try {
@@ -184,21 +184,21 @@ try {
 }
 ~~~
 
-Không nuốt `InterruptedException` rồi tiếp tục chờ như thể không có yêu cầu dừng.
+Do not swallow `InterruptedException` and keep waiting as if no stop request occurred.
 
-## 5. Timeout, cancel và dừng tiến trình
+## 5. Timeout, Cancel, and Stopping the Process
 
-Timeout của future và việc dừng tiến trình là hai hành động khác nhau.
+Future timeout and stopping the process are two distinct actions.
 
-### 5.1. Timeout không tự kill tiến trình
+### 5.1. Timeout Does Not Automatically Kill the Process
 
-`CompletableFuture.orTimeout(timeout, unit)` (có từ Java 9) làm future hoàn tất exceptional bằng `TimeoutException` nếu thời hạn hết trước khi có kết quả. Nó không gửi tín hiệu dừng tới tiến trình hệ điều hành.
+`CompletableFuture.orTimeout(timeout, unit)` (available since Java 9) completes the future exceptionally with `TimeoutException` if the deadline elapses before a result is available. It does not send a stop signal to the operating system process.
 
-Tương tự, `get(timeout, unit)` chỉ giới hạn thời gian thread gọi chờ. Nếu hết thời gian, tiến trình vẫn có thể tiếp tục chạy.
+Similarly, `get(timeout, unit)` only bounds how long the calling thread waits. If the time expires, the process may still continue running.
 
-### 5.2. Chủ động yêu cầu dừng
+### 5.2. Proactively Requesting Termination
 
-Nếu quá thời gian mà tiến trình cần được dừng, ứng dụng phải gọi `destroy()` hoặc `destroyForcibly()` theo chính sách đã chọn, rồi tiếp tục theo dõi cho đến khi tiến trình thực sự kết thúc:
+If the process needs to be stopped when time expires, the application must call `destroy()` or `destroyForcibly()` according to the chosen policy, then continue monitoring until the process actually exits:
 
 ~~~java
 if (!process.waitFor(5, TimeUnit.SECONDS)) {
@@ -211,28 +211,28 @@ if (!process.waitFor(5, TimeUnit.SECONDS)) {
 Process exited = process.onExit().join();
 ~~~
 
-Ví dụ này dùng `waitFor(timeout, unit)` để thể hiện trình tự đồng bộ. Nếu hệ thống cần hoàn toàn bất đồng bộ, có thể dùng scheduler để phát lệnh `destroy()` khi timeout và vẫn dùng `onExit()` để xác nhận kết thúc.
+This example uses `waitFor(timeout, unit)` to illustrate a synchronous sequence. If the system needs to be fully asynchronous, you can use a scheduler to issue `destroy()` upon timeout and still use `onExit()` to confirm termination.
 
-`destroy()` là yêu cầu dừng nhẹ theo khả năng của nền tảng; `destroyForcibly()` yêu cầu chấm dứt mạnh hơn. Không nên mặc định rằng yêu cầu dừng đã thành công ngay lập tức; hãy xác nhận bằng `onExit()` hoặc `waitFor()`.
+`destroy()` is a soft stop request within the platform's capabilities; `destroyForcibly()` requests stronger termination. Do not assume a stop request succeeded immediately; confirm via `onExit()` or `waitFor()`.
 
-### 5.3. Hủy CompletableFuture không đồng nghĩa dừng process
+### 5.3. Cancelling a CompletableFuture Does Not Mean Stopping the Process
 
-Gọi `cancel()` trên future không phải là cơ chế portable để kết thúc tiến trình hệ điều hành. Nếu cần dừng process, hãy gọi API trên `Process` một cách tường minh và sau đó theo dõi completion. Future chỉ đại diện cho trạng thái kết quả bất đồng bộ.
+Calling `cancel()` on a future is not a portable mechanism to terminate an operating system process. If you need to stop the process, explicitly call the API on `Process` and then track completion. The future only represents the asynchronous result state.
 
-## 6. Quản lý stdout và stderr
+## 6. Managing stdout and stderr
 
-Đây là một nguyên nhân phổ biến khiến chương trình chờ `onExit()` mãi không hoàn tất.
+This is a common reason a program waiting on `onExit()` never completes.
 
-Mặc định, `ProcessBuilder` tạo các pipe cho stdout, stderr và stdin của tiến trình con. Nếu tiến trình con ghi nhiều dữ liệu nhưng chương trình cha không đọc stdout/stderr, pipe có thể đầy. Khi pipe đầy, tiến trình con bị block lúc ghi và không thể kết thúc; future từ `onExit()` vì thế cũng chưa hoàn tất.
+By default, `ProcessBuilder` creates pipes for the child process's stdout, stderr, and stdin. If the child process writes substantial data while the parent program does not read stdout/stderr, the pipe can fill up. When a pipe is full, the child process blocks on write and cannot exit; the future from `onExit()` therefore will not complete either.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Đọc stdout và stderr đồng thời trong khi tiến trình chạy.
-- Dùng `redirectErrorStream(true)` để gộp stderr vào stdout, nhưng vẫn phải đọc hoặc redirect pipe kết quả.
-- Dùng `redirectOutput()` và `redirectError()` để ghi ra file hoặc kế thừa luồng console khi phù hợp.
-- Đóng stdin của tiến trình con nếu chương trình con chờ input nhưng ứng dụng cha không có dữ liệu cần gửi.
+- Read stdout and stderr concurrently while the process is running.
+- Use `redirectErrorStream(true)` to merge stderr into stdout, though you must still read or redirect the resulting pipe.
+- Use `redirectOutput()` and `redirectError()` to write to files or inherit console streams when appropriate.
+- Close the child process's stdin if the child program waits for input while the parent application has no data to send.
 
-Ví dụ này kế thừa output của tiến trình con để không để pipe stdout/stderr bị bỏ mặc:
+This example inherits the child process's output so stdout/stderr pipes are not left unattended:
 
 ~~~java
 Process process = new ProcessBuilder(command)
@@ -245,26 +245,26 @@ process.onExit().thenAccept(exited ->
 );
 ~~~
 
-Nếu cần lưu output để phân tích, hãy đọc stream trong tác vụ riêng và bảo đảm tác vụ đọc được chạy đồng thời với tiến trình. Không chờ process kết thúc rồi mới bắt đầu đọc một pipe có thể đã đầy.
+If you need to save output for analysis, read the stream in a separate task and ensure the reading task runs concurrently with the process. Do not wait for the process to exit before starting to read a pipe that could already be full.
 
 ## 7. ProcessHandle.onExit()
 
-Java 9 cũng bổ sung `ProcessHandle`, một abstraction đại diện cho tiến trình của hệ điều hành. `Process.toHandle()` trả handle của process tương ứng; `ProcessHandle.of(pid)` cho phép tìm handle theo PID và trả về `Optional<ProcessHandle>`.
+Java 9 also added `ProcessHandle`, an abstraction representing an operating system process. `Process.toHandle()` returns the corresponding process handle; `ProcessHandle.of(pid)` allows looking up a handle by PID and returns `Optional<ProcessHandle>`.
 
-`ProcessHandle.onExit()` trả về `CompletableFuture<ProcessHandle>` hoàn tất khi tiến trình tương ứng kết thúc. Nó gần với `Process.onExit()`, nhưng kết quả là `ProcessHandle`, không phải `Process`.
+`ProcessHandle.onExit()` returns a `CompletableFuture<ProcessHandle>` that completes when the corresponding process exits. It is similar to `Process.onExit()`, except the result is a `ProcessHandle`, not a `Process`.
 
-| API | Kiểu future | Khi phù hợp |
+| API | Future Type | When Appropriate |
 | --- | --- | --- |
-| `Process.onExit()` | `CompletableFuture<Process>` | Đang quản lý một đối tượng `Process` tạo bởi `ProcessBuilder` và cần lấy exit value hoặc thao tác trên Process |
-| `ProcessHandle.onExit()` | `CompletableFuture<ProcessHandle>` | Theo dõi một process handle, cần thông tin định danh hoặc thao tác qua ProcessHandle |
+| `Process.onExit()` | `CompletableFuture<Process>` | Managing a `Process` object created by `ProcessBuilder` and needing the exit value or `Process` operations |
+| `ProcessHandle.onExit()` | `CompletableFuture<ProcessHandle>` | Monitoring a process handle, needing identity information, or operating via `ProcessHandle` |
 
-`ProcessHandle` còn cung cấp thông tin như PID, trạng thái sống và quan hệ tiến trình. Không dùng PID làm định danh lâu dài: PID có thể được hệ điều hành tái sử dụng sau khi tiến trình kết thúc.
+`ProcessHandle` also provides information such as PID, liveness state, and process relationships. Do not use a PID as a long-term identifier: the operating system can reuse a PID after the process exits.
 
-## 8. Ví dụ hoàn chỉnh chạy trên Java 9
+## 8. Complete Runnable Example on Java 9
 
-Ví dụ này khởi chạy chính chương trình Java hiện tại ở chế độ child. Tiến trình cha đăng ký `onExit()`, chuyển `Process` thành mã thoát bằng `thenApply()`, rồi báo kết quả bằng `thenAccept()`. Output của child được kế thừa để tránh pipe bị đầy.
+This example launches the current Java program in child mode. The parent process registers `onExit()`, transforms `Process` into the exit code with `thenApply()`, and then reports the result with `thenAccept()`. The child's output is inherited to prevent the pipe from filling up.
 
-**Tệp:** `ProcessExitDemo.java`
+**File:** `ProcessExitDemo.java`
 
 ~~~java
 import java.nio.file.Paths;
@@ -312,7 +312,7 @@ public class ProcessExitDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 ProcessExitDemo.java
@@ -327,53 +327,53 @@ child exit code: 0
 process alive: false
 ~~~
 
-Trong lần chạy này:
+In this run:
 
-1. Nhánh `child` in thông báo rồi kết thúc với mã thoát `0`.
-2. Nhánh cha tạo `CompletableFuture<Process>` bằng `process.onExit()`.
-3. `thenApply(Process::exitValue)` chuyển kết quả thành `CompletableFuture<Integer>`.
-4. `thenAccept()` in mã thoát sau khi future trước hoàn tất.
-5. `report.join()` chờ cả callback báo cáo kết thúc; sau đó `isAlive()` trả `false`.
+1. The `child` branch prints a message and exits with exit code `0`.
+2. The parent branch creates a `CompletableFuture<Process>` with `process.onExit()`.
+3. `thenApply(Process::exitValue)` converts the result into a `CompletableFuture<Integer>`.
+4. `thenAccept()` prints the exit code after the prior future completes.
+5. `report.join()` waits for the reporting callback to finish as well; afterward `isAlive()` returns `false`.
 
-Ví dụ sử dụng `java.home` và tên executable theo hệ điều hành để tìm Java runtime hiện tại. Nó dùng classpath đang chạy để child tìm thấy cùng class. Trong ứng dụng thực tế, cần xác định classpath/module path và tham số tiến trình theo cách triển khai của ứng dụng.
+The example uses `java.home` and the OS-specific executable name to locate the current Java runtime. It uses the running classpath so the child finds the same class. In real applications, specify the classpath/module path and process arguments according to your deployment setup.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Gọi `exitValue()` khi process còn chạy | Chưa có mã thoát | Dùng giá trị `Process` sau khi `onExit()` hoàn tất hoặc chờ bằng `waitFor()` |
-| Nghĩ `onExit()` tự chờ ngay tại chỗ | Nhầm future với thao tác blocking | Đăng ký callback hoặc chủ động dùng `get()`/`join()` ở ranh giới cần chờ |
-| Nghĩ `collect`/callback tự đóng stream process | Completion notification không thay thế quản lý stdout/stderr/stdin | Đọc, redirect và đóng stream theo ownership rõ ràng |
-| Không đọc stdout/stderr | Pipe đầy làm tiến trình con bị block | Drain đồng thời hoặc redirect output |
-| Dùng `orTimeout()` rồi cho rằng process đã dừng | Timeout chỉ hoàn tất future exceptional | Gọi `destroy()`/`destroyForcibly()` và xác nhận bằng `onExit()` |
-| Hủy future để kill process | Future và tiến trình OS là hai đối tượng khác nhau | Gọi API dừng trên `Process` một cách tường minh |
-| Blocking callback trong `thenAccept()` | Callback có thể chạy trên thread hoàn tất future | Dùng stage `Async` với executor phù hợp cho công việc nặng |
-| Không phân biệt exit code với exception | Process có thể kết thúc mã khác 0 mà future vẫn hoàn tất bình thường | Kiểm tra `exitValue()` và xử lý exception của future riêng biệt |
-| Dùng PID làm ID bền vững | Hệ điều hành có thể tái sử dụng PID | Dùng handle trong phạm vi vòng đời cần thiết và không lưu PID như ID vĩnh viễn |
+| Calling `exitValue()` while the process is still running | Exit code is not yet available | Use the `Process` value after `onExit()` completes or wait with `waitFor()` |
+| Thinking `onExit()` waits in place automatically | Confusing a future with a blocking operation | Register callbacks or explicitly use `get()`/`join()` at boundaries where waiting is needed |
+| Thinking `collect`/callbacks automatically close process streams | Completion notification does not replace managing stdout/stderr/stdin | Read, redirect, and close streams with clear ownership |
+| Not reading stdout/stderr | Full pipes cause the child process to block | Drain concurrently or redirect output |
+| Using `orTimeout()` and assuming the process stopped | Timeout only completes the future exceptionally | Call `destroy()`/`destroyForcibly()` and confirm with `onExit()` |
+| Cancelling the future to kill the process | Future and OS process are two separate objects | Explicitly call stop APIs on `Process` |
+| Blocking callbacks inside `thenAccept()` | Callbacks may run on the thread completing the future | Use `Async` stages with an appropriate executor for heavy work |
+| Not distinguishing exit code from exceptions | A process can exit with a non-zero code while the future completes normally | Check `exitValue()` and handle future exceptions separately |
+| Using PID as a durable ID | Operating system may reuse PIDs | Keep handles within the needed lifecycle scope and do not store PIDs as permanent IDs |
 
-## 10. Quy tắc thực hành
+## 10. Practice Rules
 
-1. Dùng `Process.onExit()` khi muốn theo dõi kết thúc tiến trình theo kiểu bất đồng bộ.
-2. Dùng `thenApply()` để lấy exit code và `thenAccept()`/`whenComplete()` để cập nhật trạng thái hoặc báo cáo.
-3. Chỉ gọi `exitValue()` sau khi process đã kết thúc.
-4. Dùng `get()` hoặc `join()` khi thực sự cần chờ; nhớ rằng cả hai đều blocking.
-5. Dùng stage `Async` và executor phù hợp cho callback tốn CPU hoặc có thao tác blocking.
-6. Phân biệt mã thoát khác 0 với exceptional completion của future.
-7. Không coi timeout hoặc cancel của future là lệnh dừng process; gọi `destroy()`/`destroyForcibly()` khi cần.
-8. Đọc hoặc redirect stdout/stderr trong khi process chạy để tránh pipe đầy.
-9. Dùng try/finally hoặc cấu trúc quản lý tài nguyên phù hợp cho các stream mà ứng dụng mở quanh process.
-10. Dùng `ProcessHandle.onExit()` khi đang làm việc với ProcessHandle; chọn đúng kiểu future trả về.
+1. Use `Process.onExit()` when you want to monitor process termination asynchronously.
+2. Use `thenApply()` to extract the exit code and `thenAccept()`/`whenComplete()` to update status or report results.
+3. Only call `exitValue()` after the process has exited.
+4. Use `get()` or `join()` when you genuinely need to wait; remember that both block.
+5. Use `Async` stages and an appropriate executor for CPU-intensive or blocking callbacks.
+6. Distinguish non-zero exit codes from exceptional completion of the future.
+7. Do not treat future timeout or cancellation as a command to stop the process; call `destroy()`/`destroyForcibly()` when needed.
+8. Read or redirect stdout/stderr while the process runs to avoid full pipes.
+9. Use `try`/`finally` or appropriate resource management constructs for streams the application opens around the process.
+10. Use `ProcessHandle.onExit()` when working with `ProcessHandle`; choose the appropriate return future type.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-- `Process.onExit()` trả về kiểu gì? `CompletableFuture<Process>`.
-- Khi nào future từ `onExit()` hoàn tất? Khi tiến trình tương ứng kết thúc.
-- Vì sao `thenApply(Process::exitValue)` an toàn sau `onExit()`? Vì Process được đưa vào stage sau khi tiến trình đã kết thúc.
-- `thenAccept()` khác `thenApply()` thế nào? `thenAccept()` chỉ thực hiện hành động và tạo `CompletableFuture<Void>`; `thenApply()` chuyển đổi kết quả sang giá trị mới.
-- `join()` có blocking không? Có, nó chờ future hoàn tất.
-- `orTimeout()` có tự dừng process không? Không, nó chỉ hoàn tất future exceptional khi timeout.
-- Vì sao không đọc stdout/stderr có thể làm `onExit()` không hoàn tất? Pipe có thể đầy khiến tiến trình con bị block khi ghi.
-- `ProcessHandle.onExit()` trả future kiểu gì? `CompletableFuture<ProcessHandle>`.
-- Mã thoát khác 0 có làm future `onExit()` exceptional không? Không nhất thiết; future có thể hoàn tất bình thường với Process, còn mã thoát được kiểm tra riêng.
+- What type does `Process.onExit()` return? `CompletableFuture<Process>`.
+- When does the future from `onExit()` complete? When the corresponding process exits.
+- Why is `thenApply(Process::exitValue)` safe after `onExit()`? Because the `Process` is passed into the stage after the process has already exited.
+- How does `thenAccept()` differ from `thenApply()`? `thenAccept()` only performs an action and produces `CompletableFuture<Void>`; `thenApply()` transforms the result into a new value.
+- Is `join()` blocking? Yes, it waits for the future to complete.
+- Does `orTimeout()` automatically stop the process? No, it only completes the future exceptionally on timeout.
+- Why can failing to read stdout/stderr prevent `onExit()` from completing? Pipes can fill up, causing the child process to block while writing.
+- What future type does `ProcessHandle.onExit()` return? `CompletableFuture<ProcessHandle>`.
+- Does a non-zero exit code make the `onExit()` future complete exceptionally? Not necessarily; the future can complete normally with the `Process`, while the exit code is inspected separately.
 
-Điểm cốt lõi: **`Process.onExit()` báo thời điểm tiến trình kết thúc dưới dạng `CompletableFuture<Process>`.** Dùng các stage của CompletableFuture để nối xử lý kết quả, kiểm tra mã thoát riêng với lỗi future, và quản lý output/timeout/dừng tiến trình một cách tường minh.
+Key takeaway: **`Process.onExit()` signals when a process exits as a `CompletableFuture<Process>`.** Use `CompletableFuture` stages to compose result handling, inspect the exit code separately from future errors, and manage output, timeouts, and process termination explicitly.

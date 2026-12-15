@@ -1,54 +1,54 @@
-# Kiểm thử EdDSA bằng vector chuẩn, sai khóa, sai context và chữ ký hỏng
+# Testing EdDSA with Standard Vectors, Wrong Keys, Wrong Contexts, and Corrupted Signatures
 
-**Ngữ cảnh:** Java 15 → Kiểm thử. Nội dung sử dụng các API EdDSA thuộc Java SE từ JDK 15, ví dụ viết cho **Java 17+** để tận dụng `HexFormat` và `record`. Các thuật toán, API, chuẩn RFC và nguyên tắc kiểm thử trình bày ở đây vẫn phù hợp cho ứng dụng hiện nay.
+**Context:** Java 15 → Testing. This lesson uses the EdDSA APIs included in Java SE since JDK 15, with examples written for **Java 17+** to take advantage of `HexFormat` and `record`. The algorithms, APIs, RFC standards, and testing principles presented here remain applicable for modern applications.
 
-## 1. Mục tiêu của bài
+## 1. Lesson Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Dùng **test vector độc lập của RFC 8032** để xác minh kết quả ký và xác minh EdDSA trên một JDK thực tế.
-- Phân biệt **Ed25519, Ed25519ctx, Ed25519ph, Ed448**; đặc biệt hiểu **context** và chế độ **prehash** là một phần của phép ký/xác minh, không phải nhãn trang trí.
-- Kiểm thử các ca âm quan trọng: **sai khóa công khai, sai thông điệp, sai context, thiếu context, chữ ký bị thay đổi/cắt ngắn, sai chế độ prehash**.
-- Phân biệt `Signature.verify(...) == false` với `SignatureException` khi dữ liệu chữ ký sai định dạng; trong cả hai tình huống, hệ thống **không được chấp nhận chữ ký**.
-- Tạo bộ test có khả năng chạy lại trong CI/container trên đúng JDK/provider được triển khai.
+- Use **independent test vectors from RFC 8032** to verify EdDSA signing and verification on a real JDK.
+- Distinguish **Ed25519, Ed25519ctx, Ed25519ph, and Ed448**; in particular, understand that **context** and **prehash** mode are integral parts of signing/verification, not decorative labels.
+- Test critical negative cases: **wrong public key, wrong message, wrong context, missing context, modified/truncated signature, and wrong prehash mode**.
+- Distinguish `Signature.verify(...) == false` from `SignatureException` on malformed signature data; in both cases, the system **must reject the signature**.
+- Build a test suite reproducible in CI/containers on the exact target JDK/provider.
 
-**Phạm vi:** Kiểm thử chữ ký số bằng Java Cryptography Architecture (JCA), không tự triển khai toán học đường cong elliptic, không dùng private key vector vào production. Không nhầm EdDSA dùng để **ký** với X25519/X448 dùng cho **thỏa thuận khóa**.
+**Scope:** Testing digital signatures via the Java Cryptography Architecture (JCA)—not implementing elliptic-curve arithmetic yourself, and never using vector private keys in production. Do not confuse EdDSA for **signing** with X25519/X448 for **key agreement**.
 
-## 2. Hiểu các chế độ EdDSA trước khi viết test
+## 2. Understanding EdDSA Modes Before Writing Tests
 
-EdDSA là họ thuật toán chữ ký số trên đường cong Edwards. RFC 8032 định nghĩa các chế độ dùng Ed25519/Ed448. Trong Java, sử dụng `Signature` cùng `KeyFactory`, `EdECPrivateKeySpec` và `EdDSAParameterSpec`.
+EdDSA is a family of digital signature algorithms over Edwards curves. RFC 8032 defines modes using Ed25519 and Ed448. In Java, use `Signature` together with `KeyFactory`, `EdECPrivateKeySpec`, and `EdDSAParameterSpec`.
 
-| Chế độ RFC 8032 | Thuật toán trong `Signature.getInstance` | Cấu hình `EdDSAParameterSpec` | Ý nghĩa trong test |
+| RFC 8032 mode | Algorithm in `Signature.getInstance` | `EdDSAParameterSpec` configuration | Meaning in tests |
 | --- | --- | --- | --- |
-| **Ed25519** (pure) | `Ed25519` | Không đặt tham số | Chữ ký gắn với đúng byte của thông điệp và cặp khóa. |
-| **Ed25519ctx** | `Ed25519` | `new EdDSAParameterSpec(false, contextBytes)` | Context có mặt; signer/verifier phải dùng **cùng dãy byte context**. |
-| **Ed25519ph** | `Ed25519` | `new EdDSAParameterSpec(true)` | Provider thực hiện quy trình prehash theo RFC 8032. |
-| **Ed448** | `Ed448` | Mặc định hoặc `new EdDSAParameterSpec(false, contextBytes)` | Ed448 cho phép context tùy chọn; chữ ký dài hơn Ed25519. |
-| **Ed448ph** | `Ed448` | `new EdDSAParameterSpec(true, contextBytes)` khi có context | Chế độ prehash Ed448; phải thống nhất cả cờ prehash và context. |
+| **Ed25519** (pure) | `Ed25519` | No parameters set | Signature binds to exact message bytes and key pair. |
+| **Ed25519ctx** | `Ed25519` | `new EdDSAParameterSpec(false, contextBytes)` | Context present; signer/verifier must use the **exact same context byte sequence**. |
+| **Ed25519ph** | `Ed25519` | `new EdDSAParameterSpec(true)` | Provider performs prehash flow per RFC 8032. |
+| **Ed448** | `Ed448` | Default or `new EdDSAParameterSpec(false, contextBytes)` | Ed448 allows optional context; signatures are longer than Ed25519. |
+| **Ed448ph** | `Ed448` | `new EdDSAParameterSpec(true, contextBytes)` when context is used | Ed448 prehash mode; both prehash flag and context must match. |
 
-**Các tính chất cần nhớ:**
+**Properties to remember:**
 
-- **Ed25519** và **Ed25519ctx** khác chế độ về mặt mật mã. Không thể ký theo Ed25519ctx rồi xác minh như Ed25519 pure. Tên Java `Ed25519` vẫn được dùng, nhưng có thêm `EdDSAParameterSpec` khi cần context.
-- Context là **byte array**, không phải tên biến hay nhãn ngoài protocol. Trong RFC 8032, context dài tối đa **255 octet (byte)**. Ví dụ `"foo"` ở UTF-8 có byte hex `66 6f 6f`. Trong ví dụ vector, dùng hex để tránh lỗi charset.
-- Với **Ed25519ph**, đưa **thông điệp gốc** cho `Signature.update(...)` và đặt `prehash=true`. Đừng tự `SHA-512` thông điệp rồi lại bật prehash: như vậy sẽ thử một phép toán khác.
-- **Ed25519** có seed/public key 32 byte, chữ ký 64 byte. **Ed448** có seed/public key 57 byte, chữ ký 114 byte. Đây là độ dài biểu diễn raw của **RFC 8032**; tệp khóa PKCS#8 hay public key X.509/SPKI dài hơn do có metadata.
-- Với dữ liệu, khóa, context và chế độ cố định, EdDSA theo RFC 8032 cho chữ ký có thể so sánh **chính xác từng byte** với vector. Không cần tự cấp nonce ngẫu nhiên cho mỗi chữ ký như một số cách dùng ECDSA khác.
+- **Ed25519** and **Ed25519ctx** are cryptographically distinct modes. You cannot sign under Ed25519ctx and verify as pure Ed25519. The Java algorithm name `Ed25519` stays the same, while `EdDSAParameterSpec` is added when a context is needed.
+- Context is a **byte array**, not a variable name or out-of-band protocol label. In RFC 8032, context length is at most **255 octets (bytes)**. For example, `"foo"` in UTF-8 has hex bytes `66 6f 6f`. In vector examples, use hex to avoid charset mismatches.
+- For **Ed25519ph**, pass the **original message** to `Signature.update(...)` and set `prehash=true`. Do not `SHA-512` hash the message yourself and also enable prehash: that tests a different operation.
+- **Ed25519** has a 32-byte seed/public key and a 64-byte signature. **Ed448** has a 57-byte seed/public key and a 114-byte signature. These are raw **RFC 8032** lengths; PKCS#8 private key files and X.509/SPKI public keys are longer due to metadata.
+- For fixed data, key, context, and mode, RFC 8032 EdDSA produces a deterministic signature that can be compared **byte-for-byte** against the vector. Unlike some ECDSA usages, you do not supply a random nonce per signature.
 
-**Không lẫn việc xác thực định dạng với tính hợp lệ mật mã:** cùng một chữ ký có thể sai vì key, message, context, prehash mode hoặc byte chữ ký. Bộ test tốt phải thay đổi **một điều kiện tại một thời điểm**.
+**Do not conflate format validation with cryptographic validity:** a signature can fail due to key, message, context, prehash mode, or signature bytes. A good test suite changes **one condition at a time**.
 
-## 3. Vector chuẩn cần lấy từ đâu?
+## 3. Where Do Standard Vectors Come From?
 
-Sử dụng **[RFC 8032, Section 7: Test Vectors](https://www.rfc-editor.org/rfc/rfc8032.html#section-7)**. Các giá trị trong RFC ở dạng **hex của byte thực**, không phải text chứa ký tự hex.
+Use **[RFC 8032, Section 7: Test Vectors](https://www.rfc-editor.org/rfc/rfc8032.html#section-7)**. Values in the RFC are **hex encodings of raw bytes**, not text containing hex characters.
 
-| Ca dương tính | Mục trong RFC | Thông điệp | Context | Kiểm tra kỳ vọng |
+| Positive case | RFC section | Message | Context | Expected verification |
 | --- | --- | --- | --- | --- |
-| Ed25519 TEST 1 | `7.1` | Rỗng, độ dài 0 byte | Không có | Chữ ký 64 byte **bằng chính xác** vector RFC, verify `true`. |
-| Ed25519 TEST 2 | `7.1` | 1 byte `72` | Không có | Chữ ký khớp vector thứ hai, verify `true`. |
-| Ed25519ctx “foo” | `7.2` | 16 byte `f726...76a8` | `666f6f`, tức “foo” | Ký với context “foo” khớp vector, verify cùng context `true`. |
-| Ed25519ph “abc” | `7.3` | 3 byte `616263` | Không có | `prehash=true` cho chữ ký khớp vector, verify `true`. |
-| Ed448 “Blank” | `7.4` | Rỗng | Không đặt context | Chữ ký 114 byte khớp vector, verify `true`. |
+| Ed25519 TEST 1 | `7.1` | Empty, 0 bytes | None | 64-byte signature **exactly matches** RFC vector, verify `true`. |
+| Ed25519 TEST 2 | `7.1` | 1 byte `72` | None | Signature matches second vector, verify `true`. |
+| Ed25519ctx "foo" | `7.2` | 16 bytes `f726...76a8` | `666f6f`, i.e., "foo" | Signing with context "foo" matches vector, verifying with same context `true`. |
+| Ed25519ph "abc" | `7.3` | 3 bytes `616263` | None | `prehash=true` signature matches vector, verify `true`. |
+| Ed448 "Blank" | `7.4` | Empty | No context set | 114-byte signature matches vector, verify `true`. |
 
-Ví dụ Ed25519 TEST 1 theo RFC:
+Example Ed25519 TEST 1 per the RFC:
 
 ```text
 Seed (32 bytes):
@@ -68,27 +68,27 @@ e5564300c360ac729086e2cc806e828a
 d25bf5f0595bbe24655141438e7a100b
 ```
 
-**Điểm quan trọng:** vector đã cung cấp **seed khóa bí mật**, **public key**, **message**, **signature** mong đợi; đây là nguồn tham chiếu độc lập. Chỉ kiểm tra `verify(sign(message))` bằng hai lời gọi của cùng một implementation **không đủ** chứng minh implementation tương thích chuẩn: hai thao tác có thể cùng sai mà vẫn chấp nhận nhau. Vì vậy bài kiểm tra bên dưới kết hợp **so sánh chữ ký với RFC** và **verify bằng chính chữ ký RFC**.
+**Key point:** the vector supplies the expected **private key seed**, **public key**, **message**, and **signature**; this is an independent reference oracle. Merely testing `verify(sign(message))` using two calls to the same implementation is **insufficient** to prove standards conformance: both operations could share the same bug and still accept each other. Therefore, the test below combines **comparing generated signatures against the RFC** and **verifying the RFC signature directly**.
 
-## 4. Ma trận kiểm thử âm tính
+## 4. Negative Test Matrix
 
-Mọi ca âm đều bắt đầu từ một vector hợp lệ rồi thay **đúng biến cần thử**, không thay tất cả cùng lúc.
+Every negative case starts from a valid vector and alters **only the variable under test**, never everything at once.
 
-| Ca âm | Thay đổi so với vector hợp lệ | Kết quả chấp nhận được | Chứng minh |
+| Negative case | Change from valid vector | Acceptable outcome | What it proves |
 | --- | --- | --- | --- |
-| **Sai public key** | Verify chữ ký TEST 1 bằng public key của TEST 2 | `false` | Chữ ký không thể xác thực bằng khóa khác. |
-| **Sai message** | Với TEST 2, đổi byte message `72` thành `73` | `false` | Chữ ký ràng buộc dữ liệu đã ký. |
-| **Sai context** | Ed25519ctx “foo”: verify với context “bar” (`626172`) | `false` | Context là thành phần của scheme/domain separation. |
-| **Thiếu context** | Chữ ký Ed25519ctx nhưng verify không đặt context | `false` | Không được nhầm Ed25519ctx với Ed25519 pure. |
-| **Chữ ký bị sửa một byte** | Đảo một bit trong chữ ký Ed25519 TEST 1 | `false` hoặc `SignatureException` do encoding hỏng | Chữ ký bị thay đổi bị từ chối. |
-| **Chữ ký bị cắt ngắn** | Giữ 63/64 byte của chữ ký Ed25519 | `false` hoặc `SignatureException` | Chữ ký có độ dài/encoding sai không được chấp nhận. |
-| **Sai prehash mode** | Ed25519ph “abc”: verify như Ed25519 pure | `false` | Hai chế độ ký không hoán đổi cho nhau. |
+| **Wrong public key** | Verify TEST 1 signature using TEST 2 public key | `false` | Signature cannot validate under a different key. |
+| **Wrong message** | On TEST 2, change message byte `72` to `73` | `false` | Signature binds to the signed data. |
+| **Wrong context** | Ed25519ctx "foo": verify with context "bar" (`626172`) | `false` | Context enforces scheme/domain separation. |
+| **Missing context** | Ed25519ctx signature verified with no context set | `false` | Ed25519ctx must not be confused with pure Ed25519. |
+| **Single-byte modified signature** | Flip one bit in Ed25519 TEST 1 signature | `false` or `SignatureException` on malformed encoding | Altered signatures are rejected. |
+| **Truncated signature** | Keep 63/64 bytes of Ed25519 signature | `false` or `SignatureException` | Signatures with wrong length/encoding are rejected. |
+| **Wrong prehash mode** | Ed25519ph "abc": verify as pure Ed25519 | `false` | Signing modes are not interchangeable. |
 
-Trong chương trình test, **PASS** ở ca âm có nghĩa là **đã từ chối chữ ký sai thành công**; không có nghĩa là API trả về `true`.
+In the test program, **PASS** on a negative case means **the invalid signature was successfully rejected**; it does not mean the API returned `true`.
 
-## 5. Một chương trình Java 17+ chạy được đầy đủ
+## 5. Complete Runnable Java 17+ Program
 
-Tạo tệp tên chính xác **`EdDsaVectorTest.java`**. Chương trình dùng thư viện chuẩn `java.base`; không cần thêm JAR bên ngoài.
+Create a file named exactly **`EdDsaVectorTest.java`**. The program uses only the `java.base` standard library; no external JARs are needed.
 
 ```java
 import java.security.*;
@@ -239,14 +239,14 @@ public class EdDsaVectorTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 EdDsaVectorTest.java
 java EdDsaVectorTest
 ```
 
-**Stdout kỳ vọng khi runtime/provider hỗ trợ đầy đủ các mode được dùng:**
+**Expected stdout when the runtime/provider supports all modes used:**
 
 ```text
 RFC Ed25519 #1 sign: PASS
@@ -268,33 +268,33 @@ Truncated signature: PASS
 Wrong prehash mode: PASS
 ```
 
-Nếu một dòng `ok(...)` nhận `false`, chương trình ném `AssertionError` và quá trình Java thoát với mã lỗi. Vì vậy có thể chạy trong CI: **toàn bộ 17 dòng PASS** là dấu hiệu bộ test đã đi qua đầy đủ; lỗi chưa được xử lý sẽ khiến job thất bại.
+If any `ok(...)` receives `false`, the program throws `AssertionError` and the Java process exits with a non-zero exit code. Therefore it can run in CI: **all 17 PASS lines** indicate the entire test suite succeeded; unhandled errors will fail the job.
 
-### Vì sao chương trình chuyển đổi khóa như vậy?
+### Why Does the Program Convert Keys This Way?
 
-RFC 8032 biểu diễn private key trong vector dưới dạng **seed raw** dài 32 hoặc 57 byte. `EdECPrivateKeySpec` nhận seed cùng `NamedParameterSpec.ED25519` hoặc `ED448` để tạo `PrivateKey` theo JCA.
+RFC 8032 represents private keys in test vectors as **raw seeds** of 32 or 57 bytes. `EdECPrivateKeySpec` takes the seed together with `NamedParameterSpec.ED25519` or `ED448` to generate a JCA `PrivateKey`.
 
-RFC 8032 biểu diễn public key dưới dạng **điểm Edwards đã nén (raw)**. `X509EncodedKeySpec` của JCA đòi public key trong cấu trúc **SubjectPublicKeyInfo (SPKI, DER)**. Hai tiền tố hex:
+RFC 8032 represents public keys as **compressed Edwards points (raw)**. JCA's `X509EncodedKeySpec` requires the public key wrapped in **SubjectPublicKeyInfo (SPKI, DER)**. The two hex prefixes:
 
 - Ed25519: `302a300506032b6570032100`.
 - Ed448: `3043300506032b6571033a00`.
 
-được ghép với **raw public-key bytes** để tạo SPKI tương thích với kiểu khóa mô tả trong **RFC 8410**. Chương trình dùng hai tiền tố chỉ để đóng gói **test vector có thuật toán đã biết**; không coi việc ghép tùy tiện là cách validate khóa đầu vào chưa tin cậy. Trong production, dùng khóa X.509/SPKI, PKCS#8, `KeyStore` hoặc cơ chế quản lý khóa đã được thiết kế phù hợp; không nhúng seed ví dụ vào ứng dụng.
+are concatenated with the **raw public-key bytes** to build an SPKI structure conforming to **RFC 8410**. The program uses these two prefixes solely to wrap **test vectors whose algorithms are known**; do not treat arbitrary prefix concatenation as a way to validate untrusted input keys. In production, use X.509/SPKI, PKCS#8, `KeyStore`, or properly designed key management; never embed example seeds into an application.
 
-### Vì sao gọi `setParameter` trước `initSign`/`initVerify`?
+### Why Call `setParameter` Before `initSign`/`initVerify`?
 
-Hàm `initEngine` tạo một đối tượng `Signature` mới và đặt `EdDSAParameterSpec` theo vector **trước** khi cấp khóa. Điều này làm rõ chế độ đã chọn:
+`initEngine` creates a new `Signature` instance and configures `EdDSAParameterSpec` per the vector **before** supplying the key. This clarifies the selected mode:
 
-- `ph=false, ctx=null` → pure Ed25519 hoặc Ed448 theo tên thuật toán.
-- `ph=false, ctx=666f6f` → Ed25519ctx, domain “foo”.
-- `ph=true, ctx=null` → Ed25519ph; provider prehash message theo RFC.
-- Khi verifier dùng context khác, digest nội bộ/đầu vào miền khác nên signature hợp lệ với “foo” **không hợp lệ** với “bar”.
+- `ph=false, ctx=null` → pure Ed25519 or Ed448 per algorithm name.
+- `ph=false, ctx=666f6f` → Ed25519ctx, domain "foo".
+- `ph=true, ctx=null` → Ed25519ph; the provider prehashes the message per RFC.
+- When the verifier uses a different context, the internal digest/domain input differs, so a signature valid for "foo" is **invalid** for "bar".
 
-Lưu ý: một số provider có chính sách hỗ trợ thuật toán/mode khác nhau. Nếu `getInstance`, `setParameter` hoặc `initSign` thất bại vì runtime không hỗ trợ, đó là **lỗi tương thích cần giải quyết**, không thể chuyển thành `PASS` bằng cách bỏ qua test.
+Note: some providers have differing algorithm/mode support policies. If `getInstance`, `setParameter`, or `initSign` fails because the runtime lacks support, that is a **compatibility error to resolve**, not something to turn into `PASS` by skipping the test.
 
-## 6. Cách đọc kết quả và xử lý ngoại lệ
+## 6. Reading Results and Handling Exceptions
 
-Trong JCA, đường xác minh thường là:
+In JCA, the verification path is typically:
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -303,78 +303,78 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(signatureBytes);
 ```
 
-Đoạn trên là **mã minh họa**, cần có biến `publicKey`, `messageBytes`, `signatureBytes` thích hợp. Với Ed25519ctx/ph, phải đặt `EdDSAParameterSpec` trước khi verify, giống signer.
+This is an **illustrative snippet** requiring appropriate `publicKey`, `messageBytes`, and `signatureBytes` variables. For Ed25519ctx/ph, `EdDSAParameterSpec` must be set before verification, just like on the signer.
 
-**Quy tắc fail-closed:**
+**Fail-closed rules:**
 
-- `verify(...)` trả về `true` → chữ ký hợp lệ **theo khóa, message, mode và context được cung cấp cho verifier**. Chưa tự động chứng minh người ký được phép thực hiện nghiệp vụ; ứng dụng còn phải kiểm tra quyền, danh tính, chính sách và nội dung đã ký.
-- `verify(...)` trả về `false` → chữ ký không hợp lệ; **từ chối**.
-- `SignatureException` khi nhận signature sai định dạng/độ dài hoặc lỗi verify → **từ chối**; với hệ thống thật cần ghi nhận và phân loại nguyên nhân.
-- `InvalidKeyException`, `InvalidAlgorithmParameterException`, `NoSuchAlgorithmException` hoặc lỗi provider khi khởi tạo → **lỗi cấu hình/khả năng thực thi**, không được biến thành một test âm `PASS` rồi bỏ qua.
-- `IllegalArgumentException` khi `HexFormat.parseHex` đọc chuỗi hex sai độ dài/ký tự → **lỗi fixture/test data**; sửa vector hoặc cách parse, không diễn giải là chữ ký đã bị từ chối bởi mật mã.
+- `verify(...)` returns `true` → the signature is valid **for the key, message, mode, and context supplied to the verifier**. This does not automatically prove the signer is authorized for the business action; the application must still verify permissions, identity, policy, and signed content.
+- `verify(...)` returns `false` → invalid signature; **reject**.
+- `SignatureException` on malformed/wrong-length signature or verification error → **reject**; in real systems, log and classify the cause.
+- `InvalidKeyException`, `InvalidAlgorithmParameterException`, `NoSuchAlgorithmException`, or provider errors during setup → **configuration/capability failure**, never convert into a negative `PASS` and ignore.
+- `IllegalArgumentException` when `HexFormat.parseHex` encounters invalid hex length/characters → **fixture/test data error**; fix the vector or parsing rather than interpreting it as cryptographic rejection.
 
-Trong `negative(...)`, chương trình chỉ cho phép `SignatureException` đại diện cho việc từ chối chữ ký sai định dạng. Các exception khởi tạo, parse key/fixture hoặc thiếu thuật toán vẫn nổi lên để làm **toàn bộ test thất bại**, giúp phân biệt negative case hợp lệ với môi trường bị lỗi.
+In `negative(...)`, the program allows only `SignatureException` to represent rejection of a malformed signature. Exceptions from initialization, key/fixture parsing, or missing algorithms propagate to fail the **entire test**, separating valid negative cases from broken environments.
 
-### Cần kiểm tra độ dài và định dạng ở đâu?
+### Where Should Length and Format Be Checked?
 
-- Chữ ký raw Ed25519/Ed25519ctx/Ed25519ph: **64 byte**. Ed448/Ed448ph: **114 byte**. Thêm ca chữ ký thừa byte, cắt ngắn và thay đổi `R`/`S`.
-- Raw public key Ed25519: **32 byte**, Ed448: **57 byte**. Kiểm thử dữ liệu không hợp lệ ở bước tạo `PublicKey`; `InvalidKeySpecException` không phải kết quả `verify`.
-- Context phải được truyền **đúng byte** và đúng mode. Các chuỗi nhìn giống nhau nhưng khác charset/normalization có thể tạo byte khác nhau. Hãy thống nhất mã hóa, chẳng hạn UTF-8 cho context xuất phát từ text.
-- Bản thân `Signature` là đối tượng **có trạng thái**. Tạo instance mới cho từng thao tác kiểm thử; không chia sẻ nó qua các luồng mà không quản lý trạng thái.
+- Raw Ed25519/Ed25519ctx/Ed25519ph signatures: **64 bytes**. Ed448/Ed448ph: **114 bytes**. Add cases for oversized signatures, truncated signatures, and mutated `R`/`S`.
+- Raw Ed25519 public key: **32 bytes**; Ed448: **57 bytes**. Test invalid inputs at `PublicKey` parsing; `InvalidKeySpecException` is not a `verify` result.
+- Context must be passed with the **exact bytes** and exact mode. Visually identical strings with different charsets or normalization can produce different bytes. Standardize encoding—for example, UTF-8 for text-derived contexts.
+- `Signature` itself is **stateful**. Create a new instance per verification/test operation; never share one across threads without state management.
 
-## 7. Những lỗi kiểm thử EdDSA dễ mắc
+## 7. Common EdDSA Testing Mistakes
 
-| Sai lầm | Hệ quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Chỉ test `sign` rồi `verify` bằng cùng provider | Hai đường đi có thể cùng lỗi nhưng vẫn khớp | So byte signature với vector RFC **và** verify chữ ký RFC. |
-| Đọc chuỗi hex của RFC bằng `getBytes()` | Message/key/signature bị đổi thành byte ký tự ASCII | Dùng `HexFormat.parseHex(...)`. |
-| Dùng raw public key như `X509EncodedKeySpec` trực tiếp | KeyFactory nhận dữ liệu sai cấu trúc | Dùng SPKI DER phù hợp hoặc `EdECPublicKeySpec`. |
-| Quên `EdDSAParameterSpec` khi verify Ed25519ctx | Chuyển nhầm sang Ed25519 pure | Signer/verifier đặt cùng context và prehash mode. |
-| Tự hash message khi đã bật `prehash=true` | Không khớp Ed25519ph/Ed448ph chuẩn | Đưa message gốc cho `update`. |
-| Chỉ đổi signature nhưng cũng đổi message và key | Ca âm mơ hồ, khó biết ràng buộc nào được kiểm thử | Mỗi ca âm thay một tham số. |
-| Coi exception bất kỳ là “rejected = PASS” | Che mất lỗi cấu hình, key spec và provider | Chỉ xử lý `SignatureException` có lý do phù hợp; lỗi khác làm test thất bại. |
-| Dùng sai public key **không hợp lệ về encoding** | Test dừng ở bước parse key | Dùng một public key **hợp lệ nhưng khác** từ vector độc lập. |
-| Dùng seed/vector RFC ở production | Tiết lộ khóa và mọi người biết private key | Vector chỉ là dữ liệu test công khai; production sinh/lưu khóa riêng. |
-| Nghĩ verify `true` là đủ để ủy quyền | Cho phép signature hợp lệ trên nội dung/ứng dụng không đúng | Ràng buộc protocol, payload, danh tính và quyền ở tầng nghiệp vụ. |
+| Testing only `sign` then `verify` with the same provider | Both paths may share a bug and still match | Compare signature bytes to RFC vectors **and** verify the RFC signature. |
+| Reading RFC hex strings with `getBytes()` | Message/key/signature become ASCII character bytes | Use `HexFormat.parseHex(...)`. |
+| Passing a raw public key directly to `X509EncodedKeySpec` | `KeyFactory` receives the wrong encoding structure | Use proper SPKI DER or `EdECPublicKeySpec`. |
+| Forgetting `EdDSAParameterSpec` when verifying Ed25519ctx | Silently switches to pure Ed25519 | Configure the same context and prehash mode on signer and verifier. |
+| Hashing the message manually when `prehash=true` is enabled | Fails to match standard Ed25519ph/Ed448ph | Pass the original message to `update`. |
+| Changing signature, message, and key simultaneously | Ambiguous negative case; unclear which check failed | Vary one parameter per negative test. |
+| Treating any exception as "rejected = PASS" | Masks configuration, key-spec, and provider failures | Handle only appropriate `SignatureException`; fail tests on other errors. |
+| Using a wrong public key with **invalid encoding** | Test aborts during key parsing | Use a **valid but different** public key from an independent vector. |
+| Using RFC seeds/vectors in production | Exposes keys—everyone knows the private key | Vectors are public test data only; production generates/stores private keys. |
+| Thinking `verify == true` suffices for authorization | Allows valid signatures on unintended content or contexts | Enforce protocol, payload, identity, and authorization at the business layer. |
 
-**Đặc biệt với context:** Context là công cụ domain separation khi hệ thống thiết kế nhất quán. Nó không thay thế việc ký đầy đủ thông điệp có định dạng xác định, không thay thế kiểm tra danh tính/quyền, và không tự chống phát lại. Nếu một giao thức cần chống replay, hãy đưa nonce/timestamp/sequence hoặc thông tin miền giao thức thích hợp **vào payload được ký** và xác minh chúng ở phía nhận.
+**Specifically regarding context:** Context is a domain-separation tool when designed consistently across a system. It does not replace signing complete, well-defined messages, does not replace identity/authorization checks, and does not prevent replay on its own. If a protocol requires replay protection, include a nonce, timestamp, sequence number, or appropriate protocol domain fields **inside the signed payload** and verify them on the receiving side.
 
-## 8. Đưa bài kiểm thử vào CI và kiểm tra tương thích JDK
+## 8. Integrating Tests into CI and Checking JDK Compatibility
 
-1. Giữ các **RFC vectors bất biến** trong test source hoặc test resources; không cập nhật expected signature theo output của implementation đang test.
-2. Chạy `javac --release 17` bằng JDK hỗ trợ mức phát hành đó, rồi chạy bằng các **JDK/vendor/container image** mà ứng dụng tuyên bố hỗ trợ.
-3. Yêu cầu tất cả **positive vectors** PASS cả so sánh chữ ký và xác minh; yêu cầu tất cả **negative cases** từ chối theo quy tắc fail-closed.
-4. Với provider bổ sung/HSM, kiểm tra hỗ trợ `Ed25519`, `Ed448`, context và prehash riêng biệt. Không mặc định “hỗ trợ Ed25519” nghĩa là có đủ mọi biến thể RFC 8032.
-5. Khi kết quả khác nhau giữa môi trường, ghi nhận `java -version`, tên provider từ `Signature.getInstance(...).getProvider().getName()` ở thời điểm thích hợp và lỗi cụ thể. Với provider chọn trễ, không nên ép gọi `getProvider` trước khi gắn key/chọn chế độ chỉ để log.
-6. Không log private key, seed, token HSM, payload nhạy cảm hoặc chữ ký thực tế từ production. Test vectors công khai của RFC có thể ghi trong fixture, nhưng chúng không đại diện khóa thật.
-7. Khi đổi JDK, crypto provider, security policy hoặc hình thức phân phối khóa, chạy lại matrix này. Nếu ứng dụng có yêu cầu chứng nhận/tuân thủ, kiểm tra cấu hình provider/thuật toán theo yêu cầu riêng của môi trường.
+1. Keep **immutable RFC vectors** in test source or test resources; never update expected signatures to match the output of the implementation under test.
+2. Compile with `javac --release 17` on a supporting JDK, then execute on the **JDKs, vendors, and container images** your application officially supports.
+3. Require all **positive vectors** to PASS both signature comparison and verification; require all **negative cases** to reject per fail-closed rules.
+4. For additional providers or HSMs, test support for `Ed25519`, `Ed448`, context, and prehash separately. Never assume "supports Ed25519" implies all RFC 8032 variants.
+5. When results differ across environments, record `java -version`, provider name from `Signature.getInstance(...).getProvider().getName()` at the appropriate point, and the exact error. For delayed-selection providers, avoid forcing `getProvider` before attaching the key/mode just for logging.
+6. Never log production private keys, seeds, HSM tokens, sensitive payloads, or real signatures. Public RFC test vectors may appear in fixtures, as they do not represent real keys.
+7. Whenever changing JDK, crypto provider, security policy, or key distribution format, re-run this matrix. If the application has certification/compliance requirements, verify provider/algorithm configuration against environment-specific rules.
 
-Ví dụ cách trình bày kết quả theo nhóm:
+Example of presenting grouped results:
 
-| Nhóm kiểm thử | Điều kiện chấp nhận |
+| Test group | Acceptance criteria |
 | --- | --- |
-| **Reference conformance** | 5 vector RFC: ký ra đúng chữ ký mẫu và xác minh mẫu thành công. |
-| **Binding to key/message** | Sai public key hoặc message luôn bị từ chối. |
-| **Domain separation** | Sai hoặc thiếu Ed25519ctx context bị từ chối. |
-| **Signature integrity** | Một bit bị sửa hoặc chữ ký cắt ngắn bị từ chối. |
-| **Mode separation** | Chữ ký Ed25519ph không được xác minh như Ed25519 pure. |
-| **Runtime compatibility** | Các engine, chế độ và key factory thật hoạt động trên môi trường hỗ trợ được công bố. |
+| **Reference conformance** | All 5 RFC vectors: produce the exact sample signatures and verify samples successfully. |
+| **Binding to key/message** | Wrong public key or message is always rejected. |
+| **Domain separation** | Wrong or missing Ed25519ctx context is rejected. |
+| **Signature integrity** | Single-bit corruption or truncated signature is rejected. |
+| **Mode separation** | Ed25519ph signature is not verified as pure Ed25519. |
+| **Runtime compatibility** | Engines, modes, and key factories actually work on declared supported environments. |
 
-## 9. Bài tập mở rộng
+## 9. Extension Exercises
 
-1. Thêm ca **Ed25519ctx “bar”** độc lập từ RFC 8032 `7.2. Kiểm tra chữ ký “foo” và “bar” khác nhau dù seed/message giống nhau; cả hai chỉ verify với đúng context.
-2. Thêm test **Ed448 có context** và **Ed448ph** bằng vector tương ứng của RFC, phân biệt context rỗng, không có context và context cụ thể theo semantics của API.
-3. Thử ký message bằng nhiều lời gọi `Signature.update(...)` theo từng đoạn, so chữ ký với khi gọi một lần toàn bộ message; chứng minh cách chia chunk không đổi các byte đã ký.
-4. Bổ sung signature length **thừa một byte**, signature toàn byte 0 hoặc public-key encoding hỏng. Chỉ rõ ca nào thất bại ngay ở bước parse và ca nào thất bại ở `verify`.
-5. Lập matrix chạy trên hai bản phân phối JDK khác nhau và giải thích vì sao thuật toán có thể được cung cấp bởi provider khác, nhưng **vector chuẩn phải giữ nguyên**.
+1. Add an independent **Ed25519ctx "bar"** test case from RFC 8032 `7.2`. Verify that "foo" and "bar" signatures differ even with the same seed and message, and each verifies only with its own context.
+2. Add tests for **Ed448 with context** and **Ed448ph** using the corresponding RFC vectors, distinguishing empty context, no context, and non-empty context per API semantics.
+3. Sign a message using multiple chunked `Signature.update(...)` calls and compare the resulting signature with a single full-message call; prove chunking does not change the signed bytes.
+4. Add cases for a **one-byte-too-long** signature, an all-zero signature, and malformed public-key encoding. Identify which cases fail at parsing vs. at `verify`.
+5. Run the matrix across two different JDK distributions and explain why the algorithm may be backed by different providers while the **standard vectors must remain identical**.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032.html), đặc biệt `7.1` (Ed25519), `7.2` (Ed25519ctx), `7.3` (Ed25519ph), `7.4` (Ed448), `7.5` (Ed448ph).
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339) — EdDSA trong Java SE.
-- [EdDSAParameterSpec API (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html) — tham số context và prehash.
-- [EdECPrivateKeySpec API (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html) — sinh đối tượng khóa bí mật từ seed.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032.html), especially `7.1` (Ed25519), `7.2` (Ed25519ctx), `7.3` (Ed25519ph), `7.4` (Ed448), `7.5` (Ed448ph).
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339) — EdDSA in Java SE.
+- [EdDSAParameterSpec API (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html) — context and prehash parameters.
+- [EdECPrivateKeySpec API (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html) — constructing private keys from seeds.
 - [Signature API (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html) — `initSign`, `initVerify`, `update`, `sign`, `verify`.
-- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, and X448](https://www.rfc-editor.org/rfc/rfc8410.html) — định dạng mã hóa khóa theo X.509/PKCS#8.
+- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, and X448](https://www.rfc-editor.org/rfc/rfc8410.html) — X.509/PKCS#8 key encoding formats.
 
-**Tiêu chí hoàn thành:** bộ test chứng minh bằng vector độc lập rằng thuật toán ký/xác minh khớp RFC; kiểm chứng mọi sai lệch **key, message, context, prehash, signature bytes/length** đều bị từ chối; và chạy lại ổn định trên Java runtime thực tế.
+**Completion criteria:** the test suite proves via independent vectors that signing and verification match the RFC; confirms that any mismatch in **key, message, context, prehash, or signature bytes/length** is rejected; and runs reliably on the target Java runtime.

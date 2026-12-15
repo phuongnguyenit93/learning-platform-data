@@ -1,112 +1,112 @@
-# Identity và giá trị trung hòa trong Java Stream Reduction
+# Identity and Neutral Values in Java Stream Reduction
 
-Khi dùng `Stream.reduce(...)`, tham số `identity` (phần tử đơn vị, hay **giá trị trung hòa**) là giá trị **không làm thay đổi kết quả của phép kết hợp**. Nó cũng là kết quả khi stream rỗng đối với các overload nhận `identity`. Chọn đúng `identity` quyết định kết quả đúng, nhất là khi cùng một phép reduction được chạy với `parallelStream()`.
+When using `Stream.reduce(...)`, the `identity` parameter (the identity element, or **neutral value**) is a value that **does not change the result of the combining operation**. It is also the result when the stream is empty for overloads that accept `identity`. Choosing the right `identity` determines correctness, especially when the same reduction runs with `parallelStream()`.
 
-Bài học thuộc **Reduction trong Java 8**, sử dụng các API Stream vẫn hiện hành trong các phiên bản Java mới. Mọi ví dụ chạy được trên JDK 17+ và không dùng API lỗi thời.
+This lesson is part of **Reduction in Java 8**, using Stream APIs that remain current in newer Java versions. All examples run on JDK 17+ and do not use deprecated APIs.
 
-## 1. Identity khác gì với một giá trị khởi tạo tùy ý?
+## 1. How Does Identity Differ from an Arbitrary Initial Value?
 
-Giả sử ta gộp hai giá trị bằng phép toán `⊕`. Một giá trị `e` là identity nếu:
+Suppose we combine two values using an operation `⊕`. A value `e` is an identity if:
 
 ~~~text
 e ⊕ x = x
 x ⊕ e = x
 ~~~
 
-với **mọi giá trị x hợp lệ trong miền dữ liệu**. Hai đẳng thức cho thấy thêm `e` ở đầu hoặc cuối phép gộp đều không đổi kết quả.
+for **every valid value `x` in the data domain**. Both equations show that adding `e` at the start or end of the combination leaves the result unchanged.
 
-Ví dụ:
+Examples:
 
 ~~~text
-0 + 7 = 7           7 + 0 = 7       → identity của phép cộng là 0
-1 × 7 = 7           7 × 1 = 7       → identity của phép nhân là 1
-"" + "Java" = "Java"                 → identity của nối chuỗi là ""
-true && false = false              → identity của phép AND là true
-false || true = true                → identity của phép OR là false
+0 + 7 = 7           7 + 0 = 7       → identity of addition is 0
+1 × 7 = 7           7 × 1 = 7       → identity of multiplication is 1
+"" + "Java" = "Java"                 → identity of string concatenation is ""
+true && false = false              → identity of AND is true
+false || true = true                → identity of OR is false
 ~~~
 
-**`identity` gắn với phép kết hợp, không gắn với kiểu dữ liệu.** Cùng kiểu `Integer`, cộng dùng `0`, nhân dùng `1`, min/max cần xét miền giá trị. Số `10` có thể là *giá trị cộng thêm của nghiệp vụ* nhưng không phải identity của phép cộng.
+**`identity` is tied to the combining operation, not to the data type.** With the same `Integer` type, addition uses `0`, multiplication uses `1`, and min/max require examining the value domain. The number `10` may be a *business-level offset* but is not the identity for addition.
 
-Cũng cần phân biệt identity với **phần tử đầu tiên**: `reduce(BinaryOperator)` không nhận identity, nên chỉ có thể trả `Optional` khi không chắc stream có dữ liệu.
+It is also necessary to distinguish identity from the **first element**: `reduce(BinaryOperator)` does not take an identity, so it can only return an `Optional` when it is uncertain whether the stream has data.
 
-## 2. Vì sao identity phải đi cùng tính kết hợp (*associativity*)?
+## 2. Why Must Identity Go Hand in Hand with Associativity?
 
-Với phép kết hợp `⊕`, ngoài identity còn cần:
+For a combining operation `⊕`, in addition to identity, we also need:
 
 ~~~text
 (a ⊕ b) ⊕ c = a ⊕ (b ⊕ c)
 ~~~
 
-Đây là **tính kết hợp**. Khi stream chạy song song, Java có thể chia phần tử thành nhiều nhóm, gộp từng nhóm và kết hợp các kết quả trung gian. Cách nhóm không được làm thay đổi ý nghĩa kết quả.
+This is **associativity**. When a stream runs in parallel, Java may split elements into multiple groups, reduce each group, and combine the intermediate results. The grouping must not alter the meaning of the result.
 
-Ví dụ tổng của `[2, 3, 4, 5]`:
-
-~~~text
-Tuần tự: 0 + 2 + 3 + 4 + 5 = 14
-Chia nhóm (minh họa):
-    nhóm 1: 0 + 2 + 3 = 5
-    nhóm 2: 0 + 4 + 5 = 9
-    gộp:   5 + 9     = 14
-~~~
-
-Nếu nhầm `10` là identity:
+Example sum of `[2, 3, 4, 5]`:
 
 ~~~text
-Tuần tự: 10 + 2 + 3 + 4 + 5 = 24
-Chia nhóm (minh họa):
-    nhóm 1: 10 + 2 + 3 = 15
-    nhóm 2: 10 + 4 + 5 = 19
-    gộp:   15 + 19      = 34  (sai)
+Sequential: 0 + 2 + 3 + 4 + 5 = 14
+Grouped (illustrative):
+    group 1: 0 + 2 + 3 = 5
+    group 2: 0 + 4 + 5 = 9
+    combine:   5 + 9     = 14
 ~~~
 
-Đây là **một cách chia nhóm minh họa**, không phải lời khẳng định Java luôn chia thành đúng hai nhóm. Kết quả sai có thể phụ thuộc cách phân hoạch thực tế; vì vậy lỗi identity đôi khi bị che giấu trong stream tuần tự nhưng xuất hiện khi chạy song song.
+If `10` is mistaken for an identity:
 
-Phép trừ không có tính kết hợp: `(10 - 4) - 2 = 4`, còn `10 - (4 - 2) = 8`. Vì vậy `reduce(0, (a, b) -> a - b)` vừa vi phạm quy tắc identity bên trái (`0 - x != x` với `x != 0`), vừa dùng phép toán không kết hợp. Đừng sử dụng reduction như vậy rồi dựa vào thứ tự thực thi tình cờ.
+~~~text
+Sequential: 10 + 2 + 3 + 4 + 5 = 24
+Grouped (illustrative):
+    group 1: 10 + 2 + 3 = 15
+    group 2: 10 + 4 + 5 = 19
+    combine:   15 + 19      = 34  (wrong)
+~~~
 
-## 3. Những identity phổ biến và các giới hạn cần nhớ
+This is **an illustrative grouping**, not a guarantee that Java always splits into exactly two groups. The wrong result can depend on the actual partitioning; therefore, an identity bug is sometimes hidden in sequential streams but surfaces when running in parallel.
 
-| Phép toán gộp | Identity | Lưu ý |
+Subtraction is not associative: `(10 - 4) - 2 = 4`, whereas `10 - (4 - 2) = 8`. Thus `reduce(0, (a, b) -> a - b)` both violates the left-identity rule (`0 - x != x` for `x != 0`) and uses a non-associative operation. Do not use such a reduction and rely on an accidental execution order.
+
+## 3. Common Identities and Limits to Remember
+
+| Combining operation | Identity | Notes |
 | --- | --- | --- |
-| Tổng số nguyên, `Integer::sum` | `0` | Khi tổng có thể vượt phạm vi `int`, chọn kiểu/chiến lược số thích hợp. |
-| Tích số nguyên, `(a,b) -> a * b` | `1` | Tương tự, cần xem nguy cơ tràn số. |
-| Nối chuỗi `String::concat` | `""` | Đúng về kết quả, nhưng nối quá nhiều chuỗi có thể tốn chi phí sao chép. |
-| Boolean AND | `true` | Tương ứng chân trị của “mọi phần tử đều thỏa” trên tập rỗng. |
-| Boolean OR | `false` | Tương ứng “có ít nhất một phần tử thỏa” trên tập rỗng. |
-| Min trên toàn bộ miền `int` | `Integer.MAX_VALUE` | Nếu stream rỗng thì nhận `MAX_VALUE`; dễ bị hiểu là dữ liệu thực. |
-| Max trên toàn bộ miền `int` | `Integer.MIN_VALUE` | Nếu stream rỗng thì nhận `MIN_VALUE`; dễ bị hiểu là dữ liệu thực. |
+| Integer sum, `Integer::sum` | `0` | When the sum may exceed the `int` range, choose an appropriate numeric type/strategy. |
+| Integer product, `(a,b) -> a * b` | `1` | Similarly, consider the risk of integer overflow. |
+| String concatenation `String::concat` | `""` | Correct in result, though concatenating very many strings can incur copying overhead. |
+| Boolean AND | `true` | Corresponds to the truth value of "all elements satisfy" on an empty set. |
+| Boolean OR | `false` | Corresponds to "at least one element satisfies" on an empty set. |
+| Min over the entire `int` domain | `Integer.MAX_VALUE` | If the stream is empty, returns `MAX_VALUE`; easily mistaken for real data. |
+| Max over the entire `int` domain | `Integer.MIN_VALUE` | If the stream is empty, returns `MIN_VALUE`; easily mistaken for real data. |
 
-Các giá trị lớn nhất/nhỏ nhất chỉ là identity đúng khi **miền dữ liệu và comparator** cho phép. Với kiểu đối tượng, miền giá trị khác, hoặc `null`, không tự áp dụng sentinel. Nếu cần phân biệt “không có phần tử” và “kết quả đúng bằng sentinel”, dùng `reduce(BinaryOperator)` hoặc `min`/`max` trả `Optional`/`OptionalInt`.
+Minimum/maximum sentinel values are valid identities only when the **data domain and comparator** permit them. For object types, different value ranges, or `null`, do not apply a sentinel blindly. If you need to distinguish "no elements" from "a result equal to the sentinel," use `reduce(BinaryOperator)` or `min`/`max` returning `Optional`/`OptionalInt`.
 
-Ví dụ sai thường gặp:
+Common incorrect example:
 
 ~~~java
 int wrongMax = Stream.of(-8, -3, -5).reduce(0, Integer::max);
-// wrongMax = 0, dù 0 không xuất hiện trong dữ liệu.
+// wrongMax = 0, even though 0 does not appear in the data.
 ~~~
 
-Vì `0` không trung hòa đối với max của các số âm. Cách tự nhiên hơn:
+Because `0` is not neutral for the maximum of negative numbers. A more natural approach:
 
 ~~~java
 Optional<Integer> max = Stream.of(-8, -3, -5).reduce(Integer::max);
 // max = Optional[-3].
 ~~~
 
-## 4. Ba overload `Stream.reduce` và hợp đồng sử dụng
+## 4. Three `Stream.reduce` Overloads and Usage Contracts
 
 ### 4.1. `Optional<T> reduce(BinaryOperator<T> accumulator)`
 
-Không truyền identity. Với stream rỗng, kết quả là `Optional.empty()`; với stream có phần tử, kết quả là `Optional` chứa giá trị gộp. Hàm kết hợp vẫn phải associative, stateless và không can thiệp vào nguồn stream.
+No identity is passed. For an empty stream, the result is `Optional.empty()`; for a non-empty stream, the result is an `Optional` containing the combined value. The combining function must still be associative, stateless, and non-interfering with the stream source.
 
 ~~~java
 Optional<Integer> max = Stream.of(-8, -3, -5).reduce(Integer::max);
 Optional<Integer> missing = Stream.<Integer>empty().reduce(Integer::max);
 ~~~
 
-Với thao tác min/max, mẫu này tránh nhầm sentinel với dữ liệu thực. Không gọi `get()` nếu chưa biết `Optional` có giá trị; dùng `orElse`, `orElseThrow`, hoặc xử lý điều kiện phù hợp nghiệp vụ.
+With min/max operations, this pattern avoids confusing a sentinel with real data. Do not call `get()` unless you know the `Optional` holds a value; use `orElse`, `orElseThrow`, or conditional handling appropriate to business logic.
 
 ### 4.2. `T reduce(T identity, BinaryOperator<T> accumulator)`
 
-Kiểu phần tử đầu vào và kết quả cùng là `T`. Hàm gộp có tính kết hợp, còn `identity` phải là phần tử trung hòa của hàm gộp.
+The input element type and result type are both `T`. The combining function is associative, and `identity` must be the neutral element of the combining function.
 
 ~~~java
 int sum = Stream.of(2, 3, 4, 5).reduce(0, Integer::sum);
@@ -114,9 +114,9 @@ int product = Stream.of(2, 3, 4, 5)
                     .reduce(1, (a, b) -> a * b);
 ~~~
 
-Với stream rỗng, hai phép trên lần lượt trả `0` và `1`. Điều đó đúng theo đại số của phép gộp, nhưng không nhất thiết có nghĩa “đã tìm thấy dữ liệu”.
+On an empty stream, the two operations above return `0` and `1` respectively. That is algebraically correct for the combining operations, though it does not necessarily mean "data was found."
 
-Về mặt tuần tự có thể hình dung:
+Sequentially, you can picture it as:
 
 ~~~java
 T result = identity;
@@ -125,11 +125,11 @@ for (T element : source) {
 }
 ~~~
 
-Đây là **mô hình để hiểu ý nghĩa**, không phải bảo đảm Java luôn thực thi đúng một vòng lặp như vậy. Với parallel stream, các nhóm có thể được gộp độc lập.
+This is a **conceptual model to understand the meaning**, not a guarantee that Java always executes this exact loop. With parallel streams, groups can be reduced independently.
 
 ### 4.3. `U reduce(U identity, BiFunction<U, ? super T, U> accumulator, BinaryOperator<U> combiner)`
 
-Overload ba tham số dùng khi **kiểu phần tử `T` khác kiểu kết quả `U`**, hoặc phép tích lũy cần bước chuyển đổi. Ví dụ: stream các chuỗi `String` → tổng độ dài kiểu `Integer`.
+The three-parameter overload is used when **the element type `T` differs from the result type `U`**, or when accumulation requires a conversion step. For example: a stream of `String` → total length of type `Integer`.
 
 ~~~java
 List<String> words = Arrays.asList("Java", "8", "Stream");
@@ -142,26 +142,26 @@ int length = words.stream().reduce(
 // length = 11
 ~~~
 
-Vai trò của từng tham số:
+Role of each parameter:
 
-- `identity = 0`: giá trị trung hòa để gộp các tổng độ dài.
-- `accumulator(total, word)`: tích lũy **một phần tử đầu vào** vào kết quả trung gian kiểu `Integer`.
-- `combiner(leftTotal, rightTotal)`: gộp **hai kết quả trung gian cùng kiểu `Integer`**, nhất là khi chia nhóm xử lý song song.
+- `identity = 0`: neutral value for combining length totals.
+- `accumulator(total, word)`: accumulates **one input element** into an intermediate `Integer` result.
+- `combiner(leftTotal, rightTotal)`: combines **two intermediate results of the same `Integer` type**, especially when splitting into groups for parallel processing.
 
-Để đúng, `combiner` phải associative, có identity, và tương thích `accumulator`. Với mọi kết quả trung gian `u` và phần tử `t`, cần:
+To be correct, `combiner` must be associative, have `identity`, and be compatible with `accumulator`. For every intermediate result `u` and element `t`, we require:
 
 ~~~text
 combiner(identity, u) = u
 combiner(u, accumulator(identity, t)) = accumulator(u, t)
 ~~~
 
-Cách hiểu công thức thứ hai: tích lũy `t` vào một nhóm rỗng rồi gộp vào `u` phải bằng tích lũy `t` trực tiếp vào `u`. Với ví dụ độ dài, hai vế đều bằng `u + t.length()`. `combiner` cũng cần thỏa `combiner(combiner(a,b),c) = combiner(a,combiner(b,c))`.
+How to read the second formula: accumulating `t` into an empty group and then merging into `u` must equal accumulating `t` directly into `u`. In the length example, both sides equal `u + t.length()`. `combiner` must also satisfy `combiner(combiner(a,b),c) = combiner(a,combiner(b,c))`.
 
-Trong nhiều trường hợp, viết tường minh `mapToInt(String::length).sum()` dễ đọc hơn. Không cần ép sử dụng overload ba tham số nếu API chuyên dụng diễn tả yêu cầu rõ hơn.
+In many cases, writing `mapToInt(String::length).sum()` explicitly is easier to read. Do not force the three-parameter overload if a specialized API expresses the requirement more clearly.
 
-## 5. Ví dụ Java hoàn chỉnh, có thể chạy
+## 5. Complete, Runnable Java Example
 
-Lưu mã vào tệp `IdentityReductionExample.java`:
+Save the code to `IdentityReductionExample.java`:
 
 ~~~java
 import java.util.Arrays;
@@ -223,14 +223,14 @@ public class IdentityReductionExample {
 }
 ~~~
 
-Biên dịch và chạy (JDK 17+; các API dùng trong ví dụ đã có từ Java 8):
+Compile and run (JDK 17+; the APIs used in the example have existed since Java 8):
 
 ~~~bash
 javac -encoding UTF-8 IdentityReductionExample.java
 java IdentityReductionExample
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 sum = 14
@@ -247,39 +247,39 @@ joined = Java8Stream
 collected = Java8Stream
 ~~~
 
-Các điểm cần quan sát:
+Points to observe:
 
-1. Hai cách cộng tuần tự/song song đều bằng `14` vì `0` thực sự trung hòa và phép cộng các giá trị này có tính kết hợp.
-2. Stream rỗng trả lại identity với `reduce(identity, ...)`, nhưng dạng không identity trả `Optional.empty()`.
-3. `wrongMax` thể hiện lỗi **sai identity**, dù chương trình vẫn biên dịch và chạy.
-4. Overload ba tham số xử lý `String → Integer`; `combiner = Integer::sum` khớp với cách `accumulator` tính độ dài.
-5. `String::concat` đúng về ngữ nghĩa cho các ví dụ nhỏ; `collect` với `StringBuilder` minh họa cách gom nhiều chuỗi vào vùng chứa có thể thay đổi.
+1. Both sequential and parallel sums equal `14` because `0` is truly neutral and addition of these values is associative.
+2. An empty stream returns `identity` for `reduce(identity, ...)`, whereas the no-identity form returns `Optional.empty()`.
+3. `wrongMax` demonstrates the **wrong identity** bug, even though the program still compiles and runs.
+4. The three-parameter overload handles `String → Integer`; `combiner = Integer::sum` matches how `accumulator` computes length.
+5. `String::concat` is semantically valid for small examples; `collect` with `StringBuilder` illustrates gathering many strings into a mutable container.
 
-## 6. Phân biệt identity với giá trị ban đầu của nghiệp vụ
+## 6. Distinguishing Identity from a Business Initial Value
 
-Giả sử đã có tổng `10` từ một nguồn khác, và cần cộng thêm các số `[2,3,4,5]` đúng **một lần**. Không nên đưa `10` vào identity của phép cộng:
+Suppose there is already a total of `10` from another source, and you need to add the numbers `[2,3,4,5]` exactly **once**. Do not put `10` into the addition identity:
 
 ~~~java
-// Sai về hợp đồng reduce: 10 không phải identity của phép cộng
+// Violates the reduce contract: 10 is not the identity of addition
 int wrongDesign = numbers.stream().reduce(10, Integer::sum);
 
-// Đúng: giảm với identity thực sự, rồi cộng lượng có sẵn một lần
+// Correct: reduce with the true identity, then add the existing amount once
 int existingTotal = 10;
 int finalTotal = existingTotal
         + numbers.stream().mapToInt(Integer::intValue).sum();
 // finalTotal = 24
 ~~~
 
-Ở pipeline tuần tự, `wrongDesign` có thể cũng cho `24`; sự trùng khớp đó không biến `10` thành identity hợp lệ. Nếu mỗi nhóm của parallel stream bắt đầu với `10`, giá trị này có thể bị tính nhiều lần.
+In a sequential pipeline, `wrongDesign` may also produce `24`; that coincidence does not turn `10` into a valid identity. If each partition of a parallel stream starts with `10`, this value can be counted multiple times.
 
-Nếu cần biết “danh sách có dữ liệu hay không”, đừng suy diễn từ kết quả bằng identity (tổng bằng `0` cũng có thể đến từ phần tử hợp lệ). Hãy biểu diễn riêng điều kiện tồn tại dữ liệu hoặc dùng `Optional` tùy yêu cầu.
+If you need to know "whether the list has data," do not infer it from a result equal to `identity` (a sum of `0` can also come from valid elements). Represent data presence separately or use `Optional` depending on requirements.
 
-## 7. Lỗi phổ biến và lựa chọn API đúng
+## 7. Common Mistakes and Choosing the Right API
 
-### Lỗi 1 — Dùng mutable identity với `reduce`
+### Mistake 1 — Using a mutable identity with `reduce`
 
 ~~~java
-// KHÔNG dùng: cùng đối tượng ArrayList có thể được sửa ở nhiều nhánh.
+// DO NOT use: the same ArrayList object can be mutated across multiple branches.
 List<String> broken = words.parallelStream().reduce(
     new java.util.ArrayList<String>(),
     (list, word) -> { list.add(word); return list; },
@@ -287,50 +287,50 @@ List<String> broken = words.parallelStream().reduce(
 );
 ~~~
 
-Đoạn trên là **phản ví dụ**: `identity` là một đối tượng có thể thay đổi; accumulator/combiner sửa chính các đối tượng được truyền vào. Nó vi phạm hợp đồng reduction, dễ tạo kết quả sai hoặc hành vi bất định khi parallel. Không chạy và dựa vào kết quả ngẫu nhiên của đoạn này.
+The snippet above is an **anti-pattern**: `identity` is a mutable object; the accumulator/combiner mutate the objects passed to them. It violates the reduction contract and can easily produce wrong results or nondeterministic behavior in parallel. Do not run and rely on incidental outputs of this snippet.
 
-Muốn gom vào danh sách, dùng mutable reduction:
+To gather into a list, use mutable reduction:
 
 ~~~java
 List<String> safe = words.parallelStream()
                          .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Hoặc dùng `collect(supplier, accumulator, combiner)` để tạo vùng chứa riêng và gộp đúng cách. Chọn `reduce` cho phép kết hợp trả **giá trị mới**, chọn `collect` khi mục đích là **tích lũy vào vùng chứa mutable**.
+Or use `collect(supplier, accumulator, combiner)` to create independent containers and combine them properly. Choose `reduce` for combining operations that return a **new value**, and choose `collect` when the goal is **accumulating into a mutable container**.
 
-### Lỗi 2 — Nhầm neutral với “giá trị mặc định có vẻ hợp lý”
+### Mistake 2 — Confusing neutral with a "reasonable-looking default value"
 
-`reduce(0, Integer::max)` sai khi dữ liệu có số âm; `reduce(1, Integer::sum)` sai khi cộng; `reduce("", String::concat)` hợp lệ nhưng `reduce("prefix", String::concat)` không còn có identity trung hòa. Nếu muốn thêm tiền tố vào kết quả, hãy thêm vào **sau phép reduce** hoặc dùng cấu trúc kết quả có hợp đồng chính xác.
+`reduce(0, Integer::max)` is wrong when the data contains negative numbers; `reduce(1, Integer::sum)` is wrong for addition; `reduce("", String::concat)` is valid, whereas `reduce("prefix", String::concat)` no longer has a neutral identity. If you want to add a prefix to the result, add it **after the reduce operation** or use a result structure with an exact contract.
 
-### Lỗi 3 — Cho rằng cứ có identity là có thể chạy song song đúng
+### Mistake 3 — Assuming having an identity guarantees correct parallel execution
 
-Identity đúng **chưa đủ**: phép gộp phải associative, stateless và non-interfering; overload ba tham số còn cần accumulator/combiner tương thích. Với số thực `double`, phép cộng có thể cho sai khác làm tròn tùy thứ tự nhóm, vì phép cộng dấu phẩy động không hoàn toàn associative theo nghĩa tính toán bitwise. Nếu độ chính xác yêu cầu cao, cân nhắc miền số, thuật toán và cách thực thi phù hợp.
+A correct identity is **not enough**: the combining operation must be associative, stateless, and non-interfering; the three-parameter overload also requires compatible accumulator/combiner. For `double` floating-point numbers, addition can have rounding differences depending on grouping order, because floating-point addition is not strictly associative in a bitwise sense. If high precision is required, evaluate the numeric domain, algorithm, and execution strategy appropriately.
 
-### Lỗi 4 — Dùng `reduce` thay các terminal operation đã diễn đạt rõ ý định
+### Mistake 4 — Using `reduce` instead of terminal operations that already express intent clearly
 
-Với số nguyên từ `IntStream`, `sum()` thường dễ đọc hơn `reduce(0, Integer::sum)`, `min()`/`max()` trả `OptionalInt` nên thể hiện tập rỗng rõ hơn. Dùng `anyMatch` và `allMatch` cho điều kiện tồn tại/toàn bộ, vì các API này còn có thể dừng sớm. `reduce` không thay thế mọi terminal operation về hành vi ngắn mạch hoặc hiệu năng.
+For integers from an `IntStream`, `sum()` is usually easier to read than `reduce(0, Integer::sum)`, and `min()`/`max()` return `OptionalInt` so they represent an empty set clearly. Use `anyMatch` and `allMatch` for existential/universal conditions, as those APIs can also short-circuit. `reduce` does not replace every terminal operation in short-circuiting behavior or performance.
 
-### Lỗi 5 — Bỏ qua tràn số và giới hạn phạm vi
+### Mistake 5 — Ignoring integer overflow and range limits
 
-`int` có giới hạn; tổng/tích có thể tràn và cho giá trị không đúng kỳ vọng nghiệp vụ. Kiểm tra miền dữ liệu, chọn `long`/`BigInteger` hoặc xử lý tràn bằng `Math.addExact` khi phù hợp. Việc toán tử cộng `int` có tính kết hợp theo số học tràn kiểu Java **không có nghĩa** kết quả là tổng toán học chính xác.
+`int` has fixed bounds; sums or products can overflow and yield values that violate business expectations. Check the data domain, choose `long`/`BigInteger`, or handle overflow with `Math.addExact` when appropriate. The fact that the `int` addition operator is associative under Java's overflow arithmetic **does not mean** the result is the exact mathematical sum.
 
-### Lỗi 6 — Quên domain và tính duy nhất của identity
+### Mistake 6 — Forgetting the domain and uniqueness of identity
 
-Với phép max trên toàn bộ `int`, `Integer.MIN_VALUE` là phần tử trung hòa nhưng cũng **có thể chính là giá trị dữ liệu**. Kết quả `Integer.MIN_VALUE` không đủ để phân biệt “stream rỗng” với “stream chứa đúng `Integer.MIN_VALUE`”. Khi sự khác nhau quan trọng, dùng `Optional`/`OptionalInt`.
+For max over the entire `int` range, `Integer.MIN_VALUE` is the neutral element, but it **can also be an actual data value**. A result of `Integer.MIN_VALUE` is not enough to distinguish an "empty stream" from a "stream containing `Integer.MIN_VALUE`." When the distinction matters, use `Optional`/`OptionalInt`.
 
-## 8. Checklist trước khi chọn identity cho một reduction
+## 8. Checklist Before Choosing an Identity for a Reduction
 
-1. **Xác định phép gộp thực tế.** Phép cộng, phép nhân, min, max, nối chuỗi, hợp tập hợp… có identity khác nhau.
-2. **Xác định miền dữ liệu.** Tìm giá trị `e` sao cho `combine(e, x) = combine(x, e) = x` với mọi `x` hợp lệ.
-3. **Kiểm tra tính kết hợp.** Thử so sánh `combine(combine(a,b),c)` với `combine(a,combine(b,c))`; đặc biệt cẩn thận với subtraction, rounding và side effect.
-4. **Với overload ba tham số, kiểm tra hai hợp đồng.** `combiner(identity,u)=u` và `combiner(u,accumulator(identity,t))=accumulator(u,t)`.
-5. **Tự hỏi stream rỗng có ý nghĩa gì.** Nếu identity không diễn tả được “không có dữ liệu”, dùng `Optional` hoặc thiết kế kiểu kết quả rõ ràng.
-6. **Kiểm tra tính an toàn khi chia nhóm.** Không đếm identity nhiều lần, không chia sẻ đối tượng mutable, không phụ thuộc thứ tự kết hợp tình cờ.
-7. **Ưu tiên API chuyên dụng khi phù hợp.** `sum`, `min`, `max`, `count`, `collect`, `anyMatch`, `allMatch` thường rõ nghĩa và tránh nhiều lỗi.
+1. **Identify the actual combining operation.** Addition, multiplication, min, max, string concatenation, set union, etc. have different identities.
+2. **Identify the data domain.** Find a value `e` such that `combine(e, x) = combine(x, e) = x` for every valid `x`.
+3. **Verify associativity.** Compare `combine(combine(a,b),c)` against `combine(a,combine(b,c))`; be especially careful with subtraction, rounding, and side effects.
+4. **For the three-parameter overload, verify both contracts.** `combiner(identity,u)=u` and `combiner(u,accumulator(identity,t))=accumulator(u,t)`.
+5. **Ask what an empty stream means.** If `identity` cannot represent "no data," use `Optional` or design an explicit result type.
+6. **Check safety under partitioning.** Do not count `identity` multiple times, do not share mutable objects, and do not depend on accidental combining order.
+7. **Prefer specialized APIs when appropriate.** `sum`, `min`, `max`, `count`, `collect`, `anyMatch`, `allMatch` are usually clearer in intent and prevent many bugs.
 
-**Ghi nhớ:** Identity là giá trị trung hòa của **phép kết hợp**, còn associativity và hợp đồng accumulator/combiner giúp reduction giữ đúng ý nghĩa khi Java thay đổi cách phân nhóm thực thi. Khi không tồn tại identity phù hợp hoặc cần nhận biết stream rỗng, hãy dùng overload trả `Optional` hay một API tổng hợp chuyên dụng.
+**Remember:** Identity is the neutral value of **the combining operation**, while associativity and the accumulator/combiner contract preserve the meaning of a reduction when Java changes how execution is partitioned. When no suitable identity exists or an empty stream must be recognized, use the overload returning `Optional` or a specialized aggregation API.
 
-## Tài liệu chuẩn
+## Standard References
 
-- [Oracle Java SE 25 — Stream.reduce, overload và hợp đồng identity/combiner](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 25 — Stream.reduce, overloads and identity/combiner contracts](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 25 — java.util.stream: Reduction, Associativity, Mutable reduction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)

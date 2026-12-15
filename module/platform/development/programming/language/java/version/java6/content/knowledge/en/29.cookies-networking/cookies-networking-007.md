@@ -1,48 +1,48 @@
-# InterfaceAddress, broadcast và độ dài tiền tố trong Java 17+
+# InterfaceAddress, Broadcast, and Prefix Length in Java 17+
 
-## 1. Tổng quan: một giao diện mạng có thể có nhiều địa chỉ
+## 1. Overview: A Network Interface Can Have Multiple Addresses
 
-Hệ điều hành có thể cấu hình các địa chỉ IPv4/IPv6 cho Ethernet, Wi-Fi, loopback, VPN, tunnel, interface ảo và container. Trong Java, **`java.net.NetworkInterface`** đại diện cho một giao diện mạng, còn **`java.net.InterfaceAddress`** đại diện cho **một địa chỉ IP đã gắn trên giao diện đó** cùng thông tin subnet.
+The operating system can configure IPv4/IPv6 addresses for Ethernet, Wi-Fi, loopback, VPNs, tunnels, virtual interfaces, and containers. In Java, **`java.net.NetworkInterface`** represents a network interface, while **`java.net.InterfaceAddress`** represents **an IP address bound to that interface** along with subnet information.
 
-Bài này tập trung vào ba thuộc tính quan trọng:
-- **`InterfaceAddress.getAddress()`:** địa chỉ IP của assignment dưới dạng `InetAddress`.
-- **`InterfaceAddress.getNetworkPrefixLength()`:** số bit đầu địa chỉ xác định network prefix (cách viết CIDR `/24`, `/64`…).
-- **`InterfaceAddress.getBroadcast()`:** địa chỉ broadcast IPv4 do nền tảng báo cáo, **nếu tồn tại**; IPv6 không có broadcast.
+This lesson focuses on three key properties:
+- **`InterfaceAddress.getAddress()`:** the IP address of the assignment as an `InetAddress`.
+- **`InterfaceAddress.getNetworkPrefixLength()`:** the number of leading bits defining the network prefix (CIDR notation `/24`, `/64`, etc.).
+- **`InterfaceAddress.getBroadcast()`:** the IPv4 broadcast address reported by the platform, **if one exists**; IPv6 has no broadcast.
 
-Ví dụ **cấu hình giả định**, không phải kết quả bắt buộc trên máy bạn:
+Example of a **hypothetical configuration**, not mandatory output on your machine:
 
 ```text
 Interface: ethernet0
   IPv4:             192.168.10.42/24
   mask:             255.255.255.0
   network:          192.168.10.0
-  IPv4 broadcast:   192.168.10.255 (khi link hỗ trợ broadcast)
+  IPv4 broadcast:   192.168.10.255 (when the link supports broadcast)
 
   IPv6:             2001:db8:abcd:12::42/64
-  IPv6 broadcast:   không có, getBroadcast() == null
+  IPv6 broadcast:   none, getBroadcast() == null
 
 Interface: lo
-  IPv4:             127.0.0.1/... (theo OS)
-  IPv6:             ::1/128 hoặc cấu hình tương ứng
+  IPv4:             127.0.0.1/... (per OS)
+  IPv6:             ::1/128 or corresponding configuration
 ```
 
-**Đối tượng học tập:** cách đọc cấu hình mạng đúng, tính CIDR có kiểm tra, phân biệt broadcast với địa chỉ cuối của mạng, hiểu ngoại lệ IPv4 point-to-point `/31`, IPv4 host `/32`, IPv6 link-local scope và tránh giả định sai trong môi trường Docker/VPN/cloud.
+**Learning scope:** how to read network configuration accurately, compute CIDR with validation, distinguish broadcast from the last address of a network, understand IPv4 `/31` point-to-point and `/32` host exceptions, IPv6 link-local scope, and avoid wrong assumptions in Docker/VPN/cloud environments.
 
-**Special Note:** chỉ sử dụng kiến thức hiện còn đúng với JDK hiện đại. `InterfaceAddress` đã có từ Java 6 nhưng vẫn là API trong `java.base` của Java 17/21/25, không phải class đã bị loại bỏ. Chương trình hoàn chỉnh dùng ngôn ngữ/API tương thích Java 17, được biên dịch bằng `javac --release 17`.
+**Special Note:** only knowledge that remains valid on modern JDKs is used. `InterfaceAddress` has existed since Java 6, yet remains a live API in `java.base` in Java 17/21/25—not a removed class. The complete program uses Java 17-compatible language/APIs and was compiled with `javac --release 17`.
 
-## 2. Phân biệt NetworkInterface, InterfaceAddress và InetAddress
+## 2. Distinguishing NetworkInterface, InterfaceAddress, and InetAddress
 
-| API | Đại diện | Phương thức hữu ích |
+| API | Represents | Useful Methods |
 | --- | --- | --- |
-| `NetworkInterface` | Card/interface mạng do OS/JDK nhìn thấy. | `getName()`, `getDisplayName()`, `getIndex()`, `getInterfaceAddresses()`, `isUp()`, `isLoopback()`, `isPointToPoint()`, `supportsMulticast()`. |
-| `InterfaceAddress` | Một IP assignment trên một interface, có prefix và broadcast metadata. | `getAddress()`, `getNetworkPrefixLength()`, `getBroadcast()`. |
-| `InetAddress` | Một địa chỉ IP; bản thân nó không giữ netmask của NIC. | `getHostAddress()`, `getAddress()`, `isLinkLocalAddress()`. |
-| `Inet4Address` | IPv4, 4 bytes (32 bit). | Kiểm tra `instanceof`, đọc raw bytes. |
-| `Inet6Address` | IPv6, 16 bytes (128 bit), có thể có zone. | `getScopeId()`, `getScopedInterface()`, `isLinkLocalAddress()`. |
+| `NetworkInterface` | Network card/interface seen by OS/JDK. | `getName()`, `getDisplayName()`, `getIndex()`, `getInterfaceAddresses()`, `isUp()`, `isLoopback()`, `isPointToPoint()`, `supportsMulticast()`. |
+| `InterfaceAddress` | An IP assignment on an interface, with prefix and broadcast metadata. | `getAddress()`, `getNetworkPrefixLength()`, `getBroadcast()`. |
+| `InetAddress` | An IP address; by itself it holds no NIC netmask. | `getHostAddress()`, `getAddress()`, `isLinkLocalAddress()`. |
+| `Inet4Address` | IPv4, 4 bytes (32 bits). | `instanceof` check, reading raw bytes. |
+| `Inet6Address` | IPv6, 16 bytes (128 bits), may have a zone. | `getScopeId()`, `getScopedInterface()`, `isLinkLocalAddress()`. |
 
-Một interface có thể có **0, 1 hoặc nhiều** `InterfaceAddress`. Một IP chỉ có dạng `InetAddress` không cho biết OS đang dùng `/24` hay `/27` tại giao diện nào. Muốn biết netmask/prefix của địa chỉ **được cấu hình trên máy**, phải đọc dữ liệu của `InterfaceAddress` thay vì tự suy từ IP hoặc DNS.
+An interface can have **0, 1, or many** `InterfaceAddress` entries. An IP solely as an `InetAddress` does not tell you whether the OS uses `/24` or `/27` on a given interface. To know the netmask/prefix of an address **configured on the machine**, read `InterfaceAddress` data rather than guessing from the IP or DNS.
 
-### 2.1. Lấy danh sách address assignments
+### 2.1. Listing Address Assignments
 
 ```java
 Enumeration<NetworkInterface> interfaces =
@@ -55,19 +55,19 @@ if (interfaces != null) {
             InetAddress ip = item.getAddress();
             short prefix = item.getNetworkPrefixLength();
             InetAddress broadcast = item.getBroadcast();
-            // Phân biệt IPv4/IPv6, kiểm tra null/range rồi mới dùng.
+            // Distinguish IPv4/IPv6, check null/range before using.
         }
     }
 }
 ```
 
-**Đây là snippet, không phải file biên dịch độc lập.** Các imports cần dùng: `java.net.*` và `java.util.Enumeration`. `NetworkInterface.getNetworkInterfaces()` có thể ném `SocketException`, và có thể trả `null` nếu không tìm thấy interfaces theo contract. `getInterfaceAddresses()` có thể trả danh sách rỗng.
+**This is a snippet, not a standalone compilable file.** Required imports: `java.net.*` and `java.util.Enumeration`. `NetworkInterface.getNetworkInterfaces()` can throw `SocketException`, and can return `null` if no interfaces are found per contract. `getInterfaceAddresses()` can return an empty list.
 
-Không dùng `list.get(0)` khi chưa kiểm tra rỗng, không lấy adapter đầu tiên làm mạng Internet, và không dừng ngay sau địa chỉ IPv4 đầu tiên: có thể còn IPv6 và các địa chỉ tạm/VPN khác.
+Do not call `list.get(0)` without checking for emptiness, do not assume the first adapter is the Internet connection, and do not stop after the first IPv4 address: IPv6 and other temporary/VPN addresses may also be present.
 
-### 2.2. getInetAddresses() khác gì?
+### 2.2. How Does getInetAddresses() Differ?
 
-`NetworkInterface.getInetAddresses()` và `inetAddresses()` trả các `InetAddress`, phù hợp khi chỉ muốn liệt kê IP. Chúng **không trả trực tiếp prefix/broadcast**. Nếu cần phần mạng:
+`NetworkInterface.getInetAddresses()` and `inetAddresses()` return `InetAddress` values, suitable when you only want to list IPs. They **do not directly return prefix/broadcast**. If you need the network portion:
 
 ```java
 for (InterfaceAddress item : nic.getInterfaceAddresses()) {
@@ -77,13 +77,13 @@ for (InterfaceAddress item : nic.getInterfaceAddresses()) {
 }
 ```
 
-**Snippet:** biến `nic` phải được khai báo và imports cần có. Khi ứng dụng muốn hiểu **tập địa chỉ thực sự cấu hình trên NIC**, `getInterfaceAddresses()` là API phù hợp hơn chỉ resolve tên host qua `InetAddress.getAllByName(...)`.
+**Snippet:** the `nic` variable must be declared and imports added. When an application wants the **set of addresses actually configured on a NIC**, `getInterfaceAddresses()` is a better API than resolving the hostname with `InetAddress.getAllByName(...)`.
 
-### 2.3. Không new InterfaceAddress bằng constructor công khai
+### 2.3. Do Not Instantiate InterfaceAddress via a Public Constructor
 
-`InterfaceAddress` không có public constructor cho ứng dụng tự tạo assignment giả. Với test logic CIDR, hãy truyền một `InetAddress` và `int prefix` vào hàm độc lập; với test thông tin OS, lấy `InterfaceAddress` thật từ `NetworkInterface`. Đừng dùng internal reflection hoặc truy cập class JDK không được công bố để tự lắp đối tượng.
+`InterfaceAddress` has no public constructor for applications to fabricate dummy assignments. To test CIDR logic, pass an `InetAddress` and `int prefix` into standalone functions; to test OS information, obtain real `InterfaceAddress` instances from `NetworkInterface`. Do not use internal reflection or access unexported JDK classes to assemble instances manually.
 
-## 3. Chi tiết ba phương thức của InterfaceAddress
+## 3. Details of the Three InterfaceAddress Methods
 
 ### 3.1. getAddress()
 
@@ -91,14 +91,14 @@ for (InterfaceAddress item : nic.getInterfaceAddresses()) {
 InetAddress configuredIp = item.getAddress();
 ```
 
-Kết quả thuộc IPv4 hoặc IPv6:
-- `configuredIp instanceof Inet4Address`: IPv4, 32 bit.
-- `configuredIp instanceof Inet6Address`: IPv6, 128 bit.
-- `getHostAddress()` trả dạng số, không cần reverse DNS. `getHostName()` **có thể cần DNS**, nên không dùng để tính subnet hay ghi inventory nhanh.
-- `InetAddress.getAddress()` trả raw network-order bytes, rất phù hợp cho phép toán bit.
-- IPv6 link-local có thể có `%zone` trong `getHostAddress()`.
+The result is either IPv4 or IPv6:
+- `configuredIp instanceof Inet4Address`: IPv4, 32 bits.
+- `configuredIp instanceof Inet6Address`: IPv6, 128 bits.
+- `getHostAddress()` returns the numeric form without reverse DNS. `getHostName()` **may trigger DNS**, so avoid it for subnet math or fast inventory logging.
+- `InetAddress.getAddress()` returns raw network-order bytes, ideal for bitwise operations.
+- IPv6 link-local addresses may contain `%zone` in `getHostAddress()`.
 
-**Không** coi địa chỉ IP được gắn trên interface là địa chỉ public egress mà người ngoài thấy: NAT, VPN, proxy, route và container có thể thay đổi đường đi của kết nối.
+**Do not** treat an IP bound to an interface as the public egress IP seen by external peers: NAT, VPNs, proxies, routes, and containers can change a connection's outbound path.
 
 ### 3.2. getNetworkPrefixLength()
 
@@ -106,11 +106,11 @@ Kết quả thuộc IPv4 hoặc IPv6:
 short prefixLength = item.getNetworkPrefixLength();
 ```
 
-Prefix là **số bit 1 liên tiếp từ trái** trong subnet mask, không phải số byte hay số host. Dải toán học:
+The prefix is the **number of leading contiguous 1 bits** in the subnet mask, not the number of bytes or hosts. Mathematical range:
 - IPv4: `0 ≤ prefix ≤ 32`.
 - IPv6: `0 ≤ prefix ≤ 128`.
 
-Đọc `short` rồi chuyển sang `int` và kiểm tra theo address family trước khi shift/mask. Prefix `/24` có nghĩa 24 bits mạng + 8 bits host trong IPv4. Prefix `/64` có nghĩa 64 bits mạng + 64 bits còn lại trong IPv6. **Không** có quy tắc “mọi IPv4 đều /24” hoặc “mọi IPv6 đều /64”.
+Read the `short`, convert to `int`, and validate against the address family before shifting/masking. A `/24` prefix means 24 network bits + 8 host bits in IPv4. A `/64` prefix means 64 network bits + 64 remaining bits in IPv6. There is **no** rule that “all IPv4 is /24” or “all IPv6 is /64”.
 
 ### 3.3. getBroadcast()
 
@@ -124,23 +124,23 @@ if (reportedBroadcast == null) {
 }
 ```
 
-**Snippet:** biến `item` có sẵn trong vòng lặp `getInterfaceAddresses()`.
+**Snippet:** the `item` variable is available inside the `getInterfaceAddresses()` loop.
 
-Theo Java SE 17/25 Javadoc:
-- **IPv6 không có broadcast address**, nên `getBroadcast()` của một assignment IPv6 trả `null`.
-- **Một số IPv4 interfaces** cũng không hỗ trợ broadcast; `getBroadcast()` có thể trả null, chẳng hạn trên point-to-point/tunnel/loopback tùy OS.
-- Giá trị không null là **metadata nền tảng trả về**, không là phép thử bảo đảm có thể gửi gói UDP tới mọi host.
-- Một OS có thể báo broadcast metadata cho loopback hoặc adapter ảo dù việc sử dụng không giống Ethernet; không assert tất cả loopback nhất định phải null.
+According to the Java SE 17/25 Javadoc:
+- **IPv6 has no broadcast address**, so `getBroadcast()` on an IPv6 assignment returns `null`.
+- **Some IPv4 interfaces** also do not support broadcast; `getBroadcast()` can return null, such as on point-to-point/tunnel/loopback links depending on OS.
+- A non-null value is **platform-reported metadata**, not a test guaranteeing UDP packets can reach every host.
+- An OS may report broadcast metadata on loopback or virtual adapters even though usage differs from Ethernet; do not assert that all loopback entries must be null.
 
-**Không tự thay thế `null` bằng `255.255.255.255` hoặc bằng địa chỉ cuối CIDR rồi tự gửi packet.** Muốn broadcast IPv4 thực sự cần link/protocol cho phép, quyền socket, firewall/router policy và mục đích hợp lệ.
+**Never replace `null` with `255.255.255.255` or with the last CIDR address and transmit packets blindly.** Actual IPv4 broadcast requires link/protocol support, socket permissions, firewall/router policies, and a valid purpose.
 
-### 3.4. equals, hashCode và toString
+### 3.4. equals, hashCode, and toString
 
-`InterfaceAddress.equals()` so sánh **address, prefix length và broadcast**. Hai assignments cùng `192.168.10.42` nhưng một cái `/24` và một cái `/27` không có cùng cấu hình. `hashCode()` theo contract của equals. `toString()` hữu ích khi debug, nhưng đừng parse output đó làm API ổn định, bảng DB hay định dạng truyền mạng. Lưu từng field riêng, ghi thời điểm đo và interface identity khi cần.
+`InterfaceAddress.equals()` compares **address, prefix length, and broadcast**. Two assignments both having `192.168.10.42`, one `/24` and one `/27`, are not the same configuration. `hashCode()` follows the `equals` contract. `toString()` is helpful for debugging, but do not parse its output as a stable API, database schema, or wire format. Store individual fields, timestamp measurements, and interface identity when needed.
 
-## 4. Tính subnet IPv4 từ CIDR
+## 4. Computing IPv4 Subnets from CIDR
 
-Ví dụ: `192.168.10.42/24`.
+Example: `192.168.10.42/24`.
 
 ```text
 IP:      192.168.10.42
@@ -154,160 +154,160 @@ Network:        192.168.10.0
 Last address:   192.168.10.255
 ```
 
-Hai công thức:
+Two formulas:
 - **Network bytes** = `IP bytes AND mask bytes`.
-- **Last IPv4 address** = `network bytes OR (NOT mask bytes)`, giữ trong 4 bytes IPv4.
+- **Last IPv4 address** = `network bytes OR (NOT mask bytes)`, keeping within the 4 IPv4 bytes.
 
-Trong một subnet IPv4 có broadcast như mạng Ethernet thông thường, địa chỉ cuối có thể chính là **directed broadcast address**. Nhưng đây là **hệ quả của loại link và policy**, không phải định nghĩa luôn đúng của `getBroadcast()`.
+In a broadcast-capable IPv4 subnet such as typical Ethernet, the last address may indeed be the **directed broadcast address**. However, that is a **consequence of link type and policy**, not the universal definition of `getBroadcast()`.
 
-### 4.1. Bảng mask thường gặp
+### 4.1. Common Mask Table
 
-| CIDR | Netmask IPv4 | Ghi chú |
+| CIDR | IPv4 Netmask | Notes |
 | --- | --- | --- |
-| `/0` | `0.0.0.0` | Tập địa chỉ toán học lớn nhất, không là một LAN broadcast tới Internet. |
+| `/0` | `0.0.0.0` | Largest mathematical address set, not a LAN broadcast to the Internet. |
 | `/8` | `255.0.0.0` | 8 network bits. |
 | `/16` | `255.255.0.0` | 16 network bits. |
-| `/20` | `255.255.240.0` | Subnet cắt giữa octet thứ ba. |
+| `/20` | `255.255.240.0` | Subnet boundary splits the third octet. |
 | `/24` | `255.255.255.0` | 8 host bits. |
-| `/30` | `255.255.255.252` | 4 địa chỉ toán học. |
-| `/31` | `255.255.255.254` | Hai địa chỉ, đặc biệt trên point-to-point. |
-| `/32` | `255.255.255.255` | Một địa chỉ host-specific. |
+| `/30` | `255.255.255.252` | 4 mathematical addresses. |
+| `/31` | `255.255.255.254` | Two addresses, special on point-to-point links. |
+| `/32` | `255.255.255.255` | Single host-specific address. |
 
-Ví dụ `172.28.33.14/20` có:
+Example `172.28.33.14/20` has:
 - Mask `255.255.240.0`.
 - Network `172.28.32.0`.
 - Last IPv4 address `172.28.47.255`.
 
-Vì `/20` cắt **giữa octet**, không dùng cách thay cả octet thành `0`/`255` một cách tùy tiện. Nên xử lý bitwise trên `byte[]` như chương trình đầy đủ.
+Because `/20` cuts **mid-octet**, do not arbitrarily zero out or set whole octets to `255`. Perform bitwise operations on `byte[]` as shown in the full program.
 
-### 4.2. Java byte là signed nhưng vẫn làm bitwise được
+### 4.2. Java `byte` Is Signed, Yet Bitwise Math Still Works
 
-`InetAddress.getAddress()` cho ra `byte[4]` hoặc `byte[16]`. Java byte lưu -128..127, nhưng các bit vẫn được bảo toàn. Khi tạo mask:
+`InetAddress.getAddress()` produces `byte[4]` or `byte[16]`. Java `byte` stores -128..127, yet the underlying bits are preserved. When building a mask:
 
 ```java
 int highBits = 5;
 byte maskByte = (byte) (0xff << (8 - highBits));
-// 11111000 theo bit, tương đương unsigned 248.
+// 11111000 bitwise, equivalent to unsigned 248.
 ```
 
-**Snippet độc lập**. Khi chuyển byte thành giá trị octet để in số, dùng `Byte.toUnsignedInt(b)` hoặc `b & 0xff`. Không dùng `String.startsWith("192.168.10")` để xét cùng subnet: `192.168.100.3` sẽ match sai, và một `/23` có thể trải qua nhiều octet values.
+**Standalone snippet.** When converting a byte to an octet number for printing, use `Byte.toUnsignedInt(b)` or `b & 0xff`. Never use `String.startsWith("192.168.10")` to test subnet membership: `192.168.100.3` would false-match, and a `/23` spans multiple octet values.
 
-### 4.3. CIDR /0: đừng gây tràn khi shift
+### 4.3. CIDR `/0`: Avoid Shift Overflow
 
-Với IPv4 `/0`:
+For IPv4 `/0`:
 - Mask `0.0.0.0`.
 - Network `0.0.0.0`.
-- Last IPv4 address (toán học) `255.255.255.255`.
+- Last IPv4 address (mathematically) `255.255.255.255`.
 
-**Đừng viết `1 << (32 - prefix)` bằng int để đếm số địa chỉ**, vì `1 << 32` trong Java bị giới hạn shift distance và cho kết quả không mong muốn. Dùng `long`/`BigInteger` nếu thật sự cần đếm, và nhớ số địa chỉ toán học **không đồng nghĩa số host có thể sử dụng**.
+**Never write `1 << (32 - prefix)` with `int` to count addresses**, because `1 << 32` in Java wraps the shift distance and yields an unexpected result. Use `long`/`BigInteger` if counting is truly required, and remember mathematical address count **is not the same as usable host count**.
 
-## 5. Ngoại lệ /31 và /32 rất quan trọng
+## 5. Crucial Exceptions: `/31` and `/32`
 
-### 5.1. IPv4 /31 point-to-point theo RFC 3021
+### 5.1. IPv4 `/31` Point-to-Point per RFC 3021
 
-`192.0.2.10/31` có hai địa chỉ:
+`192.0.2.10/31` has two addresses:
 - First numerical address: `192.0.2.10`.
 - Last numerical address: `192.0.2.11`.
 
-Trên **point-to-point links**, RFC 3021 cho phép **cả hai địa chỉ trở thành host endpoints**. Không dùng địa chỉ `.11` làm directed broadcast của link. Đây là lý do công thức “usable hosts = 2^(32-prefix) - 2” **không áp dụng vô điều kiện cho /31**.
+On **point-to-point links**, RFC 3021 allows **both addresses to serve as host endpoints**. Do not treat `.11` as a directed broadcast for the link. This is why the formula “usable hosts = 2^(32-prefix) - 2” **does not apply unconditionally to `/31`**.
 
-Chương trình mẫu in `p31First` và `p31Second`, cố ý **không** gọi `p31Broadcast`. Prefix math chỉ cho biết hai đầu mút số; link semantics quyết định công dụng chúng.
+The sample program prints `p31First` and `p31Second`, intentionally **avoiding** calling it `p31Broadcast`. Prefix math gives only the two numerical endpoints; link semantics determine their purpose.
 
-`192.0.2.0/24` là dải IPv4 dành cho tài liệu (RFC 5737), phù hợp ví dụ code và **không cần gửi network packet**.
+`192.0.2.0/24` is an IPv4 documentation block (RFC 5737), suitable for code examples **without sending network packets**.
 
-### 5.2. IPv4 /32 host-specific
+### 5.2. IPv4 `/32` Host-Specific
 
 `192.0.2.10/32`:
-- Mask toàn bộ 32 bits là 1.
-- Network bằng chính `192.0.2.10`.
-- Last numerical address bằng chính `192.0.2.10`.
-- Không có dedicated directed broadcast riêng trong dải chỉ một địa chỉ.
+- Mask has all 32 bits set to 1.
+- Network equals `192.0.2.10` itself.
+- Last numerical address equals `192.0.2.10` itself.
+- No dedicated directed broadcast exists inside a single-address range.
 
-Nếu API báo null broadcast, đừng tự áp dụng last address làm broadcast fallback. `/32` thường dùng cho host routes/địa chỉ riêng lẻ, không phải mạng nhiều hosts thông thường.
+If the API reports null broadcast, do not fall back to using the last address as a broadcast. `/32` is commonly used for host routes or individual addresses, not multi-host LANs.
 
-### 5.3. Broadcast IPv4 có nhiều ngữ cảnh
+### 5.3. IPv4 Broadcast Has Multiple Contexts
 
-- **Directed broadcast**: toàn bộ host bits là 1 trong một broadcast-capable subnet, ví dụ `192.168.10.255` cho `192.168.10.0/24`.
-- **Limited broadcast**: `255.255.255.255`, một địa chỉ IPv4 riêng, không phải kết quả của `getBroadcast()` cho mọi NIC.
-- **No broadcast link**: point-to-point, một số tunnels, interfaces đặc thù; `getBroadcast()` có thể null.
+- **Directed broadcast**: all host bits set to 1 in a broadcast-capable subnet, e.g., `192.168.10.255` for `192.168.10.0/24`.
+- **Limited broadcast**: `255.255.255.255`, a special IPv4 address, not `getBroadcast()`'s result for every NIC.
+- **No-broadcast link**: point-to-point, certain tunnels, specialized interfaces; `getBroadcast()` can be null.
 
-Broadcast packets có thể bị network devices/firewalls ngăn để tránh khuếch đại traffic. `DatagramSocket.setBroadcast(true)` hoặc `SO_BROADCAST` chỉ cho phép socket sử dụng capability tương ứng khi OS/network cho phép; **không** đảm bảo packet được router chuyển hoặc host khác nhận.
+Broadcast packets may be blocked by network devices/firewalls to prevent traffic amplification. `DatagramSocket.setBroadcast(true)` or `SO_BROADCAST` merely allows the socket to use that capability when permitted by OS/network; it **does not** guarantee packets are forwarded by routers or received by other hosts.
 
-## 6. IPv6 không có broadcast: prefix, multicast và scope
+## 6. IPv6 Has No Broadcast: Prefix, Multicast, and Scope
 
-### 6.1. CIDR IPv6
+### 6.1. IPv6 CIDR
 
-`2001:db8:abcd:12::1/64` và `2001:db8:abcd:12::beef/64` cùng **64 network bits**. `2001:db8:abcd:13::1` khác mạng `/64`. `2001:db8::/32` là địa chỉ IPv6 dành cho ví dụ (RFC 3849), không phải địa chỉ Internet mà code cần truy cập.
+`2001:db8:abcd:12::1/64` and `2001:db8:abcd:12::beef/64` share the same **64 network bits**. `2001:db8:abcd:13::1` is on a different `/64` network. `2001:db8::/32` is an IPv6 documentation prefix (RFC 3849), not an Internet address code should connect to.
 
-Với IPv6:
-- `Inet6Address` có 16 bytes (128 bit).
-- `getNetworkPrefixLength()` cho biết prefix thực được OS cấu hình.
-- **`getBroadcast()` luôn trả null** theo `InterfaceAddress` JavaDoc.
-- `/64` phổ biến nhưng không bắt buộc. `/128` biểu diễn host-specific IPv6 address; các prefix khác cũng tồn tại.
+For IPv6:
+- `Inet6Address` is 16 bytes (128 bits).
+- `getNetworkPrefixLength()` reports the actual OS-configured prefix.
+- **`getBroadcast()` always returns null** per the `InterfaceAddress` Javadoc.
+- `/64` is common, though not mandatory. `/128` represents a host-specific IPv6 address; other prefixes also exist.
 
-IPv6 sử dụng multicast thay vì broadcast trong những giao thức cần liên lạc nhiều đích. Không coi `ff02::1` là một “broadcast” để đưa vào `getBroadcast()`; đó là một **multicast group**, với scope và socket/API khác.
+IPv6 uses multicast instead of broadcast in protocols needing multi-destination communication. Do not treat `ff02::1` as a “broadcast” to expect from `getBroadcast()`; it is a **multicast group**, with different scoping and socket/API rules.
 
-### 6.2. Link-local IPv6 và zone ID
+### 6.2. IPv6 Link-Local and Zone ID
 
-IPv6 link-local như `fe80::1234` có thể xuất hiện trên nhiều interfaces nên cần zone/scope:
+An IPv6 link-local address like `fe80::1234` can appear on multiple interfaces and therefore needs a zone/scope:
 
 ```text
 fe80::1234%eth0
 fe80::1234%7
 ```
 
-Đây là các chuỗi minh họa; tên/số zone khác nhau theo OS. `Inet6Address.getScopeId()` trả numeric scope nếu có; `getScopedInterface()` trả interface được gắn khi có; `getHostAddress()` có thể kèm `%zone`.
+These are illustrative strings; zone names/numbers vary by OS. `Inet6Address.getScopeId()` returns the numeric scope if present; `getScopedInterface()` returns the bound interface when present; `getHostAddress()` may include `%zone`.
 
-**Cảnh báo với phép tính prefix:** code mẫu tạo network bằng `InetAddress.getByAddress(maskedBytes)`. Nó hữu ích để **so sánh bit-prefix**, nhưng bản network address mới có thể **không mang zone/scope của địa chỉ IPv6 ban đầu**. Không dùng kết quả này như endpoint link-local đã scoped để mở socket.
+**Warning about prefix math:** the sample code computes the network with `InetAddress.getByAddress(maskedBytes)`. That works well for **bit-prefix comparison**, yet the resulting network address may **lose the zone/scope of the original IPv6 address**. Never use that result directly as a scoped link-local endpoint to open a socket.
 
-### 6.3. Multicast không đồng nghĩa broadcast
+### 6.3. Multicast Is Not Broadcast
 
-- IPv6 multicast dùng không gian `ff00::/8`.
-- `NetworkInterface.supportsMulticast()` là một capability riêng, không kiểm tra IPv4 broadcast.
-- IPv6 multicast cần group membership, scope/zone và quyền socket/network.
-- Một interface có IPv6 address chưa chắc cho phép mọi multicast traffic.
+- IPv6 multicast uses the `ff00::/8` space.
+- `NetworkInterface.supportsMulticast()` is a separate capability, not an IPv4 broadcast check.
+- IPv6 multicast requires group membership, scope/zone, and socket/network permissions.
+- Having an IPv6 address on an interface does not guarantee all multicast traffic is permitted.
 
-Bài này chỉ **đọc interface metadata và tính prefix**, không gửi UDP broadcast hay multicast. Khi viết discovery thực, cần chọn giao thức/scope và policy riêng, không phát gói tin lên mạng chỉ để thử công thức.
+This lesson only **reads interface metadata and computes prefixes**; it does not send UDP broadcast or multicast packets. When writing real discovery, choose an explicit protocol/scope and policy—never transmit packets onto the network just to test formulas.
 
-## 7. Dữ liệu live là snapshot phụ thuộc OS
+## 7. Live Data Is an OS-Dependent Snapshot
 
-Các trạng thái thường gặp:
-- Ethernet/Wi-Fi có IPv4, IPv6 hoặc cả hai.
-- Loopback có `127.0.0.1`, `::1`; prefix/metadata tùy nền tảng.
-- VPN/tunnel/bridge và virtual adapters có thể xuất hiện hoặc biến mất.
-- Một interface có thể hiện diện nhưng chưa được gán IP.
-- IPv6 privacy address có thể thay đổi.
-- Docker/container chạy trong network namespace khác host.
-- Cấu hình IP/prefix có thể đổi ngay sau khi `getInterfaceAddresses()` trả về.
+Common states:
+- Ethernet/Wi-Fi has IPv4, IPv6, or both.
+- Loopback has `127.0.0.1`, `::1`; prefix/metadata vary by platform.
+- VPN/tunnel/bridge and virtual adapters can appear or disappear.
+- An interface may exist without any IP assigned yet.
+- IPv6 privacy addresses can rotate.
+- Docker/containers run in different network namespaces from the host.
+- IP/prefix settings can change right after `getInterfaceAddresses()` returns.
 
-`NetworkInterface.getName()`, `getDisplayName()` và `getIndex()` không phải định danh bất biến giữa OS/restart. **Đừng hard-code tên `eth0`, `en0` hoặc cổng Ethernet đầu tiên**. Khi dùng `isUp()`/`isLoopback()`/`isPointToPoint()`, nhớ chúng có thể ném `SocketException` và không chứng minh có kết nối tới Internet.
+`NetworkInterface.getName()`, `getDisplayName()`, and `getIndex()` are not immutable identifiers across OSes or restarts. **Do not hardcode `eth0`, `en0`, or the first Ethernet port.** When using `isUp()`/`isLoopback()`/`isPointToPoint()`, remember they can throw `SocketException` and do not prove Internet connectivity.
 
-**Không dùng địa chỉ đầu tiên có broadcast làm default route.** `InterfaceAddress` không trả gateway, DNS server, route metrics, egress IP hoặc quyền đi qua VPN. OS routing/source-address selection quyết định socket đi đâu; cần socket/routing APIs thích hợp và test kết nối thực.
+**Never treat the first address with a broadcast as the default route.** `InterfaceAddress` does not return the gateway, DNS server, route metrics, egress IP, or VPN traversal permissions. OS routing/source-address selection governs where sockets go; use appropriate socket/routing APIs and real connectivity tests.
 
-### 7.1. OS broadcast value vs calculated last IP
+### 7.1. OS Broadcast Value vs. Calculated Last IP
 
-`getBroadcast()` mô tả giá trị OS trả về. `ipv4Last(address,prefix)` của chương trình dưới đây chỉ tính toán **địa chỉ IPv4 cuối** theo mask. Hai giá trị có thể trùng trong Ethernet `/24` thường gặp nhưng **không phải luôn tương đương về ý nghĩa**. Trong chế độ `--live`, code in actual `getBroadcast()` và không thay bằng `ipv4Last` khi null.
+`getBroadcast()` describes the value reported by the OS. `ipv4Last(address,prefix)` in the program below computes only the **last IPv4 address** according to the mask. Both values can coincide on a typical `/24` Ethernet link, yet **are not always semantically equivalent**. In `--live` mode, the code prints the actual `getBroadcast()` and does not substitute `ipv4Last` when null.
 
-### 7.2. Không coi cùng subnet là được tin cậy
+### 7.2. Do Not Treat Same-Subnet as Trusted
 
-Hai địa chỉ cùng network prefix theo bit:
-- Không có nghĩa chúng giao tiếp được: firewall, VLAN, router và network policies vẫn tác động.
-- Không có nghĩa client được xác thực. IP có thể bị NAT/proxy, cấu hình sai hoặc có nguy cơ giả mạo trong một số kịch bản.
-- Không có nghĩa source IP người ngoài nhìn thấy nằm trên NIC này.
+Two addresses sharing a bit-level network prefix:
+- Does not mean they can communicate: firewalls, VLANs, routers, and network policies still apply.
+- Does not mean the client is authenticated. IPs can be NATed/proxied, misconfigured, or spoofed in some scenarios.
+- Does not mean the externally visible source IP resides on this NIC.
 
-Trong hệ thống bảo mật, dùng **identity, token, mTLS hoặc chính sách xác thực/ủy quyền rõ ràng**; subnet math chỉ là một phần của network policy, không là quyết định tin cậy độc lập.
+In secure systems, use **explicit identity, tokens, mTLS, or authentication/authorization policies**; subnet math is only one part of network policy, never a standalone trust decision.
 
-## 8. Chương trình Java 17+: InterfaceAddressGuide.java
+## 8. Java 17+ Program: InterfaceAddressGuide.java
 
-Chương trình hoàn chỉnh dưới đây dùng hai chế độ:
-- **Không tham số:** phép tính CIDR trên IP literals, có `AssertionError` khi kết quả sai; stdout **19 dòng xác định**.
-- **`--live`:** duyệt cấu hình giao diện mạng OS thực, in `InterfaceAddress` family, prefix, reported broadcast (hoặc null), computed network và IPv6 scope ID khi có. Kết quả **không cố định** và có thể chứa IP nội bộ.
+The complete program below has two modes:
+- **No arguments:** CIDR calculations on IP literals, raising `AssertionError` on mismatch; **19 deterministic stdout lines**.
+- **`--live`:** inspects live OS network interfaces, printing `InterfaceAddress` family, prefix, reported broadcast (or null), computed network, and IPv6 scope ID when present. Output is **non-deterministic** and may contain internal IPs.
 
-Mã được biên dịch bằng `javac --release 17` trên JDK 24 để chứng minh tương thích Java 17; không cần dependency bên thứ ba hoặc permission gửi network traffic.
+The code was compiled with `javac --release 17` on JDK 24 to demonstrate Java 17 compatibility; it needs no third-party dependencies or permission to send network traffic.
 
-### 8.1. Toàn bộ mã nguồn
+### 8.1. Full Source Code
 
-Lưu file tên **`InterfaceAddressGuide.java`** với UTF-8:
+Save the file as **`InterfaceAddressGuide.java`** in UTF-8:
 
 ```java
 import java.net.Inet4Address;
@@ -494,7 +494,7 @@ public final class InterfaceAddressGuide {
 }
 ```
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compiling and Running
 
 ```bash
 javac --release 17 -encoding UTF-8 InterfaceAddressGuide.java
@@ -502,13 +502,13 @@ java InterfaceAddressGuide
 java InterfaceAddressGuide --live
 ```
 
-Không cần Maven, Gradle, network permissions đặc biệt hay thư viện ngoài JDK. `InetAddress.getByName` trong demo chỉ nhận **numeric IP literals cố định**, không cần truy cập DNS bên ngoài. Tham số `--live` chỉ **đọc metadata network interfaces**, không mở TCP connection và không gửi broadcast packets.
+No Maven, Gradle, special network permissions, or non-JDK libraries are needed. `InetAddress.getByName` in the demo receives only **fixed numeric IP literals**, requiring no external DNS access. `--live` only **reads network interface metadata**; it opens no TCP connections and sends no broadcast packets.
 
-**Thứ tự địa chỉ/interfaces, display names và scope IDs thay đổi theo OS**, do đó đừng assert giá trị cụ thể của `--live`. Cách tốt hơn là assertion theo invariant: IPv6 broadcast null, prefix nằm trong family range nếu được OS báo hợp lệ, interfaces trống được chấp nhận, và string address không được coi là trust token.
+**Interface/address order, display names, and scope IDs vary by OS**, so do not assert fixed values on `--live`. A better approach is asserting invariants: null IPv6 broadcast, prefix within family range when reported valid by OS, empty interface lists tolerated, and string addresses never treated as trust tokens.
 
-### 8.3. Stdout đã kiểm chứng của chế độ mặc định
+### 8.3. Verified Stdout in Default Mode
 
-Chương trình đã **biên dịch thành công với `--release 17` và chạy trên OpenJDK 24**. Kết quả cố định gồm **19 dòng**:
+The program **compiled cleanly with `--release 17` and ran on OpenJDK 24**. Fixed output consists of **19 lines**:
 
 ```text
 address=192.168.10.42
@@ -532,27 +532,27 @@ invalidIPv4PrefixRejected=true
 invalidIPv6PrefixRejected=true
 ```
 
-Giải thích:
-- `netmask/network/lastAddress`: mask/network/địa chỉ cuối /24 được tính đúng.
-- `sameIPv4Subnet` và `differentIPv4Subnet`: kiểm tra membership theo prefix bits thay vì chuỗi.
-- `p31First/Second`: hai địa chỉ /31 theo toán học; **không dán nhãn địa chỉ cuối là broadcast**.
-- `p32Only`: /32 là một địa chỉ.
-- `p0Mask` và `p0Network`: /0 được tính không lỗi bit shift.
-- `sameIPv6Prefix64`/`differentIPv6Prefix64`: so sánh 64 bits đầu IPv6.
-- `ipv6Host128`/`ipv6DifferentHost128`: /128 xét đúng một host.
-- Invalid prefixes `33` cho IPv4 và `129` cho IPv6 bị từ chối bằng `IllegalArgumentException`.
+Explanation:
+- `netmask/network/lastAddress`: `/24` mask/network/last address calculated accurately.
+- `sameIPv4Subnet` and `differentIPv4Subnet`: membership checked via prefix bits instead of strings.
+- `p31First/Second`: two mathematical `/31` addresses; **never labels the last address as broadcast**.
+- `p32Only`: `/32` is a single address.
+- `p0Mask` and `p0Network`: `/0` computed without bit-shift errors.
+- `sameIPv6Prefix64`/`differentIPv6Prefix64`: compares the first 64 IPv6 bits.
+- `ipv6Host128`/`ipv6DifferentHost128`: `/128` matches an exact single host.
+- Invalid prefixes `33` for IPv4 and `129` for IPv6 are rejected with `IllegalArgumentException`.
 
-Đây là **test subnet math**, không chứng minh các IP thực tế thuộc cùng physical LAN hoặc có kết nối mạng.
+This is a **subnet math test**, not proof that real IPs belong to the same physical LAN or have connectivity.
 
-### 8.4. Chế độ live: kết quả phụ thuộc máy
+### 8.4. Live Mode: Machine-Dependent Output
 
-Lệnh:
+Command:
 
 ```bash
 java InterfaceAddressGuide --live
 ```
 
-Dưới đây là **mẫu giả định, không phải stdout đã thực thi cố định**:
+Below is a **hypothetical sample, not fixed executed stdout**:
 
 ```text
 interface=ethernet0 index=5 display=Ethernet Adapter
@@ -566,236 +566,236 @@ interface=lo index=1 display=Loopback
   network=0:0:0:0:0:0:0:1
 ```
 
-**Kiểm chứng thực tế:** chế độ `--live` đã chạy trên một môi trường Windows và liệt kê được các interface có và không có IP, IPv4/IPv6, một số IPv4 broadcast metadata và IPv6 link-local với scope ID. Bài không sao chép địa chỉ/tên adapter thật của máy kiểm thử để tránh tiết lộ cấu hình mạng.
+**Actual verification:** `--live` was run in a Windows environment and listed interfaces with and without IPs, IPv4/IPv6, some IPv4 broadcast metadata, and IPv6 link-local addresses with scope IDs. The lesson avoids copying the test machine's real addresses/adapter names so as not to disclose network configuration.
 
-Một interface có thể in duy nhất dòng `interface=...` mà không có `family=...`, vì `getInterfaceAddresses()` trả list rỗng. Một loopback IPv4 có thể báo địa chỉ broadcast theo OS dù không nên dùng để gửi ra LAN; không ép giả định loopback luôn null. Với IPv6, `broadcast=none` là kết quả dự kiến.
+An interface may print only the `interface=...` line without any `family=...`, because `getInterfaceAddresses()` returns an empty list. An IPv4 loopback may report a broadcast address depending on the OS even though it shouldn't be sent onto a LAN; do not enforce an assumption that loopback is always null. For IPv6, `broadcast=none` is the expected result.
 
-### 8.5. Vì sao source code tự tính network nhưng lấy broadcast từ OS?
+### 8.5. Why Does the Source Code Compute Network Itself Yet Take Broadcast from the OS?
 
-Method `network(ip,prefix)` biểu diễn phép toán chuẩn CIDR, có thể dùng cho test/hiển thị. Nhưng `actualBroadcast = item.getBroadcast()` là dữ liệu **nền tảng thực sự báo**. Khi `actualBroadcast == null`, chương trình không tính một “fallback broadcast” để thay thế, vì không có bảo đảm interface hỗ trợ broadcast.
+`network(ip,prefix)` expresses standard CIDR math, useful for testing and display. However, `actualBroadcast = item.getBroadcast()` is data **actually reported by the platform**. When `actualBroadcast == null`, the program does not compute a “fallback broadcast” to substitute, because there is no guarantee the interface supports broadcast.
 
-Khi tính network IPv6 từ raw bytes, kết quả mới có thể mất scope; đừng dùng network address làm đích link-local socket ngay mà không giữ zone/interface.
+When computing an IPv6 network from raw bytes, the new result can lose its scope; never use that network address directly as a link-local socket target without preserving zone/interface.
 
-## 9. Các tình huống sử dụng và giới hạn thực tế
+## 9. Real-World Use Cases and Practical Limits
 
-### 9.1. Chẩn đoán interface trên máy chạy Java
+### 9.1. Inspecting Interfaces on the Host Running Java
 
-Một tool nội bộ có thể hiển thị:
-- Danh sách interface name/index/displayName.
+An internal tool can display:
+- List of interface names/indices/displayNames.
 - IPv4/IPv6 assignments.
-- Prefix lengths và IPv4 broadcast nếu OS báo.
-- Có IPv6 link-local zone/scope ID hay không.
-- Các interface ảo, VPN, container và loopback hiện diện.
+- Prefix lengths and OS-reported IPv4 broadcasts.
+- Whether IPv6 link-local zone/scope IDs are present.
+- Present virtual, VPN, container, and loopback interfaces.
 
-Tuy nhiên, danh sách này **không phải routing table**. Nó không cung cấp default gateway, DNS server, NAT egress IP, route metrics hoặc path tới một remote server. `NetworkInterface.isUp()` cũng không chứng minh có Internet connectivity.
+However, this list **is not a routing table**. It provides no default gateway, DNS server, NAT egress IP, route metrics, or path to a remote server. Nor does `NetworkInterface.isUp()` prove Internet connectivity.
 
-### 9.2. Kiểm tra tính thuộc cùng subnet
+### 9.2. Checking Subnet Membership
 
-Với hai `InetAddress` cùng family và một prefix hợp lệ:
+Given two `InetAddress` values of the same family and a valid prefix:
 
 ```text
 sameSubnet(A, B, prefix)
   = network(A, prefix).equals(network(B, prefix))
 ```
 
-Đây là phép so sánh **bit-level**:
-- `192.168.10.42` và `192.168.10.200` cùng /24.
-- `192.168.10.42` và `192.168.11.1` khác /24.
-- `2001:db8:abcd:12::1` và `2001:db8:abcd:12::beef` cùng /64.
+This is a **bit-level** comparison:
+- `192.168.10.42` and `192.168.10.200` share a `/24`.
+- `192.168.10.42` and `192.168.11.1` differ in `/24`.
+- `2001:db8:abcd:12::1` and `2001:db8:abcd:12::beef` share a `/64`.
 
-Không nhầm điều này với “hai hosts thật sự reach được nhau” hoặc “được cấp quyền”. Firewall, VLAN, NAT, route/proxy và authentication là những lớp khác.
+Do not confuse this with “the two hosts can actually reach each other” or “are authorized”. Firewalls, VLANs, NAT, routing/proxies, and authentication are separate layers.
 
-### 9.3. Phát UDP broadcast có hợp lý không?
+### 9.3. When Is Sending UDP Broadcast Reasonable?
 
-Nếu ứng dụng muốn discovery trên một IPv4 LAN broadcast-capable:
-1. Xác định interface/address phù hợp với quyền và network policy.
-2. Dùng **`InterfaceAddress.getBroadcast()`**, không tùy tiện tính địa chỉ cuối nếu metadata null.
-3. Kiểm tra interface/link và OS `SO_BROADCAST`, rate limit, firewall.
-4. Xác minh responses có nguồn/định dạng hợp lệ, không tin mọi UDP reply.
-5. Tránh gửi directed broadcast qua router không có sự cho phép; mạng hiện đại thường chặn để giảm amplification.
+If an application wants discovery on a broadcast-capable IPv4 LAN:
+1. Identify the right interface/address per permissions and network policy.
+2. Use **`InterfaceAddress.getBroadcast()`**, never arbitrarily computing the last address when metadata is null.
+3. Verify interface/link and OS `SO_BROADCAST`, rate limits, and firewalls.
+4. Validate responses for valid sources/formats; never trust arbitrary UDP replies.
+5. Avoid sending directed broadcasts across routers without permission; modern networks usually block them to curb amplification.
 
-Không có lý do chạy broadcast packets trong unit test cho prefix math. IPv6 discovery cần multicast theo scope/group riêng; `getBroadcast()` không thể được dùng cho IPv6.
+There is no reason to transmit broadcast packets in unit tests for prefix math. IPv6 discovery needs multicast with explicit scope/group; `getBroadcast()` cannot be used for IPv6.
 
-### 9.4. Bảo vệ thông tin mạng
+### 9.4. Protecting Network Information
 
-Tên adapter, IP nội bộ, VPN/interface indexes và scope IDs có thể tiết lộ topology. Với endpoint diagnostics:
-- Chỉ cấp quyền cho người vận hành được xác thực.
-- Không log/sao chép toàn bộ `--live` output vào trang public.
-- Redact nếu cần, không dùng MAC/IP làm secret.
-- Không cung cấp API để client tùy ý quét mạng hoặc gửi broadcast.
-- Khi dùng subnet rules làm một phần firewall/network ACL, kiểm tra proxy/NAT/source address thật và giữ lớp identity/authorization.
+Adapter names, internal IPs, VPN/interface indices, and scope IDs can reveal topology. For diagnostic endpoints:
+- Grant access only to authenticated operators.
+- Never log or copy full `--live` output to public pages.
+- Redact when needed; never use MAC/IP as a secret.
+- Never expose an API letting clients arbitrarily scan networks or send broadcasts.
+- When using subnet rules as part of firewall/network ACLs, inspect proxies/NAT/true source address and retain identity/authorization layers.
 
-### 9.5. Cấu hình động và refresh
+### 9.5. Dynamic Configuration and Refreshing
 
-DHCP/VPN, IPv6 temporary addresses, cloud/container network namespaces có thể thay đổi danh sách address assignments. Một `InterfaceAddress` là **quan sát tại thời điểm gọi**, không phải bảo đảm vẫn còn trong interface vài giây sau. Với chương trình chạy lâu, refresh theo sự kiện/retry hợp lý và xử lý thay đổi cấu hình. Không cache vô thời hạn rồi dùng để authorize clients hoặc bind sockets.
+DHCP/VPN, IPv6 temporary addresses, and cloud/container network namespaces can alter the list of address assignments. An `InterfaceAddress` is an **observation at call time**, not a guarantee it still exists on the interface seconds later. In long-running programs, refresh on events or bounded intervals and handle configuration changes. Never cache indefinitely and use it to authorize clients or bind sockets.
 
-## 10. Kiểm thử: deterministic và phụ thuộc nền tảng
+## 10. Testing: Deterministic and Platform-Dependent
 
-| Kiểm thử | Input | Kỳ vọng |
+| Test | Input | Expected Result |
 | --- | --- | --- |
-| IPv4 /24 | `192.168.10.42/24` | Mask `255.255.255.0`; network `192.168.10.0`; last `192.168.10.255`. |
-| IPv4 /20 | `172.28.33.14/20` | Mask `255.255.240.0`; network `172.28.32.0`; last `172.28.47.255`. |
-| IPv4 /31 | `192.0.2.10/31` | Two endpoints `.10`, `.11`; không gán label broadcast cho point-to-point. |
-| IPv4 /32 | `192.0.2.10/32` | Network = last = chính IP. |
-| IPv4 /0 | `192.0.2.10/0` | Mask/network `0.0.0.0`, không overflow. |
-| Invalid IPv4 | `-1` hoặc `33` | Reject. |
-| IPv6 /64 | `2001:db8:abcd:12::1` | Cùng prefix với `...:12::beef`, khác `...:13::1`. |
-| IPv6 /128 | Hai địa chỉ khác host bits | Không cùng /128. |
-| Invalid IPv6 | `-1` hoặc `129` | Reject. |
-| IPv6 OS metadata | `InterfaceAddress` từ IPv6 | `getBroadcast() == null`. |
-| IPv4 không broadcast | NIC tunnel/point-to-point/OS-specific | Null-safe, không tự gán fallback. |
-| Interface không IP | Virtual/filter interface | List rỗng được chấp nhận. |
-| IPv6 link-local | `fe80::...%zone` | Scope được báo khi có; không strip zone khi mở socket. |
-| Nhiều địa chỉ | NIC IPv4 + IPv6, nhiều IPv6 temporary | Duyệt mọi assignment. |
-| OS thay đổi mạng | VPN connect/disconnect, DHCP update | Refresh, không giả định snapshot bất biến. |
-| Bảo mật | Chế độ `--live` in IP | Chỉ log/hiển thị trong phạm vi truy cập được phép. |
+| IPv4 `/24` | `192.168.10.42/24` | Mask `255.255.255.0`; network `192.168.10.0`; last `192.168.10.255`. |
+| IPv4 `/20` | `172.28.33.14/20` | Mask `255.255.240.0`; network `172.28.32.0`; last `172.28.47.255`. |
+| IPv4 `/31` | `192.0.2.10/31` | Two endpoints `.10`, `.11`; do not label point-to-point as broadcast. |
+| IPv4 `/32` | `192.0.2.10/32` | Network = last = IP itself. |
+| IPv4 `/0` | `192.0.2.10/0` | Mask/network `0.0.0.0`, no overflow. |
+| Invalid IPv4 | `-1` or `33` | Reject. |
+| IPv6 `/64` | `2001:db8:abcd:12::1` | Same prefix as `...:12::beef`, different from `...:13::1`. |
+| IPv6 `/128` | Two addresses differing in host bits | Not in same `/128`. |
+| Invalid IPv6 | `-1` or `129` | Reject. |
+| IPv6 OS metadata | `InterfaceAddress` from IPv6 | `getBroadcast() == null`. |
+| Non-broadcast IPv4 | Tunnel/point-to-point/OS-specific NIC | Null-safe; no fabricated fallback. |
+| Interface without IP | Virtual/filter interface | Empty list accepted. |
+| IPv6 link-local | `fe80::...%zone` | Scope reported when present; do not strip zone when opening sockets. |
+| Multiple addresses | NIC with IPv4 + IPv6, multiple IPv6 temporary | Iterate all assignments. |
+| OS network changes | VPN connect/disconnect, DHCP update | Refresh; do not assume immutable snapshot. |
+| Security | `--live` mode printing IPs | Log/display only within authorized access boundaries. |
 
-**Unit tests** nên dùng các IP literals cố định và assertions của phần không tham số. **Integration tests** cho `--live` nên kiểm tra invariants, không assert tên interface, thứ tự, prefix hay địa chỉ thật: môi trường CI trên Windows/Linux/container có thể khác nhau.
+**Unit tests** should use fixed IP literals and assertions like the no-argument section. **Integration tests** for `--live` should check invariants rather than asserting exact interface names, ordering, prefixes, or real addresses: CI environments across Windows/Linux/containers differ.
 
-### 10.1. Bộ thuộc tính nên kiểm tra bằng property-based testing
+### 10.1. Property-Based Testing Checklist
 
-Với mọi IPv4 address và prefix p trong 0..32:
-- Mask có đúng p bit 1 liên tiếp từ trái.
-- `network(ip,p)` có host bits bằng 0.
-- `sameSubnet(ip,ip,p)` luôn true.
-- Với p=32, network bằng IP.
-- Với p=0, network bằng 0.0.0.0.
-- `ipv4Last` giữ nguyên network bits và đặt mọi host bits thành 1.
+For any IPv4 address and prefix `p` in `0..32`:
+- Mask has exact `p` leading 1 bits from the left.
+- `network(ip,p)` has all host bits set to 0.
+- `sameSubnet(ip,ip,p)` is always true.
+- For `p=32`, network equals `ip`.
+- For `p=0`, network equals `0.0.0.0`.
+- `ipv4Last` preserves network bits and sets all host bits to 1.
 
-Với IPv6 prefix p trong 0..128:
-- Tạo mask trên **16 bytes**, không shift 32-bit integer.
-- Network có host bits bằng 0.
-- p=128 giữ nguyên địa chỉ; p=0 làm tất cả bits bằng 0.
-- Broadcast không tồn tại, không tạo giá trị tương đương bằng cách OR host bits.
+For IPv6 prefix `p` in `0..128`:
+- Construct the mask across **16 bytes**, never shifting a 32-bit integer.
+- Network has all host bits set to 0.
+- `p=128` preserves the address; `p=0` sets all bits to 0.
+- Broadcast does not exist; never synthesize an equivalent by ORing host bits.
 
-### 10.2. Phân lớp testable
+### 10.2. Testable Layering
 
-Do `InterfaceAddress` không có public constructor, thiết kế dễ test:
-- Hàm thuần CIDR nhận `InetAddress` + prefix; test trực tiếp với literals.
-- Adapter OS dùng `NetworkInterface.getInterfaceAddresses()` và chuyển các field sang DTO immutable.
-- Integration test adapter trong môi trường được kiểm soát.
-- UI/diagnostics chỉ hiển thị data đã chuẩn hóa và bảo vệ theo quyền người dùng.
+Because `InterfaceAddress` has no public constructor, a testable design separates:
+- Pure CIDR functions accepting `InetAddress` + prefix; tested directly with literals.
+- An OS adapter using `NetworkInterface.getInterfaceAddresses()` and mapping fields into immutable DTOs.
+- Controlled-environment adapter integration tests.
+- UI/diagnostics rendering only normalized data protected by user permissions.
 
-Không cần reflective creation của JDK internals để test.
+No reflective fabrication of JDK internals is needed for testing.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why Wrong | Fix |
 | --- | --- | --- |
-| Lấy IP qua `InetAddress` rồi nghĩ đã có netmask. | `InetAddress` không mang prefix của NIC. | Đọc `InterfaceAddress`. |
-| Mặc định mọi IPv4 là /24. | OS có thể gán /8,/20,/30,/31,/32… | Đọc `getNetworkPrefixLength()`. |
-| Mặc định IPv6 là /64. | /128 và các prefix khác tồn tại. | Đọc prefix và validate 0..128. |
-| Dùng `getBroadcast().getHostAddress()` luôn. | IPv6 và một số IPv4 trả null. | Null-check và phân biệt family. |
-| Xem địa chỉ cuối là broadcast trên mọi prefix. | /31 và /32 có semantics đặc biệt. | Gọi `lastAddress`; broadcast thực theo OS/link. |
-| Dùng `255.255.255.255` như fallback. | Không cùng directed broadcast của mọi subnet. | Không tự gửi tới fallback không kiểm soát. |
-| Dùng `String.startsWith` kiểm tra cùng subnet. | Sai ở prefix lẻ và chuỗi IPv6. | Bit mask trên raw IP bytes. |
-| Dùng `1 << 32` đếm địa chỉ. | Java shift distance và int overflow. | `long`/`BigInteger` nếu cần đếm. |
-| Trộn IPv4 và IPv6 trong cùng mask. | Độ rộng 32 vs 128. | Kiểm tra Inet4Address/Inet6Address. |
-| Coi `getInterfaceAddresses().get(0)` luôn có. | Interface có thể không được gán IP. | Lặp qua list, hỗ trợ rỗng. |
-| Coi interface đầu tiên là default route. | OS route selection độc lập. | Xem route/socket thực tế. |
-| Dùng `isUp` như health check Internet. | Interface up không bảo đảm remote reachable. | Kiểm tra đường đi/remote service. |
-| Dùng `getHostName()` để in IP số. | Có thể reverse DNS. | `getHostAddress()`. |
-| Bỏ IPv6 zone/scope khi kết nối link-local. | Không biết phải đi qua interface nào. | Bảo toàn scope/interface. |
-| Coi `supportsMulticast` đồng nghĩa broadcast. | Hai network capabilities khác nhau. | Chọn protocol và API đúng. |
-| Hard-code `eth0` trong test. | OS/VM/container thay tên/card. | Test theo invariants. |
-| Cache IP/prefix vô thời hạn. | DHCP/VPN/IPv6 privacy có thể đổi. | Refresh theo vòng đời. |
-| Dùng cùng subnet làm authn/authz. | Không chứng minh identity. | Authentication và authorization độc lập. |
-| Đăng inventory IP vào logs công khai. | Tiết lộ topology/VPN. | Redact và giới hạn quyền truy cập. |
+| Fetching an IP via `InetAddress` and thinking you have the netmask. | `InetAddress` does not carry the NIC prefix. | Read `InterfaceAddress`. |
+| Defaulting every IPv4 to `/24`. | OS can assign `/8`, `/20`, `/30`, `/31`, `/32`, ... | Read `getNetworkPrefixLength()`. |
+| Defaulting IPv6 to `/64`. | `/128` and other prefixes exist. | Read prefix and validate `0..128`. |
+| Unconditionally calling `getBroadcast().getHostAddress()`. | IPv6 and some IPv4 return null. | Null-check and distinguish family. |
+| Treating last address as broadcast on every prefix. | `/31` and `/32` have special semantics. | Call it `lastAddress`; real broadcast comes from OS/link. |
+| Using `255.255.255.255` as fallback. | Not every subnet's directed broadcast. | Do not send blindly to an unverified fallback. |
+| Using `String.startsWith` to check subnet membership. | Fails on non-byte boundaries and IPv6 strings. | Bitmask on raw IP bytes. |
+| Using `1 << 32` to count addresses. | Java shift distance wrapping and `int` overflow. | Use `long`/`BigInteger` if counting is needed. |
+| Mixing IPv4 and IPv6 under one mask. | 32-bit vs. 128-bit width. | Check `Inet4Address`/`Inet6Address`. |
+| Assuming `getInterfaceAddresses().get(0)` always exists. | An interface may have no IP assigned. | Iterate list; handle empty lists. |
+| Treating the first interface as the default route. | OS route selection is independent. | Inspect actual routes/sockets. |
+| Using `isUp` as an Internet health check. | Interface up does not prove remote reachability. | Probe path/remote service. |
+| Using `getHostName()` to print numeric IPs. | Can trigger reverse DNS. | Use `getHostAddress()`. |
+| Stripping IPv6 zone/scope when connecting link-local. | Cannot tell which interface to use. | Preserve scope/interface. |
+| Treating `supportsMulticast` as broadcast. | Two distinct network capabilities. | Pick the right protocol and API. |
+| Hardcoding `eth0` in tests. | OS/VM/containers change adapter names. | Test invariants. |
+| Caching IP/prefix indefinitely. | DHCP/VPN/IPv6 privacy can change them. | Refresh per lifecycle. |
+| Using same-subnet as authn/authz. | Does not prove identity. | Independent authentication and authorization. |
+| Publishing IP inventories in public logs. | Reveals topology/VPNs. | Redact and restrict access. |
 
 ## 12. FAQ
 
-**1. InterfaceAddress có còn dùng được trong Java 17 và Java 25 không?**
+**1. Is `InterfaceAddress` still usable in Java 17 and Java 25?**
 
-Có. `java.net.InterfaceAddress` vẫn được tài liệu chính thức mô tả và dùng với `NetworkInterface`. Không phải deprecated/legacy API bị loại bỏ.
+Yes. `java.net.InterfaceAddress` remains officially documented and used with `NetworkInterface`. It is not a deprecated or removed legacy API.
 
-**2. Có public constructor cho InterfaceAddress không?**
+**2. Is there a public constructor for `InterfaceAddress`?**
 
-Không. Lấy từ `NetworkInterface.getInterfaceAddresses()`; khi chỉ cần tính CIDR, dùng một `InetAddress` và prefix riêng.
+No. Obtain instances from `NetworkInterface.getInterfaceAddresses()`; when you only need CIDR math, pass a standalone `InetAddress` and prefix.
 
-**3. Prefix /24 nghĩa là 24 hosts?**
+**3. Does a `/24` prefix mean 24 hosts?**
 
-Không. Nó là 24 network bits trong tổng 32 IPv4 bits; còn 8 bits cho phần host. Số host dùng được phụ thuộc link/subnet semantics.
+No. It means 24 network bits out of 32 IPv4 bits, leaving 8 bits for the host portion. Usable host count depends on link/subnet semantics.
 
-**4. Tại sao /20 không thể tính bằng cách lấy 2 octets đầu và đặt 0?**
+**4. Why can't `/20` be calculated by taking the first 2 octets and zeroing the rest?**
 
-Vì 20 bits nghĩa là octet thứ ba có 4 network bits. Ví dụ `172.28.33.14/20` có network `172.28.32.0`.
+Because 20 bits means the third octet holds 4 network bits. For example, `172.28.33.14/20` has network `172.28.32.0`.
 
-**5. IPv6 có địa chỉ broadcast không?**
+**5. Does IPv6 have a broadcast address?**
 
-Không; `getBroadcast()` trả null với IPv6. Multicast là khái niệm khác.
+No; `getBroadcast()` returns null for IPv6. Multicast is a different concept.
 
-**6. getBroadcast() null có phải interface down không?**
+**6. Does `getBroadcast()` returning null mean the interface is down?**
 
-Không. Nó có thể là IPv6, point-to-point hoặc IPv4 link không có broadcast. Muốn biết up/down, gọi `NetworkInterface.isUp()` và xử lý `SocketException`.
+No. It could be IPv6, point-to-point, or an IPv4 link without broadcast. To check up/down, call `NetworkInterface.isUp()` and handle `SocketException`.
 
-**7. Có được dùng IPv4 last address làm UDP broadcast không?**
+**7. Can the last IPv4 address always be used for UDP broadcast?**
 
-Chỉ nếu network/link/cấu hình thật sự định nghĩa nó là broadcast và chính sách cho phép. Đừng suy từ phép toán, nhất là /31, /32.
+Only if the network/link/configuration genuinely defines it as broadcast and policy permits. Never infer it purely from arithmetic, especially for `/31` or `/32`.
 
-**8. Vì sao /31 dùng được cả hai địa chỉ?**
+**8. Why can `/31` use both addresses?**
 
-RFC 3021 định nghĩa hai endpoints trên point-to-point links; không có directed broadcast của link đó.
+RFC 3021 defines both endpoints on point-to-point links; there is no directed broadcast on that link.
 
-**9. Vì sao /32 không có dedicated broadcast?**
+**9. Why does `/32` have no dedicated broadcast?**
 
-Dải chỉ gồm một địa chỉ; nó thường là host route/assignment đơn, không một mạng broadcast LAN.
+The range consists of a single address; it typically represents a single host route/assignment, not a LAN broadcast network.
 
-**10. IPv6 link-local có `%eth0` hoặc `%5` nghĩa là gì?**
+**10. What do `%eth0` or `%5` mean in IPv6 link-local addresses?**
 
-Đó là zone/scope identifier gắn với interface; cần cho một số kết nối link-local để tránh mơ hồ.
+They are zone/scope identifiers bound to an interface; certain link-local connections require them to avoid ambiguity.
 
-**11. getNetworkInterfaces() có thể trả null không?**
+**11. Can `getNetworkInterfaces()` return null?**
 
-Có theo contract nếu không tìm thấy interface. Danh sách `InterfaceAddress` cũng có thể rỗng; code cần xử lý.
+Yes, per contract if no interfaces are found. `InterfaceAddress` lists can also be empty; code must handle both.
 
-**12. Tôi có thể lấy default gateway từ InterfaceAddress không?**
+**12. Can I retrieve the default gateway from `InterfaceAddress`?**
 
-Không. InterfaceAddress chỉ gồm IP assignment/prefix/broadcast; routing table và gateway không được cung cấp qua API này.
+No. `InterfaceAddress` holds only IP assignment/prefix/broadcast; routing tables and gateways are not exposed by this API.
 
-**13. Vì sao live output khác nhau giữa Windows/Linux/container?**
+**13. Why does `--live` output differ between Windows/Linux/containers?**
 
-Vì OS adapters, VPN, routing/namespace, IPv6 configuration, driver và trạng thái mạng khác nhau. Không hard-code expected names/IP.
+Because OS adapters, VPNs, routing/namespaces, IPv6 settings, drivers, and network state differ. Never hardcode expected names/IPs.
 
-**14. Có nên gửi broadcast trong unit test?**
+**14. Should unit tests send real broadcast packets?**
 
-Không cần; test phép toán CIDR bằng IP literals. Broadcast gửi packets thật có thể tác động mạng và bị firewall chặn.
+No; test CIDR math using IP literals. Sending real broadcast packets impacts networks and may be blocked by firewalls.
 
-**15. IPv6 /128 có phải luôn loopback?**
+**15. Is IPv6 `/128` always loopback?**
 
-Không. `::1/128` là loopback, nhưng một địa chỉ IPv6 khác cũng có thể được cấu hình /128 làm host-specific address.
+No. `::1/128` is loopback, while any other IPv6 address can also be configured as `/128` for a host-specific address.
 
-**16. Có thể dùng phép sameSubnet để cấp quyền cho tất cả local clients không?**
+**16. Can `sameSubnet` be used to authorize all local clients?**
 
-Không. Subnet membership không thay thế xác thực danh tính, nhất là khi có NAT, proxy, spoofing hoặc mạng chia sẻ.
+No. Subnet membership never replaces identity authentication, especially with NAT, proxies, spoofing, or shared networks.
 
-## 13. Checklist thực hành
+## 13. Practical Checklist
 
-- [ ] Lấy các IP assignments từ `NetworkInterface.getInterfaceAddresses()`.
-- [ ] Duyệt tất cả interfaces và addresses; hỗ trợ null/empty.
-- [ ] Dùng `Inet4Address`/`Inet6Address`, không đoán family bằng chuỗi.
-- [ ] Đọc prefix thật từ `getNetworkPrefixLength()` và validate 0..32 hoặc 0..128.
-- [ ] Với IPv4 mask/network/last, dùng phép toán bit trên raw bytes.
-- [ ] Đọc reported broadcast qua `getBroadcast()` và kiểm tra null.
-- [ ] Không gán broadcast cho IPv6; hiểu multicast/zone scope riêng.
-- [ ] Không gọi last numerical IP là directed broadcast trên /31 hoặc /32.
-- [ ] Không coi IP assignment như default gateway, Internet route hay public NAT address.
-- [ ] Không chọn interface theo index/tên đầu tiên nếu mục tiêu là outbound traffic.
-- [ ] Dự kiến DHCP/VPN/containers/IPv6 temporary address và làm mới snapshot.
-- [ ] Không dùng subnet membership để thay authentication/authorization.
-- [ ] Không in network inventory lên logs/telemetry công khai.
-- [ ] Unit test CIDR bằng literals, integration test với OS bằng invariants.
-- [ ] Chạy `javac --release 17` và kiểm tra behavior trên JDK/OS triển khai thật.
+- [ ] Retrieve IP assignments from `NetworkInterface.getInterfaceAddresses()`.
+- [ ] Iterate across all interfaces and addresses; handle null/empty cases.
+- [ ] Use `Inet4Address`/`Inet6Address` instead of guessing address family from strings.
+- [ ] Read the real prefix via `getNetworkPrefixLength()` and validate `0..32` or `0..128`.
+- [ ] For IPv4 mask/network/last, perform bitwise operations on raw bytes.
+- [ ] Read reported broadcast via `getBroadcast()` and check for null.
+- [ ] Never assign a broadcast to IPv6; understand separate multicast/zone scope.
+- [ ] Never call the last numerical IP a directed broadcast on `/31` or `/32`.
+- [ ] Never treat an IP assignment as the default gateway, Internet route, or public NAT address.
+- [ ] Never choose an interface by first index/name for outbound traffic.
+- [ ] Expect DHCP/VPN/containers/IPv6 temporary address changes and refresh snapshots.
+- [ ] Never use subnet membership to replace authentication/authorization.
+- [ ] Never print network inventories to public logs/telemetry.
+- [ ] Unit test CIDR with literals; integration test against the OS using invariants.
+- [ ] Compile with `javac --release 17` and test behavior on the actual target JDK/OS.
 
-## 14. Tài liệu chính thức
+## 14. Official Documentation
 
-- [Java SE 17 — InterfaceAddress](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/InterfaceAddress.html): `getAddress`, `getBroadcast`, `getNetworkPrefixLength`, equals/hashCode.
-- [Java SE 25 — InterfaceAddress](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InterfaceAddress.html): xác nhận API và no IPv6 broadcast trên JDK hiện đại.
-- [Java SE 17 — NetworkInterface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/NetworkInterface.html): `getNetworkInterfaces`, `getInterfaceAddresses` và interface flags.
+- [Java SE 17 — InterfaceAddress](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/InterfaceAddress.html): `getAddress`, `getBroadcast`, `getNetworkPrefixLength`, `equals`/`hashCode`.
+- [Java SE 25 — InterfaceAddress](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InterfaceAddress.html): confirms the API and absence of IPv6 broadcast on modern JDKs.
+- [Java SE 17 — NetworkInterface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/NetworkInterface.html): `getNetworkInterfaces`, `getInterfaceAddresses`, and interface flags.
 - [Java SE 17 — InetAddress](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/InetAddress.html): network-order bytes, host-address text.
 - [Java SE 17 — Inet4Address](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/Inet4Address.html).
 - [Java SE 17 — Inet6Address](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/Inet6Address.html): scoped interface/zone ID.
-- [Java SE 17 — DatagramSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/DatagramSocket.html): UDP broadcast option nếu ứng dụng thực sự cần.
-- [RFC 3021 — Using 31-Bit Prefixes on IPv4 Point-to-Point Links](https://www.rfc-editor.org/rfc/rfc3021): ngoại lệ /31.
+- [Java SE 17 — DatagramSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/DatagramSocket.html): UDP broadcast option if an application genuinely requires it.
+- [RFC 3021 — Using 31-Bit Prefixes on IPv4 Point-to-Point Links](https://www.rfc-editor.org/rfc/rfc3021): the `/31` exception.
 - [RFC 4632 — Classless Inter-domain Routing (CIDR)](https://www.rfc-editor.org/rfc/rfc4632): CIDR notation/network prefixes.
 - [RFC 4291 — IPv6 Addressing Architecture](https://www.rfc-editor.org/rfc/rfc4291): IPv6 unicast, anycast, multicast.
 - [RFC 3849 — IPv6 documentation prefix](https://www.rfc-editor.org/rfc/rfc3849): `2001:db8::/32`.

@@ -1,86 +1,86 @@
-# Đánh giá độ tương thích của agent, công cụ phân tích và mã native
+# Evaluating Compatibility of Agents, Diagnostic Tools, and Native Code
 
-> **Chương:** Header đối tượng gọn  
-> **Phạm vi module:** `JAVA_VERSION_JAVA25` — tìm hiểu các khả năng Java 25 còn có giá trị trong phát triển hiện đại, gồm thay đổi layout object của HotSpot, công cụ quan sát JVM, mã native và chiến lược kiểm thử khi nâng cấp JDK.  
-> **Mục tiêu:** Đánh giá agent Java, profiler, debugger, heap analyzer, JVMTI/JNI agent và native library khi bật Compact Object Headers; phân biệt API được hỗ trợ với code phụ thuộc layout nội bộ; xây dựng ma trận kiểm thử trên JDK 25 và JDK 27.  
-> **Mốc cập nhật:** Compact Object Headers là product feature trong JDK 25 (JEP 519), nhưng mặc định **tắt**; JDK 27 bật mặc định (JEP 534). Bài chỉ dùng cách cấu hình còn áp dụng hiện nay và không hướng dẫn cờ experimental cũ của JDK 24.
+> **Chapter:** Compact Object Headers  
+> **Module Scope:** `JAVA_VERSION_JAVA25` — explores Java 25 capabilities valuable in modern development, including HotSpot object layout changes, JVM observability tools, native code, and JDK upgrade testing strategies.  
+> **Goal:** Evaluate Java agents, profilers, debuggers, heap analyzers, JVMTI/JNI agents, and native libraries when enabling Compact Object Headers; distinguish supported APIs from code depending on internal layouts; and build a test matrix across JDK 25 and JDK 27.  
+> **Version Milestone:** Compact Object Headers is a product feature in JDK 25 (JEP 519), yet disabled by **default**; JDK 27 enables it by default (JEP 534). This lesson uses only currently applicable configurations and does not instruct using the legacy experimental flag from JDK 24.
 
-Compact Object Headers thay đổi cách HotSpot lưu metadata ở đầu mỗi object. Trên nền tảng 64-bit, header được thu gọn từ 96 hoặc 128 bit xuống 64 bit. Điều này có thể giảm footprint heap, tăng mật độ object và cải thiện locality. Nhưng một số agent, profiler, công cụ phân tích layout hoặc native extension từng dựa vào cấu trúc object nội bộ có thể đọc sai dữ liệu khi layout thay đổi.
+Compact Object Headers change how HotSpot stores metadata at the start of every object. On 64-bit platforms, the header shrinks from 96 or 128 bits down to 64 bits. This can reduce heap footprint, raise object density, and improve locality. However, some agents, profilers, layout inspection tools, or native extensions built around assumptions of internal object structure may misread data when the layout changes.
 
-Điểm cần phân biệt là **Java API và bytecode thông thường không thay đổi**. Những code dùng `synchronized`, `Object.wait()`, `Object.notify()`, `System.identityHashCode()` hoặc JNI accessor theo hợp đồng chuẩn không cần tự giải mã object header. Rủi ro tập trung ở thành phần đọc trực tiếp mark word, class pointer, object address hoặc các offset nội bộ của HotSpot.
+The crucial distinction is that **standard Java APIs and bytecode do not change**. Code using `synchronized`, `Object.wait()`, `Object.notify()`, `System.identityHashCode()`, or standard JNI accessors per specification does not need to decode object headers itself. Risk concentrates in components that directly read the mark word, class pointer, object addresses, or internal HotSpot offsets.
 
-## 1. Compact Object Headers thay đổi điều gì?
+## 1. What Do Compact Object Headers Change?
 
-Trong HotSpot truyền thống trên kiến trúc 64-bit, object header thường gồm:
+In traditional 64-bit HotSpot, an object header typically consists of:
 
-- **Mark word:** metadata về trạng thái khóa, identity hash code, tuổi object và thông tin runtime liên quan.
-- **Class pointer:** tham chiếu đến metadata của class (Klass) trong JVM.
-- **Array length:** với array, độ dài được lưu thêm trong header.
+- **Mark word:** metadata for lock state, identity hash code, object age, and related runtime state.
+- **Class pointer:** a reference to class metadata (`Klass`) inside the JVM.
+- **Array length:** for arrays, length is stored in addition within the header.
 
-Compact Object Headers mã hóa class pointer nén trong cùng word 64-bit với mark word, thay vì giữ một word riêng. Nhờ đó header có thể giảm từ 12 byte xuống 8 byte trong cấu hình compressed class pointers phổ biến; trường hợp header truyền thống lớn hơn có thể giảm từ 16 byte xuống 8 byte.
+Compact Object Headers encode the compressed class pointer inside the same 64-bit word as the mark word, rather than keeping a separate word. As a result, the header can shrink from 12 bytes to 8 bytes in common compressed class pointer configurations; cases with larger traditional headers can drop from 16 bytes to 8 bytes.
 
 ```mermaid
 flowchart TD
-    subgraph Old["Header truyền thống trên HotSpot 64-bit"]
-        A["Mark word<br/>64 bit"] --> B["Compressed class pointer<br/>32 bit"]
+    subgraph Old["Traditional Header on 64-bit HotSpot"]
+        A["Mark word<br/>64 bits"] --> B["Compressed class pointer<br/>32 bits"]
         B --> C["Object fields / array length"]
     end
     subgraph New["Compact Object Header"]
-        D["Một word 64 bit<br/>Mark + encoded class pointer"] --> E["Object fields / array length"]
+        D["Single 64-bit word<br/>Mark + encoded class pointer"] --> E["Object fields / array length"]
     end
 ```
 
-Lợi ích thực tế phụ thuộc số lượng và kích thước object:
+Practical benefits depend on object counts and sizes:
 
-- Ứng dụng giữ hàng triệu object nhỏ như node trong graph, map entry, DTO, cache entry hoặc object trong AST có thể tiết kiệm heap đáng kể.
-- Ứng dụng chủ yếu giữ mảng primitive lớn, direct buffer hoặc một số ít object lớn thường ít hưởng lợi hơn.
-- Kích thước object, alignment và padding vẫn phụ thuộc field layout, compressed oops, array và JVM options; không nên lấy 8 byte tiết kiệm trên mỗi object làm công thức dự báo toàn bộ heap.
+- Applications holding millions of small objects such as graph nodes, map entries, DTOs, cache entries, or AST nodes can save significant heap space.
+- Applications dominated by large primitive arrays, direct buffers, or a small number of large objects generally benefit less.
+- Object size, alignment, and padding still depend on field layouts, compressed oops, arrays, and JVM options; do not treat 8 bytes saved per object as a formula for predicting total heap usage.
 
-**Compact Object Headers là thay đổi implementation của HotSpot**, không phải thay đổi ngôn ngữ Java, class-file format hay API chuẩn. Tính tương thích cần kiểm tra nằm ở thành phần dựa vào layout JVM nội bộ.
+**Compact Object Headers is a HotSpot implementation change**, not a change to the Java language, class-file format, or standard APIs. Compatibility checks center on components relying on internal JVM layout.
 
-## 2. Trạng thái theo JDK: 25 khác 27
+## 2. Status by JDK: 25 Differs from 27
 
-Không được suy ra trạng thái mặc định của JDK 27 từ JDK 25:
+Do not infer JDK 27's default behavior from JDK 25:
 
-| Phiên bản | Trạng thái | Cấu hình |
+| Version | Status | Configuration |
 |---|---|---|
-| JDK 24 | Experimental preview ban đầu | Cách bật cũ cần `-XX:+UnlockExperimentalVMOptions`; không dùng làm hướng dẫn hiện hành |
-| **JDK 25** | **Product feature, mặc định tắt** | Bật thử bằng `-XX:+UseCompactObjectHeaders`; không cần `UnlockExperimentalVMOptions` |
-| JDK 26 | Vẫn là opt-in theo tài liệu launcher | Bật bằng `-XX:+UseCompactObjectHeaders` nếu cần thử nghiệm |
-| **JDK 27** | **Bật mặc định** theo JEP 534 | Có thể tạm tắt bằng `-XX:-UseCompactObjectHeaders` để khoanh vùng hồi quy; cờ tắt dự kiến bị deprecate và loại bỏ trong tương lai |
+| JDK 24 | Initial experimental preview | Legacy enablement required `-XX:+UnlockExperimentalVMOptions`; not for current guidance |
+| **JDK 25** | **Product feature, disabled by default** | Test enabling with `-XX:+UseCompactObjectHeaders`; `UnlockExperimentalVMOptions` not needed |
+| JDK 26 | Still opt-in per launcher documentation | Enable with `-XX:+UseCompactObjectHeaders` when testing |
+| **JDK 27** | **Enabled by default** under JEP 534 | Can be temporarily disabled with `-XX:-UseCompactObjectHeaders` to isolate regressions; opt-out flag slated for deprecation and future removal |
 
-Với JDK 25, JEP 519 đưa tùy chọn `UseCompactObjectHeaders` thành product option và cho phép bật trực tiếp. Oracle release notes xác nhận mặc định của JDK 25 vẫn là `false`. JDK 27 bật compact headers mặc định theo JEP 534; tùy chọn tắt còn tồn tại để xử lý tương thích trong giai đoạn chuyển đổi, nhưng không nên xây dựng kế hoạch vận hành dài hạn dựa vào nó.
+In JDK 25, JEP 519 promotes `UseCompactObjectHeaders` to a product option and allows enabling it directly. Oracle release notes confirm JDK 25's default remains `false`. JDK 27 enables compact headers by default under JEP 534; the disable option remains for compatibility transitions, but long-term operational plans should not depend on it.
 
-### Xác nhận runtime thực tế
+### Confirming the Actual Runtime
 
-Không chỉ dựa vào phiên bản ghi trong file build. Hãy kiểm tra chính JVM mà service/agent đang dùng:
+Do not rely solely on versions listed in build files. Inspect the exact JVM used by the service/agent:
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 java -XX:+PrintFlagsFinal -version 2>&1 | grep UseCompactObjectHeaders
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -XX:+PrintFlagsFinal -version 2>&1 |
     Select-String UseCompactObjectHeaders
 ```
 
-Kết quả JDK 25 mặc định thường hiển thị `UseCompactObjectHeaders = false`; khi bật tường minh, giá trị là `true`. JDK 27 mặc định là `true`.
+JDK 25 defaults typically display `UseCompactObjectHeaders = false`; when explicitly enabled, the value is `true`. JDK 27 defaults to `true`.
 
-Nếu ứng dụng chạy trong container, application server hoặc process manager, kiểm tra JVM thực tế của tiến trình đó; lệnh `java` trong terminal có thể trỏ tới một JDK khác.
+If the application runs in a container, application server, or process manager, inspect that process's actual JVM; `java` on your terminal PATH might point to a different JDK.
 
-### Cờ cũ không còn phù hợp
+### Legacy Flags No Longer Appropriate
 
-- Không thêm `-XX:+UnlockExperimentalVMOptions` chỉ để bật Compact Object Headers trên JDK 25+.
-- Không dùng `-XX:UseCompressedClassPointers` để cố điều khiển layout: tùy chọn này đã deprecated trong JDK 25 và obsolete/removed trong JDK 27.
-- Không coi `-XX:-UseCompactObjectHeaders` là cách sửa lỗi lâu dài. Hãy tìm và nâng cấp thành phần phụ thuộc layout nội bộ.
+- Do not add `-XX:+UnlockExperimentalVMOptions` just to enable Compact Object Headers on JDK 25+.
+- Do not use `-XX:UseCompressedClassPointers` to try controlling layout: this option was deprecated in JDK 25 and is obsolete/removed in JDK 27.
+- Do not treat `-XX:-UseCompactObjectHeaders` as a permanent fix. Identify and upgrade components that depend on internal layout.
 
-## 3. API Java thông thường có bị ảnh hưởng không?
+## 3. Are Standard Java APIs Affected?
 
-Các chương trình dùng Java API được hỗ trợ tiếp tục hoạt động theo hợp đồng của API. Ví dụ:
+Programs using supported Java APIs continue operating according to API contracts. Example:
 
 ```java
 public final class OrderLock {
@@ -107,98 +107,98 @@ public final class OrderLock {
 }
 ```
 
-Ứng dụng không cần tự thay đổi cách dùng `synchronized`, `wait`, `notify`, `notifyAll` hoặc `System.identityHashCode`. JVM vẫn phải bảo toàn semantics của các thao tác này dù cách biểu diễn lock state và class metadata trong header thay đổi.
+Applications do not need to change how they use `synchronized`, `wait`, `notify`, `notifyAll`, or `System.identityHashCode`. The JVM preserves the semantics of these operations even when header representations of lock state and class metadata change.
 
-Điều cần tránh là viết code suy luận trạng thái khóa bằng cách đọc trực tiếp mark word, hoặc giả định một bit/offset cụ thể luôn biểu diễn trạng thái monitor. Những chi tiết đó thuộc implementation của HotSpot.
+What must be avoided is writing code that infers lock state by reading the mark word directly, or assuming a specific bit/offset always encodes monitor state. Those details belong to HotSpot's implementation.
 
-### Tương thích source, binary và runtime behavior
+### Source, Binary, and Runtime Behavior Compatibility
 
-| Loại tương thích | Kỳ vọng |
+| Compatibility Aspect | Expectation |
 |---|---|
-| Source compatibility | Java source không cần sửa chỉ vì header gọn |
-| Binary compatibility | Class file/bytecode không đổi định dạng vì compact headers |
-| Java API behavior | Các API chuẩn giữ semantics được đặc tả |
-| Runtime internals | Layout header, mark word và cách lưu metadata thay đổi; code phụ thuộc nội bộ có thể hỏng |
-| Performance | Heap/throughput có thể cải thiện hoặc thay đổi tùy workload; phải đo thực tế |
+| Source compatibility | Java sources need no edits merely for compact headers |
+| Binary compatibility | Class files/bytecode format does not change for compact headers |
+| Java API behavior | Standard APIs preserve specified semantics |
+| Runtime internals | Header layout, mark word, and metadata storage change; internal-dependent code may break |
+| Performance | Heap/throughput may improve or change by workload; measure in practice |
 
-Vì vậy, một ứng dụng compile thành công không chứng minh mọi agent/native extension tương thích. Cần test runtime cùng toàn bộ agent và thư viện native đang được nạp trong production.
+Therefore, an application compiling cleanly does not prove all agents/native extensions are compatible. Run runtime tests alongside all agents and native libraries loaded in production.
 
-## 4. Phân loại agent theo cách chúng tương tác với JVM
+## 4. Classifying Agents by How They Interact with the JVM
 
-Không phải mọi Java agent đều bị ảnh hưởng như nhau. Hãy phân loại theo **cách agent quan sát hoặc sửa ứng dụng**:
+Not all Java agents are affected equally. Classify them by **how the agent observes or modifies the application**:
 
-| Nhóm agent | Cơ chế | Rủi ro từ compact headers |
+| Agent Category | Mechanism | Risk from Compact Headers |
 |---|---|---|
-| Agent biến đổi bytecode qua `java.lang.instrument` | Đọc/sửa class bytes, thêm interceptor hoặc advice | Thường thấp nếu chỉ thao tác bytecode/API chuẩn |
-| Agent dùng Byte Buddy/ASM để instrument method | Biến đổi bytecode và cài helper | Thường thấp; kiểm tra helper có dùng Unsafe/raw object layout không |
-| Agent dùng JVMTI API chuẩn | Nhận event, truy vấn class/thread/object qua API | Thường thấp nếu chỉ dùng API được đặc tả |
-| Agent dùng Serviceability Agent (SA)/HotSpot internals | Đọc VM structures, heap, mark word, Klass metadata | Cao; cần bản hỗ trợ layout mới |
-| Agent/profiler dùng `Unsafe` để đọc header theo offset | Đọc raw memory bên trong object | Rất cao; giả định offset/bit cũ có thể sai |
-| Agent native tự cast object reference thành địa chỉ heap | Truy cập object memory trực tiếp | Không an toàn và không portable; phải sửa về API JNI/JVMTI phù hợp |
+| Bytecode-transforming agent via `java.lang.instrument` | Reads/modifies class bytes, injects interceptors or advice | Usually low if operating strictly on bytecode/standard APIs |
+| Byte Buddy/ASM method-instrumenting agent | Transforms bytecode and installs helpers | Usually low; verify helpers do not use Unsafe/raw object layouts |
+| Standard JVMTI API agent | Receives events, queries classes/threads/objects via API | Usually low if strictly using specified APIs |
+| Serviceability Agent (SA) / HotSpot internals agent | Reads VM structures, heap, mark word, `Klass` metadata | High; requires a version supporting the new layout |
+| Agent/profiler using `Unsafe` to read headers by offset | Reads raw memory inside objects | Very high; old offset/bit assumptions can fail |
+| Native agent casting object references to heap addresses | Accesses object memory directly | Unsafe and non-portable; must migrate to proper JNI/JVMTI APIs |
 
-### 4.1. Java instrumentation thuần
+### 4.1. Pure Java Instrumentation
 
-Một agent chỉ dùng `ClassFileTransformer` để thêm log hoặc tracing vào bytecode không cần biết object header nằm ở byte offset nào. Ví dụ agent có thể đọc method name và sửa class file trước khi class được định nghĩa. Layout object được JVM xử lý sau đó.
+An agent using only `ClassFileTransformer` to add logging or tracing to bytecode does not need to know which byte offset holds the object header. For example, an agent can inspect method names and rewrite class files before a class is defined. The JVM handles object layout afterward.
 
-Tuy nhiên, không nên kết luận một agent luôn an toàn chỉ vì nó viết bằng Java. Một agent Java có thể gọi `sun.misc.Unsafe`, dùng internal APIs, gọi native helper hoặc cài thư viện phân tích heap. Kiểm tra toàn bộ dependency của agent, không chỉ ngôn ngữ triển khai.
+However, do not assume an agent is automatically safe just because it is written in Java. A Java agent may call `sun.misc.Unsafe`, use internal APIs, invoke native helpers, or bundle a heap-inspection library. Audit all dependencies of an agent, not just its implementation language.
 
-### 4.2. Agent dùng JVMTI
+### 4.2. Agents Using JVMTI
 
-JVMTI cung cấp các thao tác có hợp đồng như nhận event, truy vấn class, stack, thread, object size, object monitor usage hoặc heap iteration. Dùng API đúng cách không đồng nghĩa với việc agent được quyền đọc byte đầu tiên của object.
+JVMTI provides contractual operations such as receiving events, querying classes, stacks, threads, object sizes, object monitor usage, or heap iteration. Proper API usage does not grant an agent permission to read the leading bytes of an object.
 
-Ví dụ, truy vấn object size qua JVMTI là một API; tự suy ra kích thước header bằng phép trừ hoặc đọc raw memory là cách làm khác. Đừng thay API được hỗ trợ bằng giả định layout.
+For instance, querying object size via JVMTI is a supported API; deducing header size by subtraction or raw memory reads is entirely different. Never replace supported APIs with layout assumptions.
 
-### 4.3. Agent dựa vào Serviceability Agent
+### 4.3. Agents Relying on Serviceability Agent
 
-SA/HSDB và một số công cụ chẩn đoán đọc cấu trúc HotSpot trực tiếp từ process/core dump. Chúng cần hiểu đúng JDK build và layout tương ứng. Nếu dùng SA từ JDK khác với JVM đang phân tích, kết quả có thể sai hoặc tool không khởi chạy.
+SA/HSDB and certain diagnostic tools read HotSpot structures directly from processes or core dumps. They must understand the exact JDK build and corresponding layout. Running SA from a different JDK than the target JVM can produce wrong results or fail to start.
 
-Với SA, hãy dùng phiên bản công cụ tương ứng với runtime/core dump và kiểm tra release notes của tool. Đây là yêu cầu tương thích theo implementation, không phải lỗi của ứng dụng Java thông thường.
+For SA, use the tool build matching the target runtime/core dump and check tool release notes. This is an implementation-level compatibility requirement, not a bug in standard Java applications.
 
-## 5. Công cụ phân tích object layout và heap
+## 5. Object Layout and Heap Analysis Tools
 
-Các công cụ phân tích có mức độ phụ thuộc khác nhau:
+Analysis tools vary in their level of layout dependency:
 
-| Công cụ / cách phân tích | Dữ liệu đọc | Cần kiểm tra gì? |
+| Tool / Analysis Method | Data Read | What to Verify |
 |---|---|---|
-| JOL (Java Object Layout) | Dùng Unsafe, JVMTI, SA và các kỹ thuật nội bộ để đo layout | Dùng bản JOL có hỗ trợ JDK đích; so sánh output khi bật/tắt compact headers |
-| Heap dump HPROF analyzer | Đọc record class, object, field và reference trong dump | Cập nhật parser theo phiên bản dump/JDK; không tự giả định HPROF chứa raw mark word |
-| Core dump analyzer/SA | Đọc HotSpot structures trong dump | Phải tương thích JDK build, OS và kiến trúc |
-| JFR/JMX/JVMTI profiler dùng API chuẩn | Đọc event, thread, class và object qua API | Xác minh tool version và semantics event; thường ít phụ thuộc layout hơn |
-| Native memory profiler | Theo dõi cấp phát native/off-heap | Compact headers không trực tiếp đổi layout vùng native, nhưng agent có thể còn phần tích hợp heap/HotSpot |
+| JOL (Java Object Layout) | Uses `Unsafe`, JVMTI, SA, and internal techniques to measure layout | Use a JOL release supporting the target JDK; compare output with compact headers on/off |
+| HPROF heap dump analyzer | Reads class, object, field, and reference records in dumps | Update parser for dump/JDK version; never assume HPROF stores raw mark words |
+| Core dump analyzer / SA | Reads HotSpot structures inside dumps | Must match JDK build, OS, and architecture |
+| JFR/JMX/JVMTI profilers using standard APIs | Reads events, threads, classes, and objects via API | Verify tool version and event semantics; generally less layout-dependent |
+| Native memory profiler | Tracks native/off-heap allocations | Compact headers do not directly alter native layouts, though agents may also hook heap/HotSpot |
 
-### 5.1. Dùng JOL để xác minh layout
+### 5.1. Using JOL to Verify Layout
 
-JOL rất hữu ích khi cần quan sát kích thước object thực tế, nhưng bản thân JOL dùng nhiều kỹ thuật nội bộ như Unsafe, JVMTI và Serviceability Agent. Vì thế, JOL cũng là một công cụ cần được kiểm tra tương thích.
+JOL is very helpful for observing actual object sizes, yet JOL itself relies on internal mechanisms such as `Unsafe`, JVMTI, and the Serviceability Agent. Thus, JOL is itself a tool whose compatibility must be checked.
 
-Ví dụ với JOL sample hoặc CLI tương ứng của phiên bản JOL đang dùng:
+Example using JOL samples or CLI for your JOL version:
 
 ```bash
 java -jar jol-cli.jar internals java.lang.Object
 java -jar jol-cli.jar internals java.util.HashMap
 ```
 
-Chạy cùng một JDK 25 hai lần:
+Run twice on the same JDK 25:
 
 ```bash
 java -XX:-UseCompactObjectHeaders -jar jol-cli.jar internals java.lang.Object
 java -XX:+UseCompactObjectHeaders -jar jol-cli.jar internals java.lang.Object
 ```
 
-Kết quả mong đợi là header nhỏ hơn ở cấu hình bật compact headers. Output cụ thể còn phụ thuộc JOL version, VM, compressed oops, alignment và class được đo. Nếu JOL không nhận ra layout hoặc in cảnh báo, nâng cấp JOL trước khi kết luận JVM đã tạo object sai.
+The expected result is a smaller header when compact headers are enabled. Exact output also depends on JOL version, VM, compressed oops, alignment, and the inspected class. If JOL fails to recognize the layout or prints warnings, upgrade JOL before concluding the JVM laid out objects incorrectly.
 
-### 5.2. Heap dump không đồng nghĩa raw memory dump
+### 5.2. A Heap Dump Is Not a Raw Memory Dump
 
-HPROF là định dạng heap dump mô tả class, instance, field và reference theo cấu trúc dump. Một parser HPROF đúng chuẩn không nên tự giả định object header HotSpot nằm ở đầu mỗi record.
+HPROF is a heap dump format describing classes, instances, fields, and references according to the dump specification. A compliant HPROF parser should not assume HotSpot object headers sit at the front of each record.
 
-Ngược lại, core dump hoặc tool đọc process memory phải giải mã cấu trúc HotSpot cụ thể. Khi một sản phẩm gọi chung cả hai loại file là “heap dump”, hãy xác định nó thực sự đọc HPROF hay raw process memory.
+By contrast, a core dump or tool reading process memory must decode specific HotSpot structures. When a product loosely calls both file types a "heap dump," determine whether it actually reads HPROF or raw process memory.
 
-## 6. JNI: object reference là opaque handle
+## 6. JNI: Object References Are Opaque Handles
 
-JNI được thiết kế để native code thao tác object qua `JNIEnv` functions. `jobject` là reference/handle theo hợp đồng JNI, không phải cam kết rằng địa chỉ đó chính là địa chỉ object trên Java heap.
+JNI is designed for native code to manipulate objects via `JNIEnv` functions. A `jobject` is a reference/handle under the JNI contract, not a guarantee that its value is the object's address on the Java heap.
 
-JNI specification nêu rõ VM có thể di chuyển object được native code tham chiếu; native code cần sử dụng accessor functions để làm việc với object. Đây là lý do JNI có thể hoạt động trên nhiều cách biểu diễn object nội bộ khác nhau.
+The JNI specification states that the VM may relocate objects referenced by native code; native code must use accessor functions to work with objects. That is why JNI works across diverse internal object representations.
 
-Ví dụ an toàn:
+Safe example:
 
 ```c
 JNIEXPORT jlong JNICALL
@@ -211,7 +211,7 @@ Java_com_acme_NativeBridge_readId(JNIEnv *env, jobject self) {
     jfieldID idField = (*env)->GetFieldID(env, cls, "id", "J");
     if (idField == NULL) {
         (*env)->DeleteLocalRef(env, cls);
-        return 0; // Java exception có thể đang pending
+        return 0; // A Java exception may be pending
     }
 
     jlong value = (*env)->GetLongField(env, self, idField);
@@ -220,101 +220,101 @@ Java_com_acme_NativeBridge_readId(JNIEnv *env, jobject self) {
 }
 ```
 
-Code sử dụng `GetObjectClass`, `GetFieldID` và `GetLongField` để đọc field theo tên/signature. Không cần biết field hoặc object header nằm ở byte offset nào.
+This code uses `GetObjectClass`, `GetFieldID`, and `GetLongField` to read fields by name/signature. It never needs to know which byte offset holds the field or object header.
 
-### Anti-pattern cần loại bỏ
+### Anti-Pattern to Eliminate
 
 ```c
-// Không làm: jobject không phải cam kết là địa chỉ object trên heap.
+// Do not do this: jobject is not guaranteed to be a heap object address.
 uintptr_t raw = (uintptr_t) obj;
 uint64_t header = *(uint64_t *) raw;
 ```
 
-Đoạn trên sai từ giả định ban đầu: `jobject` là opaque reference; cast rồi dereference không phải cách truy cập Java object được JNI đặc tả. Compact Object Headers khiến code kiểu này càng dễ hỏng, nhưng code đó vốn đã không portable giữa các JVM/GC.
+The snippet above is wrong from its initial premise: `jobject` is an opaque reference; casting and dereferencing it is not a JNI-specified way to access Java objects. Compact Object Headers make such code even more brittle, though it was already non-portable across JVMs and GCs.
 
-### Các API JNI vẫn dùng được
+### JNI APIs That Remain Valid
 
 - `GetObjectClass`, `IsInstanceOf`, `IsSameObject`.
-- `GetFieldID`, `GetObjectField`, `GetLongField` và các accessor tương ứng.
-- `Get<Type>ArrayElements`, `GetPrimitiveArrayCritical` theo đúng quy tắc release.
+- `GetFieldID`, `GetObjectField`, `GetLongField`, and corresponding accessors.
+- `Get<Type>ArrayElements`, `GetPrimitiveArrayCritical` following proper release rules.
 - `NewGlobalRef`, `DeleteGlobalRef`, `DeleteLocalRef`.
-- `GetStringUTFChars` và `ReleaseStringUTFChars`.
+- `GetStringUTFChars` and `ReleaseStringUTFChars`.
 
-Các API này làm việc qua handle và function table, không đòi native code tự giải mã mark word.
+These APIs operate through handles and function tables without requiring native code to decode mark words.
 
-## 7. JVMTI: dùng capability và object APIs thay cho raw layout
+## 7. JVMTI: Use Capabilities and Object APIs Instead of Raw Layout
 
-JVMTI agent có thể nhận event, truy vấn class/method/thread, duyệt heap và thực hiện một số thao tác monitor. Nên giữ agent trong phạm vi API được JVMTI specification hỗ trợ.
+JVMTI agents can receive events, query classes/methods/threads, walk the heap, and perform monitor operations. Keep agents within APIs supported by the JVMTI specification.
 
-| Nhu cầu | API/hướng tiếp cận |
+| Need | API / Approach |
 |---|---|
-| Nhận biết class được load | `ClassFileLoadHook`, `ClassPrepare` |
-| Xác định class và signature | `GetClassSignature`, `GetClassMethods` |
-| Lấy kích thước object | `GetObjectSize` |
-| Kiểm tra identity/hash | `GetObjectHashCode` |
-| Theo dõi heap | `IterateThroughHeap`, `FollowReferences` |
-| Kiểm tra monitor | `GetObjectMonitorUsage` và monitor events/capabilities tương ứng |
+| Detect loaded classes | `ClassFileLoadHook`, `ClassPrepare` |
+| Identify class and signature | `GetClassSignature`, `GetClassMethods` |
+| Obtain object size | `GetObjectSize` |
+| Inspect identity/hash | `GetObjectHashCode` |
+| Walk the heap | `IterateThroughHeap`, `FollowReferences` |
+| Inspect monitors | `GetObjectMonitorUsage` and corresponding monitor events/capabilities |
 
-Không suy luận rằng `GetObjectSize` trả về một header layout cố định hoặc cho phép agent truy cập từng bit của header. API trả thông tin theo hợp đồng JVMTI; nếu cần đọc mark word/klass pointer, đó là truy cập implementation nội bộ và phải được xử lý như một phụ thuộc riêng.
+Do not infer that `GetObjectSize` guarantees a fixed header layout or lets an agent inspect individual header bits. The API returns information per the JVMTI contract; reading mark words or klass pointers accesses internal implementation details and must be treated as a separate dependency.
 
-### Kiểm tra agent native
+### Testing Native Agents
 
-- Dùng header và `jvmti.h` từ JDK đích để build.
-- Chạy agent với compact headers bật và tắt trên JDK 25.
-- Kiểm tra object iteration, tag, heap walk, monitor và class unload.
-- Nếu agent dùng SA/HotSpot headers/internal symbols, xác định rõ nó hỗ trợ đúng JDK build nào.
-- Không dựa vào việc agent compile được để kết luận runtime layout tương thích.
+- Build using headers and `jvmti.h` from the target JDK.
+- Run the agent with compact headers enabled and disabled on JDK 25.
+- Test object iteration, tagging, heap walks, monitors, and class unloading.
+- If the agent uses SA/HotSpot headers/internal symbols, verify the exact JDK builds it supports.
+- Do not rely on clean compilation alone to conclude runtime layout compatibility.
 
-## 8. Unsafe, raw offsets và internal HotSpot structures
+## 8. Unsafe, Raw Offsets, and Internal HotSpot Structures
 
-Rủi ro lớn nhất thường xuất hiện trong code đọc trực tiếp object header:
+The highest risk typically appears in code that reads object headers directly:
 
-- Đọc `mark word` ở offset 0.
-- Giả định class pointer nằm ở offset cố định sau mark word.
-- Giải mã lock bits theo layout cũ.
-- Đọc compressed class pointer bằng bit mask hard-code.
-- Tính object size bằng cách cộng header size cố định.
-- Giả định `jobject` hoặc reference trong heap là raw pointer.
+- Reading the `mark word` at offset 0.
+- Assuming the class pointer sits at a fixed offset after the mark word.
+- Decoding lock bits using legacy layouts.
+- Reading compressed class pointers with hard-coded bit masks.
+- Computing object size by adding a hard-coded header size.
+- Assuming `jobject` or heap references are raw pointers.
 
-Những giả định này không thuộc Java Language Specification, JVMS, JNI hoặc JVMTI contract.
+None of these assumptions belong to the Java Language Specification, JVMS, JNI, or JVMTI contracts.
 
-### Không nhầm field offset với header offset
+### Do Not Confuse Field Offsets with Header Offsets
 
-Một số thư viện cần truy cập field nhanh và dùng offset được VM trả về cho field. Điều này khác hoàn toàn với việc hard-code byte offset của object header. Khi có thể, dùng API cấp cao như reflection/VarHandle; với native memory, dùng Foreign Function & Memory API cho vùng nhớ native đã được cấp phát/kiểm soát.
+Some libraries need fast field access and query VM-provided offsets for fields. This differs fundamentally from hard-coding byte offsets inside the object header. Whenever possible, use higher-level APIs such as reflection or `VarHandle`; for native memory, use the Foreign Function & Memory API for explicitly allocated/managed native regions.
 
-`sun.misc.Unsafe` memory access methods đã có cảnh báo/deprecation hướng tới loại bỏ; không xây dựng một cơ chế đọc object header mới trên API nội bộ này. Nếu thư viện đang dùng Unsafe, kiểm tra nó dùng Unsafe để thao tác field/object hay để đọc raw header. Hai trường hợp có mức rủi ro khác nhau.
+`sun.misc.Unsafe` memory-access methods carry warnings/deprecation toward removal; do not build new object-header readers atop this internal API. If a library uses `Unsafe`, check whether it uses `Unsafe` for field/object access or for reading raw headers. The two cases carry different risk profiles.
 
-### Thay thế theo mục đích
+### Replacements by Purpose
 
-| Mục tiêu cũ | Hướng thay thế |
+| Legacy Goal | Replacement Approach |
 |---|---|
-| Đọc field theo tên/kiểu | Reflection hoặc `VarHandle` |
-| Truy cập native memory | Foreign Function & Memory API với `MemorySegment` |
-| Lấy object size | JVMTI `GetObjectSize` hoặc tool layout được cập nhật |
-| Theo dõi lock contention | JFR monitor events/JMX phù hợp |
-| Quan sát class loading | JFR, JVMTI hoặc class-loading MXBean |
-| Phân tích raw heap/core dump | SA/tool đã cập nhật cho JDK đích |
+| Read fields by name/type | Reflection or `VarHandle` |
+| Access native memory | Foreign Function & Memory API with `MemorySegment` |
+| Obtain object size | JVMTI `GetObjectSize` or updated layout tools |
+| Track lock contention | JFR monitor events / appropriate JMX |
+| Observe class loading | JFR, JVMTI, or `ClassLoadingMXBean` |
+| Analyze raw heap/core dumps | SA/tools updated for target JDK |
 
-Không có API công khai để ứng dụng Java đọc trực tiếp mark word của mọi object. Nếu một tính năng chỉ hoạt động khi đọc mark word, cần cân nhắc lại kiến trúc hoặc chấp nhận phụ thuộc HotSpot cụ thể với quy trình kiểm soát phiên bản chặt chẽ.
+There is no public API for Java applications to read arbitrary objects' mark words directly. If a capability works only by reading mark words, reconsider the architecture or accept an explicit HotSpot dependency with strict version gating.
 
-## 9. Lớp sinh động và plugin framework
+## 9. Dynamic Classes and Plugin Frameworks
 
-Compact Object Headers cũng cần được kiểm thử với ứng dụng tạo nhiều class trong runtime:
+Compact Object Headers also require testing in applications that generate many classes at runtime:
 
-- Plugin framework tạo class loader riêng cho mỗi plugin.
-- Byte Buddy/CGLIB sinh proxy hoặc subclass.
-- ORM tạo proxy/lazy-loading class.
-- Script engine hoặc runtime compiler định nghĩa class mới.
-- Application server cô lập deployment bằng class loader riêng.
-- Framework tạo nhiều hidden classes/lambda implementation.
+- Plugin frameworks creating separate class loaders per plugin.
+- Byte Buddy/CGLIB generating proxies or subclasses.
+- ORMs generating proxy/lazy-loading classes.
+- Script engines or runtime compilers defining new classes.
+- Application servers isolating deployments via separate class loaders.
+- Frameworks generating many hidden classes/lambda implementations.
 
-Các class loader không tự làm compact headers sai. Rủi ro đến từ code dùng custom loader để đọc object internals, tool phân tích không nhận dạng layout mới, hoặc giới hạn số lượng class khác nhau.
+Class loaders themselves do not break compact headers. Risk arises from custom-loaded code reading object internals, analysis tools failing to recognize the new layout, or hitting the distinct class count limit.
 
-JDK 25 tài liệu hóa giới hạn khoảng **4 triệu class khác nhau** khi dùng Compact Object Headers. Ứng dụng tạo class động ở quy mô rất lớn, đặc biệt môi trường plugin/hot reload/script, cần đánh giá giới hạn này trước khi bật.
+JDK 25 documents a limit of approximately **4 million distinct classes** when using Compact Object Headers. Applications generating classes dynamically at massive scale—especially plugin, hot-reload, or scripting environments—must evaluate this limit before enabling.
 
-### Theo dõi class loading
+### Monitoring Class Loading
 
-Java cung cấp `ClassLoadingMXBean`:
+Java provides `ClassLoadingMXBean`:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -335,212 +335,212 @@ public class ClassLoadingSnapshot {
 }
 ```
 
-- `getLoadedClassCount()` là số class hiện đang được JVM nạp.
-- `getTotalLoadedClassCount()` là tổng số class đã được nạp kể từ khi JVM bắt đầu, kể cả class đã unload.
-- `getUnloadedClassCount()` là số class đã unload.
+- `getLoadedClassCount()` is the number of classes currently loaded in the JVM.
+- `getTotalLoadedClassCount()` is the total number of classes loaded since JVM startup, including unloaded classes.
+- `getUnloadedClassCount()` is the number of unloaded classes.
 
-Các số này giúp phát hiện class generation bất thường, nhưng không thay cho kiểm tra chính xác giới hạn implementation của HotSpot. Nếu hệ thống tiến gần hàng triệu class khác nhau, hãy thử nghiệm trên runtime đích và trao đổi với vendor trước khi bật.
+These numbers help detect abnormal class generation, though they do not substitute for checking exact HotSpot implementation limits. If a system approaches millions of distinct classes, test on the target runtime and consult your vendor before enabling.
 
-## 10. Kiểm thử compatibility theo từng nhóm
+## 10. Compatibility Testing by Category
 
-Một lần chạy smoke test không đủ để chứng minh agent tương thích. Cần ma trận kiểm thử bao phủ các đường code dùng tới object, monitor, class loader, native bridge và profiler.
+A single smoke test is insufficient to prove agent compatibility. Build a test matrix covering code paths touching objects, monitors, class loaders, native bridges, and profilers.
 
-| Nhóm | Bài kiểm thử | Điều cần xác nhận |
+| Category | Test Case | What to Confirm |
 |---|---|---|
-| Java agent | Attach agent, transform class, instrument method | Không lỗi linkage/verification, không giả định object header |
-| Bytecode framework | Tạo proxy, interceptor, subclass | Proxy hoạt động, method dispatch đúng |
-| JVMTI | Heap walk, tag object, object size, monitor usage | Kết quả hợp lệ theo API và không crash |
-| JNI | Đọc field, array, string, global/local refs | Không dereference `jobject` như raw pointer |
-| Native library | Gọi downcall, giữ object reference, callback | Không dựa vào địa chỉ/offset object |
-| Profiler | CPU/heap/allocation/lock profiling | Stack, class, allocation và monitor data hợp lý |
-| JOL/layout tool | Đo `Object`, array, DTO, map entry | Tool nhận dạng đúng header mới |
-| Heap dump analyzer | Dump HPROF, mở bằng parser | Class/field/reference được giải mã chính xác |
-| SA/core dump | Attach hoặc mở dump bằng tool tương ứng | Tool build tương thích với JVM dump |
-| Synchronization | `synchronized`, wait/notify, identity hash | Semantics ứng dụng không đổi |
-| Class loader | Plugin load/unload, proxy, hot reload | Không lỗi khi nhiều loader cùng hoạt động |
+| Java agent | Attach agent, transform classes, instrument methods | No linkage/verification errors, no header assumptions |
+| Bytecode framework | Generate proxies, interceptors, subclasses | Proxies work, method dispatch is accurate |
+| JVMTI | Heap walk, object tagging, object size, monitor usage | Valid API results and no crashes |
+| JNI | Read fields, arrays, strings, global/local refs | No dereferencing `jobject` as a raw pointer |
+| Native library | Invoke downcalls, hold object references, callbacks | No reliance on object addresses/offsets |
+| Profiler | CPU/heap/allocation/lock profiling | Reasonable stack, class, allocation, and monitor data |
+| JOL / layout tool | Inspect `Object`, arrays, DTOs, map entries | Tool recognizes the new header properly |
+| Heap dump analyzer | Capture HPROF dump, open in parser | Classes/fields/references decoded accurately |
+| SA / core dump | Attach or open dump with matching tool | Tool build matches the JVM dump |
+| Synchronization | `synchronized`, wait/notify, identity hash | Application semantics unchanged |
+| Class loader | Plugin load/unload, proxies, hot reload | No errors under concurrent loaders |
 
-### Test cả hai chế độ trên JDK 25
+### Testing Both Modes on JDK 25
 
-Vì JDK 25 mặc định tắt, hãy chạy cùng một bộ test với hai cấu hình:
+Because JDK 25 disables it by default, run the same test suite under both configurations:
 
 ```bash
-# Baseline: compact headers tắt
+# Baseline: compact headers disabled
 java -XX:-UseCompactObjectHeaders -javaagent:agent.jar -jar app.jar
 
-# Thử nghiệm: compact headers bật
+# Candidate: compact headers enabled
 java -XX:+UseCompactObjectHeaders -javaagent:agent.jar -jar app.jar
 ```
 
-Giữ nguyên JDK build, OS/CPU, agent version, workload và JVM options khác. So sánh kết quả, log crash, native exception, class loading, heap size và latency.
+Keep JDK build, OS/CPU, agent version, workload, and other JVM options constant. Compare results, crash logs, native exceptions, class loading, heap size, and latency.
 
-### Test mặc định JDK 27
+### Testing JDK 27 Defaults
 
-JDK 27 đã bật compact headers mặc định. Chạy ứng dụng theo cấu hình production bình thường và xác minh cờ:
+JDK 27 enables compact headers by default. Run the application under normal production settings and verify the flag:
 
 ```bash
 java -XX:+PrintFlagsFinal -version 2>&1 | grep UseCompactObjectHeaders
 ```
 
-Nếu cần khoanh vùng regression, có thể thử:
+If isolating a regression, you can test:
 
 ```bash
 java -XX:-UseCompactObjectHeaders -javaagent:agent.jar -jar app.jar
 ```
 
-Nếu lỗi chỉ xuất hiện khi headers bật, thu thập minimal reproduction và log để gửi vendor agent/tool. Dùng chế độ tắt như một phép thử chẩn đoán; kế hoạch dài hạn vẫn nên cập nhật agent/tool để hỗ trợ mặc định mới.
+If an error appears only when headers are enabled, collect a minimal reproduction and logs to send to the agent/tool vendor. Use the disabled mode as a diagnostic check; your long-term plan should upgrade agents/tools to support the new default.
 
-## 11. Đo tác động hiệu năng, không chỉ kiểm tra tương thích
+## 11. Measure Performance Impact, Not Only Compatibility
 
-Compact headers có thể giảm heap footprint, nhưng lợi ích tùy workload. Hãy đo trước và sau trên cùng artifact, dữ liệu và runtime.
+Compact headers can reduce heap footprint, though gains vary by workload. Measure before and after on the same artifact, dataset, and runtime.
 
-### Các chỉ số nên so sánh
+### Metrics to Compare
 
-| Metric | Lý do |
+| Metric | Reason |
 |---|---|
-| Live heap after GC | Xem footprint của object còn sống |
-| Heap occupancy/peak heap | Đánh giá áp lực bộ nhớ trong tải thật |
-| Allocation rate | Xem số object và byte được cấp phát |
-| GC frequency/pause | Xem tác động gián tiếp lên collector |
-| Throughput | Kiểm tra tốc độ xử lý |
-| p50/p95/p99 latency | Phát hiện regression ở tail latency |
-| CPU utilization | Header gọn có thể ảnh hưởng locality và cache behavior |
-| Agent/profiler overhead | Đảm bảo công cụ quan sát không làm lệch benchmark |
+| Live heap after GC | Inspect footprint of surviving objects |
+| Heap occupancy / peak heap | Evaluate memory pressure under real load |
+| Allocation rate | Inspect object and byte allocation rates |
+| GC frequency / pauses | Inspect indirect collector effects |
+| Throughput | Verify processing capacity |
+| p50/p95/p99 latency | Detect tail-latency regressions |
+| CPU utilization | Compact headers can alter locality and cache behavior |
+| Agent/profiler overhead | Ensure observability tools do not skew benchmarks |
 
-### Ví dụ ma trận đo
+### Sample Measurement Matrix
 
-Các số sau chỉ là **mẫu bảng**, không phải kết quả benchmark:
+The numbers below are a **table template**, not real benchmark results:
 
-| Cấu hình | Live heap | p95 latency | Throughput | Kết quả agent |
+| Configuration | Live Heap | p95 Latency | Throughput | Agent Result |
 |---|---:|---:|---:|---|
-| JDK 25, headers off | 1.8 GB | 45 ms | 8.000 req/s | Pass |
-| JDK 25, headers on | 1.65 GB | 43 ms | 8.150 req/s | Pass |
-| JDK 25, headers on + agent cũ | 1.65 GB | Crash | — | Fail |
-| JDK 25, headers on + agent đã cập nhật | 1.65 GB | 44 ms | 8.100 req/s | Pass |
+| JDK 25, headers off | 1.8 GB | 45 ms | 8,000 req/s | Pass |
+| JDK 25, headers on | 1.65 GB | 43 ms | 8,150 req/s | Pass |
+| JDK 25, headers on + old agent | 1.65 GB | Crash | — | Fail |
+| JDK 25, headers on + updated agent | 1.65 GB | 44 ms | 8,100 req/s | Pass |
 
-Không dự báo heap giảm theo tỷ lệ cố định. Mức giảm tổng thể phụ thuộc tỷ trọng header trong heap; object nhỏ và nhiều thường hưởng lợi rõ hơn object lớn.
+Do not project a fixed percentage heap reduction. Overall savings depend on the header share of the heap; many small objects generally benefit more than large objects.
 
-## 12. Class Data Sharing và custom runtime image
+## 12. Class Data Sharing and Custom Runtime Images
 
-JDK 25 cung cấp các CDS archive bổ sung cho cấu hình Compact Object Headers, bao gồm archive tương ứng khi bật compact headers. Điều này quan trọng nếu tổ chức build custom runtime image bằng `jlink` hoặc quản lý CDS archive riêng.
+JDK 25 provides additional CDS archives for Compact Object Headers configurations, including archives matching enabled compact headers. This matters if your organization builds custom runtime images with `jlink` or manages custom CDS archives.
 
-Khi dùng `jlink` tạo runtime image tùy chỉnh và muốn dùng Compact Object Headers trên JDK 25, hãy theo hướng dẫn release notes của đúng JDK để tạo CDS archive tương ứng sau khi tạo image. Không copy archive từ một runtime khác hoặc từ cấu hình headers khác mà không xác minh.
+When building a custom runtime image with `jlink` and using Compact Object Headers on JDK 25, follow the exact JDK's release notes to generate the matching CDS archive after creating the image. Do not copy archives from another runtime or a different header configuration without verification.
 
-Với JDK 27, Oracle cung cấp CDS archives của JDK image được cấu hình mặc định bật compact headers; archive thay thế tương ứng với chế độ tắt cũng được ghi trong release notes. Nếu ứng dụng dùng CDS riêng, kiểm tra cấu hình archive, runtime image và flag compact headers cùng nhau.
+For JDK 27, Oracle ships JDK image CDS archives configured for compact headers enabled by default; alternative archives for the disabled mode are also documented in the release notes. If an application uses custom CDS, verify archive configuration, runtime image, and compact-headers flags together.
 
-## 13. Lỗi thường gặp khi nâng cấp
+## 13. Common Errors During Upgrades
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Agent crash ngay khi bật compact headers | Đọc mark word/class pointer theo layout cũ | Nâng cấp agent hoặc bỏ code đọc raw header |
-| Profiler báo object size bất thường | Dùng giả định header size cố định | Cập nhật profiler/JOL và đo lại trên runtime đích |
-| Native library segmentation fault | Cast `jobject` thành raw object address hoặc đọc offset nội bộ | Chuyển sang JNI/JVMTI accessors |
-| SA không mở được core dump | Tool version không khớp HotSpot layout/build | Dùng SA cùng JDK build hoặc bản hỗ trợ JDK đích |
-| Proxy/plugin gặp lỗi khó tái hiện | Custom class loader hoặc class generation kết hợp agent nội bộ | Test loader/proxy riêng, cập nhật tool và kiểm tra class count |
-| JDK 25 không bật headers dù có flag khác | JVM nhận cấu hình khác, flag không được truyền vào process | Kiểm tra `PrintFlagsFinal` trên PID/runtime thật |
-| JDK 27 thay đổi memory footprint | Compact headers bật mặc định | Benchmark, kiểm tra agent và capacity planning |
-| Cờ `UseCompressedClassPointers` gây warning ở JDK 27 | Tùy chọn đã obsolete/removed | Xóa cờ cũ khỏi script/container/JVM options |
-| JDK 27 chạy tốt khi tắt headers nhưng lỗi khi bật | Thành phần nội bộ chưa tương thích | Khoanh vùng agent/tool/native library và cập nhật |
-| Heap không giảm đáng kể | Workload ít object nhỏ hoặc heap chủ yếu là array/off-heap | Xem heap histogram/allocation profile, không kỳ vọng mức giảm cố định |
+| Agent crashes immediately when enabling compact headers | Reads mark word/class pointer using legacy layout | Upgrade agent or remove raw header reading code |
+| Profiler reports abnormal object sizes | Assumes fixed header size | Update profiler/JOL and re-measure on target runtime |
+| Native library segmentation fault | Casts `jobject` to raw object address or reads internal offsets | Switch to JNI/JVMTI accessors |
+| SA fails to open core dump | Tool version mismatches HotSpot layout/build | Use SA from the same JDK build or a version supporting target JDK |
+| Proxy/plugin fails intermittently | Custom class loader or class generation paired with internal agent | Test loader/proxy separately, update tools, and check class counts |
+| JDK 25 does not enable headers despite other flags | JVM received different config; flag not passed to process | Check `PrintFlagsFinal` on actual PID/runtime |
+| JDK 27 alters memory footprint | Compact headers enabled by default | Benchmark, inspect agents, and update capacity planning |
+| `UseCompressedClassPointers` emits warning on JDK 27 | Option is obsolete/removed | Remove old flag from scripts/containers/JVM options |
+| JDK 27 runs fine with headers off but fails when on | Internal component lacks compatibility | Isolate offending agent/tool/native library and upgrade |
+| Heap does not shrink noticeably | Workload has few small objects or mostly arrays/off-heap | Inspect heap histogram/allocation profile; do not expect fixed savings |
 
-## 14. Kế hoạch migration cho hệ thống có agent và native extension
+## 14. Migration Plan for Systems with Agents and Native Extensions
 
-### Trước khi nâng cấp
+### Before Upgrading
 
-1. Lập danh sách Java agents, JVMTI agents, profilers, debuggers, heap analyzers và native libraries đang nạp.
-2. Ghi vendor, version, JDK support matrix và cách agent đọc object/class data.
-3. Tìm code có `sun.misc.Unsafe`, HotSpot internal APIs, Serviceability Agent hoặc raw pointer arithmetic.
-4. Kiểm tra ứng dụng có custom class loader/plugin/hot reload hay sinh class số lượng lớn không.
-5. Chạy baseline JDK 25 với compact headers tắt và lưu kết quả.
+1. Inventory all loaded Java agents, JVMTI agents, profilers, debuggers, heap analyzers, and native libraries.
+2. Document vendor, version, JDK support matrix, and how each agent reads object/class data.
+3. Search code for `sun.misc.Unsafe`, HotSpot internal APIs, Serviceability Agent, or raw pointer arithmetic.
+4. Check whether the application uses custom class loaders/plugins/hot reload or generates large numbers of classes.
+5. Run a JDK 25 baseline with compact headers disabled and record results.
 
-### Trong giai đoạn thử nghiệm
+### During Testing
 
-1. Bật `-XX:+UseCompactObjectHeaders` trên JDK 25.
-2. Chạy toàn bộ integration/native/agent tests.
-3. Dùng JOL hoặc công cụ layout tương thích để xác minh header.
-4. Benchmark heap, GC, throughput và latency.
-5. Thử các luồng ít gặp: plugin load/unload, dynamic proxy, class redefinition, JNI callbacks và object monitor contention.
-6. Thu log/crash dump nếu có regression và xác định thành phần sở hữu raw layout assumption.
+1. Enable `-XX:+UseCompactObjectHeaders` on JDK 25.
+2. Run all integration, native, and agent test suites.
+3. Use JOL or a compatible layout tool to verify headers.
+4. Benchmark heap, GC, throughput, and latency.
+5. Exercise edge paths: plugin load/unload, dynamic proxies, class redefinition, JNI callbacks, and object monitor contention.
+6. Capture logs/crash dumps if regressions occur and identify the component holding raw layout assumptions.
 
-### Khi lên JDK 27
+### When Moving to JDK 27
 
-1. Coi compact headers là chế độ mặc định.
-2. Cập nhật agent/profiler/native library trước khi triển khai diện rộng.
-3. Xóa cờ `UseCompressedClassPointers` khỏi JVM options.
-4. Chỉ tạm tắt compact headers để khoanh vùng sự cố nếu cần.
-5. Không duy trì rollback flag như một giải pháp lâu dài vì tùy chọn tắt được dự kiến deprecate/remove.
-6. Theo dõi memory, GC, CPU và latency sau rollout.
+1. Treat compact headers as the default mode.
+2. Update agents/profilers/native libraries before broad rollout.
+3. Remove `UseCompressedClassPointers` from JVM options.
+4. Temporarily disable compact headers only to isolate incidents if needed.
+5. Do not keep the rollback flag as a permanent solution, since the opt-out option is scheduled for deprecation/removal.
+6. Monitor memory, GC, CPU, and latency after rollout.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bối cảnh:** một service Java dùng agent APM, thư viện JNI để xử lý ảnh, plugin loader và JOL trong môi trường staging.
+**Scenario:** a Java service uses an APM agent, a JNI image-processing library, a plugin loader, and JOL in staging.
 
-### Bài A — Phân loại agent
+### Exercise A — Classify Agents
 
-1. Lập danh sách agent và phân loại theo Java Instrumentation, JVMTI, SA/HotSpot internal hoặc native code.
-2. Xác định thành phần nào chỉ transform bytecode, thành phần nào đọc object header.
-3. Kiểm tra phiên bản hỗ trợ JDK 25/27.
-4. Ghi rõ API hoặc internal mechanism mà từng agent sử dụng.
+1. List all agents and classify them under Java Instrumentation, JVMTI, SA/HotSpot internals, or native code.
+2. Identify which components only transform bytecode and which read object headers.
+3. Check version support for JDK 25/27.
+4. Document the specific API or internal mechanism each agent uses.
 
-### Bài B — So sánh layout
+### Exercise B — Compare Layouts
 
-1. Chạy JOL trên JDK 25 với headers tắt.
-2. Bật `-XX:+UseCompactObjectHeaders` và chạy lại.
-3. So sánh `java.lang.Object`, array và một DTO nhiều field.
-4. Giải thích vì sao tiết kiệm mỗi object không bằng mức giảm heap tổng thể.
+1. Run JOL on JDK 25 with headers disabled.
+2. Enable `-XX:+UseCompactObjectHeaders` and re-run.
+3. Compare `java.lang.Object`, arrays, and a multi-field DTO.
+4. Explain why per-object savings do not equal total heap reduction.
 
-### Bài C — JNI compatibility
+### Exercise C — JNI Compatibility
 
-1. Viết native method dùng `GetObjectClass` và `GetLongField` để đọc field.
-2. Chạy với compact headers bật/tắt.
-3. Tạo một bản anti-pattern cast `jobject` sang pointer trong bài lab cô lập (không đưa vào production).
-4. Giải thích vì sao JNI handle không phải raw heap address và vì sao cách đọc header không hợp lệ.
+1. Write a native method using `GetObjectClass` and `GetLongField` to read a field.
+2. Run with compact headers on and off.
+3. Build an anti-pattern casting `jobject` to a pointer in an isolated lab (never ship to production).
+4. Explain why a JNI handle is not a raw heap address and why reading headers directly is invalid.
 
-### Bài D — Agent regression
+### Exercise D — Agent Regression
 
-1. Chạy service không agent, có agent APM và có profiler.
-2. Lặp lại từng cấu hình với headers bật/tắt trên JDK 25.
-3. Ghi startup, error rate, p95 latency, heap và CPU.
-4. Nếu chỉ agent cũ thất bại, cập nhật agent rồi chạy lại.
-5. Trên JDK 27, xác minh chế độ mặc định và thử rollback flag để khoanh vùng.
+1. Run the service without agents, with the APM agent, and with a profiler.
+2. Repeat each configuration with headers on/off on JDK 25.
+3. Record startup, error rate, p95 latency, heap, and CPU.
+4. If only the older agent fails, upgrade the agent and re-run.
+5. On JDK 27, verify the default mode and test the rollback flag for isolation.
 
-### Bài E — Plugin/class generation
+### Exercise E — Plugins / Class Generation
 
-1. Tạo plugin loader hoặc proxy workload có số lượng class tăng theo thời gian.
-2. Ghi `ClassLoadingMXBean` và class loader statistics.
-3. Kiểm tra hệ thống có tiến gần giới hạn class được tài liệu hóa không.
-4. Đánh giá khả năng unload class và tác động của hot reload.
+1. Build a plugin loader or proxy workload where loaded class counts grow over time.
+2. Record `ClassLoadingMXBean` and class loader statistics.
+3. Check whether the system approaches the documented class limit.
+4. Evaluate class unloading capability and hot-reload impact.
 
-**Tiêu chí hoàn thành:** người học phân biệt được API chuẩn với HotSpot internals, giải thích được vì sao JNI/JVMTI accessor an toàn hơn raw pointer, lập ma trận tương thích cho agent/tool/native code và biết kiểm tra khác biệt default JDK 25/JDK 27.
+**Completion Criteria:** learners distinguish standard APIs from HotSpot internals, explain why JNI/JVMTI accessors are safer than raw pointers, produce a compatibility matrix for agents/tools/native code, and verify default differences between JDK 25 and JDK 27.
 
-## 16. Checklist review trước khi bật Compact Object Headers
+## 16. Review Checklist Before Enabling Compact Object Headers
 
-- [ ] Xác nhận JDK vendor, build, OS và kiến trúc 64-bit.
-- [ ] Phân biệt đúng default: JDK 25 off, JDK 27 on.
-- [ ] Đã kiểm tra tất cả Java agents và phiên bản tương thích.
-- [ ] Đã kiểm tra JVMTI agents và native libraries.
-- [ ] Không có code cast `jobject` thành raw object address.
-- [ ] Không có code đọc mark word/class pointer theo offset hard-code.
-- [ ] Profiler, JOL, heap analyzer và SA hỗ trợ JDK đích.
-- [ ] Plugin/custom class loader và generated classes đã được kiểm thử.
-- [ ] Theo dõi giới hạn số lượng class khi ứng dụng sinh class động.
-- [ ] Đã kiểm thử `synchronized`, wait/notify và identity hash behavior.
-- [ ] CDS archive/runtime image khớp cấu hình compact headers.
-- [ ] Đã đo live heap, GC, throughput, p95/p99 và CPU.
-- [ ] Đã loại bỏ `UseCompressedClassPointers` khỏi JVM options khi nâng JDK 27.
-- [ ] Nếu tạm tắt compact headers để khoanh vùng, có kế hoạch cập nhật agent/tool và bật lại.
+- [ ] Confirmed JDK vendor, build, OS, and 64-bit architecture.
+- [ ] Correctly distinguished defaults: JDK 25 off, JDK 27 on.
+- [ ] Audited all Java agents and compatible versions.
+- [ ] Audited JVMTI agents and native libraries.
+- [ ] Confirmed no code casts `jobject` to a raw object address.
+- [ ] Confirmed no code reads mark words/class pointers at hard-coded offsets.
+- [ ] Confirmed profiler, JOL, heap analyzer, and SA support target JDK.
+- [ ] Tested plugins/custom class loaders and generated classes.
+- [ ] Monitored loaded class limits if the application dynamically generates classes.
+- [ ] Tested `synchronized`, wait/notify, and identity hash behavior.
+- [ ] Verified CDS archives/runtime images match compact headers configuration.
+- [ ] Measured live heap, GC, throughput, p95/p99, and CPU.
+- [ ] Removed `UseCompressedClassPointers` from JVM options when upgrading to JDK 27.
+- [ ] If temporarily disabling compact headers for isolation, established a plan to update agents/tools and re-enable.
 
-## 17. Nguồn tham khảo chính thức
+## 17. Official References
 
-1. [JEP 519 — Compact Object Headers](https://openjdk.org/jeps/519): đưa Compact Object Headers từ experimental thành product feature trong JDK 25.
-2. [JEP 450 — Compact Object Headers (Experimental)](https://openjdk.org/jeps/450): thiết kế ban đầu và cơ chế thu gọn object header.
-3. [Java SE 25 — Compact Object Headers](https://docs.oracle.com/en/java/javase/25/gctuning/other-considerations.html): kích thước header 96/128 bit xuống 64 bit và giới hạn 4 triệu class.
-4. [Java SE 25 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html): flag `UseCompactObjectHeaders` là product option và mặc định tắt trong JDK 25.
-5. [Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): mô tả flag bật/tắt compact headers.
-6. [JEP 534 — Compact Object Headers by Default](https://openjdk.org/jeps/534): bật compact headers mặc định trong JDK 27.
-7. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): compact headers bật mặc định; `UseCompressedClassPointers` trở thành obsolete/removed.
-8. [Java SE 25 — JNI Design Overview](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/design.html): object references, local/global handles và nguyên tắc native code thao tác qua JNI functions.
-9. [Java SE 25 — JNI Types and Data Structures](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/types.html): các kiểu `jobject`, `jclass`, `jarray` và cấu trúc reference.
-10. [Java SE 25 — JVMTI Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jvmti.html): capabilities và API để agent quan sát JVM theo hợp đồng.
-11. [OpenJDK JOL](https://github.com/openjdk/jol): công cụ phân tích object layout; tài liệu dự án mô tả việc sử dụng Unsafe, JVMTI và Serviceability Agent.
+1. [JEP 519 — Compact Object Headers](https://openjdk.org/jeps/519): promotes Compact Object Headers from experimental to a product feature in JDK 25.
+2. [JEP 450 — Compact Object Headers (Experimental)](https://openjdk.org/jeps/450): initial design and object-header compaction mechanism.
+3. [Java SE 25 — Compact Object Headers](https://docs.oracle.com/en/java/javase/25/gctuning/other-considerations.html): 96/128-bit down to 64-bit header size and 4-million-class limit.
+4. [Java SE 25 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/25all-relnotes.html): `UseCompactObjectHeaders` is a product option and disabled by default in JDK 25.
+5. [Java SE 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): describes flags to enable/disable compact headers.
+6. [JEP 534 — Compact Object Headers by Default](https://openjdk.org/jeps/534): enables compact headers by default in JDK 27.
+7. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): compact headers enabled by default; `UseCompressedClassPointers` becomes obsolete/removed.
+8. [Java SE 25 — JNI Design Overview](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/design.html): object references, local/global handles, and principles for native code operating via JNI functions.
+9. [Java SE 25 — JNI Types and Data Structures](https://docs.oracle.com/en/java/javase/25/docs/specs/jni/types.html): `jobject`, `jclass`, `jarray` types, and reference structures.
+10. [Java SE 25 — JVMTI Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jvmti.html): capabilities and APIs for agents to observe the JVM under contract.
+11. [OpenJDK JOL](https://github.com/openjdk/jol): object-layout inspection tool; project docs describe its use of `Unsafe`, JVMTI, and the Serviceability Agent.
 
-**Điểm mấu chốt:** Compact Object Headers không làm thay đổi Java API hoặc bytecode, nhưng thay đổi layout nội bộ của HotSpot. Agent Java chỉ transform bytecode và native code dùng JNI accessor thường ít phụ thuộc layout; profiler, SA, heap tool và extension đọc raw mark word/class pointer cần được cập nhật. JDK 25 là opt-in, JDK 27 bật mặc định, vì vậy hãy kiểm thử agent/tool/native library trên cả hai chế độ và chỉ dùng rollback flag để khoanh vùng regression.
+**Key Takeaway:** Compact Object Headers do not alter Java APIs or bytecode, yet they change HotSpot's internal layout. Java agents that only transform bytecode and native code using JNI accessors typically have low layout dependency; profilers, SA, heap tools, and extensions reading raw mark words/class pointers must be updated. JDK 25 is opt-in and JDK 27 enables it by default, so test agents/tools/native libraries in both modes and use the rollback flag only to isolate regressions.

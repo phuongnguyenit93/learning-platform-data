@@ -1,41 +1,41 @@
-# X.509 SubjectPublicKeyInfo và PKCS#8 cho khóa EdEC (Java 15+)
+# X.509 SubjectPublicKeyInfo and PKCS#8 for EdEC Keys (Java 15+)
 
-## 1. Vì sao khóa EdEC cần định dạng mã hóa?
+## 1. Why Do EdEC Keys Need Encoding Formats?
 
-Java 15 chính thức đưa hỗ trợ **EdDSA** vào JCA với hai biến thể ký số **Ed25519** và **Ed448**. Sau khi gọi `KeyPairGenerator.generateKeyPair()`, chương trình có hai đối tượng:
+Java 15 officially introduced **EdDSA** support into JCA with two digital signature variants: **Ed25519** and **Ed448**. After calling `KeyPairGenerator.generateKeyPair()`, a program holds two objects:
 
-- **Public key:** dùng để xác minh chữ ký; có thể phân phối khi bên nhận biết cách xác thực nguồn khóa.
-- **Private key:** dùng để ký; dữ liệu này phải được bảo vệ và không bao giờ ghi ra log.
+- **Public key:** used to verify signatures; can be distributed when the recipient knows how to authenticate the key's origin.
+- **Private key:** used to sign; this data must be protected and never written to logs.
 
-Đối tượng Java `PublicKey` hay `PrivateKey` tồn tại trong bộ nhớ, nhưng nhiều ứng dụng cần **trao đổi hoặc khôi phục khóa** qua file, giao thức, thư viện hay hệ thống khác. Hai cấu trúc chuẩn giải quyết nhu cầu đó:
+Java `PublicKey` or `PrivateKey` objects live in memory, yet many applications need to **exchange or restore keys** across files, protocols, libraries, or other systems. Two standard structures solve this need:
 
-- **X.509 SubjectPublicKeyInfo (SPKI):** cấu trúc ASN.1 dùng để biểu diễn **public key**, có thông tin thuật toán và dữ liệu khóa công khai.
-- **PKCS#8:** cấu trúc ASN.1 dùng để biểu diễn **private key**, có thông tin thuật toán và dữ liệu khóa riêng.
+- **X.509 SubjectPublicKeyInfo (SPKI):** an ASN.1 structure used to represent a **public key**, containing algorithm information and public key data.
+- **PKCS#8:** an ASN.1 structure used to represent a **private key**, containing algorithm information and private key data.
 
-Với JCA và khóa EdEC xuất được, `getFormat()` của public key thường là `"X.509"`, private key thường là `"PKCS#8"`. Cả hai thường được `getEncoded()` xuất ra dưới dạng **DER bytes**.
+With JCA and exportable EdEC keys, `getFormat()` on the public key is typically `"X.509"`, and on the private key is typically `"PKCS#8"`. Both are usually exported by `getEncoded()` as **DER bytes**.
 
-**Trọng tâm:** SPKI/PKCS#8 là định dạng biểu diễn khóa; **Ed25519/Ed448 là thuật toán chữ ký số**. Một dạng encoding không thay thế cho thuật toán và cũng không tự cung cấp tính năng bảo mật cho khóa riêng.
+**Core focus:** SPKI/PKCS#8 are key representation formats; **Ed25519/Ed448 are digital signature algorithms**. An encoding format does not replace the algorithm and does not by itself provide security protection for a private key.
 
-## 2. Phân biệt các tên dễ gây nhầm lẫn
+## 2. Distinguishing Easily Confused Names
 
-| Khái niệm | Chứa hoặc thực hiện gì? | Có phải khóa EdEC theo dạng có thể nhập bằng KeyFactory? |
+| Concept | What does it contain or do? | Is it an EdEC key in a form importable by KeyFactory? |
 | --- | --- | --- |
-| Raw Ed25519 public-key bytes | Dữ liệu điểm công khai theo RFC 8032 | **Chưa phải** SPKI DER; thiếu cấu trúc ASN.1 và OID |
-| X.509 **SubjectPublicKeyInfo** | AlgorithmIdentifier + public-key BIT STRING | **Có**; dùng `X509EncodedKeySpec` |
-| X.509 **certificate** | Chủ thể, issuer, thời hạn, SPKI, extensions, chữ ký certificate... | **Không phải chỉ SPKI**; cần `CertificateFactory` nếu đầu vào là certificate |
-| Raw private seed/bytes | Dữ liệu bí mật theo thuật toán | **Chưa phải** PKCS#8 DER |
-| **PKCS#8** private key | PrivateKeyInfo/OneAsymmetricKey với thuật toán và private-key data | **Có**; dùng `PKCS8EncodedKeySpec` khi chưa mã hóa |
-| **Encrypted** PKCS#8 | Cấu trúc private-key bytes được bảo vệ bởi cơ chế mã hóa | **Không nhập trực tiếp** bằng `PKCS8EncodedKeySpec` trước khi giải mã |
-| `KeyPair` | Hai đối tượng `PublicKey` và `PrivateKey` của cùng cặp | Đối tượng Java; không phải một định dạng byte duy nhất |
-| PEM | DER được Base64 hóa và bao bởi BEGIN/END markers | Phải tách marker, Base64-decode để có bytes DER |
+| Raw Ed25519 public-key bytes | Public point data per RFC 8032 | **Not yet** SPKI DER; lacks ASN.1 structure and OID |
+| X.509 **SubjectPublicKeyInfo** | AlgorithmIdentifier + public-key BIT STRING | **Yes**; use `X509EncodedKeySpec` |
+| X.509 **certificate** | Subject, issuer, validity, SPKI, extensions, certificate signature... | **Not just SPKI**; needs `CertificateFactory` if input is a certificate |
+| Raw private seed/bytes | Algorithm-specific secret material | **Not yet** PKCS#8 DER |
+| **PKCS#8** private key | PrivateKeyInfo/OneAsymmetricKey with algorithm and private-key data | **Yes**; use `PKCS8EncodedKeySpec` when unencrypted |
+| **Encrypted** PKCS#8 | Private-key bytes structure protected by an encryption mechanism | **Cannot be imported directly** via `PKCS8EncodedKeySpec` before decryption |
+| `KeyPair` | Two `PublicKey` and `PrivateKey` objects of the same pair | Java object; not a single byte format |
+| PEM | Base64-encoded DER wrapped with BEGIN/END markers | Must strip markers and Base64-decode to obtain DER bytes |
 
-**SPKI không phải chứng chỉ X.509**: nó không chứa đủ thông tin chứng thực danh tính. Ngay cả khi chữ ký được xác minh bằng public key SPKI, bên nhận còn phải biết khóa đó thuộc về chủ thể đáng tin cậy nào.
+**SPKI is not an X.509 certificate**: it does not contain enough identity attestation information. Even when a signature verifies against an SPKI public key, the recipient still needs to know which trusted entity that key belongs to.
 
-**PKCS#8 không đồng nghĩa khóa riêng được mã hóa:** một `PrivateKey.getEncoded()` dạng PKCS#8 có thể cho phép bất kỳ ai có bytes đó khôi phục private key. Base64 hoặc PEM không thay thế cơ chế mã hóa hay HSM/KMS.
+**PKCS#8 does not mean the private key is encrypted:** a PKCS#8 `PrivateKey.getEncoded()` can allow anyone possessing those bytes to recover the private key. Base64 or PEM does not replace encryption or an HSM/KMS.
 
-## 3. Cấu trúc X.509 SubjectPublicKeyInfo
+## 3. X.509 SubjectPublicKeyInfo Structure
 
-Theo RFC 8410 và ASN.1 của X.509:
+Per RFC 8410 and X.509 ASN.1:
 
 ```text
 SubjectPublicKeyInfo ::= SEQUENCE {
@@ -44,27 +44,27 @@ SubjectPublicKeyInfo ::= SEQUENCE {
 }
 ```
 
-- `algorithm` xác định loại khóa bằng OID như Ed25519 hoặc Ed448.
-- `subjectPublicKey` chứa public-key data ở dạng byte theo RFC 8032, bên trong `BIT STRING`.
+- `algorithm` identifies the key type via an OID such as Ed25519 or Ed448.
+- `subjectPublicKey` holds the RFC 8032 byte-form public-key data inside a `BIT STRING`.
 
-Dữ liệu DER xuất từ public key chứa cả **vỏ ASN.1 và định danh thuật toán**, không chỉ tọa độ hoặc point bytes. Vì vậy, mảng raw key không thể đưa trực tiếp vào `new X509EncodedKeySpec(rawKeyBytes)` nếu chưa có mã hóa SPKI đúng chuẩn.
+DER data exported from a public key contains both **the ASN.1 wrapper and the algorithm identifier**, not just coordinates or point bytes. Therefore, a raw key array cannot be passed directly into `new X509EncodedKeySpec(rawKeyBytes)` without proper SPKI encoding.
 
-### 3.1. OID theo RFC 8410
+### 3.1. OIDs per RFC 8410
 
-| Thuật toán | OID | Công dụng |
+| Algorithm | OID | Purpose |
 | --- | --- | --- |
-| **Ed25519** | `1.3.101.112` | Chữ ký EdDSA |
-| **Ed448** | `1.3.101.113` | Chữ ký EdDSA |
-| X25519 | `1.3.101.110` | Thỏa thuận khóa XDH |
-| X448 | `1.3.101.111` | Thỏa thuận khóa XDH |
+| **Ed25519** | `1.3.101.112` | EdDSA signature |
+| **Ed448** | `1.3.101.113` | EdDSA signature |
+| X25519 | `1.3.101.110` | XDH key agreement |
+| X448 | `1.3.101.111` | XDH key agreement |
 
-**Quy định quan trọng:** trường `parameters` trong `AlgorithmIdentifier` của bốn OID trên **phải vắng mặt**. Đừng tự thêm ASN.1 `NULL` cho Ed25519/Ed448. Quy định này được RFC 8410 nêu rõ và vẫn áp dụng trong hiện tại.
+**Important rule:** the `parameters` field in `AlgorithmIdentifier` for the four OIDs above **must be absent**. Do not insert ASN.1 `NULL` for Ed25519/Ed448. This rule is explicitly stated by RFC 8410 and remains in effect today.
 
-Đặc biệt, **Ed25519 không phải X25519**: một bên ký số, một bên là key agreement. Đổi OID hoặc đổi tên thuật toán trong code không biến đổi bản chất khóa.
+In particular, **Ed25519 is not X25519**: one is for digital signatures, the other for key agreement. Changing the OID or algorithm name in code does not transform the nature of the key.
 
-## 4. Cấu trúc PKCS#8 cho private key EdEC
+## 4. PKCS#8 Structure for EdEC Private Keys
 
-PKCS#8 lưu private key **cùng thông tin thuật toán**. Các cấu trúc `PrivateKeyInfo`/ `OneAsymmetricKey` có dạng khái niệm:
+PKCS#8 stores the private key **together with algorithm information**. The `PrivateKeyInfo` / `OneAsymmetricKey` structures have the conceptual form:
 
 ```text
 PrivateKeyInfo / OneAsymmetricKey ::= SEQUENCE {
@@ -75,35 +75,35 @@ PrivateKeyInfo / OneAsymmetricKey ::= SEQUENCE {
 }
 ```
 
-Với Ed25519/Ed448 theo RFC 8410, `privateKey` chứa một giá trị `CurvePrivateKey ::= OCTET STRING`; tức private-key material được **bọc trong ASN.1 OCTET STRING** của cấu trúc PKCS#8. Raw seed không tự động là một file PKCS#8.
+For Ed25519/Ed448 per RFC 8410, `privateKey` contains a `CurvePrivateKey ::= OCTET STRING` value; that is, the private-key material is **wrapped inside an ASN.1 OCTET STRING** of the PKCS#8 structure. A raw seed is not automatically a PKCS#8 file.
 
-Ví dụ ứng dụng nhận một mảng 32 byte raw Ed25519 seed thì **không** được giả định:
+For example, if an application receives a 32-byte raw Ed25519 seed, it must **not** assume:
 
 ```java
-// Sai khi rawSeed chưa phải PKCS#8 DER:
+// Wrong when rawSeed is not PKCS#8 DER:
 new PKCS8EncodedKeySpec(rawSeed);
 ```
 
-Nếu thực sự dùng seed/raw material, cần `KeySpec` tương thích với thuật toán và provider hoặc chuyển đổi qua thư viện hiểu đúng RFC 8410. Với khóa đã được JCA sinh và cho phép export, cách đơn giản nhất là lấy PKCS#8 DER trực tiếp từ `privateKey.getEncoded()`.
+If genuinely using a seed/raw material, you need a `KeySpec` compatible with the algorithm and provider or conversion via a library that properly implements RFC 8410. For keys already generated by JCA and exportable, the simplest approach is retrieving PKCS#8 DER directly from `privateKey.getEncoded()`.
 
-## 5. API JCA cần dùng
+## 5. JCA APIs to Use
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `KeyPairGenerator.getInstance("Ed25519")` | Sinh public/private key Ed25519 |
-| `KeyPairGenerator.getInstance("Ed448")` | Sinh public/private key Ed448 |
-| `KeyPair.getPublic()` | Trả `PublicKey` |
-| `KeyPair.getPrivate()` | Trả `PrivateKey` |
-| `Key.getFormat()` | Tên dạng encoding của khóa, có thể là `null` |
-| `Key.getEncoded()` | Bytes encoding của khóa; có thể là `null` nếu provider không cho xuất |
-| `X509EncodedKeySpec` | Chứa bytes DER của **public-key SPKI** |
-| `PKCS8EncodedKeySpec` | Chứa bytes DER của **private-key PKCS#8 chưa mã hóa** |
-| `KeyFactory.getInstance("Ed25519")` | Chọn factory cho thuật toán khóa Ed25519 |
-| `KeyFactory.generatePublic(...)` | Tạo `PublicKey` từ KeySpec public |
-| `KeyFactory.generatePrivate(...)` | Tạo `PrivateKey` từ KeySpec private |
-| `Signature` | Kiểm chứng việc nhập lại khóa bằng ký/xác minh |
+| `KeyPairGenerator.getInstance("Ed25519")` | Generates Ed25519 public/private keys |
+| `KeyPairGenerator.getInstance("Ed448")` | Generates Ed448 public/private keys |
+| `KeyPair.getPublic()` | Returns `PublicKey` |
+| `KeyPair.getPrivate()` | Returns `PrivateKey` |
+| `Key.getFormat()` | Name of the key's encoding format, may be `null` |
+| `Key.getEncoded()` | Encoded bytes of the key; may be `null` if the provider disallows export |
+| `X509EncodedKeySpec` | Holds DER bytes of **public-key SPKI** |
+| `PKCS8EncodedKeySpec` | Holds DER bytes of **unencrypted private-key PKCS#8** |
+| `KeyFactory.getInstance("Ed25519")` | Selects factory for the Ed25519 key algorithm |
+| `KeyFactory.generatePublic(...)` | Creates `PublicKey` from a public KeySpec |
+| `KeyFactory.generatePrivate(...)` | Creates `PrivateKey` from a private KeySpec |
+| `Signature` | Verifies key re-import by signing/verifying |
 
-Một đoạn code dùng trong **method hoặc test** với các import và xử lý ngoại lệ thích hợp:
+A snippet used inside a **method or test** with appropriate imports and exception handling:
 
 ```java
 KeyPair pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -118,21 +118,21 @@ PrivateKey privateKey = factory.generatePrivate(
         new PKCS8EncodedKeySpec(pkcs8Der));
 ```
 
-**Điểm cần nhớ:** Tên dùng trong `KeyFactory.getInstance(...)` là **tên thuật toán**, ví dụ `"Ed25519"`, không phải `"X.509"` hay `"PKCS#8"`. Hai định dạng được chọn bằng **loại KeySpec**.
+**Point to remember:** The name passed to `KeyFactory.getInstance(...)` is the **algorithm name**, such as `"Ed25519"`, not `"X.509"` or `"PKCS#8"`. The two formats are selected via the **KeySpec class**.
 
-Nếu chọn sai loại KeySpec, dùng bytes đã hỏng hoặc thuật toán không khớp, `generatePublic` / `generatePrivate` có thể ném `InvalidKeySpecException`.
+If you choose the wrong `KeySpec` type, supply corrupted bytes, or mismatch the algorithm, `generatePublic` / `generatePrivate` may throw `InvalidKeySpecException`.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: xuất/nhập Ed25519 và Ed448
+## 6. Complete Java 17+ Program: Exporting/Importing Ed25519 and Ed448
 
-Ví dụ độc lập sau:
+The standalone example below:
 
-1. Sinh cặp khóa Ed25519 và Ed448 bằng `KeyPairGenerator`.
-2. Xuất public key thành **SPKI DER** và private key thành **PKCS#8 DER**.
-3. Nhập cả hai qua `KeyFactory`.
-4. Dùng private key đã nhập để ký, public key đã nhập để xác minh.
-5. Thử xác minh chữ ký với thông điệp đã bị đổi.
+1. Generates Ed25519 and Ed448 key pairs using `KeyPairGenerator`.
+2. Exports the public key as **SPKI DER** and private key as **PKCS#8 DER**.
+3. Imports both via `KeyFactory`.
+4. Signs with the imported private key and verifies with the imported public key.
+5. Attempts to verify the signature against an altered message.
 
-Tạo file **`EdECEncodingRoundTripDemo.java`**:
+Create the file **`EdECEncodingRoundTripDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -191,50 +191,50 @@ public class EdECEncodingRoundTripDemo {
 }
 ```
 
-Chạy bằng JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ```bash
 javac --release 17 EdECEncodingRoundTripDemo.java
 java EdECEncodingRoundTripDemo
 ```
 
-**Stdout chính xác** đã kiểm chứng với provider SunEC của JDK 24 khi biên dịch bằng `--release 17`:
+**Exact stdout** verified with JDK 24's SunEC provider when compiled with `--release 17`:
 
 ```text
 Ed25519 publicFormat=X.509 privateFormat=PKCS#8 restoredAndValid=true changedMessageValid=false
 Ed448 publicFormat=X.509 privateFormat=PKCS#8 restoredAndValid=true changedMessageValid=false
 ```
 
-### 6.1. Giải thích kết quả
+### 6.1. Explaining the Output
 
-- `publicFormat=X.509`: public key được mã hóa thành **SubjectPublicKeyInfo DER**.
-- `privateFormat=PKCS#8`: private key được mã hóa thành **PKCS#8 DER**.
-- `restoredAndValid=true`: khóa đã nhập lại vẫn đúng cặp và tương thích với thuật toán chữ ký.
-- `changedMessageValid=false`: dữ liệu thay đổi không thể xác minh bằng chữ ký cũ.
-- Mã **không in byte khóa riêng** hoặc chữ ký; mỗi lần sinh key pair sẽ tạo dữ liệu mới, nên không thể mong stdout chứa một private key cố định.
+- `publicFormat=X.509`: the public key is encoded as **SubjectPublicKeyInfo DER**.
+- `privateFormat=PKCS#8`: the private key is encoded as **PKCS#8 DER**.
+- `restoredAndValid=true`: the re-imported keys remain a valid pair compatible with the signature algorithm.
+- `changedMessageValid=false`: altered data cannot be verified with the old signature.
+- The code **does not print private key bytes** or signatures; each key-pair generation creates new data, so stdout cannot be expected to contain a fixed private key.
 
-Các tên `getFormat()` và khả năng xuất khóa phụ thuộc provider. Chương trình được kiểm chứng với provider tích hợp tiêu chuẩn; một HSM/KMS có thể không cho export private key và khi đó đoạn kiểm tra `pkcs8Der == null` sẽ chặn round-trip đúng mục đích.
+`getFormat()` names and key exportability depend on the provider. The program was verified with the standard built-in provider; an HSM/KMS may disallow exporting the private key, in which case the `pkcs8Der == null` check intentionally blocks the round-trip.
 
-## 7. DER và PEM: đừng đưa text PEM thẳng vào KeySpec
+## 7. DER and PEM: Do Not Pass PEM Text Directly into KeySpec
 
-**DER** là encoding nhị phân của ASN.1. **PEM** là dạng văn bản Base64 có các dòng mở/đóng. Dấu nhận diện thường gặp:
+**DER** is the binary encoding of ASN.1. **PEM** is a Base64 text form with opening/closing lines. Common markers:
 
-| Marker PEM | Đối tượng |
+| PEM Marker | Object |
 | --- | --- |
-| `BEGIN PUBLIC KEY` | SPKI public key, thường dùng được với `X509EncodedKeySpec` sau khi decode |
-| `BEGIN PRIVATE KEY` | PKCS#8 private key **chưa mã hóa** |
-| `BEGIN ENCRYPTED PRIVATE KEY` | Private key có lớp mã hóa; cần giải mã bằng cơ chế thích hợp trước |
-| `BEGIN CERTIFICATE` | Chứng chỉ X.509 đầy đủ, không phải một SPKI riêng |
-| `BEGIN OPENSSH PRIVATE KEY` | Định dạng khóa OpenSSH, không mặc nhiên là PKCS#8 |
+| `BEGIN PUBLIC KEY` | SPKI public key, typically usable with `X509EncodedKeySpec` after decoding |
+| `BEGIN PRIVATE KEY` | **Unencrypted** PKCS#8 private key |
+| `BEGIN ENCRYPTED PRIVATE KEY` | Encrypted private key; must be decrypted with an appropriate mechanism first |
+| `BEGIN CERTIFICATE` | Full X.509 certificate, not a standalone SPKI |
+| `BEGIN OPENSSH PRIVATE KEY` | OpenSSH key format, not automatically PKCS#8 |
 
-PEM là **văn bản**, không phải bytes DER. Nếu chương trình đọc một file PEM bằng `Files.readString(...)`, nó phải xác định đúng marker, tách phần Base64, decode ra DER, rồi mới dùng `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` hoặc API parser phù hợp.
+PEM is **text**, not DER bytes. If a program reads a PEM file with `Files.readString(...)`, it must verify the right marker, extract the Base64 body, decode to DER, and only then pass it to `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` or an appropriate parser API.
 
-Đoạn minh họa tạo PEM cho **public key**, đặt trong method sau khi đã có `spkiDer`:
+Illustrative snippet creating PEM for a **public key**, placed inside a method once `spkiDer` is available:
 
 ```java
 import java.util.Base64;
 
-// Ví dụ sử dụng trong method, không phải file Java độc lập.
+// Example used inside a method, not a standalone Java file.
 String body = Base64.getMimeEncoder(64, new byte[] {'\n'})
         .encodeToString(spkiDer);
 
@@ -242,108 +242,108 @@ String pem = "-----BEGIN PUBLIC KEY-----\n"
         + body + "\n-----END PUBLIC KEY-----\n";
 ```
 
-Khi nhập, **không** truyền các byte UTF-8 của toàn bộ `pem` vào `new X509EncodedKeySpec(...)`; cần decode Base64 để trở về **SPKI DER**. Đối với hệ thống có nhiều biến thể PEM/encrypted key, nên dùng parser được duy trì thay vì viết parser thủ công tùy tiện.
+When importing, do **not** pass the UTF-8 bytes of the entire `pem` into `new X509EncodedKeySpec(...)`; you must Base64-decode back to **SPKI DER**. For systems handling multiple PEM/encrypted key variants, use a maintained parser rather than writing an ad-hoc manual parser.
 
-### 7.1. PKCS#8 chưa mã hóa không bảo vệ bí mật
+### 7.1. Unencrypted PKCS#8 Does Not Protect Secrets
 
-Một file PEM `BEGIN PRIVATE KEY` chứa Base64 của PKCS#8 DER **không có nghĩa dữ liệu riêng được mã hóa**. Bất kỳ người nào đọc được file có thể khôi phục khóa nếu định dạng và thuật toán được hỗ trợ.
+A `BEGIN PRIVATE KEY` PEM file containing Base64 of PKCS#8 DER **does not mean the private data is encrypted**. Anyone who can read the file can recover the key if the format and algorithm are supported.
 
-Không nên lưu private key ở source code, log, screenshot, telemetry hoặc tài liệu kiểm thử thật. Sử dụng keystore/vault/KMS/HSM theo chính sách; nếu private key không xuất được từ HSM, hãy dùng nó trực tiếp qua provider để ký thay vì cố xuất PKCS#8.
+Do not store private keys in source code, logs, screenshots, telemetry, or real test documents. Use a keystore/vault/KMS/HSM per policy; if the private key cannot be exported from an HSM, use it directly via the provider to sign rather than trying to export PKCS#8.
 
-## 8. Raw key không phải SPKI/PKCS#8
+## 8. Raw Keys Are Not SPKI/PKCS#8
 
-Hai dạng nhầm lẫn thường gặp:
+Two common confusions:
 
-**Nhầm lẫn 1 — public key Ed25519 32 byte:**
+**Confusion 1 — 32-byte Ed25519 public key:**
 
-Theo RFC 8032, public key Ed25519 có biểu diễn raw dài 32 byte, còn Ed448 là 57 byte. Nhưng **SPKI DER dài hơn**, do có AlgorithmIdentifier, ASN.1 SEQUENCE và BIT STRING. Nếu một API nói trả về “32-byte public key”, không kết luận bytes đó đã là X.509 SPKI.
+Per RFC 8032, an Ed25519 public key has a 32-byte raw representation, and Ed448 is 57 bytes. However, **SPKI DER is longer** due to the AlgorithmIdentifier, ASN.1 SEQUENCE, and BIT STRING. If an API states it returns a "32-byte public key," do not conclude those bytes are already X.509 SPKI.
 
-**Nhầm lẫn 2 — private seed là PKCS#8:**
+**Confusion 2 — private seed as PKCS#8:**
 
-Raw seed/private-key bytes là **nội dung bí mật của thuật toán**; PKCS#8 là cấu trúc mang dữ liệu đó kèm AlgorithmIdentifier và các trường chuẩn. Truyền raw seed vào `PKCS8EncodedKeySpec` không làm nó tự được bọc đúng ASN.1.
+Raw seed/private-key bytes are **algorithm secret material**; PKCS#8 is a structure carrying that data along with AlgorithmIdentifier and standard fields. Passing a raw seed into `PKCS8EncodedKeySpec` does not automatically wrap it in valid ASN.1.
 
-Không tự đoán loại khóa dựa trên `encoded.length`, không thêm/xóa vài byte prefix để vượt lỗi `InvalidKeySpecException`. Nếu phải giao tiếp với raw-key API, hãy dùng `KeySpec`/library hỗ trợ định dạng raw một cách tường minh, đồng thời kiểm tra đúng curve và chính sách bảo mật.
+Do not guess key types from `encoded.length`, and do not prepend/strip a few prefix bytes to bypass `InvalidKeySpecException`. If you must interface with raw-key APIs, use a `KeySpec`/library that explicitly supports raw formats while validating the curve and security policy.
 
-## 9. Khóa có thể không export: `getEncoded() == null`
+## 9. Keys Can Be Non-Exportable: `getEncoded() == null`
 
-Trong Java, `Key.getEncoded()` được phép trả `null` nếu khóa không hỗ trợ dạng encoding. Trường hợp thường gặp là khóa được quản lý bởi thiết bị bảo mật hoặc provider có chính sách **non-extractable**.
+In Java, `Key.getEncoded()` is allowed to return `null` if the key does not support an encoding format. Common cases are keys managed by hardware security devices or providers with a **non-extractable** policy.
 
-Đối với private key như vậy:
+For such a private key:
 
-- Không coi `null` là “đường cong lỗi” hoặc “private key rỗng”.
-- Không in, không serialize đối tượng key bằng `toString()` để tìm raw bytes.
-- Dùng `Signature.initSign(privateKey)` thông qua provider hỗ trợ thay vì cố xuất PKCS#8.
-- Public key có thể được xuất riêng theo khả năng của provider để bên kia xác minh chữ ký.
+- Do not treat `null` as a "corrupted curve" or "empty private key."
+- Do not print or serialize the key object via `toString()` looking for raw bytes.
+- Use `Signature.initSign(privateKey)` through a supporting provider rather than attempting to export PKCS#8.
+- The public key may be exported separately if permitted by the provider so the counterparty can verify signatures.
 
-Mọi ví dụ dùng `getEncoded()` cần **kiểm tra null** nếu làm việc với nhiều provider. Bài demo đã dừng rõ ràng trước khi tạo `EncodedKeySpec` nếu không thể export.
+Every example calling `getEncoded()` must **check for null** when operating across multiple providers. The demo explicitly stops before constructing `EncodedKeySpec` if export is unavailable.
 
-## 10. Nhập khóa qua KeyFactory: các lỗi cần phân loại
+## 10. Importing Keys via KeyFactory: Errors to Classify
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `NoSuchAlgorithmException` với `KeyFactory.getInstance("Ed448")` | Provider không hỗ trợ thuật toán | Kiểm tra JDK và danh sách provider, dùng provider hợp lệ |
-| `InvalidKeySpecException` khi `generatePublic` | Bytes không phải SPKI DER, sai OID hoặc cấu trúc bị hỏng | Xác nhận đầu vào là SPKI, không phải PEM text/certificate/raw point |
-| `InvalidKeySpecException` khi `generatePrivate` | Bytes không phải PKCS#8 DER chưa mã hóa, sai curve hoặc cấu trúc | Kiểm tra PKCS#8/EncryptedPrivateKeyInfo/OpenSSH/raw key |
-| `getEncoded() == null` | Khóa không cho xuất hoặc không có encoding | Tôn trọng provider policy, dùng key trực tiếp |
-| `Signature.initSign` / `initVerify` lỗi khóa | Không đúng thuật toán/curve hoặc provider không chấp nhận key | Xác nhận Ed25519/Ed448 và key type |
-| `Signature.verify(signature) == false` | Thông điệp, chữ ký hoặc public key không tương ứng | So sánh đúng message bytes và bảo đảm public key được tin cậy |
-| Nhập SPKI thành công nhưng tưởng có danh tính chứng chỉ | SPKI không có subject/issuer/chain | Cần certificate/registry/pinning được xác thực riêng |
+| `NoSuchAlgorithmException` with `KeyFactory.getInstance("Ed448")` | Provider does not support the algorithm | Check JDK and provider list; use a valid provider |
+| `InvalidKeySpecException` in `generatePublic` | Bytes are not SPKI DER, wrong OID, or corrupted structure | Confirm input is SPKI, not PEM text/certificate/raw point |
+| `InvalidKeySpecException` in `generatePrivate` | Bytes are not unencrypted PKCS#8 DER, wrong curve, or malformed | Check PKCS#8/EncryptedPrivateKeyInfo/OpenSSH/raw key |
+| `getEncoded() == null` | Key is non-exportable or has no encoding | Respect provider policy; use key directly |
+| `Signature.initSign` / `initVerify` key error | Wrong algorithm/curve or provider rejects the key | Confirm Ed25519/Ed448 and key type |
+| `Signature.verify(signature) == false` | Message, signature, or public key mismatch | Compare exact message bytes and ensure public key is trusted |
+| SPKI import succeeds but mistaken for certificate identity | SPKI has no subject/issuer/chain | Requires separately verified certificate/registry/pinning |
 
-**Ví dụ sai** (chỉ là minh họa API):
+**Wrong example** (illustrative of API misuse only):
 
 ```java
-KeyFactory.getInstance("X.509"); // "X.509" là format, không phải thuật toán
+KeyFactory.getInstance("X.509"); // "X.509" is a format, not an algorithm
 ```
 
-**Ví dụ đúng** (đặt bên trong method với biến `spkiDer` và xử lý ngoại lệ):
+**Right example** (placed inside a method with `spkiDer` and exception handling):
 
 ```java
 KeyFactory factory = KeyFactory.getInstance("Ed25519");
 PublicKey publicKey = factory.generatePublic(new X509EncodedKeySpec(spkiDer));
 ```
 
-`KeyFactory` có thể hỗ trợ tên chung `"EdDSA"` tùy provider, nhưng cách dùng `"Ed25519"` hoặc `"Ed448"` phù hợp hơn khi bạn đã xác định rõ curve.
+`KeyFactory` may support the generic name `"EdDSA"` depending on the provider, though `"Ed25519"` or `"Ed448"` is more appropriate when the curve is explicitly determined.
 
-## 11. Bảo mật và khả năng tương thích khi trao đổi khóa
+## 11. Security and Interoperability When Exchanging Keys
 
-Khi đưa SPKI/PKCS#8 vào ứng dụng thực tế:
+When bringing SPKI/PKCS#8 into real applications:
 
-1. **Biết loại dữ liệu trước khi parse.** Một chứng chỉ X.509 và một SPKI riêng đều có ASN.1, nhưng parser/mục đích khác nhau.
-2. **Tôn trọng OID.** Ed25519 `1.3.101.112`, Ed448 `1.3.101.113`; theo RFC 8410, AlgorithmIdentifier phải không có parameters.
-3. **Không trộn EdDSA với XDH.** Ed25519/Ed448 dùng cho chữ ký; X25519/X448 dùng cho thỏa thuận khóa.
-4. **Bảo vệ private material.** PKCS#8 export được là dữ liệu nhạy cảm. Base64 không mã hóa; keystore, HSM hoặc vault cần chính sách bảo vệ thích hợp.
-5. **Chỉ tin public key từ nguồn được xác thực.** Chữ ký đúng với một public key không tự chứng minh danh tính bên ký.
-6. **Kiểm tra bytes trước khi xây KeySpec.** DER, PEM, raw point/seed và encrypted PKCS#8 không được xử lý như cùng một dạng.
-7. **Kiểm tra provider ở môi trường chạy.** Một số JDK có Ed25519 nhưng Ed448 hoặc export policy có thể khác. Tránh dựa vào chi tiết implementation nội bộ.
-8. **Dùng API chuẩn.** `getEncoded()`, `KeyFactory`, `X509EncodedKeySpec` và `PKCS8EncodedKeySpec` giúp tránh phải tự thao tác ASN.1/OID thủ công.
+1. **Know the data type before parsing.** An X.509 certificate and a standalone SPKI both use ASN.1, yet their parsers and purposes differ.
+2. **Respect OIDs.** Ed25519 `1.3.101.112`, Ed448 `1.3.101.113`; per RFC 8410, `AlgorithmIdentifier` must have absent parameters.
+3. **Do not mix EdDSA with XDH.** Ed25519/Ed448 are for signatures; X25519/X448 are for key agreement.
+4. **Protect private material.** Exportable PKCS#8 is sensitive data. Base64 does not encrypt; keystores, HSMs, or vaults need appropriate protection policies.
+5. **Trust public keys only from authenticated sources.** A valid signature against a public key does not by itself prove the signer's identity.
+6. **Validate bytes before building a KeySpec.** DER, PEM, raw point/seed, and encrypted PKCS#8 must not be treated as the same format.
+7. **Verify providers in the runtime environment.** Some JDKs have Ed25519 while Ed448 or export policies may differ. Avoid relying on internal implementation details.
+8. **Use standard APIs.** `getEncoded()`, `KeyFactory`, `X509EncodedKeySpec`, and `PKCS8EncodedKeySpec` help avoid manipulating ASN.1/OIDs by hand.
 
-Một key pair có thể ký/xác minh chính xác sau round-trip nhưng vẫn **không an toàn** nếu private key đã bị lộ, private bytes được lưu không bảo vệ hoặc public key chưa được xác thực nguồn.
+A key pair can sign/verify properly after a round-trip yet remain **insecure** if the private key was exposed, private bytes were stored unprotected, or the public key's origin was never authenticated.
 
-## 12. Tóm tắt và checklist nhanh
+## 12. Summary and Quick Checklist
 
-| Muốn làm gì? | Dùng gì? |
+| What do you want to do? | What to use? |
 | --- | --- |
-| Sinh Ed25519/Ed448 key pair | `KeyPairGenerator.getInstance("Ed25519")` / `"Ed448"` |
-| Xuất public key (khi provider cho phép) | `pair.getPublic().getEncoded()` → **X.509 SPKI DER** |
-| Xuất private key (khi provider cho phép) | `pair.getPrivate().getEncoded()` → **PKCS#8 DER** |
-| Nhập public key | `KeyFactory.generatePublic(new X509EncodedKeySpec(der))` |
-| Nhập private key chưa mã hóa | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(der))` |
-| Chuyển DER sang PEM | Base64 + marker đúng định dạng; không làm dữ liệu bí mật an toàn hơn |
-| Có certificate thay vì SPKI | Dùng `CertificateFactory`, sau đó lấy public key từ certificate đã được xác thực |
-| Có private key bị mã hóa | Sử dụng giải mã/bảo vệ khóa được hỗ trợ; không nạp trực tiếp vào `PKCS8EncodedKeySpec` |
-| Khóa không export | Dùng provider/keystore/HSM để vận hành trực tiếp, không yêu cầu DER private key |
+| Generate Ed25519/Ed448 key pair | `KeyPairGenerator.getInstance("Ed25519")` / `"Ed448"` |
+| Export public key (when provider permits) | `pair.getPublic().getEncoded()` → **X.509 SPKI DER** |
+| Export private key (when provider permits) | `pair.getPrivate().getEncoded()` → **PKCS#8 DER** |
+| Import public key | `KeyFactory.generatePublic(new X509EncodedKeySpec(der))` |
+| Import unencrypted private key | `KeyFactory.generatePrivate(new PKCS8EncodedKeySpec(der))` |
+| Convert DER to PEM | Base64 + properly formatted markers; does not make secrets safer |
+| Have a certificate instead of SPKI | Use `CertificateFactory`, then retrieve public key from the validated certificate |
+| Have an encrypted private key | Use supported decryption/key protection; do not feed directly into `PKCS8EncodedKeySpec` |
+| Non-exportable key | Use provider/keystore/HSM to operate directly; do not demand private key DER |
 
-**Ghi nhớ quan trọng:** X.509 SPKI biểu diễn **public key**; PKCS#8 biểu diễn **private key**. Cả hai thường là **DER của ASN.1 có AlgorithmIdentifier**, không phải raw key bytes. Các API mã hóa và nhập khóa EdEC ở Java 15+ vẫn còn hợp lệ trong Java hiện đại.
+**Key takeaway:** X.509 SPKI represents a **public key**; PKCS#8 represents a **private key**. Both are typically **ASN.1 DER with an AlgorithmIdentifier**, not raw key bytes. The EdEC key encoding and import APIs in Java 15+ remain valid in modern Java.
 
-## 13. Tài liệu tham khảo còn hiệu lực
+## 13. Valid References
 
-- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448](https://www.rfc-editor.org/rfc/rfc8410.html): OID, AlgorithmIdentifier, định dạng SPKI/private key, yêu cầu *parameters absent*.
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032): biểu diễn khóa và chữ ký Ed25519/Ed448.
-- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (Java 15)](https://openjdk.org/jeps/339): mốc hỗ trợ EdDSA chính thức.
-- [Oracle Java SE 27 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html): `KeyFactory`, KeySpecs, format `X.509` và `PKCS#8`.
+- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448](https://www.rfc-editor.org/rfc/rfc8410.html): OIDs, AlgorithmIdentifier, SPKI/private key formats, *parameters absent* requirement.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032): Ed25519/Ed448 key and signature representations.
+- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (Java 15)](https://openjdk.org/jeps/339): milestone of official EdDSA support.
+- [Oracle Java SE 27 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html): `KeyFactory`, KeySpecs, `X.509` and `PKCS#8` formats.
 - [Oracle Java SE 27 — KeyFactory](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/KeyFactory.html): `generatePublic`/`generatePrivate`.
-- [Oracle Java SE 27 — X509EncodedKeySpec](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): cách dùng SPKI public key.
-- [Oracle Java SE 27 — PKCS8EncodedKeySpec](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): cách dùng private-key DER.
-- [Oracle Java SE 27 — Security Providers](https://docs.oracle.com/en/java/javase/27/security/oracle-providers.html): Ed25519/Ed448 và implementation JCA tích hợp.
+- [Oracle Java SE 27 — X509EncodedKeySpec](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): how to use SPKI public keys.
+- [Oracle Java SE 27 — PKCS8EncodedKeySpec](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): how to use private-key DER.
+- [Oracle Java SE 27 — Security Providers](https://docs.oracle.com/en/java/javase/27/security/oracle-providers.html): Ed25519/Ed448 and built-in JCA implementations.
 
-Bài học chỉ sử dụng Java API chính thức, còn được hỗ trợ hiện nay; không dựa vào cơ chế legacy, feature preview đã hết hiệu lực hoặc các cách tự chế DER không an toàn.
+This lesson uses only official Java APIs still supported today; it does not rely on legacy mechanisms, expired preview features, or unsafe hand-rolled DER construction.

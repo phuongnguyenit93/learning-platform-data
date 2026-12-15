@@ -1,36 +1,36 @@
-# Giới hạn giả định về kiểu triển khai của kết quả Collector danh sách và tập (Java 10+)
+# Limiting Implementation-Type Assumptions for List and Set Collector Results (Java 10+)
 
-## 1. Trọng tâm: kết quả là `List`/`Set`, không nhất thiết là `ArrayList`/`HashSet`
+## 1. Core Focus: The Result Is `List`/`Set`, Not Necessarily `ArrayList`/`HashSet`
 
-Khi xử lý Stream, Java cung cấp nhiều cách tích lũy phần tử thành danh sách (*List*) hoặc tập hợp (*Set*). Một lỗi thiết kế phổ biến là thấy một lần chạy trả `ArrayList` hoặc `HashSet` rồi coi đó là **cam kết của API**:
+When processing Streams, Java offers several ways to accumulate elements into a *List* or *Set*. A common design mistake is seeing one run return an `ArrayList` or `HashSet` and treating that as an **API guarantee**:
 
 ```java
 var items = stream.collect(java.util.stream.Collectors.toList());
 var unique = stream.collect(java.util.stream.Collectors.toSet());
 ```
 
-Hai dòng trên là mã minh họa, với `stream` cần được khai báo phù hợp trong một phương thức. Theo hợp đồng chính thức của `Collectors.toList()` và `Collectors.toSet()`, **không có bảo đảm về lớp triển khai cụ thể, tính có thể sửa, khả năng serialization hoặc thread-safety của collection kết quả**. Vì vậy, chỉ nên xem những gì API cam kết là ràng buộc của chương trình.
+These two lines are illustrative code, with `stream` properly declared inside a method. Under the official contract of `Collectors.toList()` and `Collectors.toSet()`, **there are no guarantees on the concrete implementation class, mutability, serializability, or thread-safety of the returned collection**. Therefore, treat only what the API promises as program invariants.
 
-Ví dụ, với `toList()` có thể dùng các thao tác của interface `List` phù hợp với hợp đồng; không được khẳng định `items instanceof ArrayList` luôn đúng. Với `toSet()` không được khẳng định tập kết quả là `HashSet` hoặc việc duyệt tập trả phần tử theo thứ tự đã thấy trong một lần chạy.
+For instance, with `toList()` you may use `List` interface operations permitted by the contract; you must not assert `items instanceof ArrayList` is always true. With `toSet()` you must not assert the resulting set is a `HashSet` or that iterating over it yields elements in the order observed on one run.
 
-Từ **Java 10**, có thêm `Collectors.toUnmodifiableList()` và `Collectors.toUnmodifiableSet()` để yêu cầu **kết quả không thể sửa**. Từ **Java 16**, có `Stream.toList()` với hợp đồng **unmodifiable List**. Các API này không có nghĩa chương trình được quyền phụ thuộc vào tên lớp triển khai cụ thể của chúng.
+Since **Java 10**, `Collectors.toUnmodifiableList()` and `Collectors.toUnmodifiableSet()` request an **unmodifiable result**. Since **Java 16**, `Stream.toList()` provides an **unmodifiable List** contract. None of these APIs grant code the right to depend on their concrete implementation class names.
 
-Bài học này tập trung vào giới hạn các giả định về **kiểu implementation và thuộc tính kết quả**, thay vì chỉ học cú pháp collector.
+This lesson focuses on limiting assumptions about **implementation types and result properties**, rather than merely learning collector syntax.
 
-### Sau bài này, bạn cần làm được
+### After This Lesson, You Should Be Able To
 
-1. Phân biệt **kiểu trả về khai báo** của collector, **lớp triển khai lúc chạy** và **hợp đồng hành vi**.
-2. Không suy luận tính mutable, thứ tự duyệt, serialization hoặc thread-safety từ tên một lớp đã quan sát.
-3. So sánh đúng `Collectors.toList()`, `Collectors.toSet()`, `toUnmodifiableList()`, `toUnmodifiableSet()` và `Stream.toList()`.
-4. Dùng `Collectors.toCollection(Supplier)` khi dự án thật sự cần `ArrayList`, `LinkedHashSet` hoặc `TreeSet` cụ thể.
-5. Tránh cast mong manh, đồng nhất `toList` của collector với `toList` của stream, hoặc phụ thuộc vào thứ tự in ra của `Set`.
-6. Thiết kế API ưu tiên interface và công bố chính xác các bảo đảm thực sự quan trọng.
+1. Distinguish a collector's **declared return type**, **runtime implementation class**, and **behavioral contract**.
+2. Avoid inferring mutability, iteration order, serialization, or thread-safety from an observed class name.
+3. Accurately compare `Collectors.toList()`, `Collectors.toSet()`, `toUnmodifiableList()`, `toUnmodifiableSet()`, and `Stream.toList()`.
+4. Use `Collectors.toCollection(Supplier)` when a project genuinely requires a concrete `ArrayList`, `LinkedHashSet`, or `TreeSet`.
+5. Avoid fragile casts, conflating the collector's `toList` with the stream's `toList`, or depending on `Set` print order.
+6. Design APIs favoring interfaces and stating precisely the guarantees that actually matter.
 
-Tất cả quy tắc dùng trong bài **vẫn áp dụng trong Java hiện đại**. Các phần có phiên bản yêu cầu mới hơn Java 10 được ghi rõ.
+All rules in this lesson **still apply in modern Java**. Sections requiring versions newer than Java 10 are explicitly noted.
 
-## 2. Ba khái niệm phải tách biệt
+## 2. Three Concepts That Must Be Separated
 
-Xét:
+Consider:
 
 ```java
 java.util.List<String> names =
@@ -38,17 +38,17 @@ java.util.List<String> names =
                 .collect(java.util.stream.Collectors.toList());
 ```
 
-Có ba tầng:
+There are three layers:
 
-- **Kiểu khai báo ở thời điểm biên dịch:** `List<String>`. Phương thức `Collectors.toList()` công bố kết quả theo interface `List<T>`.
-- **Lớp của object lúc chạy:** một implementation nào đó của `List`. Trên một bản JDK, bạn có thể quan sát một tên lớp cụ thể, nhưng **quan sát đó không trở thành hợp đồng của `Collectors.toList()`**.
-- **Tính chất được API bảo đảm:** các phần tử được đưa vào một `List` theo encounter order của stream, nếu thứ tự ấy tồn tại; tài liệu collector không hứa kết quả phải mutable hay là loại list có khả năng đặc biệt nào.
+- **Compile-time declared type:** `List<String>`. `Collectors.toList()` publishes its result via the `List<T>` interface.
+- **Runtime object class:** some implementation of `List`. On a given JDK, you might observe a specific class name, yet **that observation does not become part of `Collectors.toList()`'s contract**.
+- **Properties guaranteed by the API:** elements are placed into a `List` in the stream's encounter order, if such order exists; the collector documentation does not promise mutability or any specialized list capabilities.
 
-Kể cả khi một implementation hiện tại dùng `ArrayList` bên trong, nhà cung cấp JDK có thể thay đổi lựa chọn triển khai mà vẫn đáp ứng đặc tả. Vì vậy, không viết logic phụ thuộc vào tên lớp nội bộ.
+Even if a current implementation uses `ArrayList` internally, a JDK vendor can change that implementation choice while still conforming to the specification. Therefore, never write logic depending on internal class names.
 
-Một collection **có kiểu tĩnh `List`** cũng không đồng nghĩa mọi mutator `List` đều được hỗ trợ: interface Java Collections Framework có các *optional operations*. Một list được công bố là unmodifiable sẽ ném `UnsupportedOperationException` khi bị sửa, dù về mặt cú pháp lời gọi `add`/`set` có thể biên dịch.
+A collection **having static type `List`** does not imply every `List` mutator is supported either: Java Collections Framework interfaces define *optional operations*. A list documented as unmodifiable throws `UnsupportedOperationException` when mutated, even though `add`/`set` calls compile syntactically.
 
-## 3. `Collectors.toList()`: đừng đoán `ArrayList` hay mutable
+## 3. `Collectors.toList()`: Do Not Guess `ArrayList` or Mutable
 
 ```java
 import java.util.List;
@@ -61,30 +61,30 @@ List<String> result = Stream.of("c", "a", "b")
 System.out.println(result); // [c, a, b]
 ```
 
-Đây là **mã minh họa trong thân phương thức** với các import tương ứng. Với stream có encounter order, list được tạo có các phần tử theo thứ tự đó.
+This is **illustrative code inside a method body** with appropriate imports. For a stream with encounter order, the produced list holds elements in that order.
 
-Hợp đồng chính thức của `Collectors.toList()` **không bảo đảm**:
+The official contract of `Collectors.toList()` **does not guarantee**:
 
-- Lớp triển khai là `ArrayList`, `LinkedList` hay một tên cụ thể khác.
-- Có thể `add`, `remove`, `set` hay `sort`.
-- Có thể serialize theo một hình thức hay điều kiện cụ thể.
-- Collection kết quả thread-safe.
+- That the implementation class is `ArrayList`, `LinkedList`, or any other specific name.
+- That `add`, `remove`, `set`, or `sort` are supported.
+- That it can be serialized in a specific form or under specific conditions.
+- That the resulting collection is thread-safe.
 
-Sai lầm điển hình:
+Typical mistake:
 
 ```java
 var result = Stream.of("a", "b").collect(Collectors.toList());
 
-// Không an toàn về hợp đồng:
+// Contractually unsafe:
 // java.util.ArrayList<String> concrete =
 //         (java.util.ArrayList<String>) result;
 //
 // concrete.ensureCapacity(100);
 ```
 
-Phép ép kiểu có thể thành công trên một runtime cụ thể nếu object tình cờ là `ArrayList`, nhưng có thể gây `ClassCastException` khi implementation thay đổi. `getClass()`, `instanceof ArrayList` và tên lớp in từ debugger chỉ là **thông tin quan sát**, không phải bảo đảm từ phương thức collector.
+The cast may succeed on one specific runtime if the object happens to be an `ArrayList`, yet throw `ClassCastException` when the implementation changes. `getClass()`, `instanceof ArrayList`, and class names shown in a debugger are **observational details**, not guarantees from the collector method.
 
-### Cách đúng khi thực sự cần `ArrayList`
+### The Right Way When `ArrayList` Is Genuinely Needed
 
 ```java
 java.util.ArrayList<String> editable =
@@ -93,14 +93,14 @@ java.util.ArrayList<String> editable =
                         java.util.ArrayList::new));
 
 editable.add("c");
-editable.ensureCapacity(100); // Hợp lệ: kiểu và object đều là ArrayList.
+editable.ensureCapacity(100); // Valid: both static type and object are ArrayList.
 ```
 
-`toCollection(ArrayList::new)` yêu cầu collector tạo collection từ supplier đã chỉ định. Chữ ký generic của phương thức cho phép khai báo trực tiếp `ArrayList<String>` mà **không cast**; đây mới là cách có hợp đồng rõ khi cần thao tác riêng của class đó.
+`toCollection(ArrayList::new)` instructs the collector to create the collection using the specified supplier. The method's generic signature lets you declare `ArrayList<String>` directly **without casting**; this is the contractually sound approach when class-specific methods are needed.
 
-Nếu không cần một lớp cụ thể, **giữ `List<T>` trong chữ ký và dùng các phương thức của interface**. Việc cố lấy `ArrayList` chỉ để được dùng `add` có thể không cần thiết; nếu yêu cầu mutable là ràng buộc, có thể chủ động copy bằng `new ArrayList<>(result)` tại nơi cần sửa.
+If no specific class is needed, **keep `List<T>` in signatures and use interface methods**. Reaching for `ArrayList` solely to get `add` may be unnecessary; if mutability is a constraint, you can explicitly copy via `new ArrayList<>(result)` where edits are needed.
 
-## 4. `Collectors.toSet()`: đừng đoán `HashSet` hay thứ tự
+## 4. `Collectors.toSet()`: Do Not Guess `HashSet` or Ordering
 
 ```java
 var unique = java.util.stream.Stream.of("b", "a", "b", "c")
@@ -110,25 +110,25 @@ System.out.println(unique.size());       // 3
 System.out.println(unique.contains("a")); // true
 ```
 
-`Collectors.toSet()` đưa phần tử vào một `Set` và dùng quan hệ bằng nhau của phần tử để không giữ các phần tử trùng theo hợp đồng `Set`. Nhưng đặc tả không hứa:
+`Collectors.toSet()` puts elements into a `Set` and uses element equality so duplicates are not kept per the `Set` contract. Yet the specification does not promise:
 
-- Kết quả luôn là `HashSet`.
-- Kết quả mutable, serializable hoặc thread-safe.
-- Thứ tự duyệt giống thứ tự stream đầu vào.
-- Kết quả được sắp xếp tự nhiên hoặc bảo đảm thứ tự chèn.
+- That the result is always a `HashSet`.
+- That the result is mutable, serializable, or thread-safe.
+- That iteration order matches the input stream order.
+- That the result is naturally sorted or guarantees insertion order.
 
-Quan trọng hơn, `Collectors.toSet()` là **unordered collector**. Với stream `"b", "a", "b", "c"`, đừng viết bài kiểm tra phụ thuộc trực tiếp vào việc `unique.toString()` phải là `[a, b, c]` hay `[b, a, c]`.
+More importantly, `Collectors.toSet()` is an **unordered collector**. With stream `"b", "a", "b", "c"`, do not write tests directly depending on `unique.toString()` being `[a, b, c]` or `[b, a, c]`.
 
-Nếu cần in kết quả để kiểm thử mà muốn thứ tự ổn định đối với các `String`:
+If you need to print results for testing and want a stable order for `String`s:
 
 ```java
 var sortedForDisplay = new java.util.TreeSet<>(unique);
 System.out.println(sortedForDisplay); // [a, b, c]
 ```
 
-Việc tạo `TreeSet` **là một bước chuyển đổi riêng**, không có nghĩa collector mặc định đã tạo `TreeSet`.
+Constructing a `TreeSet` **is a separate conversion step**, not evidence that the default collector produced a `TreeSet`.
 
-### Khi cần giữ thứ tự chèn
+### When Insertion Order Must Be Preserved
 
 ```java
 java.util.LinkedHashSet<String> ordered =
@@ -139,9 +139,9 @@ java.util.LinkedHashSet<String> ordered =
 System.out.println(ordered); // [b, a, c]
 ```
 
-Trong ví dụ stream **sequential và có encounter order**, `LinkedHashSet` giữ thứ tự thêm phần tử, nên giá trị `"b"` lặp lại không được thêm lần thứ hai. Nếu đó là hợp đồng sản phẩm, hãy chỉ rõ `LinkedHashSet` thay vì phỏng đoán hành vi hiện thời của `Collectors.toSet()`.
+In this **sequential stream with encounter order** example, `LinkedHashSet` preserves insertion order, so the repeated `"b"` is not added a second time. If that is a product contract, specify `LinkedHashSet` explicitly instead of guessing `Collectors.toSet()`'s current behavior.
 
-### Khi cần một SortedSet
+### When a `SortedSet` Is Needed
 
 ```java
 java.util.TreeSet<String> alphabetically =
@@ -152,11 +152,11 @@ java.util.TreeSet<String> alphabetically =
 System.out.println(alphabetically); // [a, b, c]
 ```
 
-`TreeSet` áp dụng thứ tự tự nhiên hoặc comparator. Với các loại phần tử tự định nghĩa, cần bảo đảm chúng có thứ tự phù hợp; việc xác định phần tử trùng theo comparator của `TreeSet` có thể khác với cách một hash-based set dùng `equals()`. Đừng thay `toSet()` bằng `TreeSet` chỉ vì muốn biết tên lớp nếu việc thay đổi quy tắc so sánh có thể làm mất dữ liệu.
+`TreeSet` applies natural ordering or a comparator. For custom element types, ensure they have suitable ordering; how `TreeSet`'s comparator determines equality can differ from how a hash-based set uses `equals()`. Do not replace `toSet()` with `TreeSet` just to know the class name if changing comparison semantics could drop data.
 
-## 5. Collector Java 10: `toUnmodifiableList()` và `toUnmodifiableSet()`
+## 5. Java 10 Collectors: `toUnmodifiableList()` and `toUnmodifiableSet()`
 
-Hai collector này được đưa vào **Java 10**, đúng với chủ đề module, và **vẫn là API hiện hành**:
+These two collectors were introduced in **Java 10**, matching the module topic, and **remain current APIs**:
 
 ```java
 var labels = java.util.stream.Stream.of("c", "a", "b")
@@ -166,15 +166,15 @@ var distinct = java.util.stream.Stream.of("b", "a", "b", "c")
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ```
 
-Bảo đảm:
+Guarantees:
 
-- `labels` là một **unmodifiable `List`** giữ encounter order của stream.
-- `distinct` là một **unmodifiable `Set`**, không giữ những phần tử trùng theo `equals()`, **không bảo đảm iteration order**.
-- Các thao tác nhằm sửa cấu trúc kết quả, như `add`, `remove` và `set`/`sort` cho list, sẽ bị từ chối.
-- Cả hai collector **không chấp nhận phần tử `null`**: khi nhận null sẽ ném `NullPointerException`.
-- Không nên suy luận một tên concrete class cho kết quả của chúng. Điều cần dựa vào là **hợp đồng unmodifiable**, không phải chi tiết triển khai.
+- `labels` is an **unmodifiable `List`** preserving the stream's encounter order.
+- `distinct` is an **unmodifiable `Set`**, dropping duplicates under `equals()`, **with no iteration order guarantee**.
+- Structural mutation operations, such as `add`, `remove`, and `set`/`sort` on lists, are rejected.
+- Both collectors **do not accept `null` elements**: receiving null throws `NullPointerException`.
+- You should not infer a concrete class name for their results. Rely on the **unmodifiable contract**, not implementation details.
 
-Ví dụ về thao tác bị từ chối:
+Examples of rejected operations:
 
 ```java
 // labels.add("d");    // UnsupportedOperationException
@@ -182,7 +182,7 @@ Ví dụ về thao tác bị từ chối:
 // distinct.add("d");  // UnsupportedOperationException
 ```
 
-Các dòng comment là thao tác **cố ý sai lúc chạy**, không phải hướng dẫn chỉnh sửa collection. Nếu cần tạo phiên bản mới:
+The commented lines are **intentionally invalid at runtime**, not instructions for editing the collection. To build a new version:
 
 ```java
 var editable = new java.util.ArrayList<>(labels);
@@ -191,19 +191,19 @@ editable.add("d");
 var nextUnmodifiable = java.util.List.copyOf(editable);
 ```
 
-`List.copyOf` cũng có từ Java 10. Nó tạo snapshot cấu trúc unmodifiable mới từ list đã chỉnh sửa; không biến `labels` ban đầu thành mutable.
+`List.copyOf` has also existed since Java 10. It creates a new unmodifiable structural snapshot from the edited list; it does not make the original `labels` mutable.
 
-### Với `toUnmodifiableSet()`, phần tử trùng bằng nhau có thể giữ bản nào?
+### With `toUnmodifiableSet()`, Which Equal Duplicate Is Kept?
 
-Tài liệu `Collectors.toUnmodifiableSet()` nêu rõ: nếu đầu vào có các phần tử trùng theo quan hệ bằng nhau, collector có thể **giữ tùy ý một phần tử trong nhóm trùng đó**.
+The `Collectors.toUnmodifiableSet()` documentation clearly states: if the input has elements equal under equality semantics, the collector may **arbitrarily preserve any element from the duplicate group**.
 
-Với các object có `equals()/hashCode()` chỉ phụ thuộc ID nhưng trường hiển thị khác nhau, không dựa vào việc đối tượng **đầu tiên** hoặc **cuối cùng** được giữ. Nếu sản phẩm cần quy tắc merge cụ thể (ví dụ ưu tiên bản cập nhật mới nhất), hãy xác định chính sách trước khi tạo Set hoặc sử dụng cấu trúc khác cho phép merge rõ ràng.
+For objects whose `equals()/hashCode()` depend only on ID while display fields differ, do not rely on whether the **first** or **last** object is retained. If the product needs a specific merge rule (such as preferring the latest update), define that policy before creating the Set or use another structure allowing explicit merging.
 
-Ví dụ an toàn chỉ nên kiểm tra rằng hai object cùng ID được nhìn như một phần tử, không giả định trường `label` nào sẽ còn lại.
+Safe assertions should only verify that two objects with the same ID collapse to one element, without assuming which `label` field remains.
 
-## 6. Dễ nhầm: `Stream.toList()` không phải `Collectors.toList()`
+## 6. Easy to Confuse: `Stream.toList()` Is Not `Collectors.toList()`
 
-Hai cú pháp:
+Two syntaxes:
 
 ```java
 var fromCollector = java.util.stream.Stream.of("a", "b")
@@ -213,21 +213,21 @@ var fromStream = java.util.stream.Stream.of("a", "b")
         .toList();
 ```
 
-Trông cùng mang chữ `toList` nhưng **khác hợp đồng**:
+They look similar with `toList` yet have **different contracts**:
 
-| API | Có từ | Kiểu giao diện trả về | Tính mutable được cam kết? |
+| API | Since | Declared return interface | Mutability guaranteed? |
 | --- | --- | --- | --- |
-| `Collectors.toList()` | Java 8 | `List<T>` | **Không có bảo đảm mutable hay unmodifiable** |
-| `Collectors.toSet()` | Java 8 | `Set<T>` | **Không có bảo đảm mutable hay unmodifiable** |
-| `Collectors.toUnmodifiableList()` | Java 10 | `List<T>` | **Bảo đảm unmodifiable** |
-| `Collectors.toUnmodifiableSet()` | Java 10 | `Set<T>` | **Bảo đảm unmodifiable** |
-| `Stream.toList()` | Java 16 | `List<T>` | **Bảo đảm unmodifiable** |
-| `Collectors.toCollection(ArrayList::new)` | Java 8 | `ArrayList<T>` | Mutable theo hợp đồng của `ArrayList` |
-| `Collectors.toCollection(LinkedHashSet::new)` | Java 8 | `LinkedHashSet<T>` | Mutable, iteration theo thứ tự chèn |
+| `Collectors.toList()` | Java 8 | `List<T>` | **No guarantee of mutable or unmodifiable** |
+| `Collectors.toSet()` | Java 8 | `Set<T>` | **No guarantee of mutable or unmodifiable** |
+| `Collectors.toUnmodifiableList()` | Java 10 | `List<T>` | **Guaranteed unmodifiable** |
+| `Collectors.toUnmodifiableSet()` | Java 10 | `Set<T>` | **Guaranteed unmodifiable** |
+| `Stream.toList()` | Java 16 | `List<T>` | **Guaranteed unmodifiable** |
+| `Collectors.toCollection(ArrayList::new)` | Java 8 | `ArrayList<T>` | Mutable per `ArrayList` contract |
+| `Collectors.toCollection(LinkedHashSet::new)` | Java 8 | `LinkedHashSet<T>` | Mutable, iterates in insertion order |
 
-Với `Stream.toList()`, Javadoc còn ghi **không bảo đảm lớp implementation hoặc khả năng serialization**. Instance trả về **có thể là value-based**; không dựa vào `==`, identity hash code hoặc synchronization dựa trên danh tính đối tượng.
+For `Stream.toList()`, the Javadoc also states **no guarantee on implementation class or serializability**. The returned instance **may be value-based**; do not rely on `==`, identity hash code, or synchronization based on object identity.
 
-**Không được suy luận rằng `Stream.toList()` trả `ArrayList` mutable** từ tên gọi hoặc từ một ví dụ trong debugger. Nếu code cần `add` hoặc `set`:
+**Do not infer that `Stream.toList()` returns a mutable `ArrayList`** from its name or a debugger example. If code needs `add` or `set`:
 
 ```java
 var editable = new java.util.ArrayList<>(
@@ -236,11 +236,11 @@ var editable = new java.util.ArrayList<>(
 editable.add("c");
 ```
 
-Vì `Stream.toList()` có từ Java 16, đoạn này phù hợp Java 17+, còn trên Java 10 hãy dùng `Collectors.toCollection(ArrayList::new)` hoặc `Collectors.toUnmodifiableList()` tùy nhu cầu.
+Since `Stream.toList()` was added in Java 16, this snippet targets Java 17+, whereas on Java 10 use `Collectors.toCollection(ArrayList::new)` or `Collectors.toUnmodifiableList()` as needed.
 
-## 7. Giới hạn về thứ tự: List khác Set
+## 7. Ordering Limits: List Differs from Set
 
-Thứ tự là một phần hợp đồng của **List** khi stream có encounter order; không phải một thuộc tính bạn tự động được nhận khi chuyển sang **Set**.
+Ordering is part of **List**'s contract when a stream has encounter order; it is not a property you automatically inherit when switching to a **Set**.
 
 ```java
 var list = java.util.stream.Stream.of("c", "a", "b")
@@ -249,32 +249,32 @@ var list = java.util.stream.Stream.of("c", "a", "b")
 System.out.println(list); // [c, a, b]
 ```
 
-Một stream tạo từ `List` hoặc `Stream.of(...)` có encounter order. `toList` của collector và `toUnmodifiableList` giữ thứ tự phần tử tương ứng. `Stream.toList()` cũng bảo toàn encounter order nếu tồn tại.
+A stream created from `List` or `Stream.of(...)` has an encounter order. `Collectors.toList` and `toUnmodifiableList` preserve element order accordingly. `Stream.toList()` also preserves encounter order if present.
 
-Với set:
+With a set:
 
 ```java
 var set = java.util.stream.Stream.of("c", "a", "b")
         .collect(java.util.stream.Collectors.toSet());
 ```
 
-Đừng phụ thuộc thứ tự duyệt của `set`. Ngay cả khi một lần chạy tình cờ in đúng `[a, b, c]`, thứ tự đó không phải hợp đồng.
+Do not rely on `set`'s iteration order. Even if one run happens to print `[a, b, c]`, that order is not a contract.
 
-Các lựa chọn khi thứ tự quan trọng:
+Choices when order matters:
 
-- **Thứ tự chèn:** `toCollection(LinkedHashSet::new)` từ một stream có encounter order.
-- **Thứ tự sắp xếp theo comparator:** `toCollection(TreeSet::new)` hoặc một `TreeSet` có comparator được truyền cho supplier.
-- **Giữ cả trùng lặp và thứ tự:** dùng `List`, không phải `Set`.
-- **Trình bày deterministic:** có thể lấy một bản sorted độc lập để hiển thị, tránh lồng logic UI vào implementation không được bảo đảm của Set.
+- **Insertion order:** `toCollection(LinkedHashSet::new)` from a stream with encounter order.
+- **Comparator-sorted order:** `toCollection(TreeSet::new)` or a `TreeSet` with a comparator passed to the supplier.
+- **Keep both duplicates and order:** use `List`, not `Set`.
+- **Deterministic presentation:** take a separate sorted copy for display, avoiding coupling UI logic to Set's unguaranteed implementation.
 
-Không nhầm “một stream có thứ tự” với “mọi collector phải bảo toàn thứ tự”; `toSet()` và `toUnmodifiableSet()` được công bố là **unordered collector**.
+Do not confuse “an ordered stream” with “every collector must preserve order”; `toSet()` and `toUnmodifiableSet()` are specified as **unordered collectors**.
 
-## 8. Giới hạn về null: không đánh đồng các API khác nhau
+## 8. Null Limits: Do Not Equate Different APIs
 
-`Collectors.toUnmodifiableList()` và `Collectors.toUnmodifiableSet()` **từ chối phần tử `null`** theo đặc tả:
+`Collectors.toUnmodifiableList()` and `Collectors.toUnmodifiableSet()` **reject `null` elements** per specification:
 
 ```java
-// Hai lời gọi này ném NullPointerException khi chạy:
+// Both calls throw NullPointerException at runtime:
 //
 // Stream.of("A", (String) null)
 //       .collect(Collectors.toUnmodifiableList());
@@ -283,11 +283,11 @@ Không nhầm “một stream có thứ tự” với “mọi collector phải 
 //       .collect(Collectors.toUnmodifiableSet());
 ```
 
-Điều này không có nghĩa tất cả các cách tạo `List`/`Set` khác nhau đều phải có cùng chính sách null. Nếu dữ liệu có thể vắng mặt, hãy lựa chọn chính sách riêng: xác thực, lọc có chủ đích, ánh xạ sang kiểu giá trị thích hợp, hoặc chọn collection tương thích với yêu cầu đó.
+This does not mean all ways of creating `List`/`Set` share the same null policy. If data can be absent, choose an explicit policy: validate, filter intentionally, map to an appropriate value type, or pick a collection compatible with that requirement.
 
-Đừng đổi `Collectors.toList()` sang `toUnmodifiableList()` hàng loạt mà không kiểm tra input nullable: ngoài giới hạn mutator, **hợp đồng về null** cũng có thể thay đổi.
+Do not mass-replace `Collectors.toList()` with `toUnmodifiableList()` without checking nullable inputs: besides mutator restrictions, the **null contract** can also change.
 
-Một cách lọc có chủ đích:
+An intentional filter:
 
 ```java
 var safeNames = java.util.stream.Stream.of(
@@ -296,25 +296,25 @@ var safeNames = java.util.stream.Stream.of(
         .collect(java.util.stream.Collectors.toUnmodifiableList());
 ```
 
-Việc bỏ `null` chỉ đúng nếu nghiệp vụ cho phép; nếu `null` biểu diễn một giá trị có ý nghĩa thì phải xử lý khác. Đặc biệt với giá trị là object mutable, unmodifiable collection cũng không tự tạo **deep immutability** cho object phần tử.
+Dropping `null` is only right if business rules allow it; if `null` represents a meaningful state, handle it differently. Especially with mutable objects, an unmodifiable collection does not automatically create **deep immutability** for element objects.
 
-## 9. Serialization và thread safety không suy luận từ debugger
+## 9. Do Not Infer Serialization and Thread Safety from the Debugger
 
-Một khi Javadoc ghi **không có bảo đảm về serializability/thread safety**, test chạy trên một phiên bản JDK không biến hai thuộc tính đó thành cam kết. Ngay cả nếu object một lần chạy:
+Once the Javadoc states **no guarantee of serializability/thread safety**, a passing test on one JDK version does not turn those properties into guarantees. Even if on one run an object:
 
-- `instanceof java.io.Serializable` cho kết quả `true`; hoặc
-- có class name trông như `ArrayList`/`HashSet`; hoặc
-- vượt qua một bài test đa luồng nhỏ,
+- returns `true` for `instanceof java.io.Serializable`; or
+- has a class name looking like `ArrayList`/`HashSet`; or
+- passes a small multithreaded test,
 
-thì kết luận “mọi kết quả của collector này đều serializable/thread-safe” vẫn **không hợp lệ**.
+the conclusion “every result from this collector is serializable/thread-safe” remains **invalid**.
 
-Nếu cần serialization ổn định qua ranh giới hệ thống, nên dùng DTO/formats có hợp đồng rõ và chọn một cấu trúc dữ liệu kiểm soát được. Nếu cần truy cập đồng thời, hãy thiết kế concurrency bằng ownership, đồng bộ hóa, immutable elements hoặc các concurrent collection thích hợp; đừng đoán từ việc stream dùng `parallel()` hay collector đang hoạt động trong pipeline song song.
+If stable serialization across system boundaries is needed, use DTOs/formats with clear contracts and pick a controlled data structure. If concurrent access is needed, design concurrency via ownership, synchronization, immutable elements, or appropriate concurrent collections; do not guess from a stream using `parallel()` or a collector working in a parallel pipeline.
 
-`Collectors.toCollection(ArrayList::new)` cũng **không biến `ArrayList` thành thread-safe**. Supplier kiểm soát **lớp collection**, không tự tạo một hợp đồng đồng thời.
+`Collectors.toCollection(ArrayList::new)` also **does not make `ArrayList` thread-safe**. The supplier controls the **collection class**, not a concurrency contract.
 
-## 10. Tại sao `var` không giải quyết được giả định sai?
+## 10. Why Doesn't `var` Fix Wrong Assumptions?
 
-Vì đây là module Java 10, nhiều khai báo dùng `var`. Nhưng `var` chỉ suy luận từ **kiểu tĩnh của biểu thức khởi tạo**:
+Since this is a Java 10 module, many declarations use `var`. Yet `var` infers solely from the **static type of the initializer expression**:
 
 ```java
 var unknownImplementation = java.util.stream.Stream.of("a", "b")
@@ -325,28 +325,28 @@ var controlledImplementation = java.util.stream.Stream.of("a", "b")
                 java.util.ArrayList::new));
 ```
 
-- `unknownImplementation` có kiểu tĩnh `List<String>`. `var` không nhìn vào object runtime để đổi kiểu thành `ArrayList<String>`.
-- `controlledImplementation` được suy luận có kiểu tĩnh `ArrayList<String>` nhờ chữ ký generic và supplier của `toCollection`.
-- Khi type của collector là interface, tránh ép kiểu xuống implementation chỉ để sử dụng method chuyên biệt. Khi yêu cầu đã là implementation cụ thể, **nói rõ ngay trong collector**.
+- `unknownImplementation` has static type `List<String>`. `var` does not inspect the runtime object to change the type to `ArrayList<String>`.
+- `controlledImplementation` is inferred to have static type `ArrayList<String>` thanks to the generic signature and `toCollection`'s supplier.
+- When a collector's type is an interface, avoid casting down to an implementation just to call specialized methods. When a concrete implementation is truly required by an algorithm, **state it directly in the collector**.
 
-Ví dụ sau **không biên dịch** nếu bỏ comment:
+The following **does not compile** if uncommented:
 
 ```java
 // unknownImplementation.ensureCapacity(100);
-// Vì kiểu tĩnh List không có ensureCapacity().
+// Because static type List has no ensureCapacity().
 ```
 
-Trong khi:
+Whereas:
 
 ```java
-controlledImplementation.ensureCapacity(100); // Hợp lệ.
+controlledImplementation.ensureCapacity(100); // Valid.
 ```
 
-Đừng suy luận kiểu từ việc IDE hiển thị class runtime khi debug. Khác biệt giữa **static type** và **runtime implementation** vẫn có ý nghĩa như trong các khai báo Java tường minh.
+Do not infer types from what the IDE displays as the runtime class while debugging. The distinction between **static type** and **runtime implementation** remains just as meaningful as with explicit Java type declarations.
 
-## 11. Ví dụ hoàn chỉnh Java 17+: kiểm chứng đúng hợp đồng thay vì tên class
+## 11. Complete Java 17+ Example: Testing Contracts Instead of Class Names
 
-Tạo tệp **`CollectorImplementationContractDemo.java`**:
+Create the file **`CollectorImplementationContractDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -449,14 +449,14 @@ public final class CollectorImplementationContractDemo {
 }
 ```
 
-Biên dịch theo Java 17 (dùng `Stream.toList()` và pattern matching cho `instanceof`):
+Compile for Java 17 (uses `Stream.toList()` and pattern matching for `instanceof`):
 
 ```bash
 javac --release 17 CollectorImplementationContractDemo.java
 java CollectorImplementationContractDemo
 ```
 
-Đầu ra chính xác đã được kiểm tra:
+Exact verified output:
 
 ```text
 toList=[c, a, b]
@@ -475,145 +475,145 @@ unmodifiableList null=NullPointerException
 unmodifiableSet null=NullPointerException
 ```
 
-Giải thích chính xác:
+Exact explanation:
 
-1. `toList=[c, a, b]` cho thấy dữ liệu từ stream có encounter order được lưu theo thứ tự. **Không** dựa vào điều này để xác định tên class implementation.
-2. `toSet sorted view=[a, b, c]` là kết quả khi **chủ động tạo `TreeSet` từ set mặc định chỉ để hiển thị**; nó không chứng minh `Collectors.toSet()` đã trả `TreeSet`.
-3. `ArrayList controlled` minh họa supplier `ArrayList::new`: có thể `add` và `sort` theo contract của `ArrayList`.
-4. `LinkedHashSet controlled` giữ thứ tự chèn trong pipeline sequential và chỉ giữ một phần tử `"b"`.
-5. `toUnmodifiableList` và `toUnmodifiableSet` có hành vi unmodifiable được cam kết; các phép `add` được bắt lỗi có chủ đích.
-6. `Stream.toList()` từ Java 16 cũng không cho `set`; muốn sửa thì tạo một `ArrayList` mới.
-7. Hai object `Token` có cùng `id` và khác `label` được xem là bằng nhau; `toUnmodifiableSet` giữ một object. Chương trình **không in label được giữ** vì đặc tả không hứa chọn object đầu hay cuối.
-8. Hai collector unmodifiable đều từ chối phần tử `null`.
+1. `toList=[c, a, b]` shows data from a stream with encounter order is stored in order. **Do not** rely on this to determine the implementation class name.
+2. `toSet sorted view=[a, b, c]` is the result of **explicitly creating a `TreeSet` from the default set solely for display**; it does not prove `Collectors.toSet()` returned a `TreeSet`.
+3. `ArrayList controlled` illustrates supplier `ArrayList::new`: `add` and `sort` work per `ArrayList`'s contract.
+4. `LinkedHashSet controlled` preserves insertion order in the sequential pipeline and keeps only one `"b"` element.
+5. `toUnmodifiableList` and `toUnmodifiableSet` have guaranteed unmodifiable behavior; `add` attempts intentionally trigger errors.
+6. `Stream.toList()` from Java 16 also disallows `set`; to modify, construct a new `ArrayList`.
+7. Two `Token` objects sharing `id` with different `label`s are considered equal; `toUnmodifiableSet` keeps one object. The program **does not print which label was kept** because the spec does not promise first or last.
+8. Both unmodifiable collectors reject `null` elements.
 
-Lệnh chạy dùng Java 17 nhưng các collector được giới thiệu từ Java 10 vẫn là kiến thức có hiệu lực trên JDK mới. Với dự án đặt giới hạn Java 10, bỏ lời gọi `Stream.toList()` và đổi cú pháp `instanceof Token token` thành kiểu kiểm tra/cast cổ điển; nguyên tắc về `Collectors.toList/toSet/toCollection/toUnmodifiable*` không đổi.
+The run command uses Java 17, yet the collectors introduced in Java 10 remain valid knowledge on newer JDKs. For projects capped at Java 10, omit the `Stream.toList()` call and replace `instanceof Token token` with classic check-and-cast syntax; the principles for `Collectors.toList/toSet/toCollection/toUnmodifiable*` do not change.
 
-## 12. Chọn API theo hợp đồng bạn thực sự cần
+## 12. Choosing the API Matching the Contract You Actually Need
 
-| Nhu cầu | API phù hợp | Lý do |
+| Need | Suitable API | Reason |
 | --- | --- | --- |
-| Tích lũy thành list, không phụ thuộc implementation | `collect(Collectors.toList())` | Giao diện `List`, thứ tự phần tử theo encounter order |
-| Tích lũy thành set, không phụ thuộc implementation/thứ tự | `collect(Collectors.toSet())` | Giao diện `Set`, loại phần tử trùng theo hợp đồng |
-| Muốn list **unmodifiable** từ Java 10 | `collect(Collectors.toUnmodifiableList())` | Hợp đồng unmodifiable rõ, từ chối `null` |
-| Muốn set **unmodifiable** từ Java 10 | `collect(Collectors.toUnmodifiableSet())` | Không sửa, không chấp nhận `null` |
-| Muốn list unmodifiable trên Java 16+ | `stream.toList()` | Cú pháp trực tiếp, không cho mutator |
-| Cần `ArrayList` editable rõ ràng | `collect(Collectors.toCollection(ArrayList::new))` | Supplier và kiểu trả về xác định |
-| Cần `LinkedHashSet` theo thứ tự chèn | `collect(Collectors.toCollection(LinkedHashSet::new))` | Implementation rõ, giữ insertion order |
-| Cần `TreeSet` sắp thứ tự | `collect(Collectors.toCollection(TreeSet::new))` | Sorted set và quy tắc so sánh rõ |
-| Nhận kết quả unmodifiable nhưng muốn sửa bản riêng | `new ArrayList<>(result)` hoặc `new LinkedHashSet<>(result)` | Sao chép sang object mutable tách biệt |
+| Accumulate into a list without depending on implementation | `collect(Collectors.toList())` | `List` interface, element order follows encounter order |
+| Accumulate into a set without depending on implementation/order | `collect(Collectors.toSet())` | `Set` interface, removes duplicates per contract |
+| Want an **unmodifiable** list since Java 10 | `collect(Collectors.toUnmodifiableList())` | Clear unmodifiable contract, rejects `null` |
+| Want an **unmodifiable** set since Java 10 | `collect(Collectors.toUnmodifiableSet())` | Unmodifiable, rejects `null` |
+| Want an unmodifiable list on Java 16+ | `stream.toList()` | Direct syntax, blocks mutators |
+| Need an explicitly editable `ArrayList` | `collect(Collectors.toCollection(ArrayList::new))` | Deterministic supplier and return type |
+| Need a `LinkedHashSet` in insertion order | `collect(Collectors.toCollection(LinkedHashSet::new))` | Explicit implementation, preserves insertion order |
+| Need a sorted `TreeSet` | `collect(Collectors.toCollection(TreeSet::new))` | Sorted set and clear comparison rules |
+| Received an unmodifiable result yet need a private editable copy | `new ArrayList<>(result)` or `new LinkedHashSet<>(result)` | Copies into a separate mutable object |
 
-Nếu hệ thống không cần tính chất riêng của class, **không nên phụ thuộc vào class**. Khi class là điều kiện thật sự của thuật toán, đặt yêu cầu đó trong code theo cách được Javadoc công bố, không dựa vào cast hoặc việc quan sát kết quả tại runtime.
+If the system does not need class-specific traits, **do not depend on a concrete class**. When a class is a genuine requirement of an algorithm, express that requirement in code in the manner published by the Javadoc, rather than relying on casts or runtime observations.
 
-## 13. Những lỗi review thường gặp
+## 13. Common Code-Review Mistakes
 
-### 13.1. Cast kết quả `toList()` thành `ArrayList`
+### 13.1. Casting `toList()` Results to `ArrayList`
 
 ```java
 var list = java.util.stream.Stream.of("A", "B")
         .collect(java.util.stream.Collectors.toList());
 
-// Rủi ro ClassCastException do không có bảo đảm concrete type:
+// ClassCastException risk due to no concrete type guarantee:
 // java.util.ArrayList<String> assumed =
 //         (java.util.ArrayList<String>) list;
 ```
 
-Thay bằng `toCollection(ArrayList::new)` hoặc dùng một constructor `new ArrayList<>(list)`. Không cần cast khi đã có supplier.
+Replace with `toCollection(ArrayList::new)` or use constructor `new ArrayList<>(list)`. No cast is needed when a supplier is used.
 
-### 13.2. Nghĩ `toSet()` luôn trả `HashSet`
+### 13.2. Thinking `toSet()` Always Returns `HashSet`
 
-Sai. Đây là một cách triển khai có thể quan sát, không phải API contract. Phương thức collector còn được công bố là **unordered**. Dùng `toCollection(HashSet::new)` khi cần `HashSet` cụ thể, `LinkedHashSet::new` khi cần thứ tự chèn, hoặc `TreeSet::new` khi cần sắp xếp.
+Wrong. That is merely an observable implementation, not an API contract. The collector method is also documented as **unordered**. Use `toCollection(HashSet::new)` when `HashSet` specifically is needed, `LinkedHashSet::new` when insertion order is needed, or `TreeSet::new` when sorting is needed.
 
-### 13.3. Nghĩ `Collectors.toList()` chắc chắn mutable
+### 13.3. Thinking `Collectors.toList()` Is Guaranteed Mutable
 
-Sai. Javadoc nói **không bảo đảm tính mutable**. Nếu cần sửa, hãy tạo collection mutable bằng supplier hoặc constructor rõ ràng.
+Wrong. The Javadoc states **mutability is not guaranteed**. If modification is required, create a mutable collection via an explicit supplier or constructor.
 
-### 13.4. Nghĩ hai tên `toList` có cùng hợp đồng
+### 13.4. Thinking Both `toList` Names Share the Same Contract
 
-Sai. `Stream.toList()` từ Java 16 **cam kết unmodifiable**, còn `Collectors.toList()` không cam kết mutable hay unmodifiable. Đổi một cú pháp sang cú pháp kia có thể làm lệnh `add` vốn đang hoạt động trên một runtime bị `UnsupportedOperationException`.
+Wrong. Java 16's `Stream.toList()` **guarantees unmodifiable**, whereas `Collectors.toList()` guarantees neither mutable nor unmodifiable. Swapping one for the other can cause an `add` call that previously worked on one runtime to fail with `UnsupportedOperationException`.
 
-### 13.5. Dùng kết quả `Set` để kiểm tra thứ tự hiển thị
+### 13.5. Using a `Set` Result to Assert Display Order
 
-Sai. `toSet()` và `toUnmodifiableSet()` là unordered collectors. Nếu thứ tự là yêu cầu sản phẩm, chọn collection phù hợp ngay từ đầu hoặc sắp xếp bản hiển thị độc lập.
+Wrong. `toSet()` and `toUnmodifiableSet()` are unordered collectors. If order is a product requirement, choose a suitable collection upfront or sort an independent display copy.
 
-### 13.6. Cho rằng `toUnmodifiableSet()` luôn chọn bản trùng xuất hiện đầu
+### 13.6. Assuming `toUnmodifiableSet()` Always Picks the First Duplicate
 
-Sai. Khi hai object `equals()` bằng nhau nhưng dữ liệu hiển thị khác nhau, collector có thể giữ một bản **tùy ý**. Cần chính sách merge trước khi collect nếu bản nào được giữ có ý nghĩa.
+Wrong. When two objects are `equals()` yet differ in display fields, the collector may retain an **arbitrary** copy. An explicit merge policy before collecting is needed if which copy remains matters.
 
-### 13.7. Thấy triển khai là `Serializable` rồi mặc định dữ liệu luôn serialize được
+### 13.7. Seeing an Implementation Is `Serializable` and Assuming Data Is Always Serializable
 
-Sai. Những collector không cam kết serialization không phải abstraction cho một format lưu trữ ổn định; khi cần điều này phải kiểm tra hợp đồng của từng kiểu và tất cả phần tử.
+Wrong. Collectors that do not promise serialization are not an abstraction for a stable storage format; when serialization is needed, check the contract of each type and all elements.
 
-### 13.8. Nghĩ collection unmodifiable làm phần tử bất biến
+### 13.8. Thinking an Unmodifiable Collection Makes Elements Immutable
 
-Sai. Danh sách/tập hợp có thể không sửa được qua interface nhưng object phần tử vẫn mutable. Nếu `equals()/hashCode()` của phần tử Set phụ thuộc field mutable, việc thay đổi có thể làm hành vi tập hợp không nhất quán. Chọn immutable element khi cần bộ dữ liệu thực sự ổn định.
+Wrong. A list or set may disallow edits through its interface while element objects remain mutable. If a Set element's `equals()/hashCode()` depends on mutable fields, mutations can break set consistency. Choose immutable elements when a truly stable dataset is required.
 
-### 13.9. Cho rằng `parallelStream()` biến collection kết quả thành thread-safe
+### 13.9. Assuming `parallelStream()` Makes the Resulting Collection Thread-Safe
 
-Sai. Các cơ chế tích lũy song song và đặc tính thread-safety của **collection cuối cùng** là hai vấn đề khác nhau. Nếu chia sẻ mutable collection giữa nhiều thread, thiết kế đồng bộ hóa/ownership riêng.
+Wrong. Parallel accumulation mechanisms and thread-safety of the **final collection** are two distinct matters. If sharing a mutable collection across multiple threads, design synchronization/ownership explicitly.
 
-## 14. Checklist kiểm tra khi viết và review Collector
+## 14. Checklist When Writing and Reviewing Collectors
 
-- [ ] Code chỉ dựa vào API `List`/`Set` nếu collector không cam kết concrete implementation.
-- [ ] Không cast đầu ra `Collectors.toList()` sang `ArrayList` hay `toSet()` sang `HashSet` dựa trên một lần debug.
-- [ ] Nếu cần concrete class, dùng `toCollection(Supplier)` với class mục tiêu.
-- [ ] Nếu cần mutable, chọn loại collection mutable hoặc tạo bản mutable copy rõ ràng.
-- [ ] Nếu cần unmodifiable, chọn `toUnmodifiableList/Set` (Java 10+) hoặc `Stream.toList()` (Java 16+) phù hợp.
-- [ ] Nhận diện chính xác chính sách `null` của từng API; không tự thay collector khi dữ liệu nullable.
-- [ ] Không dựa vào thứ tự duyệt của Set tạo từ unordered collector.
-- [ ] Nếu phần tử Set có thể trùng theo `equals()`, đã xác định xử lý/merge trước nếu quan trọng bản nào còn lại.
-- [ ] Không dùng `getClass()`, `==` hoặc serialization thành cơ sở suy ra những hợp đồng Javadoc không cam kết.
-- [ ] Không coi một mutable result collection tự động thread-safe.
-- [ ] Tính bất biến của object phần tử đã được xem xét riêng, không đánh đồng với unmodifiable collection.
-- [ ] Bài test kiểm tra **hành vi cần thiết** thay vì tên implementation tình cờ trên một JDK.
+- [ ] Code relies only on `List`/`Set` APIs if the collector does not guarantee a concrete implementation.
+- [ ] Does not cast `Collectors.toList()` output to `ArrayList` or `toSet()` output to `HashSet` based on a debugging observation.
+- [ ] When a concrete class is needed, uses `toCollection(Supplier)` with the target class.
+- [ ] When mutability is needed, chooses a mutable collection type or explicitly creates a mutable copy.
+- [ ] When unmodifiability is needed, chooses `toUnmodifiableList/Set` (Java 10+) or `Stream.toList()` (Java 16+) appropriately.
+- [ ] Accurately identifies the `null` policy of each API; does not swap collectors blindly on nullable data.
+- [ ] Does not rely on iteration order of a Set built by an unordered collector.
+- [ ] If Set elements can duplicate under `equals()`, pre-collection handling/merging is defined if which copy remains matters.
+- [ ] Does not use `getClass()`, `==`, or serialization to assume guarantees omitted from Javadoc.
+- [ ] Does not treat a mutable result collection as automatically thread-safe.
+- [ ] Element object immutability has been evaluated separately, not conflated with unmodifiable collections.
+- [ ] Tests verify **required behavior** rather than an incidental implementation name on one JDK.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `Collectors.toList()` có bảo đảm trả về `ArrayList` không?
+**Question 1.** Does `Collectors.toList()` guarantee returning an `ArrayList`?
 
-**Đáp án:** Không. Nó trả một `List` và không cam kết class triển khai cụ thể, mutability, serializability hoặc thread-safety.
+**Answer:** No. It returns a `List` and guarantees no concrete implementation class, mutability, serializability, or thread-safety.
 
-**Câu 2.** Nếu cần gọi `ensureCapacity()` trên kết quả, nên viết gì?
+**Question 2.** If you need to call `ensureCapacity()` on the result, what should you write?
 
-**Đáp án:** Dùng `collect(Collectors.toCollection(ArrayList::new))` để nhận `ArrayList` thực sự, hoặc chủ động tạo `new ArrayList<>(result)`. Không cast kết quả mặc định theo giả định.
+**Answer:** Use `collect(Collectors.toCollection(ArrayList::new))` to obtain an actual `ArrayList`, or explicitly construct `new ArrayList<>(result)`. Do not cast the default result based on assumptions.
 
-**Câu 3.** Với stream `"b", "a", "b"`, có thể bảo đảm `Collectors.toSet()` duyệt theo thứ tự `"b", "a"` không?
+**Question 3.** With stream `"b", "a", "b"`, can you guarantee `Collectors.toSet()` iterates in `"b", "a"` order?
 
-**Đáp án:** Không. `toSet()` là unordered collector. Muốn thứ tự chèn, dùng `toCollection(LinkedHashSet::new)` từ stream có encounter order.
+**Answer:** No. `toSet()` is an unordered collector. For insertion order, use `toCollection(LinkedHashSet::new)` from a stream with encounter order.
 
-**Câu 4.** `Collectors.toUnmodifiableList()` và `Stream.toList()` có cùng thời điểm xuất hiện trong Java không?
+**Question 4.** Were `Collectors.toUnmodifiableList()` and `Stream.toList()` introduced in the same Java version?
 
-**Đáp án:** Không. Collector unmodifiable list có từ Java 10; phương thức trực tiếp `Stream.toList()` có từ Java 16. Cả hai trả list không sửa được, nhưng không nên suy luận chúng có cùng class triển khai.
+**Answer:** No. The unmodifiable list collector arrived in Java 10; the direct `Stream.toList()` method arrived in Java 16. Both return unmodifiable lists, yet you should not assume they share the same implementation class.
 
-**Câu 5.** Kết quả `Collectors.toList()` hiện tại gọi `add` thành công. Có thể viết production code dựa vào hành vi đó không?
+**Question 5.** Calling `add` on `Collectors.toList()` currently succeeds. Can production code rely on that behavior?
 
-**Đáp án:** Không nên. Đặc tả collector không bảo đảm mutable; muốn một list mutable thì yêu cầu rõ bằng `toCollection(ArrayList::new)`.
+**Answer:** No. The collector specification does not guarantee mutability; if a mutable list is wanted, request it explicitly via `toCollection(ArrayList::new)`.
 
-**Câu 6.** Hai object có cùng ID theo `equals()` nhưng nhãn khác nhau được đưa vào `toUnmodifiableSet()`. Có bảo đảm nhãn nào được giữ không?
+**Question 6.** Two objects share the same ID under `equals()` yet have different labels and are passed into `toUnmodifiableSet()`. Is there a guarantee which label is kept?
 
-**Đáp án:** Không. Collector chọn một phần tử trùng bất kỳ. Nếu chọn bản nào quan trọng, hãy xử lý trước bằng quy tắc nghiệp vụ cụ thể.
+**Answer:** No. The collector picks an arbitrary duplicate element. If which copy remains matters, resolve it beforehand using explicit business rules.
 
-**Câu 7.** `toUnmodifiableList()` có tự bỏ phần tử `null` hay cho phép giữ chúng?
+**Question 7.** Does `toUnmodifiableList()` silently drop `null` elements or allow keeping them?
 
-**Đáp án:** Không. Collector này từ chối `null` bằng `NullPointerException`. Cần xử lý null theo yêu cầu nghiệp vụ trước khi thu thập.
+**Answer:** Neither. This collector rejects `null` with `NullPointerException`. Handle null per business rules before collecting.
 
-**Câu 8.** Tại sao in `new TreeSet<>(resultSet)` không chứng minh `Collectors.toSet()` là sorted collector?
+**Question 8.** Why does printing `new TreeSet<>(resultSet)` not prove `Collectors.toSet()` is a sorted collector?
 
-**Đáp án:** Thứ tự đến từ việc tạo **một TreeSet mới**, không từ Set do collector mặc định sinh ra.
+**Answer:** The order comes from constructing **a new `TreeSet`**, not from the Set produced by the default collector.
 
-**Câu 9.** `var result = stream.collect(Collectors.toList());` có suy luận kiểu tĩnh `ArrayList` nếu runtime đang dùng `ArrayList` không?
+**Question 9.** Does `var result = stream.collect(Collectors.toList());` infer static type `ArrayList` if the runtime happens to use `ArrayList`?
 
-**Đáp án:** Không. `var` dựa vào kiểu khai báo của biểu thức, tức `List<T>`. Khi dùng `toCollection(ArrayList::new)` thì kiểu trả về suy luận có thể là `ArrayList<T>`.
+**Answer:** No. `var` uses the expression's declared type, i.e., `List<T>`. Only with `toCollection(ArrayList::new)` can the inferred return type be `ArrayList<T>`.
 
-**Câu 10.** Có thể dùng kết quả `toCollection(ArrayList::new)` để chia sẻ giữa nhiều thread mà không đồng bộ vì collector hỗ trợ stream song song không?
+**Question 10.** Can the result of `toCollection(ArrayList::new)` be shared across multiple threads without synchronization because the collector supports parallel streams?
 
-**Đáp án:** Không. `ArrayList` không tự thread-safe; cách collect dữ liệu và việc truy cập kết quả sau đó là hai khía cạnh riêng.
+**Answer:** No. `ArrayList` is not inherently thread-safe; how data is collected and how the result is accessed afterward are two separate concerns.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java SE — `Collectors.toList`, `toSet`, `toCollection`, `toUnmodifiableList`, `toUnmodifiableSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): hợp đồng kiểu kết quả, độ ổn định, mutability và unordered collector.
-- [Java SE — `Stream.toList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#toList()): list unmodifiable từ Java 16, không bảo đảm implementation type hoặc serializability.
-- [Java SE — `Collection`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): optional mutator, unmodifiable collection và sự khác biệt với deep immutable.
-- [Java SE — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): cách tạo một snapshot unmodifiable từ một collection.
-- [Java SE — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashSet.html): bảo đảm iteration theo thứ tự chèn.
-- [Java SE — `TreeSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): sorted set theo natural ordering hoặc comparator.
-- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): đặc tính của `toUnmodifiable*`, thứ tự duyệt và cách chọn tùy ý phần tử trùng.
+- [Java SE — `Collectors.toList`, `toSet`, `toCollection`, `toUnmodifiableList`, `toUnmodifiableSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): result type contracts, stability, mutability, and unordered collectors.
+- [Java SE — `Stream.toList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#toList()): unmodifiable list since Java 16, no guarantee on implementation type or serializability.
+- [Java SE — `Collection`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): optional mutators, unmodifiable collections, and differences from deep immutability.
+- [Java SE — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): creating an unmodifiable snapshot from a collection.
+- [Java SE — `LinkedHashSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashSet.html): guarantees insertion-order iteration.
+- [Java SE — `TreeSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): sorted set using natural ordering or a comparator.
+- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): characteristics of `toUnmodifiable*`, iteration order, and arbitrary selection of duplicates.

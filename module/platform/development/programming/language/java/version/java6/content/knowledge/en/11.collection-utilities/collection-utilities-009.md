@@ -1,44 +1,44 @@
-# Hợp đồng `equals()` và `hashCode()` của `Map.Entry<K, V>`
+# The `equals()` and `hashCode()` Contract of `Map.Entry<K, V>`
 
-## 1. Hiểu đúng một `Map.Entry`
+## 1. Understanding a `Map.Entry` Correctly
 
-`Map.Entry<K, V>` đại diện cho **một cặp ánh xạ khóa → giá trị**. Entry có thể được lấy từ `map.entrySet()` hoặc được tạo độc lập bởi `Map.entry(k, v)`, `AbstractMap.SimpleEntry`, `AbstractMap.SimpleImmutableEntry`. Các cách này vẫn được hỗ trợ trong Java hiện đại.
+`Map.Entry<K, V>` represents **a key → value mapping pair**. An entry can be obtained from `map.entrySet()` or created standalone via `Map.entry(k, v)`, `AbstractMap.SimpleEntry`, or `AbstractMap.SimpleImmutableEntry`. These approaches remain supported in modern Java.
 
-Hai entry xuất phát từ hai map khác nhau hoặc từ hai lớp triển khai khác nhau vẫn có thể bằng nhau. Java định nghĩa `equals` và `hashCode` **theo nội dung cặp khóa/giá trị**, không theo danh tính object, tên lớp hay map sở hữu entry. Đây là hợp đồng đang có hiệu lực trong Java hiện nay. Ví dụ chạy được trên **Java 17+**.
+Two entries originating from different maps or different implementation classes can still be equal. Java defines `equals` and `hashCode` **by the contents of the key/value pair**, not by object identity, class name, or the owning map. This is the active contract in Java today. Examples run on **Java 17+**.
 
-## 2. Hợp đồng `equals(Object)`
+## 2. The `equals(Object)` Contract
 
-Hai entry `a` và `b` bằng nhau khi đối tượng so sánh cũng là `Map.Entry` và **cả khóa lẫn giá trị** tương đương theo `equals`:
+Two entries `a` and `b` are equal when the compared object is also a `Map.Entry` and **both key and value** are equal according to `equals`:
 
 ~~~java
 Objects.equals(a.getKey(), b.getKey())
         && Objects.equals(a.getValue(), b.getValue())
 ~~~
 
-Đây là biểu thức **minh họa trong một ngữ cảnh đã khai báo `a`/`b`**, không phải chương trình độc lập. `Objects.equals(x, y)` trả `true` khi cả hai cùng `null` hoặc khi `x != null` và `x.equals(y)`. Nó tránh `NullPointerException` khi thành phần có thể `null`.
+This is an expression **illustrating a context where `a`/`b` are already declared**, not a standalone program. `Objects.equals(x, y)` returns `true` when both are `null` or when `x != null` and `x.equals(y)`. It prevents `NullPointerException` when either component can be `null`.
 
-| Entry A | Entry B | Bằng nhau? | Giải thích |
+| Entry A | Entry B | Equal? | Explanation |
 | --- | --- | --- | --- |
-| `("k", 10)` | `("k", 10)` | Có | Cả hai thành phần bằng nhau |
-| `("k", 10)` | `("k", 11)` | Không | Giá trị khác |
-| `("k", 10)` | `("z", 10)` | Không | Khóa khác |
-| `(null, 10)` | `(null, 10)` | Có | Hai khóa cùng `null` |
-| `("k", null)` | `("k", null)` | Có | Hai giá trị cùng `null` |
+| `("k", 10)` | `("k", 10)` | Yes | Both components are equal |
+| `("k", 10)` | `("k", 11)` | No | Values differ |
+| `("k", 10)` | `("z", 10)` | No | Keys differ |
+| `(null, 10)` | `(null, 10)` | Yes | Both keys are `null` |
+| `("k", null)` | `("k", null)` | Yes | Both values are `null` |
 
-Lưu ý: bảng thể hiện **quy tắc equality**, còn việc tạo một entry chứa `null` phụ thuộc từng implementation. `Map.entry(null, 10)` không hợp lệ; một số lớp khác chấp nhận null.
+Note: the table illustrates the **equality rules**, while whether an entry containing `null` can be created depends on the implementation. `Map.entry(null, 10)` is invalid; some other classes accept `null`.
 
-Vì `equals` dùng cả hai thành phần, chỉ kiểm tra `getKey()` sẽ thiếu điều kiện. `==` so sánh **tham chiếu có trùng nhau không**, vì thế không thay được `equals`. Entry cần tuân thủ hợp đồng của `Object.equals` (phản xạ, đối xứng, bắc cầu, nhất quán khi trạng thái không đổi). Đặc biệt, entry do bạn tự viết phải so sánh tương thích với mọi implementation hợp lệ của `Map.Entry`, không chỉ với cùng lớp.
+Because `equals` uses both components, checking only `getKey()` misses a condition. `==` compares **whether two references point to the same object**, so it cannot replace `equals`. Entries must adhere to the `Object.equals` contract (reflexive, symmetric, transitive, consistent while state is unchanged). In particular, a custom entry implementation you write must compare compatibly with any valid `Map.Entry` implementation, not only instances of the same class.
 
-## 3. Hợp đồng `hashCode()`
+## 3. The `hashCode()` Contract
 
-Hash của một entry được Java quy định **chính xác**:
+The hash of an entry is **precisely** specified by Java:
 
 ~~~java
 (key == null ? 0 : key.hashCode())
         ^ (value == null ? 0 : value.hashCode())
 ~~~
 
-Toán tử `^` là **XOR theo bit**, không phải phép lũy thừa. Biểu thức tương đương khi viết phương thức trong một lớp triển khai:
+The `^` operator is **bitwise XOR**, not exponentiation. The equivalent expression when writing the method in an implementation class:
 
 ~~~java
 @Override
@@ -47,20 +47,20 @@ public int hashCode() {
 }
 ~~~
 
-Đoạn mã trên là **phương thức cần đặt trong lớp**, không chạy độc lập; `Objects` thuộc `java.util`. `Objects.hashCode(null)` trả về `0`.
+The code above is a **method to place inside a class**, not runnable standalone; `Objects` is in `java.util`. `Objects.hashCode(null)` returns `0`.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Nếu `a.equals(b) == true` thì **bắt buộc** `a.hashCode() == b.hashCode()`.
-- Hash bằng nhau **không** suy ra `equals` bằng nhau. Ví dụ `("A", "B")` và `("B", "A")` cùng hash vì `x ^ y == y ^ x`, nhưng khác khóa và khác giá trị khi xét đúng vị trí.
-- Không thay XOR bằng `Objects.hash(key, value)`: hàm này ghép hash kiểu mảng, **không** theo công thức bắt buộc của `Map.Entry`.
-- `Map.hashCode()` của **cả map** là tổng hash code của các entry trong `entrySet()`. Đừng nhầm với hash code của **một entry**.
+- If `a.equals(b) == true`, then `a.hashCode() == b.hashCode()` **is mandatory**.
+- Equal hashes do **not** imply `equals` returns true. For example, `("A", "B")` and `("B", "A")` have the same hash because `x ^ y == y ^ x`, yet differ in key and value when positions matter.
+- Do not replace XOR with `Objects.hash(key, value)`: that helper combines hashes like an array, **not** following `Map.Entry`'s mandatory formula.
+- `Map.hashCode()` for an **entire map** is the sum of the hash codes of the entries in `entrySet()`. Do not confuse it with the hash code of a **single entry**.
 
-Tính nhất quán giữa `equals` và `hashCode` rất cần thiết khi đưa `Map.Entry` vào `HashSet`, dùng làm khóa cho `HashMap` hoặc gọi `map.entrySet().contains(candidate)`.
+Consistency between `equals` and `hashCode` is essential when placing `Map.Entry` into a `HashSet`, using it as a key in a `HashMap`, or calling `map.entrySet().contains(candidate)`.
 
-## 4. Ví dụ chạy được bằng Java 17+
+## 4. Runnable Example on Java 17+
 
-Tạo tệp **`MapEntryContractDemo.java`** chứa mã đầy đủ dưới đây:
+Create file **`MapEntryContractDemo.java`** containing the full code below:
 
 ~~~java
 import java.util.AbstractMap;
@@ -71,7 +71,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public class MapEntryContractDemo {
-    // Triển khai một entry độc lập, không cho thay value.
+    // Implements a standalone entry that disallows changing value.
     static final class ReadOnlyEntry<K, V> implements Map.Entry<K, V> {
         private final K key;
         private final V value;
@@ -156,14 +156,14 @@ public class MapEntryContractDemo {
 }
 ~~~
 
-Tại thư mục chứa tệp, chạy:
+In the directory containing the file, run:
 
 ~~~bash
 javac MapEntryContractDemo.java
 java MapEntryContractDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 same mapping: true
@@ -182,55 +182,55 @@ but not equals: false
 snapshot unchanged: 10
 ~~~
 
-**Phân tích kết quả:**
+**Result analysis:**
 
-1. `a` tạo bởi `Map.entry`, `b` bởi `SimpleEntry`, `custom` bởi class tự viết. Ba entry này có cùng ánh xạ `("lan", 10)` nên đều bằng nhau và có cùng hash.
-2. `c` có cùng khóa nhưng giá trị `11` nên `a.equals(c)` là `false`.
-3. Hai entry có khóa `null` được tạo bằng implementation cho phép null, chứng minh `equals/hashCode` xử lý null an toàn.
-4. `HashSet.contains(b)` tìm được entry `a` đã chèn; `map.entrySet().contains(b)` nhận ra cặp ánh xạ tương đương trong map.
-5. `ab` và `ba` có hash trùng mà không bằng nhau, vì XOR có va chạm.
-6. `Map.Entry.copyOf` tạo bản sao tách khỏi map; đổi giá trị trong `map` không làm đổi `snapshot`.
+1. `a` is created via `Map.entry`, `b` via `SimpleEntry`, and `custom` via our custom class. These three entries share the same mapping `("lan", 10)`, so all are equal and have the same hash.
+2. `c` has the same key but value `11`, so `a.equals(c)` is `false`.
+3. Two entries with a `null` key created by null-permitting implementations prove `equals/hashCode` handle `null` safely.
+4. `HashSet.contains(b)` finds the inserted entry `a`; `map.entrySet().contains(b)` recognizes the equivalent mapping pair inside the map.
+5. `ab` and `ba` have colliding hashes without being equal, because XOR collides.
+6. `Map.Entry.copyOf` creates a copy detached from the map; changing the value in `map` does not change `snapshot`.
 
-## 5. Cách tạo entry và vấn đề `null`
+## 5. Creating Entries and the `null` Issue
 
-| Cách lấy entry | `setValue` | Cho phép khóa/giá trị `null` | Quan hệ với map |
+| Way of obtaining entry | `setValue` | Allows `null` key/value | Relationship with map |
 | --- | --- | --- | --- |
-| `Map.entry(k, v)` (Java 9+) | Không | Không | Độc lập |
-| `new AbstractMap.SimpleEntry<>(k, v)` | Có | Có | Độc lập nếu tự tạo |
-| `new AbstractMap.SimpleImmutableEntry<>(k, v)` | Không | Có | Độc lập nếu tự tạo |
-| `Map.Entry.copyOf(e)` (Java 17+) | Không | Không | Bản sao độc lập |
-| Entry từ iterator của `map.entrySet()` | Tùy implementation | Tùy map | Có liên hệ với map trong quá trình duyệt |
+| `Map.entry(k, v)` (Java 9+) | No | No | Standalone |
+| `new AbstractMap.SimpleEntry<>(k, v)` | Yes | Yes | Standalone if created directly |
+| `new AbstractMap.SimpleImmutableEntry<>(k, v)` | No | Yes | Standalone if created directly |
+| `Map.Entry.copyOf(e)` (Java 17+) | No | No | Independent copy |
+| Entry from `map.entrySet()` iterator | Depends on implementation | Depends on map | Linked to map during iteration |
 
-`Map.entry` ném `NullPointerException` khi khóa hoặc giá trị là null. `Map.Entry.copyOf(e)` cũng ném ngoại lệ này khi `e`, khóa hay giá trị của `e` là null. Khi cần sao chép một entry chứa null, có thể dùng `new AbstractMap.SimpleImmutableEntry<>(e)`.
+`Map.entry` throws `NullPointerException` when key or value is `null`. `Map.Entry.copyOf(e)` likewise throws it when `e`, its key, or its value is `null`. When you need to copy an entry containing `null`, you can use `new AbstractMap.SimpleImmutableEntry<>(e)`.
 
-**Không nên giữ một entry lấy qua iterator của `map.entrySet()` rồi giả định nó tiếp tục hoạt động sau khi quá trình duyệt kết thúc hoặc map đã đổi.** Theo API, liên hệ với map được bảo đảm trong khi duyệt; hành vi ngoài thời điểm đó, hoặc sau khi map bị chỉnh sửa theo cách không phải `setValue` của entry, không được xác định. Khi cần lưu cặp ánh xạ độc lập, hãy sao chép.
+**Do not retain an entry obtained from `map.entrySet()`'s iterator and assume it keeps working after iteration finishes or the map changes.** Per the API, the map link is guaranteed only during iteration; behavior outside that scope, or after the map is modified other than via the entry's `setValue`, is undefined. When you need to store an independent mapping pair, copy it.
 
-Một entry không cho `setValue` chỉ ngăn việc **thay tham chiếu value qua phương thức này**; object khóa/giá trị bên trong vẫn có thể là object mutable. Sao chép entry không phải sao chép sâu object.
+An entry forbidding `setValue` only prevents **replacing the value reference via that method**; the internal key/value objects can still be mutable objects. Copying an entry is not deep-copying objects.
 
-## 6. Đừng làm thay đổi hash khi đang lưu trong `HashSet`
+## 6. Do Not Change the Hash While Stored in a `HashSet`
 
-`SimpleEntry.setValue` có thể thay giá trị và làm đổi hash của entry. Nếu thêm entry vào `HashSet` rồi thay đổi khóa/giá trị hoặc trạng thái của object mà `equals/hashCode` dựa vào, việc tìm bằng `contains` hoặc xóa bằng `remove` có thể thất bại. Giữ các thành phần quyết định equality/hash **ổn định trong thời gian entry là phần tử của cấu trúc hash**.
+`SimpleEntry.setValue` can change the value and alter the entry's hash. If you add an entry to a `HashSet` and then modify its key/value or the state of an object that `equals/hashCode` depends on, lookups via `contains` or removals via `remove` may fail. Keep components determining equality/hash **stable for as long as the entry is an element of a hash structure**.
 
-`setValue` là thao tác **tùy chọn**: `Map.entry` và `SimpleImmutableEntry` không cho sửa; entry từ map có thể cho phép hoặc không tùy map/implementation. Không được mặc định rằng mọi entry đều ghi ngược về map.
+`setValue` is an **optional** operation: `Map.entry` and `SimpleImmutableEntry` disallow editing; entries from a map may or may not allow it depending on the map/implementation. Never assume every entry writes back to a map.
 
-## 7. Những lỗi thường gặp khi tự triển khai `Map.Entry`
+## 7. Common Mistakes When Implementing `Map.Entry` Yourself
 
-- **Chỉ so sánh khóa** trong `equals`, bỏ qua giá trị.
-- **Ép cùng runtime class** trước khi so sánh; điều này phá tương thích giữa `Map.entry`, `SimpleEntry`, entry từ `HashMap` và các implementation khác.
-- **Dùng `Objects.hash(key, value)`** thay XOR theo định nghĩa chính thức của `Map.Entry.hashCode`.
-- **Gọi `key.equals(...)` khi khóa có thể null**, gây `NullPointerException`; dùng `Objects.equals`.
-- **Cho rằng hai entry trùng hash thì phải bằng nhau**, bỏ qua va chạm.
-- **Giữ entry có dữ liệu mutable trong `HashSet`** rồi thay đổi dữ liệu ảnh hưởng đến hash.
-- **Dùng `record` implements `Map.Entry` với `equals/hashCode` mặc định của record**. `record` mặc định xét kiểu record và dùng hợp đồng riêng; nó không tự đáp ứng phép so sánh chéo giữa các implementation hoặc công thức XOR của `Map.Entry`. Nếu dùng record, phải override hai phương thức này và triển khai `getKey`, `getValue`, `setValue`.
+- **Comparing only keys** in `equals`, ignoring values.
+- **Requiring the exact same runtime class** before comparing; this breaks interoperability with `Map.entry`, `SimpleEntry`, `HashMap` entries, and other implementations.
+- **Using `Objects.hash(key, value)`** instead of XOR as specified by the official `Map.Entry.hashCode` contract.
+- **Calling `key.equals(...)` when keys may be `null`**, causing `NullPointerException`; use `Objects.equals`.
+- **Assuming two entries with matching hashes must be equal**, overlooking collisions.
+- **Storing entries with mutable data in a `HashSet`** and later mutating data that affects the hash.
+- **Using a `record` implementing `Map.Entry` with the record's default `equals/hashCode`**. By default, a `record` checks the record class and uses its own contract; it does not automatically satisfy cross-implementation comparison or `Map.Entry`'s XOR formula. If using a record, override those two methods and implement `getKey`, `getValue`, and `setValue`.
 
-Checklist thực hành: một implementation đúng phải so sánh chéo được với `Map.entry`/`SimpleEntry` theo cả hai chiều; hỗ trợ đúng ngữ nghĩa null; có `hashCode` đúng XOR; từ chối `setValue` bằng `UnsupportedOperationException` nếu là entry không sửa được.
+Practical checklist: a compliant implementation must compare cross-class with `Map.entry`/`SimpleEntry` symmetrically; support `null` semantics properly; compute `hashCode` using exact XOR; and reject `setValue` with `UnsupportedOperationException` if it is an unmodifiable entry.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. `("id", 3)` với `("id", 4)` có bằng nhau không? **Không**, vì giá trị khác.
-2. Hai entry khác lớp nhưng cùng ánh xạ có bằng nhau không? **Có**, nếu đều theo hợp đồng `Map.Entry`.
-3. Hai entry có cùng hash có chắc bằng nhau không? **Không**, ví dụ `("A", "B")` và `("B", "A")`.
-4. Hash của entry `(null, 7)` là gì? **`0 ^ Integer.hashCode(7)`**, tức `7`, nếu implementation cho phép khóa null.
-5. Có dùng `Map.entry(null, 7)` làm ví dụ null được không? **Không**: factory này từ chối null; có thể dùng `SimpleImmutableEntry`.
+1. Are `("id", 3)` and `("id", 4)` equal? **No**, because their values differ.
+2. Are two entries of different classes with the same mapping equal? **Yes**, if both follow the `Map.Entry` contract.
+3. Are two entries with the same hash guaranteed to be equal? **No**, e.g. `("A", "B")` and `("B", "A")`.
+4. What is the hash of entry `(null, 7)`? **`0 ^ Integer.hashCode(7)`**, which is `7`, if the implementation permits `null` keys.
+5. Can `Map.entry(null, 7)` be used as a `null` example? **No**: this factory rejects `null`; `SimpleImmutableEntry` can be used instead.
 
-**Nguồn API chính thức:** [Java SE 25 — `Map.Entry`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html) và [Java SE 25 — `Map`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html).
+**Official API Sources:** [Java SE 25 — `Map.Entry`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html) and [Java SE 25 — `Map`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html).

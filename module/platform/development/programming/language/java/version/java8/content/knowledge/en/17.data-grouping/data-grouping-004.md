@@ -1,23 +1,23 @@
-# Mapping trước khi thu thập theo nhóm với Java Stream (Java 8+)
+# Mapping before collecting into groups with Java Stream (Java 8+)
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and goal
 
-Khi phân nhóm dữ liệu bằng **Collectors.groupingBy(...)**, không phải lúc nào dữ liệu nguồn cũng ở đúng dạng cần đưa vào nhóm. Trước khi thu thập, ta có thể phải chuẩn hóa mã, chuyển đối tượng thành một giá trị mới, hoặc chỉ giữ các trường cần thiết.
+When grouping data with **Collectors.groupingBy(...)**, source data is not always already in the right shape to put into groups. Before collecting, we may need to normalize codes, transform objects into a new value, or keep only required fields.
 
-Có hai cách liên quan nhưng **không cùng ý nghĩa**:
+There are two related approaches that **do not mean the same thing**:
 
-1. **stream.map(mapper).collect(groupingBy(classifier, ...))**: biến đổi từng phần tử của Stream **trước** khi hàm phân nhóm nhận phần tử đó; classifier làm việc trên **giá trị sau mapping**.
-2. **stream.collect(groupingBy(classifier, mapping(mapper, downstream)))**: classifier phân nhóm **phần tử đầu vào**, còn **Collectors.mapping** biến đổi những phần tử được chuyển cho collector của **từng nhóm**.
+1. **stream.map(mapper).collect(groupingBy(classifier, ...))**: transforms each element of the Stream **before** the grouping function receives it; the classifier operates on **the mapped value**.
+2. **stream.collect(groupingBy(classifier, mapping(mapper, downstream)))**: the classifier groups **the input element**, while **Collectors.mapping** transforms elements passed to the collector of **each group**.
 
-Cả **Stream.map**, **Collectors.groupingBy** và **Collectors.mapping** đều có từ Java 8; đây vẫn là những API được dùng trong Java hiện đại.
+Both **Stream.map**, **Collectors.groupingBy**, and **Collectors.mapping** have existed since Java 8; they remain the APIs used in modern Java.
 
-Sau bài này, bạn có thể chọn vị trí mapping theo đúng ý nghĩa khóa nhóm, xác định kiểu kết quả Map, tránh mất thông tin nguồn, kết hợp mapping với counting/toList/toSet/summingInt, và xử lý đúng dữ liệu trùng, rỗng, thiếu, thứ tự và parallel stream.
+After this lesson, you can choose where to place mapping according to group-key semantics, determine the result `Map` type, avoid losing source information, combine `mapping` with `counting`/`toList`/`toSet`/`summingInt`, and properly handle duplicates, empty/missing data, ordering, and parallel streams.
 
-### Ví dụ tình huống
+### Scenario example
 
-Đầu vào gồm các nhân viên với nhóm **Dev**, **DEV**, **dev**, **Ops**, **ops**. Theo quy tắc nghiệp vụ, các biến thể chữ hoa/chữ thường của cùng tên nhóm phải được gộp chung.
+Input consists of employees with teams **Dev**, **DEV**, **dev**, **Ops**, and **ops**. By business rule, case variants of the same team name must be merged together.
 
-Nếu tạo khóa nhóm trực tiếp từ chuỗi gốc, sẽ có **năm khóa**. Nếu chuẩn hóa **trim() + toUpperCase(Locale.ROOT)** trước khi phân nhóm, ta chỉ còn hai khóa:
+If group keys are taken directly from the original strings, there will be **five keys**. If **trim() + toUpperCase(Locale.ROOT)** normalization is applied before grouping, only two keys remain:
 
 ~~~text
 Dev, DEV, Ops, ops, dev
@@ -29,11 +29,11 @@ DEV, DEV, OPS, OPS, DEV
 {DEV=3, OPS=2}
 ~~~
 
-Mapping được đặt đúng vị trí là chìa khóa để giải quyết bài toán này.
+Placing mapping at the right position is the key to solving this problem.
 
-## 2. Pipeline hoạt động như thế nào?
+## 2. How does the pipeline work?
 
-Xét một chuỗi các bước:
+Consider a sequence of steps:
 
 ~~~java
 Map<String, Long> counts = employees.stream()
@@ -43,29 +43,29 @@ Map<String, Long> counts = employees.stream()
                 Collectors.counting()));
 ~~~
 
-Đây là mô tả luồng dữ liệu, với **Employee** là kiểu đầu vào:
+This illustrates the data flow, with **Employee** as the input type:
 
 ~~~text
 Stream<Employee>
       |
       | map(Employee -> String)
       v
-Stream<String>  -- giá trị đã chuẩn hóa
+Stream<String>  -- normalized values
       |
       | collect(groupingBy(String -> String, counting()))
       v
 Map<String, Long>
 ~~~
 
-**map** là *intermediate operation*: mỗi phần tử được chuyển đổi sang một giá trị khác, có thể đổi cả kiểu (**Stream<T> -> Stream<R>**). **collect** là *terminal operation*: nó kích hoạt pipeline và tích lũy kết quả.
+**map** is an *intermediate operation*: each element is converted to another value, possibly changing its type (**Stream<T> -> Stream<R>**). **collect** is a *terminal operation*: it triggers the pipeline and accumulates the result.
 
-Cụm từ "mapping trước khi thu thập" nói về **thứ tự logic** trong pipeline, không có nghĩa Java bắt buộc chạy một lượt để tạo sẵn toàn bộ danh sách đã map rồi mới chạy lượt thứ hai để group. Stream thường xử lý các thao tác trung gian một cách lazy trong quá trình terminal operation thực thi.
+The phrase "mapping before collecting" refers to **logical order** in the pipeline, not that Java is forced to make one pass to materialize a whole mapped list and then a second pass to group. Streams normally process intermediate operations lazily during execution of the terminal operation.
 
-Nếu mapper chỉ là ánh xạ **một phần tử thành một phần tử** và không có bước lọc, số phần tử đầu vào cho collect vẫn bằng số phần tử nguồn. Tuy vậy, nhiều phần tử có thể tạo ra **cùng một khóa** sau khi chuẩn hóa, dẫn đến số nhóm nhỏ đi. Nếu sau đó dùng **toSet()**, số giá trị *phân biệt* trong từng nhóm có thể tiếp tục giảm.
+If the mapper is a **one-to-one** mapping with no filtering step, the number of elements entering `collect` equals the number of source elements. However, multiple elements can produce **the same key** after normalization, reducing the number of groups. If **toSet()** is used afterward, the number of *distinct* values in each group can shrink further.
 
-## 3. Cách 1 — Stream.map trước Collectors.groupingBy
+## 3. Approach 1 — Stream.map before Collectors.groupingBy
 
-### 3.1. Chuẩn hóa trước, phân nhóm theo giá trị đã chuẩn hóa
+### 3.1. Normalize first, group by normalized value
 
 ~~~java
 List<String> departments =
@@ -77,33 +77,33 @@ Map<String, Long> counts = departments.stream()
                 Function.identity(),
                 Collectors.counting()));
 
-// Nội dung kết quả: DEV=3, OPS=2.
-// Thứ tự duyệt các khóa của Map mặc định không được bảo đảm.
+// Result contents: DEV=3, OPS=2.
+// Map key iteration order is not guaranteed by default.
 ~~~
 
-Phân tích:
+Analysis:
 
-- **map** biến **"Dev"**, **"DEV"**, **"dev"** thành **"DEV"**.
-- **Function.identity()** dùng chính String đã chuẩn hóa làm khóa của nhóm.
-- **counting()** đếm số giá trị thuộc từng khóa và trả **Long**, nên kiểu kết quả là **Map<String, Long>**.
-- Phân nhóm dựa trên giá trị sau mapping, vì vậy các biến thể của cùng một mã được gộp thành một nhóm.
+- **map** turns **"Dev"**, **"DEV"**, and **"dev"** into **"DEV"**.
+- **Function.identity()** uses the normalized `String` itself as the group key.
+- **counting()** counts elements belonging to each key and returns **Long**, so the result type is **Map<String, Long>**.
+- Grouping is based on the post-mapping value, so variants of the same code are merged into one group.
 
-Nếu muốn nhóm theo **chữ cái đầu** của tên sau khi chuẩn hóa:
+To group by the **first letter** of the normalized name:
 
 ~~~java
 Map<String, List<String>> byInitial = names.stream()
         .map(name -> name.trim().toUpperCase(Locale.ROOT))
         .collect(Collectors.groupingBy(
                 name -> name.substring(0, 1)));
-// name trong classifier là String đã biến đổi.
+// name in the classifier is the transformed String.
 ~~~
 
-Trong ví dụ ngắn này, giả định **names** là List<String> chứa các chuỗi không null, không rỗng sau khi trim; nếu không, phải lọc/kiểm tra trước khi gọi substring(0, 1).
+In this short example, **names** is assumed to be a `List<String>` containing non-null strings that are non-empty after `trim`; otherwise, filter or validate before calling `substring(0, 1)`.
 
-### 3.2. Mapping đổi kiểu, nên classifier cũng đổi kiểu đầu vào
+### 3.2. Mapping changes the type, so the classifier input type changes too
 
 ~~~java
-List<Employee> employees = ...; // Danh sách Employee đã có.
+List<Employee> employees = ...; // Existing Employee list.
 
 Map<Integer, List<Integer>> salaryBuckets = employees.stream()
         .map(Employee::salary)
@@ -111,20 +111,20 @@ Map<Integer, List<Integer>> salaryBuckets = employees.stream()
                 salary -> salary / 100));
 ~~~
 
-Đây là đoạn minh họa giả định Employee có phương thức **salary()**, không phải một chương trình độc lập.
+This is an illustrative snippet assuming `Employee` has a **salary()** method, not a standalone program.
 
-Sau **map(Employee::salary)**, phần tử của pipeline là **Integer**. Hàm classifier **salary -> salary / 100** phân nhóm *các giá trị lương*, không còn nhận một Employee. Kết quả là **Map<Integer, List<Integer>>**.
+After **map(Employee::salary)**, the pipeline element type is **Integer**. The classifier **salary -> salary / 100** groups *salary values*, and no longer receives an `Employee`. The result is **Map<Integer, List<Integer>>**.
 
-Nếu ngay sau **map(Employee::salary)** lại viết **groupingBy(Employee::department)**, mã **không biên dịch**, vì classifier cần nhận Employee nhưng phần tử hiện tại đã là Integer. Một khi mapping chỉ giữ lương, thông tin phòng ban ban đầu không còn trong phần tử Stream.
+If right after **map(Employee::salary)** you write **groupingBy(Employee::department)**, the code **will not compile**, because the classifier expects an `Employee` while the current element is already an `Integer`. Once mapping keeps only salary, the original department information is no longer in the Stream element.
 
-**Quy tắc:** Chỉ map toàn bộ phần tử trước grouping khi khóa nhóm **có thể được tính từ giá trị mới** hoặc bạn chủ động giữ đủ thông tin trong một đối tượng trung gian.
+**Rule:** Only map the entire element before grouping when the group key **can be computed from the new value** or you intentionally retain enough information in an intermediate object.
 
-### 3.3. Mapping cả đối tượng trước khi nhóm
+### 3.3. Mapping the whole object before grouping
 
-Khi phải dùng nhiều trường sau mapping, bạn có thể tạo một đối tượng đã chuẩn hóa rồi phân nhóm theo đối tượng mới:
+When multiple fields are needed after mapping, you can construct a normalized object and group by the new object:
 
 ~~~java
-// Ví dụ rút gọn, giả sử Employee có constructor tương ứng.
+// Compact example, assuming Employee has a matching constructor.
 Map<String, List<Employee>> normalized = employees.stream()
         .map(e -> new Employee(
                 normalize(e.department()),
@@ -133,11 +133,11 @@ Map<String, List<Employee>> normalized = employees.stream()
         .collect(Collectors.groupingBy(Employee::department));
 ~~~
 
-Điểm cần cân nhắc: mỗi phần tử được tạo một Employee mới, có thêm chi phí cấp phát. Không cần làm vậy nếu mục tiêu chỉ là dùng khóa chuẩn hóa và trích xuất một trường; khi đó **classifier chuẩn hóa + downstream mapping** thường diễn đạt ý định gọn hơn.
+Trade-off to consider: a new `Employee` is allocated for every element, adding allocation cost. This is unnecessary if the goal is simply using a normalized key and extracting one field; in that case, **a normalizing classifier + downstream mapping** usually expresses the intent more cleanly.
 
-## 4. Cách 2 — Mapping ở downstream collector của groupingBy
+## 4. Approach 2 — Mapping in the downstream collector of groupingBy
 
-Dạng tổng quát:
+General form:
 
 ~~~java
 Collectors.groupingBy(
@@ -146,9 +146,9 @@ Collectors.groupingBy(
 )
 ~~~
 
-Đây là *cascaded reduction*: trước tiên mỗi phần tử được **phân loại vào nhóm theo classifier**, sau đó **mapper** chuyển đổi giá trị gửi cho **downstreamCollector** của nhóm đó.
+This is a *cascaded reduction*: first each element is **classified into a group by the classifier**, and then **mapper** transforms the value passed to that group's **downstreamCollector**.
 
-Ví dụ: nhóm nhân viên theo phòng ban gốc, nhưng trong từng nhóm chỉ giữ **tên viết hoa**:
+Example: group employees by raw department, but keep only **uppercase names** in each group:
 
 ~~~java
 Map<String, List<String>> namesByRawDepartment = employees.stream()
@@ -159,18 +159,18 @@ Map<String, List<String>> namesByRawDepartment = employees.stream()
                         Collectors.toList())));
 ~~~
 
-Ở đây:
+Here:
 
-- **classifier** nhìn thấy **Employee**, nên khóa là **e.department()** ban đầu.
-- **mapper** trong **Collectors.mapping** cũng nhận **Employee** và tạo **String** là tên đã chuẩn hóa.
-- **toList()** thu String vào danh sách của từng khóa.
-- Kiểu Map cuối là **Map<String, List<String>>**, không phải **Map<String, List<Employee>>**.
+- **classifier** sees **Employee**, so keys are the original **e.department()**.
+- **mapper** inside **Collectors.mapping** also receives **Employee** and produces a normalized **String** name.
+- **toList()** collects the strings into each key's list.
+- The final `Map` type is **Map<String, List<String>>**, not **Map<String, List<Employee>>**.
 
-**Điểm quan trọng:** **Collectors.mapping** chỉ thay đổi giá trị chuyển vào downstream collector; nó **không tự chuẩn hóa khóa nhóm**. Nếu classifier là **Employee::department**, thì **"Dev"**, **"DEV"** và **"dev"** vẫn là các khóa khác nhau.
+**Important point:** **Collectors.mapping** only changes the values passed to the downstream collector; it **does not automatically normalize group keys**. If the classifier is **Employee::department**, then **"Dev"**, **"DEV"**, and **"dev"** remain distinct keys.
 
-### 4.1. Cần chuẩn hóa cả khóa lẫn giá trị?
+### 4.1. Need to normalize both keys and values?
 
-Chỉ cần chuẩn hóa trong **classifier** và **downstream mapping**:
+Simply normalize in both the **classifier** and the **downstream mapping**:
 
 ~~~java
 Map<String, List<String>> namesByDepartment = employees.stream()
@@ -181,11 +181,11 @@ Map<String, List<String>> namesByDepartment = employees.stream()
                         Collectors.toList())));
 ~~~
 
-Lần này classifier tạo khóa **DEV** hoặc **OPS**; downstream tạo danh sách tên đã chuẩn hóa. Dữ liệu Employee vẫn có sẵn ở cả hai hàm, không cần dựng đối tượng mới.
+This time the classifier produces **DEV** or **OPS** keys; the downstream produces a list of normalized names. The `Employee` data remains available to both functions without constructing new objects.
 
-### 4.2. Chỉ cần khóa chuẩn hóa, vẫn giữ toàn bộ Employee?
+### 4.2. Need only normalized keys while keeping full Employee objects?
 
-Nếu muốn Map nhóm theo mã chuẩn hóa nhưng giữ **toàn bộ đối tượng** trong từng List, không cần **Collectors.mapping**:
+If you want a `Map` grouped by normalized codes while keeping **full objects** in each `List`, **Collectors.mapping** is not needed:
 
 ~~~java
 Map<String, List<Employee>> employeesByDepartment =
@@ -193,13 +193,13 @@ Map<String, List<Employee>> employeesByDepartment =
                 e -> normalize(e.department())));
 ~~~
 
-Đây là một trường hợp quan trọng: **không phải mọi bài toán phân nhóm đều cần mapping**. Chọn cấu trúc đơn giản nhất thỏa hợp đồng dữ liệu.
+This is an important case: **not every grouping problem needs mapping**. Choose the simplest structure that satisfies the data contract.
 
-## 5. So sánh vị trí mapping bằng cùng một bộ dữ liệu
+## 5. Comparing mapping placement on the same dataset
 
-Giả sử năm nhân viên có các phòng ban như sau:
+Suppose five employees have departments as follows:
 
-| Nhân viên | Phòng ban thô | Tên đã chuẩn hóa |
+| Employee | Raw department | Normalized name |
 | --- | --- | --- |
 | An | Dev | AN |
 | Binh | DEV | BINH |
@@ -207,21 +207,21 @@ Giả sử năm nhân viên có các phòng ban như sau:
 | Dung | ops | DUNG |
 | An | dev | AN |
 
-| Pipeline | Khóa nhóm dựa trên | Giá trị trong nhóm | Kiểu kết quả |
+| Pipeline | Group key based on | Value in group | Result type |
 | --- | --- | --- | --- |
-| map(department chuẩn hóa) -> groupingBy(identity, counting) | String sau map | Số lượng | Map<String, Long> |
-| groupingBy(Employee::department, mapping(name, toList)) | Employee ban đầu | Tên đã map | Map<String, List<String>> |
-| groupingBy(department chuẩn hóa, mapping(name, toList)) | Employee ban đầu qua classifier chuẩn hóa | Tên đã map | Map<String, List<String>> |
-| groupingBy(department chuẩn hóa) | Employee ban đầu qua classifier chuẩn hóa | Employee gốc | Map<String, List<Employee>> |
-| map(name chuẩn hóa) -> groupingBy(chữ đầu tên) | String sau map | Tên đã map | Map<String, List<String>> |
+| map(normalized department) -> groupingBy(identity, counting) | Post-map `String` | Count | Map<String, Long> |
+| groupingBy(Employee::department, mapping(name, toList)) | Original `Employee` | Mapped name | Map<String, List<String>> |
+| groupingBy(normalized department, mapping(name, toList)) | Original `Employee` via normalizing classifier | Mapped name | Map<String, List<String>> |
+| groupingBy(normalized department) | Original `Employee` via normalizing classifier | Original `Employee` | Map<String, List<Employee>> |
+| map(normalized name) -> groupingBy(initial of name) | Post-map `String` | Mapped name | Map<String, List<String>> |
 
-Chọn **Stream.map trước groupingBy** khi bản thân **đơn vị dữ liệu cần nhóm** đã đổi từ T sang R và toàn bộ công đoạn phân nhóm chỉ cần R. Chọn **groupingBy(..., mapping(...))** khi khóa cần được tính từ T nhưng giá trị cuối ở từng nhóm chỉ cần dạng rút gọn R.
+Choose **Stream.map before groupingBy** when the **unit of data being grouped** itself changes from `T` to `R` and the entire grouping stage only needs `R`. Choose **groupingBy(..., mapping(...))** when keys must be computed from `T` while the final per-group values only need a projected form `R`.
 
-Hai cách đôi khi có thể cho dữ liệu nhìn tương tự, nhưng **không thể hoán đổi máy móc** vì khác kiểu đầu vào của classifier và thông tin còn giữ lại.
+Both approaches can sometimes produce similar-looking data, yet they are **not mechanically interchangeable** because of differing classifier input types and retained information.
 
-## 6. Ví dụ chạy được: chuẩn hóa, nhóm, đếm, khử trùng và tổng hợp
+## 6. Runnable example: normalizing, grouping, counting, deduplicating, and aggregating
 
-Ví dụ sau chỉ dùng các API đã có trong Java 8, đồng thời biên dịch và chạy được trên Java 17+ hiện hành. Tạo tệp **MappingGroupingDemo.java**:
+The following example uses only APIs available since Java 8, while compiling and running on current Java 17+. Create **MappingGroupingDemo.java**:
 
 ~~~java
 import java.util.*;
@@ -311,14 +311,14 @@ public class MappingGroupingDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac MappingGroupingDemo.java
 java MappingGroupingDemo
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 counts: {DEV=3, OPS=2}
@@ -329,48 +329,48 @@ salaries: {DEV=360, OPS=210}
 initials: {A=[AN, AN], B=[BINH], C=[CHI], D=[DUNG]}
 ~~~
 
-Giải thích từng kết quả:
+Explanation of each output:
 
-1. **counts** dùng **Stream.map(...) trước collect**: chuẩn hóa phòng ban thành **DEV/OPS** rồi **groupingBy(identity, counting)**. Ba người thuộc DEV, hai người thuộc OPS.
-2. **rawKeys** dùng **downstream mapping** cho tên, nhưng classifier vẫn là **Employee::department**. Vì thế các khóa **Dev**, **DEV**, **dev**, **Ops**, **ops** không gộp lại.
-3. **groupedNames** chuẩn hóa tại classifier và downstream mapping, nên cả khóa lẫn tên trong danh sách đều thống nhất.
-4. **distinctNames** giống groupedNames, nhưng dùng **toCollection(LinkedHashSet::new)** nên hai giá trị **AN** trong DEV chỉ còn một. Set duy trì thứ tự chèn trong lần chạy tuần tự này.
-5. **salaries** là phép tổng hợp theo nhóm: DEV = **100 + 150 + 110 = 360**, OPS = **90 + 120 = 210**. **summingInt** phù hợp hơn việc tạo danh sách lương rồi tự tính tổng.
-6. **initials** minh họa sau **map(Employee -> String)**, classifier thấy **tên đã chuẩn hóa**, nên nhóm theo chữ đầu của tên; thông tin phòng ban không còn trong phần tử Stream.
+1. **counts** uses **Stream.map(...) before collect**: normalizes departments to **DEV/OPS**, then **groupingBy(identity, counting)**. Three people are in DEV, two in OPS.
+2. **rawKeys** uses **downstream mapping** for names, while the classifier remains **Employee::department**. Hence keys **Dev**, **DEV**, **dev**, **Ops**, and **ops** do not merge.
+3. **groupedNames** normalizes in both the classifier and downstream mapping, so both keys and names in the lists are consistent.
+4. **distinctNames** is like `groupedNames`, but uses **toCollection(LinkedHashSet::new)** so the two **AN** values in DEV collapse to one. The `Set` preserves insertion order in this sequential run.
+5. **salaries** aggregates by group: DEV = **100 + 150 + 110 = 360**, OPS = **90 + 120 = 210**. **summingInt** is preferable to building a salary list and summing manually.
+6. **initials** demonstrates that after **map(Employee -> String)**, the classifier sees **normalized names**, so it groups by the first letter of the name; department information is no longer in the Stream element.
 
-Trong chương trình này, **LinkedHashMap::new** được cung cấp rõ để việc in thứ tự khóa của Stream tuần tự có thứ tự dễ kiểm chứng: khóa được gặp lần đầu theo thứ tự DEV rồi OPS. **LinkedHashSet::new** giữ thứ tự giá trị phân biệt; đây là chủ đích của ví dụ, không phải đặc tính tự động của **groupingBy** mặc định.
+In this program, **LinkedHashMap::new** is explicitly provided so the sequential Stream's key print order is easy to verify: keys are first encountered in the order `DEV` then `OPS`. **LinkedHashSet::new** preserves the order of distinct values; this is intentional in the example, not an automatic behavior of default **groupingBy**.
 
-## 7. Kết hợp mapping với các downstream collector khác
+## 7. Combining mapping with other downstream collectors
 
-**Collectors.mapping(mapper, downstream)** không chỉ dùng với **toList()**. Nó nhận một collector bất kỳ phù hợp với kiểu dữ liệu sau mapping.
+**Collectors.mapping(mapper, downstream)** is not limited to **toList()**. It accepts any collector compatible with the post-mapping data type.
 
-| Mục tiêu | Downstream thích hợp | Kết quả mỗi nhóm |
+| Goal | Suitable downstream | Result per group |
 | --- | --- | --- |
-| Giữ các tên đã biến đổi, kể cả trùng | mapping(nameMapper, toList()) | List<String> |
-| Giữ tên không trùng, không cần thứ tự | mapping(nameMapper, toSet()) | Set<String> |
-| Giữ tên không trùng và thứ tự chèn | mapping(nameMapper, toCollection(LinkedHashSet::new)) | Set<String> có thứ tự chèn |
-| Số phần tử trong nhóm | counting() | Long |
-| Tổng giá trị số | summingInt(Employee::salary) | Integer |
-| Tổng hợp min/max/avg/count | summarizingInt(Employee::salary) | IntSummaryStatistics |
+| Keep transformed names, including duplicates | `mapping(nameMapper, toList())` | `List<String>` |
+| Keep unique names, order unimportant | `mapping(nameMapper, toSet())` | `Set<String>` |
+| Keep unique names and insertion order | `mapping(nameMapper, toCollection(LinkedHashSet::new))` | `Set<String>` with insertion order |
+| Number of elements in group | `counting()` | `Long` |
+| Sum of numeric values | `summingInt(Employee::salary)` | `Integer` |
+| Summary min/max/avg/count | `summarizingInt(Employee::salary)` | `IntSummaryStatistics` |
 
-Hai trường hợp **counting()** và **summingInt(...)** không cần lồng thêm **mapping()** nếu mục tiêu chỉ là đếm hoặc tổng số nguyên. **summingInt** nhận trực tiếp hàm chuyển Employee thành int. Điều này tránh tạo đối tượng trung gian không cần thiết.
+The two cases **counting()** and **summingInt(...)** do not need an extra **mapping()** wrapper when the goal is simply counting or summing integers. **summingInt** accepts the `Employee`-to-`int` function directly. This avoids creating unnecessary intermediate objects.
 
-Nếu muốn giữ điểm số đã làm tròn/phân loại thành nhãn trước khi nhóm, downstream mapping có thể kết hợp với **toList** hoặc **toSet** để thu thập nhãn, miễn mapper biểu diễn rõ quy tắc nghiệp vụ.
+If you want to store rounded scores or categorized labels before grouping, downstream `mapping` can combine with **toList** or **toSet** to collect labels, provided the mapper clearly expresses the business rule.
 
-### 7.1. Trùng lặp: phân biệt count với distinct count
+### 7.1. Duplicates: distinguishing count from distinct count
 
-Dữ liệu tên đã chuẩn hóa của DEV là **[AN, BINH, AN]**.
+The normalized name data for DEV is **[AN, BINH, AN]**.
 
-- **mapping(nameMapper, toList())** trả ba mục, giữ hai lần **AN**.
-- **mapping(nameMapper, toSet())** trả hai giá trị phân biệt nhưng không bảo đảm thứ tự duyệt Set.
-- **mapping(nameMapper, toCollection(LinkedHashSet::new))** trả hai giá trị phân biệt theo thứ tự chèn của Stream tuần tự có thứ tự.
-- **counting()** trả **3**, vì đếm nhân viên; nó không tự chuyển thành số lượng tên phân biệt.
+- **mapping(nameMapper, toList())** returns three items, keeping both occurrences of **AN**.
+- **mapping(nameMapper, toSet())** returns two distinct values without guaranteeing `Set` iteration order.
+- **mapping(nameMapper, toCollection(LinkedHashSet::new))** returns two distinct values in the insertion order of a sequential ordered Stream.
+- **counting()** returns **3**, because it counts employees; it does not automatically count distinct names.
 
-Nếu yêu cầu **đếm tên khác nhau trong mỗi phòng**, đừng dùng counting() trực tiếp trên nhân viên. Có thể thu thập một Set tên đã chuẩn hóa ở mỗi nhóm, rồi lấy **size()** của Set, hoặc dùng một collector có finisher phù hợp với bài toán. Cân nhắc chi phí lưu Set cho mỗi nhóm nếu dữ liệu rất lớn.
+If the requirement is **count distinct names in each department**, do not use `counting()` directly on employees. You can collect a `Set` of normalized names per group and take the `Set`'s **size()**, or use a collector with a finisher tailored to the problem. Consider the memory cost of storing a `Set` per group if data is very large.
 
-### 7.2. Tách biệt xác định khóa và biến đổi giá trị
+### 7.2. Separating key determination from value transformation
 
-Ví dụ muốn gộp các phòng ban bằng mã chuẩn hóa, nhưng danh sách cuối phải chứa **tên như dữ liệu gốc**:
+Suppose you want to merge departments by normalized code, while the final list must contain **names as in the original data**:
 
 ~~~java
 Map<String, List<String>> originalNames = people.stream()
@@ -381,13 +381,13 @@ Map<String, List<String>> originalNames = people.stream()
                         Collectors.toList())));
 ~~~
 
-Kết quả DEV có thể chứa **" An "**, **"Binh"**, **"An"** theo đúng dữ liệu nguồn. Đây không phải lỗi; mapper chỉ **Employee::name**, không gọi normalize. Điều này minh họa nguyên tắc: **hàm tạo khóa và hàm biến đổi giá trị là hai quyết định độc lập**.
+The DEV result can contain **" An "**, **"Binh"**, **"An"** matching the source data. This is not a bug; the mapper is simply **Employee::name**, without calling `normalize`. This illustrates the principle: **the key-generating function and the value-transforming function are two independent decisions**.
 
-## 8. Cẩn thận thứ tự và loại Map kết quả
+## 8. Being careful with result ordering and Map type
 
-**Collectors.groupingBy(classifier)** không bảo đảm kiểu Map cụ thể, thứ tự duyệt khóa, khả năng sửa đổi, thread safety hay tính tuần tự hóa của Map/List trả về. Nếu cần một đặc tính cụ thể, hãy yêu cầu nó bằng **mapFactory** và downstream collector tương ứng.
+**Collectors.groupingBy(classifier)** makes no guarantees about the concrete `Map` type, key iteration order, mutability, thread safety, or serializability of the returned `Map`/`List`. If you need a specific property, request it using **mapFactory** and an appropriate downstream collector.
 
-### Muốn khóa theo thứ tự chữ cái
+### Want keys in alphabetical order
 
 ~~~java
 Map<String, List<String>> alphabetical = people.stream()
@@ -399,9 +399,9 @@ Map<String, List<String>> alphabetical = people.stream()
                         Collectors.toList())));
 ~~~
 
-**TreeMap** sắp xếp khóa theo thứ tự tự nhiên của String. Khác với **LinkedHashMap**, nó không giữ "gặp khóa nào trước thì in khóa đó trước".
+**TreeMap** sorts keys according to the natural order of `String`. Unlike **LinkedHashMap**, it does not preserve "whichever key is seen first prints first."
 
-### Muốn giữ thứ tự xuất hiện của khóa trong luồng tuần tự
+### Want to preserve key appearance order in a sequential stream
 
 ~~~java
 Map<String, List<String>> insertionOrder = people.stream()
@@ -413,28 +413,28 @@ Map<String, List<String>> insertionOrder = people.stream()
                         Collectors.toList())));
 ~~~
 
-Với **people.stream()** từ List có thứ tự và cách thực thi tuần tự trong ví dụ, khóa đầu tiên xuất hiện là DEV, tiếp theo là OPS; LinkedHashMap duyệt theo thứ tự chèn. Nếu chuyển sang một nguồn không có encounter order, không được tự suy ra thứ tự nhóm ổn định.
+With **people.stream()** from an ordered `List` and sequential execution in this example, the first key encountered is `DEV`, followed by `OPS`; `LinkedHashMap` iterates in insertion order. If switching to a source without encounter order, do not assume deterministic group ordering.
 
-Lưu ý thêm: **Map là ánh xạ từ một khóa sang một kết quả nhóm**. Hai giá trị khóa **equals** nhau sẽ rơi vào cùng một nhóm. Với String, **"Dev"** và **"DEV"** khác nhau trừ khi bạn chủ động normalize; nếu dùng khóa là object tự tạo, cần triển khai **equals/hashCode** ổn định, nhất quán và tránh sửa object khóa sau khi đưa vào Map.
+Additional note: **a `Map` maps from one key to one group result**. Two keys that are **equals** fall into the same group. With `String`, **"Dev"** and **"DEV"** differ unless you actively normalize; if using custom objects as keys, implement stable, consistent **equals/hashCode** and avoid mutating key objects after inserting them into the `Map`.
 
-## 9. Sai lầm thường gặp: mất dữ liệu, nhầm kiểu và null
+## 9. Common mistakes: losing data, type mismatches, and null
 
-### 9.1. Map quá sớm làm mất trường để phân nhóm
+### 9.1. Mapping too early and losing the grouping field
 
 ~~~java
-// Sau map chỉ còn String. Không thể lấy department từ String.
+// After map, only String remains. Cannot retrieve department from String.
 employees.stream()
         .map(Employee::name)
-        // .collect(Collectors.groupingBy(Employee::department)); // Không biên dịch
+        // .collect(Collectors.groupingBy(Employee::department)); // Does not compile
         .collect(Collectors.toList());
 ~~~
 
-Sửa bằng cách **groupingBy(Employee::department, mapping(Employee::name, toList()))**, hoặc ánh xạ sang đối tượng mới vẫn giữ đủ trường khóa và giá trị.
+Fix by using **groupingBy(Employee::department, mapping(Employee::name, toList()))**, or mapping to a new object that retains both the key and value fields.
 
-### 9.2. Nhầm downstream mapping với chuẩn hóa khóa
+### 9.2. Confusing downstream mapping with key normalization
 
 ~~~java
-// Khóa vẫn là giá trị department gốc, không tự thành DEV/OPS.
+// Keys remain raw department values, not automatically DEV/OPS.
 Map<String, List<String>> incorrectForNormalizedKeys =
         employees.stream().collect(
                 Collectors.groupingBy(
@@ -444,12 +444,12 @@ Map<String, List<String>> incorrectForNormalizedKeys =
                                 Collectors.toList())));
 ~~~
 
-Đoạn này hoàn toàn hợp lệ về kỹ thuật; nó chỉ **sai yêu cầu nghiệp vụ nếu cần nhóm theo khóa đã chuẩn hóa**. Cách sửa là chuẩn hóa **classifier**.
+This code is completely valid technically; it only **fails the business requirement if normalized key grouping is needed**. The fix is to normalize the **classifier**.
 
-### 9.3. Dữ liệu null hoặc chuỗi rỗng
+### 9.3. Null data or empty strings
 
 ~~~java
-// Bước tiền xử lý khi nguồn có thể chứa record thiếu department:
+// Preprocessing step when the source may contain records missing department:
 List<Employee> valid = employees.stream()
         .filter(e -> e != null
                 && e.department() != null
@@ -457,36 +457,36 @@ List<Employee> valid = employees.stream()
         .collect(Collectors.toList());
 ~~~
 
-Đoạn minh họa áp dụng cho Employee có **department()** như ví dụ. **normalize** dùng **trim()**, nên sẽ ném **NullPointerException** nếu đầu vào null. Các triển khai **groupingBy** chuẩn trên JDK cũng không cho classifier tạo **khóa null**; tránh phụ thuộc vào null key.
+This illustration applies to `Employee` having **department()** as in the example. **normalize** calls **trim()**, so it throws **NullPointerException** on null input. Standard `groupingBy` implementations on the JDK also do not permit the classifier to produce **null keys**; avoid relying on null keys.
 
-Nếu null mang ý nghĩa hợp lệ trong miền dữ liệu, hãy định nghĩa quy tắc rõ ràng: bỏ bản ghi thiếu khóa, dùng một khóa thay thế như **"UNKNOWN"**, hoặc báo lỗi xác thực đầu vào. Không âm thầm gộp mọi giá trị lỗi vào một nhóm nếu điều đó làm sai nghiệp vụ.
+If null carries valid meaning in the domain, define a clear rule: skip records with missing keys, use a substitute key such as **"UNKNOWN"**, or report an input validation error. Do not silently lump all invalid values into one group if that distorts business logic.
 
-Với những hệ thống xử lý Unicode, **String.strip()** (có từ Java 11) có khả năng nhận diện khoảng trắng Unicode tốt hơn **trim()** trong một số trường hợp; chọn quy tắc chuẩn hóa theo đặc tả dữ liệu. Dù dùng trim hay strip, nếu mã nhóm có chữ hoa/chữ thường, truyền **Locale.ROOT** vào **toUpperCase(...)** để tránh kết quả phụ thuộc locale mặc định của máy. Không tự giả định chuyển chữ hoa đơn giản giải quyết mọi bài toán chuẩn hóa Unicode.
+For systems handling Unicode, **String.strip()** (available since Java 11) handles Unicode whitespace better than **trim()** in several cases; choose normalization rules according to the data specification. Whether using `trim` or `strip`, if group codes involve letter case, pass **Locale.ROOT** to **toUpperCase(...)** to avoid results depending on the machine's default locale. Do not assume simple uppercasing solves every Unicode normalization problem.
 
-### 9.4. Biến đổi có side effect
+### 9.4. Transformations with side effects
 
 ~~~java
-// Không nên ghi vào List dùng chung như tác dụng phụ của map:
+// Do not write to a shared List as a side effect of map:
 List<String> globalNames = new ArrayList<>();
 
 List<String> result = employees.parallelStream()
         .map(e -> {
             String name = normalize(e.name());
-            globalNames.add(name); // Sai: shared mutable state / data race
+            globalNames.add(name); // Wrong: shared mutable state / data race
             return name;
         })
         .collect(Collectors.toList());
 ~~~
 
-Lỗi nằm ở **globalNames.add(name)**, không phải ở việc biến đổi String. Mapper dùng trong Stream nên **non-interfering** (không sửa nguồn) và **stateless** (không phụ thuộc trạng thái thay đổi). Hãy trả về giá trị từ mapper và để Collector quản lý việc thu thập.
+The bug lies in **globalNames.add(name)**, not in transforming the `String`. Mappers used in Streams should be **non-interfering** (do not modify the source) and **stateless** (do not depend on mutable state). Return the value from the mapper and let the `Collector` manage accumulation.
 
-### 9.5. Nhầm groupingBy với toMap
+### 9.5. Confusing groupingBy with toMap
 
-**groupingBy** được thiết kế cho **nhiều phần tử cùng một khóa** và gom giá trị theo từng nhóm. **toMap(keyMapper, valueMapper)** không có merge function có thể ném **IllegalStateException** khi hai phần tử tạo cùng khóa. Nếu kết quả cần nhiều Employee dưới một phòng ban, hãy chọn groupingBy; nếu cần một giá trị duy nhất mỗi khóa, phải xác định quy tắc gộp xung đột khi dùng toMap.
+**groupingBy** is designed for **multiple elements sharing a key** and collects values per group. **toMap(keyMapper, valueMapper)** without a merge function can throw **IllegalStateException** when two elements produce the same key. If the result needs multiple `Employee`s under one department, choose `groupingBy`; if a single value per key is needed, specify a conflict-merging rule when using `toMap`.
 
-## 10. Filter nên nằm ở đâu so với mapping và grouping?
+## 10. Where should filter go relative to mapping and grouping?
 
-Vị trí của **filter** quyết định điều gì được giữ lại. Khi điều kiện lọc yêu cầu giá trị đã chuẩn hóa, có thể **map -> filter -> groupingBy**, miễn việc map đã giữ đủ thông tin cần cho classifier.
+The position of **filter** determines what gets kept. When the filter condition requires normalized values, you can do **map -> filter -> groupingBy**, provided the map retains all information needed by the classifier.
 
 ~~~java
 List<String> tags = Arrays.asList(" api ", "", "API", "web");
@@ -497,14 +497,14 @@ Map<String, Long> normalizedCounts = tags.stream()
         .collect(Collectors.groupingBy(
                 Function.identity(),
                 Collectors.counting()));
-// Nội dung: API=2, WEB=1.
+// Contents: API=2, WEB=1.
 ~~~
 
-Nếu cần lọc theo một trường của Employee **và** vẫn phân nhóm bằng một trường khác, có thể **filter Employee trước**, rồi **groupingBy** và downstream **mapping**. Đừng map thành String tên rồi mới cố đọc salary hoặc department.
+If you need to filter by one `Employee` field **and** still group by another, **filter `Employee` first**, then use **groupingBy** and downstream **mapping**. Do not map to a `String` name and then try to read salary or department.
 
-### So sánh với Collectors.filtering (Java 9+)
+### Comparison with Collectors.filtering (Java 9+)
 
-Đây là kiến thức đang áp dụng trong JDK hiện đại nhưng **Collectors.filtering** được thêm từ Java 9, nên ví dụ sau yêu cầu Java 9+:
+This knowledge applies in modern JDKs, though **Collectors.filtering** was added in Java 9, so the following example requires Java 9+:
 
 ~~~java
 Map<String, List<String>> highPaidByDepartment =
@@ -518,60 +518,60 @@ Map<String, List<String>> highPaidByDepartment =
                                 Collectors.toList()))));
 ~~~
 
-Với dữ liệu demo, kết quả là **{DEV=[BINH], OPS=[]}**. Nhóm OPS vẫn có nhân viên đầu vào, nhưng tất cả bị loại bởi **filtering** downstream nên danh sách của nhóm là rỗng.
+With the demo data, the result is **{DEV=[BINH], OPS=[]}**. The `OPS` group still had input employees, but all were excluded by the **filtering** downstream, so its group list is empty.
 
-Nếu chuyển điều kiện đó thành **people.stream().filter(e -> e.salary() >= 130).collect(groupingBy(...))**, nhóm OPS **không xuất hiện** vì không có phần tử nào đủ điều kiện đi tới classifier.
+If that condition is moved to **people.stream().filter(e -> e.salary() >= 130).collect(groupingBy(...))**, the `OPS` group **does not appear** because no qualifying elements reach the classifier.
 
-Đây là khác biệt có ý nghĩa khi báo cáo phải thể hiện một nhóm có **0 kết quả** nhưng **vẫn có bản ghi đầu vào**. Không cần dùng filtering downstream nếu yêu cầu chỉ lấy các nhóm có phần tử đạt điều kiện.
+This difference matters when reports must show a group with **0 results** that **still had input records**. You do not need downstream `filtering` if the requirement is only to return groups with matching elements.
 
-## 11. Mapping khác flatMapping
+## 11. Mapping vs. flatMapping
 
-**map** biến một phần tử thành **một giá trị kết quả**; nếu giá trị đó là **List<String>**, thì mỗi phần tử Stream mới là cả List, không tự dàn phẳng các phần tử trong List.
+**map** transforms one element into **one result value**; if that value is a **List<String>**, each element of the new Stream is the entire `List` itself, without automatically flattening the `List`'s elements.
 
-**flatMap** biến một phần tử thành một Stream các phần tử con, sau đó trải các Stream con thành một Stream chung. Nếu một Employee có nhiều tag, flatMap cho phép nhóm từng tag khi đơn vị cần nhóm là tag, nhưng có thể làm mất thông tin Employee nếu chỉ giữ tag.
+**flatMap** transforms one element into a Stream of sub-elements, then flattens those sub-streams into a single Stream. If an `Employee` has multiple tags, `flatMap` allows grouping individual tags when the unit to group is the tag, though it can lose `Employee` details if only tags are kept.
 
-Đối với downstream collector, Java 9+ có **Collectors.flatMapping(...)** cho phép duy trì classifier dựa trên Employee ban đầu rồi đưa **nhiều giá trị con** vào nhóm. Đây là công cụ hiện đại hữu ích khi đầu ra cần toàn bộ kỹ năng/tag/sản phẩm gắn với mỗi phần tử.
+For downstream collectors, Java 9+ provides **Collectors.flatMapping(...)**, which lets you keep a classifier based on the original `Employee` and feed **multiple sub-values** into the group. This is a useful modern tool when the output needs all skills/tags/products attached to each element.
 
-Hãy chọn:
+Choose:
 
-- **map trước groupingBy** khi cần thay đổi bản thân phần tử được phân nhóm.
-- **mapping downstream** khi mỗi phần tử thuộc một nhóm tạo ra một giá trị downstream.
-- **flatMap trước groupingBy** khi đơn vị cần nhóm là từng phần tử con đã được trải phẳng.
-- **flatMapping downstream** khi khóa nhóm dựa trên phần tử cha, nhưng mỗi phần tử cha đóng góp nhiều giá trị con.
+- **map before groupingBy** when the element being grouped itself needs to change.
+- **mapping downstream** when each element belonging to a group produces a single downstream value.
+- **flatMap before groupingBy** when the unit to group is each flattened sub-element.
+- **flatMapping downstream** when the group key depends on the parent element, while each parent element contributes multiple sub-values.
 
-Đừng dùng flatMap nếu bài toán chỉ cần **một giá trị cho mỗi Employee**; nó khiến kiểu dữ liệu và lượng phần tử khó theo dõi hơn.
+Do not use `flatMap` if the problem only needs **one value per Employee**; it makes types and element counts harder to track.
 
-## 12. Parallel stream và hiệu suất
+## 12. Parallel streams and performance
 
-Có thể kết hợp các toán tử đã học với **parallelStream()**, nhưng phải bảo đảm mapper, classifier và downstream collector thực hiện đúng hợp đồng.
+You can combine these operators with **parallelStream()**, provided mappers, classifiers, and downstream collectors follow their contracts.
 
-- **map**, **mapping** và **classifier** nên là hàm thuần: cùng đầu vào cho cùng kết quả, không ghi biến dùng chung và không sửa dữ liệu nguồn.
-- **groupingBy(...)** mặc định không phải concurrent collector; khi chạy song song, quá trình kết hợp các Map cục bộ có thể tốn chi phí.
-- **groupingByConcurrent(...)** có thể hữu ích khi không cần bảo toàn thứ tự của các phần tử thuộc mỗi nhóm; bản thân nó là **concurrent, unordered collector**. Đừng chọn nó nếu thứ tự danh sách trong nhóm là yêu cầu nghiệp vụ.
-- Việc thêm một **map** để dựng đối tượng trung gian có thể tạo áp lực cấp phát; khi chỉ cần chuẩn hóa classifier và trích một thuộc tính, downstream mapping có thể giảm khối lượng đối tượng mới.
-- **parallel()** không mặc nhiên nhanh: hiệu quả phụ thuộc số lượng phần tử, chi phí chuẩn hóa, phân bố khóa, chi phí gộp và hạ tầng thực thi. Hãy benchmark với dữ liệu đại diện trước khi quyết định.
+- **map**, **mapping**, and **classifier** should be pure functions: same input produces same output, no writes to shared variables, and no modification of source data.
+- Default **groupingBy(...)** is not a concurrent collector; during parallel execution, combining local maps can be costly.
+- **groupingByConcurrent(...)** can help when preserving element order within each group is unnecessary; it is itself a **concurrent, unordered collector**. Do not choose it if per-group list order is a business requirement.
+- Adding a **map** that constructs intermediate objects can create allocation pressure; when you only need a normalized classifier and a single extracted property, downstream `mapping` can reduce object allocations.
+- **parallel()** is not automatically faster: efficiency depends on element count, normalization cost, key distribution, merge cost, and runtime environment. Benchmark with representative data before deciding.
 
-Ví dụ demo dùng **stream() tuần tự** và mapFactory **LinkedHashMap::new** để kết quả in có thứ tự dễ đọc. Nếu chuyển sang song song, không lấy thứ tự gọi lambda hoặc thứ tự tạo/ghép Map cục bộ làm giả định nghiệp vụ.
+The demo example uses a **sequential stream()** and `LinkedHashMap::new` so printed output has a readable order. If switching to parallel, do not make lambda invocation order or local map creation/merging order a business assumption.
 
-## 13. Quy trình chọn giải pháp trong dự án
+## 13. Workflow for choosing a solution in a project
 
-**Bước 1 — Xác định khóa nhóm.** Đầu vào cần nhóm theo department thô, department đã chuẩn hóa, ký tự đầu của name hay một thuộc tính khác? Khóa phải ổn định và có quy tắc equals/hashCode phù hợp.
+**Step 1 — Identify the group key.** Does the input need grouping by raw department, normalized department, name initial, or another attribute? Keys must be stable and have proper `equals`/`hashCode` rules.
 
-**Bước 2 — Xác định phần tử giữ trong từng nhóm.** Cần Employee gốc, chỉ name, Set tên không trùng, số lượng, tổng lương, hay số liệu thống kê? Trả lời rõ để chọn downstream collector.
+**Step 2 — Identify elements kept in each group.** Do you need original `Employee`s, only names, a `Set` of distinct names, counts, total salary, or summary statistics? Answer clearly to choose the downstream collector.
 
-**Bước 3 — Xác định thông tin được phép mất.** Nếu map Employee thành String name trước, bạn có còn cần department hay salary nữa không? Nếu còn, giữ Employee qua classifier hoặc tạo đối tượng trung gian có đủ trường.
+**Step 3 — Identify permissible information loss.** If you map `Employee` to `String` name first, do you still need department or salary? If yes, keep `Employee` through the classifier or create an intermediate object with enough fields.
 
-**Bước 4 — Xác định cách chuẩn hóa và dữ liệu thiếu.** Định nghĩa chính xác trim/strip, viết hoa, mã mặc định, cách xử lý null/rỗng, và trường hợp các khóa khác nhau trở thành cùng một khóa.
+**Step 4 — Define normalization and missing-data handling.** Specify exact `trim`/`strip`, uppercasing, default codes, null/empty handling, and cases where distinct keys collapse into one key.
 
-**Bước 5 — Xác định yêu cầu thứ tự và khử trùng.** Nếu cần thứ tự khóa, dùng TreeMap/LinkedHashMap theo ý nghĩa. Nếu cần thứ tự giá trị phân biệt, dùng toCollection(LinkedHashSet::new) với nguồn ordered và xử lý tuần tự khi thứ tự đó quan trọng.
+**Step 5 — Define ordering and deduplication requirements.** If key order is needed, use `TreeMap`/`LinkedHashMap` as appropriate. If distinct-value order is needed, use `toCollection(LinkedHashSet::new)` with an ordered source and sequential processing when that order matters.
 
-**Bước 6 — Kiểm tra với bộ dữ liệu đại diện.** Bao gồm ít nhất hai khóa trùng sau normalize, nhiều bản ghi một nhóm, tên trùng, nhóm có một phần tử, đầu vào rỗng và bản ghi thiếu trường nếu có thể xảy ra. So sánh kết quả với yêu cầu nghiệp vụ, không chỉ với kiểu trả về.
+**Step 6 — Verify with representative test data.** Include at least two keys colliding after normalization, multiple records in one group, duplicate names, single-element groups, empty input, and records with missing fields if possible. Compare results against business requirements, not just return types.
 
-**Bước 7 — Đơn giản hóa.** Nếu chỉ cần count, sum hoặc average theo nhóm, dùng counting/summingInt/averagingInt. Không tạo danh sách hoặc đối tượng trung gian không cần thiết chỉ để tính một con số.
+**Step 7 — Simplify.** If only per-group count, sum, or average is needed, use `counting`/`summingInt`/`averagingInt`. Do not create unnecessary lists or intermediate objects just to compute a number.
 
-## 14. Luyện tập và lời giải
+## 14. Practice and solutions
 
-### Câu 1 — Chỗ nào tạo khóa nhóm?
+### Question 1 — Where is the group key created?
 
 ~~~java
 Map<String, List<String>> result = employees.stream()
@@ -580,11 +580,11 @@ Map<String, List<String>> result = employees.stream()
                 name -> name.substring(0, 1)));
 ~~~
 
-**Lời giải:** Classifier nhận **String name**, không nhận Employee. Khóa là chữ đầu của tên **chưa chuẩn hóa**; các chữ cái hoa/thường có thể trở thành khóa khác nhau. Nếu muốn chuẩn hóa trước, chèn **map(name -> normalize(name))** trước groupingBy.
+**Solution:** The classifier receives **String name**, not `Employee`. The key is the first character of the **unnormalized** name; upper/lowercase letters can become separate keys. To normalize first, insert **map(name -> normalize(name))** before `groupingBy`.
 
-### Câu 2 — Nhóm theo phòng ban, chỉ giữ tên đã chuẩn hóa
+### Question 2 — Group by department, keeping only normalized names
 
-**Lời giải:**
+**Solution:**
 
 ~~~java
 Map<String, List<String>> result = employees.stream()
@@ -595,13 +595,13 @@ Map<String, List<String>> result = employees.stream()
                         Collectors.toList())));
 ~~~
 
-Classifier và mapping đều nhận Employee. Không phải dựng đối tượng Employee mới, và không làm mất phòng ban trước khi group.
+Both classifier and mapping receive `Employee`. No new `Employee` object needs to be allocated, and department is not lost before grouping.
 
-### Câu 3 — Tại sao DEV có ba tên nhưng Set chỉ còn hai?
+### Question 3 — Why does DEV have three names while the Set has only two?
 
-**Lời giải:** Dữ liệu gốc có hai nhân viên tên An; sau chuẩn hóa đều thành **AN**. **toList** giữ đủ ba giá trị [AN, BINH, AN], còn **toSet** / **LinkedHashSet** giữ các giá trị phân biệt [AN, BINH]. Đây là hành vi khử trùng, không phải mất một bản ghi do map.
+**Solution:** The source data has two employees named `An`; after normalization both become **AN**. **toList** keeps all three values `[AN, BINH, AN]`, whereas **toSet** / **LinkedHashSet** keeps distinct values `[AN, BINH]`. This is deduplication behavior, not a record lost due to `map`.
 
-### Câu 4 — Sau mapping, vì sao đoạn sau sai kiểu?
+### Question 4 — After mapping, why is the following snippet ill-typed?
 
 ~~~java
 employees.stream()
@@ -610,7 +610,7 @@ employees.stream()
         .collect(Collectors.toList());
 ~~~
 
-**Lời giải:** Kiểu phần tử sau map là Integer. Classifier dùng phương thức của Employee không phù hợp. Nếu muốn nhóm lương theo department:
+**Solution:** The element type after `map` is `Integer`. A classifier calling an `Employee` method does not fit. To group salaries by department:
 
 ~~~java
 Map<String, List<Integer>> result = employees.stream()
@@ -621,9 +621,9 @@ Map<String, List<Integer>> result = employees.stream()
                         Collectors.toList())));
 ~~~
 
-### Câu 5 — Cần đếm số nhân viên mỗi phòng; có cần mapping không?
+### Question 5 — Need to count employees per department; is mapping needed?
 
-**Lời giải:** Không. Dùng trực tiếp **groupingBy(classifier, counting())**:
+**Solution:** No. Use **groupingBy(classifier, counting())** directly:
 
 ~~~java
 Map<String, Long> counts = employees.stream()
@@ -632,20 +632,20 @@ Map<String, Long> counts = employees.stream()
                 Collectors.counting()));
 ~~~
 
-Chỉ cần đưa **map** ra trước groupingBy nếu bản thân Stream sẽ được dùng dưới dạng đã biến đổi cho các bước tiếp theo.
+Only place **map** before `groupingBy` if the Stream itself is to be used in transformed form for subsequent steps.
 
-## 15. Những điều cần nhớ
+## 15. Things to remember
 
-1. **Stream.map(...) trước collect** biến đổi phần tử của toàn pipeline; **groupingBy** sẽ nhận giá trị đã map.
-2. **Collectors.mapping(...) bên trong groupingBy** chỉ biến đổi giá trị chuyển xuống downstream collector; **khóa nhóm vẫn do classifier quyết định**.
-3. Nếu classifier cần thông tin của Employee, đừng map Employee thành String/Integer rồi đánh mất thông tin ấy trước khi group.
-4. Chuẩn hóa khóa trong classifier khi cần gộp các biến thể của cùng mã; chuẩn hóa giá trị trong downstream mapper khi cần định dạng khác để lưu vào nhóm.
-5. **counting/summingInt/summarizingInt** làm việc trực tiếp trên từng nhóm; **toList/toSet/LinkedHashSet** có quy tắc riêng về giữ trùng và thứ tự.
-6. Làm rõ null, chuỗi rỗng, collision giữa khóa sau normalize, hàm có side effect và thứ tự của Map. Dùng **mapFactory** khi kiểu/thứ tự Map cần được xác định.
-7. Pipeline cần thiết kế theo **ý nghĩa khóa và giá trị**, không chỉ vì hai đoạn code đều trả về Map; hãy thử dữ liệu có khóa tương đương nhưng khác cách viết.
+1. **Stream.map(...) before collect** transforms elements across the entire pipeline; **groupingBy** receives the mapped values.
+2. **Collectors.mapping(...) inside groupingBy** only transforms values passed to the downstream collector; **group keys are still determined by the classifier**.
+3. If the classifier needs `Employee` information, do not map `Employee` to `String`/`Integer` and lose that information before grouping.
+4. Normalize keys in the classifier when variants of the same code must merge; normalize values in the downstream mapper when a different format is needed inside groups.
+5. **counting/summingInt/summarizingInt** operate directly on each group; **toList/toSet/LinkedHashSet** have distinct rules for duplicates and ordering.
+6. Clarify nulls, empty strings, post-normalization key collisions, functions with side effects, and `Map` ordering. Use **mapFactory** when `Map` type/ordering must be deterministic.
+7. Design pipelines around **key and value semantics**, not merely because two snippets both return a `Map`; test with data having equivalent keys written differently.
 
-### Tài liệu Java chính thức còn áp dụng
+### Still-applicable official Java documentation
 
-- **Stream.map** và quy tắc non-interference/stateless: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
+- **Stream.map** and non-interference/statelessness rules: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
 - **Collectors.groupingBy**, **Collectors.mapping**, **Collectors.counting**, **Collectors.summingInt**, **Collectors.filtering**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
-- **Stream package summary** về intermediate operation, parallelism, encounter order, collection: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
+- **Stream package summary** on intermediate operations, parallelism, encounter order, and collection: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html

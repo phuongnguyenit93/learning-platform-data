@@ -1,57 +1,57 @@
-# JEP 458: thực thi chương trình nhiều tệp Java trực tiếp bằng source launcher
+# JEP 458: Running Multi-File Java Programs Directly with the Source Launcher
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách `java` launcher tìm và biên dịch các tệp nguồn được chương trình tham chiếu.
-- Tổ chức các tệp Java theo package để chạy chương trình mà không cần gọi `javac` riêng.
-- Kết hợp source launcher với thư viện bên ngoài và nhận biết những giới hạn của cách chạy này.
+- Explain how the `java` launcher finds and compiles source files referenced by a program.
+- Organize Java files by package to run a program without invoking `javac` separately.
+- Combine the source launcher with external libraries and recognize the limitations of this launch mode.
 
-## JEP 458 giải quyết vấn đề gì?
+## What Problem Does JEP 458 Solve?
 
-Trong quy trình Java thông thường, bạn biên dịch mã nguồn thành bytecode rồi mới chạy lớp chứa điểm vào chương trình:
+In the standard Java workflow, you compile source code into bytecode before running the class containing the program entry point:
 
 ```bash
 javac Main.java Helper.java
 java Main
 ```
 
-Source-file mode của `java` launcher cho phép chạy trực tiếp một tệp `.java`. Trước Java 22, cách chạy này phù hợp nhất với chương trình nằm trong một tệp; khi tách lớp sang các tệp nguồn khác, bạn thường phải biên dịch chúng trước.
+The source-file mode of the `java` launcher allows running a `.java` file directly. Before Java 22, this launch mode was best suited for programs contained in a single file; when splitting classes into other source files, you usually had to compile them first.
 
-JEP 458, được đưa vào JDK 22, mở rộng source-file mode: khi tệp nguồn khởi chạy tham chiếu đến các kiểu được khai báo trong những tệp `.java` khác, launcher có thể tìm, biên dịch và nạp các tệp nguồn cần thiết trong cùng cây mã nguồn. Vì vậy, bạn có thể tổ chức một ví dụ hoặc tiện ích nhỏ thành nhiều tệp mà vẫn khởi chạy bằng một lệnh:
+JEP 458, introduced in JDK 22, extends source-file mode: when the launched source file references types declared in other `.java` files, the launcher can locate, compile, and load the required source files within the same source tree. Therefore, you can organize an example or small utility across multiple files and still launch it with a single command:
 
 ```bash
 java Main.java
 ```
 
-Việc biên dịch vẫn diễn ra; launcher tự thực hiện trong lúc khởi chạy. Đây là tính năng tiêu chuẩn từ JDK 22, không cần bật preview.
+Compilation still happens; the launcher performs it automatically at launch time. This is a standard feature starting in JDK 22, with no preview flag required.
 
-## Chuẩn bị môi trường
+## Setting Up the Environment
 
-Sử dụng JDK 22 trở lên. Kiểm tra phiên bản Java đang được gọi trong terminal:
+Use JDK 22 or later. Check the Java version invoked in your terminal:
 
 ```bash
 java --version
 ```
 
-Hãy chắc chắn lệnh `java` trỏ đến bản JDK mong muốn. Source-file mode cần trình biên dịch đi kèm JDK.
+Make sure the `java` command points to the intended JDK. Source-file mode requires the compiler included with the JDK.
 
-Khi đối số đầu tiên của launcher là đường dẫn đến tệp `.java` tồn tại, `java` chọn source-file mode:
+When the first argument to the launcher is a path to an existing `.java` file, `java` selects source-file mode:
 
 ```bash
 java Main.java
 ```
 
-Lệnh sau có ý nghĩa khác: nó chạy lớp `Main` đã được biên dịch và có thể tìm thấy trên class path hoặc module path.
+The following command has a different meaning: it runs the compiled `Main` class that can be found on the class path or module path.
 
 ```bash
 java Main
 ```
 
-## Chạy chương trình gồm nhiều tệp
+## Running a Multi-File Program
 
-Giả sử bạn có cấu trúc thư mục sau:
+Suppose you have the following directory structure:
 
 ```text
 demo/
@@ -62,7 +62,7 @@ demo/
     └── GreetingService.java
 ```
 
-`model/Person.java` khai báo một kiểu trong package `model`:
+`model/Person.java` declares a type in the `model` package:
 
 ```java
 package model;
@@ -71,7 +71,7 @@ public record Person(String name) {
 }
 ```
 
-`service/GreetingService.java` sử dụng kiểu `Person`:
+`service/GreetingService.java` uses the `Person` type:
 
 ```java
 package service;
@@ -88,7 +88,7 @@ public final class GreetingService {
 }
 ```
 
-Tệp khởi chạy `Main.java` nằm trong package mặc định và tham chiếu đến cả hai kiểu trên:
+The launch file `Main.java` resides in the default package and references both of the types above:
 
 ```java
 import model.Person;
@@ -104,27 +104,27 @@ public class Main {
 }
 ```
 
-Mở terminal tại thư mục `demo` và chạy:
+Open a terminal in the `demo` directory and run:
 
 ```bash
 java Main.java Phuong
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Phuong!
 ```
 
-Bạn chỉ truyền `Main.java` cho launcher. Khi biên dịch `Main`, trình biên dịch phát hiện các tham chiếu đến `Person` và `GreetingService`, sau đó tìm các tệp nguồn tương ứng trong cây mã nguồn và biên dịch chúng khi cần. Không phải liệt kê `Person.java` và `GreetingService.java` trên dòng lệnh.
+You only pass `Main.java` to the launcher. When compiling `Main`, the compiler detects references to `Person` and `GreetingService`, then locates the corresponding source files in the source tree and compiles them as needed. There is no need to list `Person.java` and `GreetingService.java` on the command line.
 
-## Cách launcher tìm các tệp nguồn
+## How the Launcher Finds Source Files
 
-Launcher xác định thư mục gốc của cây mã nguồn (*source root*) từ package được khai báo trong tệp khởi chạy và vị trí của tệp đó trên hệ thống tệp. Thư mục gốc này được dùng làm source path để tìm những tệp nguồn cần thiết.
+The launcher determines the root directory of the source tree (*source root*) from the package declared in the launched file and that file's location on the file system. This root directory is used as the source path to locate the required source files.
 
-Nếu tệp khởi chạy không khai báo package, thư mục chứa tệp đó là source root. Trong ví dụ trên, `Main.java` không có khai báo `package`, vì vậy `demo/` là source root. Các lớp trong package `model` và `service` phải nằm lần lượt trong `demo/model/` và `demo/service/`.
+If the launched file does not declare a package, the directory containing that file is the source root. In the example above, `Main.java` has no `package` declaration, so `demo/` is the source root. Classes in the `model` and `service` packages must be placed in `demo/model/` and `demo/service/`, respectively.
 
-Với tệp khởi chạy có package, cấu trúc thư mục phải khớp với tên package. Ví dụ:
+For a launched file with a package, the directory structure must match the package name. For example:
 
 ```text
 project/
@@ -135,79 +135,79 @@ project/
             └── Greeter.java
 ```
 
-Nếu `Main.java` khai báo `package com.example;`, hãy chạy từ thư mục `project`:
+If `Main.java` declares `package com.example;`, run from the `project` directory:
 
 ```bash
 java src/com/example/Main.java
 ```
 
-Trong trường hợp này, `src/` là source root. Một tệp khai báo `package com.example` cần nằm trong thư mục `com/example` bên dưới source root để launcher tìm thấy nó theo cấu trúc package.
+In this case, `src/` is the source root. A file declaring `package com.example` needs to reside in the `com/example` directory under the source root so that the launcher finds it according to the package structure.
 
-## Truyền tham số và dùng thư viện bên ngoài
+## Passing Arguments and Using External Libraries
 
-Các đối số xuất hiện sau đường dẫn tệp `.java` được chuyển cho phương thức `main` của chương trình. Ví dụ:
+Arguments appearing after the `.java` file path are passed to the program's `main` method. For example:
 
 ```bash
 java Main.java Nguyen Van An
 ```
 
-Trong chương trình mẫu, `args` nhận ba phần tử và `String.join(" ", args)` ghép chúng thành tên `Nguyen Van An`.
+In the sample program, `args` receives three elements and `String.join(" ", args)` joins them into the name `Nguyen Van An`.
 
-Source launcher cũng có thể dùng thư viện đã được đóng gói thành JAR. Đặt JAR trong thư mục `lib` rồi thêm thư mục đó vào class path:
+The source launcher can also use libraries packaged as JARs. Place the JARs in the `lib` directory and add that directory to the class path:
 
 ```bash
 java --class-path "lib/*" Main.java Phuong
 ```
 
-Class path cung cấp các lớp đã biên dịch để trình biên dịch và chương trình sử dụng. Các tệp `.java` thuộc chương trình vẫn được tìm trong source tree bắt đầu từ source root đã xác định. Với thư viện dạng module, dùng module path và cấu hình module tương ứng.
+The class path provides compiled classes for the compiler and program to use. The `.java` files belonging to the program are still searched in the source tree starting from the determined source root. For modular libraries, use the module path and corresponding module options.
 
-## Chương trình dùng Java Platform Module System
+## Programs Using the Java Platform Module System
 
-Nếu source root có tệp `module-info.java`, launcher dùng khai báo trong tệp đó để đặt các lớp nguồn được biên dịch vào một named module. Nếu không có `module-info.java`, các lớp được biên dịch trong unnamed module.
+If the source root contains a `module-info.java` file, the launcher uses the declaration in that file to place the compiled source classes into a named module. If there is no `module-info.java`, the classes are compiled in an unnamed module.
 
-Các dependency dạng module đã biên dịch được cung cấp qua module path. Source launcher hỗ trợ trường hợp chương trình nguồn thuộc một module; việc tổ chức nhiều module, quản lý phiên bản dependency và đóng gói ứng dụng vẫn nên được thực hiện bằng hệ thống build phù hợp.
+Compiled modular dependencies are provided via the module path. The source launcher supports the case where the source program belongs to a single module; organizing multiple modules, managing dependency versions, and packaging applications should still be handled by an appropriate build system.
 
-## Điều gì xảy ra khi chạy?
+## What Happens at Launch?
 
-Quá trình có thể hình dung qua các bước:
+The process can be visualized through these steps:
 
-1. `java` nhận diện source-file mode từ đường dẫn `.java` được truyền vào.
-2. Launcher xác định source root dựa trên package và vị trí của tệp khởi chạy.
-3. Trình biên dịch biên dịch tệp khởi chạy và các tệp nguồn cần thiết được tham chiếu trong source tree.
-4. Launcher nạp lớp đầu tiên ở cấp cao nhất trong tệp khởi chạy và gọi phương thức `main` phù hợp.
+1. `java` recognizes source-file mode from the `.java` path passed in.
+2. The launcher determines the source root based on the package and location of the launched file.
+3. The compiler compiles the launched file and the required referenced source files in the source tree.
+4. The launcher loads the first top-level class in the launched file and invokes the appropriate `main` method.
 
-Các lớp được biên dịch cho lần chạy này được lưu trong bộ nhớ để nạp và thực thi. Cách chạy này không yêu cầu bạn tự tạo thư mục chứa `.class` trước khi chạy. Tệp khởi chạy phải có lớp cấp cao nhất đầu tiên chứa điểm vào `main` mà launcher có thể gọi.
+The classes compiled for this run are stored in memory for loading and execution. This approach does not require you to create a `.class` output directory before running. The launched file must have its first top-level class contain a `main` entry point that the launcher can invoke.
 
-## Giới hạn cần biết
+## Limitations to Know
 
-- **Cấu trúc package phải đúng:** launcher tìm tệp nguồn theo source root và đường dẫn package. Tệp đặt sai thư mục có thể khiến kiểu được tham chiếu không tìm thấy.
-- **Không chạy annotation processing:** source-file mode hoạt động như thể `-proc:none` được bật. Các annotation processor như bộ xử lý tạo mã không được thực thi trong lần khởi chạy này.
-- **Không truyền được mọi tùy chọn của `javac`:** launcher chỉ xử lý những tùy chọn biên dịch được hỗ trợ trong source-file mode. Các tùy chọn chuyên sâu như cấu hình annotation processor hoặc `-Werror` không thể được chuyển tùy ý như khi gọi `javac` trực tiếp.
-- **Không thay thế quy trình build đầy đủ:** khi ứng dụng cần nhiều module, sinh mã, quản lý dependency theo phiên bản, chạy test, đóng gói hoặc triển khai lặp lại, hãy dùng `javac` cùng công cụ build như Maven hoặc Gradle.
-- **Lỗi biên dịch xuất hiện khi khởi chạy:** vì biên dịch diễn ra trong lần chạy, lỗi ở một tệp nguồn phụ thuộc có thể chỉ được phát hiện khi launcher cần biên dịch tệp đó.
+- **The package structure must be correct:** the launcher searches for source files according to the source root and package path. Files placed in the wrong directory can cause referenced types not to be found.
+- **Annotation processing is not run:** source-file mode behaves as if `-proc:none` were enabled. Annotation processors such as code generators are not executed during this launch.
+- **Not all `javac` options can be passed:** the launcher only handles compilation options supported in source-file mode. Advanced options such as annotation processor configurations or `-Werror` cannot be passed arbitrarily as when invoking `javac` directly.
+- **Does not replace a full build workflow:** when an application requires multiple modules, code generation, versioned dependency management, test execution, packaging, or repeatable deployment, use `javac` with a build tool such as Maven or Gradle.
+- **Compilation errors appear at launch time:** because compilation occurs during the run, an error in a dependent source file may only be detected when the launcher needs to compile that file.
 
-## Khi nào nên dùng source launcher?
+## When Should You Use the Source Launcher?
 
-Source launcher phù hợp với bài thực hành, ví dụ giảng dạy, thử nghiệm API, script nội bộ hoặc tiện ích nhỏ có cấu trúc nhiều tệp nhưng chưa cần cấu hình build. Bạn vẫn có thể chia lớp theo trách nhiệm và package ngay từ đầu, sau đó chạy chương trình bằng một lệnh.
+The source launcher is suitable for exercises, teaching examples, API experiments, internal scripts, or small utilities with a multi-file structure that do not yet need build configuration. You can still separate classes by responsibility and package from the start, then run the program with a single command.
 
-Khi dự án cần cấu hình biên dịch ổn định, dependency phức tạp, kiểm thử tự động, đóng gói hoặc quy trình phát hành, hãy chuyển sang quy trình build tường minh. JEP 458 giúp bắt đầu với ít cấu hình hơn; nó không loại bỏ nhu cầu quản lý vòng đời của một dự án Java lớn.
+When a project requires stable compiler configuration, complex dependencies, automated testing, packaging, or a release process, switch to an explicit build workflow. JEP 458 helps you get started with less configuration; it does not eliminate the need to manage the lifecycle of a large Java project.
 
-## Phân biệt ba cách gọi `java`
+## Comparing Three Ways to Invoke `java`
 
-| Lệnh | Chế độ | Điều kiện |
+| Command | Mode | Condition |
 |---|---|---|
-| `java Main.java` | Source-file mode | Có tệp nguồn; launcher biên dịch tệp đó và các nguồn phụ thuộc cần thiết. |
-| `java Main` | Class mode | Lớp `Main` đã được biên dịch và có thể tìm thấy trên class path hoặc module path. |
-| `javac Main.java` rồi `java Main` | Biên dịch và chạy tường minh | Bạn chủ động kiểm soát bước biên dịch, thư mục đầu ra và các tùy chọn của compiler. |
+| `java Main.java` | Source-file mode | Source file exists; the launcher compiles that file and the required dependent sources. |
+| `java Main` | Class mode | The `Main` class is already compiled and can be found on the class path or module path. |
+| `javac Main.java` then `java Main` | Explicit compilation and execution | You actively control the compilation step, output directory, and compiler options. |
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao lệnh `java Main.java` có thể chạy được khi `Main` tham chiếu đến một lớp nằm trong tệp `.java` khác?
-2. Nếu `Main.java` khai báo `package com.example`, source root được xác định như thế nào?
-3. Bạn cần làm gì để source launcher sử dụng một thư viện được đóng gói trong JAR?
-4. Vì sao một dự án dùng annotation processor hoặc cần đóng gói nhiều module thường phù hợp hơn với Maven hoặc Gradle?
+1. Why does the command `java Main.java` work when `Main` references a class located in another `.java` file?
+2. If `Main.java` declares `package com.example`, how is the source root determined?
+3. What do you need to do for the source launcher to use a library packaged in a JAR?
+4. Why is a project that uses annotation processors or requires multi-module packaging generally better suited to Maven or Gradle?
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 458: Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458)
 - [The `java` Command — Java SE 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html)

@@ -1,15 +1,15 @@
-# Java 7 — Path: Ghép bằng resolve, resolveSibling
+# Java 7 — Path: Joining with resolve, resolveSibling
 
-## 1. Mục tiêu của bài
+## 1. Lesson Objective
 
-`java.nio.file.Path` là abstraction biểu diễn **đường dẫn tới file hoặc thư mục** trong một `FileSystem`. Nó được giới thiệu cùng NIO.2 từ Java 7 và vẫn là API chuẩn, được dùng rộng rãi trên Java 17+.
+`java.nio.file.Path` is an abstraction representing **a path to a file or directory** in a `FileSystem`. It was introduced with NIO.2 in Java 7 and remains the standard API, widely used in Java 17+.
 
-Hai phương thức dễ nhầm nhất khi ghép đường dẫn là:
+The two most easily confused methods when joining paths are:
 
-- **`resolve(other)`:** ghép `other` **vào cuối chính Path hiện tại** như thể Path hiện tại là một thư mục. Thường dùng để tạo đường dẫn con, ví dụ `directory.resolve("report.csv")`.
-- **`resolveSibling(other)`:** ghép `other` **vào thư mục cha** của Path hiện tại, về mặt khái niệm thay thành phần tên cuối cùng bằng một tên/đường dẫn khác. Thường dùng để tạo đường dẫn ngang cấp như file backup, file đổi tên hoặc một thư mục khác cùng cha.
+- **`resolve(other)`:** appends `other` **to the end of the current Path** as if the current Path were a directory. Commonly used to build child paths, such as `directory.resolve("report.csv")`.
+- **`resolveSibling(other)`:** appends `other` **against the parent directory** of the current Path, conceptually replacing the final name component with another name or path. Commonly used to build sibling paths such as backup files, renamed files, or another directory under the same parent.
 
-Ví dụ:
+Example:
 
 ```java
 Path directory = Path.of("workspace", "reports");
@@ -19,47 +19,47 @@ Path child = directory.resolve("summary.csv");
 Path sibling = source.resolveSibling("report.bak");
 ```
 
-Đây là **snippet cần đặt trong phương thức** sau khi `import java.nio.file.Path;`. Trên một hệ thống dùng dấu `/` để phân tách thành phần, `child` biểu diễn `workspace/reports/summary.csv` và `sibling` biểu diễn `workspace/reports/report.bak`.
+This is a **snippet to be placed inside a method** after `import java.nio.file.Path;`. On a system using `/` to separate components, `child` represents `workspace/reports/summary.csv` and `sibling` represents `workspace/reports/report.bak`.
 
-**Điều quan trọng nhất:** Hai phép ghép này chủ yếu là **thao tác trên đối tượng Path**, không tự tạo file, không mở thư mục, không di chuyển hay đổi tên file trên đĩa. Để thao tác với dữ liệu thực, phải dùng API như `Files.createDirectories`, `Files.copy`, `Files.move`, `Files.readString`, ... với quyền truy cập và xử lý ngoại lệ phù hợp.
+**Most important point:** These two joining operations are primarily **operations on Path objects**; they do not create files, open directories, or move/rename files on disk. To work with real data, you must use APIs such as `Files.createDirectories`, `Files.copy`, `Files.move`, `Files.readString`, etc. with appropriate permissions and exception handling.
 
-Trong bài, ví dụ chính chạy bằng JDK 17+, có kết quả ổn định giữa Windows và Linux/macOS bằng cách chỉ chuẩn hóa **dấu phân cách cho mục đích in log**. Không thay đổi Path thật để ép hệ điều hành dùng dấu `/`.
+In this lesson, the main example runs on JDK 17+ and produces consistent output between Windows and Linux/macOS by normalizing **separators only when printing logs**. Do not modify the real Path to force the OS to use `/`.
 
-## 2. Path là đối tượng đường dẫn, không phải chuỗi nối thủ công
+## 2. Path Is a Path Object, Not Manually Concatenated Strings
 
-Khai báo:
+The declaration:
 
 ```java
 Path base = Path.of("workspace", "reports");
 ```
 
-tạo một Path **tương đối**, gồm hai thành phần `workspace` và `reports`. Trên Windows, biểu diễn chuỗi có thể là `workspace\reports`; trên Linux/macOS có thể là `workspace/reports`. Cả hai vẫn biểu diễn cùng cấu trúc **tương đối** trong file system mặc định của môi trường tương ứng.
+creates a **relative** Path consisting of two components: `workspace` and `reports`. On Windows, its string representation may be `workspace\reports`; on Linux/macOS, it may be `workspace/reports`. Both represent the same **relative** structure in the corresponding environment's default file system.
 
-**Phân biệt:**
+**Distinctions:**
 
-- `Path` có thể **relative** (ví dụ `reports/2026.csv`) hoặc **absolute** (ví dụ `/srv/reports/2026.csv` trên hệ UNIX, hoặc `C:\reports\2026.csv` trên một hệ Windows).
-- `Path.of(...)` và `Paths.get(...)` tạo đối tượng Path dựa trên cú pháp của provider.
-- `Path.of(...)` xuất hiện từ **Java 11**; nếu đang bảo trì mã Java 7 theo nghĩa lịch sử, `Paths.get(...)` là API tương đương đã có từ Java 7. Trong code Java 17+ nên dùng `Path.of(...)` khi phù hợp.
-- `Path` chỉ mô tả vị trí; **không bảo đảm file/thư mục tồn tại**. `Files.exists(path)` hoặc thao tác I/O cụ thể mới tương tác với file system.
-- Một đối tượng `Path` là **immutable**, tức phép ghép trả về một Path kết quả và không sửa đối tượng ban đầu.
+- A `Path` can be **relative** (e.g., `reports/2026.csv`) or **absolute** (e.g., `/srv/reports/2026.csv` on UNIX systems, or `C:\reports\2026.csv` on a Windows system).
+- `Path.of(...)` and `Paths.get(...)` create Path objects according to the provider's syntax.
+- `Path.of(...)` appeared in **Java 11**; if maintaining Java 7 code in the historical sense, `Paths.get(...)` is the equivalent API available since Java 7. In Java 17+ code, use `Path.of(...)` where appropriate.
+- `Path` only describes a location; **it does not guarantee that the file/directory exists**. `Files.exists(path)` or specific I/O operations actually interact with the file system.
+- A `Path` object is **immutable**, meaning joining operations return a resulting Path without modifying the original object.
 
-Ví dụ đọc rõ hơn nối chuỗi:
+An example that is clearer than string concatenation:
 
 ```java
 Path report = Path.of("data", "reports").resolve("annual.csv");
 ```
 
-thay cho:
+instead of:
 
 ```java
 String reportName = "data" + "/" + "reports" + "/" + "annual.csv";
 ```
 
-Đoạn thứ hai chỉ là một chuỗi; nó không nắm rõ root, thành phần tên, ký tự phân cách riêng của file system hoặc cách các provider xử lý path. Khi xây đường dẫn filesystem, ưu tiên `Path` và các phương thức của nó.
+The second snippet is just a string; it has no awareness of roots, name elements, file system-specific separators, or how providers parse paths. When building file system paths, prefer `Path` and its methods.
 
-## 3. Chữ ký API cần nhớ
+## 3. API Signatures to Remember
 
-Các phương thức có trên `java.nio.file.Path`:
+Methods on `java.nio.file.Path`:
 
 ```java
 Path resolve(Path other);
@@ -69,62 +69,62 @@ Path resolveSibling(Path other);
 Path resolveSibling(String other);
 ```
 
-Đây là **các chữ ký rút gọn để học**, không phải code cần tự khai báo lại.
+These are **abbreviated signatures for learning**, not code you need to redeclare.
 
-Overload nhận `String` sẽ chuyển tên/đường dẫn chuỗi sang `Path` bằng file system của receiver rồi thực hiện phép ghép tương ứng. Overload nhận `Path` hữu ích khi bạn đã có một Path hoặc muốn ghép nhiều thành phần đã được tạo rõ ràng.
+The `String` overloads convert the string name/path to a `Path` using the receiver's file system and then perform the corresponding join. The `Path` overloads are useful when you already have a Path or want to join multiple components that were explicitly constructed.
 
-Hai quy tắc diễn đạt nhanh:
+Two quick rules of thumb:
 
 ```text
 base.resolve(other)          ≈ base / other
 
 file.resolveSibling(other)   ≈ file.getParent() / other
-                               nếu file có parent
+                               if file has a parent
 ```
 
-Ký hiệu `/` ở đây là **minh họa cấu trúc**, không phải một toán tử Java. Dòng thứ hai có ngoại lệ quan trọng: nếu `file.getParent() == null`, `resolveSibling(other)` trả về chính `other` (xem phần 6).
+The `/` symbol here is a **structural illustration**, not a Java operator. The second line has an important exception: if `file.getParent() == null`, `resolveSibling(other)` returns `other` itself (see section 6).
 
-Các trường hợp `other` tuyệt đối hoặc có root thành phần đặc biệt phải hiểu theo hợp đồng `Path`; không thể coi `resolve` như “nối hai String” trong mọi tình huống.
+Cases where `other` is absolute or has special root components must be understood per the `Path` contract; `resolve` cannot be treated as "concatenating two Strings" in all situations.
 
-## 4. resolve(): ghép đường dẫn con từ một thư mục gốc
+## 4. resolve(): Joining a Child Path from a Base Directory
 
-### 4.1. Cơ chế cơ bản
+### 4.1. Basic mechanism
 
 ```java
 Path directory = Path.of("workspace", "reports");
 Path file = directory.resolve("summary.csv");
 ```
 
-Nếu `other` tương đối và không có thành phần root đặc biệt, `resolve` trả đường dẫn có các thành phần của `directory`, sau đó là các thành phần của `other`. Với biểu diễn dùng `/`, kết quả là:
+If `other` is relative and has no special root component, `resolve` returns a path containing `directory`'s components followed by `other`'s components. Using `/` notation, the result is:
 
 ```text
 workspace/reports/summary.csv
 ```
 
-Phương thức **không tự kiểm tra rằng `workspace/reports` thật sự là thư mục**. Nó chỉ coi Path hiện tại là cơ sở để ghép. Nếu Path hiện tại trỏ tới một file có thật, `file.resolve("nested.txt")` vẫn tạo được Path có cấu trúc `file/nested.txt`; lỗi chỉ có thể xuất hiện khi thao tác I/O về sau.
+The method **does not check whether `workspace/reports` is actually a directory**. It merely treats the current Path as the base for joining. If the current Path points to a real file, `file.resolve("nested.txt")` still builds a Path with structure `file/nested.txt`; errors will only occur during subsequent I/O operations.
 
-### 4.2. Ghép Path có nhiều thành phần
+### 4.2. Joining a Path with multiple components
 
 ```java
 Path root = Path.of("workspace", "reports");
 Path nested = root.resolve(Path.of("2026", "q1.csv"));
 ```
 
-Kết quả có cấu trúc:
+The resulting structure is:
 
 ```text
 workspace/reports/2026/q1.csv
 ```
 
-Bạn cũng có thể ghép theo chuỗi lời gọi:
+You can also chain calls:
 
 ```java
 Path nested = root.resolve("2026").resolve("q1.csv");
 ```
 
-Kết quả về mặt thành phần đường dẫn là tương đương khi `other` chỉ gồm các thành phần tương đối bình thường. Cách chain hữu ích khi mỗi cấp được tính từ một giá trị riêng.
+The component-wise result is equivalent when `other` consists only of ordinary relative components. Chaining is useful when each level is computed from a separate value.
 
-### 4.3. resolve() không tự normalize dấu chấm
+### 4.3. resolve() does not automatically normalize dots
 
 ```java
 Path root = Path.of("workspace", "reports");
@@ -133,13 +133,13 @@ Path raw = root.resolve("..").resolve("private.txt");
 System.out.println(raw.normalize());
 ```
 
-Đây là snippet trong phương thức. `raw` vẫn chứa thành phần `..` khi mới ghép. `normalize()` sẽ loại bỏ các thành phần thừa theo quy tắc *lexical* của provider, ví dụ kết quả cấu trúc là `workspace/private.txt`. **`resolve()` không tự gọi `normalize()`.**
+This is a snippet inside a method. `raw` still contains the `..` component right after joining. `normalize()` removes redundant components according to the provider's *lexical* rules, e.g., yielding structure `workspace/private.txt`. **`resolve()` does not call `normalize()` automatically.**
 
-Nếu Path có liên quan tới symbolic link, việc loại bỏ `..` trên chuỗi path có thể thay đổi file mà nó trỏ tới; vì vậy `normalize()` không được xem là một phép kiểm tra an toàn vật lý đối với hệ thống file.
+If the Path involves symbolic links, removing `..` in the path string can change which file it points to; therefore, `normalize()` must not be treated as a physical security check against the file system.
 
-### 4.4. resolve() nhận Path tuyệt đối
+### 4.4. resolve() receiving an absolute Path
 
-Theo hợp đồng `Path.resolve(Path)`, nếu `other.isAbsolute() == true` thì **kết quả là `other`**, không nối thêm vào `base`.
+Per the `Path.resolve(Path)` contract, if `other.isAbsolute() == true`, then **the result is `other`**, without appending onto `base`.
 
 ```java
 Path base = Path.of("workspace", "reports");
@@ -148,71 +148,71 @@ Path absolute = base.toAbsolutePath().getRoot().resolve("fixed.txt");
 System.out.println(base.resolve(absolute).equals(absolute)); // true
 ```
 
-Đây là snippet trong phương thức. `getRoot()` từ absolute path của filesystem mặc định trong ví dụ tạo một root phù hợp; mục tiêu là kiểm tra hành vi, không in chính ổ đĩa hoặc working directory.
+This is a snippet inside a method. `getRoot()` from an absolute path of the default file system in this example produces a suitable root; the goal is testing behavior, not printing the actual drive or working directory.
 
-**Hậu quả thiết kế:** nếu nhận đường dẫn từ người dùng và gọi `trustedRoot.resolve(userSuppliedPath)`, một đầu vào **absolute** có thể **thay hoàn toàn trustedRoot**. Đừng coi `resolve` là cơ chế tự động ép mọi đường dẫn con nằm trong một root an toàn.
+**Design consequence:** if you accept a path from a user and call `trustedRoot.resolve(userSuppliedPath)`, an **absolute** input can **completely replace `trustedRoot`**. Do not treat `resolve` as a mechanism that automatically confines all child paths under a safe root.
 
-Ngoài đường dẫn hoàn toàn tuyệt đối, một số provider (đặc biệt Windows với drive-relative hoặc root-relative syntax) có những loại Path mang root nhưng chưa phải absolute đầy đủ. Javadoc nói cách resolve loại này **phụ thuộc implementation**; không áp quy tắc POSIX cho mọi provider.
+Beyond fully absolute paths, some providers (especially Windows with drive-relative or root-relative syntax) have Path types that carry a root without being fully absolute. Javadoc states that resolving this kind **is implementation-dependent**; do not apply POSIX assumptions to every provider.
 
-## 5. resolveSibling(): ghép từ thư mục cha
+## 5. resolveSibling(): Joining from the Parent Directory
 
-### 5.1. Thay tên file trong cùng thư mục
+### 5.1. Replacing a filename in the same directory
 
 ```java
 Path source = Path.of("workspace", "reports", "report.txt");
 Path backup = source.resolveSibling("report.bak");
 ```
 
-Trong ví dụ đường dẫn tương đối này:
+In this relative path example:
 
 ```text
 source = workspace/reports/report.txt
 backup = workspace/reports/report.bak
 ```
 
-Đặt cạnh `resolve` để thấy khác biệt:
+Place it next to `resolve` to see the difference:
 
 ```java
 Path child = source.resolve("report.bak");
 Path sibling = source.resolveSibling("report.bak");
 ```
 
-Kết quả ở biểu diễn dùng `/`:
+Result in `/` notation:
 
 ```text
 child   = workspace/reports/report.txt/report.bak
 sibling = workspace/reports/report.bak
 ```
 
-Vì `resolve` coi **toàn bộ source** là base directory, trong khi `resolveSibling` lấy **parent của source** làm base. Nếu `source` đại diện cho một file, `resolve("...")` thường không phải ý định khi muốn đổi tên file; hãy dùng `resolveSibling`.
+Because `resolve` treats **all of `source`** as the base directory, whereas `resolveSibling` takes **`source`'s parent** as the base. If `source` represents a file, `resolve("...")` is rarely what you want when renaming a file; use `resolveSibling`.
 
-### 5.2. Không nhất thiết `other` chỉ là một tên file
+### 5.2. `other` does not have to be just a single filename
 
 ```java
 Path source = Path.of("workspace", "reports", "report.txt");
 Path archived = source.resolveSibling(Path.of("archive", "report.txt"));
 ```
 
-Kết quả là `workspace/reports/archive/report.txt` (theo dạng có `/`). `other` ở đây là một **đường dẫn tương đối gồm hai thành phần**, được ghép từ parent của source. Vì thế cách mô tả chính xác của `resolveSibling` là **resolve `other` against parent**, chứ không phải “chỉ thay đuôi tên file”.
+The result is `workspace/reports/archive/report.txt` (in `/` form). Here `other` is a **two-component relative path**, joined from `source`'s parent. Thus the accurate description of `resolveSibling` is **resolve `other` against parent**, rather than "only replace the filename".
 
-### 5.3. Path hiện tại có thể là thư mục
+### 5.3. The current Path can be a directory
 
 ```java
 Path directory = Path.of("workspace", "drafts");
 Path otherDirectory = directory.resolveSibling("final");
 ```
 
-Kết quả tương đương `workspace/final`. `resolveSibling` hoạt động cho **Path bất kỳ**, không yêu cầu Path phải có đuôi file, là file thật hoặc đã tồn tại.
+The result corresponds to `workspace/final`. `resolveSibling` works for **any Path**, without requiring the Path to have a file extension, be a real file, or exist.
 
-### 5.4. Một đối số tuyệt đối vẫn thắng
+### 5.4. An absolute argument still wins
 
-Khi `other` là absolute, `source.resolveSibling(other)` trả `other`. Đừng dùng phương thức này như một cơ chế hạn chế đường dẫn đầu vào: nó có cùng rủi ro “đầu vào absolute làm thoát root” như `resolve`.
+When `other` is absolute, `source.resolveSibling(other)` returns `other`. Do not use this method as a mechanism to constrain input paths: it has the same "absolute input escapes root" risk as `resolve`.
 
-## 6. Trường hợp đặc biệt: parent == null, Path rỗng và root
+## 6. Special Cases: `parent == null`, Empty Path, and Root
 
-### 6.1. Không có parent: resolveSibling trả other
+### 6.1. No parent: resolveSibling returns other
 
-Theo Javadoc, nếu receiver **không có parent**, `resolveSibling(other)` trả chính `other`. Ví dụ:
+Per Javadoc, if the receiver **has no parent**, `resolveSibling(other)` returns `other` itself. Example:
 
 ```java
 Path simple = Path.of("report.txt");
@@ -221,13 +221,13 @@ Path renamed = simple.resolveSibling("renamed.txt");
 System.out.println(renamed); // renamed.txt
 ```
 
-Đây là snippet trong phương thức. `simple.getParent() == null` vì chỉ có một thành phần tên tương đối, nên phương thức không thể ghép với một parent không tồn tại. Nó chỉ trả đối số `renamed.txt`.
+This is a snippet inside a method. `simple.getParent() == null` because there is only one relative name element, so the method cannot join against a nonexistent parent. It simply returns the argument `renamed.txt`.
 
-Người mới học đôi khi nghĩ kết quả sẽ là `./renamed.txt`. Về địa chỉ trong working directory, hai biểu diễn có thể chỉ cùng vị trí, nhưng **đối tượng trả về theo quy tắc API** chính là `other`.
+Beginners sometimes expect the result to be `./renamed.txt`. As an address in the working directory, the two representations might point to the same location, but **the object returned per API rules** is `other` itself.
 
-### 6.2. `resolve` với đường dẫn rỗng
+### 6.2. `resolve` with an empty path
 
-Theo hợp đồng, nếu `other` là **empty Path**, `base.resolve(other)` trả về `base`.
+Per contract, if `other` is an **empty Path**, `base.resolve(other)` returns `base`.
 
 ```java
 Path base = Path.of("workspace", "reports");
@@ -236,28 +236,28 @@ Path unchanged = base.resolve(Path.of(""));
 System.out.println(unchanged.equals(base)); // true
 ```
 
-Đây là snippet trong phương thức. Dùng `Path.of("")` làm ví dụ empty Path; nó **không phải null**.
+This is a snippet inside a method. `Path.of("")` is used as an empty Path example; it is **not null**.
 
-### 6.3. `resolveSibling` với đường dẫn rỗng
+### 6.3. `resolveSibling` with an empty path
 
-Đây là trường hợp dễ bỏ sót:
+This case is easy to overlook:
 
 ```java
 Path file = Path.of("workspace", "reports", "report.txt");
 Path parent = file.resolveSibling(Path.of(""));
 ```
 
-Theo Javadoc, kết quả của `resolveSibling(empty Path)` là **parent của file** nếu có; với ví dụ trên là `workspace/reports`. Nếu receiver không có parent thì kết quả là **empty Path**. Đây không phải cách thay thế tốt cho `getParent()` trong code rõ nghĩa, nhưng là một đặc tính cần hiểu nếu đối số có thể rỗng.
+Per Javadoc, the result of `resolveSibling(empty Path)` is the **parent of `file`** if one exists; in the example above, `workspace/reports`. If the receiver has no parent, the result is an **empty Path**. This is not a good replacement for `getParent()` in clear code, but it is a property to understand if the argument might be empty.
 
-### 6.4. Path chỉ có root
+### 6.4. Root-only Path
 
-Một Path biểu diễn riêng filesystem root có thể không có parent, do đó `resolveSibling(other)` có thể đơn giản trả `other`. Nếu đang làm việc với root, hãy kiểm tra `getParent()` và thiết kế nghiệp vụ thay vì suy rằng mọi Path đều có parent.
+A Path representing just the file system root may have no parent, so `resolveSibling(other)` may simply return `other`. When working with roots, check `getParent()` and business logic rather than assuming every Path has a parent.
 
-## 7. Chương trình Java 17+ hoàn chỉnh, không cần tạo file
+## 7. Complete Java 17+ Program, Without Creating Files
 
-Chương trình sau chỉ tạo và so sánh **Path objects**, không tạo file, không ghi ổ đĩa. Dùng method `portable` để đổi dấu `\` thành `/` **chỉ khi in ra màn hình**, giúp stdout có cùng cấu trúc khi chạy trên Windows và Linux/macOS (với filesystem mặc định thông thường).
+The following program only creates and compares **Path objects**, without creating files or writing to disk. It uses the `portable` method to convert `\` to `/` **solely when printing to the screen**, giving stdout the same structure on Windows and Linux/macOS (with typical default file systems).
 
-Tạo tệp **`PathComposeDemo.java`**:
+Create the file **`PathComposeDemo.java`**:
 
 ```java
 import java.nio.file.Path;
@@ -305,14 +305,14 @@ public class PathComposeDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 17 PathComposeDemo.java
 java PathComposeDemo
 ```
 
-**Stdout với file system mặc định Windows/Linux/macOS thông dụng:**
+**Stdout on common Windows/Linux/macOS default file systems:**
 
 ```text
 resolve name = workspace/reports/summary.csv
@@ -329,47 +329,47 @@ after normalize = workspace/private.txt
 outside allowed root = true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Ba dòng đầu mô tả `resolve` ghép relative name/path vào chính thư mục `workspace/reports`.
-2. Hai dòng `sibling` dùng **parent của source** (`workspace/reports`), nên có tên file mới ngang cấp hoặc một đường dẫn lồng tương đối tính từ parent.
-3. `no parent` cho thấy `Path.of("report.txt")` không có parent, vì thế `resolveSibling` trả Path đối số.
-4. Hai dòng `absolute` minh họa đối số absolute trả về chính nó, không bị gắn dưới base.
-5. `empty keeps base` cho thấy `base.resolve(Path.of(""))` không thêm thành phần.
-6. `normalize()` rút gọn `reports/..` thành đường dẫn cấp trên về mặt lexical. Nó **không kiểm tra thư mục tồn tại hoặc xử lý symbolic link theo nghĩa filesystem**.
-7. Dòng cuối tạo một Path có `..` và chuẩn hóa; `startsWith(allowedRoot)` cho thấy **lexical prefix** đã bị thoát trong ví dụ. Đây chỉ là ví dụ phát hiện tình huống đơn giản, **không phải một sandbox filesystem hoàn chỉnh an toàn trước symlink/race**.
+1. The first three lines demonstrate `resolve` appending a relative name/path onto the `workspace/reports` directory itself.
+2. The two `sibling` lines use **`source`'s parent** (`workspace/reports`), yielding a new sibling filename or a nested relative path computed from the parent.
+3. `no parent` shows that `Path.of("report.txt")` has no parent, so `resolveSibling` returns the argument Path.
+4. The two `absolute` lines illustrate an absolute argument returning itself without being attached under base.
+5. `empty keeps base` shows `base.resolve(Path.of(""))` adds no components.
+6. `normalize()` lexically collapses `reports/..` to the upper-level path. It **does not check directory existence or resolve symbolic links in the file system sense**.
+7. The last line builds a Path with `..` and normalizes it; `startsWith(allowedRoot)` shows the **lexical prefix** has been escaped in the example. This is only a simple detection illustration, **not a complete file system sandbox safe against symlinks/races**.
 
-Ví dụ không in ổ đĩa gốc/working directory cụ thể, vì những giá trị đó phụ thuộc máy. Nó kiểm tra kết quả so sánh boolean thay vì đưa đường dẫn tuyệt đối không ổn định vào stdout.
+The example does not print specific root drives or working directories, because those values are machine-dependent. It tests boolean comparisons instead of putting unstable absolute paths into stdout.
 
-## 8. Bảng so sánh nhanh resolve và resolveSibling
+## 8. Quick Comparison Table of resolve and resolveSibling
 
-Giả sử:
+Suppose:
 
 ```java
 Path p = Path.of("root", "docs", "a.txt");
 Path directory = Path.of("root", "docs");
 ```
 
-Bảng dưới biểu diễn kết quả theo dấu `/`; dấu phân cách thực tế phụ thuộc hệ điều hành.
+The table below displays results using `/`; actual separators depend on the operating system.
 
-| Biểu thức | Kết quả minh họa | Vì sao |
+| Expression | Illustrative result | Why |
 | --- | --- | --- |
-| `directory.resolve("b.txt")` | `root/docs/b.txt` | Ghép vào directory |
-| `p.resolve("b.txt")` | `root/docs/a.txt/b.txt` | Coi toàn bộ p là base |
-| `p.resolveSibling("b.txt")` | `root/docs/b.txt` | Ghép vào parent của p |
-| `p.resolveSibling(Path.of("archive","b.txt"))` | `root/docs/archive/b.txt` | Other có nhiều thành phần tương đối |
-| `Path.of("a.txt").resolveSibling("b.txt")` | `b.txt` | Receiver không có parent |
-| `directory.resolve(Path.of(""))` | `root/docs` | Other là empty Path |
+| `directory.resolve("b.txt")` | `root/docs/b.txt` | Joined onto `directory` |
+| `p.resolve("b.txt")` | `root/docs/a.txt/b.txt` | Treats all of `p` as base |
+| `p.resolveSibling("b.txt")` | `root/docs/b.txt` | Joined onto `p`'s parent |
+| `p.resolveSibling(Path.of("archive","b.txt"))` | `root/docs/archive/b.txt` | `other` has multiple relative components |
+| `Path.of("a.txt").resolveSibling("b.txt")` | `b.txt` | Receiver has no parent |
+| `directory.resolve(Path.of(""))` | `root/docs` | `other` is empty Path |
 | `p.resolveSibling(Path.of(""))` | `root/docs` | Empty sibling → parent |
-| `directory.resolve(Path.of("..","secret.txt"))` | `root/docs/../secret.txt` (chưa normalize) | Resolve không tự loại `..` |
-| `directory.resolve(Path.of("..","secret.txt")).normalize()` | `root/secret.txt` | Chuẩn hóa lexical |
-| `p.resolveSibling(absolute)` | `absolute` | Other absolute thắng parent |
+| `directory.resolve(Path.of("..","secret.txt"))` | `root/docs/../secret.txt` (unnormalized) | `resolve` does not automatically strip `..` |
+| `directory.resolve(Path.of("..","secret.txt")).normalize()` | `root/secret.txt` | Lexical normalization |
+| `p.resolveSibling(absolute)` | `absolute` | Absolute `other` overrides parent |
 
-Đây là **bảng ngữ nghĩa Path**, không có bước đọc/ghi file và không đòi hỏi các đường dẫn thực sự tồn tại. Nếu một đối số chứa cú pháp root đặc biệt của provider, kết quả có thể provider-dependent; không suy rộng bảng POSIX sang mọi trường hợp đường dẫn Windows.
+This is a **Path semantics table**, with no file read/write step and no requirement that paths actually exist. If an argument contains provider-specific root syntax, the result can be provider-dependent; do not generalize the POSIX table to every Windows path case.
 
-## 9. Dùng resolve cho cây thư mục cấu hình hoặc output
+## 9. Using resolve for Configuration or Output Directory Trees
 
-Một tình huống phù hợp là ứng dụng có một base directory do hệ thống xác định:
+A fitting scenario is an application having a system-defined base directory:
 
 ```java
 Path dataDirectory = Path.of("data", "exports");
@@ -378,9 +378,9 @@ Path archiveDirectory = dataDirectory.resolve("archive");
 Path archivedReport = archiveDirectory.resolve("monthly.csv");
 ```
 
-Đây là snippet trong phương thức. Ưu điểm là mọi path con có chung điểm xuất phát, không cần thao tác nối chuỗi. Tuy nhiên, các lệnh này **chưa tạo thư mục**.
+This is a snippet inside a method. The advantage is that every child path shares a common starting point without string concatenation. However, these statements **have not created any directories**.
 
-Khi thực sự muốn tạo thư mục và ghi file:
+When you actually want to create the directory and write the file:
 
 ```java
 Files.createDirectories(dataDirectory);
@@ -390,118 +390,118 @@ Files.writeString(
         StandardCharsets.UTF_8);
 ```
 
-Đây là **mã minh họa** với import `java.nio.file.Files` và `java.nio.charset.StandardCharsets`, nằm trong phương thức có xử lý `IOException`. `Files.createDirectories` thực hiện I/O và có thể thất bại do quyền truy cập, đường dẫn trùng file hoặc lỗi hệ thống. `Files.writeString` ghi nội dung thực; đoạn mã cần được điều chỉnh theo chính sách ghi đè/atomicity của dự án. Đừng lẫn nó với việc tạo một `Path`.
+This is **illustrative code** with imports for `java.nio.file.Files` and `java.nio.charset.StandardCharsets`, placed in a method handling `IOException`. `Files.createDirectories` performs I/O and can fail due to permissions, an existing file colliding with the path, or system errors. `Files.writeString` writes actual content; the snippet should be adapted to the project's overwrite/atomicity policy. Do not confuse it with creating a `Path`.
 
-### 9.1. Thư mục hiện tại được tính ở đâu?
+### 9.1. Where is the current directory evaluated?
 
-`Path.of("data","exports")` là **relative Path**. Khi dùng vào I/O với file system mặc định, vị trí được hiểu tương đối với working directory theo môi trường. Nếu ứng dụng chạy từ thư mục khác nhau, file output có thể xuất hiện ở vị trí khác. Với dịch vụ hoặc tác vụ định kỳ, có thể chọn một root tuyệt đối cấu hình rõ ràng và kiểm tra quyền, thay vì phụ thuộc working directory không được kiểm soát.
+`Path.of("data","exports")` is a **relative Path**. When used for I/O with the default file system, the location is interpreted relative to the environment's working directory. If the application runs from different directories, output files may appear in different places. For services or scheduled tasks, you can choose an explicitly configured absolute root and verify permissions rather than relying on an uncontrolled working directory.
 
-## 10. Dùng resolveSibling để tính tên backup, rename và file đích
+## 10. Using resolveSibling to Compute Backup, Rename, and Target Filenames
 
-### 10.1. Tính đường dẫn backup
+### 10.1. Computing a backup path
 
 ```java
 Path original = Path.of("data", "exports", "report.csv");
 Path backup = original.resolveSibling("report.csv.bak");
 ```
 
-Kết quả cấu trúc là:
+The structural result is:
 
 ```text
 original = data/exports/report.csv
 backup   = data/exports/report.csv.bak
 ```
 
-**Đây mới là tính toán đường dẫn.** File `report.csv.bak` chưa tự động tồn tại. Nếu cần thực sự tạo bản sao:
+**This is only path computation.** The file `report.csv.bak` does not automatically exist yet. If you need to actually create a copy:
 
 ```java
 Files.copy(original, backup);
 ```
 
-Đây là snippet trong phương thức có import `Files` và xử lý `IOException`. Cần xác định có cho phép ghi đè file backup hay không; hành vi mặc định của `Files.copy` không nhất thiết thay thế file đích đã tồn tại. Với backup quan trọng, còn phải tính đến ghi chưa hoàn chỉnh, quyền truy cập và tính nhất quán của dữ liệu.
+This is a snippet inside a method with `Files` imported and `IOException` handled. You must decide whether overwriting an existing backup file is allowed; `Files.copy`'s default behavior does not necessarily replace an existing target file. For critical backups, also consider partial writes, permissions, and data consistency.
 
-### 10.2. Đổi tên file thực tế cần Files.move
+### 10.2. Actually renaming a file requires Files.move
 
 ```java
 Path current = Path.of("data", "exports", "draft.csv");
 Path renamed = current.resolveSibling("final.csv");
 
-// Lệnh sau mới thực hiện di chuyển/đổi tên trên file system.
+// Only the following call performs the move/rename on the file system.
 Files.move(current, renamed);
 ```
 
-Đoạn trên là snippet đặt trong phương thức, có import `java.nio.file.Files` và xử lý `IOException`. `resolveSibling` chỉ tính target. `Files.move` mới là hành vi I/O; có thể thất bại nếu source không tồn tại, target bị chặn, thiếu quyền hoặc file system không hỗ trợ một thao tác mong muốn.
+The snippet above sits inside a method, with `java.nio.file.Files` imported and `IOException` handled. `resolveSibling` only computes the target. `Files.move` is the I/O action; it can fail if source does not exist, target is blocked, permissions are missing, or the file system does not support a requested operation.
 
-**Không tự mặc định `Files.move` luôn atomic.** Nếu nghiệp vụ yêu cầu thao tác atomic, phải kiểm tra và dùng option/hợp đồng phù hợp, chẳng hạn `StandardCopyOption.ATOMIC_MOVE` khi hệ thống hỗ trợ và xử lý `AtomicMoveNotSupportedException`.
+**Do not assume `Files.move` is always atomic.** If business requirements demand an atomic operation, check and use the appropriate option/contract, such as `StandardCopyOption.ATOMIC_MOVE` when supported by the system, and handle `AtomicMoveNotSupportedException`.
 
-### 10.3. Thay đuôi file có an toàn không?
+### 10.3. Is replacing a file extension safe?
 
-Lấy tên file rồi dùng chuỗi để thay một suffix như `".txt"` là một **quy ước tên file**, không phải chức năng “replace extension” sẵn có của `Path`. Nếu code muốn tạo `report.bak`, có thể tính tên mới và gọi `resolveSibling(newName)`. Hãy xử lý rõ tên file không có dấu chấm, tên bắt đầu bằng dấu chấm, nhiều dấu chấm hoặc các trường hợp tên đặc biệt theo yêu cầu dự án. `resolveSibling` không tự suy ra quy tắc đuôi file.
+Taking a filename and using string manipulation to replace a suffix like `".txt"` is a **filename convention**, not a built-in "replace extension" feature of `Path`. If code wants to produce `report.bak`, you can compute the new name and call `resolveSibling(newName)`. Explicitly handle filenames with no dots, filenames starting with a dot, multiple dots, or special name cases per project requirements. `resolveSibling` does not infer extension rules.
 
-## 11. Phối hợp với getParent, getFileName và normalize
+## 11. Combining with getParent, getFileName, and normalize
 
-Một số API thường đi cùng:
+Some commonly paired APIs:
 
 ```java
 Path p = Path.of("root", "docs", "report.txt");
 
 System.out.println(p.getFileName()); // report.txt
-System.out.println(p.getParent());   // root/docs (theo biểu diễn '/')
+System.out.println(p.getParent());   // root/docs (in '/' notation)
 ```
 
-Đây là snippet trong phương thức. `getParent()` có thể trả `null`; đừng gọi `p.getParent().resolve(name)` mà không xét trường hợp đó. Nếu ý định là thay tên ở cùng cấp, `p.resolveSibling(name)` đã có quy tắc định sẵn cho trường hợp parent null.
+This is a snippet inside a method. `getParent()` can return `null`; do not call `p.getParent().resolve(name)` without considering that case. If the intent is replacing the name at the same level, `p.resolveSibling(name)` already defines behavior for a null parent.
 
-`normalize()` loại bỏ thành phần dư thừa như `.` hoặc cặp `name/..` theo cách *lexical* được implementation hỗ trợ; **không cần truy cập file system**. `toAbsolutePath()` chuyển biểu diễn thành absolute theo môi trường/provider; **không đòi hỏi file tồn tại**. Ngược lại, `toRealPath()` yêu cầu file tồn tại và xử lý file system, có thể theo symbolic link và ném `IOException`.
+`normalize()` removes redundant components like `.` or `name/..` pairs in the *lexical* manner supported by the implementation; **it does not require accessing the file system**. `toAbsolutePath()` converts the representation to absolute per environment/provider; **it does not require the file to exist**. Conversely, `toRealPath()` requires the file to exist and interacts with the file system, potentially following symbolic links and throwing `IOException`.
 
-| API | Mục đích | Có phải I/O? |
+| API | Purpose | Is it I/O? |
 | --- | --- | --- |
-| `p.resolve(other)` | Ghép từ chính p | Không |
-| `p.resolveSibling(other)` | Ghép từ parent của p | Không |
-| `p.getParent()` | Lấy parent về mặt path components | Không |
-| `p.getFileName()` | Lấy phần tử tên cuối | Không |
-| `p.normalize()` | Rút gọn thành phần dư thừa về mặt lexical | Không |
-| `p.toAbsolutePath()` | Lấy Path absolute theo môi trường | Thường không kiểm tra file tồn tại; có thể phụ thuộc provider |
-| `p.toRealPath()` | Tìm đường dẫn thực của file đang tồn tại | **Có**, có thể lỗi I/O |
-| `Files.move(p, target)` | Di chuyển/đổi tên trên file system | **Có** |
+| `p.resolve(other)` | Join onto `p` itself | No |
+| `p.resolveSibling(other)` | Join onto `p`'s parent | No |
+| `p.getParent()` | Get parent in terms of path components | No |
+| `p.getFileName()` | Get the final name element | No |
+| `p.normalize()` | Collapse redundant elements lexically | No |
+| `p.toAbsolutePath()` | Get an absolute Path per environment | Usually does not check file existence; may depend on provider |
+| `p.toRealPath()` | Find the real path of an existing file | **Yes**, may fail with I/O error |
+| `Files.move(p, target)` | Move/rename on the file system | **Yes** |
 
-**Đừng gọi `normalize()` là xác nhận path an toàn hoặc xác nhận đường dẫn thật.** Chỉ so sánh các chuỗi path trước khi tương tác với file system có thể không nắm được symbolic link hoặc thay đổi filesystem trong lúc chạy.
+**Do not treat `normalize()` as confirmation of a safe path or confirmation of a real path.** Comparing path strings before interacting with the file system alone may miss symbolic links or file system changes at runtime.
 
-## 12. Phân biệt resolve với relativize
+## 12. Distinguishing resolve from relativize
 
-`resolve` và `relativize` không phải cùng thao tác:
+`resolve` and `relativize` are not the same operation:
 
-- `base.resolve(relative)`: **ghép** một relative path dưới base.
-- `base.relativize(target)`: tính một **relative path từ base tới target**, khi hai Path tương thích.
+- `base.resolve(relative)`: **appends** a relative path under `base`.
+- `base.relativize(target)`: computes a **relative path from `base` to `target`**, when the two Paths are compatible.
 
-Ví dụ:
+Example:
 
 ```java
 Path base = Path.of("workspace", "reports");
 Path target = Path.of("workspace", "reports", "2026", "q1.csv");
 
 Path relative = base.relativize(target);
-// relative tương đương 2026/q1.csv
+// relative corresponds to 2026/q1.csv
 Path rebuilt = base.resolve(relative);
-// rebuilt tương đương workspace/reports/2026/q1.csv
+// rebuilt corresponds to workspace/reports/2026/q1.csv
 ```
 
-Đây là snippet trong phương thức. `relativize` có thể lỗi nếu Path không tương thích, chẳng hạn một bên absolute còn bên kia relative, hoặc khác provider/drive tùy hệ thống. Với các Path chuẩn hóa tương thích, có quan hệ hữu ích giữa `resolve` và `relativize`; nhưng nó **không thay thế** việc kiểm tra tồn tại hoặc giải quyết symlink.
+This is a snippet inside a method. `relativize` can fail if the Paths are incompatible, such as one being absolute and the other relative, or differing providers/drives depending on the system. For compatible normalized Paths, there is a useful inverse relationship between `resolve` and `relativize`; however, it **does not replace** existence checks or symlink resolution.
 
-Nếu bài toán là thay tên file ở cùng thư mục, không cần dùng `relativize` phức tạp: `resolveSibling` diễn đạt đúng mục tiêu hơn.
+If the task is replacing a filename in the same directory, there is no need for a complicated `relativize`: `resolveSibling` expresses the intent directly.
 
-## 13. Bảo mật: resolve() không chặn path traversal
+## 13. Security: resolve() Does Not Block Path Traversal
 
-Tình huống thường gặp: server có thư mục được phép là `/srv/uploads` và muốn tạo Path từ tên file người dùng gửi. Một cách viết thiếu an toàn:
+A common scenario: a server has an allowed directory `/srv/uploads` and wants to build a Path from a user-submitted filename. An unsafe implementation:
 
 ```java
 Path target = uploadRoot.resolve(userInput);
 ```
 
-Đây là **mã minh họa** với `Path uploadRoot` và `Path userInput`. Nếu `userInput` là absolute, `resolve` có thể trả chính đường dẫn absolute đó. Nếu nó có `..`, kết quả sau chuẩn hóa có thể trỏ **ra ngoài** uploadRoot. `resolve` **không phải security boundary**.
+This is **illustrative code** with `Path uploadRoot` and `Path userInput`. If `userInput` is absolute, `resolve` can return that absolute path itself. If it contains `..`, the normalized result can point **outside** `uploadRoot`. `resolve` is **not a security boundary**.
 
-### 13.1. Kiểm tra lexical containment là một lớp phòng vệ, chưa đủ mọi trường hợp
+### 13.1. Lexical containment checking is one layer of defense, not enough for all cases
 
-Ví dụ **minh họa việc kiểm tra lexical** cho một ứng dụng chỉ chấp nhận tên file con; không coi đây là một giải pháp upload an toàn hoàn chỉnh:
+An example **illustrating lexical checking** for an application accepting only child filenames; do not treat this as a complete secure upload solution:
 
 ```java
 static Path checkLexicalPath(Path root, Path userRelativePath) {
@@ -519,138 +519,138 @@ static Path checkLexicalPath(Path root, Path userRelativePath) {
 }
 ```
 
-Phương thức trên hợp lệ trong một class có import `java.nio.file.Path`. Nó kiểm tra đường dẫn absolute và việc `..` đưa Path chuẩn hóa ra ngoài root **theo tên/thành phần Path**. Dùng `Path.startsWith(Path)` thay vì `candidate.toString().startsWith(root.toString())`: so khớp chuỗi có thể bị đánh lừa bởi tên thư mục chung prefix, như `/safe/data` và `/safe/database`.
+The method above is valid in a class with `import java.nio.file.Path`. It checks for absolute paths and for `..` taking the normalized Path outside `root` **by Path names/components**. Use `Path.startsWith(Path)` instead of `candidate.toString().startsWith(root.toString())`: string matching can be fooled by directory names sharing a prefix, like `/safe/data` and `/safe/database`.
 
-**Giới hạn bảo mật:**
+**Security limitations:**
 
-- `normalize()` không duyệt file system và không tự giải quyết symbolic link.
-- Một thư mục con có thể là symlink trỏ ra ngoài root; lexical `startsWith` không chứng minh file thực nằm trong root.
-- File system có thể thay đổi giữa lúc kiểm tra và lúc mở file (*time-of-check/time-of-use race*).
-- Nếu cho phép đường dẫn con tùy ý do người dùng kiểm soát, phải có chính sách component/filename rõ ràng, xử lý case, root, ký tự đặc biệt và cách provider diễn giải.
-- Với truy cập hiện hữu, `toRealPath()` có thể giúp kiểm tra canonical/real path theo symlink policy phù hợp; nhưng **chỉ check rồi open** không đủ chống mọi race.
-- Với bài toán bảo mật nhạy cảm, cân nhắc thao tác relative theo file descriptor/handle thư mục và API như `SecureDirectoryStream` nơi file system provider hỗ trợ, cùng cơ chế tạo file an toàn và quyền OS phù hợp.
+- `normalize()` does not traverse the file system and does not resolve symbolic links.
+- A subdirectory can be a symlink pointing outside `root`; lexical `startsWith` does not prove the real file stays within `root`.
+- The file system can change between check time and open time (*time-of-check/time-of-use race*).
+- If arbitrary user-controlled subpaths are permitted, you need explicit component/filename policies, handling casing, roots, special characters, and provider interpretation.
+- For existing targets, `toRealPath()` can help verify canonical/real paths per an appropriate symlink policy; however, **check-then-open alone** is not enough to prevent all races.
+- For sensitive security scenarios, consider operations relative to a directory file descriptor/handle and APIs like `SecureDirectoryStream` where supported by the file system provider, combined with safe file creation mechanisms and proper OS permissions.
 
-Không sử dụng ví dụ check lexical ở trên như một “sandbox đủ an toàn cho upload công khai” khi chưa thiết kế symlink/race và quyền truy cập ở mức hệ thống.
+Do not use the lexical check example above as a "sufficiently secure sandbox for public uploads" without designing for symlinks, races, and system-level permissions.
 
-### 13.2. resolveSibling cũng có rủi ro từ đầu vào không tin cậy
+### 13.2. resolveSibling also carries risks from untrusted input
 
-`source.resolveSibling(userProvidedName)` có thể dùng parent của source **hoặc trả nguyên đường dẫn tuyệt đối do người dùng đưa**. Nếu mục đích chỉ là đổi tên một file ngang cấp, tốt hơn là **validate một filename đơn**, không cho phép separator, absolute path và các thành phần `.`/`..` theo quy tắc provider, thay vì chấp nhận mọi Path.
+`source.resolveSibling(userProvidedName)` can use `source`'s parent **or return a user-supplied absolute path directly**. If the goal is merely renaming a sibling file, it is better to **validate a single filename**, disallowing separators, absolute paths, and `.`/`..` components per provider rules, rather than accepting an arbitrary Path.
 
-Với ứng dụng thao tác tài liệu, cách suy nghĩ đúng là: **“Mình có quyền tạo file nào?”** trước, rồi mới chọn `resolve` hoặc `resolveSibling` để tính vị trí.
+For document-handling applications, the right mindset is: **"Which files am I authorized to create?"** first, and only then choose `resolve` or `resolveSibling` to compute the location.
 
-## 14. Tương thích Windows, Linux, macOS và FileSystem provider
+## 14. Compatibility Across Windows, Linux, macOS, and FileSystem Providers
 
-`Path` giúp tránh hard-code dấu phân cách nhưng **không xóa khác biệt hệ điều hành**:
+`Path` helps avoid hardcoding separators, yet **it does not erase OS differences**:
 
-1. Windows thường dùng `\` trong `Path.toString()`; UNIX thường dùng `/`.
-2. Windows có ký hiệu drive, UNC và các dạng path root-relative/drive-relative; không phải chuỗi có root nào cũng là absolute đầy đủ.
-3. Quy tắc phân biệt hoa/thường, ký tự tên file không hợp lệ, reserved names và behavior của symbolic link có thể khác.
-4. Một Path do zip filesystem hoặc provider khác tạo có quy tắc riêng; ghép Path từ hai provider không nên được giả định hợp lệ.
-5. `Path.of("a", "b")` dùng cú pháp provider mặc định; không cần truyền thủ công `File.separator` giữa các phần tử.
-6. Trong unit test, ưu tiên so sánh **Path với Path** hoặc in theo quy ước minh họa, không hard-code kết quả `toString()` dùng dấu `/` rồi áp cho mọi máy.
+1. Windows typically uses `\` in `Path.toString()`; UNIX typically uses `/`.
+2. Windows has drive letters, UNC paths, and root-relative/drive-relative forms; not every path with a root is fully absolute.
+3. Case sensitivity rules, invalid filename characters, reserved names, and symbolic link behavior can differ.
+4. A Path created by a zip file system or another provider has its own rules; joining Paths from two providers should not be assumed valid.
+5. `Path.of("a", "b")` uses the default provider's syntax; there is no need to manually pass `File.separator` between elements.
+6. In unit tests, prefer comparing **Path to Path** or printing with an illustrative convention rather than hardcoding `/` in `toString()` assertions for all machines.
 
-Ví dụ có thể dùng:
+An example you can use:
 
 ```java
 Path expected = Path.of("data", "reports", "result.txt");
 Path actual = Path.of("data", "reports").resolve("result.txt");
 
-System.out.println(actual.equals(expected)); // true với provider mặc định
+System.out.println(actual.equals(expected)); // true with the default provider
 ```
 
-Đây là snippet trong phương thức. So sánh Path rõ nghĩa hơn so chuỗi có dấu phân cách; nhưng `equals` trên Path vẫn phụ thuộc provider và các quy tắc tên path, không phải so sánh “hai đường dẫn trỏ đúng cùng một file vật lý” trong mọi trường hợp. Nếu muốn xác định hai Path tương đương file thật, cần xem `Files.isSameFile` và các ngoại lệ I/O liên quan.
+This is a snippet inside a method. Comparing Paths is clearer than comparing strings with separators; still, `Path` `equals` depends on the provider and path naming rules, and does not mean "two paths point to the exact same physical file" in all cases. If you need to determine whether two Paths correspond to the same real file, use `Files.isSameFile` and handle the associated I/O exceptions.
 
-### 14.1. Không nhầm `Path` với URL
+### 14.1. Do not confuse `Path` with URL
 
-Dấu `/` trong URL và hệ thống file path là hai miền khác nhau. Nếu cần xây một HTTP URL từ những đoạn path, không sử dụng `Path.resolve` một cách mặc định; nó áp dụng cú pháp file system, có thể mang dấu `\` và xử lý drive khác. Dùng URI/URL API thích hợp cho URL, đồng thời xử lý encoding của URI path segments đúng cách.
+The `/` in URLs and file system paths are two different domains. If you need to build an HTTP URL from path segments, do not use `Path.resolve` by default; it applies file system syntax, may introduce `\`, and treats drives differently. Use an appropriate URI/URL API for URLs while properly encoding URI path segments.
 
-## 15. Những lỗi phổ biến khi ghép Path
+## 15. Common Mistakes When Joining Paths
 
-**Lỗi 1 — Dùng `file.resolve("backup.txt")` khi muốn tạo file ngang cấp.** Nó coi cả tên file cũ là thư mục, tạo cấu trúc `file/backup.txt`. Dùng `file.resolveSibling("backup.txt")`.
+**Mistake 1 — Using `file.resolve("backup.txt")` when intending a sibling file.** It treats the old filename as a directory, creating `file/backup.txt`. Use `file.resolveSibling("backup.txt")`.
 
-**Lỗi 2 — Nghĩ `resolveSibling` sẽ đổi tên file trên ổ đĩa.** Không. Nó chỉ trả Path đích; `Files.move` mới thực hiện đổi tên/di chuyển.
+**Mistake 2 — Thinking `resolveSibling` renames the file on disk.** No. It only returns the target Path; `Files.move` performs the rename/move.
 
-**Lỗi 3 — Nghĩ `resolve` sẽ tạo thư mục.** Không. Cần `Files.createDirectories` nếu muốn tạo thư mục thực.
+**Mistake 3 — Thinking `resolve` creates directories.** No. Call `Files.createDirectories` if you need to create actual directories.
 
-**Lỗi 4 — Bỏ qua `getParent() == null`.** Một path đơn như `report.txt` không có parent; `resolveSibling("new.txt")` trả `new.txt`.
+**Mistake 4 — Ignoring `getParent() == null`.** A single-element path like `report.txt` has no parent; `resolveSibling("new.txt")` returns `new.txt`.
 
-**Lỗi 5 — Ghép một Path absolute và tưởng nó vẫn bị buộc dưới base.** Trong `base.resolve(absolute)`, `absolute` thắng; không được xem resolve là phép hạn chế quyền truy cập.
+**Mistake 5 — Joining an absolute Path and expecting it to stay under base.** In `base.resolve(absolute)`, `absolute` wins; never treat `resolve` as an access restriction mechanism.
 
-**Lỗi 6 — Trông đợi `resolve` tự loại `.` và `..`.** Không. Nếu cần rút gọn lexical, gọi `normalize()` có chủ đích.
+**Mistake 6 — Expecting `resolve` to strip `.` and `..`.** No. If lexical simplification is needed, call `normalize()` intentionally.
 
-**Lỗi 7 — Coi `normalize()` là `toRealPath()`.** Sai. Normalize không truy cập file system; symbolic link và đường dẫn thực cần xử lý riêng.
+**Mistake 7 — Treating `normalize()` as `toRealPath()`.** Wrong. `normalize` does not access the file system; symbolic links and real paths require separate handling.
 
-**Lỗi 8 — Dùng kiểm tra `String.startsWith` để đảm bảo nằm trong thư mục an toàn.** Chuỗi prefix không đồng nghĩa prefix các thành phần Path. Dùng `Path.startsWith` cho lexical check, nhưng vẫn cần kiểm soát symlink/race khi security quan trọng.
+**Mistake 8 — Using `String.startsWith` to enforce staying inside a safe directory.** String prefix is not Path component prefix. Use `Path.startsWith` for lexical checks, and still address symlinks/races when security matters.
 
-**Lỗi 9 — Cho rằng mọi Path dùng dấu `/`.** Không. `toString()` phụ thuộc provider/OS. Chọn `Path.of("a","b")` và so sánh Path.
+**Mistake 9 — Assuming all Paths use `/`.** No. `toString()` depends on provider/OS. Choose `Path.of("a","b")` and compare Paths.
 
-**Lỗi 10 — Dùng `resolveSibling` với tên mới chứa thư mục rồi tưởng nó chỉ thay phần tên cuối.** `other` có thể là một relative path nhiều phần; nó được ghép từ parent.
+**Mistake 10 — Using `resolveSibling` with a new name containing directories and expecting only the final name to be replaced.** `other` can be a multi-part relative path; it is joined against the parent.
 
-**Lỗi 11 — So sánh `Path.equals` để khẳng định cùng file vật lý.** Không chắc; `equals` không truy cập file system và không theo symbolic link. Với yêu cầu đó cân nhắc `Files.isSameFile`.
+**Mistake 11 — Comparing `Path.equals` to assert the same physical file.** Not guaranteed; `equals` does not access the file system or follow symbolic links. For that requirement, consider `Files.isSameFile`.
 
-**Lỗi 12 — Dùng `Path.of(...)` rồi gọi là cú pháp từ Java 7.** `Path` có từ Java 7, nhưng factory `Path.of` có từ Java 11; JDK 17+ dùng được. Với source Java 7, từng dùng `Paths.get`.
+**Mistake 12 — Using `Path.of(...)` and calling it Java 7 syntax.** `Path` is from Java 7, whereas the `Path.of` factory is from Java 11; JDK 17+ supports it. For Java 7 source code, `Paths.get` was used.
 
-**Lỗi 13 — Giả định `resolveSibling(empty)` trả nguyên file cũ.** Với Path có parent, nó trả parent; với Path không có parent, trả empty Path.
+**Mistake 13 — Assuming `resolveSibling(empty)` returns the original file.** For a Path with a parent, it returns the parent; for a Path with no parent, it returns an empty Path.
 
-**Lỗi 14 — Bỏ qua case Windows drive-relative/root-relative.** Những Path có root nhưng không absolute đầy đủ có behavior phụ thuộc implementation. Test với provider thực tế nếu ứng dụng nhận dữ liệu kiểu đó.
+**Mistake 14 — Ignoring Windows drive-relative/root-relative cases.** Paths with a root that are not fully absolute have implementation-dependent behavior. Test with the real provider if your application receives such data.
 
-**Lỗi 15 — Để đầu vào của người dùng tự do là Path rồi chỉ gọi normalize.** Symlink, race, file permissions và các format đặc biệt có thể khiến kiểm tra lexical không đủ.
+**Mistake 15 — Accepting arbitrary user input as a Path and only calling normalize.** Symlinks, races, file permissions, and special formats can render lexical checks insufficient.
 
-## 16. Checklist áp dụng trong code review
+## 16. Code Review Checklist
 
-- [ ] Nhiệm vụ là **ghép con vào thư mục** hay **thay mục cùng parent**? Chọn `resolve` hoặc `resolveSibling` đúng ý nghĩa.
-- [ ] `base` có thật sự được coi là thư mục không? Có trường hợp nó là file hoặc empty Path?
-- [ ] Có trường hợp `getParent() == null` không? Kết quả mong muốn khi `resolveSibling` trong trường hợp đó?
-- [ ] `other` là relative, absolute, empty hay có root đặc biệt? Có làm base bị thay thế không?
-- [ ] Có cần `normalize()`? Nếu có, nó chỉ là lexical, không thay thế `toRealPath()`.
-- [ ] Đã phân biệt **tạo Path** với **tạo/đổi tên/copy file thật** chưa?
-- [ ] Nếu `other` đến từ input không tin cậy, có chính sách cho phép cụ thể đối với tên file/đường dẫn không?
-- [ ] Nếu cần hạn chế dưới một root, có kiểm tra cấu trúc Path thay vì String prefix không?
-- [ ] Nếu security là yêu cầu thực, đã đánh giá symlink, race, quyền file system và provider chưa?
-- [ ] Có hard-code dấu phân cách hoặc đường dẫn Windows/UNIX không? Ưu tiên `Path.of(segments...)`.
-- [ ] Test có dùng Path equality để tránh phụ thuộc dấu phân cách khi không cần print không?
-- [ ] Có kiểm thử Path đơn, Path rỗng, Path absolute, `..`, Path không tồn tại, parent null không?
-- [ ] Các thao tác I/O thực đã có xử lý `IOException`, policy ghi đè và ownership đúng chưa?
-- [ ] Có bị lẫn `relativize` với `resolve` hoặc ghép URL bằng Path API không?
-- [ ] Nếu project biên dịch Java 17+, code dùng `Path.of` hợp lệ; nếu target khác, có kiểm tra release API không?
+- [ ] Is the task **appending a child under a directory** or **replacing an entry under the same parent**? Pick `resolve` or `resolveSibling` accordingly.
+- [ ] Is `base` genuinely intended as a directory? Could it be a file or an empty Path?
+- [ ] Could `getParent() == null` occur? What is the desired outcome of `resolveSibling` in that case?
+- [ ] Is `other` relative, absolute, empty, or using a special root? Could it replace `base`?
+- [ ] Is `normalize()` needed? If so, remember it is lexical only and does not replace `toRealPath()`.
+- [ ] Did you distinguish **creating a Path** from **creating/renaming/copying a real file**?
+- [ ] If `other` comes from untrusted input, is there an explicit allowlist/policy for filenames/paths?
+- [ ] If confining under a root, do you inspect Path structure instead of a String prefix?
+- [ ] If security is a real requirement, have symlinks, races, file system permissions, and providers been evaluated?
+- [ ] Are separators or Windows/UNIX paths hardcoded? Prefer `Path.of(segments...)`.
+- [ ] Do tests use Path equality to avoid separator dependence when printing is not needed?
+- [ ] Are single-segment Paths, empty Paths, absolute Paths, `..`, nonexistent Paths, and null parents tested?
+- [ ] Do real I/O operations have proper `IOException` handling, overwrite policy, and ownership?
+- [ ] Is `relativize` confused with `resolve`, or are URLs being built with Path APIs?
+- [ ] If the project compiles on Java 17+, is `Path.of` valid; if targeting something else, is API release compatibility checked?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1.** `Path.of("a","b").resolve("c.txt")` có cấu trúc gì? — **`a/b/c.txt`** theo cách in dấu `/`.
+**1.** What structure does `Path.of("a","b").resolve("c.txt")` have? — **`a/b/c.txt`** in `/` display notation.
 
 **2.** `Path.of("a","b","old.txt").resolveSibling("new.txt")`? — **`a/b/new.txt`**.
 
-**3.** `Path.of("a","b","old.txt").resolve("new.txt")`? — **`a/b/old.txt/new.txt`**. `resolve` coi receiver là base.
+**3.** `Path.of("a","b","old.txt").resolve("new.txt")`? — **`a/b/old.txt/new.txt`**. `resolve` treats the receiver as base.
 
-**4.** `Path.of("old.txt").resolveSibling("new.txt")`? — **`new.txt`**, vì old.txt không có parent.
+**4.** `Path.of("old.txt").resolveSibling("new.txt")`? — **`new.txt`**, because `old.txt` has no parent.
 
-**5.** `base.resolve(absolutePath)` giữ base không? — **Không**. Theo hợp đồng, nó trả absolutePath.
+**5.** Does `base.resolve(absolutePath)` keep `base`? — **No**. Per contract, it returns `absolutePath`.
 
-**6.** `base.resolve(Path.of(""))` trả gì? — **base**, vì other là empty Path.
+**6.** What does `base.resolve(Path.of(""))` return? — **`base`**, because `other` is an empty Path.
 
-**7.** `Path.of("a","b","c.txt").resolveSibling(Path.of(""))`? — **`a/b`** theo cấu trúc thông thường.
+**7.** `Path.of("a","b","c.txt").resolveSibling(Path.of(""))`? — **`a/b`** in typical structure.
 
-**8.** `resolveSibling("backup.txt")` có tự tạo file backup không? — **Không**; phải dùng một API thao tác file, ví dụ `Files.copy`.
+**8.** Does `resolveSibling("backup.txt")` automatically create the backup file? — **No**; you must use a file manipulation API, such as `Files.copy`.
 
-**9.** Muốn đổi tên file thật từ old.txt sang new.txt cần gì? — Tính target bằng `resolveSibling`, rồi gọi **`Files.move`** với xử lý lỗi và options phù hợp.
+**9.** What is needed to rename a real file from `old.txt` to `new.txt`? — Compute the target with `resolveSibling`, then call **`Files.move`** with proper error handling and options.
 
-**10.** `Path.of("a","b").resolve("..").resolve("secret").normalize()`? — **`a/secret`** về mặt lexical trên provider mặc định thông thường.
+**10.** `Path.of("a","b").resolve("..").resolve("secret").normalize()`? — **`a/secret`** lexically on a typical default provider.
 
-**11.** `normalize()` có bảo đảm Path không qua symlink ra ngoài root không? — **Không**, vì không truy cập file system.
+**11.** Does `normalize()` guarantee the Path does not traverse a symlink outside root? — **No**, because it does not access the file system.
 
-**12.** Tại sao `Files.isSameFile` khác `Path.equals`? — Vì `Files.isSameFile` kiểm tra danh tính file thực theo hợp đồng I/O, còn `Path.equals` là so sánh Path theo provider.
+**12.** Why does `Files.isSameFile` differ from `Path.equals`? — Because `Files.isSameFile` checks real file identity per I/O contract, while `Path.equals` compares Paths per provider.
 
-**13.** Với JDK 17+, dùng `Path.of` được không? — **Có**. Nhưng đây là factory có từ Java 11, không phải từ Java 7.
+**13.** With JDK 17+, can you use `Path.of`? — **Yes**. However, this factory was added in Java 11, not Java 7.
 
-**14.** Một Path trỏ tới thư mục `drafts` có thể gọi `resolveSibling("final")` không? — **Có**; phương thức không yêu cầu receiver là file.
+**14.** Can a Path pointing to a directory `drafts` call `resolveSibling("final")`? — **Yes**; the method does not require the receiver to be a file.
 
-**15.** Khi kiểm tra root directory, vì sao nên dùng `candidate.startsWith(root)` thay vì so prefix String? — Vì `Path.startsWith` so **thành phần path**, tránh nhầm prefix các tên như `data` với `database`; tuy vậy vẫn chưa xử lý symlink/race.
+**15.** When checking a root directory, why should `candidate.startsWith(root)` be used instead of String prefix matching? — Because `Path.startsWith` compares **path components**, avoiding confusing prefixes like `data` and `database`; even so, it still does not handle symlinks/races.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java SE 17 API — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `resolveSibling`, `getParent`, `normalize`, `toRealPath`, `relativize`, các trường hợp absolute, empty và no-parent.
-- [Java SE 17 API — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): các thao tác I/O thật như `move`, `copy`, `createDirectories` và `isSameFile`.
-- [Java SE 17 API — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác trên thư mục nhạy cảm với race nếu provider hỗ trợ.
-- [Java SE 17 API — Paths](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): factory `Paths.get` từng dùng từ Java 7; code mới JDK 17+ có thể dùng `Path.of`.
+- [Java SE 17 API — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `resolveSibling`, `getParent`, `normalize`, `toRealPath`, `relativize`, plus absolute, empty, and no-parent cases.
+- [Java SE 17 API — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): real I/O operations such as `move`, `copy`, `createDirectories`, and `isSameFile`.
+- [Java SE 17 API — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): race-sensitive directory operations where supported by the provider.
+- [Java SE 17 API — Paths](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): the `Paths.get` factory used since Java 7; new JDK 17+ code can use `Path.of`.
 
-**Ghi nhớ:** `resolve()` nối `other` từ **chính Path hiện tại**; `resolveSibling()` nối `other` từ **parent của Path hiện tại**. Cả hai **không thao tác file**. Phải xét `other` absolute, receiver không có parent và `..`; dùng `normalize()` cho chuẩn hóa *lexical*, không xem nó là bảo vệ chống path traversal trong hệ thống file thực.
+**Remember:** `resolve()` appends `other` from the **current Path itself**; `resolveSibling()` appends `other` from the **parent of the current Path**. Neither **performs file operations**. Account for absolute `other`, a receiver with no parent, and `..`; use `normalize()` for *lexical* normalization, and never treat it as path traversal protection on a real file system.

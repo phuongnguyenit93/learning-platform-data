@@ -1,21 +1,21 @@
-# groupingBy và classifier trong Java Stream
+# groupingBy and classifier in Java Stream
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích Collectors.groupingBy phân nhóm phần tử Stream thành Map như thế nào và vai trò của hàm classifier.
-2. Chọn đúng một trong ba overload groupingBy để lấy nhóm, tính kết quả theo nhóm, hoặc chọn kiểu Map.
-3. Dùng các downstream collector như counting, mapping, summingInt, averagingInt và groupingBy lồng nhau.
-4. Thiết kế khóa phân nhóm ổn định, xử lý dữ liệu không chuẩn hóa, khóa null, thứ tự của Map và nhóm rỗng.
-5. Phân biệt groupingBy với groupingByConcurrent, toMap, partitioningBy; tránh side effect và các giả định sai về khả năng chạy song song.
-6. Viết và kiểm tra chương trình Java 17+ sử dụng các API này đúng hợp đồng.
+1. Explain how `Collectors.groupingBy` groups Stream elements into a `Map` and the role of the classifier function.
+2. Choose the right one among the three `groupingBy` overloads to collect groups, compute per-group results, or choose the `Map` type.
+3. Use downstream collectors such as `counting`, `mapping`, `summingInt`, `averagingInt`, and nested `groupingBy`.
+4. Design stable grouping keys, handle unnormalized data, null keys, `Map` ordering, and empty groups.
+5. Distinguish `groupingBy` from `groupingByConcurrent`, `toMap`, and `partitioningBy`; avoid side effects and false assumptions about parallelism.
+6. Write and verify Java 17+ programs that use these APIs according to their contracts.
 
-**Phạm vi:** Nội dung tập trung vào groupingBy và classifier được giới thiệu trong Stream API của Java 8 và vẫn được sử dụng trong Java hiện đại. Một số tiện ích bổ sung, như Collectors.filtering (Java 9+) và Stream.toList() (Java 16+), được ghi rõ phiên bản để có thể dùng đúng trên JDK hiện hành.
+**Scope:** This content focuses on `groupingBy` and `classifier` introduced in the Java 8 Stream API and still used in modern Java. Some additional utilities, such as `Collectors.filtering` (Java 9+) and `Stream.toList()` (Java 16+), have their versions explicitly noted so they can be used appropriately on current JDKs.
 
-## 1. Bài toán phân nhóm: từ phần tử thành các nhóm
+## 1. The grouping problem: from elements to groups
 
-Giả sử hệ thống có các đơn hàng, mỗi đơn chứa thành phố và số tiền. Muốn gom các đơn cùng thành phố vào một danh sách:
+Suppose a system has orders, each containing a city and an amount. We want to group orders from the same city into a list:
 
 ~~~text
 Order("O1", "Ha Noi", 120)
@@ -33,20 +33,20 @@ Map<String, List<Order>>
   "Hue"     -> [O4]
 ~~~
 
-Phần tử đầu vào có kiểu T (ở ví dụ là Order). Classifier biến mỗi phần tử thành một **khóa nhóm** K (ở đây là String chứa tên thành phố). Các phần tử có khóa được coi là cùng một nhóm sẽ được đưa vào cùng giá trị của Map.
+The input elements have type `T` (`Order` in this example). The classifier transforms each element into a **group key** `K` (here, a `String` containing the city name). Elements whose keys are considered to belong to the same group are placed into the same `Map` value.
 
-Công thức thường gặp:
+Common pattern:
 
 ~~~java
 Map<K, List<T>> result = source.stream()
         .collect(Collectors.groupingBy(classifier));
 ~~~
 
-Đây là **mảnh mã tổng quát**, không phải chương trình biên dịch độc lập: T, K, source và classifier đại diện cho kiểu/biến cụ thể. collect là terminal operation, kích hoạt pipeline; groupingBy tạo một Collector mô tả cách gom dữ liệu.
+This is a **generic code snippet**, not a standalone compilable program: `T`, `K`, `source`, and `classifier` represent concrete types/variables. `collect` is a terminal operation that triggers the pipeline; `groupingBy` creates a `Collector` describing how to accumulate the data.
 
-### Classifier là gì?
+### What is a Classifier?
 
-Classifier là hàm nhận **một phần tử T** và trả **một khóa K**:
+A classifier is a function that takes **one element `T`** and returns **one key `K`**:
 
 ~~~text
 Function<? super T, ? extends K>
@@ -56,24 +56,24 @@ Order("O1", "Ha Noi", 120) -> "Ha Noi"
 Order("O3", "Ha Noi",  60) -> "Ha Noi"
 ~~~
 
-Các cách xác định khóa thường dùng:
+Common ways to determine keys:
 
-- Method reference: Order::city, Employee::department.
-- Lambda theo điều kiện: order -> order.amount() >= 100 ? "LARGE" : "SMALL".
-- Chuẩn hóa chuỗi: name -> name.strip().toLowerCase(Locale.ROOT).
-- Khóa tổng hợp: employee -> new DepartmentStatus(employee.department(), employee.active()).
+- Method reference: `Order::city`, `Employee::department`.
+- Conditional lambda: `order -> order.amount() >= 100 ? "LARGE" : "SMALL"`.
+- String normalization: `name -> name.strip().toLowerCase(Locale.ROOT)`.
+- Composite key: `employee -> new DepartmentStatus(employee.department(), employee.active())`.
 
-Classifier **chỉ quyết định khóa**, không quyết định giá trị tổng hợp của từng nhóm. Phần giá trị sẽ do downstream collector đảm nhiệm; nếu không cung cấp downstream, mặc định là danh sách các phần tử đầu vào.
+The classifier **only determines the key**, not the aggregated value of each group. The value part is handled by a downstream collector; if no downstream is provided, the default is a list of the input elements.
 
-## 2. Ba overload chính của Collectors.groupingBy
+## 2. Three main overloads of Collectors.groupingBy
 
-Các chữ T, K, D, A, M dưới đây là tham số kiểu generic; A là trạng thái trung gian nội bộ của downstream collector.
+The letters `T`, `K`, `D`, `A`, `M` below are generic type parameters; `A` is the internal intermediate accumulation state of the downstream collector.
 
-| Dạng | Mục đích | Kiểu kết quả |
+| Form | Purpose | Result type |
 |---|---|---|
-| groupingBy(classifier) | Gom phần tử của mỗi khóa vào List | Map<K, List<T>> |
-| groupingBy(classifier, downstream) | Tổng hợp từng nhóm theo một Collector khác | Map<K, D> |
-| groupingBy(classifier, mapFactory, downstream) | Vừa tổng hợp từng nhóm vừa chỉ định Map được tạo | M extends Map<K, D> |
+| `groupingBy(classifier)` | Collect elements for each key into a `List` | `Map<K, List<T>>` |
+| `groupingBy(classifier, downstream)` | Aggregate each group using another `Collector` | `Map<K, D>` |
+| `groupingBy(classifier, mapFactory, downstream)` | Aggregate each group and specify the `Map` created | `M extends Map<K, D>` |
 
 ### 2.1. groupingBy(classifier)
 
@@ -82,9 +82,9 @@ Map<String, List<Order>> byCity = orders.stream()
         .collect(Collectors.groupingBy(Order::city));
 ~~~
 
-Các phần tử có cùng giá trị city được đưa vào cùng danh sách. Dạng một tham số tương đương về ý nghĩa với groupingBy(classifier, Collectors.toList()).
+Elements with the same `city` value are placed into the same list. The one-argument form is semantically equivalent to `groupingBy(classifier, Collectors.toList())`.
 
-**Quan trọng:** Java API không bảo đảm kiểu Map/List cụ thể, tính mutable, khả năng tuần tự hóa hoặc thread-safety của kết quả. Không thiết kế nghiệp vụ dựa vào suy đoán rằng groupingBy mặc định chắc chắn trả HashMap hay ArrayList.
+**Important:** The Java API makes no guarantees about the specific `Map`/`List` implementation type, mutability, serializability, or thread-safety of the result. Do not design business logic assuming that the default `groupingBy` necessarily returns a `HashMap` or an `ArrayList`.
 
 ### 2.2. groupingBy(classifier, downstream)
 
@@ -96,7 +96,7 @@ Map<String, Long> countByCity = orders.stream()
         ));
 ~~~
 
-Thay vì giữ các đối tượng Order, mỗi khóa chỉ giữ một Long biểu thị số lượng phần tử trong nhóm. Downstream cũng có thể tạo tổng, trung bình, tập tên, thống kê hoặc một Map lồng nhau.
+Instead of keeping `Order` objects, each key holds only a `Long` representing the number of elements in the group. The downstream can also produce a sum, average, set of names, statistics, or a nested `Map`.
 
 ### 2.3. groupingBy(classifier, mapFactory, downstream)
 
@@ -109,13 +109,13 @@ Map<String, List<String>> idsByCity = orders.stream()
         ));
 ~~~
 
-Đây là **mảnh mã minh họa** dùng biến orders và record Order ở chương trình mục 3. TreeMap::new là Supplier<Map> tạo Map có khóa sắp xếp theo thứ tự tự nhiên; mapping biến mỗi Order thành id trước khi thu thập vào List.
+This is an **illustrative snippet** using the `orders` variable and `Order` record from the program in Section 3. `TreeMap::new` is a `Supplier<Map>` creating a `Map` whose keys are sorted in natural order; `mapping` transforms each `Order` into an `id` before collecting into a `List`.
 
-Hãy chọn mapFactory khi có yêu cầu cụ thể: TreeMap cho khóa được sắp xếp, LinkedHashMap khi muốn duy trì thứ tự chèn khóa trong một pipeline tuần tự có encounter order, EnumMap cho khóa enum với factory phù hợp. Với TreeMap, khóa cần so sánh được hoặc phải cung cấp Comparator phù hợp. Cần lưu ý quan hệ so sánh của Comparator vì TreeMap xác định hai khóa “cùng nhóm” qua phép so sánh, thay vì chỉ dùng equals/hashCode như Map dựa trên hashing.
+Choose a `mapFactory` when you have specific requirements: `TreeMap` for sorted keys, `LinkedHashMap` when you want to preserve key insertion order in a sequential pipeline with encounter order, `EnumMap` for enum keys with an appropriate factory. With `TreeMap`, keys must be comparable or a suitable `Comparator` must be provided. Pay attention to the `Comparator`'s comparison relation because `TreeMap` determines whether two keys are in the "same group" via comparison, rather than solely via `equals`/`hashCode` like hash-based `Map`s.
 
-## 3. Ví dụ hoàn chỉnh: nhóm đơn hàng theo thành phố
+## 3. Complete example: grouping orders by city
 
-Lưu nội dung sau vào **GroupingByBasics.java**, sau đó dùng JDK 17+.
+Save the following content to **GroupingByBasics.java**, then run with JDK 17+.
 
 ~~~java
 import java.util.List;
@@ -158,14 +158,14 @@ public class GroupingByBasics {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 GroupingByBasics.java
 java GroupingByBasics
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Da Nang -> [O2, O5]
@@ -175,33 +175,33 @@ counts={Da Nang=2, Ha Noi=2, Hue=1}
 missing=0
 ~~~
 
-**Vì sao in ra đúng thứ tự?**
+**Why is the output printed in order?**
 
-- byCity là Map không có bảo đảm thứ tự khóa; mã chủ động sắp xếp entry bằng comparingByKey() trước khi in.
-- Với nguồn List có encounter order, downstream toList() thu thập các phần tử trong từng nhóm theo encounter order; O1 đứng trước O3.
-- new TreeMap<>(counts) tạo bản xem có thứ tự khóa để in; bản thân Map do groupingBy tạo không được giả định đã sắp xếp.
-- Nhóm “Can Tho” không tồn tại: groupingBy không tự tạo khóa cho nhóm không có phần tử, nên dùng getOrDefault trả danh sách rỗng.
+- `byCity` is a `Map` without key-order guarantees; the code explicitly sorts entries using `comparingByKey()` before printing.
+- With a `List` source that has encounter order, the `toList()` downstream collects elements within each group in encounter order; `O1` appears before `O3`.
+- `new TreeMap<>(counts)` creates a key-ordered view for printing; the `Map` created by `groupingBy` itself must not be assumed to be sorted.
+- The "Can Tho" group does not exist: `groupingBy` does not create keys for groups with no elements, so `getOrDefault` is used to return an empty list.
 
-Nếu Stream đầu vào rỗng thì kết quả groupingBy là Map rỗng, không phải Map chứa mọi khóa “có thể có”.
+If the input `Stream` is empty, the result of `groupingBy` is an empty `Map`, not a `Map` containing every "possible" key.
 
-## 4. Downstream collector: giá trị của mỗi nhóm không nhất thiết là List
+## 4. Downstream collector: the value of each group need not be a List
 
-Downstream nhận các phần tử trong từng nhóm và biến chúng thành kết quả D. Những lựa chọn quan trọng hiện nay:
+A downstream receives the elements within each group and transforms them into a result `D`. Important current options:
 
-| Downstream | Kết quả trong mỗi nhóm | Trường hợp dùng |
+| Downstream | Result in each group | Use case |
 |---|---|---|
-| Collectors.toList() | List<T> | Giữ phần tử gốc |
-| Collectors.counting() | Long | Số lượng theo nhóm |
-| Collectors.mapping(mapper, toList()) | List<U> | Chỉ lấy trường cần thiết |
-| Collectors.mapping(mapper, toSet()) | Set<U> | Lấy các giá trị phân biệt |
-| Collectors.summingInt(mapper) | Integer | Cộng trường kiểu int |
-| Collectors.summingLong(mapper) | Long | Cộng trường kiểu long |
-| Collectors.averagingInt(mapper) | Double | Trung bình một trường số |
-| Collectors.summarizingInt(mapper) | IntSummaryStatistics | Đồng thời lấy count, sum, min, max, average |
-| Collectors.maxBy(comparator) | Optional<T> | Chọn phần tử lớn nhất theo tiêu chí |
-| Collectors.groupingBy(otherClassifier) | Map<K2, List<T>> | Phân nhóm nhiều cấp |
+| `Collectors.toList()` | `List<T>` | Keep original elements |
+| `Collectors.counting()` | `Long` | Count per group |
+| `Collectors.mapping(mapper, toList())` | `List<U>` | Extract only required fields |
+| `Collectors.mapping(mapper, toSet())` | `Set<U>` | Collect distinct values |
+| `Collectors.summingInt(mapper)` | `Integer` | Sum an `int` field |
+| `Collectors.summingLong(mapper)` | `Long` | Sum a `long` field |
+| `Collectors.averagingInt(mapper)` | `Double` | Average of a numeric field |
+| `Collectors.summarizingInt(mapper)` | `IntSummaryStatistics` | Get count, sum, min, max, and average together |
+| `Collectors.maxBy(comparator)` | `Optional<T>` | Pick the maximum element by a criterion |
+| `Collectors.groupingBy(otherClassifier)` | `Map<K2, List<T>>` | Multi-level grouping |
 
-Ví dụ tổng số tiền theo thành phố:
+Example of total amount by city:
 
 ~~~java
 Map<String, Integer> totalAmountByCity = orders.stream()
@@ -211,17 +211,17 @@ Map<String, Integer> totalAmountByCity = orders.stream()
         ));
 ~~~
 
-Đây là **mảnh mã** dùng orders và Order như mục 3. Khi tổng có khả năng vượt int, nên chọn miền số thích hợp, chẳng hạn summingLong với phép chuyển phù hợp, hoặc BigInteger cho số nguyên chính xác lớn. Không nên chỉ chọn collector theo sự ngắn gọn cú pháp nếu nghiệp vụ cần chống tràn số.
+This is a **code snippet** using `orders` and `Order` as in Section 3. When the sum might exceed `int`, choose an appropriate numeric range, such as `summingLong` with an appropriate conversion, or `BigInteger` for large exact integers. Do not choose a collector solely for syntactic brevity if the business logic requires overflow protection.
 
-### Phân biệt map với mapping downstream
+### Distinguishing map from downstream mapping
 
 ~~~java
-// Trường hợp 1: thay phần tử đầu vào bằng tên trước khi phân nhóm.
+// Case 1: replace input elements with names before grouping.
 employees.stream()
         .map(Employee::name);
-// Nếu tiếp tục tại đây, Stream chỉ còn tên, không còn team để nhóm.
+// If continuing from here, the Stream only has names and no longer has team to group by.
 
-// Trường hợp 2: nhóm Employee theo team rồi chỉ giữ tên trong mỗi nhóm.
+// Case 2: group Employee by team, then keep only names in each group.
 employees.stream()
         .collect(Collectors.groupingBy(
                 Employee::team,
@@ -229,20 +229,20 @@ employees.stream()
         ));
 ~~~
 
-Hai đoạn trên là **mảnh mã mô tả**, dùng record Employee ở mục 5. Ở trường hợp 2, classifier vẫn được gọi trên Employee, còn mapping chỉ áp dụng cho những phần tử đã được đưa vào nhóm.
+Both snippets above are **illustrative fragments** using the `Employee` record in Section 5. In Case 2, the classifier is still invoked on `Employee`, while `mapping` is only applied to elements that have already been placed into a group.
 
-## 5. Phân nhóm nhiều cấp, khóa tổng hợp và lọc trong nhóm
+## 5. Multi-level grouping, composite keys, and filtering within groups
 
-Có thể nhóm nhân sự theo team, sau đó theo trạng thái active, hoặc tạo một khóa record gồm hai thuộc tính. Cách nào phù hợp phụ thuộc cách ứng dụng truy vấn kết quả:
+You can group employees by `team` and then by `active` status, or create a record key containing both attributes. Which approach fits better depends on how the application queries the result:
 
-- Map<String, Map<Boolean, Long>> phù hợp khi muốn truy vấn theo từng cấp.
-- Map<DepartmentStatus, Long> phù hợp khi dùng tổ hợp hai thuộc tính như một khóa duy nhất.
+- `Map<String, Map<Boolean, Long>>` fits when you want to query level by level.
+- `Map<DepartmentStatus, Long>` fits when using the combination of both attributes as a single key.
 
-record trong Java hiện đại tự sinh equals/hashCode dựa trên thành phần, nên thích hợp làm khóa bất biến. Nếu sử dụng class tự định nghĩa, cần triển khai equals/hashCode nhất quán và tránh thay đổi trạng thái tham gia định danh khóa sau khi đã đưa vào Map.
+A `record` in modern Java automatically generates `equals`/`hashCode` based on its components, making it suitable as an immutable key. If using a custom class, you must implement consistent `equals`/`hashCode` and avoid mutating state participating in key identity after inserting into the `Map`.
 
-### Ví dụ thực hành với downstream và mapFactory
+### Practical example with downstream and mapFactory
 
-Tệp **GroupingByAnalytics.java** chạy trên JDK 17+:
+The file **GroupingByAnalytics.java** runs on JDK 17+:
 
 ~~~java
 import java.util.List;
@@ -333,14 +333,14 @@ public class GroupingByAnalytics {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 GroupingByAnalytics.java
 java GroupingByAnalytics
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 names={HR=[Ha], Platform=[An, Binh], Sales=[Chi, Dung]}
@@ -352,22 +352,22 @@ activeNames={HR=[], Platform=[An], Sales=[Chi, Dung]}
 filteredFirst={Platform=[An], Sales=[Chi, Dung]}
 ~~~
 
-**Các điểm cần hiểu:**
+**Key takeaways:**
 
-1. names sử dụng overload ba tham số: classifier Employee::team, mapFactory TreeMap::new và downstream mapping để chỉ giữ tên.
-2. salaries dùng summingInt; counts dùng counting. Từng nhóm tạo ra một số, không phải danh sách nhân viên.
-3. statusCounts có hai tầng phân nhóm; mỗi team có Map<Boolean, Long> chỉ với các trạng thái đã xuất hiện.
-4. compositeKeyCounts dùng record DepartmentStatus làm khóa tổng hợp; truy vấn bằng record mới có cùng thành phần vẫn tìm đúng nhóm nhờ equals/hashCode.
-5. activeNames dùng Collectors.filtering (có từ Java 9): tạo khóa cho **mọi team xuất hiện** rồi chỉ giữ nhân viên active trong mỗi nhóm. Vì HR có nhân viên nhưng không ai active, khóa HR vẫn tồn tại với danh sách rỗng.
-6. filteredFirst lọc phần tử trước khi gom nhóm. Team HR bị loại hoàn toàn, nên kết quả không có khóa HR.
+1. `names` uses the three-argument overload: classifier `Employee::team`, mapFactory `TreeMap::new`, and a `mapping` downstream to keep only names.
+2. `salaries` uses `summingInt`; `counts` uses `counting`. Each group produces a number, not a list of employees.
+3. `statusCounts` has two levels of grouping; each team has a `Map<Boolean, Long>` with only the statuses that occurred.
+4. `compositeKeyCounts` uses the `DepartmentStatus` record as a composite key; querying with a new record having the same components still finds the right group thanks to `equals`/`hashCode`.
+5. `activeNames` uses `Collectors.filtering` (available since Java 9): it creates keys for **every appearing team** and then keeps only active employees within each group. Because `HR` has an employee but none active, the `HR` key still exists with an empty list.
+6. `filteredFirst` filters elements before grouping. The `HR` team is completely excluded, so the result does not contain the `HR` key.
 
-**Không nhầm hai phép lọc:** filter trước groupingBy thay đổi tập phần tử được classifier nhìn thấy, còn downstream filtering chỉ thay đổi nội dung của những nhóm đã được tạo. Đây là khác biệt quan trọng khi báo cáo cần hiển thị cả nhóm có giá trị bằng 0.
+**Do not confuse the two filtering operations:** `filter` before `groupingBy` changes the set of elements seen by the classifier, whereas downstream `filtering` only changes the contents of groups that have already been created. This is an important distinction when a report must display groups with zero values as well.
 
-## 6. Thiết kế classifier đúng và an toàn
+## 6. Designing correct and safe classifiers
 
-### 6.1. Khóa phải thể hiện đúng quan hệ “cùng nhóm”
+### 6.1. Keys must accurately represent the "same group" relation
 
-Với Map dựa trên hashing, các khóa bằng nhau theo equals và hashCode được gom chung. String phân biệt chữ hoa/chữ thường: "Java" và "JAVA" là hai khóa khác nhau. Nếu muốn gộp chúng:
+With hash-based `Map`s, keys that are equal according to `equals` and `hashCode` are grouped together. `String` is case-sensitive: `"Java"` and `"JAVA"` are two distinct keys. If you want to combine them:
 
 ~~~java
 List<String> languages = List.of("JAVA", "java", "Go", "go", "Rust");
@@ -379,13 +379,13 @@ Map<String, Long> byCanonicalName = languages.stream()
         ));
 ~~~
 
-Đoạn này là **mảnh mã**; kết quả theo cặp khóa/giá trị là go → 2, java → 2, rust → 1. Locale.ROOT giúp chuẩn hóa kỹ thuật ít phụ thuộc locale mặc định của máy; với tên riêng và quy tắc ngôn ngữ cụ thể, cần chính sách chuẩn hóa phù hợp nghiệp vụ. Nếu ký tự Unicode có nhiều biểu diễn tương đương, cân nhắc chuẩn hóa Unicode theo quy tắc dữ liệu của ứng dụng.
+This is a **code snippet**; the result key/value pairs are `go` -> `2`, `java` -> `2`, `rust` -> `1`. `Locale.ROOT` helps perform technical normalization with minimal dependence on the machine's default locale; for proper names and language-specific rules, an appropriate business normalization policy is required. If Unicode characters have multiple equivalent representations, consider Unicode normalization according to your application's data rules.
 
-Classifier nên **thuần và ổn định**: cùng phần tử ở cùng trạng thái logic phải cho cùng khóa. Không dùng thời điểm hiện tại, số lần gọi, biến đếm toàn cục, dữ liệu chung có thể thay đổi hoặc random làm khóa nếu mục tiêu là phân nhóm có thể tái lập.
+A classifier should be **pure and deterministic**: the same element in the same logical state must produce the same key. Do not use current time, invocation counts, global counters, mutable shared data, or randomness as keys if reproducible grouping is the goal.
 
-### 6.2. Không trả khóa null một cách tùy tiện
+### 6.2. Do not arbitrarily return null keys
 
-Trong các triển khai JDK thông dụng, Collectors.groupingBy ném NullPointerException nếu classifier trả null. Hợp đồng API không đưa ra lời hứa hỗ trợ khóa null; hãy biểu diễn dữ liệu thiếu bằng khóa **không null** theo quy ước:
+In common JDK implementations, `Collectors.groupingBy` throws a `NullPointerException` if the classifier returns `null`. The API contract makes no promise to support null keys; represent missing data with a **non-null** key by convention:
 
 ~~~java
 Map<String, List<Employee>> byTeam = employees.stream()
@@ -394,15 +394,15 @@ Map<String, List<Employee>> byTeam = employees.stream()
         ));
 ~~~
 
-Đây là **mảnh mã** dùng Employee ở mục 5; các bản ghi thực hành ở đó đều có team không null. Với miền nghiệp vụ mà giá trị UNKNOWN có thể trùng dữ liệu thật, hãy dùng khóa kiểu enum hoặc một kiểu phân biệt “không xác định” riêng; đừng vô tình nhập hai trạng thái khác nhau vào một nhóm.
+This is a **code snippet** using `Employee` from Section 5; the sample records there all have non-null teams. In business domains where the value `"UNKNOWN"` could collide with real data, use an enum key or a dedicated type distinguishing "unknown"; do not accidentally merge two different states into one group.
 
-### 6.3. Khóa object phải ổn định sau khi thu thập
+### 6.3. Object keys must remain stable after collection
 
-Nếu dùng đối tượng mutable làm khóa HashMap rồi thay đổi trường tham gia equals/hashCode, việc tìm nhóm bằng get có thể thất bại hoặc Map trở nên không nhất quán. Sử dụng String, enum, record chứa các thành phần bất biến hoặc value object bất biến. Với khóa tùy biến, kiểm tra đầy đủ equals/hashCode và quy tắc Comparator nếu dùng TreeMap.
+If you use a mutable object as a `HashMap` key and then mutate fields participating in `equals`/`hashCode`, group lookup with `get` can fail or the `Map` can become inconsistent. Use `String`, `enum`, a `record` containing immutable components, or an immutable value object. For custom keys, thoroughly check `equals`/`hashCode` and `Comparator` rules if using `TreeMap`.
 
-### 6.4. Tránh stateful classifier và side effect
+### 6.4. Avoid stateful classifiers and side effects
 
-Phản ví dụ mang tính cảnh báo, **không dùng trong chương trình thực tế**:
+A cautionary anti-pattern, **do not use in production code**:
 
 ~~~java
 java.util.concurrent.atomic.AtomicInteger counter =
@@ -414,36 +414,36 @@ Map<Integer, List<Order>> unstable = orders.parallelStream()
         ));
 ~~~
 
-Đây là **mảnh mã** với orders và Order ở mục 3. Classifier phụ thuộc thứ tự và số lần gọi thay vì thuộc tính của Order. Trong pipeline song song, lịch thực thi có thể khác nhau, nên một Order không có nhóm cố định. AtomicInteger chỉ tránh một số lỗi tranh chấp ở biến đếm; nó không biến quy tắc phân nhóm này thành nghiệp vụ có nghĩa và ổn định.
+This is a **code snippet** using `orders` and `Order` from Section 3. The classifier depends on execution order and invocation count rather than properties of `Order`. In a parallel pipeline, execution scheduling can vary, so an `Order` has no fixed group. `AtomicInteger` only avoids certain race conditions on the counter; it does not turn this grouping rule into meaningful, deterministic business logic.
 
-Ngoài ra, không sửa List nguồn trong classifier, không dùng forEach cộng phần tử vào HashMap chia sẻ để thay thế groupingBy và không giả định classifier được gọi tuần tự đúng encounter order.
+Additionally, do not modify the source `List` inside the classifier, do not use `forEach` to add elements into a shared `HashMap` as a replacement for `groupingBy`, and do not assume the classifier is called sequentially in exact encounter order.
 
-## 7. Thứ tự và tính mutable của kết quả
+## 7. Ordering and mutability of results
 
-Có ba thứ tự dễ bị lẫn:
+There are three kinds of order that are easy to confuse:
 
-1. **Thứ tự phần tử đầu vào (encounter order):** List có thứ tự xác định; một số nguồn khác như HashSet không có thứ tự duyệt được bảo đảm.
-2. **Thứ tự phần tử trong List của mỗi nhóm:** downstream Collectors.toList() thu thập theo encounter order khi Stream có thứ tự. Nếu Stream không có thứ tự, không được suy ra thứ tự nhóm.
-3. **Thứ tự duyệt các khóa trong Map:** groupingBy mặc định không bảo đảm; muốn duyệt ổn định thì chọn TreeMap hoặc sắp xếp entry trước khi trình bày.
+1. **Input element order (encounter order):** A `List` has a deterministic order; some other sources such as `HashSet` have no guaranteed iteration order.
+2. **Element order in each group's `List`:** The `Collectors.toList()` downstream collects in encounter order when the `Stream` is ordered. If the `Stream` is unordered, do not infer any group element order.
+3. **Key iteration order in the `Map`:** Default `groupingBy` provides no guarantee; if you need deterministic iteration, choose `TreeMap` or sort entries before presenting them.
 
-Một collector dùng TreeMap::new làm rõ thứ tự khóa ngay ở lúc thu thập. LinkedHashMap::new phù hợp với ứng dụng muốn duyệt theo thứ tự khóa được chèn, thường kết hợp với một Stream tuần tự có thứ tự đầu vào xác định.
+A collector using `TreeMap::new` makes key ordering explicit at collection time. `LinkedHashMap::new` fits applications that want to iterate in key insertion order, typically combined with a sequential `Stream` having a deterministic input order.
 
-**Đừng giả định kết quả luôn mutable:** Tài liệu Java không bảo đảm cụ thể về tính sửa đổi được của Map/List trả từ Collectors.groupingBy hoặc Collectors.toList. Khi cần List cụ thể và có thể sửa, chọn Collectors.toCollection(ArrayList::new); khi cần List bất biến, dùng Collectors.toUnmodifiableList() (Java 10+) nếu phần tử không null. Nếu cần cấu trúc bất biến ở cả Map và các List bên trong, phải đóng băng từng List rồi tạo Map bất biến; Map.copyOf chỉ tạo lớp Map không sửa được, không tự biến những List lồng bên trong thành bất biến.
+**Do not assume the result is always mutable:** Java documentation makes no specific guarantees about the mutability of the `Map`/`List` returned by `Collectors.groupingBy` or `Collectors.toList`. When you need a concrete mutable `List`, choose `Collectors.toCollection(ArrayList::new)`; when you need an unmodifiable `List`, use `Collectors.toUnmodifiableList()` (Java 10+) if elements are non-null. If you need immutability for both the `Map` and its inner `List`s, you must freeze each `List` and then create an unmodifiable `Map`; `Map.copyOf` only creates an unmodifiable outer `Map` layer and does not automatically make nested `List`s unmodifiable.
 
-Lưu ý: Stream.toList() và Collectors.toList() là **hai API khác nhau**. Stream.toList() (Java 16+) trả List không sửa được, còn Collectors.toList() không có cam kết mutability giống như vậy.
+Note: `Stream.toList()` and `Collectors.toList()` are **two different APIs**. `Stream.toList()` (Java 16+) returns an unmodifiable `List`, whereas `Collectors.toList()` makes no such mutability commitment.
 
-## 8. groupingBy và groupingByConcurrent khi xử lý song song
+## 8. groupingBy and groupingByConcurrent in parallel processing
 
-groupingBy thông thường **không phải concurrent collector**. Một parallel stream vẫn có thể sử dụng nó; Java tạo và kết hợp các kết quả nhóm trung gian. Bước ghép Map theo khóa có thể tốn chi phí.
+Standard `groupingBy` is **not a concurrent collector**. A parallel stream can still use it; Java creates and combines intermediate grouping results. The step of merging `Map`s by key can be costly.
 
 ~~~java
 Map<String, List<Order>> grouped = orders.parallelStream()
         .collect(Collectors.groupingBy(Order::city));
 ~~~
 
-Đây là mảnh mã từ mục 3. Kết quả vẫn là kiểu Map bình thường; việc dùng parallelStream không biến Map thành một ConcurrentMap và không cho phép sửa kết quả từ nhiều thread một cách tùy tiện.
+This is a snippet from Section 3. The result is still a regular `Map` type; using `parallelStream` does not turn the `Map` into a `ConcurrentMap` and does not allow arbitrary concurrent modifications from multiple threads.
 
-Khi dữ liệu lớn, việc giữ encounter order không cần thiết và việc thu thập đồng thời thực sự có lợi, có thể cân nhắc:
+When data is large, preserving encounter order is unnecessary, and concurrent collection is genuinely beneficial, you may consider:
 
 ~~~java
 ConcurrentMap<K, List<T>> grouped =
@@ -451,11 +451,11 @@ ConcurrentMap<K, List<T>> grouped =
                 .collect(Collectors.groupingByConcurrent(classifier));
 ~~~
 
-Đây là **mẫu chữ ký mang tính khái quát**; cần thay T, K, source, classifier bằng kiểu và biến thực tế. groupingByConcurrent trả một **concurrent, unordered Collector** và kết quả là ConcurrentMap. Thứ tự phần tử trong List của mỗi nhóm không được bảo đảm; các List trả về **không được API bảo đảm thread-safe** cho việc ứng dụng tự ý sửa đồng thời sau khi đã collect xong.
+This is a **generic signature template**; replace `T`, `K`, `source`, and `classifier` with actual types and variables. `groupingByConcurrent` returns a **concurrent, unordered Collector** and the result is a `ConcurrentMap`. Element ordering within each group's `List` is not guaranteed; the returned `List`s are **not guaranteed by the API to be thread-safe** for arbitrary concurrent application writes after `collect` finishes.
 
-### Ví dụ chạy được: nhóm song song theo độ dài chuỗi
+### Runnable example: parallel grouping by string length
 
-Tệp **GroupingByConcurrentDemo.java**:
+File **GroupingByConcurrentDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -485,14 +485,14 @@ public class GroupingByConcurrentDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 GroupingByConcurrentDemo.java
 java GroupingByConcurrentDemo
 ~~~
 
-Kết quả sau khi **chủ động sắp xếp** khóa và phần tử của từng nhóm để in:
+Output after **explicitly sorting** keys and elements of each group for printing:
 
 ~~~text
 3 -> [cat, dog, owl]
@@ -500,21 +500,21 @@ Kết quả sau khi **chủ động sắp xếp** khóa và phần tử của t�
 6 -> [stream]
 ~~~
 
-Nếu bỏ bước sorted(), thứ tự List do groupingByConcurrent thu thập không được bảo đảm. Đầu ra ổn định ở ví dụ này là kết quả của bước sắp xếp bổ sung, không phải lời hứa về thứ tự từ groupingByConcurrent.
+If the `sorted()` step is omitted, the order of the `List`s collected by `groupingByConcurrent` is not guaranteed. The stable output in this example is the result of the additional sorting step, not an ordering promise from `groupingByConcurrent`.
 
-**Quy tắc chọn:** ưu tiên stream() và groupingBy cho trường hợp bình thường. Chỉ thử parallelStream hoặc groupingByConcurrent khi workload đủ lớn, công việc classifier/downstream phù hợp, thứ tự không phải yêu cầu nghiệp vụ và phép đo trên dữ liệu thực cho thấy lợi ích. ConcurrentMap cũng không có nghĩa toàn bộ các giá trị bên trong mặc nhiên an toàn trước mọi thao tác concurrent.
+**Rule of thumb:** prefer `stream()` and `groupingBy` for normal cases. Only try `parallelStream` or `groupingByConcurrent` when the workload is sufficiently large, the classifier/downstream work fits, ordering is not a business requirement, and measurements on real data show a benefit. Nor does `ConcurrentMap` imply that all values inside are inherently safe for arbitrary concurrent operations.
 
-## 9. Phân biệt groupingBy, toMap và partitioningBy
+## 9. Distinguishing groupingBy, toMap, and partitioningBy
 
-| Tình huống | Nên chọn | Khác biệt |
+| Scenario | Prefer | Difference |
 |---|---|---|
-| Nhiều phần tử có thể cùng khóa, muốn giữ danh sách | groupingBy(classifier) | Mỗi khóa ánh xạ tới nhiều phần tử |
-| Nhiều phần tử cùng khóa, muốn count/sum | groupingBy(classifier, downstream) | Tổng hợp độc lập trong mỗi nhóm |
-| Mỗi khóa phải có duy nhất một phần tử | toMap(keyMapper, valueMapper) | Nếu trùng khóa, overload hai tham số ném IllegalStateException |
-| Trùng khóa nhưng có quy tắc hợp nhất rõ ràng | toMap(keyMapper, valueMapper, mergeFunction) | Tạo một giá trị hợp nhất theo chính sách |
-| Chia thành đúng hai nhánh true/false | partitioningBy(predicate) | Kết quả luôn có cả khóa true và false, kể cả khi một nhóm rỗng |
+| Multiple elements may share a key; want to keep a list | `groupingBy(classifier)` | Each key maps to multiple elements |
+| Multiple elements may share a key; want count/sum | `groupingBy(classifier, downstream)` | Independent aggregation within each group |
+| Each key must have a unique element | `toMap(keyMapper, valueMapper)` | On duplicate keys, the two-arg overload throws `IllegalStateException` |
+| Duplicate keys with a clear merge rule | `toMap(keyMapper, valueMapper, mergeFunction)` | Produces one merged value according to policy |
+| Split into exactly two true/false branches | `partitioningBy(predicate)` | Result always contains both `true` and `false` keys, even if one group is empty |
 
-### Nhóm theo Boolean khác phân hoạch Boolean
+### Boolean grouping vs. Boolean partitioning
 
 ~~~java
 Map<Boolean, List<Employee>> grouped = employees.stream()
@@ -524,83 +524,83 @@ Map<Boolean, List<Employee>> partitioned = employees.stream()
         .collect(Collectors.partitioningBy(Employee::active));
 ~~~
 
-Hai mảnh mã này dùng Employee ở mục 5. Nếu tất cả nhân viên đều active, groupingBy có thể chỉ chứa khóa true; partitioningBy luôn chứa khóa true và false, trong đó false nhận danh sách rỗng. Khi giao diện luôn cần hai nhóm “đang hoạt động / không hoạt động”, partitioningBy thể hiện ý định rõ hơn.
+Both snippets use `Employee` from Section 5. If all employees are active, `groupingBy` may contain only the `true` key; `partitioningBy` always contains both `true` and `false`, where `false` receives an empty list. When the UI always needs two groups ("active / inactive"), `partitioningBy` expresses intent more clearly.
 
-### Khi nào toMap phù hợp?
+### When is toMap appropriate?
 
-Nếu cần Map<OrderId, Order> với mỗi id phải duy nhất, toMap giúp phát hiện dữ liệu id trùng và buộc người viết quyết định cách xử lý. groupingBy sẽ tạo Map<OrderId, List<Order>> và giữ mọi bản ghi trùng id; cách này có thể che giấu lỗi ràng buộc duy nhất nếu nghiệp vụ không cho phép trùng.
+If you need `Map<OrderId, Order>` where each `id` must be unique, `toMap` helps detect duplicate `id` data and forces the developer to decide how to handle it. `groupingBy` would produce `Map<OrderId, List<Order>>` and keep all duplicate-id records; this can mask uniqueness constraint errors if the business logic forbids duplicates.
 
-## 10. Chi phí, lỗi phổ biến và cách kiểm tra
+## 10. Costs, common pitfalls, and verification
 
-### Chi phí bộ nhớ
+### Memory costs
 
-- groupingBy mặc định giữ toàn bộ phần tử trong các List nhóm, vì vậy dữ liệu được lưu trong kết quả tăng theo số phần tử n.
-- groupingBy với counting hay summing chỉ giữ giá trị tổng hợp theo từng khóa, nên dữ liệu tổng hợp thường tăng theo số khóa phân biệt k, cộng chi phí của Map.
-- Chi phí tính toán phụ thuộc số lượng nhóm, cách tính hash/comparator và downstream. Không mặc định kết luận parallel nhanh hơn; đặc biệt khi merge nhiều Map trung gian.
+- Default `groupingBy` retains all elements in group `List`s, so the data stored in the result grows with the number of elements `n`.
+- `groupingBy` with `counting` or `summing` retains only the aggregated value per key, so aggregated data generally grows with the number of distinct keys `k`, plus `Map` overhead.
+- Computational cost depends on the number of groups, hash/comparator computation, and the downstream. Do not assume parallel is faster by default, especially when merging many intermediate `Map`s.
 
-### Các lỗi cần tránh
+### Pitfalls to avoid
 
-1. **Chọn sai khóa:** nhóm theo tên chưa chuẩn hóa trong khi nghiệp vụ coi “Java” và “JAVA” như nhau.
-2. **Classifier trả null:** phụ thuộc vào hỗ trợ không được cam kết, dễ gặp NullPointerException; dùng khóa thay thế có nghĩa.
-3. **Dựa vào thứ tự HashMap:** output in đúng trong vài lần chạy không chứng minh có bảo đảm thứ tự.
-4. **Dùng khóa mutable:** sửa trường khóa sau collect làm Map khó truy vấn đúng.
-5. **Nhầm downstream filtering với filter trước groupingBy:** một bên có thể giữ nhóm rỗng, bên kia loại luôn nhóm.
-6. **Nhầm Collectors.toList với Stream.toList:** khác hợp đồng về mutability.
-7. **Gắn side effect vào classifier:** số đếm ngoài, random, thao tác I/O hoặc cập nhật Map chia sẻ khiến kết quả thiếu ổn định và khó tối ưu.
-8. **Nhầm groupingByConcurrent với dữ liệu có thứ tự:** collector này unordered; phải sắp xếp sau nếu cần cách hiển thị ổn định.
-9. **Chọn sai collector số học:** summingInt có thể tràn int, còn averagingInt trả double với giới hạn độ chính xác của số thực.
-10. **Bỏ qua nhóm không tồn tại:** get(key) có thể trả null; dùng getOrDefault hoặc kiểm tra chứa khóa trước khi truy vấn tiếp.
+1. **Wrong key choice:** grouping by unnormalized names when business logic treats "Java" and "JAVA" as the same.
+2. **Classifier returning null:** relies on unguaranteed support and risks `NullPointerException`; use a meaningful substitute key.
+3. **Relying on HashMap order:** getting the expected output across a few runs does not prove an ordering guarantee.
+4. **Using mutable keys:** modifying key fields after `collect` breaks reliable `Map` lookups.
+5. **Confusing downstream filtering with filter before groupingBy:** one can retain empty groups, while the other drops the group completely.
+6. **Confusing Collectors.toList with Stream.toList:** they have different mutability contracts.
+7. **Putting side effects in the classifier:** external counters, randomness, I/O operations, or updating shared `Map`s make results unstable and hard to optimize.
+8. **Confusing groupingByConcurrent with ordered data:** this collector is unordered; sort afterward if stable display is needed.
+9. **Wrong numeric collector:** `summingInt` can overflow `int`, while `averagingInt` returns `double` with floating-point precision limits.
+10. **Ignoring missing groups:** `get(key)` can return `null`; use `getOrDefault` or check key containment before querying further.
 
-### Cách tự kiểm chứng
+### How to self-verify
 
-- Chạy trên input rỗng, một phần tử, nhiều phần tử có khóa trùng và dữ liệu có khóa chưa được chuẩn hóa.
-- So sánh với vòng lặp đơn giản: duyệt từng phần tử, xác định khóa, cập nhật Map hoặc tổng theo khóa. Hai cách phải cho cùng tập khóa và giá trị theo tiêu chí nghiệp vụ.
-- Test classifier với cùng một phần tử nhiều lần: khóa cần ổn định.
-- Nếu có downstream lọc, test nhóm toàn phần tử không đạt điều kiện để kiểm tra còn xuất hiện với kết quả rỗng hay không.
-- Nếu thêm parallelStream/groupingByConcurrent, đối chiếu **nội dung** nhóm sau khi chuẩn hóa thứ tự, không dựa vào thứ tự ngẫu nhiên của Map hay các List concurrent.
-- Nếu có khóa object, test equals/hashCode (hoặc Comparator đối với TreeMap) và bảo đảm khóa không bị sửa trong thời gian dùng Map.
+- Run on empty input, a single element, multiple elements with duplicate keys, and unnormalized keys.
+- Compare against a simple loop: iterate each element, compute the key, update a `Map` or per-key sum. Both approaches must yield the same set of keys and values according to business rules.
+- Test the classifier on the same element multiple times: the key must be stable.
+- If using a filtering downstream, test a group whose elements all fail the condition to verify whether it still appears with an empty result.
+- If adding `parallelStream`/`groupingByConcurrent`, compare group **contents** after normalizing order, rather than relying on incidental order of the `Map` or concurrent `List`s.
+- If using object keys, test `equals`/`hashCode` (or `Comparator` for `TreeMap`) and ensure keys are never mutated while used in the `Map`.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Bài 1.** Với List<String> = ["JAVA", "java", "Go", "go", "Rust"], viết classifier để đếm số phần tử theo tên không phân biệt hoa/thường.
+**Exercise 1.** Given `List<String> = ["JAVA", "java", "Go", "go", "Rust"]`, write a classifier to count elements by case-insensitive name.
 
-*Định hướng:* name -> name.toLowerCase(Locale.ROOT), kết hợp Collectors.counting(). Kết quả theo tập cặp là java=2, go=2, rust=1; nếu cần in đúng thứ tự khóa, cung cấp TreeMap hoặc sort sau.
+*Guidance:* `name -> name.toLowerCase(Locale.ROOT)`, combined with `Collectors.counting()`. The key-value pairs are `java=2`, `go=2`, `rust=1`; if you need to print in key order, provide a `TreeMap` or sort afterward.
 
-**Bài 2.** Cho danh sách đơn hàng (city, amount), tạo Map<String, Integer> tổng amount theo city, không giữ toàn bộ Order.
+**Exercise 2.** Given a list of orders `(city, amount)`, create a `Map<String, Integer>` of total `amount` by `city` without retaining all `Order` objects.
 
-*Định hướng:* groupingBy(Order::city, summingInt(Order::amount)).
+*Guidance:* `groupingBy(Order::city, summingInt(Order::amount))`.
 
-**Bài 3.** Cho nhân viên theo team, cần kết quả chứa mọi team có nhân viên nhưng chỉ hiển thị tên nhân viên active. Dùng filter trước groupingBy hay downstream filtering?
+**Exercise 3.** Given employees by team, the result must include every team that has employees, but display only active employee names. Should you use `filter` before `groupingBy` or downstream `filtering`?
 
-*Định hướng:* downstream Collectors.filtering với Collectors.mapping vì team chỉ có nhân viên inactive vẫn phải xuất hiện với danh sách rỗng. Nhớ rằng filtering là API Java 9+.
+*Guidance:* Downstream `Collectors.filtering` with `Collectors.mapping`, because a team with only inactive employees must still appear with an empty list. Remember that `filtering` is a Java 9+ API.
 
-**Bài 4.** Vì sao dùng mapFactory TreeMap::new không làm các phần tử trong List nhóm tự động được sắp xếp theo tên?
+**Exercise 4.** Why does using `mapFactory` `TreeMap::new` not automatically sort elements inside each group's `List` by name?
 
-*Định hướng:* TreeMap chỉ quy định thứ tự **khóa**. Muốn sắp xếp phần tử mỗi nhóm, dùng downstream thích hợp, sorted trước collect khi có ý nghĩa, hoặc sắp xếp các giá trị sau thu thập.
+*Guidance:* `TreeMap` only governs **key** ordering. To sort elements within each group, use an appropriate downstream, `sorted` before `collect` when meaningful, or sort the values after collection.
 
-**Bài 5.** groupingByConcurrent có bảo đảm các List kết quả luôn giữ thứ tự phần tử đầu vào không?
+**Exercise 5.** Does `groupingByConcurrent` guarantee that result `List`s always preserve input element order?
 
-*Định hướng:* Không. Đó là concurrent và unordered collector. Nếu cần encounter order, sử dụng chiến lược giữ thứ tự phù hợp; không lấy thứ tự ngẫu nhiên trong một lần chạy làm hợp đồng API.
+*Guidance:* No. It is a concurrent and unordered collector. If encounter order is required, use an order-preserving strategy; do not treat incidental ordering from one run as an API contract.
 
-## 12. Checklist áp dụng trong dự án
+## 12. Project adoption checklist
 
-Trước khi dùng groupingBy, hãy trả lời:
+Before using `groupingBy`, answer:
 
-1. T là gì, mỗi nhóm được định danh bởi khóa K nào, khóa có ý nghĩa nghiệp vụ rõ ràng không?
-2. Cần List<T> hay chỉ cần count, sum, max hoặc dữ liệu đã chuyển đổi?
-3. Classifier có stateless, non-interfering, trả khóa không null và ổn định không?
-4. Khóa có equals/hashCode/Comparator đúng và không bị đổi trạng thái sau khi collect không?
-5. Có cần sắp xếp khóa, thứ tự phần tử trong nhóm hoặc Map triển khai cụ thể không?
-6. Nhóm rỗng có phải xuất hiện trong báo cáo không? Filter trước hay sau bước phân nhóm?
-7. Dùng groupingBy, groupingByConcurrent, partitioningBy hay toMap mới thể hiện đúng quan hệ dữ liệu?
-8. Kiểu dữ liệu cho số đếm/tổng/trung bình có an toàn trước overflow hoặc sai số không?
-9. Có test input rỗng, khóa trùng, khóa thiếu, dữ liệu không chuẩn hóa và đối chiếu sequential/parallel khi cần không?
+1. What is `T`, what key `K` identifies each group, and does the key have clear business meaning?
+2. Do we need `List<T>` or only count, sum, max, or transformed data?
+3. Is the classifier stateless, non-interfering, returning non-null and stable keys?
+4. Do keys have proper `equals`/`hashCode`/`Comparator` and avoid state mutation after `collect`?
+5. Do we need sorted keys, element order within groups, or a specific `Map` implementation?
+6. Must empty groups appear in reports? Should filtering happen before or after grouping?
+7. Which of `groupingBy`, `groupingByConcurrent`, `partitioningBy`, or `toMap` accurately expresses the data relationship?
+8. Are numeric types for counts/sums/averages safe from overflow or precision loss?
+9. Have we tested empty input, duplicate keys, missing keys, unnormalized data, and compared sequential/parallel results where needed?
 
-## Tài liệu tham khảo API đang được duy trì
+## Maintained API references
 
 - Oracle Java SE 25, Collectors: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
 - Oracle Java SE 25, Stream package: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
 - Oracle Java SE 25, Function: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html
 - Oracle Java SE 25, Map: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html
 
-Những điểm cốt lõi — classifier chọn khóa, downstream tính giá trị mỗi nhóm, các overload groupingBy, quy tắc trạng thái an toàn và semantics của collector song song — vẫn là kiến thức thực hành hiện hành của Java Streams.
+The core concepts — classifier choosing keys, downstream computing each group's value, `groupingBy` overloads, safe state rules, and parallel collector semantics — remain current practical knowledge for Java Streams.

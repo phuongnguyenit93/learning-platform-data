@@ -1,23 +1,23 @@
-# Quản lý tài nguyên bên trong mapper và khác biệt với substream của flatMap
+# Managing Resources Inside the Mapper and Differences from flatMap Substreams
 
-Khi dùng Stream để đọc file, duyệt thư mục hoặc truy vấn nguồn dữ liệu có thể đóng, cần quản lý vòng đời resource một cách tường minh. Điểm khác biệt quan trọng giữa **mapMulti** và **flatMap** là: mapper của mapMulti nhận một Consumer để phát ra phần tử, còn mapper của flatMap trả về một Stream con. Stream API tự đóng từng Stream con do flatMap trả về sau khi xử lý; với mapMulti, resource được mở bên trong mapper phải được đóng bởi chính mapper, thường bằng try-with-resources.
+When using Streams to read files, traverse directories, or query closeable data sources, resource lifecycles must be managed explicitly. A key difference between **mapMulti** and **flatMap** is: the mapMulti mapper receives a Consumer to emit elements, whereas the flatMap mapper returns a nested Stream. The Stream API automatically closes each nested Stream returned by flatMap after processing; with mapMulti, any resource opened inside the mapper must be closed by the mapper itself, typically with try-with-resources.
 
-mapMulti được bổ sung trong Java 16 và vẫn là API Stream hiện hành. Bài học tập trung vào các cách sử dụng còn phù hợp trên JDK hiện đại, đặc biệt khi mapper cần đọc dữ liệu từ resource, phát ra không hoặc nhiều phần tử và xử lý lỗi trong quá trình duyệt.
+mapMulti was added in Java 16 and remains current Stream API. This lesson focuses on patterns that remain relevant on modern JDKs, especially when a mapper needs to read data from a resource, emit zero or many elements, and handle errors during traversal.
 
-## 1. mapMulti và flatMap khác nhau ở hợp đồng mapper
+## 1. mapMulti and flatMap Differ in Their Mapper Contracts
 
-Cả hai đều biểu diễn phép biến đổi một-phần-tử-thành-không-hoặc-nhiều-phần-tử. Cách mapper tạo ra các phần tử khác nhau:
+Both express a one-element-to-zero-or-many-elements transformation. How the mapper produces elements differs:
 
-| Đặc điểm | mapMulti | flatMap |
+| Aspect | mapMulti | flatMap |
 |---|---|---|
-| Kết quả mapper | Gọi Consumer từ 0 đến nhiều lần | Trả về một Stream con |
-| Cách phát phần tử | Imperative: gọi accept khi có phần tử | Declarative: trả về Stream mô tả phần tử |
-| Đóng Stream con | Không có Stream con do mapper trả về để Stream API tự đóng | Stream API đóng từng Stream con sau khi xử lý |
-| Resource mở trong mapper | Mapper phải tự đóng | Nếu resource được biểu diễn bằng Stream trả về, flatMap quản lý việc đóng Stream con |
-| Phù hợp khi | Sinh một số phần tử trực tiếp bằng vòng lặp, điều kiện hoặc API callback | Có sẵn một Stream con, nhất là Stream gắn với resource |
-| Short-circuit | Mapper không nhận tín hiệu cancellation để chủ động dừng vòng lặp sinh phần tử | Pipeline có thể truyền cancellation vào quá trình duyệt Stream con |
+| Mapper result | Calls Consumer 0 to many times | Returns a nested Stream |
+| How elements are emitted | Imperative: call accept when an element is ready | Declarative: return a Stream describing elements |
+| Closing nested Stream | No nested Stream returned by mapper for Stream API to auto-close | Stream API closes each nested Stream after processing |
+| Resources opened in mapper | Mapper must close them itself | If the resource is represented by the returned Stream, flatMap manages closing the nested Stream |
+| Fits best when | Generating a few elements directly via loops, conditions, or callback APIs | A nested Stream is already available, especially a resource-backed Stream |
+| Short-circuiting | Mapper receives no cancellation signal to proactively stop an element-generation loop | Pipeline can propagate cancellation into nested Stream traversal |
 
-Ví dụ về chữ ký tổng quát:
+Example of the general signature:
 
 ~~~java
 stream.<R>mapMulti((element, downstream) -> {
@@ -25,7 +25,7 @@ stream.<R>mapMulti((element, downstream) -> {
 });
 ~~~
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 stream.flatMap(element -> {
@@ -33,20 +33,20 @@ stream.flatMap(element -> {
 });
 ~~~
 
-Không nên chọn mapMulti chỉ vì nó có thể tránh tạo nhiều Stream nhỏ. Nếu dữ liệu đã được biểu diễn tự nhiên bằng Stream, flatMap thường dễ đọc và có quy tắc đóng Stream con rõ ràng hơn. mapMulti hữu ích khi mapper phát phần tử trực tiếp bằng logic imperative.
+Do not choose mapMulti solely because it can avoid creating many small Streams. If data is already naturally represented as a Stream, flatMap is usually easier to read and has clearer nested-Stream closing rules. mapMulti is useful when the mapper emits elements directly with imperative logic.
 
-## 2. Stream không tự đóng chỉ vì terminal operation đã chạy
+## 2. Streams Do Not Close Automatically Just Because a Terminal Operation Ran
 
-Một Stream có thể triển khai AutoCloseable và đăng ký hành động đóng qua onClose. Tuy nhiên, việc gọi terminal operation như forEach, count, toList hoặc collect không tự động gọi close trên Stream nguồn.
+A Stream can implement AutoCloseable and register closing actions via onClose. However, calling a terminal operation such as forEach, count, toList, or collect does not automatically call close on the source Stream.
 
-Ví dụ, Files.lines trả về Stream gắn với file handle:
+For example, Files.lines returns a Stream backed by a file handle:
 
 ~~~java
 Stream<String> lines = Files.lines(path);
 lines.forEach(System.out::println);
 ~~~
 
-Đoạn code trên duyệt các dòng nhưng không đóng Stream. File handle có thể tiếp tục mở sau terminal operation. Cần dùng try-with-resources:
+The code above traverses lines without closing the Stream. The file handle may remain open after the terminal operation. Try-with-resources is required:
 
 ~~~java
 try (Stream<String> lines = Files.lines(path)) {
@@ -54,11 +54,11 @@ try (Stream<String> lines = Files.lines(path)) {
 }
 ~~~
 
-Quy tắc này áp dụng cho cả Stream được tạo từ Files.lines, Files.list, Files.walk và các API trả về Stream có resource gắn với nó. Với Stream thuần từ collection hoặc range, thường không có resource hệ điều hành cần đóng.
+This rule applies to Streams created from Files.lines, Files.list, Files.walk, and APIs returning Streams with attached resources. Pure Streams from collections or ranges usually have no OS resource to close.
 
-## 3. Resource mở bên trong mapMulti phải được đóng ngay trong mapper
+## 3. Resources Opened Inside mapMulti Must Be Closed Inside the Mapper
 
-Giả sử mỗi Path trong nguồn đại diện cho một file văn bản. Mapper đọc từng file và phát từng dòng sang downstream:
+Suppose each Path in the source represents a text file. The mapper reads each file and emits each line downstream:
 
 ~~~java
 import java.io.IOException;
@@ -86,21 +86,21 @@ public class ReadFilesWithMapMulti {
 }
 ~~~
 
-Vòng đời trong mỗi lần gọi mapper:
+Lifecycle within each mapper invocation:
 
-1. Nhận một Path từ Stream nguồn.
-2. Mở Stream dòng bằng Files.lines.
-3. Dùng forEach để chuyển từng dòng tới Consumer emit.
-4. Khi duyệt hoàn tất hoặc có exception, try-with-resources gọi close.
-5. Mapper kết thúc và pipeline tiếp tục với phần tử nguồn tiếp theo.
+1. Receive a Path from the source Stream.
+2. Open a Stream of lines using Files.lines.
+3. Use forEach to send each line to the emit Consumer.
+4. When traversal finishes or an exception occurs, try-with-resources calls close.
+5. The mapper finishes and the pipeline moves on to the next source element.
 
-Resource được đóng trước khi mapper trả về. Không có Stream con nào được trả về cho mapMulti, vì vậy không thể trông chờ Stream API tự đóng Stream do Files.lines tạo ra.
+The resource is closed before the mapper returns. No nested Stream is returned to mapMulti, so you cannot expect the Stream API to automatically close the Stream created by Files.lines.
 
-try-with-resources cũng bảo đảm close được gọi nếu đọc file hoặc Consumer phát sinh unchecked exception. Nếu cả thân try và thao tác close cùng ném exception, Java giữ exception chính và gắn exception từ close dưới dạng suppressed exception.
+try-with-resources also ensures close is called if file reading or the Consumer throws an unchecked exception. If both the try body and the close operation throw exceptions, Java preserves the primary exception and attaches the close exception as a suppressed exception.
 
-## 4. Anti-pattern: mở Stream trong mapMulti nhưng quên close
+## 4. Anti-Pattern: Opening a Stream Inside mapMulti and Forgetting to Close
 
-Đoạn sau bị rò rỉ resource:
+The following code leaks resources:
 
 ~~~java
 paths.stream()
@@ -115,9 +115,9 @@ paths.stream()
         .toList();
 ~~~
 
-forEach chỉ tiêu thụ phần tử; nó không đóng Stream. Stream do Files.lines tạo ra không được trả về từ mapper và cũng không được đăng ký như một resource của Stream ngoài. Khi xử lý nhiều file, số file handle còn mở có thể tăng cho đến khi hệ điều hành từ chối mở thêm file.
+forEach only consumes elements; it does not close the Stream. The Stream created by Files.lines is neither returned from the mapper nor registered as a resource of the outer Stream. When processing many files, the number of open file handles can grow until the operating system refuses to open more files.
 
-Cách sửa là đặt Stream vào try-with-resources:
+The fix is placing the Stream inside try-with-resources:
 
 ~~~java
 paths.stream()
@@ -132,11 +132,11 @@ paths.stream()
         .toList();
 ~~~
 
-Đừng kỳ vọng việc đóng Stream ngoài sẽ đóng các Stream nội bộ mà mapper đã tạo nhưng không trả về. Nếu mapper sở hữu resource, mapper phải hoàn tất trách nhiệm đóng resource đó.
+Do not expect closing the outer Stream to close inner Streams that the mapper created without returning. If the mapper owns the resource, the mapper must complete the responsibility of closing that resource.
 
-## 5. Cùng bài toán với flatMap: Stream API đóng substream
+## 5. Same Problem with flatMap: The Stream API Closes the Substream
 
-Nếu mỗi file đã được biểu diễn tự nhiên bằng một Stream dòng, flatMap thường ngắn gọn hơn:
+If each file is already naturally represented by a Stream of lines, flatMap is usually more concise:
 
 ~~~java
 import java.io.IOException;
@@ -163,9 +163,9 @@ public class ReadFilesWithFlatMap {
 }
 ~~~
 
-Theo hợp đồng của flatMap, mỗi Stream được mapper trả về sẽ được đóng sau khi các phần tử của nó được đưa vào Stream kết quả. Vì vậy, không cần tự viết try-with-resources quanh Stream con được trả về từ mapper.
+By flatMap's contract, each Stream returned by the mapper is closed after its elements have been placed into the resulting Stream. Therefore, you do not need to write try-with-resources yourself around the nested Stream returned from the mapper.
 
-Điều này chỉ áp dụng cho Stream con do mapper trả về. Nếu Stream ngoài cũng sở hữu resource, chẳng hạn được tạo bằng Files.list, bên gọi vẫn phải đóng Stream ngoài:
+This applies only to nested Streams returned by the mapper. If the outer Stream also owns a resource, such as one created by Files.list, the caller must still close the outer Stream:
 
 ~~~java
 try (Stream<Path> paths = Files.list(directory)) {
@@ -181,11 +181,11 @@ try (Stream<Path> paths = Files.list(directory)) {
 }
 ~~~
 
-Ở ví dụ này, flatMap đóng từng Stream dòng của file; try-with-resources bên ngoài đóng Stream<Path> được tạo bởi Files.list. Hai cấp resource có chủ sở hữu riêng.
+In this example, flatMap closes each file's line Stream; the outer try-with-resources closes the Stream<Path> created by Files.list. The two resource levels have distinct owners.
 
-## 6. Chọn mapMulti hay flatMap khi xử lý resource?
+## 6. Choosing mapMulti or flatMap When Handling Resources?
 
-Nếu mapper tạo một Stream con từ resource, flatMap thường là lựa chọn tự nhiên:
+If the mapper produces a nested Stream from a resource, flatMap is usually the natural choice:
 
 ~~~java
 Stream<Path> paths = ...;
@@ -199,7 +199,7 @@ Stream<String> lines = paths.flatMap(path -> {
 });
 ~~~
 
-Nếu mapper dùng API imperative và phát ra một số giá trị trực tiếp, mapMulti phù hợp:
+If the mapper uses an imperative API and emits a few values directly, mapMulti fits:
 
 ~~~java
 List<Integer> values = List.of(1, 2, 3, 4).stream()
@@ -212,7 +212,7 @@ List<Integer> values = List.of(1, 2, 3, 4).stream()
         .toList();
 ~~~
 
-Ví dụ resource mà không cần tạo Stream con: dùng BufferedReader để đọc và phát các dòng:
+Resource example without creating a nested Stream: using BufferedReader to read and emit lines:
 
 ~~~java
 import java.io.BufferedReader;
@@ -245,13 +245,13 @@ public class ReadWithBufferedReader {
 }
 ~~~
 
-Ở đây mapMulti hữu ích vì mapper dùng vòng lặp để lọc và phát giá trị. BufferedReader được đóng trong cùng phạm vi mapper. Nếu không có logic imperative bổ sung, Files.lines kết hợp flatMap thường biểu đạt ý định rõ hơn.
+Here mapMulti is useful because the mapper uses a loop to filter and emit values. BufferedReader is closed within the same mapper scope. Without extra imperative logic, Files.lines combined with flatMap usually expresses intent more clearly.
 
-## 7. Ảnh hưởng của short-circuit operation
+## 7. Impact of Short-Circuit Operations
 
-Các terminal hoặc intermediate operation như findFirst, anyMatch và limit có thể kết thúc việc duyệt sớm. Cần hiểu mapper nào có thể dừng công việc bên trong của nó.
+Terminal or intermediate operations such as findFirst, anyMatch, and limit can finish traversal early. Understand which mapper can stop its internal work.
 
-Với flatMap, Stream con tham gia trực tiếp vào pipeline. Khi downstream short-circuit, quá trình duyệt Stream con có thể nhận tín hiệu dừng và Stream con được đóng theo hợp đồng của flatMap.
+With flatMap, the nested Stream participates directly in the pipeline. When downstream short-circuits, traversal of the nested Stream can receive a stop signal and the nested Stream is closed under flatMap's contract.
 
 ~~~java
 Optional<String> firstLine = paths.stream()
@@ -266,7 +266,7 @@ Optional<String> firstLine = paths.stream()
         .findFirst();
 ~~~
 
-Với mapMulti, mapper chỉ nhận Consumer để phát phần tử; Consumer không cung cấp phương thức kiểm tra downstream đã muốn dừng hay chưa. Nếu mapper tự gọi fileLines.forEach(emit), vòng forEach có thể tiếp tục đọc hết file hiện tại dù downstream không cần thêm phần tử.
+With mapMulti, the mapper only receives a Consumer to emit elements; the Consumer provides no method to check whether downstream wants to stop. If the mapper itself calls fileLines.forEach(emit), the forEach loop can keep reading the entire current file even though downstream needs no more elements.
 
 ~~~java
 List<String> firstTen = paths.stream()
@@ -282,7 +282,7 @@ List<String> firstTen = paths.stream()
         .toList();
 ~~~
 
-Trong trường hợp này, limit giới hạn số phần tử được giữ ở kết quả nhưng không cung cấp tín hiệu cho mapper dừng việc đọc file giữa vòng forEach. Nếu muốn chỉ đọc tối đa một số dòng trong mỗi file, đặt giới hạn ngay trên Stream con trước khi phát:
+In this case, limit bounds the number of elements kept in the result, but provides no signal for the mapper to stop reading the file mid-forEach. If you only want to read at most a certain number of lines per file, place the limit right on the inner Stream before emitting:
 
 ~~~java
 paths.stream()
@@ -297,11 +297,11 @@ paths.stream()
         .toList();
 ~~~
 
-Nếu mục tiêu là tìm phần tử đầu tiên trên toàn bộ các file và muốn pipeline truyền short-circuit xuống từng Stream con, flatMap thường phù hợp hơn. Với mapMulti, phải tự thiết kế giới hạn công việc ngay trong mapper.
+If the goal is finding the first matching element across all files and you want the pipeline to propagate short-circuiting into each nested Stream, flatMap is usually more suitable. With mapMulti, you must design work bounds yourself right inside the mapper.
 
-## 8. Exception khi mở, đọc và đóng resource
+## 8. Exceptions When Opening, Reading, and Closing Resources
 
-Các API I/O thường ném checked IOException, trong khi mapper của mapMulti và flatMap không khai báo checked exception. Một cách phổ biến là bọc lỗi thành UncheckedIOException:
+I/O APIs commonly throw checked IOException, whereas mappers of mapMulti and flatMap do not declare checked exceptions. A common approach is wrapping the error in UncheckedIOException:
 
 ~~~java
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
@@ -311,31 +311,31 @@ try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Phân biệt các thời điểm lỗi:
+Distinguish error phases:
 
-| Thời điểm | Ví dụ | Cách xử lý |
+| Phase | Example | Handling |
 |---|---|---|
-| Mở resource | File không tồn tại, không có quyền đọc | Bắt IOException và chuyển thành UncheckedIOException hoặc lỗi domain |
-| Đọc resource | File lỗi, I/O gián đoạn | Files.lines có thể phát sinh UncheckedIOException trong quá trình traversal; giữ nguyên cause để điều tra |
-| Phát phần tử | Consumer/downstream ném RuntimeException | try-with-resources vẫn đóng resource; để lỗi truyền ra nếu không có chính sách phục hồi |
-| Đóng resource | Close handler phát sinh lỗi | Try-with-resources xử lý exception chính và suppressed exception theo quy tắc Java |
+| Opening resource | File missing, lacking read permission | Catch IOException and convert to UncheckedIOException or a domain error |
+| Reading resource | Corrupted file, I/O interruption | Files.lines may throw UncheckedIOException during traversal; preserve cause for investigation |
+| Emitting element | Consumer/downstream throws RuntimeException | try-with-resources still closes the resource; let the error propagate if there is no recovery policy |
+| Closing resource | Close handler throws an error | Try-with-resources handles the primary exception and suppressed exceptions per Java rules |
 
-Không nên bắt Exception chung rồi bỏ qua để pipeline tiếp tục như thể dữ liệu đầy đủ. Nếu bỏ qua một file lỗi, cần ghi nhận rõ file nào bị bỏ và chính sách đó phải là yêu cầu nghiệp vụ.
+Do not catch generic Exception and ignore it so the pipeline continues as if data were complete. If a faulty file is skipped, clearly record which file was skipped and ensure that policy is an explicit business requirement.
 
-## 9. Quản lý nhiều loại resource trong mapMulti
+## 9. Managing Various Types of Resources Inside mapMulti
 
-mapMulti không chỉ áp dụng cho file. Mapper có thể mở resource khác, miễn là resource được đóng trước khi mapper kết thúc.
+mapMulti does not apply only to files. A mapper can open other resources, provided the resource is closed before the mapper finishes.
 
-| Resource | Cách quản lý trong mapper | Lưu ý |
+| Resource | How to manage in mapper | Notes |
 |---|---|---|
-| Files.lines / Files.list / Files.walk | try-with-resources quanh Stream | Terminal operation không tự đóng Stream |
-| BufferedReader | try-with-resources quanh reader | Có thể dùng readLine để phát từng giá trị |
-| DirectoryStream | try-with-resources quanh DirectoryStream | Iterator được duyệt trong phạm vi resource |
-| ZipFile | try-with-resources quanh ZipFile | Đóng ZipFile sau khi đã đọc các entry cần thiết |
-| JDBC Connection/Statement/ResultSet | try-with-resources theo thứ tự ownership | Tránh giữ transaction/connection mở khi downstream xử lý lâu |
-| HTTP response/body stream | Đóng response hoặc body stream theo API client | Không phát stream ra ngoài rồi đóng response trước khi client đọc xong |
+| Files.lines / Files.list / Files.walk | try-with-resources around the Stream | Terminal operations do not close Streams automatically |
+| BufferedReader | try-with-resources around reader | Can use readLine to emit values one by one |
+| DirectoryStream | try-with-resources around DirectoryStream | Iterator is traversed within the resource scope |
+| ZipFile | try-with-resources around ZipFile | Close ZipFile after reading the required entries |
+| JDBC Connection/Statement/ResultSet | try-with-resources in ownership order | Avoid keeping transactions/connections open during slow downstream processing |
+| HTTP response/body stream | Close response or body stream per client API | Do not emit a stream outward and close the response before the client finishes reading |
 
-Ví dụ với ZipFile:
+Example with ZipFile:
 
 ~~~java
 import java.io.IOException;
@@ -361,13 +361,13 @@ public class ZipEntryNames {
 }
 ~~~
 
-ZipFile và Stream<ZipEntry> được sử dụng bên trong phạm vi try. Vì zip.stream() phụ thuộc vào ZipFile, phải tiêu thụ Stream entry trước khi đóng ZipFile. Không trả zip.stream() ra khỏi mapper rồi đóng ZipFile ngay sau đó.
+ZipFile and Stream<ZipEntry> are used within the try scope. Because zip.stream() depends on ZipFile, the entry Stream must be consumed before closing ZipFile. Do not return zip.stream() out of the mapper and close ZipFile immediately afterward.
 
-## 10. Không để Consumer hoặc resource thoát khỏi phạm vi mapper
+## 10. Do Not Let the Consumer or Resources Escape the Mapper Scope
 
-Consumer do mapMulti cung cấp chỉ nên được sử dụng đồng bộ trong lần gọi mapper hiện tại. Không lưu Consumer vào field, collection dùng chung hoặc gửi nó sang thread khác để gọi sau khi mapper đã trả về.
+The Consumer provided by mapMulti should be used synchronously only within the current mapper invocation. Do not store the Consumer in a field, shared collection, or send it to another thread to call after the mapper has returned.
 
-Không nên viết:
+Do not write:
 
 ~~~java
 stream.<Result>mapMulti((input, emit) -> {
@@ -375,17 +375,17 @@ stream.<Result>mapMulti((input, emit) -> {
 });
 ~~~
 
-Mapper trả về trước khi tác vụ bất đồng bộ gọi Consumer. Việc sử dụng Consumer ngoài phạm vi mapper không thuộc cách dùng hợp lệ của API và có thể dẫn đến kết quả không xác định. Nếu cần xử lý bất đồng bộ, hãy dùng API concurrency phù hợp rồi đưa kết quả về một Stream hoặc collection có vòng đời rõ ràng.
+The mapper returns before the asynchronous task calls the Consumer. Using the Consumer outside the mapper scope is not valid API usage and can lead to undefined results. If asynchronous processing is needed, use appropriate concurrency APIs and then bring results into a Stream or collection with a clear lifecycle.
 
-Tương tự, không mở resource trong mapper rồi lưu reference vào biến bên ngoài để đóng sau một terminal operation khác. Resource nên có một chủ sở hữu và phạm vi đóng rõ ràng.
+Similarly, do not open a resource inside the mapper and save its reference in an external variable to close after another terminal operation. Resources should have a single clear owner and closing scope.
 
-## 11. Parallel stream và resource riêng cho từng mapper invocation
+## 11. Parallel Streams and Per-Invocation Private Resources
 
-Với parallel stream, mapper có thể được gọi đồng thời cho nhiều phần tử nguồn. Nếu mỗi mapper invocation mở resource riêng, hãy giữ resource cục bộ trong invocation đó và đóng ngay khi hoàn tất.
+With parallel streams, the mapper may be invoked concurrently for multiple source elements. If each mapper invocation opens its own resource, keep that resource local to the invocation and close it immediately upon completion.
 
-Không chia sẻ một BufferedReader, ZipFile, JDBC ResultSet hoặc mutable resource giữa các mapper invocation nếu API không hỗ trợ concurrent access. Cũng không dùng chung một Consumer được lưu bên ngoài mapper.
+Do not share a single BufferedReader, ZipFile, JDBC ResultSet, or mutable resource across mapper invocations if the API does not support concurrent access. Also do not share a Consumer stored outside the mapper.
 
-Ví dụ, khi đọc nhiều file song song:
+For example, when reading multiple files in parallel:
 
 ~~~java
 List<String> lines = paths.parallelStream()
@@ -400,11 +400,11 @@ List<String> lines = paths.parallelStream()
         .toList();
 ~~~
 
-Mỗi mapper invocation sở hữu Stream file riêng và đóng nó trước khi kết thúc. Tuy nhiên, đọc song song có thể làm tăng số file descriptor mở cùng lúc, áp lực I/O và mức dùng bộ nhớ. Chỉ chuyển sang parallel sau khi đo tải và giới hạn tài nguyên của môi trường đích.
+Each mapper invocation owns its own file Stream and closes it before finishing. However, parallel reading can increase the number of concurrently open file descriptors, I/O pressure, and memory usage. Switch to parallel only after measuring load and resource limits of the target environment.
 
-## 12. Kiểm thử resource đã được đóng
+## 12. Testing That Resources Were Closed
 
-Một test thực tế nên xác nhận kết quả và khả năng xóa file sau khi pipeline hoàn tất. Trên một số hệ điều hành, file đang mở có thể không xóa được; vì vậy kiểm tra xóa file là một tín hiệu hữu ích cho vòng đời handle.
+A practical test should verify both the results and the ability to delete the file after the pipeline finishes. On some operating systems, an open file cannot be deleted; thus testing file deletion is a useful signal for handle lifecycles.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -444,9 +444,9 @@ class MapMultiResourceTest {
 }
 ~~~
 
-@TempDir tạo thư mục tạm cho test. Test đọc file bằng mapMulti, xác nhận dữ liệu và xóa file sau terminal operation. Với hệ điều hành cho phép xóa file đang mở, việc xóa thành công không tự chứng minh mọi handle đã đóng; nên kết hợp test này với kiểm tra code path và test exception.
+@TempDir creates a temporary directory for the test. The test reads the file using mapMulti, verifies the data, and deletes the file after the terminal operation. On operating systems that allow deleting an open file, successful deletion alone does not prove every handle was closed; combine this test with code-path review and exception tests.
 
-Có thể kiểm tra thêm trường hợp Consumer ném exception để xác nhận try-with-resources vẫn đóng file:
+You can additionally test the case where the Consumer throws an exception to verify try-with-resources still closes the file:
 
 ~~~java
 assertThrows(IllegalStateException.class, () ->
@@ -467,50 +467,50 @@ assertThrows(IllegalStateException.class, () ->
 Files.delete(file);
 ~~~
 
-Đoạn kiểm thử này minh họa rằng exception phát sinh trong quá trình phát phần tử vẫn đi qua khối try-with-resources. Trong test thực tế, nên tách phần setup và assertion để thông báo lỗi dễ đọc.
+This test snippet illustrates that an exception thrown during element emission still goes through the try-with-resources block. In real tests, separate setup and assertions so failure messages are easy to read.
 
-## 13. Checklist khi review mapper có resource
+## 13. Checklist When Reviewing a Mapper That Uses Resources
 
-- [ ] Resource nào được mở trong mapper?
-- [ ] Ai sở hữu resource và ở đâu gọi close?
-- [ ] Resource có được đóng nếu đọc thành công, lỗi I/O hoặc Consumer ném exception không?
-- [ ] Stream ngoài có phải resource-based stream như Files.list không, và ai đóng nó?
-- [ ] Có trả Stream/Iterator/reader phụ thuộc vào resource đã đóng ra ngoài mapper không?
-- [ ] Mapper có giữ Consumer sau khi trả về hoặc dùng nó ở thread khác không?
-- [ ] Pipeline có short-circuit không; mapper có thể đọc quá nhiều dữ liệu trước khi dừng không?
-- [ ] Parallel execution có mở quá nhiều file handle hoặc chia sẻ resource không an toàn không?
-- [ ] Checked IOException được chuyển thành lỗi runtime có giữ cause không?
-- [ ] Có test cho cleanup khi thành công và khi exception không?
+- [ ] Which resources are opened inside the mapper?
+- [ ] Who owns the resource and where is close called?
+- [ ] Is the resource closed on successful reading, I/O errors, and when the Consumer throws an exception?
+- [ ] Is the outer Stream a resource-based stream such as Files.list, and who closes it?
+- [ ] Is any Stream/Iterator/reader depending on a closed resource returned outside the mapper?
+- [ ] Does the mapper retain the Consumer after returning or use it on another thread?
+- [ ] Does the pipeline short-circuit; could the mapper read too much data before stopping?
+- [ ] Could parallel execution open too many file handles or unsafely share resources?
+- [ ] Are checked IOExceptions converted to runtime errors while preserving the cause?
+- [ ] Are there tests for cleanup on both success and exception paths?
 
-## 14. Chọn cách triển khai theo tình huống
+## 14. Choosing an Implementation by Scenario
 
-| Tình huống | Cách nên cân nhắc | Lý do |
+| Scenario | Approach to consider | Reason |
 |---|---|---|
-| Mỗi input ánh xạ thành một Stream resource như Files.lines | flatMap | Stream API đóng từng Stream con sau khi xử lý |
-| Mỗi input dùng vòng lặp để lọc và phát vài giá trị | mapMulti | Mapper kiểm soát trực tiếp số phần tử được phát |
-| Mỗi input mở BufferedReader rồi phát dòng đã lọc | mapMulti + try-with-resources | Không cần tạo Stream con; resource đóng trong mapper |
-| Cần short-circuit sâu vào nguồn con | flatMap | Cancellation có thể được truyền qua Stream con |
-| Cần mở resource nhưng xử lý bất đồng bộ | Thiết kế pipeline concurrency riêng | Consumer của mapMulti không được giữ để gọi sau mapper |
-| Resource ngoài là Files.list hoặc Files.walk | try-with-resources quanh Stream ngoài | Terminal operation không tự đóng nguồn ngoài |
+| Each input maps to a resource Stream like Files.lines | flatMap | Stream API closes each nested Stream after processing |
+| Each input uses a loop to filter and emit a few values | mapMulti | Mapper directly controls the number of emitted elements |
+| Each input opens a BufferedReader and emits filtered lines | mapMulti + try-with-resources | No need to create a nested Stream; resource closes inside mapper |
+| Need deep short-circuiting into child sources | flatMap | Cancellation can be propagated through nested Streams |
+| Need to open resources yet process asynchronously | Design a separate concurrency pipeline | mapMulti's Consumer must not be retained to call after mapper |
+| Outer resource is Files.list or Files.walk | try-with-resources around the outer Stream | Terminal operations do not close the outer source automatically |
 
-Không có quy tắc rằng mapMulti luôn nhanh hơn flatMap. Nếu mapper phải tạo Stream con từ resource, flatMap thường dễ diễn đạt ownership hơn. Nếu mapper cần imperative expansion, mapMulti có thể tránh việc tạo một Stream nhỏ cho mỗi input. Hãy benchmark bằng dữ liệu và runtime thực tế trước khi tối ưu.
+There is no rule that mapMulti is always faster than flatMap. If the mapper must create a nested Stream from a resource, flatMap usually expresses ownership more clearly. If the mapper needs imperative expansion, mapMulti can avoid creating a small Stream per input. Benchmark with realistic data and runtime before optimizing.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- mapMulti phát phần tử qua Consumer; nó không trả về Stream con.
-- Resource mở bên trong mapper của mapMulti phải được đóng tường minh, thường bằng try-with-resources.
-- Terminal operation không tự đóng Stream resource-based.
-- flatMap tự đóng từng Stream con do mapper trả về sau khi xử lý.
-- Stream ngoài như Files.list vẫn cần được bên gọi đóng.
-- Nếu mapper dùng forEach để đọc hết resource, limit bên ngoài không cung cấp tín hiệu cho mapper dừng sớm giữa vòng lặp.
-- Consumer của mapMulti chỉ được dùng trong phạm vi mapper; không lưu hoặc gửi sang thread khác.
-- Với parallel stream, mỗi invocation cần sở hữu resource riêng và phải cân nhắc giới hạn file handle/I/O.
-- Khi mapper trả về Stream resource, flatMap thường là lựa chọn rõ ràng; khi mapper phát giá trị imperative, mapMulti phù hợp hơn.
+- mapMulti emits elements via a Consumer; it does not return a nested Stream.
+- Resources opened inside a mapMulti mapper must be closed explicitly, typically with try-with-resources.
+- Terminal operations do not automatically close resource-based Streams.
+- flatMap automatically closes each nested Stream returned by the mapper after processing.
+- Outer Streams such as Files.list still need to be closed by the caller.
+- If a mapper uses forEach to read an entire resource, an outer limit provides no signal for the mapper to stop early mid-loop.
+- mapMulti's Consumer must be used only within the mapper scope; do not store it or send it to another thread.
+- With parallel streams, each invocation must own its own resource and account for file handle/I/O limits.
+- When a mapper returns a resource Stream, flatMap is usually the clearer choice; when a mapper emits values imperatively, mapMulti fits better.
 
-Quản lý resource đúng cách là trách nhiệm của đoạn code mở resource. Khi dùng mapMulti, hãy đóng resource trước khi mapper trả về; khi dùng flatMap, tận dụng quy tắc đóng substream của Stream API và vẫn đóng Stream nguồn ở cấp ngoài. Cách phân định ownership này giúp tránh rò rỉ file handle và làm hành vi cleanup dễ kiểm thử trên các JDK hiện đại.
+Proper resource management is the responsibility of the code that opens the resource. When using mapMulti, close resources before the mapper returns; when using flatMap, leverage the Stream API's substream-closing rules while still closing the source Stream at the outer level. This clear ownership separation avoids file-handle leaks and makes cleanup behavior easy to test on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- [Java 25 Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) — hợp đồng mapMulti, flatMap và các intermediate operation.
-- [Java 25 Files API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html) — vòng đời Stream trả về bởi lines, list và walk.
-- [Java 25 Stream package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html) — lazy evaluation, pipeline và short-circuit operations.
+- [Java 25 Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) — contracts for mapMulti, flatMap, and intermediate operations.
+- [Java 25 Files API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html) — lifecycle of Streams returned by lines, list, and walk.
+- [Java 25 Stream package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html) — lazy evaluation, pipelines, and short-circuit operations.

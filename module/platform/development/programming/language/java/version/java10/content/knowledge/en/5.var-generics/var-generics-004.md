@@ -1,59 +1,59 @@
-# `var` với phương thức generic và phương thức tạo đối tượng (Java 10+)
+# `var` with Generic Methods and Object Creation Expressions (Java 10+)
 
-## 1. Khái niệm cốt lõi: hai quá trình suy luận kiểu
+## 1. Core Concept: Two Type Inference Processes
 
-Từ **Java 10**, khai báo `var` cho phép trình biên dịch suy ra **kiểu tĩnh của biến cục bộ** từ biểu thức khởi tạo. Khi biểu thức ở vế phải là **lời gọi phương thức generic** hoặc **biểu thức tạo đối tượng generic**, có thể xảy ra **hai bước suy luận kiểu liên tiếp**:
+Starting in **Java 10**, a `var` declaration allows the compiler to infer the **static type of a local variable** from its initializer expression. When the right-hand side expression is a **generic method call** or a **generic object creation expression**, **two consecutive type inference steps** can occur:
 
-1. **Suy luận tham số kiểu của lời gọi**: Java xác định `T`, `K`, `V`… trong phương thức generic hoặc toán tử diamond `<>` của biểu thức `new`, dựa trên các đối số và ngữ cảnh kiểu khả dụng.
-2. **Suy luận kiểu của biến `var`**: sau khi vế phải đã có kiểu tĩnh, `var` lấy chính kiểu của biểu thức đó làm kiểu của biến.
+1. **Type argument inference for the invocation**: Java determines `T`, `K`, `V`, etc. in the generic method or the diamond operator `<>` of a `new` expression, based on the arguments and available type context.
+2. **Type inference for the `var` variable**: once the right-hand side has a static type, `var` takes that expression's type as the variable's type.
 
-Ví dụ:
+Example:
 
 ```java
 var languages = java.util.List.of("Java", "Kotlin");
 ```
 
-Phương thức `List.of` là một *generic factory method*, có thể hiểu qua chữ ký dạng `static <E> List<E> of(E... elements)`. Hai đối số chuỗi cung cấp thông tin để suy ra `E = String`; biểu thức trả về `List<String>`. Sau đó `var` nhận kiểu `List<String>`.
+The `List.of` method is a *generic factory method*, which can be understood through a signature like `static <E> List<E> of(E... elements)`. The two string arguments provide the information to infer `E = String`; the expression returns `List<String>`. Then `var` receives the type `List<String>`.
 
-Ngược lại:
+Conversely:
 
 ```java
 var items = new java.util.ArrayList<>();
 ```
 
-Ở đây không có đối số constructor nào giúp suy ra kiểu phần tử, và khai báo `var` không cung cấp kiểu đích tường minh ở bên trái. Với ví dụ này, Java suy ra `ArrayList<Object>`, **không** tự hiểu rằng sau đó bạn muốn thêm chuỗi.
+Here there are no constructor arguments to help infer the element type, and the `var` declaration provides no explicit target type on the left. In this example, Java infers `ArrayList<Object>`, **not** automatically guessing that you intend to add strings later.
 
-Điểm cần nhớ: `var` **không phải generic**, không phải kiểu `Object`, không tạo kiểu động và không làm biến tự đổi kiểu khi sử dụng. Kiểu được chốt ở thời điểm biên dịch.
+Key takeaway: `var` **is not a generic**, is not the `Object` type, does not create dynamic typing, and does not make a variable change its type during use. The type is finalized at compile time.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three Concepts to Distinguish
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Tham số kiểu generic | Đại diện cho một kiểu chưa xác định trong khai báo API | `<T> T first(List<T> values)` |
-| Suy luận kiểu cho lời gọi generic | Xác định `T` khi gọi phương thức, hoặc kiểu tham số cho `<>` trong `new` | `first(List.of("A", "B"))` trả về `String` |
-| Suy luận biến cục bộ bằng `var` | Nhận kiểu tĩnh của **toàn biểu thức khởi tạo** | `var firstName = first(List.of("A", "B"));` có kiểu `String` |
+| Generic type parameter | Represents an unspecified type in an API declaration | `<T> T first(List<T> values)` |
+| Type inference for a generic invocation | Determines `T` at a method call, or type arguments for `<>` in `new` | `first(List.of("A", "B"))` returns `String` |
+| Local-variable type inference with `var` | Takes the static type of **the entire initializer expression** | `var firstName = first(List.of("A", "B"));` has type `String` |
 
-Ngoài ra, **kiểu static của biểu thức** khác với **lớp triển khai lúc chạy**. Ví dụ, một phương thức được khai báo trả về `List<String>` có thể trả về đối tượng của một lớp nội bộ; `var` vẫn suy ra kiểu `List<String>` từ kiểu trả về đã khai báo, không dò lớp triển khai thực tế.
+In addition, the **static type of an expression** differs from its **runtime implementation class**. For example, a method declared to return `List<String>` may return an instance of an internal class; `var` still infers `List<String>` from the declared return type rather than inspecting the actual implementation class.
 
-### `var` không cung cấp “target type” theo cách khai báo tường minh
+### `var` does not provide a "target type" the way an explicit declaration does
 
-Java có cơ chế *target typing*: trong một số biểu thức, kiểu đích mà nơi sử dụng yêu cầu có thể giúp suy luận kiểu generic.
+Java has a *target typing* mechanism: in certain expressions, the target type required by the usage site can help infer generic types.
 
 ```java
 java.util.List<String> explicit = java.util.Collections.emptyList();
 var inferred = java.util.Collections.emptyList();
 ```
 
-- Với `explicit`, kiểu đích `List<String>` ở bên trái giúp lời gọi `Collections.emptyList()` chọn `T = String`.
-- Với `inferred`, vế trái `var` **chưa có kiểu để làm target type** cho lời gọi. Phương thức không nhận đối số nên không có thông tin xác định `T`; kết quả ở đây là `List<Object>`.
+- With `explicit`, the target type `List<String>` on the left helps the `Collections.emptyList()` call choose `T = String`.
+- With `inferred`, `var` on the left **does not yet have a type to serve as a target type** for the call. The method takes no arguments, so there is no information to determine `T`; the result here is `List<Object>`.
 
-**Không được suy luận ngược từ dòng sử dụng sau đó:** thêm giá trị ở bước sau hoặc gán biến cho một nơi khác không khiến `T` của lời gọi ban đầu được tính lại.
+**Do not infer backward from subsequent usage lines:** adding values in a later step or assigning the variable elsewhere does not cause `T` of the initial call to be recomputed.
 
-## 3. `var` với các phương thức generic
+## 3. `var` with Generic Methods
 
-### 3.1. Suy luận từ đối số của phương thức
+### 3.1. Inferring from method arguments
 
-Xét phương thức generic tự định nghĩa:
+Consider a custom generic method:
 
 ```java
 static <T> T first(java.util.List<T> values) {
@@ -61,79 +61,79 @@ static <T> T first(java.util.List<T> values) {
 }
 ```
 
-Trong một lớp có phương thức trên:
+Inside a class containing the method above:
 
 ```java
 var name = first(java.util.List.of("An", "Binh")); // String
 var number = first(java.util.List.of(10, 20));      // Integer
 ```
 
-Đây là **đoạn minh họa đặt bên trong cùng lớp với phương thức `first`**, không phải chương trình độc lập. Ở lời gọi thứ nhất, `List.of("An", "Binh")` có kiểu `List<String>` nên `T` của `first` là `String`. Ở lời gọi thứ hai, `T` là `Integer`, vì literal `int` được boxing khi dùng trong generic `List<Integer>`. `var` nhận kiểu trả về tương ứng.
+This is an **illustrative snippet placed inside the same class as the `first` method**, not a standalone program. In the first call, `List.of("An", "Binh")` has type `List<String>`, so `T` of `first` is `String`. In the second call, `T` is `Integer`, because `int` literals are boxed when used in the generic `List<Integer>`. `var` receives the corresponding return type.
 
-Một số factory method chuẩn hiện hành:
+Some common standard factory methods:
 
-| Khởi tạo | Kiểu tĩnh của biến `var` | Vì sao? |
+| Initialization | Static type of `var` variable | Why? |
 | --- | --- | --- |
-| `var names = List.of("An", "Binh");` | `List<String>` | Đối số đều là `String` |
-| `var ids = List.of(10, 20);` | `List<Integer>` | Số `int` được boxing thành `Integer` khi làm phần tử |
-| `var single = Optional.of("Java");` | `Optional<String>` | `T` lấy từ đối số chuỗi |
-| `var byName = Map.of("An", 21);` | `Map<String, Integer>` | Suy ra kiểu khóa và giá trị |
-| `var copy = new ArrayList<>(List.of("A", "B"));` | `ArrayList<String>` | Constructor nhận collection có phần tử `String` |
+| `var names = List.of("An", "Binh");` | `List<String>` | Arguments are all `String` |
+| `var ids = List.of(10, 20);` | `List<Integer>` | `int` numbers are boxed into `Integer` as elements |
+| `var single = Optional.of("Java");` | `Optional<String>` | `T` is taken from the string argument |
+| `var byName = Map.of("An", 21);` | `Map<String, Integer>` | Infers key and value types |
+| `var copy = new ArrayList<>(List.of("A", "B"));` | `ArrayList<String>` | Constructor receives a collection with `String` elements |
 
-Các dòng bảng được xét **độc lập**; muốn biên dịch phải import các lớp tương ứng trong `java.util`.
+The rows in the table are considered **independently**; to compile them, you must import the corresponding classes from `java.util`.
 
-Các factory method `List.of`, `Map.of` tạo collection **không cho phép thay đổi cấu trúc**: gọi `add` hoặc `put` sẽ thất bại lúc chạy. `var` không thay đổi tính chất đó. Ngược lại, `new ArrayList<>(...)` tạo danh sách có thể thêm/xóa phần tử.
+The factory methods `List.of` and `Map.of` create collections that **do not allow structural modification**: calling `add` or `put` will fail at runtime. `var` does not change that behavior. Conversely, `new ArrayList<>(...)` creates a list where elements can be added or removed.
 
-### 3.2. Phương thức generic không có đối số xác định kiểu
+### 3.2. Generic methods without arguments to determine the type
 
 ```java
 var empty = java.util.Collections.emptyList();         // List<Object>
 var typedEmpty = java.util.Collections.<String>emptyList(); // List<String>
 ```
 
-Trong lời gọi thứ hai, `<String>` là **type witness**: cung cấp đối số kiểu một cách tường minh cho phương thức generic. Đây là cách hữu ích khi lập trình viên cần chính xác `List<String>` nhưng trình biên dịch không có đủ ngữ cảnh để tự suy ra.
+In the second call, `<String>` is a **type witness**: it explicitly supplies the type argument to the generic method. This is useful when the developer needs `List<String>` specifically, yet the compiler lacks enough context to infer it on its own.
 
-Một cách khác là **khai báo kiểu tường minh ở bên trái**:
+Another option is an **explicit type declaration on the left**:
 
 ```java
 java.util.List<String> empty = java.util.Collections.emptyList();
 ```
 
-Khi đó `List<String>` cung cấp target type cho lời gọi generic. Hãy chọn cách thể hiện ý định rõ nhất; không có yêu cầu phải dùng `var` cho mọi khai báo.
+In that case, `List<String>` provides the target type for the generic call. Choose whichever form expresses intent most clearly; there is no requirement to use `var` for every declaration.
 
-Tương tự, lời gọi `List.of()` không có phần tử được suy ra thành `List<Object>` khi đứng trong `var empty = List.of();`. Nếu cần kiểu `String`, dùng `List.<String>of()` hoặc `List<String> empty = List.of();`.
+Similarly, calling `List.of()` with no elements is inferred as `List<Object>` when written in `var empty = List.of();`. If `String` is needed, use `List.<String>of()` or `List<String> empty = List.of();`.
 
-**Lưu ý quan trọng về kiểu:** `List<Object>` và `List<String>` **không tương đương**. Generic Java mặc định là *invariant*: dù `String` là kiểu con của `Object`, `List<String>` không phải kiểu con của `List<Object>` và ngược lại.
+**Important note about types:** `List<Object>` and `List<String>` are **not equivalent**. Java generics are *invariant* by default: even though `String` is a subtype of `Object`, `List<String>` is not a subtype of `List<Object>` and vice versa.
 
-### 3.3. Lời gọi generic có đối số nhưng kiểu suy ra có thể khác dự tính
+### 3.3. Generic calls with arguments whose inferred type may differ from expectations
 
 ```java
 var words = java.util.List.of("a", "b");  // List<String>
-// words = java.util.List.of(1, 2);       // Không hợp lệ: List<Integer> không gán cho List<String>
+// words = java.util.List.of(1, 2);       // Invalid: List<Integer> cannot be assigned to List<String>
 ```
 
-Đối với tham số kiểu hỗn hợp, thuật toán suy luận có thể tìm một kiểu chung phức tạp hơn `Object`. Đừng đoán đơn giản rằng “có nhiều loại là luôn thành `List<Object>`”; khi kiểu phần tử quan trọng, hãy sử dụng type witness hoặc khai báo kiểu tường minh, chẳng hạn `List<Number> numbers = List.of(1, 2.5);`.
+For mixed argument types, the inference algorithm can find a common supertype more complex than `Object`. Do not casually assume "having multiple types always becomes `List<Object>`"; when the element type matters, use a type witness or an explicit type declaration, such as `List<Number> numbers = List.of(1, 2.5);`.
 
-## 4. `var` với biểu thức `new` và toán tử diamond `<>`
+## 4. `var` with `new` Expressions and the Diamond Operator `<>`
 
-### 4.1. Ghi rõ tham số kiểu khi tạo đối tượng
+### 4.1. Specifying type parameters when creating objects
 
 ```java
 var names = new java.util.ArrayList<String>();
 ```
 
-Kiểu tĩnh của biểu thức `new ArrayList<String>()` là `ArrayList<String>`; `var` nhận đúng kiểu đó. Vì vậy:
+The static type of the expression `new ArrayList<String>()` is `ArrayList<String>`; `var` receives that exact type. Therefore:
 
 ```java
-names.add("Lan"); // Hợp lệ
-// names.add(10); // Lỗi biên dịch: Integer không phải String
+names.add("Lan"); // Valid
+// names.add(10); // Compile error: Integer is not String
 ```
 
-`var` **không xóa thông tin generic**. Phần kiểm tra kiểu phần tử vẫn thực hiện lúc biên dịch như với `ArrayList<String> names = new ArrayList<>();`.
+`var` **does not erase generic information**. Element type checking is still performed at compile time just as with `ArrayList<String> names = new ArrayList<>();`.
 
-### 4.2. Diamond `<>` có và không có ngữ cảnh
+### 4.2. Diamond `<>` with and without context
 
-Toán tử diamond được viết thành `<>` trong biểu thức tạo đối tượng, cho phép trình biên dịch suy ra đối số kiểu generic:
+The diamond operator is written as `<>` in an object creation expression, letting the compiler infer generic type arguments:
 
 ```java
 java.util.List<String> a = new java.util.ArrayList<>();
@@ -141,23 +141,23 @@ var b = new java.util.ArrayList<>();
 var c = new java.util.ArrayList<String>();
 ```
 
-- `a`: khai báo tường minh `List<String>` cung cấp **target type**; đối số kiểu trong `new ArrayList<>()` được suy ra là `String`. Kiểu biến `a` là `List<String>`.
-- `b`: dùng `var` và constructor không đối số; không có thông tin cần thiết về phần tử nên kết quả là `ArrayList<Object>`.
-- `c`: biểu thức `new ArrayList<String>()` chỉ rõ `String`, nên `var` suy ra `ArrayList<String>`.
+- `a`: the explicit declaration `List<String>` supplies the **target type**; the type argument in `new ArrayList<>()` is inferred as `String`. Variable `a` has type `List<String>`.
+- `b`: uses `var` and a no-arg constructor; there is no required information about the element type, so the result is `ArrayList<Object>`.
+- `c`: the expression `new ArrayList<String>()` explicitly specifies `String`, so `var` infers `ArrayList<String>`.
 
-Không nên hiểu `var b = new ArrayList<>();` là “Java để kiểu trống và sẽ suy ra từ các lệnh `add` sau đó”. Kiểu `ArrayList<Object>` đã cố định từ dòng khai báo:
+Do not interpret `var b = new ArrayList<>();` as "Java leaves the type blank and will infer it from subsequent `add` calls". The `ArrayList<Object>` type is already fixed on the declaration line:
 
 ```java
 var objects = new java.util.ArrayList<>();
 objects.add("Java");
-objects.add(42);           // Đều hợp lệ: loại phần tử của objects là Object
+objects.add(42);           // Both valid: element type of objects is Object
 ```
 
-Nếu danh sách phải chỉ chứa chuỗi, hãy viết `var strings = new ArrayList<String>();` hoặc `List<String> strings = new ArrayList<>();`.
+If the list must hold only strings, write `var strings = new ArrayList<String>();` or `List<String> strings = new ArrayList<>();`.
 
-### 4.3. Diamond vẫn có thể suy luận từ **đối số constructor**
+### 4.3. Diamond can still infer from **constructor arguments**
 
-Không phải mọi `new SomeType<>()` dùng cùng `var` đều dẫn đến `Object`. Constructor có thể nhận đối số đủ cụ thể để suy luận kiểu generic:
+Not every `new SomeType<>()` used with `var` leads to `Object`. A constructor can accept arguments specific enough to infer the generic type:
 
 ```java
 var copied = new java.util.ArrayList<>(
@@ -165,26 +165,26 @@ var copied = new java.util.ArrayList<>(
 ); // ArrayList<String>
 ```
 
-Constructor `ArrayList(Collection<? extends E>)` nhận collection có phần tử `String`, nên `E` được suy ra `String`. `copied` là `ArrayList<String>`, có thể thêm chuỗi:
+The constructor `ArrayList(Collection<? extends E>)` receives a collection with `String` elements, so `E` is inferred as `String`. `copied` is `ArrayList<String>`, and strings can be added:
 
 ```java
 copied.add("Scala");
 ```
 
-Ví dụ này đối lập với constructor không đối số: chính **thông tin kiểu trong đối số constructor** làm kết quả suy luận khác nhau.
+This example contrasts with the no-arg constructor: it is the **type information in the constructor argument** that makes the inference result different.
 
-### 4.4. Kiểu suy ra có thể là lớp triển khai, không phải giao diện
+### 4.4. The inferred type may be an implementation class rather than an interface
 
 ```java
 var a = new java.util.ArrayList<String>();                 // ArrayList<String>
 java.util.List<String> b = new java.util.ArrayList<>();   // List<String>
 ```
 
-Cả hai đều tạo một `ArrayList`, nhưng **kiểu tĩnh của `a` là lớp cụ thể `ArrayList<String>`**, còn `b` là giao diện `List<String>`. Khi kiến trúc yêu cầu phụ thuộc vào `List`, dòng khai báo tường minh `List<String>` giúp biểu đạt hợp đồng thiết kế rõ hơn.
+Both create an `ArrayList`, but **the static type of `a` is the concrete class `ArrayList<String>`**, whereas `b` is the `List<String>` interface. When the architecture calls for depending on `List`, the explicit declaration `List<String>` expresses the design contract more clearly.
 
-## 5. Trường hợp nâng cao: generic class và generic constructor không giống nhau
+## 5. Advanced Case: Generic Class and Generic Constructor Are Not the Same
 
-Một lớp generic có tham số kiểu riêng, ví dụ `Box<T>`. Constructor thông thường của nó có thể dùng `T` trong tham số:
+A generic class has its own type parameters, such as `Box<T>`. Its ordinary constructor can use `T` in its parameters:
 
 ```java
 static final class Box<T> {
@@ -200,99 +200,99 @@ static final class Box<T> {
 }
 ```
 
-Khi khai báo **bên trong lớp bao ngoài**:
+When declared **inside the enclosing class**:
 
 ```java
 var box = new Box<>("hello"); // Box<String>
 var text = box.get();         // String
 ```
 
-Đối số `"hello"` có kiểu `String` và constructor nhận `T`, nên diamond suy ra `T = String`. Đây là suy luận **tham số kiểu của lớp** thông qua đối số constructor.
+The argument `"hello"` has type `String` and the constructor accepts `T`, so diamond infers `T = String`. This is inferring the **class type parameter** via the constructor argument.
 
-Nhưng một constructor cũng có thể **tự khai báo tham số kiểu generic của riêng nó**, độc lập với tham số kiểu của lớp. Ví dụ minh họa:
+However, a constructor can also **declare its own generic type parameter**, independent of the class's type parameter. Illustrative example:
 
 ```java
 static final class Token<T> {
     <U> Token(U sample) {
-        // U là tham số kiểu riêng của constructor.
+        // U is the constructor's own type parameter.
     }
 }
 
-var token = new Token<>("Java"); // Token<Object>, không phải Token<String>
+var token = new Token<>("Java"); // Token<Object>, not Token<String>
 ```
 
-Trong tình huống `Token<T>` trên, đối số chuỗi giúp constructor suy ra `U = String`; **nó không ràng buộc tham số kiểu `T` của lớp**, nên `T` không có thông tin cụ thể và được suy ra là `Object`. Nếu cần `Token<String>`, dùng `new Token<String>("Java")` hoặc khai báo `Token<String> token = new Token<>("Java");`. Đây là **đoạn mã minh họa** đặt trong một phương thức của lớp bao ngoài có định nghĩa `Token`, không phải chương trình độc lập.
+In the `Token<T>` situation above, the string argument lets the constructor infer `U = String`; **it does not constrain the class type parameter `T`**, so `T` has no specific information and is inferred as `Object`. If `Token<String>` is needed, use `new Token<String>("Java")` or declare `Token<String> token = new Token<>("Java");`. This is an **illustrative code snippet** placed inside a method of the enclosing class that defines `Token`, not a standalone program.
 
-Quy tắc này giúp tránh nhầm lẫn: generic của **phương thức hoặc constructor** và generic của **lớp** có thể là các tham số khác nhau; `var` chỉ nhận kiểu của biểu thức `new` cuối cùng.
+This rule helps avoid confusion: generics of a **method or constructor** and generics of a **class** can be distinct parameters; `var` only receives the type of the resulting `new` expression.
 
-## 6. Các lỗi và cách sửa thường gặp
+## 6. Common Errors and Fixes
 
-### Lỗi 1: Mong `var` đoán kiểu phần tử từ thao tác `add` ở phía sau
+### Error 1: Expecting `var` to guess the element type from subsequent `add` operations
 
 ```java
 var list = new java.util.ArrayList<>(); // ArrayList<Object>
-list.add("A"); // Không chuyển list thành ArrayList<String>
+list.add("A"); // Does not convert list to ArrayList<String>
 ```
 
-**Sửa:** cung cấp kiểu ngay trong biểu thức khởi tạo, ví dụ `new ArrayList<String>()`, hoặc khai báo `List<String> list = new ArrayList<>();`.
+**Fix:** provide the type directly in the initializer expression, such as `new ArrayList<String>()`, or declare `List<String> list = new ArrayList<>();`.
 
-### Lỗi 2: Nhầm phương thức generic không đối số với phương thức có kết quả `String`
+### Error 2: Confusing a no-arg generic method with one that yields `String`
 
 ```java
 var items = java.util.Collections.emptyList(); // List<Object>
-// java.util.List<String> strings = items;      // Lỗi: List<Object> không gán cho List<String>
+// java.util.List<String> strings = items;      // Error: List<Object> cannot be assigned to List<String>
 ```
 
-**Sửa:** `var items = Collections.<String>emptyList();` hoặc `List<String> items = Collections.emptyList();`. Hai cách giúp Java nhận đúng ý định phần tử chuỗi.
+**Fix:** `var items = Collections.<String>emptyList();` or `List<String> items = Collections.emptyList();`. Both approaches let Java capture the string-element intent.
 
-### Lỗi 3: Quên rằng kiểu `var` là kiểu của **biểu thức**, không phải kiểu mong muốn
+### Error 3: Forgetting that `var`'s type is the type of the **expression**, not the desired type
 
 ```java
 java.util.List<String> source = new java.util.ArrayList<>();
-var result = source; // List<String>, không phải ArrayList<String>
+var result = source; // List<String>, not ArrayList<String>
 ```
 
-**Giải thích:** biến `source` có kiểu khai báo `List<String>`, nên biểu thức `source` cũng có kiểu tĩnh `List<String>`. Mặc dù đối tượng được tạo từ `ArrayList`, `var` không tự đổi kết quả thành kiểu lớp triển khai.
+**Explanation:** the variable `source` has declared type `List<String>`, so the expression `source` also has static type `List<String>`. Even though the object was constructed as an `ArrayList`, `var` does not automatically turn the result into the implementation class type.
 
-### Lỗi 4: Dùng kiểu nguyên thủy ở nơi generic chỉ chấp nhận kiểu tham chiếu
+### Error 4: Using a primitive type where generics only accept reference types
 
 ```java
-// var invalid = new java.util.ArrayList<int>(); // Sai: generic không dùng int làm đối số kiểu
+// var invalid = new java.util.ArrayList<int>(); // Invalid: generics cannot use int as a type argument
 var valid = new java.util.ArrayList<Integer>();
 valid.add(1); // Autoboxing int -> Integer
 ```
 
-`List.of(1, 2)` có kiểu phần tử `Integer`, không phải `int`, bởi type arguments trong generic phải là kiểu tham chiếu.
+`List.of(1, 2)` has element type `Integer`, not `int`, because type arguments in generics must be reference types.
 
-### Lỗi 5: Nhầm diamond `<>` với raw type
+### Error 5: Confusing diamond `<>` with a raw type
 
 ```java
 var safeGeneric = new java.util.ArrayList<String>();
-var inferredGeneric = new java.util.ArrayList<>(); // ArrayList<Object>, vẫn là parameterized type
-// var raw = new java.util.ArrayList();             // Raw type, nên tránh
+var inferredGeneric = new java.util.ArrayList<>(); // ArrayList<Object>, still a parameterized type
+// var raw = new java.util.ArrayList();             // Raw type, avoid
 ```
 
-`ArrayList<Object>` là một kiểu generic có đối số kiểu cụ thể; raw `ArrayList` bỏ thông tin kiểu và có thể gây cảnh báo unchecked. Khi cần generic, hãy sử dụng kiểu parameterized phù hợp thay vì raw.
+`ArrayList<Object>` is a generic type with a concrete type argument; raw `ArrayList` drops type information and can produce unchecked warnings. When generics are needed, use an appropriate parameterized type rather than a raw one.
 
-### Lỗi 6: Gán trực tiếp lambda hoặc method reference vào `var`
+### Error 6: Assigning a lambda or method reference directly to `var`
 
 ```java
-// var mapper = s -> s.trim();   // Sai: lambda không có target type
-// var parse = Integer::parseInt; // Sai: method reference không có target type
+// var mapper = s -> s.trim();   // Invalid: lambda lacks a target type
+// var parse = Integer::parseInt; // Invalid: method reference lacks a target type
 ```
 
-**Sửa bằng một giao diện chức năng tường minh:**
+**Fix with an explicit functional interface:**
 
 ```java
 java.util.function.Function<String, String> mapper = String::trim;
 java.util.function.Function<String, Integer> parse = Integer::parseInt;
 ```
 
-Lambda/method reference cần ngữ cảnh kiểu giao diện chức năng; không được nhầm cơ chế này với generic method như `List.of("A")` có thể tự suy luận được kiểu kết quả.
+Lambdas and method references require a functional interface type context; do not confuse this mechanism with generic methods like `List.of("A")` that can infer a result type on their own.
 
-## 7. Chương trình đầy đủ, chạy được trên Java 17+
+## 7. Complete Program, Runnable on Java 17+
 
-Lưu mã dưới đây vào **`VarGenericsDemo.java`**:
+Save the code below into **`VarGenericsDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -319,22 +319,22 @@ public class VarGenericsDemo {
     }
 
     public static void main(String[] args) {
-        // Generic factory method có đối số: suy ra String.
+        // Generic factory method with arguments: infers String.
         var languages = List.of("Java", "Kotlin"); // List<String>
         var firstLanguage = first(languages);     // String
         var number = first(List.of(10, 20));      // Integer
 
-        // Diamond suy luận tham số generic từ đối số constructor.
+        // Diamond infers generic parameter from constructor argument.
         var box = new Box<>("hello");             // Box<String>
         var mutable = new ArrayList<>(languages); // ArrayList<String>
         mutable.add("Scala");
 
-        // Không có thông tin loại phần tử trong constructor không đối số.
+        // No element type info in no-arg constructor.
         var objects = new ArrayList<>();          // ArrayList<Object>
         objects.add("Java");
         objects.add(42);
 
-        // Generic factory method không đối số: khác nhau bởi type witness.
+        // No-arg generic factory method: distinguished by type witness.
         var inferredEmpty = Collections.emptyList();         // List<Object>
         var typedEmpty = Collections.<String>emptyList();     // List<String>
 
@@ -352,14 +352,14 @@ public class VarGenericsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 VarGenericsDemo.java
 java VarGenericsDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 firstLanguage=Java
@@ -372,19 +372,19 @@ typedEmpty=0
 mapOne=1
 ```
 
-**Diễn giải kết quả:**
+**Output interpretation:**
 
-1. `first(languages)` trả về `String` vì `languages` là `List<String>`; tương tự `first(List.of(10,20))` trả về `Integer`.
-2. `new Box<>("hello")` suy ra `Box<String>`; `box.get()` trả về chuỗi. `new ArrayList<>(languages)` suy ra `ArrayList<String>` nhờ đối số collection.
-3. `new ArrayList<>()` không có thông tin về phần tử nên suy ra `ArrayList<Object>`. Danh sách này có thể chứa cả chuỗi và `Integer`; việc đó **không chứng tỏ `var` là kiểu động**.
-4. Hai lời gọi `Collections.emptyList()` không có phần tử nên cùng có kích thước 0, nhưng kiểu tĩnh khác nhau: `List<Object>` và `List<String>` nhờ type witness.
-5. `Map.of("one", 1)` suy ra `Map<String, Integer>`; truy cập khóa `"one"` cho giá trị `1`.
+1. `first(languages)` returns `String` because `languages` is `List<String>`; similarly `first(List.of(10,20))` returns `Integer`.
+2. `new Box<>("hello")` infers `Box<String>`; `box.get()` returns a string. `new ArrayList<>(languages)` infers `ArrayList<String>` via the collection argument.
+3. `new ArrayList<>()` has no element info so it infers `ArrayList<Object>`. This list can hold both strings and `Integer`; that **does not prove `var` is dynamic**.
+4. Both `Collections.emptyList()` calls have no elements so both have size 0, yet their static types differ: `List<Object>` and `List<String>` due to the type witness.
+5. `Map.of("one", 1)` infers `Map<String, Integer>`; looking up key `"one"` yields `1`.
 
-Ví dụ chỉ dùng các tính năng/API còn hỗ trợ trong Java 17 trở lên; không cần bật preview.
+The example only uses features/APIs still supported in Java 17 and later; no preview flags are required.
 
-## 8. Chọn giữa `var` và kiểu tường minh trong mã thực tế
+## 8. Choosing Between `var` and Explicit Types in Real Code
 
-**Dùng `var` khi biểu thức thể hiện rõ kiểu và ý đồ:**
+**Use `var` when the expression clearly shows the type and intent:**
 
 ```java
 var names = List.of("An", "Binh"); // List<String>
@@ -392,57 +392,57 @@ var queue = new ArrayList<String>(); // ArrayList<String>
 var copy = new ArrayList<>(names);  // ArrayList<String>
 ```
 
-Trong một khối có import `java.util.List` và `java.util.ArrayList`, các dòng này là các khai báo hợp lệ và đọc khá tự nhiên.
+Inside a block that imports `java.util.List` and `java.util.ArrayList`, these lines are valid declarations and read quite naturally.
 
-**Chọn kiểu tường minh khi cần truyền đạt hợp đồng giao diện hoặc tránh suy luận `Object` không chủ ý:**
+**Choose an explicit type when you need to communicate an interface contract or avoid unintentional `Object` inference:**
 
 ```java
 List<String> names = new ArrayList<>();
 List<String> empty = Collections.emptyList();
 ```
 
-Nếu muốn vừa giữ `var` vừa chỉ rõ type argument, dùng `new ArrayList<String>()` hoặc type witness như `Collections.<String>emptyList()`.
+If you want both to keep `var` and to specify the type argument explicitly, use `new ArrayList<String>()` or a type witness such as `Collections.<String>emptyList()`.
 
-Tự rà soát bằng ba câu hỏi:
+Review with three questions:
 
-1. **Kiểu tĩnh của toàn biểu thức khởi tạo là gì?** Kiểu trả về khai báo của phương thức có thể khác lớp thực tế được tạo.
-2. **Generic argument đã có đủ thông tin để suy luận chưa?** Constructor rỗng và factory generic không đối số có thể cho `Object`.
-3. **Kiểu được suy ra có diễn đạt đúng API/hợp đồng thiết kế không?** Nếu cần giao diện `List<String>`, khai báo tường minh có thể rõ hơn kiểu lớp cụ thể `ArrayList<String>`.
+1. **What is the static type of the entire initializer expression?** A method's declared return type can differ from the actual instantiated class.
+2. **Do generic arguments already have enough information to be inferred?** Empty constructors and no-arg generic factories may yield `Object`.
+3. **Does the inferred type express the right API/design contract?** If the `List<String>` interface is needed, an explicit declaration may be clearer than the concrete class type `ArrayList<String>`.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** `var a = List.of("A", "B");` cho kiểu gì? `var b = List.of();` cho kiểu gì khi đứng độc lập?
+**Question 1.** What type does `var a = List.of("A", "B");` produce? What type does `var b = List.of();` produce when standing alone?
 
-**Đáp án:** `a` là `List<String>`; `b` là `List<Object>` vì không có đối số lẫn target type cụ thể.
+**Answer:** `a` is `List<String>`; `b` is `List<Object>` because there are neither arguments nor a concrete target type.
 
-**Câu 2.** Hai khai báo `var a = new ArrayList<>();` và `var b = new ArrayList<>(List.of("x"));` khác nhau thế nào?
+**Question 2.** How do the two declarations `var a = new ArrayList<>();` and `var b = new ArrayList<>(List.of("x"));` differ?
 
-**Đáp án:** `a` là `ArrayList<Object>`; `b` là `ArrayList<String>` vì constructor nhận collection có phần tử `String`.
+**Answer:** `a` is `ArrayList<Object>`; `b` is `ArrayList<String>` because the constructor receives a collection with `String` elements.
 
-**Câu 3.** `var empty = Collections.emptyList();` có thể dùng trực tiếp ở nơi bắt buộc `List<String>` không?
+**Question 3.** Can `var empty = Collections.emptyList();` be used directly where `List<String>` is required?
 
-**Đáp án:** Không, vì `empty` được suy ra là `List<Object>`; Java generic invariant. Cần khai báo `List<String> empty = Collections.emptyList();` hoặc `var empty = Collections.<String>emptyList();`.
+**Answer:** No, because `empty` is inferred as `List<Object>`; Java generics are invariant. You need to declare `List<String> empty = Collections.emptyList();` or `var empty = Collections.<String>emptyList();`.
 
-**Câu 4.** Vì sao `var box = new Box<>("hello");` có thể là `Box<String>`?
+**Question 4.** Why can `var box = new Box<>("hello");` be `Box<String>`?
 
-**Đáp án:** Khi `Box<T>` có constructor `Box(T value)`, đối số `"hello"` cung cấp thông tin xác định `T = String`.
+**Answer:** When `Box<T>` has constructor `Box(T value)`, the argument `"hello"` provides the information to determine `T = String`.
 
-**Câu 5.** Dùng `var mapper = String::trim;` có hợp lệ không?
+**Question 5.** Is `var mapper = String::trim;` valid?
 
-**Đáp án:** Không. Method reference cần target type là functional interface. Hãy khai báo `Function<String, String> mapper = String::trim;`.
+**Answer:** No. A method reference needs a functional interface as its target type. Declare `Function<String, String> mapper = String::trim;`.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **Suy luận kiểu cho generic method/constructor xảy ra khi định kiểu biểu thức bên phải**; sau đó `var` nhận kiểu biểu thức đó.
-- `var` **không cung cấp target type tường minh** như `List<String> x = ...`; với factory không đối số hoặc diamond không đủ ngữ cảnh, generic parameter có thể được suy ra là `Object`.
-- Generic method có đối số thường suy ra tham số kiểu từ đối số (`List.of("A")` → `List<String>`); type witness như `Collections.<String>emptyList()` giúp ghi rõ ý định khi thiếu thông tin.
-- `new ArrayList<String>()` đi với `var` cho `ArrayList<String>`. `new ArrayList<>()` không đối số cho `ArrayList<Object>`, trong khi `new ArrayList<>(List.of("A"))` có thể cho `ArrayList<String>`.
-- Tránh raw types và ghi kiểu tường minh khi cần hợp đồng giao diện; `var` không loại bỏ kiểm tra generic lúc biên dịch.
+- **Type inference for generic methods/constructors occurs when typing the right-hand expression**; `var` then receives that expression's type.
+- `var` **does not supply an explicit target type** like `List<String> x = ...`; with no-arg factories or under-constrained diamonds, a generic parameter may be inferred as `Object`.
+- Generic methods with arguments normally infer type parameters from those arguments (`List.of("A")` → `List<String>`); a type witness like `Collections.<String>emptyList()` makes intent explicit when information is missing.
+- `new ArrayList<String>()` with `var` yields `ArrayList<String>`. No-arg `new ArrayList<>()` yields `ArrayList<Object>`, whereas `new ArrayList<>(List.of("A"))` can yield `ArrayList<String>`.
+- Avoid raw types and write explicit types when an interface contract is needed; `var` does not disable compile-time generic checking.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - OpenJDK JEP 286 — Local-Variable Type Inference (Java 10): https://openjdk.org/jeps/286
 - OpenJDK Project Amber — Local Variable Type Inference FAQ: https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md
 - Dev.java — Type Inference with Generics: https://dev.java/learn/generics/type-inference/
 - Dev.java — Using the Var Type Identifier: https://dev.java/learn/language-basics/using-var/
-- Java Language Specification (Java SE 25), `15.9 — Class Instance Creation Expressions; `15.12 — Method Invocation Expressions; `18 — Type Inference: https://docs.oracle.com/javase/specs/jls/se25/html/index.html
+- Java Language Specification (Java SE 25), §15.9 — Class Instance Creation Expressions; §15.12 — Method Invocation Expressions; §18 — Type Inference: https://docs.oracle.com/javase/specs/jls/se25/html/index.html

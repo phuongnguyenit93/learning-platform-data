@@ -1,20 +1,20 @@
-# submit, thời điểm chặn và ảnh hưởng của bên nhận chậm
+# submit, When It Blocks, and the Impact of Slow Receivers
 
-`SubmissionPublisher<T>` là implementation của `Flow.Publisher<T>` được bổ sung trong Java 9. Nó nhận phần tử từ producer, lưu tạm dữ liệu trong buffer riêng của từng subscriber và phát `onNext` bất đồng bộ qua một Executor.
+`SubmissionPublisher<T>` is a `Flow.Publisher<T>` implementation introduced in Java 9. It accepts items from a producer, temporarily stores them in each subscriber's private buffer, and delivers `onNext` asynchronously via an Executor.
 
-Phương thức `submit(item)` có chính sách giữ dữ liệu: nó chờ cho tới khi có đủ tài nguyên buffer để gửi phần tử tới các subscriber hiện tại. Vì vậy, khi một subscriber tiêu thụ chậm và buffer của subscriber đó đầy, luồng gọi `submit` có thể bị chặn. Một subscriber chậm có thể làm giảm tốc độ của producer dù các subscriber khác vẫn đang xử lý tốt.
+The `submit(item)` method enforces a data-retention policy: it waits until there are sufficient buffer resources to deliver the item to current subscribers. Consequently, when a subscriber consumes slowly and its buffer fills up, the thread calling `submit` can block. A single slow subscriber can throttle the producer even when other subscribers are processing smoothly.
 
-Bài này tập trung vào thời điểm `submit` chặn, cách buffer và demand tương tác, ảnh hưởng của subscriber chậm, cách dùng `offer` khi cần giới hạn thời gian chờ hoặc chấp nhận bỏ dữ liệu, và cách kiểm thử hành vi đó.
+This article focuses on when `submit` blocks, how buffers and demand interact, the impact of slow subscribers, when to use `offer` to bound wait time or allow drops, and how to test that behavior.
 
-## 1. SubmissionPublisher phát dữ liệu như thế nào?
+## 1. How Does SubmissionPublisher Deliver Data?
 
-Một `SubmissionPublisher<T>` phối hợp ba thành phần:
+A `SubmissionPublisher<T>` coordinates three components:
 
-- **Producer:** gọi `submit(item)` hoặc `offer(item, ...)` để gửi dữ liệu.
-- **SubmissionPublisher:** quản lý danh sách subscriber, buffer riêng cho từng subscriber và Executor dùng để giao dữ liệu.
-- **Subscriber:** nhận `onNext(item)` theo demand đã cấp qua `Flow.Subscription.request(n)`.
+- **Producer:** calls `submit(item)` or `offer(item, ...)` to send items.
+- **SubmissionPublisher:** manages the subscriber list, per-subscriber buffers, and the Executor used for delivery.
+- **Subscriber:** receives `onNext(item)` according to demand granted via `Flow.Subscription.request(n)`.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ~~~text
 Producer
@@ -23,71 +23,71 @@ Producer
    v
 SubmissionPublisher
    |
-   +---- buffer của Subscriber A ----> Executor ----> onNext(item)
+   +---- Subscriber A's buffer ----> Executor ----> onNext(item)
    |
-   +---- buffer của Subscriber B ----> Executor ----> onNext(item)
+   +---- Subscriber B's buffer ----> Executor ----> onNext(item)
    |
-   +---- buffer của Subscriber C ----> Executor ----> onNext(item)
+   +---- Subscriber C's buffer ----> Executor ----> onNext(item)
 ~~~
 
-Việc gọi `submit` không đồng nghĩa callback `onNext` được chạy ngay trên thread của producer. SubmissionPublisher giao callback bất đồng bộ qua Executor đã cấu hình.
+Calling `submit` does not mean the `onNext` callback runs immediately on the producer's thread. SubmissionPublisher dispatches callbacks asynchronously through the configured Executor.
 
-Mỗi subscriber có buffer độc lập. Buffer hấp thụ chênh lệch tạm thời giữa tốc độ gửi và tốc độ nhận. Demand quyết định số phần tử publisher được phép giao; buffer lưu các phần tử đang chờ được giao hoặc tiêu thụ.
+Each subscriber has an independent buffer. The buffer absorbs temporary differences between emission rate and consumption rate. Demand governs how many items the publisher is allowed to deliver; the buffer stores items waiting to be delivered or consumed.
 
-## 2. submit(item) chặn trong trường hợp nào?
+## 2. Under What Circumstances Does submit(item) Block?
 
-Chữ ký:
+Signature:
 
 ~~~java
 int submit(T item);
 ~~~
 
-`submit` gửi phần tử tới từng subscriber hiện tại. Nếu buffer của một subscription không còn tài nguyên để tiếp nhận phần tử, phương thức sẽ chờ cho tới khi có chỗ. API mô tả đây là hành vi chờ *uninterruptibly*; phương thức không có tham số timeout hoặc chính sách drop.
+`submit` delivers the item to each current subscriber. If a subscription's buffer no longer has resources to accept the item, the method waits until space becomes available. The API specifies this as *uninterruptible* waiting; the method has no timeout parameter or drop policy.
 
-Có thể chia thành ba trường hợp:
+Three cases can be distinguished:
 
-1. **Các buffer còn chỗ:** phần tử được xếp vào buffer tương ứng, callback được lên lịch bất đồng bộ và `submit` thường trả về nhanh.
-2. **Một buffer đã đầy:** `submit` phải chờ tài nguyên cho subscription đó. Producer bị chặn cho tới khi subscriber tiêu thụ dữ liệu, hủy subscription hoặc một điều kiện khác làm tài nguyên khả dụng.
-3. **Không có subscriber hiện tại:** không có buffer subscriber nào cần nhận phần tử; `submit` trả về 0 và phần tử không được lưu để phát lại cho subscriber đăng ký sau.
+1. **Buffers have space:** the item is placed into the respective buffers, callbacks are scheduled asynchronously, and `submit` typically returns quickly.
+2. **A buffer is full:** `submit` must wait for resources for that subscription. The producer blocks until the subscriber consumes items, cancels the subscription, or another condition makes resources available.
+3. **No current subscribers:** no subscriber buffer needs to receive the item; `submit` returns 0, and the item is not stored for replay to subscribers that register later.
 
-Chỉ cần tài nguyên của bất kỳ subscription hiện tại nào không sẵn sàng, lời gọi gửi có thể phải chờ. Nếu một subscriber vẫn đăng ký nhưng không request hoặc không tiêu thụ phần tử, buffer của nó có thể đầy và khiến producer chờ vô thời hạn. `submit` không tự loại subscriber chậm và cũng không tự bỏ phần tử để tiếp tục.
+As long as resources for any current subscription are unavailable, the submit call may have to wait. If a subscriber remains subscribed without requesting or consuming items, its buffer can fill up and cause the producer to wait indefinitely. `submit` does not automatically evict slow subscribers, nor does it drop items to proceed.
 
-## 3. Vì sao subscriber chậm ảnh hưởng producer?
+## 3. Why Does a Slow Subscriber Affect the Producer?
 
-Giả sử publisher có hai subscriber:
+Suppose a publisher has two subscribers:
 
-- Subscriber A xử lý nhanh và thường xuyên request thêm.
-- Subscriber B xử lý chậm, hoặc tạm thời không request thêm.
+- Subscriber A processes quickly and frequently requests more items.
+- Subscriber B processes slowly, or temporarily stops requesting more items.
 
-Mỗi subscriber có buffer riêng. Ban đầu, producer vẫn có thể gửi dữ liệu vào cả hai buffer. Subscriber A có thể nhận và xử lý các phần tử của mình trong khi B còn đang giữ dữ liệu chờ.
+Each subscriber has its own buffer. Initially, the producer can still push items into both buffers. Subscriber A can receive and process its items while B still holds pending items.
 
-Khi buffer của B đầy, lời gọi `submit` tiếp theo cần chỗ trống cho B. Producer sẽ chặn tại lời gọi đó, nên nó không thể tiếp tục gửi các phần tử mới cho A qua các lần submit tiếp theo. Đây là cách subscriber chậm tạo ra áp lực ngược lên nguồn phát.
+Once B's buffer is full, the next `submit` call needs space for B. The producer blocks on that call, so it cannot continue sending new items to A via subsequent submissions. This is how a slow subscriber applies backpressure upstream to the emission source.
 
 ~~~text
-Producer ---- submit(1) ----> A: buffer / xử lý nhanh
-                   \--------> B: buffer / xử lý chậm
+Producer ---- submit(1) ----> A: buffer / fast processing
+                   \--------> B: buffer / slow processing
 
-Producer ---- submit(2) ----> A: tiếp tục nhận
-                   \--------> B: buffer đầy
+Producer ---- submit(2) ----> A: keeps receiving
+                   \--------> B: buffer full
 
-Producer ---- submit(3) ----> CHỜ B có chỗ trống
+Producer ---- submit(3) ----> WAITING for space in B
                               |
-                              +-- A có thể đã xử lý xong
-                                  nhưng producer vẫn chờ
+                              +-- A may have finished processing,
+                                  yet the producer is still waiting
 ~~~
 
-Subscriber chậm không nhất thiết làm callback của subscriber nhanh chạy chậm trực tiếp. Ảnh hưởng chính là nó có thể làm producer bị chặn, khiến toàn bộ nguồn phát giảm tốc độ và subscriber nhanh không còn nhận được những phần tử mới mà producer chưa thể gửi.
+A slow subscriber does not necessarily slow down the fast subscriber's callback directly. The primary effect is that it can block the producer, slowing down the entire emission source so the fast subscriber stops receiving new items that the producer cannot yet submit.
 
-Nếu producer có nhiều thread gửi đồng thời, một số thread có thể cùng bị chặn ở các lời gọi submit. Điều này làm giảm số thread sẵn sàng xử lý công việc khác và có thể tạo hiệu ứng dây chuyền trong ứng dụng.
+If a producer has multiple threads submitting concurrently, several threads can end up blocked on `submit` calls at the same time. This reduces the number of threads available for other work and can create cascading delays across the application.
 
-## 4. Buffer, demand và tốc độ tiêu thụ
+## 4. Buffers, Demand, and Consumption Rate
 
-Buffer và demand giải quyết hai vấn đề liên quan nhưng khác nhau:
+Buffers and demand address two related but distinct concerns:
 
-- **Demand:** subscriber cho biết mình sẵn sàng nhận thêm bao nhiêu phần tử bằng `request(n)`.
-- **Buffer:** nơi SubmissionPublisher lưu tạm phần tử đang chờ được giao cho subscriber.
+- **Demand:** the subscriber indicates how many more items it is ready to receive via `request(n)`.
+- **Buffer:** where SubmissionPublisher temporarily stores items waiting to be delivered to the subscriber.
 
-Ví dụ subscriber chỉ request một phần tử:
+Example where a subscriber requests only one item:
 
 ~~~java
 @Override
@@ -97,13 +97,13 @@ public void onSubscribe(Flow.Subscription subscription) {
 }
 ~~~
 
-Sau khi nhận một phần tử, nếu subscriber không request thêm, publisher không thể tiếp tục giao các phần tử tiếp theo cho subscriber đó. Các phần tử producer gửi sau có thể nằm trong buffer cho tới khi subscriber request thêm.
+After receiving one item, if the subscriber does not request more, the publisher cannot continue delivering subsequent items to that subscriber. Subsequent items sent by the producer may sit in the buffer until the subscriber requests more.
 
-Nếu producer tiếp tục gửi nhanh hơn subscriber tiêu thụ, buffer tăng dần. Khi buffer đạt giới hạn, `submit` sẽ chờ tài nguyên. Vì vậy, tăng buffer chỉ giúp hấp thụ burst ngắn; nó không giải quyết chênh lệch tốc độ kéo dài. Nếu tốc độ trung bình của producer luôn cao hơn khả năng tiêu thụ, buffer cuối cùng vẫn đầy.
+If the producer keeps sending faster than the subscriber consumes, the buffer fills up. When the buffer reaches its limit, `submit` waits for resources. Therefore, increasing the buffer only helps absorb short bursts; it does not solve a sustained rate mismatch. If the producer's average rate consistently exceeds consumption capacity, the buffer will still fill up eventually.
 
-### Chọn sức chứa buffer
+### Choosing Buffer Capacity
 
-Có thể cấu hình Executor và sức chứa tối đa mỗi subscriber:
+You can configure the Executor and maximum capacity per subscriber:
 
 ~~~java
 ExecutorService deliveryExecutor = Executors.newFixedThreadPool(2);
@@ -112,50 +112,50 @@ SubmissionPublisher<Event> publisher =
     new SubmissionPublisher<>(deliveryExecutor, 256);
 ~~~
 
-Tham số sức chứa là giới hạn tối đa cho buffer của từng subscriber. Dung lượng được triển khai có thể được làm tròn lên lũy thừa hai hoặc giới hạn theo khả năng của implementation. `getMaxBufferCapacity()` trả về sức chứa thực tế được áp dụng.
+The capacity parameter is the maximum limit for each subscriber's buffer. The implemented capacity may be rounded up to a power of two or capped according to the implementation's limits. `getMaxBufferCapacity()` returns the actual enforced capacity.
 
-Khi chọn capacity, cân nhắc:
+When choosing capacity, consider:
 
-- Tốc độ producer và tốc độ tiêu thụ thực tế.
-- Kích thước trung bình của một phần tử.
-- Độ dài burst mà ứng dụng cần hấp thụ.
-- Số subscriber hiện tại và số subscriber dự kiến.
-- Bộ nhớ có thể dành cho tất cả buffer.
-- Hành vi mong muốn khi buffer đầy: chờ, drop có kiểm soát hoặc áp dụng giới hạn từ tầng producer.
+- Producer rate and actual consumption rate.
+- Average size of an item.
+- Burst length the application needs to absorb.
+- Current and expected subscriber counts.
+- Memory available for all buffers combined.
+- Desired behavior when buffers fill: wait, controlled drop, or throttling at the producer layer.
 
-Tăng capacity có thể giảm số lần producer phải chờ trong burst, nhưng đổi lại là tăng bộ nhớ có thể sử dụng và làm dữ liệu chờ lâu hơn.
+Increasing capacity can reduce how often the producer waits during bursts, at the cost of higher potential memory usage and items waiting longer.
 
-## 5. submit trả về giá trị gì?
+## 5. What Value Does submit Return?
 
-`submit(item)` trả về một số nguyên biểu diễn ước lượng lag lớn nhất trong các subscriber hiện tại sau khi gửi phần tử:
+`submit(item)` returns an integer representing the estimated maximum lag across current subscribers after submitting the item:
 
 ~~~java
 int estimatedLag = publisher.submit(event);
 System.out.println("estimated lag=" + estimatedLag);
 ~~~
 
-Lag là số phần tử đã gửi nhưng subscriber chưa tiêu thụ. Giá trị trả về:
+Lag is the number of items submitted but not yet consumed by a subscriber. The return value is:
 
-- Ít nhất là 1 nếu có subscriber, vì tính cả phần tử vừa gửi.
-- Bằng 0 nếu không có subscriber.
-- Là số ước lượng, có thể thay đổi ngay khi subscriber tiếp tục nhận dữ liệu.
+- At least 1 if there are subscribers, because it includes the item just submitted.
+- Equal to 0 if there are no subscribers.
+- An estimate, which can change immediately as subscribers continue receiving items.
 
-Không được hiểu giá trị trả về là số subscriber bị chặn, thời gian chặn hoặc số phần tử đã drop. `submit` không drop phần tử theo chính sách bình thường; nếu tài nguyên không sẵn sàng, nó chờ.
+Do not interpret the return value as the number of blocked subscribers, the blocking duration, or the number of dropped items. `submit` does not drop items under normal policy; if resources are unavailable, it waits.
 
-Có thể quan sát thêm:
+You can observe further with:
 
 ~~~java
 int lag = publisher.estimateMaximumLag();
 long demand = publisher.estimateMinimumDemand();
 ~~~
 
-Hai phương thức trên cũng trả về ước lượng để monitoring. Chúng có thể đã cũ ngay sau khi đọc và không phải công cụ đồng bộ. Không dùng chúng để quyết định rằng một lời gọi submit tiếp theo chắc chắn sẽ không block.
+These two methods also return estimates for monitoring. They can become stale right after being read and are not synchronization tools. Do not use them to conclude that a subsequent `submit` call is guaranteed not to block.
 
-## 6. Khi nào dùng offer thay cho submit?
+## 6. When to Use offer Instead of submit?
 
-Nếu producer không thể chờ vô hạn, SubmissionPublisher cung cấp các overload `offer`. Chúng cho phép áp dụng chính sách khi buffer của subscriber không nhận thêm được phần tử.
+If the producer cannot wait indefinitely, SubmissionPublisher provides `offer` overloads. They allow you to apply a policy when a subscriber's buffer cannot accept more items.
 
-### offer không chờ
+### Non-waiting offer
 
 ~~~java
 int result = publisher.offer(event, (subscriber, droppedItem) -> {
@@ -164,19 +164,19 @@ int result = publisher.offer(event, (subscriber, droppedItem) -> {
 });
 ~~~
 
-Overload này thử gửi phần tử tới các subscriber. Nếu một subscriber không có tài nguyên, phần tử có thể bị drop cho subscriber đó. Handler `onDrop`, nếu được cung cấp, nhận subscriber và phần tử bị drop:
+This overload attempts to deliver the item to subscribers. If a subscriber lacks resources, the item may be dropped for that subscriber. The `onDrop` handler, if provided, receives the subscriber and the dropped item:
 
-- Trả về `true`: yêu cầu thử gửi lại một lần.
-- Trả về `false`: chấp nhận drop cho subscriber đó.
+- Returning `true`: requests a single retry.
+- Returning `false`: accepts the drop for that subscriber.
 
-Giá trị trả về có hai dạng:
+The return value takes two forms:
 
-- Không âm: ước lượng lag lớn nhất.
-- Âm: số âm biểu thị số lần gửi thất bại/drop.
+- Non-negative: estimated maximum lag.
+- Negative: a negated count representing the number of failed/dropped deliveries.
 
-Một phần tử có thể được nhận bởi subscriber này nhưng bị drop ở subscriber khác. Vì vậy, các subscriber có thể quan sát những chuỗi phần tử khác nhau khi chính sách drop được sử dụng.
+An item may be received by one subscriber while being dropped for another. Therefore, subscribers can observe different sequences of items when a drop policy is used.
 
-### offer có thời gian chờ hữu hạn
+### offer with a Finite Timeout
 
 ~~~java
 int result = publisher.offer(
@@ -190,36 +190,36 @@ int result = publisher.offer(
 );
 ~~~
 
-Overload này chờ tài nguyên tối đa theo timeout đã chỉ định. Khi hết thời gian hoặc thread gửi bị interrupt, handler được gọi nếu có; nếu handler trả true, publisher thử gửi lại một lần.
+This overload waits for resources up to the specified timeout. When the timeout expires or the sending thread is interrupted, the handler is invoked if provided; if the handler returns true, the publisher retries once.
 
-Đây là lựa chọn khi ứng dụng muốn chờ trong khoảng hữu hạn rồi áp dụng chính sách drop. Giá trị âm cho biết có lần gửi bị drop; giá trị không âm là ước lượng lag lớn nhất.
+This is the choice when an application wants to wait for a bounded duration and then apply a drop policy. A negative return value indicates drops occurred; a non-negative value is the estimated maximum lag.
 
-Handler được gọi trong lúc các lời gọi method khác của SubmissionPublisher từ thread khác bị chặn. Vì vậy, handler nên ngắn gọn, tránh blocking lâu và tránh thực hiện các thao tác phụ thuộc vào publisher.
+The handler is called while other SubmissionPublisher method calls from other threads are blocked. Therefore, the handler should be brief, avoid long blocking, and avoid operations that depend on the publisher.
 
-### Chọn chính sách
+### Choosing a Policy
 
-| Nhu cầu | API phù hợp |
+| Requirement | Appropriate API |
 |---|---|
-| Không muốn mất phần tử; producer có thể chờ | `submit(item)` |
-| Không muốn producer chờ; dữ liệu có thể drop | `offer(item, onDrop)` |
-| Chỉ chờ tối đa một khoảng rồi xử lý drop | `offer(item, timeout, unit, onDrop)` |
-| Dữ liệu bắt buộc đầy đủ như lệnh hoặc sự kiện tài chính | Chọn submit hoặc cơ chế lưu bền vững; không drop tùy tiện |
-| Dữ liệu cập nhật mới thay thế dữ liệu cũ như trạng thái hiển thị | Có thể cân nhắc offer với chính sách drop phù hợp |
+| Must not lose items; producer can wait | `submit(item)` |
+| Producer must not wait; items may be dropped | `offer(item, onDrop)` |
+| Wait at most a bounded duration, then handle drops | `offer(item, timeout, unit, onDrop)` |
+| Mandatory complete data such as orders or financial events | Choose `submit` or durable storage; do not drop arbitrarily |
+| Newer updates supersede older ones such as display state | Consider `offer` with an appropriate drop policy |
 
-Không nên chọn offer chỉ để tránh thấy producer bị block nếu việc mất dữ liệu sẽ làm sai trạng thái nghiệp vụ. Cần xác định rõ phần tử nào có thể bỏ, ai chịu trách nhiệm xử lý drop và có cần lưu lại để thử gửi sau hay không.
+Do not choose `offer` merely to avoid seeing the producer block if losing data would corrupt business state. Clearly define which items can be dropped, what handles drops, and whether items must be saved for later retry.
 
-## 7. Tránh chặn nhầm thread quan trọng
+## 7. Avoiding Blocking the Wrong Thread
 
-Vì `submit` có thể block, không nên gọi nó tùy tiện trên:
+Because `submit` can block, avoid calling it arbitrarily on:
 
-- Thread xử lý request HTTP cần trả phản hồi nhanh.
-- Event loop hoặc UI thread.
-- Thread điều phối tác vụ của ứng dụng.
-- Thread duy nhất trong Executor đang chịu trách nhiệm gọi callback `onNext` để giải phóng buffer.
+- HTTP request-handling threads that must respond quickly.
+- Event loops or UI threads.
+- Application task-coordination threads.
+- The sole thread in an Executor responsible for running `onNext` callbacks that drain the buffer.
 
-Trường hợp cuối đặc biệt dễ gây deadlock: nếu callback của subscriber gọi submit, rồi submit phải chờ buffer được giải phóng bởi callback khác đang chờ cùng một single-thread Executor, executor không còn thread để chạy callback giải phóng buffer.
+The last case is especially prone to deadlock: if a subscriber callback calls `submit`, and `submit` must wait for the buffer to be drained by another callback queued on that same single-thread Executor, the executor has no thread left to run the draining callback.
 
-Một cách tổ chức an toàn hơn là tách producer và executor giao callback:
+A safer organization separates the producer from the callback delivery executor:
 
 ~~~java
 ExecutorService deliveryExecutor = Executors.newFixedThreadPool(2);
@@ -231,64 +231,64 @@ SubmissionPublisher<Event> publisher =
 producerExecutor.submit(() -> publisher.submit(nextEvent));
 ~~~
 
-Producer có thể bị block trên executor riêng, còn delivery executor tiếp tục chạy callback subscriber. Cần đóng publisher và shutdown các executor theo vòng đời ứng dụng.
+The producer can block on its own executor while the delivery executor continues running subscriber callbacks. Close the publisher and shut down the executors according to the application lifecycle.
 
-Không có một kích thước thread pool phù hợp cho mọi trường hợp. Chọn executor theo số subscriber, độ nặng của callback, số nguồn gửi và mức độ blocking dự kiến.
+No single thread pool size fits every case. Size executors based on subscriber count, callback weight, emission sources, and expected blocking.
 
-## 8. Theo dõi subscriber chậm
+## 8. Monitoring Slow Subscribers
 
-SubmissionPublisher có một số API monitoring:
+SubmissionPublisher provides several monitoring APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getNumberOfSubscribers()` | Số subscriber hiện tại |
-| `getSubscribers()` | Danh sách subscriber để quan sát |
-| `isSubscribed(subscriber)` | Kiểm tra subscriber có đang đăng ký |
-| `estimateMaximumLag()` | Ước lượng lag lớn nhất |
-| `estimateMinimumDemand()` | Ước lượng demand nhỏ nhất |
-| `getMaxBufferCapacity()` | Sức chứa tối đa mỗi subscriber |
-| `hasSubscribers()` | Có subscriber hiện tại hay không |
+| `getNumberOfSubscribers()` | Current number of subscribers |
+| `getSubscribers()` | Subscriber list for observation |
+| `isSubscribed(subscriber)` | Check whether a subscriber is subscribed |
+| `estimateMaximumLag()` | Estimated maximum lag |
+| `estimateMinimumDemand()` | Estimated minimum demand |
+| `getMaxBufferCapacity()` | Maximum capacity per subscriber |
+| `hasSubscribers()` | Whether there are current subscribers |
 
-Có thể ghi nhận lag theo thời gian để tìm subscriber tiêu thụ chậm. Tuy nhiên, API không cung cấp một số đo chính xác tuyệt đối cho từng subscriber qua `estimateMaximumLag()`; đây là số liệu ước lượng tổng hợp.
+You can record lag over time to spot slowly consuming subscribers. However, the API does not provide an exact per-subscriber metric via `estimateMaximumLag()`; it is an aggregate estimate.
 
-Nếu cần chẩn đoán subscriber cụ thể, ứng dụng có thể tự đo thời gian xử lý trong `onNext`, số phần tử nhận, số lần request và trạng thái subscription. Không gọi trực tiếp phương thức callback trên các subscriber lấy từ `getSubscribers()`; danh sách đó dành cho monitoring.
+If you need to diagnose a specific subscriber, the application can measure processing time inside `onNext`, item counts received, request counts, and subscription state directly. Do not invoke callback methods directly on subscribers retrieved from `getSubscribers()`; that list is for monitoring.
 
-Một subscriber chậm có thể được xử lý bằng các cách:
+A slow subscriber can be addressed in several ways:
 
-1. Tối ưu callback `onNext` hoặc chuyển phần việc nặng sang executor phù hợp.
-2. Điều chỉnh batch request để subscriber có đủ demand khi xử lý.
-3. Tăng buffer nếu vấn đề chỉ là burst ngắn và bộ nhớ cho phép.
-4. Tách luồng dữ liệu hoặc publisher để subscriber chậm không chặn producer của luồng quan trọng khác.
-5. Dùng offer nếu nghiệp vụ cho phép drop và đã có chính sách xử lý rõ ràng.
-6. Hủy subscriber nếu subscriber không còn cần dữ liệu.
+1. Optimize the `onNext` callback or offload heavy work to an appropriate executor.
+2. Tune request batching so the subscriber maintains sufficient demand while processing.
+3. Increase the buffer if the issue is only short bursts and memory allows.
+4. Split data streams or publishers so a slow subscriber does not block producers for other critical streams.
+5. Use `offer` if business rules permit drops and a clear handling policy is in place.
+6. Cancel the subscriber if it no longer needs the data.
 
-Tăng buffer không chữa được subscriber chậm vĩnh viễn. Cần sửa tốc độ tiêu thụ, tách tải hoặc chọn chính sách dữ liệu phù hợp.
+Increasing the buffer does not cure a permanently slow subscriber. You must fix consumption speed, isolate load, or choose an appropriate data policy.
 
-## 9. Đóng publisher và xử lý lỗi
+## 9. Closing the Publisher and Handling Errors
 
-`close()` ngừng nhận phần tử mới và phát tín hiệu `onComplete()` tới các subscriber hiện tại. Việc giao tín hiệu là bất đồng bộ: khi `close()` trả về, không có bảo đảm rằng mọi subscriber đã hoàn tất callback `onComplete()`. Nếu cần biết subscriber đã kết thúc, hãy chờ tín hiệu đó bằng latch hoặc một cơ chế hoàn tất riêng.
+`close()` stops accepting new items and delivers the `onComplete()` signal to current subscribers. Signal delivery is asynchronous: when `close()` returns, there is no guarantee that all subscribers have finished their `onComplete()` callbacks. If you need to know when subscribers have finished, wait for that signal using a latch or a dedicated completion mechanism.
 
-`closeExceptionally(error)` kết thúc luồng bằng tín hiệu `onError(error)`.
+`closeExceptionally(error)` terminates the stream with an `onError(error)` signal.
 
 ~~~java
 publisher.submit(finalEvent);
 publisher.close();
 ~~~
 
-Sau khi đóng, các lần gọi `submit` hoặc `offer` mới sẽ ném `IllegalStateException`. Phần tử gửi vào không được là null; nếu null, API ném `NullPointerException`.
+After closing, new calls to `submit` or `offer` throw `IllegalStateException`. Submitted items cannot be null; if null, the API throws `NullPointerException`.
 
-SubmissionPublisher sử dụng Executor để lên lịch callback. Nếu Executor từ chối tác vụ bằng `RejectedExecutionException` hoặc ném RuntimeException/Error khác khi gửi thông báo bất đồng bộ, ngoại lệ được truyền lại và không có bảo đảm mọi subscriber đều đã nhận phần tử đó.
+SubmissionPublisher uses an Executor to schedule callbacks. If the Executor rejects a task with `RejectedExecutionException` or throws another RuntimeException/Error during asynchronous notification, the exception is propagated and there is no guarantee every subscriber received that item.
 
-Vì vậy, executor phải còn hoạt động trong suốt thời gian publisher phát dữ liệu. Khi shutdown ứng dụng, hãy đóng publisher, đợi subscriber báo hoàn tất, rồi mới shutdown executor giao callback.
+Therefore, the executor must remain active for as long as the publisher emits items. On application shutdown, close the publisher, wait for subscribers to report completion, and only then shut down the delivery executor.
 
-## 10. Ví dụ Java chạy được: buffer đầy làm submit chặn
+## 10. Runnable Java Example: Full Buffer Causing submit to Block
 
-Ví dụ tạo một subscriber cố ý xử lý chậm. Subscriber chỉ request một phần tử ban đầu và giữ callback của phần tử đầu tiên bằng CountDownLatch. Buffer có capacity tối đa là 1:
+The example creates a subscriber that intentionally processes slowly. The subscriber initially requests one item and holds the first item's callback with a CountDownLatch. The buffer has a maximum capacity of 1:
 
-1. Gửi phần tử 1; subscriber bắt đầu xử lý và tạm dừng trong callback.
-2. Gửi phần tử 2; phần tử này chiếm chỗ duy nhất trong buffer.
-3. Gửi phần tử 3 trên một producer thread khác. Lời gọi submit phải chờ vì buffer đang đầy.
-4. Mở latch để subscriber tiếp tục. Khi subscriber request và tiêu thụ phần tử 2, buffer có chỗ và submit phần tử 3 hoàn tất.
+1. Submit item 1; the subscriber starts processing and pauses in its callback.
+2. Submit item 2; this item occupies the single slot in the buffer.
+3. Submit item 3 on another producer thread. The `submit` call must wait because the buffer is full.
+4. Release the latch so the subscriber proceeds. Once the subscriber requests and consumes item 2, the buffer has space and submitting item 3 completes.
 
 ~~~java
 import java.util.Queue;
@@ -415,14 +415,14 @@ public class SubmissionPublisherSubmitExample {
 }
 ~~~
 
-Lưu trong tệp `SubmissionPublisherSubmitExample.java`, biên dịch và chạy với Java 9 trở lên:
+Save in `SubmissionPublisherSubmitExample.java`, compile and run with Java 9 or later:
 
 ~~~shell
 javac --release 9 -Xlint:all SubmissionPublisherSubmitExample.java
 java SubmissionPublisherSubmitExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 third submit blocked while buffer full=true
@@ -430,33 +430,33 @@ received=[1, 2, 3]
 publisher closed=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- Subscriber request một phần tử. Callback `onNext(1)` bắt đầu và chờ latch, nên callback delivery executor chưa thể xử lý phần tử tiếp theo.
-- `submit(2)` đặt phần tử thứ hai vào buffer có sức chứa 1.
-- Producer thread gọi `submit(3)`. Vì buffer của subscriber đang đầy, lời gọi không thể hoàn tất trong 200 ms và Future ném TimeoutException cho lần chờ của main thread. Bản thân lời gọi submit vẫn đang chờ ở producer thread.
-- Main mở latch. Subscriber hoàn tất phần tử 1, request thêm, rồi nhận phần tử 2. Khi buffer có chỗ, producer gửi được phần tử 3.
-- Publisher được đóng sau khi phần tử 3 đã được gửi. Subscriber nhận đủ ba phần tử rồi gọi onComplete.
+- The subscriber requests one item. The `onNext(1)` callback starts and waits on the latch, so the callback delivery executor cannot yet process the next item.
+- `submit(2)` places the second item into the buffer of capacity 1.
+- The producer thread calls `submit(3)`. Because the subscriber's buffer is full, the call cannot finish within 200 ms, and the Future throws TimeoutException for the main thread's wait. The `submit` call itself remains waiting on the producer thread.
+- Main releases the latch. The subscriber finishes item 1, requests more, and receives item 2. Once the buffer has space, the producer delivers item 3.
+- The publisher is closed after item 3 has been submitted. The subscriber receives all three items and then `onComplete` is called.
 
-Timeout 200 ms trong ví dụ chỉ dùng để quan sát rằng producer chưa hoàn tất; nó không hủy lời gọi `submit(3)`. Latch được mở để giải phóng subscriber và cho producer tiếp tục.
+The 200 ms timeout in the example is only used to observe that the producer has not finished; it does not cancel the `submit(3)` call. The latch is released to unblock the subscriber and let the producer continue.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-- **Cho rằng submit luôn không block vì callback chạy bất đồng bộ:** callback bất đồng bộ, nhưng producer vẫn có thể block khi buffer của subscriber đầy.
-- **Cho rằng chỉ subscriber chậm bị ảnh hưởng:** subscriber chậm làm producer chờ; các lần gửi mới cho những subscriber khác cũng bị trì hoãn.
-- **Tăng buffer để giải quyết chênh lệch tốc độ lâu dài:** buffer lớn chỉ trì hoãn thời điểm đầy nếu producer liên tục nhanh hơn consumer.
-- **Gọi submit trên event loop hoặc request thread:** khi buffer đầy, thread quan trọng có thể bị giữ lại trong thời gian dài.
-- **Dùng chung single-thread executor cho producer blocking và callback delivery:** producer có thể chiếm thread cần thiết để subscriber giải phóng buffer.
-- **Coi giá trị submit trả về là số subscriber chậm:** đây là ước lượng lag lớn nhất, không phải danh sách hoặc số lượng subscriber.
-- **Dùng estimateMaximumLag để quyết định chắc chắn submit không block:** các giá trị monitoring có thể cũ ngay khi đọc.
-- **Dùng offer nhưng bỏ qua giá trị âm:** giá trị âm biểu thị số lần gửi thất bại/drop; ứng dụng phải xử lý dữ liệu bị bỏ.
-- **Giả định mọi subscriber nhận cùng dữ liệu khi offer có drop:** phần tử có thể được nhận ở subscriber này nhưng bị drop ở subscriber khác.
-- **Đóng Executor trước publisher:** callback có thể bị từ chối khi SubmissionPublisher vẫn cần giao dữ liệu.
-- **Cho rằng close() trả về nghĩa là mọi subscriber đã hoàn tất:** close phát tín hiệu hoàn tất nhưng không chờ mọi callback kết thúc.
-- **Quên đóng publisher:** subscriber có thể không nhận onComplete và tài nguyên liên quan không được giải phóng đúng vòng đời.
+- **Assuming submit never blocks because callbacks run asynchronously:** callbacks are asynchronous, yet the producer can still block when a subscriber's buffer fills up.
+- **Assuming only the slow subscriber is affected:** a slow subscriber makes the producer wait; new submissions for other subscribers are also delayed.
+- **Increasing the buffer to fix a long-term rate mismatch:** a larger buffer only delays filling up if the producer is consistently faster than the consumer.
+- **Calling submit on an event loop or request thread:** when buffers are full, critical threads can be stalled for a long time.
+- **Sharing a single-thread executor for blocking producers and callback delivery:** the producer can occupy the thread needed for the subscriber to drain the buffer.
+- **Treating the submit return value as the count of slow subscribers:** it is an estimated maximum lag, not a list or count of subscribers.
+- **Using estimateMaximumLag to guarantee submit won't block:** monitoring values can be stale as soon as they are read.
+- **Using offer while ignoring negative return values:** negative values represent failed/dropped delivery counts; the application must handle dropped data.
+- **Assuming all subscribers receive the same items when offer drops:** an item can be received by one subscriber and dropped for another.
+- **Shutting down the Executor before the publisher:** callbacks may be rejected while SubmissionPublisher still needs to deliver items.
+- **Assuming close() returning means all subscribers have finished:** close signals completion without waiting for all callbacks to finish.
+- **Forgetting to close the publisher:** subscribers may never receive `onComplete` and associated resources are not released according to lifecycle.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [SubmissionPublisher — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html): hợp đồng submit, offer, buffer độc lập theo subscriber, lag/demand và vòng đời publisher.
-- [Flow — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Flow.html): Publisher, Subscriber, Subscription và quy tắc demand.
-- [JEP 266: More Concurrency Updates](https://openjdk.org/jeps/266): giới thiệu Flow API và SubmissionPublisher trong Java 9.
+- [SubmissionPublisher — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html): contract for `submit`, `offer`, per-subscriber buffers, lag/demand, and publisher lifecycle.
+- [Flow — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Flow.html): `Publisher`, `Subscriber`, `Subscription`, and demand rules.
+- [JEP 266: More Concurrency Updates](https://openjdk.org/jeps/266): introduces the Flow API and SubmissionPublisher in Java 9.

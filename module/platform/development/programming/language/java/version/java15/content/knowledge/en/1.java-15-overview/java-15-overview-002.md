@@ -1,25 +1,25 @@
-# Java 15 — Text Blocks, mã sinh động với Hidden Classes, chữ ký EdDSA và bộ thu gom rác
+# Java 15 — Text Blocks, Dynamic Code Generation with Hidden Classes, EdDSA Signatures, and Garbage Collectors
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Bài học thuộc nhóm **Định hướng** của Java 15. Bốn chủ đề dưới đây đã trở thành nền tảng hoặc khả năng sử dụng trong các JDK hiện đại: viết chuỗi nhiều dòng bằng **Text Blocks**, tạo lớp phục vụ mã sinh động bằng **Hidden Classes**, ký và kiểm tra chữ ký với **EdDSA**, và lựa chọn **ZGC/Shenandoah** cho yêu cầu độ trễ GC thấp. Nội dung tập trung vào API, cơ chế và cách vận dụng còn có giá trị hiện nay. Ví dụ dùng Java 15 trở lên, không cần bật preview.
+This lesson belongs to the **Orientation** group for Java 15. The four topics below have become foundational features or practical capabilities in modern JDKs: writing multi-line strings with **Text Blocks**, defining classes for dynamic code generation with **Hidden Classes**, signing and verifying signatures with **EdDSA**, and selecting **ZGC/Shenandoah** for low GC latency requirements. The content focuses on APIs, mechanisms, and usage patterns that remain valuable today. Examples use Java 15 or newer, without enabling preview features.
 
-| Chủ đề | Được chuẩn hóa hoặc sẵn sàng sản xuất trong Java 15 | Tình huống áp dụng hôm nay |
+| Topic | Standardized or Production-Ready in Java 15 | Use Cases Today |
 | --- | --- | --- |
-| Text Blocks (JEP 378) | Cú pháp chuỗi nhiều dòng chính thức | JSON, SQL, HTML, thông báo và mẫu văn bản nhúng trong Java |
-| Hidden Classes (JEP 371) | API định nghĩa lớp ẩn từ bytecode | Framework, proxy, lambda và bộ sinh mã khi chạy |
-| EdDSA (JEP 339) | Hỗ trợ chữ ký Ed25519/Ed448 trong Java Security | Ký thông điệp, cấu hình, bản phát hành hoặc dữ liệu trao đổi |
-| ZGC (JEP 377), Shenandoah (JEP 379) | Hai bộ thu gom rác độ trễ thấp sẵn sàng cho production | Dịch vụ có yêu cầu chặt về độ trễ phản hồi |
+| Text Blocks (JEP 378) | Official multi-line string syntax | JSON, SQL, HTML, messages, and text templates embedded in Java |
+| Hidden Classes (JEP 371) | API for defining hidden classes from bytecode | Frameworks, proxies, lambdas, and runtime code generators |
+| EdDSA (JEP 339) | Ed25519/Ed448 signature support in Java Security | Signing messages, configurations, releases, or exchanged data |
+| ZGC (JEP 377), Shenandoah (JEP 379) | Two low-latency garbage collectors ready for production | Services with strict response latency requirements |
 
-**Phân biệt ngay từ đầu:** Text Blocks là cú pháp xử lý `String` trong mã nguồn; Hidden Classes là công cụ runtime cho bytecode; EdDSA là mật mã khóa bất đối xứng; GC quản lý bộ nhớ. Chúng giải quyết bốn bài toán độc lập, dù cùng được nhắc trong Java 15.
+**Distinguish from the start:** Text Blocks are source-code syntax for `String` literals; Hidden Classes are a runtime tool for bytecode; EdDSA is asymmetric-key cryptography; GC manages memory. They solve four independent problems, even though they are mentioned together in Java 15.
 
-## 1. Text Blocks: chuỗi nhiều dòng dễ đọc và dễ bảo trì
+## 1. Text Blocks: Readable and Maintainable Multi-Line Strings
 
-### 1.1. Cú pháp, kiểu dữ liệu và kết quả thực tế
+### 1.1. Syntax, Data Type, and Actual Output
 
-Text block bắt đầu bằng ba dấu nháy kép `"""`, sau đó **bắt buộc có xuống dòng**; kết thúc bằng `"""`. Giá trị tạo ra vẫn là đối tượng `String` bình thường: có thể truyền vào API hiện có, gọi `formatted(...)`, `stripIndent()` hay `replace(...)`, không có kiểu chuỗi mới.
+A text block starts with three double quotes `"""` followed by a **mandatory newline**, and ends with `"""`. The resulting value is still an ordinary `String` object: it can be passed into existing APIs and have `formatted(...)`, `stripIndent()`, or `replace(...)` called on it—there is no new string type.
 
-**Tệp `TextBlocksDemo.java`** (đã kiểm tra biên dịch bằng `javac --release 15`):
+**File `TextBlocksDemo.java`** (verified to compile with `javac --release 15`):
 
 ~~~java
 public class TextBlocksDemo {
@@ -48,14 +48,14 @@ public class TextBlocksDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 15 TextBlocksDemo.java
 java TextBlocksDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 true
@@ -64,26 +64,26 @@ true
 true
 ~~~
 
-Giải thích từng kiểm tra:
+Explanation of each check:
 
-- Dấu nháy kép trong nội dung JSON không cần escape; text block vẫn chứa `"name": "Lan"`.
-- Khi dấu đóng `"""` nằm trên một dòng riêng, chuỗi thông thường có ký tự xuống dòng `\n` cuối.
-- Dấu `\` ngay trước xuống dòng nguồn nối hai dòng thành một dòng logic; ví dụ tạo đúng `Java 15`.
-- `\s` tạo một dấu cách thực, kể cả ở cuối dòng; ví dụ chuỗi bằng `"A \n"`.
+- Double quotes inside the JSON content do not need escaping; the text block still contains `"name": "Lan"`.
+- When the closing `"""` is on its own line, the resulting string has a trailing `\n` newline character.
+- A `\` immediately before a source line break joins two lines into one logical line; the example produces exactly `Java 15`.
+- `\s` produces a literal space, even at the end of a line; in the example, the string equals `"A \n"`.
 
-### 1.2. Cách trình biên dịch xử lý khoảng trắng
+### 1.2. How the Compiler Handles Whitespace
 
-Không nên suy đoán số dấu cách chỉ bằng cách đếm indent của mã Java. Quá trình xử lý text block có các quy tắc quan trọng:
+Do not guess the number of spaces simply by counting indentation in Java source code. Text block processing follows important rules:
 
-1. Chuẩn hóa dấu xuống dòng nguồn thành `\n`.
-2. Loại **indent chung mang tính trình bày** (incidental indentation), dựa vào các dòng và vị trí dấu đóng. Nhờ vậy có thể thụt khối code Java mà không bắt chuỗi giữ toàn bộ indent ấy.
-3. Loại các dấu cách ở cuối dòng theo quy tắc của text block, rồi mới diễn giải các escape sequence như `\s` và `\` + xuống dòng.
+1. Normalize source line terminators to `\n`.
+2. Strip **common incidental indentation**, based on the lines and the position of the closing delimiter. This lets you indent Java code blocks without forcing the string to keep all that indentation.
+3. Strip trailing spaces on each line according to text block rules, and only then interpret escape sequences such as `\s` and `\` + newline.
 
-Ví dụ khi cần giữ đúng số khoảng trắng của một payload, hãy kiểm tra bằng `equals`, `length` hoặc in dấu phân cách; không phụ thuộc vào cách editor hiển thị. Nếu cần giữ dấu cách cuối dòng, thêm `\s`. Nếu không muốn dấu `\n` cuối, đặt dấu đóng ngay sau nội dung thích hợp hoặc dùng một phép biến đổi `String` có chủ đích.
+For example, when you need to preserve an exact number of spaces in a payload, verify with `equals`, `length`, or by printing delimiters; do not rely on how an editor displays it. If you need to keep a trailing space on a line, add `\s`. If you do not want a trailing `\n`, place the closing delimiter right after the appropriate content or apply an explicit `String` transformation.
 
-### 1.3. Cách dùng thực tế và ranh giới an toàn
+### 1.3. Practical Usage and Safety Boundaries
 
-Text Blocks phù hợp cho JSON mẫu, email, SQL nhiều dòng, HTML thử nghiệm, fixture trong unit test:
+Text Blocks are well suited for sample JSON, emails, multi-line SQL, test HTML, and unit-test fixtures:
 
 ~~~java
 String sql = """
@@ -94,40 +94,40 @@ String sql = """
     """;
 
 String message = """
-    Xin chào %s,
-    Đơn hàng #%s đã được xử lý.
+    Hello %s,
+    Order #%s has been processed.
     """.formatted("Lan", "A103");
 ~~~
 
-Đoạn trên minh họa tạo chuỗi và **không phải chương trình độc lập**. Khi thi hành SQL, truyền giá trị động qua `PreparedStatement` và tham số `?`; text block **không tự** chống SQL injection. Khi tạo JSON chứa dữ liệu người dùng, dùng thư viện serialize JSON để escape ký tự đúng quy tắc, đừng tự ghép chuỗi. Với HTML, cần encode đúng ngữ cảnh trước khi hiển thị dữ liệu chưa tin cậy.
+The snippet above illustrates string construction and **is not a standalone program**. When executing SQL, pass dynamic values through `PreparedStatement` and `?` parameters; text blocks **do not automatically** prevent SQL injection. When generating JSON containing user data, use a JSON serialization library to escape characters properly rather than concatenating strings manually. For HTML, apply context-appropriate encoding before rendering untrusted data.
 
-Sai lầm dễ gặp:
+Common mistakes:
 
-- Cho rằng text block tự bỏ mọi `\n` hoặc bảo toàn mọi dấu cách: hãy xem vị trí dấu đóng và các escape.
-- Cho rằng text block thay thế template engine/JSON serializer: nó chỉ giúp mã nguồn dễ đọc.
-- Dùng `\u0020` để cố giữ trailing space: Unicode escape được xử lý sớm, không có tác dụng tương đương `\s`.
-- Dùng text block cho một chuỗi ngắn một dòng mà không tăng khả năng đọc: dấu `"..."` thường đơn giản hơn.
+- Assuming text blocks strip every `\n` or preserve every space: check the closing delimiter position and escapes.
+- Assuming text blocks replace a template engine or JSON serializer: they only make source code easier to read.
+- Using `\u0020` to try to preserve trailing spaces: Unicode escapes are processed early and do not behave like `\s`.
+- Using a text block for a short single-line string without improving readability: `"..."` is usually simpler.
 
-## 2. Mã sinh động: Hidden Classes hỗ trợ sinh bytecode khi chạy
+## 2. Dynamic Code: Hidden Classes Support Runtime Bytecode Generation
 
-### 2.1. Khi nào một lớp cần được sinh động?
+### 2.1. When Does a Class Need to Be Generated Dynamically?
 
-Trong thư viện proxy, framework, runtime xử lý lambda hoặc một bộ sinh mã, chương trình có thể phải tạo bytecode để triển khai một hành vi chỉ biết khi chạy. Việc định nghĩa vô số lớp có tên thông thường có thể gây va chạm tên và làm phức tạp quản lý vòng đời. **Hidden Class** là lớp được JVM định nghĩa từ mảng byte theo định dạng `.class`, nhưng không có tên nhị phân bình thường để mã bytecode khác tham chiếu trực tiếp.
+In proxy libraries, frameworks, lambda runtimes, or code generators, a program may need to generate bytecode to implement behavior known only at runtime. Defining countless classes with normal names can cause name collisions and complicate lifecycle management. A **Hidden Class** is a class defined by the JVM from a byte array in `.class` format, without a normal binary name that other bytecode can reference directly.
 
-API cốt lõi:
+Core API:
 
-- `MethodHandles.lookup()` lấy một `Lookup` gắn với ngữ cảnh quyền truy cập hiện tại.
-- `Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` định nghĩa lớp ẩn từ classfile hợp lệ và trả về `Lookup` cho lớp ấy.
-- `lookupClass()` lấy đối tượng `Class<?>` của lớp ẩn; `Class.isHidden()` cho biết lớp có ẩn hay không.
-- `Class.forName(hidden.getName())` không phải cách tìm lại hidden class. Thành phần tạo ra lớp cần giữ tham chiếu `Class`, `Lookup` hoặc `MethodHandle` cần thiết.
+- `MethodHandles.lookup()` obtains a `Lookup` bound to the current access-control context.
+- `Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` defines a hidden class from a valid classfile and returns a `Lookup` for that class.
+- `lookupClass()` retrieves the hidden class's `Class<?>` object; `Class.isHidden()` indicates whether a class is hidden.
+- `Class.forName(hidden.getName())` is not the way to look up a hidden class again. The component that creates the class must retain the needed `Class`, `Lookup`, or `MethodHandle` reference.
 
-Các điều kiện quan trọng: bytecode phải hợp lệ và thuộc cùng runtime package phù hợp với lớp dùng `Lookup`; `Lookup` phải có quyền truy cập đầy đủ cần thiết. Nếu bytecode đến từ nguồn không tin cậy, không được xem việc dùng hidden class như một cơ chế sandbox hay hàng rào bảo mật.
+Important requirements: the bytecode must be valid and belong to the same runtime package appropriate for the `Lookup` class; the `Lookup` must have all required access privileges. If bytecode comes from an untrusted source, do not treat using a hidden class as a sandbox or security boundary.
 
-### 2.2. Ví dụ độc lập: dùng bytecode đã biên dịch để tạo một hidden class
+### 2.2. Standalone Example: Using Compiled Bytecode to Create a Hidden Class
 
-Ví dụ sau cố tình lấy bytecode từ một nested class đã biên dịch để tập trung vào cơ chế `defineHiddenClass`. Trong framework thực, các byte ấy thường được sinh ra trong lúc chạy bằng trình tạo bytecode.
+The following example intentionally reads bytecode from a compiled nested class to focus on the `defineHiddenClass` mechanism. In real frameworks, those bytes are typically generated at runtime using a bytecode generator.
 
-**Tệp `HiddenClassDemo.java`:**
+**File `HiddenClassDemo.java`:**
 
 ~~~java
 import java.io.InputStream;
@@ -167,44 +167,44 @@ public class HiddenClassDemo {
 }
 ~~~
 
-Biên dịch và chạy ở cùng thư mục chứa tệp nguồn:
+Compile and run in the same directory as the source file:
 
 ~~~bash
 javac --release 15 HiddenClassDemo.java
 java HiddenClassDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Action invoked
 isHidden=true
 ~~~
 
-`javac` tạo cả `HiddenClassDemo.class` và `HiddenClassDemo$Action.class`. `getResourceAsStream` đọc bytecode của `Action`; `defineHiddenClass` tạo thêm một kiểu runtime độc lập, được đánh dấu là ẩn; chương trình dùng đối tượng `Class<?>` nhận được để tạo instance và gọi `Runnable.run()`. Ví dụ là minh họa cơ chế, không phải yêu cầu ứng dụng nghiệp vụ phải tự tạo class ẩn.
+`javac` produces both `HiddenClassDemo.class` and `HiddenClassDemo$Action.class`. `getResourceAsStream` reads the bytecode of `Action`; `defineHiddenClass` creates an independent runtime type marked as hidden; the program uses the resulting `Class<?>` object to instantiate it and invoke `Runnable.run()`. This example demonstrates the mechanism, not a requirement for business applications to create hidden classes themselves.
 
-### 2.3. Vòng đời, quyền truy cập và các ngộ nhận
+### 2.3. Lifecycle, Access Control, and Misconceptions
 
-- Mặc định một hidden class có thể được dỡ tải khi không còn được tham chiếu, ngay cả khi class loader vẫn sống; **không có bảo đảm sẽ dỡ ngay**. Tùy chọn `ClassOption.STRONG` gắn vòng đời mạnh hơn với class loader.
-- `ClassOption.NESTMATE` có thể cho hidden class tham gia cùng nest để truy cập thành viên `private` theo quy tắc nestmate. Chỉ dùng khi framework thật sự cần quyền ấy.
-- Hidden class vẫn là kiểu Java thực, có thể triển khai interface và được truy cập qua reflection/Method Handles nếu nắm giữ `Class`; chữ “hidden” chỉ đặc tính định danh/liên kết, **không có nghĩa mã được mã hóa hoặc tuyệt đối bí mật**.
-- Không dùng hidden class thay cho `class`/`interface` thông thường trong nghiệp vụ. Phần lớn ứng dụng chỉ cần dùng thư viện; hãy để framework chịu trách nhiệm sinh, cache và giải phóng lớp.
-- Nếu sinh quá nhiều class hoặc giữ tham chiếu vào `Class`/`MethodHandle` lâu dài, metadata vẫn có thể tiêu thụ bộ nhớ. Theo dõi metaspace và vòng đời đối tượng, đừng mặc định “hidden” là “không tốn tài nguyên”.
+- By default, a hidden class can be unloaded when no longer referenced, even while its class loader remains alive; **there is no guarantee of immediate unloading**. The `ClassOption.STRONG` option ties its lifecycle more strongly to the class loader.
+- `ClassOption.NESTMATE` allows a hidden class to join the same nest so it can access `private` members under nestmate rules. Use it only when a framework genuinely needs that access.
+- A hidden class is still a real Java type that can implement interfaces and be accessed via reflection/Method Handles if you hold its `Class`; "hidden" refers only to its naming/linking properties, **not that the code is encrypted or completely secret**.
+- Do not use hidden classes in place of ordinary `class`/`interface` declarations in business logic. Most applications only consume libraries; let frameworks handle generating, caching, and releasing classes.
+- Generating too many classes or holding long-lived references to `Class`/`MethodHandle` can still consume metadata memory. Monitor metaspace and object lifetimes; do not assume "hidden" means "zero resource cost".
 
-## 3. Chữ ký số EdDSA: ký dữ liệu và phát hiện sửa đổi
+## 3. EdDSA Digital Signatures: Signing Data and Detecting Tampering
 
-### 3.1. Mục đích và thuật toán
+### 3.1. Purpose and Algorithms
 
-**EdDSA** (Edwards-curve Digital Signature Algorithm) là họ thuật toán chữ ký số bất đối xứng; Java 15 bổ sung hỗ trợ **Ed25519** và **Ed448** qua Java Cryptography Architecture (JCA). Hai thành phần dùng thường xuyên:
+**EdDSA** (Edwards-curve Digital Signature Algorithm) is a family of asymmetric digital signature algorithms; Java 15 added support for **Ed25519** and **Ed448** through the Java Cryptography Architecture (JCA). Two frequently used components:
 
-- `KeyPairGenerator.getInstance("Ed25519")` tạo cặp khóa: khóa `private` để ký và khóa `public` để kiểm chứng.
-- `Signature.getInstance("Ed25519")` xử lý `initSign` → `update` → `sign` và `initVerify` → `update` → `verify`.
+- `KeyPairGenerator.getInstance("Ed25519")` generates a key pair: a `private` key for signing and a `public` key for verification.
+- `Signature.getInstance("Ed25519")` handles `initSign` → `update` → `sign` and `initVerify` → `update` → `verify`.
 
-Đây là **chữ ký**, không phải mã hóa nội dung: ký không che giấu thông điệp; nó cho phép bên xác minh nhận biết dữ liệu có bị sửa hay không và kiểm tra chữ ký có khớp với khóa công khai đã chọn hay không. Muốn xác thực danh tính người ký phải có **cơ chế tin cậy khóa công khai** (chứng chỉ, khóa được phân phối an toàn, danh sách khóa tin cậy...). Không nên nhầm Ed25519 với X25519: X25519 thường dùng cho thỏa thuận khóa, không phải thuật toán `Signature` tương đương.
+This is **signing**, not content encryption: signing does not conceal the message; it lets the verifier detect whether data has been modified and check whether the signature matches the chosen public key. To authenticate the signer's identity, you need a **mechanism to trust the public key** (certificates, securely distributed keys, trusted key lists, etc.). Do not confuse Ed25519 with X25519: X25519 is typically used for key agreement, not as an equivalent `Signature` algorithm.
 
-### 3.2. Ví dụ độc lập: ký dữ liệu gốc, thử xác minh dữ liệu đã sửa
+### 3.2. Standalone Example: Signing Original Data and Verifying Modified Data
 
-**Tệp `Ed25519Demo.java`:**
+**File `Ed25519Demo.java`:**
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -217,7 +217,7 @@ public class Ed25519Demo {
         KeyPair pair = generator.generateKeyPair();
 
         byte[] original =
-                "du lieu hop le".getBytes(StandardCharsets.UTF_8);
+                "valid data".getBytes(StandardCharsets.UTF_8);
 
         Signature signer = Signature.getInstance("Ed25519");
         signer.initSign(pair.getPrivate());
@@ -232,7 +232,7 @@ public class Ed25519Demo {
 
         verifier.initVerify(pair.getPublic());
         verifier.update(
-                "du lieu da sua".getBytes(StandardCharsets.UTF_8));
+                "modified data".getBytes(StandardCharsets.UTF_8));
         System.out.println(
                 "changed=" + verifier.verify(digitalSignature));
     }
@@ -244,51 +244,51 @@ javac --release 15 Ed25519Demo.java
 java Ed25519Demo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 original=true
 changed=false
 ~~~
 
-Chữ ký được tạo trên byte của thông điệp gốc; khi thay dữ liệu đầu vào, `verify` trả về `false`. Vì khóa được tạo mới mỗi lần chạy, byte của chữ ký sẽ thay đổi giữa các lần chạy, nhưng hai kết quả boolean trên là điều mong đợi với cùng cặp khóa trong một lần chạy.
+The signature is computed over the bytes of the original message; when the input data is altered, `verify` returns `false`. Because a new key pair is generated on each run, the signature bytes differ between runs, but the two boolean outputs above are expected for the same key pair within one run.
 
-### 3.3. Áp dụng an toàn trong hệ thống
+### 3.3. Applying It Safely in Systems
 
-- Dùng đúng thuật toán giữa ký và xác minh, cùng dữ liệu byte và encoding; thỏa thuận một biểu diễn dữ liệu nhất quán khi ký JSON/file.
-- Bảo vệ **private key** bằng kho khóa hoặc dịch vụ quản lý khóa thích hợp. Đừng ghi private key hay tài liệu bí mật vào log và đừng hard-code khóa bí mật vào nguồn.
-- Bên nhận phải xác minh **public key thuộc đúng chủ thể đáng tin**. Nếu ai cũng có thể thay public key đi kèm dữ liệu, việc kiểm tra chữ ký mất ý nghĩa xác thực.
-- Ký đúng dữ liệu cần bảo vệ, kể cả metadata quan trọng như định danh tài liệu, phiên bản và ngữ cảnh nếu giao thức yêu cầu. Cân nhắc replay attack trong thiết kế giao thức; chữ ký hợp lệ của thông điệp cũ vẫn có thể hợp lệ nếu thiếu nonce/timestamp và quy tắc chống phát lại.
-- Kiểm tra provider/JDK hỗ trợ thuật toán trong môi trường triển khai. Không tùy tiện coi chữ ký số thay thế TLS, phân quyền hay mã hóa.
+- Use the exact same algorithm for signing and verification, along with the same byte sequence and encoding; agree on a canonical data representation when signing JSON or files.
+- Protect the **private key** with an appropriate keystore or key management service. Never log private keys or secret material, and never hard-code private keys in source code.
+- The recipient must verify that the **public key belongs to the trusted party**. If anyone can substitute the public key accompanying the data, signature verification loses its authentication value.
+- Sign all data that needs protection, including important metadata such as document ID, version, and context if the protocol requires it. Account for replay attacks in protocol design; a valid signature from an old message can still validate if nonces/timestamps and anti-replay rules are missing.
+- Verify provider/JDK support for the algorithm in your deployment environment. Do not treat digital signatures as a substitute for TLS, authorization, or encryption.
 
-## 4. Bộ thu gom rác: G1, ZGC, Shenandoah và quyết định dựa trên đo lường
+## 4. Garbage Collectors: G1, ZGC, Shenandoah, and Measurement-Driven Decisions
 
-### 4.1. Vấn đề GC giải quyết và không giải quyết
+### 4.1. What GC Solves and Does Not Solve
 
-Garbage collector tự động nhận diện các đối tượng **không còn reachable** để thu hồi heap. Nó giúp quản lý bộ nhớ đối tượng Java, nhưng không tự động đóng file, socket hoặc kết nối database; dùng `try-with-resources`/`close()` cho tài nguyên có vòng đời. GC không sửa được memory leak do cache/listener/static reference giữ đối tượng sống vô hạn, và không bảo đảm ứng dụng không gặp `OutOfMemoryError`.
+A garbage collector automatically identifies objects that are **no longer reachable** to reclaim heap memory. It manages Java object memory, but it does not automatically close files, sockets, or database connections; use `try-with-resources`/`close()` for lifecycle-bound resources. GC cannot fix memory leaks caused by caches, listeners, or static references keeping objects alive indefinitely, and it does not guarantee an application will never encounter `OutOfMemoryError`.
 
-Các chỉ số quan trọng khi chọn GC:
+Key metrics when choosing a GC:
 
-- **Pause latency**: thời gian dừng các luồng ứng dụng do hoạt động GC, quan trọng với p95/p99/p99.9 của request.
-- **Throughput**: phần công việc ứng dụng hoàn thành trên CPU/thời gian nhất định.
-- **Footprint/headroom**: heap sống, tốc độ cấp phát, CPU và RAM dự phòng để GC làm việc đồng thời.
-- **Khả năng ổn định dưới tải thật**: kích thước heap, số core, kiểu object allocation, áp lực container và giới hạn bộ nhớ.
+- **Pause latency**: how long application threads stop due to GC activity, critical for request p95/p99/p99.9.
+- **Throughput**: the share of application work completed per given CPU/time budget.
+- **Footprint/headroom**: live heap size, allocation rate, and spare CPU/RAM needed for GC to work concurrently.
+- **Stability under real load**: heap size, core count, object allocation patterns, container pressure, and memory limits.
 
-Không có GC nào tối ưu mọi chỉ số cùng lúc; “low pause” không đồng nghĩa không bao giờ có stop-the-world.
+No GC optimizes every metric at once; "low pause" does not mean there are never any stop-the-world pauses.
 
-### 4.2. Các lựa chọn còn thiết thực
+### 4.2. Practical Options Today
 
-| Collector | Điểm chính | Khi nào cân nhắc |
+| Collector | Key Characteristics | When to Consider |
 | --- | --- | --- |
-| **G1** | GC mặc định trong nhiều cấu hình HotSpot server, cân bằng throughput và mục tiêu pause | Lựa chọn xuất phát cho đa số dịch vụ; đo trước khi đổi |
-| **ZGC** | Thu gom phần lớn công việc đồng thời, ưu tiên độ trễ thấp, hỗ trợ heap lớn | Dịch vụ nhạy với p99 latency, có ngân sách CPU/RAM thích hợp |
-| **Shenandoah** | Concurrent GC, giảm thời gian pause kể cả khi heap lớn | Workload nhạy với pause khi bản JDK/bản phân phối hỗ trợ và thử nghiệm thực tế tốt |
+| **G1** | Default GC in many HotSpot server configurations, balancing throughput and pause goals | Starting point for most services; measure before switching |
+| **ZGC** | Performs most collection work concurrently, prioritizing low latency and supporting large heaps | Services sensitive to p99 latency with adequate CPU/RAM budget |
+| **Shenandoah** | Concurrent GC that reduces pause times even on large heaps | Pause-sensitive workloads when supported by the JDK/distribution and validated by real testing |
 
-**Mốc còn hữu ích của Java 15:** ZGC (JEP 377) và Shenandoah (JEP 379) được đưa vào trạng thái dùng cho production. Trong JDK hiện đại, chi tiết triển khai tiếp tục thay đổi: **ZGC từ JDK 24 dùng mô hình generational**, và tùy chọn cũ `ZGenerational` đã bị loại bỏ. Vì vậy, với JDK 24 trở lên, bật ZGC bằng `-XX:+UseZGC`, **không** sao chép hướng dẫn cũ về bật/tắt `ZGenerational`. Shenandoah còn có chế độ generational trên những JDK phù hợp, nhưng cấu hình mặc định và độ sẵn có tùy phiên bản/bản phân phối; cần kiểm tra tài liệu của JDK đang triển khai.
+**Still-useful Java 15 milestone:** ZGC (JEP 377) and Shenandoah (JEP 379) reached production-ready status. In modern JDKs, implementation details have continued to evolve: **since JDK 24, ZGC uses the generational model**, and the old `ZGenerational` option has been removed. Therefore, on JDK 24 and later, enable ZGC with `-XX:+UseZGC` and **do not** copy old instructions about enabling/disabling `ZGenerational`. Shenandoah also offers a generational mode on applicable JDKs, though defaults and availability depend on version and distribution; check the documentation of the JDK you are deploying.
 
-### 4.3. Chạy và quan sát trên JDK hỗ trợ
+### 4.3. Running and Observing on a Supported JDK
 
-Giả sử đã biên dịch `Ed25519Demo.java` ở phần trước, có thể dùng những lệnh sau để chạy cùng chương trình với các collector khác nhau. **Chạy từng lệnh riêng** để so sánh, không ghép các tùy chọn collector vào cùng một JVM.
+Assuming `Ed25519Demo.java` from the previous section is already compiled, you can use the following commands to run the same program with different collectors. **Run each command separately** to compare; do not combine multiple collector flags in the same JVM invocation.
 
 G1:
 
@@ -302,15 +302,15 @@ ZGC:
 java -Xms256m -Xmx1g -XX:+UseZGC -Xlog:gc -cp . Ed25519Demo
 ~~~
 
-Shenandoah, khi bản JDK có hỗ trợ:
+Shenandoah, when supported by your JDK build:
 
 ~~~bash
 java -Xms256m -Xmx1g -XX:+UseShenandoahGC -Xlog:gc -cp . Ed25519Demo
 ~~~
 
-Mỗi lần chạy phần mã Ed25519 vẫn in `original=true` và `changed=false`; các dòng GC log có thể khác nhau theo collector, phiên bản JVM, máy và workload, nên **không có stdout GC cố định** để học thuộc. Chương trình nhỏ thường không đủ tạo ra nhiều chu kỳ GC; muốn đánh giá thật hãy chạy dịch vụ/tải thử có phân bổ đối tượng tương ứng production.
+Each run of the Ed25519 code still prints `original=true` and `changed=false`; the GC log lines vary by collector, JVM version, machine, and workload, so **there is no fixed GC stdout** to memorize. Small programs usually do not trigger many GC cycles; for a real evaluation, run a service or load test with production-like object allocation.
 
-Với chẩn đoán chi tiết hơn, dùng cú pháp unified logging của JVM:
+For more detailed diagnostics, use the JVM's unified logging syntax:
 
 ~~~bash
 java -Xms256m -Xmx1g -XX:+UseZGC \
@@ -318,50 +318,50 @@ java -Xms256m -Xmx1g -XX:+UseZGC \
   -cp . Ed25519Demo
 ~~~
 
-Dấu `\` cuối dòng ở khối lệnh trên là cách xuống dòng của shell Unix. Trên Windows PowerShell, nhập thành **một dòng** hoặc dùng cú pháp nối dòng của PowerShell; không copy dấu `\` như lệnh Java. Tệp `gc.log` là đầu ra quan sát, không phải tiêu chí QA về nội dung ứng dụng.
+The trailing `\` in the command block above is a Unix shell line continuation. On Windows PowerShell, enter it on **one line** or use PowerShell's line-continuation syntax; do not copy the `\` as a Java argument. The `gc.log` file is diagnostic output, not a QA assertion about application output.
 
-Đọc log để tìm thời điểm/cường độ GC, pause, heap trước và sau collection, allocation pressure. Kết hợp đo p95/p99 latency của request, throughput, CPU, RSS và live set. Có thể dùng Java Flight Recorder (JFR), JDK Mission Control hoặc công cụ quan sát phù hợp; mỗi chỉ số riêng lẻ dễ dẫn đến kết luận sai.
+Inspect logs for GC timing/frequency, pauses, heap before and after collection, and allocation pressure. Combine this with measuring request p95/p99 latency, throughput, CPU, RSS, and live set. You can use Java Flight Recorder (JFR), JDK Mission Control, or suitable observability tools; any single metric in isolation can easily mislead.
 
-### 4.4. Quy trình chọn và điều chỉnh collector
+### 4.4. Process for Selecting and Tuning a Collector
 
-1. **Bắt đầu bằng cấu hình JVM phù hợp và đo baseline** ở tải đại diện: request rate, latency percentile, CPU/RAM, heap usage, GC pause, số lần collection.
-2. **Xác định mục tiêu**: nếu hệ thống chưa vi phạm giới hạn pause, giữ collector hiện tại có thể tốt hơn. Nếu p99 bị GC kéo dài, thử ZGC hoặc Shenandoah trên đúng bản JDK phát hành.
-3. **Cấp headroom hợp lý:** cấu hình `-Xmx` theo RAM thực tế và phần bộ nhớ ngoài heap; concurrent GC cần dung lượng/CPU để vừa thu gom vừa phục vụ luồng ứng dụng. `-Xms` và `-Xmx` có vai trò khác nhau, đừng đặt theo công thức cứng cho mọi môi trường.
-4. **Chỉ thay một nhóm biến mỗi lần:** cùng workload, cùng độ dài bài test, cùng tài nguyên, rồi so sánh p99, throughput, CPU và footprint. Ghi rõ phiên bản JDK và collector trong kết quả.
-5. **Xử lý nguyên nhân gốc:** giảm allocations không cần thiết, giới hạn cache, đóng tài nguyên và xem heap dump khi có leak. Đổi GC không thay thế việc sửa hành vi tạo/giữ đối tượng.
+1. **Start with a sensible JVM configuration and measure a baseline** under representative load: request rate, latency percentiles, CPU/RAM, heap usage, GC pauses, and collection counts.
+2. **Clarify the goal:** if the system does not violate pause limits, keeping the current collector may be better. If p99 is degraded by GC, test ZGC or Shenandoah on the target JDK release.
+3. **Provide adequate headroom:** size `-Xmx` according to physical RAM and off-heap memory needs; concurrent GCs need memory and CPU headroom to collect while serving application threads. `-Xms` and `-Xmx` serve different roles—do not apply a rigid formula to every environment.
+4. **Change one set of variables at a time:** identical workload, test duration, and resources, then compare p99, throughput, CPU, and footprint. Record the exact JDK version and collector in the results.
+5. **Address root causes:** reduce unnecessary allocations, bound caches, close resources, and inspect heap dumps when leaks occur. Switching GCs does not replace fixing object creation/retention behavior.
 
-Những sai lầm thường gặp là chọn ZGC chỉ vì nghe “nhanh hơn”, hiểu thời gian pause thấp là throughput luôn cao hơn, chỉ xem số lần GC mà bỏ qua tổng tải, cố ép `System.gc()` để “giải phóng ngay”, hoặc bê các flag cấu hình từ JDK cũ sang JDK mới mà không kiểm tra. Các flags và chế độ của GC có thể thay đổi qua release; luôn kiểm chứng trên runtime đang dùng.
+Common mistakes include choosing ZGC merely because you heard it is "faster", assuming lower pause times always mean higher throughput, looking only at GC count while ignoring total overhead, forcing `System.gc()` to "free memory immediately", or copying GC flags from an old JDK to a new JDK without checking. GC flags and modes can change across releases; always verify on the runtime in use.
 
-## 5. Liên hệ với dự án Java thực tế
+## 5. Connecting to Real-World Java Projects
 
-Một ứng dụng dịch vụ có thể dùng đồng thời cả bốn chủ đề nhưng ở bốn lớp trách nhiệm:
+A service application can use all four topics simultaneously across four separate layers of responsibility:
 
-1. Tầng xây dựng dữ liệu dùng **Text Blocks** để giữ SQL/JSON mẫu rõ ràng; dữ liệu đầu vào thật vẫn qua API parameterized/serializer.
-2. Framework runtime có thể tạo **Hidden Classes** cho lời gọi động hoặc proxy. Đội phát triển hiểu để chẩn đoán class loading/metaspace, thường không tự thao tác bytecode.
-3. Dịch vụ phát hành tài liệu dùng **Ed25519** ký một bản ghi byte xác định; bên nhận kiểm tra bằng public key tin cậy trước khi chấp nhận.
-4. Dịch vụ hoạt động trên **G1/ZGC/Shenandoah** theo mục tiêu độ trễ và kết quả đo dưới tải; đây là quyết định vận hành JVM, không tác động trực tiếp đến cú pháp chuỗi hay thuật toán chữ ký.
+1. The data-construction layer uses **Text Blocks** to keep SQL/JSON templates readable; real input values still go through parameterized APIs or serializers.
+2. Runtime frameworks may generate **Hidden Classes** for dynamic calls or proxies. Development teams understand them to diagnose class loading/metaspace, and typically do not manipulate bytecode directly.
+3. Document-publishing services use **Ed25519** to sign a deterministic byte representation; recipients verify it with a trusted public key before accepting.
+4. The service runs on **G1/ZGC/Shenandoah** based on latency targets and load-test measurements; this is a JVM operations decision that does not directly affect string syntax or signature algorithms.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** Text Block có tự làm câu SQL an toàn trước SQL injection không?  
-**Đáp án:** Không. Đây chỉ là cú pháp tạo `String`; dùng `PreparedStatement` với tham số cho dữ liệu động.
+**Question 1.** Does a Text Block automatically make a SQL query safe against SQL injection?  
+**Answer:** No. It is only `String` literal syntax; use `PreparedStatement` with parameters for dynamic data.
 
-**Câu 2.** Tạo Hidden Class có làm code an toàn khi chạy bytecode bất kỳ từ Internet không?  
-**Đáp án:** Không. Hidden Class là cơ chế định nghĩa/liên kết lớp, không phải sandbox; bytecode và quyền truy cập phải được kiểm soát.
+**Question 2.** Does creating a Hidden Class make it safe to run arbitrary bytecode from the Internet?  
+**Answer:** No. Hidden Classes are a class-definition/linking mechanism, not a sandbox; bytecode and permissions must still be controlled.
 
-**Câu 3.** `verify(signature) == true` có đủ xác thực danh tính người gửi không?  
-**Đáp án:** Chưa đủ nếu public key chưa được liên kết tin cậy với đúng chủ thể hoặc giao thức chưa chống phát lại.
+**Question 3.** Is `verify(signature) == true` sufficient to authenticate the sender's identity?  
+**Answer:** Not if the public key is not securely bound to the right party or if the protocol lacks replay protection.
 
-**Câu 4.** ZGC đồng nghĩa ứng dụng không bao giờ bị pause GC?  
-**Đáp án:** Không. ZGC giảm pause bằng xử lý đồng thời, song vẫn cần theo dõi latency, CPU và heap headroom.
+**Question 4.** Does ZGC mean the application will never experience any GC pauses?  
+**Answer:** No. ZGC reduces pauses through concurrent processing, yet you still must monitor latency, CPU, and heap headroom.
 
-**Câu 5.** Với JDK 24+, nên bật ZGC bằng flag nào?  
-**Đáp án:** `-XX:+UseZGC`; tránh các hướng dẫn cũ dùng `ZGenerational` vì tùy chọn đó đã bị loại bỏ.
+**Question 5.** On JDK 24+, which flag should be used to enable ZGC?  
+**Answer:** `-XX:+UseZGC`; avoid outdated guides referencing `ZGenerational`, as that option has been removed.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378) và [Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/15/text-blocks/index.html)
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) và [MethodHandles.Lookup API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339) và [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html)
+- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378) and [Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/15/text-blocks/index.html)
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) and [MethodHandles.Lookup API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339) and [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html)
 - [JEP 377 — ZGC Production](https://openjdk.org/jeps/377), [JEP 379 — Shenandoah Production](https://openjdk.org/jeps/379)
-- [Oracle JDK 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html), [JDK 26 — Available Collectors](https://docs.oracle.com/en/java/javase/26/gctuning/available-collectors.html) và [JDK 26 java command options](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)
+- [Oracle JDK 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html), [JDK 26 — Available Collectors](https://docs.oracle.com/en/java/javase/26/gctuning/available-collectors.html), and [JDK 26 java command options](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)

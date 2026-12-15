@@ -1,38 +1,38 @@
-# MXBean: MXBean tùy biến và dữ liệu quản trị không phụ thuộc lớp phía khách
+# MXBean: Custom MXBeans and Client-Class-Independent Management Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong ứng dụng Java, một bộ phận quản trị có thể cần xem **số yêu cầu đã xử lý, độ dài hàng đợi, trạng thái service, kết quả thống kê** và thực hiện một số **operation được phép** mà không chạy cùng codebase với service. Nếu server chỉ xuất ra một đối tượng Java riêng của ứng dụng, khách quản trị bình thường sẽ phải có đúng lớp đó trong classpath, đúng phiên bản package, cùng điều kiện serialization/class loading. Điều này gây khó khăn khi phát triển dashboard, công cụ giám sát hoặc kết nối nhiều JVM khác nhau.
+In a Java application, an administrative component may need to inspect **processed request counts, queue length, service state, and statistical results** and invoke certain **permitted operations** without running in the same codebase as the service. If the server simply exposes an application-specific Java object, a typical management client will need that exact class on its classpath, the matching package version, and compatible serialization/class-loading conditions. This creates friction when building dashboards, monitoring tools, or connecting across different JVMs.
 
-**MXBean**, thuộc Java Management Extensions (**JMX**), giải quyết một phần quan trọng: interface ở phía server có thể sử dụng những kiểu Java có quy tắc ánh xạ phù hợp; khi truy cập qua **`MBeanServer`/`MBeanServerConnection`**, chúng được chuyển thành các **Open Types** chuẩn của Java, ví dụ **`String`**, **`String[]`**, **`CompositeData`**, **`TabularData`**. Vì vậy **một client động không cần các lớp dữ liệu quản trị tự định nghĩa của server** vẫn có thể đọc metadata và values của MXBean.
+**MXBean**, part of Java Management Extensions (**JMX**), solves a key part of this problem: the server-side interface can use Java types that have valid mapping rules; when accessed through **`MBeanServer`/`MBeanServerConnection`**, they are converted into standard Java **Open Types**, such as **`String`**, **`String[]`**, **`CompositeData`**, and **`TabularData`**. Therefore, **a dynamic client does not need the server's custom management data classes** to read the metadata and values of an MXBean.
 
-Bài này tập trung chính xác vào **“MXBean tùy biến và dữ liệu quản trị không phụ thuộc lớp phía khách”**, bao gồm cơ chế mapping, cách xây custom MXBean, cách viết **generic JMX client chỉ dùng JDK classes**, giới hạn tương thích, bảo mật và kiểm thử thực tế. Sau bài bạn có thể:
+This lesson focuses specifically on **“Custom MXBeans and client-class-independent management data”**, covering the mapping mechanism, how to build a custom MXBean, how to write a **generic JMX client using only JDK classes**, compatibility boundaries, security, and practical testing. After this lesson, you will be able to:
 
-1. Phân biệt **MBean thông thường (Standard MBean)** và **MXBean**; biết vì sao MXBean giúp giảm classpath dependency của client.
-2. Tạo **public MXBean interface** theo quy ước hậu tố `MXBean` hoặc annotation **`@javax.management.MXBean`**.
-3. Đăng ký implementation qua **`MBeanServer.registerMBean`** với **`ObjectName`** cụ thể.
-4. Hiểu **getter → attribute**, **setter → writable attribute**, phương thức khác → **operation**, và tên thuộc tính **`getSnapshot` → `Snapshot`**.
-5. Trả dữ liệu quản trị bằng **record/bean DTO**, **List**, **Map**, **enum** và các kiểu được hỗ trợ; quan sát chuyển đổi sang **CompositeData, array, TabularData, String**.
-6. Dùng **`MBeanServerConnection.getMBeanInfo`** để khám phá schema, operations và thông tin OpenType thay vì phải biết server implementation.
-7. Viết **generic client** chỉ import các kiểu `javax.management` và `javax.management.openmbean`, truy cập `getAttribute`/`invoke` mà không import DTO hoặc interface của service.
-8. Phân biệt đường đọc **raw Open Data** và đường **typed proxy `JMX.newMXBeanProxy`**: proxy cần các kiểu interface/DTO đã biết, dù dữ liệu truyền qua server vẫn là Open Data.
-9. Hiểu ranh giới **record mapping**, `@ConstructorProperties`/`@ConstructorParameters`, yêu cầu **reconstructible types**, và những kiểu/collection không thể dùng tùy tiện.
-10. Tách **định dạng dữ liệu quản trị ổn định** khỏi object graph nội bộ có reference, lock, credential, connection hoặc dữ liệu lớn.
-11. Chạy **hai file Java 17+**, biên dịch client hoàn toàn độc lập trước server, chứng minh `CompositeData`/`TabularData`/`String[]`/enum và operation thực sự hoạt động.
-12. Xây tests cho **MBeanInfo, OpenType metadata, schema evolution, security, concurrency, registration/unregistration, gọi operation đúng quyền**.
+1. Distinguish between a **regular MBean (Standard MBean)** and an **MXBean**; understand why MXBeans reduce client classpath dependencies.
+2. Create a **public MXBean interface** using the `MXBean` suffix convention or the **`@javax.management.MXBean`** annotation.
+3. Register an implementation via **`MBeanServer.registerMBean`** with a concrete **`ObjectName`**.
+4. Understand **getter → attribute**, **setter → writable attribute**, other methods → **operation**, and the attribute naming rule **`getSnapshot` → `Snapshot`**.
+5. Return management data using **record/bean DTOs**, **List**, **Map**, **enum**, and supported types; observe conversion to **CompositeData, array, TabularData, and String**.
+6. Use **`MBeanServerConnection.getMBeanInfo`** to discover the schema, operations, and OpenType metadata instead of needing to know the server implementation.
+7. Write a **generic client** that imports only `javax.management` and `javax.management.openmbean` types, calling `getAttribute`/`invoke` without importing the service's DTOs or interface.
+8. Distinguish between the **raw Open Data** read path and the **typed proxy `JMX.newMXBeanProxy`** path: the proxy requires known interface/DTO types, even though the data transferred through the server remains Open Data.
+9. Understand the boundaries of **record mapping**, `@ConstructorProperties`/`@ConstructorParameters`, **reconstructible types** requirements, and which types/collections cannot be used arbitrarily.
+10. Separate a **stable management data format** from internal object graphs containing references, locks, credentials, connections, or large datasets.
+11. Run **two Java 17+ source files**, compiling the client completely independently before the server, proving that `CompositeData`/`TabularData`/`String[]`/enum and operations actually work.
+12. Build tests for **MBeanInfo, OpenType metadata, schema evolution, security, concurrency, registration/unregistration, and properly authorized operation invocation**.
 
-**Tính hiện hành:** Các API `javax.management`, `javax.management.openmbean`, `java.lang.management` thuộc **module `java.management`** vẫn có trong Java 17 và Java 26. Java record là tính năng chuẩn từ Java 16. Ví dụ đã được kiểm thử thực tế trên **OpenJDK 24.0.2**, biên dịch bằng `javac --release 17`, không dùng cơ chế legacy để giao tiếp hay deserialize các lớp riêng của server.
+**Currency:** The `javax.management`, `javax.management.openmbean`, and `java.lang.management` APIs in the **`java.management` module** remain present in Java 17 and Java 26. Java records have been a standard feature since Java 16. The example has been actually tested on **OpenJDK 24.0.2**, compiled with `javac --release 17`, without using legacy mechanisms to communicate or deserialize server-specific classes.
 
 ---
 
-## 1. Vì sao client thường phụ thuộc lớp quản trị của server?
+## 1. Why do clients often depend on server management classes?
 
-### 1.1. Vấn đề với Java object riêng của ứng dụng
+### 1.1. The problem with application-specific Java objects
 
-Giả sử một service tạo `QueueSnapshot`:
+Suppose a service creates `QueueSnapshot`:
 
 ~~~java
-// MẢNH MINH HỌA, chỉ diễn tả DTO phía service.
+// ILLUSTRATIVE SNIPPET, showing only a service-side DTO.
 public final class QueueSnapshot {
     private final long processed;
     private final int waiting;
@@ -40,17 +40,17 @@ public final class QueueSnapshot {
 }
 ~~~
 
-Nếu một giao thức quản trị bắt client deserialize trực tiếp `com.example.QueueSnapshot`, client có thể cần:
+If a management protocol forces the client to deserialize `com.example.QueueSnapshot` directly, the client may need to:
 
-- Có file class tương ứng trong classpath/module path.
-- Biết package name, signatures và constructors/serialization details.
-- Thỏa điều kiện version/compatibility giữa server và client.
-- Xử lý rủi ro khi dữ liệu serializable tùy ý và các dependency lồng nhau.
-- Update mỗi dashboard/client khi server refactor DTO.
+- Have the corresponding class file on the classpath/module path.
+- Know the package name, signatures, and constructors/serialization details.
+- Satisfy version/compatibility conditions between server and client.
+- Handle risks from arbitrary serializable data and nested dependencies.
+- Update every dashboard/client whenever the server refactors the DTO.
 
-Đối với tool quan sát linh hoạt hoặc sản phẩm cần nhiều phiên bản server, cách đó rất bất tiện. **MXBean không xuất Java object riêng dưới dạng bắt buộc client phải nhận chính class đó**; nó dùng quy tắc chuyển dữ liệu sang **Open Data**.
+For flexible observability tools or products supporting multiple server versions, that approach is inconvenient. **An MXBean does not expose custom Java objects in a way that forces the client to receive that exact class**; it uses rules to convert data into **Open Data**.
 
-### 1.2. Hai lối truy cập cùng một MXBean
+### 1.2. Two access paths to the same MXBean
 
 ~~~text
                          Service JVM
@@ -60,7 +60,7 @@ Nếu một giao thức quản trị bắt client deserialize trực tiếp `com
                 ▼                     ▼
         MXBean mapping            Typed Java API
         Snapshot →                 QueueView proxy
-        CompositeData                 (nếu client có
+        CompositeData                 (if client has
                 │                      interface/DTO)
                 ▼
               MBeanServer
@@ -78,50 +78,50 @@ getAttribute()                 JMX.newMXBeanProxy()
 → String[]                      → List<String>
 → String                        → enum
       │                             │
-   Chỉ cần JDK              Cần shared interface/DTO
+   JDK only                Needs shared interface/DTO
 ~~~
 
-**“Không phụ thuộc lớp phía khách”** ở đây nghĩa là **khách quản trị không cần có những application-specific model classes của server để đọc Open Data**. Không có nghĩa client không cần biết **ObjectName, attribute names, loại dữ liệu/schema** hoặc không cần thông tin xác thực. Các semantics như `processed` là số lượng requests vẫn phải được tài liệu hóa.
+**“Client-class-independent”** here means **the management client does not need the server's application-specific model classes to read Open Data**. It does not mean the client does not need to know the **ObjectName, attribute names, data types/schema**, or authentication credentials. Semantics such as `processed` representing a request count must still be documented.
 
-### 1.3. Các khái niệm cần nhớ
+### 1.3. Key concepts to remember
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| **JMX** | Hạ tầng Java để quan sát/điều khiển các resources |
-| **MBean** | Managed Bean có attributes, operations, notifications |
-| **MXBean** | MBean được giới hạn và ánh xạ dữ liệu theo Open Types |
-| **OpenType** | Mô tả type chuẩn để các clients tương tác không cần model class riêng |
-| **CompositeData** | Dữ liệu dạng bản ghi gồm nhiều key/value có schema `CompositeType` |
-| **TabularData** | Tập dữ liệu dạng bảng/map có `TabularType` |
-| **MBeanServer** | Registry và dispatcher JMX attributes/operations |
-| **MBeanServerConnection** | Interface client dùng để đọc/ghi/gọi operations, có thể local hoặc remote |
-| **ObjectName** | Định danh MBean trong một server |
-| **MBeanInfo** | Runtime metadata: attributes, operations, constructors, notifications, descriptors |
-| **JMX.newMXBeanProxy** | Tạo proxy typed khi client có MXBean interface tương ứng |
-| **ManagementFactory** | Truy cập platform MXBeans và platform MBeanServer của JVM |
+| **JMX** | Java infrastructure for observing/controlling resources |
+| **MBean** | Managed Bean with attributes, operations, and notifications |
+| **MXBean** | An MBean constrained and mapped to Open Types |
+| **OpenType** | Standard type descriptor enabling clients to interact without custom model classes |
+| **CompositeData** | Record-like data consisting of key/value items with a `CompositeType` schema |
+| **TabularData** | Table/map-like dataset with a `TabularType` |
+| **MBeanServer** | JMX registry and dispatcher for attributes/operations |
+| **MBeanServerConnection** | Client interface used to read/write/invoke operations, either local or remote |
+| **ObjectName** | Identifier of an MBean within a server |
+| **MBeanInfo** | Runtime metadata: attributes, operations, constructors, notifications, and descriptors |
+| **JMX.newMXBeanProxy** | Creates a typed proxy when the client has the corresponding MXBean interface |
+| **ManagementFactory** | Accesses the JVM's platform MXBeans and platform MBeanServer |
 
 ---
 
-## 2. Tạo MXBean tùy biến trong Java hiện hành
+## 2. Creating a custom MXBean in modern Java
 
-### 2.1. Hai cách nhận diện MXBean interface
+### 2.1. Two ways to recognize an MXBean interface
 
-**Theo tên public interface có hậu tố `MXBean`:**
+**By public interface name ending with the `MXBean` suffix:**
 
 ~~~java
-// MẢNH MINH HỌA
+// ILLUSTRATIVE SNIPPET
 public interface OrdersMXBean {
     int getQueueSize();
     long getProcessedCount();
 }
 ~~~
 
-**Hoặc đánh dấu public interface bằng `@MXBean`:**
+**Or by annotating a public interface with `@MXBean`:**
 
 ~~~java
 import javax.management.MXBean;
 
-// MẢNH MINH HỌA: tên QueueView không có hậu tố MXBean nhưng vẫn là MXBean.
+// ILLUSTRATIVE SNIPPET: the name QueueView has no MXBean suffix but is still an MXBean.
 @MXBean
 public interface QueueView {
     long getProcessed();
@@ -129,14 +129,14 @@ public interface QueueView {
 }
 ~~~
 
-Cả hai đều là cách chuẩn còn áp dụng trong Java SE 26. `@MXBean(false)` còn có thể đánh dấu một interface **không** thuộc loại MXBean dù tên tương tự hậu tố.
+Both are standard approaches still applicable in Java SE 26. `@MXBean(false)` can also mark an interface as **not** an MXBean even if its name matches the suffix.
 
-Trong ví dụ runnable, interface được đặt **public** và có annotation **`@MXBean`**, minh họa rõ ràng cách nhận diện không phụ thuộc tên hậu tố.
+In the runnable example, the interface is declared **public** and annotated with **`@MXBean`**, clearly illustrating suffix-independent recognition.
 
-### 2.2. Implementation không nhất thiết cùng tên interface
+### 2.2. The implementation does not need to match the interface name
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 @MXBean
 public interface QueueView {
     long getProcessed();
@@ -149,14 +149,14 @@ public final class QueueService implements QueueView {
 }
 ~~~
 
-MXBean implementation cần implement đúng interface và đáp ứng các yêu cầu JMX-compliant. Không cần gọi class `Queue` chỉ vì interface tên `QueueView` hoặc `QueueViewMXBean`.
+An MXBean implementation must implement the interface and satisfy JMX-compliance requirements. You do not need to name the class `Queue` just because the interface is named `QueueView` or `QueueViewMXBean`.
 
-`@MXBean` nằm trên **interface**. Không phải cứ annotation một class domain tùy ý là mọi public method của class trở thành managed operations. Chỉ những methods được phơi bày qua management interface mới tạo API quản trị, giảm surface area.
+`@MXBean` belongs on the **interface**. Annotating an arbitrary domain class does not turn every public method on that class into a managed operation. Only methods exposed through the management interface form the management API, reducing the surface area.
 
-### 2.3. Getter, setter và operation
+### 2.3. Getters, setters, and operations
 
 ~~~java
-// MẢNH MINH HỌA
+// ILLUSTRATIVE SNIPPET
 @MXBean
 public interface WorkerView {
     long getProcessed();        // attribute "Processed", read-only
@@ -167,85 +167,85 @@ public interface WorkerView {
 }
 ~~~
 
-Phân biệt **attribute** và **operation**:
+Distinguishing **attributes** and **operations**:
 
-- `getProcessed()` → attribute tên `Processed`, kiểu `long` ở Java.
-- `isActive()` → attribute tên `Active`, kiểu `boolean`.
-- `getLimit` và `setLimit` kết hợp thành writable attribute.
-- `reset()` → operation, **không phải getter attribute**.
-- `markProcessed(int delta)` → operation với tham số kiểu nguyên thủy `int`, JMX signature cần đúng `"int"` khi gọi raw.
+- `getProcessed()` → attribute named `Processed`, Java type `long`.
+- `isActive()` → attribute named `Active`, Java type `boolean`.
+- `getLimit` and `setLimit` combine into a writable attribute.
+- `reset()` → operation, **not a getter attribute**.
+- `markProcessed(int delta)` → operation with primitive `int` parameter; the JMX signature requires exact `"int"` when invoked raw.
 
-Những operation có side effects cần chính sách quyền chặt chẽ. Không tạo operation vô tình cho phép shutdown, dump secrets, clear queue hoặc nâng quyền chỉ vì nó tiện để test.
+Operations with side effects require strict authorization policies. Never expose operations that accidentally allow shutting down, dumping secrets, clearing queues, or escalating privileges just for testing convenience.
 
-### 2.4. Đăng ký đúng `ObjectName`
+### 2.4. Registering with a proper `ObjectName`
 
 ~~~java
-// MẢNH MINH HỌA: server và service đã tạo.
+// ILLUSTRATIVE SNIPPET: server and service already created.
 ObjectName name = new ObjectName(
         "demo.management:type=Queue,name=primary");
 
 server.registerMBean(service, name);
 ~~~
 
-Cấu trúc `ObjectName` gồm **domain** và các **key properties**. Hãy có naming convention ổn định, không cho dữ liệu client tùy ý đi vào ObjectName không kiểm soát.
+An `ObjectName` consists of a **domain** and **key properties**. Establish a stable naming convention and never let arbitrary client input enter an ObjectName unchecked.
 
-- `registerMBean` với ObjectName đã được dùng có thể gây **InstanceAlreadyExistsException**.
-- Một class không tuân thủ quy ước/JMX interface có thể gây **NotCompliantMBeanException**.
-- `unregisterMBean` khi bean không tồn tại có thể gây **InstanceNotFoundException**.
-- MBeanServer là registry, không phải database lưu lịch sử metrics.
-- Nếu mbean chỉ nên sống trong thời gian component hoạt động, hãy đăng ký/unregister theo lifecycle để không để lại stale endpoints.
+- Calling `registerMBean` with an ObjectName already in use may throw **InstanceAlreadyExistsException**.
+- A class that does not comply with JMX interface/conventions may throw **NotCompliantMBeanException**.
+- Calling `unregisterMBean` when the bean does not exist may throw **InstanceNotFoundException**.
+- MBeanServer is a registry, not a database for storing metrics history.
+- If an MBean should exist only while a component is active, register/unregister it according to the component lifecycle so no stale endpoints remain.
 
-### 2.5. `ManagementFactory` và isolated MBeanServer
+### 2.5. `ManagementFactory` and an isolated MBeanServer
 
-Khi ứng dụng muốn một bảng quản trị chung với JVM platform beans:
+When an application wants a shared management registry alongside JVM platform beans:
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 javax.management.MBeanServer server =
         java.lang.management.ManagementFactory.getPlatformMBeanServer();
 ~~~
 
-`getPlatformMBeanServer` cung cấp shared platform MBeanServer của JVM, trong đó có JVM platform MXBeans. Custom MXBean có thể được đăng ký thêm theo ObjectName phù hợp.
+`getPlatformMBeanServer` provides the JVM's shared platform MBeanServer, which contains the JVM platform MXBeans. Custom MXBeans can also be registered there with appropriate ObjectNames.
 
-Trong **demo**, chương trình dùng **`MBeanServerFactory.newMBeanServer("example")`** để tạo một MBeanServer độc lập, không động chạm global/platform registry và **không bật remote connector**. Điều này tạo test cô lập, dễ dọn dẹp, không cần cổng mạng.
+In the **demo**, the program uses **`MBeanServerFactory.newMBeanServer("example")`** to create an independent MBeanServer without touching the global/platform registry and **without enabling a remote connector**. This provides an isolated test that is easy to clean up and requires no network ports.
 
 ---
 
-## 3. Cơ chế ánh xạ dữ liệu qua Open Types
+## 3. Data mapping mechanism via Open Types
 
-**Khái niệm cốt lõi:** Bên trong implementation có thể dùng các Java types phong phú hơn. Khi gọi qua `MBeanServerConnection`, MXBean framework chuyển values sang một tập **Open Data types** mà khách chỉ dùng Java standard management API vẫn hiểu được.
+**Core concept:** Internally, the implementation can use richer Java types. When called through `MBeanServerConnection`, the MXBean framework converts values into a set of **Open Data types** that clients using only the standard Java management API can understand.
 
-### 3.1. Bảng ánh xạ thường gặp
+### 3.1. Common mapping table
 
-| Type ở MXBean interface | Open type/data khi truy cập qua MBeanServer |
+| Type in MXBean interface | Open type/data when accessed via MBeanServer |
 | --- | --- |
-| `boolean`, `int`, `long`, ... | Tương ứng boxed `Boolean`, `Integer`, `Long` |
+| `boolean`, `int`, `long`, ... | Corresponding boxed `Boolean`, `Integer`, `Long` |
 | `String` | `String` |
 | `ObjectName` | `ObjectName` |
-| `int[]`, `long[]` | Arrays nguyên thủy phù hợp |
+| `int[]`, `long[]` | Corresponding primitive arrays |
 | `String[]` | `String[]` |
 | `List<String>` | `String[]` |
-| `Set<String>` | Array của phần tử được hỗ trợ |
+| `Set<String>` | Array of supported elements |
 | `enum State {ACTIVE,...}` | `String` |
 | `Map<String,Integer>` | `TabularData` |
-| Một record có các components hợp lệ | `CompositeData` |
-| JavaBean DTO có public getters hợp lệ | `CompositeData` nếu thỏa quy tắc |
-| Một MXBean interface tham chiếu MXBean khác | `ObjectName` |
+| A record with valid components | `CompositeData` |
+| JavaBean DTO with valid public getters | `CompositeData` if rules are satisfied |
+| An MXBean interface referencing another MXBean | `ObjectName` |
 
-Các quy tắc đầy đủ nằm trong **Java SE 26 `javax.management.MXBean` specification**; **không phải Java type nào cũng tự chuyển được**. Với arrays/collections/maps, từng type parameter/item cũng phải convertible; với maps và sets có các ràng buộc bổ sung.
+The complete rules are in the **Java SE 26 `javax.management.MXBean` specification**; **not every Java type can be converted automatically**. For arrays/collections/maps, each type parameter/item must also be convertible; maps and sets have additional constraints.
 
 ### 3.2. Record → CompositeData
 
-Ví dụ record server:
+Example server record:
 
 ~~~java
 public record Snapshot(long processed, int waiting, String state) {}
 ~~~
 
-Khi MXBean interface trả `Snapshot`, một client động gọi:
+When the MXBean interface returns `Snapshot`, a dynamic client calls:
 
 ~~~java
-// MẢNH MINH HỌA: name và connection đã xác định.
+// ILLUSTRATIVE SNIPPET: name and connection are already defined.
 CompositeData snapshot = (CompositeData)
         connection.getAttribute(name, "Snapshot");
 
@@ -254,13 +254,13 @@ int waiting = (Integer) snapshot.get("waiting");
 String state = (String) snapshot.get("state");
 ~~~
 
-`CompositeData` chứa các **item names** `processed`, `waiting`, `state`; không cần client biết Java class `Snapshot`.
+`CompositeData` contains the **item names** `processed`, `waiting`, `state`; the client does not need to know the Java class `Snapshot`.
 
-**Java record mapping hiện hành:** các components được ánh xạ sang CompositeType khi tất cả components convertible; record được reconstruct qua **canonical constructor**, không cần gắn `@ConstructorProperties` để dùng trong typed proxy. Một record không có components không được MXBean mapping thành CompositeType theo quy tắc hiện hành.
+**Current Java record mapping:** components are mapped to a CompositeType when all components are convertible; the record is reconstructed via its **canonical constructor**, without requiring `@ConstructorProperties` for use in a typed proxy. A record with no components is not mapped to a CompositeType by MXBean mapping under the current rules.
 
-### 3.3. Tại sao names khác nhau giữa MXBean attribute và DTO property?
+### 3.3. Why do names differ between an MXBean attribute and a DTO property?
 
-Đây là hai lớp naming:
+There are two naming layers:
 
 ~~~text
 MXBean method getSnapshot()    → JMX attribute "Snapshot"
@@ -269,21 +269,21 @@ Record component waiting()     → CompositeData item "waiting"
 Record component state()       → CompositeData item "state"
 ~~~
 
-Trong MXBean interface, `getSnapshot()` tạo attribute `Snapshot` **viết hoa S**. Trong CompositeData, property của record `processed` **viết thường p**. Viết `getAttribute(name,"snapshot")` sai case có thể gây `AttributeNotFoundException`.
+In the MXBean interface, `getSnapshot()` creates the attribute `Snapshot` with an **uppercase S**. In CompositeData, the record property `processed` has a **lowercase p**. Calling `getAttribute(name,"snapshot")` with the wrong case may cause an `AttributeNotFoundException`.
 
-Với JavaBean DTO, getter `getProcessed()` cũng trở thành composite item `processed`; tên field property của DTO không đồng nhất với JMX attribute name của interface.
+For a JavaBean DTO, the getter `getProcessed()` also becomes the composite item `processed`; the DTO's property name does not share the same capitalization rule as the interface's JMX attribute name.
 
 ### 3.4. Map → TabularData
 
 ~~~java
-// Phía server:
+// Server side:
 Map<String, Integer> getCounters();
 ~~~
 
-Ở phía client động:
+On the dynamic client side:
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 TabularData table = (TabularData)
         connection.getAttribute(name, "Counters");
 
@@ -291,28 +291,28 @@ CompositeData row = table.get(new Object[] {"success"});
 Integer value = (Integer) row.get("value");
 ~~~
 
-`Map<K,V>` được ánh xạ thành `TabularType` với **hai columns** `key` và `value`, **index** là `key`. Tất cả keys/values phải chuyển được sang Open Types.
+`Map<K,V>` is mapped to a `TabularType` with **two columns** `key` and `value`, with **index** `key`. All keys and values must be convertible to Open Types.
 
-`TabularData.get(new Object[]{"success"})` trả đúng hàng có key `"success"` hoặc null; không gọi `row.get("value")` trước khi kiểm tra null nếu input không chắc chắn.
+`TabularData.get(new Object[]{"success"})` returns the row with key `"success"` or null; do not call `row.get("value")` before checking for null if the input is uncertain.
 
-**Map thường không bảo đảm một thứ tự iteration có ý nghĩa nghiệp vụ.** Nếu muốn biểu đồ có sorting hoặc stable display order, hãy sắp xếp ở client thay vì giả định TabularData giữ thứ tự Map.of.
+**A Map generally does not guarantee a business-meaningful iteration order.** If a chart requires sorting or a stable display order, sort on the client rather than assuming TabularData preserves `Map.of` order.
 
-### 3.5. List và Set → arrays
+### 3.5. List and Set → arrays
 
 ~~~java
-// Phía server:
+// Server side:
 List<String> getLabels();
 ~~~
 
-Qua raw MBeanServerConnection:
+Via raw MBeanServerConnection:
 
 ~~~java
 String[] labels = (String[]) connection.getAttribute(name, "Labels");
 ~~~
 
-MXBean mapping chuyển `List<String>` thành mảng `String[]` khi đi qua Open Data. Không cast raw attribute sang `List<String>` nếu đọc bằng `getAttribute` (khác với typed MXBean proxy).
+MXBean mapping converts `List<String>` into a `String[]` array when crossing into Open Data. Do not cast the raw attribute to `List<String>` when reading via `getAttribute` (unlike with a typed MXBean proxy).
 
-Đối với Set/SortedSet, mapping cũng theo array tương ứng nhưng còn các ràng buộc reconstructible/comparable/comparator theo spec. Đừng dùng các collection tùy ý như `Queue<OpaqueObject>` rồi mong MXBean tự serialize được.
+For Set/SortedSet, mapping also produces the corresponding array, subject to reconstructible/comparable/comparator constraints per the spec. Do not use arbitrary collections like `Queue<OpaqueObject>` and expect MXBean to serialize them automatically.
 
 ### 3.6. Enum → String
 
@@ -323,59 +323,59 @@ public enum State { ACTIVE, PAUSED }
 State getState();
 ~~~
 
-Raw client nhận:
+A raw client receives:
 
 ~~~java
 String state = (String) connection.getAttribute(name, "State");
 ~~~
 
-`enum` được ánh xạ sang **String tên constant**, không phải client-side `State` enum class. Khi dựng typed proxy cùng interface, framework có thể chuyển String trở lại enum tương ứng.
+An `enum` is mapped to the **constant name String**, not the client-side `State` enum class. When building a typed proxy with the same interface, the framework can convert the String back into the corresponding enum.
 
-**Versioning:** nếu đổi tên/xóa constant, typed proxies cũ có thể không reconstruct được. Generic clients cũng cần logic đối phó state mới, chẳng hạn hiển thị `UNKNOWN` thay vì crash khi nhận giá trị chưa biết.
+**Versioning:** if a constant is renamed or removed, older typed proxies may fail to reconstruct it. Generic clients also need logic to handle new states, such as displaying `UNKNOWN` rather than crashing when receiving an unrecognized value.
 
-### 3.7. OpenType metadata nằm ở đâu?
+### 3.7. Where is OpenType metadata located?
 
-Mỗi MXBean có thể được inspect qua:
+Each MXBean can be inspected via:
 
 ~~~java
 MBeanInfo info = connection.getMBeanInfo(name);
-MBeanAttributeInfo attr = ...; // Tìm attribute tên "Snapshot".
+MBeanAttributeInfo attr = ...; // Find the attribute named "Snapshot".
 Object type = attr.getDescriptor().getFieldValue(JMX.OPEN_TYPE_FIELD);
 boolean composite = type instanceof CompositeType;
 ~~~
 
-Trường descriptor **`JMX.OPEN_TYPE_FIELD`** tương ứng **`openType`**, mô tả OpenType dùng cho attribute. Những trường như **`originalType`** và **`mxbean`** cũng có thể xuất hiện theo metadata. Hãy dựa trên MBeanInfo/descriptor và kiểm tra null/kiểu, không tự đoán schema chỉ từ tên.
+The descriptor field **`JMX.OPEN_TYPE_FIELD`** corresponds to **`openType`**, describing the OpenType used for the attribute. Fields such as **`originalType`** and **`mxbean`** may also appear in metadata. Rely on MBeanInfo/descriptors and check for null/type rather than guessing the schema from the name alone.
 
-**Metadata không tương đương quyền truy cập.** Một MBean có operation hay attribute được công bố vẫn cần JMX connector security/authorization riêng nếu cho kết nối từ xa.
+**Metadata does not equal access permission.** An MBean advertising an operation or attribute still requires separate JMX connector security/authorization if remote connections are enabled.
 
 ---
 
-## 4. Ví dụ Java 17+: Server có DTO riêng, client chỉ cần Open Data
+## 4. Java 17+ Example: Server has custom DTOs, client only needs Open Data
 
-Ví dụ dưới đây được chia làm **hai file nguồn thật sự**, biên dịch riêng để chứng minh client **không phải import class ứng dụng**. Các source codes dùng JDK chuẩn và một MBeanServer **local, isolated, không mở mạng**.
+The example below is split into **two separate source files**, compiled separately to prove the client **does not need to import application classes**. The source files use only the standard JDK and a **local, isolated, non-networked** MBeanServer.
 
-### 4.1. Ý tưởng kiểm chứng
+### 4.1. Verification idea
 
 **Server:**
-- Khai báo `@MXBean public interface QueueView` dù tên không kết thúc bằng `MXBean`.
-- Trả một **record `Snapshot`** từ `getSnapshot()`.
-- Trả `Map<String,Integer>` từ `getCounters()`.
-- Trả `List<String>` từ `getLabels()`.
-- Trả enum `State` từ `getState()`.
-- Có operation `markProcessed(int delta)` với validation.
-- Register service dưới `ObjectName("demo.management:type=Queue,name=primary")`.
-- Dùng `JMX.newMXBeanProxy` ở cùng module để cho thấy typed mapping có thể reconstruct record.
-- Unregister bean ở `finally`.
+- Declares `@MXBean public interface QueueView` even though its name does not end with `MXBean`.
+- Returns a **record `Snapshot`** from `getSnapshot()`.
+- Returns `Map<String,Integer>` from `getCounters()`.
+- Returns `List<String>` from `getLabels()`.
+- Returns enum `State` from `getState()`.
+- Provides operation `markProcessed(int delta)` with validation.
+- Registers the service under `ObjectName("demo.management:type=Queue,name=primary")`.
+- Uses `JMX.newMXBeanProxy` in the same module to demonstrate that typed mapping can reconstruct the record.
+- Unregisters the bean in `finally`.
 
 **Generic client:**
-- Không import `QueueView`, `Snapshot`, `QueueService`, `State` hay bất kỳ model class của service.
-- Chỉ cần `MBeanServerConnection` và `ObjectName` từ caller.
-- Dùng `getMBeanInfo` + descriptor `openType` khám phá schema.
-- Dùng `getAttribute` nhận `CompositeData`, `TabularData`, `String[]`, String/Long.
-- Dùng `invoke` với method name và signature chuẩn.
-- Được **biên dịch trước** khi server source được biên dịch.
+- Does not import `QueueView`, `Snapshot`, `QueueService`, `State`, or any service model class.
+- Needs only `MBeanServerConnection` and `ObjectName` from the caller.
+- Uses `getMBeanInfo` + the `openType` descriptor to inspect the schema.
+- Uses `getAttribute` to receive `CompositeData`, `TabularData`, `String[]`, and String/Long.
+- Uses `invoke` with the method name and standard signature.
+- Is **compiled before** the server source is compiled.
 
-**Giới hạn có chủ đích:** Đây là minh họa JMX local API; **không tạo RMI connector, không mở port/remote JMX hoặc cho truy cập từ xa**. `markProcessed` là operation demo sửa counter in-memory, không tác động database/queue thật.
+**Intentional scope limits:** This is a local JMX API demonstration; it **does not create an RMI connector, open a port/remote JMX, or allow remote access**. `markProcessed` is a demo operation modifying an in-memory counter and does not touch a real database/queue.
 
 ### 4.2. File 1 — `client/GenericMxClient.java`
 
@@ -442,9 +442,9 @@ public final class GenericMxClient {
 }
 ~~~
 
-**Giải thích:** File client **không có compile-time dependency vào server model**. `CompositeData` và `TabularData` đến từ `javax.management.openmbean`; `MBeanServerConnection`/`MBeanInfo` đến từ Java JMX API. Client vẫn đang biết **contract name** `Snapshot`, `Counters`, `Labels`, `State`, `Processed` và operation `markProcessed`: “không cần class” không phải “không cần schema”.
+**Explanation:** The client file **has no compile-time dependency on the server model**. `CompositeData` and `TabularData` come from `javax.management.openmbean`; `MBeanServerConnection`/`MBeanInfo` come from the Java JMX API. The client still knows the **contract names** `Snapshot`, `Counters`, `Labels`, `State`, `Processed` and the operation `markProcessed`: “class-free” does not mean “schema-free”.
 
-`import javax.management.Attribute` trong file không được sử dụng; nó không ảnh hưởng kết quả. Trong project thực, nên xóa unused imports bằng formatter/linter theo convention.
+`import javax.management.Attribute` in the file is unused; it does not affect the output. In a real project, unused imports should be removed with a formatter/linter per project conventions.
 
 ### 4.3. File 2 — `server/MxBeanIndependentDemo.java`
 
@@ -533,11 +533,11 @@ public final class MxBeanIndependentDemo {
 }
 ~~~
 
-**Lưu ý:** `QueueService` giữ `AtomicLong` vì cùng một MXBean có thể bị nhiều management callers truy cập. `getSnapshot()` tạo một record giá trị tại thời điểm gọi và không trả reference tới internal mutable queue. Các fields `waiting=2` và `State.ACTIVE` là dữ liệu giả. Phép ép `(int)processed.get()` của demo chỉ an toàn vì counter nhỏ; production phải tránh **narrowing overflow** hoặc dùng `Map<String,Long>`.
+**Note:** `QueueService` holds an `AtomicLong` because the same MXBean may be accessed concurrently by multiple management callers. `getSnapshot()` creates a value record at the moment of the call and does not return a reference to an internal mutable queue. The fields `waiting=2` and `State.ACTIVE` are dummy data. The cast `(int)processed.get()` in the demo is safe only because the counter is small; production code must avoid **narrowing overflow** or use `Map<String,Long>`.
 
-### 4.4. Biên dịch client trước, không có server classes
+### 4.4. Compiling the client first, without server classes
 
-Tạo đúng thư mục:
+Create the exact directory structure:
 
 ~~~text
 mxbean-example/
@@ -547,23 +547,23 @@ mxbean-example/
     └── MxBeanIndependentDemo.java
 ~~~
 
-**Linux/macOS (bash, `:` là dấu ngăn cách classpath):**
+**Linux/macOS (bash, `:` is the classpath separator):**
 
 ~~~bash
 mkdir -p client server
 
-# Biên dịch hoàn toàn riêng GenericMxClient, chỉ có JDK APIs.
+# Compile GenericMxClient completely independently, with JDK APIs only.
 javac -encoding UTF-8 --release 17 \
       -d client client/GenericMxClient.java
 
-# Sau đó mới biên dịch server, server có thể gọi client demo.
+# Only afterwards compile the server, which calls the demo client.
 javac -encoding UTF-8 --release 17 \
       -cp client -d server server/MxBeanIndependentDemo.java
 
 java -cp "server:client" MxBeanIndependentDemo
 ~~~
 
-**Windows PowerShell (`;` là dấu ngăn cách classpath):**
+**Windows PowerShell (`;` is the classpath separator):**
 
 ~~~powershell
 New-Item -ItemType Directory -Force client,server | Out-Null
@@ -572,9 +572,9 @@ javac -encoding UTF-8 --release 17 -cp client -d server server/MxBeanIndependent
 java -cp "server;client" MxBeanIndependentDemo
 ~~~
 
-Trong code thật, **generic client nên chạy trong một process riêng** và dùng JMX connector được bảo vệ để lấy `MBeanServerConnection`. Demo ghép hai file vào cùng process **chỉ để chứng minh Open Data mapping mà không cần cấu hình mạng**. Việc compile client thành công trước server chứng minh chiều phụ thuộc source code: client không cần domain classes.
+In real code, **the generic client should run in a separate process** and obtain `MBeanServerConnection` through a secured JMX connector. The demo puts both files into the same process **solely to demonstrate Open Data mapping without network configuration**. Compiling the client successfully before the server proves the source-code dependency direction: the client does not need domain classes.
 
-### 4.5. Stdout chính xác đã kiểm chứng (13 dòng)
+### 4.5. Verified exact stdout (13 lines)
 
 ~~~text
 registered=true
@@ -592,51 +592,51 @@ typedProxyProcessed=10
 removed=true
 ~~~
 
-**Đã kiểm thử thực tế:** `javac 24.0.2`, biên dịch mỗi file bằng `--release 17`, client compile thành công **không có classes của server**, sau đó chạy chương trình và so khớp chính xác **13 dòng stdout**. Không bật cổng JMX từ xa, không yêu cầu database hay dependency ngoài JDK.
+**Actually tested:** `javac 24.0.2`, each file compiled with `--release 17`, the client compiled successfully **without server classes**, then the program ran and matched the **13 stdout lines** exactly. No remote JMX port opened, no database or external dependencies required.
 
-### 4.6. Giải thích kết quả
+### 4.6. Explaining the output
 
-- **`registered=true`**: service đã được đăng ký dưới ObjectName theo yêu cầu.
-- **`mxbeanInterface=true`**: annotation `@MXBean` biến `QueueView` thành management interface dù không có suffix.
-- **`snapshotSchemaIsComposite=true`**: descriptor `openType` cho attribute Snapshot là CompositeType.
-- **`snapshot=processed=7,waiting=2,state=ACTIVE`**: generic client nhận `CompositeData` và đọc properties mà không có `Snapshot` class.
-- **`counterRows=2`, `counterSuccess=7`**: Map server chuyển thành TabularData gồm key/value rows.
-- **`labels=[region=local, service=queue]`**: List server chuyển thành String[] khi lấy bằng raw getAttribute.
-- **`stateOpenTypeString=ACTIVE`**: enum server chuyển thành String.
-- **`operationAvailable=true`**: `MBeanInfo.getOperations()` công bố markProcessed.
-- **`processedAfterInvocation=10`**: client JDK-only gọi operation với tham số nguyên `3`, counter đổi từ 7 thành 10.
-- **`snapshotAfter=10`**: snapshot kế tiếp phản ánh giá trị mới.
-- **`typedProxyProcessed=10`**: nếu client có interface/DTO, `JMX.newMXBeanProxy` có thể reconstruct record và truy cập typed.
-- **`removed=true`**: unregister hoàn tất; không để lại MBean trong isolated registry.
+- **`registered=true`**: the service was registered under the requested ObjectName.
+- **`mxbeanInterface=true`**: the `@MXBean` annotation turns `QueueView` into a management interface even without the suffix.
+- **`snapshotSchemaIsComposite=true`**: the `openType` descriptor for the Snapshot attribute is a CompositeType.
+- **`snapshot=processed=7,waiting=2,state=ACTIVE`**: the generic client receives `CompositeData` and reads properties without the `Snapshot` class.
+- **`counterRows=2`, `counterSuccess=7`**: the server's Map is converted to TabularData with key/value rows.
+- **`labels=[region=local, service=queue]`**: the server's List is converted to `String[]` when read with raw `getAttribute`.
+- **`stateOpenTypeString=ACTIVE`**: the server's enum is converted to String.
+- **`operationAvailable=true`**: `MBeanInfo.getOperations()` advertises `markProcessed`.
+- **`processedAfterInvocation=10`**: the JDK-only client invokes the operation with integer argument `3`, changing the counter from 7 to 10.
+- **`snapshotAfter=10`**: the subsequent snapshot reflects the new value.
+- **`typedProxyProcessed=10`**: when the client has the interface/DTO, `JMX.newMXBeanProxy` can reconstruct the record and provide typed access.
+- **`removed=true`**: unregistration succeeded; no MBean is left in the isolated registry.
 
-**Đừng diễn giải `generic client can invoke` thành “an toàn cho mọi caller”.** Demo không bật remote connector. Production phải phân quyền và giới hạn những operations có side effects.
+**Do not interpret `generic client can invoke` as “safe for every caller”.** The demo does not enable a remote connector. Production systems must enforce authorization and restrict operations with side effects.
 
 ---
 
-## 5. Generic client độc lập như thế nào?
+## 5. How is a generic client independent?
 
-### 5.1. Không import service model
+### 5.1. Not importing the service model
 
-Một client động cần biết:
+A dynamic client needs to know:
 
-- Nơi lấy `MBeanServerConnection`: local hoặc connector đã xác thực.
-- `ObjectName` của MXBean hoặc query pattern được phép.
-- Những attributes/operations cần khám phá và đọc.
-- Các OpenType contracts, item names và units/semantics.
+- Where to obtain `MBeanServerConnection`: local or via an authenticated connector.
+- The `ObjectName` of the MXBean or an allowed query pattern.
+- Which attributes/operations to discover and read.
+- OpenType contracts, item names, and units/semantics.
 
-Nó **không cần**:
+It **does not need**:
 
-- Có class `MxBeanIndependentDemo$Snapshot` để cast.
-- Import `QueueService` hay khởi tạo server implementation.
-- Import `QueueView` nếu chỉ dùng `getAttribute`/`invoke`.
-- Deserialize tùy ý một Java object graph từ server.
+- The `MxBeanIndependentDemo$Snapshot` class to cast to.
+- To import `QueueService` or instantiate the server implementation.
+- To import `QueueView` if using only `getAttribute`/`invoke`.
+- To deserialize an arbitrary Java object graph from the server.
 
-**Lưu ý:** Sự độc lập classpath chỉ giải quyết kiểu dữ liệu khi trao đổi qua JMX. Nếu client viết code `snapshot.get("processed")`, nó vẫn phụ thuộc **semantic schema** có tên `processed`. Đổi field name hay units có thể phá client dù không thay Java class.
+**Note:** Classpath independence only solves data types over the JMX boundary. If the client writes `snapshot.get("processed")`, it still depends on the **semantic schema** having the name `processed`. Renaming fields or changing units can break the client even without changing Java classes.
 
-### 5.2. Khám phá ObjectName an toàn
+### 5.2. Safe ObjectName discovery
 
 ~~~java
-// MẢNH MINH HỌA, connection là MBeanServerConnection đã có.
+// ILLUSTRATIVE SNIPPET, connection is an existing MBeanServerConnection.
 javax.management.ObjectName query =
         new javax.management.ObjectName(
                 "demo.management:type=Queue,*");
@@ -645,99 +645,99 @@ java.util.Set<javax.management.ObjectName> names =
         connection.queryNames(query, null);
 ~~~
 
-Một management tool có thể liệt kê các MBeans phù hợp pattern. Nhưng kết quả không cố định; tùy ObjectNames đăng ký và permissions của connector. Không dùng `queryNames(null,null)` trên server lớn nếu không cần vì có thể trả nhiều MBeans và gây overhead.
+A management tool can list MBeans matching a pattern. However, the result is not fixed; it depends on registered ObjectNames and connector permissions. Avoid calling `queryNames(null,null)` on large servers unnecessarily, as it can return many MBeans and cause overhead.
 
-### 5.3. Đọc schema trước khi cast
+### 5.3. Inspecting schema before casting
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 MBeanInfo info = connection.getMBeanInfo(name);
 for (MBeanAttributeInfo attr : info.getAttributes()) {
     System.out.println(attr.getName() + ":" + attr.getType());
 }
 ~~~
 
-Với MXBean, `getType()` có thể phản ánh Open Data class name; descriptors cung cấp `openType` và `originalType` giúp kiểm tra schema. Không cast trùm mọi attribute sang CompositeData: một String vẫn là String, List có thể là array, Map có thể là TabularData.
+With MXBeans, `getType()` can reflect the Open Data class name; descriptors provide `openType` and `originalType` to inspect the schema. Never blindly cast every attribute to CompositeData: a String remains a String, a List may be an array, and a Map may be TabularData.
 
-Một generic client thật nên **dispatch theo runtime type**:
+A real generic client should **dispatch on the runtime type**:
 
 ~~~text
 Simple value → String / Long / Integer / Boolean...
-Array       → Object array hoặc primitive array tương ứng
-Composite   → CompositeData.getCompositeType().keySet()
-Tabular     → TabularData.getTabularType(), key/index columns
-ObjectName  → tham chiếu tới MXBean khác, cần lookup có kiểm soát
+Array        → Object array or corresponding primitive array
+Composite    → CompositeData.getCompositeType().keySet()
+Tabular      → TabularData.getTabularType(), key/index columns
+ObjectName   → reference to another MXBean, requires controlled lookup
 ~~~
 
-Khi nhận field type bất ngờ, client cần báo **SCHEMA_MISMATCH** hoặc hiển thị an toàn, không silently cast thành một kiểu sai.
+When receiving an unexpected field type, the client should report **SCHEMA_MISMATCH** or display safely, rather than silently casting to the wrong type.
 
-### 5.4. `JMX.newMXBeanProxy` không phải class-free client
+### 5.4. `JMX.newMXBeanProxy` is not a class-free client
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 QueueView proxy =
         JMX.newMXBeanProxy(connection, name, QueueView.class);
 Snapshot snapshot = proxy.getSnapshot();
 ~~~
 
-Dạng proxy này cần interface `QueueView` cùng các kiểu Java liên quan, có thể bao gồm `Snapshot`, nằm trên classpath **của client typed**. MXBean framework chuyển Open Data trở lại Java model types theo mapping rule.
+This proxy form requires the `QueueView` interface and associated Java types, potentially including `Snapshot`, on the **typed client's** classpath. The MXBean framework converts Open Data back into Java model types according to the mapping rules.
 
-**So sánh:**
+**Comparison:**
 
-| Cách gọi | Client cần server-specific classes? | Giá trị nhận |
+| Invocation style | Client needs server-specific classes? | Value received |
 | --- | --- | --- |
-| Raw `getAttribute(...,"Snapshot")` | **Không** | `CompositeData` |
-| Raw `getAttribute(...,"Counters")` | **Không** | `TabularData` |
-| Raw `getAttribute(...,"Labels")` | **Không** | `String[]` |
-| Raw `getAttribute(...,"State")` | **Không** | `String` |
-| Raw `invoke(...,"markProcessed",...)` | **Không**, nhưng biết signature/schema | Open Data return value |
-| `JMX.newMXBeanProxy(...,QueueView.class)` | **Có interface và DTO thích hợp** | `Snapshot`, Map, List, enum typed |
+| Raw `getAttribute(...,"Snapshot")` | **No** | `CompositeData` |
+| Raw `getAttribute(...,"Counters")` | **No** | `TabularData` |
+| Raw `getAttribute(...,"Labels")` | **No** | `String[]` |
+| Raw `getAttribute(...,"State")` | **No** | `String` |
+| Raw `invoke(...,"markProcessed",...)` | **No**, but needs signature/schema | Open Data return value |
+| `JMX.newMXBeanProxy(...,QueueView.class)` | **Yes, interface and appropriate DTO** | Typed `Snapshot`, Map, List, enum |
 
-Không dùng `JMX.newMBeanProxy` thay cho `newMXBeanProxy` khi cần chuyển đổi typed giữa Open Data và Java model classes; hai factory methods phục vụ interfaces khác nhau.
+Do not use `JMX.newMBeanProxy` instead of `newMXBeanProxy` when typed conversion between Open Data and Java model classes is needed; the two factory methods serve different interface semantics.
 
-### 5.5. Có phải mọi Java object đều trở thành Open Data?
+### 5.5. Does every Java object become Open Data?
 
-**Không.** MXBean specification có quy tắc hạn chế:
+**No.** The MXBean specification enforces strict rules:
 
-- Một Java type phải có cách ánh xạ thành OpenType hợp lệ.
-- Một phương thức **nhận tham số** cần type có thể **reconstruct** từ Open Data.
-- Khi typed proxy chuyển **return value** trở lại Java type, return type cũng cần reconstructible.
-- Record phải có các components convertible và canonical constructor phù hợp.
-- JavaBean DTO cần public getters có kiểu convertible và quy tắc khởi tạo phù hợp nếu cần reconstruct.
-- `List<E>`, `Set<E>`, `Map<K,V>` cần nested types convertible, một số collection contracts có điều kiện Comparable/comparator.
-- Không expose raw `Object`, runtime-specific stream, connection/socket, arbitrary graph hay domain entity với cycles chỉ vì code compile được.
-- Các generic types khó hoặc không reconstructible có thể gây `NotCompliantMBeanException` khi đăng ký hoặc conversion errors khi gọi.
+- A Java type must have a valid mapping to an OpenType.
+- A method **accepting parameters** requires types that can be **reconstructed** from Open Data.
+- When a typed proxy converts a **return value** back to a Java type, the return type must also be reconstructible.
+- A record must have convertible components and a suitable canonical constructor.
+- A JavaBean DTO must have public getters of convertible types and valid instantiation rules if reconstruction is needed.
+- `List<E>`, `Set<E>`, and `Map<K,V>` require convertible nested types; some collection contracts require Comparable/comparator compliance.
+- Never expose raw `Object`, runtime-specific streams, connections/sockets, arbitrary object graphs, or domain entities with cycles just because the code compiles.
+- Generic types that are difficult or non-reconstructible can cause `NotCompliantMBeanException` at registration or conversion errors at invocation time.
 
-**Thiết kế contract Open Data trước, rồi chọn Java model phù hợp**, không đảo ngược bằng cách expose toàn bộ domain aggregate.
+**Design the Open Data contract first, then choose the appropriate Java model**, rather than working backwards by exposing entire domain aggregates.
 
 ---
 
-## 6. Record và JavaBean DTO: reconstructibility
+## 6. Records and JavaBean DTOs: reconstructibility
 
-### 6.1. Record thích hợp cho snapshot
+### 6.1. Records are well suited for snapshots
 
 ~~~java
-// MẢNH MINH HỌA Java 17+:
+// ILLUSTRATIVE SNIPPET Java 17+:
 public record HealthSnapshot(
         long timestampEpochMillis,
         int activeWorkers,
         String phase) {}
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Bất biến theo component values (nhưng tránh nested mutable references).
-- Tên field/components thể hiện schema rõ.
-- MXBean mapping records tạo **CompositeData** và typed proxy có thể dùng **canonical constructor**.
-- Không cần `@ConstructorProperties` cho record như JavaBean DTO.
-- Tránh đẩy entity có kết nối/database/session internal ra khách quản trị.
+- Immutable with respect to component values (though avoid nested mutable references).
+- Field/component names clearly express the schema.
+- MXBean record mapping produces **CompositeData**, and typed proxies can use the **canonical constructor**.
+- Records do not need `@ConstructorProperties` like JavaBean DTOs.
+- Avoids leaking entities holding internal database/session/connection state to management clients.
 
-**Không phải tất cả records đều convertible**: nếu component là một kiểu không thể mapping, cả record có thể không map được. DTO fields nên tối giản và có units rõ.
+**Not all records are convertible**: if any component is an unmappable type, the entire record may fail to map. DTO fields should be minimal and have clear units.
 
-### 6.2. JavaBean DTO còn được hỗ trợ
+### 6.2. JavaBean DTOs are still supported
 
 ~~~java
-// MẢNH MINH HỌA DTO theo getter:
+// ILLUSTRATIVE SNIPPET getter-based DTO:
 public final class QueueHealth {
     private final long processed;
     private final String phase;
@@ -753,108 +753,108 @@ public final class QueueHealth {
 }
 ~~~
 
-Framework có thể map từ `getProcessed()/getPhase()` thành CompositeData items `processed` và `phase`. `@ConstructorProperties` hoặc `@javax.management.ConstructorParameters` là một trong các cách reconstruct đối tượng Java khi typed proxy cần nó.
+The framework can map `getProcessed()/getPhase()` to CompositeData items `processed` and `phase`. `@ConstructorProperties` or `@javax.management.ConstructorParameters` is one of the ways to reconstruct the Java object when a typed proxy needs it.
 
-**Lưu ý:** Không đưa một class DTO chỉ có private fields, không public getters hoặc unsupported getters rồi kỳ vọng MXBean nhìn thấy schema. Không coi `Serializable` là điều kiện bắt buộc của MXBean model types; Open Data mapping là cơ chế riêng.
+**Note:** Do not pass a DTO class that has only private fields, no public getters, or unsupported getters and expect MXBean to see the schema. Do not treat `Serializable` as a requirement for MXBean model types; Open Data mapping is a separate mechanism.
 
-### 6.3. Vì sao getter nên cung cấp snapshot nhất quán?
+### 6.3. Why should getters provide a consistent snapshot?
 
-Giả sử service có hai counters `processed` và `waiting` thay đổi cùng lúc. Nếu client gọi hai attributes riêng biệt, nó có thể đọc:
+Suppose a service has two counters `processed` and `waiting` that change concurrently. If a client reads two separate attributes, it might observe:
 
 ~~~text
 T1: Processed=10
-T2: service tiếp nhận job mới
+T2: service accepts a new job
 T3: Waiting=12
 ~~~
 
-Hai con số đến từ hai thời điểm khác nhau. Một `getSnapshot()` duy nhất có thể tạo **coherent point-in-time view** bằng lock/snapshot mechanism phù hợp.
+The two numbers come from two different points in time. A single `getSnapshot()` can produce a **coherent point-in-time view** using an appropriate lock or snapshot mechanism.
 
-**Nhưng một record không tự tạo tính nhất quán giữa hai biến mutable khác nhau.** `new Snapshot(a.get(), b.get(),...)` vẫn có thể đọc chúng tại hai thời điểm. Nếu cần invariant chặt chẽ, phải có synchronization/immutable state snapshot hoặc cơ chế atomic publication thực sự.
+**However, a record does not automatically create consistency across two separate mutable variables.** `new Snapshot(a.get(), b.get(),...)` can still read them at two different times. When strict invariants are required, use synchronization, an immutable state snapshot, or genuine atomic publication.
 
-Demo có một counter `AtomicLong` và `waiting=2` cố định nên không gặp vấn đề cross-counter consistency.
+The demo has one `AtomicLong` counter and a fixed `waiting=2`, so it does not encounter cross-counter consistency issues.
 
 ---
 
-## 7. Versioning: client không có class vẫn cần một schema ổn định
+## 7. Versioning: class-free clients still need a stable schema
 
-### 7.1. Tách backward compatibility khỏi Java class names
+### 7.1. Decoupling backward compatibility from Java class names
 
-Một generic client có thể đọc mọi CompositeData có item names hợp lệ, nhưng nếu server đổi:
+A generic client can read any CompositeData with valid item names, but if the server changes:
 
 ~~~text
-Trước:
+Before:
   Snapshot.processed = Long (count)
   Snapshot.waiting = Integer (count)
 
-Sau:
+After:
   Snapshot.completed = Long (count)
   Snapshot.waiting = String ("many")
 ~~~
 
-Code cũ `snapshot.get("processed")` hoặc cast `Integer waiting` sẽ thất bại. Vì vậy **MXBean không tự giải quyết schema evolution**.
+Old code calling `snapshot.get("processed")` or casting `Integer waiting` will fail. Therefore, **MXBean does not solve schema evolution automatically**.
 
-Nên đặt chính sách:
+Establish clear policies:
 
-- Giữ tên attributes và CompositeData item names ổn định.
-- Không đổi type/units âm thầm; ví dụ milliseconds → seconds sẽ phá logic dù vẫn là `long`.
-- Tránh xóa/đổi tên enum constants mà typed clients cũ đang dùng.
-- Nếu thêm fields, cho generic clients **ignore unknown fields** nếu phù hợp.
-- Với typed proxy DTO, kiểm thử reconstructibility qua phiên bản khác.
-- Nếu thay đổi không tương thích, dùng **ObjectName/versioned interface** có chủ đích hoặc quá trình migration.
-- Giữ bảng attributes, units, semantics, nullability, update frequency và permission docs.
-- Có integration tests giữa client cũ và server mới.
+- Keep attribute names and CompositeData item names stable.
+- Do not silently change types or units; e.g., switching milliseconds → seconds breaks logic even if the type stays `long`.
+- Avoid deleting or renaming enum constants used by older typed clients.
+- When adding fields, configure generic clients to **ignore unknown fields** where appropriate.
+- For typed proxy DTOs, test reconstructibility across versions.
+- For incompatible changes, intentionally use a **versioned ObjectName/interface** or a migration plan.
+- Maintain documentation for attribute tables, units, semantics, nullability, update frequency, and permissions.
+- Run integration tests between older clients and newer servers.
 
-### 7.2. Units và timestamps
+### 7.2. Units and timestamps
 
-Management counters nên dùng các đơn vị rõ:
+Management counters should use explicit units:
 
 ~~~text
-ProcessedCount       → events (long)
-QueueDepth           → items (int)
+ProcessedCount        → events (long)
+QueueDepth            → items (int)
 LastUpdateEpochMillis → milliseconds since Unix epoch (long)
-DurationNanos        → elapsed nanoseconds (long)
-Phase                → enum/state as String open data
+DurationNanos         → elapsed nanoseconds (long)
+Phase                 → enum/state as String open data
 ~~~
 
-Tránh trả `java.time.Instant`/custom timezone objects tùy ý mà không xác minh mapping; các kiểu nguyên thủy hoặc record với units rõ dễ tương thích với generic client và monitoring collectors.
+Avoid returning `java.time.Instant` or arbitrary custom timezone objects without verifying mapping; primitives or records with explicit units are more compatible with generic clients and monitoring collectors.
 
-**Không dùng ngày giờ của server như bằng chứng thời gian tuyệt đối không thể sai**; clocks giữa JVMs có thể lệch. Để đo duration trong cùng JVM, `System.nanoTime()` phù hợp hơn wall-clock epoch.
+**Do not treat the server's wall-clock date/time as infallible absolute time**; clocks across JVMs can skew. For measuring durations within the same JVM, `System.nanoTime()` is more suitable than wall-clock epoch time.
 
-### 7.3. `CompositeData` có schema runtime
+### 7.3. `CompositeData` carries a runtime schema
 
-Một client có thể tự kiểm tra:
+A client can inspect it dynamically:
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 CompositeType type = snapshot.getCompositeType();
 for (String key : type.keySet()) {
     Object value = snapshot.get(key);
-    // Ghi/hiển thị theo policy, không dump secrets.
+    // Record/display according to policy; do not dump secrets.
 }
 ~~~
 
-Nhờ đó client biết những item names hiện có mà không phải compile DTO. Khi cần hình thành dashboard cố định, hãy giữ contract có version để các charts/alerts không thay đổi nghĩa tùy server.
+This lets the client discover available item names without compiling the DTO. When building fixed dashboards, keep a versioned contract so charts and alerts do not silently change meaning across server versions.
 
 ---
 
-## 8. Quản trị dữ liệu không đồng nghĩa quản trị quyền truy cập
+## 8. Managing data does not mean managing access control
 
-### 8.1. Expose ít nhất cần thiết
+### 8.1. Expose the bare minimum necessary
 
-MXBean attributes thường được gọi bởi diagnostics/monitoring clients; đó là một bề mặt quản trị có thể rất nhạy cảm. Không expose:
+MXBean attributes are frequently called by diagnostics/monitoring clients; this is a potentially sensitive management surface. Never expose:
 
-- Raw API keys, passwords, tokens, cookies, database connection strings.
-- Full HTTP headers, session objects, user identities nếu không có privacy policy.
-- Toàn bộ queue payload/PII/transaction IDs tùy ý.
-- Paths/secrets/SSL private-key material.
-- File handles, open sockets, arbitrary object references.
-- Một operation như `setAdminRole`, `downloadAllCustomers` chỉ vì nó là Java method của service.
+- Raw API keys, passwords, tokens, cookies, or database connection strings.
+- Full HTTP headers, session objects, or user identities without a privacy policy.
+- Entire queue payloads, PII, or arbitrary transaction IDs.
+- Paths, secrets, or SSL private-key material.
+- File handles, open sockets, or arbitrary object references.
+- An operation like `setAdminRole` or `downloadAllCustomers` simply because it exists as a Java method on the service.
 
-`getSnapshot` nên trả **counters và state đã được tổng hợp/sanitized**; không trả domain entities chưa được kiểm tra.
+`getSnapshot` should return **aggregated/sanitized counters and state**; never return unvetted domain entities.
 
-### 8.2. Raw MBeanServerConnection có quyền gọi operation
+### 8.2. Raw MBeanServerConnection can invoke operations
 
-Trong demo, generic client không biết class của service nhưng vẫn gọi:
+In the demo, the generic client has no knowledge of the service class, yet still executes:
 
 ~~~java
 connection.invoke(name, "markProcessed",
@@ -862,39 +862,39 @@ connection.invoke(name, "markProcessed",
         new String[]{"int"});
 ~~~
 
-Điều này chứng minh **không cần Java class không đồng nghĩa chỉ được read-only**. Nếu connector cấp quyền gọi operation, client có thể thay đổi state.
+This proves that **not needing Java classes does not mean read-only access**. If the connector permits operation invocation, the client can mutate state.
 
-**Production:** phân biệt quyền **read monitoring** với quyền **invoke management operations**. JMX remote connector phải có authentication, authorization, TLS/network restrictions theo môi trường. Không mở JMX remote port công khai, không tắt auth/SSL cho tiện.
+**Production:** separate **read monitoring** privileges from **invoke management operations** privileges. A JMX remote connector must enforce authentication, authorization, and TLS/network restrictions appropriate to the environment. Never expose a public JMX remote port, and never disable auth/SSL for convenience.
 
-### 8.3. Demo không sử dụng remote JMX
+### 8.3. The demo does not use remote JMX
 
-Mã chạy:
+The executable code uses:
 
 ~~~java
 MBeanServer server = MBeanServerFactory.newMBeanServer("example");
 ~~~
 
-MBeanServer là registry nội bộ, không tự mở TCP port. Nếu muốn kết nối remote qua **JMXConnector**, cần chủ động cấu hình connector và bảo mật, trong đó có credential transport, access control và firewall. **Không sao chép các flags vô hiệu hóa authentication/SSL từ bài hướng dẫn cũ vào production.**
+MBeanServer is an internal registry and does not automatically open a TCP port. Enabling remote access via **JMXConnector** requires explicit connector and security configuration, including credential transport, access control, and firewalls. **Do not copy flags that disable authentication/SSL from legacy tutorials into production.**
 
-Một generic client dùng `MBeanServerConnection` trên remote hoặc local theo API giống nhau về mặt đọc/ghi, nhưng transport/error conditions khác nhau: timeout, authentication, network failure, reconnect và ObjectName lifecycle.
+A generic client uses `MBeanServerConnection` across both remote and local connections with the same read/write API, though transport and error conditions differ: timeouts, authentication, network failures, reconnects, and ObjectName lifecycle.
 
-### 8.4. Phân quyền theo action
+### 8.4. Role-based permissions by action
 
-| Operation/attribute | Ai thường cần | Chính sách |
+| Operation/attribute | Typical audience | Policy |
 | --- | --- | --- |
 | Read queue depth | Metrics collector, operator | Read-only, rate-limited |
 | Read aggregate counts | Dashboard | No PII, low overhead |
 | Read status | Health monitoring | Stable schema |
-| Change limit | Operator đã cấp quyền | Audit, bounds validation |
+| Change limit | Authorized operator | Audit, bounds validation |
 | Pause service | Administrator | Authz, change control |
-| Clear queue/retry tasks | Administrator rất hạn chế | Idempotency/impact guard |
-| Expose secrets | Không nên có | Không xuất qua MXBean |
+| Clear queue/retry tasks | Strictly limited administrator | Idempotency/impact guard |
+| Expose secrets | Should not exist | Do not expose via MXBean |
 
-Nếu hệ thống quan sát cần gọi raw `getAttribute`, nó không phải lý do cấp quyền `invoke` trên toàn bộ MBeanServer.
+Just because an observability system needs raw `getAttribute` does not justify granting `invoke` across the entire MBeanServer.
 
-### 8.5. Operation cần validate inputs
+### 8.5. Operations must validate inputs
 
-`markProcessed(int delta)` trong demo có:
+`markProcessed(int delta)` in the demo enforces:
 
 ~~~java
 if (delta <= 0 || delta > 1000) {
@@ -903,325 +903,325 @@ if (delta <= 0 || delta > 1000) {
 processed.addAndGet(delta);
 ~~~
 
-Input `3` là giả để thấy counter đổi 7→10. Với production, management operation phải kiểm tra bounds, identity, policy, conflict/idempotency, không được block vô hạn hoặc tạo resource leak.
+Input `3` is dummy data to show the counter changing 7→10. In production, management operations must validate bounds, identity, policy, and conflict/idempotency, and must never block indefinitely or leak resources.
 
 ---
 
-## 9. Hiệu năng, concurrency và observability
+## 9. Performance, concurrency, and observability
 
-### 9.1. `getAttribute` có thể chạy code của bạn
+### 9.1. `getAttribute` can execute your code
 
-Khi một monitoring collector gọi `getAttribute(name,"Snapshot")`, JMX introspection có thể gọi method `getSnapshot()` do bạn viết. Đó **không phải một phép đọc field miễn phí**. Nếu getter gọi database lớn, network, lock lâu hoặc duyệt hàng triệu queue items, collector có thể làm ảnh hưởng service.
+When a monitoring collector calls `getAttribute(name,"Snapshot")`, JMX introspection can invoke the `getSnapshot()` method you wrote. It is **not a free field read**. If the getter performs heavy database queries, network calls, long locks, or iterates over millions of queue items, the collector can degrade service performance.
 
-**Nguyên tắc:**
-- Getter nhẹ và không làm side effects.
-- Trả cached/aggregated snapshots nếu tính toán tốn kém.
-- Không trả unbounded `List`/Map; có quotas.
-- Không khóa tài nguyên nóng quá lâu.
-- Giới hạn call frequency/parallelism theo cấu hình quản trị.
-- Metrics có timestamp/quality flag nếu data cache bị stale.
+**Principles:**
+- Keep getters lightweight and free of side effects.
+- Return cached/aggregated snapshots if computation is expensive.
+- Never return unbounded `List`/Map structures; enforce quotas.
+- Do not hold hot locks for long durations.
+- Limit call frequency/parallelism according to management configuration.
+- Include timestamps/quality flags on metrics if cached data can be stale.
 
 ### 9.2. Thread safety
 
-Một MXBean có thể bị gọi đồng thời bởi nhiều threads/callers. Dùng `AtomicLong` cho các counters đơn giản như demo. Với state phức tạp, sử dụng immutable state snapshots, locks được thiết kế tốt hoặc event counters phù hợp.
+An MXBean can be invoked concurrently by multiple threads/callers. Use `AtomicLong` for simple counters as in the demo. For complex state, use immutable state snapshots, well-designed locks, or appropriate event counters.
 
-**Không trả trực tiếp mutable collections** chứa state nội bộ. Java MXBean mapping có thể chuyển đổi data, nhưng getters vẫn phải lấy một snapshot hợp lệ trong môi trường đồng thời.
+**Never directly return mutable collections** holding internal state. Java MXBean mapping converts the data, but getters must still capture a valid snapshot in a concurrent environment.
 
 ### 9.3. Snapshot consistency
 
-Nếu muốn báo `processed`, `failed`, `inFlight`, `queueDepth` và timestamp nhất quán, nên tạo một record được cập nhật/đọc **trong cùng một critical section hoặc immutable publication boundary**. Nhiều `getAttribute` độc lập sẽ không đảm bảo các values thuộc một thời điểm.
+If you need to report `processed`, `failed`, `inFlight`, `queueDepth`, and a timestamp consistently, construct a record updated/read **within the same critical section or immutable publication boundary**. Multiple independent `getAttribute` calls will not guarantee values from the same point in time.
 
-Bản thân việc CompositeData gộp fields **không bảo đảm tính nguyên tử** nếu getter lấy thông tin từ nhiều mutable objects không đồng bộ.
+CompositeData grouping fields together **does not itself guarantee atomicity** if the getter reads from multiple unsynchronized mutable objects.
 
-### 9.4. Kiểu dữ liệu quá lớn
+### 9.4. Oversized data structures
 
-Một `Map<String, List<Record>>` có thể convert thành TabularData/CompositeData lồng nhau, nhưng nếu chứa hàng trăm nghìn entries, nó sẽ làm tăng allocations, CPU/JMX payload và timeout. Với dữ liệu quản trị:
+A `Map<String, List<Record>>` can convert to nested TabularData/CompositeData, but if it contains hundreds of thousands of entries, it will drive up allocations, CPU/JMX payload size, and timeouts. For management data:
 
-- Dùng aggregates (counts/histograms) thay vì raw payload.
-- Có limit/maxRows rõ.
-- Dùng String codes thay vì objects khó convert.
-- Có pagination khi dùng một API thích hợp; MXBean có thể không phải chỗ tốt cho data dumps lớn.
-- Tránh long-running operation trên management thread.
+- Use aggregates (counts/histograms) instead of raw payloads.
+- Enforce explicit limits/maxRows.
+- Use String codes rather than complex hard-to-convert objects.
+- Use pagination via an appropriate API; MXBean may not be suitable for large data dumps.
+- Avoid long-running operations on management threads.
 
-### 9.5. `MBeanInfo` và versioned schema cache
+### 9.5. `MBeanInfo` and versioned schema caching
 
-Client có thể cache metadata để giảm lookup, nhưng phải refresh khi MBean bị unregister/re-register hoặc schema thay đổi. Một ObjectName có thể được dùng lại bởi bean phiên bản mới; **ObjectName giống nhau không đồng nghĩa schema hoàn toàn giống nhau**.
+Clients may cache metadata to reduce lookups, but must refresh it when an MBean is unregistered/re-registered or when the schema changes. An ObjectName can be reused by a newer version of a bean; **the same ObjectName does not imply an identical schema**.
 
 ---
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Viết Standard MBean trả DTO tùy ý rồi mong generic client không cần class | Standard MBean không tự đảm bảo MXBean open mapping | Dùng MXBean interface |
-| Gắn `@MXBean` lên class thay vì public interface | Không tạo interface contract như mong đợi | Annotate public interface |
-| Đặt interface không public/không đúng convention | JMX có thể không nhận là MXBean | Public interface hoặc @MXBean |
-| Dùng `Object`/domain aggregate arbitrary | Không có conversion/reconstructibility chắc chắn | DTO/OpenType-compatible types |
-| Trả DTO có getters không convertible | Mapping thất bại | Giữ fields đơn giản |
-| Đổi item name mà không version | Generic clients cũ fail | Stable schema/compat tests |
-| Đổi enum constant không migration | Typed proxy/client cũ không hiểu | Versioned/state fallback |
-| Bắt buộc client import Snapshot để đọc | Mất lợi ích generic interoperability | MBeanServerConnection + CompositeData |
-| Cast getAttribute("Snapshot") sang Snapshot | Runtime trả CompositeData | Cast CompositeData |
-| Cast List getter sang List | Raw MXBean mapping trả array | Cast String[]/appropriate array |
-| Cast Map getter sang Map | Raw MXBean mapping trả TabularData | Cast TabularData |
-| Cast enum getter sang enum | Raw mapping trả String | Cast String |
-| Nhầm Snapshot với snapshot | Case-sensitive attribute names | Đọc MBeanInfo |
-| Sai method signature khi invoke | ReflectionException/operation lookup fail | Dùng `"int"` cho int |
-| Tưởng MBeanInfo metadata bảo đảm truy cập | Connector policy có thể từ chối | Authn/authz rõ |
-| Đăng ký trùng ObjectName | InstanceAlreadyExistsException | Naming/lifecycle đúng |
-| Không unregister MXBean | Stale registry/leak | Cleanup |
-| Getter trả mutable internal list | Race/lộ state | Immutable/defensive snapshots |
-| Dùng nhiều getter để lấy atomic snapshot | Dữ liệu khác thời điểm | Composite snapshot được đồng bộ |
-| Getter query database nặng | Ảnh hưởng service latency | Cached metrics/limits |
-| Mở JMX remote không auth/TLS | Rủi ro nghiêm trọng | Secure JMX |
-| Cho generic client invoke operation nguy hiểm | Thiếu authorization | Least privilege |
-| Log secrets qua JMX attrs | Lộ dữ liệu nội bộ | Redaction/minimal exposure |
-| Không test client-server version mismatch | Break schema | Compatibility matrix |
-| Diễn giải “class-free” là “schema-free” | Client vẫn cần item names/units | Document OpenData contract |
+| Writing a Standard MBean returning arbitrary DTOs and expecting class-free clients | Standard MBean does not enforce MXBean open mapping | Use an MXBean interface |
+| Putting `@MXBean` on a class instead of a public interface | Does not create the expected interface contract | Annotate the public interface |
+| Making the interface non-public / wrong convention | JMX may not recognize it as an MXBean | Public interface or `@MXBean` |
+| Using arbitrary `Object`/domain aggregates | No reliable conversion/reconstructibility | Use DTO/OpenType-compatible types |
+| Returning a DTO with non-convertible getters | Mapping fails | Keep fields simple |
+| Renaming items without versioning | Older generic clients fail | Stable schema / compat tests |
+| Changing enum constants without migration | Older typed proxies/clients fail to recognize them | Versioned / state fallback |
+| Forcing clients to import `Snapshot` to read data | Loses generic interoperability benefits | `MBeanServerConnection` + `CompositeData` |
+| Casting `getAttribute("Snapshot")` to `Snapshot` | Runtime returns `CompositeData` | Cast to `CompositeData` |
+| Casting a List getter to `List` | Raw MXBean mapping returns an array | Cast to `String[]`/appropriate array |
+| Casting a Map getter to `Map` | Raw MXBean mapping returns `TabularData` | Cast to `TabularData` |
+| Casting an enum getter to the enum type | Raw mapping returns `String` | Cast to `String` |
+| Confusing `Snapshot` with `snapshot` | Attribute names are case-sensitive | Inspect `MBeanInfo` |
+| Wrong method signature in `invoke` | `ReflectionException`/operation lookup failure | Use `"int"` for `int` |
+| Assuming `MBeanInfo` metadata grants access | Connector policy can still deny | Explicit authn/authz |
+| Registering duplicate ObjectName | `InstanceAlreadyExistsException` | Proper naming/lifecycle |
+| Not unregistering MXBean | Stale registry/leak | Cleanup |
+| Getter returning a mutable internal list | Races/exposed state | Immutable/defensive snapshots |
+| Using multiple getters for an atomic snapshot | Data from different points in time | Synchronized composite snapshot |
+| Getter running heavy database queries | Impacts service latency | Cached metrics/limits |
+| Exposing remote JMX without auth/TLS | Severe security risk | Secure JMX |
+| Allowing generic clients to invoke dangerous operations | Missing authorization | Least privilege |
+| Logging secrets via JMX attrs | Internal data leakage | Redaction/minimal exposure |
+| Not testing client-server version mismatch | Breaks schema | Compatibility matrix |
+| Interpreting “class-free” as “schema-free” | Clients still need item names/units | Document OpenData contract |
 
-### 10.1. `NotCompliantMBeanException` khi đăng ký
+### 10.1. `NotCompliantMBeanException` at registration
 
-Nguyên nhân phổ biến:
+Common causes:
 
-- Không có public management interface hợp lệ.
-- Interface không được nhận dạng là MXBean hoặc Standard MBean.
-- Type trong interface không convertible.
-- Method parameters không reconstructible.
-- Getter/setter names clash hoặc generic/type mapping không hợp lệ.
-- Implementation không đúng interface.
+- No valid public management interface.
+- Interface is not recognized as an MXBean or Standard MBean.
+- A type in the interface is not convertible.
+- Method parameters are not reconstructible.
+- Clashing getter/setter names or invalid generic/type mapping.
+- Implementation does not implement the interface properly.
 
-Hướng xử lý: kiểm tra `@MXBean`/suffix, public visibility, signatures, type mapping và `MBeanServer.registerMBean` trong unit test trước khi deploy. Không dùng catch rồi bỏ và “giả định MXBean đã chạy”.
+Resolution: verify `@MXBean`/suffix, public visibility, signatures, type mapping, and `MBeanServer.registerMBean` in unit tests before deploying. Never catch and ignore it while assuming the MXBean is running.
 
 ### 10.2. `AttributeNotFoundException`
 
-Có thể do:
+Can be caused by:
 
 ~~~java
-// Sai: "snapshot" viết thường.
+// Wrong: lowercase "snapshot".
 connection.getAttribute(name, "snapshot");
 
-// Đúng cho getSnapshot().
+// Correct for getSnapshot().
 connection.getAttribute(name, "Snapshot");
 ~~~
 
-Tránh hardcode đoán tên theo camelCase; dùng `getMBeanInfo` và contract/version.
+Avoid hardcoding camelCase guesses; inspect `getMBeanInfo` and the versioned contract.
 
-### 10.3. `ClassCastException` tại generic client
+### 10.3. `ClassCastException` in a generic client
 
-Nếu client cast `getAttribute("Counters")` sang `Map`, trong khi Open Data là `TabularData`, sẽ lỗi. Tương tự cast `Snapshot` sang server record hoặc `Labels` sang List. Dùng MXBean mapping table và metadata.
+If a client casts `getAttribute("Counters")` to `Map` when Open Data is `TabularData`, it will fail. Same for casting `Snapshot` to the server record or `Labels` to `List`. Follow the MXBean mapping table and metadata.
 
-### 10.4. `ReflectionException` hoặc `MBeanException` khi invoke
+### 10.4. `ReflectionException` or `MBeanException` on `invoke`
 
-Raw `invoke` dùng method name, arguments và signature; nếu sai `"int"` thành `"java.lang.Integer"`, có thể không tìm đúng operation. Nếu implementation ném exception, JMX có thể wrap theo API. Client cần phân biệt request invalid, permissions và internal error; không dump secrets/stack trace ra public logs.
+Raw `invoke` takes a method name, arguments, and signature; mistyping `"int"` as `"java.lang.Integer"` can fail operation lookup. If the implementation throws an exception, JMX wraps it according to the API. Clients must distinguish invalid requests, permission denials, and internal errors; never dump secrets/stack traces into public logs.
 
 ---
 
-## 11. Kiểm thử mà không cần server domain classes ở client
+## 11. Testing without server domain classes on the client
 
-### 11.1. Unit test server mapping
+### 11.1. Unit testing server mapping
 
-- Đăng ký MBean dưới ObjectName test.
-- Dùng `getMBeanInfo` kiểm tra attributes/operations.
-- Kiểm tra descriptor `openType` cho Snapshot là CompositeType.
-- `getAttribute("Snapshot")` trả CompositeData và `processed/waiting/state` đúng.
-- `getAttribute("Counters")` trả TabularData, có rows key/value đúng.
-- `getAttribute("Labels")` trả `String[]`.
-- `getAttribute("State")` trả String.
-- Raw `invoke(..., "markProcessed", int)` cập nhật state.
-- Typed proxy cùng interface có thể reconstruct record.
-- Unregister sau test, no leaked ObjectName.
+- Register the MBean under a test ObjectName.
+- Use `getMBeanInfo` to inspect attributes/operations.
+- Verify the `openType` descriptor for `Snapshot` is `CompositeType`.
+- `getAttribute("Snapshot")` returns `CompositeData` with correct `processed/waiting/state`.
+- `getAttribute("Counters")` returns `TabularData` with proper key/value rows.
+- `getAttribute("Labels")` returns `String[]`.
+- `getAttribute("State")` returns `String`.
+- Raw `invoke(..., "markProcessed", int)` updates state.
+- A typed proxy with the same interface can reconstruct the record.
+- Unregister after the test with no leaked ObjectName.
 
-### 11.2. Unit test khách độc lập
+### 11.2. Unit testing the independent client
 
-**Biên dịch GenericMxClient trước server** như trong ví dụ. Một CI job có thể giữ GenericMxClient như artifact riêng, build chỉ với JDK/management API mà **không có JAR của server**. Test đảm bảo client không compile-time import DTO.
+**Compile `GenericMxClient` before the server**, as shown in the example. A CI job can keep `GenericMxClient` as a separate artifact, built solely against the JDK/management API **without the server JAR**. This test guarantees the client has no compile-time DTO imports.
 
-Ở runtime, dùng `MBeanServerConnection`/fake fixture hoặc một JMX service test. Assertions tập trung vào **Open Data** thay vì Java record type của service.
+At runtime, use `MBeanServerConnection`/a fake fixture or a test JMX service. Assertions focus on **Open Data** rather than the service's Java record type.
 
-### 11.3. Negative tests không phụ thuộc network
+### 11.3. Network-independent negative tests
 
 | Test | Input | Expected |
 | --- | --- | --- |
-| Attribute tên sai | `"snapshot"` thay `"Snapshot"` | AttributeNotFoundException |
-| Bean chưa đăng ký | ObjectName không tồn tại | InstanceNotFoundException |
-| Invoke sai signature | `"java.lang.Integer"` thay `"int"` | Operation lookup failure |
-| `getAttribute` sai cast | Cast CompositeData thành Snapshot | ClassCastException |
-| Server DTO có unsupported component | Registration/conversion failure | Không nhận như MXBean hợp lệ |
-| Duplicate ObjectName | Register bean thứ hai cùng name | InstanceAlreadyExistsException |
-| Read after unregister | gọi lại ObjectName | InstanceNotFoundException |
-| Invalid delta | markProcessed(0) | Implementation reject; JMX exception wrapping |
-| No OpenType descriptor | Client thấy metadata không phù hợp | Fail schema validation |
-| New CompositeData item | Server thêm property | Generic client cần tolerate nếu phù hợp |
-| Removed/renamed item | Client cũ đọc name đã mất | Schema mismatch |
-| Changed enum state | Server có constant mới | Generic client phải xử lý unknown |
-| Concurrent invokes | Nhiều threads cập nhật counter | Counter/thread safety đúng |
-| Getter throws | Service unavailable | Error response, không crash collector |
-| Payload quá lớn | Map/record nhiều items | Quota/time limits |
-| Remote connector refused | không authenticated | Từ chối, không fallback insecure |
+| Wrong attribute name | `"snapshot"` instead of `"Snapshot"` | `AttributeNotFoundException` |
+| Unregistered bean | Non-existent ObjectName | `InstanceNotFoundException` |
+| Wrong invoke signature | `"java.lang.Integer"` instead of `"int"` | Operation lookup failure |
+| Wrong `getAttribute` cast | Cast `CompositeData` to `Snapshot` | `ClassCastException` |
+| Server DTO with unsupported component | Registration/conversion failure | Rejected as a valid MXBean |
+| Duplicate ObjectName | Register second bean with same name | `InstanceAlreadyExistsException` |
+| Read after unregister | Query ObjectName again | `InstanceNotFoundException` |
+| Invalid delta | `markProcessed(0)` | Implementation rejects; JMX exception wrapping |
+| Missing OpenType descriptor | Client observes incompatible metadata | Schema validation failure |
+| New CompositeData item | Server adds property | Generic client tolerates if appropriate |
+| Removed/renamed item | Older client reads missing name | Schema mismatch |
+| Changed enum state | Server introduces new constant | Generic client handles unknown value |
+| Concurrent invokes | Multiple threads update counter | Accurate counter/thread safety |
+| Getter throws | Service unavailable | Error response, collector does not crash |
+| Oversized payload | Map/record with many items | Quota/time limits enforced |
+| Remote connector refused | Unauthenticated | Rejected, no insecure fallback |
 
-Một số tests là **kế hoạch mở rộng**, không được mô tả như đã chạy trong demo 13 dòng.
+Some of these tests are **expansion plans**, not described as already executed in the 13-line demo.
 
-### 11.4. Integration tests đa JDK
+### 11.4. Cross-JDK integration tests
 
-Dùng Java 17 và runtime production hiện hành để chạy mapping tests. Nếu hỗ trợ khách Java 17 kết nối server Java 26 hoặc ngược lại, thử **cross-version communication qua JMX connector được cấu hình an toàn** trong test environment.
+Use Java 17 and the current production runtime to run mapping tests. If supporting Java 17 clients connecting to Java 26 servers or vice versa, test **cross-version communication over a securely configured JMX connector** in a test environment.
 
 Test:
 
 - Open Type name/type/CompositeData keys.
-- Reconstruct record khi typed proxy.
-- Nullability của getter.
-- List/Map conversion và các generic types.
+- Record reconstruction when using a typed proxy.
+- Getter nullability.
+- List/Map conversions and generic types.
 - Enum state name changes.
 - MBeanInfo descriptor fields.
 - Remote errors, timeout/reconnect/authn/authz.
 - Unregister/re-register ObjectName.
 - Backwards-compatible schema additions.
 
-### 11.5. Tránh so sánh `MBeanInfo.toString()` tuyệt đối
+### 11.5. Avoid brittle `MBeanInfo.toString()` assertions
 
-Metadata có thể mang descriptions/order/descriptors thay đổi giữa implementations/JDKs. Test nên **assert những fields có contract quan trọng** (attribute name/type, descriptor OpenType, operation signatures) thay vì so toàn bộ dump string không cần thiết.
+Metadata descriptions, ordering, or descriptors can vary across implementations/JDKs. Tests should **assert contract-critical fields** (attribute name/type, OpenType descriptor, operation signatures) rather than comparing entire string dumps unnecessarily.
 
-### 11.6. Kiểm thử hiệu năng và security
+### 11.6. Performance and security testing
 
-- Getters có latency tối đa không ảnh hưởng service.
-- Map/list sizes có quota.
-- High-frequency polling không tạo GC pressure lớn.
-- Unauthorized principals không thể invoke write operations.
-- Schema không lộ credentials/PII.
-- JMX remote connector chỉ tiếp cận từ mạng/quyền được phép.
-- Server startup/shutdown/unregister không tạo stale MBeans.
+- Getters stay within maximum latency bounds without impacting the service.
+- Map/list sizes obey quotas.
+- High-frequency polling does not cause excessive GC pressure.
+- Unauthorized principals cannot invoke write operations.
+- Schema does not leak credentials/PII.
+- JMX remote connector is reachable only from authorized networks/principals.
+- Server startup/shutdown/unregister leaves no stale MBeans.
 
 ---
 
-## 12. Nâng cấp ví dụ cho ứng dụng thực
+## 12. Upgrading the example for real applications
 
-### 12.1. Sử dụng platform MBeanServer
+### 12.1. Using the platform MBeanServer
 
-Nếu muốn JConsole/JMC/management client nhận biết custom MXBean trong cùng JVM:
+If you want JConsole/JMC/management clients to see a custom MXBean in the same JVM:
 
 ~~~java
-// MẢNH MINH HỌA:
+// ILLUSTRATIVE SNIPPET:
 MBeanServer server = ManagementFactory.getPlatformMBeanServer();
 ObjectName name = new ObjectName(
         "com.example.service:type=QueueMetrics,name=primary");
 server.registerMBean(queueMetricsService, name);
 ~~~
 
-Đoạn này không phải file runnable độc lập vì `queueMetricsService` cần implementation do ứng dụng cung cấp. Điều cần nhớ: **MBeanServer giữ các beans do bạn đăng ký**; việc cấp remote access vẫn là một bước bảo mật riêng.
+This snippet is not an independent runnable file because `queueMetricsService` requires an application-provided implementation. Remember: **MBeanServer holds the beans you register**; granting remote access remains a separate security step.
 
-### 12.2. Gói DTO và MXBean interface theo version
+### 12.2. Versioning DTOs and MXBean interfaces
 
-Nếu có typed clients, tạo một **management API module** gồm interface/DTO record versioned và kiểm thử compatibility. Nếu có generic clients, công bố Open Data contract theo `ObjectName`, attribute names, CompositeData item names, types, units, permissions.
+If you have typed clients, create a **management API module** containing versioned interfaces/DTO records and run compatibility tests. For generic clients, publish the Open Data contract detailing `ObjectName`, attribute names, CompositeData item names, types, units, and permissions.
 
-Đừng bắt generic clients tải toàn bộ business JAR chỉ để giải mã thống kê.
+Do not force generic clients to pull in the entire business JAR just to decode statistics.
 
-### 12.3. Lưu ý JPMS
+### 12.3. JPMS considerations
 
-Trong ứng dụng modular, server/client cần module **`java.management`**:
+In modular applications, both server and client require the **`java.management`** module:
 
 ~~~java
-// MẢNH MINH HỌA cho module-info.java khi dùng JMX API:
+// ILLUSTRATIVE SNIPPET for module-info.java when using JMX APIs:
 module com.example.management {
     requires java.management;
 }
 ~~~
 
-Nếu code dùng `ManagementFactory` cũng nằm trong `java.management`, không phải mở một module mới. Đối với Java records/DTO qua reflection/JMX, kiểm tra **visibility/exports** cho public management interface/DTO theo JPMS ở module path; không suy tự động rằng mọi private package đều có thể expose ra JMX.
+`ManagementFactory` is also in `java.management`, so no extra module is needed for it. For Java records/DTOs accessed via reflection/JMX, check **visibility/exports** for public management interfaces/DTOs on the module path under JPMS; do not assume every private package can be exposed to JMX automatically.
 
-Trong demo chạy **classpath unnamed module**, nên không cần module-info.java; phần biên dịch Java 17 vẫn là cách chứng minh tính độc lập của client.
+The demo runs on the **classpath unnamed module**, so no `module-info.java` is required; compiling under Java 17 still proves client independence.
 
-### 12.4. Notifications và event streams
+### 12.4. Notifications and event streams
 
-JMX hỗ trợ **notifications** nếu implementation áp dụng NotificationBroadcaster/NotificationEmitter; có thể hữu ích khi trạng thái thay đổi. Nhưng notifications không tự tương đương một durable event queue, không đảm bảo mọi client nhận đủ events qua network failure nếu không có cơ chế riêng.
+JMX supports **notifications** when an implementation uses `NotificationBroadcaster`/`NotificationEmitter`; this can be useful for state changes. However, notifications are not equivalent to a durable event queue and do not guarantee every client receives all events across network failures without dedicated mechanisms.
 
-Với dữ liệu metrics liên tục, đôi khi một exporter/pull endpoint theo tiêu chuẩn monitoring phù hợp hơn việc mỗi client polling MXBean nặng. Chọn công cụ theo yêu cầu vận hành.
+For continuous metrics streams, a standard monitoring exporter/pull endpoint is sometimes more appropriate than having every client heavily poll MXBeans. Choose the tool that fits operational requirements.
 
-### 12.5. Khi nào không nên dùng MXBean?
+### 12.5. When NOT to use MXBeans
 
-- Truyền bulk domain records hoặc raw user data.
-- Thực hiện REST/public API cho khách bên ngoài không có JMX tooling.
-- Đẩy async jobs lớn/streaming messages.
-- Chứa secrets hoặc remote management operations chưa phân quyền.
-- Yêu cầu schema phức tạp/version negotiation tốt hơn một giao thức chuyên dụng.
-- Tăng số lượng attributes/maps quá lớn hoặc dynamic ObjectNames không kiểm soát.
+- Transferring bulk domain records or raw user data.
+- Serving REST/public APIs to external clients without JMX tooling.
+- Pushing large async jobs or streaming messages.
+- Holding secrets or unauthenticated remote management operations.
+- Requiring complex schema/version negotiation better served by a dedicated protocol.
+- Proliferating excessive attributes/maps or uncontrolled dynamic ObjectNames.
 
-MXBean đặc biệt hợp cho **trạng thái JVM/component, counters, configuration readouts và vài operations quản trị đã kiểm soát**.
-
----
-
-## 13. Bài tập tự luyện
-
-1. Chạy hai file theo đúng thứ tự biên dịch client trước server; chỉ ra vì sao GenericMxClient không import service class.
-2. Đổi name `QueueView` thành `QueueViewMXBean` và bỏ `@MXBean`, kiểm tra interface detection.
-3. Đổi field `waiting` trong Snapshot thành `pending` và kiểm tra điều gì xảy ra ở generic client cũ.
-4. Thêm `timestampEpochMillis` vào Snapshot; cập nhật mapping/documentation và test.
-5. Thêm attribute `getWorkerNames()` trả `List<String>`, kiểm tra raw getAttribute có `String[]`.
-6. Thêm Map<String,Long> stats, đọc qua TabularData.
-7. Thử enum State thêm `DRAINING`, kiểm tra generic client đọc String và typed client nhận enum mới.
-8. Viết một generic inspector lặp `MBeanInfo.getAttributes` và hiển thị OpenType metadata, không import domain DTO.
-9. Viết generic `CompositeData` renderer lặp keys và sanitize values.
-10. Viết renderer cho `TabularData`, tách key/value và không giả định row iteration order.
-11. Thử `JMX.newMXBeanProxy` với interface có sẵn ở client, so sánh với raw getAttribute.
-12. Thử `JMX.newMBeanProxy` trên cùng MXBean complex data, giải thích vì sao không phù hợp typed mapping.
-13. Đổi method `markProcessed(int)` thành `markProcessed(long)` và quan sát raw invoke cần signature `"long"`.
-14. Thử invalid delta=0, xác định exception contract/side effects.
-15. Đăng ký hai MBeans cùng ObjectName và bắt InstanceAlreadyExistsException.
-16. Unregister rồi gọi getAttribute lại, kiểm tra InstanceNotFoundException.
-17. Trả DTO JavaBean có @ConstructorProperties thay record và kiểm tra typed proxy.
-18. Tạo một DTO record chứa unsupported type, xác nhận registration/conversion failure.
-19. Dùng một snapshot với hai counters mutable khác nhau, viết test race và thêm atomic publication.
-20. Thêm staleSnapshotTimestamp và định nghĩa sampling period.
-21. Thêm rate limiting cho read/invoke trên management boundary.
-22. Thiết kế permissions READ vs INVOKE đối với JMX remote connector.
-23. Tạo một mô hình DTO không chứa credentials/PII; kiểm thử redaction.
-24. Dùng `ManagementFactory.getPlatformMBeanServer()` trong test process cô lập, đăng ký rồi unregister custom MXBean.
-25. Chạy trên Java 17 và 26, đối chiếu Open Types của record/list/map/enum.
-26. Viết integration test client JDK-only chạy ở một JVM khác qua connector **đã xác thực**.
-27. Xây schema contract versioning và test client cũ khi server thêm field mới.
-28. Thử queryNames có pattern giới hạn và kiểm tra không lộ beans không được phép.
-29. Đặt quotas để không trả Map hàng triệu entries.
-30. So sánh MXBean với một metrics exporter, xác định khi nào chỉ cần counters, khi nào cần API chuyên dụng.
+MXBeans are particularly well suited for **JVM/component state, counters, configuration readouts, and a few controlled administrative operations**.
 
 ---
 
-## 14. Checklist đưa MXBean tùy biến vào production
+## 13. Practice exercises
 
-- [ ] Có public interface đúng chuẩn MXBean hoặc `@MXBean`.
-- [ ] Interface phơi bày **chỉ** attributes/operations cần quản trị.
-- [ ] Mọi parameter và return type theo MXBean OpenType mapping rules.
-- [ ] DTO record/bean fields có names, units, nullability và types rõ.
-- [ ] Dữ liệu dynamic raw client đọc được qua CompositeData/TabularData/arrays.
-- [ ] Không bắt generic client import domain classes của server.
-- [ ] Không nhầm `JMX.newMXBeanProxy` typed client với class-free generic client.
-- [ ] Đọc MBeanInfo và OpenType descriptor để validate schema.
-- [ ] Tránh thay field names/types/units âm thầm; có schema evolution plan.
-- [ ] Không expose arbitrary domain objects, sockets, locks, threads hoặc secrets.
-- [ ] Các getter nhẹ, có size limits, không block/network không kiểm soát.
-- [ ] Snapshot data nhất quán theo concurrency guarantees đã công bố.
-- [ ] Dùng AtomicLong/immutable snapshots hoặc synchronization đúng nơi.
-- [ ] Operation có bounds validation, authorization và audit.
-- [ ] ObjectName ổn định và không duplicate trong cùng MBeanServer.
-- [ ] Register khi startup, unregister khi component shutdown.
-- [ ] Generic client xử lý AttributeNotFound/InstanceNotFound/schema mismatch.
-- [ ] Raw invoke dùng đúng Java/JMX method signature.
-- [ ] Không vô hiệu hóa TLS/auth cho remote management connector.
-- [ ] Giới hạn mạng, credentials, quyền READ và INVOKE riêng.
-- [ ] Không dump MBean attrs chứa dữ liệu nhạy cảm vào public logs.
-- [ ] Có tests cho record→CompositeData, Map→TabularData, List→array, enum→String.
-- [ ] Có test client compile mà không phụ thuộc service-specific DTO/JAR.
-- [ ] Có test typed proxy reconstruct record (nếu typed clients cần).
-- [ ] Có tests cho concurrent polling và operation invocation.
-- [ ] Có compatibility tests giữa JDK/client/server versions đang hỗ trợ.
-- [ ] Không dùng một MBean để thay REST/database/event stream khi use case không phù hợp.
+1. Run the two files in the exact compile order (client before server); explain why `GenericMxClient` does not import any service class.
+2. Rename `QueueView` to `QueueViewMXBean` and remove `@MXBean`; verify interface detection.
+3. Rename the `waiting` field in `Snapshot` to `pending` and observe what happens in the old generic client.
+4. Add `timestampEpochMillis` to `Snapshot`; update the mapping/documentation and tests.
+5. Add a `getWorkerNames()` attribute returning `List<String>`; verify raw `getAttribute` returns `String[]`.
+6. Add `Map<String,Long> stats` and read it through `TabularData`.
+7. Add `DRAINING` to the `State` enum; verify the generic client reads a String and the typed client receives the new enum constant.
+8. Write a generic inspector iterating over `MBeanInfo.getAttributes` and printing OpenType metadata without importing domain DTOs.
+9. Write a generic `CompositeData` renderer that iterates over keys and sanitizes values.
+10. Write a renderer for `TabularData` extracting key/value without assuming row iteration order.
+11. Try `JMX.newMXBeanProxy` with the interface available on the client and compare with raw `getAttribute`.
+12. Try `JMX.newMBeanProxy` on the same complex MXBean data; explain why it does not suit typed OpenData mapping.
+13. Change `markProcessed(int)` to `markProcessed(long)` and observe that raw `invoke` requires the `"long"` signature.
+14. Test invalid `delta=0` and inspect the exception contract/side effects.
+15. Register two MBeans with the same ObjectName and catch `InstanceAlreadyExistsException`.
+16. Unregister and call `getAttribute` again; verify `InstanceNotFoundException`.
+17. Return a JavaBean DTO with `@ConstructorProperties` instead of a record and verify the typed proxy.
+18. Create a DTO record containing an unsupported type and confirm registration/conversion failure.
+19. Use a snapshot with two separate mutable counters, write a race test, and add atomic publication.
+20. Add `staleSnapshotTimestamp` and define a sampling period.
+21. Add rate limiting for reads/invocations at the management boundary.
+22. Design separate `READ` vs `INVOKE` permissions for a JMX remote connector.
+23. Build a DTO model containing zero credentials/PII; test redaction.
+24. Use `ManagementFactory.getPlatformMBeanServer()` in an isolated test process, registering and unregistering a custom MXBean.
+25. Run on Java 17 and 26, comparing the Open Types of record/list/map/enum.
+26. Write an integration test with a JDK-only client running in a separate JVM over an **authenticated** connector.
+27. Design schema contract versioning and test an older client when the server adds a new field.
+28. Test `queryNames` with a scoped pattern and ensure unauthorized beans are not exposed.
+29. Enforce quotas so Maps never return millions of entries.
+30. Compare MXBean with a metrics exporter; identify when simple counters suffice versus when a dedicated API is needed.
 
-## Kết luận
+---
 
-**MXBean tùy biến** cho phép service định nghĩa một management API thuận tiện bằng Java interface/DTO nhưng vẫn trao đổi **Open Data chuẩn** khi đi qua `MBeanServerConnection`. Một generic client **không cần lớp `Snapshot`, `QueueService` hay `QueueView` phía server** vẫn đọc được dữ liệu, vì record được ánh xạ thành `CompositeData`, Map thành `TabularData`, List thành array và enum thành String. `JMX.newMXBeanProxy` vẫn có vai trò khi client muốn một **typed API**, nhưng lúc đó client cần management interface/model tương ứng.
+## 14. Production checklist for custom MXBeans
 
-Cách thiết kế đúng là **management contract nhỏ, có Open Types ổn định, schema/units rõ ràng, data snapshots an toàn**, kèm xác thực/phân quyền cho các operations, thread safety, limits và register/unregister lifecycle. **“Không phụ thuộc class” không đồng nghĩa “không phụ thuộc schema” hoặc “mặc nhiên an toàn khi mở JMX remote”.**
+- [ ] Public interface follows MXBean naming convention or uses `@MXBean`.
+- [ ] Interface exposes **only** necessary management attributes/operations.
+- [ ] Every parameter and return type follows MXBean OpenType mapping rules.
+- [ ] DTO record/bean fields have clear names, units, nullability, and types.
+- [ ] Dynamic raw clients can read data via `CompositeData`/`TabularData`/arrays.
+- [ ] Generic clients are not forced to import server domain classes.
+- [ ] `JMX.newMXBeanProxy` typed clients are not confused with class-free generic clients.
+- [ ] `MBeanInfo` and OpenType descriptors are read to validate the schema.
+- [ ] Silent changes to field names/types/units are avoided; a schema evolution plan exists.
+- [ ] No arbitrary domain objects, sockets, locks, threads, or secrets are exposed.
+- [ ] Getters are lightweight, size-bounded, and do not perform uncontrolled blocking/network calls.
+- [ ] Snapshot data is consistent per documented concurrency guarantees.
+- [ ] `AtomicLong`/immutable snapshots or proper synchronization are used where needed.
+- [ ] Operations enforce bounds validation, authorization, and auditing.
+- [ ] ObjectNames are stable and never duplicated in the same MBeanServer.
+- [ ] Registered at startup, unregistered at component shutdown.
+- [ ] Generic clients handle `AttributeNotFound`/`InstanceNotFound`/schema mismatch.
+- [ ] Raw `invoke` uses exact Java/JMX method signatures.
+- [ ] TLS/auth is never disabled on remote management connectors.
+- [ ] Network access, credentials, and READ vs INVOKE permissions are segregated.
+- [ ] MBean attributes containing sensitive data are never dumped to public logs.
+- [ ] Tests cover record→CompositeData, Map→TabularData, List→array, enum→String.
+- [ ] Test confirms client compiles without depending on service-specific DTOs/JARs.
+- [ ] Test covers typed proxy record reconstruction (if typed clients are used).
+- [ ] Tests cover concurrent polling and operation invocation.
+- [ ] Compatibility tests exist across supported JDK/client/server versions.
+- [ ] An MBean is not used to replace REST/databases/event streams when the use case does not fit.
 
-Ví dụ Java 17+ đã chứng minh điều này bằng **hai lần biên dịch độc lập và 13 dòng stdout được kiểm chứng**. Chỉ dùng dữ liệu giả, local MBeanServer, không mở remote connector và không để lại MBean trong registry sau khi chạy.
+## Conclusion
 
-**Tài liệu chính thức hiện hành:**
+**Custom MXBeans** allow a service to define a convenient management API using Java interfaces/DTOs while exchanging **standard Open Data** across `MBeanServerConnection`. A generic client **does not need the server's `Snapshot`, `QueueService`, or `QueueView` classes** to read data, because records map to `CompositeData`, Maps to `TabularData`, Lists to arrays, and enums to Strings. `JMX.newMXBeanProxy` still plays a role when a client wants a **typed API**, in which case the client needs the corresponding management interface and model types.
+
+Sound design means a **small management contract, stable Open Types, explicit schemas/units, and safe data snapshots**, paired with authentication/authorization for operations, thread safety, quotas, and a clean register/unregister lifecycle. **“Class-free” does not mean “schema-free” or “safe by default when remote JMX is enabled”.**
+
+The Java 17+ example proved this through **two independent compilations and 13 verified lines of stdout**, using dummy data, a local MBeanServer, no remote connector, and leaving no MBean in the registry afterward.
+
+**Current official documentation:**
 
 - [MXBean specification — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html)
 - [MXBean specification — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MXBean.html)

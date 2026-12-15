@@ -1,8 +1,8 @@
-# pre(), build() và optional() trong Runtime.Version (Java 10+)
+# pre(), build(), and optional() in Runtime.Version (Java 10+)
 
-## 1. Bài toán: một phiên bản Java có nhiều phần thông tin khác nhau
+## 1. Problem: A Java Version Has Different Pieces of Information
 
-Khi kiểm tra JDK hoặc JVM, bạn có thể gặp các chuỗi như:
+When inspecting a JDK or JVM, you may encounter strings such as:
 
 ```text
 10
@@ -13,18 +13,18 @@ Khi kiểm tra JDK hoặc JVM, bạn có thể gặp các chuỗi như:
 21+35
 ```
 
-Các chuỗi đều giống “số phiên bản”, nhưng chúng **không nói cùng một điều**:
+All these strings look like "version numbers," but they **do not say the same thing**:
 
-- `10` chỉ mang **số phiên bản** (*version number*).
-- `10-ea` có nhãn **pre-release** là `ea`.
-- `10+-ea` có thông tin **optional** là `ea`, **không có** nhãn pre-release.
-- `10-ea+5` mang cả nhãn pre-release `ea` và **build number** `5`.
-- `17.0.10+7-LTS` mang số phiên bản `17.0.10`, **build** `7` và nhãn bổ sung `LTS`.
-- `21+35` có FEATURE=21 và build=35, không có pre-release hay optional data.
+- `10` carries only a **version number**.
+- `10-ea` has a **pre-release** label `ea`.
+- `10+-ea` has **optional** information `ea`, and **no** pre-release label.
+- `10-ea+5` carries both the pre-release label `ea` and **build number** `5`.
+- `17.0.10+7-LTS` carries version number `17.0.10`, **build** `7`, and extra label `LTS`.
+- `21+35` has FEATURE=21 and build=35, with no pre-release or optional data.
 
-Từ Java 9, `java.lang.Runtime.Version` đã biểu diễn một version string có cấu trúc. Với mô hình **time-based release versioning** được làm rõ trong Java 10 (JEP 322), lớp này tiếp tục là cách chuẩn để **phân tích và so sánh phiên bản Java** thay vì cắt chuỗi bằng các dấu `.`, `-`, `+` theo cảm tính.
+Since Java 9, `java.lang.Runtime.Version` has represented a structured version string. With the **time-based release versioning** model clarified in Java 10 (JEP 322), this class remains the standard way to **parse and compare Java versions** instead of splitting strings on `.`, `-`, and `+` by guesswork.
 
-Ba phương thức là trọng tâm:
+The three central methods are:
 
 ```java
 java.util.Optional<String> pre = version.pre();
@@ -32,61 +32,61 @@ java.util.Optional<Integer> build = version.build();
 java.util.Optional<String> extra = version.optional();
 ```
 
-`version` ở đây là một biến kiểu `Runtime.Version` đã được tạo hợp lệ. Đây là **đoạn minh họa trong thân phương thức**, không phải một chương trình độc lập.
+Here `version` is a validly created variable of type `Runtime.Version`. This is **an illustrative snippet inside a method body**, not a standalone program.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này bạn cần:
+After this lesson you should be able to:
 
-1. Phân biệt **version number**, **pre-release identifier**, **build number** và **optional metadata**.
-2. Đọc đúng kiểu kết quả của `pre()`, `build()` và `optional()`.
-3. Phân biệt chắc chắn `10-ea` với `10+-ea`.
-4. Tránh nhầm `build()` với `feature()` hoặc `update()`.
-5. Sử dụng `Optional` an toàn khi thiếu một thành phần.
-6. Hiểu ảnh hưởng của pre/build/optional đến `compareTo()`, `compareToIgnoreOptional()`, `equals()` và `equalsIgnoreOptional()`.
-7. Phân biệt phiên bản **được parse từ văn bản** với phiên bản **runtime thực sự đang chạy**.
-8. Không suy diễn hợp đồng LTS, tính ổn định hay bảo mật chỉ từ một nhãn chuỗi.
+1. Distinguish **version number**, **pre-release identifier**, **build number**, and **optional metadata**.
+2. Read the exact return types of `pre()`, `build()`, and `optional()`.
+3. Reliably distinguish `10-ea` from `10+-ea`.
+4. Avoid confusing `build()` with `feature()` or `update()`.
+5. Use `Optional` safely when a component is absent.
+6. Understand how pre/build/optional affect `compareTo()`, `compareToIgnoreOptional()`, `equals()`, and `equalsIgnoreOptional()`.
+7. Distinguish a version **parsed from text** from the **actual running runtime** version.
+8. Avoid inferring LTS contracts, stability, or security from a string label alone.
 
-Những kiến thức được trình bày đều **còn áp dụng trong Java hiện đại**. Ví dụ đầy đủ có thể biên dịch với `javac --release 10` và không sử dụng các accessor Java đã deprecated.
+All concepts presented **remain applicable in modern Java**. The complete example can compile with `javac --release 10` and uses no deprecated Java accessors.
 
-## 2. Runtime.Version là gì?
+## 2. What Is Runtime.Version?
 
-`Runtime.Version` là một nested class của `java.lang.Runtime`, mô tả **một version string của Java SE implementation**. Bạn có thể lấy object này từ hai nguồn chủ yếu:
+`Runtime.Version` is a nested class of `java.lang.Runtime` describing **a version string of a Java SE implementation**. You can obtain this object from two primary sources:
 
 ```java
-// A. Phiên bản của JVM đang chạy chính đoạn code hiện tại:
+// A. Version of the JVM currently running this code:
 Runtime.Version actualRuntime = Runtime.version();
 
-// B. Một chuỗi cụ thể cần phân tích:
+// B. A specific string to parse:
 Runtime.Version example = Runtime.Version.parse("21.0.2+13-LTS");
 ```
 
-Hai cách có ý nghĩa khác nhau:
+The two approaches have different meanings:
 
-- `Runtime.version()` đọc phiên bản của **runtime hiện tại**.
-- `Runtime.Version.parse(text)` chỉ **phân tích text bạn cung cấp**. Nó không kiểm tra rằng JDK tương ứng đã được cài, không tải JDK, không xác nhận bản phát hành có thật, không xác nhận hợp đồng hỗ trợ của vendor.
+- `Runtime.version()` reads the version of the **current runtime**.
+- `Runtime.Version.parse(text)` only **parses the text you supply**. It does not verify that the corresponding JDK is installed, does not download any JDK, does not confirm the release actually exists, and does not verify a vendor support contract.
 
-Ví dụ phân tích `"25.0.1+8-LTS"` trên một JVM 17 hoặc 24 **không biến JVM đó thành Java 25**. Đây là một cách biểu diễn version string, không phải chức năng chuyển đổi runtime.
+For example, parsing `"25.0.1+8-LTS"` on a JVM 17 or 24 **does not turn that JVM into Java 25**. It is a version-string representation, not a runtime switching facility.
 
-Một số accessor liên quan:
+Related accessors:
 
-| API | Kiểu trả về | Nội dung |
+| API | Return Type | Content |
 | --- | --- | --- |
-| `feature()` | `int` | Số feature release, ví dụ 21 |
-| `interim()` | `int` | Phần INTERIM hoặc 0 khi không có |
-| `update()` | `int` | Phần UPDATE hoặc 0 khi không có |
-| `patch()` | `int` | Phần PATCH hoặc 0 khi không có |
-| `version()` | `List<Integer>` | Dãy các thành phần **số**, không gồm pre/build/optional |
-| **`pre()`** | **`Optional<String>`** | Nhãn pre-release, khi có |
-| **`build()`** | **`Optional<Integer>`** | Build number, khi có |
-| **`optional()`** | **`Optional<String>`** | Thông tin build bổ sung, khi có |
-| `toString()` | `String` | Chuỗi biểu diễn phiên bản |
+| `feature()` | `int` | Feature release number, e.g., 21 |
+| `interim()` | `int` | INTERIM part or 0 when absent |
+| `update()` | `int` | UPDATE part or 0 when absent |
+| `patch()` | `int` | PATCH part or 0 when absent |
+| `version()` | `List<Integer>` | Sequence of **numeric** components, excluding pre/build/optional |
+| **`pre()`** | **`Optional<String>`** | Pre-release label, when present |
+| **`build()`** | **`Optional<Integer>`** | Build number, when present |
+| **`optional()`** | **`Optional<String>`** | Additional build info, when present |
+| `toString()` | `String` | Version representation string |
 
-**Lưu ý quan trọng:** `version()` không phải là “mọi thứ trong version string”; nó chỉ chứa dãy số. Muốn biết có `ea`, build hay hậu tố bổ sung, phải đọc đúng các accessor riêng.
+**Important note:** `version()` is not "everything in the version string"; it only contains the numeric sequence. To know whether `ea`, build, or an extra suffix is present, you must read the dedicated accessors.
 
-## 3. Ngữ pháp version string và vị trí của pre/build/optional
+## 3. Version String Grammar and Positions of pre/build/optional
 
-Theo Javadoc `Runtime.Version` và JEP 322, một version string được tạo từ `$VNUM` (dãy số phiên bản) và các phần bổ sung tùy chọn theo một trong ba dạng:
+According to the `Runtime.Version` Javadoc and JEP 322, a version string is formed from `$VNUM` (numeric version sequence) and optional parts in one of three forms:
 
 ```text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
@@ -94,47 +94,47 @@ $VNUM-$PRE(-$OPT)?
 $VNUM+-$OPT
 ```
 
-Trong đó:
+Where:
 
-- `$VNUM`: dãy các số cách nhau bằng dấu chấm; không có thành phần 0 **ở cuối**. Bốn phần đầu có vai trò FEATURE.INTERIM.UPDATE.PATCH.
-- `$PRE`: pre-release identifier gồm chữ và số ASCII, ví dụ `ea` hay `internal`.
-- `$BUILD`: một số nguyên không âm, ví dụ `0`, `5` hoặc `35`; không phải số bản cập nhật `UPDATE`.
-- `$OPT`: thông tin định danh build bổ sung do implementor lựa chọn, ví dụ `LTS` hoặc `lab`.
+- `$VNUM`: dot-separated sequence of numbers; no **trailing** `0` component. The first four parts have roles FEATURE.INTERIM.UPDATE.PATCH.
+- `$PRE`: pre-release identifier of ASCII letters and digits, e.g., `ea` or `internal`.
+- `$BUILD`: a non-negative integer, e.g., `0`, `5`, or `35`; not the `UPDATE` release number.
+- `$OPT`: additional build identifying information chosen by the implementor, e.g., `LTS` or `lab`.
 
-**Chú ý dấu phân cách**:
+**Pay attention to separators**:
 
-- Dấu `-` **ngay sau VNUM** trong `10-ea` mở đầu **PRE**.
-- Dấu `+` ngay sau VNUM trong `21+35` mở đầu **BUILD** bằng số.
-- Dấu `-` **sau số BUILD** trong `17+35-LTS` mở đầu **OPT**.
-- Cặp `+-` trong `10+-ea` mở đầu **OPT** mà **không có BUILD**.
-- Nếu đã có PRE nhưng không có BUILD, dạng `11-internal-lab` có PRE=`internal` và OPT=`lab`.
+- A `-` **immediately after VNUM** in `10-ea` introduces **PRE**.
+- A `+` immediately after VNUM in `21+35` introduces numeric **BUILD**.
+- A `-` **after the BUILD number** in `17+35-LTS` introduces **OPT**.
+- The sequence `+-` in `10+-ea` introduces **OPT** with **no BUILD**.
+- If PRE is present without BUILD, the form `11-internal-lab` has PRE=`internal` and OPT=`lab`.
 
-Suy ra: dấu `-` **không phải lúc nào cũng giới thiệu pre-release**. Cần xem **nó nằm ở đâu trong cấu trúc chuỗi**.
+Therefore, `-` **does not always introduce a pre-release**. You must look at **where it appears in the string structure**.
 
-### Ví dụ định vị thành phần
+### Component Positioning Examples
 
-| Chuỗi | `pre()` | `build()` | `optional()` |
+| String | `pre()` | `build()` | `optional()` |
 | --- | --- | --- | --- |
-| `10` | trống | trống | trống |
-| `10-ea` | `ea` | trống | trống |
-| `10+-ea` | trống | trống | `ea` |
-| `10-ea+5` | `ea` | `5` | trống |
-| `11-internal-lab` | `internal` | trống | `lab` |
-| `17.0.10+7-LTS` | trống | `7` | `LTS` |
-| `21+35` | trống | `35` | trống |
-| `21.0.2+13-vendor` | trống | `13` | `vendor` |
+| `10` | empty | empty | empty |
+| `10-ea` | `ea` | empty | empty |
+| `10+-ea` | empty | empty | `ea` |
+| `10-ea+5` | `ea` | `5` | empty |
+| `11-internal-lab` | `internal` | empty | `lab` |
+| `17.0.10+7-LTS` | empty | `7` | `LTS` |
+| `21+35` | empty | `35` | empty |
+| `21.0.2+13-vendor` | empty | `13` | `vendor` |
 
-Những chuỗi này là **fixture phục vụ học API parse**; sự hiện diện của một chuỗi hợp lệ không chứng minh đã có bản phát hành chính thức mang định danh đó.
+These strings are **fixtures for learning the parsing API**; the existence of a valid string does not prove an official release with that identifier exists.
 
-## 4. pre(): nhận diện nhãn pre-release
+## 4. pre(): Identifying the Pre-Release Label
 
-Chữ ký:
+Signature:
 
 ```java
 public java.util.Optional<String> pre()
 ```
 
-`pre()` trả `Optional<String>` chứa nhãn pre-release nếu chuỗi có thành phần `$PRE`. Nếu không có, trả `Optional.empty()`.
+`pre()` returns an `Optional<String>` containing the pre-release label if the string has a `$PRE` component. Otherwise, it returns `Optional.empty()`.
 
 ```java
 Runtime.Version candidate = Runtime.Version.parse("21-ea+12");
@@ -144,15 +144,15 @@ Runtime.Version version = Runtime.Version.parse("21+12");
 System.out.println(version.pre().orElse("none")); // none
 ```
 
-`ea` thường dùng cho *early access*; `internal` thường dùng cho build phát triển nội bộ. Nhưng đặc tả cho phép nhãn chữ/số thích hợp và **không buộc tất cả provider dùng đúng cùng một từ** để chỉ trạng thái hỗ trợ hay tiến trình phát hành.
+`ea` is typically used for *early access*; `internal` is typically used for internal development builds. However, the specification allows any valid alphanumeric label and **does not force all providers to use the exact same word** for support status or release stage.
 
-### Khi có pre-release, đây là điều API cam kết
+### When Pre-Release Is Present, What the API Guarantees
 
-- Về **phân tích cú pháp**, label tồn tại trong `pre()`.
-- Về **so sánh version**, nếu các thành phần số giống nhau, một version **có PRE** được xem là **nhỏ hơn** một version không có PRE.
-- Một nhãn PRE toàn chữ số được so sánh theo giá trị số; một nhãn không thuần số dùng thứ tự từ vựng theo hợp đồng `compareTo`.
+- For **parsing**, the label exists in `pre()`.
+- For **version comparison**, given identical numeric components, a version **with PRE** is considered **less than** a version without PRE.
+- An all-digit PRE label is compared numerically; a non-purely-numeric label uses lexicographical ordering per the `compareTo` contract.
 
-Ví dụ:
+Example:
 
 ```java
 var early = Runtime.Version.parse("21-ea+20");
@@ -161,26 +161,26 @@ var general = Runtime.Version.parse("21+1");
 System.out.println(early.compareTo(general) < 0); // true
 ```
 
-Build 20 của bản có PRE **không khiến nó lớn hơn** bản không PRE nhưng build 1, vì quy tắc so sánh xét PRE **trước** BUILD.
+Build 20 of the version with PRE **does not make it greater** than the non-PRE version with build 1, because comparison rules check PRE **before** BUILD.
 
-### Những điều không nên suy ra từ pre()
+### What You Should Not Infer from pre()
 
-- `pre().isEmpty()` **không tự chứng minh** một artifact đã được GA chính thức hoặc đã được vendor bảo đảm hỗ trợ.
-- `pre()` chỉ là thông tin version string, **không truy vấn website phát hành hay chữ ký số**.
-- `ea` không phải một thang đo chất lượng được chuẩn hóa giữa mọi nhà cung cấp.
-- Chỉ nhìn PRE không đủ để xác định build này có phù hợp deployment production, license hay bảo mật hay không.
+- `pre().isEmpty()` **does not by itself prove** an artifact is officially GA or vendor-supported.
+- `pre()` is only version-string information; it **does not query release websites or digital signatures**.
+- `ea` is not a standardized quality scale across all vendors.
+- Looking at PRE alone is insufficient to determine whether a build is suitable for production deployment, licensing, or security.
 
-Nếu hệ thống có chính sách chặn pre-release, đó là **quy tắc nghiệp vụ của hệ thống**, cần kết hợp metadata vendor, nguồn artifact và các kênh phát hành được tổ chức phê duyệt.
+If a system has a policy blocking pre-releases, that is **an application business rule**, which must be combined with vendor metadata, artifact provenance, and organization-approved release channels.
 
-## 5. build(): số build của version string
+## 5. build(): Build Number of the Version String
 
-Chữ ký:
+Signature:
 
 ```java
 public java.util.Optional<Integer> build()
 ```
 
-Khi version string có phần `+$BUILD` với số hợp lệ, `build()` trả `Optional<Integer>`. Nếu không có build, phương thức trả Optional rỗng.
+When a version string has a `+$BUILD` part with a valid number, `build()` returns `Optional<Integer>`. If there is no build, the method returns an empty Optional.
 
 ```java
 var a = Runtime.Version.parse("21+35");
@@ -190,15 +190,15 @@ var b = Runtime.Version.parse("21");
 System.out.println(b.build().isPresent()); // false
 ```
 
-**Không nhầm** `build()` với:
+**Do not confuse** `build()` with:
 
 - `feature()`: feature release counter.
-- `update()`: bản cập nhật trên một nhánh.
-- `patch()`: bộ đếm emergency patch.
-- Class-file version/Java language target của `javac`.
-- Build number của chính ứng dụng đang chạy (có thể hoàn toàn khác).
+- `update()`: update release on a line.
+- `patch()`: emergency patch counter.
+- Class-file version / Java language target of `javac`.
+- The build number of the running application itself (which can be completely different).
 
-Ví dụ:
+Example:
 
 ```java
 Runtime.Version v = Runtime.Version.parse("17.0.10+7-LTS");
@@ -208,13 +208,13 @@ System.out.println(v.update());   // 10
 System.out.println(v.build().orElse(-1)); // 7
 ```
 
-Ở đây `UPDATE=10` nhưng `BUILD=7`. Không có phép đồng nhất “update lần thứ 10 tức build số 10”.
+Here `UPDATE=10` while `BUILD=7`. There is no equivalence such as "10th update means build number 10."
 
-### Build absent không phải build zero
+### Absent Build Is Not Build Zero
 
-`Optional.empty()` biểu diễn **không có thành phần BUILD** trong chuỗi. Nó khác với một thành phần BUILD có giá trị số `0`, vì ngữ pháp cho phép `$BUILD=0`.
+`Optional.empty()` represents the **absence of a BUILD component** in the string. It differs from a BUILD component with numeric value `0`, since the grammar allows `$BUILD=0`.
 
-Ví dụ minh họa có thể parse:
+Parseable illustrative example:
 
 ```java
 var noBuild = Runtime.Version.parse("21");
@@ -224,21 +224,21 @@ System.out.println(noBuild.build().isPresent()); // false
 System.out.println(buildZero.build().orElse(-1)); // 0
 ```
 
-Do đó không dùng `build().orElse(0)` rồi coi 0 có nghĩa “không có build” khi ứng dụng cần giữ sự phân biệt. Dùng `isPresent()`, `map(...)` hoặc một mô hình kết quả lưu cả trạng thái có/không.
+Therefore, do not use `build().orElse(0)` and treat 0 as "no build" when the application needs to preserve the distinction. Use `isPresent()`, `map(...)`, or a result model storing both presence/absence state.
 
-### Build number không phải tài khoản cập nhật
+### Build Number Is Not an Update Tally
 
-Javadoc mô tả build number tăng theo các lần build được promote và được reset theo quy tắc khi phần VNUM thay đổi. Không lấy BUILD để kết luận số bản vá bảo mật, số CVE đã xử lý, mức ổn định hoặc tổng số commit. Muốn biết nội dung bản phát hành, đọc release notes và security advisories của **đúng distribution**.
+The Javadoc notes that the build number increments across promoted builds and resets per rules when the VNUM part changes. Do not use BUILD to deduce security patch counts, resolved CVEs, stability level, or total commits. To know what is inside a release, read the release notes and security advisories of that **exact distribution**.
 
-## 6. optional(): thông tin build bổ sung
+## 6. optional(): Additional Build Information
 
-Chữ ký:
+Signature:
 
 ```java
 public java.util.Optional<String> optional()
 ```
 
-`optional()` trả về phần `$OPT` nếu có. Nó là **thông tin định danh bổ sung** của build, ví dụ:
+`optional()` returns the `$OPT` part if present. It is **additional identifying information** about the build, for example:
 
 ```java
 var release = Runtime.Version.parse("17.0.10+7-LTS");
@@ -248,16 +248,16 @@ var internal = Runtime.Version.parse("11-internal-lab");
 System.out.println(internal.optional().orElse("none")); // lab
 ```
 
-Các ý chính:
+Key points:
 
-- `$OPT` không thuộc bốn phần tử FEATURE/INTERIM/UPDATE/PATCH.
-- `$OPT` **không nhất thiết là một nhãn pre-release**.
-- `$OPT` có thể chứa thông tin do vendor/implementor cung cấp; không có một tập giá trị cố định dùng chung cho mọi distribution.
-- Chỉ khi **chuỗi thật sự có phần optional**, `optional().isPresent()` mới true.
+- `$OPT` does not belong to the four elements FEATURE/INTERIM/UPDATE/PATCH.
+- `$OPT` is **not necessarily a pre-release label**.
+- `$OPT` may hold vendor/implementor-supplied info; there is no fixed universal value set shared across every distribution.
+- Only when **the string actually has an optional part** is `optional().isPresent()` true.
 
-### optional() có thể tồn tại mà build() rỗng
+### optional() Can Exist While build() Is Empty
 
-Trường hợp đặc biệt:
+Special case:
 
 ```java
 var v = Runtime.Version.parse("10+-ea");
@@ -267,17 +267,17 @@ System.out.println(v.build().isPresent());        // false
 System.out.println(v.optional().orElse("none"));  // ea
 ```
 
-`10+-ea` có OPT=`ea` và không có PRE. Đừng viết mã “nếu chuỗi chứa chữ ea thì chắc chắn là pre-release”. Vị trí cấu trúc quan trọng hơn sự xuất hiện của một substring.
+`10+-ea` has OPT=`ea` and no PRE. Do not write code saying "if the string contains `ea`, it is definitely a pre-release." Structural position matters more than substring occurrence.
 
-### Ý nghĩa của nhãn LTS trong optional
+### Meaning of the LTS Label in optional
 
-JEP 322 có mô tả quy ước để implementor có thể đưa `LTS` vào thông tin optional đối với các dòng được hỗ trợ dài hạn. Ví dụ:
+JEP 322 describes a convention whereby implementors may place `LTS` in the optional info for long-term-supported lines. Example:
 
 ```text
 21.0.2+13-LTS
 ```
 
-Ở mức parse, thông tin chỉ là:
+At the parsing level, the information is simply:
 
 ```text
 pre = absent
@@ -285,30 +285,30 @@ build = 13
 optional = LTS
 ```
 
-Nó **không phải một chứng chỉ hỗ trợ dài hạn**. Thời gian hỗ trợ thực tế, điều khoản thương mại, bản cập nhật security và việc phân phối artifact phụ thuộc vendor, dòng JDK, chương trình hỗ trợ và thời điểm kiểm tra.
+It is **not a long-term support certificate**. Actual support duration, commercial terms, security updates, and artifact distribution depend on the vendor, JDK line, support program, and time of inspection.
 
-**Không dùng** `version.optional().orElse("").contains("LTS")` như điều kiện duy nhất để lựa chọn runtime production. Một distribution có thể có chu kỳ hỗ trợ khác hoặc cách trình bày metadata khác. Hãy dựa vào support roadmap của đúng nhà cung cấp.
+**Do not use** `version.optional().orElse("").contains("LTS")` as the sole criterion for selecting a production runtime. A distribution may have different support cycles or present metadata differently. Rely on the exact vendor's support roadmap.
 
-## 7. Tình huống cực dễ sai: 10-ea và 10+-ea
+## 7. Extremely Error-Prone Case: 10-ea and 10+-ea
 
-So sánh hai chuỗi:
+Compare two strings:
 
 ```java
 var x = Runtime.Version.parse("10-ea");
 var y = Runtime.Version.parse("10+-ea");
 ```
 
-Kết quả:
+Results:
 
-| Câu hỏi | `10-ea` | `10+-ea` |
+| Question | `10-ea` | `10+-ea` |
 | --- | --- | --- |
-| Có nhãn PRE không? | Có: `ea` | Không |
-| Có BUILD không? | Không | Không |
-| Có OPT không? | Không | Có: `ea` |
+| Has PRE label? | Yes: `ea` | No |
+| Has BUILD? | No | No |
+| Has OPT? | No | Yes: `ea` |
 | `pre().isPresent()` | `true` | `false` |
 | `optional().isPresent()` | `false` | `true` |
 
-Đây là một ví dụ được Javadoc `Runtime.Version` nêu rõ. Dù hai chuỗi chứa cùng chữ `ea`, **ý nghĩa cấu trúc khác nhau**.
+This is an example explicitly highlighted in the `Runtime.Version` Javadoc. Even though both strings contain the exact letters `ea`, their **structural meanings differ**.
 
 Anti-pattern:
 
@@ -316,9 +316,9 @@ Anti-pattern:
 boolean isEarly = version.toString().contains("ea");
 ```
 
-Cách này không phân biệt PRE với OPT; còn có thể bắt nhầm một chuỗi bổ sung mà người tạo build dùng cho mục đích khác.
+This fails to distinguish PRE from OPT; it can even falsely match an extra string used by a build creator for another purpose.
 
-Nếu muốn kiểm tra chính nhãn PRE:
+If you want to check the PRE label itself:
 
 ```java
 boolean hasEaPreLabel = version.pre()
@@ -326,13 +326,13 @@ boolean hasEaPreLabel = version.pre()
         .orElse(false);
 ```
 
-Đây chỉ là một **feature check trên metadata đã parse**, không thay thế kiểm chứng kênh phát hành hoặc chính sách triển khai.
+This is only a **feature check on parsed metadata**, not a substitute for verifying release channels or deployment policy.
 
-## 8. Xử lý ba Optional an toàn và đúng kiểu
+## 8. Handling the Three Optionals Safely and with the Right Types
 
-Ba method **không trả `null`**, mà trả object `Optional` có/không chứa giá trị.
+All three methods **never return `null`**; instead they return an `Optional` object that may or may not contain a value.
 
-Điểm khác biệt về generic type:
+Important difference in generic type:
 
 ```java
 java.util.Optional<String> pre = version.pre();
@@ -340,15 +340,15 @@ java.util.Optional<Integer> build = version.build();
 java.util.Optional<String> extra = version.optional();
 ```
 
-Vì `build()` là `Optional<Integer>`, đoạn sau **không biên dịch**:
+Because `build()` is `Optional<Integer>`, the following **does not compile**:
 
 ```java
-// SAI:
+// WRONG:
 // String label = version.build().orElse("unknown");
 // Expected Integer, not String.
 ```
 
-Cách chuyển sang chuỗi đúng:
+Correct way to convert to a string:
 
 ```java
 String label = version.build()
@@ -356,7 +356,7 @@ String label = version.build()
         .orElse("unknown");
 ```
 
-Nếu muốn log version đã được phân tích:
+If you want to log a parsed version:
 
 ```java
 static String metadata(Runtime.Version version) {
@@ -371,22 +371,22 @@ static String metadata(Runtime.Version version) {
 }
 ```
 
-Đây là một phương thức minh họa để đặt trong class, có thể gọi với object Version hợp lệ.
+This is an illustrative method to place in a class, callable with a valid `Version` object.
 
-### Không gọi Optional.get() vô điều kiện
+### Do Not Call Optional.get() Unconditionally
 
 ```java
-// Có thể ném NoSuchElementException nếu không có build:
+// Can throw NoSuchElementException if build is absent:
 // int n = version.build().get();
 ```
 
-Cách thích hợp hơn:
+Better alternatives:
 
 ```java
 version.build().ifPresent(n -> System.out.println("build=" + n));
 ```
 
-Hoặc:
+Or:
 
 ```java
 int n = version.build()
@@ -394,40 +394,40 @@ int n = version.build()
                 "Build number is required by this operation"));
 ```
 
-Chỉ sử dụng `orElseThrow` khi **nghiệp vụ thật sự yêu cầu** build number. Một version string không có BUILD vẫn có thể hợp lệ, như `"10"`; thiếu build **không phải mặc định là lỗi parse**.
+Only use `orElseThrow` when **business logic genuinely requires** a build number. A version string without BUILD can still be valid, like `"10"`; missing build is **not a parse error by default**.
 
-### Không đánh đồng thiếu giá trị với chuỗi rỗng
+### Do Not Equate Missing Values with Empty Strings
 
-Theo ngữ pháp, một field metadata có mặt cần chứa giá trị hợp lệ. `Optional.empty()` từ `pre()/build()/optional()` nghĩa là **không có thành phần đó**, không phải một String rỗng do parser “điền mặc định”.
+By grammar, a present metadata field must contain a valid value. `Optional.empty()` from `pre()/build()/optional()` means **that component is absent**, not an empty String "filled in by default" by the parser.
 
-Chính sách dữ liệu có thể xuất chuỗi `"<absent>"` hoặc `"none"` cho người xem, nhưng phải hiểu đây là **nhãn do ứng dụng tự chọn**, không phải một phần của version gốc.
+Data policies may output `"<absent>"` or `"none"` for display, but remember that this is an **application-chosen label**, not part of the original version.
 
-## 9. So sánh phiên bản: vì sao optional() có thể thay đổi kết quả?
+## 9. Comparing Versions: Why Can optional() Change the Result?
 
-`Runtime.Version` có hai cách so sánh chính:
+`Runtime.Version` provides two main ways to compare:
 
 ```java
 int full = a.compareTo(b);
 int withoutExtra = a.compareToIgnoreOptional(b);
 ```
 
-Theo Javadoc, `compareTo()` xét lần lượt:
+Per the Javadoc, `compareTo()` checks in order:
 
-1. Dãy **version numbers**.
+1. Sequence of **version numbers**.
 2. **Pre-release identifier**.
 3. **Build number**.
 4. **Optional information**.
 
-Cụ thể:
+Specifically:
 
-- Version có PRE đứng **trước** version không PRE nếu dãy số giống nhau.
-- Nhãn PRE toàn số được so theo số; nhãn không thuần số được so từ vựng.
-- Version **không có BUILD** nhỏ hơn version có BUILD nếu các phần trước bằng nhau.
-- OPT được so từ vựng; version có OPT lớn hơn version không có OPT nếu các phần trước bằng nhau.
+- A version with PRE comes **before** a version without PRE if the numeric sequences are equal.
+- All-numeric PRE labels are compared numerically; non-purely-numeric labels are compared lexicographically.
+- A version **without BUILD** is less than a version with BUILD if preceding parts are equal.
+- OPT is compared lexicographically; a version with OPT is greater than a version without OPT if preceding parts are equal.
 
-Dạng `compareToIgnoreOptional` giữ logic so sánh như trên **nhưng bỏ qua chỉ thành phần OPT**. Nó vẫn xét **version numbers, PRE và BUILD**.
+The `compareToIgnoreOptional` form keeps the comparison logic above **while ignoring only the OPT component**. It still evaluates **version numbers, PRE, and BUILD**.
 
-### Ví dụ hai build chỉ khác OPT
+### Example of Two Builds Differing Only in OPT
 
 ```java
 Runtime.Version a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -439,14 +439,14 @@ System.out.println(a.compareTo(b) != 0);             // true
 System.out.println(a.compareToIgnoreOptional(b) == 0); // true
 ```
 
-Hai version có cùng VNUM và BUILD, không PRE; chỉ khác OPT. Vì vậy:
+Both versions have the same VNUM and BUILD, and no PRE; only OPT differs. Thus:
 
-- So sánh **full version** cho biết hai chuỗi không hoàn toàn giống.
-- So sánh **ignore optional** cho biết các phần còn lại tương đương theo API.
+- **Full version** comparison shows the two strings are not wholly identical.
+- **Ignore-optional** comparison shows the remaining parts are equivalent per the API.
 
-Điều này hữu ích khi bạn muốn so sánh nhánh và build theo quy tắc định nghĩa mà bỏ qua nhãn mô tả bổ sung. Nhưng nó **không** có nghĩa hai artifact binary giống nhau hoặc có cùng nội dung bảo mật.
+This is useful when you want to compare release lines and builds by defined rules while ignoring descriptive extra labels. However, it does **not** mean the two binary artifacts are identical or have the same security content.
 
-### Trường hợp khác BUILD thì vẫn khác sau ignore optional
+### When BUILD Differs, They Still Differ After Ignore-Optional
 
 ```java
 var x = Runtime.Version.parse("21+13-LTS");
@@ -455,9 +455,9 @@ var y = Runtime.Version.parse("21+14-vendor");
 System.out.println(x.compareToIgnoreOptional(y) < 0); // true
 ```
 
-Vì BUILD=13 khác BUILD=14, bỏ qua OPT cũng không làm hai version bằng nhau.
+Because BUILD=13 differs from BUILD=14, ignoring OPT does not make the two versions equal.
 
-### Trường hợp khác PRE cũng vẫn khác
+### When PRE Differs, They Also Still Differ
 
 ```java
 var ea = Runtime.Version.parse("21-ea+20-LTS");
@@ -466,50 +466,50 @@ var ga = Runtime.Version.parse("21+1-vendor");
 System.out.println(ea.compareToIgnoreOptional(ga) < 0); // true
 ```
 
-Dù bỏ qua `LTS`/`vendor`, bản có PRE vẫn đứng trước bản không có PRE.
+Even ignoring `LTS`/`vendor`, the version with PRE still precedes the version without PRE.
 
-## 10. equals() và equalsIgnoreOptional(): đừng dùng lẫn với hashCode
+## 10. equals() and equalsIgnoreOptional(): Do Not Mix Up with hashCode
 
-Hai phương thức:
+The two methods:
 
 ```java
 boolean exactlyEqual = a.equals(b);
 boolean equalExceptOpt = a.equalsIgnoreOptional(b);
 ```
 
-có **hợp đồng khác nhau**:
+have **different contracts**:
 
-- `equals(...)` so sánh các version theo **toàn bộ version string** mà đối tượng biểu diễn.
-- `equalsIgnoreOptional(...)` bỏ qua **chỉ optional build information**.
-- `compareTo(...)` tương thích với `equals(...)`.
-- `compareToIgnoreOptional(...)` tương thích với `equalsIgnoreOptional(...)`.
+- `equals(...)` compares versions according to the **entire version string** the objects represent.
+- `equalsIgnoreOptional(...)` ignores **only optional build information**.
+- `compareTo(...)` is consistent with `equals(...)`.
+- `compareToIgnoreOptional(...)` is consistent with `equalsIgnoreOptional(...)`.
 
-**Không dùng `equalsIgnoreOptional` như thể nó là `equals` của object khi xây khóa `HashMap<Runtime.Version,...>` hoặc `HashSet<Runtime.Version>`.** Các cấu trúc hash dùng `equals()/hashCode()` toàn phần; hai Version có OPT khác nhau vẫn là hai khóa khác theo hợp đồng đối tượng.
+**Do not treat `equalsIgnoreOptional` as if it were object `equals` when building keys for `HashMap<Runtime.Version,...>` or `HashSet<Runtime.Version>`.** Hash structures use full `equals()/hashCode()`; two Versions with different OPT remain distinct keys under the object contract.
 
-Nếu một ứng dụng thực sự cần nhóm các version “bằng nhau khi bỏ qua OPT”, hãy định nghĩa một **khóa chuẩn hóa riêng** phù hợp với chính sách (ví dụ giữ version numbers, PRE, BUILD và bỏ OPT) hoặc một comparator có mục đích rõ ràng. Đảm bảo `equals` và `hashCode` của kiểu khóa chuẩn hóa nhất quán.
+If an application truly needs to group versions that are "equal ignoring OPT," define a **custom normalized key** matching policy (e.g., retaining version numbers, PRE, BUILD and dropping OPT) or a purposefully designed comparator. Ensure `equals` and `hashCode` of the normalized key type are consistent.
 
-`Runtime.Version` là một **value-based class**. Không dựa vào `==`, identity hash code hay khóa đồng bộ trên một instance Version; dùng so sánh giá trị được API cung cấp.
+`Runtime.Version` is a **value-based class**. Do not rely on `==`, identity hash code, or synchronization locks on a Version instance; use the value comparisons provided by the API.
 
-## 11. Version number, build, pre và optional đều có giới hạn ý nghĩa
+## 11. Version Number, Build, Pre, and Optional All Have Semantic Limits
 
-Một số giả định sai cần tránh khi thiết kế chính sách kiểm thử hoặc deployment:
+Several false assumptions to avoid when designing testing or deployment policies:
 
-| Thông tin | Biết được | **Không tự biết được** |
+| Information | What It Tells You | **What It Does Not Automatically Tell You** |
 | --- | --- | --- |
-| `feature()` | Nhánh Java feature, ví dụ 21 | Tất cả API chạy được trên vendor cụ thể |
-| `update()` | Bộ đếm update trên nhánh | Số lượng CVE đã sửa hoặc mức an toàn tuyệt đối |
-| `pre()` | Nhãn pre-release nếu có | Tình trạng GA/support được ký xác nhận bên ngoài |
-| `build()` | Số build nếu chuỗi có | Thứ tự phát hành xuyên mọi vendor, chất lượng hoặc checksum artifact |
-| `optional()` | Nhãn thông tin bổ sung | Hợp đồng LTS, nguồn cung ứng đáng tin hay support end date |
-| `toString()` | Chuỗi version đầy đủ được đối tượng biểu diễn | Tự xác minh build đã được cài hoặc binary tải từ vendor nào |
+| `feature()` | Java feature line, e.g., 21 | All APIs work on a specific vendor |
+| `update()` | Update counter on the line | Number of CVEs fixed or absolute safety level |
+| `pre()` | Pre-release label if present | Externally verified GA/support status |
+| `build()` | Build number if present in string | Cross-vendor release order, quality, or artifact checksum |
+| `optional()` | Additional info label | LTS contract, trusted supply chain, or support end date |
+| `toString()` | Full version string represented by object | Proof of which build is installed or which vendor supplied the binary |
 
-Version string **không phải một chứng thư** về authenticity, support entitlement, license hoặc security. Những điều đó phải được xác định từ artifact ký số, nguồn download/registry, SBOM, changelog, advisory, roadmap và chính sách tổ chức tùy mục tiêu.
+A version string **is not a certificate** of authenticity, support entitlement, licensing, or security. Those must be established from signed artifacts, download/registry sources, SBOMs, changelogs, advisories, roadmaps, and organizational policies as needed.
 
-Có thể dùng version metadata trong log chẩn đoán, nhưng để kiểm tra provenance/reproducibility của runtime, thường còn cần **vendor, distribution, image digest, build ID hoặc package metadata**. Chỉ lưu chuỗi `"21.0.2+13"` không đủ chứng minh hai JVM từ hai vendor là một binary giống hệt.
+You can use version metadata in diagnostic logs, yet to verify runtime provenance/reproducibility, you generally also need **vendor, distribution, image digest, build ID, or package metadata**. Storing just `"21.0.2+13"` is insufficient to prove two JVMs from two vendors are the exact same binary.
 
-## 12. Chương trình Java 10+ hoàn chỉnh và stdout đã kiểm chứng
+## 12. Complete Java 10+ Program and Verified Stdout
 
-Tạo tệp **`RuntimeVersionMetadataDemo.java`**:
+Create the file **`RuntimeVersionMetadataDemo.java`**:
 
 ```java
 public final class RuntimeVersionMetadataDemo {
@@ -564,14 +564,14 @@ public final class RuntimeVersionMetadataDemo {
 }
 ```
 
-Biên dịch bằng JDK hỗ trợ `--release 10`:
+Compile with a JDK supporting `--release 10`:
 
 ```bash
 javac --release 10 RuntimeVersionMetadataDemo.java
 java RuntimeVersionMetadataDemo
 ```
 
-**Stdout chính xác đã kiểm chứng qua biên dịch và chạy:**
+**Exact stdout verified by compiling and running:**
 
 ```text
 10 -> pre=<absent>, build=<absent>, optional=<absent>
@@ -594,28 +594,28 @@ runtimeFeaturePositive=true
 badSyntax=IllegalArgumentException
 ```
 
-### Phân tích kết quả
+### Result Analysis
 
-1. **Ba giá trị trống ở `10`**: hợp lệ; không phải parser thất bại.
-2. **`10-ea`**: PRE=`ea`, BUILD và OPT không có.
-3. **`10+-ea`**: không có PRE, không có BUILD, OPT=`ea`. Đây là cặp đối chiếu quan trọng nhất của bài.
-4. **`10-ea+5`**: PRE=`ea` và BUILD=5, nhưng không có OPT.
-5. **`11-internal-lab`**: PRE=`internal`, OPT=`lab` dù không có BUILD.
-6. **`17.0.10+7-LTS`**: BUILD=7 và OPT=`LTS`. Số UPDATE=10 thuộc VNUM, không thuộc BUILD.
-7. **`equalsFull=false` nhưng `equalsIgnoreOptional=true`**: hai phiên bản chỉ khác OPT; so sánh đầy đủ và so sánh bỏ OPT cần được lựa chọn có chủ đích.
-8. **`earlyLessThanGA=true`**: nhãn PRE được xét trước BUILD trong cách so sánh.
-9. **`build13LessThan14=true` và `noBuildLessThanBuild=true`**: BUILD được so theo số và tình trạng không có BUILD cũng có quy tắc thứ tự.
-10. **`versionNumbersOnly=[21, 0, 2]`**: accessor `version()` không trả về `13` hay `LTS`; hai thông tin đó được đọc qua accessor riêng.
-11. **`runtimeFeaturePositive=true`**: chương trình đang chạy trên JDK mới đủ để thực thi mã được biên dịch cho Java 10. Đây không phải con số phiên bản thực tế; muốn biết chính xác hãy in `Runtime.version()`.
-12. **`badSyntax=IllegalArgumentException`**: `21.0.0` không hợp lệ vì version number không được có các thành phần zero ở cuối.
+1. **Three empty values on `10`**: valid; not a parser failure.
+2. **`10-ea`**: PRE=`ea`, BUILD and OPT absent.
+3. **`10+-ea`**: no PRE, no BUILD, OPT=`ea`. This is the most important comparison pair in the lesson.
+4. **`10-ea+5`**: PRE=`ea` and BUILD=5, with no OPT.
+5. **`11-internal-lab`**: PRE=`internal`, OPT=`lab` even with no BUILD.
+6. **`17.0.10+7-LTS`**: BUILD=7 and OPT=`LTS`. `UPDATE=10` belongs to VNUM, not BUILD.
+7. **`equalsFull=false` while `equalsIgnoreOptional=true`**: two versions differing only in OPT; full comparison vs. ignore-OPT comparison must be chosen intentionally.
+8. **`earlyLessThanGA=true`**: PRE label is evaluated before BUILD in comparison.
+9. **`build13LessThan14=true` and `noBuildLessThanBuild=true`**: BUILD is compared numerically, and absence of BUILD also has an ordering rule.
+10. **`versionNumbersOnly=[21, 0, 2]`**: the `version()` accessor does not return `13` or `LTS`; those two items are read via separate accessors.
+11. **`runtimeFeaturePositive=true`**: the program is running on a JDK recent enough to execute code compiled for Java 10. This is not the actual version number; to see it exactly, print `Runtime.version()`.
+12. **`badSyntax=IllegalArgumentException`**: `21.0.0` is invalid because version numbers may not have trailing zero components.
 
-Trong chương trình, chuỗi `<absent>` là **nhãn do ví dụ tự đặt cho Optional.empty**, không phải một phần của version string thật. Các version như `21.0.2+13-vendor` là mẫu parse hợp lệ, không có hàm ý rằng một vendor cụ thể đã phát hành artifact đó.
+In the program, `<absent>` is **a label chosen by the example for `Optional.empty`**, not part of a real version string. Versions like `21.0.2+13-vendor` are valid parsing samples, with no implication that a specific vendor released that artifact.
 
-## 13. parse() thất bại: cú pháp sai khác với thiếu metadata
+## 13. parse() Failure: Invalid Syntax Differs from Missing Metadata
 
-`Runtime.Version.parse(String)` được thiết kế để phân tích một chuỗi version **hợp lệ theo ngữ pháp Java**. Nếu chuỗi không hợp lệ, nó không trả object rỗng rồi cho bạn kiểm tra PRE/BUILD/OPT; nó ném ngoại lệ.
+`Runtime.Version.parse(String)` is designed to parse a version string **valid under Java grammar**. If the string is invalid, it does not return an empty object and let you inspect PRE/BUILD/OPT; it throws an exception.
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -625,38 +625,38 @@ try {
 }
 ```
 
-Một số nhóm lỗi cần nhận diện theo Javadoc:
+Error groups to recognize per Javadoc:
 
-- Chuỗi rỗng, thiếu phần số VERSION hoặc cấu trúc dấu `+/-` không đúng: `IllegalArgumentException`.
-- Truyền `null`: `NullPointerException`.
-- Phần số version hoặc build vượt khả năng biểu diễn bằng `Integer`: `NumberFormatException` (một subclass của `IllegalArgumentException`).
+- Empty string, missing numeric VERSION part, or malformed `+/-` structure: `IllegalArgumentException`.
+- Passing `null`: `NullPointerException`.
+- Numeric version or build part exceeding `Integer` range: `NumberFormatException` (a subclass of `IllegalArgumentException`).
 
-Ví dụ chuỗi `21.0.0` không hợp lệ vì `VNUM` không cho trailing zeros. Chuỗi `21.0.2` có số 0 **ở giữa** và phần cuối là 2, nên hợp lệ.
+For example, `21.0.0` is invalid because `VNUM` does not allow trailing zeros. The string `21.0.2` has `0` **in the middle** and ends with 2, so it is valid.
 
-**Phân biệt hai trạng thái:**
+**Distinguish two states:**
 
-1. `parse("21")` thành công, sau đó `pre()/build()/optional()` đều rỗng — **version hợp lệ, metadata không có**.
-2. `parse("21.0.0")` ném exception — **chuỗi version không hợp lệ**.
+1. `parse("21")` succeeds, and then `pre()/build()/optional()` are all empty — **valid version, metadata absent**.
+2. `parse("21.0.0")` throws an exception — **invalid version string**.
 
-Không xử lý cả hai bằng “version không có build” vì một trong hai là vấn đề dữ liệu đầu vào.
+Do not treat both as "version has no build" since one of them is an input data error.
 
-### Không tự viết parser bằng split khi đã có API chuẩn
+### Do Not Hand-Roll a Parser with split When the Standard API Exists
 
 Anti-pattern:
 
 ```java
-// Không đủ cho ngữ pháp đầy đủ:
+// Insufficient for the full grammar:
 String[] pieces = text.split("-");
 String[] nums = pieces[0].split("\\.");
 ```
 
-Cách này khó phân biệt `10-ea`, `10+-ea`, `10-ea+5` và `21+35-LTS`; lại phải tự xử lý integer, thứ tự, optional metadata và lỗi cú pháp. Với **Java runtime version string**, ưu tiên `Runtime.Version.parse(text)` và các accessor tương ứng.
+This struggles to distinguish `10-ea`, `10+-ea`, `10-ea+5`, and `21+35-LTS`, and forces you to handle integers, ordering, optional metadata, and syntax errors yourself. For **Java runtime version strings**, prefer `Runtime.Version.parse(text)` and its accessors.
 
-Không áp dụng parser này cho mọi “version” của phần mềm khác: Maven artifact version, SemVer của một thư viện hoặc tag riêng của Docker có thể dùng quy tắc khác. `Runtime.Version` mô tả **version string của Java platform implementation**, không phải trình phân tích tổng quát mọi format version ngoài hệ sinh thái này.
+Do not apply this parser to every software "version": Maven artifact versions, a library's SemVer, or custom Docker tags may use different rules. `Runtime.Version` describes **Java platform implementation version strings**, not a universal parser for every version format outside this ecosystem.
 
-## 14. Ví dụ thực hành: tạo nhãn chẩn đoán cho runtime hiện tại
+## 14. Practical Example: Creating a Diagnostic Label for the Current Runtime
 
-Trong application startup hoặc health diagnostics, có thể đọc:
+During application startup or health diagnostics, you can read:
 
 ```java
 static String runtimeLabel() {
@@ -675,32 +675,32 @@ static String runtimeLabel() {
 }
 ```
 
-Hàm này **không thay thế** thông tin khác như vendor, môi trường triển khai hoặc package ID, nhưng giúp phân loại báo lỗi “đang chạy một feature/update/build nào” dễ hơn.
+This helper **does not replace** other information like vendor, deployment environment, or package ID, yet makes triaging "which feature/update/build is running" much easier.
 
-Nếu cần lưu chuỗi version nguyên bản, có thể dùng:
+If you need to store the original version string, use:
 
 ```java
 String fullVersion = Runtime.version().toString();
 ```
 
-Và khi kiểm tra bằng lệnh:
+And when checking via CLI:
 
 ```bash
 java --version
 javac --version
 ```
 
-hãy nhớ `java` (runtime) và `javac` (compiler) trên `PATH` có thể trỏ đến các bản cài khác nhau. Khi chạy trong container, thông tin phải lấy **ở trong container hoặc service đang chạy**, không chỉ từ máy phát triển.
+remember that `java` (runtime) and `javac` (compiler) on `PATH` may point to different installations. When running in a container, gather info **inside the running container or service**, not only from a developer workstation.
 
-### Tách môi trường build và runtime
+### Separating Build Environment and Runtime
 
-`javac --release 10` giới hạn mức ngôn ngữ, class file và Java SE API mà compiler cho phép sử dụng, **không** chứng minh một JVM 10 đang chạy chương trình. `Runtime.version()` mới nói về runtime hiện tại. Khi cần xác nhận tương thích thật, chạy test trên các JDK mục tiêu theo policy của dự án.
+`javac --release 10` restricts the language level, class-file format, and Java SE APIs the compiler permits; it does **not** prove a Java 10 JVM is running the program. `Runtime.version()` speaks to the actual current runtime. When real compatibility verification is required, run tests on the target JDKs per project policy.
 
-Đối với ứng dụng phụ thuộc vào feature mới, `feature()` có thể hỗ trợ kiểm tra version, nhưng trước khi giới hạn hoặc mở tính năng vẫn cần xét **API thực sự tồn tại**, preview/flags, hệ điều hành và vendor. Chuỗi OPTIONAL không phải feature flag chuẩn của Java SE.
+For applications relying on newer features, `feature()` can assist version checks, yet before restricting or enabling a feature you still need to check **actual API availability**, preview/flags, OS, and vendor. The OPTIONAL string is not a standard Java SE feature flag.
 
-## 15. So sánh và phân nhóm version: lựa chọn chính sách đúng
+## 15. Comparing and Grouping Versions: Choosing the Right Policy
 
-Giả sử hệ thống nhận từ nhiều nguồn ba chuỗi:
+Suppose a system receives three strings from various sources:
 
 ```text
 21.0.2+13-LTS
@@ -708,147 +708,147 @@ Giả sử hệ thống nhận từ nhiều nguồn ba chuỗi:
 21.0.2+14-vendor
 ```
 
-Có ba câu hỏi khác nhau:
+There are three distinct questions:
 
-**A. “Chuỗi version có giống toàn bộ không?”**
+**A. "Are the full version strings identical?"**
 
-Dùng `equals()`. `+13-LTS` và `+13-vendor` được xem là **khác nhau**.
+Use `equals()`. `+13-LTS` and `+13-vendor` are treated as **different**.
 
-**B. “Cùng VERSION + PRE + BUILD, bỏ qua nhãn bổ sung?”**
+**B. "Same VERSION + PRE + BUILD, ignoring extra label?"**
 
-Dùng `equalsIgnoreOptional()` hoặc `compareToIgnoreOptional()==0`. Hai chuỗi `+13-LTS` và `+13-vendor` được xem là tương đương **theo phép so sánh này**, còn `+14-vendor` vẫn khác.
+Use `equalsIgnoreOptional()` or `compareToIgnoreOptional() == 0`. `+13-LTS` and `+13-vendor` are considered equivalent **under this comparison**, while `+14-vendor` remains different.
 
-**C. “Hai binary có cùng nội dung và cùng chính sách support không?”**
+**C. "Do the two binaries have identical contents and identical support policies?"**
 
-**Không thể quyết định chỉ từ những method trên.** Cần metadata artifact, vendor, checksum/signature và thông tin bảo trì từ nguồn có thẩm quyền.
+**Cannot be decided from those methods alone.** You need artifact metadata, vendor, checksum/signature, and maintenance information from an authoritative source.
 
-Lựa chọn sai giữa A/B/C dễ tạo lỗi:
+Choosing wrongly among A/B/C easily causes bugs:
 
-- Dùng so sánh full metadata để quyết định một update bảo mật mới hơn có thể bị ảnh hưởng bởi chuỗi OPT không liên quan.
-- Dùng compareIgnoreOptional cho định danh binary chính xác có thể bỏ qua một khác biệt vendor mà dự án thực sự quan tâm.
-- Chỉ so `feature()` và bỏ qua `update()`, dẫn tới coi hai mức vá bảo mật trong cùng nhánh là như nhau.
-- Coi `optional().isPresent()` là “mới hơn” theo nghĩa hỗ trợ; comparator chỉ định nghĩa **thứ tự phiên bản**, không phải mức độ bảo trì hay độ an toàn.
+- Using full-metadata comparison to decide whether a security update is newer can be disrupted by unrelated OPT strings.
+- Using `compareIgnoreOptional` for exact binary identification can hide a vendor difference the project actually cares about.
+- Comparing only `feature()` and ignoring `update()` treats two different security patch levels on the same line as equal.
+- Treating `optional().isPresent()` as "newer" in terms of support; the comparator only defines **version ordering**, not maintenance status or safety.
 
-Chọn comparator theo **mục tiêu dữ liệu**, không theo kết quả dễ đọc nhất.
+Pick the comparator based on **data intent**, not whichever result looks easiest to read.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-**Sai lầm 1 — Nghĩ bất kỳ `ea` nào trong string cũng là pre-release.** `10+-ea` có OPT=`ea`, PRE rỗng. Dùng `pre()`.
+**Mistake 1 — Thinking any `ea` in the string is a pre-release.** `10+-ea` has OPT=`ea`, empty PRE. Use `pre()`.
 
-**Sai lầm 2 — Nghĩ cả ba accessor trả String.** `build()` trả `Optional<Integer>`, không phải `Optional<String>`.
+**Mistake 2 — Thinking all three accessors return String.** `build()` returns `Optional<Integer>`, not `Optional<String>`.
 
-**Sai lầm 3 — Gọi `get()` khi Optional có thể rỗng.** Version `10` là hợp lệ nhưng không có PRE/BUILD/OPT; `get()` vô điều kiện có thể ném `NoSuchElementException`.
+**Mistake 3 — Calling `get()` when Optional may be empty.** Version `10` is valid yet has no PRE/BUILD/OPT; unconditional `get()` can throw `NoSuchElementException`.
 
-**Sai lầm 4 — Đặt `build().orElse(0)` rồi coi 0 là “không có build”.** BUILD=0 có thể hợp lệ. Nếu cần phân biệt, giữ Optional.
+**Mistake 4 — Writing `build().orElse(0)` and treating 0 as "no build".** BUILD=0 can be valid. Preserve the Optional if you need to distinguish them.
 
-**Sai lầm 5 — Coi `build()` là UPDATE.** `17.0.10+7-LTS` có UPDATE=10 nhưng BUILD=7.
+**Mistake 5 — Treating `build()` as UPDATE.** `17.0.10+7-LTS` has UPDATE=10 but BUILD=7.
 
-**Sai lầm 6 — Nghĩ `optional()` chỉ có thể là `LTS`.** Đây là dữ liệu build bổ sung và có thể mang chuỗi khác.
+**Mistake 6 — Thinking `optional()` can only be `LTS`.** It is extra build data and may carry other strings.
 
-**Sai lầm 7 — Coi nhãn `LTS` là hợp đồng support hợp lệ ở mọi nơi.** Chính sách support cần xác minh với nhà cung cấp/distribution cụ thể.
+**Mistake 7 — Treating the `LTS` label as a valid support contract everywhere.** Support policies must be verified with the specific vendor/distribution.
 
-**Sai lầm 8 — Coi `equalsIgnoreOptional()` đồng nhất với `equals()`.** So sánh ignore OPT không thể thay thế object equality trong HashMap/HashSet.
+**Mistake 8 — Equating `equalsIgnoreOptional()` with `equals()`.** Ignore-OPT comparison cannot replace object equality in HashMap/HashSet.
 
-**Sai lầm 9 — Nghĩ compareIgnoreOptional bỏ luôn build.** Không. Nó **chỉ** bỏ qua OPT; PRE và BUILD vẫn được so.
+**Mistake 9 — Thinking `compareToIgnoreOptional` also ignores build.** No. It **only** ignores OPT; PRE and BUILD are still compared.
 
-**Sai lầm 10 — So build/pre bằng thứ tự xuất hiện trong chuỗi hoặc `String.compareTo`.** Hãy dùng `Runtime.Version.compareTo` hoặc accessor phù hợp. Với PRE, quy tắc so sánh còn phân biệt chuỗi toàn chữ số và chuỗi khác.
+**Mistake 10 — Comparing build/pre by appearance in the string or `String.compareTo`.** Use `Runtime.Version.compareTo` or the appropriate accessors. For PRE, comparison rules also distinguish all-digit strings from others.
 
-**Sai lầm 11 — Nghĩ `Runtime.Version.parse(...)` cho biết runtime thực tế.** Không, nó parse chuỗi truyền vào. Dùng `Runtime.version()`.
+**Mistake 11 — Thinking `Runtime.Version.parse(...)` tells you the actual runtime.** No, it parses the passed string. Use `Runtime.version()`.
 
-**Sai lầm 12 — Nghĩ string có build là JDK đã GA.** Không. Chuỗi `10-ea+5` có cả pre-release lẫn build.
+**Mistake 12 — Thinking a string with a build is a GA JDK.** No. `10-ea+5` has both a pre-release and a build.
 
-**Sai lầm 13 — Tự cắt chuỗi bằng dấu `-` mà bỏ qua ký hiệu `+-`.** Dễ gán OPT nhầm thành PRE.
+**Mistake 13 — Splitting strings on `-` while ignoring `+-`.** Easily misclassifies OPT as PRE.
 
-**Sai lầm 14 — Đánh đồng parser thất bại với thiếu metadata.** `21` parse thành công và BUILD trống; `21.0.0` không hợp lệ.
+**Mistake 14 — Equating parser failure with missing metadata.** `21` parses cleanly with empty BUILD; `21.0.0` is invalid.
 
-**Sai lầm 15 — Dùng Version object làm khóa đồng bộ hoặc so `==`.** `Runtime.Version` là value-based; nên dùng các phép so sánh giá trị.
+**Mistake 15 — Using Version objects as synchronization locks or comparing with `==`.** `Runtime.Version` is value-based; use value comparisons.
 
-**Sai lầm 16 — Lưu mỗi chuỗi Java version rồi coi đó là bằng chứng provenance.** Khi cần bảo đảm artifact, phải xác minh đúng vendor/build binary/image.
+**Mistake 16 — Storing only the Java version string and treating it as proof of provenance.** When artifact assurance is needed, verify the exact vendor/build binary/image.
 
-## 17. Checklist code review và kiểm thử
+## 17. Code Review and Testing Checklist
 
-- [ ] Biết rõ dữ liệu đang đọc là **Java runtime version string**, không phải SemVer ngẫu nhiên của một thư viện.
-- [ ] `Runtime.Version.parse` được dùng để phân tích text, `Runtime.version()` để lấy JVM thực tế.
-- [ ] Đã phân biệt VNUM với PRE, BUILD và OPT.
-- [ ] Không nhầm `10-ea` với `10+-ea`.
-- [ ] Đã xử lý `Optional.empty()` hợp lệ cho từng method.
-- [ ] `build()` được sử dụng như `Optional<Integer>`, không phải String.
-- [ ] Không dùng 0 làm sentinel vô điều kiện khi cần phân biệt BUILD=0.
-- [ ] Không nhầm BUILD với FEATURE/UPDATE/PATCH.
-- [ ] Với `equalsIgnoreOptional`, đã xác định rõ vì sao OPT không quan trọng cho câu hỏi nghiệp vụ.
-- [ ] Với khóa hash hoặc định danh binary, vẫn dùng semantics phù hợp của `equals()/hashCode()` hoặc khóa riêng.
-- [ ] So sánh version bằng API chuẩn, không bằng thứ tự ký tự thô.
-- [ ] LTS hoặc mức hỗ trợ không được quyết định chỉ theo `optional()`.
-- [ ] Đã test đầu vào thiếu metadata nhưng hợp lệ và đầu vào sai cú pháp.
-- [ ] Có test trường hợp có PRE+BUILD, BUILD+OPT và PRE+OPT không BUILD.
-- [ ] Log/diagnostics dùng runtime của **tiến trình thực sự**, không máy khác.
-- [ ] Kế hoạch deployment vẫn kiểm tra JDK vendor, artifact ID và release notes.
+- [ ] Clearly verify the data being read is a **Java runtime version string**, not an arbitrary library's SemVer.
+- [ ] `Runtime.Version.parse` is used for text parsing, and `Runtime.version()` for obtaining the actual JVM.
+- [ ] VNUM is distinguished from PRE, BUILD, and OPT.
+- [ ] `10-ea` is not confused with `10+-ea`.
+- [ ] `Optional.empty()` is handled properly for each method.
+- [ ] `build()` is used as `Optional<Integer>`, not String.
+- [ ] 0 is not used unconditionally as a sentinel when BUILD=0 must be distinguished.
+- [ ] BUILD is not confused with FEATURE/UPDATE/PATCH.
+- [ ] With `equalsIgnoreOptional`, it is explicitly clear why OPT is irrelevant to the business question.
+- [ ] For hash keys or binary identifiers, appropriate `equals()/hashCode()` semantics or a custom key are still used.
+- [ ] Versions are compared via standard APIs, not raw character ordering.
+- [ ] LTS or support level is not decided solely from `optional()`.
+- [ ] Valid inputs lacking metadata and syntactically invalid inputs are both tested.
+- [ ] Cases with PRE+BUILD, BUILD+OPT, and PRE+OPT without BUILD are tested.
+- [ ] Logs/diagnostics use the **actual process's** runtime, not another machine's.
+- [ ] Deployment plans still verify JDK vendor, artifact ID, and release notes.
 
-## 18. Câu hỏi tự kiểm tra và đáp án
+## 18. Self-Check Questions and Answers
 
-**Câu 1.** `Runtime.Version.parse("10").build()` trả gì?
+**Question 1.** What does `Runtime.Version.parse("10").build()` return?
 
-**Đáp án:** `Optional.empty()`. Không có BUILD không làm `10` thành chuỗi version không hợp lệ.
+**Answer:** `Optional.empty()`. Having no BUILD does not make `10` an invalid version string.
 
-**Câu 2.** `pre()` và `optional()` có cùng kiểu trả về không?
+**Question 2.** Do `pre()` and `optional()` have the same return type?
 
-**Đáp án:** Có, cả hai là `Optional<String>`; nhưng chúng mang **hai vị trí/ngữ nghĩa khác nhau** trong version string.
+**Answer:** Yes, both are `Optional<String>`; however, they carry **two different positions/semantics** in a version string.
 
-**Câu 3.** `build()` trả `Optional<String>` hay `Optional<Integer>`?
+**Question 3.** Does `build()` return `Optional<String>` or `Optional<Integer>`?
 
-**Đáp án:** `Optional<Integer>`, vì build number là một số nguyên theo ngữ pháp version string.
+**Answer:** `Optional<Integer>`, because the build number is an integer according to version-string grammar.
 
-**Câu 4.** `10-ea` và `10+-ea` cùng có `ea`. Có cùng PRE không?
+**Question 4.** `10-ea` and `10+-ea` both contain `ea`. Do they have the same PRE?
 
-**Đáp án:** Không. `10-ea` có PRE=`ea`; `10+-ea` có PRE rỗng và OPT=`ea`.
+**Answer:** No. `10-ea` has PRE=`ea`; `10+-ea` has empty PRE and OPT=`ea`.
 
-**Câu 5.** Trong `17.0.10+7-LTS`, số 10 và số 7 có nghĩa gì?
+**Question 5.** In `17.0.10+7-LTS`, what do 10 and 7 mean?
 
-**Đáp án:** `10` là UPDATE, nằm trong version number; `7` là BUILD, nằm sau dấu cộng.
+**Answer:** `10` is UPDATE, inside the version number; `7` is BUILD, after the plus sign.
 
-**Câu 6.** Nếu `optional()` có `LTS`, có thể kết luận vendor phải cung cấp bản vá thêm đúng 8 năm không?
+**Question 6.** If `optional()` contains `LTS`, can we conclude the vendor must supply patches for exactly 8 more years?
 
-**Đáp án:** Không. Optional metadata không quy định thời hạn/điều khoản hỗ trợ. Cần kiểm tra roadmap và chính sách vendor.
+**Answer:** No. Optional metadata does not dictate support durations/terms. You must check the vendor's roadmap and policy.
 
-**Câu 7.** Tại sao `21-ea+20` có thể đứng trước `21+1`?
+**Question 7.** Why can `21-ea+20` sort before `21+1`?
 
-**Đáp án:** Khi VNUM bằng nhau, PRE được xét trước BUILD. Version có PRE đứng trước version không PRE, bất kể build 20 lớn hơn 1.
+**Answer:** When VNUM is equal, PRE is evaluated before BUILD. A version with PRE precedes a version without PRE, regardless of build 20 being greater than 1.
 
-**Câu 8.** `equalsIgnoreOptional()` có bỏ qua số BUILD không?
+**Question 8.** Does `equalsIgnoreOptional()` ignore the BUILD number?
 
-**Đáp án:** Không. Nó chỉ bỏ qua OPT. Hai version có BUILD khác nhau vẫn khác nhau.
+**Answer:** No. It only ignores OPT. Two versions with different BUILD numbers remain unequal.
 
-**Câu 9.** `equalsIgnoreOptional()` cho true nhưng `HashSet<Runtime.Version>` vẫn chứa hai phần tử. Có phải Java lỗi không?
+**Question 9.** `equalsIgnoreOptional()` returns true, yet `HashSet<Runtime.Version>` still contains two elements. Is Java buggy?
 
-**Đáp án:** Không. HashSet dùng `equals()/hashCode()` toàn phần; nó không sử dụng phép `equalsIgnoreOptional()`.
+**Answer:** No. HashSet uses full `equals()/hashCode()`; it does not use `equalsIgnoreOptional()`.
 
-**Câu 10.** `Runtime.Version.parse("21.0.0")` có thành công rồi trả UPDATE=0 không?
+**Question 10.** Does `Runtime.Version.parse("21.0.0")` succeed and return UPDATE=0?
 
-**Đáp án:** Không. Version number không được có các zero ở cuối; chuỗi này không hợp lệ và parser ném exception.
+**Answer:** No. Version numbers may not have trailing zeros; this string is invalid and the parser throws an exception.
 
-**Câu 11.** Muốn in BUILD hoặc `"not supplied"` từ `Optional<Integer>`, cú pháp nào đúng?
+**Question 11.** To print BUILD or `"not supplied"` from `Optional<Integer>`, what syntax is correct?
 
-**Đáp án:** `version.build().map(String::valueOf).orElse("not supplied")`.
+**Answer:** `version.build().map(String::valueOf).orElse("not supplied")`.
 
-**Câu 12.** Có nên dùng `version.toString().contains("ea")` để phát hiện PRE không?
+**Question 12.** Should `version.toString().contains("ea")` be used to detect PRE?
 
-**Đáp án:** Không. OPT có thể chứa `ea`; nên dùng `version.pre()` với chính sách nhãn phù hợp.
+**Answer:** No. OPT can contain `ea`; use `version.pre()` with an appropriate label policy.
 
-**Câu 13.** `Runtime.Version.parse("25.0.1+8-LTS")` có làm tiến trình chạy Java 25 không?
+**Question 13.** Does `Runtime.Version.parse("25.0.1+8-LTS")` make the process run Java 25?
 
-**Đáp án:** Không. Nó chỉ phân tích String. `Runtime.version()` trả version của JVM hiện đang chạy.
+**Answer:** No. It only parses a String. `Runtime.version()` returns the version of the currently running JVM.
 
-**Câu 14.** Khi có hai JDK cùng feature/update/build nhưng khác vendor metadata, có bảo đảm hai binary giống nhau không?
+**Question 14.** Given two JDKs with identical feature/update/build but different vendor metadata, are the two binaries guaranteed to be identical?
 
-**Đáp án:** Không. Java Version object không kiểm chứng binary artifact, vendor, chữ ký số hay nội dung security patch.
+**Answer:** No. A Java Version object does not verify binary artifacts, vendors, digital signatures, or security patch contents.
 
-## 19. Tài liệu chính thức còn áp dụng
+## 19. Official Documentation Still Applicable
 
-- [Java SE 25 — Runtime.Version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html): ngữ pháp PRE/BUILD/OPT, các phương thức `pre()/build()/optional()`, `compareToIgnoreOptional()` và `equalsIgnoreOptional()`.
-- [Java SE 25 — Runtime.version()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#version()): lấy phiên bản runtime thực sự.
-- [OpenJDK — JEP 322: Time-Based Release Versioning](https://openjdk.org/jeps/322): mô hình FEATURE.INTERIM.UPDATE.PATCH và cách đặt version string từ Java 10.
-- [Java SE 25 — Optional<T>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): xử lý có/không có thành phần metadata một cách an toàn.
-- [Java SE 25 — Comparable<T>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Comparable.html): khái niệm thứ tự có hợp đồng rõ, tránh tự so sánh chuỗi phiên bản.
-- [Java SE 25 — Object.equals/hashCode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html): vì sao `equalsIgnoreOptional` không phải object equality dùng bởi hash-based collections.
+- [Java SE 25 — Runtime.Version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html): PRE/BUILD/OPT grammar, `pre()/build()/optional()` methods, `compareToIgnoreOptional()`, and `equalsIgnoreOptional()`.
+- [Java SE 25 — Runtime.version()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#version()): obtaining the real runtime version.
+- [OpenJDK — JEP 322: Time-Based Release Versioning](https://openjdk.org/jeps/322): FEATURE.INTERIM.UPDATE.PATCH model and version string rules from Java 10.
+- [Java SE 25 — Optional<T>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): safely handling present/absent metadata components.
+- [Java SE 25 — Comparable<T>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Comparable.html): well-defined ordering contract, avoiding ad-hoc version string comparisons.
+- [Java SE 25 — Object.equals/hashCode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html): why `equalsIgnoreOptional` is not the object equality used by hash-based collections.
 
-**Kết luận:** `Runtime.Version.pre()` trả nhãn **pre-release** nếu có, `build()` trả **số build** nếu có, còn `optional()` trả **thông tin build bổ sung** nếu có. Cả ba đều dùng `Optional` và có thể rỗng ở một chuỗi Java version hoàn toàn hợp lệ. Việc hiểu chính xác dấu `-`, `+` và `+-`, cùng sự khác biệt giữa so sánh đầy đủ và bỏ OPT, giúp kiểm tra Java runtime một cách đúng hợp đồng — không nhầm pre-release, build metadata và chính sách hỗ trợ.
+**Conclusion:** `Runtime.Version.pre()` returns the **pre-release** label if present, `build()` returns the **build number** if present, and `optional()` returns **additional build information** if present. All three use `Optional` and can be empty in a completely valid Java version string. Understanding `-`, `+`, and `+-` precisely, along with the difference between full comparison and ignoring OPT, lets you inspect Java runtimes according to contract — without confusing pre-release, build metadata, and support policies.

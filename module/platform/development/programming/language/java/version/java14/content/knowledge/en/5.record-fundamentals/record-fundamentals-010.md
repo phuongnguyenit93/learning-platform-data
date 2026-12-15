@@ -1,40 +1,40 @@
-# Chọn record cho kết quả truy vấn, tham số và dữ liệu trung gian
+# Choosing Records for Query Results, Parameters, and Intermediate Data
 
-## 1. Quy tắc lựa chọn: record mô tả dữ liệu có cấu trúc ổn định
+## 1. Selection Rule: Records Describe Data with a Fixed Structure
 
-Trong Java hiện đại, `record` phù hợp khi cần một **giá trị dữ liệu có tên và kiểu rõ ràng**, thường được tạo một lần rồi chuyển qua các lớp hoặc các bước xử lý. Ba trường hợp thường gặp là:
+In modern Java, `record` fits well when you need a **data value with a clear name and types**, typically constructed once and passed across layers or processing steps. Three common use cases are:
 
-1. **Kết quả truy vấn**: đóng gói chính xác những cột/trường mà màn hình, API hoặc nghiệp vụ cần.
-2. **Tham số truy vấn/thao tác**: nhóm những điều kiện thường đi cùng nhau vào một đối tượng, có thể kiểm tra tính hợp lệ lúc tạo.
-3. **Dữ liệu trung gian**: lưu những giá trị tạm thời (ví dụ một bản ghi đã tính điểm, một cặp khóa và tổng, một kết quả parse) trong pipeline xử lý để tránh `Object[]` hoặc nhiều danh sách song song.
+1. **Query results**: encapsulating the exact columns/fields a screen, API, or business operation needs.
+2. **Query/operation parameters**: grouping conditions that travel together into one object, with optional validation at creation time.
+3. **Intermediate data**: holding temporary values (e.g., a scored item, a key-and-total pair, a parse result) inside a processing pipeline to avoid `Object[]` or parallel lists.
 
-Record đã là tính năng chính thức từ **Java 16** và dùng trực tiếp trên **Java 17+**, không cần `--enable-preview`. Trong bài này, ví dụ chạy bằng Java 17 trở lên và tập trung vào các cách dùng còn áp dụng trong Java hiện nay.
+Records became a permanent feature in **Java 16** and are used directly on **Java 17+** without `--enable-preview`. In this lesson, examples run on Java 17 or later and focus on usages still applicable in modern Java.
 
-Một record:
+A record:
 
 ~~~java
 record ProductView(long id, String title, java.math.BigDecimal price) {}
 ~~~
 
-tự có constructor nhận `id`, `title`, `price`; các trường thành phần là `private final`; có accessor `id()`, `title()`, `price()`; và có `equals()`, `hashCode()`, `toString()` được tạo dựa trên các thành phần. Không có setter được tự sinh.
+automatically gets a constructor accepting `id`, `title`, `price`; `private final` component fields; `id()`, `title()`, `price()` accessors; and `equals()`, `hashCode()`, `toString()` generated from its components. No setters are auto-generated.
 
-**Mấu chốt:** record thể hiện một *data carrier có cấu trúc cố định*, với ngữ nghĩa **bất biến nông** (shallowly immutable), không mặc nhiên bất biến sâu. Nó **không thay thế** mọi class, entity hoặc đối tượng nghiệp vụ có vòng đời/phát sinh trạng thái.
+**Key point:** a record represents a *fixed-structure data carrier* with **shallowly immutable** semantics, not deep immutability by default. It **does not replace** every class, entity, or domain object with a lifecycle or evolving state.
 
-## 2. Bảng quyết định theo vai trò dữ liệu
+## 2. Decision Table by Data Role
 
-| Vai trò | Record phù hợp khi | Nên cân nhắc loại khác khi |
+| Role | A Record Fits When | Consider Another Type When |
 | --- | --- | --- |
-| Kết quả truy vấn / projection DTO | Chỉ cần một tập trường cụ thể, dữ liệu đọc, ánh xạ rõ; không cần quản lý trạng thái thực thể | Đối tượng phải được ORM theo dõi, cập nhật, lazy-load hoặc có identity/lifecycle riêng |
-| Tham số truy vấn / command | Một nhóm điều kiện đi cùng nhau, hợp đồng rõ, có thể xác thực khi tạo, phần lớn được đọc sau đó | Cần builder thay đổi nhiều lần, tập tham số cực kỳ động, hoặc đối tượng có hành vi và trạng thái dài hạn |
-| Dữ liệu trung gian | Cần gói các trường tạm của một bước tính toán, sắp xếp, nhóm hoặc chuyển đổi; thời gian sống ngắn | Cần sửa từng trường trong vòng lặp, cấu trúc tạm chỉ có một giá trị, hoặc giá trị không đáng tạo kiểu riêng |
+| Query result / projection DTO | Only a specific subset of fields is needed, read-focused data, clear mapping; no entity state tracking needed | Object must be tracked by an ORM, updated, lazy-loaded, or has its own identity/lifecycle |
+| Query / command parameter | A group of conditions travels together, clear contract, validatable at construction, mostly read afterward | Needs a multi-step mutable builder, highly dynamic parameter sets, or an object with long-lived state and behavior |
+| Intermediate data | Need to bundle temporary fields of a computation, sort, grouping, or transformation step; short-lived | Fields must be mutated individually in a loop, temporary shape holds only one value, or a dedicated type is unwarranted |
 
-Tên record nên nói rõ **ý nghĩa**: `ProductSummary`, `SearchFilter`, `ScoredCandidate` tốt hơn tên mơ hồ như `Data` hoặc `Result1`. Mỗi record nên diễn tả **một hợp đồng dữ liệu thống nhất**; đừng gom mọi tham số không liên quan chỉ để giảm số lượng tham số phương thức.
+Record names should clearly convey **meaning**: `ProductSummary`, `SearchFilter`, `ScoredCandidate` are better than vague names like `Data` or `Result1`. Each record should express **one cohesive data contract**; do not lump unrelated parameters together merely to shrink method parameter counts.
 
-## 3. Record cho kết quả truy vấn: lấy đúng dữ liệu cần dùng
+## 3. Records for Query Results: Fetching Exactly the Needed Data
 
-Ví dụ bảng sản phẩm có nhiều cột: ID, tên, giá, lượng tồn kho, nhà cung cấp, thời điểm cập nhật, dữ liệu nội bộ. Trang danh sách chỉ cần **ID, tên, giá**.
+Suppose a product table has many columns: ID, title, price, stock count, supplier, update timestamp, internal metadata. The listing page only needs **ID, title, and price**.
 
-Thay vì trả về nguyên bản entity/tất cả cột, tạo projection:
+Rather than returning the entire entity or all columns, create a projection:
 
 ~~~java
 import java.math.BigDecimal;
@@ -42,7 +42,7 @@ import java.math.BigDecimal;
 public record ProductSummary(long id, String title, BigDecimal price) {}
 ~~~
 
-Đây là ví dụ **độc lập về khai báo kiểu**, lưu thành `ProductSummary.java` nếu biên dịch riêng. Mỗi kết quả có cấu trúc rõ:
+This is a **standalone type-declaration example**; save as `ProductSummary.java` if compiling separately. Each result has a clear structure:
 
 ~~~java
 ProductSummary item = new ProductSummary(
@@ -51,22 +51,22 @@ ProductSummary item = new ProductSummary(
 System.out.println(item.title()); // Java Fundamentals
 ~~~
 
-Lợi ích:
+Benefits:
 
-- **Chọn đúng dữ liệu**: projection phân biệt dữ liệu để hiển thị/xử lý với mô hình lưu trữ. Các trường nhạy cảm hoặc thừa không tự động lọt vào payload.
-- **Giao diện sử dụng minh bạch**: `item.price()` có kiểu `BigDecimal`; tránh `Object[]` phải nhớ phần tử số 0/1/2 và ép kiểu tại runtime.
-- **Hợp đồng có kiểm tra biên dịch**: gọi constructor thiếu trường hoặc sai kiểu được phát hiện sớm.
-- **Giá trị dễ so sánh và kiểm thử**: `equals/hashCode` dựa trên các thành phần; phù hợp với snapshot kết quả đọc nếu các thành phần cũng có ngữ nghĩa so sánh mong muốn.
+- **Select only the needed data**: projections separate display/processing data from storage models. Sensitive or unnecessary columns do not leak into payloads by default.
+- **Transparent API**: `item.price()` has type `BigDecimal`; avoids `Object[]` where you have to remember index 0/1/2 and cast at runtime.
+- **Compile-time checked contract**: calling a constructor with missing fields or wrong types is caught early.
+- **Easy value comparison and testing**: `equals/hashCode` are derived from components; suitable for read snapshots when components also have desired equality semantics.
 
-**Không đánh đồng projection DTO với persistence entity.** Trong JPA chuẩn, entity thường cần constructor không tham số phù hợp, không phải lớp `final` và mang vòng đời được persistence context quản lý; record mặc định là `final` và có canonical constructor theo các components. Hãy sử dụng record làm **kiểu kết quả** của truy vấn, không mặc định chuyển entity JPA thành record. Việc ánh xạ từ entity sang DTO có thể bằng constructor, mapper, JDBC hoặc cơ chế projection của framework.
+**Do not equate a projection DTO with a persistence entity.** In standard JPA, entities generally need a suitable no-argument constructor, cannot be `final`, and have a lifecycle managed by the persistence context; records are implicitly `final` and have canonical constructors matching their components. Use records as query **result types**, rather than blindly turning JPA entities into records. Mapping from entities to DTOs can use constructors, mappers, JDBC, or framework projection mechanisms.
 
-Nếu kết quả cần khác nhau tùy giao diện (ví dụ danh sách chỉ có 3 trường, trang chi tiết có thêm 8 trường), thường nên tạo **hai record có mục đích riêng** thay vì một record khổng lồ với nhiều trường không dùng hoặc thường `null`.
+If results differ per view (for example, a list view needs 3 fields while a detail page needs 8 more), it is usually better to define **two purpose-built records** than one giant record full of unused or often-`null` fields.
 
-## 4. Record cho tham số: gom điều kiện và kiểm tra hợp đồng
+## 4. Records for Parameters: Grouping Criteria and Checking Contracts
 
-Một thao tác tìm kiếm có thể nhận `keyword`, `minPrice` và `limit`. Nhiều tham số rời dễ bị truyền sai thứ tự (nhất là các tham số cùng kiểu) và khó mở rộng.
+A search operation might accept `keyword`, `minPrice`, and `limit`. Many loose parameters are easy to pass in the wrong order (especially parameters of the same type) and hard to extend.
 
-Record cho phép gói chúng:
+Records let you bundle them:
 
 ~~~java
 import java.math.BigDecimal;
@@ -93,45 +93,45 @@ record ProductFilter(String keyword, BigDecimal minPrice, int limit) {
 }
 ~~~
 
-Đây là **compact canonical constructor**. Khi constructor kết thúc, Java tự gán các tham số đã chuẩn hóa cho các thành phần cùng tên. Việc gán lại biến tham số `keyword` trong compact constructor là hợp lệ; không cần và không được gán trực tiếp `this.keyword = ...` trong dạng constructor này.
+This is a **compact canonical constructor**. When the constructor finishes, Java automatically assigns the normalized parameters to the identically named components. Reassigning the `keyword` parameter variable inside a compact constructor is valid; you neither need nor are allowed to write `this.keyword = ...` directly in this constructor form.
 
-Điều kiện được kiểm tra **ngay khi tạo**:
+Conditions are checked **at creation time**:
 
 ~~~java
 var filter = new ProductFilter(" JAVA ", new BigDecimal("30.00"), 3);
 System.out.println(filter.keyword()); // java
 ~~~
 
-Dù constructor đã xác thực, lớp truy cập dữ liệu vẫn phải kiểm soát **quyền truy cập, tham số SQL, chi phí truy vấn và phân trang**. Record không tự chống SQL injection; điều đó đòi hỏi dùng truy vấn tham số hóa và không ghép trực tiếp dữ liệu không tin cậy vào cú pháp SQL. Phạm vi `limit` cần giới hạn theo chính sách của ứng dụng.
+Even when the constructor validates inputs, the data access layer must still enforce **access permissions, SQL parameterization, query cost, and pagination**. Records do not prevent SQL injection automatically; that requires parameterized queries and never concatenating untrusted input directly into SQL syntax. The `limit` range should be bounded per application policy.
 
-Nên dùng `BigDecimal` cho tiền tệ khi cần số thập phân chính xác, tránh `double` cho giá trị tiền. Nếu ứng dụng cần mã tiền tệ, hãy mô hình hóa nó bằng thành phần thích hợp; `BigDecimal` một mình không tự mang đơn vị tiền.
+Prefer `BigDecimal` for money when exact decimal arithmetic is required, avoiding `double` for monetary amounts. If the application needs a currency code, model it with an appropriate component; `BigDecimal` alone does not carry a currency unit.
 
-Với API công khai, cân nhắc riêng khả năng tương thích: thêm một thành phần vào record làm thay đổi canonical constructor, các accessor, `equals/hashCode` và hình dạng dữ liệu công bố. Không nên thêm trường chỉ để tiện một lời gọi đặc biệt; hãy dùng một kiểu yêu cầu khác khi ý nghĩa thực sự khác nhau.
+For public APIs, evaluate compatibility carefully: adding a component to a record alters its canonical constructor, accessors, `equals/hashCode`, and published data shape. Avoid adding fields just for one special-case caller; introduce a distinct request type when the meaning genuinely differs.
 
-## 5. Record cho dữ liệu trung gian: mang thông tin qua một pipeline
+## 5. Records for Intermediate Data: Carrying Information Through a Pipeline
 
-Giả sử kết quả tìm kiếm cần ưu tiên hàng còn tồn trước khi trả về. Để sắp xếp, cần tạm thời giữ:
+Suppose search results should prioritize in-stock items before returning. To sort, we need to temporarily hold:
 
-- Dữ liệu cuối cùng của sản phẩm.
-- Một dấu hiệu `inStock` để sắp xếp.
+- The final product view data.
+- An `inStock` flag for sorting.
 
-Record trung gian:
+Intermediate record:
 
 ~~~java
 record Candidate(ProductSummary view, boolean inStock) {}
 ~~~
 
-cho phép viết `candidate.view()` và `candidate.inStock()` thay vì dùng mảng `Object[]` với hai vị trí không có tên. Khi pipeline kết thúc, chỉ lấy `ProductSummary` để trả cho caller.
+lets you write `candidate.view()` and `candidate.inStock()` instead of an `Object[]` array with two unnamed positions. Once the pipeline finishes, extract only `ProductSummary` to return to the caller.
 
-Điều này giúp tách **dữ liệu phục vụ tính toán nội bộ** khỏi **dữ liệu cuối cùng cần xuất ra**. Ví dụ `inStock` là chi tiết xếp hạng ở tầng tìm kiếm; nó không nhất thiết phải là trường của DTO trả về.
+This separates **data used for internal calculation** from **final output data**. For example, `inStock` is a ranking detail in the search layer; it does not necessarily belong in the returned DTO.
 
-Một intermediate record tốt nên ngắn, có tên rõ và thường được khai báo ở phạm vi hẹp nhất còn dễ tái sử dụng: `private record` bên trong class, hoặc **local record** bên trong phương thức khi chỉ một bước xử lý dùng nó. Tránh xuất bản record trung gian thành kiểu API chỉ vì tiện.
+A good intermediate record should be concise, clearly named, and typically declared in the narrowest reusable scope: a `private record` inside a class, or a **local record** inside a method when only a single processing step uses it. Avoid exposing intermediate records as public API types merely for convenience.
 
-## 6. Ví dụ đầy đủ trên Java 17+: tham số → trung gian → kết quả truy vấn
+## 6. Complete Java 17+ Example: Parameter → Intermediate → Query Result
 
-Ví dụ chạy được mà **không cần cơ sở dữ liệu**. Danh sách `CatalogItem` mô phỏng dữ liệu nguồn, rồi pipeline lọc theo điều kiện, chấm mức ưu tiên, sắp xếp, giới hạn số lượng và trả về DTO.
+This example runs **without requiring a database**. A `CatalogItem` list simulates the data source, and a pipeline filters by criteria, computes priority, sorts, limits the result count, and returns DTOs.
 
-Tạo tệp **`RecordQueryDemo.java`**:
+Create the file **`RecordQueryDemo.java`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -142,13 +142,13 @@ import java.util.Objects;
 
 public class RecordQueryDemo {
 
-    // Dữ liệu mô phỏng từ kho lưu trữ; chỉ dùng cho ví dụ tại chỗ.
+    // Simulated repository data; used only for this self-contained example.
     record CatalogItem(long id, String title, BigDecimal price, int stock) {}
 
-    // DTO được trả về; không tiết lộ stock.
+    // Returned DTO; does not expose stock.
     record ProductView(long id, String title, BigDecimal price) {}
 
-    // Đầu vào có bất biến về mặt điều kiện truy vấn.
+    // Input holding immutable query criteria.
     record ProductFilter(String keyword, BigDecimal minPrice, int limit) {
         ProductFilter {
             keyword = Objects.requireNonNull(keyword, "keyword")
@@ -170,7 +170,7 @@ public class RecordQueryDemo {
         }
     }
 
-    // Chỉ phục vụ việc sắp xếp trong pipeline.
+    // Used solely for sorting within the pipeline.
     private record Candidate(ProductView view, boolean inStock) {}
 
     static List<ProductView> search(
@@ -231,14 +231,14 @@ public class RecordQueryDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac -encoding UTF-8 RecordQueryDemo.java
 java RecordQueryDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Filter: ProductFilter[keyword=java, minPrice=30.00, limit=3]
@@ -247,21 +247,21 @@ Filter: ProductFilter[keyword=java, minPrice=30.00, limit=3]
 102 | Java Practice | 45.00
 ~~~
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. `new ProductFilter(" JAVA ", ...)` chuẩn hóa thành `keyword=java`, kiểm tra giá tối thiểu và `limit`.
-2. Stream chỉ giữ sản phẩm có tên chứa `java`, không phân biệt chữ hoa/thường, và giá từ `30.00` trở lên. `Spring Boot Guide` bị loại vì không chứa từ khóa; `Java Reference` bị loại vì giá `29.00`.
-3. `map` biến mỗi mục thành `Candidate(ProductView, inStock)`. Phần `ProductView` chứa đúng dữ liệu trả về; `inStock` chỉ phục vụ sắp xếp.
-4. Comparator ưu tiên `inStock=true`, sau đó tên sản phẩm theo thứ tự chữ cái. Vì vậy `Effective Java` đứng trước `Java Fundamentals`; `Java Practice` hết hàng đứng cuối.
-5. `limit(3)` lấy tối đa ba kết quả; `map(Candidate::view)` bỏ metadata trung gian, trả `List<ProductView>`. `Stream.toList()` hiện hành (Java 16+) trả danh sách không thể sửa qua các phương thức thay đổi cấu trúc như `add`.
+1. `new ProductFilter(" JAVA ", ...)` normalizes `keyword=java` and validates minimum price and `limit`.
+2. The stream keeps only products whose title contains `java`, case-insensitively, with price `30.00` or higher. `Spring Boot Guide` is excluded for lacking the keyword; `Java Reference` is excluded for costing `29.00`.
+3. `map` turns each item into `Candidate(ProductView, inStock)`. `ProductView` contains only the returned fields; `inStock` serves only for sorting.
+4. The comparator prioritizes `inStock=true`, then sorts product titles alphabetically. Thus `Effective Java` precedes `Java Fundamentals`; out-of-stock `Java Practice` comes last.
+5. `limit(3)` takes at most three results; `map(Candidate::view)` strips the intermediate metadata, returning `List<ProductView>`. Modern `Stream.toList()` (Java 16+) returns a list that rejects structural modifications such as `add`.
 
-Trong code này cả `CatalogItem` cũng là record để làm fixture gọn. **Điều đó không hàm ý entity JPA nên được khai báo thành record.** Dữ liệu thực có thể đến từ entity, bảng SQL, dịch vụ ngoài hoặc cache; mục đích bài tập là cho thấy **ba vai trò record khác nhau** trong một luồng dữ liệu.
+In this code, `CatalogItem` is also a record to keep the test fixture concise. **That does not imply JPA entities should be declared as records.** Real data may come from entities, SQL tables, external services, or caches; the goal of the exercise is to illustrate **three distinct record roles** inside one data flow.
 
-Nếu thứ tự kết quả từ DB phải nhất quán qua nhiều trang, cần thêm thứ tự tie-breaker ổn định (thường là ID) ở tầng truy vấn. Ví dụ trên chỉ xử lý dữ liệu trong bộ nhớ; không được suy ra rằng `Stream.limit` sẽ làm DB tự động trả ít dòng.
+If result ordering from a database must remain consistent across pages, add a deterministic tie-breaker (typically ID) at the query layer. The example above processes in-memory data only; do not assume `Stream.limit` causes a database to return fewer rows automatically.
 
-## 7. Ánh xạ truy vấn SQL/JDBC sang record
+## 7. Mapping SQL/JDBC Queries to Records
 
-Với JDBC, record không tự đọc các cột từ `ResultSet`. Chương trình phải ánh xạ **tường minh**, đúng tên cột và kiểu dữ liệu. Ví dụ phương thức sau dùng schema giả định có bảng `products(id, title, price)`:
+With JDBC, records do not read columns from `ResultSet` automatically. Your code must map them **explicitly**, matching column names and data types. The example method below assumes a schema with table `products(id, title, price)`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -306,20 +306,20 @@ static List<ProductSummary> findProducts(
 }
 ~~~
 
-**Phạm vi:** đây là **mảnh mã tích hợp**, không phải chương trình chạy độc lập. Nó cần nằm trong class có `ProductSummary`/`ProductFilter` và có cơ sở dữ liệu, bảng, kết nối JDBC/driver tương ứng. Ví dụ độc lập có thể chạy ngay nằm ở mục 6.
+**Scope:** this is an **integration snippet**, not a standalone runnable program. It belongs inside a class with `ProductSummary`/`ProductFilter` and an active database, table, and JDBC connection/driver. The immediately runnable standalone example is in Section 6.
 
-Điểm thực hành:
+Practical notes:
 
-- **Select đúng cột**: tránh `SELECT *` khi projection chỉ cần ba trường; chọn ít cột thường làm hợp đồng rõ hơn và có thể giảm dữ liệu truyền.
-- **Dùng `PreparedStatement`** cho giá trị người dùng; không nối `keyword` trực tiếp vào chuỗi SQL. Dấu `%` và `_` vẫn có nghĩa wildcard trong `LIKE`; nếu tìm chuỗi đúng nghĩa đen, cần escape ký tự wildcard theo hệ quản trị CSDL.
-- **`setMaxRows` không tương đương tối ưu truy vấn phân trang ở DB**. Trong hệ thống thực, chọn cách giới hạn/phân trang ngay tại DB theo SQL dialect và thiết kế chỉ mục thích hợp.
-- **Xử lý NULL SQL có chủ đích**: nếu một cột không thể null, xác thực ở schema và lớp ánh xạ; nếu có thể null, model thành phần phù hợp. `rs.getLong` trả `0` khi SQL NULL và cần kiểm tra `rs.wasNull()` nếu phải phân biệt.
-- **Ánh xạ giá trị chính xác**: `getBigDecimal` giúp không đánh mất độ chính xác của số tiền do chuyển sang `double`.
-- **Phạm vi bảo mật**: điều kiện phân quyền dữ liệu phải được áp dụng trong truy vấn/tầng repository, không phải chỉ dựa vào việc đã tạo DTO.
+- **Select only the required columns**: avoid `SELECT *` when a projection needs only three fields; selecting fewer columns clarifies the contract and can reduce transferred data.
+- **Use `PreparedStatement`** for user-supplied values; never concatenate `keyword` directly into SQL strings. `%` and `_` still act as wildcards in `LIKE`; if literal string matching is needed, escape wildcard characters according to your RDBMS.
+- **`setMaxRows` is not equivalent to optimized DB pagination queries.** In real systems, push limiting/pagination into the database using the appropriate SQL dialect and index design.
+- **Handle SQL NULL intentionally**: if a column is non-nullable, enforce it in the schema and mapping layer; if nullable, model the component accordingly. `rs.getLong` returns `0` on SQL NULL, requiring `rs.wasNull()` if you need to distinguish NULL from zero.
+- **Map monetary values accurately**: `getBigDecimal` avoids losing precision from converting amounts to `double`.
+- **Security scope**: data authorization predicates must be enforced in the query/repository layer, not merely by projecting into a DTO.
 
-## 8. Với Spring Data JPA: record là projection DTO, không phải entity tự quản lý
+## 8. With Spring Data JPA: Records Are Projection DTOs, Not Managed Entities
 
-Trong Spring Data JPA hiện hành, record phù hợp với **class-based projection (DTO projection)**. Chẳng hạn, một record nằm trong package có thể truy cập từ repository:
+In current Spring Data JPA, records work well for **class-based projections (DTO projections)**. For instance, a record in a package accessible to the repository:
 
 ~~~java
 package com.example.dto;
@@ -327,7 +327,7 @@ package com.example.dto;
 public record ProductNameView(Long id, String title) {}
 ~~~
 
-Một JPQL query có thể sử dụng **constructor expression** để tạo record bằng các cột đã chọn:
+A JPQL query can use a **constructor expression** to instantiate the record from selected columns:
 
 ~~~java
 @Query("""
@@ -338,23 +338,23 @@ Một JPQL query có thể sử dụng **constructor expression** để tạo re
 List<ProductNameView> findActiveNames();
 ~~~
 
-Đoạn repository là **minh họa tích hợp**: cần entity `Product` và các import của Spring Data JPA. Đảm bảo tên package và thứ tự/kiểu tham số constructor khớp với các trường đã chọn.
+The repository snippet is an **integration illustration**: it requires the `Product` entity and Spring Data JPA imports. Make sure the package name and constructor parameter order/types match the selected fields.
 
-Một số dạng derived query hoặc JPQL được Spring Data JPA hỗ trợ tự viết lại cho DTO projection; mức độ áp dụng phụ thuộc hình thức truy vấn và phiên bản framework. Không nên kết luận “cứ trả về record thì mọi native SQL đều được tự map”. Khi mapping native query không khớp constructor, cần chỉ rõ cơ chế ánh xạ (ví dụ result set mapping hoặc mapper của ứng dụng).
+Certain derived queries or JPQL queries are automatically rewritten by Spring Data JPA for DTO projections; applicability depends on the query form and framework version. Do not assume “returning a record means every native SQL query is auto-mapped.” When native query mapping does not match the constructor, specify an explicit mapping mechanism (such as result set mapping or an application mapper).
 
-Không nhầm **DTO projection** với **managed entity**: thay đổi một record trả về không có setter để tự động cập nhật DB, và record kết quả không mang theo dirty checking hoặc lazy-loading tự động của một entity được quản lý. Khi cần cập nhật, dùng repository/service thực hiện lệnh cập nhật hoặc thao tác trên entity theo đúng mô hình persistence.
+Do not confuse a **DTO projection** with a **managed entity**: modifying a returned record has no setters to automatically update the database, and result records do not carry the dirty checking or automatic lazy-loading of managed entities. When updates are needed, use a repository/service to execute update statements or manipulate entities per the persistence model.
 
-## 9. Record chỉ bất biến nông: phải kiểm soát thành phần có thể thay đổi
+## 9. Records Are Only Shallowly Immutable: Control Mutable Components
 
-Ví dụ sau **không đảm bảo bất biến sâu**:
+The following example **does not guarantee deep immutability**:
 
 ~~~java
 record SearchPage(List<String> tags) {}
 ~~~
 
-Nếu truyền một `ArrayList` vào rồi sửa danh sách từ bên ngoài, `SearchPage.tags()` vẫn trỏ tới danh sách đã bị thay đổi. Thành phần record là tham chiếu `final`, **không đồng nghĩa đối tượng được tham chiếu là bất biến**.
+If you pass an `ArrayList` and then mutate that list from outside, `SearchPage.tags()` still points to the mutated list. Record components are `final` references, **which does not mean the referenced objects are immutable**.
 
-Một cách bảo vệ phổ biến là tạo bản sao không sửa được tại compact constructor:
+A common safeguard is creating an unmodifiable copy in the compact constructor:
 
 ~~~java
 import java.util.List;
@@ -367,74 +367,74 @@ record SearchPage(List<String> tags) {
 }
 ~~~
 
-`List.copyOf` tạo một danh sách không thể thêm/xóa/sửa qua API của nó và từ chối phần tử `null`. Trong ví dụ, `String` cũng bất biến nên đủ để bảo vệ dữ liệu phần tử. Nếu phần tử là đối tượng có thể sửa, chỉ sao chép danh sách **chưa đủ**; cần snapshot hoặc bản sao thích hợp của từng phần tử theo hợp đồng.
+`List.copyOf` produces a list that forbids add/remove/modify operations via its API and rejects `null` elements. In this example, `String` is also immutable, so element data is adequately protected. If elements are mutable objects, copying only the list **is not enough**; take a snapshot or appropriate copy of each element per the contract.
 
-Với thành phần là mảng `byte[]`, thường phải clone cả ở constructor lẫn accessor để tránh lộ tham chiếu. Ngoài ra, `equals/hashCode` được sinh cho thành phần mảng dựa trên **ngữ nghĩa của mảng** (so sánh tham chiếu, không so sánh từng phần tử); nếu nghiệp vụ cần so sánh theo nội dung, dùng representation/equals phù hợp hoặc cân nhắc class riêng.
+For a `byte[]` array component, you usually must clone in both the constructor and the accessor to prevent exposing the internal reference. In addition, generated `equals/hashCode` for array components follow **array semantics** (reference comparison, not element-by-element comparison); if business logic needs content-based equality, use an appropriate representation/equals or consider a custom class.
 
-Tương tự, với `BigDecimal`, `equals` phân biệt scale: `new BigDecimal("1.0")` và `new BigDecimal("1.00")` có thể so sánh `compareTo == 0` nhưng **không bằng nhau** theo `equals`. Vì `equals` của record gồm các thành phần, hai DTO có số tiền biểu diễn bằng scale khác nhau có thể không được xem là bằng nhau. Nếu yêu cầu nghiệp vụ cần chuẩn hóa, thực hiện rõ ràng ở điểm tạo dữ liệu và tránh bỏ qua chính sách làm tròn.
+Similarly, with `BigDecimal`, `equals` is scale-sensitive: `new BigDecimal("1.0")` and `new BigDecimal("1.00")` yield `compareTo == 0`, yet are **not equal** under `equals`. Because a record's `equals` compares its components, two DTOs representing amounts with different scales may not compare equal. If domain logic requires normalization, apply it explicitly at data creation time and do not overlook rounding policies.
 
-## 10. Những trường hợp nên tránh dùng record
+## 10. Cases Where You Should Avoid Records
 
-**1. Đối tượng cần thay đổi trạng thái.** Nếu mục tiêu là một workflow cập nhật từng bước như `draft.setTitle(...); draft.setStatus(...);`, record không cung cấp setter. Có thể tạo record mới khi trạng thái thay đổi, nhưng với object có vòng đời và hành vi phong phú thì class thường rõ ràng hơn.
+**1. Objects that require mutating state.** If the goal is a step-by-step mutable workflow such as `draft.setTitle(...); draft.setStatus(...);`, records provide no setters. While you can construct a new record on state changes, objects with rich lifecycles and behavior are usually clearer as classes.
 
-**2. Managed JPA entity.** Record là `final`, không tuân theo các yêu cầu thông thường của entity JPA và không tự tham gia cơ chế tracking. Tách entity và projection DTO.
+**2. Managed JPA entities.** Records are `final`, do not follow standard JPA entity requirements, and do not participate in persistence tracking. Keep entities and projection DTOs separate.
 
-**3. Record chứa quá nhiều trường không cùng mục đích.** Một constructor 15–20 tham số và phần lớn tùy chọn có thể báo hiệu mô hình chưa được phân ranh rõ. Hãy chia theo use case (ví dụ `ProductListItem`, `ProductDetails`) hoặc dùng một kiểu cấu hình có builder nếu cần.
+**3. Records with too many unrelated fields.** A constructor with 15–20 mostly optional parameters can signal an under-segmented model. Split by use case (e.g., `ProductListItem`, `ProductDetails`) or use a configuration type with a builder if needed.
 
-**4. Kiểu trung gian không cần danh tính tên.** Với chỉ một số đếm `long count` hoặc một chuỗi, thêm record thường làm rối mã. Tạo record khi việc nhóm nhiều giá trị cùng nhau mang ý nghĩa.
+**4. Intermediate types that do not need a named identity.** For a single `long count` or a single string, adding a record often adds noise. Create a record when grouping multiple values together adds clarity.
 
-**5. Hợp đồng cho phép phụ thuộc mutable sâu mà chưa thiết kế snapshot.** Nếu dữ liệu chứa collection, array, `Date` hoặc đối tượng có setter, phải cân nhắc defensive copy. Chỉ khai báo `record` không tự khóa toàn bộ object graph.
+**5. Contracts allowing deep mutable dependencies without snapshot design.** If data contains collections, arrays, `Date`, or objects with setters, evaluate defensive copies. Simply declaring `record` does not freeze the entire object graph.
 
-**6. Mô hình cần kế thừa từ một base class.** Record ngầm định `final` và kế thừa trực tiếp từ `java.lang.Record`; không thể `extends` một class khác. Record vẫn có thể `implements` interface.
+**6. Models requiring inheritance from a base class.** Records are implicitly `final` and extend `java.lang.Record` directly; they cannot `extends` another class. Records can still `implements` interfaces.
 
-**7. Payload chứa thông tin bí mật mà có thể bị log.** `toString()` mặc định thường in tên và giá trị tất cả components. Tránh đưa mật khẩu, token, thông tin nhạy cảm vào record được ghi log tự động; áp dụng chính sách ghi log và redaction rõ ràng.
+**7. Payloads containing secrets that might be logged.** The default `toString()` typically prints the names and values of all components. Avoid putting passwords, tokens, or sensitive fields into records that are logged automatically; enforce clear logging and redaction policies.
 
-## 11. Các lỗi thường gặp và cách sửa
+## 11. Common Mistakes and How to Fix Them
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Gọi `getTitle()` trên record không có phương thức đó | Accessor mặc định là `title()`, không phải JavaBeans getter | Dùng `title()` hoặc cung cấp API khác có chủ đích |
-| Chờ record tự động cập nhật DB | DTO là giá trị dữ liệu, không phải managed entity | Tách đọc projection và lệnh ghi thông qua repository |
-| Trả nguyên entity từ truy vấn chỉ cần ba trường | Tạo liên kết không cần thiết và có thể lộ dữ liệu | Chọn projection DTO khớp use case |
-| Dùng `Object[]` để truyền nhiều kết quả tạm | Dễ sai index/ép kiểu, khó đọc | Dùng record tạm có tên và kiểu rõ |
-| Tin record “deep immutable” | Component `final` có thể tham chiếu đối tượng mutable | Defensive copy; cân nhắc snapshot sâu |
-| Thêm field vào record API mà không kiểm tra nơi gọi | Constructor và cấu trúc payload thay đổi | Version hóa hoặc cập nhật consumer/test |
-| Dùng `double` cho tiền cần độ chính xác thập phân | Có thể gặp sai số biểu diễn nhị phân | Dùng `BigDecimal` và quy tắc làm tròn rõ |
-| Nối từ khóa trực tiếp thành SQL | Nguy cơ SQL injection và lỗi escape | `PreparedStatement`, binding tham số |
-| Cho rằng `List.copyOf` sao chép sâu | Chỉ bảo vệ danh sách, không tự copy object mutable trong đó | Sao chép phần tử theo bất biến dữ liệu |
-| Cho rằng mọi framework tự ánh xạ record | Khả năng mapping phụ thuộc phiên bản, loại truy vấn và constructor | Xác minh hỗ trợ projection và viết mapper khi cần |
+| Calling `getTitle()` on a record lacking that method | Default accessor is `title()`, not a JavaBeans getter | Use `title()` or explicitly provide another API |
+| Expecting a record to auto-update the database | A DTO is a data value, not a managed entity | Separate read projections from write commands through repositories |
+| Returning a full entity from a query needing only three fields | Creates unnecessary coupling and may expose extra data | Pick a projection DTO matching the use case |
+| Using `Object[]` to pass multiple temporary values | Prone to index/cast errors, hard to read | Use a temporary record with clear names and types |
+| Believing records are “deeply immutable” | `final` components can reference mutable objects | Defensively copy; consider deep snapshots |
+| Adding fields to a public API record without checking callers | Constructor and payload structure change | Version or update consumers/tests |
+| Using `double` for money needing decimal accuracy | Subject to binary representation errors | Use `BigDecimal` with explicit rounding rules |
+| Concatenating keywords directly into SQL | SQL injection and escaping bugs | Use `PreparedStatement` parameter binding |
+| Assuming `List.copyOf` deep-copies elements | Only protects the list structure, not mutable objects inside | Copy elements according to data immutability needs |
+| Assuming every framework auto-maps records | Mapping support depends on version, query type, and constructors | Verify projection support and write mappers when needed |
 
-## 12. Checklist khi thiết kế dữ liệu
+## 12. Data Design Checklist
 
-Trước khi tạo một record, trả lời:
+Before creating a record, answer:
 
-1. **Dữ liệu này có vai trò gì?** Kết quả truy vấn, bộ tham số hay giá trị trung gian? Tên record nói lên vai trò chưa?
-2. **Tập thành phần có ổn định và cùng ý nghĩa?** Có trường nào được tạo chỉ để dùng cho một màn hình khác?
-3. **Có cần quản lý trạng thái hay identity?** Nếu có, record có thực sự phù hợp với mô hình object không?
-4. **Các component có bất biến sâu không?** Có collection/mảng/object mutable cần copy không?
-5. **Dữ liệu vào đã được kiểm tra?** `null`, khoảng giá, limit, ký tự tìm kiếm, điều kiện miền nghiệp vụ?
-6. **Kết quả truy vấn có giới hạn dữ liệu và quyền truy cập đúng không?** SELECT, mapping, quyền, phân trang?
-7. **Kiểu public đã có consumer nào?** Thay đổi component có làm đổi canonical constructor, serialized form, `equals/hashCode/toString` không?
-8. **Ví dụ/kiểm thử có cả case hợp lệ và lỗi?** Kiểm tra tính chính xác của mapping, thứ tự sắp xếp, `BigDecimal` và defensive copy.
+1. **What role does this data play?** Query result, parameter bundle, or intermediate value? Does the record name reflect that role?
+2. **Is the component set stable and cohesive?** Are any fields added solely for one unrelated screen?
+3. **Is state management or identity required?** If so, is a record actually the right object model?
+4. **Are components deeply immutable?** Are there collections/arrays/mutable objects that need copying?
+5. **Are inputs validated?** `null`, price ranges, limits, search characters, domain rules?
+6. **Do query results constrain data and access permissions properly?** SELECT columns, mapping, authorization, pagination?
+7. **Does a public type already have consumers?** Would changing components break canonical constructors, serialized forms, or `equals/hashCode/toString`?
+8. **Do examples/tests cover both valid and error cases?** Verify mapping accuracy, sort order, `BigDecimal`, and defensive copies.
 
-Một cách tổ chức hiệu quả là: **dữ liệu lưu trữ/domain model** → **lọc bằng tham số record** → **tính toán qua record trung gian nếu cần** → **trả projection record chỉ chứa trường cần công bố**. Mỗi kiểu phục vụ một trách nhiệm và có thể được kiểm thử riêng.
+An effective organization is: **storage/domain model** → **filter via parameter record** → **process via intermediate record if needed** → **return projection record containing only exposed fields**. Each type serves one responsibility and can be tested independently.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-**Bài 1 – Cắt đúng projection.** Giả sử `Customer` có ID, tên, email, số điện thoại, ngày đăng ký, trạng thái và số dư. Màn hình danh sách chỉ hiện ID, tên, trạng thái. Hãy tạo `CustomerListItem` dưới dạng record và mô tả vì sao không nên trả toàn bộ entity. Nếu cần xuất email ở màn hình chi tiết, thiết kế DTO riêng.
+**Exercise 1 – Slice the right projection.** Suppose `Customer` has ID, name, email, phone number, registration date, status, and balance. A list screen displays only ID, name, and status. Create `CustomerListItem` as a record and explain why returning the entire entity should be avoided. If email is needed on the detail screen, design a separate DTO.
 
-**Bài 2 – Kiểm tra tham số.** Mở rộng `ProductFilter` ở mục 6 với `maxPrice`. Thêm quy tắc `maxPrice >= minPrice` vào compact constructor và cập nhật pipeline. Viết hai test case: mức giá hợp lệ và khoảng giá ngược phải ném `IllegalArgumentException`.
+**Exercise 2 – Parameter validation.** Extend `ProductFilter` from Section 6 with `maxPrice`. Add the rule `maxPrice >= minPrice` to the compact constructor and update the pipeline. Write two test cases: a valid price range and an inverted range that must throw `IllegalArgumentException`.
 
-**Bài 3 – Trung gian tính điểm.** Thay `boolean inStock` bằng `int score`, ví dụ hàng còn tồn cộng 10 điểm, tên bắt đầu bằng từ khóa cộng 5 điểm. Sort giảm dần theo score, khi bằng điểm thì sort theo tên và ID để ổn định. Chỉ trả `List<ProductView>`, không tiết lộ score nội bộ.
+**Exercise 3 – Scoring intermediate record.** Replace `boolean inStock` with `int score`—for instance, add 10 points if in stock and 5 points if the title starts with the keyword. Sort descending by score, and break ties by title and ID for stability. Return only `List<ProductView>`, without leaking the internal score.
 
-**Bài 4 – Bất biến nông.** Tạo `record Tags(List<String> values) {}` từ một `ArrayList`, sửa `ArrayList` bên ngoài và quan sát `values()`. Sau đó thêm compact constructor dùng `List.copyOf` và giải thích kết quả.
+**Exercise 4 – Shallow immutability.** Create `record Tags(List<String> values) {}` from an `ArrayList`, mutate the `ArrayList` externally, and observe `values()`. Then add a compact constructor using `List.copyOf` and explain the result.
 
-**Bài 5 – Tính tương thích dữ liệu.** Thêm trường `currencyCode` vào `ProductView`. Liệt kê những nơi phải kiểm tra lại: lời gọi constructor, mapper JDBC/JPA, JSON API và phép so sánh nếu dùng DTO làm khóa cache hoặc thành phần của `Set`.
+**Exercise 5 – Data compatibility.** Add a `currencyCode` component to `ProductView`. List the places that must be rechecked: constructor call sites, JDBC/JPA mappers, JSON APIs, and comparisons if the DTO is used as a cache key or `Set` element.
 
-## Tài liệu chính thức, còn phù hợp
+## Official Documentation, Still Applicable
 
-- [Oracle – Record Classes (Java 21)](https://docs.oracle.com/en/java/javase/21/language/records.html): components, constructor, compact constructor, accessor, semantics của record.
-- [Java SE API – `java.lang.Record` (Java 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html): khái niệm data carrier bất biến nông và các thành phần bắt buộc.
-- [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395): thiết kế records, hoàn thiện tính năng trong Java 16.
-- [Spring Data JPA – Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html): record DTO projection, constructor projection và giới hạn khi mapping.
-- [Oracle – JDBC `PreparedStatement`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/PreparedStatement.html): binding tham số và thực thi SQL có tham số.
+- [Oracle – Record Classes (Java 21)](https://docs.oracle.com/en/java/javase/21/language/records.html): components, constructors, compact constructors, accessors, and record semantics.
+- [Java SE API – `java.lang.Record` (Java 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html): shallowly immutable data carrier concept and required members.
+- [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395): record design and finalization in Java 16.
+- [Spring Data JPA – Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html): record DTO projections, constructor projections, and mapping limitations.
+- [Oracle – JDBC `PreparedStatement`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding and parameterized SQL execution.

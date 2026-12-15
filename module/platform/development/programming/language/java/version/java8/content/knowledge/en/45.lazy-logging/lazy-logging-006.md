@@ -1,110 +1,110 @@
-# Kiểm thử nội dung log cùng chi phí tạo thông điệp trong Java 8
+# Testing Log Content and Message Creation Cost in Java 8
 
-## 1. Vì sao cần kiểm tra cả log lẫn chi phí tạo thông điệp?
+## 1. Why Test Both Log Content and Message Creation Cost?
 
-Logging giúp quan sát ứng dụng: request nào đã được xử lý, một thao tác mất bao lâu, nhánh nghiệp vụ nào được chọn, lỗi nào xảy ra và nguyên nhân có thể nằm ở đâu. Một dòng log hữu ích cần đáp ứng hai yêu cầu: **nội dung đúng** và **chi phí hợp lý**.
+Logging provides observability into an application: which requests were processed, how long an operation took, which business branch was chosen, which errors occurred, and where the cause might lie. A useful log line must meet two requirements: **correct content** and **reasonable cost**.
 
-Ví dụ:
+Example:
 
 ~~~java
 logger.fine("Request state: " + buildExpensiveSnapshot());
 ~~~
 
-Java đánh giá biểu thức truyền vào phương thức trước khi gọi fine. Vì vậy buildExpensiveSnapshot() vẫn chạy kể cả khi level FINE không được ghi. Nếu snapshot phải duyệt collection lớn, gọi nhiều getter hoặc serialize object, chi phí vẫn xuất hiện trên đường xử lý chính.
+Java evaluates the expression passed to the method before calling `fine`. Therefore `buildExpensiveSnapshot()` still runs even when level FINE is not recorded. If the snapshot must traverse large collections, call multiple getters, or serialize objects, the cost still occurs on the main processing path.
 
-Java 8 đã cung cấp overload nhận Supplier<String> cho java.util.logging.Logger:
+Java 8 provided overloads accepting `Supplier<String>` on `java.util.logging.Logger`:
 
 ~~~java
 logger.fine(() -> "Request state: " + buildExpensiveSnapshot());
 ~~~
 
-Nếu effective level của logger không cho phép FINE, supplier không được gọi và phần dựng message bên trong được bỏ qua. Đây là cách phù hợp cho thông điệp debug đắt tiền trong Java 8 trở lên.
+If the logger's effective level does not allow FINE, the supplier is not called and the message-building inside is skipped. This is the right approach for expensive debug messages in Java 8 and later.
 
-Bài Knowledge **“Kiểm thử nội dung log cùng chi phí tạo thông điệp”** thuộc nhóm **Logging theo nhu cầu**, module **Java 8**. Bài tập trung vào java.util.logging (JUL), API có sẵn trong JDK: kiểm tra LogRecord, dùng Handler bắt log trong test, định dạng message có tham số, giữ exception trong record, kiểm soát logger level và handler level, lazy logging với Supplier, so sánh parameterized message với nối chuỗi, kiểm chứng chi phí tạo object và cách benchmark. Các API được dùng đều có trong Java 8 và tiếp tục được hỗ trợ ở Java hiện đại.
+The Knowledge lesson **“Testing Log Content and Message Creation Cost”** belongs to the **Lazy Logging** group, **Java 8** module. It focuses on `java.util.logging` (JUL), the API built into the JDK: inspecting `LogRecord`, using a Handler to capture logs in tests, formatting parameterized messages, preserving exceptions in records, controlling logger levels and handler levels, lazy logging with Supplier, comparing parameterized messages with concatenation, verifying object creation cost, and benchmarking practices. All APIs used exist in Java 8 and remain supported in modern Java.
 
-**Mục tiêu:** test được log như một phần của hợp đồng ứng dụng, đồng thời chứng minh bằng counter rằng phần tạo message đắt tiền có thực sự bị bỏ qua khi level không bật. Không suy ra hiệu năng từ một dòng code trông gọn; hãy đo đúng workload khi cần quyết định tối ưu.
+**Goal:** test logs as part of the application contract, while proving via counters that expensive message creation is genuinely skipped when the level is disabled. Do not infer performance merely from a concise line of code; measure the right workload when making optimization decisions.
 
-## 2. Những thành phần cần hiểu trong java.util.logging
+## 2. Components to Understand in java.util.logging
 
-JUL chia quá trình logging thành các phần:
+JUL divides the logging process into parts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Logger** | Nhận yêu cầu log, kiểm tra effective level và filter của logger, tạo/chuyển LogRecord |
-| **Level** | Mức độ quan trọng và ngưỡng lọc log |
-| **LogRecord** | Giữ level, message, parameters, exception, logger name và metadata của sự kiện |
-| **Handler** | Nhận record, kiểm tra level/filter riêng, sau đó ghi ra console, file, stream hoặc sink khác |
-| **Formatter** | Chuyển LogRecord thành chuỗi đầu ra; thường định dạng tham số và localization |
-| **Filter** | Quyết định có chấp nhận một log request/record hay không |
-| **Supplier<String>** | Cung cấp message khi logger cho phép level tương ứng |
+| **Logger** | Receives log requests, checks effective level and logger filter, creates/forwards LogRecord |
+| **Level** | Importance level and log filtering threshold |
+| **LogRecord** | Holds level, message, parameters, exception, logger name, and event metadata |
+| **Handler** | Receives records, checks its own level/filter, then writes to console, file, stream, or other sink |
+| **Formatter** | Converts LogRecord into output text; usually formats parameters and localization |
+| **Filter** | Decides whether to accept a log request/record |
+| **Supplier<String>** | Supplies the message when the logger allows the corresponding level |
 
-Một yêu cầu log thường đi qua luồng:
+A log request typically flows through:
 
 ~~~text
 logger.info(...)
      |
      v
-kiểm tra effective Logger level
+check effective Logger level
      |
      v
-tạo LogRecord / lấy message từ Supplier nếu dùng overload lazy
+create LogRecord / get message from Supplier if using lazy overload
      |
      v
-Logger Filter (nếu có)
+Logger Filter (if any)
      |
      v
-các Handler được đăng ký
+registered Handlers
      |
      +--> Handler level / Handler Filter
      |
      v
-Formatter tạo text
+Formatter builds text
      |
      v
-console, file, socket, collector hoặc sink khác
+console, file, socket, collector, or other sink
 ~~~
 
-Có hai điều quan trọng khi viết test:
+Two key points when writing tests:
 
-- Logger.isLoggable(level) phản ánh **effective level của logger**, có tính đến level kế thừa từ logger cha. Nó không chứng minh một handler cụ thể sẽ ghi record ra sink.
-- Handler có level và filter riêng. Logger có thể cho phép FINE, nhưng handler chỉ nhận WARNING trở lên; record FINE vẫn không xuất hiện ở handler đó.
+- `Logger.isLoggable(level)` reflects the **effective level of the logger**, accounting for levels inherited from parent loggers. It does not prove a specific handler will write the record to a sink.
+- A Handler has its own level and filter. A logger may allow FINE while a handler only accepts WARNING and above; FINE records still will not appear in that handler.
 
-### Các level chuẩn
+### Standard Levels
 
-JUL có các level thường dùng, từ cao xuống thấp:
+JUL has commonly used levels, from highest to lowest:
 
-| Level | Ý nghĩa thực tế thường gặp |
+| Level | Common practical meaning |
 | --- | --- |
-| SEVERE | Lỗi nghiêm trọng khiến một chức năng không thể hoàn thành |
-| WARNING | Tình trạng bất thường cần chú ý, có thể tiếp tục |
-| INFO | Sự kiện vận hành có ý nghĩa |
-| CONFIG | Thông tin cấu hình |
-| FINE | Chi tiết debug ở mức cơ bản |
-| FINER | Chi tiết debug sâu hơn |
-| FINEST | Trace chi tiết nhất |
+| SEVERE | Serious failure preventing a feature from completing |
+| WARNING | Abnormal situation requiring attention, can continue |
+| INFO | Significant operational event |
+| CONFIG | Configuration information |
+| FINE | Basic debug details |
+| FINER | Deeper debug details |
+| FINEST | Most detailed trace |
 
-Ngoài ra có OFF để tắt và ALL để cho phép tất cả level. Khi logger đặt ngưỡng INFO, các level INFO, WARNING, SEVERE được cho phép; CONFIG, FINE, FINER, FINEST bị loại ở bước kiểm tra level.
+There are also OFF to disable and ALL to permit all levels. When a logger sets threshold INFO, levels INFO, WARNING, and SEVERE are allowed; CONFIG, FINE, FINER, and FINEST are dropped at the level-check step.
 
-**Không dùng getLevel() == Level.FINE để quyết định log có bật hay không.** getLevel() có thể trả null khi logger kế thừa level từ cha. Dùng isLoggable(Level.FINE) để kiểm tra effective level.
+**Do not use `getLevel() == Level.FINE` to decide whether logging is enabled.** `getLevel()` can return null when a logger inherits its level from a parent. Use `isLoggable(Level.FINE)` to check the effective level.
 
-## 3. LogRecord là đối tượng nên kiểm tra trong unit test
+## 3. LogRecord Is the Object to Inspect in Unit Tests
 
-Nếu test chỉ đọc chuỗi console do SimpleFormatter tạo ra, kết quả có thể thay đổi theo thời gian chạy và timezone, thread thực thi, source class/method, cấu hình Formatter, định dạng stack trace, locale, resource bundle, handler và môi trường test.
+If tests only read console strings produced by `SimpleFormatter`, output can vary by execution time and timezone, executing thread, source class/method, Formatter config, stack trace formatting, locale, resource bundle, handler, and test environment.
 
-Phần lớn test nghiệp vụ chỉ cần xác minh **record**:
+Most business tests only need to verify the **record**:
 
-- record.getLevel() có đúng level không?
-- record.getMessage() có đúng message/template không?
-- record.getParameters() có đúng tham số không?
-- record.getThrown() có giữ đúng exception không?
-- record.getLoggerName() có thuộc logger mong muốn không?
-- Nếu cần kiểm chuỗi đã format, Formatter.formatMessage(record) có tạo nội dung đúng không?
+- Does `record.getLevel()` have the expected level?
+- Does `record.getMessage()` have the expected message/template?
+- Does `record.getParameters()` have the expected arguments?
+- Does `record.getThrown()` hold the expected exception?
+- Does `record.getLoggerName()` belong to the expected logger?
+- If checking formatted strings is needed, does `Formatter.formatMessage(record)` produce the right content?
 
-Với message có tham số, getMessage() thường trả **template gốc**, ví dụ "Processed {0} rows for {1}". Các đối số nằm trong getParameters(). Formatter mới xử lý localization và định dạng kiểu MessageFormat.
+For parameterized messages, `getMessage()` usually returns the **raw template**, such as `"Processed {0} rows for {1}"`. Arguments reside in `getParameters()`. The Formatter handles localization and `MessageFormat`-style formatting.
 
-### Bắt log bằng Handler riêng
+### Capturing Logs with a Dedicated Handler
 
-Trong test, tạo logger độc lập, tắt truyền lên logger cha và gắn một handler chỉ lưu record:
+In tests, create an isolated logger, disable forwarding to parent loggers, and attach a handler that only stores records:
 
 ~~~java
 static final class CaptureHandler extends Handler {
@@ -122,7 +122,7 @@ static final class CaptureHandler extends Handler {
 }
 ~~~
 
-Cấu hình logger:
+Configure the logger:
 
 ~~~java
 Logger logger = Logger.getAnonymousLogger();
@@ -134,26 +134,26 @@ handler.setLevel(Level.ALL);
 logger.addHandler(handler);
 ~~~
 
-Logger.getAnonymousLogger() tạo logger riêng cho test, tránh thay đổi logger có tên mà code production khác có thể dùng. setUseParentHandlers(false) tránh ghi trùng ra console hoặc handler toàn cục. Đặt cả logger và handler ở ALL để test không vô tình lọc mất record.
+`Logger.getAnonymousLogger()` creates an isolated logger for tests, avoiding modifying named loggers that other production code might use. `setUseParentHandlers(false)` prevents duplicate output to the console or global handlers. Setting both logger and handler to ALL ensures the test does not accidentally filter out records.
 
-Sau test phải tháo handler:
+Detach the handler after the test:
 
 ~~~java
 try {
-    // Thực hiện và kiểm tra logging.
+    // Perform and assert logging.
 } finally {
     logger.removeHandler(handler);
     handler.close();
 }
 ~~~
 
-Trong test nhiều luồng, danh sách record nên là collection thread-safe hoặc handler tự đồng bộ publish(). Ví dụ trong bài chạy một luồng nên ArrayList đủ dùng.
+In multi-threaded tests, the record list should be a thread-safe collection or the handler should synchronize `publish()`. Examples here run single-threaded, so `ArrayList` suffices.
 
-**Không cần test timestamp, thread id hoặc nguyên văn toàn bộ dòng console** nếu chúng không thuộc hợp đồng nghiệp vụ. Hãy test dữ liệu log ổn định trước, rồi có integration test riêng cho cấu hình sink/formatter nếu cần.
+**Do not assert timestamps, thread IDs, or exact full console lines** if they are not part of the business contract. Test stable log data first, then have separate integration tests for sink/formatter configuration if needed.
 
-## 4. Chương trình 1 — kiểm tra supplier chỉ tạo message khi level được bật
+## 4. Program 1 — Verifying the Supplier Only Builds Messages When Level Is Enabled
 
-Tệp **SupplierLazinessDemo.java** dùng AtomicInteger đếm số lần supplier được gọi. Khi logger đặt INFO, lời gọi fine(Supplier) không chạy supplier. Sau khi bật FINE, supplier được gọi đúng một lần.
+The file **SupplierLazinessDemo.java** uses `AtomicInteger` to count how many times the supplier is called. When the logger is set to INFO, calling `fine(Supplier)` does not run the supplier. After enabling FINE, the supplier runs exactly once.
 
 ~~~java
 import java.util.*;
@@ -227,21 +227,21 @@ public class SupplierLazinessDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 8:
+Compile and run with JDK 8:
 
 ~~~bash
 javac -encoding UTF-8 SupplierLazinessDemo.java
 java SupplierLazinessDemo
 ~~~
 
-Trên JDK mới, có thể ép API tương thích Java 8:
+On newer JDKs, you can enforce Java 8 API compatibility:
 
 ~~~bash
 javac --release 8 -encoding UTF-8 SupplierLazinessDemo.java
 java SupplierLazinessDemo
 ~~~
 
-**Stdout đã chạy và kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 supplierCallsWhenDisabled=0
@@ -251,27 +251,27 @@ capturedMessage=expensive snapshot
 PASS
 ~~~
 
-Kết quả chứng minh supplier body không được gọi khi effective logger level loại FINE, và được gọi một lần khi bật FINE.
+The result proves the supplier body is not invoked when the effective logger level rejects FINE, and is invoked once when FINE is enabled.
 
-### Supplier không có nghĩa là toàn bộ logging miễn phí
+### Supplier Does Not Mean All Logging Is Free
 
-Overload lazy chỉ trì hoãn **việc tạo message trong supplier** cho đến khi logger cho phép level. Vẫn có chi phí gọi phương thức, kiểm tra level và có thể tạo/capture lambda object; JIT có thể tối ưu một số trường hợp nhưng không nên hứa “không có allocation” ở mọi runtime.
+Lazy overloads only defer **message creation inside the supplier** until the logger permits the level. There is still method-call cost, level checking, and potential lambda object creation/capture; the JIT may optimize some cases, yet “zero allocation” must not be promised on every runtime.
 
-Ngoài ra, supplier có thể được gọi khi logger level cho phép dù một Logger Filter hoặc Handler level/filter sau đó loại record. Do đó, supplier giảm chi phí khi level tắt; nó không bảo đảm message chắc chắn được ghi ra sink.
+Additionally, a supplier can be called when the logger level permits even if a Logger Filter or Handler level/filter later drops the record. Thus, supplier reduces cost when the level is off; it does not guarantee the message is written to a sink.
 
-## 5. Nối chuỗi, parameterized message và Supplier khác nhau thế nào?
+## 5. How Do Concatenation, Parameterized Messages, and Supplier Differ?
 
-Ba cách thường gặp:
+Three common approaches:
 
-### Cách A — nối chuỗi trước khi gọi logger
+### Approach A — String Concatenation Before Calling Logger
 
 ~~~java
 logger.fine("Request state: " + buildSnapshot());
 ~~~
 
-buildSnapshot() và phép tạo chuỗi xảy ra **trước khi** logger kiểm tra level. Khi FINE tắt, chi phí vẫn phát sinh.
+`buildSnapshot()` and string creation occur **before** the logger checks the level. When FINE is off, the cost still happens.
 
-### Cách B — template với tham số
+### Approach B — Template with Parameters
 
 ~~~java
 logger.log(Level.FINE,
@@ -279,20 +279,20 @@ logger.log(Level.FINE,
     new Object[] { requestId, itemCount });
 ~~~
 
-JUL lưu template và parameters trong LogRecord; formatter thường định dạng chúng sau. Tuy nhiên, biểu thức requestId, itemCount và việc tạo Object[] vẫn được đánh giá trước lời gọi log(...). Nếu tạo tham số cần tính toán đắt tiền, công việc đó vẫn xảy ra ngay cả khi level không bật.
+JUL stores the template and parameters in `LogRecord`; the formatter usually formats them later. However, the expressions `requestId`, `itemCount`, and creating `Object[]` are still evaluated before calling `log(...)`. If constructing a parameter requires expensive computation, that work still happens even when the level is disabled.
 
-Parameterized message giúp tránh nối chuỗi thủ công và cho phép formatter localization/formatting; **nó không tự làm cho biểu thức tham số trở nên lazy**.
+Parameterized messages avoid manual concatenation and allow formatter localization/formatting; **they do not automatically make parameter expressions lazy**.
 
-### Cách C — Supplier
+### Approach C — Supplier
 
 ~~~java
 logger.fine(() ->
     "Request state: " + buildSnapshot());
 ~~~
 
-Logger kiểm tra effective level trước; chỉ khi level được cho phép, supplier mới được gọi để dựng message. Đây là lựa chọn trực tiếp cho công việc dựng message đắt tiền trong JUL Java 8.
+The logger checks the effective level first; only when the level is permitted is the supplier called to build the message. This is the direct choice for expensive message building in JUL Java 8.
 
-### Dùng isLoggable khi cần tương thích API không có Supplier
+### Using isLoggable When Needing Compatibility with APIs Lacking Supplier
 
 ~~~java
 if (logger.isLoggable(Level.FINE)) {
@@ -300,13 +300,13 @@ if (logger.isLoggable(Level.FINE)) {
 }
 ~~~
 
-Guard tránh chạy buildSnapshot() khi logger không bật FINE. Trong JUL Java 8, overload nhận Supplier<String> thường gọn hơn. Guard vẫn hữu ích khi API logging đang dùng không có overload lazy tương đương.
+The guard avoids running `buildSnapshot()` when the logger does not enable FINE. In JUL Java 8, the `Supplier<String>` overload is usually more concise. Guards remain useful when the logging API in use has no equivalent lazy overload.
 
-Đừng kiểm tra logger.getLevel() trực tiếp: level có thể được kế thừa từ cha. isLoggable() kiểm tra effective level theo cấu hình hiện tại.
+Do not inspect `logger.getLevel()` directly: the level can be inherited from a parent. `isLoggable()` checks the effective level under current configuration.
 
-## 6. Chương trình 2 — template và tham số được formatter định dạng
+## 6. Program 2 — Template and Parameters Formatted by Formatter
 
-Tệp **ParameterizedLogDemo.java** bắt một LogRecord, kiểm tra template gốc và tham số, rồi dùng Formatter.formatMessage() để xác minh nội dung sau định dạng. Cách này không phụ thuộc SimpleFormatter hoặc timestamp.
+The file **ParameterizedLogDemo.java** captures a `LogRecord`, inspects the raw template and parameters, and then uses `Formatter.formatMessage()` to verify the formatted content. This avoids depending on `SimpleFormatter` or timestamps.
 
 ~~~java
 import java.util.*;
@@ -379,7 +379,7 @@ javac --release 8 -encoding UTF-8 ParameterizedLogDemo.java
 java ParameterizedLogDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 rawMessage=Processed {0} rows for {1}
@@ -388,30 +388,30 @@ parameterCount=2
 PASS
 ~~~
 
-JUL dùng cú pháp tham số kiểu MessageFormat ({0}, {1}), không phải cú pháp {} của một số logging framework bên ngoài. Không trộn cú pháp giữa các thư viện; đọc API formatter của framework đang dùng.
+JUL uses `MessageFormat`-style parameter syntax (`{0}`, `{1}`), not the `{}` syntax of some external logging frameworks. Do not mix syntaxes across libraries; read the formatter API of the framework in use.
 
-### Một lưu ý với tham số là object mutable
+### A Note on Mutable Parameter Objects
 
-LogRecord lưu tham chiếu tới các parameter object. Formatter có thể chạy muộn hơn lúc gọi log, đặc biệt với handler xử lý bất đồng bộ. Nếu object bị thay đổi trước lúc formatter gọi toString(), log có thể phản ánh trạng thái mới thay vì trạng thái lúc phát sinh sự kiện.
+`LogRecord` stores references to parameter objects. The Formatter may run later than the log call, especially with asynchronous handlers. If an object is mutated before the formatter calls `toString()`, the log may reflect the new state instead of the state when the event occurred.
 
-Khi cần snapshot chính xác, truyền giá trị bất biến hoặc tạo snapshot nhỏ, an toàn trước khi ghi record. Nếu snapshot đắt tiền, kết hợp với Supplier để chỉ tạo khi logger level cho phép.
+When an exact snapshot is needed, pass immutable values or create a small, safe snapshot before logging the record. If the snapshot is expensive, combine with a Supplier so it is only created when the logger level permits.
 
-## 7. Level của Logger và Handler là hai lớp lọc riêng
+## 7. Logger Level and Handler Level Are Two Separate Filtering Layers
 
-Một logger có thể cho phép FINE, nhưng handler không nhận mức thấp hơn WARNING. Ngược lại, handler đặt ALL cũng không thể phục hồi record đã bị logger loại ở bước effective level.
+A logger may permit FINE while a handler rejects anything below WARNING. Conversely, a handler set to ALL cannot recover a record already dropped by the logger at the effective-level step.
 
-Để test chính xác, cần thiết lập cả hai ngưỡng:
+To test accurately, configure both thresholds:
 
-- logger.setLevel(Level.ALL) cho phép logger chuyển mọi level tới handler.
-- handler.setLevel(Level.WARNING) chỉ giữ record từ WARNING trở lên.
-- logger.setUseParentHandlers(false) ngăn record đi sang console/handler toàn cục.
-- Handler test phải gọi isLoggable(record) trong publish() để tôn trọng level/filter của chính nó.
+- `logger.setLevel(Level.ALL)` lets the logger pass all levels to handlers.
+- `handler.setLevel(Level.WARNING)` retains only records from WARNING upward.
+- `logger.setUseParentHandlers(false)` stops records from propagating to the console/global handlers.
+- A test Handler must call `isLoggable(record)` inside `publish()` to respect its own level/filter.
 
-Logger.isLoggable(Level.FINE) có thể trả true trong khi handler không lưu record FINE. Đừng dùng isLoggable() làm bằng chứng rằng log chắc chắn đã được ghi xuống file.
+`Logger.isLoggable(Level.FINE)` can return true while the handler saves no FINE records. Never use `isLoggable()` as proof that a log was definitely written to disk.
 
-## 8. Chương trình 3 — handler loại FINE và INFO dù logger cho phép
+## 8. Program 3 — Handler Drops FINE and INFO Even Though Logger Permits Them
 
-Tệp **HandlerLevelDemo.java** đặt logger ở ALL, handler ở WARNING, rồi gửi ba record. Chỉ WARNING được handler lưu.
+The file **HandlerLevelDemo.java** sets logger to ALL, handler to WARNING, and sends three records. Only WARNING is saved by the handler.
 
 ~~~java
 import java.util.*;
@@ -476,7 +476,7 @@ javac --release 8 -encoding UTF-8 HandlerLevelDemo.java
 java HandlerLevelDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 loggerAllowsFine=true
@@ -486,30 +486,30 @@ capturedLevel=WARNING
 PASS
 ~~~
 
-Ví dụ cũng giải thích vì sao test lazy message chỉ nên kiểm điều kiện level ở logger khi mục tiêu là xác minh supplier không chạy. Nếu logger bật FINE nhưng handler bỏ FINE, supplier vẫn có thể được gọi trước khi handler lọc record.
+The example also explains why lazy-message tests should check the level condition on the logger when the goal is verifying the supplier does not run. If the logger enables FINE while the handler drops FINE, the supplier can still be called before the handler filters the record.
 
-## 9. Kiểm thử exception: giữ Throwable trong LogRecord
+## 9. Testing Exceptions: Keeping Throwable in LogRecord
 
-Khi ghi lỗi, dùng overload nhận Throwable:
+When logging errors, use an overload accepting `Throwable`:
 
 ~~~java
 logger.log(Level.SEVERE, "Could not complete operation", exception);
 ~~~
 
-Không nên chỉ nối exception.toString() vào chuỗi. Overload nhận Throwable lưu exception vào LogRecord.getThrown(), để formatter có thể xuất stack trace theo cấu hình. Test nên xác minh **đúng object exception** hoặc ít nhất đúng loại/cause, không nhất thiết so toàn bộ stack trace.
+Do not merely concatenate `exception.toString()` into a string. The Throwable overload stores the exception in `LogRecord.getThrown()` so formatters can emit the stack trace as configured. Tests should verify the **exact exception object** or at least its type/cause, rather than necessarily comparing the entire stack trace.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~java
-// Chỉ ghi text; record không giữ Throwable riêng.
+// Logs text only; record does not hold a separate Throwable.
 logger.severe("Operation failed: " + exception);
 ~~~
 
-Dòng trên có thể hiển thị exception.toString() nhưng không lưu exception trong trường thrown. Khi cần stack trace và cause, dùng overload nhận Throwable.
+The line above may display `exception.toString()`, yet it does not store the exception in the `thrown` field. When stack traces and causes are needed, use an overload accepting `Throwable`.
 
-## 10. Chương trình 4 — kiểm tra level, message và Throwable
+## 10. Program 4 — Verifying Level, Message, and Throwable
 
-Tệp **ThrowableLogDemo.java** xác minh exception được lưu trong LogRecord, không phụ thuộc cách formatter in stack trace.
+The file **ThrowableLogDemo.java** verifies the exception is stored in `LogRecord`, independent of how a formatter prints stack traces.
 
 ~~~java
 import java.util.*;
@@ -575,7 +575,7 @@ javac --release 8 -encoding UTF-8 ThrowableLogDemo.java
 java ThrowableLogDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 level=SEVERE
@@ -585,58 +585,58 @@ sameThrowable=true
 PASS
 ~~~
 
-Trong production, nên ghi exception ở đúng boundary chịu trách nhiệm xử lý hoặc chuyển lỗi, tránh ghi cùng một exception lặp ở mọi tầng rồi tạo log trùng. Không ghi password, access token, session secret hoặc dữ liệu cá nhân trong message/parameters; exception message của thư viện cũng có thể chứa thông tin nhạy cảm, nên kiểm soát sink và chính sách redaction.
+In production, log exceptions at the proper boundary responsible for handling or translating errors, avoiding logging the same exception repeatedly at every layer and producing duplicate logs. Never log passwords, access tokens, session secrets, or personal data in messages/parameters; exception messages from external libraries may also contain sensitive data, so control sinks and redaction policies.
 
-## 11. Chi phí thật của việc tạo message: biểu thức nào chạy khi log bị tắt?
+## 11. The True Cost of Message Creation: Which Expressions Run When Logging Is Off?
 
-Xét ba biểu thức:
+Consider three expressions:
 
 ~~~java
-// A. Nối chuỗi: phần tạo snapshot chạy ngay.
+// A. String concatenation: snapshot creation runs immediately.
 logger.fine("state=" + buildSnapshot());
 
-// B. Parameterized JUL: đối số vẫn được đánh giá ngay.
+// B. Parameterized JUL: argument is still evaluated immediately.
 logger.log(Level.FINE, "state={0}",
     new Object[] { buildSnapshot() });
 
-// C. Supplier: body chỉ chạy nếu logger cho phép FINE.
+// C. Supplier: body runs only if logger allows FINE.
 logger.fine(() -> "state=" + buildSnapshot());
 ~~~
 
-Khi FINE bị tắt:
+When FINE is disabled:
 
-| Cách gọi | buildSnapshot() có chạy? | Ghi chú |
+| Call style | Does `buildSnapshot()` run? | Notes |
 | --- | --- | --- |
-| Nối chuỗi A | Có | Biểu thức đối số được đánh giá trước lời gọi |
-| Parameterized B | Có | Đối số/array được tạo trước lời gọi; format có thể được trì hoãn |
-| Supplier C | Không | Logger không gọi supplier khi effective level loại FINE |
-| Guard if (isLoggable) | Không | Phần thân không chạy khi logger không cho phép |
+| Concatenation A | Yes | Argument expression evaluated before call |
+| Parameterized B | Yes | Argument/array created before call; formatting may be deferred |
+| Supplier C | No | Logger does not call supplier when effective level blocks FINE |
+| Guard `if (isLoggable)` | No | Body does not run when logger disallows |
 
-Cần phân biệt hai khoản chi phí:
+Two distinct costs must be separated:
 
-1. **Tạo đối số:** gọi hàm, dựng object, tạo array, đọc snapshot.
-2. **Định dạng:** gọi toString(), thay {0}, tạo chuỗi cuối cùng, localization.
+1. **Argument creation:** calling functions, constructing objects, allocating arrays, reading snapshots.
+2. **Formatting:** calling `toString()`, replacing `{0}`, building the final string, localization.
 
-Parameterized JUL có thể trì hoãn việc định dạng đến Formatter, nhưng không trì hoãn việc đánh giá các biểu thức đối số. Supplier trì hoãn cả phần dựng message nằm trong supplier body cho tới khi logger cho phép level.
+Parameterized JUL can defer formatting until the Formatter, yet it does not defer evaluating argument expressions. Supplier defers the entire message construction inside the supplier body until the logger permits the level.
 
-### Lambda có phải hoàn toàn không tốn chi phí?
+### Are Lambdas Completely Free?
 
-Không nên hứa điều đó. Supplier có thể cần tạo/capture object tùy cách dùng và runtime; JIT có thể tối ưu một số call site. Bảo đảm quan trọng của API là **supplier body không được gọi khi level không được log**. Đây không phải cam kết rằng toàn bộ call site có zero allocation hoặc zero CPU.
+That should not be promised. A Supplier may require object creation/capture depending on usage and runtime; the JIT can optimize some call sites. The key API guarantee is that **the supplier body is not called when the level is not logged**. It is not a guarantee of zero allocation or zero CPU across the entire call site.
 
-### Logger Filter và Handler có thể lọc sau khi supplier đã chạy
+### Logger Filters and Handlers Can Filter After the Supplier Runs
 
-JUL kiểm tra effective level của logger trước, sau đó mới dựng LogRecord từ supplier và đi tiếp qua filter/handler. Vì vậy nếu logger cho phép FINE nhưng một Logger Filter hoặc Handler level/filter loại record, supplier vẫn có thể đã chạy. Đặt level của logger đúng với mục tiêu vận hành sẽ giúp tránh tạo những thông điệp không cần thiết.
+JUL checks the logger's effective level first, then builds `LogRecord` from the supplier and proceeds through filters/handlers. Hence, if the logger allows FINE while a Logger Filter or Handler level/filter drops the record, the supplier can still have executed. Setting logger levels aligned with operational goals avoids building unnecessary messages.
 
-## 12. Chương trình 5 — đo số lần tạo object và gọi toString
+## 12. Program 5 — Measuring Object Creations and toString Calls
 
-Tệp **MessageCreationCostDemo.java** dùng hai counter để phân biệt:
+The file **MessageCreationCostDemo.java** uses two counters to distinguish:
 
-- object đối số được tạo trước lời gọi parameterized log;
-- toString() của object có thể được gọi muộn khi formatter định dạng record;
-- supplier không tạo object khi level bị tắt;
-- khi level bật, supplier tạo object và nối chuỗi bên trong supplier.
+- argument objects created before a parameterized log call;
+- the object's `toString()` potentially called later when a formatter formats the record;
+- supplier creating no objects when the level is disabled;
+- when the level is enabled, the supplier creating the object and concatenating inside the supplier.
 
-Đây là **kiểm thử số lần thực thi**, không phải benchmark nanosecond.
+This is an **execution count test**, not a nanosecond benchmark.
 
 ~~~java
 import java.util.*;
@@ -768,7 +768,7 @@ javac --release 8 -encoding UTF-8 MessageCreationCostDemo.java
 java MessageCreationCostDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 createdWhileDisabled=1
@@ -780,33 +780,33 @@ totalToStringCalls=2
 PASS
 ~~~
 
-Đọc kết quả:
+Reading the results:
 
-1. Khi FINE tắt, lời gọi parameterized vẫn tạo một ExpensiveValue, nên createdWhileDisabled=1.
-2. Supplier và guard không tạo thêm object trong cùng giai đoạn.
-3. toString() chưa chạy khi record được bắt; formatter mới gọi nó, vì vậy toStringCallsBeforeFormatter=0.
-4. Khi bật FINE, parameterized message tạo object thứ hai.
-5. Formatter gọi toString() một lần.
-6. Supplier chạy ở lần log tiếp theo, tạo object thứ ba và nối chuỗi, làm toString() chạy lần hai.
+1. When FINE is disabled, the parameterized call still creates one `ExpensiveValue`, so `createdWhileDisabled=1`.
+2. Supplier and guard create no extra objects during the same phase.
+3. `toString()` has not run when the record is captured; the formatter calls it, so `toStringCallsBeforeFormatter=0`.
+4. When FINE is enabled, the parameterized message creates a second object.
+5. The Formatter calls `toString()` once.
+6. The Supplier runs on the next log call, creating a third object and concatenating, causing `toString()` to run a second time.
 
-Điều này giải thích vì sao parameterized message có lợi cho formatting nhưng không đủ khi **bản thân biểu thức tạo tham số đã đắt**. Khi cần lazy toàn bộ snapshot, dùng Supplier hoặc guard.
+This explains why parameterized messages help formatting yet are insufficient when **the parameter-building expression itself is already expensive**. When the entire snapshot needs to be lazy, use a Supplier or a guard.
 
-## 13. Kiểm thử hợp đồng log của một service
+## 13. Testing a Service's Logging Contract
 
-Không nên chỉ test một logger giả lập gọi trực tiếp trong main. Một unit test có ích nên kiểm tra service thực sự phát log đúng ở các nhánh quan trọng:
+Do not test only a mock logger invoked directly in `main`. A useful unit test should verify the real service emits proper logs across key branches:
 
-- thao tác thành công tạo INFO với mã nghiệp vụ và số lượng;
-- FINE debug chỉ được tạo khi logger bật;
-- lỗi phát sinh tạo record đúng level và giữ Throwable;
-- level tắt không làm chạy phần dựng thông tin debug đắt tiền.
+- successful operation emits INFO with business ID and quantity;
+- FINE debug is created only when the logger enables it;
+- errors emit a record at the right level and preserve `Throwable`;
+- disabled level does not run expensive debug construction.
 
-Nên assert nội dung có ý nghĩa ổn định, ví dụ order ID và số lượng; tránh assert chuỗi chứa timestamp, hostname, thread ID hoặc absolute path nếu các thành phần đó không thuộc hợp đồng service.
+Assert stable, meaningful content such as order IDs and quantities; avoid asserting strings containing timestamps, hostnames, thread IDs, or absolute paths unless those belong to the service contract.
 
-Khi test service dùng JUL, có thể truyền Logger vào constructor để test kiểm soát level và handler. Cách này giúp tránh cấu hình logger toàn cục và tránh phải đọc file log thật trong unit test.
+When testing a service that uses JUL, you can inject the `Logger` via the constructor so tests control levels and handlers. This avoids global logger configuration and reading real log files in unit tests.
 
-## 14. Chương trình 6 — test log INFO và debug lazy của OrderService
+## 14. Program 6 — Testing INFO Logs and Lazy Debug of OrderService
 
-Tệp **LogContentContractDemo.java** mô phỏng service hoàn tất đơn hàng. Test kiểm tra template và parameters của INFO, rồi bật FINE và xác nhận debug supplier mới được gọi.
+The file **LogContentContractDemo.java** simulates an order completion service. The test checks the template and parameters of INFO, then enables FINE and verifies the debug supplier runs only then.
 
 ~~~java
 import java.util.*;
@@ -918,7 +918,7 @@ javac --release 8 -encoding UTF-8 LogContentContractDemo.java
 java LogContentContractDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 infoMessage=Order {0} completed with {1} items
@@ -930,103 +930,103 @@ totalRecords=3
 PASS
 ~~~
 
-Khi chỉ bật INFO, service phát một record INFO, tham số đúng và không tạo debug message. Khi bật FINE, lần xử lý thứ hai phát thêm một record INFO và một record FINE; supplier được gọi đúng một lần. Đây là kiểm tra nội dung lẫn lazy evaluation trong cùng một luồng nghiệp vụ.
+When only INFO is enabled, the service emits one INFO record with accurate parameters and does not build the debug message. When FINE is enabled, the second execution emits another INFO record and one FINE record; the supplier runs exactly once. This tests both content and lazy evaluation within the same business flow.
 
-## 15. Test nội dung log: nên kiểm gì và không nên kiểm gì?
+## 15. Testing Log Content: What Should and Should Not Be Checked?
 
-Một ma trận thực tế:
+A practical matrix:
 
-| Mục tiêu | Assertion nên dùng |
+| Target | Assertion to use |
 | --- | --- |
-| Mức độ log | record.getLevel() |
-| Nội dung không tham số | record.getMessage() |
-| Message template | record.getMessage() bằng template mong đợi |
-| Tham số | record.getParameters() theo từng vị trí |
-| Chuỗi sau định dạng | Formatter.formatMessage(record) |
-| Exception | record.getThrown() hoặc class/cause |
-| Logger đúng scope | record.getLoggerName() |
-| Level bị tắt | Handler không nhận record; supplier counter vẫn 0 |
-| Level bật | Supplier counter tăng đúng số lần |
-| Handler threshold | Handler chỉ lưu record ở ngưỡng trở lên |
-| Không log trùng | Đếm record theo sự kiện và logger |
-| Resource cleanup của test | Handler đã remove/close trong finally |
+| Log level | `record.getLevel()` |
+| Unparameterized content | `record.getMessage()` |
+| Message template | `record.getMessage()` equals expected template |
+| Parameters | `record.getParameters()` by index |
+| Formatted string | `Formatter.formatMessage(record)` |
+| Exception | `record.getThrown()` or class/cause |
+| Correct logger scope | `record.getLoggerName()` |
+| Disabled level | Handler receives no record; supplier counter stays 0 |
+| Enabled level | Supplier counter increments exact number of times |
+| Handler threshold | Handler retains only records at or above threshold |
+| No duplicate logs | Count records per event and logger |
+| Test resource cleanup | Handler removed/closed in `finally` |
 
-Không nên mặc định assertion:
+Do not assume assertions for:
 
-- toàn bộ output của SimpleFormatter bằng một chuỗi dài có timestamp;
-- thread ID hoặc thứ tự record giữa các worker phải cố định;
-- stack trace giống hệt trên mọi JDK;
-- mọi handler đã được gọi chỉ vì Logger.isLoggable() trả true;
-- một lần test counter bằng 0 chứng minh toàn bộ logging không allocation;
-- không có record trong handler nghĩa là code không gọi logger (có thể handler/level/filter đã loại).
+- entire `SimpleFormatter` output as a single long string with timestamps;
+- fixed thread IDs or record ordering across workers;
+- identical stack traces across every JDK;
+- every handler having been invoked simply because `Logger.isLoggable()` returned true;
+- one test showing counter == 0 proving zero allocation for all logging;
+- zero records in a handler meaning code never called the logger (handler/level/filter might have dropped it).
 
-Nếu cần test cấu hình logging end-to-end, thêm test riêng với handler thật hoặc cấu hình triển khai. Unit test LogRecord nên tập trung vào **hợp đồng nội dung**.
+If end-to-end logging config needs testing, add separate tests with real handlers or deployment configurations. `LogRecord` unit tests should focus on the **content contract**.
 
-## 16. Chi phí tạo message không phải toàn bộ chi phí logging
+## 16. Message Creation Cost Is Not the Entire Cost of Logging
 
-Tổng chi phí logging có thể bao gồm:
+Total logging cost can include:
 
 ~~~text
-đánh giá biểu thức và tạo tham số
+expression evaluation and parameter creation
        +
-kiểm tra level/filter
+level/filter checking
        +
-tạo LogRecord
+LogRecord creation
        +
-format/localization/stack trace
+formatting/localization/stack trace
        +
-đồng bộ, queue và chuyển thread
+synchronization, queuing, and thread handoff
        +
-I/O console/file/network/collector
+console/file/network/collector I/O
 ~~~
 
-Supplier<String> chủ yếu giúp giảm phần **tạo message** khi logger level tắt. Nó không làm I/O nhanh hơn khi log được bật, không thay đổi cách handler flush file, không làm stack trace miễn phí và không tự giới hạn lượng log được gửi tới hệ thống tập trung.
+`Supplier<String>` mainly reduces the **message creation** portion when the logger level is off. It does not make I/O faster when logging is on, does not change how handlers flush files, does not make stack traces free, and does not automatically cap log volume sent to central collectors.
 
-Các cách giảm chi phí hợp lý:
+Reasonable ways to reduce cost:
 
-1. Chỉ bật FINE/FINER/FINEST khi cần chẩn đoán.
-2. Dùng Supplier cho snapshot/serialization đắt tiền.
-3. Dùng parameterized message cho giá trị đơn giản, tránh nối chuỗi thủ công.
-4. Không log nguyên object lớn nếu chỉ cần một vài trường.
-5. Không serialize cùng một object nhiều lần ở nhiều tầng.
-6. Tránh log một dòng cho mỗi item trong workload khối lượng lớn nếu tổng hợp counter hoặc sampling đáp ứng nhu cầu.
-7. Kiểm soát sink, retention và tốc độ ghi.
-8. Không ghi secrets hoặc payload nhạy cảm để đổi lấy debug convenience.
+1. Enable FINE/FINER/FINEST only when diagnostics are needed.
+2. Use Suppliers for expensive snapshots/serialization.
+3. Use parameterized messages for simple values, avoiding manual concatenation.
+4. Do not log entire large objects when only a few fields are needed.
+5. Do not serialize the same object multiple times across layers.
+6. Avoid logging one line per item in high-volume workloads if counter aggregation or sampling meets needs.
+7. Control sinks, retention, and write rates.
+8. Never log secrets or sensitive payloads for debugging convenience.
 
-### Khi nào dùng guard, khi nào dùng Supplier?
+### When to Use a Guard vs. When to Use a Supplier?
 
-| Tình huống | Lựa chọn |
+| Situation | Choice |
 | --- | --- |
-| JUL Java 8, dựng chuỗi debug đắt tiền | logger.fine(() -> ...) |
-| API không có overload Supplier | if (logger.isLoggable(level)) |
-| Message đơn giản, tham số rẻ | Parameterized logger.log(level, template, params) |
-| Cần lưu Throwable/stack trace | Overload nhận Throwable |
-| Handler lọc mạnh hơn logger | Cấu hình logger level phù hợp để tránh dựng message bị loại |
-| Message có thể chứa thông tin nhạy cảm | Redact/whitelist trước khi log |
+| JUL Java 8, expensive debug string construction | `logger.fine(() -> ...)` |
+| API lacking Supplier overload | `if (logger.isLoggable(level))` |
+| Simple message, cheap parameters | Parameterized `logger.log(level, template, params)` |
+| Need to preserve Throwable/stack trace | Overload accepting Throwable |
+| Handler filters stricter than logger | Configure logger level properly to avoid building dropped messages |
+| Message may contain sensitive data | Redact/whitelist before logging |
 
-Một supplier nên thuần, ngắn và không có side effect nghiệp vụ. Đừng đặt cập nhật trạng thái quan trọng, gửi request mạng hoặc thay đổi database bên trong supplier: nếu level tắt, những hành động đó sẽ không chạy; nếu level bật, chúng lại chạy như một phần logging.
+A supplier should be pure, short, and free of business side effects. Do not put important state updates, network requests, or database mutations inside a supplier: if the level is off, those actions will not run; if the level is on, they run as part of logging.
 
-## 17. Đo hiệu năng: test counter khác benchmark
+## 17. Measuring Performance: Counter Tests Differ from Benchmarks
 
-AtomicInteger trong các demo trả lời câu hỏi **supplier có được gọi hay không**. Nó không đo thời gian thực tế, allocation rate hoặc I/O throughput.
+`AtomicInteger` in the demos answers **whether the supplier was called**. It does not measure wall-clock time, allocation rate, or I/O throughput.
 
-Nếu tối ưu logging là quyết định ảnh hưởng lớn, benchmark cần mô phỏng đúng các tình huống:
+If logging optimization is an impactful decision, benchmarks should model real scenarios:
 
-- Level bị tắt: nối chuỗi trực tiếp, parameterized log, Supplier, guard.
-- Level bật với handler bỏ record hoặc sink nhẹ: đo chi phí tạo record/format.
-- Level bật với sink thật: đo thêm formatter, lock, queue và I/O.
-- Message rẻ và message đắt: phân biệt chi phí constant với serialize snapshot.
-- Đo cả throughput, latency và allocation nếu các chỉ số đó quan trọng.
+- Disabled level: direct string concatenation, parameterized log, Supplier, guard.
+- Enabled level with a dropping handler or lightweight sink: measures record creation/formatting cost.
+- Enabled level with a real sink: additionally measures formatter, locks, queues, and I/O.
+- Cheap vs. expensive messages: distinguishes constant cost from snapshot serialization.
+- Measure throughput, latency, and allocations where those metrics matter.
 
-Dùng công cụ benchmark như **JMH** hoặc harness phù hợp thay vì vòng lặp System.nanoTime() tự viết rồi kết luận từ một lần chạy. Một benchmark đáng tin cần warmup JVM, nhiều measurement iteration/fork, tránh dead-code elimination, tiêu thụ kết quả và đo với workload/level/sink thực tế. JMH là thư viện/tool bên ngoài JDK; không phải API Java 8.
+Use a benchmarking tool like **JMH** or an appropriate harness instead of a hand-rolled `System.nanoTime()` loop concluding from a single run. A reliable benchmark needs JVM warmup, multiple measurement iterations/forks, avoiding dead-code elimination, consuming results, and measuring with realistic workloads/levels/sinks. JMH is an external library/tool outside the JDK, not a Java 8 API.
 
-**Không dùng stdout console làm sink mặc định cho benchmark tạo message.** Console I/O có thể lớn hơn rất nhiều chi phí dựng chuỗi và làm sai câu hỏi đang đo. Nếu muốn biết riêng cost message, dùng sink kiểm soát được; nếu muốn biết cost vận hành, benchmark cả sink production.
+**Do not use stdout console as the default sink for message-creation benchmarks.** Console I/O can dwarf string-building cost and distort the question being measured. If you want message cost alone, use a controlled sink; if you want operational cost, benchmark the production sink too.
 
-## 18. Những điểm về localization và định dạng
+## 18. Notes on Localization and Formatting
 
-JUL hỗ trợ ResourceBundle để dùng message key thay vì hard-code câu văn theo một ngôn ngữ. Formatter có thể lấy bản dịch rồi áp dụng tham số theo MessageFormat.
+JUL supports `ResourceBundle` to use message keys instead of hardcoding sentences in one language. Formatters can look up translations and apply parameters via `MessageFormat`.
 
-Ví dụ template:
+Template example:
 
 ~~~java
 logger.log(Level.INFO,
@@ -1034,9 +1034,9 @@ logger.log(Level.INFO,
     new Object[] { orderId, itemCount });
 ~~~
 
-Khi logger/record có resource bundle tương ứng và formatter xử lý localization, message key được ánh xạ sang mẫu ngôn ngữ thích hợp. Khi test, cần cấu hình bundle/locale cụ thể nếu nội dung đa ngôn ngữ là hợp đồng; nếu không, test chỉ template và parameters để tránh phụ thuộc locale của máy chạy CI.
+When the logger/record has a corresponding resource bundle and the formatter handles localization, the message key maps to the appropriate language pattern. In tests, configure a specific bundle/locale if multilingual text is part of the contract; otherwise, test only the template and parameters to avoid depending on the CI runner's locale.
 
-Không tự dùng String.format() cho JUL message rồi cho rằng logger sẽ lazy. String.format(...) tạo chuỗi ngay tại chỗ gọi. Nếu việc format đắt, đặt toàn bộ trong supplier:
+Do not use `String.format()` manually for JUL messages and assume the logger will be lazy. `String.format(...)` creates the string immediately at the call site. If formatting is expensive, put the entire call inside the supplier:
 
 ~~~java
 logger.fine(() -> String.format(
@@ -1044,213 +1044,213 @@ logger.fine(() -> String.format(
     requestId, durationMillis));
 ~~~
 
-Với message đơn giản, parameterized JUL thường phù hợp hơn. MessageFormat của JUL có quy tắc riêng; không đồng nhất với Formatter của String.format.
+For simple messages, parameterized JUL is usually better. JUL's `MessageFormat` has its own rules; do not equate it with `String.format`'s `Formatter`.
 
-## 19. Bảo mật và chất lượng nội dung log
+## 19. Security and Log Content Quality
 
-Một message đúng về kỹ thuật vẫn có thể gây rủi ro nếu chứa dữ liệu không nên ghi. Trước khi log, cần xem xét:
+A technically accurate message can still pose risks if it contains data that should not be recorded. Before logging, consider:
 
-- Password, API key, access token, refresh token, private key.
-- Session ID, cookie, authorization header.
-- Thông tin cá nhân hoặc dữ liệu thanh toán.
-- SQL chứa dữ liệu đầu vào nhạy cảm.
-- Payload lớn có thể gây log flooding hoặc tăng chi phí lưu trữ.
-- Chuỗi đầu vào có newline/control character có thể làm giả dòng log hoặc gây khó đọc.
-- Exception message do thư viện ngoài tạo ra có thể chứa URL, path hoặc thông tin nhạy cảm.
+- Passwords, API keys, access tokens, refresh tokens, private keys.
+- Session IDs, cookies, authorization headers.
+- Personal information or payment data.
+- SQL containing sensitive input data.
+- Large payloads that can cause log flooding or inflate storage costs.
+- Input strings with newlines/control characters that can forge log lines or impair readability.
+- Exception messages from external libraries that may contain URLs, paths, or sensitive details.
 
-Nên log **mã định danh nội bộ đã được phép**, trạng thái, loại sự kiện và số liệu cần thiết; redact hoặc loại bỏ field nhạy cảm trước khi gửi tới handler. Logging không thay thế audit trail có kiểm soát, transaction history hoặc event store.
+Log **approved internal identifiers**, statuses, event types, and necessary metrics; redact or omit sensitive fields before sending to handlers. Logging does not replace controlled audit trails, transaction histories, or event stores.
 
-Không tạo message bằng cách ghép toàn bộ object tùy ý ("request=" + request) nếu toString() có thể in credential hoặc payload. Supplier giải quyết thời điểm tạo, **không tự làm nội dung an toàn**.
+Do not build messages by concatenating arbitrary full objects (`"request=" + request`) if `toString()` can print credentials or payloads. Supplier solves *when* the message is built, **it does not automatically make the content safe**.
 
-## 20. Những lỗi thường gặp và cách sửa
+## 20. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| logger.fine("state=" + expensive()) | expensive() chạy dù FINE tắt | Dùng Supplier hoặc isLoggable guard |
-| Nghĩ parameterized log làm đối số lazy | Đối số vẫn được đánh giá trước call | Đặt phần tạo đắt tiền trong Supplier |
-| Nghĩ isLoggable bảo đảm handler ghi | Handler level/filter vẫn có thể loại | Test Handler và sink riêng |
-| Chỉ set logger level trong test | Handler có thể vẫn lọc record | Set cả logger và handler level |
-| Không tắt parent handlers | Log test có thể lọt ra console/trùng | setUseParentHandlers(false) |
-| Dùng logger có tên dùng chung | Test ảnh hưởng cấu hình test khác | Anonymous/unique logger và cleanup |
-| Không remove handler | Handler còn giữ test state/reference | Remove/close trong finally |
-| So sánh nguyên văn SimpleFormatter | Test phụ thuộc timestamp/locale/thread | Assert LogRecord fields |
-| Kiểm message template như chuỗi đã format | Tham số chưa được áp | Dùng Formatter.formatMessage |
-| Ghi exception bằng nối chuỗi | Không giữ Throwable trong record | Dùng overload nhận Throwable |
-| Log toàn bộ object | toString() đắt hoặc lộ dữ liệu | Chọn field an toàn, dùng snapshot |
-| Supplier có side effect nghiệp vụ | Hành vi thay đổi theo log level | Supplier chỉ dựng message |
-| Cho rằng Supplier zero-allocation | Lambda/capture vẫn có thể có chi phí | Chỉ khẳng định body lazy; benchmark |
-| Dùng guard theo getLevel() | Bỏ sót level kế thừa từ cha | isLoggable(level) |
-| Dùng {} trong JUL | Formatter JUL không hiểu như SLF4J | Dùng {0}, {1} |
-| Dùng String.format ngoài Supplier | Format xảy ra trước logger check | Đặt format trong Supplier nếu đắt |
-| Benchmark một lần không warmup | Kết quả nhiễu do JIT/GC | Dùng JMH/harness chuẩn |
-| Benchmark console rồi quy kết message cost | I/O chi phối kết quả | Tách benchmark message và sink |
-| Log mỗi item ở volume rất cao | Tốn CPU, I/O, dung lượng | Sampling/aggregate theo nhu cầu |
-| Log secret để debug nhanh | Lộ credential/PII trong sink | Redact/whitelist |
+| `logger.fine("state=" + expensive())` | `expensive()` runs even when FINE is off | Use Supplier or `isLoggable` guard |
+| Thinking parameterized log makes arguments lazy | Arguments are still evaluated before call | Put expensive creation in Supplier |
+| Thinking `isLoggable` guarantees handler writes | Handler level/filter can still drop | Test Handler and sink separately |
+| Setting only logger level in tests | Handler may still filter records | Set both logger and handler levels |
+| Not disabling parent handlers | Test logs can leak to console/duplicate | `setUseParentHandlers(false)` |
+| Using a shared named logger | Tests affect other tests' configuration | Anonymous/unique logger and cleanup |
+| Not removing the handler | Handler keeps retaining test state/references | Remove/close in `finally` |
+| Comparing verbatim `SimpleFormatter` output | Tests depend on timestamp/locale/thread | Assert `LogRecord` fields |
+| Checking message template as formatted string | Parameters have not been applied yet | Use `Formatter.formatMessage` |
+| Logging exceptions via concatenation | Does not store Throwable in record | Use overload accepting Throwable |
+| Logging entire objects | `toString()` is expensive or leaks data | Select safe fields, use snapshots |
+| Supplier has business side effects | Behavior changes with log level | Supplier only builds messages |
+| Thinking Supplier is zero-allocation | Lambda/capture may still have cost | Claim only lazy body; benchmark |
+| Guarding with `getLevel()` | Misses level inherited from parent | `isLoggable(level)` |
+| Using `{}` in JUL | JUL Formatter does not treat it like SLF4J | Use `{0}`, `{1}` |
+| Using `String.format` outside Supplier | Formatting happens before logger check | Put format in Supplier if expensive |
+| Single-run benchmark without warmup | Results skewed by JIT/GC | Use JMH/proper harness |
+| Benchmarking console and blaming message cost | I/O dominates results | Separate message and sink benchmarks |
+| Logging every item at very high volume | Consumes CPU, I/O, storage | Sample/aggregate as needed |
+| Logging secrets for quick debugging | Leaks credentials/PII into sinks | Redact/whitelist |
 
-## 21. Ma trận kiểm thử nên có
+## 21. Essential Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Logger INFO, gọi fine(Supplier) | Supplier không chạy |
-| Logger FINE, gọi fine(Supplier) | Supplier chạy một lần |
-| Logger INFO, nối chuỗi trước fine() | Hàm tạo chuỗi vẫn chạy |
-| Logger INFO, parameterized log với factory làm argument | Factory vẫn chạy |
-| Parameterized record được capture | Template và parameters còn nguyên |
-| Formatter xử lý {0}/{1} | Message đã format đúng |
-| Handler WARNING, logger ALL | Chỉ record WARNING trở lên được lưu |
-| Logger INFO, handler ALL | FINE không tới handler |
-| Logger ALL, handler ALL | Các level được test đều có thể tới handler |
-| log(level,message,throwable) | getThrown() giữ đúng Throwable |
-| Logger Filter loại record | Handler không nhận record |
-| Handler Filter loại record | Handler không lưu record |
-| Parent handlers disabled | Không phát sinh output ngoài capture handler |
-| Test kết thúc | Handler được remove/close |
-| Parameter object mutable | Xác minh snapshot/format timing theo thiết kế |
-| Message chứa newline từ input | Sanitization theo policy |
-| Message chứa token/PII | Không xuất dữ liệu nhạy cảm |
-| Supplier có side effect | Test đảm bảo side effect không thuộc nghiệp vụ |
-| Parallel logging | Capture handler an toàn thread và thứ tự không giả định |
-| Benchmark FINE off | So sánh chi phí message creation |
-| Benchmark FINE on | Đo format/sink riêng |
-| JDK 8 compatibility | Các demo compile bằng --release 8 trên JDK mới |
+| Logger INFO, call `fine(Supplier)` | Supplier does not run |
+| Logger FINE, call `fine(Supplier)` | Supplier runs once |
+| Logger INFO, concatenate before `fine()` | String-building function still runs |
+| Logger INFO, parameterized log with factory as argument | Factory still runs |
+| Parameterized record captured | Template and parameters remain intact |
+| Formatter processes `{0}`/`{1}` | Formatted message is accurate |
+| Handler WARNING, logger ALL | Only WARNING and above records saved |
+| Logger INFO, handler ALL | FINE does not reach handler |
+| Logger ALL, handler ALL | All tested levels can reach handler |
+| `log(level,message,throwable)` | `getThrown()` holds exact Throwable |
+| Logger Filter rejects record | Handler receives no record |
+| Handler Filter rejects record | Handler saves no record |
+| Parent handlers disabled | No output outside capture handler |
+| Test finishes | Handler removed/closed |
+| Mutable parameter object | Verify snapshot/format timing per design |
+| Message contains newline from input | Sanitized per policy |
+| Message contains token/PII | Sensitive data not emitted |
+| Supplier has side effects | Tests ensure side effects are not business logic |
+| Parallel logging | Capture handler thread-safe and order not assumed |
+| Benchmark FINE off | Compare message creation costs |
+| Benchmark FINE on | Measure format/sink separately |
+| JDK 8 compatibility | Demos compile with `--release 8` on newer JDKs |
 
-## 22. Bài tập thực hành có đáp án
+## 22. Practice Exercises with Answers
 
-### Bài 1 — nối chuỗi khi level tắt
+### Exercise 1 — Concatenation When Level Is Disabled
 
-**Đề:** Logger đặt INFO. Lời gọi logger.fine("snapshot=" + buildSnapshot()) có chạy buildSnapshot() không?
+**Prompt:** Logger is set to INFO. Does `logger.fine("snapshot=" + buildSnapshot())` run `buildSnapshot()`?
 
-**Đáp án:** Có. Java đánh giá đối số trước khi gọi fine. Dùng logger.fine(() -> "snapshot=" + buildSnapshot()).
+**Answer:** Yes. Java evaluates arguments before calling `fine`. Use `logger.fine(() -> "snapshot=" + buildSnapshot())`.
 
-### Bài 2 — Supplier
+### Exercise 2 — Supplier
 
-**Đề:** Logger đặt INFO. logger.fine(() -> expensive()) có gọi supplier không?
+**Prompt:** Logger is set to INFO. Does `logger.fine(() -> expensive())` call the supplier?
 
-**Đáp án:** Không, nếu effective level của logger không cho phép FINE. Đây là hợp đồng lazy message của JUL.
+**Answer:** No, if the logger's effective level does not permit FINE. This is JUL's lazy message contract.
 
-### Bài 3 — Parameterized logging
+### Exercise 3 — Parameterized Logging
 
-**Đề:** logger.log(Level.FINE, "state={0}", buildSnapshot()) có lazy việc gọi buildSnapshot() không?
+**Prompt:** Does `logger.log(Level.FINE, "state={0}", buildSnapshot())` make calling `buildSnapshot()` lazy?
 
-**Đáp án:** Không. Đối số được đánh giá trước lời gọi. Việc định dạng template có thể xảy ra muộn hơn, nhưng factory vẫn chạy.
+**Answer:** No. The argument is evaluated before the call. Template formatting may occur later, yet the factory still runs.
 
-### Bài 4 — Handler threshold
+### Exercise 4 — Handler Threshold
 
-**Đề:** Logger bật FINE, Handler đặt WARNING. logger.isLoggable(FINE) có nghĩa handler sẽ lưu record FINE không?
+**Prompt:** Logger enables FINE, Handler is set to WARNING. Does `logger.isLoggable(FINE)` mean the handler will save FINE records?
 
-**Đáp án:** Không. Logger level và Handler level là hai lớp lọc riêng.
+**Answer:** No. Logger level and Handler level are two separate filtering layers.
 
-### Bài 5 — kiểm message template
+### Exercise 5 — Checking Message Template
 
-**Đề:** Record có message "Order {0}", parameter "O-17". record.getMessage() có phải "Order O-17" không?
+**Prompt:** A record has message `"Order {0}"`, parameter `"O-17"`. Is `record.getMessage()` equal to `"Order O-17"`?
 
-**Đáp án:** Không. getMessage() giữ template; dùng Formatter formatMessage(record) để kiểm chuỗi sau định dạng.
+**Answer:** No. `getMessage()` holds the template; use `Formatter.formatMessage(record)` to check the formatted string.
 
-### Bài 6 — exception
+### Exercise 6 — Exceptions
 
-**Đề:** Muốn test logger giữ stack trace/cause, chỉ assert record.getMessage() đủ không?
+**Prompt:** To test that a logger retains stack trace/cause, is asserting `record.getMessage()` alone enough?
 
-**Đáp án:** Không. Kiểm record.getThrown() và exception/cause; message không chứa trường Throwable.
+**Answer:** No. Check `record.getThrown()` and the exception/cause; the message does not hold the Throwable field.
 
-### Bài 7 — test console
+### Exercise 7 — Console Testing
 
-**Đề:** Test unit assert toàn bộ dòng SimpleFormatter bao gồm timestamp. Vì sao dễ flaky?
+**Prompt:** A unit test asserts an entire `SimpleFormatter` line including timestamp. Why is this flaky?
 
-**Đáp án:** Timestamp, timezone, thread, source metadata và formatter config có thể thay đổi. Nên bắt LogRecord và assert các field ổn định.
+**Answer:** Timestamp, timezone, thread, source metadata, and formatter config can change. Capture `LogRecord` and assert stable fields.
 
-### Bài 8 — Supplier và filter
+### Exercise 8 — Supplier and Filter
 
-**Đề:** Logger level bật FINE, nhưng Logger Filter loại FINE. Supplier có chắc không chạy không?
+**Prompt:** Logger level enables FINE, yet Logger Filter rejects FINE. Is the Supplier guaranteed not to run?
 
-**Đáp án:** Không nên giả định. Supplier được tạo message sau bước kiểm tra effective level; filter chi tiết có thể loại record ở bước sau.
+**Answer:** Do not assume so. The Supplier builds the message after the effective-level check; detailed filters can drop the record in a later step.
 
-### Bài 9 — object mutable
+### Exercise 9 — Mutable Objects
 
-**Đề:** Parameterized log lưu một object mutable, handler format muộn. toString() có thể thấy trạng thái nào?
+**Prompt:** A parameterized log stores a mutable object, and the handler formats late. Which state might `toString()` see?
 
-**Đáp án:** Có thể thấy trạng thái lúc formatter chạy nếu object đã bị thay đổi. Truyền snapshot bất biến khi cần ghi lại đúng thời điểm sự kiện.
+**Answer:** It may see the state when the formatter runs if the object was mutated. Pass an immutable snapshot when exact event-time state must be recorded.
 
-### Bài 10 — benchmark
+### Exercise 10 — Benchmarks
 
-**Đề:** Một vòng lặp nanoTime() chạy một lần cho thấy Supplier nhanh hơn. Có đủ để quyết định không?
+**Prompt:** A single `nanoTime()` loop shows Supplier is faster. Is that enough to decide?
 
-**Đáp án:** Không. Cần warmup, nhiều iteration/fork, kiểm JIT/dead-code elimination, đo allocation và sink thực tế; dùng JMH hoặc harness phù hợp.
+**Answer:** No. Warmup, multiple iterations/forks, checking JIT/dead-code elimination, measuring allocations, and realistic sinks are needed; use JMH or an appropriate harness.
 
-### Bài 11 — Supplier có side effect
+### Exercise 11 — Supplier with Side Effects
 
-**Đề:** Đặt cập nhật biến nghiệp vụ trong Supplier của log debug có an toàn không?
+**Prompt:** Is putting business variable updates inside a debug log Supplier safe?
 
-**Đáp án:** Không. Khi level tắt supplier không chạy, làm thay đổi hành vi nghiệp vụ theo cấu hình log. Supplier chỉ dựng nội dung log.
+**Answer:** No. When the level is disabled the supplier does not run, changing business behavior based on log config. Suppliers only build log content.
 
-### Bài 12 — logger kế thừa level
+### Exercise 12 — Inherited Logger Level
 
-**Đề:** logger.getLevel() trả null. Có thể kết luận logger không log gì không?
+**Prompt:** `logger.getLevel()` returns null. Can we conclude the logger logs nothing?
 
-**Đáp án:** Không. Null nghĩa là kế thừa level từ logger cha. Dùng logger.isLoggable(level) để kiểm effective level.
+**Answer:** No. Null means inheriting the level from a parent logger. Use `logger.isLoggable(level)` to check the effective level.
 
-### Bài 13 — handler toàn cục
+### Exercise 13 — Global Handler
 
-**Đề:** Test gắn handler vào logger dùng chung nhưng quên remove. Rủi ro gì?
+**Prompt:** A test attaches a handler to a shared logger and forgets to remove it. What is the risk?
 
-**Đáp án:** Test khác có thể nhận record trùng, thứ tự lẫn và giữ reference đến test state. Dùng logger riêng và remove/close trong finally.
+**Answer:** Other tests may receive duplicate records, interleaved order, and retain references to test state. Use isolated loggers and remove/close in `finally`.
 
-### Bài 14 — bảo mật
+### Exercise 14 — Security
 
-**Đề:** Supplier lazy dựng chuỗi "token=" + accessToken. Điều này có an toàn vì supplier có thể không chạy không?
+**Prompt:** A lazy Supplier builds `"token=" + accessToken`. Is this safe because the supplier might not run?
 
-**Đáp án:** Không. Khi level bật, token vẫn được ghi. Lazy evaluation không phải redaction; không đưa secret vào message.
+**Answer:** No. When the level is enabled, the token is still logged. Lazy evaluation is not redaction; never put secrets in messages.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-**1.** JUL nằm trong package nào? — java.util.logging.
+**1.** Which package is JUL in? — `java.util.logging`.
 
-**2.** Logger.isLoggable(level) kiểm tra gì? — Effective level của logger, có tính đến level kế thừa.
+**2.** What does `Logger.isLoggable(level)` check? — Effective level of the logger, including inherited levels.
 
-**3.** Handler có level riêng không? — Có.
+**3.** Does a Handler have its own level? — Yes.
 
-**4.** LogRecord lưu message và parameters ở đâu? — getMessage() và getParameters().
+**4.** Where does `LogRecord` store the message and parameters? — `getMessage()` and `getParameters()`.
 
-**5.** Overload JUL lazy nhận kiểu gì? — Supplier<String>.
+**5.** What type does the lazy JUL overload accept? — `Supplier<String>`.
 
-**6.** Supplier overload được bổ sung từ phiên bản nào? — Java 8.
+**6.** Which Java version introduced the Supplier overloads? — Java 8.
 
-**7.** Supplier có được gọi khi level bị logger loại không? — Không.
+**7.** Is the Supplier called when the level is rejected by the logger? — No.
 
-**8.** Supplier có bảo đảm handler chắc chắn ghi record không? — Không; filter/handler vẫn có thể loại.
+**8.** Does Supplier guarantee the handler will definitely write the record? — No; filters/handlers can still drop it.
 
-**9.** Nối chuỗi trước logger.fine() có lazy không? — Không.
+**9.** Is string concatenation before `logger.fine()` lazy? — No.
 
-**10.** Parameterized log có làm biểu thức đối số lazy không? — Không.
+**10.** Does parameterized logging make argument expressions lazy? — No.
 
-**11.** Parameterized message của JUL dùng placeholder nào? — {0}, {1} theo MessageFormat.
+**11.** Which placeholders do JUL parameterized messages use? — `{0}`, `{1}` per `MessageFormat`.
 
-**12.** Muốn test message đã format, dùng gì? — Formatter.formatMessage(record).
+**12.** What should be used to test formatted messages? — `Formatter.formatMessage(record)`.
 
-**13.** Muốn kiểm exception, dùng trường nào? — LogRecord.getThrown().
+**13.** Which field should be used to inspect exceptions? — `LogRecord.getThrown()`.
 
-**14.** Vì sao tắt parent handlers trong unit test? — Tránh output đi lên handler toàn cục/console.
+**14.** Why disable parent handlers in unit tests? — To avoid output propagating to global/console handlers.
 
-**15.** Vì sao phải remove Handler sau test? — Tránh rò rỉ handler và ảnh hưởng test khác.
+**15.** Why must Handlers be removed after tests? — To prevent handler leaks and affecting other tests.
 
-**16.** getLevel()==null có nghĩa tắt logging không? — Không, logger có thể kế thừa level.
+**16.** Does `getLevel()==null` mean logging is disabled? — No, the logger may inherit its level.
 
-**17.** Supplier đảm bảo zero allocation không? — Không.
+**17.** Does Supplier guarantee zero allocation? — No.
 
-**18.** Counter test chứng minh điều gì? — Số lần supplier/factory chạy, không chứng minh nanosecond performance.
+**18.** What does a counter test prove? — How many times the supplier/factory runs, not nanosecond performance.
 
-**19.** Benchmark logging nên tách những trường hợp nào? — Level off, level on, format, handler và sink.
+**19.** Which cases should logging benchmarks separate? — Level off, level on, formatting, handler, and sink.
 
-**20.** Có nên log token/password không? — Không; redaction và whitelist dữ liệu.
+**20.** Should tokens/passwords be logged? — No; redact and whitelist data.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 8 — Logger](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html) — level, isLoggable, overload Supplier<String> từ Java 8, parameterized log và Throwable.
-- [Java SE 26 — Logger](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html) — xác nhận API lazy logging và kiểm tra level vẫn hiện hành.
-- [Java SE 8 — LogRecord](https://docs.oracle.com/javase/8/docs/api/java/util/logging/LogRecord.html) — message, parameters, thrown và metadata của log event.
-- [Java SE 8 — Handler](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Handler.html) — publish, level, filter, flush và close.
-- [Java SE 8 — Formatter](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Formatter.html) — formatMessage, localization và MessageFormat.
-- [Java SE 8 — Level](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Level.html) — level chuẩn và thứ tự.
-- [Java SE 8 — Supplier](https://docs.oracle.com/javase/8/docs/api/java/util/function/Supplier.html) — functional interface dùng cho lazy message.
-- [Java SE 26 — Handler](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Handler.html) — API handler hiện hành.
+- [Java SE 8 — Logger](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html) — levels, `isLoggable`, `Supplier<String>` overloads since Java 8, parameterized logs, and Throwable.
+- [Java SE 26 — Logger](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Logger.html) — confirms lazy logging and level-check APIs remain current.
+- [Java SE 8 — LogRecord](https://docs.oracle.com/javase/8/docs/api/java/util/logging/LogRecord.html) — message, parameters, thrown, and log event metadata.
+- [Java SE 8 — Handler](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Handler.html) — publish, level, filter, flush, and close.
+- [Java SE 8 — Formatter](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Formatter.html) — `formatMessage`, localization, and `MessageFormat`.
+- [Java SE 8 — Level](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Level.html) — standard levels and ordering.
+- [Java SE 8 — Supplier](https://docs.oracle.com/javase/8/docs/api/java/util/function/Supplier.html) — functional interface used for lazy messages.
+- [Java SE 26 — Handler](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/Handler.html) — current handler API.
 
-**Ghi nhớ:** kiểm thử log bằng LogRecord để xác minh level, template, parameters và Throwable; dùng Handler riêng, tắt parent handlers, đặt rõ level và dọn handler sau test. Nối chuỗi và tạo đối số parameterized vẫn xảy ra trước lời gọi logger. Với JUL Java 8, Supplier<String> giúp trì hoãn **phần dựng message** khi effective logger level tắt; nó không bảo đảm zero allocation hoặc chắc chắn handler sẽ ghi record. Kiểm chi phí bằng counter để xác minh lazy behavior, và dùng benchmark có warmup/fork cùng sink thực tế khi cần đo hiệu năng. Nội dung log phải an toàn, không chứa secrets hoặc dữ liệu nhạy cảm.
+**Key takeaway:** test logs using `LogRecord` to verify levels, templates, parameters, and Throwables; use a dedicated Handler, disable parent handlers, set levels explicitly, and clean up handlers after tests. String concatenation and creating parameterized arguments still happen before the logger call. In JUL Java 8, `Supplier<String>` defers **message construction** when the effective logger level is disabled; it does not guarantee zero allocation or that handlers will write the record. Verify cost with counters to prove lazy behavior, and use benchmarks with warmup/forks plus realistic sinks when measuring performance. Log content must be safe, containing no secrets or sensitive data.

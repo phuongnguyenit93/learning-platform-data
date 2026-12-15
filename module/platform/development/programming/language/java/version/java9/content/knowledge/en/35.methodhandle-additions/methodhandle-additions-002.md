@@ -1,25 +1,25 @@
-# Lookup.defineClass và ranh giới package
+# Lookup.defineClass and Package Boundaries
 
-`MethodHandles.Lookup.defineClass(byte[])` được bổ sung trong Java 9 để định nghĩa một class thông thường từ bytecode đã có. Class mới được định nghĩa bằng **class loader, runtime package và protection domain của lookup class**. Đây là điểm làm cho API hữu ích khi tạo class cần tham gia cùng package với class hiện tại, bao gồm quyền truy cập các kiểu và thành viên có package access.
+`MethodHandles.Lookup.defineClass(byte[])` was added in Java 9 to define a normal class from existing bytecode. The new class is defined using the **class loader, runtime package, and protection domain of the lookup class**. This is what makes the API useful when generating a class that needs to share the same package as an existing class, including access to package-access types and members.
 
-Ranh giới package là điều kiện bắt buộc của API: class file truyền vào phải khai báo tên class thuộc cùng package với lookup class, và lookup phải có quyền `PACKAGE`. `defineClass()` không phải API để tùy ý chọn package, class loader hoặc protection domain. Nếu bytecode thuộc package khác, lời gọi bị từ chối.
+The package boundary is a mandatory condition of the API: the supplied class file must declare a class name belonging to the same package as the lookup class, and the lookup must have `PACKAGE` privilege. `defineClass()` is not an API for arbitrarily choosing a package, class loader, or protection domain. If the bytecode belongs to a different package, the call is rejected.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu vai trò của `MethodHandles.Lookup` trong việc định nghĩa class.
-- Dùng `Lookup.defineClass(byte[])` với class file hợp lệ.
-- Hiểu ranh giới giữa package name, runtime package và class loader.
-- Nắm quyền `PACKAGE` cần thiết của lookup.
-- Biết cách tạo lookup phù hợp trong cùng package hoặc qua `privateLookupIn()` khi module cho phép.
-- Phân biệt `defineClass()`, `findClass()` và `ClassLoader.defineClass()`.
-- Xử lý lỗi bytecode, sai package, thiếu quyền và định nghĩa trùng tên.
-- Hiểu thời điểm class initializer chạy và cách quản lý lookup như một capability.
+- Understand the role of `MethodHandles.Lookup` in defining classes.
+- Use `Lookup.defineClass(byte[])` with a valid class file.
+- Understand the boundaries between package name, runtime package, and class loader.
+- Understand the required `PACKAGE` privilege of the lookup.
+- Know how to obtain an appropriate lookup within the same package or via `privateLookupIn()` when module rules permit.
+- Distinguish `defineClass()`, `findClass()`, and `ClassLoader.defineClass()`.
+- Handle bytecode errors, wrong packages, missing privileges, and duplicate definitions.
+- Understand when the class initializer runs and how to manage a lookup as a capability.
 
-## 1. Lookup là gì?
+## 1. What is Lookup?
 
-`MethodHandles.Lookup` là đối tượng đại diện cho ngữ cảnh truy cập của một class. Nó được dùng để tạo method handle, VarHandle và thực hiện một số thao tác class-loading có kiểm tra quyền.
+`MethodHandles.Lookup` is an object representing the access context of a class. It is used to create method handles, VarHandles, and perform certain privilege-checked class-loading operations.
 
-`MethodHandles.lookup()` là phương thức caller-sensitive: lookup class được xác định theo class đã gọi phương thức này. Lookup được tạo ngay bên trong một class thường có các quyền tương ứng với những truy cập mà class đó có thể thực hiện bằng bytecode, bao gồm package access và private access của chính class.
+`MethodHandles.lookup()` is a caller-sensitive method: the lookup class is determined by the class that invoked this method. A lookup created directly inside a class typically has privileges corresponding to the accesses that class can perform in bytecode, including package access and private access of the class itself.
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -27,11 +27,11 @@ System.out.println(lookup.lookupClass().getName());
 System.out.println(lookup.lookupModes());
 ~~~
 
-`lookupClass()` cho biết class làm gốc cho quyền truy cập. `lookupModes()` trả bit mask các quyền hiện có, trong đó `MethodHandles.Lookup.PACKAGE` là quyền quan trọng đối với `defineClass()`.
+`lookupClass()` identifies the class that serves as the root for access rights. `lookupModes()` returns a bit mask of the currently held privileges, among which `MethodHandles.Lookup.PACKAGE` is the critical privilege for `defineClass()`.
 
-Không nên lấy một lookup từ thư viện tiện ích rồi giả định nó đại diện cho package của class gọi thư viện. Nếu helper gọi `MethodHandles.lookup()` bên trong chính helper, lookup class là helper đó. Khi cần định nghĩa class trong package của caller, hãy để caller tạo lookup và truyền lookup đó cho thành phần được tin cậy.
+Do not obtain a lookup from a utility library and assume it represents the package of the class calling the library. If a helper calls `MethodHandles.lookup()` inside the helper itself, the lookup class is that helper. When a class needs to be defined in the caller's package, have the caller create the lookup and pass that lookup to the trusted component.
 
-## 2. Lookup.defineClass(byte[]) làm gì?
+## 2. What does Lookup.defineClass(byte[]) do?
 
 API:
 
@@ -39,57 +39,57 @@ API:
 public Class<?> defineClass(byte[] bytes) throws IllegalAccessException
 ~~~
 
-Phương thức nhận byte array chứa class file hợp lệ, định nghĩa class và trả về `Class<?>` tương ứng. Theo hợp đồng Java SE 9, class mới được định nghĩa với:
+The method takes a byte array containing a valid class file, defines the class, and returns the corresponding `Class<?>`. By the Java SE 9 contract, the new class is defined with:
 
-- Cùng class loader với lookup class.
-- Cùng runtime package với lookup class.
-- Cùng protection domain với lookup class.
+- The same class loader as the lookup class.
+- The same runtime package as the lookup class.
+- The same protection domain as the lookup class.
 
-Class name trong bytecode phải thuộc cùng package với lookup class. Ví dụ lookup class là `com.example.runtime.PluginHost`, class file hợp lệ có thể là `com.example.runtime.GeneratedPlugin`. Class file có tên `com.example.other.GeneratedPlugin` bị từ chối.
+The class name in the bytecode must belong to the same package as the lookup class. For example, if the lookup class is `com.example.runtime.PluginHost`, a valid class file can be `com.example.runtime.GeneratedPlugin`. A class file named `com.example.other.GeneratedPlugin` is rejected.
 
 ~~~java
 byte[] classBytes = Files.readAllBytes(Paths.get("GeneratedPlugin.class"));
 Class<?> generated = lookup.defineClass(classBytes);
 ~~~
 
-Phương thức trả về một class đã được định nghĩa. Nó không tự gọi constructor và cũng không chạy class initializer tại thời điểm `defineClass()` trả về.
+The method returns a defined class. It does not invoke a constructor and does not run the class initializer at the time `defineClass()` returns.
 
-## 3. Package name và runtime package
+## 3. Package name and runtime package
 
-Trong mã Java, package được khai báo ở đầu source file:
+In Java code, a package is declared at the top of a source file:
 
 ~~~java
 package com.example.runtime;
 ~~~
 
-Tên package trong class file phải khớp với package của lookup class. Tuy nhiên, khi xét quyền truy cập ở runtime, chỉ có cùng chuỗi package name là chưa đủ trong mọi tình huống: class loader cũng tham gia xác định runtime package.
+The package name in the class file must match the package of the lookup class. However, when evaluating access rights at runtime, having the same package name string is not sufficient in all situations: the class loader also participates in determining the runtime package.
 
-Ví dụ hai class cùng khai báo `package com.example.runtime;` nhưng được định nghĩa bởi hai class loader khác nhau không tự động thuộc cùng runtime package. Vì vậy, package-private class hoặc member của class loader này không trở thành accessible đối với class cùng tên package do loader khác định nghĩa.
+For example, two classes that both declare `package com.example.runtime;` but are defined by two different class loaders do not automatically belong to the same runtime package. Consequently, a package-private class or member of one class loader does not become accessible to a class with the same package name defined by another loader.
 
-`Lookup.defineClass()` xử lý ranh giới này bằng cách luôn dùng class loader của lookup class. Class được định nghĩa sẽ tham gia runtime package tương ứng với lookup class, thay vì tạo một loader mới.
+`Lookup.defineClass()` handles this boundary by always using the class loader of the lookup class. The defined class joins the runtime package corresponding to the lookup class, rather than creating a new loader.
 
-### 3.1. Vì sao cùng runtime package quan trọng?
+### 3.1. Why does the same runtime package matter?
 
-Java có bốn mức truy cập thường gặp:
+Java has four common access levels:
 
-| Modifier | Phạm vi truy cập khái quát |
+| Modifier | General access scope |
 | --- | --- |
-| `public` | Các nơi được phép truy cập kiểu theo module/accessibility rules |
-| `protected` | Cùng package hoặc subclass theo quy tắc Java |
-| Không ghi modifier (package-private) | Các class thuộc cùng runtime package |
-| `private` | Bên trong class khai báo và các ngữ cảnh được Java cho phép như nestmates |
+| `public` | Places permitted to access the type under module/accessibility rules |
+| `protected` | Same package or subclass according to Java rules |
+| No modifier (package-private) | Classes belonging to the same runtime package |
+| `private` | Inside the declaring class and contexts permitted by Java such as nestmates |
 
-`defineClass()` hữu ích khi class được tạo cần gọi package-private class hoặc method hiện có. Nếu định nghĩa class bằng một class loader khác, chỉ việc dùng cùng package name không đủ để có package access.
+`defineClass()` is useful when the generated class needs to call existing package-private classes or methods. If a class is defined using a different class loader, merely using the same package name is not enough to gain package access.
 
 ### 3.2. Protection domain
 
-Protection domain là một phần ngữ cảnh bảo mật gắn với class. `Lookup.defineClass()` dùng protection domain của lookup class; caller không truyền một protection domain khác vào phương thức này.
+A protection domain is part of the security context associated with a class. `Lookup.defineClass()` uses the protection domain of the lookup class; the caller does not pass a different protection domain into this method.
 
-Vì thế, API phù hợp khi class mới cần được định nghĩa cùng ngữ cảnh loader/package/protection domain của class đang cấp lookup. Nếu cần một loader riêng hoặc protection domain riêng, hãy chọn cơ chế class loading được thiết kế cho mục tiêu đó.
+Therefore, the API is suitable when the new class needs to be defined with the same loader/package/protection domain context as the class granting the lookup. If a separate loader or a separate protection domain is required, choose a class-loading mechanism designed for that purpose.
 
-## 4. Quyền PACKAGE của lookup
+## 4. The PACKAGE privilege of a lookup
 
-`defineClass()` yêu cầu lookup có `PACKAGE` access. Quyền này chứng thực rằng lookup được tạo bởi code trong runtime package tương ứng, hoặc được dẫn xuất từ một lookup đủ quyền tới class trong package đó.
+`defineClass()` requires the lookup to have `PACKAGE` access. This privilege certifies that the lookup was created by code in the corresponding runtime package, or derived from a lookup with sufficient privileges for a class in that package.
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -101,21 +101,21 @@ if (!canDefineInPackage) {
 }
 ~~~
 
-Lookup được tạo bằng `MethodHandles.lookup()` bên trong class phù hợp thường có PACKAGE access. Ngược lại, `MethodHandles.publicLookup()` chỉ có quyền public/unconditional tối thiểu, không đủ để định nghĩa class bằng `defineClass()`.
+A lookup created by `MethodHandles.lookup()` inside an appropriate class normally has PACKAGE access. Conversely, `MethodHandles.publicLookup()` has only minimal public/unconditional privileges, which is insufficient to define a class with `defineClass()`.
 
-### 4.1. Lookup.in() không nâng quyền
+### 4.1. Lookup.in() does not elevate privileges
 
-`lookup.in(SomeClass.class)` tạo lookup mới với lookup class khác. Phương thức này không thể cấp thêm quyền so với lookup ban đầu. Nếu class đích thuộc package khác, quyền `PACKAGE` và `PROTECTED` bị loại bỏ.
+`lookup.in(SomeClass.class)` creates a new lookup with a different lookup class. This method cannot grant more privileges than the original lookup. If the target class belongs to a different package, `PACKAGE` and `PROTECTED` privileges are dropped.
 
 ~~~java
 MethodHandles.Lookup narrowed = lookup.in(OtherPackageType.class);
 ~~~
 
-Không dùng `Lookup.in()` như cách vượt qua ranh giới package. Một lookup đã mất PACKAGE access không thể tự khôi phục quyền đó bằng cách tiếp tục gọi `in()`.
+Do not use `Lookup.in()` as a way to cross package boundaries. A lookup that has lost PACKAGE access cannot restore that privilege by continuing to call `in()`.
 
-### 4.2. privateLookupIn() trong Java 9
+### 4.2. privateLookupIn() in Java 9
 
-Java 9 bổ sung `MethodHandles.privateLookupIn(targetClass, callerLookup)` để tạo lookup có ngữ cảnh của class đích khi caller được phép truy cập sâu vào class đó.
+Java 9 added `MethodHandles.privateLookupIn(targetClass, callerLookup)` to create a lookup with the context of the target class when the caller is permitted deep access to that class.
 
 ~~~java
 MethodHandles.Lookup targetLookup = MethodHandles.privateLookupIn(
@@ -126,94 +126,94 @@ MethodHandles.Lookup targetLookup = MethodHandles.privateLookupIn(
 Class<?> generated = targetLookup.defineClass(targetBytes);
 ~~~
 
-Bytecode truyền vào vẫn phải khai báo class trong package của `TargetType`, và `targetLookup` phải giữ PACKAGE access.
+The supplied bytecode must still declare a class in the package of `TargetType`, and `targetLookup` must retain PACKAGE access.
 
-Với hai class thuộc các named module khác nhau, các điều kiện truy cập của `privateLookupIn()` bao gồm:
+For two classes belonging to different named modules, the access conditions of `privateLookupIn()` include:
 
-- Module của caller phải đọc được module chứa class đích.
-- Module đích phải mở package chứa class đích cho module caller.
-- Lookup của caller phải có MODULE access.
+- The caller's module must read the module containing the target class.
+- The target module must open the package containing the target class to the caller's module.
+- The caller's lookup must have MODULE access.
 
-Nếu điều kiện module không thỏa, `privateLookupIn()` ném `IllegalAccessException`. `privateLookupIn()` không phải cách bỏ qua module boundary; nó yêu cầu module khai báo quyền mở package theo quy tắc của Java Platform Module System.
+If the module conditions are not met, `privateLookupIn()` throws `IllegalAccessException`. `privateLookupIn()` is not a way to bypass module boundaries; it requires the module to declare package-opening permissions according to the rules of the Java Platform Module System.
 
-## 5. Byte array phải là class file hợp lệ
+## 5. The byte array must be a valid class file
 
-`defineClass()` không nhận Java source code. Nó nhận bytecode của một class hoặc interface hợp lệ theo định dạng class file của JVM.
+`defineClass()` does not accept Java source code. It accepts the bytecode of a valid class or interface according to the JVM class file format.
 
-Byte array thường đến từ:
+The byte array typically comes from:
 
-- Class file đã được biên dịch bởi `javac`.
-- Bytecode do một thư viện sinh mã tạo ra.
-- Một công cụ biến đổi class file rồi xuất byte array.
-- Một hệ thống build/plugin đã tạo class file trước đó.
+- A class file already compiled by `javac`.
+- Bytecode generated by a code-generation library.
+- A tool that transforms a class file and outputs a byte array.
+- A build system/plugin that generated the class file beforehand.
 
-Trước khi gọi API, cần bảo đảm:
+Before calling the API, ensure:
 
-1. Byte array không null và chứa một class file hợp lệ.
-2. Class name trong class file thuộc đúng package của lookup class.
-3. Class version và bytecode tương thích với runtime đang chạy.
-4. Các superclass, interface, field type và dependency cần thiết có thể được resolve bởi class loader tương ứng.
-5. Class name chưa được định nghĩa trước đó trong cùng namespace của class loader.
+1. The byte array is non-null and contains a valid class file.
+2. The class name in the class file belongs to the exact package of the lookup class.
+3. The class version and bytecode are compatible with the running runtime.
+4. Necessary superclasses, interfaces, field types, and dependencies can be resolved by the corresponding class loader.
+5. The class name has not been previously defined in the same namespace of the class loader.
 
-Đổi tên file `.class` trên đĩa không thay đổi binary name nằm trong bytecode. Ranh giới package được kiểm tra dựa trên tên class trong class file, không dựa trên tên đường dẫn file truyền vào `Files.readAllBytes()`.
+Renaming a `.class` file on disk does not change the binary name inside the bytecode. The package boundary is checked based on the class name inside the class file, not the file path name passed to `Files.readAllBytes()`.
 
-## 6. Định nghĩa class không đồng nghĩa khởi tạo class
+## 6. Defining a class is not the same as initializing a class
 
-`Lookup.defineClass()` định nghĩa class nhưng không chạy class initializer (`<clinit>`). Static initializer chỉ chạy khi có thao tác active use theo quy tắc khởi tạo class của JVM.
+`Lookup.defineClass()` defines the class but does not run the class initializer (`<clinit>`). The static initializer runs only when an active use occurs according to the JVM's class initialization rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 Class<?> generated = lookup.defineClass(bytes);
 
-// Class đã được định nghĩa; static initializer chưa nhất thiết chạy.
+// The class is defined; the static initializer has not necessarily run yet.
 Object instance = generated.getDeclaredConstructor().newInstance();
 ~~~
 
-Việc tạo instance qua constructor là một thao tác có thể kích hoạt khởi tạo class. Các thao tác đọc/ghi static field hoặc gọi static method cũng có thể kích hoạt khởi tạo theo quy tắc JVM.
+Creating an instance via a constructor is an operation that can trigger class initialization. Reading/writing a static field or invoking a static method can also trigger initialization according to JVM rules.
 
-Đừng đặt side effect quan trọng vào static initializer với giả định nó chạy ngay khi `defineClass()` được gọi. Nếu cần khởi tạo, thực hiện một active use có chủ đích sau khi định nghĩa.
+Do not put important side effects in a static initializer assuming it runs immediately when `defineClass()` is called. If initialization is needed, perform an intentional active use after defining the class.
 
-## 7. Các lỗi có thể gặp
+## 7. Possible errors
 
-| Tình huống | Kết quả thường gặp | Cách xử lý |
+| Situation | Typical result | How to handle |
 | --- | --- | --- |
-| Lookup không có PACKAGE access | `IllegalAccessException` | Tạo lookup từ code đủ quyền trong package hoặc dùng `privateLookupIn()` khi module cho phép |
-| Bytecode thuộc package khác | `IllegalArgumentException` | Sinh/biên dịch class vào package của lookup class |
-| Byte array null | `NullPointerException` | Kiểm tra nguồn bytecode trước khi gọi |
-| Bytecode sai định dạng | `ClassFormatError` hoặc lỗi linkage tương ứng | Kiểm tra bytecode generator và class-file version |
-| Bytecode không qua verifier | `VerifyError` | Sửa bytecode để thỏa quy tắc verifier của JVM |
-| Tên class đã được định nghĩa trong loader đó | `LinkageError` | Tránh định nghĩa trùng binary name; dùng tên duy nhất hoặc loader khác nếu thiết kế yêu cầu |
-| Dependency không resolve được | Lỗi linkage khi resolve hoặc sử dụng class | Bảo đảm dependency có thể được tìm thấy bởi loader phù hợp |
-| Dùng `publicLookup()` | Không có PACKAGE access | Dùng lookup có quyền phù hợp từ package đích |
-| Dùng `lookup.in()` sang package khác | PACKAGE access bị mất | Không dùng `in()` để nâng quyền; tạo lookup đúng ngữ cảnh |
-| Module không mở package cho caller | `privateLookupIn()` thất bại bằng `IllegalAccessException` | Cấu hình module readability/opens theo đúng nhu cầu |
+| Lookup lacks PACKAGE access | `IllegalAccessException` | Create lookup from sufficiently privileged code in the package or use `privateLookupIn()` when modules allow |
+| Bytecode belongs to another package | `IllegalArgumentException` | Generate/compile the class into the lookup class's package |
+| Null byte array | `NullPointerException` | Validate bytecode source before calling |
+| Malformed bytecode | `ClassFormatError` or corresponding linkage error | Check bytecode generator and class-file version |
+| Bytecode fails verifier | `VerifyError` | Fix bytecode to satisfy JVM verifier rules |
+| Class name already defined in that loader | `LinkageError` | Avoid duplicate binary name definitions; use a unique name or another loader if design requires |
+| Unresolvable dependency | Linkage error during resolution or class usage | Ensure dependencies can be found by the appropriate loader |
+| Using `publicLookup()` | Lacks PACKAGE access | Use a lookup with appropriate privileges from the target package |
+| Using `lookup.in()` to another package | PACKAGE access is lost | Do not use `in()` to elevate privileges; create lookup in the proper context |
+| Module does not open package to caller | `privateLookupIn()` fails with `IllegalAccessException` | Configure module readability/opens as needed |
 
-Không bắt mọi `LinkageError` rồi tiếp tục như thể class đã được định nghĩa thành công. Các lỗi format, verify, duplicate definition hoặc dependency thường cho biết bytecode hay môi trường class loading đang sai.
+Do not catch every `LinkageError` and continue as if the class had been defined successfully. Format, verify, duplicate definition, or dependency errors usually indicate that the bytecode or class-loading environment is wrong.
 
-## 8. So sánh defineClass(), findClass() và ClassLoader.defineClass()
+## 8. Comparing defineClass(), findClass(), and ClassLoader.defineClass()
 
-Ba API có mục đích khác nhau:
+The three APIs serve different purposes:
 
-| API | Mục đích | Loader/package |
+| API | Purpose | Loader/package |
 | --- | --- | --- |
-| `Lookup.defineClass(bytes)` | Định nghĩa class từ bytecode | Cùng loader, runtime package và protection domain của lookup class |
-| `Lookup.findClass(name)` | Tìm và load class đã có theo ngữ cảnh lookup | Dùng loader/ngữ cảnh truy cập của lookup; không nhận byte array để định nghĩa |
-| `ClassLoader.defineClass(...)` | Định nghĩa class trong một class loader | Do class loader triển khai quyết định; phù hợp khi cần namespace/loader riêng |
+| `Lookup.defineClass(bytes)` | Defines a class from bytecode | Same loader, runtime package, and protection domain as the lookup class |
+| `Lookup.findClass(name)` | Finds and loads an existing class in the lookup context | Uses the loader/access context of the lookup; does not accept a byte array to define |
+| `ClassLoader.defineClass(...)` | Defines a class in a class loader | Determined by the class loader implementation; suitable when a separate namespace/loader is needed |
 
-`findClass()` không phải biến thể khác của `defineClass()`: nó tìm class theo tên và thực hiện access check, còn `defineClass()` nhận bytecode mới.
+`findClass()` is not another variant of `defineClass()`: it finds a class by name and performs access checks, whereas `defineClass()` accepts new bytecode.
 
-Nếu mục tiêu là tạo class nằm cạnh class hiện tại về runtime package và quyền truy cập package-private, `Lookup.defineClass()` thể hiện đúng ý định. Nếu cần một class loader độc lập, một namespace riêng hoặc protection domain khác, hãy thiết kế một class loader phù hợp thay vì cố dùng `Lookup.defineClass()` ngoài ranh giới của nó.
+If the goal is to create a class alongside the existing class in terms of runtime package and package-private access rights, `Lookup.defineClass()` expresses that intent directly. If an independent class loader, a separate namespace, or a different protection domain is needed, design a suitable class loader instead of trying to use `Lookup.defineClass()` outside its boundaries.
 
-## 9. Ví dụ hoàn chỉnh chạy trên Java 9
+## 9. Complete example running on Java 9
 
-Ví dụ có ba source file:
+The example has three source files:
 
-- `LookupDefineClassDemo.java` nằm trong package `demo.lookup` và tạo lookup.
-- `GeneratedGreeting.java` cũng thuộc `demo.lookup`; method của nó gọi package-private class `PackagePeer`.
-- `OtherGreeting.java` thuộc package `demo.other` để kiểm tra ranh giới package.
+- `LookupDefineClassDemo.java` is in package `demo.lookup` and creates the lookup.
+- `GeneratedGreeting.java` is also in `demo.lookup`; its method calls the package-private class `PackagePeer`.
+- `OtherGreeting.java` is in package `demo.other` to test the package boundary.
 
-Chương trình đọc bytecode của hai class đã biên dịch. Nó định nghĩa `GeneratedGreeting` bằng lookup của `LookupDefineClassDemo`, tạo object và gọi method. Sau đó, nó thử định nghĩa bytecode của `OtherGreeting` và xác nhận API từ chối class thuộc package khác.
+The program reads the bytecode of the two compiled classes. It defines `GeneratedGreeting` using the lookup of `LookupDefineClassDemo`, creates an object, and calls the method. Then, it attempts to define the bytecode of `OtherGreeting` and confirms the API rejects a class from another package.
 
 ### 9.1. LookupDefineClassDemo.java
 
@@ -283,13 +283,13 @@ public class OtherGreeting {
 }
 ~~~
 
-Biên dịch từ thư mục chứa ba source file:
+Compile from the directory containing the three source files:
 
 ~~~text
 javac --release 9 -d out LookupDefineClassDemo.java GeneratedGreeting.java OtherGreeting.java
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 java -cp out demo.lookup.LookupDefineClassDemo out/demo/lookup/GeneratedGreeting.class out/demo/other/OtherGreeting.class
@@ -305,64 +305,64 @@ same protection domain: true
 other package rejected: IllegalArgumentException
 ~~~
 
-### 9.4. Giải thích kết quả
+### 9.4. Explaining the result
 
-1. `MethodHandles.lookup()` được gọi từ `LookupDefineClassDemo`, nên lookup class là `demo.lookup.LookupDefineClassDemo`.
-2. Bytecode `GeneratedGreeting` khai báo package `demo.lookup`, trùng package với lookup class.
-3. `lookup.defineClass()` định nghĩa class bằng loader và protection domain của lookup class.
-4. `GeneratedGreeting.message()` gọi được `PackagePeer.marker()`, dù `PackagePeer` không phải public, vì hai class thuộc cùng runtime package.
-5. `getClassLoader()` và `getProtectionDomain()` xác nhận class mới dùng cùng loader và protection domain với lookup class.
-6. `OtherGreeting` khai báo package `demo.other`; khi truyền bytecode này cho lookup trong `demo.lookup`, API ném `IllegalArgumentException`.
+1. `MethodHandles.lookup()` is called from `LookupDefineClassDemo`, so the lookup class is `demo.lookup.LookupDefineClassDemo`.
+2. The `GeneratedGreeting` bytecode declares package `demo.lookup`, matching the lookup class's package.
+3. `lookup.defineClass()` defines the class using the loader and protection domain of the lookup class.
+4. `GeneratedGreeting.message()` can call `PackagePeer.marker()`, even though `PackagePeer` is not public, because both classes belong to the same runtime package.
+5. `getClassLoader()` and `getProtectionDomain()` confirm the new class uses the same loader and protection domain as the lookup class.
+6. `OtherGreeting` declares package `demo.other`; when this bytecode is passed to the lookup in `demo.lookup`, the API throws `IllegalArgumentException`.
 
-Ví dụ chỉ đọc bytecode của `GeneratedGreeting` và `OtherGreeting`; nó không load `GeneratedGreeting` trước khi gọi `defineClass()`. Nếu class cùng binary name đã được định nghĩa trong loader đó, lần định nghĩa tiếp theo sẽ gặp `LinkageError`.
+The example only reads the bytecode of `GeneratedGreeting` and `OtherGreeting`; it does not load `GeneratedGreeting` prior to calling `defineClass()`. If a class with the same binary name had already been defined in that loader, the subsequent definition attempt would encounter a `LinkageError`.
 
-## 10. Quản lý lookup như một capability
+## 10. Managing a lookup as a capability
 
-`Lookup` không chỉ là một object tiện ích. Nó đại diện cho quyền truy cập của lookup class. Một lookup đủ quyền có thể tạo method handle cho thành viên private và có thể định nghĩa class trong runtime package nếu có PACKAGE access.
+`Lookup` is not merely a utility object. It represents the access rights of the lookup class. A sufficiently privileged lookup can create method handles for private members and can define classes in the runtime package if it has PACKAGE access.
 
-Vì vậy:
+Therefore:
 
-- Chỉ tạo lookup từ class có đúng quyền cần thiết.
-- Không để lookup đầy đủ quyền lọt vào nơi code không tin cậy có thể lấy được.
-- Nếu cần chia sẻ lookup, chỉ chia sẻ cho thành phần đáng tin và hiểu rõ quyền mà nó được trao.
-- Không dùng `publicLookup()` rồi kỳ vọng nó có quyền package/private.
-- Không coi `Lookup.in()` là cơ chế nâng quyền.
+- Only create a lookup from a class that has the exact privileges required.
+- Do not let a full-privilege lookup leak where untrusted code can obtain it.
+- If a lookup must be shared, share it only with trusted components and understand the privileges being granted.
+- Do not use `publicLookup()` and expect it to have package/private privileges.
+- Do not treat `Lookup.in()` as a privilege-escalation mechanism.
 
-Quyền được giữ trong lookup xuất phát từ class đã tạo nó; code nhận lookup không thể tự biến một lookup hạn chế thành lookup có quyền cao hơn.
+The privileges held in a lookup originate from the class that created it; code receiving a lookup cannot turn a restricted lookup into a higher-privilege lookup on its own.
 
-## 11. Quy tắc thực hành
+## 11. Practice guidelines
 
-1. Tạo lookup từ class trong package nơi class mới cần được định nghĩa.
-2. Kiểm tra lookup có `MethodHandles.Lookup.PACKAGE` access.
-3. Sinh bytecode với binary package name khớp package của lookup class.
-4. Nhớ class mới dùng class loader, runtime package và protection domain của lookup class.
-5. Dùng `privateLookupIn()` khi cần lookup của class đích và module rules cho phép.
-6. Không dùng `Lookup.in()` để cố vượt ranh giới package hoặc khôi phục quyền đã mất.
-7. Kiểm tra class-file version, verifier và dependencies trước khi định nghĩa class.
-8. Tránh định nghĩa trùng binary name trong cùng class loader.
-9. Nhớ `defineClass()` không chạy static initializer và không gọi constructor.
-10. Giữ lookup có quyền cao trong phạm vi code tin cậy.
-11. Dùng `findClass()` khi cần tìm class đã tồn tại theo lookup context.
-12. Dùng custom class loader khi cần namespace, loader hoặc protection domain riêng.
+1. Create the lookup from a class in the package where the new class needs to be defined.
+2. Verify that the lookup has `MethodHandles.Lookup.PACKAGE` access.
+3. Generate bytecode with a binary package name matching the lookup class's package.
+4. Remember that the new class uses the class loader, runtime package, and protection domain of the lookup class.
+5. Use `privateLookupIn()` when a target class's lookup is needed and module rules allow it.
+6. Do not use `Lookup.in()` to try to bypass package boundaries or restore lost privileges.
+7. Check class-file version, verifier compliance, and dependencies before defining a class.
+8. Avoid defining duplicate binary names in the same class loader.
+9. Remember that `defineClass()` does not run static initializers and does not invoke constructors.
+10. Keep high-privilege lookups confined to trusted code.
+11. Use `findClass()` when needing to look up an already existing class according to a lookup context.
+12. Use a custom class loader when a separate namespace, loader, or protection domain is needed.
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-- `Lookup.defineClass()` nhận gì? Byte array chứa class file hợp lệ.
-- Class mới dùng class loader nào? Class loader của lookup class.
-- Class mới thuộc package nào? Runtime package của lookup class; binary package trong class file phải khớp.
-- Quyền lookup nào là bắt buộc? `PACKAGE`.
-- Bytecode thuộc package khác gây lỗi gì? `IllegalArgumentException`.
-- Lookup thiếu PACKAGE access gây lỗi gì? `IllegalAccessException`.
-- `Lookup.in()` có thể nâng quyền không? Không; nó chỉ giữ hoặc làm giảm quyền.
-- Khi nào dùng `privateLookupIn()`? Khi cần lookup trong ngữ cảnh class đích và điều kiện module/access cho phép.
-- `defineClass()` có chạy static initializer ngay không? Không.
-- Hai class cùng package name nhưng loader khác nhau có cùng runtime package không? Không.
-- `Lookup.defineClass()` có cho chọn protection domain khác không? Không; dùng protection domain của lookup class.
-- Nếu class đã được định nghĩa trong cùng loader thì sao? Có thể nhận `LinkageError` do định nghĩa trùng.
+- What does `Lookup.defineClass()` accept? A byte array containing a valid class file.
+- Which class loader does the new class use? The class loader of the lookup class.
+- Which package does the new class belong to? The runtime package of the lookup class; the binary package in the class file must match.
+- Which lookup privilege is required? `PACKAGE`.
+- What error does bytecode from a different package cause? `IllegalArgumentException`.
+- What error does a lookup lacking PACKAGE access cause? `IllegalAccessException`.
+- Can `Lookup.in()` elevate privileges? No; it only preserves or reduces privileges.
+- When should `privateLookupIn()` be used? When a lookup in the target class's context is needed and module/access conditions allow it.
+- Does `defineClass()` run the static initializer immediately? No.
+- Do two classes with the same package name but different loaders share the same runtime package? No.
+- Does `Lookup.defineClass()` allow choosing a different protection domain? No; it uses the lookup class's protection domain.
+- What happens if the class has already been defined in the same loader? A `LinkageError` may occur due to duplicate definition.
 
-## Tài liệu API Java SE 9
+## Java SE 9 API Documentation
 
 - [MethodHandles.Lookup — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/MethodHandles.Lookup.html)
 - [MethodHandles.privateLookupIn — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/MethodHandles.html)
 
-Điểm cốt lõi: **`Lookup.defineClass()` định nghĩa bytecode trong runtime package của lookup class và yêu cầu PACKAGE access.** Class file phải thuộc đúng package; class mới dùng cùng loader và protection domain, nhờ đó có thể tham gia quyền truy cập package-private của runtime package đó.
+Key takeaway: **`Lookup.defineClass()` defines bytecode in the lookup class's runtime package and requires PACKAGE access.** The class file must belong to the right package; the new class uses the same loader and protection domain, allowing it to participate in the package-private access rights of that runtime package.

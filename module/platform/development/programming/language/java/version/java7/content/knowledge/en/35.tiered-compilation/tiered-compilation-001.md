@@ -1,116 +1,116 @@
-# Thông dịch, thu thập hồ sơ và biên dịch lúc chạy trong HotSpot JVM
+# Interpretation, Profiling, and Runtime Compilation in the HotSpot JVM
 
-## 1. Vì sao Java có cả thông dịch và biên dịch lúc chạy?
+## 1. Why Does Java Have Both Interpretation and Runtime Compilation?
 
-Một lớp Java thường được `javac` biên dịch từ mã nguồn `.java` thành **bytecode** trong tệp `.class`. Bytecode là chỉ dẫn cho JVM; nó chưa phải mã máy tối ưu riêng cho CPU đang chạy ứng dụng. Trong **HotSpot JVM**, các phương thức có thể bắt đầu thực thi qua **trình thông dịch** (*interpreter*), được JVM quan sát khi chạy, rồi được bộ biên dịch **JIT (Just-In-Time)** chuyển thành mã máy khi thấy có lợi.
+A Java class is typically compiled by `javac` from `.java` source code into **bytecode** in a `.class` file. Bytecode consists of instructions for the JVM; it is not yet machine code specifically optimized for the CPU running the application. In the **HotSpot JVM**, methods can begin execution via an **interpreter**, be observed by the JVM at runtime, and then be converted into machine code by a **JIT (Just-In-Time)** compiler when doing so is beneficial.
 
-Mục tiêu của cơ chế này không phải biên dịch mọi phương thức càng sớm càng tốt. JVM cần cân bằng:
+The goal of this mechanism is not to compile every method as early as possible. The JVM must balance:
 
-- **Thời gian khởi động:** thông dịch có thể bắt đầu chạy sớm mà chưa trả giá biên dịch nhiều mã máy.
-- **Chi phí biên dịch và quan sát:** JIT tiêu tốn CPU, bộ nhớ, hàng đợi compiler và không gian **code cache**.
-- **Hiệu năng khi chạy lâu:** phương thức và vòng lặp được sử dụng nhiều có thể hưởng lợi từ tối ưu hóa dựa trên hành vi đã quan sát.
-- **Tính đúng đắn:** dù thực thi bằng interpreter hay mã JIT, chương trình phải giữ ngữ nghĩa Java; khi một giả định tối ưu hóa không còn đúng, JVM có thể quay lại đường thực thi an toàn.
+- **Startup time:** interpretation can begin executing early without paying the cost of compiling large amounts of machine code.
+- **Compilation and observation overhead:** the JIT consumes CPU, memory, compiler queues, and **code cache** space.
+- **Long-running performance:** heavily used methods and loops can benefit from optimizations based on observed behavior.
+- **Correctness:** whether executing via the interpreter or JIT-compiled code, the program must preserve Java semantics; when an optimization assumption is no longer true, the JVM can fall back to a safe execution path.
 
-Phạm vi bài: cách **HotSpot** (JVM dùng trong nhiều bản OpenJDK phổ biến) thực hiện **thông dịch → profiling → biên dịch lúc chạy** dưới cơ chế **tiered compilation**. Chi tiết tier và các cờ chẩn đoán là đặc thù HotSpot, không nên mặc định áp dụng nguyên xi cho mọi JVM hoặc mọi bộ biên dịch thay thế. Kiến thức và API/công cụ trong bài vẫn đang được dùng trên **JDK 17+**; không sử dụng các cơ chế Java đã lỗi thời.
+Scope of this article: how **HotSpot** (the JVM used in many common OpenJDK distributions) performs **interpretation → profiling → runtime compilation** under **tiered compilation**. Tier details and diagnostic flags are HotSpot-specific and should not be assumed to apply verbatim to every JVM or alternative compiler. The concepts and APIs/tools in this article remain actively used on **JDK 17+**; no deprecated Java mechanisms are used.
 
-### Phân biệt các bước hay bị nhầm
+### Distinguishing Commonly Confused Steps
 
-| Bước | Thời điểm | Đầu vào → đầu ra | Vai trò |
+| Step | Timing | Input → Output | Role |
 | --- | --- | --- | --- |
-| `javac` | Thường trước lúc chạy | Nguồn Java → bytecode `.class` | Kiểm tra và biên dịch source, không thay thế JIT của HotSpot |
-| Nạp/xác minh lớp | Khi JVM cần lớp | Bytecode và metadata → lớp có thể thực thi | Kiểm tra hợp lệ và chuẩn bị kiểu, liên kết theo cơ chế của JVM |
-| Interpreter | Trong lúc chạy | Bytecode → hành động runtime | Thực hiện phương thức khi chưa có phiên bản JIT phù hợp, có thể thu thập thông tin |
-| JIT compiler | Trong lúc chạy | Bytecode + thông tin runtime → mã máy | Biên dịch một phần mã theo quyết định của chính sách JVM |
-| Deoptimization | Trong lúc chạy, khi cần | Trạng thái tối ưu hóa → trạng thái thực thi hợp lệ khác | Phục hồi khi một giả định trong mã tối ưu không còn phù hợp |
+| `javac` | Usually ahead of runtime | Java source → `.class` bytecode | Checks and compiles source code; does not replace HotSpot's JIT |
+| Class loading/verification | When the JVM needs the class | Bytecode and metadata → executable class | Validates and prepares types, and links according to JVM mechanisms |
+| Interpreter | At runtime | Bytecode → runtime actions | Executes a method when no suitable JIT version exists yet; may collect information |
+| JIT compiler | At runtime | Bytecode + runtime info → machine code | Compiles selected code as decided by JVM policy |
+| Deoptimization | At runtime, when needed | Optimized state → another valid execution state | Recovers when an assumption in optimized code no longer holds |
 
-**Không nên hiểu “Java là interpreted language” hoặc “Java được compile một lần rồi chạy máy” như mô tả đầy đủ.** Một JVM hiện đại có thể vừa thông dịch, vừa biên dịch nhiều phiên bản của cùng một phương thức, và thay đổi phiên bản theo hành vi ứng dụng.
+**Do not treat “Java is an interpreted language” or “Java is compiled once and runs directly on the machine” as complete descriptions.** A modern JVM can simultaneously interpret, compile multiple versions of the same method, and switch versions based on application behavior.
 
-## 2. Chu trình: thông dịch → ghi nhận profile → quyết định biên dịch → thực thi tối ưu
+## 2. The Cycle: Interpretation → Recording Profiles → Compilation Decisions → Optimized Execution
 
-Một cách hình dung dòng đời của một phương thức thường được gọi:
+One way to visualize a method's lifecycle is commonly represented as:
 
 ```text
-Mã nguồn Java --javac--> bytecode (.class)
+Java source --javac--> bytecode (.class)
                               |
                               v
-                  JVM nạp/xác minh lớp
+                  JVM loads/verifies class
                               |
                               v
                 Interpreter (level 0)
-                   |  đếm số lần gọi
-                   |  ghi nhận nhánh/kiểu,
-                   |  vòng lặp khi phù hợp
+                   |  counts invocations
+                   |  records branches/types,
+                   |  loops when appropriate
                    v
                   Profiling data
                    |
                    v
-           Chính sách tiered JIT
+           Tiered JIT policy
         /            |              \
        /             |               \
- C1 compile      Có thể tiếp tục     C2 compile
- nhanh           thông dịch          tối ưu sâu
+ Fast C1          May continue     Deeply optimizing
+ compile          interpreting     C2 compile
        \             |               /
         \            v              /
-         --> thực thi mã phù hợp <---
+         --> execute suitable code <--
                     |
-          profile thay đổi?
+          did profile change?
                     |
           +---------+---------+
           |                   |
-         không                có
+          no                  yes
           |                   |
-      chạy tiếp        có thể hủy mã
-                     tối ưu (deopt),
-                     quan sát/biên dịch lại
+      keep running     may discard optimized
+                       code (deopt),
+                       observe/recompile
 ```
 
-Đây là **sơ đồ logic**, không phải máy trạng thái bắt buộc: có phương thức được thông dịch suốt đời chương trình; có phương thức đi từ 0 → 3 → 4; có phương thức qua level 1 hoặc 2; cũng có phương thức được biên dịch lại hoặc có bản biên dịch riêng để tiếp tục vòng lặp đang chạy.
+This is a **logical diagram**, not a mandatory state machine: some methods remain interpreted for the lifetime of the program; some go from 0 → 3 → 4; some go through level 1 or 2; and some are recompiled or get a dedicated compiled version to continue an already running loop.
 
-### Bước A — Thông dịch
+### Step A — Interpretation
 
-Interpreter đọc bytecode và thực hiện phép toán, gọi phương thức, rẽ nhánh, truy cập đối tượng theo ngữ nghĩa JVM. Nó cung cấp đường bắt đầu nhanh cho mã mới được gọi. Tuy nhiên, mỗi lần thực hiện có overhead xử lý bytecode so với mã máy đã tối ưu, nhất là các đoạn nóng lặp lại nhiều lần.
+The interpreter reads bytecode and performs operations, method calls, branches, and object accesses according to JVM semantics. It provides a fast startup path for newly invoked code. However, each execution incurs bytecode-dispatch overhead compared to optimized machine code, especially in hot sections that repeat many times.
 
-Trong HotSpot, những bộ đếm và dữ liệu của phương thức được theo dõi dần khi mã chạy, kể cả trong interpreter khi cần. Không nên suy ra rằng một phương thức có vài lần gọi đã chắc chắn được JIT, hay rằng interpreter hoàn toàn không thu thập thông tin.
+In HotSpot, method counters and data are tracked incrementally as code runs, including in the interpreter when needed. One should not infer that a method invoked a few times is guaranteed to be JIT-compiled, or that the interpreter collects no information at all.
 
-### Bước B — Thu thập hồ sơ thực thi (*runtime profiling*)
+### Step B — Runtime Profiling
 
-JVM thu thập **thông tin về hành vi thực tế** của mã nhằm quyết định việc biên dịch và tối ưu hóa. Các dạng thông tin hữu ích gồm:
+The JVM collects **information about actual runtime behavior** of code in order to guide compilation and optimization decisions. Useful forms of information include:
 
-- **Invocation count:** phương thức được gọi với tần suất nào.
-- **Backedge/loop count:** các vòng lặp đã chạy lặp lại đến mức nào; một phương thức chỉ được gọi **một lần** vẫn có thể chứa vòng lặp rất nóng.
-- **Nhánh điều kiện:** những nhánh thường được chọn, phục vụ bố trí và tối ưu đường chạy phổ biến.
-- **Kiểu đối tượng/receiver type:** ở một lời gọi ảo, JVM có thể quan sát thường gặp một hay vài kiểu receiver nào; điều này có thể giúp **devirtualization**, **inlining** hoặc bỏ kiểm tra có điều kiện.
-- **Một số thông tin runtime khác:** ví dụ trạng thái và đặc điểm của lời gọi, phạm vi kiểu, exception/khối mã, tùy vào phiên bản và tối ưu hóa cụ thể.
+- **Invocation count:** how frequently a method is called.
+- **Backedge/loop count:** how heavily loops execute repeatedly; a method called only **once** can still contain a very hot loop.
+- **Conditional branches:** which branches are commonly taken, used to lay out and optimize the common execution path.
+- **Object/receiver types:** at a virtual call site, the JVM may observe one or a few common receiver types; this can enable **devirtualization**, **inlining**, or eliminating conditional checks.
+- **Other runtime information:** such as call-site state and characteristics, type ranges, and exception/code-block data, depending on the specific JVM version and optimizations.
 
-**Profile là dữ liệu quan sát, không phải hợp đồng nghiệp vụ.** Nếu 99,9% lần chạy đi nhánh A, JVM có thể tối ưu mạnh cho A nhưng **vẫn phải xử lý đúng nhánh B**. Tối ưu hóa nào phụ thuộc profile, CPU, bytecode, bộ biên dịch và heuristic; không bảo đảm JVM luôn ghi nhận hoặc dùng mọi chỉ số nêu trên.
+**A profile is observed data, not a business contract.** If 99.9% of executions take branch A, the JVM can heavily optimize for A, yet **it must still handle branch B correctly**. Which optimizations apply depends on the profile, CPU, bytecode, compiler, and heuristics; there is no guarantee the JVM always records or uses every metric listed above.
 
-### Bước C — Chính sách quyết định thời điểm và mức biên dịch
+### Step C — Policy Deciding When and at What Level to Compile
 
-HotSpot không chỉ dựa vào một con số “gọi hơn N lần”. Chính sách biên dịch xem xét dữ liệu thực thi, loại phương thức, vòng lặp, hàng đợi C1/C2, tài nguyên máy, phiên bản JDK và cấu hình JVM. Nếu phương thức không đủ “nóng”, chi phí dịch mã có thể lớn hơn lợi ích nên JVM có thể giữ nguyên interpreter.
+HotSpot does not rely solely on a single “invoked more than N times” threshold. Compilation policy considers runtime data, method kind, loops, C1/C2 queues, machine resources, JDK version, and JVM configuration. If a method is not hot enough, the cost of compiling it may outweigh the benefit, so the JVM may leave it in the interpreter.
 
-Quy trình có thể tạo **nhiều phiên bản biên dịch của một phương thức** theo từng level. Phiên bản đã cũ có thể chuyển thành *not entrant* hoặc được thu hồi khi không còn cần; không nên coi đó là lỗi ứng dụng.
+This process can produce **multiple compiled versions of a single method** across levels. An older version may transition to *not entrant* or be reclaimed when no longer needed; this should not be treated as an application error.
 
-## 3. Tiered Compilation của HotSpot: các level 0–4
+## 3. HotSpot Tiered Compilation: Levels 0–4
 
-HotSpot thường kết hợp trình thông dịch với hai compiler **C1** và **C2**. C1 biên dịch nhanh, phù hợp khi cần giảm thời gian warm-up; C2 dùng thời gian biên dịch nhiều hơn để tạo mã máy được tối ưu sâu cho đường chạy nóng.
+HotSpot commonly pairs the interpreter with two compilers, **C1** and **C2**. C1 compiles quickly, making it suitable for reducing warm-up time; C2 spends more compilation time to produce deeply optimized machine code for hot paths.
 
-| Level | Bộ thực thi | Profile trong giai đoạn đó | Ý nghĩa điển hình |
+| Level | Execution Engine | Profiling in That Phase | Typical Meaning |
 | --- | --- | --- | --- |
-| **0** | Interpreter | Có thể tạo/duy trì profile và các bộ đếm | Khởi đầu thực thi bytecode; quan sát hành vi |
-| **1** | C1 | Không thực hiện full profiling của level 3 | Mã máy C1 với độ trễ biên dịch thấp; hữu ích cho một số phương thức đơn giản hoặc cấu hình giới hạn tier |
-| **2** | C1 | Profiling hạn chế, chủ yếu invocation/backedge counters | Một đường chạy trung gian khi cần giảm overhead profiling hoặc chờ compiler khác |
-| **3** | C1 | Profiling đầy đủ hơn | Vừa chạy mã máy C1 vừa thu thập dữ liệu để tối ưu ở level cao |
-| **4** | C2 | Dùng profile đã thu thập để tối ưu; bản mã này thường không tự duy trì full profiling kiểu level 3 | Tối ưu sâu cho những đoạn mã có lợi khi chạy lâu |
+| **0** | Interpreter | May create/maintain profiles and counters | Initial bytecode execution; behavior observation |
+| **1** | C1 | Does not perform level 3 full profiling | C1 machine code with low compilation latency; useful for some simple methods or tier-limited configurations |
+| **2** | C1 | Limited profiling, mainly invocation/backedge counters | An intermediate path when reducing profiling overhead or waiting for another compiler |
+| **3** | C1 | Fuller profiling | Executes C1 machine code while collecting data for higher-tier optimization |
+| **4** | C2 | Uses collected profile to optimize; this code typically does not maintain level 3-style full profiling itself | Deep optimization for code that benefits over long execution |
 
-**Đường chuyển phổ biến là 0 → 3 → 4**, nhưng đây **không phải quy tắc tuyến tính**. Có thể đi qua 2, dừng ở 1/3, trực tiếp tới trạng thái biên dịch phù hợp hoặc tạo bản OSR. Tên và chính sách tier là **chi tiết của HotSpot hiện hành**, không phải một cấp trong Java Language Specification.
+**The common transition path is 0 → 3 → 4**, but this is **not a strict linear rule**. A method can pass through 2, stop at 1 or 3, go directly to a suitable compilation state, or produce an OSR version. Tier names and policies are **current HotSpot implementation details**, not a tier defined in the Java Language Specification.
 
-Ở nhiều bản HotSpot Server VM thông dụng, `TieredCompilation` được bật mặc định. Hãy kiểm tra VM **đang chạy của chính bạn** vì lựa chọn JVM, nền tảng, container, cờ launch và phân phối JDK có thể khác nhau:
+In many common HotSpot Server VM builds, `TieredCompilation` is enabled by default. Check **your own running VM**, because JVM choice, platform, container, launch flags, and JDK distribution can differ:
 
 ```bash
 java -XX:+PrintFlagsFinal -version
 ```
 
-Trong kết quả, tìm `TieredCompilation` và `TieredStopAtLevel`. Một cấu hình HotSpot phổ biến có `TieredCompilation = true` và `TieredStopAtLevel = 4`; **đó không phải cam kết trên mọi JVM**. Nếu chỉ muốn quan sát bằng terminal, có thể lọc:
+In the output, look for `TieredCompilation` and `TieredStopAtLevel`. A common HotSpot configuration has `TieredCompilation = true` and `TieredStopAtLevel = 4`; **this is not a guarantee across all JVMs**. If you only want to inspect it from the terminal, you can filter:
 
 ```bash
 # Linux/macOS
@@ -120,51 +120,51 @@ java -XX:+PrintFlagsFinal -version | grep -E 'TieredCompilation|TieredStopAtLeve
 java -XX:+PrintFlagsFinal -version | Select-String 'TieredCompilation|TieredStopAtLevel'
 ```
 
-Các cờ này chủ yếu phục vụ quan sát hoặc thí nghiệm có kiểm soát. Không thay đổi ngưỡng/tier trên production chỉ vì một ví dụ nhỏ chạy nhanh hơn.
+These flags are mainly for observation or controlled experiments. Do not change thresholds or tiers in production just because a small example runs faster.
 
-## 4. C1 và C2 bổ sung nhau thế nào?
+## 4. How Do C1 and C2 Complement Each Other?
 
-Tình huống: một phương thức xử lý request rất nhiều lần khi ứng dụng vừa khởi động.
+Scenario: a request-handling method runs very frequently right as an application starts up.
 
-- **Bước đầu:** interpreter chạy được ngay. Nó ghi nhận phương thức có được gọi liên tục không, vòng lặp dài không và một số dạng dữ liệu thực tế.
-- **Giai đoạn nóng lên:** C1 có thể tạo mã máy nhanh. Ở level 3, mã C1 vẫn thu thập profile để làm đầu vào cho các tối ưu chuyên sâu về sau.
-- **Giai đoạn chạy ổn định:** C2 có thể sinh mã máy chất lượng cao hơn theo dữ liệu thực tế: inlining một lời gọi thường gặp, loại bỏ một số phép kiểm tra dư khi chứng minh được, tối ưu vòng lặp, sắp xếp đường chạy phổ biến...
-- **Khi workload đổi:** phiên bản C2 từng rất phù hợp có thể gặp kiểu dữ liệu hoặc tình huống chưa quan sát. HotSpot vẫn phải giữ semantics Java, nên có thể phải deopt hoặc tạo bản mã mới.
+- **Initial phase:** the interpreter runs immediately. It tracks whether the method is called continuously, whether it has long loops, and certain runtime data patterns.
+- **Warming-up phase:** C1 can generate machine code quickly. At level 3, C1 code still collects profiles to feed deeper optimizations later.
+- **Steady-state phase:** C2 can generate higher-quality machine code guided by observed data: inlining a frequently taken call, removing redundant checks when proven safe, optimizing loops, laying out hot paths, and so on.
+- **When workload changes:** a previously well-suited C2 version may encounter an unseen data type or situation. HotSpot must still preserve Java semantics, so it may have to deoptimize or produce a new compiled version.
 
-C1 **không đồng nghĩa với mã “sai” hay “chậm”**, và C2 **không bảo đảm mọi phương thức chạy nhanh hơn**. Phí biên dịch, kích thước mã, áp lực code cache và kích thước workload quyết định lợi ích ròng. Với chương trình ngắn, thời gian startup có thể quan trọng hơn throughput ổn định.
+C1 **does not mean “wrong” or “slow” code**, and C2 **does not guarantee every method runs faster**. Compilation cost, code size, code cache pressure, and workload size determine net benefit. For short-lived programs, startup time can matter more than steady-state throughput.
 
-### Tại sao không biên dịch C2 cho tất cả ngay từ đầu?
+### Why Not C2-Compile Everything Right From the Start?
 
-- CPU dành cho compiler sẽ tranh chấp với CPU phục vụ ứng dụng.
-- Chưa có profile thì C2 thiếu thông tin về kiểu hoặc nhánh thường xảy ra; mã tối ưu dựa trên giả định yếu có thể không hiệu quả.
-- Những phương thức chỉ chạy vài lần hiếm khi hoàn vốn chi phí biên dịch.
-- Mã native chiếm code cache; tài nguyên này có giới hạn và cần quản lý.
-- Một số lời gọi nhỏ có thể được inline vào caller; quan sát một phương thức trong log phải xét cả việc mã của nó đã được đưa vào caller.
+- CPU spent by compilers competes with CPU serving the application.
+- Without profiles, C2 lacks information on common types or branches; code optimized on weak assumptions may be ineffective.
+- Methods executed only a few times rarely pay back their compilation cost.
+- Native code occupies the code cache; this resource is bounded and must be managed.
+- Some small calls may be inlined into a caller; observing a method in logs must account for whether its code was folded into its caller.
 
-Cơ chế phân tầng giải quyết **bài toán kinh tế thực thi**: dành ít chi phí cho mã lạnh và đầu tư tối ưu sâu cho nơi có lợi ích đủ lớn.
+Tiering solves an **execution economics problem**: spend little upfront cost on cold code and invest deep optimization where the payoff is large enough.
 
-## 5. Hot method và hot loop: invocation khác backedge
+## 5. Hot Method vs. Hot Loop: Invocation vs. Backedge
 
-Hai dạng “nóng” cần phân biệt:
+Two forms of “hotness” must be distinguished:
 
-1. **Hot method:** một phương thức được gọi liên tục, ví dụ `parseItem()` chạy hàng triệu lần trong request processing.
-2. **Hot loop:** một phương thức có thể chỉ được gọi vài lần nhưng chứa vòng lặp rất dài, ví dụ xử lý một tập dữ liệu lớn trong một lần gọi.
+1. **Hot method:** a method called repeatedly, for example `parseItem()` running millions of times during request processing.
+2. **Hot loop:** a method that may be called only a few times yet contains a very long loop, for example processing a large dataset in a single call.
 
-HotSpot theo dõi **invocation counter** và **backedge counter** để quyết định có cần biên dịch phương thức hay tạo bản chạy tối ưu ở một vị trí trong vòng lặp. Khái niệm *backedge* là đường điều khiển quay về phần lặp của bytecode.
+HotSpot tracks the **invocation counter** and **backedge counter** to decide whether to compile the method or produce an optimized version starting inside a loop. A *backedge* is a control-flow edge jumping back to the looping part of the bytecode.
 
 ### On-Stack Replacement (OSR)
 
-Giả sử một phương thức đang chạy một vòng lặp hàng triệu lần **trên interpreter**. Nếu chờ phương thức trả về rồi mới dùng mã JIT ở lần gọi tiếp theo, ứng dụng có thể không bao giờ hưởng lợi trong vòng lặp hiện tại.
+Suppose a method is executing a loop millions of times **in the interpreter**. If the JVM waited for the method to return before using JIT code on the next invocation, the application might never benefit during the current loop.
 
-**OSR** cho phép HotSpot tạo một bản biên dịch có điểm vào tương ứng trạng thái **bên trong** phương thức/vòng lặp, rồi chuyển việc thực thi đang dở sang bản mã đó khi phù hợp. OSR không đồng nghĩa với “biên dịch lại toàn bộ ứng dụng”; nó là đường chuyển trạng thái runtime cho một đoạn mã đang hoạt động.
+**OSR** allows HotSpot to compile a version with an entry point corresponding to state **inside** the method/loop, and then transfer the in-progress execution to that compiled code when appropriate. OSR does not mean “recompiling the entire application”; it is a runtime state transition path for an active piece of code.
 
-Trong log `-XX:+PrintCompilation`, dấu **`%`** thường chỉ tác vụ biên dịch **OSR**, và `@ <bci>` chỉ vị trí bytecode entry liên quan. Dấu cụ thể, thứ tự cột, số ID và khả năng nhìn thấy OSR có thể thay đổi theo JVM/JDK và workload.
+In `-XX:+PrintCompilation` logs, the **`%`** marker typically indicates an **OSR** compilation task, and `@ <bci>` indicates the associated bytecode entry index. Exact markers, column order, IDs, and OSR visibility can vary by JVM/JDK and workload.
 
-**Lưu ý:** mã OSR không bắt buộc có hiệu năng giống chính phương thức đã được biên dịch ở entry thông thường. Khi đọc log cần phân biệt “biên dịch phương thức để gọi từ đầu” và “biên dịch để tiếp tục vòng lặp đang chạy”.
+**Note:** OSR code is not guaranteed to have the same performance as the same method compiled at its normal entry. When reading logs, distinguish between “compiling a method to be called from the start” and “compiling to continue an already running loop.”
 
-## 6. Tối ưu có giả định, deoptimization và biên dịch lại
+## 6. Speculative Optimization, Deoptimization, and Recompilation
 
-Một ưu thế của JIT so với tối ưu chỉ dựa trên bytecode tĩnh là có thể tận dụng thông tin thực thi:
+An advantage of JIT over optimizations based solely on static bytecode is its ability to leverage runtime information:
 
 ```java
 interface Formatter {
@@ -182,22 +182,22 @@ static String render(Formatter formatter, String text) {
 }
 ```
 
-Đây là **đoạn minh họa ý tưởng**, không phải một tệp `.java` độc lập. Nếu tại một call site, JVM chủ yếu quan sát `UpperFormatter`, C2 *có thể* dùng profile để tối ưu lời gọi interface thành đường thực thi nhanh, kèm điều kiện kiểm tra kiểu và đường dự phòng thích hợp. Nó không mặc định bỏ qua kiểu khác; Java vẫn phải xử lý đúng với bất kỳ `Formatter` hợp lệ nào.
+This is an **illustrative snippet**, not a standalone `.java` file. If at a call site the JVM mostly observes `UpperFormatter`, C2 *may* use the profile to optimize the interface call into a fast execution path, accompanied by a type check and an appropriate fallback path. It does not arbitrarily ignore other types; Java must still handle any valid `Formatter` correctly.
 
-Khi một kiểu mới xuất hiện, điều kiện tối ưu hóa có thể không thỏa. **Deoptimization** là cơ chế HotSpot dùng để rời khỏi mã máy mang giả định không còn hợp lệ và phục hồi trạng thái thực thi tương ứng (chẳng hạn interpreter), sau đó tiếp tục quan sát hoặc biên dịch lại khi cần. Đây là cơ chế bình thường của JVM, không phải bằng chứng ứng dụng sai hoặc JIT tạo kết quả không đáng tin.
+When a new type appears, an optimization condition may fail to hold. **Deoptimization** is the mechanism HotSpot uses to exit machine code whose assumptions are no longer valid and restore the corresponding execution state (such as in the interpreter), then continue observing or recompile when needed. This is normal JVM behavior, not evidence that the application is buggy or that the JIT produces unreliable results.
 
-- **Inlining:** thay lời gọi bằng thân phương thức khi có lợi; có thể dựa vào loại receiver và độ nóng.
-- **Speculative optimization:** tối ưu theo điều kiện thường đúng nhưng vẫn giữ khả năng phục hồi khi điều kiện sai.
-- **Deoptimization:** thoát khỏi bản mã tối ưu hoặc đánh dấu phiên bản không còn phù hợp.
-- **Recompilation:** JVM có thể tạo mã khác sau khi thu thêm profile hoặc thấy workload đổi.
+- **Inlining:** replacing a call with the callee body when beneficial; may rely on receiver type and hotness.
+- **Speculative optimization:** optimizing for a condition that is usually true while preserving the ability to recover when the condition fails.
+- **Deoptimization:** exiting an optimized compiled version or marking a version no longer suitable.
+- **Recompilation:** the JVM can generate another compiled version after collecting updated profiles or observing workload changes.
 
-Một dòng `made not entrant` trong log biên dịch thường là dấu hiệu bản mã trước đó không còn là ứng viên vào mới; **không kết luận lỗi** chỉ từ dòng này. Deoptimization cũng có thể xảy ra vì thay đổi phụ thuộc lớp, giả định runtime hoặc các yếu tố khác ngoài việc dữ liệu đầu vào khác trước.
+A `made not entrant` line in compilation logs usually indicates that a previous compiled version is no longer a candidate for new entries; **do not conclude an error** from this line alone. Deoptimization can also occur due to class dependency changes, runtime assumptions, or factors other than input data changing.
 
-## 7. Ví dụ chạy được: một phương thức được gọi lặp lại
+## 7. Runnable Example: A Repeatedly Invoked Method
 
-Đoạn sau tạo công việc thuần CPU có kết quả cố định. Nó giúp xem compiler hoạt động với một phương thức nhiều lần được gọi; chương trình **không cố bắt buộc một tier cụ thể**, vì chính sách JIT là động.
+The following snippet creates purely CPU-bound work with a deterministic result. It helps observe compiler activity on a frequently called method; the program **does not try to force a specific tier**, because JIT policy is dynamic.
 
-Lưu thành **`TieredJitDemo.java`**:
+Save as **`TieredJitDemo.java`**:
 
 ```java
 public final class TieredJitDemo {
@@ -219,68 +219,68 @@ public final class TieredJitDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 17 trở lên**:
+Compile and run on **JDK 17 or later**:
 
 ```bash
 javac -encoding UTF-8 TieredJitDemo.java
 java TieredJitDemo
 ```
 
-**Stdout chính xác khi chạy không kèm logging VM:**
+**Exact stdout when run without VM logging:**
 
 ```text
 checksum=768050782
 ```
 
-Giá trị được cộng vào `checksum` để chương trình có kết quả quan sát được. Hàm `compute` lặp 16 phép tính trên đầu vào `i & 255`, được gọi 1.000.000 lần; với HotSpot JIT bình thường nó là ứng viên đáng quan sát. Tuy nhiên, JIT có thể **inline**, biên dịch phương thức, tạo OSR hoặc tối ưu theo những cách khác; việc tên `compute` có xuất hiện trong log hay không và thứ tự tier là **không bảo đảm**.
+The values are accumulated into `checksum` so the program produces an observable result. `compute` loops 16 arithmetic steps over input `i & 255` and is called 1,000,000 times; under normal HotSpot JIT it is an observable candidate. However, the JIT may **inline**, compile the method, create an OSR version, or optimize in other ways; whether the name `compute` appears in logs and the tier sequence are **not guaranteed**.
 
-Cùng mã nguồn có thể chạy với interpreter hoặc mã native được biên dịch, nhưng **kết quả tính toán Java phải như nhau**. Đây là ví dụ giải thích hành vi JIT, **không phải benchmark** hay chứng minh một biến thể JVM nhanh hơn.
+The same source code can run under the interpreter or compiled native code, but **the Java computed result must be identical**. This is an example explaining JIT behavior, **not a benchmark** or proof that one JVM variant is faster.
 
-### Chạy và quan sát hoạt động biên dịch
+### Running and Observing Compilation Activity
 
 ```bash
 java -XX:+PrintCompilation TieredJitDemo
 ```
 
-HotSpot in ra những thông tin về tác vụ biên dịch, có thể bao gồm thời điểm tương đối, compilation ID, level, tên class/phương thức, kích thước bytecode và trạng thái. Hãy **tìm `TieredJitDemo::compute` hoặc `TieredJitDemo::main`**, quan sát số level, và nếu có `%`/`@ ...` thì xem đó là thông tin OSR.
+HotSpot prints information about compilation tasks, which may include relative timestamp, compilation ID, level, class/method name, bytecode size, and status. **Look for `TieredJitDemo::compute` or `TieredJitDemo::main`**, inspect the level number, and if `%` / `@ ...` appears, recognize it as OSR information.
 
-Log có thể chứa **hàng chục đến hàng trăm dòng cho lớp JDK**, compilation ID/timestamp/đường chuyển tier thay đổi giữa các lần chạy. **Không lấy log JIT làm stdout cố định** và đừng nhận định thất bại nếu chưa thấy level 4 trong một lần chạy ngắn.
+Logs may contain **dozens to hundreds of lines for JDK classes**, and compilation IDs, timestamps, and tier transitions vary across runs. **Do not treat JIT logs as fixed stdout**, and do not assume failure if level 4 does not appear during a short run.
 
-Khi muốn xem quyết định inline chi tiết trong môi trường thử nghiệm:
+When you want to inspect detailed inlining decisions in a test environment:
 
 ```bash
 java -XX:+UnlockDiagnosticVMOptions -XX:+PrintCompilation -XX:+PrintInlining TieredJitDemo
 ```
 
-`PrintInlining` có thể tạo lượng output lớn; chỉ bật khi cần chẩn đoán. Thông tin inline là quyết định của compiler tại bối cảnh cụ thể, không phải lời hứa mọi lần chạy đều như vậy.
+`PrintInlining` can produce large output; enable it only when diagnosing. Inlining output reflects compiler decisions in a specific context, not a promise that every run behaves identically.
 
-### Chạy chế độ thông dịch để đối chiếu ngữ nghĩa
+### Running in Interpreted Mode to Verify Semantics
 
 ```bash
 java -Xint TieredJitDemo
 ```
 
-Stdout vẫn là:
+Stdout remains:
 
 ```text
 checksum=768050782
 ```
 
-`-Xint` yêu cầu HotSpot dùng chế độ interpreted execution (ngoại trừ các cơ chế runtime/native đặc thù JVM) và không dùng JIT biên dịch bytecode Java theo lộ trình thông thường. Nó hữu ích để **hiểu/khắc phục lỗi** trong thử nghiệm, nhưng không phải cấu hình nên tự động áp dụng trên production.
+`-Xint` instructs HotSpot to use interpreted execution mode (aside from JVM-specific runtime/native mechanisms) and not JIT-compile Java bytecode via the normal path. It is useful for **understanding/troubleshooting** during testing, not a configuration to apply automatically in production.
 
-Nếu muốn quan sát giới hạn tier C1 trong thí nghiệm riêng trên HotSpot:
+If you want to observe capping at C1 in a dedicated HotSpot experiment:
 
 ```bash
 java -XX:TieredStopAtLevel=1 -XX:+PrintCompilation TieredJitDemo
 ```
 
-Điều này giới hạn level tối đa cho chính sách tiering của HotSpot được sử dụng, **không tương đương `-Xint`** và không chứng minh rằng level 1 sẽ tốt hơn trong hệ thống thật. `-XX:-TieredCompilation` cũng **không đồng nghĩa** tắt toàn bộ JIT; muốn chỉ thông dịch, dùng `-Xint`.
+This caps the maximum level used by HotSpot's tiering policy; it is **not equivalent to `-Xint`** and does not prove level 1 is better in real systems. `-XX:-TieredCompilation` also **does not mean** disabling all JIT compilation; to run interpreted-only, use `-Xint`.
 
-Không dùng `-Xcomp` như cách tạo benchmark thực tế: nó ép cách xử lý compilation khác với vận hành tự nhiên và có thể thay đổi đáng kể startup/warm-up.
+Do not use `-Xcomp` as a realistic benchmarking approach: it forces compilation handling that differs from natural operation and can drastically alter startup and warm-up behavior.
 
-## 8. Đọc log `PrintCompilation` và công cụ runtime
+## 8. Reading `PrintCompilation` Logs and Runtime Tools
 
-Đây là một minh họa **hình thức ý nghĩa** của output (không phải bản chép một lần chạy cụ thể):
+Below is an illustration of the **meaningful structure** of the output (not a transcript of one specific run):
 
 ```text
 ...  3  ... TieredJitDemo::compute (...)
@@ -289,19 +289,19 @@ Không dùng `-Xcomp` như cách tạo benchmark thực tế: nó ép cách xử
 ...      ... made not entrant ...
 ```
 
-Cách đọc:
+How to read it:
 
-- **3 hoặc 4:** compiler level tương ứng của HotSpot (C1 với profiling ở 3, C2 ở 4).
-- **`%`:** tác vụ OSR, thường kèm vị trí `@ ...` theo bytecode index.
-- **`made not entrant`:** một bản mã không tiếp tục được dùng cho entry mới; có thể do thay thế/deoptimization, không tự suy ra lỗi.
-- **Tên phương thức khác:** JIT còn biên dịch các phương thức của Java standard library và runtime, không chỉ mã của bạn.
-- **Lệnh chạy ngắn:** việc không thấy đầy đủ các chuyển trạng thái không chứng minh tiered JIT bị vô hiệu hóa.
+- **3 or 4:** the corresponding HotSpot compiler level (C1 with profiling at 3, C2 at 4).
+- **`%`:** an OSR task, typically accompanied by `@ ...` giving the bytecode index.
+- **`made not entrant`:** a compiled version will no longer be used for new entries; this can happen due to replacement or deoptimization and does not by itself imply an error.
+- **Other method names:** the JIT also compiles methods from the Java standard library and runtime, not only your code.
+- **Short commands:** not seeing the full set of state transitions does not prove tiered JIT is disabled.
 
-Lưu ý `PrintCompilation` là output chẩn đoán, có thể tăng chi phí logging, thay đổi timing và không được coi là API dữ liệu ổn định để xây parser phụ thuộc format.
+Note that `PrintCompilation` is diagnostic output; it can add logging overhead, alter timing, and should not be treated as a stable data API for building format-dependent parsers.
 
-### `jcmd`: xem trạng thái compiler của một JVM đang chạy
+### `jcmd`: Inspecting Compiler State of a Running JVM
 
-Trên một máy có JDK và quyền truy cập JVM phù hợp:
+On a machine with a JDK and appropriate JVM access permissions:
 
 ```bash
 jcmd -l
@@ -310,18 +310,18 @@ jcmd <pid> Compiler.codelist
 jcmd <pid> Compiler.codecache
 ```
 
-`<pid>` là ID tiến trình cần xem, thay bằng số thật (ví dụ `12345`), không gõ nguyên dấu ngoặc nhọn; một số lệnh còn yêu cầu quy định về quyền truy cập/attach. `jcmd` xem tiến trình JVM **đang chạy**, không phải ứng dụng đã kết thúc.
+`<pid>` is the target process ID—replace it with an actual number (e.g., `12345`), without typing the angle brackets; some commands also subject to access/attach permissions. `jcmd` inspects a **running** JVM process, not an application that has already exited.
 
-- `Compiler.queue`: những phương thức còn chờ biên dịch tại thời điểm quan sát.
-- `Compiler.codelist`: các phương thức đã biên dịch còn tồn tại trong code cache.
-- `Compiler.codecache`: bố cục và vùng cache chứa mã native JIT.
-- `VM.flags`: các cờ VM đang có hiệu lực, hữu ích để xác nhận cấu hình.
+- `Compiler.queue`: methods currently waiting to be compiled at the time of inspection.
+- `Compiler.codelist`: compiled methods currently present in the code cache.
+- `Compiler.codecache`: layout and regions of the cache holding JIT native code.
+- `VM.flags`: active VM flags, useful for confirming configuration.
 
-Nếu queue trống sau một lần gọi lệnh, điều đó có thể chỉ nghĩa là tại thời điểm đó không còn yêu cầu biên dịch nào đang chờ. Nếu code cache đã gần đầy, ứng dụng có thể bị ảnh hưởng throughput hoặc khả năng JIT tạo mã mới; nhưng cần đối chiếu workload, log và phép đo.
+If the queue is empty on one invocation, it may simply mean no compilation requests were pending at that moment. If the code cache is nearly full, application throughput or the JIT's ability to emit new code may be impacted; confirm against workload, logs, and measurements.
 
-### Java Flight Recorder (JFR) để quan sát dài hạn
+### Java Flight Recorder (JFR) for Longer-Term Observation
 
-JFR là công cụ chẩn đoán hiện hành trong JDK. Có thể thu recording rồi kiểm tra thống kê/hồ sơ compiler thay vì phụ thuộc vào hàng nghìn dòng stdout:
+JFR is the current built-in diagnostic tool in the JDK. You can capture a recording and inspect compiler statistics/profiles instead of relying on thousands of lines of stdout:
 
 ```bash
 java -XX:StartFlightRecording=filename=jit-demo.jfr,settings=profile,dumponexit=true TieredJitDemo
@@ -330,90 +330,90 @@ jfr metadata --events jdk.Compilation
 jfr print --events jdk.Compilation jit-demo.jfr
 ```
 
-Số sự kiện thấy được phụ thuộc bản JDK, cấu hình sự kiện, thời gian chạy và workload; chương trình ví dụ có thể kết thúc quá nhanh để tạo recording phong phú. Trong ứng dụng chạy dài, có thể bắt đầu/điều khiển JFR bằng `jcmd ... JFR.start`, `JFR.dump` và `JFR.stop` khi phù hợp. Kiểm tra sự kiện hiện có bằng `jfr metadata` thay vì giả định mọi JVM ghi cùng bộ event.
+The number of visible events depends on the JDK version, event settings, runtime duration, and workload; a short demo program may exit too quickly to produce a rich recording. In long-running applications, JFR can be started and controlled via `jcmd ... JFR.start`, `JFR.dump`, and `JFR.stop` as appropriate. Check available events with `jfr metadata` rather than assuming every JVM records the same event set.
 
-JFR hữu ích khi cần tương quan thời điểm compilation với CPU, allocation, GC, thread activity và thời gian đáp ứng của ứng dụng. Bật JFR cũng có overhead; chọn cấu hình và phạm vi ghi có chủ đích.
+JFR is useful when correlating compilation timing with CPU, allocation, GC, thread activity, and application response times. Enabling JFR also adds overhead; choose the recording profile and scope intentionally.
 
-## 9. Warm-up: vì sao hiệu năng đầu và cuối khác nhau?
+## 9. Warm-Up: Why Do Early and Later Performance Differ?
 
-Trong lần chạy đầu, HotSpot còn phải nạp lớp, khởi tạo class, diễn giải bytecode, ghi nhận profile và có thể compile mã. Sau một số lần lặp, mã hot có thể đã được tối ưu hoặc inline. Vì vậy:
+On early runs, HotSpot still has to load classes, run class initialization, interpret bytecode, record profiles, and potentially compile code. After a number of iterations, hot code may have been optimized or inlined. Therefore:
 
-- **Cold start** đo thời gian từ lúc process mới được tạo đến khi có thể làm việc; chịu ảnh hưởng class loading, bootstrap, I/O, GC và JIT.
-- **Warm-up** là khoảng thời gian ứng dụng thay đổi trạng thái runtime (bao gồm JIT) khi tiếp nhận workload.
-- **Steady state** là giai đoạn tương đối ổn định để đo throughput/latency, nhưng vẫn có thể có GC, deopt, thay đổi profile, biên dịch mới hoặc phụ thuộc tài nguyên hệ thống.
-- **Tối ưu startup và tối ưu throughput** là hai mục tiêu khác nhau; có thể phải đánh đổi chi phí compilation ban đầu để đạt tốc độ lâu dài.
+- **Cold start** measures the time from process creation until the application can do work; it is affected by class loading, bootstrapping, I/O, GC, and JIT.
+- **Warm-up** is the period during which the application's runtime state (including JIT) changes as it processes workload.
+- **Steady state** is a relatively stable phase for measuring throughput/latency, though GC, deoptimization, profile changes, new compilations, or system resource dependencies can still occur.
+- **Optimizing startup and optimizing throughput** are distinct goals; initial compilation cost may be traded for long-term speed.
 
-**Không dùng phép đo `System.nanoTime()` bao quanh một vòng lặp rất nhỏ làm kết luận hiệu năng JIT.** JVM có thể loại bỏ code không có tác dụng quan sát, inline, constant-fold, thay đổi profile theo lần chạy và GC chen ngang. Nếu thực sự muốn so sánh hiệu năng Java microbenchmark, dùng **JMH (Java Microbenchmark Harness)** với warm-up, fork, measurement iteration và tiêu thụ kết quả phù hợp. Với ứng dụng nghiệp vụ, đo trên workflow và dữ liệu gần production, cùng JDK/CPU/GC/cấu hình, rồi quan sát throughput, tail latency và CPU compiler.
+**Do not use `System.nanoTime()` wrapping a tiny loop to draw conclusions about JIT performance.** The JVM can eliminate code with no observable effect, inline calls, constant-fold, alter profiles across runs, and interleave GC. If you genuinely want to compare Java microbenchmark performance, use **JMH (Java Microbenchmark Harness)** with proper warm-up, forks, measurement iterations, and result consumption. For business applications, measure on production-like workflows and data with matching JDK/CPU/GC/configuration, then observe throughput, tail latency, and compiler CPU.
 
-Để tránh nhầm lẫn giữa JIT và lỗi thiết kế chương trình, hãy hỏi:
+To avoid confusing JIT effects with program design issues, ask:
 
-1. Ứng dụng thực sự chậm khi cold start hay chỉ sau khi chạy lâu?
-2. Chỉ một phương thức bị nóng hay hiệu năng bị chi phối bởi I/O/khóa/GC?
-3. CPU có đang bận với compiler thread trong warm-up không?
-4. Code cache, compile queue và hoạt động deoptimization có dấu hiệu bất thường không?
-5. Có workload đã đổi (kiểu dữ liệu, phân phối nhánh, lưu lượng, kích thước bộ dữ liệu) khiến profile cũ không đại diện nữa không?
+1. Is the application actually slow only on cold start or also after running for a long time?
+2. Is a single method hot, or is performance dominated by I/O, locks, or GC?
+3. Is CPU busy with compiler threads during warm-up?
+4. Do code cache, compile queue, or deoptimization activity show unusual signs?
+5. Did the workload change (data types, branch distribution, traffic, dataset size) so that old profiles are no longer representative?
 
-Đừng kết luận “JIT chắc chắn chưa chạy” chỉ vì thời gian phản hồi chưa cải thiện; khi nút nghẽn là network hoặc database, biên dịch mã máy không thể sửa latency của hệ thống bên ngoài.
+Do not conclude “the JIT definitely hasn't run yet” simply because response times haven't improved; when the bottleneck is the network or database, compiling to machine code cannot fix external system latency.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Incorrect Claim | Accurate Explanation |
 | --- | --- |
-| “`javac` đã biên dịch, vậy JVM không cần JIT” | `javac` tạo bytecode; HotSpot có thể biên dịch bytecode thành mã máy trong runtime |
-| “Mọi phương thức đều phải qua 0 → 1 → 2 → 3 → 4” | Đường tier không tuyến tính bắt buộc; 0 → 3 → 4 là mẫu phổ biến, có nhiều ngoại lệ |
-| “Method nào được gọi nhiều là tự động biên dịch đúng tại một ngưỡng cố định” | Heuristic còn xét loop/backedge, queue, độ nóng, cấu hình JVM và chi phí |
-| “Chỉ method gọi nhiều mới nóng” | Một vòng lặp dài có thể được OSR dù method chỉ gọi ít lần |
-| “C1 luôn chậm, C2 luôn nhanh” | C1 có chi phí compiler thấp; lợi ích tổng thể phụ thuộc startup, runtime, code cache và workload |
-| “Profile là sự thật vĩnh viễn” | Profile phản ánh lịch sử quan sát; JIT vẫn phải giữ semantics với kiểu/nhánh mới |
-| “Deoptimization chứng minh JVM sai” | Đây là cơ chế bình thường giúp phục hồi khi giả định tối ưu hóa không còn hiệu lực |
-| “`-XX:-TieredCompilation` tương đương `-Xint`” | Vô hiệu tiering không đồng nghĩa vô hiệu mọi biên dịch JIT; `-Xint` mới dành cho chế độ interpreted |
-| “Không thấy tên method trong log là method không chạy” | Method có thể chạy interpreted, được inline ở caller hoặc log ngắn không bao quát toàn bộ |
-| “Dùng một vòng lặp và đồng hồ đủ để benchmark” | Cần kiểm soát warm-up, fork, loại dead-code elimination và nhiễu môi trường, thường dùng JMH |
-| “Các cờ `-XX` là hợp đồng chuẩn Java” | Chúng thuộc implementation HotSpot, có thể đổi hoặc không tồn tại ở JVM khác |
-| “Có JIT thì mọi ứng dụng tự nhanh hơn theo thời gian” | I/O, lock contention, GC, workload và các giới hạn khác vẫn có thể chi phối hiệu năng |
+| “`javac` already compiled it, so the JVM doesn't need a JIT” | `javac` produces bytecode; HotSpot can compile bytecode into machine code at runtime |
+| “Every method must pass through 0 → 1 → 2 → 3 → 4” | Tier paths are not strictly linear; 0 → 3 → 4 is a common pattern with many exceptions |
+| “Any frequently called method is automatically compiled at one fixed threshold” | Heuristics also consider loops/backedges, queues, hotness, JVM configuration, and cost |
+| “Only frequently called methods become hot” | A long loop can trigger OSR even if the method is called only a few times |
+| “C1 is always slow, C2 is always fast” | C1 has lower compiler cost; overall benefit depends on startup, runtime, code cache, and workload |
+| “A profile is permanent truth” | Profiles reflect observed history; the JIT must still preserve semantics for unseen types/branches |
+| “Deoptimization proves the JVM is buggy” | It is a normal mechanism for recovering when optimization assumptions no longer hold |
+| “`-XX:-TieredCompilation` is equivalent to `-Xint`” | Disabling tiering does not disable all JIT compilation; `-Xint` is for interpreted-only mode |
+| “Not seeing a method name in the log means it didn't run” | The method may run interpreted, be inlined into a caller, or a short log may not show everything |
+| “A loop and a clock are enough for benchmarking” | You need controlled warm-up, forks, dead-code elimination prevention, and noise control, typically via JMH |
+| “`-XX` flags are part of the standard Java contract” | They belong to the HotSpot implementation and may change or not exist in other JVMs |
+| “With a JIT, every app automatically speeds up over time” | I/O, lock contention, GC, workload, and other limits can still dominate performance |
 
-## 11. Tình huống áp dụng
+## 11. Applied Scenarios
 
-### Tình huống A — Web service chậm vài giây sau deploy
+### Scenario A — A Web Service Is Slow for a Few Seconds After Deployment
 
-Phân biệt startup framework/class loading/đọc cấu hình với việc JIT compile trong warm-up. Dùng quan sát thực tế: timeline CPU, JFR, compile activity, latency, GC. Không tăng ngưỡng/làm nóng bằng traffic giả trước khi hiểu chi phí và mục tiêu. Đối với ứng dụng có yêu cầu khởi động nhanh, cần tối ưu tổng luồng startup, không chỉ một flag JIT.
+Separate framework startup, class loading, and configuration reading from JIT compilation during warm-up. Rely on real observation: CPU timeline, JFR, compilation activity, latency, and GC. Do not raise thresholds or warm up with synthetic traffic before understanding costs and goals. For applications requiring fast startup, optimize the overall startup flow rather than a single JIT flag.
 
-### Tình huống B — Batch chạy một vòng lặp khổng lồ duy nhất
+### Scenario B — A Batch Job Runs a Single Giant Loop
 
-Kiểm tra OSR. Method có thể chỉ được gọi một lần nhưng loop backedge tăng mạnh, giúp JVM quyết định JIT ngay trong lượt đang chạy. `PrintCompilation` có thể hiện dấu `%` của bản OSR; thiếu nó trong một lần chạy không đủ bằng chứng OSR không khả dụng.
+Check OSR. The method may be called only once while loop backedges grow rapidly, leading the JVM to JIT-compile mid-run. `PrintCompilation` may show `%` for an OSR compilation; its absence in one run is not sufficient proof that OSR is unavailable.
 
-### Tình huống C — Ứng dụng chạy lâu rồi bỗng giảm throughput
+### Scenario C — A Long-Running Application Suddenly Drops in Throughput
 
-Kiểm tra workload có thay đổi không; đối chiếu deoptimization/recompilation với GC, network, database, code cache và contention. Một đợt recompilation ngắn có thể bình thường. Không tự ép bỏ C2 hoặc giảm tier chỉ từ một khoảng thời gian quan sát.
+Check whether the workload changed; correlate deoptimization/recompilation with GC, network, database, code cache, and contention. A brief burst of recompilation can be normal. Do not forcibly disable C2 or cap tiers based on a single short observation window.
 
-### Tình huống D — Muốn kiểm chứng JIT có bật không
+### Scenario D — Verifying Whether the JIT Is Enabled
 
-Trên đúng VM, kiểm tra `PrintFlagsFinal` hoặc `jcmd <pid> VM.flags`; dùng `-XX:+PrintCompilation` trong môi trường thử nghiệm và đối chiếu với `-Xint`. Nếu chạy trên OpenJ9 hoặc JVM/bộ biên dịch khác, tra tài liệu của chính implementation, đừng dùng bảng level HotSpot như mặc định.
+On the exact target VM, inspect `PrintFlagsFinal` or `jcmd <pid> VM.flags`; use `-XX:+PrintCompilation` in a test environment and compare against `-Xint`. If running on OpenJ9 or another JVM/compiler, consult that implementation's documentation rather than assuming HotSpot's tier table.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Questions
 
-1. Một method được gọi đúng **một lần** nhưng chứa vòng lặp 10 triệu lượt. Vì sao OSR vẫn có thể xảy ra?  
-   **Trả lời:** JVM theo dõi backedge của vòng lặp; nếu hot, nó có thể biên dịch entry OSR và chuyển việc chạy dở từ interpreter sang mã máy.
-2. Vì sao HotSpot cần C1 khi đã có C2?  
-   **Trả lời:** C1 tạo mã nhanh và có thể hỗ trợ profiling ở các tier trung gian, giúp cân bằng chi phí warm-up với hiệu năng lâu dài.
-3. Level 3 và level 4 khác nhau chính ở đâu?  
-   **Trả lời:** level 3 dùng C1 với profiling đầy đủ hơn; level 4 là mã C2 tối ưu hóa dựa trên profile. Không phải mọi method đều nhất thiết đi qua cả hai.
-4. JVM quan sát hầu hết receiver là kiểu A, sau đó gặp kiểu B. Kết quả Java có được phép sai không?  
-   **Trả lời:** không. Guard/fallback hoặc deoptimization bảo đảm semantics; JVM có thể thu lại profile và biên dịch lại.
-5. Thấy `made not entrant` trong `PrintCompilation` nghĩa là gì?  
-   **Trả lời:** một bản mã được đánh dấu không còn dùng cho lời gọi mới; cần ngữ cảnh để hiểu, không mặc định là lỗi.
-6. Tại sao checksum của `TieredJitDemo` không đổi khi chạy thường và `-Xint`?  
-   **Trả lời:** interpreter và mã được JIT phải giữ cùng ngữ nghĩa Java; JIT chỉ được phép thay đổi cách thực thi và hiệu năng.
-7. Vì sao không lấy một lần chạy `System.nanoTime()` để so sánh JIT/C1/C2?  
-   **Trả lời:** compilation, inlining, GC, khởi tạo, optimization và scheduler tạo nhiễu; nên dùng thiết kế benchmark thích hợp (JMH) hoặc đo workload thật.
+1. A method is called exactly **once** but contains a 10-million-iteration loop. Why can OSR still happen?  
+   **Answer:** The JVM tracks loop backedges; if hot, it can compile an OSR entry and transfer the in-progress execution from the interpreter to machine code.
+2. Why does HotSpot need C1 when it already has C2?  
+   **Answer:** C1 generates code quickly and can support profiling in intermediate tiers, balancing warm-up cost against long-term performance.
+3. What is the main difference between level 3 and level 4?  
+   **Answer:** Level 3 uses C1 with fuller profiling; level 4 is C2 code optimized using profiles. Not every method necessarily passes through both.
+4. The JVM observes mostly receiver type A, then encounters type B. Is the Java result allowed to be wrong?  
+   **Answer:** No. Guards/fallbacks or deoptimization preserve semantics; the JVM may gather new profiles and recompile.
+5. What does `made not entrant` in `PrintCompilation` mean?  
+   **Answer:** A compiled version is marked as no longer used for new invocations; context is needed to interpret why, and it is not an error by default.
+6. Why does `TieredJitDemo`'s checksum remain unchanged between normal execution and `-Xint`?  
+   **Answer:** Both the interpreter and JIT-compiled code must preserve the same Java semantics; the JIT is only allowed to change how execution happens and its performance.
+7. Why not use a single `System.nanoTime()` run to compare JIT/C1/C2?  
+   **Answer:** Compilation, inlining, GC, initialization, optimizations, and the OS scheduler introduce noise; use proper benchmark design (JMH) or real workload measurement.
 
-## 13. Tài liệu kiểm chứng hiện hành
+## 13. Current Reference Documentation
 
-- [OpenJDK — HotSpot Compilation Policy (mã nguồn hiện tại)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/compiler/compilationPolicy.hpp): mô tả level 0–4, counters, profile và cơ chế điều phối compilation.
-- [OpenJDK Project Leyden — HotSpot Tiered Compilation primer](https://openjdk.org/projects/leyden/slides/leyden-jvmls-2023-08-08.pdf): giải thích các tier 0–4, profiling, speculation và deoptimization.
-- [Microsoft for Java — How Tiered Compilation Works in OpenJDK](https://devblogs.microsoft.com/java/how-tiered-compilation-works-in-openjdk/): minh họa chính sách tiering và các đường chuyển trạng thái.
-- [Java SE 21 — `java` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `-Xint`, `-XX:+PrintCompilation`, `-XX:+PrintInlining`, `-XX:-TieredCompilation` và các cờ JVM liên quan.
+- [OpenJDK — HotSpot Compilation Policy (current source)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/compiler/compilationPolicy.hpp): describes levels 0–4, counters, profiles, and compilation dispatch mechanics.
+- [OpenJDK Project Leyden — HotSpot Tiered Compilation primer](https://openjdk.org/projects/leyden/slides/leyden-jvmls-2023-08-08.pdf): explains tiers 0–4, profiling, speculation, and deoptimization.
+- [Microsoft for Java — How Tiered Compilation Works in OpenJDK](https://devblogs.microsoft.com/java/how-tiered-compilation-works-in-openjdk/): illustrates tiering policy and state transitions.
+- [Java SE 21 — `java` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `-Xint`, `-XX:+PrintCompilation`, `-XX:+PrintInlining`, `-XX:-TieredCompilation`, and related JVM flags.
 - [Java SE 21 — `jcmd` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): `Compiler.queue`, `Compiler.codelist`, `Compiler.codecache`, `VM.flags`.
-- [Java SE 21 — `jfr` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html): `jfr metadata`, `summary` và lọc sự kiện recording.
+- [Java SE 21 — `jfr` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html): `jfr metadata`, `summary`, and filtering recording events.
 
-**Điểm mấu chốt:** HotSpot **thực thi được ngay bằng interpreter**, **học hành vi runtime qua profile**, rồi **chi tiền biên dịch C1/C2 cho phần mã có lợi**; khi giả định về dữ liệu thay đổi, nó có thể **deopt và tối ưu lại** để luôn giữ kết quả Java đúng. Việc tối ưu phải được **quan sát theo workload thật**, không suy ra từ một đường chuyển tier tưởng tượng.
+**Key takeaway:** HotSpot **can execute immediately via the interpreter**, **learns runtime behavior through profiles**, and **spends C1/C2 compilation budget on code where it pays off**; when data assumptions change, it can **deoptimize and re-optimize** to always keep Java results correct. Optimization must be **observed on real workloads**, not inferred from an imagined tier progression path.

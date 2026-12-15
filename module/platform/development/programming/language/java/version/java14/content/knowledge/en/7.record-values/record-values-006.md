@@ -1,55 +1,55 @@
-# Tùy biến accessor mà giữ quan hệ nhất quán với constructor của record
+# Customizing Record Accessors While Staying Consistent with Constructors
 
-Trong Java hiện đại, `record` biểu diễn một tập giá trị bằng các **record components** được khai báo trong phần header. Từ mỗi component, Java tạo một trường `private final` và một phương thức đọc (accessor) mang **đúng tên component**, ví dụ `name()` thay vì mặc định là `getName()`. Bạn có thể **tự viết accessor** để kiểm soát dữ liệu trả ra. Tuy nhiên, accessor và canonical constructor phải cùng diễn đạt một trạng thái hợp lý của record; nếu chúng xử lý dữ liệu theo hai chính sách khác nhau, record có thể đọc ra một giá trị nhưng lại lưu một giá trị khác, dẫn tới kết quả bất ngờ ở `equals()`, `hashCode()`, `toString()` hoặc thao tác sao chép record.
+In modern Java, a `record` represents a set of values via **record components** declared in its header. For each component, Java generates a `private final` field and an accessor method carrying the **exact component name**, such as `name()` rather than the traditional `getName()`. You can **write an explicit accessor** to control the returned data. However, the accessor and canonical constructor must express one coherent record state; if they follow conflicting policies, a record may return one value while storing another, causing unexpected behavior in `equals()`, `hashCode()`, `toString()`, or record copying.
 
-Record trở thành tính năng chính thức từ **Java 16** và tiếp tục được dùng trong các bản Java hiện đại. Mặc dù nội dung nằm trong module Java 14, các ví dụ của bài sử dụng **Java 17+ ổn định**, không dựa vào cú pháp preview cũ.
+Records became a standard feature in **Java 16** and remain part of modern Java releases. Although this lesson sits under the Java 14 module, all examples use **stable Java 17+**, without relying on old preview syntax.
 
-## 1. Phân biệt component, component field, constructor và accessor
+## 1. Distinguishing Component, Component Field, Constructor, and Accessor
 
-Xét một record đơn giản:
+Consider a simple record:
 
 ~~~java
 record Product(String code, int quantity) {}
 ~~~
 
-Khi không tự triển khai các thành phần tương ứng, trình biên dịch cung cấp:
+When you do not declare them explicitly, the compiler provides:
 
-- Hai **component fields** kiểu `String` và `int`, mang tên `code` và `quantity`, có tính chất `private final`.
-- Canonical constructor tương ứng với chữ ký `Product(String code, int quantity)`.
-- Hai accessor công khai `code()` và `quantity()` trả về giá trị các component fields.
-- Các phương thức `equals(Object)`, `hashCode()` và `toString()` được dẫn xuất từ **trạng thái các component fields**.
+- Two **component fields** of types `String` and `int`, named `code` and `quantity`, both `private final`.
+- A canonical constructor matching the signature `Product(String code, int quantity)`.
+- Two public accessors `code()` and `quantity()` returning the values of the component fields.
+- `equals(Object)`, `hashCode()`, and `toString()` methods derived from the **state of the component fields**.
 
-Ví dụ `new Product("A1", 3).code()` trả `"A1"`. Một constructor kiểm tra và chuẩn hóa `code` sẽ quyết định giá trị được **lưu**; accessor quyết định giá trị được **cung cấp cho người gọi**.
+For example, `new Product("A1", 3).code()` returns `"A1"`. A constructor that validates and normalizes `code` determines the **stored** value; the accessor determines the value **provided to callers**.
 
-| Thành phần | Công việc | Cần giữ nhất quán |
+| Member | Responsibility | Consistency requirement |
 |---|---|---|
-| Record header | Công bố tên, kiểu, thứ tự components | Những thông tin này định hình canonical constructor và accessor |
-| Canonical constructor | Nhận, kiểm tra, chuẩn hóa và lưu giá trị | Đối tượng tạo thành công phải đạt điều kiện dữ liệu đã cam kết |
-| Component field | Giữ dữ liệu thực tế của record | Mọi phép so sánh/mô tả tự sinh dựa trên dữ liệu ở đây |
-| Accessor | Cung cấp giá trị component cho người gọi | Không âm thầm diễn đạt thành một giá trị không thể tái tạo cùng trạng thái |
-| `equals/hashCode/toString` tự sinh | So sánh, tạo mã băm và mô tả từ component fields | Không được giả định chúng gọi phiên bản accessor do bạn tùy biến |
+| Record header | Declares component names, types, and order | Defines the canonical constructor and accessors |
+| Canonical constructor | Receives, validates, normalizes, and stores values | Successfully constructed instances must meet promised invariants |
+| Component field | Holds the record's actual data | All generated comparisons/descriptions read from here |
+| Accessor | Exposes component value to callers | Must not silently transform into a value that cannot reconstruct the same state |
+| Generated `equals/hashCode/toString` | Compares, hashes, and describes from component fields | Do not assume they invoke your custom accessor |
 
-**Điểm mấu chốt:** Ghi một accessor mới **không thay đổi** cách constructor lưu component. Ngược lại, chuẩn hóa trong constructor không khiến một accessor viết sai tự động trở nên nhất quán.
+**Key point:** Writing a custom accessor **does not change** how the constructor stores components. Conversely, normalizing in the constructor does not automatically make a badly written accessor consistent.
 
-## 2. “Copy invariant”: quan hệ cần giữ giữa accessor và constructor
+## 2. The "Copy Invariant": Relationship Between Accessor and Constructor
 
-Java nêu ra một quy ước quan trọng cho record: nếu đọc tất cả components của một record rồi truyền các giá trị đó vào canonical constructor để tạo record mới, bản mới nên **bằng** bản cũ.
+Java specifies an important convention for records: if you read all components of a record and pass those values into its canonical constructor to create a new record, the new instance should **equal** the old one.
 
-Với record `R` có components `c1`, `c2`, ..., `cn`:
+For a record `R` with components `c1`, `c2`, ..., `cn`:
 
 ~~~java
-R original = /* một R đã tạo thành công */;
+R original = /* a validly constructed R */;
 R reconstructed = new R(
         original.c1(),
         original.c2()
-        // ... các accessor còn lại, đúng thứ tự header
+        // ... remaining accessors in header order
 );
 boolean consistent = original.equals(reconstructed);
 ~~~
 
-Đây là **mã giả minh họa quy ước**, không phải chương trình độc lập: `R` và các accessor phải được thay bằng record cụ thể. Điều cần hướng tới là `consistent == true`.
+This is **pseudocode illustrating the convention**, not a standalone program: `R` and the accessors must be replaced with a concrete record. The goal is `consistent == true`.
 
-Đối với record một component:
+For a single-component record:
 
 ~~~java
 record Label(String value) {}
@@ -59,20 +59,20 @@ Label b = new Label(a.value());
 System.out.println(a.equals(b)); // true
 ~~~
 
-Đoạn trên là minh họa trong một lớp/phương thức có thể thực thi. Bản `b` được tái tạo từ accessor của `a` nên có component field cùng giá trị.
+This snippet belongs inside a runnable class/method. Instance `b` is reconstructed from `a`'s accessor, so its component field holds the same value.
 
-### Vì sao nguyên tắc này quan trọng?
+### Why Does This Principle Matter?
 
-1. Accessor cần trả về thông tin **đủ để tái tạo cùng giá trị record**, theo quy tắc constructor.
-2. Constructor phải xác định rõ khi nào chuẩn hóa/validate để đầu vào từ accessor không làm thay đổi ý nghĩa của đối tượng.
-3. `equals()` và `hashCode()` tự sinh dùng **component fields**, không lấy kết quả đã biến đổi từ accessor viết tay. Vì vậy accessor che bớt, làm tròn hoặc tự đổi dữ liệu có thể khiến người gọi không tái tạo được record tương đương.
-4. Invariant này là **hợp đồng thiết kế**, không phải một phép kiểm tra mà trình biên dịch có thể bảo đảm với mọi accessor/constructor tùy biến.
+1. An accessor should return information **sufficient to reconstruct an equal record value**, following the constructor's rules.
+2. The constructor should clarify validation and normalization so values obtained from accessors do not alter the object's meaning.
+3. Generated `equals()` and `hashCode()` read **component fields**, not transformed outputs from hand-written accessors. Thus, an accessor that masks, rounds, or alters data may prevent callers from reconstructing an equivalent record.
+4. This invariant is a **design contract**, not a check the compiler can verify for every custom accessor and constructor.
 
-Khi record chứa các kiểu mutable như `List`, còn phải bảo đảm sự ổn định của dữ liệu giữa hai lần đọc. Chỉ có trường `final` chưa đủ để tự động tạo bất biến sâu.
+When a record holds mutable types such as `List`, you must also keep data stable across consecutive reads. Having `final` fields alone does not provide automatic deep immutability.
 
-## 3. Quy tắc khai báo accessor tường minh
+## 3. Rules for Declaring an Explicit Accessor
 
-Ví dụ tùy biến accessor cho một component `List<String>`:
+Example customizing an accessor for a `List<String>` component:
 
 ~~~java
 import java.util.ArrayList;
@@ -90,29 +90,29 @@ record LabelSet(List<String> labels) {
 }
 ~~~
 
-Khi gọi `labels()`, người dùng nhận một **danh sách mới** có nội dung tương đương danh sách lưu trong record. Nó có thể được sửa riêng mà không chạm vào component field của record. Constructor dùng `List.copyOf` để tạo dữ liệu lưu trữ không sửa được; accessor dùng `new ArrayList<>(labels)` khi API muốn trả một **bản sao có thể chỉnh sửa** cho bên gọi.
+When calling `labels()`, callers receive a **new list** with contents equivalent to the list stored in the record. It can be modified independently without touching the record's component field. The constructor uses `List.copyOf` for unmodifiable internal storage; the accessor uses `new ArrayList<>(labels)` when the API intentionally hands callers a **mutable copy**.
 
-Một accessor tường minh phải tuân thủ cú pháp theo Java Language Specification:
+An explicit accessor must satisfy Java Language Specification syntax rules:
 
-- Tên **đúng tên component**, không có tham số; ví dụ `labels()`.
-- Kiểu trả về **trùng chính xác** kiểu đã khai báo của component, ở đây là `List<String>`; không thay thành `Object` hay một kiểu collection khác.
-- Là **phương thức instance `public`**; không được `private`, `protected` hoặc `static`.
-- Không có tham số kiểu generic riêng và **không khai báo `throws`**.
-- `@Override` được phép đặt trên accessor tường minh của record; nó giúp phát hiện khi tên component thay đổi mà phương thức chưa được cập nhật.
+- Name **matches the component name**, with no parameters; e.g., `labels()`.
+- Return type **matches the declared component type exactly**, here `List<String>`; do not widen to `Object` or narrow to a different collection type.
+- Must be a **`public` instance method**; cannot be `private`, `protected`, or `static`.
+- Must have no type parameters of its own and **must not declare a `throws` clause**.
+- `@Override` is permitted on explicit record accessors; it helps catch cases where a component is renamed without updating the method.
 
-Nếu không cần hành vi đọc đặc biệt, **giữ accessor do Java sinh ra** thường rõ ràng nhất:
+When no special read behavior is needed, **keeping Java's generated accessor** is clearest:
 
 ~~~java
 record Coordinate(int x, int y) {}
 ~~~
 
-Java đã có `x()` và `y()`. Tự viết `public int x() { return x; }` không đem lại lợi ích nếu chỉ trả lại đúng giá trị.
+Java already provides `x()` and `y()`. Manually writing `public int x() { return x; }` adds no value if it merely returns the field verbatim.
 
-**Lưu ý về annotation:** Annotations từ component có thể được chuyển sang accessor **tự sinh** khi chúng phù hợp với nơi áp dụng. Nếu bạn tự khai báo accessor, annotations trên component **không tự động được chuyển sang accessor tường minh**. Khi một framework đọc annotation ở phương thức, hãy chủ động xem xét có cần khai báo lại annotation đó hay không.
+**Note on annotations:** Annotations on a record component can propagate to the **generated** accessor when applicable to method targets. If you declare an explicit accessor yourself, component annotations are **not automatically copied onto your explicit accessor**. If a framework reflects on method annotations, check whether the annotation must also be placed on the accessor.
 
-## 4. Ví dụ đầy đủ Java 17+: accessor trả bản sao nhưng vẫn nhất quán
+## 4. Complete Java 17+ Example: Accessor Returning Copies Consistently
 
-Tạo tệp **`RecordAccessorDemo.java`**:
+Create **`RecordAccessorDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -140,7 +140,7 @@ public class RecordAccessorDemo {
         }
     }
 
-    // CỐ Ý THIẾT KẾ SAI để thấy accessor và constructor lệch nhau.
+    // INTENTIONALLY FLAWED DESIGN to show accessor/constructor mismatch.
     record BadKey(String value) {
         BadKey {
             Objects.requireNonNull(value, "value");
@@ -152,7 +152,7 @@ public class RecordAccessorDemo {
         }
     }
 
-    // Thiết kế phù hợp: chuẩn hóa trước khi lưu vào component field.
+    // Proper design: normalize before storing into the component field.
     record GoodKey(String value) {
         GoodKey {
             value = Objects.requireNonNull(value, "value")
@@ -203,14 +203,14 @@ public class RecordAccessorDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc phiên bản mới hơn hỗ trợ đích Java 17:
+Compile and run with JDK 17 or a newer JDK targeting Java 17:
 
 ~~~bash
 javac --release 17 RecordAccessorDemo.java
 java RecordAccessorDemo
 ~~~
 
-**Standard output chính xác:**
+**Exact standard output:**
 
 ~~~text
 owner=An
@@ -228,64 +228,64 @@ goodCopyEquals=true
 goodStored=GoodKey[value=AB]
 ~~~
 
-### Phân tích đầu vào và kết quả
+### Input and Output Analysis
 
-**Đối với `LabelSet`:**
+**For `LabelSet`:**
 
-1. Canonical compact constructor chạy `strip()` trên tham số `owner`, nên lưu `"An"` thay vì `"  An  "`.
-2. `List.copyOf(labels)` lấy ảnh chụp danh sách đầu vào; đây là danh sách **không thể sửa đổi qua API List**. Ví dụ dùng phần tử `String` bất biến.
-3. Sau khi `original` được tạo, chương trình thêm `"outside"` vào danh sách đầu vào `source`. `original.labels()` vẫn trả `[core, api]` vì record đã lưu một danh sách riêng.
-4. Accessor `labels()` tùy biến tạo `new ArrayList<>(labels)` ở **mỗi lần gọi**. Thêm `"local"` vào `returned` không thay đổi dữ liệu lưu trong record.
-5. Tạo `reconstructed` từ `original.owner()` và `original.labels()`. Constructor chuẩn hóa owner giống trước và `List.copyOf` lưu lại danh sách có cùng các phần tử. Phép `equals` tự sinh xem hai component fields tương đương nên cho `true`; mã băm của hai record bằng nhau.
-6. `toString()` tự sinh hiển thị **các trường lưu trữ**, không dùng chuỗi `source` hay danh sách `returned` mà bên ngoài đã sửa.
+1. The compact canonical constructor runs `strip()` on parameter `owner`, storing `"An"` instead of `"  An  "`.
+2. `List.copyOf(labels)` captures a snapshot of the input list; this list is **unmodifiable via the `List` API**. The example uses immutable `String` elements.
+3. After `original` is created, the program adds `"outside"` to the input `source` list. `original.labels()` still returns `[core, api]` because the record stored a separate list.
+4. The custom `labels()` accessor creates a `new ArrayList<>(labels)` on **every call**. Adding `"local"` to `returned` does not affect data stored in the record.
+5. `reconstructed` is built from `original.owner()` and `original.labels()`. The constructor normalizes `owner` the same way, and `List.copyOf` stores a list with identical elements. Generated `equals` treats both component fields as equivalent and returns `true`; both records share the same hash code.
+6. Generated `toString()` renders **the stored fields**, unaffected by external changes to `source` or `returned`.
 
-**Đối với `BadKey` và `GoodKey`:**
+**For `BadKey` and `GoodKey`:**
 
-- `BadKey("ab")` **lưu nguyên `"ab"`** vì constructor không chuẩn hóa; accessor lại trả `"AB"`. Bản sao từ accessor lưu `"AB"`, nên `bad.equals(badCopy)` là `false`. `toString()` vẫn cho thấy trường thật là `"ab"`.
-- `GoodKey("  ab  ")` chuẩn hóa thành `"AB"` **trong constructor**. Accessor mặc định trả đúng giá trị đã lưu. Tạo bản sao từ `good.value()` vẫn lưu `"AB"`, vì thế hai record bằng nhau.
+- `BadKey("ab")` **stores raw `"ab"`** because the constructor does not normalize; the accessor returns `"AB"`. A copy built from the accessor stores `"AB"`, so `bad.equals(badCopy)` is `false`. `toString()` still reveals the stored field is `"ab"`.
+- `GoodKey("  ab  ")` normalizes to `"AB"` **inside the constructor**. The default accessor returns the exact stored value. Reconstructing a copy from `good.value()` still stores `"AB"`, so both records are equal.
 
-Mẫu thứ nhất thể hiện **tùy biến accessor có chủ đích nhưng vẫn giữ giá trị logic**. Mẫu thứ hai đối chiếu **biến đổi trạng thái chỉ khi đọc** với **chuẩn hóa khi tạo** để thấy vì sao hai phía cần được thiết kế cùng nhau.
+The first pattern shows **deliberate accessor customization that preserves logical value**. The second contrasts **read-time transformation** against **construction-time normalization** to show why both sides must be designed together.
 
-## 5. Thời điểm xử lý trong compact constructor và accessor
+## 5. Execution Timing in Compact Constructors and Accessors
 
-Với `LabelSet`, có thể hình dung:
+For `LabelSet`, visualize the flow:
 
 ~~~text
 new LabelSet("  An  ", source)
   ↓
-Các tham số ngầm định owner, labels nhận đầu vào
+Implicit parameters owner, labels receive arguments
   ↓
-Body compact constructor:
+Compact constructor body:
   owner = owner.strip()          → "An"
   validate owner
-  labels = List.copyOf(labels)   → danh sách lưu trữ không sửa được
+  labels = List.copyOf(labels)   → unmodifiable stored list
   ↓
-Body hoàn tất bình thường
+Body completes normally
   ↓
-Java tự gán component fields final từ các tham số đã xử lý
+Java assigns final component fields from processed parameters
   ↓
-new trả về instance LabelSet đã khởi tạo
+new returns initialized LabelSet instance
   ↓
-Gọi accessor:
-  owner()  → giá trị field "An" (do Java sinh)
-  labels() → new ArrayList<>(field labels) (tự viết)
+Accessor calls:
+  owner()  → field value "An" (generated by Java)
+  labels() → new ArrayList<>(field labels) (user-written)
 ~~~
 
-Quy tắc thực tế:
+Practical rules:
 
-- **Constructor** thực hiện validate, normalize và defensive copy **trước khi trạng thái được công bố**.
-- **Accessor** cung cấp cách đọc từ trạng thái đã được tạo thành công.
-- Nếu cần ngăn đầu vào mutable làm thay đổi record, phải phòng vệ ở **đường vào** (constructor).
-- Nếu cần ngăn người nhận sửa trực tiếp đối tượng mutable đang lưu, phải phòng vệ ở **đường ra** (accessor) **hoặc** lưu một đối tượng đã không thể sửa đổi và trả trực tiếp nó.
-- Tránh đặt chuẩn hóa có thể ảnh hưởng danh tính giá trị record vào accessor; dữ liệu bên trong và giá trị đọc ra có thể lệch nhau.
+- **Constructors** perform validation, normalization, and defensive copying **before state is published**.
+- **Accessors** expose reads from already validly constructed state.
+- To prevent mutable inputs from altering the record, defend on **ingress** (constructor).
+- To prevent callers from directly mutating stored mutable objects, defend on **egress** (accessor) **or** store an already unmodifiable object and return it directly.
+- Avoid placing normalization that affects record value identity inside an accessor; internal data and exposed values can diverge.
 
-Ở compact constructor, các component fields được Java tự gán **sau khi body hoàn tất bình thường** theo thứ tự record header. Không được viết trực tiếp `this.owner = ...` hay `this.labels = ...` trong body compact constructor. Nếu body ném ngoại lệ, việc tạo record thất bại; không có instance hợp lệ được trả về cho bên gọi.
+In a compact constructor, component fields are assigned automatically by Java **after the body completes normally**, in header order. You must not write `this.owner = ...` or `this.labels = ...` inside a compact constructor body. If the body throws an exception, record creation fails and no valid instance is returned to the caller.
 
-## 6. Tùy biến accessor như thế nào thì còn giữ được tính nhất quán?
+## 6. How to Customize an Accessor While Preserving Consistency
 
-### 6.1. Trả về bản sao tương đương về nội dung
+### 6.1. Returning a Content-Equivalent Copy
 
-Nếu component là `List<String>`, các danh sách khác đối tượng vẫn có thể **bằng nhau theo `List.equals`** khi cùng phần tử theo cùng thứ tự. Vì vậy:
+For a `List<String>` component, distinct list instances can still be **equal under `List.equals`** when they contain equal elements in the same order. Thus:
 
 ~~~java
 @Override
@@ -294,13 +294,13 @@ public List<String> labels() {
 }
 ~~~
 
-không tự làm thay đổi nội dung logic khi tái tạo `new LabelSet(owner(), labels())`. Đây chỉ là phần thân accessor minh họa trong record `LabelSet`; không phải một class độc lập.
+does not alter logical contents when reconstructing `new LabelSet(owner(), labels())`. This is an illustrative accessor body inside `LabelSet`, not a standalone class.
 
-**Điều kiện:** Phải xét cách so sánh của **kiểu component**, không chỉ xét hình thức hiển thị. Bản sao có cùng hình thức nhưng `equals` của kiểu dữ liệu không coi là bằng nhau thì invariant vẫn có thể bị phá vỡ.
+**Condition:** Check the **component type's equality rules**, not just display appearance. If a copy looks identical yet the type's `equals` treats them as unequal, the invariant still breaks.
 
-### 6.2. Cần bản sao có thể chỉnh sửa hay một danh sách bất biến?
+### 6.2. Do You Need a Mutable Copy or an Unmodifiable List?
 
-Nếu mục tiêu chỉ là **không cho bên gọi thay đổi danh sách**, lựa chọn đơn giản hơn:
+If the goal is solely to **forbid callers from modifying the list**, a simpler option is:
 
 ~~~java
 import java.util.List;
@@ -312,15 +312,15 @@ record ImmutableLabels(List<String> labels) {
 }
 ~~~
 
-Accessor tự sinh `labels()` trả đối tượng danh sách không sửa được đã lưu. Không cần viết thêm accessor nếu trả như vậy đáp ứng API.
+The generated `labels()` accessor returns the stored unmodifiable list directly. No custom accessor is needed if returning that meets the API contract.
 
-Ngược lại, với `LabelSet`, accessor tùy biến chủ động trả một `ArrayList` mới vì **người gọi được phép sửa bản sao của họ** mà không ảnh hưởng record. Đổi lại, mỗi lần gọi phải cấp phát một danh sách mới và sao chép tham chiếu phần tử; cân nhắc hiệu năng khi danh sách lớn hoặc accessor được gọi thường xuyên.
+Conversely, in `LabelSet`, the custom accessor explicitly returns a fresh `ArrayList` because **callers are allowed to mutate their returned copy** without affecting the record. In exchange, every call allocates a new list and copies element references; consider performance if the list is large or the accessor is called frequently.
 
-`List.copyOf` là sao chép nông theo các phần tử tham chiếu, không tự deep-copy phần tử mutable. Khi phần tử là `String`, yêu cầu bất biến của ví dụ được đáp ứng. Khi phần tử là đối tượng có trạng thái mutable, cần thiết kế thêm lớp bảo vệ hoặc chọn mô hình giá trị phù hợp.
+`List.copyOf` shallow-copies element references and does not deep-copy mutable elements. With `String` elements, the example's immutability requirement is met. With mutable element objects, additional protection or a better value model is needed.
 
-### 6.3. Không áp dụng máy móc với array
+### 6.3. Do Not Apply Mechanically to Arrays
 
-Đặc biệt thận trọng với record có component kiểu mảng:
+Be especially careful with array-typed record components:
 
 ~~~java
 record Bytes(byte[] data) {
@@ -335,13 +335,13 @@ record Bytes(byte[] data) {
 }
 ~~~
 
-Ví dụ này bảo vệ một số đường thay đổi trực tiếp trên mảng, nhưng **không tự động giữ copy invariant với `equals` do Java sinh**: mảng Java dùng `equals` theo **tham chiếu**, nên hai mảng được clone có nội dung giống nhau vẫn không nhất thiết bằng nhau theo `Object.equals`. Cả constructor và accessor đều clone khiến hai record dựng lại từ accessor chứa **hai đối tượng mảng khác nhau**; `equals` mặc định thường cho `false`.
+This example guards against direct mutations on the array, yet **does not automatically uphold the copy invariant with Java-generated `equals`**: Java arrays use **reference equality**, so two cloned arrays with identical contents are unequal under `Object.equals`. Cloning in both constructor and accessor means a record reconstructed from the accessor holds a **different array object**; default `equals` returns `false`.
 
-Đừng suy ra rằng “clone” luôn đồng nghĩa với “giữ nguyên giá trị record”. Nếu cần so sánh theo nội dung, hãy cân nhắc một **kiểu value wrapper** có `equals/hashCode` theo nội dung, một `List<Byte>` phù hợp, hoặc thiết kế rõ các phương thức so sánh/biểu diễn và kiểm thử invariant. Nếu phải tự viết `equals/hashCode`, hai phương thức đó cần dùng cùng nguyên tắc và tránh dữ liệu mutable làm mã băm thay đổi sau khi dùng làm khóa.
+Do not assume "clone" always means "preserves record value." If content-based comparison is required, consider a **value wrapper type** with content-based `equals/hashCode`, an appropriate `List<Byte>`, or explicitly implement comparison/representation methods and test the invariant. If writing `equals/hashCode` manually, both methods must follow the same rules and avoid mutable data whose hash could change when used as a key.
 
-### 6.4. Accessor hiển thị đã che/mất dữ liệu
+### 6.4. Accessors That Mask or Discard Data
 
-Một accessor như:
+An accessor such as:
 
 ~~~java
 @Override
@@ -350,9 +350,9 @@ public String value() {
 }
 ~~~
 
-là **đoạn thân phương thức minh họa**, chỉ có ý nghĩa nếu đặt trong record có component `String value`. Nó làm mất thông tin cần tái tạo bản gốc: xây dựng record mới từ `value()` sẽ lưu `"***"` thay vì giá trị đã lưu. `equals` mặc định vẫn so sánh component fields thật.
+is an **illustrative method body**, meaningful only inside a record with a `String value` component. It discards the information needed to reconstruct the original: constructing a new record from `value()` stores `"***"` instead of the actual stored value. Default `equals` still compares the real component fields.
 
-Nếu chỉ muốn có **góc nhìn được che/masked**, hãy dùng phương thức **khác tên accessor**:
+If you merely want a **masked display view**, use a method with a **different name from the accessor**:
 
 ~~~java
 record AccessCode(String code) {
@@ -362,26 +362,26 @@ record AccessCode(String code) {
 }
 ~~~
 
-Với cách này, `code()` do Java sinh vẫn phản ánh dữ liệu lưu, còn `maskedCode()` nói rõ rằng đó là cách hiển thị rút gọn. **Lưu ý bảo mật:** Vì `code()` và `toString()` tự sinh vẫn có thể bộc lộ dữ liệu, không nên sử dụng mẫu record này để lưu bí mật nhạy cảm mà không có chính sách bảo vệ thích hợp. Phương thức hiển thị masked **không phải cơ chế bảo mật**.
+With this approach, Java's generated `code()` still reflects the stored data, while `maskedCode()` clearly signals a redacted display helper. **Security note:** Because `code()` and generated `toString()` can still expose data, do not rely on this pattern to hold sensitive secrets without appropriate protection policies. A masked helper method **is not a security boundary**.
 
-## 7. Lỗi thường gặp khi ghép accessor với constructor
+## 7. Common Pitfalls When Pairing Accessors with Constructors
 
-| Tình huống | Hậu quả | Cách sửa |
+| Scenario | Consequence | Fix |
 |---|---|---|
-| Chuẩn hóa chỉ trong accessor như `BadKey` | Trường lưu nguyên giá trị; accessor trả giá trị khác; sao chép từ accessor có thể `equals == false` | Chuẩn hóa ngay trong canonical constructor |
-| Constructor nhận trực tiếp `ArrayList` mutable, accessor trả trực tiếp field | Bên gọi sửa danh sách đầu vào hoặc danh sách được đọc, làm thay đổi trạng thái có thể quan sát | Defensive copy ở constructor; trả dữ liệu không sửa được hoặc bản sao ở accessor |
-| Trả `null` hoặc giá trị thay thế cho trạng thái không-null có sẵn | Thông tin đọc ra thiếu; copy invariant không còn bảo đảm | Giữ component theo đúng nghĩa dữ liệu hoặc tạo phương thức hiển thị riêng |
-| Đổi kiểu trả về accessor (vd. component `List<String>` nhưng accessor trả `ArrayList<String>`) | Không đáp ứng yêu cầu kiểu trả về **trùng chính xác** component | Khai báo phương thức trả `List<String>` |
-| Dùng `private` / `static` / `throws` trên accessor | Sai quy tắc khai báo accessor của record | Dùng `public` instance, không tham số, không `throws` |
-| Custom accessor sinh giá trị thay đổi theo thời gian hoặc mỗi lần gọi | Cùng record có thể cho giá trị không ổn định, khó dùng trong sao chép/cache/test | Dùng phương thức có tên khác, tách thuộc tính dẫn xuất khỏi component |
-| Tưởng `equals/hashCode/toString` tự sinh gọi accessor tùy biến | Đọc và so sánh mô tả hai “phiên bản” trạng thái khác nhau | Hiểu chúng được dẫn xuất trực tiếp từ component fields |
-| Chọn kiểu component là array rồi clone trong accessor | Clone tạo reference mới; mặc định `equals` không so sánh nội dung mảng | Dùng kiểu dữ liệu có value equality hoặc thiết kế lại hợp đồng so sánh |
-| Khai báo annotation ở component rồi quên accessor tường minh | Một số framework phản chiếu method không thấy annotation như mong đợi | Kiểm tra nơi framework đọc annotation và gắn lại khi cần |
+| Normalizing only in the accessor like `BadKey` | Field keeps raw value; accessor returns transformed value; copies from accessor can have `equals == false` | Normalize directly inside the canonical constructor |
+| Constructor accepts mutable `ArrayList` directly, accessor returns field directly | Callers mutate input list or returned list, changing observable state | Defensive copy in constructor; return unmodifiable data or a copy in accessor |
+| Returning `null` or a placeholder for non-null stored state | Read output loses data; copy invariant no longer holds | Keep components true to the data or use a separate display method |
+| Changing accessor return type (e.g., `List<String>` component, `ArrayList<String>` accessor) | Violates requirement that return type **match component exactly** | Declare the method returning `List<String>` |
+| Using `private` / `static` / `throws` on an accessor | Violates record accessor declaration rules | Make it a `public` instance method, zero parameters, no `throws` |
+| Custom accessor generating values that vary by time or per call | Same record returns unstable values, breaking copies/caches/tests | Use a differently named method; separate derived values from components |
+| Assuming generated `equals/hashCode/toString` call custom accessors | Reads and comparisons see two diverging "versions" of state | Remember they derive directly from component fields |
+| Using an array component and cloning in the accessor | Cloning yields a new reference; default `equals` does not compare array contents | Use a type with value equality or redesign the equality contract |
+| Putting an annotation on a component and forgetting an explicit accessor | Frameworks reflecting on methods miss the annotation | Check where frameworks inspect annotations and re-apply if needed |
 
-### Lỗi biên dịch: accessor sai chữ ký
+### Compile Error: Invalid Accessor Signature
 
 ~~~java
-// CỐ Ý SAI - ví dụ cho một lỗi, không biên dịch.
+// INTENTIONALLY INVALID - illustrates a compile error, does not compile.
 record Invalid(String value) {
     @Override
     public Object value() {
@@ -390,10 +390,10 @@ record Invalid(String value) {
 }
 ~~~
 
-Kiểu trả về `Object` không khớp `String` của component. Đổi thành `public String value()` hoặc bỏ phương thức để Java sinh accessor đúng.
+The return type `Object` does not match the component's `String`. Change it to `public String value()` or remove the method so Java generates the right accessor.
 
 ~~~java
-// CỐ Ý SAI - accessor không được có throws clause.
+// INTENTIONALLY INVALID - accessors cannot have a throws clause.
 record InvalidThrows(String value) {
     @Override
     public String value() throws Exception {
@@ -402,25 +402,25 @@ record InvalidThrows(String value) {
 }
 ~~~
 
-Dù body không ném ngoại lệ, một accessor record tường minh **không được khai báo `throws`**. Hãy loại bỏ `throws`; nếu cần logic có thể thất bại, cân nhắc xử lý cụ thể hoặc thiết kế phương thức nghiệp vụ riêng để không làm accessor mất tính dự đoán.
+Even if the body throws no exceptions, an explicit record accessor **must not declare `throws`**. Remove `throws`; if failure-prone logic is needed, handle it specifically or design a separate domain method so accessors remain predictable.
 
-## 8. Quy trình thiết kế và kiểm thử
+## 8. Design and Testing Workflow
 
-**Bước 1 — Xác định giá trị gốc của record.** Record đang lưu mã định danh, một tập nhãn, tọa độ hay trạng thái tổng hợp? Mỗi component có nghĩa gì và kiểu của nó hỗ trợ loại `equals` nào?
+**Step 1 — Define the record's core value.** Is the record storing an identifier, label set, coordinates, or composite state? What does each component mean and what `equals` semantics does its type support?
 
-**Bước 2 — Chọn chuẩn hóa trong constructor.** Với mã cần `trim`, `strip` hoặc chuẩn hóa chữ hoa/thường, hãy làm trong canonical constructor. Dùng chính sách chuẩn hóa xác định được và phù hợp nghiệp vụ (ví dụ `Locale.ROOT` cho mã không phụ thuộc ngôn ngữ).
+**Step 2 — Choose constructor normalization.** For codes needing `trim`, `strip`, or case normalization, do it inside the canonical constructor. Use a deterministic, domain-appropriate policy (e.g., `Locale.ROOT` for locale-independent codes).
 
-**Bước 3 — Chỉ tự viết accessor khi có nhu cầu cụ thể.** Các nhu cầu chính đáng gồm trả bản sao phòng vệ của một thành phần tham chiếu hoặc một representation tương đương theo hợp đồng giá trị. Nếu mặc định đủ dùng, không cần thêm code.
+**Step 3 — Override an accessor only for a concrete reason.** Legitimate reasons include returning a defensive copy of a reference component or an equivalent representation under the value contract. If the default suffices, do not add extra code.
 
-**Bước 4 — Phân biệt “giá trị record” và “dữ liệu trình bày”.** Nếu người dùng cần dạng hiển thị che bớt, rút gọn hoặc format khác, đặt tên riêng như `maskedCode()`, `displayName()` hoặc `summary()`. Accessor gốc nên tiếp tục hỗ trợ tái tạo giá trị.
+**Step 4 — Separate "record value" from "presentation data."** If callers need masked, abbreviated, or formatted strings, name separate methods like `maskedCode()`, `displayName()`, or `summary()`. Keep the component accessor suitable for value reconstruction.
 
-**Bước 5 — Kiểm tra tính bất biến của dữ liệu tham chiếu.** Với `List`, `Map`, array hoặc object mutable, thử thay đổi dữ liệu nguồn, giá trị trả về và phần tử bên trong. Tùy chọn copy-in/copy-out phải phù hợp kiểu `equals/hashCode` của component.
+**Step 5 — Verify reference immutability.** For `List`, `Map`, arrays, or mutable objects, test mutating source inputs, returned values, and nested elements. Copy-in/copy-out choices must match the component's `equals/hashCode` behavior.
 
-**Bước 6 — Kiểm tra bất biến copy và hành vi tự sinh.** Tạo một record `a` từ dữ liệu hợp lệ và record `b` từ toàn bộ accessor của `a` theo đúng thứ tự component. Kiểm tra `a.equals(b)` và, khi bằng nhau, `a.hashCode() == b.hashCode()`. Kiểm tra thêm `toString()` để hiểu dữ liệu lưu thật sự và tránh rò rỉ thông tin.
+**Step 6 — Verify the copy invariant and generated behavior.** Construct record `a` from valid input and record `b` from all of `a`'s accessors in component order. Assert `a.equals(b)` and, when equal, `a.hashCode() == b.hashCode()`. Inspect `toString()` to verify actual stored fields and avoid leaking information.
 
-**Bước 7 — Kiểm tra các giá trị biên.** Dùng đầu vào null, chuỗi rỗng/khoảng trắng, danh sách mutable, phần tử null, và các đầu vào dễ thay đổi nghĩa khi chuẩn hóa. Với các component là số thực hoặc array, đặc biệt xem lại quy tắc so sánh.
+**Step 7 — Test boundary inputs.** Test `null`, empty/whitespace strings, mutable lists, `null` elements, and inputs whose meaning shifts under normalization. For floating-point or array components, double-check comparison rules.
 
-Một đoạn kiểm tra chung trong phạm vi record `GoodKey`:
+A general check snippet within the scope of `GoodKey`:
 
 ~~~java
 GoodKey a = new GoodKey("  code  ");
@@ -431,39 +431,39 @@ System.out.println(a.equals(b));           // true
 System.out.println(a.hashCode() == b.hashCode()); // true
 ~~~
 
-Đây là đoạn sử dụng `GoodKey` đã định nghĩa ở chương trình ví dụ trước, không phải chương trình độc lập.
+This snippet uses `GoodKey` from the earlier example program and is not standalone.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Record `BadKey("ab")` lưu `"ab"` nhưng accessor trả `"AB"`. Vì sao `new BadKey(bad.value()).equals(bad)` là `false`?
+**Question 1.** `BadKey("ab")` stores `"ab"` yet its accessor returns `"AB"`. Why is `new BadKey(bad.value()).equals(bad)` `false`?
 
-**Đáp án:** Constructor không chuẩn hóa, nên hai bản lưu hai component fields `"ab"` và `"AB"` khác nhau. `equals` tự sinh so sánh các trường lưu, không so sánh kết quả accessor.
+**Answer:** The constructor did not normalize, so the two instances store different component fields `"ab"` and `"AB"`. Generated `equals` compares stored fields, not accessor results.
 
-**Câu 2.** Tại sao `LabelSet.labels()` có thể trả một `ArrayList` mới mà bản sao record vẫn bằng bản gốc?
+**Question 2.** Why can `LabelSet.labels()` return a fresh `ArrayList` while copies of the record still equal the original?
 
-**Đáp án:** Component được khai báo là `List<String>`; danh sách mới giữ cùng các phần tử cùng thứ tự và `List.equals` so sánh theo nội dung. Constructor cũng lưu lại cùng nội dung đó.
+**Answer:** The component type is `List<String>`; the new list holds the same elements in the same order, and `List.equals` compares by content. The constructor likewise stores those same contents.
 
-**Câu 3.** Chỉ viết `labels = List.copyOf(labels);` trong compact constructor nhưng không tự viết accessor có an toàn không?
+**Question 3.** Is writing only `labels = List.copyOf(labels);` in the compact constructor without writing a custom accessor safe?
 
-**Đáp án:** Với yêu cầu công bố một danh sách không thể sửa đổi có phần tử bất biến phù hợp, có. Accessor tự sinh trả danh sách không sửa được đã lưu; không cần bản sao có thể chỉnh sửa.
+**Answer:** Yes, when the requirement is to expose an unmodifiable list of suitable immutable elements. The generated accessor returns the stored unmodifiable list; no mutable copy is needed.
 
-**Câu 4.** Vì sao record chứa `byte[]` có thể thất bại ở copy invariant dù đã `clone()` ở constructor và accessor?
+**Question 4.** Why can a record containing `byte[]` fail the copy invariant even when `clone()` is used in both constructor and accessor?
 
-**Đáp án:** Các mảng clone là những đối tượng khác tham chiếu. `equals` tự sinh của record sử dụng quy tắc `equals` của component; mảng không so sánh nội dung bằng `Object.equals`.
+**Answer:** Cloned arrays are distinct objects with different references. A record's generated `equals` delegates to the component's `equals`; arrays do not compare contents via `Object.equals`.
 
-**Câu 5.** Một accessor có thể khai báo `public ArrayList<String> labels()` khi component là `List<String> labels` không?
+**Question 5.** Can an accessor be declared `public ArrayList<String> labels()` when the component is `List<String> labels`?
 
-**Đáp án:** Không. Với accessor record tường minh, kiểu trả về phải **trùng chính xác** kiểu component `List<String>`; ghi `public List<String> labels()` và có thể trả một đối tượng `ArrayList<String>` trong body.
+**Answer:** No. An explicit record accessor's return type must **match the component type exactly** (`List<String>`); declare `public List<String> labels()` and return an `ArrayList<String>` instance inside the body if needed.
 
-**Câu 6.** Khi muốn hiển thị mã che bớt, nên sửa `code()` thành trả `"***"` hay tạo `maskedCode()`?
+**Question 6.** To display a masked code, should you change `code()` to return `"***"` or add `maskedCode()`?
 
-**Đáp án:** Tạo phương thức hiển thị riêng `maskedCode()` để accessor `code()` giữ giá trị component nhất quán với constructor. Với dữ liệu bí mật thật sự, còn cần chính sách bảo mật và phương thức `toString()` an toàn.
+**Answer:** Add a separate display method `maskedCode()` so `code()` stays consistent with the constructor. For truly sensitive secrets, also enforce proper security policies and a safe `toString()`.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification 17, `8.10.3 — Record Members](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.3): điều kiện accessor tường minh, component fields, phương thức `equals/hashCode/toString` tự sinh và copy invariant.
-- [Java Language Specification 17, `8.10.4 — Record Constructors](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.4): canonical constructor và compact constructor.
-- [Java SE 17 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html): hợp đồng của record, constructor, accessor và các phương thức dẫn xuất.
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): thời điểm record trở thành tính năng chính thức từ Java 16.
+- [Java Language Specification 17, §8.10.3 — Record Members](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.3): explicit accessor constraints, component fields, generated `equals/hashCode/toString`, and the copy invariant.
+- [Java Language Specification 17, §8.10.4 — Record Constructors](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.4): canonical and compact constructors.
+- [Java SE 17 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html): record contract, constructors, accessors, and derived methods.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): standardization of records in Java 16.
 
-**Ghi nhớ:** **Constructor xác lập dữ liệu được lưu; accessor công bố dữ liệu đó.** Khi tùy biến accessor, hãy bảo đảm dữ liệu trả ra vẫn có thể được dùng để dựng lại một record bằng bản gốc, hiểu rằng `equals/hashCode/toString` mặc định dựa trên component fields, và dùng phương thức riêng cho các cách hiển thị làm mất thông tin.
+**Takeaway:** **Constructors establish stored data; accessors expose it.** When customizing an accessor, ensure the returned value can still reconstruct an equal record, remember that default `equals/hashCode/toString` read component fields, and use separate methods for lossy display formats.

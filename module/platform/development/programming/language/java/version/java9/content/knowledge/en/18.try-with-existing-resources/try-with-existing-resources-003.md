@@ -1,35 +1,35 @@
-# Phạm vi biến và quyền sở hữu tài nguyên được đóng
+# Variable Scope and Ownership of Closed Resources
 
-Trong Java, **phạm vi biến (scope)** xác định nơi mã nguồn được phép tham chiếu đến một tên biến. **Vòng đời tài nguyên (resource lifecycle)** xác định khi nào một tài nguyên như luồng đọc, luồng ghi hoặc kết nối phải được đóng. Hai khái niệm có liên quan nhưng không đồng nhất: một biến có thể vẫn nằm trong phạm vi sau khi tài nguyên mà nó tham chiếu đã đóng.
+In Java, **variable scope** determines where in the source code a variable name may be referenced. **Resource lifecycle** determines when a resource such as an input stream, output stream, or connection must be closed. The two concepts are related but not identical: a variable can remain in scope after the resource it references has already been closed.
 
-Java 9 mở rộng cú pháp **try-with-resources** để dùng trực tiếp một biến đã khai báo bên ngoài khối `try`, miễn là biến đó là `final` hoặc *effectively final*. Hiểu đúng phạm vi và quyền quản lý việc đóng giúp tránh lỗi dùng tài nguyên sau khi đóng, đóng nhầm tài nguyên của bên gọi và rò rỉ tài nguyên.
+Java 9 extended the **try-with-resources** syntax to directly use a variable declared outside the `try` block, provided that the variable is `final` or *effectively final*. Understanding scope and closing responsibility properly helps prevent bugs such as using a resource after it is closed, closing a caller's resource by mistake, and resource leaks.
 
-## Mục tiêu
+## Objectives
 
-- Xác định phạm vi của biến cục bộ, tham số, biến vòng lặp, biến `catch` và biến tài nguyên.
-- Phân biệt phạm vi tên biến với thời gian tồn tại và trạng thái mở/đóng của đối tượng.
-- Hiểu điều kiện `final` hoặc *effectively final* khi dùng biến có sẵn trong try-with-resources từ Java 9.
-- Xác định đoạn mã nào chịu trách nhiệm gọi `close()` và cách xử lý tài nguyên được mượn từ nơi khác.
+- Identify the scope of local variables, parameters, loop variables, `catch` variables, and resource variables.
+- Distinguish variable name scope from object lifetime and open/closed resource state.
+- Understand the `final` or *effectively final* requirement when using an existing variable in try-with-resources since Java 9.
+- Identify which code is responsible for calling `close()` and how to handle resources borrowed from elsewhere.
 
-## 1. Phạm vi biến, vòng đời đối tượng và trạng thái tài nguyên
+## 1. Variable Scope, Object Lifetime, and Resource State
 
-Ba khái niệm sau cần được tách biệt:
+The following three concepts must be kept separate:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Phạm vi biến | Vùng mã nguồn mà tên biến có thể được sử dụng hợp lệ | Biến khai báo trong một khối `{}` chỉ dùng được trong khối đó và các khối lồng bên trong |
-| Vòng đời đối tượng | Thời gian đối tượng còn tồn tại và có thể được tham chiếu | Một đối tượng có thể tiếp tục được dùng qua một tham chiếu khác sau khi biến cục bộ ban đầu ra khỏi phạm vi |
-| Trạng thái tài nguyên | Tài nguyên còn mở hay đã đóng | `BufferedReader` có thể đã đóng dù biến `reader` vẫn đang trong phạm vi |
+| Variable scope | Region of source code where a variable name can be validly used | A variable declared inside a `{}` block can only be used inside that block and nested inner blocks |
+| Object lifetime | Duration during which an object exists and can be referenced | An object can continue to be used via another reference after the original local variable goes out of scope |
+| Resource state | Whether the resource is still open or closed | A `BufferedReader` may already be closed even though the `reader` variable is still in scope |
 
-Phạm vi được kiểm tra khi biên dịch. Việc đóng tài nguyên là hành động xảy ra khi chương trình chạy. `close()` không xóa biến, không gán biến thành `null` và không tự làm biến ra khỏi phạm vi.
+Scope is checked at compile time. Closing a resource is an action that happens at runtime. `close()` does not delete a variable, set the variable to `null`, or automatically cause the variable to leave scope.
 
-Việc một đối tượng không còn được tham chiếu có thể khiến nó đủ điều kiện để bộ thu gom rác xử lý, nhưng thời điểm thu gom không xác định. Không dùng garbage collection để thay thế việc đóng tài nguyên có liên kết với hệ điều hành hoặc dịch vụ bên ngoài.
+An object no longer being referenced may make it eligible for garbage collection, but the timing of collection is nondeterministic. Do not use garbage collection as a substitute for closing resources tied to operating system handles or external services.
 
-## 2. Phạm vi của các loại biến thường gặp
+## 2. Scope of Common Variable Kinds
 
-### 2.1. Biến cục bộ trong khối
+### 2.1. Local Variables in a Block
 
-Biến khai báo bên trong một khối chỉ có thể được tham chiếu từ vị trí khai báo đến dấu `}` kết thúc khối đó. Các khối lồng bên trong có thể sử dụng biến của khối bên ngoài nếu biến đó vẫn nằm trong phạm vi.
+A variable declared inside a block can only be referenced from its declaration point to the closing `}` of that block. Nested inner blocks can use an outer block's variable if that variable is still in scope.
 
 ~~~java
 if (ready) {
@@ -37,40 +37,40 @@ if (ready) {
     System.out.println(count);
 }
 
-// count không còn trong phạm vi tại đây.
+// count is no longer in scope here.
 ~~~
 
-Biến cục bộ phải được gán giá trị chắc chắn trước khi đọc. Java không tự gán giá trị mặc định cho biến cục bộ. Ngược lại, field của đối tượng và biến `static` có giá trị mặc định theo kiểu dữ liệu nếu không được khởi tạo rõ ràng.
+A local variable must be definitely assigned a value before being read. Java does not automatically assign default values to local variables. By contrast, object fields and `static` variables have type-specific default values if not explicitly initialized.
 
-### 2.2. Tham số phương thức và constructor
+### 2.2. Method and Constructor Parameters
 
-Tham số có phạm vi trong thân phương thức hoặc constructor tương ứng. Mỗi lần gọi phương thức có một lần thực thi riêng với các tham số của lần gọi đó. Tham số không thể được tham chiếu bên ngoài thân khai báo của nó.
+A parameter is scoped to the body of its corresponding method or constructor. Each method invocation has its own execution with that call's parameter values. A parameter cannot be referenced outside the body where it is declared.
 
-### 2.3. Biến trong vòng lặp
+### 2.3. Loop Variables
 
-Với biến khai báo ngay trong phần khởi tạo của vòng `for`, phạm vi bao gồm điều kiện, phần cập nhật và thân vòng lặp. Biến không còn khả dụng sau vòng lặp.
+For a variable declared directly in the initialization section of a `for` loop, its scope includes the condition, the update section, and the loop body. The variable is no longer available after the loop.
 
 ~~~java
 for (int index = 0; index < 3; index++) {
     System.out.println(index);
 }
 
-// index không nằm trong phạm vi tại đây.
+// index is not in scope here.
 ~~~
 
-Biến khai báo trong vòng lặp `for-each` cũng chỉ dùng được trong thân vòng lặp:
+A variable declared in a `for-each` loop is also usable only within the loop body:
 
 ~~~java
 for (String name : names) {
     System.out.println(name);
 }
 
-// name không nằm trong phạm vi tại đây.
+// name is not in scope here.
 ~~~
 
-### 2.4. Biến bắt ngoại lệ
+### 2.4. Exception Catch Variables
 
-Biến được khai báo trong `catch` chỉ có phạm vi trong khối `catch` tương ứng. Có thể dùng biến đó để ghi log, kiểm tra nguyên nhân hoặc xử lý ngoại lệ; không thể tham chiếu nó sau khi khối `catch` kết thúc.
+A variable declared in `catch` is scoped only to that `catch` block. It can be used to log, inspect the cause, or handle the exception; it cannot be referenced after the `catch` block ends.
 
 ~~~java
 try {
@@ -79,12 +79,12 @@ try {
     System.err.println(exception.getMessage());
 }
 
-// exception không nằm trong phạm vi tại đây.
+// exception is not in scope here.
 ~~~
 
-### 2.5. Biến tài nguyên khai báo trong try-with-resources
+### 2.5. Resource Variables Declared in try-with-resources
 
-Khi khai báo tài nguyên ngay trong phần tiêu đề của `try`, biến tài nguyên chỉ khả dụng trong phần khai báo tài nguyên tiếp theo và thân `try`. Nó không khả dụng trong `catch` hoặc `finally` đi kèm.
+When a resource is declared directly in the `try` header, the resource variable is available only in subsequent resource declarations and the `try` body. It is not available in an accompanying `catch` or `finally` block.
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -93,12 +93,12 @@ try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_
     System.err.println(exception.getMessage());
 }
 
-// reader không nằm trong phạm vi tại đây.
+// reader is not in scope here.
 ~~~
 
-### 2.6. Field và biến cục bộ cùng tên
+### 2.6. Fields and Local Variables with the Same Name
 
-Field thuộc về đối tượng hoặc lớp; phạm vi truy cập của nó được xác định bởi vị trí khai báo và modifier truy cập. Biến cục bộ có thể che khuất field cùng tên trong một phương thức. Dùng `this.fieldName` để chỉ rõ field của đối tượng khi cần.
+A field belongs to an object or class; its accessibility scope is determined by its declaration location and access modifier. A local variable can shadow a field with the same name inside a method. Use `this.fieldName` to explicitly refer to the object's field when needed.
 
 ~~~java
 public class Counter {
@@ -110,30 +110,30 @@ public class Counter {
 }
 ~~~
 
-Trong một vùng phạm vi chồng lấn, Java không cho phép khai báo lại một biến cục bộ với tên đã được dùng bởi biến cục bộ khác ở vùng bên ngoài. Điều này giúp tránh nhầm lẫn về biến đang được tham chiếu.
+Within an overlapping scope region, Java does not allow redeclaring a local variable with a name already used by another local variable in an enclosing scope. This prevents ambiguity about which variable is being referenced.
 
-### 2.7. Biến được lambda sử dụng
+### 2.7. Variables Used by Lambdas
 
-Lambda có thể đọc biến cục bộ hoặc tham số nằm bên ngoài nếu biến đó là `final` hoặc *effectively final*. Một biến được xem là *effectively final* khi sau lần gán khởi tạo, chương trình không gán lại nó và không tăng/giảm nó bằng `++` hoặc `--`.
+A lambda can read an enclosing local variable or parameter if that variable is `final` or *effectively final*. A variable is considered *effectively final* when, after its initial assignment, the program does not reassign it and does not increment or decrement it with `++` or `--`.
 
 ~~~java
 String prefix = "file-";
 names.forEach(name -> System.out.println(prefix + name));
 ~~~
 
-Ví dụ trên hợp lệ vì `prefix` không bị gán lại. Nếu thay đổi `prefix` sau khi khởi tạo, lambda không thể capture biến đó theo cách này.
+The example above is valid because `prefix` is not reassigned. If `prefix` is changed after initialization, the lambda cannot capture that variable in this way.
 
-## 3. Quản lý tài nguyên bằng try-with-resources
+## 3. Managing Resources with try-with-resources
 
-### 3.1. Tài nguyên có thể tự đóng
+### 3.1. Auto-Closeable Resources
 
-Try-with-resources dành cho đối tượng triển khai `AutoCloseable`. `Closeable` là một interface mở rộng `AutoCloseable` và thường được dùng cho luồng I/O. Phương thức `close()` giải phóng tài nguyên mà đối tượng quản lý, ví dụ file descriptor, socket hoặc kết nối.
+Try-with-resources is designed for objects implementing `AutoCloseable`. `Closeable` is an interface that extends `AutoCloseable` and is commonly used for I/O streams. The `close()` method releases the resource managed by the object, such as a file descriptor, socket, or connection.
 
-Khi thoát khỏi thân `try`, Java tự gọi `close()` cho các tài nguyên đã đăng ký, kể cả khi thân `try` kết thúc bằng `return` hoặc phát sinh ngoại lệ. Đây là cách ưu tiên để quản lý tài nguyên có thể đóng.
+When exiting the `try` body, Java automatically calls `close()` for registered resources, even if the `try` body exits via `return` or throws an exception. This is the preferred way to manage closeable resources.
 
-### 3.2. Cú pháp khai báo tài nguyên
+### 3.2. Resource Declaration Syntax
 
-Có thể khai báo và khởi tạo tài nguyên ngay trong tiêu đề `try`: 
+You can declare and initialize a resource directly in the `try` header:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -142,11 +142,11 @@ try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_
 }
 ~~~
 
-Khi dấu ngoặc của khối `try` kết thúc, `reader.close()` được gọi tự động. Biến `reader` khai báo trong tiêu đề chỉ có phạm vi bên trong cấu trúc try-with-resources đó.
+When the closing brace of the `try` block is reached, `reader.close()` is called automatically. The `reader` variable declared in the header is scoped only within that try-with-resources construct.
 
-### 3.3. Điểm mở rộng từ Java 9: dùng biến đã khai báo bên ngoài
+### 3.3. Java 9 Extension: Using an Externally Declared Variable
 
-Từ Java 9, phần tiêu đề try-with-resources có thể tham chiếu trực tiếp đến một biến tài nguyên đã được khai báo trước đó. Biến phải là `final` hoặc *effectively final* và kiểu của nó phải triển khai `AutoCloseable`.
+Since Java 9, the try-with-resources header can directly reference a previously declared resource variable. The variable must be `final` or *effectively final*, and its type must implement `AutoCloseable`.
 
 ~~~java
 BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
@@ -156,24 +156,24 @@ try (reader) {
 }
 ~~~
 
-Trong ví dụ này, `reader` được gán một lần và không bị gán lại, vì vậy nó là *effectively final*. Java 9 cho phép dùng nó trong `try (reader)` mà không cần khai báo lại biến tài nguyên.
+In this example, `reader` is assigned once and never reassigned, so it is *effectively final*. Java 9 allows using it in `try (reader)` without redeclaring the resource variable.
 
-Nếu biến bị gán lại sau khi khởi tạo, nó không còn *effectively final* và không thể được dùng theo cú pháp này. Khi cần thay đổi tham chiếu, hãy thiết kế lại nơi tạo tài nguyên hoặc dùng một biến tài nguyên riêng có vòng đời rõ ràng.
+If the variable is reassigned after initialization, it is no longer *effectively final* and cannot be used with this syntax. When a reference needs to change, redesign where the resource is created or use a separate resource variable with a clear lifecycle.
 
-### 3.4. Phạm vi biến và thời điểm đóng là hai việc khác nhau
+### 3.4. Variable Scope and Closing Time Are Two Separate Things
 
-Xét biến `reader` được khai báo trước câu lệnh `try (reader)`. Sau khi khối `try` kết thúc:
+Consider a `reader` variable declared before the `try (reader)` statement. After the `try` block ends:
 
-- Tên `reader` vẫn nằm trong phạm vi của khối bên ngoài nơi nó được khai báo.
-- Đối tượng mà `reader` tham chiếu đã được try-with-resources đóng.
-- Biến vẫn giữ tham chiếu đến đối tượng; Java không tự gán `reader = null`.
-- Không được tiếp tục đọc hoặc ghi qua tài nguyên đã đóng. Hành vi cụ thể sau khi đóng phụ thuộc hợp đồng của từng lớp, vì vậy không nên dựa vào việc gọi phương thức sau `close()`.
+- The name `reader` remains in the scope of the enclosing block where it was declared.
+- The object referenced by `reader` has already been closed by try-with-resources.
+- The variable still holds a reference to the object; Java does not automatically set `reader = null`.
+- Do not continue reading or writing through the closed resource. Exact behavior after closing depends on each class's contract, so you should not rely on calling methods after `close()`.
 
-Ngược lại, nếu biến được khai báo trực tiếp trong tiêu đề `try`, tên biến không thể được dùng sau cấu trúc try-with-resources đó.
+Conversely, if the variable is declared directly in the `try` header, the variable name cannot be used after that try-with-resources construct.
 
-### 3.5. Nhiều tài nguyên và thứ tự đóng
+### 3.5. Multiple Resources and Closing Order
 
-Khi có nhiều tài nguyên trong cùng một tiêu đề, Java khởi tạo chúng từ trái sang phải và đóng chúng theo thứ tự ngược lại. Tài nguyên được khởi tạo sau sẽ được đóng trước. Điều này phù hợp với quan hệ phụ thuộc: tài nguyên được tạo sau thường phụ thuộc vào tài nguyên được tạo trước.
+When multiple resources appear in the same header, Java initializes them from left to right and closes them in the reverse order. A resource initialized later is closed first. This aligns with dependency relationships: a resource created later often depends on a resource created earlier.
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
@@ -183,32 +183,32 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-Trong ví dụ trên, `reader` được đóng trước. Việc đóng `reader` cũng đóng `input` bên dưới vì reader đang bọc input stream. Do đó, không nên đăng ký đồng thời cả một tài nguyên và wrapper chịu trách nhiệm đóng chính tài nguyên đó nếu việc đóng lặp lại không được thiết kế rõ ràng. Một cách đơn giản hơn là dùng `Files.newBufferedReader()` và chỉ quản lý reader ở một nơi.
+In the example above, `reader` is closed first. Closing `reader` also closes the underlying `input` because the reader wraps the input stream. Therefore, avoid registering both a resource and a wrapper responsible for closing that resource simultaneously unless repeated closing is explicitly designed for. A simpler approach is to use `Files.newBufferedReader()` and manage the reader in a single place.
 
-### 3.6. Ngoại lệ phát sinh khi đóng
+### 3.6. Exceptions Thrown During Closing
 
-Nếu thân `try` phát sinh ngoại lệ và `close()` cũng phát sinh ngoại lệ, ngoại lệ từ thân `try` vẫn là ngoại lệ chính. Ngoại lệ khi đóng được lưu dưới dạng *suppressed exception* và có thể xem qua `getSuppressed()`.
+If the `try` body throws an exception and `close()` also throws an exception, the exception from the `try` body remains the primary exception. The exception from closing is recorded as a *suppressed exception* and can be inspected via `getSuppressed()`.
 
 ~~~java
 try (SomeResource resource = openResource()) {
     performWork(resource);
 } catch (IOException exception) {
     for (Throwable suppressed : exception.getSuppressed()) {
-        System.err.println("Lỗi khi đóng tài nguyên: " + suppressed.getMessage());
+        System.err.println("Error closing resource: " + suppressed.getMessage());
     }
     throw exception;
 }
 ~~~
 
-Nếu thân `try` kết thúc bình thường nhưng `close()` phát sinh ngoại lệ, ngoại lệ khi đóng sẽ được truyền ra ngoài. Vì vậy, không nên bỏ qua lỗi đóng tài nguyên khi nó ảnh hưởng đến tính đúng đắn của chương trình.
+If the `try` body completes normally but `close()` throws an exception, the closing exception is propagated outward. Therefore, do not ignore resource-closing errors when they affect program correctness.
 
-## 4. Quyền quản lý việc đóng tài nguyên
+## 4. Ownership of Closing Responsibility
 
-Java không có hệ thống ownership/borrow được kiểm tra tĩnh như một số ngôn ngữ khác. Việc ai chịu trách nhiệm gọi `close()` phải được xác định qua thiết kế API và quy ước của chương trình.
+Java does not have a statically checked ownership/borrow system like some other languages. Who is responsible for calling `close()` must be established through API design and program conventions.
 
-### 4.1. Tài nguyên do phương thức tự tạo
+### 4.1. Resources Created by a Method Itself
 
-Khi một phương thức tự mở file, tạo stream hoặc lấy một tài nguyên mới để dùng nội bộ, phương thức đó thường chịu trách nhiệm đóng tài nguyên trước khi kết thúc. Try-with-resources thể hiện rõ trách nhiệm này và bảo đảm đóng trong cả đường đi bình thường lẫn đường đi có ngoại lệ.
+When a method opens a file, creates a stream, or acquires a new resource for internal use, that method is usually responsible for closing the resource before returning. Try-with-resources makes this responsibility explicit and guarantees closing on both normal and exceptional paths.
 
 ~~~java
 public static String firstLine(Path path) throws IOException {
@@ -218,20 +218,20 @@ public static String firstLine(Path path) throws IOException {
 }
 ~~~
 
-`return` vẫn làm Java đóng `reader` trước khi phương thức thực sự trả kết quả cho bên gọi.
+The `return` still causes Java to close `reader` before the method actually returns the result to the caller.
 
-### 4.2. Tài nguyên được mượn từ bên gọi
+### 4.2. Resources Borrowed from a Caller
 
-Khi một phương thức nhận stream, reader hoặc connection từ bên gọi, cần xác định rõ quyền quản lý tài nguyên. Nếu hợp đồng nói bên gọi vẫn sở hữu và sẽ tiếp tục sử dụng tài nguyên, phương thức nhận chỉ nên dùng nó, không tự đóng nó.
+When a method receives a stream, reader, or connection from a caller, resource ownership must be clearly defined. If the contract states that the caller retains ownership and will continue using the resource, the receiving method should only use it and not close it itself.
 
 ~~~java
 public static String readFirstLine(BufferedReader reader) throws IOException {
-    // Phương thức này chỉ mượn reader và không đóng nó.
+    // This method only borrows reader and does not close it.
     return reader.readLine();
 }
 ~~~
 
-Bên gọi chịu trách nhiệm mở và đóng:
+The caller is responsible for opening and closing:
 
 ~~~java
 try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -240,26 +240,26 @@ try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_
 }
 ~~~
 
-Không dùng `try (reader)` bên trong `readFirstLine()` trong trường hợp này, vì làm vậy sẽ đóng tài nguyên mà bên gọi vẫn đang quản lý. Tên biến hoặc việc truyền tham chiếu vào phương thức không tự động chuyển quyền sở hữu.
+Do not use `try (reader)` inside `readFirstLine()` in this case, because doing so would close a resource that the caller is still managing. Passing a variable or reference into a method does not automatically transfer ownership.
 
-### 4.3. Tránh nhiều nơi cùng chịu trách nhiệm đóng
+### 4.3. Avoiding Multiple Places Sharing Closing Responsibility
 
-Một tài nguyên có thể được tham chiếu bởi nhiều biến, nhưng điều đó không có nghĩa mọi nơi đều nên đóng nó. Nếu nhiều đoạn mã cùng nghĩ mình là chủ sở hữu, một đoạn có thể đóng tài nguyên trong khi đoạn khác vẫn đang dùng, hoặc một đối tượng có thể bị đóng lặp lại.
+A resource may be referenced by multiple variables, but that does not mean every place should close it. If multiple pieces of code believe they are the owner, one may close the resource while another is still using it, or an object may be closed repeatedly.
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- Xác định rõ đoạn mã mở hoặc nhận quyền quản lý tài nguyên.
-- Nếu phương thức tạo tài nguyên để dùng nội bộ, phương thức đó nên đóng tài nguyên trước khi trả về.
-- Nếu phương thức chỉ mượn tài nguyên từ bên gọi, ghi rõ rằng phương thức không đóng tài nguyên đó.
-- Nếu quyền quản lý được chuyển cho đối tượng khác, quy ước chuyển giao phải rõ ràng và chỉ có một bên chịu trách nhiệm đóng.
-- Không gọi `close()` thủ công bên trong một khối try-with-resources trừ khi API có lý do cụ thể yêu cầu điều đó.
-- Không dùng tài nguyên sau khi phạm vi quản lý của nó kết thúc.
+- Clearly identify which code opens or receives responsibility for managing the resource.
+- If a method creates a resource for internal use, that method should close it before returning.
+- If a method only borrows a resource from its caller, document clearly that the method does not close that resource.
+- If management responsibility is transferred to another object, the transfer convention must be explicit and only one party should be responsible for closing.
+- Do not manually call `close()` inside a try-with-resources block unless a specific API requirement demands it.
+- Do not use a resource after its management scope has ended.
 
-## 5. Ví dụ hoàn chỉnh: biến vẫn trong phạm vi sau khi tài nguyên đóng
+## 5. Complete Example: Variable Remains in Scope After Resource Closes
 
-Ví dụ sau tương thích với Java 9 trở lên. Chương trình tạo file tạm, đọc một dòng bằng `BufferedReader`, dùng cú pháp Java 9 `try (reader)`, sau đó minh họa rằng biến vẫn tồn tại nhưng tài nguyên đã đóng.
+The following example is compatible with Java 9 and later. The program creates a temporary file, reads a line using `BufferedReader`, uses the Java 9 `try (reader)` syntax, and then demonstrates that the variable still exists while the resource is already closed.
 
-**Tệp:** `ResourceScopeDemo.java`
+**File:** `ResourceScopeDemo.java`
 
 ~~~java
 import java.io.BufferedReader;
@@ -300,14 +300,14 @@ public class ResourceScopeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac ResourceScopeDemo.java
 java ResourceScopeDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello from Java 9
@@ -315,36 +315,36 @@ reader is still in scope: true
 read after close: Stream closed
 ~~~
 
-Kết quả cho thấy `reader` vẫn có thể được tham chiếu sau khối `try`, nhưng `BufferedReader` đã đóng nên thao tác đọc tiếp theo phát sinh `IOException`. Khối `finally` chỉ dùng để xóa file tạm; việc đóng reader đã được try-with-resources đảm nhiệm.
+The output shows that `reader` can still be referenced after the `try` block, but the `BufferedReader` has closed so the subsequent read throws an `IOException`. The `finally` block is used only to delete the temporary file; closing the reader is already handled by try-with-resources.
 
-## 6. Lỗi thường gặp và cách xử lý
+## 6. Common Errors and How to Handle Them
 
-| Lỗi | Vì sao xảy ra | Cách xử lý |
+| Error | Why It Happens | How to Handle |
 | --- | --- | --- |
-| Dùng biến ngoài phạm vi | Biến được khai báo trong một khối hoặc tiêu đề `try` đã ra khỏi phạm vi | Khai báo biến ở khối bao ngoài nếu cần dùng ở nhiều vị trí; chỉ mở rộng phạm vi khi thật sự cần |
-| Đọc biến cục bộ trước khi gán | Biến cục bộ không có giá trị mặc định | Gán giá trị trên mọi nhánh trước khi sử dụng |
-| Dùng tài nguyên sau `close()` | Phạm vi biến vẫn còn nhưng tài nguyên đã đóng | Giới hạn việc sử dụng trong khối try-with-resources hoặc mở tài nguyên mới |
-| Dùng `try (resource)` với biến bị gán lại | Biến không còn `final` hoặc *effectively final* | Dùng một biến tài nguyên riêng, không thay đổi tham chiếu trong thời gian quản lý |
-| Đóng tài nguyên của bên gọi | Phương thức nhận nhầm tài nguyên được mượn là tài nguyên mình sở hữu | Quy định rõ ownership trong hợp đồng phương thức và để bên sở hữu đóng |
-| Đóng cùng tài nguyên ở nhiều nơi | Nhiều alias hoặc wrapper cùng thực hiện `close()` | Chọn một nơi quản lý vòng đời; hiểu wrapper có đóng tài nguyên bên dưới hay không |
-| Bỏ qua ngoại lệ khi đóng | `close()` có thể phát sinh ngoại lệ | Xử lý ngoại lệ chính và kiểm tra `getSuppressed()` khi cần chẩn đoán |
+| Using a variable out of scope | A variable declared in a block or `try` header has left scope | Declare the variable in an enclosing block if needed in multiple places; widen scope only when truly necessary |
+| Reading a local variable before assignment | Local variables have no default value | Assign a value on all branches before use |
+| Using a resource after `close()` | The variable is still in scope, but the resource is closed | Limit usage to the try-with-resources block or open a new resource |
+| Using `try (resource)` with a reassigned variable | The variable is no longer `final` or *effectively final* | Use a separate resource variable without changing the reference during management |
+| Closing the caller's resource | A method mistakenly treats a borrowed resource as its own | Define ownership clearly in the method contract and let the owner close it |
+| Closing the same resource in multiple places | Multiple aliases or wrappers perform `close()` | Choose one place to manage the lifecycle; understand whether a wrapper closes its underlying resource |
+| Ignoring exceptions during closing | `close()` can throw an exception | Handle the primary exception and inspect `getSuppressed()` when diagnosing |
 
-## 7. Quy tắc thực hành
+## 7. Practical Guidelines
 
-1. Đặt biến ở phạm vi hẹp nhất đủ đáp ứng nhu cầu sử dụng; phạm vi hẹp giúp giảm nhầm lẫn và hạn chế việc vô tình dùng sai biến.
-2. Phân biệt rõ biến còn truy cập được với đối tượng còn ở trạng thái hợp lệ để sử dụng.
-3. Dùng try-with-resources cho tài nguyên triển khai `AutoCloseable` khi đoạn mã hiện tại chịu trách nhiệm đóng tài nguyên.
-4. Từ Java 9, dùng `try (resource)` cho biến có sẵn khi biến đó là `final` hoặc *effectively final* và quyền quản lý việc đóng thuộc về đoạn mã hiện tại.
-5. Nếu phương thức chỉ mượn tài nguyên từ bên gọi, không tự đóng tài nguyên đó; mô tả rõ quy ước trong tên, tài liệu hoặc hợp đồng API.
-6. Với nhiều tài nguyên, xem xét thứ tự khởi tạo, thứ tự đóng và quan hệ giữa wrapper với tài nguyên bên dưới.
-7. Không dựa vào garbage collection để đóng file, socket, stream hoặc kết nối.
+1. Place variables in the narrowest scope that meets usage needs; narrow scope reduces confusion and limits accidental misuse.
+2. Clearly distinguish between a variable still being accessible and an object still being in a valid state for use.
+3. Use try-with-resources for objects implementing `AutoCloseable` when the current code is responsible for closing the resource.
+4. Starting in Java 9, use `try (resource)` for an existing variable when it is `final` or *effectively final* and closing responsibility belongs to the current code.
+5. If a method only borrows a resource from the caller, do not close it; document the convention in the name, documentation, or API contract.
+6. With multiple resources, consider initialization order, closing order, and the relationship between wrappers and underlying resources.
+7. Do not rely on garbage collection to close files, sockets, streams, or connections.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-- Một biến khai báo trong thân `if` có được dùng sau dấu `}` của `if` không? Không, vì nó đã ra khỏi phạm vi.
-- Một biến `BufferedReader` khai báo trước `try (reader)` có còn trong phạm vi sau khối `try` không? Có, nếu khối bao ngoài vẫn còn; tuy nhiên reader đã đóng.
-- Điều kiện để dùng biến có sẵn trong tiêu đề try-with-resources từ Java 9 là gì? Biến phải là `final` hoặc *effectively final* và có kiểu triển khai `AutoCloseable`.
-- Try-with-resources đóng nhiều tài nguyên theo thứ tự nào? Đóng ngược thứ tự khai báo, tức tài nguyên được khởi tạo sau sẽ đóng trước.
-- Phương thức nhận một stream do bên gọi mở có nên tự đóng stream không? Chỉ khi hợp đồng chuyển quyền quản lý việc đóng cho phương thức; nếu chỉ mượn, bên gọi tiếp tục chịu trách nhiệm.
+- Can a variable declared inside an `if` body be used after the closing `}` of the `if`? No, because it has gone out of scope.
+- Is a `BufferedReader` variable declared before `try (reader)` still in scope after the `try` block? Yes, if the enclosing block is still active; however, the reader is already closed.
+- What are the conditions for using an existing variable in the try-with-resources header starting in Java 9? The variable must be `final` or *effectively final*, and its type must implement `AutoCloseable`.
+- In what order does try-with-resources close multiple resources? In reverse order of declaration, meaning the resource initialized last is closed first.
+- Should a method receiving a stream opened by the caller close the stream itself? Only if the contract transfers closing responsibility to the method; if it is only borrowed, the caller retains responsibility.
 
-Điểm cần nhớ: **phạm vi quyết định nơi tên biến được phép xuất hiện; quyền quản lý tài nguyên quyết định ai phải đóng nó; trạng thái đóng quyết định tài nguyên còn dùng được hay không.** Java 9 cho phép dùng biến `final` hoặc *effectively final* đã có trong try-with-resources, nhưng không tự chuyển quyền sở hữu tài nguyên giữa các phần của chương trình.
+Key takeaway: **scope determines where a variable name may appear; resource ownership determines who must close it; closed state determines whether the resource is still usable.** Java 9 allows existing `final` or *effectively final* variables in try-with-resources, but it does not automatically transfer resource ownership between parts of a program.

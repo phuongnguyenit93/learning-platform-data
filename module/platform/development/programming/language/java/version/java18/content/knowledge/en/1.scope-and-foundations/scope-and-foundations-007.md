@@ -1,90 +1,90 @@
-# Kiểm tra module java.base và jdk.httpserver trên JDK đầy đủ hoặc runtime image tùy biến
+# Checking Modules java.base and jdk.httpserver on a Full JDK or Custom Runtime Image
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Hiểu vai trò khác nhau của `java.base` và `jdk.httpserver`, kiểm tra sự hiện diện của chúng trên JDK đầy đủ và custom runtime image, rồi tạo image tối giản bằng `jlink` để chạy Simple Web Server. Nội dung tập trung vào các module và công cụ còn áp dụng trên JDK hiện đại.
+> **Goal:** Understand the distinct roles of `java.base` and `jdk.httpserver`, check their presence on a full JDK and a custom runtime image, and create a minimal image with `jlink` to run Simple Web Server. The content focuses on modules and tools that continue to apply on modern JDKs.
 
-## 1. Vì sao cần kiểm tra module?
+## 1. Why Check Modules?
 
-Từ Java 9, Java Platform Module System (JPMS) chia nền tảng thành các module có tên. Một ứng dụng có thể chạy trên JDK đầy đủ nhưng thất bại khi được triển khai bằng runtime image tùy biến vì image chỉ chứa những module đã được liên kết.
+Since Java 9, the Java Platform Module System (JPMS) divides the platform into named modules. An application may run on a full JDK yet fail when deployed on a custom runtime image because the image only contains the linked modules.
 
-Hai module trong bài có vai trò rất khác:
+The two modules in this lesson have very different roles:
 
-- **`java.base`** chứa các API nền tảng như `java.lang`, `java.util`, `java.io`, `java.net`, `java.nio`, `java.time`, `java.lang.reflect` và `java.lang.invoke`. Đây là module nền tảng mà mọi module Java khác phụ thuộc trực tiếp hoặc gián tiếp.
-- **`jdk.httpserver`** là module đặc thù của JDK, cung cấp API HTTP server trong `com.sun.net.httpserver`, SPI thay thế implementation và công cụ `jwebserver`. Đây là module tùy chọn trong một runtime image tối giản.
+- **`java.base`** contains foundational APIs such as `java.lang`, `java.util`, `java.io`, `java.net`, `java.nio`, `java.time`, `java.lang.reflect`, and `java.lang.invoke`. It is the base module that every other Java module depends on directly or indirectly.
+- **`jdk.httpserver`** is a JDK-specific module providing the HTTP server API in `com.sun.net.httpserver`, the SPI for replacing its implementation, and the `jwebserver` tool. It is an optional module in a minimal runtime image.
 
-Với nội dung Java 18, sự phân chia này giúp xác định nơi chạy các ví dụ:
+For Java 18 topics, this split shows where examples run:
 
-| Thay đổi Java 18 | Module / công cụ liên quan | Ý nghĩa khi tạo runtime image |
+| Java 18 change | Related module / tool | Meaning when building a runtime image |
 |---|---|---|
-| JEP 400 — UTF-8 by Default | `java.base`, đặc biệt `java.nio.charset` | Module nền tảng luôn có trong runtime image |
-| JEP 408 — Simple Web Server | `jdk.httpserver`, `jwebserver`, `SimpleFileServer` | Phải giữ module này nếu ứng dụng cần API hoặc server tĩnh |
-| JEP 413 — Javadoc snippet | Công cụ `javadoc` / standard doclet thuộc JDK | Công cụ tạo tài liệu thường chạy từ JDK build, không phải trách nhiệm của runtime image tối giản |
-| JEP 418 — Internet-Address Resolution SPI | `java.base`, `java.net.spi` | API nằm trong module nền tảng |
-| JEP 416 — Core reflection dùng MethodHandle | `java.base`, `java.lang.reflect` và `java.lang.invoke` | API và triển khai runtime cốt lõi có trong module nền tảng |
+| JEP 400 — UTF-8 by Default | `java.base`, especially `java.nio.charset` | Base module is always present in a runtime image |
+| JEP 408 — Simple Web Server | `jdk.httpserver`, `jwebserver`, `SimpleFileServer` | Must retain this module if the app needs the API or static server |
+| JEP 413 — Javadoc snippets | `javadoc` tool / standard doclet in the JDK | Documentation generation usually runs from the build JDK, not a minimal runtime image's job |
+| JEP 418 — Internet-Address Resolution SPI | `java.base`, `java.net.spi` | API resides in the base module |
+| JEP 416 — Core reflection using MethodHandle | `java.base`, `java.lang.reflect`, and `java.lang.invoke` | API and core runtime implementation live in the base module |
 
-**Không nên kết luận rằng mọi tính năng của Java 18 nằm trong một module mới.** JEP 408 bổ sung Simple Web Server vào module `jdk.httpserver` vốn đã tồn tại từ Java 9; các API liên quan JEP 400, 416 và 418 thuộc `java.base`. Bản thân module `java.base` và `jdk.httpserver` đều có mốc `Since: 9` ở cấp module, nhưng các package và API bên trong có lịch sử riêng.
+**Do not conclude that all Java 18 features live in one new module.** JEP 408 added Simple Web Server to `jdk.httpserver`, which already existed since Java 9; APIs related to JEP 400, 416, and 418 belong to `java.base`. Both `java.base` and `jdk.httpserver` have module-level `Since: 9`, while individual packages and APIs inside have their own histories.
 
-## 2. Hiểu hai module trước khi chạy lệnh
+## 2. Understanding Both Modules Before Running Commands
 
-### 2.1. `java.base`: nền tảng bắt buộc
+### 2.1. `java.base`: The Mandatory Foundation
 
-Tài liệu API JDK mô tả `java.base` là module định nghĩa các API nền tảng của Java SE. Những package thường dùng gồm:
+JDK API documentation defines `java.base` as the module defining the foundational APIs of Java SE. Commonly used packages include:
 
-| Package | Vai trò | Liên hệ với bài Java 18 |
+| Package | Role | Connection to Java 18 lessons |
 |---|---|---|
-| `java.lang` | Kiểu cơ bản của ngôn ngữ, `String`, `Class`, `System`, `Runtime` | Mọi chương trình Java đều dùng |
-| `java.util` | Collections, `ServiceLoader`, properties, tiện ích | Có thể dùng khi kiểm tra provider hoặc cấu hình |
-| `java.io` | Stream và I/O | Đọc/ghi dữ liệu |
-| `java.net` và `java.net.spi` | Mạng và các SPI liên quan | `InetAddressResolverProvider` của JEP 418 |
-| `java.nio`, `java.nio.charset`, `java.nio.file` | Buffer, charset, file system | UTF-8 mặc định JEP 400 |
+| `java.lang` | Core language types, `String`, `Class`, `System`, `Runtime` | Used by every Java program |
+| `java.util` | Collections, `ServiceLoader`, properties, utilities | Useful when inspecting providers or config |
+| `java.io` | Streams and I/O | Reading/writing data |
+| `java.net` and `java.net.spi` | Networking and related SPIs | `InetAddressResolverProvider` from JEP 418 |
+| `java.nio`, `java.nio.charset`, `java.nio.file` | Buffers, charsets, filesystem | Default UTF-8 from JEP 400 |
 | `java.lang.reflect` | Reflection | `Method`, `Field`, `Constructor` |
-| `java.lang.invoke` | Method handles và dynamic invocation | `MethodHandle`, `MethodHandles` của JEP 416 |
-| `java.time` | Ngày, giờ và khoảng thời gian | API thời gian hiện đại |
+| `java.lang.invoke` | Method handles and dynamic invocation | `MethodHandle`, `MethodHandles` from JEP 416 |
+| `java.time` | Dates, times, and durations | Modern date/time API |
 
-Mọi module đều có quan hệ phụ thuộc ngầm (mandated) tới `java.base`; vì vậy ứng dụng thông thường không cần thêm `requires java.base;` vào `module-info.java`.
+Every module has an implicit (mandated) dependence on `java.base`; therefore ordinary applications do not need to add `requires java.base;` to `module-info.java`.
 
-Một runtime image Java hợp lệ luôn cần `java.base`. Khi tạo image bằng `jlink`, module này được giải quyết như dependency nền tảng. Không thể tạo một runtime Java bình thường mà loại bỏ `java.base` để giảm dung lượng.
+A valid Java runtime image always requires `java.base`. When building an image with `jlink`, this module is resolved as a foundational dependency. You cannot create a normal Java runtime that omits `java.base` to save space.
 
-### 2.2. `jdk.httpserver`: module đặc thù của JDK
+### 2.2. `jdk.httpserver`: A JDK-Specific Module
 
-`jdk.httpserver` cung cấp:
+`jdk.httpserver` provides:
 
-- `com.sun.net.httpserver`: API HTTP server cấp cao, có các kiểu như `HttpServer`, `HttpsServer`, `HttpHandler`, `HttpExchange`.
-- `com.sun.net.httpserver.spi`: SPI cho phép thay thế implementation của HTTP server.
-- `SimpleFileServer`: server HTTP tĩnh đơn giản dành cho thử nghiệm, phát triển và gỡ lỗi.
-- Công cụ `jwebserver`: cách khởi chạy Simple Web Server từ dòng lệnh.
+- `com.sun.net.httpserver`: high-level HTTP server API featuring types like `HttpServer`, `HttpsServer`, `HttpHandler`, and `HttpExchange`.
+- `com.sun.net.httpserver.spi`: SPI allowing replacement of the HTTP server implementation.
+- `SimpleFileServer`: simple static HTTP server for testing, development, and debugging.
+- The `jwebserver` tool: command-line entry point to launch Simple Web Server.
 
-JDK 27 API specification ghi rõ module này là **JDK-specific**, có `Since: 9` và cung cấp công cụ `jwebserver`. JEP 408 giới thiệu Simple Web Server trong Java 18; vì vậy cần phân biệt **tuổi đời module** với **thời điểm bổ sung tính năng**.
+The JDK 27 API specification notes this module is **JDK-specific**, has `Since: 9`, and provides the `jwebserver` tool. JEP 408 introduced Simple Web Server in Java 18; therefore distinguish **module age** from **when a feature was added**.
 
-Một module đặc thù JDK không đồng nghĩa với một API nội bộ không dùng được. `jdk.httpserver` có API được tài liệu JDK công bố, nhưng ứng dụng cần kiểm tra nó có trong runtime image và khai báo module phù hợp.
+A JDK-specific module does not mean an unusable internal API. `jdk.httpserver` has APIs published in JDK documentation, yet applications must ensure it is present in the runtime image and declare the module dependency appropriately.
 
-### 2.3. `java.base` không thay thế `jdk.httpserver`
+### 2.3. `java.base` Does Not Replace `jdk.httpserver`
 
-`java.base` có các API mạng tổng quát như `java.net`, `java.nio.channels` và SPI phân giải địa chỉ. Những API đó không tự cung cấp `HttpServer` hoặc `SimpleFileServer`.
+`java.base` contains general networking APIs such as `java.net`, `java.nio.channels`, and the address-resolution SPI. Those APIs do not automatically provide `HttpServer` or `SimpleFileServer`.
 
-Ví dụ:
+For example:
 
-- Dùng `InetAddress.getByName` hoặc `InetAddressResolverProvider`: thuộc `java.base`.
-- Dùng `com.sun.net.httpserver.HttpServer` hoặc `SimpleFileServer`: cần `jdk.httpserver`.
-- Dùng `jwebserver`: cần module `jdk.httpserver` và công cụ/entry point tương ứng.
+- Using `InetAddress.getByName` or `InetAddressResolverProvider`: belongs to `java.base`.
+- Using `com.sun.net.httpserver.HttpServer` or `SimpleFileServer`: requires `jdk.httpserver`.
+- Using `jwebserver`: requires module `jdk.httpserver` and the corresponding tool/entry point.
 
-Vì vậy, một image chỉ chứa `java.base` vẫn có thể chạy nhiều ứng dụng Java, nhưng không thể chạy code tham chiếu `com.sun.net.httpserver` nếu thiếu module `jdk.httpserver`.
+Consequently, an image containing only `java.base` can still run many Java applications, yet cannot run code referencing `com.sun.net.httpserver` if `jdk.httpserver` is absent.
 
-## 3. Phân biệt JDK đầy đủ và custom runtime image
+## 3. Distinguishing a Full JDK From a Custom Runtime Image
 
-### 3.1. JDK đầy đủ
+### 3.1. Full JDK
 
-Một bộ JDK đầy đủ thường có:
+A full JDK normally contains:
 
 - Runtime launcher `java`.
 - Compiler `javac`.
-- Công cụ tài liệu `javadoc`.
-- Công cụ liên kết image `jlink`.
-- Các module trong thư mục module/JMOD của JDK, bao gồm `java.base` và `jdk.httpserver` trong các bản phân phối JDK đầy đủ thông thường.
-- Công cụ `jwebserver` khi module/tool được nhà phân phối đóng gói.
+- Documentation tool `javadoc`.
+- Image linker tool `jlink`.
+- Platform modules in the JDK's module/JMOD directory, including `java.base` and `jdk.httpserver` in typical full JDK distributions.
+- The `jwebserver` tool when packaged with the module/tool by the distributor.
 
-Có thể kiểm tra bằng:
+You can check with:
 
 ~~~shell
 java --version
@@ -93,31 +93,31 @@ jwebserver --version
 jlink --version
 ~~~
 
-Trên Windows, các lệnh trên thường có executable `.exe` nhưng không cần gõ phần đuôi.
+On Windows, the commands above typically correspond to `.exe` executables, though typing the suffix is unnecessary.
 
-Không nên chỉ kiểm tra thư mục `bin` rồi kết luận module đã được resolve. Một JDK có thể chứa module nhưng module không nằm trong graph đã resolve của một ứng dụng cụ thể. `java --list-modules` cho biết các module quan sát được trong runtime image; `java --describe-module` cho biết descriptor của module. Khi cần xem graph được resolve lúc khởi chạy ứng dụng, dùng thêm `--show-module-resolution`.
+Do not merely check the `bin` directory and conclude a module is resolved. A JDK may contain a module while that module is not in the resolved graph of a given application. `java --list-modules` lists observable modules in the runtime image; `java --describe-module` prints a module's descriptor. To inspect the graph resolved at application startup, add `--show-module-resolution`.
 
-### 3.2. Custom runtime image do `jlink` tạo
+### 3.2. Custom Runtime Image Created by `jlink`
 
-`jlink` liên kết một tập module cùng các dependency bắc cầu của chúng thành runtime image tùy biến. Mục tiêu thường là giảm thành phần triển khai, chỉ giữ API và module mà ứng dụng cần.
+`jlink` links a set of modules together with their transitive dependencies into a custom runtime image. The usual goal is reducing deployment footprint, keeping only the APIs and modules the application needs.
 
-Image thường có launcher `bin/java` và cấu trúc runtime riêng. Nó **không phải JDK đầy đủ** chỉ vì có thể chạy chương trình Java.
+The image normally contains a `bin/java` launcher and its own runtime layout. It is **not a full JDK** just because it can execute Java programs.
 
-Một image tối giản có thể không có:
+A minimal image may lack:
 
-- `javac` để biên dịch source.
-- `javadoc` để tạo tài liệu.
-- `jlink` để tạo image tiếp theo.
-- `jwebserver` như một executable riêng.
-- Các module JDK tùy chọn mà ứng dụng không yêu cầu.
+- `javac` to compile source code.
+- `javadoc` to generate docs.
+- `jlink` to build further images.
+- `jwebserver` as a standalone executable.
+- Optional JDK modules not requested by the application.
 
-Điều này không phải lỗi. Nếu ứng dụng chỉ cần chạy và các module đã đủ, runtime image tối giản là kết quả đúng. Nếu cần compiler hoặc tool khác ở môi trường build, dùng JDK đầy đủ cho build; không cần nhồi tất cả công cụ vào runtime production.
+This is not an error. If the application only needs to run and its required modules are included, a minimal runtime image is the intended result. If a compiler or other tools are needed in build environments, use a full JDK for builds; there is no need to pack every tool into a production runtime.
 
-### 3.3. Quan hệ giữa module được chọn và dependency
+### 3.3. Relationship Between Selected Modules and Dependencies
 
-`jlink --add-modules` chỉ định các **root module**. `jlink` tự resolve và thêm các dependency bắc cầu cần thiết.
+`jlink --add-modules` specifies **root modules**. `jlink` resolves and adds required transitive dependencies automatically.
 
-Ví dụ, khi chọn `jdk.httpserver`, `java.base` sẽ có trong image vì module HTTP server phụ thuộc nền tảng Java. Không cần khai báo một danh sách mọi module phụ thuộc bằng tay.
+For instance, when selecting `jdk.httpserver`, `java.base` is included in the image because the HTTP server module depends on the Java base platform. You do not need to list every dependency manually.
 
 ~~~text
 jlink --add-modules jdk.httpserver
@@ -129,104 +129,104 @@ jlink --add-modules jdk.httpserver
        Resolve requires dependencies
                  |
                  v
-       Runtime image có jdk.httpserver
-       và các dependency, gồm java.base
+       Runtime image with jdk.httpserver
+       and dependencies, including java.base
 ~~~
 
-Nếu ứng dụng có module riêng khai báo `requires jdk.httpserver;`, khi chọn module ứng dụng làm root thì resolver sẽ đưa module HTTP server và dependency của nó vào image. Nếu code dùng API qua reflection hoặc cấu hình runtime mà không có quan hệ `requires` rõ ràng, có thể cần thêm module làm root tường minh.
+If an application has its own module declaring `requires jdk.httpserver;`, choosing the application module as root causes the resolver to include the HTTP server module and its dependencies in the image. If code uses APIs via reflection or runtime configuration without an explicit `requires` edge, you may need to add the module explicitly as a root.
 
-## 4. Kiểm tra trên JDK đầy đủ
+## 4. Checking on a Full JDK
 
-### 4.1. Liệt kê module đang quan sát được
+### 4.1. List Observable Modules
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~shell
 java --list-modules | grep -E '^(java.base|jdk.httpserver)@'
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 java --list-modules |
     Select-String '^(java\.base|jdk\.httpserver)@'
 ~~~
 
-Trong JDK đầy đủ thông thường, kết quả sẽ có dạng:
+On a typical full JDK, output looks like:
 
 ~~~text
 java.base@27
 jdk.httpserver@27
 ~~~
 
-Số phiên bản hiển thị tùy JDK cài đặt. Dùng lệnh sau để xem toàn bộ danh sách nếu cần:
+The version number varies by installed JDK. Run the following to inspect the full list if needed:
 
 ~~~shell
 java --list-modules
 ~~~
 
-**Cách diễn giải:**
+**How to interpret:**
 
-- Có `java.base`: runtime có module nền tảng.
-- Có `jdk.httpserver`: module HTTP server có trong tập module quan sát được của runtime hiện tại.
-- Không có `jdk.httpserver`: có thể đang dùng custom runtime image hoặc bản phân phối đã lược module; kiểm tra JDK home và danh sách module đầy đủ.
+- `java.base` present: runtime has the base module.
+- `jdk.httpserver` present: the HTTP server module is in the current runtime's observable modules.
+- `jdk.httpserver` missing: you may be running a custom runtime image or trimmed distribution; check the JDK home and full module list.
 
-### 4.2. Mô tả từng module
+### 4.2. Describe Each Module
 
 ~~~shell
 java --describe-module java.base
 java --describe-module jdk.httpserver
 ~~~
 
-Lệnh đầu cho biết module nền tảng, package export và các service liên quan. Lệnh thứ hai cho biết package `com.sun.net.httpserver`, SPI và mô tả module JDK HTTP server.
+The first command displays the base module, exported packages, and related services. The second displays the `com.sun.net.httpserver` package, SPI, and JDK HTTP server module metadata.
 
-Trên Windows, nếu cần chỉ định một JDK cụ thể:
+On Windows, to target a specific JDK:
 
 ~~~powershell
 & (Join-Path $env:JAVA_HOME 'bin/java.exe') --describe-module java.base
 & (Join-Path $env:JAVA_HOME 'bin/java.exe') --describe-module jdk.httpserver
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~shell
 "$JAVA_HOME/bin/java" --describe-module java.base
 "$JAVA_HOME/bin/java" --describe-module jdk.httpserver
 ~~~
 
-Lệnh `--describe-module` kiểm tra descriptor của module theo góc nhìn runtime đang được gọi; nó không tự chứng minh module đã được resolve vào graph của ứng dụng. Nếu dùng nhầm executable qua PATH, kết quả có thể không mô tả JDK bạn dự định kiểm tra.
+`--describe-module` inspects the module descriptor from the perspective of the invoked runtime; it does not prove the module is resolved into an application's module graph. If `PATH` picks the wrong executable, the output will not describe the JDK you intended to inspect.
 
-Để xem module graph của một ứng dụng modular đang khởi chạy:
+To see the module graph of a modular application at startup:
 
 ~~~shell
 java --show-module-resolution -m com.example.preview/com.example.preview.Main
 ~~~
 
-Đầu ra liệt kê các module được resolve và quan hệ phụ thuộc. Thay tên module/lớp main bằng entry point của ứng dụng thực tế.
+Output lists resolved modules and dependency edges. Replace module/main class names with your actual application entry point.
 
-### 4.3. Kiểm tra module file trong JDK đầy đủ
+### 4.3. Inspect Module Files in a Full JDK
 
-JDK đầy đủ thường có thư mục `jmods`. Có thể xem descriptor của module:
+A full JDK normally contains a `jmods` directory. You can inspect a module's descriptor:
 
 ~~~shell
 jmod describe "$JAVA_HOME/jmods/jdk.httpserver.jmod"
 jmod describe "$JAVA_HOME/jmods/java.base.jmod"
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 jmod describe (Join-Path $env:JAVA_HOME 'jmods/jdk.httpserver.jmod')
 jmod describe (Join-Path $env:JAVA_HOME 'jmods/java.base.jmod')
 ~~~
 
-`jmod describe` đọc metadata của file JMOD. Nó hữu ích để kiểm tra module có trong bộ JDK dùng để tạo image hay không; nó không chứng minh module đã được resolve vào một runtime image đang chạy. Muốn kiểm tra image, chạy `bin/java --list-modules` từ chính image đó.
+`jmod describe` reads metadata from a JMOD file. It helps check whether a module exists in the JDK used to build images; it does not prove a module was resolved into a running runtime image. To inspect an image, run `bin/java --list-modules` from that image itself.
 
-Một runtime image do `jlink` tạo thường không chứa thư mục `jmods` như JDK đầy đủ. Đừng dùng việc thiếu JMOD trong image để kết luận module đã bị xóa khỏi runtime.
+A custom runtime image created by `jlink` typically does not contain a `jmods` directory like a full JDK. Do not treat the absence of JMOD files in an image as proof that modules were stripped from the runtime.
 
-## 5. Kiểm tra công cụ `jwebserver` trên JDK đầy đủ
+## 5. Checking `jwebserver` on a Full JDK
 
-### 5.1. Kiểm tra lệnh và module
+### 5.1. Check Command and Module
 
 ~~~shell
 jwebserver --version
@@ -234,53 +234,53 @@ jwebserver --help
 java --describe-module jdk.httpserver
 ~~~
 
-`jwebserver` là công cụ của module `jdk.httpserver`. Theo tool specification JDK 27, nó phục vụ một cây thư mục tĩnh qua HTTP/1.1, hỗ trợ `GET` và `HEAD`; không hỗ trợ HTTPS hay HTTP/2.
+`jwebserver` is a tool of module `jdk.httpserver`. Per the JDK 27 tool specification, it serves a static directory tree over HTTP/1.1, supporting `GET` and `HEAD`; it does not support HTTPS or HTTP/2.
 
-Mặc định server bind loopback và cổng 8000. Có thể chọn thư mục và địa chỉ:
+By default the server binds loopback and port 8000. You can choose directory and address:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8000 -d public
 ~~~
 
-Từ terminal khác:
+From another terminal:
 
 ~~~shell
 curl -I http://127.0.0.1:8000/
 ~~~
 
-Dừng bằng `Ctrl+C`. Dùng thư mục thử nghiệm không chứa secret hoặc file cấu hình nhạy cảm.
+Stop with `Ctrl+C`. Use a test directory containing no secrets or sensitive config files.
 
-### 5.2. Khởi chạy qua module entry point
+### 5.2. Launching via the Module Entry Point
 
-Tài liệu module cho biết entry point của `jdk.httpserver` cũng có thể chạy qua:
+Module documentation notes that `jdk.httpserver`'s entry point can also be launched via:
 
 ~~~shell
 java -m jdk.httpserver
 ~~~
 
-Có thể truyền các tùy chọn tương tự:
+You can pass the same options:
 
 ~~~shell
 java -m jdk.httpserver -b 127.0.0.1 -p 8000 -d public
 ~~~
 
-Cách này đặc biệt hữu ích trong custom runtime image: image có thể không chứa executable riêng `jwebserver` nhưng có launcher `java` và module `jdk.httpserver`. Nếu module có main entry point, `java -m` khởi chạy nó trực tiếp.
+This is especially useful in a custom runtime image: the image might lack a standalone `jwebserver` executable while containing the `java` launcher and the `jdk.httpserver` module. If a module defines a main entry point, `java -m` launches it directly.
 
-**Không nhầm công cụ với API:** `jwebserver` là cách dùng nhanh cho tệp tĩnh; `com.sun.net.httpserver.SimpleFileServer` là API để tạo và quản lý server từ code; `HttpServer`/`HttpsServer` là API cấp cao hơn cho handler ứng dụng. Simple Web Server vẫn không phải web server production đầy đủ.
+**Do not confuse tool with API:** `jwebserver` is the quick way to serve static files; `com.sun.net.httpserver.SimpleFileServer` is the API to create and manage the server in code; `HttpServer`/`HttpsServer` are higher-level APIs for application handlers. Simple Web Server is still not a full production web server.
 
-## 6. Tạo custom runtime image chỉ với module HTTP server và dependency
+## 6. Building a Custom Runtime Image With Only HTTP Server and Dependencies
 
-### 6.1. Image thử nghiệm chỉ để chạy Simple Web Server
+### 6.1. Test Image Just for Running Simple Web Server
 
-Dùng `jlink` từ một JDK đầy đủ. Tại thư mục làm việc, chạy:
+Use `jlink` from a full JDK. In a working directory, run:
 
 ~~~shell
 jlink --add-modules jdk.httpserver --output http-runtime
 ~~~
 
-`jlink` sẽ đưa `jdk.httpserver` và dependency bắc cầu cần thiết vào image. `java.base` luôn được resolve vì là nền tảng bắt buộc.
+`jlink` places `jdk.httpserver` and its required transitive dependencies into the image. `java.base` is always resolved as the mandatory foundation.
 
-Kiểm tra image vừa tạo trên Linux/macOS:
+Verify the generated image on Linux/macOS:
 
 ~~~shell
 ./http-runtime/bin/java --list-modules
@@ -288,7 +288,7 @@ Kiểm tra image vừa tạo trên Linux/macOS:
 ./http-runtime/bin/java --describe-module jdk.httpserver
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\http-runtime\bin\java.exe --list-modules
@@ -296,35 +296,35 @@ Trên Windows PowerShell:
 .\http-runtime\bin\java.exe --describe-module jdk.httpserver
 ~~~
 
-Kết quả cần có cả `java.base` và `jdk.httpserver`. Image cũng có thể chứa các dependency khác do module resolution đưa vào; đừng kỳ vọng chỉ đúng hai module. Danh sách này xác nhận module có trong image, còn graph thực tế của ứng dụng phụ thuộc entry point và các tùy chọn khởi chạy.
+The output should contain both `java.base` and `jdk.httpserver`. The image may also include other dependencies pulled in by module resolution; do not expect strictly two modules. This list confirms modules are present in the image, while an application's actual graph depends on entry points and startup options.
 
-### 6.2. Chạy server trong image
+### 6.2. Running the Server Inside the Image
 
-Nếu image có module `jdk.httpserver`, thử:
+If the image includes `jdk.httpserver`, try:
 
 ~~~shell
 ./http-runtime/bin/java -m jdk.httpserver -b 127.0.0.1 -p 8000 -d public
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\http-runtime\bin\java.exe -m jdk.httpserver -b 127.0.0.1 -p 8000 -d public
 ~~~
 
-Nếu server khởi động, mở `http://127.0.0.1:8000/` hoặc gửi HEAD request. Phép thử này xác nhận cả module lẫn entry point hoạt động trong image.
+If the server starts, open `http://127.0.0.1:8000/` or send a HEAD request. This test verifies both the module and entry point work inside the image.
 
-Image được tạo cho mục đích runtime; không giả định nó có `javac`, `javadoc` hay `jlink`. Tạo image bằng JDK đầy đủ, sau đó kiểm tra image qua launcher của chính nó.
+The created image is for runtime execution; do not expect it to contain `javac`, `javadoc`, or `jlink`. Build images with a full JDK, then test the image via its own launcher.
 
-### 6.3. Tạo launcher có tên riêng (tùy chọn)
+### 6.3. Creating a Named Launcher (Optional)
 
-Nếu muốn gọi `jwebserver` bằng tên riêng trong image, có thể yêu cầu `jlink` tạo launcher:
+If you want to invoke `jwebserver` by its own name inside the image, instruct `jlink` to create a launcher:
 
 ~~~shell
 jlink --add-modules jdk.httpserver --launcher jwebserver=jdk.httpserver --output http-runtime
 ~~~
 
-Trên Linux/macOS có thể viết nhiều dòng:
+On Linux/macOS you can split across lines:
 
 ~~~shell
 jlink --add-modules jdk.httpserver \
@@ -332,7 +332,7 @@ jlink --add-modules jdk.httpserver \
   --output http-runtime
 ~~~
 
-Trên PowerShell có thể dùng dấu nối dòng backtick; ví dụ:
+On PowerShell you can use the backtick line continuation; for example:
 
 ~~~powershell
 jlink --add-modules jdk.httpserver `
@@ -340,13 +340,13 @@ jlink --add-modules jdk.httpserver `
       --output http-runtime
 ~~~
 
-Launcher do `jlink` tạo có tên `jwebserver` và trỏ đến main entry của module. Nếu không cần tên lệnh riêng, dùng `bin/java -m jdk.httpserver` là đủ. Luôn kiểm tra `http-runtime/bin` sau khi link thay vì giả định mọi file launcher từ JDK đầy đủ được sao chép nguyên vẹn.
+The launcher created by `jlink` is named `jwebserver` and points to the module's main entry point. If a custom command name is unnecessary, `bin/java -m jdk.httpserver` suffices. Always inspect `http-runtime/bin` after linking instead of assuming all launcher files from a full JDK are copied intact.
 
-## 7. Tạo image cho ứng dụng modular dùng `jdk.httpserver`
+## 7. Building an Image for a Modular Application Using `jdk.httpserver`
 
-### 7.1. Khai báo dependency trong module ứng dụng
+### 7.1. Declaring the Dependency in the Application Module
 
-Ví dụ module ứng dụng `com.example.preview` dùng `SimpleFileServer`:
+Example application module `com.example.preview` using `SimpleFileServer`:
 
 ~~~java
 module com.example.preview {
@@ -354,7 +354,7 @@ module com.example.preview {
 }
 ~~~
 
-Trong class main:
+In the main class:
 
 ~~~java
 package com.example.preview;
@@ -377,11 +377,11 @@ public final class Main {
 }
 ~~~
 
-Ở đây `requires jdk.httpserver;` là dependency tường minh. Module resolution sẽ tìm `jdk.httpserver` và các dependency của nó. `java.base` vẫn được yêu cầu ngầm, không cần ghi thêm.
+Here `requires jdk.httpserver;` is an explicit dependency. Module resolution locates `jdk.httpserver` and its dependencies. `java.base` remains implicitly required and does not need to be listed.
 
-### 7.2. Biên dịch module ứng dụng
+### 7.2. Compiling the Application Module
 
-Giả sử cấu trúc source và output:
+Assume source and output layout:
 
 ~~~text
 src/
@@ -391,7 +391,7 @@ src/
 mods/
 ~~~
 
-Dùng JDK đầy đủ:
+Using a full JDK:
 
 ~~~shell
 javac \
@@ -400,11 +400,11 @@ javac \
   src/com.example.preview/com/example/preview/Main.java
 ~~~
 
-Javac dùng các module hệ thống của JDK đang chạy để giải quyết `requires jdk.httpserver;`. Nếu biên dịch không tìm thấy module, kiểm tra compiler có thuộc JDK đầy đủ và module đó có trong JDK đang dùng hay không. Trên Windows PowerShell, dấu phân cách module path của lệnh jlink ở phần tiếp theo khác Linux/macOS.
+`javac` uses the system modules of the running JDK to resolve `requires jdk.httpserver;`. If compilation cannot find the module, check whether the compiler belongs to a full JDK and whether that module exists in the JDK in use. On Windows PowerShell, the module path separator in the next `jlink` command differs from Linux/macOS.
 
-### 7.3. Liên kết image chứa ứng dụng
+### 7.3. Linking an Image Containing the Application
 
-Với output module đã biên dịch trong thư mục `mods`:
+With the compiled module output in `mods`:
 
 ~~~shell
 jlink --module-path "$JAVA_HOME/jmods:mods" \
@@ -413,174 +413,174 @@ jlink --module-path "$JAVA_HOME/jmods:mods" \
   --output preview-image
 ~~~
 
-Trên Windows, dấu phân cách nhiều phần tử module path là dấu chấm phẩy:
+On Windows, the separator between multiple module path elements is a semicolon:
 
 ~~~powershell
 $modulePath = "$env:JAVA_HOME/jmods;mods"
 jlink --module-path $modulePath --add-modules com.example.preview --launcher preview=com.example.preview/com.example.preview.Main --output preview-image
 ~~~
 
-Vì `com.example.preview` khai báo `requires jdk.httpserver;`, module server sẽ được resolve vào image. `java.base` cũng được đưa vào như dependency bắt buộc. Có thể thêm `jdk.httpserver` tường minh vào `--add-modules` nếu muốn thể hiện nó là root module độc lập, nhưng dependency khai báo trong module descriptor đã đủ cho trường hợp này.
+Because `com.example.preview` declares `requires jdk.httpserver;`, the HTTP server module is resolved into the image. `java.base` is also included as a mandatory dependency. You can add `jdk.httpserver` explicitly to `--add-modules` to signal it as an independent root module, though the dependency declared in the module descriptor is sufficient here.
 
-Chạy launcher:
+Run the launcher:
 
 ~~~shell
 ./preview-image/bin/preview public
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\preview-image\bin\preview.bat public
 ~~~
 
-Sau đó kiểm tra bằng browser hoặc `curl -I`. Với ứng dụng thật, cần đóng gói tài nguyên, cấu hình port và quản lý vòng đời server theo yêu cầu sản phẩm.
+Then test with a browser or `curl -I`. For real applications, package assets, configure ports, and manage server lifecycle according to product requirements.
 
-## 8. Dùng `jdeps` để hỗ trợ xác định module cần thiết
+## 8. Using `jdeps` to Help Identify Required Modules
 
-Khi ứng dụng lớn, không nên tự đoán danh sách module. `jdeps` có thể phân tích phụ thuộc tĩnh và đề xuất module platform cần cho một JAR hoặc module:
+For larger applications, do not guess the module list. `jdeps` can analyze static dependencies and suggest platform modules needed by a JAR or module:
 
 ~~~shell
 jdeps --print-module-deps --recursive app.jar
 ~~~
 
-Với ứng dụng modular hoặc có dependency trên module path, chỉ định đường dẫn phù hợp:
+For modular applications or dependencies on the module path, specify the appropriate path:
 
 ~~~shell
 jdeps --print-module-deps --recursive --module-path "mods:lib/*" app.jar
 ~~~
 
-Kết quả là danh sách module cần thiết theo phân tích tĩnh. Có thể dùng danh sách này làm đầu vào cho `jlink --add-modules`, sau đó bổ sung module cần thiết do cấu hình runtime, service loading hoặc reflection.
+The output is a list of required modules according to static analysis. You can feed this list into `jlink --add-modules`, then add modules needed due to runtime config, service loading, or reflection.
 
-**Giới hạn của jdeps:** phân tích bytecode tĩnh không thể luôn suy ra lớp được tải bằng tên từ cấu hình, resource, reflection, JNI hoặc mọi provider được chọn động. Nếu ứng dụng dùng ServiceLoader, xem xét `jlink --bind-services` và xác minh provider cần thiết có trong image. Không dùng `jdeps` như bằng chứng tuyệt đối rằng image đã chứa mọi thứ ứng dụng cần.
+**Limits of `jdeps`:** static bytecode analysis cannot always infer classes loaded by name from config, resources, reflection, JNI, or dynamically selected providers. If the application uses `ServiceLoader`, consider `jlink --bind-services` and verify needed providers exist in the image. Do not treat `jdeps` as absolute proof an image contains everything the application needs.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Chạy `jdeps` trên artefact và dependency thực tế.
-2. Kiểm tra module descriptor (`module-info`) và `uses/provides` nếu có.
-3. Xác định module cần thêm tường minh như `jdk.httpserver`.
-4. Tạo image bằng `jlink`.
-5. Chạy `java --list-modules` từ image.
-6. Chạy smoke/integration test trên chính image đó.
-7. Khi thay dependency hoặc JDK patch, tạo lại image và chạy lại test.
+1. Run `jdeps` on actual artifacts and dependencies.
+2. Inspect module descriptors (`module-info`) and any `uses`/`provides`.
+3. Identify modules that must be added explicitly, such as `jdk.httpserver`.
+4. Build the image with `jlink`.
+5. Run `java --list-modules` from the image.
+6. Run smoke/integration tests on that image itself.
+7. When dependencies or JDK patches change, rebuild the image and re-run tests.
 
-## 9. Hiểu đúng service binding và module resolution
+## 9. Understanding Service Binding and Module Resolution Properly
 
-### 9.1. Module dependency và service provider là hai việc khác nhau
+### 9.1. Module Dependencies and Service Providers Are Different Things
 
-`requires` biểu thị module phụ thuộc module khác trong graph. `uses`/`provides` mô tả quan hệ dịch vụ thông qua ServiceLoader.
+`requires` expresses a module depending on another module in the graph. `uses`/`provides` describes service relationships via `ServiceLoader`.
 
-- `requires jdk.httpserver` cho biết ứng dụng cần module HTTP server.
-- `uses com.sun.net.httpserver.spi.HttpServerProvider` cho biết module dùng service provider.
-- `provides ... with ...` khai báo module cung cấp implementation.
-- `jlink --bind-services` yêu cầu linker đưa các provider phù hợp và dependency của chúng vào image.
+- `requires jdk.httpserver` states the application needs the HTTP server module.
+- `uses com.sun.net.httpserver.spi.HttpServerProvider` states a module consumes a service provider.
+- `provides ... with ...` declares a module supplies an implementation.
+- `jlink --bind-services` asks the linker to include matching providers and their dependencies in the image.
 
-Không phải ứng dụng nào cũng cần `--bind-services`. Nếu chỉ dùng implementation mặc định đã có trong module `jdk.httpserver`, trước tiên kiểm tra module graph và chạy thử. Nếu ứng dụng phụ thuộc provider bên ngoài, cần xác định provider module và dùng service binding hoặc thêm module tương ứng theo yêu cầu.
+Not every application needs `--bind-services`. If using only the default implementation already built into `jdk.httpserver`, check the module graph and test first. If the application depends on external providers, identify the provider module and use service binding or add the module explicitly as required.
 
-### 9.2. Kiểm tra provider có sẵn
+### 9.2. Checking Available Providers
 
-`jlink` hỗ trợ:
+`jlink` supports:
 
 ~~~shell
 jlink --suggest-providers com.sun.net.httpserver.spi.HttpServerProvider
 ~~~
 
-Lệnh này giúp xem module provider quan sát được trên module path. Nó không tự cài provider và không thay cho kiểm tra cấu hình runtime thực tế.
+This command shows provider modules visible on the module path. It does not install providers automatically and does not replace testing the actual runtime configuration.
 
-Khi dùng custom runtime image, ghi rõ service provider nào phải có, module nào cung cấp và cách ứng dụng tìm thấy chúng. Tránh phụ thuộc vào provider tình cờ được cài trên máy phát triển nhưng không được đóng gói trong image.
+When using a custom runtime image, document which service providers must be included, which modules supply them, and how the application discovers them. Avoid relying on providers that happen to be installed on a developer's machine without being packaged into the image.
 
-## 10. Phân biệt lỗi module với lỗi classpath, API và tool
+## 10. Distinguishing Module Errors From Classpath, API, and Tool Errors
 
-| Hiện tượng | Lớp vấn đề có thể gặp | Hướng kiểm tra |
+| Symptom | Possible problem layer | What to check |
 |---|---|---|
-| `Module jdk.httpserver not found` | Module không có trong image hoặc module path | `java --list-modules`, `--describe-module`, kiểm tra JDK/JMOD |
-| `package com.sun.net.httpserver is not visible` | Module chưa được resolve hoặc ứng dụng modular chưa khai báo dependency | Thêm `requires jdk.httpserver;` hoặc cấu hình module phù hợp |
-| `ClassNotFoundException` | Classpath/module path hoặc tên lớp động không đúng | Kiểm tra dependency và class loader |
-| `NoClassDefFoundError` | Thiếu lớp khi runtime link/load, module hoặc dependency không có | Đối chiếu module graph và dependency thực tế |
-| `jwebserver: command not found` | Custom image không có executable riêng hoặc PATH không đúng | Dùng `java -m jdk.httpserver` nếu module có mặt |
-| `java -m jdk.httpserver` báo không tìm thấy module | Runtime image chưa chứa module | Tạo lại image với `--add-modules jdk.httpserver` |
-| `javac` không tồn tại trong image | Image runtime không đóng gói compiler | Biên dịch ở JDK đầy đủ; không yêu cầu runtime image làm build JDK |
-| Server chạy nhưng không truy cập được | Bind address, port, firewall hoặc request sai | Kiểm tra loopback, port, log và GET/HEAD |
-| App chạy ở JDK đầy đủ nhưng lỗi trong image | Image thiếu module, resource, provider hoặc cấu hình | Chạy test trên image, kiểm tra module graph và service binding |
+| `Module jdk.httpserver not found` | Module missing from image or module path | `java --list-modules`, `--describe-module`, inspect JDK/JMODs |
+| `package com.sun.net.httpserver is not visible` | Module not resolved or modular app did not declare dependency | Add `requires jdk.httpserver;` or proper module configuration |
+| `ClassNotFoundException` | Wrong classpath/module path or dynamic class name | Check dependencies and class loaders |
+| `NoClassDefFoundError` | Missing class at runtime linking/loading; module or dependency absent | Cross-check module graph and actual dependencies |
+| `jwebserver: command not found` | Custom image lacks standalone executable or wrong `PATH` | Use `java -m jdk.httpserver` if the module is present |
+| `java -m jdk.httpserver` reports module not found | Runtime image lacks the module | Rebuild image with `--add-modules jdk.httpserver` |
+| `javac` missing from image | Runtime image does not bundle the compiler | Compile with a full JDK; do not expect a runtime image to act as a build JDK |
+| Server runs yet is unreachable | Bind address, port, firewall, or wrong request | Check loopback, port, logs, and GET/HEAD |
+| App runs on full JDK yet fails in image | Image missing module, resource, provider, or config | Run tests on the image, check module graph and service binding |
 
-Phân biệt `ClassNotFoundException` và `NoClassDefFoundError` theo ngữ cảnh: cái đầu thường xuất hiện khi code chủ động tìm class qua class loader; cái sau thường xuất hiện khi JVM cần một lớp trong quá trình liên kết/khởi tạo nhưng không thể cung cấp. Không xử lý cả hai bằng cách thêm bừa mọi module vào image.
+Distinguish `ClassNotFoundException` from `NoClassDefFoundError` in context: the first typically occurs when code explicitly loads a class by name via a class loader; the second typically occurs when the JVM needs a class during linking/initialization and cannot supply it. Do not fix either by blindly dumping every module into the image.
 
-## 11. Các lưu ý khi triển khai custom runtime image
+## 11. Operational Notes for Deploying Custom Runtime Images
 
-### 11.1. Image phải được cập nhật cùng JDK
+### 11.1. Images Must Be Updated Alongside the JDK
 
-`jlink` tạo runtime image tại thời điểm build. Khi nhà phân phối phát hành bản vá bảo mật hoặc JDK update mới, image cũ **không tự cập nhật**. Đội phát triển chịu trách nhiệm tạo image mới từ JDK đã vá, chạy kiểm thử và triển khai lại.
+`jlink` creates a runtime image at build time. When a distributor releases security patches or a new JDK update, existing images **do not update automatically**. The team is responsible for rebuilding images from the patched JDK, re-running tests, and redeploying.
 
-Đây là yêu cầu vận hành quan trọng hơn việc chỉ làm image nhỏ. Cần lưu phiên bản JDK/vendor dùng để link, module list và checksum/artefact image trong pipeline.
+This operational requirement matters more than merely shrinking image size. Record the JDK/vendor version used to link, the module list, and image checksums/artifacts in your pipeline.
 
-### 11.2. Image gắn với nền tảng mục tiêu
+### 11.2. Images Are Bound to the Target Platform
 
-Runtime image chứa launcher và thư viện native phù hợp nền tảng. Không mặc định tạo một image trên Windows rồi dùng nguyên trạng trên Linux hoặc macOS. Tạo và kiểm thử image theo OS/architecture được triển khai, hoặc dùng cơ chế cross-target chính thức của toolchain nếu có và đã được xác minh.
+A runtime image contains launchers and native libraries matching a specific platform. Do not assume an image built on Windows can be copied as-is to Linux or macOS. Build and test images on the target OS/architecture, or use an official verified cross-targeting toolchain mechanism.
 
-### 11.3. Đừng loại module theo kích thước nếu chưa hiểu phụ thuộc
+### 11.3. Do Not Strip Modules by Size Without Understanding Dependencies
 
-Giảm dung lượng image có thể hữu ích, nhưng loại module một cách tùy tiện dễ tạo lỗi chỉ xuất hiện ở runtime. Đặc biệt:
+Shrinking an image can be helpful, yet removing modules arbitrarily easily causes runtime-only failures. In particular:
 
-- Không thể bỏ `java.base`.
-- Giữ `jdk.httpserver` nếu ứng dụng cần `com.sun.net.httpserver` hoặc `jwebserver`.
-- Nếu dùng charset ngoài nhóm chuẩn trong `java.base`, kiểm tra có cần `jdk.charsets`.
-- Nếu dùng provider, reflection, JNI hoặc cấu hình động, kiểm tra phần phụ thuộc không thể suy ra bằng phân tích tĩnh.
-- Kiểm thử image thực tế, không chỉ kiểm thử trên JDK đầy đủ.
+- You cannot omit `java.base`.
+- Keep `jdk.httpserver` if the app needs `com.sun.net.httpserver` or `jwebserver`.
+- If using charsets outside the standard subset in `java.base`, check whether `jdk.charsets` is needed.
+- If using providers, reflection, JNI, or dynamic config, verify dependencies static analysis cannot infer.
+- Test the actual image, not only a full JDK.
 
-### 11.4. Công cụ build và công cụ runtime có thể khác nhau
+### 11.4. Build Tools and Runtime Tools Can Differ
 
-Một pipeline hợp lý có thể:
+A sound pipeline can:
 
-- Dùng JDK đầy đủ để chạy `javac`, `javadoc`, `jdeps` và `jlink`.
-- Tạo image chỉ gồm module cần thiết như `java.base`, `jdk.httpserver` và module ứng dụng.
-- Đưa runtime image cùng ứng dụng đến máy đích.
-- Dùng JDK đầy đủ trong môi trường phát triển, không cần cài JDK đầy đủ trên máy chỉ chạy ứng dụng.
+- Use a full JDK to run `javac`, `javadoc`, `jdeps`, and `jlink`.
+- Build an image containing only needed modules such as `java.base`, `jdk.httpserver`, and application modules.
+- Ship the runtime image with the application to target machines.
+- Use a full JDK in development without installing a full JDK on runtime-only machines.
 
-Không dùng runtime image tối giản như môi trường biên dịch hoặc tạo Javadoc nếu image không chứa các tool đó.
+Do not use a minimal runtime image as a compilation or Javadoc-generation environment if the image lacks those tools.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Kiểm tra hai module trên JDK đầy đủ
+### Exercise 1 — Check Both Modules on a Full JDK
 
-Chạy `java --list-modules`, `java --describe-module java.base` và `java --describe-module jdk.httpserver`. Dùng `jwebserver --version` để xác minh tool.
+Run `java --list-modules`, `java --describe-module java.base`, and `java --describe-module jdk.httpserver`. Run `jwebserver --version` to verify the tool.
 
-**Tiêu chí đạt:** Chỉ ra `java.base` là module nền tảng; `jdk.httpserver` là module đặc thù JDK có API HTTP server và Simple Web Server.
+**Passing criteria:** Identify `java.base` as the foundational module and `jdk.httpserver` as the JDK-specific module containing HTTP server APIs and Simple Web Server.
 
-### Bài 2 — Tạo image chỉ có HTTP server
+### Exercise 2 — Build an Image Containing Only HTTP Server
 
-Dùng `jlink --add-modules jdk.httpserver --output http-runtime`. Chạy `http-runtime/bin/java --list-modules` và xác nhận `java.base` cùng `jdk.httpserver` có mặt.
+Run `jlink --add-modules jdk.httpserver --output http-runtime`. Run `http-runtime/bin/java --list-modules` and confirm both `java.base` and `jdk.httpserver` are present.
 
-**Tiêu chí đạt:** Giải thích được vì sao `java.base` xuất hiện dù không chỉ định rõ và vì sao image có thể không có `javac`/`javadoc`.
+**Passing criteria:** Explain why `java.base` appears even though not explicitly listed, and why the image may lack `javac`/`javadoc`.
 
-### Bài 3 — Chạy Simple Web Server từ runtime image
+### Exercise 3 — Run Simple Web Server From the Runtime Image
 
-Chạy `http-runtime/bin/java -m jdk.httpserver -b 127.0.0.1 -p 8000 -d public`, sau đó gửi `curl -I`.
+Run `http-runtime/bin/java -m jdk.httpserver -b 127.0.0.1 -p 8000 -d public`, then send `curl -I`.
 
-**Tiêu chí đạt:** Server chạy qua module entry point ngay cả khi không có executable `jwebserver` riêng.
+**Passing criteria:** The server runs via the module entry point even without a standalone `jwebserver` executable.
 
-### Bài 4 — Tạo app module có dependency
+### Exercise 4 — Build an Application Module With a Dependency
 
-Tạo `module-info.java` với `requires jdk.httpserver;`, dùng `SimpleFileServer` và link image bằng `jlink`.
+Create `module-info.java` with `requires jdk.httpserver;`, use `SimpleFileServer`, and link an image using `jlink`.
 
-**Tiêu chí đạt:** Ứng dụng chạy trong image, module server và dependency được resolve, không cần JDK đầy đủ trên máy đích.
+**Passing criteria:** The application runs inside the image, the server module and its dependencies are resolved, and no full JDK is required on the target machine.
 
-### Bài 5 — Kiểm tra giới hạn của jdeps
+### Exercise 5 — Check the Limits of `jdeps`
 
-Chạy `jdeps --print-module-deps` trên artefact. Thêm một class được tải qua tên từ cấu hình hoặc một service provider để thảo luận vì sao phân tích tĩnh có thể chưa đủ.
+Run `jdeps --print-module-deps` on an artifact. Add a class loaded by name from config or a service provider to discuss why static analysis alone can fall short.
 
-**Tiêu chí đạt:** Biết bổ sung module cho dependency động và kiểm thử trên image cuối cùng.
+**Passing criteria:** Know to add modules manually for dynamic dependencies and test on the final image.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-1. [Module java.base — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/module-summary.html): phạm vi API nền tảng và các package được export.
-2. [Module jdk.httpserver — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): API HTTP server, SPI, SimpleFileServer và công cụ `jwebserver`.
-3. [The jlink Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): tạo runtime image, root modules, dependency resolution, launcher và service binding.
-4. [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--list-modules`, `--describe-module`, `--add-modules` và module launcher.
-5. [The jwebserver Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): giới hạn HTTP/1.1, GET/HEAD, bind address, port và cách chạy qua module.
-6. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): mục tiêu và phạm vi tính năng được đưa vào Java 18.
-7. [Creating Runtime and Application Images with jlink — dev.java](https://dev.java/learn/organizing/jlink/): cách chọn module và dependency để tạo image.
-8. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): liên hệ default charset với API nền tảng.
-9. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): API resolver trong nền tảng Java.
-10. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi triển khai reflection trên nền tảng API cốt lõi.
+1. [Module java.base — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/module-summary.html): scope of foundational APIs and exported packages.
+2. [Module jdk.httpserver — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): HTTP server APIs, SPI, `SimpleFileServer`, and `jwebserver` tool.
+3. [The jlink Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): creating runtime images, root modules, dependency resolution, launchers, and service binding.
+4. [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--list-modules`, `--describe-module`, `--add-modules`, and module launcher.
+5. [The jwebserver Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): HTTP/1.1 limits, GET/HEAD, bind address, port, and running via module.
+6. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): goals and scope of the feature added in Java 18.
+7. [Creating Runtime and Application Images with jlink — dev.java](https://dev.java/learn/organizing/jlink/): selecting modules and dependencies when building images.
+8. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): connection between default charset and foundational APIs.
+9. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver API in the Java platform.
+10. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): reflection implementation change atop core APIs.
 
-**Kết quả cần đạt:** Có thể kiểm tra `java.base` và `jdk.httpserver` trên JDK đầy đủ, tạo custom runtime image giữ module HTTP server, xác nhận dependency `java.base` được đưa vào, rồi chạy `jwebserver` qua module entry point. Hiểu rõ JDK đầy đủ phục vụ build và công cụ, còn runtime image tùy biến chỉ chứa những module và thành phần được chọn cho ứng dụng.
+**Required outcome:** Be able to inspect `java.base` and `jdk.httpserver` on a full JDK, build a custom runtime image retaining the HTTP server module, confirm `java.base` is included, and launch `jwebserver` via its module entry point. Clearly understand that a full JDK serves builds and tools, whereas a custom runtime image contains only the modules and components selected for the application.

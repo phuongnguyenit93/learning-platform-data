@@ -1,29 +1,29 @@
-# Lưu, mở và phát lại nội dung phiên JShell
+# Saving, Opening, and Replaying JShell Session Contents
 
-## 1. Vì sao cần lưu trạng thái phiên?
+## 1. Why Save Session State?
 
-JShell là môi trường tương tác: bạn nhập khai báo, biểu thức và lệnh theo từng bước; các snippet hợp lệ được giữ trong trạng thái của phiên hiện tại. Khi đóng JShell, trạng thái làm việc trong bộ nhớ của phiên không tự trở thành một tệp dự án có thể mở lại.
+JShell is an interactive environment: you enter declarations, expressions, and commands step by step; valid snippets are held in the current session's state. When you close JShell, the session's in-memory working state does not automatically become a reopenable project file.
 
-Các lệnh lưu và khôi phục giúp bạn chủ động quản lý nội dung đã nhập:
+Save and restore commands help you actively manage what you have entered:
 
-- **/save** ghi mã nguồn của các snippet đang hoạt động ra tệp.
-- **/open** đọc một tệp và xử lý nội dung của tệp như đầu vào JShell.
-- **/reload** đặt lại trạng thái công cụ rồi phát lại lịch sử hợp lệ của phiên hiện tại.
-- **/reset** xóa các khai báo đã nhập và khởi động lại execution state; startup code được chạy lại.
+- **/save** writes the source code of active snippets to a file.
+- **/open** reads a file and processes its contents as JShell input.
+- **/reload** resets the tool state and then replays the valid history of the current session.
+- **/reset** clears entered declarations and restarts the execution state; startup code is run again.
 
-Điểm quan trọng là phân biệt một tệp lưu bền vững với lịch sử mà JShell còn giữ trong phiên đang chạy. Dùng /save khi cần lưu ra tệp để giữ lại; dùng /reload khi muốn dựng lại trạng thái từ lịch sử mà phiên hiện tại vẫn còn quản lý.
+An important point is distinguishing a persistent saved file from the history that JShell keeps in the running session. Use /save when you need to save to a file to keep it; use /reload when you want to rebuild state from history still managed by the current session.
 
-## 2. /save: lưu các snippet đang hoạt động
+## 2. /save: Saving Active Snippets
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~text
 /save <file>
 ~~~
 
-Lệnh này lưu mã nguồn của các snippet đang hoạt động vào tệp chỉ định. Tệp có thể dùng phần mở rộng tùy ý; ví dụ .jsh thường được dùng cho nội dung đầu vào JShell.
+This command saves the source code of active snippets to the specified file. The file can use any extension; for example, .jsh is commonly used for JShell input content.
 
-Ví dụ, nhập một biến và một phương thức:
+For example, enter a variable and a method:
 
 ~~~text
 jshell> int base = 21;
@@ -35,13 +35,13 @@ jshell> int doubled() {
 |  created method doubled()
 ~~~
 
-Lưu nội dung đang hoạt động:
+Save the active contents:
 
 ~~~text
 /save session.jsh
 ~~~
 
-Tệp session.jsh chứa mã nguồn của các snippet đang hoạt động, chẳng hạn:
+The file session.jsh contains the source code of the active snippets, such as:
 
 ~~~java
 int base = 21;
@@ -50,41 +50,41 @@ int doubled() {
 }
 ~~~
 
-/save lưu mã nguồn để có thể nạp lại; nó không lưu kết quả hiển thị trên màn hình như một bản ghi output hoàn chỉnh. Nếu muốn giữ cả lệnh đã nhập theo trình tự, hãy xem chế độ -history.
+/save saves source code so it can be reloaded; it does not save screen output as a complete output transcript. If you want to keep entered commands in sequence as well, check the -history mode.
 
-## 3. Các chế độ lưu khác nhau
+## 3. Different Save Modes
 
-JShell cung cấp các dạng /save phục vụ mục đích khác nhau:
+JShell provides /save forms for different purposes:
 
-| Cú pháp | Nội dung được lưu |
+| Syntax | Saved Content |
 |---|---|
-| /save <file> | Mã nguồn của snippet đang hoạt động |
-| /save -all <file> | Mã nguồn của tất cả snippet, gồm snippet bị ghi đè, bị từ chối và startup code |
-| /save -history <file> | Lịch sử tuần tự của các lệnh và snippet đã nhập kể từ khi JShell tool được khởi chạy |
-| /save -start <file> | Các định nghĩa startup hiện tại |
-| /save <id> <file> | Snippet được chỉ định bằng ID; có thể lưu một ID hoặc một dải ID |
+| /save <file> | Source code of active snippets |
+| /save -all <file> | Source code of all snippets, including overwritten, rejected, and startup code |
+| /save -history <file> | Sequential history of commands and snippets entered since the JShell tool was started |
+| /save -start <file> | Current startup definitions |
+| /save <id> <file> | Snippets specified by ID; can save a single ID or a range of IDs |
 
-Chọn chế độ theo mục tiêu:
+Choose the mode based on your goal:
 
-- Dùng /save thông thường khi muốn tạo một tệp mã gọn để nạp lại các khai báo đang hoạt động.
-- Dùng /save -all khi cần giữ lại cả những khai báo cũ đã bị ghi đè, bị từ chối hoặc startup code.
-- Dùng /save -history khi cần bảo toàn trình tự tương tác, bao gồm các lệnh và snippet đã nhập.
-- Dùng /save -start khi muốn xuất các định nghĩa startup hiện tại thành tệp riêng.
-- Dùng /save với ID khi chỉ cần lưu một phần cụ thể của phiên.
+- Use plain /save when you want to create a clean code file to reload active declarations.
+- Use /save -all when you need to keep old overwritten or rejected declarations and startup code as well.
+- Use /save -history when you need to preserve the interactive sequence, including entered commands and snippets.
+- Use /save -start when you want to export the current startup definitions to a separate file.
+- Use /save with IDs when you only need to save a specific part of the session.
 
-Tệp lịch sử có thể chứa lệnh và giá trị bạn đã nhập trong phiên. Hãy kiểm tra nội dung trước khi chia sẻ, đặc biệt khi phiên có dữ liệu nội bộ, token, đường dẫn riêng hoặc thông tin nhạy cảm.
+A history file can contain commands and values you entered during the session. Inspect its contents before sharing, especially if the session contained internal data, tokens, private paths, or sensitive information.
 
-## 4. /open: nạp nội dung từ tệp vào phiên
+## 4. /open: Loading Contents from a File into the Session
 
-Cú pháp:
+Syntax:
 
 ~~~text
 /open <file>
 ~~~
 
-/open đọc tệp và xử lý nội dung bên trong như đầu vào của JShell. Nội dung có thể gồm khai báo Java, biểu thức và các lệnh JShell. Các snippet được đánh giá trong phiên hiện tại; những khai báo hợp lệ sẽ trở thành một phần trạng thái của phiên.
+/open reads a file and processes its contents as JShell input. The contents can include Java declarations, expressions, and JShell commands. Snippets are evaluated in the current session; valid declarations become part of the session state.
 
-Ví dụ, sau khi lưu session.jsh ở phần trước:
+For example, after saving session.jsh in the previous section:
 
 ~~~text
 jshell> /open session.jsh
@@ -92,24 +92,24 @@ jshell> System.out.println(doubled());
 42
 ~~~
 
-Lệnh System.out.println gọi phương thức đã được nạp từ tệp và in kết quả 42.
+The System.out.println statement calls the method loaded from the file and prints the result 42.
 
-Có thể truyền tên tệp tương đối hoặc đường dẫn hệ điều hành. Tên tệp tương đối được phân giải theo thư mục làm việc của tiến trình JShell. Vì /open thực thi nội dung như đầu vào, chỉ nạp tệp mà bạn tin cậy và đã kiểm tra.
+You can pass a relative filename or an operating system path. Relative filenames are resolved against the JShell process's working directory. Because /open executes contents as input, only load files that you trust and have inspected.
 
-JShell cũng hỗ trợ một số tên tệp dựng sẵn như DEFAULT, PRINTING, TOOLING và JAVASE. Chúng cung cấp các nhóm import hoặc phương thức tiện ích của JShell; khi cần biết nội dung và mục đích cụ thể, xem trợ giúp tích hợp bằng /help /open.
+JShell also supports several built-in filenames such as DEFAULT, PRINTING, TOOLING, and JAVASE. These provide JShell's import groups or utility methods; when you need to know their specific contents and purpose, check the built-in help with /help /open.
 
-## 5. Quy trình lưu rồi mở lại một phiên
+## 5. Workflow for Saving and Reopening a Session
 
-Một quy trình đơn giản để giữ các khai báo cần dùng:
+A simple workflow to preserve needed declarations:
 
-1. Nhập các biến, phương thức và kiểu cần thiết.
-2. Chạy /list để kiểm tra snippet đang hoạt động.
-3. Chạy /save session.jsh để lưu mã nguồn đang hoạt động.
-4. Khi cần dựng lại trạng thái, mở một phiên JShell mới hoặc đặt lại phiên hiện tại.
-5. Chạy /open session.jsh để nạp lại các khai báo.
-6. Gọi thử phương thức hoặc kiểm tra biến để xác nhận nội dung đã được nạp.
+1. Enter the required variables, methods, and types.
+2. Run /list to check active snippets.
+3. Run /save session.jsh to save the active source code.
+4. When you need to rebuild the state, open a new JShell session or reset the current session.
+5. Run /open session.jsh to reload the declarations.
+6. Test-call a method or inspect a variable to confirm the contents were loaded.
 
-Ví dụ đầy đủ:
+Complete example:
 
 ~~~text
 jshell> int base = 21;
@@ -130,107 +130,107 @@ jshell> System.out.println(doubled());
 42
 ~~~
 
-/reset xóa code đã nhập và khởi động lại execution state; startup code được chạy lại. Vì vậy, hãy lưu những khai báo cần giữ trước khi dùng /reset.
+/reset clears entered code and restarts the execution state; startup code is run again. Therefore, save declarations you want to keep before using /reset.
 
-## 6. /reload: phát lại lịch sử của phiên hiện tại
+## 6. /reload: Replaying the Current Session's History
 
-Cú pháp:
+Syntax:
 
 ~~~text
 /reload
 ~~~
 
-/reload đặt lại code và execution state của JShell tool, sau đó phát lại các snippet hợp lệ cùng các lệnh /drop theo đúng thứ tự chúng đã được nhập. Phạm vi lịch sử bắt đầu từ lúc JShell tool được khởi chạy hoặc từ lần /reset, /reload hay /env gần nhất.
+/reload resets the code and execution state of the JShell tool, then replays valid snippets along with /drop commands in the exact order they were entered. The history range starts from when the JShell tool was launched or from the most recent /reset, /reload, or /env.
 
-Có thể dùng chế độ yên lặng:
+You can use quiet mode:
 
 ~~~text
 /reload -quiet
 ~~~
 
-Với -quiet, JShell không hiển thị quá trình phát lại; lỗi phát sinh vẫn được hiển thị.
+With -quiet, JShell does not display the replay progress; errors that occur are still shown.
 
-Một lựa chọn khác:
+Another option:
 
 ~~~text
 /reload -restore
 ~~~
 
--restore yêu cầu JShell khôi phục lịch sử thuộc khoảng phiên trước đó, được giới hạn bởi những lần khởi chạy JShell tool, /reset, /reload hoặc /env. Nó hữu ích khi cần phục hồi trạng thái phiên trước đó trong phạm vi lịch sử mà JShell còn giữ.
+-restore asks JShell to restore the history belonging to the previous session span, bounded by JShell tool launches, /reset, /reload, or /env. It is useful when you need to recover a previous session state within the history JShell still holds.
 
-Cần phân biệt /reload và /open:
+Distinguish /reload and /open:
 
-| Lệnh | Nguồn dùng để dựng lại trạng thái |
+| Command | Source Used to Rebuild State |
 |---|---|
-| /reload | Lịch sử hợp lệ mà JShell tool còn giữ trong phiên |
-| /reload -restore | Lịch sử của phiên trước đó trong phạm vi JShell còn quản lý |
-| /open session.jsh | Nội dung của tệp được chỉ định |
-| /reset | Xóa khai báo đã nhập và chạy lại startup code |
+| /reload | Valid history that the JShell tool still holds in the session |
+| /reload -restore | History of the previous session within the span JShell still manages |
+| /open session.jsh | Contents of the specified file |
+| /reset | Clears entered declarations and reruns startup code |
 
-/reload không thay thế cho việc lưu tệp. Khi tiến trình JShell đã kết thúc và lịch sử trong bộ nhớ không còn, dùng tệp đã lưu bằng /save rồi /open để nạp lại nội dung.
+/reload does not replace saving files. Once the JShell process has exited and the in-memory history is gone, use the file saved with /save and then /open to reload the contents.
 
-## 7. Lưu và sử dụng startup definitions
+## 7. Saving and Using Startup Definitions
 
-JShell có thể chạy startup definitions khi khởi động. Muốn lưu các định nghĩa startup hiện tại:
+JShell can run startup definitions when launched. To save the current startup definitions:
 
 ~~~text
 /save -start startup.jsh
 ~~~
 
-Sau đó có thể chỉ định tệp startup khi khởi chạy JShell:
+You can then specify the startup file when launching JShell:
 
 ~~~bash
 jshell --startup startup.jsh
 ~~~
 
-Tùy chọn --startup dùng tệp được chỉ định làm bộ startup definitions thay thế cho startup definitions mặc định trong lần chạy đó.
+The --startup option uses the specified file as the set of startup definitions instead of the default startup definitions for that run.
 
-Nếu cần khởi chạy mà không chạy startup definitions:
+If you need to launch without running startup definitions:
 
 ~~~bash
 jshell --no-startup
 ~~~
 
-Cần phân biệt ba loại nội dung:
+Distinguish three kinds of content:
 
-- Snippet tương tác: các khai báo bạn nhập trong phiên.
-- Startup definitions: nội dung được nạp tự động khi JShell khởi chạy.
-- Tệp phiên: nội dung bạn lưu bằng /save và chủ động nạp lại bằng /open.
+- Interactive snippets: declarations you enter during a session.
+- Startup definitions: content loaded automatically when JShell starts.
+- Session files: content you save with /save and explicitly reload with /open.
 
-Không nên đưa các khai báo phụ thuộc môi trường cụ thể vào startup file dùng chung nếu những máy khác không có cùng class path, module path hoặc thư viện cần thiết.
+Avoid putting environment-specific declarations into a shared startup file if other machines do not have the same class path, module path, or required libraries.
 
-## 8. Chọn chế độ lưu phù hợp
+## 8. Choosing the Right Save Mode
 
-| Nhu cầu | Lệnh phù hợp | Lý do |
+| Need | Appropriate Command | Reason |
 |---|---|---|
-| Giữ các khai báo đang dùng để mở lại sau | /save session.jsh | Tệp gọn, chỉ gồm snippet đang hoạt động |
-| Giữ cả snippet cũ, lỗi hoặc bị ghi đè | /save -all full-session.jsh | Bao gồm toàn bộ nguồn snippet theo chế độ -all |
-| Giữ trình tự lệnh đã nhập | /save -history history.txt | Lưu lịch sử tuần tự của lệnh và snippet |
-| Chia sẻ cấu hình startup | /save -start startup.jsh | Xuất các định nghĩa startup hiện tại |
-| Lưu một snippet cụ thể | /save 5 selected.jsh | Chỉ lưu snippet có ID được chọn |
-| Phát lại lịch sử hiện tại | /reload | Dựng lại trạng thái từ lịch sử còn trong JShell |
-| Nạp nội dung từ tệp đã lưu | /open session.jsh | Đọc và đánh giá nội dung tệp trong phiên |
+| Keep currently used declarations to reopen later | /save session.jsh | Compact file containing only active snippets |
+| Keep old, failed, or overwritten snippets as well | /save -all full-session.jsh | Includes all snippet sources under -all mode |
+| Keep the sequence of entered commands | /save -history history.txt | Saves sequential history of commands and snippets |
+| Share startup configuration | /save -start startup.jsh | Exports current startup definitions |
+| Save a specific snippet | /save 5 selected.jsh | Saves only the snippet with the selected ID |
+| Replay current history | /reload | Rebuilds state from history still held in JShell |
+| Load contents from a saved file | /open session.jsh | Reads and evaluates file contents in the session |
 
-Nếu cần chia sẻ một ví dụ nhỏ, thường chỉ cần /save thông thường rồi kiểm tra tệp trước khi gửi. Nếu cần lưu lại quá trình thử nghiệm, dùng -history. Nếu cần tạo startup riêng cho nhóm, dùng -start và kiểm tra những dependency mà startup file yêu cầu.
+If you need to share a small example, plain /save is usually enough, then inspect the file before sending. If you need to record the experimentation process, use -history. If you need to create a custom startup for a team, use -start and check the dependencies required by the startup file.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| /open không tìm thấy tệp | Đường dẫn tương đối được tính từ thư mục làm việc khác | Kiểm tra thư mục hiện tại hoặc dùng đường dẫn đầy đủ |
-| Nạp tệp nhưng một snippet báo lỗi | Tệp thiếu dependency, có khai báo không tương thích hoặc chứa lệnh không hợp lệ | Đọc lỗi tại snippet đó, bổ sung dependency hoặc sửa nội dung nguồn rồi nạp lại |
-| /save không chứa khai báo cũ | /save mặc định chỉ lưu snippet đang hoạt động | Dùng /save -all nếu cần giữ cả snippet bị ghi đè, bị từ chối và startup |
-| Tệp lưu không có output cũ | /save lưu mã nguồn, không phải bản ghi output | Thêm lệnh in kết quả vào tệp nếu muốn chạy và tạo output khi /open |
-| /reload không khôi phục một phiên đã đóng từ lâu | Lịch sử mà /reload sử dụng thuộc phạm vi JShell tool còn quản lý | Dùng tệp đã lưu bằng /save và nạp lại bằng /open |
-| /reset làm mất các khai báo đang làm | /reset xóa code đã nhập và khởi động lại execution state | Lưu trước bằng /save; sau đó dùng /open để nạp lại |
-| Startup file chạy lỗi trên máy khác | Môi trường hoặc dependency không giống máy tạo tệp | Kiểm tra JDK, class path, module path và thư viện cần thiết |
-| Tệp history chứa dữ liệu không nên chia sẻ | -history lưu lệnh và snippet đã nhập | Kiểm tra và loại bỏ dữ liệu nhạy cảm trước khi chia sẻ |
+| /open cannot find the file | Relative path is resolved from a different working directory | Check the current directory or use a full path |
+| Loading a file reports an error on a snippet | File is missing dependencies, has incompatible declarations, or contains invalid commands | Read the error on that snippet, add dependencies or fix source contents, then reload |
+| /save does not contain old declarations | /save defaults to saving only active snippets | Use /save -all if you need overwritten, rejected, and startup snippets too |
+| Saved file has no old output | /save saves source code, not an output log | Add print statements to the file if you want to run and produce output on /open |
+| /reload does not restore a long-closed session | The history used by /reload belongs to the span managed by the JShell tool | Use a file saved with /save and reload it with /open |
+| /reset loses work-in-progress declarations | /reset clears entered code and restarts execution state | Save first with /save; then use /open to reload |
+| Startup file fails on another machine | Environment or dependencies differ from the machine that created the file | Check JDK, class path, module path, and required libraries |
+| History file contains data that should not be shared | -history saves entered commands and snippets | Inspect and remove sensitive data before sharing |
 
-Khi /open gặp lỗi ở một snippet, hãy đọc thông báo cụ thể để xác định lỗi cú pháp hay dependency. Không nên giả định toàn bộ tệp đã được nạp thành công chỉ vì lệnh /open đã được gọi.
+When /open encounters an error on a snippet, read the specific message to determine whether it is a syntax or dependency error. Do not assume the entire file loaded successfully just because the /open command was invoked.
 
-## 10. Trợ giúp tích hợp
+## 10. Built-in Help
 
-Các lệnh có thể được tra cứu ngay trong JShell:
+Commands can be looked up directly inside JShell:
 
 ~~~text
 /help /save
@@ -239,6 +239,6 @@ Các lệnh có thể được tra cứu ngay trong JShell:
 /help /reset
 ~~~
 
-Trợ giúp của phiên bản JDK đang chạy là nguồn tham chiếu trực tiếp cho cú pháp và tùy chọn. Nếu ví dụ ở tài liệu khác với kết quả trên máy, hãy kiểm tra phiên bản JDK và đọc trợ giúp tích hợp trước khi thay đổi quy trình.
+The help of the running JDK version is the direct reference for syntax and options. If documentation examples differ from results on your machine, check the JDK version and read the built-in help before changing your workflow.
 
-Thói quen làm việc an toàn là lưu các snippet cần giữ bằng /save, kiểm tra tệp, rồi dùng /open để nạp lại khi cần. Dùng /reload cho lịch sử còn được JShell quản lý và /reset khi chủ động muốn bắt đầu lại execution state.
+A safe working habit is to save snippets you want to keep with /save, inspect the file, and then use /open to reload when needed. Use /reload for history still managed by JShell and /reset when you intentionally want to restart the execution state.

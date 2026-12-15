@@ -1,63 +1,63 @@
-# Kết thúc pipeline khi không có thao tác đóng hàng đợi
+# Shutting Down a Pipeline Without a Queue Close Operation
 
-## 1. Hàng đợi rỗng chưa có nghĩa là pipeline đã xong
+## 1. An empty queue does not mean the pipeline is finished
 
-Một pipeline thường gồm bên tạo dữ liệu (producer), hàng đợi trung gian và bên xử lý dữ liệu (consumer). Với `BlockingDeque`, bên nhận có thể gọi `takeFirst()` để ngủ chờ khi chưa có dữ liệu.
+A pipeline typically consists of producers, an intermediate queue, and consumers. With `BlockingDeque`, receivers can call `takeFirst()` to sleep while waiting for data.
 
-Sau khi bên gửi cuối cùng hoàn tất, deque có thể trở thành rỗng. Tuy nhiên, bên nhận không thể nhìn vào trạng thái rỗng để biết:
+After the last producer finishes, the deque may become empty. However, a receiver cannot tell from emptiness alone whether:
 
-- Đây chỉ là khoảng nghỉ giữa hai lần gửi.
-- Một bên gửi vẫn đang tính toán phần tử tiếp theo.
-- Tất cả bên gửi đã kết thúc vĩnh viễn.
-- Một bên gửi đã gặp lỗi và không còn khả năng tạo dữ liệu.
+- This is merely a pause between two submissions.
+- A producer is still computing the next element.
+- All producers have finished permanently.
+- A producer hit an error and can no longer generate data.
 
-`BlockingDeque` không có thao tác `close()` để chuyển sang trạng thái “không nhận thêm dữ liệu, lấy hết rồi kết thúc”. Cần tự thiết kế **giao thức kết thúc** giữa các thành phần. Tài liệu [BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html), là giao diện cha của `BlockingDeque`, nêu rõ việc đóng và dấu báo hết luồng dữ liệu thuộc cách phối hợp của ứng dụng.
+`BlockingDeque` has no `close()` operation to enter a "no new data accepted, drain remaining items, then finish" state. You must design a **shutdown protocol** between components. The [BlockingQueue documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html), the parent interface of `BlockingDeque`, explicitly notes that closing and end-of-stream markers belong to application coordination.
 
-Điểm cần giữ trong mô hình tư duy: **deque quản lý phần tử; bên điều phối quản lý vòng đời pipeline**. Một thao tác thêm hoặc lấy an toàn giữa nhiều luồng không tự biến toàn bộ chuỗi “ngừng gửi → xử lý hết → kết thúc” thành một thao tác nguyên tử.
+Keep this mental model in mind: **the deque manages elements; the coordinator manages pipeline lifecycle**. A thread-safe add or remove operation does not turn the entire sequence "stop sending → drain remaining → shut down" into an atomic operation.
 
-## 2. Xác định mục tiêu kết thúc trước khi chọn kỹ thuật
+## 2. Define the shutdown goal before choosing a technique
 
-Có hai mục tiêu khác nhau:
+There are two distinct goals:
 
-| Mục tiêu | Ý nghĩa | Cách phối hợp thường dùng |
+| Goal | Meaning | Common coordination approach |
 | --- | --- | --- |
-| Kết thúc có trật tự | Không nhận việc mới; xử lý hết việc đã chấp nhận; đợi các tác vụ hoàn tất | Dấu kết thúc, hoặc trạng thái hết bên gửi kết hợp lấy có thời gian chờ |
-| Dừng do lỗi hoặc hủy | Yêu cầu các tác vụ thoát; quyết định riêng phần việc chưa hoàn tất | Ngắt hợp tác, hạn chót, ghi nhận lỗi và công việc dang dở |
+| Orderly shutdown | Stop accepting new work; drain accepted work; wait for tasks to finish | End marker, or producers-done flag combined with timed polling |
+| Stop due to error or cancellation | Ask tasks to exit; handle unfinished work separately | Cooperative interruption, deadlines, error reporting and in-flight tracking |
 
-Không gọi việc dừng do lỗi là “xử lý hết thành công”. Một pipeline có thể đã lấy hết phần tử khỏi deque nhưng vẫn còn phần việc đang xử lý, hoặc một phần dữ liệu đã thất bại.
+Do not call stopping on error "successfully drained." A pipeline may have emptied the deque while work is still being processed, or some data may have failed.
 
-Trong bài này, đường thành công dùng dấu kết thúc; đường lỗi dùng giới hạn thời gian chờ và yêu cầu ngắt các tác vụ do ví dụ sở hữu. Các cơ chế này vẫn áp dụng trong Java hiện nay. Mã đầy đủ sử dụng Java 17 trở lên.
+In this article, the success path uses an end marker; the failure path uses wait timeouts and interrupt requests on tasks owned by the example. These mechanisms remain applicable in modern Java. Complete code uses Java 17 or later.
 
-## 3. Dấu kết thúc: dữ liệu điều khiển đi qua cùng hàng đợi
+## 3. End marker: control data traveling through the same queue
 
-Dấu kết thúc, thường gọi là end-of-stream marker hoặc poison pill, là một phần tử đặc biệt do ứng dụng định nghĩa. Bên nhận lấy được nó thì rời vòng lặp thay vì xử lý như dữ liệu nghiệp vụ.
+An end marker, often called an end-of-stream marker or poison pill, is a special element defined by the application. When a receiver takes it, it exits its loop instead of treating it as business data.
 
-Ví dụ về ý tưởng:
+Conceptual illustration:
 
 ```text
-đầu deque                                      cuối deque
+deque head                                      deque tail
    [Data A] [Data B] [Data C] [End] [End]
-       ↑ lấy bằng takeFirst()               thêm bằng putLast()
+       ↑ taken via takeFirst()              added via putLast()
 ```
 
-Để giao thức này đúng, cần xác định các điều kiện:
+For this protocol to be correct, several conditions must hold:
 
-1. Tất cả bên gửi đã hoàn tất việc thêm dữ liệu trước khi phát dấu kết thúc.
-2. Dữ liệu và dấu kết thúc cùng đi theo thứ tự FIFO: thêm ở cuối, lấy ở đầu.
-3. Số dấu bằng số bên nhận tham gia giao thức, nếu mỗi bên nhận lấy một dấu rồi dừng.
-4. Bên nhận không xử lý dấu như dữ liệu và không lấy thêm dữ liệu sau khi nhận dấu.
-5. Có cách phát hiện lỗi hoặc hết thời gian, vì dấu có thể không tới được mọi bên nhận khi một thành phần hỏng.
+1. All producers have finished adding data before any end marker is emitted.
+2. Data and end markers follow the same FIFO order: added at the tail, taken from the head.
+3. The number of markers equals the number of participating receivers, if each receiver takes one marker and stops.
+4. Receivers do not process the marker as data and do not take more items after receiving it.
+5. There is a way to detect errors or timeouts, since markers may fail to reach every receiver if a component crashes.
 
-Dấu không đóng deque về mặt API. Nếu mã khác vẫn giữ tham chiếu và tiếp tục thêm dữ liệu sau dấu, deque vẫn có thể chấp nhận. Việc ngăn gửi mới phải được bảo đảm bởi quyền sở hữu và giao thức của ứng dụng.
+A marker does not close the deque at the API level. If other code still holds a reference and keeps adding data after the marker, the deque will still accept it. Preventing new writes must be enforced by application ownership and protocol.
 
-### Vì sao không dùng null hoặc một chuỗi tùy ý?
+### Why not use null or an arbitrary string?
 
-`BlockingDeque` không chấp nhận `null`; `null` của `poll` còn mang ý nghĩa “không lấy được phần tử”. Dùng chuỗi như `"END"` dễ đụng với dữ liệu thật.
+`BlockingDeque` rejects `null`; `null` from `poll` also means "no element retrieved." Using a string like `"END"` risks colliding with real data.
 
-Nên dùng kiểu thông điệp riêng. Ví dụ Java 17:
+Use a dedicated message type instead. Java 17 example:
 
 ```java
-// Các kiểu thành viên bên trong một lớp.
+// Member types inside a class.
 sealed interface Message permits Data, End {}
 
 record Data(int value) implements Message {}
@@ -67,69 +67,69 @@ enum End implements Message {
 }
 ```
 
-`Data` chứa dữ liệu, còn `End.INSTANCE` có vai trò điều khiển. Dữ liệu số nguyên không thể bị hiểu nhầm là dấu. Một đối tượng enum có thể được thêm nhiều lần vào deque; mỗi lần thêm vẫn tạo một phần tử cần được lấy riêng.
+`Data` holds payload, while `End.INSTANCE` serves a control role. Integer payloads can never be mistaken for the marker. An enum instance can be added to the deque multiple times; each insertion still creates a distinct entry to be removed individually.
 
-## 4. Phối hợp nhiều bên gửi và nhiều bên nhận
+## 4. Coordinating multiple producers and multiple consumers
 
-### 4.1. Một bên gửi xong chưa đủ
+### 4.1. One producer finishing is not enough
 
-Giả sử có hai bên gửi P1 và P2. Nếu P1 xong trước và tự thêm hai dấu cho hai bên nhận, cả hai bên nhận có thể dừng trong lúc P2 còn đang tạo dữ liệu. Phần dữ liệu P2 gửi sau đó không còn bên xử lý.
+Suppose there are two producers `P1` and `P2`. If `P1` finishes first and adds two markers for two consumers, both consumers might stop while `P2` is still generating data. Data `P2` sends afterward will have no processor left.
 
-Cách đơn giản là có một bên điều phối:
+A clean approach is having a coordinator:
 
 ```text
-chạy các bên nhận
+start consumers
         ↓
-chạy các bên gửi
+start producers
         ↓
-đợi TẤT CẢ bên gửi hoàn tất thành công
+wait for ALL producers to complete successfully
         ↓
-bên điều phối phát đủ dấu kết thúc
+coordinator emits enough end markers
         ↓
-đợi TẤT CẢ bên nhận hoàn tất thành công
+wait for ALL consumers to complete successfully
         ↓
-xác nhận pipeline hoàn tất
+confirm pipeline completion
 ```
 
-Nếu một bên gửi thất bại, không đi tiếp như thể dữ liệu đã đầy đủ. Bên điều phối phải chuyển sang chính sách lỗi.
+If one producer fails, do not proceed as though the dataset were complete. The coordinator must switch to its failure policy.
 
-### 4.2. Hai bên nhận cần hai dấu trong giao thức này
+### 4.2. Two consumers need two markers in this protocol
 
-Một dấu được lấy ra sẽ không còn trong deque. Nếu chỉ thêm một dấu cho hai bên nhận, một bên có thể dừng, bên còn lại tiếp tục mắc tại `takeFirst()`.
+Once a marker is removed, it is no longer in the deque. If only one marker is added for two consumers, one may exit while the other stays stuck in `takeFirst()`.
 
-Không dựa vào công bằng của lịch chạy để phân phối dấu. Mỗi bên nhận thoát ngay sau dấu đầu tiên, nên không thể lấy mất dấu thứ hai; dấu còn lại dành cho một bên nhận chưa thoát.
+Do not rely on scheduler fairness to distribute markers. Because each consumer exits immediately upon seeing its first marker, it cannot steal the second marker; the remaining marker goes to a consumer that has not exited yet.
 
-Có thể thiết kế biến thể truyền lại một dấu, nhưng phải chứng minh việc truyền lại không mắc khi deque đầy, không thất lạc khi bên nhận lỗi và vẫn đúng khi số bên nhận thay đổi. Với số lượng bên nhận cố định, phát đủ dấu thường dễ kiểm tra hơn.
+You can design a re-enqueuing single-marker variant, but you must prove re-enqueueing cannot stall when the deque is full, cannot get lost if a consumer crashes, and remains valid when consumer counts change. With a fixed consumer count, emitting one marker per consumer is easier to verify.
 
-## 5. Đặc thù hai đầu của BlockingDeque
+## 5. Double-ended specifics of BlockingDeque
 
-FIFO là điều kiện của giao thức minh họa, không phải điều kiện tự có của mọi cách dùng deque. Theo [hợp đồng BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html), ứng dụng có thể thêm và lấy ở cả hai đầu.
+FIFO is a prerequisite of the illustrated protocol, not an inherent property of all deque usage. Per the [BlockingDeque contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html), applications can add and remove at both ends.
 
-Các cách dùng dưới đây có thể làm dấu vượt qua dữ liệu:
+The following usages can let markers overtake data:
 
-| Cách dùng | Vấn đề với dấu kết thúc |
+| Usage | Problem with end marker |
 | --- | --- |
-| Thêm dữ liệu và dấu bằng `putLast`, nhưng lấy bằng `takeLast` | Dấu mới thêm có thể được lấy trước dữ liệu cũ |
-| Thêm dấu bằng `putFirst` trong khi dữ liệu còn chờ | Bên lấy ở đầu có thể dừng ngay, bỏ lại dữ liệu |
-| Một số bên nhận lấy ở đầu, số khác lấy ở cuối | Không còn suy luận FIFO chung cho dấu |
-| Dữ liệu ưu tiên được thêm vào đầu sau khi đã phát dấu | Thời điểm “không còn dữ liệu mới” đã bị phá vỡ |
+| Adding data and markers with `putLast`, but taking with `takeLast` | Newly added markers can be retrieved before older data |
+| Adding markers with `putFirst` while data is still waiting | Head consumers can exit immediately, stranding data |
+| Some consumers taking from head, others from tail | No unified FIFO reasoning for markers |
+| Priority data added at head after markers were emitted | The "no more new data" invariant is broken |
 
-Với pipeline dùng hai đầu để ưu tiên hoặc phân phối công việc, cần một giao thức vòng đời phù hợp với cách lấy thực tế. Không sao chép nguyên mẫu poison pill của hàng đợi FIFO rồi giả định vẫn đúng.
+For pipelines using both ends for prioritization or work stealing, you need a lifecycle protocol matched to the actual removal pattern. Do not copy a FIFO poison-pill template verbatim and assume it still holds.
 
-Ngay cả trong FIFO, dấu chỉ đi sau dữ liệu **đang nằm trong deque**. Một bên nhận có thể đã lấy dữ liệu và còn đang xử lý, trong khi bên nhận khác đã gặp dấu và thoát. Vì vậy vẫn phải đợi mọi bên nhận hoàn tất, không chỉ quan sát một dấu đã được nhận.
+Even under FIFO, markers only follow data **currently sitting in the deque**. One consumer may still be processing an element it already took while another consumer hits a marker and exits. Thus you must still wait for all consumers to complete, not merely observe that a marker was consumed.
 
-## 6. Ví dụ chạy đầy đủ: hai bên gửi, hai bên nhận
+## 6. Complete runnable example: two producers, two consumers
 
-Ví dụ dùng:
+The example uses:
 
-- Hai bên gửi tạo các số từ 1 đến 6.
-- Hai bên nhận cộng tổng và đếm số phần tử đã xử lý.
-- Deque giới hạn dung lượng 2 để việc chờ chỗ trống là tình huống bình thường.
-- Một bộ thực thi bốn luồng để cả bên gửi và bên nhận có thể hoạt động.
-- Bên điều phối đợi hai bên gửi thành công trước khi thêm hai dấu.
-- Các lần đợi kết quả hoặc thêm dấu có giới hạn thời gian; lỗi không bị biến thành kết quả thành công.
+- Two producers generating numbers 1 through 6.
+- Two consumers summing and counting processed items.
+- A capacity-2 deque so waiting for free space is a normal occurrence.
+- A four-thread executor so all producers and consumers can run concurrently.
+- A coordinator waiting for both producers to succeed before adding two markers.
+- Timeouts on waiting for results or adding markers; errors are never converted into success outcomes.
 
-Lưu tệp **PipelineCompletionDemo.java**:
+Save file **PipelineCompletionDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -243,14 +243,14 @@ public class PipelineCompletionDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac PipelineCompletionDemo.java
 java PipelineCompletionDemo
 ```
 
-Stdout khi thành công:
+Stdout on success:
 
 ```text
 processed: 6
@@ -260,45 +260,45 @@ deque empty: true
 executor terminated: true
 ```
 
-### Vì sao ví dụ kết thúc được?
+### Why does the example terminate cleanly?
 
-Các `Future` của bên gửi hoàn tất thành công nghĩa là sáu lần thêm dữ liệu đã hoàn tất. Sau thời điểm này, không còn bên gửi nào thêm `Data`.
+Both producer `Future`s completing successfully means all six data insertions have finished. After this point, no producer adds `Data`.
 
-Hai dấu được thêm ở cuối, sau mọi dữ liệu còn chờ. Mỗi bên nhận lấy từ đầu và thoát ngay khi nhận một dấu. Việc gọi `get` trên tất cả `Future` của bên nhận bảo đảm quá trình xử lý trong các tác vụ đó đã hoàn tất thành công.
+Two markers are added at the tail, behind all pending data. Each consumer takes from the head and exits immediately upon receiving one marker. Calling `get` on every consumer `Future` ensures processing inside those tasks completed successfully.
 
-Chương trình chỉ in sau các bước kiểm tra trên nên tổng và số lượng là xác định. Thứ tự từng số được xử lý, số lượng mỗi bên nhận xử lý và thời điểm mỗi bên nhận nhận dấu vẫn phụ thuộc lịch chạy; chương trình không giả định chúng cố định.
+The program prints only after all those checks, so the sum and counts are deterministic. Which consumer processes which number, how many items each takes, and when each receives a marker still depend on scheduling; the program does not assume those are fixed.
 
-### Giới hạn cần hiểu từ mã mẫu
+### Limitations to understand in the sample code
 
-Năm giây là giới hạn cho **từng lần đợi**, không phải hạn chót chung năm giây cho cả pipeline. Khi ứng dụng cần một hạn chót chung, phải tính thời gian còn lại rồi truyền vào từng thao tác chờ.
+Five seconds is the limit for **each individual wait**, not a single five-second deadline for the entire pipeline. When an application needs an overall deadline, compute remaining time and pass it into each wait operation.
 
-Nếu `produce` hoặc `consume` ném lỗi, `Future.get` truyền lỗi thông qua `ExecutionException`. Ví dụ để lỗi đi ra khỏi `main`, đồng thời `finally` yêu cầu dừng bộ thực thi. Nếu một tác vụ chưa báo lỗi nhưng mắc chờ, lần `get` có thời gian chờ sẽ giúp bên điều phối không đợi vô hạn.
+If `produce` or `consume` throws, `Future.get` propagates the failure via `ExecutionException`. The example lets errors escape `main`, while `finally` stops the executor. If a task fails to report an error and gets stuck waiting, the timed `get` prevents the coordinator from waiting forever.
 
-Đường dọn dẹp chỉ cố gắng ngắt và đợi có giới hạn. Nếu thay phép cộng bằng mã không phản hồi ngắt, ví dụ không thể bảo đảm cưỡng chế mã đó kết thúc; nó báo khi các luồng chưa dừng. Phần việc dang dở cần chính sách riêng của ứng dụng.
+The cleanup path attempts interruption and bounded waiting. If you replace the addition with code that ignores interruption, the example cannot forcibly terminate that code; it reports when threads fail to stop. Unfinished work needs an application-specific policy.
 
-## 7. Deque đầy không được làm bước kết thúc mắc vĩnh viễn
+## 7. A full deque must not stall shutdown forever
 
-Dấu kết thúc cũng chiếm dung lượng như một phần tử bình thường. Với deque giới hạn, phát dấu có thể phải đợi bên nhận lấy bớt phần tử.
+End markers consume capacity just like ordinary elements. With a bounded deque, emitting markers may have to wait for consumers to drain some items.
 
-Không cần dành sẵn số ô trống bằng số bên nhận trong ví dụ: trong lúc bên điều phối lần lượt thêm dấu, các bên nhận vẫn hoạt động và giải phóng dung lượng. Điều kiện cần là chúng còn có khả năng tiến triển.
+You do not need to reserve empty slots equal to the consumer count in the example: while the coordinator adds markers one by one, consumers remain active and free space. The requirement is that they are still able to make progress.
 
-Điểm nguy hiểm xuất hiện khi mọi bên nhận đã lỗi nhưng bên điều phối vẫn `putLast(End)` vô hạn vào deque đầy. Vì vậy ví dụ dùng `offerLast` có thời gian chờ và kiểm tra kết quả. Nếu không phát đủ dấu, pipeline thất bại; không được in “đã kết thúc thành công”.
+Danger arises when all consumers have crashed while the coordinator calls an unbounded `putLast(End)` on a full deque. That is why the example uses timed `offerLast` and checks the result. If all markers cannot be emitted, the pipeline fails; it must never print "completed successfully."
 
-Không thay bằng `addLast` rồi bỏ qua ngoại lệ khi đầy, hoặc `offerLast` không chờ rồi bỏ qua `false`. Cả hai cách đều có thể làm thiếu dấu và để một bên nhận chờ mãi.
+Do not replace this with `addLast` ignoring the full exception, or untimed `offerLast` ignoring `false`. Either mistake can drop markers and leave a consumer waiting forever.
 
-## 8. Một lựa chọn khác: hết bên gửi kết hợp poll có thời gian chờ
+## 8. Alternative: producers-done flag paired with timed polling
 
-Không phải pipeline nào cũng thuận tiện đưa phần tử điều khiển vào luồng dữ liệu. Có thể dùng trạng thái “không còn bên gửi” với `pollFirst` có thời gian chờ, nhưng phải thiết kế khả năng nhìn thấy giữa các luồng và thứ tự kiểm tra.
+Not every pipeline can conveniently inject control elements into the data stream. You can pair a "no more producers" state with timed `pollFirst`, provided cross-thread visibility and check ordering are carefully designed.
 
-Phác thảo sau chỉ đúng khi:
+The sketch below is valid only when:
 
-- Bên điều phối chỉ đặt `producersDone` sau khi mọi bên gửi hoàn tất thành công.
-- Sau khi cờ được đặt, tuyệt đối không có lần thêm dữ liệu mới.
-- `producersDone` là `AtomicBoolean`.
-- Mỗi bên nhận tự xử lý tuần tự và không gửi công việc sang một tác vụ nền khác.
+- The coordinator sets `producersDone` only after all producers complete successfully.
+- Once the flag is set, strictly no new data insertions can occur.
+- `producersDone` is an `AtomicBoolean`.
+- Each consumer processes sequentially and does not hand off work to background tasks.
 
 ```java
-// Đoạn thân bên nhận; không phải chương trình độc lập.
+// Consumer body snippet; not a standalone program.
 while (true) {
     Message message = deque.pollFirst(100, TimeUnit.MILLISECONDS);
     if (message != null) {
@@ -312,67 +312,67 @@ while (true) {
 }
 ```
 
-`process` do ứng dụng cung cấp; `InterruptedException` từ thao tác chờ phải được truyền lên hoặc xử lý tại ranh giới tác vụ.
+`process` is provided by the application; `InterruptedException` from the wait operation must be propagated or handled at the task boundary.
 
-Vì sao còn kiểm tra deque sau khi đọc cờ? Một lần `poll` có thể trả `null`, rồi bên gửi thêm phần tử cuối cùng, rồi bên điều phối đặt cờ. Nếu chỉ kiểm tra cờ sau `poll == null` và dừng ngay, bên nhận có thể bỏ sót dữ liệu vừa được thêm. Khi đã đọc được `true`, kiểm tra rỗng tiếp theo chỉ đủ ý nghĩa vì giao thức cấm mọi lần thêm trong tương lai.
+Why check the deque again after reading the flag? A `poll` may return `null`, then a producer inserts the final element, and then the coordinator sets the flag. If you checked only the flag after `poll == null` and stopped immediately, the consumer could miss the item just added. Once `true` is observed, checking emptiness next is meaningful only because the protocol forbids any future insertions.
 
-Cách này có độ trễ phản hồi liên quan thời gian chờ và vẫn cần xử lý lỗi bên gửi. Không đặt cờ “hoàn tất thành công” trong `finally` của một bên gửi đã thất bại rồi coi dữ liệu là đầy đủ. Khi một thành phần lỗi, bên quản lý cần ghi nhận lỗi và chuyển cả pipeline sang chính sách dừng do lỗi.
+This approach ties shutdown responsiveness to the poll timeout and still requires handling producer failures. Do not set a "completed successfully" flag inside a `finally` block of a failed producer and treat the data as complete. When any component fails, the manager must record the error and transition the whole pipeline to its failure-shutdown policy.
 
-## 9. ExecutorService.shutdown không đóng deque
+## 9. ExecutorService.shutdown does not close the deque
 
-Bộ thực thi và deque là hai đối tượng có vòng đời khác nhau.
+The executor and the deque are two objects with separate lifecycles.
 
-- `shutdown()` ngừng nhận **tác vụ mới vào bộ thực thi**; các tác vụ đã nhận vẫn được thực thi. Nó không chèn dấu và không đánh thức bên nhận đang `takeFirst()`.
-- `awaitTermination` đợi bộ thực thi kết thúc; nó không tự làm cho vòng lặp bên nhận thoát.
-- `shutdownNow()` cố gắng ngắt tác vụ đang chạy; nó không phải giao thức xử lý hết dữ liệu và không bảo đảm mọi tác vụ đều phản hồi.
-- Danh sách tác vụ chưa chạy mà `shutdownNow()` trả về thuộc hàng chờ của bộ thực thi, không phải các phần tử đang trong `BlockingDeque` nghiệp vụ.
+- `shutdown()` stops accepting **new tasks into the executor**; already-submitted tasks keep running. It does not insert markers and does not wake a consumer blocked in `takeFirst()`.
+- `awaitTermination` waits for the executor to finish; it does not make a consumer loop exit by itself.
+- `shutdownNow()` attempts to interrupt running tasks; it is not a drain-all-data protocol and does not guarantee every task responds.
+- The list of unstarted tasks returned by `shutdownNow()` comes from the executor's task queue, not elements sitting in your business `BlockingDeque`.
 
-Các khác biệt này được mô tả trong [ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html).
+These distinctions are documented in [ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html).
 
-Một lỗi bố trí tài nguyên khác là đưa mọi bên gửi vào một nhóm luồng đã bị lấp đầy bởi các bên nhận đang chờ dữ liệu, khiến bên gửi không bao giờ được chạy. Chiều ngược lại cũng có thể xảy ra: mọi luồng chạy bên gửi đang chờ deque đầy, còn bên nhận chưa được cấp luồng. Hãy bảo đảm các thành phần phụ thuộc nhau có khả năng được thực thi đồng thời, hoặc dùng cách tổ chức thực thi không tạo vòng chờ đó.
+Another resource-allocation mistake is placing all producers in a thread pool already saturated by consumers waiting for data, so producers never get to run. The reverse can happen too: all threads running producers block on a full deque while consumers have not yet been allocated threads. Ensure interdependent components can run concurrently, or use an execution structure that avoids such wait cycles.
 
-## 10. Pipeline nhiều giai đoạn cần kết thúc từng liên kết
+## 10. Multi-stage pipelines must close each link
 
-Với cấu trúc:
+Consider this topology:
 
 ```text
-Nguồn → deque A → nhóm xử lý 1 → deque B → nhóm xử lý 2 → Kết quả
+Source → deque A → stage 1 workers → deque B → stage 2 workers → Output
 ```
 
-Dấu của deque A chỉ cho nhóm xử lý 1 biết nguồn đã kết thúc. Nó chưa chứng minh nhóm này đã hoàn tất mọi kết quả cần ghi vào deque B.
+Markers on deque A only tell stage 1 workers that the source is finished. They do not prove stage 1 has finished writing all results into deque B.
 
-Cách phối hợp dễ hiểu:
+A straightforward coordination sequence:
 
-1. Ngừng nguồn và xác nhận mọi tác vụ nguồn hoàn tất.
-2. Kết thúc nhóm xử lý 1 qua giao thức của deque A.
-3. Đợi tất cả tác vụ nhóm 1 hoàn tất việc ghi kết quả vào B.
-4. Phát đủ dấu cho nhóm 2 trên deque B.
-5. Đợi toàn bộ nhóm 2 hoàn tất.
+1. Stop the source and confirm all source tasks finish.
+2. Shut down stage 1 via deque A's protocol.
+3. Wait for all stage 1 tasks to finish writing outputs into B.
+4. Emit enough markers for stage 2 onto deque B.
+5. Wait for all of stage 2 to finish.
 
-Không để tác vụ đầu tiên của nhóm 1 gặp dấu tự tuyên bố B đã hết dữ liệu: các tác vụ khác của nhóm 1 có thể vẫn còn đang xử lý. Số dấu cho mỗi liên kết tính theo số bên nhận ở giai đoạn tiếp theo, không nhất thiết bằng số bên nhận ở giai đoạn trước.
+Do not let the first stage-1 worker that sees a marker announce B is done: other stage-1 workers may still be processing. The marker count for each link equals the consumer count of the next stage, not necessarily the previous stage.
 
-Nếu tác vụ nhóm 1 giao xử lý cho tác vụ con rồi trả về trước khi tác vụ con hoàn tất, việc đợi nhóm 1 cũng chưa đủ. Phạm vi “hoàn tất” phải bao gồm mọi công việc có thể còn tạo dữ liệu xuống dòng sau.
+If a stage-1 worker delegates processing to subtasks and returns before those subtasks finish, waiting for stage-1 tasks alone is also insufficient. "Completion" must encompass every task capable of emitting downstream data.
 
-## 11. Kiểm tra giao thức trước khi đưa vào ứng dụng
+## 11. Audit the protocol before deploying
 
-Những câu hỏi cần trả lời bằng luồng điều khiển cụ thể:
+Questions you must answer in concrete control flow:
 
-- Ai có quyền quyết định không còn dữ liệu mới? Có bên gửi nào ngoài phạm vi quản lý không?
-- Ai phát dấu, phát lúc nào và bao nhiêu dấu?
-- Mọi bên nhận có dùng đúng đầu deque mà giao thức yêu cầu không?
-- Nếu deque đầy hoặc một bên nhận chết, bên phát dấu thoát bằng cách nào?
-- Nếu bên gửi lỗi, lỗi được thông báo ở đâu?
-- Đã đợi công việc đang xử lý hoàn tất hay mới chỉ nhìn thấy deque rỗng?
-- Khi hủy giữa chừng, dữ liệu đã lấy nhưng chưa hoàn tất được bỏ, lưu lại hay thử lại thế nào?
+- Who has authority to decide no new data remains? Are there any unmanaged producers?
+- Who emits markers, when, and how many?
+- Do all consumers use the exact deque end required by the protocol?
+- If the deque is full or a consumer dies, how does the marker emitter exit?
+- If a producer fails, where is the error reported?
+- Did we wait for in-flight work to finish, or merely observe an empty deque?
+- When cancelled mid-run, are items already taken but unfinished discarded, saved, or retried?
 
-Deque trong bộ nhớ không tự cung cấp khôi phục sau khi tiến trình chết, xác nhận xử lý bền vững hay bảo đảm đúng một lần. Nếu nghiệp vụ cần những thuộc tính đó, giao thức hoàn tất còn phải phối hợp với lưu trữ, giao dịch hoặc cơ chế thông điệp phù hợp.
+An in-memory deque provides no crash recovery, durable processing acknowledgment, or exactly-once guarantee. If business requirements demand those properties, the completion protocol must coordinate with appropriate storage, transactions, or messaging systems.
 
-## 12. Thực hành
+## 12. Practice
 
-1. Thay số bên nhận thành 3 trong ví dụ và cấp đủ luồng cho cả ba bên nhận cùng hai bên gửi. Giữ số dấu bằng số bên nhận; kiểm tra tổng vẫn là 21 và số bên nhận kết thúc là 3.
-2. Dùng deque dung lượng 1. Giải thích vì sao vẫn có thể phát tuần tự nhiều dấu khi các bên nhận còn hoạt động.
-3. Trên giấy, đổi `takeFirst` thành `takeLast` và vẽ một lịch xen kẽ khiến dấu được nhận trước dữ liệu. Không dùng kết quả một lần chạy làm bằng chứng giao thức vẫn đúng.
-4. Cho một bên gửi ném ngoại lệ trước khi tạo đủ dữ liệu. Kiểm tra chương trình báo thất bại và đi qua đường dọn dẹp, không in bộ kết quả thành công.
-5. Mở rộng thành hai giai đoạn. Xác định chính xác điều kiện trước khi bên điều phối được phát dấu vào deque thứ hai.
+1. Change the consumer count to 3 in the example and provide enough threads for all three consumers and both producers. Keep the marker count equal to the consumer count; verify the sum remains 21 and ended consumers equals 3.
+2. Use a capacity-1 deque. Explain why multiple markers can still be emitted sequentially as long as consumers remain active.
+3. On paper, change `takeFirst` to `takeLast` and trace an interleaving where a marker is received before data. Do not treat a single successful test run as proof the protocol is valid.
+4. Have one producer throw an exception before producing all items. Verify the program reports failure and runs cleanup rather than printing success totals.
+5. Extend this to two stages. Identify the exact condition required before the coordinator may emit markers into the second deque.
 
-Giao thức kết thúc đúng phải chứng minh được cả ba điều: không còn bên gửi có thể thêm việc, việc đã chấp nhận đã được xử lý theo chính sách, và mọi tác vụ thuộc pipeline đã kết thúc hoặc đã được báo lỗi rõ ràng.
+A valid shutdown protocol must prove all three conditions: no producer can add more work, accepted work has been handled according to policy, and all pipeline tasks have either terminated or clearly reported failure.

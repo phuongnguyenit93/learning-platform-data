@@ -1,45 +1,45 @@
-# Kiểm tra độ dài, code point và ký tự vô hình trong `String` (Java 15+)
+# Inspecting Length, Code Points, and Invisible Characters in `String` (Java 15+)
 
-> **Ngữ cảnh:** Chủ đề **Khoảng trắng** của module **Java 15**. Khi Java xử lý text block, dữ liệu copy/paste, form hoặc JSON, những ký tự không nhìn thấy và các dạng mã hóa Unicode có thể khiến phép so sánh, kiểm tra độ dài và cắt khoảng trắng cho kết quả bất ngờ. Các quy tắc dưới đây vẫn dùng được trong Java hiện đại.
+> **Context:** **Whitespace** topic of the **Java 15** module. When Java processes text blocks, copy/pasted text, forms, or JSON, invisible characters and Unicode encodings can cause equality checks, length checks, and whitespace trimming to yield surprising results. The rules below remain applicable in modern Java.
 
-## Mục tiêu
+## Objectives
 
-- Phân biệt **UTF-16 code unit**, **Unicode code point** và **grapheme cluster**.
-- Dùng đúng `length()`, `codePointCount()`, `codePoints()`, `codePointAt()` và `offsetByCodePoints()`.
-- Phát hiện tab, newline, dấu cách không ngắt dòng, ký tự không có độ rộng và dấu tổ hợp.
-- Hiểu chính xác `isBlank()`, `strip()`, `Character.isWhitespace()` và `Character.isSpaceChar()`.
-- Kiểm tra whitespace của text block Java 15 bằng giá trị `String` thực tế.
-- Chọn cách chuẩn hóa hoặc làm sạch dữ liệu có chủ đích.
+- Distinguish **UTF-16 code units**, **Unicode code points**, and **grapheme clusters**.
+- Use `length()`, `codePointCount()`, `codePoints()`, `codePointAt()`, and `offsetByCodePoints()` properly.
+- Detect tabs, newlines, non-breaking spaces, zero-width characters, and combining marks.
+- Accurately understand `isBlank()`, `strip()`, `Character.isWhitespace()`, and `Character.isSpaceChar()`.
+- Verify Java 15 text block whitespace using actual `String` values.
+- Choose intentional normalization or data-sanitization strategies.
 
-## 1. `String.length()` đếm cái gì?
+## 1. What Does `String.length()` Count?
 
-`String.length()` trả về **số UTF-16 code units**; mỗi `char` Java là một đơn vị mã 16 bit. Đây không phải số Unicode code points, số byte UTF-8 hay số ký tự người dùng nhìn thấy.
+`String.length()` returns the **number of UTF-16 code units**; each Java `char` is a 16-bit code unit. It is not the number of Unicode code points, UTF-8 bytes, or user-perceived characters.
 
-- Các code points thuộc **Basic Multilingual Plane (BMP)** thường chiếm **1 UTF-16 code unit**.
-- Các code points bổ sung (lớn hơn `U+FFFF`) chiếm **2 UTF-16 code units** (*surrogate pair*).
-- Một ký tự được mắt người nhận ra có thể bao gồm nhiều code points, chẳng hạn một chữ cái với dấu tổ hợp hoặc một emoji ghép bằng zero-width joiner.
+- Code points in the **Basic Multilingual Plane (BMP)** normally occupy **1 UTF-16 code unit**.
+- Supplementary code points (greater than `U+FFFF`) occupy **2 UTF-16 code units** (a *surrogate pair*).
+- One character perceived by the human eye may consist of multiple code points, such as a base letter with a combining accent or an emoji joined by a zero-width joiner.
 
-| Khái niệm | Cách tính hoặc tiêu chuẩn | Ví dụ `A🙂é` |
+| Concept | Calculation or standard | Example `A🙂é` |
 | --- | --- | --- |
 | UTF-16 code units | `s.length()` | **5** |
 | Unicode code points | `s.codePointCount(0, s.length())` | **4** |
-| Grapheme clusters | Thuật toán Unicode text segmentation | Thường **3** cụm |
+| Grapheme clusters | Unicode text segmentation algorithm | Typically **3** clusters |
 
-Trong ví dụ trên, chuỗi gồm `A` (`U+0041`), emoji `🙂` (`U+1F642`), `e` (`U+0065`) và dấu acute tổ hợp (`U+0301`). Emoji chiếm hai code units; `e` và dấu acute là hai code points nhưng thường hiển thị thành một cụm.
+In the example above, the string contains `A` (`U+0041`), emoji `🙂` (`U+1F642`), `e` (`U+0065`), and a combining acute accent (`U+0301`). The emoji occupies two code units; `e` and the acute accent are two code points yet normally display as one cluster.
 
-### 1.1. Những API cần phân biệt
+### 1.1. APIs to distinguish
 
-- `s.charAt(index)` lấy **một UTF-16 code unit**. Nó có thể là một nửa surrogate pair.
-- `s.codePointAt(index)` lấy code point bắt đầu tại **chỉ số UTF-16** `index`; ghép surrogate pair nếu hợp lệ.
-- `s.codePointCount(beginIndex, endIndex)` đếm code points trong khoảng chỉ số **UTF-16**, với `endIndex` không bao gồm.
-- `s.codePoints()` tạo `IntStream` duyệt lần lượt theo các code points; khác `s.chars()` vốn duyệt từng UTF-16 code unit.
-- `s.offsetByCodePoints(index, n)` dịch từ vị trí UTF-16 `index` đi `n` code points và trả về chỉ số UTF-16 mới.
+- `s.charAt(index)` retrieves **one UTF-16 code unit**. It can be one half of a surrogate pair.
+- `s.codePointAt(index)` retrieves the code point starting at **UTF-16 index** `index`, combining a surrogate pair when valid.
+- `s.codePointCount(beginIndex, endIndex)` counts code points within a **UTF-16** index range, with `endIndex` exclusive.
+- `s.codePoints()` produces an `IntStream` iterating sequentially over code points; unlike `s.chars()`, which iterates over UTF-16 code units.
+- `s.offsetByCodePoints(index, n)` advances from UTF-16 position `index` by `n` code points and returns the new UTF-16 index.
 
-**Lưu ý về dữ liệu không hợp lệ:** `codePointCount()` coi surrogate đơn lẻ không ghép cặp như một giá trị riêng. Vì thế phép đếm code point **không phải** bộ kiểm tra tính hợp lệ của toàn bộ chuỗi Unicode.
+**Note on malformed data:** `codePointCount()` treats an unpaired lone surrogate as a single value. Therefore, counting code points is **not** a validator for the well-formedness of an entire Unicode string.
 
-### Ví dụ 1 — Đếm và truy cập code point
+### Example 1 — Counting and accessing code points
 
-**Tệp `UnicodeLengthDemo.java`, chạy với Java 17+:**
+**File `UnicodeLengthDemo.java`, run with Java 17+:**
 
 ~~~java
 public class UnicodeLengthDemo {
@@ -58,14 +58,14 @@ public class UnicodeLengthDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 UnicodeLengthDemo.java
 java UnicodeLengthDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 length=5
@@ -75,37 +75,37 @@ codePointAt(1)=U+1F642
 nextIndex=3
 ~~~
 
-`charAt(1)` trả về high surrogate `U+D83D` chứ không phải cả emoji. `codePointAt(1)` trả về `U+1F642`. Đi một code point từ vị trí UTF-16 `1` dẫn tới vị trí `3` vì emoji chiếm hai code units.
+`charAt(1)` returns the high surrogate `U+D83D` rather than the entire emoji. `codePointAt(1)` returns `U+1F642`. Advancing one code point from UTF-16 position `1` leads to position `3` because the emoji occupies two code units.
 
-**Cẩn thận:** Tham số `n` trong `codePointAt(n)` là chỉ số UTF-16, **không phải** vị trí code point thứ `n`. Để truy cập code point thứ `n`, hãy dùng `offsetByCodePoints(0, n)` trước (và kiểm tra giới hạn).
+**Caution:** The parameter `n` in `codePointAt(n)` is a UTF-16 index, **not** the index of the `n`-th code point. To access the `n`-th code point, call `offsetByCodePoints(0, n)` first (and check bounds).
 
-## 2. “Khoảng trắng” khác “ký tự vô hình”
+## 2. "Whitespace" Differs from "Invisible Characters"
 
-Một ký tự có thể không nhìn thấy, nhìn giống space thông thường, ảnh hưởng bố cục hoặc ảnh hưởng cách ghép ký tự. Không phải tất cả đều thuộc cùng một nhóm Unicode.
+A character can be invisible, look like an ordinary space, affect layout, or affect how characters join. Not all of them belong to the same Unicode category.
 
-| Unicode | Tên | Ý nghĩa | `isWhitespace` | `isSpaceChar` |
+| Unicode | Name | Meaning | `isWhitespace` | `isSpaceChar` |
 | --- | --- | --- | --- | --- |
-| `U+0020` | SPACE | Space thông thường | `true` | `true` |
-| `U+0009` | TAB | Tab ngang | `true` | `false` |
-| `U+000A` | LF | Xuống dòng | `true` | `false` |
-| `U+000D` | CR | Ký tự về đầu dòng | `true` | `false` |
-| `U+00A0` | NO-BREAK SPACE | Space không ngắt dòng | `false` | `true` |
-| `U+202F` | NARROW NO-BREAK SPACE | Space hẹp không ngắt dòng | `false` | `true` |
-| `U+2003` | EM SPACE | Space Unicode | `true` | `true` |
-| `U+200B` | ZERO WIDTH SPACE | Vị trí ngắt từ có độ rộng bằng 0 | `false` | `false` |
-| `U+200D` | ZERO WIDTH JOINER | Hỗ trợ ghép ký tự/emoji | `false` | `false` |
-| `U+0301` | COMBINING ACUTE ACCENT | Dấu tổ hợp trên ký tự trước | `false` | `false` |
+| `U+0020` | SPACE | Ordinary space | `true` | `true` |
+| `U+0009` | TAB | Horizontal tab | `true` | `false` |
+| `U+000A` | LF | Line feed | `true` | `false` |
+| `U+000D` | CR | Carriage return | `true` | `false` |
+| `U+00A0` | NO-BREAK SPACE | Non-breaking space | `false` | `true` |
+| `U+202F` | NARROW NO-BREAK SPACE | Narrow non-breaking space | `false` | `true` |
+| `U+2003` | EM SPACE | Unicode em space | `true` | `true` |
+| `U+200B` | ZERO WIDTH SPACE | Zero-width word-break opportunity | `false` | `false` |
+| `U+200D` | ZERO WIDTH JOINER | Supports joining characters/emojis | `false` | `false` |
+| `U+0301` | COMBINING ACUTE ACCENT | Combining mark on preceding character | `false` | `false` |
 
-Các API có hợp đồng khác nhau:
+The APIs have different contracts:
 
-- `Character.isWhitespace(int)` dùng định nghĩa **Java whitespace**, bao gồm tab, CR, LF và nhiều Unicode spaces, nhưng **loại trừ** một số non-breaking spaces như `U+00A0`, `U+2007` và `U+202F`.
-- `Character.isSpaceChar(int)` kiểm tra các nhóm Unicode `SPACE_SEPARATOR`, `LINE_SEPARATOR`, `PARAGRAPH_SEPARATOR`. Nó có thể nhận ra NBSP mà không nhận tab.
-- `Character.isISOControl(int)` nhận diện nhiều ký tự điều khiển, nhưng không bao trùm những format characters Unicode như `U+200B`.
-- `Character.getType(cp) == Character.FORMAT` nhận diện một số format characters như `U+200B`, `U+200D`, nhưng **không có nghĩa các ký tự đó phải bị xóa**.
+- `Character.isWhitespace(int)` uses Java's definition of **Java whitespace**, which includes tab, CR, LF, and many Unicode spaces, yet **excludes** certain non-breaking spaces such as `U+00A0`, `U+2007`, and `U+202F`.
+- `Character.isSpaceChar(int)` checks the Unicode categories `SPACE_SEPARATOR`, `LINE_SEPARATOR`, and `PARAGRAPH_SEPARATOR`. It recognizes NBSP without recognizing tabs.
+- `Character.isISOControl(int)` identifies many control characters, yet does not cover Unicode format characters such as `U+200B`.
+- `Character.getType(cp) == Character.FORMAT` identifies certain format characters such as `U+200B` and `U+200D`, yet **does not mean those characters must be deleted**.
 
-### Ví dụ 2 — Quan sát chính xác hai nhóm whitespace
+### Example 2 — Observing the two whitespace categories accurately
 
-**Tệp `WhitespaceCategoryDemo.java`:**
+**File `WhitespaceCategoryDemo.java`:**
 
 ~~~java
 public class WhitespaceCategoryDemo {
@@ -123,14 +123,14 @@ public class WhitespaceCategoryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 WhitespaceCategoryDemo.java
 java WhitespaceCategoryDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 U+0020 whitespace=true spaceChar=true
@@ -141,15 +141,15 @@ U+200B whitespace=false spaceChar=false
 U+200D whitespace=false spaceChar=false
 ~~~
 
-Khi validation hoặc làm sạch văn bản, phải chọn nhóm ký tự được phép **theo yêu cầu**, không dùng hai API trên thay thế nhau.
+When validating or cleaning text, select the allowed character category **according to requirements**, and do not use those two APIs interchangeably.
 
-## 3. Phát hiện ký tự vô hình bằng mã Unicode
+## 3. Detecting Invisible Characters by Unicode Code Point
 
-`System.out.println(s)` không bảo đảm cho thấy NBSP, tab, trailing space, ZWSP hoặc newline cuối. Khi hai chuỗi trông giống nhau nhưng `equals()` là `false`, hãy in **mã U+XXXX của từng code point**.
+`System.out.println(s)` is not guaranteed to reveal NBSP, tabs, trailing spaces, ZWSP, or a trailing newline. Whenever two strings look identical yet `equals()` returns `false`, print the **`U+XXXX` code of every code point**.
 
-### Ví dụ 3 — Audit chuỗi có NBSP, ZWSP, TAB và LF
+### Example 3 — Auditing a string containing NBSP, ZWSP, TAB, and LF
 
-**Tệp `InvisibleCharacterAudit.java`:**
+**File `InvisibleCharacterAudit.java`:**
 
 ~~~java
 import java.util.Locale;
@@ -174,14 +174,14 @@ public class InvisibleCharacterAudit {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 InvisibleCharacterAudit.java
 java InvisibleCharacterAudit
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 length=8
@@ -191,38 +191,38 @@ hasNBSP=true
 hasZWSP=true
 ~~~
 
-Ở đây mọi code point thuộc BMP nên hai số đếm đều bằng **8**, dù chuỗi chứa nhiều ký tự khó nhìn thấy. Nếu có code point bổ sung như emoji, số UTF-16 code units có thể lớn hơn số code points.
+Here every code point is in the BMP, so both counts equal **8**, even though the string contains several hard-to-see characters. If supplementary code points such as emojis are present, the UTF-16 code unit count can exceed the code point count.
 
-**Quy trình xử lý lỗi dữ liệu:**
+**Data debugging workflow:**
 
-1. Giữ giá trị đầu vào gốc trước khi cắt hoặc chuẩn hóa.
-2. In `length()`, `codePointCount()` và danh sách `U+XXXX`.
-3. Xác định code point gây khác biệt và nó có ý nghĩa gì trong loại dữ liệu đang xử lý.
-4. Chỉ chuyển đổi/xóa khi đặc tả dữ liệu cho phép.
-5. Kiểm thử lại cả dữ liệu thông thường và dữ liệu có whitespace/Unicode đặc biệt.
+1. Preserve the original input value before trimming or normalizing.
+2. Print `length()`, `codePointCount()`, and the `U+XXXX` list.
+3. Identify the code point causing the mismatch and what role it plays in the data format being processed.
+4. Convert/delete only when the data specification permits.
+5. Retest both ordinary inputs and inputs containing special whitespace/Unicode.
 
-Với dữ liệu nhạy cảm, có thể log loại và số lượng code points bất thường thay vì ghi toàn bộ nội dung người dùng.
+For sensitive data, you can log the categories and counts of unusual code points instead of logging full user content.
 
-## 4. `isEmpty()`, `isBlank()` và `strip()` khác nhau thế nào?
+## 4. How Do `isEmpty()`, `isBlank()`, and `strip()` Differ?
 
-| Biểu thức | Kết quả | Giải thích |
+| Expression | Result | Explanation |
 | --- | --- | --- |
-| `"".isEmpty()` | `true` | Độ dài bằng 0 |
-| `" ".isEmpty()` | `false` | Có một `U+0020` |
-| `" ".isBlank()` | `true` | Chỉ có Java whitespace |
-| `"\t\n".isBlank()` | `true` | TAB và LF là Java whitespace |
-| `"\u00A0".isBlank()` | `false` | NBSP không là Java whitespace |
-| `"\u200B".isBlank()` | `false` | ZWSP không là Java whitespace |
+| `"".isEmpty()` | `true` | Length is 0 |
+| `" ".isEmpty()` | `false` | Contains one `U+0020` |
+| `" ".isBlank()` | `true` | Contains only Java whitespace |
+| `"\t\n".isBlank()` | `true` | TAB and LF are Java whitespace |
+| `"\u00A0".isBlank()` | `false` | NBSP is not Java whitespace |
+| `"\u200B".isBlank()` | `false` | ZWSP is not Java whitespace |
 
-- `isEmpty()` chỉ kiểm tra `length() == 0`.
-- `isBlank()` trả về `true` nếu rỗng hoặc toàn bộ code points là `Character.isWhitespace`.
-- `strip()` bỏ Java whitespace ở **đầu và cuối**, không bỏ giữa chuỗi.
-- `stripLeading()` và `stripTrailing()` chỉ xử lý một phía.
-- `strip()` **không** loại NBSP `U+00A0` hoặc ZWSP `U+200B` theo mặc định.
+- `isEmpty()` checks only `length() == 0`.
+- `isBlank()` returns `true` if empty or all code points satisfy `Character.isWhitespace`.
+- `strip()` removes Java whitespace from **leading and trailing edges**, not from the middle of the string.
+- `stripLeading()` and `stripTrailing()` trim only one side.
+- `strip()` does **not** remove NBSP `U+00A0` or ZWSP `U+200B` by default.
 
-### Ví dụ 4 — Một trường hợp `strip()` không xử lý được
+### Example 4 — A case `strip()` does not handle
 
-**Tệp `WhitespaceCleaningDemo.java`:**
+**File `WhitespaceCleaningDemo.java`:**
 
 ~~~java
 public class WhitespaceCleaningDemo {
@@ -235,7 +235,7 @@ public class WhitespaceCleaningDemo {
         System.out.println(emSpace.strip().equals("Java"));
         System.out.println(noBreak.strip().equals("Java"));
 
-        // Chỉ chuyển NBSP nếu hợp đồng dữ liệu cho phép.
+        // Convert NBSP only if the data contract allows it.
         String converted = noBreak.replace('\u00A0', ' ').strip();
         System.out.println(converted.equals("Java"));
 
@@ -246,14 +246,14 @@ public class WhitespaceCleaningDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 WhitespaceCleaningDemo.java
 java WhitespaceCleaningDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 true
@@ -265,28 +265,28 @@ false
 false
 ~~~
 
-Chuyển `U+00A0` sang `U+0020` bằng `replace()` làm mất tính **không ngắt dòng**. Chỉ thực hiện khi mong muốn này được quy định rõ, ví dụ một trường dữ liệu định danh đơn giản. Đừng xóa mọi ký tự có độ rộng bằng 0 trong nội dung ngôn ngữ tự nhiên vì `U+200D` có thể tham gia ghép emoji/chữ viết.
+Converting `U+00A0` to `U+0020` via `replace()` loses the **non-breaking** property. Perform this only when explicitly desired, such as for a simple identifier field. Do not delete all zero-width characters in natural-language text because `U+200D` can participate in emoji/script joining.
 
-### 4.1. Cần phân biệt `\s` của Java và regex `\\s`
+### 4.1. Distinguish Java's `\s` from regex `\\s`
 
-- Trong literal hoặc text block Java, escape `\s` có nghĩa **một space `U+0020`**.
-- Literal `"\\s"` tạo ra regex `\s` khi dùng với `java.util.regex.Pattern`.
-- Regex `\s` ở chế độ mặc định không đại diện đầy đủ cho mọi Unicode whitespace. `Pattern.UNICODE_CHARACTER_CLASS` mở rộng lớp ký tự theo Unicode nhưng cũng không đồng nhất hoàn toàn với `Character.isWhitespace`.
+- Inside a Java literal or text block, the `\s` escape means **one `U+0020` space**.
+- The literal `"\\s"` produces the regex `\s` when used with `java.util.regex.Pattern`.
+- Regex `\s` in default mode does not cover all Unicode whitespace. `Pattern.UNICODE_CHARACTER_CLASS` expands the character class per Unicode, yet still does not align identically with `Character.isWhitespace`.
 
-Vì vậy, đừng giả định một lệnh regex `replaceAll("\\s", "")` sẽ loại tất cả NBSP, ZWSP và mọi ký tự định dạng. Hãy kiểm tra loại code point thực tế rồi chọn chính sách xử lý.
+Therefore, do not assume a regex call like `replaceAll("\\s", "")` removes all NBSP, ZWSP, and format characters. Inspect actual code point categories and pick a handling policy accordingly.
 
-## 5. Text block Java 15: thụt lề, khoảng trắng cuối dòng và LF
+## 5. Java 15 Text Blocks: Indentation, Trailing Spaces, and LF
 
-Text block tạo ra `String` bình thường. Giá trị của nó được xử lý bằng cách chuẩn hóa line terminators trong nguồn thành LF (`U+000A`), loại bỏ incidental indentation/trailing whitespace, sau đó diễn giải escape sequences.
+A text block produces an ordinary `String`. Its value is processed by normalizing source line terminators to LF (`U+000A`), stripping incidental indentation/trailing whitespace, and then translating escape sequences.
 
-- Dấu xuống dòng ngay sau dấu mở `"""` thuộc cú pháp, không tạo thêm LF ở đầu giá trị.
-- Khi dấu đóng `"""` nằm **trên dòng riêng**, giá trị thường có **LF cuối**.
-- Khi dấu đóng nằm ngay cuối dòng nội dung, giá trị có thể **không có LF cuối**.
-- Space cuối dòng thường bị loại như khoảng trắng phụ; escape `\s` giúp giữ một space thực sự.
+- The newline immediately after the opening `"""` is syntactic and does not add a leading LF to the value.
+- When the closing `"""` is **on its own line**, the value normally has a **trailing LF**.
+- When the closing delimiter is right at the end of the content line, the value can **lack a trailing LF**.
+- Trailing spaces on a line are normally stripped as incidental whitespace; the `\s` escape preserves one literal space.
 
-### Ví dụ 5 — Kiểm tra giá trị và độ dài text block
+### Example 5 — Verifying text block value and length
 
-**Tệp `TextBlockWhitespaceDemo.java`:**
+**File `TextBlockWhitespaceDemo.java`:**
 
 ~~~java
 public class TextBlockWhitespaceDemo {
@@ -304,14 +304,14 @@ public class TextBlockWhitespaceDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 TextBlockWhitespaceDemo.java
 java TextBlockWhitespaceDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 true
@@ -320,9 +320,9 @@ true
 false
 ~~~
 
-Giá trị thực tế là `"A \nB\n"`: ký tự `A`, space, LF, `B`, LF — tổng cộng **5 UTF-16 code units**. Nếu bỏ `\s`, space cuối dòng không được bảo toàn như trên.
+The actual value is `"A \nB\n"`: character `A`, space, LF, `B`, LF — totaling **5 UTF-16 code units**. Without `\s`, the trailing space on the line is not preserved as above.
 
-Để bỏ LF cuối, có thể đặt dấu đóng ngay sau nội dung cuối. Đoạn sau chỉ là **mã minh họa đặt trong một phương thức Java**:
+To omit the trailing LF, place the closing delimiter directly after the last content. The following snippet is merely **illustrative code placed inside a Java method**:
 
 ~~~java
 String noTrailingLf = """
@@ -331,20 +331,20 @@ String noTrailingLf = """
 System.out.println(noTrailingLf.equals("A\nB")); // true
 ~~~
 
-Khi text block được dùng làm SQL, JSON hoặc thông báo nhiều dòng, hãy so sánh chính xác với chuỗi kỳ vọng bằng `equals()` và in mã `U+XXXX` khi cần. Nhìn indentation trong editor không đủ để xác nhận giá trị.
+When text blocks are used for SQL, JSON, or multi-line messages, compare strictly against the expected string with `equals()` and print `U+XXXX` codes when needed. Inspecting indentation in an editor is insufficient to confirm the value.
 
-## 6. Dấu tổ hợp và Unicode normalization
+## 6. Combining Marks and Unicode Normalization
 
-Một số chuỗi giống nhau về hình ảnh nhưng khác nội dung:
+Some strings look visually identical yet have different contents:
 
-- `"\u00E9"`: ký tự `é` dựng sẵn, một code point `U+00E9`.
-- `"e\u0301"`: `e` (`U+0065`) + combining acute accent (`U+0301`), hai code points.
+- `"\u00E9"`: precomposed `é` character, one code point `U+00E9`.
+- `"e\u0301"`: `e` (`U+0065`) + combining acute accent (`U+0301`), two code points.
 
-`String.equals()` **không tự chuẩn hóa Unicode**. Nếu nghiệp vụ cần xem hai dạng này tương đương, có thể dùng `java.text.Normalizer` với dạng NFC (nếu dữ liệu cho phép).
+`String.equals()` **does not automatically normalize Unicode**. If business logic requires treating these two forms as equivalent, you can use `java.text.Normalizer` with form NFC (when the data allows).
 
-### Ví dụ 6 — So sánh sau khi chuẩn hóa NFC
+### Example 6 — Comparing after NFC normalization
 
-**Tệp `UnicodeNormalizationDemo.java`:**
+**File `UnicodeNormalizationDemo.java`:**
 
 ~~~java
 import java.text.Normalizer;
@@ -365,14 +365,14 @@ public class UnicodeNormalizationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 UnicodeNormalizationDemo.java
 java UnicodeNormalizationDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 2
@@ -381,55 +381,55 @@ false
 true
 ~~~
 
-**Không chuẩn hóa vô điều kiện:** Định danh kỹ thuật, dữ liệu cần bảo toàn byte, chữ ký hoặc văn bản chuyên biệt có thể yêu cầu lưu chuỗi nguyên bản. NFC cũng không giải quyết việc đếm grapheme clusters; muốn giới hạn số “ký tự người dùng nhìn thấy” cần quy tắc Unicode grapheme segmentation thích hợp.
+**Do not normalize unconditionally:** Technical identifiers, data requiring byte preservation, digital signatures, or specialized text may require storing strings verbatim. NFC also does not solve grapheme cluster counting; limiting "user-visible characters" requires proper Unicode grapheme segmentation rules.
 
-## 7. Dùng công cụ nào cho đúng nhu cầu?
+## 7. Which Tool Fits Which Need?
 
-| Nhu cầu | Công cụ phù hợp | Giới hạn |
+| Need | Suitable tool | Limitation |
 | --- | --- | --- |
-| Chuỗi thật sự rỗng | `isEmpty()` | NBSP/ZWSP vẫn làm chuỗi không rỗng |
-| Chuỗi chỉ chứa Java whitespace | `isBlank()` | Không xem NBSP/ZWSP là blank |
-| Bỏ Java whitespace ở hai đầu | `strip()` | Không tự xóa NBSP/ZWSP |
-| Số UTF-16 code units | `length()` | Emoji bổ sung thường chiếm 2 |
-| Số code points | `codePointCount(0, length())` | Không đo grapheme clusters |
-| Duyệt code points | `codePoints()` | Không đồng nghĩa duyệt ký tự hiển thị |
-| Lấy code point tại vị trí UTF-16 | `codePointAt(index)` | Chú ý surrogate pair |
-| Phân loại Java whitespace | `Character.isWhitespace(cp)` | Không phải mọi ký tự vô hình |
-| Phân loại Unicode space characters | `Character.isSpaceChar(cp)` | TAB/LF không thuộc nhóm này |
-| Tìm format characters | `Character.getType(cp)` | Không được tự động xóa mọi FORMAT |
-| So sánh sau chuẩn hóa Unicode | `Normalizer.normalize(..., Form.NFC)` | Chỉ theo đặc tả nghiệp vụ |
-| Đo độ dài UTF-8 theo byte | `s.getBytes(StandardCharsets.UTF_8).length` | Khác `length()` và số code points |
-| Đếm cụm ký tự hiển thị | Unicode grapheme segmentation | Cần đặc tả và phiên bản phù hợp |
+| Truly empty string | `isEmpty()` | NBSP/ZWSP still make the string non-empty |
+| String containing only Java whitespace | `isBlank()` | Does not treat NBSP/ZWSP as blank |
+| Trim Java whitespace at both ends | `strip()` | Does not automatically strip NBSP/ZWSP |
+| UTF-16 code unit count | `length()` | Supplementary emojis usually take 2 |
+| Code point count | `codePointCount(0, length())` | Does not measure grapheme clusters |
+| Iterate code points | `codePoints()` | Not equivalent to iterating visible characters |
+| Get code point at a UTF-16 index | `codePointAt(index)` | Watch for surrogate pairs |
+| Classify Java whitespace | `Character.isWhitespace(cp)` | Does not include all invisible characters |
+| Classify Unicode space characters | `Character.isSpaceChar(cp)` | TAB/LF are not in this category |
+| Find format characters | `Character.getType(cp)` | Must not blindly strip all FORMAT characters |
+| Compare after Unicode normalization | `Normalizer.normalize(..., Form.NFC)` | Only per business specification |
+| Measure UTF-8 byte length | `s.getBytes(StandardCharsets.UTF_8).length` | Differs from `length()` and code point count |
+| Count visible character clusters | Unicode grapheme segmentation | Requires appropriate specification and version |
 
-## 8. Lỗi phổ biến và bài tập
+## 8. Common Mistakes and Exercises
 
-**Lỗi cần tránh:** Dùng `charAt(i)` để xử lý mọi ký tự Unicode; nhầm `length()` với số emoji hoặc ký tự hiển thị; cho rằng `strip()` xóa mọi space; dùng `isBlank()` phát hiện tất cả ký tự vô hình; xóa tùy tiện `U+200B` và `U+200D`; so sánh Unicode dựng sẵn và dạng tổ hợp bằng `equals()` mà không xác định chính sách normalization; quên LF cuối hoặc trailing space trong text block.
+**Mistakes to avoid:** Using `charAt(i)` to process arbitrary Unicode characters; confusing `length()` with emoji or visible character count; assuming `strip()` deletes every kind of space; using `isBlank()` to detect all invisible characters; arbitrarily deleting `U+200B` and `U+200D`; comparing precomposed and decomposed Unicode with `equals()` without defining a normalization policy; forgetting trailing LF or trailing spaces in text blocks.
 
-**Câu 1.** `String emoji = Character.toString(0x1F642);` có `length()` và `codePointCount(0, length())` bằng bao nhiêu?
+**Question 1.** What are `length()` and `codePointCount(0, length())` for `String emoji = Character.toString(0x1F642);`?
 
-Đáp án: **2** và **1**, do surrogate pair.
+Answer: **2** and **1**, due to the surrogate pair.
 
-**Câu 2.** `"\u00A0".isBlank()` và `"\t".isBlank()` trả về gì?
+**Question 2.** What do `"\u00A0".isBlank()` and `"\t".isBlank()` return?
 
-Đáp án: `false` và `true`; NBSP không là Java whitespace, còn TAB thì có.
+Answer: `false` and `true`; NBSP is not Java whitespace, whereas TAB is.
 
-**Câu 3.** `"\u200B".length() == 0` đúng không?
+**Question 3.** Is `"\u200B".length() == 0` true?
 
-Đáp án: Sai; ZWSP không có bề rộng hiển thị nhưng vẫn chiếm **1 code point và 1 UTF-16 code unit**.
+Answer: False; ZWSP has zero display width yet still occupies **1 code point and 1 UTF-16 code unit**.
 
-**Câu 4.** Một text block khác chuỗi thông thường chỉ vì LF cuối có thể làm gì để kiểm tra?
+**Question 4.** If a text block differs from an ordinary string solely because of a trailing LF, how can you verify it?
 
-Đáp án: So sánh bằng `equals()` với giá trị kỳ vọng, kiểm tra `endsWith("\n")` và in mã code points.
+Answer: Compare with `equals()` against the expected value, check `endsWith("\n")`, and print code point values.
 
-**Câu 5.** Có nên xóa toàn bộ `U+200D` trong dữ liệu người dùng?
+**Question 5.** Should you strip all `U+200D` characters from user input?
 
-Đáp án: Không; nó có thể tham gia ghép ký tự/emoji và mang ý nghĩa hiển thị.
+Answer: No; it can participate in joining characters/emojis and carry visual meaning.
 
-## Ghi nhớ
+## Key Takeaway
 
-`length()` đếm **UTF-16 code units**; `codePointCount()` đếm **Unicode code points**; cả hai không bảo đảm bằng số **grapheme clusters**. `isBlank()`, `strip()`, `isWhitespace()` và `isSpaceChar()` có những định nghĩa khác nhau. Khi gặp lỗi liên quan đến khoảng trắng hoặc ký tự vô hình, hãy **in từng mã `U+XXXX`** trước, sau đó mới quyết định có chuẩn hóa hoặc xóa hay không.
+`length()` counts **UTF-16 code units**; `codePointCount()` counts **Unicode code points**; neither guarantees the number of **grapheme clusters**. `isBlank()`, `strip()`, `isWhitespace()`, and `isSpaceChar()` have distinct definitions. When debugging whitespace or invisible-character issues, **print every `U+XXXX` code first**, and only then decide whether to normalize or strip.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java SE – String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html)
 - [Java SE – Character API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html)

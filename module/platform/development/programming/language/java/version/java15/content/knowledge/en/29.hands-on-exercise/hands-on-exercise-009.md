@@ -1,73 +1,73 @@
-# Xây dựng UDP echo service có timeout và quản lý tài nguyên trong Java
+# Building a UDP Echo Service with Timeouts and Resource Management in Java
 
-**Ngữ cảnh:** Java 15 → Thực hành. Bài dùng API mạng `java.net.DatagramSocket` và `DatagramPacket` hiện vẫn được hỗ trợ, viết mã theo **Java 17+**, chỉ áp dụng các kiến thức và cách xử lý còn phù hợp với hệ thống hiện nay.
+**Context:** Java 15 -> Hands-on. This lesson uses the still-supported `java.net.DatagramSocket` and `DatagramPacket` networking APIs, written for **Java 17+**, applying only concepts and practices suited to modern systems.
 
-## 1. Mục tiêu và kết quả thực hành
+## 1. Objectives and Hands-on Outcomes
 
-Xây dựng một **UDP echo service**: client gửi một datagram đến server; server đọc đúng số byte nhận được rồi gửi lại nguyên payload đến đúng địa chỉ IP và cổng nguồn. Ngoài chức năng echo, chương trình cần:
+Build a **UDP echo service**: the client sends a datagram to the server; the server reads the exact number of received bytes and sends the payload back verbatim to the source IP address and port. Beyond echoing, the program must implement:
 
-1. **Timeout server:** `receive()` chỉ chờ tối đa 300 ms mỗi lượt để kiểm tra yêu cầu dừng; nếu timeout vì rỗi, **server tiếp tục phục vụ**, không tự thoát.
-2. **Timeout client:** giới hạn thời gian chờ phản hồi **cho mỗi lần thử**; nếu không thấy phản hồi tương ứng thì thử lại tối đa số lần cấu hình, sau đó báo `SocketTimeoutException`.
-3. **Quản lý tài nguyên:** `DatagramSocket` được đóng qua `try-with-resources`/`AutoCloseable`; khi được yêu cầu dừng, `close()` đánh thức luồng đang chờ nhận datagram.
-4. **Giới hạn dữ liệu và mã hóa:** sử dụng UTF-8, kiểm tra kích thước theo **byte**, giữ đúng `getLength()`/`getOffset()`, tránh xử lý phần đệm không thuộc gói tin.
-5. **Kiểm thử:** có chương trình smoke test riêng chạy echo Unicode, timeout hai phía, datagram quá lớn và dừng server sạch.
+1. **Server timeout:** `receive()` waits at most 300 ms per iteration to check for a shutdown request; on an idle timeout, **the server keeps serving** rather than exiting.
+2. **Client timeout:** limits response wait time **per attempt**; if no matching response arrives, retries up to the configured limit and then throws `SocketTimeoutException`.
+3. **Resource management:** `DatagramSocket` is closed via `try-with-resources`/`AutoCloseable`; when asked to stop, `close()` wakes up the thread blocked on receiving datagrams.
+4. **Data limits and encoding:** uses UTF-8, enforces size limits in **bytes**, respects `getLength()`/`getOffset()`, and avoids reading trailing unused buffer bytes.
+5. **Testing:** includes a standalone smoke test exercising Unicode echo, timeouts on both sides, oversized datagrams, and clean server shutdown.
 
-Mẫu chạy trên **`127.0.0.1` (loopback IPv4)** để thuận tiện thử nghiệm. Mở dịch vụ ra mạng thực tế đòi hỏi cấu hình địa chỉ bind, firewall, giới hạn tải và bảo vệ giao thức phù hợp.
+The sample binds to **`127.0.0.1` (IPv4 loopback)** for convenient local testing. Exposing a service to a real network requires appropriate bind addresses, firewalling, rate limiting, and protocol hardening.
 
-## 2. Hiểu đúng UDP và “echo”
+## 2. Understanding UDP and "Echo"
 
-UDP truyền các **datagram độc lập**. Nó **không cam kết** datagram đến đích, chỉ đến một lần, đến đúng thứ tự, hoặc đến trước một deadline. Gọi `DatagramSocket.send(...)` thành công có nghĩa datagram đã được chấp nhận để gửi ở phía cục bộ, **không chứng minh** bên kia đã nhận hay xử lý.
+UDP transmits **independent datagrams**. It makes **no guarantee** that a datagram will arrive, arrive once, arrive in order, or arrive before a deadline. A successful `DatagramSocket.send(...)` call means the datagram was accepted for local transmission—it **does not prove** the peer received or processed it.
 
-Khác TCP, UDP **không cung cấp luồng byte có kết nối tin cậy**. `DatagramSocket.connect(host, port)` trong Java chỉ gắn endpoint mặc định/lọc địa chỉ đối tác cho socket, **không thực hiện TCP-style handshake** và không làm UDP có khả năng bảo đảm giao hàng.
+Unlike TCP, UDP **does not provide a reliable connection-oriented byte stream**. `DatagramSocket.connect(host, port)` in Java only associates a default remote endpoint / peer filter with the socket; it **performs no TCP-style handshake** and adds no delivery guarantees.
 
-Luồng xử lý trong ví dụ:
+Processing flow in the example:
 
 ```text
-Client [cổng UDP tạm do OS chọn]             Server [127.0.0.1:7070]
+Client [ephemeral UDP port chosen by OS]       Server [127.0.0.1:7070]
     |                                                  |
-    |---- datagram: "<requestId>|xin chào UDP" ------->|
-    |                                                  | receive → kiểm tra byte count
-    |<--- echo lại nguyên datagram --------------------|
+    |---- datagram: "<requestId>|hello UDP" ---------->|
+    |                                                  | receive -> check byte count
+    |<--- echo back identical datagram ----------------|
     |                                                  |
-    | so khớp toàn bộ byte requestId + message         |
-    | trả về "xin chào UDP" nếu khớp                     |
+    | match full requestId + message bytes             |
+    | return "hello UDP" if matched                    |
 ```
 
-Client thêm `UUID` vào payload để phân biệt phản hồi của lời gọi hiện tại với phản hồi cũ/không khớp. Server là **echo trong suốt**, không cần hiểu cấu trúc payload; nó chỉ gửi lại đúng byte đã nhận. UUID **không phải** cơ chế xác thực nguồn và không ngăn kẻ tấn công giả mạo datagram.
+The client prepends a `UUID` to the payload to distinguish responses to the current call from stale or unrelated packets. The server acts as a **transparent echo**, needing no knowledge of payload structure; it simply returns the exact bytes received. A UUID is **not** an authentication mechanism and does not prevent datagram spoofing.
 
-Các thông số được chọn cho bài học:
+Parameters chosen for this lesson:
 
-| Tham số | Giá trị mẫu | Lý do |
+| Parameter | Sample Value | Rationale |
 | --- | --- | --- |
-| Địa chỉ bind | `127.0.0.1` | Chỉ truy cập trên máy đang chạy; tránh lộ demo ra mạng. |
-| Cổng mặc định | `7070` | Dễ chạy thủ công, có thể đổi qua tham số dòng lệnh. |
-| Payload tối đa | **1.024 byte** | Giới hạn bộ nhớ/gói tin; gồm cả UUID, dấu `|` và nội dung UTF-8. |
-| Buffer nhận server | **1.025 byte** | Nếu datagram dài hơn 1.024 byte, nhận được 1.025 byte và **loại bỏ**, tránh echo một gói bị cắt ở ngưỡng cho phép. |
-| Poll timeout server | **300 ms** | Cho phép vòng lặp kiểm tra cờ dừng mà không bị chặn vô hạn. |
-| Timeout client mặc định | **800 ms/lần thử**, tối đa **2 lần** | Demo xử lý mất phản hồi; tổng thời gian chờ nhận vào khoảng 1,6 s, cộng chi phí khác. |
+| Bind address | `127.0.0.1` | Local machine access only; avoids exposing a demo to the network. |
+| Default port | `7070` | Easy manual runs; overridable via command-line arguments. |
+| Max payload | **1,024 bytes** | Caps memory/packet size; covers UUID, `|`, and UTF-8 body. |
+| Server receive buffer | **1,025 bytes** | If a datagram exceeds 1,024 bytes, 1,025 bytes are read and the packet is **dropped**, avoiding echoing truncated payloads at the threshold. |
+| Server poll timeout | **300 ms** | Allows the loop to re-check the running flag without blocking forever. |
+| Default client timeout | **800 ms/attempt**, max **2 attempts** | Demonstrates lost-response handling; total wait around 1.6 s plus overhead. |
 
-**Vì sao cần giới hạn byte?** UTF-8 dùng số byte thay đổi cho từng ký tự. `"á".getBytes(UTF_8)` dài 2 byte, không phải 1. `String.length()` cũng không phản ánh kích thước UDP payload. Datagram quá lớn có nguy cơ bị phân mảnh ở tầng IP, giảm độ tin cậy; giới hạn 1.024 byte ở đây là **giới hạn ứng dụng cho demo**, không phải kích thước UDP tối đa cố định cho mọi mạng.
+**Why measure limits in bytes?** UTF-8 uses variable bytes per character. `"á".getBytes(UTF_8)` is 2 bytes, not 1. `String.length()` does not reflect UDP payload size. Oversized datagrams risk IP fragmentation and lower reliability; the 1,024-byte cap here is an **application demo limit**, not a universal network UDP maximum.
 
-## 3. Những API Java phải nắm
+## 3. Essential Java APIs
 
-| API | Vai trò | Lưu ý |
+| API | Role | Notes |
 | --- | --- | --- |
-| `new DatagramSocket(new InetSocketAddress(host, port))` | Bind server tại địa chỉ/cổng cụ thể. | Nếu cổng đã được dùng, có thể gặp `BindException`. Cổng `0` để OS tự chọn cổng rảnh, phù hợp smoke test. |
-| `new DatagramSocket()` | Tạo client socket trên cổng tạm. | Socket cần đóng khi kết thúc. |
-| `DatagramPacket` | Chứa buffer, `length`, địa chỉ và cổng. | Dùng `getLength()` thay cho `buffer.length` khi đọc datagram. |
-| `socket.receive(packet)` | Chờ datagram đến. | Có thể block; nếu buffer nhỏ hơn datagram, dữ liệu bị cắt. |
-| `socket.setSoTimeout(ms)` | Giới hạn **một lần chờ nhận**, tính bằng millisecond. | Khi hết hạn, ném `SocketTimeoutException` nhưng **socket vẫn dùng được**. Giá trị `0` nghĩa là chờ vô hạn. |
-| `socket.send(packet)` | Gửi datagram. | Không tự retry, không xác nhận phía nhận. |
-| `socket.connect(host, port)` | Ràng buộc endpoint UDP của client. | **Không** có handshake hay xác thực. |
-| `socket.close()` | Giải phóng socket. | Luồng đang block ở `receive` sẽ thức dậy qua `SocketException`. |
-| `try-with-resources` | Đảm bảo gọi `close()` khi rời phạm vi. | Dùng cả khi thành công lẫn khi xảy ra ngoại lệ. |
-| `System.nanoTime()` | Tính deadline trôi qua tương đối. | Phù hợp timeout hơn `currentTimeMillis()`, vốn chịu thay đổi đồng hồ hệ thống. |
+| `new DatagramSocket(new InetSocketAddress(host, port))` | Binds server to specific address/port. | Throws `BindException` if port is in use. Port `0` lets the OS pick a free port, ideal for smoke tests. |
+| `new DatagramSocket()` | Creates a client socket on an ephemeral port. | Must be closed when finished. |
+| `DatagramPacket` | Holds buffer, `length`, address, and port. | Always use `getLength()` rather than `buffer.length` when reading datagrams. |
+| `socket.receive(packet)` | Waits for an incoming datagram. | Can block; if buffer is smaller than the datagram, data is truncated. |
+| `socket.setSoTimeout(ms)` | Bounds **a single receive wait**, in milliseconds. | On expiry, throws `SocketTimeoutException` while **keeping the socket usable**. `0` means wait indefinitely. |
+| `socket.send(packet)` | Sends a datagram. | No automatic retry or delivery acknowledgment. |
+| `socket.connect(host, port)` | Constrains the client's UDP peer endpoint. | Performs **no** handshake or authentication. |
+| `socket.close()` | Releases the socket. | Wakes any thread blocked in `receive` with `SocketException`. |
+| `try-with-resources` | Guarantees `close()` on scope exit. | Runs on both normal return and exceptions. |
+| `System.nanoTime()` | Computes relative elapsed deadlines. | Better for timeouts than `currentTimeMillis()`, which shifts on system clock updates. |
 
-Không nên dùng `DatagramSocket.setSoTimeout` như một **send timeout**: nó áp dụng cho thao tác `receive`. Không coi `SocketTimeoutException` trên server là lỗi nghiêm trọng phải đóng toàn bộ socket; trong vòng lặp server đây chỉ là dấu hiệu **chưa có gói tin** trong 300 ms.
+Do not treat `DatagramSocket.setSoTimeout` as a **send timeout**: it governs `receive`. Do not treat `SocketTimeoutException` on the server as a fatal error requiring socket closure; in the server loop it simply means **no packet arrived** within 300 ms.
 
 ## 4. Server: `UdpEchoServer.java`
 
-Tạo một tệp **`UdpEchoServer.java`** với mã đầy đủ sau:
+Create **`UdpEchoServer.java`** with the following complete code:
 
 ```java
 import java.io.IOException;
@@ -145,21 +145,21 @@ public final class UdpEchoServer implements AutoCloseable {
 }
 ```
 
-**Giải thích dòng chảy:**
+**Flow explanation:**
 
-1. Constructor bind socket vào IP/cổng và đặt `SO_TIMEOUT=300`. Khi chạy riêng, server dùng `127.0.0.1:7070` hoặc cổng được nhập; khi test, truyền `0` để hệ điều hành cấp cổng tạm và lấy qua `port()`.
-2. `serve()` đọc datagram trong vòng lặp. Mỗi lượt tạo **buffer mới** và `DatagramPacket` mới, nên `length` của gói trước không ảnh hưởng gói kế tiếp. Nếu tái sử dụng packet, phải đặt lại độ dài vùng đệm phù hợp trước lần nhận mới.
-3. Gặp `SocketTimeoutException` khi rỗi, vòng lặp `continue` rồi kiểm tra lại `running`. Timeout **không tự đóng** socket.
-4. Giới hạn `MAX_BYTES+1` cho phép phát hiện gói vượt ngưỡng ứng dụng; server bỏ gói đó, không echo một bản cắt ngắn. Các datagram lớn hơn buffer có thể bị cắt khi nhận, nên không suy đoán kích thước ban đầu chính xác.
-5. Khi nhận payload hợp lệ, dựng packet trả lời từ **chính các byte nhận được**, đúng `request.getOffset()`, `request.getLength()`, `request.getAddress()` và `request.getPort()`. Cổng phải là cổng **nguồn của client**, không phải cổng cố định `7070`.
-6. `close()` đặt `running=false` (cờ `volatile` được thấy giữa các thread) rồi đóng socket. Vì `close()` làm `receive()` ném `SocketException`, server chỉ thoát vòng lặp khi chính nó đang được yêu cầu dừng; lỗi socket khác vẫn được báo cho caller.
-7. `main` sử dụng `try-with-resources` và shutdown hook để hỗ trợ dừng bằng Ctrl+C trong môi trường dòng lệnh. Trong ứng dụng nhúng, lifecycle manager cần gọi `close()` khi dừng service. `close()` có thể gọi lặp mà không cần mở socket mới.
+1. The constructor binds the socket to the IP/port and sets `SO_TIMEOUT=300`. Standalone runs bind `127.0.0.1:7070` or the specified port; tests pass `0` so the OS assigns an ephemeral port retrieved via `port()`.
+2. `serve()` receives datagrams in a loop. Each iteration allocates a **fresh buffer** and `DatagramPacket`, preventing the previous packet's length from affecting the next receive. If reusing packets, reset the buffer length explicitly before every receive.
+3. On `SocketTimeoutException` during idle periods, the loop `continue`s and re-checks `running`. Timeout **never closes** the socket.
+4. Reading up to `MAX_BYTES+1` detects packets exceeding the application limit; the server drops them instead of echoing truncated data. Datagrams larger than the buffer can still be truncated upon receipt, so never infer exact original sizes beyond the cap.
+5. For valid payloads, build the reply packet from the **exact received bytes**, using `request.getOffset()`, `request.getLength()`, `request.getAddress()`, and `request.getPort()`. The destination port must be the **client's source port**, never hardcoded `7070`.
+6. `close()` sets `running=false` (`volatile` ensures cross-thread visibility) and closes the socket. Since `close()` causes `receive()` to throw `SocketException`, the server exits the loop only when shutdown was requested; genuine socket errors propagate to the caller.
+7. `main` uses `try-with-resources` and a shutdown hook for clean Ctrl+C exit on the command line. In embedded apps, the lifecycle manager should call `close()` on service teardown. `close()` is safe to call repeatedly without opening new sockets.
 
-**Quản lý tài nguyên đúng:** chỉ một `DatagramSocket` tồn tại trong suốt vòng đời server. Không mở một socket mới cho từng datagram, không để ngoại lệ từ `send`/`receive` làm rò tài nguyên, không nuốt lỗi socket thật như một “timeout bình thường”.
+**Proper resource management:** a single `DatagramSocket` lives for the server's lifetime. Never open a socket per datagram, never leak resources on `send`/`receive` exceptions, and never swallow real socket failures as "normal timeouts".
 
 ## 5. Client: `UdpEchoClient.java`
 
-Tạo tệp **`UdpEchoClient.java`**:
+Create **`UdpEchoClient.java`**:
 
 ```java
 import java.io.IOException;
@@ -238,61 +238,61 @@ public final class UdpEchoClient {
 }
 ```
 
-**Các điểm thiết kế đáng chú ý:**
+**Notable design points:**
 
-- `UUID.randomUUID() + "|" + message` tạo payload có request ID riêng cho **mỗi lời gọi**. Trong cùng một lời gọi, các lần gửi lại dùng **cùng request ID**, vì đó là retry của cùng yêu cầu. Đây là giao thức echo rất đơn giản, có thể gửi lại an toàn vì không tạo tác dụng phụ ở server.
-- `getBytes(StandardCharsets.UTF_8)` chuyển dữ liệu thành byte trước khi kiểm tra kích thước; 1.024 byte bao gồm cả request ID, dấu phân cách và nội dung. Nếu vượt ngưỡng, ném `IllegalArgumentException` **trước khi tạo socket/gửi**.
-- `socket.connect(host, port)` giới hạn endpoint nhận phản hồi theo API UDP; đây **không phải** xác thực người gửi và không biến UDP thành kết nối tin cậy. Phản hồi còn được so sánh **từng byte** với request đang chờ bằng `Arrays.equals`.
-- Mỗi lần thử có deadline riêng dựa trên `System.nanoTime()`. Nếu nhận một datagram cũ hoặc không khớp, client bỏ qua nhưng **không gia hạn deadline**. Chỉ dùng `setSoTimeout(800)` lặp lại sau mọi phản hồi sai có thể khiến client chờ quá lâu.
-- Hết deadline của một attempt thì gửi lại tối đa số lần cho phép. Sau attempt cuối, client ném `SocketTimeoutException`; caller quyết định thông báo, ghi log hoặc xử lý nghiệp vụ. **Không retry vô hạn.**
-- Socket nằm trong `try-with-resources`, nên khi trả về thành công, timeout hoặc xảy ra `IOException` vẫn được đóng. `setSoTimeout` không tự làm việc này.
-- Một UDP endpoint không tồn tại có thể dẫn đến `PortUnreachableException` trên một số hệ điều hành/JDK khi socket đã `connect` và nhận ICMP unreachable; **không bảo đảm** lỗi này luôn xuất hiện. Không viết test phụ thuộc vào việc luôn nhận `SocketTimeoutException` nếu không có server ở cổng ấy.
+- `UUID.randomUUID() + "|" + message` tags each call with a distinct request ID. Within a single call, retries reuse the **same request ID** since they retry the same request. This simple echo protocol is safe to retry because the server is side-effect-free.
+- `getBytes(StandardCharsets.UTF_8)` encodes to bytes before checking size; 1,024 bytes covers request ID, delimiter, and body. Oversized requests throw `IllegalArgumentException` **before creating a socket or sending**.
+- `socket.connect(host, port)` filters incoming peer endpoints via the UDP API; this is **not** sender authentication and does not make UDP reliable. Responses are also matched **byte-for-byte** against the sent payload using `Arrays.equals`.
+- Each attempt tracks its own deadline via `System.nanoTime()`. If a stale or mismatched datagram arrives, the client ignores it without **extending the deadline**. Simply calling `setSoTimeout(800)` repeatedly after wrong packets could exceed the overall wait budget.
+- When an attempt's deadline expires, the client retries up to `attempts` times, then throws `SocketTimeoutException` so the caller can alert, log, or handle it. **Never retry infinitely.**
+- The socket is inside `try-with-resources`, ensuring closure on success, timeout, or `IOException`. `setSoTimeout` does not close sockets.
+- A nonexistent UDP endpoint can trigger `PortUnreachableException` on some OSes/JDKs when the socket is `connect`ed and receives ICMP unreachable; this is **not guaranteed**. Never write tests that assume `SocketTimeoutException` always fires when no server listens on that port.
 
-**Lưu ý ứng dụng thực tế:** Retry có thể gửi trùng yêu cầu. Với thao tác **không idempotent** như thanh toán hoặc ghi dữ liệu, phải có cơ chế định danh request và deduplication ở server, không sao chép retry logic của echo service mà không thiết kế ngữ nghĩa nghiệp vụ.
+**Production note:** Retries can deliver duplicate requests. For **non-idempotent** operations like payments or state writes, design server-side request IDs and deduplication rather than copying echo retry logic directly.
 
-## 6. Biên dịch và chạy với hai terminal
+## 6. Compiling and Running Across Two Terminals
 
-Yêu cầu JDK 17+ (ví dụ JDK 17, 21, 25) và môi trường dòng lệnh có `javac`/`java`. Đặt ba tệp `.java` của bài trong cùng thư mục, không dùng `package`.
+Requires JDK 17+ (e.g., JDK 17, 21, 25) and `javac`/`java` on the command line. Place all three `.java` files in the same directory without a `package` declaration.
 
-Tại thư mục đó, biên dịch:
+In that directory, compile:
 
 ```bash
 javac --release 17 -encoding UTF-8 UdpEchoServer.java UdpEchoClient.java UdpEchoSmokeTest.java
 ```
 
-**Terminal A — chạy server:**
+**Terminal A — start the server:**
 
 ```bash
 java UdpEchoServer 7070
 ```
 
-Khi bind thành công, server in:
+Once bound, the server prints:
 
 ```text
 UDP echo listening on 127.0.0.1:7070
 ```
 
-Terminal A tiếp tục giữ tiến trình server và chờ datagram; không có dòng log khi không có request. Để dừng, dùng Ctrl+C.
+Terminal A keeps running and waiting for datagrams; it prints no log lines while idle. Stop it with Ctrl+C.
 
-**Terminal B — gửi echo request:**
+**Terminal B — send an echo request:**
 
 ```bash
 java UdpEchoClient 7070 "xin chào UDP"
 ```
 
-Nếu server đang chạy và phản hồi đến đúng hạn, client in chính xác:
+If the server is running and replies in time, the client prints verbatim:
 
 ```text
 Echo: xin chào UDP
 ```
 
-Có thể thay cổng `7070` bằng cổng khác ở **cả hai lệnh**; ví dụ `java UdpEchoServer 7071` và `java UdpEchoClient 7071 "hello"`. Không cần mở port trên firewall cho thử nghiệm loopback. Nếu có firewall/chính sách máy cục bộ đặc biệt, kết quả vẫn tùy môi trường.
+You can switch `7070` to another port in **both commands**, e.g. `java UdpEchoServer 7071` and `java UdpEchoClient 7071 "hello"`. Loopback testing normally requires no firewall exceptions, though local firewall policies can still affect behavior.
 
-**Điều gì xảy ra khi không có phản hồi?** Client sẽ thử tối đa 2 lần, mỗi lần chờ tối đa 800 ms, sau đó ném `SocketTimeoutException` với thông báo do ví dụ tạo. Một số hệ điều hành có thể trả lỗi unreachable sớm hơn. Để kiểm chứng timeout **ổn định** trong test tự động, dùng socket “im lặng” đã bind cổng nhưng không gửi trả lời như phần dưới.
+**What happens when no reply arrives?** The client tries up to 2 times, waiting up to 800 ms each, then throws `SocketTimeoutException` with the example's message. Some OSes surface an unreachable error sooner. To test timeouts **deterministically** in automated tests, bind a "silent" socket that never replies, as shown below.
 
-## 7. Kiểm thử tự động: `UdpEchoSmokeTest.java`
+## 7. Automated Testing: `UdpEchoSmokeTest.java`
 
-Tạo tệp **`UdpEchoSmokeTest.java`**:
+Create **`UdpEchoSmokeTest.java`**:
 
 ```java
 import java.net.DatagramSocket;
@@ -366,13 +366,13 @@ public final class UdpEchoSmokeTest {
 }
 ```
 
-Chạy sau khi biên dịch:
+Run after compiling:
 
 ```bash
 java UdpEchoSmokeTest
 ```
 
-Đầu ra từ chính bộ kiểm thử khi các điều kiện được đáp ứng:
+Output when all conditions are met:
 
 ```text
 Echo UTF-8: PASS
@@ -382,87 +382,87 @@ UTF-8 byte limit: PASS
 Clean shutdown: PASS
 ```
 
-**Bộ kiểm thử xác minh điều gì?**
+**What does this test suite verify?**
 
-1. **Echo UTF-8:** client gửi chuỗi `xin chào UDP` có ký tự tiếng Việt. Test chỉ PASS khi nhận được phản hồi tương ứng chính xác.
-2. **Server sau idle timeout:** `Thread.sleep(700)` dài hơn hai chu kỳ poll `300 ms`. Sau thời gian rỗi, cùng server vẫn trả lời `after idle`, chứng minh timeout nhận **không làm hỏng hoặc đóng service**.
-3. **Client timeout:** test tạo một `DatagramSocket` trên cổng tạm và **không đọc/gửi trả lời**. Client gửi đến cổng có socket đang bind nhưng không có phản hồi, chờ 150 ms/lần với 1 attempt; `SocketTimeoutException` là kết quả mong đợi.
-4. **Giới hạn byte UTF-8:** `"á".repeat(1024)` có nhiều byte hơn 1.024; client phải ném `IllegalArgumentException` trước khi gửi.
-5. **Clean shutdown:** `server.close()` đánh thức server thread; `join(2_000)` yêu cầu thread dừng trong giới hạn; `AtomicReference<Throwable>` chuyển lỗi ở thread server về test main để **không có false PASS**.
+1. **Echo UTF-8:** the client sends `xin chào UDP` containing Vietnamese diacritics. The test passes only if the exact matching string returns.
+2. **Server after idle timeout:** `Thread.sleep(700)` exceeds two `300 ms` poll intervals. Afterward, the same server still answers `after idle`, proving receive timeouts **do not break or exit the service**.
+3. **Client timeout:** the test binds an ephemeral `DatagramSocket` that **never reads or replies**. The client sends to a bound silent socket, waits 150 ms with 1 attempt, and `SocketTimeoutException` is the expected outcome.
+4. **UTF-8 byte limit:** `"á".repeat(1024)` exceeds 1,024 bytes; the client must throw `IllegalArgumentException` before sending.
+5. **Clean shutdown:** `server.close()` unblocks the server thread; `join(2_000)` asserts timely termination; `AtomicReference<Throwable>` propagates server-thread exceptions to `main` so **no false PASS** can slip through.
 
-Test dùng `port=0` để OS tự cấp cổng trống, giúp tránh xung đột cổng `7070` và cho phép chạy đồng thời với server thủ công. `SocketTimeoutException` do client xử lý như case âm đã kiểm soát; lỗi bind, xử lý datagram hoặc tắt server **không** được coi là PASS.
+The test binds `port=0` so the OS allocates free ports, preventing conflicts with `7070` and enabling concurrent execution alongside manual runs. Only the client's controlled `SocketTimeoutException` counts as a negative pass; bind, packet-handling, or shutdown failures must **never** pass.
 
-**Tính chất của smoke test:** thử nghiệm giao tiếp thật giữa hai UDP socket **trên cùng máy**. Đây là kiểm thử tích hợp tối thiểu, không chứng minh truyền thông qua NAT/firewall, sức chịu tải, bảo mật hay tính tin cậy trên mạng có mất gói. Chạy thêm thử nghiệm trên môi trường triển khai nếu service cần nhận từ máy khác.
+**Nature of the smoke test:** exercises real communication between two UDP sockets **on the same machine**. It is a minimal integration test and does not prove traversal across NAT/firewalls, load capacity, security, or reliability on lossy networks. Run additional tests in deployment environments when receiving traffic from remote hosts.
 
-## 8. Xử lý timeout, retry và vòng đời tài nguyên
+## 8. Handling Timeouts, Retries, and Resource Lifecycle
 
-### Phân biệt timeout phía server và client
+### Comparing Server vs. Client Timeouts
 
-| Khía cạnh | Server | Client |
+| Aspect | Server | Client |
 | --- | --- | --- |
-| Chờ `receive` | 300 ms rồi kiểm tra lại cờ dừng. | Chờ đến deadline còn lại của mỗi attempt. |
-| Khi `SocketTimeoutException` | Bình thường khi rỗi; tiếp tục vòng lặp. | Kết thúc thời gian chờ của attempt, có thể retry. |
-| Khi kết thúc | `close()` đặt cờ dừng và đóng socket. | Trả kết quả hoặc ném lỗi, `try-with-resources` đóng socket. |
-| Có tự retry không? | Không; chỉ echo datagram thực sự nhận. | Có giới hạn 2 attempt trong CLI demo. |
-| Có cam kết delivery không? | Không. | Không; timeout nghĩa là **chưa có phản hồi phù hợp**, không khẳng định server chắc chắn chưa nhận request. |
+| Waiting in `receive` | 300 ms, then re-checks running flag. | Waits up to remaining attempt deadline. |
+| On `SocketTimeoutException` | Normal when idle; continues loop. | Ends current attempt wait; may retry. |
+| On completion | `close()` sets stop flag and closes socket. | Returns result or throws; `try-with-resources` closes socket. |
+| Automatic retries? | No; echoes only received datagrams. | Capped at 2 attempts in CLI demo. |
+| Delivery guarantee? | None. | None; timeout means **no matching reply received**, not that the server never received the request. |
 
-### Vì sao dùng deadline bằng `System.nanoTime()`?
+### Why Compute Deadlines with `System.nanoTime()`?
 
-Nếu chỉ đặt `socket.setSoTimeout(800)` rồi nhận liên tiếp các datagram sai, mỗi lần gọi `receive` lại có thể chờ thêm 800 ms. Một peer nhiều traffic có thể khiến thời gian chờ thực tế vượt ngân sách. Ví dụ này giữ **deadline cố định theo attempt** và tính lại `setSoTimeout(remainingMs)` trước mỗi lần nhận. `nanoTime` được dùng cho khoảng thời gian tương đối; không phụ thuộc việc đồng hồ hệ thống bị chỉnh.
+If you only set `socket.setSoTimeout(800)` and receive a stream of mismatched datagrams, each `receive` call could wait another 800 ms. Heavy peer traffic could push total wait time far past budget. This example maintains a **fixed deadline per attempt** and recomputes `setSoTimeout(remainingMs)` before each receive. `nanoTime` measures elapsed intervals immune to system wall-clock adjustments.
 
-### Khi đóng socket có nên bắt mọi `SocketException` và bỏ qua?
+### Should `close()` Swallow Every `SocketException`?
 
-**Không.** Ví dụ server chỉ coi `SocketException` là dừng bình thường khi `running=false` do `close()` yêu cầu. Trong các trường hợp khác, exception được ném ra ngoài để caller thấy lỗi thật. Nếu nuốt mọi lỗi như “server stop” thì mất khả năng phát hiện lỗi mạng, permission hoặc bug.
+**No.** The server treats `SocketException` as normal shutdown only when `running=false` from `close()`. Otherwise, the exception is rethrown so callers see real failures. Swallowing all socket errors as "server stopped" hides networking, permission, and programming bugs.
 
-### Khi nào nên dùng `DatagramChannel`?
+### When to Use `DatagramChannel`?
 
-`DatagramSocket` phù hợp cho demo/small service với một luồng xử lý và `SO_TIMEOUT`. Khi cần **non-blocking IO**, selector, tích hợp với event loop hoặc throughput nhiều socket, có thể thiết kế trên `java.nio.channels.DatagramChannel`. Cả hai API đều còn được hỗ trợ; bài này chọn `DatagramSocket` vì dễ quan sát timeout và lifecycle.
+`DatagramSocket` fits demos and simple single-threaded services using `SO_TIMEOUT`. When you need **non-blocking I/O**, selectors, event-loop integration, or high multi-socket throughput, build on `java.nio.channels.DatagramChannel`. Both APIs remain supported; this lesson picks `DatagramSocket` for straightforward timeout and lifecycle visibility.
 
-## 9. Lỗi phổ biến khi làm UDP echo service
+## 9. Common Mistakes When Building a UDP Echo Service
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common Cause | How to Check / Fix |
 | --- | --- | --- |
-| `BindException: Address already in use` | Cổng server đã bị tiến trình khác chiếm | Đổi cổng cho cả server/client; khi test tự động dùng `port=0`. |
-| Client timeout dù server còn chạy | Sai IP/port, firewall, packet loss, server drop oversize, reply không khớp ID | Kiểm tra IP/port, packet size, log số datagram, thử loopback, dùng packet capture khi cần. |
-| `PortUnreachableException` | ICMP báo endpoint không thể tới; hành vi tùy OS/JVM | Phân loại như sự cố mạng/endpoint, đừng giả định luôn xảy ra. |
-| Echo ra chuỗi có dấu rác hoặc byte 0 | Decode toàn bộ buffer, bỏ qua `getLength()` | Chỉ lấy `offset` và `length` của datagram. |
-| Client gửi tin nhắn Unicode quá dài | `String.length()` khác số byte UTF-8 | Tính kích thước sau `getBytes(StandardCharsets.UTF_8)`. |
-| Server chỉ nhận packet đầu tiên đúng | Tái sử dụng `DatagramPacket` mà không reset độ dài | Tạo packet mới hoặc reset `setLength(...)` trước `receive`. |
-| Server tự thoát khi rỗi | Coi `SocketTimeoutException` là lỗi dừng | Timeout ở server demo chỉ là lần kiểm tra cờ dừng. |
-| Server không dừng được vì kẹt `receive` | Không đặt timeout, không gọi `close()` từ lifecycle | Đặt timeout poll hoặc đóng socket để đánh thức thread chờ. |
-| Test luôn PASS dù server lỗi | Exception bị nuốt trong thread phụ | Chuyển lỗi về test main; xác minh `join`/thread dừng. |
-| Retry sinh tác dụng phụ lặp | UDP có thể giao hàng trùng; retry gửi lại request | Với nghiệp vụ thật cần idempotency key/deduplication. |
-| Tưởng `connect` xác thực người gửi | UDP không cung cấp authentication/handshake | Thiết kế xác thực ứng dụng hoặc giao thức bảo vệ phù hợp. |
+| `BindException: Address already in use` | Another process holds the server port | Change ports on both server/client; use `port=0` in automated tests. |
+| Client times out despite running server | Wrong IP/port, firewall, packet loss, server dropped oversize packet, ID mismatch | Verify IP/port, packet sizes, datagram counts, loopback, or packet capture. |
+| `PortUnreachableException` | ICMP indicates unreachable endpoint; OS/JVM dependent | Handle as a network/endpoint error; never assume it always fires. |
+| Echo prints garbage or trailing null bytes | Decoding entire buffer, ignoring `getLength()` | Slice strictly by `offset` and `length`. |
+| Client sends oversized Unicode message | `String.length()` differs from UTF-8 byte length | Measure size after `getBytes(StandardCharsets.UTF_8)`. |
+| Only the first packet works on server | Reusing `DatagramPacket` without resetting length | Allocate a fresh packet or call `setLength(...)` before `receive`. |
+| Server exits when idle | Treating `SocketTimeoutException` as fatal | In the server demo, timeout merely triggers a stop-flag check. |
+| Server hangs on shutdown in `receive` | No poll timeout and lifecycle never calls `close()` | Use a poll timeout or close the socket to wake the thread. |
+| Test passes despite server crash | Background thread swallowed exception | Propagate errors to main thread and verify thread `join`. |
+| Retries cause duplicate side effects | UDP can duplicate delivery; retries resend | Real business ops need idempotency keys/deduplication. |
+| Assuming `connect` authenticates peers | UDP has no authentication or handshake | Implement application-layer authentication or secure transport. |
 
-## 10. Nâng cấp khi đem vào ứng dụng thực
+## 10. Hardening for Real Applications
 
-Bài demo cố ý chỉ mở loopback và echo tối đa 1.024 byte. Nếu đưa ra mạng thật, tối thiểu cần xem xét:
+This demo intentionally restricts itself to loopback and 1,024-byte echoes. Before moving onto a real network, evaluate at minimum:
 
-- **Địa chỉ bind và phạm vi truy cập:** không thay bằng `0.0.0.0` tùy tiện. Quyết định interface được phép nghe, firewall, access control và logging; UDP echo public có thể bị lạm dụng với IP spoofing.
-- **Giới hạn tải:** chống spam/rate limit, theo dõi datagram nhận/gửi/bỏ vì quá cỡ, metric lỗi và timeout; tăng buffer/worker theo đo đạc. UDP echo gửi phản hồi tới địa chỉ nguồn có thể bị giả mạo, vì vậy cần kiểm soát truy cập và mức sử dụng.
-- **Giao thức rõ ràng:** mã hóa version, request ID, kiểu message, checksum/xác thực ở tầng ứng dụng nếu cần; không dùng phép ghép chuỗi tạm thời làm format production nếu có yêu cầu mở rộng, ký hoặc bảo mật.
-- **Kích thước/MTU:** chọn payload đủ nhỏ theo path MTU, tránh IP fragmentation; giá trị 1.024 byte trong demo là giới hạn chủ đích, **không phải bảo đảm** datagram sẽ không bị phân mảnh trên mọi đường truyền.
-- **Độ tin cậy:** UDP có thể mất, trễ, lặp và đảo thứ tự. Retry kèm deadline/backoff, request ID và xử lý duplicate phải phù hợp với hành vi nghiệp vụ. Timeout không chứng minh request chưa được server thực hiện.
-- **Bảo mật:** `socket.connect` và UUID **không** chứng minh tính toàn vẹn, danh tính hay bí mật. Khi cần, dùng giao thức bảo mật phù hợp (ví dụ DTLS hoặc cơ chế xác thực tại tầng ứng dụng), kiểm tra cả replay và quyền thực hiện.
-- **Vòng đời:** lifecycle manager gọi `close()` khi shutdown; không để luồng nhận tiếp tục hoạt động sau khi service đóng; ghi nhận và xử lý riêng lỗi khởi tạo, timeout và lỗi khi phục vụ.
+- **Bind address and access scope:** do not switch blindly to `0.0.0.0`. Decide which interfaces should listen, configure firewalls, access control, and logging; public UDP echo services can be abused for IP-spoofed amplification.
+- **Load limits:** rate limiting/anti-spam, metrics for packets received/echoed/dropped oversize, error and timeout counters, and measured buffer/worker sizing. UDP echo sends replies back to potentially spoofed source addresses, so access and rate controls are essential.
+- **Explicit protocol:** encode version, request ID, message type, and application-level checksums/authentication where needed; avoid ad-hoc string concatenation for production protocols requiring extensibility, signing, or security.
+- **Packet size/MTU:** keep payloads small enough for path MTU to avoid IP fragmentation; the 1,024-byte cap here is an arbitrary demo limit, **not a guarantee** against fragmentation on every network path.
+- **Reliability:** UDP packets can be dropped, delayed, duplicated, or reordered. Retries with deadlines/backoff, request IDs, and duplicate handling must fit business semantics. A timeout never proves the server did not execute the request.
+- **Security:** `socket.connect` and UUIDs provide **no** integrity, identity, or confidentiality. Use an appropriate security protocol (such as DTLS or application-layer authentication) with replay and authorization checks.
+- **Lifecycle:** have the lifecycle manager call `close()` on shutdown, prevent worker threads from continuing after shutdown, and handle startup, timeout, and serving errors distinctly.
 
-## 11. Bài tập mở rộng
+## 11. Extended Exercises
 
-1. Thay `"xin chào UDP"` bằng thông điệp có emoji, dấu tiếng Việt và chuỗi dài; xác nhận giới hạn theo **byte UTF-8** và echo đầy đủ.
-2. Đổi `RECEIVE_POLL_MS` thành 100 ms và đo thời gian thread server dừng; so sánh với việc gọi `close()` để đánh thức `receive` trực tiếp.
-3. Đặt `attempts=1` rồi `attempts=3` với “silent socket”, đo deadline của từng lần thử và xác nhận không có vòng retry vô hạn.
-4. Sửa test để gửi một datagram dài hơn `MAX_BYTES` **bỏ qua client validator**; quan sát server drop thay vì echo dữ liệu bị cắt.
-5. Thêm thống kê số request nhận/echo/bỏ quá cỡ bằng counter an toàn theo mô hình thread được lựa chọn. Viết thêm test rằng chỉ datagram hợp lệ mới làm tăng số echo.
-6. Bổ sung test gửi **phản hồi sai ID** trước phản hồi đúng. Client phải bỏ qua gói sai nhưng không gia hạn deadline của attempt.
+1. Replace `"xin chào UDP"` with strings containing emoji, Vietnamese diacritics, and long text; verify **UTF-8 byte limits** and full round-trip echoes.
+2. Change `RECEIVE_POLL_MS` to 100 ms and measure server shutdown latency; compare against calling `close()` directly to wake `receive`.
+3. Test `attempts=1` and `attempts=3` against the silent socket, measure each attempt's deadline, and confirm bounded retries.
+4. Modify a test to send a datagram exceeding `MAX_BYTES` **bypassing the client validator**; observe the server dropping it instead of echoing truncated data.
+5. Add counters for received, echoed, and oversize-dropped packets using thread-safe counters matching your threading model. Assert that only valid datagrams increment the echo counter.
+6. Add a test that sends a **wrong-ID response** before the matching response. The client must ignore the wrong packet without extending the attempt's deadline.
 
-**Tiêu chí hoàn thành:** Có thể chạy server/client độc lập, hiểu chính xác tác dụng của `SO_TIMEOUT`, chứng minh timeout và retry có giới hạn, giữ đúng ranh giới datagram/UTF-8, xử lý lỗi và dừng socket sạch, và biết đâu là giới hạn bảo mật/độ tin cậy của UDP.
+**Completion criteria:** Able to run server and client independently, explain `SO_TIMEOUT` accurately, demonstrate bounded timeouts and retries, preserve datagram and UTF-8 boundaries, handle errors and clean socket closure, and state UDP's reliability and security limits.
 
-## Nguồn kỹ thuật chính thức
+## Official Technical Sources
 
-- [Java SE DatagramSocket API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html): `send`, `receive`, `connect`, `setSoTimeout`, `close` và exception.
+- [Java SE DatagramSocket API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html): `send`, `receive`, `connect`, `setSoTimeout`, `close`, and exceptions.
 - [Java SE DatagramPacket API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramPacket.html): datagram buffer, offset, length, source address/port.
-- [Java SE SocketTimeoutException API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/SocketTimeoutException.html): nhận diện timeout trên thao tác socket.
-- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP không bảo đảm delivery hay chống duplicate.
-- [RFC 8085 — UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): hướng dẫn về datagram size, timeout, reliability, congestion và triển khai UDP an toàn.
+- [Java SE SocketTimeoutException API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/SocketTimeoutException.html): identifying socket operation timeouts.
+- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP provides no delivery or duplicate protection guarantees.
+- [RFC 8085 — UDP Usage Guidelines](https://www.rfc-editor.org/rfc/rfc8085): guidance on datagram sizing, timeouts, reliability, congestion, and safe UDP deployment.
 
-Các API trên vẫn còn được hỗ trợ trong Java SE hiện hành. Khi triển khai thực tế, kiểm tra lại hành vi trên bản JDK, hệ điều hành và đường truyền mục tiêu.
+All APIs above remain supported in current Java SE. In real deployments, re-verify behavior on your target JDK, OS, and network path.

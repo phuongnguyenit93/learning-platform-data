@@ -1,30 +1,30 @@
-# Java 11+ — `Files.readString` với UTF-8 hoặc `Charset` tường minh
+# Java 11+ — `Files.readString` with UTF-8 or an Explicit `Charset`
 
-## 1. Mục đích và hai cách gọi
+## 1. Purpose and Two Ways to Call It
 
-Từ **Java 11**, `java.nio.file.Files` cung cấp `readString` để đọc **toàn bộ nội dung một tệp văn bản** thành một `String`. Nội dung trên đĩa tồn tại dưới dạng **byte**; phương thức cần một *charset* để giải mã byte thành ký tự Unicode trong Java.
+Since **Java 11**, `java.nio.file.Files` provides `readString` to read the **entire contents of a text file** into a `String`. Content on disk exists as **bytes**; the method needs a *charset* to decode bytes into Unicode characters in Java.
 
-Có hai overload đang được dùng trong Java hiện đại:
+There are two overloads used in modern Java:
 
 ```java
 public static String readString(Path path) throws IOException;
 public static String readString(Path path, Charset cs) throws IOException;
 ```
 
-| Cách gọi | Charset giải mã | Khi sử dụng |
+| Call | Decoding Charset | When to Use |
 | --- | --- | --- |
-| `Files.readString(path)` | **UTF-8**, được quy định cố định bởi API. | Khi biết tệp được mã hóa UTF-8, trường hợp thường gặp nhất. |
-| `Files.readString(path, StandardCharsets.UTF_8)` | **UTF-8** tường minh. | Khi muốn nêu rõ hợp đồng mã hóa trong code, hoặc giữ nhất quán với các lệnh đọc/ghi khác. |
-| `Files.readString(path, StandardCharsets.UTF_16LE)` | UTF-16 little-endian. | Chỉ khi **đã biết** byte của tệp được ghi bằng UTF-16LE. |
-| `Files.readString(path, StandardCharsets.ISO_8859_1)` | ISO-8859-1. | Khi phải đọc đầu vào được cung cấp thực sự ở charset này. |
+| `Files.readString(path)` | **UTF-8**, fixed by the API specification. | When you know the file is UTF-8 encoded, the most common case. |
+| `Files.readString(path, StandardCharsets.UTF_8)` | Explicit **UTF-8**. | When you want to state the encoding contract explicitly in code, or stay consistent with other read/write calls. |
+| `Files.readString(path, StandardCharsets.UTF_16LE)` | UTF-16 little-endian. | Only when you **already know** the file's bytes were written in UTF-16LE. |
+| `Files.readString(path, StandardCharsets.ISO_8859_1)` | ISO-8859-1. | When you must read input genuinely provided in this charset. |
 
-Hai lệnh đầu **tương đương về cách giải mã**. Không có chuyện overload một tham số tự chọn bảng mã theo hệ điều hành, ngôn ngữ máy, biến môi trường hoặc `Charset.defaultCharset()`. Sự bảo đảm UTF-8 thuộc chính API `Files.readString(Path)` từ Java 11 và vẫn còn hiệu lực.
+The first two calls are **equivalent in how they decode**. The single-argument overload does not choose an encoding based on the operating system, machine locale, environment variables, or `Charset.defaultCharset()`. The UTF-8 guarantee belongs to the `Files.readString(Path)` API itself starting in Java 11 and remains in effect.
 
-`Charset` ở đây là đối tượng thuộc `java.nio.charset.Charset`; các hằng như `StandardCharsets.UTF_8` đến từ `java.nio.charset.StandardCharsets`. Các chuẩn phổ biến được cung cấp sẵn, giúp tránh lỗi đánh máy tên bảng mã.
+Here `Charset` is an object of `java.nio.charset.Charset`; constants like `StandardCharsets.UTF_8` come from `java.nio.charset.StandardCharsets`. Common standards are predefined, helping avoid typos in charset names.
 
-## 2. Đọc tệp UTF-8: cách dùng thực tế
+## 2. Reading a UTF-8 File: Practical Usage
 
-Giả sử tệp `data/notes.txt` tồn tại và được mã hóa UTF-8:
+Suppose `data/notes.txt` exists and is UTF-8 encoded:
 
 ```java
 import java.io.IOException;
@@ -32,78 +32,78 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// Đoạn mã minh họa, đặt trong phương thức có throws IOException hoặc try/catch.
+// Illustrative snippet; place inside a method with throws IOException or try/catch.
 Path path = Path.of("data", "notes.txt");
 
 String implicitUtf8 = Files.readString(path);
 String explicitUtf8 = Files.readString(path, StandardCharsets.UTF_8);
 
-// Với cùng tệp không đổi, hai chuỗi nhận được có cùng nội dung.
+// For the same unchanged file, both strings have the same content.
 System.out.println(implicitUtf8.equals(explicitUtf8));
 ```
 
-Trong một chương trình thực tế, cần xác định rõ `Path`:
+In a real program, you must specify `Path` clearly:
 
-- `Path.of("data", "notes.txt")` tạo **đường dẫn tương đối** đến thư mục làm việc hiện tại của tiến trình Java; nó không mặc nhiên tìm trong thư mục nguồn `src` hoặc trong classpath.
-- `Path.of("/absolute/path/to/notes.txt")` minh họa đường dẫn tuyệt đối kiểu Unix; trên Windows cách viết đường dẫn tuyệt đối khác. Ưu tiên cấu hình đường dẫn phù hợp môi trường triển khai.
-- `Path.of(...)` chỉ tạo đối tượng đường dẫn; nó **không** đảm bảo tệp đã tồn tại hoặc có quyền đọc. Lỗi sẽ được phát hiện khi thao tác I/O.
+- `Path.of("data", "notes.txt")` creates a **relative path** to the Java process's current working directory; it does not implicitly search in `src` or on the classpath.
+- `Path.of("/absolute/path/to/notes.txt")` illustrates a Unix-style absolute path; on Windows, absolute paths are written differently. Prefer configuring paths suited to the deployment environment.
+- `Path.of(...)` only creates a path object; it **does not** guarantee the file exists or is readable. Errors will be detected during the I/O operation.
 
-Phương thức trả về toàn bộ văn bản trong một `String` duy nhất. Nó **không tự thêm dấu xuống dòng**, không tự tách dòng, không bỏ dòng trống và không cắt khoảng trắng đầu/cuối. Tệp rỗng hợp lệ cho kết quả `""`.
+The method returns the entire text in a single `String`. It **does not add a trailing newline**, does not split lines, does not skip blank lines, and does not trim leading/trailing whitespace. A valid empty file yields `""`.
 
-## 3. Chọn đúng `Charset`: phụ thuộc byte thật của tệp
+## 3. Choosing the Right `Charset`: Depends on the Actual File Bytes
 
-UTF-8 là lựa chọn phù hợp cho nội dung mới khi hệ thống có quyền quyết định định dạng. Tuy nhiên, nếu dữ liệu bên ngoài **đã được ghi bằng charset khác**, chương trình phải dùng chính charset đó khi đọc. Việc chọn charset là hợp đồng của định dạng/tệp/dịch vụ cung cấp; tên tệp `.txt` tự nó không nói lên bảng mã.
+UTF-8 is the right choice for new content when the system controls the format. However, if external data **was already written in another charset**, the program must use that exact charset when reading. Choosing a charset is a contract of the format/file/providing service; a `.txt` extension alone says nothing about the encoding.
 
-Ví dụ tệp được tạo với UTF-16LE:
+For example, a file created with UTF-16LE:
 
 ```java
 Files.writeString(path, "Xin chào", StandardCharsets.UTF_16LE);
 String text = Files.readString(path, StandardCharsets.UTF_16LE);
 ```
 
-Ở ví dụ trên, cả chiều **ghi byte** và **đọc byte** đều thống nhất UTF-16LE. Nếu đọc các byte này bằng UTF-8 thì kết quả có thể sai hoặc quá trình giải mã có thể thất bại. Ngược lại, đọc một tệp UTF-8 bằng ISO-8859-1 có thể tạo ra ký tự sai mà **không ném ngoại lệ** vì bộ giải mã vẫn tìm được ánh xạ cho các byte. Sai bảng mã không phải lúc nào cũng được phát hiện bằng exception.
+In the example above, both **writing bytes** and **reading bytes** agree on UTF-16LE. Reading these bytes with UTF-8 may produce wrong results or cause decoding to fail. Conversely, reading a UTF-8 file with ISO-8859-1 can produce garbled characters **without throwing an exception**, because the decoder can still find a mapping for every byte. A wrong charset is not always caught by an exception.
 
-Điều cần tránh:
+What to avoid:
 
 ```java
-// Sai ý nghĩa nếu tệp không thực sự dùng bảng mã tương ứng:
+// Semantically wrong if the file does not actually use that charset:
 String text = Files.readString(path, StandardCharsets.ISO_8859_1);
 
-// Không nên đọc đúng rồi mới "sửa" bằng cách chuyển qua byte theo charset đoán:
+// Do not read via intermediate byte arrays with a guessed charset:
 String guessed = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
 ```
 
-Câu lệnh `new String(...)` thứ hai có thể giải mã UTF-8 nhưng đọc gián tiếp qua `readAllBytes` không mang lại lợi ích nếu mục tiêu chỉ là một `String`. Hãy dùng `Files.readString` và charset đúng ngay từ đầu. Khi định dạng cần bảng mã không có hằng trong `StandardCharsets`, có thể dùng `Charset.forName("ten-charset-duoc-ho-tro")`, nhưng phải biết chính xác tên và môi trường có hỗ trợ.
+The second `new String(...)` statement can decode UTF-8, but reading indirectly via `readAllBytes` brings no benefit when the goal is simply a `String`. Use `Files.readString` with the right charset from the start. When a format needs an encoding without a constant in `StandardCharsets`, you can use `Charset.forName("supported-charset-name")`, provided you know the exact name and the environment supports it.
 
-**Không có tự động dò charset** trong hai overload `readString`. Nếu không biết bảng mã đầu vào, cần xác định từ đặc tả, header hoặc nguồn tạo tệp trước khi giải mã; đừng coi UTF-8 là kết quả của một thuật toán “đoán”.
+**There is no automatic charset detection** in either `readString` overload. If the input encoding is unknown, determine it from the specification, header, or producing source before decoding; do not treat UTF-8 as the result of a "guessing" algorithm.
 
-## 4. Dấu xuống dòng và Unicode có được giữ nguyên không?
+## 4. Are Line Endings and Unicode Preserved?
 
-`Files.readString` đọc mọi ký tự, **bao gồm dấu kết thúc dòng giữa các dòng và ở cuối tệp**, rồi giữ chúng trong `String` theo kết quả giải mã. Ví dụ tệp chứa chuỗi:
+`Files.readString` reads all characters, **including line terminators between lines and at the end of the file**, and preserves them in the decoded `String`. For example, a file containing:
 
 ```text
 Dòng 1\r\nDòng 2\n
 ```
 
-Trong đoạn biểu diễn trên, `\r\n` và `\n` là **ký hiệu escape để giải thích byte/ký tự điều khiển**: hai dòng có kiểu xuống dòng khác nhau. Sau khi đọc với charset đúng, chuỗi vẫn có `\r\n` tại chỗ cũ và `\n` cuối tệp. `readString` không thay chúng bằng `System.lineSeparator()`.
+In the representation above, `\r\n` and `\n` are **escape notations explaining control bytes/characters**: the two lines have different line ending styles. After reading with the right charset, the string still has `\r\n` in its original place and `\n` at the end of the file. `readString` does not replace them with `System.lineSeparator()`.
 
-Cần phân biệt với `Files.readAllLines`, `Files.lines` hoặc `BufferedReader.readLine()`: các API đọc theo dòng đó trả về **nội dung từng dòng mà không giữ nguyên ký tự kết thúc dòng**. Nếu yêu cầu là so sánh nguyên văn, tính checksum trên dữ liệu văn bản, hoặc bảo tồn định dạng newline thì `readString` thường thuận tiện hơn (miễn tệp đủ nhỏ).
+Distinguish this from `Files.readAllLines`, `Files.lines`, or `BufferedReader.readLine()`: those line-oriented APIs return **each line's content without keeping the line terminator characters**. If the requirement is verbatim comparison, computing a checksum over text data, or preserving newline formatting, `readString` is usually more convenient (provided the file is small enough).
 
-Đối với Unicode, Java `String` dùng các đơn vị mã UTF-16. Một biểu tượng 🌍 được đọc đúng từ UTF-8 vẫn là một Unicode code point, nhưng trong Java `String.length()` nó chiếm hai đơn vị UTF-16. Điều này **không** có nghĩa charset UTF-8 đã giải mã sai:
+For Unicode, Java `String` uses UTF-16 code units. An emoji 🌍 read properly from UTF-8 is still one Unicode code point, but in a Java `String.length()` it occupies two UTF-16 code units. This **does not** mean UTF-8 decoded it incorrectly:
 
 ```java
 String earth = "\uD83C\uDF0D"; // 🌍
-earth.length();                           // 2 đơn vị UTF-16
+earth.length();                           // 2 UTF-16 code units
 earth.codePointCount(0, earth.length()); // 1 Unicode code point
 ```
 
-Khi đọc Unicode từ tệp, hãy kiểm tra **giá trị chuỗi** và dùng `codePointCount` khi thực sự cần đếm code point, thay vì mặc định một ký tự hiển thị luôn tương đương một đơn vị của `length()`.
+When reading Unicode from a file, check the **string value** and use `codePointCount` when you actually need to count code points, rather than assuming one visible character always equals one unit of `length()`.
 
-## 5. UTF-8 BOM: tình huống cần nhận biết
+## 5. UTF-8 BOM: Situations to Recognize
 
-Một số tệp UTF-8 có ba byte đầu `EF BB BF` (*byte order mark*, BOM). Khi sử dụng `StandardCharsets.UTF_8` của Java, chuỗi nhận được có thể bắt đầu bằng ký tự `U+FEFF`; **`Files.readString` không tự ý bỏ ký tự đầu đó**.
+Some UTF-8 files start with the three bytes `EF BB BF` (*byte order mark*, BOM). When using Java's `StandardCharsets.UTF_8`, the resulting string may begin with `U+FEFF`; **`Files.readString` does not automatically strip that leading character**.
 
-Ví dụ, nếu tệp có byte `EF BB BF 41` (BOM UTF-8 rồi đến chữ `A`), kết quả có thể là chuỗi gồm `U+FEFF` theo sau bởi `A`. Kiểm tra:
+For example, if a file has bytes `EF BB BF 41` (UTF-8 BOM followed by `A`), the result may be a string consisting of `U+FEFF` followed by `A`. Check with:
 
 ```java
 String text = Files.readString(path, StandardCharsets.UTF_8);
@@ -111,13 +111,13 @@ boolean hasLeadingBom =
         !text.isEmpty() && text.charAt(0) == '\uFEFF';
 ```
 
-Nếu **đặc tả đầu vào** coi BOM là marker cần loại bỏ, có thể dùng `text = text.substring(1)` khi `hasLeadingBom` là `true`. Không nên xóa ký tự `U+FEFF` ở mọi nơi hoặc tự động xóa ký tự đầu nếu chưa biết cấu trúc đầu vào. Việc chọn `UTF_16`, `UTF_16LE` hay `UTF_16BE` có quy tắc riêng về thứ tự byte và BOM; chọn đúng charset theo định dạng cụ thể thay vì suy đoán.
+If the **input specification** treats BOM as a marker to strip, you can use `text = text.substring(1)` when `hasLeadingBom` is `true`. You should not remove `U+FEFF` everywhere or automatically delete the first character without knowing the input structure. Choosing `UTF_16`, `UTF_16LE`, or `UTF_16BE` has its own rules for byte order and BOM; pick the right charset per the specific format instead of guessing.
 
-## 6. Ví dụ Java 11+ đầy đủ, chạy độc lập
+## 6. Complete, Standalone Java 11+ Example
 
-Chương trình tự tạo một thư mục tạm, ghi các tệp có bảng mã **đã biết**, đọc lại, đối chiếu kết quả và xóa dữ liệu thử nghiệm. Vì kết quả stdout chỉ in boolean/tên ngoại lệ nên nhất quán giữa nhiều hệ điều hành và encoding console.
+The program creates a temporary directory, writes files with **known** encodings, reads them back, compares the results, and deletes the test data. Because stdout only prints booleans/exception names, it stays consistent across operating systems and console encodings.
 
-Lưu vào tệp **`ReadStringCharsetsDemo.java`**:
+Save to **`ReadStringCharsetsDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -177,7 +177,7 @@ public final class ReadStringCharsetsDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 11 trở lên**:
+Compile and run with **JDK 11 or later**:
 
 ```bash
 javac -encoding UTF-8 --release 11 ReadStringCharsetsDemo.java
@@ -196,94 +196,94 @@ empty-is-empty=true
 utf8-bom-retained=true
 ```
 
-Giải thích kết quả:
+Result explanation:
 
-- Hai dòng đầu cho thấy overload mặc định và overload `StandardCharsets.UTF_8` đọc đúng cùng dữ liệu Unicode.
-- `line-endings-kept=true` xác minh tổ hợp `\r\n` giữa tệp và `\n` ở cuối không bị thay đổi.
-- `latin1-correct=true` cho thấy phải dùng charset phù hợp với byte đã ghi.
-- Tệp `latin1` chứa byte `E9` cho chữ `é`. Khi thử giải mã bằng UTF-8, byte này tạo chuỗi UTF-8 không hợp lệ và dẫn đến `MalformedInputException`. Đây là một trường hợp **cố ý thử lỗi**, không có nghĩa mọi trường hợp chọn sai charset đều ném exception.
-- Tệp rỗng trả về `String` rỗng, không phải `null`.
-- Bộ byte BOM UTF-8 ở đầu được giải mã thành `U+FEFF`, vì vậy `fromBom.length() == 2` khi theo sau là `A`.
-- `finally` xóa các tệp tạm để ví dụ có thể chạy độc lập mà không để dữ liệu học tập trong thư mục dự án. Các lệnh `Files.writeString` chỉ dùng để **tạo input kiểm chứng**; nhiệm vụ chính là minh họa cách `readString` giải mã chúng.
+- The first two lines show that the default overload and the `StandardCharsets.UTF_8` overload read the same Unicode data properly.
+- `line-endings-kept=true` verifies that the combination of `\r\n` mid-file and `\n` at the end was not altered.
+- `latin1-correct=true` shows that you must use the charset matching the written bytes.
+- The `latin1` file contains byte `E9` for `é`. When attempting to decode as UTF-8, this byte forms an invalid UTF-8 sequence and leads to `MalformedInputException`. This is an **intentional error test case**; it does not mean every wrong charset choice throws an exception.
+- An empty file returns an empty `String`, not `null`.
+- The leading UTF-8 BOM bytes are decoded to `U+FEFF`, so `fromBom.length() == 2` when followed by `A`.
+- `finally` deletes the temporary files so the example can run standalone without leaving learning data in the project directory. The `Files.writeString` calls are only used to **create verification inputs**; the main purpose is demonstrating how `readString` decodes them.
 
-## 7. Những ngoại lệ cần xử lý
+## 7. Exceptions to Handle
 
-`Files.readString` có chữ ký `throws IOException`. Các vấn đề thường gặp:
+`Files.readString` has the signature `throws IOException`. Common issues:
 
-| Tình huống | Điều xảy ra / hướng xử lý |
+| Situation | What Happens / How to Handle |
 | --- | --- |
-| Tệp không tồn tại | Có thể nhận `NoSuchFileException` (thuộc `IOException`); kiểm tra đường dẫn, nơi chạy, cấu hình và tên tệp. |
-| Không có quyền đọc | Có thể nhận `AccessDeniedException` hoặc một lỗi `IOException` liên quan đến provider/hệ điều hành. |
-| Byte không giải mã được theo charset đã chọn | `IOException`, thường là `MalformedInputException` hoặc ngoại lệ mã hóa ký tự phù hợp; kiểm tra charset từ nguồn dữ liệu. |
-| Tệp rỗng | `readString` trả `""`; đây là kết quả bình thường, không phải ngoại lệ. |
-| Tệp cực lớn | Có thể gặp `OutOfMemoryError`; `readString` không dành cho đầu vào quá lớn. |
-| Đường dẫn là thư mục hoặc tài nguyên không phù hợp | Thao tác có thể thất bại bằng `IOException`; không được giả định mọi `Path` là tệp văn bản thông thường. |
+| File does not exist | May throw `NoSuchFileException` (a subclass of `IOException`); check path, working location, configuration, and file name. |
+| No read permission | May throw `AccessDeniedException` or a provider/OS-related `IOException`. |
+| Bytes cannot be decoded with the chosen charset | `IOException`, typically `MalformedInputException` or an appropriate character coding exception; check the charset from the data source. |
+| Empty file | `readString` returns `""`; this is a normal result, not an exception. |
+| Extremely large file | May hit `OutOfMemoryError`; `readString` is not intended for oversized inputs. |
+| Path is a directory or unsuitable resource | The operation may fail with `IOException`; never assume every `Path` is an ordinary text file. |
 
-Ví dụ xử lý lỗi ở ranh giới I/O:
+Example of error handling at the I/O boundary:
 
 ```java
-// Đoạn minh họa trong một phương thức; import java.io.IOException.
+// Illustrative snippet inside a method; import java.io.IOException.
 try {
     String content = Files.readString(path, StandardCharsets.UTF_8);
-    // Xử lý content...
+    // Process content...
 } catch (IOException ex) {
-    // Ghi nhận đường dẫn/nguyên nhân phù hợp và thông báo thất bại cho caller.
-    // Không coi lỗi đọc/giải mã là một tệp rỗng hợp lệ.
+    // Log appropriate path/cause and report failure to the caller.
+    // Do not treat a read/decode failure as a valid empty file.
     throw ex;
 }
 ```
 
-`MalformedInputException` là một nhánh của `IOException`; có thể bắt riêng khi cần báo người dùng rằng charset đầu vào không hợp lệ. Chỉ bắt `IOException` để xử lý thống nhất nếu không cần phân loại sâu.
+`MalformedInputException` is a subtype of `IOException`; you can catch it separately when you need to inform the user that the input charset is invalid. Catch `IOException` for unified handling if deep classification is unnecessary.
 
-**Quản lý tài nguyên:** `Files.readString` **tự đóng tệp** sau khi đọc xong hoặc khi xảy ra lỗi đọc, nên không cần tự mở `Reader` hay đặt `String` trong try-with-resources. Khi dùng `Files.newBufferedReader`/`Files.lines`, trách nhiệm đóng tài nguyên lại thuộc về code của bạn.
+**Resource management:** `Files.readString` **closes the file automatically** after reading finishes or when a read error occurs, so you do not need to open a `Reader` manually or wrap a `String` in try-with-resources. When using `Files.newBufferedReader`/`Files.lines`, closing the resource is again your code's responsibility.
 
-## 8. Đọc toàn bộ hay đọc theo luồng?
+## 8. Whole-File Read or Streaming Read?
 
-`Files.readString` tiện lợi cho tệp văn bản có kích thước hợp lý: cấu hình nhỏ, Markdown, JSON, văn bản đầu vào được kiểm soát. Nó tạo cả chuỗi trong bộ nhớ; với tệp có kích thước lớn hoặc không đáng tin cậy, cần đặt giới hạn trước khi dùng, vì tệp cực lớn có thể gây lỗi cấp phát.
+`Files.readString` is convenient for reasonably sized text files: small configs, Markdown, JSON, controlled text input. It constructs the entire string in memory; for large or untrusted files, enforce a limit beforehand, because huge files can cause allocation failures.
 
-Nếu mục tiêu là **xử lý từng dòng mà không giữ toàn bộ tệp** trong `String`, dùng `Files.newBufferedReader` cùng charset tường minh và đóng bằng try-with-resources:
+If the goal is to **process line by line without holding the entire file** in a `String`, use `Files.newBufferedReader` with an explicit charset and close via try-with-resources:
 
 ```java
-// Đoạn minh họa, cần import java.io.BufferedReader và IOException.
+// Illustrative snippet; requires importing java.io.BufferedReader and IOException.
 try (BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng, không lưu tất cả dòng vào bộ nhớ.
+        // Process each line without storing all lines in memory.
         System.out.println(line);
     }
 }
 ```
 
-Lưu ý `readLine()` không trả lại các dấu xuống dòng. Nếu nghiệp vụ cần giữ **nguyên thứ tự và ký tự xuống dòng**, hãy đọc theo khối ký tự bằng `Reader.read(char[])` hoặc dùng `readString` khi tệp đủ nhỏ. Với `Files.lines`, cần đóng `Stream<String>` sau sử dụng. Chuyển sang cách đọc theo luồng không tự bỏ qua yêu cầu kiểm soát kích thước dữ liệu và xử lý lỗi I/O.
+Note that `readLine()` does not return line ending characters. If business logic must preserve **exact order and line ending characters**, read in character chunks with `Reader.read(char[])` or use `readString` when the file is small enough. With `Files.lines`, you must close the `Stream<String>` after use. Switching to streaming does not eliminate the need for data size limits and I/O error handling.
 
-## 9. Những nhầm lẫn thường gặp và cách sửa
+## 9. Common Misconceptions and Corrections
 
-| Nhầm lẫn | Cách đúng |
+| Misconception | Correct Fact |
 | --- | --- |
-| “`readString(path)` dùng charset mặc định của máy.” | Overload này **luôn UTF-8**, theo hợp đồng API. |
-| “`readString` tự nhận biết bảng mã của tệp.” | Không; charset phải có trong thông số kỹ thuật hoặc do ứng dụng xác định. |
-| “Đọc sai charset chắc chắn ném exception.” | Có thể trả văn bản hỏng dấu; chỉ một số chuỗi byte không hợp lệ mới gây lỗi giải mã. |
-| “Dùng `ISO_8859_1` cho mọi lỗi hiển thị tiếng Việt.” | Không. Phải biết encoding thực tế; với nội dung mới ưu tiên UTF-8 theo hợp đồng hệ thống. |
-| “`readString` chỉ lấy dòng đầu / tự xóa newline.” | Nó đọc **toàn bộ tệp**, bao gồm các dấu xuống dòng. |
-| “`readString` mở file nhưng người gọi phải `close()`.” | Phương thức xử lý đóng tài nguyên nội bộ; kết quả là `String`, không phải một handle tệp. |
-| “Tệp rỗng gây lỗi hoặc trả `null`.” | Tệp rỗng hợp lệ trả `""`. |
-| “Có thể dùng `readString` an toàn cho mọi tệp nhiều GB.” | Đọc toàn bộ có thể thiếu bộ nhớ; dùng đọc theo luồng khi dữ liệu lớn. |
-| “`Path.of("notes.txt")` tự tìm tài nguyên trong `src/main/resources`.” | Đây là đường dẫn hệ thống tệp, được giải quyết theo thư mục làm việc hiện tại. |
-| “BOM UTF-8 luôn bị tự động xóa.” | Byte BOM có thể xuất hiện như `U+FEFF` ở đầu chuỗi, cần xử lý theo hợp đồng tệp. |
+| "`readString(path)` uses the machine's default charset." | This overload is **always UTF-8**, by API contract. |
+| "`readString` auto-detects the file's encoding." | No; the charset must come from the specification or be determined by the application. |
+| "Reading with the wrong charset always throws an exception." | It can return corrupted text; only certain invalid byte sequences trigger decoding errors. |
+| "Use `ISO_8859_1` for any Vietnamese display issue." | No. You must know the actual encoding; for new content, prefer UTF-8 per system contract. |
+| "`readString` only takes the first line / strips newlines." | It reads the **entire file**, including line endings. |
+| "`readString` opens the file and the caller must `close()` it." | The method manages closing the resource internally; the result is a `String`, not a file handle. |
+| "An empty file causes an error or returns `null`." | A valid empty file returns `""`. |
+| "`readString` can safely be used for any multi-GB file." | Reading the whole file can run out of memory; use streaming for large data. |
+| "`Path.of("notes.txt")` automatically finds resources in `src/main/resources`." | It is a filesystem path, resolved relative to the current working directory. |
+| "UTF-8 BOM is always automatically stripped." | BOM bytes can appear as `U+FEFF` at the start of the string and must be handled per the file contract. |
 
-## 10. Checklist khi viết code
+## 10. Checklist When Writing Code
 
-1. **Biết đường dẫn:** xác định `Path` tương đối/tuyệt đối và môi trường chạy.
-2. **Biết bảng mã:** nếu tệp là UTF-8, chọn `Files.readString(path)` hoặc ghi rõ `StandardCharsets.UTF_8`. Nếu định dạng khác, dùng charset **đúng với byte nguồn**.
-3. **Giữ nguyên văn bản khi cần:** `readString` bảo tồn ký tự xuống dòng đã được giải mã; tránh vô tình `trim()`/`strip()` hoặc chuyển dòng nếu không có yêu cầu.
-4. **Phân biệt lỗi và nội dung rỗng:** xử lý `IOException`, không nuốt lỗi rồi trả `""` cho mọi trường hợp.
-5. **Quan tâm Unicode và BOM:** kiểm tra chuỗi kết quả, đặc biệt ở đầu tệp và với ký tự đa đơn vị UTF-16.
-6. **Giới hạn quy mô:** dùng `readString` cho tệp hợp lý; với nguồn dữ liệu lớn hãy đọc theo luồng và quản lý tài nguyên.
-7. **Test bằng tệp có charset đã biết:** tạo fixture bằng `Files.writeString(path, value, charset)` rồi so sánh chuỗi sau khi đọc. Thêm ca sai charset, tệp rỗng và line ending nếu chúng quan trọng cho ứng dụng.
+1. **Know the path:** determine the relative/absolute `Path` and runtime environment.
+2. **Know the encoding:** if the file is UTF-8, choose `Files.readString(path)` or write `StandardCharsets.UTF_8` explicitly. If the format differs, use the charset **matching the source bytes**.
+3. **Preserve text verbatim when needed:** `readString` keeps decoded line ending characters; avoid accidentally calling `trim()`/`strip()` or altering line endings unless required.
+4. **Distinguish errors from empty content:** handle `IOException`, and do not swallow errors and return `""` for every case.
+5. **Mind Unicode and BOM:** check the resulting string, especially at the start of the file and with multi-unit UTF-16 characters.
+6. **Bound scale:** use `readString` for reasonably sized files; for large data sources, stream and manage resources.
+7. **Test with files of known charsets:** create fixtures with `Files.writeString(path, value, charset)` and compare strings after reading. Add cases for wrong charset, empty files, and line endings if they matter to the application.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Java SE 11 — `Files.readString(Path)` và `Files.readString(Path, Charset)`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html)
-- [Java SE 25 — tài liệu `Files` hiện hành](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html)
+- [Java SE 11 — `Files.readString(Path)` and `Files.readString(Path, Charset)`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html)
+- [Java SE 25 — Current `Files` documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html)
 - [Java SE 11 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html)

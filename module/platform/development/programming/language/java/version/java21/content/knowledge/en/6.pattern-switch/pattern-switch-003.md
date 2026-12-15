@@ -1,28 +1,28 @@
-# Selector là reference type và các giới hạn kiểu trong Java 21
+# Reference-Type Selectors and Type Constraints in Java 21
 
-Java 21 cho phép `switch` nhận selector thuộc bất kỳ kiểu tham chiếu nào, chẳng hạn `Object`, một interface, class, record, enum, array hoặc kiểu generic. Nhờ đó, một `switch` có thể phân nhánh theo kiểu thực tế của đối tượng bằng pattern như `case String s` hoặc `case int[] values`.
+Java 21 allows `switch` to accept a selector of any reference type, such as `Object`, an interface, class, record, enum, array, or generic type. As a result, a `switch` can branch on an object's runtime type using patterns like `case String s` or `case int[] values`.
 
-Khả năng này không có nghĩa mọi pattern đều hợp lệ với mọi selector. Compiler xét **kiểu tĩnh của biểu thức selector** để xác định pattern có thể khớp hay không. Các pattern không tương thích, các nhánh bị nhánh trước bao phủ, hoặc switch không đầy đủ đều có thể gây lỗi ngay khi biên dịch.
+This capability does not mean every pattern is valid for every selector. The compiler inspects the **static type of the selector expression** to determine whether a pattern can match. Incompatible patterns, branches covered by earlier branches, or non-exhaustive switches can all cause errors at compile time.
 
-Các ví dụ trong bài dùng cú pháp Pattern Matching for `switch` đã trở thành tính năng chính thức trong Java 21, không cần bật preview feature.
+The examples in this lesson use Pattern Matching for `switch` syntax that became an official feature in Java 21, requiring no preview features.
 
-## 1. Những kiểu nào có thể làm selector?
+## 1. Which types can serve as selectors?
 
-Theo Java Language Specification 21, kiểu của biểu thức selector trong `switch` có thể là `char`, `byte`, `short`, `int` hoặc một kiểu tham chiếu. Bài này tập trung vào nhóm kiểu tham chiếu.
+According to the Java Language Specification 21, the type of a selector expression in `switch` can be `char`, `byte`, `short`, `int`, or a reference type. This lesson focuses on reference types.
 
-Một số kiểu tham chiếu thường gặp:
+Common reference types include:
 
-| Kiểu selector | Ví dụ pattern có thể xét |
+| Selector type | Example patterns that can be checked |
 |---|---|
 | `Object` | `String`, `Integer`, `Point`, `int[]` |
-| Interface như `CharSequence` | `String`, `StringBuilder` |
-| Class như `Number` | `Integer`, `Double` |
-| Record | Chính record đó hoặc pattern phân rã record |
-| Enum | Enum type pattern hoặc các enum constant phù hợp |
-| Array | `String[]`, `int[]`, `Object[]` nếu tương thích |
-| Generic type như `List<String>` | Các kiểu con tương thích như `ArrayList<String>` |
+| Interface such as `CharSequence` | `String`, `StringBuilder` |
+| Class such as `Number` | `Integer`, `Double` |
+| Record | The record itself or a record deconstruction pattern |
+| Enum | Enum type patterns or appropriate enum constants |
+| Array | `String[]`, `int[]`, `Object[]` if compatible |
+| Generic type such as `List<String>` | Compatible subtypes such as `ArrayList<String>` |
 
-Ví dụ, selector có kiểu tĩnh `Object` có thể được phân nhánh theo class, record, enum hoặc array:
+For example, a selector with static type `Object` can branch by class, record, enum, or array:
 
 ```java
 record Point(int x, int y) {}
@@ -33,66 +33,66 @@ enum Color {
 
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Giá trị null";
-        case String text -> "Chuỗi: " + text;
-        case Color color -> "Màu: " + color;
-        case Point point -> "Điểm: " + point.x() + ", " + point.y();
-        case int[] numbers -> "Mảng int có " + numbers.length + " phần tử";
-        default -> "Kiểu khác";
+        case null -> "Null value";
+        case String text -> "String: " + text;
+        case Color color -> "Color: " + color;
+        case Point point -> "Point: " + point.x() + ", " + point.y();
+        case int[] numbers -> "int array with " + numbers.length + " elements";
+        default -> "Other type";
     };
 }
 ```
 
-`Object` là kiểu tham chiếu rộng nên các pattern trên đều có thể được kiểm tra. Khi chạy, chỉ nhánh phù hợp với giá trị thực tế mới được chọn.
+`Object` is a broad reference type, so all of the patterns above can be checked. At runtime, only the branch matching the actual value is selected.
 
-Java 21 chưa hỗ trợ `long`, `float`, `double` hoặc `boolean` làm kiểu selector nguyên thủy của `switch`, và cũng chưa có primitive type pattern ở cấp cao nhất như `case int n`. Nếu dữ liệu mang các giá trị đó nhưng được lưu trong wrapper như `Long`, `Float`, `Double` hoặc `Boolean`, wrapper là kiểu tham chiếu nên có thể dùng type pattern tương ứng. Các pattern nguyên thủy trong component list của record là một ngữ cảnh khác; chúng không biến primitive thành kiểu selector mới.
+Java 21 does not yet support `long`, `float`, `double`, or `boolean` as primitive `switch` selector types, nor top-level primitive type patterns such as `case int n`. If data carries those values stored in wrappers like `Long`, `Float`, `Double`, or `Boolean`, wrappers are reference types so corresponding type patterns can be used. Primitive patterns in a record's component list are a different context; they do not turn primitives into new selector types.
 
-## 2. Kiểu tĩnh của selector quyết định pattern có hợp lệ
+## 2. The selector's static type determines whether a pattern is valid
 
-Compiler không đợi đến runtime để thử mọi kiểu có thể tưởng tượng. Nó dùng kiểu tĩnh của selector để kiểm tra liệu kiểu pattern có thể giao nhau với kiểu selector hay không.
+The compiler does not wait until runtime to test every imaginable type. It uses the selector's static type to check whether the pattern type can intersect with the selector type.
 
-Ví dụ, `CharSequence` có thể tham chiếu đến `String` hoặc `StringBuilder`, vì cả hai đều triển khai interface này:
+For example, `CharSequence` can refer to a `String` or a `StringBuilder`, because both implement this interface:
 
 ```java
 static String describeText(CharSequence value) {
     return switch (value) {
         case String text -> "String: " + text;
         case StringBuilder builder -> "StringBuilder: " + builder;
-        default -> "Một CharSequence khác";
+        default -> "Another CharSequence";
     };
 }
 ```
 
-Nhưng `Integer` là class `final` và không triển khai `CharSequence`. Không có đối tượng nào vừa là `Integer` vừa là `CharSequence`, nên pattern sau không tương thích với selector:
+However, `Integer` is a `final` class and does not implement `CharSequence`. No object can be both an `Integer` and a `CharSequence`, so the following pattern is incompatible with the selector:
 
 ```java
 static String invalid(CharSequence value) {
     return switch (value) {
-        case Integer number -> "Số: " + number; // Lỗi biên dịch
-        default -> "Khác";
+        case Integer number -> "Number: " + number; // Compile error
+        default -> "Other";
     };
 }
 ```
 
-Một type pattern khai báo biến kiểu tham chiếu `U` được xem là applicable tại kiểu selector `T` khi `T` *checked cast convertible* sang `U` theo JLS. Quan hệ này cho phép cả trường hợp `T` đã là subtype của `U` lẫn trường hợp có thể thu hẹp kiểu bằng một phép kiểm tra runtime an toàn. Nó loại trừ những cặp kiểu chắc chắn không thể giao nhau và những phép chuyển đổi cần unchecked cast, nên pattern không tương thích bị từ chối ngay lúc biên dịch.
+A type pattern declaring a variable of reference type `U` is considered applicable at selector type `T` when `T` is *checked cast convertible* to `U` according to the JLS. This relation allows both the case where `T` is already a subtype of `U` and the case where the type can be narrowed via a safe runtime check. It excludes type pairs that definitely cannot intersect as well as conversions requiring an unchecked cast, so incompatible patterns are rejected at compile time.
 
-Nhãn constant có quy tắc tương thích riêng. Constant expression như `case "ready"` chỉ dùng được với selector thuộc nhóm kiểu mà switch hỗ trợ constant expression, trong đó có `String` và các kiểu số nguyên được hỗ trợ. Vì vậy, nếu selector có kiểu tĩnh `Object`, hãy dùng type pattern kết hợp guard thay vì viết `case "ready"`:
+Constant labels have their own compatibility rules. Constant expressions like `case "ready"` can only be used with selectors belonging to the group of types for which switch supports constant expressions, which includes `String` and the supported integral types. Therefore, if the selector has static type `Object`, use a type pattern combined with a guard instead of writing `case "ready"`:
 
 ```java
 static String state(Object value) {
     return switch (value) {
-        case String text when text.equals("ready") -> "Sẵn sàng";
-        case String text -> "Chuỗi khác";
-        default -> "Kiểu khác";
+        case String text when text.equals("ready") -> "Ready";
+        case String text -> "Other string";
+        default -> "Other type";
     };
 }
 ```
 
-Điều này cũng giải thích vì sao selector interface có thể được kiểm tra với nhiều class khác nhau: một class không `final` có thể có subclass triển khai interface đó. Ngược lại, class `final` không triển khai interface sẽ không thể bất ngờ trở thành một instance của interface ấy.
+This also explains why an interface selector can be checked against many different classes: a non-`final` class might have a subclass implementing that interface. Conversely, a `final` class that does not implement the interface can never unexpectedly be an instance of that interface.
 
-### Dùng kiểu rộng khi cần phân nhánh nhiều loại
+### Using a broad type when branching across unrelated kinds
 
-Nếu một phương thức thực sự nhận nhiều loại đối tượng không liên quan, khai báo tham số bằng `Object` có thể phù hợp:
+If a method genuinely accepts many unrelated kinds of objects, declaring the parameter as `Object` may be appropriate:
 
 ```java
 static String category(Object value) {
@@ -105,37 +105,37 @@ static String category(Object value) {
 }
 ```
 
-Nếu tham số đã có kiểu hẹp như `CharSequence`, chỉ liệt kê những kiểu có thể là `CharSequence`. Không nên thêm một pattern bất khả thi chỉ vì kiểu runtime của một biến khác trong chương trình có thể là kiểu đó.
+If the parameter already has a narrow type such as `CharSequence`, list only types that can be a `CharSequence`. Do not add an impossible pattern merely because the runtime type of some other variable in the program happens to be that type.
 
-## 3. Giới hạn của generic type pattern
+## 3. Limitations of generic type patterns
 
-Type pattern với kiểu generic cũng phải đáp ứng quy tắc checked cast. Java dùng type erasure nên runtime không lưu đầy đủ mọi type argument. Vì thế, compiler không cho phép một pattern đòi hỏi unchecked conversion mà JVM không thể kiểm chứng an toàn.
+Type patterns with generic types must also satisfy the checked-cast rule. Because Java uses type erasure, the runtime does not retain full information for all type arguments. Consequently, the compiler disallows a pattern that requires an unchecked conversion that the JVM cannot safely verify.
 
-Với selector có kiểu tĩnh `Object`, có thể kiểm tra một `List` bằng wildcard:
+With a selector of static type `Object`, you can check for a `List` using a wildcard:
 
 ```java
 import java.util.List;
 
 static String inspectList(Object value) {
     return switch (value) {
-        case List<?> items -> "List có " + items.size() + " phần tử";
-        default -> "Không phải List";
+        case List<?> items -> "List with " + items.size() + " elements";
+        default -> "Not a List";
     };
 }
 ```
 
-`List<?>` chấp nhận mọi kiểu phần tử. Ngược lại, pattern `List<String>` không hợp lệ khi selector là `Object`, vì compiler không thể xác minh rằng một object bất kỳ là `List<String>` mà không dựa vào unchecked conversion:
+`List<?>` accepts any element type. By contrast, the pattern `List<String>` is invalid when the selector is `Object`, because the compiler cannot verify that an arbitrary object is a `List<String>` without relying on an unchecked conversion:
 
 ```java
 static String invalidListPattern(Object value) {
     return switch (value) {
-        case List<String> items -> "List<String>"; // Lỗi biên dịch
-        default -> "Khác";
+        case List<String> items -> "List<String>"; // Compile error
+        default -> "Other";
     };
 }
 ```
 
-Không nên ghi nhớ một quy tắc quá rộng rằng mọi parameterized type đều bị cấm. Một pattern generic vẫn có thể hợp lệ nếu kiểu selector cho phép một checked cast. Chẳng hạn, khi selector đã có kiểu `List<String>`, kiểm tra xem đối tượng có phải `ArrayList<String>` hay không là hợp lệ:
+Do not memorize an overly broad rule that all parameterized types are forbidden. A generic pattern can still be valid if the selector type permits a checked cast. For instance, when the selector already has type `List<String>`, checking whether the object is an `ArrayList<String>` is valid:
 
 ```java
 import java.util.ArrayList;
@@ -144,25 +144,25 @@ import java.util.List;
 static String inspectStrings(List<String> values) {
     return switch (values) {
         case ArrayList<String> arrayList -> "ArrayList, size=" + arrayList.size();
-        default -> "Một kiểu List<String> khác";
+        default -> "Another kind of List<String>";
     };
 }
 ```
 
-Trong trường hợp này, compiler biết type argument của selector là `String` và có thể kiểm tra an toàn phép thu hẹp sang `ArrayList<String>`. Nếu thay pattern thành `ArrayList<Integer>`, compiler sẽ báo lỗi vì `List<String>` và `ArrayList<Integer>` có các type argument không tương thích.
+In this case, the compiler knows the selector's type argument is `String` and can safely check the narrowing conversion to `ArrayList<String>`. If you replace the pattern with `ArrayList<Integer>`, the compiler reports an error because `List<String>` and `ArrayList<Integer>` have incompatible type arguments.
 
-| Selector | Pattern | Kết quả |
+| Selector | Pattern | Result |
 |---|---|---|
-| `Object` | `List<?>` | Hợp lệ; wildcard cho phép kiểm tra an toàn. |
-| `Object` | `List<String>` | Không hợp lệ; cần unchecked conversion. |
-| `List<String>` | `ArrayList<String>` | Hợp lệ; có thể checked-cast. |
-| `List<String>` | `ArrayList<Integer>` | Không hợp lệ; type argument không tương thích. |
+| `Object` | `List<?>` | Valid; wildcard allows a safe check. |
+| `Object` | `List<String>` | Invalid; requires an unchecked conversion. |
+| `List<String>` | `ArrayList<String>` | Valid; checked-cast convertible. |
+| `List<String>` | `ArrayList<Integer>` | Invalid; incompatible type arguments. |
 
-Khi selector là kiểu generic, hãy giữ type argument phù hợp với dữ liệu đã biết và dùng wildcard khi chỉ cần kiểm tra loại container mà không cần khẳng định kiểu phần tử.
+When the selector is a generic type, keep type arguments consistent with known data and use wildcards when you only need to check the container type without asserting the element type.
 
-## 4. Pattern top-level phải khai báo kiểu tham chiếu
+## 4. Top-level patterns must declare a reference type
 
-Trong Java 21, pattern ở cấp cao nhất của một `case` phải khai báo một biến có kiểu tham chiếu tường minh. Vì vậy, cách viết `case String text` là hợp lệ, còn `case var value` không phải cú pháp hợp lệ cho top-level type pattern.
+In Java 21, a top-level pattern in a `case` must declare a variable with an explicit reference type. Thus, writing `case String text` is valid, whereas `case var value` is not valid syntax for a top-level type pattern.
 
 ```java
 static String describe(Object value) {
@@ -173,9 +173,9 @@ static String describe(Object value) {
 }
 ```
 
-Ở đây `case Object object` là pattern rộng cho selector `Object`: nó khớp mọi giá trị khác null thuộc kiểu selector. Nếu muốn xử lý null, vẫn cần thêm `case null`; type pattern top-level không tự bắt null.
+Here `case Object object` is a broad pattern for the `Object` selector: it matches every non-null value of the selector type. If you want to handle null, you still need to add `case null`; a top-level type pattern does not catch null automatically.
 
-`var` vẫn hữu ích trong component list của record pattern, nơi kiểu của component được suy ra từ khai báo record:
+`var` remains useful in the component list of a record pattern, where the component's type is inferred from the record declaration:
 
 ```java
 record Person(String name, int age) {}
@@ -183,90 +183,90 @@ record Person(String name, int age) {}
 static String describePerson(Object value) {
     return switch (value) {
         case Person(var name, var age) -> name + ", " + age;
-        default -> "Không phải Person";
+        default -> "Not a Person";
     };
 }
 ```
 
-Đây là `var` nằm bên trong record pattern, không phải pattern top-level. Record pattern ở cấp cao nhất vẫn có kiểu record tường minh là `Person`.
+Here `var` is inside a record pattern, not a top-level pattern. The top-level record pattern still has the explicit record type `Person`.
 
-## 5. Null là trường hợp riêng của reference selector
+## 5. Null is a special case for reference selectors
 
-Một selector kiểu tham chiếu có thể nhận `null`. Tuy nhiên, `case null` là nhãn riêng; `case String s`, `case Object o` và `default` không thay thế nhãn này.
+A reference-type selector can receive `null`. However, `case null` is a dedicated label; `case String s`, `case Object o`, and `default` do not replace this label.
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Không có giá trị";
-        case String text -> "Chuỗi: " + text;
-        default -> "Giá trị khác";
+        case null -> "No value";
+        case String text -> "String: " + text;
+        default -> "Other value";
     };
 }
 ```
 
-Nếu selector là `null` mà switch không có nhãn `case null`, Java ném `NullPointerException` trước khi chọn nhánh, kể cả khi switch có `default` hoặc một pattern rộng như `case Object o`. Có thể gộp hai trường hợp null và các giá trị còn lại bằng `case null, default -> ...`; nhãn kết hợp này phải đặt cuối switch block.
+If the selector is `null` and the switch lacks a `case null` label, Java throws `NullPointerException` before selecting a branch, even if the switch has `default` or a broad pattern like `case Object o`. You can combine null and remaining values using `case null, default -> ...`; this combined label must appear at the end of the switch block.
 
-`case null` chỉ dùng được khi selector có kiểu tham chiếu. Nó không phải pattern để đặt vào component list của record. Với component có thể null, hãy bắt component bằng `var` hoặc một type pattern unconditional phù hợp rồi kiểm tra giá trị trong guard hay phần thân.
+`case null` can only be used when the selector has a reference type. It is not a pattern to place inside a record's component list. For a nullable component, capture the component with `var` or an appropriate unconditional type pattern and then check the value in a guard or body.
 
-## 6. Thứ tự pattern và lỗi dominance
+## 6. Pattern ordering and dominance errors
 
-Một giá trị có thể khớp nhiều pattern. Java xét các nhãn theo thứ tự từ trên xuống, nhưng compiler sẽ báo lỗi nếu một nhãn không thể được chọn vì một nhãn không guard ở trước đã bao phủ toàn bộ giá trị mà nó có thể khớp. Quy tắc này gọi là *pattern label dominance*.
+A value may match multiple patterns. Java evaluates labels in top-to-bottom order, but the compiler reports an error if a label can never be selected because an earlier unguarded label already covers every value it could match. This rule is called *pattern label dominance*.
 
-Với selector `Object`, có thể đặt pattern hẹp trước, pattern rộng sau:
+With an `Object` selector, you can place narrow patterns first and broad patterns later:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
         case null -> "null";
         case String text -> "String";
-        case CharSequence chars -> "CharSequence khác String";
-        case Object object -> "Một object khác";
+        case CharSequence chars -> "CharSequence other than String";
+        case Object object -> "Another object";
     };
 }
 ```
 
-Nếu đảo hai nhãn `CharSequence` và `String`, compiler báo lỗi vì mọi `String` đều là `CharSequence`; nhánh `CharSequence` đứng trước đã bao phủ toàn bộ giá trị của nhánh `String`:
+If you swap the `CharSequence` and `String` labels, the compiler reports an error because every `String` is a `CharSequence`; the preceding `CharSequence` branch already covers every value of the `String` branch:
 
 ```java
 static String invalidOrder(Object value) {
     return switch (value) {
-        case CharSequence chars -> "Chuỗi ký tự";
-        case String text -> "String"; // Lỗi: bị pattern phía trên dominate
-        default -> "Khác";
+        case CharSequence chars -> "Character sequence";
+        case String text -> "String"; // Error: dominated by the pattern above
+        default -> "Other";
     };
 }
 ```
 
-Pattern `Object object` trên selector `Object` là pattern rộng không guard và đóng vai trò như nhánh mặc định cho các giá trị khác null. Không đặt thêm pattern hoặc `default` phía sau nó. Nếu cần xử lý null riêng, đặt `case null` trước pattern rộng.
+The `Object object` pattern on an `Object` selector is an unguarded broad pattern and acts like a default branch for non-null values. Do not place additional patterns or `default` after it. If null needs separate handling, place `case null` before the broad pattern.
 
-Guard `when` cho phép chia nhỏ một kiểu thành nhiều trường hợp. Guard không hằng đúng không được xem là bao phủ toàn bộ kiểu, vì vậy có thể đặt một nhánh có guard trước nhánh cùng pattern không guard:
+The `when` guard allows splitting one type into multiple cases. A non-constant-true guard is not considered to cover the entire type, so a guarded branch can be placed before an unguarded branch of the same pattern:
 
 ```java
 static String describeText(Object value) {
     return switch (value) {
-        case String text when text.isBlank() -> "Chuỗi rỗng hoặc chỉ có khoảng trắng";
-        case String text -> "Chuỗi: " + text;
-        default -> "Không phải chuỗi";
+        case String text when text.isBlank() -> "Empty or whitespace-only string";
+        case String text -> "String: " + text;
+        default -> "Not a string";
     };
 }
 ```
 
-Ngược lại, pattern không guard đứng trước sẽ dominate pattern cùng kiểu có guard. Vì thế, luôn đặt nhánh cụ thể trước nhánh tổng quát. Nếu một guard là constant expression có giá trị `true`, compiler xem nhãn đó như unguarded khi xét dominance.
+Conversely, an unguarded pattern placed earlier dominates a guarded pattern of the same type. Therefore, always place specific branches before general branches. If a guard is a constant expression evaluating to `true`, the compiler treats that label as unguarded when checking dominance.
 
-## 7. Switch phải bao phủ các giá trị hợp lệ
+## 7. Switch must cover valid values
 
-`switch` expression luôn phải exhaustive. `switch` statement cũng phải exhaustive nếu là enhanced switch: ví dụ switch có pattern label, có `case null`, hoặc selector thuộc kiểu ngoài nhóm switch truyền thống (`char`, `byte`, `short`, `int`, wrapper tương ứng, `String` và enum). Với selector `Object`, chỉ liệt kê một vài kiểu không thể bao phủ mọi object:
+A `switch` expression must always be exhaustive. A `switch` statement must also be exhaustive if it is an enhanced switch: for instance, a switch with a pattern label, `case null`, or a selector whose type falls outside the traditional switch group (`char`, `byte`, `short`, `int`, their wrappers, `String`, and enums). For an `Object` selector, listing only a few types cannot cover every object:
 
 ```java
 static int length(Object value) {
-    return switch (value) { // Lỗi: chưa exhaustive
+    return switch (value) { // Error: not exhaustive
         case String text -> text.length();
         case Integer number -> number;
     };
 }
 ```
 
-Thêm `default` để xử lý các kiểu còn lại:
+Add `default` to handle remaining types:
 
 ```java
 static int length(Object value) {
@@ -279,7 +279,7 @@ static int length(Object value) {
 }
 ```
 
-Với sealed class hoặc sealed interface, compiler có thể xác định các kiểu con được phép và chấp nhận switch không cần `default` khi tất cả nhánh đã được bao phủ:
+With a sealed class or sealed interface, the compiler can determine the permitted subtypes and accept a switch without `default` when all branches are covered:
 
 ```java
 sealed interface Command permits Start, Stop {}
@@ -289,34 +289,34 @@ record Stop(String id) implements Command {}
 
 static String handle(Command command) {
     return switch (command) {
-        case null -> "Không có command";
+        case null -> "No command";
         case Start start -> "Start " + start.id();
         case Stop stop -> "Stop " + stop.id();
     };
 }
 ```
 
-Compiler xác định `Start` và `Stop` là toàn bộ các kiểu con được phép của `Command`, nên hai pattern đã bao phủ miền kiểu. Nhãn `case null` xử lý thêm trường hợp selector null. Nếu bỏ nhãn này, switch vẫn có thể exhaustive theo miền kiểu nhưng sẽ ném `NullPointerException` khi selector là null.
+The compiler determines that `Start` and `Stop` are all the permitted subtypes of `Command`, so the two patterns cover the type domain. The `case null` label additionally handles a null selector. Without that label, the switch may still be exhaustive over the type domain, but will throw `NullPointerException` when the selector is null.
 
-Lưu ý rằng exhaustive ở compile time không bảo đảm một hierarchy đã thay đổi binary vẫn khớp với những nhánh đã biên dịch. Nếu sealed hierarchy thay đổi và có giá trị runtime không còn nhánh tương ứng, một switch được xem là exhaustive khi biên dịch có thể ném `MatchException`; hãy biên dịch lại module phụ thuộc khi cập nhật hierarchy.
+Note that compile-time exhaustiveness does not guarantee that a binary-changed hierarchy still matches compiled branches. If a sealed hierarchy changes and a runtime value no longer has a matching branch, a switch considered exhaustive at compile time can throw `MatchException`; recompile dependent modules when updating the hierarchy.
 
-## 8. Checklist kiểm tra selector và pattern
+## 8. Checklist for checking selectors and patterns
 
-- [ ] Đã xác định kiểu tĩnh của biểu thức selector, không chỉ nhìn kiểu runtime dự kiến.
-- [ ] Selector thuộc kiểu Java 21 cho phép: `char`, `byte`, `short`, `int` hoặc reference type.
-- [ ] Mỗi type pattern có kiểu tham chiếu và có thể checked-cast từ kiểu selector.
-- [ ] Record pattern tương thích với selector và từng component pattern tương thích với kiểu component tương ứng.
-- [ ] Với generic type, pattern không đòi hỏi unchecked conversion; dùng wildcard khi chỉ cần kiểm tra loại container.
-- [ ] Không dùng `var` làm top-level type pattern trong Java 21.
-- [ ] Đã xử lý `null` bằng `case null` nếu selector có thể null và nghiệp vụ cần nhánh riêng.
-- [ ] Pattern hẹp đứng trước pattern rộng; không có nhánh bị dominate.
-- [ ] Switch expression và enhanced switch statement đã exhaustive.
-- [ ] Nếu switch dựa trên sealed hierarchy, đã xem xét việc biên dịch lại khi hierarchy thay đổi.
+- [ ] Identified the static type of the selector expression, rather than looking only at expected runtime types.
+- [ ] Selector has a type permitted in Java 21: `char`, `byte`, `short`, `int`, or a reference type.
+- [ ] Each type pattern has a reference type and is checked-cast convertible from the selector type.
+- [ ] Record patterns are compatible with the selector, and each component pattern is compatible with the corresponding component type.
+- [ ] For generic types, the pattern does not require an unchecked conversion; use wildcards when only checking the container type.
+- [ ] `var` is not used as a top-level type pattern in Java 21.
+- [ ] `null` is handled with `case null` if the selector can be null and business logic requires a separate branch.
+- [ ] Narrow patterns appear before broad patterns; no branch is dominated.
+- [ ] Switch expressions and enhanced switch statements are exhaustive.
+- [ ] If the switch relies on a sealed hierarchy, recompilation when the hierarchy changes has been accounted for.
 
-## Tài liệu tham khảo
+## References
 
-- [Pattern Matching for switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): kiểu selector, type pattern, guard `when`, dominance, type coverage và `case null`.
-- [Java Language Specification, Java SE 21 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): kiểu selector hợp lệ, tính tương thích của switch block, dominance và exhaustive switch.
-- [Java Language Specification, Java SE 21 — §14.30.1–§14.30.3 Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): loại pattern, điều kiện applicable tại kiểu selector và quy tắc dominance.
-- [Java Language Specification, Java SE 21 — §5.5 Casting Contexts](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.5): checked và unchecked narrowing reference conversions dùng để xác định khả năng tương thích kiểu.
-- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441): mục tiêu và các quy tắc thiết kế của tính năng đã được hoàn thiện trong Java 21.
+- [Pattern Matching for switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): selector types, type patterns, `when` guards, dominance, type coverage, and `case null`.
+- [Java Language Specification, Java SE 21 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): valid selector types, compatibility of switch blocks, dominance, and exhaustive switches.
+- [Java Language Specification, Java SE 21 — §14.30.1–§14.30.3 Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): pattern kinds, applicability at a selector type, and dominance rules.
+- [Java Language Specification, Java SE 21 — §5.5 Casting Contexts](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.5): checked and unchecked narrowing reference conversions used to determine type compatibility.
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441): goals and design rules of the feature finalized in Java 21.

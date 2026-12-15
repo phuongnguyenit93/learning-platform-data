@@ -1,8 +1,8 @@
-# JEP 489: Vector API, incubator lần 9 trong Java 24
+# JEP 489: Vector API, Ninth Incubator in Java 24
 
-## 1. JEP 489 giải quyết vấn đề gì?
+## 1. What problem does JEP 489 solve?
 
-Khi xử lý các mảng số lớn, một vòng lặp Java thông thường thường tính toán **từng phần tử**:
+When processing large numeric arrays, a typical Java loop usually computes **element by element**:
 
 ```java
 for (int i = 0; i < a.length; i++) {
@@ -10,55 +10,55 @@ for (int i = 0; i < a.length; i++) {
 }
 ```
 
-Trên CPU hiện đại, một lệnh **SIMD (Single Instruction, Multiple Data)** có thể áp dụng cùng một phép toán cho **nhiều phần tử** trong các *lane* của một thanh ghi vector. Trình biên dịch JIT đôi khi tự vector hóa vòng lặp scalar (*auto-vectorization*), nhưng không phải mọi thuật toán hay cấu trúc vòng lặp đều được nhận diện tốt.
+On modern CPUs, a **SIMD (Single Instruction, Multiple Data)** instruction can apply the same operation to **multiple elements** across the *lanes* of a vector register. The JIT compiler sometimes vectorizes scalar loops automatically (*auto-vectorization*), but not every algorithm or loop structure is recognized well.
 
-**Vector API** cho phép chương trình Java **biểu đạt trực tiếp ý định tính toán theo lane**. Trên kiến trúc và JVM hỗ trợ, JIT có thể biên dịch sang những lệnh SIMD như AVX trên x64 hoặc NEON trên AArch64; nếu không có khả năng tăng tốc phù hợp, API vẫn có cách thực thi tương đương bằng scalar. Mục tiêu là mã số học dễ đọc hơn so với viết native intrinsics và có khả năng chạy trên nhiều nền tảng.
+The **Vector API** allows a Java program to **express lane-wise computational intent directly**. On supported architectures and JVMs, the JIT can compile this into SIMD instructions such as AVX on x64 or NEON on AArch64; if suitable acceleration is unavailable, the API still has an equivalent scalar execution path. The goal is numeric code that is easier to read than writing native intrinsics and portable across platforms.
 
-Trong module `JAVA_VERSION_JAVA24`, [JEP 489 – Vector API (Ninth Incubator)](https://openjdk.org/jeps/489) **tiếp tục thử nghiệm Vector API lần thứ chín**. Đây **không phải bản phát hành final** và cũng không phải một API SIMD hoàn toàn mới xuất hiện lần đầu trong Java 24: Vector API bắt đầu incubate từ **JDK 16 (JEP 338)**. JEP 489 chủ yếu duy trì API/implementation để tiếp tục thu nhận phản hồi; không có một thay đổi lớn ở bề mặt API so với lần incubator trước đó.
+In the `JAVA_VERSION_JAVA24` module, [JEP 489 – Vector API (Ninth Incubator)](https://openjdk.org/jeps/489) **continues incubating the Vector API for the ninth time**. This is **not a final release** and not a brand-new SIMD API appearing for the first time in Java 24: the Vector API began incubating in **JDK 16 (JEP 338)**. JEP 489 mainly maintains the API/implementation to continue gathering feedback; there are no major API surface changes compared to the previous incubator round.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-1. Phân biệt **incubator module**, **preview feature** và **API đã chuẩn hóa**.
-2. Hiểu SIMD, lane, `VectorSpecies`, shape, masked operation và fallback scalar.
-3. Viết chương trình Java 24 dùng `IntVector`, chạy đúng với `--add-modules jdk.incubator.vector`.
-4. Xử lý chiều dài mảng không chia hết số lane bằng **`loopBound` + scalar tail** hoặc **`VectorMask`**.
-5. Kiểm thử tính đúng, đánh giá hiệu năng và quản lý rủi ro khi phụ thuộc incubator qua các JDK mới.
+1. Distinguish between an **incubator module**, a **preview feature**, and a **standardized API**.
+2. Understand SIMD, lanes, `VectorSpecies`, shape, masked operations, and scalar fallback.
+3. Write a Java 24 program using `IntVector` that runs properly with `--add-modules jdk.incubator.vector`.
+4. Handle array lengths not divisible by the lane count using **`loopBound` + scalar tail** or **`VectorMask`**.
+5. Test correctness, evaluate performance, and manage the risks of depending on an incubator across newer JDKs.
 
-## 2. Trạng thái hiện hành: lần thứ 9 không đồng nghĩa đã final
+## 2. Current status: ninth round does not mean final
 
-Theo ghi chú cập nhật **29/11/2026**, Vector API vẫn thuộc **`jdk.incubator.vector`**. Các mốc quan trọng:
+As of the **29/11/2026** update note, the Vector API still belongs to **`jdk.incubator.vector`**. Key milestones:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 | --- | --- | --- |
-| **16** | [JEP 338](https://openjdk.org/jeps/338) | Vector API xuất hiện lần đầu ở dạng **incubator**. |
-| **23** | [JEP 469](https://openjdk.org/jeps/469) | **Eighth Incubator** (lần 8), mốc trước Java 24. |
-| **24** | **[JEP 489](https://openjdk.org/jeps/489)** | **Ninth Incubator** (lần 9) – chủ đề chính của bài này. |
-| **25 LTS** | [JEP 508](https://openjdk.org/jeps/508) | **Tenth Incubator** (lần 10), **chưa final dù là JDK LTS**. |
-| **26** | [JEP 529](https://openjdk.org/jeps/529) | **Eleventh Incubator** (lần 11). |
-| **27** | [JEP 537](https://openjdk.org/jeps/537) | **Twelfth Incubator** (lần 12); tại thời điểm viết vẫn **không thuộc API Java SE chuẩn**. |
+| **16** | [JEP 338](https://openjdk.org/jeps/338) | Vector API first appeared as an **incubator**. |
+| **23** | [JEP 469](https://openjdk.org/jeps/469) | **Eighth Incubator**, the milestone prior to Java 24. |
+| **24** | **[JEP 489](https://openjdk.org/jeps/489)** | **Ninth Incubator** – the main topic of this lesson. |
+| **25 LTS** | [JEP 508](https://openjdk.org/jeps/508) | **Tenth Incubator**, **not yet final even though it is an LTS JDK**. |
+| **26** | [JEP 529](https://openjdk.org/jeps/529) | **Eleventh Incubator**. |
+| **27** | [JEP 537](https://openjdk.org/jeps/537) | **Twelfth Incubator**; at the time of writing, still **not part of the standard Java SE API**. |
 
-Các vòng incubator về sau chủ yếu duy trì và hoàn thiện cơ chế hiện có, chờ những khả năng liên quan của **Project Valhalla** đạt độ trưởng thành để có thể xem xét chuyển Vector API sang giai đoạn **preview**. Đây là **định hướng của dự án**, không phải một lời hứa rằng API sẽ final trong JDK 28 hoặc bất kỳ phiên bản cụ thể nào.
+Subsequent incubator rounds mainly maintain and refine the existing mechanism while waiting for related capabilities of **Project Valhalla** to mature enough to consider moving the Vector API to the **preview** stage. This is a **project direction**, not a promise that the API will become final in JDK 28 or any specific version.
 
-### 2.1. Incubator khác preview như thế nào?
+### 2.1. How does an incubator differ from a preview feature?
 
-| Thuộc tính | Vector API: **incubator** | Preview language/API feature | API **final** |
+| Attribute | Vector API: **incubator** | Preview language/API feature | **Final** API |
 | --- | --- | --- | --- |
-| Mục đích | Cung cấp module thử nghiệm trước chuẩn hóa; có thể đổi hoặc loại bỏ | Thu nhận phản hồi cho tính năng đang tiến đến hoàn thiện | API/ngôn ngữ chính thức trong phiên bản đích |
-| Cách bật với Vector API | `--add-modules jdk.incubator.vector` để resolve module | Thường dùng `--enable-preview` cho tính năng preview đúng phiên bản JDK | Không cần cờ riêng để bật feature |
-| Kỳ vọng tương thích | Không có cam kết ổn định như Java SE API; phải kiểm thử khi nâng JDK | Có thể đổi giữa các vòng preview, thường gắn với JDK đang dùng | Tuân theo chính sách tương thích Java SE |
-| Ví dụ cùng Java 24 | **JEP 489 Vector API** | Structured Concurrency trong Java 24 là preview | Stream Gatherers (JEP 485) và Class-File API (JEP 484) đã final |
+| Purpose | Provide an experimental module prior to standardization; may change or be removed | Gather feedback for a feature progressing toward completion | Official API/language feature in the target release |
+| How to enable for Vector API | `--add-modules jdk.incubator.vector` to resolve the module | Usually uses `--enable-preview` for preview features of the exact JDK version | No special flag needed to enable the feature |
+| Compatibility expectations | No stability commitment like a Java SE API; must test when upgrading JDKs | May change between preview rounds, typically tied to the JDK in use | Follows the Java SE compatibility policy |
+| Examples in Java 24 | **JEP 489 Vector API** | Structured Concurrency in Java 24 is preview | Stream Gatherers (JEP 485) and Class-File API (JEP 484) are final |
 
-**Không dùng `--enable-preview` để thay `--add-modules`.** Hai cờ giải quyết hai cơ chế khác nhau. Cũng không thêm dependency Maven từ bên ngoài để “cài” `jdk.incubator.vector`: đây là **module đi kèm JDK phù hợp**, không phải một JAR thư viện thông thường.
+**Do not use `--enable-preview` instead of `--add-modules`.** The two flags address two different mechanisms. Likewise, do not add an external Maven dependency to "install" `jdk.incubator.vector`: this is a **module bundled with a compatible JDK**, not an ordinary library JAR.
 
-### 2.2. Tại sao còn incubator lâu như vậy?
+### 2.2. Why has it remained in incubation for so long?
 
-Vector API hiện được tối ưu để JIT có cơ hội biểu diễn vector operations hiệu quả. Tuy nhiên, Vector API có định hướng tận dụng cơ chế biểu diễn giá trị/đối tượng hiệu quả hơn từ Project Valhalla trước khi chuẩn hóa lâu dài. Điều này giúp giải thích chuỗi tái incubate qua nhiều bản JDK: **đừng hiểu mỗi lần đánh số mới là một chức năng mới**, cũng đừng suy rằng “đã incubate chín lần” nghĩa là nó đã là API ổn định.
+The Vector API is currently optimized so the JIT has opportunities to represent vector operations efficiently. However, the Vector API aims to leverage more efficient value/object representations from Project Valhalla before long-term standardization. This helps explain the sequence of re-incubations across multiple JDK releases: **do not interpret each new incubator number as a brand-new feature**, nor assume that "having incubated nine times" means it is already a stable API.
 
-Nếu sử dụng trong sản phẩm, coi đây là **phụ thuộc có rủi ro nâng cấp**, dù cú pháp hôm nay trông khá hoàn thiện.
+If used in production, treat it as a **dependency with upgrade risk**, even though its syntax today looks quite complete.
 
-## 3. Mô hình SIMD: vector, lane, element type và species
+## 3. The SIMD model: vector, lane, element type, and species
 
-Giả sử mảng có hai dãy:
+Suppose an array has two sequences:
 
 ```text
 a = [ 1,  2,  3,  4]
@@ -67,26 +67,26 @@ b = [10, 20, 30, 40]
 c = [11, 22, 33, 44]
 ```
 
-Trong phép cộng SIMD, bốn phép cộng độc lập có thể được thể hiện bằng **một phép cộng vector theo lane**, nếu kích thước vector và phần cứng cho phép. Kết quả mỗi lane tương ứng một cặp phần tử.
+In SIMD addition, four independent additions can be expressed as **one lane-wise vector addition**, provided the vector size and hardware allow it. Each result lane corresponds to a pair of elements.
 
-Các kiểu cơ bản:
+Core types:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `Vector<E>` | Kiểu tổng quát cho một chuỗi bất biến các lane; `E` là wrapper type của kiểu nguyên thủy, ví dụ `Integer`. |
-| `ByteVector`, `ShortVector`, `IntVector`, `LongVector`, `FloatVector`, `DoubleVector` | Các kiểu vector cho sáu loại số nguyên thủy mà API hỗ trợ. Không có `BooleanVector` hoặc `CharVector` tương ứng. |
-| `VectorSpecies<E>` | Mô tả kết hợp **element type + shape** để tạo vector tương thích. |
-| `VectorShape` | Tổng kích thước bit của vector, chẳng hạn 128 hoặc 256 bit; phần cứng/JDK có thể hỗ trợ khác nhau. |
-| **Lane** | Một phần tử nguyên thủy trong vector. `VectorSpecies.length()` trả số lane. |
-| `VectorMask<E>` | Tập các cờ boolean tương ứng từng lane, kiểm soát lane nào được nạp, ghi hoặc xử lý. |
-| `VectorShuffle<E>` | Thứ tự/chỉ số ánh xạ lại các lane cho phép hoán vị dữ liệu. |
-| `VectorOperators` | Các token như `ADD`, `MUL`, `GT` để chỉ phép toán theo lane. |
+| `Vector<E>` | General type for an immutable sequence of lanes; `E` is the boxed wrapper type of the primitive type, e.g., `Integer`. |
+| `ByteVector`, `ShortVector`, `IntVector`, `LongVector`, `FloatVector`, `DoubleVector` | Vector types for the six primitive numeric types supported by the API. There is no corresponding `BooleanVector` or `CharVector`. |
+| `VectorSpecies<E>` | Describes a combination of **element type + shape** for creating compatible vectors. |
+| `VectorShape` | Total bit size of a vector, such as 128 or 256 bits; hardware/JDK support may vary. |
+| **Lane** | A single primitive element within a vector. `VectorSpecies.length()` returns the number of lanes. |
+| `VectorMask<E>` | A set of boolean flags corresponding to each lane, controlling which lanes are loaded, stored, or processed. |
+| `VectorShuffle<E>` | A remapping order/index list of lanes for permuting data. |
+| `VectorOperators` | Tokens such as `ADD`, `MUL`, `GT` to specify lane-wise operations. |
 
-Ví dụ, một vector rộng **256 bit** với lane kiểu `int` (**32 bit**) có thể chứa **8 lane**. Nhưng code **không nên hardcode “8 lane”** chỉ vì máy phát triển hôm nay hỗ trợ vector 256 bit.
+For example, a **256-bit** wide vector with `int` (**32-bit**) lanes can hold **8 lanes**. However, code **should not hardcode "8 lanes"** just because a development machine today supports 256-bit vectors.
 
-### 3.1. Vì sao dùng `SPECIES_PREFERRED`?
+### 3.1. Why use `SPECIES_PREFERRED`?
 
-`IntVector.SPECIES_PREFERRED` chọn species ưu tiên cho kiểu `int` trên runtime hiện tại. Với thao tác đơn giản theo lane, đây thường là lựa chọn hợp lý để mã có thể thích nghi với kiến trúc CPU/JVM khác nhau.
+`IntVector.SPECIES_PREFERRED` selects the preferred species for the `int` type on the current runtime. For simple lane-wise operations, this is usually a sensible choice so code can adapt across different CPU/JVM architectures.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -98,21 +98,21 @@ static final VectorSpecies<Integer> SPECIES =
 int lanes = SPECIES.length();
 ```
 
-- `SPECIES.length()` là **số phần tử**, không phải tổng số bit.
-- `SPECIES.vectorBitSize()` biểu thị số bit của vector species.
-- `SPECIES_PREFERRED` **phụ thuộc nền tảng**. Ví dụ chạy trên hai máy có thể in số lane khác nhau nhưng phải cho cùng kết quả tính toán.
-- `SPECIES_MAX` hay `S_512_BIT` không tự động tốt hơn `SPECIES_PREFERRED`. Chọn shape vượt khả năng phần cứng có thể khiến JVM dùng fallback scalar hoặc sinh mã kém hiệu quả.
-- Không so sánh đối tượng vector bằng `==` để quyết định nội dung số học: nhiều đối tượng của API thuộc loại **value-based**, nên tránh phụ thuộc identity.
+- `SPECIES.length()` is the **number of elements**, not the total bit count.
+- `SPECIES.vectorBitSize()` represents the bit size of the vector species.
+- `SPECIES_PREFERRED` is **platform-dependent**. For instance, running on two different machines may print different lane counts, yet must produce the same computational result.
+- `SPECIES_MAX` or `S_512_BIT` is not automatically better than `SPECIES_PREFERRED`. Choosing a shape beyond hardware capabilities may cause the JVM to fall back to scalar execution or generate less efficient code.
+- Do not compare vector objects with `==` to determine numeric content: many objects in the API are **value-based**, so avoid relying on object identity.
 
-### 3.2. SIMD không phải multi-threading
+### 3.2. SIMD is not multi-threading
 
-`IntVector.add(...)` có thể thực hiện nhiều phép cộng **trên một thread**, thông qua instruction SIMD. Nó không tự tạo worker threads. Ngược lại, `parallelStream()` hoặc virtual threads giải quyết chuyện **phân phối công việc giữa các thread**; không bảo đảm CPU sinh instruction vector.
+`IntVector.add(...)` can perform multiple additions **on a single thread** via SIMD instructions. It does not spawn worker threads. Conversely, `parallelStream()` or virtual threads address **distributing work across threads**; they do not guarantee that the CPU generates vector instructions.
 
-Có thể kết hợp chia dữ liệu thành các phần lớn rồi SIMD hóa từng phần, nhưng phải tính chi phí phân vùng, bộ nhớ, thứ tự kết quả và sự cạnh tranh tài nguyên CPU. Với bài toán nhỏ, một vòng lặp scalar có thể nhanh hơn cả hai.
+You can combine splitting data into large chunks and vectorizing each chunk with SIMD, but you must account for partitioning overhead, memory, result ordering, and CPU resource contention. For small problems, a scalar loop can be faster than both.
 
-## 4. Chuẩn bị JDK và giải quyết incubator module
+## 4. Preparing the JDK and resolving the incubator module
 
-Trước khi viết code, xác minh **compiler và runtime thật sự dùng đúng JDK**:
+Before writing code, verify that the **compiler and runtime actually use the right JDK**:
 
 ```bash
 java -version
@@ -121,30 +121,30 @@ java --list-modules
 java --describe-module jdk.incubator.vector
 ```
 
-Trong kết quả `--list-modules`, tìm `jdk.incubator.vector@...`; lệnh `--describe-module` cho biết module có sẵn hay không. Trên JDK 24–27 đầy đủ, module này được cung cấp cùng JDK. Một **custom runtime image** được tạo với `jlink` có thể **không chứa module**, do đó không thể giả định mọi ảnh runtime đều có nó.
+In the `--list-modules` output, look for `jdk.incubator.vector@...`; the `--describe-module` command shows whether the module is available. On full JDK 24–27 builds, this module is shipped with the JDK. A **custom runtime image** built with `jlink` may **not contain the module**, so you cannot assume every runtime image has it.
 
-Đối với chương trình ở **unnamed module/classpath**, cần đưa module incubator vào **root modules cần resolve** ở cả bước compile và run:
+For a program in the **unnamed module/classpath**, you must add the incubator module to the **root modules to resolve** at both compile and run time:
 
 ```bash
 javac --add-modules jdk.incubator.vector VectorAddJep489.java
 java --add-modules jdk.incubator.vector VectorAddJep489
 ```
 
-Bạn có thể thấy thông báo dạng:
+You may see a message like:
 
 ```text
 WARNING: Using incubator modules: jdk.incubator.vector
 ```
 
-Đây là **cảnh báo có chủ đích**, không phải lỗi biên dịch. Nhưng nó nhắc rằng API vẫn đang thử nghiệm. Không nên tắt cảnh báo bằng những thủ thuật che log rồi trình bày API như đã final.
+This is an **intentional warning**, not a compilation error. However, it reminds you that the API is still experimental. You should not suppress the warning with log-hiding tricks and present the API as final.
 
-**Không bật `--enable-preview`** cho ví dụ chỉ dùng Vector API, vì Vector API là **incubator module**, không phải preview feature. Khi một ứng dụng cũng dùng một preview khác, các cờ của tính năng kia là vấn đề độc lập.
+**Do not enable `--enable-preview`** for an example that only uses the Vector API, because the Vector API is an **incubator module**, not a preview feature. If an application also uses a separate preview feature, that feature's flags are an independent concern.
 
-## 5. Ví dụ chạy được: cộng hai mảng bằng `IntVector`
+## 5. Runnable example: adding two arrays with `IntVector`
 
-Đây là ví dụ trọng tâm của JEP 489. Nó giữ hai implementation: **scalar chuẩn** và **Vector API**, sau đó so sánh kết quả. Độ dài mảng được chọn bằng `SPECIES.length() + 1` để có **một block vector đầy đủ và một phần tử cuối** khi species có nhiều hơn một lane.
+This is the core example for JEP 489. It keeps two implementations—**standard scalar** and **Vector API**—and compares their results. The array length is chosen as `SPECIES.length() + 1` so there is **one full vector block and one trailing element** whenever the species has more than one lane.
 
-Tạo một file duy nhất **`VectorAddJep489.java`**:
+Create a single file **`VectorAddJep489.java`**:
 
 ```java
 import java.util.Arrays;
@@ -178,7 +178,7 @@ public final class VectorAddJep489 {
         int[] result = new int[a.length];
         int i = 0;
 
-        // Chỉ vào vòng lặp vector khi đủ lane.
+        // Enter the vector loop only when a full lane block is available.
         int upperBound = SPECIES.loopBound(a.length);
         for (; i < upperBound; i += SPECIES.length()) {
             IntVector va = IntVector.fromArray(SPECIES, a, i);
@@ -188,7 +188,7 @@ public final class VectorAddJep489 {
             vc.intoArray(result, i);
         }
 
-        // Xử lý phần dư có ít hơn SPECIES.length() phần tử.
+        // Handle the remainder with fewer than SPECIES.length() elements.
         for (; i < a.length; i++) {
             result[i] = a[i] + b[i];
         }
@@ -217,65 +217,65 @@ public final class VectorAddJep489 {
 }
 ```
 
-Chạy **bằng JDK 24, 25, 26 hoặc 27** có module `jdk.incubator.vector`:
+Run **with JDK 24, 25, 26, or 27** that includes the `jdk.incubator.vector` module:
 
 ```bash
 javac --add-modules jdk.incubator.vector VectorAddJep489.java
 java --add-modules jdk.incubator.vector VectorAddJep489
 ```
 
-Kết quả có dạng:
+The output looks like:
 
 ```text
-Preferred lanes = <số lane của máy đang chạy>
+Preferred lanes = <lane count of the current machine>
 Vector == scalar: true
 First = 11
 Last = <11 * (Preferred lanes + 1)>
 ```
 
-Hai vị trí đặt trong dấu góc là **giá trị cần tính khi chạy**, không phải chuỗi literal chương trình sẽ in. Giá trị `Preferred lanes` khác nhau theo runtime/CPU; dòng `Vector == scalar: true` và `First = 11` mới là các kỳ vọng bất biến quan trọng.
+The two placeholders in angle brackets are **values computed at runtime**, not literal strings the program will print. The `Preferred lanes` value varies by runtime/CPU; `Vector == scalar: true` and `First = 11` are the key invariant expectations.
 
-**Mã này dùng `int` arithmetic theo quy tắc Java**, kể cả overflow (wrap-around). `IntVector.add` trên các lane `int` giữ ngữ nghĩa cộng số nguyên tương ứng; nếu muốn **báo lỗi khi tràn** theo chính sách tài chính hoặc đo lường, cần thiết kế cách kiểm tra riêng, không mặc định Vector API phát hiện tràn thay cho `Math.addExact`.
+**This code uses Java `int` arithmetic rules**, including overflow (wrap-around). `IntVector.add` on `int` lanes preserves the corresponding integer addition semantics; if you want **overflow errors** per financial or measurement policies, you need to design explicit checks rather than assuming the Vector API detects overflow in place of `Math.addExact`.
 
-### 5.1. Diễn giải từng bước
+### 5.1. Step-by-step walkthrough
 
-| Dòng lệnh | Ý nghĩa |
+| Statement | Meaning |
 | --- | --- |
-| `IntVector.SPECIES_PREFERRED` | Chọn kiểu lane `int` và shape phù hợp runtime. |
-| `SPECIES.loopBound(a.length)` | Trả về bội lớn nhất của số lane không vượt `a.length`. |
-| `IntVector.fromArray(SPECIES, a, i)` | Nạp `SPECIES.length()` phần tử liên tiếp bắt đầu từ offset `i`. |
-| `va.add(vb)` | Cộng hai vector theo lane; kết quả là một vector mới. |
-| `vc.intoArray(result, i)` | Ghi các lane vào `result` tại vị trí tương ứng. |
-| Vòng lặp `for (; i < a.length; i++)` | Xử lý **phần dư**, tránh truy cập vượt cuối mảng. |
+| `IntVector.SPECIES_PREFERRED` | Selects `int` lanes and the runtime-preferred shape. |
+| `SPECIES.loopBound(a.length)` | Returns the largest multiple of the lane count not exceeding `a.length`. |
+| `IntVector.fromArray(SPECIES, a, i)` | Loads `SPECIES.length()` consecutive elements starting at offset `i`. |
+| `va.add(vb)` | Adds two vectors lane-wise; the result is a new vector. |
+| `vc.intoArray(result, i)` | Stores the lanes into `result` at the corresponding positions. |
+| Loop `for (; i < a.length; i++)` | Handles the **remainder (tail)**, avoiding out-of-bounds access past the end of the array. |
 
-`loopBound` giúp code không phải đoán shape phần cứng. **Không thay `loopBound` bằng phép bit mask giả định một độ dài lane cố định**; API cho phép shape do nền tảng quyết định.
+`loopBound` keeps the code from guessing hardware shapes. **Do not replace `loopBound` with a bit mask that assumes a fixed lane length**; the API lets the platform determine the shape.
 
-### 5.2. Đừng bỏ qua phần dư
+### 5.2. Do not skip the remainder
 
-Nếu `a.length` không chia hết `SPECIES.length()` thì lệnh `IntVector.fromArray(SPECIES, a, i)` **không có mask** sẽ yêu cầu đầy đủ số lane hợp lệ. Nạp tại offset nằm quá gần cuối mảng có thể ném `IndexOutOfBoundsException`.
+If `a.length` is not divisible by `SPECIES.length()`, an **unmasked** `IntVector.fromArray(SPECIES, a, i)` requires a full set of valid lanes. Loading at an offset too close to the end of the array can throw `IndexOutOfBoundsException`.
 
-Sai:
+Wrong:
 
 ```java
-// SAI khi số phần tử không chia hết số lane:
+// WRONG when element count is not divisible by lane count:
 for (int i = 0; i < a.length; i += SPECIES.length()) {
     IntVector va = IntVector.fromArray(SPECIES, a, i);
-    // ... có thể vượt cuối mảng!
+    // ... may go past the end of the array!
 }
 ```
 
-Đúng: dùng `loopBound + scalar tail` như ví dụ trên, **hoặc** dùng mask như mục tiếp theo.
+Right: use `loopBound + scalar tail` as shown above, **or** use a mask as in the next section.
 
-## 6. Cách thứ hai: xử lý phần dư với `VectorMask`
+## 6. Second approach: handling the remainder with `VectorMask`
 
-`VectorMask<Integer>` cho biết những lane nào còn tương ứng với phần tử nằm trong mảng. `SPECIES.indexInRange(i, a.length)` tạo một mask có các lane `true` ở vị trí hợp lệ.
+`VectorMask<Integer>` indicates which lanes still correspond to elements within the array. `SPECIES.indexInRange(i, a.length)` creates a mask with `true` lanes at valid positions.
 
-Phương thức thay thế dưới đây có thể thêm vào class `VectorAddJep489`:
+The alternative method below can be added to the `VectorAddJep489` class:
 
 ```java
 import jdk.incubator.vector.VectorMask;
 
-// Thêm trong class VectorAddJep489:
+// Add inside class VectorAddJep489:
 public static int[] addVectorMasked(int[] a, int[] b) {
     checkSameLength(a, b);
     int[] result = new int[a.length];
@@ -285,42 +285,42 @@ public static int[] addVectorMasked(int[] a, int[] b) {
         IntVector va = IntVector.fromArray(SPECIES, a, i, valid);
         IntVector vb = IntVector.fromArray(SPECIES, b, i, valid);
 
-        // Chỉ các lane hợp lệ mới được ghi xuống mảng kết quả.
+        // Only valid lanes are written back to the result array.
         va.add(vb).intoArray(result, i, valid);
     }
     return result;
 }
 ```
 
-**Lưu ý:** Vì đây là đoạn thêm vào file đã có, đặt `import jdk.incubator.vector.VectorMask;` cùng các import **ở đầu file**, không đặt câu lệnh `import` giữa thân class.
+**Note:** Because this is an addition to an existing file, place `import jdk.incubator.vector.VectorMask;` together with the other imports **at the top of the file**, not inside the class body.
 
-Với input có `SPECIES.length() + 1` phần tử, lần nạp cuối chỉ bật mask cho **một lane**; các lane bị tắt được nạp với giá trị mặc định của `int` là 0, và bị bỏ qua khi ghi kết quả. Do đó không có thao tác array load/store vượt phạm vi ở các lane bị tắt.
+For an input with `SPECIES.length() + 1` elements, the final load enables the mask for only **one lane**; disabled lanes are loaded with the default `int` value of 0 and ignored when storing the result. Consequently, no out-of-bounds array load/store occurs for disabled lanes.
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| `loopBound + scalar tail` | Mask cho mỗi block |
+| `loopBound + scalar tail` | Mask per block |
 | --- | --- |
-| Dùng vector unmasked cho các block đầy đủ, scalar cho cuối mảng. | Dùng `indexInRange` và masked load/store ở mọi vòng. |
-| Thường rõ ràng và có thể thuận lợi khi mảng lớn. | Mã vòng lặp thống nhất, xử lý cả trường hợp mảng ngắn hơn số lane. |
-| Có hai đoạn code cần duy trì; phải bảo đảm cùng ngữ nghĩa. | Chi phí tạo/áp dụng mask và codegen phụ thuộc CPU/JVM. |
-| Không cố đọc vượt mảng vì vòng vector dừng ở `loopBound`. | Mask đảm bảo không truy cập các lane ngoài phạm vi. |
+| Uses unmasked vectors for full blocks, scalar for the end of the array. | Uses `indexInRange` and masked load/store on every iteration. |
+| Often clear and may be advantageous for large arrays. | Uniform loop code that also handles arrays shorter than the lane count. |
+| Two code paths to maintain; must ensure identical semantics. | Mask creation/application overhead and codegen depend on CPU/JVM. |
+| Does not attempt out-of-bounds reads because the vector loop stops at `loopBound`. | The mask guarantees out-of-range lanes are not accessed. |
 
-**Không khẳng định mask lúc nào nhanh hơn hoặc chậm hơn.** Tùy CPU, shape, dữ liệu và JIT, khác biệt có thể thay đổi. Đo trên workload đại diện và **đối chiếu với scalar**.
+**Do not claim that masking is always faster or always slower.** Depending on the CPU, shape, data, and JIT, the difference can vary. Measure on representative workloads and **compare against scalar**.
 
-## 7. Không chỉ cộng: phép toán theo lane, so sánh và blend
+## 7. Beyond addition: lane-wise operations, comparisons, and blend
 
-Vector API cung cấp nhiều thao tác, chẳng hạn:
+The Vector API provides many operations, for example:
 
-| Loại | Ví dụ API | Ý nghĩa |
+| Category | API Examples | Meaning |
 | --- | --- | --- |
-| Số học theo lane | `add`, `sub`, `mul` | Áp dụng cùng phép toán lên các cặp lane. |
-| So sánh | `compare(VectorOperators.GT, 0)` | Trả về mask boolean của từng lane. |
-| Chọn dữ liệu có điều kiện | `blend(other, mask)` | Chọn lane từ vector thứ hai tại nơi mask là `true`. |
-| Tổ hợp theo lane | `lanewise(VectorOperators.ADD, ...)` | Cú pháp biểu đạt toán tử dưới dạng token. |
-| Gộp lane thành scalar | `reduceLanes(VectorOperators.ADD)` | Hữu ích cho phép tổng hợp; ngữ nghĩa của reduction cần kiểm thử kỹ. |
-| Di chuyển dữ liệu | `rearrange`, `VectorShuffle` | Hoán vị hoặc sắp xếp lại các lane theo ánh xạ. |
+| Lane-wise arithmetic | `add`, `sub`, `mul` | Applies the same operation to pairs of lanes. |
+| Comparison | `compare(VectorOperators.GT, 0)` | Returns a boolean mask for each lane. |
+| Conditional selection | `blend(other, mask)` | Selects lanes from the second vector where the mask is `true`. |
+| Lane-wise combinator | `lanewise(VectorOperators.ADD, ...)` | Syntax expressing operators as tokens. |
+| Cross-lane reduction | `reduceLanes(VectorOperators.ADD)` | Useful for aggregations; reduction semantics require careful testing. |
+| Data movement | `rearrange`, `VectorShuffle` | Permutes or reorders lanes according to a mapping. |
 
-Ví dụ xử lý ảnh/số liệu: chỉ giữ phần tử **dương**, thay phần tử âm và 0 bằng 0.
+Image/numeric processing example: keep only **positive** elements, replacing negative and zero elements with 0.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -328,7 +328,7 @@ import jdk.incubator.vector.VectorMask;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
 
-// Có thể đặt trong class sử dụng SPECIES như ví dụ chính:
+// Can be placed in a class that defines SPECIES as in the main example:
 static int[] keepPositive(int[] input) {
     int[] output = new int[input.length];
 
@@ -345,74 +345,74 @@ static int[] keepPositive(int[] input) {
 }
 ```
 
-Đây là **đoạn method để tích hợp**, không phải file Java độc lập. `blend` lấy giá trị từ `values` ở lane dương, giữ 0 ở lane còn lại. `valid` là **mask biên mảng**, trong khi `positive` là **mask điều kiện nghiệp vụ**. Hai mask có vai trò khác nhau; không được quên `valid` trong lời gọi `intoArray` ở block cuối.
+This is a **method snippet for integration**, not a standalone Java file. `blend` takes values from `values` at positive lanes and keeps 0 at the remaining lanes. `valid` is the **array bounds mask**, whereas `positive` is the **business-condition mask**. The two masks serve different roles; do not forget `valid` in the `intoArray` call on the final block.
 
-**Ví dụ kiểm tra:** với input `[-3, 2, 0, 5, -1]`, kết quả phải là `[0, 2, 0, 5, 0]` trên mọi máy.
+**Verification example:** with input `[-3, 2, 0, 5, -1]`, the result must be `[0, 2, 0, 5, 0]` on every machine.
 
-### 7.1. Những phép toán khó cần thận trọng
+### 7.1. Tricky operations that require caution
 
-- **Floating-point:** `float`/`double` có làm tròn, `NaN`, infinities, `+0.0`/`-0.0`. Một phép reduction hoặc sắp xếp lại thứ tự cộng có thể cho kết quả khác bản scalar do tính **không kết hợp** của số thực.
-- **FMA (fused multiply-add):** có thể làm tròn khác cách nhân rồi cộng tách rời; không so sánh kết quả với tolerance tùy tiện khi cần tính đúng bit-for-bit.
-- **Chuyển kiểu lane:** một số conversion thay đổi số lane/shape hoặc có mất thông tin. Kiểm tra Javadoc của toán tử và element types đích.
-- **Các phép gather/scatter:** truy cập theo index map không giống load/store liên tục. Cần kiểm tra chỉ số, khả năng truy cập bất quy tắc và chi phí bộ nhớ.
-- **Mask:** tránh giả định lane tắt được kiểm tra tràn/ngoại lệ hoặc ghi bộ nhớ như lane bật; đọc hợp đồng API cụ thể.
+- **Floating-point:** `float`/`double` involve rounding, `NaN`, infinities, and `+0.0`/`-0.0`. A reduction or reordering of additions may produce different results from scalar due to floating-point **non-associativity**.
+- **FMA (fused multiply-add):** can round differently than separate multiply and add; do not compare results with arbitrary tolerances when bit-for-bit exactness is required.
+- **Lane type conversions:** some conversions change the lane count/shape or lose information. Check the Javadoc of the operator and target element types.
+- **Gather/scatter operations:** access via an index map behaves differently from contiguous loads/stores. Check indices, irregular access patterns, and memory cost.
+- **Masks:** avoid assuming disabled lanes trigger overflow/exception checks or write memory like enabled lanes; read the specific API contract.
 
-Khi tính toán liên quan tiền tệ hay số lượng yêu cầu không được sai số, hãy xác định rõ phép tính số học, khả năng overflow, chính sách rounding và tiêu chí so sánh trước khi thay bằng vector.
+When calculations involve money or quantities requiring zero error, clearly define the arithmetic operations, overflow possibilities, rounding policy, and comparison criteria before replacing them with vectors.
 
-## 8. Ranh giới phần cứng: khả năng tăng tốc không phải lời hứa
+## 8. Hardware boundaries: speedup is not a promise
 
-Vector API **biểu đạt** phép tính theo lane, còn **tối ưu thành instruction phần cứng** do runtime/JIT quyết định. Những yếu tố ảnh hưởng:
+The Vector API **expresses** lane-wise computations, while **optimizing them into hardware instructions** is decided by the runtime/JIT. Influencing factors include:
 
-1. **CPU và instruction set:** các kiến trúc có đặc điểm vector khác nhau, ví dụ x64 AVX và AArch64 NEON. Không phải mọi máy có cùng shape hoặc tập instruction.
-2. **JVM/JIT:** thuật toán vectorization, warmup, escape analysis, register pressure và các tối ưu hóa khác có thể ảnh hưởng codegen.
-3. **Species:** `SPECIES_PREFERRED` thường là điểm bắt đầu hợp lý, nhưng không bảo đảm nhanh nhất trong mọi phép toán.
-4. **Bộ nhớ:** với tính toán nhẹ như cộng hai mảng, tốc độ có thể bị giới hạn bởi **memory bandwidth/cache** thay vì số lệnh cộng.
-5. **Kích thước dữ liệu:** với input nhỏ, chi phí setup vector hoặc xử lý tail có thể lấn át lợi ích.
-6. **Scalar auto-vectorization:** vòng lặp scalar đơn giản đôi khi đã được JIT vector hóa, nên lợi ích khi tự dùng Vector API có thể nhỏ hoặc bằng 0.
-7. **Mẫu truy cập:** liên tục và tuần tự thường dễ tối ưu hơn truy cập phân tán theo index map.
+1. **CPU and instruction set:** architectures have different vector capabilities, such as x64 AVX and AArch64 NEON. Not every machine supports the same shapes or instruction sets.
+2. **JVM/JIT:** vectorization algorithms, warmup, escape analysis, register pressure, and other optimizations affect codegen.
+3. **Species:** `SPECIES_PREFERRED` is usually a sensible starting point, though not guaranteed to be fastest for every operation.
+4. **Memory:** for light computations like adding two arrays, speed can be bottlenecked by **memory bandwidth/cache** rather than the number of add instructions.
+5. **Data size:** for small inputs, vector setup or tail-handling overhead can outweigh the gains.
+6. **Scalar auto-vectorization:** simple scalar loops are sometimes already vectorized by the JIT, so the benefit of explicitly using the Vector API may be small or zero.
+7. **Access patterns:** contiguous, sequential access is usually much easier to optimize than scattered index-map access.
 
-Tài liệu `jdk.incubator.vector` mô tả **scalar fallback** cho các phép toán mà JVM không thể biên dịch thành instruction vector phù hợp. Điều đó giúp duy trì **kết quả hợp lệ**, chứ **không đồng nghĩa đảm bảo tăng tốc** hoặc hỗ trợ API nếu module bị thiếu hoàn toàn.
+The `jdk.incubator.vector` documentation describes **scalar fallback** for operations that the JVM cannot compile into suitable vector instructions. That helps preserve **valid results**, but **does not guarantee speedup** or API support if the module is missing altogether.
 
-### 8.1. Cách đánh giá hiệu năng đúng
+### 8.1. How to evaluate performance properly
 
-Khuyến nghị dùng **JMH** cho benchmark micro và load test cho ứng dụng thực tế:
+**JMH** is recommended for microbenchmarks and load tests for real applications:
 
-- So sánh **cùng thuật toán**, cùng input, cùng phép kiểm tra độ dài, tránh bản scalar có thêm công việc không tồn tại ở bản vector.
-- Warm up đủ để JIT biên dịch code; chạy nhiều forks/iterations và báo phân phối kết quả thay vì chỉ một lần `System.nanoTime()`.
-- Dùng kích thước mảng khác nhau: `0`, `1`, nhỏ hơn số lane, đúng số lane, số lane + 1, số lớn và rất lớn.
-- Đo trên CPU/JDK/JVM mục tiêu; ghi phiên bản JDK, flags, species length, CPU features, GC và cách bố trí dữ liệu.
-- Tránh dead-code elimination: tiêu thụ kết quả bằng JMH `Blackhole` hoặc phép kiểm tra hợp lệ có phương pháp; không in ra console trong hot loop.
-- Nếu dùng số thực, xác nhận tiêu chí số học trước khi đưa số liệu hiệu năng vào quyết định.
-- Nếu ứng dụng đang chạy với `parallel()`/nhiều thread, tách riêng đo SIMD và đo lợi ích từ song song theo thread.
+- Compare the **same algorithm**, same inputs, and same length checks, avoiding extra work in the scalar baseline that does not exist in the vector version.
+- Warm up sufficiently for the JIT to compile the code; run multiple forks/iterations and report result distributions rather than a single `System.nanoTime()` call.
+- Test varying array sizes: `0`, `1`, smaller than lane count, exact lane count, lane count + 1, large, and very large.
+- Measure on the target CPU/JDK/JVM; record JDK version, flags, species length, CPU features, GC, and data layout.
+- Avoid dead-code elimination: consume results using JMH `Blackhole` or a systematic validation check; do not print to the console inside a hot loop.
+- If using floating-point numbers, confirm numerical criteria before letting performance numbers drive decisions.
+- If the application runs with `parallel()`/multiple threads, measure SIMD and thread-level parallelism benefits separately.
 
-**Mục tiêu thực tế:** kiểm tra xem phiên bản Vector API có nhanh hơn baseline scalar **trên chính workload của sản phẩm** hay không. Không gắn một hệ số tăng tốc cố định như “nhanh hơn 8 lần vì có 8 lane”.
+**Practical goal:** verify whether the Vector API version is faster than the scalar baseline **on your actual production workload**. Do not attach a fixed speedup factor such as "8x faster because there are 8 lanes."
 
-## 9. Tích hợp vào dự án: classpath, named module, build và runtime
+## 9. Project integration: classpath, named modules, builds, and runtime
 
-### 9.1. Chương trình classpath
+### 9.1. Classpath programs
 
-Đối với file `VectorAddJep489.java`:
+For the file `VectorAddJep489.java`:
 
 ```bash
-# Biên dịch (JDK 24+).
+# Compile (JDK 24+).
 javac --add-modules jdk.incubator.vector VectorAddJep489.java
 
-# Chạy class đã biên dịch.
+# Run the compiled class.
 java --add-modules jdk.incubator.vector VectorAddJep489
 ```
 
-Nếu có thư mục output `out`:
+If using an output directory `out`:
 
 ```bash
 javac --add-modules jdk.incubator.vector -d out VectorAddJep489.java
 java --add-modules jdk.incubator.vector -cp out VectorAddJep489
 ```
 
-**Nhớ đặt `--add-modules` ở cả compile và run**, kể cả khi source chỉ gọi một method từ Vector API.
+**Remember to pass `--add-modules` at both compile and run time**, even if the source only calls a single method from the Vector API.
 
-### 9.2. Named module với `requires`
+### 9.2. Named modules with `requires`
 
-Khi ứng dụng dùng JPMS, ví dụ:
+When an application uses JPMS, for example:
 
 ```text
 src/
@@ -444,31 +444,31 @@ public class VectorMain {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --module-source-path src -d out -m vectordemo
 java --module-path out -m vectordemo/demo.VectorMain
 ```
 
-`requires jdk.incubator.vector;` trong `module-info.java` biểu diễn **phụ thuộc module tường minh**; khi resolve module `vectordemo`, hệ thống module resolve module được yêu cầu. Vì vậy ví dụ JPMS thường **không cần lặp `--add-modules`**, khác với unnamed module/classpath. Nếu hệ thống build, test runner hoặc launcher tổ chức module theo cách khác, hãy kiểm tra module graph thực tế.
+`requires jdk.incubator.vector;` in `module-info.java` expresses an **explicit module dependency**; when resolving module `vectordemo`, the module system resolves the required module. Therefore, JPMS examples usually **do not need to repeat `--add-modules`**, unlike unnamed module/classpath setups. If your build system, test runner, or launcher organizes modules differently, inspect the actual module graph.
 
-Incubator module **không đồng nghĩa với module trên module path do bạn tải xuống**; nó là một module được JDK cung cấp. Nếu custom runtime image không chứa `jdk.incubator.vector` thì cách khai báo `requires` không thể tạo module đó từ hư không.
+An incubator module **is not a module on the module path that you download**; it is a JDK-provided module. If a custom runtime image does not contain `jdk.incubator.vector`, a `requires` declaration cannot conjure that module out of thin air.
 
-### 9.3. Maven, Gradle, CI và môi trường chạy
+### 9.3. Maven, Gradle, CI, and runtime environments
 
-Với dự án **không dùng `module-info.java`**, cần truyền cờ sang cả công cụ compile và các JVM thực thi tests/chương trình:
+For projects **not using `module-info.java`**, flags must be passed to both the compiler tool and any JVMs executing tests or the application:
 
-| Giai đoạn | Cần bảo đảm |
+| Stage | What to ensure |
 | --- | --- |
-| Java compiler | Cấu hình `javac` với `--add-modules jdk.incubator.vector`. |
-| Unit/integration tests | Thêm cùng JVM arg cho Surefire/Failsafe hoặc test task tương ứng. |
-| Chạy qua IDE | Thêm VM option trong Run/Debug configuration; kiểm tra IDE dùng cùng JDK với build. |
-| Chạy JAR/service/container | JVM khởi chạy phải có `--add-modules jdk.incubator.vector` và module có thật trong runtime. |
-| Custom runtime image | Xem danh sách module được đóng gói; đừng loại `jdk.incubator.vector` nếu code cần nó. |
-| CI trên nhiều JDK | Build và chạy bộ test phù hợp từng phiên bản. Incubator API có thể thay đổi qua bản JDK. |
+| Java compiler | Configure `javac` with `--add-modules jdk.incubator.vector`. |
+| Unit/integration tests | Add the same JVM arg to Surefire/Failsafe or the corresponding test task. |
+| Running via IDE | Add the VM option in Run/Debug configurations; verify the IDE uses the same JDK as the build. |
+| Running JAR/service/container | The launching JVM must include `--add-modules jdk.incubator.vector` and the module must actually exist in the runtime. |
+| Custom runtime image | Check the list of packaged modules; do not exclude `jdk.incubator.vector` if the code needs it. |
+| CI across multiple JDKs | Build and run the test suite for each version. Incubator APIs can change across JDK releases. |
 
-Ví dụ **Gradle Kotlin DSL**, chỉ là đoạn cấu hình trong `build.gradle.kts`:
+**Gradle Kotlin DSL** example (configuration snippet only in `build.gradle.kts`):
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -486,32 +486,32 @@ tasks.withType<JavaExec>().configureEach {
 }
 ```
 
-Cấu hình toolchain phù hợp với JDK thực thi. Đối với Maven, đặt `--add-modules` ở `maven-compiler-plugin` và `argLine` của các plugin chạy test; đồng thời đưa cờ vào lệnh `java` khi triển khai. Những tham số này **không làm cho incubator module trở thành dependency stable**.
+Configure the toolchain to match the execution JDK. For Maven, set `--add-modules` in `maven-compiler-plugin` and the `argLine` of test-running plugins, and also pass the flag to the `java` command at deployment. These parameters **do not turn an incubator module into a stable dependency**.
 
-### 9.4. Vì sao không nên kỳ vọng `--release 21`?
+### 9.4. Why shouldn't you rely on `--release 21`?
 
-Vector API **không phải Java SE API chuẩn trong `java.base`**. Ngay cả khi JDK 24/27 có module, việc chọn `javac --release 21` không tự cung cấp API Vector cho môi trường chạy Java 21. Nếu sản phẩm bắt buộc chạy Java 21, nên chọn thuật toán scalar hoặc một backend khác phù hợp, thay vì cố gắng ép chương trình phụ thuộc `jdk.incubator.vector` thành bytecode Java 21.
+The Vector API **is not a standard Java SE API in `java.base`**. Even when JDK 24/27 includes the module, choosing `javac --release 21` does not automatically provide the Vector API to a Java 21 runtime environment. If a product must run on Java 21, choose a scalar algorithm or another suitable backend rather than trying to force code depending on `jdk.incubator.vector` into Java 21 bytecode.
 
-Với mã sử dụng module incubator, thực tiễn an toàn là **biên dịch và chạy/kiểm thử với JDK đích cụ thể**; không giả định chỉ nhờ `--release` là có tương thích xuyên các vòng incubator.
+For code using incubator modules, the safe practice is to **compile and run/test against the specific target JDK**; do not assume `--release` alone provides compatibility across incubator rounds.
 
-## 10. Thiết kế kiến trúc để hạn chế rủi ro incubator
+## 10. Architectural design to limit incubator risk
 
-Một thư viện dùng Vector API trong production có thể có lợi ích đáng kể nhưng cũng mang rủi ro đổi API/hành vi khi nâng JDK. Đừng để phần lớn business logic tham chiếu trực tiếp `jdk.incubator.vector`.
+A library using the Vector API in production can gain significant benefits but also carries the risk of API/behavior changes on JDK upgrades. Avoid letting most business logic directly reference `jdk.incubator.vector`.
 
-**Phân tách giao diện nghiệp vụ và implementation**:
+**Separate business interfaces from implementations**:
 
 ```text
 Application / domain logic
           |
           v
-NumericKernel (hợp đồng: add(int[], int[]))
+NumericKernel (contract: add(int[], int[]))
           |
-          +---- ScalarKernel (không phụ thuộc Vector API)
+          +---- ScalarKernel (no Vector API dependency)
           |
-          +---- VectorKernel (phụ thuộc jdk.incubator.vector)
+          +---- VectorKernel (depends on jdk.incubator.vector)
 ```
 
-Hợp đồng minh họa:
+Illustrative contract:
 
 ```java
 public interface NumericKernel {
@@ -519,89 +519,89 @@ public interface NumericKernel {
 }
 ```
 
-- `ScalarKernel` là fallback độc lập với incubator, có thể kiểm thử trên baseline JDK cũ hơn.
-- `VectorKernel` cô lập import `jdk.incubator.vector.*` và flags của module.
-- Chọn backend thông qua **build variant/packaging hoặc cơ chế khởi tạo có kiểm soát**. Nếu muốn ứng dụng hoạt động khi runtime **không có** module, cần **tách việc load/link backend vector** để không vô tình nạp class tham chiếu incubator khi chọn scalar.
-- Khởi động có thể kiểm tra `ModuleLayer.boot().findModule("jdk.incubator.vector")` để phát hiện module đã được resolve, nhưng **chỉ kiểm tra không đủ để tự resolve module**. Với unnamed module, vẫn cần `--add-modules` khi launcher bắt đầu.
-- Thường nên dùng một giao diện stable trong module/package của ứng dụng; không đưa `IntVector`/`VectorSpecies` vào public API yêu cầu hỗ trợ lâu dài nếu không chấp nhận rủi ro incubator.
+- `ScalarKernel` is an incubator-independent fallback that can be tested on older baseline JDKs.
+- `VectorKernel` isolates `jdk.incubator.vector.*` imports and module flags.
+- Select the backend via **build variants/packaging or a controlled initialization mechanism**. If the application must run when the runtime **lacks** the module, **decouple loading/linking of the vector backend** so classes referencing the incubator are not accidentally loaded when scalar is selected.
+- At startup, you can check `ModuleLayer.boot().findModule("jdk.incubator.vector")` to detect whether the module was resolved, though **checking alone cannot resolve the module**. For the unnamed module, `--add-modules` is still required when the launcher starts.
+- Generally, expose a stable interface within your application's module/package; do not expose `IntVector`/`VectorSpecies` in public APIs requiring long-term support unless you accept the incubator risk.
 
-### 10.1. Rủi ro tính đúng riêng của thuật toán số
+### 10.1. Correctness risks specific to numerical algorithms
 
-Một backend vector cần đối chiếu với backend scalar theo **hợp đồng đầu ra**:
+A vector backend must be verified against the scalar backend by **output contract**:
 
-- Mảng `null`, mảng rỗng, chiều dài lệch và các độ dài sát ranh giới species.
-- `int` overflow, chỉ số offset, mask bị tắt và exception đúng trường hợp.
-- `float`/`double`: `NaN`, infinities, signed zero, subnormal values, phép reduction; phân biệt exact-bit contract và tolerance contract.
-- Dữ liệu phát sinh nhiều kiểu nguồn: input được tạo từ file, buffer, `MemorySegment` hoặc API bên ngoài.
-- CPU khác nhau, VM flags khác nhau; trường hợp runtime không sinh mã SIMD tối ưu vẫn phải cho **kết quả đúng**.
+- `null` arrays, empty arrays, mismatched lengths, and lengths near species boundaries.
+- `int` overflow, offset indices, disabled masks, and proper exceptions per case.
+- `float`/`double`: `NaN`, infinities, signed zero, subnormal values, reductions; distinguish exact-bit contracts from tolerance contracts.
+- Data from diverse sources: inputs constructed from files, buffers, `MemorySegment`, or external APIs.
+- Different CPUs and VM flags; when the runtime does not emit optimal SIMD code, it must still yield **correct results**.
 
-Cân nhắc `Math.addExact`/`BigInteger` khi hợp đồng yêu cầu **phát hiện tràn** thay vì wrap-around; đừng đánh đồng kết quả số học vector với phép toán số học có kiểm soát overflow.
+Consider `Math.addExact`/`BigInteger` when the contract requires **overflow detection** rather than wrap-around; do not equate vector arithmetic results with overflow-checked arithmetic.
 
-## 11. Lỗi thường gặp
+## 11. Common errors
 
-| Thông báo/triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Message / Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `package jdk.incubator.vector is not visible` | Module có trên JDK nhưng **chưa được resolve** cho compilation hiện tại. | Với classpath thêm `--add-modules jdk.incubator.vector`; với named module khai báo `requires`. |
-| `module jdk.incubator.vector not found` | JDK không phù hợp hoặc custom runtime thiếu module. | Kiểm tra `java -version`, `java --list-modules`, toolchain/container image. |
-| `NoClassDefFoundError`/`ClassNotFoundException` liên quan vector | Runtime thiếu module, chưa bật hoặc classpath/module graph khác build. | Kiểm tra launcher và JVM arg thực tế; isolate fallback nếu môi trường không có module. |
-| `WARNING: Using incubator modules` | Incubator đang được nạp theo thiết kế. | Cảnh báo thông tin; vẫn cần xét rủi ro tương thích và test. |
-| `IndexOutOfBoundsException` ở cuối mảng | Nạp/ghi đủ lane khi dữ liệu còn lại ngắn hơn `SPECIES.length()`. | Dùng `loopBound + scalar tail` hoặc `VectorMask` cho load/store. |
-| `IllegalArgumentException` do vector khác species | Trộn shape hoặc element type không tương thích. | Dùng cùng `VectorSpecies` hoặc chuyển đổi có chủ đích. |
-| Kết quả đúng trên máy A nhưng sai trên B | Hardcode lane count, bỏ tail hoặc giả định dữ liệu/mask. | Chọn `SPECIES_PREFERRED`, kiểm thử các chiều dài và shape khác nhau. |
-| Vector chậm hơn scalar | JIT đã auto-vectorize scalar, dữ liệu nhỏ, memory-bound, shape không hỗ trợ, overhead mask. | Benchmark JMH, xem codegen và profiling theo CPU/JDK đích. |
-| `--enable-preview` không sửa lỗi module | Nhầm **preview** với **incubator**. | Dùng `--add-modules` (hoặc JPMS `requires`) đúng chỗ. |
-| `UnsupportedClassVersionError` | Class biên dịch bằng JDK mới hơn runtime. | Đồng bộ JDK và bytecode target; không đoán khả năng hỗ trợ incubator từ số phiên bản bytecode. |
-| Ứng dụng ngừng chạy sau nâng JDK | Incubator API, toolchain/flags hoặc cấu trúc runtime thay đổi. | Pin phiên bản, build lại, chạy regression và kiểm tra JEP/Javadoc bản đích. |
+| `package jdk.incubator.vector is not visible` | Module exists on the JDK but **is not resolved** for the current compilation. | For classpath, add `--add-modules jdk.incubator.vector`; for named modules, declare `requires`. |
+| `module jdk.incubator.vector not found` | Incompatible JDK or custom runtime missing the module. | Check `java -version`, `java --list-modules`, toolchain/container image. |
+| Vector-related `NoClassDefFoundError`/`ClassNotFoundException` | Runtime missing the module, not enabled, or classpath/module graph differs from build. | Check actual launcher and JVM args; isolate fallback if environment lacks the module. |
+| `WARNING: Using incubator modules` | Incubator is being loaded as designed. | Informational warning; still review compatibility risks and tests. |
+| `IndexOutOfBoundsException` at end of array | Loading/storing full lanes when remaining data is shorter than `SPECIES.length()`. | Use `loopBound + scalar tail` or `VectorMask` for loads/stores. |
+| `IllegalArgumentException` due to different vector species | Mixing incompatible shapes or element types. | Use the same `VectorSpecies` or convert intentionally. |
+| Correct on machine A but wrong on machine B | Hardcoded lane count, omitted tail, or data/mask assumptions. | Use `SPECIES_PREFERRED`, test across varying lengths and shapes. |
+| Vector slower than scalar | JIT already auto-vectorizes scalar, small data, memory-bound, unsupported shape, mask overhead. | Run JMH benchmarks, inspect codegen, and profile on target CPU/JDK. |
+| `--enable-preview` does not fix module error | Confusing **preview** with **incubator**. | Use `--add-modules` (or JPMS `requires`) appropriately. |
+| `UnsupportedClassVersionError` | Class compiled with a newer JDK than the runtime. | Align JDK and bytecode target; do not infer incubator support from bytecode version numbers. |
+| Application stops working after JDK upgrade | Incubator API, toolchain/flags, or runtime layout changed. | Pin versions, rebuild, run regression tests, and check target JEP/Javadoc. |
 
-## 12. Bộ kiểm thử và bài tập áp dụng
+## 12. Test suite and practice exercises
 
-### Checklist tối thiểu
+### Minimum checklist
 
-Đối với `addVector` và `addVectorMasked`, tạo test so sánh với `addScalar` trên những chiều dài:
+For `addVector` and `addVectorMasked`, write tests comparing against `addScalar` at these lengths:
 
-| Kích thước | Vì sao cần test |
+| Size | Why test it |
 | --- | --- |
-| `0` | Không có vòng lặp; kết quả là mảng rỗng. |
-| `1` | Dữ liệu ngắn hơn vector. |
-| `SPECIES.length() - 1` | Ranh giới ngay trước một block đầy đủ. |
-| `SPECIES.length()` | Đúng một block, không có tail. |
-| `SPECIES.length() + 1` | Block đầy đủ cộng một phần tử dư. |
-| `2 * SPECIES.length() + 1` | Nhiều block cùng tail một phần tử. |
-| Một mảng lớn ngẫu nhiên | Tìm lỗi chỉ xuất hiện khi lặp nhiều block; đồng thời làm baseline cho benchmark. |
+| `0` | No loop runs; result is an empty array. |
+| `1` | Data shorter than a vector. |
+| `SPECIES.length() - 1` | Boundary right before one full block. |
+| `SPECIES.length()` | Exactly one block, no tail. |
+| `SPECIES.length() + 1` | One full block plus one remainder element. |
+| `2 * SPECIES.length() + 1` | Multiple blocks plus a single-element tail. |
+| A large random array | Finds bugs appearing only across multiple-block loops; also serves as a benchmark baseline. |
 
-Ngoài kiểm tra chiều dài, hãy thử:
+In addition to length checks, test:
 
-1. Các phần tử `Integer.MIN_VALUE` và `Integer.MAX_VALUE` để xác nhận `int` wrap-around giống bản scalar.
-2. Mảng đầu vào có `null` hoặc khác chiều dài để bảo đảm exception theo hợp đồng được định nghĩa.
-3. Giá trị âm, 0, dương với `keepPositive`, kể cả khi dữ liệu cuối mảng nằm trong masked tail.
-4. Test trên ít nhất hai môi trường có `SPECIES.length()` khác nhau nếu CI/hạ tầng cho phép.
-5. So sánh codegen/hiệu năng với các kích thước mảng khác nhau. Không coi số lane cao hơn là bằng chứng đương nhiên của lợi ích thực tế.
-6. Kiểm tra lệnh compile/run trong CI và runtime image, không chỉ môi trường IDE.
+1. Elements with `Integer.MIN_VALUE` and `Integer.MAX_VALUE` to confirm `int` wrap-around matches scalar.
+2. Input arrays that are `null` or differ in length to verify exceptions match the defined contract.
+3. Negative, 0, and positive values with `keepPositive`, including when end-of-array data sits in the masked tail.
+4. Test on at least two environments with different `SPECIES.length()` values if CI/infrastructure permits.
+5. Compare codegen/performance across varying array sizes. Do not treat a higher lane count as automatic proof of real-world gain.
+6. Verify compile/run commands in CI and the runtime image, not only inside the IDE.
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Thay `add` thành `mul` trong ví dụ vector, viết đối chiếu scalar rồi đo chiều dài `0`, `1`, `SPECIES.length() + 2`.
-2. Viết `subtractVector(int[] a, int[] b)` và `subtractScalar`, đảm bảo hai cách xử lý tail cho kết quả giống nhau.
-3. Thử `FloatVector` với dữ liệu số thực có `NaN`, vô cực và signed zero. Chọn tiêu chí so sánh rõ ràng trước khi benchmark.
-4. Viết phép biến đổi `max(value, 0)` bằng `VectorMask` và `blend`, thử mảng âm/dương xen kẽ.
-5. Cố tình hardcode 8 lane, sau đó giải thích vì sao nó có thể sai trên phần cứng khác; sửa bằng `SPECIES.length()`.
-6. Biên dịch/chạy cùng ví dụ trên **JDK 24 và JDK 27**; lưu lại cảnh báo incubator, số lane, kết quả regression. Không dùng kết quả của máy này để khẳng định tốc độ trên máy khác.
-7. Thiết kế interface `NumericKernel` với hai implementation: scalar và vector. Mô tả cách build/deploy khi runtime không cung cấp `jdk.incubator.vector`.
-8. Lập một kế hoạch đo JMH và load test: metric cần thu, biến cần cố định, tiêu chí công nhận vector backend nhanh hơn.
+1. Change `add` to `mul` in the vector example, write a scalar counterpart, and test lengths `0`, `1`, and `SPECIES.length() + 2`.
+2. Write `subtractVector(int[] a, int[] b)` and `subtractScalar`, ensuring both tail-handling approaches produce identical results.
+3. Experiment with `FloatVector` on floating-point data containing `NaN`, infinities, and signed zero. Choose clear comparison criteria before benchmarking.
+4. Write a `max(value, 0)` transformation using `VectorMask` and `blend`, testing alternating negative/positive arrays.
+5. Intentionally hardcode 8 lanes, then explain why it can fail on other hardware; fix it using `SPECIES.length()`.
+6. Compile/run the same example on **JDK 24 and JDK 27**; record the incubator warning, lane count, and regression results. Do not use one machine's results to claim speed on another.
+7. Design a `NumericKernel` interface with two implementations: scalar and vector. Describe how to build/deploy when the runtime does not provide `jdk.incubator.vector`.
+8. Draft a JMH and load-testing plan: metrics to collect, variables to hold constant, and acceptance criteria for declaring the vector backend faster.
 
-## 13. Tài liệu đối chiếu hiện hành
+## 13. Current reference documentation
 
-- [OpenJDK JEP 489 — Vector API (Ninth Incubator)](https://openjdk.org/jeps/489): bối cảnh Vector API trên **JDK 24**.
-- [Oracle JDK 24 — Vector API module `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/module-summary.html): mục đích và trạng thái **incubating** của module.
-- [Oracle JDK 24 — Package `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): ví dụ vectorization với `SPECIES_PREFERRED`, `indexInRange` và `loopBound`, lưu ý hiệu năng và fallback.
-- [Oracle JDK 24 — `IntVector`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html): các thao tác `fromArray`, `add`, `intoArray` và hỗ trợ mask.
-- [Oracle JDK 24 — `VectorSpecies`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html): shape, length, `loopBound` và `indexInRange`.
-- [Oracle JDK 24 — `VectorMask`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html): masked operations, sự tương thích với species.
-- [OpenJDK JEP 508 — Vector API (Tenth Incubator)](https://openjdk.org/jeps/508): trạng thái trên **JDK 25 LTS**.
-- [OpenJDK JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): trạng thái trên **JDK 26**.
-- [OpenJDK JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) và [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): xác nhận Vector API vẫn **incubator lần 12** trên JDK 27.
-- [Oracle JDK 27 — Vector API package](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): cách dùng còn áp dụng hiện nay, các lưu ý về SIMD và fallback.
-- [OpenJDK JEP 11 — Incubator Modules](https://openjdk.org/jeps/11): ý nghĩa và vòng đời của module incubator.
-- [Oracle JDK 24 — `javac`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html): cách thêm root module khi biên dịch.
+- [OpenJDK JEP 489 — Vector API (Ninth Incubator)](https://openjdk.org/jeps/489): Vector API context in **JDK 24**.
+- [Oracle JDK 24 — Vector API module `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/module-summary.html): purpose and **incubating** status of the module.
+- [Oracle JDK 24 — Package `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): vectorization examples with `SPECIES_PREFERRED`, `indexInRange`, and `loopBound`, performance and fallback notes.
+- [Oracle JDK 24 — `IntVector`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html): `fromArray`, `add`, `intoArray` operations and mask support.
+- [Oracle JDK 24 — `VectorSpecies`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html): shape, length, `loopBound`, and `indexInRange`.
+- [Oracle JDK 24 — `VectorMask`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html): masked operations and species compatibility.
+- [OpenJDK JEP 508 — Vector API (Tenth Incubator)](https://openjdk.org/jeps/508): status in **JDK 25 LTS**.
+- [OpenJDK JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529): status in **JDK 26**.
+- [OpenJDK JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) and [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): confirms the Vector API remains in **Twelfth Incubator** in JDK 27.
+- [Oracle JDK 27 — Vector API package](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): currently applicable usage, SIMD and fallback notes.
+- [OpenJDK JEP 11 — Incubator Modules](https://openjdk.org/jeps/11): meaning and lifecycle of incubator modules.
+- [Oracle JDK 24 — `javac`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html): how to add root modules during compilation.
 
-**Ghi nhớ:** **JEP 489 = Vector API incubator lần 9 trên Java 24**, không phải API Java SE final. Vector API biểu đạt phép toán **SIMD theo lane**, dùng `VectorSpecies` để chọn shape, `IntVector`/`FloatVector` để tính toán và `loopBound` hoặc `VectorMask` để xử lý phần tử cuối. Với code classpath, cần `--add-modules jdk.incubator.vector` khi **biên dịch và chạy**; **`--enable-preview` không thay thế cờ này**. Đến **JDK 27, Vector API vẫn incubator lần 12 (JEP 537)**. Khi ứng dụng cần tương thích bền vững, hãy **giữ một scalar baseline**, cô lập backend incubator, xác minh kết quả trên nhiều CPU/JDK và chỉ tối ưu sau khi benchmark thực tế.
+**Takeaway:** **JEP 489 = Vector API Ninth Incubator in Java 24**, not a final Java SE API. The Vector API expresses **lane-wise SIMD** operations, uses `VectorSpecies` to choose shape, `IntVector`/`FloatVector` for computation, and `loopBound` or `VectorMask` to handle trailing elements. For classpath code, `--add-modules jdk.incubator.vector` is required at **both compile and run time**; **`--enable-preview` does not replace this flag**. As of **JDK 27, the Vector API is still in its Twelfth Incubator (JEP 537)**. When an application needs durable compatibility, **keep a scalar baseline**, isolate the incubator backend, verify results across CPUs/JDKs, and optimize only after realistic benchmarking.

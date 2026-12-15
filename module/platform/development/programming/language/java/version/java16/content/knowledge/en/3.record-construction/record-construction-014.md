@@ -1,33 +1,33 @@
-# Thiết kế thông báo lỗi constructor dễ kiểm chứng
+# Designing Verifiable Constructor Error Messages
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này hướng dẫn thiết kế thông báo lỗi từ canonical constructor sao cho người phát triển hiểu điều kiện bị vi phạm, API giữ hành vi ổn định và unit test kiểm chứng đúng hợp đồng.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson guides you through designing error messages from canonical constructors so developers understand which condition failed, APIs stay stable, and unit tests verify the contract accurately.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết thông báo lỗi chỉ rõ component và điều kiện không hợp lệ.
-- Phân biệt thông báo chẩn đoán dành cho lập trình viên với thông báo giao diện.
-- Giữ thông điệp ổn định, không phụ thuộc chi tiết implementation hoặc thông báo mặc định của JDK.
-- Tránh đưa dữ liệu nhạy cảm vào exception message và log.
-- Quyết định khi nào nên đưa giá trị thực tế vào thông báo.
-- Kiểm thử loại ngoại lệ, thông điệp và mã lỗi theo đúng mức cam kết của API.
-- Tổ chức thông báo nhất quán giữa canonical constructor, overload và static factory.
+- Write error messages that clearly identify the invalid component and condition.
+- Distinguish developer diagnostic messages from user-interface messages.
+- Keep messages stable, independent of implementation details or JDK default messages.
+- Avoid exposing sensitive data in exception messages and logs.
+- Decide when actual input values should be included in messages.
+- Test exception types, messages, and error codes at the right level of API commitment.
+- Keep messages consistent across canonical constructors, overloads, and static factories.
 
-## 1. Thông báo lỗi là một phần của hợp đồng API
+## 1. Error Messages Are Part of the API Contract
 
-Canonical constructor của record xác định điều kiện để một đối tượng hợp lệ được tạo. Khi dữ liệu không đáp ứng điều kiện, constructor ném ngoại lệ. Thông báo đi kèm giúp người gọi xác định component nào sai và cần sửa theo hướng nào.
+A record's canonical constructor defines the conditions for constructing a valid instance. When data fails those conditions, the constructor throws an exception. The accompanying message helps callers pinpoint which component failed and how to fix it.
 
-Ví dụ quá mơ hồ:
+Overly vague example:
 
 ```java
 throw new IllegalArgumentException("Invalid input");
 ```
 
-Người gọi không biết component nào sai, giá trị cần đáp ứng điều kiện gì hay lỗi đến từ quy tắc nào.
+The caller cannot tell which component is wrong, what condition the value must meet, or which rule failed.
 
-Thông báo rõ hơn:
+Clearer message:
 
 ```java
 throw new IllegalArgumentException(
@@ -35,20 +35,20 @@ throw new IllegalArgumentException(
 );
 ```
 
-Thông báo này chỉ ra component `age` và điều kiện cần đáp ứng. Người gọi có thể sửa đầu vào mà không cần đọc implementation để đoán.
+This message identifies the `age` component and the condition it must satisfy. Callers can fix the input without reading the implementation to guess.
 
-Thông báo tốt không cần kể lại toàn bộ quá trình xử lý. Nó cần mô tả hợp đồng bị vi phạm một cách ngắn gọn và hữu ích.
+A good message does not need to narrate the entire processing pipeline. It should concisely and helpfully describe the violated contract.
 
-## 2. Cấu trúc của một thông báo dễ kiểm chứng
+## 2. Structure of a Verifiable Message
 
-Với lỗi đầu vào trong constructor, cấu trúc hữu ích thường gồm:
+For input errors in a constructor, a helpful structure usually includes:
 
-1. **Tên component hoặc tham số:** xác định vị trí dữ liệu có vấn đề.
-2. **Điều kiện mong đợi:** nêu miền giá trị, định dạng hoặc quan hệ cần thỏa mãn.
-3. **Giá trị thực tế (nếu an toàn và hữu ích):** giúp chẩn đoán lỗi miền số hoặc kích thước.
-4. **Mã lỗi ổn định (nếu cần phân loại bằng chương trình):** không buộc caller phân tích câu văn.
+1. **Component or parameter name:** identifies where the problematic data lies.
+2. **Expected condition:** states the required range, format, or relationship.
+3. **Actual value (when safe and helpful):** aids diagnosing numeric range or size failures.
+4. **Stable error code (when programmatic classification is needed):** spares callers from parsing prose.
 
-Ví dụ:
+Example:
 
 ```java
 public record RetryPolicy(int maxAttempts) {
@@ -62,29 +62,29 @@ public record RetryPolicy(int maxAttempts) {
 }
 ```
 
-Thông báo có tên component và điều kiện. Nó không phụ thuộc tên biến nội bộ, số dòng code hay tên phương thức helper.
+The message names the component and condition. It does not depend on local variable names, source line numbers, or helper method names.
 
-Không phải thông báo nào cũng cần đủ mọi thành phần. Với một tham chiếu null, tên component có thể đã đủ:
+Not every message needs all four elements. For a null reference, the component name may already suffice:
 
 ```java
 Objects.requireNonNull(name, "name");
 ```
 
-Nếu muốn diễn đạt đầy đủ hơn, có thể truyền thông điệp cố định:
+If you want a fuller phrasing, you can pass a fixed message:
 
 ```java
 Objects.requireNonNull(name, "name must not be null");
 ```
 
-Điều quan trọng là giữ thông báo có chủ đích và nhất quán.
+What matters is keeping messages purposeful and consistent.
 
-## 3. Nêu điều kiện, không chỉ nói dữ liệu sai
+## 3. State the Condition, Not Just That Data Is Wrong
 
-Các câu như `"invalid value"`, `"bad input"` hoặc `"something went wrong"` không giúp người gọi biết cần sửa gì.
+Phrases such as `"invalid value"`, `"bad input"`, or `"something went wrong"` do not tell callers what to change.
 
-Hãy mô tả điều kiện cụ thể:
+Describe the specific condition:
 
-| Thông báo yếu | Thông báo hữu ích hơn |
+| Weak message | More helpful message |
 | --- | --- |
 | `"Invalid value"` | `"port must be between 1 and 65535"` |
 | `"Bad name"` | `"name must not be blank"` |
@@ -93,9 +93,9 @@ Hãy mô tả điều kiện cụ thể:
 | `"Missing data"` | `"currency must not be null"` |
 | `"Invalid format"` | `"date must use ISO-8601 format yyyy-MM-dd"` |
 
-Thông báo nên mô tả hợp đồng chứ không mô tả dòng code đã thất bại. Ví dụ, `"value.strip() failed"` không hữu ích bằng `"username must not be blank"`.
+Messages should describe the contract rather than the line of code that failed. For example, `"value.strip() failed"` is less helpful than `"username must not be blank"`.
 
-Khi điều kiện phức tạp, hãy nêu các component liên quan và quan hệ mong đợi:
+When a condition is multi-component, name the involved components and the expected relationship:
 
 ```java
 throw new IllegalArgumentException(
@@ -103,16 +103,16 @@ throw new IllegalArgumentException(
 );
 ```
 
-Người gọi biết cả hai component tham gia vào điều kiện.
+Callers learn both components participating in the constraint.
 
-## 4. Phân biệt thông báo cho null và giá trị sai miền
+## 4. Distinguish Messages for Null vs. Out-of-Range Values
 
-Loại ngoại lệ và thông điệp cần phản ánh đúng nguyên nhân. Với component tham chiếu bắt buộc:
+The exception type and message should reflect the exact cause. For required reference components:
 
-- Null có thể được báo bằng `NullPointerException`, thường dùng `Objects.requireNonNull`.
-- Giá trị không null nhưng không đáp ứng hợp đồng có thể được báo bằng `IllegalArgumentException`.
+- Null can be reported with `NullPointerException`, typically via `Objects.requireNonNull`.
+- Non-null values failing the contract can be reported with `IllegalArgumentException`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -134,20 +134,20 @@ public record UserName(String value) {
 }
 ```
 
-Hai lỗi có hai thông điệp riêng:
+The two errors have distinct messages:
 
 ```java
 new UserName(null);  // NullPointerException: value must not be null
 new UserName("  "); // IllegalArgumentException: value must not be blank
 ```
 
-Thông báo null nên nêu component bắt buộc. Thông báo giá trị sai nên nêu điều kiện mà giá trị khác null cần đáp ứng. Không nên dùng một câu chung cho mọi lỗi vì người gọi và unit test sẽ khó phân biệt nguyên nhân.
+Null messages should name the required component. Invalid-value messages should state the condition a non-null value must meet. Avoid using one generic sentence for every failure, as callers and unit tests will struggle to distinguish causes.
 
-## 5. Đặt thông báo trong canonical constructor
+## 5. Place Messages in the Canonical Constructor
 
-Record có thể được tạo qua canonical constructor, constructor bổ sung hoặc static factory. Các đường tạo nên đi qua cùng canonical constructor để bảo vệ bất biến chung và giữ thông báo nhất quán.
+A record can be created via the canonical constructor, secondary constructors, or static factories. All creation paths should go through the same canonical constructor to protect shared invariants and keep messages consistent.
 
-Ví dụ:
+Example:
 
 ```java
 public record PageRequest(int page, int size) {
@@ -176,15 +176,15 @@ public record PageRequest(int page, int size) {
 }
 ```
 
-Dù người gọi sử dụng `new PageRequest(0, 20)`, `new PageRequest(1, 0)` hay `PageRequest.firstPage(0)`, lỗi của `page` hoặc `size` đều được phát ra từ canonical constructor.
+Whether callers use `new PageRequest(0, 20)`, `new PageRequest(1, 0)`, or `PageRequest.firstPage(0)`, errors for `page` or `size` originate from the canonical constructor.
 
-Không nên viết một thông báo khác nhau cho cùng điều kiện trong từng overload. Khi quy tắc thay đổi, việc tập trung validation giúp thông điệp và hành vi không bị lệch.
+Avoid writing different messages for the same condition across different overloads. When rules change, centralized validation keeps messages and behavior aligned.
 
-## 6. Giữ thông báo ổn định qua refactor
+## 6. Keep Messages Stable Across Refactoring
 
-Thông báo lỗi công khai nên phản ánh hợp đồng dữ liệu, không phản ánh cách code hiện tại được viết.
+Public error messages should reflect the data contract, not how the code is currently written.
 
-Không nên:
+Avoid:
 
 ```java
 throw new IllegalArgumentException(
@@ -192,7 +192,7 @@ throw new IllegalArgumentException(
 );
 ```
 
-Hoặc:
+Or:
 
 ```java
 throw new IllegalArgumentException(
@@ -200,9 +200,9 @@ throw new IllegalArgumentException(
 );
 ```
 
-Tên file, số dòng, tên helper và tên biến cục bộ có thể thay đổi khi refactor. Nếu test hoặc caller phụ thuộc chúng, một thay đổi nội bộ vô hại cũng có thể làm hỏng tích hợp.
+Filenames, line numbers, helper names, and local variable names can change during refactoring. If tests or callers depend on them, a harmless internal refactor can break integrations.
 
-Nên dùng thông báo gắn với hợp đồng:
+Use contract-tied messages instead:
 
 ```java
 throw new IllegalArgumentException(
@@ -210,13 +210,13 @@ throw new IllegalArgumentException(
 );
 ```
 
-Thông báo này vẫn đúng dù implementation đổi từ `strip()` sang một helper chuẩn hóa khác.
+This message remains accurate even if the implementation switches from `strip()` to another normalization helper.
 
-Nếu chỉ refactor nội bộ mà hợp đồng đầu vào không đổi, thông báo lỗi cũng không nên phải đổi.
+If an internal refactor leaves the input contract unchanged, error messages should not need to change either.
 
-## 7. Có nên đưa giá trị thực tế vào thông báo?
+## 7. Should Actual Values Be Included in Messages?
 
-Đưa giá trị thực tế có thể hữu ích khi nó an toàn và giúp chẩn đoán. Với số cổng, hiển thị giá trị sai có thể giúp người gọi tìm ra lỗi nhanh hơn:
+Including the actual value can help when it is safe and aids diagnosis. For a port number, showing the invalid value helps callers spot typos faster:
 
 ```java
 public record ServerPort(int value) {
@@ -230,16 +230,16 @@ public record ServerPort(int value) {
 }
 ```
 
-Tuy nhiên, không nên tự động đưa mọi đầu vào vào thông điệp.
+However, do not automatically include every input in messages.
 
-Các dữ liệu không nên xuất hiện trực tiếp trong exception message hoặc log nếu chúng có thể nhạy cảm:
+Data that must not appear directly in exception messages or logs if potentially sensitive:
 
-- Mật khẩu, API key, access token hoặc refresh token.
-- Số định danh cá nhân, email hoặc dữ liệu khách hàng.
-- Nội dung tệp, payload hoặc chuỗi truy vấn có thể chứa thông tin riêng tư.
-- Dữ liệu thanh toán hoặc thông tin xác thực.
+- Passwords, API keys, access tokens, or refresh tokens.
+- Personal ID numbers, emails, or customer data.
+- File contents, payloads, or query strings that may contain private information.
+- Payment details or authentication credentials.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 throw new IllegalArgumentException(
@@ -247,7 +247,7 @@ throw new IllegalArgumentException(
 );
 ```
 
-Nên viết:
+Write instead:
 
 ```java
 throw new IllegalArgumentException(
@@ -255,30 +255,30 @@ throw new IllegalArgumentException(
 );
 ```
 
-Thông báo vẫn chỉ ra component và điều kiện nhưng không làm lộ giá trị bí mật.
+The message still points out the component and condition without leaking the secret value.
 
-Với dữ liệu không nhạy cảm, hãy cân nhắc kích thước và định dạng. Không nên đưa một chuỗi rất dài vào exception message. Có thể giới hạn độ dài hoặc chỉ hiển thị metadata an toàn.
+For non-sensitive data, consider length and format. Do not embed huge strings into exception messages. You can cap length or show safe metadata only.
 
-## 8. Thông báo kỹ thuật không nên phụ thuộc locale mặc định
+## 8. Technical Messages Should Not Depend on Default Locale
 
-Nếu thông báo được dùng trong log kỹ thuật hoặc test, việc định dạng theo locale mặc định có thể khiến kết quả thay đổi giữa môi trường.
+If messages appear in technical logs or tests, formatting according to the default locale can cause results to vary across environments.
 
-Ví dụ, cách định dạng số hoặc ngày theo locale có thể khác giữa máy phát triển và CI. Một test so sánh chính xác chuỗi có thể thất bại dù điều kiện validation không thay đổi.
+For example, locale-dependent number or date formatting can differ between a developer machine and CI. A test comparing exact strings can fail even though validation logic did not change.
 
-Với thông báo kỹ thuật ổn định:
+For stable technical messages:
 
-- Dùng câu chữ và định dạng thống nhất.
-- Dùng biểu diễn chuẩn khi cần hiển thị số hoặc ngày.
-- Không dựa vào locale mặc định cho chuỗi mà test cần so sánh chính xác.
-- Không dùng exception message nội bộ làm nội dung giao diện.
+- Use consistent wording and formatting.
+- Use canonical representations when displaying numbers or dates.
+- Do not rely on default locale for strings that tests compare verbatim.
+- Do not use internal exception messages directly as UI copy.
 
-Nếu sản phẩm cần đa ngôn ngữ, nên ánh xạ mã lỗi ổn định sang nội dung đã bản địa hóa ở tầng ứng dụng hoặc giao diện.
+If the product needs localization, map stable error codes to localized content in the application or UI layer.
 
-## 9. Dùng mã lỗi khi caller cần phân loại bằng chương trình
+## 9. Use Error Codes When Callers Need Programmatic Classification
 
-Thông điệp văn bản dành cho người đọc. Nếu caller cần phân biệt nhiều nguyên nhân một cách ổn định, đừng bắt họ phân tích câu văn. Có thể cung cấp mã lỗi có cấu trúc.
+Text messages are for human readers. If callers need to distinguish multiple causes reliably, do not force them to parse prose. Provide structured error codes instead.
 
-Ví dụ một exception chuyên biệt:
+Example of a specialized exception:
 
 ```java
 // File: InvalidRecordInputException.java
@@ -300,7 +300,7 @@ public final class InvalidRecordInputException
 }
 ```
 
-Record sử dụng exception đó:
+Record using that exception:
 
 ```java
 // File: Money.java
@@ -332,7 +332,7 @@ public record Money(long minorUnits, String currency) {
 }
 ```
 
-Caller có thể xử lý theo mã:
+Callers can dispatch by code:
 
 ```java
 try {
@@ -349,15 +349,15 @@ try {
 }
 ```
 
-Mã lỗi phải ổn định và có ý nghĩa rõ ràng. Nếu API không cần caller phân loại lỗi theo mã, dùng exception chuẩn với thông điệp tốt thường đơn giản hơn. Không nên tạo hệ thống exception riêng chỉ để thay một câu thông báo ngắn.
+Error codes must be stable and unambiguous. If an API does not need callers to classify errors by code, standard exceptions with good messages are usually simpler. Avoid creating a custom exception hierarchy just to replace a short message.
 
-Nếu chọn exception chuyên biệt, hãy xem mã lỗi là một phần API: tránh đổi hoặc tái sử dụng mã cho một ý nghĩa khác sau khi đã phát hành.
+If you choose a specialized exception, treat error codes as part of the API: avoid renaming or reusing codes for a different meaning after release.
 
-## 10. Phân biệt thông báo chẩn đoán và thông báo giao diện
+## 10. Distinguish Diagnostic Messages from User-Interface Messages
 
-Exception message trong constructor thường là thông tin chẩn đoán dành cho lập trình viên hoặc log kỹ thuật. Nó không mặc nhiên phù hợp để hiển thị trực tiếp cho người dùng cuối.
+Exception messages in constructors are typically diagnostic information for developers or technical logs. They are not automatically suitable to show directly to end users.
 
-Ví dụ thông báo kỹ thuật:
+Technical message example:
 
 ```java
 throw new IllegalArgumentException(
@@ -365,26 +365,26 @@ throw new IllegalArgumentException(
 );
 ```
 
-Ứng dụng có thể chuyển lỗi này thành thông báo giao diện phù hợp:
+The application can translate this error into an appropriate UI message:
 
 ```java
 String userMessage = messageCatalog.get("PASSWORD_TOO_SHORT");
 ```
 
-Cách thiết kế tốt:
+Good layering:
 
-- Constructor hoặc domain layer xác định lỗi theo hợp đồng dữ liệu.
-- Tầng ứng dụng ánh xạ lỗi sang mã hoặc loại lỗi phù hợp.
-- Tầng giao diện chọn câu chữ theo ngôn ngữ và ngữ cảnh người dùng.
-- Log kỹ thuật chỉ ghi metadata cần thiết, không ghi bí mật.
+- Constructor or domain layer identifies errors per the data contract.
+- Application layer maps errors to appropriate codes or error types.
+- UI layer selects wording per language and user context.
+- Technical logs record necessary metadata without secrets.
 
-Không nên phụ thuộc vào việc parse chuỗi `getMessage()` để xác định ngôn ngữ hoặc loại lỗi. Nội dung có thể thay đổi; mã lỗi hoặc kiểu exception mới là tín hiệu có cấu trúc phù hợp hơn.
+Avoid relying on parsing `getMessage()` strings to determine language or error category. Wording can change; error codes or exception types are more suitable structured signals.
 
-## 11. Giữ cause khi chuyển đổi ngoại lệ
+## 11. Preserve the Cause When Translating Exceptions
 
-Một factory có thể gọi API parse và chuyển đổi lỗi sang exception thuộc hợp đồng của domain. Khi chuyển đổi, hãy giữ ngoại lệ gốc làm cause để không mất thông tin chẩn đoán.
+A factory may invoke a parsing API and translate the failure into an exception belonging to the domain contract. When translating, keep the original exception as the cause so diagnostic information is not lost.
 
-Ví dụ:
+Example:
 
 ```java
 public record Port(int value) {
@@ -417,21 +417,21 @@ public record Port(int value) {
 }
 ```
 
-Thông báo ngoài mô tả hợp đồng của factory. Cause giữ lại chi tiết rằng lỗi phân tích số bắt nguồn từ `NumberFormatException`.
+The outer message describes the factory's contract. The cause preserves the detail that numeric parsing failed due to `NumberFormatException`.
 
-Không nên bắt mọi `RuntimeException` rồi ném một lỗi mới với thông điệp chung. Hãy bắt đúng loại ngoại lệ mà bạn muốn chuyển đổi, để lỗi lập trình hoặc lỗi trạng thái không bị che khuất.
+Avoid catching all `RuntimeException`s and throwing a new error with a generic message. Catch only the specific exception type you intend to translate, so programming bugs or state errors are not hidden.
 
-## 12. Kiểm thử thông báo lỗi ở mức hợp đồng
+## 12. Testing Error Messages at the Contract Level
 
-Không phải lúc nào cũng cần kiểm tra toàn bộ thông điệp. Hãy chọn mức kiểm thử theo điều API thực sự cam kết.
+You do not always need to assert the entire message. Choose the testing level matching what the API actually guarantees.
 
-| Mức kiểm tra | Khi phù hợp | Ví dụ |
+| Verification level | When appropriate | Example |
 | --- | --- | --- |
-| Chỉ kiểm tra loại exception | Câu chữ là chi tiết chẩn đoán, không phải hợp đồng công khai | Xác nhận constructor ném `IllegalArgumentException`. |
-| Kiểm tra thông điệp chính xác | API cam kết giữ nguyên thông điệp ổn định | So sánh `getMessage()` với chuỗi đã công bố. |
-| Kiểm tra mã lỗi hoặc trường có cấu trúc | Caller cần phân loại lỗi bằng chương trình | So sánh `ex.code()` với mã ổn định. |
+| Check exception type only | Wording is diagnostic detail, not public contract | Verify constructor throws `IllegalArgumentException`. |
+| Check exact message | API commits to keeping a stable message | Compare `getMessage()` against published string. |
+| Check error code or structured field | Callers need programmatic error classification | Compare `ex.code()` against stable code. |
 
-Ví dụ JUnit Jupiter chỉ kiểm tra loại ngoại lệ:
+JUnit Jupiter example testing only the exception type:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -450,7 +450,7 @@ class ServerPortTest {
 }
 ```
 
-Nếu thông điệp là một phần hợp đồng ổn định, hãy kiểm tra rõ:
+If the message is part of a stable contract, test it explicitly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -475,7 +475,7 @@ class RetryPolicyTest {
 }
 ```
 
-Nếu API dùng mã lỗi, kiểm tra mã thay vì phụ thuộc câu văn:
+If the API uses error codes, assert the code rather than relying on prose:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -497,37 +497,37 @@ class MoneyTest {
 }
 ```
 
-Chỉ kiểm tra chính xác thông điệp khi dự án chủ động cam kết thông điệp đó ổn định. Nếu không, test loại exception và điều kiện phát sinh thường đủ để kiểm chứng hợp đồng mà không khóa implementation vào câu chữ.
+Only assert exact messages when the project deliberately commits to keeping that wording stable. Otherwise, testing the exception type and triggering condition is usually enough to verify the contract without locking the implementation to exact phrasing.
 
-## 13. Tránh kiểm thử thông báo mặc định của JDK
+## 13. Avoid Testing JDK Default Messages
 
-Các thông báo do JVM hoặc thư viện JDK tự tạo có thể không phải hợp đồng mà ứng dụng kiểm soát.
+Messages generated automatically by the JVM or JDK libraries may not be a contract controlled by your application.
 
-Ví dụ:
+Example:
 
 ```java
 Objects.requireNonNull(value);
 ```
 
-Hoặc:
+Or:
 
 ```java
 Integer.parseInt("abc");
 ```
 
-Không nên viết test phụ thuộc vào câu chữ mặc định của `NullPointerException` hoặc `NumberFormatException` do JDK tạo ra. Hãy kiểm tra loại exception, hoặc tự cung cấp thông điệp khi constructor cần một thông báo thuộc hợp đồng của mình:
+Do not write tests depending on default wording of `NullPointerException` or `NumberFormatException` produced by the JDK. Test the exception type, or provide your own message when the constructor needs a contract-level message:
 
 ```java
 Objects.requireNonNull(value, "value must not be null");
 ```
 
-Nếu cần kiểm tra message chính xác, chỉ kiểm tra message do code của bạn chủ động đặt và cam kết duy trì. Điều này giúp test ít phụ thuộc phiên bản JDK và implementation.
+If exact messages must be asserted, assert only messages explicitly supplied and maintained by your own code. This makes tests less coupled to JDK versions and implementations.
 
-## 14. Thứ tự validation ảnh hưởng đến lỗi quan sát được
+## 14. Validation Order Affects Which Error Is Observed
 
-Nếu nhiều component cùng không hợp lệ, constructor thường phát hiện và ném ngoại lệ tại điều kiện đầu tiên. Vì vậy, thứ tự validation quyết định lỗi nào được quan sát trước.
+If multiple components are invalid at once, the constructor typically detects and throws at the first failing condition. Thus, validation order determines which error is observed first.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -557,17 +557,17 @@ public record DateRange(String start, String end) {
 }
 ```
 
-Nếu cả `start` và `end` đều null, constructor kiểm tra `start` trước nên thông báo đầu tiên là `"start must not be null"`. Đây là hành vi xác định từ thứ tự câu lệnh.
+If both `start` and `end` are null, the constructor checks `start` first so the first message is `"start must not be null"`. This is deterministic behavior from statement order.
 
-Không nên thay đổi thứ tự validation tùy tiện nếu ứng dụng hoặc test đã dựa vào lỗi đầu tiên. Nếu thứ tự không phải hợp đồng, test nên tạo từng trường hợp lỗi riêng để không khóa thứ tự nội bộ không cần thiết.
+Do not change validation order arbitrarily if the application or tests rely on the first error. If ordering is not part of the contract, tests should construct isolated single-error cases to avoid over-constraining internal ordering.
 
-Với API cần trả về tất cả lỗi cùng lúc, mô hình ném một exception đầu tiên có thể không phù hợp. Khi đó, hãy cân nhắc API validation riêng trả danh sách lỗi; constructor vẫn chỉ tạo record sau khi dữ liệu hợp lệ.
+For APIs that need to return all errors at once, throwing on the first exception may not fit. In that case, consider a separate validation API returning a list of errors; the constructor still creates the record only once data is valid.
 
-## 15. Thông báo cho lỗi quan hệ giữa các component
+## 15. Messages for Inter-Component Relationship Errors
 
-Một record có thể có nhiều component riêng lẻ hợp lệ nhưng kết hợp lại không hợp lệ. Thông báo nên nêu cả hai component và quan hệ mong đợi.
+A record may have components that are individually valid yet invalid together. The message should name both components and the expected relationship.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalDate;
@@ -592,21 +592,21 @@ public record Booking(LocalDate checkIn, LocalDate checkOut) {
 }
 ```
 
-Thông báo `"invalid booking"` quá chung. Thông báo `"checkOut must be after checkIn"` nêu được component liên quan và quy tắc nghiệp vụ.
+`"invalid booking"` is too vague. `"checkOut must be after checkIn"` identifies the involved components and the business rule.
 
-Với dữ liệu ngày, câu chữ về quan hệ thường đã đủ. Không nhất thiết nối cả hai ngày vào message nếu điều đó không giúp chẩn đoán đáng kể.
+For date data, phrasing the relationship is usually enough. There is no need to concatenate both dates into the message unless it meaningfully helps diagnosis.
 
-## 16. Javadoc nên mô tả điều kiện, không cam kết quá mức
+## 16. Javadoc Should Describe Conditions Without Overpromising
 
-Javadoc của constructor công khai nên mô tả:
+Javadoc on a public constructor should describe:
 
-- Ý nghĩa của từng component.
-- Điều kiện dữ liệu hợp lệ.
-- Ngoại lệ phát sinh khi điều kiện không được đáp ứng.
-- Chính sách null nếu component tham chiếu.
-- Mã lỗi hoặc message ổn định nếu chúng thực sự là API công khai.
+- The meaning of each component.
+- Conditions for valid data.
+- Exceptions thrown when conditions are not met.
+- Null policy for reference components.
+- Stable error codes or messages if they are genuinely part of the public API.
 
-Ví dụ:
+Example:
 
 ```java
 public record RetryPolicy(int maxAttempts) {
@@ -624,37 +624,37 @@ public record RetryPolicy(int maxAttempts) {
 }
 ```
 
-Nếu thông điệp chỉ phục vụ chẩn đoán, không cần hứa rằng câu văn sẽ không bao giờ đổi. Nếu caller được phép dựa vào mã lỗi, hãy tài liệu hóa mã đó và chính sách tương thích.
+If messages are purely diagnostic, do not promise that exact wording will never change. If callers are permitted to rely on error codes, document those codes and their compatibility policy.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng thông báo `"Invalid input"` cho mọi lỗi | Người gọi không biết component hoặc điều kiện nào sai. | Nêu tên component và điều kiện mong đợi. |
-| Đưa tên file, số dòng hoặc tên helper vào message | Thông báo dễ lỗi thời sau refactor. | Mô tả hợp đồng dữ liệu. |
-| Đưa password, token hoặc dữ liệu riêng tư vào message | Có thể làm lộ bí mật qua log và telemetry. | Chỉ nêu component và điều kiện. |
-| Dùng message mặc định của JDK làm hợp đồng | Test có thể phụ thuộc phiên bản hoặc implementation. | Tự đặt message nếu cần ổn định. |
-| Test luôn so sánh toàn bộ message dù API không cam kết | Test giòn và cản trở cải tiến câu chữ. | Kiểm tra loại exception; chỉ so message khi đó là hợp đồng. |
-| Caller phân tích câu văn để phân loại lỗi | Thay đổi câu chữ có thể phá caller. | Dùng loại exception hoặc mã lỗi có cấu trúc. |
-| Chuyển mọi RuntimeException thành lỗi đầu vào | Che khuất lỗi lập trình và mất cause. | Chỉ bắt ngoại lệ cụ thể, giữ cause. |
-| Dùng một message cho null và sai miền | Khó xác định loại lỗi và cách sửa. | Tách thông báo theo điều kiện. |
-| Thông báo quan hệ chỉ nói `"invalid range"` | Không biết hai component nào mâu thuẫn. | Nêu cả component và quan hệ. |
-| Để thứ tự validation thay đổi tùy tiện | Lỗi đầu tiên quan sát được có thể thay đổi. | Giữ thứ tự có chủ đích hoặc không cam kết thứ tự trong API. |
-| Hiển thị nguyên văn exception message cho người dùng | Câu kỹ thuật khó hiểu hoặc có thể lộ thông tin. | Ánh xạ mã lỗi sang thông báo giao diện. |
+| Using `"Invalid input"` for every error | Callers cannot tell which component or condition failed. | Name the component and expected condition. |
+| Including filenames, line numbers, or helper names in messages | Messages quickly go stale after refactoring. | Describe the data contract. |
+| Putting passwords, tokens, or private data in messages | Can leak secrets via logs and telemetry. | State only the component and condition. |
+| Treating JDK default messages as contract | Tests can become tied to JDK version or implementation. | Supply your own message if stability is required. |
+| Tests always comparing the full message without API guarantee | Brittle tests that hinder wording improvements. | Test exception type; compare messages only when contracted. |
+| Callers parsing prose to classify errors | Wording tweaks can break callers. | Use exception types or structured error codes. |
+| Translating every RuntimeException into an input error | Masks programming bugs and drops causes. | Catch only specific exceptions and keep the cause. |
+| Using one message for null and out-of-range | Hard to diagnose error kind and fix. | Separate messages by condition. |
+| Relationship message saying only `"invalid range"` | Unclear which components conflict. | Name both components and the relationship. |
+| Changing validation order arbitrarily | The first observed error can change. | Keep ordering deliberate or avoid guaranteeing order in the API. |
+| Displaying raw exception messages to end users | Technical phrasing is confusing or may leak details. | Map error codes to UI messages. |
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-### Bài 1: Cải thiện thông báo
+### Exercise 1: Improve the message
 
-Thông báo hiện tại:
+Current message:
 
 ```java
 throw new IllegalArgumentException("Invalid data");
 ```
 
-Record `ServerPort(int value)` chỉ chấp nhận cổng từ 1 đến 65535. Hãy viết lại thông báo.
+Record `ServerPort(int value)` accepts only ports 1 through 65535. Rewrite the message.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 throw new IllegalArgumentException(
@@ -662,35 +662,35 @@ throw new IllegalArgumentException(
 );
 ```
 
-Thông báo chỉ rõ component và miền giá trị.
+The message clearly specifies the component and range.
 
-### Bài 2: Tránh lộ bí mật
+### Exercise 2: Avoid leaking secrets
 
-Record `ApiCredential(String token)` yêu cầu token không null và không rỗng. Vì sao thông báo sau không phù hợp?
+Record `ApiCredential(String token)` requires `token` to be non-null and non-blank. Why is the following message inappropriate?
 
 ```java
 throw new IllegalArgumentException("Invalid token: " + token);
 ```
 
-**Đáp án:** Token có thể là bí mật và bị ghi vào log hoặc telemetry. Nên dùng `Objects.requireNonNull(token, "token must not be null")` và thông báo `"token must not be blank"` cho chuỗi rỗng, không đưa giá trị token vào message.
+**Answer:** The token may be a secret and end up in logs or telemetry. Use `Objects.requireNonNull(token, "token must not be null")` and `"token must not be blank"` for empty strings, without embedding the token value in the message.
 
-### Bài 3: Kiểm thử message hay loại exception?
+### Exercise 3: Test message or exception type?
 
-API chỉ cam kết ném `IllegalArgumentException` khi `age` âm, không cam kết câu chữ cụ thể. Nên kiểm thử như thế nào?
+An API guarantees only that it throws `IllegalArgumentException` when `age` is negative, without guaranteeing specific wording. How should it be tested?
 
-**Đáp án:** Dùng `assertThrows(IllegalArgumentException.class, ...)`. Không so sánh toàn bộ `getMessage()` vì câu chữ không thuộc hợp đồng đã cam kết.
+**Answer:** Use `assertThrows(IllegalArgumentException.class, ...)`. Do not assert the full `getMessage()` because exact wording is not part of the committed contract.
 
-### Bài 4: Kiểm thử mã lỗi
+### Exercise 4: Testing error codes
 
-Một exception chuyên biệt cung cấp `code()` và API cam kết mã `MONEY_AMOUNT_NEGATIVE` cho số tiền âm. Nên kiểm thử gì?
+A specialized exception provides `code()` and the API guarantees the code `MONEY_AMOUNT_NEGATIVE` for negative amounts. What should be tested?
 
-**Đáp án:** Bắt exception bằng `assertThrows` và so sánh `ex.code()` với `"MONEY_AMOUNT_NEGATIVE"`. Chỉ kiểm tra message nếu API cũng cam kết message ổn định.
+**Answer:** Capture the exception via `assertThrows` and compare `ex.code()` to `"MONEY_AMOUNT_NEGATIVE"`. Assert the message only if the API also guarantees a stable message.
 
-### Bài 5: Thông báo cho quan hệ component
+### Exercise 5: Message for component relationship
 
-Record `Booking(LocalDate checkIn, LocalDate checkOut)` yêu cầu checkOut sau checkIn. Hãy viết message cho trường hợp vi phạm.
+Record `Booking(LocalDate checkIn, LocalDate checkOut)` requires `checkOut` to be after `checkIn`. Write the message for a violation.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 throw new IllegalArgumentException(
@@ -698,17 +698,17 @@ throw new IllegalArgumentException(
 );
 ```
 
-Thông báo nêu hai component và quan hệ mong đợi.
+The message names both components and the expected relationship.
 
-## Ghi nhớ
+## Key Takeaways
 
-Thông báo lỗi constructor tốt cần nêu component và điều kiện bị vi phạm, ổn định qua refactor và không làm lộ dữ liệu nhạy cảm. Hãy phân biệt thông tin chẩn đoán với thông báo giao diện; nếu caller cần phân loại lỗi, dùng loại exception hoặc mã lỗi có cấu trúc thay vì phân tích câu văn. Unit test chỉ nên kiểm tra message chính xác khi API cam kết giữ nó ổn định; với thông báo do JDK tự tạo, ưu tiên kiểm tra loại ngoại lệ và hành vi. Đặt validation chung trong canonical constructor để mọi đường khởi tạo cùng phát ra một hợp đồng lỗi nhất quán.
+Good constructor error messages name the violated component and condition, remain stable across refactors, and do not expose sensitive data. Distinguish diagnostic details from UI messages; if callers need programmatic classification, use exception types or structured error codes instead of parsing prose. Unit tests should assert exact messages only when the API commits to keeping them stable; for JDK-generated messages, prefer testing exception types and behavior. Place shared validation in the canonical constructor so all creation paths expose a consistent error contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Java API — IllegalArgumentException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/IllegalArgumentException.html).
 - [Java API — NullPointerException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/NullPointerException.html).
 - [Java API — Objects.requireNonNull](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)).
 - [JUnit Jupiter User Guide — Assertions](https://junit.org/junit5/docs/current/user-guide/#writing-tests-assertions).
 - [Java Language Specification — Java SE 26, `8.10` Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records (hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

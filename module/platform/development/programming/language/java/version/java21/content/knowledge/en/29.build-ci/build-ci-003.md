@@ -1,140 +1,140 @@
-# Chạy ma trận CI với các runtime nằm trong phạm vi hỗ trợ
+# Running a CI Matrix Across Supported Runtimes
 
-Một thư viện hoặc ứng dụng Java có thể cam kết chạy trên nhiều phiên bản JDK. Khi đó, CI cần kiểm tra code trên từng runtime mà dự án thực sự hỗ trợ. Một lần build thành công trên JDK 21 không chứng minh ứng dụng hoạt động đúng trên JDK mới hơn; ngược lại, chạy test trên JDK mới nhất cũng không chứng minh artifact còn chạy được trên runtime tối thiểu mà sản phẩm cam kết.
+A Java library or application may commit to running on multiple JDK versions. In that case, CI must test the code on every runtime the project actually supports. A successful build on JDK 21 does not prove the application works properly on a newer JDK; conversely, running tests on the latest JDK does not prove the artifact still runs on the minimum runtime committed by the product.
 
-Ma trận CI tốt bắt đầu từ chính sách hỗ trợ runtime của dự án. Cần phân biệt JDK dùng để build, Java release mà source/API được phép sử dụng và JDK chạy test. Sau đó chọn cách kiểm thử phù hợp: build/test trên từng JDK, hoặc build một artifact cố định rồi chạy chính artifact đó trên mọi runtime được hỗ trợ. Cách thứ hai đặc biệt hữu ích để xác minh tính tương thích của cùng một binary.
+A good CI matrix starts from the project's runtime support policy. Distinguish between the JDK used to build, the Java release that sources/APIs are allowed to use, and the JDK running tests. Then choose the appropriate testing approach: build/test on each JDK, or build one fixed artifact and run that exact artifact across all supported runtimes. The second approach is especially useful for verifying the compatibility of a single binary.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định runtime tối thiểu và tập JDK mà sản phẩm cam kết hỗ trợ.
-- Phân biệt build JDK, `--release`, test runtime và production runtime.
-- Thiết kế CI matrix để kiểm thử tất cả runtime bắt buộc.
-- Phân biệt ma trận build/test từng JDK với mô hình build một lần, test nhiều runtime.
-- Cấu hình Maven, Gradle và CI pipeline cho Java 21.
-- Tránh vô tình biên dịch bằng API mới hơn runtime tối thiểu.
-- Quản lý cache, artifact, test report và failure trong ma trận.
-- Chọn kiểm thử pull request, nightly và release phù hợp với chi phí CI.
-- Mở rộng hoặc loại bỏ runtime khỏi ma trận theo chính sách hỗ trợ có kiểm soát.
+- Define the minimum runtime and set of JDKs the product commits to supporting.
+- Distinguish build JDK, `--release`, test runtime, and production runtime.
+- Design a CI matrix to test all required runtimes.
+- Distinguish a per-JDK build/test matrix from a build-once, test-many-runtimes model.
+- Configure Maven, Gradle, and CI pipelines for Java 21.
+- Avoid accidentally compiling against APIs newer than the minimum runtime.
+- Manage caches, artifacts, test reports, and failures in a matrix.
+- Choose pull request, nightly, and release testing appropriate for CI cost.
+- Expand or retire runtimes in the matrix under a controlled support policy.
 
-## 1. Xác định phạm vi runtime được hỗ trợ
+## 1. Defining the Supported Runtime Scope
 
-Trước khi viết CI matrix, cần xác định sản phẩm hỗ trợ những runtime nào. Ma trận phản ánh cam kết tương thích của dự án, không phải danh sách tất cả JDK từng được phát hành.
+Before writing a CI matrix, determine which runtimes the product supports. The matrix reflects the project's compatibility commitment, not a list of every JDK ever released.
 
-Chính sách có thể quy định:
+The policy may specify:
 
-- Runtime tối thiểu mà ứng dụng hoặc thư viện phải chạy được.
-- Các bản LTS được chứng nhận.
-- Một số bản JDK khác nếu khách hàng hoặc môi trường triển khai yêu cầu.
-- JDK vendor/build cụ thể nếu dự án phụ thuộc native library, provider hoặc hành vi đặc thù.
-- Thời điểm bắt đầu và kết thúc hỗ trợ mỗi runtime.
+- The minimum runtime on which the application or library must run.
+- Certified LTS releases.
+- Other JDK releases if required by customers or deployment environments.
+- Specific JDK vendors/builds if the project depends on native libraries, providers, or vendor-specific behavior.
+- Start and end dates of support for each runtime.
 
-Ví dụ, một ứng dụng dùng cú pháp và API Java 21 có thể công bố runtime tối thiểu là 21. Nếu chính sách hiện tại yêu cầu chứng nhận cả JDK 21 và 25, ma trận runtime có thể gồm `[21, 25]`. Đây chỉ là ví dụ; hãy dùng đúng tập phiên bản đã được dự án và dependency xác nhận hỗ trợ.
+For example, an application using Java 21 syntax and APIs may declare Java 21 as its minimum runtime. If current policy requires certifying both JDK 21 and 25, the runtime matrix might be `[21, 25]`. This is only an example; use the exact set of versions verified as supported by the project and its dependencies.
 
-Không thêm một JDK vào ma trận chỉ vì phiên bản đó tồn tại. Một phiên bản đã hết hỗ trợ, không còn được dependency chính hỗ trợ hoặc nằm ngoài cam kết sản phẩm sẽ làm tăng chi phí CI mà không cải thiện cam kết tương thích hiện hành.
+Do not add a JDK to the matrix simply because it exists. An unsupported version, one no longer supported by major dependencies, or one outside product commitments increases CI cost without improving current compatibility guarantees.
 
-### 1.1. Runtime tối thiểu và runtime mới nhất được chứng nhận
+### 1.1. Minimum runtime and latest certified runtime
 
-Với thư viện, runtime tối thiểu thường là một phần của contract công khai. Người dùng cần biết artifact chạy được từ phiên bản Java nào. Với ứng dụng nội bộ, runtime tối thiểu có thể do platform hoặc môi trường production quy định.
+For libraries, the minimum runtime is usually part of the public contract. Users need to know from which Java version the artifact can run. For internal applications, the minimum runtime may be dictated by the platform or production environment.
 
-Với code sử dụng tính năng Java 21:
+For code using Java 21 features:
 
-- Pattern matching for `switch`, record patterns và virtual threads yêu cầu Java 21 trở lên.
-- Class file Java 21 có major version 65.
-- Runtime cũ hơn Java 21 không chạy được class file version 65.
-- Khi compile bằng JDK mới hơn, `--release 21` giới hạn source/API và bytecode ở mức Java 21.
+- Pattern matching for `switch`, record patterns, and virtual threads require Java 21 or later.
+- Java 21 class files have major version 65.
+- Runtimes older than Java 21 cannot run class file version 65.
+- When compiling with a newer JDK, `--release 21` constrains source/API and bytecode to Java 21.
 
-Vì vậy, nếu sản phẩm đã chọn Java 21 làm baseline source, không thêm JDK 17 vào runtime matrix với kỳ vọng cùng artifact sẽ chạy được. Muốn hỗ trợ runtime thấp hơn, phải giữ source/API trong phạm vi release thấp hơn hoặc duy trì một chiến lược source set/artifact riêng.
+Therefore, if the product has chosen Java 21 as its source baseline, do not add JDK 17 to the runtime matrix expecting the same artifact to run. To support an older runtime, you must keep sources/APIs within the older release or maintain a separate source set/artifact strategy.
 
-### 1.2. Ma trận runtime không đồng nghĩa ma trận vendor
+### 1.2. A runtime matrix is not a vendor matrix
 
-Một chiều matrix thường là phiên bản JDK. Vendor là chiều riêng và chỉ nên thêm khi dự án cam kết hỗ trợ nhiều distribution hoặc có lý do kiểm thử cụ thể.
+One matrix dimension is usually the JDK version. Vendor is a separate dimension and should only be added when the project commits to supporting multiple distributions or has a specific testing reason.
 
-Ví dụ:
+Example:
 
-| Chiều kiểm thử | Ví dụ | Khi nên thêm |
+| Testing dimension | Example | When to add |
 |---|---|---|
-| JDK version | 21, 25 | Sản phẩm hỗ trợ các runtime này |
-| JDK vendor | Temurin, Oracle JDK, OpenJDK distribution khác | Có cam kết hoặc khác biệt provider/native cần xác minh |
-| OS/architecture | Linux x64, Linux ARM64, Windows | Có artifact/native dependency hoặc môi trường triển khai tương ứng |
-| Database/service | Các phiên bản được hỗ trợ | Integration contract cần xác minh tương thích |
+| JDK version | 21, 25 | The product supports these runtimes |
+| JDK vendor | Temurin, Oracle JDK, other OpenJDK distributions | There is a commitment or provider/native difference to verify |
+| OS/architecture | Linux x64, Linux ARM64, Windows | There are artifact/native dependencies or matching deployment environments |
+| Database/service | Supported versions | Integration contracts need compatibility verification |
 
-Không nhân tất cả chiều thành một tích Descartes lớn nếu không có nhu cầu. Chọn các tổ hợp đại diện và ghi rõ tổ hợp nào là bắt buộc.
+Do not multiply all dimensions into a huge Cartesian product without need. Pick representative combinations and clearly state which combinations are mandatory.
 
-## 2. Phân biệt build JDK, compile release và test runtime
+## 2. Distinguishing Build JDK, Compile Release, and Test Runtime
 
-Ba khái niệm này cần được cấu hình riêng trong đầu:
+Keep these three concepts separate in your configuration:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Build JDK | JDK chạy Maven/Gradle, compiler và plugin | JDK 21 |
-| Compile release | Source level, bytecode và API Java SE được phép dùng | `--release 21` |
-| Test runtime | JDK thực thi unit/integration test hoặc ứng dụng | JDK 21 và JDK 25 |
-| Production runtime | JDK chạy artifact sau khi deploy | Một runtime đã được chứng nhận trong chính sách |
+| Build JDK | JDK running Maven/Gradle, compiler, and plugins | JDK 21 |
+| Compile release | Source level, bytecode, and allowed Java SE APIs | `--release 21` |
+| Test runtime | JDK executing unit/integration tests or the application | JDK 21 and JDK 25 |
+| Production runtime | JDK running the deployed artifact | A runtime certified under the policy |
 
-Build JDK có thể khác test runtime. Ví dụ, build một artifact trên JDK 21, đặt `--release 21`, sau đó chạy cùng artifact trên JDK 21 và JDK 25. Điều này kiểm tra binary Java 21 hoạt động trên cả runtime tối thiểu lẫn runtime mới hơn.
+The build JDK can differ from the test runtime. For example, build one artifact on JDK 21 with `--release 21`, then run the same artifact on JDK 21 and JDK 25. This verifies that the Java 21 binary works on both the minimum runtime and newer runtimes.
 
-Nếu compile trên JDK 25 mà không đặt `--release`, compiler có thể cho phép dùng API chỉ tồn tại từ Java 25. Artifact đó sẽ không chạy trên Java 21 dù CI đã có job JDK 21 ở một bước khác. Luôn ràng buộc compile release theo runtime tối thiểu mà artifact cần hỗ trợ.
+If compiling on JDK 25 without `--release`, the compiler may allow APIs that only exist in Java 25. That artifact will fail on Java 21 even if CI has a JDK 21 job in another step. Always constrain the compile release to the minimum runtime the artifact must support.
 
-## 3. Hai kiểu ma trận CI chính
+## 3. Two Primary CI Matrix Patterns
 
-### 3.1. Build và test riêng trên từng JDK
+### 3.1. Build and test separately on each JDK
 
-Mỗi job chọn một JDK, chạy build và test trên cùng runtime đó:
+Each job selects one JDK and runs build and tests on that same runtime:
 
 ```mermaid
 flowchart TD
     A[Commit / Pull request] --> B[Matrix JDK 21]
     A --> C[Matrix JDK 25]
-    B --> D[Compile với release 21]
-    C --> E[Compile với release 21]
-    D --> F[Unit + integration tests trên JDK 21]
-    E --> G[Unit + integration tests trên JDK 25]
+    B --> D[Compile with release 21]
+    C --> E[Compile with release 21]
+    D --> F[Unit + integration tests on JDK 21]
+    E --> G[Unit + integration tests on JDK 25]
     F --> H[Required checks]
     G --> H
 ```
 
-Ưu điểm:
+Advantages:
 
-- Kiểm tra build tool và plugin trên từng JDK.
-- Phát hiện khác biệt compiler/runtime có ảnh hưởng tới test.
-- Dễ cấu hình với CI matrix tiêu chuẩn.
+- Verifies the build tool and plugins on each JDK.
+- Detects compiler/runtime differences that affect tests.
+- Easy to configure with a standard CI matrix.
 
-Hạn chế: mỗi job có thể tạo artifact khác nhau do compiler, plugin hoặc generated source khác nhau. Cách này xác nhận từng JDK có thể build và test project, nhưng không chứng minh một binary duy nhất chạy giống nhau trên mọi runtime.
+Limitations: each job may produce a different artifact due to compiler, plugin, or generated-source differences. This approach confirms each JDK can build and test the project, but does not prove that a single binary behaves identically across all runtimes.
 
-### 3.2. Build một lần, test cùng artifact trên nhiều runtime
+### 3.2. Build once, test the same artifact on multiple runtimes
 
-Một job build tạo artifact có bytecode/API mục tiêu cố định. Các job tiếp theo tải đúng artifact đó và chạy trên từng JDK:
+One build job creates an artifact with a fixed bytecode/API target. Subsequent jobs download that exact artifact and run on each JDK:
 
 ```mermaid
 flowchart TD
-    A[Commit / Pull request] --> B[Build trên JDK 21]
-    B --> C[Compile với --release 21]
-    C --> D[Publish artifact bất biến]
-    D --> E[Test artifact trên JDK 21]
-    D --> F[Test artifact trên JDK 25]
+    A[Commit / Pull request] --> B[Build on JDK 21]
+    B --> C[Compile with --release 21]
+    C --> D[Publish immutable artifact]
+    D --> E[Test artifact on JDK 21]
+    D --> F[Test artifact on JDK 25]
     E --> G[Required checks]
     F --> G
 ```
 
-Ưu điểm:
+Advantages:
 
-- Mọi runtime được kiểm tra trên cùng một binary.
-- Dễ chứng minh artifact phát hành chính là artifact đã qua ma trận runtime.
-- Giảm khả năng khác biệt do mỗi job build lại source.
+- Every runtime is tested on the exact same binary.
+- Easy to prove the released artifact is the one that passed the runtime matrix.
+- Reduces variance caused by each job rebuilding sources.
 
-Hạn chế: chỉ build trên một JDK nên không kiểm tra build tool/plugin trên các JDK còn lại. Có thể bổ sung một job build compatibility riêng trên runtime khác nếu đó là cam kết của dự án.
+Limitations: building on only one JDK does not test the build tool/plugins on the remaining JDKs. You can add a separate build compatibility job on another runtime if the project commits to it.
 
-### 3.3. Kết hợp hai kiểu
+### 3.3. Combining both patterns
 
-Nhiều dự án dùng build-once/test-many làm đường kiểm tra tương thích bắt buộc, sau đó chạy một ma trận build bổ sung theo lịch nightly hoặc trước release để xác minh build tool trên các JDK được hỗ trợ.
+Many projects use build-once/test-many as the mandatory compatibility path, then run a supplemental build matrix nightly or before release to verify build tools on supported JDKs.
 
-Không nhất thiết chạy mọi phép thử nặng trên mọi tổ hợp. Hãy xác định rõ mục tiêu của từng job và giữ các runtime bắt buộc làm required check.
+You do not need to run every heavy test on every combination. Define the goal of each job clearly and keep supported runtimes as required checks.
 
-## 4. Cấu hình compile cho Java 21
+## 4. Configuring Compilation for Java 21
 
-Nếu Java 21 là runtime tối thiểu, cấu hình compiler release 21 dù compiler chạy trên JDK 21 hay JDK mới hơn.
+If Java 21 is the minimum runtime, configure compiler release 21 whether the compiler runs on JDK 21 or a newer JDK.
 
 ### 4.1. `javac`
 
@@ -142,17 +142,17 @@ Nếu Java 21 là runtime tối thiểu, cấu hình compiler release 21 dù com
 javac --release 21 -d build/classes src/main/java/com/example/Main.java
 ```
 
-`--release 21` giới hạn:
+`--release 21` restricts:
 
-- Cú pháp ngôn ngữ Java được phép.
-- Phiên bản class file được sinh.
-- API Java SE có thể tham chiếu trong quá trình compile.
+- Allowed Java language syntax.
+- Generated class file version.
+- Java SE APIs that may be referenced during compilation.
 
-Không nhầm `--release` với việc chọn runtime chạy test. Nó kiểm soát compile contract; CI vẫn cần chạy artifact trên các runtime được hỗ trợ.
+Do not confuse `--release` with selecting the runtime for tests. It controls the compile contract; CI still needs to run the artifact on supported runtimes.
 
 ### 4.2. Maven
 
-Trong `pom.xml`:
+In `pom.xml`:
 
 ```xml
 <properties>
@@ -160,25 +160,25 @@ Trong `pom.xml`:
 </properties>
 ```
 
-Chạy build:
+Run the build:
 
 ```bash
 ./mvnw -B -ntp clean verify
 ```
 
-Đảm bảo Maven Wrapper, Maven Compiler Plugin, Surefire và Failsafe có phiên bản hỗ trợ JDK trong ma trận. Nếu dùng Maven Toolchains, cấu hình JDK compiler một cách rõ ràng; đừng giả định `JAVA_HOME` của process Maven cũng là compiler JDK được chọn khi toolchain được bật.
+Ensure Maven Wrapper, Maven Compiler Plugin, Surefire, and Failsafe have versions supporting the JDKs in the matrix. If using Maven Toolchains, configure the compiler JDK explicitly; do not assume the Maven process's `JAVA_HOME` is also the selected compiler JDK when toolchains are enabled.
 
-Khi job chạy Maven trên từng JDK, kiểm tra cả:
+When a job runs Maven on each JDK, check all three:
 
-- JDK đang chạy Maven.
-- JDK compiler được Toolchains chọn (nếu có).
-- JDK mà Surefire/Failsafe dùng để fork test process.
+- The JDK running Maven.
+- The compiler JDK selected by Toolchains (if any).
+- The JDK used by Surefire/Failsafe to fork test processes.
 
-Các giá trị này có thể khác nhau. In `mvn -version`, thông tin toolchain và `java -version` trong CI để phát hiện cấu hình không như dự định.
+These values can differ. Print `mvn -version`, toolchain info, and `java -version` in CI to catch unintended configurations.
 
 ### 4.3. Gradle
 
-Đặt compile release rõ ràng:
+Set the compile release explicitly:
 
 ```kotlin
 java {
@@ -192,9 +192,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Cấu hình trên cố định toolchain compile ở JDK 21. Gradle Java plugin thường cũng dùng toolchain cho test launcher; vì vậy nếu muốn chạy test trên JDK khác, cần cấu hình `Test.javaLauncher` riêng hoặc dùng một cấu hình toolchain theo job.
+The configuration above fixes the compile toolchain at JDK 21. The Gradle Java plugin also normally uses that toolchain for the test launcher; therefore, to run tests on a different JDK, configure `Test.javaLauncher` separately or use a per-job toolchain configuration.
 
-Ví dụ chọn runtime test qua Gradle property trong khi vẫn compile với release 21:
+Example selecting the test runtime via a Gradle property while still compiling with release 21:
 
 ```kotlin
 val testRuntime = providers.gradleProperty("testRuntime")
@@ -208,17 +208,17 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Job JDK 25 có thể gọi:
+A JDK 25 job can invoke:
 
 ```bash
 ./gradlew clean test -PtestRuntime=25
 ```
 
-Trong ví dụ, compiler vẫn dùng toolchain 21 và test JVM dùng launcher được chọn. Đảm bảo các JDK cần thiết được cài đặt hoặc CI có cấu hình toolchain download phù hợp. Nếu dự án muốn build/test hoàn toàn trên từng JDK, có thể chọn toolchain theo property của job và vẫn giữ `options.release = 21`.
+In this example, the compiler still uses toolchain 21 while the test JVM uses the selected launcher. Ensure required JDKs are installed or CI has appropriate toolchain downloads configured. If the project wants to build and test completely on each JDK, you can select the toolchain via a job property while still keeping `options.release = 21`.
 
-## 5. Ví dụ ma trận runtime trong CI
+## 5. CI Runtime Matrix Examples
 
-Ví dụ YAML pseudocode dưới đây minh họa cấu trúc matrix cho JDK 21 và 25; đây không phải workflow có thể chạy nguyên trạng. Các bước checkout và cài JDK được viết khái quát, cần thay bằng action/task tương ứng với nền tảng CI của dự án và phiên bản action đang được duy trì.
+The YAML pseudocode below illustrates a matrix structure for JDK 21 and 25; it is not a workflow runnable verbatim. Checkout and JDK setup steps are written abstractly and must be replaced with the actions/tasks appropriate for your CI platform and maintained action versions.
 
 ```yaml
 jobs:
@@ -235,11 +235,11 @@ jobs:
       - run: ./mvnw -B -ntp clean verify
 ```
 
-`fail-fast: false` cho phép các job còn lại tiếp tục để thu thập kết quả của mọi runtime khi một job thất bại. Với runtime bắt buộc, job phải làm CI check thất bại nếu test không đạt.
+`fail-fast: false` allows remaining jobs to continue so results for all runtimes are collected when one job fails. For mandatory runtimes, a failing test must fail the CI check.
 
-### 5.1. Ma trận build-once/test-many
+### 5.1. Build-once/test-many matrix
 
-Ví dụ workflow khái quát:
+Abstract workflow example:
 
 ```yaml
 jobs:
@@ -264,13 +264,13 @@ jobs:
       - run: ./ci/smoke-test.sh application.jar
 ```
 
-`smoke-test.sh` là script thuộc dự án: khởi chạy artifact, đợi readiness, gọi các luồng kiểm tra và dừng process có kiểm soát. Đây là ví dụ cho runtime smoke test. Nếu cần chạy unit/integration suite trên mọi runtime mà vẫn giữ mô hình build-once, build job có thể đóng gói cả test classes/test harness; runtime job chạy chính test bundle đó trên artifact đã build. Với Maven, cần cấu hình Surefire/Failsafe fork test JVM theo runtime matrix trong khi giữ compiler/toolchain và `--release` cố định. Điểm quan trọng là không compile lại application source trong runtime job.
+`smoke-test.sh` is a project-owned script: start the artifact, wait for readiness, exercise check flows, and stop the process cleanly. This is an example of a runtime smoke test. If you need to run the unit/integration suite on every runtime while keeping the build-once model, the build job can package test classes/test harness as well; runtime jobs run that exact test bundle against the built artifact. With Maven, configure Surefire/Failsafe to fork the test JVM per the runtime matrix while keeping the compiler/toolchain and `--release` fixed. The key point is not recompiling application sources in runtime jobs.
 
-Nếu artifact là container image, build image một lần, push vào registry của CI và truyền digest bất biến cho các runtime job. Không dùng tag có thể bị ghi đè như `latest` làm bằng chứng rằng các job đã test cùng một image.
+If the artifact is a container image, build the image once, push it to the CI registry, and pass the immutable digest to runtime jobs. Do not use a mutable tag like `latest` as proof that jobs tested the exact same image.
 
-### 5.2. Ma trận runtime bắt buộc và runtime thử nghiệm
+### 5.2. Mandatory runtimes vs. experimental runtimes
 
-Runtime trong support policy phải là required checks. Một JDK mới đang đánh giá có thể được đưa vào job thử nghiệm riêng:
+Runtimes in the support policy must be required checks. A new JDK under evaluation can be placed in a separate experimental job:
 
 ```yaml
 strategy:
@@ -285,217 +285,217 @@ strategy:
         required: false
 ```
 
-Ví dụ trên chỉ minh họa cách biểu diễn. Trường `required` là metadata để workflow sử dụng, CI không tự hiểu trường này; cần ánh xạ nó vào điều kiện job hoặc chính sách required check của nền tảng. Chỉ thêm runtime thử nghiệm khi có lý do và đã kiểm tra release/JDK support; không để job thử nghiệm được phép thất bại làm mất tín hiệu của runtime bắt buộc. Với phiên bản thử nghiệm, có thể dùng `continue-on-error` có chủ đích và theo dõi riêng, nhưng không áp dụng cho runtime đã cam kết hỗ trợ.
+The example above only illustrates how to express this. The `required` field is workflow metadata, not natively understood by CI; map it to job conditions or the platform's required-check policy. Only add an experimental runtime with clear rationale and after checking release/JDK support; do not let an allowed-to-fail experimental job hide signals from mandatory runtimes. For experimental versions, you can intentionally use `continue-on-error` and track it separately, but never apply that to runtimes you have committed to supporting.
 
-## 6. Chọn test phù hợp cho từng runtime
+## 6. Choosing Appropriate Tests per Runtime
 
-Không phải job nào cũng cần chạy toàn bộ test nặng. Hãy chia theo mục tiêu:
+Not every job needs to run the entire heavy suite. Split by objective:
 
-| Loại test | Mục tiêu | Ma trận nên chạy |
+| Test type | Goal | Recommended matrix |
 |---|---|---|
-| Compile/API compatibility | Source chỉ dùng API của release mục tiêu | Build job với `--release` cố định |
-| Unit test | Hành vi logic trên runtime | Mọi runtime bắt buộc hoặc build-once/test-many |
-| Integration test | Driver, TLS, database, broker và framework | Mọi runtime được chứng nhận; có thể chọn tập đại diện ở PR |
-| Smoke test artifact | Binary/container khởi động và xử lý luồng chính | Cùng artifact trên mọi runtime |
-| Performance test | Throughput, latency, GC và resource | Nightly/release trên runtime mục tiêu, cùng workload |
-| Security test | TLS, provider, serialization và agent | Các runtime/vendor triển khai thực tế |
-| Native compatibility | JNI/JNA và native dependency | Theo OS/architecture/vendor được hỗ trợ |
+| Compile/API compatibility | Sources only use target release APIs | Build job with fixed `--release` |
+| Unit tests | Logic behavior on the runtime | Every mandatory runtime or build-once/test-many |
+| Integration tests | Drivers, TLS, databases, brokers, and frameworks | Every certified runtime; representative subset on PRs |
+| Artifact smoke test | Binary/container starts and handles main flows | Same artifact on every runtime |
+| Performance tests | Throughput, latency, GC, and resources | Nightly/release on target runtime, same workload |
+| Security tests | TLS, providers, serialization, and agents | Actual deployed runtimes/vendors |
+| Native compatibility | JNI/JNA and native dependencies | Per supported OS/architecture/vendor |
 
-Test phải thực sự chạy bằng runtime đang được ghi ở matrix. Chỉ đổi `JAVA_HOME` nhưng test runner, daemon hoặc container con vẫn dùng JDK khác thì ma trận không có giá trị.
+Tests must actually run on the runtime listed in the matrix. Changing `JAVA_HOME` while the test runner, daemon, or child container still uses a different JDK renders the matrix meaningless.
 
-## 7. Quản lý build cache và artifact
+## 7. Managing Build Caches and Artifacts
 
-Cache giúp giảm thời gian CI nhưng có thể che lỗi nếu key không phản ánh môi trường hoặc thay đổi dependency.
+Caching reduces CI time but can mask bugs if cache keys do not reflect the environment or dependency changes.
 
-### 7.1. Cache dependency, không dùng cache thay cho artifact contract
+### 7.1. Cache dependencies, do not substitute cache for the artifact contract
 
-Cache Maven/Gradle dependency có thể chia sẻ giữa job nếu tool và dependency tương thích. Key cache nên xét các yếu tố như:
+Maven/Gradle dependency caches can be shared across jobs if tools and dependencies are compatible. Cache keys should consider factors such as:
 
-- Hệ điều hành và kiến trúc khi cache có dữ liệu phụ thuộc nền tảng.
-- JDK hoặc toolchain nếu cache chứa output phụ thuộc compiler/runtime.
-- Maven/Gradle wrapper và cấu hình build.
-- Lockfile, dependency constraints hoặc file khai báo dependency.
-- Phiên bản compiler/plugin và build options.
+- OS and architecture when the cache contains platform-dependent data.
+- JDK or toolchain if the cache contains compiler/runtime-dependent outputs.
+- Maven/Gradle wrapper and build configuration.
+- Lockfiles, dependency constraints, or dependency declaration files.
+- Compiler/plugin versions and build options.
 
-Không cache `build/`, `target/` hoặc output compile giữa các JDK một cách mù quáng. Nếu cache output, phải đảm bảo key chứa mọi đầu vào ảnh hưởng đến bytecode và generated source.
+Do not blindly cache `build/`, `target/`, or compile outputs across different JDKs. If caching outputs, ensure the key includes every input affecting bytecode and generated sources.
 
-### 7.2. Giữ artifact bất biến
+### 7.2. Keeping artifacts immutable
 
-Với build-once/test-many:
+With build-once/test-many:
 
-- Upload artifact một lần sau build.
-- Dùng cùng file hoặc cùng image digest trong mọi runtime job.
-- Lưu checksum/digest để đối chiếu khi cần.
-- Không tải lại dependency rồi build lại trong runtime test job.
-- Lưu test report gắn với JDK đã chạy.
+- Upload the artifact once after the build.
+- Use the exact same file or image digest across all runtime jobs.
+- Record the checksum/digest for comparison when needed.
+- Do not re-download dependencies and rebuild inside runtime test jobs.
+- Store test reports tagged with the JDK that ran them.
 
-Với build matrix từng JDK, ghi nhận JDK/compiler và checksum của artifact từng job. Không giả định artifact từ hai compiler job là cùng một binary.
+With a per-JDK build matrix, record the JDK/compiler and artifact checksum of each job. Do not assume artifacts from two compiler jobs are the same binary.
 
-### 7.3. Dependency resolution ổn định
+### 7.3. Stable dependency resolution
 
-Giữ dependency version có thể tái lập bằng lockfile hoặc cơ chế quản lý dependency tương ứng. Nếu dependency thay đổi giữa hai job, kết quả matrix không còn so sánh cùng đầu vào. Với Gradle, dùng dependency locking/verification khi phù hợp; với Maven, quản lý version và repository policy nhất quán.
+Keep dependency versions reproducible with lockfiles or corresponding dependency management mechanisms. If dependencies change between two jobs, matrix results no longer compare the same inputs. With Gradle, use dependency locking/verification where appropriate; with Maven, maintain consistent version management and repository policies.
 
-## 8. Quản lý failure và required checks
+## 8. Managing Failures and Required Checks
 
-Một matrix có thể có nhiều job chạy song song. Cần phân biệt lỗi thật của runtime bắt buộc với lỗi hạ tầng hoặc job thử nghiệm.
+A matrix can run many jobs in parallel. Distinguish real failures on mandatory runtimes from infrastructure errors or experimental jobs.
 
-- Runtime bắt buộc: test thất bại phải làm pull request không đạt.
-- Runtime đang đánh giá: kết quả được báo riêng, không tự động thay thế runtime bắt buộc.
-- Lỗi runner/registry/network: phân loại là lỗi hạ tầng, retry theo chính sách CI và giữ log.
-- Test flaky: điều tra và sửa nguyên nhân; không dùng retry vô hạn để biến test đỏ thành xanh.
-- Một runtime thất bại: `fail-fast: false` giúp các runtime còn lại vẫn trả kết quả hữu ích.
+- Mandatory runtime: test failures must fail the pull request.
+- Runtime under evaluation: results are reported separately and do not automatically replace mandatory runtimes.
+- Runner/registry/network errors: classify as infrastructure failures, retry per CI policy, and retain logs.
+- Flaky tests: investigate and fix the root cause; do not use unlimited retries to turn red tests green.
+- Single runtime failure: `fail-fast: false` lets the remaining runtimes still produce useful results.
 
-Đặt tên job có cả mục tiêu và runtime, ví dụ `unit-tests-jdk21`, `unit-tests-jdk25`, `artifact-smoke-jdk21`. Điều này giúp reviewer và branch protection hiểu check nào bắt buộc.
+Name jobs with both the goal and runtime, such as `unit-tests-jdk21`, `unit-tests-jdk25`, `artifact-smoke-jdk21`. This helps reviewers and branch protection rules understand which checks are mandatory.
 
-Không đặt `continue-on-error` cho toàn bộ matrix nếu runtime trong đó là cam kết hỗ trợ. Làm vậy có thể khiến CI xanh dù một phần contract đã hỏng.
+Do not set `continue-on-error` on the entire matrix if the runtimes in it are committed support targets. Doing so can let CI pass even when part of the contract is broken.
 
-## 9. Tối ưu chi phí CI mà không bỏ sót runtime
+## 9. Optimizing CI Cost Without Missing Runtimes
 
-Ma trận đầy đủ trên mọi pull request có thể tốn thời gian. Có thể chia tầng:
+Running the full matrix on every pull request can be time-consuming. You can tier it:
 
 ### Pull request
 
-- Compile với release tối thiểu được hỗ trợ.
-- Unit test trên runtime tối thiểu và runtime mới nhất được chứng nhận.
-- Smoke test artifact trên các runtime bắt buộc.
-- Integration test quan trọng theo tập dịch vụ đại diện.
+- Compile with the minimum supported release.
+- Unit tests on the minimum runtime and latest certified runtime.
+- Artifact smoke tests on mandatory runtimes.
+- Key integration tests against a representative set of services.
 
 ### Nightly
 
-- Chạy toàn bộ integration/contract suite trên mọi runtime bắt buộc.
-- Chạy thêm vendor/OS/architecture matrix nếu dự án hỗ trợ.
-- Kiểm tra dependency update và build reproducibility.
-- Chạy test stress/soak có thời lượng dài.
+- Full integration/contract suite on all mandatory runtimes.
+- Additional vendor/OS/architecture matrix if supported by the project.
+- Dependency update checks and build reproducibility checks.
+- Long-running stress/soak tests.
 
-### Trước release
+### Pre-release
 
-- Chạy full matrix trên đúng artifact dự kiến phát hành.
-- Chạy security, performance và native compatibility test.
-- Lưu checksum, test report và runtime metadata.
-- Xác nhận tất cả required runtime đều đạt.
+- Full matrix on the exact artifact intended for release.
+- Security, performance, and native compatibility tests.
+- Archive checksums, test reports, and runtime metadata.
+- Confirm all required runtimes pass.
 
-Không bỏ runtime tối thiểu khỏi PR chỉ vì job chậm nếu thay đổi có thể ảnh hưởng binary compatibility. Có thể tối ưu bằng cache, test selection hoặc tách integration suite sang nightly, nhưng vẫn cần required smoke/unit check cho từng runtime được cam kết.
+Do not drop the minimum runtime from PRs just because a job is slow if changes can affect binary compatibility. You can optimize via caching, test selection, or moving heavy integration suites to nightly, while keeping required smoke/unit checks for each committed runtime.
 
-## 10. Đo và ghi nhận runtime thực tế trong job
+## 10. Measuring and Recording the Actual Runtime in Jobs
 
-Mỗi job nên in thông tin runtime để log có thể kiểm tra được:
+Each job should print runtime information so logs are auditable:
 
 ```bash
 java -version
 ./mvnw -version
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew --version
 ./gradlew -q javaToolchains
 ```
 
-Lệnh `java -version` xác nhận Java trên PATH. `mvn -version`/`gradle --version` giúp xác định JVM chạy build tool. Nếu dùng toolchain hoặc test fork riêng, hãy in thêm compiler/test launcher thực tế trong task hoặc build log.
+`java -version` confirms Java on `PATH`. `mvn -version`/`gradle --version` identifies the JVM running the build tool. If using a separate toolchain or test fork, also log the actual compiler/test launcher in the task or build log.
 
-Có thể ghi metadata vào test report:
+You can record metadata in test reports:
 
-- `java.version` và `java.vendor`.
+- `java.version` and `java.vendor`.
 - `os.name`, `os.arch`.
-- Compile release và compiler version.
-- JDK test launcher.
-- Build ID, commit SHA và artifact digest.
+- Compile release and compiler version.
+- Test launcher JDK.
+- Build ID, commit SHA, and artifact digest.
 
-Tránh chỉ ghi một nhãn `JDK 21` mà không lưu vendor/build. Bản cập nhật bảo mật hoặc vendor patch có thể tạo khác biệt quan trọng trong môi trường production.
+Avoid recording only a generic `JDK 21` label without vendor/build details. Security updates or vendor patches can create significant differences in production.
 
-## 11. Kiểm tra API và bytecode compatibility
+## 11. Verifying API and Bytecode Compatibility
 
-### 11.1. Dùng `--release` đúng mục tiêu
+### 11.1. Using `--release` for the right target
 
-Nếu Java 21 là runtime tối thiểu:
+If Java 21 is the minimum runtime:
 
 ```bash
 javac --release 21 ...
 ```
 
-Nếu compile bằng JDK 25 mà không có `--release 21`, compiler có thể cho phép API mới hơn và tạo artifact không còn chạy trên JDK 21. Việc test job JDK 21 có thể phát hiện lỗi linkage/runtime, nhưng compile contract rõ ràng vẫn là lớp bảo vệ sớm hơn.
+If compiled with JDK 25 without `--release 21`, the compiler may allow newer APIs and produce an artifact that no longer runs on JDK 21. A JDK 21 test job may catch linkage/runtime errors, but an explicit compile contract is an earlier line of defense.
 
-### 11.2. Dependency cũng phải hỗ trợ runtime tối thiểu
+### 11.2. Dependencies must also support the minimum runtime
 
-`--release` chỉ ràng buộc API Java SE khi compile source của dự án. Nó không đảm bảo mọi dependency đã tải về đều có bytecode/API tương thích với runtime tối thiểu. Kiểm tra:
+`--release` only constrains Java SE APIs when compiling the project's own sources. It does not guarantee every downloaded dependency has bytecode/APIs compatible with the minimum runtime. Check:
 
-- Class file version của dependency.
-- API JDK mà dependency gọi.
-- Multi-release JAR và lựa chọn class theo runtime.
-- Native library theo OS/architecture.
-- Reflection/JDK internals và module access.
-- Agent hoặc plugin cần runtime JDK riêng.
+- Class file version of dependencies.
+- JDK APIs called by dependencies.
+- Multi-release JARs and runtime-based class selection.
+- Native libraries by OS/architecture.
+- Reflection/JDK internals and module access.
+- Agents or plugins requiring a specific runtime JDK.
 
-Chạy integration test trên runtime tối thiểu là cách quan trọng để phát hiện `UnsupportedClassVersionError`, `NoSuchMethodError`, `NoClassDefFoundError`, `IllegalAccessError` và lỗi provider/native.
+Running integration tests on the minimum runtime is a critical way to catch `UnsupportedClassVersionError`, `NoSuchMethodError`, `NoClassDefFoundError`, `IllegalAccessError`, and provider/native failures.
 
-### 11.3. Multi-release JAR
+### 11.3. Multi-release JARs
 
-Thư viện có thể phát hành multi-release JAR với implementation khác nhau theo phiên bản Java. Nếu dự án dùng loại artifact này, chạy test trên từng runtime để xác minh đúng class variant được chọn. Không chỉ kiểm tra bytecode của class ở thư mục gốc.
+Libraries may ship multi-release JARs with different implementations per Java version. If the project uses this kind of artifact, run tests on each runtime to verify the right class variant is selected. Do not inspect only the bytecode of classes in the root directory.
 
-## 12. Matrix cho ứng dụng và thư viện có mục tiêu khác nhau
+## 12. Matrices for Applications vs. Libraries Have Different Goals
 
-| Loại dự án | Điều cần chứng minh |
+| Project type | What to prove |
 |---|---|
-| Ứng dụng triển khai trên một runtime | Runtime production được chứng nhận và runtime nâng cấp tiếp theo nếu có kế hoạch |
-| Ứng dụng hỗ trợ nhiều runtime | Cùng artifact hoặc từng artifact theo contract chạy trên mọi runtime đã công bố |
-| Thư viện Java | Bytecode/API tương thích với runtime tối thiểu và test trên các runtime hỗ trợ |
-| Plugin/agent | Có thể nạp và hoạt động trên từng JVM/vendor được hỗ trợ |
-| Native/JNI application | JDK, OS, architecture và native binary khớp nhau |
+| Single-runtime deployed application | Certified production runtime and next planned upgrade runtime if any |
+| Multi-runtime supported application | Same artifact or per-contract artifacts run on every published runtime |
+| Java library | Bytecode/API compatible with minimum runtime and tested across supported runtimes |
+| Plugin/agent | Can be loaded and operate on every supported JVM/vendor |
+| Native/JNI application | JDK, OS, architecture, and native binaries match |
 
-Thư viện thường cần đặc biệt chú ý `--release` và runtime tối thiểu vì người dùng có thể tích hợp nó vào ứng dụng với JDK khác. Ứng dụng nội bộ có thể tập trung vào runtime production và runtime nâng cấp tiếp theo.
+Libraries typically require special attention to `--release` and minimum runtime because users may integrate them into applications on different JDKs. Internal applications can focus on the production runtime and the next upgrade runtime.
 
-## 13. Mở rộng và thu hẹp ma trận theo vòng đời hỗ trợ
+## 13. Expanding and Shrinking the Matrix Over the Support Lifecycle
 
-Support matrix cần được duy trì như một phần của chính sách phát hành:
+The support matrix should be maintained as part of release policy:
 
-1. Xác định runtime mới được đề xuất hỗ trợ và kiểm tra dependency/tooling.
-2. Thêm job thử nghiệm để thu thập lỗi mà chưa thay đổi contract.
-3. Chạy full suite và performance test trên runtime mới.
-4. Cập nhật tài liệu support policy và deployment image.
-5. Chuyển job thành required check khi chính thức cam kết hỗ trợ.
-6. Khi ngừng hỗ trợ runtime cũ, thông báo trước, cập nhật release notes và loại bỏ job sau thời điểm chính sách có hiệu lực.
+1. Identify a newly proposed runtime to support and check dependencies/tooling.
+2. Add an experimental job to gather failures without changing the contract yet.
+3. Run the full suite and performance tests on the new runtime.
+4. Update support policy docs and deployment images.
+5. Promote the job to a required check once support is officially committed.
+6. When retiring an old runtime, announce in advance, update release notes, and remove the job after the policy effective date.
 
-Không bỏ runtime khỏi matrix chỉ vì một job thường xuyên đỏ. Cần xác định đó là lỗi sản phẩm, dependency, môi trường hay runtime đã được chính sách ngừng hỗ trợ.
+Do not remove a runtime from the matrix merely because a job fails frequently. Determine whether the cause is a product bug, dependency issue, environment issue, or a runtime that has officially reached end-of-support under policy.
 
-## 14. Checklist thiết kế CI matrix
+## 14. CI Matrix Design Checklist
 
-- Công bố runtime tối thiểu và danh sách JDK được hỗ trợ.
-- Chỉ đưa vào matrix những runtime còn nằm trong support policy.
-- Phân biệt build JDK, compile release, test runtime và production runtime.
-- Dùng `--release` tương ứng với runtime tối thiểu mà source/API cam kết.
-- Chọn build/test từng JDK hoặc build-once/test-many theo mục tiêu rõ ràng.
-- Nếu build-once/test-many, dùng cùng artifact/image digest trong mọi job.
-- Đảm bảo test process thực sự chạy bằng JDK được ghi ở matrix.
-- Kiểm tra Maven/Gradle wrapper, compiler, Surefire/Failsafe và plugin hỗ trợ JDK matrix.
-- Dùng `fail-fast: false` khi cần kết quả của mọi runtime; giữ runtime bắt buộc làm required checks.
-- Chỉ dùng continue-on-error cho runtime thử nghiệm có chủ đích.
-- Cache dependency có key phù hợp; không tái sử dụng compile output sai runtime.
-- Ghi JDK vendor/build, OS/architecture, commit SHA và artifact digest.
-- Chạy unit/smoke trên pull request; full integration/performance theo lịch và trước release.
-- Kiểm tra dependency bytecode, JDK API, multi-release JAR và native library.
-- Cập nhật ma trận khi support policy thay đổi và thông báo rõ thời điểm bỏ runtime.
+- Publish the minimum runtime and list of supported JDKs.
+- Include only runtimes still within the support policy in the matrix.
+- Distinguish build JDK, compile release, test runtime, and production runtime.
+- Use `--release` matching the minimum runtime committed by sources/APIs.
+- Choose per-JDK build/test or build-once/test-many based on explicit goals.
+- If build-once/test-many, use the exact same artifact/image digest across all jobs.
+- Ensure test processes actually run on the JDK listed in the matrix.
+- Verify Maven/Gradle wrapper, compiler, Surefire/Failsafe, and plugins support the matrix JDKs.
+- Use `fail-fast: false` when results from all runtimes are needed; keep mandatory runtimes as required checks.
+- Only use `continue-on-error` intentionally for experimental runtimes.
+- Cache dependencies with appropriate keys; do not reuse compile outputs from the wrong runtime.
+- Log JDK vendor/build, OS/architecture, commit SHA, and artifact digest.
+- Run unit/smoke tests on pull requests; full integration/performance tests on schedule and pre-release.
+- Inspect dependency bytecode, JDK APIs, multi-release JARs, and native libraries.
+- Update the matrix when support policy changes and clearly announce runtime retirement dates.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design Principles
 
-- Ma trận CI phải phản ánh runtime mà sản phẩm thực sự cam kết hỗ trợ.
-- Java release kiểm soát API/bytecode; test matrix xác minh hành vi trên runtime.
-- Với Java 21 làm baseline, compile bằng `--release 21` và test trên các JDK từ 21 trở lên đã được chứng nhận.
-- Build/test từng JDK giúp kiểm tra toolchain; build một lần/test nhiều runtime giúp kiểm tra cùng một binary.
-- Không để job thử nghiệm che khuất lỗi của runtime bắt buộc.
-- Không để cache làm các job vô tình dùng output compile hoặc artifact khác nhau.
-- Giữ ma trận nhỏ, có chủ đích và cập nhật theo vòng đời hỗ trợ.
-- Lưu lại runtime thực tế, test report và digest để kết quả CI có thể kiểm chứng.
+- The CI matrix must reflect the runtimes the product actually commits to supporting.
+- Java release controls API/bytecode; the test matrix verifies runtime behavior.
+- With Java 21 as baseline, compile with `--release 21` and test on certified JDKs from 21 onward.
+- Per-JDK build/test checks the toolchain; build-once/test-many checks the exact same binary.
+- Do not let experimental jobs obscure failures on mandatory runtimes.
+- Do not let caching cause jobs to accidentally use mismatched compile outputs or artifacts.
+- Keep the matrix small, intentional, and updated along the support lifecycle.
+- Retain actual runtime info, test reports, and digests so CI results are verifiable.
 
-CI matrix không phải danh sách JDK dài nhất có thể chạy. Nó là cách kiểm chứng contract tương thích đã công bố. Khi tách rõ compiler release và runtime test, dùng đúng artifact, đồng thời đặt required checks theo support policy, nhóm phát triển có thể nâng JDK và phát hành Java 21 với bằng chứng đáng tin cậy trên từng môi trường được hỗ trợ.
+A CI matrix is not the longest list of JDKs you can run. It is how you verify your published compatibility contract. By separating compiler release from runtime testing, using the right artifact, and setting required checks per support policy, teams can upgrade JDKs and ship Java 21 with trustworthy evidence across every supported environment.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle — Java SE 21 `javac` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): `--release`, source level và bytecode target.
-- [Oracle — Java SE 21 Migration Guide](https://docs.oracle.com/en/java/javase/21/migrate/): thay đổi cần kiểm tra khi chuyển runtime lên Java 21.
-- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): cấu hình release cho Maven compilation.
-- [Maven Toolchains Guide](https://maven.apache.org/guides/mini/guide-using-toolchains.html): chọn JDK toolchain cho build Maven.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): cấu hình JDK cho compile và test task.
-- [Gradle — Testing in Java Projects](https://docs.gradle.org/current/userguide/java_testing.html): cấu hình test task và Java launcher.
-- [GitHub Actions — Running Variations of Jobs in a Workflow](https://docs.github.com/en/actions/using-jobs/using-a-matrix-for-your-jobs): matrix strategy, include/exclude và fail-fast.
-- [JEP 223 — New Version-String Scheme](https://openjdk.org/jeps/223): quy tắc version string của Java hiện đại.
+- [Oracle — Java SE 21 `javac` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): `--release`, source level, and bytecode target.
+- [Oracle — Java SE 21 Migration Guide](https://docs.oracle.com/en/java/javase/21/migrate/): changes to check when moving runtime to Java 21.
+- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): configuring release for Maven compilation.
+- [Maven Toolchains Guide](https://maven.apache.org/guides/mini/guide-using-toolchains.html): selecting a JDK toolchain for Maven builds.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): configuring JDKs for compile and test tasks.
+- [Gradle — Testing in Java Projects](https://docs.gradle.org/current/userguide/java_testing.html): configuring test tasks and Java launchers.
+- [GitHub Actions — Running Variations of Jobs in a Workflow](https://docs.github.com/en/actions/using-jobs/using-a-matrix-for-your-jobs): matrix strategy, include/exclude, and fail-fast.
+- [JEP 223 — New Version-String Scheme](https://openjdk.org/jeps/223): modern Java version string conventions.

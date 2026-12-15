@@ -1,18 +1,18 @@
-# Nhập tự động các kiểu công khai được export bởi `java.base`
+# Automatic Import of Public Types Exported by `java.base`
 
-Trong Java thông thường, trình biên dịch tự động nhập các kiểu công khai trong `java.lang`, nhưng lập trình viên phải khai báo `import` cho những package khác. Các chương trình nhỏ vì thế vẫn cần nhiều dòng khai báo trước khi thể hiện được logic chính.
+In ordinary Java, the compiler automatically imports public types in `java.lang`, while programmers must declare `import` statements for other packages. Small programs therefore still require several lines of declarations before expressing the main logic.
 
-Compact source file giải quyết phần việc lặp lại này. Một compact source file có thể khai báo trường và phương thức trực tiếp ở cấp cao nhất, không cần viết lớp bao quanh. Trình biên dịch tạo một lớp cấp cao nhất ngầm định cho các thành viên đó. Lớp ngầm định này tự động nhập theo nhu cầu tất cả kiểu lớp và interface cấp cao nhất có phạm vi `public` trong mọi package được module `java.base` export.
+Compact source files eliminate this repetitive work. A compact source file can declare fields and methods directly at the top level, without writing an enclosing class. The compiler creates an implicitly declared top-level class for those members. This implicit class automatically imports on demand all `public` top-level classes and interfaces in every package exported by the `java.base` module.
 
-Quy tắc này đặc biệt hữu ích cho chương trình một tệp, ví dụ minh họa API, bài thực hành và công cụ dòng lệnh nhỏ. Người viết có thể tập trung vào xử lý dữ liệu mà không phải liệt kê hàng loạt package nền tảng.
+This rule is especially useful for single-file programs, API examples, exercises, and small command-line utilities. Writers can focus on data processing without listing a long list of foundational packages.
 
-## 1. Phạm vi của cơ chế nhập tự động
+## 1. Scope of the Automatic Import Mechanism
 
-`java.base` là module nền tảng mà mọi module Java đều phụ thuộc trực tiếp hoặc ngầm định. Module này export các package cốt lõi như `java.lang`, `java.io`, `java.math`, `java.net`, `java.nio.file`, `java.time`, `java.util`, `java.util.function` và `java.util.stream`.
+`java.base` is the foundational module that every Java module depends on directly or implicitly. This module exports core packages such as `java.lang`, `java.io`, `java.math`, `java.net`, `java.nio.file`, `java.time`, `java.util`, `java.util.function`, and `java.util.stream`.
 
-Trong compact source file, các kiểu công khai cấp cao nhất thuộc những package được export đó có thể được tham chiếu bằng tên đơn giản. Ví dụ:
+In a compact source file, top-level public types belonging to those exported packages can be referenced by simple name. For example:
 
-| Package được export bởi `java.base` | Một số kiểu có thể dùng trực tiếp |
+| Package Exported by `java.base` | Examples of Directly Usable Types |
 | --- | --- |
 | `java.lang` | `String`, `System`, `Math`, `Integer` |
 | `java.util` | `List`, `Map`, `Set`, `Optional` |
@@ -22,17 +22,17 @@ Trong compact source file, các kiểu công khai cấp cao nhất thuộc nhữ
 | `java.math` | `BigDecimal`, `BigInteger` |
 | `java.io` | `File`, `IOException`, `BufferedReader` |
 
-Về mặt ngôn ngữ, đây là một dạng nhập theo nhu cầu (*on-demand import*). Có thể hình dung trình biên dịch xử lý compact source file như thể có khai báo sau ở đầu tệp:
+In language terms, this is a form of *on-demand import*. You can think of the compiler processing a compact source file as if the following declaration appeared at the top of the file:
 
 ```java
 import module java.base;
 ```
 
-Khai báo tương đương này giúp giải thích phạm vi của tính năng; người viết compact source file không cần thêm nó vì việc nhập đã được thực hiện ngầm định.
+This equivalent declaration helps explain the feature's scope; authors of compact source files do not need to add it because the import is performed implicitly.
 
-## 2. Ví dụ sử dụng không cần khai báo `import`
+## 2. Example Usage Without Declaring `import`
 
-Đoạn mã sau dùng các kiểu thuộc nhiều package khác nhau trong `java.base`:
+The following code uses types from several different packages within `java.base`:
 
 ```java
 void main() {
@@ -54,39 +54,39 @@ void main() {
 }
 ```
 
-Tệp không khai báo `import`, nhưng vẫn sử dụng được:
+The file declares no `import`, yet still uses:
 
-- `List` và `Map` từ `java.util`;
-- `Collectors` từ `java.util.stream`;
-- `Path` từ `java.nio.file`;
-- `LocalDate` từ `java.time`;
-- `BigDecimal` từ `java.math`;
-- `String` và `System` từ `java.lang`.
+- `List` and `Map` from `java.util`;
+- `Collectors` from `java.util.stream`;
+- `Path` from `java.nio.file`;
+- `LocalDate` from `java.time`;
+- `BigDecimal` from `java.math`;
+- `String` and `System` from `java.lang`.
 
-Các kiểu này đều là kiểu công khai cấp cao nhất trong package được `java.base` export. Việc nhập tự động chỉ giúp rút gọn tên kiểu trong mã nguồn; cách gọi phương thức, kiểm tra kiểu, xử lý ngoại lệ và các quy tắc Java còn lại vẫn giữ nguyên.
+These types are all top-level public types in packages exported by `java.base`. Automatic import only shortens type names in source code; method invocations, type checking, exception handling, and all other Java rules remain unchanged.
 
-## 3. Giới hạn cần hiểu đúng
+## 3. Limitations to Understand Correctly
 
-Tính năng này không có nghĩa là mọi API trong JDK đều được nhập tự động. Phạm vi phụ thuộc vào những package mà `java.base` export.
+This feature does not mean every API in the JDK is automatically imported. Scope depends on which packages `java.base` exports.
 
-- **Chỉ áp dụng cho compact source file.** Một lớp được khai báo theo cách thông thường không tự động nhận các kiểu từ `java.util`, `java.time` hay package khác ngoài `java.lang`.
-- **Chỉ nhập kiểu công khai cấp cao nhất.** Kiểu không công khai và package không được export không trở nên truy cập được nhờ cơ chế này.
-- **Không bao gồm module khác.** Các API như `java.sql` hoặc `java.awt` thuộc module khác, vì vậy vẫn cần khai báo import phù hợp. Thư viện bên thứ ba cũng cần được import và cấu hình dependency như bình thường.
-- **Không phải static import.** Cơ chế nhập kiểu không tự đưa các phương thức hoặc trường static vào phạm vi tên đơn giản. Muốn gọi thành viên static mà không ghi tên lớp, cần một khai báo `import static` phù hợp.
-- **Tên kiểu trùng nhau vẫn cần được phân giải.** Nếu nhiều kiểu có cùng tên đơn giản xuất hiện trong phạm vi import, hãy dùng tên đầy đủ hoặc khai báo import tường minh để làm rõ kiểu cần tham chiếu.
+- **Applies only to compact source files.** A class declared in the ordinary way does not automatically receive types from `java.util`, `java.time`, or other packages outside `java.lang`.
+- **Imports only top-level public types.** Non-public types and unexported packages do not become accessible through this mechanism.
+- **Does not include other modules.** APIs such as `java.sql` or `java.awt` belong to other modules, so appropriate import declarations are still required. Third-party libraries also need normal imports and dependency configuration.
+- **Not a static import.** Type importing does not bring static methods or static fields into simple-name scope. To call static members without writing the class name, an appropriate `import static` declaration is needed.
+- **Colliding type names still require disambiguation.** If multiple types sharing the same simple name appear in import scope, use a fully qualified name or explicit import declaration to clarify which type is referenced.
 
-Điểm phân biệt quan trọng là `java.base` export package nào, chứ không phải package đó có tên bắt đầu bằng `java.` hay không. Không nên hiểu tính năng này là một wildcard đệ quy cho toàn bộ thư viện chuẩn.
+The key criterion is which packages `java.base` exports, not whether a package name starts with `java.`. Do not view this feature as a recursive wildcard for the entire standard library.
 
-## 4. Phân biệt compact source file, lớp thông thường và module import
+## 4. Distinguishing Compact Source Files, Ordinary Classes, and Module Imports
 
-Có hai cơ chế liên quan nhưng có phạm vi sử dụng khác nhau:
+There are two related mechanisms with different usage scopes:
 
-| Cách viết | Các kiểu được nhập tự động | Cách dùng thêm API của `java.base` |
+| Style | Automatically Imported Types | How to Use Additional `java.base` APIs |
 | --- | --- | --- |
-| Compact source file | Các kiểu công khai cấp cao nhất trong mọi package được `java.base` export, ngoài quy tắc nhập `java.lang` chung | Không cần khai báo thêm |
-| Lớp thông thường | Các kiểu công khai trong `java.lang` | Khai báo `import` theo package hoặc dùng `import module java.base;` trên JDK hỗ trợ chính thức |
+| Compact source file | Top-level public types in all packages exported by `java.base`, beyond the general `java.lang` import rule | No extra declaration needed |
+| Ordinary class | Public types in `java.lang` | Declare per-package `import` or use `import module java.base;` on JDKs with official support |
 
-Từ Java 25, `import module java.base;` là cú pháp chính thức theo JEP 511. Cú pháp này có thể dùng trong một compilation unit thông thường để nhập theo nhu cầu các kiểu công khai cấp cao nhất từ những package được module chỉ định export:
+Starting in Java 25, `import module java.base;` is official syntax under JEP 511. This syntax can be used in an ordinary compilation unit to import on demand top-level public types from packages exported by the specified module:
 
 ```java
 import module java.base;
@@ -102,53 +102,53 @@ class ProductReport {
 }
 ```
 
-Trong ví dụ này, lớp vẫn được khai báo tường minh. Dòng `import module java.base;` là khai báo do lập trình viên viết, khác với việc compact source file tự động có cùng phạm vi nhập. Module import cũng không tự động nhập các thành viên static.
+In this example, the class is still declared explicitly. The `import module java.base;` line is a programmer-written declaration, differing from a compact source file automatically having the same import scope. Module imports also do not auto-import static members.
 
-## 5. Lịch sử phiên bản và trạng thái hiện tại
+## 5. Version History and Current Status
 
-Quy tắc nhập tự động các kiểu từ `java.base` được bổ sung trong quá trình phát triển của tính năng lớp được khai báo ngầm định và phương thức `main` dạng instance:
+The automatic import rule for `java.base` types was added during the evolution of implicitly declared classes and instance `main` methods:
 
-| Phiên bản | JEP | Trạng thái liên quan |
+| Version | JEP | Related Status |
 | --- | --- | --- |
-| Java 23 | JEP 477 | Lần preview thứ ba của implicitly declared classes và instance main methods; bổ sung nhập tự động các kiểu công khai từ package được `java.base` export |
-| Java 24 | JEP 495 | Preview lần thứ tư của tính năng nguồn đơn giản và instance main methods |
-| Java 25 | JEP 512 | Compact source files và instance main methods trở thành tính năng chính thức |
+| Java 23 | JEP 477 | Third preview of implicitly declared classes and instance main methods; added automatic import of public types from packages exported by `java.base` |
+| Java 24 | JEP 495 | Fourth preview of simple source files and instance main methods |
+| Java 25 | JEP 512 | Compact source files and instance main methods became an official feature |
 
-Vì vậy, khi dùng Java 23, đây vẫn là tính năng preview. Có thể biên dịch và chạy thử bằng JDK 23 với cờ bật preview:
+Thus, when using Java 23, this was still a preview feature. It could be compiled and tested on JDK 23 with the preview flag enabled:
 
 ```shell
 javac --enable-preview --release 23 Main.java
 java --enable-preview Main
 ```
 
-Từ Java 25, compact source files và quy tắc nhập tự động `java.base` đã ổn định; không cần bật preview:
+Starting in Java 25, compact source files and the `java.base` automatic import rule are stable; no preview flag is needed:
 
 ```shell
 javac Main.java
 java Main
 ```
 
-Module Import Declarations là một JEP riêng. Tính năng này xuất hiện dưới dạng preview trong Java 23 theo JEP 476, được preview lại trong Java 24 và trở thành chính thức trong Java 25 theo JEP 511. Không nên nhầm mốc ổn định của module import với mốc ổn định của compact source files: hai tính năng liên quan nhưng có vòng đời JEP riêng.
+Module Import Declarations is a separate JEP. That feature appeared in preview in Java 23 under JEP 476, was re-previewed in Java 24, and became official in Java 25 under JEP 511. Do not confuse the stabilization milestone of module imports with that of compact source files: the two features are related yet have separate JEP lifecycles.
 
-### Lưu ý về API nhập xuất console trong preview Java 23
+### Note on Console I/O API in Java 23 Preview
 
-Ở preview Java 23, implicitly declared class còn tự động nhập các phương thức static của `java.io.IO`, cho phép gọi trực tiếp `println(...)`, `print(...)` hoặc `readln(...)`. Chi tiết này đã thay đổi trước khi tính năng được hoàn thiện ở Java 25: lớp `IO` chuyển sang package `java.lang`, và các phương thức static của lớp này không còn được nhập tự động. Với JDK hiện hành, hãy gọi `IO.println(...)` hoặc `System.out.println(...)`; nếu muốn gọi phương thức không kèm tên lớp thì phải khai báo static import rõ ràng.
+In the Java 23 preview, an implicitly declared class also automatically imported static methods of `java.io.IO`, allowing direct calls to `println(...)`, `print(...)`, or `readln(...)`. This detail changed before the feature was finalized in Java 25: the `IO` class moved to the `java.lang` package, and its static methods are no longer automatically imported. With current JDKs, call `IO.println(...)` or `System.out.println(...)`; if wanting to call methods without a class name, declare an explicit static import.
 
-Lưu ý này quan trọng khi đọc ví dụ Java 23 cũ: một lời gọi `println(...)` không có tên lớp có thể phụ thuộc vào hành vi preview đã thay đổi. Quy tắc nhập tự động các kiểu từ package được `java.base` export vẫn được giữ lại trong phiên bản chính thức.
+This note is important when reading older Java 23 examples: an unqualified `println(...)` call may depend on preview behavior that has changed. The rule automatically importing types from packages exported by `java.base` was retained in the official release.
 
-## 6. Khi nào nên sử dụng
+## 6. When Should It Be Used?
 
-Compact source file phù hợp với chương trình nhỏ, ví dụ hướng dẫn, thử nghiệm API hoặc tiện ích một tệp. Việc tự động nhập `java.base` giúp các ví dụ có `List`, `Map`, `Path`, `LocalDate` hay `Stream` ngắn gọn hơn và giảm phần khai báo không liên quan đến mục tiêu bài học.
+Compact source files suit small programs, tutorial examples, API experiments, or single-file utilities. Automatic `java.base` import keeps examples using `List`, `Map`, `Path`, `LocalDate`, or `Stream` concise and cuts declarations unrelated to the lesson's objective.
 
-Khi chương trình phát triển thành nhiều lớp, package hoặc module, lớp được khai báo tường minh cùng import tường minh thường giúp người đọc nhận ra dependency ngay tại đầu tệp. Nếu muốn rút gọn import trong lớp thông thường, có thể cân nhắc `import module java.base;` trên JDK 25 trở lên. Với API thuộc module khác, cần import module hoặc package tương ứng và bảo đảm module đó được cấu hình trong môi trường biên dịch, chạy.
+As a program grows into multiple classes, packages, or modules, explicitly declared classes with explicit imports typically help readers recognize dependencies right at the top of the file. If wanting shorter imports in an ordinary class, `import module java.base;` can be considered on JDK 25 and later. For APIs in other modules, import the matching module or package and ensure that module is configured in the compile and run environment.
 
-Trước khi dựa vào cơ chế nhập tự động, hãy kiểm tra ba điểm: tệp có thực sự là compact source file hay không; kiểu cần dùng có thuộc package được `java.base` export hay không; và JDK đang dùng có hỗ trợ tính năng ở trạng thái chính thức hay vẫn yêu cầu preview.
+Before relying on automatic import, check three points: whether the file is truly a compact source file; whether the needed type belongs to a package exported by `java.base`; and whether the JDK in use supports the feature as official or still requires preview.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) — mô tả trạng thái preview trong Java 23.
-- [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — đặc tả tính năng được hoàn thiện trong Java 25.
-- [JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476) và [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — vòng đời riêng của cú pháp `import module`.
-- [Java 23: Implicitly Declared Classes and Instance Main Methods](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — mô tả hành vi trong bản preview Java 23.
-- [Java 25: Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — mô tả quy tắc nhập tự động `java.base` trong bản chính thức.
-- [Java 26: Module Import Declarations](https://docs.oracle.com/en/java/javase/26/language/module-import-declarations.html) — mô tả cú pháp module import trong phiên bản ổn định.
+- [JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477) — describes preview status in Java 23.
+- [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) — specification of the feature finalized in Java 25.
+- [JEP 476: Module Import Declarations (Preview)](https://openjdk.org/jeps/476) and [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — separate lifecycle of the `import module` syntax.
+- [Java 23: Implicitly Declared Classes and Instance Main Methods](https://docs.oracle.com/en/java/javase/23/language/implicitly-declared-classes-and-instance-main-methods.html) — describes behavior in the Java 23 preview release.
+- [Java 25: Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html) — describes `java.base` automatic import rules in the official release.
+- [Java 26: Module Import Declarations](https://docs.oracle.com/en/java/javase/26/language/module-import-declarations.html) — describes module import syntax in the stable release.

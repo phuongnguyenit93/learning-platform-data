@@ -1,10 +1,10 @@
-# Giới hạn với primitive, void và array class khi khởi tạo và sinh mã (Java 15)
+# Restrictions with Primitive, void, and Array Classes in Initialization and Code Generation (Java 15)
 
-> **Mục tiêu:** Phân biệt những loại `Class<?>` mà Java dùng để mô tả **primitive**, `void`, **array** và **hidden class**; hiểu giới hạn của `MethodHandles.Lookup.defineHiddenClass` và `privateLookupIn`; biết cách **tạo array có phần tử thuộc hidden class** dù bản thân array class không bao giờ hidden. Nội dung thuộc mảng **Khởi tạo và sinh mã**, tập trung các cơ chế **vẫn đang áp dụng trên Java hiện đại**. Tất cả ví dụ chạy trên **Java 17+** và không cần bật preview hay dùng API legacy.
+> **Objective:** Distinguish the kinds of `Class<?>` that Java uses to represent **primitives**, `void`, **arrays**, and **hidden classes**; understand the restrictions of `MethodHandles.Lookup.defineHiddenClass` and `privateLookupIn`; and learn how to **create an array whose elements are of a hidden class** even though the array class itself is never hidden. This content belongs to **Initialization and Code Generation**, focusing on mechanisms **still applicable in modern Java**. All examples run on **Java 17+** without enabling preview features or using legacy APIs.
 
-## 1. Một `Class<?>` không nhất thiết là một class file
+## 1. A `Class<?>` Does Not Necessarily Have a Class File
 
-`java.lang.Class` đại diện cho nhiều loại thực thể ở runtime: class/interface thông thường, primitive type, `void`, array class và hidden class. Nhưng API `Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` (chuẩn hóa từ JDK 15 bằng JEP 371) chỉ định nghĩa được **non-array class/interface** từ **class-file bytes hợp lệ**.
+`java.lang.Class` represents several kinds of runtime entities: ordinary classes/interfaces, primitive types, `void`, array classes, and hidden classes. However, `Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` (standardized in JDK 15 via JEP 371) can only define a **non-array class/interface** from **valid class-file bytes**.
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -13,86 +13,86 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hiddenType = hiddenLookup.lookupClass();
 ~~~
 
-Đoạn trên **không phải chương trình độc lập**. Nó giả định `lookup` có **full privilege access**, class file trong `classFileBytes` khai báo **cùng package với lookup class**, và bytes được JVM chấp nhận. `initialize=true` điều khiển việc khởi tạo class, **không tạo instance**.
+The snippet above **is not a standalone program**. It assumes `lookup` has **full privilege access**, the class file in `classFileBytes` declares **the same package as the lookup class**, and the bytes are accepted by the JVM. `initialize=true` controls class initialization, **not instance creation**.
 
-Không thể đưa vào API này một primitive `int`, `boolean`, kiểu `void` hoặc bản thân `String[]` để “định nghĩa thành hidden class”. Các thực thể ấy có `Class<?>` mirrors nhưng không có một **non-array class file** riêng diễn tả chính chúng, như class `Generated.class`.
+You cannot pass a primitive `int`, `boolean`, `void`, or `String[]` itself to this API to “define it as a hidden class”. Those entities have `Class<?>` mirrors, yet they do not have a separate **non-array class file** describing themselves, like `Generated.class`.
 
-**Đừng nhầm:** Một hidden class vẫn **được phép có field/parameter/method return type** là primitive, array hoặc `void` ở các vị trí hợp lệ. Điều bị hạn chế là **loại thực thể được JVM định nghĩa từ bytes**, không phải mọi kiểu xuất hiện bên trong chữ ký của class đó.
+**Do not confuse:** A hidden class **is still allowed to have fields/parameters/method return types** that are primitives, arrays, or `void` in valid positions. What is restricted is **the kind of entity defined by the JVM from bytes**, not every type appearing inside that class's signatures.
 
-## 2. Bốn phép kiểm tra type cần biết
+## 2. Four Type Checks to Know
 
-- `Class.isPrimitive()`: kiểm tra primitive type **hoặc `void.class`**. Kết quả `void.class.isPrimitive() == true` là một chi tiết dễ bất ngờ.
-- `Class.isArray()`: kiểm tra array class, bất kể element type là primitive hay reference.
-- `Class.isHidden()`: kiểm tra **chính thực thể đang mô tả** có phải hidden class/interface không.
-- `Class.getComponentType()`: trả `Class<?>` của component trực tiếp nếu đây là array class, còn non-array nhận `null`.
+- `Class.isPrimitive()`: checks for primitive types **or `void.class`**. The result `void.class.isPrimitive() == true` is an easy detail to find surprising.
+- `Class.isArray()`: checks for array classes, regardless of whether the element type is primitive or reference.
+- `Class.isHidden()`: checks whether **the described entity itself** is a hidden class/interface.
+- `Class.getComponentType()`: returns the `Class<?>` of the direct component if this is an array class, or `null` for non-arrays.
 
-| Type mirror | Primitive? | Array? | Hidden? | Giải thích |
+| Type mirror | Primitive? | Array? | Hidden? | Explanation |
 | --- | --- | --- | --- | --- |
 | `int.class` | `true` | `false` | `false` | Primitive |
 | `double.class` | `true` | `false` | `false` | Primitive |
-| `void.class` | `true` | `false` | `false` | Void mirror, không có giá trị để lưu |
-| `String.class` | `false` | `false` | `false` | Reference class bình thường |
-| `int[].class` | `false` | `true` | `false` | Array class có component primitive |
-| `String[].class` | `false` | `true` | `false` | Array class có component reference |
-| `String[][].class` | `false` | `true` | `false` | Array nhiều chiều |
-| `hiddenType` từ `defineHiddenClass` | `false` | `false` | `true` | Hidden class/interface |
-| `hiddenType.arrayType()` | `false` | `true` | `false` | Array có element hidden |
+| `void.class` | `true` | `false` | `false` | Void mirror, no value to store |
+| `String.class` | `false` | `false` | `false` | Normal reference class |
+| `int[].class` | `false` | `true` | `false` | Array class with primitive component |
+| `String[].class` | `false` | `true` | `false` | Array class with reference component |
+| `String[][].class` | `false` | `true` | `false` | Multidimensional array |
+| `hiddenType` from `defineHiddenClass` | `false` | `false` | `true` | Hidden class/interface |
+| `hiddenType.arrayType()` | `false` | `true` | `false` | Array with hidden element |
 
-**Hai kết luận cần ghi nhớ:** `int[].class` không phải primitive dù component là `int`; một array có **hidden element type** vẫn không phải hidden class. Do đó `arrayClass.isHidden()` không kiểm tra được liệu **component của array** có hidden hay không.
+**Two takeaways to remember:** `int[].class` is not primitive even though its component is `int`; an array with a **hidden element type** is still not a hidden class. Consequently, `arrayClass.isHidden()` does not check whether **the array's component** is hidden.
 
-## 3. Primitive và void: không tạo được hidden primitive/void
+## 3. Primitives and `void`: Hidden Primitives/Void Cannot Be Created
 
-Các primitive types gồm `boolean`, `byte`, `short`, `char`, `int`, `long`, `float` và `double`. Chúng có ngữ nghĩa được JVM xác định trực tiếp. `int.class` là đối tượng mô tả primitive, **không phải một class file `int.class`** mà chúng ta tự sinh rồi gọi `defineHiddenClass`.
+The primitive types are `boolean`, `byte`, `short`, `char`, `int`, `long`, `float`, and `double`. Their semantics are defined directly by the JVM. `int.class` is an object describing a primitive, **not an `int.class` class file** that we generate ourselves and pass to `defineHiddenClass`.
 
-`void.class` cũng là một mirror để diễn đạt **method không trả giá trị**. Java không cho phép:
+`void.class` is also a mirror used to express **a method returning no value**. Java does not permit:
 
 ~~~java
-// Các dòng sau là cú pháp sai, chỉ minh họa điều KHÔNG được viết:
+// The following lines are syntactically invalid, shown only as what NOT to write:
 // void result;
 // void[] values = new void[3];
 // Object x = new void();
 ~~~
 
-Trong khi:
+Whereas:
 
 ~~~java
 Class<?> noResult = void.class;
 System.out.println(noResult.isPrimitive()); // true
 ~~~
 
-là Java hợp lệ. **`isPrimitive() == true` không có nghĩa `void` có thể lưu instance hoặc làm array element**.
+is valid Java. **`isPrimitive() == true` does not mean `void` can hold an instance or serve as an array element**.
 
-`java.lang.Void` là **một reference class** khác với `void.class`. `Void[]` là array type về mặt cú pháp; `void[]` không tồn tại. Không lấy sự tương tự tên gọi làm căn cứ cho bộ sinh bytecode hoặc phản chiếu.
+`java.lang.Void` is **a reference class** distinct from `void.class`. `Void[]` is a syntactically valid array type; `void[]` does not exist. Do not rely on naming similarity as a basis for bytecode generators or reflection.
 
-## 4. JVM tạo array class theo component type
+## 4. The JVM Creates Array Classes from Component Types
 
-Với:
+With:
 
 ~~~java
 int[] numbers = new int[2];
 String[] names = new String[2];
 ~~~
 
-JVM tạo/nhận diện array classes từ **component types**. Cơ chế này khác việc nạp một class file có tên `SomeClass.class`. `Class<?>` của `int[]` hay `String[]` tồn tại ở runtime, nhưng bản thân array class **không có một class-file độc lập** để `Lookup.defineHiddenClass` định nghĩa.
+the JVM creates/identifies array classes from their **component types**. This mechanism differs from loading a class file named `SomeClass.class`. `Class<?>` for `int[]` or `String[]` exists at runtime, yet the array class itself **has no standalone class file** for `Lookup.defineHiddenClass` to define.
 
-Javadoc `Class` nói rõ: một hidden class/interface **không bao giờ là array class**, nhưng **có thể làm element type của array**. Vì vậy:
+The `Class` Javadoc states clearly: a hidden class/interface **is never an array class**, but **can serve as the element type of an array**. Therefore:
 
-- Cần **class mới**? Sinh class-file bytes của **non-array class/interface** rồi dùng `defineHiddenClass` với lookup hợp lệ.
-- Cần **array mới**? Dùng `new T[n]` khi `T` viết được trong source, hoặc `java.lang.reflect.Array.newInstance(componentClass, n)` khi biết type qua `Class<?>` lúc runtime.
-- Chỉ cần **Class của array type**? Dùng `componentClass.arrayType()` (API ổn định từ Java 12).
-- Đừng chế bytes từ tên `[I` hoặc `[Ljava/lang/String;` rồi kỳ vọng `defineHiddenClass` tạo ra array class.
+- Need a **new class**? Generate class-file bytes of a **non-array class/interface** and use `defineHiddenClass` with a valid lookup.
+- Need a **new array**? Use `new T[n]` when `T` can be written in source, or `java.lang.reflect.Array.newInstance(componentClass, n)` when the type is known via `Class<?>` at runtime.
+- Only need the **`Class` of an array type**? Use `componentClass.arrayType()` (a stable API since Java 12).
+- Do not craft bytes named `[I` or `[Ljava/lang/String;` expecting `defineHiddenClass` to create an array class.
 
-`defineHiddenClass` nhận **`byte[]`**, không có overload chấp nhận `Class<?>` như `String[].class`. Dù có bytes hợp lệ cho một class tự viết có **field kiểu `String[]`**, thực thể được định nghĩa vẫn là **class tự viết**, không phải bản thân kiểu `String[]`.
+`defineHiddenClass` accepts **`byte[]`**, and has no overload accepting a `Class<?>` like `String[].class`. Even if you have valid bytes for a custom class containing a **field of type `String[]`**, the entity defined is still your **custom class**, not `String[]` itself.
 
-## 5. Tạo array có component là hidden class
+## 5. Creating an Array Whose Component Is a Hidden Class
 
-Giả sử đã có:
+Suppose you already have:
 
 ~~~java
 Class<?> hiddenType = hiddenLookup.lookupClass();
 ~~~
 
-Vì hidden class không có binary name bình thường để tham chiếu trong Java source ở nơi khác, không thể đơn giản viết `new HiddenType[2]` với một tên `HiddenType` chưa được khai báo. Dùng reflection:
+Because a hidden class has no ordinary binary name to reference elsewhere in Java source, you cannot simply write `new HiddenType[2]` with an undeclared `HiddenType` name. Use reflection:
 
 ~~~java
 Object array = java.lang.reflect.Array.newInstance(hiddenType, 2);
@@ -104,17 +104,17 @@ System.out.println(arrayType.getComponentType() == hiddenType); // true
 System.out.println(arrayType.getComponentType().isHidden()); // true
 ~~~
 
-**Không mâu thuẫn:** hidden class thực sự có `isHidden() == true`, còn array class được JVM tạo từ nó có `isHidden() == false`. Hai đối tượng `Class<?>` đang mô tả **hai type khác nhau**.
+**No contradiction:** the hidden class itself has `isHidden() == true`, while the array class created by the JVM from it has `isHidden() == false`. Those two `Class<?>` objects describe **two different types**.
 
-`Class.arrayType()` cho cùng array type mirror:
+`Class.arrayType()` produces the same array type mirror:
 
 ~~~java
 Class<?> arrayType = hiddenType.arrayType();
 ~~~
 
-Với cùng `hiddenType`, `Array.newInstance(hiddenType, 2).getClass() == hiddenType.arrayType()`. `arrayType()` **không tạo object array**, mà chỉ trả `Class<?>` của array type.
+For the same `hiddenType`, `Array.newInstance(hiddenType, 2).getClass() == hiddenType.arrayType()`. `arrayType()` **does not create an array object**; it only returns the `Class<?>` of the array type.
 
-### Array nhiều chiều
+### Multidimensional Arrays
 
 ~~~java
 Class<?> oneDim = hiddenType.arrayType();
@@ -127,11 +127,11 @@ System.out.println(twoDim.getComponentType().getComponentType()
         == hiddenType); // true
 ~~~
 
-Đây là đoạn **trong method đã có hiddenType**. `getComponentType()` chỉ đi **một mức**: với mảng hai chiều nó trả về mảng một chiều, không trực tiếp trả element type cuối.
+This snippet belongs **inside a method that already has `hiddenType`**. `getComponentType()` only steps **one level**: for a two-dimensional array it returns the one-dimensional array, not the innermost element type directly.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: từ class bytes đến hidden array
+## 6. Complete Java 17+ Example: From Class Bytes to Hidden Arrays
 
-Ví dụ dùng **hai source files**, không cần thư viện sinh bytecode ngoài JDK:
+The example uses **two source files**, requiring no bytecode-generation library outside the JDK:
 
 ~~~text
 demo/
@@ -158,7 +158,7 @@ public class Generated {
 }
 ~~~
 
-Class này có **constructor và method dùng primitive `int`**, nhưng bản thân nó là một **reference class** có class-file hợp lệ, nên được phép định nghĩa thành hidden class khi đủ quyền và đúng package.
+This class has a **constructor and method using primitive `int`**, yet the class itself is a **reference class** with a valid class file, so it is permitted to be defined as a hidden class when privileges and package match.
 
 ### `demo/generation/HiddenKindDemo.java`
 
@@ -259,18 +259,18 @@ public class HiddenKindDemo {
 }
 ~~~
 
-### Lệnh biên dịch/chạy
+### Compile/Run Commands
 
-Ở **thư mục chứa `demo`**:
+From the **directory containing `demo`**:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out demo/generation/Generated.java demo/generation/HiddenKindDemo.java
 java -cp out demo.generation.HiddenKindDemo
 ~~~
 
-`-d out` đưa `Generated.class` vào đúng đường dẫn chương trình đọc. Đây là Java 17 ổn định; không cần preview, reflection hack hay JDK internal API.
+`-d out` places `Generated.class` at the exact path read by the program. This is stable Java 17; no preview flags, reflection hacks, or internal JDK APIs are needed.
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 intPrimitive=true
@@ -301,40 +301,40 @@ hiddenArrayNominal=false
 arrayOfArrayIsHidden=false
 ~~~
 
-### Giải thích nhóm kết quả
+### Explaining the Result Groups
 
-**Primitive và void:** `voidPrimitive=true` không có nghĩa `void` dùng được làm một array element. `int[].class.isPrimitive()` là `false`, vì array là reference type.
+**Primitives and `void`:** `voidPrimitive=true` does not mean `void` can serve as an array element. `int[].class.isPrimitive()` is `false`, because arrays are reference types.
 
-**Không phải hidden:** Primitive, void và array classes đều báo `isHidden=false`. `privateLookupIn` từ chối primitive/void/array targets bằng `IllegalArgumentException`, được kiểm chứng ở ba dòng `privateInt/privateVoid/privateArray`.
+**Not hidden:** Primitives, `void`, and array classes all report `isHidden=false`. `privateLookupIn` rejects primitive/void/array targets with `IllegalArgumentException`, verified on the three lines `privateInt/privateVoid/privateArray`.
 
-**Hidden class thực sự:** `Generated.class` được đọc thành bytes của non-array reference class, đúng package với `HiddenKindDemo`. `defineHiddenClass` tạo hidden class, `hiddenType.isHidden=true`; instance của nó cũng có class hidden và method trả `17`.
+**Actual hidden class:** `Generated.class` is read as bytes of a non-array reference class in the same package as `HiddenKindDemo`. `defineHiddenClass` creates a hidden class, `hiddenType.isHidden=true`; its instance also has a hidden class and its method returns `17`.
 
-**Array của hidden:** `Array.newInstance(hiddenType, 2)` hợp lệ. Array **không hidden**, nhưng component chính là hidden class. Có thể dùng `Array.set` gán instance đúng kiểu, `Array.get` đọc instance rồi gọi `MethodHandle`.
+**Array of hidden:** `Array.newInstance(hiddenType, 2)` is valid. The array is **not hidden**, yet its component is the hidden class. You can use `Array.set` to store a compatible instance, `Array.get` to read it back, and invoke a `MethodHandle`.
 
-**Nominal descriptor:** Hidden class và array có hidden component đều báo `describeConstable().isPresent()==false`. Chúng có runtime identity thật nhưng **không có tên/descriptor danh nghĩa** như một class thông thường để tra cứu lại.
+**Nominal descriptor:** Both the hidden class and the array with a hidden component report `describeConstable().isPresent()==false`. They have real runtime identities, yet **lack a nominal name/descriptor** like an ordinary class for looking them up again.
 
-## 7. `privateLookupIn` yêu cầu proper class, không phải primitive/void/array
+## 7. `privateLookupIn` Requires a Proper Class, Not a Primitive/Void/Array
 
-`MethodHandles.privateLookupIn(targetClass, caller)` tạo lookup có private access khi target là **proper class** và các điều kiện quyền/module cho phép. Theo Javadoc hiện hành, nếu target là **primitive, void hoặc array class**, phương thức ném **`IllegalArgumentException`**:
+`MethodHandles.privateLookupIn(targetClass, caller)` produces a lookup with private access when the target is a **proper class** and access/module conditions allow. Per current Javadoc, if the target is a **primitive, `void`, or array class**, the method throws **`IllegalArgumentException`**:
 
 ~~~java
 MethodHandles.Lookup caller = MethodHandles.lookup();
 
-// Mỗi lời gọi sau ném IllegalArgumentException:
+// Each of the following calls throws IllegalArgumentException:
 MethodHandles.privateLookupIn(int.class, caller);
 MethodHandles.privateLookupIn(void.class, caller);
 MethodHandles.privateLookupIn(String[].class, caller);
 ~~~
 
-Đây là **mã minh họa**, không chạy ba lời gọi liên tiếp mà không có try/catch vì lời gọi đầu sẽ ném exception. Chương trình mục 6 bắt lỗi từng trường hợp để chứng minh kết quả.
+This is **illustrative code**; do not run three consecutive calls without try/catch because the first call throws an exception. The program in Section 6 catches each case individually to demonstrate the outcome.
 
-**Đừng cố sửa loại target bằng `--add-opens` hoặc modifier `public`.** Module opens/lookup modes có ý nghĩa với **proper reference class**; chúng không biến `int`, `void` hoặc array class thành target có class body để nhận lookup.
+**Do not try to fix the target kind with `--add-opens` or the `public` modifier.** Module opens and lookup modes apply to **proper reference classes**; they do not turn `int`, `void`, or an array class into a target with a class body capable of receiving a lookup.
 
-Ngược lại, nếu target là class hợp lệ nhưng caller thiếu quyền hoặc module không cho phép, `privateLookupIn` có thể ném **`IllegalAccessException`** — lỗi khác hoàn toàn. Ngay cả sau khi có một lookup, `Lookup.defineHiddenClass` vẫn yêu cầu **full privilege access** và class-file package **trùng với lookup class**.
+Conversely, if the target is a valid class yet the caller lacks privileges or module access forbids it, `privateLookupIn` can throw **`IllegalAccessException`** — a completely different failure. Even after obtaining a lookup, `Lookup.defineHiddenClass` still requires **full privilege access** and a class-file package **matching the lookup class**.
 
-## 8. `void` là return type, không phải parameter hay array element
+## 8. `void` Is a Return Type, Not a Parameter or Array Element
 
-`MethodType` mô tả chữ ký method handles:
+`MethodType` describes method handle signatures:
 
 ~~~java
 MethodType valid =
@@ -343,43 +343,43 @@ MethodType valid =
 System.out.println(valid.toMethodDescriptorString()); // (I[I)V
 ~~~
 
-`(I[I)V` mô tả một method nhận `int` và `int[]`, trả `void`. Ở đây `void.class` **được phép làm return type**.
+`(I[I)V` describes a method taking `int` and `int[]` and returning `void`. Here `void.class` **is permitted as a return type**.
 
-Nhưng một phương thức không thể có **tham số void**:
+However, a method cannot have a **`void` parameter**:
 
 ~~~java
 try {
     MethodType.methodType(int.class, void.class);
 } catch (IllegalArgumentException expected) {
-    // void không thể làm parameter type.
+    // void cannot be a parameter type.
 }
 ~~~
 
-Trong phần tạo hidden class của ví dụ:
+In the hidden-class creation part of the example:
 
 ~~~java
 hiddenLookup.findConstructor(
         hiddenType, MethodType.methodType(void.class, int.class));
 ~~~
 
-`void.class` nằm ở **MethodType dùng để tìm constructor** vì bytecode constructor không có return type bình thường. Constructor method handle **được tìm thấy** thực tế có return type là `hiddenType`, cho phép `invoke(17)` tạo instance. Không nhầm `void` trong mô tả constructor với một object kiểu void.
+`void.class` appears in the **`MethodType` used to look up the constructor** because bytecode constructors have no normal return type. The **found** constructor method handle actually has return type `hiddenType`, allowing `invoke(17)` to construct an instance. Do not confuse `void` in the constructor descriptor with an object of type `void`.
 
-## 9. Hai API về array có ngoại lệ khác nhau với void
+## 9. Two Array APIs Throw Different Exceptions for `void`
 
-**`java.lang.reflect.Array.newInstance(...)`** tạo object array mới. **`Class.arrayType()`** trả `Class<?>` của một array type mà không tạo instance.
+**`java.lang.reflect.Array.newInstance(...)`** creates a new array object. **`Class.arrayType()`** returns the `Class<?>` of an array type without creating an instance.
 
-| Lời gọi | Kết quả |
+| Call | Outcome |
 | --- | --- |
-| `Array.newInstance(int.class, 2)` | Tạo array `int[]` có 2 phần tử |
-| `Array.newInstance(hiddenType, 2)` | Tạo array với element hidden |
-| `Array.newInstance(void.class, 2)` | Ném **`IllegalArgumentException`** |
-| `int.class.arrayType()` | Trả `int[].class` |
-| `hiddenType.arrayType()` | Trả `Class<?>` của array có element hidden |
-| `void.class.arrayType()` | Ném **`UnsupportedOperationException`** |
+| `Array.newInstance(int.class, 2)` | Creates an `int[]` array of length 2 |
+| `Array.newInstance(hiddenType, 2)` | Creates an array with hidden elements |
+| `Array.newInstance(void.class, 2)` | Throws **`IllegalArgumentException`** |
+| `int.class.arrayType()` | Returns `int[].class` |
+| `hiddenType.arrayType()` | Returns `Class<?>` of the array with hidden elements |
+| `void.class.arrayType()` | Throws **`UnsupportedOperationException`** |
 
-**Không gom hai lỗi thành một:** `void.class.arrayType()` không ném trực tiếp `IllegalArgumentException` theo hợp đồng của nó, dù cách triển khai JDK có thể dùng nguyên nhân sâu hơn liên quan đến reflection. **`Class.arrayType()` ném `UnsupportedOperationException`** cho component `void` hoặc array type vượt **255 chiều**.
+**Do not lump both errors together:** `void.class.arrayType()` does not directly throw `IllegalArgumentException` per its contract, even if the JDK implementation may wrap or rely on a reflection-related underlying cause. **`Class.arrayType()` throws `UnsupportedOperationException`** for a `void` component or an array type exceeding **255 dimensions**.
 
-### Ví dụ thứ hai độc lập: `TypesCheck.java`
+### Second Standalone Example: `TypesCheck.java`
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -417,7 +417,7 @@ javac --release 17 -encoding UTF-8 TypesCheck.java
 java TypesCheck
 ~~~
 
-**Stdout đã xác minh:**
+**Verified stdout:**
 
 ~~~text
 signature=(I[I)V
@@ -427,13 +427,13 @@ charArrayHidden=false
 nestedArraysAreArrays=true
 ~~~
 
-Điều này làm rõ rằng **`void` hợp lệ ở return type nhưng không hợp lệ ở array element và parameter type**. `char[]` và `String[][]` là các array classes bình thường, không hidden.
+This makes clear that **`void` is valid as a return type but invalid as an array element or parameter type**. `char[]` and `String[][]` are ordinary, non-hidden array classes.
 
-## 10. `Class.describeConstable()`: array không hidden nhưng vẫn không nominal
+## 10. `Class.describeConstable()`: An Array Is Not Hidden Yet Still Not Nominal
 
-Hidden class có runtime name **không phải binary name** thường. `Class.forName` không thể tái dựng nó bằng tên runtime. `Class.describeConstable()` cho hidden class trả `Optional.empty()`.
+A hidden class has a runtime name that is **not an ordinary binary name**. `Class.forName` cannot reconstruct it from its runtime name. `Class.describeConstable()` on a hidden class returns `Optional.empty()`.
 
-Với array của hidden class, kết quả cũng **trống**:
+For an array of a hidden class, the result is also **empty**:
 
 ~~~java
 Class<?> hidden = hiddenLookup.lookupClass();
@@ -443,15 +443,15 @@ System.out.println(hidden.describeConstable().isPresent());      // false
 System.out.println(hiddenArray.describeConstable().isPresent()); // false
 ~~~
 
-Lý do: danh tính array phụ thuộc **element type**. Dù bản thân array `isHidden=false`, element hidden không có nominal descriptor bình thường, nên array ấy cũng không có nominal descriptor có thể tái dựng.
+Reason: an array's identity depends on its **element type**. Even though the array itself has `isHidden=false`, the hidden element has no ordinary nominal descriptor, so that array also lacks a reconstructible nominal descriptor.
 
-Javadoc `Class.descriptorString()` có thể trả **chuỗi mô tả** hidden class hoặc array của nó, nhưng khi element hidden, chuỗi đó **không phải type descriptor danh nghĩa hợp lệ** cho việc `ClassDesc.ofDescriptor` tái tạo class. Đừng lưu tên hoặc descriptor runtime làm ID để nạp lại sau khi mất `Class<?>`.
+Javadoc for `Class.descriptorString()` notes it can return **a descriptor string** for a hidden class or its array, yet when the element is hidden, that string **is not a valid nominal type descriptor** for `ClassDesc.ofDescriptor` to recreate the class. Do not store runtime names or descriptor strings as IDs to reload the class after losing `Class<?>`.
 
-Nếu framework cần dùng generated class về sau, giữ `Class<?>`, `MethodHandles.Lookup`, instance hoặc `MethodHandle` trong thời gian phù hợp. Nếu cần public API có tên ổn định, dùng **interface/class thông thường** làm điểm tương tác, với hidden implementation nằm phía sau.
+If a framework needs to use the generated class later, retain `Class<?>`, `MethodHandles.Lookup`, an instance, or a `MethodHandle` for the needed lifetime. If a public API with a stable name is needed, use an **ordinary interface/class** as the interaction point, with the hidden implementation behind it.
 
-## 11. Phân biệt class identity khi sinh nhiều lần
+## 11. Distinguishing Class Identities Across Multiple Definitions
 
-Hai lần `defineHiddenClass` từ **cùng class-file bytes** vẫn tạo **hai class identities khác nhau**:
+Two calls to `defineHiddenClass` from **the same class-file bytes** still produce **two distinct class identities**:
 
 ~~~java
 Class<?> first = lookup.defineHiddenClass(bytes, true).lookupClass();
@@ -461,88 +461,88 @@ System.out.println(first == second); // false
 System.out.println(first.arrayType() == second.arrayType()); // false
 ~~~
 
-Đây là **mã minh họa trong method**, với `lookup` đủ quyền và `bytes` đúng package. Vì `first` và `second` là hai component classes khác nhau, **array classes của chúng cũng khác nhau**.
+This is **illustrative code inside a method**, with a privileged `lookup` and `bytes` in the right package. Because `first` and `second` are two distinct component classes, **their array classes are distinct as well**.
 
-Instance của hidden class thứ nhất không tự trở thành instance của hidden class thứ hai dù method/fields giống nhau. `Array.set` vào array có component không tương thích có thể thất bại theo các quy tắc assignability của reflection.
+An instance of the first hidden class does not become an instance of the second hidden class even though their methods and fields match. Calling `Array.set` into an array with an incompatible component type will fail under reflection assignability rules.
 
-Khi framework muốn giữ nhiều generated instances có cấu trúc hành vi chung, một **interface có tên bình thường** hoặc `List<Interface>` với type contract rõ sẽ phù hợp hơn là cố gộp vào mảng của một hidden class cụ thể.
+When a framework needs to hold multiple generated instances sharing a common behavioral structure, an **ordinarily named interface** or `List<Interface>` with a clear type contract is more appropriate than forcing them into an array of one specific hidden class.
 
-## 12. Quy trình thiết kế code generator theo loại input
+## 12. Code Generator Design Flow by Input Kind
 
 ~~~text
-Nhận yêu cầu tạo kiểu/giá trị
+Receive request to generate type/value
   |
-  +-- Primitive hoặc void?
-  |     -> Chỉ mô tả type trong chữ ký/field ở vị trí hợp lệ
-  |     -> Không cố định nghĩa hidden primitive/void
+  +-- Primitive or void?
+  |     -> Only describe type in signatures/fields at valid positions
+  |     -> Do not try to define a hidden primitive/void
   |
   +-- Array?
-  |     -> Phân loại component; từ chối void
-  |     -> Array.newInstance(component, count) để tạo object
-  |     -> component.arrayType() nếu chỉ cần array Class
-  |     -> Không truyền array descriptor cho defineHiddenClass
+  |     -> Classify component; reject void
+  |     -> Array.newInstance(component, count) to create object
+  |     -> component.arrayType() if only the array Class is needed
+  |     -> Do not pass an array descriptor to defineHiddenClass
   |
   +-- Proper non-array class/interface?
-        -> Sinh classfile bytes có package phù hợp
-        -> Lấy Lookup đủ full privilege access
+        -> Generate classfile bytes with matching package
+        -> Obtain Lookup with full privilege access
         -> defineHiddenClass(bytes, initialize, options)
-        -> Giữ Class/Lookup/MethodHandle khi còn sử dụng
-        -> Nếu cần mảng của hidden, tạo bằng Array.newInstance
+        -> Retain Class/Lookup/MethodHandle while still in use
+        -> If an array of the hidden class is needed, create with Array.newInstance
 ~~~
 
-**Cần kiểm tra thêm khi đi nhánh sinh class:** Đúng loại nonarray class/interface chưa đủ. Classfile phải hợp lệ, target JDK hỗ trợ classfile version, package trong bytes phải đúng với lookup class, quyền lookup đầy đủ và các điều kiện module/access cũng phải tuân thủ JVM. `ClassOption.NESTMATE` hay `STRONG` không có tác dụng biến primitive, void hoặc array class thành hidden class.
+**Additional checks along the class-generation branch:** Being the right non-array class/interface kind is not enough. The classfile must be valid, the target JDK must support the classfile version, the package in the bytes must match the lookup class, lookup privileges must be full, and module/access conditions must also satisfy the JVM. `ClassOption.NESTMATE` or `STRONG` cannot turn a primitive, `void`, or array class into a hidden class.
 
-**An toàn:** Hidden class không phải sandbox. Chỉ định nghĩa bytecode do thành phần đáng tin tạo hoặc kiểm soát; không cho plugin bên ngoài sử dụng lookup đặc quyền một cách tùy tiện.
+**Security:** Hidden classes are not a sandbox. Only define bytecode produced or controlled by trusted components; do not hand privileged lookups arbitrarily to external plugins.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Confusions
 
-1. **“Có `Class<?>` nghĩa là có classfile bytes cho type đó.”** Sai với primitive, void và array class.
-2. **“`void.class.isPrimitive() == false`.”** Sai: kết quả là `true` theo API.
-3. **“`int[].class.isPrimitive() == true` vì element là int.”** Sai: array là reference type.
-4. **“Array-of-hidden cũng có `isHidden() == true`.”** Sai: bản thân array luôn không hidden; kiểm tra component.
-5. **“Không tạo được mảng chứa hidden instances.”** Sai: `Array.newInstance(hiddenType, n)` hợp lệ.
-6. **“`Lookup.defineHiddenClass` nhận `String[].class`.”** Sai: signature nhận classfile `byte[]` cho nonarray class/interface.
-7. **“Chỉ cần đổi tên bytes thành descriptor array là tạo array hidden.”** Sai: JVM tạo array classes theo component type, không qua class-file generator như vậy.
-8. **“`void[]` giống `new int[0]`.”** Sai: một cái không có type hợp lệ; cái kia là array rỗng có component `int`.
-9. **“Cả hai API tạo array với void đều ném `IllegalArgumentException`.”** Sai: `void.class.arrayType()` ném `UnsupportedOperationException`.
-10. **“`privateLookupIn(int.class, ...)` được nếu thêm `--add-opens`.”** Sai: target primitive/void/array bị từ chối về loại type.
-11. **“Hidden class không thể chứa primitive fields.”** Sai: `Generated` có field/constructor/method dùng `int` và được định nghĩa thành hidden.
-12. **“`Class.arrayType()` đã tạo một array object.”** Sai: chỉ trả type mirror; phải dùng `Array.newInstance` để có object.
-13. **“`Class.getComponentType()` trên array nhiều chiều cho element cuối.”** Sai: trả component trực tiếp; cần lặp.
-14. **“`void.class` là `Void.class`.”** Sai: `void` và wrapper `java.lang.Void` là hai thực thể khác nhau.
-15. **“`isHidden=false` nghĩa là array có nominal descriptor.”** Sai với array có element hidden.
-16. **“Sinh từ cùng bytes thì các hidden classes interchangeable.”** Sai: mỗi lần define cho class identity riêng.
+1. **“Having a `Class<?>` means there are classfile bytes for that type.”** False for primitives, `void`, and array classes.
+2. **“`void.class.isPrimitive() == false`.”** False: the API returns `true`.
+3. **“`int[].class.isPrimitive() == true` because its element is `int`.”** False: an array is a reference type.
+4. **“An array-of-hidden also has `isHidden() == true`.”** False: the array itself is never hidden; inspect the component.
+5. **“You cannot create an array holding hidden instances.”** False: `Array.newInstance(hiddenType, n)` is valid.
+6. **“`Lookup.defineHiddenClass` accepts `String[].class`.”** False: its signature accepts classfile `byte[]` for a non-array class/interface.
+7. **“Just renaming bytes to an array descriptor creates a hidden array.”** False: the JVM creates array classes from component types, not through a class-file generator like that.
+8. **“`void[]` is like `new int[0]`.”** False: one has no valid type at all; the other is an empty array with component `int`.
+9. **“Both array-creation APIs throw `IllegalArgumentException` for `void`.”** False: `void.class.arrayType()` throws `UnsupportedOperationException`.
+10. **“`privateLookupIn(int.class, ...)` works if `--add-opens` is added.”** False: primitive/void/array targets are rejected for their type kind.
+11. **“Hidden classes cannot contain primitive fields.”** False: `Generated` has an `int` field/constructor/method and is defined as hidden.
+12. **“`Class.arrayType()` already creates an array object.”** False: it only returns the type mirror; use `Array.newInstance` to create an object.
+13. **“`Class.getComponentType()` on a multidimensional array returns the innermost element.”** False: it returns the immediate component; you must loop.
+14. **“`void.class` is `Void.class`.”** False: `void` and the wrapper `java.lang.Void` are two distinct entities.
+15. **“`isHidden=false` means the array has a nominal descriptor.”** False for arrays with a hidden element.
+16. **“Hidden classes defined from the same bytes are interchangeable.”** False: each definition yields a distinct class identity.
 
-## 14. Bài tập và tiêu chí đạt
+## 14. Exercises and Pass Criteria
 
-**Bài 1 — Nhận diện type.** Lập bảng ba cờ `isPrimitive`, `isArray`, `isHidden` với `int.class`, `void.class`, `int[].class` và `String.class`. **Đạt** khi hiểu vì sao `void` là primitive theo API nhưng không dùng làm element.
+**Exercise 1 — Type identification.** Tabulate the three flags `isPrimitive`, `isArray`, and `isHidden` for `int.class`, `void.class`, `int[].class`, and `String.class`. **Pass** when you explain why `void` is primitive according to the API yet cannot serve as an element.
 
-**Bài 2 — Sinh hidden class có primitive.** Chạy hai tệp của mục 6. **Đạt** khi thấy `hiddenIsHidden=true`, `instanceIsHidden=true`, `methodValue=17`; giải thích việc một class có field `int` không hề là hidden primitive.
+**Exercise 2 — Generating a hidden class with primitives.** Run the two files from Section 6. **Pass** when you observe `hiddenIsHidden=true`, `instanceIsHidden=true`, `methodValue=17`, and explain why a class containing an `int` field is not a hidden primitive.
 
-**Bài 3 — Array chứa hidden.** Gọi `Array.newInstance(hiddenType, 2)` và lấy `getComponentType()`. **Đạt** khi thấy array không hidden nhưng component hidden; dùng `Array.get/set` đúng type.
+**Exercise 3 — Array holding hidden instances.** Call `Array.newInstance(hiddenType, 2)` and inspect `getComponentType()`. **Pass** when you observe that the array is not hidden while its component is hidden, and use `Array.get/set` with the right type.
 
-**Bài 4 — `privateLookupIn` invalid target.** Dùng `int.class`, `void.class`, `String[].class`. **Đạt** khi từng trường hợp ném `IllegalArgumentException` và biết đây không phải vấn đề thiếu `opens`.
+**Exercise 4 — `privateLookupIn` invalid targets.** Test `int.class`, `void.class`, and `String[].class`. **Pass** when each throws `IllegalArgumentException` and you recognize this is not a missing `opens` issue.
 
-**Bài 5 — MethodType void.** Tạo `MethodType.methodType(void.class, int.class, int[].class)` và thử `void.class` làm parameter. **Đạt** khi descriptor là `(I[I)V` và việc có parameter void bị từ chối.
+**Exercise 5 — `MethodType` with `void`.** Construct `MethodType.methodType(void.class, int.class, int[].class)` and try `void.class` as a parameter. **Pass** when the descriptor is `(I[I)V` and using `void` as a parameter is rejected.
 
-**Bài 6 — Hai API array.** So sánh `Array.newInstance(void.class, 2)` và `void.class.arrayType()`. **Đạt** khi biết hai loại exception là `IllegalArgumentException` và `UnsupportedOperationException` tương ứng.
+**Exercise 6 — Two array APIs.** Compare `Array.newInstance(void.class, 2)` and `void.class.arrayType()`. **Pass** when you know the two exception types are `IllegalArgumentException` and `UnsupportedOperationException`, respectively.
 
-**Bài 7 — Array nhiều chiều.** Tạo `hiddenType.arrayType().arrayType()`. **Đạt** khi biết cần `getComponentType()` hai lần mới tới hidden element.
+**Exercise 7 — Multidimensional arrays.** Construct `hiddenType.arrayType().arrayType()`. **Pass** when you recognize `getComponentType()` must be called twice to reach the hidden element.
 
-**Bài 8 — Identity.** Định nghĩa hai hidden classes từ cùng bytes, rồi lấy array types của chúng. **Đạt** khi giải thích vì sao cả class và array types đều khác identity.
+**Exercise 8 — Identity.** Define two hidden classes from the same bytes, then obtain their array types. **Pass** when you explain why both the classes and their array types have distinct identities.
 
-**Bài 9 — Nominal form.** Kiểm tra `describeConstable()` với hidden class và array có element hidden. **Đạt** khi cả hai trả empty và hiểu không thể dùng tên để nạp lại như class thường.
+**Exercise 9 — Nominal form.** Check `describeConstable()` on a hidden class and an array with a hidden element. **Pass** when both return empty and you understand names cannot be used to reload them like ordinary classes.
 
-**Bài 10 — Kiến trúc generator.** Thiết kế hàm nhận `Class<?>` để quyết định tạo class hay array. **Đạt** khi không nhầm primitive/void/array với nonarray classfile, không dùng API reflection ngoài phạm vi, và xác định package/quyền lookup đúng.
+**Exercise 10 — Generator architecture.** Design a function taking `Class<?>` to decide between generating a class or an array. **Pass** when you do not confuse primitives/void/arrays with non-array classfiles, avoid out-of-scope reflection APIs, and verify package and lookup privileges properly.
 
-## 15. Tài liệu chính thức còn hiệu lực
+## 15. Authoritative Documentation Still in Force
 
-- [JEP 371 — Hidden Classes (Java 15)](https://openjdk.org/jeps/371): mục đích, mô hình và khả năng định nghĩa hidden classes.
+- [JEP 371 — Hidden Classes (Java 15)](https://openjdk.org/jeps/371): purpose, model, and capabilities for defining hidden classes.
 - [Oracle Java SE 25 — Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isPrimitive`, `isArray`, `isHidden`, `getComponentType`, `arrayType`, `describeConstable`, *Hidden Classes*.
-- [Oracle Java SE 25 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, yêu cầu nonarray classfile, package và quyền lookup.
-- [Oracle Java SE 25 — MethodHandles](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html): `privateLookupIn`, điều kiện target proper class và bảo vệ module.
-- [Oracle Java SE 25 — Array](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Array.html): `newInstance`, `get` và `set`.
-- [Oracle Java SE 25 — MethodType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): return/parameter types và JVM method descriptors.
-- [JVM Specification `5.3.3 — Creating Array Classes](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.3.3): array class được JVM tạo theo component type.
+- [Oracle Java SE 25 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, non-array classfile, package, and lookup privilege requirements.
+- [Oracle Java SE 25 — MethodHandles](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html): `privateLookupIn`, proper-class target requirement, and module protections.
+- [Oracle Java SE 25 — Array](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Array.html): `newInstance`, `get`, and `set`.
+- [Oracle Java SE 25 — MethodType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): return/parameter types and JVM method descriptors.
+- [JVM Specification `5.3.3` — Creating Array Classes](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.3.3): array classes created by the JVM from component types.
 
-**Ghi nhớ:** Hidden class chỉ có thể là **non-array class/interface** được định nghĩa từ class-file bytes hợp lệ; không thể định nghĩa primitive, `void` hoặc array class theo cách ấy. **Array có element type là hidden class vẫn hoàn toàn hợp lệ**, nhưng bản thân array có `isHidden() == false`. Chọn đúng API dựa vào loại `Class<?>`, xác định đúng vai trò của `void` và kiểm chứng ngoại lệ, component type, class identity ở runtime.
+**Key takeaway:** A hidden class can only be a **non-array class/interface** defined from valid class-file bytes; primitives, `void`, and array classes cannot be defined that way. **Arrays whose element type is a hidden class are completely valid**, though the array itself has `isHidden() == false`. Choose the right API based on the kind of `Class<?>`, understand the role of `void`, and verify exceptions, component types, and class identities at runtime.

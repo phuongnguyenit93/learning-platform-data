@@ -1,110 +1,110 @@
-# Phân biệt nền tảng AppCDS của Java 10 với các cơ chế lưu trữ được bổ sung về sau
+# Distinguishing Java 10 AppCDS Foundations from Later Archiving Mechanisms
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**AppCDS (Application Class Data Sharing)** xuất hiện trong **JDK 10** theo **JEP 310**: mở rộng khả năng **CDS (Class Data Sharing)** để có thể chia sẻ dữ liệu class của ứng dụng và thư viện, không chỉ các class nền tảng của JDK.
+**AppCDS (Application Class Data Sharing)** arrived in **JDK 10** via **JEP 310**: expanding **CDS (Class Data Sharing)** to allow sharing application and library class data, not just core JDK classes.
 
-Từ mốc đó, HotSpot tiếp tục phát triển cách **tạo, tổ chức và tái sử dụng dữ liệu đã chuẩn bị trước** nhằm cải thiện startup, bộ nhớ chia sẻ và warm-up. Tuy nhiên, tên gọi giống nhau rất dễ dẫn tới nhầm lẫn:
+From that milestone, HotSpot continued evolving how **pre-prepared data is created, organized, and reused** to improve startup, shared memory, and warm-up. However, similar terminology easily causes confusion:
 
-- **AppCDS ở Java 10**: mở rộng *đối tượng class có thể nằm trong shared archive*.
-- **Default CDS archive từ JDK 12**: bản JDK thông dụng có kho các class nền tảng được đóng gói sẵn.
-- **Dynamic CDS archive từ JDK 13**: thu thập các class đã load và tạo một *top-layer archive* khi ứng dụng kết thúc.
-- **AOT cache từ JDK 24**: mở rộng ý tưởng chuẩn bị trước, gồm **class loading/linking** và các artifact tối ưu hóa khác, không chỉ là class metadata.
-- **JDK 25–26**: giảm số bước tạo AOT cache, bổ sung **method profiling** và mở rộng khả năng cache đối tượng sang các garbage collector khác.
+- **AppCDS in Java 10**: expanded *which classes can reside in a shared archive*.
+- **Default CDS archive from JDK 12**: standard JDK distributions ship with a pre-built archive of platform classes.
+- **Dynamic CDS archive from JDK 13**: collects loaded classes and writes a *top-layer archive* on application exit.
+- **AOT cache from JDK 24**: expands pre-preparation to include **class loading/linking** and other optimization artifacts beyond class metadata.
+- **JDK 25–26**: streamlines AOT cache creation steps, adds **method profiling**, and expands object caching across additional garbage collectors.
 
-**Điều quan trọng nhất:** Đây là **các giai đoạn phát triển liên quan nhau**, không phải sáu định dạng tệp có thể hoán đổi hoặc một câu lệnh chạy chung trên mọi phiên bản JDK. AppCDS/CDS **vẫn còn được hỗ trợ** trong JDK hiện đại; AOT cache đem lại lựa chọn rộng hơn trên JDK mới, nhưng không biến mọi `.jsa` thành `.aot`.
+**Most importantly:** these are **related evolutionary stages**, not six interchangeable file formats or a single command that works across all JDK versions. AppCDS/CDS **remains supported** in modern JDKs; AOT cache offers a broader option on newer JDKs without turning every `.jsa` into a `.aot`.
 
-Bài học chỉ dùng các khái niệm và API/cờ JVM **vẫn có giá trị**. Những lệnh lịch sử chỉ phù hợp với bản JDK rất cũ không được lấy làm cấu hình đề xuất cho production hiện tại.
+This lesson uses only concepts and JVM APIs/flags **still valid today**. Historical commands applicable only to very old JDK releases are not recommended for modern production setups.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Phân biệt mốc **JDK 10/12/13/24/25/26** chính xác.
-2. Nhận biết **static CDS archive**, **default archive**, **dynamic archive** và **AOT cache** lưu những gì.
-3. Chọn các cờ **`-XX:SharedArchiveFile`**, **`-XX:ArchiveClassesAtExit`**, **`-XX:AOTCacheOutput`**, **`-XX:AOTCache`** theo phiên bản JDK.
-4. Chạy một ứng dụng Java 17+ có cùng kết quả chức năng trong nhiều chế độ tối ưu khởi động.
-5. Kiểm tra hiệu quả bằng log JVM và benchmark, tránh nhầm “tệp tồn tại” với “cache được dùng”.
-6. Quản lý tương thích với JDK, JAR, classpath, OS/CPU, container và lifecycle phát hành.
+1. Distinguish **JDK 10/12/13/24/25/26** milestones accurately.
+2. Identify what **static CDS archive**, **default archive**, **dynamic archive**, and **AOT cache** each store.
+3. Choose **`-XX:SharedArchiveFile`**, **`-XX:ArchiveClassesAtExit`**, **`-XX:AOTCacheOutput`**, and **`-XX:AOTCache`** according to JDK version.
+4. Run a Java 17+ application with identical functional output across multiple startup optimization modes.
+5. Verify effectiveness via JVM logs and benchmarks without mistaking "file exists" for "cache used."
+6. Manage compatibility across JDKs, JARs, classpaths, OS/CPU, containers, and release lifecycles.
 
-## 2. Trước hết: CDS khác AppCDS như thế nào?
+## 2. First: How Does CDS Differ from AppCDS?
 
-### 2.1. CDS — nền tảng
+### 2.1. CDS — The Foundation
 
-Khi JVM thông thường tải class, nó phải đọc định dạng class và chuẩn bị một số cấu trúc runtime cần thiết. **CDS** đưa một phần công việc này vào giai đoạn chuẩn bị trước, lưu dữ liệu class đã được xử lý trong một **archive** để lần khởi động tương thích có thể tận dụng.
+When the JVM normally loads a class, it reads the class file format and prepares runtime structures. **CDS** moves part of this work into an ahead-of-time step, saving processed class data in an **archive** so compatible startups can reuse it.
 
-Lợi ích có thể bao gồm:
+Potential benefits include:
 
-- Giảm một phần thời gian khởi động do tránh lặp lại một số xử lý class.
-- Chia sẻ các trang bộ nhớ chỉ đọc/ít thay đổi giữa nhiều tiến trình JVM tương thích.
-- Giảm footprint **thực tế** trong một số tình huống triển khai nhiều JVM.
+- Lower startup time by avoiding redundant class processing.
+- Sharing read-only/low-mutation memory pages across compatible JVM processes.
+- Lower **actual** footprint in some multi-JVM deployments.
 
-Điều này **không** có nghĩa toàn bộ class của ứng dụng, toàn bộ Java heap hoặc mã máy đã JIT compile đều được lưu sẵn trong một archive CDS kiểu truyền thống.
+This does **not** mean every app class, the entire Java heap, or JIT-compiled native machine code is pre-saved inside a traditional CDS archive.
 
-### 2.2. AppCDS — mở rộng từ Java 10
+### 2.2. AppCDS — Extension from Java 10
 
-**JEP 310** đưa **application class-data sharing** vào OpenJDK/HotSpot ở JDK 10. Điểm mới cốt lõi không phải thay đổi ngôn ngữ Java, mà là mở rộng những **class đủ điều kiện được lưu chia sẻ**, đặc biệt các class đến từ ứng dụng và JAR thư viện.
+**JEP 310** brought **application class-data sharing** into OpenJDK/HotSpot in JDK 10. The core addition was not a Java language change, but expanding **classes eligible for shared storage**, notably classes from application and library JARs.
 
-Trước khi có các tiện ích được bổ sung sau này, workflow cơ bản của AppCDS là:
+Before later conveniences existed, the foundational AppCDS workflow was:
 
 ~~~text
-Chạy ứng dụng để thu class list
+Run application to collect class list
         |
         v
-Tạo shared archive tĩnh (static dump)
+Build static shared archive (static dump)
         |
         v
-Chạy ứng dụng tương thích và nạp archive
+Run compatible application and load archive
 ~~~
 
-Workflow **static archive** kiểu này vẫn có thể sử dụng trên các JDK hiện hành. Tuy nhiên, nếu trình bày Java 10 như thể nó đã có **dynamic archive**, **AOTCacheOutput** hay **method profiles được lưu từ lần training**, đó là sai mốc phiên bản.
+This **static archive** workflow still works on current JDKs. However, portraying Java 10 as already having **dynamic archives**, **`AOTCacheOutput`**, or **saved training method profiles** confuses version milestones.
 
-### 2.3. `.jsa` không phải `.jar`
+### 2.3. `.jsa` Is Not `.jar`
 
-- **JAR** chứa bytecode và tài nguyên mà ứng dụng cần để chạy.
-- **CDS/AppCDS archive** thường dùng phần mở rộng `.jsa`; đây là dữ liệu chia sẻ được HotSpot chuẩn bị theo format riêng.
-- `java -jar app.jar` là lệnh chạy ứng dụng; `java -jar app.jsa` **không phải** cách dùng archive.
-- Archive là **artifact tối ưu**. Nó không thay thế JAR nguồn, không phải backup và không bảo đảm ứng dụng tiếp tục hoạt động nếu mã gốc/JAR bị xóa.
+- **JAR** contains bytecode and resources the application needs to execute.
+- **CDS/AppCDS archive** commonly uses `.jsa`; it is shared data prepared by HotSpot in an internal format.
+- `java -jar app.jar` runs the application; `java -jar app.jsa` is **not** how archives are used.
+- The archive is an **optimization artifact**. It never replaces source JARs, is not a backup, and does not keep the application runnable if source code/JARs are deleted.
 
-## 3. Bảng dòng thời gian: tính năng nào xuất hiện khi nào?
+## 3. Timeline Table: Which Feature Appeared When?
 
-| Mốc | Cơ chế / JEP | Điều được bổ sung | Chú ý hiện nay |
+| Milestone | Mechanism / JEP | What Was Added | Current Note |
 | --- | --- | --- | --- |
-| **JDK 10** | **JEP 310 — Application Class-Data Sharing** | Cho phép đưa class của ứng dụng/thư viện vào CDS archive | Nền tảng AppCDS **vẫn có giá trị** |
-| **JDK 12** | **JEP 341 — Default CDS Archives** | Đóng gói default CDS archive cho các class lõi vào JDK trên những nền tảng hỗ trợ | Nhiều JDK hiện đại dùng default archive khi điều kiện cho phép |
-| **JDK 13** | **JEP 350 — Dynamic CDS Archives** | Tạo top-layer archive từ các class đã được nạp khi ứng dụng kết thúc | Giảm bước class-list thủ công |
-| **Các JDK mới hơn** | **Auto-create CDS, runtime dump bằng `jcmd VM.cds`** | Cải thiện cách tạo/duy trì archive truyền thống | Dùng theo tài liệu của JDK triển khai |
-| **JDK 24** | **JEP 483 — Ahead-of-Time Class Loading & Linking** | Đưa **AOT cache** vào HotSpot để lưu các artifact đã chuẩn bị trước (gồm class loading/linking và đối tượng phù hợp) | Thường qua training → assembly → production |
-| **JDK 25** | **JEP 514 — AOT Command-Line Ergonomics** | Giúp tạo cache từ một lệnh `-XX:AOTCacheOutput` | Một lệnh người dùng, nhưng vẫn có bước assembly của JVM |
-| **JDK 25** | **JEP 515 — AOT Method Profiling** | Lưu thông tin profile phương thức từ lần training để hỗ trợ JIT warm-up | **Profile**, không đồng nghĩa mọi mã máy đã được AOT compile |
-| **JDK 26** | **JEP 516 — AOT Object Caching with Any GC** | Mở rộng cơ chế cache đối tượng để hoạt động với mọi GC được hỗ trợ, gồm ZGC | Không nên áp ràng buộc GC trước JDK 26 cho mọi phiên bản mới |
+| **JDK 10** | **JEP 310 — Application Class-Data Sharing** | Allows application/library classes in CDS archives | AppCDS foundation **remains valid** |
+| **JDK 12** | **JEP 341 — Default CDS Archives** | Bundles default CDS archive for core classes on supported platforms | Modern JDKs use default archive automatically when allowed |
+| **JDK 13** | **JEP 350 — Dynamic CDS Archives** | Creates top-layer archive from loaded classes on app exit | Eliminates manual class-list step |
+| **Newer JDKs** | **Auto-create CDS, runtime dump via `jcmd VM.cds`** | Improves creating/maintaining traditional archives | Follow docs for the deployed JDK |
+| **JDK 24** | **JEP 483 — Ahead-of-Time Class Loading & Linking** | Introduces **AOT cache** in HotSpot for pre-prepared artifacts (including class loading/linking and eligible objects) | Usually follows training → assembly → production |
+| **JDK 25** | **JEP 514 — AOT Command-Line Ergonomics** | Enables cache creation via a single `-XX:AOTCacheOutput` command | Single user command, still performs JVM assembly step |
+| **JDK 25** | **JEP 515 — AOT Method Profiling** | Saves method profile data from training to aid JIT warm-up | **Profiles**, not full AOT native machine compilation |
+| **JDK 26** | **JEP 516 — AOT Object Caching with Any GC** | Extends object caching to work with any supported GC, including ZGC | Do not project pre-JDK 26 GC limits onto newer releases |
 
-Mốc **JDK 27** tiếp tục có tài liệu về **CDS/AppCDS và AOT cache**. Chỉ áp dụng các khả năng/cờ mà **bản JDK cụ thể** ghi nhận; đừng sao chép một lệnh AOT của JDK 25 vào JDK 17 rồi cho rằng JVM sẽ tự hiểu.
+**JDK 27** continues documenting both **CDS/AppCDS and AOT cache**. Use only capabilities/flags supported by your **specific JDK**; never paste a JDK 25 AOT flag into JDK 17 expecting the JVM to recognize it.
 
-## 4. So sánh theo bản chất dữ liệu được lưu
+## 4. Comparison by Nature of Stored Data
 
-| Cơ chế | Artifact điển hình | Nội dung/đơn vị tối ưu | Mục đích chính |
+| Mechanism | Typical Artifact | Contents / Optimization Unit | Primary Goal |
 | --- | --- | --- | --- |
-| CDS truyền thống | Static `.jsa` | Dữ liệu class đã xử lý trước, chia sẻ được | Startup và memory sharing |
-| AppCDS từ Java 10 | Static `.jsa` có cả class ứng dụng | Mở rộng tập class được lưu | Startup ứng dụng có nhiều class/JAR |
-| Default CDS JDK 12+ | Default `.jsa` trong bản JDK | Các class cốt lõi mà JDK đã đóng gói sẵn | Lợi ích CDS mà không phải tạo archive ứng dụng |
-| Dynamic CDS JDK 13+ | Dynamic top `.jsa` cộng base | Class tải trong lần chạy chuẩn bị, chưa nằm trong base và đủ điều kiện | Tránh tự thu class list riêng |
-| AOT cache từ JDK 24 | `.aot` | Dữ liệu class và các thành phần **load/link** cùng artifact AOT khác theo JDK | Startup **và** warm-up tốt hơn |
-| AOT cache JDK 25+ | `.aot` | Trên nền AOT cache còn có **method profiling** đã ghi trong training | Giúp JIT tối ưu sớm hơn |
-| AOT cache JDK 26+ | `.aot` | Caching đối tượng có thể dùng với mọi GC được hỗ trợ | Mở rộng phạm vi runtime dùng tối ưu AOT |
+| Traditional CDS | Static `.jsa` | Pre-processed, shareable class data | Startup and memory sharing |
+| AppCDS since Java 10 | Static `.jsa` including app classes | Expanded set of archivable classes | Startup for apps with many classes/JARs |
+| Default CDS JDK 12+ | Default `.jsa` inside JDK | Core classes pre-packaged by JDK | CDS benefits without custom app archiving |
+| Dynamic CDS JDK 13+ | Dynamic top `.jsa` + base | Eligible classes loaded in prep run missing from base | Avoid manual class-list collection |
+| AOT cache since JDK 24 | `.aot` | Class data plus **load/link** work and other AOT artifacts per JDK | Better startup **and** warm-up |
+| AOT cache JDK 25+ | `.aot` | Adds training-recorded **method profiling** on top of AOT cache | Helps JIT optimize earlier |
+| AOT cache JDK 26+ | `.aot` | Object caching usable with any supported GC | Broadens runtime compatibility for AOT optimizations |
 
-Bảng này là **khung so sánh**, không phải tuyên bố mọi class hoặc đối tượng đều được lưu lại. Một class chưa từng được tải, class không đủ điều kiện, một nhánh tính năng không xuất hiện trong training, hoặc một cấu hình JVM không tương thích có thể không tận dụng được cache.
+This table is a **comparison framework**, not a claim every class or object is saved. Unloaded classes, ineligible classes, untriggered feature branches during training, or incompatible JVM options may not leverage the cache.
 
-### Điều KHÔNG đúng
+### Things That Are FALSE
 
-1. “AppCDS Java 10 đã lưu method-execution profiles để JVM warm-up tức thì” — **sai**; mốc đó thuộc các mở rộng AOT mới hơn.
-2. “Dynamic CDS archive tồn tại từ JDK 10” — **sai**; JEP 350 được đưa vào JDK 13.
-3. “Default CDS archive có nghĩa mọi class ứng dụng đã được đóng gói sẵn” — **sai**; default archive chủ yếu liên quan class JDK.
-4. “AOT cache chỉ là đổi đuôi `.jsa` thành `.aot`” — **sai**; phạm vi tối ưu và quy trình khác.
-5. “JDK 25 AOT method profiling tức là toàn bộ ứng dụng được compile thành native executable” — **sai**; HotSpot vẫn chạy JVM và tiếp tục JIT theo runtime.
-6. “Tất cả JDK từ 10 trở đi đều hiểu `-XX:AOTCacheOutput`” — **sai**; dùng tính năng ở phiên bản được hỗ trợ.
+1. "Java 10 AppCDS saved method-execution profiles for instant JVM warm-up" — **false**; that milestone belongs to newer AOT extensions.
+2. "Dynamic CDS archives existed in JDK 10" — **false**; JEP 350 arrived in JDK 13.
+3. "Default CDS archive means all application classes are pre-packaged" — **false**; default archives cover mainly JDK classes.
+4. "AOT cache is just renaming `.jsa` to `.aot`" — **false**; optimization scope and workflows differ.
+5. "JDK 25 AOT method profiling compiles the entire app into a native executable" — **false**; HotSpot still runs the JVM and performs runtime JIT compilation.
+6. "Every JDK from 10 onward understands `-XX:AOTCacheOutput`" — **false**; use features only on supporting versions.
 
-## 5. Một ví dụ Java 17+ dùng để minh họa mọi chế độ
+## 5. Java 17+ Example Illustrating All Modes
 
-Lưu tệp **ArchiveLayersDemo.java**:
+Save as **ArchiveLayersDemo.java**:
 
 ~~~java
 import java.util.stream.IntStream;
@@ -124,7 +124,7 @@ public class ArchiveLayersDemo {
 }
 ~~~
 
-Biên dịch và đóng gói thành **app.jar**:
+Compile and package into **app.jar**:
 
 ~~~bash
 mkdir classes
@@ -133,552 +133,552 @@ jar --create --file app.jar -C classes .
 java -cp app.jar ArchiveLayersDemo
 ~~~
 
-Đầu ra của ứng dụng:
+Application output:
 
 ~~~text
 sum: 15
 valid: true
 ~~~
 
-Đây là kết quả **độc lập với chế độ CDS/AOT**, miễn ứng dụng chạy thành công. Nó kiểm chứng logic chương trình, **không phải bằng chứng** archive đã được nạp. Tùy chọn logging của JVM có thể viết thêm các dòng lên stderr/stdout tùy cấu hình, vì vậy khi làm bài học nên phân biệt **hai dòng đầu ra nghiệp vụ** với **thông báo JVM**.
+This output is **independent of CDS/AOT mode**, as long as the application runs successfully. It verifies program logic, **not** that an archive was loaded. JVM logging options may write additional lines to stderr/stdout depending on configuration, so separate the **two business output lines** from **JVM messages**.
 
-Lệnh đóng gói tạo JAR chứa `ArchiveLayersDemo.class` và `ArchiveLayersDemo$Stats.class`. Sử dụng JAR nhất quán giúp workflow CDS dễ kiểm soát classpath.
+Packaging produces a JAR containing `ArchiveLayersDemo.class` and `ArchiveLayersDemo$Stats.class`. Using consistent JARs keeps CDS classpath management straightforward.
 
-**Lưu ý phạm vi:** mã Java và lệnh đóng gói chạy trên JDK 17+. Những lệnh `AOTMode`/AOT cache ở phần sau **không dành cho JDK 17**, dù ứng dụng Java được dùng lại.
+**Scope note:** the Java code and packaging commands run on JDK 17+. `AOTMode`/AOT cache commands in later sections are **not for JDK 17**, even though the Java app itself can be reused.
 
-## 6. Vận hành AppCDS kiểu static archive trên JDK hiện đại
+## 6. Operating Static-Archive AppCDS on Modern JDKs
 
-Nền tảng AppCDS từ JDK 10 có quy trình static class list → static dump → nạp archive. Với một bản **JDK 17+** hỗ trợ những tùy chọn dưới đây, bạn có thể thao tác theo dạng:
+Java 10's AppCDS foundation uses static class list → static dump → archive load. On any **JDK 17+** supporting these options, run:
 
-### 6.1. Thu danh sách class đã tải
+### 6.1. Collect Loaded Class List
 
 ~~~bash
 java -Xshare:off -XX:DumpLoadedClassList=app.classlist -cp app.jar ArchiveLayersDemo
 ~~~
 
-Lần này chương trình chạy để JVM ghi **app.classlist**. Tệp đó là **danh sách class**, không phải archive đã tối ưu.
+Here the program executes so the JVM writes **app.classlist**. That file is a **class list**, not an optimized archive.
 
-### 6.2. Dump static CDS archive
+### 6.2. Dump Static CDS Archive
 
 ~~~bash
 java -Xshare:dump -XX:SharedClassListFile=app.classlist -XX:SharedArchiveFile=app-static.jsa -cp app.jar
 ~~~
 
-Đây là **chế độ dump**: JVM tạo `app-static.jsa` từ thông tin phù hợp, **không chạy `main` của ứng dụng**. Một số class được yêu cầu có thể không đủ điều kiện để lưu; cần kiểm tra log nếu muốn biết mức bao phủ thực tế.
+This is **dump mode**: the JVM creates `app-static.jsa` from eligible entries **without running the application's `main`**. Some listed classes may be ineligible; inspect logs for actual coverage.
 
-### 6.3. Nạp static archive
+### 6.3. Load Static Archive
 
 ~~~bash
 java -XX:SharedArchiveFile=app-static.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-`-XX:SharedArchiveFile` trong lệnh này là **đường dẫn archive khi chạy**. Nó cũng được dùng làm **đường dẫn ghi** ở bước `-Xshare:dump` — cùng cờ, khác chế độ.
+`-XX:SharedArchiveFile` here is the **runtime archive path**. It also serves as the **output path** during `-Xshare:dump` — same flag, different mode.
 
-Kiểm tra bằng:
+Verify via:
 
 ~~~bash
 java -Xlog:cds=info -Xlog:class+load=info -XX:SharedArchiveFile=app-static.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-**Không thể suy ra class đã được chia sẻ chỉ từ việc lệnh in `sum: 15`.** Bạn cần tìm những dòng log xác nhận archive được mở/map và class được load từ vùng chia sẻ.
+**You cannot infer class sharing merely because the command printed `sum: 15`.** Look for log lines confirming the archive opened/mapped and classes loaded from shared regions.
 
-### Static AppCDS vẫn còn hữu ích khi nào?
+### When Is Static AppCDS Still Useful?
 
-- Build pipeline muốn tự chủ bước tạo class list và archive.
-- Cần artifact có thời điểm tạo rõ ràng, cố định theo JDK/app release.
-- Hệ thống đã có quy trình AppCDS được chứng minh cải thiện performance.
-- Muốn đối chiếu static archive với dynamic archive hoặc AOT cache một cách có kiểm soát.
+- Build pipelines want explicit control over class-list and archive generation.
+- Artifacts need deterministic creation tied cleanly to a JDK/app release.
+- Systems already have a proven AppCDS pipeline delivering measured gains.
+- Comparing static archives against dynamic archives or AOT caches in controlled tests.
 
-Không nên xem static archive **mặc nhiên hiệu quả hơn mọi giải pháp mới**, vì hiệu năng phụ thuộc classpath, workload, JDK và cấu trúc archive.
+Do not assume static archives **automatically outperform newer solutions**, since gains depend on classpath, workload, JDK, and archive structure.
 
-## 7. JDK 12 — default CDS archive không phải AppCDS toàn ứng dụng
+## 7. JDK 12 — Default CDS Archive Is Not Full Application AppCDS
 
-**JEP 341** khiến nhiều JDK đã đóng gói **default CDS archive** ngay lúc build, giúp các tiến trình Java tương thích tận dụng class JDK mà không phải tự chạy dump trước.
+**JEP 341** had JDKs bundle a **default CDS archive** at build time, letting compatible Java processes reuse JDK classes without running a manual dump first.
 
-Ví dụ, chỉ với:
+For instance, simply running:
 
 ~~~bash
 java -cp app.jar ArchiveLayersDemo
 ~~~
 
-JVM có thể sử dụng default CDS archive khi JDK và điều kiện chạy cho phép. Có thể chủ động tắt để so sánh:
+allows the JVM to use the default CDS archive when JDK and runtime conditions permit. Explicitly disable to compare:
 
 ~~~bash
 java -Xshare:off -cp app.jar ArchiveLayersDemo
 ~~~
 
-Cần hiểu:
+Understand that:
 
-- Default archive **không tự chứa toàn bộ class** của mọi ứng dụng.
-- Nó là **base phổ biến** cho một số quy trình dynamic archive.
-- Sự tồn tại của default CDS archive phụ thuộc bản phân phối JDK và môi trường cụ thể; không nên tuyệt đối hóa “mọi JVM đều luôn bật”.
-- Nếu JVM phải bỏ qua CDS do cấu hình không phù hợp, kết quả chức năng Java vẫn có thể bình thường.
+- The default archive **does not pre-contain classes** from arbitrary applications.
+- It serves as the **common base** for dynamic archive workflows.
+- Presence of a default CDS archive depends on the JDK distribution and environment; avoid absolute claims that "every JVM always enables it."
+- If the JVM skips CDS due to incompatible configuration, Java functional execution still succeeds.
 
-Đây là **bổ sung về cách phân phối/khởi tạo archive**, khác với bước **mở rộng tập class ứng dụng** ở JDK 10.
+This was an **archive distribution/startup improvement**, distinct from **expanding scope to application classes** in JDK 10.
 
-## 8. JDK 13 — dynamic CDS archive: tạo kho từ một lần chạy
+## 8. JDK 13 — Dynamic CDS Archive: Creating an Archive from One Run
 
-**JEP 350** thêm khả năng **dynamic archiving**: lấy các class được tải trong lần chạy, lưu phần phù hợp vào **dynamic top archive** khi tiến trình thoát. Cơ chế này bỏ bớt các bước thu class list thủ công.
+**JEP 350** added **dynamic archiving**: capturing classes loaded during a run and writing eligible ones into a **dynamic top archive** on process exit, removing manual class-list collection.
 
-### 8.1. Tạo dynamic archive
+### 8.1. Create Dynamic Archive
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app-dynamic.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-Khi chương trình kết thúc và điều kiện dump phù hợp, JVM tạo `app-dynamic.jsa`. Archive này thường dựa vào **base CDS archive** của JDK.
+When the program exits and dump conditions are met, the JVM writes `app-dynamic.jsa`, typically layered on the JDK's **base CDS archive**.
 
-### 8.2. Nạp dynamic archive ở lần tiếp theo
+### 8.2. Load Dynamic Archive on Subsequent Runs
 
 ~~~bash
 java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-So sánh với static:
+Comparing with static:
 
-| Tính chất | Static archive | Dynamic archive |
+| Property | Static Archive | Dynamic Archive |
 | --- | --- | --- |
-| Cách thu class | Class list, dump được điều khiển riêng | Class được tải trong lần chạy training/dump |
-| Cờ quan trọng | `DumpLoadedClassList`, `-Xshare:dump`, `SharedClassListFile` | `ArchiveClassesAtExit` |
-| Tệp tạo ra | Static `.jsa` | Dynamic `.jsa` |
-| Quan hệ với base | Có thể đóng vai trò static/base | Thường là top-layer dựa trên base |
-| Lệnh sử dụng | `SharedArchiveFile=static.jsa` | `SharedArchiveFile=dynamic.jsa` |
-| Khả năng tối ưu | Tùy JDK và tính năng | Theo tài liệu JDK mới, dynamic archive hỗ trợ **ít tối ưu hơn static** ở một số khía cạnh |
+| Class collection | Class list, explicit separate dump | Classes loaded during training/dump run |
+| Key flags | `DumpLoadedClassList`, `-Xshare:dump`, `SharedClassListFile` | `ArchiveClassesAtExit` |
+| Output file | Static `.jsa` | Dynamic `.jsa` |
+| Base relationship | Can serve as static/base layer | Usually a top layer built over a base |
+| Usage flag | `SharedArchiveFile=static.jsa` | `SharedArchiveFile=dynamic.jsa` |
+| Optimization scope | Varies by JDK and features | Per newer JDK docs, dynamic archives support **fewer optimizations than static** in certain aspects |
 
-**Không nói** mọi class đã được load đều chắc chắn vào archive: JVM chỉ lưu các class thỏa điều kiện chia sẻ. Training không kích hoạt một nhánh code thì class chỉ được load ở nhánh đó cũng không được bảo đảm có trong dynamic archive.
+**Do not claim** every loaded class automatically enters the archive: the JVM stores only share-eligible classes. If training skips a code branch, classes loaded only on that branch are not guaranteed to enter the dynamic archive.
 
-### 8.3. Hai tầng base và top
+### 8.3. Two Layers: Base and Top
 
-Khi chỉ định custom base và dynamic top trên **Linux/macOS**:
+When specifying a custom base and dynamic top on **Linux/macOS**:
 
 ~~~bash
 java -XX:SharedArchiveFile=base.jsa:app-dynamic.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-Trên **Windows**, dùng dấu `;` giữa hai archive:
+On **Windows**, use `;` between the two archives:
 
 ~~~powershell
 java "-XX:SharedArchiveFile=base.jsa;app-dynamic.jsa" -cp app.jar ArchiveLayersDemo
 ~~~
 
-`base.jsa` phải là **base archive hợp lệ đã được tạo**. Không thể tùy tiện lấy top archive được dump từ base A rồi chạy với một base B khác. Đường dẫn custom base, JDK và classpath phải tương thích.
+`base.jsa` must be a **valid pre-created base archive**. You cannot take a top archive dumped against base A and pair it with a different base B. Custom base paths, JDK, and classpath must match.
 
-Với dynamic archive tạo dựa trên default archive, người dùng thường chỉ cần chỉ định dynamic top như ví dụ ở 8.2; JVM có thể tìm default base từ metadata của archive.
+For dynamic archives built on the default archive, users usually only pass the dynamic top path as in 8.2; the JVM locates the default base via archive metadata.
 
-## 9. Các tiện ích quản lý CDS về sau — vẫn thuộc họ `.jsa`
+## 9. Later CDS Management Conveniences — Still in the `.jsa` Family
 
-Bên cạnh luồng static/dynamic thủ công, các JDK mới còn có tiện ích giảm việc phải sửa script khởi động.
+Alongside manual static/dynamic workflows, newer JDKs add conveniences that avoid editing startup scripts across separate steps.
 
 ### 9.1. `-XX:+AutoCreateSharedArchive`
 
-Theo tài liệu **JDK 25/27**, cách dùng:
+Per **JDK 25/27** documentation:
 
 ~~~bash
 java -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=app-auto.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-Hành vi chính theo hợp đồng của JDK nêu trên:
+Key behavior under that JDK contract:
 
-- Nếu archive hợp lệ đã tồn tại và tương thích JDK, JVM có thể **nạp archive đó**.
-- Nếu archive chưa tồn tại, JVM có thể tạo **dynamic CDS archive khi kết thúc**.
-- Nếu archive có từ một JDK build khác, việc thay thế tùy chính sách phiên bản archive. Tài liệu JDK 25 nêu điều kiện đặc biệt cho archive tạo bằng **JDK trước 19**: chúng không được tự thay thế như archive mới.
-- Không có nghĩa một lần đầu đã “tự hưởng đầy đủ AppCDS”; archive được tạo ở cuối lần chạy sẽ có lợi từ lần chạy phù hợp tiếp theo.
+- If a valid archive exists for the matching JDK, the JVM can **load it**.
+- If no archive exists yet, the JVM can create a **dynamic CDS archive on exit**.
+- If an archive came from another JDK build, replacement follows archive version rules. JDK 25 docs note a restriction on archives built with **pre-JDK 19**: they are not automatically replaced like newer archives.
+- Does not mean the very first run already "enjoys full AppCDS"; the archive written on exit benefits subsequent matching runs.
 
-Tính năng này **vẫn là CDS archive**, không phải AOT cache của JEP 483. Vì vậy file `app-auto.jsa` không tự trở thành file `app.aot`.
+This feature **still produces a CDS archive**, not a JEP 483 AOT cache. Thus `app-auto.jsa` does not become `app.aot`.
 
 ### 9.2. `jcmd VM.cds`
 
-Với JDK hỗ trợ, có thể yêu cầu một JVM đang chạy tạo archive:
+On supporting JDKs, a running JVM can be instructed to dump an archive:
 
 ~~~bash
 jcmd <pid> VM.cds static_dump app-static.jsa
 ~~~
 
-Hoặc dynamic dump:
+Or dynamic dump:
 
 ~~~bash
 jcmd <pid> VM.cds dynamic_dump app-dynamic.jsa
 ~~~
 
-Theo tài liệu JDK 25, **dynamic_dump** đòi hỏi JVM đích khởi động với `-XX:+RecordDynamicDumpInfo`. Đây là ví dụ cú pháp mô tả; thay `<pid>` bằng PID thật trước khi chạy.
+Per JDK 25 docs, **`dynamic_dump`** requires the target JVM to have started with `-XX:+RecordDynamicDumpInfo`. Replace `<pid>` with an actual PID before running.
 
-Lợi ích là có thể dump từ quy trình đang chạy mà không phải lúc nào cũng sửa trực tiếp lệnh tạo ứng dụng. Tuy nhiên việc hỗ trợ `jcmd`, quyền attach process và điều kiện dump phụ thuộc JDK, nền tảng, cấu hình bảo mật/containment. Dùng nó theo tài liệu **JDK cụ thể**.
+The benefit is dumping from a live process without always modifying launch commands directly. However, `jcmd` support, process attach permissions, and dump eligibility depend on JDK, platform, and security/container constraints. Follow docs for your **exact JDK**.
 
-**Kết luận phần này:** auto-create và `jcmd` là **cách quản lý CDS/AppCDS dễ hơn**, không phải bằng chứng nội dung được cache giống các artifact AOT class linking/profiling.
+**Section takeaway:** auto-create and `jcmd` are **simpler ways to manage CDS/AppCDS**, not proof that their contents match AOT class linking/profiling artifacts.
 
-## 10. JDK 24 — AOT cache: bước chuyển từ archive class sang artifact rộng hơn
+## 10. JDK 24 — AOT Cache: Moving from Class Archives to Broader Artifacts
 
-**JEP 483 — Ahead-of-Time Class Loading & Linking** đưa **AOT cache** vào JDK 24. CDS truyền thống đã giảm một phần công việc **phân tích/chuẩn bị class**, nhưng nhiều công việc **loading, linking và chuẩn bị đối tượng runtime** vẫn có thể lặp ở mỗi lần khởi động.
+**JEP 483 — Ahead-of-Time Class Loading & Linking** brought the **AOT cache** into JDK 24. Traditional CDS reduced **class parsing/preparation** work, yet much **loading, linking, and runtime object preparation** still repeated on every startup.
 
-AOT cache mở rộng loại thông tin có thể được chuẩn bị **trong một lần chạy training** và tái sử dụng trong lần chạy production. Các artifact phụ thuộc JDK có thể gồm:
+The AOT cache broadens what can be prepared **during a training run** and reused in production. Depending on the JDK, artifacts can include:
 
-- Class đã được chuẩn bị/tải và liên kết theo cơ chế hỗ trợ.
-- Metadata/đồ thị phụ thuộc cần thiết để khởi tạo runtime nhanh hơn.
-- Một số đối tượng Java phù hợp có thể được cache theo khả năng của JDK.
-- Thông tin profile phương thức ở các phiên bản mới hơn (JDK 25+).
+- Pre-prepared/loaded and linked classes per supported mechanisms.
+- Metadata and dependency graphs enabling faster runtime initialization.
+- Eligible cached Java objects as supported by the JDK.
+- Method profiling info in newer versions (JDK 25+).
 
-**Khác biệt căn bản:** `-XX:AOTCache=app.aot` không phải cách viết mới cho `-XX:SharedArchiveFile=app.jsa`. Hai lựa chọn thuộc những luồng công việc và tập tối ưu khác nhau. AOT cache vẫn chạy trên **HotSpot JVM**, không phải bản executable độc lập của một công cụ native-image.
+**Fundamental difference:** `-XX:AOTCache=app.aot` is not merely new syntax for `-XX:SharedArchiveFile=app.jsa`. Both belong to distinct workflows and optimization sets. An AOT cache still runs on the **HotSpot JVM**, not as a standalone native-image executable.
 
-### 10.1. Quy trình ba giai đoạn ở JDK 24
+### 10.1. Three-Phase Workflow in JDK 24
 
-Tài liệu JDK 24 trình bày:
+JDK 24 documentation presents:
 
 ~~~text
 Training (record) → AOT configuration
              ↓
 Assembly (create) → AOT cache
              ↓
-Production (load) → Chạy ứng dụng sử dụng cache
+Production (load) → Run application using cache
 ~~~
 
-Lệnh cho cùng ví dụ `app.jar` (chạy trên **JDK 24**):
+Commands for the same `app.jar` example (running on **JDK 24**):
 
 ~~~bash
 java -XX:AOTMode=record -XX:AOTConfiguration=app.aotconfig -cp app.jar ArchiveLayersDemo
 ~~~
 
-Khi training, ứng dụng **chạy bình thường** để JVM quan sát class và hành vi có ích cho cache. Tiếp đó tạo cache:
+During training, the app **runs normally** so the JVM observes classes and behaviors useful for the cache. Next, assemble the cache:
 
 ~~~bash
 java -XX:AOTMode=create -XX:AOTConfiguration=app.aotconfig -XX:AOTCache=app.aot -cp app.jar ArchiveLayersDemo
 ~~~
 
-Trong mode **create**, JVM thực hiện assembly để ghi `app.aot`, **không thực thi `ArchiveLayersDemo.main` theo cách của production**.
+In **create** mode, the JVM performs assembly to write `app.aot`, **without running `ArchiveLayersDemo.main` as production does**.
 
-Sau khi cache được tạo:
+Once the cache is built:
 
 ~~~bash
 java -XX:AOTCache=app.aot -cp app.jar ArchiveLayersDemo
 ~~~
 
-Với một bản JDK phù hợp và cache hợp lệ, JVM có thể sử dụng `app.aot` để tăng hiệu quả startup. Các kết quả chức năng của `main` phải giữ nguyên.
+With a matching JDK and valid cache, the JVM uses `app.aot` to accelerate startup. Functional outputs of `main` remain identical.
 
-**Các file không giống nhau:**
+**Files are not interchangeable:**
 
-| File | Vai trò | Có thể đưa trực tiếp vào `SharedArchiveFile`? |
+| File | Role | Can Pass Directly to `SharedArchiveFile`? |
 | --- | --- | --- |
-| `app.aotconfig` | Dữ liệu cấu hình/thống kê từ lần training | Không |
-| `app.aot` | AOT cache thành phẩm | Không; dùng `-XX:AOTCache` |
-| `app-dynamic.jsa` | CDS archive | Dùng trong `-XX:SharedArchiveFile` |
-| `app.jar` | Mã bytecode và tài nguyên ứng dụng | Không; dùng `-cp`/`-jar` |
+| `app.aotconfig` | Configuration/recording output from training | No |
+| `app.aot` | Final assembled AOT cache | No; use `-XX:AOTCache` |
+| `app-dynamic.jsa` | CDS archive | Used in `-XX:SharedArchiveFile` |
+| `app.jar` | Application bytecode and resources | No; use `-cp`/`-jar` |
 
-### 10.2. Lưu ý về `AOTClassLinking`
+### 10.2. Note on `AOTClassLinking`
 
-JDK 24+ có tùy chọn `-XX:+AOTClassLinking` cho những tối ưu liên kết class tiên tiến hơn. Trong quy trình dùng `-XX:AOTMode`, JDK có thể bật tính năng này theo mặc định. Các tối ưu càng mạnh có thể càng cần **tính nhất quán** giữa lệnh training và production (module graph, JVM options, class loading/agent).
+JDK 24+ includes `-XX:+AOTClassLinking` for advanced class-linking optimizations. Within `-XX:AOTMode` workflows, the JDK may enable it by default. Stronger optimizations often demand tighter **consistency** between training and production (module graph, JVM options, class loading/agents).
 
-Không nên “cố ép tối ưu” khi có bytecode instrumentation, module options khác nhau hoặc các phụ thuộc runtime thay đổi mà chưa xác nhận tính tương thích. Hãy kiểm tra log AOT và startup behavior.
+Do not "force optimizations" when bytecode instrumentation, differing module options, or changing runtime dependencies occur without verifying compatibility. Inspect AOT logs and startup behavior.
 
-## 11. JDK 25 — giảm số lệnh tạo cache và lưu method profiles
+## 11. JDK 25 — Fewer Cache Creation Commands and Saved Method Profiles
 
 ### 11.1. JEP 514 — AOT Command-Line Ergonomics
 
-Từ JDK 25, workflow phổ biến có thể được viết bằng **một lệnh tạo cache**:
+Starting in JDK 25, the common workflow can be written as a **single cache creation command**:
 
 ~~~bash
 java -XX:AOTCacheOutput=app.aot -cp app.jar ArchiveLayersDemo
 ~~~
 
-Theo tài liệu JDK 25, khi truyền `AOTCacheOutput` trong chế độ tự động, JVM chạy ứng dụng để **training** và sau đó khởi động **một tiến trình JVM thứ hai** để thực hiện assembly. Người dùng không phải tự gõ cả hai lệnh record/create của workflow JDK 24.
+Per JDK 25 docs, passing `AOTCacheOutput` in automatic mode runs the app for **training** and then spawns **a second JVM process** to perform assembly. Users no longer have to invoke both record and create commands from JDK 24 manually.
 
-Để dùng cache đã tạo:
+To run with the created cache:
 
 ~~~bash
 java -XX:AOTCache=app.aot -cp app.jar ArchiveLayersDemo
 ~~~
 
-**Điểm quan trọng:**
+**Important points:**
 
-- `AOTCacheOutput` là **đích ghi cache** trong lần chuẩn bị.
-- `AOTCache` là **đường dẫn cache đọc trong lần chạy sau** (và có vai trò tương ứng ở mode create cũ).
-- Không đặt đồng thời `-XX:AOTCacheOutput` và `-XX:AOTCache` vào cùng lệnh để mong ghi rồi đọc một file.
-- “Một lệnh” không có nghĩa chỉ có một giai đoạn logic: **training + assembly** vẫn diễn ra.
+- `AOTCacheOutput` is the **cache write destination** during preparation.
+- `AOTCache` is the **cache read path in subsequent runs** (and also played the output role in the older `create` mode).
+- Do not pass both `-XX:AOTCacheOutput` and `-XX:AOTCache` in the same command expecting to write and read one file.
+- "One command" does not skip logical phases: **training + assembly** still occur.
 
-Chỉ dùng cú pháp này trên **JDK 25 trở lên có tài liệu hỗ trợ**; không chuyển nguyên vào Java 10/17/21.
+Use this syntax only on **JDK 25 or later with documented support**; never copy it straight to Java 10/17/21.
 
 ### 11.2. JEP 515 — AOT Method Profiling
 
-Cũng tại JDK 25, JVM có thể lưu **method-execution profiles** được thu thập trong lần training, rồi sử dụng ngay khi production bắt đầu. Điều này giúp JIT có thông tin về hành vi phương thức sớm hơn thay vì chờ ứng dụng đạt đủ tải mới thu được profile.
+Also in JDK 25, the JVM can persist **method-execution profiles** collected during training and apply them immediately at production startup. This gives the JIT compiler behavioral data early instead of waiting for production traffic to build profiles from scratch.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Method profile**: thống kê/hình dạng lời gọi mà compiler dùng để ra quyết định tối ưu.
-- **Compiled native method code**: mã máy đã được biên dịch.
-- **Native executable**: chương trình có thể chạy độc lập mà không yêu cầu cùng mô hình JVM.
+- **Method profile**: invocation counts/shape statistics guiding JIT optimization choices.
+- **Compiled native method code**: machine code emitted by a compiler.
+- **Native executable**: standalone binary running without the traditional JVM model.
 
-JEP 515 tập trung vào **method profiles**. Không được mô tả nó như việc Java 25 tự lưu **toàn bộ mã máy của mọi phương thức** hoặc tạo native executable. JVM vẫn có thể biên dịch JIT trong production và điều chỉnh khi dữ liệu thực khác lần training.
+JEP 515 focuses on **method profiles**. Never describe it as Java 25 pre-compiling **all method machine code** or producing a native executable. The JVM still JIT-compiles in production and adapts if live data diverges from training.
 
-### 11.3. Vì sao “startup nhanh” khác “warm-up nhanh”?
+### 11.3. Why "Fast Startup" Differs from "Fast Warm-Up"
 
-- **Startup** thường đo từ lúc JVM bắt đầu tới khi ứng dụng sẵn sàng phục vụ.
-- **Warm-up** liên quan tới thời gian/khối lượng công việc để các đường code đạt hiệu suất ổn định, gồm profiling và JIT.
-- CDS/AppCDS nhắm mạnh tới công việc chuẩn bị **class**.
-- AOT class loading/linking giảm thêm một số công việc trước khi ứng dụng phục vụ.
-- Method profiling giúp **warm-up** ở những đường chạy được training.
+- **Startup** typically measures from JVM launch until the app is ready to serve.
+- **Warm-up** covers the time/work needed for hot code paths to reach peak steady-state performance, including profiling and JIT.
+- CDS/AppCDS primarily targets **class preparation**.
+- AOT class loading/linking removes further pre-service work.
+- Method profiling accelerates **warm-up** on trained paths.
 
-Không có một con số tăng tốc áp dụng cho mọi ứng dụng. Cần benchmark trên workload thật, đồng thời tách **thời gian tới sẵn sàng** khỏi **độ trễ yêu cầu ban đầu**.
+No single speedup figure fits all apps. Benchmark realistic workloads, keeping **time-to-ready** distinct from **early-request latency**.
 
-## 12. JDK 26 — object caching dùng được với nhiều GC
+## 12. JDK 26 — Object Caching Across Multiple Garbage Collectors
 
-**JEP 516 — Ahead-of-Time Object Caching with Any GC** ở **JDK 26** cải thiện cách lưu/khôi phục đối tượng Java được cache để các tối ưu AOT liên quan tới object caching có thể hoạt động với mọi garbage collector được hỗ trợ, bao gồm **ZGC**.
+**JEP 516 — Ahead-of-Time Object Caching with Any GC** in **JDK 26** improves how cached Java objects are stored and restored so AOT object caching optimizations work with any supported garbage collector, including **ZGC**.
 
-Trước thay đổi này, cách biểu diễn/ánh xạ đối tượng vào heap có ràng buộc do một số GC có bố cục dữ liệu khác nhau. JEP 516 cho phép nạp trạng thái đối tượng theo cách phù hợp hơn với nhiều GC.
+Previously, object layout/mapping into the heap faced restrictions because collectors use different object/heap layouts. JEP 516 loads object state in a GC-agnostic way compatible with multiple collectors.
 
-Điều đó **không có nghĩa**:
+This does **not** mean:
 
-- Mọi object của ứng dụng đều được cache.
-- Các object có trạng thái phụ thuộc runtime (socket, kết nối database, bí mật, file descriptor) tự nhiên trở thành dữ liệu cache an toàn.
-- Mọi tùy chọn GC và JVM đều tương thích với bất kỳ cache cũ nào.
-- Có thể đưa `app.aot` của JDK 26 lên JDK 17 và mong JVM hiểu.
+- Every application object is cached.
+- Objects holding runtime-bound state (sockets, DB connections, secrets, file descriptors) become safe cache material.
+- Every GC and JVM flag becomes compatible with arbitrary older caches.
+- A JDK 26 `app.aot` can run on JDK 17.
 
-**Hệ quả vận hành:** khi nâng JDK hoặc thay chiến lược GC, cần tạo và kiểm tra lại AOT cache trên runtime đích. Tính năng mở rộng hỗ trợ GC của JDK 26 không xóa bỏ các ràng buộc về app/JDK/OS/CPU.
+**Operational consequence:** when upgrading the JDK or changing GC strategies, rebuild and retest the AOT cache on the target runtime. JDK 26's broader GC support does not remove app/JDK/OS/CPU compatibility constraints.
 
-## 13. Lựa chọn cách dùng theo phiên bản JDK
+## 13. Choosing the Right Mechanism by JDK Version
 
-| Runtime mục tiêu | Lựa chọn cơ bản phù hợp | Không nên dùng |
+| Target Runtime | Appropriate Baseline Option | What Not to Use |
 | --- | --- | --- |
-| **JDK 10** (bối cảnh lịch sử) | Hiểu nền tảng AppCDS static archive | Không gán dynamic archive hay AOT cache cho JDK 10 |
-| **JDK 17/21** | Default CDS, static AppCDS hoặc dynamic AppCDS | Không dùng `AOTCacheOutput` |
-| **JDK 24** | CDS/AppCDS còn dùng được; thêm AOT cache với record/create | Không lấy lệnh one-step của JDK 25 làm mặc định |
-| **JDK 25** | Có thể ưu tiên AOT cache với `AOTCacheOutput`; method profiles hỗ trợ warm-up | Không xem method profiles là compiled native executable |
-| **JDK 26+** | AOT cache tiếp tục mở rộng, bao gồm object caching với nhiều GC | Không tái dùng cache từ JDK/ứng dụng khác mà chưa kiểm tra |
+| **JDK 10** (historical context) | Understand static AppCDS foundation | Do not attribute dynamic archives or AOT cache to JDK 10 |
+| **JDK 17/21** | Default CDS, static AppCDS, or dynamic AppCDS | Do not use `AOTCacheOutput` |
+| **JDK 24** | CDS/AppCDS still works; adds AOT cache with record/create | Do not assume JDK 25's one-step command works |
+| **JDK 25** | Prefer evaluating AOT cache via `AOTCacheOutput`; method profiles aid warm-up | Do not confuse method profiles with native executables |
+| **JDK 26+** | AOT cache expands further, including object caching with any GC | Do not reuse caches across JDKs/apps unverified |
 
-Nếu đang vận hành một ứng dụng **Java 17 hoặc Java 21** và có AppCDS hoạt động tốt, không cần bỏ nó chỉ vì JDK mới có AOT cache: **tính năng của runtime đang chạy mới là giới hạn thực**. Nếu đã triển khai JDK 25/26/27, có thể thử AOT cache và so kết quả với AppCDS; lựa chọn dựa trên **đo lường ứng dụng thực**.
+If running **Java 17 or Java 21** with AppCDS working well, there is no need to abandon it solely because newer JDKs have AOT cache: **your deployed runtime defines the available feature set**. On JDK 25/26/27, benchmark AOT cache against AppCDS and decide based on **real application measurements**.
 
-### Một cây quyết định ngắn
+### Short Decision Tree
 
 ~~~text
-JDK hiện tại có hỗ trợ AOT cache không?
-  ├─ Không: dùng default CDS/AppCDS nếu workload hưởng lợi
-  │    ├─ Muốn dump class list trước? → static AppCDS
-  │    └─ Muốn tận dụng class đã load ở lần chạy? → dynamic AppCDS
-  └─ Có: kiểm tra các điều kiện classpath, agent, JDK và môi trường
-       ├─ Tương thích, startup/warm-up quan trọng? → thử AOT cache
-       ├─ Không tương thích? → tối ưu bằng CDS/AppCDS hoặc chạy bình thường
-       └─ Luôn đo baseline và xác minh cache thật sự được nạp
+Does your current JDK support AOT cache?
+  ├─ No: use default CDS/AppCDS if workload benefits
+  │    ├─ Need explicit class-list dump control? → static AppCDS
+  │    └─ Want to capture classes loaded in a run? → dynamic AppCDS
+  └─ Yes: check classpath, agent, JDK, and environment constraints
+       ├─ Compatible, startup/warm-up matter? → try AOT cache
+       ├─ Incompatible? → optimize with CDS/AppCDS or run normally
+       └─ Always measure baseline and verify cache actually loaded
 ~~~
 
-Không cần triển khai cả static `.jsa`, dynamic `.jsa` và `.aot` cùng lúc chỉ vì chúng đều tồn tại: thêm artifact đồng nghĩa thêm chi phí build, kiểm tra tương thích và bảo trì.
+You do not need to deploy static `.jsa`, dynamic `.jsa`, and `.aot` simultaneously just because all three exist: extra artifacts add build time, compatibility checks, and maintenance overhead.
 
-## 14. Tương thích: vì sao không thể sao chép archive tùy ý?
+## 14. Compatibility: Why Can't Archives Be Copied Arbitrarily?
 
-| Yếu tố | Rủi ro với AppCDS/`.jsa` | Rủi ro với AOT/`.aot` |
+| Factor | Risk for AppCDS/`.jsa` | Risk for AOT/`.aot` |
 | --- | --- | --- |
-| JDK build | Archive có thể không nạp khi đổi build | AOT cache gắn với JDK release/build và cách tối ưu tương ứng |
-| JAR/classpath | JAR đổi làm dữ liệu class trong archive không còn hợp lệ | Cache gắn với tập class, đường dẫn và hành vi training của app |
-| OS/CPU | Dữ liệu CDS phụ thuộc JVM/platform tương thích | AOT cache gắn với OS/CPU cụ thể |
-| JVM/module flags | Một số option làm CDS mất hiệu lực | Một số option phá giả thiết class linking/cached objects |
-| Java agents, instrumentation | Class được biến đổi có thể không đủ điều kiện chia sẻ | Cache AOT có thể không tương thích với class loading/instrumentation khác training |
-| Cache/path permission | Không đọc được archive hoặc không ghi dump | Không đọc được cache hoặc không ghi training/assembly |
-| Container image | Archive từ image/JDK cũ không khớp image mới | Cần build cache trên image/runtime tương thích |
+| JDK build | Archive may fail to load across builds | AOT cache binds to JDK release/build and optimizations |
+| JAR/classpath | Modified JARs invalidate archived class data | Cache binds to app class set, paths, and training behavior |
+| OS/CPU | CDS data depends on matching JVM/platform | AOT cache binds to exact OS/CPU |
+| JVM/module flags | Certain options disable CDS | Certain options break linking/cached-object assumptions |
+| Java agents, instrumentation | Transformed classes may be ineligible for sharing | AOT cache may conflict with altered class loading/instrumentation |
+| Cache/path permissions | Cannot read archive or write dump | Cannot read cache or write training/assembly |
+| Container images | Archive from old image/JDK mismatches new image | Must build cache in matching image/runtime |
 
-**Nguyên tắc sản xuất:**
+**Production principles:**
 
-1. Coi archive/cache là **artifact của cặp JDK + ứng dụng** (và điều kiện OS/CPU, launch flags).
-2. Giữ **classpath/module path và thư viện** nhất quán giữa training, tạo cache và production.
-3. Tạo lại cache khi nâng JDK, đổi JAR hoặc thay đổi các tùy chọn ảnh hưởng class loading.
-4. Đặt đường dẫn rõ ràng, bảo đảm quyền đọc archive trong runtime; đừng cho tiến trình không tin cậy ghi sửa cache.
-5. Nếu có biến thể image/architecture, tạo cache theo từng biến thể phù hợp.
-6. Không sửa `.jsa`/`.aot` bằng text editor hoặc đổi phần mở rộng để “chuyển định dạng”.
+1. Treat archives/caches as **artifacts of the (JDK + application) pair** (plus OS/CPU and launch flags).
+2. Keep **classpath/module path and libraries** consistent across training, cache build, and production.
+3. Rebuild caches when upgrading JDK, updating JARs, or changing class-loading options.
+4. Set explicit paths and read-only runtime permissions; block untrusted writes to caches.
+5. Build separate caches per image/architecture variant.
+6. Never edit `.jsa`/`.aot` in a text editor or rename extensions to "convert formats."
 
-Một số hạn chế trong tài liệu Java 17/25 áp dụng cho classpath có thư mục không rỗng, module path, hoặc option như `--patch-module`. **Đọc tài liệu đúng phiên bản JVM** vì chi tiết hỗ trợ có thể thay đổi; không suy rộng nguyên trạng một hạn chế của JDK cũ ra mọi JDK tương lai.
+Some restrictions in Java 17/25 docs apply to non-empty directories on classpath, module path, or flags like `--patch-module`. **Check docs for your exact JVM version** since support details evolve; never project old JDK limitations onto every future release unchanged.
 
-## 15. Kiểm chứng bằng logging: CDS và AOT không dùng cùng một dấu hiệu
+## 15. Verifying via Logging: CDS and AOT Do Not Share the Same Signals
 
-### 15.1. Kiểm tra CDS/AppCDS
+### 15.1. Checking CDS/AppCDS
 
 ~~~bash
 java -Xlog:cds=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-Khi cần theo dõi class:
+When tracing individual classes:
 
 ~~~bash
 java -Xlog:class+load=info -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveLayersDemo
 ~~~
 
-Tìm thông tin archive được mở/map và class được nạp từ **shared objects file**. Các thông điệp log có thể thay đổi theo JDK, nên không hard-code một stdout cụ thể.
+Look for archive open/map messages and classes loading from **shared objects file**. Log messages vary across JDKs, so never hardcode exact full stdout.
 
-### 15.2. Kiểm tra AOT cache
+### 15.2. Checking AOT Cache
 
-Trên **JDK 25+**, sau khi có `app.aot`:
+On **JDK 25+**, once `app.aot` exists:
 
 ~~~bash
 java -Xlog:aot -XX:AOTMode=auto -XX:AOTCache=app.aot -cp app.jar ArchiveLayersDemo
 ~~~
 
-`AOTMode=auto` là lựa chọn phù hợp trong nhiều trường hợp production: khi cache không thể dùng, JVM có thể tiếp tục chạy mà không hưởng lợi từ cache theo hợp đồng của JDK.
+`AOTMode=auto` fits many production setups: if the cache cannot be used, the JVM continues running without cache benefits per JDK contract.
 
-Để **kiểm tra nghiêm ngặt trong QA**:
+For **strict QA verification**:
 
 ~~~bash
 java -XX:AOTMode=on -XX:AOTCache=app.aot -cp app.jar ArchiveLayersDemo
 ~~~
 
-Với JDK 25, `AOTMode=on` yêu cầu dùng được AOT cache; nếu không phù hợp JVM sẽ báo lỗi và dừng. **Không** coi nó là chế độ bắt buộc an toàn cho mọi production service có khả năng thêm JVM agent hoặc thay flags ở thời điểm deploy.
+On JDK 25, `AOTMode=on` requires a usable AOT cache; if incompatible, the JVM errors and exits. **Do not** treat it as a safe mandatory setting for production services where deploy-time agents or flags might change.
 
-Tương tự, đối với CDS truyền thống:
+Similarly, for traditional CDS:
 
 ~~~bash
 java -Xshare:off -cp app.jar ArchiveLayersDemo
 ~~~
 
-cho một baseline **không dùng CDS**, trong khi `-Xshare:on` chỉ nên dùng trong bối cảnh kiểm thử cưỡng chế. **`-Xshare` không phải alias của `AOTMode`**; hai nhóm tùy chọn thuộc các cơ chế và luồng khác nhau.
+gives a **CDS-disabled** baseline, while `-Xshare:on` belongs strictly to forced testing. **`-Xshare` is not an alias for `AOTMode`**; both option groups belong to separate mechanisms and workflows.
 
-### 15.3. So sánh đúng
+### 15.3. Proper Comparisons
 
-- **CDS**: xác minh archive được load và class được chia sẻ.
-- **AOT**: xác minh cache được chấp nhận, các artifact AOT có thể dùng, không có thông báo mismatch.
-- **Chức năng**: vẫn cần kiểm thử output/API nghiệp vụ độc lập tối ưu.
-- **Hiệu năng**: đo nhiều lần, phân biệt cold/warm file cache, startup, warm-up, RSS/PSS và tài nguyên của các tiến trình JVM.
+- **CDS**: verify archive loaded and classes shared.
+- **AOT**: verify cache accepted, AOT artifacts usable, and no mismatch warnings.
+- **Functionality**: verify business output/APIs independently of optimizations.
+- **Performance**: measure multiple iterations separating cold/warm file cache, startup, warm-up, RSS/PSS, and JVM process resources.
 
-Đừng kết luận “AOT nhanh hơn AppCDS 50% trên mọi ứng dụng” từ một chương trình cực nhỏ. Mức tăng phụ thuộc workload, số class, profile training, dịch vụ mạng/database và version JVM.
+Never conclude "AOT beats AppCDS by 50% on every app" from a tiny demo. Gains depend on workload, class count, training profile, network/database I/O, and JVM version.
 
-## 16. Phương pháp benchmark công bằng
+## 16. Fair Benchmarking Methodology
 
-Một phép đo nên phân biệt:
+A comparison should separate:
 
-| Nhóm | Cách chạy | Điều cần quan sát |
+| Group | Command | What to Observe |
 | --- | --- | --- |
-| Không CDS | `java -Xshare:off -cp app.jar ArchiveLayersDemo` | Baseline về class sharing |
-| CDS mặc định | `java -cp app.jar ArchiveLayersDemo` | Default JDK archive có thể được dùng |
-| AppCDS cụ thể | `java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveLayersDemo` | Tác động archive chứa class ứng dụng |
-| AOT cụ thể | `java -XX:AOTCache=app.aot -cp app.jar ArchiveLayersDemo` | Tác động AOT cache nếu JDK hỗ trợ |
+| No CDS | `java -Xshare:off -cp app.jar ArchiveLayersDemo` | Baseline without class sharing |
+| Default CDS | `java -cp app.jar ArchiveLayersDemo` | JDK default archive effect |
+| Custom AppCDS | `java -XX:SharedArchiveFile=app-dynamic.jsa -cp app.jar ArchiveLayersDemo` | Impact of app-class archive |
+| Custom AOT | `java -XX:AOTCache=app.aot -cp app.jar ArchiveLayersDemo` | Impact of AOT cache if supported |
 
-Cần giữ nguyên **JDK**, **ứng dụng**, **cấu hình JVM**, **môi trường CPU/memory** trong cùng một lượt so sánh. Khi so **JDK 17 AppCDS** với **JDK 25 AOT**, nhiều thành phần khác cũng đã thay đổi (GC, compiler, class libraries); không thể quy mọi khác biệt cho cache.
+Keep **JDK**, **application**, **JVM settings**, and **CPU/memory environment** fixed within any single comparison. Comparing **JDK 17 AppCDS** against **JDK 25 AOT** changes many other subsystems (GC, JIT, class libraries), preventing you from attributing all gains to the cache.
 
-Khuyến nghị đo:
+Measurement recommendations:
 
-1. **Startup time**: từ launch tới ứng dụng sẵn sàng thực sự phục vụ.
-2. **Time to first request/first useful work**: trải nghiệm người dùng nhận kết quả đầu tiên.
-3. **Warm-up curve**: độ trễ và throughput những lần request đầu tới khi ổn định.
-4. **Bộ nhớ**: RSS/PSS, số instance, trang chia sẻ; không chỉ nhìn heap used.
-5. **Chi phí tạo cache**: thời gian training, tài nguyên assembly và dung lượng artifact.
-6. **Độ ổn định vận hành**: tốc độ và khả năng khởi động khi cache thiếu/sai.
+1. **Startup time**: launch to genuine service readiness.
+2. **Time to first request/useful work**: user-perceived initial response.
+3. **Warm-up curve**: latency and throughput across initial requests until steady state.
+4. **Memory**: RSS/PSS, replica count, shared pages—not heap used alone.
+5. **Cache creation cost**: training time, assembly resources, and artifact disk footprint.
+6. **Operational resilience**: startup behavior and latency when cache is missing/invalid.
 
-Không bật logging quá chi tiết trong benchmark chính, vì ghi nhiều log có thể làm sai kết quả đo startup.
+Keep verbose logging disabled during primary benchmarks, as heavy log I/O skews startup timing.
 
-## 17. Các lỗi hiểu nhầm phổ biến
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Vì sao không đúng | Cách nhớ/sửa |
+| Misconception | Why It Is Incorrect | How to Remember/Fix |
 | --- | --- | --- |
-| “AppCDS được thêm ở Java 13.” | JEP 310 thuộc **JDK 10**. | JDK 13 thêm **dynamic archives**, không thêm AppCDS từ đầu. |
-| “Java 10 có `ArchiveClassesAtExit`.” | Dynamic dump được bổ sung sau ở JDK 13. | Dùng lệnh dynamic với JDK hỗ trợ. |
-| “Mặc định có CDS nghĩa là AppCDS đã chứa mọi JAR.” | Default archive JDK chủ yếu có class nền tảng. | Archive ứng dụng cần chuẩn bị phù hợp. |
-| “`.jsa` và `.aot` chỉ khác phần mở rộng.” | Nội dung/cache lifecycle và option khác. | CDS dùng `SharedArchiveFile`, AOT dùng `AOTCache`. |
-| “AOT ở JDK 24 chỉ là static AppCDS.” | JEP 483 mở rộng class loading/linking và cache artifact. | Phân biệt mục tiêu và quá trình training. |
-| “JDK 25 đã AOT compile toàn bộ method.” | JEP 515 lưu **method profiles** cho JIT. | Profile không đồng nghĩa native method code. |
-| “`AOTCacheOutput` có trên Java 17.” | One-step ergonomics bắt đầu JDK 25. | Kiểm tra JDK trước khi đưa flag. |
-| “JDK 26 vẫn chỉ cache được object với G1.” | JEP 516 mở rộng sang các GC khác, gồm ZGC. | Đọc tài liệu JDK 26+. |
-| “AOT cache có thể dùng cho mọi JVM/mọi CPU.” | Cache gắn với JDK, app và OS/CPU. | Build và dùng trên runtime tương thích. |
-| “Dữ liệu output đúng chứng tỏ CDS/AOT đã nạp.” | Output ứng dụng không chứa trạng thái archive. | Xem `-Xlog:cds`/`-Xlog:aot`. |
-| “`-Xshare:off` là cách dùng AOT.” | Đây là tùy chọn điều khiển CDS. | Đọc đúng nhóm cờ và mode. |
-| “Bắt buộc cache bằng mọi giá giúp production an toàn hơn.” | Strict mode có thể làm JVM không khởi động. | Dùng auto/fallback và log; fail-fast trong QA khi cần. |
-| “Training một lần đại diện mọi tính năng.” | Class/đường code chưa được kích hoạt có thể không vào cache. | Thiết kế kịch bản training phù hợp. |
-| “Đổi JAR nhưng giữ archive cũ không sao.” | Classpath/artifact mismatch có thể vô hiệu cache. | Tạo lại trong build pipeline. |
-| “Cache chứa bí mật runtime có thể chia sẻ vô điều kiện.” | Đối tượng/cấu hình runtime có ràng buộc an toàn. | Chỉ dùng cơ chế được JVM hỗ trợ, bảo vệ artifact. |
-| “Dùng cùng cách dump cho mọi JDK mới.” | Tính năng và tùy chọn thay đổi theo JDK. | Gắn mỗi lệnh với phiên bản hỗ trợ. |
+| "AppCDS was added in Java 13." | JEP 310 was in **JDK 10**. | JDK 13 added **dynamic archives**, not initial AppCDS. |
+| "Java 10 had `ArchiveClassesAtExit`." | Dynamic dumping arrived later in JDK 13. | Use dynamic commands only on supporting JDKs. |
+| "Default CDS means AppCDS covers all JARs." | JDK default archive holds mainly platform classes. | App classes require proper archive preparation. |
+| "`.jsa` and `.aot` differ only in file extension." | Contents, lifecycle, and flags differ. | CDS uses `SharedArchiveFile`; AOT uses `AOTCache`. |
+| "JDK 24 AOT is just static AppCDS." | JEP 483 expands class loading/linking and cached artifacts. | Distinguish goals and training workflows. |
+| "JDK 25 AOT-compiles every method." | JEP 515 stores **method profiles** for JIT. | Profiles do not equal native machine code. |
+| "`AOTCacheOutput` exists in Java 17." | One-step ergonomics began in JDK 25. | Check JDK version before using flags. |
+| "JDK 26 still caches objects only with G1." | JEP 516 extends support to other GCs, including ZGC. | Read JDK 26+ docs. |
+| "An AOT cache works on any JVM or CPU." | Cache binds to JDK, app, and OS/CPU. | Build and run on matching runtimes. |
+| "Correct app stdout proves CDS/AOT loaded." | App output ignores archive status. | Check `-Xlog:cds`/`-Xlog:aot`. |
+| "`-Xshare:off` controls AOT." | It controls CDS. | Match flags and modes carefully. |
+| "Always forcing cache usage makes production safer." | Strict mode can abort JVM startup. | Use auto/fallback + monitoring; reserve fail-fast for QA. |
+| "One training run covers all features." | Untriggered branches/classes miss the cache. | Design representative training scenarios. |
+| "Swapping a JAR while keeping the old archive is fine." | Classpath/artifact mismatches invalidate caches. | Rebuild inside the build pipeline. |
+| "Caches safely share runtime secrets unconditionally." | Runtime objects/config carry security boundaries. | Use supported mechanisms and protect artifacts. |
+| "Use the exact same dump steps across all modern JDKs." | Features and flags evolve across JDKs. | Match commands to supported versions. |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Câu 1 — Java 10 mở rộng điều gì?
+### Question 1 — What Did Java 10 Expand?
 
-**Hỏi:** Một người nói “AppCDS Java 10 tự động tạo dynamic archive khi ứng dụng thoát”. Đúng không?
+**Question:** Someone says "Java 10 AppCDS automatically writes a dynamic archive on application exit." True or false?
 
-**Đáp án:** Không. JEP 310 ở **JDK 10** mở rộng class-data sharing tới class ứng dụng; **dynamic archiving bằng `ArchiveClassesAtExit`** thuộc JEP 350 ở **JDK 13**.
+**Answer:** False. JEP 310 in **JDK 10** extended class-data sharing to application classes; **dynamic archiving via `ArchiveClassesAtExit`** came from JEP 350 in **JDK 13**.
 
-### Câu 2 — default CDS archive
+### Question 2 — Default CDS Archive
 
-**Hỏi:** Từ JDK 12 có default CDS archive thì có cần chuẩn bị archive ứng dụng riêng không?
+**Question:** Since JDK 12 has a default CDS archive, must you still prepare an application archive?
 
-**Đáp án:** Không bắt buộc đối với việc chạy ứng dụng, nhưng **default archive không đồng nghĩa đã chứa tất cả class ứng dụng**. Nếu muốn tối ưu class của ứng dụng, hãy đánh giá AppCDS hoặc AOT cache tùy JDK.
+**Answer:** Not mandatory to run the app, yet **the default archive does not contain application classes**. To optimize app classes, evaluate AppCDS or AOT cache depending on your JDK.
 
-### Câu 3 — chọn artifact
+### Question 3 — Choosing Artifacts
 
-**Hỏi:** Có `app-dynamic.jsa` và `app.aot`. Nên dùng cùng cờ `-XX:SharedArchiveFile` để nạp cả hai không?
+**Question:** You have `app-dynamic.jsa` and `app.aot`. Should both be loaded using `-XX:SharedArchiveFile`?
 
-**Đáp án:** Không. CDS archive dùng `-XX:SharedArchiveFile`, còn AOT cache dùng `-XX:AOTCache` trên JDK hỗ trợ. Không tráo file.
+**Answer:** No. CDS archives use `-XX:SharedArchiveFile`, while AOT caches use `-XX:AOTCache` on supporting JDKs. Never swap files across flags.
 
-### Câu 4 — JDK 24 cần bao nhiêu bước?
+### Question 4 — How Many Steps in JDK 24?
 
-**Hỏi:** Ở JDK 24, AOT cache training và assembly có thể được biểu diễn bằng những mode nào?
+**Question:** In JDK 24, which modes represent AOT cache training and assembly?
 
-**Đáp án:** `-XX:AOTMode=record` với `-XX:AOTConfiguration` cho training, sau đó `-XX:AOTMode=create` kết hợp configuration và cache output cho assembly; production nạp cache bằng `-XX:AOTCache`.
+**Answer:** `-XX:AOTMode=record` with `-XX:AOTConfiguration` for training, then `-XX:AOTMode=create` combining configuration and cache output for assembly; production loads the cache with `-XX:AOTCache`.
 
-### Câu 5 — JDK 25 giảm số bước ra sao?
+### Question 5 — How Did JDK 25 Reduce Steps?
 
-**Hỏi:** `-XX:AOTCacheOutput=app.aot` có nghĩa không cần training nữa không?
+**Question:** Does `-XX:AOTCacheOutput=app.aot` eliminate training?
 
-**Đáp án:** Không. JVM vẫn chạy **training** rồi thực hiện **assembly** (có thể qua một JVM thứ hai). JEP 514 chỉ làm quy trình thao tác đơn giản hơn.
+**Answer:** No. The JVM still runs **training** and then **assembly** (possibly via a second JVM). JEP 514 simply streamlines the command-line workflow.
 
-### Câu 6 — method profile và native code
+### Question 6 — Method Profiles vs. Native Code
 
-**Hỏi:** JEP 515 nghĩa là toàn bộ phương thức đã được biên dịch thành mã máy trong `.aot`?
+**Question:** Does JEP 515 mean all methods are compiled into machine code inside `.aot`?
 
-**Đáp án:** Không. Nó bổ sung **method-execution profile** giúp JIT lập kế hoạch tối ưu sớm; đừng đánh đồng profile với native compiled code hoặc native executable.
+**Answer:** No. It stores **method-execution profiles** so JIT can plan optimizations early; do not equate profiles with native compiled code or native executables.
 
-### Câu 7 — nâng JDK/GC
+### Question 7 — Upgrading JDK/GC
 
-**Hỏi:** Nâng ứng dụng từ JDK 25 sang JDK 26 với ZGC có thể giữ nguyên `app.aot` không?
+**Question:** When upgrading from JDK 25 to JDK 26 with ZGC, can you reuse the same `app.aot`?
 
-**Đáp án:** Không giả định được. JEP 516 hỗ trợ object caching với nhiều GC hơn, nhưng archive/cache vẫn gắn với JDK/runtime và app. Cần tạo, kiểm thử lại cache cho deployment đích.
+**Answer:** Never assume so. JEP 516 expands object caching across more GCs, yet archives/caches remain bound to the JDK/runtime and app. Rebuild and retest for the target deployment.
 
-### Câu 8 — lỗi AOT không nạp
+### Question 8 — AOT Cache Fails to Load
 
-**Hỏi:** Dùng `-XX:AOTMode=auto` ở production mà AOT cache không tương thích thì điều gì quan trọng?
+**Question:** Using `-XX:AOTMode=auto` in production when the AOT cache is incompatible—what matters most?
 
-**Đáp án:** Theo tài liệu JDK 25, JVM có thể tiếp tục chạy **không sử dụng cache**; vì thế cần **log/metrics** để biết hiệu năng có đang hưởng lợi. Với `AOTMode=on` trong QA, lỗi không tương thích có thể khiến JVM dừng để fail-fast.
+**Answer:** Per JDK 25 docs, the JVM can continue running **without using the cache**; therefore **logs/metrics** are essential to detect lost performance. With `AOTMode=on` in QA, incompatibility stops the JVM to fail fast.
 
-### Câu 9 — nhiều tầng archive
+### Question 9 — Layered Archives
 
-**Hỏi:** Với custom static base và dynamic top, viết cú pháp Windows ra sao?
+**Question:** With a custom static base and dynamic top, what is the Windows syntax?
 
-**Đáp án:**
+**Answer:**
 
 ~~~powershell
 java "-XX:SharedArchiveFile=base.jsa;top.jsa" -cp app.jar ArchiveLayersDemo
 ~~~
 
-Trên Linux/macOS dùng dấu `:` giữa hai archive, không dùng `;`.
+On Linux/macOS use `:` between the two archives, not `;`.
 
-## 19. Checklist triển khai thực tế
+## 19. Practical Deployment Checklist
 
-Trước khi đưa một archive/cache vào production:
+Before shipping an archive/cache to production:
 
-- [ ] Xác nhận **phiên bản JDK**, kiến trúc và tập JVM options thực tế.
-- [ ] Chọn đúng **CDS/AppCDS** hay **AOT cache**; không tráo `.jsa`/`.aot`.
-- [ ] Ghi lại đường dẫn và phiên bản **JAR, classpath, module path**.
-- [ ] Dùng training đủ đại diện, nhưng không làm việc có tác động nguy hiểm lên dữ liệu production.
-- [ ] Tạo archive/cache với đúng JDK và ứng dụng sẽ deploy.
-- [ ] Tạo checksum/artifact version nếu cần truy vết và supply-chain security.
-- [ ] Đảm bảo quyền đọc trong runtime, quyền ghi trong build/training, không để người không tin cậy thay thế archive.
-- [ ] Kiểm tra **`-Xlog:cds`** hoặc **`-Xlog:aot`** tương ứng.
-- [ ] Đảm bảo ứng dụng chạy đúng khi **không có cache**, nếu đây là chiến lược fallback.
-- [ ] Đo startup, time-to-first-response, warm-up và bộ nhớ so với baseline.
-- [ ] Thiết kế tái tạo cache khi đổi JDK, ứng dụng, classpath hoặc image.
-- [ ] Ghi rõ chính sách xử lý lỗi cache trong QA và production.
+- [ ] Verified actual **JDK version**, architecture, and JVM options.
+- [ ] Selected **CDS/AppCDS** or **AOT cache** properly; never swapped `.jsa`/`.aot`.
+- [ ] Recorded **JAR, classpath, and module path** versions and paths.
+- [ ] Used representative training without dangerous side effects on production data.
+- [ ] Built the archive/cache with the exact JDK and app artifact being deployed.
+- [ ] Generated checksums/artifact versions for traceability and supply-chain security.
+- [ ] Enforced read-only access at runtime, write access in build/training, preventing untrusted tampering.
+- [ ] Inspected **`-Xlog:cds`** or **`-Xlog:aot`** accordingly.
+- [ ] Verified the application runs cleanly **without a cache** if relying on fallback.
+- [ ] Measured startup, time-to-first-response, warm-up, and memory against baseline.
+- [ ] Automated cache rebuilds when JDK, app, classpath, or image changes.
+- [ ] Documented cache error policies for both QA and production.
 
-## 20. Tóm tắt và tài liệu chính thức
+## 20. Summary and Official References
 
-**Nhớ theo mốc:**
+**Remember by milestone:**
 
-- **JDK 10 — JEP 310:** AppCDS thêm **class ứng dụng** vào khả năng chia sẻ class.
-- **JDK 12 — JEP 341:** JDK có **default CDS archive** đóng gói sẵn trong những bản dựng hỗ trợ.
-- **JDK 13 — JEP 350:** **Dynamic CDS archive** tạo từ các class đã load, trên base archive.
-- **JDK 24 — JEP 483:** **AOT cache** mở rộng quá trình chuẩn bị trước sang class loading/linking và artifact tối ưu khác.
-- **JDK 25 — JEP 514/515:** **Tạo cache gọn hơn** và **lưu method profiles** cho warm-up.
-- **JDK 26 — JEP 516:** **Object caching** sử dụng được với nhiều GC hơn, kể cả ZGC.
+- **JDK 10 — JEP 310:** AppCDS adds **application classes** to class data sharing.
+- **JDK 12 — JEP 341:** JDK bundles a **default CDS archive** on supported builds.
+- **JDK 13 — JEP 350:** **Dynamic CDS archive** created from loaded classes atop a base archive.
+- **JDK 24 — JEP 483:** **AOT cache** expands pre-preparation to class loading/linking and further artifacts.
+- **JDK 25 — JEP 514/515:** **Simpler cache creation** and **saved method profiles** for warm-up.
+- **JDK 26 — JEP 516:** **Object caching** usable with more GCs, including ZGC.
 
-**Nhớ theo cờ:**
+**Remember by flag:**
 
-| Cơ chế | Cờ chủ yếu để tạo | Cờ chủ yếu để sử dụng |
+| Mechanism | Primary Creation Flag | Primary Usage Flag |
 | --- | --- | --- |
 | Static CDS | `-Xshare:dump` + `SharedArchiveFile` | `-XX:SharedArchiveFile=...jsa` |
 | Dynamic CDS | `-XX:ArchiveClassesAtExit=...jsa` | `-XX:SharedArchiveFile=...jsa` |
-| Auto-create CDS (JDK hỗ trợ) | `-XX:+AutoCreateSharedArchive` + `SharedArchiveFile` | Dùng cùng cặp cờ khi nạp lại |
-| AOT cache JDK 24 | `AOTMode=record` rồi `AOTMode=create` | `-XX:AOTCache=...aot` |
+| Auto-create CDS (supported JDKs) | `-XX:+AutoCreateSharedArchive` + `SharedArchiveFile` | Same pair when reloading |
+| AOT cache JDK 24 | `AOTMode=record` then `AOTMode=create` | `-XX:AOTCache=...aot` |
 | AOT cache JDK 25+ | `-XX:AOTCacheOutput=...aot` | `-XX:AOTCache=...aot` |
 
-**Tài liệu chuẩn:**
+**Standard references:**
 
 1. [JEP 310 — Application Class-Data Sharing (JDK 10)](https://openjdk.org/jeps/310).
 2. [JEP 341 — Default CDS Archives (JDK 12)](https://openjdk.org/jeps/341).
@@ -688,9 +688,9 @@ Trước khi đưa một archive/cache vào production:
 6. [JEP 515 — Ahead-of-Time Method Profiling (JDK 25)](https://openjdk.org/jeps/515).
 7. [JEP 516 — Ahead-of-Time Object Caching with Any GC (JDK 26)](https://openjdk.org/jeps/516).
 8. [Oracle JDK 17 — `java` launcher / AppCDS](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html#application-class-data-sharing).
-9. [Oracle JDK 25 — CDS và Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
-10. [Oracle JDK 26 — các thay đổi hiệu năng/AOT](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html).
-11. [Oracle JDK 27 — `java` launcher, các tùy chọn CDS/AOT hiện hành](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+9. [Oracle JDK 25 — CDS and Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
+10. [Oracle JDK 26 — Performance/AOT Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html).
+11. [Oracle JDK 27 — `java` launcher, current CDS/AOT options](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 12. [dev.java — CDS and AppCDS in HotSpot](https://dev.java/learn/jvm/cps-appcds/).
 
-**Kết luận:** AppCDS Java 10 là **bước mở rộng phạm vi chia sẻ dữ liệu class**. Các tính năng về sau lần lượt giải quyết **cách đóng gói sẵn archive**, **cách tạo archive động**, và cuối cùng là **lưu thêm các công việc tối ưu hóa trước khi chạy** thông qua AOT cache. Hãy chọn cơ chế theo **JDK thực tế, artifact được hỗ trợ và mục tiêu startup/warm-up**, không chỉ dựa vào tên gọi “archive” hay phần mở rộng tệp.
+**Conclusion:** Java 10 AppCDS was the **step that expanded class data sharing scope**. Subsequent features addressed **pre-packaging default archives**, **creating archives dynamically**, and **caching broader pre-runtime optimization work** via AOT cache. Choose the mechanism matching your **actual JDK, supported artifacts, and startup/warm-up goals**, rather than judging by the word "archive" or file extensions alone.

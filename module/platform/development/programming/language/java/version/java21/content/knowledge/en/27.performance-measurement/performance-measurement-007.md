@@ -1,137 +1,137 @@
-# Warmup, JIT, GC và yếu tố gây sai lệch phép đo
+# Warmup, JIT, GC, and Factors That Skew Measurements
 
-Kết quả benchmark Java có thể thay đổi đáng kể giữa lúc ứng dụng vừa khởi động và lúc chạy ổn định. JVM cần nạp lớp, diễn giải bytecode, thu thập profile thực thi và biên dịch các đoạn mã nóng bằng JIT; đồng thời garbage collector (GC) xử lý các đối tượng được cấp phát trong quá trình chạy. Nếu đo quá sớm, bỏ qua GC hoặc để các yếu tố môi trường thay đổi giữa các lần chạy, con số thu được có thể không đại diện cho hiệu năng thực tế.
+Java benchmark results can differ substantially between when an application first starts and when it runs steadily. The JVM needs to load classes, interpret bytecode, collect execution profiles, and compile hot code paths using the JIT; at the same time, the garbage collector (GC) manages objects allocated during execution. If you measure too early, ignore GC, or let environmental factors change between runs, the numbers obtained may not represent real-world performance.
 
-Khi đo hiệu năng Java 21, trước hết hãy xác định mục tiêu là **cold start** hay **steady state**. Sau đó chọn phương pháp đo phù hợp, thường là JMH cho microbenchmark và load test cho hiệu năng end-to-end. Warmup, JIT và GC là một phần của hành vi runtime; cần kiểm soát và quan sát chúng thay vì cố tình loại bỏ mọi hoạt động nền khỏi phép đo.
+When measuring Java 21 performance, first decide whether the target is **cold start** or **steady state**. Then choose the right measurement method—typically JMH for microbenchmarks and load tests for end-to-end performance. Warmup, JIT, and GC are part of runtime behavior; control and observe them rather than trying to strip all background activity out of measurements.
 
-## 1. Phân biệt cold start và steady state
+## 1. Distinguishing Cold Start and Steady State
 
-Hai câu hỏi đo hiệu năng khác nhau cần hai phương pháp khác nhau:
+Two different performance questions require two different methods:
 
-- **Cold start:** ứng dụng mất bao lâu từ lúc khởi chạy tiến trình đến khi sẵn sàng phục vụ? Chỉ số có thể gồm thời gian khởi động JVM, nạp lớp, khởi tạo framework, kết nối dependency và thời gian đến readiness.
-- **Steady state:** sau khi ứng dụng đã chạy đủ lâu và runtime đã thích nghi với workload, mỗi thao tác mất bao lâu và hệ thống hoàn thành bao nhiêu công việc?
+- **Cold start:** how long does the application take from process launch until it is ready to serve? Metrics may include JVM startup, class loading, framework initialization, dependency connections, and time to readiness.
+- **Steady state:** after the application has run long enough and the runtime has adapted to the workload, how long does each operation take and how much work does the system complete?
 
-| Mục tiêu | Cần đo | Cách tiếp cận |
+| Goal | What to measure | Approach |
 |---|---|---|
-| Cold start | Thời gian process start đến readiness, thời gian khởi tạo thành phần | Khởi chạy process mới cho mỗi lần đo; không warmup trước khi lấy số liệu |
-| Steady-state method performance | Thời gian hoặc throughput của một đoạn code sau khi JIT đã tối ưu | JMH với warmup, measurement iterations và nhiều fork |
-| Service performance | Throughput, latency phân vị, lỗi và tài nguyên dưới tải | Load test trên service chạy lâu, có giai đoạn warmup riêng |
-| Startup regression sau deploy | Thời gian khởi động cùng các bước initialization | Đo lặp lại từ process mới với cùng môi trường và cấu hình |
+| Cold start | Time from process start to readiness, component initialization time | Launch a fresh process for each sample; do not warm up before collecting numbers |
+| Steady-state method performance | Duration or throughput of a code snippet after JIT optimization | JMH with warmup, measurement iterations, and multiple forks |
+| Service performance | Throughput, latency percentiles, errors, and resources under load | Load test on a long-running service with a separate warmup phase |
+| Startup regression after deploy | Startup duration along with initialization steps | Repeat measurements from fresh processes with identical environment and configuration |
 
-Không dùng warmup để đo cold start, vì làm như vậy sẽ bỏ qua chính khoảng thời gian cần đo. Ngược lại, không kết luận steady-state performance từ vài lần gọi đầu tiên sau khi JVM khởi động.
+Do not use warmup when measuring cold start, because doing so skips the exact interval you need to measure. Conversely, do not conclude steady-state performance from the first few invocations after JVM startup.
 
-## 2. Vì sao JVM cần warmup?
+## 2. Why Does the JVM Need Warmup?
 
-Java source được biên dịch thành bytecode. Khi chạy, HotSpot JVM có thể thông dịch bytecode và biên dịch các đoạn mã thường xuyên được thực thi thành mã máy. Runtime thu thập thông tin về hành vi thực tế như kiểu đối tượng, nhánh thường được chọn, lời gọi method và tần suất thực thi để JIT có cơ sở tối ưu.
+Java source is compiled into bytecode. At runtime, the HotSpot JVM can interpret bytecode and compile frequently executed code into machine code. The runtime gathers data about actual behavior—such as object types, frequently taken branches, method calls, and execution counts—so the JIT has a basis for optimization.
 
-Trong giai đoạn đầu, hiệu năng có thể biến động vì:
+During the initial phase, performance can fluctuate because:
 
-- Lớp và dependency chưa được nạp hoặc khởi tạo.
-- Bytecode được thông dịch trước khi một số method trở thành hot.
-- JIT compiler đang biên dịch method hoặc loop trong khi ứng dụng vẫn chạy.
-- Profile runtime còn ít dữ liệu nên tối ưu hóa chưa đạt trạng thái ổn định.
-- Cache CPU, branch predictor, connection pool và cache của ứng dụng chưa có trạng thái đại diện.
-- Heap và GC chưa đi vào chu kỳ hoạt động giống giai đoạn tải ổn định.
+- Classes and dependencies have not yet been loaded or initialized.
+- Bytecode is interpreted before methods become hot.
+- The JIT compiler is compiling methods or loops while the application runs.
+- Runtime profiles have sparse data, so optimizations have not reached steady state.
+- CPU caches, branch predictors, connection pools, and application caches do not yet hold representative state.
+- Heap and GC have not entered cycles matching steady-load operation.
 
-Warmup là giai đoạn chạy workload đại diện trước khi lấy số liệu chính. Mục tiêu là để JVM và ứng dụng tiến gần trạng thái cần đo, không phải chạy một số vòng lặp tùy ý cho đủ số lần.
+Warmup is the phase of running a representative workload before taking primary measurements. The goal is for the JVM and application to approach the target state to measure, not merely to run an arbitrary loop count to fill a quota.
 
-## 3. JIT và tiered compilation trong HotSpot
+## 3. JIT and Tiered Compilation in HotSpot
 
-HotSpot thường sử dụng **tiered compilation** để cân bằng chi phí biên dịch và hiệu năng mã máy. Tùy tần suất thực thi và profile, code có thể đi qua các mức thông dịch, biên dịch nhanh và tối ưu sâu hơn. Các mức cụ thể và quyết định biên dịch là chi tiết triển khai của JVM, không phải hợp đồng cố định của Java language.
+HotSpot typically uses **tiered compilation** to balance compilation cost against machine-code performance. Depending on execution frequency and profiles, code can pass through interpretation, fast compilation, and deeper optimization tiers. Exact tiers and compilation decisions are JVM implementation details, not a fixed Java language contract.
 
-Một cách nhìn đơn giản:
+A simplified view:
 
 ```text
-Bytecode được thực thi
+Bytecode executed
         |
         v
    Interpreter
         |
         v
- Thu thập profile
+ Profile collection
         |
         v
- Biên dịch nhanh (C1)
+ Fast compilation (C1)
         |
         v
- Tối ưu sâu hơn khi đủ nóng (C2)
+ Deeper optimization when hot enough (C2)
         |
         v
- Mã máy được tối ưu cho profile hiện tại
+ Machine code optimized for current profile
 ```
 
-Không phải method nào cũng đi hết mọi mức hoặc được biên dịch bởi C2. JVM quyết định dựa trên profile, ngưỡng và tài nguyên runtime. Một method có thể vẫn được thông dịch hoặc chạy mã đã biên dịch ở mức khác.
+Not every method passes through every tier or gets compiled by C2. The JVM decides based on profiles, thresholds, and runtime resources. A method may remain interpreted or run code compiled at another tier.
 
-### Các yếu tố JIT làm thay đổi phép đo
+### JIT Factors That Alter Measurements
 
-- **Compilation:** CPU dành cho biên dịch có thể cạnh tranh với benchmark trong warmup hoặc measurement.
-- **On-stack replacement (OSR):** một vòng lặp chạy lâu có thể được chuyển từ thực thi thông dịch sang mã đã biên dịch ngay khi đang chạy; thời gian của các vòng đầu và vòng sau có thể khác nhau.
-- **Inlining:** lời gọi method có thể được gộp vào caller, làm chi phí đo được khác với khi chạy method độc lập.
-- **Escape analysis:** JVM có thể loại bỏ hoặc thay đổi cách cấp phát một số object nếu chứng minh chúng không thoát khỏi phạm vi cần thiết.
-- **Dead-code elimination:** phép tính không ảnh hưởng đến kết quả quan sát được có thể bị loại bỏ.
-- **Speculative optimization:** JIT có thể tối ưu dựa trên profile hiện tại và giả định về kiểu hoặc nhánh thường gặp.
-- **Deoptimization:** khi giả định tối ưu không còn đúng, JVM có thể bỏ mã tối ưu và quay về thực thi ở mức ít tối ưu hơn trong khi thu thập profile mới.
+- **Compilation:** CPU spent compiling can compete with the benchmark during warmup or measurement.
+- **On-stack replacement (OSR):** a long-running loop can transition from interpreted execution to compiled code mid-execution; early and later loop iterations may take different times.
+- **Inlining:** method calls can be inlined into callers, making measured cost differ from running the method standalone.
+- **Escape analysis:** the JVM may eliminate or alter allocations for objects proven not to escape the required scope.
+- **Dead-code elimination:** computations with no observable effect may be removed.
+- **Speculative optimization:** the JIT can optimize based on the current profile and assumptions about common types or branches.
+- **Deoptimization:** when optimization assumptions no longer hold, the JVM can discard optimized code and fall back to a less-optimized tier while collecting a fresh profile.
 
-Vì vậy, warmup cần dùng cùng loại dữ liệu và đường code với measurement. Warmup bằng một nhánh dễ nhưng measurement bằng một nhánh khác có thể tạo profile không đại diện.
+Therefore, warmup must exercise the same data shapes and code paths as measurement. Warming up with an easy branch while measuring another branch can produce an unrepresentative profile.
 
-## 4. Warmup không có nghĩa là JIT đã ổn định hoàn toàn
+## 4. Warmup Does Not Mean JIT Is Completely Stable
 
-Không có một số vòng warmup cố định phù hợp cho mọi benchmark. Một method nhỏ có thể nóng nhanh; một ứng dụng lớn cần nhiều thời gian để nạp framework, biên dịch các đường code quan trọng và đạt trạng thái cache/GC đại diện.
+There is no fixed warmup iteration count suited to every benchmark. A small method can warm up quickly; a large application needs more time to load frameworks, compile critical paths, and reach representative cache/GC state.
 
-Các dấu hiệu cần xem xét:
+Signs to inspect:
 
-- Thời gian mỗi warmup iteration còn thay đổi mạnh hay đã ổn định tương đối?
-- JIT vẫn đang biên dịch nhiều method trong measurement không?
-- Workload warmup có đại diện cho dữ liệu và nhánh thực tế không?
-- Có class loading, connection initialization hoặc lazy initialization xuất hiện lần đầu trong measurement không?
-- GC có đang hoạt động ở measurement nhưng không xuất hiện trong warmup, hoặc ngược lại không?
+- Are per-iteration warmup times still swinging widely, or have they roughly stabilized?
+- Is the JIT still compiling many methods during measurement?
+- Does the warmup workload represent real data and branches?
+- Do class loading, connection initialization, or lazy initialization appear for the first time during measurement?
+- Is GC active during measurement while absent in warmup, or vice versa?
 
-Không nên loại bỏ một iteration chỉ vì kết quả không đẹp. Nếu kết quả chưa ổn định, tăng warmup, điều tra nguyên nhân hoặc ghi nhận rõ benchmark đang đo giai đoạn chuyển tiếp.
+Do not discard an iteration merely because the number looks ugly. If results have not stabilized, extend warmup, investigate the cause, or note clearly that the benchmark captures a transitional phase.
 
-## 5. GC ảnh hưởng đến phép đo như thế nào?
+## 5. How Does GC Affect Measurements?
 
-Java cấp phát object trên heap. Khi object không còn reachable, GC có thể thu hồi vùng nhớ đó. Hoạt động GC có thể ảnh hưởng đến thời gian và throughput qua nhiều yếu tố:
+Java allocates objects on the heap. When objects are no longer reachable, GC can reclaim that memory. GC activity can influence timing and throughput through multiple factors:
 
-- **Allocation rate:** số byte được cấp phát mỗi giây. Tác vụ tạo nhiều object có thể kích hoạt GC thường xuyên hơn.
-- **Live set:** lượng object còn sống và cần được giữ lại. Live set lớn làm tăng lượng dữ liệu GC phải quản lý.
-- **Collection frequency:** tần suất young/old hoặc các chu kỳ collection tùy collector.
-- **Pause time:** thời gian ứng dụng bị dừng ở các pha cần stop-the-world.
-- **Concurrent GC work:** công việc GC chạy đồng thời vẫn tiêu thụ CPU và băng thông bộ nhớ.
-- **Promotion/retention:** object sống lâu có thể chuyển sang vùng được quản lý theo chính sách của collector.
+- **Allocation rate:** bytes allocated per second. Object-heavy tasks can trigger GC more frequently.
+- **Live set:** volume of live objects that must be retained. A larger live set increases the data GC must manage.
+- **Collection frequency:** frequency of young/old or collector-specific cycles.
+- **Pause time:** duration the application stops during stop-the-world phases.
+- **Concurrent GC work:** concurrent GC tasks still consume CPU and memory bandwidth.
+- **Promotion/retention:** long-lived objects may move to regions managed per the collector's policy.
 
-Một benchmark tạo nhiều object có thể cho kết quả rất khác khi GC chạy trong measurement. Đây không nhất thiết là nhiễu cần loại bỏ: nếu workload production cũng cấp phát với tốc độ đó, chi phí GC là một phần của hiệu năng cần đo.
+A benchmark allocating many objects can show very different results when GC runs during measurement. This is not necessarily noise to eliminate: if the production workload allocates at that same rate, GC cost is part of the performance being measured.
 
-### Warmup và trạng thái heap
+### Warmup and Heap State
 
-Trong warmup, heap dần chứa các object sống lâu, cache được lấp đầy và các object ngắn hạn được tạo rồi thu hồi. Measurement bắt đầu khi heap còn gần như trống có thể không đại diện cho ứng dụng chạy lâu. Tuy nhiên, nếu warmup tạo một live set khác production, trạng thái heap sau warmup cũng có thể sai lệch.
+During warmup, the heap gradually accumulates long-lived objects, caches fill up, and short-lived objects are created and collected. Starting measurement when the heap is nearly empty may not represent a long-running application. However, if warmup creates a different live set than production, the post-warmup heap state can also mislead.
 
-Hãy dùng dữ liệu và vòng đời object gần với workload thật. Đừng cố ép một lần GC để tạo trạng thái “sạch” rồi coi đó là điều kiện chuẩn cho mọi benchmark.
+Use data and object lifecycles close to the real workload. Do not force a GC cycle to create a "clean" state and treat that as the standard condition for every benchmark.
 
-### Không dùng System.gc() để chuẩn hóa benchmark
+### Do Not Use `System.gc()` to Normalize Benchmarks
 
-`System.gc()` chỉ là yêu cầu JVM xem xét thực hiện garbage collection; nó không bảo đảm một full GC diễn ra ngay lập tức hoặc tạo ra trạng thái heap giống production. Gọi nó trước mỗi phép đo có thể làm benchmark đo một kịch bản nhân tạo và làm thay đổi timing, heap layout cũng như trạng thái cache.
+`System.gc()` is only a hint asking the JVM to consider garbage collection; it does not guarantee a full GC runs immediately or create a production-like heap state. Calling it before each measurement can make the benchmark test an artificial scenario and alter timing, heap layout, and cache state.
 
-Nếu cần nghiên cứu tác động GC, hãy cấu hình collector và heap rõ ràng, thu GC log hoặc JFR, rồi so sánh cùng workload. Không dùng `System.gc()` như nút reset chung cho benchmark.
+To study GC impact, configure collector and heap explicitly, collect GC logs or JFR, and compare under identical workloads. Do not use `System.gc()` as a generic reset button for benchmarks.
 
-## 6. Warmup và measurement với JMH
+## 6. Warmup and Measurement with JMH
 
-JMH (Java Microbenchmark Harness) là công cụ chuyên dụng để đo các đoạn code nhỏ trên JVM. JMH quản lý warmup iteration, measurement iteration, fork JVM, đồng bộ thread và tiêu thụ kết quả để giảm nhiều sai lệch phổ biến của microbenchmark.
+JMH (Java Microbenchmark Harness) is a dedicated tool for measuring small code snippets on the JVM. JMH manages warmup iterations, measurement iterations, JVM forks, thread synchronization, and result consumption to mitigate common microbenchmarking biases.
 
-Các khái niệm thường dùng:
+Commonly used concepts:
 
-| Annotation/thành phần | Vai trò |
+| Annotation/component | Role |
 |---|---|
-| `@Benchmark` | Đánh dấu method cần đo |
-| `@Warmup` | Số iteration và thời lượng warmup |
-| `@Measurement` | Số iteration và thời lượng lấy số liệu |
-| `@Fork` | Số JVM process độc lập chạy benchmark |
-| `@State` | Khai báo phạm vi dữ liệu benchmark được chia sẻ |
-| `@Setup` / `@TearDown` | Chuẩn bị và thu dọn state ở level phù hợp |
-| `@BenchmarkMode` | Chọn average time, throughput, sample time hoặc single-shot |
-| `@OutputTimeUnit` | Đơn vị hiển thị kết quả |
-| `Blackhole` | Tiêu thụ kết quả để tránh dead-code elimination |
+| `@Benchmark` | Marks a method to measure |
+| `@Warmup` | Number and duration of warmup iterations |
+| `@Measurement` | Number and duration of measurement iterations |
+| `@Fork` | Number of independent JVM processes running the benchmark |
+| `@State` | Declares sharing scope of benchmark data |
+| `@Setup` / `@TearDown` | Prepares and cleans up state at the appropriate level |
+| `@BenchmarkMode` | Selects average time, throughput, sample time, or single-shot |
+| `@OutputTimeUnit` | Unit used to display results |
+| `Blackhole` | Consumes results to prevent dead-code elimination |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -185,49 +185,49 @@ public class WarmupGcBenchmark {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Warmup` chạy 5 iteration, mỗi iteration 1 giây trước khi đo.
-- `@Measurement` lấy số liệu trong 5 iteration, mỗi iteration 1 giây.
-- `@Fork(3)` chạy benchmark trong ba JVM process độc lập để giảm ảnh hưởng của profile và trạng thái JVM từ lần chạy trước.
-- `@Setup(Level.Trial)` tạo dữ liệu trước các iteration; thời gian chuẩn bị không nằm trong method benchmark.
-- `sumValues()` trả kết quả để JMH tiêu thụ.
-- `allocateAndConsume()` đưa object mới vào `Blackhole` để kết quả cấp phát có thể quan sát được.
+- `@Warmup` runs 5 iterations of 1 second each before measuring.
+- `@Measurement` collects data over 5 iterations of 1 second each.
+- `@Fork(3)` runs the benchmark in three independent JVM processes to reduce profile and JVM state carryover from earlier runs.
+- `@Setup(Level.Trial)` generates data before iterations; preparation time is excluded from the benchmark method.
+- `sumValues()` returns its result for JMH to consume.
+- `allocateAndConsume()` passes the new object into `Blackhole` so allocation work remains observable.
 
-Các con số iteration, thời lượng và fork chỉ là điểm khởi đầu. Benchmark thật cần điều chỉnh theo thời gian chạy, độ ổn định và chi phí khởi động của workload.
+Iteration counts, durations, and fork counts are only starting points. Real benchmarks must be tuned for runtime duration, stability, and workload startup cost.
 
-Đoạn code là benchmark class cần được biên dịch trong project đã cấu hình JMH core và annotation processor; nó không phải chương trình Java độc lập chỉ cần chạy `main`. Khi chạy, dùng JMH runner hoặc benchmark JAR do build tạo ra để JMH quản lý forks và iterations.
+This snippet is a benchmark class that must be compiled in a project configured with JMH core and the annotation processor; it is not a standalone Java program with a `main` method. When running it, use the JMH runner or the benchmark JAR generated by the build so JMH manages forks and iterations.
 
-## 7. Chọn đúng benchmark mode
+## 7. Choosing the Right Benchmark Mode
 
-JMH có các mode phục vụ mục tiêu khác nhau:
+JMH offers modes serving different goals:
 
-| Mode | Đo gì? | Khi phù hợp |
+| Mode | What it measures | When appropriate |
 |---|---|---|
-| `Mode.AverageTime` | Thời gian trung bình mỗi operation | So sánh chi phí trung bình của method nhỏ |
-| `Mode.Throughput` | Số operation hoàn thành trên đơn vị thời gian | Đo năng suất xử lý khi chạy lặp |
-| `Mode.SampleTime` | Phân phối thời gian mẫu của operation | Quan sát độ phân tán và tail trong benchmark |
-| `Mode.SingleShotTime` | Thời gian cho một lần thực thi benchmark | Đo thao tác đơn lẻ hoặc kịch bản không lặp liên tục; cần thiết kế fork/warmup phù hợp |
+| `Mode.AverageTime` | Average time per operation | Comparing average cost of small methods |
+| `Mode.Throughput` | Operations completed per unit time | Measuring processing rate under repeated execution |
+| `Mode.SampleTime` | Sampled operation timing distribution | Observing spread and tail behavior in a benchmark |
+| `Mode.SingleShotTime` | Time for a single benchmark execution | Measuring one-shot operations or non-continuous scenarios; requires careful fork/warmup design |
 
-Không suy ra latency end-to-end của service từ average time của một method. JMH chủ yếu đo microbenchmark trong JVM; service thực tế còn có network, queue, connection pool, serialization, scheduling và các dependency khác.
+Do not infer end-to-end service latency from a method's average time. JMH primarily measures microbenchmarks inside the JVM; real services also involve networks, queues, connection pools, serialization, scheduling, and other dependencies.
 
-Nếu mục tiêu là p95/p99 latency của API, hãy dùng load test có khả năng tạo tải phù hợp và đo từ client hoặc ranh giới request đã định nghĩa. JMH `SampleTime` hữu ích để nghiên cứu phân phối thời gian method nhưng không thay thế phép đo phân vị của toàn service.
+If the goal is API p95/p99 latency, use a load test capable of generating realistic load and measure from the client or defined request boundary. JMH `SampleTime` is useful for studying method timing distributions, but does not replace service-wide percentile measurement.
 
-## 8. Tránh dead-code elimination và constant folding
+## 8. Avoiding Dead-Code Elimination and Constant Folding
 
-JIT tối ưu chương trình dựa trên hành vi có thể quan sát được. Nếu kết quả benchmark không được sử dụng, phép tính có thể bị loại bỏ. Nếu đầu vào là hằng số mà compiler/JIT có thể biết trước, kết quả có thể được tính trước hoặc đơn giản hóa.
+The JIT optimizes programs based on observable behavior. If a benchmark's result is unused, the computation can be eliminated. If inputs are constants known to the compiler/JIT, results can be precomputed or simplified.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 @Benchmark
 public void wrongBenchmark() {
     int result = 40 * 2;
-    // result không được sử dụng; phép tính có thể bị loại bỏ.
+    // result is unused; the computation may be eliminated.
 }
 ```
 
-Ví dụ tốt hơn:
+Better example:
 
 ```java
 @Benchmark
@@ -236,7 +236,7 @@ public int calculate() {
 }
 ```
 
-JMH tiêu thụ giá trị trả về của benchmark. Nếu benchmark có nhiều kết quả hoặc không thể trả về trực tiếp, dùng `Blackhole`:
+JMH consumes the benchmark return value. If a benchmark has multiple results or cannot return directly, use `Blackhole`:
 
 ```java
 @Benchmark
@@ -245,13 +245,13 @@ public void calculateAndConsume(Blackhole blackhole) {
 }
 ```
 
-Đầu vào nên phản ánh dữ liệu runtime và không để JIT biết trước toàn bộ kết quả. Tuy nhiên, không tạo dữ liệu ngẫu nhiên trong chính vùng được đo nếu mục tiêu là đo thuật toán xử lý dữ liệu; hãy chuẩn bị input trong `@Setup` và kiểm soát seed để có thể lặp lại.
+Inputs should reflect runtime data and avoid letting the JIT know the entire outcome upfront. However, do not generate random data inside the measured region if the goal is measuring a data-processing algorithm; prepare inputs in `@Setup` and control the seed for repeatability.
 
-## 9. Tránh loop benchmark sai cách
+## 9. Avoiding Improper Loop Benchmarks
 
-Tự viết vòng lặp lớn quanh một method để lấy thời gian trung bình có thể làm sai kết quả. JIT có thể inline, unroll, vectorize, hoist hoặc tối ưu toàn bộ loop theo cách khác với từng lời gọi riêng. Chi phí vòng lặp và benchmark harness cũng có thể bị tính chung hoặc bị tối ưu.
+Writing a large loop manually around a method to take the average time can skew results. The JIT may inline, unroll, vectorize, hoist, or optimize the entire loop differently from individual calls. Loop and benchmark harness overhead can also get folded in or optimized away.
 
-Không nên mặc định viết:
+Avoid writing by default:
 
 ```java
 long start = System.nanoTime();
@@ -261,168 +261,168 @@ for (int i = 0; i < 1_000_000; i++) {
 long elapsed = System.nanoTime() - start;
 ```
 
-để suy ra chi phí một operation bằng `elapsed / 1_000_000`. Đoạn code có thể hữu ích cho một phép đo thô được thiết kế cẩn thận, nhưng không thay thế JMH cho microbenchmark. JMH quản lý vòng lặp, warmup, fork và kết quả theo cách có kiểm soát hơn.
+to infer single-operation cost as `elapsed / 1_000_000`. That code can work for a carefully designed coarse check, but does not replace JMH for microbenchmarking. JMH manages loops, warmup, forks, and results in a far more controlled manner.
 
-`System.nanoTime()` vẫn là API phù hợp để đo khoảng thời gian trôi qua trong một tiến trình vì nó không phụ thuộc giờ lịch; vấn đề nằm ở cách dựng benchmark thủ công, không phải ở bản thân `nanoTime()`. `System.currentTimeMillis()` là đồng hồ thời gian lịch và không phù hợp để đo duration ngắn.
+`System.nanoTime()` remains the proper API for measuring elapsed intervals within a process because it does not depend on wall-clock time; the issue lies in constructing a manual benchmark harness, not in `nanoTime()` itself. `System.currentTimeMillis()` is a wall clock and is unsuitable for short durations.
 
-Trong JMH, thông thường một invocation của method `@Benchmark` là đơn vị thao tác. Nếu operation tự nó rất nhỏ, để JMH điều phối thay vì tự thêm loop lớn. Nếu workload thật là xử lý batch, benchmark batch đó như một operation và mô tả kích thước batch rõ ràng.
+In JMH, one invocation of a `@Benchmark` method is normally the unit of operation. If the operation itself is tiny, let JMH drive invocations instead of adding a large manual loop. If the real workload processes a batch, benchmark that batch as a single operation and state the batch size explicitly.
 
-## 10. Setup, state và mức độ chia sẻ dữ liệu
+## 10. Setup, State, and Data Sharing Scope
 
-`@Setup` có thể chạy ở các level khác nhau:
+`@Setup` can run at different levels:
 
-- `Level.Trial`: chạy một lần cho mỗi trial; phù hợp để tạo dữ liệu dùng xuyên suốt benchmark.
-- `Level.Iteration`: chạy trước mỗi iteration; hữu ích khi cần reset state giữa các iteration, nhưng chi phí setup không được tính vào method benchmark.
-- `Level.Invocation`: chạy trước mỗi invocation; chỉ dùng khi thật sự cần reset từng operation, vì overhead và thay đổi trạng thái có thể ảnh hưởng đáng kể đến phép đo.
+- `Level.Trial`: runs once per trial; suitable for creating data used throughout the benchmark.
+- `Level.Iteration`: runs before each iteration; useful when state needs resetting between iterations, while setup cost is excluded from the benchmark method.
+- `Level.Invocation`: runs before each invocation; use only when per-operation reset is strictly required, because overhead and state transitions can strongly affect the measurement.
 
-Chọn `@State` theo mức chia sẻ:
+Choose `@State` according to sharing scope:
 
-- `Scope.Thread`: mỗi benchmark thread có state riêng, giảm tranh chấp ngoài mục tiêu đo.
-- `Scope.Benchmark`: các thread chia sẻ một state; phù hợp khi muốn đo cấu trúc dùng chung hoặc contention.
-- `Scope.Group`: state được chia sẻ trong một nhóm benchmark thread.
+- `Scope.Thread`: each benchmark thread gets its own state, reducing unintended contention.
+- `Scope.Benchmark`: threads share one state; suited for measuring shared structures or contention.
+- `Scope.Group`: state is shared within a group of benchmark threads.
 
-Nếu muốn đo hiệu năng concurrent access, phải tạo đúng contention mà production có. Nếu chỉ muốn đo thuật toán tuần tự, state riêng theo thread thường giúp tránh lock/false sharing không thuộc mục tiêu đo.
+To measure concurrent access performance, reproduce real production contention. To measure sequential algorithms, per-thread state usually avoids locks or false sharing unrelated to the goal.
 
-## 11. Fork để tránh nhiễm trạng thái giữa các lần đo
+## 11. Forking to Avoid State Contamination Across Runs
 
-JVM giữ profile JIT, code cache, class loading state và nhiều trạng thái runtime khác trong suốt vòng đời process. Chạy nhiều benchmark khác nhau trong cùng một process có thể khiến benchmark sau bị ảnh hưởng bởi code đã được biên dịch hoặc profile do benchmark trước tạo ra.
+The JVM retains JIT profiles, code cache, class loading state, and many runtime states throughout a process's lifetime. Running different benchmarks inside the same process can cause later benchmarks to be influenced by compiled code or profiles generated by earlier benchmarks.
 
-JMH dùng fork để chạy benchmark trong JVM process mới. Nhiều fork giúp đánh giá độ biến thiên giữa các process độc lập và giảm nguy cơ kết quả chỉ đúng với một trạng thái JVM tình cờ.
+JMH uses forks to run benchmarks in fresh JVM processes. Multiple forks help assess variance across independent processes and reduce the risk of results holding only for an accidental JVM state.
 
-Fork không loại bỏ mọi nguồn sai lệch. Máy vẫn có thể bị tác vụ nền, CPU frequency scaling, thermal throttling hoặc giới hạn container ảnh hưởng. Hãy ghi lại JDK, JVM flags, phần cứng, hệ điều hành và cấu hình benchmark khi so sánh.
+Forking does not eliminate every source of bias. The machine can still be affected by background tasks, CPU frequency scaling, thermal throttling, or container limits. Record JDK, JVM flags, hardware, OS, and benchmark configuration when comparing.
 
-## 12. Quan sát JIT và GC khi benchmark
+## 12. Observing JIT and GC During Benchmarks
 
-Không nên chỉ nhìn kết quả cuối cùng. Khi benchmark có kết quả bất thường, hãy thu thập bằng chứng runtime.
+Do not look only at the final score. When a benchmark yields unusual numbers, collect runtime evidence.
 
-### GC logging
+### GC Logging
 
-Java 21 hỗ trợ Unified Logging cho GC:
+Java 21 supports Unified Logging for GC:
 
 ```shell
 java -Xlog:gc*:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-Với JMH, có thể truyền JVM arguments cho fork qua cấu hình JMH hoặc command line runner phù hợp. Sau đó đối chiếu thời điểm GC với measurement iteration và kết quả latency/throughput.
+With JMH, you can pass JVM arguments to forks via JMH configuration or the appropriate command-line runner options. Then correlate GC timestamps with measurement iterations and latency/throughput numbers.
 
-### JMH GC profiler
+### JMH GC Profiler
 
-JMH có profiler `gc` để thu thập các chỉ số như allocation rate, số lần GC và thời gian GC:
+JMH includes a `gc` profiler to collect metrics such as allocation rate, GC count, and GC duration:
 
 ```shell
 java -jar target/benchmarks.jar -prof gc
 ```
 
-Các metric thường hữu ích gồm:
+Useful metrics typically include:
 
-- `gc.alloc.rate`: tốc độ cấp phát ước tính.
-- `gc.alloc.rate.norm`: lượng byte cấp phát chuẩn hóa theo operation.
-- `gc.count`: số lần GC trong khoảng đo.
-- `gc.time`: tổng thời gian GC được ghi nhận.
+- `gc.alloc.rate`: estimated allocation rate.
+- `gc.alloc.rate.norm`: normalized bytes allocated per operation.
+- `gc.count`: number of GCs during measurement.
+- `gc.time`: total GC time recorded.
 
-Đọc các giá trị này cùng benchmark score. Hai thuật toán có thời gian xử lý gần nhau nhưng một thuật toán cấp phát nhiều hơn có thể tạo áp lực GC cao hơn khi chạy ở quy mô service.
+Read these values alongside the benchmark score. Two algorithms with similar execution times may differ significantly in allocation, causing one to create much higher GC pressure at service scale.
 
 ### JFR
 
-JFR giúp xem các sự kiện compilation, GC, allocation, thread scheduling và CPU sampling trong cùng một recording:
+JFR lets you view compilation, GC, allocation, thread scheduling, and CPU sampling events in one recording:
 
 ```shell
 java -XX:StartFlightRecording=filename=benchmark.jfr,dumponexit=true -jar app.jar
 ```
 
-Có thể dùng `jcmd` để bắt đầu recording trên tiến trình đang chạy nếu quyền và runtime cho phép. JFR hữu ích khi cần liên hệ JIT compilation hoặc GC activity với thời điểm latency tăng.
+You can use `jcmd` to start a recording on a running process if permissions and runtime allow. JFR helps correlate JIT compilation or GC activity with latency spikes.
 
-Không bật mọi log/profiler chi tiết trong lần benchmark dùng để công bố con số cuối cùng nếu overhead của công cụ làm thay đổi workload. Hãy dùng một lần chạy riêng để chẩn đoán, rồi đo lại với cấu hình ít xâm lấn.
+Do not enable every detailed log or profiler during the run used to publish final numbers if tool overhead alters the workload. Use a separate diagnostic run, then re-measure with a low-overhead configuration.
 
-## 13. Các yếu tố môi trường gây sai lệch
+## 13. Environmental Factors Causing Skew
 
-Ngay cả khi code benchmark và JVM flags giống nhau, môi trường vẫn có thể làm kết quả thay đổi:
+Even with identical benchmark code and JVM flags, the environment can alter results:
 
-| Yếu tố | Tác động có thể có | Cách kiểm soát |
+| Factor | Possible impact | How to control |
 |---|---|---|
-| CPU frequency scaling/turbo | Tần số CPU thay đổi theo tải và nhiệt độ | Ghi nhận power mode, lặp lại nhiều lần và giữ điều kiện nguồn ổn định |
-| Thermal throttling | CPU giảm xung khi quá nóng | Theo dõi nhiệt độ, tránh chạy benchmark quá lâu liên tục |
-| Process nền | Tranh chấp CPU, cache và I/O | Giảm tác vụ nền, chạy trên máy/runner chuyên dụng khi cần |
-| Container CPU quota | CPU bị throttling dù host còn core | Ghi lại CPU limit/quota và benchmark trong cùng giới hạn |
-| Memory/container limit | GC hoặc hệ điều hành chịu áp lực bộ nhớ | Ghi heap, RSS, direct memory và memory limit |
-| JDK vendor/update | JIT, GC và runtime implementation có thể khác | Ghi rõ vendor, version và build number |
-| JVM flags | Heap, collector, compiler hoặc thread policy thay đổi | Ghi toàn bộ flags và giữ giống nhau khi so sánh |
-| CPU architecture/OS | JIT sinh mã máy và native library khác nhau | So sánh trên cùng nền tảng mục tiêu |
-| Cache/data state | Cache lạnh và cache nóng có latency khác nhau | Xác định rõ cần đo cold-cache hay warm-cache |
-| Background GC/compilation | Công việc runtime cạnh tranh CPU | Thu JFR/GC log trong lần chẩn đoán riêng |
+| CPU frequency scaling/turbo | CPU frequency changes with load and temperature | Record power mode, repeat multiple times, keep stable power conditions |
+| Thermal throttling | CPU downclocks when overheating | Monitor temperature, avoid overly long continuous benchmark runs |
+| Background processes | Compete for CPU, cache, and I/O | Minimize background tasks, use dedicated machines/runners when needed |
+| Container CPU quota | CPU throttled even when host has idle cores | Record CPU limit/quota and benchmark under identical limits |
+| Memory/container limit | GC or OS experiences memory pressure | Record heap, RSS, direct memory, and memory limits |
+| JDK vendor/update | JIT, GC, and runtime implementations may differ | Specify vendor, version, and build number |
+| JVM flags | Heap, collector, compiler, or thread policies change | Record all flags and keep them identical when comparing |
+| CPU architecture/OS | JIT emits different machine code and native libraries differ | Compare on the same target platform |
+| Cache/data state | Cold cache and warm cache have different latencies | Specify clearly whether measuring cold-cache or warm-cache |
+| Background GC/compilation | Runtime tasks compete for CPU | Collect JFR/GC logs in a dedicated diagnostic run |
 
-Không so sánh trực tiếp hai con số nếu chúng được đo trên hai máy, hai container quota hoặc hai bản JDK khác nhau mà không ghi rõ các khác biệt.
+Do not compare two numbers directly if they were measured on different machines, different container quotas, or different JDK builds without clearly noting those differences.
 
-## 14. Đo latency: average không nói hết câu chuyện
+## 14. Measuring Latency: Average Does Not Tell the Whole Story
 
-Average time có thể che khuất một nhóm operation rất chậm. Với hệ thống phục vụ request, hãy xem phân phối latency:
+Average time can hide a group of very slow operations. For request-serving systems, inspect the latency distribution:
 
-- **p50:** một nửa request có latency không vượt quá giá trị này.
-- **p95:** 95% request có latency không vượt quá giá trị này.
-- **p99:** 99% request có latency không vượt quá giá trị này.
-- **Maximum:** giá trị lớn nhất trong mẫu; nhạy với outlier và kích thước tập đo.
+- **p50:** half of requests have latency at or below this value.
+- **p95:** 95% of requests have latency at or below this value.
+- **p99:** 99% of requests have latency at or below this value.
+- **Maximum:** highest value in the sample; sensitive to outliers and sample size.
 
-Ví dụ:
+Example:
 
-| Chỉ số | Latency |
+| Metric | Latency |
 |---|---:|
 | p50 | 18 ms |
 | p95 | 75 ms |
 | p99 | 240 ms |
 | Maximum | 680 ms |
 
-Kết quả cho thấy phần lớn request nhanh nhưng có tail latency đáng kể. GC pause, JIT compilation, queueing, lock contention, network hoặc downstream đều có thể góp phần tạo tail; cần dùng JFR, GC log và trace để xác định nguyên nhân thay vì suy đoán từ percentile.
+These results show most requests are fast, yet significant tail latency exists. GC pauses, JIT compilation, queueing, lock contention, network, or downstreams can all contribute to the tail; use JFR, GC logs, and traces to pinpoint causes rather than guessing from percentiles.
 
-Với load test, chú ý **coordinated omission**: nếu load generator chỉ gửi request mới sau khi request trước hoàn tất, khi service bị chậm nó cũng giảm tốc độ gửi và có thể bỏ sót latency mà người dùng sẽ gặp dưới một tốc độ đến cố định. Chọn mô hình tải phù hợp (closed-loop hoặc open-loop), theo dõi offered load và completed throughput, đồng thời dùng histogram/percentile có cách ghi nhận rõ ràng.
+For load tests, watch out for **coordinated omission**: if the load generator sends a new request only after the previous request finishes, when the service slows down the generator slows its sending rate as well and may miss latencies users would experience under a fixed arrival rate. Choose an appropriate load model (closed-loop or open-loop), track offered load and completed throughput, and use histograms/percentiles with clear recording semantics.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Vì sao sai lệch | Cách làm phù hợp |
+| Mistake | Why it skews results | Proper practice |
 |---|---|---|
-| Đo ngay lần gọi đầu tiên rồi kết luận steady state | JIT, class loading và initialization chưa ổn định | Có warmup riêng; cold start đo theo kịch bản riêng |
-| Warmup bằng workload khác measurement | Profile JIT và cache không đại diện | Dùng cùng đường code và phân phối input |
-| Chạy benchmark chỉ một JVM process | Kết quả có thể phụ thuộc trạng thái JIT/profile tình cờ | Dùng nhiều fork và báo cáo độ biến thiên |
-| Bỏ qua GC để kết quả “sạch” | Chi phí GC có thể là phần thật của workload | Đo allocation/GC và giữ điều kiện heap nhất quán |
-| Gọi `System.gc()` trước mỗi phép đo | Không bảo đảm trạng thái heap chuẩn và làm thay đổi workload | Dùng GC log/JFR; thiết kế state đúng mục tiêu |
-| Không tiêu thụ kết quả | JIT có thể loại bỏ phép tính | Trả kết quả hoặc dùng JMH `Blackhole` |
-| Dùng hằng số đầu vào | JIT có thể constant-fold hoặc tối ưu đặc biệt | Dùng state/input runtime có thể kiểm soát |
-| Tự viết loop lớn và chia thời gian cho số vòng | Loop optimization và overhead làm sai chi phí mỗi operation | Dùng JMH và benchmark đúng đơn vị operation |
-| Đặt setup trong vùng đo ngoài ý muốn | Initialization lấn át chi phí cần đo | Chọn `@Setup` level và scope phù hợp |
-| Chỉ báo cáo average | Tail latency bị che khuất | Báo p50/p95/p99 cho service và mô tả histogram |
-| Bật profiler nặng trong lần đo cuối | Công cụ quan sát làm thay đổi hiệu năng | Chẩn đoán riêng rồi đo lại với overhead thấp |
-| Không ghi lại JVM flags/JDK build | Không thể tái lập hoặc giải thích khác biệt | Lưu metadata môi trường cùng kết quả |
+| Measuring the very first call and concluding steady state | JIT, class loading, and initialization are not stabilized | Use separate warmup; measure cold start in a separate scenario |
+| Warming up with a different workload than measurement | JIT profiles and caches are unrepresentative | Use identical code paths and input distributions |
+| Running the benchmark in only one JVM process | Results may depend on accidental JIT/profile state | Use multiple forks and report variance |
+| Ignoring GC to get "clean" results | GC cost may be a real part of the workload | Measure allocation/GC and keep heap conditions consistent |
+| Calling `System.gc()` before every measurement | Does not guarantee a standard heap state and alters workload | Use GC logs/JFR; design state to match the target |
+| Not consuming results | JIT may eliminate the computation | Return results or use JMH `Blackhole` |
+| Using constant inputs | JIT may constant-fold or specialize | Use controllable runtime state/inputs |
+| Writing a large manual loop and dividing by iteration count | Loop optimizations and overhead distort per-op cost | Use JMH and benchmark the true operation unit |
+| Accidentally placing setup inside the measured region | Initialization dominates the cost being measured | Choose appropriate `@Setup` level and scope |
+| Reporting only averages | Tail latency is hidden | Report p50/p95/p99 for services and describe histograms |
+| Enabling heavy profilers during final measurement | Observation tools alter performance | Diagnose separately, then re-measure with low overhead |
+| Not recording JVM flags/JDK build | Impossible to reproduce or explain differences | Save environment metadata with results |
 
-## 16. Quy trình benchmark có thể lặp lại
+## 16. A Repeatable Benchmarking Workflow
 
-Một quy trình thực tế cho Java 21:
+A practical workflow for Java 21:
 
-1. **Xác định mục tiêu:** cold start, method latency, throughput, allocation rate hay service p99.
-2. **Chọn công cụ:** JMH cho microbenchmark; load test cho service; JFR/GC log để chẩn đoán runtime.
-3. **Cố định môi trường:** JDK vendor/update, OS, CPU, container quota, heap, GC và JVM flags.
-4. **Chuẩn bị input:** tạo dữ liệu đại diện, kiểm soát seed và tránh constant input không thực tế.
-5. **Warmup:** chạy cùng workload cho đến khi số liệu có tính ổn định phù hợp với mục tiêu.
-6. **Measurement:** thu nhiều iteration và nhiều fork; không trộn thời gian setup nếu không phải điều cần đo.
-7. **Quan sát GC/JIT:** dùng profiler hoặc recording riêng để tìm compilation, allocation, GC và pause bất thường.
-8. **Lặp lại và so sánh:** chạy nhiều lần, xem trung vị/độ biến thiên giữa fork và không chọn riêng lần chạy tốt nhất.
-9. **Báo cáo:** ghi score, đơn vị, warmup/measurement config, forks, JDK, flags, phần cứng, workload và giới hạn phép đo.
+1. **Define the goal:** cold start, method latency, throughput, allocation rate, or service p99.
+2. **Choose tools:** JMH for microbenchmarks; load tests for services; JFR/GC logs for runtime diagnostics.
+3. **Lock down the environment:** JDK vendor/update, OS, CPU, container quotas, heap, GC, and JVM flags.
+4. **Prepare inputs:** generate representative data, control seeds, and avoid unrealistic constant inputs.
+5. **Warm up:** run the same workload until metrics exhibit stability suited to the goal.
+6. **Measure:** collect multiple iterations and multiple forks; do not include setup time unless it belongs to what is measured.
+7. **Observe GC/JIT:** use profilers or separate recordings to catch abnormal compilation, allocation, GC, and pauses.
+8. **Repeat and compare:** run multiple times, inspect medians/variance across forks, and never pick only the single best run.
+9. **Report:** document scores, units, warmup/measurement config, forks, JDK, flags, hardware, workload, and measurement limitations.
 
-Nếu mục tiêu là cold start, mỗi mẫu phải bắt đầu từ process mới và đo đến readiness. Nếu mục tiêu là steady state, warmup phải được tách khỏi measurement nhưng vẫn dùng workload đại diện. Không trộn hai mục tiêu vào một con số duy nhất.
+If the goal is cold start, every sample must start from a fresh process and measure until readiness. If the goal is steady state, warmup must be separated from measurement while still using a representative workload. Never blend these two goals into a single number.
 
-## 17. Checklist trước khi công bố kết quả
+## 17. Checklist Before Publishing Results
 
-- Xác định rõ phép đo cold start hay steady state.
-- Dùng JMH cho microbenchmark thay vì tự viết timer/loop đơn giản.
-- Cấu hình warmup, measurement và forks đủ để thấy độ ổn định.
-- Dùng cùng workload/input distribution trong warmup và measurement.
-- Đảm bảo kết quả được tiêu thụ để tránh dead-code elimination.
-- Tránh constant folding và loop benchmark không đại diện.
-- Chọn `@State` và `@Setup` đúng mục tiêu, tránh contention hoặc setup overhead ngoài ý muốn.
-- Theo dõi allocation rate, GC count/time và heap occupancy.
-- Không dùng `System.gc()` như cách reset benchmark.
-- Ghi lại JDK vendor/update, JVM flags, GC, heap, OS, CPU và container limits.
-- Báo cáo throughput và latency phân vị phù hợp, không chỉ average.
-- Kiểm tra coordinated omission trong load test và ghi rõ mô hình tải.
-- Dùng JFR/GC log để chẩn đoán riêng và đo lại sau khi tắt công cụ có overhead lớn.
-- Lặp lại benchmark và báo cáo biến thiên giữa các fork/lần chạy.
+- Clearly specify whether measuring cold start or steady state.
+- Use JMH for microbenchmarks instead of simple hand-written timers/loops.
+- Configure sufficient warmup, measurement, and forks to observe stability.
+- Use identical workloads/input distributions in warmup and measurement.
+- Ensure results are consumed to prevent dead-code elimination.
+- Avoid constant folding and unrepresentative loop benchmarks.
+- Choose `@State` and `@Setup` matching the goal, avoiding unintended contention or setup overhead.
+- Monitor allocation rate, GC count/time, and heap occupancy.
+- Do not use `System.gc()` as a benchmark reset mechanism.
+- Record JDK vendor/update, JVM flags, GC, heap, OS, CPU, and container limits.
+- Report throughput and appropriate latency percentiles, not averages alone.
+- Check for coordinated omission in load tests and state the load model clearly.
+- Use JFR/GC logs in dedicated diagnostic runs, then re-measure after disabling high-overhead tools.
+- Repeat benchmarks and report variance across forks/runs.
 
-Warmup giúp JVM thu thập profile và JIT tối ưu đường code thường dùng; GC và allocation phản ánh chi phí quản lý object của workload. Đo hiệu năng đáng tin cậy cần tách cold start khỏi steady state, dùng công cụ phù hợp như JMH, kiểm soát môi trường, tiêu thụ kết quả và quan sát runtime. Khi ghi rõ điều kiện đo và giới hạn của kết quả, nhóm phát triển mới có thể so sánh các thay đổi Java 21 một cách có cơ sở.
+Warmup lets the JVM gather profiles and lets the JIT optimize frequently used code paths; GC and allocation reflect the workload's object-management cost. Reliable performance measurement requires separating cold start from steady state, using appropriate tools like JMH, controlling the environment, consuming results, and observing the runtime. Only when measurement conditions and result limitations are clearly documented can a development team compare Java 21 changes on a sound basis.

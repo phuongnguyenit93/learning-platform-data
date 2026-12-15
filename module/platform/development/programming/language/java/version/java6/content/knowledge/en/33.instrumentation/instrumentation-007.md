@@ -1,151 +1,151 @@
-# appendToBootstrapClassLoaderSearch và appendToSystemClassLoaderSearch trong Java Instrumentation
+# `appendToBootstrapClassLoaderSearch` and `appendToSystemClassLoaderSearch` in Java Instrumentation
 
-Khi viết Java Agent để quan sát/biến đổi bytecode, đôi khi agent cần nạp một số **lớp hỗ trợ (helper classes)** từ một JAR riêng thông qua **bootstrap class loader** hoặc **system class loader**. `java.lang.instrument.Instrumentation` cung cấp chính xác hai phương thức:
+When writing a Java Agent to observe or transform bytecode, the agent sometimes needs to load **helper classes** from a separate JAR via the **bootstrap class loader** or **system class loader**. `java.lang.instrument.Instrumentation` provides exactly two methods:
 
 ```java
 void appendToBootstrapClassLoaderSearch(java.util.jar.JarFile jarfile);
 void appendToSystemClassLoaderSearch(java.util.jar.JarFile jarfile);
 ```
 
-Cả hai đều **bổ sung JAR vào đường tìm lớp của class loader đã chỉ định**, không phải “đăng ký transformer”, không biến mọi lớp đã tải thành lớp mới, không thêm JAR vào `module-path` và không tự sửa `java.class.path`. Phương thức thứ nhất dùng cho **bootstrap loader**, phương thức thứ hai dùng cho **system loader**. Chúng chỉ nên đưa **các lớp/resources hỗ trợ instrumentation cần thiết** vào đúng vùng tìm kiếm: đưa application classes tùy tiện vào bootstrap có thể gây class-loading conflicts và `IllegalAccessError` khó điều tra.
+Both **append a JAR to the search path of the specified class loader** — they do not "register a transformer", do not turn already-loaded classes into new classes, do not add the JAR to `module-path`, and do not modify `java.class.path`. The first targets the **bootstrap loader**, and the second targets the **system loader**. They should only introduce **essential instrumentation helper classes/resources** into the appropriate search scope: placing arbitrary application classes on the bootstrap loader can trigger class-loading conflicts and hard-to-diagnose `IllegalAccessError`s.
 
-Bài thuộc chủ đề **Instrumentation** của Java 6 trong lộ trình, nhưng toàn bộ lời giải dùng **API và nguyên tắc vẫn phù hợp Java 17+ / Java SE 26**, không dựa vào `rt.jar`, `tools.jar`, `-Xbootclasspath/p` hoặc cơ chế đóng gói JDK đã lỗi thời. Một thí nghiệm Java Agent thực tế có **4 tệp Java, 3 JAR**, dùng `-javaagent` để nhận `Instrumentation` tại `premain`, gọi cả hai phương thức trên và kiểm chứng **loader identity, unnamed module, visibility, classpath property, NullPointerException**. Thí nghiệm đã được biên dịch bằng `javac --release 17 -encoding UTF-8` và chạy thành công trên **Zulu OpenJDK 24.0.2, 23/23 kiểm tra PASS**.
+This lesson belongs to the **Instrumentation** topic of Java 6 in the curriculum, yet all solutions use **APIs and principles still valid in Java 17+ / Java SE 26**, without relying on `rt.jar`, `tools.jar`, `-Xbootclasspath/p`, or obsolete JDK packaging mechanisms. A runnable Java Agent experiment with **4 Java files and 3 JARs** uses `-javaagent` to receive `Instrumentation` in `premain`, invokes both methods, and verifies **loader identity, unnamed module, visibility, classpath property, and `NullPointerException`**. The experiment compiled with `javac --release 17 -encoding UTF-8` and ran cleanly on **Zulu OpenJDK 24.0.2, 23/23 checks PASS**.
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác ý nghĩa của `appendToBootstrapClassLoaderSearch(JarFile)` và `appendToSystemClassLoaderSearch(JarFile)`.
-2. Phân biệt **bootstrap**, **platform** và **system/application class loader** trong Java hiện đại.
-3. Lấy `Instrumentation` qua Java Agent `premain(String, Instrumentation)` mà không cần attach động.
-4. Đóng gói JAR đúng mục đích: **bootstrap helper JAR**, **system helper JAR**, **agent JAR** và ứng dụng chính.
-5. Dùng `java.util.jar.JarFile` với đường dẫn thực, xử lý input null và lỗi JAR.
-6. Kiểm tra `Class.getClassLoader()==null` để nhận diện lớp thực sự được bootstrap loader định nghĩa.
-7. Kiểm tra `ClassLoader.getSystemClassLoader()` để nhận diện lớp được system loader định nghĩa.
-8. Hiểu `Class.getModule().isNamed()==false` cho helper classes được định nghĩa vào unnamed module tương ứng.
-9. Chứng minh JAR được tìm thấy mặc dù **không có trong `java.class.path`**.
-10. Hiểu khi nào `UnsupportedOperationException` có thể xảy ra do custom system class loader không hỗ trợ append.
-11. Hiểu rằng bổ sung JAR **không hồi phục lỗi symbolic resolution đã ghi nhớ** và không ép class đã nạp được nạp lại.
-12. Nắm cơ chế **parent delegation, class identity, package-private access và module boundaries**.
-13. Nhận diện nguy cơ package collision, shadowing, class-loader constraints và nondeterministic linkage.
-14. Biết sự khác nhau giữa thêm search path, đăng ký `ClassFileTransformer` và `retransformClasses`.
-15. Triển khai Java Agent an toàn: minimal helper JAR, trust control, unique packages và quyền triển khai.
-16. Chạy toàn bộ thí nghiệm 23 assertions với stdout được kiểm chứng.
-17. Đọc tài liệu Javadoc hiện hành thay vì các mẹo “nạp vào rt.jar” từ JVM cũ.
+1. Explain the exact behavior of `appendToBootstrapClassLoaderSearch(JarFile)` and `appendToSystemClassLoaderSearch(JarFile)`.
+2. Distinguish the **bootstrap**, **platform**, and **system/application class loaders** in modern Java.
+3. Obtain `Instrumentation` via Java Agent `premain(String, Instrumentation)` without dynamic attach.
+4. Package JARs cleanly by purpose: **bootstrap helper JAR**, **system helper JAR**, **agent JAR**, and main application.
+5. Use `java.util.jar.JarFile` with real paths, handling `null` inputs and JAR errors.
+6. Check `Class.getClassLoader() == null` to identify classes actually defined by the bootstrap loader.
+7. Check `ClassLoader.getSystemClassLoader()` to identify classes defined by the system loader.
+8. Understand `Class.getModule().isNamed() == false` for helper classes defined in the corresponding unnamed module.
+9. Demonstrate that a JAR's classes are found even though it is **absent from `java.class.path`**.
+10. Understand when `UnsupportedOperationException` can occur if a custom system class loader does not support appending.
+11. Understand that appending a JAR **does not recover cached symbolic resolution failures** and does not force already-loaded classes to reload.
+12. Grasp **parent delegation, class identity, package-private access, and module boundaries**.
+13. Identify risks of package collisions, shadowing, class-loader constraints, and nondeterministic linkage.
+14. Distinguish appending a search path from registering a `ClassFileTransformer` and calling `retransformClasses`.
+15. Deploy Java Agents safely: minimal helper JARs, trust controls, unique packages, and deployment permissions.
+16. Run the entire 23-assertion experiment and match verified stdout.
+17. Read current Javadoc instead of legacy "stuff into `rt.jar`" tricks from older JVMs.
 
-## 2. Tổng quan Java Agent và Instrumentation
+## 2. Java Agent and `Instrumentation` overview
 
-`java.lang.instrument` là module/package chuẩn cho các agent có thể quan sát hoặc biến đổi class bytecodes. Một Agent JAR được chỉ định lúc JVM khởi động:
+`java.lang.instrument` is the standard module/package for agents that observe or transform class bytecodes. An Agent JAR is specified at JVM startup:
 
 ```bash
 java -javaagent:search-agent.jar=OPTIONS -cp out/app SampleApp
 ```
 
-Giá trị `-javaagent` trong ví dụ này chỉ là **lệnh minh họa**. Cần xây đúng JAR và thay OPTIONS bằng đường dẫn thư mục chứa hai helper JAR; hướng dẫn chạy hoàn chỉnh nằm ở mục 10.
+The `-javaagent` command here is an **illustrative pattern**. You must build the JARs properly and replace `OPTIONS` with the directory path containing the two helper JARs; full run instructions are in Section 12.
 
-Manifest chính của Agent JAR phải có:
+The Agent JAR's main manifest must include:
 
 ```text
 Manifest-Version: 1.0
 Premain-Class: SearchAgent
 ```
 
-JVM gọi:
+The JVM invokes:
 
 ```java
 public static void premain(String agentArgs, Instrumentation inst)
         throws Exception {
-    // Cấu hình instrumentation trước main().
+    // Configure instrumentation before main().
 }
 ```
 
-Trong Java 17+, `Instrumentation` là một **interface được JVM cung cấp cho agent**. Không tự `new Instrumentation()` hoặc tự implement interface để nhận quyền tương đương. `premain` nhận đối tượng instrumentation **trước** khi ứng dụng chạy `main`.
+In Java 17+, `Instrumentation` is an **interface supplied to the agent by the JVM**. Never `new Instrumentation()` or implement it yourself to gain equivalent privileges. `premain` receives the instrumentation instance **before** the application runs `main`.
 
-### 2.1. Bổ sung JAR hỗ trợ khác với biến đổi bytecode
+### 2.1. Appending helper JARs differs from transforming bytecode
 
-| Hành động | API | Tác dụng |
+| Action | API | Effect |
 | --- | --- | --- |
-| Cho bootstrap loader tìm helper class mới | `appendToBootstrapClassLoaderSearch(JarFile)` | Mở rộng vùng tìm lớp của bootstrap. |
-| Cho system loader tìm helper class mới | `appendToSystemClassLoaderSearch(JarFile)` | Mở rộng vùng tìm lớp của system loader. |
-| Theo dõi/biến đổi bytes khi nạp class | `addTransformer(ClassFileTransformer)` | Gắn transformer theo cơ chế instrumentation. |
-| Chạy lại transformer với class đã nạp | `retransformClasses(Class<?>...)` | Tùy JVM và agent capability; không phải append search path. |
-| Đổi definition của class đã nạp | `redefineClasses(ClassDefinition...)` | Tùy JVM/capability và giới hạn redefine. |
-| Mở rộng quan hệ JPMS module | `redefineModule(...)` | Bổ sung reads/exports/opens/services theo contract. |
+| Let bootstrap loader find new helper classes | `appendToBootstrapClassLoaderSearch(JarFile)` | Extends bootstrap search path. |
+| Let system loader find new helper classes | `appendToSystemClassLoaderSearch(JarFile)` | Extends system loader search path. |
+| Observe/transform bytes on class load | `addTransformer(ClassFileTransformer)` | Registers transformer in instrumentation pipeline. |
+| Re-run transformers on loaded classes | `retransformClasses(Class<?>...)` | Depends on JVM and agent capability; not search-path append. |
+| Replace definition of loaded classes | `redefineClasses(ClassDefinition...)` | Depends on JVM/capability and redefine limits. |
+| Expand JPMS module relationships | `redefineModule(...)` | Adds reads/exports/opens/services per contract. |
 
-**Đừng hiểu `appendToBootstrapClassLoaderSearch` là thao tác bắt buộc cho mọi Agent.** Với profiler/monitoring đơn giản, agent và transformer có thể chỉ cần những classes trong agent JAR, mà agent JAR vốn được nạp bởi system loader theo package specification. Chỉ dùng append khi helper thật sự cần được định nghĩa bởi loader tương ứng.
+**Do not treat `appendToBootstrapClassLoaderSearch` as mandatory for every Agent.** For simple profilers/monitors, the agent and transformer may only need classes inside the agent JAR itself, which is already loaded by the system loader per package specification. Only append when helpers genuinely must be defined by the target loader.
 
-### 2.2. Agent class ở loader nào?
+### 2.2. Which loader loads the agent class?
 
-Theo package specification hiện hành, class của agent JAR **được system class loader nạp**, thuộc **unnamed module của system loader**. Không vì agent đã có `Instrumentation` mà class `SearchAgent` bỗng thuộc bootstrap loader.
+Per the current package specification, classes in the agent JAR are **loaded by the system class loader**, into the **unnamed module of the system loader**. Having `Instrumentation` does not magically place `SearchAgent` on the bootstrap loader.
 
-Nếu bạn cần một helper phải được bootstrap định nghĩa (ví dụ để hỗ trợ instrument core classes), hãy đặt helper đó trong **JAR riêng** và append JAR vào bootstrap search, không đưa toàn bộ agent/app classes vào đó.
+If you need a helper defined by bootstrap (for example, to support instrumenting core classes), place that helper in a **separate JAR** and append that JAR to the bootstrap search path, rather than putting all agent/app classes there.
 
-## 3. Ba tầng class loader trong Java 17+
+## 3. Three class loader tiers in Java 17+
 
-Một mô hình đơn giản thường dùng với built-in loaders:
+A simplified model commonly used for the built-in loaders:
 
 ```text
 System / application class loader
-  - App classes từ class path
-  - Agent class từ -javaagent
-  - JAR thêm bằng appendToSystemClassLoaderSearch
+  - App classes from class path
+  - Agent class from -javaagent
+  - JARs added via appendToSystemClassLoaderSearch
               |
          parent delegation
               v
 Platform class loader
-  - Các platform modules theo runtime
+  - Platform modules per runtime
               |
          parent delegation
               v
 Bootstrap class loader
-  - java.base và các classes do bootstrap định nghĩa
-  - JAR thêm bằng appendToBootstrapClassLoaderSearch
+  - java.base and bootstrap-defined classes
+  - JARs added via appendToBootstrapClassLoaderSearch
 ```
 
-Đây là **sơ đồ khái niệm**. Lớp cụ thể do loader nào định nghĩa phụ thuộc module graph và runtime; Java 9+ không còn mô hình đơn giản một tệp `rt.jar` chứa toàn bộ JDK như các bản cũ. Với lớp được bootstrap loader định nghĩa:
+This is a **conceptual diagram**. Which loader defines a particular class depends on the module graph and runtime; Java 9+ no longer uses a single `rt.jar` holding the entire JDK as older releases did. For a bootstrap-defined class:
 
 ```java
 ClassLoader loader = someClass.getClassLoader();
-// null nghĩa là bootstrap class loader.
+// null indicates the bootstrap class loader.
 ```
 
-`null` là ký hiệu Java API cho bootstrap loader, không phải “class bị lỗi” hoặc “không có loader”. `ClassLoader.getSystemClassLoader()` trả system loader, không nhất thiết là chính class `jdk.internal.loader.ClassLoaders$AppClassLoader` trên mọi JVM/configuration.
+`null` is the Java API representation for the bootstrap loader, not "a broken class" or "no loader". `ClassLoader.getSystemClassLoader()` returns the system loader, which is not necessarily `jdk.internal.loader.ClassLoaders$AppClassLoader` across every JVM or configuration.
 
-### 3.1. Search path và nơi định nghĩa lớp
+### 3.1. Search path vs. where a class is defined
 
-Hai khái niệm khác nhau:
+Two distinct concepts:
 
-- **Searching**: một loader được yêu cầu tìm bytes theo binary name.
-- **Defining**: loader nào thực sự gọi/được JVM quy định tạo `Class` từ bytes.
+- **Searching**: a loader is asked to locate bytes by binary name.
+- **Defining**: which loader actually calls/is designated by the JVM to create the `Class` from bytes.
 
-Với `Class.forName("demo.instrument.bootstrap.BootHelper", true, null)`, loader request là bootstrap, và nếu tìm được class trong appended bootstrap JAR, `getClassLoader()` của class là `null`.
+With `Class.forName("demo.instrument.bootstrap.BootHelper", true, null)`, the requested loader is bootstrap, and when found in the appended bootstrap JAR, the class's `getClassLoader()` is `null`.
 
-Với `Class.forName("demo.instrument.system.SystemHelper", true, ClassLoader.getSystemClassLoader())`, system loader tìm JAR đã append và định nghĩa class, `getClassLoader()` bằng system loader.
+With `Class.forName("demo.instrument.system.SystemHelper", true, ClassLoader.getSystemClassLoader())`, the system loader finds the appended JAR and defines the class, so `getClassLoader()` equals the system loader.
 
-Điều đó quan trọng bởi **class identity không chỉ là tên**: cùng một binary name được hai defining loaders định nghĩa có thể là **hai kiểu không tương thích** (trừ khi loader delegation khiến chúng dùng chung một definition). Package-private access, linking và module readability cũng phụ thuộc defining loader/module.
+This matters because **class identity is not name alone**: the same binary name defined by two defining loaders produces **two incompatible types** (unless parent delegation causes them to share one definition). Package-private access, linking, and module readability also depend on defining loader and module.
 
-### 3.2. Unnamed modules với Java Platform Module System
+### 3.2. Unnamed modules in the Java Platform Module System
 
-Một class không thuộc **named module** thường nằm trong **unnamed module của loader định nghĩa**. Trong lab:
+A class outside any **named module** normally belongs to the **unnamed module of its defining loader**. In this lab:
 
 - `BootHelper.getModule().isNamed() == false`.
 - `SystemHelper.getModule().isNamed() == false`.
-- Tuy đều là unnamed modules, **không suy ra hai class thuộc cùng một Module object**; mỗi loader có unnamed module riêng.
-- Append không tự chuyển helper sang named module, không đưa JAR vào module-path.
-- Nếu agent/helper muốn truy cập package không export/open từ một **named module**, class loading thành công chưa bảo đảm module access thành công. Kiểm tra `redefineModule` hoặc các quyền opens/exports theo policy và runtime.
-- Instrumentation package spec có hỗ trợ mở rộng read edges khi biến đổi classes, nhưng **không nên diễn giải thành “mọi module tự mở cho agent”**.
+- Even though both are unnamed modules, **do not infer they belong to the same `Module` object**; each loader has its own unnamed module.
+- Appending does not turn helpers into a named module and does not add the JAR to `--module-path`.
+- If an agent/helper must access unexported/unopened packages of a **named module**, succeeding in class loading does not guarantee module access succeeds. Inspect `redefineModule` or opens/exports flags per policy and runtime.
+- The Instrumentation package spec supports extending read edges when transforming classes, yet **must not be misread as "every module automatically opens to the agent"**.
 
-## 4. appendToBootstrapClassLoaderSearch(JarFile)
+## 4. `appendToBootstrapClassLoaderSearch(JarFile)`
 
-Chữ ký đầy đủ:
+Full signature:
 
 ```java
 void appendToBootstrapClassLoaderSearch(JarFile jarfile)
 ```
 
-Tác dụng theo Oracle Java SE 26 Javadoc: khi bootstrap class loader tìm một class không thành công ở các nguồn trước đó, các entries trong JAR được append cũng được tìm. Có thể gọi nhiều lần để bổ sung nhiều JAR; các JAR bổ sung được tìm theo **thứ tự gọi phương thức**.
+Behavior per Oracle Java SE 26 Javadoc: when the bootstrap class loader fails to locate a class in earlier sources, entries inside the appended JAR are searched as well. It can be called multiple times to add multiple JARs; appended JARs are searched in **invocation order**.
 
-Ví dụ lõi:
+Core example:
 
 ```java
 try (JarFile jar = new JarFile(
@@ -154,15 +154,15 @@ try (JarFile jar = new JarFile(
 }
 ```
 
-**Mảnh code**, cần `instrumentation` hợp lệ và path thật; không phải chương trình độc lập. Trong production, bảo đảm file JAR còn tồn tại/phù hợp trong suốt thời gian JVM cần tìm/nạp helper classes. Provider/JVM có thể giữ file handle; cân nhắc cơ chế cập nhật/xóa JAR khác nhau giữa Windows/Linux.
+**Code snippet**, requiring a valid `instrumentation` and real path; not a standalone program. In production, ensure the JAR file remains present and intact for as long as the JVM may need to look up/load helper classes. Providers/JVMs may keep file handles open; account for JAR update/deletion differences between Windows and Linux.
 
-### 4.1. Khi nào cần bootstrap helper?
+### 4.1. When is a bootstrap helper needed?
 
-Thí dụ có một `ClassFileTransformer` xử lý các lớp thuộc `java.base`. Bytecode được chèn vào một bootstrap-defined class chỉ có thể liên kết trực tiếp đến các helper classes mà bootstrap loader có thể resolve, theo classloading/module rules. Một helper rất nhỏ trong bootstrap JAR có thể đáp ứng điều kiện đó.
+Suppose a `ClassFileTransformer` instruments classes in `java.base`. Bytecode injected into a bootstrap-defined class can only link directly to helper classes that the bootstrap loader can resolve under classloading and module rules. A tiny helper in a bootstrap JAR satisfies that condition.
 
-**Không có bảo đảm mọi class của tất cả platform modules đều được bootstrap loader định nghĩa.** Theo Java package spec, helper được định nghĩa qua bootstrap append **chỉ được phép liên kết với classes được bootstrap định nghĩa**. Đừng để bootstrap helper phụ thuộc trực tiếp vào application code hoặc thư viện chỉ có ở system/application loader.
+**Not every class in every platform module is guaranteed to be defined by the bootstrap loader.** Per the Java package spec, helpers defined via bootstrap append **must only reference classes defined by the bootstrap loader**. Never let a bootstrap helper depend directly on application code or libraries visible only to the system/application loader.
 
-Một pattern thiết kế:
+A clean design pattern:
 
 ```text
 bootstrap-support.jar
@@ -176,53 +176,53 @@ search-agent.jar
   SearchAgent.class
   transformer classes...
                        |
-                       +-- system loader, quản lý cấu hình/IO
+                       +-- system loader, manages config/IO
                        |
-                       +-- append bootstrap helper JAR khi cần
+                       +-- appends bootstrap helper JAR when needed
 ```
 
-Dùng **unique package names** cho helpers như `demo.instrument.bootstrap`, tránh package của application, JDK hoặc thư viện khác. Nguy cơ shadowing/collision có thể gây lỗi liên kết không rõ nguyên nhân.
+Use **unique package names** for helpers like `demo.instrument.bootstrap`, avoiding application, JDK, or third-party library packages. Shadowing/collision risks can cause mysterious linkage failures.
 
-### 4.2. Kịch bản IllegalAccessError được Javadoc cảnh báo
+### 4.2. The `IllegalAccessError` scenario warned about in Javadoc
 
-Giả sử một class `C` do loader L định nghĩa có package-private accessor class `C$1`. Nếu bạn vô tình cho `C$1` xuất hiện trong bootstrap JAR, parent delegation có thể khiến nó được bootstrap định nghĩa. Khi `C` tại loader L muốn truy cập package-private member của `C$1`, hai classes khác **runtime package** (vì khác loader) dẫn đến `IllegalAccessError`.
+Suppose a class `C` defined by loader `L` has a package-private accessor class `C$1`. If you accidentally include `C$1` in the bootstrap JAR, parent delegation may cause the bootstrap loader to define `C$1`. When `C` in loader `L` accesses a package-private member of `C$1`, the two classes belong to different **runtime packages** (due to different loaders), throwing `IllegalAccessError`.
 
-Điều này có thể xảy ra dù package name trong text giống nhau. **Mỗi tên và loader identity đều có vai trò**. Cách phòng ngừa:
+This happens even when the textual package names match. **Both name and loader identity matter.** Safeguards:
 
-- Không append toàn bộ application/library JAR lên bootstrap.
-- Bootstrap JAR chỉ chứa những helper classes tối thiểu phục vụ instrumentation.
-- Dùng namespace dành riêng cho agent và helpers.
-- Test agent trên đúng JDK/class loader topology của ứng dụng.
-- Kiểm tra `getClassLoader()` và `getModule()` của helper khi điều tra.
-- Không dựa vào internal JDK APIs để né classloader constraint.
+- Never append entire application or library JARs to bootstrap.
+- Keep the bootstrap JAR limited strictly to minimal instrumentation helpers.
+- Use dedicated namespaces for the agent and helpers.
+- Test the agent against the application's real JDK and class loader topology.
+- Inspect `getClassLoader()` and `getModule()` on helpers during diagnostics.
+- Do not rely on internal JDK APIs to circumvent classloader constraints.
 
-### 4.3. Null và các ngoại lệ
+### 4.3. `null` and exceptions
 
-`appendToBootstrapClassLoaderSearch(null)` ném `NullPointerException` theo API. Lab có assertion `nullBootstrapJarRejected=PASS`. Các lỗi mở JAR (`IOException`) xảy ra khi tạo `JarFile`, trước khi gọi append.
+`appendToBootstrapClassLoaderSearch(null)` throws `NullPointerException` per API contract. The lab verifies `nullBootstrapJarRejected=PASS`. Errors opening the JAR (`IOException`) occur when constructing `JarFile`, before calling append.
 
-Ngoài ra, app có thể gặp `ClassNotFoundException` hoặc `LinkageError` khi cố dùng helper sai class name/package hoặc binary không tương thích. Những lỗi runtime đó không tự được “sửa” bằng việc append lại JAR mù quáng.
+Additionally, an app may hit `ClassNotFoundException` or `LinkageError` when trying to use a helper with the wrong class name/package or incompatible binary. Those runtime errors are not automatically "fixed" by blindly calling append again.
 
-### 4.4. Cảnh báo về Class Data Sharing (CDS)
+### 4.4. Warning about Class Data Sharing (CDS)
 
-Khi append bootstrap path trên HotSpot có thể thấy một dòng stderr tương tự:
+When appending to the bootstrap path on HotSpot, a stderr line like this may appear:
 
 ```text
 OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
 ```
 
-Dòng trên thực sự xuất hiện trong lần chạy thử trên **Zulu OpenJDK 24.0.2**. Nó là **cảnh báo về khả năng Class Data Sharing**, không phải lỗi “đã nạp bootstrap helper thất bại”: ngay sau đó assertions vẫn PASS. Nội dung và sự xuất hiện có thể khác giữa JDK distributions/flags, nên **không đưa stderr warning vào expected stdout ổn định**.
+That exact line appeared during our test run on **Zulu OpenJDK 24.0.2**. It is a **Class Data Sharing informational warning**, not a "failed to load bootstrap helper" error: all assertions right afterward still PASS. Exact wording and presence can vary across JDK distributions and flags, so **do not include stderr warnings in stable expected stdout**.
 
-## 5. appendToSystemClassLoaderSearch(JarFile)
+## 5. `appendToSystemClassLoaderSearch(JarFile)`
 
-Chữ ký:
+Signature:
 
 ```java
 void appendToSystemClassLoaderSearch(JarFile jarfile)
 ```
 
-Nó bổ sung JAR cho **system class loader**. Khi system loader không tìm được class theo các nguồn sẵn có, nó sẽ thử các entries của JAR đã append. Giống bootstrap method, có thể gọi nhiều lần; **thứ tự append** xác định thứ tự tìm các JAR bổ sung.
+This appends a JAR to the **system class loader**. When the system loader cannot find a class in its existing sources, it searches entries in the appended JARs. Like the bootstrap method, it may be called multiple times; **append order** determines search order across appended JARs.
 
-Ví dụ:
+Example:
 
 ```java
 try (JarFile jar = new JarFile(
@@ -231,36 +231,36 @@ try (JarFile jar = new JarFile(
 }
 ```
 
-Chỉ là mảnh code. Các lớp trong JAR này được dự kiến **system class loader định nghĩa** (khi chúng chưa được định nghĩa bởi parent loader trước đó). Đây không giống việc ghi vào `java.class.path` system property.
+Snippet only. Classes in this JAR are expected to be **defined by the system class loader** (when not already defined by a parent loader). This is not the same as editing the `java.class.path` system property.
 
-### 5.1. System helper phù hợp khi nào?
+### 5.1. When is a system helper appropriate?
 
-Agent hoặc application class được system loader định nghĩa cần gọi helper mà không muốn đưa bootstrap vào cuộc. Nếu helper phụ thuộc vào classes chỉ system loader nhìn thấy, **đừng** append helper vào bootstrap.
+An agent or application class defined by the system loader needs to call a helper without involving bootstrap. If the helper depends on classes visible only to the system loader, **never** append it to bootstrap.
 
-Ví dụ:
+Examples:
 
 - Agent-side reporting/configuration utilities.
-- Integration glue với application-level observability library (nếu policy cho phép).
-- Code hỗ trợ transformer nằm trong app/system namespace, miễn không gây class identity conflict.
-- Helper JAR được kiểm soát và versioned cùng agent.
+- Integration glue with an application-level observability library (when policy permits).
+- Transformer support code inside the app/system namespace, provided no class identity conflict occurs.
+- Controlled helper JARs versioned alongside the agent.
 
-Không append cả thư viện kinh doanh vào system loader nếu custom class loader/plugin isolation yêu cầu namespaces riêng. Append **không làm các custom child/isolated class loaders biến mất** hay bảo đảm mọi loader có thể nạp mọi lớp.
+Do not append entire business libraries to the system loader when custom class loaders or plugin isolation require separate namespaces. Appending **does not eliminate custom child/isolated class loaders** or guarantee every loader can load every class.
 
-### 5.2. Custom system class loader có thể không hỗ trợ
+### 5.2. Custom system class loaders may lack support
 
-Oracle Java SE 26 quy định system loader phải hỗ trợ một method:
+Oracle Java SE 26 specifies that a system loader must support a method:
 
 ```java
 void appendToClassPathForInstrumentation(String jarFileName)
 ```
 
-Đó là **tên chữ ký cơ chế hỗ trợ của custom system loader**, không phải một method public trên interface `Instrumentation` hoặc `ClassLoader` mà application nên gọi trực tiếp. Method có thể **không public** theo Javadoc; JVM/instrumentation tìm nó theo quy tắc implementation.
+That is the **supporting hook signature on a custom system loader**, not a public method on `Instrumentation` or `ClassLoader` for applications to invoke directly. The method may be **non-public** per Javadoc; the JVM/instrumentation subsystem locates it per implementation rules.
 
-Nếu loader được cấu hình bằng `-Djava.system.class.loader=...` không hỗ trợ cơ chế đó, `appendToSystemClassLoaderSearch` có thể ném **`UnsupportedOperationException`**. Cách xử lý tốt là ghi rõ requirement/fail-fast của agent, kiểm tra classloader trên môi trường chạy và cập nhật custom loader đúng contract; **không cast** system loader sang `URLClassLoader` rồi chỉnh URL list như công thức cũ.
+If the loader configured via `-Djava.system.class.loader=...` lacks that mechanism, `appendToSystemClassLoaderSearch` can throw **`UnsupportedOperationException`**. Proper handling is to document the agent requirement / fail fast, inspect the runtime classloader, and update the custom loader to honor the contract; **never cast** the system loader to `URLClassLoader` and mutate its URL list via legacy recipes.
 
-### 5.3. Không làm java.class.path đổi giá trị
+### 5.3. Does not change `java.class.path`
 
-Javadoc viết rõ **`appendToSystemClassLoaderSearch` không đổi `java.class.path` system property**. Do đó:
+Javadoc explicitly states **`appendToSystemClassLoaderSearch` does not modify the `java.class.path` system property**. Thus:
 
 ```java
 String before = System.getProperty("java.class.path");
@@ -269,35 +269,35 @@ String after = System.getProperty("java.class.path");
 assert before.equals(after);
 ```
 
-Đây là mảnh code. Lab kiểm tra `classPathPropertyUnchanged=PASS` và từ `main` cũng xác minh `java.class.path` **không chứa tên hai support JAR**. Tuy vậy, classes trong support JAR vẫn load được.
+Snippet. The lab verifies `classPathPropertyUnchanged=PASS`, and `main` also checks that `java.class.path` **does not contain the names of either support JAR**. Even so, classes inside the support JARs still load cleanly.
 
-Không dùng việc `java.class.path` không đổi như bằng chứng rằng append thất bại. Phải kiểm tra chính xác classloader identity và chạy helper method.
+Never treat an unchanged `java.class.path` as proof that append failed. Verify exact classloader identity and invoke the helper method instead.
 
-## 6. So sánh hai append APIs
+## 6. Comparing the two append APIs
 
-| Thuộc tính | Bootstrap append | System append |
+| Property | Bootstrap append | System append |
 | --- | --- | --- |
-| Phương thức | `appendToBootstrapClassLoaderSearch` | `appendToSystemClassLoaderSearch` |
-| Tham số | `JarFile` | `JarFile` |
-| Loader cần bổ sung | Bootstrap | System/application |
-| Phương thức tạo Agent nhận Instrumentation | `premain`/`agentmain` | Giống nhau |
-| Loader xác minh | `Class.getClassLoader()==null` | `Class.getClassLoader()==ClassLoader.getSystemClassLoader()` |
-| Module thường gặp của helper JAR class | Unnamed module của bootstrap | Unnamed module của system |
-| Mức độ rủi ro | Rất cao nếu lớp trùng application/JDK packages | Cao nếu trùng system/application packages |
-| Phụ thuộc helper được phép | Chỉ các classes bootstrap có thể resolve | Các classes theo system loader delegation/JPMS rules |
-| Ảnh hưởng `java.class.path` | Không phải cơ chế chỉnh property | Javadoc nêu không chỉnh property |
-| Có thể gọi nhiều lần | Có, các JAR tìm theo thứ tự append | Có, các JAR tìm theo thứ tự append |
-| Tham số null | `NullPointerException` | `NullPointerException` |
-| Custom loader support | JVM bootstrap implementation | Có thể `UnsupportedOperationException` nếu custom system loader không hỗ trợ |
-| Có tự load class ngay? | Không; chỉ bổ sung search path | Không; chỉ bổ sung search path |
-| Có tự retransform classes đã loaded? | Không | Không |
-| Có tự chuyển JAR vào named module? | Không | Không |
+| Method | `appendToBootstrapClassLoaderSearch` | `appendToSystemClassLoaderSearch` |
+| Parameter | `JarFile` | `JarFile` |
+| Loader extended | Bootstrap | System/application |
+| How Agent receives `Instrumentation` | `premain`/`agentmain` | Same |
+| Loader verification | `Class.getClassLoader() == null` | `Class.getClassLoader() == ClassLoader.getSystemClassLoader()` |
+| Typical module of helper JAR classes | Bootstrap's unnamed module | System's unnamed module |
+| Risk level | Very high if colliding with app/JDK packages | High if colliding with system/app packages |
+| Permitted helper dependencies | Only classes resolvable by bootstrap | Classes per system loader delegation/JPMS rules |
+| Effect on `java.class.path` | Not a property-editing mechanism | Javadoc explicitly says unchanged |
+| Can call multiple times? | Yes, searched in append order | Yes, searched in append order |
+| `null` argument | `NullPointerException` | `NullPointerException` |
+| Custom loader support | JVM bootstrap implementation | May throw `UnsupportedOperationException` if custom system loader lacks support |
+| Loads classes immediately? | No; extends search path only | No; extends search path only |
+| Auto-retransforms loaded classes? | No | No |
+| Turns JAR into named module? | No | No |
 
-**Không dùng 2 methods như hai lựa chọn tùy hứng.** Chọn loader dựa trên **nơi instrumentation helper phải được resolve**, ràng buộc runtime package/module và nguồn classes hiện có.
+**Do not treat these two methods as interchangeable choices.** Pick the loader based on **where instrumentation helpers must be resolved**, runtime package/module constraints, and existing class sources.
 
-## 7. Cấu trúc dự án thử nghiệm chạy thật
+## 7. Real runnable experiment structure
 
-Để kiểm tra kỹ thuật này mà **không làm thay đổi repository chính**, tạo một thư mục lab riêng với cấu trúc:
+To verify this technique **without touching the main repository**, create a separate lab folder with this layout:
 
 ```text
 instrument-append-lab/
@@ -321,22 +321,22 @@ instrument-append-lab/
   search-agent.jar
 ```
 
-**Chú ý 3 loại JAR**:
+**Notice the 3 JARs**:
 
-1. **`bootstrap-support.jar`**: chứa duy nhất `demo.instrument.bootstrap.BootHelper`; class không tham chiếu application classes.
-2. **`system-support.jar`**: chứa duy nhất `demo.instrument.system.SystemHelper`.
-3. **`search-agent.jar`**: chứa duy nhất `SearchAgent` và manifest `Premain-Class: SearchAgent`; **không** chứa hai helpers.
-4. `SampleApp` chỉ nằm trong **`out/app`**, được đưa vào `-cp` riêng. Không đưa support jars vào classpath lúc chạy.
+1. **`bootstrap-support.jar`**: contains solely `demo.instrument.bootstrap.BootHelper`; references no application classes.
+2. **`system-support.jar`**: contains solely `demo.instrument.system.SystemHelper`.
+3. **`search-agent.jar`**: contains solely `SearchAgent` and manifest `Premain-Class: SearchAgent`; **contains neither helper**.
+4. `SampleApp` resides solely in **`out/app`**, passed via `-cp` alone. Do not put the support JARs on the launch classpath.
 
-Nếu bạn nhầm lẫn đưa helper JAR vào `-cp` ban đầu, phần kiểm tra “không có class trước append” sẽ mất ý nghĩa: classes đã sẵn trong đường tìm kiếm, không thể chứng minh append là nguyên nhân.
+If you accidentally place the helper JARs on initial `-cp`, the "class missing before append" check loses its meaning: the classes would already be on the search path, failing to prove append caused loading.
 
-### 7.1. Minimal helper dễ kiểm chứng
+### 7.1. Minimal, easy-to-verify helpers
 
-Các helpers chỉ dùng `String` trong `java.base`, trả một nhãn nhận dạng. Không cần logging frameworks, JSON libraries, Guice/Spring, JMX, reflective private access hay code application. Kết quả này giúp tách vấn đề **class loader search** khỏi các lỗi module/library khác.
+The helpers use only `String` from `java.base`, returning a distinguishing label. No logging frameworks, JSON libraries, Guice/Spring, JMX, reflective private access, or application code. This isolates **class loader search** from unrelated module/library errors.
 
-## 8. Source file 1 — BootHelper.java
+## 8. Source file 1 — `BootHelper.java`
 
-**Đường dẫn:** `src/boot/demo/instrument/bootstrap/BootHelper.java`
+**Path:** `src/boot/demo/instrument/bootstrap/BootHelper.java`
 
 ```java
 package demo.instrument.bootstrap;
@@ -350,11 +350,11 @@ public final class BootHelper {
 }
 ```
 
-`BootHelper` chỉ gọi các APIs do bootstrap loader định nghĩa; nếu nó được nạp bằng bootstrap, `BootHelper.class.getClassLoader() == null`. Không đặt lớp này trong agent JAR hay system-support JAR.
+`BootHelper` uses only APIs defined by the bootstrap loader; when loaded by bootstrap, `BootHelper.class.getClassLoader() == null`. Do not place this class inside the agent JAR or `system-support.jar`.
 
-## 9. Source file 2 — SystemHelper.java
+## 9. Source file 2 — `SystemHelper.java`
 
-**Đường dẫn:** `src/system/demo/instrument/system/SystemHelper.java`
+**Path:** `src/system/demo/instrument/system/SystemHelper.java`
 
 ```java
 package demo.instrument.system;
@@ -368,22 +368,22 @@ public final class SystemHelper {
 }
 ```
 
-`SystemHelper` được đóng gói riêng. Theo lab, sau system append, `SystemHelper.class.getClassLoader()` là `ClassLoader.getSystemClassLoader()`. Đây là ví dụ riêng để kiểm chứng loader, không khuyến khích nhét mọi helper công cụ vào system class loader.
+`SystemHelper` is packaged separately. In the lab, after system append, `SystemHelper.class.getClassLoader()` is `ClassLoader.getSystemClassLoader()`. This is a dedicated example to verify loader identity, not encouragement to dump arbitrary tooling helpers into the system class loader.
 
-## 10. Source file 3 — SearchAgent.java
+## 10. Source file 3 — `SearchAgent.java`
 
-**Đường dẫn:** `src/agent/SearchAgent.java`
+**Path:** `src/agent/SearchAgent.java`
 
-Agent chạy tại `premain` và nhận **`Instrumentation` do JVM cấp**. Trình tự:
+The agent runs in `premain` and receives **`Instrumentation` supplied by the JVM**. Sequence:
 
-1. Kiểm tra `SearchAgent` được system loader nạp.
-2. Chứng minh `bootstrap-support.jar`/`system-support.jar` chưa nằm trong `java.class.path`.
-3. Gọi `Class.forName(binaryName, false, requestedLoader)` trước append, kiểm tra helper **chưa tìm thấy**. Đây là **reflective discovery**, khác với cố tạo một **symbolic reference đã resolve thất bại**.
-4. Mở hai `JarFile` với tên file có thật, append vào đúng class loader search.
-5. Nạp bootstrap helper với `Class.forName(..., true, null)`; nạp system helper với system class loader.
-6. Kiểm tra class-loader identity, unnamed modules, gọi method `label()` bằng reflection, parent delegation và classpath property unchanged.
-7. Kiểm tra null `JarFile` bị cả hai methods từ chối.
-8. In tổng kết **15/15**.
+1. Verify `SearchAgent` was loaded by the system loader.
+2. Prove `bootstrap-support.jar`/`system-support.jar` are absent from `java.class.path`.
+3. Call `Class.forName(binaryName, false, requestedLoader)` before appending to verify helpers **are not yet found**. This is **reflective discovery**, distinct from creating a **failed symbolic reference**.
+4. Open both `JarFile`s from real file paths and append them to the respective class loader search paths.
+5. Load the bootstrap helper via `Class.forName(..., true, null)` and the system helper via the system class loader.
+6. Verify class-loader identities, unnamed modules, invoking `label()` via reflection, parent delegation, and unchanged classpath property.
+7. Verify `null` `JarFile` is rejected by both methods.
+8. Print the **15/15** summary.
 
 ```java
 import java.lang.instrument.Instrumentation;
@@ -486,15 +486,15 @@ public final class SearchAgent {
 }
 ```
 
-**Vì sao cần reflective `Class.forName` trước append?** Javadoc cảnh báo rằng khi JVM đã thử **resolve một symbolic reference** và thất bại, các lần resolve tiếp theo của cùng reference có thể luôn nhận lại lỗi cũ. Thí nghiệm cố ý kiểm tra discovery bằng reflection, **không tạo direct class references trong bytecode của agent** tới hai helpers, để tránh gắn vào tình huống symbolic resolution failure. Đừng dùng một thử nghiệm `NoClassDefFoundError` do constant-pool reference thất bại rồi nghĩ append sẽ chữa lỗi retroactively.
+**Why use reflective `Class.forName` before append?** Javadoc warns that once the JVM attempts to **resolve a symbolic reference** and fails, subsequent attempts to resolve that same reference may consistently receive the cached failure. The experiment intentionally probes via reflection, **creating no direct class references in the agent's bytecode** to either helper, avoiding cached symbolic resolution failure. Never run a `NoClassDefFoundError` test from a failed constant-pool reference expecting append to retroactively heal it.
 
-**Quan trọng:** đóng `JarFile` bằng try-with-resources sau khi đăng ký search location đã thành công trong runtime thử nghiệm; JVM vẫn tìm helper JAR theo đường dẫn. Không tự xóa/move support JAR ngay sau append trong production khi các classes khác còn có thể được nạp: search location cần còn hợp lệ và một số JVM/OS giữ file handles cho JAR.
+**Important:** closing the `JarFile` via try-with-resources after registering the search location succeeded in the tested runtime; the JVM continues locating the helper JAR by path. Never delete or move support JARs right after appending in production while classes may still load: the search path must remain valid, and some JVMs/OSes hold file handles on JARs.
 
-## 11. Source file 4 — SampleApp.java
+## 11. Source file 4 — `SampleApp.java`
 
-**Đường dẫn:** `src/app/SampleApp.java`
+**Path:** `src/app/SampleApp.java`
 
-Ứng dụng không compile-link trực tiếp hai helper types; nó tìm bằng reflection sau khi `premain` đã append JARs. 8 assertions riêng chứng minh main application nhìn thấy hai helpers qua loader đúng và classpath property không bị bổ sung.
+The application does not compile-link directly against either helper type; it looks them up via reflection after `premain` has appended the JARs. Eight dedicated assertions prove the main application sees both helpers via the expected loaders and that the classpath property was not modified.
 
 ```java
 import java.lang.reflect.Method;
@@ -548,13 +548,13 @@ public final class SampleApp {
 }
 ```
 
-Tại đây, `SampleApp` chỉ sử dụng **standard Java reflection**, nên không cần compile-time dependency đến support JARs. Đó là yếu tố then chốt để thử xem các classes có thể được nạp **chỉ nhờ append** không.
+Here `SampleApp` uses only **standard Java reflection**, requiring no compile-time dependency on the support JARs. That is essential to verify the classes can be loaded **solely because of append**.
 
-## 12. Manifest và biên dịch thành 3 JAR
+## 12. Manifest and compiling into 3 JARs
 
-### 12.1. Manifest agent.mf
+### 12.1. Manifest `agent.mf`
 
-**Tên file:** `agent.mf`
+**Filename:** `agent.mf`
 
 ```text
 Manifest-Version: 1.0
@@ -562,11 +562,11 @@ Premain-Class: SearchAgent
 
 ```
 
-Trong manifest JAR, kết thúc bằng **một dòng trống**. Dùng `jar --manifest agent.mf` để công cụ JDK đóng gói và chuẩn hóa manifest. Trong lab này **không cần** `Can-Redefine-Classes` hoặc `Can-Retransform-Classes` bởi chúng ta không redefine/retransform classes. Không khai báo quyền/capability không dùng chỉ vì Agent có thể hỗ trợ.
+End the JAR manifest with **a blank line**. Use `jar --manifest agent.mf` so the JDK tool packages and normalizes the manifest. This lab **does not need** `Can-Redefine-Classes` or `Can-Retransform-Classes` because no classes are redefined or retransformed. Never declare unused permissions/capabilities just because the Agent mechanism supports them.
 
-### 12.2. Lệnh PowerShell trên Windows
+### 12.2. PowerShell commands on Windows
 
-Mở PowerShell **tại thư mục `instrument-append-lab`** có `src` và `agent.mf` đã tạo. Các lệnh sau tương thích JDK 17+; phần tương đương đã được chạy trên OpenJDK 24 trong lab.
+Open PowerShell **in `instrument-append-lab`** containing `src` and `agent.mf`. These commands are JDK 17+ compatible; the equivalent ran on OpenJDK 24 in the lab.
 
 ```powershell
 New-Item -ItemType Directory -Force out/boot,out/system,out/agent,out/app | Out-Null
@@ -584,18 +584,18 @@ $root = (Get-Location).Path
 java "-javaagent:$root\search-agent.jar=$root" -cp out/app SampleApp
 ```
 
-**Chạy từ đúng thư mục lab** để các đường dẫn tương đối hợp lệ. `-javaagent:...=...` gồm:
+**Run from the exact lab directory** so relative paths resolve properly. `-javaagent:...=...` consists of:
 
-- Phần trước `=`: absolute path tới `search-agent.jar`.
-- Phần sau `=`: agent options, ở đây là absolute directory path chứa `bootstrap-support.jar` và `system-support.jar`.
-- Quoted argument giữ các paths có khoảng trắng thành **một JVM argument**.
-- `-cp out/app` chỉ có application output, không có helper JARs.
+- Before `=`: absolute path to `search-agent.jar`.
+- After `=`: agent options, here the absolute directory path containing `bootstrap-support.jar` and `system-support.jar`.
+- Quoting keeps paths with spaces as **one JVM argument**.
+- `-cp out/app` includes only application output, with neither helper JAR.
 
-Bạn có thể dùng thư mục tạm để tránh để lại private application build artifacts trong repository. Không có credential/token nào được dùng trong ví dụ.
+You can use a temporary directory to avoid leaving personal/private build artifacts inside the repository. No credentials or tokens are used in this example.
 
-### 12.3. Lệnh Bash (Linux/macOS)
+### 12.3. Bash commands (Linux/macOS)
 
-Các câu lệnh tương đương với JDK 17+:
+Equivalent commands for JDK 17+:
 
 ```bash
 mkdir -p out/boot out/system out/agent out/app
@@ -618,11 +618,11 @@ java "-javaagent:$root/search-agent.jar=$root" \
   -cp out/app SampleApp
 ```
 
-**Lệnh Bash được mô tả theo cú pháp shell phổ biến**, trong khi kết quả `23/23` ở mục sau đã được kiểm chứng trên OpenJDK 24.0.2 với PowerShell/Windows và đúng bốn Java source tương đương. Nếu dự án nằm trong path có dấu cách, giữ dấu quotes đúng như ví dụ.
+**Bash commands follow common shell syntax**, while the `23/23` result below was verified on OpenJDK 24.0.2 with PowerShell/Windows and the exact same four Java sources. If your project path contains spaces, keep the quoting shown.
 
-### 12.4. Kiểm tra nội dung JAR
+### 12.4. Inspecting JAR contents
 
-Tùy môi trường có thể dùng:
+Depending on your environment, you can run:
 
 ```bash
 jar --list --file bootstrap-support.jar
@@ -630,18 +630,18 @@ jar --list --file system-support.jar
 jar --list --file search-agent.jar
 ```
 
-Kỳ vọng:
+Expected contents:
 
-- Bootstrap JAR: chỉ helper ở `demo/instrument/bootstrap/BootHelper.class` và manifest mặc định.
-- System JAR: chỉ helper ở `demo/instrument/system/SystemHelper.class` và manifest mặc định.
-- Agent JAR: chỉ `SearchAgent.class` và manifest có `Premain-Class: SearchAgent`.
-- Application `SampleApp.class` chỉ có trong `out/app`.
+- Bootstrap JAR: only the helper at `demo/instrument/bootstrap/BootHelper.class` and the default manifest.
+- System JAR: only the helper at `demo/instrument/system/SystemHelper.class` and the default manifest.
+- Agent JAR: only `SearchAgent.class` and the manifest containing `Premain-Class: SearchAgent`.
+- Application `SampleApp.class` exists only in `out/app`.
 
-Đừng đóng gói cả `out`/`src` hoặc application classes vào bootstrap support JAR. Chất lượng **cấu trúc JAR** quan trọng ngang với code.
+Never package all of `out`/`src` or application classes into the bootstrap support JAR. **JAR packaging cleanliness** matters as much as code quality.
 
-## 13. Stdout và kết quả đã kiểm chứng
+## 13. Verified stdout and results
 
-**Java command** như phần cuối mục 12 đã chạy bằng Zulu OpenJDK 24.0.2, với các lớp được biên dịch bằng `javac --release 17`. Đây là **stdout Java chính xác**, không bao gồm cảnh báo HotSpot in ra stderr.
+The **Java command** at the end of Section 12 ran on Zulu OpenJDK 24.0.2 with classes compiled via `javac --release 17`. This is the **exact Java stdout**, excluding the HotSpot warning printed to stderr.
 
 ```text
 premainInstrumentation=PASS
@@ -672,343 +672,343 @@ appChecks=8/8
 totalChecks=23/23
 ```
 
-Đây là **15 kiểm tra Agent + 8 kiểm tra App = 23 kiểm tra PASS**; ba dòng `agentChecks/appChecks/totalChecks` là summary. Ở runtime đã thử, có một **stderr warning** từ HotSpot về Class Data Sharing khi bootstrap classpath được append, không phải một dòng stdout ở trên. Không tuyên bố rằng mọi JDK hoặc vendor sẽ in cùng warning.
+That is **15 Agent checks + 8 App checks = 23 checks PASS**; the three `agentChecks`/`appChecks`/`totalChecks` lines are summaries. On the tested runtime, HotSpot emitted a **stderr warning** about Class Data Sharing when the bootstrap classpath was appended, which is not part of the stdout lines above. Do not claim every JDK or vendor prints the exact same warning.
 
-### 13.1. Bảng giải thích kết quả Agent
+### 13.1. Agent results breakdown table
 
-| Assertion | Bằng chứng |
+| Assertion | Evidence |
 | --- | --- |
-| `premainInstrumentation` | JVM đã truyền `Instrumentation` vào `premain`. |
-| `agentSystemLoader` | `SearchAgent` do system loader nạp. |
-| `supportJarsNotOnClasspath` | Hai support JAR không có trong `java.class.path` lúc đầu. |
-| `bootstrapMissingBeforeAppend` | Bootstrap loader không tìm `BootHelper` trước append. |
-| `systemMissingBeforeAppend` | System loader không tìm `SystemHelper` trước append. |
-| `bootLoadedByBootstrap` | `BootHelper.getClassLoader()==null` sau bootstrap append. |
-| `bootInUnnamedModule` | `BootHelper` không phải named module. |
-| `bootMethodInvoked` | Bootstrap helper thật sự hoạt động, trả `BOOT_ONLY`. |
-| `systemLoadedBySystem` | System helper được system loader định nghĩa. |
-| `systemInUnnamedModule` | `SystemHelper` không phải named module. |
-| `systemMethodInvoked` | System helper hoạt động, trả `SYSTEM_ONLY`. |
-| `bootstrapVisibleViaSystemDelegation` | System loader cũng tìm thấy class đã bootstrap định nghĩa, không tạo type thứ hai. |
-| `classPathPropertyUnchanged` | System property `java.class.path` không bị append API đổi. |
-| `nullBootstrapJarRejected` | Null parameter ném `NullPointerException`. |
-| `nullSystemJarRejected` | Null parameter ném `NullPointerException`. |
+| `premainInstrumentation` | JVM passed `Instrumentation` to `premain`. |
+| `agentSystemLoader` | `SearchAgent` was loaded by the system loader. |
+| `supportJarsNotOnClasspath` | Neither support JAR is initially in `java.class.path`. |
+| `bootstrapMissingBeforeAppend` | Bootstrap loader cannot find `BootHelper` before append. |
+| `systemMissingBeforeAppend` | System loader cannot find `SystemHelper` before append. |
+| `bootLoadedByBootstrap` | `BootHelper.getClassLoader() == null` after bootstrap append. |
+| `bootInUnnamedModule` | `BootHelper` is not in a named module. |
+| `bootMethodInvoked` | Bootstrap helper actually executes and returns `BOOT_ONLY`. |
+| `systemLoadedBySystem` | System helper is defined by the system loader. |
+| `systemInUnnamedModule` | `SystemHelper` is not in a named module. |
+| `systemMethodInvoked` | System helper executes and returns `SYSTEM_ONLY`. |
+| `bootstrapVisibleViaSystemDelegation` | System loader also resolves the bootstrap-defined class without creating a duplicate type. |
+| `classPathPropertyUnchanged` | System property `java.class.path` is unchanged by the append APIs. |
+| `nullBootstrapJarRejected` | `null` parameter throws `NullPointerException`. |
+| `nullSystemJarRejected` | `null` parameter throws `NullPointerException`. |
 
-### 13.2. Bảng giải thích kết quả App
+### 13.2. App results breakdown table
 
-| Assertion | Bằng chứng |
+| Assertion | Evidence |
 | --- | --- |
-| `appSystemLoader` | Application main class được system loader định nghĩa trong lab. |
-| `appSeesBootstrapHelper` | App tìm được helper ở bootstrap. |
-| `appSeesSystemHelper` | App tìm được helper ở system. |
-| `appInvokesBootstrapHelper` | Reflective invocation của bootstrap helper thành công. |
-| `appInvokesSystemHelper` | Reflective invocation của system helper thành công. |
-| `appBootstrapInUnnamedModule` | Class của bootstrap helper ở unnamed module. |
-| `appSystemInUnnamedModule` | Class của system helper ở unnamed module. |
-| `appClasspathHasNoSupportJars` | Support JARs vẫn không nằm trong `java.class.path` dù đã load được. |
+| `appSystemLoader` | Application main class is defined by the system loader in the lab. |
+| `appSeesBootstrapHelper` | App resolves the helper on bootstrap. |
+| `appSeesSystemHelper` | App resolves the helper on system. |
+| `appInvokesBootstrapHelper` | Reflective invocation of bootstrap helper succeeds. |
+| `appInvokesSystemHelper` | Reflective invocation of system helper succeeds. |
+| `appBootstrapInUnnamedModule` | Bootstrap helper class resides in an unnamed module. |
+| `appSystemInUnnamedModule` | System helper class resides in an unnamed module. |
+| `appClasspathHasNoSupportJars` | Support JARs remain absent from `java.class.path` even after loading. |
 
-### 13.3. Rút ra từ kết quả
+### 13.3. Takeaway from the results
 
-Nếu chỉ so `System.getProperty("java.class.path")` trước/sau append, bạn sẽ **không thấy thay đổi** và có thể kết luận sai rằng JAR chưa được dùng. Ngược lại, thực nghiệm kết hợp **class not found trước**, **class found sau**, **đúng defining loader** và **gọi method thành công** chứng minh API hoạt động.
+If you only compare `System.getProperty("java.class.path")` before and after appending, you will **see no difference** and could falsely conclude the JAR was ignored. Combining **not found beforehand**, **found afterward**, **exact defining loader**, and **successful method invocation** proves the API works.
 
-Thành công của lab **không cho phép suy rộng** rằng thêm bất kỳ application JAR nào vào bootstrap đều an toàn; helper được cố tình thiết kế rất nhỏ, không gây trùng package hay phụ thuộc vào system-only classes.
+Success in this lab **does not generalize** to mean appending arbitrary application JARs to bootstrap is safe; our helpers were intentionally minimal, free of package collisions or dependencies on system-only classes.
 
-## 14. Bẫy “failed symbolic reference” sau append
+## 14. The "failed symbolic reference" trap after append
 
-Javadoc `Instrumentation` cảnh báo một trường hợp rất dễ hiểu sai: khi JVM thử resolve một **symbolic reference trong constant pool** và thất bại, lần tiếp theo resolve **cùng reference** vẫn thất bại với lỗi đã gặp. Vì thế, nếu:
+The `Instrumentation` Javadoc warns about an easily misunderstood case: when the JVM attempts to resolve a **symbolic reference in the constant pool** and fails, subsequent attempts to resolve **that same reference** continue failing with the recorded error. Thus, if:
 
-1. Class C đã được nạp với bytecode chứa direct reference tới class Helper.
-2. C cố dùng Helper lúc chưa có JAR, gây lỗi resolution `NoClassDefFoundError`.
-3. Agent append Helper JAR sau lỗi đó.
-4. C tiếp tục cố dùng **symbolic reference cũ**.
+1. Class `C` is loaded with bytecode containing a direct reference to `Helper`.
+2. `C` tries to use `Helper` before the JAR is present, triggering `NoClassDefFoundError`.
+3. The agent appends the `Helper` JAR after that failure.
+4. `C` tries to use **the same symbolic reference** again.
 
-…không có bảo đảm C sẽ hồi phục; theo JVMS, symbolic resolution failure có thể được ghi nhớ. **Append không tự xóa resolution error cache.**
+...there is no guarantee `C` will recover; per JVMS, symbolic resolution failures may be cached. **Appending does not clear the resolution error cache.**
 
-### 14.1. Vì sao lab kiểm tra Class.forName bằng reflection?
+### 14.1. Why did the lab probe with reflective `Class.forName`?
 
-Lab kiểm tra missing helper trước append bằng:
+The lab checks for the missing helper before append via:
 
 ```java
 Class.forName(binaryName, false, loader);
 ```
 
-Với tên string lấy từ runtime, đây là đường **reflective discovery**, không phải một bytecode direct reference như `new BootHelper()` đã bị symbolic resolution failure. Điều đó cho phép minh họa “trước append không tìm thấy, sau append tìm thấy” mà không lẫn vào kịch bản cached symbolic failure.
+Using a runtime string name follows **reflective discovery**, not a direct bytecode symbolic reference like `new BootHelper()` that suffers cached resolution failure. That cleanly demonstrates "missing before append, found after append" without triggering cached symbolic failure.
 
-**Không dùng ví dụ này như lời hứa rằng mọi cách thử thất bại trước append đều có thể hồi phục**. Khi đã có linkage error, phải phân tích classloader, resolution site và có thể cần restart JVM hoặc fix startup order.
+**Never use this example as a promise that every failed resolution prior to append can recover.** Once a linkage error occurs, inspect the classloader and resolution site; you may need a JVM restart or fixed startup ordering.
 
-### 14.2. Các class đã nạp không tự đổi defining loader
+### 14.2. Already-loaded classes do not switch defining loaders
 
-Nếu class `com.example.Foo` đã được một loader định nghĩa trước append, gọi append với JAR khác chứa `Foo.class` **không di chuyển** class đã nạp qua bootstrap/system loader. Cũng không tự “thay implementation” của Foo. Nếu cần instrument class đã loaded, hãy nghiên cứu `retransformClasses/redefineClasses` và JVM capability riêng; kể cả vậy, không thể chuyển defining loader của class bằng cách retransform.
+If `com.example.Foo` was already defined by a loader before append, appending another JAR containing `Foo.class` **does not migrate** the already-loaded class to the bootstrap/system loader, nor does it automatically "replace `Foo`'s implementation". To instrument already-loaded classes, look into `retransformClasses`/`redefineClasses` and their JVM capabilities separately; even then, retransformation cannot change a class's defining loader.
 
-### 14.3. Nhiều append JAR và thứ tự tìm kiếm
+### 14.3. Multiple appended JARs and search order
 
-Cả hai methods có thể gọi nhiều lần. Nếu bạn append JAR A rồi B, Javadoc quy định chúng được **searched in invocation order** trong các JAR đã append. Nhưng quy tắc delegation/nguồn đã có của loader vẫn ảnh hưởng tới class resolution. Không dùng duplicate binary names ở nhiều JAR để làm cơ chế version switching:
+Both methods can be called multiple times. If you append JAR `A` then `B`, Javadoc states they are **searched in invocation order** among appended JARs. Still, existing loader delegation rules and built-in sources govern resolution. Never rely on duplicate binary names across multiple JARs as a version-switching mechanism:
 
-- Một class đã defined không được tự định nghĩa lại.
-- Nếu tồn tại class trong parent loader, child có thể nhận parent's version.
-- Class identity phụ thuộc defining loader.
-- Thứ tự append chỉ là một phần trong toàn bộ loading resolution.
-- Dùng unique packages/version-safe naming và classpath/module graph ổn định.
+- An already-defined class is not redefined automatically.
+- If the class exists in a parent loader, a child may receive the parent's version.
+- Class identity depends on defining loader.
+- Append order is only one part of overall loading resolution.
+- Use unique packages/version-safe naming and stable classpath/module graphs.
 
-## 15. Java modules và các giới hạn hiện hành
+## 15. Java modules and current constraints
 
-Java 9+ dùng Java Platform Module System (JPMS); không nên áp dụng sơ đồ Java 6 classpath/bootclasspath cũ theo nghĩa đen.
+Java 9+ uses the Java Platform Module System (JPMS); do not literally apply legacy Java 6 classpath/bootclasspath mental models.
 
-### 15.1. Bootstrap không có nghĩa “thấy mọi module”
+### 15.1. Bootstrap does not mean "sees every module"
 
-Oracle package spec nói bootstrap helper chỉ được **link tới những classes do bootstrap loader định nghĩa**. Một số platform modules có thể được platform loader nạp hoặc không nằm trong boot layer đang resolved. Vì vậy helper:
+Oracle's package spec states a bootstrap helper may only **link to classes defined by the bootstrap loader**. Some platform modules may be loaded by the platform loader or absent from the resolved boot layer. Therefore a helper should:
 
-- Nên phụ thuộc tối thiểu vào `java.base`.
-- Tránh import code app/plugin.
-- Tránh tham chiếu các package nội bộ JDK chưa export/open.
-- Không cố assume mọi class của JDK đều có `getClassLoader()==null`.
-- Có thể cần module options như `--add-modules` cho các modules không có trong boot layer nếu thực sự cần, theo hướng dẫn Oracle.
-- Khi instrument classes trong named modules, cần phân biệt module read edges, opens và exports. `Instrumentation.redefineModule` cung cấp API có điều kiện để bổ sung một số quyền nhưng không đồng nghĩa “mở hết”.
+- Depend minimally on `java.base`.
+- Avoid importing app/plugin code.
+- Avoid referencing unexported/unopened internal JDK packages.
+- Not assume every JDK class has `getClassLoader() == null`.
+- Use module options like `--add-modules` when modules outside the boot layer are genuinely needed, per Oracle docs.
+- When instrumenting classes in named modules, distinguish module read edges, opens, and exports. `Instrumentation.redefineModule` provides a conditional API to add specific edges, not "open everything".
 
-### 15.2. System append không thêm vào module-path
+### 15.2. System append does not add to `--module-path`
 
-Một JAR không có module descriptor, khi được system loader định nghĩa qua append, các classes thuộc **unnamed module của system loader**. Không vì JAR tên `metrics-helper.jar` hay nằm trong một thư mục modules mà nó tự trở thành named module. Với ứng dụng modular:
+For a JAR without a module descriptor defined by the system loader via append, its classes belong to the **system loader's unnamed module**. Naming a file `metrics-helper.jar` or placing it in a `modules` folder does not turn it into a named module. For modular applications:
 
-- Kiểm tra module graph thực tế.
-- Kiểm tra package export/open restrictions nếu dùng reflection.
-- Không đưa module-info.class tùy ý vào bootstrap JAR và hy vọng JVM tự giải module.
-- Không xem `appendToSystemClassLoaderSearch` thay thế `ModuleLayer`/JPMS APIs.
+- Inspect the actual module graph.
+- Check package export/open restrictions if reflection is used.
+- Never place arbitrary `module-info.class` files in a bootstrap JAR expecting the JVM to resolve modules dynamically.
+- Never treat `appendToSystemClassLoaderSearch` as a replacement for `ModuleLayer`/JPMS APIs.
 
-### 15.3. Custom loaders và plugin isolation
+### 15.3. Custom loaders and plugin isolation
 
-Nhiều framework/servers có custom classloaders. `appendToSystemClassLoaderSearch` chỉ bổ sung **system loader search**, không tự sửa search path của mọi URLClassLoader, plugin loader hoặc custom isolated loader.
+Many frameworks/servers use custom classloaders. `appendToSystemClassLoaderSearch` only extends **system loader search**; it does not alter the search path of every `URLClassLoader`, plugin loader, or isolated custom loader.
 
-Các classes do plugin loader định nghĩa có thể nhìn hoặc không nhìn các helpers theo delegation/policy. Khi không tương thích:
+Classes defined by a plugin loader may or may not see helpers depending on delegation and policy. When incompatible:
 
-- Xác định `targetClass.getClassLoader()`.
-- Xác định parent chain, loader constraints và package access.
-- Không tự chuyển helper sang bootstrap để “làm nó ai cũng thấy” nếu bootstrap dependency không an toàn.
-- Thiết kế bridge/interface nằm ở loader có visibility phù hợp, giữ các lớp app-specific phía system/custom loader.
-- Test trên framework/runtime thật, không chỉ ứng dụng command line mẫu.
+- Identify `targetClass.getClassLoader()`.
+- Trace the parent chain, loader constraints, and package access.
+- Do not move helpers onto bootstrap just to "make them visible everywhere" if bootstrap dependencies are unsafe.
+- Design small bridge/interfaces in a loader with proper visibility, keeping app-specific classes in the system/custom loader.
+- Test on the actual framework/runtime, not just a sample CLI app.
 
-## 16. Boot-Class-Path manifest và dynamic agents
+## 16. `Boot-Class-Path` manifest and dynamic agents
 
-Ngoài `appendToBootstrapClassLoaderSearch`, Java Agent specification còn mô tả **`Boot-Class-Path`** manifest attribute để khai báo paths được bootstrap search khi agent bắt đầu. Đây là một lựa chọn **vẫn được package spec hiện hành tài liệu hóa**, không đồng nghĩa legacy `-Xbootclasspath/p` hoặc sửa `rt.jar`.
+In addition to `appendToBootstrapClassLoaderSearch`, the Java Agent specification describes the **`Boot-Class-Path`** manifest attribute to declare paths searched by bootstrap when the agent starts. It remains **documented in the current package spec**, unlike legacy `-Xbootclasspath/p` or modifying `rt.jar`.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Khi dùng | Lưu ý |
+| Mechanism | When used | Notes |
 | --- | --- | --- |
-| `Boot-Class-Path` trong agent JAR manifest | Khai báo paths trước/đúng lúc agent khởi động. | Path syntax/relative resolution và treatment khi attach động theo spec. |
-| `appendToBootstrapClassLoaderSearch(JarFile)` | Agent có `Instrumentation` và cần append lúc runtime. | Đường search bổ sung bằng JarFile đã mở. |
-| `appendToSystemClassLoaderSearch(JarFile)` | Muốn helper được system loader định nghĩa. | Không dùng Boot-Class-Path để thay. |
-| `-javaagent:agent.jar` | Agent lúc JVM startup qua `premain`. | Dễ tái hiện; không phụ thuộc việc dynamic attach được phép. |
-| Agent `agentmain` khi JVM đang chạy | Khi implementation hỗ trợ attach/agent loading. | Có security policy, warnings/opt-in trong HotSpot hiện hành. |
+| `Boot-Class-Path` in agent JAR manifest | Declares paths at/before agent startup. | Path syntax/relative resolution and late-load treatment per spec. |
+| `appendToBootstrapClassLoaderSearch(JarFile)` | Agent has `Instrumentation` and appends at runtime. | Appends search path using an open `JarFile`. |
+| `appendToSystemClassLoaderSearch(JarFile)` | Helper should be defined by system loader. | Do not substitute `Boot-Class-Path`. |
+| `-javaagent:agent.jar` | Startup agent via `premain`. | Reproducible; independent of dynamic attach permissions. |
+| `agentmain` agent on running JVM | When implementation supports attach/agent loading. | Governed by security policy, warnings/opt-in on modern HotSpot. |
 
-Java SE 26 package specification ghi cơ chế dynamic agent loading là **tùy implementation** và trên HotSpot `-XX:+EnableDynamicAgentLoading` được dùng để opt-in cho dynamic loading, có thể giảm warning theo tài liệu. Bài thực hành dùng **startup `-javaagent`** nên tránh phụ thuộc vào dynamic attach restrictions và không cần tự bật quyền attach.
+The Java SE 26 package specification notes dynamic agent loading is **implementation-dependent**, and on HotSpot `-XX:+EnableDynamicAgentLoading` opts in to dynamic loading and suppresses the warning per docs. This lab uses **startup `-javaagent`**, avoiding dynamic attach restrictions and not enabling attach privileges automatically.
 
-Không xem `-javaagent` như một “tính năng chỉ debug” vô hại: agent có khả năng truy cập/biến đổi runtime, cần đánh giá trust của JAR và quyền của người khởi động.
+Never treat `-javaagent` as a harmless "debug-only feature": an agent can inspect/alter the runtime, so verify JAR trust and launcher privileges.
 
-## 17. Security, packaging và vận hành
+## 17. Security, packaging, and operations
 
-### 17.1. Nguyên tắc chỉ thêm JAR được tin cậy
+### 17.1. Principle of appending only trusted JARs
 
-Các JAR append thay đổi phạm vi những classes JVM có thể resolve. Nếu JAR bị thay thế/giả mạo, rủi ro có thể là execution của bytecode không mong muốn và class identity conflict. Vì vậy:
+Appended JARs expand what classes the JVM can resolve. If a JAR is swapped or tampered with, risks include arbitrary bytecode execution and class identity conflicts. Therefore:
 
-- Chỉ dùng artifacts từ build/repository đáng tin.
-- Có hash/signature/attestation và provenance khi hệ thống yêu cầu.
-- Giới hạn quyền ghi vào thư mục support JAR trên production.
-- Không nạp JAR do user request tự cung cấp trực tiếp.
-- Không gọi append từ một API mạng không có authentication/authorization.
-- Duy trì inventory và version policy rõ ràng cho agent/helpers.
-- Không log source credentials, tokens hoặc sensitive class data từ transformer.
-- Test rollback/disable agent và startup behavior khi JAR không có hoặc corrupted.
-- Giảm helper jar size và dependency graph để tránh package conflicts.
+- Use artifacts only from trusted builds/repositories.
+- Enforce hashes/signatures/attestations and provenance where required.
+- Restrict write permissions on support JAR directories in production.
+- Never load JARs directly supplied by user requests.
+- Never trigger append from an unauthenticated/unauthorized network API.
+- Maintain a clear inventory and versioning policy for agents and helpers.
+- Never log source credentials, tokens, or sensitive class data from transformers.
+- Test rollback/agent disablement and startup behavior when a JAR is missing or corrupted.
+- Minimize helper JAR size and dependency graphs to prevent package collisions.
 
-### 17.2. Tránh split packages
+### 17.2. Avoiding split packages
 
-Nếu application và bootstrap JAR cùng chứa một package, các classes mang cùng textual package name nhưng khác defining loaders có thể tạo các **runtime packages khác nhau**, dẫn đến `IllegalAccessError` hoặc `ClassCastException`. Trong JPMS, split packages còn có constraints riêng với named modules.
+If both the application and a bootstrap JAR contain the same package, classes sharing a textual package name yet defined by different loaders form **distinct runtime packages**, causing `IllegalAccessError` or `ClassCastException`. In JPMS, split packages also conflict with named modules.
 
-Hãy dùng **prefix package riêng** cho bootstrap and system support components và không copy application bytecode vào helper JAR. Một bridge nhỏ với public API có thể an toàn hơn đưa mọi library dependency vào bootstrap.
+Use **distinct package prefixes** for bootstrap and system support components and never copy application bytecode into helper JARs. A tiny bridge with a public API is safer than pushing library dependencies onto bootstrap.
 
-### 17.3. Quản lý JarFile và search path lifetime
+### 17.3. Managing `JarFile` and search-path lifetime
 
-Mẫu lab mở `JarFile` trong try-with-resources. Một số triển khai dùng path tên file để append; **không suy rằng bạn có thể xóa JAR ngay sau append** nếu còn lớp chưa được load. Hãy bảo vệ file availability đến khi agent/JVM không còn cần, có deployment procedure phù hợp với file locks trên Windows và symlink/version rollover trên Linux.
+The lab opens `JarFile` inside try-with-resources. Implementations append the underlying path; **do not assume you can delete the JAR right after appending** while classes remain to be loaded. Keep the file intact until the agent/JVM no longer needs it, and plan deployment procedures around Windows file locks and Linux symlink/version rollovers.
 
-Khi `new JarFile(path)` ném `IOException`, đó là lỗi file I/O/format, không phải lỗi `Instrumentation`. Phân biệt lỗi tạo JAR với `UnsupportedOperationException` từ custom system loader.
+When `new JarFile(path)` throws `IOException`, that is a file I/O/format failure, not an `Instrumentation` error. Distinguish JAR creation errors from `UnsupportedOperationException` thrown by a custom system loader.
 
 ### 17.4. Agent startup errors
 
-Một exception chưa được catch trong `premain` có thể khiến JVM abort **trước khi `main` chạy**, theo Java Agent specification. Đây là hành vi đáng mong đợi nếu agent là yêu cầu bắt buộc, nhưng cần runbook rõ để không làm outage vì một support JAR bị thiếu.
+An uncaught exception in `premain` can cause the JVM to abort **before `main` runs**, per the Java Agent specification. That is expected when an agent is mandatory, yet you need clear runbooks to prevent outages from a missing support JAR.
 
-Nếu agent chỉ là tính năng quan sát tùy chọn:
+When an agent is optional observability:
 
-- Xác định policy fail-open/fail-closed theo doanh nghiệp.
-- Có log nguyên nhân mà không lộ secrets.
-- Có health check và startup canary.
-- Có cách quay về phiên bản agent trước.
-- Không dùng catch-all nuốt lỗi rồi giả vờ helper đã sẵn sàng.
-- Không tự động nạp code từ nguồn không tin cậy để “fix” missing JAR.
+- Define organizational fail-open vs. fail-closed policy.
+- Log root causes without exposing secrets.
+- Provide health checks and startup canaries.
+- Maintain rollback to the previous agent version.
+- Never catch-and-swallow errors while pretending the helper is ready.
+- Never automatically fetch code from untrusted sources to "fix" a missing JAR.
 
-## 18. Lỗi thường gặp và cách kiểm tra
+## 18. Common errors and checks
 
-| Triệu chứng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Likely cause | Resolution |
 | --- | --- | --- |
-| `ClassNotFoundException` trước append. | Helper chưa nằm trong search path. | Đây là negative baseline trong lab. |
-| `ClassNotFoundException` sau append. | Sai package/binary name, JAR không chứa class, path không hợp lệ hoặc loader khác. | `jar --list`, kiểm tra tên class và loader. |
-| `UnsupportedOperationException` ở system append. | Custom system loader không có append support. | Kiểm tra `appendToClassPathForInstrumentation(String)` contract. |
-| `NullPointerException` từ append. | `JarFile` argument null. | Truyền `new JarFile(file)` hợp lệ. |
-| `IOException` khi tạo JarFile. | File thiếu/hỏng/quyền truy cập/khóa file. | Kiểm tra deployment path/permissions. |
-| `IllegalAccessError` sau bootstrap append. | Runtime package/classloader collision; non-public access giữa loaders. | Unique helper package, không append app classes. |
-| `NoClassDefFoundError` không hết sau append. | Symbolic reference resolution trước đó đã fail. | Chỉnh startup order, không kỳ vọng retroactive fix. |
-| `ClassCastException` với cùng tên class. | Hai class definitions bởi loaders khác nhau. | Kiểm tra `getClassLoader()`, tránh duplicate classes. |
-| `NoSuchMethodError`/`LinkageError`. | Binary mismatch/version conflict trong lookup order. | Khóa versions, inspect actual defining loader. |
-| `UnsupportedClassVersionError`. | Helper bytecode build cho JDK mới hơn runtime. | `javac --release 17` hoặc đúng target JDK. |
-| Agent không chạy `premain`. | Thiếu `-javaagent` hoặc manifest `Premain-Class` sai. | `jar --describe-module` không thay manifest check; `jar --list` và inspect `META-INF/MANIFEST.MF`. |
-| `Agent failed to load`. | JAR lỗi, method chữ ký sai, exception trong premain. | Kiểm tra manifest và stack/agent logs. |
-| `java.class.path` không đổi. | Đây là behavior documented. | Kiểm tra class visibility và defining loader. |
-| CDS warning khi append bootstrap. | HotSpot CDS hạn chế sharing khi bootstrap path thay đổi. | Đánh giá warning, không coi là Java Agent test fail. |
-| Helper nằm ở system thay vì bootstrap. | JAR đóng gói sai hoặc load qua system từ trước. | Tách JARs, kiểm tra `getClassLoader()==null`. |
-| Boot helper cần system-only library. | Bootstrap không thể resolve dependency. | Tách bridge/helper và chỉ để boot-safe dependencies. |
-| Agent chạy local nhưng không trên server container. | Different class loader/module/JDK/deployment layout. | Kiểm tra runtime topology, policy và paths. |
-| Dynamic attach bị từ chối. | Runtime policy/Java SE26 HotSpot opt-in. | Dùng startup `-javaagent` hoặc quy trình attach được phép. |
+| `ClassNotFoundException` before append. | Helper not yet on search path. | Expected negative baseline in the lab. |
+| `ClassNotFoundException` after append. | Wrong package/binary name, missing class in JAR, bad path, or different loader. | `jar --list`; check class name and loader. |
+| `UnsupportedOperationException` on system append. | Custom system loader lacks append support. | Check `appendToClassPathForInstrumentation(String)` contract. |
+| `NullPointerException` from append. | `null` `JarFile` argument. | Pass a valid `new JarFile(file)`. |
+| `IOException` creating `JarFile`. | Missing/corrupted file, permissions, or lock. | Check deployment path and permissions. |
+| `IllegalAccessError` after bootstrap append. | Runtime package/classloader collision; non-public cross-loader access. | Unique helper package; never append app classes. |
+| `NoClassDefFoundError` persists after append. | Prior symbolic reference resolution already failed. | Fix startup ordering; do not expect retroactive healing. |
+| `ClassCastException` for same class name. | Two class definitions across different loaders. | Inspect `getClassLoader()`; eliminate duplicate classes. |
+| `NoSuchMethodError` / `LinkageError`. | Binary mismatch/version conflict in lookup order. | Pin versions; inspect actual defining loader. |
+| `UnsupportedClassVersionError`. | Helper bytecode built for newer JDK than runtime. | Compile with `javac --release 17` or matching target JDK. |
+| Agent does not run `premain`. | Missing `-javaagent` or wrong `Premain-Class` in manifest. | `jar --describe-module` does not replace manifest checks; use `jar --list` and inspect `META-INF/MANIFEST.MF`. |
+| `Agent failed to load`. | Corrupt JAR, wrong method signature, exception in `premain`. | Check manifest and stack/agent logs. |
+| `java.class.path` unchanged. | Documented behavior. | Check class visibility and defining loader. |
+| CDS warning on bootstrap append. | HotSpot CDS restricts sharing when bootstrap path is extended. | Evaluate warning; do not treat as Java Agent test failure. |
+| Helper ends up on system instead of bootstrap. | Wrong JAR packaging or preloaded via system. | Separate JARs; check `getClassLoader() == null`. |
+| Boot helper needs system-only library. | Bootstrap cannot resolve the dependency. | Split bridge/helper; keep only boot-safe dependencies. |
+| Agent works locally, fails in server container. | Different class loader/module/JDK/deployment layout. | Inspect runtime topology, policy, and paths. |
+| Dynamic attach rejected. | Runtime policy / Java SE 26 HotSpot opt-in. | Use startup `-javaagent` or authorized attach flow. |
 
-### 18.1. Checklist debug theo thứ tự
+### 18.1. Ordered debugging checklist
 
-1. In Java runtime version và kiểm tra đúng JDK đang chạy.
-2. Kiểm tra agent manifest `Premain-Class` và phương thức `premain` chính xác.
-3. Kiểm tra đường dẫn tuyệt đối tới Agent JAR và hai support JARs.
-4. Xác minh JAR entries bằng `jar --list --file ...`.
-5. Kiểm tra không vô tình đặt support JARs vào initial `-cp`.
-6. Log loader identity của agent và helper, không chỉ tên class.
-7. Kiểm tra `Module.isNamed`/`Module.getName` nếu nghi JPMS.
-8. Kiểm tra `java.system.class.loader` nếu system append unsupported.
-9. Đọc các `ClassNotFoundException`, `NoClassDefFoundError` và `LinkageError` trong phase.
-10. Không retry append vô hạn; sửa root cause của đường search/loader/dependencies.
-11. Dừng deployment nếu helper JAR chưa được xác thực nguồn và hash.
-12. Test agent startup với canary JVM trước khi áp vào workload thật.
+1. Print Java runtime version and verify the exact JDK running.
+2. Check agent manifest `Premain-Class` and exact `premain` signature.
+3. Check absolute paths to Agent JAR and both support JARs.
+4. Verify JAR entries with `jar --list --file ...`.
+5. Confirm support JARs were not accidentally added to initial `-cp`.
+6. Log loader identities of agent and helpers, not just class names.
+7. Check `Module.isNamed`/`Module.getName` if JPMS is suspected.
+8. Check `java.system.class.loader` if system append is unsupported.
+9. Read `ClassNotFoundException`, `NoClassDefFoundError`, and `LinkageError` by phase.
+10. Do not retry append endlessly; fix the root cause in search path/loader/dependencies.
+11. Halt deployment if helper JAR provenance and hash are unverified.
+12. Test agent startup in a canary JVM before real workloads.
 
-## 19. Checklist QA cho bài thực hành
+## 19. QA checklist for the lab
 
-- [ ] Cấu trúc thư mục chứa đúng 4 Java files và manifest?
-- [ ] `SearchAgent` có đúng `premain(String, Instrumentation)`?
-- [ ] `search-agent.jar` có `Premain-Class: SearchAgent`?
-- [ ] Hai support JARs không chứa agent/main classes?
-- [ ] `bootstrap-support.jar` chỉ có bootstrap-safe helper?
-- [ ] `system-support.jar` chỉ có system helper?
-- [ ] Compile cả 4 với `javac --release 17` đã PASS?
-- [ ] Chỉ `out/app` có mặt trong `-cp`?
-- [ ] Negative `Class.forName` trước append đã cho CNFE?
-- [ ] Bootstrap append làm `BootHelper.getClassLoader()==null`?
-- [ ] System append làm `SystemHelper` do system loader định nghĩa?
-- [ ] Cả hai helpers có unnamed modules?
-- [ ] Reflective method invocation từ agent và app thành công?
-- [ ] System delegation cùng nhìn thấy bootstrap helper?
-- [ ] `java.class.path` không thay đổi sau append?
-- [ ] Null JarFile triggers NPE trên cả hai API?
-- [ ] Agent và app assertions đếm đủ 15 + 8?
-- [ ] Có phân biệt stderr CDS warning với stdout PASS?
-- [ ] Có test trên JDK/provider/OS của deployment thực tế?
-- [ ] Có unique packages, không duplicate binary names?
-- [ ] Có kiểm tra custom system loader nếu sử dụng?
-- [ ] Có kiểm tra module access nếu ứng dụng dùng JPMS?
-- [ ] Có lifecycle/rollback policy cho agent/helpers?
-- [ ] Không dùng agent JAR không tin cậy?
-- [ ] Không dùng cách quản lý `rt.jar`/`tools.jar` đã lỗi thời?
+- [ ] Directory layout has all 4 Java files and manifest?
+- [ ] `SearchAgent` defines exact `premain(String, Instrumentation)`?
+- [ ] `search-agent.jar` has `Premain-Class: SearchAgent`?
+- [ ] Both support JARs exclude agent/main classes?
+- [ ] `bootstrap-support.jar` holds only bootstrap-safe helpers?
+- [ ] `system-support.jar` holds only system helpers?
+- [ ] Compiling all 4 with `javac --release 17` PASSES?
+- [ ] Only `out/app` is on `-cp`?
+- [ ] Negative `Class.forName` before append yields CNFE?
+- [ ] Bootstrap append yields `BootHelper.getClassLoader() == null`?
+- [ ] System append defines `SystemHelper` via system loader?
+- [ ] Both helpers belong to unnamed modules?
+- [ ] Reflective method invocations from agent and app succeed?
+- [ ] System delegation also resolves the bootstrap helper?
+- [ ] `java.class.path` stays unchanged after append?
+- [ ] `null` `JarFile` throws NPE on both APIs?
+- [ ] Agent and app assertions total 15 + 8?
+- [ ] Stderr CDS warning distinguished from stdout PASS?
+- [ ] Tested on production-target JDK/provider/OS?
+- [ ] Unique packages used with no duplicate binary names?
+- [ ] Custom system loader checked if configured?
+- [ ] Module access checked if app uses JPMS?
+- [ ] Lifecycle/rollback policy defined for agent and helpers?
+- [ ] No untrusted agent JARs used?
+- [ ] No obsolete `rt.jar`/`tools.jar` mechanisms used?
 
-## 20. Bài tập mở rộng
+## 20. Extended exercises
 
-**A — Xác nhận negative baseline.** Chạy `java -cp out/app SampleApp` **không có agent**. Chương trình không thể tìm bootstrap/system helpers; giải thích vì sao đây là expected failure, không coi là bug của classloader.
+**A — Confirm negative baseline.** Run `java -cp out/app SampleApp` **without an agent**. The program cannot locate bootstrap/system helpers; explain why that is an expected failure rather than a classloader bug.
 
-**B — Đảo hai append calls.** Gọi system append trước bootstrap append. Hai JAR chỉ có các class khác nhau nên kết quả có thể không đổi; giải thích vì sao điều đó **không** có nghĩa thứ tự append vô dụng trong trường hợp duplicate names.
+**B — Swap the two append calls.** Call system append before bootstrap append. Since the two JARs contain distinct classes, results stay identical; explain why that **does not** mean append order is irrelevant when duplicate names exist.
 
-**C — Thêm bootstrap helper thứ hai.** Tạo `bootstrap-extra.jar` với class khác, gọi bootstrap append hai lần. Thử nạp cả hai bằng `Class.forName(...,null)`.
+**C — Add a second bootstrap helper.** Build `bootstrap-extra.jar` with another class and call bootstrap append twice. Load both via `Class.forName(..., null)`.
 
-**D — Thêm system helper thứ hai.** Tạo `system-extra.jar`, gọi system append nhiều lần. Xác minh loader identity của các classes.
+**D — Add a second system helper.** Build `system-extra.jar` and call system append multiple times. Verify loader identities of the classes.
 
-**E — Cố ý đưa BootHelper vào system JAR nhưng không bootstrap JAR.** Dự đoán `Class.forName(binaryName, true, null)` thất bại, dù system loader có thể tìm thấy class.
+**E — Intentionally place `BootHelper` in the system JAR instead of the bootstrap JAR.** Predict why `Class.forName(binaryName, true, null)` fails even though the system loader can find the class.
 
-**F — Cố ý đưa SystemHelper vào bootstrap JAR.** Xác minh nó có thể được parent bootstrap loader định nghĩa thay vì system loader; giải thích vì sao split packaging làm thay đổi identity.
+**F — Intentionally place `SystemHelper` in the bootstrap JAR.** Verify it can be defined by the parent bootstrap loader rather than the system loader; explain how mispackaging alters class identity.
 
-**G — Kiểm tra named module.** Tạo ứng dụng dùng `module-info.java`, ghi nhận `getModule().isNamed()` của main class và helper classes. Không cho rằng module graph tự thay đổi khi append JAR.
+**G — Check named modules.** Create an app with `module-info.java` and record `getModule().isNamed()` for the main class and helper classes. Do not assume the module graph updates automatically on JAR append.
 
-**H — Duplicate names.** Đóng một binary name vào hai JARs (chỉ trong lab) và thử xác minh class được loader nào định nghĩa. Giải thích rủi ro của shadowing; **không áp dụng vào production**.
+**H — Duplicate names.** Package the same binary name into two JARs (lab-only) and verify which loader defines the class. Explain shadowing risks; **never apply in production**.
 
-**I — Classpath property.** In `System.getProperty("java.class.path")` trước/sau system append và từ main; khác biệt thế nào với khả năng `Class.forName`?
+**I — Classpath property.** Print `System.getProperty("java.class.path")` before/after system append and from `main`; how does this contrast with `Class.forName` behavior?
 
-**J — Package-private access.** Trong một test tách biệt, dựng hai classes cùng package name nhưng khác classloader và thử gọi package-private member. Phân tích `IllegalAccessError` mà Javadoc cảnh báo.
+**J — Package-private access.** In a separate test, place two classes in the same package name under different classloaders and attempt to call a package-private member. Analyze the `IllegalAccessError` warned about in the Javadoc.
 
-**K — Failed symbolic resolution.** Dựng một test JVM con riêng làm direct symbolic link tới helper trước append, ghi nhận `NoClassDefFoundError`, rồi thử append. Kết luận về failure caching theo JVMS, không sửa chính JVM test chính.
+**K — Failed symbolic resolution.** Build a separate child-JVM test that makes a direct symbolic link to the helper before append, observe `NoClassDefFoundError`, and then try appending. Conclude on JVMS failure caching without modifying the main test JVM.
 
-**L — Custom system class loader.** Đọc `ClassLoader.getSystemClassLoader` và Javadoc append contract; giải thích tại sao `URLClassLoader.addURL` reflection hacks không phải giải pháp chuẩn.
+**L — Custom system class loader.** Read `ClassLoader.getSystemClassLoader` and the append Javadoc contract; explain why `URLClassLoader.addURL` reflection hacks are non-standard.
 
-**M — Boot-Class-Path.** So sánh một agent manifest có `Boot-Class-Path` và một agent dùng `appendToBootstrapClassLoaderSearch`. Cả hai đều đang được Java specification mô tả, nhưng thứ tự setup/lifetime khác.
+**M — `Boot-Class-Path`.** Compare an agent manifest using `Boot-Class-Path` with an agent calling `appendToBootstrapClassLoaderSearch`. Both remain documented in the Java spec, yet their setup timing and lifetime differ.
 
-**N — Module boundary.** Instrument một class trong named module có API không export; phân biệt class visibility và Java module access, đề xuất cấu hình `redefineModule` tối thiểu (nếu được phép).
+**N — Module boundaries.** Instrument a class in a named module with an unexported API; distinguish class visibility from Java module access and propose minimal `redefineModule` config (where permitted).
 
-**O — Security review.** Tạo checklist supply chain cho agent/helper JARs: provenance, version lock, signature/hash, quyền ghi và rollback.
+**O — Security review.** Build a supply-chain checklist for agent/helper JARs: provenance, version pinning, signatures/hashes, write permissions, and rollback.
 
-**P — Production canary.** Thiết kế một startup smoke test để kiểm chứng agent loader, helper loader, module access và business readiness trước rollout, không dùng `Class.forName` error làm “tự động chữa” version conflicts.
+**P — Production canary.** Design a startup smoke test verifying agent loader, helper loader, module access, and business readiness prior to rollout without treating `Class.forName` errors as automatic version-conflict healing.
 
-## 21. Câu hỏi tự kiểm tra và đáp án
+## 21. Self-check questions and answers
 
-**1. `appendToBootstrapClassLoaderSearch` làm gì?** — Bổ sung JAR vào vùng tìm lớp của bootstrap class loader.
+**1. What does `appendToBootstrapClassLoaderSearch` do?** — Adds a JAR to the bootstrap class loader's search path.
 
-**2. `appendToSystemClassLoaderSearch` làm gì?** — Bổ sung JAR vào vùng tìm lớp của system loader.
+**2. What does `appendToSystemClassLoaderSearch` do?** — Adds a JAR to the system class loader's search path.
 
-**3. Cả hai nhận tham số gì?** — `java.util.jar.JarFile`.
+**3. What parameter do both accept?** — `java.util.jar.JarFile`.
 
-**4. Có cần Java Agent không?** — Cần một `Instrumentation` instance do JVM cung cấp cho agent qua `premain` hoặc `agentmain` (khi runtime hỗ trợ); không tự khởi tạo interface này.
+**4. Is a Java Agent required?** — Yes, you need an `Instrumentation` instance supplied by the JVM to an agent via `premain` or `agentmain` (when runtime permits); you cannot instantiate this interface yourself.
 
-**5. `-javaagent` gọi method nào?** — `premain` của class được manifest `Premain-Class` chỉ định.
+**5. Which method does `-javaagent` invoke?** — `premain` of the class specified by manifest `Premain-Class`.
 
-**6. Agent class được nạp bởi bootstrap không?** — Theo package spec, agent JAR classes được system loader nạp.
+**6. Is the agent class loaded by bootstrap?** — Per the package spec, agent JAR classes are loaded by the system loader.
 
-**7. Bootstrap helper được xác minh bằng gì?** — `BootHelper.class.getClassLoader() == null`.
+**7. How is the bootstrap helper verified?** — `BootHelper.class.getClassLoader() == null`.
 
-**8. System helper được xác minh bằng gì?** — `SystemHelper.class.getClassLoader() == ClassLoader.getSystemClassLoader()`.
+**8. How is the system helper verified?** — `SystemHelper.class.getClassLoader() == ClassLoader.getSystemClassLoader()`.
 
-**9. Một class đã load có đổi loader chỉ vì append không?** — Không.
+**9. Does an already-loaded class switch loaders just because of append?** — No.
 
-**10. System append có làm `java.class.path` system property đổi không?** — Không, Javadoc nêu rõ.
+**10. Does system append alter the `java.class.path` system property?** — No, as explicitly stated in the Javadoc.
 
-**11. Append có thay `ClassFileTransformer` không?** — Không. Append tìm lớp, transformer sửa/quan sát bytecode.
+**11. Does append replace `ClassFileTransformer`?** — No. Append extends class lookup; transformers inspect/modify bytecode.
 
-**12. Append có tự biến JAR thành named module không?** — Không.
+**12. Does append turn a JAR into a named module?** — No.
 
-**13. Một bootstrap helper có thể import mọi application classes không?** — Không; chỉ link tới classes được bootstrap resolve theo package spec.
+**13. Can a bootstrap helper import arbitrary application classes?** — No; per package spec, it may only link against classes resolved by bootstrap.
 
-**14. Vì sao nên dùng unique package names?** — Tránh class shadowing và `IllegalAccessError` do runtime package/loader collisions.
+**14. Why use unique package names?** — To avoid class shadowing and `IllegalAccessError` from runtime package/loader collisions.
 
-**15. Cả hai methods có chấp nhận null JarFile không?** — Không, `NullPointerException`.
+**15. Do either methods accept a `null` `JarFile`?** — No, both throw `NullPointerException`.
 
-**16. System append có luôn hoạt động với custom system loader không?** — Không; có thể `UnsupportedOperationException` nếu loader không có cơ chế hỗ trợ.
+**16. Does system append always work with a custom system loader?** — No; it can throw `UnsupportedOperationException` if the loader lacks the required support hook.
 
-**17. Vì sao `Class.forName` trước append và direct symbolic reference khác nhau?** — Symbolic resolution failure có caching rules; reflective discovery trong lab không kiểm chứng hồi phục của direct linkage đã fail.
+**17. Why do `Class.forName` before append and direct symbolic references differ?** — Symbolic resolution failures have caching semantics; reflective discovery in the lab does not test recovering failed direct linkage.
 
-**18. Có nên nạp app JAR đầy đủ vào bootstrap không?** — Không, rủi ro classes/packages conflicts và linkage errors cao.
+**18. Should an entire app JAR be appended to bootstrap?** — No; high risk of class/package collisions and linkage errors.
 
-**19. `Boot-Class-Path` manifest có còn được spec mô tả không?** — Có. Không nên nhầm với thao tác sửa `rt.jar`/JDK cũ.
+**19. Is the `Boot-Class-Path` manifest attribute still in the spec?** — Yes. Do not confuse it with editing `rt.jar`/legacy JDK internals.
 
-**20. Vì sao lab không thử dynamic attach?** — Startup `-javaagent` đủ để minh họa hai append APIs, ít phụ thuộc runtime agent-loading policy của Java hiện đại.
+**20. Why didn't the lab use dynamic attach?** — Startup `-javaagent` suffices to demonstrate both append APIs with less dependence on modern Java dynamic agent-loading policies.
 
-**21. HotSpot CDS warning có nghĩa bootstrap append không chạy?** — Không; lab vẫn đạt 23/23 PASS.
+**21. Does a HotSpot CDS warning mean bootstrap append failed?** — No; the lab still achieved 23/23 PASS.
 
-**22. Hai unnamed modules có chắc là cùng một module không?** — Không; unnamed module gắn với defining classloader tương ứng.
+**22. Are two unnamed modules necessarily the same module object?** — No; each unnamed module is tied to its defining classloader.
 
-**23. Java version nào dùng để biên dịch?** — `--release 17`, compatible Java17+.
+**23. Which Java version was used to compile?** — `--release 17`, Java 17+ compatible.
 
-**24. Java runtime nào đã thử?** — Zulu OpenJDK 24.0.2 trên Windows.
+**24. Which Java runtime was tested?** — Zulu OpenJDK 24.0.2 on Windows.
 
-**25. Tổng số kiểm tra có thật là 23 không?** — Có: **15 Agent PASS + 8 App PASS = 23 PASS**, output ở mục 13.
+**25. Were all 23 checks actually executed?** — Yes: **15 Agent PASS + 8 App PASS = 23 PASS**, output shown in Section 13.
 
-## 22. Tài liệu chính thức còn hiệu lực
+## 22. Current official sources
 
-- [Oracle Java SE 26 — Instrumentation](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): hai append methods, JAR search order, NPE/UnsupportedOperationException, symbolic resolution failure, `java.class.path`, redefine/retransform.
-- [Oracle Java SE 26 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/package-summary.html): `-javaagent`/`premain`/`agentmain`, agent manifest, Boot-Class-Path, module visibility, bootstrap-helper dependencies, dynamic attach policy.
-- [Oracle Java SE 26 — JarFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/jar/JarFile.html): tạo/đọc JAR entries, file lifecycle.
+- [Oracle Java SE 26 — Instrumentation](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): both append methods, JAR search order, NPE/`UnsupportedOperationException`, symbolic resolution failure, `java.class.path`, redefine/retransform.
+- [Oracle Java SE 26 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/package-summary.html): `-javaagent`/`premain`/`agentmain`, agent manifest, `Boot-Class-Path`, module visibility, bootstrap-helper dependencies, dynamic attach policy.
+- [Oracle Java SE 26 — JarFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/jar/JarFile.html): creating/reading JAR entries, file lifecycle.
 - [Oracle Java SE 26 — ClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): bootstrap/system/platform loaders, `getSystemClassLoader`, loader hierarchy.
-- [Oracle Java SE 26 — Class](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `Class.forName` và `getClassLoader/getModule`.
-- [Oracle Java SE 26 — Module](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html): named/unnamed modules và access rules.
-- [Oracle Java SE 26 — Java Virtual Machine Specification, Resolution](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-5.html#jvms-5.4.3): symbolic reference resolution và cached failure semantics.
-- [Oracle Java SE 26 — jar tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): tạo/kiểm tra JAR và manifest.
-- [Oracle Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): API tương thích Java 17.
-- [Oracle Java SE 17 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/package-summary.html): agent startup API/manifest trên Java17.
-- [OpenJDK JEP 451](https://openjdk.org/jeps/451): chuẩn bị hạn chế dynamic agent loading, phân biệt với startup `-javaagent`.
+- [Oracle Java SE 26 — Class](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `Class.forName` and `getClassLoader`/`getModule`.
+- [Oracle Java SE 26 — Module](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html): named/unnamed modules and access rules.
+- [Oracle Java SE 26 — Java Virtual Machine Specification, Resolution](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-5.html#jvms-5.4.3): symbolic reference resolution and cached failure semantics.
+- [Oracle Java SE 26 — jar tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): creating/inspecting JARs and manifests.
+- [Oracle Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): Java 17 compatible API.
+- [Oracle Java SE 17 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/package-summary.html): agent startup API/manifest on Java 17.
+- [OpenJDK JEP 451](https://openjdk.org/jeps/451): preparing restrictions on dynamic agent loading, contrasted with startup `-javaagent`.
 
-**Ghi nhớ:** `appendToBootstrapClassLoaderSearch` và `appendToSystemClassLoaderSearch` **chỉ mở rộng các search locations của loader tương ứng**. Chúng không biến loader của classes đã nạp, không tự retransform, không sửa `java.class.path` hoặc module-path. Chỉ append **small, trusted, uniquely packaged instrumentation helper JARs** vào đúng loader, kiểm tra loader identity bằng `getClassLoader()`, quan tâm symbolic-resolution failures, JPMS visibility, classloader collisions và custom system-loader support. Thử nghiệm 4 Java sources/3 JARs của bài đã xác minh **23/23 PASS** bằng Java 17 source level trên OpenJDK 24.
+**Remember:** `appendToBootstrapClassLoaderSearch` and `appendToSystemClassLoaderSearch` **only extend the search locations of the respective loaders**. They do not change the defining loader of already-loaded classes, trigger retransformation, or modify `java.class.path` or `module-path`. Append only **small, trusted, uniquely packaged instrumentation helper JARs** to the appropriate loader, verify loader identity with `getClassLoader()`, and account for symbolic-resolution failures, JPMS visibility, classloader collisions, and custom system-loader support. The lesson's 4-source/3-JAR experiment verified **23/23 PASS** at Java 17 source level on OpenJDK 24.

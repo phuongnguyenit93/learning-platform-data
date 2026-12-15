@@ -1,17 +1,17 @@
-# Tra cứu getter và setter của trường bằng MethodHandles.Lookup
+# Looking Up Field Getters and Setters with MethodHandles.Lookup
 
-## 1. Khái niệm: truy cập trực tiếp một field qua MethodHandle
+## 1. Concept: Direct Field Access via MethodHandle
 
-Trong Java, **MethodHandle** là một đối tượng biểu diễn lời gọi có thể thực thi với chữ ký kiểu cụ thể. Khi cần đọc hoặc ghi một **trường (field)** đã biết bằng tên, lớp khai báo và kiểu dữ liệu, **MethodHandles.Lookup** có các phương thức tạo handle cho thao tác truy cập trường:
+In Java, **MethodHandle** is an object representing an executable invocation with a concrete type signature. When you need to read or write a known **field** by name, declaring class, and data type, **MethodHandles.Lookup** provides methods to create handles for field-access operations:
 
-- **findGetter(...)** tạo handle **đọc trường instance**.
-- **findSetter(...)** tạo handle **ghi trường instance**.
-- **findStaticGetter(...)** tạo handle **đọc trường static**.
-- **findStaticSetter(...)** tạo handle **ghi trường static**.
+- **findGetter(...)** creates a handle to **read an instance field**.
+- **findSetter(...)** creates a handle to **write an instance field**.
+- **findStaticGetter(...)** creates a handle to **read a static field**.
+- **findStaticSetter(...)** creates a handle to **write a static field**.
 
-Các phương thức này tra cứu **field thực sự**, không tự tìm các phương thức JavaBeans mang tên **getName()**, **setName(...)** hoặc **isActive()**. Đây là điểm phân biệt quan trọng: một trường tên **name** khác một phương thức tên **getName**. Nếu muốn gọi phương thức accessor, sử dụng **findVirtual/findStatic** với **MethodType** phù hợp, hoặc gọi API Java thông thường.
+These methods look up **actual fields**, and do not search for JavaBeans accessor methods named **getName()**, **setName(...)**, or **isActive()**. This is an important distinction: a field named **name** differs from a method named **getName**. If you want to invoke an accessor method, use **findVirtual/findStatic** with the appropriate **MethodType**, or call the regular Java API.
 
-Ví dụ một trường instance:
+Example of an instance field:
 
 ~~~java
 class Counter {
@@ -19,7 +19,7 @@ class Counter {
 }
 ~~~
 
-Từ một ngữ cảnh có quyền truy cập **Counter.count**:
+From a context with access rights to **Counter.count**:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -30,13 +30,13 @@ MethodHandle setter =
         lookup.findSetter(Counter.class, "count", int.class);
 ~~~
 
-Hai đoạn trên là mã **minh họa**, không phải chương trình chạy độc lập; đoạn thứ hai cần import **java.lang.invoke.MethodHandle**, **MethodHandles**, được đặt trong phương thức có xử lý hoặc khai báo lỗi tra cứu. **getter** đọc **count** của một đối tượng Counter; **setter** thay đổi đúng trường đó. Chúng không gọi một phương thức getter/setter tùy ý trong lớp.
+The two snippets above are **illustrative** code, not a standalone runnable program; the second snippet requires importing **java.lang.invoke.MethodHandle** and **MethodHandles**, placed inside a method that handles or declares lookup exceptions. **getter** reads **count** on a `Counter` instance; **setter** modifies that exact field. They do not call arbitrary getter/setter methods on the class.
 
-**Khi nào hữu ích?** Các thư viện serialization, dependency injection, mapper, framework xử lý metadata, adapter runtime và công cụ tương tác với những field đã được xác minh có thể cần tạo handle một lần rồi gọi nhiều lần. Nếu lớp và field được biết ngay tại nơi viết code và có quyền truy cập bình thường, cú pháp **object.field** hoặc public accessor thường rõ ràng và dễ bảo trì hơn.
+**When is this useful?** Serialization libraries, dependency injection containers, mappers, metadata-driven frameworks, runtime adapters, and tools interacting with verified fields may benefit from creating a handle once and invoking it many times. If the class and field are known at the call site and normal access is available, **object.field** syntax or public accessors are typically clearer and easier to maintain.
 
-## 2. Cú pháp tra cứu và chữ ký thực tế của handle
+## 2. Lookup Syntax and Actual Handle Signatures
 
-Bốn phương thức đều nhận **Class<?> refc**, **String name** và **Class<?> type**:
+All four methods take **Class<?> refc**, **String name**, and **Class<?> type**:
 
 ~~~java
 MethodHandle findGetter(
@@ -56,48 +56,48 @@ MethodHandle findStaticSetter(
         throws NoSuchFieldException, IllegalAccessException;
 ~~~
 
-Đây là **khai báo API rút gọn để học**, không phải mã đặt bên trong một chương trình. Ý nghĩa tham số:
+These are **abbreviated API declarations for study**, not code to place inside a program. Parameter meanings:
 
-- **refc**: lớp/interface mà việc phân giải field được thực hiện từ đó.
-- **name**: tên **field**, phân biệt chữ hoa/chữ thường; không có tiền tố **get** hay **set**.
-- **type**: **kiểu Java chính xác được khai báo của field**. Ví dụ **int.class** khác **long.class** và **Integer.class**; **String.class** khác **Object.class** dù Object là lớp cha.
-- **Lookup**: đối tượng mang quyền truy cập của lớp gọi; việc tìm thấy field không có nghĩa tự động được quyền truy cập nó.
+- **refc**: the class/interface from which field resolution is performed.
+- **name**: the **field** name, case-sensitive; without any **get** or **set** prefix.
+- **type**: the **exact declared Java type of the field**. For example, **int.class** differs from **long.class** and **Integer.class**; **String.class** differs from **Object.class** even though `Object` is a superclass.
+- **Lookup**: the object carrying the calling class's access privileges; locating a field does not automatically grant permission to access it.
 
-Với field có kiểu **T** nằm trên đối tượng **R**, bốn loại handle thường có **MethodType** như sau:
+For a field of type **T** on an object of type **R**, the four handle kinds have the following **MethodType** signatures:
 
-| Loại field | API tra cứu | Chữ ký của MethodHandle.type() | Cách gọi |
+| Field kind | Lookup API | Signature of MethodHandle.type() | How to invoke |
 | --- | --- | --- | --- |
-| **T field;** | findGetter(R.class, "field", T.class) | **(R)T** | Truyền receiver, nhận giá trị |
-| **T field;** | findSetter(R.class, "field", T.class) | **(R,T)void** | Truyền receiver và giá trị mới |
-| **static T field;** | findStaticGetter(R.class, "field", T.class) | **()T** | Không truyền receiver |
-| **static T field;** | findStaticSetter(R.class, "field", T.class) | **(T)void** | Chỉ truyền giá trị mới |
+| **T field;** | findGetter(R.class, "field", T.class) | **(R)T** | Pass receiver, receive value |
+| **T field;** | findSetter(R.class, "field", T.class) | **(R,T)void** | Pass receiver and new value |
+| **static T field;** | findStaticGetter(R.class, "field", T.class) | **()T** | Pass no receiver |
+| **static T field;** | findStaticSetter(R.class, "field", T.class) | **(T)void** | Pass only the new value |
 
-**Receiver** là đối tượng chứa trường instance. Với trường static không có receiver trong chữ ký. Ví dụ một trường **int stock** của **Product**:
+**Receiver** is the instance containing the instance field. Static fields have no receiver in their signature. For example, for an **int stock** field on **Product**:
 
 - Getter: **(Product)int**.
 - Setter: **(Product,int)void**.
-- Trường **static String stage**: getter **()String**, setter **(String)void**.
+- A **static String stage** field: getter **()String**, setter **(String)void**.
 
-**Kiểu kết quả của setter luôn là void**. Không lấy giá trị trả về của setter như một kết quả mới. Kiểu kết quả của getter chính là kiểu field.
+**The return type of a setter is always void**. Do not expect a setter to return the newly assigned value. A getter's return type is the field's exact type.
 
-MethodHandle có chữ ký cụ thể, kiểm tra bằng **handle.type()**. Bản mô tả này khác **MethodType** dùng để tra cứu phương thức:
+A MethodHandle has a concrete signature inspected via **handle.type()**. This specification differs from the **MethodType** used to look up methods:
 
 ~~~java
-// Field: truyền thẳng Class<?> của field.
+// Field: pass the field's Class<?> directly.
 lookup.findGetter(Product.class, "stock", int.class);
 
-// Method: truyền MethodType của phương thức có tham số/kết quả.
+// Method: pass a MethodType describing method parameters and return type.
 lookup.findVirtual(
         Product.class,
         "getStock",
         java.lang.invoke.MethodType.methodType(int.class));
 ~~~
 
-Đoạn thứ hai chỉ hợp lệ khi **Product thực sự khai báo hoặc kế thừa phương thức getStock() trả int**, có thể truy cập. Truy cập field và gọi phương thức có thể khác nhau về logic: getter method có thể validate, tính toán, cache hoặc có side effect, trong khi getter field đơn thuần thực hiện thao tác đọc trường tương ứng.
+The second snippet is valid only when **Product actually declares or inherits an accessible `getStock()` method returning `int`**. Field access and method invocation can differ in logic: a getter method may validate, compute, cache, or trigger side effects, whereas a field getter simply reads the corresponding field.
 
-## 3. findGetter và findSetter đối với trường instance
+## 3. findGetter and findSetter for Instance Fields
 
-Giả sử:
+Suppose:
 
 ~~~java
 class Account {
@@ -105,7 +105,7 @@ class Account {
 }
 ~~~
 
-Với một Lookup có quyền truy cập vào **Account.points**:
+With a Lookup having access rights to **Account.points**:
 
 ~~~java
 MethodHandle readPoints =
@@ -117,7 +117,7 @@ MethodHandle writePoints =
 // writePoints.type(): (Account,int)void
 ~~~
 
-Đây là ví dụ minh họa, cần biến **lookup**, import thích hợp và ngữ cảnh có thể ném exception. Một lời gọi chính xác sẽ có dạng:
+This is an illustrative example requiring a **lookup** variable, proper imports, and a context that may throw exceptions. A proper invocation looks like:
 
 ~~~java
 Account account = new Account();
@@ -125,27 +125,27 @@ writePoints.invokeExact(account, 25);
 int points = (int) readPoints.invokeExact(account);
 ~~~
 
-Mã phải được đặt trong phương thức có **throws Throwable** hoặc xử lý ngoại lệ của MethodHandle. **invokeExact** yêu cầu chữ ký call site đúng hoàn toàn: argument đầu tiên là **Account**, argument thứ hai là primitive **int** khi ghi, getter trả **int**.
+This code must be placed in a method declaring **throws Throwable** or handling MethodHandle exceptions. **invokeExact** requires an exact call-site signature: the first argument is **Account**, the second is primitive **int** when writing, and the getter returns **int**.
 
-Nếu field **int points** nhưng yêu cầu **long.class**:
+If the field is **int points** but you request **long.class**:
 
 ~~~java
 lookup.findGetter(Account.class, "points", long.class);
 ~~~
 
-Lookup không thực hiện cast từ int sang long để chọn field. Yêu cầu field **points** có loại **long**, không khớp với khai báo **int**, nên tra cứu thất bại bằng **NoSuchFieldException**. Nếu cần chuyển kết quả từ int sang long khi gọi, hãy lấy handle đúng kiểu int trước rồi cân nhắc **asType(...)** hoặc chuyển đổi kết quả theo quy tắc Java.
+Lookup does not widen `int` to `long` when resolving a field. It looks for a field named **points** of type **long**, which does not match the **int** declaration, so the lookup fails with **NoSuchFieldException**. If you need the result widened from `int` to `long` when invoking, look up the handle with the exact `int` type first, then consider **asType(...)** or convert the result per Java rules.
 
-### Đọc và ghi field không đồng nghĩa bảo đảm nghiệp vụ
+### Reading and writing fields does not enforce business invariants
 
-Một getter/setter field handle không nhất thiết thực thi logic của các public accessor. Ví dụ **setPoints(int)** có thể cấm giá trị âm trong khi setter field cho **points** sẽ ghi trực tiếp, nếu Lookup có quyền. Do đó:
+A field getter/setter handle does not execute the logic inside public accessors. For example, **setPoints(int)** may reject negative values whereas a field setter for **points** writes directly if the Lookup has permission. Therefore:
 
-- Không dùng field setter để bỏ qua validation hoặc invariant của domain object.
-- Không coi field setter là cơ chế thông báo thay đổi của framework, trừ khi framework được thiết kế và kiểm chứng để thực hiện việc đó.
-- Kiểm tra kiểu và quyền truy cập ở **lookup time**, nhưng vẫn phải xác minh **giá trị/ngữ nghĩa nghiệp vụ** trước khi ghi.
+- Do not use field setters to bypass domain-object validation or invariants.
+- Do not assume a field setter triggers framework change notifications unless the framework is explicitly designed and verified to do so.
+- Types and access rights are checked at **lookup time**, yet **business values and semantics** must still be validated before writing.
 
-## 4. findStaticGetter và findStaticSetter đối với trường static
+## 4. findStaticGetter and findStaticSetter for Static Fields
 
-Trường static thuộc lớp, nên handle không nhận instance. Ví dụ:
+Static fields belong to the class, so the handles take no instance receiver. For example:
 
 ~~~java
 class RuntimeConfig {
@@ -153,7 +153,7 @@ class RuntimeConfig {
 }
 ~~~
 
-Với Lookup có quyền truy cập:
+With a Lookup having access rights:
 
 ~~~java
 MethodHandle getMode =
@@ -170,27 +170,27 @@ setMode.invokeExact("prod");
 String mode = (String) getMode.invokeExact();
 ~~~
 
-Đây là ví dụ minh họa, không phải chương trình độc lập. Chữ ký **()String** nghĩa là không có tham số và trả String; **(String)void** nghĩa là nhận một String, không trả giá trị.
+This is an illustrative example, not a standalone program. The signature **()String** takes zero parameters and returns `String`; **(String)void** takes one `String` and returns no value.
 
-**Không được dùng findGetter/findSetter của instance để truy cập field static**. Sử dụng sai loại lookup có thể gây **IllegalAccessException**. Khi gọi một static field handle, lớp chứa field được khởi tạo theo quy tắc JVM nếu chưa khởi tạo.
+**Do not use instance findGetter/findSetter to access static fields**. Using the wrong lookup kind can throw **IllegalAccessException**. When invoking a static field handle, the declaring class is initialized per JVM rules if not already initialized.
 
-**Cảnh báo thiết kế:** Một static mutable field là trạng thái dùng chung. Việc có handle để ghi không khiến thao tác trở nên an toàn trong môi trường đa luồng, không tự thêm đồng bộ và không bảo đảm tính nguyên tử của các phép cập nhật phức hợp.
+**Design warning:** A mutable static field is shared state. Having a handle to write it does not make operations thread-safe in concurrent environments, does not add synchronization, and does not guarantee atomicity for compound updates.
 
-## 5. Quyền truy cập: Lookup là một capability, không phải cách bỏ qua private
+## 5. Access Rights: Lookup Is a Capability, Not a Way to Bypass Private
 
-**MethodHandles.lookup()** trả Lookup có quyền phù hợp với **lớp gọi tại vị trí tạo Lookup**. Khi tra cứu, JVM kiểm tra liệu Lookup đó có được quyền thực hiện thao tác field tương đương hay không. Kiểm tra quyền thông thường diễn ra **khi tạo handle**, không lặp lại toàn bộ ở mỗi lần gọi.
+**MethodHandles.lookup()** returns a Lookup with privileges matching **the calling class at the site where the Lookup was created**. During lookup, the JVM checks whether that Lookup is permitted to perform the equivalent field operation. Access checks normally occur **at handle creation time**, not in full on every invocation.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- **public field trên lớp public có thể truy cập**: có thể dùng Lookup phù hợp hoặc **MethodHandles.publicLookup()**.
-- **private field**: Lookup từ code không có quyền truy cập sẽ thất bại bằng **IllegalAccessException**.
-- **package-private/protected**: chịu quy tắc truy cập Java và ngữ cảnh Lookup, không phải chỉ cần biết tên field là đủ.
-- **module boundary**: trong ứng dụng Java dùng JPMS, quyền truy cập private qua **privateLookupIn** chịu yêu cầu về module, package **opens** và quyền của Lookup ban đầu.
-- **final field**: getter được phép khi Lookup có quyền đọc; **findSetter** hoặc **findStaticSetter** cho trường **final** không tạo được setter bình thường, ngay cả khi trường đọc được.
+- **public field on an accessible public class**: can use an appropriate Lookup or **MethodHandles.publicLookup()**.
+- **private field**: a Lookup from code lacking access fails with **IllegalAccessException**.
+- **package-private/protected**: governed by Java access rules and Lookup context, not merely knowing the field name.
+- **module boundary**: in modular Java applications using JPMS, private access via **privateLookupIn** is subject to module rules, package **opens**, and the original Lookup's privileges.
+- **final field**: a getter is allowed when the Lookup has read access; **findSetter** or **findStaticSetter** for a **final** field cannot create a normal direct setter, even when the field is readable.
 
-### Sử dụng privateLookupIn có kiểm soát
+### Controlled use of privateLookupIn
 
-Từ Java 9 trở đi, có thể dùng:
+From Java 9 onward, you can use:
 
 ~~~java
 MethodHandles.Lookup base = MethodHandles.lookup();
@@ -201,11 +201,11 @@ MethodHandle fieldGetter =
         memberLookup.findGetter(Target.class, "secret", String.class);
 ~~~
 
-Đây là đoạn minh họa chỉ chạy khi **base thực sự có quyền tạo Lookup cho Target**. Nó không phải một lối thoát mọi hạn chế truy cập: khi Target thuộc module khác, package của Target cần được **open** phù hợp và base phải đáp ứng các điều kiện quyền của API. Nếu thiếu quyền, **privateLookupIn** ném **IllegalAccessException**. Không nên cố sửa quyền bằng cách mở bừa các package nội bộ hoặc dùng deep reflection trái hợp đồng module.
+This illustrative snippet works only when **base actually has permission to create a Lookup for Target**. It is not a universal bypass around access restrictions: when `Target` is in another module, `Target`'s package must be appropriately **opened**, and `base` must meet the API's privilege requirements. Otherwise, **privateLookupIn** throws **IllegalAccessException**. Avoid fixing access failures by indiscriminately opening internal packages or using deep reflection against module contracts.
 
-**Không phát tán Lookup có quyền cao hoặc các handle truy cập private tới code không tin cậy.** Một handle đã được tạo có thể mang quyền đọc/ghi vượt quá giao diện public dự kiến của object. Framework nên giới hạn nơi tạo, lưu và chia sẻ handle.
+**Do not distribute high-privilege Lookups or handles accessing private fields to untrusted code.** An already-created handle can carry read/write authority beyond the object's intended public interface. Frameworks should restrict where handles are created, stored, and shared.
 
-### final là ranh giới cần tôn trọng
+### final is a boundary to respect
 
 ~~~java
 class ImmutableId {
@@ -213,24 +213,24 @@ class ImmutableId {
 }
 ~~~
 
-Với Lookup có quyền đọc:
+With a Lookup that has read permission:
 
 ~~~java
 MethodHandle idGetter =
         lookup.findGetter(ImmutableId.class, "id", long.class);
-// Getter là hợp lệ nếu có quyền truy cập.
+// Getter is valid when read access is permitted.
 
 lookup.findSetter(ImmutableId.class, "id", long.class);
-// IllegalAccessException: không thể tạo direct setter thông thường cho final.
+// IllegalAccessException: cannot create a normal direct setter for a final field.
 ~~~
 
-Đây là minh họa; dòng findSetter cố ý biểu diễn lỗi và không nên đặt trong một luồng chạy bình thường mà không xử lý ngoại lệ. Tương tự, **static final** có thể đọc bằng static getter nhưng không có static setter hợp lệ. Không dùng các kỹ thuật sửa final bằng reflection sâu như một lựa chọn thường quy: có những ràng buộc đặc biệt và các JDK hiện đại ngày càng siết quyền ghi final. Với record, các component field cũng là final; hãy tạo instance mới khi cần thay đổi dữ liệu.
+This is an illustration; the `findSetter` line intentionally demonstrates the failure and should not sit in normal execution flow without exception handling. Similarly, **static final** fields can be read with a static getter but have no valid normal static setter. Do not treat deep-reflection mutation of `final` fields as a routine option: special constraints apply, and modern JDKs increasingly restrict writing `final` fields. For records, component fields are also `final`; construct a new instance when updated data is needed.
 
-## 6. Ví dụ Java 17+: tra cứu, đọc, ghi, kiểm tra lỗi và quyền truy cập
+## 6. Java 17+ Example: Lookup, Read, Write, Error Checks, and Access Control
 
-Chương trình độc lập dưới đây chỉ dùng thư viện chuẩn của JDK, có trường **instance**, **static**, **private**, **final** và minh họa sự khác biệt giữa **lỗi lúc tìm handle** và **lỗi lúc gọi handle**. **Item** là lớp lồng trong cùng lớp chính; việc dùng **privateLookupIn** trong ví dụ hợp lệ nhờ ngữ cảnh quyền truy cập giữa các lớp cùng nest.
+The standalone program below uses only standard JDK libraries, includes **instance**, **static**, **private**, and **final** fields, and illustrates the difference between **handle-lookup errors** and **handle-invocation errors**. **Item** is nested inside the main class; using **privateLookupIn** is permitted in this example thanks to access context between nestmates.
 
-Lưu vào tệp **FieldLookupDemo.java**:
+Save as **FieldLookupDemo.java**:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -317,14 +317,14 @@ public class FieldLookupDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac FieldLookupDemo.java
 java FieldLookupDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 getterType=(Item)String
@@ -342,42 +342,42 @@ wrongFieldType=NoSuchFieldException
 wrongCallSite=WrongMethodTypeException
 ~~~
 
-Chương trình đã được kiểm tra bằng **JShell trên JDK 24** với đúng nội dung lớp và nhận các dòng kết quả trên. Nó sử dụng API cũng được hỗ trợ trong JDK 17. Lệnh **javac** và **java** ở trên là cách chạy dưới dạng tệp Java chuẩn.
+The program was tested with **JShell on JDK 24** using the exact class body and produced the lines above. The APIs it uses are also supported in JDK 17. The **javac** and **java** commands above show how to run it as a standard Java file.
 
-**Giải thích:**
+**Explanation:**
 
-1. **titleGet.type()** là **(Item)String**: phải truyền Item; trả String. **titleSet.type()** là **(Item,String)void**: truyền Item và String, không trả kết quả.
-2. Các handle của trường **static stage** không cần Item. **stageSet.invokeExact("prod")** ghi stage; **stageGet.invokeExact()** đọc.
-3. **privateLookupIn** được tạo trong phạm vi được quyền truy cập vào lớp lồng Item; vì vậy đọc/ghi **private title, stock, stage** thành công.
-4. **final long id** chỉ được đọc trong chương trình. Việc tạo setter trực tiếp cho field final thất bại và bị bắt bằng **IllegalAccessException**.
-5. **publicLookup()** không có quyền tìm private field của private nested class, nên bị từ chối.
-6. **stock** thực sự có kiểu int; yêu cầu tra cứu field với **long.class** không khớp, dẫn tới **NoSuchFieldException**.
-7. **stockGet** trả int. Dòng **long wrong = (long) stockGet.invokeExact(item)** yêu cầu call-site trả **long**, không khớp với getter **(Item)int**, vì thế ném **WrongMethodTypeException**.
+1. **titleGet.type()** is **(Item)String**: requires an `Item` and returns `String`. **titleSet.type()** is **(Item,String)void**: takes an `Item` and a `String`, returning nothing.
+2. The handles for the **static stage** field take no `Item`. **stageSet.invokeExact("prod")** writes `stage`; **stageGet.invokeExact()** reads it.
+3. **privateLookupIn** is created within a scope authorized to access the nested `Item` class; thus reading/writing **private title, stock, and stage** succeeds.
+4. **final long id** is only read in the program. Attempting to create a direct setter for the `final` field fails and is caught as **IllegalAccessException**.
+5. **publicLookup()** lacks permission to find private fields of a private nested class, so it is denied.
+6. **stock** actually has type `int`; requesting a field lookup with **long.class** fails to match, throwing **NoSuchFieldException**.
+7. **stockGet** returns `int`. The line **long wrong = (long) stockGet.invokeExact(item)** requests a **long** call-site return type, mismatching the **(Item)int** getter, so it throws **WrongMethodTypeException**.
 
-**Chú ý:** Dòng **main throws Throwable** thuận tiện cho bài chạy độc lập bởi **invokeExact** có thể chuyển ngoại lệ từ mục tiêu; code production nên xác định chính sách xử lý lỗi, quyền truy cập và cập nhật dữ liệu riêng.
+**Note:** **main throws Throwable** is convenient for standalone examples because **invokeExact** can propagate exceptions from the target; production code should define its own error-handling, access-control, and data-update policies.
 
-## 7. Tra cứu thành công chưa đủ: invokeExact, invoke và adaptation
+## 7. A Successful Lookup Is Not Enough: invokeExact, invoke, and Adaptation
 
-Sau khi tìm được getter/setter, **handle.type()** là nguồn chính xác để biết các tham số được yêu cầu.
+After obtaining a getter/setter, **handle.type()** is the exact source of truth for the required parameters.
 
 ~~~java
 // stockGet.type() == (Item)int
 int exact = (int) stockGet.invokeExact(item);
 
-// Cách gọi sau yêu cầu (Item)long và sẽ không khớp:
+// The following call requests (Item)long and will fail to match:
 // long wrong = (long) stockGet.invokeExact(item);
 ~~~
 
-Đây là đoạn minh họa lấy **stockGet** và **item** từ ví dụ hoàn chỉnh. Với **invokeExact**:
+This illustrative snippet reuses **stockGet** and **item** from the complete example. With **invokeExact**:
 
-- **Receiver type** phải khớp với kiểu được handle yêu cầu; một cast tại call site có thể cần thiết khi receiver đang khai báo bằng lớp cha.
-- **Primitive và wrapper** không hoán đổi tự động, ví dụ int khác Integer.
-- **Kiểu kết quả cũng phải khớp**, không chỉ số lượng và kiểu tham số.
-- **Setter** có kiểu trả void, nên lời gọi dưới dạng statement là phù hợp; không cố ép setter thành giá trị trả về.
+- **Receiver type** must match the exact type required by the handle; a cast at the call site may be required if the receiver is declared with a superclass type.
+- **Primitives and wrappers** are not interchanged automatically; for example, `int` differs from `Integer`.
+- **Return type must also match**, not just argument count and parameter types.
+- **Setters** return `void`, so invoking them as a statement is appropriate; do not try to treat a setter as returning a value.
 
-**MethodHandle.invoke(...)** cho phép một số adaptation được định nghĩa bởi API, tương tự phép biến đổi qua **asType(...)**; không bảo đảm hỗ trợ mọi kiểu ép/chuyển. Khi một adaptation không hợp lệ, có thể phát sinh **WrongMethodTypeException**; các lỗi ép reference hoặc unboxing có thể xuất hiện tại runtime. Đừng dùng adaptation để che giấu việc chọn sai field type trong lệnh lookup.
+**MethodHandle.invoke(...)** allows certain API-defined adaptations equivalent to **asType(...)**; not every cast or conversion is guaranteed to be supported. When an adaptation is invalid, **WrongMethodTypeException** can occur; reference-casting or unboxing failures can occur at runtime. Do not use adaptation to mask choosing the wrong field type during lookup.
 
-Ví dụ khi API ứng dụng cần trả về Integer:
+Example when an application API needs an `Integer` return value:
 
 ~~~java
 MethodHandle boxedGetter = stockGet.asType(
@@ -388,11 +388,11 @@ MethodHandle boxedGetter = stockGet.asType(
 Integer stockValue = (Integer) boxedGetter.invokeExact(item);
 ~~~
 
-Đoạn minh họa này chỉ hoạt động vì adaptation **int → Integer** được phép. **stockGet** ban đầu vẫn có chữ ký **(Item)int**; **asType** trả handle adapter khác. **asType** không tự chuyển một setter field thành getter hoặc thay đổi loại field mà nó truy cập.
+This snippet works only because the **int → Integer** adaptation is permitted. The original **stockGet** still has signature **(Item)int**; **asType** returns a different adapter handle. **asType** does not turn a field setter into a getter or alter which field is accessed.
 
-## 8. Kết hợp với reflection: unreflectGetter và unreflectSetter
+## 8. Combining with Reflection: unreflectGetter and unreflectSetter
 
-Khi đã có đối tượng **java.lang.reflect.Field**, có thể chuyển nó thành MethodHandle bằng:
+When you already hold a **java.lang.reflect.Field** object, you can convert it to a MethodHandle using:
 
 ~~~java
 java.lang.reflect.Field field =
@@ -402,21 +402,21 @@ MethodHandle reflectedGetter = lookup.unreflectGetter(field);
 MethodHandle reflectedSetter = lookup.unreflectSetter(field);
 ~~~
 
-Đây là đoạn **minh họa bên trong lớp FieldLookupDemo**, dùng biến **lookup** đã có quyền đọc/ghi private field của Item. Nếu chạy bên ngoài ngữ cảnh đó, phải có Lookup có quyền phù hợp. **unreflectGetter** và **unreflectSetter** xét quyền truy cập của **Field** và Lookup; biết Field không có nghĩa tự động vượt qua quyền truy cập.
+This is an **illustrative snippet inside FieldLookupDemo**, reusing the **lookup** variable that already has read/write access to `Item`'s private fields. Outside that context, an appropriately privileged Lookup is required. **unreflectGetter** and **unreflectSetter** check the access rights of both the **Field** and the Lookup; holding a `Field` object does not automatically bypass access control.
 
-**Khi chọn API:**
+**Choosing the right API:**
 
-- Đã biết **Class**, **tên field**, **Class kiểu field** → ưu tiên **findGetter/findSetter** vì đơn giản, không cần tạo đối tượng Field trung gian.
-- Đã có **Field** từ hoạt động quét metadata/reflection → **unreflectGetter/unreflectSetter** có thể kết nối sang MethodHandle.
-- Muốn gọi **getX()/setX(...)** là những **phương thức** → sử dụng **findVirtual/unreflect** cho Method thay vì API cho field.
+- Already know **Class**, **field name**, and **field type Class** → prefer **findGetter/findSetter** for simplicity without creating an intermediate `Field` object.
+- Already hold a **Field** from metadata scanning/reflection → **unreflectGetter/unreflectSetter** can bridge to MethodHandle.
+- Want to call **getX()/setX(...)** **methods** → use **findVirtual/unreflect** for `Method` rather than field APIs.
 
-**Cẩn thận với final:** **unreflectSetter** có những ngoại lệ rất hẹp liên quan đến khả năng ghi của Field và quy tắc runtime; không nên coi nó là cách ghi hợp lệ vào mọi final field. **Static final** không có setter khả dụng thông thường. Khi cần đối tượng bất biến mới, tạo đối tượng mới qua constructor/factory thay vì cưỡng ép sửa field.
+**Caution with final:** **unreflectSetter** has very narrow exceptions tied to the `Field`'s writability and runtime rules; do not treat it as a general way to mutate arbitrary `final` fields. **Static final** fields have no normal usable setter. When a new immutable object is needed, instantiate a new object via a constructor/factory instead of forcing a field mutation.
 
-## 9. Khi nào nên dùng VarHandle thay cho field MethodHandle?
+## 9. When Should You Use VarHandle Instead of Field MethodHandle?
 
-Từ **Java 9**, **java.lang.invoke.VarHandle** cung cấp mô hình truy cập biến phong phú hơn. Nếu cần **compare-and-set**, **get-and-add** hoặc điều khiển rõ hơn ngữ nghĩa memory ordering ở mức field, VarHandle thường phù hợp hơn getter/setter MethodHandle thuần.
+Since **Java 9**, **java.lang.invoke.VarHandle** provides a richer variable-access model. If you need **compare-and-set**, **get-and-add**, or explicit control over field-level memory-ordering semantics, `VarHandle` is generally better suited than plain getter/setter MethodHandles.
 
-API tra cứu tương ứng:
+Corresponding lookup APIs:
 
 ~~~java
 java.lang.invoke.VarHandle stock =
@@ -425,83 +425,83 @@ java.lang.invoke.VarHandle stage =
         lookup.findStaticVarHandle(Item.class, "stage", String.class);
 ~~~
 
-Đoạn này dùng chính **Item** và **lookup** trong chương trình mẫu, và cần import hoặc tên đầy đủ của VarHandle. Nó minh họa **VarHandle có variable type và coordinate types**, không có MethodType trả về void như setter MethodHandle.
+This snippet uses the same **Item** and **lookup** from the sample program, and requires importing or fully qualifying `VarHandle`. It illustrates that **VarHandle has a variable type and coordinate types**, rather than a `void`-returning `MethodType` like a setter MethodHandle.
 
-Một thao tác nguyên tử trên trường số nguyên có thể viết:
+An atomic operation on an integer field can be written as:
 
 ~~~java
-// Item item lấy từ chương trình mẫu; stock là VarHandle cho int stock.
+// Item item from the sample program; stock is a VarHandle for int stock.
 int before = (int) stock.get(item);
 int oldValue = (int) stock.getAndAdd(item, 1);
 boolean changed = stock.compareAndSet(item, oldValue + 1, 20);
 ~~~
 
-Đây là đoạn minh họa chứ không thuộc stdout của chương trình chính. **getAndAdd** là phép cộng nguyên tử khi access mode được hỗ trợ cho loại biến; **compareAndSet** chỉ thành công khi giá trị hiện tại khớp kỳ vọng. Việc **đọc before rồi tính toán và set** theo hai lệnh riêng lẻ không tự nhiên trở thành thao tác nguyên tử. Đối với concurrency, phải chọn mode và thiết kế đồng bộ theo yêu cầu; các kiểu field, finality và access mode có giới hạn riêng.
+This is an illustrative snippet, not part of the main program's stdout. **getAndAdd** performs atomic addition when that access mode is supported for the variable type; **compareAndSet** succeeds only when the current value matches the expected value. **Reading `before`, computing, and calling `set` as separate statements** does not magically become atomic. For concurrency, select appropriate access modes and synchronization by design; field types, finality, and access modes carry specific restrictions.
 
-Không cần chuyển toàn bộ code truy cập field sang VarHandle: nếu chỉ cần đọc/ghi trực tiếp đã được phép, MethodHandle getter/setter vẫn là API hiện hành và hữu ích. VarHandle là lựa chọn khi bài toán đòi hỏi thao tác trên **biến** cùng ngữ nghĩa đồng bộ/atomic rõ ràng.
+There is no need to rewrite all field-access code to VarHandle: when simple permitted reads/writes suffice, MethodHandle getters/setters remain current and useful APIs. VarHandle is the right choice when the task requires **variable** operations with explicit synchronization or atomic semantics.
 
-## 10. Lỗi thường gặp và cách phân biệt
+## 10. Common Errors and How to Distinguish Them
 
-| Tình huống | Kết quả/hệ quả điển hình | Cách sửa |
+| Scenario | Typical result/consequence | Fix |
 | --- | --- | --- |
-| Tra cứu field **stock** với **long.class** khi field là int | **NoSuchFieldException** tại lookup | Dùng **int.class** đúng kiểu khai báo |
-| Tra cứu field instance bằng **findStaticGetter** hoặc static bằng **findGetter** | **IllegalAccessException** vì loại truy cập không phù hợp | Dùng đúng API instance/static |
-| Dùng publicLookup tìm field private | **IllegalAccessException** | Truy cập qua API public hoặc Lookup có quyền thật sự |
-| Dùng Lookup không đủ quyền trong JPMS | **IllegalAccessException** | Kiểm tra module exports/opens và quyền Lookup |
-| Tạo setter cho field final | **IllegalAccessException** với direct setter | Giữ bất biến, tạo object mới |
-| Dùng tên phương thức **getName** cho **findGetter** | Field đó không tồn tại, thường **NoSuchFieldException** | Tra cứu **name** hoặc gọi phương thức qua **findVirtual** |
-| Truyền **Integer.class** cho field khai báo int | Sai field type, thường **NoSuchFieldException** | Dùng **int.class**, adapt handle sau |
-| Gọi **invokeExact** với kiểu trả khác kiểu getter | **WrongMethodTypeException** | Kiểm tra handle.type(), cast đúng kiểu |
-| Gọi getter instance mà receiver là null | **NullPointerException** khi truy cập field | Bảo đảm đối tượng receiver không null |
-| Sửa field có invariant nhưng bỏ qua setter method | Domain state có thể không hợp lệ | Tôn trọng API/validation của lớp |
-| Đưa private field handle cho plugin không tin cậy | Có thể lộ quyền truy cập nội bộ | Giới hạn việc chia sẻ Lookup/MethodHandle |
-| Cập nhật **counter = get() + 1** song song | Read-modify-write không atomic | Dùng đồng bộ thích hợp, VarHandle atomic mode hoặc cấu trúc concurrency |
-| Nhầm lỗi tại lookup với lỗi tại invocation | Bắt sai loại exception, khó debug | Phân biệt NoSuchFieldException/IllegalAccessException với WrongMethodTypeException và lỗi runtime khác |
+| Looking up `int` field **stock** with **long.class** | **NoSuchFieldException** at lookup | Pass **int.class** matching the declaration |
+| Looking up an instance field with **findStaticGetter** or a static field with **findGetter** | **IllegalAccessException** due to mismatched access kind | Use the matching instance/static API |
+| Using `publicLookup` to find a private field | **IllegalAccessException** | Access via public API or a genuinely authorized Lookup |
+| Using an insufficiently privileged Lookup under JPMS | **IllegalAccessException** | Check module exports/opens and Lookup rights |
+| Creating a setter for a `final` field | **IllegalAccessException** for a direct setter | Keep immutability; construct a new object |
+| Passing method name **getName** to **findGetter** | No such field exists, typically **NoSuchFieldException** | Look up field **name** or invoke the method via **findVirtual** |
+| Passing **Integer.class** for a field declared `int` | Wrong field type, typically **NoSuchFieldException** | Use **int.class**, and adapt the handle afterward |
+| Calling **invokeExact** with a return type different from the getter's | **WrongMethodTypeException** | Inspect `handle.type()` and cast to the exact type |
+| Calling an instance getter with a `null` receiver | **NullPointerException** on field access | Ensure the receiver object is non-null |
+| Mutating a field with invariants while bypassing the setter method | Domain state may become invalid | Respect the class's API/validation |
+| Handing a private field handle to an untrusted plugin | May leak internal access | Restrict sharing of Lookup/MethodHandle |
+| Concurrent updates using **counter = get() + 1** | Non-atomic read-modify-write | Use proper synchronization, VarHandle atomic modes, or concurrency primitives |
+| Confusing lookup errors with invocation errors | Catching the wrong exception type, hard to debug | Separate `NoSuchFieldException`/`IllegalAccessException` from `WrongMethodTypeException` and runtime exceptions |
 
-### Đọc lỗi theo đúng giai đoạn
+### Reading errors by phase
 
-**Lúc tra cứu:**
+**At lookup time:**
 
-- **NoSuchFieldException**: không tìm được field với đúng tên và kiểu trong phép tìm kiếm; có thể do typo hoặc field type thay đổi.
-- **IllegalAccessException**: field tồn tại nhưng quyền/loại truy cập/finality không cho phép handle được yêu cầu.
-- **NullPointerException** có thể phát sinh khi tham số **refc/name/type** null.
+- **NoSuchFieldException**: no field with the exact name and type was found during the lookup; possibly a typo or changed field type.
+- **IllegalAccessException**: the field exists, but permissions, access kind, or finality forbid the requested handle.
+- **NullPointerException** may occur if **refc/name/type** arguments are null.
 
-**Lúc gọi handle:**
+**At invocation time:**
 
-- **WrongMethodTypeException**: chữ ký gọi không thích hợp với handle, đặc biệt với **invokeExact**.
-- **NullPointerException**: receiver null hoặc conversion cần unbox null trong trường hợp được adapt.
-- **ClassCastException**: một phép cast/chuyển reference không hợp lệ khi gọi hoặc adapter hoạt động.
-- Các lỗi do môi trường/runtime hoặc class initialization có thể xuất hiện; đừng bắt mọi Throwable rồi mặc định rằng đó là lỗi “không tìm thấy field”.
+- **WrongMethodTypeException**: call-site signature does not match the handle, especially with **invokeExact**.
+- **NullPointerException**: null receiver, or an adapted conversion attempted to unbox null.
+- **ClassCastException**: an invalid reference cast during invocation or adapter execution.
+- Environment/runtime errors or class-initialization errors can also surface; do not catch every `Throwable` and assume it means "field not found."
 
-## 11. Quy trình ứng dụng an toàn và dễ kiểm thử
+## 11. Safe, Testable Application Workflow
 
-Khi xây dựng một mapper/framework đọc field theo metadata:
+When building a mapper or framework that accesses fields from metadata:
 
-1. **Xác định field trước**: lớp mục tiêu, tên thực tế, kiểu khai báo và field là instance hay static. Không đoán tên theo quy ước accessor.
-2. **Chọn Lookup với quyền hợp lệ**: chỉ yêu cầu private access nếu thiết kế module và quyền của caller cho phép.
-3. **Tạo đúng getter/setter**: dùng **findGetter/findSetter** hoặc các bản static; không thử tạo setter cho final.
-4. **Đọc handle.type()** để kiểm chứng chữ ký thực, kể cả receiver và primitive/wrapper.
-5. **Cache handle khi phù hợp**: tránh lặp lại lookup trong đường xử lý nóng; cache theo lớp/name/type và ngữ cảnh class loader phù hợp, không biến một handle có quyền thành API công khai ngoài ý muốn.
-6. **Gọi đúng kiểu**: ưu tiên **invokeExact** khi biết chữ ký, hoặc dùng adaptation có kiểm soát khi cần.
-7. **Bảo vệ domain invariant**: nếu getter/setter method chứa validation, không thay bằng field access chỉ vì nhanh hơn.
-8. **Kiểm thử cả đường lỗi**: sai field name/type, quyền truy cập, static/instance, final, receiver null, call-site type sai và concurrency nếu dữ liệu dùng chung.
+1. **Identify the field first**: target class, actual field name, declared type, and whether it is instance or static. Do not guess names from accessor conventions.
+2. **Choose a Lookup with valid privileges**: request private access only if module design and caller permissions allow it.
+3. **Create the right getter/setter**: use **findGetter/findSetter** or static variants; do not attempt to create setters for `final` fields.
+4. **Inspect `handle.type()`** to verify the actual signature, including receiver and primitive/wrapper types.
+5. **Cache handles appropriately**: avoid repeating lookups on hot paths; key caches by class/name/type and proper classloader context without inadvertently turning a privileged handle into a public API.
+6. **Invoke with exact types**: prefer **invokeExact** when the signature is known, or use controlled adaptation where needed.
+7. **Protect domain invariants**: if getter/setter methods enforce validation, do not bypass them with direct field access solely for speed.
+8. **Test failure paths as well**: wrong field name/type, denied access, static/instance mismatch, `final`, null receiver, wrong call-site type, and concurrency if data is shared.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **findGetter(Product.class, "price", BigDecimal.class)** tìm phương thức getPrice() hay field price? → **Field price**; để gọi getPrice(), dùng lookup cho **phương thức**.
-2. **Instance getter của field int count** nhận đối số nào và trả gì? → Nhận receiver, trả int: **(R)int**.
-3. **Instance setter của field String name** có chữ ký gì? → **(R,String)void**.
-4. **Static getter có nhận receiver không?** → Không: chữ ký **()T**.
-5. **Field khai báo int nhưng yêu cầu Long.class thì sao?** → Tìm field sai kiểu, **NoSuchFieldException**; không phải conversion hợp lệ ở bước lookup.
-6. **Có thể lấy getter cho final field không?** → Có, nếu có quyền đọc; setter direct thông thường bị từ chối.
-7. **privateLookupIn có luôn lấy được mọi private field của module khác không?** → Không; phải đáp ứng quyền và quy tắc modules/opens.
-8. **Khi nào VarHandle đáng dùng hơn getter/setter MethodHandle?** → Khi cần access modes, CAS hoặc phép cập nhật nguyên tử trên biến.
+1. **Does `findGetter(Product.class, "price", BigDecimal.class)` look up `getPrice()` or the `price` field?** → **The `price` field**; to call `getPrice()`, use a **method** lookup.
+2. **What arguments and return value does an instance getter for `int count` have?** → Takes the receiver and returns `int`: **(R)int**.
+3. **What is the signature of an instance setter for `String name`?** → **(R,String)void**.
+4. **Does a static getter accept a receiver?** → No: signature **()T**.
+5. **What happens if a field is declared `int` but you request `Long.class`?** → Field type mismatch, **NoSuchFieldException**; not a valid conversion at lookup time.
+6. **Can you obtain a getter for a `final` field?** → Yes, if read access is permitted; a normal direct setter is denied.
+7. **Can `privateLookupIn` always access every private field in another module?** → No; privileges and module/opens rules must be satisfied.
+8. **When is `VarHandle` preferable to getter/setter `MethodHandle`?** → When you need access modes, CAS, or atomic updates on variables.
 
-**Ghi nhớ:** **Lookup.findGetter/findSetter** tạo MethodHandle đọc/ghi **field** theo đúng **Class, tên, kiểu và quyền truy cập**. Chữ ký của getter/setter bao gồm receiver ở instance field, không có receiver ở static field. **MethodHandle.type()** và **invokeExact** giúp kiểm soát kiểu tại call site; **final**, **private**, module access và invariant nghiệp vụ vẫn phải được tôn trọng.
+**Takeaway:** **Lookup.findGetter/findSetter** creates a MethodHandle to read/write a **field** matching exact **Class, name, type, and access rights**. Getter/setter signatures include the receiver for instance fields and omit it for static fields. **MethodHandle.type()** and **invokeExact** enforce call-site type safety; **final**, **private**, module boundaries, and business invariants must still be respected.
 
-**Tài liệu API đang được duy trì:**
+**Maintained API references:**
 
-- [Java SE 17 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — đặc tả các phương thức findGetter, findSetter, static variants.
-- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — reference mới, quy tắc quyền và unreflectGetter/unreflectSetter.
-- [Java SE 26 — MethodHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html) — invokeExact, invoke và MethodType.
-- [Java SE 26 — VarHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes và các phép nguyên tử.
+- [Java SE 17 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — specification of `findGetter`, `findSetter`, and static variants.
+- [Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — latest reference, access rules, and `unreflectGetter`/`unreflectSetter`.
+- [Java SE 26 — MethodHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html) — `invokeExact`, `invoke`, and `MethodType`.
+- [Java SE 26 — VarHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes and atomic operations.

@@ -1,17 +1,17 @@
-# NCHAR, NVARCHAR, LONGNVARCHAR và NClob trong JDBC
+# NCHAR, NVARCHAR, LONGNVARCHAR, and NClob in JDBC
 
-## 1. Bài toán: lưu và đọc văn bản Unicode bằng JDBC đúng kiểu dữ liệu
+## 1. The problem: storing and reading Unicode text with the right JDBC data types
 
-Một ứng dụng Java phải xử lý tên người dùng tiếng Việt, địa chỉ tiếng Nhật, mô tả sản phẩm đa ngôn ngữ hoặc tài liệu dài chứa emoji. Dữ liệu này đi qua nhiều lớp:
+A Java application has to handle Vietnamese user names, Japanese addresses, multilingual product descriptions, or long documents containing emoji. This data passes through multiple layers:
 
 ~~~text
-Java String (các đơn vị mã UTF-16)
+Java String (UTF-16 code units)
               |
               v
 PreparedStatement + JDBC driver
               |
               v
-DB parameter / cột ký tự theo schema, charset và collation
+DB parameter / character column according to schema, charset, and collation
               |
               v
 ResultSet + JDBC driver
@@ -20,70 +20,70 @@ ResultSet + JDBC driver
 Java String / Reader / NClob
 ~~~
 
-Java có `String` biểu diễn nội dung Unicode nhưng **không có một kiểu Java `NString` riêng**. JDBC cung cấp một họ **SQL national character types** nhằm diễn đạt ý định làm việc với tập ký tự quốc gia/national character set của database:
+Java has `String` to represent Unicode content, but **does not have a separate `NString` Java type**. JDBC provides a family of **SQL national character types** to express the intent of working with the database's national character set:
 
-- **`NCHAR`**: chuỗi quốc gia độ dài cố định.
-- **`NVARCHAR`**: chuỗi quốc gia độ dài biến thiên.
-- **`LONGNVARCHAR`**: chuỗi quốc gia biến thiên có dung lượng lớn.
-- **`NCLOB`**: national character large object, thường dùng cho văn bản rất dài.
+- **`NCHAR`**: fixed-length national character string.
+- **`NVARCHAR`**: variable-length national character string.
+- **`LONGNVARCHAR`**: large-capacity variable-length national character string.
+- **`NCLOB`**: national character large object, typically used for very long text.
 
-Đối tượng Java tương ứng thường là `String`, `Reader` hoặc `java.sql.NClob`. Chương trình có thể dùng các phương thức `setNString`, `setNCharacterStream`, `setNClob`, `getNString`, `getNCharacterStream` và `getNClob` để giao tiếp với JDBC driver.
+The corresponding Java objects are usually `String`, `Reader`, or `java.sql.NClob`. A program can use the `setNString`, `setNCharacterStream`, `setNClob`, `getNString`, `getNCharacterStream`, and `getNClob` methods to communicate with the JDBC driver.
 
-**Đừng suy luận rằng không dùng tiền tố N thì văn bản không thể lưu Unicode.** Nhiều hệ quản trị lưu được Unicode trực tiếp trong `VARCHAR` hoặc `TEXT` nếu database/column dùng charset phù hợp (ví dụ PostgreSQL với UTF-8). Họ N-types là **khái niệm chuẩn trong JDBC**, còn tên kiểu SQL vật lý và cơ chế lưu trữ **phụ thuộc DBMS/driver**.
+**Do not infer that without the N prefix, text cannot store Unicode.** Many DBMSs can store Unicode directly in `VARCHAR` or `TEXT` if the database/column uses a suitable charset (for example, PostgreSQL with UTF-8). The N-type family is a **standard concept in JDBC**, whereas physical SQL type names and storage mechanisms **depend on the DBMS/driver**.
 
-Bài học sử dụng Java 17+ và chỉ các API JDBC còn hiện hành. Phần ví dụ đầy đủ đầu tiên tự biên dịch/chạy với JDK để kiểm tra việc gọi API và xử lý `NClob` bằng test double; phần sau giải thích cách kiểm thử với database thật khi có driver và schema phù hợp.
+This lesson uses Java 17+ and only current JDBC APIs. The first complete example compiles and runs with the JDK alone to test API calls and `NClob` handling using a test double; the later section explains how to test with a real database when a suitable driver and schema are available.
 
-## 2. Bảng phân biệt bốn kiểu JDBC
+## 2. Comparison table of the four JDBC types
 
-| JDBC type | Đặc trưng | Kiểu nhận trong Java | API thường dùng |
+| JDBC type | Characteristics | Java receiving type | Commonly used APIs |
 | --- | --- | --- | --- |
-| `NCHAR` | Chuỗi national **cố định độ dài**; DB có thể padding khoảng trắng | `String` | `setNString`, `getNString` |
-| `NVARCHAR` | Chuỗi national **độ dài thay đổi** trong giới hạn cột | `String` | `setNString`, `getNString` |
-| `LONGNVARCHAR` | National character dữ liệu **dài**; cách lưu vật lý tùy DB | `String` hoặc `Reader` | `setNCharacterStream`, `getNCharacterStream` |
-| `NCLOB` | National character **large object**, có lifecycle/resource riêng | `NClob` hoặc `Reader` | `setNClob`, `getNClob`, `createNClob` |
+| `NCHAR` | National string of **fixed length**; DB may pad with spaces | `String` | `setNString`, `getNString` |
+| `NVARCHAR` | National string of **variable length** within column limits | `String` | `setNString`, `getNString` |
+| `LONGNVARCHAR` | **Long** national character data; physical storage depends on DB | `String` or `Reader` | `setNCharacterStream`, `getNCharacterStream` |
+| `NCLOB` | National character **large object**, with its own lifecycle/resources | `NClob` or `Reader` | `setNClob`, `getNClob`, `createNClob` |
 
-Tại sao có cả `LONGNVARCHAR` và `NCLOB`? Chúng đều có thể mang văn bản dài, nhưng `LONGNVARCHAR` biểu diễn dạng **long varying character value** ở mức kiểu JDBC, trong khi `NCLOB` thể hiện một **LOB** có API quản lý và đọc/ghi riêng. DBMS có thể map cả hai khái niệm vào cùng một kiểu vật lý hoặc chỉ hỗ trợ một phần. Không thể kết luận một cột chứa `NVARCHAR(MAX)` của SQL Server chính là native SQL `NCLOB`.
+Why do both `LONGNVARCHAR` and `NCLOB` exist? Both can carry long text, but `LONGNVARCHAR` represents a **long varying character value** at the JDBC type level, whereas `NCLOB` represents a **LOB** with its own management and read/write APIs. A DBMS may map both concepts to the same physical type or only support part of them. You cannot conclude that a SQL Server `NVARCHAR(MAX)` column is itself a native SQL `NCLOB`.
 
 ### 2.1. `NCHAR` — fixed-length national text
 
-`NCHAR(n)` trong DBMS hỗ trợ nó có số lượng ký tự cố định theo quy tắc của hệ quản trị. Nếu giá trị ngắn hơn chiều dài khai báo, database có thể chèn **padding**. Điều này đặc biệt quan trọng khi:
+`NCHAR(n)` in a DBMS that supports it has a fixed number of characters according to the DBMS's rules. If a value is shorter than the declared length, the database may insert **padding**. This is especially important when:
 
-- Đọc lại mã vùng/mã trạng thái và so sánh `String.equals`.
-- Kiểm tra uniqueness, trailing spaces và collation.
-- Định nghĩa business keys mà khoảng trắng cuối có thể có ý nghĩa.
-- So sánh cột `NCHAR` với `NVARCHAR` trong một hệ DB cụ thể.
+- Reading back region/status codes and comparing with `String.equals`.
+- Checking uniqueness, trailing spaces, and collation.
+- Defining business keys where trailing spaces may be meaningful.
+- Comparing an `NCHAR` column with `NVARCHAR` in a specific DB system.
 
-**Không tự động gọi `strip()` sau mọi `getNString`.** Việc xóa whitespace có thể phá dữ liệu mà nghiệp vụ muốn giữ, trong khi padding của DB cần được xử lý theo contract/schema. Nếu giá trị vốn không có kích thước cố định, thường chọn `NVARCHAR` phù hợp hơn.
+**Do not automatically call `strip()` after every `getNString`.** Stripping whitespace can corrupt data that business logic intends to preserve, while DB padding must be handled according to the contract/schema. If values do not inherently have a fixed size, choosing `NVARCHAR` is usually more appropriate.
 
 ### 2.2. `NVARCHAR` — variable-length national text
 
-`NVARCHAR(n)` thường phù hợp với nhãn, tên, địa chỉ và đoạn text ngắn/trung bình cần national character representation. Tuy nhiên, ý nghĩa tham số `n` (ký tự, byte, UTF-16 code units hay quy tắc khác) và giới hạn tổng dung lượng **phải tra theo hệ quản trị**, không suy ra bằng `String.length()` một cách máy móc.
+`NVARCHAR(n)` is usually suitable for labels, names, addresses, and short/medium text segments that require a national character representation. However, the meaning of parameter `n` (characters, bytes, UTF-16 code units, or another rule) and total size limits **must be checked against the DBMS**, not mechanically deduced from `String.length()`.
 
-Ví dụ với SQL Server, `nvarchar(n)` và `nvarchar(max)` là lựa chọn hiện hành cho Unicode text. Với Oracle, cú pháp vật lý tương ứng có thể là `NVARCHAR2(n)`; không ép tên `NVARCHAR` chuẩn JDBC trở thành một loại DDL y hệt trên mọi DB.
+For example, with SQL Server, `nvarchar(n)` and `nvarchar(max)` are the current choices for Unicode text. With Oracle, the corresponding physical syntax may be `NVARCHAR2(n)`; do not force the standard JDBC name `NVARCHAR` to be an identical DDL type across every DB.
 
-### 2.3. `LONGNVARCHAR` — kiểu JDBC logic cho text dài
+### 2.3. `LONGNVARCHAR` — logical JDBC type for long text
 
-`LONGNVARCHAR` là một hằng thuộc `java.sql.Types` và `java.sql.JDBCType`. Nó thể hiện văn bản quốc gia dài theo JDBC, nhưng **không buộc DBMS phải có một câu DDL `LONGNVARCHAR`**.
+`LONGNVARCHAR` is a constant in `java.sql.Types` and `java.sql.JDBCType`. It represents long national text according to JDBC, but **does not require the DBMS to have a `LONGNVARCHAR` DDL statement**.
 
-Ví dụ SQL Server vẫn hỗ trợ Unicode text dài hiện hành bằng `nvarchar(max)`. Kiểu SQL Server `ntext` là loại **deprecated**, không nên đưa vào schema mới; các tài liệu driver có thể nhắc `ntext` như ánh xạ lịch sử, nhưng code hiện đại nên dùng large-value types. Hãy xem mapping thực tế của driver, thay vì suy luận từ tên `LONGNVARCHAR`.
+For example, SQL Server currently supports long Unicode text with `nvarchar(max)`. The SQL Server `ntext` type is **deprecated** and should not be introduced into new schemas; driver documentation may mention `ntext` as a historical mapping, but modern code should use large-value types. Check the driver's actual mapping rather than inferring from the name `LONGNVARCHAR`.
 
-Trong Java, streaming bằng `Reader` giúp không phải giữ toàn bộ chuỗi dài ở memory dưới dạng một `String` trước khi gửi.
+In Java, streaming with `Reader` avoids holding the entire long string in memory as a single `String` before sending.
 
 ### 2.4. `NCLOB` — national character large object
 
-`java.sql.NClob` là interface mở rộng `java.sql.Clob`. Nó cung cấp các thao tác như:
+`java.sql.NClob` is an interface that extends `java.sql.Clob`. It provides operations such as:
 
-- `length()`: chiều dài ký tự theo hợp đồng LOB/driver.
-- `getCharacterStream()`: đọc ký tự qua `Reader`.
-- `getSubString(long pos, int length)`: lấy một phần giá trị; **vị trí SQL LOB bắt đầu từ 1**.
-- `setString(long pos, String str)` và `setCharacterStream(long pos)`: ghi dữ liệu khi driver và object hỗ trợ.
-- `free()`: giải phóng tài nguyên LOB, chấm dứt việc sử dụng object.
+- `length()`: character length according to the LOB/driver contract.
+- `getCharacterStream()`: read characters via `Reader`.
+- `getSubString(long pos, int length)`: retrieve part of the value; **SQL LOB positions start at 1**.
+- `setString(long pos, String str)` and `setCharacterStream(long pos)`: write data when supported by the driver and object.
+- `free()`: release LOB resources, ending use of the object.
 
-Một `NClob` có thể là locator tới tài nguyên phía DB hoặc được driver materialize một phần/nhiều phần ở client. **Đừng mặc định nó chỉ là một `String` thuần bộ nhớ.** JavaDoc mô tả `NClob` nói chung có hiệu lực trong phạm vi transaction tạo nó; ứng dụng cần dùng và giải phóng đúng vòng đời. Với dữ liệu rất dài, ưu tiên stream thay vì gọi `getSubString(...)` để kéo toàn bộ vào RAM.
+An `NClob` may be a locator to a DB-side resource or be partially/mostly materialized on the client by the driver. **Do not assume it is merely an in-memory `String`.** Javadoc describes `NClob` as generally valid within the transaction that created it; the application must use and release it with the proper lifecycle. For very long data, prefer streaming instead of calling `getSubString(...)` to pull everything into RAM.
 
-## 3. Các hằng SQL type hiện hành trong Java
+## 3. Current SQL type constants in Java
 
-`java.sql.Types` cung cấp các số nguyên dùng với JDBC metadata và một số API binding:
+`java.sql.Types` provides integers used with JDBC metadata and some binding APIs:
 
 ~~~java
 int fixed = Types.NCHAR;
@@ -92,7 +92,7 @@ int longVarying = Types.LONGNVARCHAR;
 int largeObject = Types.NCLOB;
 ~~~
 
-Đây là **snippet**, cần import `java.sql.Types`. Enum `java.sql.JDBCType` cung cấp các hằng tương ứng dưới dạng `SQLType`:
+This is a **snippet** and requires importing `java.sql.Types`. The `java.sql.JDBCType` enum provides the corresponding constants as `SQLType`:
 
 ~~~java
 JDBCType.NCHAR
@@ -101,13 +101,13 @@ JDBCType.LONGNVARCHAR
 JDBCType.NCLOB
 ~~~
 
-Đây cũng là snippet, cần import `java.sql.JDBCType`. Những kiểu này đã tồn tại từ JDBC 4 (API national types từ Java 6) và **không phải API legacy**.
+This is also a snippet and requires importing `java.sql.JDBCType`. These types have existed since JDBC 4 (national types API since Java 6) and **are not legacy APIs**.
 
-Dùng enum `JDBCType` tiện khi thao tác với `SQLType`, chẳng hạn một số overload `PreparedStatement.setObject(index, value, JDBCType.NVARCHAR)`. Nhưng **tính hỗ trợ của `setObject` theo đích N-type tùy driver**. Nếu mục tiêu là ghi national text và driver hỗ trợ API đúng chuẩn, `setNString` và `setNCharacterStream` thường thể hiện ý định rõ hơn.
+Using the `JDBCType` enum is convenient when working with `SQLType`, such as certain overloads like `PreparedStatement.setObject(index, value, JDBCType.NVARCHAR)`. However, **`setObject` support for target N-types depends on the driver**. If the goal is to write national text and the driver supports the standard APIs, `setNString` and `setNCharacterStream` usually express intent more clearly.
 
-### 3.1. Dùng metadata để biết driver thực sự báo loại gì
+### 3.1. Using metadata to see what the driver actually reports
 
-Có thể đọc loại cột qua `ResultSetMetaData`:
+Column types can be read via `ResultSetMetaData`:
 
 ~~~java
 ResultSetMetaData metadata = rs.getMetaData();
@@ -118,27 +118,27 @@ for (int col = 1; col <= metadata.getColumnCount(); col++) {
 }
 ~~~
 
-Đây là **snippet** trong chương trình đã có `ResultSet rs` ở trạng thái hợp lệ; cần import `java.sql.ResultSetMetaData`. `getColumnType(...)` trả mã kiểu JDBC, trong khi `getColumnTypeName(...)` thường trả tên kiểu của DB.
+This is a **snippet** inside a program that already has a valid `ResultSet rs`; it requires importing `java.sql.ResultSetMetaData`. `getColumnType(...)` returns the JDBC type code, while `getColumnTypeName(...)` usually returns the DB type name.
 
-Khi kiểm tra thực tế, bạn có thể thấy:
+When inspecting in practice, you may observe:
 
-- JDBC type là `NVARCHAR` nhưng tên DB là `nvarchar`, `NVARCHAR2` hoặc tên vendor khác.
-- Cột lưu text rất dài được JDBC driver báo dưới dạng `LONGNVARCHAR`, `NVARCHAR`, `CLOB`, `NCLOB` hoặc mapping phù hợp driver.
-- Một DB dùng Unicode `VARCHAR/TEXT` nhưng không cung cấp N-types riêng.
+- The JDBC type is `NVARCHAR`, while the DB type name is `nvarchar`, `NVARCHAR2`, or another vendor name.
+- A column storing very long text is reported by the JDBC driver as `LONGNVARCHAR`, `NVARCHAR`, `CLOB`, `NCLOB`, or another driver-specific mapping.
+- A DB uses Unicode `VARCHAR/TEXT` without providing separate N-types.
 
-**Không dùng một bảng mapping chung để ép mọi DBMS phải trả cùng mã metadata.** Đọc tài liệu driver và viết integration test cho schema thực tế của dự án.
+**Do not use a single generic mapping table to force every DBMS to return the same metadata codes.** Read the driver documentation and write integration tests for the project's actual schema.
 
-## 4. Viết dữ liệu ngắn bằng `PreparedStatement.setNString`
+## 4. Writing short data with `PreparedStatement.setNString`
 
-Chữ ký chuẩn:
+Standard signature:
 
 ~~~java
 void setNString(int parameterIndex, String value) throws SQLException;
 ~~~
 
-JDBC yêu cầu driver chuyển `String` thành giá trị `NCHAR`, `NVARCHAR` hoặc `LONGNVARCHAR` phù hợp, tùy kích thước và giới hạn. Tham số SQL trong `PreparedStatement` **đánh số từ 1**, không phải 0.
+JDBC requires the driver to convert `String` to an appropriate `NCHAR`, `NVARCHAR`, or `LONGNVARCHAR` value, depending on size and limits. SQL parameters in `PreparedStatement` **are 1-based**, not 0-based.
 
-Ví dụ trong chương trình có `Connection connection`:
+Example in a program that has a `Connection connection`:
 
 ~~~java
 String sql = "INSERT INTO multilingual_label (id, title_n) VALUES (?, ?)";
@@ -149,51 +149,51 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Đây là **snippet tích hợp DB**, không phải chương trình có thể chạy độc lập nếu chưa có bảng `multilingual_label`, driver, schema và DB server. Ưu điểm của `setNString`:
+This is a **DB integration snippet**, not a standalone runnable program without the `multilingual_label` table, driver, schema, and DB server. Advantages of `setNString`:
 
-1. **Tham số hóa dữ liệu**, tránh nối input người dùng trực tiếp vào SQL.
-2. Nêu rõ intention gửi national character data khi driver hỗ trợ.
-3. Driver thực hiện conversion sang encoding/national character set của database.
-4. Cho phép ứng dụng sử dụng `String` Java quen thuộc thay vì tự mã hóa byte.
+1. **Parameterizes data**, avoiding direct concatenation of user input into SQL.
+2. Explicitly states the intent to send national character data when supported by the driver.
+3. The driver performs conversion to the database's encoding/national character set.
+4. Allows the application to use familiar Java `String` instead of manually encoding bytes.
 
-### 4.1. `setString` có lưu Unicode được không?
+### 4.1. Can `setString` store Unicode?
 
-Có thể **có**, tùy DB charset, kiểu cột và driver. Không đúng khi nói `setString` *luôn* làm mất Unicode. Ví dụ PostgreSQL database UTF-8 lưu Unicode trong `text`, `varchar` và `char` mà không cần một họ N-types riêng.
+Possibly **yes**, depending on DB charset, column type, and driver. It is incorrect to say that `setString` *always* loses Unicode. For example, a PostgreSQL UTF-8 database stores Unicode in `text`, `varchar`, and `char` without needing a separate family of N-types.
 
-Trái lại, trên hệ quản trị phân biệt character set và national character set, dùng `setNString` có thể loại bỏ một số ambiguity khi gửi parameter vào cột national text.
+Conversely, on a DBMS that distinguishes between character set and national character set, using `setNString` can eliminate some ambiguity when sending parameters into a national text column.
 
-**Quy tắc thực hành:** chọn schema dữ liệu trước, đọc mapping của driver, rồi dùng binding API phù hợp. Nếu driver không hỗ trợ national character set, chuyển sang kiểu Unicode được driver/DB hỗ trợ (chẳng hạn `VARCHAR/TEXT` UTF-8) **theo contract**, không try/catch mù quáng rồi âm thầm đổi kiểu.
+**Practical rule:** choose the data schema first, read the driver mapping, and then use the appropriate binding API. If the driver does not support national character sets, switch to a Unicode type supported by the driver/DB (such as UTF-8 `VARCHAR/TEXT`) **by contract**, rather than blindly using try/catch and silently changing types.
 
-### 4.2. SQL NULL và `setNString`
+### 4.2. SQL NULL and `setNString`
 
-Để gửi SQL NULL cho cột national:
+To send SQL NULL for a national column:
 
 ~~~java
 statement.setNull(2, Types.NVARCHAR);
 ~~~
 
-Đây là snippet trong context có `PreparedStatement statement` và import `java.sql.Types`. Với cột `NCLOB`, giá trị target type thường là `Types.NCLOB`, nếu driver có hỗ trợ.
+This is a snippet in a context with `PreparedStatement statement` and importing `java.sql.Types`. For an `NCLOB` column, the target type value is usually `Types.NCLOB`, if the driver supports it.
 
-Lưu ý phân biệt:
+Note the distinction:
 
-- `""`: chuỗi Java rỗng.
-- `null` ở Java: không có object `String`.
-- SQL `NULL`: marker vắng dữ liệu trong cột/parameter.
+- `""`: empty Java string.
+- `null` in Java: no `String` object.
+- SQL `NULL`: marker indicating the absence of data in a column/parameter.
 
-Một số DBMS có quy tắc biến chuỗi rỗng thành NULL cho những kiểu string cụ thể; phải kiểm thử theo DB. Không tự coi `""` và SQL NULL giống nhau trong mọi hệ thống.
+Some DBMSs have rules that turn an empty string into NULL for specific string types; you must test per DB. Do not assume `""` and SQL NULL behave the same across all systems.
 
-## 5. Ghi văn bản dài với `setNCharacterStream`
+## 5. Writing long text with `setNCharacterStream`
 
-Khi text rất dài, dùng `Reader` để tránh giữ một `String` lớn trong memory. JDBC có các overload:
+When text is very long, use `Reader` to avoid holding a large `String` in memory. JDBC provides the following overloads:
 
 ~~~java
 statement.setNCharacterStream(index, reader);
 statement.setNCharacterStream(index, reader, length);
 ~~~
 
-Đây là chữ ký **dùng trong snippet**, với `index` là chỉ số 1-based, `reader` là `java.io.Reader`, và `length` là số ký tự dạng `long`.
+These are signatures **used in snippets**, where `index` is a 1-based index, `reader` is `java.io.Reader`, and `length` is the number of characters as a `long`.
 
-Ví dụ đọc text từ `Reader`:
+Example reading text from a `Reader`:
 
 ~~~java
 try (Reader input = Files.newBufferedReader(path, StandardCharsets.UTF_8);
@@ -205,34 +205,34 @@ try (Reader input = Files.newBufferedReader(path, StandardCharsets.UTF_8);
 }
 ~~~
 
-Đây là **snippet tích hợp DB**: các biến `path`, `connection`, `documentId` phải được cung cấp; cần import `java.io.Reader`, `java.nio.file.Files`, `StandardCharsets`, `java.sql.PreparedStatement`. Cột `content_n` phải được DB và JDBC driver cấu hình hỗ trợ dạng national text dài.
+This is a **DB integration snippet**: the variables `path`, `connection`, and `documentId` must be provided; it requires importing `java.io.Reader`, `java.nio.file.Files`, `StandardCharsets`, and `java.sql.PreparedStatement`. The `content_n` column must be configured in the DB and JDBC driver to support long national text.
 
-**Điều kiện quan trọng:** `Reader` vẫn mở khi `executeUpdate()` chạy. Driver có thể tiêu thụ stream **khi execute**, không nhất thiết đọc hết ngay lúc `setNCharacterStream(...)` được gọi. Đóng stream trước execute có thể gây lỗi, dữ liệu rỗng hoặc lỗi ngẫu nhiên.
+**Important condition:** `Reader` remains open when `executeUpdate()` runs. The driver may consume the stream **at execute time**, and does not necessarily read all of it immediately when `setNCharacterStream(...)` is called. Closing the stream before execute can cause errors, empty data, or intermittent failures.
 
-### 5.1. Có hay không có tham số length?
+### 5.1. With or without the length parameter?
 
-Với overload có `length`:
+With the overload taking `length`:
 
 ~~~java
 statement.setNCharacterStream(2, reader, expectedCharacters);
 ~~~
 
-`expectedCharacters` là số ký tự mà contract JDBC yêu cầu, **không phải số byte UTF-8**. Nếu length không đúng, driver có thể thất bại, chờ thêm dữ liệu hoặc dùng quy tắc riêng được mô tả trong tài liệu API/driver.
+`expectedCharacters` is the number of characters required by the JDBC contract, **not the number of UTF-8 bytes**. If the length is wrong, the driver may fail, wait for more data, or apply specific rules described in the API/driver documentation.
 
-Khi nguồn là stream mà ứng dụng không biết chính xác số ký tự, overload không length thường dễ dùng hơn nếu driver hỗ trợ. Đừng dùng `Files.size(path)` (số byte) làm `length` cho `Reader` UTF-8. Đừng đoán số ký tự SQL cần bằng cách lấy số code points mà không xem định nghĩa của driver/schema.
+When the source is a stream and the application does not know the exact character count, the lengthless overload is usually easier to use if the driver supports it. Do not use `Files.size(path)` (byte count) as `length` for a UTF-8 `Reader`. Do not guess the SQL character count by taking the number of code points without checking the driver/schema definition.
 
-### 5.2. Khác `setCharacterStream` thế nào?
+### 5.2. How does it differ from `setCharacterStream`?
 
-- `setCharacterStream(...)` biểu đạt character data chung, thường chuyển thành `LONGVARCHAR` hoặc `CLOB` theo database/driver.
-- `setNCharacterStream(...)` biểu đạt **national character** data và quá trình chuyển đổi tới national character set.
+- `setCharacterStream(...)` expresses general character data, usually converted to `LONGVARCHAR` or `CLOB` depending on the database/driver.
+- `setNCharacterStream(...)` expresses **national character** data and conversion to the national character set.
 
-Đối với PostgreSQL UTF-8, kiểu dữ liệu Unicode được dùng có thể là `text`/`varchar` và API `setCharacterStream` là lựa chọn portable hơn. Đối với hệ có cột national text, `setNCharacterStream` thể hiện chính xác intention.
+For PostgreSQL UTF-8, the Unicode data type used may be `text`/`varchar` and the `setCharacterStream` API is the more portable choice. For systems with national text columns, `setNCharacterStream` accurately conveys intent.
 
-Không tự chuyển `Reader` thành `InputStream` bằng charset tùy ý rồi dùng `setBinaryStream` để lưu text vào cột ký tự. Binary và character data có hợp đồng khác nhau.
+Do not manually convert a `Reader` into an `InputStream` using an arbitrary charset and then use `setBinaryStream` to store text in a character column. Binary and character data have different contracts.
 
-## 6. Ghi `NCLOB` bằng `setNClob` và `Connection.createNClob`
+## 6. Writing `NCLOB` with `setNClob` and `Connection.createNClob`
 
-Với cột SQL national large object, JDBC cung cấp ba cách phổ biến:
+For a SQL national large object column, JDBC provides three common approaches:
 
 ~~~java
 statement.setNClob(2, nclobObject);
@@ -240,9 +240,9 @@ statement.setNClob(2, reader);
 statement.setNClob(2, reader, numberOfCharacters);
 ~~~
 
-Đây là snippet thể hiện overloads có trên `PreparedStatement`.
+This is a snippet showing the overloads available on `PreparedStatement`.
 
-### 6.1. Dùng `Reader` trực tiếp
+### 6.1. Using `Reader` directly
 
 ~~~java
 try (Reader text = Files.newBufferedReader(path, StandardCharsets.UTF_8);
@@ -254,11 +254,11 @@ try (Reader text = Files.newBufferedReader(path, StandardCharsets.UTF_8);
 }
 ~~~
 
-Đây là **snippet** cần các biến đã nêu; không tự chạy nếu chưa có DB. Khác với `setNCharacterStream`, `setNClob` báo rõ cho driver rằng parameter cần được xử lý theo **SQL NCLOB**. Nhiều driver/DB dùng cơ chế streaming hoặc LOB locator riêng để quản lý dữ liệu này.
+This is a **snippet** requiring the variables mentioned above; it does not run standalone without a DB. Unlike `setNCharacterStream`, `setNClob` explicitly informs the driver that the parameter must be handled as **SQL NCLOB**. Many drivers/DBs use a separate streaming mechanism or LOB locator to manage this data.
 
-### 6.2. Tạo `NClob` từ connection
+### 6.2. Creating `NClob` from a connection
 
-Nếu driver hỗ trợ:
+If supported by the driver:
 
 ~~~java
 NClob nationalLob = connection.createNClob();
@@ -275,65 +275,65 @@ try {
 }
 ~~~
 
-Đây là **snippet tích hợp DB**: cần `text`, `articleId` và `connection`; import `java.sql.NClob`. `setString(1, ...)` dùng vị trí **1-based của LOB**. `free()` được gọi trong `finally` để giải phóng tài nguyên kể cả khi execute thất bại.
+This is a **DB integration snippet**: it requires `text`, `articleId`, and `connection`, plus importing `java.sql.NClob`. `setString(1, ...)` uses the **1-based LOB position**. `free()` is called in `finally` to release resources even when execution fails.
 
-**Không giả định mọi JDBC driver hỗ trợ `createNClob()`.** API cho phép ném `SQLFeatureNotSupportedException` nếu loại dữ liệu này không được hỗ trợ. Một DBMS dùng Unicode text mà không có national large object native có thể yêu cầu chọn cách lưu khác.
+**Do not assume every JDBC driver supports `createNClob()`.** The API is allowed to throw `SQLFeatureNotSupportedException` if this data type is not supported. A DBMS that uses Unicode text without a native national large object may require choosing another storage approach.
 
-### 6.3. Không kết thúc vòng đời `NClob` quá sớm
+### 6.3. Do not end the `NClob` lifecycle too early
 
-Nếu bạn tạo `NClob` rồi đặt vào PreparedStatement, hãy giữ object còn hợp lệ cho tới khi driver hoàn tất execute. Sau đó gọi `free()` ở scope sở hữu thích hợp. Một số LOB resources có transaction-scoped lifetime; không cache `NClob` lâu hơn transaction/connection rồi cố đọc nó từ thread khác.
+If you create an `NClob` and bind it to a PreparedStatement, keep the object valid until the driver finishes executing. Then call `free()` in the appropriate owning scope. Some LOB resources have a transaction-scoped lifetime; do not cache an `NClob` longer than its transaction/connection and try to read it from another thread.
 
-Một `NClob` không được xem như entity immutable hoặc value object có thể sống vô hạn. Nếu cần text sau khi đóng connection, hãy **materialize dữ liệu cần thiết trong lúc ResultSet/transaction còn hợp lệ** hoặc stream tới một destination được quản lý khác.
+An `NClob` must not be treated as an immutable entity or a value object that can live indefinitely. If you need the text after closing the connection, **materialize the necessary data while the ResultSet/transaction is still valid** or stream it to another managed destination.
 
-## 7. Đọc dữ liệu bằng ResultSet
+## 7. Reading data with ResultSet
 
-Các getter tương ứng:
+Corresponding getters:
 
-| API | Kết quả Java | Khi dùng |
+| API | Java result | When to use |
 | --- | --- | --- |
-| `getNString(indexOrLabel)` | `String` hoặc `null` | Cột national string nhỏ/đủ để materialize |
-| `getNCharacterStream(indexOrLabel)` | `Reader` hoặc `null` | Text national dài cần đọc theo luồng |
-| `getNClob(indexOrLabel)` | `NClob` hoặc `null` | Cột national large object cần API LOB |
-| `getString(...)` | `String` hoặc `null` | Text thông thường theo mapping driver |
-| `getCharacterStream(...)` | `Reader` hoặc `null` | Stream character data chung |
+| `getNString(indexOrLabel)` | `String` or `null` | Small national string column / small enough to materialize |
+| `getNCharacterStream(indexOrLabel)` | `Reader` or `null` | Long national text that needs to be read as a stream |
+| `getNClob(indexOrLabel)` | `NClob` or `null` | National large object column requiring LOB APIs |
+| `getString(...)` | `String` or `null` | Regular text according to driver mapping |
+| `getCharacterStream(...)` | `Reader` or `null` | General character data stream |
 
-Đối với ResultSet, **chỉ số cột cũng bắt đầu từ 1**. `getNString("title")` dùng label cột, không nhất thiết là tên cột gốc nếu SQL có `AS` alias.
+For ResultSet, **column indices also start at 1**. `getNString("title")` uses the column label, which is not necessarily the original column name if the SQL uses an `AS` alias.
 
-### 7.1. Đọc national string
+### 7.1. Reading a national string
 
 ~~~java
 String title = result.getNString("title_n");
 if (title != null) {
-    // Xử lý title.
+    // Process title.
 }
 ~~~
 
-Đây là snippet trong phạm vi có `ResultSet result`. Với SQL NULL, getter trả `null`. Không gọi `title.length()` khi chưa kiểm tra null.
+This is a snippet in scope with `ResultSet result`. For SQL NULL, the getter returns `null`. Do not call `title.length()` without checking for null first.
 
-Nếu cột `NCHAR` có padding, có thể cần business policy về khoảng trắng sau khi đọc. Không xóa dữ liệu vô điều kiện bằng `trim()` chỉ vì đã dùng fixed-length type.
+If an `NCHAR` column has padding, you may need a business policy regarding trailing spaces after reading. Do not unconditionally strip data with `trim()` just because a fixed-length type was used.
 
-### 7.2. Đọc national character stream
+### 7.2. Reading a national character stream
 
 ~~~java
 try (Reader reader = result.getNCharacterStream("content_n")) {
     if (reader != null) {
-        // Đọc Reader theo từng buffer hoặc chuyển tới Writer đích.
+        // Read Reader buffer by buffer or transfer to a destination Writer.
     }
 }
 ~~~
 
-Đây là snippet với import `java.io.Reader` và ResultSet hợp lệ. Khi API trả stream, hãy **đọc và đóng stream trước khi tiến ResultSet sang hàng khác hoặc đóng ResultSet** theo hợp đồng driver. Đừng giữ Reader sau khi cursor/transaction đã kết thúc.
+This is a snippet importing `java.io.Reader` with a valid ResultSet. When an API returns a stream, **read and close the stream before advancing the ResultSet to another row or closing the ResultSet** per the driver contract. Do not retain the Reader after the cursor/transaction has ended.
 
-Khi làm việc với file lớn, tránh `reader.transferTo(new StringWriter())` nếu mục tiêu là tiết kiệm RAM: cách đó vẫn materialize tất cả text vào memory. Dùng `BufferedWriter` hoặc cơ chế streaming sang output được quản lý, với giới hạn kích thước và xử lý lỗi I/O thích hợp.
+When working with large files, avoid `reader.transferTo(new StringWriter())` if the goal is saving RAM: that approach still materializes all the text in memory. Use a `BufferedWriter` or a streaming mechanism to a managed output, with appropriate size limits and I/O error handling.
 
-### 7.3. Đọc và giải phóng `NClob`
+### 7.3. Reading and freeing `NClob`
 
 ~~~java
 NClob nclob = result.getNClob("article_n");
 if (nclob != null) {
     try {
         try (Reader characters = nclob.getCharacterStream()) {
-            // Chuyển dữ liệu theo luồng.
+            // Transfer data as a stream.
         }
     } finally {
         nclob.free();
@@ -341,19 +341,19 @@ if (nclob != null) {
 }
 ~~~
 
-Đây là snippet với `ResultSet result` và import `java.sql.NClob`, `java.io.Reader`. Nếu gọi `free()` rồi dùng `nclob.getCharacterStream()` hoặc `nclob.length()`, object có thể ném `SQLException` vì đã giải phóng tài nguyên. Đừng gọi `free` trước khi stream đã hoàn thành.
+This is a snippet with `ResultSet result` and importing `java.sql.NClob`, `java.io.Reader`. If you call `free()` and then use `nclob.getCharacterStream()` or `nclob.length()`, the object may throw `SQLException` because the resources have been freed. Do not call `free` before the stream has finished.
 
-Đối với dữ liệu ngắn và driver có hỗ trợ, có thể dùng `getNString(...)` để lấy thẳng toàn bộ text. Nhưng với NCLOB nhiều MB/GB, **không** nên materialize một lúc chỉ để in vài ký tự đầu.
+For short data and when supported by the driver, you can use `getNString(...)` to retrieve all the text directly. However, for multi-MB/GB NCLOBs, you should **not** materialize everything at once just to print the first few characters.
 
-### 7.4. Phân biệt SQL NULL với chuỗi rỗng
+### 7.4. Distinguishing SQL NULL from an empty string
 
-Với `getNString` hoặc `getNClob`, SQL NULL có thể trả `null`. Nếu dùng một getter trả primitive, `ResultSet.wasNull()` hỗ trợ phân biệt SQL NULL. Với object getters, thường chỉ cần kiểm tra đối tượng null.
+With `getNString` or `getNClob`, SQL NULL can return `null`. If using a getter that returns a primitive, `ResultSet.wasNull()` helps distinguish SQL NULL. With object getters, simply checking for a null object is usually sufficient.
 
-Không giả định mọi DB phân biệt `""` với `NULL` giống nhau. Hãy kiểm thử empty string/NULL theo DBMS và cột; ví dụ một số hệ quản trị có semantics khác nhau cho chuỗi rỗng.
+Do not assume every DB distinguishes `""` from `NULL` in the same way. Test empty string/NULL behavior per DBMS and column; for instance, some DBMSs have different semantics for empty strings.
 
-## 8. Java String là UTF-16; chiều dài DB không giống số ký tự nhìn thấy
+## 8. Java String is UTF-16; DB length is not the same as visible character count
 
-Một ví dụ Unicode:
+A Unicode example:
 
 ~~~java
 String name = "Caf\u00E9 \uD83D\uDE80";
@@ -361,43 +361,43 @@ System.out.println(name.length());
 System.out.println(name.codePointCount(0, name.length()));
 ~~~
 
-Đây là snippet Java đặt trong method; output:
+This is a Java snippet placed inside a method; output:
 
 ~~~text
 7
 6
 ~~~
 
-Chuỗi `Café 🚀` có **6 Unicode code points** nhưng **7 UTF-16 code units** vì rocket emoji dùng surrogate pair. Số ký tự người dùng nhận thức (grapheme clusters) lại là khái niệm riêng, đặc biệt với emoji tổ hợp và combining marks.
+The string `Café 🚀` has **6 Unicode code points** but **7 UTF-16 code units** because the rocket emoji uses a surrogate pair. User-perceived character count (grapheme clusters) is yet another concept, especially with combined emoji and combining marks.
 
-Điều này liên quan đến JDBC:
+How this relates to JDBC:
 
-- Tham số `NVARCHAR(n)` có thể dùng đơn vị đo và quy tắc giới hạn riêng của DBMS.
-- Một số DB dùng độ dài theo bytes, code units hoặc characters tùy charset/collation.
-- `NClob.length()` báo số **ký tự LOB theo driver/DB**; không mặc định tương đương `String.length()` trên mọi driver.
-- `Reader` trong Java phát ra ký tự UTF-16; length truyền vào overload stream là **đếm ký tự theo hợp đồng JDBC**, không phải số byte UTF-8 trên đĩa.
-- Unicode normalization (NFC/NFD) **không tự xảy ra** chỉ vì dùng N-types. Hai chuỗi canonically equivalent có thể vẫn khác `String.equals` nếu DB/app không chuẩn hóa theo policy riêng.
+- The `NVARCHAR(n)` parameter may use the DBMS's own measurement units and limit rules.
+- Some DBs measure length in bytes, code units, or characters depending on charset/collation.
+- `NClob.length()` reports the number of **LOB characters according to the driver/DB**; do not assume it equals `String.length()` on every driver.
+- `Reader` in Java emits UTF-16 characters; the length passed to stream overloads is a **character count per the JDBC contract**, not the UTF-8 byte count on disk.
+- Unicode normalization (NFC/NFD) **does not happen automatically** just by using N-types. Two canonically equivalent strings can still differ under `String.equals` if the DB/app does not normalize under an explicit policy.
 
-Với business key như username, nên xác định rõ policy Unicode normalization và collation của database; chọn `NVARCHAR` không tự giải quyết tương đương `é` dựng sẵn và `e + combining acute`.
+For business keys such as usernames, define a clear Unicode normalization and database collation policy; choosing `NVARCHAR` does not automatically resolve equivalence between precomposed `é` and `e + combining acute`.
 
-## 9. Ví dụ Java 17+ hoàn chỉnh: thao tác national JDBC APIs bằng test double
+## 9. Complete Java 17+ example: exercising national JDBC APIs with a test double
 
-### 9.1. Tại sao ví dụ không cần database?
+### 9.1. Why doesn't the example need a database?
 
-`java.sql.PreparedStatement`, `ResultSet` và `NClob` là **interface JDBC**. JDK không chứa sẵn một database server và driver bảo đảm có mặt trên mọi máy học. Để ví dụ biên dịch/chạy hoàn toàn bằng Java 17+, ta dùng **dynamic proxy** làm test double cho ba interface ấy.
+`java.sql.PreparedStatement`, `ResultSet`, and `NClob` are **JDBC interfaces**. The JDK does not ship with a database server and driver guaranteed to exist on every learner's machine. To make the example compile and run purely with Java 17+, we use a **dynamic proxy** as a test double for those three interfaces.
 
-Test double chỉ thực hiện:
+The test double only implements:
 
 - `setNString(1, title)`.
 - `setNCharacterStream(2, Reader)`.
 - `setNClob(3, Reader)`.
 - `getNString(1)`, `getNCharacterStream(2)`, `getNClob(3)`.
 - `NClob.length()`, `getCharacterStream()`, `free()`.
-- `ResultSet.next()` và `close()`.
+- `ResultSet.next()` and `close()`.
 
-Dữ liệu được lưu vào **mảng String trong bộ nhớ**, không gửi tới DB. Điều đó giúp xác minh cách gọi API, thứ tự resource handling và Unicode trong chương trình; **không** xác nhận driver/DB thực sự có hỗ trợ N-types hoặc conversion chính xác. Phần 10 trình bày cách kiểm chứng với database thật.
+Data is stored in an **in-memory String array**, not sent to a DB. That helps verify API call patterns, resource handling order, and Unicode in the program; it **does not** verify whether a real driver/DB supports N-types or converts accurately. Section 10 presents how to verify against a real database.
 
-### 9.2. Source hoàn chỉnh: `NationalTextDemo.java`
+### 9.2. Complete source: `NationalTextDemo.java`
 
 ~~~java
 import java.io.IOException;
@@ -544,28 +544,28 @@ public class NationalTextDemo {
 }
 ~~~
 
-**Giải thích code quan trọng:**
+**Explanation of key code:**
 
-1. `JDBCType.NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, `NCLOB` dùng các enum JDBC chuẩn, không phải những kiểu SQL tự định nghĩa.
-2. `fakeStatement` dùng `Proxy` để ghi nhận các lời gọi `setNString`/`setNCharacterStream`/`setNClob` vào mảng. **Đây không phải driver**; implementation không mở socket hay execute SQL.
-3. `Reader.transferTo(StringWriter)` trong test double **materialize toàn bộ stream** vào RAM để có thể so sánh. Driver production có thể streaming/chunking khác; demo không được dùng để đo memory consumption của database LOB.
-4. `fakeResultSet` trả cùng giá trị qua các getter national, cho phép so sánh nội dung sau “round trip” **trong bộ nhớ**.
-5. `fakeNClob` chỉ implement các method dùng trong bài, mô phỏng `free()` và ngoại lệ nếu tiếp tục truy cập sau free. Không đưa class test double này vào production.
-6. `NClob.length() == article.length()` là **kết quả của test double này**. Không suy rộng thành định luật cho độ dài LOB trên mọi DBMS.
-7. Những literal `\uXXXX` giúp source có thể được lưu dưới dạng ASCII mà vẫn biên dịch thành văn bản Unicode đúng.
-8. `try-with-resources` đóng `PreparedStatement`, `ResultSet`, `Reader`, còn `NClob.free()` được gọi ở `finally`.
-9. Proxy ném `SQLFeatureNotSupportedException` với các method không mô phỏng để tránh giả vờ có khả năng JDBC khác.
+1. `JDBCType.NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, and `NCLOB` use standard JDBC enums, not custom-defined SQL types.
+2. `fakeStatement` uses `Proxy` to record `setNString`/`setNCharacterStream`/`setNClob` calls into an array. **This is not a driver**; the implementation opens no sockets and executes no SQL.
+3. `Reader.transferTo(StringWriter)` in the test double **materializes the entire stream** into RAM so it can be compared. Production drivers may stream/chunk differently; this demo must not be used to measure memory consumption of database LOBs.
+4. `fakeResultSet` returns the same values through the national getters, allowing content comparison after an **in-memory** "round trip".
+5. `fakeNClob` only implements the methods used in the lesson, simulating `free()` and throwing an exception if accessed after being freed. Do not put this test double class into production.
+6. `NClob.length() == article.length()` is **a result of this test double**. Do not generalize it as a rule for LOB length across every DBMS.
+7. The `\uXXXX` literals allow the source to be saved as ASCII while still compiling into proper Unicode text.
+8. `try-with-resources` closes `PreparedStatement`, `ResultSet`, and `Reader`, while `NClob.free()` is called in `finally`.
+9. The proxy throws `SQLFeatureNotSupportedException` for unsimulated methods to avoid pretending to have other JDBC capabilities.
 
-### 9.3. Biên dịch/chạy trên Java 17+
+### 9.3. Compiling/running on Java 17+
 
-Lưu đúng file `NationalTextDemo.java` rồi chạy từ thư mục chứa file:
+Save the exact file `NationalTextDemo.java` and run from the directory containing the file:
 
 ~~~sh
 javac --release 17 NationalTextDemo.java
 java NationalTextDemo
 ~~~
 
-**Stdout chính xác** (đã kiểm thử trên JDK 24 với `javac --release 17`):
+**Exact stdout** (tested on JDK 24 with `javac --release 17`):
 
 ~~~text
 JDBC types: NCHAR,NVARCHAR,LONGNVARCHAR,NCLOB
@@ -578,13 +578,13 @@ Title UTF-16 units: 7
 Title code points: 6
 ~~~
 
-Bài demo này **không cần driver JAR hoặc database server**. Vì vậy nó có thể chạy trong môi trường Java SE thuần. Muốn xác nhận conversion, storage và support trên DB thật, cần integration test riêng.
+This demo **does not require a driver JAR or database server**. Therefore, it can run in a pure Java SE environment. To confirm conversion, storage, and support on a real DB, a separate integration test is required.
 
-## 10. Dùng national text types trong các DBMS hiện hành
+## 10. Using national text types in modern DBMSs
 
 ### 10.1. SQL Server: `nchar`, `nvarchar`, `nvarchar(max)`
 
-Với SQL Server, một schema minh họa hiện hành:
+For SQL Server, an illustrative modern schema:
 
 ~~~sql
 CREATE TABLE dbo.multilingual_documents (
@@ -595,15 +595,15 @@ CREATE TABLE dbo.multilingual_documents (
 );
 ~~~
 
-Đây là **SQL Server DDL minh họa**, không phải SQL portable cho mọi DB. Microsoft JDBC Driver hỗ trợ các phương thức national character như `setNString`, `setNCharacterStream`, `getNString`, `getNCharacterStream` và một số phép làm việc với `NClob` tùy mapping/driver version. `nvarchar(max)` thích hợp cho Unicode text dài; không viết schema mới bằng `ntext` vì SQL Server **đã deprecated `ntext` từ lâu**.
+This is **illustrative SQL Server DDL**, not portable SQL for every DB. The Microsoft JDBC Driver supports national character methods such as `setNString`, `setNCharacterStream`, `getNString`, `getNCharacterStream`, and certain `NClob` operations depending on mapping/driver version. `nvarchar(max)` is suitable for long Unicode text; do not write new schemas using `ntext` because SQL Server **deprecated `ntext` long ago**.
 
-**Quan trọng:** SQL Server không có cú pháp native `NCLOB` y hệt Oracle. Driver có thể ánh xạ giá trị Unicode dài hoặc JDBC LOB interface tới kiểu dữ liệu vendor-specific. `NClob` trong Java không tự bảo đảm bạn đã tạo cột SQL Server tên `NCLOB`.
+**Important:** SQL Server does not have a native `NCLOB` syntax identical to Oracle. The driver may map long Unicode values or the JDBC LOB interface to a vendor-specific data type. `NClob` in Java does not guarantee you have created a SQL Server column named `NCLOB`.
 
-Trong SQL Server, giới hạn `nchar(n)`/`nvarchar(n)` liên quan đến byte-pairs UTF-16; ký tự bổ sung có thể tốn hai cặp. Không dùng `String.codePointCount` làm thước đo trực tiếp cho số `n` được phép. Kiểm tra tài liệu SQL Server về `nvarchar(n)`, collation và supplementary characters.
+In SQL Server, `nchar(n)`/`nvarchar(n)` limits relate to UTF-16 byte-pairs; supplementary characters can take two pairs. Do not use `String.codePointCount` as a direct measure of the allowed `n`. Check SQL Server documentation on `nvarchar(n)`, collation, and supplementary characters.
 
-### 10.2. Oracle: national columns và `NCLOB`
+### 10.2. Oracle: national columns and `NCLOB`
 
-Oracle có những kiểu như `NCHAR`, `NVARCHAR2` và `NCLOB`. Schema minh họa:
+Oracle has types such as `NCHAR`, `NVARCHAR2`, and `NCLOB`. Illustrative schema:
 
 ~~~sql
 CREATE TABLE multilingual_documents (
@@ -614,15 +614,15 @@ CREATE TABLE multilingual_documents (
 );
 ~~~
 
-Đây là **Oracle DDL**, không phải lệnh đã thực thi trong môi trường kiểm thử. Trong JDBC vẫn dùng các interface/hằng national character chuẩn, nhưng mapping chi tiết phụ thuộc phiên bản Oracle JDBC driver, cấu hình national character set và database.
+This is **Oracle DDL**, not statements executed in the test environment. In JDBC, you still use the standard national character interfaces/constants, while detailed mapping depends on the Oracle JDBC driver version, national character set configuration, and database.
 
-`LONGNVARCHAR` của JDBC **không đồng nghĩa phải tạo cột Oracle tên `LONGNVARCHAR`**. Đối với text rất dài, cân nhắc NCLOB khi chính DB và driver hỗ trợ; đừng sử dụng loại SQL `LONG` cũ như một lựa chọn mặc định cho schema mới.
+JDBC's `LONGNVARCHAR` **does not mean you must create an Oracle column named `LONGNVARCHAR`**. For very long text, consider NCLOB when the DB and driver support it; do not use the legacy SQL `LONG` type as a default choice for new schemas.
 
-### 10.3. PostgreSQL: Unicode qua `text` và `varchar`
+### 10.3. PostgreSQL: Unicode via `text` and `varchar`
 
-PostgreSQL có các loại `character(n)`, `character varying(n)` và `text`. Trong database cấu hình UTF-8, chúng có thể lưu Unicode mà **không cần họ SQL N-types riêng**.
+PostgreSQL has `character(n)`, `character varying(n)`, and `text` types. In a database configured with UTF-8, they can store Unicode **without needing a separate family of SQL N-types**.
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE multilingual_documents (
@@ -633,23 +633,23 @@ CREATE TABLE multilingual_documents (
 );
 ~~~
 
-Với PostgreSQL JDBC driver, ứng dụng thường dùng `setString`/`getString` và `setCharacterStream`/`getCharacterStream` theo mapping hỗ trợ. **Không mặc định `setNClob` hoặc `createNClob` hoạt động chỉ vì JDK có interface này.** Hãy kiểm tra PostgreSQL JDBC driver version và phép thử thực tế. Nếu driver ném `SQLFeatureNotSupportedException`, đó là tín hiệu phải dùng contract được driver hỗ trợ thay vì ép một N-type không tồn tại.
+With the PostgreSQL JDBC driver, applications typically use `setString`/`getString` and `setCharacterStream`/`getCharacterStream` per supported mappings. **Do not assume `setNClob` or `createNClob` works just because the JDK has this interface.** Check the PostgreSQL JDBC driver version and run actual tests. If the driver throws `SQLFeatureNotSupportedException`, that is a signal to use the contract supported by the driver instead of forcing a nonexistent N-type.
 
-### 10.4. Bảng quyết định theo vendor
+### 10.4. Decision table by vendor
 
-| Nhu cầu | SQL Server | Oracle | PostgreSQL |
+| Need | SQL Server | Oracle | PostgreSQL |
 | --- | --- | --- | --- |
-| Chuỗi Unicode ngắn | `nvarchar(n)` | `NVARCHAR2(n)` | `varchar(n)` trên UTF-8 DB |
-| National fixed text | `nchar(n)` | `NCHAR(n)` | `char(n)`, Unicode theo DB encoding |
-| Unicode text rất dài | `nvarchar(max)` | `NCLOB` khi phù hợp | `text` |
-| JDBC binding | `setNString` nếu driver hỗ trợ | `setNString`/`setNClob` theo cột | Thường `setString`/`setCharacterStream` |
-| Resource large object | Kiểm tra mapping driver | `NClob`/LOB resource | JDBC mapping `text`/LOB đặc thù |
+| Short Unicode string | `nvarchar(n)` | `NVARCHAR2(n)` | `varchar(n)` on UTF-8 DB |
+| National fixed text | `nchar(n)` | `NCHAR(n)` | `char(n)`, Unicode per DB encoding |
+| Very long Unicode text | `nvarchar(max)` | `NCLOB` when appropriate | `text` |
+| JDBC binding | `setNString` if supported by driver | `setNString`/`setNClob` per column | Usually `setString`/`setCharacterStream` |
+| Large object resource | Check driver mapping | `NClob`/LOB resource | Specific JDBC mapping for `text`/LOB |
 
-Đây là bảng **định hướng**, không thay tài liệu mapping của chính driver/version/schema mà ứng dụng đang dùng. Khả năng hỗ trợ N-types và LOB streaming có thể khác nhau đáng kể giữa các driver.
+This table is a **guideline** and does not replace the mapping documentation of the exact driver/version/schema your application uses. Support for N-types and LOB streaming can vary significantly between drivers.
 
-## 11. Ví dụ tích hợp JDBC thật: parameterized insert và đọc theo luồng
+## 11. Real JDBC integration example: parameterized insert and streaming read
 
-Ví dụ sau là **một method** có thể đặt trong repository/service đã sở hữu `Connection` từ pool hoặc `DataSource`. Nó cần bảng **`multilingual_documents(id, short_code, title, content)`** tương ứng DB/schema thực tế và driver có hỗ trợ national APIs.
+The following example is **a method** that can be placed in a repository/service that already owns a `Connection` from a pool or `DataSource`. It requires a **`multilingual_documents(id, short_code, title, content)`** table matching the real DB/schema and a driver supporting national APIs.
 
 ~~~java
 static void insertNationalText(
@@ -675,11 +675,11 @@ static void insertNationalText(
 }
 ~~~
 
-Đây là snippet **method hoàn chỉnh trong class**, nhưng không phải chương trình có `main`; cần import `java.sql.Connection`, `PreparedStatement`, `SQLException` và `java.io.Reader`. Caller chịu trách nhiệm **giữ `content` mở qua `executeUpdate()`**, sở hữu transaction và đóng `Connection` theo pool lifecycle.
+This is a **complete method snippet inside a class**, not a program with `main`; it requires importing `java.sql.Connection`, `PreparedStatement`, `SQLException`, and `java.io.Reader`. The caller is responsible for **keeping `content` open across `executeUpdate()`**, owning the transaction, and closing the `Connection` per pool lifecycle.
 
-**Không nên dùng method này với mọi vendor một cách mù quáng.** Với SQL Server `nvarchar(max)`, mapping national LOB cần được xác minh qua driver; với PostgreSQL `text`, API phù hợp thường là `setCharacterStream`. Nếu driver từ chối `setNClob`, dùng một implementation mapping đã được thiết kế cho driver ấy, không catch rồi bỏ lỗi silently.
+**Do not use this method blindly across every vendor.** For SQL Server `nvarchar(max)`, national LOB mapping must be verified with the driver; for PostgreSQL `text`, the appropriate API is usually `setCharacterStream`. If a driver rejects `setNClob`, use a mapping implementation designed for that driver rather than catching and silently ignoring the error.
 
-Đọc một row với `NClob`:
+Reading a row with `NClob`:
 
 ~~~java
 static void consumeNationalText(
@@ -715,181 +715,181 @@ static void consumeNationalText(
 }
 ~~~
 
-Đây cũng là **method cho integration với driver thật**, không tự chạy nếu thiếu DB. Cần import `java.io.Writer`, `Reader`, `IOException`, `java.sql.NClob` và các JDBC classes. Caller sở hữu `destination`, nên method **không tự đóng Writer**. Với target DB không hỗ trợ `getNClob`, cần dùng API string/stream theo mapping của driver.
+This is also a **method for integration with a real driver**, and will not run without a DB. It requires importing `java.io.Writer`, `Reader`, `IOException`, `java.sql.NClob`, and the JDBC classes. The caller owns `destination`, so the method **does not close the Writer**. For target DBs that do not support `getNClob`, use a string/stream API according to the driver's mapping.
 
-**Tài nguyên và transaction:** `Reader` từ LOB, `NClob` và `ResultSet` được dùng trong phạm vi còn hợp lệ rồi đóng/free theo thứ tự. Nếu stream rất lớn, dữ liệu đi tới `destination` theo luồng, không bắt buộc materialize vào `String`.
+**Resources and transaction:** `Reader` from the LOB, `NClob`, and `ResultSet` are used while still valid and then closed/freed in order. If the stream is very large, data flows to `destination` as a stream without necessarily materializing into a `String`.
 
-## 12. Null, padding, giới hạn chiều dài và chuyển mã
+## 12. Null, padding, length limits, and transcoding
 
-### 12.1. SQL NULL khác Java null và chuỗi rỗng
+### 12.1. SQL NULL differs from Java null and empty string
 
-Phân biệt:
+Distinguish:
 
-- `statement.setNString(index, "")`: cố ghi chuỗi rỗng (subject to DB semantics).
-- `statement.setNull(index, Types.NVARCHAR)`: cố ghi SQL NULL national string.
-- `statement.setNull(index, Types.NCLOB)`: cố ghi SQL NULL national LOB.
-- `result.getNString(index) == null`: SQL NULL theo mapping và getter.
-- `result.getNClob(index) == null`: cột LOB SQL NULL.
+- `statement.setNString(index, "")`: attempts to write an empty string (subject to DB semantics).
+- `statement.setNull(index, Types.NVARCHAR)`: attempts to write a SQL NULL national string.
+- `statement.setNull(index, Types.NCLOB)`: attempts to write a SQL NULL national LOB.
+- `result.getNString(index) == null`: SQL NULL according to mapping and getter.
+- `result.getNClob(index) == null`: SQL NULL LOB column.
 
-Một số DB biến empty string thành SQL NULL đối với những loại cột. Vì vậy đừng coi empty string luôn khác NULL sau database round trip nếu chưa test DB cụ thể.
+Some DBs turn an empty string into SQL NULL for certain column types. Therefore, do not assume an empty string always stays distinct from NULL after a database round trip without testing the specific DB.
 
 ### 12.2. NCHAR padding
 
-Vì `NCHAR` fixed length, DBMS có thể thêm spaces ở bên phải. Khi dùng fixed-length codes, lưu ý:
+Because `NCHAR` is fixed-length, a DBMS may append trailing spaces on the right. When using fixed-length codes, note:
 
-- `equals` của Java có thể coi `"AB"` khác `"AB      "`.
-- So sánh trong DB có thể áp quy tắc padding/collation riêng, kết quả không giống Java.
-- Không tự xóa mọi whitespace rồi coi hai giá trị kinh doanh chắc chắn tương đương.
-- Nếu định danh/nhãn vốn có độ dài thay đổi, chọn `NVARCHAR` thay vì `NCHAR` có thể dễ hơn.
+- Java's `equals` may consider `"AB"` different from `"AB      "`.
+- Comparisons inside the DB may apply separate padding/collation rules, yielding different results from Java.
+- Do not strip all whitespace automatically and assume two business values are definitely equivalent.
+- If identifiers/labels inherently have variable length, choosing `NVARCHAR` instead of `NCHAR` may be easier.
 
-### 12.3. Chuyển mã và lỗi mất dữ liệu
+### 12.3. Transcoding and data loss errors
 
-N-types báo ý định national-character conversion, nhưng việc lưu chính xác phụ thuộc:
+N-types signal national-character conversion intent, but accurate storage depends on:
 
-- Charset/national character set của database.
-- Driver và cấu hình session/connection.
-- Hệ chữ/code points được database hỗ trợ.
-- Kiểu vật lý, collation và giới hạn cột.
-- Cách bind parameter và cách đọc kết quả.
+- Database charset/national character set.
+- Driver and session/connection configuration.
+- Scripts/code points supported by the database.
+- Physical type, collation, and column limits.
+- How parameters are bound and results are read.
 
-Driver có thể báo `SQLException` hoặc `SQLFeatureNotSupportedException` khi national conversion không được hỗ trợ hay không thể thực hiện an toàn. **Không đổi tất cả lỗi conversion thành việc thay ký tự không biểu diễn được bằng dấu `?`** mà không có sự chấp thuận của sản phẩm.
+The driver may throw `SQLException` or `SQLFeatureNotSupportedException` when national conversion is unsupported or cannot be performed safely. **Do not turn all conversion errors into replacing unrepresentable characters with `?`** without product approval.
 
-### 12.4. Normalization và collation là chuyện riêng
+### 12.4. Normalization and collation are separate concerns
 
-`NCHAR` và `NVARCHAR` không mặc định chuẩn hóa NFC, không tự thực hiện accent-insensitive matching và không quyết định toàn bộ semantics case-folding. Hai Java strings:
+`NCHAR` and `NVARCHAR` do not normalize to NFC by default, do not automatically perform accent-insensitive matching, and do not determine all case-folding semantics. Two Java strings:
 
 ~~~java
 String composed = "\u00E9";
 String decomposed = "e\u0301";
 ~~~
 
-là canonically equivalent nhưng khác code-unit representation. Database collation có thể coi chúng bằng nhau hoặc khác nhau tùy cấu hình; nếu ứng dụng cần một normalized key ổn định, nên chọn policy normalization riêng và kiểm thử cùng collation của DB.
+are canonically equivalent but have different code-unit representations. Database collation may treat them as equal or distinct depending on configuration; if the application needs a stable normalized key, choose a dedicated normalization policy and test alongside DB collation.
 
-## 13. Hiệu năng: khi nào materialize, khi nào stream?
+## 13. Performance: when to materialize, when to stream?
 
-| Dữ liệu | Cách thường phù hợp | Rủi ro nếu chọn sai |
+| Data | Usually suitable approach | Risk if chosen poorly |
 | --- | --- | --- |
-| Tên/nhãn nhỏ | `setNString` / `getNString` | Rất ít, nhưng kiểm tra giới hạn cột |
-| Mô tả dài vừa phải | `setNString` hoặc stream theo driver | Materialize không cần thiết |
-| Nội dung rất lớn | `setNCharacterStream` / `getNCharacterStream` | Load toàn text vào heap |
-| Large object national | `setNClob` / `getNClob` / stream | Quên `free()`, giữ locator sau transaction |
-| Unicode text trên DB không có N-types | `setString` / `getString` hoặc `setCharacterStream` | Cố gọi unsupported API |
+| Short name/label | `setNString` / `getNString` | Very low, though check column limits |
+| Moderately long description | `setNString` or stream depending on driver | Unnecessary materialization |
+| Very large content | `setNCharacterStream` / `getNCharacterStream` | Loading entire text into heap |
+| National large object | `setNClob` / `getNClob` / stream | Forgetting `free()`, keeping locator past transaction |
+| Unicode text on DB without N-types | `setString` / `getString` or `setCharacterStream` | Attempting to call unsupported APIs |
 
-Streaming có thể giảm lượng memory phải cấp phát **ở phía ứng dụng**, nhưng không bảo đảm driver không buffer ở phía trong hoặc database không xử lý thêm. Với dữ liệu lớn, cần benchmark trên driver/DB/version thực tế, có test với nhiều MB và điều kiện network tương tự production.
+Streaming can reduce memory allocation **on the application side**, but does not guarantee the driver does not buffer internally or the database does not perform extra processing. For large data, benchmark on the real driver/DB/version with multi-MB tests and production-like network conditions.
 
-Một số thực hành:
+Some practices:
 
-1. Dùng `Reader` có buffer hợp lý từ `Files.newBufferedReader(...)`.
-2. Đảm bảo stream còn mở cho đến khi `executeUpdate/executeQuery` liên quan hoàn tất.
-3. Đóng stream, statement, resultset trong `try-with-resources`; gọi `NClob.free()` khi không còn dùng.
-4. Không giữ LOB locator vượt transaction và connection lifecycle.
-5. Nếu cần copy kết quả tới file, `Reader.transferTo(Writer)` hoặc loop buffer có thể tránh `StringWriter` khổng lồ.
-6. Không sử dụng `getNString` để load toàn bộ NCLOB hàng GB chỉ để tìm vài ký tự đầu.
-7. Điều chỉnh fetch size/LOB prefetch theo tài liệu driver nếu đây là hot path đã được đo đạc.
+1. Use a reasonably buffered `Reader` from `Files.newBufferedReader(...)`.
+2. Ensure the stream remains open until the associated `executeUpdate/executeQuery` completes.
+3. Close streams, statements, and result sets in `try-with-resources`; call `NClob.free()` when no longer needed.
+4. Do not keep a LOB locator beyond the transaction and connection lifecycle.
+5. If copying results to a file, `Reader.transferTo(Writer)` or a buffer loop can avoid a huge `StringWriter`.
+6. Do not use `getNString` to load an entire multi-GB NCLOB just to inspect the first few characters.
+7. Tune fetch size/LOB prefetch per driver documentation if this is a measured hot path.
 
-### 13.1. Tránh đọc stream nhiều lần
+### 13.1. Avoid reading a stream multiple times
 
-Không phải mọi JDBC `Reader` đều reset/replay được. Nếu cần dùng lại một nội dung nhiều lần:
+Not every JDBC `Reader` can be reset/replayed. If content needs to be used multiple times:
 
-- Thiết kế nguồn phát lại được (file, stream factory) hoặc giữ một bản copy có chủ đích.
-- Không tự giả định `markSupported() == true`.
-- Không đóng stream sau bind rồi lại execute.
-- Nếu statement bị retry sau lỗi mạng, cần tạo **Reader mới** trừ khi driver/source bảo đảm rewind đúng.
+- Design a replayable source (file, stream factory) or keep a deliberate copy.
+- Do not assume `markSupported() == true`.
+- Do not close the stream after binding and then execute.
+- If a statement is retried after a network error, create a **new Reader** unless the driver/source guarantees proper rewind.
 
-Đặc biệt với tác vụ ghi lớn, retry transaction có thể gây ghi trùng; cần idempotency key và chính sách recovery rõ, không chỉ “chạy lại stream”.
+Especially for large write tasks, retrying a transaction can cause duplicate writes; you need an idempotency key and a clear recovery policy, not just "re-running the stream".
 
-## 14. Kiểm tra khả năng driver, schema và dữ liệu thật
+## 14. Verifying driver capabilities, schema, and real data
 
-Trước khi dựa vào national APIs trong production:
+Before relying on national APIs in production:
 
-1. Xác minh driver version hỗ trợ JDK 17+ và DB server hiện dùng.
-2. Tạo bảng thử với national types **theo DDL của DBMS** (không dùng tên `LONGNVARCHAR` như tên cột nếu DB không hỗ trợ).
-3. Chạy insert bằng `setNString` và đọc lại bằng `getNString`.
-4. Chạy stream với `setNCharacterStream` và `getNCharacterStream` trên dữ liệu lớn.
-5. Nếu DB có national LOB, test `createNClob/setNClob/getNClob/free`.
-6. Test SQL NULL và empty string.
-7. Test NCHAR padding, giới hạn length và chuỗi có supplementary characters.
-8. Test emoji, chữ Việt có dấu, Japanese/Han characters và combining marks.
-9. Test SQL injection được ngăn bằng parameter binding, không xây SQL từ input.
-10. Test transaction/rollback, cursor/LOB lifetime và cleanup khi `SQLException` xảy ra.
-11. Xem `ResultSetMetaData.getColumnType/getColumnTypeName` để kiểm chứng mapping.
-12. Benchmark memory/latency với văn bản dài và xác nhận driver streaming hoặc buffering.
+1. Verify the driver version supports JDK 17+ and the DB server in use.
+2. Create a test table with national types **using the DBMS's DDL** (do not use `LONGNVARCHAR` as a column type name if the DB does not support it).
+3. Run inserts with `setNString` and read back with `getNString`.
+4. Test streaming with `setNCharacterStream` and `getNCharacterStream` on large data.
+5. If the DB has national LOBs, test `createNClob/setNClob/getNClob/free`.
+6. Test SQL NULL and empty strings.
+7. Test NCHAR padding, length limits, and strings with supplementary characters.
+8. Test emoji, accented Vietnamese, Japanese/Han characters, and combining marks.
+9. Verify SQL injection is prevented via parameter binding, not building SQL from input.
+10. Test transactions/rollbacks, cursor/LOB lifetimes, and cleanup when `SQLException` occurs.
+11. Inspect `ResultSetMetaData.getColumnType/getColumnTypeName` to verify mapping.
+12. Benchmark memory/latency with long text and verify whether the driver streams or buffers.
 
-### 14.1. Test data Unicode gợi ý
+### 14.1. Suggested Unicode test data
 
-| Dữ liệu | Mục tiêu |
+| Data | Goal |
 | --- | --- |
-| `"Tiếng Việt"` | Dấu tiếng Việt, encoding/normalization |
-| `"日本語"` | Hệ chữ khác Latin |
-| `"🚀"` | Supplementary code point/surrogate pair |
-| `"e\u0301"` | Combining mark khác composed form |
+| `"Tiếng Việt"` | Vietnamese diacritics, encoding/normalization |
+| `"日本語"` | Non-Latin script |
+| `"🚀"` | Supplementary code point / surrogate pair |
+| `"e\u0301"` | Combining mark differing from composed form |
 | `""` | Empty string |
-| SQL NULL | Không có giá trị |
-| Chuỗi có dấu cách cuối | NCHAR padding vs dữ liệu thật |
-| Text lớn nhiều MB | Streaming, timeouts, memory |
+| SQL NULL | Absence of value |
+| String with trailing spaces | NCHAR padding vs real data |
+| Multi-MB large text | Streaming, timeouts, memory |
 
-Với dữ liệu so sánh/khóa, chọn canonical equivalence policy riêng; đừng chỉ assert `String.length()` mà không xem các code points.
+For comparison/key data, choose an explicit canonical equivalence policy; do not merely assert `String.length()` without checking code points.
 
-### 14.2. Xử lý `SQLFeatureNotSupportedException`
+### 14.2. Handling `SQLFeatureNotSupportedException`
 
-Các API national có thể ném exception này nếu driver không hỗ trợ. Chẳng hạn:
+National APIs may throw this exception if unsupported by the driver. For example:
 
 ~~~java
 try {
     statement.setNClob(2, reader);
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Driver không hỗ trợ operation này:
-    // chọn mapping được hỗ trợ trong kiến trúc, không retry mù quáng.
+    // Driver does not support this operation:
+    // choose a mapping supported in the architecture, do not retry blindly.
 }
 ~~~
 
-Đây là **snippet** cần import `java.sql.SQLFeatureNotSupportedException` và các biến đã khởi tạo. Đừng xem đây là tín hiệu có thể an toàn “retry bằng `setString`” với bất kỳ schema nào; nếu cột là national LOB, một cách fallback sai có thể làm hỏng conversion hoặc gây lỗi ngầm.
+This is a **snippet** requiring `import java.sql.SQLFeatureNotSupportedException` and initialized variables. Do not treat this as a signal that you can safely "retry with `setString`" for any schema; if the column is a national LOB, an improper fallback can break conversion or cause silent errors.
 
-Hãy quyết định mapping trên **khả năng driver/schema đã kiểm thử** thay vì fallback ad hoc cho mỗi request.
+Decide on the mapping based on **tested driver/schema capabilities** rather than ad hoc per-request fallbacks.
 
-## 15. Một số lưu ý với `ResultSet.updateNString/updateNClob`
+## 15. Notes on `ResultSet.updateNString/updateNClob`
 
-JDBC cũng cung cấp các updater methods:
+JDBC also provides updater methods:
 
 ~~~java
-result.updateNString("title_n", "Tên mới");
+result.updateNString("title_n", "New title");
 result.updateNClob("article_n", reader);
-// Nếu ResultSet updatable và driver hỗ trợ:
+// If ResultSet is updatable and driver supports it:
 result.updateRow();
 ~~~
 
-Đây là snippet **chỉ dành cho ResultSet có thể update**, với driver hỗ trợ các phương thức tương ứng. `ResultSet` mặc định thường `CONCUR_READ_ONLY`; gọi updater trên resultset read-only có thể ném `SQLException`. `updateNString`/`updateNClob` không có nghĩa mọi ResultSet từ SELECT đều được update.
+This is a snippet **only for updatable ResultSets**, with a driver supporting the corresponding methods. A default `ResultSet` is usually `CONCUR_READ_ONLY`; calling an updater on a read-only result set may throw `SQLException`. `updateNString`/`updateNClob` does not mean every ResultSet from a SELECT can be updated.
 
-Trong code ứng dụng hiện đại, thường dễ rõ semantics hơn khi dùng `UPDATE ... SET ... WHERE ...` với `PreparedStatement` và parameter binding. Việc dùng updatable ResultSet chỉ hợp lý khi ứng dụng cố ý dùng contract ấy và đã kiểm thử với driver.
+In modern application code, semantics are usually clearer when using `UPDATE ... SET ... WHERE ...` with `PreparedStatement` and parameter binding. Using an updatable ResultSet is only justified when the application intentionally uses that contract and has tested it with the driver.
 
-## 16. Phân biệt `NClob` với `Blob`, `Clob`, byte stream và SQLXML
+## 16. Distinguishing `NClob` from `Blob`, `Clob`, byte streams, and SQLXML
 
-| Interface | Loại dữ liệu | Dùng cho |
+| Interface | Data type | Used for |
 | --- | --- | --- |
-| `Blob` | Nhị phân lớn | Hình ảnh, tệp binary, payload không diễn giải theo charset |
-| `Clob` | Văn bản ký tự lớn của SQL character set | Text/character LOB |
-| `NClob` | Văn bản ký tự lớn của **national character set** | National text LOB |
-| `SQLXML` | SQL XML value | Nội dung XML với API XML chuyên biệt |
-| `Reader` | Luồng ký tự Java | Dữ liệu text, không nhất thiết là LOB |
-| `InputStream` | Luồng byte Java | Dữ liệu binary hoặc byte stream với charset do ứng dụng tự quản lý |
+| `Blob` | Large binary | Images, binary files, payloads not interpreted by charset |
+| `Clob` | Large character text of SQL character set | Text/character LOB |
+| `NClob` | Large character text of **national character set** | National text LOB |
+| `SQLXML` | SQL XML value | XML content with specialized XML APIs |
+| `Reader` | Java character stream | Text data, not necessarily a LOB |
+| `InputStream` | Java byte stream | Binary data or byte stream with application-managed charset |
 
-**`NClob` không phải file binary**. Đừng dùng `getBinaryStream` chỉ vì dữ liệu nhiều MB. `Reader` cho phép driver giải mã và trả ký tự Java; `InputStream` cần contract encoding riêng nếu bạn dùng để chứa text.
+**`NClob` is not a binary file.** Do not use `getBinaryStream` just because the data is many MB. `Reader` lets the driver decode and return Java characters; `InputStream` requires a separate encoding contract if you use it to hold text.
 
-Nếu cột là `JSON` native hoặc `XML`, chọn API/driver mapping tương ứng thay vì mặc định dồn vào NCLOB. Với dữ liệu đa ngôn ngữ JSON, một số DB có native JSON hỗ trợ Unicode; cách lưu tối ưu có thể khác national LOB.
+If the column is native `JSON` or `XML`, choose the corresponding API/driver mapping instead of dumping everything into NCLOB by default. For multilingual JSON data, some DBs have native JSON supporting Unicode; the optimal storage choice may differ from a national LOB.
 
-## 17. SQL injection và an toàn dữ liệu
+## 17. SQL injection and data safety
 
-Sử dụng `PreparedStatement` với placeholders và `setNString`/**`setNClob`** là cách truyền **giá trị**, tránh ghép dữ liệu người dùng trực tiếp vào câu SQL.
+Using `PreparedStatement` with placeholders and `setNString`/**`setNClob`** passes **values**, avoiding concatenating user data directly into SQL statements.
 
-Không viết:
+Do not write:
 
 ~~~java
 String sql = "INSERT INTO users(name_n) VALUES (N'" + userInput + "')";
 ~~~
 
-Đây là **anti-pattern**, chưa có xử lý escape và dùng cú pháp national string literal `N'...'` phụ thuộc DBMS. Nó có nguy cơ SQL injection và sai escaping. Không dựa vào ký hiệu `N` trong literal như một cách “tự động an toàn”.
+This is an **anti-pattern**, lacking escaping and relying on DBMS-specific national string literal syntax `N'...'`. It carries risks of SQL injection and improper escaping. Do not rely on the `N` prefix in a literal as a form of "automatic safety".
 
-Nên:
+Instead:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -899,98 +899,98 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Đây là snippet tích hợp DB với `Connection connection`, `userInput` và bảng đã tồn tại. Nếu DB/driver không hỗ trợ national binding, chọn loại cột/binding chuẩn hóa đã được xác nhận; **không** quay lại nối chuỗi SQL.
+This is a DB integration snippet with `Connection connection`, `userInput`, and an existing table. If the DB/driver does not support national binding, choose a verified standard column type/binding; **do not** revert to SQL string concatenation.
 
-### 17.1. Không log dữ liệu nhạy cảm hoặc toàn bộ LOB
+### 17.1. Do not log sensitive data or entire LOBs
 
-Một `NClob` có thể chứa tài liệu nội bộ, dữ liệu cá nhân hoặc nội dung được kiểm soát. Tránh in toàn bộ `getNString`/`getNClob` ra log; dùng ID, kích thước, checksum đã được phê duyệt hoặc metadata phục vụ chẩn đoán. Khi log lỗi driver, chú ý một số exception messages có thể chứa SQL/parameter data.
+An `NClob` may contain internal documents, personal data, or controlled content. Avoid printing the full `getNString`/`getNClob` to logs; use IDs, sizes, approved checksums, or metadata for diagnostics. When logging driver errors, note that some exception messages may contain SQL/parameter data.
 
-Không giữ LOB locator trong cache toàn cục hoặc truyền qua serialization của API response. Thường cần chuyển dữ liệu thành cấu trúc application-level đã xác định, hoặc stream trong response khi transaction/resource còn hợp lệ.
+Do not keep LOB locators in a global cache or pass them through API response serialization. You should usually convert data into a defined application-level structure, or stream it in the response while the transaction/resource is still valid.
 
-## 18. Lỗi phổ biến và cách sửa
+## 18. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Proper approach |
 | --- | --- | --- |
-| Nghĩ Java có class `NString` | Hiểu sai JDBC mapping | Dùng `String` và `setNString/getNString` |
-| Nghĩ tất cả DB phải có DDL `LONGNVARCHAR` | SQL syntax fail | Xem JDBC type là loại logic, map theo DB |
-| Dùng SQL Server `ntext` cho schema mới | Phụ thuộc kiểu **deprecated** | Dùng `nvarchar(max)` |
-| Nghĩ Unicode chỉ lưu được trong N-types | Chọn schema không cần thiết | Xem charset/mapping: PostgreSQL UTF-8 `text` |
-| Gọi `setNClob` trên driver không hỗ trợ | `SQLFeatureNotSupportedException` | Dùng driver/schema có khả năng phù hợp |
-| Đóng Reader trước `executeUpdate` | Stream có thể chưa được driver đọc | Giữ Reader mở tới khi execute xong |
-| Truyền byte length vào overload ký tự | Sai số length / conversion | Phân biệt byte, UTF-16 units và JDBC chars |
-| `getNString` cho NCLOB cực lớn | RAM/GC tăng mạnh | `getNClob/getNCharacterStream` và stream |
-| Quên `NClob.free()` | LOB resource tồn tại lâu, có thể leak | `try/finally` giải phóng |
-| Gọi `NClob.getCharacterStream()` sau `free()` | `SQLException` | Đọc trước, free sau |
-| Giữ `NClob` sau transaction | Locator/resource không còn hợp lệ | Consume trong transaction scope |
-| Cho rằng `NVARCHAR(n)` luôn cho n Unicode code points | Truncation/limit sai | Xem length semantics của DB/driver |
-| Dùng `String.length()` như số glyph | Sai với emoji/composing marks | Chọn code units/code points/graphemes |
-| Tự `trim` mọi `NCHAR` khi đọc | Mất whitespace có nghĩa | Có business policy padding |
-| Nghĩ `NVARCHAR` tự normalize NFC | Unique keys/so sánh sai | Normalization và collation riêng |
-| Dùng `updateNClob` với read-only ResultSet | `SQLException` | PreparedStatement UPDATE hoặc updatable ResultSet |
-| Dùng `setUnicodeStream` cũ | API **deprecated** | `setCharacterStream`/national APIs phù hợp |
-| Tạo SQL bằng cách nối input Unicode | SQL injection/encoding lỗi | Parameterized `PreparedStatement` |
-| Dùng mock và tuyên bố đã test DB thật | Kết luận sai về driver | Integration test với schema/DB/driver |
+| Thinking Java has an `NString` class | Misunderstanding JDBC mapping | Use `String` and `setNString/getNString` |
+| Thinking all DBs must have `LONGNVARCHAR` DDL | SQL syntax failure | Treat the JDBC type as a logical type, map per DB |
+| Using SQL Server `ntext` for new schemas | Relying on a **deprecated** type | Use `nvarchar(max)` |
+| Thinking Unicode can only be stored in N-types | Choosing unnecessary schemas | Check charset/mapping: PostgreSQL UTF-8 `text` |
+| Calling `setNClob` on an unsupported driver | `SQLFeatureNotSupportedException` | Use a driver/schema with matching capabilities |
+| Closing Reader before `executeUpdate` | Stream may not have been read by driver | Keep Reader open until execute finishes |
+| Passing byte length to character overload | Wrong length / conversion error | Distinguish bytes, UTF-16 units, and JDBC chars |
+| `getNString` for huge NCLOB | High RAM/GC spike | `getNClob/getNCharacterStream` and stream |
+| Forgetting `NClob.free()` | LOB resource persists, potential leak | Release in `try/finally` |
+| Calling `NClob.getCharacterStream()` after `free()` | `SQLException` | Read first, free after |
+| Holding `NClob` past transaction | Locator/resource becomes invalid | Consume within transaction scope |
+| Assuming `NVARCHAR(n)` always allows n Unicode code points | Wrong truncation/limits | Check DB/driver length semantics |
+| Using `String.length()` as glyph count | Wrong for emoji/combining marks | Choose code units/code points/graphemes |
+| Automatically `trim`ming every `NCHAR` on read | Loses meaningful whitespace | Have a business policy for padding |
+| Thinking `NVARCHAR` auto-normalizes to NFC | Wrong unique keys/comparisons | Separate normalization and collation |
+| Using `updateNClob` with read-only ResultSet | `SQLException` | PreparedStatement UPDATE or updatable ResultSet |
+| Using legacy `setUnicodeStream` | **Deprecated** API | Appropriate `setCharacterStream`/national APIs |
+| Building SQL by concatenating Unicode input | SQL injection / encoding errors | Parameterized `PreparedStatement` |
+| Using a mock and claiming real DB was tested | Wrong conclusions about driver | Integration test with schema/DB/driver |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Câu 1.** `NCHAR` khác `NVARCHAR` thế nào?
+**Question 1.** How does `NCHAR` differ from `NVARCHAR`?
 
-**Trả lời:** `NCHAR` là national character fixed-length, có thể padding; `NVARCHAR` là variable-length. Chi tiết độ dài và comparison/padding phụ thuộc DBMS.
+**Answer:** `NCHAR` is fixed-length national character and may pad; `NVARCHAR` is variable-length. Details of length and comparison/padding depend on the DBMS.
 
-**Câu 2.** `LONGNVARCHAR` có bắt buộc là tên kiểu SQL của mọi database không?
+**Question 2.** Must `LONGNVARCHAR` be the SQL type name in every database?
 
-**Trả lời:** Không. Đây là kiểu JDBC logic. DBMS có thể dùng `nvarchar(max)`, `NCLOB` hoặc cách lưu khác tùy schema/driver.
+**Answer:** No. It is a logical JDBC type. A DBMS may use `nvarchar(max)`, `NCLOB`, or another storage mechanism depending on schema/driver.
 
-**Câu 3.** Java dùng class nào để ghi national Unicode text ngắn?
+**Question 3.** Which Java class is used to write short national Unicode text?
 
-**Trả lời:** Vẫn là `String`, thường bind qua `PreparedStatement.setNString(...)`; không có class `NString` chuẩn riêng.
+**Answer:** Still `String`, typically bound via `PreparedStatement.setNString(...)`; there is no separate standard `NString` class.
 
-**Câu 4.** Khi gửi một `Reader` lớn bằng `setNClob(index, reader)`, có thể đóng Reader ngay sau set nhưng trước execute không?
+**Question 4.** When sending a large `Reader` with `setNClob(index, reader)`, can you close the Reader right after set but before execute?
 
-**Trả lời:** Không nên. Driver có thể tiêu thụ stream tại `executeUpdate()`. Giữ Reader còn mở qua execute và đóng khi hoàn tất.
+**Answer:** You should not. The driver may consume the stream during `executeUpdate()`. Keep the Reader open across execute and close it when finished.
 
-**Câu 5.** `ResultSet.getNClob(...)` trả SQL NULL thì kết quả là gì?
+**Question 5.** What is the result when `ResultSet.getNClob(...)` returns SQL NULL?
 
-**Trả lời:** `null`. Với non-null LOB, đọc trong lifetime hợp lệ rồi gọi `free()` để giải phóng resource.
+**Answer:** `null`. For a non-null LOB, read within its valid lifetime and then call `free()` to release resources.
 
-**Câu 6.** Có thể gọi `NClob.getCharacterStream()` sau `free()` không?
+**Question 6.** Can `NClob.getCharacterStream()` be called after `free()`?
 
-**Trả lời:** Không. Object đã giải phóng có thể ném `SQLException` theo hợp đồng.
+**Answer:** No. A freed object may throw `SQLException` per the contract.
 
-**Câu 7.** Vì sao `NClob.length()` không được tự giả định luôn bằng `String.length()` trong mọi DB?
+**Question 7.** Why must `NClob.length()` not be assumed to always equal `String.length()` across every DB?
 
-**Trả lời:** JDBC và DBMS có khái niệm SQL character/LOB length; Java `String.length()` đếm UTF-16 code units. Test double có thể trùng, nhưng length semantics thực tế phải kiểm tra driver/DB.
+**Answer:** JDBC and DBMSs have SQL character/LOB length concepts; Java `String.length()` counts UTF-16 code units. A test double may match, but real length semantics must be checked per driver/DB.
 
-**Câu 8.** PostgreSQL UTF-8 có nhất thiết dùng `NVARCHAR`/`NCLOB` mới lưu được tiếng Việt không?
+**Question 8.** Does PostgreSQL UTF-8 strictly require `NVARCHAR`/`NCLOB` to store Vietnamese?
 
-**Trả lời:** Không. `varchar` và `text` trong database UTF-8 lưu Unicode. Chọn API JDBC theo driver/schema.
+**Answer:** No. `varchar` and `text` in a UTF-8 database store Unicode. Choose JDBC APIs according to the driver/schema.
 
-**Câu 9.** Khi đọc NCHAR xuất hiện dấu cách cuối, có nên `trim()` vô điều kiện không?
+**Question 9.** When reading `NCHAR` and encountering trailing spaces, should you unconditionally `trim()`?
 
-**Trả lời:** Không. Cần phân biệt padding của fixed-length column với whitespace hợp lệ của dữ liệu và theo business policy.
+**Answer:** No. You need to distinguish fixed-length column padding from valid data whitespace and follow business policy.
 
-**Câu 10.** `setNString` có tự bảo vệ khỏi SQL injection không nếu mã nguồn vẫn nối giá trị vào câu SQL?
+**Question 10.** Does `setNString` automatically protect against SQL injection if the source code still concatenates values into the SQL string?
 
-**Trả lời:** `setNString` chỉ bảo vệ khi dùng **parameter binding của PreparedStatement**. Nếu tự nối input để tạo SQL literal, injection vẫn có thể xảy ra.
+**Answer:** `setNString` only protects when using **`PreparedStatement` parameter binding**. If you concatenate input to build SQL literals, injection can still occur.
 
-**Câu 11.** Các phương thức `setNClob/getNClob` có được bảo đảm driver nào cũng hỗ trợ không?
+**Question 11.** Are `setNClob/getNClob` guaranteed to be supported by every driver?
 
-**Trả lời:** Không. JDBC có chuẩn API nhưng driver/DB có thể không hỗ trợ national LOB và ném `SQLFeatureNotSupportedException`. Cần integration test.
+**Answer:** No. JDBC defines the standard API, but a driver/DB may not support national LOBs and may throw `SQLFeatureNotSupportedException`. Integration testing is required.
 
-**Câu 12.** Vì sao chương trình `NationalTextDemo` chạy không cần database mà không chứng minh driver của hệ thống production hoạt động?
+**Question 12.** Why doesn't the `NationalTextDemo` program running without a database prove that the production system's driver works?
 
-**Trả lời:** Nó dùng dynamic proxies trong RAM để kiểm tra cách gọi API và vòng đời resource, **không có DB session/roundtrip/conversion thật**. Cần test với driver và database tương ứng.
+**Answer:** It uses dynamic proxies in RAM to check API calls and resource lifecycle, **with no real DB session/round-trip/conversion**. You must test with the corresponding driver and database.
 
-**Tóm tắt:** `NCHAR`, `NVARCHAR`, `LONGNVARCHAR` và `NCLOB` là **kiểu national character trong JDBC**. Dùng `String` và `setNString/getNString` cho text ngắn; `Reader` và `setNCharacterStream/getNCharacterStream` cho text dài; `NClob` và `setNClob/getNClob/free` cho national LOB khi DB/driver hỗ trợ. Khác biệt SQL type logic với DDL vendor-specific, tránh kiểu deprecated như SQL Server `ntext`, quản lý stream/LOB đúng lifecycle và kiểm thử Unicode trên database thật trước khi đưa vào production.
+**Summary:** `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, and `NCLOB` are **national character types in JDBC**. Use `String` and `setNString/getNString` for short text; `Reader` and `setNCharacterStream/getNCharacterStream` for long text; `NClob` and `setNClob/getNClob/free` for national LOBs when supported by the DB/driver. Distinguish logical SQL types from vendor-specific DDL, avoid deprecated types like SQL Server `ntext`, manage stream/LOB lifecycles properly, and test Unicode against a real database before deploying to production.
 
-### Tài liệu tham khảo chính thức, còn hiện hành
+### Official, current references
 
 - [Oracle Java SE 26 — `Types`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, `NCLOB`.
-- [Oracle Java SE 26 — `JDBCType`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/JDBCType.html): các `SQLType` enum.
+- [Oracle Java SE 26 — `JDBCType`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/JDBCType.html): `SQLType` enum constants.
 - [Oracle Java SE 26 — `PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setNString`, `setNCharacterStream`, `setNClob`.
 - [Oracle Java SE 26 — `ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getNString`, `getNClob`, `getNCharacterStream`.
 - [Oracle Java SE 26 — `Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createNClob`.
-- [Oracle Java SE 26 — `NClob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/NClob.html): national LOB, lifecycle và `free`.
+- [Oracle Java SE 26 — `NClob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/NClob.html): national LOB, lifecycle, and `free`.
 - [Microsoft Learn — National Character Set Support in JDBC Driver for SQL Server](https://learn.microsoft.com/en-us/sql/connect/jdbc/national-character-set-support): national JDBC getters/setters/updaters.
-- [Microsoft Learn — Understanding Data Type Differences](https://learn.microsoft.com/en-us/sql/connect/jdbc/understanding-data-type-differences): `nchar`, `nvarchar` và tránh `ntext` deprecated.
-- [PostgreSQL Documentation — Character Types](https://www.postgresql.org/docs/current/datatype-character.html): Unicode text trong `character varying` và `text`.
+- [Microsoft Learn — Understanding Data Type Differences](https://learn.microsoft.com/en-us/sql/connect/jdbc/understanding-data-type-differences): `nchar`, `nvarchar`, and avoiding deprecated `ntext`.
+- [PostgreSQL Documentation — Character Types](https://www.postgresql.org/docs/current/datatype-character.html): Unicode text in `character varying` and `text`.

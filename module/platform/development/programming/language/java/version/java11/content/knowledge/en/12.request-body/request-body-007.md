@@ -1,16 +1,16 @@
-# `BodyPublishers.fromPublisher` với `Flow.Publisher<ByteBuffer>` trong Java 11+
+# `BodyPublishers.fromPublisher` with `Flow.Publisher<ByteBuffer>` in Java 11+
 
-## 1. Mục đích: dùng nguồn dữ liệu theo luồng làm HTTP request body
+## 1. Purpose: Using a Streaming Data Source as an HTTP Request Body
 
-Từ **Java 11**, HTTP Client chuẩn trong `java.net.http` có thể gửi nội dung của một HTTP request từ `HttpRequest.BodyPublisher`. Khi dữ liệu của ứng dụng đã được tạo theo mô hình **Reactive Streams** của `java.util.concurrent.Flow` (chẳng hạn pipeline tạo các khối byte theo nhu cầu), ta có thể dùng **`HttpRequest.BodyPublishers.fromPublisher(...)`** để chuyển nguồn đó thành request body.
+Starting in **Java 11**, the standard HTTP Client in `java.net.http` can send an HTTP request's content from an `HttpRequest.BodyPublisher`. When application data is already produced using the **Reactive Streams** model of `java.util.concurrent.Flow` (for example, a pipeline producing byte chunks on demand), you can use **`HttpRequest.BodyPublishers.fromPublisher(...)`** to turn that source into a request body.
 
-Khác với việc gom toàn bộ dữ liệu vào một `byte[]` hoặc `String` trước khi gửi, `Flow.Publisher<ByteBuffer>` có thể **phát lần lượt các `ByteBuffer`**. HTTP client đóng vai trò subscriber và lấy dữ liệu theo cơ chế **demand/backpressure**: subscriber chỉ định bao nhiêu *buffer item* nó sẵn sàng nhận, còn publisher không được gửi vượt số lượng đã yêu cầu. Điều này giúp thiết kế đường truyền phù hợp với nguồn phát theo khối, nhưng **không tự động bảo đảm** bộ nhớ ít, không blocking hoặc không lỗi — các đặc tính đó vẫn phụ thuộc cách viết publisher.
+Unlike gathering all data into a single `byte[]` or `String` before sending, a `Flow.Publisher<ByteBuffer>` can **emit `ByteBuffer` chunks sequentially**. The HTTP client acts as the subscriber and pulls data through **demand/backpressure**: the subscriber specifies how many *buffer items* it is ready to accept, and the publisher must not send more than requested. This helps design pipelines suited to chunked producers, though it **does not automatically guarantee** low memory usage, non-blocking execution, or bug-free behavior—those properties still depend on how the publisher is written.
 
-Chủ đề này thuộc nhóm **request body**: ta đang nói về *dữ liệu client gửi lên server* qua `POST`, `PUT` hoặc một method khác cho phép body, **không phải** publisher nhận response body từ server.
+This topic belongs to the **request body** group: we are talking about *data the client sends to the server* via `POST`, `PUT`, or another method allowing a body, **not** a publisher receiving a response body from the server.
 
-## 2. Hai overload hiện hành và ý nghĩa `contentLength`
+## 2. Two Current Overloads and the Meaning of `contentLength`
 
-Các chữ ký Java 11 (vẫn có trên JDK hiện đại):
+Java 11 signatures (still present on modern JDKs):
 
 ```java
 HttpRequest.BodyPublisher fromPublisher(
@@ -21,36 +21,36 @@ HttpRequest.BodyPublisher fromPublisher(
         long contentLength)
 ```
 
-| Lời gọi | `BodyPublisher.contentLength()` | Khi sử dụng |
+| Call | `BodyPublisher.contentLength()` | When to use |
 | --- | --- | --- |
-| `BodyPublishers.fromPublisher(source)` | `-1` — số byte **chưa biết** | Dữ liệu được tạo dần, không biết trước tổng số byte. |
-| `BodyPublishers.fromPublisher(source, length)` | `length` — **số byte chính xác, dương** | Nguồn bảo đảm tổng byte được phát đúng bằng `length`. |
+| `BodyPublishers.fromPublisher(source)` | `-1` — byte count **unknown** | Data is produced incrementally and total bytes are not known upfront. |
+| `BodyPublishers.fromPublisher(source, length)` | `length` — **exact, positive byte count** | The source guarantees total emitted bytes equal `length`. |
 
-**Quan trọng:**
+**Important:**
 
-- Trong overload hai tham số, `contentLength` phải **lớn hơn 0**. Giá trị `0` hoặc số âm gây `IllegalArgumentException` ngay khi gọi phương thức. Nếu cần body rỗng, dùng `BodyPublishers.noBody()`.
-- `length` là **tổng số byte thực** của tất cả `ByteBuffer` được phát, **không phải** số `ByteBuffer`, số ký tự, số lần `onNext` hay `String.length()`.
-- Khi không biết độ dài, `contentLength() == -1` báo rằng độ dài chưa xác định. Không tự điền một độ dài ước tính hoặc tự đặt `Content-Length` không khớp.
-- Nếu khai báo độ dài cố định nhưng publisher phát ít hoặc nhiều byte hơn, quá trình gửi không đáp ứng hợp đồng và có thể thất bại. Không dựa vào một loại exception hay HTTP status cố định để xem lệch số byte là bình thường.
-- `BodyPublisher.contentLength()` là thông tin **trước/lúc gửi**, không phải thống kê được cập nhật dần sau mỗi buffer; giá trị phải ổn định.
+- In the two-parameter overload, `contentLength` must be **greater than 0**. `0` or negative values throw `IllegalArgumentException` immediately when calling the method. If you need an empty body, use `BodyPublishers.noBody()`.
+- `length` is the **actual total number of bytes** across all emitted `ByteBuffer`s, **not** the number of `ByteBuffer`s, characters, `onNext` calls, or `String.length()`.
+- When length is unknown, `contentLength() == -1` indicates the length is unspecified. Do not supply an estimated length or manually set a mismatched `Content-Length`.
+- If a fixed length is declared yet the publisher emits fewer or more bytes, transmission violates the contract and may fail. Do not rely on one fixed exception type or HTTP status to treat a byte-count mismatch as harmless.
+- `BodyPublisher.contentLength()` is **pre-/at-send** information, not a statistic updated after each buffer; the value must remain constant.
 
-Phương thức này là **adapter**: nó **không tự mã hóa** dữ liệu đầu vào, không tự biết đó là JSON và không tự gọi server. Nếu dữ liệu là text, hãy biến thành byte với charset rõ ràng trước khi xuất `ByteBuffer`. `Content-Type` cần được đặt độc lập theo hợp đồng API.
+This method is an **adapter**: it **does not automatically encode** input data, know whether it is JSON, or call the server. If the data is text, convert it into bytes with an explicit charset before emitting `ByteBuffer`s. `Content-Type` must be set independently per the API contract.
 
-## 3. Luồng dữ liệu và vai trò của `Flow`
+## 3. Data Flow and the Role of `Flow`
 
-Mô hình cơ bản:
+Basic model:
 
 ```text
-Nguồn dữ liệu
+Data source
      |
      v
 Flow.Publisher<ByteBuffer>  -- onSubscribe -->
      |                            |
      |                    HTTP Client subscriber
-     |                    request(n) = nhu cầu n buffer
+     |                    request(n) = demand for n buffers
      +------ onNext(ByteBuffer) <---+
      +------ onNext(ByteBuffer) <---+
-     +------ onComplete() hoặc onError()
+     +------ onComplete() or onError()
      |
 BodyPublishers.fromPublisher(...)
      |
@@ -59,31 +59,31 @@ HttpRequest.Builder.POST(bodyPublisher)
 HttpClient.send(...) / sendAsync(...)
 ```
 
-Sơ đồ là mô tả **vai trò và tín hiệu logic**, không phải lời khẳng định rằng `fromPublisher(...)` ngay lập tức đăng ký/đọc nguồn. Thực tế publisher được HTTP client **subscribe khi cần truyền request body**; việc gọi `fromPublisher(...)` hoặc `build()` chỉ chuẩn bị request.
+The diagram illustrates **roles and logical signals**, not an assertion that `fromPublisher(...)` immediately subscribes to or reads the source. In practice, the publisher is **subscribed to by the HTTP client when the request body needs to be transmitted**; calling `fromPublisher(...)` or `build()` only prepares the request.
 
-Các thành phần:
+Components:
 
-1. **`Flow.Publisher<ByteBuffer>`** tạo các mảnh byte. Có thể là nguồn tự viết hoặc một thư viện Reactive Streams tương thích `Flow`.
-2. **`Flow.Subscriber<? super ByteBuffer>`** nhận các mảnh: `onSubscribe`, `onNext`, `onError`, `onComplete`.
-3. **`Flow.Subscription`** là kênh điều khiển: `request(n)` để xin thêm item và `cancel()` để hủy.
-4. **`HttpRequest.BodyPublisher`** kế thừa `Flow.Publisher<ByteBuffer>`, đồng thời bổ sung `contentLength()` để HTTP client biết độ dài nếu có.
-5. **HTTP client** tiêu thụ body khi gửi request, có thể hủy subscription vì lỗi, và có thể subscribe lại nếu phải gửi lại body do tình huống xác thực/chuyển hướng/gửi lại.
+1. **`Flow.Publisher<ByteBuffer>`** produces byte chunks. It can be a custom source or a `Flow`-compatible Reactive Streams library.
+2. **`Flow.Subscriber<? super ByteBuffer>`** receives chunks: `onSubscribe`, `onNext`, `onError`, `onComplete`.
+3. **`Flow.Subscription`** is the control channel: `request(n)` to ask for more items and `cancel()` to cancel.
+4. **`HttpRequest.BodyPublisher`** extends `Flow.Publisher<ByteBuffer>`, adding `contentLength()` so the HTTP client knows the length if available.
+5. **HTTP client** consumes the body when sending the request, can cancel the subscription on error, and can re-subscribe if the body must be resent for auth/redirects/retries.
 
-`request(n)` đếm **số lần gọi `onNext(ByteBuffer)`**, không đếm byte. Ví dụ hai buffer lần lượt dài 4 và 5 byte là **hai item**, nhưng tổng content length là **9 byte**. Khi subscriber gọi `request(1)`, publisher chỉ được phát thêm tối đa **một** item trước khi nhận demand tiếp theo.
+`request(n)` counts **the number of `onNext(ByteBuffer)` calls**, not bytes. For example, two buffers of 4 and 5 bytes respectively are **two items**, while total content length is **9 bytes**. When a subscriber calls `request(1)`, the publisher may emit at most **one** more item before receiving further demand.
 
-Publisher phải gửi đúng trình tự tín hiệu của `Flow`, không phát quá demand, phát không quá một tín hiệu kết thúc (`onComplete` hoặc `onError`), và chấp nhận việc subscriber hủy. Nếu `request(n)` được gọi với `n <= 0`, subscriber phải nhận `onError` với `IllegalArgumentException`. Không dùng vòng lặp đẩy dữ liệu vô hạn mà bỏ qua `Subscription.request(...)`.
+The publisher must emit `Flow` signals in valid sequence, never exceed demand, emit at most one terminal signal (`onComplete` or `onError`), and honor subscriber cancellation. If `request(n)` is called with `n <= 0`, the subscriber must receive `onError` with `IllegalArgumentException`. Never use an unbounded loop pushing data while ignoring `Subscription.request(...)`.
 
-## 4. Ví dụ Java hoàn chỉnh: publisher phát hai `ByteBuffer`, body có/không có độ dài
+## 4. Complete Java Example: Publisher Emitting Two `ByteBuffer`s, With/Without Known Length
 
-Ví dụ sau chạy **không cần mạng**: nó tạo một publisher đơn giản, bọc bằng `fromPublisher`, xây `HttpRequest` và dùng một subscriber minh họa để xem các chunk. Không có `HttpClient.send(...)`, nên output ổn định và không phụ thuộc server.
+The following example runs **without a network**: it builds a simple publisher, wraps it with `fromPublisher`, constructs an `HttpRequest`, and uses an illustrative subscriber to inspect the chunks. There is no `HttpClient.send(...)`, so output is deterministic and server-independent.
 
-Nguồn phát hai phần của chuỗi `Xin chào` bằng UTF-8:
+The source emits two parts of the string `Xin chào` in UTF-8:
 
-- `"Xin "`: 4 byte.
-- `"chào"`: 5 byte (ký tự `à` chiếm 2 byte UTF-8).
-- Tổng cộng: **9 byte**, nhưng chỉ có **2 buffer item**.
+- `"Xin "`: 4 bytes.
+- `"chào"`: 5 bytes (`à` takes 2 UTF-8 bytes).
+- Total: **9 bytes**, across only **2 buffer items**.
 
-Tạo tệp **`FromPublisherDemo.java`**:
+Create the file **`FromPublisherDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -122,12 +122,12 @@ public class FromPublisherDemo {
                 request.headers().firstValue("Content-Type")
                         .orElse("missing"));
 
-        // Kiểm tra publisher trực tiếp, KHÔNG gửi HTTP.
+        // Inspect publisher directly, WITHOUT sending HTTP.
         source.subscribe(new RecordingSubscriber());
     }
 
-    // Demo tuần tự, đồng bộ: nguồn phát lại được ở mỗi subscribe.
-    // Production publisher phải xử lý an toàn cả luồng đồng thời/lỗi/cancel.
+    // Sequential, synchronous demo: source can replay on each subscribe.
+    // Production publishers must safely handle concurrency, errors, and cancellation.
     private static final class TwoChunkPublisher
             implements Flow.Publisher<ByteBuffer> {
         private final byte[][] parts;
@@ -161,11 +161,11 @@ public class FromPublisherDemo {
                         return;
                     }
 
-                    // Tránh tràn long khi cộng dồn demand.
+                    // Avoid long overflow when accumulating demand.
                     demand = Long.MAX_VALUE - demand < n
                             ? Long.MAX_VALUE : demand + n;
 
-                    // Subscriber có thể request tiếp từ trong onNext.
+                    // Subscriber may request again from inside onNext.
                     if (draining) {
                         return;
                     }
@@ -174,7 +174,7 @@ public class FromPublisherDemo {
                         while (!terminated && demand > 0
                                 && next < parts.length) {
                             demand--;
-                            // Mỗi subscription nhận các ByteBuffer mới.
+                            // Each subscription gets fresh ByteBuffers.
                             byte[] bytes = parts[next++].clone();
                             subscriber.onNext(ByteBuffer.wrap(bytes));
                         }
@@ -233,14 +233,14 @@ public class FromPublisherDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17+** (các API được dùng cũng tương thích Java 11):
+Compile and run with **JDK 17+** (APIs used are also Java 11-compatible):
 
 ```bash
 javac FromPublisherDemo.java
 java FromPublisherDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 unknownLength=-1
@@ -252,20 +252,20 @@ chunks=2
 text=Xin chào
 ```
 
-**Từng bước:**
+**Step by step:**
 
-1. `source` chứa **hai** mảng byte nội bộ; mỗi lần `subscribe(...)` tạo một `Flow.Subscription` mới, vì vậy không dùng lại một subscription đã tiêu thụ.
-2. `unknown.contentLength() == -1` vì overload một tham số không biết trước số byte.
-3. `exact.contentLength() == 9` vì đã cung cấp tổng byte UTF-8 chính xác. Đây **không** phải hai item hay `"Xin chào".length()`.
-4. `request.bodyPublisher().isPresent()` trả `true` vì builder đã gọi `POST(exact)`. Request chưa được gửi; chưa có phản hồi.
-5. `RecordingSubscriber` gọi `request(1)` ở `onSubscribe` và sau mỗi `onNext`. Publisher phát từng buffer theo demand. Bộ thu ghép các byte thành `Xin chào` rồi nhận `onComplete`.
-6. Các byte của mỗi buffer được sao chép để không giữ tham chiếu tới buffer đã phát. Điều này còn hỗ trợ tạo dữ liệu mới khi subscribe lại.
+1. `source` holds **two** internal byte arrays; each `subscribe(...)` creates a fresh `Flow.Subscription`, avoiding reuse of an already-consumed subscription.
+2. `unknown.contentLength() == -1` because the one-parameter overload does not know the byte count upfront.
+3. `exact.contentLength() == 9` because the exact UTF-8 byte total was provided. This is **not** two items or `"Xin chào".length()`.
+4. `request.bodyPublisher().isPresent()` returns `true` because the builder called `POST(exact)`. The request has not been sent; there is no response yet.
+5. `RecordingSubscriber` calls `request(1)` in `onSubscribe` and after each `onNext`. The publisher emits one buffer at a time per demand. The collector joins the bytes into `Xin chào` and then receives `onComplete`.
+6. Each buffer's bytes are cloned so no reference to an emitted buffer is retained. This also supports generating fresh data on re-subscription.
 
-**Giới hạn có chủ ý của ví dụ:** `TwoChunkPublisher` hoạt động đồng bộ, tuần tự để minh họa giao thức và backpressure. Nó **không phải** mẫu publisher hoàn chỉnh dùng cho nhiều luồng đồng thời hay nguồn I/O bất đồng bộ. Trong hệ thống thật, việc cộng dồn demand, serialize các tín hiệu, xử lý lỗi từ nguồn, cancellation, scheduler và vòng đời buffer phải được thiết kế theo Reactive Streams/`Flow`.
+**Intentional limitation of the example:** `TwoChunkPublisher` runs synchronously and sequentially to demonstrate the protocol and backpressure. It is **not** a complete publisher template for concurrent threads or async I/O sources. In real systems, demand accumulation, signal serialization, source error handling, cancellation, schedulers, and buffer lifecycles must follow Reactive Streams/`Flow`.
 
-## 5. Gửi request thực tế
+## 5. Sending Real Requests
 
-Trong ứng dụng, dùng `BodyPublisher` từ `fromPublisher` như các publisher khác:
+In an application, use a `BodyPublisher` from `fromPublisher` like any other publisher:
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
@@ -283,77 +283,77 @@ HttpResponse<String> response = client.send(
 System.out.println(response.statusCode());
 ```
 
-Đây là **đoạn mã minh họa đặt bên trong phương thức có thể xử lý/khai báo `IOException` và `InterruptedException`**, với biến `source` đã có; cần import `java.net.http.HttpClient`, `HttpResponse`, `HttpRequest`, `URI` và `StandardCharsets`. Không phải chương trình độc lập. Khi chạy, đoạn này **có kết nối mạng thật**; kết quả không cố định vì phụ thuộc API, TLS, authentication, lỗi mạng, trạng thái server và nội dung publisher.
+This is an **illustrative code snippet placed inside a method that handles/declares `IOException` and `InterruptedException`**, with `source` already defined; it requires imports for `java.net.http.HttpClient`, `HttpResponse`, `HttpRequest`, `URI`, and `StandardCharsets`. It is not a standalone program. When run, this snippet **makes a real network connection**; the result is not fixed because it depends on the API, TLS, authentication, network errors, server state, and publisher contents.
 
-`HttpClient.sendAsync(request, handler)` cũng nhận request tương tự và trả `CompletableFuture<HttpResponse<T>>`. Việc **không đồng bộ của HTTP client** không tự làm cho publisher tự viết trở nên non-blocking hoặc thread-safe. Nếu `publisher.subscribe(...)` hoặc quá trình phát buffer làm công việc chặn lâu, điều đó có thể ảnh hưởng throughput và luồng thực thi; cần kiến trúc phù hợp.
+`HttpClient.sendAsync(request, handler)` accepts the same request and returns `CompletableFuture<HttpResponse<T>>`. The **asynchronous nature of the HTTP client** does not automatically make a custom publisher non-blocking or thread-safe. If `publisher.subscribe(...)` or buffer emission performs long blocking work, that can hurt throughput and execution threads; design the architecture accordingly.
 
-## 6. Backpressure: phải hiểu `request(n)` đúng đơn vị
+## 6. Backpressure: Understanding `request(n)` in the Right Units
 
-Trong `Flow`, một lần `onNext(ByteBuffer)` là **một item**; số byte của item bằng `buffer.remaining()` tại thời điểm được giao. Ví dụ:
+In `Flow`, one `onNext(ByteBuffer)` call is **one item**; the item's byte count equals `buffer.remaining()` at handoff time. For example:
 
 ```text
-Subscriber gọi request(1)
-Publisher phát buffer A: 4 byte
-Subscriber gọi request(1)
-Publisher phát buffer B: 5 byte
-Publisher gọi onComplete()
-Tổng: 2 item, 9 byte
+Subscriber calls request(1)
+Publisher emits buffer A: 4 bytes
+Subscriber calls request(1)
+Publisher emits buffer B: 5 bytes
+Publisher calls onComplete()
+Total: 2 items, 9 bytes
 ```
 
-Không thể suy ra rằng `request(9)` nghĩa là xin 9 byte. Nó cho phép tối đa 9 **item**, có thể tương ứng lượng byte rất khác nhau tùy kích thước từng buffer. Cần giới hạn cả số item và tổng byte đang giữ trong RAM khi thiết kế pipeline lớn.
+Do not deduce that `request(9)` asks for 9 bytes. It authorizes up to 9 **items**, which can correspond to vastly different byte volumes depending on individual buffer sizes. Bound both item counts and total bytes held in RAM when designing large pipelines.
 
-**Những quy tắc của `Flow.Subscription` cần giữ:**
+**`Flow.Subscription` rules to uphold:**
 
-- Chỉ gửi `onNext` khi có demand dương chưa được đáp ứng.
-- `request(n > 0)` **cộng thêm** `n` item vào nhu cầu; không phải đặt lại số item còn được phép phát.
-- `request(n <= 0)` phải đưa subscription tới `onError` với `IllegalArgumentException`.
-- Khi subscriber gọi `cancel()`, publisher phải ngừng phát dữ liệu theo khả năng cho phép và giải phóng tài nguyên; hủy không nhất thiết dẫn đến `onComplete`.
-- `onError` và `onComplete` là **tín hiệu kết thúc**, không được phát lẫn lộn, lặp nhiều lần hoặc gửi `onNext` sau khi đã kết thúc.
-- Khi phát bất đồng bộ, các callback tới cùng một subscriber phải tuân theo ràng buộc thứ tự/serialize của `Flow`; không được để nhiều worker tự gọi `onNext` đồng thời tùy tiện.
+- Only send `onNext` when positive demand remains unfulfilled.
+- `request(n > 0)` **adds** `n` items to demand; it does not reset the remaining allowed count.
+- `request(n <= 0)` must terminate the subscription via `onError` with `IllegalArgumentException`.
+- When the subscriber calls `cancel()`, the publisher must stop emitting data as soon as feasible and release resources; cancellation does not necessarily lead to `onComplete`.
+- `onError` and `onComplete` are **terminal signals**—never mix them, repeat them, or send `onNext` afterward.
+- When emitting asynchronously, callbacks to the same subscriber must satisfy `Flow` ordering/serialization constraints; do not let multiple workers invoke `onNext` concurrently without synchronization.
 
-Khi publisher tự phát byte từ file/network, ngoài demand cần xử lý **partial reads**, EOF, lỗi I/O, hủy giữa chừng và đóng tài nguyên. Không giữ toàn bộ dữ liệu trong danh sách buffer nếu mục đích ban đầu là streaming bộ nhớ nhỏ.
+When a publisher emits bytes from a file/network itself, in addition to demand it must handle **partial reads**, EOF, I/O errors, mid-stream cancellation, and closing resources. Do not retain all data in a buffer list if the original goal is low-memory streaming.
 
-## 7. Quyền sở hữu `ByteBuffer` sau `onNext`
+## 7. `ByteBuffer` Ownership After `onNext`
 
-Một `ByteBuffer` có các thuộc tính `position`, `limit`, `capacity`. Khi phát một item, HTTP client đọc phần byte từ `position` tới `limit` (tức `remaining()` byte), không phải mặc nhiên từ chỉ số 0 tới `capacity`.
+A `ByteBuffer` has `position`, `limit`, and `capacity`. When an item is emitted, the HTTP client reads bytes from `position` to `limit` (i.e., `remaining()` bytes), not implicitly from index 0 to `capacity`.
 
-Ví dụ **minh họa** nguồn đang điền dữ liệu vào buffer:
+**Illustrative** snippet of a source filling a buffer:
 
 ```java
-ByteBuffer buffer = ByteBuffer.allocate(64); // Chế độ ghi.
+ByteBuffer buffer = ByteBuffer.allocate(64); // Write mode.
 buffer.put("hello".getBytes(StandardCharsets.UTF_8));
-buffer.flip();                               // Chuyển sang chế độ đọc.
-subscriber.onNext(buffer);                   // Bàn giao buffer.
+buffer.flip();                               // Switch to read mode.
+subscriber.onNext(buffer);                   // Hand off buffer.
 ```
 
-Đoạn này không độc lập; `subscriber` phải là một `Flow.Subscriber<? super ByteBuffer>` đã được `onSubscribe` và có demand hợp lệ. Sau khi gọi `onNext(buffer)` để bàn giao cho HTTP client, **publisher không được tiếp tục truy cập/thay đổi buffer đó**. Không `clear()` rồi ghi đè vùng lưu trữ khi phía nhận còn có thể đang đọc.
+This snippet is not standalone; `subscriber` must be a `Flow.Subscriber<? super ByteBuffer>` that has received `onSubscribe` and has valid demand. After calling `onNext(buffer)` to hand it to the HTTP client, **the publisher must not continue accessing or mutating that buffer**. Do not call `clear()` and overwrite the storage while the consumer might still be reading it.
 
-Đặc biệt, `ByteBuffer.wrap(byteArray)` **chia sẻ mảng byte** với buffer. Không được sửa lại mảng backing sau khi publish. Muốn tách dữ liệu, cấp buffer mới, copy mảng hoặc sử dụng cơ chế quản lý vòng đời rõ ràng, tránh corruption do tái sử dụng bộ nhớ quá sớm.
+In particular, `ByteBuffer.wrap(byteArray)` **shares the backing byte array** with the buffer. Do not modify the backing array after publishing. To isolate data, allocate a new buffer, copy the array, or use clear lifecycle management to avoid corruption from premature memory reuse.
 
-`ByteBuffer.allocateDirect(...)` có thể hữu ích với một số pipeline, nhưng **không phải điều kiện bắt buộc** của `fromPublisher`. Buffer heap cũng hợp lệ. Chọn heap/direct theo đo đạc và yêu cầu nguồn dữ liệu, không mặc định direct luôn nhanh hơn.
+`ByteBuffer.allocateDirect(...)` can be helpful in certain pipelines, yet it is **not a requirement** of `fromPublisher`. Heap buffers are also valid. Choose heap/direct based on measurement and data source needs, rather than assuming direct is always faster.
 
-Một trường hợp hay gặp: đọc file vào `ByteBuffer`, gọi `flip()` rồi `onNext`, sau đó ngay lập tức `clear()` và đọc thêm vào **cùng buffer**. Cách này có thể làm hỏng request body vì dữ liệu cũ chưa được HTTP client tiêu thụ xong. Hãy dùng các buffer có vòng đời riêng hoặc cơ chế phối hợp an toàn.
+A common bug: reading a file into a `ByteBuffer`, calling `flip()` then `onNext`, and then immediately calling `clear()` and reading more into **the same buffer**. That can corrupt the request body because the HTTP client has not finished consuming the earlier data. Use buffers with independent lifecycles or safe coordination.
 
-## 8. Tái đăng ký khi phải gửi lại request body
+## 8. Re-Subscribing When the Request Body Must Be Re-Sent
 
-HTTP client có thể phải **subscribe lại** BodyPublisher nếu một request cần phát lại do authentication, chuyển hướng, hoặc cơ chế gửi lại phù hợp. Theo hợp đồng `BodyPublisher`, **mỗi subscription mới phải có thể cung cấp lại cùng nội dung byte** để request được gửi lại đúng.
+The HTTP client may have to **re-subscribe** to the `BodyPublisher` if a request needs to be re-sent due to authentication, redirects, or appropriate resend mechanisms. Under the `BodyPublisher` contract, **each new subscription must be able to supply the same byte content again** so the request can be resent accurately.
 
-Điều này dẫn đến sự khác biệt quan trọng:
+This leads to an important distinction:
 
-| Nguồn | Khả năng gửi lại body |
+| Source | Body resend capability |
 | --- | --- |
-| Publisher tạo `ByteBuffer` mới từ dữ liệu bất biến khi mỗi `subscribe` | Có thể tái phát cùng nội dung, nếu triển khai demand/cancel/lỗi đúng. |
-| Publisher phát từ một `InputStream` đã bị đọc hết và không tạo lại được | Không thể tự phát lại nội dung nếu không mở nguồn mới/ghi cache. |
-| Publisher “hot” chỉ phát sự kiện hiện tại | Subscriber sau có thể bỏ lỡ dữ liệu cũ, không phù hợp nếu không có cơ chế replay. |
-| Publisher từ file mở lại tại mỗi lần subscribe | Có thể gửi lại nếu file vẫn tồn tại và **nội dung không thay đổi**; cần xử lý lỗi. |
+| Publisher creating fresh `ByteBuffer`s from immutable data on each `subscribe` | Can replay identical content if demand/cancel/errors are implemented properly. |
+| Publisher emitting from an already-exhausted, un-reopenable `InputStream` | Cannot replay content without reopening a new source or caching. |
+| "Hot" publisher emitting only current events | Subsequent subscribers miss earlier data; unsuitable without a replay mechanism. |
+| Publisher reopening a file on each subscribe | Can resend if the file still exists and **content has not changed**; must handle errors. |
 
-Với `fromPublisher(...)`, adapter **không tự lưu cache và không biến một nguồn chỉ đọc được một lần thành replayable**. Nếu nguồn không thể tạo lại body, cần thiết kế giới hạn việc phát lại request theo HTTP client/API, lưu nguồn ở nơi có thể đọc lại, hoặc chọn publisher phù hợp hơn.
+With `fromPublisher(...)`, the adapter **does not auto-cache and does not turn a single-read source into a replayable one**. If the source cannot recreate the body, configure the HTTP client/API to restrict resending, store the source where it can be re-read, or pick a more suitable publisher.
 
-Đừng coi `java.util.concurrent.SubmissionPublisher` mặc nhiên là publisher có thể phát lại nội dung cũ. Nó hỗ trợ cách công bố bất đồng bộ, nhưng không tự đảm bảo replay cho subscriber tới sau. Nếu muốn dùng làm request body, phải xem xét kỹ thời điểm subscribe, thời điểm submit, vòng đời executor, backpressure và retry.
+Do not assume `java.util.concurrent.SubmissionPublisher` is automatically a publisher capable of replaying past content. It supports asynchronous publishing, but does not guarantee replay for later subscribers. If using it for a request body, carefully evaluate subscribe timing, submit timing, executor lifecycle, backpressure, and retries.
 
-## 9. Khi nào cần overload có độ dài cố định?
+## 9. When Is the Fixed-Length Overload Needed?
 
-Với một nguồn có thể tính chính xác tổng byte **trước khi gửi**:
+For a source whose exact total bytes can be computed **before sending**:
 
 ```java
 byte[] data = "hello".getBytes(StandardCharsets.UTF_8);
@@ -363,9 +363,9 @@ HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.fromPublisher(source, exactBytes);
 ```
 
-Đây là **đoạn minh họa**, `source` chỉ phù hợp nếu nó thực sự phát đúng 5 byte. Biến `data` chỉ dùng để cho thấy cách tính byte. Trên dữ liệu UTF-8 chứa tiếng Việt, dùng số byte của dữ liệu đã mã hóa thay vì chiều dài `String`.
+This is an **illustrative snippet**; `source` is only appropriate if it truly emits exact 5 bytes. The `data` variable merely demonstrates how to compute bytes. For UTF-8 data containing Vietnamese text, use the byte length of the encoded data rather than `String` length.
 
-Đối với dữ liệu không biết trước tổng số byte, dùng overload không khai báo độ dài:
+For data whose total byte count is unknown beforehand, use the overload without a length argument:
 
 ```java
 HttpRequest.BodyPublisher body =
@@ -373,64 +373,64 @@ HttpRequest.BodyPublisher body =
 // body.contentLength() == -1
 ```
 
-Khi body có độ dài không biết trước, cách truyền tải/framing do client quyết định theo phiên bản HTTP thực tế. Ví dụ, với HTTP/1.1 có thể sử dụng chunked transfer coding, trong khi HTTP/2 sử dụng cơ chế frame riêng; **không đồng nhất** `unknown length` với việc luôn có header `Transfer-Encoding: chunked` trong mọi giao thức.
+When the body has an unknown length, transport/framing is chosen by the client according to the active HTTP version. For instance, HTTP/1.1 may use chunked transfer coding, while HTTP/2 uses its own framing mechanism; **do not equate** `unknown length` with always sending a `Transfer-Encoding: chunked` header across all protocols.
 
-### Vì sao không truyền `0`?
+### Why Not Pass `0`?
 
 ```java
 BodyPublishers.fromPublisher(source, 0); // IllegalArgumentException
 ```
 
-Overload có `long contentLength` yêu cầu **số dương**; nó không được dùng để mô tả body rỗng. Nếu request không có body, dùng:
+The `long contentLength` overload requires a **positive number**; it must not be used to describe an empty body. If the request has no body, use:
 
 ```java
 HttpRequest.BodyPublisher body = BodyPublishers.noBody();
 ```
 
-Về mặt API, `BodyPublisher` nói chung có thể báo `contentLength() == 0` đối với body rỗng (ví dụ `noBody()`). Nhưng **chính overload `fromPublisher(source, contentLength)`** là trường hợp yêu cầu strictly positive length. Không nhầm hai quy tắc.
+At the general API level, a `BodyPublisher` can report `contentLength() == 0` for an empty body (e.g., `noBody()`). However, **specifically the `fromPublisher(source, contentLength)` overload** requires a strictly positive length. Do not confuse the two rules.
 
-## 10. Lỗi phổ biến và cách tránh
+## 10. Common Mistakes and How to Avoid Them
 
-| Sai sót | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 | --- | --- | --- |
-| Truyền `Flow.Publisher<String>` vào `fromPublisher` | Sai kiểu: API yêu cầu publisher của `ByteBuffer`. | Mã hóa text thành byte UTF-8 và publish `ByteBuffer`. |
-| Đếm `String.length()` để làm `contentLength` | Độ dài không khớp nếu có ký tự UTF-8 đa byte. | Cộng tổng số byte sau khi mã hóa. |
-| Truyền `contentLength=0` vào overload hai tham số | `IllegalArgumentException`. | Dùng `BodyPublishers.noBody()` nếu không gửi payload. |
-| Publisher bỏ qua `request(n)` | Vi phạm backpressure; subscriber có thể quá tải hoặc giao thức phát lỗi. | Chỉ phát theo số **item** được yêu cầu, quản lý queue/buffer. |
-| Nghĩ `request(1)` là xin một byte | Sai đơn vị; một item có thể chứa nhiều byte. | Phân biệt demand item và content length byte. |
-| Không gọi `onComplete()` sau khi hết input | HTTP client có thể chờ request body hoàn tất. | Phát đúng một terminal signal khi stream xong. |
-| Chỉnh sửa `ByteBuffer` sau `onNext` | Có thể làm hỏng byte đang gửi. | Bàn giao ownership, cấp buffer mới hoặc bảo đảm an toàn vòng đời. |
-| Gắn nguồn một lần với request được gửi lại | Body lần gửi sau thiếu/khác dữ liệu. | Dùng publisher replayable, dữ liệu ổn định mỗi subscription. |
-| Truyền publisher nhưng không gọi `send`/`sendAsync` | Request chỉ tồn tại trong bộ nhớ; chưa gửi đi. | Xây `HttpRequest`, rồi gửi bằng `HttpClient`. |
-| Nghĩ `fromPublisher` tự thêm `Content-Type: application/json` | Header không được suy ra từ kiểu publisher. | Tự đặt đúng `Content-Type` theo payload. |
-| Dùng `Flow.Publisher<List<ByteBuffer>>` của response body như đầu vào trực tiếp | Sai kiểu so với request publisher; hai hướng có API khác nhau. | Chuyển đổi/flatten từng `ByteBuffer` đúng cách trước khi dùng làm request body. |
+| Passing `Flow.Publisher<String>` to `fromPublisher` | Type error: the API requires a `ByteBuffer` publisher. | Encode text to UTF-8 bytes and publish `ByteBuffer`s. |
+| Counting `String.length()` as `contentLength` | Length mismatch if multi-byte UTF-8 characters exist. | Sum total bytes after encoding. |
+| Passing `contentLength=0` to the two-arg overload | `IllegalArgumentException`. | Use `BodyPublishers.noBody()` when sending no payload. |
+| Publisher ignoring `request(n)` | Violates backpressure; subscriber may overflow or protocol fails. | Emit only per requested **item** count; manage queues/buffers. |
+| Thinking `request(1)` asks for one byte | Wrong unit; one item can hold many bytes. | Distinguish item demand from byte content length. |
+| Failing to call `onComplete()` after input ends | HTTP client may wait for request body completion. | Emit exactly one terminal signal when stream finishes. |
+| Modifying `ByteBuffer` after `onNext` | Can corrupt bytes currently being transmitted. | Hand off ownership, allocate fresh buffers, or ensure safe lifecycles. |
+| Attaching a one-shot source to a retried request | Body on resend lacks or alters data. | Use a replayable publisher with stable data per subscription. |
+| Passing publisher without calling `send`/`sendAsync` | Request exists only in memory; nothing sent. | Build `HttpRequest`, then send via `HttpClient`. |
+| Thinking `fromPublisher` auto-adds `Content-Type: application/json` | Header is not inferred from publisher type. | Explicitly set `Content-Type` matching payload. |
+| Using response body `Flow.Publisher<List<ByteBuffer>>` directly as input | Wrong type for request publisher; opposite directions have different APIs. | Properly adapt/flatten individual `ByteBuffer`s before using as request body. |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1:** `Flow.Publisher<ByteBuffer>` phát 3 buffer lần lượt 100, 200 và 50 byte. Nếu subscriber gọi `request(2)` thì được phát tối đa bao nhiêu buffer? Tổng content length là bao nhiêu nếu gửi đủ?
+**Question 1:** A `Flow.Publisher<ByteBuffer>` emits 3 buffers of 100, 200, and 50 bytes respectively. If the subscriber calls `request(2)`, at most how many buffers may be emitted? What is the total content length if all are sent?
 
-**Đáp án:** Tối đa **2 buffer item** trước demand tiếp theo; tổng byte toàn body là **350** nếu cả 3 buffer được phát. `request(2)` không có nghĩa 2 byte.
+**Answer:** At most **2 buffer items** before subsequent demand; total body bytes are **350** if all 3 buffers are emitted. `request(2)` does not mean 2 bytes.
 
-**Câu 2:** `BodyPublishers.fromPublisher(source).contentLength()` trả giá trị gì?
+**Question 2:** What does `BodyPublishers.fromPublisher(source).contentLength()` return?
 
-**Đáp án:** `-1`, thể hiện không biết trước độ dài.
+**Answer:** `-1`, indicating the length is not known upfront.
 
-**Câu 3:** Khi có tổng 9 byte, nên dùng `fromPublisher(source, 9)` hay `fromPublisher(source, 2)` nếu nguồn phát 2 buffer?
+**Question 3:** With 9 total bytes across 2 buffers emitted by the source, should you call `fromPublisher(source, 9)` or `fromPublisher(source, 2)`?
 
-**Đáp án:** `fromPublisher(source, 9)`, vì đối số là **số byte**, không phải số buffer.
+**Answer:** `fromPublisher(source, 9)`, because the argument is the **byte count**, not the buffer count.
 
-**Câu 4:** Tại sao nguồn đọc từ một stream đã tiêu thụ hết có thể không phù hợp với HTTP client?
+**Question 4:** Why might a source reading from an already-consumed stream be unsuitable for the HTTP client?
 
-**Đáp án:** Khi HTTP client subscribe lại để phát lại request, nguồn không thể tạo lại cùng dữ liệu. Cần nguồn có thể phát lại hoặc một chiến lược lưu/phát lại phù hợp.
+**Answer:** When the HTTP client re-subscribes to resend the request, the source cannot reproduce the same data. A replayable source or appropriate buffering/replay strategy is needed.
 
-**Câu 5:** Sau khi publisher gọi `onNext(buffer)`, có thể `clear()` và ghi đè ngay lên cùng buffer để phát item kế tiếp không?
+**Question 5:** After a publisher calls `onNext(buffer)`, can it immediately call `clear()` and overwrite the same buffer for the next item?
 
-**Đáp án:** Không. HTTP client có thể đang dùng nội dung đó; publisher không được truy cập/thay đổi buffer đã bàn giao. Cần buffer có vòng đời an toàn.
+**Answer:** No. The HTTP client may still be reading that data; the publisher must not access/modify a handed-off buffer. Buffers with safe lifecycles are needed.
 
-**Câu 6:** `BodyPublishers.fromPublisher(source, 0)` dùng để gửi body rỗng có đúng không?
+**Question 6:** Is `BodyPublishers.fromPublisher(source, 0)` valid for sending an empty body?
 
-**Đáp án:** Không. Overload có độ dài cố định yêu cầu giá trị **dương** và ném `IllegalArgumentException` nếu `0`. Dùng `BodyPublishers.noBody()`.
+**Answer:** No. The fixed-length overload requires a **positive** value and throws `IllegalArgumentException` for `0`. Use `BodyPublishers.noBody()`.
 
-**Ghi nhớ:** `BodyPublishers.fromPublisher` là cầu nối giữa `Flow.Publisher<ByteBuffer>` và request body trong Java 11+. Dùng overload một tham số khi chưa biết tổng byte (`contentLength() == -1`); dùng overload hai tham số khi biết **chính xác số byte dương**. Publisher phải tuân thủ **demand/backpressure**, **terminal signals**, **vòng đời `ByteBuffer`** và **khả năng phát lại cùng nội dung khi được subscribe lại**. Việc dựng publisher/request không đồng nghĩa request đã được gửi.
+**Takeaway:** `BodyPublishers.fromPublisher` bridges `Flow.Publisher<ByteBuffer>` and request bodies in Java 11+. Use the single-parameter overload when total bytes are unknown (`contentLength() == -1`); use the two-parameter overload when you know the **exact positive byte count**. Publishers must respect **demand/backpressure**, **terminal signals**, **`ByteBuffer` lifecycle**, and **replaying identical content on re-subscription**. Building the publisher/request does not mean the request has been sent.
 
-**Tham khảo chuẩn:** [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html); [Flow.Subscription](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html); [Oracle Java SE 25 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html).
+**Official references:** [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html); [Flow.Subscription](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.Subscription.html); [Oracle Java SE 25 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html).

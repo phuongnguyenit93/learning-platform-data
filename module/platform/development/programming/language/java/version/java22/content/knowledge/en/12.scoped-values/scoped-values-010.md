@@ -1,116 +1,116 @@
-# Chuyển ví dụ preview hoặc ngữ cảnh ThreadLocal phù hợp sang API ScopedValue chính thức
+# Migrating Preview Examples or Appropriate ThreadLocal Contexts to the Final ScopedValue API
 
-## 1. Mục tiêu và phiên bản áp dụng
+## 1. Objectives and Applicable Versions
 
-Trong chương Scoped Value của module Java 22, mục tiêu của bài này là hiện đại hóa mã đang truyền ngữ cảnh bằng API preview hoặc bằng `ThreadLocal`. Kết quả cần đạt là một luồng truyền dữ liệu từ nơi tiếp nhận yêu cầu xuống các tầng xử lý, có phạm vi thực thi rõ ràng và dùng API chính thức.
+In the Scoped Value chapter of the Java 22 module, the goal of this lesson is to modernize code currently passing context with preview APIs or with `ThreadLocal`. The target result is a data-passing flow from request ingress down through processing layers, with an explicit execution scope and using the final API.
 
-`ScopedValue` còn là preview trong Java 22; API chính thức có từ Java 25. Bài sử dụng **Java 25 làm mức nền** cho mã đích. Tên API cũ chỉ xuất hiện để nhận diện điểm cần sửa, không phải mẫu triển khai mới. Trạng thái phiên bản có thể đối chiếu trong [API Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html) và [API Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
+`ScopedValue` was still in preview in Java 22; the final API arrived in Java 25. This lesson uses **Java 25 as the baseline** for target code. Old API names appear only to identify points needing updates, not as templates for new implementations. Version status can be checked in the [Java 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html) and [Java 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html).
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân loại một ngữ cảnh `ThreadLocal` trước khi quyết định chuyển đổi.
-- Thay lời gọi preview bằng `ScopedValue.where(...).run(...)` hoặc `call(...)`.
-- Chuyển adapter `Supplier`, `Callable` và giữ đúng hợp đồng ngoại lệ.
-- Xác định nơi bắt đầu, kết thúc, lồng phạm vi và chuyển luồng thực thi.
-- Tách việc truyền ngữ cảnh khỏi quản lý tài nguyên, cập nhật trạng thái và tích hợp framework.
+- Classify a `ThreadLocal` context before deciding to migrate.
+- Replace preview calls with `ScopedValue.where(...).run(...)` or `call(...)`.
+- Adapt `Supplier`, `Callable`, and preserve exception contracts properly.
+- Identify where scopes begin, end, nest, and switch execution threads.
+- Separate context propagation from resource management, state updates, and framework integration.
 
-Kiến thức cần có: lambda, method reference, `try/finally`, checked exception và khái niệm thread/executor.
+Prerequisites: lambdas, method references, `try/finally`, checked exceptions, and thread/executor concepts.
 
-## 2. Chọn đúng ngữ cảnh để chuyển
+## 2. Choosing the Right Context to Migrate
 
-Hãy mô tả dữ liệu theo hướng: **ai tạo dữ liệu, ai đọc dữ liệu, ai được thay đổi dữ liệu, và tác vụ nào quyết định vòng đời của nó**. Ví dụ: một tenant ID được xác định ở đầu yêu cầu, sau đó dịch vụ và repository chỉ đọc trong lúc xử lý yêu cầu.
+Describe the data in terms of: **who creates the data, who reads the data, who may modify the data, and which task determines its lifetime**. For example: a tenant ID is resolved at the beginning of a request, and then services and repositories only read it while handling the request.
 
-Bảng dưới đây là hướng dẫn thiết kế cho quá trình chuyển đổi:
+The table below guides the migration design:
 
-| Cách sử dụng hiện tại | Hướng xử lý đề xuất | Lý do |
+| Current Usage | Recommended Direction | Reason |
 |---|---|---|
-| Tenant ID, request ID, locale dùng nhất quán trong một yêu cầu | Cân nhắc `ScopedValue` | Dữ liệu có chủ sở hữu và thời điểm kết thúc rõ ràng |
-| Snapshot quyền truy cập đã được xác thực ở đầu tác vụ | Có thể dùng context bất biến | Các tầng dưới đọc cùng một snapshot |
-| Các tầng dưới ghi kết quả vào `ThreadLocal` để tầng trên đọc lại | Trả kết quả qua kiểu dữ liệu hoặc đối tượng nghiệp vụ | Cần thiết kế lại chiều truyền dữ liệu |
-| Cache hoặc bộ đệm được tái sử dụng theo tuổi thọ thread | Đánh giá riêng | Vòng đời cache có thể không trùng vòng đời tác vụ |
-| `Connection`, transaction hoặc đối tượng có trạng thái thay đổi | Phân tích quyền sở hữu tài nguyên trước | Chỉ thay cách lưu tham chiếu không giải quyết commit, rollback hay close |
-| Đối số nghiệp vụ cần cho một vài lời gọi | Ưu tiên tham số phương thức | Phụ thuộc được nhìn thấy trực tiếp trong chữ ký |
-| Context do thư viện bên ngoài đọc qua `ThreadLocal` | Kiểm tra điểm tích hợp được thư viện hỗ trợ | Đổi context của ứng dụng chưa làm thư viện đọc nguồn mới |
+| Tenant ID, request ID, or locale used consistently within a request | Consider `ScopedValue` | Data has a clear owner and end point |
+| Access permission snapshot authenticated at task start | Can use immutable context | Lower layers read the same snapshot |
+| Lower layers write results into `ThreadLocal` for upper layers to read back | Return results via a data type or business object | Needs redesigning data flow direction |
+| Cache or buffer reused across a thread's lifetime | Evaluate separately | Cache lifetime may not match task lifetime |
+| `Connection`, transaction, or stateful object | Analyze resource ownership first | Changing only reference storage does not solve commit, rollback, or close |
+| Business argument needed by only a few calls | Prefer method parameters | Dependency is directly visible in signatures |
+| Context read by an external library via `ThreadLocal` | Check integration points supported by the library | Changing application context does not automatically make the library read the new source |
 
-Đây không phải kế hoạch loại bỏ mọi `ThreadLocal`. API này vẫn cung cấp biến có giá trị riêng cho từng thread, với các thao tác `get`, `set`, `remove` và khởi tạo giá trị. [Đặc tả ThreadLocal Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html).
+This is not a plan to eliminate every `ThreadLocal`. That API still provides thread-specific variables, with `get`, `set`, `remove`, and value initialization operations. [Java 25 ThreadLocal Specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html).
 
-Một ứng viên chuyển đổi tốt thường có ba đặc điểm:
+A good migration candidate usually has three traits:
 
-1. Đầu tác vụ tạo hoặc nhận một context hoàn chỉnh.
-2. Các tầng được gọi chỉ cần đọc context đó.
-3. Có thể bao toàn bộ phần sử dụng context trong một lời gọi `run` hoặc `call`.
+1. The start of a task creates or receives a complete context.
+2. Called layers only need to read that context.
+3. All usage of the context can be wrapped in a single `run` or `call` invocation.
 
-Nếu bước thứ ba chưa xác định được, hãy vẽ lại vòng đời tác vụ trước khi sửa API.
+If the third point cannot be identified yet, redraw the task's lifecycle before changing the API.
 
-## 3. Phân biệt khóa, dữ liệu và phạm vi thực thi
+## 3. Distinguishing Keys, Data, and Execution Scope
 
-Trong bài, **binding** nghĩa là việc gắn một giá trị với một khóa `ScopedValue` trong một phạm vi thực thi.
+In this article, **binding** means associating a value with a `ScopedValue` key within an execution scope.
 
 ~~~java
 private static final ScopedValue<String> REQUEST_ID =
         ScopedValue.newInstance();
 ~~~
 
-`REQUEST_ID` là khóa dùng chung trong lớp, không phải một ô chứa request ID toàn cục. Khi đọc `REQUEST_ID.get()`, kết quả phụ thuộc binding đang có hiệu lực trên thread hiện tại. [Quy tắc binding của ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#class-description).
+`REQUEST_ID` is a class-shared key, not a global request ID slot. When reading `REQUEST_ID.get()`, the result depends on the binding active on the current thread. [`ScopedValue` binding rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#class-description).
 
-Ví dụ khung:
+Skeleton example:
 
 ~~~java
 ScopedValue.where(REQUEST_ID, "req-101").run(() -> {
-    // Các lời gọi đồng bộ bên dưới được thực hiện trong phạm vi này.
+    // Synchronous calls below execute within this scope.
     System.out.println(REQUEST_ID.get());
 });
 ~~~
 
-Dùng mô hình sau khi rà soát một điểm chuyển đổi:
+Use the following model when reviewing a migration point:
 
 ~~~text
-Điểm tiếp nhận yêu cầu
-  tạo RequestContext
-  vào run/call
+Request ingress point
+  create RequestContext
+  enter run/call
     controller -> service -> repository
-                  đọc context hiện hành
-  thoát run/call
-Tiếp tục phần việc ngoài yêu cầu
+                  read active context
+  exit run/call
+Continue work outside request
 ~~~
 
-Có hai cách đọc ví dụ cần tránh:
+Avoid two misreadings of the example:
 
-- Dấu ngoặc trong lambda không phải cơ chế truyền ngữ cảnh sang mọi công việc được tạo từ bên trong lambda.
-- `static final` trên khóa không khiến mọi thread dùng chung một context.
+- Braces in a lambda are not a mechanism that propagates context to arbitrary work spawned inside the lambda.
+- `static final` on the key does not make all threads share a single context.
 
-Phạm vi cần chứa **việc thực thi phần xử lý**, không chỉ chứa việc tạo một callback để chạy sau.
+The scope must enclose **the execution of processing**, not merely the creation of a callback to run later.
 
-## 4. Nhận diện và thay các lời gọi preview
+## 4. Identifying and Replacing Preview Calls
 
-### 4.1. Bảng chuyển API
+### 4.1. API Conversion Table
 
-Khi gặp mã Java 22, đối chiếu theo bảng sau. `K` là khóa, `v` là giá trị; các operation có chữ ký phù hợp với cột đích.
+When encountering Java 22 code, map according to the table below. `K` is the key, `v` is the value; operations have signatures matching the target column.
 
-| Dấu vết trong mã preview | Dạng sử dụng API chính thức |
+| Pattern in Preview Code | Final API Form |
 |---|---|
 | `ScopedValue.runWhere(K, v, runnable)` | `ScopedValue.where(K, v).run(runnable)` |
 | `ScopedValue.callWhere(K, v, () -> compute())` | `ScopedValue.where(K, v).call(() -> compute())` |
 | `ScopedValue.getWhere(K, v, supplier)` | `ScopedValue.where(K, v).call(supplier::get)` |
 | `ScopedValue.where(K, v).get(supplier)` | `ScopedValue.where(K, v).call(supplier::get)` |
-| `ScopedValue.where(K, v).call(callable)` với biến kiểu `Callable` | `ScopedValue.where(K, v).call(callable::call)` |
-| `ScopedValue.where(K, v).run(runnable)` | Giữ dạng lời gọi; vẫn phải kiểm tra vòng đời tác vụ |
+| `ScopedValue.where(K, v).call(callable)` with a `Callable`-typed variable | `ScopedValue.where(K, v).call(callable::call)` |
+| `ScopedValue.where(K, v).run(runnable)` | Keep the call form; still verify task lifecycle |
 
-Đối chiếu chữ ký lịch sử tại [ScopedValue Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html) và [Carrier Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.Carrier.html); chữ ký đích nằm trong [Carrier Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
+Compare historical signatures at [Java 22 ScopedValue](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html) and [Java 22 Carrier](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.Carrier.html); target signatures are in [Java 25 Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
 
-Tên `get` cần được phân biệt theo đối tượng nhận và kiểu đối số:
+The name `get` must be distinguished by receiver object and argument type:
 
-| Lời gọi | Vai trò |
+| Call | Role |
 |---|---|
-| `REQUEST_ID.get()` | Đọc binding hiện hành |
-| `carrier.get(REQUEST_ID)` | Đọc ánh xạ được lưu trong carrier |
-| `carrier.get(supplier)` trong ví dụ preview | Chạy supplier trong phạm vi binding; cần chuyển sang `call(supplier::get)` |
+| `REQUEST_ID.get()` | Reads the active binding |
+| `carrier.get(REQUEST_ID)` | Reads the mapping stored in the carrier |
+| `carrier.get(supplier)` in preview examples | Runs the supplier within the binding scope; migrate to `call(supplier::get)` |
 
-`Carrier.get(ScopedValue)` vẫn có trong API chính thức. Không thay toàn bộ mọi lời gọi mang tên `get` chỉ dựa trên tên phương thức. [Các phương thức Carrier Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#method-summary).
+`Carrier.get(ScopedValue)` still exists in the final API. Do not replace every call named `get` based solely on the method name. [Java 25 Carrier Methods](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#method-summary).
 
-### 4.2. Supplier, Callable và CallableOp
+### 4.2. Supplier, Callable, and CallableOp
 
-Mẫu sau giả định đã có khóa `REQUEST_ID`:
+The following snippet assumes key `REQUEST_ID` already exists:
 
 ~~~java
 java.util.function.Supplier<String> supplier =
@@ -126,14 +126,14 @@ String second = ScopedValue.where(REQUEST_ID, "req-102")
         .call(callable::call);
 ~~~
 
-`call` nhận operation kiểu `ScopedValue.CallableOp<T, X>`. Lambda và method reference có thể được định kiểu theo interface đó; một biến đã có kiểu `Supplier` hay `Callable` cần được thích nghi bằng method reference như trên. Hợp đồng của `CallableOp.call()` trả về `T` và có thể ném `X`. [Đặc tả CallableOp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
+`call` accepts an operation of type `ScopedValue.CallableOp<T, X>`. Lambdas and method references can be target-typed to that interface; an existing variable of type `Supplier` or `Callable` needs to be adapted with a method reference as shown above. The contract of `CallableOp.call()` returns `T` and may throw `X`. [`CallableOp` Specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
 
-Trong ví dụ, đoạn gọi `callable::call` phải khai báo hoặc xử lý `Exception` theo chữ ký của `Callable.call()`, dù thân lambda cụ thể không ném checked exception. [Hợp đồng Callable.call()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Callable.html#call()).
+In the example, calling `callable::call` requires declaring or handling `Exception` per `Callable.call()`'s signature, even though the specific lambda body throws no checked exception. [`Callable.call()` Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Callable.html#call()).
 
-Với mã mới cần đọc tệp, có thể giữ loại ngoại lệ cụ thể:
+For new code that needs to read a file, the specific exception type can be preserved:
 
 ~~~java
-// Phương thức này nằm trong lớp đã khai báo REQUEST_ID.
+// This method lives in a class that already declares REQUEST_ID.
 static String loadTemplate(String requestId, java.nio.file.Path path)
         throws java.io.IOException {
     return ScopedValue.where(REQUEST_ID, requestId)
@@ -141,13 +141,13 @@ static String loadTemplate(String requestId, java.nio.file.Path path)
 }
 ~~~
 
-Ở đây, compiler suy luận hợp đồng operation từ lambda gọi `Files.readString`. Chữ ký phương thức có thể giữ `IOException`; không cần đổi thành `throws Exception` chỉ vì chuyển sang `ScopedValue`. Đây là cách áp dụng tham số ngoại lệ `X` của [CallableOp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
+Here, the compiler infers the operation's contract from the lambda calling `Files.readString`. The method signature can keep `IOException`; there is no need to change it to `throws Exception` just because of moving to `ScopedValue`. This applies the exception type parameter `X` of [`CallableOp`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html).
 
-## 5. Chuyển một request context từ ThreadLocal
+## 5. Migrating a Request Context from ThreadLocal
 
-### 5.1. Xác định hợp đồng đang có
+### 5.1. Identify the Existing Contract
 
-Giả sử ứng dụng có record `RequestContext`, một phương thức `service()` và mã tại ranh giới ngoài cùng của yêu cầu:
+Suppose an application has a `RequestContext` record, a `service()` method, and code at the outermost boundary of a request:
 
 ~~~java
 private static final ThreadLocal<RequestContext> CURRENT =
@@ -163,15 +163,15 @@ static String handle(RequestContext context) {
 }
 ~~~
 
-Trong trường hợp này, `handle` thiết lập context và `service` chỉ đọc. Chọn chuyển đổi dựa trên hợp đồng đó.
+In this case, `handle` sets the context and `service` only reads it. Choose to migrate based on that contract.
 
-Mẫu trên giả định trước khi vào `handle` không có context cần giữ lại. Nếu ứng dụng cho phép lồng lời gọi, phải tìm hiểu mã cũ có khôi phục giá trị trước đó hay không. Một lỗi bị che giấu ở cơ chế cũ không nên trở thành yêu cầu cần sao chép sang cơ chế mới.
+The snippet above assumes no prior context needed to be preserved before entering `handle`. If the application permits nested calls, verify whether the old code restored the prior value. A hidden bug in the old mechanism should not become a requirement to replicate in the new mechanism.
 
-### 5.2. Mã đích hoàn chỉnh
+### 5.2. Complete Target Code
 
-Ví dụ dưới đây dùng context bất biến, giữ khóa trong lớp và cung cấp một điểm đọc có thông báo lỗi rõ ràng. Các permission chỉ là dữ liệu minh họa; trong ứng dụng thật, context phải được tạo từ kết quả xác thực và phân quyền đáng tin cậy tại điểm vào.
+The example below uses an immutable context, keeps the key inside the class, and provides a read point with a clear error message. The permissions are illustrative data only; in a real application, the context must be built from trustworthy authentication and authorization results at the entry point.
 
-Lưu ví dụ thành `RequestContextDemo.java` khi thực hành:
+Save the example as `RequestContextDemo.java` when practicing:
 
 ~~~java
 import java.util.Objects;
@@ -194,7 +194,7 @@ public class RequestContextDemo {
 
     static RequestContext current() {
         return CURRENT.orElseThrow(() ->
-                new IllegalStateException("Thiếu request context"));
+                new IllegalStateException("Missing request context"));
     }
 
     static String handle(RequestContext context) {
@@ -230,7 +230,7 @@ public class RequestContextDemo {
             try {
                 ScopedValue.where(CURRENT, inner).run(() -> {
                     System.out.println("inner=" + current().requestId());
-                    throw new IllegalStateException("Lỗi minh họa");
+                    throw new IllegalStateException("Illustrative error");
                 });
             } catch (IllegalStateException expected) {
                 System.out.println(
@@ -243,7 +243,7 @@ public class RequestContextDemo {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 tenant-a:req-101
@@ -254,46 +254,46 @@ restored=req-101
 bound-after-all=false
 ~~~
 
-Ví dụ cho phép quan sát hai ranh giới: `handle` cho một yêu cầu bình thường và một phạm vi lồng có lỗi. Khi operation kết thúc, binding được khôi phục về binding trước đó hoặc trở về trạng thái chưa bind; ngoại lệ từ operation được truyền ra ngoài. [Hợp đồng run và call](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#call(java.lang.ScopedValue.CallableOp)).
+The example lets you observe two boundaries: `handle` for a normal request and a nested scope with an error. When an operation finishes, the binding is restored to the previous binding or returns to the unbound state; exceptions from the operation propagate outward. [`run` and `call` contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html#call(java.lang.ScopedValue.CallableOp)).
 
-Nhìn từ thiết kế ứng dụng:
+From an application-design perspective:
 
-- `handle` sở hữu quyết định chọn context cho luồng xử lý.
-- `service` không cần nhận một tham số chỉ để chuyển tiếp xuống `repository`.
-- `repository` vẫn thể hiện nhu cầu đọc context qua `current()`.
-- Scope bên trong có context riêng cho thao tác nội bộ; mã sau đó tiếp tục dùng context ngoài.
-- Ngoại lệ minh họa được bắt để in kết quả, không phải mẫu xử lý lỗi nghiệp vụ.
+- `handle` owns the decision of choosing the context for the processing flow.
+- `service` does not need to take a parameter just to forward it down to `repository`.
+- `repository` still expresses its need to read context via `current()`.
+- The inner scope has its own context for internal work; subsequent code continues using the outer context.
+- The illustrative exception is caught to print output, not as a business error-handling pattern.
 
-Khi chuyển mã thật, nên giữ facade đọc context ổn định nếu ứng dụng đã có. Như vậy, mỗi nhóm lời gọi có thể được chuyển theo một ranh giới tác vụ cụ thể, thay vì sửa mọi lớp cùng lúc.
+When migrating real code, keep the context-reading facade stable if the application already has one. That way, each call group can be migrated along a specific task boundary instead of editing every class at once.
 
-### 5.3. Chọn dữ liệu bất biến ngay từ đầu
+### 5.3. Choose Immutable Data from the Start
 
-Record trong ví dụ có `String` và một tập hợp được sao chép bằng `Set.copyOf`. Việc sao chép giúp các thay đổi sau đó trên tập hợp đầu vào không làm thay đổi snapshot permission của yêu cầu.
+The record in the example has `String`s and a set copied with `Set.copyOf`. Copying ensures subsequent mutations to the input set do not alter the request's permission snapshot.
 
-Không nên suy luận rằng một record bất kỳ luôn bất biến sâu. Ví dụ, record chứa một `ArrayList` vẫn có thể cho phép thay đổi các phần tử thông qua tham chiếu danh sách.
+Do not assume an arbitrary record is always deeply immutable. For example, a record containing an `ArrayList` can still allow mutating elements through the list reference.
 
-Khi thiết kế context, hãy rà từng thành phần:
+When designing context, review each component:
 
-| Thành phần đề xuất | Cách xử lý |
+| Suggested Component | Handling |
 |---|---|
-| ID, tên, locale hoặc dữ liệu giá trị | Chọn kiểu bất biến phù hợp |
-| Danh sách, tập hợp hoặc map đầu vào | Tạo snapshot; xét cả tính thay đổi của phần tử |
-| Đối tượng dịch vụ lớn | Ưu tiên truyền ID hoặc dữ liệu cần thiết |
-| Tài nguyên cần đóng | Đặt quyền sở hữu và việc đóng tại nơi quản lý tài nguyên |
-| Dữ liệu cần được cập nhật trong quá trình xử lý | Thiết kế API nghiệp vụ hoặc kiểu kết quả riêng |
+| ID, name, locale, or value data | Choose an appropriate immutable type |
+| Input list, set, or map | Create a snapshot; also consider element mutability |
+| Large service object | Prefer passing an ID or needed data |
+| Resource needing closing | Keep ownership and closing at the resource manager |
+| Data that must be updated during processing | Design a dedicated business API or result type |
 
-Những lựa chọn này giúp context biểu diễn đầu vào của tác vụ, thay vì trở thành một nơi cất mọi trạng thái thuận tiện.
+These choices keep context representing task inputs rather than becoming a convenient dumping ground for arbitrary state.
 
-## 6. Giữ đúng hành vi khi thiếu context và khi có lỗi
+## 6. Preserving Correct Behavior When Context Is Missing or Errors Occur
 
-### 6.1. Context bắt buộc và context tùy chọn
+### 6.1. Mandatory Context vs. Optional Context
 
-Đối với một repository bắt buộc có tenant context, việc thiếu context nên là lỗi rõ ràng như `current()` ở ví dụ trên. Một giá trị tenant mặc định có thể khiến lỗi tích hợp bị biến thành thao tác trên dữ liệu sai tenant.
+For a repository that strictly requires tenant context, missing context should be a clear error like `current()` in the example above. A default tenant value could turn an integration bug into an operation on the wrong tenant's data.
 
-Đối với metadata tùy chọn, chẳng hạn request ID dùng trong chẩn đoán, có thể chọn fallback có ý nghĩa:
+For optional metadata, such as a request ID used in diagnostics, a meaningful fallback can be chosen:
 
 ~~~java
-// Đoạn độc lập, dùng khóa riêng cho metadata tùy chọn.
+// Standalone snippet, using a separate key for optional metadata.
 private static final ScopedValue<String> OPTIONAL_REQUEST_ID =
         ScopedValue.newInstance();
 
@@ -302,23 +302,23 @@ static String requestIdForLog() {
 }
 ~~~
 
-`get()` ném `NoSuchElementException` nếu khóa chưa được bind. `orElse` chọn fallback khi chưa bind; `orElseThrow` cho phép tạo ngoại lệ theo hợp đồng ứng dụng. [Các cách đọc ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#method-summary).
+`get()` throws `NoSuchElementException` if the key is unbound. `orElse` picks a fallback when unbound; `orElseThrow` allows creating an exception matching the application's contract. [Ways to read `ScopedValue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#method-summary).
 
-Trong API Java 25, không dùng `orElse(null)`: quy tắc đối số `null` của lớp áp dụng cho phương thức này. Việc `where(key, null)` được cho phép là trường hợp riêng; bind `null` vẫn là đã bind. Để đơn giản hóa hợp đồng của request context, ví dụ trong bài chủ động từ chối context `null`. [Quy tắc null và where](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#where(java.lang.ScopedValue,T)).
+In the Java 25 API, do not use `orElse(null)`: the class's `null` argument rules apply to this method. The fact that `where(key, null)` is permitted is a separate case; binding `null` is still bound. To simplify the request context contract, examples in this article proactively reject `null` contexts. [`null` and `where` rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#where(java.lang.ScopedValue,T)).
 
-### 6.2. Bỏ cleanup binding, giữ cleanup tài nguyên
+### 6.2. Remove Binding Cleanup, Keep Resource Cleanup
 
-Khi đã đặt việc thực thi trong scope, không thêm một khối `finally` chỉ để tìm cách “remove ScopedValue”. Tuy nhiên, việc dọn binding và việc đóng tài nguyên là hai trách nhiệm riêng.
+Once execution is placed inside a scope, do not add a `finally` block just to try to “remove the ScopedValue”. However, cleaning up bindings and closing resources are two separate responsibilities.
 
-Nếu service mở một stream, connection hoặc tài nguyên `AutoCloseable`, nơi sở hữu tài nguyên vẫn cần `try-with-resources` hay cơ chế đóng tương ứng. Đừng xóa phần đó chỉ vì khối `finally` của `ThreadLocal.remove()` đã được loại bỏ.
+If a service opens a stream, connection, or `AutoCloseable` resource, the resource owner still needs `try-with-resources` or the corresponding closing mechanism. Do not delete that just because the `finally` block for `ThreadLocal.remove()` was removed.
 
-Tương tự, nếu mã cũ phục hồi một context ngoài sau lời gọi nội bộ, ví dụ ở mục 5 cho thấy cách biểu diễn yêu cầu đó bằng scope lồng. Hãy kiểm tra tại vị trí sau scope trong, vì đó là nơi lỗi khôi phục thường ảnh hưởng phần còn lại của yêu cầu.
+Similarly, if old code restored an outer context after an internal call, the example in section 5 shows how to express that requirement with a nested scope. Check the point right after the inner scope, as that is where restoration bugs typically affect the remainder of the request.
 
-## 7. Rà lại callback, executor và công việc chạy sau
+## 7. Reviewing Callbacks, Executors, and Deferred Work
 
-### 7.1. Tạo callback trong scope chưa đủ
+### 7.1. Creating a Callback Inside a Scope Is Not Enough
 
-Đoạn dưới đây minh họa lỗi đặt ranh giới; giả định đã có `REQUEST_ID`:
+The snippet below illustrates a misplaced boundary; assume `REQUEST_ID` already exists:
 
 ~~~java
 static Runnable makeTask() {
@@ -328,9 +328,9 @@ static Runnable makeTask() {
 }
 ~~~
 
-Operation bên ngoài chỉ tạo và trả về một `Runnable`. Khi gọi `makeTask().run()` ở ngoài mọi binding của `REQUEST_ID`, callback không còn ở trong phạm vi vừa tạo.
+The outer operation only creates and returns a `Runnable`. When calling `makeTask().run()` outside any binding of `REQUEST_ID`, the callback is no longer inside the scope just created.
 
-Nếu API cho phép, hãy chuyển dữ liệu cần thiết thành đầu vào của callback:
+If the API allows, turn the required data into an input of the callback:
 
 ~~~java
 static Runnable makeTask(String requestId) {
@@ -338,17 +338,17 @@ static Runnable makeTask(String requestId) {
 }
 ~~~
 
-Nếu callback cần gọi nhiều tầng đang đọc qua `ScopedValue`, nơi thực thi callback phải thiết lập phạm vi phù hợp. Đây là một quyết định về hợp đồng và vòng đời, không chỉ là sửa cú pháp lambda.
+If the callback needs to call multiple layers that read via `ScopedValue`, the place executing the callback must establish an appropriate scope. This is a contract and lifecycle decision, not just a lambda syntax fix.
 
-### 7.2. Executor thông thường: truyền dữ liệu rồi bind tại nơi chạy
+### 7.2. Regular Executors: Pass Data Then Bind Where It Runs
 
-Hãy xem `ExecutorService`, `CompletableFuture` và callback của framework là các ranh giới cần kiểm tra việc truyền context. Không dựa vào giả định “tạo task trong scope thì task tự có binding”.
+Treat `ExecutorService`, `CompletableFuture`, and framework callbacks as boundaries where context propagation must be checked. Do not rely on the assumption “creating a task inside a scope gives the task the binding automatically.”
 
-Java 25 có cơ chế kế thừa binding gắn với `StructuredTaskScope`. API structured concurrency đó **vẫn là preview trong Java 25**, tách biệt với trạng thái chính thức của `ScopedValue`. Bài không dùng nó làm điều kiện để chạy các ví dụ. [ScopedValue inheritance](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#inheritance), [trạng thái StructuredTaskScope Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+Java 25 has a binding inheritance mechanism tied to `StructuredTaskScope`. That structured concurrency API **is still in preview in Java 25**, separate from the final status of `ScopedValue`. This lesson does not rely on it as a prerequisite to run examples. [`ScopedValue` inheritance](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#inheritance), [Java 25 `StructuredTaskScope` status](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-Ví dụ sau chỉ sử dụng API chính thức và truyền một tenant ID tường minh sang task. Một executor đơn luồng giúp quan sát trạng thái của cùng worker sau khi task hoàn tất.
+The following example uses only final APIs and passes a tenant ID explicitly to the task. A single-thread executor makes it easy to observe the state of the same worker after the task completes.
 
-Lưu thành `ExecutorContextDemo.java` khi thực hành:
+Save as `ExecutorContextDemo.java` when practicing:
 
 ~~~java
 import java.util.concurrent.Executors;
@@ -387,7 +387,7 @@ public class ExecutorContextDemo {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 inherited=false
@@ -395,35 +395,35 @@ task=tenant-a
 worker-after=false
 ~~~
 
-Điểm cần đọc trong ví dụ:
+Points to observe in the example:
 
-1. Task đầu tiên chỉ quan sát worker; nó chưa thiết lập scope nào.
-2. Thread gửi task lấy `tenantSnapshot` khi vẫn đang ở trong context hợp lệ.
-3. Task thứ hai nhận giá trị qua lambda và tự vào `where(...).call(...)` trên worker.
-4. Sau task thứ hai, worker tiếp tục xử lý task khác mà không còn binding đó.
-5. `get()` trong ví dụ làm thread gửi chờ kết quả; ví dụ này không mô tả tác vụ nền tách khỏi vòng đời yêu cầu.
+1. The first task only inspects the worker; it establishes no scope.
+2. The submitting thread reads `tenantSnapshot` while still inside a valid context.
+3. The second task receives the value via the lambda and enters `where(...).call(...)` itself on the worker.
+4. After the second task, the worker goes on to handle other tasks without retaining that binding.
+5. `get()` in the example makes the submitting thread wait for the result; this example does not describe a background job detached from the request's lifecycle.
 
-Đây là **bind tường minh tại nơi thực thi**, không phải khả năng kế thừa context của executor.
+This is **explicit binding at the execution site**, not executor context inheritance.
 
-Với email, export hoặc tác vụ nền chạy lâu hơn yêu cầu, nên thiết kế payload gồm các ID và dữ liệu cần thiết cho chính công việc đó. Tránh giữ nguyên cả request context chỉ để có thể đọc lại về sau: dữ liệu quyền truy cập, thời hạn và vòng đời tài nguyên cần được đánh giá theo hợp đồng của tác vụ nền.
+For emails, exports, or background jobs outliving the request, design a payload containing the IDs and data required for that specific job. Avoid holding onto the entire request context just so it can be read later: permission data, deadlines, and resource lifetimes must be evaluated according to the background job's contract.
 
-### 7.3. Thư viện đọc ThreadLocal cần điểm tích hợp riêng
+### 7.3. Libraries Reading ThreadLocal Need Dedicated Integration Points
 
-Sau khi chuyển `CURRENT` của ứng dụng, một logger, framework giao dịch hoặc thư viện bảo mật vẫn có thể đọc context riêng của nó.
+After migrating the application's `CURRENT`, a logger, transaction framework, or security library may still read its own context.
 
-Chọn một trong các hướng theo khả năng được thư viện hỗ trợ:
+Choose one of these approaches depending on what the library supports:
 
-- Để tích hợp chính thức của thư viện cung cấp context.
-- Dùng điểm mở rộng để ánh xạ dữ liệu tại ranh giới đã xác định.
-- Giữ phần chưa chuyển và ghi rõ chủ sở hữu cùng vòng đời của nó.
+- Let the library's official integration supply the context.
+- Use an extension point to map data at a defined boundary.
+- Keep the unmigrated part and clearly document its owner and lifecycle.
 
-Nếu cần adapter ghi tạm vào một `ThreadLocal` của thư viện, adapter phải khôi phục trạng thái trước đó khi hoàn tất. Không duy trì hai nguồn context có thể thay đổi độc lập tại nhiều tầng ứng dụng.
+If an adapter needs to write temporarily into a library's `ThreadLocal`, the adapter must restore the previous state upon completion. Do not maintain two sources of context that can mutate independently across multiple application layers.
 
-## 8. Những thay đổi thiết kế cần kiểm tra cùng API
+## 8. Design Changes to Review Alongside the API
 
-### 8.1. Đừng dùng rebinding để gửi kết quả ngược lên
+### 8.1. Do Not Use Rebinding to Send Results Back Up
 
-Nếu tầng dưới trước đây cập nhật một giá trị rồi mong tầng trên nhìn thấy, hãy đổi sang kiểu kết quả rõ ràng:
+If lower layers previously updated a value hoping upper layers would see it, switch to an explicit result type:
 
 ~~~java
 record PricingResult(long total, String appliedPolicy) {}
@@ -433,25 +433,25 @@ static PricingResult calculatePrice() {
 }
 ~~~
 
-Tầng trên nhận cả tổng tiền và chính sách từ kết quả. Việc trả kết quả diễn đạt chính xác nhu cầu của bài toán hơn một cập nhật ngầm vào context.
+The upper layer receives both the total and the policy from the return value. Returning a result expresses the problem's needs far more accurately than an implicit update into context.
 
-### 8.2. Đặt khóa sau một API nhỏ
+### 8.2. Put the Key Behind a Small API
 
-Giữ khóa trong phạm vi truy cập hẹp giúp ứng dụng kiểm soát nơi bắt đầu scope. Các lớp nghiệp vụ nên lấy dữ liệu qua một facade như `current()` hoặc một phương thức chuyên biệt như `currentTenantId()`, thay vì được cung cấp khóa để tùy ý tạo context mới.
+Keeping the key within a narrow visibility scope helps the application control where scopes start. Business layers should fetch data through a facade such as `current()` or a dedicated method like `currentTenantId()`, rather than being handed the key to create arbitrary new contexts.
 
-Nếu chỉ có một vài hàm cần tenant ID và các hàm được gọi trực tiếp, truyền tenant ID qua tham số có thể dễ hiểu hơn. Hãy dùng context ẩn khi nó giúp một chuỗi gọi trung gian không phải nhận dữ liệu chỉ để chuyển tiếp.
+If only a few functions need the tenant ID and they are called directly, passing the tenant ID as a parameter may be easier to follow. Use implicit context when it spares an intermediate call chain from accepting data solely to forward it.
 
-### 8.3. Carrier không phải handle đóng scope
+### 8.3. Carrier Is Not a Scope-Closing Handle
 
-`where` tạo một carrier, chưa thực thi operation. Carrier lưu ánh xạ và có thể được dùng để gọi `run` hoặc `call`; nó không phải đối tượng `AutoCloseable` cần đóng để kết thúc binding. [Đặc tả Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
+`where` creates a carrier; it has not executed the operation yet. A carrier stores mappings and can be used to call `run` or `call`; it is not an `AutoCloseable` object that needs closing to end the binding. [`Carrier` Specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
 
-Khi đọc mã, hãy tìm operation được thực thi ở đâu. Chỉ nhìn thấy một biến `carrier` được tạo ở đầu yêu cầu chưa chứng minh các lời gọi nghiệp vụ được chạy trong context đó.
+When reading code, look for where the operation is executed. Simply seeing a `carrier` variable created at the beginning of a request does not prove that business calls ran under that context.
 
-Ngoài ra, nếu giữ carrier trong hàng đợi hoặc field lâu dài, ứng dụng cũng giữ các giá trị mà carrier tham chiếu. Hạn chế vòng đời carrier theo nhu cầu công việc thay vì xem nó như một context toàn cục có thể dùng bất cứ lúc nào.
+Additionally, storing a carrier in a queue or long-lived field also retains the values the carrier references. Limit carrier lifetimes to task needs instead of treating it as a global context usable at any time.
 
-## 9. Chạy ví dụ với mức nền Java 25
+## 9. Running Examples with a Java 25 Baseline
 
-Trong môi trường thực hành, lưu từng lớp hoàn chỉnh ở file cùng tên rồi dùng JDK 25:
+In a practice environment, save each complete class in a file of the same name and use JDK 25:
 
 ~~~shell
 javac --release 25 -encoding UTF-8 RequestContextDemo.java
@@ -463,32 +463,32 @@ javac --release 25 -encoding UTF-8 ExecutorContextDemo.java
 java ExecutorContextDemo
 ~~~
 
-Hai ví dụ không dùng API preview nên không cần `--enable-preview`. `--release 25` giúp giữ mã nguồn và API nền ở Java 25; runtime chạy các class cũng cần đáp ứng mức phiên bản tương ứng. [Tài liệu javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html), [tài liệu java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
+Neither example uses preview APIs, so `--enable-preview` is not needed. `--release 25` keeps source code and baseline APIs at Java 25; the runtime executing the classes must also match the corresponding version level. [`javac` Documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html), [`java` Launcher Documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
 
-Khi chuyển một dự án:
+When migrating a project:
 
-1. Cập nhật toolchain biên dịch, mức API đích và runtime triển khai nhất quán.
-2. Biên dịch lại mã đã sử dụng preview, cùng các thư viện liên quan mà ứng dụng tự quản lý.
-3. Chỉ gỡ cấu hình preview khi đã xác nhận dự án không còn phụ thuộc tính năng preview khác.
-4. Chuyển từng ranh giới tác vụ; đối chiếu kết quả nghiệp vụ trước và sau chuyển đổi.
+1. Update the build toolchain, target API level, and deployment runtime consistently.
+2. Recompile code that previously used preview, along with related libraries managed by the application.
+3. Remove preview flags only after confirming the project has no remaining dependencies on other preview features.
+4. Migrate one task boundary at a time; compare business results before and after migration.
 
-Việc nâng runtime đơn lẻ chưa phải bằng chứng rằng mọi ví dụ preview hoặc adapter đã được chuyển đúng.
+Upgrading the runtime alone is not proof that every preview example or adapter has been migrated properly.
 
-## 10. Tiêu chí nghiệm thu một lần chuyển đổi
+## 10. Acceptance Criteria for a Migration
 
-Bảng sau dùng để xây dựng ca kiểm chứng cho ứng dụng thực tế:
+Use the table below to build verification cases for a real application:
 
-| Tình huống | Hành vi cần quan sát |
+| Scenario | Behavior to Observe |
 |---|---|
-| Yêu cầu có context hợp lệ | Các tầng xử lý đọc đúng dữ liệu đầu vào |
-| Operation kết thúc bình thường | Scope không còn binding của yêu cầu vừa xử lý |
-| Operation ném ngoại lệ | Ngoại lệ giữ đúng hợp đồng; context ngoài được khôi phục |
-| Scope lồng | Bên trong đọc context trong; sau đó đọc lại context ngoài |
-| Thiếu context bắt buộc | Có lỗi rõ ràng, không tự chọn tenant mặc định |
-| Hai yêu cầu trên các thread khác nhau | Mỗi yêu cầu đọc đúng context của mình |
-| Worker được tái sử dụng | Task sau không đọc được binding đã kết thúc của task trước |
-| Callback chạy sau khi tạo | Context được truyền thành dữ liệu hoặc bind tại nơi chạy |
-| Đầu vào có collection thay đổi được | Snapshot không thay đổi theo collection đầu vào |
-| Thành phần thư viện còn dùng ThreadLocal | Điểm tích hợp được kiểm tra theo hợp đồng của thành phần đó |
+| Request with valid context | Processing layers read the correct input data |
+| Operation finishes normally | Scope no longer retains the binding of the handled request |
+| Operation throws an exception | Exception contract is preserved; outer context is restored |
+| Nested scope | Inner code reads inner context; afterward outer code reads outer context again |
+| Missing mandatory context | Fails clearly, without falling back to a default tenant |
+| Two requests on different threads | Each request reads its own context |
+| Reused worker | Subsequent task cannot read an ended binding from the previous task |
+| Callback run after creation | Context is passed as data or bound at the execution site |
+| Input has a mutable collection | Snapshot does not change when the input collection is modified |
+| Library component still using `ThreadLocal` | Integration point verified against that component's contract |
 
-Một lần chuyển đổi hoàn tất cần trả lời được: context được tạo ở đâu, việc xử lý được bao bởi operation nào, nơi nào đổi thread, và ai sở hữu dữ liệu/tài nguyên được tham chiếu. Khi các ranh giới đó rõ ràng, việc thay API preview hoặc một request context phù hợp bằng `ScopedValue` mới có ý nghĩa đối với hành vi của ứng dụng.
+A completed migration should answer: where the context is created, which operation wraps the processing, where threads switch, and who owns the referenced data/resources. Once those boundaries are clear, replacing preview APIs or an appropriate request context with `ScopedValue` becomes meaningful for application behavior.

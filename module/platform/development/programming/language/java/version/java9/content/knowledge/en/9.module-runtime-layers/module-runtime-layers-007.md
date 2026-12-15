@@ -1,106 +1,106 @@
-# Ánh xạ mô-đun tới một hoặc nhiều class loader
+# Mapping Modules to One or Many Class Loaders
 
-Trong JPMS, **ModuleLayer** mô hình hóa một tập hợp mô-đun đã được phân giải và gắn với một class loader hoặc nhóm class loader. Một mô-đun không chỉ có tên và descriptor; khi được định nghĩa trong một layer, nó còn có quan hệ với class loader chịu trách nhiệm nạp các lớp thuộc mô-đun đó.
+In JPMS, **ModuleLayer** models a collection of resolved modules bound to a class loader or group of class loaders. A module does not merely have a name and a descriptor; when defined in a layer, it also has a relationship with the class loader responsible for loading classes belonging to that module.
 
-Điểm cần nắm là quan hệ giữa **Module**, **ModuleLayer** và **ClassLoader**:
+The key point to understand is the relationship between **Module**, **ModuleLayer**, and **ClassLoader**:
 
-- Một mô-đun được định nghĩa trong một ModuleLayer.
-- Một ModuleLayer có thể ánh xạ các mô-đun của nó tới một hoặc nhiều class loader.
-- Nhiều mô-đun trong cùng layer có thể dùng chung một loader.
-- Một layer có thể được xây dựng trên layer cha, cho phép ứng dụng tạo cấu trúc mô-đun động theo từng plugin hoặc nhóm chức năng.
-- Việc một mô-đun đọc được mô-đun khác và việc một class loader nạp được lớp là hai vấn đề liên quan nhưng khác nhau.
+- A module is defined in a ModuleLayer.
+- A ModuleLayer can map its modules to one or more class loaders.
+- Multiple modules in the same layer can share a single loader.
+- A layer can be built on top of a parent layer, allowing an application to create dynamic module structures per plugin or feature group.
+- Whether one module can read another module and whether a class loader can load a class are two related but distinct concerns.
 
-Bài học này tập trung vào cách JPMS ánh xạ mô-đun tới loader, cách đọc ánh xạ bằng API hiện hành và cách tạo một layer mới với loader riêng khi cần nạp mô-đun động.
+This lesson focuses on how JPMS maps modules to loaders, how to inspect the mapping using current APIs, and how to create a new layer with dedicated loaders when dynamically loading modules.
 
-## 1. ModuleLayer và class loader
+## 1. ModuleLayer and Class Loaders
 
-**ModuleLayer** là một tập hợp các mô-đun đã được tạo từ một cấu hình phân giải. Layer giữ các đối tượng **Module** và quan hệ với layer cha. Nó cũng lưu cách các mô-đun trong layer được định nghĩa và gắn với class loader.
+**ModuleLayer** is a collection of modules created from a resolved configuration. The layer holds the **Module** objects and relationships with parent layers. It also records how modules in the layer are defined and associated with class loaders.
 
-Trong ứng dụng Java thông thường, các mô-đun hệ thống được tổ chức trong layer nền tảng. Có thể lấy layer này bằng:
+In a typical Java application, system modules are organized in the platform layer. You can obtain the boot layer via:
 
 ~~~java
 ModuleLayer.boot()
 ~~~
 
-Layer boot chứa các mô-đun được khởi động cùng runtime và các mô-đun đã được đưa vào cấu hình ban đầu.
+The boot layer contains modules started with the runtime and modules included in the initial configuration.
 
-Một layer mới có thể được tạo phía trên layer boot hoặc một layer khác. Các mô-đun trong layer mới có thể được ánh xạ vào loader riêng, loader dùng chung hoặc loader cha tùy cách định nghĩa layer.
+A new layer can be created above the boot layer or another layer. Modules in the new layer can be mapped to individual loaders, a shared loader, or a parent loader depending on how the layer is defined.
 
-### 1.1. Một mô-đun được gắn với loader nào?
+### 1.1. Which Loader Is a Module Bound To?
 
-Với một đối tượng **Module**, gọi:
+Given a **Module** object, call:
 
 ~~~java
 ClassLoader loader = module.getClassLoader();
 ~~~
 
-Phương thức **Module.getClassLoader()** trả về class loader chịu trách nhiệm nạp các lớp của mô-đun đó. Với một số mô-đun nền tảng được nạp bởi bootstrap loader, kết quả có thể là **null**. Vì vậy, không nên giả định mọi mô-đun đều có một đối tượng ClassLoader khác null.
+The **Module.getClassLoader()** method returns the class loader responsible for loading classes of that module. For some platform modules loaded by the bootstrap loader, the result can be **null**. Therefore, do not assume every module has a non-null ClassLoader object.
 
-Có thể kiểm tra loader của một lớp cụ thể bằng:
+You can check the loader of a specific class using:
 
 ~~~java
 ClassLoader loader = SomeType.class.getClassLoader();
 Module module = SomeType.class.getModule();
 ~~~
 
-Kết quả cho biết lớp thực tế được định nghĩa trong mô-đun nào và loader nào đã định nghĩa lớp đó. Đây là cách hữu ích khi chẩn đoán plugin, class identity hoặc lỗi nạp lớp.
+The result shows which module actually defines the class and which loader defined that class. This is useful when diagnosing plugins, class identity, or class-loading failures.
 
-### 1.2. Một layer có thể dùng nhiều loader
+### 1.2. A Layer Can Use Multiple Loaders
 
-Một layer không đồng nghĩa với một class loader duy nhất. Khi định nghĩa layer, ứng dụng chọn chính sách ánh xạ loader. Ví dụ:
+A layer does not equate to a single class loader. When defining a layer, the application selects a loader mapping policy. For example:
 
-- **defineModulesWithOneLoader**: các mô-đun mới trong layer dùng chung một loader được tạo cho layer.
-- **defineModulesWithManyLoaders**: mỗi mô-đun mới được ánh xạ tới loader riêng.
-- **defineModules**: cho phép ứng dụng cung cấp hàm ánh xạ mô-đun tới loader.
+- **defineModulesWithOneLoader**: new modules in the layer share a single loader created for the layer.
+- **defineModulesWithManyLoaders**: each new module is mapped to its own loader.
+- **defineModules**: allows the application to supply a function mapping modules to loaders.
 
-Các lựa chọn này ảnh hưởng đến việc nạp lớp, khả năng chia sẻ package và cách cô lập plugin. Chúng không tự thay thế các quy tắc readability, exports hoặc opens của JPMS.
+These choices affect class loading, package sharing, and plugin isolation. They do not bypass JPMS readability, exports, or opens rules.
 
-## 2. Phân biệt readability và class loading
+## 2. Distinguishing Readability from Class Loading
 
-Để hiểu ánh xạ mô-đun tới loader, cần tách ba khái niệm.
+To understand module-to-loader mapping, separate three concepts.
 
 ### 2.1. Readability
 
-Readability trả lời câu hỏi: **mô-đun A có đọc được mô-đun B hay không?**
+Readability answers the question: **can module A read module B?**
 
-Một mô-đun thường khai báo quan hệ này qua **requires** trong module descriptor. Quan hệ có thể được truyền tiếp qua **requires transitive** hoặc được bổ sung bằng các API/tùy chọn phù hợp.
+A module typically declares this relationship via **requires** in its module descriptor. Readability can be propagated via **requires transitive** or added via appropriate APIs/options.
 
-Readability ảnh hưởng tới việc biên dịch và truy cập các kiểu công khai từ mô-đun khác. Nó không nói loader nào sẽ định nghĩa lớp.
+Readability affects compilation and access to public types from other modules. It does not dictate which loader defines a class.
 
-### 2.2. Export và access
+### 2.2. Export and Access
 
-Export xác định package nào của mô-đun được phép truy cập thông thường từ mô-đun khác. Open xác định package nào được mở cho deep reflection.
+Exports determine which packages of a module are allowed for normal access from other modules. Opens determine which packages are opened for deep reflection.
 
-Một package được export vẫn phải tuân theo các modifier truy cập của Java. Một package được mở cho reflection không tự làm cho các kiểu của package đó có thể import khi biên dịch.
+An exported package must still obey Java access modifiers. A package opened for reflection does not automatically make its types importable at compile time.
 
-### 2.3. Class loading và class identity
+### 2.3. Class Loading and Class Identity
 
-Class loader chịu trách nhiệm tìm và định nghĩa lớp. Trong JVM, danh tính của một lớp được xác định bởi **tên lớp đầy đủ và defining class loader**.
+A class loader is responsible for locating and defining classes. In the JVM, the identity of a class is determined by **its fully qualified class name and its defining class loader**.
 
-Vì vậy, hai lớp có cùng tên đầy đủ nhưng được định nghĩa bởi hai loader khác nhau là hai kiểu khác nhau. Chúng không thể thay thế nhau trong phép gán hoặc ép kiểu chỉ vì tên lớp giống nhau.
+Therefore, two classes with the same fully qualified name defined by two different loaders are two distinct types. They are not interchangeable in assignments or casts merely because their class names match.
 
-Ví dụ, nếu hai plugin cùng nạp một bản sao của **com.example.api.Task** bằng hai loader riêng, JVM có thể xem chúng là hai kiểu không tương thích. Nếu hai plugin cần trao đổi đối tượng qua cùng một interface, cần bảo đảm interface đó được định nghĩa bởi một loader chung có thể đọc được từ cả hai phía.
+For example, if two plugins each load their own copy of **com.example.api.Task** via two separate loaders, the JVM may treat them as two incompatible types. If two plugins need to exchange objects through the same interface, ensure that interface is defined by a shared loader readable from both sides.
 
-## 3. Xem ánh xạ mô-đun và loader bằng API
+## 3. Inspecting Module and Loader Mappings via APIs
 
-Các API hiện hành cho phép quan sát layer và module loader trực tiếp.
+Current APIs allow direct inspection of layers and module loaders.
 
-### 3.1. Lấy layer của một mô-đun
+### 3.1. Getting a Module's Layer
 
 ~~~java
 Module module = SomeType.class.getModule();
 ModuleLayer layer = module.getLayer();
 ~~~
 
-**Module.getLayer()** trả về layer chứa mô-đun đã được định nghĩa. Một số mô-đun đặc biệt có thể không gắn với một layer thông thường; khi đó cần xử lý kết quả null.
+**Module.getLayer()** returns the layer containing the defined module. Certain special modules might not be bound to an ordinary layer; handle a null result in such cases.
 
-### 3.2. Lấy class loader của mô-đun
+### 3.2. Getting a Module's Class Loader
 
 ~~~java
 ClassLoader loader = module.getClassLoader();
 ~~~
 
-Kết quả có thể null đối với mô-đun được nạp bởi bootstrap loader. Nếu cần in thông tin:
+The result may be null for modules loaded by the bootstrap loader. If you need to print information:
 
 ~~~java
 String loaderName = loader == null
@@ -108,9 +108,9 @@ String loaderName = loader == null
     : loader.getName();
 ~~~
 
-**ClassLoader.getName()** có từ Java 9. Tên loader có thể null nếu loader không được đặt tên; tên chỉ phục vụ nhận diện/logging, không phải định danh duy nhất.
+**ClassLoader.getName()** has existed since Java 9. A loader's name can be null if the loader was not named; the name serves only for identification/logging, not as a unique identifier.
 
-### 3.3. Duyệt các mô-đun trong layer
+### 3.3. Iterating Modules in a Layer
 
 ~~~java
 ModuleLayer layer = ModuleLayer.boot();
@@ -128,9 +128,9 @@ layer.modules().stream()
     });
 ~~~
 
-Đoạn code minh họa cách liệt kê mô-đun và tên loader. Các mô-đun hệ thống có thể được phân phối giữa những loader khác nhau; không nên suy ra rằng tất cả mô-đun trong boot layer đều dùng cùng một loader.
+This snippet illustrates how to list modules and loader names. System modules may be distributed across different loaders; do not assume all modules in the boot layer use the same loader.
 
-### 3.4. Xem loader của một lớp cụ thể
+### 3.4. Inspecting a Specific Class's Loader
 
 ~~~java
 Class<?> type = SomeType.class;
@@ -140,30 +140,30 @@ System.out.println("module=" + type.getModule().getName());
 System.out.println("loader=" + type.getClassLoader());
 ~~~
 
-Đây là phép kiểm tra phù hợp khi một lớp không được tìm thấy, bị nạp trùng hoặc bị từ chối ép kiểu. Hãy kiểm tra cả tên lớp, module và defining loader.
+This is an appropriate check when a class is not found, loaded twice, or rejected on a cast. Inspect the class name, module, and defining loader together.
 
-## 4. Tạo ModuleLayer mới và chọn cách ánh xạ loader
+## 4. Creating a New ModuleLayer and Choosing Loader Mapping
 
-Quy trình tạo layer động thường gồm các bước:
+The workflow for creating a dynamic layer typically includes these steps:
 
-1. Xác định các mô-đun cần nạp bằng **ModuleFinder**.
-2. Lấy configuration của layer cha, thường là **ModuleLayer.boot().configuration()**.
-3. Phân giải các mô-đun gốc bằng **Configuration.resolve(...)**.
-4. Định nghĩa layer mới bằng một trong các phương thức của **ModuleLayer.defineModules...**.
-5. Lấy layer mới và tìm mô-đun/loader cần sử dụng.
-6. Tạo hoặc gọi lớp entry point theo cách phù hợp với kiến trúc plugin.
+1. Locate the modules to load using **ModuleFinder**.
+2. Obtain the parent layer's configuration, usually **ModuleLayer.boot().configuration()**.
+3. Resolve the root modules using **Configuration.resolve(...)**.
+4. Define the new layer using one of the **ModuleLayer.defineModules...** methods.
+5. Obtain the new layer and look up the modules/loaders to use.
+6. Instantiate or invoke entry-point classes according to the plugin architecture.
 
-### 4.1. Tìm mô-đun bằng ModuleFinder
+### 4.1. Finding Modules with ModuleFinder
 
-**ModuleFinder.of(path...)** tạo finder từ một hoặc nhiều thư mục/JAR chứa mô-đun.
+**ModuleFinder.of(path...)** creates a finder from one or more directories/JARs containing modules.
 
 ~~~java
 ModuleFinder finder = ModuleFinder.of(pluginPath);
 ~~~
 
-Finder có thể tìm mô-đun theo descriptor trong thư mục mô-đun hoặc modular JAR. Đường dẫn phải trỏ tới vị trí chứa artifact hợp lệ. Với mô-đun phụ thuộc, cần bảo đảm các dependency cũng có thể được tìm thấy qua finder tương ứng hoặc trong configuration cha.
+The finder can discover modules from descriptors in module directories or modular JARs. Paths must point to locations containing valid artifacts. For dependent modules, ensure dependencies can also be found via the corresponding finder or in the parent configuration.
 
-### 4.2. Phân giải cấu hình
+### 4.2. Resolving the Configuration
 
 ~~~java
 Configuration parentConfiguration =
@@ -176,16 +176,16 @@ Configuration configuration =
         Set.of("com.example.plugin"));
 ~~~
 
-Trong đó:
+Where:
 
-- **parentConfiguration** là configuration của layer cha.
-- **finder** tìm các mô-đun plugin.
-- **ModuleFinder.of()** rỗng được dùng làm finder cho các mô-đun trước khi tìm trong parent configuration theo thứ tự phân giải.
-- **Set.of(...)** chỉ định tên mô-đun gốc cần phân giải.
+- **parentConfiguration** is the parent layer's configuration.
+- **finder** finds the plugin modules.
+- An empty **ModuleFinder.of()** is used as the finder after parent configuration lookup in the resolution order.
+- **Set.of(...)** specifies the root module names to resolve.
 
-Kết quả là một Configuration đã phân giải dependency graph. Phân giải thành công chưa đồng nghĩa các lớp đã được nạp; bước định nghĩa layer mới thiết lập các mô-đun và loader.
+The result is a Configuration with a resolved dependency graph. Successful resolution does not mean classes have been loaded; defining the new layer establishes the modules and loaders.
 
-### 4.3. Định nghĩa layer với một loader dùng chung
+### 4.3. Defining a Layer with One Shared Loader
 
 ~~~java
 ModuleLayer.Controller controller =
@@ -197,9 +197,9 @@ ModuleLayer.Controller controller =
 ModuleLayer pluginLayer = controller.layer();
 ~~~
 
-Các mô-đun mới trong layer được ánh xạ tới cùng một loader do API tạo ra với loader cha được cung cấp. Cách này thuận tiện khi các mô-đun plugin cần dùng chung class identity cho các package/type được chia sẻ theo thiết kế.
+New modules in the layer are mapped to a single loader created by the API with the supplied parent loader. This approach is convenient when plugin modules need to share class identity for packages/types shared by design.
 
-### 4.4. Định nghĩa layer với nhiều loader
+### 4.4. Defining a Layer with Many Loaders
 
 ~~~java
 ModuleLayer.Controller controller =
@@ -211,11 +211,11 @@ ModuleLayer.Controller controller =
 ModuleLayer pluginLayer = controller.layer();
 ~~~
 
-Cách này tạo loader riêng cho từng mô-đun mới. Nó hữu ích khi muốn cô lập việc nạp lớp giữa các mô-đun plugin. Tuy nhiên, các lớp có cùng tên nhưng thuộc hai mô-đun/loader khác nhau có thể không tương thích về kiểu.
+This approach creates a separate loader for each new module. It is useful when you want to isolate class loading between plugin modules. However, classes with the same name belonging to two different modules/loaders can become type-incompatible.
 
-### 4.5. Định nghĩa layer bằng hàm ánh xạ loader
+### 4.5. Defining a Layer with a Loader Mapping Function
 
-Khi cần kiểm soát ánh xạ chi tiết, có thể dùng overload **ModuleLayer.defineModules(...)** nhận hàm ánh xạ:
+When fine-grained mapping control is needed, you can use the **ModuleLayer.defineModules(...)** overload accepting a mapping function:
 
 ~~~java
 Function<String, ClassLoader> loaderFunction =
@@ -228,20 +228,20 @@ ModuleLayer.Controller controller =
         loaderFunction);
 ~~~
 
-Hàm nhận tên mô-đun và trả về loader dùng để định nghĩa mô-đun đó. Các loader được trả về phải đáp ứng yêu cầu về quan hệ delegation và khả năng nạp các lớp mà mô-đun cần. Không nên dùng một hàm ánh xạ tùy ý mà không hiểu rõ class identity và dependency graph.
+The function receives a module name and returns the loader used to define that module. Returned loaders must satisfy delegation requirements and be able to load classes needed by the module. Do not use an arbitrary mapping function without understanding class identity and the dependency graph.
 
-**Controller** là đối tượng kiểm soát layer vừa định nghĩa. Trong ví dụ cơ bản, chỉ cần lấy **controller.layer()**. Controller còn cung cấp các thao tác điều chỉnh một số quan hệ module graph tại runtime; chỉ sử dụng khi có yêu cầu thiết kế rõ ràng.
+**Controller** is the control object for the newly defined layer. In basic scenarios, you only need **controller.layer()**. The controller also provides operations to adjust certain module graph relationships at runtime; use these only when there is a clear design requirement.
 
-## 5. Ví dụ hoàn chỉnh: nạp plugin trong layer riêng
+## 5. Complete Example: Loading a Plugin in a Separate Layer
 
-Ví dụ dưới đây có hai mô-đun:
+The example below has two modules:
 
-- **com.example.api** định nghĩa interface dùng chung.
-- **com.example.plugin** cung cấp implementation.
+- **com.example.api** defines the shared interface.
+- **com.example.plugin** provides the implementation.
 
-Ứng dụng host nằm ngoài phần mã plugin và tạo một layer mới để tìm provider. Ví dụ dùng ServiceLoader theo layer để phát hiện implementation.
+The host application sits outside the plugin code and creates a new layer to locate the provider. The example uses layer-scoped ServiceLoader to discover the implementation.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 workspace/
@@ -253,9 +253,9 @@ workspace/
     └── com/example/plugin/UppercaseTask.java
 ~~~
 
-### 5.1. Mô-đun API
+### 5.1. API Module
 
-Tệp **api/module-info.java**:
+File **api/module-info.java**:
 
 ~~~java
 module com.example.api {
@@ -263,7 +263,7 @@ module com.example.api {
 }
 ~~~
 
-Tệp **api/com/example/api/Task.java**:
+File **api/com/example/api/Task.java**:
 
 ~~~java
 package com.example.api;
@@ -273,9 +273,9 @@ public interface Task {
 }
 ~~~
 
-### 5.2. Mô-đun plugin
+### 5.2. Plugin Module
 
-Tệp **plugin/module-info.java**:
+File **plugin/module-info.java**:
 
 ~~~java
 module com.example.plugin {
@@ -286,7 +286,7 @@ module com.example.plugin {
 }
 ~~~
 
-Tệp **plugin/com/example/plugin/UppercaseTask.java**:
+File **plugin/com/example/plugin/UppercaseTask.java**:
 
 ~~~java
 package com.example.plugin;
@@ -305,9 +305,9 @@ public final class UppercaseTask implements Task {
 }
 ~~~
 
-### 5.3. Host named module tạo layer và nạp provider
+### 5.3. Host Named Module Creating the Layer and Loading the Provider
 
-Host cũng là một named module và dùng chung đúng một bản API với plugin. Tệp **src/com.example.host/module-info.java**:
+The host is also a named module and shares the exact same API definition with the plugin. File **src/com.example.host/module-info.java**:
 
 ~~~java
 module com.example.host {
@@ -316,7 +316,7 @@ module com.example.host {
 }
 ~~~
 
-Tệp **src/com.example.host/com/example/host/Main.java**:
+File **src/com.example.host/com/example/host/Main.java**:
 
 ~~~java
 package com.example.host;
@@ -367,11 +367,11 @@ public final class Main {
 }
 ~~~
 
-Host cần khai báo **requires com.example.api** để tham chiếu kiểu Task và **uses com.example.api.Task** để ServiceLoader được phép tìm service. Plugin khai báo **requires com.example.api** và **provides ... with ...** như phần 5.2. Cả host lẫn plugin vì vậy dùng cùng một định nghĩa Task; không trộn một Task trên classpath với một Task trong named module vì hai class có thể có cùng tên nhưng không cùng identity.
+The host must declare **requires com.example.api** to reference the Task type and **uses com.example.api.Task** so ServiceLoader is permitted to locate services. The plugin declares **requires com.example.api** and **provides ... with ...** as in section 5.2. Both host and plugin thus share the same Task definition; do not mix a Task on the classpath with a Task in a named module because the two classes can share a name without sharing identity.
 
-### 5.4. Biên dịch và chạy với API ở boot layer
+### 5.4. Compiling and Running with the API in the Boot Layer
 
-Cấu trúc đầy đủ:
+Complete structure:
 
 ~~~text
 src/
@@ -388,27 +388,27 @@ plugin-src/
     └── com/example/plugin/UppercaseTask.java
 ~~~
 
-Các tệp API và plugin descriptor/implementation được khai báo ở phần 5.1 và 5.2. Biên dịch API cùng host vào output của boot layer:
+The API and plugin descriptors/implementations were declared in sections 5.1 and 5.2. Compile the API together with the host into the boot layer output:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.api,com.example.host
 ~~~
 
-Biên dịch plugin riêng, dùng API đã có trong module path:
+Compile the plugin separately, using the API already on the module path:
 
 ~~~bash
 javac --module-path out --module-source-path plugin-src -d plugin-out -m com.example.plugin
 ~~~
 
-Chạy host trong boot layer và truyền đường dẫn chứa plugin module:
+Run the host in the boot layer and pass the path containing the plugin module:
 
 ~~~bash
 java --module-path out -m com.example.host/com.example.host.Main plugin-out
 ~~~
 
-Khi resolve cấu hình con, cấu hình boot layer là parent; do đó dependency com.example.api của plugin được tìm thấy từ parent thay vì định nghĩa lại API trong layer con. ModuleFinder.of(pluginPath) chỉ tìm plugin trong đường dẫn được truyền vào. ServiceLoader.load(pluginLayer, Task.class) tìm provider thuộc layer con theo service type của API ở boot layer.
+When resolving the child configuration, the boot layer's configuration is the parent; thus the plugin's com.example.api dependency is resolved from the parent rather than redefining the API in the child layer. ModuleFinder.of(pluginPath) searches only for the plugin in the passed path. ServiceLoader.load(pluginLayer, Task.class) locates the provider belonging to the child layer for the API's service type in the boot layer.
 
-Kết quả trên JDK 24.0.2:
+Output on JDK 24.0.2:
 
 ~~~text
 plugin-module=com.example.plugin
@@ -417,35 +417,35 @@ plugin-created
 MODULE LAYER
 ~~~
 
-ClassLoader.getName() có thể trả về null; vì vậy ví dụ dùng String.valueOf và không giả định mọi loader đều có tên. Dòng plugin-created xuất hiện khi ServiceLoader khởi tạo provider, không phải khi ModuleLayer được tạo.
+ClassLoader.getName() may return null; therefore the example uses String.valueOf and does not assume every loader has a name. The plugin-created line appears when ServiceLoader instantiates the provider, not when ModuleLayer is created.
 
-## 6. Một số chiến lược ánh xạ loader
+## 6. Common Loader Mapping Strategies
 
-| Chiến lược | Ánh xạ | Khi phù hợp |
+| Strategy | Mapping | When Suitable |
 |---|---|---|
-| One loader | Nhiều mô-đun dùng chung một loader | Các mô-đun plugin cần chia sẻ class identity và package/API theo thiết kế |
-| Many loaders | Mỗi mô-đun có loader riêng | Muốn tách biệt quá trình nạp lớp giữa các mô-đun |
-| Custom mapping | Hàm ánh xạ chọn loader cho từng mô-đun | Cần tích hợp với loader có sẵn hoặc chính sách nạp lớp riêng |
+| One loader | Multiple modules share one loader | Plugin modules need to share class identity and packages/APIs by design |
+| Many loaders | Each module has its own loader | When separating class loading between modules |
+| Custom mapping | Mapping function chooses a loader per module | Integrating with existing loaders or custom class-loading policies |
 
-### 6.1. One loader
+### 6.1. One Loader
 
-Các mô-đun trong layer có thể nhìn thấy các lớp do cùng loader định nghĩa theo quy tắc module access. Việc dùng chung loader không làm tất cả package tự động export. Module descriptor vẫn quyết định package nào được truy cập.
+Modules in the layer can see classes defined by the same loader according to module access rules. Sharing a loader does not automatically export all packages. Module descriptors still govern which packages are accessible.
 
-### 6.2. Many loaders
+### 6.2. Many Loaders
 
-Mỗi mô-đun có defining loader riêng. Điều này giúp phân tách class space, nhưng có thể làm phát sinh lỗi ép kiểu nếu hai mô-đun định nghĩa hai bản sao của một API mà lẽ ra phải được chia sẻ.
+Each module has its own defining loader. This separates class spaces, but can cause cast errors if two modules define two copies of an API that should have been shared.
 
-Một nguyên tắc hữu ích là đặt các interface/DTO dùng chung trong mô-đun API ở layer cha. Plugin chỉ phụ thuộc vào API đó; layer con có thể tạo implementation riêng mà vẫn trao đổi đối tượng qua kiểu API chung.
+A useful principle is to place shared interfaces/DTOs in an API module in a parent layer. Plugins depend only on that API; child layers can provide separate implementations while exchanging objects through the shared API type.
 
-### 6.3. Custom mapping
+### 6.3. Custom Mapping
 
-Custom mapping phù hợp khi ứng dụng đã có loader quản lý plugin hoặc cần dùng loader riêng theo nhóm. Hàm ánh xạ phải nhất quán với module graph và delegation. Một loader tùy chỉnh không thể tự bỏ qua quy tắc readability/export của JPMS.
+Custom mapping fits when an application already has plugin-managing loaders or needs dedicated loaders per group. The mapping function must stay consistent with the module graph and delegation. A custom loader cannot bypass JPMS readability/export rules on its own.
 
-## 7. Lỗi thường gặp khi ánh xạ mô-đun tới loader
+## 7. Common Errors When Mapping Modules to Loaders
 
-### 7.1. ClassCastException dù tên lớp giống nhau
+### 7.1. ClassCastException Despite Identical Class Names
 
-Nguyên nhân thường là cùng tên lớp được định nghĩa bởi hai loader khác nhau. Kiểm tra:
+The cause is usually the same class name being defined by two different loaders. Check:
 
 ~~~java
 System.out.println(typeA.getName());
@@ -454,66 +454,66 @@ System.out.println(typeB.getClassLoader());
 System.out.println(typeA == typeB);
 ~~~
 
-Nếu hai defining loader khác nhau, hai Class object không phải cùng một kiểu. Chia sẻ API qua layer cha hoặc một loader chung.
+If the two defining loaders differ, the two Class objects are not the same type. Share the API via a parent layer or a single shared loader.
 
-### 7.2. NoClassDefFoundError hoặc ClassNotFoundException
+### 7.2. NoClassDefFoundError or ClassNotFoundException
 
-Kiểm tra các khả năng:
+Check these possibilities:
 
-- Mô-đun chứa dependency chưa được tìm thấy trong finder hoặc parent configuration.
-- Mô-đun chưa được phân giải vào layer.
-- Loader được ánh xạ không thể nạp lớp phụ thuộc theo delegation.
-- Tên mô-đun hoặc package bị ghi sai.
-- Lớp không nằm trong package/module artifact dự kiến.
+- The module containing the dependency was not found in the finder or parent configuration.
+- The module was not resolved into the layer.
+- The mapped loader cannot load the dependent class through delegation.
+- The module or package name was misspelled.
+- The class is not inside the expected package/module artifact.
 
-Dùng **ModuleFinder**, **Configuration.modules()**, **ModuleLayer.modules()** và **Module.getClassLoader()** để kiểm tra từng bước.
+Use **ModuleFinder**, **Configuration.modules()**, **ModuleLayer.modules()**, and **Module.getClassLoader()** to verify each step.
 
-### 7.3. Layer tạo thành công nhưng không tìm thấy service
+### 7.3. Layer Created Successfully but Service Not Found
 
-Layer được định nghĩa không tự bảo đảm provider sẽ được tìm thấy. Kiểm tra:
+Defining a layer does not guarantee providers will be found. Check:
 
-- Mô-đun consumer khai báo **uses** cho service type.
-- Mô-đun provider khai báo **provides ... with ...** đúng service type.
-- Provider module thực sự được phân giải và nằm trong layer.
-- Dùng đúng overload **ServiceLoader.load(layer, service)** khi tìm provider trong layer tùy chỉnh.
-- Service type được chia sẻ qua đúng module/class loader để provider và consumer cùng tham chiếu một kiểu.
+- The consumer module declares **uses** for the service type.
+- The provider module declares **provides ... with ...** for the exact service type.
+- The provider module was actually resolved and belongs to the layer.
+- Use the right overload **ServiceLoader.load(layer, service)** when locating providers in a custom layer.
+- The service type is shared through the right module/class loader so provider and consumer reference the same type.
 
-### 7.4. Lẫn lộn module path và classpath
+### 7.4. Mixing Up the Module Path and Classpath
 
-Mô-đun trên module path có descriptor và tham gia module graph. Mã trên classpath thuộc unnamed module. Một thư viện được đặt nhầm vào classpath có thể không được phân giải như một named module và không thể được tìm bằng tên module dự kiến.
+Modules on the module path have descriptors and participate in the module graph. Code on the classpath belongs to the unnamed module. A library placed mistakenly on the classpath may not be resolved as a named module and cannot be located by its expected module name.
 
-Hãy kiểm tra cách đóng gói artifact, vị trí module path và lệnh khởi chạy thực tế.
+Check how artifacts are packaged, module path locations, and the actual launch command.
 
-### 7.5. Nghĩ rằng mỗi ModuleLayer luôn tạo loader mới
+### 7.5. Assuming Each ModuleLayer Always Creates a New Loader
 
-Layer có thể được định nghĩa với loader do ứng dụng cung cấp hoặc loader cha theo chính sách ánh xạ. Vì vậy, không nên suy ra số lượng loader chỉ từ số lượng layer. Hãy truy vấn **Module.getClassLoader()** của từng mô-đun để xác định ánh xạ thực tế.
+A layer may be defined with an application-supplied loader or parent loader depending on the mapping policy. Therefore, do not deduce the number of loaders merely from the number of layers. Query **Module.getClassLoader()** on each module to verify the actual mapping.
 
-## 8. Lưu ý về vòng đời và tài nguyên
+## 8. Lifecycle and Resource Considerations
 
-ModuleLayer không phải cơ chế tự động dỡ bỏ plugin. JVM không cung cấp một thao tác đơn giản để unload một layer theo tên. Việc lớp và loader có thể được thu hồi phụ thuộc vào khả năng không còn tham chiếu mạnh tới loader, layer, lớp, instance, thread, thread context class loader, callback hoặc tài nguyên liên quan.
+ModuleLayer is not an automatic plugin-unloading mechanism. The JVM does not provide a simple operation to unload a layer by name. Whether classes and loaders can be reclaimed depends on having no strong references remaining to the loader, layer, classes, instances, threads, thread context class loaders, callbacks, or associated resources.
 
-Nếu xây dựng hệ thống plugin có thể thay thế phiên bản, cần thiết kế vòng đời rõ ràng:
+If building a plugin system with replaceable versions, design a clear lifecycle:
 
-- Dừng tiếp nhận công việc mới.
-- Đóng service/connection/thread do plugin tạo.
-- Gỡ listener, callback và thread context class loader tham chiếu tới plugin.
-- Xóa các tham chiếu tới instance, Class, Module, ModuleLayer và ClassLoader khi không còn cần.
-- Chỉ kỳ vọng garbage collector thu hồi loader khi không còn đường tham chiếu mạnh giữ nó.
+- Stop accepting new work.
+- Close services/connections/threads created by the plugin.
+- Remove listeners, callbacks, and thread context class loaders referencing the plugin.
+- Clear references to instances, Class, Module, ModuleLayer, and ClassLoader when no longer needed.
+- Expect the garbage collector to reclaim loaders only when no strong reference paths remain holding them.
 
-Việc tạo layer riêng có thể hỗ trợ cô lập nạp lớp, nhưng không tự tạo sandbox bảo mật. Mã plugin vẫn chạy trong cùng tiến trình và có thể dùng các quyền mà tiến trình được cấp. Với plugin không đáng tin cậy, cần ranh giới tiến trình hoặc cơ chế cô lập ở cấp hệ điều hành.
+Creating separate layers can help isolate class loading, but does not create a security sandbox. Plugin code still executes in the same process and can use permissions granted to the process. For untrusted plugins, use process boundaries or OS-level isolation mechanisms.
 
-## 9. Checklist thiết kế ánh xạ mô-đun tới loader
+## 9. Checklist for Designing Module-to-Loader Mapping
 
-- Xác định mô-đun API nào phải được chia sẻ giữa host và plugin.
-- Đặt API dùng chung ở layer cha hoặc bảo đảm cùng defining loader.
-- Phân giải dependency trước khi định nghĩa layer.
-- Chọn one loader, many loaders hoặc custom mapping theo yêu cầu class identity.
-- Kiểm tra loader thực tế bằng **Module.getClassLoader()**.
-- Kiểm tra layer bằng **Module.getLayer()** và **ModuleLayer.modules()**.
-- Phân biệt readability, exports/opens và class loading.
-- Dùng **ServiceLoader.load(layer, service)** khi tìm provider trong layer động.
-- Kiểm tra lỗi trùng tên lớp bằng defining class loader.
-- Quản lý lifecycle plugin và loại bỏ tham chiếu khi muốn giải phóng loader.
-- Không coi ModuleLayer là sandbox bảo mật.
+- Identify which API modules must be shared between the host and plugins.
+- Place shared APIs in a parent layer or ensure the same defining loader.
+- Resolve dependencies before defining the layer.
+- Choose one loader, many loaders, or custom mapping based on class identity requirements.
+- Verify the actual loader using **Module.getClassLoader()**.
+- Verify the layer using **Module.getLayer()** and **ModuleLayer.modules()**.
+- Distinguish readability, exports/opens, and class loading.
+- Use **ServiceLoader.load(layer, service)** when discovering providers in dynamic layers.
+- Diagnose duplicate class-name errors by inspecting defining class loaders.
+- Manage plugin lifecycles and drop references when wanting to release loaders.
+- Do not treat ModuleLayer as a security sandbox.
 
-**Nguyên tắc thiết kế:** ánh xạ mô-đun tới class loader là quyết định về class identity và cách tổ chức không gian lớp. Dùng loader chung khi các mô-đun cần chia sẻ cùng kiểu API; dùng loader riêng khi cần phân tách class space; dùng custom mapping khi có chính sách nạp lớp cụ thể. Sau khi định nghĩa layer, hãy kiểm tra loader thực tế và module graph bằng API thay vì suy đoán từ số lượng mô-đun hoặc layer.
+**Design principle:** mapping modules to class loaders is a decision about class identity and class-space organization. Use a shared loader when modules need to share the same API types; use separate loaders when class-space separation is needed; use custom mapping when there is a specific class-loading policy. After defining a layer, inspect the actual loaders and module graph via APIs rather than guessing from the number of modules or layers.

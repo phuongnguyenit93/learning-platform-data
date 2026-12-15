@@ -1,28 +1,28 @@
-# So sánh cùng một ca biên giữa reflection, handle chính xác và handle có adapter
+# Comparing the Same Boundary Case Across Reflection, Exact Handle, and Adapted Handle
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Trong chương **Lookup và adapter** của mô-đun Java 18, chúng ta sẽ dùng **cùng một phương thức đích, cùng một receiver và cùng dữ liệu đầu vào** để so sánh ba đường gọi:
+In the **Lookup and Adapters** chapter of the Java 18 module, we use **the exact same target method, receiver, and input data** to compare three invocation paths:
 
 1. **Core reflection:** `java.lang.reflect.Method.invoke(...)`.
-2. **Method handle chính xác:** `MethodHandle.invokeExact(...)` trên handle trực tiếp lấy qua `MethodHandles.Lookup`.
-3. **Method handle có adapter:** tạo handle mới bằng `asType(...)`, rồi gọi `invokeExact(...)` trên handle đã chuyển đổi.
+2. **Exact method handle:** `MethodHandle.invokeExact(...)` on a direct handle obtained via `MethodHandles.Lookup`.
+3. **Adapted method handle:** creating a new handle via `asType(...)`, then calling `invokeExact(...)` on the adapted handle.
 
-Bài học kiểm chứng các hợp đồng API còn có hiệu lực trên JDK hiện đại. JEP 416 của Java 18 chuyển phần triển khai core reflection sang cơ chế dựa trên method handles, nhưng **không biến ba cách gọi trên thành cùng một hợp đồng**. Sự khác biệt về kiểu tại điểm gọi, receiver, chuyển đổi đối số, kiểu trả về và xử lý ngoại lệ vẫn phải được hiểu rõ.
+This lesson verifies API contracts still valid on modern JDKs. Java 18's JEP 416 moved core reflection's implementation onto method handles, yet **did not collapse these three invocation forms into a single contract**. Differences in call-site types, receivers, argument conversions, return types, and exception handling must still be clearly understood.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác `MethodType` của handle trước và sau khi tạo adapter.
-- Giải thích vì sao `Method.invoke` nhận được `Integer` cho tham số đích `long`, trong khi `invokeExact` trực tiếp yêu cầu `long` ở điểm gọi.
-- Tạo adapter `(Counter,Integer)Long` từ handle `(Counter,long)long` để xử lý cùng giá trị `Integer`.
-- Dự đoán ngoại lệ tại đúng tầng: tìm member, kiểm tra chữ ký, chuyển đổi đối số, và thực thi phương thức đích.
-- Chỉ ra trường hợp ba đường gọi có cùng **kết quả nghiệp vụ** nhưng khác **giao diện và đường thực thi**.
+- Determine the exact `MethodType` of a handle before and after building an adapter.
+- Explain why `Method.invoke` accepts `Integer` for a `long` target parameter while direct `invokeExact` requires `long` at the call site.
+- Build a `(Counter,Integer)Long` adapter from a `(Counter,long)long` handle to process the same `Integer` value.
+- Predict exceptions at the exact layer: member lookup, signature check, argument conversion, and target method execution.
+- Show cases where all three invocation paths yield the same **business result** while differing in **interface and execution path**.
 
-> **Giới hạn kiến thức:** Chỉ sử dụng `java.lang.reflect` và `java.lang.invoke` được hỗ trợ trên JDK từ Java 18 trở lên. Các kết quả hành vi dưới đây xuất phát từ hợp đồng API. Không suy ra kết luận hiệu năng từ số lần in kết quả của chương trình minh họa.
+> **Scope Limit:** Use only `java.lang.reflect` and `java.lang.invoke` supported on JDK 18 and later. The behavioral outcomes below follow API contracts. Do not draw performance conclusions from printout counts in the demonstration program.
 
-## 2. Chọn một ca biên cụ thể
+## 2. Picking a Concrete Boundary Case
 
-Giả sử lớp `Counter` có phương thức instance:
+Suppose `Counter` has an instance method:
 
 ~~~java
 public long add(long delta) {
@@ -30,40 +30,40 @@ public long add(long delta) {
 }
 ~~~
 
-Phương thức **nhận một `long` nguyên thủy**, nhưng nguồn dữ liệu động (ví dụ một framework đọc tham số từ registry) lại trả về **`Integer.valueOf(2)`**.
+The method **takes a primitive `long`**, yet a dynamic data source (such as a framework reading parameters from a registry) returns **`Integer.valueOf(2)`**.
 
-Ta đặt:
+Let us fix:
 
 ~~~text
 Receiver:      Counter(base = 40)
-Dữ liệu vào:   Integer.valueOf(2)
-Tham số đích:  long delta
-Kết quả đúng:  42 (kiểu nguyên thủy long ở phương thức đích)
+Input data:    Integer.valueOf(2)
+Target param:  long delta
+Right result:  42 (primitive long in target method)
 ~~~
 
-Đây là ca biên có ý nghĩa vì `Integer` khác `long`:
+This is an instructive boundary case because `Integer` differs from `long`:
 
-- Reflection có thể **unbox `Integer` thành `int`, rồi widening `int` thành `long`** theo chuyển đổi được phép của `Method.invoke`.
-- Handle trực tiếp có kiểu `(Counter,long)long`. Lời gọi `invokeExact` với `Integer` **không khớp**, dù giá trị là số `2`.
-- Adapter được tạo hợp lệ bằng `asType` có thể nhận `Integer`, thực hiện chuyển đổi được phép, rồi đóng hộp `long` trả về thành `Long`.
+- Reflection can **unbox `Integer` to `int`, then widen `int` to `long`** under conversions allowed by `Method.invoke`.
+- The direct handle has type `(Counter,long)long`. Calling `invokeExact` with `Integer` **mismatches**, even though the numeric value is `2`.
+- An adapter validly created with `asType` can accept `Integer`, apply permitted conversions, and box the returned `long` into `Long`.
 
-Chúng ta cũng thử hai nhánh từ **chính phương thức này**: truyền `null` cho tham số nguyên thủy và làm `Math.addExact` tràn số. Nhờ dùng chung target, có thể phân biệt lỗi của **lớp chuyển đổi** với lỗi do **phần thân phương thức**.
+We also test two branches on **this same method**: passing `null` for the primitive parameter and overflowing `Math.addExact`. By sharing the target, we can separate errors of the **conversion layer** from errors thrown by **the method body**.
 
-## 3. Ba hình dạng lời gọi
+## 3. Three Invocation Shapes
 
-| Thuộc tính | Reflection | Handle chính xác | Handle có adapter |
+| Property | Reflection | Exact Handle | Adapted Handle |
 | --- | --- | --- | --- |
-| Đối tượng dùng để gọi | `Method` | `MethodHandle` lấy qua `findVirtual` | `MethodHandle` mới từ `direct.asType(...)` |
-| Đối số receiver | Tham số `obj` riêng của `Method.invoke` | Tham số thứ nhất trong `MethodType` | Vẫn là tham số thứ nhất trong ví dụ này |
-| Chữ ký thao tác nhận `delta` | `Method.invoke(Object,Object...)`; member khai báo `add(long)` | `(Counter,long)long` | `(Counter,Integer)Long` |
-| Đầu vào `Integer.valueOf(2)` | Hợp lệ qua unboxing + widening | Sai nếu gọi `invokeExact` với `Integer` | Hợp lệ qua chuyển đổi của `asType` |
-| Giá trị trả về ở bên gọi | `Object` chứa `Long` | `long` | `Long` |
-| Lỗi do phần thân `add` ném | Được bọc trong `InvocationTargetException` | Truyền ra theo cơ chế method handle | Truyền ra theo cơ chế method handle |
-| Tra cứu/kiểm tra quyền | Lấy `Method` và kiểm tra theo hợp đồng reflection | `Lookup.findVirtual` kiểm tra quyền khi tạo handle | Dùng handle đã tạo hợp lệ, `asType` không cấp thêm quyền |
+| Object used to invoke | `Method` | `MethodHandle` via `findVirtual` | New `MethodHandle` from `direct.asType(...)` |
+| Receiver argument | Separate `obj` parameter of `Method.invoke` | First parameter in `MethodType` | Still first parameter in this example |
+| Operation signature taking `delta` | `Method.invoke(Object,Object...)`; member declares `add(long)` | `(Counter,long)long` | `(Counter,Integer)Long` |
+| Input `Integer.valueOf(2)` | Valid via unboxing + widening | Invalid if calling `invokeExact` with `Integer` | Valid via `asType` conversion |
+| Return value at caller | `Object` holding `Long` | `long` | `Long` |
+| Exception thrown by `add` body | Wrapped in `InvocationTargetException` | Propagated per method-handle rules | Propagated per method-handle rules |
+| Lookup / permission checks | Obtain `Method` and check per reflection contract | `Lookup.findVirtual` checks permissions at handle creation | Uses already-authorized handle; `asType` grants no extra rights |
 
-Đừng nhầm **kiểu khai báo của phương thức đích** với **kiểu tại điểm gọi**. Cả ba cuối cùng đều hướng tới `Counter.add(long)`. Điểm khác biệt nằm ở giao diện gọi bao quanh nó.
+Do not confuse **the target method's declared type** with **the call-site type**. All three ultimately reach `Counter.add(long)`. The difference lies in the invocation interface wrapping it.
 
-### Dòng chảy của cùng một giá trị
+### Flow of the Same Value
 
 ~~~text
 Counter(40) + Integer(2)
@@ -73,20 +73,20 @@ Counter(40) + Integer(2)
             |      Counter.add(2L) -> long 42 -> Long -> Object
             |
             +--> direct.invokeExact(counter, 2L)
-            |      Chu ky phai dung: (Counter,long)long
+            |      Signature must match: (Counter,long)long
             |      Counter.add(2L) -> long 42
             |
             +--> adapted.invokeExact(counter, Integer(2))
-                   Chu ky adapter: (Counter,Integer)Long
+                   Adapter signature: (Counter,Integer)Long
                    Integer -> int -> long
                    Counter.add(2L) -> long 42 -> Long
 ~~~
 
-Sơ đồ là mô hình chuyển đổi có thể quan sát theo hợp đồng; nó **không** khẳng định JVM nhất thiết tạo các đối tượng trung gian hoặc thực hiện mỗi bước bằng một lệnh máy riêng. JIT có thể tối ưu những bước mà ngữ nghĩa cho phép.
+This diagram models observable conversions under the contract; it **does not** assert that the JVM necessarily allocates intermediate objects or executes each step as a distinct machine instruction. The JIT may optimize steps whenever semantics permit.
 
-## 4. Ví dụ Java hoàn chỉnh dùng cùng một phương thức đích
+## 4. Complete Java Example Using the Same Target Method
 
-Tạo file `SameBoundaryDemo.java`:
+Create file `SameBoundaryDemo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -116,18 +116,18 @@ public final class SameBoundaryDemo {
 
     static {
         try {
-            // Chu ky cua method dich: long add(long).
+            // Target method signature: long add(long).
             REFLECTION = Counter.class.getMethod("add", long.class);
 
             MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-            // Handle instance: receiver la tham so dau tien.
+            // Instance handle: receiver is the first parameter.
             DIRECT = lookup.findVirtual(
                     Counter.class,
                     "add",
                     MethodType.methodType(long.class, long.class));
 
-            // Adapter cho dau vao Integer va dau ra Long.
+            // Adapter for Integer input and Long output.
             ADAPTED = DIRECT.asType(
                     MethodType.methodType(
                             Long.class, Counter.class, Integer.class));
@@ -144,20 +144,20 @@ public final class SameBoundaryDemo {
         System.out.println("direct type=" + DIRECT.type());
         System.out.println("adapted type=" + ADAPTED.type());
 
-        // 1. Reflection: Integer -> int -> long; ket qua Object/Long.
+        // 1. Reflection: Integer -> int -> long; Object/Long result.
         Object reflected = REFLECTION.invoke(counter, delta);
         System.out.println("reflection=" + reflected
                 + " (" + reflected.getClass().getSimpleName() + ")");
 
-        // 2. invokeExact: bat buoc dung long tai diem goi.
+        // 2. invokeExact: requires exact long at call site.
         long exact = (long) DIRECT.invokeExact(counter, 2L);
         System.out.println("exact=" + exact);
 
-        // 3. invokeExact tren adapter: nhan Integer, tra Long.
+        // 3. invokeExact on adapter: takes Integer, returns Long.
         Long adapted = (Long) ADAPTED.invokeExact(counter, delta);
         System.out.println("adapted=" + adapted);
 
-        // 4. Sai chu ky tai diem goi DIRECT: Integer va Long.
+        // 4. Wrong signature at DIRECT call site: Integer and Long.
         try {
             Long impossible = (Long) DIRECT.invokeExact(counter, delta);
             System.out.println(impossible);
@@ -165,14 +165,14 @@ public final class SameBoundaryDemo {
             System.out.println("direct mismatch=WrongMethodTypeException");
         }
 
-        // 5. Null cho tham so primitive qua reflection.
+        // 5. Null for primitive parameter via reflection.
         try {
             REFLECTION.invoke(counter, (Object) null);
         } catch (IllegalArgumentException expected) {
             System.out.println("reflection null=IllegalArgumentException");
         }
 
-        // 6. Null cho adapter: loi khi unbox Integer thanh primitive.
+        // 6. Null for adapter: fails unboxing Integer to primitive.
         try {
             Long impossible = (Long) ADAPTED.invokeExact(
                     counter, (Integer) null);
@@ -181,7 +181,7 @@ public final class SameBoundaryDemo {
             System.out.println("adapter null=NullPointerException");
         }
 
-        // 7. Ca ba duong goi cung den phan than bi tran so.
+        // 7. All three paths reach the overflowing body.
         Counter overflow = new Counter(Long.MAX_VALUE);
 
         try {
@@ -209,14 +209,14 @@ public final class SameBoundaryDemo {
 }
 ~~~
 
-Chương trình chỉ dùng API tiêu chuẩn. Chạy trên JDK hiện đại hỗ trợ Java 18:
+The program uses standard APIs only. Run on a modern JDK supporting Java 18:
 
 ~~~sh
 javac SameBoundaryDemo.java
 java SameBoundaryDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 direct type=(Counter,long)long
@@ -232,42 +232,42 @@ exact target=ArithmeticException
 adapter target=ArithmeticException
 ~~~
 
-Phần hiển thị `direct type`/`adapted type` do `MethodType.toString()` tạo ra. Chữ ký thực tế có thể kiểm tra chắc chắn hơn bằng các phép so sánh kiểu tại mục tiếp theo; không cần phân tích chuỗi để điều khiển chương trình.
+The `direct type`/`adapted type` output is produced by `MethodType.toString()`. Actual signatures can be verified more reliably via type equality checks in the next section; you should not parse strings to drive program control flow.
 
-### Tại sao có cùng kết quả `42`?
+### Why Do All Three Yield `42`?
 
-Đầu vào khác dạng biểu thức ở từng đường gọi, nhưng cùng tạo giá trị `long 2` khi phương thức đích bắt đầu thực thi. `Counter.add(2L)` tính `40 + 2`.
+The inputs take different expression shapes on each path, yet all deliver `long 2` when the target method starts running. `Counter.add(2L)` computes `40 + 2`.
 
-Lời gọi reflection trả `Object` chứa `Long` do phương thức đích có kiểu trả về nguyên thủy `long`. Handle exact giữ kết quả nguyên thủy `long`. Adapter đã được yêu cầu kiểu kết quả `Long`, vì vậy kết quả được boxing theo cơ chế thích nghi.
+The reflection call returns an `Object` containing `Long` because the target method has primitive return type `long`. The exact handle preserves the primitive `long` result. The adapter requested return type `Long`, so the result is boxed by the adaptation mechanism.
 
-### Vì sao `DIRECT.invokeExact(counter, delta)` không chạy?
+### Why Does `DIRECT.invokeExact(counter, delta)` Fail?
 
-`DIRECT.type()` là `(Counter,long)long`. Nhưng trong biểu thức:
+`DIRECT.type()` is `(Counter,long)long`. Yet in the expression:
 
 ~~~java
 Long impossible = (Long) DIRECT.invokeExact(counter, delta);
 ~~~
 
-`delta` có kiểu tĩnh `Integer` và kết quả ở điểm gọi được yêu cầu là `Long`. Chữ ký tại điểm gọi không khớp cả **tham số** lẫn **kiểu kết quả** của handle. `invokeExact` không thực hiện các chuyển đổi để sửa lỗi đó và ném `WrongMethodTypeException`.
+`delta` has static type `Integer` and the call site expects result `Long`. The call-site signature fails to match both **the parameter** and **the return type** of the handle. `invokeExact` performs no conversions to fix that and throws `WrongMethodTypeException`.
 
-**Quan trọng:** nếu thay `delta` bằng `2L` nhưng vẫn yêu cầu kết quả `Long`:
+**Important:** if you replace `delta` with `2L` while still requesting `Long` as the result:
 
 ~~~java
-// Van sai kieu: (Counter,long)Long khac (Counter,long)long.
+// Still a type mismatch: (Counter,long)Long differs from (Counter,long)long.
 // Long boxed = (Long) DIRECT.invokeExact(counter, 2L);
 ~~~
 
-Lời gọi exact vẫn sai vì **kiểu trả về**. Cách đúng là:
+Exact invocation still fails because of **the return type**. The right form is:
 
 ~~~java
 long value = (long) DIRECT.invokeExact(counter, 2L);
 ~~~
 
-## 5. Đọc `type()` trước khi gọi và sau khi tạo adapter
+## 5. Reading `type()` Before Calling and After Building Adapters
 
-Ta không cần đoán chữ ký. `MethodHandle.type()` trả về một `MethodType` bất biến chứa danh sách kiểu tham số và kiểu kết quả.
+We do not have to guess signatures. `MethodHandle.type()` returns an immutable `MethodType` holding the parameter type list and return type.
 
-Với ví dụ trên:
+For the example above:
 
 ~~~java
 MethodType expectedDirect = MethodType.methodType(
@@ -277,42 +277,42 @@ MethodType expectedAdapted = MethodType.methodType(
         Long.class, Counter.class, Integer.class);
 
 if (!DIRECT.type().equals(expectedDirect)) {
-    throw new IllegalStateException("Direct handle khong dung chu ky");
+    throw new IllegalStateException("Direct handle has wrong signature");
 }
 
 if (!ADAPTED.type().equals(expectedAdapted)) {
-    throw new IllegalStateException("Adapter khong dung chu ky");
+    throw new IllegalStateException("Adapter has wrong signature");
 }
 ~~~
 
-`MethodType.methodType(returnType, parameterTypes...)` luôn đặt **kiểu trả về trước**, rồi mới đến các kiểu tham số. Với method instance, receiver là tham số đầu tiên của handle trực tiếp (`Counter.class`); với method static, handle không có receiver instance.
+`MethodType.methodType(returnType, parameterTypes...)` always places the **return type first**, followed by parameter types. For instance methods, the receiver is the direct handle's first parameter (`Counter.class`); for static methods, the handle has no receiver parameter.
 
-### Adapter `asType` thay đổi điều gì?
+### What Does the `asType` Adapter Change?
 
-Dòng tạo adapter:
+The adapter-creation line:
 
 ~~~java
 MethodHandle adapted = DIRECT.asType(
         MethodType.methodType(Long.class, Counter.class, Integer.class));
 ~~~
 
-có thể hiểu theo hợp đồng như sau:
+can be understood under the contract as follows:
 
-| Giai đoạn | Kiểu | Hành vi |
+| Stage | Type | Behavior |
 | --- | --- | --- |
-| Điểm gọi adapter | `(Counter,Integer)Long` | Caller phải khớp chữ ký **mới** khi dùng `invokeExact` |
-| Đối số nhận vào | `Integer` | Unboxing thành `int`, rồi widening thành `long` cho target |
-| Method đích | `(Counter,long)long` | Chạy `Counter.add(long)` |
-| Kết quả method đích | `long` | Boxing thành `Long` cho caller |
-| Đối tượng `DIRECT` ban đầu | `(Counter,long)long` | **Không đổi** vì `asType` trả về handle khác |
+| Adapter call site | `(Counter,Integer)Long` | Callers must match the **new** signature when using `invokeExact` |
+| Incoming argument | `Integer` | Unboxed to `int`, then widened to `long` for target |
+| Target method | `(Counter,long)long` | Runs `Counter.add(long)` |
+| Target method result | `long` | Boxed to `Long` for caller |
+| Original `DIRECT` object | `(Counter,long)long` | **Unchanged** because `asType` returns a different handle |
 
-Nếu `asType` không thể thiết lập chuyển đổi theo quy tắc API, nó ném `WrongMethodTypeException` ngay khi **tạo adapter**. Nếu adapter tạo được nhưng **giá trị runtime** không chuyển đổi được, lỗi có thể chỉ xuất hiện **khi gọi adapter**.
+If `asType` cannot establish conversions under API rules, it throws `WrongMethodTypeException` right at **adapter creation**. If the adapter builds cleanly yet a **runtime value** fails to convert, the error surfaces only **when invoking the adapter**.
 
-Không phải mọi chuyển đổi Java đều được `asType` hỗ trợ. Hãy kiểm tra hợp đồng của `MethodHandle.asType` trên JDK đang dùng, đặc biệt khi kết hợp kiểu tham chiếu, boxing/unboxing, mở rộng hoặc thu hẹp kiểu số.
+Not every Java conversion is supported by `asType`. Check the `MethodHandle.asType` contract on your target JDK, especially when combining reference types, boxing/unboxing, and numeric widening or narrowing.
 
-## 6. Cùng một `null`, nguyên nhân lỗi ở tầng khác nhau
+## 6. Same `null`, Error Surfaces at Different Layers
 
-Trên target `Counter.add(long)`, không có giá trị `long` tương ứng với `null`. Nhưng cách ba API biểu diễn tham số khiến lỗi bộc lộ khác nhau.
+On target `Counter.add(long)`, there is no `long` value corresponding to `null`. Yet how the three APIs represent parameters makes the error manifest differently.
 
 ### Reflection
 
@@ -320,59 +320,59 @@ Trên target `Counter.add(long)`, không có giá trị `long` tương ứng v�
 REFLECTION.invoke(counter, (Object) null);
 ~~~
 
-Dòng trên cố truyền **một đối số null** tới tham số nguyên thủy `long`. `Method.invoke` không thể unbox `null` cho kiểu nguyên thủy, nên báo `IllegalArgumentException` trước khi method đích bắt đầu chạy.
+This line tries to pass **one null argument** to the primitive `long` parameter. `Method.invoke` cannot unbox `null` for a primitive type, so it throws `IllegalArgumentException` before the target method begins executing.
 
-Tại đây, cast `(Object) null` là có chủ ý: `Method.invoke` bản thân là phương thức varargs với `Object...`. Nếu truyền `(Object[]) null` làm đối số cuối cùng, nó được hiểu theo nghĩa khác là **mảng đối số null**, không phải một phần tử đối số null.
+Here the `(Object) null` cast is deliberate: `Method.invoke` is itself a varargs method taking `Object...`. Passing `(Object[]) null` as the final argument would instead mean **a null argument array**, not a single null argument element.
 
-### Handle chính xác
+### Exact Handle
 
-`DIRECT` yêu cầu tham số thứ hai có kiểu **`long`**. Một điểm gọi exact dùng biến `Integer` hoặc `null` không đúng kiểu sẽ bị chặn bởi chữ ký tại điểm gọi; không tồn tại một giá trị `long null`.
+`DIRECT` requires its second parameter to have type **`long`**. An exact call site using an `Integer` variable or ill-typed `null` is rejected by the call-site signature; there is no `long null` value.
 
 ~~~java
-// Sai chu ky exact: Integer khac long.
+// Wrong exact signature: Integer differs from long.
 // long invalid = (long) DIRECT.invokeExact(counter, (Integer) null);
 ~~~
 
-Sai lệch này thuộc tầng **`WrongMethodTypeException`**, không phải lỗi nghiệp vụ trong `Counter.add`.
+This mismatch belongs to the **`WrongMethodTypeException`** layer, not a business logic error inside `Counter.add`.
 
-### Handle có adapter
+### Adapted Handle
 
-`ADAPTED` yêu cầu `Integer`, nên điểm gọi exact chấp nhận biểu thức có **kiểu tĩnh `Integer`**, kể cả khi giá trị runtime là `null`:
+`ADAPTED` expects `Integer`, so an exact call site accepts an expression of **static type `Integer`**, even when its runtime value is `null`:
 
 ~~~java
 Long invalid = (Long) ADAPTED.invokeExact(
         counter, (Integer) null);
 ~~~
 
-Chữ ký điểm gọi **khớp adapter**; nhưng quá trình unbox `Integer null` thành số nguyên thủy trước khi gọi target dẫn đến `NullPointerException`.
+The call-site signature **matches the adapter**; however, unboxing `null` `Integer` to a primitive before invoking the target triggers `NullPointerException`.
 
-Đây là ví dụ rõ ràng cho sự khác biệt giữa:
+This clearly illustrates the difference among:
 
-- **Khớp kiểu tại điểm gọi:** `handle.type()` so với chữ ký mà compiler tạo.
-- **Chuyển đổi giá trị runtime:** dữ liệu có chuyển được qua adapter hay không.
-- **Thực thi method đích:** method có được chạy và có ném lỗi riêng hay không.
+- **Call-site type matching:** `handle.type()` compared to the signature emitted by the compiler.
+- **Runtime value conversion:** whether data converts cleanly through the adapter.
+- **Target method execution:** whether the method runs and throws its own error.
 
-### Bảng lỗi với input `null`
+### Error Table for `null` Input
 
-| Đường gọi | Kiểu được chấp nhận tại điểm gọi | Tầng gây lỗi |
+| Invocation Path | Type Accepted at Call Site | Layer Causing Failure |
 | --- | --- | --- |
-| `REFLECTION.invoke(counter, (Object) null)` | Giao diện reflection nhận `Object` | `IllegalArgumentException` do không chuyển `null` sang `long` |
-| `DIRECT.invokeExact(counter, (Integer) null)` với kết quả `long` | Không khớp `(Counter,long)long` | `WrongMethodTypeException` |
-| `ADAPTED.invokeExact(counter, (Integer) null)` với kết quả `Long` | Khớp `(Counter,Integer)Long` | `NullPointerException` trong bước unboxing của adapter |
+| `REFLECTION.invoke(counter, (Object) null)` | Reflection interface accepts `Object` | `IllegalArgumentException` because `null` cannot convert to `long` |
+| `DIRECT.invokeExact(counter, (Integer) null)` with `long` result | Mismatches `(Counter,long)long` | `WrongMethodTypeException` |
+| `ADAPTED.invokeExact(counter, (Integer) null)` with `Long` result | Matches `(Counter,Integer)Long` | `NullPointerException` in adapter's unboxing step |
 
-Cả ba tình huống đều không chạy được tới phép cộng của `Counter.add` với một `long` hợp lệ.
+None of the three paths reach `Counter.add` with a valid `long`.
 
-## 7. Cùng một ngoại lệ nghiệp vụ, cách truyền lỗi khác nhau
+## 7. Same Business Exception, Different Propagation
 
-Mã `Math.addExact(base, delta)` được chọn để tạo ra ngoại lệ dễ kiểm chứng khi tràn số:
+`Math.addExact(base, delta)` was chosen to produce an easily verifiable overflow exception:
 
 ~~~java
 Counter overflow = new Counter(Long.MAX_VALUE);
 ~~~
 
-Với `delta = 1`, phép cộng vượt giới hạn `long` và `Math.addExact` ném `ArithmeticException`.
+With `delta = 1`, addition overflows `long` and `Math.addExact` throws `ArithmeticException`.
 
-Ba đường gọi đều chuyển dữ liệu thành `long 1` trước khi chạy method đích, nên lỗi nghiệp vụ về bản chất là một.
+All three invocation paths convert the input into `long 1` before executing the target method, so the underlying business error is identical.
 
 **Reflection:**
 
@@ -381,86 +381,86 @@ try {
     REFLECTION.invoke(overflow, Integer.valueOf(1));
 } catch (InvocationTargetException ex) {
     Throwable cause = ex.getCause();
-    // cause la ArithmeticException do Math.addExact nem.
+    // cause is the ArithmeticException thrown by Math.addExact.
 }
 ~~~
 
-Theo hợp đồng `Method.invoke`, ngoại lệ do **phần thân method đích** ném được bọc trong `InvocationTargetException`. Bên gọi cần truy cập `getCause()` để thấy nguyên nhân.
+Under the `Method.invoke` contract, exceptions thrown by **the target method body** are wrapped in `InvocationTargetException`. The caller must call `getCause()` to see the underlying cause.
 
-**Handle chính xác:**
+**Exact handle:**
 
 ~~~java
 try {
     long value = (long) DIRECT.invokeExact(overflow, 1L);
 } catch (ArithmeticException ex) {
-    // Loi tu Math.addExact duoc truyen ra truc tiep.
+    // Error from Math.addExact propagates directly.
 }
 ~~~
 
-**Handle có adapter:**
+**Adapted handle:**
 
 ~~~java
 try {
     Long value = (Long) ADAPTED.invokeExact(
             overflow, Integer.valueOf(1));
 } catch (ArithmeticException ex) {
-    // Van la loi cua method dich, khong tu boc InvocationTargetException.
+    // Still the target method's error, not wrapped in InvocationTargetException.
 }
 ~~~
 
-Việc `asType` chuyển đổi đối số và kết quả **không biến adapter thành `Method.invoke`**. Adapter theo `java.lang.invoke` không tự thực hiện kiểu bọc `InvocationTargetException` của core reflection.
+Having `asType` convert arguments and results **does not turn the adapter into `Method.invoke`**. `java.lang.invoke` adapters do not perform Core Reflection's `InvocationTargetException` wrapping.
 
-### Không gộp chung các nguồn lỗi
+### Do Not Conflate Error Sources
 
-| Nguồn lỗi | Ví dụ | Cách phân tích |
+| Error Source | Example | Analysis |
 | --- | --- | --- |
-| Tìm không đúng member | `getMethod("add", Integer.class)` cho member khai báo `long` | `NoSuchMethodException` khi tìm method bằng sai kiểu; reflection không dò overload theo dữ liệu runtime |
-| Tra cứu handle không có quyền | `Lookup.findVirtual` với private member không được phép | `IllegalAccessException` tại bước tạo handle; adapter không mở rộng quyền |
-| Sai chữ ký exact | `DIRECT.invokeExact(counter, delta)` với `delta` kiểu `Integer` | `WrongMethodTypeException` trước khi method đích chạy |
-| Dữ liệu không chuyển đổi được | `ADAPTED.invokeExact(counter, (Integer) null)` | `NullPointerException` khi unbox trước target |
-| Phương thức đích ném lỗi | `Math.addExact(Long.MAX_VALUE, 1L)` | Reflection bọc trong `InvocationTargetException`; method handle truyền lỗi đích ra |
-| Receiver không hợp lệ | Truyền receiver sai kiểu cho instance member | Xem hợp đồng từng API: `Method.invoke` khác cơ chế kiểu của handle |
+| Wrong member lookup | `getMethod("add", Integer.class)` for member declared `long` | `NoSuchMethodException` on wrong parameter type; reflection does not resolve overloads from runtime data |
+| Unauthorized handle lookup | `Lookup.findVirtual` on disallowed private member | `IllegalAccessException` at handle creation; adapters do not widen access |
+| Wrong exact signature | `DIRECT.invokeExact(counter, delta)` with `Integer` `delta` | `WrongMethodTypeException` before target runs |
+| Unconvertible runtime data | `ADAPTED.invokeExact(counter, (Integer) null)` | `NullPointerException` unboxing before target |
+| Target method throws | `Math.addExact(Long.MAX_VALUE, 1L)` | Reflection wraps in `InvocationTargetException`; method handle propagates target error directly |
+| Invalid receiver | Passing wrong-type receiver for instance member | Check each API contract: `Method.invoke` differs from handle typing |
 
-Từ ba kịch bản **đầu vào hợp lệ – null – overflow**, người học có thể quan sát các tầng lỗi mà không cần thay đổi mục tiêu gọi.
+From these three scenarios—**valid input, `null`, and overflow**—learners can observe each error layer without changing the target method.
 
-## 8. `invokeExact`, `invoke` và `asType`: phân biệt đúng
+## 8. `invokeExact`, `invoke`, and `asType`: Distinguishing Them Clearly
 
-Trong ví dụ, ta chủ động tạo một adapter bằng `asType` rồi gọi `invokeExact`. Có một lựa chọn khác là gọi `invoke(...)` trực tiếp trên handle gốc.
+In the example, we deliberately built an adapter with `asType` and called `invokeExact`. Another option is calling `invoke(...)` directly on the original handle.
 
-`MethodHandle.invoke(...)` có thể thích nghi chữ ký điểm gọi bằng các chuyển đổi được hỗ trợ, về nguyên tắc tương tự cơ chế `asType`. Vì thế, với handle `DIRECT` kiểu `(Counter,long)long`:
+`MethodHandle.invoke(...)` can adapt the call-site signature using supported conversions, in principle like `asType`. Thus on `DIRECT` of type `(Counter,long)long`:
 
 ~~~java
 Counter c = new Counter(40L);
 Integer input = Integer.valueOf(2);
 
-// Co the thich nghi Integer -> long va long -> Object.
+// Can adapt Integer -> long and long -> Object.
 Object result = DIRECT.invoke(c, input);
 System.out.println(result); // 42
 ~~~
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
-// Sai neu giu Integer va yeu cau Object tai invokeExact.
+// Invalid if keeping Integer and expecting Object on invokeExact.
 // Object result = DIRECT.invokeExact(c, input);
 ~~~
 
-Điểm khác biệt:
+Key differences:
 
-| Cách | Đặc điểm | Khi nào cân nhắc |
+| Approach | Characteristics | When to Consider |
 | --- | --- | --- |
-| `DIRECT.invokeExact(c, 2L)` | Kiểu tại điểm gọi khớp chính xác handle gốc | Caller biết chắc chữ ký và muốn giao diện kiểu chặt |
-| `DIRECT.invoke(c, input)` | Có thể thích nghi ngay tại điểm gọi theo quy tắc hỗ trợ | Caller biết cơ chế chuyển đổi và muốn dùng `invoke` |
-| `ADAPTED.invokeExact(c, input)` | Adapter đã được tạo rõ ràng với kiểu cố định mới | Framework chuẩn hóa handle về hợp đồng chung, muốn tái sử dụng adapter |
-| `REFLECTION.invoke(c, input)` | Dùng metadata `Method` và giao diện reflection | Cần khám phá hoặc thao tác member bằng reflection |
+| `DIRECT.invokeExact(c, 2L)` | Call-site types match original handle identically | Caller knows exact signature and wants a strict typed interface |
+| `DIRECT.invoke(c, input)` | Can adapt right at call site per supported rules | Caller understands conversion rules and wants `invoke` |
+| `ADAPTED.invokeExact(c, input)` | Adapter created upfront with new fixed type | Framework normalizes handles to a common contract and reuses the adapter |
+| `REFLECTION.invoke(c, input)` | Uses `Method` metadata and reflection interface | Need reflective discovery or manipulation |
 
-Trong cả hai cách dùng `invoke` hoặc adapter, **không được suy ra mọi giá trị đều chuyển đổi được**. Một điểm gọi hợp lệ theo kiểu tĩnh vẫn có thể thất bại khi giá trị thực tế không thể unbox/cast.
+In both `invoke` and adapter usage, **never assume every value converts safely**. A statically valid call site can still fail when an actual runtime value cannot unbox or cast.
 
-Một nguyên tắc hữu ích: **nếu đã tạo adapter, hãy đọc lại `adapter.type()` và gọi theo chữ ký mới**. Nếu không tạo adapter, hãy đọc `direct.type()` để xác nhận kỳ vọng của `invokeExact`.
+A helpful rule: **if you created an adapter, inspect `adapter.type()` and call using the new signature**. If you did not create an adapter, inspect `direct.type()` to confirm `invokeExact`'s expectations.
 
-## 9. Quyền truy cập và receiver không bị adapter thay đổi
+## 9. Access Rights and Receivers Are Not Altered by Adapters
 
-Ta dùng `Counter` public và `add` public để tách riêng bài toán chuyển đổi kiểu. Trong ứng dụng thực tế, việc tìm thành viên còn phải tuân thủ quyền truy cập Java và ranh giới module.
+We used a public `Counter` and public `add` to isolate the type-conversion question. In real applications, finding members must also obey Java access rules and module boundaries.
 
 ### Reflection
 
@@ -468,7 +468,7 @@ Ta dùng `Counter` public và `add` public để tách riêng bài toán chuyể
 Method method = Counter.class.getMethod("add", long.class);
 ~~~
 
-`getMethod` tìm public method phù hợp. Với các member không public, `getDeclaredMethod` có thể trả metadata nhưng `invoke` vẫn phải tuân thủ kiểm tra truy cập; `trySetAccessible()` chỉ có thể bật suppression trong những điều kiện JPMS cho phép.
+`getMethod` locates matching public methods. For non-public members, `getDeclaredMethod` can return metadata yet `invoke` still obeys access checks; `trySetAccessible()` can suppress checks only under JPMS-permitted conditions.
 
 ### Method Handle
 
@@ -479,87 +479,87 @@ MethodHandle direct = MethodHandles.lookup().findVirtual(
         MethodType.methodType(long.class, long.class));
 ~~~
 
-`Lookup.findVirtual` kiểm tra tên/chữ ký và năng lực truy cập của `Lookup` **khi tạo handle**. `MethodHandle.asType` chỉ chuyển đổi giao diện gọi của **handle đã tồn tại**; nó không giúp truy cập private member mà lookup ban đầu không được phép tìm.
+`Lookup.findVirtual` checks the name/signature and `Lookup` access capabilities **when creating the handle**. `MethodHandle.asType` transforms only the invocation interface of an **existing handle**; it never grants access to a private member the original lookup was denied.
 
-### Receiver vẫn là receiver
+### The Receiver Remains a Receiver
 
-Vì `add` là instance method, handle trực tiếp có tham số đầu tiên kiểu `Counter`; adapter của chúng ta cũng giữ tham số đầu tiên là `Counter`:
+Because `add` is an instance method, the direct handle has `Counter` as its first parameter; our adapter likewise keeps `Counter` as its first parameter:
 
 ~~~text
 DIRECT:  (Counter,long)long
 ADAPTED: (Counter,Integer)Long
 ~~~
 
-`asType` ở đây chỉ đổi kiểu của `delta` và kết quả. Nó **không cố định receiver**. Nếu muốn gắn một receiver có sẵn, có thể dùng `bindTo(counter)` trên handle phù hợp; sau đó handle mới sẽ có chữ ký ít hơn một tham số và phải được kiểm tra lại bằng `type()`.
+`asType` here alters only `delta` and the return type. It **does not bind the receiver**. To fix an existing receiver, call `bindTo(counter)` on an eligible handle; the resulting handle has one fewer parameter and must be re-checked via `type()`.
 
-Reflection dùng tham số receiver riêng trong `Method.invoke`. Khi chuyển một phần mã từ reflection sang Method Handle, đây là điểm dễ gây sai số lượng và thứ tự đối số.
+Reflection takes the receiver as a separate parameter to `Method.invoke`. When porting code from reflection to Method Handles, this is a common source of argument-count and argument-order bugs.
 
-## 10. Cách kiểm chứng có kỷ luật trên JDK đang dùng
+## 10. Disciplined Verification on Your Target JDK
 
-Bài học không yêu cầu benchmark, nhưng cần kiểm chứng **hành vi** thay vì suy đoán từ tên API.
+This lesson does not require benchmarking, yet you must verify **behavior** rather than guessing from API names.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Cố định **một** method đích và **một** receiver để tránh thay đổi nghiệp vụ trong khi so sánh.
-2. Ghi `REFLECTION.getParameterTypes()` cùng `DIRECT.type()` và `ADAPTED.type()`; xác nhận `long.class` khác `Integer.class`.
-3. Kiểm chứng đầu vào hợp lệ `Integer.valueOf(2)` để thấy cả ba đường gọi cho cùng kết quả số học.
-4. Kiểm chứng sai chữ ký `invokeExact`; phân biệt lỗi do **method type** và lỗi chuyển đổi giá trị.
-5. Kiểm chứng `null` để thấy reflection báo `IllegalArgumentException` còn adapter gặp `NullPointerException` khi unbox.
-6. Kiểm chứng tràn số để so `InvocationTargetException.getCause()` với `ArithmeticException` truyền trực tiếp.
-7. Nếu chạy trong named module hoặc truy cập thành viên không public, thêm phép thử về quyền lookup/`opens` riêng, tránh lẫn vào kết quả chuyển đổi.
-8. Ghi rõ JDK runtime đang chạy, ví dụ `java -version`, khi báo cáo kết quả kiểm chứng.
+1. Fix **one** target method and **one** receiver to avoid changing domain behavior during comparison.
+2. Record `REFLECTION.getParameterTypes()` alongside `DIRECT.type()` and `ADAPTED.type()`; confirm `long.class` differs from `Integer.class`.
+3. Verify valid input `Integer.valueOf(2)` to see all three paths produce the same numeric result.
+4. Verify wrong `invokeExact` signature; distinguish **method-type** mismatches from value-conversion errors.
+5. Verify `null` to observe reflection throwing `IllegalArgumentException` while the adapter throws `NullPointerException` when unboxing.
+6. Verify overflow to compare `InvocationTargetException.getCause()` against directly propagated `ArithmeticException`.
+7. If running inside named modules or accessing non-public members, add separate lookup/`opens` permission tests instead of mixing them with conversion checks.
+8. Record the exact JDK runtime (e.g., `java -version`) when reporting verification results.
 
-### Nếu cần so sánh hiệu năng
+### If Performance Comparison Is Needed
 
-JEP 416 của Java 18 cho biết core reflection dùng cơ chế dựa trên method handles trong phần triển khai JDK. Điều này **không** có nghĩa `Method.invoke` và `MethodHandle.invokeExact` có cùng hợp đồng, cũng không bảo đảm một API luôn nhanh hơn API khác.
+Java 18's JEP 416 explains that core reflection uses method handles in the JDK's internal implementation. That **does not** mean `Method.invoke` and `MethodHandle.invokeExact` share the same contract, nor does it guarantee one API is always faster than the other.
 
-Để đo tốc độ, hãy dùng phép thử microbenchmark phù hợp (thường là JMH), tách chi phí **tra cứu member**, **tạo adapter**, **gọi member**, **boxing/unboxing** và **phần thân method**. Cần warmup, fork và dữ liệu đủ đại diện. Ví dụ `SameBoundaryDemo` ở trên chỉ được thiết kế để so sánh **ngữ nghĩa và lỗi**.
+To measure speed, use a proper microbenchmark (typically JMH), isolating **member lookup**, **adapter creation**, **invocation**, **boxing/unboxing**, and **method body** costs. Include warmup, forks, and representative data. `SameBoundaryDemo` above is designed strictly to compare **semantics and error layers**.
 
-## 11. Các kết luận dễ nhầm
+## 11. Easily Mistaken Conclusions
 
-| Nhận định | Điều đúng theo hợp đồng |
+| Claim | What Is True Under the Contract |
 | --- | --- |
-| “`Integer` truyền được vào reflection thì phải truyền được nguyên dạng vào `invokeExact`.” | Không. `invokeExact` cần chữ ký tại điểm gọi khớp `handle.type()`. |
-| “Adapter `asType` sửa chữ ký của handle ban đầu.” | Không. Nó trả về handle khác; `DIRECT.type()` không đổi. |
-| “`asType` tạo được rồi thì truyền bất cứ giá trị nào cũng thành công.” | Không. Giá trị runtime vẫn có thể lỗi khi unbox/cast, ví dụ `null`. |
-| “Reflection bọc lỗi nào cũng trong `InvocationTargetException`.” | Không. Lỗi do **phần thân method đích** ném được bọc; lỗi receiver/đối số có thể xảy ra trực tiếp ở `invoke`. |
-| “`invokeExact` phải tự unbox `Integer` vì method đích nhận `long`.” | Không. Phải gọi chính xác kiểu `long` hoặc tạo/gọi một đường thích nghi có chủ đích. |
-| “Dùng `asType` sẽ bypass private access.” | Không. Quyền tạo handle đã được kiểm tra theo `Lookup`; adapter không cấp quyền mới. |
-| “Ba lời gọi trả `42` nên chi phí và cơ chế thực thi giống nhau.” | Không. Kết quả nghiệp vụ giống nhau không nói gì về chi phí adapter, boxing, JIT hay đường triển khai. |
+| "If `Integer` can be passed to reflection, it can be passed as-is to `invokeExact`." | False. `invokeExact` requires the call-site signature to match `handle.type()`. |
+| "`asType` mutates the original handle's signature." | False. It returns a new handle; `DIRECT.type()` is unchanged. |
+| "Once `asType` builds, passing any value succeeds." | False. Runtime values can still fail during unboxing/casting, such as `null`. |
+| "Reflection wraps every error in `InvocationTargetException`." | False. Exceptions thrown by **the target method body** are wrapped; receiver/argument errors can occur directly on `invoke`. |
+| "`invokeExact` should auto-unbox `Integer` because the target takes `long`." | False. You must invoke with exact `long` or deliberately create/invoke an adapted path. |
+| "Using `asType` bypasses private access." | False. Handle-creation rights were checked by `Lookup`; adapters grant no new privileges. |
+| "All three calls return `42`, so their cost and execution mechanics are identical." | False. Identical business results say nothing about adapter overhead, boxing, JIT optimization, or implementation paths. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `DIRECT.type()` là `(Counter,long)long`. Vì sao `Long x = (Long) DIRECT.invokeExact(counter, Integer.valueOf(2))` lỗi?
+**Question 1.** `DIRECT.type()` is `(Counter,long)long`. Why does `Long x = (Long) DIRECT.invokeExact(counter, Integer.valueOf(2))` fail?
 
-**Trả lời:** Chữ ký tại điểm gọi là `(Counter,Integer)Long`, không trùng `(Counter,long)long`. `invokeExact` báo `WrongMethodTypeException` mà không tự unbox/widen/box.
+**Answer:** The call-site signature is `(Counter,Integer)Long`, which does not match `(Counter,long)long`. `invokeExact` throws `WrongMethodTypeException` without automatically unboxing, widening, or boxing.
 
-**Câu 2.** Vì sao `REFLECTION.invoke(counter, Integer.valueOf(2))` có thể trả `42`?
+**Question 2.** Why can `REFLECTION.invoke(counter, Integer.valueOf(2))` return `42`?
 
-**Trả lời:** `Method.invoke` chấp nhận chuyển đổi từ `Integer` qua unboxing thành `int` và widening thành `long` cho tham số đích, rồi boxing kết quả `long` thành `Long` trong `Object` trả về.
+**Answer:** `Method.invoke` permits converting `Integer` by unboxing to `int` and widening to `long` for the target parameter, then boxes the `long` result into `Long` inside the returned `Object`.
 
-**Câu 3.** Adapter `(Counter,Integer)Long` có bảo đảm `ADAPTED.invokeExact(counter, (Integer) null)` thành công không?
+**Question 3.** Does the `(Counter,Integer)Long` adapter guarantee `ADAPTED.invokeExact(counter, (Integer) null)` will succeed?
 
-**Trả lời:** Không. Điểm gọi khớp **kiểu tĩnh**, nhưng giá trị `null` không thể unbox thành primitive, nên việc chuyển đổi của adapter gây `NullPointerException`.
+**Answer:** No. The call site matches **static types**, yet `null` cannot unbox to a primitive, so the adapter's conversion raises `NullPointerException`.
 
-**Câu 4.** Vì sao lỗi tràn số có tên giống nhau ở đầu ra của chương trình dù đường reflection dùng `InvocationTargetException`?
+**Question 4.** Why does the overflow exception share the same name in the program output even though the reflection path uses `InvocationTargetException`?
 
-**Trả lời:** Chương trình lấy `getCause()` của `InvocationTargetException` để in tên ngoại lệ gốc. Method Handle truyền `ArithmeticException` do method đích ném trực tiếp ra cho bên gọi; tên ngoại lệ gốc đều là `ArithmeticException`.
+**Answer:** The program extracts `getCause()` from `InvocationTargetException` to print the underlying exception name. Method Handles propagate the `ArithmeticException` thrown by the target method directly to the caller; the underlying exception name is `ArithmeticException` in all cases.
 
-**Câu 5.** Nếu dùng `bindTo(counter)` trên `DIRECT`, có thể gọi `invokeExact(counter, 2L)` trên handle mới không?
+**Question 5.** If you call `bindTo(counter)` on `DIRECT`, can you call `invokeExact(counter, 2L)` on the new handle?
 
-**Trả lời:** Không. Sau khi bind receiver, handle mới có kiểu `(long)long`; receiver đã được cố định và không còn là một tham số tại điểm gọi.
+**Answer:** No. After binding the receiver, the new handle has type `(long)long`; the receiver is already fixed and is no longer a call-site parameter.
 
-**Câu 6.** Có thể dùng `asType` để gọi private method mà `Lookup.findVirtual` đã từ chối không?
+**Question 6.** Can `asType` be used to invoke a private method that `Lookup.findVirtual` denied?
 
-**Trả lời:** Không. Không có handle hợp lệ để chuyển đổi, và `asType` không cấp thêm quyền. Cần sửa thiết kế quyền truy cập hoặc sử dụng API public.
+**Answer:** No. There is no valid handle to adapt, and `asType` grants no additional privileges. You must fix the access-control design or use a public API.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Cùng phương thức `Counter.add(long)` có thể cho cùng kết quả nghiệp vụ nhưng đi qua ba hợp đồng gọi khác nhau.**
-- Reflection tự áp dụng một số chuyển đổi invocation và trả kết quả kiểu `Object`; lỗi từ method đích được bọc trong `InvocationTargetException`.
-- `invokeExact` yêu cầu chữ ký điểm gọi khớp **đúng từng kiểu tham số và kiểu kết quả** trong `MethodHandle.type()`.
-- `asType` tạo một **handle mới** với chữ ký khác khi chuyển đổi được hỗ trợ; giá trị runtime vẫn phải phù hợp khi gọi adapter.
-- Hãy phân biệt rõ **lỗi tra cứu/quyền**, **lỗi kiểu điểm gọi**, **lỗi chuyển đổi dữ liệu** và **ngoại lệ trong method đích**.
-- Java 18 với JEP 416 thay đổi triển khai core reflection; không xóa đi những khác biệt có thể quan sát của API reflection và Method Handle trên JDK hiện đại.
+- **The same `Counter.add(long)` method can yield the same business result through three distinct invocation contracts.**
+- Reflection automatically applies certain invocation conversions and returns `Object`; errors from the target method are wrapped in `InvocationTargetException`.
+- `invokeExact` requires the call-site signature to match **every parameter type and the return type** in `MethodHandle.type()`.
+- `asType` creates a **new handle** with a different signature when conversions are supported; runtime values must still be compatible when invoking the adapter.
+- Clearly distinguish **lookup/permission errors**, **call-site type errors**, **data-conversion errors**, and **exceptions inside the target method**.
+- Java 18's JEP 416 changed core reflection's implementation; it did not erase the observable API differences between reflection and Method Handles on modern JDKs.
 
-**Tài liệu đối chiếu:** [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416); Javadoc `java.lang.reflect.Method.invoke`, `java.lang.reflect.InvocationTargetException`; `java.lang.invoke.MethodHandle` (`invokeExact`, `invoke`, `asType`, `type`), `MethodType` và `MethodHandles.Lookup` trên đúng phiên bản JDK triển khai.
+**Reference Materials:** [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416); Javadoc for `java.lang.reflect.Method.invoke`, `java.lang.reflect.InvocationTargetException`; `java.lang.invoke.MethodHandle` (`invokeExact`, `invoke`, `asType`, `type`), `MethodType`, and `MethodHandles.Lookup` on your exact deployment JDK version.

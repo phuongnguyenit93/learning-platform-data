@@ -1,64 +1,64 @@
-# CompletionStage và mô hình công việc phụ thuộc trong Java
+# CompletionStage and the Dependent Task Model in Java
 
-## 1. Mục tiêu: diễn đạt một luồng công việc dưới dạng đồ thị phụ thuộc
+## 1. Goal: Expressing a Workflow as a Dependency Graph
 
-Trong ứng dụng, một thao tác thường không phải là **một** hàm chạy rồi kết thúc. Ví dụ để xây trang hồ sơ, hệ thống cần:
+In an application, an operation is often not **one** function that runs and finishes. For example, to build a profile page, the system needs to:
 
-1. Tải thông tin người dùng theo ID.
-2. Sau khi biết người dùng, **đồng thời có thể** tải hồ sơ chi tiết và tùy chọn giao diện.
-3. Chuẩn bị lời chào dựa trên tên, độc lập với nhánh tải hồ sơ.
-4. Chỉ khi các dữ liệu cần thiết sẵn sàng mới ghép thành trang kết quả.
-5. Nếu một nhánh lỗi, quyết định trả lỗi, hồi phục bằng giá trị dự phòng, hoặc chạy một thao tác thay thế bất đồng bộ.
+1. Load user information by ID.
+2. Once the user is known, **concurrently** load the detailed profile and UI preferences.
+3. Prepare a greeting based on the name, independent of the profile-loading branch.
+4. Combine them into the result page only when the required data is ready.
+5. If a branch fails, decide whether to return the error, recover with a fallback value, or run an asynchronous alternative operation.
 
-`java.util.concurrent.CompletionStage<T>` là một giao diện của Java, mô tả **một chặng công việc có thể hoàn tất trong tương lai** và các **chặng kế tiếp phụ thuộc vào kết quả hoặc trạng thái hoàn tất của chặng trước**. Các phương thức như `thenApply`, `thenCompose` và `thenCombine` tạo các **stage mới** và kết nối chúng thành một **đồ thị phụ thuộc**. Đây là API xuất hiện từ Java 8 và vẫn là mô hình cốt lõi đang được sử dụng trong Java hiện đại.
+`java.util.concurrent.CompletionStage<T>` is a Java interface that describes **a stage of work that may complete in the future** and the **subsequent stages that depend on the result or completion state of the preceding stage**. Methods such as `thenApply`, `thenCompose`, and `thenCombine` create **new stages** and connect them into a **dependency graph**. This API was introduced in Java 8 and remains the core model used in modern Java.
 
-`CompletableFuture<T>` là implementation phổ biến nhất của `CompletionStage<T>`. Nó đồng thời implements `Future<T>`, cung cấp cách tạo, hoàn thành, theo dõi, chờ và hủy một công việc. Cần phân biệt **contract phụ thuộc** của `CompletionStage` với **khả năng quản lý completion** của `CompletableFuture`.
+`CompletableFuture<T>` is the most common implementation of `CompletionStage<T>`. It also implements `Future<T>`, providing ways to create, complete, monitor, await, and cancel a task. It is important to distinguish the **dependency contract** of `CompletionStage` from the **completion management capabilities** of `CompletableFuture`.
 
-Bài này làm rõ:
+This article clarifies:
 
-- Thế nào là **stage**, **dependency**, **fan-out**, **fan-in**, **composition**, và vì sao mô hình điển hình là đồ thị có hướng không chu trình (DAG).
-- Phân biệt xử lý tuần tự phụ thuộc (`thenApply`, `thenCompose`) và xử lý phối hợp nhiều nhánh (`thenCombine`, `allOf`, `anyOf`, `applyToEither`).
-- Cách callback được kích hoạt và **ai có thể thực thi callback**, bao gồm biến thể `Async` và `Executor` tường minh.
-- Sự lan truyền completion bình thường, lỗi và cancellation; các cách phục hồi `exceptionally`, `handle`, `whenComplete`, `exceptionallyCompose`.
-- Cách tổ chức một workflow bất đồng bộ có kiểm thử, timeout và tài nguyên có vòng đời rõ ràng.
-- Ví dụ Java 17+ **biên dịch và chạy được**, stdout cố định để dễ đối chiếu.
+- What **stage**, **dependency**, **fan-out**, **fan-in**, and **composition** mean, and why the typical model is a directed acyclic graph (DAG).
+- Distinguishing sequential dependent processing (`thenApply`, `thenCompose`) from coordinating multiple branches (`thenCombine`, `allOf`, `anyOf`, `applyToEither`).
+- How callbacks are triggered and **who can execute a callback**, including `Async` variants and explicit `Executor`s.
+- Propagation of normal completion, errors, and cancellation; recovery options `exceptionally`, `handle`, `whenComplete`, `exceptionallyCompose`.
+- How to organize a testable asynchronous workflow with timeouts and resources that have a clear lifecycle.
+- **Compilable and runnable** Java 17+ examples with deterministic stdout for easy verification.
 
-Bài chỉ dùng những API vẫn còn được hỗ trợ; phương thức hiện đại như `exceptionallyCompose` (Java 12+) và `orTimeout` (Java 9+) sẽ được phân biệt với API gốc Java 8 thay vì suy diễn mọi phương thức đều có trong bản phát hành đầu tiên.
+This article only uses APIs that are still supported; modern methods such as `exceptionallyCompose` (Java 12+) and `orTimeout` (Java 9+) will be distinguished from the original Java 8 APIs rather than assuming every method existed in the first release.
 
-## 2. CompletionStage là gì? CompletableFuture bổ sung điều gì?
+## 2. What Is CompletionStage? What Does CompletableFuture Add?
 
-### 2.1. Một stage có ba kiểu hoàn tất cần phân biệt
+### 2.1. A stage has three completion states to distinguish
 
-Một `CompletionStage<T>` biểu diễn **kết quả tương lai thuộc kiểu `T`**:
+A `CompletionStage<T>` represents a **future result of type `T`**:
 
-- **Đang chờ:** kết quả/ngoại lệ chưa được xác định, stage chưa hoàn tất.
-- **Hoàn tất bình thường:** có kết quả kiểu `T`, **có thể là `null`** nếu contract của stage cho phép.
-- **Hoàn tất ngoại lệ:** có lỗi, bao gồm những lỗi phát sinh trong hàm xử lý phụ thuộc. Với `CompletableFuture`, **cancel** được xem là một dạng exceptional completion.
+- **Pending:** the result/exception is not yet determined; the stage has not completed.
+- **Normal completion:** has a result of type `T`, **which may be `null`** if the stage's contract allows it.
+- **Exceptional completion:** has an error, including errors thrown inside a dependent handler function. For `CompletableFuture`, **cancel** is treated as a form of exceptional completion.
 
-Một stage mới được tạo bằng `thenApply` không phải thao tác chặn luồng gọi để chờ kết quả. Nó mô tả **việc cần làm sau khi upstream hoàn tất bình thường**. Nếu upstream đã hoàn tất sẵn, callback có thể chạy rất sớm, thậm chí ngay khi gắn.
+A new stage created by `thenApply` is not an operation that blocks the calling thread to wait for a result. It describes **what to do after the upstream completes normally**. If the upstream has already completed, the callback can run very early, even immediately upon attachment.
 
-`CompletionStage` tự nó **không có** `get()`, `join()`, `complete()`, `cancel()` hay phương thức tạo `supplyAsync`. Đó là API của `CompletableFuture` hoặc các loại liên quan.
+`CompletionStage` itself **does not have** `get()`, `join()`, `complete()`, `cancel()`, or factory methods like `supplyAsync`. Those belong to `CompletableFuture` or related types.
 
-### 2.2. Vai trò của interface và implementation
+### 2.2. Roles of the interface and implementation
 
-| Khái niệm | `CompletionStage<T>` | `CompletableFuture<T>` |
+| Concept | `CompletionStage<T>` | `CompletableFuture<T>` |
 | --- | --- | --- |
-| Vai trò | Contract phối hợp các stage | Implementation cụ thể của stage và Future |
-| Khởi tạo | Không có factory `supplyAsync` trên interface | `supplyAsync`, `runAsync`, constructor, `completedFuture` |
-| Gắn continuation | `thenApply`, `thenCompose`, `thenCombine`… | Có tất cả và trả CompletableFuture theo implementation |
-| Hoàn tất chủ động | Không định nghĩa | `complete`, `completeExceptionally` |
-| Chờ kết quả | Không có `get`/`join` trực tiếp | `get`, `join` |
-| Hủy | Không có `cancel` trực tiếp | `cancel` theo chính sách CompletableFuture |
-| Timeout | Không định nghĩa `orTimeout` | `orTimeout`, `completeOnTimeout` |
-| Khả năng liên thông | `toCompletableFuture()` | `toCompletableFuture()` có thể trả chính instance |
+| Role | Contract for coordinating stages | Concrete implementation of stage and Future |
+| Creation | No `supplyAsync` factory on the interface | `supplyAsync`, `runAsync`, constructor, `completedFuture` |
+| Attaching continuations | `thenApply`, `thenCompose`, `thenCombine`… | Has all of them and returns CompletableFuture per the implementation |
+| Active completion | Not defined | `complete`, `completeExceptionally` |
+| Awaiting result | No direct `get`/`join` | `get`, `join` |
+| Cancellation | No direct `cancel` | `cancel` per CompletableFuture policy |
+| Timeout | Does not define `orTimeout` | `orTimeout`, `completeOnTimeout` |
+| Interoperability | `toCompletableFuture()` | `toCompletableFuture()` may return the instance itself |
 
-**Nguyên tắc thiết kế API:** Một service có thể trả `CompletionStage<Result>` để người gọi **ghép tiếp công việc** mà không nhất thiết được trao quyền quyết định hoàn tất thủ công. Nếu bạn trả trực tiếp `CompletableFuture`, caller có thể thấy thêm `complete`, `cancel` và những thao tác điều khiển trạng thái.
+**API design principle:** A service can return `CompletionStage<Result>` so callers can **compose further work** without necessarily being granted the authority to decide manual completion. If you return `CompletableFuture` directly, callers can see `complete`, `cancel`, and other state-controlling operations.
 
-`CompletionStage` không phải “cách chạy một thread” và bản thân một interface không thể **bắt đầu** một công việc. Một stage có thể đã hoàn tất sẵn, có thể được hoàn tất bởi network callback, timer, queue hoặc một tác vụ trên executor. **Chỉ có graph phụ thuộc** không bảo đảm toàn bộ hệ thống non-blocking nếu các callback bên trong vẫn dùng IO/blocking.
+`CompletionStage` is not “a way to run a thread,” and an interface itself cannot **start** a task. A stage may already be completed, or it may be completed by a network callback, timer, queue, or a task on an executor. **Having a dependency graph alone** does not guarantee the entire system is non-blocking if the callbacks inside still perform blocking I/O.
 
-### 2.3. Tạo stage đầu tiên
+### 2.3. Creating the first stage
 
-Các factory thông dụng trên `CompletableFuture`:
+Common factories on `CompletableFuture`:
 
 ```java
 CompletionStage<Integer> alreadyDone =
@@ -71,23 +71,23 @@ CompletionStage<Void> sideEffect =
         CompletableFuture.runAsync(() -> doWork(), executor);
 ```
 
-Đây là **đoạn minh họa**, cần `Executor executor` và `doWork()` được khai báo trong ngữ cảnh. `completedFuture` tạo stage đã hoàn tất; `supplyAsync` chạy `Supplier<T>` trên executor, hoàn tất với giá trị hoặc ngoại lệ; `runAsync` chạy `Runnable` và hoàn tất với kết quả kiểu `Void`.
+This is an **illustrative snippet**; it requires `Executor executor` and `doWork()` to be declared in context. `completedFuture` creates an already completed stage; `supplyAsync` runs a `Supplier<T>` on an executor, completing with a value or an exception; `runAsync` runs a `Runnable` and completes with a result of type `Void`.
 
-Có thể tạo một promise chờ external event:
+You can create a promise waiting for an external event:
 
 ```java
 CompletableFuture<String> promise = new CompletableFuture<>();
 CompletionStage<Integer> length = promise.thenApply(String::length);
 
-// Một nơi khác, theo quyền sở hữu của promise:
+// Elsewhere, under the promise's ownership:
 promise.complete("Java");
 ```
 
-Sau `complete("Java")`, stage `length` có kết quả 4. **Việc tạo promise không tự khởi chạy công việc**; bên sản xuất kết quả phải có trách nhiệm hoàn tất nó đúng lúc.
+After `complete("Java")`, the `length` stage has result 4. **Creating a promise does not automatically start work**; the producer of the result is responsible for completing it in due time.
 
-## 3. Đọc đồ thị phụ thuộc: pipeline, fan-out và fan-in
+## 3. Reading a Dependency Graph: Pipeline, Fan-out, and Fan-in
 
-Một workflow có thể biểu diễn:
+A workflow can be represented as:
 
 ```text
                   loadUser(id)
@@ -103,64 +103,64 @@ Một workflow có thể biểu diễn:
                     final result
 ```
 
-Đồ thị ở đây có:
+The graph here has:
 
-- **Nodes (đỉnh):** stage hoặc computation được hoàn tất.
-- **Edges (cạnh):** quan hệ “đầu ra của node A kích hoạt node B” hoặc “B cần giá trị A”.
-- **Pipeline:** A → B → C, các bước có phụ thuộc dữ liệu tuần tự.
-- **Fan-out:** một kết quả của A được nhiều bước B, C, D dùng. B và C không nhất thiết phụ thuộc nhau.
-- **Fan-in:** hai hoặc nhiều nhánh kết hợp thành một bước sau, ví dụ `thenCombine` hoặc `allOf`.
-- **Terminal boundary:** nơi kết quả được đưa ra ngoài API, hoặc nơi caller chủ động chờ/đọc kết quả.
+- **Nodes:** stages or computations to be completed.
+- **Edges:** the relationship “output of node A triggers node B” or “B needs value A.”
+- **Pipeline:** A → B → C, steps with sequential data dependencies.
+- **Fan-out:** one result from A is used by multiple steps B, C, D. B and C do not necessarily depend on each other.
+- **Fan-in:** two or more branches combine into a later step, such as `thenCombine` or `allOf`.
+- **Terminal boundary:** where the result is exposed out of an API, or where the caller actively waits for/reads the result.
 
-Trong thực tế graph thường được thiết kế như **DAG (directed acyclic graph)**. Nếu vô tình tạo vòng tự phụ thuộc, một stage có thể không bao giờ hoàn thành vì đang chờ chính kết quả của mình. `CompletionStage` không phải một công cụ tự phát hiện mọi vòng phụ thuộc trong business graph.
+In practice, the graph is usually designed as a **DAG (directed acyclic graph)**. If a self-dependency cycle is accidentally created, a stage may never complete because it is waiting for its own result. `CompletionStage` is not a tool that automatically detects every dependency cycle in a business graph.
 
-**Quan trọng:** Dependency chỉ nói **khi nào** stage đủ điều kiện chạy. Nó **không mặc định bảo đảm** thứ tự chạy giữa hai nhánh độc lập, một thread cụ thể, hoặc thời lượng thực thi. Nếu hai nhánh hoàn tất đồng thời, thứ tự callback quan sát được có thể khác qua các lần chạy; code đúng phải dựa vào **giá trị/kết quả cuối**, không dựa vào thứ tự `println` của các nhánh.
+**Important:** A dependency only specifies **when** a stage becomes eligible to run. It **does not by default guarantee** execution order between two independent branches, a specific thread, or execution duration. If two branches complete concurrently, the observed callback order may differ across runs; correct code must rely on the **final value/result**, not on the `println` order of branches.
 
-## 4. Ba nhóm trigger cơ bản trong CompletionStage
+## 4. Three Basic Trigger Groups in CompletionStage
 
-| Nhóm | Điều kiện kích hoạt | API điển hình | Ví dụ |
+| Group | Trigger condition | Typical APIs | Example |
 | --- | --- | --- | --- |
-| **Một upstream** | Stage A hoàn tất **bình thường** | `thenApply`, `thenAccept`, `thenRun`, `thenCompose` | Tính tên hiển thị sau khi có user |
-| **Cả hai upstream** | A và B đều hoàn tất **bình thường** | `thenCombine`, `thenAcceptBoth`, `runAfterBoth` | Ghép hồ sơ và cấu hình |
-| **Một trong hai upstream** | Một kết quả **bình thường** sẵn có theo contract | `applyToEither`, `acceptEither`, `runAfterEither` | Dùng kết quả đầu tiên thỏa điều kiện |
-| **Bình thường hoặc lỗi** | Stage hoàn tất theo bất kỳ hướng nào | `handle`, `whenComplete` | Chuẩn hóa kết quả hoặc ghi log |
-| **Chỉ lỗi** | Stage hoàn tất ngoại lệ | `exceptionally`, `exceptionallyCompose` | Fallback/recovery |
+| **Single upstream** | Stage A completes **normally** | `thenApply`, `thenAccept`, `thenRun`, `thenCompose` | Compute display name after getting user |
+| **Both upstreams** | Both A and B complete **normally** | `thenCombine`, `thenAcceptBoth`, `runAfterBoth` | Combine profile and configuration |
+| **Either upstream** | One **normal** result becomes available per contract | `applyToEither`, `acceptEither`, `runAfterEither` | Use the first result meeting the condition |
+| **Normal or error** | Stage completes in either direction | `handle`, `whenComplete` | Normalize result or log |
+| **Error only** | Stage completes exceptionally | `exceptionally`, `exceptionallyCompose` | Fallback/recovery |
 
-Mọi continuation tạo **một stage mới**. Các từ trong tên API mang nghĩa:
+Every continuation creates **a new stage**. The words in the API names mean:
 
-- `apply` — nhận dữ liệu và **trả một giá trị mới**, kiểu có thể đổi từ T sang U.
-- `accept` — nhận dữ liệu và **thực thi hành động**, kết quả stage là `Void`.
-- `run` — chạy một `Runnable` **không nhận dữ liệu trước**, kết quả stage là `Void`.
-- `compose` — hàm trả về **một CompletionStage khác**; kết quả được flatten thành một stage logic.
-- `Combine` — nhận hai giá trị từ hai stage độc lập, trả một giá trị kết hợp.
-- `Async` — yêu cầu continuation được sắp lịch theo cơ chế async của implementation hoặc executor được chỉ định.
+- `apply` — receives data and **returns a new value**, whose type can change from T to U.
+- `accept` — receives data and **executes an action**; the stage result is `Void`.
+- `run` — runs a `Runnable` **without receiving previous data**; the stage result is `Void`.
+- `compose` — the function returns **another CompletionStage**; the result is flattened into one logical stage.
+- `Combine` — receives two values from two independent stages and returns a combined value.
+- `Async` — requests that the continuation be scheduled according to the implementation's async mechanism or a specified executor.
 
-Không phải tên nào có “Then” cũng có nghĩa nó chạy trên thread mới. `thenApply` bình thường có thể chạy ở thread hoàn thành upstream hoặc caller đăng ký, tùy trạng thái và implementation. Chỉ tin vào những bảo đảm cụ thể của API, không dựa vào kết quả một lần chạy.
+Not every name with “Then” means it runs on a new thread. A regular `thenApply` may run on the thread that completed the upstream or the registering caller, depending on state and implementation. Only rely on specific API guarantees, not on the outcome of a single run.
 
-## 5. `thenApply`: biến đổi một giá trị sau khi upstream thành công
+## 5. `thenApply`: Transforming a Value After Upstream Success
 
-Đây là dạng cơ bản nhất:
+This is the most basic form:
 
 ```java
 CompletionStage<String> name =
         getUser(userId).thenApply(User::name);
 ```
 
-Đoạn này là ví dụ **trong một service đã có `getUser`, `userId`, `User`**. `thenApply` chỉ được chạy khi `getUser` hoàn tất bình thường. Nếu công việc tải user lỗi, stage `name` hoàn tất ngoại lệ (trừ khi đã có bước recovery phù hợp) và callback không chạy.
+This snippet is an example **inside a service that already has `getUser`, `userId`, and `User`**. `thenApply` only runs when `getUser` completes normally. If loading the user fails, the `name` stage completes exceptionally (unless an appropriate recovery step exists) and the callback does not run.
 
-Một ví dụ độc lập trong method:
+A standalone example inside a method:
 
 ```java
 CompletionStage<Integer> start = CompletableFuture.completedFuture(5);
 
 CompletionStage<Integer> doubled = start.thenApply(n -> n * 2);
 CompletionStage<String> printable = doubled.thenApply(Object::toString);
-// Khi lấy kết quả: "10".
+// When retrieving the result: "10".
 ```
 
-### 5.1. Kiểu dữ liệu trước/sau
+### 5.1. Input/output data types
 
-Có thể tóm tắt:
+This can be summarized as:
 
 ```text
 CompletionStage<T>
@@ -168,17 +168,17 @@ CompletionStage<T>
         => CompletionStage<U>
 ```
 
-`Function<T,U>` trả **U bình thường**. Nếu hàm trả chính một `CompletionStage<U>`, kết quả của `thenApply` sẽ là **stage lồng bên trong stage**. Đây là lý do cần `thenCompose` ở mục tiếp theo.
+`Function<T,U>` returns **a regular U**. If the function itself returns a `CompletionStage<U>`, the result of `thenApply` will be **a stage nested inside a stage**. This is why `thenCompose` is needed in the next section.
 
-### 5.2. Side effect nên ở đâu?
+### 5.2. Where should side effects live?
 
-`thenApply` phù hợp với biến đổi dữ liệu. Nếu mục tiêu chỉ gửi log/metric hoặc gọi một hành động không có kết quả, `thenAccept` hay `whenComplete` có thể thể hiện ý định rõ hơn, tùy mục đích và chính sách lỗi.
+`thenApply` is suited for data transformation. If the goal is only to send a log/metric or invoke an action with no return value, `thenAccept` or `whenComplete` can express the intent more clearly, depending on the purpose and error policy.
 
-Không đặt logic có side effect khó rollback trong `thenApply` rồi giả định rằng vì “async” nên nó tự được retry, transaction hoặc đồng bộ. `CompletionStage` chỉ phối hợp completion; không tự quản lý transaction.
+Do not put hard-to-roll-back side-effect logic inside `thenApply` and assume that because it is “async” it will automatically be retried, transactional, or synchronized. `CompletionStage` only coordinates completion; it does not manage transactions.
 
-## 6. `thenCompose`: bước sau tạo ra một công việc bất đồng bộ khác
+## 6. `thenCompose`: When the Next Step Produces Another Asynchronous Task
 
-Khi bước B **chỉ bắt đầu được sau khi A cung cấp dữ liệu**, và B **trả một CompletionStage**, dùng `thenCompose`:
+When step B **can only start after A provides data**, and B **returns a CompletionStage**, use `thenCompose`:
 
 ```java
 CompletionStage<User> user = loadUser(id, executor);
@@ -187,36 +187,36 @@ CompletionStage<Profile> profile =
         user.thenCompose(u -> loadProfile(u, executor));
 ```
 
-Phương thức `loadProfile` được gọi khi user đã tải xong và trả một stage cho kết quả hồ sơ. `thenCompose` trả một stage đại diện cho kết quả cuối của công việc ấy, không yêu cầu chặn `join()` ở giữa.
+The `loadProfile` method is called once the user finishes loading and returns a stage for the profile result. `thenCompose` returns a stage representing the final result of that task, without requiring a blocking `join()` in the middle.
 
-### 6.1. Cạm bẫy stage lồng nhau
+### 6.1. The nested-stage pitfall
 
-**Không đúng kiểu kết quả mong muốn:**
+**Incorrect result type if unintended:**
 
 ```java
 CompletionStage<CompletionStage<Profile>> nested =
         user.thenApply(u -> loadProfile(u, executor));
 ```
 
-Ở đây `thenApply` không tự “chờ” stage trả về; giá trị U của nó chính là một đối tượng `CompletionStage<Profile>`. Bạn phải xử lý thêm một lớp.
+Here `thenApply` does not automatically “wait” for the returned stage; its value U is literally a `CompletionStage<Profile>` object. You have to unwrap an extra layer.
 
-**Đúng:**
+**Correct:**
 
 ```java
 CompletionStage<Profile> flat =
         user.thenCompose(u -> loadProfile(u, executor));
 ```
 
-Tương tự, sơ đồ kiểu:
+Similarly, the type diagram:
 
 ```text
 thenApply:   T -> CompletionStage<U>  => CompletionStage<CompletionStage<U>>
 thenCompose: T -> CompletionStage<U>  => CompletionStage<U>
 ```
 
-Đây là phép **flatten** tương tự `Optional.flatMap`/`Stream.flatMap` về hình dáng kiểu dữ liệu, nhưng ngữ nghĩa thực thi vẫn là completion bất đồng bộ.
+This is a **flatten** operation analogous in type shape to `Optional.flatMap`/`Stream.flatMap`, while its execution semantics remain asynchronous completion.
 
-### 6.2. Không dùng `join()` trong `thenApply` để giả làm compose
+### 6.2. Do not use `join()` inside `thenApply` to fake compose
 
 **Anti-pattern:**
 
@@ -227,19 +227,19 @@ CompletionStage<Profile> bad =
                               .join());
 ```
 
-Đoạn minh họa này có thể **chặn thread chạy callback**. Nếu pool nhỏ và công việc con cần chính pool đó, nguy cơ nghẽn tài nguyên hoặc deadlock tăng lên.
+This illustrative snippet can **block the thread running the callback**. If the pool is small and the child task needs that same pool, the risk of resource starvation or deadlock increases.
 
-**Sửa:** `user.thenCompose(u -> loadProfile(u, executor))` không chặn thread để đợi kết quả con. Đặc biệt với server nhiều request, giữ graph compose thay vì chèn các `get()`/`join()` ở giữa giúp mô hình rõ ràng và dễ quản lý hơn.
+**Fix:** `user.thenCompose(u -> loadProfile(u, executor))` does not block a thread waiting for the child result. Especially on servers handling many requests, keeping the compose graph instead of inserting intermediate `get()`/`join()` calls keeps the model clear and easier to manage.
 
-### 6.3. `thenComposeAsync` có giúp công việc con nhanh hơn không?
+### 6.3. Does `thenComposeAsync` make the child task faster?
 
-`thenComposeAsync(fn,executor)` yêu cầu **chính callback tạo stage con** được đưa lên executor. Nó không tự quyết định executor cho toàn bộ công việc bên trong stage trả về. Nếu `fn` gọi API async khác, executor của API đó vẫn theo cách nó được thiết kế.
+`thenComposeAsync(fn,executor)` requests that **the callback creating the child stage itself** be submitted to the executor. It does not dictate the executor for all work inside the returned stage. If `fn` calls another async API, that API's executor still follows how it was designed.
 
-Đừng hiểu `thenComposeAsync` là “bắt stage con chạy trong một thread mới bằng mọi giá”, hay mặc định nhanh hơn `thenCompose`. Chọn Async khi cần ranh giới scheduling, tách công việc CPU/blocking phù hợp hoặc quyền kiểm soát executor.
+Do not interpret `thenComposeAsync` as “forcing the child stage to run on a new thread at all costs,” nor as inherently faster than `thenCompose`. Choose Async when you need a scheduling boundary, proper separation of CPU/blocking work, or executor control.
 
-## 7. Fan-out: một kết quả cung cấp cho nhiều nhánh
+## 7. Fan-out: One Result Feeding Multiple Branches
 
-Có thể dùng một stage làm upstream cho nhiều dependent:
+You can use one stage as the upstream for multiple dependents:
 
 ```java
 CompletionStage<User> user = loadUser(id, executor);
@@ -254,27 +254,27 @@ CompletionStage<String> theme =
         user.thenCompose(u -> loadTheme(u.id(), executor));
 ```
 
-Khi `user` hoàn tất bình thường, ba continuation có cơ hội bắt đầu. Hai nhánh tải profile và theme **độc lập sau khi đã có user**; chúng có thể tiến hành gần như song song nếu các API/executor thực sự hỗ trợ.
+When `user` completes normally, all three continuations have the opportunity to start. The two branches loading profile and theme are **independent once the user is available**; they can proceed nearly in parallel if the APIs/executors actually support it.
 
-**Không bảo đảm thứ tự giữa các nhánh.** `display`, `profile` và `theme` không được đặc tả phải hoàn tất theo thứ tự code đăng ký. Nếu business logic yêu cầu profile trước theme, phải biểu diễn dependency thật sự, chẳng hạn `profile.thenCompose(p -> ...)`. Không dựa vào thứ tự các dòng nối stage để suy ra thứ tự chạy.
+**No execution order is guaranteed between branches.** `display`, `profile`, and `theme` are not specified to complete in the order they are registered in code. If business logic requires profile before theme, you must express the true dependency, such as `profile.thenCompose(p -> ...)`. Do not infer execution order from the line order of attaching stages.
 
-### 7.1. Fan-out không có nghĩa một tác vụ upstream được chạy nhiều lần
+### 7.1. Fan-out does not mean the upstream task runs multiple times
 
-Các dependent được nối với **cùng một stage user**. Khi user hoàn tất, mỗi continuation tương ứng được kích hoạt theo contract. Điều này khác với việc gọi `loadUser` lại ba lần rồi tạo ba stage mới.
+The dependents are attached to **the same user stage**. When user completes, each corresponding continuation is triggered per the contract. This differs from calling `loadUser` three times and creating three new stages.
 
-Khi muốn tránh tải user trùng, tạo **một stage shared** trước và dùng nó cho các nhánh. Nhưng đừng mặc định chia sẻ mọi CompletableFuture lâu dài như một cache: cần chính sách thời hạn, lỗi, memory retention và lifecycle.
+When you want to avoid duplicate user loading, create **one shared stage** first and use it across branches. However, do not default to sharing every `CompletableFuture` long-term like a cache: you need policies for expiration, errors, memory retention, and lifecycle.
 
-### 7.2. Phân biệt concurrency và parallelism
+### 7.2. Distinguishing concurrency and parallelism
 
-- **Concurrency**: nhiều công việc có thể tiến triển xen kẽ hoặc đồng thời.
-- **Parallelism**: nhiều tính toán thực sự chạy cùng lúc trên các thread/CPU.
-- Graph CompletionStage mô tả **phụ thuộc completion**, không tự bảo đảm parallelism.
-- Một executor đơn luồng có thể chạy các dependent tuần tự dù chúng là hai nhánh logic độc lập.
-- Với IO bất đồng bộ thật, công việc có thể chờ network mà không chiếm thread, nhưng điều này phụ thuộc implementation của API IO, không phụ thuộc chỉ riêng CompletionStage.
+- **Concurrency**: multiple tasks can make progress interleaved or concurrently.
+- **Parallelism**: multiple computations literally run at the same time across threads/CPUs.
+- A CompletionStage graph describes **completion dependencies**, and does not by itself guarantee parallelism.
+- A single-threaded executor may run dependents sequentially even though they are two logically independent branches.
+- With true asynchronous I/O, work can wait on the network without occupying a thread, but this depends on the I/O API's implementation, not on CompletionStage alone.
 
-## 8. Fan-in: `thenCombine` chờ cả hai kết quả
+## 8. Fan-in: `thenCombine` Waiting for Both Results
 
-Khi hai nhánh đều phải thành công, có thể ghép:
+When two branches must both succeed, they can be combined:
 
 ```java
 CompletionStage<String> summary =
@@ -282,9 +282,9 @@ CompletionStage<String> summary =
                 (p, t) -> p.city() + " [" + t + "]");
 ```
 
-`thenCombine` tạo một stage kích hoạt hàm BiFunction khi **cả hai** stage hoàn tất bình thường. Không quan trọng profile hay theme hoàn thành trước; hàm sẽ được gọi khi đã có đủ hai giá trị.
+`thenCombine` creates a stage that triggers the BiFunction when **both** stages complete normally. It does not matter whether profile or theme finishes first; the function is called once both values are available.
 
-Sơ đồ:
+Diagram:
 
 ```text
                  loadProfile(user) ----\
@@ -292,27 +292,27 @@ Sơ đồ:
                  loadTheme(userId) ----/
 ```
 
-Sau đó có thể ghép tiếp với title:
+It can then be combined further with title:
 
 ```java
 CompletionStage<String> page = title.thenCombine(
         summary, (a, b) -> a + " | " + b);
 ```
 
-Nếu một trong hai nhánh lỗi, dependent yêu cầu cả hai **không chạy hàm kết hợp với một giá trị thiếu**; kết quả mang exceptional completion. Nếu cả hai cùng lỗi, **không nên dựa vào việc nguyên nhân nào được chọn** để xuất hiện ở stage kết hợp.
+If either branch fails, the dependent requiring both **does not run the combining function with a missing value**; the result carries an exceptional completion. If both fail, **you should not rely on which cause is chosen** to appear on the combined stage.
 
-### 8.1. Chọn các biến thể khi không cần trả dữ liệu
+### 8.1. Choosing variants when no return data is needed
 
-- `thenCombine(other, BiFunction)`: cần **hai kết quả**, tạo kết quả U mới.
-- `thenAcceptBoth(other, BiConsumer)`: cần hai kết quả để thực hiện một hành động, stage trả `Void`.
-- `runAfterBoth(other,Runnable)`: chỉ cần biết cả hai đã hoàn tất bình thường, không dùng kết quả của chúng.
-- Các biến thể `...Async` thêm scheduling theo default executor hoặc executor chỉ định.
+- `thenCombine(other, BiFunction)`: needs **two results**, produces a new result U.
+- `thenAcceptBoth(other, BiConsumer)`: needs two results to perform an action, stage returns `Void`.
+- `runAfterBoth(other,Runnable)`: only needs to know both completed normally, without using their results.
+- The `...Async` variants add scheduling on the default executor or a specified executor.
 
-Chọn API dựa trên **dependency và kiểu output**, không chọn theo cảm giác “Combine nghe có vẻ mạnh hơn”.
+Choose the API based on **dependencies and output type**, not on a feeling that “Combine sounds more powerful.”
 
-### 8.2. Khi nào `thenCombine` tốt hơn hai lần `thenCompose`?
+### 8.2. When is `thenCombine` better than two `thenCompose` calls?
 
-Giả sử profile và theme **không phụ thuộc nhau sau khi biết user**. Nếu viết:
+Suppose profile and theme **do not depend on each other once user is known**. If you write:
 
 ```java
 user.thenCompose(u -> loadProfile(u, executor)
@@ -320,13 +320,13 @@ user.thenCompose(u -> loadProfile(u, executor)
                 .thenApply(themeValue -> combine(p, themeValue))));
 ```
 
-thì loadTheme chỉ bắt đầu **sau khi loadProfile hoàn tất**. Đây là một chuỗi phụ thuộc tuần tự do code tạo ra, dù nghiệp vụ không cần vậy.
+then loadTheme only starts **after loadProfile completes**. This is a sequential dependency chain created by the code, even though the business logic does not require it.
 
-Tốt hơn là tạo hai branch từ `user` rồi `thenCombine`, cho phép hai công việc bắt đầu sau cùng một upstream mà không bắt chờ nhau. Hiệu năng thực tế còn phụ thuộc executor, network, số lượng kết nối và tài nguyên.
+It is better to create two branches from `user` and then `thenCombine`, allowing both tasks to start after the same upstream without forcing them to wait on each other. Actual performance still depends on the executor, network, connection counts, and resources.
 
-## 9. `CompletableFuture.allOf`: barrier cho nhiều công việc
+## 9. `CompletableFuture.allOf`: A Barrier for Multiple Tasks
 
-`CompletableFuture.allOf(f1,f2,...,fn)` là **phương thức static của CompletableFuture**, không thuộc interface `CompletionStage`. Nó tạo `CompletableFuture<Void>` hoàn tất khi các future truyền vào đã hoàn tất; nếu có một future thất bại, barrier cũng hoàn tất ngoại lệ.
+`CompletableFuture.allOf(f1,f2,...,fn)` is a **static method on CompletableFuture**, not part of the `CompletionStage` interface. It creates a `CompletableFuture<Void>` that completes when all passed-in futures have completed; if any future fails, the barrier also completes exceptionally.
 
 ```java
 CompletableFuture<Integer> quantity =
@@ -340,13 +340,13 @@ CompletableFuture<Integer> total =
 // total.join() == 60
 ```
 
-Lý do các `join()` trong callback này chấp nhận được: callback chỉ chạy **sau khi `allOf` đã hoàn tất bình thường**, tức các future thành phần đã thành công. Chúng đã có giá trị; không có việc chặn để đợi công việc chưa hoàn tất. Đừng sao chép mô hình này thành `join()` ở bất kỳ chỗ nào trước barrier.
+The reason the `join()` calls inside this callback are acceptable: the callback only runs **after `allOf` has completed normally**, meaning the constituent futures have succeeded. They already have values; there is no blocking to wait for unfinished work. Do not copy this pattern into calling `join()` anywhere before the barrier.
 
-### 9.1. `allOf` không tự gom kết quả thành List
+### 9.1. `allOf` does not automatically collect results into a List
 
-`allOf` trả `CompletableFuture<Void>`, **không phải** `CompletableFuture<List<T>>`. Muốn danh sách kết quả theo một thứ tự xác định, phải giữ các future riêng và thu sau barrier.
+`allOf` returns `CompletableFuture<Void>`, **not** `CompletableFuture<List<T>>`. To get a list of results in a deterministic order, you must keep the individual futures and collect them after the barrier.
 
-Ví dụ:
+Example:
 
 ```java
 List<CompletableFuture<String>> futures = List.of(
@@ -362,34 +362,34 @@ CompletableFuture<List<String>> grouped =
 // [A, B]
 ```
 
-`Stream.toList()` cần Java 16+, nên mã mẫu trong bài dùng Java 17+. Danh sách kết quả ở đây theo thứ tự của `futures`, không phải thứ tự future hoàn thành.
+`Stream.toList()` requires Java 16+, so the sample code in this article uses Java 17+. The resulting list follows the order of `futures`, not the order in which the futures completed.
 
-**Lưu ý:** nếu futures rất nhiều và được tạo ồ ạt, `allOf` **không tự giới hạn concurrency**; phải thiết kế giới hạn fan-out ở nguồn hoặc executor/semaphore/rate limiter, tránh bắn hàng chục nghìn request cùng lúc.
+**Note:** if there are very many futures created in a burst, `allOf` **does not limit concurrency by itself**; you must design fan-out limits at the source or via an executor/semaphore/rate limiter to avoid firing tens of thousands of requests simultaneously.
 
-### 9.2. allOf với lỗi
+### 9.2. allOf with errors
 
-Nếu một future lỗi, barrier cũng lỗi, và callback `thenApply` nối sau barrier không chạy bình thường. Nếu muốn workflow tiếp tục với kết quả một phần, hãy **chủ động phục hồi từng nhánh** bằng `exceptionally`/`handle` hoặc mô hình hóa `Result<T>`/sealed type trước khi gom. Không ngầm dùng `allOf` như “allSettled” của mọi nền tảng.
+If one future fails, the barrier also fails, and the `thenApply` callback attached after the barrier does not run normally. If you want the workflow to continue with partial results, **proactively recover each branch** with `exceptionally`/`handle` or model a `Result<T>`/sealed type before collecting. Do not implicitly treat `allOf` like “allSettled” from other platforms.
 
-### 9.3. allOf với mảng rỗng
+### 9.3. allOf with an empty array
 
-`CompletableFuture.allOf()` không có đối số trả một future đã hoàn tất với giá trị `null`. Điều này hữu ích với tập công việc rỗng, nhưng business logic có thể vẫn muốn trả một danh sách rỗng thay vì một “tổng hợp thành công” không dữ liệu.
+`CompletableFuture.allOf()` with no arguments returns a future already completed with `null`. This is useful for an empty task set, though business logic may still want to return an empty list rather than a dataless “successful aggregation.”
 
-## 10. `applyToEither`, `acceptEither` và `anyOf`: chỉ cần một nhánh
+## 10. `applyToEither`, `acceptEither`, and `anyOf`: Only One Branch Needed
 
-Khi business logic có thể sử dụng **một kết quả thành công** từ hai stage kiểu tương thích:
+When business logic can use **one successful result** from two stages of compatible types:
 
 ```java
 CompletionStage<Integer> chosen =
         first.applyToEither(second, value -> value * 3);
 ```
 
-Các biến thể:
+Variants:
 
-- `applyToEither(other, Function)`: lấy một giá trị từ một stage hoàn tất bình thường rồi tính U.
-- `acceptEither(other, Consumer)`: xử lý giá trị từ một stage hoàn tất bình thường, trả stage Void.
-- `runAfterEither(other, Runnable)`: chạy hành động khi có completion bình thường của một trong hai, không nhận giá trị.
+- `applyToEither(other, Function)`: takes one value from a stage that completes normally and computes U.
+- `acceptEither(other, Consumer)`: processes the value from a stage that completes normally, returning a Void stage.
+- `runAfterEither(other, Runnable)`: runs an action upon normal completion of either stage, without receiving a value.
 
-Ví dụ xác định:
+Deterministic example:
 
 ```java
 CompletableFuture<Integer> first =
@@ -401,33 +401,33 @@ int result = first.applyToEither(unresolved,
 // 12
 ```
 
-Ví dụ này tránh race và dùng `first` đã hoàn tất sẵn. Trong thực tế hai stage cạnh tranh có thể hoàn thành gần đồng thời, **không được dựa vào thứ tự lựa chọn**. `applyToEither` cũng **không** tự hủy công việc thua cuộc.
+This example avoids races by using `first` already completed. In practice, two competing stages may complete nearly simultaneously, so **you must not rely on selection order**. `applyToEither` also **does not** automatically cancel the losing task.
 
-### 10.1. Lỗi của nhánh “either”: cần hiểu đúng bảo đảm
+### 10.1. Errors in an “either” branch: understanding the exact guarantees
 
-Theo contract `CompletionStage`, nếu một trong hai stage lỗi và stage kia bình thường, không có bảo đảm chung rằng dependent “either” nhất thiết đợi và ưu tiên thành công kia trong mọi implementation/timing. Đừng dùng `applyToEither` làm chiến lược “tự động bỏ qua lỗi của nhánh nhanh hơn” mà không kiểm thử và định nghĩa lỗi.
+Under the `CompletionStage` contract, if one of the two stages fails and the other completes normally, there is no general guarantee that an “either” dependent will wait for and prefer the succeeding one across all implementations/timings. Do not use `applyToEither` as an “automatically ignore errors from the faster branch” strategy without testing and defining error handling.
 
-Nếu mục tiêu thật là **trả kết quả thành công đầu tiên, bỏ qua lỗi từng nhánh**, cần thiết kế một phép phối hợp rõ ràng, hoặc biến lỗi thành kết quả có cấu trúc rồi chọn theo policy. “Bất kỳ completion đầu tiên” cũng khác “completion bình thường đầu tiên”.
+If the true goal is to **return the first successful result while ignoring per-branch errors**, you need to design an explicit coordination mechanism, or turn errors into structured results and select by policy. “First completion of any kind” also differs from “first normal completion.”
 
-### 10.2. `CompletableFuture.anyOf` có gì khác?
+### 10.2. How is `CompletableFuture.anyOf` different?
 
-`CompletableFuture.anyOf(f1,f2,...)` tạo `CompletableFuture<Object>` hoàn tất theo **một future bất kỳ đã hoàn tất đầu tiên**, có thể bình thường **hoặc ngoại lệ**. Vì kiểu output `Object`, bạn có thể mất type safety nếu truyền các future khác kiểu và ép kiểu kết quả tùy tiện.
+`CompletableFuture.anyOf(f1,f2,...)` creates a `CompletableFuture<Object>` that completes according to **whichever future completes first**, whether normal **or exceptional**. Because the output type is `Object`, you can lose type safety if you pass futures of different types and cast the result arbitrarily.
 
 ```java
 CompletableFuture<String> a = CompletableFuture.completedFuture("OK");
 CompletableFuture<String> b = new CompletableFuture<>();
 
 Object value = CompletableFuture.anyOf(a, b).join();
-// "OK" trong ví dụ b còn chờ, a đã hoàn tất.
+// "OK" in this example where b is still pending and a is already completed.
 ```
 
-`anyOf` không có đối số trả một future **chưa hoàn tất**, nên có thể treo mã chờ nếu ai đó `join()` nó mà không có nguồn hoàn thành. Luôn xem xét tình huống tập nguồn rỗng.
+`anyOf` with no arguments returns an **uncompleted** future, so it can hang code if someone calls `join()` on it with no source of completion. Always consider the empty-source case.
 
-**Tóm lại:** `applyToEither` hữu ích khi hai stage kiểu T phối hợp và bạn cần map kết quả; `anyOf` có thể phối hợp nhiều CompletableFuture và trả Object. Không coi chúng là hệ thống retry, consensus hoặc cancellation tự động.
+**In summary:** `applyToEither` is useful when two stages of type T race and you need to map the result; `anyOf` can coordinate multiple CompletableFutures and returns Object. Do not treat them as retry, consensus, or automatic cancellation systems.
 
-## 11. Đồng bộ, Async, Executor: cái gì thực sự chạy ở đâu?
+## 11. Synchronous, Async, Executor: What Actually Runs Where?
 
-Mỗi continuation thường có ba cách đăng ký:
+Each continuation typically has three ways to be registered:
 
 ```java
 stage.thenApply(fn);
@@ -435,44 +435,44 @@ stage.thenApplyAsync(fn);
 stage.thenApplyAsync(fn, executor);
 ```
 
-Đây là đoạn minh họa với biến `stage`, `fn`, `executor` đã tồn tại.
+This is an illustrative snippet assuming `stage`, `fn`, and `executor` already exist.
 
-| Hình thức | Ý nghĩa cốt lõi |
+| Form | Core meaning |
 | --- | --- |
-| `thenApply(fn)` | Continuation không mang yêu cầu scheduling async riêng; có thể chạy ở luồng hoàn tất upstream hoặc luồng đăng ký |
-| `thenApplyAsync(fn)` | Sắp lịch qua **default asynchronous execution facility** của implementation |
-| `thenApplyAsync(fn, executor)` | Sắp lịch qua `Executor` truyền vào |
-| `thenComposeAsync(fn, executor)` | Sắp lịch việc **tạo ra stage con** trên executor; stage con vẫn có executor/cơ chế riêng |
-| `thenCombineAsync(other,fn,executor)` | Sau khi hai upstream đủ điều kiện, callback kết hợp được đưa lên executor |
+| `thenApply(fn)` | Continuation carries no separate async scheduling request; may run on the thread completing upstream or the registering thread |
+| `thenApplyAsync(fn)` | Scheduled via the implementation's **default asynchronous execution facility** |
+| `thenApplyAsync(fn, executor)` | Scheduled via the supplied `Executor` |
+| `thenComposeAsync(fn, executor)` | Schedules **creating the child stage** on the executor; the child stage still has its own executor/mechanism |
+| `thenCombineAsync(other,fn,executor)` | Once both upstreams are ready, the combining callback is submitted to the executor |
 
-`CompletableFuture` thông thường dùng `ForkJoinPool.commonPool()` cho các static async factory và callback `Async` không truyền executor, có một số chính sách fallback theo cấu hình. Nhưng **`CompletionStage` interface không cam kết một thread pool chung áp dụng cho mọi implementation**. Với hệ thống server, truyền executor tường minh giúp quản lý tài nguyên và quan sát hành vi tốt hơn.
+Standard `CompletableFuture` uses `ForkJoinPool.commonPool()` for static async factories and `Async` callbacks without an executor, with some configuration-based fallback policies. However, **the `CompletionStage` interface does not commit to a single shared thread pool across all implementations**. For server systems, passing an explicit executor helps manage resources and observe behavior better.
 
-### 11.1. Không có Async không có nghĩa “chạy trên thread hiện tại luôn”
+### 11.1. Without Async does not mean “always runs on the current thread”
 
-Nếu upstream chưa hoàn tất, `thenApply` được đăng ký rồi trả về, callback có thể chạy trên thread hoàn tất upstream sau này. Nếu upstream đã hoàn tất, việc gắn callback có thể khiến nó chạy ngay trong caller. Vì vậy không đưa logic dựa vào thread-local, transaction context hay giả định tên thread nếu không có cơ chế context propagation chính thức.
+If the upstream has not completed yet, `thenApply` registers the callback and returns, and the callback may later run on the thread that completes the upstream. If the upstream has already completed, attaching the callback may cause it to run immediately in the caller. Therefore, do not include logic relying on thread-locals, transaction contexts, or assumed thread names without a formal context propagation mechanism.
 
-### 11.2. Async không tự làm thao tác blocking thành non-blocking
+### 11.2. Async does not automatically make a blocking operation non-blocking
 
-`CompletableFuture.supplyAsync(() -> blockingHttpCall(), pool)` vẫn có một thread trong pool bị chiếm khi `blockingHttpCall` chờ IO. Nó chỉ **chuyển việc chặn khỏi thread gọi** sang thread pool.
+`CompletableFuture.supplyAsync(() -> blockingHttpCall(), pool)` still occupies a thread in the pool while `blockingHttpCall` waits on I/O. It only **moves the blocking off the calling thread** onto the thread pool.
 
-Nếu dùng HTTP async client hoặc event-loop, hãy dùng API trả `CompletionStage` thực sự. Không bọc mọi lời gọi blocking trong `supplyAsync` rồi tuyên bố hệ thống non-blocking. Các giới hạn thread, connection, queue và timeout vẫn cần được thiết kế.
+If using an async HTTP client or event loop, use an API that genuinely returns a `CompletionStage`. Do not wrap every blocking call in `supplyAsync` and claim the system is non-blocking. Thread, connection, queue, and timeout limits still need to be designed.
 
-### 11.3. Tránh deadlock do cùng một executor nhỏ
+### 11.3. Avoiding deadlock from the same small executor
 
-Một anti-pattern điển hình:
+A classic anti-pattern:
 
 ```java
 CompletableFuture<Integer> computed =
         CompletableFuture.supplyAsync(() -> {
             CompletableFuture<Integer> child =
                     CompletableFuture.supplyAsync(() -> 7, oneThreadPool);
-            return child.join(); // Chặn thread duy nhất của oneThreadPool.
+            return child.join(); // Blocks the only thread of oneThreadPool.
         }, oneThreadPool);
 ```
 
-Đây là đoạn **anti-pattern minh họa**, yêu cầu `Executor oneThreadPool` đã tồn tại. Nếu thread duy nhất đang chờ `child.join()`, công việc child lại đang đợi chính thread đó để được chạy. Kết quả có thể deadlock.
+This is an **illustrative anti-pattern** requiring `Executor oneThreadPool` to already exist. If the single thread is blocked waiting on `child.join()`, the child task is waiting for that very same thread in order to run. The result can be deadlock.
 
-Thay bằng graph:
+Replace it with a graph:
 
 ```java
 CompletionStage<Integer> computed =
@@ -481,27 +481,27 @@ CompletionStage<Integer> computed =
                 CompletableFuture.supplyAsync(() -> 7, oneThreadPool));
 ```
 
-Ở đây việc kết nối không block thread callback để đợi child; vẫn cần executor thực thi được. Trong production, sizing, queue, giới hạn request và shutdown phải được xác định, không chỉ sửa cú pháp.
+Here, connecting the stages does not block the callback thread waiting for the child; an executable executor is still needed. In production, sizing, queues, request limits, and shutdown must be defined, not just syntax fixes.
 
-### 11.4. Java 21+ virtual threads có loại bỏ dependency graph không?
+### 11.4. Do Java 21+ virtual threads eliminate dependency graphs?
 
-Không. Virtual threads có thể hữu ích khi bạn dùng API blocking theo mô hình thread-per-task, nhưng **dependency semantics** và yêu cầu phối hợp nhiều nguồn vẫn có ý nghĩa. `CompletionStage` không trở thành legacy chỉ vì Java hiện đại có virtual threads. Chọn mô hình phù hợp với ứng dụng và phiên bản JDK; đừng trộn IO/blocking, cancellation và timeout theo những giả định không có trong contract.
+No. Virtual threads can be helpful when using blocking APIs in a thread-per-task model, but **dependency semantics** and the need to coordinate multiple sources still matter. `CompletionStage` does not become legacy just because modern Java has virtual threads. Choose the model suited to your application and JDK version; do not mix blocking I/O, cancellation, and timeouts under assumptions not present in the contract.
 
-## 12. Hoàn tất bình thường và lỗi: graph chuyển trạng thái như thế nào?
+## 12. Normal Completion and Errors: How Does the Graph Transition State?
 
-Khi một upstream hoàn tất bình thường:
+When an upstream completes normally:
 
-- `thenApply`, `thenCompose`, `thenAccept`, `thenRun` có cơ hội thực hiện callback.
-- Callback có thể thành công và tạo kết quả mới.
-- Callback cũng có thể ném exception, khiến **dependent stage** hoàn tất ngoại lệ.
+- `thenApply`, `thenCompose`, `thenAccept`, `thenRun` have the opportunity to execute their callbacks.
+- A callback may succeed and produce a new result.
+- A callback may also throw an exception, causing the **dependent stage** to complete exceptionally.
 
-Khi một upstream hoàn tất ngoại lệ:
+When an upstream completes exceptionally:
 
-- Những continuation **yêu cầu upstream bình thường** thường **không chạy callback**.
-- Exceptional completion lan xuống các dependent chưa phục hồi; các cause thường được bọc trong `CompletionException` ở ranh giới nhất định.
-- Các callback xử lý lỗi như `exceptionally`, `handle`, `whenComplete` được kích hoạt theo semantics riêng.
+- Continuations that **require a normal upstream** generally **do not run their callbacks**.
+- Exceptional completion propagates down to unrecovered dependents; causes are typically wrapped in `CompletionException` at certain boundaries.
+- Error-handling callbacks like `exceptionally`, `handle`, and `whenComplete` are triggered according to their own semantics.
 
-Ví dụ:
+Example:
 
 ```java
 AtomicInteger counter = new AtomicInteger();
@@ -521,9 +521,9 @@ int fallback = skipped.exceptionally(error -> 42)
 // fallback == 42
 ```
 
-`failedFuture` được bổ sung trong Java 9; ví dụ trong chương trình Java 17+ đầy đủ ở mục 17. Nó cho thấy callback `thenApply` không bị gọi khi upstream đã lỗi, nhưng recovery sau đó vẫn có thể cung cấp kết quả fallback.
+`failedFuture` was added in Java 9; it is included in the full Java 17+ program in section 17. It shows that the `thenApply` callback is not invoked when the upstream has already failed, yet downstream recovery can still provide a fallback result.
 
-### 12.1. Lỗi từ callback cũng là lỗi của một dependent stage
+### 12.1. An error from a callback is also an error of a dependent stage
 
 ```java
 CompletionStage<Integer> failedTransform =
@@ -533,42 +533,42 @@ CompletionStage<Integer> failedTransform =
             });
 ```
 
-Đoạn này tạo một dependent lỗi vì callback ném exception. `thenApply` không ném trực tiếp exception cho caller ở thao tác gắn trong mọi trường hợp; quan sát lỗi thông qua kết quả dependent và xử lý đúng vị trí.
+This snippet creates a failed dependent because the callback throws an exception. `thenApply` does not directly throw the exception to the caller at the attachment call in all cases; observe errors through the dependent's result and handle them in the right place.
 
-**Không bỏ qua stage trả về.** Nếu có `stage.thenAccept(value -> sendMessage(value))` rồi không ai giữ/quan sát dependent trả về, exception trong `sendMessage` có thể không được xử lý theo contract nghiệp vụ. Với hành động quan trọng, gắn logging, recovery hoặc propagate stage tới boundary.
+**Do not ignore the returned stage.** If you have `stage.thenAccept(value -> sendMessage(value))` and no one retains/observes the returned dependent, an exception in `sendMessage` may go unhandled under the business contract. For important actions, attach logging, recovery, or propagate the stage to the boundary.
 
-## 13. Phân biệt `exceptionally`, `handle`, `whenComplete`, `exceptionallyCompose`
+## 13. Distinguishing `exceptionally`, `handle`, `whenComplete`, `exceptionallyCompose`
 
-| API | Khi nào chạy callback? | Trả gì? | Dùng khi nào? |
+| API | When does the callback run? | What does it return? | When to use? |
 | --- | --- | --- | --- |
-| `exceptionally(fn)` | Chỉ khi upstream **lỗi** | Giá trị dự phòng **cùng kiểu T** | Default/fallback đồng bộ |
-| `handle((value,error)->...)` | Khi upstream bình thường **hoặc lỗi** | Giá trị loại **U** bất kỳ | Chuẩn hóa thành Result, chuyển lỗi thành dữ liệu |
-| `whenComplete((value,error)->...)` | Cả bình thường **hoặc lỗi** | Stage mới **bảo toàn kết quả/lỗi upstream** nếu callback không lỗi | Logging/metrics/cleanup quan sát |
-| `exceptionallyCompose(fn)` | Chỉ khi upstream lỗi | `CompletionStage<T>` làm công việc fallback, được flatten | Retry/fallback bất đồng bộ |
-| `exceptionallyAsync` | Khi lỗi và có yêu cầu chạy async | Giá trị dự phòng T | Recovery đồng bộ được sắp lịch riêng |
-| `exceptionallyComposeAsync` | Khi lỗi và fallback stage được tạo async | Stage hợp nhất | Recovery bất đồng bộ có scheduling |
+| `exceptionally(fn)` | Only when upstream **fails** | Fallback value of **the same type T** | Synchronous default/fallback |
+| `handle((value,error)->...)` | When upstream succeeds **or fails** | Value of any type **U** | Normalize to Result, convert error to data |
+| `whenComplete((value,error)->...)` | Both normal **or error** | New stage **preserving upstream result/error** if callback does not throw | Observational logging/metrics/cleanup |
+| `exceptionallyCompose(fn)` | Only when upstream fails | `CompletionStage<T>` as fallback work, flattened | Asynchronous retry/fallback |
+| `exceptionallyAsync` | On error with async execution request | Fallback value T | Separately scheduled synchronous recovery |
+| `exceptionallyComposeAsync` | On error and fallback stage created async | Combined stage | Scheduled asynchronous recovery |
 
-### 13.1. `exceptionally`: thay lỗi bằng giá trị dự phòng
+### 13.1. `exceptionally`: replacing an error with a fallback value
 
 ```java
 CompletionStage<Integer> safe = failure
         .exceptionally(error -> 42);
 ```
 
-Đây là đoạn minh họa với `failure` thuộc `CompletionStage<Integer>`. Nếu upstream đã thành công, callback không chạy; kết quả được chuyển nguyên theo nhánh thành công. Nếu upstream lỗi, callback trả 42 và **stage mới** hoàn tất bình thường với 42.
+This is an illustrative snippet with `failure` of type `CompletionStage<Integer>`. If upstream succeeded, the callback does not run; the result passes through untouched along the success path. If upstream failed, the callback returns 42 and the **new stage** completes normally with 42.
 
-**Đặt recovery ở đâu quan trọng:** nếu gắn `exceptionally` vào stage chứa bước parse, bạn có thể chọn fallback cho lỗi parse. Nếu gắn `exceptionally` **ở cuối graph**, nó có thể bắt lỗi từ nhiều nhánh trước và che khuất nguyên nhân cụ thể. Chỉ phục hồi những lỗi mà nghiệp vụ cho phép; không nên mặc định mọi Throwable đều tương đương “không có dữ liệu”.
+**Where you place recovery matters:** if you attach `exceptionally` to the stage containing a parse step, you can choose a fallback for parse errors. If you attach `exceptionally` **at the end of the graph**, it can catch errors from many earlier branches and mask specific causes. Only recover errors that the business rules allow; do not treat every Throwable as equivalent to “no data.”
 
-### 13.2. `handle`: luôn nhận (value, error)
+### 13.2. `handle`: always receives (value, error)
 
 ```java
 CompletionStage<Integer> recovered = failure.handle(
         (value, error) -> error == null ? value : -1);
 ```
 
-Khi upstream thành công, `error == null` và `value` có thể là null nếu T cho phép. Khi upstream lỗi, `error != null`. **Không kiểm tra `value == null` để suy ra có lỗi**, vì null có thể là một kết quả bình thường.
+When upstream succeeds, `error == null` and `value` may be null if T allows it. When upstream fails, `error != null`. **Do not check `value == null` to infer an error**, because null can be a normal result.
 
-`handle` cho phép đổi kiểu:
+`handle` allows changing the type:
 
 ```java
 record Outcome<T>(T value, Throwable failure) {}
@@ -577,9 +577,9 @@ CompletionStage<Outcome<Integer>> result =
         source.handle(Outcome::new);
 ```
 
-Đoạn này cần `source` kiểu `CompletionStage<Integer>`, dùng Java 17+ cho `record`. Kết quả biến lỗi thành dữ liệu có cấu trúc thay vì bắt exception ở boundary, nếu đó là contract được thiết kế.
+This snippet requires `source` of type `CompletionStage<Integer>`, using Java 17+ for `record`. The result turns errors into structured data rather than catching exceptions at the boundary, if that is the designed contract.
 
-### 13.3. `whenComplete`: quan sát nhưng không phải recovery
+### 13.3. `whenComplete`: observing, not recovering
 
 ```java
 CompletionStage<Integer> observed = source.whenComplete(
@@ -590,62 +590,62 @@ CompletionStage<Integer> observed = source.whenComplete(
         });
 ```
 
-Đoạn này có `source` và `metrics` giả định đã tồn tại. `whenComplete` trả stage mới mang cùng kết quả/lỗi như upstream khi callback không ném thêm exception. Nếu bạn chỉ log rồi `whenComplete` thì lỗi **vẫn phải xử lý ở nơi khác**.
+This snippet assumes `source` and `metrics` already exist. `whenComplete` returns a new stage carrying the same result/error as upstream if the callback does not throw an additional exception. If you only log with `whenComplete`, the error **still needs to be handled elsewhere**.
 
-Nếu callback của `whenComplete` tự ném lỗi:
+If the `whenComplete` callback itself throws an error:
 
-- Upstream thành công → dependent mới có thể lỗi vì callback.
-- Upstream đã lỗi → lỗi upstream được **ưu tiên bảo toàn** theo contract, không mặc định bị thay thế bởi exception mới của callback.
+- Upstream succeeded → the new dependent can fail due to the callback.
+- Upstream already failed → the upstream error is **preserved with priority** per the contract, rather than being replaced by default by the callback's new exception.
 
-Giữ callback quan sát đơn giản, tránh thao tác dễ lỗi để không che luồng xử lý chính.
+Keep observation callbacks simple and avoid error-prone operations so they do not obscure the main flow.
 
-### 13.4. `exceptionallyCompose`: recovery cũng trả một stage
+### 13.4. `exceptionallyCompose`: recovery that also returns a stage
 
-Khi fallback cần gọi một dịch vụ async khác:
+When the fallback needs to call another async service:
 
 ```java
 CompletionStage<User> recovered = primaryUser()
         .exceptionallyCompose(error -> backupUser());
 ```
 
-Đây là đoạn minh họa với hai hàm `primaryUser`/`backupUser` trả `CompletionStage<User>`. Nó làm việc tương tự `thenCompose` nhưng trên **nhánh lỗi**: tạo stage fallback và flatten. Phương thức này có từ **Java 12**, phù hợp Java 17+ và JDK hiện đại.
+This is an illustrative snippet with two functions `primaryUser`/`backupUser` returning `CompletionStage<User>`. It works similarly to `thenCompose` but on the **error branch**: it creates a fallback stage and flattens it. This method has been available since **Java 12**, suitable for Java 17+ and modern JDKs.
 
-Đừng dùng `exceptionally(error -> backupUser())` khi upstream kiểu `User`: callback đó trả `CompletionStage<User>` chứ không phải `User`; cần `exceptionallyCompose` hoặc một chiến lược phối hợp khác. Và **không thực hiện retry vô hạn** khi service lỗi; có giới hạn số lần, timeout, idempotency và circuit breaker theo yêu cầu sản phẩm.
+Do not use `exceptionally(error -> backupUser())` when upstream has type `User`: that callback returns `CompletionStage<User>` rather than `User`; you need `exceptionallyCompose` or another coordination strategy. And **do not perform infinite retries** when a service fails; apply attempt limits, timeouts, idempotency, and circuit breakers per product requirements.
 
-## 14. `join`, `get` và ranh giới chờ
+## 14. `join`, `get`, and Waiting Boundaries
 
-`CompletionStage` không định nghĩa thao tác blocking; `CompletableFuture` có:
+`CompletionStage` does not define blocking operations; `CompletableFuture` has:
 
-- `join()`: trả kết quả hoặc ném unchecked `CompletionException` (hay `CancellationException` khi hủy) và có thể chặn cho tới khi hoàn tất.
-- `get()`: theo `Future`, có thể ném checked `InterruptedException`/`ExecutionException`.
-- `get(timeout, unit)`: chờ tối đa một lượng thời gian, có thể ném `TimeoutException` mà **không tự hoàn tất future**.
-- `toCompletableFuture()`: trên CompletionStage, cung cấp một CompletableFuture tương ứng; implementation **có thể** trả chính object nếu vốn là CompletableFuture, hoặc một object khác bảo toàn completion properties.
+- `join()`: returns the result or throws unchecked `CompletionException` (or `CancellationException` when cancelled) and may block until completion.
+- `get()`: per `Future`, may throw checked `InterruptedException`/`ExecutionException`.
+- `get(timeout, unit)`: waits up to a given duration, and may throw `TimeoutException` without **automatically completing the future**.
+- `toCompletableFuture()`: on CompletionStage, provides a corresponding CompletableFuture; an implementation **may** return the object itself if it is already a CompletableFuture, or another object preserving completion properties.
 
-**Nguyên tắc:** Chỉ chờ ở **boundary thực sự phải đưa kết quả ra giao diện blocking** (ví dụ chương trình dòng lệnh kết thúc, endpoint blocking có timeout rõ). Không chèn `join` ở giữa mọi bước phụ thuộc vì sẽ đánh mất lợi ích composition và dễ gây nghẽn thread pool.
+**Rule:** Only wait at a **boundary that truly must deliver results to a blocking interface** (e.g., a CLI program exiting, a blocking endpoint with a clear timeout). Do not insert `join` in between every dependent step, as doing so loses composition benefits and easily causes thread pool starvation.
 
-### 14.1. `join()` trong main của demo không làm mẫu cho mọi callback
+### 14.1. `join()` in the demo's main is not a template for every callback
 
-Chương trình ở mục 17 có `page.toCompletableFuture().join()` **một lần ở nơi in kết quả** để đảm bảo stdout xác định. Các stage bên trong vẫn nối bất đồng bộ. Đó là một boundary chủ động; không có nghĩa trong production mọi business service cũng nên `join()` trước khi trả về.
+The program in section 17 has `page.toCompletableFuture().join()` **once where the result is printed** to ensure deterministic stdout. The inner stages are still chained asynchronously. That is an intentional boundary; it does not mean every business service in production should call `join()` before returning.
 
-Với Spring MVC/WebFlux hoặc các framework khác, phải tuân thủ cơ chế thread/reactive của framework; nội dung bài này không giả định môi trường cụ thể.
+With Spring MVC/WebFlux or other frameworks, you must follow the framework's threading/reactive mechanisms; this article assumes no specific framework environment.
 
-### 14.2. Exception wrapper tại boundary
+### 14.2. Exception wrappers at the boundary
 
-Một exception gốc ném trong Supplier/Function có thể được quan sát dưới dạng `CompletionException`, với `getCause()` là nguyên nhân hữu ích. `get()` thường chuyển thành `ExecutionException`, cũng có cause. Không dựa vào chính xác chuỗi message được JVM tạo ra; test type và cause.
+An original exception thrown inside a Supplier/Function may be observed as a `CompletionException`, with `getCause()` holding the useful underlying cause. `get()` typically wraps it in `ExecutionException`, which also has a cause. Do not rely on the exact message string generated by the JVM; test the type and cause.
 
-Nếu cần logging, tránh log lỗi nhiều lần tại từng node gây spam. Chọn điểm logging phù hợp, vẫn giữ nguyên cause để debug.
+If logging is needed, avoid logging the error repeatedly at every node and causing log spam. Choose an appropriate logging point while preserving the cause for debugging.
 
-## 15. Cancellation không tự chặn mọi công việc đã chạy
+## 15. Cancellation Does Not Automatically Stop Already-Running Work
 
-`CompletableFuture.cancel(boolean mayInterruptIfRunning)` hoàn tất target future với `CancellationException` nếu chưa hoàn tất. Với `CompletableFuture`, tham số `mayInterruptIfRunning` **không có tác dụng ngắt công việc** theo contract của implementation này; nó không sở hữu một thread cụ thể để luôn interrupt.
+`CompletableFuture.cancel(boolean mayInterruptIfRunning)` completes the target future with `CancellationException` if it has not yet completed. For `CompletableFuture`, the `mayInterruptIfRunning` parameter **has no effect in interrupting work** under this implementation's contract; it does not own a specific thread to consistently interrupt.
 
-Đừng suy luận rằng gọi `cancel(true)` đảm bảo dừng ngay network request, CPU task, hay IO blocking đang diễn ra. Cancellation ở một CompletableFuture là **thay đổi trạng thái completion**, không thay thế một cơ chế hủy tác vụ bên dưới.
+Do not deduce that calling `cancel(true)` guarantees immediately stopping an ongoing network request, CPU task, or blocking I/O. Cancellation on a CompletableFuture is a **completion state change**, not a replacement for an underlying task cancellation mechanism.
 
-### 15.1. Hủy cha và hủy con là hai hướng khác nhau
+### 15.1. Cancelling parent and cancelling child go in different directions
 
-Khi một CompletableFuture upstream bị hủy, các dependent chưa hoàn tất thường sẽ nhận exceptional completion tương ứng. Tuy nhiên, **hủy riêng dependent con không tự hủy upstream cha**.
+When an upstream CompletableFuture is cancelled, uncompleted dependents will generally receive a corresponding exceptional completion. However, **cancelling a child dependent alone does not automatically cancel the upstream parent**.
 
-Ví dụ xác định:
+Deterministic example:
 
 ```java
 CompletableFuture<Integer> parent = new CompletableFuture<>();
@@ -662,17 +662,17 @@ parent.complete(9);
 // child.isCancelled() == true
 ```
 
-Điều này đặc biệt quan trọng khi **nhiều nhánh dùng chung một upstream**. Nếu một caller bỏ chờ kết quả A, không được tự động hủy một upstream mà các caller hoặc nhánh khác vẫn cần, trừ khi chính sách ownership cho phép.
+This is especially important when **multiple branches share a single upstream**. If one caller stops waiting for result A, you must not automatically cancel an upstream that other callers or branches still need, unless the ownership policy permits it.
 
-### 15.2. Deadline, timeout và underlying task
+### 15.2. Deadlines, timeouts, and the underlying task
 
-`CompletableFuture` có từ Java 9:
+Since Java 9, `CompletableFuture` has:
 
-- `orTimeout(timeout,unit)`: nếu chưa hoàn tất tới hạn, hoàn tất **chính CompletableFuture đó** một cách ngoại lệ với `TimeoutException`.
-- `completeOnTimeout(value,timeout,unit)`: nếu chưa hoàn tất tới hạn, hoàn tất **chính CompletableFuture đó** bằng giá trị dự phòng.
-- `get(timeout,unit)`: caller chỉ **chờ có giới hạn**, không tự làm future hoàn tất sau khi hết chờ.
+- `orTimeout(timeout,unit)`: if not completed by the deadline, completes **that CompletableFuture itself** exceptionally with `TimeoutException`.
+- `completeOnTimeout(value,timeout,unit)`: if not completed by the deadline, completes **that CompletableFuture itself** with the fallback value.
+- `get(timeout,unit)`: the caller only **waits for a limited time**, without automatically making the future complete after waiting expires.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> fetch = startFetch();
@@ -680,66 +680,66 @@ CompletableFuture<String> bounded =
         fetch.orTimeout(2, TimeUnit.SECONDS);
 ```
 
-Đây là đoạn minh họa với `startFetch` được định nghĩa ngoài ví dụ. **`bounded` về bản chất tham chiếu tới chính `fetch`**, không phải một timeout-stage độc lập. Nếu `fetch` được nhiều nhánh dùng chung, thêm `orTimeout` lên nó sẽ ảnh hưởng cả các nhánh dùng chung khi thời hạn tới.
+This is an illustrative snippet with `startFetch` defined outside the example. **`bounded` essentially refers to `fetch` itself**, not an independent timeout stage. If `fetch` is shared by multiple branches, adding `orTimeout` to it will affect all shared branches when the deadline arrives.
 
-Timeout cũng **không đảm bảo ngắt** tác vụ IO/CPU cơ sở. Với HTTP/network/database, cần phối hợp timeout của chính client và cancellation nếu API hỗ trợ, tránh request quá hạn vẫn tiêu thụ tài nguyên.
+A timeout also **does not guarantee interrupting** the underlying I/O/CPU task. For HTTP/network/database calls, you need to coordinate the client's own timeout and cancellation if the API supports it, avoiding timed-out requests continuing to consume resources.
 
-### 15.3. Khi graph có nhiều nhánh, một timeout áp dụng ở đâu?
+### 15.3. When a graph has multiple branches, where does a timeout apply?
 
-- Nếu timeout cho **toàn bộ request**, áp dụng tại boundary của workflow hoặc tạo một stage kết quả riêng có chính sách tổng.
-- Nếu timeout riêng cho **một cuộc gọi đến service**, áp dụng trên stage của service đó (sau khi cân nhắc share/ownership).
-- Nếu một nhánh có fallback, đảm bảo fallback không làm vượt deadline tổng.
-- Khi triển khai retry, tổng thời gian của mọi lần thử và backoff cần nằm trong policy đã định.
+- If the timeout is for the **entire request**, apply it at the workflow boundary or create a separate result stage with an overall policy.
+- If the timeout is specifically for **one service call**, apply it on that service's stage (after considering sharing/ownership).
+- If a branch has a fallback, ensure the fallback does not push past the overall deadline.
+- When implementing retries, the total duration of all attempts and backoff needs to stay within the defined policy.
 
-`CompletionStage` **không tự tạo một “structured scope”** đóng/cancel mọi nhánh con theo lifecycle của request. Việc theo dõi tài nguyên vẫn là trách nhiệm của ứng dụng.
+`CompletionStage` **does not automatically create a “structured scope”** that closes/cancels all child branches along a request's lifecycle. Tracking resources remains the application's responsibility.
 
-## 16. Vòng đời Executor, tải hệ thống và an toàn dữ liệu
+## 16. Executor Lifecycle, System Load, and Data Safety
 
-### 16.1. Quản lý ExecutorService
+### 16.1. Managing ExecutorService
 
-Nếu tạo `ExecutorService` riêng:
+If creating a dedicated `ExecutorService`:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(3);
 try {
-    // Xây và tiêu thụ graph.
+    // Build and consume the graph.
 } finally {
     pool.shutdown();
 }
 ```
 
-Đây là dạng rút gọn. Trong chương trình đầy đủ, ví dụ còn dùng `awaitTermination` để kiểm tra shutdown. Trong dịch vụ thực, pool thường được **inject và quản lý tập trung** trong lifecycle ứng dụng; không tạo mới một pool cho mỗi HTTP request nếu không có lý do.
+This is a condensed form. In the full program, the example also uses `awaitTermination` to check shutdown. In real services, pools are usually **injected and centrally managed** in the application lifecycle; do not create a new pool for every HTTP request without reason.
 
-### 16.2. Chọn pool cho loại công việc
+### 16.2. Choosing a pool for the workload type
 
-- **CPU-bound:** kích thước pool thường gắn với năng lực CPU và chính sách scheduling.
-- **Blocking IO:** cần kiểm soát số lượng tác vụ đang chờ, hạn chế queue, giới hạn kết nối và timeout. Một pool tính toán nhỏ không phải nơi phù hợp để block lâu.
-- **Async IO thật:** ưu tiên API không chiếm thread khi chờ, nhưng vẫn cần giới hạn số request và tài nguyên nền.
-- **Tác vụ rất nhẹ:** đừng buộc mọi `thenApply` thành `thenApplyAsync` nếu overhead scheduling không cần thiết.
+- **CPU-bound:** pool size is usually tied to CPU capacity and scheduling policies.
+- **Blocking IO:** need to control the number of waiting tasks, limit queues, limit connections, and set timeouts. A small compute pool is not the right place for long blocking calls.
+- **True Async IO:** prefer APIs that do not occupy threads while waiting, though you still need to bound request counts and underlying resources.
+- **Very lightweight tasks:** do not force every `thenApply` into `thenApplyAsync` when scheduling overhead is unnecessary.
 
-Không mặc định “càng nhiều thread càng nhanh”. Đo thực tế workload và theo dõi queue length, latency, saturation, error rate.
+Do not assume “more threads is always faster.” Measure the actual workload and monitor queue length, latency, saturation, and error rate.
 
-### 16.3. Fan-out lớn không có backpressure mặc định
+### 16.3. Large fan-out has no default backpressure
 
-Nếu một stage tạo hàng nghìn downstream task ngay khi hoàn tất, `CompletionStage` không tự áp giới hạn tốc độ/độ sâu/độ rộng. Bạn có thể bị nghẽn executor, rate-limit từ API ngoài, out-of-memory do giữ quá nhiều future hoặc mất khả năng phục vụ request khác.
+If a stage spawns thousands of downstream tasks as soon as it completes, `CompletionStage` does not automatically limit rate, depth, or breadth. You can hit executor saturation, external API rate limits, out-of-memory errors from retaining too many futures, or inability to serve other requests.
 
-Cần thiết kế:
+You need to design:
 
-- Giới hạn concurrency (semaphore, bounded worker queue, rate limiter).
-- Phân trang/chia batch công việc.
-- Timeout và khả năng hủy tác vụ nền thật sự.
-- Giải phóng tài nguyên và dọn tham chiếu tới stage/callback sau khi hoàn tất.
-- Quan sát lối lỗi/timeout trên **mọi nhánh quan trọng**.
+- Concurrency limits (semaphores, bounded worker queues, rate limiters).
+- Pagination/batching of work.
+- Timeouts and real cancellation capability for background tasks.
+- Resource release and clearing references to stages/callbacks after completion.
+- Observing error/timeout paths on **every critical branch**.
 
-### 16.4. Side effect và dữ liệu mutable dùng chung
+### 16.4. Side effects and shared mutable data
 
-Stage A và B có thể chạy trên hai thread khác nhau. Nếu cả hai sửa cùng `ArrayList` hoặc object mutable, **data race** có thể xuất hiện. Dùng immutable snapshots, cơ chế đồng bộ hoặc cấu trúc concurrent phù hợp.
+Stages A and B may run on two different threads. If both modify the same `ArrayList` or mutable object, a **data race** can occur. Use immutable snapshots, synchronization mechanisms, or appropriate concurrent structures.
 
-Một graph đúng về dependency không tự làm object của application thread-safe. Ví dụ `thenCombine` bảo đảm hai stage đã có kết quả khi callback gọi, nhưng không có nghĩa hai stage trước đó không thể cùng sửa shared mutable state theo cách nguy hiểm.
+A dependency-correct graph does not automatically make application objects thread-safe. For example, `thenCombine` guarantees both stages have results when the callback is invoked, but does not mean the two preceding stages could not dangerously mutate shared state concurrently.
 
-## 17. Chương trình Java 17+ hoàn chỉnh: pipeline, fan-out/fan-in, lỗi và hủy
+## 17. Complete Java 17+ Program: Pipeline, Fan-out/Fan-in, Errors, and Cancellation
 
-Tạo file **`CompletionStageGraphDemo.java`** với nội dung sau. Mọi giá trị sử dụng cho output đều cố định, executor được shutdown, không in tên thread và không dựa vào thứ tự hoàn thành giữa hai nhánh.
+Create the file **`CompletionStageGraphDemo.java`** with the following content. Every value used for output is deterministic, the executor is shut down, thread names are not printed, and output does not depend on completion order between two branches.
 
 ```java
 import java.util.concurrent.*;
@@ -777,7 +777,7 @@ public class CompletionStageGraphDemo {
         ExecutorService pool = Executors.newFixedThreadPool(3);
 
         try {
-            // Một upstream, ba nhánh phụ thuộc vào kết quả user.
+            // One upstream, three branches depending on the user result.
             CompletionStage<User> user = loadUser(7, pool);
 
             CompletionStage<String> title =
@@ -787,7 +787,7 @@ public class CompletionStageGraphDemo {
             CompletionStage<String> theme =
                     user.thenCompose(u -> loadTheme(u.id(), pool));
 
-            // Chỉ ghép khi hai kết quả đã sẵn sàng.
+            // Combine only when both results are ready.
             CompletionStage<String> details =
                     profile.thenCombine(theme,
                             (p, t) -> p.city() + " [" + t + "]");
@@ -800,7 +800,7 @@ public class CompletionStageGraphDemo {
                     "page");
             System.out.println("page=" + result);
 
-            // thenApply trả giá trị, thenCompose flatten stage con.
+            // thenApply returns a value, thenCompose flattens the child stage.
             CompletionStage<Integer> five =
                     CompletableFuture.completedFuture(5);
             System.out.println("mapped=" +
@@ -814,7 +814,7 @@ public class CompletionStageGraphDemo {
                     five.thenApplyAsync(x -> x + 1, pool)
                             .toCompletableFuture().join());
 
-            // thenAccept nhận dữ liệu, kết quả stage là Void.
+            // thenAccept consumes data, stage result is Void.
             AtomicInteger received = new AtomicInteger(-1);
             five.thenAccept(received::set)
                     .toCompletableFuture().join();
@@ -830,7 +830,7 @@ public class CompletionStageGraphDemo {
                     .join();
             System.out.println("allOfTotal=" + total);
 
-            // Một nhánh hoàn tất sẵn, kết quả either ổn định.
+            // One branch already completed, either result is deterministic.
             CompletableFuture<Integer> one =
                     CompletableFuture.completedFuture(4);
             CompletableFuture<Integer> unresolved =
@@ -839,7 +839,7 @@ public class CompletionStageGraphDemo {
                     unresolved, value -> value * 3).join();
             System.out.println("eitherResult=" + chosen);
 
-            // Lỗi upstream khiến thenApply không chạy.
+            // Upstream failure causes thenApply not to run.
             CompletableFuture<Integer> failed =
                     CompletableFuture.failedFuture(
                             new IllegalStateException("service down"));
@@ -864,7 +864,7 @@ public class CompletionStageGraphDemo {
                             CompletableFuture.completedFuture(77))
                             .join());
 
-            // whenComplete chỉ quan sát, không xóa lỗi.
+            // whenComplete only observes, does not clear the error.
             AtomicInteger observed = new AtomicInteger();
             CompletionStage<Integer> observedFailure =
                     failed.whenComplete(
@@ -882,7 +882,7 @@ public class CompletionStageGraphDemo {
             System.out.println("whenCompleteStillFailed=" +
                     propagated);
 
-            // Hủy riêng stage con KHÔNG tự hủy stage cha.
+            // Cancelling the child stage alone does NOT auto-cancel the parent stage.
             CompletableFuture<Integer> upstream =
                     new CompletableFuture<>();
             CompletableFuture<Integer> child =
@@ -911,14 +911,14 @@ public class CompletionStageGraphDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac CompletionStageGraphDemo.java
 java CompletionStageGraphDemo
 ```
 
-**Stdout chính xác (không phụ thuộc thứ tự hoàn thành các nhánh):**
+**Exact stdout (independent of branch completion order):**
 
 ```text
 page=Hello Lan | Ha Noi [dark]
@@ -940,46 +940,46 @@ childCancelled=true
 ALL CHECKS PASSED
 ```
 
-### 17.1. Giải thích từng nhóm trong ví dụ
+### 17.1. Explaining each group in the example
 
-**Pipeline và fan-out/fan-in:**
+**Pipeline and fan-out/fan-in:**
 
-- `loadUser(7,pool)` sản sinh `User(7,"Lan")`.
-- `title` chỉ cần user và tạo `"Hello Lan"`.
-- `profile` gọi một stage async mới và được kết hợp bằng `thenCompose`.
-- `theme` cũng phụ thuộc user ID nhưng không phụ thuộc profile.
-- `details` chờ **cả** profile và theme, rồi ghép `"Ha Noi [dark]"`.
-- `page` chờ title và details, tạo `"Hello Lan | Ha Noi [dark]"`. Thứ tự in cuối được cố định bởi việc chờ kết quả cuối, không bởi thời điểm các branch hoàn tất.
+- `loadUser(7,pool)` produces `User(7,"Lan")`.
+- `title` only needs user and creates `"Hello Lan"`.
+- `profile` calls a new async stage and is combined via `thenCompose`.
+- `theme` also depends on user ID but does not depend on profile.
+- `details` waits for **both** profile and theme, then produces `"Ha Noi [dark]"`.
+- `page` waits for title and details, creating `"Hello Lan | Ha Noi [dark]"`. The final print order is fixed by awaiting the final result, not by when branches complete.
 
 **Apply, compose, explicit executor:**
 
-- `thenApply(x->x*2)` biến 5 thành 10.
-- `thenCompose(x->completedFuture(x*2))` flatten stage con để có 10.
-- `thenApplyAsync(x->x+1,pool)` sắp lịch callback qua executor được truyền, kết quả 6. Demo **không in thread name**, vì thread cụ thể không phải contract của kết quả.
+- `thenApply(x->x*2)` turns 5 into 10.
+- `thenCompose(x->completedFuture(x*2))` flattens the child stage to yield 10.
+- `thenApplyAsync(x->x+1,pool)` schedules the callback via the passed executor, resulting in 6. The demo **does not print thread names**, because the specific thread is not part of the result contract.
 
-**Chờ nhiều công việc:**
+**Waiting for multiple tasks:**
 
-- `allOf(qty,unit)` kết thúc sau khi qty=3, unit=20 đã thành công, rồi nhân ra 60.
-- `applyToEither` nhận nhánh `one` đã completedFuture(4), nên ra 12. Nhánh `unresolved` vẫn là một future riêng, không tự bị hủy.
+- `allOf(qty,unit)` finishes after qty=3 and unit=20 succeed, then multiplies to 60.
+- `applyToEither` picks the already `completedFuture(4)` branch `one`, yielding 12. The `unresolved` branch remains a separate future and is not automatically cancelled.
 
-**Xử lý lỗi:**
+**Error handling:**
 
-- `failedFuture` lỗi ngay, `thenApply` phía sau không chạy, nên counter bằng 0.
-- `exceptionally` hồi phục bằng 42, `handle` bằng -1, `exceptionallyCompose` bằng stage có kết quả 77.
-- `whenComplete` đã được gọi đúng một lần để quan sát lỗi nhưng stage trả về vẫn hoàn tất ngoại lệ; `join` ném `CompletionException` được catch.
+- `failedFuture` fails immediately, the downstream `thenApply` does not run, so the counter stays 0.
+- `exceptionally` recovers with 42, `handle` with -1, `exceptionallyCompose` with a stage whose result is 77.
+- `whenComplete` is invoked exactly once to observe the error, yet the returned stage still completes exceptionally; `join` throws `CompletionException`, which is caught.
 
-**Hủy:**
+**Cancellation:**
 
-- Hủy `child` không làm `upstream` hoàn tất hay bị hủy.
-- Sau đó `upstream.complete(9)` vẫn thành công, nên parent có giá trị 9 và child vẫn ở trạng thái cancelled.
+- Cancelling `child` neither completes nor cancels `upstream`.
+- Afterward `upstream.complete(9)` still succeeds, so the parent holds value 9 while child remains in cancelled state.
 
-### 17.2. Vì sao dùng `AtomicInteger` dù ví dụ nhỏ?
+### 17.2. Why use `AtomicInteger` even in a small example?
 
-`AtomicInteger` là holder có phép cập nhật thread-safe để ghi nhận callback đã được gọi. Đừng dùng biến local mutable không an toàn được lambda capture hoặc một `int[]` chia sẻ giữa các callback chạy trên nhiều thread. Trong code production, logging/metrics có thể dùng những API thread-safe chuyên dụng; ví dụ sử dụng AtomicInteger chỉ để minh họa đếm lượt một cách an toàn.
+`AtomicInteger` is a holder with thread-safe update operations to record that a callback was invoked. Do not use unsafe mutable local variables captured by a lambda or a shared `int[]` across callbacks running on multiple threads. In production code, logging/metrics can use dedicated thread-safe APIs; the example uses AtomicInteger solely to demonstrate safe invocation counting.
 
-## 18. Thiết kế service trả CompletionStage thay vì chặn ngay
+## 18. Designing Services That Return CompletionStage Instead of Blocking Immediately
 
-Một API hướng graph có thể là:
+A graph-oriented API might look like:
 
 ```java
 interface UserService {
@@ -991,7 +991,7 @@ interface ProfileService {
 }
 ```
 
-Đây là giao diện minh họa với `User`/`Profile` được khai báo trong domain. Caller có thể compose:
+These are illustrative interfaces with `User`/`Profile` declared in the domain. Callers can compose:
 
 ```java
 CompletionStage<Profile> stage = users.findUser(id)
@@ -999,9 +999,9 @@ CompletionStage<Profile> stage = users.findUser(id)
                 profiles.findProfile(user.id()));
 ```
 
-**Ưu điểm:** code caller có thể ghép tiếp, timeout hoặc xử lý lỗi mà không bị buộc phải block ngay tại service boundary. Nhưng cần hiểu loại `CompletionStage` cụ thể có thể do framework/client cung cấp; đừng lấy instance từ bên ngoài rồi gọi `toCompletableFuture().complete(...)` và giả định bạn đang điều khiển upstream gốc. `toCompletableFuture` có thể cho một future độc lập giữ cùng completion properties.
+**Advantage:** caller code can compose further, apply timeouts, or handle errors without being forced to block immediately at the service boundary. However, note that the concrete `CompletionStage` type may be supplied by a framework/client; do not take an external instance, call `toCompletableFuture().complete(...)`, and assume you control the original upstream. `toCompletableFuture` may return an independent future preserving the same completion properties.
 
-### 18.1. Khi service có nhiều nguồn
+### 18.1. When a service has multiple sources
 
 ```java
 CompletionStage<AccountView> view = accountService.fetch(id)
@@ -1015,15 +1015,15 @@ CompletionStage<AccountView> view = accountService.fetch(id)
         });
 ```
 
-Đây là **đoạn minh họa** dùng các kiểu/factory dịch vụ chưa khai báo trong chương trình chạy đầy đủ. Nó diễn tả:
+This is an **illustrative snippet** using service types/factories not declared in a full runnable program. It expresses:
 
-1. Cần Account trước để biết ID liên quan.
-2. Sau đó Balance và Preferences không phụ thuộc nhau, có thể tiến hành song song.
-3. AccountView chỉ được tạo sau khi hai kết quả sẵn sàng.
+1. Account is needed first to know the relevant IDs.
+2. Afterward, Balance and Preferences do not depend on each other and can proceed concurrently.
+3. AccountView is built only after both results are ready.
 
-Nếu Balance và Preferences cùng cần một số dữ liệu bổ sung, hãy gắn đúng dependency graph; đừng tạo những cuộc gọi lặp không cần thiết.
+If Balance and Preferences share a need for some additional data, attach the dependency graph properly; avoid making unnecessary duplicate calls.
 
-### 18.2. Cách gắn logging và recovery theo chính sách
+### 18.2. Attaching logging and policy-driven recovery
 
 ```java
 CompletionStage<AccountView> safe = view
@@ -1035,15 +1035,15 @@ CompletionStage<AccountView> safe = view
         .exceptionally(error -> defaultView);
 ```
 
-Đoạn minh họa với `view`, `logger`, `defaultView` tồn tại. `whenComplete` **không chữa lỗi**, `exceptionally` mới trả fallback. Trong sản phẩm, chỉ fallback nếu đúng business policy; một lỗi bảo mật/authorization không nên bị biến thành một account view giả có vẻ hợp lệ.
+Illustrative snippet assuming `view`, `logger`, and `defaultView` exist. `whenComplete` **does not fix the error**; `exceptionally` returns the fallback. In production, only fall back when business policy allows; a security/authorization error should not be turned into a seemingly valid fake account view.
 
-**Tránh quên chờ/sử dụng stage kết quả cuối.** Nếu bạn gắn callback lên stage rồi không trả stage hoặc không theo dõi nó, một thất bại hậu kỳ có thể bị bỏ sót.
+**Avoid forgetting to await or use the final result stage.** If you attach a callback to a stage and neither return nor monitor it, a late failure can be silently missed.
 
-## 19. Unit test và kiểm thử các dependency
+## 19. Unit Testing and Testing Dependencies
 
-### 19.1. Dùng CompletableFuture chưa hoàn tất để kiểm soát thứ tự
+### 19.1. Using uncompleted CompletableFutures to control ordering
 
-Một test dependency không cần dùng `Thread.sleep`:
+A dependency test does not need `Thread.sleep`:
 
 ```java
 CompletableFuture<Integer> parent = new CompletableFuture<>();
@@ -1054,17 +1054,17 @@ CompletionStage<Integer> child = parent.thenApply(value -> {
     return value + 1;
 });
 
-// Lúc này calls.get() == 0.
+// At this point calls.get() == 0.
 parent.complete(10);
 // child.toCompletableFuture().join() == 11
 // calls.get() == 1
 ```
 
-Vì parent chỉ hoàn tất sau khi test gọi `complete(10)`, test có thể xác định chính xác **khi nào** callback đủ điều kiện thực thi. Với các biến thể `Async` cần executor, bạn chờ child hoàn tất bằng API thích hợp thay vì lập tức assert callback đã chạy trên thread khác.
+Because parent completes only after the test calls `complete(10)`, the test can determine precisely **when** the callback becomes eligible to execute. For `Async` variants requiring an executor, wait for child completion using the appropriate API rather than immediately asserting the callback has already run on another thread.
 
-### 19.2. Test fan-in
+### 19.2. Testing fan-in
 
-Để kiểm chứng `thenCombine` cần cả hai kết quả:
+To verify `thenCombine` requires both results:
 
 ```java
 CompletableFuture<String> a = new CompletableFuture<>();
@@ -1079,227 +1079,227 @@ b.complete("B");
 // both.toCompletableFuture().join().equals("AB") == true.
 ```
 
-Không cần sleep hoặc lịch thread ngẫu nhiên. Test này chứng minh graph đúng dependency, không chỉ cho kết quả đúng khi dữ liệu đã có sẵn.
+No sleep or random thread scheduling is needed. This test proves the graph has the right dependency, not merely that it returns the right output when data is already present.
 
-### 19.3. Test nhánh lỗi và fallback
+### 19.3. Testing error branches and fallbacks
 
-- Cho upstream hoàn tất ngoại lệ bằng `completeExceptionally` hoặc `failedFuture`.
-- Kiểm tra callback yêu cầu success **không chạy**.
-- Kiểm tra `exceptionally`/`handle`/`exceptionallyCompose` tạo đúng kết quả fallback.
-- Kiểm tra `whenComplete` chỉ quan sát và error vẫn propagate.
-- Kiểm tra lỗi của một nhánh kết hợp làm stage fan-in lỗi theo contract.
-- Kiểm tra việc hủy một child không tự hủy upstream.
-- Test timeout bằng deadline/policy kiểm soát được, tránh sleep dài làm CI chậm hoặc flaky.
+- Complete the upstream exceptionally using `completeExceptionally` or `failedFuture`.
+- Verify callbacks requiring success **do not run**.
+- Verify `exceptionally`/`handle`/`exceptionallyCompose` produce the expected fallback result.
+- Verify `whenComplete` only observes and the error still propagates.
+- Verify a failure in one combined branch causes the fan-in stage to fail per contract.
+- Verify cancelling a child does not automatically cancel the upstream.
+- Test timeouts using controllable deadlines/policies, avoiding long sleeps that make CI slow or flaky.
 
-### 19.4. Không assert thứ tự log giữa các branch
+### 19.4. Do not assert log order across branches
 
-Nếu hai branch được chạy trên executor khác nhau, không có bảo đảm branch A log trước branch B. Chỉ assert **thứ tự dependency** và output cuối. Với test concurrency, dùng latch/barrier có kiểm soát hoặc CompletableFuture chủ động hoàn thành; không dựa vào `Thread.sleep(100)` để tạo xác suất “đúng lịch”.
+If two branches run on different executors, there is no guarantee branch A logs before branch B. Only assert **dependency order** and final output. For concurrency tests, use controlled latches/barriers or manually completed CompletableFutures; do not rely on `Thread.sleep(100)` for probabilistic “correct scheduling.”
 
-### 19.5. Các tiêu chí nên có
+### 19.5. Recommended test cases
 
-| Test | Dữ liệu | Expected |
+| Test | Input data | Expected |
 | --- | --- | --- |
 | Upstream success | `completedFuture(5)` | thenApply → 10 |
-| Compose stage con | 5 → future(10) | thenCompose → stage(10), không nested |
-| Fan-out | một User | các nhánh có thể dùng cùng user result |
-| Fan-in | two independent futures | thenCombine chỉ chạy khi cả hai bình thường |
-| allOf | quantity=3, price=20 | tính được 60 sau barrier |
-| Either một nhánh sẵn | first=4, second=pending | applyToEither → 12 |
-| Upstream failure | IllegalStateException | thenApply không chạy; lỗi propagate |
+| Compose child stage | 5 → future(10) | thenCompose → stage(10), not nested |
+| Fan-out | one User | branches can use the same user result |
+| Fan-in | two independent futures | thenCombine runs only when both succeed normally |
+| allOf | quantity=3, price=20 | computes 60 after barrier |
+| Either one branch ready | first=4, second=pending | applyToEither → 12 |
+| Upstream failure | IllegalStateException | thenApply does not run; error propagates |
 | Recovery | failedFuture | exceptionally=42, handle=-1 |
-| Async recovery | stage fallback | exceptionallyCompose flatten |
-| Observer | whenComplete | callback được gọi, lỗi vẫn propagate |
-| Hủy child | parent pending | parent không tự cancel |
-| Hủy upstream | upstream.cancel | dependent chưa xong nhận exceptional completion |
-| Executor riêng | fixed thread pool | kết quả đúng, shutdown được |
-| Timeout | pending stage | API và policy lỗi/fallback đúng |
-| Tài nguyên | nhiều stages | không chặn pool, không giữ vô hạn |
+| Async recovery | fallback stage | exceptionallyCompose flattens |
+| Observer | whenComplete | callback called, error still propagates |
+| Cancel child | parent pending | parent not auto-cancelled |
+| Cancel upstream | upstream.cancel | uncompleted dependents receive exceptional completion |
+| Explicit executor | fixed thread pool | correct result, shuts down cleanly |
+| Timeout | pending stage | correct API and error/fallback policy |
+| Resources | many stages | no pool starvation, no unbounded retention |
 
-## 20. Các lỗi phổ biến cần tránh
+## 20. Common Mistakes to Avoid
 
-### Lỗi 1: Dùng `thenApply` cho hàm trả CompletionStage
+### Mistake 1: Using `thenApply` for a function returning CompletionStage
 
-Dẫn đến stage lồng nhau và có thể phải xử lý hai tầng. **Sửa:** dùng `thenCompose`.
+Leads to nested stages and potentially double unwrapping. **Fix:** use `thenCompose`.
 
-### Lỗi 2: Gọi `join`/`get` trong callback dùng chính executor chật
+### Mistake 2: Calling `join`/`get` inside a callback on a tight executor
 
-Có thể làm nghẽn thread pool và deadlock. **Sửa:** ghép graph bằng `thenCompose`, `thenCombine` hoặc `allOf`.
+Can starve the thread pool and cause deadlock. **Fix:** compose the graph using `thenCompose`, `thenCombine`, or `allOf`.
 
-### Lỗi 3: Tưởng viết hai callback liên tiếp nghĩa là hai callback chạy theo thứ tự
+### Mistake 3: Assuming writing two callbacks in sequence means they run in order
 
-Hai dependent gắn vào cùng upstream là fan-out, **không có thứ tự tương đối được đảm bảo**. **Sửa:** biểu diễn dependency trực tiếp nếu cần thứ tự.
+Two dependents attached to the same upstream form a fan-out, **with no guaranteed relative order**. **Fix:** express the dependency directly if order is required.
 
-### Lỗi 4: Tưởng `thenApplyAsync` đồng nghĩa không blocking
+### Mistake 4: Thinking `thenApplyAsync` means non-blocking
 
-Async chỉ sắp lịch callback trên executor; callback vẫn có thể block. **Sửa:** phân biệt async scheduling và IO non-blocking thật, kiểm soát pool.
+Async only schedules the callback on an executor; the callback can still block. **Fix:** distinguish async scheduling from true non-blocking I/O, and control pools.
 
-### Lỗi 5: Quên Executor khi có blocking IO nhiều
+### Mistake 5: Forgetting an Executor with heavy blocking I/O
 
-Default common pool có thể không phù hợp với workload blocking hoặc yêu cầu isolation. **Sửa:** dùng IO client async hoặc executor phù hợp và giới hạn số tác vụ.
+The default common pool may be unsuitable for blocking workloads or isolation requirements. **Fix:** use an async I/O client or an appropriate executor and bound task counts.
 
-### Lỗi 6: Không quản lý lifecycle executor
+### Mistake 6: Not managing executor lifecycle
 
-Pool custom có thể giữ thread sống lâu sau khi request kết thúc. **Sửa:** sở hữu pool rõ ràng, shutdown đúng lifecycle; không tạo pool vô hạn.
+Custom pools can keep threads alive long after requests end. **Fix:** own the pool clearly, shut it down according to lifecycle, and avoid unbounded pools.
 
-### Lỗi 7: Nghĩ `allOf` tự trả `List<T>`
+### Mistake 7: Thinking `allOf` automatically returns `List<T>`
 
-Thực tế nó trả `CompletableFuture<Void>`. **Sửa:** giữ danh sách futures và collect kết quả sau barrier.
+In reality it returns `CompletableFuture<Void>`. **Fix:** keep the list of futures and collect results after the barrier.
 
-### Lỗi 8: Dùng `anyOf` làm “first success” có fallback
+### Mistake 8: Using `anyOf` as “first success” with fallback
 
-`anyOf` có thể hoàn tất lỗi nếu future lỗi đầu; còn semantics “either” khi một nhánh lỗi cần xem contract. **Sửa:** viết workflow chọn success theo policy, theo dõi failures rõ.
+`anyOf` can complete exceptionally if the first future to finish fails; “either” semantics when one branch fails also depend on the contract. **Fix:** write a policy-driven success selector and track failures explicitly.
 
-### Lỗi 9: Dùng `whenComplete` như `catch`
+### Mistake 9: Using `whenComplete` like `catch`
 
-`whenComplete` là observer, lỗi thường tiếp tục lan truyền. **Sửa:** dùng `exceptionally` hoặc `handle` khi thật sự cần recover.
+`whenComplete` is an observer; errors usually keep propagating. **Fix:** use `exceptionally` or `handle` when recovery is actually needed.
 
-### Lỗi 10: Catch lỗi quá sớm, biến mọi lỗi thành dữ liệu giả
+### Mistake 10: Catching errors too early and turning everything into fake data
 
-Một upstream lỗi về authorization/network có thể bị che bằng fallback vô tội vạ. **Sửa:** phân loại lỗi theo miền nghiệp vụ, chỉ recover lỗi được chấp nhận.
+An upstream authorization/network failure can be masked by an indiscriminate fallback. **Fix:** classify errors by business domain and only recover acceptable errors.
 
-### Lỗi 11: Đánh đồng `null` với exceptional completion
+### Mistake 11: Equating `null` with exceptional completion
 
-Một stage có thể hoàn tất bình thường với null. **Sửa:** trong `handle/whenComplete` kiểm tra `error == null`, không kiểm tra `value == null` để kết luận lỗi.
+A stage can complete normally with null. **Fix:** in `handle/whenComplete` check `error == null`, not `value == null`, to determine errors.
 
-### Lỗi 12: Nghĩ `cancel(true)` sẽ interrupt task nền
+### Mistake 12: Thinking `cancel(true)` will interrupt the background task
 
-Với CompletableFuture, tham số mayInterruptIfRunning không có hiệu lực như FutureTask. **Sửa:** có cancellation protocol phù hợp với service hoặc client underlying.
+With CompletableFuture, the `mayInterruptIfRunning` parameter does not take effect like in FutureTask. **Fix:** provide a proper cancellation protocol with the underlying service or client.
 
-### Lỗi 13: Hủy một child rồi tưởng parent và sibling tự bị hủy
+### Mistake 13: Cancelling a child and thinking parent and siblings auto-cancel
 
-Hủy child không tự propagate ngược graph. **Sửa:** quản lý ownership, tránh hủy nguồn shared khi một nhánh bỏ cuộc.
+Cancelling a child does not propagate back up the graph. **Fix:** manage ownership and avoid cancelling shared sources when one branch gives up.
 
-### Lỗi 14: Dùng `orTimeout` trên future shared mà quên nó mutate chính future
+### Mistake 14: Using `orTimeout` on a shared future while forgetting it mutates that future
 
-Ảnh hưởng mọi nhánh đang chờ future đó. **Sửa:** thiết kế timeout tại boundary phù hợp, tránh áp trên shared upstream không sở hữu.
+Affects every branch waiting on that future. **Fix:** design timeouts at appropriate boundaries, avoiding applying them to unowned shared upstreams.
 
-### Lỗi 15: Không giới hạn fan-out và queue
+### Mistake 15: Leaving fan-out and queues unbounded
 
-Tạo hàng nghìn request đồng thời có thể gây rate limit, cạn thread/connections/memory. **Sửa:** giới hạn concurrency, phân batch, có backpressure tại hệ thống nguồn.
+Creating thousands of concurrent requests can cause rate limiting or exhaust threads/connections/memory. **Fix:** bound concurrency, batch work, and enforce backpressure at the source system.
 
-### Lỗi 16: Không theo dõi stage trả về từ `thenAccept`
+### Mistake 16: Ignoring the stage returned from `thenAccept`
 
-Nếu callback có lỗi, lỗi nằm ở dependent trả về mà caller bỏ đi. **Sửa:** giữ/return/observe stage chứa hành động quan trọng.
+If the callback fails, the error sits on the returned dependent that the caller discarded. **Fix:** keep/return/observe stages holding important actions.
 
-### Lỗi 17: Dùng shared mutable object trong nhiều branch
+### Mistake 17: Using shared mutable objects across multiple branches
 
-Có thể có race, state không nhất quán. **Sửa:** immutable values, snapshot, đồng bộ hoặc concurrent collections phù hợp.
+Can cause races and inconsistent state. **Fix:** immutable values, snapshots, synchronization, or appropriate concurrent collections.
 
-### Lỗi 18: Định nghĩa vòng tự chờ
+### Mistake 18: Defining a self-waiting cycle
 
-Một stage chờ chính kết quả của mình có thể không bao giờ hoàn tất. **Sửa:** thiết kế graph không có chu trình, tránh capture future tự tham chiếu và joins trong callback.
+A stage waiting for its own result may never complete. **Fix:** design an acyclic graph, avoiding self-referential future captures and joins inside callbacks.
 
-### Lỗi 19: Dùng retry không có giới hạn
+### Mistake 19: Using unbounded retries
 
-`exceptionallyCompose` mở đường cho async recovery nhưng không tạo retry policy, delay/backoff hoặc idempotency. **Sửa:** giới hạn số lần retry, deadline tổng và kiểm soát side effects.
+`exceptionallyCompose` enables async recovery but does not provide retry policies, delays/backoff, or idempotency. **Fix:** cap retry counts, set an overall deadline, and control side effects.
 
-### Lỗi 20: Cho rằng CompletableFuture sẽ tự đóng network/file connection
+### Mistake 20: Assuming CompletableFuture automatically closes network/file connections
 
-Graph chỉ quản lý completion. **Sửa:** tài nguyên cần được đóng ở phần sở hữu chúng, cả nhánh thành công, lỗi, timeout và cancellation.
+The graph only manages completion. **Fix:** resources must be closed by the component owning them across success, error, timeout, and cancellation paths.
 
-## 21. Bài tập có đáp án
+## 21. Exercises with Answers
 
-**Bài 1.** `thenApply` và `thenCompose` khác nhau thế nào khi hàm trả một future mới?
+**Exercise 1.** How do `thenApply` and `thenCompose` differ when the function returns a new future?
 
-**Đáp án:** `thenApply` trả `CompletionStage<CompletionStage<U>>`; `thenCompose` flatten thành `CompletionStage<U>`.
+**Answer:** `thenApply` returns `CompletionStage<CompletionStage<U>>`; `thenCompose` flattens it into `CompletionStage<U>`.
 
-**Bài 2.** Cần load user rồi mới load orders theo ID user. Chọn `thenApply` hay `thenCompose`?
+**Exercise 2.** Need to load user first and then load orders by user ID. Choose `thenApply` or `thenCompose`?
 
-**Đáp án:** `thenCompose`, vì loadOrders trả một stage mới và chỉ bắt đầu khi đã có user.
+**Answer:** `thenCompose`, because loadOrders returns a new stage and only starts once the user is available.
 
-**Bài 3.** Sau khi có user, hai lời gọi profile và theme độc lập. Nối bằng hai `thenCompose` tuần tự hay hai branch rồi `thenCombine`?
+**Exercise 3.** Once the user is known, the profile and theme calls are independent. Chain two `thenCompose` calls sequentially or create two branches and `thenCombine`?
 
-**Đáp án:** Tạo hai branch từ cùng upstream user và `thenCombine`, vì các lời gọi không phụ thuộc nhau. Nó cho phép overlap khi executor/IO hỗ trợ.
+**Answer:** Create two branches from the same user upstream and use `thenCombine`, since the calls do not depend on each other. It allows overlap when the executor/I/O supports it.
 
-**Bài 4.** `thenCombine` thực thi hàm BiFunction khi nào?
+**Exercise 4.** When does `thenCombine` execute its BiFunction?
 
-**Đáp án:** Khi cả hai upstream hoàn tất **bình thường** và đủ dữ liệu. Không quy định branch nào phải hoàn thành trước.
+**Answer:** When both upstreams complete **normally** and both values are available. It does not mandate which branch must finish first.
 
-**Bài 5.** `CompletableFuture.allOf(a,b)` trả gì? Có tự tạo List kết quả không?
+**Exercise 5.** What does `CompletableFuture.allOf(a,b)` return? Does it automatically create a List of results?
 
-**Đáp án:** `CompletableFuture<Void>`. Không tự gom List. Có thể gom dữ liệu qua các future thành phần sau khi barrier thành công.
+**Answer:** `CompletableFuture<Void>`. It does not automatically collect a List. Data can be collected from the constituent futures after the barrier succeeds.
 
-**Bài 6.** `anyOf` nhận hai futures, một lỗi ngay và một thành công sau. Có chắc kết quả trả thành công không?
+**Exercise 6.** `anyOf` takes two futures, one failing immediately and one succeeding later. Is it guaranteed to return the successful result?
 
-**Đáp án:** Không. `anyOf` hoàn tất theo một future hoàn thành đầu tiên, có thể là ngoại lệ. Nếu cần first-success, thiết kế riêng theo policy.
+**Answer:** No. `anyOf` completes with whichever future completes first, which may be exceptional. If first-success is needed, design a custom policy-based mechanism.
 
-**Bài 7.** Tại sao `thenApplyAsync(fn)` không bảo đảm callback dùng executor của ứng dụng?
+**Exercise 7.** Why does `thenApplyAsync(fn)` not guarantee the callback uses the application's executor?
 
-**Đáp án:** Nó dùng default async facility do implementation quyết định. Truyền `thenApplyAsync(fn, executor)` để yêu cầu dùng executor cụ thể.
+**Answer:** It uses the default async facility determined by the implementation. Pass `thenApplyAsync(fn, executor)` to request a specific executor.
 
-**Bài 8.** Khi upstream lỗi, `thenApply` có được gọi không?
+**Exercise 8.** When an upstream fails, is `thenApply` invoked?
 
-**Đáp án:** Không. Callback yêu cầu success không chạy; dependent hoàn tất ngoại lệ trừ khi được phục hồi sau đó.
+**Answer:** No. Callbacks requiring success do not run; the dependent completes exceptionally unless recovered later.
 
-**Bài 9.** `exceptionally` và `whenComplete` khác nhau thế nào?
+**Exercise 9.** How do `exceptionally` and `whenComplete` differ?
 
-**Đáp án:** `exceptionally` trả kết quả fallback khi lỗi, còn `whenComplete` quan sát và thường giữ nguyên lỗi cho stage mới.
+**Answer:** `exceptionally` returns a fallback result on error, whereas `whenComplete` observes and typically preserves the error for the new stage.
 
-**Bài 10.** Trong `handle((value,error)->...)`, `value==null` có luôn nghĩa thất bại không?
+**Exercise 10.** In `handle((value,error)->...)`, does `value==null` always mean failure?
 
-**Đáp án:** Không. Stage bình thường vẫn có thể trả null. Kiểm tra `error != null` để biết exceptional completion.
+**Answer:** No. A normal stage can still return null. Check `error != null` to detect exceptional completion.
 
-**Bài 11.** `exceptionallyCompose` phù hợp với tình huống nào?
+**Exercise 11.** When is `exceptionallyCompose` appropriate?
 
-**Đáp án:** Khi fallback/recovery tạo một `CompletionStage<T>` mới, ví dụ gọi dịch vụ dự phòng bất đồng bộ. Phương thức này hỗ trợ từ Java 12+.
+**Answer:** When fallback/recovery produces a new `CompletionStage<T>`, such as calling an asynchronous backup service. This method is supported since Java 12+.
 
-**Bài 12.** Nếu hủy `child` thì `parent` và `sibling` có tự hủy không?
+**Exercise 12.** If `child` is cancelled, do `parent` and `sibling` automatically cancel?
 
-**Đáp án:** Không theo mặc định. Hủy một dependent không tự propagate ngược upstream. Cần cơ chế ownership/cancellation riêng.
+**Answer:** Not by default. Cancelling a dependent does not propagate upstream. A separate ownership/cancellation mechanism is needed.
 
-**Bài 13.** `orTimeout` trả một future mới độc lập hay thay đổi future hiện tại?
+**Exercise 13.** Does `orTimeout` return an independent new future or mutate the current future?
 
-**Đáp án:** Với CompletableFuture, nó trả lại **chính future đó** và có thể làm future hoàn tất ngoại lệ khi hết hạn; không tự hủy tác vụ underlying.
+**Answer:** On CompletableFuture, it returns **that same future** and may complete it exceptionally upon timeout; it does not automatically cancel the underlying task.
 
-**Bài 14.** Vì sao không nên đặt `join` ở giữa một callback chạy trên pool đơn luồng?
+**Exercise 14.** Why should you avoid putting `join` inside a callback running on a single-threaded pool?
 
-**Đáp án:** Công việc con có thể đang chờ chính thread bị block để chạy, dẫn đến deadlock. Dùng composition thay vì blocking.
+**Answer:** The child task may be waiting on that very blocked thread to run, leading to deadlock. Use composition instead of blocking.
 
-**Bài 15.** Khi hai stage cùng lỗi và được nối bằng `thenCombine`, có thể dựa vào việc lỗi nào thắng không?
+**Exercise 15.** When two stages both fail and are joined with `thenCombine`, can you rely on which error wins?
 
-**Đáp án:** Không nên. Contract cho phép exceptional completion tương ứng một trong hai cause khi cả hai lỗi; hãy thu thông tin lỗi của từng nguồn nếu cần audit đầy đủ.
+**Answer:** You should not. The contract allows exceptional completion corresponding to either cause when both fail; collect error details from each source if full auditing is needed.
 
-**Bài 16.** Một stage hoàn tất bình thường với `null`. `whenComplete` nhận những gì?
+**Exercise 16.** A stage completes normally with `null`. What does `whenComplete` receive?
 
-**Đáp án:** `value=null` và `error=null`. Null result khác lỗi.
+**Answer:** `value=null` and `error=null`. A null result is distinct from an error.
 
-**Bài 17.** Vì sao graph fan-out không được coi là backpressure?
+**Exercise 17.** Why is a fan-out graph not considered backpressure?
 
-**Đáp án:** Vì việc nối dependency không tự giới hạn số tác vụ IO, queue, connection hay request được kích hoạt. Hệ thống phải đặt hạn mức riêng.
+**Answer:** Because wiring dependencies does not automatically cap the number of I/O tasks, queues, connections, or triggered requests. The system must enforce limits separately.
 
-**Bài 18.** Có thể gọi `thenApply` trên một CompletionStage đã hoàn tất không?
+**Exercise 18.** Can `thenApply` be called on an already-completed CompletionStage?
 
-**Đáp án:** Có. Continuation có thể chạy ngay hoặc được thực thi theo policy implementation; không được giả định nó luôn chờ một thread khác.
+**Answer:** Yes. The continuation may run immediately or be executed per implementation policy; never assume it always waits for another thread.
 
-## 22. Checklist áp dụng production
+## 22. Production Readiness Checklist
 
-- [ ] Xác định stage nào thực sự phụ thuộc dữ liệu từ stage nào; tránh biến nhánh độc lập thành chuỗi tuần tự.
-- [ ] Dùng `thenApply` khi callback trả **giá trị**, `thenCompose` khi trả **stage khác**.
-- [ ] Dùng `thenCombine` cho hai kết quả bắt buộc; `allOf` cho nhiều CompletableFuture và tự thu dữ liệu sau barrier.
-- [ ] Chỉ dùng `applyToEither`/`anyOf` khi hiểu chính sách chọn nhánh và exceptional completion.
-- [ ] Đã lựa chọn executor và non-async/Async theo workload, không giả định thread cụ thể.
-- [ ] Không gọi blocking `join/get` ở giữa callback, nhất là trên executor ít thread.
-- [ ] Phân biệt `CompletionStage` interface và `CompletableFuture` implementation, không nhầm quyền complete/cancel.
-- [ ] Không bỏ quên stage trả về từ callback có side effects quan trọng.
-- [ ] Đã thiết kế logging, exceptional completion, fallback và quyền propagate lỗi theo từng nhánh.
-- [ ] Chỉ dùng `whenComplete` để quan sát/cleanup, `exceptionally`/`handle` để recover khi chính sách cho phép.
-- [ ] Với fallback async, dùng `exceptionallyCompose` hoặc một flow tương đương được kiểm soát.
-- [ ] Nhớ `cancel(true)` không bảo đảm interrupt tác vụ underlying của CompletableFuture.
-- [ ] Đã đặt timeout tại boundary hợp lý, biết `orTimeout` mutate chính CompletableFuture.
-- [ ] Đã có policy riêng cho retry, idempotency, rate limit, backpressure, pool sizing và shutdown.
-- [ ] Giá trị mutable được chia sẻ giữa branch đã được thiết kế thread-safe hoặc dùng immutable snapshot.
-- [ ] Unit test dùng CompletableFuture có thể hoàn tất chủ động, không phụ thuộc sleep/thread race.
-- [ ] Output cuối được kiểm tra qua đúng boundary; không dựa vào thứ tự in log của các branch.
-- [ ] Mọi thông tin trong bài dùng API còn hỗ trợ; chương trình biên dịch với Java 17+.
+- [ ] Identify which stages genuinely have data dependencies on which; avoid turning independent branches into sequential chains.
+- [ ] Use `thenApply` when the callback returns a **value**, and `thenCompose` when it returns **another stage**.
+- [ ] Use `thenCombine` for two required results; `allOf` for multiple CompletableFutures and collect data after the barrier.
+- [ ] Only use `applyToEither`/`anyOf` when branch selection and exceptional completion policies are understood.
+- [ ] Choose executors and non-async/Async based on workload without assuming a specific thread.
+- [ ] Never call blocking `join/get` inside callbacks, especially on small executors.
+- [ ] Distinguish the `CompletionStage` interface from the `CompletableFuture` implementation; do not confuse completion/cancellation authority.
+- [ ] Never discard stages returned from callbacks with important side effects.
+- [ ] Design logging, exceptional completion, fallbacks, and error propagation policies per branch.
+- [ ] Only use `whenComplete` for observation/cleanup, and `exceptionally`/`handle` for recovery when policy permits.
+- [ ] For async fallbacks, use `exceptionallyCompose` or a controlled equivalent flow.
+- [ ] Remember `cancel(true)` does not guarantee interrupting a CompletableFuture's underlying task.
+- [ ] Place timeouts at sensible boundaries, knowing `orTimeout` mutates the CompletableFuture itself.
+- [ ] Have explicit policies for retries, idempotency, rate limits, backpressure, pool sizing, and shutdown.
+- [ ] Ensure mutable values shared across branches are thread-safe or use immutable snapshots.
+- [ ] Unit tests use CompletableFutures that can be completed deterministically without relying on sleeps or thread races.
+- [ ] Final output is verified at the proper boundary, without relying on branch log print order.
+- [ ] All information in the article uses supported APIs; programs compile with Java 17+.
 
-## Tham khảo chính thức (API hiện hành)
+## Official References (Current APIs)
 
-1. [Oracle Java SE 25 — CompletionStage: contract, thenApply, thenCompose, thenCombine, applyToEither, handle, whenComplete và exceptionallyCompose](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletionStage.html)
-2. [Oracle Java SE 25 — CompletableFuture: supplyAsync, allOf, anyOf, failedFuture, join, cancellation, orTimeout và completeOnTimeout](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-3. [Oracle Java SE 25 — Executor và chính sách thực thi task](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executor.html)
-4. [Oracle Java SE 25 — ExecutorService: shutdown, awaitTermination và quản lý vòng đời](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html)
-5. [Oracle Java SE 25 — CompletionException: lỗi khi hoàn tất stage](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletionException.html)
-6. [Oracle Java SE 25 — Future: get và cancellation semantics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html)
-7. [Oracle Java SE 25 — TimeUnit: đơn vị thời gian cho timeout](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html)
+1. [Oracle Java SE 25 — CompletionStage: contract, thenApply, thenCompose, thenCombine, applyToEither, handle, whenComplete, and exceptionallyCompose](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletionStage.html)
+2. [Oracle Java SE 25 — CompletableFuture: supplyAsync, allOf, anyOf, failedFuture, join, cancellation, orTimeout, and completeOnTimeout](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+3. [Oracle Java SE 25 — Executor and task execution policies](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executor.html)
+4. [Oracle Java SE 25 — ExecutorService: shutdown, awaitTermination, and lifecycle management](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+5. [Oracle Java SE 25 — CompletionException: errors on stage completion](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletionException.html)
+6. [Oracle Java SE 25 — Future: get and cancellation semantics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html)
+7. [Oracle Java SE 25 — TimeUnit: time units for timeouts](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html)
 
-**Ý chính:** `CompletionStage` không chỉ là “chạy async”, mà là **cách biểu diễn điều kiện hoàn tất và phụ thuộc dữ liệu** trong một workflow. Chọn `thenCompose` cho bước cần stage con, `thenCombine` cho hai nhánh cần đồng thời, `allOf` cho nhiều future, và đặt error/cancellation/timeout/Executor tại đúng ranh giới. Đồ thị đúng vừa mô tả logic nghiệp vụ rõ ràng, vừa tránh blocking không cần thiết — nhưng không tự bảo đảm non-blocking IO, thứ tự scheduling, hủy nguồn hay giới hạn tài nguyên.
+**Key takeaway:** `CompletionStage` is not merely “running async,” but **a way to express completion conditions and data dependencies** in a workflow. Choose `thenCompose` for steps requiring a child stage, `thenCombine` for two concurrent branches, `allOf` for multiple futures, and place error handling, cancellation, timeouts, and Executors at the proper boundaries. A well-structured graph both expresses business logic clearly and avoids unnecessary blocking—but it does not by itself guarantee non-blocking I/O, scheduling order, underlying cancellation, or resource bounds.

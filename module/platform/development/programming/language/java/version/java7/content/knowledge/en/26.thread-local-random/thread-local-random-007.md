@@ -1,37 +1,37 @@
-# ThreadLocalRandom — Chọn cách kiểm thử khi không thể điều khiển seed
+# ThreadLocalRandom — Choosing Testing Strategies When the Seed Cannot Be Controlled
 
-## 1. Bài toán: không thể tạo lại cùng dãy ngẫu nhiên
+## 1. The problem: inability to reproduce the exact same random sequence
 
-Một hệ thống Java dùng `ThreadLocalRandom.current().nextInt(100, 200)` để chọn một bucket, chia traffic thử nghiệm, sinh thời gian jitter hoặc lựa chọn một phương án trong số nhiều kết quả hợp lệ. Người viết test muốn kiểm tra tính đúng đắn, nhưng mỗi lần chạy chương trình lại tạo ra giá trị khác nhau. Thử gọi `setSeed(123)` để làm kết quả cố định thì nhận `UnsupportedOperationException`.
+A Java system uses `ThreadLocalRandom.current().nextInt(100, 200)` to pick a bucket, split experimental traffic, generate jitter delays, or choose one option among valid outcomes. A test author wants to verify correctness, yet every run of the program produces different values. Trying to call `setSeed(123)` to lock the results throws `UnsupportedOperationException`.
 
-Đây là **hành vi đúng theo thiết kế**, không phải lỗi của JDK. `java.util.concurrent.ThreadLocalRandom` là bộ sinh giả ngẫu nhiên **gắn với thread hiện tại**, được khởi tạo bằng seed nội bộ và **không hỗ trợ đặt lại seed qua API công khai**. Mục tiêu chính là giảm tranh chấp khi nhiều threads cần số ngẫu nhiên độc lập, không phải tạo một nguồn dãy số dễ phát lại trong unit test.
+This is **by-design behavior**, not a JDK bug. `java.util.concurrent.ThreadLocalRandom` is a pseudorandom generator **bound to the current thread**, initialized with an internal seed, and **does not support resetting its seed via public API**. Its main goal is reducing contention when multiple threads need independent random numbers, not providing an easily replayable number stream for unit tests.
 
-Vì vậy câu hỏi thực tế không phải “làm sao ép `ThreadLocalRandom` nhận seed bằng mọi giá?”, mà là:
+Therefore the practical question is not "how do we force `ThreadLocalRandom` to take a seed at all costs?", but rather:
 
-- Điều gì trong nghiệp vụ **thực sự cần kiểm chứng**?
-- Có thể kiểm tra **hợp đồng kết quả** mà không biết trước một số cụ thể không?
-- Có cần **tách nguồn random khỏi logic** để unit test kiểm soát được từng nhánh không?
-- Khi nào nên dùng một PRNG khác hỗ trợ seed để tái hiện lỗi?
-- Những phép kiểm tra xác suất nào dễ trở thành **flaky test**, và cần cô lập chúng ra sao?
+- What in the business logic **actually needs verification**?
+- Can we verify the **result contract** without knowing a specific number ahead of time?
+- Should we **decouple the random source from logic** so unit tests control each branch?
+- When should another seed-supporting PRNG be used to reproduce a bug?
+- Which probabilistic checks easily become **flaky tests**, and how should they be isolated?
 
-**Kết luận trước:** Với `ThreadLocalRandom`, hãy kiểm thử bằng **invariants, thuộc tính hợp lệ và các nhánh logic được điều khiển qua dependency injection**, thay vì khẳng định dãy số bằng một seed không được phép đặt. Khi thật sự cần tái hiện chuỗi, dùng bộ sinh **có seed và thuật toán xác định**, ví dụ `java.util.Random(seed)` hoặc `SplittableRandom(seed)`, hoặc qua interface `RandomGenerator` trong Java 17+.
+**Upfront conclusion:** With `ThreadLocalRandom`, test using **invariants, valid properties, and logic branches controlled via dependency injection**, rather than asserting a sequence through an unsupported seed. When reproducing an exact sequence is genuinely needed, use a generator with **a controllable seed and deterministic algorithm**, such as `java.util.Random(seed)` or `SplittableRandom(seed)`, or via the `RandomGenerator` interface in Java 17+.
 
-`ThreadLocalRandom` có từ **Java 7** và vẫn là API phổ biến trong Java hiện đại. `SplittableRandom` có từ Java 8, còn `RandomGenerator` từ Java 17. Các ví dụ chạy trên Java 17; không dùng API bị deprecated hoặc kỹ thuật can thiệp private/internal JDK.
+`ThreadLocalRandom` has existed since **Java 7** and remains a standard API in modern Java. `SplittableRandom` came in Java 8, and `RandomGenerator` in Java 17. Examples run on Java 17; no deprecated APIs or private/internal JDK tampering techniques are used.
 
-## 2. Hiểu đúng cơ chế ThreadLocalRandom
+## 2. Understanding ThreadLocalRandom's mechanism accurately
 
-`ThreadLocalRandom` là một lớp kế thừa `java.util.Random` và được thiết kế để sử dụng từ thread hiện tại:
+`ThreadLocalRandom` is a subclass extending `java.util.Random` and designed to be used from the current thread:
 
 ```java
 int selected = java.util.concurrent.ThreadLocalRandom
         .current().nextInt(10, 20);
 ```
 
-Trong đoạn mã này, `selected` thuộc khoảng **[10,20)**: gồm 10 nhưng **không** gồm 20. Mỗi lần gọi có thể cho một giá trị khác; nếu chạy lại test, không được giả định thứ tự các giá trị giống lần trước.
+In this snippet, `selected` belongs to **[10,20)**: including 10, **excluding** 20. Each call can return a different value; when rerunning a test, do not assume the sequence of values matches the previous run.
 
-### 2.1. Vì sao không thể setSeed?
+### 2.1. Why can't setSeed be called?
 
-Đoạn sau **biên dịch** nhưng **ném lỗi ở runtime**:
+The following **compiles** yet **throws at runtime**:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -39,70 +39,70 @@ import java.util.concurrent.ThreadLocalRandom;
 ThreadLocalRandom.current().setSeed(2026L);
 ```
 
-`setSeed(long)` trong `ThreadLocalRandom` luôn ném `UnsupportedOperationException`. Đây là cam kết của Javadoc Java SE 17 và các JDK hiện đại, không phải một tính năng bị tắt tạm thời bằng cấu hình test.
+`setSeed(long)` in `ThreadLocalRandom` always throws `UnsupportedOperationException`. This is a guarantee of the Java SE 17 Javadoc and modern JDKs, not a feature temporarily disabled by test configuration.
 
-Một số người thấy `ThreadLocalRandom` kế thừa `Random` rồi suy rằng mọi API của `Random` có semantics giống nhau. Đây là một ví dụ điển hình về **override thay đổi khả năng thao tác seed**: signature vẫn hiện diện, nhưng việc đổi seed bị từ chối.
+Some developers notice `ThreadLocalRandom` extends `Random` and assume all `Random` APIs share identical semantics. This is a classic example of **an override altering seed manipulation**: the signature remains present, while changing the seed is rejected.
 
-### 2.2. Thread-local không có nghĩa “mỗi request” hoặc “mỗi task”
+### 2.2. Thread-local does not mean "per request" or "per task"
 
-`ThreadLocalRandom.current()` dùng generator liên quan đến **thread đang chạy**, không tự tạo state mới cho từng HTTP request, từng `Runnable` hay từng `CompletableFuture`.
+`ThreadLocalRandom.current()` uses the generator tied to **the currently running thread**, rather than creating fresh state per HTTP request, `Runnable`, or `CompletableFuture`.
 
-Trong thread pool:
+In a thread pool:
 
-- Nhiều tasks chạy lần lượt trên **cùng một worker thread** có thể dùng cùng trạng thái RNG của thread.
-- Một logical request chuyển qua nhiều threads có thể gọi `current()` từ những thread khác nhau.
-- Thứ tự scheduling ảnh hưởng thứ tự tiêu thụ ngẫu nhiên và kết quả quan sát.
-- Không dùng thứ tự output giữa các worker để khẳng định tính đúng đắn.
+- Multiple tasks running sequentially on **the same worker thread** may share that thread's RNG state.
+- A single logical request hopping across threads may invoke `current()` from different threads.
+- Scheduling order affects random consumption order and observed outputs.
+- Do not rely on output ordering across workers to assert correctness.
 
-Cách gọi thường được khuyến nghị:
+Recommended call pattern:
 
 ```java
 int value = ThreadLocalRandom.current().nextInt(100);
 ```
 
-**Đừng lấy một `ThreadLocalRandom` từ worker A rồi truyền reference cho worker B để cùng dùng.** Javadoc nêu rõ phương thức của instance nên chỉ được gọi bởi thread hiện tại; dùng `current()` tại nơi cần trên chính worker đó.
+**Do not obtain a `ThreadLocalRandom` on worker A and pass its reference to worker B for shared use.** The Javadoc explicitly specifies instance methods should only be called by the current thread; call `current()` directly on the worker needing it.
 
-### 2.3. Đây không phải nguồn ngẫu nhiên bảo mật
+### 2.3. This is not a security randomness source
 
-`ThreadLocalRandom` là **pseudorandom generator không bảo mật mật mã**. Không dùng để sinh session token, mật khẩu một lần, reset-token hoặc bí mật cần chống đoán.
+`ThreadLocalRandom` is a **non-cryptographic pseudorandom generator**. Do not use it to generate session tokens, one-time passwords, reset tokens, or secrets that must resist guessing.
 
-Khi cần tính bảo mật, dùng `java.security.SecureRandom`, đồng thời kiểm thử theo những đặc điểm bảo mật có thể xác minh được thay vì giả định output bí mật phải khớp một chuỗi cố định.
+When security is required, use `java.security.SecureRandom`, and test verifiable security properties rather than assuming secret outputs must match a fixed sequence.
 
-**Thiết lập property `java.util.secureRandomSeed` không biến ThreadLocalRandom thành API có thể seed thủ công**, cũng không làm nó thích hợp cho secret generation.
+**Setting the `java.util.secureRandomSeed` property does not make `ThreadLocalRandom` manually seedable**, nor does it make it suitable for secret generation.
 
-## 3. Chọn test theo tầng, không cố định con số ngẫu nhiên
+## 3. Choose tests by layer, rather than pinning random numbers
 
-| Tầng kiểm thử | Điều cần chứng minh | Phương pháp phù hợp |
+| Testing layer | What needs proving | Appropriate approach |
 | --- | --- | --- |
-| Unit test tính toán thuần | Đúng phân nhánh, mapping, xử lý sai input | Inject fake supplier trả giá trị được chọn trước |
-| Unit test logic phụ thuộc nguồn random | Các bước tiêu thụ random và output phù hợp | Inject `RandomGenerator` hoặc `IntSupplier` |
-| Kiểm tra hợp đồng của `ThreadLocalRandom` | Range, bound-exclusive, exception | Property/invariant tests qua nhiều mẫu thực |
-| Integration/concurrency | Mọi worker lấy số trong phạm vi hợp lệ | Mỗi thread tự gọi `ThreadLocalRandom.current()` |
-| Regression tái hiện lỗi | Chạy lại chuỗi như cũ | `new Random(seed)` hoặc generator có thuật toán định danh |
-| Statistical test | Nghi ngờ bias, mô hình phân phối | Bộ test thống kê riêng, số mẫu và ngưỡng có thiết kế |
-| Security test | Tính không dự đoán được của secret | `SecureRandom`, review threat model/crypto controls |
+| Pure computation unit test | Correct branching, mapping, invalid input handling | Inject a fake supplier returning preselected values |
+| RNG-dependent logic unit test | Proper RNG consumption steps and outputs | Inject `RandomGenerator` or `IntSupplier` |
+| `ThreadLocalRandom` contract check | Ranges, exclusive upper bound, exceptions | Property/invariant tests over many real samples |
+| Integration/concurrency | Every worker draws numbers in valid bounds | Each thread calls `ThreadLocalRandom.current()` itself |
+| Bug-repro regression | Replay the exact past sequence | `new Random(seed)` or named-algorithm generator |
+| Statistical test | Suspected bias, distribution model | Dedicated statistical suite with designed sample count and threshold |
+| Security test | Unpredictability of secrets | `SecureRandom`, threat model / crypto controls review |
 
-**Không có một assert duy nhất phù hợp cho tất cả các tầng.** Test chỉ dùng output ngẫu nhiên thực để kiểm tra logic phức tạp sẽ khó tái hiện lỗi và có thể bỏ sót các nhánh hiếm.
+**No single assertion fits all layers.** Tests relying solely on real random outputs to verify complex logic are hard to reproduce on failure and may miss rare branches.
 
-### 3.1. Ba chiến lược ưu tiên
+### 3.1. Three priority strategies
 
-1. **Kiểm tra bất biến** (*invariants*): với `nextInt(origin,bound)`, assert `origin <= value && value < bound` cho mọi lần lấy; test thêm trường hợp tham số sai.
-2. **Kiểm soát dependency** (*dependency injection*): chuyển logic quyết định ra khỏi việc gọi RNG trực tiếp, inject một nguồn số trả các giá trị cụ thể để thử từng nhánh.
-3. **Bộ sinh có seed dành cho test có tính tái hiện**: dùng `Random(seed)`, `SplittableRandom(seed)` hoặc `RandomGenerator` cụ thể, bảo đảm cùng thứ tự lời gọi; ghi cả thuật toán/seed khi cần debug.
+1. **Checking invariants**: for `nextInt(origin,bound)`, assert `origin <= value && value < bound` on every draw; also test invalid arguments.
+2. **Controlling dependencies** (*dependency injection*): decouple decision logic from direct RNG calls, injecting a number source returning specific values to exercise each branch.
+3. **Seeded generators for reproducible tests**: use `Random(seed)`, `SplittableRandom(seed)`, or a specific `RandomGenerator`, keeping call order identical; log both algorithm and seed when debugging.
 
-Nên làm cả ba: tách business logic để deterministic, đồng thời có một bài kiểm tra nhỏ rằng adapter production sử dụng `ThreadLocalRandom` tuân thủ hợp đồng API.
+Apply all three: isolate business logic for determinism while keeping a small check verifying the production adapter using `ThreadLocalRandom` obeys the API contract.
 
-## 4. Kiểm thử invariant: kiểm tra điều chắc chắn đúng
+## 4. Invariant testing: verify what is guaranteed true
 
-Với:
+Given:
 
 ```java
 int value = ThreadLocalRandom.current().nextInt(-5, 8);
 ```
 
-Hợp đồng kết quả là `-5 <= value < 8`, không phải `value == 3` hoặc bất kỳ con số cụ thể nào.
+The output contract is `-5 <= value < 8`, not `value == 3` or any specific number.
 
-Ví dụ kiểm tra:
+Verification example:
 
 ```java
 for (int i = 0; i < 10_000; i++) {
@@ -113,26 +113,26 @@ for (int i = 0; i < 10_000; i++) {
 }
 ```
 
-Đây là đoạn mã có thể đặt trong một phương thức Java; nó không in một dãy ngẫu nhiên khó dự đoán. Nếu tất cả lần gọi hợp lệ, vòng lặp hoàn tất.
+This snippet can sit inside a Java method; it does not print an unpredictable random sequence. If all calls are valid, the loop finishes.
 
-### 4.1. Kiểm tra biên dạng [origin, bound)
+### 4.1. Checking [origin, bound) bounds
 
-| API | Khoảng hợp lệ | Lưu ý |
+| API | Valid range | Notes |
 | --- | --- | --- |
 | `nextInt(bound)` | `0 <= x < bound` | `bound > 0` |
 | `nextInt(origin,bound)` | `origin <= x < bound` | `origin < bound` |
 | `nextLong(bound)` | `0 <= x < bound` | `bound > 0` |
 | `nextLong(origin,bound)` | `origin <= x < bound` | `origin < bound` |
-| `nextDouble()` | `0.0 <= x < 1.0` | Không kỳ vọng luôn có 0 |
-| `nextDouble(origin,bound)` | `origin <= x < bound` | Các tham số phải hợp lệ theo hợp đồng |
+| `nextDouble()` | `0.0 <= x < 1.0` | Do not expect 0 always appears |
+| `nextDouble(origin,bound)` | `origin <= x < bound` | Arguments must be valid per contract |
 
-Các khoảng **nửa kín nửa mở** rất dễ bị nhầm. Trong ví dụ `nextInt(1,7)`, giá trị có thể là 1,2,3,4,5,6 — **không phải 7**.
+**Half-open** intervals are easy to misread. In `nextInt(1,7)`, values can be `1,2,3,4,5,6` — **never 7**.
 
-Nếu nghiệp vụ cần giá trị nguyên **bao gồm cả biên trên**, xác định tham số bằng quy tắc đúng và kiểm tra overflow, không cộng 1 mù quáng khi upper bound có thể là `Integer.MAX_VALUE`.
+If business rules need integer values **inclusive of the upper bound**, determine arguments properly and guard against overflow rather than blindly adding 1 when the upper bound might be `Integer.MAX_VALUE`.
 
-### 4.2. Kiểm thử tham số không hợp lệ
+### 4.2. Testing invalid arguments
 
-`nextInt(0)` không có số nguyên hợp lệ trong `[0,0)`; `nextInt(5,5)` hoặc `nextInt(10,2)` cũng không có khoảng đúng.
+`nextInt(0)` has no valid integers in `[0,0)`; `nextInt(5,5)` and `nextInt(10,2)` likewise have no valid range.
 
 ```java
 boolean rejected = false;
@@ -146,23 +146,23 @@ if (!rejected) {
 }
 ```
 
-Đây là kiểm thử **deterministic**: không phụ thuộc seed hoặc scheduling. Nó kiểm chứng precondition của API, không đòi đo xác suất.
+This test is **deterministic**: independent of seed or scheduling. It verifies the API's preconditions without requiring probability measurements.
 
-### 4.3. Kiểm thử kiểu đặc biệt
+### 4.3. Testing special types
 
-Với các tham số double, hãy chú ý `NaN`, infinity, khoảng không hợp lệ và những quy tắc làm tròn floating-point. Đối với mô hình ứng dụng cần một range thực, **validate dữ liệu đầu vào nghiệp vụ** và kiểm thử exception của API theo Javadoc bản JDK đang dùng. Không dùng một giá trị `double` ngẫu nhiên để test equality chính xác với một số thập phân dạng chuỗi.
+With `double` arguments, watch out for `NaN`, infinity, invalid ranges, and floating-point rounding rules. For application models needing real ranges, **validate business input data** and test API exceptions per the JDK Javadoc in use. Never use a random `double` to test exact equality against a decimal string representation.
 
-### 4.4. Có nên assert đã thấy mọi giá trị?
+### 4.4. Should you assert every value has appeared?
 
-**Không đưa vào unit test bình thường** một assert như “sau 100 lần gọi phải có đủ cả mười chữ số”. Xác suất rất nhỏ nhưng **không bằng 0** để một kết quả hiếm xuất hiện; đó là flaky test.
+**Never put in ordinary unit tests** an assertion like "after 100 calls, all ten digits must appear." There is a tiny yet **non-zero** probability that a rare outcome omits a value; that makes a flaky test.
 
-Tương tự, không assert hai lần `nextInt` liên tiếp phải khác nhau. Sinh cùng một số hai lần là kết quả hợp lệ của RNG; “số ngẫu nhiên” không đồng nghĩa “không trùng”.
+Similarly, never assert that two consecutive `nextInt` calls must differ. Drawing the same number twice is valid RNG behavior; "random numbers" does not mean "no duplicates."
 
-## 5. Tách nguồn ngẫu nhiên bằng IntSupplier
+## 5. Decoupling the random source with IntSupplier
 
-Giả sử dịch vụ quyết định nhóm thí nghiệm dựa trên số từ `0` đến `9`: số dưới 3 thuộc nhóm `EARLY`, các số còn lại thuộc `NORMAL`.
+Suppose a service assigns an experiment group based on a number from `0` to `9`: numbers below 3 go to `EARLY`, the rest to `NORMAL`.
 
-Cách viết khó kiểm thử:
+Hard-to-test code:
 
 ```java
 String bucket() {
@@ -171,9 +171,9 @@ String bucket() {
 }
 ```
 
-Đây là một method minh họa nằm trong class. Không có cơ chế nào đảm bảo test sẽ sinh số dưới 3 ngay lần gọi mong muốn. Một test gọi hàm 100 lần rồi đợi thấy đủ hai nhánh có thể đột nhiên thất bại khi RNG tạo một chuỗi hiếm.
+This is an illustrative method inside a class. Nothing guarantees a test will draw below 3 on the desired call. A test calling it 100 times expecting to see both branches can suddenly fail if the RNG emits a rare streak.
 
-**Thiết kế tốt hơn: inject một nguồn lấy số**:
+**Better design: inject a number source**:
 
 ```java
 import java.util.Objects;
@@ -196,9 +196,9 @@ final class BucketService {
 }
 ```
 
-Đây là class minh họa có thể biên dịch khi đặt trong file Java thích hợp.
+This is an illustrative class that compiles when placed in an appropriate Java file.
 
-Trong production:
+In production:
 
 ```java
 BucketService service = new BucketService(
@@ -206,7 +206,7 @@ BucketService service = new BucketService(
 String currentBucket = service.bucket();
 ```
 
-Trong unit test:
+In unit tests:
 
 ```java
 BucketService early = new BucketService(() -> 2);
@@ -220,26 +220,26 @@ if (!"NORMAL".equals(normal.bucket())) {
 }
 ```
 
-### 5.1. Tại sao đây là cách tốt?
+### 5.1. Why is this a better approach?
 
-- Test **chắc chắn** đi qua mỗi nhánh theo ý muốn.
-- Không động tới internal state hoặc seed của `ThreadLocalRandom`.
-- Có thể kiểm tra ranh giới 0, 2, 3, 9 và trường hợp lỗi 10.
-- Thông điệp lỗi và kết quả test ổn định.
-- Production vẫn dùng `ThreadLocalRandom.current()` **trong đúng thread gọi**, qua lambda supplier.
-- Cùng một logic có thể kiểm thử dưới nhiều nguồn dữ liệu.
+- Tests **reliably** traverse every desired branch.
+- Does not touch internal state or seeds of `ThreadLocalRandom`.
+- Easily tests boundaries `0`, `2`, `3`, `9`, and invalid case `10`.
+- Error messages and test outcomes remain stable.
+- Production still calls `ThreadLocalRandom.current()` **on the actual calling thread**, via the supplier lambda.
+- The exact same logic can be tested under multiple data sources.
 
-**Tách random khỏi business logic** thường có giá trị lớn hơn mọi mẹo seed.
+**Decoupling randomness from business logic** is usually far more valuable than any seed trick.
 
-### 5.2. Đặt trách nhiệm validate đúng chỗ
+### 5.2. Place validation responsibility in the right spot
 
-Nếu `BucketService` nhận `IntSupplier` bất kỳ từ bên ngoài, nó nên kiểm tra giá trị nằm trong khoảng hợp lệ. Đừng tin supplier giả ở test luôn trả giá trị đúng rồi vô tình bỏ qua validation production.
+If `BucketService` accepts an arbitrary external `IntSupplier`, it should check that the returned value is within the valid range. Do not trust fake test suppliers to always return valid values and accidentally omit production validation.
 
-Ngược lại, nếu adapter RNG đã đảm bảo range và domain layer không chấp nhận số ngoài range, có thể định nghĩa một wrapper mạnh hơn như `BucketIndex` và giữ invariant ở constructor. Điều quan trọng là hợp đồng phải được kiểm thử độc lập với kết quả ngẫu nhiên.
+Conversely, if an RNG adapter guarantees the range and the domain layer rejects out-of-range numbers, you can define a stronger wrapper like `BucketIndex` and enforce the invariant in its constructor. What matters is testing the contract independently of random draws.
 
-### 5.3. Không dùng fake có state chung thiếu đồng bộ
+### 5.3. Do not use a fake with unsynchronized shared state
 
-Một fake supplier:
+A fake supplier:
 
 ```java
 int[] values = {2, 9};
@@ -247,15 +247,15 @@ int[] index = {0};
 IntSupplier fake = () -> values[index[0]++];
 ```
 
-Đây là đoạn minh họa: nó có state mutable trong mảng và **không an toàn nếu nhiều thread cùng dùng**. Với unit test tuần tự, fake có thể hợp lệ; với concurrency test, dùng state per thread hoặc synchronization đúng.
+This is an illustrative snippet: it holds mutable state in arrays and is **unsafe if multiple threads use it concurrently**. In sequential unit tests, such a fake can be fine; in concurrency tests, use per-thread state or proper synchronization.
 
-Nếu cần kiểm chứng thứ tự call, fake có sequence rõ ràng, assertion số lần tiêu thụ và chính sách khi hết dữ liệu. Không giả định một fake stateful thread-safe chỉ vì được truyền qua `IntSupplier`.
+If call ordering must be verified, build a fake with an explicit sequence, call-count assertions, and an exhaustion policy. Never assume a stateful fake is thread-safe simply because it is passed as an `IntSupplier`.
 
-## 6. Dùng RandomGenerator để thay backend RNG khi cần
+## 6. Using RandomGenerator to swap RNG backends when needed
 
-Trong **Java 17+**, interface `java.util.random.RandomGenerator` cung cấp các phương thức chung `nextInt`, `nextLong`, `nextDouble`. Nhiều nguồn RNG hiện hành cùng triển khai interface này, bao gồm `Random` và `ThreadLocalRandom`.
+In **Java 17+**, the `java.util.random.RandomGenerator` interface provides common `nextInt`, `nextLong`, and `nextDouble` methods. Many current RNG sources implement this interface, including `Random` and `ThreadLocalRandom`.
 
-Thiết kế:
+Design:
 
 ```java
 import java.util.Objects;
@@ -274,9 +274,9 @@ final class Picker {
 }
 ```
 
-Ở production, thay vì cache một instance của `ThreadLocalRandom` từ thread khác, có thể tạo `Picker` trong scope phù hợp hoặc dùng `IntSupplier` lấy `current()` ngay khi cần. **Đừng share một `ThreadLocalRandom` object giữa workers** chỉ vì nó implement `RandomGenerator`.
+In production, rather than caching a `ThreadLocalRandom` instance from another thread, instantiate `Picker` in an appropriate scope or use an `IntSupplier` obtaining `current()` when needed. **Do not share a `ThreadLocalRandom` object across workers** just because it implements `RandomGenerator`.
 
-Trong test deterministic:
+In deterministic tests:
 
 ```java
 import java.util.SplittableRandom;
@@ -291,33 +291,33 @@ for (int i = 0; i < 100; i++) {
 }
 ```
 
-Hai instance **cùng thuật toán và seed**, được gọi **theo cùng thứ tự**, sẽ cho cùng kết quả trong môi trường được kiểm thử. Test không cần hardcode giá trị số cụ thể.
+Two instances with **the same algorithm and seed**, invoked **in the same order**, produce the same results in the tested environment. The test need not hardcode specific numeric literals.
 
-### 6.1. Nếu muốn khả năng phát lại mạnh qua nhiều JDK
+### 6.1. If strong replayability across JDKs is required
 
-`java.util.Random` truyền thống có thuật toán chuẩn được Javadoc quy định để đảm bảo khả năng tái hiện cùng seed và cùng chuỗi lời gọi giữa các implementation Java tương thích. Vì thế nó có thể phù hợp cho một test cần kết quả ổn định dài hạn, dù không phải luôn là lựa chọn tốt nhất về hiệu năng hay thống kê.
+Traditional `java.util.Random` specifies a standard algorithm in its Javadoc guaranteeing reproducibility for the same seed and call sequence across compatible Java implementations. Hence it can fit tests needing long-term stable results, even if it is not always the strongest performer or statistical choice.
 
-`SplittableRandom` là bộ sinh có seed và hữu ích cho các test nội bộ; với nhu cầu regression cực kỳ nghiêm ngặt qua môi trường/JDK, hãy xác định **tên thuật toán, phiên bản và cách tiêu thụ các giá trị**, không chỉ ghi “seed = 2026” mà quên thuật toán.
+`SplittableRandom` is a seeded generator useful for internal tests; for extremely strict cross-environment/JDK regression needs, record the **algorithm name, version, and value-consumption pattern**, rather than recording only "seed = 2026" and forgetting the algorithm.
 
-Với Java 17, `RandomGeneratorFactory` cho phép chọn các thuật toán cụ thể khi cần. Tránh chọn thuật toán mặc định “bất kỳ” rồi kỳ vọng golden sequence bất biến qua mọi JVM hoặc upgrade.
+With Java 17, `RandomGeneratorFactory` lets you pick specific algorithms when required. Avoid picking an arbitrary "default" algorithm and expecting an invariant golden sequence across all JVMs or upgrades.
 
-### 6.2. Không đổi nguồn random một cách âm thầm trong production
+### 6.2. Do not silently swap the production random source
 
-Nếu hệ thống vốn dùng `ThreadLocalRandom`, chuyển toàn bộ sang một instance `new Random(123)` dùng chung chỉ để test dễ viết có thể thay đổi độ tranh chấp, hiệu năng và sự phân phối giữa các worker.
+If a system uses `ThreadLocalRandom`, switching production wholesale to a shared `new Random(123)` instance merely to make tests easier can alter contention, performance, and distribution across workers.
 
-Ưu tiên **inject source chỉ ở ranh giới cần kiểm soát**. Test dùng seeded generator, còn production dùng lambda gọi `ThreadLocalRandom.current()` hoặc design mỗi worker sở hữu RNG phù hợp.
+Prefer **injecting the source only at the controllable seam**. Tests use a seeded generator, while production uses a lambda calling `ThreadLocalRandom.current()` or gives each worker its own suitable RNG.
 
-### 6.3. Vì sao không lấy seed bằng reflection/private fields?
+### 6.3. Why not extract seeds via reflection or private fields?
 
-Dựa vào `Unsafe`, reflection vào package nội bộ, static state của `Thread` hoặc các chi tiết implementation không phải API được hỗ trợ có thể thất bại vì module encapsulation, thay đổi JDK, tranh chấp với threads khác và tính khả chuyển thấp.
+Relying on `Unsafe`, reflection into internal packages, static `Thread` state, or unpublicized implementation details can fail due to module encapsulation, JDK changes, contention with other threads, and poor portability.
 
-Đây là hướng **không khuyến nghị**. Nhu cầu có thể tái hiện phải được thiết kế ở API nghiệp vụ thay vì can thiệp nội bộ PRNG.
+This direction is **not recommended**. Reproducibility needs should be designed into the business API rather than tampering with PRNG internals.
 
-## 7. Unit test tránh flaky: property trước, exact sequence sau
+## 7. Avoiding flaky unit tests: properties first, exact sequences second
 
-Hãy phân biệt:
+Distinguish:
 
-**Test ổn định:**
+**Stable test:**
 
 ```java
 int x = ThreadLocalRandom.current().nextInt(1, 4);
@@ -326,7 +326,7 @@ if (x < 1 || x >= 4) {
 }
 ```
 
-**Test không ổn định:**
+**Unstable test:**
 
 ```java
 int x = ThreadLocalRandom.current().nextInt(1, 4);
@@ -335,46 +335,46 @@ if (x != 3) {
 }
 ```
 
-Vì `x` có thể là 1, 2 hoặc 3, điều kiện thứ hai có xác suất thất bại lớn dù thư viện hoạt động đúng.
+Because `x` can be 1, 2, or 3, the second check has a high failure rate even when the library works correctly.
 
-### 7.1. Những khẳng định an toàn
+### 7.1. Safe assertions
 
-- Mọi giá trị nằm trong khoảng hợp lệ.
-- Input không hợp lệ bị từ chối như tài liệu.
-- Logic nghiệp vụ trả đúng kết quả **khi supplier được tiêm** những giá trị boundary.
-- Không sinh ra `null` khi API trả primitive.
-- Tính nhất quán của biến đổi hậu xử lý, ví dụ: lấy modulo hoặc mapping không vi phạm invariant; tốt hơn dùng API bounded trực tiếp thay vì modulo gây bias.
-- Trong concurrency test, mỗi worker tự gọi `current()` và không chia sẻ mutable state test bất cẩn.
-- Các thao tác độc lập không dùng seed nội bộ như một output contract.
+- Every value lies within the valid range.
+- Invalid inputs are rejected as documented.
+- Business logic returns the right result **when the injected supplier** provides boundary values.
+- Never produces `null` when the API returns primitives.
+- Consistency of post-processing transforms, e.g., ensuring modulo or mapping does not break invariants; even better, use the bounded API directly instead of bias-prone modulo.
+- In concurrency tests, each worker calls `current()` itself and never shares mutable test state carelessly.
+- Independent operations do not treat internal seeds as an output contract.
 
-### 7.2. Những khẳng định nên tránh
+### 7.2. Assertions to avoid
 
-- “Sau 50 lần random phải có đủ tất cả giá trị”.
-- “Hai lần lấy liên tiếp phải khác nhau”.
-- “Mọi worker phải tạo dãy hoàn toàn khác nhau”.
-- “Phân phối đúng 50/50 sau 20 mẫu”.
-- “Dãy ThreadLocalRandom phải giống máy dev”.
-- “Mỗi lần chạy test phải in ra một ID khác”.
-- “Ngày mai chắc chắn không trùng ID đã tạo hôm nay”.
+- "After 50 random draws, all values must have appeared."
+- "Two consecutive draws must be different."
+- "All workers must produce completely distinct sequences."
+- "Exact 50/50 split after 20 samples."
+- "`ThreadLocalRandom` sequence must match the developer's machine."
+- "Every test run must print a different ID."
+- "Tomorrow's IDs will definitely never collide with today's."
 
-Số giả ngẫu nhiên có thể trùng nhau; **không dùng RNG như bộ cấp mã duy nhất tuyệt đối**. Nếu bắt buộc uniqueness, cần kiểm tra trùng và cơ chế cấp phát/transaction riêng.
+Pseudorandom numbers can collide; **do not use an RNG as a guaranteed-unique ID generator**. If uniqueness is mandatory, add duplicate checks and dedicated allocation/transaction mechanisms.
 
-### 7.3. Bảng chọn chiến lược
+### 7.3. Strategy selection table
 
-| Tình huống | Cách kiểm thử |
+| Scenario | Testing approach |
 | --- | --- |
-| Chọn 1 trong N bucket | Inject supplier cho từng giá trị biên, assert mapping |
-| Chọn delay jitter | Assert delay trong range; inject số để test boundary |
-| Thread pool chia tác vụ | Mỗi worker `current()`, assert invariant/concurrency |
-| Cần reproduce bug | Tái hiện bằng seed trên `Random`/`SplittableRandom` qua abstraction |
-| API dùng bounded int | Test origin inclusive, bound exclusive, invalid range |
-| Code sinh random token | Đổi sang `SecureRandom`; test encoding/length/policy, không ghi token raw vào log |
-| Kiểm tra uniformity | Statistical test riêng có mức ý nghĩa và số mẫu được thiết kế |
-| Kiểm tra business retry | Inject deterministic sequence để đi qua success/fail/timeout branches |
+| Pick 1 of N buckets | Inject supplier for each boundary value, assert mapping |
+| Choose delay jitter | Assert delay in range; inject numbers to test boundaries |
+| Thread pool splitting tasks | Each worker calls `current()`, assert invariants/concurrency |
+| Need to reproduce a bug | Replay using seed on `Random`/`SplittableRandom` via abstraction |
+| API using bounded `int` | Test origin inclusive, bound exclusive, invalid ranges |
+| Code generating random tokens | Switch to `SecureRandom`; test encoding/length/policy, never log raw tokens |
+| Check uniformity | Dedicated statistical test with designed significance level and sample size |
+| Test business retry logic | Inject deterministic sequence to traverse success/fail/timeout branches |
 
-## 8. Kiểm tra phân phối: có nên dùng kiểm định thống kê?
+## 8. Checking distribution: should you use statistical tests?
 
-`ThreadLocalRandom.nextInt(bound)` hướng tới phân phối gần đều trên khoảng hợp lệ. Nhưng một sample hữu hạn **luôn có dao động ngẫu nhiên**. Một test đơn giản kiểu:
+`ThreadLocalRandom.nextInt(bound)` aims for a nearly uniform distribution over the valid range. Yet a finite sample **always exhibits random fluctuation**. A naive test like:
 
 ```java
 int n = 1_000;
@@ -389,30 +389,30 @@ for (int count : frequency) {
 }
 ```
 
-**Đây là anti-pattern cố ý**. Phần lớn lượt chạy sẽ không có mỗi bucket đúng 100. Test này kiểm tra một điều không được cam kết.
+**This is an intentional anti-pattern**. Most runs will not have every bucket at exactly 100. This test checks something never promised.
 
-Một kiểm định thống kê chuyên biệt nên xác định:
+A proper statistical test should define:
 
-1. Giả thuyết null và alternative rõ.
-2. Số bucket và số mẫu đủ để kiểm định có ý nghĩa.
-3. Mức ý nghĩa `alpha` và khả năng false positive.
-4. Test độc lập hoặc điều chỉnh nếu chạy hàng nghìn lần liên tục.
-5. Các ảnh hưởng của shared test environment, dữ liệu bị làm tròn, sampling và parallelism.
-6. Tiêu chí có thể lặp/debug; ghi aggregate counts và các tham số, **không hứa một lần random production sẽ tái hiện**.
+1. Clear null and alternative hypotheses.
+2. Bucket count and sample size sufficient for meaningful power.
+3. Significance level `alpha` and false-positive rate.
+4. Test independence or adjustments if run thousands of times continuously.
+5. Effects of shared test environments, rounding, sampling, and parallelism.
+6. Repeatable/debuggable criteria; log aggregate counts and parameters, **without promising a production random run will reproduce**.
 
-**Không đưa một bài test thống kê có false-positive xác suất nhỏ vào cổng CI bắt buộc mà không có thiết kế quản trị flaky-test.** Test seed-injected và invariant có thể kiểm tra thường xuyên; bài kiểm định thống kê nên tách riêng.
+**Do not place a statistical test with a small false-positive probability in a mandatory CI gate without flaky-test governance.** Seed-injected and invariant tests can run continuously; statistical suites should be separated.
 
-### 8.1. Chi-square không phải bằng chứng mật mã
+### 8.1. Chi-square is not cryptographic proof
 
-Ngay cả khi qua một kiểm định histogram, generator **không tự trở thành cryptographically secure**. Tính an toàn của token phụ thuộc khả năng dự đoán state và entropy, không chỉ tần suất từng bucket.
+Even if a histogram check passes, a generator **does not become cryptographically secure**. Token security depends on state predictability and entropy, not merely bucket frequencies.
 
-### 8.2. Chi phí test lớn không đồng nghĩa test mạnh
+### 8.2. High test cost does not equal strong testing
 
-Lặp một triệu lần kiểm tra cùng một invariant giúp tăng mức coverage các giá trị thực, nhưng **không chứng minh thuật toán không bao giờ phát sinh lỗi**. Hãy giữ suite unit có thời lượng phù hợp, thêm property-based/soak test khi cần, và tập trung assert mạnh nhất vào **logic có kiểm soát**.
+Looping a million times checking the same invariant increases coverage over real values, yet **does not prove the algorithm can never fail**. Keep unit suites fast, add property-based/soak tests where needed, and focus the strongest assertions on **controlled logic**.
 
-## 9. Kiểm thử concurrency không điều khiển lịch chạy
+## 9. Concurrency testing without controlling execution schedules
 
-Một lợi ích của `ThreadLocalRandom` là mỗi worker dùng random state liên quan thread của mình. Khi chạy trên `ExecutorService`, code nên gọi `ThreadLocalRandom.current()` **trong lambda của mỗi worker**:
+One benefit of `ThreadLocalRandom` is that each worker uses thread-associated random state. When running on an `ExecutorService`, code should call `ThreadLocalRandom.current()` **inside each worker's lambda**:
 
 ```java
 var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
@@ -427,50 +427,50 @@ try {
 }
 ```
 
-Đoạn minh họa này nằm trong phương thức có `throws Exception` và sử dụng `ThreadLocalRandom` import đúng. Với hệ thống thật, phải chờ pool `awaitTermination` theo chính sách shutdown.
+This illustrative snippet sits inside a method with `throws Exception` and properly imports `ThreadLocalRandom`. In real systems, call `awaitTermination` per your shutdown policy.
 
-**Tránh:**
+**Avoid:**
 
 ```java
 ThreadLocalRandom random = ThreadLocalRandom.current();
-pool.submit(() -> random.nextInt(100)); // Không khuyến nghị: lấy ở thread khác.
+pool.submit(() -> random.nextInt(100)); // Not recommended: obtained on another thread.
 ```
 
-Javadoc nêu phương thức trên instance chỉ nên được gọi bởi thread hiện tại. Lấy `current()` bên trong lambda worker, không capture instance của main thread.
+The Javadoc specifies instance methods should only be called by the current thread. Obtain `current()` inside the worker lambda instead of capturing the main thread's instance.
 
-### 9.1. Test không cần dự đoán worker identity
+### 9.1. Tests need not predict worker identity
 
-Thread pool có thể tái sử dụng workers. Việc một task chạy ở worker-1 trong lần trước **không có nghĩa** lần sau nó cũng chạy worker-1. Không assert tên thread, seed ngầm hoặc thứ tự output trong kết quả.
+Thread pools can reuse workers. A task running on `worker-1` last time **does not mean** it will run on `worker-1` next time. Do not assert thread names, implicit seeds, or output ordering in results.
 
-### 9.2. Tránh double-random trong assertion
+### 9.2. Avoid double-random inside an assertion
 
-Một lỗi nhỏ nhưng nguy hiểm:
+A subtle yet dangerous bug:
 
 ```java
 if (ThreadLocalRandom.current().nextInt(10) !=
         ThreadLocalRandom.current().nextInt(10)) {
-    // Đây là hai lần lấy khác nhau, không phải cùng một giá trị.
+    // These are two distinct draws, not the same value.
 }
 ```
 
-Nếu cần validate, **lưu kết quả một lần** rồi assert trên biến đó. Test không được lén tiêu thụ thêm số để “so sánh chính nó”, vì sẽ thay đổi trạng thái PRNG và gây khó debug.
+If validation is needed, **store the result once** and assert on that variable. Tests must not covertly consume extra draws to "compare against itself," which alters PRNG state and complicates debugging.
 
-## 10. Chương trình Java 17+ hoàn chỉnh, đã chạy
+## 10. Complete, executed Java 17+ program
 
-File **`ThreadLocalRandomTestingDemo.java`** dưới đây minh họa các lớp kiểm thử:
+The file **`ThreadLocalRandomTestingDemo.java`** below illustrates the testing layers:
 
-1. Gọi `setSeed(42)` và bắt `UnsupportedOperationException` theo hợp đồng.
-2. Lấy 50.000 giá trị từ `nextInt(-5,8)` và kiểm tra **mỗi** giá trị thuộc range.
-3. Dùng `nextInt(4,4)` kiểm tra `IllegalArgumentException`.
-4. Unit test deterministic nhánh `EARLY` và `NORMAL` bằng `IntSupplier` giả; thử supplier trả 10 để xác minh validation.
-5. Hai `SplittableRandom(2026L)` với cùng thứ tự gọi cho 500 kết quả bằng nhau.
-6. Hai `Random(7)` với cùng thứ tự gọi cho 500 kết quả bằng nhau.
-7. Pool có 4 worker; mỗi worker tự gọi `ThreadLocalRandom.current()` 20.000 lần và kiểm tra range; không share RNG giữa threads.
-8. Shutdown/await pool và in status ổn định.
+1. Call `setSeed(42)` and catch `UnsupportedOperationException` per contract.
+2. Draw 50,000 values from `nextInt(-5,8)` and verify **every** value lies in range.
+3. Use `nextInt(4,4)` to verify `IllegalArgumentException`.
+4. Deterministically unit-test `EARLY` and `NORMAL` branches via fake `IntSupplier`; test a supplier returning 10 to verify validation.
+5. Two `SplittableRandom(2026L)` instances with identical call order yield 500 matching results.
+6. Two `Random(7)` instances with identical call order yield 500 matching results.
+7. A 4-worker pool; each worker calls `ThreadLocalRandom.current()` itself 20,000 times and checks ranges; no RNG shared across threads.
+8. Shut down/await the pool and print stable status lines.
 
-Không có assertion về **giá trị ngẫu nhiên cụ thể**, số lần trùng hay histogram. Vì thế output có thể kiểm chứng chính xác mà không bị lệ thuộc seed nội bộ.
+There are no assertions on **specific random values**, duplicate counts, or histograms. Thus output can be verified accurately without depending on internal seeds.
 
-### 10.1. Mã nguồn đầy đủ
+### 10.1. Full source code
 
 ```java
 import java.util.Objects;
@@ -596,14 +596,14 @@ public final class ThreadLocalRandomTestingDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy bằng Java 17
+### 10.2. Compile and run with Java 17
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 ThreadLocalRandomTestingDemo.java
 java ThreadLocalRandomTestingDemo
 ```
 
-Đã biên dịch và chạy thực tế với JDK 17, **stdout chính xác bảy dòng**:
+Compiled and run directly on JDK 17, **exact seven-line stdout**:
 
 ```text
 ThreadLocalRandom.setSeed rejected = true
@@ -615,33 +615,33 @@ concurrent worker ranges = PASS
 checks = PASS
 ```
 
-Các dòng in thể hiện điều kiện đã kiểm tra. Chương trình cố ý **không in giá trị random** vì dãy đó thay đổi theo lượt chạy và không phải expected output đáng tin.
+The printed lines represent verified conditions. The program intentionally **prints no random values** because that sequence varies across runs and is not a reliable expected output.
 
-### 10.3. Vì sao không có expected sequence của ThreadLocalRandom?
+### 10.3. Why is there no expected sequence for ThreadLocalRandom?
 
-Vì API **không cung cấp cách đặt seed công khai** và mỗi worker có state nội bộ. Dù tại một lần chạy bạn quan sát được `21,14,37,...`, nó không trở thành cam kết cho các lần chạy sau. Bài test phải bám vào contract như range, exception và logic đã được stub.
+Because the API **provides no public way to set a seed** and each worker holds internal state. Even if you observe `21,14,37,...` on one run, that does not become a guarantee for future runs. Tests must anchor on contracts like ranges, exceptions, and stubbed logic.
 
-### 10.4. Vì sao test two seeded generators bằng cách đối chiếu nhau?
+### 10.4. Why test two seeded generators by comparing them against each other?
 
-Hai generator cùng loại, cùng seed và cùng số lượng/thứ tự lời gọi cho chuỗi tương đương trong môi trường kiểm thử. Đây là cách xác minh **tính tái hiện của dependency được chọn**, không phải kiểm tra giá trị ThreadLocalRandom.
+Two generators of the same kind, with the same seed and same call count/order, yield matching sequences in a controlled test environment. This verifies **reproducibility of the chosen dependency**, rather than testing `ThreadLocalRandom` values.
 
-Nếu muốn golden sequence tồn tại nhiều năm, chọn thuật toán có bảo đảm rõ và ghi version cụ thể; `Random` truyền thống có contract thuật toán xác định như đã nêu.
+If a golden sequence must remain stable for years, choose an algorithm with explicit guarantees and record the specific version; traditional `Random` has a standardized algorithmic contract as noted.
 
-### 10.5. Vì sao không kiểm tra giá trị random luôn khác nhau giữa threads?
+### 10.5. Why not assert random values always differ across threads?
 
-Hai threads có thể phát sinh cùng một số hoàn toàn hợp lệ. Test concurrency nên xác minh range và không có exception/data race từ **cách dùng API đúng**, không assert không trùng.
+Two threads can completely validly draw the same number. Concurrency tests should verify ranges and absence of exceptions/data races from **correct API usage**, not assert non-collision.
 
-### 10.6. Vì sao dùng Future.get?
+### 10.6. Why use Future.get?
 
-`Future.get(5,TimeUnit.SECONDS)` thu kết quả và propagate lỗi từ worker, giúp main phát hiện một assertion thất bại. Test không dựa vào việc chỉ submit task rồi in "PASS" khi worker có thể chưa hoàn tất.
+`Future.get(5,TimeUnit.SECONDS)` collects results and propagates worker errors, letting `main` detect failed assertions. Tests must not just submit tasks and print `"PASS"` while workers might still be incomplete.
 
-Nếu máy CI bị quá tải, timeout có thể fail dù logic đúng; điều đó cần điều tra tài nguyên, không được che bằng cách nuốt exception.
+If a CI machine is overloaded, timeouts may fail even when logic is sound; investigate resource capacity rather than hiding it by swallowing exceptions.
 
-## 11. Thiết kế test cho chương trình thực tế
+## 11. Designing tests for real-world programs
 
-### 11.1. Ví dụ A/B assignment
+### 11.1. A/B assignment example
 
-Giả sử một user được phân vào bucket A với xác suất khoảng 10%:
+Suppose a user is assigned to bucket A with roughly 10% probability:
 
 ```java
 String assign(IntSupplier draw) {
@@ -653,21 +653,21 @@ String assign(IntSupplier draw) {
 }
 ```
 
-Đây là method minh họa. Unit test nên inject:
+This is an illustrative method. Unit tests should inject:
 
-- `() -> 0`: A, biên thấp.
-- `() -> 9`: A, biên cuối.
-- `() -> 10`: B, biên đầu.
-- `() -> 99`: B, biên trên hợp lệ.
-- `() -> -1` và `() -> 100`: lỗi validation.
+- `() -> 0`: A, lower boundary.
+- `() -> 9`: A, upper edge.
+- `() -> 10`: B, lower edge.
+- `() -> 99`: B, valid upper boundary.
+- `() -> -1` and `() -> 100`: validation failures.
 
-**Không cần** lặp 1.000 lần với random thật để mong chạm đúng `9` và `10`.
+**There is no need** to loop 1,000 times with real randomness hoping to hit `9` and `10`.
 
-Nếu bucket assignment cần **ổn định cho cùng user** qua nhiều request, `ThreadLocalRandom` có thể là **sai mô hình nghiệp vụ**: hãy cân nhắc stable hashing với salt/version hoặc cơ chế phân nhóm ổn định có lưu trạng thái, không dùng một RNG tạo bucket mới mỗi lần.
+If bucket assignment needs to be **consistent for the same user** across requests, `ThreadLocalRandom` may be the **wrong business model**: consider stable hashing with salt/versioning or persistent group storage, rather than an RNG generating a fresh bucket every time.
 
-### 11.2. Jitter và backoff
+### 11.2. Jitter and backoff
 
-Một bộ tính jitter có thể:
+A jitter calculator might look like:
 
 ```java
 long addJitter(long baseMillis, java.util.function.LongSupplier jitter) {
@@ -679,207 +679,207 @@ long addJitter(long baseMillis, java.util.function.LongSupplier jitter) {
 }
 ```
 
-Đây là method minh họa, dùng `Math.addExact` để không âm thầm overflow. Test deterministic khi `delta=0`, `delta=100`, `delta=101` hoặc `baseMillis` gần `Long.MAX_VALUE`. Production supplier có thể gọi `ThreadLocalRandom.current().nextLong(0,101)` cho khoảng **[0,101)**; cần hiểu biên trên.
+This is an illustrative method using `Math.addExact` to avoid silent overflow. Test deterministically at `delta=0`, `delta=100`, `delta=101`, or `baseMillis` near `Long.MAX_VALUE`. The production supplier can call `ThreadLocalRandom.current().nextLong(0,101)` for **[0,101)**; keep the exclusive upper bound in mind.
 
-Nếu muốn jitter trong [0,100] ms và không bảo đảm SLA cứng, việc thêm 100 ms là có thể. Với retry/backoff nghiêm ngặt, tính toán cần deadline tổng, giới hạn số lần thử và chính sách cancel — không chỉ một số random.
+If jitter in `[0,100]` ms is desired without hard SLAs, adding up to 100 ms is fine. For strict retry/backoff, calculations need an overall deadline, retry count limits, and cancellation policy — not just a random number.
 
-### 11.3. Random choice trong business rule
+### 11.3. Random choices in business rules
 
-Khi logic phụ thuộc nhiều lần lấy số, hãy biến các lần lấy thành một abstraction rõ, có thể test bằng sequence cố định. Ví dụ một `IntSupplier` giả trả lần lượt 2,9,3 cho ba quyết định; unit test kiểm tra đúng thứ tự gọi và kết quả.
+When logic depends on multiple draws, extract those draws behind a clear abstraction testable with a fixed sequence. For example, a fake `IntSupplier` returning `2`, `9`, `3` sequentially for three decisions; unit tests verify the exact call sequence and outcome.
 
-Không nên gọi `ThreadLocalRandom.current()` sâu trong nhiều private methods nếu business test cần điều khiển cả luồng: injection ở constructor hoặc method parameter giúp test không cần dùng reflection.
+Avoid calling `ThreadLocalRandom.current()` deep inside multiple private methods if business tests need to control the whole flow: constructor or method-parameter injection lets tests run without reflection.
 
-### 11.4. Test tính đúng đắn với nhiều thread
+### 11.4. Testing correctness across multiple threads
 
-Trong thread pool, mỗi worker gọi `current()` ngay tại điểm cần. Bài test nên thu kết quả qua `Future`/structured coordination, có timeout phù hợp, shutdown pool, và kiểm tra tất cả giá trị trả trong domain.
+In a thread pool, each worker calls `current()` right where needed. Tests should collect results via `Future`/structured coordination with appropriate timeouts, shut down the pool, and check that all returned values lie within domain bounds.
 
-Nếu mỗi task còn sửa shared map/list, cần kiểm tra thread-safety của **map/list** riêng. `ThreadLocalRandom` không tự làm an toàn các object khác.
+If tasks also mutate a shared map/list, test the thread-safety of the **map/list** separately. `ThreadLocalRandom` does not make other objects safe automatically.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Right approach |
 | --- | --- | --- |
-| `ThreadLocalRandom.current().setSeed(123)` | Ném `UnsupportedOperationException` | Dùng seedable generator cho test |
-| Assert một số ngẫu nhiên cụ thể | Seed nội bộ không điều khiển được | Kiểm tra invariant/tiêm fake |
-| Capture `ThreadLocalRandom` ở main rồi chia sẻ worker | Instance chỉ nên dùng bởi current thread | Gọi `current()` trong từng worker |
-| Tưởng thread-local tương đương request-local | Pool thread được tái sử dụng | Không dựa vào mapping request/seed |
-| Assert hai lần lấy phải khác | Sự trùng ngẫu nhiên hợp lệ | Test range và mapping |
-| Assert các worker phải sinh kết quả duy nhất | Không có uniqueness guarantee | IDs cần uniqueness kiểm soát |
-| Đặt phân phối đúng 50/50 cho 20 mẫu | Random sample có dao động | Statistical test có thiết kế riêng |
-| Gọi random nhiều lần trong một assertion | Tiêu thụ state khác nhau | Lưu một output rồi kiểm tra |
-| Dùng `Math.abs(nextInt())%N` | Có thể overflow với MIN_VALUE và gây bias | `nextInt(bound)` |
-| Dùng modulo để chia bucket | Có thể gây bias | Dùng bounded API |
-| Dùng random thật để test nhánh hiếm | Test có thể không chạm nhánh | Inject fake giá trị biên |
-| Thay production thành `Random(42)` mọi lúc | Output predictability và contention thay đổi | Tách dependency test/production |
-| Tin mọi PRNG seed giống nhau | Thuật toán khác cho output khác | Ghi thuật toán và seed |
-| Dùng reflection đọc state TLR | Không phải API hỗ trợ | Không can thiệp internal implementation |
-| Bật property secureRandomSeed để seed có thể điều khiển | Property khác API setSeed | Dùng seedable alternative |
-| Dùng TLR cho OTP/secret | Không cryptographically secure | `SecureRandom` |
-| Dùng histogram nhỏ làm gate CI | False positives/flakiness | Tách statistical tests |
-| Test throughput bằng random sampling mà không kiểm soát seed | Nhiễu benchmark | Cố định workload/test data |
-| Test worker bằng việc chỉ submit rồi PASS | Chưa biết task hoàn tất/lỗi | `Future.get` và timeout |
-| Dùng `sleep` để đoán thứ tự worker | Scheduler không xác định | Latch/barrier khi cần |
-| Coi unit test seeded là kiểm thử TLR thực | Đó là kiểm thử business logic với dependency khác | Có thêm invariant integration tests với TLR |
-| Dùng RNG để ổn định bucket theo user qua request | Kết quả thay đổi mỗi lần | Stable hash/versioned mapping |
-| Hardcode “Java 7 mới nhất” | Nhiều API hiện đại thêm từ JDK khác | Ghi rõ `RandomGenerator` có từ Java 17 |
+| `ThreadLocalRandom.current().setSeed(123)` | Throws `UnsupportedOperationException` | Use a seedable generator for tests |
+| Asserting a specific random number | Internal seed cannot be controlled | Verify invariants / inject fakes |
+| Capturing `ThreadLocalRandom` in `main` and sharing across workers | Instance should only be used by current thread | Call `current()` inside each worker |
+| Assuming thread-local equals request-local | Pool threads are reused | Do not rely on request/seed mapping |
+| Asserting two consecutive draws must differ | Random duplicates are valid | Test ranges and mapping |
+| Asserting workers must produce unique values | No uniqueness guarantee | Use controlled mechanisms for unique IDs |
+| Expecting exact 50/50 split over 20 samples | Random samples fluctuate | Use dedicated statistical tests |
+| Calling random multiple times in one assertion | Consumes different states | Store one output and check it |
+| Using `Math.abs(nextInt())%N` | Can overflow at `MIN_VALUE` and introduce bias | `nextInt(bound)` |
+| Using modulo to pick buckets | Can cause bias | Use the bounded API |
+| Using real randomness to test rare branches | Tests may miss the branch | Inject fakes with boundary values |
+| Replacing production with `Random(42)` everywhere | Changes output predictability and contention | Separate test/production dependencies |
+| Believing all PRNGs share identical seed outputs | Different algorithms yield different outputs | Record both algorithm and seed |
+| Using reflection to read TLR state | Not a supported API | Do not tamper with internal implementation |
+| Enabling `secureRandomSeed` property to control seeds | Property differs from `setSeed` API | Use a seedable alternative |
+| Using TLR for OTP/secrets | Not cryptographically secure | `SecureRandom` |
+| Using small histograms as a CI gate | False positives / flakiness | Separate statistical tests |
+| Benchmarking throughput with random sampling without controlling seeds | Introduces benchmark noise | Fix workload/test data |
+| Testing workers by just submitting and printing PASS | Doesn't confirm completion/errors | `Future.get` and timeouts |
+| Using `sleep` to guess worker ordering | Scheduler is non-deterministic | Use latches/barriers when needed |
+| Treating seeded unit tests as real TLR tests | That tests business logic with a different dependency | Add invariant integration tests with TLR |
+| Using RNG to stabilize user buckets across requests | Results change every time | Stable hash/versioned mapping |
+| Hardcoding "Java 7 is latest" | Many modern APIs arrived in later JDKs | Note clearly that `RandomGenerator` is Java 17+ |
 
-## 13. Bài tập tự luyện có đáp án
+## 13. Self-study exercises with answers
 
-### Bài 1 — setSeed
+### Exercise 1 — setSeed
 
-`ThreadLocalRandom.current().setSeed(7)` có làm dãy số lặp lại được không?
+Does `ThreadLocalRandom.current().setSeed(7)` make the sequence repeatable?
 
-**Đáp án:** Không. `setSeed` ném `UnsupportedOperationException` theo hợp đồng.
+**Answer:** No. `setSeed` throws `UnsupportedOperationException` by contract.
 
-### Bài 2 — Kiểm tra range
+### Exercise 2 — Range check
 
-Đâu là assert đáng tin cho `nextInt(10,20)`?
+What is a reliable assertion for `nextInt(10,20)`?
 
-**Đáp án:** `value >= 10 && value < 20`. Không assert `value == 15`.
+**Answer:** `value >= 10 && value < 20`. Do not assert `value == 15`.
 
-### Bài 3 — Upper bound
+### Exercise 3 — Upper bound
 
-`nextInt(0,10)` có thể trả 10 không?
+Can `nextInt(0,10)` return 10?
 
-**Đáp án:** Không. Upper bound exclusive; các giá trị hợp lệ là 0..9.
+**Answer:** No. Upper bound is exclusive; valid values are `0..9`.
 
-### Bài 4 — Invalid range
+### Exercise 4 — Invalid range
 
-`nextInt(3,3)` có xảy ra lỗi gì?
+What error occurs on `nextInt(3,3)`?
 
-**Đáp án:** `IllegalArgumentException`; không có số nào thuộc khoảng rỗng.
+**Answer:** `IllegalArgumentException`; no numbers exist in an empty range.
 
-### Bài 5 — Nhánh hiếm
+### Exercise 5 — Rare branch
 
-Ứng dụng có nhánh chỉ khi random=0 trong [0,1000). Unit test nên làm gì?
+An application has a branch entered only when random equals 0 in `[0,1000)`. What should a unit test do?
 
-**Đáp án:** Inject supplier trả 0 cho nhánh đó, thêm test các giá trị sát biên và adapter production.
+**Answer:** Inject a supplier returning 0 for that branch, plus test boundary values and the production adapter.
 
-### Bài 6 — Lặp lại
+### Exercise 6 — Repeatability
 
-`new Random(42)` hai lần với cùng thứ tự gọi có thể cho cùng chuỗi không?
+Can calling `new Random(42)` twice with the same call order yield the same sequence?
 
-**Đáp án:** Có. `Random` định nghĩa thuật toán theo chuẩn để các instance với cùng seed và call pattern sinh cùng output.
+**Answer:** Yes. `Random` defines a standard algorithm so instances with the same seed and call pattern emit identical output.
 
-### Bài 7 — SplittableRandom
+### Exercise 7 — SplittableRandom
 
-Hai `SplittableRandom(42)` có mục đích gì trong unit test?
+What is the purpose of two `SplittableRandom(42)` instances in a unit test?
 
-**Đáp án:** Cho nguồn số có thể seed, tái hiện sequence trong điều kiện thuật toán và thứ tự lời gọi tương đương; không phải setSeed cho TLR.
+**Answer:** To provide a seedable number source reproducing a sequence under matching algorithm and call order; not to call `setSeed` on TLR.
 
-### Bài 8 — Thread pool
+### Exercise 8 — Thread pool
 
-Có nên lưu `static final ThreadLocalRandom RANDOM = ThreadLocalRandom.current()` ở main rồi dùng mọi worker không?
+Should you store `static final ThreadLocalRandom RANDOM = ThreadLocalRandom.current()` in `main` and use it across all workers?
 
-**Đáp án:** Không. Dùng `current()` bên trong mỗi thread để tuân thủ hợp đồng.
+**Answer:** No. Call `current()` inside each thread to comply with the contract.
 
-### Bài 9 — Tính bảo mật
+### Exercise 9 — Security
 
-Có dùng `ThreadLocalRandom` sinh reset token được không?
+Can `ThreadLocalRandom` be used to generate reset tokens?
 
-**Đáp án:** Không. Dùng `SecureRandom` và protocol mã hóa/xác thực phù hợp.
+**Answer:** No. Use `SecureRandom` and an appropriate cryptographic/authentication protocol.
 
-### Bài 10 — Test không trùng
+### Exercise 10 — Uniqueness test
 
-Nếu hai giá trị `nextInt(100)` liên tiếp bằng nhau, có phải bug không?
+If two consecutive `nextInt(100)` values are equal, is that a bug?
 
-**Đáp án:** Không. Trùng là kết quả hợp lệ trong random sampling.
+**Answer:** No. Collisions are valid outcomes in random sampling.
 
-### Bài 11 — Statistical test
+### Exercise 11 — Statistical test
 
-Tại sao không assert mỗi bucket đúng 100 lần trên 1000 mẫu?
+Why not assert each bucket gets exactly 100 hits out of 1000 samples?
 
-**Đáp án:** Sai về phân phối hữu hạn; tần suất dao động. Cần kiểm định thống kê có mức ý nghĩa nếu thật sự cần kiểm tra bias.
+**Answer:** Misunderstands finite distributions; frequencies fluctuate. Use a statistical test with a significance level if bias genuinely needs checking.
 
-### Bài 12 — Supplier giả
+### Exercise 12 — Fake supplier
 
-`new BucketService(() -> 9).bucket()` nên trả gì?
+What should `new BucketService(() -> 9).bucket()` return?
 
-**Đáp án:** `NORMAL`, deterministic, không cần random thật.
+**Answer:** `NORMAL`, deterministically, with no real randomness needed.
 
-### Bài 13 — Supplier lỗi
+### Exercise 13 — Faulty supplier
 
-`new BucketService(() -> 10).bucket()` có nên được chấp nhận không?
+Should `new BucketService(() -> 10).bucket()` be accepted?
 
-**Đáp án:** Không. 10 ngoài [0,10), bị `IllegalArgumentException`.
+**Answer:** No. 10 is outside `[0,10)`, rejected with `IllegalArgumentException`.
 
-### Bài 14 — Cùng seed, khác thuật toán
+### Exercise 14 — Same seed, different algorithms
 
-Hai generator khác thuật toán nhưng cùng seed 2026 có bắt buộc cùng output không?
+Must two generators with different algorithms yet the same seed 2026 produce identical output?
 
-**Đáp án:** Không. Seed chỉ có ý nghĩa trong một thuật toán/implementation cụ thể.
+**Answer:** No. A seed only has meaning within a specific algorithm/implementation.
 
-### Bài 15 — Test concurrency
+### Exercise 15 — Concurrency testing
 
-Trong bốn worker độc lập, nên assert gì với `nextInt(0,100)`?
+Across four independent workers, what should be asserted for `nextInt(0,100)`?
 
-**Đáp án:** Mỗi giá trị thuộc [0,100), các futures hoàn tất không lỗi. Không assert output giữa workers khác nhau.
+**Answer:** Every value lies in `[0,100)`, and all futures complete without errors. Do not assert outputs differ across workers.
 
-### Bài 16 — Business mapping
+### Exercise 16 — Business mapping
 
-Bucket A được chọn nếu n < 10 trên range [0,100). Nên test những biên nào?
+Bucket A is selected if `n < 10` over `[0,100)`. Which boundaries should be tested?
 
-**Đáp án:** 0,9 thuộc A; 10,99 thuộc B; -1 và 100 phải bị validation từ chối.
+**Answer:** `0`, `9` map to A; `10`, `99` map to B; `-1` and `100` must be rejected by validation.
 
-### Bài 17 — Stable allocation
+### Exercise 17 — Stable allocation
 
-Muốn user ID 123 luôn thuộc cùng nhóm qua mọi request. `ThreadLocalRandom` có phù hợp không?
+You want user ID 123 to always belong to the same group across requests. Is `ThreadLocalRandom` suitable?
 
-**Đáp án:** Không phải lựa chọn tự nhiên. Dùng stable hash/versioned assignment hoặc lưu kết quả phân nhóm.
+**Answer:** Not a natural fit. Use stable hashing/versioned assignment or persist group assignments.
 
-### Bài 18 — Reproducibility
+### Exercise 18 — Reproducibility
 
-Để tái hiện lỗi sau một tháng, chỉ log “seed=17” đủ chưa?
+To reproduce a bug a month later, is logging only `"seed=17"` sufficient?
 
-**Đáp án:** Chưa chắc. Cần thuật toán, phiên bản hoặc hợp đồng thuật toán, thứ tự lời gọi và input/config liên quan.
+**Answer:** Not necessarily. You also need the algorithm, version or algorithmic contract, call order, and relevant inputs/config.
 
-### Bài 19 — Math.abs và modulo
+### Exercise 19 — Math.abs and modulo
 
-`Math.abs(random.nextInt()) % 10` có thay thế an toàn `nextInt(10)` không?
+Can `Math.abs(random.nextInt()) % 10` safely replace `nextInt(10)`?
 
-**Đáp án:** Không. `Math.abs(Integer.MIN_VALUE)` vẫn âm và modulo có thể gây bias. Dùng bounded API.
+**Answer:** No. `Math.abs(Integer.MIN_VALUE)` remains negative and modulo can introduce bias. Use the bounded API.
 
-### Bài 20 — Property-based test
+### Exercise 20 — Property-based test
 
-Một property test thực tế không seed trên TLR nên tập trung gì?
+What should a practical unseeded property test on TLR focus on?
 
-**Đáp án:** Range, invalid input, transformation invariants và những thuộc tính đúng cho **mọi output hợp lệ**, không ép random trả số cụ thể.
+**Answer:** Ranges, invalid inputs, transformation invariants, and properties holding for **every valid output**, without forcing randomness to return a specific number.
 
-## 14. Checklist cho dự án
+## 14. Project checklist
 
-- [ ] Xác định rõ code cần **random production** hay **replay deterministic** trong test.
-- [ ] Không gọi `ThreadLocalRandom.setSeed`; API không hỗ trợ.
-- [ ] Không lấy/giữ một instance TLR rồi dùng cross-thread.
-- [ ] Gọi `ThreadLocalRandom.current()` tại worker đang cần.
-- [ ] Test range với biên trên exclusive và invalid args.
-- [ ] Không assert các output TLR phải trùng golden sequence.
-- [ ] Không assert uniqueness hoặc histogram chuẩn xác từ mẫu nhỏ.
-- [ ] Tách business logic khỏi RNG bằng `IntSupplier`, `RandomGenerator` hoặc abstraction phù hợp.
-- [ ] Unit test các nhánh bằng fake supplier giá trị biên.
-- [ ] Test seeded generator với cùng thuật toán, seed và call pattern.
-- [ ] Nếu cần replay lâu dài, lưu algorithm/version/config và inputs.
-- [ ] Không biến tất cả code production thành seeded RNG vì test.
-- [ ] Không dùng TLR cho secret/token mật mã.
-- [ ] Mỗi concurrency worker tự lấy TLR, thu mọi Future để phát hiện lỗi.
-- [ ] Có timeout/shutdown executor trong tests.
-- [ ] Tách statistical test khỏi unit CI deterministic.
-- [ ] Đo false positive/flaky probability nếu dùng test ngẫu nhiên thực.
-- [ ] Không dùng `Math.abs(nextInt())%N` thay bounded API.
-- [ ] Dùng cơ chế cấp unique ID có kiểm soát nếu không được phép trùng.
-- [ ] Chỉ dùng API Java còn phù hợp hiện tại; biết `RandomGenerator` từ Java 17.
+- [ ] Clearly distinguished **production randomness** from **deterministic replay** in tests.
+- [ ] Avoided calling `ThreadLocalRandom.setSeed`; the API does not support it.
+- [ ] Avoided obtaining/retaining a TLR instance for cross-thread use.
+- [ ] Called `ThreadLocalRandom.current()` in the worker needing it.
+- [ ] Tested ranges with exclusive upper bounds and invalid arguments.
+- [ ] Avoided asserting TLR outputs match a golden sequence.
+- [ ] Avoided asserting uniqueness or exact histograms from small samples.
+- [ ] Decoupled business logic from RNG via `IntSupplier`, `RandomGenerator`, or a suitable abstraction.
+- [ ] Unit-tested branches using fake suppliers with boundary values.
+- [ ] Tested seeded generators using identical algorithm, seed, and call pattern.
+- [ ] Recorded algorithm/version/config and inputs when long-term replay is needed.
+- [ ] Avoided converting all production code to a seeded RNG just for tests.
+- [ ] Avoided TLR for cryptographic secrets/tokens.
+- [ ] Had each concurrency worker obtain TLR itself and collected all Futures to surface errors.
+- [ ] Enforced timeouts and executor shutdown in tests.
+- [ ] Separated statistical tests from deterministic unit CI.
+- [ ] Measured false-positive/flaky probabilities when using real random tests.
+- [ ] Avoided `Math.abs(nextInt())%N` in place of bounded APIs.
+- [ ] Used a controlled unique-ID allocator when duplicates are disallowed.
+- [ ] Used only currently appropriate Java APIs; recognized `RandomGenerator` since Java 17.
 
-## 15. Tài liệu Java chính thức
+## 15. Official Java documentation
 
-- [Java SE 17 — ThreadLocalRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): `current`, giới hạn sử dụng theo thread, `setSeed` luôn từ chối, bounds và lưu ý không phù hợp mật mã.
-- [Java SE 17 — Random](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Random.html): seeded PRNG có thuật toán và hợp đồng tái hiện xác định.
-- [Java SE 17 — SplittableRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/SplittableRandom.html): generator có seed, phù hợp nhiều kiểu chương trình/test.
-- [Java SE 17 — RandomGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGenerator.html): abstraction hiện đại cho nhiều generator và bounded methods.
-- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): nguồn RNG thích hợp cho trường hợp nhạy cảm về bảo mật.
+- [Java SE 17 — ThreadLocalRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): `current`, per-thread usage restrictions, always-rejected `setSeed`, bounds, and non-cryptographic suitability notice.
+- [Java SE 17 — Random](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Random.html): seeded PRNG with deterministic algorithm and replay contract.
+- [Java SE 17 — SplittableRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/SplittableRandom.html): seeded generator suited to many program/test styles.
+- [Java SE 17 — RandomGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGenerator.html): modern abstraction for many generators and bounded methods.
+- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): appropriate RNG source for security-sensitive cases.
 
-## 16. Tổng kết
+## 16. Summary
 
-Không thể điều khiển seed của `ThreadLocalRandom` bằng API công khai: `setSeed(long)` **luôn ném UnsupportedOperationException**. Để kiểm thử đáng tin, hãy **kiểm tra invariants và preconditions** của các phương thức random, **tiêm nguồn số có thể điều khiển** vào business logic và chỉ dùng PRNG **có seed** khi test thực sự yêu cầu replay một dãy.
+`ThreadLocalRandom`'s seed cannot be controlled via public API: `setSeed(long)` **always throws `UnsupportedOperationException`**. For reliable testing, **verify invariants and preconditions** on random methods, **inject controllable number sources** into business logic, and only use **seeded** PRNGs when a test genuinely requires replaying a sequence.
 
-Những thay đổi ở thread scheduling, thứ tự lời gọi, số worker, JDK implementation và điều kiện chạy có thể khiến một số ngẫu nhiên quan sát được khác đi. Unit test tốt **không phụ thuộc con số đó**, nhưng vẫn kiểm thử được đầy đủ mọi nhánh quan trọng và điều kiện biên.
+Variations in thread scheduling, call ordering, worker counts, JDK implementations, and runtime conditions can cause an observed random number to change. Good unit tests **do not depend on that specific number**, yet still thoroughly test every important branch and boundary condition.
 
-Với Java hiện đại, `IntSupplier`, `RandomGenerator` và các seedable generators là công cụ hữu ích để đạt khả năng test mà không phải xâm nhập private state của JVM. Còn `ThreadLocalRandom.current()` giữ đúng vai trò **nguồn random không bảo mật, ít tranh chấp cho mỗi thread** trong production.
+In modern Java, `IntSupplier`, `RandomGenerator`, and seedable generators are effective tools for achieving testability without intruding on JVM private state. Meanwhile, `ThreadLocalRandom.current()` keeps its proper role as **a low-contention, non-security per-thread random source** in production.

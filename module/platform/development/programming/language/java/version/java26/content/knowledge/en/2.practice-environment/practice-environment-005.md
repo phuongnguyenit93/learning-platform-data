@@ -1,14 +1,14 @@
-# Bật module jdk.incubator.vector khi biên dịch và chạy
+# Enabling the `jdk.incubator.vector` Module When Compiling and Running
 
-Vector API cho phép biểu diễn phép tính trên nhiều phần tử cùng kiểu dưới dạng các lane của một vector. Khi CPU và JVM hỗ trợ, HotSpot có thể biên dịch các phép toán này thành lệnh SIMD phù hợp, giúp xử lý nhiều phần tử trong một lệnh máy. API được cung cấp qua module `jdk.incubator.vector`.
+The Vector API expresses computations over multiple elements of the same type as lanes of a vector. When the CPU and JVM support it, HotSpot can compile these operations into appropriate SIMD instructions, allowing multiple elements to be processed in a single machine instruction. The API is provided through the `jdk.incubator.vector` module.
 
-Trong JDK 26, Vector API là **JEP 529 — Eleventh Incubator**. Đến JDK 27, API tiếp tục ở trạng thái **JEP 537 — Twelfth Incubator**. Vì vậy, khi sử dụng trên cả hai phiên bản, bạn vẫn phải chủ động đưa module vào module graph và chấp nhận rằng API có thể thay đổi hoặc bị loại bỏ ở bản JDK tương lai. Bài này dùng cú pháp và công cụ hiện hành của JDK 26/27; hãy biên dịch và chạy bằng đúng JDK mục tiêu của dự án.
+In JDK 26, the Vector API is **JEP 529 — Eleventh Incubator**. In JDK 27, the API continues in **JEP 537 — Twelfth Incubator** status. Therefore, when using it on either version, you must still explicitly add the module to the module graph and accept that the API may change or be removed in a future JDK release. This lesson uses current JDK 26/27 syntax and tooling; compile and run with your project's exact target JDK.
 
-## 1. Xác nhận JDK có module Vector API
+## 1. Confirming That Your JDK Contains the Vector API Module
 
-`jdk.incubator.vector` được phân phối cùng JDK có hỗ trợ Vector API; đây không phải dependency Maven/Gradle cần tải riêng. Tuy nhiên, một runtime image được tạo tối giản có thể đã loại module này.
+`jdk.incubator.vector` is distributed with JDKs that support the Vector API; it is not a Maven/Gradle dependency to download separately. However, a minimal custom runtime image may have excluded this module.
 
-Trước khi cấu hình dự án, kiểm tra compiler và runtime:
+Before configuring the project, check the compiler and runtime:
 
 ```bash
 javac --version
@@ -16,27 +16,27 @@ java --version
 java --describe-module jdk.incubator.vector
 ```
 
-Hai lệnh đầu giúp xác nhận phiên bản của compiler và JVM đang được gọi. Lệnh cuối hiển thị descriptor của module nếu module tồn tại trong JDK đang dùng. Kết quả cần nhận diện được tên module `jdk.incubator.vector` và package được export là `jdk.incubator.vector`.
+The first two commands confirm the versions of the compiler and JVM being invoked. The last command prints the module descriptor if the module exists in the JDK being used. The output should identify the module name `jdk.incubator.vector` and the exported package `jdk.incubator.vector`.
 
-Nếu `java --describe-module` báo không tìm thấy module, hãy kiểm tra `JAVA_HOME`, `PATH` và JDK thực tế đang được IDE/build tool sử dụng. Nếu ứng dụng chạy trên custom runtime image được tạo bằng `jlink`, image đó phải chứa module này; thêm `--add-modules` lúc chạy không thể cài thêm module đã bị loại khỏi image.
+If `java --describe-module` reports that the module is not found, check `JAVA_HOME`, `PATH`, and the actual JDK used by your IDE or build tool. If the application runs on a custom runtime image built with `jlink`, that image must include this module; passing `--add-modules` at runtime cannot add a module that was stripped from the image.
 
-## 2. Hiểu `--add-modules` làm gì
+## 2. Understanding What `--add-modules` Does
 
-Java Platform Module System phân giải các module thành một module graph. Với mã ứng dụng đặt trên classpath, mã thuộc unnamed module. Một module JDK không nhất thiết được đưa vào graph chỉ vì chương trình import một package của nó. Tùy chọn `--add-modules` chỉ định các root module cần phân giải bổ sung.
+The Java Platform Module System resolves modules into a module graph. For application code placed on the classpath, the code belongs to the unnamed module. A JDK module is not necessarily added to the graph just because a program imports one of its packages. The `--add-modules` option specifies additional root modules to resolve.
 
-Với Vector API, tên module cần thêm là:
+For the Vector API, the module name to add is:
 
 ```text
 jdk.incubator.vector
 ```
 
-Khi biên dịch mã classpath, thêm tùy chọn cho `javac`. Khi chạy ứng dụng classpath, thêm tùy chọn tương ứng cho JVM thông qua lệnh `java`. Hai giai đoạn có cấu hình riêng: compiler cần nhìn thấy module để kiểm tra import và kiểu; runtime cần module trong graph để nạp các lớp được tham chiếu.
+When compiling classpath code, pass the option to `javac`. When running a classpath application, pass the corresponding option to the JVM via the `java` command. Both stages have separate configurations: the compiler needs to see the module to check imports and types; the runtime needs the module in the graph to load referenced classes.
 
-`--add-modules` không biến API incubator thành API ổn định, không thay đổi trạng thái JEP và cũng không tự bật một preview feature. Nó chỉ điều khiển việc phân giải module.
+`--add-modules` does not make an incubator API stable, does not alter its JEP status, and does not enable preview features. It controls module resolution only.
 
-## 3. Ứng dụng classpath: cấu hình lúc compile và run
+## 3. Classpath Application: Compile and Run Configuration
 
-Tạo cấu trúc thư mục đơn giản:
+Create a simple directory layout:
 
 ```text
 vector-demo/
@@ -45,7 +45,7 @@ vector-demo/
 └── out/
 ```
 
-Nội dung `src/Main.java`:
+Contents of `src/Main.java`:
 
 ```java
 import java.util.Arrays;
@@ -84,40 +84,40 @@ public class Main {
 }
 ```
 
-Ví dụ nhân từng phần tử của hai mảng. `SPECIES_PREFERRED` chọn độ rộng vector được runtime ưu tiên trên nền tảng đang chạy. Vòng lặp tăng chỉ số theo số lane của species; `indexInRange` tạo mask để lượt cuối vẫn xử lý an toàn khi độ dài mảng không chia hết cho số lane. Mask cũng được truyền vào thao tác đọc và ghi mảng để tránh truy cập ngoài giới hạn.
+This example multiplies two arrays element-wise. `SPECIES_PREFERRED` chooses the vector width preferred by the runtime on the current platform. The loop increments the index by the species lane count; `indexInRange` constructs a mask so the tail iteration safely handles array lengths that are not multiples of the lane count. The mask is also passed to array load and store operations to avoid out-of-bounds access.
 
-Biên dịch từ thư mục `vector-demo`:
+Compile from the `vector-demo` directory:
 
 ```bash
 javac --add-modules jdk.incubator.vector -d out src/Main.java
 ```
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 java --add-modules jdk.incubator.vector -cp out Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 [10.0, 40.0, 90.0, 160.0, 250.0]
 ```
 
-Bạn có thể đóng gói các class đã biên dịch thành JAR:
+You can package the compiled classes into a JAR:
 
 ```bash
 jar --create --file vector-demo.jar --main-class Main -C out .
 java --add-modules jdk.incubator.vector -jar vector-demo.jar
 ```
 
-> **Điểm cần nhớ:** lệnh `javac` và lệnh `java` đều có `--add-modules jdk.incubator.vector`. Chỉ cấu hình ở một phía có thể khiến biên dịch thành công nhưng chạy lỗi, hoặc ngược lại.
+> **Key takeaway:** both the `javac` command and the `java` command include `--add-modules jdk.incubator.vector`. Configuring only one side can cause compilation to succeed while runtime fails, or vice versa.
 
-## 4. Ứng dụng dùng named module
+## 4. Application Using a Named Module
 
-Nếu ứng dụng khai báo module riêng bằng `module-info.java`, hãy khai báo quan hệ phụ thuộc bằng `requires`. Khi module ứng dụng được đưa vào graph, module system sẽ phân giải module mà nó yêu cầu.
+If the application declares its own module via `module-info.java`, declare the dependency with `requires`. When the application module is added to the graph, the module system resolves the modules it requires.
 
-Cấu trúc mã nguồn:
+Source layout:
 
 ```text
 vector-modular-demo/
@@ -129,7 +129,7 @@ vector-modular-demo/
                 └── Main.java
 ```
 
-Nội dung `src/com.example.vectorapp/module-info.java`:
+Contents of `src/com.example.vectorapp/module-info.java`:
 
 ```java
 module com.example.vectorapp {
@@ -137,7 +137,7 @@ module com.example.vectorapp {
 }
 ```
 
-Trong `Main.java`, khai báo package và import các lớp Vector API như ví dụ trước:
+In `Main.java`, declare the package and import the Vector API classes as before:
 
 ```java
 package com.example;
@@ -157,23 +157,23 @@ public class Main {
 }
 ```
 
-Biên dịch module:
+Compile the module:
 
 ```bash
 javac -d out --module-source-path src --module com.example.vectorapp
 ```
 
-Chạy module:
+Run the module:
 
 ```bash
 java --module-path out --module com.example.vectorapp/com.example.Main
 ```
 
-Trong trường hợp này, `requires jdk.incubator.vector` đã khai báo dependency ở cấp module. Khi khởi chạy module ứng dụng, module system sẽ phân giải dependency đó. Cách này khác với ứng dụng classpath, nơi bạn cần thêm module bằng `--add-modules`.
+In this case, `requires jdk.incubator.vector` declares the dependency at the module level. When launching the application module, the module system resolves that dependency. This differs from classpath applications, where you need to add the module with `--add-modules`.
 
-## 5. Cấu hình trong build tool
+## 5. Configuration in Build Tools
 
-Với dự án dùng classpath, cần truyền tùy chọn cho cả tác vụ biên dịch lẫn JVM chạy ứng dụng và test. Ví dụ dưới đây dùng Gradle Kotlin DSL:
+For classpath projects, you must pass the option to both compilation tasks and the JVMs running the application and tests. The example below uses Gradle Kotlin DSL:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -191,7 +191,7 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Với Maven, cấu hình compiler plugin để `javac` phân giải module:
+With Maven, configure the compiler plugin so `javac` resolves the module:
 
 ```xml
 <plugin>
@@ -206,7 +206,7 @@ Với Maven, cấu hình compiler plugin để `javac` phân giải module:
 </plugin>
 ```
 
-Nếu test chạy bằng Maven Surefire trên classpath, truyền tùy chọn cho JVM fork:
+If tests run via Maven Surefire on the classpath, pass the option to the forked JVM:
 
 ```xml
 <plugin>
@@ -218,60 +218,60 @@ Nếu test chạy bằng Maven Surefire trên classpath, truyền tùy chọn ch
 </plugin>
 ```
 
-Thiết lập Surefire chỉ áp dụng cho JVM chạy test. Lệnh khởi chạy ứng dụng thực tế, container hoặc service vẫn phải nhận tùy chọn runtime tương ứng nếu chương trình dùng classpath. Nếu ứng dụng là named module, ưu tiên khai báo `requires jdk.incubator.vector` trong `module-info.java` và cấu hình build theo module đó.
+Surefire settings apply only to the test JVM. The actual application launch command, container, or service must still receive the corresponding runtime option if the program uses the classpath. If the application is a named module, prefer declaring `requires jdk.incubator.vector` in `module-info.java` and configuring the build for that module.
 
-Trong IDE, thêm `--add-modules jdk.incubator.vector` vào VM options của Run/Debug Configuration cho ứng dụng classpath. Đồng thời cấu hình compiler/build tool như trên; VM options của Run Configuration không tự động thay thế tùy chọn biên dịch.
+In an IDE, add `--add-modules jdk.incubator.vector` to the VM options of the Run/Debug Configuration for classpath applications. Also configure the compiler/build tool as shown above; Run Configuration VM options do not automatically substitute for compilation options.
 
-## 6. Chẩn đoán lỗi thường gặp
+## 6. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `package jdk.incubator.vector is not visible` hoặc compiler không truy cập được package | Module chưa được phân giải khi biên dịch mã classpath | Thêm `--add-modules jdk.incubator.vector` vào `javac` hoặc cấu hình `requires` nếu dùng named module |
-| `Module jdk.incubator.vector not found` | JDK đang dùng không có module hoặc runtime image đã loại module | Kiểm tra `java --describe-module jdk.incubator.vector`, `JAVA_HOME`, `PATH` và cấu hình JDK của IDE/build tool; tạo lại custom runtime image có module |
-| Biên dịch thành công nhưng chạy báo không tìm thấy lớp/module | JVM chạy ứng dụng classpath chưa phân giải module | Thêm `--add-modules jdk.incubator.vector` vào lệnh `java`, VM options, container command hoặc service launcher |
-| Máy phát triển chạy được nhưng CI/production lỗi | Compiler và runtime dùng JDK khác nhau hoặc cấu hình build/test/run không đồng nhất | Khóa JDK toolchain/runtime theo phiên bản mục tiêu; cấu hình riêng compile, test và launch |
-| Có cảnh báo `using incubating module(s)` hoặc `Using incubator modules` | JDK thông báo chương trình đang dùng API incubator | Đây là cảnh báo trạng thái của API; đọc và đánh giá nó, không mặc định tắt cảnh báo là đã giải quyết vấn đề |
+| `package jdk.incubator.vector is not visible` or compiler cannot access package | Module not resolved when compiling classpath code | Add `--add-modules jdk.incubator.vector` to `javac`, or configure `requires` if using a named module |
+| `Module jdk.incubator.vector not found` | JDK in use lacks the module or runtime image stripped it | Check `java --describe-module jdk.incubator.vector`, `JAVA_HOME`, `PATH`, and IDE/build tool JDK settings; rebuild custom runtime image with the module included |
+| Compilation succeeds but runtime reports missing class/module | Classpath application JVM has not resolved the module | Add `--add-modules jdk.incubator.vector` to the `java` command, VM options, container command, or service launcher |
+| Works on developer machine but fails in CI/production | Compiler and runtime use different JDKs, or build/test/run configurations are inconsistent | Pin the JDK toolchain/runtime to the target version; configure compile, test, and launch separately |
+| Warning `using incubating module(s)` or `Using incubator modules` | JDK warns that the program uses an incubator API | This is an API status warning; read and evaluate it rather than assuming suppressing warnings solves the risk |
 
-Khi cần kiểm tra nhanh module graph, có thể dùng:
+When you need a quick inspection of the module graph, use:
 
 ```bash
 java --show-module-resolution --add-modules jdk.incubator.vector -cp out Main
 ```
 
-Tùy chọn `--show-module-resolution` giúp quan sát các module được phân giải khi JVM khởi chạy.
+The `--show-module-resolution` option lets you observe which modules are resolved when the JVM starts up.
 
-## 7. Lưu ý hiệu năng và tương thích
+## 7. Performance and Compatibility Notes
 
-Vector API biểu diễn SIMD; nó không tự tạo thêm Java thread và không thay thế cơ chế xử lý đồng thời. Một phép toán vector có thể xử lý nhiều lane dữ liệu trong cùng một thao tác, trong khi concurrency thường phối hợp nhiều luồng thực thi.
+The Vector API expresses SIMD operations; it does not create additional Java threads and does not replace concurrency mechanisms. A vector operation can process multiple data lanes in a single operation, whereas concurrency typically coordinates multiple execution threads.
 
-Không nên giả định cứ dùng Vector API là chương trình nhanh hơn. Khả năng sinh lệnh vector phụ thuộc CPU, kiến trúc, độ rộng vector, JIT compiler và hình dạng phép tính. Nên ưu tiên `SPECIES_PREFERRED`, xử lý phần tử dư bằng mask, benchmark trên phần cứng đích và so sánh với phiên bản scalar tương đương. Tài liệu API nêu rõ có triển khai scalar dự phòng nếu runtime không thể biên dịch thao tác thành lệnh vector.
+Do not assume that using the Vector API automatically makes a program faster. Vector instruction generation depends on CPU, architecture, vector width, the JIT compiler, and the shape of the computation. Prefer `SPECIES_PREFERRED`, handle remainder elements with a mask, benchmark on target hardware, and compare against an equivalent scalar version. The API documentation notes that a scalar fallback implementation exists if the runtime cannot compile an operation into vector instructions.
 
-Vector API vẫn là incubator ở JDK 26 và JDK 27. Module có cùng tên `jdk.incubator.vector`, nhưng trạng thái incubator có nghĩa chữ ký hoặc hành vi API có thể thay đổi giữa các bản JDK. Khi nâng cấp:
+The Vector API remains incubator in JDK 26 and JDK 27. The module keeps the same name `jdk.incubator.vector`, but incubator status means signatures or API behavior can change between JDK releases. When upgrading:
 
-1. Đọc JEP và API Specification của JDK đích; không dựa vào số vòng incubator để suy đoán API đã ổn định.
-2. Cài đặt và chọn đúng JDK cho compiler, test, IDE, CI và runtime.
-3. Biên dịch lại mã trên JDK đích, xử lý cảnh báo hoặc thay đổi API, rồi chạy test và benchmark trên phần cứng triển khai.
-4. Nếu đóng gói runtime image tối giản, xác nhận module `jdk.incubator.vector` có trong image.
-5. Giữ phần sử dụng Vector API sau một lớp abstraction nội bộ nếu cần khả năng thay thế khi API thay đổi hoặc bị loại bỏ.
+1. Read the JEP and API Specification for the target JDK; do not rely on the incubator iteration count to guess whether the API is stable.
+2. Install and select the exact JDK for compiler, tests, IDE, CI, and runtime.
+3. Recompile code on the target JDK, address warnings or API changes, and then run tests and benchmarks on deployment hardware.
+4. If packaging a minimal runtime image, confirm that `jdk.incubator.vector` is included in the image.
+5. Keep Vector API usage behind an internal abstraction layer if you need the ability to swap it out when the API changes or is removed.
 
-Vì API chưa final, tránh để kiểu `jdk.incubator.vector.*` xuất hiện trong API công khai của thư viện mà nhiều ứng dụng khác phải phụ thuộc. Chỉ sử dụng trong phạm vi có kiểm soát khi lợi ích đo được đủ bù chi phí nâng cấp.
+Because the API is not final, avoid exposing `jdk.incubator.vector.*` types in the public API of libraries that many other applications depend on. Use it only in controlled scopes where measured gains justify upgrade costs.
 
-## 8. Checklist thực hành
+## 8. Practice Checklist
 
-- [ ] `javac --version` và `java --version` trỏ đến JDK mục tiêu.
-- [ ] `java --describe-module jdk.incubator.vector` xác nhận module có trong runtime.
-- [ ] Với classpath, `javac` có `--add-modules jdk.incubator.vector`.
-- [ ] Với classpath, lệnh chạy JVM cũng có `--add-modules jdk.incubator.vector`.
-- [ ] Với named module, `module-info.java` khai báo `requires jdk.incubator.vector`.
-- [ ] Cấu hình build tool, IDE, test runner và lệnh production đồng nhất.
-- [ ] Đã kiểm tra cảnh báo incubator, benchmark và JDK đích trước khi phát hành.
+- [ ] `javac --version` and `java --version` point to the target JDK.
+- [ ] `java --describe-module jdk.incubator.vector` confirms the module exists in the runtime.
+- [ ] On the classpath, `javac` has `--add-modules jdk.incubator.vector`.
+- [ ] On the classpath, the JVM launch command also has `--add-modules jdk.incubator.vector`.
+- [ ] With a named module, `module-info.java` declares `requires jdk.incubator.vector`.
+- [ ] Build tool, IDE, test runner, and production launch configurations are consistent.
+- [ ] Incubator warnings, benchmarks, and target JDK have been verified before release.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529) — trạng thái và mục tiêu Vector API trong JDK 26.
-- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — vòng incubator tiếp theo trong JDK 27.
-- [JDK 26 API Specification: Module `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/module-summary.html) — module, package và trạng thái incubating.
-- [JDK 26 API Specification: Package `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — ví dụ sử dụng, species, mask và ghi chú hiệu năng.
-- [JDK 26 `javac` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — `--add-modules` và cách cấu hình module khi biên dịch.
-- [JDK 26 `java` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — tùy chọn module khi chạy ứng dụng.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) và [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — xác nhận Vector API lần lượt là Eleventh và Twelfth Incubator.
+- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529) — status and goals of the Vector API in JDK 26.
+- [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — next incubator cycle in JDK 27.
+- [JDK 26 API Specification: Module `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/module-summary.html) — module, packages, and incubating status.
+- [JDK 26 API Specification: Package `jdk.incubator.vector`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — usage examples, species, masks, and performance notes.
+- [JDK 26 `javac` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — `--add-modules` and module configuration at compile time.
+- [JDK 26 `java` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — module options when running applications.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) and [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — confirming the Vector API as Eleventh and Twelfth Incubator respectively.

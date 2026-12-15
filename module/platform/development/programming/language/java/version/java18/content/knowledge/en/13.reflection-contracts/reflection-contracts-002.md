@@ -1,50 +1,50 @@
-# getMethod() và getDeclaredMethod(): phạm vi public, kế thừa và member khai báo trực tiếp
+# getMethod() and getDeclaredMethod(): Public Scope, Inheritance, and Directly Declared Members
 
-> **Chương:** Hợp đồng reflection — **Module:** Java 18 và các hợp đồng API còn áp dụng trên JDK hiện đại.  
-> **Đối tượng:** Người đã biết lớp, kế thừa và interface trong Java, muốn dùng reflection chính xác khi đọc API hoặc xây dựng công cụ.
+> **Chapter:** Reflection Contracts — **Module:** Java 18 and API contracts still applicable on modern JDKs.  
+> **Audience:** Readers who already know classes, inheritance, and interfaces in Java and want to use reflection accurately when reading APIs or building tools.
 
-## Bạn sẽ học được gì?
+## What will you learn?
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `Class.getMethod(...)` khi cần tìm **phương thức `public` có thể được tra cứu từ một kiểu**, kể cả phương thức khai báo ở superclass hoặc superinterface.
-2. Chọn `Class.getDeclaredMethod(...)` khi cần tìm **phương thức do chính lớp/interface đó khai báo**, bất kể là `public`, `protected`, package-private hay `private`.
-3. Dùng `Method.getDeclaringClass()` để xác định phương thức thật sự được khai báo ở đâu.
-4. Phân biệt **tìm thấy phương thức** với **được phép gọi phương thức** qua reflection.
-5. Hiểu vì sao các lời gọi có tên giống nhau vẫn nhận `NoSuchMethodException` khi kiểu tham số khác nhau.
+1. Choose `Class.getMethod(...)` when you need to find a **`public` method searchable from a type**, including methods declared in a superclass or superinterface.
+2. Choose `Class.getDeclaredMethod(...)` when you need to find a **method declared by that class/interface itself**, regardless of whether it is `public`, `protected`, package-private, or `private`.
+3. Use `Method.getDeclaringClass()` to determine where a method is actually declared.
+4. Distinguish between **finding a method** and **being permitted to invoke a method** via reflection.
+5. Understand why lookups with the same name still throw `NoSuchMethodException` when parameter types differ.
 
-Đây là hợp đồng của Java Reflection vẫn có hiệu lực trên JDK hiện đại. Chủ đề không dựa vào API Java đã bị loại bỏ hoặc hành vi chỉ có trên một phiên bản cũ.
+This is a Java Reflection contract that remains valid on modern JDKs. The topic does not rely on removed Java APIs or behavior specific to an old version.
 
-## 1. Hai câu hỏi khác nhau dẫn đến hai API khác nhau
+## 1. Two different questions lead to two different APIs
 
-Cho một `Class<?> type`:
+Given a `Class<?> type`:
 
 ```java
 Method publicMethod = type.getMethod("doWork", String.class);
 Method ownMethod    = type.getDeclaredMethod("doWork", String.class);
 ```
 
-Cùng nhận **tên phương thức** và danh sách **`Class<?>` của từng kiểu tham số**, nhưng hai phương thức dùng hai tiêu chí tìm kiếm khác nhau.
+Both take a **method name** and a list of **`Class<?>` for each parameter type**, but the two methods use two different search criteria.
 
-| Tiêu chí | `getMethod(name, parameterTypes)` | `getDeclaredMethod(name, parameterTypes)` |
+| Criterion | `getMethod(name, parameterTypes)` | `getDeclaredMethod(name, parameterTypes)` |
 | --- | --- | --- |
-| Phạm vi visibility | Chỉ phương thức `public` | Mọi mức truy cập: `public`, `protected`, package-private, `private` |
-| Phương thức khai báo ngay trong kiểu đang xét | Có, nếu `public` | Có, kể cả không `public` |
-| Phương thức `public` kế thừa từ superclass | Có | Không |
-| Phương thức `public` được kế thừa từ superinterface | Có, theo quy tắc kế thừa phương thức | Không |
-| Phương thức `private` khai báo ở superclass | Không | Không — phải tra cứu trên chính superclass |
-| Căn cứ tìm kiếm | Tập phương thức `public` có thể tìm từ kiểu đó | Chỉ các phương thức **khai báo trực tiếp** trong kiểu đó |
-| Khi không khớp | Ném `NoSuchMethodException` | Ném `NoSuchMethodException` |
+| Visibility scope | `public` methods only | All access levels: `public`, `protected`, package-private, `private` |
+| Method declared directly in the inspected type | Yes, if `public` | Yes, even if not `public` |
+| `public` method inherited from superclass | Yes | No |
+| `public` method inherited from superinterface | Yes, per method inheritance rules | No |
+| `private` method declared in superclass | No | No — must look up on the superclass itself |
+| Search basis | The set of `public` methods findable from that type | Only methods **declared directly** in that type |
+| When no match | Throws `NoSuchMethodException` | Throws `NoSuchMethodException` |
 
-**`declared` nghĩa là “được khai báo trực tiếp”, không có nghĩa là “được quyền truy cập”.** Vì thế một `private` method có thể được `getDeclaredMethod` tìm thấy nhưng lệnh `Method.invoke` từ nơi khác vẫn không được phép thực hiện.
+**`declared` means "directly declared," not "accessible."** Therefore, a `private` method can be found by `getDeclaredMethod`, yet calling `Method.invoke` from elsewhere is still not permitted.
 
-Tên và từng kiểu tham số phải khớp đúng với chữ ký phản chiếu; lookup không tự thực hiện chuyển kiểu, boxing, widening hay áp dụng đối số varargs như một lời gọi phương thức thông thường. Return type không được truyền vào hai API này.
+The name and each parameter type must match the reflective signature exactly; lookup does not automatically perform type conversion, boxing, widening, or varargs argument packing like a regular method call. Return types are not passed to these two APIs.
 
-## 2. Thí nghiệm: superclass, subclass và interface
+## 2. Experiment: superclass, subclass, and interface
 
-Ta tạo ba kiểu trong package `model` và một chương trình quan sát trong package `app`. Việc đặt chương trình ngoài package `model` giúp thể hiện rõ ranh giới truy cập đối với phương thức `private`.
+We create three types in package `model` and an observer program in package `app`. Placing the program outside package `model` clearly demonstrates the access boundary for `private` methods.
 
-Cấu trúc tệp:
+File structure:
 
 ```text
 reflection-demo/
@@ -64,7 +64,7 @@ package model;
 
 public class Parent {
     public String greet(String name) {
-        return "Xin chào, " + name;
+        return "Hello, " + name;
     }
 
     protected String protectedParent() {
@@ -109,7 +109,7 @@ public class Child extends Parent implements Tagged {
 }
 ```
 
-Ở đây `Child` không khai báo lại `greet(String)` và `tag()`; chúng đến từ `Parent` và `Tagged`. Ngược lại, `own()` và `secret()` được khai báo ngay trong `Child`.
+Here `Child` does not redeclare `greet(String)` or `tag()`; they come from `Parent` and `Tagged`. Conversely, `own()` and `secret()` are declared directly in `Child`.
 
 **`src/app/ReflectionContractsDemo.java`**
 
@@ -177,14 +177,14 @@ public final class ReflectionContractsDemo {
 }
 ```
 
-Từ thư mục `reflection-demo`, biên dịch và chạy bằng JDK hiện đại (tương thích Java 18 trở lên):
+From the `reflection-demo` directory, compile and run with a modern JDK (Java 18 or later):
 
 ```shell
 javac -encoding UTF-8 -d out src/model/Parent.java src/model/Tagged.java src/model/Child.java src/app/ReflectionContractsDemo.java
 java -cp out app.ReflectionContractsDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Child.getMethod(greet) -> Parent [public]
@@ -202,76 +202,76 @@ Parent.getDeclaredMethod(privateParent) -> Parent [private]
 Child.getMethod(helper) -> NoSuchMethodException
 Tagged.getMethod(helper) -> Tagged [public static]
 Child.getMethod(greet) -> NoSuchMethodException
-invoke greet -> Xin chào, Lan
+invoke greet -> Hello, Lan
 canAccess secret -> false
 ```
 
-Lần tra cứu `greet` cuối cùng thất bại vì đã hỏi `CharSequence.class` thay vì `String.class`, dù `String` là một `CharSequence`. Hai lớp không tương đương trong chữ ký phương thức.
+The final `greet` lookup fails because it asked for `CharSequence.class` instead of `String.class`, even though `String` is a `CharSequence`. The two classes are not equivalent in a method signature.
 
-### Đọc kết quả theo nguồn khai báo
+### Reading the results by declaration source
 
-- **`greet(String)`:** là `public` của `Parent` nên `Child.class.getMethod(...)` tìm thấy. `Child.class.getDeclaredMethod(...)` không tìm thấy vì `Child` không khai báo lại phương thức này.
-- **`own()`:** do `Child` khai báo và là `public` nên cả hai API đều tìm thấy.
-- **`secret()`:** do `Child` khai báo nhưng là `private`, vì thế chỉ `getDeclaredMethod` tìm thấy.
-- **`tag()`:** phương thức `default` `public` được kế thừa từ `Tagged` nên có mặt trong lookup `getMethod` trên `Child`.
-- **`protectedParent()`:** không phải `public`, và cũng không được `Child` khai báo; muốn xem khai báo phải tra cứu trên `Parent.class`.
-- **`privateParent()`:** không được kế thừa; `getDeclaredMethod` trên `Parent.class` mới tìm thấy.
-- **`helper()`:** phương thức `static` trong interface **không được lớp triển khai kế thừa**; hãy tìm trên chính `Tagged.class`.
+- **`greet(String)`:** is `public` on `Parent`, so `Child.class.getMethod(...)` finds it. `Child.class.getDeclaredMethod(...)` does not find it because `Child` does not redeclare this method.
+- **`own()`:** declared by `Child` and `public`, so both APIs find it.
+- **`secret()`:** declared by `Child` but `private`, so only `getDeclaredMethod` finds it.
+- **`tag()`:** a `public` `default` method inherited from `Tagged`, so it is present in `getMethod` lookup on `Child`.
+- **`protectedParent()`:** not `public`, and not declared by `Child`; to inspect its declaration, you must look up on `Parent.class`.
+- **`privateParent()`:** not inherited; `getDeclaredMethod` on `Parent.class` is required to find it.
+- **`helper()`:** `static` methods in an interface **are not inherited by implementing classes**; look it up on `Tagged.class` itself.
 
-## 3. Lược đồ tư duy: tìm theo API công khai hay theo nơi khai báo?
+## 3. Decision diagram: search by public API or by declaration site?
 
 ```mermaid
 flowchart TD
-    A["Cần tìm một phương thức theo tên và kiểu tham số"] --> B{"Cần public API gồm phương thức kế thừa?"}
-    B -- "Có" --> C["type.getMethod(name, parameterTypes)"]
-    B -- "Không: cần phương thức được khai báo tại type" --> D["type.getDeclaredMethod(name, parameterTypes)"]
-    C --> E{"Có public method khớp?"}
-    D --> F{"Có method do type trực tiếp khai báo và khớp?"}
-    E -- "Có" --> G["Nhận Method"]
-    F -- "Có" --> G
-    E -- "Không" --> H["NoSuchMethodException"]
-    F -- "Không" --> H
-    G --> I["Kiểm tra declaring class và quyền truy cập trước khi invoke"]
+    A["Need to find a method by name and parameter types"] --> B{"Need public API including inherited methods?"}
+    B -- "Yes" --> C["type.getMethod(name, parameterTypes)"]
+    B -- "No: need method declared on type" --> D["type.getDeclaredMethod(name, parameterTypes)"]
+    C --> E{"Matching public method?"}
+    D --> F{"Matching method directly declared by type?"}
+    E -- "Yes" --> G["Receive Method"]
+    F -- "Yes" --> G
+    E -- "No" --> H["NoSuchMethodException"]
+    F -- "No" --> H
+    G --> I["Check declaring class and access permission before invoke"]
 ```
 
-Nếu mục tiêu là **thống kê tất cả phương thức** thay vì tìm một chữ ký, hai API tương ứng là `getMethods()` và `getDeclaredMethods()`. Các phương thức dạng số nhiều trả về mảng và **không bảo đảm thứ tự**; hãy lọc/sắp xếp nếu cần báo cáo ổn định.
+If the goal is to **list all methods** rather than find a single signature, the corresponding APIs are `getMethods()` and `getDeclaredMethods()`. The plural methods return arrays and **do not guarantee ordering**; filter/sort them if you need stable reporting.
 
-### Bảng tình huống thường gặp
+### Common scenario table
 
-| Nhu cầu | Lựa chọn | Lý do |
+| Need | Choice | Reason |
 | --- | --- | --- |
-| Framework gọi endpoint `public` kế thừa từ base controller | `getMethod` | Quan tâm API công khai có thể tra cứu trên subclass |
-| Kiểm tra phương thức `private` trong chính lớp cần phân tích | `getDeclaredMethod` | Chỉ API `declared` tìm thấy phương thức không `public` |
-| Tìm phương thức `public` bị subclass override | Cả hai API đều có thể tìm thấy | Phương thức override là khai báo mới của subclass |
-| Tìm `public` method chỉ có ở superclass | `getMethod` trên subclass hoặc `getDeclaredMethod` trên superclass | Tùy cần tìm theo API kế thừa hay theo nơi khai báo |
-| Tìm `default` method từ interface mà lớp không override | `getMethod` trên lớp | Được kế thừa qua interface |
-| Tìm `static` method khai báo trong interface | Gọi trên `SomeInterface.class` | Interface static method không được lớp triển khai kế thừa |
+| Framework invoking a `public` endpoint inherited from a base controller | `getMethod` | Cares about the public API reachable on the subclass |
+| Inspecting a `private` method on the target class itself | `getDeclaredMethod` | Only `declared` APIs find non-`public` methods |
+| Finding a `public` method overridden by a subclass | Either API can find it | The overriding method is a new declaration in the subclass |
+| Finding a `public` method that only exists on a superclass | `getMethod` on subclass or `getDeclaredMethod` on superclass | Depends on whether searching by inherited API or declaration site |
+| Finding a `default` method from an interface not overridden by the class | `getMethod` on the class | Inherited via the interface |
+| Finding a `static` method declared in an interface | Call on `SomeInterface.class` | Interface static methods are not inherited by implementing classes |
 
-## 4. Tìm thấy chưa đồng nghĩa có quyền `invoke()`
+## 4. Finding does not mean permission to `invoke()`
 
-Cả `getMethod` và `getDeclaredMethod` **chỉ tìm và trả về đối tượng `Method`**. Khi thực thi `method.invoke(receiver, args)`, Java tiếp tục áp dụng kiểm soát truy cập.
+Both `getMethod` and `getDeclaredMethod` **only locate and return a `Method` object**. When executing `method.invoke(receiver, args)`, Java still enforces access control.
 
-Trong ví dụ, `app.ReflectionContractsDemo` tìm được `Child.secret()` bằng `getDeclaredMethod`, nhưng:
+In the example, `app.ReflectionContractsDemo` finds `Child.secret()` with `getDeclaredMethod`, yet:
 
 ```java
 Method secret = Child.class.getDeclaredMethod("secret");
 Child child = new Child();
 
 System.out.println(secret.canAccess(child)); // false
-// secret.invoke(child); // sẽ ném IllegalAccessException
+// secret.invoke(child); // throws IllegalAccessException
 ```
 
-Lý do là phương thức `secret()` thuộc quyền `private` của lớp khác, còn chương trình quan sát không có đặc quyền truy cập. Với phương thức instance, `Method.canAccess(obj)` dùng receiver phù hợp; với phương thức `static`, dùng `canAccess(null)`.
+The reason is that `secret()` is `private` to another class, and the observer program has no access privilege. For instance methods, `Method.canAccess(obj)` takes an appropriate receiver; for `static` methods, pass `canAccess(null)`.
 
-Trên JDK hiện đại có **strong encapsulation** của module. Việc gọi `setAccessible(true)` không phải một cách bảo đảm để vượt qua mọi ranh giới; nó có thể bị từ chối (ví dụ `InaccessibleObjectException`). `trySetAccessible()` có thể trả `false` khi không thể mở quyền truy cập. Nếu bạn viết framework, hãy thiết kế hợp đồng công khai hoặc cấu hình module phù hợp thay vì giả định mọi thành viên `private` đều gọi được.
+Modern JDKs enforce **strong encapsulation** for modules. Calling `setAccessible(true)` is not a guaranteed way to cross every boundary; it can be rejected (e.g., `InaccessibleObjectException`). `trySetAccessible()` can return `false` when access cannot be enabled. If you write a framework, design public contracts or appropriate module configurations instead of assuming every `private` member is callable.
 
-Đặc biệt, một phương thức có modifier `public` cũng không mặc nhiên gọi được từ **mọi module** nếu kiểu/package chứa nó không được xuất cho module gọi. `getMethod` xác định phạm vi tìm kiếm phương thức; quyền truy cập là bước đánh giá riêng.
+In particular, a method with the `public` modifier is also not automatically callable from **every module** if its containing type/package is not exported to the calling module. `getMethod` defines the method lookup scope; access permission is a separate evaluation step.
 
-## 5. Các bẫy dễ nhầm về chữ ký và kế thừa
+## 5. Common pitfalls with signatures and inheritance
 
-### 5.1. Kiểu tham số khớp chính xác, không áp dụng ép kiểu thông thường
+### 5.1. Parameter types match exactly, without normal conversions
 
-Ví dụ khai báo:
+Example declarations:
 
 ```java
 public void send(int count) { }
@@ -279,7 +279,7 @@ public void send(Integer count) { }
 public void collect(String... values) { }
 ```
 
-Khi tra cứu từ lớp chứa các phương thức trên:
+When looking up from the class containing these methods:
 
 ```java
 type.getMethod("send", int.class);          // send(int)
@@ -287,11 +287,11 @@ type.getMethod("send", Integer.class);      // send(Integer)
 type.getMethod("collect", String[].class);  // collect(String...)
 ```
 
-`type.getMethod("collect", String.class)` sẽ không tìm thấy vì varargs được biểu diễn bằng **tham số mảng** trong chữ ký phương thức. Tương tự, `List<String>` không có class token riêng: với tham số `List<String>`, tra cứu theo `List.class` do **type erasure**. Có thể dùng `Method.getGenericParameterTypes()` để kiểm tra generic type metadata khi cần.
+`type.getMethod("collect", String.class)` will not find the method because varargs are represented by an **array parameter** in the method signature. Similarly, `List<String>` has no separate class token: for a `List<String>` parameter, look up with `List.class` due to **type erasure**. You can use `Method.getGenericParameterTypes()` to inspect generic type metadata when needed.
 
-### 5.2. Kế thừa khác với khai báo lại
+### 5.2. Inheritance differs from redeclaration
 
-Nếu thêm vào `Child`:
+If you add to `Child`:
 
 ```java
 @Override
@@ -300,11 +300,11 @@ public String greet(String name) {
 }
 ```
 
-thì `Child.class.getDeclaredMethod("greet", String.class)` **sẽ tìm thấy**, vì lúc này `Child` trực tiếp khai báo một phương thức override. `getDeclaringClass()` của đối tượng `Method` tìm theo hai API cũng sẽ là `Child.class` cho chữ ký này.
+then `Child.class.getDeclaredMethod("greet", String.class)` **will find it**, because `Child` now directly declares an overriding method. `getDeclaringClass()` of the `Method` object found by either API will also be `Child.class` for this signature.
 
-### 5.3. Phương thức bridge và synthetic do compiler tạo
+### 5.3. Bridge and synthetic methods generated by the compiler
 
-Khi kế thừa generic hoặc override với return type hiệp biến, compiler có thể tạo **bridge method** để bảo đảm đa hình ở mức bytecode. Reflection có thể nhìn thấy các phương thức do compiler sinh ra trong `getDeclaredMethods()`, kể cả các method không xuất hiện nguyên văn trong mã nguồn. Để phân tích:
+When extending generic types or overriding with a covariant return type, the compiler may generate a **bridge method** to preserve polymorphism at the bytecode level. Reflection can observe compiler-generated methods in `getDeclaredMethods()`, including methods that do not appear verbatim in source code. To analyze them:
 
 ```java
 for (Method method : Child.class.getDeclaredMethods()) {
@@ -315,52 +315,52 @@ for (Method method : Child.class.getDeclaredMethods()) {
 }
 ```
 
-Đoạn này chỉ minh họa cách kiểm tra cờ; lớp `Child` trong thí nghiệm cơ bản không nhất thiết có bridge method. Khi viết bộ quét annotation hoặc generator, nên xét `isBridge()` và `isSynthetic()` theo mục đích, đồng thời không phụ thuộc thứ tự kết quả `getDeclaredMethods()`.
+This snippet only illustrates checking flags; the `Child` class in the basic experiment does not necessarily have bridge methods. When writing annotation scanners or generators, inspect `isBridge()` and `isSynthetic()` according to your purpose, and do not depend on the order of `getDeclaredMethods()` results.
 
-### 5.4. `getMethod` không bao gồm tất cả member nhìn thấy từ mã nguồn
+### 5.4. `getMethod` does not cover every member visible in source code
 
-Đối tượng `Class` cũng cung cấp API riêng cho **constructor** (`getConstructor`/`getDeclaredConstructor`) và **field** (`getField`/`getDeclaredField`). Các API `getMethod`/`getDeclaredMethod` chỉ tìm **method**. Bản thân `static` method khai báo trong interface cũng không được kế thừa vào lớp triển khai, như ví dụ `Tagged.helper()`.
+`Class` also provides dedicated APIs for **constructors** (`getConstructor`/`getDeclaredConstructor`) and **fields** (`getField`/`getDeclaredField`). The `getMethod`/`getDeclaredMethod` APIs only search for **methods**. Likewise, `static` methods declared in interfaces are not inherited by implementing classes, as shown with `Tagged.helper()`.
 
-## 6. Quy trình lựa chọn API trong dự án thực tế
+## 6. Workflow for choosing APIs in real projects
 
-Khi xử lý API bằng reflection:
+When handling APIs via reflection:
 
-1. **Xác định câu hỏi:** Bạn đang dùng lớp như một **kiểu cung cấp API công khai** hay muốn đọc **các khai báo vật lý trên chính lớp đó**?
-2. **Chọn đúng API:** `getMethod` cho `public` có kế thừa; `getDeclaredMethod` cho member khai báo trực tiếp ở kiểu đang xét.
-3. **Đưa vào đúng kiểu tham số:** dùng `int.class`, `String.class`, `String[].class`… theo khai báo thực tế sau erasure.
-4. **Đọc nguồn:** in `method.getDeclaringClass()`, `getModifiers()`, `isBridge()`, `isSynthetic()` để lý giải kết quả.
-5. **Kiểm tra quyền truy cập trước khi invoke:** `canAccess` và hợp đồng module/package phải phù hợp.
-6. **Phân loại lỗi chính xác:** `NoSuchMethodException` là **không tìm thấy chữ ký theo phạm vi API**; `IllegalAccessException` thường là **tìm thấy nhưng không có quyền gọi**; lỗi được ném từ chính method khi `invoke` có thể được bọc trong `InvocationTargetException`.
+1. **Identify the question:** Are you treating the class as a **type providing a public API**, or do you want to read **the physical declarations on that class itself**?
+2. **Choose the right API:** `getMethod` for `public` including inherited methods; `getDeclaredMethod` for members declared directly on the target type.
+3. **Pass the exact parameter types:** use `int.class`, `String.class`, `String[].class`, etc., matching the actual erased declaration.
+4. **Check the origin:** print `method.getDeclaringClass()`, `getModifiers()`, `isBridge()`, and `isSynthetic()` to interpret the result.
+5. **Check access before invoking:** `canAccess` and module/package contracts must align.
+6. **Classify errors accurately:** `NoSuchMethodException` means **signature not found within the API's search scope**; `IllegalAccessException` usually means **found but lacking permission to invoke**; errors thrown by the method itself during `invoke` may be wrapped in `InvocationTargetException`.
 
-Ví dụ: Một thư viện muốn gọi `public void process(Request)` của một controller, kể cả khi controller kế thừa từ base class, nên chọn `controllerType.getMethod("process", Request.class)`. Một bộ kiểm tra quy ước khai báo yêu cầu mọi controller tự khai báo `validate()` lại cần `getDeclaredMethod("validate")` trên từng controller.
+Example: A library wanting to call `public void process(Request)` on a controller, even when the controller inherits it from a base class, should choose `controllerType.getMethod("process", Request.class)`. A convention checker requiring every controller to declare its own `validate()` needs `getDeclaredMethod("validate")` on each controller.
 
-## 7. Tự kiểm tra
+## 7. Self-check
 
-**Câu 1.** `Base` khai báo `public void ping()`, `Derived extends Base` không override. `Derived.class.getMethod("ping")` và `Derived.class.getDeclaredMethod("ping")` khác nhau thế nào?
+**Q1.** `Base` declares `public void ping()`, and `Derived extends Base` does not override it. How do `Derived.class.getMethod("ping")` and `Derived.class.getDeclaredMethod("ping")` differ?
 
-> `getMethod` tìm thấy `Base.ping()`; `getDeclaredMethod` ném `NoSuchMethodException` vì `Derived` không trực tiếp khai báo `ping()`.
+> `getMethod` finds `Base.ping()`; `getDeclaredMethod` throws `NoSuchMethodException` because `Derived` does not directly declare `ping()`.
 
-**Câu 2.** `Derived` khai báo `private void reset()`. API nào tìm thấy, và có chắc gọi được không?
+**Q2.** `Derived` declares `private void reset()`. Which API finds it, and is it guaranteed to be callable?
 
-> `getDeclaredMethod("reset")` tìm thấy; `getMethod("reset")` không tìm thấy. Việc invoke còn phải qua kiểm tra quyền truy cập.
+> `getDeclaredMethod("reset")` finds it; `getMethod("reset")` does not. Invoking it still has to pass access-control checks.
 
-**Câu 3.** Tại sao `getMethod("run", Integer.class)` không tìm thấy method khai báo `run(int)` dù một lời gọi Java thông thường có thể boxing/unboxing?
+**Q3.** Why does `getMethod("run", Integer.class)` fail to find a method declared as `run(int)`, even though a normal Java call can perform boxing/unboxing?
 
-> Reflection method lookup so sánh kiểu tham số theo chữ ký runtime; `Integer.class` và `int.class` là hai kiểu khác nhau.
+> Reflection method lookup compares parameter types by runtime signature; `Integer.class` and `int.class` are two different types.
 
-**Câu 4.** Một `default` method của interface không bị override trong lớp triển khai có thể tìm bằng API nào trên lớp đó?
+**Q4.** Which API on an implementing class can find an interface `default` method that the class does not override?
 
-> `getMethod` có thể tìm method `public` được kế thừa từ interface; `getDeclaredMethod` trên lớp triển khai không tìm thấy vì lớp không khai báo trực tiếp.
+> `getMethod` can find the `public` method inherited from the interface; `getDeclaredMethod` on the implementing class will not find it because the class does not declare it directly.
 
-**Câu 5.** `getDeclaredMethod` trả về `Method` có `private` modifier. Vì sao `invoke` vẫn có thể thất bại?
+**Q5.** `getDeclaredMethod` returns a `Method` with the `private` modifier. Why can `invoke` still fail?
 
-> Bởi tìm kiếm và quyền truy cập là hai hợp đồng khác nhau. Có thể gặp `IllegalAccessException` nếu caller không được phép truy cập; module encapsulation cũng giới hạn việc mở truy cập.
+> Because lookup and access permission are two separate contracts. You can get `IllegalAccessException` if the caller is not permitted to access it; module encapsulation also restricts opening access.
 
-## Tài liệu API để đối chiếu trên JDK đang dùng
+## API documentation for cross-checking on your JDK
 
-- [Oracle Java SE API — `Class.getMethod(String, Class<?>...)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getMethod(java.lang.String,java.lang.Class...)): tìm phương thức `public` theo chữ ký.
-- [Oracle Java SE API — `Class.getDeclaredMethod(String, Class<?>...)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getDeclaredMethod(java.lang.String,java.lang.Class...)): tìm method được khai báo trực tiếp, mọi mức truy cập.
-- [Oracle Java SE API — `Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `getDeclaringClass()`, `isBridge()`, `invoke()` và `getGenericParameterTypes()`.
-- [Oracle Java SE API — `AccessibleObject`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `canAccess()`, `trySetAccessible()` và quyền reflective access.
+- [Oracle Java SE API — `Class.getMethod(String, Class<?>...)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getMethod(java.lang.String,java.lang.Class...)): find a `public` method by signature.
+- [Oracle Java SE API — `Class.getDeclaredMethod(String, Class<?>...)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getDeclaredMethod(java.lang.String,java.lang.Class...)): find a directly declared method, any access level.
+- [Oracle Java SE API — `Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `getDeclaringClass()`, `isBridge()`, `invoke()`, and `getGenericParameterTypes()`.
+- [Oracle Java SE API — `AccessibleObject`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `canAccess()`, `trySetAccessible()`, and reflective access permissions.
 
-**Ghi nhớ:** Hãy hỏi **“muốn tìm API `public` có kế thừa?”** hoặc **“muốn tìm khai báo nằm trực tiếp trên kiểu này?”** trước khi chọn phương thức reflection. Sau khi tìm được `Method`, kiểm tra riêng khả năng truy cập và gọi phương thức.
+**Remember:** Ask **"do I want the `public` API including inherited methods?"** or **"do I want declarations located directly on this type?"** before picking a reflection lookup method. After finding the `Method`, verify accessibility and invoke separately.

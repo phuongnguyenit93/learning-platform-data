@@ -1,77 +1,77 @@
-# Tham chiếu phương thức instance qua tên kiểu trong Java (TypeName::instanceMethod)
+# Unbound Instance Method References via Type Name in Java (`TypeName::instanceMethod`)
 
-Trong Java, **method reference** cho phép dùng tên phương thức như một cách viết ngắn gọn cho lambda khi đã có một phương thức phù hợp với functional interface đích. Một dạng quan trọng là **tham chiếu phương thức instance thông qua tên kiểu**: `TypeName::instanceMethod` (còn gọi là *unbound instance method reference*, hay *tham chiếu instance chưa gắn với đối tượng cụ thể*).
+In Java, a **method reference** lets you use a method name as a concise shorthand for a lambda when an existing method matches the target functional interface. An important form is the **instance method reference via a type name**: `TypeName::instanceMethod` (also called an *unbound instance method reference*).
 
-Khác với `someObject::method`, dạng `String::length` **không cố định một đối tượng `String` ngay khi tạo method reference**. Thay vào đó, đối tượng sẽ được cung cấp **khi functional interface được gọi**. Trong trường hợp phương thức được chọn là phương thức instance, **tham số đầu tiên của phương thức trừu tượng duy nhất (SAM)** đóng vai trò *receiver*; các tham số SAM tiếp theo trở thành đối số thật của phương thức instance.
+Unlike `someObject::method`, the form `String::length` **does not fix a `String` object when the method reference is created**. Instead, the object is supplied **when the functional interface is invoked**. When the selected method is an instance method, **the first parameter of the single abstract method (SAM)** acts as the *receiver*; subsequent SAM parameters become the actual arguments of the instance method.
 
-Ví dụ cốt lõi:
+Core example:
 
 ```java
 Function<String, Integer> length = String::length;
 int result = length.apply("Java"); // 4
 ```
 
-Lời gọi `length.apply("Java")` có ý nghĩa tương đương `"Java".length()`. Đây là cú pháp từ Java 8 và vẫn còn hiệu lực trong Java hiện đại.
+The call `length.apply("Java")` is equivalent in meaning to `"Java".length()`. This syntax has existed since Java 8 and remains valid in modern Java.
 
-> **Ghi nhớ nhanh:** Với phương thức instance không có tham số `T::m`, functional interface cần có một tham số đầu tiên tương thích với receiver `T`. Với phương thức instance có `k` tham số, functional interface thường cần **`k + 1` tham số**: một receiver và `k` đối số. Quy tắc này áp dụng khi quá trình phân giải thực sự chọn phương thức instance; dạng `TypeName::method` cũng có thể tham chiếu phương thức `static` nếu ngữ cảnh phù hợp.
+> **Quick note:** For a zero-parameter instance method `T::m`, the functional interface needs a first parameter compatible with receiver `T`. For an instance method with `k` parameters, the functional interface typically needs **`k + 1` parameters**: one receiver and `k` arguments. This rule applies when resolution actually selects an instance method; the `TypeName::method` syntax can also reference a `static` method if the context fits.
 
-## 1. Cấu trúc cú pháp và vai trò receiver
+## 1. Syntax Structure and Receiver Role
 
-Xét lớp `String` có phương thức instance `int length()`. Khi viết:
+Consider class `String` with instance method `int length()`. When writing:
 
 ```java
 Function<String, Integer> length = String::length;
 ```
 
-Compiler nhìn vào **kiểu đích** `Function<String,Integer>`, với SAM `Integer apply(String value)`, và thấy rằng tham số `String` này có thể làm receiver cho `String.length()`. Vì `length()` trả `int`, Java có thể tự boxing kết quả thành `Integer` để phù hợp `Function`.
+The compiler examines the **target type** `Function<String,Integer>`, whose SAM is `Integer apply(String value)`, and sees that this `String` parameter can serve as the receiver for `String.length()`. Because `length()` returns `int`, Java can automatically box the result into `Integer` to match `Function`.
 
-Dạng lambda tương đương về ý nghĩa:
+Semantically equivalent lambda form:
 
 ```java
 Function<String, Integer> length = value -> value.length();
 ```
 
-Hai cách này đều tạo callback nhận **một `String`**, không tạo callback nhận số nguyên ngay lập tức. Phần thân chỉ được gọi khi thực hiện `apply`.
+Both produce a callback taking **one `String`**, rather than creating a callback returning an integer immediately. The body only runs when `apply` is invoked.
 
-### 1.1. Công thức tổng quát
+### 1.1. General Formula
 
-Nếu phương thức instance có dạng minh họa:
+If an instance method has the illustrative form:
 
 ```java
 R method(A arg1, B arg2)
 ```
 
-Đây chỉ là **chữ ký mô tả**, không phải method có thể đặt độc lập vào tệp Java; `R`, `A` và `B` là các kiểu giả định.
+This is only a **descriptive signature**, not a method you can place standalone in a Java file; `R`, `A`, and `B` are hypothetical types.
 
-Với unbound method reference `T::method`, một SAM tương thích sẽ có các tham số theo thứ tự:
+For an unbound method reference `T::method`, a compatible SAM has parameters in order:
 
 ```text
 SAM:    (T receiver, A arg1, B arg2) -> R
-Gọi:    receiver.method(arg1, arg2)
+Call:   receiver.method(arg1, arg2)
 ```
 
-Vì vậy:
+Therefore:
 
-- Phương thức instance **không có đối số** thường ánh xạ sang `Function<T,R>` (hoặc `ToIntFunction<T>` nếu kết quả là `int`).
-- Phương thức instance **có một đối số** thường ánh xạ sang `BiFunction<T,A,R>` hoặc `BiPredicate<T,A>` nếu trả `boolean`.
-- Phương thức instance **có hai đối số** cần một functional interface có ba tham số phù hợp; `java.util.function` không có loại `TriFunction` tổng quát.
-- Nếu phương thức instance **trả `void`**, SAM có thể chọn các loại như `Consumer<T>` (không có đối số ngoài receiver) hoặc `BiConsumer<T,A>` (một đối số ngoài receiver).
+- An instance method **with no arguments** typically maps to `Function<T,R>` (or `ToIntFunction<T>` if the result is `int`).
+- An instance method **with one argument** typically maps to `BiFunction<T,A,R>` or `BiPredicate<T,A>` if returning `boolean`.
+- An instance method **with two arguments** requires a functional interface with three compatible parameters; `java.util.function` does not include a general `TriFunction`.
+- If the instance method **returns `void`**, the SAM can be chosen from types like `Consumer<T>` (no arguments beyond receiver) or `BiConsumer<T,A>` (one argument beyond receiver).
 
-Chọn interface phải dựa vào **kiểu và số tham số thực tế**, không đếm mỗi số đối số đặt trong dấu ngoặc của phương thức instance rồi quên receiver.
+Choosing an interface must be based on **actual parameter types and counts**, rather than counting only the arguments inside the instance method's parentheses and forgetting the receiver.
 
-### 1.2. Phân biệt ba dạng thường thấy
+### 1.2. Distinguishing Three Common Forms
 
-| Cách viết | Đối tượng receiver đến từ đâu? | Ví dụ với kiểu đích |
+| Syntax | Where does the receiver object come from? | Example with target type |
 | --- | --- | --- |
-| `TypeName::instanceMethod` | Tham số đầu tiên của SAM tại lúc gọi | `Function<String,Integer> f = String::length` |
-| `expression::instanceMethod` | Giá trị của `expression` được xác định khi tạo tham chiếu | `Supplier<Integer> f = text::length` |
-| `TypeName::staticMethod` | Không có receiver instance; SAM cung cấp các đối số của static method | `Function<String,Integer> f = Integer::parseInt` |
+| `TypeName::instanceMethod` | First parameter of SAM at invocation time | `Function<String,Integer> f = String::length` |
+| `expression::instanceMethod` | Value of `expression` determined when creating the reference | `Supplier<Integer> f = text::length` |
+| `TypeName::staticMethod` | No receiver instance; SAM supplies static method arguments | `Function<String,Integer> f = Integer::parseInt` |
 
-Các dạng cùng sử dụng dấu `::` nhưng có cơ chế khác nhau. Riêng bài này tập trung vào **trường hợp thứ nhất**, không đồng nhất nó với tham chiếu tới static method.
+These forms all use `::` yet operate via different mechanisms. This lesson focuses specifically on the **first case**, avoiding conflating it with static method references.
 
-## 2. Ví dụ cơ bản: receiver xuất hiện tại lúc gọi
+## 2. Basic Examples: The Receiver Appears at Invocation Time
 
-### 2.1. Không có đối số ngoài receiver: `String::trim`
+### 2.1. No Arguments Beyond Receiver: `String::trim`
 
 ```java
 Function<String, String> trim = String::trim;
@@ -80,19 +80,19 @@ System.out.println(trim.apply("  Java  "));   // Java
 System.out.println(trim.apply("  Lambda "));  // Lambda
 ```
 
-Đoạn code minh họa cần `import java.util.function.Function;`. Mỗi lần gọi `apply`, chuỗi được truyền vào trở thành receiver cho `trim()`. Vì vậy, **cùng một** biến `trim` có thể dùng với nhiều chuỗi khác nhau.
+This illustrative snippet requires `import java.util.function.Function;`. On each call to `apply`, the passed string becomes the receiver for `trim()`. Thus, **the exact same** `trim` variable can be used with different strings.
 
-Lambda tương đương:
+Equivalent lambda:
 
 ```java
 Function<String, String> trim = text -> text.trim();
 ```
 
-Lưu ý API: `String.trim()` vẫn được hỗ trợ, nhưng nó dùng quy tắc khoảng trắng lịch sử theo ký tự không lớn hơn U+0020. Khi muốn loại bỏ khoảng trắng theo định nghĩa `Character.isWhitespace`, có thể cân nhắc `String.strip()` (Java 11+) tùy yêu cầu nghiệp vụ. Dạng unbound tương ứng là `String::strip`, với `Function<String,String>`. Không nên đánh đồng `trim` và `strip` trong mọi dữ liệu Unicode.
+API note: `String.trim()` is still supported, though it uses historical whitespace rules for characters at or below U+0020. When you want to remove whitespace as defined by `Character.isWhitespace`, consider `String.strip()` (Java 11+) depending on business requirements. The corresponding unbound form is `String::strip` with `Function<String,String>`. Do not equate `trim` and `strip` across all Unicode data.
 
-### 2.2. Một đối số ngoài receiver: `String::startsWith`
+### 2.2. One Argument Beyond Receiver: `String::startsWith`
 
-`String.startsWith(String prefix)` là phương thức instance nhận một `String` và trả `boolean`. Tham chiếu chưa gắn receiver cần **hai đối số ở SAM**:
+`String.startsWith(String prefix)` is an instance method taking one `String` and returning `boolean`. The unbound reference requires **two arguments in the SAM**:
 
 ```java
 BiPredicate<String, String> startsWith = String::startsWith;
@@ -100,18 +100,18 @@ BiPredicate<String, String> startsWith = String::startsWith;
 boolean ok = startsWith.test("Java Lambda", "Java"); // true
 ```
 
-Tương đương:
+Equivalent:
 
 ```java
 BiPredicate<String, String> startsWith =
         (text, prefix) -> text.startsWith(prefix);
 ```
 
-Phân tích: tham số thứ nhất `"Java Lambda"` là receiver; tham số thứ hai `"Java"` là prefix được chuyển vào `startsWith(prefix)`. `BiPredicate` có SAM `boolean test(T first, U second)`, nên kiểu trả về primitive `boolean` là phù hợp.
+Breakdown: the first parameter `"Java Lambda"` is the receiver; the second parameter `"Java"` is the prefix passed to `startsWith(prefix)`. `BiPredicate` has SAM `boolean test(T first, U second)`, so the primitive `boolean` return type matches.
 
-### 2.3. Một đối số ngoài receiver, có kết quả khác: `String::substring`
+### 2.3. One Argument Beyond Receiver, Different Result Type: `String::substring`
 
-`String.substring(int beginIndex)` nhận một chỉ số bắt đầu rồi trả `String`:
+`String.substring(int beginIndex)` takes a start index and returns a `String`:
 
 ```java
 BiFunction<String, Integer, String> suffix = String::substring;
@@ -119,20 +119,20 @@ BiFunction<String, Integer, String> suffix = String::substring;
 String value = suffix.apply("lambda", 2); // mbda
 ```
 
-Tương đương:
+Equivalent:
 
 ```java
 BiFunction<String, Integer, String> suffix =
         (text, beginIndex) -> text.substring(beginIndex);
 ```
 
-Ở đây `Integer` trong `BiFunction` được unboxing thành `int` cho `substring(int)`. Nếu chỉ số không hợp lệ, `StringIndexOutOfBoundsException` có thể phát sinh khi gọi `apply`.
+Here `Integer` in `BiFunction` is unboxed to `int` for `substring(int)`. If the index is invalid, `StringIndexOutOfBoundsException` may be thrown when `apply` is called.
 
-Không thể gán đơn giản `String::substring` cho `Function<String,String>` để compiler tự tìm ra chỉ số bắt đầu; `String.substring` không có phiên bản không tham số. Nếu cần luôn cắt từ vị trí 2, lambda `text -> text.substring(2)` diễn đạt ý định đó tốt hơn.
+You cannot simply assign `String::substring` to `Function<String,String>` expecting the compiler to invent a start index; `String.substring` has no zero-argument version. If you always want to slice from index 2, a lambda `text -> text.substring(2)` expresses that intent better.
 
-### 2.4. Hai đối tượng cùng kiểu: `String::compareToIgnoreCase`
+### 2.4. Two Objects of the Same Type: `String::compareToIgnoreCase`
 
-`String.compareToIgnoreCase(String anotherString)` trả giá trị `int` theo quy tắc so sánh của API. Có thể đưa vào `Comparator<String>` vì SAM `compare(a,b)` nhận hai chuỗi:
+`String.compareToIgnoreCase(String anotherString)` returns an `int` per the API's comparison rules. It can be assigned to `Comparator<String>` because SAM `compare(a,b)` takes two strings:
 
 ```java
 Comparator<String> ignoreCase = String::compareToIgnoreCase;
@@ -140,17 +140,17 @@ Comparator<String> ignoreCase = String::compareToIgnoreCase;
 int result = ignoreCase.compare("java", "JAVA"); // 0
 ```
 
-Tương đương `(a,b) -> a.compareToIgnoreCase(b)`. `a` làm receiver, `b` là tham số truyền vào. Với trường hợp so sánh không phân biệt hoa thường đơn giản, `String.CASE_INSENSITIVE_ORDER` cũng là comparator có sẵn; chọn công cụ dễ đọc và phù hợp hợp đồng sắp xếp của ứng dụng.
+Equivalent to `(a,b) -> a.compareToIgnoreCase(b)`. `a` serves as the receiver, and `b` is the passed parameter. For simple case-insensitive comparison, `String.CASE_INSENSITIVE_ORDER` is also a built-in comparator; choose the tool that is readable and matches your application's sorting contract.
 
-Không nên suy đoán các phép so sánh chuỗi kiểu này đáp ứng mọi yêu cầu sắp xếp theo ngôn ngữ tự nhiên hoặc collation đặc thù. Khi cần quy tắc ngôn ngữ, cần thiết kế và kiểm tra chính sách locale tương ứng.
+Do not assume string comparisons of this kind satisfy every natural-language sorting or specific collation requirement. When linguistic rules are needed, design and verify an appropriate locale policy.
 
-## 3. Interface và collection cũng có thể cung cấp unbound method reference
+## 3. Interfaces and Collections Can Also Provide Unbound Method References
 
-Tên kiểu trong `TypeName::instanceMethod` không nhất thiết là lớp concrete. Nó có thể là **interface** khai báo phương thức instance.
+The type name in `TypeName::instanceMethod` does not have to be a concrete class. It can be an **interface** declaring an instance method.
 
 ### 3.1. `List::size`
 
-`List` khai báo `int size()`. Ta có thể viết:
+`List` declares `int size()`. You can write:
 
 ```java
 ToIntFunction<List<String>> count = List::size;
@@ -158,13 +158,13 @@ ToIntFunction<List<String>> count = List::size;
 int n = count.applyAsInt(Arrays.asList("a", "b", "c")); // 3
 ```
 
-Đoạn này cần import `List`, `Arrays`, `ToIntFunction`. `List::size` lấy `List<String>` được truyền vào làm receiver. `ToIntFunction<T>` có SAM `int applyAsInt(T value)`, tránh boxing kết quả thành `Integer` so với `Function<List<String>, Integer>`.
+This snippet requires importing `List`, `Arrays`, and `ToIntFunction`. `List::size` takes the passed `List<String>` as receiver. `ToIntFunction<T>` has SAM `int applyAsInt(T value)`, avoiding boxing the result to `Integer` compared to `Function<List<String>, Integer>`.
 
-Việc dùng `List` ở bên trái dấu `::` giúp callback hoạt động với các implementation của `List` khi chúng đáp ứng hợp đồng này. Không cần biết receiver cụ thể là `ArrayList` hay implementation khác.
+Using `List` on the left of `::` allows the callback to work with any `List` implementation meeting this contract. There is no need to know whether the concrete receiver is `ArrayList` or another implementation.
 
 ### 3.2. `CharSequence::length`
 
-`CharSequence` là interface có phương thức instance `int length()`. Có thể dùng:
+`CharSequence` is an interface with instance method `int length()`. You can use:
 
 ```java
 ToIntFunction<CharSequence> length = CharSequence::length;
@@ -172,56 +172,56 @@ ToIntFunction<CharSequence> length = CharSequence::length;
 int n = length.applyAsInt(new StringBuilder("abcd")); // 4
 ```
 
-Đây là một ví dụ quan trọng: **receiver không cần đúng bằng một lớp cụ thể được nhắc trong kiểu đích**; nó chỉ cần là đối tượng tương thích với kiểu interface mà phương thức được tham chiếu. `StringBuilder` implements `CharSequence` nên hoạt động bình thường.
+This is an important example: **the receiver does not have to match a single concrete class mentioned in a narrow type**; it only needs to be an object compatible with the interface type whose method is referenced. `StringBuilder` implements `CharSequence`, so it works normally.
 
-### 3.3. `StringBuilder::append`: receiver bị biến đổi
+### 3.3. `StringBuilder::append`: Mutated Receiver
 
-`StringBuilder.append(String value)` trả về `StringBuilder`, nhưng cũng thay đổi nội dung đối tượng receiver. Ví dụ:
+`StringBuilder.append(String value)` returns `StringBuilder`, while also mutating the receiver object's contents. For example:
 
 ```java
 BiConsumer<StringBuilder, String> append = StringBuilder::append;
 
 StringBuilder builder = new StringBuilder("A");
 append.accept(builder, "B");
-// builder.toString() là "AB".
+// builder.toString() is "AB".
 ```
 
-`BiConsumer.accept` có kết quả `void`; trong trường hợp này giá trị trả về của `append` được bỏ qua, còn tác dụng phụ lên `builder` vẫn xảy ra. **Method reference không biến phương thức có side effect thành hàm thuần**, không tự sao chép receiver, và không tự đồng bộ để dùng an toàn giữa các thread.
+`BiConsumer.accept` has a `void` result; in this case the return value of `append` is ignored, while the side effect on `builder` still occurs. **A method reference does not turn a side-effectful method into a pure function**, does not automatically copy the receiver, and does not automatically synchronize it for thread-safe use.
 
-Lưu ý `StringBuilder` có nhiều overload của `append`; compiler chọn phương thức tương thích dựa trên SAM `(StringBuilder, String) -> void`. Ở trường hợp khác, overload có thể khiến code khó hiểu hoặc nhập nhằng, nên đôi khi lambda tường minh dễ bảo trì hơn.
+Note that `StringBuilder` has many `append` overloads; the compiler selects a compatible method based on the SAM `(StringBuilder, String) -> void`. In other cases, overloads can make code hard to read or ambiguous, so an explicit lambda is sometimes easier to maintain.
 
-## 4. Sơ đồ ánh xạ SAM và phương thức instance
+## 4. Mapping Diagram Between SAM and Instance Method
 
-Để tránh nhầm thứ tự, hãy ghi ra hai chữ ký:
+To avoid mixing up order, write out the two signatures:
 
 ```text
-Phương thức instance:  R T.method(A value)
-SAM cần tương thích:   R apply(T receiver, A value)
+Instance method:  R T.method(A value)
+Compatible SAM:   R apply(T receiver, A value)
 
-Gọi SAM:
+Calling SAM:
   callback.apply(object, arg)
 
-Có hiệu quả tương đương:
+Effective equivalent:
   object.method(arg)
 ```
 
-So sánh nhanh:
+Quick comparison:
 
-| Method reference | Interface đích hợp lệ | Receiver | Đối số phương thức | Kết quả |
+| Method reference | Valid target interface | Receiver | Method arguments | Result |
 | --- | --- | --- | --- | --- |
-| `String::length` | `Function<String,Integer>` | `String` tham số 1 | Không có | `Integer` (boxing từ `int`) |
-| `String::isEmpty` | `Predicate<String>` | `String` tham số 1 | Không có | `boolean` |
-| `String::trim` | `UnaryOperator<String>` | `String` tham số 1 | Không có | `String` |
-| `String::startsWith` | `BiPredicate<String,String>` | `String` tham số 1 | Prefix tham số 2 | `boolean` |
-| `String::substring` | `BiFunction<String,Integer,String>` | `String` tham số 1 | Index tham số 2 | `String` |
-| `List::size` | `ToIntFunction<List<String>>` | `List<String>` tham số 1 | Không có | `int` |
-| `String::compareToIgnoreCase` | `Comparator<String>` | `String` tham số 1 | Chuỗi tham số 2 | `int` |
+| `String::length` | `Function<String,Integer>` | `String` param 1 | None | `Integer` (boxed from `int`) |
+| `String::isEmpty` | `Predicate<String>` | `String` param 1 | None | `boolean` |
+| `String::trim` | `UnaryOperator<String>` | `String` param 1 | None | `String` |
+| `String::startsWith` | `BiPredicate<String,String>` | `String` param 1 | Prefix param 2 | `boolean` |
+| `String::substring` | `BiFunction<String,Integer,String>` | `String` param 1 | Index param 2 | `String` |
+| `List::size` | `ToIntFunction<List<String>>` | `List<String>` param 1 | None | `int` |
+| `String::compareToIgnoreCase` | `Comparator<String>` | `String` param 1 | String param 2 | `int` |
 
-Một phương thức instance đôi khi có thể được đưa vào SAM trả `void` dù phương thức thật có kết quả, **nếu kết quả bị bỏ đi** và ngữ cảnh cho phép, như `StringBuilder::append` với `BiConsumer`. Điều này không áp dụng một cách máy móc cho mọi kiểu dữ liệu hoặc mọi overload.
+An instance method can sometimes fit a `void`-returning SAM even when the actual method returns a value, **if the result is discarded** and context permits, like `StringBuilder::append` with `BiConsumer`. This does not apply mechanically to every data type or overload.
 
-## 5. Unbound khác bound reference ở thời điểm gắn receiver
+## 5. Unbound Differs from Bound Reference in Receiver Binding Time
 
-Xét hai callback:
+Consider two callbacks:
 
 ```java
 String text = "Java";
@@ -235,48 +235,48 @@ int b = unbound.apply("ABC"); // 3
 
 **Bound reference `text::length`:**
 
-- Receiver là đối tượng mà `text` đang tham chiếu **tại thời điểm tạo callback**.
-- SAM `Supplier.get()` không cần tham số receiver.
-- Những lần gọi sau tiếp tục dùng receiver đã giữ; với đối tượng mutable, nội dung của đối tượng có thể thay đổi, nhưng đó vẫn là cùng đối tượng được giữ.
+- The receiver is the object `text` references **at callback creation time**.
+- SAM `Supplier.get()` requires no receiver parameter.
+- Subsequent calls continue using the retained receiver; for mutable objects, the object's contents may change, yet it remains the same retained object.
 
 **Unbound reference `String::length`:**
 
-- Không cố định một chuỗi cụ thể trong callback.
-- SAM `Function.apply(String text)` cung cấp receiver **mỗi lần gọi**.
-- Có thể dùng một callback với nhiều chuỗi khác nhau.
+- Does not fix a specific string inside the callback.
+- SAM `Function.apply(String text)` provides the receiver **on every invocation**.
+- One callback can be used with many different strings.
 
-### 5.1. So sánh tình huống null
+### 5.1. Comparing Null Scenarios
 
-Điểm khác biệt quan trọng là **thời điểm xảy ra lỗi nếu receiver bằng null**.
+An important difference is **when an error occurs if the receiver is null**.
 
 ```java
 Function<String, Integer> unbound = String::length;
 
 try {
-    unbound.apply(null); // Receiver null tại thời điểm gọi.
+    unbound.apply(null); // Null receiver at invocation time.
 } catch (NullPointerException ex) {
-    System.out.println("NPE khi gọi");
+    System.out.println("NPE on invocation");
 }
 ```
 
-Với bound reference:
+With a bound reference:
 
 ```java
 String missing = null;
 
-// Việc đánh giá biểu thức method reference này tự ném NPE.
+// Evaluating this method reference expression itself throws NPE.
 // Supplier<Integer> invalid = missing::length;
 ```
 
-**Bound method reference kiểm tra biểu thức receiver ngay khi tạo tham chiếu.** Trong khi đó `TypeName::instanceMethod` không có biểu thức receiver để kiểm tra lúc tạo; null receiver được phát hiện khi callback cố gọi phương thức instance. Cả hai không cung cấp cơ chế xử lý null tự động.
+**A bound method reference checks the receiver expression immediately when creating the reference.** Meanwhile, `TypeName::instanceMethod` has no receiver expression to check at creation time; a null receiver is detected when the callback attempts to invoke the instance method. Neither provides automatic null handling.
 
-Đừng nhầm với `Function<String,String> f = s -> s == null ? "" : s.trim();`: lambda đó có logic xử lý null do người lập trình chủ động viết, không phải tính năng tự có của method reference.
+Do not confuse this with `Function<String,String> f = s -> s == null ? "" : s.trim();`: that lambda contains null-handling logic explicitly written by the programmer, not a built-in feature of method references.
 
-## 6. Kiểu đích quyết định có biên dịch được không
+## 6. The Target Type Determines Whether It Compiles
 
-Method reference là **poly expression**: nó cần ngữ cảnh xác định functional interface đích, chẳng hạn phép gán hoặc tham số phương thức. Bản thân `String::length` chưa tự mang một kiểu callback duy nhất.
+A method reference is a **poly expression**: it requires a context defining the target functional interface, such as an assignment or method parameter. `String::length` on its own does not carry a single callback type.
 
-Những ví dụ hợp lệ:
+Valid examples:
 
 ```java
 Function<String, Integer> length = String::length;
@@ -285,93 +285,93 @@ Predicate<String> empty = String::isEmpty;
 BiPredicate<String, String> startsWith = String::startsWith;
 ```
 
-Cùng một phương thức instance có thể phù hợp với các SAM khác nhau nếu kiểu kết quả/boxing tương thích.
+The same instance method can match different SAMs if return types/boxing are compatible.
 
-### 6.1. Lỗi thiếu tham số receiver
+### 6.1. Missing Receiver Parameter Error
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // Supplier<Integer> invalid = String::length;
 ```
 
-`Supplier.get()` không có tham số, nhưng tham chiếu instance `String::length` cần một receiver. Cách sửa là dùng `Function<String,Integer>` để cung cấp receiver, hoặc gắn receiver sẵn bằng `someText::length` nếu đã có đối tượng cụ thể.
+`Supplier.get()` takes no parameters, yet the instance reference `String::length` needs a receiver. The fix is to use `Function<String,Integer>` to supply the receiver, or pre-bind a receiver with `someText::length` if you already have a concrete object.
 
-### 6.2. Lỗi thiếu tham số thật của phương thức
+### 6.2. Missing Actual Method Parameter Error
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // Function<String, Boolean> invalid = String::startsWith;
 ```
 
-`startsWith(prefix)` cần receiver và prefix, trong khi `Function.apply` chỉ có một tham số. Cách sửa:
+`startsWith(prefix)` needs a receiver and a prefix, whereas `Function.apply` has only one parameter. Fix:
 
 ```java
 BiPredicate<String, String> check = String::startsWith;
 ```
 
-Hoặc nếu muốn kiểm tra tiền tố cố định:
+Or if you want to check a fixed prefix:
 
 ```java
 Predicate<String> startsWithJava =
         text -> text.startsWith("Java");
 ```
 
-Lambda giúp gắn một đối số không thay đổi; method reference unbound không tự cung cấp hằng `"Java"`.
+A lambda lets you bind a constant argument; an unbound method reference does not automatically supply the `"Java"` constant.
 
-### 6.3. Lỗi không tương thích kiểu trả về
+### 6.3. Incompatible Return Type Error
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // Function<String, String> invalid = String::length;
 ```
 
-`String.length()` trả `int`; Java có thể boxing thành `Integer`, nhưng **không tự chuyển `int` thành `String`**. Nếu muốn chuỗi số:
+`String.length()` returns `int`; Java can box it to `Integer`, yet **does not automatically convert `int` to `String`**. If you want a numeric string:
 
 ```java
 Function<String, String> sizeText =
         text -> Integer.toString(text.length());
 ```
 
-Đừng chọn kiểu đích chỉ từ tên phương thức mà quên kiểm tra đầu ra và những chuyển đổi thực sự được Java cho phép.
+Do not pick a target type purely from the method name while forgetting to verify the output and the conversions Java actually permits.
 
-### 6.4. Lỗi suy luận kiểu với `var`
+### 6.4. Type Inference Error with `var`
 
-`var` cho biến cục bộ có từ Java 10, nhưng nó không cung cấp target type rõ cho một method reference trần:
+`var` for local variables has existed since Java 10, yet it does not provide an explicit target type for a bare method reference:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // var length = String::length;
 ```
 
-Cách đúng:
+Correct form:
 
 ```java
 Function<String, Integer> length = String::length;
 ```
 
-Không nhầm trường hợp này với cú pháp `(var x) -> ...` cho tham số lambda từ Java 11; cả hai thuộc các khái niệm khác nhau và không thay thế yêu cầu về target type cho method reference.
+Do not confuse this with `(var x) -> ...` syntax for lambda parameters introduced in Java 11; the two belong to different concepts and do not remove the target-type requirement for method references.
 
-## 7. Overload: compiler chọn chữ ký dựa trên kiểu đích
+## 7. Overloads: The Compiler Selects a Signature Based on Target Type
 
-Khi một tên phương thức có nhiều overload, compiler dùng tham số và kết quả của SAM đích để chọn phương thức phù hợp.
+When a method name has multiple overloads, the compiler uses the target SAM's parameters and result to pick the matching method.
 
-Ví dụ `String.substring` có ít nhất hai dạng:
+For example, `String.substring` has at least two forms:
 
 ```java
 String substring(int beginIndex)
 String substring(int beginIndex, int endIndex)
 ```
 
-Vì `BiFunction<String,Integer,String>` có **hai tham số SAM** (receiver + một đối số), dạng thích hợp là `substring(int)`:
+Because `BiFunction<String,Integer,String>` has **two SAM parameters** (receiver + one argument), the matching form is `substring(int)`:
 
 ```java
 BiFunction<String, Integer, String> suffix = String::substring;
 String result = suffix.apply("Lambda", 2); // mbda
 ```
 
-Nếu muốn dùng overload có **hai đối số** `substring(int,int)`, cần một SAM nhận **ba tham số**. JDK không có `TriFunction<T,U,V,R>` tổng quát, nhưng có thể định nghĩa một interface mang ý nghĩa hoặc cung cấp lambda gắn trước một chỉ số nếu nghiệp vụ cho phép.
+If you want to use the **two-argument** overload `substring(int,int)`, you need a SAM accepting **three parameters**. The JDK has no general `TriFunction<T,U,V,R>`, though you can define a meaningful interface or provide a lambda pre-binding one index if business logic allows.
 
-Ví dụ interface với đủ ba tham số:
+Example interface with all three parameters:
 
 ```java
 @FunctionalInterface
@@ -383,29 +383,29 @@ SubstringRange slice = String::substring;
 String text = slice.take("Lambda", 1, 4); // amb
 ```
 
-Đây là **đoạn mã minh họa đặt trong cùng một lớp/ngữ cảnh hợp lệ**; interface và lời gọi được dùng riêng, không phải chương trình tự biên dịch nếu đặt hai khai báo top-level cùng tệp theo định dạng thiếu lớp chứa.
+This is an **illustrative snippet placed in a valid class/context**; the interface and call are shown separately and are not a self-compiling program if two top-level items are pasted together without an enclosing class.
 
-### 7.1. Không phải `TypeName::method` nào cũng là unbound
+### 7.1. Not Every `TypeName::method` Is Unbound
 
-Biểu thức `TypeName::method` được Java dùng cho cả tình huống phương thức `static` và phương thức instance. Ví dụ:
+The `TypeName::method` expression is used in Java for both `static` methods and instance methods. For example:
 
 ```java
 Function<String, Integer> parse = Integer::parseInt;
 Function<String, Integer> size = String::length;
 ```
 
-- `Integer::parseInt` tham chiếu phương thức `static` `parseInt(String)`: đối số SAM là tham số của static method, **không có receiver**.
-- `String::length` tham chiếu phương thức instance `length()`: đối số SAM là receiver.
+- `Integer::parseInt` references the `static` method `parseInt(String)`: the SAM argument is the static method's parameter, **with no receiver**.
+- `String::length` references the instance method `length()`: the SAM argument is the receiver.
 
-Trong kiểu có cả overload static và instance cùng tên, quá trình phân giải có thể phức tạp hoặc nhập nhằng. Java Language Specification (`15.13`) mô tả cách tìm phương thức cho biểu thức `ReferenceType::method` theo số tham số SAM, bao gồm khả năng phương thức static có `n` tham số hoặc phương thức instance có `n - 1` đối số ngoài receiver. **Không áp dụng thủ thuật “cứ thấy `Type::m` thì thêm receiver” nếu method được chọn là static.**
+In types that have both static and instance overloads with the same name, resolution can be intricate or ambiguous. The Java Language Specification (§15.13) describes how to resolve `ReferenceType::method` based on SAM parameter count, including matching a static method with `n` parameters or an instance method with `n - 1` arguments besides the receiver. **Do not apply a mechanical rule of "whenever you see `Type::m`, add a receiver" if the selected method is static.**
 
-Nếu overload khó đọc, hãy chọn phương thức cụ thể hơn hoặc viết lambda tường minh để compiler và đồng đội thấy rõ receiver/đối số.
+If overloads are hard to read, pick a more specific method or write an explicit lambda so the compiler and teammates clearly see the receiver and arguments.
 
-## 8. Tính đa hình: method reference không khóa implementation ở runtime
+## 8. Polymorphism: Method References Do Not Lock the Runtime Implementation
 
-Unbound method reference có thể tham chiếu phương thức được khai báo ở **interface hoặc lớp cha**, nhưng implementation instance được gọi sẽ tuân theo quy tắc dispatch của Java.
+An unbound method reference can target a method declared on an **interface or superclass**, yet the instance implementation invoked follows Java's dispatch rules.
 
-Ví dụ:
+Example:
 
 ```java
 interface Label {
@@ -432,13 +432,13 @@ String a = labeler.apply(new SimpleLabel()); // simple
 String b = labeler.apply(new LoudLabel());   // LOUD
 ```
 
-Các khai báo trên minh họa cần import `Function` và đặt trong ngữ cảnh Java hợp lệ, ví dụ class chứa phương thức thực thi. `Label::label` có receiver kiểu `Label` trong SAM, nhưng khi gọi với `SimpleLabel` hay `LoudLabel`, Java thực thi implementation của đối tượng cụ thể.
+These illustrative declarations require importing `Function` and placing them in a valid Java context, such as a class with an executable method. `Label::label` has a receiver of type `Label` in the SAM, yet when invoked with `SimpleLabel` or `LoudLabel`, Java executes the concrete object's implementation.
 
-Đây là polymorphism thông thường, không phải method reference tạo bản sao phương thức hoặc luôn gọi implementation của interface. Khi có overload, lựa chọn **chữ ký** diễn ra theo kiểu tĩnh và luật compiler; còn dispatch implementation của phương thức instance override diễn ra tại runtime theo quy tắc Java.
+This is ordinary polymorphism, not the method reference copying a method or always invoking an interface implementation. When overloaded, **signature** selection happens based on static types and compiler rules; runtime dispatch of an overridden instance method happens at runtime according to Java rules.
 
-## 9. Chương trình Java hoàn chỉnh: kiểm chứng tất cả trường hợp chính
+## 9. Complete Java Program: Verifying All Key Cases
 
-Tạo tệp **`UnboundMethodReferenceDemo.java`**. Chương trình dùng Java 8-compatible syntax/API, chạy được bằng JDK 17+ và giữ khả năng tương thích với Java 8; không phụ thuộc thư viện bên ngoài.
+Create **`UnboundMethodReferenceDemo.java`**. The program uses Java 8-compatible syntax/APIs, runs on JDK 17+, and preserves compatibility with Java 8 without external library dependencies.
 
 ```java
 import java.util.Arrays;
@@ -526,14 +526,14 @@ public class UnboundMethodReferenceDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac UnboundMethodReferenceDemo.java
 java UnboundMethodReferenceDemo
 ```
 
-**Stdout chính xác của chương trình:**
+**Exact program stdout:**
 
 ```text
 length: 4
@@ -551,21 +551,21 @@ unbound: 3
 null receiver: NPE
 ```
 
-**Giải thích lần lượt:**
+**Step-by-step explanation:**
 
-1. `String::length` lấy `"Java"` làm receiver và trả 4. `String::trim` cắt khoảng trắng ngoài của `"  Lambda  "`, còn `String::isEmpty` trả `true` với chuỗi rỗng.
-2. `String::startsWith` dùng receiver `"Java Lambda"` và prefix `"Java"`; `String::substring` dùng receiver `"lambda"` và chỉ số 2 nên ra `"mbda"`.
-3. `String::compareToIgnoreCase` trả 0 cho hai chuỗi `"java"` và `"JAVA"`.
-4. `List::size` được áp dụng trên một danh sách có ba phần tử, cho 3. `StringBuilder::append` sửa receiver từ `"A"` thành `"AB"`.
-5. `Label::label` gọi đúng implementation của từng đối tượng: `simple` hoặc `LOUD`.
-6. `fixedText::length` có receiver gắn trước nên `Supplier.get()` trả 5; `String::length` unbound nhận receiver mới `"ABC"` ở `Function.apply` nên trả 3.
-7. `length.apply(null)` ném `NullPointerException` trong lúc gọi instance method; khối `catch` in một dòng xác định mà không phụ thuộc thông điệp ngoại lệ giữa các phiên bản JDK.
+1. `String::length` takes `"Java"` as its receiver and returns 4. `String::trim` strips outer whitespace from `"  Lambda  "`, while `String::isEmpty` returns `true` for the empty string.
+2. `String::startsWith` uses receiver `"Java Lambda"` and prefix `"Java"`; `String::substring` uses receiver `"lambda"` and index 2, yielding `"mbda"`.
+3. `String::compareToIgnoreCase` returns 0 for `"java"` and `"JAVA"`.
+4. `List::size` is applied to a three-element list, yielding 3. `StringBuilder::append` mutates its receiver from `"A"` to `"AB"`.
+5. `Label::label` invokes the proper implementation for each object: `simple` or `LOUD`.
+6. `fixedText::length` has a pre-bound receiver, so `Supplier.get()` returns 5; unbound `String::length` accepts a new receiver `"ABC"` in `Function.apply`, returning 3.
+7. `length.apply(null)` throws `NullPointerException` while invoking the instance method; the `catch` block prints a deterministic line without relying on JDK-version-dependent exception messages.
 
-Không có code nào thực hiện I/O hoặc kết nối bên ngoài, nên stdout trên ổn định theo dữ liệu cố định.
+None of the code performs I/O or external connections, so the stdout above is stable for the fixed inputs.
 
-## 10. Sử dụng unbound reference với Stream và collection
+## 10. Using Unbound References with Streams and Collections
 
-Dạng `TypeName::instanceMethod` đặc biệt hữu dụng khi thao tác mỗi phần tử của collection. Chẳng hạn:
+The `TypeName::instanceMethod` form is especially useful when operating on each element of a collection. For example:
 
 ```java
 List<String> source = Arrays.asList("Java", "Lambda", "API");
@@ -575,9 +575,9 @@ List<Integer> lengths = source.stream()
         .collect(Collectors.toList());
 ```
 
-Giả định đã import `List`, `Arrays` và `Collectors`. Stream `map` yêu cầu `Function<? super String, ? extends Integer>`. Với mỗi phần tử, `String::length` nhận **chính phần tử đó làm receiver**. `lengths` lần lượt có `[4, 6, 3]`.
+Assume `List`, `Arrays`, and `Collectors` are imported. Stream `map` expects `Function<? super String, ? extends Integer>`. For each element, `String::length` takes **that element itself as its receiver**. `lengths` holds `[4, 6, 3]`.
 
-Một ví dụ không cần tạo `Function` thành biến:
+An example without assigning `Function` to a variable:
 
 ```java
 List<String> nonEmpty = source.stream()
@@ -585,7 +585,7 @@ List<String> nonEmpty = source.stream()
         .collect(Collectors.toList());
 ```
 
-Ở đây `String::isEmpty` là unbound method reference tương thích với `Predicate<String>`. Việc ép kiểu chỉ để gọi phương thức `negate()` trực tiếp trên callback; đoạn dễ đọc hơn là:
+Here `String::isEmpty` is an unbound method reference compatible with `Predicate<String>`. Casting solely to call `negate()` directly on the callback can be written more readably as:
 
 ```java
 Predicate<String> empty = String::isEmpty;
@@ -594,31 +594,31 @@ List<String> nonEmpty = source.stream()
         .collect(Collectors.toList());
 ```
 
-Phương thức `filter` nhận predicate, nên khi cần lọc “không rỗng”, có thể viết `s -> !s.isEmpty()` thay vì ép kiểu nếu chỉ dùng một lần.
+`filter` accepts a predicate, so when filtering for "non-empty," you can write `s -> !s.isEmpty()` instead of casting if used only once.
 
-### 10.1. Method reference không làm thay đổi bản chất Stream
+### 10.1. Method References Do Not Change Stream Semantics
 
-Các thao tác trung gian như `map` và `filter` thường có tính lazy. `String::length` không chạy trên phần tử ngay khi bạn chỉ thiết lập bước `map(String::length)`; nó được gọi khi pipeline được thực thi, thường bởi thao tác kết thúc như `collect`.
+Intermediate operations like `map` and `filter` are typically lazy. `String::length` does not execute on elements simply when you configure `map(String::length)`; it is called when the pipeline executes, usually triggered by a terminal operation such as `collect`.
 
-Trường hợp Stream parallel hoặc pipeline có side effect, các quy tắc về thứ tự và đồng bộ của Stream vẫn phải được tuân thủ. Unbound reference chỉ xác định **cách gọi một phương thức trên receiver**, không tự bảo đảm thread safety.
+In parallel Streams or pipelines with side effects, Stream rules on ordering and synchronization still must be respected. An unbound reference only defines **how to call a method on a receiver**; it does not provide thread safety on its own.
 
-## 11. Checked exception và hợp đồng SAM
+## 11. Checked Exceptions and SAM Contracts
 
-Method reference không bỏ qua kiểm tra checked exception. Giả sử bạn có class với phương thức instance khai báo:
+A method reference does not bypass checked exception checking. Suppose you have a class with an instance method declaring:
 
 ```java
 import java.io.IOException;
 
 class FileLoader {
     String load() throws IOException {
-        throw new IOException("Ví dụ lỗi I/O");
+        throw new IOException("Example I/O error");
     }
 }
 ```
 
-Đây là lớp minh họa độc lập về chữ ký, không bắt buộc chạy để hiểu quy tắc.
+This is a standalone illustrative class regarding signatures, not required to be run to understand the rule.
 
-Interface riêng có thể cho phép checked exception:
+A custom interface can allow checked exceptions:
 
 ```java
 @FunctionalInterface
@@ -627,69 +627,69 @@ interface IOOperation<T, R> {
 }
 ```
 
-Tham chiếu sau hợp lệ nếu đặt các kiểu vào cùng ngữ cảnh truy cập phù hợp:
+The following reference is valid if the types are placed in an appropriate access context:
 
 ```java
 IOOperation<FileLoader, String> operation = FileLoader::load;
 ```
 
-Nhưng `Function<FileLoader,String>` **không có `throws IOException` trên `apply`**, nên dòng sau sẽ **không biên dịch**:
+However, `Function<FileLoader,String>` **does not have `throws IOException` on `apply`**, so the following line **will not compile**:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // Function<FileLoader, String> wrong = FileLoader::load;
 ```
 
-Lý do là kiểm tra checked exception của SAM đích; việc tham chiếu qua tên kiểu không làm thay đổi hợp đồng `throws`. Nếu API bắt buộc dùng `Function`, cần một lambda tự xử lý ngoại lệ hoặc một adapter chuyển lỗi có ý nghĩa và giữ nguyên nguyên nhân (ví dụ `UncheckedIOException` cho `IOException`) thay vì coi method reference là cơ chế “né” compiler.
+The reason is checked exception checking on the target SAM; referencing via a type name does not alter the `throws` contract. If an API requires `Function`, you need a lambda that handles the exception or an adapter converting the error meaningfully while preserving the cause (such as `UncheckedIOException` for `IOException`), rather than treating method references as a way to "evade" the compiler.
 
-## 12. Những lỗi thiết kế và hiểu nhầm hay gặp
+## 12. Common Design Mistakes and Misconceptions
 
-| Hiểu nhầm / lỗi | Vì sao sai | Cách sửa |
+| Misconception / error | Why it is wrong | Fix |
 | --- | --- | --- |
-| `String::length` là gọi static method | `length()` là instance method; receiver đến từ SAM | Nghĩ tương đương `s -> s.length()` |
-| `Supplier<Integer> f = String::length` | SAM không có tham số receiver | Dùng `Function<String,Integer>` hoặc một đối tượng `text::length` |
-| `Function<String,Boolean> f = String::startsWith` | Thiếu prefix sau receiver | Dùng `BiPredicate<String,String>` hoặc lambda gắn prefix |
-| `Function<String,String> f = String::length` | Kiểu kết quả không tương thích | Chọn `Function<String,Integer>` hoặc tự chuyển số thành chuỗi |
-| Nghĩ `Type::method` luôn thêm receiver | Nếu method được chọn là static, không có receiver | Đối chiếu chữ ký và ngữ cảnh SAM |
-| Nghĩ method reference được gọi ngay lúc khai báo | Nó tạo callback, không lập tức chạy method | Chỉ khi thực thi SAM mới gọi phương thức |
-| Tưởng `String::length` cố định một chuỗi | Unbound reference không gắn sẵn đối tượng | Truyền receiver mới ở mỗi lần `apply` |
-| Truyền null làm receiver và mong tự xử lý | Instance invocation trên null ném `NPE` | Có chính sách null rõ ràng hoặc dùng lambda có kiểm tra |
-| Quên overload của method | Compiler phải chọn chữ ký tương thích SAM | Viết rõ target type, dùng lambda khi cần |
-| Không để ý side effect | Instance method có thể sửa trạng thái receiver | Kiểm soát trạng thái, concurrency và contract |
-| Dùng method reference với checked exception không phù hợp | Method reference cũng tuân thủ `throws` của SAM | Bắt lỗi hoặc thiết kế callback có hợp đồng phù hợp |
-| Thử `var f = String::length` | Method reference trần không có target type để suy luận | Khai báo functional interface rõ ràng |
+| `String::length` calls a static method | `length()` is an instance method; the receiver comes from the SAM | Think of it as equivalent to `s -> s.length()` |
+| `Supplier<Integer> f = String::length` | The SAM has no receiver parameter | Use `Function<String,Integer>` or an instance `text::length` |
+| `Function<String,Boolean> f = String::startsWith` | Missing prefix after the receiver | Use `BiPredicate<String,String>` or a lambda binding the prefix |
+| `Function<String,String> f = String::length` | Incompatible return type | Choose `Function<String,Integer>` or explicitly convert number to string |
+| Thinking `Type::method` always adds a receiver | If the selected method is static, there is no receiver | Check the signature and SAM context |
+| Thinking a method reference runs immediately at declaration | It creates a callback, not an immediate method call | The method runs only when the SAM is executed |
+| Thinking `String::length` fixes a specific string | An unbound reference binds no pre-existing object | Pass a new receiver on every `apply` call |
+| Passing null as receiver expecting automatic handling | Instance invocation on null throws `NPE` | Define a clear null policy or use a lambda with a check |
+| Forgetting method overloads | The compiler must select a SAM-compatible signature | Specify the target type clearly; use a lambda when needed |
+| Overlooking side effects | An instance method can mutate receiver state | Control state, concurrency, and contracts |
+| Using a method reference with an incompatible checked exception | Method references obey the SAM's `throws` clause | Catch errors or design a callback with a matching contract |
+| Trying `var f = String::length` | A bare method reference lacks a target type for inference | Declare an explicit functional interface |
 
-### Vì sao lambda đôi khi tốt hơn method reference?
+### Why Is a Lambda Sometimes Better Than a Method Reference?
 
-Method reference không phải mục tiêu tự thân. Nếu callback cần **kiểm tra đầu vào**, **gắn giá trị cố định**, **biến đổi thêm kết quả**, **bắt ngoại lệ** hoặc đơn giản làm rõ tham số nào là receiver, lambda thường dễ đọc hơn:
+A method reference is not an end in itself. If a callback needs **input validation**, **binding a fixed value**, **further transforming the result**, **catching exceptions**, or simply making clear which parameter is the receiver, a lambda is often easier to read:
 
 ```java
 Predicate<String> startsWithJava =
         text -> text != null && text.startsWith("Java");
 ```
 
-`String::startsWith` không thể thay thế hoàn toàn lambda này vì predicate chỉ có một tham số và cần kiểm tra null cùng một prefix cố định.
+`String::startsWith` cannot fully replace this lambda because the predicate takes only one parameter and needs both a null check and a fixed prefix.
 
-Dùng `TypeName::instanceMethod` khi nó phản ánh một lời gọi instance trực tiếp, rõ ràng và tương thích hoàn toàn với functional interface đích.
+Use `TypeName::instanceMethod` when it reflects a direct, clear instance call that is fully compatible with the target functional interface.
 
-## 13. Checklist trước khi áp dụng
+## 13. Checklist Before Applying
 
-1. Phương thức sau `::` **thực sự là instance method** trong overload được chọn chưa?
-2. Kiểu SAM có **tham số đầu tiên** tương thích để làm receiver không?
-3. Các tham số SAM tiếp theo có khớp số lượng/thứ tự/kiểu đối số instance method không?
-4. Kiểu trả về có phù hợp SAM, kể cả boxing/unboxing hoặc bỏ kết quả với SAM `void`, không?
-5. Receiver có thể `null` không và lỗi cần được xử lý ở đâu?
-6. Method có overload hoặc generic khiến việc chọn target method khó hiểu không?
-7. Callback có thể ném checked exception mà SAM không cho phép không?
-8. Có side effect hoặc dữ liệu mutable cần lưu ý khi chạy song song không?
-9. Nếu dùng với Stream, bạn có hiểu lazy evaluation và thời điểm invoke không?
-10. Nếu lambda tường minh giúp đọc đúng ý hơn, có nên chọn lambda thay method reference không?
+1. Is the method after `::` **actually an instance method** in the selected overload?
+2. Does the SAM type have a **first parameter** compatible to serve as the receiver?
+3. Do the remaining SAM parameters match the count, order, and types of the instance method's arguments?
+4. Is the return type compatible with the SAM, including boxing/unboxing or discarding the result for a `void` SAM?
+5. Could the receiver be `null`, and where should the error be handled?
+6. Does the method have overloads or generics that make target method selection hard to understand?
+7. Can the callback throw a checked exception that the SAM does not permit?
+8. Are there side effects or mutable data to consider when running concurrently?
+9. If used with Streams, do you understand lazy evaluation and invocation timing?
+10. If an explicit lambda makes the intent easier to read, should you choose a lambda over a method reference?
 
-**Kết luận:** `TypeName::instanceMethod` là cách viết ngắn của một callback mà **receiver được cung cấp khi gọi**, thông thường là tham số đầu tiên của SAM. Nó khác `object::instanceMethod` (receiver gắn sẵn) và `TypeName::staticMethod` (không có receiver). Dạng này vẫn được dùng phổ biến với `Function`, `Predicate`, `BiFunction`, `BiPredicate`, `Comparator`, các interface primitive và Stream trên các JDK hiện nay.
+**Conclusion:** `TypeName::instanceMethod` is a concise syntax for a callback whose **receiver is supplied at invocation time**, typically as the first parameter of the SAM. It differs from `object::instanceMethod` (pre-bound receiver) and `TypeName::staticMethod` (no receiver). This form remains widely used with `Function`, `Predicate`, `BiFunction`, `BiPredicate`, `Comparator`, primitive interfaces, and Streams on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- Java Language Specification, **`15.13 — Method Reference Expressions** (Java SE 25): https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13
-- Java Language Specification, **`15.13.3 — Run-Time Evaluation of Method References**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13.3
+- Java Language Specification, **§15.13 — Method Reference Expressions** (Java SE 25): https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13
+- Java Language Specification, **§15.13.3 — Run-Time Evaluation of Method References**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13.3
 - Java SE API, **`java.util.function`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html
 - Java SE API, **`java.lang.String`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html

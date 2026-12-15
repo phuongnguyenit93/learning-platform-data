@@ -1,135 +1,135 @@
-# Các bổ sung `incrementExact` của `StrictMath` — số học kiểm tra tràn
+# `StrictMath` `incrementExact` Additions — Checked Arithmetic
 
-> **Ngữ cảnh:** Java 14 → **Số học kiểm tra tràn** → **Các bổ sung `incrementExact` của `StrictMath`**. Kể từ **Java 14**, `java.lang.StrictMath` có hai overload `incrementExact(int)` và `incrementExact(long)`. Chúng cộng chính xác **1** vào một số nguyên có dấu, nhưng **ném `ArithmeticException` nếu phép cộng vượt phạm vi của chính kiểu trả về**. Các overload này vẫn tồn tại trong Java hiện đại (ví dụ JDK 17/21/25) và **không phải preview/legacy API**. Bài ưu tiên JDK 17+ để học và sử dụng; không cần cài lại JDK 14 đã cũ.
+> **Context:** Java 14 → **Checked arithmetic** → **`StrictMath` `incrementExact` additions**. Since **Java 14**, `java.lang.StrictMath` has two overloads: `incrementExact(int)` and `incrementExact(long)`. They add exactly **1** to a signed integer, but **throw `ArithmeticException` if the addition exceeds the range of the return type itself**. These overloads still exist in modern Java (e.g., JDK 17/21/25) and are **not preview/legacy APIs**. This lesson prefers JDK 17+ for learning and usage; there is no need to reinstall the older JDK 14.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Mô tả đúng chữ ký, kiểu tham số, kiểu trả về và điều kiện ném lỗi của hai overload `StrictMath.incrementExact`.
-2. Giải thích tại sao `int + 1`, `long + 1` và `++` **không tự động báo lỗi tràn số nguyên**, còn `incrementExact` thì có.
-3. Kiểm tra ranh giới `Integer.MAX_VALUE` và `Long.MAX_VALUE`; phân biệt chúng với `MIN_VALUE`.
-4. So sánh `StrictMath.incrementExact` với `Math.incrementExact` (đã có từ Java 8) mà không gán khác biệt giả về thuật toán hay độ chính xác.
-5. Hiểu lựa chọn overload theo kiểu đối số, **numeric promotion**, widening và nguy cơ ép kiểu hẹp sau khi đã kiểm tra tràn.
-6. Biết chọn `int`, `long`, `BigInteger` hoặc nghiệp vụ modulo/saturating phù hợp với miền dữ liệu.
-7. Áp dụng vào bộ đếm, phiên bản/sequence number và phép biến đổi dữ liệu cần **fail-fast**; giữ trạng thái không đổi nếu kiểm tra tràn thất bại.
-8. Phân biệt **kiểm tra tràn** với **atomic update/thread safety** khi nhiều luồng cùng tăng counter.
-9. Viết test biên và test xác định stdout trên Java 17+, không so khớp văn bản lỗi của JVM.
-10. Nhận diện các lỗi phổ biến: bỏ qua exception, tăng sau khi đã thu hẹp kiểu, nhầm `Math` với `StrictMath`, dùng exact arithmetic sai cho counter cố tình quay vòng.
+1. Accurately describe the signatures, parameter types, return types, and throw conditions of the two `StrictMath.incrementExact` overloads.
+2. Explain why `int + 1`, `long + 1`, and `++` **do not automatically report integer overflow**, whereas `incrementExact` does.
+3. Check the boundaries `Integer.MAX_VALUE` and `Long.MAX_VALUE`, and distinguish them from `MIN_VALUE`.
+4. Compare `StrictMath.incrementExact` with `Math.incrementExact` (available since Java 8) without attributing false differences in algorithm or precision.
+5. Understand overload resolution by argument type, **numeric promotion**, widening, and the risk of narrowing casts after overflow checking.
+6. Choose `int`, `long`, `BigInteger`, or modulo/saturating business logic appropriate for the data domain.
+7. Apply it to counters, version/sequence numbers, and data transformations requiring **fail-fast** behavior; keep state unchanged if overflow checking fails.
+8. Distinguish **overflow checking** from **atomic update/thread safety** when multiple threads increment a counter concurrently.
+9. Write boundary tests and deterministic stdout tests on Java 17+, without matching JVM exception message text.
+10. Recognize common mistakes: ignoring exceptions, incrementing after narrowing a type, confusing `Math` with `StrictMath`, and misusing exact arithmetic for counters that intentionally wrap around.
 
-## 2. Vì sao tràn số nguyên nguy hiểm?
+## 2. Why is integer overflow dangerous?
 
-Hai kiểu số nguyên có dấu `int` và `long` của Java có giới hạn cố định:
+Java's two signed integer types `int` and `long` have fixed limits:
 
-| Kiểu | Số bit | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type | Bits | Minimum value | Maximum value |
 | --- | ---: | ---: | ---: |
 | `int` | 32 | `-2_147_483_648` | `2_147_483_647` |
 | `long` | 64 | `-9_223_372_036_854_775_808L` | `9_223_372_036_854_775_807L` |
 
-Theo Java Language Specification, số nguyên primitive sử dụng cách biểu diễn **two's complement**. Khi phép cộng/chia số nguyên không cho phép biểu diễn kết quả đúng trong kiểu đích (ví dụ `Integer.MAX_VALUE + 1`), toán tử cộng thông thường **không tự ném ArithmeticException vì overflow**. Giá trị có thể **wrap around**, dẫn đến một số âm bất ngờ.
+According to the Java Language Specification, primitive integers use **two's complement** representation. When integer addition or division cannot represent the exact result in the target type (for example, `Integer.MAX_VALUE + 1`), the ordinary addition operator **does not automatically throw `ArithmeticException` for overflow**. The value can **wrap around**, resulting in an unexpected negative number.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 int max = Integer.MAX_VALUE;
-int wrapped = max + 1;   // -2147483648, KHÔNG tự báo lỗi
+int wrapped = max + 1;   // -2147483648, NO automatic error reported
 ~~~
 
-Đây là **mảnh mã**, không phải chương trình đầy đủ.
+This is a **code snippet**, not a complete program.
 
-Hậu quả thực tế có thể nghiêm trọng nếu `wrapped` bị dùng làm:
+Real-world consequences can be severe if `wrapped` is used as:
 
-- Số thứ tự tăng dần, counter hạn ngạch hoặc ID chỉ được dương.
-- Kích thước dữ liệu/buffer, vị trí index hoặc offset.
-- Kiểm tra giới hạn tài nguyên hoặc lượng tiền ở dạng đơn vị nguyên.
-- Một phép tính tạo phiên bản mới của object/bản ghi.
-- Điều kiện kiểm tra `value >= 0` sau khi tăng, nếu chương trình đã mất tính đơn điệu.
+- Increasing sequence numbers, quota counters, or IDs that must only be positive.
+- Data/buffer sizes, index positions, or offsets.
+- Resource limit checks or monetary amounts in integer units.
+- A calculation producing a new version of an object/record.
+- A `value >= 0` check after incrementing, once the program has lost monotonicity.
 
-**Lưu ý:** phép chia số nguyên có những trường hợp lỗi riêng, và tính toán với dấu phẩy động có quy tắc khác; bài này **chỉ xét tăng một đơn vị cho `int`/`long`**.
+**Note:** integer division has its own failure cases, and floating-point arithmetic follows different rules; this lesson **only examines incrementing `int`/`long` by one**.
 
-## 3. API chính xác của `StrictMath.incrementExact`
+## 3. The exact API of `StrictMath.incrementExact`
 
-Hai overload được thêm từ Java 14:
+Two overloads added in Java 14:
 
 ~~~java
 public static int incrementExact(int a)
 public static long incrementExact(long a)
 ~~~
 
-Chúng thuộc `java.lang.StrictMath`, không cần import vì `java.lang` được Java import ngầm. Cách dùng trực tiếp:
+They belong to `java.lang.StrictMath`, requiring no import because `java.lang` is implicitly imported by Java. Direct usage:
 
 ~~~java
 int nextInt = StrictMath.incrementExact(41);
 long nextLong = StrictMath.incrementExact(41L);
 ~~~
 
-Đây là **mảnh code** đặt bên trong một phương thức.
+This is a **code snippet** placed inside a method.
 
-Hợp đồng API:
+API contract:
 
-| Đối số | Khi nào thành công? | Kết quả thành công | Khi nào ném lỗi? |
+| Argument | When does it succeed? | Success result | When does it throw? |
 | --- | --- | --- | --- |
-| `int a` | `a < Integer.MAX_VALUE` | `a + 1` dưới dạng `int` | **Chỉ khi `a == Integer.MAX_VALUE`** |
-| `long a` | `a < Long.MAX_VALUE` | `a + 1L` dưới dạng `long` | **Chỉ khi `a == Long.MAX_VALUE`** |
+| `int a` | `a < Integer.MAX_VALUE` | `a + 1` as `int` | **Only when `a == Integer.MAX_VALUE`** |
+| `long a` | `a < Long.MAX_VALUE` | `a + 1L` as `long` | **Only when `a == Long.MAX_VALUE`** |
 
-Khi tràn, API ném **`java.lang.ArithmeticException`**. Không có giá trị trả về từ lần gọi thất bại. Không cần bật `-ea` và không cần cờ JVM riêng; kiểm tra này là **hợp đồng runtime của phương thức**, không phải `assert`.
+On overflow, the API throws **`java.lang.ArithmeticException`**. There is no return value from a failed call. Enabling `-ea` or any special JVM flag is not required; this check is a **runtime contract of the method**, not an `assert`.
 
-### Biên dễ nhầm
+### Easily confused boundaries
 
-- `StrictMath.incrementExact(Integer.MIN_VALUE)` **hợp lệ** và trả `Integer.MIN_VALUE + 1`.
-- `StrictMath.incrementExact(-1)` trả `0`.
-- `StrictMath.incrementExact(0)` trả `1`.
-- `StrictMath.incrementExact(Integer.MAX_VALUE - 1)` trả đúng `Integer.MAX_VALUE`.
-- Chỉ `StrictMath.incrementExact(Integer.MAX_VALUE)` mới tràn với overload `int`.
-- Quy tắc tương tự cho `long`: chỉ `Long.MAX_VALUE` làm overload `long` ném `ArithmeticException`.
+- `StrictMath.incrementExact(Integer.MIN_VALUE)` is **valid** and returns `Integer.MIN_VALUE + 1`.
+- `StrictMath.incrementExact(-1)` returns `0`.
+- `StrictMath.incrementExact(0)` returns `1`.
+- `StrictMath.incrementExact(Integer.MAX_VALUE - 1)` returns `Integer.MAX_VALUE` accurately.
+- Only `StrictMath.incrementExact(Integer.MAX_VALUE)` overflows for the `int` overload.
+- The same rule applies to `long`: only `Long.MAX_VALUE` causes the `long` overload to throw `ArithmeticException`.
 
-**Không nhầm tăng với giảm:** `decrementExact` sẽ tràn khi đối số là **MIN_VALUE**, còn `incrementExact` chỉ tràn ở **MAX_VALUE**.
+**Do not confuse increment with decrement:** `decrementExact` overflows when the argument is **MIN_VALUE**, whereas `incrementExact` only overflows at **MAX_VALUE**.
 
-### Không phải phiên bản dành cho dấu phẩy động
+### Not a floating-point version
 
-Không có overload `incrementExact(double)` hoặc `incrementExact(float)`. Phương thức này **không** hỗ trợ các giá trị `NaN`, `Infinity`, rounding mode, `BigDecimal` hoặc IEEE-754. Tên lớp `StrictMath` không làm thay đổi bản chất **số học nguyên chính xác** của hai overload.
+There is no `incrementExact(double)` or `incrementExact(float)` overload. This method **does not** support `NaN`, `Infinity`, rounding modes, `BigDecimal`, or IEEE-754 values. The class name `StrictMath` does not change the **exact integer arithmetic** nature of these two overloads.
 
-## 4. Vì sao đây là “bổ sung của Java 14”?
+## 4. Why is this a "Java 14 addition"?
 
-Theo Javadoc chính thức:
+According to the official Javadoc:
 
-| API | Có từ Java | Ghi chú |
+| API | Available since | Notes |
 | --- | --- | --- |
-| `Math.incrementExact(int)` | **Java 8** | Tăng `int`, ném lỗi khi tràn. |
-| `Math.incrementExact(long)` | **Java 8** | Tăng `long`, ném lỗi khi tràn. |
-| `StrictMath.incrementExact(int)` | **Java 14** | Bổ sung API tương ứng cho `StrictMath`. |
-| `StrictMath.incrementExact(long)` | **Java 14** | Bổ sung API tương ứng cho `StrictMath`. |
-| `StrictMath.decrementExact(int/long)` | **Java 14** | Giảm chính xác một đơn vị; overload liên quan, không phải nội dung chính. |
-| `StrictMath.negateExact(int/long)` | **Java 14** | Đổi dấu chính xác; overload liên quan, không phải nội dung chính. |
+| `Math.incrementExact(int)` | **Java 8** | Increments `int`, throws on overflow. |
+| `Math.incrementExact(long)` | **Java 8** | Increments `long`, throws on overflow. |
+| `StrictMath.incrementExact(int)` | **Java 14** | Adds the corresponding API to `StrictMath`. |
+| `StrictMath.incrementExact(long)` | **Java 14** | Adds the corresponding API to `StrictMath`. |
+| `StrictMath.decrementExact(int/long)` | **Java 14** | Decrements by exactly one; related overload, not the main topic. |
+| `StrictMath.negateExact(int/long)` | **Java 14** | Negates exactly; related overload, not the main topic. |
 
-Điểm cần ghi nhớ: **Java 14 không phải thời điểm Java lần đầu có `incrementExact`**. `Math.incrementExact` đã xuất hiện ở Java 8; điều mới trong bài là **thêm hai overload tương đương vào `StrictMath`**.
+Key takeaway: **Java 14 was not when Java first introduced `incrementExact`**. `Math.incrementExact` already appeared in Java 8; what is new in this lesson is **adding the two equivalent overloads to `StrictMath`**.
 
-### `StrictMath` khác `Math` ở đây thế nào?
+### How does `StrictMath` differ from `Math` here?
 
-Một số hàm dấu phẩy động của `StrictMath` có yêu cầu đặc biệt về tính nhất quán thuật toán/khả năng tái lập. Nhưng **đối với phép cộng nguyên chính xác `incrementExact`**, cả `Math.incrementExact` lẫn `StrictMath.incrementExact` có **cùng hợp đồng kết quả và overflow**. Không có “độ chính xác cao hơn” khi gọi phiên bản `StrictMath` cho `int`/`long`.
+Some floating-point functions in `StrictMath` have special requirements regarding algorithmic consistency and reproducibility. However, **for exact integer increment `incrementExact`**, both `Math.incrementExact` and `StrictMath.incrementExact` share the **same result and overflow contract**. There is no "higher precision" when calling the `StrictMath` version for `int`/`long`.
 
-Đặc tả yêu cầu:
+The specification guarantees:
 
 ~~~java
 StrictMath.incrementExact(10) == Math.incrementExact(10)
 ~~~
 
-trên mọi đối số không gây overflow. Khi đối số là giới hạn `MAX_VALUE`, cả hai đều phải ném `ArithmeticException`. Không nên dựa vào **nội dung message exception** trùng nhau hoặc tốc độ của hai API luôn khác nhau; đó không phải phần cần có trong contract nghiệp vụ.
+on all arguments that do not cause overflow. When the argument is the `MAX_VALUE` limit, both must throw `ArithmeticException`. Do not rely on **identical exception message text** or assume the performance of the two APIs always differs; that is not part of a business contract.
 
-### Tương thích mã nguồn với Java cũ
+### Source compatibility with older Java
 
 ~~~bash
 javac --release 17 ExactIncrementBasicsDemo.java
 java ExactIncrementBasicsDemo
 ~~~
 
-Có thể dùng overload `StrictMath` vì target 17 **mới hơn 14**. Nếu một dự án thực sự phải biên dịch với `--release 11`, `StrictMath.incrementExact` chưa có trong API mục tiêu; hãy sử dụng `Math.incrementExact` nếu cần tương thích Java 8+.
+The `StrictMath` overloads can be used because target 17 is **newer than 14**. If a project truly must compile with `--release 11`, `StrictMath.incrementExact` does not yet exist in the target API; use `Math.incrementExact` if Java 8+ compatibility is required.
 
-**Không dùng reflection, bản sao phương thức hoặc cờ preview** để “mang” `StrictMath.incrementExact` về một JDK runtime cũ. Chọn API theo **minimum Java version của sản phẩm**.
+**Do not use reflection, copied methods, or preview flags** to "backport" `StrictMath.incrementExact` to an older JDK runtime. Choose the API according to the **product's minimum Java version**.
 
-## 5. Ví dụ độc lập 1 — Giá trị bình thường và giới hạn
+## 5. Standalone example 1 — Normal and boundary values
 
-Tạo tệp **`ExactIncrementBasicsDemo.java`**:
+Create the file **`ExactIncrementBasicsDemo.java`**:
 
 ~~~java
 public class ExactIncrementBasicsDemo {
@@ -161,14 +161,14 @@ public class ExactIncrementBasicsDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ~~~bash
 javac --release 17 ExactIncrementBasicsDemo.java
 java ExactIncrementBasicsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 int 41 -> 42
@@ -180,45 +180,45 @@ int overflow detected
 long overflow detected
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `41` là literal `int`; Java chọn overload `incrementExact(int)`.
-2. `41L` là literal `long`; Java chọn overload `incrementExact(long)`.
-3. `MAX_VALUE - 1` vẫn tăng được thành `MAX_VALUE`; **lần tăng kế tiếp** mới tràn.
-4. Khi kiểm tra tràn thất bại, exception được bắt rồi in chuỗi ổn định do chương trình kiểm soát.
-5. Demo **không so khớp nguyên văn `ArithmeticException.getMessage()`**, vì message là chi tiết triển khai không nên làm golden output.
+1. `41` is an `int` literal; Java selects the `incrementExact(int)` overload.
+2. `41L` is a `long` literal; Java selects the `incrementExact(long)` overload.
+3. `MAX_VALUE - 1` can still be incremented to `MAX_VALUE`; **the next increment** overflows.
+4. When the overflow check fails, the exception is caught and a stable program-controlled string is printed.
+5. The demo **does not match `ArithmeticException.getMessage()` verbatim**, because the message is an implementation detail and should not be used as golden output.
 
-**Đừng bỏ catch trong ứng dụng thật chỉ để in “overflow” rồi tiếp tục như chưa có lỗi.** Mỗi miền nghiệp vụ cần chính sách rõ: từ chối operation, dùng kiểu rộng hơn, hoặc thông báo sequence hết phạm vi.
+**Do not leave a catch block in a real application just to print "overflow" and continue as if nothing failed.** Each business domain needs a clear policy: reject the operation, use a wider type, or report that the sequence is exhausted.
 
-## 6. So sánh với `++`, `+1` và `+=1`
+## 6. Comparison with `++`, `+1`, and `+=1`
 
-Các cách sau đều tăng một đơn vị nhưng **khác hợp đồng khi tràn**:
+All of the following increment by one, but they **differ in their overflow contract**:
 
-| Cách viết | Có tự phát hiện overflow? | Ví dụ từ `Integer.MAX_VALUE` |
+| Syntax | Detects overflow automatically? | Example from `Integer.MAX_VALUE` |
 | --- | --- | --- |
-| `value++` | Không | Wrap về `Integer.MIN_VALUE` |
-| `++value` | Không | Wrap về `Integer.MIN_VALUE` |
-| `value += 1` | Không | Wrap về `Integer.MIN_VALUE` |
-| `value = value + 1` | Không | Wrap về `Integer.MIN_VALUE` |
-| `StrictMath.incrementExact(value)` | **Có** | Ném `ArithmeticException` |
-| `Math.incrementExact(value)` | **Có** | Ném `ArithmeticException` |
-| `Math.addExact(value, 1)` | **Có** | Ném `ArithmeticException` |
+| `value++` | No | Wraps to `Integer.MIN_VALUE` |
+| `++value` | No | Wraps to `Integer.MIN_VALUE` |
+| `value += 1` | No | Wraps to `Integer.MIN_VALUE` |
+| `value = value + 1` | No | Wraps to `Integer.MIN_VALUE` |
+| `StrictMath.incrementExact(value)` | **Yes** | Throws `ArithmeticException` |
+| `Math.incrementExact(value)` | **Yes** | Throws `ArithmeticException` |
+| `Math.addExact(value, 1)` | **Yes** | Throws `ArithmeticException` |
 
-Ngoài khác biệt overflow, prefix/postfix `++` có khác biệt về **giá trị của biểu thức** trong code phức hợp. `incrementExact` trả về **giá trị mới** nhưng **không tự thay đổi biến đầu vào**; phải gán kết quả nếu muốn cập nhật.
+Besides the overflow difference, prefix/postfix `++` differs in the **expression value** within compound code. `incrementExact` returns the **new value** without **mutating the input variable**; you must assign the result if you want to update it.
 
-Ví dụ:
+Example:
 
 ~~~java
 int current = 10;
 int next = StrictMath.incrementExact(current);
-// current vẫn là 10; next là 11
+// current is still 10; next is 11
 ~~~
 
-Đây là mảnh code; không nên kỳ vọng phương thức tự sửa `current`.
+This is a code snippet; do not expect the method to modify `current` in place.
 
-### Ví dụ độc lập 2 — Tràn vòng và lỗi tường minh
+### Standalone example 2 — Wraparound and explicit error
 
-Tạo tệp **`WrapVersusExactDemo.java`**:
+Create the file **`WrapVersusExactDemo.java`**:
 
 ~~~java
 public class WrapVersusExactDemo {
@@ -242,14 +242,14 @@ public class WrapVersusExactDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 WrapVersusExactDemo.java
 java WrapVersusExactDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 plain=-2147483648
@@ -258,76 +258,76 @@ after-cast=-2147483648
 before-cast=2147483648
 ~~~
 
-Giải thích:
+Explanation:
 
-- `max + 1` thực hiện phép cộng **`int`**, overflow trước khi có bước nào khác.
-- `(long) (max + 1)` chỉ **widen giá trị đã overflow**, không sửa được lỗi.
-- `((long) max) + 1` chuyển thành `long` **trước phép cộng**, đủ chỗ cho kết quả `2147483648`.
-- `StrictMath.incrementExact(max)` giữ kiểu `int`, vì thế **ném lỗi** chứ không tự nâng kiểu trả về lên `long`.
+- `max + 1` performs **`int`** addition, overflowing before any other step.
+- `(long) (max + 1)` only **widens an already overflowed value**, which does not fix the bug.
+- `((long) max) + 1` converts to `long` **before the addition**, providing enough room for `2147483648`.
+- `StrictMath.incrementExact(max)` keeps the `int` type, so it **throws** rather than silently promoting the return type to `long`.
 
-**Nguyên tắc:** chọn kiểu đủ lớn trước khi tính toán; nếu vẫn bị giới hạn kiểu cố định, dùng exact arithmetic để phát hiện tràn.
+**Rule:** choose a sufficiently wide type before computing; if still constrained to a fixed type, use exact arithmetic to detect overflow.
 
-## 7. Overload resolution và numeric promotion
+## 7. Overload resolution and numeric promotion
 
-`StrictMath.incrementExact` có đúng hai overload `int` và `long`, vì vậy lựa chọn phụ thuộc kiểu biểu thức ở thời điểm gọi:
+`StrictMath.incrementExact` has exactly two overloads (`int` and `long`), so selection depends on the expression type at the call site:
 
-| Biểu thức | Kiểu đối số | Overload được gọi | Kiểu trả về |
+| Expression | Argument type | Overload called | Return type |
 | --- | --- | --- | --- |
 | `StrictMath.incrementExact(5)` | `int` | `incrementExact(int)` | `int` |
 | `StrictMath.incrementExact(5L)` | `long` | `incrementExact(long)` | `long` |
 | `StrictMath.incrementExact((long) 5)` | `long` | `incrementExact(long)` | `long` |
-| `StrictMath.incrementExact(Integer.MAX_VALUE)` | `int` | `incrementExact(int)` | Ném lỗi |
+| `StrictMath.incrementExact(Integer.MAX_VALUE)` | `int` | `incrementExact(int)` | Throws |
 | `StrictMath.incrementExact((long) Integer.MAX_VALUE)` | `long` | `incrementExact(long)` | `long` (2147483648) |
-| `byte b = 127; StrictMath.incrementExact(b)` | `byte` được widen thành `int` | `incrementExact(int)` | `int` (128) |
-| `short s = 32767; StrictMath.incrementExact(s)` | `short` được widen thành `int` | `incrementExact(int)` | `int` (32768) |
+| `byte b = 127; StrictMath.incrementExact(b)` | `byte` widened to `int` | `incrementExact(int)` | `int` (128) |
+| `short s = 32767; StrictMath.incrementExact(s)` | `short` widened to `int` | `incrementExact(int)` | `int` (32768) |
 
-Những đoạn dùng `byte b` và `short s` là **mảnh lệnh trong phương thức**, không phải file Java độc lập.
+The snippets using `byte b` and `short s` are **statements inside a method**, not standalone Java files.
 
-### Cảnh báo ép kiểu sau exact arithmetic
+### Warning on casting after exact arithmetic
 
 ~~~java
 byte b = Byte.MAX_VALUE;
 int correct = StrictMath.incrementExact(b);      // 128
-byte wrong = (byte) StrictMath.incrementExact(b); // -128 vì narrowing!
+byte wrong = (byte) StrictMath.incrementExact(b); // -128 due to narrowing!
 ~~~
 
-`StrictMath.incrementExact(b)` **không tràn `int`**. Nhưng phép ép `(byte)` sau đó **thu hẹp kiểu và wrap**, không ném exception. Do đó kiểm tra tràn phải áp dụng cho **kiểu đích nghiệp vụ**, không chỉ kiểu trung gian.
+`StrictMath.incrementExact(b)` **does not overflow `int`**. However, the subsequent `(byte)` cast **narrows the type and wraps** without throwing an exception. Therefore, overflow checking must apply to the **target business type**, not just an intermediate type.
 
-Với phép chuyển `long` sang `int`, có thể dùng `Math.toIntExact(longValue)` hoặc `StrictMath.toIntExact(longValue)` (đều hiện còn áp dụng) để phát hiện giá trị không biểu diễn được dưới dạng `int`. Với `byte`/`short`, phải kiểm tra phạm vi thủ công hoặc dùng giải pháp phù hợp miền dữ liệu.
+For converting `long` to `int`, you can use `Math.toIntExact(longValue)` or `StrictMath.toIntExact(longValue)` (both still current) to detect values not representable as `int`. For `byte`/`short`, you must check the range manually or use a domain-appropriate solution.
 
-### Boxing và `null`
+### Boxing and `null`
 
 ~~~java
 Integer wrapped = null;
-// StrictMath.incrementExact(wrapped) sẽ lỗi khi unbox null.
+// StrictMath.incrementExact(wrapped) will fail when unboxing null.
 ~~~
 
-Đây là mảnh code cố ý minh họa rủi ro: nếu truyền wrapper `Integer` chứa `null` thì lỗi xảy ra ở bước **unboxing**, không phải overflow. `incrementExact` không thay thế kiểm tra dữ liệu đầu vào có hợp lệ/không null.
+This snippet intentionally illustrates the risk: passing a wrapper `Integer` holding `null` fails during **unboxing**, not overflow. `incrementExact` does not replace input validity/non-null checks.
 
-## 8. Khi nào dùng `StrictMath.incrementExact` trong ứng dụng?
+## 8. When to use `StrictMath.incrementExact` in applications?
 
-Những trường hợp phù hợp:
+Suitable cases:
 
-- **Sequence/counter có miền hữu hạn**: giá trị cần tăng đều và tràn là lỗi nghiêm trọng.
-- **Tính điểm bắt đầu hoặc giới hạn** của một đoạn dữ liệu, với điều kiện kiểu đủ rộng.
-- **Thay `value++` ở vùng nhạy lỗi**: đảm bảo không lặng lẽ chuyển từ số dương lớn nhất sang số âm.
-- **Validation trong batch transformations**: muốn phát hiện một phần tử không tăng được trước khi commit toàn bộ dữ liệu mới.
-- **Tạo version number**: nếu phiên bản đã ở MAX, nghiệp vụ cần từ chối thay vì dùng version âm.
+- **Finite-domain sequences/counters**: values must increase monotonically and overflow is a serious error.
+- **Computing start points or limits** of a data segment, provided the type is wide enough.
+- **Replacing `value++` in error-sensitive areas**: ensuring no silent transition from the largest positive integer to a negative one.
+- **Validation in batch transformations**: wanting to detect an element that cannot be incremented before committing the entire new dataset.
+- **Generating version numbers**: if the version is already at MAX, the business logic must reject rather than issue a negative version.
 
-Nhưng `incrementExact` **không tự**:
+However, `incrementExact` **does not automatically**:
 
-- Đảm bảo giá trị luôn dương hoặc nằm trong một **giới hạn domain** nhỏ hơn `MAX_VALUE`.
-- Bảo đảm không trùng ID giữa **nhiều tiến trình, node hoặc database transactions**.
-- Bảo đảm atomicity giữa nhiều threads.
-- Tự rollback database transaction hoặc I/O đã xảy ra trước exception.
-- Tự chuyển sang `long`/`BigInteger` khi `int` bị tràn.
-- Cung cấp chính sách “saturate at MAX” hay “wrap modulo N”.
+- Ensure values stay positive or within a **domain limit** smaller than `MAX_VALUE`.
+- Guarantee non-duplicate IDs across **multiple processes, nodes, or database transactions**.
+- Guarantee atomicity across multiple threads.
+- Roll back database transactions or I/O that occurred before the exception.
+- Switch to `long`/`BigInteger` when `int` overflows.
+- Provide a "saturate at MAX" or "wrap modulo N" policy.
 
-**Ví dụ nghiệp vụ:** nếu counter là số lượng ghế còn tối đa 100, giá trị 100 tăng thành 101 hoàn toàn hợp lệ theo `StrictMath.incrementExact(int)` vì nó **không tràn `int`**. Bạn vẫn phải có `if (value >= 100) throw ...` nếu 100 là giới hạn nghiệp vụ.
+**Business example:** if a counter tracks at most 100 available seats, incrementing 100 to 101 is completely valid according to `StrictMath.incrementExact(int)` because it **does not overflow `int`**. You still need `if (value >= 100) throw ...` if 100 is the business limit.
 
-## 9. Ví dụ độc lập 3 — Bộ đếm từ chối tràn và giữ trạng thái
+## 9. Standalone example 3 — Counter that rejects overflow and preserves state
 
-Tạo tệp **`CheckedSequenceDemo.java`**:
+Create the file **`CheckedSequenceDemo.java`**:
 
 ~~~java
 public class CheckedSequenceDemo {
@@ -365,14 +365,14 @@ public class CheckedSequenceDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 CheckedSequenceDemo.java
 java CheckedSequenceDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 next=2147483647
@@ -380,48 +380,48 @@ sequence exhausted
 current=2147483647
 ~~~
 
-Cơ chế:
+Mechanism:
 
-1. `current` khởi đầu ở `Integer.MAX_VALUE - 1`.
-2. `StrictMath.incrementExact(current)` thành công, gán `MAX_VALUE` vào `candidate`, sau đó mới cập nhật state.
-3. Lần gọi tiếp theo với `current == MAX_VALUE` ném `ArithmeticException` **trước câu gán `current = candidate`**.
-4. State vẫn là `MAX_VALUE`, không wrap thành số âm.
-5. Hai phương thức `synchronized` bảo đảm tính nhất quán trong **một JVM instance** khi nhiều luồng gọi cùng object.
+1. `current` starts at `Integer.MAX_VALUE - 1`.
+2. `StrictMath.incrementExact(current)` succeeds, assigns `MAX_VALUE` to `candidate`, and only then updates state.
+3. The next call with `current == MAX_VALUE` throws `ArithmeticException` **before the assignment `current = candidate`**.
+4. State remains `MAX_VALUE` and does not wrap to a negative number.
+5. The two `synchronized` methods guarantee consistency within **one JVM instance** when multiple threads call the same object.
 
-**Giới hạn:** dù có `synchronized`, đây **không phải** bộ phát ID phân tán. Nếu hai ứng dụng cùng tạo sequence từ một giá trị thì vẫn có nguy cơ trùng. Trong hệ thống nhiều tiến trình, sử dụng transaction/database sequence hoặc cơ chế cấp phát ID phù hợp.
+**Limitation:** even with `synchronized`, this is **not** a distributed ID generator. If two applications generate sequences from the same starting value, collisions can still occur. In multi-process systems, use database transactions/sequences or an appropriate ID allocation mechanism.
 
-**Đừng dùng exception làm bộ điều khiển vòng lặp bình thường** nếu chương trình có thể kiểm tra trước tình trạng hết ID và chuyển trạng thái nghiệp vụ rõ ràng. Nhưng khi thao tác thực sự yêu cầu **fail-fast** vì overflow, exception là đúng hợp đồng API.
+**Do not use exceptions as normal loop control** if the program can check beforehand for ID exhaustion and transition cleanly to a business state. However, when an operation truly requires **fail-fast** behavior on overflow, throwing an exception matches the API contract.
 
-## 10. Kiểm tra tràn **khác** thread safety
+## 10. Overflow checking **differs from** thread safety
 
-Cách viết sau không bảo đảm cập nhật an toàn nếu nhiều threads đồng thời thao tác:
+The following does not guarantee safe updates if multiple threads operate concurrently:
 
 ~~~java
 int current = 10;
 current = StrictMath.incrementExact(current);
 ~~~
 
-Đây là mảnh code. Nếu `current` là shared field không đồng bộ, hai threads có thể cùng đọc 10, cùng tính 11 rồi cùng ghi 11: xảy ra **lost update** dù không có overflow.
+This is a code snippet. If `current` is an unsynchronized shared field, two threads can both read 10, both compute 11, and both write 11: a **lost update** occurs even without overflow.
 
-Hai bài toán khác nhau:
+These are two separate problems:
 
-| Thuộc tính | `StrictMath.incrementExact` | Atomic update / synchronization |
+| Property | `StrictMath.incrementExact` | Atomic update / synchronization |
 | --- | --- | --- |
-| Kiểm tra overflow của phép tăng `int`/`long` | **Có** | Không mặc nhiên |
-| Tránh lost updates khi nhiều threads cùng ghi | **Không** | Có khi dùng đúng |
-| Giữ trạng thái không đổi nếu overflow | Có thể thiết kế gán sau khi tính thành công | Cần thiết kế cẩn thận |
-| Bảo đảm sequence duy nhất giữa nhiều JVM | Không | Không chỉ nhờ `AtomicInteger` |
-| Có thể xử lý atomic update kiểu kiểm tra tràn | Có, khi kết hợp hàm thuần với CAS/lock | Có, với `updateAndGet` hoặc `synchronized` |
+| Checks overflow of `int`/`long` increment | **Yes** | Not by default |
+| Prevents lost updates when multiple threads write | **No** | Yes when used properly |
+| Keeps state unchanged on overflow | Can be designed to assign after successful computation | Requires careful design |
+| Guarantees unique sequence across multiple JVMs | No | Not via `AtomicInteger` alone |
+| Can perform overflow-checked atomic updates | Yes, when combining a pure function with CAS/lock | Yes, with `updateAndGet` or `synchronized` |
 
-### `AtomicInteger.incrementAndGet()` cũng không kiểm tra overflow
+### `AtomicInteger.incrementAndGet()` also does not check overflow
 
-`AtomicInteger.incrementAndGet()` là phép tăng **atomic**, nhưng không có hợp đồng báo `ArithmeticException` khi `int` tràn. Từ `Integer.MAX_VALUE` nó có thể wrap theo kiểu `int`.
+`AtomicInteger.incrementAndGet()` is an **atomic** increment, but it has no contract to throw `ArithmeticException` when `int` overflows. From `Integer.MAX_VALUE`, it can wrap according to `int` rules.
 
-Để có **atomic + exact**, có thể sử dụng `AtomicInteger.updateAndGet(StrictMath::incrementExact)`. Overload method reference sẽ được Java chọn phù hợp với `IntUnaryOperator`.
+To get **atomic + exact**, you can use `AtomicInteger.updateAndGet(StrictMath::incrementExact)`. Java resolves the method reference overload to match `IntUnaryOperator`.
 
-### Ví dụ độc lập 4 — Counter atomic có kiểm tra tràn
+### Standalone example 4 — Overflow-checked atomic counter
 
-Tạo tệp **`AtomicExactCounterDemo.java`**:
+Create the file **`AtomicExactCounterDemo.java`**:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -446,14 +446,14 @@ public class AtomicExactCounterDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 AtomicExactCounterDemo.java
 java AtomicExactCounterDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 next=2147483647
@@ -461,21 +461,21 @@ overflow detected
 current=2147483647
 ~~~
 
-Giải thích:
+Explanation:
 
-- `AtomicInteger.updateAndGet(IntUnaryOperator)` cập nhật giá trị bằng cơ chế atomic compare-and-set.
-- `StrictMath::incrementExact` là hàm thuần `int → int` nên phù hợp cho callback cập nhật.
-- Khi input đã là `MAX_VALUE`, hàm cập nhật ném `ArithmeticException` và không tạo giá trị mới để commit.
-- Theo Javadoc, hàm truyền vào `updateAndGet` **có thể được gọi lại** nếu CAS thất bại do contention. Vì vậy không ghi log, gửi email hoặc thay state bên ngoài **bên trong lambda cập nhật**.
-- `AtomicInteger.updateAndGet(StrictMath::incrementExact)` an toàn cho counter **nội bộ một JVM**; không thay thế giao dịch phân tán.
+- `AtomicInteger.updateAndGet(IntUnaryOperator)` updates the value using atomic compare-and-set.
+- `StrictMath::incrementExact` is a pure `int → int` function, making it suitable for the update callback.
+- When the input is already `MAX_VALUE`, the updater function throws `ArithmeticException` and produces no new value to commit.
+- According to the Javadoc, the function passed to `updateAndGet` **may be invoked multiple times** if CAS fails due to contention. Therefore, do not write logs, send emails, or mutate external state **inside the update lambda**.
+- `AtomicInteger.updateAndGet(StrictMath::incrementExact)` is thread-safe for a counter **within a single JVM**; it does not replace distributed transactions.
 
-Với giá trị `long`, có thể dùng `AtomicLong.updateAndGet(StrictMath::incrementExact)`, nhờ overload `long` và `LongUnaryOperator`. Kiểm tra overflow vẫn xảy ra ở `Long.MAX_VALUE`.
+For `long` values, you can use `AtomicLong.updateAndGet(StrictMath::incrementExact)`, using the `long` overload and `LongUnaryOperator`. Overflow checking still occurs at `Long.MAX_VALUE`.
 
-## 11. Ví dụ độc lập 5 — Biến đổi batch không ghi dở khi tràn
+## 11. Standalone example 5 — Batch transformation without partial writes on overflow
 
-Một trường hợp thực tế: muốn tăng mỗi phần tử trong một dãy, **không muốn thay đổi dãy gốc nếu bất kỳ phần tử nào tràn**.
+A practical case: you want to increment every element in a sequence, and **do not want to modify the original sequence if any element overflows**.
 
-Tạo tệp **`BatchExactIncrementDemo.java`**:
+Create the file **`BatchExactIncrementDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -507,14 +507,14 @@ public class BatchExactIncrementDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 BatchExactIncrementDemo.java
 java BatchExactIncrementDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [0, 1, 10]
@@ -522,14 +522,14 @@ batch rejected
 [1, 2147483647]
 ~~~
 
-Lý do:
+Reasoning:
 
-- `incrementCopy` tạo **mảng mới**, không sửa `source`.
-- Nếu phần tử thứ hai là `Integer.MAX_VALUE`, exception xảy ra; **không có mảng kết quả nào được trả về**.
-- Mảng `boundary` vẫn giữ nguyên vì chưa hề sửa nó.
-- Đây là **atomicity ở mức kết quả của hàm thuần/immutable style**, **không phải** đảm bảo transaction với một database hoặc shared mutable state khác.
+- `incrementCopy` creates a **new array**, without modifying `source`.
+- If the second element is `Integer.MAX_VALUE`, an exception occurs; **no result array is returned**.
+- The `boundary` array remains intact because it was never modified.
+- This is **result-level atomicity via pure/immutable style**, **not** a transaction guarantee for a database or other shared mutable state.
 
-**Phương án sai nếu yêu cầu all-or-nothing:**
+**Wrong approach if all-or-nothing is required:**
 
 ~~~java
 for (int i = 0; i < values.length; i++) {
@@ -537,13 +537,13 @@ for (int i = 0; i < values.length; i++) {
 }
 ~~~
 
-Đây là **mảnh code**: phần tử trước có thể đã bị thay đổi, rồi phần tử sau ném lỗi; dãy trở nên **cập nhật dở**. Nếu toàn bộ batch phải commit hoặc rollback cùng nhau, tính trên bản sao rồi publish một lần ở ranh giới có đồng bộ/giao dịch phù hợp.
+This is a **code snippet**: earlier elements may already be mutated before a later element throws; the array ends up **partially updated**. If the entire batch must commit or roll back together, compute on a copy and publish once at an appropriate synchronization/transaction boundary.
 
-## 12. Nếu `int` hết chỗ: widen trước, kiểm tra chuyển kiểu sau
+## 12. If `int` runs out of room: widen first, check conversion later
 
-`StrictMath.incrementExact(int)` không tự nâng kết quả lên `long`. Cần chọn kiểu rộng hơn **trước** khi thực hiện arithmetic.
+`StrictMath.incrementExact(int)` does not automatically promote the result to `long`. You must choose a wider type **before** performing arithmetic.
 
-Ví dụ:
+Example:
 
 ~~~java
 long next = StrictMath.incrementExact(
@@ -551,11 +551,11 @@ long next = StrictMath.incrementExact(
 // next == 2147483648L
 ~~~
 
-Đây là mảnh code. Nếu về sau vẫn cần lưu vào `int`, phải kiểm tra chuyển đổi thay vì cast làm mất dữ liệu.
+This is a code snippet. If the value later still needs to be stored in an `int`, you must check the conversion instead of casting and losing data.
 
-### Ví dụ độc lập 6 — `long`, `toIntExact` và `BigInteger`
+### Standalone example 6 — `long`, `toIntExact`, and `BigInteger`
 
-Tạo tệp **`WidenAndBigIntegerDemo.java`**:
+Create the file **`WidenAndBigIntegerDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -580,14 +580,14 @@ public class WidenAndBigIntegerDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 WidenAndBigIntegerDemo.java
 java WidenAndBigIntegerDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 long=2147483648
@@ -595,60 +595,60 @@ int conversion overflow
 big=9223372036854775808
 ~~~
 
-Giải thích:
+Explanation:
 
-- `(long) Integer.MAX_VALUE` chuyển giá trị thành `long` **trước** khi tăng; kết quả có thể biểu diễn bằng `long`.
-- `Math.toIntExact(outsideInt)` từ chối chuyển giá trị vượt `Integer.MAX_VALUE` về `int`.
-- `BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)` biểu diễn số lớn hơn phạm vi `long`.
-- `BigInteger` là kiểu số nguyên có độ chính xác tùy ý trong giới hạn tài nguyên/hợp đồng implementation; không phải overload của `StrictMath.incrementExact`. Nó có chi phí cấp phát và xử lý phù hợp với độ lớn dữ liệu.
+- `(long) Integer.MAX_VALUE` converts the value to `long` **before** incrementing; the result is representable as `long`.
+- `Math.toIntExact(outsideInt)` rejects converting a value exceeding `Integer.MAX_VALUE` back to `int`.
+- `BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)` represents a number larger than the `long` range.
+- `BigInteger` is an arbitrary-precision integer type within resource/implementation limits; it is not an overload of `StrictMath.incrementExact`. It has allocation and processing overhead commensurate with data size.
 
-**Không phải lúc nào chuyển sang `BigInteger` cũng đúng.** Nếu giá trị đang dùng làm index trong array hoặc trường database `INTEGER`, bạn vẫn phải thiết kế chính sách miền dữ liệu và schema; mở rộng số học trong JVM không tự mở rộng khả năng lưu của hệ thống khác.
+**Switching to `BigInteger` is not always the right answer.** If the value is used as an array index or a database `INTEGER` column, you still need to design domain and schema policies; widening arithmetic in the JVM does not automatically expand storage capacity in external systems.
 
-## 13. Nếu cần modulo hoặc saturating thì sao?
+## 13. What if modulo or saturating semantics are needed?
 
-`incrementExact` được thiết kế theo chính sách **fail on overflow**. Một số bài toán lại cần **wrap có chủ đích**, hoặc **giữ ở giới hạn tối đa**.
+`incrementExact` is designed for a **fail on overflow** policy. Some problems instead require **intentional wraparound**, or **clamping at a maximum limit**.
 
-### 13.1. Chính sách wrap có chủ đích
+### 13.1. Intentional wrap policy
 
-Với ring buffer sức chứa `capacity > 0` và chỉ số đã được kiểm tra nằm trong `0..capacity-1`, một cách rõ ràng để tăng:
+For a ring buffer with `capacity > 0` and an index already verified to be within `0..capacity-1`, an explicit way to increment is:
 
 ~~~java
 int next = (index == capacity - 1) ? 0 : index + 1;
 ~~~
 
-Đây là **mảnh code**, giả định `capacity > 0` và `0 <= index < capacity`. Điều kiện chuyển vòng **được định nghĩa theo domain**, không vô tình để overflow của `int` quyết định. Nó là logic **modulo capacity**, **không phải** trường hợp nên gọi `StrictMath.incrementExact(index)` rồi bắt exception như một tín hiệu vòng lặp bình thường.
+This is a **code snippet**, assuming `capacity > 0` and `0 <= index < capacity`. The wrap condition is **domain-defined**, not accidentally governed by `int` overflow. It is **modulo capacity** logic, **not** a case where you should call `StrictMath.incrementExact(index)` and catch exceptions for normal loop control.
 
-### 13.2. Chính sách saturating
+### 13.2. Saturating policy
 
-Nếu counter không được vượt một giới hạn domain `limit`, ứng dụng có thể định nghĩa:
+If a counter must not exceed a domain limit `limit`, the application can define:
 
 ~~~java
 int next = (current >= limit) ? limit
         : StrictMath.incrementExact(current);
 ~~~
 
-Đây là **mảnh code**, cần kiểm tra invariant `current <= limit` và `limit` phù hợp với `int`. Nếu mục tiêu là dừng ở `MAX_VALUE`, nhánh điều kiện tránh exception bằng quy tắc business được khai báo rõ.
+This is a **code snippet**, requiring the invariant `current <= limit` and a `limit` valid for `int`. If the goal is to stop at `MAX_VALUE`, the conditional branch avoids an exception through an explicitly declared business rule.
 
-### 13.3. Chính sách fail-fast
+### 13.3. Fail-fast policy
 
-Nếu tăng từ `MAX_VALUE` là **lỗi dữ liệu hoặc vi phạm tính đơn điệu**, dùng `incrementExact` và cho phép error đi tới boundary xử lý phù hợp. Đừng “sửa” overflow bằng cách âm thầm reset về 0, vì như vậy có thể trùng ID hoặc phá điều kiện sort/order.
+If incrementing from `MAX_VALUE` is a **data error or monotonicity violation**, use `incrementExact` and allow the error to propagate to an appropriate handling boundary. Do not "fix" overflow by silently resetting to 0, as that can cause ID collisions or break sorting/ordering invariants.
 
-| Yêu cầu nghiệp vụ | Công cụ phù hợp |
+| Business requirement | Appropriate tool |
 | --- | --- |
-| Tràn là lỗi nghiêm trọng | `StrictMath.incrementExact` / `Math.incrementExact` |
-| Tăng bất kỳ delta chứ không phải 1 | `Math.addExact(x, delta)` hoặc `StrictMath.addExact` |
-| Chuyển `long` sang `int` có kiểm tra | `Math.toIntExact` / `StrictMath.toIntExact` |
-| Giá trị vượt `long` hợp lệ | `BigInteger.add(BigInteger.ONE)` |
-| Quay vòng trong miền `0..capacity-1` | Logic modulo/domain rõ ràng |
-| Dừng ở giới hạn nghiệp vụ | Explicit saturating/domain rule |
-| Nhiều threads update cùng giá trị | `synchronized`/CAS/`AtomicInteger.updateAndGet` kết hợp exact |
-| Nhiều JVM/database cần ID duy nhất | Database sequence/transaction/ID service |
+| Overflow is a critical error | `StrictMath.incrementExact` / `Math.incrementExact` |
+| Increment by an arbitrary delta rather than 1 | `Math.addExact(x, delta)` or `StrictMath.addExact` |
+| Checked conversion from `long` to `int` | `Math.toIntExact` / `StrictMath.toIntExact` |
+| Valid values exceed `long` | `BigInteger.add(BigInteger.ONE)` |
+| Wrap within `0..capacity-1` | Explicit modulo/domain logic |
+| Stop at a business limit | Explicit saturating/domain rule |
+| Multiple threads updating the same value | `synchronized`/CAS/`AtomicInteger.updateAndGet` combined with exact |
+| Multiple JVMs/databases needing unique IDs | Database sequence/transaction/ID service |
 
-## 14. Xử lý `ArithmeticException` đúng cách
+## 14. Handling `ArithmeticException` properly
 
-`ArithmeticException` là **unchecked exception** (con của `RuntimeException`). API `StrictMath.incrementExact` ném exception khi overflow; caller không cần khai báo `throws` trong method signature.
+`ArithmeticException` is an **unchecked exception** (a subclass of `RuntimeException`). `StrictMath.incrementExact` throws it on overflow; callers do not need to declare `throws` in the method signature.
 
-Một pattern phù hợp ở biên service:
+A suitable pattern at a service boundary:
 
 ~~~java
 public static int nextVersion(int current) {
@@ -666,28 +666,28 @@ public static int nextVersion(int current) {
 }
 ~~~
 
-Đây là **mảnh phương thức**, không phải chương trình độc lập. Mục tiêu minh họa việc:
+This is a **method snippet**, not a standalone program. It illustrates:
 
-1. Kiểm tra **business invariant** (`current >= 0`) tách khỏi kiểm tra overflow.
-2. Dùng `StrictMath.incrementExact` cho lỗi vượt phạm vi `int`.
-3. Chuyển lỗi kỹ thuật thành lỗi miền nghiệp vụ có thông điệp và **giữ cause** để debug.
-4. Không swallow exception rồi trả một số mặc định có thể bị hiểu thành version hợp lệ.
+1. Checking the **business invariant** (`current >= 0`) separately from overflow checking.
+2. Using `StrictMath.incrementExact` for exceeding the `int` range.
+3. Translating the technical error into a domain error with a message and **preserving the cause** for debugging.
+4. Not swallowing the exception and returning a default number that could be mistaken for a valid version.
 
-**Không nên catch `ArithmeticException` quá rộng** bao quanh một đoạn xử lý phức tạp nếu bên trong còn có phép chia cho 0 hoặc các exact arithmetic khác; dễ gán nhầm nguyên nhân. Khoanh phạm vi `try` đúng phép tăng cần kiểm tra.
+**Avoid catching `ArithmeticException` too broadly** around a complex block if it also contains division by zero or other exact arithmetic; it is easy to misattribute the root cause. Scope the `try` tightly to the increment being checked.
 
-### Vì sao không cần bắt mỗi lần?
+### Why not catch it every time?
 
-Trong nhiều ứng dụng, để exception đi lên tới transaction boundary là đúng lựa chọn; một lớp cao hơn sẽ rollback thao tác và ghi lỗi. Chỉ catch ở nơi có **chính sách xử lý hữu ích**, ví dụ từ chối yêu cầu tạo ID mới. Không phải bài toán nào cũng cần in lỗi ra stdout.
+In many applications, letting the exception propagate to a transaction boundary is the right choice; a higher layer will roll back the operation and log the error. Catch only where there is a **useful handling policy**, such as rejecting a request to issue a new ID. Not every problem needs to print errors to stdout.
 
-### Vì sao không so `getMessage()`?
+### Why not compare `getMessage()`?
 
-Javadoc đảm bảo **kiểu ngoại lệ** `ArithmeticException` khi overflow, không yêu cầu mọi bản JVM có message giống hệt. Kiểm thử nên assert loại exception và state; với demo stdout, in chuỗi do chính bạn kiểm soát.
+The Javadoc guarantees the **exception type** `ArithmeticException` on overflow, not that every JVM version produces the exact same message string. Tests should assert the exception type and resulting state; for stdout demos, print strings you control yourself.
 
-## 15. Kiểm tra đồng nhất với `Math.incrementExact`
+## 15. Verifying parity with `Math.incrementExact`
 
-Vì `Math` và `StrictMath` có **cùng hợp đồng** cho phép tăng nguyên chính xác, một bài test đơn giản có thể so cả hai trên tập các input đại diện.
+Because `Math` and `StrictMath` share the **same contract** for exact integer increment, a simple test can compare both across a representative set of inputs.
 
-Tạo tệp **`MathStrictMathParityDemo.java`**:
+Create the file **`MathStrictMathParityDemo.java`**:
 
 ~~~java
 public class MathStrictMathParityDemo {
@@ -725,47 +725,47 @@ public class MathStrictMathParityDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 MathStrictMathParityDemo.java
 java MathStrictMathParityDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 equal=true
 overflow=true
 ~~~
 
-Bài này kiểm tra vài boundary, **không phải chứng minh hình thức cho tất cả 2³² giá trị `int`**. Nhưng contract của Javadoc cho biết hai phương thức phải cho cùng kết quả hợp lệ và cùng loại exception overflow.
+This checks several boundaries, **not a formal proof for all 2³² `int` values**. However, the Javadoc contract states that both methods must return the same valid results and throw the same overflow exception type.
 
-**Không cần dùng `StrictMath` chỉ vì “StrictMath chính xác hơn Math” cho `incrementExact`**; chọn nhất quán với style/API tối thiểu của dự án. Nếu sản phẩm hỗ trợ Java 8–13, `Math.incrementExact` là phương án tương thích; nếu Java 14+ và đã dùng `StrictMath` thì overload mới hoàn toàn hợp lệ.
+**Do not use `StrictMath` just because "StrictMath is more accurate than Math" for `incrementExact`**; choose consistently with your project's style and minimum API version. If the product supports Java 8–13, `Math.incrementExact` is the compatible choice; if Java 14+ and `StrictMath` is already used, the new overloads are completely valid.
 
-## 16. Bảng kiểm thử biên đầy đủ
+## 16. Complete boundary test matrix
 
-Với mỗi overload `int` và `long`, test không chỉ “giá trị thường” mà phải kiểm tra chính xác **điểm tràn**:
+For each `int` and `long` overload, tests must cover not only "normal values" but specifically the **overflow point**:
 
-| Tình huống | Input | Kỳ vọng |
+| Scenario | Input | Expected |
 | --- | --- | --- |
-| Tăng 0 | `0` | `1` |
-| Tăng số dương | `41` | `42` |
-| Tăng số âm | `-1` | `0` |
-| Tăng `int` từ MIN | `Integer.MIN_VALUE` | `Integer.MIN_VALUE + 1` |
-| Tăng `int` sát MAX | `Integer.MAX_VALUE - 1` | `Integer.MAX_VALUE` |
-| Tăng `int` tại MAX | `Integer.MAX_VALUE` | **`ArithmeticException`** |
-| Tăng `long` từ MIN | `Long.MIN_VALUE` | `Long.MIN_VALUE + 1L` |
-| Tăng `long` sát MAX | `Long.MAX_VALUE - 1L` | `Long.MAX_VALUE` |
-| Tăng `long` tại MAX | `Long.MAX_VALUE` | **`ArithmeticException`** |
-| Math vs StrictMath | Các input hợp lệ | Kết quả bằng nhau |
-| Math vs StrictMath tại MAX | Cả hai kiểu | Cùng ném `ArithmeticException` |
-| Byte argument | `byte 127` | `int 128` vì widening |
-| Narrowing sau exact | `(byte) incrementExact((byte)127)` | `-128` vì cast; **không có overflow exception ở bước int** |
+| Increment 0 | `0` | `1` |
+| Increment positive | `41` | `42` |
+| Increment negative | `-1` | `0` |
+| Increment `int` from MIN | `Integer.MIN_VALUE` | `Integer.MIN_VALUE + 1` |
+| Increment `int` near MAX | `Integer.MAX_VALUE - 1` | `Integer.MAX_VALUE` |
+| Increment `int` at MAX | `Integer.MAX_VALUE` | **`ArithmeticException`** |
+| Increment `long` from MIN | `Long.MIN_VALUE` | `Long.MIN_VALUE + 1L` |
+| Increment `long` near MAX | `Long.MAX_VALUE - 1L` | `Long.MAX_VALUE` |
+| Increment `long` at MAX | `Long.MAX_VALUE` | **`ArithmeticException`** |
+| Math vs StrictMath | Valid inputs | Equal results |
+| Math vs StrictMath at MAX | Both types | Both throw `ArithmeticException` |
+| Byte argument | `byte 127` | `int 128` due to widening |
+| Narrowing after exact | `(byte) incrementExact((byte)127)` | `-128` due to cast; **no overflow exception at the int step** |
 
-### Mẫu kiểm thử thuần Java không cần thư viện
+### Pure Java test pattern without libraries
 
-Nếu không dùng JUnit/TestNG, có thể viết helper assert:
+Without JUnit/TestNG, you can write an assertion helper:
 
 ~~~java
 static void expectIntOverflow(int value) {
@@ -773,16 +773,16 @@ static void expectIntOverflow(int value) {
         StrictMath.incrementExact(value);
         throw new AssertionError("Expected ArithmeticException");
     } catch (ArithmeticException expected) {
-        // PASS: đúng loại exception.
+        // PASS: expected exception type.
     }
 }
 ~~~
 
-Đây là **mảnh phương thức**; cần đặt trong một class. Không bỏ qua trường hợp `MAX_VALUE - 1` vẫn hợp lệ, vì lỗi off-by-one ở ranh giới thường nguy hiểm hơn input bình thường.
+This is a **method snippet**; it must be placed inside a class. Do not skip the `MAX_VALUE - 1` valid case, because off-by-one bugs at boundaries are often more dangerous than normal inputs.
 
-### Nếu dùng JUnit 5 hiện hành
+### With modern JUnit 5
 
-Một unit test ngắn có thể là:
+A concise unit test might look like:
 
 ~~~java
 assertEquals(Integer.MAX_VALUE,
@@ -792,52 +792,52 @@ assertThrows(ArithmeticException.class,
         () -> StrictMath.incrementExact(Integer.MAX_VALUE));
 ~~~
 
-Đây là **mảnh test**, yêu cầu JUnit Jupiter và import `assertEquals`/`assertThrows` tương ứng. Không phải ví dụ độc lập chỉ bằng `javac`, vì JUnit là dependency riêng.
+This is a **test snippet**, requiring JUnit Jupiter and the corresponding `assertEquals`/`assertThrows` imports. It is not a standalone `javac`-only example because JUnit is an external dependency.
 
-## 17. Lỗi phổ biến và cách sửa
+## 17. Common mistakes and fixes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Cho rằng `StrictMath.incrementExact` có từ Java 8 | Hai overload `StrictMath` được thêm từ **Java 14** | Nếu target Java 8–13, dùng `Math.incrementExact`. |
-| Cho rằng Java 14 mới có exact increment nói chung | `Math.incrementExact` đã có từ Java 8 | Phân biệt lớp và mốc `Since`. |
-| Coi `value++` sẽ ném lỗi ở MAX | Primitive `int`/`long` wrap on overflow | Dùng exact arithmetic khi cần fail-fast. |
-| Cho rằng tăng `MIN_VALUE` gây overflow | Tăng từ MIN là hợp lệ | Overflow tại **MAX_VALUE** đối với increment. |
-| Cho rằng `StrictMath` luôn chính xác hơn `Math` cho `int` | Hai API có cùng hợp đồng tăng nguyên | Chọn API phù hợp minimum Java target. |
-| Truyền `Integer.MAX_VALUE` nhưng kỳ vọng overload `long` | Literal/biến kiểu `int` chọn int overload | Widen **trước khi gọi**: `(long) value`. |
-| Ép `(long)(intMax + 1)` | Overflow xảy ra trước cast | `((long) intMax) + 1` hoặc gọi overload `long`. |
-| Ép `(byte) StrictMath.incrementExact(byteValue)` | Kiểm tra ở `int`, narrowing vẫn mất dữ liệu | Kiểm tra giới hạn của **kiểu đích**. |
-| Dùng `incrementExact` để kiểm tra hạn mức 100 | Phương thức chỉ kiểm tra tràn primitive | Thêm domain validation `<= 100`. |
-| Dùng `incrementExact` cho counter chia sẻ mà không khóa | Exact không đồng nghĩa atomic | `synchronized` hoặc `AtomicInteger.updateAndGet`. |
-| Dùng `AtomicInteger.incrementAndGet` và tưởng có overflow check | Atomic increment vẫn có thể wrap | `updateAndGet(StrictMath::incrementExact)`. |
-| Có side effect trong `updateAndGet` lambda | CAS có thể retry lambda nhiều lần | Update function phải **side-effect-free**. |
-| Tăng mảng tại chỗ rồi exception ở cuối | Mảng có thể bị cập nhật dở | Tính copy trước, publish khi hoàn tất. |
-| Catch overflow rồi trả 0 | Có thể tạo ID/version trùng | Từ chối thao tác hoặc chọn kiểu/schema phù hợp. |
-| Dùng `BigInteger` nhưng DB chỉ lưu `int` | Miền lưu trữ vẫn bị giới hạn | Cập nhật schema/chính sách đồng bộ. |
-| Bắt `ArithmeticException` quanh đoạn quá rộng | Có thể bắt nhầm chia 0 hoặc exact khác | Catch sát phép tăng hoặc chuyên biệt domain error. |
-| Kiểm tra nguyên văn exception message | Message không phải hợp đồng nghiệp vụ | Kiểm tra type/state. |
-| Dùng exact cho ring buffer cần quay vòng | Exact ném lỗi ở MAX, không triển khai modulo | Viết logic modulo có kiểm tra phạm vi. |
+| Assuming `StrictMath.incrementExact` existed since Java 8 | The two `StrictMath` overloads were added in **Java 14** | If targeting Java 8–13, use `Math.incrementExact`. |
+| Assuming Java 14 introduced exact increment in general | `Math.incrementExact` has existed since Java 8 | Distinguish the class and `Since` milestone. |
+| Expecting `value++` to throw at MAX | Primitive `int`/`long` wraps on overflow | Use exact arithmetic when fail-fast is needed. |
+| Thinking incrementing `MIN_VALUE` overflows | Incrementing from MIN is valid | Overflow is at **MAX_VALUE** for increment. |
+| Thinking `StrictMath` is more accurate than `Math` for `int` | Both APIs share the exact same integer increment contract | Choose the API matching your minimum Java target. |
+| Passing `Integer.MAX_VALUE` expecting the `long` overload | An `int` literal/variable selects the `int` overload | Widen **before calling**: `(long) value`. |
+| Casting `(long)(intMax + 1)` | Overflow happens before the cast | `((long) intMax) + 1` or call the `long` overload. |
+| Casting `(byte) StrictMath.incrementExact(byteValue)` | Checked in `int`, narrowing still loses data | Validate the bounds of the **target type**. |
+| Using `incrementExact` to enforce a limit of 100 | The method only checks primitive overflow | Add domain validation `<= 100`. |
+| Using `incrementExact` on a shared counter without locking | Exact does not mean atomic | `synchronized` or `AtomicInteger.updateAndGet`. |
+| Using `AtomicInteger.incrementAndGet` assuming overflow checking | Atomic increment can still wrap | `updateAndGet(StrictMath::incrementExact)`. |
+| Putting side effects inside `updateAndGet` lambda | CAS may retry the lambda multiple times | Keep the update function **side-effect-free**. |
+| Incrementing an array in place and failing near the end | The array may be partially updated | Compute on a copy first, publish when complete. |
+| Catching overflow and returning 0 | Can create duplicate IDs/versions | Reject the operation or choose an appropriate type/schema. |
+| Using `BigInteger` while DB only stores `int` | Storage range is still constrained | Update schema and policies consistently. |
+| Catching `ArithmeticException` around a wide block | May accidentally catch division by zero or other exact ops | Catch tightly around the increment or wrap in a domain error. |
+| Checking exact exception message text | Message is not a business contract | Check exception type and state. |
+| Using exact arithmetic for a ring buffer needing wraparound | Exact throws at MAX, does not implement modulo | Write explicit range-checked modulo logic. |
 
-## 18. Lưu ý về hiệu năng và thiết kế
+## 18. Performance and design notes
 
-`incrementExact` là phép toán đơn giản, không cần cấu hình VM hay phép toán dấu phẩy động. Tuy nhiên nó có chi phí kiểm tra overflow và có thể chịu ảnh hưởng JIT/CPU; **không khẳng định `StrictMath` luôn nhanh hơn hoặc chậm hơn `Math`** nếu chưa đo trên đúng JDK/workload.
+`incrementExact` is a simple operation requiring no VM flags or floating-point instructions. However, it incurs overflow-checking overhead and can be affected by JIT/CPU behavior; **do not claim `StrictMath` is always faster or slower than `Math`** without measuring on your actual JDK and workload.
 
-Khi chọn API:
+When choosing an API:
 
-- Nếu overflow là **bug nghiêm trọng**, độ rõ ràng và fail-fast thường quan trọng hơn tối ưu vi mô.
-- Nếu counter có thể đạt giới hạn, cần thiết kế **cách xử lý trạng thái hết phạm vi**; chỉ chọn `long` không loại bỏ vấn đề vĩnh viễn.
-- Nếu bài toán đòi **quay vòng hợp lệ**, logic modulo là chính sách của domain, không phải phép tràn bị bỏ qua.
-- Nếu ứng dụng có **concurrency**, bổ sung synchronization hoặc CAS; exact arithmetic không biến gán thành atomic.
-- Nếu giá trị sẽ được **lưu vào hệ thống khác**, xác minh schema/range trước khi publish.
-- Nếu input không tin cậy, kiểm tra parsing, null, dấu âm, giới hạn miền dữ liệu tách biệt với overflow.
-- Nếu cần số lớn hơn `long`, `BigInteger` có thể phù hợp nhưng cần xét memory, serialization, database và throughput.
+- If overflow is a **critical bug**, clarity and fail-fast behavior usually matter more than micro-optimizations.
+- If a counter can reach its limit, design **how to handle range exhaustion**; merely choosing `long` does not eliminate the issue forever.
+- If the problem requires **valid wraparound**, modulo logic is a domain policy, not ignored overflow.
+- If the application has **concurrency**, add synchronization or CAS; exact arithmetic does not make assignment atomic.
+- If values will be **persisted to external systems**, verify schema/range before publishing.
+- If input is untrusted, validate parsing, nullness, sign, and domain limits separately from overflow.
+- If numbers larger than `long` are needed, `BigInteger` may fit, but consider memory, serialization, database, and throughput.
 
-**Không dùng `strictfp` hoặc các khái niệm rounding dấu phẩy động để “bật chế độ exact increment”**. `StrictMath.incrementExact` đã xác định rõ hành vi trên `int`/`long`, không cần modifier đặc biệt.
+**Do not use `strictfp` or floating-point rounding concepts to "enable exact increment mode"**. `StrictMath.incrementExact` already has well-defined behavior on `int`/`long` and needs no special modifiers.
 
-## 19. Bài tập luyện tập có đáp án định hướng
+## 19. Practice exercises with guided answers
 
-### Bài 1 — Tìm điều kiện ném lỗi
+### Exercise 1 — Find the throw condition
 
-Đoạn nào ném `ArithmeticException`?
+Which line throws `ArithmeticException`?
 
 ~~~java
 StrictMath.incrementExact(Integer.MIN_VALUE);
@@ -845,65 +845,65 @@ StrictMath.incrementExact(Integer.MAX_VALUE - 1);
 StrictMath.incrementExact(Integer.MAX_VALUE);
 ~~~
 
-**Đáp án:** chỉ dòng cuối. MIN tăng lên MIN+1 hợp lệ, MAX−1 tăng thành MAX hợp lệ.
+**Answer:** only the last line. Incrementing MIN to MIN+1 is valid, and incrementing MAX−1 to MAX is valid.
 
-### Bài 2 — Chọn overload đúng
+### Exercise 2 — Pick the right overload
 
 ~~~java
 int x = Integer.MAX_VALUE;
 long a = StrictMath.incrementExact((long) x);
 ~~~
 
-Giá trị `a` là bao nhiêu? **Đáp án:** `2147483648L`. Nếu bỏ `(long)`, overload `int` ném exception.
+What is the value of `a`? **Answer:** `2147483648L`. Without `(long)`, the `int` overload throws an exception.
 
-### Bài 3 — Tràn trước hay sau cast?
+### Exercise 3 — Overflow before or after cast?
 
 ~~~java
 long a = (long) (Integer.MAX_VALUE + 1);
 long b = ((long) Integer.MAX_VALUE) + 1;
 ~~~
 
-**Đáp án:** `a == -2147483648L` vì `int` overflow trước khi cast; `b == 2147483648L` vì phép tính thực hiện trên `long`.
+**Answer:** `a == -2147483648L` because `int` overflows before the cast; `b == 2147483648L` because the addition runs in `long`.
 
-### Bài 4 — Điểm vào của Java 14
+### Exercise 4 — Java 14 entry point
 
-Dự án dùng Java 11 và muốn tăng `int` có kiểm tra tràn. Có gọi `StrictMath.incrementExact` được không?
+A project targets Java 11 and wants overflow-checked `int` increment. Can it call `StrictMath.incrementExact`?
 
-**Đáp án:** không theo API Java 11; dùng `Math.incrementExact` đã có từ Java 8. Khi nâng minimum version lên Java 14+, overload `StrictMath` trở thành lựa chọn hợp lệ.
+**Answer:** not under the Java 11 API; use `Math.incrementExact`, available since Java 8. Once the minimum version is raised to Java 14+, the `StrictMath` overload becomes a valid option.
 
-### Bài 5 — Counter concurrent
+### Exercise 5 — Concurrent counter
 
-Một thread gọi `counter.incrementAndGet()`, thread khác cũng gọi trên `AtomicInteger` đã bằng `Integer.MAX_VALUE`. Liệu API có tự ném overflow không?
+One thread calls `counter.incrementAndGet()`, and another thread also calls it on an `AtomicInteger` already at `Integer.MAX_VALUE`. Does the API automatically throw an overflow error?
 
-**Đáp án:** không. Đây là atomic increment nhưng có thể wrap. Nếu yêu cầu exact, dùng `counter.updateAndGet(StrictMath::incrementExact)` với hàm cập nhật thuần hoặc khóa và exact check.
+**Answer:** no. That is an atomic increment, but it can wrap. If exact semantics are required, use `counter.updateAndGet(StrictMath::incrementExact)` with a pure update function or a lock with an exact check.
 
-### Bài 6 — Miền nghiệp vụ 0..100
+### Exercise 6 — Business domain 0..100
 
-Một biến `count=100`, gọi `StrictMath.incrementExact(count)` có bị lỗi không?
+Given `count=100`, does calling `StrictMath.incrementExact(count)` fail?
 
-**Đáp án:** không, kết quả `101` vẫn là `int` hợp lệ. Phải có domain check riêng nếu tối đa nghiệp vụ là 100.
+**Answer:** no, `101` is still a valid `int`. You must have a separate domain check if the business maximum is 100.
 
-### Bài 7 — Biến đổi dãy
+### Exercise 7 — Sequence transformation
 
-Muốn tăng mỗi phần tử của mảng nhưng dừng toàn bộ khi có `Integer.MAX_VALUE`, không sửa các giá trị trước đó. Bạn chọn in-place hay copy?
+You want to increment every element of an array, halting completely if `Integer.MAX_VALUE` is encountered without mutating earlier values. Do you choose in-place or copy?
 
-**Đáp án:** tính trên **mảng mới** hoặc transaction staging trước, chỉ publish khi toàn bộ thành công; code in-place có thể ghi dở.
+**Answer:** compute on a **new array** or staging transaction first, publishing only if everything succeeds; in-place code can leave partial writes.
 
-### Bài 8 — So sánh hai lớp
+### Exercise 8 — Comparing the two classes
 
-Có cần đổi mọi `Math.incrementExact` sang `StrictMath.incrementExact` vì “StrictMath chính xác hơn” không?
+Do you need to replace every `Math.incrementExact` with `StrictMath.incrementExact` because "StrictMath is more accurate"?
 
-**Đáp án:** không. Cả hai có cùng semantics cho exact integer increment, khác chủ yếu ở thời điểm API có mặt và style; với Java 8–13 còn cần `Math`.
+**Answer:** no. Both have the same semantics for exact integer increment, differing mainly in when the API appeared and style; for Java 8–13 you even need `Math`.
 
-### Bài 9 — Sử dụng BigInteger
+### Exercise 9 — Using BigInteger
 
-Giá trị hiện là `Long.MAX_VALUE`, doanh nghiệp muốn tăng tiếp mà không wrap/throw ở `long`. Cách nào phù hợp?
+The current value is `Long.MAX_VALUE`, and the business wants to keep incrementing without wrapping or throwing at `long`. What approach fits?
 
-**Đáp án:** chuyển domain sang `BigInteger`, ví dụ `BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)` và xem xét lại toàn bộ schema/API/serialization.
+**Answer:** migrate the domain to `BigInteger`, e.g., `BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)`, and review the entire schema, API, and serialization layer.
 
-## 20. Lệnh chạy toàn bộ ví dụ Java 17
+## 20. Commands to run all Java 17 examples
 
-Mỗi class `public` phải nằm trong file Java trùng tên. Các lệnh chạy từ thư mục chứa những file đã được tạo ở phần trên:
+Each `public` class must reside in a Java file with the matching name. Commands run from the directory containing the files created above:
 
 ~~~bash
 javac --release 17 ExactIncrementBasicsDemo.java
@@ -928,47 +928,47 @@ javac --release 17 MathStrictMathParityDemo.java
 java MathStrictMathParityDemo
 ~~~
 
-Các ví dụ dùng `java.lang.StrictMath` nên không cần import `StrictMath`. Dòng stdout trong từng ví dụ là kết quả xác định nếu chạy thành công. Không cần dependency ngoài JDK, không cần preview flags.
+The examples use `java.lang.StrictMath`, so no import for `StrictMath` is needed. The stdout lines in each example are deterministic when run successfully. No dependencies outside the JDK and no preview flags are required.
 
-### Tóm tắt giá trị kiểm tra
+### Summary of verified behaviors
 
-| Chương trình | Tín hiệu thành công |
+| Program | Success signal |
 | --- | --- |
-| `ExactIncrementBasicsDemo` | Giá trị tăng thường/ranh giới đúng; hai lỗi MAX được bắt. |
-| `WrapVersusExactDemo` | Phân biệt rõ phép cộng `int` tràn và cast trước phép tính. |
-| `CheckedSequenceDemo` | Khi hết phạm vi, state vẫn giữ `Integer.MAX_VALUE`. |
-| `AtomicExactCounterDemo` | Atomic update tăng tới MAX; lần sau ném lỗi và state không wrap. |
-| `BatchExactIncrementDemo` | Tăng mảng mới khi thành công; mảng gốc không đổi khi fail. |
-| `WidenAndBigIntegerDemo` | Widen `int → long`, kiểm tra narrow về int và tính số vượt long. |
-| `MathStrictMathParityDemo` | Hai API cho cùng kết quả hợp lệ và cùng phát hiện overflow. |
+| `ExactIncrementBasicsDemo` | Normal and boundary increments are correct; both MAX errors are caught. |
+| `WrapVersusExactDemo` | Clearly distinguishes overflowing `int` addition from casting before arithmetic. |
+| `CheckedSequenceDemo` | When range is exhausted, state stays at `Integer.MAX_VALUE`. |
+| `AtomicExactCounterDemo` | Atomic update increments to MAX; the next call throws and state does not wrap. |
+| `BatchExactIncrementDemo` | Increments a new array on success; original array is unchanged on failure. |
+| `WidenAndBigIntegerDemo` | Widens `int → long`, checks narrowing to `int`, and computes values beyond `long`. |
+| `MathStrictMathParityDemo` | Both APIs produce identical valid results and detect overflow alike. |
 
-## 21. Checklist trước khi dùng trong dự án thật
+## 21. Pre-production checklist
 
-- [ ] Minimum supported Java version là **14+** nếu dùng `StrictMath.incrementExact`?
-- [ ] Nếu cần Java 8–13, đã chọn `Math.incrementExact`?
-- [ ] Phép tính đúng là **tăng 1**, không phải cộng một delta khác?
-- [ ] Kiểu dữ liệu thật là `int` hay `long`, và overload được chọn như mong muốn?
-- [ ] Đã kiểm tra **MAX_VALUE** là điểm overflow duy nhất cho increment?
-- [ ] Đã phân biệt overload với phép cast/narrowing sau đó?
-- [ ] Đã có domain validation cho giới hạn nhỏ hơn MAX?
-- [ ] Overflow được xử lý bằng chính sách rõ (reject/retry với kiểu rộng hơn/stop), không trả 0 tùy tiện?
-- [ ] State chỉ được commit **sau khi** phép tính thành công?
-- [ ] Nếu nhiều threads, có synchronization/CAS, không dùng phép gán thường?
-- [ ] Nếu dùng `updateAndGet`, update function side-effect-free?
-- [ ] Nếu nhiều ứng dụng/database cùng cấp ID, có cơ chế uniqueness phân tán?
-- [ ] Test đủ `MIN_VALUE`, `-1`, `0`, `MAX_VALUE-1`, `MAX_VALUE` cho hai overload?
-- [ ] Test kiểm tra exception type và state, không dựa vào message JVM?
-- [ ] Có lệnh build/run và tài liệu API chính thức khớp JDK mục tiêu?
+- [ ] Is the minimum supported Java version **14+** if using `StrictMath.incrementExact`?
+- [ ] If Java 8–13 support is required, was `Math.incrementExact` chosen?
+- [ ] Is the operation strictly **increment by 1**, rather than adding another delta?
+- [ ] Is the actual data type `int` or `long`, and is the intended overload selected?
+- [ ] Is **MAX_VALUE** verified as the sole overflow point for increment?
+- [ ] Are overload resolution and any subsequent casts/narrowing clearly distinguished?
+- [ ] Is there domain validation for limits smaller than MAX?
+- [ ] Is overflow handled with an explicit policy (reject/retry with wider type/stop) rather than arbitrarily returning 0?
+- [ ] Is state committed **only after** the computation succeeds?
+- [ ] With multiple threads, is synchronization or CAS used instead of plain assignment?
+- [ ] If using `updateAndGet`, is the update function side-effect-free?
+- [ ] If multiple applications/databases issue IDs, is there a distributed uniqueness mechanism?
+- [ ] Do tests cover `MIN_VALUE`, `-1`, `0`, `MAX_VALUE-1`, and `MAX_VALUE` for both overloads?
+- [ ] Do tests verify exception type and state without relying on JVM message strings?
+- [ ] Do build/run commands and official API docs match the target JDK?
 
-## 22. Tài liệu chính thức và còn áp dụng
+## 22. Official and current references
 
-1. [Oracle Java SE 25 — `StrictMath` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html): `incrementExact(int)` và `incrementExact(long)`, `Since: 14`, `ArithmeticException` ở MAX; các overload liên quan.
-2. [Oracle Java SE 14 — `StrictMath` API](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/StrictMath.html): kiểm tra mốc **Java 14** của các phương thức được bổ sung.
-3. [Oracle Java SE 25 — `Math` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `incrementExact`, `addExact` và `toIntExact`, gồm so sánh hợp đồng với `StrictMath`.
-4. [Oracle Java SE 14 — `Math` API](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/Math.html): `Math.incrementExact` đã có từ **1.8 (Java 8)**.
-5. [Java Language Specification SE 25 — Integer operations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.2): phạm vi `int`/`long`, kết quả số nguyên cố định và overflow.
-6. [Oracle Java SE 25 — `AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): `updateAndGet` atomic, function có thể được gọi lại do contention; `incrementAndGet` không kiểm tra overflow.
-7. [Oracle Java SE 25 — `AtomicLong`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): atomic update tương tự cho `long`.
-8. [Oracle Java SE 25 — `BigInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): số nguyên có độ chính xác tùy ý theo API hiện hành; dùng khi miền giá trị vượt `long`.
+1. [Oracle Java SE 25 — `StrictMath` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html): `incrementExact(int)` and `incrementExact(long)`, `Since: 14`, `ArithmeticException` at MAX; related overloads.
+2. [Oracle Java SE 14 — `StrictMath` API](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/StrictMath.html): confirms the **Java 14** milestone for the added methods.
+3. [Oracle Java SE 25 — `Math` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `incrementExact`, `addExact`, and `toIntExact`, including contract comparison with `StrictMath`.
+4. [Oracle Java SE 14 — `Math` API](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/Math.html): `Math.incrementExact` available since **1.8 (Java 8)**.
+5. [Java Language Specification SE 25 — Integer operations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.2): `int`/`long` ranges, fixed-width integer results, and overflow.
+6. [Oracle Java SE 25 — `AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): atomic `updateAndGet`, function may be retried due to contention; `incrementAndGet` does not check overflow.
+7. [Oracle Java SE 25 — `AtomicLong`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): equivalent atomic updates for `long`.
+8. [Oracle Java SE 25 — `BigInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): arbitrary-precision integers in the current API; used when values exceed `long`.
 
-**Ghi nhớ:** `StrictMath.incrementExact(int/long)` **được bổ sung từ Java 14** và vẫn dùng tốt trên JDK hiện đại. Nó **trả đúng `a + 1` nếu biểu diễn được trong cùng kiểu**, và **ném `ArithmeticException` duy nhất khi đầu vào là `MAX_VALUE` của kiểu đó**. Đừng nhầm với phép `++` wrap, đừng tin rằng `StrictMath` chính xác hơn `Math` cho số nguyên, và đừng nghĩ một phép kiểm tra tràn tự làm cho việc cập nhật state trở nên atomic.
+**Takeaway:** `StrictMath.incrementExact(int/long)` **was added in Java 14** and remains fully usable on modern JDKs. It **returns `a + 1` accurately if representable in the same type**, and **throws `ArithmeticException` solely when the input is `MAX_VALUE` of that type**. Do not confuse it with wrapping `++`, do not assume `StrictMath` is more accurate than `Math` for integers, and do not assume overflow checking alone makes state updates atomic.

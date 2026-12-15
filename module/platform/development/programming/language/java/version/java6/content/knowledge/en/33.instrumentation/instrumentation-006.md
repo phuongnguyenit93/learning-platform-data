@@ -1,40 +1,40 @@
-# Transformer hỗ trợ retransformation và quy tắc gọi lại trong Java Instrumentation
+# Retransformation-Capable Transformers and Callback Rules in Java Instrumentation
 
-## 1. Bài toán và kết quả cần nắm
+## 1. The problem and key outcomes
 
-Một Java agent có thể can thiệp vào **bytes của class file trước khi JVM áp dụng định nghĩa lớp**. Đây là nền tảng của instrumentation: tracing, code coverage, performance profiling, observability và các công cụ can thiệp bytecode được phê duyệt.
+A Java agent can intercept **class file bytes before the JVM installs the class definition**. This is the foundation of instrumentation: tracing, code coverage, performance profiling, observability, and approved bytecode-manipulation tools.
 
-Nhưng khi lớp **đã được nạp**, việc gọi `Instrumentation.retransformClasses(...)` không đồng nghĩa với “JVM chạy lại mọi transformer y hệt lúc load” hoặc “lấy bytecode vừa biến đổi xong rồi áp tiếp phép biến đổi”.
+However, once a class **is already loaded**, calling `Instrumentation.retransformClasses(...)` does not mean "the JVM re-runs every transformer identically to load time" or "takes the just-transformed bytecode and piles another transformation on top".
 
-**Quy tắc hiện hành của Java SE 26:**
-- Transformer được đăng ký với `canRetransform=false` chạy khi class **load/redefine**, **không được gọi lại** lúc retransform. Đầu ra biến đổi trước đó của nó được JVM **tái sử dụng tự động**.
-- Transformer được đăng ký với `canRetransform=true` chạy lúc class **load/redefine** và được **gọi lại** khi retransform.
-- JVM xếp transformer theo **nhóm capability** trước, rồi mới theo thứ tự đăng ký trong từng nhóm.
-- Khi retransform, JVM bắt đầu từ dữ liệu class definition ban đầu hoặc bản redefine gần nhất (có thể khác byte-for-byte do JVM chuẩn hóa constant pool), **không cộng dồn đầu ra lần retransform-capable trước**.
-- Khả năng retransform là **optional JVM capability**, chỉ dùng được khi agent manifest khai báo `Can-Retransform-Classes: true` và JVM cho phép.
+**Current Java SE 26 rules:**
+- A transformer registered with `canRetransform=false` runs when a class is **loaded/redefined** and **is not invoked again** during retransformation. Its previously transformed output is **automatically reused** by the JVM.
+- A transformer registered with `canRetransform=true` runs when a class is **loaded/redefined** and is **invoked again** during retransformation.
+- The JVM orders transformers by **capability group** first, and then by registration order within each group.
+- During retransformation, the JVM starts from the initial class definition data or the most recent redefinition (which may differ byte-for-byte due to JVM constant-pool normalization), **not cumulatively from the prior retransform-capable pass's output**.
+- Retransform capability is an **optional JVM capability**, usable only when the agent manifest declares `Can-Retransform-Classes: true` and the JVM permits it.
 
-Bài **“Transformer hỗ trợ retransformation và quy tắc gọi lại”**, thuộc chủ đề **Instrumentation**, hướng dẫn từ contract, callback parameters đến Java agent chạy thật.
+This lesson, **"Retransformation-Capable Transformers and Callback Rules"** under the **Instrumentation** topic, walks from contracts and callback parameters to a real runnable Java agent.
 
-Sau khi học, bạn có thể:
-1. Phân biệt `premain`/`agentmain` và lớp nhận `Instrumentation`.
-2. Hiểu `addTransformer(transformer)`, `addTransformer(transformer,false/true)`, `isRetransformClassesSupported()` và `isModifiableClass()`.
-3. Phân biệt **load**, **redefinition**, **retransformation**.
-4. Dự đoán callback nào được gọi và thứ tự thực tế, kể cả khi thứ tự đăng ký bị đảo.
-5. Biết rằng transformer không hỗ trợ retransform **không chạy lần nữa**, nhưng ảnh hưởng trước đó của nó có thể tiếp tục.
-6. Không nhầm input của transformer retransform-capable với bytecode **đã qua capable pass trước đó**.
-7. Hiểu contract của cả `transform(Module,...)` sáu đối số và `transform(...)` năm đối số.
-8. Xử lý `null`, `IllegalClassFormatException`, transformer exceptions, class schema restrictions và concurrent class loading.
-9. Biên dịch một **Java 17+ agent JAR** thật, chứng minh chain transformations bằng các string constants có cùng độ dài.
-10. Chạy thử **hai manifest khác nhau**: có capability (31 assertions) và không có capability (9 assertions), đã xác minh tổng cộng **40/40 PASS trên OpenJDK 24**.
-11. Thiết kế instrumentation an toàn, ít overhead, không tự gây class loading cycle hoặc làm hỏng JVM production.
+After studying this lesson, you will be able to:
+1. Distinguish `premain`/`agentmain` and how classes receive `Instrumentation`.
+2. Understand `addTransformer(transformer)`, `addTransformer(transformer, false/true)`, `isRetransformClassesSupported()`, and `isModifiableClass()`.
+3. Distinguish **load**, **redefinition**, and **retransformation**.
+4. Predict which callbacks run and their actual order, even when registration order is reversed.
+5. Know that retransformation-incapable transformers **do not run again**, yet their previous effect can persist.
+6. Avoid confusing a retransform-capable transformer's input with bytecode **already emitted by its previous capable pass**.
+7. Understand the contracts of both the six-argument `transform(Module, ...)` and five-argument `transform(...)`.
+8. Handle `null`, `IllegalClassFormatException`, transformer exceptions, class schema restrictions, and concurrent class loading.
+9. Compile a real **Java 17+ agent JAR**, proving chained transformations with equal-length string constants.
+10. Test **two different manifests**: capability enabled (31 assertions) and capability disabled (9 assertions), verified for a total of **40/40 PASS on OpenJDK 24**.
+11. Design safe, low-overhead instrumentation that does not trigger class-loading cycles or break production JVMs.
 
-**Special Note về tính hiện hành:** Bài dựa trên Java SE 26/JDK26 và JVM TI 26.0.0; code dùng `javac --release 17`, chạy trên OpenJDK24. Không sao chép tài liệu Java 6 cũ như thể đó là runtime hiện tại. Những API lâu đời nhưng **vẫn được hỗ trợ** như Java instrumentation `premain` và overload `transform` năm tham số được đề cập đúng phạm vi compatibility hiện hành; ví dụ chính chủ động sử dụng overload sáu tham số có `Module`.
+**Currency note:** This lesson is based on Java SE 26/JDK 26 and JVM TI 26.0.0; the code compiles with `javac --release 17` and runs on OpenJDK 24. Do not copy legacy Java 6 articles as if they reflect the current runtime. Long-standing yet **still-supported** APIs such as `premain` and the five-parameter `transform` overload are covered accurately within their current compatibility scope; the main example deliberately uses the six-parameter overload with `Module`.
 
-## 2. Instrumentation agent là gì?
+## 2. What is an Instrumentation agent?
 
-`java.lang.instrument` thuộc module **`java.instrument`**. Một agent là code có quyền intercept class file bytes và tùy trường hợp áp dụng thay đổi bytecode khi lớp được định nghĩa hoặc nạp lại. Agent thường được đóng gói trong một JAR và có một entrypoint được JVM gọi với một instance `Instrumentation`.
+`java.lang.instrument` belongs to module **`java.instrument`**. An agent is code permitted to intercept class file bytes and, where applicable, apply bytecode modifications when a class is defined or reloaded. An agent is typically packaged in a JAR with an entry point invoked by the JVM with an `Instrumentation` instance.
 
-Cách chạy lúc startup:
+Startup execution flow:
 
 ```text
 java -javaagent:agent.jar -cp application-classes MainClass
@@ -52,17 +52,17 @@ java -javaagent:agent.jar -cp application-classes MainClass
     transform(...) callbacks
 ```
 
-**Agent JAR không phải một classpath library thông thường.** Chỉ có JAR chứa Agent class nhưng không dùng cơ chế kích hoạt phù hợp thì `premain` không tự chạy. `-javaagent` chạy agent **trước** ứng dụng `main`, giúp agent có thể đăng ký transformers trước khi target classes được load.
+**An agent JAR is not an ordinary classpath library.** Merely having a JAR containing an agent class without the proper activation mechanism will not automatically run `premain`. `-javaagent` runs the agent **before** application `main`, letting the agent register transformers before target classes load.
 
-### 2.1. Hai entrypoints chính
+### 2.1. Two main entry points
 
-| Cách khởi chạy | Manifest attribute | Entry method | Mốc thời gian |
+| Launch mode | Manifest attribute | Entry method | Timing |
 | --- | --- | --- | --- |
-| `-javaagent:agent.jar` khi JVM start | `Premain-Class` | `public static void premain(String, Instrumentation)` | Trước application main |
-| Attach vào JVM đang chạy nếu JVM/triển khai cho phép | `Agent-Class` | `public static void agentmain(String, Instrumentation)` | Sau JVM startup |
-| Agent đóng trong executable JAR hỗ trợ launcher-agent | `Launcher-Agent-Class` | `agentmain` | Trước application main |
+| `-javaagent:agent.jar` at JVM start | `Premain-Class` | `public static void premain(String, Instrumentation)` | Before application `main` |
+| Attach to a running JVM if JVM/deployment permits | `Agent-Class` | `public static void agentmain(String, Instrumentation)` | After JVM startup |
+| Agent bundled in an executable JAR supporting launcher-agent | `Launcher-Agent-Class` | `agentmain` | Before application `main` |
 
-Oracle Java SE26 `java.lang.instrument` package spec vẫn hỗ trợ các cơ chế này. Nhưng **dynamic agent loading** còn bị ràng buộc bởi chính sách runtime; ở HotSpot hiện hành việc opt-in liên quan `-XX:+EnableDynamicAgentLoading`. Bài không dùng dynamic attach để tránh đòi hỏi quyền hoặc thao tác lên JVM khác, mà chọn `-javaagent` trong **JVM test riêng**.
+Oracle's Java SE 26 `java.lang.instrument` package spec still supports all three mechanisms. However, **dynamic agent loading** is constrained by runtime policy; on current HotSpot, explicit opt-in involves `-XX:+EnableDynamicAgentLoading`. This lesson avoids dynamic attach so it neither requires elevated privileges nor touches external JVMs, choosing `-javaagent` in an **isolated test JVM**.
 
 ### 2.2. Minimal agent interface
 
@@ -75,22 +75,22 @@ public final class ExampleAgent {
 }
 ```
 
-Đây là snippet: cần import `java.lang.instrument.Instrumentation`, manifest `Premain-Class: ExampleAgent` và build JAR. Không có một lệnh `new Instrumentation()` bình thường để tự tạo implementation; JVM cung cấp đối tượng này khi khởi động agent.
+This is a snippet: it requires importing `java.lang.instrument.Instrumentation`, manifest `Premain-Class: ExampleAgent`, and building a JAR. There is no normal `new Instrumentation()` call to create an implementation yourself; the JVM supplies this object when starting the agent.
 
-## 3. Hai nhóm transformer xác định bằng thời điểm đăng ký
+## 3. Two transformer groups determined at registration time
 
-Interface `java.lang.instrument.ClassFileTransformer` định nghĩa callback `transform(...)`. Transformer phải được **đăng ký** qua `Instrumentation.addTransformer` trước khi được JVM sử dụng.
+The `java.lang.instrument.ClassFileTransformer` interface defines the `transform(...)` callback. A transformer must be **registered** via `Instrumentation.addTransformer` before the JVM invokes it.
 
-### 3.1. Đăng ký không hỗ trợ retransformation
+### 3.1. Registering without retransformation support
 
 ```java
 inst.addTransformer(transformer);
 inst.addTransformer(transformer, false);
 ```
 
-Về capability, hai lệnh trên tương đương: transformer là **retransformation-incapable**. Nó có thể được gọi khi class mới load và khi class **redefine**, nhưng **không** được gọi trong một `retransformClasses`. Không nói nó “chỉ chạy một lần toàn JVM”: nó vẫn nhận callbacks của nhiều classes load/redefine theo filter, và một class có thể bị redefine nhiều lần.
+In terms of capability, these two calls are identical: the transformer is **retransformation-incapable**. It can be called when a new class loads and when a class is **redefined**, yet **never** during `retransformClasses`. Do not say it "runs only once per JVM": it still receives callbacks for multiple classes on load/redefine matching its filter, and a class can be redefined multiple times.
 
-### 3.2. Đăng ký có hỗ trợ retransformation
+### 3.2. Registering with retransformation support
 
 ```java
 if (inst.isRetransformClassesSupported()) {
@@ -98,15 +98,15 @@ if (inst.isRetransformClassesSupported()) {
 }
 ```
 
-Đây là snippet, `inst` do `premain`/`agentmain` nhận. `canRetransform=true` làm transformer thuộc nhóm có thể gọi lại khi retransform. Nhưng nếu JVM configuration **không có** capability, lời gọi `addTransformer(...,true)` ném `UnsupportedOperationException`.
+Snippet, with `inst` received from `premain`/`agentmain`. `canRetransform=true` places the transformer in the group eligible to be called again on retransformation. If the JVM configuration **lacks** the capability, calling `addTransformer(..., true)` throws `UnsupportedOperationException`.
 
-**Không nhầm hai ý:**
-- `canRetransform=true` **không tự kích hoạt** một lần retransform.
-- `retransformClasses(SomeClass.class)` mới là yêu cầu retransform class đã load.
+**Do not confuse these two points:**
+- `canRetransform=true` **does not trigger** a retransform by itself.
+- `retransformClasses(SomeClass.class)` is the explicit request to retransform an already-loaded class.
 
-### 3.3. Capability cần cả manifest và VM
+### 3.3. Capability requires both manifest and VM
 
-Agent manifest cho ví dụ có hỗ trợ:
+Agent manifest for the supported example:
 
 ```text
 Manifest-Version: 1.0
@@ -114,7 +114,7 @@ Premain-Class: RtAgent
 Can-Retransform-Classes: true
 ```
 
-Agent manifest cho ví dụ **không** hỗ trợ:
+Agent manifest for the **unsupported** example:
 
 ```text
 Manifest-Version: 1.0
@@ -122,11 +122,11 @@ Premain-Class: RtNoCapAgent
 Can-Retransform-Classes: false
 ```
 
-Theo `java.lang.instrument` package spec, giá trị mặc định khi không có attribute là **false**. Không được suy từ JVM “có thể hỗ trợ hotswap” rằng agent đang được cấp quyền `retransformClasses`: **manifest** và **VM support** đều cần thỏa.
+Per the `java.lang.instrument` package spec, the default when the attribute is absent is **`false`**. Do not infer from a JVM's general "support for hotswap" that the running agent has been granted `retransformClasses` permission: **manifest** and **VM support** must both hold.
 
-`isRetransformClassesSupported()` trả kết quả ổn định trong cùng một JVM instance, nhưng nó không có nghĩa mọi class trong JVM đều có thể retransform.
+`isRetransformClassesSupported()` returns a consistent value within a single JVM instance, yet it does not mean every class in the JVM can be retransformed.
 
-### 3.4. Phân biệt capability retransform và redefine
+### 3.4. Distinguishing retransform and redefine capabilities
 
 | Capability | Check | Manifest |
 | --- | --- | --- |
@@ -134,57 +134,57 @@ Theo `java.lang.instrument` package spec, giá trị mặc định khi không c�
 | Redefinition | `isRedefineClassesSupported()` | `Can-Redefine-Classes: true` |
 | Native method prefix | `isNativeMethodPrefixSupported()` | `Can-Set-Native-Method-Prefix: true` |
 
-Đây là **các capabilities độc lập**, không bật chung qua một attribute. Agent có khả năng retransform không tự suy ra có khả năng redefine. Trong hai manifest của fixture, chúng ta chỉ điều khiển `Can-Retransform-Classes`.
+These are **independent capabilities**, not enabled together via a single attribute. An agent with retransform capability does not automatically have redefine capability. In our fixture's two manifests, we toggle only `Can-Retransform-Classes`.
 
-## 4. Load, redefine, retransform: ba tình huống khác nhau
+## 4. Load, redefine, retransform: three distinct events
 
-| Sự kiện | Kích hoạt | Callback retransformation-incapable | Callback retransformation-capable |
+| Event | Trigger | Retransformation-incapable callback | Retransformation-capable callback |
 | --- | --- | --- | --- |
-| **Initial load/define** | `ClassLoader.defineClass` hoặc cơ chế JVM tương đương | **Có** | **Có** |
-| **Redefinition** | `Instrumentation.redefineClasses` / JVM TI | **Có** | **Có** |
-| **Retransformation** | `Instrumentation.retransformClasses` / JVM TI | **Không gọi lại**; output cũ được tái dùng | **Có** |
+| **Initial load/define** | `ClassLoader.defineClass` or equivalent JVM mechanism | **Yes** | **Yes** |
+| **Redefinition** | `Instrumentation.redefineClasses` / JVM TI | **Yes** | **Yes** |
+| **Retransformation** | `Instrumentation.retransformClasses` / JVM TI | **Not called again**; prior output reused | **Yes** |
 
-Thứ tự trên không thay đổi nếu một transformer được đăng ký trước hay sau một transformer ở **nhóm khác**. Trong từng nhóm cùng capability, thứ tự đăng ký mới được áp dụng.
+This ordering does not change if a transformer is registered before or after a transformer in the **other group**. Registration order applies only within each capability group.
 
-### 4.1. Redefinition chủ động cung cấp class bytes mới
+### 4.1. Redefinition actively supplies new class bytes
 
-`redefineClasses(new ClassDefinition(...))` nhận toàn bộ classfile bytes do caller cung cấp. Nó thích hợp khi cần thay bản định nghĩa bằng file đã biên dịch khác, ví dụ công cụ debugger hỗ trợ fix-and-continue. Nó phụ thuộc capability `Can-Redefine-Classes` riêng. Transformer cả hai nhóm được gọi trong quá trình redefinition.
+`redefineClasses(new ClassDefinition(...))` accepts complete classfile bytes supplied by the caller. It fits scenarios needing replacement by a differently compiled file, such as a debugger supporting fix-and-continue. It depends on the separate `Can-Redefine-Classes` capability. Transformers from both groups are invoked during redefinition.
 
-**Retransformation** khác: application chỉ đưa `Class<?>...`, JVM lấy bytes gốc/lần redefine gần nhất và chạy lại pipeline theo quy tắc. Nó không yêu cầu caller đưa một `ClassDefinition`.
+**Retransformation** differs: the application passes only `Class<?>...`, and the JVM starts from the original/last-redefined bytes and re-runs the pipeline per the rules. It does not ask the caller for a `ClassDefinition`.
 
-### 4.2. Đừng dùng retransform để “reload source Java”
+### 4.2. Never use retransform to "reload Java source"
 
-`retransformClasses` không recompile file `.java`, không tự đọc JAR mới từ ổ đĩa và không thay đổi mã nguồn. JVM chạy lại pipeline **classfile bytes** đang có trong hệ thống quản lý lớp, theo các quy tắc của `Instrumentation`/JVMTI. Nếu muốn apply code mới, transformer phải chủ động tạo valid bytes theo contract.
+`retransformClasses` does not recompile `.java` files, automatically read a new JAR from disk, or modify source code. The JVM re-runs the pipeline on **classfile bytes** already tracked by the class-management subsystem under `Instrumentation`/JVMTI rules. To apply new behavior, a transformer must actively emit valid bytes per contract.
 
-## 5. Thứ tự callback theo nhóm — không chỉ theo thời điểm đăng ký
+## 5. Callback order by group — not purely by registration time
 
-`ClassFileTransformer` Javadoc Java SE 26 đặc tả **bốn nhóm** (nếu có cả Java và native JVMTI transformers):
+The Java SE 26 `ClassFileTransformer` Javadoc specifies **four groups** (when both Java and native JVMTI transformers exist):
 
 1. Retransformation-**incapable Java** transformers.
 2. Retransformation-**incapable native** transformers.
 3. Retransformation-**capable Java** transformers.
 4. Retransformation-**capable native** transformers.
 
-Trong **mỗi nhóm**, transformers được gọi theo thứ tự add. Với nhiều transformers, output `byte[]` của callback trước trở thành input `classfileBuffer` của callback sau (nếu callback trước trả non-null). Nếu callback trả null, bytes giữ nguyên để tiếp tục.
+Within **each group**, transformers run in add order. Across multiple transformers, a callback's non-null `byte[]` output becomes the next callback's `classfileBuffer` input. If a callback returns `null`, the bytes pass through unchanged.
 
-Một ví dụ cố ý đảo thời điểm đăng ký:
+An example deliberately reversing registration timing:
 
 ```java
-instrumentation.addTransformer(capable, true);   // Đăng ký đầu tiên.
-instrumentation.addTransformer(incapable, false); // Đăng ký thứ hai.
+instrumentation.addTransformer(capable, true);   // Registered first.
+instrumentation.addTransformer(incapable, false); // Registered second.
 ```
 
-**Khi target load**, callback vẫn chạy **incapable trước capable** vì grouping rules, không chạy capable trước. Fixture kiểm tra chính xác điều này bằng event list.
+**When the target loads**, callbacks still run **incapable before capable** due to grouping rules, not capable first. The fixture asserts this exact order via an event list.
 
-### 5.1. Minh họa chuỗi biến đổi
+### 5.1. Visualizing the transformation chain
 
-Giả sử class file ban đầu chứa một `CONSTANT_Utf8`:
+Suppose the initial class file contains a `CONSTANT_Utf8`:
 
 ```text
 ORIGIN01
 ```
 
-Transformer incapable sửa `ORIGIN01` → `STAGE101`. Transformer capable sửa `STAGE101` → `RESULT01`.
+The incapable transformer changes `ORIGIN01` → `STAGE101`. The capable transformer changes `STAGE101` → `RESULT01`.
 
 ```text
 Initial load
@@ -202,7 +202,7 @@ Initial load
   RtTarget.result() returns RESULT01
 ```
 
-Khi gọi `retransformClasses(RtTarget.class)`:
+When calling `retransformClasses(RtTarget.class)`:
 
 ```text
 First retransformation
@@ -219,7 +219,7 @@ First retransformation
   RtTarget.result() returns RESULT02
 ```
 
-Gọi tiếp:
+Calling it again:
 
 ```text
 Second retransformation
@@ -233,21 +233,21 @@ Second retransformation
   RtTarget.result() returns RESULT03
 ```
 
-Đây chính là điểm quan trọng nhất: **capable transformer không tự nhận RESULT01/RESULT02 từ lần capable pass trước**, và incapable transformer không tự chạy lại. Việc dùng cùng input STAGE101 ở mỗi lần retransform trong fixture xác nhận spec bằng một chương trình chạy thật.
+This is the most critical takeaway: **the capable transformer does not receive `RESULT01`/`RESULT02` from its previous capable pass**, and the incapable transformer does not re-run. Seeing `STAGE101` as input on every retransformation in our runnable fixture proves the specification in action.
 
-## 6. Quy tắc dùng bytes: đừng sửa mảng đầu vào
+## 6. Rules for handling bytes: never mutate the input array
 
-Callback nhận `classfileBuffer` ở dạng `byte[]`.
+The callback receives `classfileBuffer` as a `byte[]`.
 
-Theo `ClassFileTransformer` Javadoc:
-- Nếu không thay đổi, **return `null`**.
-- Nếu thay đổi, tạo **một mảng `byte[]` mới**, copy dữ liệu đầu vào, sửa trên copy rồi return copy.
-- **Không được mutate `classfileBuffer` input** do JVM cung cấp.
-- Output phải là classfile hợp lệ (format, constant pool, references và restrictions của reload).
-- Không được thay class name thành một class khác trong payload.
-- Không dùng code transformer gây recursive loading của class đang transform, nhất là core JDK classes.
+Per the `ClassFileTransformer` Javadoc:
+- If making no change, **return `null`**.
+- If modifying, allocate a **new `byte[]`**, copy the input data, edit the copy, and return the copy.
+- **Never mutate the input `classfileBuffer`** supplied by the JVM.
+- Output must be a valid classfile (format, constant pool, references, and reload restrictions).
+- Never rename the class to a different class inside the payload.
+- Never let transformer code trigger recursive loading of the class being transformed, especially core JDK classes.
 
-Ví dụ chuẩn mực:
+Standard pattern:
 
 ```java
 @Override
@@ -256,34 +256,34 @@ public byte[] transform(Module module, ClassLoader loader,
         ProtectionDomain domain, byte[] classfileBuffer)
         throws IllegalClassFormatException {
     if (!"demo/Target".equals(className)) {
-        return null;                  // Bỏ qua mọi class khác.
+        return null;                  // Skip all other classes.
     }
     byte[] copy = classfileBuffer.clone();
-    // Chỉ sửa copy theo class-file parser đã kiểm chứng.
+    // Edit only the copy using a verified class-file parser.
     return copy;
 }
 ```
 
-Đây là **snippet**, cần imports cho `Module`? `Module` thuộc java.lang, cần `ClassLoader`, `ProtectionDomain` và `IllegalClassFormatException`, cùng method trong implementation `ClassFileTransformer`. Trong project production, dùng bytecode transformation library có khả năng tạo classfile hợp lệ và verify được; **đừng coi việc thay một chuỗi bytes ngẫu nhiên trong file là phương pháp instrument tổng quát**.
+This is a **snippet**, requiring `ClassLoader`, `ProtectionDomain`, and `IllegalClassFormatException` imports (`Module` is in `java.lang`) inside a `ClassFileTransformer` implementation. In production projects, use a bytecode transformation library capable of producing valid, verifiable classfiles; **never treat arbitrary byte-string replacement in a file as a general instrumentation technique**.
 
-### 6.1. Vì sao fixture chỉ sửa một UTF8 constant cùng độ dài?
+### 6.1. Why does the fixture patch only a single equal-length UTF-8 constant?
 
-Để bài có ví dụ thuần JDK, không kéo dependency ASM/Byte Buddy, fixture dùng một **constant-pool parser nhỏ** chỉ tìm entry `CONSTANT_Utf8` đúng tên và thay **8 byte ASCII bằng 8 byte ASCII**. Nó:
-- Không sửa magic/header/class name.
-- Không đổi constant-pool sizes hoặc indices.
-- Không đổi methods, fields hay method signatures.
-- Clone input trước khi thay.
-- Chỉ xử lý một target class `RtTarget` do bài kiểm soát.
-- Reject nếu marker không tồn tại/không duy nhất.
-- Không là thư viện parser/rewriter classfile production đầy đủ.
+To keep the runnable example pure JDK without pulling in ASM/Byte Buddy dependencies, the fixture uses a **small constant-pool parser** that locates an exact `CONSTANT_Utf8` entry and replaces **8 ASCII bytes with 8 ASCII bytes**. It:
+- Never modifies magic/header/class name.
+- Never changes constant-pool sizes or indices.
+- Never changes methods, fields, or method signatures.
+- Clones the input before editing.
+- Targets only a single lesson-controlled class `RtTarget`.
+- Rejects if the marker is missing or duplicated.
+- Is not a full production classfile parser/rewriter library.
 
-Đây là **thiết kế bài test**, không phải lời khuyên copy parser tự chế sang production agents. Với production, kiểm chứng bytecode bằng JDK/ASM/Byte Buddy tương thích JDK mục tiêu và có test cho class file version, StackMapTable, modules, class loaders.
+This is a **test-fixture design**, not advice to copy a homemade parser into production agents. In production, verify bytecode with JDK/ASM/Byte Buddy matching the target JDK and test classfile versions, `StackMapTable`, modules, and class loaders.
 
-## 7. Hai overload `transform` còn áp dụng trên Java SE26
+## 7. Both `transform` overloads remain valid in Java SE 26
 
-`ClassFileTransformer` có:
+`ClassFileTransformer` provides:
 
-**Overload có `Module` (Java 9+, khuyến nghị khi cần module awareness):**
+**Overload with `Module` (Java 9+, recommended when module awareness is needed):**
 
 ```java
 byte[] transform(Module module, ClassLoader loader, String className,
@@ -291,7 +291,7 @@ byte[] transform(Module module, ClassLoader loader, String className,
         byte[] classfileBuffer);
 ```
 
-**Overload không có `Module` (năm tham số, vẫn được hỗ trợ):**
+**Overload without `Module` (five parameters, still supported):**
 
 ```java
 byte[] transform(ClassLoader loader, String className,
@@ -299,183 +299,182 @@ byte[] transform(ClassLoader loader, String className,
         byte[] classfileBuffer);
 ```
 
-Hai snippets là signatures rút gọn, không phải một Java interface bạn có thể compile riêng. Quan trọng về Java SE26:
-- Method sáu tham số là `default`; nếu implementation không override, nó **gọi tới overload năm tham số**.
-- Method năm tham số cũng là `default`; nếu không override, mặc định trả `null`.
-- Một transformer nên override **ít nhất một** overload.
-- Fixture cố ý dùng overload **năm tham số** cho incapable để kiểm thử compatibility forwarding, và overload **sáu tham số** cho capable để xác minh `Module` có mặt.
+These two snippets are abbreviated signatures, not a standalone compilable Java interface. Key Java SE 26 facts:
+- The six-parameter method is `default`; if an implementation does not override it, it **delegates to the five-parameter overload**.
+- The five-parameter method is also `default`; if not overridden, it returns `null` by default.
+- A transformer should override **at least one** overload.
+- The fixture intentionally uses the **five-parameter** overload for `incapable` to test compatibility forwarding, and the **six-parameter** overload for `capable` to verify `Module` is supplied.
 
 ### 7.1. Callback parameters
 
-| Parameter | Lúc initial load | Lúc redefine/retransform | Lưu ý |
+| Parameter | At initial load | At redefine/retransform | Notes |
 | --- | --- | --- | --- |
-| `module` | Module chứa lớp được define | Module tương ứng lớp đó | Overload 6 args |
-| `loader` | Defining loader (có thể null cho bootstrap) | Defining loader | Đừng mặc định luôn là system loader |
-| `className` | Internal binary name, thường slash-separated | Tương tự | Ví dụ `java/util/List`; có thể null trong vài trường hợp đặc biệt |
-| `classBeingRedefined` | **null** | `Class<?>` target non-null | Phân biệt callback phase |
-| `protectionDomain` | Protection domain của class | Domain liên quan | Không lạm dụng cấp quyền |
-| `classfileBuffer` | Bytes tại phase đó | Bytes theo pipeline retransform/redefine | Không mutate |
+| `module` | Module containing the defined class | Corresponding module of that class | 6-arg overload |
+| `loader` | Defining loader (may be `null` for bootstrap) | Defining loader | Never assume always system loader |
+| `className` | Internal binary name, normally slash-separated | Same | E.g., `java/util/List`; may be `null` in special cases |
+| `classBeingRedefined` | **`null`** | Non-null target `Class<?>` | Distinguishes callback phase |
+| `protectionDomain` | Protection domain of the class | Associated domain | Do not abuse to grant privileges |
+| `classfileBuffer` | Bytes at that phase | Bytes along retransform/redefine pipeline | Do not mutate |
 
-Với default-package class `RtTarget`, `className` truyền vào là `"RtTarget"`. Với package `com.example.Target`, tên internal dùng slash `"com/example/Target"`. Nếu transformer lọc sai tên, nó sẽ không sửa được target hoặc tệ hơn sửa nhầm class.
+For default-package class `RtTarget`, `className` is `"RtTarget"`. For `com.example.Target`, the internal name uses slashes: `"com/example/Target"`. If a transformer filters with the wrong name format, it misses the target or worse, modifies the wrong class.
 
-### 7.2. `classBeingRedefined` không null không nghĩa chỉ retransform
+### 7.2. Non-null `classBeingRedefined` does not mean exclusively retransform
 
-Khi ban đầu load, field này null. Khi **redefine hoặc retransform**, field này là `Class<?>` của lớp đang xử lý. Muốn biết thao tác nào đang diễn ra cần quản lý pipeline/trigger của agent, không suy từ `classBeingRedefined!=null` rằng chắc chắn là retransform.
+On initial load, this field is `null`. During **either redefine or retransform**, it holds the `Class<?>` being processed. To know which operation is happening, track pipeline/trigger state in the agent rather than inferring from `classBeingRedefined != null` that it must be retransform.
 
-## 8. Retransformation gọi lại những gì?
+## 8. What does retransformation re-invoke?
 
-Quá trình `Instrumentation.retransformClasses(Class<?>... classes)` theo Java SE26:
-1. JVM bắt đầu từ bytes dùng cho định nghĩa class đầu tiên hoặc bản **redefine gần nhất**.
-2. Với mỗi **incapable transformer**, JVM dùng lại kết quả lần transform trước ở load/redefine **mà không gọi callback**.
-3. Với mỗi **capable transformer**, JVM gọi lại callback theo thứ tự trong group.
-4. JVM xác minh kết quả class file sau pipeline và áp dụng định nghĩa mới nếu hợp lệ.
+The `Instrumentation.retransformClasses(Class<?>... classes)` process per Java SE 26:
+1. The JVM starts from the bytes used for initial class definition or the most recent **redefinition**.
+2. For every **incapable transformer**, the JVM reuses its result from the previous load/redefine transform **without calling its callback**.
+3. For every **capable transformer**, the JVM calls its callback again in group order.
+4. The JVM verifies the resulting class file after the pipeline and installs the new definition if valid.
 
-Những điều rất dễ hiểu sai:
-- Không lấy `classfileBuffer` cũ từ “lần retransform gần nhất” như một mảng đã hoàn toàn được biến đổi bởi capable transformers.
-- Không đảm bảo bytes JVM cung cấp sau retransform **giống hệt byte-for-byte** bản class file trên đĩa: constant pool order/entries, attributes và member order có thể đã được VM thay đổi trong giới hạn spec.
-- Không thể dựa vào offsets/hashes của raw input từ lần đầu như identifier bất biến qua mọi lượt retransform.
-- Cần bảo đảm output **hợp lệ khi apply lặp lại** và không làm quá giới hạn schema.
+Common misunderstandings:
+- Never assume `classfileBuffer` comes from the "most recent retransform" already transformed by capable transformers.
+- Never assume the bytes provided by the JVM on retransform are **byte-for-byte identical** to the `.class` file on disk: constant pool order/entries, attributes, and member ordering may have been normalized by the VM within spec limits.
+- Never rely on raw input offsets or hashes from the first load as immutable identifiers across retransform passes.
+- Ensure output remains **valid when applied repeatedly** and stays within schema limits.
 
-### 8.1. Khai báo transformer mới sau khi class đã load
+### 8.1. Registering a new transformer after a class has already loaded
 
-Một transformer được đăng ký **sau khi một class đã được define** sẽ không tự được gọi ngược thời gian. Nếu chỉ gọi `retransformClasses`:
-- Transformer **mới thuộc nhóm incapable** không nhận callback retransform; không có transformation cũ của nó để “tái dùng”.
-- Transformer **mới thuộc nhóm capable** có thể được gọi trong pass retransform tiếp theo.
+A transformer registered **after a class has been defined** is not retroactively called back in time. When calling `retransformClasses`:
+- A **newly added incapable** transformer receives no retransform callback; it has no prior transformation output to "reuse".
+- A **newly added capable** transformer can be invoked in the subsequent retransform pass.
 
-Vì vậy nếu agent được attach sau application startup mà muốn thay classes đã load, nó cần capability retransform và transformer compatible, hoặc phương án redefine rõ ràng. Không dùng `addTransformer(...false)` rồi nghĩ `retransformClasses` sẽ gọi mọi transformer kể cả incapable.
+Therefore, if an agent attaches after application startup and must modify already-loaded classes, it needs retransformation capability and capable transformers, or an explicit redefinition plan. Do not call `addTransformer(..., false)` expecting `retransformClasses` to invoke every transformer including incapable ones.
 
-### 8.2. “Idempotent” có hai cấp độ
+### 8.2. "Idempotent" at two levels
 
-Một transformer tốt nên:
-- Tạo cùng output khi nhận **cùng input và cùng configuration**.
-- Không tự nhét thêm lời gọi logging, fields hoặc instructions không kiểm soát ở mỗi pass.
-- Nhận diện khi bytes đã được đánh dấu instrumented và tránh duplicate instrumentation.
-- Chịu được việc incapable output được reused nhưng capable callback chạy nhiều lần.
+A well-behaved transformer should:
+- Produce identical output given **the same input and configuration**.
+- Avoid injecting extra logging calls, fields, or instructions unchecked on every pass.
+- Detect when bytes are already marked instrumented to avoid duplicate instrumentation.
+- Work cleanly given that incapable output is reused while capable callbacks run multiple times.
 
-Fixture thay STAGE101 thành RESULT01/02/03 **cố ý phụ thuộc callback count** để quan sát thay đổi. Production agent làm metrics/tracing không nên phụ thuộc số lần callback theo cách này; output cần xác định theo explicit configuration và bytecode schema.
+The fixture converts `STAGE101` to `RESULT01`/`02`/`03` **deliberately using callback counts** to make each pass observable. Production agents collecting metrics/tracing must not depend on callback invocation counts this way; output must be determined solely by explicit configuration and bytecode schema.
 
-## 9. Giới hạn của class redefinition/retransformation
+## 9. Limits of class redefinition/retransformation
 
-JVM TI `RetransformClasses` hiện hành cho phép thay method bodies, constant pool và một số attributes trong giới hạn; nó **không** cho phép tùy tiện:
-- Thêm/bớt/đổi tên fields hoặc methods.
-- Thay method signatures.
-- Thay class modifiers.
-- Thay superclass hoặc interfaces/inheritance.
-- Thay các attributes `NestHost`, `NestMembers`, `Record`, `PermittedSubclasses`.
+Current JVM TI `RetransformClasses` allows modifying method bodies, the constant pool, and certain attributes within limits; it **does not** permit arbitrarily:
+- Adding, removing, or renaming fields or methods.
+- Changing method signatures.
+- Changing class modifiers.
+- Changing superclass or interfaces/inheritance.
+- Changing `NestHost`, `NestMembers`, `Record`, or `PermittedSubclasses` attributes.
 
-Các restrictions có thể được mở rộng ở Java version tương lai, nhưng tại Java SE26/JVMTI 26 là giới hạn đang áp dụng. Nếu transformer tạo schema không hợp lệ, JVM có thể ném `UnsupportedOperationException` hoặc error phù hợp; đừng thiết kế agent “hot add field” bằng retransformation trừ khi version/spec cụ thể cho phép.
+Restrictions may relax in future Java versions, yet in Java SE 26/JVMTI 26 these limits apply. If a transformer emits an invalid schema, the JVM may throw `UnsupportedOperationException` or a related error; do not design an agent to "hot-add fields" via retransformation unless a specific version/spec permits it.
 
-### 9.1. `isModifiableClass` không trùng capability check
+### 9.1. `isModifiableClass` is distinct from capability checks
 
-`inst.isModifiableClass(target)` cho biết JVM có thể thay định nghĩa class đó theo class kind/capabilities, nhưng vẫn cần `inst.isRetransformClassesSupported()` nếu bạn dùng `retransformClasses`.
+`inst.isModifiableClass(target)` reports whether the JVM can replace the class's definition given its class kind/capabilities, yet you still need `inst.isRetransformClassesSupported()` when using `retransformClasses`.
 
-- Primitive classes như `int.class` **không modifiable**.
-- Array classes như `String[].class` **không modifiable**.
-- Một ordinary class như `RtTarget` **có thể modifiable**, như fixture đã xác minh trên OpenJDK24.
-- Một số JVM classes, hidden/non-modifiable classes có hạn chế riêng; không blind retransform toàn bộ `getAllLoadedClasses`.
-- Với unmodifiable target, `retransformClasses` có thể ném `UnmodifiableClassException`.
+- Primitive classes such as `int.class` are **not modifiable**.
+- Array classes such as `String[].class` are **not modifiable**.
+- An ordinary class such as `RtTarget` **can be modifiable**, as verified by the fixture on OpenJDK 24.
+- Certain JVM classes and hidden/non-modifiable classes have restrictions; never blindly retransform all of `getAllLoadedClasses`.
+- For an unmodifiable target, `retransformClasses` can throw `UnmodifiableClassException`.
 
-### 9.2. Không chạy lại static initializer và không reset fields
+### 9.2. Does not re-run static initializers or reset fields
 
-Khi retransform thành công:
-- Static field values giữ nguyên.
-- JVM **không chạy lại class initializers**.
-- Instances hiện tại giữ field values trước đó.
-- Những lần gọi method **mới** có thể chạy method body mới.
-- Nếu method đang có active stack frame, frame cũ tiếp tục theo bytecode cũ; invocation sau mới dùng bytecode đã được cập nhật.
+When retransformation succeeds:
+- Static field values remain intact.
+- The JVM **does not re-run class initializers**.
+- Existing instances retain their prior field values.
+- **New** method invocations run the updated method body.
+- If a method has an active stack frame, the old frame finishes using the old bytecode; subsequent invocations use the updated bytecode.
 
-Fixture kiểm thử `RtTarget.initializeCount==1` và `instance.number()==7` xuyên suốt hai retransform; cùng instance trả lần lượt RESULT01, RESULT02, RESULT03 qua method code mới.
+The fixture verifies `RtTarget.initializeCount == 1` and `instance.number() == 7` across two retransformations; the same instance returns `RESULT01`, `RESULT02`, and `RESULT03` sequentially from the updated method code.
 
-### 9.3. Atomicity khi retransform nhiều classes
+### 9.3. Atomicity when retransforming multiple classes
 
-`retransformClasses(A.class,B.class)` cho JVM cơ hội áp dụng các thay đổi liên quan trong một operation. Theo Java SE26 `Instrumentation` docs, nếu có exception trong operation thì **không class nào được retransformed**. Không suy từ đây rằng agent có thể làm transactional rollback mọi side effect mà callbacks đã tự gây ra (logging, counters, external state). Cần giữ callbacks ít side effects và quản lý fail behavior có kiểm soát.
+`retransformClasses(A.class, B.class)` gives the JVM the opportunity to apply coordinated updates in a single operation. Per the Java SE 26 `Instrumentation` docs, if an exception occurs during the operation, **no classes are retransformed**. Do not infer from this that the agent gets transactional rollback of arbitrary side effects caused inside callbacks (logging, counters, external state). Keep callbacks minimal in side effects and handle failures cleanly.
 
-## 10. Callback trả `null`, trả bytes hoặc ném exception
+## 10. Callbacks returning `null`, returning bytes, or throwing exceptions
 
-Theo Javadoc `ClassFileTransformer`:
-- `return null`: không thay đổi bytes, chain tiếp tục.
-- `return newByteArray`: chain dùng bytes mới.
-- Ném exception chưa catch (kể cả `IllegalClassFormatException`): JVM vẫn cố gọi các transformers tiếp theo; về hiệu ứng biến đổi callback đó tương tự `return null`.
-- `IllegalClassFormatException` giúp báo rõ class file input invalid nhưng **không phải nút “stop all transformers”**.
-- Nếu output của pipeline cuối là class file không hợp lệ, class load/redefine/retransform có thể fail khi JVM verify/install.
-- `premain` **khác callback**: nếu `premain` ném uncaught exception khi startup, JVM có thể abort trước application main.
+Per the `ClassFileTransformer` Javadoc:
+- `return null`: no byte changes; the chain continues.
+- `return newByteArray`: the chain uses the new bytes.
+- Throwing an uncaught exception (even `IllegalClassFormatException`): the JVM still attempts to call subsequent transformers; the transformation effect for that callback is equivalent to `return null`.
+- `IllegalClassFormatException` cleanly reports invalid input class files, yet **is not a "stop all transformers" button**.
+- If the final pipeline output is an invalid class file, class load/redefine/retransform may fail during JVM verification/installation.
+- `premain` **differs from callbacks**: if `premain` throws an uncaught exception at startup, the JVM may abort before application `main`.
 
-### 10.1. Fixture mô phỏng lỗi trong transformer
+### 10.1. Fixture simulating a failing transformer
 
-Sau lần retransform đầu tiên, fixture đăng ký thêm hai **capable** transformers:
-1. `failing`: nhận RESULT03, cố ý ném `IllegalClassFormatException`.
-2. `noChange`: vẫn được gọi và thấy RESULT03, rồi `return null`.
+After the first retransformation, the fixture registers two additional **capable** transformers:
+1. `failing`: receives `RESULT03`, intentionally throws `IllegalClassFormatException`.
+2. `noChange`: is still invoked, observes `RESULT03`, and returns `null`.
 
-Kết quả:
-- `failingHits==1`.
-- `nullHits==1`.
-- `nullSawThirdResult==true`.
-- `RtTarget.result()==RESULT03`.
+Observed outcomes:
+- `failingHits == 1`.
+- `nullHits == 1`.
+- `nullSawThirdResult == true`.
+- `RtTarget.result() == RESULT03`.
 
-Điều này chứng minh **một transformer ném exception không tự ngăn callback kế tiếp**, và `return null` không xóa transformation hợp lệ của transformer trước.
+This proves that **a transformer throwing an exception does not automatically stop subsequent callbacks**, and `return null` does not erase a valid transformation from an earlier transformer.
 
-### 10.2. Không dùng exception như control flow bình thường
+### 10.2. Never use exceptions for normal control flow
 
-Trong agent production:
-- Dùng `return null` khi class không match hoặc không cần rewrite.
-- Bắt đúng exception liên quan class format/bytecode library; log có giới hạn và tránh log classfile bytes.
-- Dùng `IllegalClassFormatException` khi xác định input invalid thay vì dùng để skip mọi class.
-- Không che giấu lỗi instrumentation đã làm class invalid.
-- Không phụ thuộc agent exception để “tắt” một class hay bỏ qua policy kiểm soát.
-- Thiết kế callback có khả năng concurrent execution và không gây recursive class loading.
+In production agents:
+- Use `return null` when a class does not match or needs no rewriting.
+- Catch exceptions specific to class formatting/bytecode libraries; log bounded diagnostics and never dump raw classfile bytes.
+- Use `IllegalClassFormatException` when detecting invalid input rather than as a way to skip normal classes.
+- Never mask instrumentation bugs that produced an invalid class.
+- Never rely on agent exceptions to "disable" a class or bypass policy controls.
+- Design callbacks for concurrent execution without recursive class loading.
 
-## 11. Lifecycle transformer và khả năng đồng thời
+## 11. Transformer lifecycle and concurrency
 
-### 11.1. removeTransformer
+### 11.1. `removeTransformer`
 
 `Instrumentation.removeTransformer(transformer)`:
-- Trả `true` nếu tìm và gỡ một registration matching.
-- Trả `false` nếu không có instance matching để gỡ.
-- Nếu đăng ký cùng instance nhiều lần, method loại registration matching **mới nhất**, vì vậy không nên add trùng một instance.
-- Trong JVM đa luồng, một callback **vẫn có thể đến sau khi removeTransformer trả về** vì concurrent class loading.
+- Returns `true` if a matching registration was found and removed.
+- Returns `false` if no matching instance was present to remove.
+- If the same instance was registered multiple times, it removes the **most recent** matching registration, so never register the same instance twice.
+- In a multithreaded JVM, a callback **can still arrive after `removeTransformer` returns** due to concurrent class loading.
 
-**Không suy** removeTransformer sẽ tự khôi phục bytecode các classes đã loaded. Nếu muốn bỏ instrumentation khỏi classes hiện tại, cần một chiến lược retransform/redefine hợp lệ, xử lý đúng thứ tự capable/incapable và khả năng unsupported.
+**Never assume** `removeTransformer` automatically restores the original bytecode of already-loaded classes. To strip instrumentation from existing classes, you need a valid retransform/redefine strategy respecting capable/incapable ordering and unsupported runtimes.
 
-### 11.2. Không giữ global lock trong callback
+### 11.2. Never hold a global lock inside a callback
 
-Class loading có locks và class initialization phases nhạy cảm. Một transformer tạo class loading đệ quy (đặc biệt core JDK classes) có thể gây `LinkageError` hoặc class circularity. Không gọi application business logic tùy tiện bên trong `transform`. Một pattern an toàn:
-- Filter `className` rất sớm.
-- Return null ngay nếu không phải target.
-- Không làm network/disk I/O trong callback.
-- Không gọi code cần loading class đang transform.
-- Tối thiểu hóa allocation và synchronization.
-- Có sampling và error counters an toàn không phụ thuộc full application stack.
-- Tránh thay JDK classes trừ khi có thật sự cần và có test rigorous.
+Class loading involves locks and sensitive initialization phases. A transformer causing recursive class loading (especially of core JDK classes) can trigger `LinkageError` or class circularity. Never invoke arbitrary application business logic inside `transform`. Safe pattern:
+- Filter `className` very early.
+- Return `null` immediately for non-targets.
+- Never perform network or disk I/O inside callbacks.
+- Never call code requiring loading the class currently being transformed.
+- Minimize allocations and synchronization.
+- Use safe sampling and error counters independent of the full application stack.
+- Avoid transforming JDK classes unless genuinely needed and thoroughly tested.
 
-### 11.3. Module/classloader awareness
+### 11.3. Module and classloader awareness
 
-Một class name có thể xuất hiện ở nhiều class loaders. Với môi trường ứng dụng có plugins/frameworks, cùng `"com/example/Service"` từ hai loaders có thể là hai classes khác nhau.
+One class name can appear in multiple class loaders. In applications with plugins or frameworks, `"com/example/Service"` from two loaders can be two separate classes.
 
-Filter tốt xem:
+A solid filter checks:
 - `className` (internal slash form).
-- `loader`, có thể null cho bootstrap loader.
-- `module` ở overload hiện đại.
-- `protectionDomain` khi security policy yêu cầu.
-- `classBeingRedefined` và trạng thái method support.
-- Những lớp core đang cần cho chính transformer.
+- `loader`, which can be `null` for the bootstrap loader.
+- `module` in the modern overload.
+- `protectionDomain` when security policy requires it.
+- `classBeingRedefined` and method support state.
+- Core classes needed by the transformer itself.
 
-Đừng sửa toàn bộ classes theo substring match như `name.contains("Service")`.
+Do not match classes broadly via substring checks like `name.contains("Service")`.
 
-## 12. Test harness — một Java agent chạy thật (Java 17+)
+## 12. Test harness — a real runnable Java agent (Java 17+)
 
-### 12.1. Tại sao chọn hai transformers và một constant pool patch?
+### 12.1. Why use two transformers and a constant-pool patch?
 
-Mục tiêu là chứng minh **callback rules**, không giấu các kết quả sau framework instrumentation. Fixture chỉ dùng JDK standard tooling:
-- `RtAgent.java`: giữ `Instrumentation`; tạo incapable/capable/failing/null transformers và một parser thay UTF8 constant.
-- `RtTarget.java`: class nạp sau `premain`, method `result()` ban đầu trả ORIGIN01, có static initializer và instance field.
-- `RtDriver.java`: chủ động gọi `RtAgent.retransform(RtTarget.class)` hai lần, đối chiếu 31 assertions.
-- `rt-agent.mf`: cấp capability true.
-- `jar` từ JDK để đóng gói agent JAR.
+The goal is to prove **callback rules** directly without hiding outcomes behind an instrumentation framework. The fixture uses only standard JDK tooling:
+- `RtAgent.java`: stores `Instrumentation`; creates `incapable`/`capable`/`failing`/`null` transformers and a parser patching UTF-8 constants.
+- `RtTarget.java`: test class loaded after `premain`, whose `result()` initially returns `ORIGIN01`, with a static initializer and an instance field.
+- `RtDriver.java`: explicitly invokes `RtAgent.retransform(RtTarget.class)` twice and checks 31 assertions.
+- `rt-agent.mf`: enables capability `true`.
+- JDK `jar` to package the agent JAR.
 
-Code chạy trong **một JVM test tách biệt**. Agent chỉ sửa `RtTarget` do test sở hữu và không có network/file I/O trong transform. Mọi string marker đều **8 byte ASCII**, tránh đổi constant pool length/schema.
+Code runs in **an isolated test JVM**. The agent modifies only the test-owned `RtTarget` and performs no network/file I/O inside `transform`. All string markers are **8 ASCII bytes**, avoiding constant-pool length or schema changes.
 
-### 12.2. File `RtAgent.java` — toàn bộ source
-
+### 12.2. `RtAgent.java` — complete source
 
 ```java
 import java.lang.instrument.ClassFileTransformer;
@@ -702,10 +701,9 @@ final class ClassPatch {
 }
 ```
 
-### 12.3. File `RtTarget.java`
+### 12.3. `RtTarget.java`
 
-Lớp test được nạp **sau khi agent đã đăng ký**. Mọi method và field name giữ nguyên qua các lần retransform.
-
+Test class loaded **after the agent has been registered**. All method and field names remain unchanged across retransformations.
 
 ```java
 public final class RtTarget {
@@ -725,10 +723,9 @@ public final class RtTarget {
 }
 ```
 
-### 12.4. File `RtDriver.java`
+### 12.4. `RtDriver.java`
 
-Driver chứng minh hai callback groups, non-cumulative inputs, return null/exception, static state và cleanup. Assertions tự in PASS, không cần các giá trị log không xác định từ JVM.
-
+Driver proving both callback groups, non-cumulative inputs, `return null`/exceptions, static state, and cleanup. Assertions print `PASS` directly without relying on nondeterministic JVM log values.
 
 ```java
 import java.util.List;
@@ -823,9 +820,9 @@ public final class RtDriver {
 }
 ```
 
-### 12.5. Manifest của agent true-capability
+### 12.5. Manifest for the `true`-capability agent
 
-Lưu `rt-agent.mf` (có dòng trống cuối file):
+Save `rt-agent.mf` (with a trailing blank line):
 
 ```text
 Manifest-Version: 1.0
@@ -834,11 +831,11 @@ Can-Retransform-Classes: true
 
 ```
 
-**Không đặt attribute này ở một file text bất kỳ rồi chỉ chạy java -cp.** Nó phải nằm trong **main manifest của JAR dùng với -javaagent**.
+**Do not put this attribute in a random text file and only run `java -cp`.** It must reside in the **main manifest of the JAR passed to `-javaagent`**.
 
-### 12.6. Build và chạy trong Windows PowerShell
+### 12.6. Build and run in Windows PowerShell
 
-Đặt ba file `.java` và `rt-agent.mf` trong một folder test riêng. PowerShell (không dùng Maven):
+Place all three `.java` files and `rt-agent.mf` in a dedicated test folder. PowerShell (without Maven):
 
 ```powershell
 New-Item -ItemType Directory -Force agent-classes,app-classes | Out-Null
@@ -851,9 +848,9 @@ jar cfm rt-agent.jar rt-agent.mf -C agent-classes .
 java "-javaagent:rt-agent.jar" -cp "rt-agent.jar;app-classes" RtDriver
 ```
 
-Trên Windows, separator của classpath là **dấu chấm phẩy** `;`. Lệnh `jar` sẽ đóng các class generated của agent, bao gồm anonymous transformer classes và `ClassPatch`, vào JAR. Source `RtTarget`/`RtDriver` ở thư mục app-classes.
+On Windows, the classpath separator is a **semicolon** `;`. The `jar` command packages all generated agent classes, including anonymous transformer classes and `ClassPatch`, into the JAR. `RtTarget`/`RtDriver` stay in `app-classes`.
 
-### 12.7. Build và chạy trong Linux/macOS
+### 12.7. Build and run on Linux/macOS
 
 ```bash
 mkdir -p agent-classes app-classes
@@ -866,9 +863,9 @@ jar cfm rt-agent.jar rt-agent.mf -C agent-classes .
 java -javaagent:rt-agent.jar -cp "rt-agent.jar:app-classes" RtDriver
 ```
 
-Trên Linux/macOS, classpath separator là **dấu hai chấm** `:`. Agent JAR nằm trên classpath để `RtDriver` có thể tham chiếu `RtAgent` trong bài test; ở production thường tách rõ API chia sẻ giữa agent và application.
+On Linux/macOS, the classpath separator is a **colon** `:`. The agent JAR is placed on the classpath so `RtDriver` can reference `RtAgent` in the test; in production, separate shared APIs cleanly between the agent and application.
 
-### 12.8. Stdout đã kiểm chứng với OpenJDK 24
+### 12.8. Verified stdout on OpenJDK 24
 
 ```text
 PASS manifest-and-vm-retransform-supported
@@ -905,19 +902,19 @@ PASS remove-again-returns-false
 passed=31
 ```
 
-**Kết quả:** Biên dịch `javac --release 17` và chạy `java -javaagent` thành công; toàn bộ **31/31 assertions PASS**.
+**Result:** Compiled with `javac --release 17` and executed with `java -javaagent`; all **31/31 assertions PASS**.
 
-### 12.9. Giải thích timeline callback đã test
+### 12.9. Explaining the tested callback timeline
 
-| Thời điểm | Incapable callback | Capable callback | Method `result()` |
+| Moment | Incapable callback | Capable callback | `result()` method |
 | --- | --- | --- | --- |
-| Load lần đầu | Gọi 1: ORIGIN01 → STAGE101 | Gọi 1: STAGE101 → RESULT01 | `RESULT01` |
-| Retransform lần 1 | **Không gọi**; reuse STAGE101 | Gọi 2: STAGE101 → RESULT02 | `RESULT02` |
-| Thêm 2 capable transformers | Không được retroactive callback | Chờ lượt retransform sau | `RESULT02` |
-| Retransform lần 2 | **Không gọi**; reuse STAGE101 | Gọi 3: STAGE101 → RESULT03; sau đó failure và null handlers | `RESULT03` |
-| removeTransformer | Không tự undo bytes | Không tự undo bytes | Kết quả hiện tại chưa tự trở về ban đầu |
+| Initial load | Call 1: `ORIGIN01` → `STAGE101` | Call 1: `STAGE101` → `RESULT01` | `RESULT01` |
+| Retransform 1 | **Not called**; reuses `STAGE101` | Call 2: `STAGE101` → `RESULT02` | `RESULT02` |
+| Add 2 capable transformers | No retroactive callback | Wait for next retransform | `RESULT02` |
+| Retransform 2 | **Not called**; reuses `STAGE101` | Call 3: `STAGE101` → `RESULT03`; then failure and null handlers | `RESULT03` |
+| `removeTransformer` | Does not auto-undo bytes | Does not auto-undo bytes | Current result does not automatically revert |
 
-Danh sách events chính xác:
+Exact event list:
 ```text
 incap:load:ORIGIN01
 cap:load:STAGE101
@@ -927,20 +924,20 @@ throw:RESULT03
 null:RESULT03
 ```
 
-Events trên được kiểm tra bằng `List.equals` trong driver chứ không phải bản dump phỏng đoán. Test cũng xác minh:
-- Incapable count cuối cùng là 1.
-- Capable count cuối cùng là 3.
-- Failure count là 1 và null-return transformer count là 1.
-- `classBeingRedefined==null` lúc load, nonnull lúc retransform.
-- `Module` callback sáu tham số được nhận.
-- Static initializer không chạy lại.
-- Instance field giá trị 7 được giữ.
-- Primitive và array classes không modifiable.
-- `removeTransformer` thành công rồi lời gọi lặp trả false.
+These events are asserted via `List.equals` in the driver, not guessed log dumps. The test also confirms:
+- Final incapable count is `1`.
+- Final capable count is `3`.
+- Failure count is `1` and null-return transformer count is `1`.
+- `classBeingRedefined == null` at load, non-null at retransform.
+- Six-parameter `Module` callback was received.
+- Static initializer did not re-run.
+- Instance field value `7` was preserved.
+- Primitive and array classes are unmodifiable.
+- `removeTransformer` succeeded and a repeated call returned `false`.
 
-## 13. Test negative — JAR không bật retransformation
+## 13. Negative test — JAR without retransformation enabled
 
-Không nên chỉ viết code giả định `isRetransformClassesSupported()==true`. Java SE26 vẫn coi đây là **optional capability**. Để kiểm tra, fixture thứ hai dùng manifest:
+Never write code assuming `isRetransformClassesSupported() == true`. Java SE 26 still treats this as an **optional capability**. To verify this, a second fixture uses manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -949,17 +946,16 @@ Can-Retransform-Classes: false
 
 ```
 
-Với manifest này trên runtime đã test:
-- `isRetransformClassesSupported()==false`.
-- `addTransformer(transformer,false)` vẫn hợp lệ.
-- `addTransformer(transformer,true)` ném `UnsupportedOperationException`.
-- `retransformClasses(RtNoCapAgent.class)` ném `UnsupportedOperationException`.
-- `removeTransformer` vẫn hoạt động.
-- `isRedefineClassesSupported()==false` vì không cấp capability đó.
-- Mọi kiểm tra không làm thay đổi lớp ứng dụng.
+With this manifest on the tested runtime:
+- `isRetransformClassesSupported() == false`.
+- `addTransformer(transformer, false)` remains valid.
+- `addTransformer(transformer, true)` throws `UnsupportedOperationException`.
+- `retransformClasses(RtNoCapAgent.class)` throws `UnsupportedOperationException`.
+- `removeTransformer` still works.
+- `isRedefineClassesSupported() == false` because that capability was not granted.
+- All checks leave application classes unmodified.
 
-### 13.1. File `RtNoCapAgent.java`
-
+### 13.1. `RtNoCapAgent.java`
 
 ```java
 import java.lang.instrument.ClassFileTransformer;
@@ -1016,8 +1012,7 @@ public final class RtNoCapAgent {
 }
 ```
 
-### 13.2. File `RtNoCapMain.java`
-
+### 13.2. `RtNoCapMain.java`
 
 ```java
 public final class RtNoCapMain {
@@ -1030,9 +1025,9 @@ public final class RtNoCapMain {
 }
 ```
 
-### 13.3. Build/run negative test
+### 13.3. Building and running the negative test
 
-Windows PowerShell, chạy trong folder có hai file `.java` và manifest `rt-nocap.mf`:
+Windows PowerShell, run in the folder containing the two `.java` files and `rt-nocap.mf`:
 
 ```powershell
 New-Item -ItemType Directory -Force nocap-classes | Out-Null
@@ -1052,7 +1047,7 @@ jar cfm rt-nocap.jar rt-nocap.mf -C nocap-classes .
 java -javaagent:rt-nocap.jar -cp "rt-nocap.jar" RtNoCapMain
 ```
 
-### 13.4. Stdout verified
+### 13.4. Verified stdout
 
 ```text
 PASS manifest-without-capability-reports-false
@@ -1068,93 +1063,93 @@ PASS no-capability-main-confirmed
 totalPassed=9
 ```
 
-**Kết quả:** **9/9 assertions PASS**, Java 17 source trên OpenJDK24. Hai chương trình tổng cộng **40/40 PASS**. Lưu ý Java SE26 không bắt buộc mọi JVM hỗ trợ retransformation; kịch bản manifest `true` sẽ cần một VM có capability, còn kịch bản `false` có thể chạy để kiểm tra nhánh không hỗ trợ.
+**Result:** **9/9 assertions PASS**, Java 17 source on OpenJDK 24. Both programs combined achieved **40/40 PASS**. Note that Java SE 26 does not mandate that every JVM supports retransformation; the `true`-manifest scenario needs a capable VM, while the `false` scenario verifies the unsupported branch.
 
-## 14. Bảng callback cho những kiểu đăng ký thường gặp
+## 14. Callback matrix for common registration patterns
 
-| Transformer | Cách đăng ký | Class load | Redefine | Retransform |
+| Transformer | Registration | Class load | Redefine | Retransform |
 | --- | --- | --- | --- | --- |
-| `A` | `addTransformer(A)` | Callback | Callback | **Không callback**, output trước có thể reused |
-| `B` | `addTransformer(B,false)` | Callback | Callback | **Không callback**, output trước có thể reused |
-| `C` | `addTransformer(C,true)` | Callback | Callback | **Callback** |
-| `D` | Chưa đăng ký | Không callback | Không callback | Không callback |
-| `E` | Thêm `true` sau khi target đã load | Không retroactive load callback | Nếu future redefine | Khi retransform tiếp theo |
-| `F` | Thêm `false` sau khi target đã load | Không retroactive load callback | Nếu future redefine | **Không callback** |
-| `G` | Đã `removeTransformer` | Có thể có in-flight callback do race | Không được kỳ vọng cho new events | Không được kỳ vọng cho new events |
+| `A` | `addTransformer(A)` | Callback | Callback | **No callback**, prior output may be reused |
+| `B` | `addTransformer(B, false)` | Callback | Callback | **No callback**, prior output may be reused |
+| `C` | `addTransformer(C, true)` | Callback | Callback | **Callback** |
+| `D` | Not registered | No callback | No callback | No callback |
+| `E` | Added `true` after target loaded | No retroactive load callback | If future redefine | On next retransform |
+| `F` | Added `false` after target loaded | No retroactive load callback | If future redefine | **No callback** |
+| `G` | Removed via `removeTransformer` | Possible in-flight callback due to race | Not expected for new events | Not expected for new events |
 
-Trong cột retransform của A/B, “output trước có thể reused” áp dụng khi chúng đã tham gia **last load/redefine** của class. Không bịa output nếu transformer được add sau khi class đã load và chưa từng được gọi cho class đó.
+In the retransform column for `A`/`B`, "prior output may be reused" applies when they participated in the **last load/redefine** of the class. Never invent prior output if a transformer was added after the class loaded and was never invoked for that class.
 
-### 14.1. Thứ tự không phải thứ tự “register chung” toàn bộ
+### 14.1. Order is not global "registration order" overall
 
-`capable` được add trước `incapable` nhưng lúc load:
+`capable` was added before `incapable`, yet at load time:
 ```text
 incapable -> capable
 ```
 
-Nếu có 2 incapable `I1,I2` và 2 capable `C1,C2` thì:
+With 2 incapable `I1, I2` and 2 capable `C1, C2`:
 ```text
 I1 -> I2 -> C1 -> C2
 ```
 
-với giả định đăng ký theo thứ tự từng group trên và không có native transformers; nếu có native JVMTI transformers phải chèn đúng hai nhóm native theo Java SE26 spec. Lúc retransform, `I1/I2` không được gọi mà cached results được tái sử dụng, sau đó `C1/C2` được gọi.
+assuming those per-group add orders and no native transformers; if native JVMTI transformers exist, the two native groups interleave per Java SE 26 spec. On retransform, `I1`/`I2` are not called and their cached results are reused, followed by calling `C1`/`C2`.
 
-## 15. Khác biệt giữa callback “đã được gọi” và “đã thay đổi bytes”
+## 15. Difference between "callback was invoked" and "bytes were modified"
 
-Một transformer có thể được gọi nhưng không thực hiện transform:
-- Không match `className`, trả null.
-- Class đã có instrumentation tương ứng, trả null.
-- Input bất thường, ném `IllegalClassFormatException`.
-- Policy cho phép nhưng không cần thêm instrumentation cho phase này.
-- Transformer được gọi với `classBeingRedefined` non-null và từ chối rewrite để giữ trạng thái.
+A transformer can be invoked yet perform no transformation:
+- Does not match `className`, returns `null`.
+- Class already has the target instrumentation, returns `null`.
+- Input is abnormal, throws `IllegalClassFormatException`.
+- Policy allows it, yet no instrumentation is needed for this phase.
+- Transformer receives non-null `classBeingRedefined` and declines rewriting to preserve state.
 
-Do đó **callback count không đồng nghĩa số classes đã được biến đổi**, và số request retransform không bằng số method body thay đổi.
+Thus **callback count does not equal the number of transformed classes**, and retransform request count does not equal modified method bodies.
 
-Telemetry agent cần ít nhất hai counters:
-- `transform_callbacks_total`: callback đã được gọi, phân loại phase/class group.
-- `transform_changes_total`: callback thực sự trả bytes hợp lệ khác với input.
+A telemetry agent needs at least two counters:
+- `transform_callbacks_total`: callbacks invoked, categorized by phase/class group.
+- `transform_changes_total`: callbacks that actually returned valid bytes differing from input.
 
-Đây là tên metrics minh họa, không phải counters được JVM tự tạo. Không đếm các case `return null` như “class modified”.
+These are illustrative metric names, not counters created automatically by the JVM. Never count `return null` cases as "class modified".
 
-## 16. Lỗi và exception cần xử lý
+## 16. Errors and exceptions to handle
 
-| Lỗi/tình huống | Nguồn | Cách hiểu/khắc phục |
+| Error / situation | Origin | How to interpret / resolve |
 | --- | --- | --- |
-| `UnsupportedOperationException` khi add true | VM/agent không có retransform capability | Kiểm tra manifest + JVM capability |
-| `UnsupportedOperationException` khi retransform | Capability false hoặc unsupported change | Kiểm tra support/schema |
-| `UnmodifiableClassException` | Class không thể sửa | `isModifiableClass` và hạn chế class kind |
-| `ClassFormatError` | Output classfile không hợp lệ | Verify bytes/parser/frame/constant pool |
-| `NoClassDefFoundError` | Class name trong bytes không đúng | Kiểm tra classfile internal name |
-| `UnsupportedClassVersionError` | Output bytecode version không tương thích JDK | Compile/generate đúng class file version |
-| `ClassCircularityError` | Loading cycle | Giảm dependencies trong transform |
-| `LinkageError` | Class linking/resolution sai | Kiểm tra classloader/module/bytecode |
-| `IllegalClassFormatException` từ callback | Callback báo input không hợp lệ | Không tự stop toàn pipeline; cần log root cause |
-| `NullPointerException` | Null class/class array/transformer | Validate caller input |
-| Transformer exception khi load | Callback code lỗi | JVM vẫn gọi tiếp transforms; cuối cùng may load fail |
-| Agent `premain` exception | Entrypoint startup lỗi | JVM abort trước application main |
+| `UnsupportedOperationException` on add `true` | VM/agent lacks retransform capability | Check manifest + JVM capability |
+| `UnsupportedOperationException` on retransform | Capability `false` or unsupported change | Check support/schema |
+| `UnmodifiableClassException` | Class cannot be modified | Check `isModifiableClass` and class-kind limits |
+| `ClassFormatError` | Output classfile is invalid | Verify bytes/parser/frames/constant pool |
+| `NoClassDefFoundError` | Class name inside bytes is wrong | Verify classfile internal name |
+| `UnsupportedClassVersionError` | Output bytecode version incompatible with JDK | Compile/emit matching class file version |
+| `ClassCircularityError` | Loading cycle | Minimize dependencies in `transform` |
+| `LinkageError` | Class linking/resolution failure | Check classloader/module/bytecode |
+| `IllegalClassFormatException` from callback | Callback reports invalid input | Does not stop whole pipeline; log root cause |
+| `NullPointerException` | `null` class / class array / transformer | Validate caller input |
+| Transformer exception on load | Bug in callback code | JVM still tries remaining transforms; load may eventually fail |
+| Agent `premain` exception | Startup entry point failed | JVM aborts before application `main` |
 
-### 16.1. Unmodifiable ≠ incapability of a transformer
+### 16.1. Unmodifiable ≠ transformer incapability
 
-- `isModifiableClass(A.class)==false`: bản thân class A không thể retransform/redefine.
-- `isRetransformClassesSupported()==false`: VM/agent configuration không cấp operation.
-- `addTransformer(T,false)`: transformer T **không được gọi** trong retransform callbacks.
+- `isModifiableClass(A.class) == false`: class `A` itself cannot be retransformed or redefined.
+- `isRetransformClassesSupported() == false`: VM/agent configuration does not grant the operation.
+- `addTransformer(T, false)`: transformer `T` **is not invoked** in retransform callbacks.
 
-Ba khái niệm trên **không thay thế lẫn nhau**. Một class modifiable vẫn không thể retransform nếu agent không có capability. Một transformer incapable vẫn có thể biến đổi một class modifiable khi **load/redefine**.
+These three concepts **are not interchangeable**. A modifiable class still cannot be retransformed if the agent lacks capability. An incapable transformer can still transform a modifiable class during **load/redefine**.
 
-### 16.2. Không bắt lỗi rồi bỏ qua mọi thất bại
+### 16.2. Never catch errors and silently ignore all failures
 
-Một agent production nên:
-- Log gọn class name, phase, transformer version, exception type; không dump bytecode thô.
-- Có circuit breaker/bypass có thể kiểm soát nếu một transformer gặp lỗi liên tiếp.
-- Kiểm tra schema và test trên **cùng JDK/provider** với môi trường chạy.
-- Phân biệt lỗi agent startup, lỗi callback, lỗi JVM verify và lỗi application code.
-- Không cố gắng sửa core classes trong lúc callback cần chính các core classes đó.
-- Dùng fail-safe policy rõ ràng: có những instrumentation chỉ để quan sát có thể bỏ qua, nhưng security-critical policy không được âm thầm bỏ lỗi rồi báo thành công.
+A production agent should:
+- Log concisely: class name, phase, transformer version, exception type; never dump raw bytecode.
+- Include a controllable circuit breaker/bypass if a transformer fails repeatedly.
+- Check schemas and test on the **exact JDK/provider** used in runtime.
+- Distinguish agent startup failures, callback failures, JVM verification errors, and application code errors.
+- Avoid trying to modify core classes while callbacks depend on those same core classes.
+- Apply clear fail-safe policies: observation-only instrumentation may skip gracefully, whereas security-critical policy must never silently ignore failures and report success.
 
-## 17. Đặt transformer đúng phạm vi an toàn
+## 17. Scoping transformers safely
 
-### 17.1. Match chính xác target classes
+### 17.1. Match target classes precisely
 
-Ví dụ filter có chủ đích:
+Intentional filter example:
 
 ```java
 if (!"com/example/Target".equals(className)) {
@@ -1162,286 +1157,286 @@ if (!"com/example/Target".equals(className)) {
 }
 ```
 
-Nếu một runtime có nhiều versions của cùng class ở những `ClassLoader` khác nhau, cần bổ sung filter loader/module. Không dùng generic match `name.contains("Target")` rồi áp instrumentation lên cả thư viện, JDK, agents khác.
+If a runtime holds multiple versions of the same class in different `ClassLoader`s, also filter by loader/module. Never use loose substring matches like `name.contains("Target")` that accidentally instrument libraries, the JDK, or other agents.
 
-### 17.2. Giữ callback nhỏ, thread-safe và không tái nhập
+### 17.2. Keep callbacks small, thread-safe, and non-reentrant
 
-- Transformer được gọi trong class-loading pipeline nhạy cảm.
-- Callback có thể đến từ nhiều threads; mutable shared counters/config cần thread-safe.
-- Có thể có in-flight callbacks sau remove.
-- Không cố ý load class đang được transform bằng reflection trong callback.
-- Không chạy Java app request logic/network calls trong transform.
-- Không dùng một global lock gây deadlock với class loader locks.
-- Không instrument bootstrap/JDK classes nếu chưa đánh giá cẩn thận.
-- Dùng `Module`/`ClassLoader`/`ProtectionDomain` theo các ranh giới của sản phẩm.
+- Transformers run inside the sensitive class-loading pipeline.
+- Callbacks may run concurrently from multiple threads; shared mutable counters/configs must be thread-safe.
+- In-flight callbacks can still arrive after `remove`.
+- Never intentionally load the class being transformed via reflection inside the callback.
+- Never run application request logic or network calls inside `transform`.
+- Never hold a global lock that can deadlock with class-loader locks.
+- Never instrument bootstrap/JDK classes without thorough evaluation.
+- Respect `Module`/`ClassLoader`/`ProtectionDomain` product boundaries.
 
-### 17.3. Kiểm tra thứ tự nhiều agents
+### 17.3. Verify multi-agent ordering
 
-Lệnh Java có thể có nhiều `-javaagent:...`; `premain` thường được khởi động theo thứ tự command line. Nhưng transformer chaining tiếp tục tuân thủ **capability grouping và per-group registration order**, không đơn giản dựa vào thứ tự tên agent. Nếu nhiều agents cùng sửa một method, phải test chain của **toàn bộ agents**, xác định instrumentation nào được apply trước và tránh duplicate probes.
+A Java command line may include multiple `-javaagent:...` flags; `premain` normally starts in command-line order. However, transformer chaining still obeys **capability grouping and per-group registration order**, not merely agent-name order. When multiple agents modify the same method, test the **entire agent chain**, confirm which instrumentation runs first, and avoid duplicate probes.
 
-### 17.4. Không coi retransform là free operation
+### 17.4. Never treat retransform as a free operation
 
-Retransformation có JVM coordination, class parsing/verification và chi phí CPU. Gọi retransform cho hàng nghìn classes liên tục có thể làm tăng latency hoặc CPU. Thiết kế:
-- Chọn chính xác target classes.
-- Kiểm tra `isRetransformClassesSupported()`/`isModifiableClass()`.
-- Debounce config changes.
-- Batch classes khi cần logic interdependent, tránh repeated large scans.
-- Có rate limits, health metrics và rollback strategy.
-- Canh chừng JIT deoptimization hoặc các chi phí runtime khác tùy VM.
-- Không gọi retransform từ callback trên chính class đang transform.
+Retransformation incurs JVM coordination, class parsing/verification, and CPU cost. Calling retransform across thousands of classes repeatedly can spike latency or CPU. Design with:
+- Exact target class selection.
+- `isRetransformClassesSupported()` / `isModifiableClass()` checks.
+- Debouncing configuration changes.
+- Batching interdependent classes while avoiding repeated full scans.
+- Rate limits, health metrics, and a rollback strategy.
+- Awareness of JIT deoptimization or other VM-specific runtime costs.
+- Never calling retransform from inside a callback on the class currently being transformed.
 
-## 18. Quy trình kiểm tra một agent không chạy như mong đợi
+## 18. Checklist for debugging an agent that behaves unexpectedly
 
-### Tình huống A — capable transformer không có callback retransform
+### Scenario A — capable transformer receives no retransform callback
 
-1. Kiểm tra JVM khởi động với đúng agent JAR.
-2. Kiểm tra main manifest của JAR có `Premain-Class` và `Can-Retransform-Classes: true` không.
-3. Log/đo `inst.isRetransformClassesSupported()`.
-4. Xác minh đã gọi `addTransformer(t,true)` thay vì overload một tham số.
-5. Xác minh `retransformClasses(targetClass)` thật sự được gọi.
-6. Xác minh `isModifiableClass(targetClass)`.
-7. Kiểm tra `className` nội bộ slash-separated và classloader identity.
-8. Tìm lỗi/return null/bypass sớm trong filter.
-9. Kiểm tra class chưa bị kết thúc/unloaded, hoặc VM không hỗ trợ loại class.
-10. Test trên đúng JDK và classpath/modular setup.
+1. Verify the JVM launched with the right agent JAR.
+2. Verify the JAR's main manifest contains `Premain-Class` and `Can-Retransform-Classes: true`.
+3. Log/check `inst.isRetransformClassesSupported()`.
+4. Confirm `addTransformer(t, true)` was called rather than the one-arg overload.
+5. Confirm `retransformClasses(targetClass)` was actually invoked.
+6. Confirm `isModifiableClass(targetClass)`.
+7. Verify internal slash-separated `className` and classloader identity.
+8. Look for early errors/`return null`/bypasses in the filter.
+9. Check whether the class was already unloaded or is an unsupported class kind on the VM.
+10. Test on the exact JDK and classpath/modular setup.
 
-### Tình huống B — incapable transformer chỉ được gọi một lần
+### Scenario B — incapable transformer is called only once
 
-Nếu bạn chỉ thấy callback khi initial load mà không thấy lúc `retransformClasses`, đó **là behavior đúng** cho `canRetransform=false`. Không tự “fix” bằng cách register trùng cùng instance; hãy xác định liệu agent có thực sự cần capable transformer, và bật capability có chủ đích khi đủ điều kiện.
+If you see a callback at initial load and none on `retransformClasses`, that **is the correct behavior** for `canRetransform=false`. Do not try to "fix" it by registering the same instance twice; decide whether the agent actually needs a capable transformer and enable the capability deliberately when warranted.
 
-### Tình huống C — transformation bị nhân đôi sau nhiều lượt
+### Scenario C — transformations double up after multiple passes
 
-Xem bạn có:
-- Lấy bytes đang chứa output của capable pass cũ và add probes lần nữa không?
-- Không kiểm tra marker instrumented trong class?
-- Register cùng transformer instance nhiều lần?
-- Có nhiều Java agents và native transformers?
-- Không phân biệt last redefinition bytes với initial bytes?
+Check whether you are:
+- Taking bytes containing a prior capable pass's output and injecting probes again?
+- Failing to check an instrumented marker inside the class?
+- Registering the same transformer instance multiple times?
+- Running multiple Java agents and native transformers?
+- Confusing the latest redefinition's bytes with initial bytes?
 
-Thiết kế idempotent theo classfile input/config và kiểm thử nhiều lượt load/retransform/redefine.
+Design transformations to be idempotent with respect to classfile input and config, and test across multiple load/retransform/redefine cycles.
 
-### Tình huống D — class không chạy sau retransform
+### Scenario D — class fails to execute after retransform
 
-Kiểm tra:
+Inspect:
 - JVM TI schema limits, method/field signatures/attributes.
-- Parser/ASM/bytecode generator compatibility với classfile major version.
-- `StackMapTable`, constant pool indexes, invocation descriptors.
-- Lỗi `UnsupportedOperationException`, `ClassFormatError` hoặc `LinkageError`.
-- Những method frames cũ đang chạy (chỉ invokes mới dùng implementation mới).
+- Parser/ASM/bytecode generator compatibility with classfile major version.
+- `StackMapTable`, constant pool indices, and invocation descriptors.
+- `UnsupportedOperationException`, `ClassFormatError`, or `LinkageError`.
+- Old method frames still executing (only new invocations use the new implementation).
 
-Không blindly retry same invalid bytes trên production mà không sửa root cause.
+Never blindly retry the same invalid bytes in production without fixing the root cause.
 
-## 19. Những lỗi phổ biến
+## 19. Common pitfalls
 
-**1. Gọi `addTransformer(t)` rồi nghĩ t có retransformation capability.**  
-Sai: mặc định là false.
+**1. Calling `addTransformer(t)` and assuming `t` is retransformation-capable.**  
+False: the default is `false`.
 
-**2. Chỉ thêm `Can-Retransform-Classes: true` nhưng quên kiểm tra JVM support.**  
-Capability vẫn optional.
+**2. Adding `Can-Retransform-Classes: true` but forgetting to check JVM support.**  
+The capability remains optional.
 
-**3. Không thêm manifest capability rồi gọi `addTransformer(t,true)`.**  
-Bị `UnsupportedOperationException` như fixture negative.
+**3. Omitting manifest capability and calling `addTransformer(t, true)`.**  
+Throws `UnsupportedOperationException`, as shown in the negative fixture.
 
-**4. Nghĩ mọi transformer chạy lại khi `retransformClasses`.**  
-Chỉ capable callbacks được gọi; incapable outputs cũ reused.
+**4. Assuming every transformer re-runs on `retransformClasses`.**  
+Only capable callbacks run again; prior incapable outputs are reused.
 
-**5. Nghĩ incapable transformer chạy đúng một lần trong đời JVM.**  
-Nó vẫn được gọi mỗi class load và redefine liên quan.
+**5. Assuming an incapable transformer runs exactly once in the JVM's lifetime.**  
+It is still invoked on every relevant class load and redefinition.
 
-**6. Đảo registration order rồi nghĩ capable luôn chạy trước.**  
-Grouping khiến incapable group chạy trước capable group.
+**6. Reversing registration order and assuming capable always runs first.**  
+Grouping places the incapable group before the capable group.
 
-**7. Nghĩ capable retransform nhận output của capable pass ngay trước.**  
-Theo spec nó bắt đầu từ initial/redefinition bytes cộng reused incapable outputs, không cumulative như vậy.
+**7. Assuming a capable retransform receives the output of the immediately preceding capable pass.**  
+Per spec it starts from initial/redefined bytes plus reused incapable outputs, not cumulatively like that.
 
-**8. Coi `classBeingRedefined!=null` chỉ áp dụng cho retransform.**  
-Nó cũng xảy ra khi redefine.
+**8. Assuming `classBeingRedefined != null` applies only to retransform.**  
+It also occurs during redefine.
 
-**9. Tìm className bằng Java dot notation.**  
-Callback nhận internal slash form cho classes có package.
+**9. Matching `className` with Java dot notation.**  
+Callbacks receive internal slash form for packaged classes.
 
-**10. Không xử lý `loader==null` cho bootstrap classes.**  
-Dễ gây NullPointerException trong class loading.
+**10. Failing to handle `loader == null` for bootstrap classes.**  
+Easily causes `NullPointerException` during class loading.
 
-**11. Chỉ override overload 5 tham số rồi cho rằng JDK9+ không gọi nữa.**  
-Overload 6 tham số default forwards, 5 tham số vẫn supported.
+**11. Overriding only the 5-arg overload and thinking JDK 9+ no longer calls it.**  
+The 6-arg overload defaults to forwarding to it; 5-arg remains supported.
 
-**12. Không override overload nào và mong có transform.**  
-Default implementation trả null.
+**12. Overriding neither overload and expecting transformation.**  
+The default implementation returns `null`.
 
-**13. Mutate trực tiếp `classfileBuffer`.**  
-Trái contract; phải copy rồi return new bytes.
+**13. Mutating `classfileBuffer` directly.**  
+Violates contract; you must copy and return new bytes.
 
-**14. Return null để “xóa class”.**  
-Null nghĩa **không thay đổi class bytes** ở callback đó.
+**14. Returning `null` to "delete the class".**  
+`null` means **leave the class bytes unchanged** in that callback.
 
-**15. Ném IllegalClassFormatException rồi mong callback chain dừng.**  
-JVM vẫn gọi callbacks tiếp theo.
+**15. Throwing `IllegalClassFormatException` expecting the callback chain to halt.**  
+The JVM still invokes subsequent callbacks.
 
-**16. Suy transformer exception luôn làm startup abort.**  
-Callback exception khác với uncaught `premain` exception.
+**16. Assuming a transformer exception always aborts startup.**  
+Callback exceptions differ from uncaught `premain` exceptions.
 
-**17. Thêm field/method mới qua retransformation.**  
-Không hợp lệ theo JVM TI restrictions hiện hành.
+**17. Adding a new field/method via retransformation.**  
+Invalid under current JVM TI restrictions.
 
-**18. Tự động reset static fields/constructor state khi retransform.**  
-JVM không rerun `<clinit>`.
+**18. Expecting static fields/constructor state to reset automatically on retransform.**  
+The JVM does not re-run `<clinit>`.
 
-**19. Nghĩ existing instances bị recreate khi retransform.**  
-Fields/instances cũ được giữ, new method invocation dùng code mới.
+**19. Assuming existing instances are recreated on retransform.**  
+Existing fields/instances remain; new method invocations execute new code.
 
-**20. Không nghĩ tới active stack frames.**  
-Frames đang chạy tiếp tục old bytecodes; only future invocations new code.
+**20. Ignoring active stack frames.**  
+Running frames finish on old bytecodes; only future invocations use new code.
 
-**21. Nghĩ `isModifiableClass==true` thay thế capability check.**  
-Cần cả support và target modifiable.
+**21. Treating `isModifiableClass == true` as replacing the capability check.**  
+Both capability support and target modifiability are required.
 
-**22. Thử retransform primitives/array classes.**  
-Primitive/array classes không modifiable.
+**22. Attempting to retransform primitive/array classes.**  
+Primitive and array classes are not modifiable.
 
-**23. Thêm incapable transformer sau class load rồi mong nó chạy nhờ retransform.**  
-Incapable không có retransform callback.
+**23. Adding an incapable transformer after class load and expecting `retransform` to run it.**  
+Incapable transformers receive no retransform callbacks.
 
-**24. Gỡ transformer và nghĩ mọi lớp tự khôi phục original bytecode.**  
-Remove không hồi phục class definitions đã áp dụng.
+**24. Removing a transformer and expecting all classes to revert to original bytecode.**  
+Removal does not undo already-applied class definitions.
 
-**25. Không phòng concurrent callback sau remove.**  
-Javadoc cho phép callbacks in-flight.
+**25. Not guarding against concurrent callbacks after removal.**  
+Javadoc allows in-flight callbacks.
 
-**26. Đăng ký cùng transformer instance nhiều lần.**  
-Không nên; remove chỉ gỡ registration mới nhất.
+**26. Registering the same transformer instance multiple times.**  
+Avoid doing so; `remove` only unregisters the most recent matching registration.
 
-**27. Instrument core JDK classes mà chính agent cần để chạy.**  
-Dễ class circularity/linkage error.
+**27. Instrumenting core JDK classes that the agent itself needs to run.**  
+Risks class circularity/linkage errors.
 
-**28. Dùng classfile parser tự viết cho mọi class trong production.**  
-Fixture parser chỉ chứng minh callback; production cần tools được validate.
+**28. Using a homemade classfile parser for arbitrary classes in production.**  
+The fixture parser only demonstrates callbacks; production needs validated tools.
 
-**29. Không test manifest capability false.**  
-Hệ thống hỏng khi agent không có optional capability.
+**29. Failing to test with manifest capability set to `false`.**  
+Systems break when an agent runs without optional capabilities.
 
-**30. Chạy experimental retransform agent trên JVM production chưa được phép.**  
-Agent có thể can thiệp vào bytecode và ảnh hưởng bảo mật/hiệu năng; cần quy trình phê duyệt.
+**30. Running an experimental retransform agent on an unauthorized production JVM.**  
+Agents alter bytecode and impact security and performance; change approval is required.
 
-## 20. Checklist áp dụng và kiểm thử
+## 20. Implementation and testing checklist
 
-- [ ] Xác định agent khởi động qua `-javaagent` hay runtime attach policy được cho phép.
-- [ ] Đảm bảo manifest `Premain-Class`/`Agent-Class` chính xác.
-- [ ] Khi cần retransform, manifest có `Can-Retransform-Classes: true`.
-- [ ] Kiểm tra `isRetransformClassesSupported` trước khi register capable/call retransform.
-- [ ] Kiểm tra `isModifiableClass` với từng target cụ thể.
-- [ ] Không gọi retransform cho primitive/array classes.
-- [ ] Phân loại transformers: incapable và capable.
-- [ ] Nắm thứ tự groups có cả native transformers.
-- [ ] Ghi rõ callback behavior cho load/redefine/retransform.
-- [ ] Dùng `transform(Module,...)` khi cần module awareness.
-- [ ] Filter className/classLoader/module chính xác, tránh broad match.
-- [ ] Return null cho no-op, clone byte[] trước khi sửa.
-- [ ] Kiểm tra classfile verifier và schema restrictions.
-- [ ] Không add fields/methods/change signatures/inheritance qua retransformation.
-- [ ] Giữ callback thread-safe, nonblocking, tránh recursive class loads.
-- [ ] Test initial transform và ít nhất hai lượt retransform.
-- [ ] Test incapable callback không chạy lại, output cũ reused.
-- [ ] Test capable input không tích lũy output pass trước.
-- [ ] Test exception/return null không tự cắt chain.
-- [ ] Test static initializer và instance state không bị reset.
-- [ ] Test registration removal và race assumptions.
-- [ ] Test capability disabled trong một JAR manifest riêng.
-- [ ] Không tin classes toàn JVM đều modifiable.
-- [ ] Chạy tất cả tests trong JVM cô lập, không trên prod service.
-- [ ] Có logging, rollback/rate limit/incident response cho agent deployments.
-- [ ] Chỉ dùng JDK26/JVM TI26 và các API còn áp dụng theo Special Note.
+- [ ] Determine whether the agent starts via `-javaagent` or an authorized runtime attach policy.
+- [ ] Ensure manifest `Premain-Class`/`Agent-Class` is accurate.
+- [ ] When retransform is needed, manifest contains `Can-Retransform-Classes: true`.
+- [ ] Check `isRetransformClassesSupported` before registering capable or calling retransform.
+- [ ] Check `isModifiableClass` for each specific target.
+- [ ] Never call retransform on primitive or array classes.
+- [ ] Classify transformers: incapable and capable.
+- [ ] Understand group ordering including native transformers.
+- [ ] Document callback behavior for load/redefine/retransform.
+- [ ] Use `transform(Module, ...)` when module awareness is needed.
+- [ ] Filter `className`/`classLoader`/`module` accurately; avoid broad matches.
+- [ ] Return `null` for no-op; clone `byte[]` before modifying.
+- [ ] Verify classfile validity and schema restrictions.
+- [ ] Never add fields/methods or change signatures/inheritance via retransformation.
+- [ ] Keep callbacks thread-safe, non-blocking, and free of recursive class loads.
+- [ ] Test initial transform and at least two retransform passes.
+- [ ] Test that incapable callbacks do not re-run and prior outputs are reused.
+- [ ] Test that capable input does not accumulate prior capable pass outputs.
+- [ ] Test that exceptions/`return null` do not cut off the chain by themselves.
+- [ ] Test that static initializers and instance state do not reset.
+- [ ] Test registration removal and concurrency/race assumptions.
+- [ ] Test disabled capability in a separate JAR manifest.
+- [ ] Never assume every class across the JVM is modifiable.
+- [ ] Run all tests in an isolated JVM, never on a prod service.
+- [ ] Provide logging, rollback/rate-limit/incident response for agent deployments.
+- [ ] Use only JDK 26/JVM TI 26 and currently applicable APIs per the Special Note.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. Transformer được xem là retransformation-capable lúc nào?**  
-Khi được add bằng `addTransformer(t,true)` và agent/VM có capability hỗ trợ.
+**1. When is a transformer considered retransformation-capable?**  
+When added via `addTransformer(t, true)` and supported by the agent/VM capability.
 
-**2. `addTransformer(t)` có tương đương `true` không?**  
-Không, tương đương `false`.
+**2. Is `addTransformer(t)` equivalent to `true`?**  
+No, it is equivalent to `false`.
 
-**3. Manifest cần gì để retransform?**  
-`Can-Retransform-Classes: true`, cộng JVM hỗ trợ.
+**3. What does the manifest need for retransformation?**  
+`Can-Retransform-Classes: true`, plus JVM support.
 
-**4. `isRetransformClassesSupported` có thay theo từng call trong cùng JVM không?**  
-Không; spec nói kết quả ổn định trong JVM instance.
+**4. Does `isRetransformClassesSupported` change between calls in the same JVM?**  
+No; the spec states the result is stable within a JVM instance.
 
-**5. Incapable transformer có chạy lúc initial load?**  
-Có, nếu registered và class không bị loại bởi filter.
+**5. Does an incapable transformer run at initial load?**  
+Yes, if registered and the class is not excluded by the filter.
 
-**6. Incapable transformer có chạy lại khi retransform?**  
-Không, JVM reuse output cũ của nó nếu đã có trong pipeline.
+**6. Does an incapable transformer run again on retransform?**  
+No, the JVM reuses its previous output if it participated in the pipeline.
 
-**7. Capable transformer có chạy khi retransform?**  
-Có, khi `retransformClasses` thành công tới callback và registered/capability phù hợp.
+**7. Does a capable transformer run on retransform?**  
+Yes, when `retransformClasses` reaches callbacks with proper registration and capability.
 
-**8. Incapable và capable cùng tồn tại thì nhóm nào chạy trước?**  
-Incapable trước capable, với native groups theo spec.
+**8. When both incapable and capable exist, which group runs first?**  
+Incapable before capable, interleaved with native groups per spec.
 
-**9. Tại sao capable được add đầu tiên vẫn chạy sau incapable?**  
-Vì callback grouping dựa vào capability trước, không chỉ registration chronology.
+**9. Why does a capable transformer added first still run after an incapable one?**  
+Because callback grouping orders by capability first, not purely registration chronology.
 
-**10. `classBeingRedefined==null` khi nào?**  
-Khi callback do class load/definition; không null khi redefine/retransform.
+**10. When is `classBeingRedefined == null`?**  
+When the callback is triggered by initial class load/definition; non-null on redefine/retransform.
 
-**11. Class names trong transform dùng dấu slash hay dot?**  
-Internal slash form, ví dụ `java/util/List`.
+**11. Do class names in `transform` use slashes or dots?**  
+Internal slash form, e.g., `java/util/List`.
 
-**12. Callback 6arg mặc định làm gì nếu chỉ override 5arg?**  
-Forward sang method 5arg.
+**12. What does the 6-arg callback do by default if only the 5-arg overload is overridden?**  
+Forwards to the 5-arg method.
 
-**13. Callback trả null nghĩa gì?**  
-Không sửa bytecode trong callback đó.
+**13. What does returning `null` from a callback mean?**  
+Do not alter bytecode in that callback.
 
-**14. Một callback ném exception có dừng mọi transformer không?**  
-Không; JVM vẫn tiếp tục gọi callbacks còn lại.
+**14. Does one callback throwing an exception stop all remaining transformers?**  
+No; the JVM continues calling remaining callbacks.
 
-**15. Retransformation có được thêm method mới không?**  
-Không theo JVM TI restrictions hiện hành.
+**15. Can retransformation add a new method?**  
+No, under current JVM TI restrictions.
 
-**16. Retransformation có rerun static initializer không?**  
-Không.
+**16. Does retransformation re-run static initializers?**  
+No.
 
-**17. Existing instances có mất field values khi retransform không?**  
-Không.
+**17. Do existing instances lose their field values on retransform?**  
+No.
 
-**18. Active frame có chạy method bytes mới ngay khi retransform không?**  
-Không, frame đã hoạt động tiếp tục old code; invocation mới dùng code mới.
+**18. Does an active frame run the new method bytes immediately on retransform?**  
+No, active frames continue executing old code; new invocations use new code.
 
-**19. `removeTransformer` có undo biến đổi trước không?**  
-Không tự động.
+**19. Does `removeTransformer` undo prior transformations?**  
+Not automatically.
 
-**20. Những class nào luôn không modifiable?**  
-Primitive và array classes.
+**20. Which classes are always unmodifiable?**  
+Primitive and array classes.
 
-**21. Trong fixture, incumbent incapable callback chạy bao nhiêu lần?**  
-Một lần initial load; không chạy trong hai retransform.
+**21. In the fixture, how many times did the incapable callback run?**  
+Once at initial load; zero times during both retransformations.
 
-**22. Capable callback chạy bao nhiêu lần?**  
-Ba lần: load, retransform 1, retransform 2.
+**22. How many times did the capable callback run?**  
+Three times: load, retransform 1, retransform 2.
 
-**23. Vì sao input của capable là STAGE101 trong cả ba lần?**  
-Do output incapable STAGE101 được JVM tái sử dụng; capable pass trước không tích lũy.
+**23. Why was the capable transformer's input `STAGE101` all three times?**  
+Because the incapable output `STAGE101` is reused by the JVM; previous capable passes do not accumulate.
 
-**24. Trong fixture, giá trị method trả về lần lượt là gì?**  
+**24. In the fixture, what values did the method return sequentially?**  
 `RESULT01`, `RESULT02`, `RESULT03`.
 
-**25. Khi manifest false, addTransformer(true) ném gì?**  
+**25. When the manifest is `false`, what does `addTransformer(true)` throw?**  
 `UnsupportedOperationException`.
 
-**26. Tổng bao nhiêu assertions được thực thi ở hai JAR?**  
-**31 + 9 = 40**, tất cả PASS trên OpenJDK 24 trong test đã chạy.
+**26. How many total assertions were executed across both JARs?**  
+**31 + 9 = 40**, all PASS on OpenJDK 24 in the test run.
 
-## 22. Tài liệu chính thức Java SE26 / JVM TI26
+## 22. Official Java SE 26 / JVM TI 26 references
 
-- [Oracle Java SE 26 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): hai kinds transformer, thứ tự callback bốn groups, chaining, null/exception và hai overload.
+- [Oracle Java SE 26 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): two kinds of transformers, four-group callback ordering, chaining, `null`/exception behavior, and both overloads.
 - [Oracle Java SE 26 — `Instrumentation`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): `addTransformer`, `isRetransformClassesSupported`, `retransformClasses`, `isModifiableClass`, `removeTransformer`, lifecycle.
 - [Oracle Java SE 26 — `java.lang.instrument` package spec](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/package-summary.html): `-javaagent`, `premain`/`agentmain`, agent manifest attributes, security.
 - [Oracle JDK 26 — JAR File Specification](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html): manifest syntax/attributes.
-- [JVM Tool Interface 26.0.0 — `RetransformClasses`](https://download.java.net/java/early_access/jdk26/docs/specs/jvmti.html): classfile update restrictions, active stack frames, atomic multi-class retransform và class file load hook.
-- [Oracle Java SE 26 — `ClassDefinition`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): payload cho `redefineClasses`.
+- [JVM Tool Interface 26.0.0 — `RetransformClasses`](https://download.java.net/java/early_access/jdk26/docs/specs/jvmti.html): classfile update restrictions, active stack frames, atomic multi-class retransformation, and class file load hook.
+- [Oracle Java SE 26 — `ClassDefinition`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): payload for `redefineClasses`.
 - [Oracle Java SE 26 — `IllegalClassFormatException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/IllegalClassFormatException.html): callback-reported class file issues.
-- [Oracle Java SE 26 — `UnmodifiableClassException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): class không thể modify.
-- [Oracle Java SE 26 — `Module`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html): module information được callback overload sáu tham số cung cấp.
+- [Oracle Java SE 26 — `UnmodifiableClassException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): class cannot be modified.
+- [Oracle Java SE 26 — `Module`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html): module information supplied by the six-parameter callback overload.
 
-**Kết luận:** Capability retransform được chọn **khi đăng ký transformer** và cần agent manifest + JVM support. Lúc load/redefine, cả capable và incapable có thể được gọi; lúc retransform, JVM **tái dùng output của incapable mà không gọi callback**, đồng thời **gọi lại capable** trên dữ liệu bắt đầu từ original/redefined class (không cộng dồn capable passes cũ). Thứ tự callback theo capability groups, không chỉ theo thứ tự add. Viết transformer an toàn nghĩa là giữ bytes hợp lệ, không mutate input, tránh schema changes, kiểm tra capabilities/target classes và kiểm thử lặp lại trong JVM riêng trước khi triển khai.
+**Conclusion:** Retransformation capability is chosen **when registering a transformer** and requires both the agent manifest and JVM support. At load/redefine time, both capable and incapable transformers may run; at retransform time, the JVM **reuses incapable output without invoking callbacks**, while **re-invoking capable transformers** starting from the original/redefined class (without accumulating prior capable passes). Callback ordering follows capability groups rather than add order alone. Writing safe transformers means keeping bytes valid, never mutating inputs, avoiding schema changes, checking capabilities/target classes, and testing repeatedly in an isolated JVM before deployment.

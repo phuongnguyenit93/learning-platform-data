@@ -1,16 +1,16 @@
-# Composition, delegation và giảm phụ thuộc vào kế thừa
+# Composition, Delegation, and Reducing Dependence on Inheritance
 
-Trong Java 27, kế thừa lớp (`extends`), triển khai giao diện (`implements`), composition và delegation đều là những công cụ thiết kế hướng đối tượng còn được sử dụng. Vấn đề không phải chọn một cơ chế cho mọi trường hợp, mà là xác định **quan hệ thực sự giữa các đối tượng**, hợp đồng hành vi cần duy trì và tác động của mỗi thay đổi lên các thành phần còn lại.
+In Java 27, class inheritance (`extends`), interface implementation (`implements`), composition, and delegation are all actively used object-oriented design tools. The question is not picking one mechanism for every scenario, but identifying the **true relationship between objects**, the behavioral contract to preserve, and how changes propagate across components.
 
-**Composition** xây dựng một đối tượng bằng cách kết hợp các đối tượng cộng tác. **Delegation** là kỹ thuật để một đối tượng chuyển một phần công việc cho đối tượng khác thực hiện. Hai kỹ thuật thường đi cùng nhau: một lớp lưu đối tượng cộng tác trong field rồi gọi phương thức của đối tượng đó khi cần.
+**Composition** builds an object by combining collaborating objects. **Delegation** is a technique where an object hands off part of its work to another object. These two techniques often appear together: a class stores a collaborator in a field and invokes its methods when needed.
 
-Chủ đề này thuộc phần *Kế thừa và thiết kế hướng đối tượng* của Java 27. Nội dung dùng các quy tắc và API hiện hành, đặc biệt là `interface`, constructor injection, `final`, `record` và `sealed`. Các ví dụ chỉ dùng tính năng Java ổn định, không cần bật Preview hay dùng API đã lỗi thời.
+This topic belongs to *Inheritance and Object Design* in Java 27. The material uses current language rules and APIs—especially `interface`, constructor injection, `final`, `record`, and `sealed`. Examples use only stable Java features without preview flags or deprecated APIs.
 
-## 1. Phân biệt inheritance, composition và delegation
+## 1. Distinguishing Inheritance, Composition, and Delegation
 
-### 1.1. Kế thừa lớp: quan hệ is-a
+### 1.1. Class Inheritance: The *is-a* Relationship
 
-Khi một lớp dùng `extends`, nó tạo quan hệ lớp con với lớp cha:
+When a class uses `extends`, it establishes a subclass relationship with its superclass:
 
 ~~~java
 class Vehicle {
@@ -27,15 +27,15 @@ class Bicycle extends Vehicle {
 }
 ~~~
 
-Một đối tượng `Bicycle` là một `Vehicle` theo hệ kiểu Java. Lớp con có thể kế thừa và ghi đè các phương thức có thể override của lớp cha. Đây là quan hệ **is-a** và tạo cơ chế đa hình qua kiểu lớp cha.
+A `Bicycle` object is a `Vehicle` in Java's type system. The subclass can inherit and override overridable methods of the superclass. This is an **is-a** relationship and enables polymorphism through the superclass type.
 
-Tuy nhiên, việc hai lớp cùng cần một đoạn mã không tự động chứng minh giữa chúng có quan hệ is-a. Nếu lớp A chỉ muốn tận dụng một hàm tiện ích của lớp B, cho A kế thừa B có thể làm lộ API hoặc ràng buộc hành vi không phù hợp.
+However, two classes needing the same snippet of code does not automatically establish an *is-a* relationship. If class `A` only wants to reuse a helper method from class `B`, having `A` extend `B` can expose unintended APIs or impose unsuitable behavioral constraints.
 
-Java cho phép một lớp mở rộng tối đa một lớp cha trực tiếp, đồng thời có thể triển khai nhiều interface. Khả năng kế thừa lớp và triển khai interface là hai khái niệm cần phân biệt khi thiết kế.
+Java allows a class to extend at most one direct superclass while implementing multiple interfaces. Distinguishing class inheritance from interface implementation is essential in design.
 
-### 1.2. Composition: đối tượng có hoặc sử dụng đối tượng khác
+### 1.2. Composition: An Object Has or Uses Another Object
 
-Composition dùng một field để giữ tham chiếu đến đối tượng cộng tác:
+Composition uses a field to hold a reference to a collaborating object:
 
 ~~~java
 interface Formatter {
@@ -62,13 +62,13 @@ final class ReportService {
 }
 ~~~
 
-`ReportService` **có một** `Formatter` và sử dụng nó; `ReportService` không phải là một `Formatter`. Lớp phục vụ nghiệp vụ giữ trách nhiệm điều phối, còn logic định dạng thuộc về thành phần được truyền vào.
+`ReportService` **has a** `Formatter` and uses it; `ReportService` is not a `Formatter`. The business service owns orchestration, while formatting logic belongs to the component passed in.
 
-Một quan hệ composition không bắt buộc đối tượng chủ tự tạo collaborator bằng `new`. Đối tượng cộng tác có thể được tạo ở nơi khác rồi truyền qua constructor, factory hoặc phương thức cấu hình. Trong thiết kế ứng dụng, cơ chế này thường được gọi là **constructor injection** khi dependency được truyền qua constructor.
+A composition relationship does not require the owning object to instantiate its collaborator with `new`. The collaborator can be created elsewhere and passed via a constructor, factory, or configuration method. In application design, passing dependencies through the constructor is commonly called **constructor injection**.
 
-### 1.3. Delegation: chuyển hành vi sang đối tượng cộng tác
+### 1.3. Delegation: Forwarding Behavior to a Collaborator
 
-Delegation nói về **hành vi lúc thực thi**:
+Delegation describes **runtime behavior**:
 
 ~~~java
 final class SafeFormatter implements Formatter {
@@ -86,26 +86,26 @@ final class SafeFormatter implements Formatter {
 }
 ~~~
 
-`SafeFormatter` tự triển khai contract `Formatter` nhưng ủy quyền phần định dạng chính cho `delegate`. Nó bổ sung quy tắc xử lý null trước khi chuyển tiếp lời gọi.
+`SafeFormatter` implements the `Formatter` contract itself while delegating the primary formatting work to `delegate`. It adds null-handling rules before forwarding the call.
 
-Chữ `delegate` chỉ là tên biến thông dụng, không phải từ khóa Java. Java không tự chuyển tiếp toàn bộ phương thức của đối tượng cộng tác: lớp phải khai báo rõ phương thức nào được chuyển tiếp và có thể bổ sung xử lý trước hoặc sau.
+`delegate` is merely a conventional variable name, not a Java keyword. Java does not automatically forward all methods of a collaborator: the class must explicitly declare which methods it forwards and may add processing before or after.
 
-### 1.4. So sánh ba cơ chế
+### 1.4. Comparing the Mechanisms
 
-| Cơ chế | Quan hệ chính | Cách viết trong Java | Hệ quả thiết kế |
+| Mechanism | Primary relationship | Java syntax | Design consequence |
 |---|---|---|---|
-| Kế thừa lớp | A **là một loại** B | `class A extends B` | A nhận quan hệ subtype, chịu hợp đồng và thay đổi của lớp B |
-| Composition | A **có/sử dụng** B | Field, constructor, đối tượng cộng tác | A quyết định khi nào và cách nào dùng B |
-| Delegation | A **giao việc** cho B | Phương thức A gọi phương thức B | Hành vi được chuyển tiếp có chủ đích |
-| Triển khai interface | A **đáp ứng contract** I | `class A implements I` | Các implementation có thể thay thế qua kiểu I mà không cần chung lớp cha ứng dụng |
+| Class inheritance | `A` **is a kind of** `B` | `class A extends B` | `A` becomes a subtype and inherits `B`'s contract and changes |
+| Composition | `A` **has / uses** `B` | Field, constructor, collaborator object | `A` decides when and how to use `B` |
+| Delegation | `A` **hands off work** to `B` | `A`'s method calls `B`'s method | Behavior is forwarded deliberately |
+| Interface implementation | `A` **fulfills contract** `I` | `class A implements I` | Implementations are substitutable via `I` without sharing an application superclass |
 
-Composition và delegation thường kết hợp với `implements`. Một lớp có thể là một `Sender` theo interface, đồng thời dùng composition để chuyển việc gửi cho một `Sender` khác.
+Composition and delegation frequently pair with `implements`. A class can be a `Sender` via an interface while using composition to forward sending to another `Sender`.
 
-## 2. Vì sao lạm dụng kế thừa làm tăng phụ thuộc?
+## 2. Why Overusing Inheritance Increases Coupling
 
-### 2.1. Tái sử dụng mã chưa đủ để tạo quan hệ is-a
+### 2.1. Code Reuse Alone Does Not Make an *is-a* Relationship
 
-Xét một dịch vụ xử lý đơn hàng muốn dùng chức năng gửi thông báo:
+Consider an order service that wants to send notifications:
 
 ~~~java
 class EmailSender {
@@ -116,50 +116,50 @@ class EmailSender {
 
 class OrderService extends EmailSender {
     void completeOrder(String customerEmail) {
-        sendEmail(customerEmail, "Đơn hàng đã hoàn tất");
+        sendEmail(customerEmail, "Order completed");
     }
 }
 ~~~
 
-Mã có thể chạy, nhưng `OrderService` không phải một loại `EmailSender` về mặt nghiệp vụ. Việc kế thừa còn làm `sendEmail` trở thành phương thức được kế thừa, khiến API của `OrderService` bị gắn với chi tiết gửi email.
+The code runs, yet `OrderService` is not a kind of `EmailSender` in the domain model. Inheriting also makes `sendEmail` an inherited method on `OrderService`, tying `OrderService`'s API to email-sending details.
 
-Nếu ngày mai hệ thống chuyển sang SMS, gửi qua API bên ngoài hoặc lưu vào hàng đợi, thay đổi phương thức gửi có thể buộc sửa cây kế thừa. Kế thừa được dùng chỉ để tái sử dụng vài dòng mã đang tạo ra một quan hệ subtype sai về ngữ nghĩa.
+If tomorrow the system switches to SMS, an external API, or a message queue, changing the delivery mechanism can force changes to the inheritance hierarchy. Using inheritance solely to reuse a few lines of code creates a semantically wrong subtype relationship.
 
-### 2.2. Phụ thuộc vào chi tiết triển khai của lớp cha
+### 2.2. Coupling to Superclass Implementation Details
 
-Khi lớp con override một phương thức hoặc gọi `super.method()`, nó có thể phụ thuộc vào:
+When a subclass overrides a method or calls `super.method()`, it can depend on:
 
-- Thứ tự lớp cha gọi các phương thức có thể override.
-- Trạng thái `protected` và các giả định nội bộ của lớp cha.
-- Quy tắc khởi tạo của lớp cha và lớp con.
-- Hợp đồng exception và bất biến (invariant) do lớp cha đặt ra.
-- Các điểm mở rộng mà lớp cha công bố cho subclass.
+- The order in which the superclass calls overridable methods.
+- `protected` state and internal assumptions of the superclass.
+- Initialization rules of both superclass and subclass.
+- Exception contracts and invariants established by the superclass.
+- Extension points exposed by the superclass for subclasses.
 
-Khi lớp cha thay đổi triển khai, subclass có thể đổi hành vi dù mã của subclass không sửa. Đây là một dạng rủi ro **fragile base class**. Nó đặc biệt đáng chú ý khi lớp cha do thư viện khác cung cấp hoặc được duy trì bởi một nhóm khác.
+When the superclass changes its implementation, the subclass may change behavior even without any edits to the subclass code. This is a form of the **fragile base class** risk. It is particularly significant when the superclass comes from another library or is maintained by another team.
 
-Composition giới hạn bề mặt tương tác vào các phương thức mà lớp chủ thực sự gọi trên collaborator. Khi collaborator được khai báo qua interface nhỏ và ổn định, thay đổi trong implementation ít lan sang lớp chủ hơn.
+Composition limits the interaction surface to the methods the host class explicitly invokes on its collaborator. When the collaborator is typed by a small, stable interface, changes in implementations ripple far less into the host class.
 
 ### 2.3. Liskov Substitution Principle (LSP)
 
-Một subtype phải có khả năng được dùng tại những nơi mong đợi supertype mà vẫn duy trì hợp đồng hành vi. Đây là nguyên tắc thay thế Liskov, thường viết tắt là **LSP**.
+A subtype must be usable wherever its supertype is expected while preserving the behavioral contract. This is the Liskov Substitution Principle, abbreviated **LSP**.
 
-Ví dụ, một lớp con có thể override phương thức nhưng thay đổi điều kiện đầu vào hoặc ngữ nghĩa trả về theo cách làm hỏng giả định của người gọi. Trình biên dịch Java kiểm tra tính hợp lệ của override theo kiểu và một số quy tắc ngôn ngữ; trình biên dịch không thể tự chứng minh mọi hợp đồng nghiệp vụ đều được giữ nguyên.
+For example, a subclass might override a method yet alter input preconditions or return semantics in a way that breaks caller assumptions. The Java compiler checks override validity by types and language rules; it cannot automatically prove all business contracts are preserved.
 
-Composition giúp tránh tuyên bố sai về subtype khi quan hệ thực tế chỉ là sử dụng một dịch vụ. Dù vậy, implementation của interface cũng phải giữ đúng contract. Chuyển sang composition không tự động giải quyết mọi vi phạm LSP.
+Composition helps avoid false subtype claims when the actual relationship is simply using a service. Even so, interface implementations must still obey the contract. Switching to composition does not automatically prevent all LSP violations.
 
-## 3. Ví dụ hoàn chỉnh: gửi thông báo bằng composition và delegation
+## 3. Complete Example: Sending Notifications with Composition and Delegation
 
-Ví dụ sau tách ba vai trò:
+The following example separates three roles:
 
-1. `WelcomeService` quyết định **khi nào** cần gửi thông báo chào mừng.
-2. `MessageSender` định nghĩa contract **gửi** một thông báo.
-3. Các implementation quyết định **gửi bằng cách nào** hoặc **ghi nhận kết quả**.
+1. `WelcomeService` decides **when** to send a welcome notification.
+2. `MessageSender` defines the contract for **sending** a notification.
+3. Implementations decide **how to send** or **record the result**.
 
-Một wrapper `AuditedSender` minh họa delegation: nó nhận một `MessageSender`, chuyển tiếp lời gọi gửi và bổ sung hành vi ghi nhận audit sau khi gửi thành công.
+An `AuditedSender` wrapper illustrates delegation: it wraps a `MessageSender`, forwards the send call, and adds an audit step after sending succeeds.
 
-### 3.1. Mã nguồn độc lập, có thể chạy
+### 3.1. Standalone Runnable Source Code
 
-Lưu đoạn mã sau thành file `CompositionDemo.java`. Ví dụ chỉ dùng Java chuẩn; không dùng framework hoặc tính năng Preview.
+Save the following code as `CompositionDemo.java`. The example uses only standard Java—no frameworks or preview features.
 
 ~~~java
 import java.util.ArrayList;
@@ -226,7 +226,7 @@ public final class CompositionDemo {
         }
 
         public void welcome(String recipient) {
-            sender.send(new Notice(recipient, "Chào mừng Java 27"));
+            sender.send(new Notice(recipient, "Welcome to Java 27"));
         }
     }
 
@@ -250,46 +250,46 @@ public final class CompositionDemo {
 }
 ~~~
 
-Để chạy:
+To run:
 
 ~~~bash
 javac CompositionDemo.java
 java CompositionDemo
 ~~~
 
-Kết quả bao gồm một dòng audit, số lượng thông báo đã được ghi nhận và một dòng hiển thị thông báo ở console.
+The output includes an audit line, the count of recorded messages, and a message printed to the console.
 
-### 3.2. Những quan hệ có trong ví dụ
+### 3.2. Relationships in the Example
 
 ~~~mermaid
 flowchart LR
-    A[WelcomeService] -->|giữ tham chiếu| B[MessageSender]
+    A[WelcomeService] -->|holds reference| B[MessageSender]
     C[ConsoleSender] -.->|implements| B
     D[RecordingSender] -.->|implements| B
     E[AuditedSender] -.->|implements| B
-    E -->|ủy quyền send| B
+    E -->|delegates send| B
 ~~~
 
-`WelcomeService` không có quan hệ `extends` với bất kỳ sender nào. Nó chỉ biết contract `MessageSender`. Vì vậy, cùng một đối tượng nghiệp vụ có thể dùng implementation khác nhau, miễn implementation tuân thủ contract.
+`WelcomeService` has no `extends` relationship with any sender. It knows only the `MessageSender` contract. Therefore, the same domain object can work with different implementations, provided each implementation obeys the contract.
 
-`AuditedSender` vừa **implements** interface, vừa **compose** một implementation khác. Nó có thể được sử dụng ở bất kỳ nơi nào chấp nhận `MessageSender`. Đây là sự kết hợp giữa đa hình theo interface và delegation để tái sử dụng hành vi.
+`AuditedSender` both **implements** the interface and **composes** another implementation. It can be passed wherever a `MessageSender` is accepted. This combines interface polymorphism with delegation to reuse and layer behavior.
 
-### 3.3. Điều gì diễn ra khi gọi phương thức?
+### 3.3. What Happens During the Method Call?
 
-Với lời gọi `service.welcome("developer@example.com")`:
+For `service.welcome("developer@example.com")`:
 
-1. `WelcomeService` tạo một `Notice` hợp lệ.
-2. `WelcomeService` gọi `send` trên đối tượng được khai báo kiểu `MessageSender`.
-3. Runtime dispatch chọn implementation `AuditedSender.send`.
-4. `AuditedSender` gọi `delegate.send`, ở đây là `RecordingSender.send`.
-5. `RecordingSender` ghi nhận thông báo.
-6. `AuditedSender` gọi hàm audit, rồi trả quyền điều khiển cho `WelcomeService`.
+1. `WelcomeService` constructs a valid `Notice`.
+2. `WelcomeService` calls `send` on the field typed as `MessageSender`.
+3. Runtime dispatch selects `AuditedSender.send`.
+4. `AuditedSender` invokes `delegate.send`, which here is `RecordingSender.send`.
+5. `RecordingSender` records the notice.
+6. `AuditedSender` invokes the audit consumer, then returns control to `WelcomeService`.
 
-Nếu `delegate.send` ném exception, dòng audit phía sau không được thực hiện trong ví dụ. Đây là một quyết định về hợp đồng hành vi: audit sau khi gửi thành công khác với audit mọi lần cố gắng gửi. Khi xây dựng hệ thống thật, cần mô tả rõ cách xử lý lỗi, retry, tính idempotent và thứ tự các side effect.
+If `delegate.send` throws an exception, the audit step afterward does not run in this example. That is a behavioral contract decision: auditing after successful delivery differs from auditing every delivery attempt. In real systems, explicitly define error handling, retries, idempotency, and side-effect ordering.
 
-### 3.4. Thay đổi implementation mà không sửa dịch vụ
+### 3.4. Swapping Implementations Without Modifying the Service
 
-Với thiết kế dùng inheritance ở mục 2, đổi phương thức gửi có thể khiến lớp nghiệp vụ phải sửa quan hệ lớp cha. Ở thiết kế composition, caller lựa chọn collaborator:
+With the inheritance design in Section 2, changing the sending mechanism could force the business service to change its superclass. With composition, the caller chooses the collaborator:
 
 ~~~java
 var serviceA = new CompositionDemo.WelcomeService(
@@ -301,15 +301,15 @@ var serviceB = new CompositionDemo.WelcomeService(
 );
 ~~~
 
-Mã `WelcomeService` không đổi. Thay đổi được tập trung ở nơi lắp ghép các đối tượng (composition root) và implementation của `MessageSender`.
+`WelcomeService` code does not change. Changes are localized to object wiring (the composition root) and the `MessageSender` implementations.
 
-Điều đó không có nghĩa chi phí thay đổi biến mất: nếu contract `MessageSender` đổi, các implementation và người sử dụng contract vẫn có thể phải cập nhật. Lợi ích thực tế đến từ việc **giữ contract nhỏ và ổn định**, đồng thời không làm lớp nghiệp vụ phụ thuộc trực tiếp vào chi tiết gửi.
+That does not mean change cost disappears: if the `MessageSender` contract changes, implementations and callers may still need updates. The real benefit comes from **keeping contracts small and stable** while preventing business services from depending directly on delivery mechanics.
 
-## 4. Delegation không đồng nghĩa kế thừa tự động
+## 4. Delegation Does Not Mean Automatic Inheritance
 
-### 4.1. Forwarding phải được viết rõ
+### 4.1. Forwarding Must Be Written Explicitly
 
-Java không tự ủy quyền mọi phương thức của collaborator:
+Java does not automatically forward all methods of a collaborator:
 
 ~~~java
 interface Clock {
@@ -329,15 +329,15 @@ final class Timer {
 }
 ~~~
 
-`Timer` sử dụng `Clock` để tính thời gian đã trôi qua nhưng không tự có phương thức `nowMillis()` trong API public. Nếu muốn công bố phương thức đó, người viết lớp phải khai báo phương thức forwarding một cách tường minh.
+`Timer` uses `Clock` to measure elapsed time, yet does not automatically expose `nowMillis()` in its public API. If exposing that method is desired, the class author must write an explicit forwarding method.
 
-Đây là ưu điểm của composition: lớp chủ chọn API nào được đưa ra ngoài. Đồng thời, nó có chi phí là phải viết những phương thức forwarding thực sự cần thiết.
+This is an advantage of composition: the host class chooses which API members to expose. At the same time, it carries the cost of writing forwarding methods where genuinely needed.
 
-### 4.2. Điều chỉnh hành vi trước và sau khi ủy quyền
+### 4.2. Adjusting Behavior Before and After Delegation
 
-Một wrapper có thể bổ sung validation, metrics, tracing, cache, retry hoặc kiểm soát truy cập. Tuy nhiên, mỗi lớp bổ sung đều có thể thay đổi thứ tự side effect, thời gian phản hồi hoặc cách exception được xử lý.
+A wrapper can add validation, metrics, tracing, caching, retries, or access control. However, each added layer can change side-effect ordering, latency, or exception behavior.
 
-Ví dụ một wrapper kiểm tra đầu vào:
+Example of an input-validating wrapper:
 
 ~~~java
 final class ValidatingSender implements CompositionDemo.MessageSender {
@@ -360,25 +360,25 @@ final class ValidatingSender implements CompositionDemo.MessageSender {
 }
 ~~~
 
-Wrapper vẫn bảo đảm contract `MessageSender` nhưng đặt thêm chính sách validation trước khi gọi collaborator. Hãy xác định validation là trách nhiệm chung của tầng nào để tránh kiểm tra trùng lặp hoặc có nhiều nơi đưa ra quyết định khác nhau.
+The wrapper still upholds the `MessageSender` contract while enforcing validation policy before invoking its collaborator. Decide which layer owns validation so checks are neither duplicated nor inconsistent across layers.
 
-### 4.3. Delegation không phải inheritance hay override
+### 4.3. Delegation Is Neither Inheritance Nor Overriding
 
-| Đặc điểm | Ghi đè phương thức trong subclass | Delegation |
+| Characteristic | Method overriding in a subclass | Delegation |
 |---|---|---|
-| Quan hệ kiểu | Subclass là subtype của superclass | Lớp chủ không cần là subtype của delegate |
-| Cách gọi lại hành vi | Thường gọi `super.method()` hoặc phương thức kế thừa | Gọi `delegate.method()` |
-| Quyền chọn implementation | Ràng buộc bởi quan hệ lớp cha | Có thể truyền một implementation khác tại thời điểm tạo đối tượng |
-| API được công bố | Có thể nhận các thành viên kế thừa theo quy tắc Java | Chỉ những phương thức lớp chủ khai báo hoặc kế thừa từ contract riêng |
-| Rủi ro chính | Phụ thuộc lớp cha, override và invariant | Contract không rõ, wrapper dài, vòng delegation và side effect |
+| Type relationship | Subclass is a subtype of superclass | Host class need not be a subtype of the delegate |
+| Re-invoking behavior | Often calls `super.method()` or inherited methods | Calls `delegate.method()` |
+| Choosing the implementation | Fixed by the superclass hierarchy | A different implementation can be passed at construction time |
+| Exposed API | May expose inherited members per Java rules | Only methods the host class declares or inherits from its own contracts |
+| Primary risk | Coupling to superclass, overriding, and invariants | Unclear contracts, verbose wrappers, delegation cycles, and side effects |
 
-Khi đối tượng triển khai một interface rồi forwarding sang một implementation khác của chính interface đó, phương thức forwarding vẫn là một phương thức bình thường, không phải lời gọi `super`.
+When an object implements an interface and forwards to another implementation of that same interface, the forwarding method is still an ordinary method call, not a `super` call.
 
-## 5. Giảm coupling bằng interface và dependency injection
+## 5. Reducing Coupling with Interfaces and Dependency Injection
 
-### 5.1. Phụ thuộc vào contract, không phụ thuộc cách triển khai
+### 5.1. Depend on Contracts, Not Concrete Implementations
 
-Đặt đối tượng cộng tác trong một field kiểu interface:
+Store collaborators in fields typed as interfaces:
 
 ~~~java
 interface TaxPolicy {
@@ -403,9 +403,9 @@ final class InvoiceService {
 }
 ~~~
 
-`InvoiceService` chỉ cần biết rằng collaborator có phương thức `taxFor`. Nó không cần biết implementation lưu cấu hình ở đâu, gọi HTTP hay tính toán trực tiếp.
+`InvoiceService` only needs to know that its collaborator provides `taxFor`. It does not care whether the implementation reads configuration, calls HTTP, or calculates inline.
 
-Có thể cung cấp các chính sách khác nhau:
+Different policies can be supplied:
 
 ~~~java
 TaxPolicy noTax = amount -> 0L;
@@ -418,13 +418,13 @@ System.out.println(first.total(100_000L));  // 100000
 System.out.println(second.total(100_000L)); // 105000
 ~~~
 
-Đây là kỹ thuật tương tự **Strategy pattern**: hành vi có thể thay đổi được đóng gói sau một contract rồi được chọn khi lắp ghép object graph.
+This resembles the **Strategy pattern**: interchangeable behavior is encapsulated behind a contract and selected when wiring the object graph.
 
-Trong mã sản phẩm, công thức tính thuế phải phản ánh quy định và yêu cầu nghiệp vụ thực tế; hai chính sách ở trên chỉ minh họa cơ chế thay thế implementation.
+In production code, tax calculation must reflect real regulations and business rules; the two policies above merely illustrate swapping implementations.
 
-### 5.2. Constructor injection giúp nhìn rõ dependency
+### 5.2. Constructor Injection Makes Dependencies Explicit
 
-Một constructor khai báo các cộng tác viên bắt buộc:
+A constructor declares required collaborators:
 
 ~~~java
 final class CheckoutService {
@@ -443,20 +443,20 @@ final class CheckoutService {
 }
 ~~~
 
-Đoạn trên giả định `PaymentGateway`, `ReceiptSender` và `Order` là các kiểu đã được định nghĩa trong hệ thống. Nó cho thấy một lớp có thể có nhiều collaborator theo chức năng, không cần kế thừa từ một class khổng lồ chỉ để sử dụng các chức năng đó.
+The snippet assumes `PaymentGateway`, `ReceiptSender`, and `Order` are already defined in the system. It shows how a class can compose multiple functional collaborators instead of inheriting from a monolithic base class just to access their features.
 
-Constructor injection thường đem lại các lợi ích:
+Constructor injection typically provides these benefits:
 
-- Dependency bắt buộc xuất hiện trong chữ ký constructor.
-- Không cần mở rộng lớp cha để thay implementation.
-- Dễ tạo đối tượng kiểm thử bằng fake hoặc stub.
-- Có thể dùng field `final` để tránh thay đổi tham chiếu collaborator sau khi tạo.
+- Required dependencies are visible in the constructor signature.
+- Swapping implementations does not require subclassing.
+- Easy to test using fakes or stubs.
+- `final` fields prevent reassigning collaborators after construction.
 
-Các lợi ích này không phụ thuộc một framework DI cụ thể. Framework có thể hỗ trợ lắp ghép object graph, nhưng bản thân composition hoạt động hoàn toàn bằng Java thuần.
+These benefits do not depend on any DI framework. Frameworks can help wire object graphs, yet composition itself works purely in plain Java.
 
-### 5.3. Interface nhỏ giúp tránh phụ thuộc không cần thiết
+### 5.3. Small Interfaces Prevent Unnecessary Dependencies
 
-Nếu một dịch vụ chỉ cần gửi thông báo, không nhất thiết phải biết mọi thao tác quản trị của sender:
+If a service only needs to send messages, it should not depend on administrative operations of the sender:
 
 ~~~java
 interface MessageSender {
@@ -469,23 +469,23 @@ interface MessageAdministration {
 }
 ~~~
 
-Một class có thể triển khai cả hai interface nếu thực sự hỗ trợ cả hai chức năng. Dịch vụ nghiệp vụ chỉ nhận `MessageSender`, nên không phụ thuộc vào các thao tác quản trị.
+One class can implement both interfaces if it genuinely supports both capabilities. A business service accepting only `MessageSender` does not depend on administrative methods.
 
-Điều này liên quan đến **Interface Segregation Principle (ISP)**: client nên phụ thuộc vào những khả năng mà nó sử dụng. Tuy vậy, không nên tạo quá nhiều interface một phương thức chỉ vì một quy tắc hình thức; contract nên phản ánh ranh giới thay đổi và trách nhiệm thực tế.
+This relates to the **Interface Segregation Principle (ISP)**: clients should depend only on the capabilities they actually use. Even so, do not proliferate single-method interfaces purely out of dogma; contracts should reflect real change boundaries and responsibilities.
 
-## 6. Composition với pattern hiện hành
+## 6. Composition with Modern Patterns
 
-### 6.1. Strategy: thay đổi thuật toán
+### 6.1. Strategy: Swapping Algorithms
 
-Một interface như `TaxPolicy` hoặc `ShippingPolicy` có thể đại diện cho nhiều thuật toán. Service giữ tham chiếu đến strategy và gọi nó. Khi thuật toán đổi, chỉ cần lắp ghép implementation mới trong phạm vi contract.
+An interface like `TaxPolicy` or `ShippingPolicy` can represent multiple algorithms. The service holds a reference to the strategy and invokes it. When the algorithm changes, a new implementation is wired in within the same contract.
 
-Strategy phù hợp khi nhiều thuật toán cùng mục đích, cần thử nghiệm độc lập hoặc được chọn theo cấu hình.
+Strategy fits well when multiple algorithms share one purpose, need independent testing, or are chosen by configuration.
 
-### 6.2. Decorator: thêm khả năng quanh một contract
+### 6.2. Decorator: Layering Behavior Around a Contract
 
-`AuditedSender` trong ví dụ chính là dạng decorator: lớp wrapper implements cùng interface với collaborator và ủy quyền thao tác chính.
+`AuditedSender` in the earlier example is a decorator: a wrapper class implementing the same interface as its collaborator and delegating the core operation.
 
-Có thể xâu chuỗi các decorator:
+Decorators can be chained:
 
 ~~~java
 CompositionDemo.MessageSender sender =
@@ -495,11 +495,11 @@ CompositionDemo.MessageSender sender =
         );
 ~~~
 
-Trong hệ thống lớn, decorator có thể là lớp đo metrics, theo dõi thời gian, validate, retry hoặc cache. Thứ tự decorator có ý nghĩa: ví dụ, audit ở bên ngoài retry có thể ghi một lần cho toàn bộ yêu cầu, còn audit bên trong retry có thể ghi từng lần thử.
+In larger systems, decorators can add metrics, timing, validation, retries, or caching. Decorator order matters: for example, auditing outside a retry decorator logs once per overall request, whereas auditing inside logs every attempt.
 
-### 6.3. Adapter: chuyển đổi interface
+### 6.3. Adapter: Bridging Incompatible Interfaces
 
-Adapter dùng composition để kết nối hai API khác contract. Ví dụ, ứng dụng cần interface `MessageSender` nhưng thư viện thứ ba cung cấp method `deliver(String, String)`.
+An adapter uses composition to connect two APIs with different contracts. For instance, the application expects `MessageSender`, whereas a third-party library offers `deliver(String, String)`.
 
 ~~~java
 interface ExternalMessenger {
@@ -522,22 +522,22 @@ final class ExternalMessageAdapter
 }
 ~~~
 
-Khi thay nhà cung cấp, lớp adapter có thể thay mà `WelcomeService` vẫn làm việc qua interface ban đầu.
+When switching vendors, the adapter can be replaced while `WelcomeService` continues using the original interface.
 
-### 6.4. Composite pattern khác với composition nói chung
+### 6.4. Composite Pattern vs. General Composition
 
-Tên **Composite pattern** dễ gây nhầm với **composition**.
+The **Composite pattern** is easy to confuse with **composition**.
 
-- *Composition* là kỹ thuật ghép các đối tượng để hoàn thành nhiệm vụ.
-- *Composite pattern* là một mẫu thiết kế chuyên biệt để biểu diễn cấu trúc cây, nơi một thành phần tổng hợp có thể chứa các thành phần cùng interface, chẳng hạn nhóm thành phần giao diện hoặc cây biểu thức.
+- *Composition* is the general technique of assembling objects to accomplish tasks.
+- The *Composite pattern* is a specific design pattern for tree structures where a composite node contains child components sharing the same interface, such as UI widget groups or expression trees.
 
-Không phải hệ thống nào dùng composition cũng đang áp dụng Composite pattern.
+Not every system using composition is applying the Composite pattern.
 
-## 7. Java 27: interface, record, sealed và final liên quan thế nào?
+## 7. Java 27: How `interface`, `record`, `sealed`, and `final` Relate
 
-### 7.1. Interface hỗ trợ đa hình mà không cần chung lớp cha ứng dụng
+### 7.1. Interfaces Enable Polymorphism Without Sharing an Application Superclass
 
-Một class có thể `implements` nhiều interface, trong khi chỉ `extends` một class trực tiếp. Nhờ đó, các implementation độc lập có thể được dùng qua cùng một contract.
+A class can `implements` multiple interfaces while `extends` only one direct superclass. Thus, independent implementations can be used through a shared contract.
 
 ~~~java
 interface Exportable {
@@ -567,11 +567,11 @@ final class Document implements Exportable, Validatable {
 }
 ~~~
 
-Đây vẫn là quan hệ subtype ở mức interface. Câu “ưu tiên composition hơn kế thừa” chủ yếu cảnh báo việc dùng `extends` để tái sử dụng triển khai lớp cha không phù hợp; nó **không** có nghĩa là phải tránh `implements`.
+This is still subtyping at the interface level. The maxim "favor composition over inheritance" primarily warns against misusing `extends` to reuse superclass implementation; it does **not** mean avoiding `implements`.
 
-### 7.2. Record thể hiện dữ liệu, không thay cho mọi service
+### 7.2. Records Model Data, Not Every Service
 
-`record` phù hợp với đối tượng dữ liệu có thành phần được khai báo rõ ràng:
+`record` suits data carriers with clearly declared components:
 
 ~~~java
 record Address(String city, String street) {
@@ -589,9 +589,9 @@ record Customer(String id, Address address) {
 }
 ~~~
 
-`Customer` **có một** `Address` — một ví dụ composition ở mức dữ liệu. Một record là `final` ngầm định và không thể kế thừa từ class ứng dụng khác; record vẫn có thể triển khai interface.
+`Customer` **has an** `Address`—an example of data-level composition. A record is implicitly `final` and cannot extend another application class, yet it can still implement interfaces.
 
-Record chỉ cung cấp bất biến đối với **tham chiếu tới các component**, không tự biến mọi object bên trong thành bất biến sâu. Nếu component chứa một list có thể sửa, người thiết kế phải quyết định có cần sao chép phòng vệ bằng `List.copyOf` hay không.
+Records guarantee immutability only for **references to their components**, not deep immutability of nested objects. If a component holds a mutable list, the designer must decide whether defensive copying with `List.copyOf` is needed.
 
 ~~~java
 record Batch(List<String> ids) {
@@ -601,11 +601,11 @@ record Batch(List<String> ids) {
 }
 ~~~
 
-`List.copyOf` tạo một list không cho sửa cấu trúc từ API List, nhưng nếu phần tử là object có thể sửa thì bản thân các object phần tử vẫn có thể thay đổi.
+`List.copyOf` creates a list whose structure cannot be mutated through the `List` API, though if elements themselves are mutable objects, those element objects can still change.
 
-### 7.3. Sealed hierarchy dùng khi tập biến thể đã biết
+### 7.3. Sealed Hierarchies When Variants Are Known
 
-Java SE 27 hỗ trợ `sealed` class và interface. Đây là công cụ giới hạn những subtype trực tiếp được phép tồn tại, phù hợp khi mô hình domain có một tập biến thể hữu hạn:
+Java SE 27 supports `sealed` classes and interfaces. They restrict which direct subtypes are permitted, fitting domains with a finite set of variants:
 
 ~~~java
 sealed interface PaymentOutcome permits Paid, Declined {
@@ -618,13 +618,13 @@ record Declined(String reason) implements PaymentOutcome {
 }
 ~~~
 
-`Paid` và `Declined` là hai implementation hợp lệ của `PaymentOutcome`; vì record ngầm định `final`, chúng đáp ứng yêu cầu đóng nhánh của sealed hierarchy.
+`Paid` and `Declined` are the two valid implementations of `PaymentOutcome`; because records are implicitly `final`, they satisfy the sealed hierarchy's exhaustiveness requirement.
 
-`sealed` là một cơ chế **kiểm soát kế thừa/subtyping**, không phải một cách thay thế mọi quan hệ bằng composition. Nó đặc biệt hữu ích khi các biến thể là một phần mô hình miền, cần phân biệt rõ và kiểm soát tập subtype.
+`sealed` is a mechanism for **controlling inheritance and subtyping**, not a way to replace every relationship with composition. It is especially helpful when variants are part of the domain model and the set of subtypes must be clearly distinguished and controlled.
 
-### 7.4. final giúp giới hạn mở rộng lớp
+### 7.4. `final` Restricts Class Extension
 
-Một lớp `final` không thể bị subclass. Việc dùng `final` cho service hoặc implementation không được thiết kế làm extension point giúp tránh việc người dùng dựa vào các phương thức và trạng thái nội bộ để viết subclass.
+A `final` class cannot be subclassed. Marking services or implementations not intended as extension points as `final` prevents consumers from subclassing based on internal methods and state.
 
 ~~~java
 final class OrderCoordinator {
@@ -636,18 +636,18 @@ final class OrderCoordinator {
 }
 ~~~
 
-`final` của class ngăn kế thừa lớp. `final` của field ngăn gán lại field sau khi khởi tạo, nhưng không bảo đảm object mà field tham chiếu là bất biến hoặc an toàn luồng.
+`final` on a class prevents inheritance. `final` on a field prevents reassigning the field after initialization, though it does not guarantee that the referenced object is immutable or thread-safe.
 
-## 8. Khi nào kế thừa vẫn phù hợp?
+## 8. When Is Inheritance Still Appropriate?
 
-Không có quy tắc cứng rằng mọi thiết kế đều phải thay `extends` bằng composition. Kế thừa lớp vẫn hữu ích nếu:
+There is no rigid rule that every design must replace `extends` with composition. Class inheritance remains useful when:
 
-1. Lớp con thực sự là một chuyên biệt của lớp cha và giữ trọn hợp đồng hành vi.
-2. Lớp cha được thiết kế rõ ràng để subclass, với extension points và invariant được công bố.
-3. Cần khai thác một quan hệ phân cấp mà mọi subtype đều được dùng an toàn qua supertype.
-4. Framework hoặc API có contract kế thừa rõ ràng mà việc triển khai interface/composition không diễn đạt tương đương.
+1. The subclass is genuinely a specialization of the superclass and preserves its behavioral contract.
+2. The superclass is explicitly designed for subclassing, with documented extension points and invariants.
+3. A hierarchy is needed where all subtypes can be used safely through the supertype.
+4. A framework or API defines an inheritance contract that interface implementation or composition cannot equivalently express.
 
-Ví dụ, một base class trừu tượng có thể định nghĩa quy trình ổn định và chỉ cho subclass tùy biến một bước:
+For example, an abstract base class can define a fixed workflow and let subclasses customize one step:
 
 ~~~java
 abstract class DocumentRenderer {
@@ -667,21 +667,21 @@ final class PlainTextRenderer extends DocumentRenderer {
 }
 ~~~
 
-Lớp cha sở hữu toàn bộ quy trình và công bố hook `renderBody`; subclass đáp ứng hợp đồng đó. Đây là dạng template method. Nếu nhu cầu thực tế chỉ là chọn thuật toán định dạng, một collaborator `Formatter` như ở mục 1 cũng có thể phù hợp và thường linh hoạt hơn.
+The superclass owns the entire workflow and exposes the `renderBody` hook; the subclass fulfills that contract. This is the Template Method pattern. If the real need is simply selecting a formatting algorithm, a `Formatter` collaborator as in Section 1 can also fit and is often more flexible.
 
-Khi chọn inheritance, cần viết rõ những phương thức nào được override, invariant phải duy trì và hợp đồng cho subclass. Nếu không có lý do nghiệp vụ cho quan hệ subtype, hãy cân nhắc composition.
+When choosing inheritance, clearly document which methods may be overridden, which invariants must hold, and the contract for subclasses. If there is no domain reason for a subtype relationship, consider composition.
 
-## 9. Những giới hạn và rủi ro của composition
+## 9. Limitations and Risks of Composition
 
-Composition không tự động làm một thiết kế trở nên tốt. Nó cũng có những chi phí và bẫy thường gặp.
+Composition does not automatically make a design good. It also carries costs and common pitfalls.
 
-### 9.1. Wrapper có thể quá nhiều tầng
+### 9.1. Too Many Wrapper Layers
 
-Nếu mọi chức năng đều được bọc thêm một lớp, quá trình debug sẽ phải lần theo nhiều lời gọi forwarding. Điều này làm log, stack trace và hành vi lỗi khó hiểu.
+If every concern is wrapped in another layer, debugging requires stepping through many forwarding calls. This makes logs, stack traces, and error behavior harder to follow.
 
-Nên tạo abstraction khi có ranh giới thay đổi, yêu cầu kiểm thử hoặc chính sách thực sự cần tách. Một lớp chỉ chuyển tiếp hàng chục phương thức mà không có contract rõ có thể là dấu hiệu thiết kế quá phức tạp.
+Create abstractions when there is a real change boundary, testing requirement, or policy that needs separation. A class blindly forwarding dozens of methods without a clear contract can signal over-engineering.
 
-### 9.2. Phụ thuộc implementation cụ thể vẫn tạo coupling
+### 9.2. Depending on Concrete Implementations Still Causes Coupling
 
 ~~~java
 final class TightCoupling {
@@ -690,9 +690,9 @@ final class TightCoupling {
 }
 ~~~
 
-Đây vẫn là composition, nhưng lớp đã tự quyết định implementation và cách tạo dependency. Khi cần thay thế sender, phải sửa lớp này.
+This is still composition, yet the class hardcodes both the implementation and how its dependency is created. Swapping the sender requires editing this class.
 
-So sánh với việc nhận dependency thông qua constructor:
+Compare with receiving the dependency via constructor:
 
 ~~~java
 final class LooserCoupling {
@@ -704,42 +704,42 @@ final class LooserCoupling {
 }
 ~~~
 
-Vì vậy, mức độ coupling phụ thuộc vào **kiểu contract, khả năng thay thế và ranh giới trách nhiệm**, chứ không chỉ vào việc có dùng một field thay vì `extends`.
+Thus, coupling depends on **contract choice, substitutability, and responsibility boundaries**, not merely using a field instead of `extends`.
 
-### 9.3. Chia sẻ tham chiếu đến object có thể sửa
+### 9.3. Sharing References to Mutable Objects
 
-Khi nhiều object cùng giữ tham chiếu tới một collaborator mutable, thay đổi trạng thái từ nơi này có thể tác động nơi khác. Cần xác định ai có quyền sở hữu, ai được phép sửa và có cần đồng bộ khi sử dụng nhiều thread.
+When multiple objects hold references to a mutable collaborator, state changes from one place affect others. Define who owns the object, who may mutate it, and whether synchronization is needed under concurrent access.
 
-Constructor injection và field `final` không tự bảo đảm thread safety. Nếu collaborator có trạng thái mutable như `RecordingSender` ở ví dụ, cần thêm cơ chế đồng bộ phù hợp khi dùng đồng thời trên nhiều thread.
+Constructor injection and `final` fields do not automatically ensure thread safety. If a collaborator holds mutable state like `RecordingSender` in the example, appropriate synchronization is needed when shared across threads.
 
-### 9.4. Tính đúng đắn của forwarding
+### 9.4. Correctness of Forwarding
 
-Khi wrapper implements cùng contract như delegate, nó phải tôn trọng hành vi mà caller kỳ vọng, bao gồm validation, exception, thứ tự thao tác và các thuộc tính như idempotency.
+When a wrapper implements the same contract as its delegate, it must honor caller expectations including validation, exceptions, operation ordering, and properties such as idempotency.
 
-Ví dụ, decorator retry một yêu cầu thanh toán có side effect có thể vô tình tạo giao dịch lặp nếu collaborator không hỗ trợ idempotency. Thiết kế tốt cần hiểu nghiệp vụ và hợp đồng vận hành, không chỉ thêm một lớp decorator.
+For instance, a decorator retrying a payment operation with side effects can accidentally cause duplicate charges if the collaborator is not idempotent. Good design requires understanding domain semantics and operational contracts, not just adding another decorator class.
 
-### 9.5. API và khả năng tương thích
+### 9.5. API and Compatibility Impact
 
-Thay public superclass bằng composition có thể làm thay đổi khả năng gán kiểu, phương thức kế thừa và cách dùng API của các caller hiện hữu. Đây có thể là thay đổi phá vỡ tương thích mã nguồn hoặc nhị phân.
+Replacing a public superclass with composition can change assignability, inherited methods, and how existing callers use the API. This can be a source- or binary-breaking change.
 
-Khi refactor một API đã phát hành, phải đánh giá người dùng của API, những method hoặc type contract đang công bố và cách di chuyển sang thiết kế mới. Không nên đổi `extends` thành field một cách máy móc nếu superclass là một phần public contract.
+When refactoring a published API, evaluate API consumers, exposed methods or type contracts, and migration paths. Do not mechanically swap `extends` for a field if the superclass is part of a public contract.
 
-## 10. Cách chuyển từ inheritance sang composition
+## 10. How to Refactor from Inheritance to Composition
 
-Một quy trình chuyển đổi có thể triển khai từng bước:
+A step-by-step migration process:
 
-1. **Xác định lý do kế thừa:** lớp con có thực sự là subtype của lớp cha, hay chỉ đang dùng vài phương thức?
-2. **Liệt kê hành vi được sử dụng:** đánh dấu phương thức lớp cha được gọi, override, trạng thái `protected` và các giả định về thứ tự gọi.
-3. **Tách contract nhỏ:** tạo interface mô tả đúng khả năng mà client cần, tránh sao chép toàn bộ API của lớp cha.
-4. **Chuyển implementation ra collaborator:** đặt logic tái sử dụng trong một class riêng và gọi qua interface.
-5. **Truyền dependency qua constructor:** để nơi lắp ghép quyết định implementation phù hợp.
-6. **Giữ các hành vi hiện có:** kiểm tra kết quả, exception, side effect, concurrency và API công khai có thay đổi không.
-7. **Giảm dần sự phụ thuộc vào lớp cha:** chỉ bỏ quan hệ `extends` khi mọi caller và hợp đồng liên quan đã được chuyển đổi an toàn.
+1. **Identify why inheritance was used:** is the subclass genuinely a subtype of the superclass, or is it just reusing a few methods?
+2. **List used behaviors:** note which superclass methods are called, overridden, `protected` state accessed, and ordering assumptions.
+3. **Extract a small contract:** create an interface describing only the capabilities clients need, avoiding copying the entire superclass API.
+4. **Move implementation to a collaborator:** place reusable logic in a separate class and invoke it via the interface.
+5. **Inject the dependency via constructor:** let the composition root select the appropriate implementation.
+6. **Preserve existing behavior:** verify whether outputs, exceptions, side effects, concurrency, and public APIs changed.
+7. **Remove the superclass dependency:** drop `extends` only once all callers and contracts have migrated safely.
 
-Ví dụ chuyển từ kế thừa dùng sai nghĩa:
+Example refactoring from semantically misplaced inheritance:
 
 ~~~java
-// Thiết kế ban đầu: OrderService bị coi như một EmailSender.
+// Initial design: OrderService is treated as an EmailSender.
 class EmailSender {
     void send(String text) {
         System.out.println(text);
@@ -753,7 +753,7 @@ class OrderService extends EmailSender {
 }
 ~~~
 
-Sang composition:
+To composition:
 
 ~~~java
 interface Sender {
@@ -780,59 +780,59 @@ final class OrderService {
 }
 ~~~
 
-Ở phiên bản mới, `OrderService` có một dependency `Sender` và giao việc gửi thông báo cho nó. Quan hệ subtype không còn bị tuyên bố sai. Các caller có thể chọn một sender khác mà không sửa nghiệp vụ `complete()`.
+In the new version, `OrderService` has a `Sender` dependency and delegates notification delivery to it. No false subtype relationship is claimed. Callers can choose another sender without editing `complete()`.
 
-## 11. Cách kiểm tra chất lượng thiết kế
+## 11. Checking Design Quality
 
-Trước khi chốt thiết kế, có thể tự hỏi:
+Before finalizing a design, ask:
 
-| Câu hỏi | Dấu hiệu tốt |
+| Question | Positive sign |
 |---|---|
-| A có thực sự là B không? | Nếu dùng `extends`, mọi nơi chấp nhận B đều có thể dùng A đúng contract |
-| Lớp có quá nhiều nhiệm vụ không? | Logic nghiệp vụ, truy cập dữ liệu, gửi thông báo có ranh giới rõ |
-| Có thể thay implementation không? | Caller dùng interface hoặc contract thích hợp |
-| Có thể kiểm thử độc lập không? | Dễ truyền fake/stub vào constructor |
-| Trạng thái có bị chia sẻ ngoài ý muốn không? | Quyền sở hữu và mutation của collaborator rõ ràng |
-| Wrapper có giữ contract không? | Exception, retry, thứ tự side effect và kết quả được xác định |
-| Có quá nhiều abstraction không? | Mỗi interface/lớp có mục đích, ranh giới thay đổi cụ thể |
-| API công khai có ổn định không? | Refactor không vô tình thay đổi những quan hệ subtype được caller sử dụng |
+| Is `A` genuinely a `B`? | If `extends` is used, everywhere expecting `B` can safely use `A` per contract |
+| Does the class have too many duties? | Business logic, data access, and notifications have clear boundaries |
+| Can implementations be swapped? | Callers depend on an interface or suitable contract |
+| Can it be tested independently? | Easy to pass fakes/stubs into the constructor |
+| Is state shared unintentionally? | Ownership and mutation rules of collaborators are explicit |
+| Do wrappers preserve the contract? | Exceptions, retries, side-effect ordering, and results are well-defined |
+| Are there too many abstractions? | Every interface/class has a clear purpose and change boundary |
+| Is the public API stable? | Refactoring does not unintentionally break subtype relationships relied on by callers |
 
-Một chỉ báo thực tế của composition tốt là khi thay một dependency từ A sang B, lớp sử dụng dependency không cần thay đổi mã nguồn, còn các bài kiểm tra contract vẫn qua.
+A practical indicator of healthy composition is that swapping a dependency from `A` to `B` requires zero source changes in the consuming class while all contract tests continue to pass.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Composition chỉ có nghĩa tạo field bằng `new` | Collaborator cũng có thể được truyền từ bên ngoài bằng constructor |
-| Delegation là từ khóa hoặc cơ chế tự động của Java | Đây là kỹ thuật gọi đối tượng khác và thường cần viết forwarding tường minh |
-| Composition có nghĩa là không được dùng interface | Một class có thể implements interface và compose implementation khác |
-| Dùng composition luôn giảm coupling | Coupling còn phụ thuộc kiểu contract, cách tạo dependency và API được công bố |
-| Mọi `extends` đều là thiết kế xấu | Kế thừa phù hợp khi subtype thật sự giữ hợp đồng và lớp cha được thiết kế để mở rộng |
-| Class `final` và field `final` khiến toàn bộ object bất biến | `final` chỉ có tác dụng phù hợp với class/field; mutable collaborator vẫn có thể đổi trạng thái |
-| Record có bất biến sâu | Record chỉ cố định các component; object tham chiếu bên trong có thể mutable |
-| `sealed` thay thế cho composition | `sealed` giới hạn subtype; composition vẫn là cách kết hợp trách nhiệm |
-| Decorator chỉ thêm mã, không thay đổi ngữ nghĩa | Thứ tự wrapper, exception và side effect có thể làm khác hành vi |
-| Thay `extends` bằng một field sẽ luôn tương thích API | Caller phụ thuộc subtype hoặc thành viên kế thừa có thể bị ảnh hưởng |
+| Composition only means creating fields with `new` | Collaborators can also be supplied externally via constructors |
+| Delegation is a Java keyword or automatic mechanism | It is the technique of calling another object and usually requires explicit forwarding |
+| Composition means never using interfaces | A class can implement interfaces while composing other implementations |
+| Using composition always reduces coupling | Coupling also depends on contract design, dependency creation, and exposed APIs |
+| Every `extends` is bad design | Inheritance fits when subtypes truly uphold the contract and the superclass is designed for extension |
+| `final` classes and `final` fields make an entire object immutable | `final` applies to class inheritance and field reassignment; mutable collaborators can still change state |
+| Records have deep immutability | Records only fix component references; referenced objects inside may still be mutable |
+| `sealed` replaces composition | `sealed` restricts subtyping; composition remains the way to combine responsibilities |
+| Decorators only add code without altering semantics | Wrapper ordering, exceptions, and side effects can change observable behavior |
+| Replacing `extends` with a field is always API-compatible | Callers relying on subtyping or inherited members may break |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `OrderService extends EmailSender` là quan hệ subtype đáng nghi ngờ?
-2. Composition khác delegation ở điểm nào? Một class có thể dùng cả hai không?
-3. Tại sao `MessageSender` nên là interface trong ví dụ `WelcomeService`?
-4. Khi `AuditedSender` gọi `delegate.send`, đây có phải là lời gọi `super.send` không?
-5. Điều gì xảy ra nếu `delegate.send` ném exception trước khi đến bước audit?
-6. Việc khai báo một field `final` có làm collaborator an toàn luồng không?
-7. Khi nào một sealed interface hợp lý hơn một interface mở rộng tự do?
-8. Vì sao một record có component kiểu `List` vẫn có thể chứa các phần tử mutable?
-9. Cần kiểm tra gì trước khi chuyển một public subclass đang dùng trong dự án sang composition?
-10. Một thiết kế có 12 tầng decorator có nhất thiết tốt hơn một class đơn giản không? Vì sao?
+1. Why is `OrderService extends EmailSender` a questionable subtype relationship?
+2. How does composition differ from delegation? Can a class use both?
+3. Why should `MessageSender` be an interface in the `WelcomeService` example?
+4. When `AuditedSender` calls `delegate.send`, is that a `super.send` call?
+5. What happens if `delegate.send` throws an exception before the audit step runs?
+6. Does declaring a field `final` make its collaborator thread-safe?
+7. When does a sealed interface make more sense than an open interface?
+8. Why can a record with a `List` component still contain mutable elements?
+9. What must be checked before refactoring a public subclass used in a project to composition?
+10. Is a design with 12 decorator layers necessarily better than a simple class? Why or why not?
 
-## 14. Nguồn tham khảo chính thức
+## 14. Official References
 
-- [Java Language Specification, Java SE 27 — Chapter 8: Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html): lớp, kế thừa, `final`, `sealed`, override và record.
-- [JLS §8.1.4 — Superclasses and Subclasses](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.4): quan hệ lớp cha/lớp con.
-- [JLS §8.4.8 — Inheritance, Overriding, and Hiding](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.8): ngữ nghĩa kế thừa và override.
-- [JLS §8.10 — Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): record là dạng lớp dữ liệu và ngầm định `final`.
-- [Java Language Specification, Java SE 27 — Chapter 9: Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html): quan hệ supertype theo interface và triển khai interface.
-- [Java SE 27 API — Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): kiểm tra tham chiếu đầu vào với `requireNonNull`.
-- [Java SE 27 API — List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): `List.copyOf` và đặc tính của unmodifiable list.
+- [Java Language Specification, Java SE 27 — Chapter 8: Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html): classes, inheritance, `final`, `sealed`, overriding, and records.
+- [JLS §8.1.4 — Superclasses and Subclasses](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.4): superclass/subclass relationships.
+- [JLS §8.4.8 — Inheritance, Overriding, and Hiding](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.8): inheritance and overriding semantics.
+- [JLS §8.10 — Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): records as data classes and implicitly `final`.
+- [Java Language Specification, Java SE 27 — Chapter 9: Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html): interface supertyping and implementation.
+- [Java SE 27 API — Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): validating input references with `requireNonNull`.
+- [Java SE 27 API — List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): `List.copyOf` and characteristics of unmodifiable lists.

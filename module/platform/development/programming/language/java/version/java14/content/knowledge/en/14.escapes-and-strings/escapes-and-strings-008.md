@@ -1,26 +1,26 @@
-# Phân biệt định dạng chuỗi với nội suy biến tự động trong Java
+# Distinguishing String Formatting from Automatic Variable Interpolation in Java
 
-## Mục tiêu
+## Objective
 
-Khi thấy một chuỗi nhiều dòng như `"""..."""`, nhiều người học Java dễ liên tưởng đến chuỗi template của JavaScript hoặc Python: viết tên biến vào chuỗi là giá trị sẽ tự được chèn vào. **Java text block không hoạt động như vậy.** Text block chỉ là một cách viết **giá trị `String`**, không tự tìm, đánh giá hoặc thay thế biến trong nội dung.
+When seeing a multiline string like `"""..."""`, many Java learners associate it with template strings in JavaScript or Python: writing a variable name inside the string automatically substitutes its value. **Java text blocks do not work that way.** A text block is simply a way to write a **`String` value**; it does not locate, evaluate, or replace variables inside its content.
 
-Nếu muốn kết hợp văn bản cố định với dữ liệu đang có ở runtime, Java cung cấp các cách **tường minh** như phép nối chuỗi `+`, `String.format(...)`, `String.formatted(...)`, `StringBuilder` và `MessageFormat`. Mỗi cách có cú pháp, mục đích và quy tắc xử lý khác nhau.
+When you want to combine fixed text with runtime data, Java provides **explicit** mechanisms such as `+` concatenation, `String.format(...)`, `String.formatted(...)`, `StringBuilder`, and `MessageFormat`. Each has its own syntax, purpose, and processing rules.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt **string literal/text block** với **định dạng chuỗi (formatting)** và **nội suy biến tự động (automatic interpolation)**.
-- Giải thích vì sao `${name}`, `{name}` hay `%s` nằm trong một text block **không tự thay thành giá trị biến**.
-- Dùng `String.formatted(...)` trên text block và `String.format(Locale, ...)` một cách chính xác.
-- Hiểu các format specifiers phổ biến (`%s`, `%d`, `%.2f`, `%%`, `%n`), thứ tự đối số, locale và lỗi khi kiểu tham số không phù hợp.
-- Chọn `+`, `StringBuilder`, `Formatter`/`formatted` hoặc `MessageFormat` đúng nhu cầu; không nhầm formatting với escape cho JSON/HTML/SQL.
-- Nhận diện cú pháp String Templates từng ở giai đoạn preview nhưng **không phải cú pháp Java chuẩn đang sử dụng**.
-- Biên dịch/chạy ví dụ Java 17 và dự đoán chính xác đầu ra.
+- Distinguish **string literals/text blocks** from **string formatting** and **automatic variable interpolation**.
+- Explain why `${name}`, `{name}`, or `%s` inside a text block **do not automatically resolve to variable values**.
+- Use `String.formatted(...)` on text blocks and `String.format(Locale, ...)` accurately.
+- Understand common format specifiers (`%s`, `%d`, `%.2f`, `%%`, `%n`), argument order, locale, and errors on mismatched argument types.
+- Choose `+`, `StringBuilder`, `Formatter`/`formatted`, or `MessageFormat` appropriately; avoid confusing formatting with escaping for JSON/HTML/SQL.
+- Recognize the String Templates syntax that appeared in preview releases, while knowing it is **not standard Java syntax in current use**.
+- Compile/run Java 17 examples and predict exact output.
 
-**Phạm vi phiên bản hiện hành:** Text blocks là tính năng **chính thức từ Java 15** ([JEP 378](https://openjdk.org/jeps/378)); `String.formatted(Object...)` cũng có từ Java 15. Bài học sử dụng cú pháp **Java 17 trở lên**, không dùng flag preview hoặc API đã lỗi thời. Phần lưu ý về String Templates chỉ giúp tránh nhầm với một thử nghiệm đã bị rút lại.
+**Current version scope:** Text blocks have been an **official feature since Java 15** ([JEP 378](https://openjdk.org/jeps/378)); `String.formatted(Object...)` also dates from Java 15. This lesson uses **Java 17 or newer** syntax, without preview flags or deprecated APIs. The note on String Templates is solely to prevent confusion with a withdrawn experiment.
 
-## 1. Ba khái niệm khác nhau
+## 1. Three Distinct Concepts
 
-### 1.1. String literal và text block: khai báo văn bản
+### 1.1. String Literal and Text Block: Declaring Text
 
 ~~~java
 String simple = "Hello, world!";
@@ -31,9 +31,9 @@ String multiline = """
     """;
 ~~~
 
-Đây là **mã minh họa** với hai biến `String`. Text block cho phép ghi văn bản nhiều dòng bằng bộ dấu `"""`, tự xử lý incidental indentation và line terminators theo quy tắc của ngôn ngữ.
+This is **illustrative code** with two `String` variables. Text blocks allow writing multiline text with `"""` delimiters, automatically handling incidental indentation and line terminators according to language rules.
 
-Text block **không** có cơ chế tự đánh giá các expression viết bên trong dấu `"""`. Đối với compiler, nhiều ký hiệu trông như placeholder chỉ là **ký tự bình thường**.
+Text blocks **have no mechanism** to evaluate expressions written inside `"""`. To the compiler, many tokens that look like placeholders are simply **ordinary characters**.
 
 ~~~java
 String name = "Linh";
@@ -43,9 +43,9 @@ String text = """
     """;
 ~~~
 
-Giá trị của `text` là `"Hello, ${name}!\n"`, **không phải** `"Hello, Linh!\n"`. Cặp ký tự `${` và `}` không có ý nghĩa nội suy trong Java String hoặc text block chuẩn.
+The value of `text` is `"Hello, ${name}!\n"`, **not** `"Hello, Linh!\n"`. The character pair `${` and `}` has no interpolation meaning in standard Java Strings or text blocks.
 
-### 1.2. Formatting: áp dụng một mẫu với các đối số do lập trình viên truyền
+### 1.2. Formatting: Applying a Pattern with Programmer-Supplied Arguments
 
 ~~~java
 String name = "Linh";
@@ -57,30 +57,30 @@ String text = """
     """.formatted(name, count);
 ~~~
 
-Đây là **mã minh họa bên trong phương thức**, dùng Java 17+.
+This is **illustrative code inside a method**, using Java 17+.
 
-Quy trình diễn ra theo hai bước có thể phân biệt:
+The process happens in two distinct steps:
 
-1. Text block tạo một `String` chứa hai format specifiers `%s` và `%d` (cùng các dấu xuống dòng).
-2. Lời gọi `.formatted(name, count)` **thực sự thực hiện** định dạng ở runtime và tạo `String` mới: `"Hello, Linh!\nCount: 3\n"`.
+1. The text block produces a `String` containing the two format specifiers `%s` and `%d` (along with the line breaks).
+2. Calling `.formatted(name, count)` **actually performs** formatting at runtime and produces a new `String`: `"Hello, Linh!\nCount: 3\n"`.
 
-Không gọi `formatted(...)` hoặc `format(...)` thì `%s` và `%d` chỉ là văn bản bình thường.
+Without calling `formatted(...)` or `format(...)`, `%s` and `%d` are just ordinary text.
 
-### 1.3. Automatic interpolation: giá trị expression nằm trực tiếp trong cú pháp literal
+### 1.3. Automatic Interpolation: Expression Values Embedded Directly in Literal Syntax
 
-Ở một số ngôn ngữ, literal có cú pháp cho phép tham chiếu biến/expression ngay trong chuỗi và biểu thức được đánh giá tự động. **Java text block chuẩn không làm việc này.**
+In some languages, literals have syntax allowing variable/expression references directly inside a string, where expressions are evaluated automatically. **Standard Java text blocks do not do this.**
 
-Vì vậy, khi nói “nội suy biến” trong một bài thực hành Java, cần xác định đó là:
+Therefore, when someone says "variable interpolation" in a Java exercise, clarify whether it refers to:
 
-- Một **lệnh format tường minh**, ví dụ `template.formatted(name)`; hay
-- Một **thư viện template** chuyên dụng với bộ giải placeholder và quy tắc riêng; hay
-- Một tính năng ngôn ngữ được chuẩn hóa (không nên tự mặc định có chỉ vì thấy mẫu cú pháp của bản preview).
+- An **explicit formatting call**, such as `template.formatted(name)`; or
+- A dedicated **template library** with its own placeholder resolver and rules; or
+- A standardized language feature (never assume one exists just from seeing preview-era syntax snippets).
 
-Đừng dùng ba cách gọi này thay cho nhau. `String.formatted` là **formatting được gọi bằng phương thức**, không phải compiler tự tìm các biến có tên giống placeholder.
+Do not use these three terms interchangeably. `String.formatted` is **formatting invoked via a method call**, not the compiler looking up variables matching placeholder names.
 
-## 2. Điều gì xảy ra với ký hiệu trông như placeholder?
+## 2. What Happens to Tokens That Look Like Placeholders?
 
-Giả sử trong phương thức có:
+Suppose a method contains:
 
 ~~~java
 String user = "Linh";
@@ -98,9 +98,9 @@ String s3 = """
     """;
 ~~~
 
-Ba biểu thức trên đều là **literal text blocks**. Các ký tự `${user}`, `{user}` và `%s` vẫn nằm trong giá trị chuỗi. Không có lệnh nào đang gọi `formatted` hay template engine; tên biến `user` bên ngoài không bị đọc.
+All three expressions above are **literal text blocks**. The characters `${user}`, `{user}`, and `%s` remain in the string values. No statement invokes `formatted` or a template engine; the outer variable `user` is never read.
 
-Chỉ khi thực hiện bước định dạng, ví dụ:
+Only when an explicit formatting step runs, such as:
 
 ~~~java
 String s4 = """
@@ -108,27 +108,27 @@ String s4 = """
     """.formatted(user);
 ~~~
 
-thì `s4` mới mang giá trị `"Hello, Linh!\n"`.
+does `s4` evaluate to `"Hello, Linh!\n"`.
 
-**Điểm dễ nhầm:** `%s` có ý nghĩa **khi được `Formatter` phân tích trong một lệnh định dạng**. Compiler Java không nhìn một `%s` trong literal rồi tự quyết định giá trị nào phải đi vào đó. `${user}` cũng không phải syntax của `String.formatted(...)`.
+**Common confusion:** `%s` has meaning **only when parsed by `Formatter` inside a formatting call**. The Java compiler does not look at `%s` in a literal and decide which value goes there. Nor is `${user}` valid syntax for `String.formatted(...)`.
 
-## 3. `String.formatted(...)` với text block
+## 3. `String.formatted(...)` with Text Blocks
 
-`String.formatted(Object... args)` là phương thức instance của `java.lang.String`, được thêm ở Java 15. Theo tài liệu JDK, lời gọi:
+`String.formatted(Object... args)` is an instance method on `java.lang.String`, added in Java 15. Per the JDK documentation, calling:
 
 ~~~java
 String output = template.formatted(arg1, arg2);
 ~~~
 
-tương đương về cách format với:
+formats equivalently to:
 
 ~~~java
 String output = String.format(template, arg1, arg2);
 ~~~
 
-Đây là **hai đoạn minh họa**, giả sử `template`, `arg1` và `arg2` đã khai báo.
+These are **two illustrative snippets**, assuming `template`, `arg1`, and `arg2` are already declared.
 
-### 3.1. Cú pháp phổ biến
+### 3.1. Common Syntax
 
 ~~~java
 String name = "Linh";
@@ -140,18 +140,18 @@ String message = """
     """.formatted(name, lessons);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 Student: Linh
 Completed lessons: 3
 ~~~
 
-Chuỗi thực tế có thêm một ký tự `\n` ở cuối vì closing delimiter `"""` nằm trên dòng riêng.
+The actual string ends with an extra `\n` because the closing delimiter `"""` is on its own line.
 
-**Hai dấu `%` đầu vào theo thứ tự xuất hiện** quyết định cách các tham số được chọn: `%s` lấy `name`, `%d` lấy `lessons`. Nếu đổi thứ tự truyền đối số mà không chỉnh specifiers, có thể tạo nội dung sai hoặc ném exception khi kiểu không tương thích.
+**The two `%` specifiers by order of appearance** determine how arguments are matched: `%s` consumes `name`, and `%d` consumes `lessons`. Swapping the argument order without updating the specifiers can produce wrong output or throw an exception when types are incompatible.
 
-### 3.2. Đặt gọi phương thức ngay sau closing delimiter
+### 3.2. Chaining the Method Call Right After the Closing Delimiter
 
 ~~~java
 String title = "Guide";
@@ -161,13 +161,13 @@ String header = """
     """.formatted(title);
 ~~~
 
-Dấu `"""` kết thúc literal. Phần `.formatted(title)` là **lời gọi trên String do literal tạo ra**, không phải một phần nội dung text block.
+The `"""` closes the literal. The `.formatted(title)` part is **a method call on the `String` created by the literal**, not part of the text block's content.
 
-Text block vẫn xử lý newline/indentation trước. `formatted(...)` nhận **chuỗi sau khi xử lý** làm format string rồi điền các đối số. Vì vậy, nếu bạn cần loại newline cuối, có thể đặt closing delimiter cuối dòng nội dung hoặc xử lý chuỗi có chủ đích; bản thân `formatted(...)` **không tự xóa** LF cuối.
+The text block still processes newlines and indentation first. `formatted(...)` receives **the already-processed string** as its format string and fills in the arguments. Thus, if you need to omit the trailing newline, place the closing delimiter at the end of the last content line or handle the string intentionally; `formatted(...)` itself **does not strip** the trailing LF.
 
-### 3.3. Formatting không thay đổi text block ban đầu
+### 3.3. Formatting Does Not Mutate the Original Text Block
 
-`String` trong Java là **immutable**. Phương thức `formatted(...)` trả về **chuỗi mới**, không thay đổi giá trị của biến chứa template.
+`String` in Java is **immutable**. `formatted(...)` returns **a new string**, leaving the template variable unchanged.
 
 ~~~java
 String template = "Hello, %s";
@@ -175,52 +175,52 @@ String one = template.formatted("Linh");
 String two = template.formatted("An");
 ~~~
 
-Ở đây:
+Here:
 
-- `template` vẫn là `"Hello, %s"`.
-- `one` là `"Hello, Linh"`.
-- `two` là `"Hello, An"`.
+- `template` remains `"Hello, %s"`.
+- `one` is `"Hello, Linh"`.
+- `two` is `"Hello, An"`.
 
-Điều này cho phép giữ một mẫu cố định để dùng cho nhiều giá trị, miễn là mẫu ấy đáng tin cậy và đúng loại conversion.
+This lets you keep one fixed pattern and reuse it across multiple values, provided the pattern is trusted and conversions match.
 
-## 4. Format specifiers và kiểu dữ liệu
+## 4. Format Specifiers and Data Types
 
-`String.formatted(...)` và `String.format(...)` dùng cú pháp `java.util.Formatter`.
+`String.formatted(...)` and `String.format(...)` use `java.util.Formatter` syntax.
 
-| Ký hiệu trong format string | Ý nghĩa chính | Ví dụ trong lời gọi |
+| Token in format string | Primary meaning | Call example |
 |---|---|---|
-| `%s` | Biểu diễn đối tượng dưới dạng chuỗi (thường dùng `toString`) | `"Hi %s".formatted("Linh")` → `"Hi Linh"` |
-| `%d` | Số nguyên dạng thập phân; yêu cầu kiểu đối số tương thích | `"Count=%d".formatted(3)` → `"Count=3"` |
-| `%f` | Số dấu phẩy động dạng decimal theo quy tắc Formatter | `String.format(Locale.US, "%.2f", 12.5)` → `"12.50"` |
-| `%.2f` | Số thực hiển thị hai chữ số sau dấu thập phân; có làm tròn khi định dạng | `"%.2f".formatted(2.345)` (phụ thuộc locale về dấu thập phân) |
-| `%2$s` | Tham số **thứ hai** theo chỉ số 1-based, dạng chuỗi | `"%2$s - %1$s".formatted("A", "B")` → `"B - A"` |
-| `%%` | Một dấu phần trăm literal trong kết quả | `"100%%".formatted()` → `"100%"` |
-| `%n` | Ký tự xuống dòng **theo nền tảng** khi format | `"A%nB".formatted()` |
-| `%t...` | Các conversion ngày/giờ của Formatter | Cần đối số và suffix tương ứng, phải đọc Javadoc trước khi dùng |
+| `%s` | String representation of an object (typically via `toString`) | `"Hi %s".formatted("Linh")` → `"Hi Linh"` |
+| `%d` | Decimal integer; requires a compatible integer type | `"Count=%d".formatted(3)` → `"Count=3"` |
+| `%f` | Floating-point number in decimal format per `Formatter` rules | `String.format(Locale.US, "%.2f", 12.5)` → `"12.50"` |
+| `%.2f` | Floating-point formatted to two decimal digits; rounds during formatting | `"%.2f".formatted(2.345)` (decimal separator depends on locale) |
+| `%2$s` | **Second** parameter using 1-based indexing, as a string | `"%2$s - %1$s".formatted("A", "B")` → `"B - A"` |
+| `%%` | One literal percent sign in the output | `"100%%".formatted()` → `"100%"` |
+| `%n` | **Platform-dependent** newline when formatting | `"A%nB".formatted()` |
+| `%t...` | `Formatter` date/time conversions | Requires matching argument and suffix; read Javadoc before using |
 
-**Ba điều cần phân biệt:**
+**Three distinctions to keep clear:**
 
-1. `%s` **không phải tên biến**. Nó là một conversion type, thường nhận đối số theo vị trí.
-2. `%d` không tự ép mọi chuỗi thành số nguyên. Truyền một `String` như `"3"` vào `%d` sẽ ném `IllegalFormatConversionException`; hãy parse/validate đúng kiểu trước.
-3. `%%` và `%n` là những escape đặc biệt của **Formatter**, không phải chuỗi Java escape `\n` trong source.
+1. `%s` **is not a variable name**. It is a conversion type, typically matched positionally to arguments.
+2. `%d` does not coerce arbitrary strings into integers. Passing a `String` like `"3"` to `%d` throws `IllegalFormatConversionException`; parse/validate to the proper type first.
+3. `%%` and `%n` are special **Formatter** escapes, not Java source escapes like `\n`.
 
-### 4.1. Vì sao dấu `%` có thể gây lỗi?
+### 4.1. Why Can `%` Cause Errors?
 
 ~~~java
 String line = "Progress: 100%% (%s)".formatted("done");
 ~~~
 
-Đoạn trên tạo ra `"Progress: 100% (done)"`. Nếu muốn dấu `%` làm nội dung literal **trong một format string**, bạn thường phải dùng `%%`.
+This produces `"Progress: 100% (done)"`. If you want `%` as literal text **inside a format string**, you generally must write `%%`.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 String raw = "Progress: 100%";
 ~~~
 
-chỉ là một string literal bình thường, **không cần viết `%%`**, vì chưa có bước định dạng. Đừng sửa toàn bộ phần trăm thành `%%` khi chỉ muốn lưu văn bản cố định.
+is just a normal string literal and **does not need `%%`**, because no formatting step runs. Do not replace all percent signs with `%%` when merely storing fixed text.
 
-### 4.2. Nhiều lần dùng một tham số
+### 4.2. Reusing One Parameter Multiple Times
 
 ~~~java
 String result = String.format(
@@ -229,59 +229,59 @@ String result = String.format(
         "BOOK", 3);
 ~~~
 
-Kết quả `"Product BOOK / ID: BOOK / count: 3"`. Chỉ số `1$`/`2$` giúp **dùng lại hoặc đổi thứ tự** tham số mà không cần truyền trùng. Nếu mẫu dành cho bản địa hóa ở nhiều ngôn ngữ, chỉ số đối số cũng hữu ích vì thứ tự từ trong từng ngôn ngữ có thể khác.
+Result: `"Product BOOK / ID: BOOK / count: 3"`. Indices `1$`/`2$` let you **reuse or reorder** parameters without passing duplicates. When localizing messages into multiple languages, argument indices are also useful because word order varies by language.
 
-## 5. `String.format(...)` và quy tắc locale
+## 5. `String.format(...)` and Locale Rules
 
-`String.format(String format, Object... args)` dùng locale mặc định cho **hạng mục FORMAT** của môi trường chạy. Điều này làm kết quả của conversion số và ngày/giờ có thể khác theo cấu hình máy.
+`String.format(String format, Object... args)` uses the default locale for the runtime's **FORMAT category**. This can make numeric and date/time conversions vary across machine configurations.
 
-Ví dụ nếu muốn định dạng số **cố định** với dấu chấm thập phân:
+For example, to format a number **consistently** with a decimal point:
 
 ~~~java
 import java.util.Locale;
 
-// Đoạn minh họa trong phương thức.
+// Illustrative snippet inside a method.
 double price = 12.5;
 String text = String.format(Locale.US, "Price: %.2f", price);
 ~~~
 
-Giá trị của `text` là `"Price: 12.50"`. Đặt `Locale.US` **tường minh** giúp kết quả demo/API contract có dấu `.`, không phụ thuộc locale mặc định.
+The value of `text` is `"Price: 12.50"`. Passing `Locale.US` **explicitly** ensures demo/API contract outputs use `.` regardless of default locale.
 
-**Phân biệt hai lệnh:**
+**Distinguish these two calls:**
 
 ~~~java
-String a = "Price: %.2f".formatted(price);  // locale mặc định
-String b = String.format(Locale.US, "Price: %.2f", price); // locale tường minh
+String a = "Price: %.2f".formatted(price);  // default locale
+String b = String.format(Locale.US, "Price: %.2f", price); // explicit locale
 ~~~
 
-Đây là **mã minh họa**, giả sử `price` đã có kiểu số tương thích. `String.formatted` không có overload nhận `Locale` làm tham số riêng như `String.format(Locale, ...)`. Muốn ràng buộc locale, ưu tiên `String.format(Locale, template, args)`.
+This is **illustrative code**, assuming `price` has a compatible numeric type. `String.formatted` has no overload taking `Locale` as a separate parameter like `String.format(Locale, ...)`. When locale must be pinned, prefer `String.format(Locale, template, args)`.
 
-**Lưu ý về số tiền:** `%.2f` chỉ là cách trình bày số tại đầu ra. Không dùng `double` và `String.format` để thay cho mô hình số tiền chính xác trong nghiệp vụ; với tiền tệ, có thể cần `BigDecimal`, quy tắc làm tròn, đơn vị tiền và locale phù hợp. Việc “đẹp hai chữ số” không tự đảm bảo toán học trước đó chính xác.
+**Note on monetary amounts:** `%.2f` is strictly output presentation. Do not use `double` and `String.format` as a substitute for accurate monetary modeling in business logic; currency often requires `BigDecimal`, explicit rounding rules, currency units, and suitable locales. Printing "two neat decimal places" does not make prior floating-point arithmetic exact.
 
-## 6. Nối chuỗi `+` là một thao tác tường minh khác
+## 6. `+` Concatenation Is Another Explicit Operation
 
-Đối với vài giá trị đơn giản, phép nối chuỗi giúp mã trực quan:
+For a few simple values, string concatenation makes code straightforward:
 
 ~~~java
 String user = "Linh";
 String greeting = "Hello, " + user + "!";
 ~~~
 
-Kết quả `"Hello, Linh!"`. Java đánh giá `user` như một biểu thức **nằm ngoài string literal**, rồi chuyển nó sang dạng chuỗi cho phép nối. Đây vẫn **không** phải nội suy bên trong literal.
+Result: `"Hello, Linh!"`. Java evaluates `user` as an expression **outside the string literal**, then converts it to string form for concatenation. This is still **not** interpolation inside a literal.
 
-Cần đọc dấu phân cách rõ:
+Read the delimiters carefully:
 
 ~~~java
-// Tên biến xuất hiện trong biểu thức Java bên ngoài dấu nháy:
+// Variable name appears as a Java expression outside quotes:
 String correct = "Hello, " + user + "!";
 
-// Các ký tự tên biến nằm bên trong chuỗi, không có phép nối:
+// Characters of the variable name sit inside the string, with no concatenation:
 String literal = "Hello, ${user}!";
 ~~~
 
-**Khi nào dùng `+`?** Tốt cho vài phần văn bản đơn giản và dễ đọc. Không nhất thiết thay mọi biểu thức nối chuỗi bằng `formatted` nếu nó làm mẫu rối hơn.
+**When to use `+`?** Great for a few simple text segments where readability is clear. There is no need to replace every concatenation with `formatted` if it makes the template harder to read.
 
-**Khi nào dùng `StringBuilder`?** Nếu phải xây chuỗi qua **vòng lặp/lần thêm từng phần** và cần giảm việc tạo nhiều đối tượng trung gian, có thể dùng:
+**When to use `StringBuilder`?** If you build a string across **loops or repeated appends** and want to reduce intermediate object allocations, you can use:
 
 ~~~java
 StringBuilder result = new StringBuilder();
@@ -291,37 +291,37 @@ result.append('!');
 String greeting = result.toString();
 ~~~
 
-Đây là **mã minh họa** với `user` đã khai báo. Tuy nhiên, trình biên dịch/JVM hiện đại có thể tối ưu phép nối `+`; **đừng thay `+` bằng `StringBuilder` trong mọi nơi** chỉ vì giả định nhanh hơn. Dùng lựa chọn dễ đọc trước, đo hiệu năng khi cần.
+This is **illustrative code** with `user` already declared. However, modern compilers and JVMs optimize `+` concatenation well; **do not replace `+` with `StringBuilder` everywhere** just assuming it is faster. Pick the readable option first and measure performance where needed.
 
-## 7. `MessageFormat` khác `String.format`
+## 7. `MessageFormat` Differs from `String.format`
 
-`java.text.MessageFormat` dùng **mẫu chứa placeholder theo chỉ số trong ngoặc nhọn**, ví dụ `{0}` và `{1}`, thay vì `%s` và `%d`.
+`java.text.MessageFormat` uses **patterns with brace-enclosed indexed placeholders**, such as `{0}` and `{1}`, rather than `%s` and `%d`.
 
 ~~~java
 import java.text.MessageFormat;
 import java.util.Locale;
 
-// Đoạn minh họa trong phương thức.
+// Illustrative snippet inside a method.
 MessageFormat format = new MessageFormat(
         "{0} has {1,number,integer} items", Locale.US);
 String message = format.format(new Object[]{"Linh", 3});
 ~~~
 
-Kết quả: `"Linh has 3 items"`.
+Result: `"Linh has 3 items"`.
 
-Một số điểm khác biệt:
+Key differences:
 
-- `{0}`, `{1}` là **vị trí đối số của MessageFormat**, không phải tên biến Java.
-- `{1,number,integer}` yêu cầu định dạng số theo locale và pattern của `MessageFormat`.
-- `MessageFormat` thích hợp khi mẫu thông điệp bản địa hóa có các tham số và thứ tự từ thay đổi.
-- Dấu nháy đơn `'` trong pattern của `MessageFormat` có **quy tắc trích dẫn riêng**. Không được copy một chuỗi chứa apostrophe từ người dùng vào pattern rồi giả định tất cả ký tự được giữ nguyên.
-- `MessageFormat` khác `String.format` và không đọc `%s`/`%d` theo quy tắc `Formatter`.
+- `{0}`, `{1}` are **`MessageFormat` argument positions**, not Java variable names.
+- `{1,number,integer}` requests number formatting per `MessageFormat`'s locale and pattern rules.
+- `MessageFormat` fits localized message templates where arguments and word order change.
+- Single quotes `'` in `MessageFormat` patterns follow **special quoting rules**. Never copy user text containing apostrophes into a pattern assuming all characters stay untouched.
+- `MessageFormat` differs from `String.format` and does not interpret `%s`/`%d` under `Formatter` rules.
 
-**Quan trọng:** Java không tự phát hiện rằng trong text block có `{0}` để chạy `MessageFormat`. Bạn vẫn phải **gọi** `new MessageFormat(pattern, locale).format(args)` hoặc API tương ứng.
+**Important:** Java does not detect `{0}` inside a text block and automatically run `MessageFormat`. You must explicitly **call** `new MessageFormat(pattern, locale).format(args)` or an equivalent API.
 
-## 8. Ví dụ Java 17 chạy đầy đủ
+## 8. Complete Runnable Java 17 Example
 
-Tạo tệp **`TextBlockFormattingDemo.java`**:
+Create the file **`TextBlockFormattingDemo.java`**:
 
 ~~~java
 import java.text.MessageFormat;
@@ -378,14 +378,14 @@ public final class TextBlockFormattingDemo {
 }
 ~~~
 
-**Biên dịch và chạy bằng JDK 17 trở lên**:
+**Compile and run with JDK 17 or newer:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 TextBlockFormattingDemo.java
 java TextBlockFormattingDemo
 ~~~
 
-**Đầu ra chính xác đã kiểm chứng:**
+**Verified exact output:**
 
 ~~~text
 literal=Hello, ${user}!\nCount: %d\n
@@ -398,126 +398,126 @@ message=Linh has 3 items
 badType=IllegalFormatConversionException
 ~~~
 
-**Giải thích theo từng dòng:**
+**Line-by-line explanation:**
 
-1. `literal` giữ nguyên `${user}` và `%d`, không đánh giá `user` hoặc `count`.
-2. `formatted` thay `%s` bằng `Linh` và `%d` bằng `3` vì lời gọi `.formatted(user, count)` là một bước runtime tường minh.
-3. `format` dùng `Locale.US`, nên `%.2f` cho `12.50`.
-4. `joined` dùng toán tử `+` và tên biến ở **ngoài** literal.
-5. `percent` dùng `%%` để xuất dấu `%` bình thường.
-6. `reordered` dùng `%2$s` để lấy đối số thứ hai và `%1$d` để lấy đối số thứ nhất.
-7. `message` sử dụng `MessageFormat` với `{0}` và `{1,number,integer}`.
-8. `badType` xác nhận `%d` không chấp nhận một `String` bất kỳ thay vì số nguyên tương thích; định dạng sai ném `IllegalFormatConversionException`.
+1. `literal` keeps `${user}` and `%d` verbatim without evaluating `user` or `count`.
+2. `formatted` substitutes `Linh` for `%s` and `3` for `%d` because `.formatted(user, count)` is an explicit runtime step.
+3. `format` uses `Locale.US`, so `%.2f` yields `12.50`.
+4. `joined` uses the `+` operator with the variable name **outside** the literal.
+5. `percent` uses `%%` to output an ordinary `%`.
+6. `reordered` uses `%2$s` for the second argument and `%1$d` for the first.
+7. `message` uses `MessageFormat` with `{0}` and `{1,number,integer}`.
+8. `badType` confirms `%d` rejects an arbitrary `String` instead of a compatible integer; mismatched formatting throws `IllegalFormatConversionException`.
 
-Trong chương trình, `show(...)` chuyển **ký tự LF thực** thành hai ký tự nhìn thấy `\` và `n`. Do đó `\n` trên hai dòng đầu của output là cách biểu diễn dấu xuống dòng **bên trong giá trị `String`**, không có nghĩa code in các biến qua một cơ chế nội suy.
+In the program, `show(...)` converts **actual LF characters** into two visible characters `\` and `n`. Thus `\n` in the first two output lines represents line breaks **inside the `String` values**, not variable interpolation.
 
-## 9. `String Templates` preview không phải cú pháp được phép mặc định dùng hiện nay
+## 9. Preview `String Templates` Is Not Currently Standard Syntax Allowed by Default
 
-Từng có một đề xuất ngôn ngữ **String Templates** (JEP 430, JEP 459), được thử nghiệm dưới dạng **preview** trong Java 21 và Java 22. Sau khi được đánh giá, tính năng này **bị rút lại**, **không xuất hiện trong JDK 23** và chưa được chuẩn hóa thành cơ chế nội suy của text block ở các bản Java sản xuất hiện đại được đề cập trong bài.
+There was a language proposal called **String Templates** (JEP 430, JEP 459), tested as a **preview** feature in Java 21 and Java 22. Following evaluation, the feature was **withdrawn**, **does not appear in JDK 23**, and has not been standardized as a text-block interpolation mechanism in the modern production Java releases discussed here.
 
-Vì vậy:
+Therefore:
 
-- **Không** hướng dẫn người học sử dụng cú pháp preview String Templates như một cú pháp Java 17, Java 21 LTS, Java 25 hay Java hiện đại mặc định.
-- **Không** thêm `--enable-preview` chỉ để có cú pháp nội suy tự động từ các bản thử nghiệm cũ.
-- Nếu thấy một ví dụ trên mạng với bộ xử lý `STR` hoặc cú pháp đặt expression trong string template, hãy kiểm tra **chính xác JDK, JEP và trạng thái tính năng** của ví dụ trước khi áp dụng.
-- Đối với Java 17+ và mã ứng dụng hiện hành, có thể dùng những API **chuẩn, ổn định** như `String.formatted`, `String.format`, `+` hoặc một template engine được dự án chủ động lựa chọn.
+- **Do not** teach preview String Templates syntax as default Java 17, Java 21 LTS, Java 25, or modern Java syntax.
+- **Do not** enable `--enable-preview` merely to obtain automatic interpolation syntax from retired experimental releases.
+- If you come across an online example using the `STR` processor or embedded-expression template syntax, check the **exact JDK, JEP, and feature status** before using it.
+- For Java 17+ and current application code, stick to **standard, stable APIs** such as `String.formatted`, `String.format`, `+`, or an intentionally chosen template engine.
 
-Nguồn xác nhận: [Oracle — Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-23.html) và [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html). Việc ghi nhận lịch sử ở đây nhằm **tránh nhầm lẫn**, không phải khuyến nghị dùng chức năng đã bị rút.
+Confirmation sources: [Oracle — Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-23.html) and [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html). This historical note is solely to **prevent confusion**, not to recommend a withdrawn feature.
 
-## 10. Formatting không thay thế escape/encode theo định dạng đầu ra
+## 10. Formatting Does Not Replace Target-Format Escaping/Encoding
 
-Đây là ranh giới quan trọng khi dùng text block làm JSON, HTML hoặc SQL.
+This is a critical boundary when using text blocks for JSON, HTML, or SQL.
 
-### 10.1. JSON: `%s` không tự escape dấu nháy kép
+### 10.1. JSON: `%s` Does Not Auto-Escape Double Quotes
 
 ~~~java
-// Đoạn minh họa: giả sử user chứa dữ liệu đầu vào bên ngoài.
+// Illustrative snippet: assume user holds external input data.
 String json = """
     {"name":"%s"}
     """.formatted(user);
 ~~~
 
-Nếu `user` chứa `"`, ký tự `\` hoặc newline, thay thế `%s` có thể tạo **JSON sai cú pháp hoặc sai dữ liệu**. `String.formatted` không hứa sẽ escape theo ngữ pháp JSON.
+If `user` contains `"`, `\`, or newlines, substituting `%s` can produce **invalid JSON syntax or corrupted data**. `String.formatted` makes no promise to escape according to JSON grammar.
 
-**Nên dùng một thư viện JSON serializer** (ví dụ Jackson/Gson trong những project đã chọn nó) để serialize đối tượng/map. Formatting chỉ thích hợp khi bạn kiểm soát nội dung và đã bảo đảm encoding cho đúng ngữ cảnh.
+**Use a JSON serializer library** (e.g., Jackson/Gson in projects configured with one) to serialize objects/maps. Formatting is appropriate only when you control the content and already guarantee context-proper encoding.
 
-### 10.2. HTML: `%s` không tự HTML-escape
+### 10.2. HTML: `%s` Does Not Auto-HTML-Escape
 
 ~~~java
-// Đoạn minh họa, không dùng trực tiếp cho dữ liệu người dùng.
+// Illustrative snippet; do not use directly with user data.
 String html = "<p>%s</p>".formatted(user);
 ~~~
 
-Nếu `user` chứa chuỗi HTML hoặc script do người dùng nhập, việc chèn thẳng không có **contextual output encoding** có thể dẫn tới XSS. Hãy dùng template engine/HTML escaping có ngữ cảnh phù hợp; không xem `String.format` như một lớp bảo mật.
+If `user` contains user-entered HTML tags or scripts, inserting it directly without **contextual output encoding** can lead to XSS. Use a template engine or context-aware HTML escaping; never treat `String.format` as a security layer.
 
-### 10.3. SQL: thay thế chuỗi không phải parameter binding
+### 10.3. SQL: String Substitution Is Not Parameter Binding
 
 ~~~java
-// KHÔNG NÊN dùng với dữ liệu người dùng:
+// DO NOT use with user data:
 String sql = "SELECT * FROM users WHERE name = '%s'"
         .formatted(user);
 ~~~
 
-Đoạn trên làm dữ liệu tham gia trực tiếp vào văn bản SQL. Nó **không** tạo prepared statement và có nguy cơ SQL injection.
+This embeds data directly into the SQL text. It does **not** create a prepared statement and creates a SQL injection risk.
 
-Dùng parameterized query:
+Use a parameterized query:
 
 ~~~java
-// Đoạn minh họa trong phương thức có Connection connection.
+// Illustrative snippet in a method having Connection connection.
 String sql = "SELECT * FROM users WHERE name = ?";
 try (java.sql.PreparedStatement ps =
              connection.prepareStatement(sql)) {
     ps.setString(1, user);
     try (java.sql.ResultSet rs = ps.executeQuery()) {
-        // Đọc kết quả; code ứng dụng thật xử lý rs tại đây.
+        // Read results; real application code processes rs here.
     }
 }
 ~~~
 
-**Lưu ý:** `connection` và `user` là các biến giả định đã tồn tại. Đây không phải chương trình độc lập trong bài. Với SQL động cần thay đổi **định danh** bảng/cột, bind parameter không thay cho identifier; phải kiểm soát tập cho phép bằng danh sách xác thực, không chèn dữ liệu tùy ý.
+**Note:** `connection` and `user` are assumed existing variables. This is not a standalone program in the lesson. For dynamic SQL needing variable table or column **identifiers**, bind parameters cannot replace identifiers; restrict allowed choices via an explicit allowlist rather than inserting arbitrary data.
 
-### 10.4. Không lấy một chuỗi format không tin cậy làm template
+### 10.4. Never Use an Untrusted Format String as the Template
 
 ~~~java
-// Không phù hợp: rawPattern được người dùng quyết định.
+// Improper: rawPattern is controlled by the user.
 String output = String.format(rawPattern, user);
 ~~~
 
-Nếu dữ liệu điều khiển template có `%`/specifier sai, định dạng có thể ném `IllegalFormatException` hoặc cho ra văn bản không mong muốn. Tách **mẫu do ứng dụng kiểm soát** và **đối số dữ liệu**. Nếu muốn cho người dùng soạn mẫu, cần công cụ template có chính sách escape, giới hạn tính năng và kiểm tra lỗi rõ ràng.
+If template-controlling input contains malformed `%`/specifiers, formatting can throw `IllegalFormatException` or produce unintended output. Separate **application-controlled templates** from **data arguments**. If users must author templates, use a template tool with clear escaping policies, restricted features, and explicit error handling.
 
-**Phân biệt:** dấu `%` bên trong **giá trị đối số** truyền qua `%s` không bị coi là một format specifier mới. Vấn đề xuất hiện khi dữ liệu không tin cậy được dùng làm **chính format string** hoặc khi kết quả chèn vào môi trường cần escaping riêng.
+**Distinction:** a `%` inside an **argument value** passed to `%s` is not re-interpreted as a new format specifier. The problem arises when untrusted data becomes **the format string itself** or when formatted output enters a context requiring its own escaping.
 
-## 11. Những lỗi phổ biến
+## 11. Common Mistakes
 
-| Hiểu nhầm | Hậu quả | Cách đúng |
+| Misconception | Consequence | Right approach |
 |---|---|---|
-| “Text block sẽ tự thay `${name}`” | Kết quả chứa nguyên placeholder | Dùng `%s` và gọi `.formatted(name)`, hoặc template engine rõ ràng |
-| “Viết `%s` vào text block là đã format” | Kết quả vẫn có `%s` | Gọi `formatted(...)` hay `String.format(...)` |
-| “`String.formatted` là cú pháp nội suy của compiler” | Hiểu nhầm thời điểm xử lý và lỗi runtime | Xem đó là lời gọi phương thức Java bình thường |
-| “`String.formatted` và `String.format(Locale, ...)` luôn như nhau về locale” | Output số/ngày phụ thuộc máy | Dùng overload `Locale` tường minh khi cần kết quả cố định |
-| “`%d` sẽ tự parse `"3"` thành 3” | `IllegalFormatConversionException` | Parse và validate thành số trước khi format |
-| “`%n` và `\n` luôn giống nhau” | `%n` dựa trên platform, LF là ký tự xác định | Chọn newline theo hợp đồng; test khi nhạy cảm |
-| “Dùng `String.formatted` là JSON/HTML/SQL sẽ an toàn” | Payload sai hoặc injection/XSS | Dùng serializer, escaping có ngữ cảnh, prepared statements |
-| “Cứ thấy `{0}` thì Java tự biết định dạng” | Pattern giữ nguyên nếu không gọi formatter phù hợp | Dùng `MessageFormat` tường minh |
-| “Cứ thấy `100%` là lỗi” | Literal bình thường hợp lệ, lỗi chỉ khi đi qua Formatter | Nếu là format string, viết `100%%` |
-| “String Templates preview là tính năng đã chuẩn hóa” | Code không chạy trên JDK hiện đại được giao | Dùng API chuẩn, không dùng tính năng bị rút lại |
-| “Text block tự xóa newline cuối sau format” | Snapshot/format output có LF không mong muốn | Kiểm tra closing delimiter và giá trị chuỗi, không đổ lỗi cho `formatted` |
-| “Nên dùng `StringBuilder` cho mọi phép nối chuỗi” | Mã dài hơn và dễ mất rõ ràng mà chưa chắc nhanh hơn | Dùng `+` khi đơn giản, builder cho luồng xây lặp lại khi hợp lý |
+| "Text blocks automatically substitute `${name}`" | Output retains the literal placeholder | Use `%s` and call `.formatted(name)`, or an explicit template engine |
+| "Writing `%s` in a text block already formats it" | Output still contains `%s` | Call `formatted(...)` or `String.format(...)` |
+| "`String.formatted` is compiler interpolation syntax" | Misunderstanding evaluation timing and runtime errors | Treat it as a normal Java method call |
+| "`String.formatted` and `String.format(Locale, ...)` always match on locale" | Number/date output varies by machine | Pass an explicit `Locale` overload when consistent output is needed |
+| "`%d` will auto-parse `"3"` as 3" | `IllegalFormatConversionException` | Parse and validate into a number before formatting |
+| "`%n` and `\n` are always identical" | `%n` is platform-dependent; LF is a fixed character | Pick newlines per contract; test when sensitive |
+| "Using `String.formatted` makes JSON/HTML/SQL safe" | Malformed payloads or injection/XSS | Use serializers, contextual escaping, prepared statements |
+| "Seeing `{0}` means Java auto-formats it" | Pattern stays literal unless a proper formatter is called | Call `MessageFormat` explicitly |
+| "Seeing `100%` is always an error" | Normal literals are fine; errors only happen through `Formatter` | Inside a format string, write `100%%` |
+| "Preview String Templates is a standardized feature" | Code fails to run on delivered modern JDKs | Use standard APIs, not withdrawn preview features |
+| "Text blocks drop trailing newlines after formatting" | Snapshots/formatted output contain unwanted LF | Check closing delimiter and string value rather than blaming `formatted` |
+| "Use `StringBuilder` for all concatenations" | Longer, less readable code without guaranteed speedup | Use `+` for simple cases, builder for repeated loops where justified |
 
-## 12. Quy trình chọn cách tạo chuỗi động
+## 12. Process for Choosing Dynamic String Construction
 
-1. **Văn bản hoàn toàn cố định?** Dùng literal `"..."` hoặc text block `"""..."""` nếu nhiều dòng.
-2. **Chỉ một hoặc hai biến, thông điệp ngắn?** Dùng `+` khi rõ ràng.
-3. **Mẫu có vị trí cần điền, muốn điều chỉnh padding/số/locale?** Dùng `String.format(Locale, ...)` hoặc `String.formatted(...)` nếu locale mặc định phù hợp.
-4. **Mẫu thông điệp bản địa hóa với thứ tự tham số khác nhau?** Xem xét `MessageFormat` hoặc hệ thống i18n của ứng dụng; kiểm tra quoting và locale.
-5. **Xây chuỗi theo vòng lặp, nhiều lần append?** Cân nhắc `StringBuilder`; ưu tiên đo hiệu năng ở điểm nóng.
-6. **Đầu ra là JSON, HTML, SQL hoặc định dạng có escaping/phân quyền riêng?** Dùng công cụ tạo output chuyên biệt. Formatting không thay thế encode hay bind dữ liệu.
-7. **Mẫu đến từ dữ liệu bên ngoài?** Kiểm tra nguồn tin cậy và loại template phù hợp; không tùy tiện đưa nó vào `String.format`.
-8. **Kiểm thử trước khi triển khai:** phân biệt literal `${name}`, string sau format, newline cuối, locale, kiểu conversion và escaping.
+1. **Completely fixed text?** Use a `"..."` literal, or a `"""..."""` text block if multiline.
+2. **Only one or two variables, short message?** Use `+` when clear.
+3. **Pattern with placeholders needing padding/numbers/locale?** Use `String.format(Locale, ...)`, or `String.formatted(...)` if default locale fits.
+4. **Localized message templates with varying parameter order?** Consider `MessageFormat` or your app's i18n system; verify quoting and locale.
+5. **Building strings in loops with many appends?** Consider `StringBuilder`; profile hotspots first.
+6. **Output is JSON, HTML, SQL, or another format with escaping/authorization rules?** Use dedicated output builders. Formatting never replaces encoding or data binding.
+7. **Template comes from external input?** Verify source trust and suitable template mechanism; never feed it blindly into `String.format`.
+8. **Test before deployment:** check literal `${name}` vs. formatted output, trailing newlines, locale, conversion types, and escaping.
 
-## 13. Bài tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Có biến `String name = "An";`. Đoạn dưới in gì?
+**Question 1.** Given `String name = "An";`, what does the snippet below print?
 
 ~~~java
 System.out.println("""
@@ -525,46 +525,46 @@ System.out.println("""
     """);
 ~~~
 
-**Đáp án:** In `Hi ${name}` và một xuống dòng do text block (ngoài newline do `println`). Không tự thay tên biến thành `An`.
+**Answer:** Prints `Hi ${name}` plus a trailing newline from the text block (in addition to `println`'s newline). It does not substitute `name` with `An`.
 
-**Câu 2.** Hai biểu thức sau có đồng nghĩa không?
+**Question 2.** Are these two expressions equivalent?
 
 ~~~java
 String x = "Hello, %s";
 String y = "Hello, %s".formatted("An");
 ~~~
 
-**Đáp án:** Không. `x` là chuỗi chứa nguyên `%s`; `y` là `"Hello, An"`.
+**Answer:** No. `x` is a string containing literal `%s`; `y` is `"Hello, An"`.
 
-**Câu 3.** Điều gì xảy ra với `"%d".formatted("3")`?
+**Question 3.** What happens with `"%d".formatted("3")`?
 
-**Đáp án:** Ném `IllegalFormatConversionException` vì `%d` không chấp nhận `String` như một đối số số nguyên. Muốn in số nguyên, parse thành `int`/`Integer` rồi truyền số đúng kiểu, hoặc dùng `%s` nếu chỉ muốn biểu diễn văn bản.
+**Answer:** Throws `IllegalFormatConversionException` because `%d` does not accept a `String` as an integer argument. To print an integer, parse it to `int`/`Integer` and pass a proper number, or use `%s` if only text representation is desired.
 
-**Câu 4.** Muốn kết quả `"Price: 12.50"` giống nhau trên các máy với locale khác nhau thì nên dùng gì?
+**Question 4.** What should you use to guarantee `"Price: 12.50"` across machines with different locales?
 
-**Đáp án:** `String.format(Locale.US, "Price: %.2f", 12.5)` hoặc locale xác định theo hợp đồng. `formatted(...)` dùng locale mặc định theo quy tắc Formatter.
+**Answer:** `String.format(Locale.US, "Price: %.2f", 12.5)` or the locale specified by contract. `formatted(...)` uses the default locale per `Formatter` rules.
 
-**Câu 5.** Vì sao `String.format("{0} has {1} items", name, count)` không phải cách sử dụng đúng pattern `MessageFormat`?
+**Question 5.** Why is `String.format("{0} has {1} items", name, count)` the wrong way to use a `MessageFormat` pattern?
 
-**Đáp án:** Vì `String.format` hiểu format specifiers dạng `%s`/`%d`, không thay `{0}` theo quy tắc `MessageFormat`. Cần gọi API `MessageFormat` tương ứng.
+**Answer:** Because `String.format` interprets `%s`/`%d` specifiers and does not substitute `{0}` under `MessageFormat` rules. Call the `MessageFormat` API instead.
 
-**Câu 6.** Có thể dùng `"SELECT ... name='%s'".formatted(userInput)` để thay prepared statement không?
+**Question 6.** Can `"SELECT ... name='%s'".formatted(userInput)` replace a prepared statement?
 
-**Đáp án:** Không. Thay chuỗi không thực hiện SQL parameter binding và có thể dẫn tới SQL injection. Dùng `PreparedStatement` và bind tham số.
+**Answer:** No. String substitution does not perform SQL parameter binding and can lead to SQL injection. Use `PreparedStatement` and bind parameters.
 
-**Câu 7.** Nếu một bài blog yêu cầu bật `--enable-preview` để dùng String Templates của Java 21, bạn nên đưa nó thẳng vào bài thực hành Java 17/Java hiện đại không?
+**Question 7.** If a blog post instructs enabling `--enable-preview` to use Java 21 String Templates, should you drop it directly into a Java 17/modern Java lesson?
 
-**Đáp án:** Không. Đó là cú pháp thử nghiệm đã bị rút lại, không phải tính năng Java chuẩn. Sử dụng API đã chuẩn hóa hoặc thư viện phù hợp với JDK mục tiêu.
+**Answer:** No. That was a withdrawn experimental syntax, not a standard Java feature. Use standardized APIs or libraries appropriate for the target JDK.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks được chuẩn hóa từ Java 15 và **không trực tiếp hỗ trợ string interpolation**.
-- [Oracle Java 17 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): cách tạo text block, newline, indent và `formatted(...)`.
-- [Java Language Specification SE 17 — `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.6): cú pháp và giá trị của text block.
-- [Java SE 17 API — `String.formatted` / `String.format`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): signature, locale, exceptions và mốc thêm `formatted` từ Java 15.
-- [Java SE 17 API — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Formatter.html): format specifiers, conversion, argument indexing và lỗi.
-- [Java SE 17 API — `java.text.MessageFormat`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/MessageFormat.html): placeholder dạng `{0}`, locale và quy tắc quoting.
-- [Oracle — Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-23.html): String Templates đã bị rút sau các bản preview 21/22.
-- [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): trạng thái ngôn ngữ qua từng bản phát hành.
+- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): text blocks standardized in Java 15 and **do not directly support string interpolation**.
+- [Oracle Java 17 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): creating text blocks, newlines, indentation, and `formatted(...)`.
+- [Java Language Specification SE 17 — §3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.6): syntax and value of text blocks.
+- [Java SE 17 API — `String.formatted` / `String.format`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): signatures, locale, exceptions, and `formatted` added in Java 15.
+- [Java SE 17 API — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Formatter.html): format specifiers, conversions, argument indexing, and errors.
+- [Java SE 17 API — `java.text.MessageFormat`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/MessageFormat.html): `{0}` placeholders, locale, and quoting rules.
+- [Oracle — Significant Changes in JDK 23](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-23.html): String Templates withdrawn after Java 21/22 previews.
+- [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): language feature status across releases.
 
-**Ghi nhớ:** `"""..."""` **chỉ tạo một `String`**; dấu `${name}` không tự động nội suy biến, và `%s` cũng chỉ là văn bản cho đến khi bạn gọi **`formatted(...)` hoặc `String.format(...)`**. Hãy chọn API định dạng có chủ đích, kiểm soát locale/kiểu đối số và sử dụng serializer/parameter binding khi tạo dữ liệu có ngữ pháp hoặc yêu cầu bảo mật riêng.
+**Remember:** `"""..."""` **only creates a `String`**; `${name}` does not auto-interpolate variables, and `%s` is also plain text until you call **`formatted(...)` or `String.format(...)`**. Choose your formatting API intentionally, control locale/argument types, and use serializers/parameter binding when generating data with specific grammars or security requirements.

@@ -1,22 +1,22 @@
-# Khả năng truy cập tài nguyên thuộc module đích (JPMS và nest trong Java 15+)
+# Target Module Resource Accessibility (JPMS and Nests in Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Trong một ứng dụng Java dùng **Java Platform Module System (JPMS)**, nhìn thấy lớp công khai thuộc một module khác **không có nghĩa** bạn cũng đọc được mọi tệp cấu hình, template hay tài nguyên nằm trong module đó. Quyền truy cập **class/member**, quan hệ **nestmate** và quyền tìm **resource** là những cơ chế liên quan nhưng không đồng nhất.
+In a Java application using the **Java Platform Module System (JPMS)**, being able to see a public class in another module **does not mean** you can also read every configuration file, template, or resource packaged inside that module. **Class/member** access permissions, **nestmate** relationships, and **resource** lookup permissions are related mechanisms, yet they are not identical.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-1. Phân biệt module *gọi* (caller) với **module đích** (target) và hiểu cách Java xác định quyền đọc tài nguyên.
-2. Sử dụng đúng `Module.getResourceAsStream`, `Class.getResourceAsStream` và `ClassLoader.getResourceAsStream` trong ứng dụng modular.
-3. Phân biệt `requires`, `exports`, `opens ... to ...` và `opens` không giới hạn; biết vì sao `exports` **không đủ** để truy cập resource đã được đóng gói.
-4. Hiểu mối quan hệ với **nestmate** và `MethodHandles.Lookup`: quyền đọc private member không phải giấy phép truy cập mọi tài nguyên của module khác.
-5. Thực hành một dự án có hai **named module** chạy được với **JDK 17+**, có các ví dụ tài nguyên được mở, không được mở và được đọc từ bên trong chính module đích.
+1. Distinguish the *caller* module from the **target** module and understand how Java determines resource read permissions.
+2. Properly use `Module.getResourceAsStream`, `Class.getResourceAsStream`, and `ClassLoader.getResourceAsStream` in modular applications.
+3. Distinguish `requires`, `exports`, `opens ... to ...`, and unconditional `opens`; understand why `exports` **is not enough** to access encapsulated resources.
+4. Understand the relationship with **nestmates** and `MethodHandles.Lookup`: permission to read private members is not a license to access every resource in another module.
+5. Practice with a project containing two **named modules** runnable on **JDK 17+**, demonstrating open resources, closed resources, and resources read from within the target module itself.
 
-**Phạm vi hiện hành:** JPMS được đưa vào Java 9, nest-based access control có từ Java 11, và các API hidden class liên quan đến `Lookup` có từ Java 15. Những cơ chế và API công khai dùng trong bài vẫn áp dụng trên các JDK hiện đại; không dùng Security Manager hoặc kỹ thuật legacy làm giải pháp.
+**Current scope:** JPMS was introduced in Java 9, nest-based access control in Java 11, and hidden-class APIs related to `Lookup` in Java 15. The public APIs and mechanisms used in this lesson still apply on modern JDKs; neither Security Manager nor legacy workarounds are used as solutions.
 
-## 1. “Tài nguyên thuộc module đích” là gì?
+## 1. What is a "target module resource"?
 
-Tài nguyên (*resource*) thường là một tệp dữ liệu được đóng gói cùng một module, ví dụ:
+A *resource* is typically a data file packaged alongside a module, for example:
 
 ```text
 m.target
@@ -30,61 +30,61 @@ m.target
         └── private.txt
 ```
 
-Trong hình trên:
+In the layout above:
 
-- `p.target.Target` là một **class**; nó có thể được xuất (*export*) để module khác tham chiếu trong Java code.
-- `p/target/message.txt` là **resource** nằm trong package `p.target`.
-- `p/secret/private.txt` là resource ở package `p.secret`, có thể được giữ kín với module bên ngoài.
-- `module-info.java` khai báo quan hệ module và quyền truy cập ở cấp package.
+- `p.target.Target` is a **class**; it can be exported so other modules can reference it in Java code.
+- `p/target/message.txt` is a **resource** located in package `p.target`.
+- `p/secret/private.txt` is a resource in package `p.secret`, which can be kept private from external modules.
+- `module-info.java` declares module relationships and package-level access permissions.
 
-**Bài học quan trọng:** việc code ở module `m.client` biên dịch được câu lệnh `import p.target.Target;` không tự chứng minh `m.client` được đọc `p/target/message.txt` hay `p/secret/private.txt`.
+**Key takeaway:** the fact that code in module `m.client` compiles `import p.target.Target;` does not by itself prove `m.client` can read `p/target/message.txt` or `p/secret/private.txt`.
 
-Trong JPMS, trước hết phải phân biệt:
+In JPMS, you must first distinguish:
 
-- **Module readability:** `requires m.target;` trong `m.client` cho phép module đọc dependency cần thiết.
-- **Package export:** `exports p.target;` cho phép các kiểu public trong package đó được module khác truy cập theo quy tắc Java.
-- **Package open:** `opens p.target to m.client;` mở package cho module cụ thể, được dùng cho deep reflection và **kiểm tra quyền truy cập resource không phải `.class`**.
-- **Nestmate:** quan hệ giữa các class cùng nest, phục vụ quyền truy cập private member. Nó không mở mọi package hay resource của module cho code gọi từ module khác.
+- **Module readability:** `requires m.target;` in `m.client` lets the module read the needed dependency.
+- **Package export:** `exports p.target;` lets public types in that package be accessed by other modules under Java rules.
+- **Package open:** `opens p.target to m.client;` opens the package to a specific module, used for deep reflection and **checking access to non-`.class` resources**.
+- **Nestmate:** a relationship between classes in the same nest serving private member access. It does not open any package or resource of a module to code calling from another module.
 
-## 2. Quy tắc đóng gói tài nguyên ở named module
+## 2. Resource encapsulation rules in named modules
 
-Theo hợp đồng `Module.getResourceAsStream(String name)`, resource trong một **named module** có thể bị JPMS đóng gói (*encapsulated*). Với đường dẫn chuẩn cách bằng dấu `/`:
+Under the contract of `Module.getResourceAsStream(String name)`, a resource in a **named module** can be encapsulated by JPMS. Using normalized `/`-separated paths:
 
-1. Nếu tên resource **kết thúc bằng `.class`**, trường hợp đặc biệt đó **không bị đóng gói theo quy tắc resource này**.
-2. Nếu resource thuộc **một package thực sự có trong module**, đối với tài nguyên thông thường như `.txt`, `.json` hay `.properties`, module gọi phải được module đích **mở package đó** (có thể mở có điều kiện tới module gọi).
-3. Nếu resource **không nằm trong một package có trong module**, quy tắc đóng gói package này không ngăn việc tìm resource. Dĩ nhiên resource vẫn phải thật sự tồn tại và được module loader tìm thấy.
+1. If the resource name **ends with `.class`**, that special case **is not encapsulated by this resource rule**.
+2. If the resource belongs to **a package actually present in the module**, for ordinary resources such as `.txt`, `.json`, or `.properties`, the calling module must have **that package opened** to it by the target module (which may be a qualified open to the caller).
+3. If the resource **is not located in a package present in the module**, this package encapsulation rule does not block locating the resource. Naturally, the resource must still actually exist and be found by the module loader.
 
-Vì thế `Module.getResourceAsStream("p/target/message.txt")` có thể trả một `InputStream` cho module `m.client` khi `m.target` khai báo:
+Thus, `Module.getResourceAsStream("p/target/message.txt")` can return an `InputStream` to module `m.client` when `m.target` declares:
 
 ```java
 opens p.target to m.client;
 ```
 
-Nếu chỉ có:
+If it only has:
 
 ```java
 exports p.target;
 ```
 
-thì module client đọc được **public class** nhưng chưa chắc đọc được **resource** nằm trong package đó.
+then the client module can access **public classes** but not necessarily **resources** inside that package.
 
-Lưu ý: việc `getResourceAsStream` trả `null` **không chỉ có một nguyên nhân**. Nó có thể là file không được đóng gói, sai đường dẫn, module không được resolve, package chưa mở đúng phía hoặc class loader không tìm được resource. Phải xác định nguyên nhân qua cấu trúc build và các quyền module, không suy luận chỉ từ `null`.
+Note: `getResourceAsStream` returning `null` **does not have just a single cause**. It could be an unpackaged file, wrong path, unresolved module, unopened package on the target side, or the class loader failing to locate the resource. Diagnose the cause via the build layout and module permissions rather than guessing from `null` alone.
 
-### Bảng quyền truy cập thông dụng
+### Common access permission table
 
-| Khai báo trong `m.target/module-info.java` | Code `m.client` dùng public class `p.target`? | `m.client` tìm tài nguyên `p/target/message.txt` bằng `Module.getResourceAsStream`? |
+| Declaration in `m.target/module-info.java` | Can `m.client` use public class `p.target`? | Can `m.client` find `p/target/message.txt` with `Module.getResourceAsStream`? |
 | --- | --- | --- |
-| `exports p.target;` | Có, nếu module client đọc `m.target` | **Không chỉ nhờ exports** |
-| `exports p.target; opens p.target to m.client;` | Có | Có thể, nếu resource tồn tại |
-| `exports p.target; opens p.target;` | Có | Có thể, package được mở không giới hạn |
-| `opens p.target to m.client;` nhưng không `exports` | Không bảo đảm import public class từ module khác | Resource có thể truy cập qua `Module` nếu đã có cách hợp lệ lấy đối tượng Module |
-| `open module m.target { ... }` | Phụ thuộc `exports` cho compile-time access | Các package của module được mở không giới hạn; **quyền mở quá rộng** nếu chỉ cần một file |
+| `exports p.target;` | Yes, if the client module reads `m.target` | **Not from `exports` alone** |
+| `exports p.target; opens p.target to m.client;` | Yes | Yes, if the resource exists |
+| `exports p.target; opens p.target;` | Yes | Yes, the package is opened unconditionally |
+| `opens p.target to m.client;` without `exports` | Does not allow importing public classes from another module | Resource may be accessible via `Module` if a valid reference to the `Module` object is obtained |
+| `open module m.target { ... }` | Depends on `exports` for compile-time access | All packages in the module are opened unconditionally; **overly broad permissions** if only one file is needed |
 
-Không nên mở toàn bộ module chỉ để giải quyết một resource cụ thể. Nếu muốn cung cấp vài dữ liệu có kiểm soát, thường tốt hơn là thiết kế **API public ở module đích** trả về chính dữ liệu được phép dùng.
+Do not open an entire module just to expose one specific resource. If you want to provide a controlled piece of data, it is usually better to design a **public API on the target module** that returns just the allowed data.
 
-## 3. Ba API dễ nhầm: Module, Class và ClassLoader
+## 3. Three easily confused APIs: Module, Class, and ClassLoader
 
-### 3.1. `Module.getResourceAsStream`: biết rõ module đích
+### 3.1. `Module.getResourceAsStream`: explicit target module
 
 ```java
 Module target = Target.class.getModule();
@@ -94,65 +94,65 @@ try (InputStream in =
     if (in == null) {
         throw new IllegalStateException("Resource not visible");
     }
-    // Xử lý nội dung, ví dụ: in.readAllBytes()
+    // Process content, e.g.: in.readAllBytes()
 }
 ```
 
-Tên đường dẫn dùng `/` phân cách từ gốc module. Dấu `/` đầu tên được `Module.getResourceAsStream` bỏ trước khi tìm. API này xem xét **module của code gọi phương thức**, không phải cứ cầm đối tượng `Module` là bỏ qua mọi quy tắc đóng gói. Nó khai báo `throws IOException`; cần quản lý stream bằng *try-with-resources*.
+The path uses `/` separators from the module root. A leading `/` is stripped by `Module.getResourceAsStream` before lookup. This API checks **the module of the code invoking the method**; simply holding a `Module` object does not bypass encapsulation rules. It declares `throws IOException`; manage the stream with *try-with-resources*.
 
-Ưu điểm: nêu rõ module đích, tránh đoán class loader nào chịu trách nhiệm cho resource. Hạn chế: không thể vượt quyền mở package nếu caller là module khác.
+Strength: explicitly names the target module, avoiding guessing which class loader owns the resource. Limitation: cannot bypass package-open rules if the caller is another module.
 
-### 3.2. `Class.getResourceAsStream`: đường dẫn tương đối hoặc tuyệt đối
+### 3.2. `Class.getResourceAsStream`: relative or absolute path
 
 ```java
 InputStream a = Target.class.getResourceAsStream("message.txt");
 InputStream b = Target.class.getResourceAsStream("/p/target/message.txt");
 ```
 
-Với `Target` nằm trong package `p.target`:
+With `Target` in package `p.target`:
 
-- `"message.txt"` được diễn giải tương đối thành `p/target/message.txt`.
-- `"/p/target/message.txt"` bắt đầu từ gốc module hoặc classpath.
+- `"message.txt"` is resolved relatively as `p/target/message.txt`.
+- `"/p/target/message.txt"` starts from the module or classpath root.
 
-Nếu `Target.class` thuộc named module, `Class.getResourceAsStream` vẫn tuân thủ **quy tắc encapsulation của tài nguyên**. Không thể dùng dấu `/` hoặc đổi cách viết đường dẫn để vượt qua `opens`.
+If `Target.class` belongs to a named module, `Class.getResourceAsStream` still obeys **resource encapsulation rules**. You cannot use a leading `/` or rewrite the path to bypass `opens`.
 
-Ở cả hai lệnh trên, phải đóng `InputStream` sau khi dùng. Đoạn minh họa có biến `Target` và `InputStream` đã import, không phải chương trình độc lập.
+In both statements above, the `InputStream` must be closed after use. This illustrative snippet assumes `Target` and `InputStream` are imported and is not a standalone program.
 
-### 3.3. `ClassLoader.getResourceAsStream`: điều kiện còn chặt hơn
+### 3.3. `ClassLoader.getResourceAsStream`: even stricter conditions
 
 ```java
 InputStream in = Target.class.getClassLoader()
         .getResourceAsStream("p/target/message.txt");
 ```
 
-Đối với một resource **không phải `.class` nằm trong package của named module**, lookup kiểu `ClassLoader.getResourceAsStream` chỉ tìm thấy khi package được **mở vô điều kiện** (*opened unconditionally*).
+For a **non-`.class` resource inside a named module's package**, a `ClassLoader.getResourceAsStream` lookup finds it only when the package is **opened unconditionally**.
 
-Ví dụ, khai báo:
+For example, the declaration:
 
 ```java
 opens p.target to m.client;
 ```
 
-là **qualified opens**. Nó có thể cho phép `m.client` đọc bằng `Module.getResourceAsStream` và `Class.getResourceAsStream`, **nhưng chưa đủ để ClassLoader trả resource đó**.
+is a **qualified open**. It allows `m.client` to read via `Module.getResourceAsStream` and `Class.getResourceAsStream`, **but is not enough for ClassLoader to return that resource**.
 
-Đây là khác biệt dễ gây lỗi khi di chuyển một ứng dụng từ classpath sang module path. Kết quả của cách lookup theo `ClassLoader` còn có thể phụ thuộc cách class loader được triển khai, sự tồn tại của resource, và nhiều module dùng chung class loader. Vì vậy khi đã biết module đích, hãy ưu tiên API module-aware hoặc một API công khai do module đích cung cấp.
+This is a common failure point when migrating an application from the classpath to the module path. The outcome of a `ClassLoader`-based lookup can also depend on how the class loader is implemented, resource existence, and multiple modules sharing a class loader. Therefore, when you know the target module, prefer a module-aware API or a public API provided by the target module.
 
-## 4. Ví dụ hoàn chỉnh: m.target và m.client
+## 4. Complete example: m.target and m.client
 
-Dự án sau minh họa cùng lúc:
+The following project demonstrates simultaneously:
 
-- `m.client` đọc được public class `Target` nhờ `exports` và `requires`.
-- `m.client` đọc được `message.txt` qua `Module` và `Class` vì package `p.target` được **mở có điều kiện** tới `m.client`.
-- `m.client` **không** đọc được `private.txt` trong package `p.secret` vì package không mở tới client.
-- Code chạy **bên trong `m.target`** vẫn đọc được resource của chính module đó.
-- `ClassLoader.getResourceAsStream` không tìm được `message.txt` khi package chỉ được mở có điều kiện.
-- Tệp `Marker.class` là ngoại lệ `.class` của quy tắc resource encapsulation.
-- Một class lồng bên trong `Target` truy cập private field như nestmate, nhưng điều đó **không mở `p.secret` cho m.client**.
-- `privateLookupIn` từ module client có thể lấy private access do package được mở, nhưng lookup trả về **không giữ quyền MODULE** khi chuyển qua biên module.
+- `m.client` can use the public class `Target` thanks to `exports` and `requires`.
+- `m.client` can read `message.txt` via `Module` and `Class` because package `p.target` is **opened conditionally** to `m.client`.
+- `m.client` **cannot** read `private.txt` in package `p.secret` because the package is not opened to the client.
+- Code running **inside `m.target`** can still read resources of that same module.
+- `ClassLoader.getResourceAsStream` cannot find `message.txt` when the package is only opened conditionally.
+- `Marker.class` demonstrates the `.class` exception to resource encapsulation rules.
+- A nested class inside `Target` accesses a private field as a nestmate, yet that **does not open `p.secret` to m.client**.
+- `privateLookupIn` from the client module can obtain private access because the package is open, yet the returned lookup **does not retain MODULE privilege** when crossing a module boundary.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory structure
 
-Tạo các tệp theo cấu trúc sau:
+Create the files with the following layout:
 
 ```text
 src/
@@ -226,7 +226,7 @@ package p.secret;
 public final class Marker { }
 ```
 
-`Marker` dùng để bảo đảm `p.secret` thật sự là một **package của module đích**. Nếu resource nằm ở đường dẫn không thuộc package nào của module, quy tắc encapsulation có thể khác và ví dụ về resource đóng kín sẽ không còn đúng.
+`Marker` ensures `p.secret` is genuinely a **package of the target module**. If a resource sits at a path not belonging to any package of the module, encapsulation rules differ and the closed-resource demonstration would no longer hold.
 
 **File 4 — `src/m.client/module-info.java`:**
 
@@ -302,23 +302,23 @@ public final class Client {
 }
 ```
 
-**File 6 — `src/m.target/p/target/message.txt`:** nội dung văn bản:
+**File 6 — `src/m.target/p/target/message.txt`:** text content:
 
 ```text
 SHARED
 ```
 
-**File 7 — `src/m.target/p/secret/private.txt`:** nội dung:
+**File 7 — `src/m.target/p/secret/private.txt`:** content:
 
 ```text
 PRIVATE
 ```
 
-Code dùng `String.strip()` khi đọc tài nguyên để cả tệp có/không có newline cuối vẫn cho cùng kết quả kiểm thử. Trong hệ thống thực tế cần giữ chính xác khoảng trắng của resource, **đừng strip vô điều kiện**; dùng `readAllBytes()` hoặc giải mã và giữ nguyên dữ liệu theo hợp đồng.
+The code uses `String.strip()` when reading resources so files with or without a trailing newline yield the same test result. In real systems that must preserve exact resource whitespace, **do not strip unconditionally**; use `readAllBytes()` or decode and keep the data intact per your contract.
 
-### 4.2. Biên dịch và chạy trên Linux/macOS (Bash)
+### 4.2. Compile and run on Linux/macOS (Bash)
 
-Từ thư mục chứa `src`, dùng **JDK 17+**:
+From the directory containing `src`, using **JDK 17+**:
 
 ```bash
 javac --release 17 -encoding UTF-8 --module-source-path src \
@@ -331,7 +331,7 @@ cp src/m.target/p/secret/private.txt out/m.target/p/secret/private.txt
 java --module-path out --module m.client/q.client.Client
 ```
 
-### 4.3. Biên dịch và chạy trên Windows PowerShell
+### 4.3. Compile and run on Windows PowerShell
 
 ```powershell
 javac --release 17 -encoding UTF-8 --module-source-path src -d out --module m.target,m.client
@@ -343,9 +343,9 @@ Copy-Item src/m.target/p/secret/private.txt out/m.target/p/secret/private.txt
 java --module-path out --module m.client/q.client.Client
 ```
 
-**Quan trọng:** `javac` biên dịch tệp `.java`, **không tự copy** resource `.txt` vào `out`. Hai lệnh `cp`/`Copy-Item` rất quan trọng. Trong Maven/Gradle, hãy cấu hình build để đóng gói resource vào **đúng vị trí tương ứng** trong modular JAR/output.
+**Important:** `javac` compiles `.java` files; it **does not automatically copy** `.txt` resources into `out`. Both `cp`/`Copy-Item` commands are essential. In Maven/Gradle, configure the build to package resources into **the exact corresponding path** inside the modular JAR/output.
 
-### 4.4. Stdout mong đợi (xác minh bằng JDK 17-compatible code)
+### 4.4. Expected stdout (verified with JDK 17-compatible code)
 
 ```text
 canRead=true
@@ -364,46 +364,46 @@ nestPrivateAccess=true
 borrowedModuleMode=false
 ```
 
-**Giải thích những dòng quan trọng:**
+**Explanation of key lines:**
 
-- `canRead=true` và `exported=true` xác nhận client có module dependency và quyền tham chiếu public API.
-- `qualifiedOpen=true` đi cùng `unconditionalOpen=false` cho thấy package được mở **chỉ cho m.client**, không mở rộng cho mọi module.
-- `moduleOpenResource=true`, `classRelative=true`, `classAbsolute=true` là ba cách truy cập thành công từ client tới file `message.txt`.
-- `clientClosedResource=true` nghĩa là lời gọi từ client tới resource `p.secret` trả về `null`, **không phải** đọc được private file.
-- `targetOwnResource=true` chứng minh code đang chạy trong chính `m.target` có thể đọc resource thuộc package đóng của module mình. Đây không phải là cơ chế client vượt quyền: client chỉ gọi **phương thức public** mà target chủ động cung cấp.
-- `loaderQualifiedUnavailable=true` xác nhận qualified opens chưa đủ để `ClassLoader.getResourceAsStream` thấy resource thường.
-- `classNotEncapsulated=true` minh họa ngoại lệ `.class` trong quy tắc tìm resource. Không hiểu điều này là được phép bỏ qua mọi quy tắc bảo mật hay reflection.
-- `nestPrivateAccess=true` là quyền truy cập private field giữa các nestmate **trong m.target**; không tạo thêm quyền cho client.
-- `borrowedModuleMode=false` cho thấy `Lookup` lấy qua `privateLookupIn` từ module khác không giữ cờ `MODULE`, dù điều kiện `opens` cho phép lấy private lookup.
+- `canRead=true` and `exported=true` confirm the client has the module dependency and permission to reference the public API.
+- `qualifiedOpen=true` together with `unconditionalOpen=false` shows the package is opened **only to m.client**, not broadly to every module.
+- `moduleOpenResource=true`, `classRelative=true`, and `classAbsolute=true` are three successful ways for the client to access `message.txt`.
+- `clientClosedResource=true` means the client's call to access resource `p.secret` returns `null`, **not** the private file's contents.
+- `targetOwnResource=true` proves code running inside `m.target` itself can read resources in its own closed package. This is not the client bypassing encapsulation: the client only calls a **public method** deliberately provided by the target.
+- `loaderQualifiedUnavailable=true` confirms qualified opens are insufficient for `ClassLoader.getResourceAsStream` to see ordinary resources.
+- `classNotEncapsulated=true` illustrates the `.class` exception in resource lookup rules. Do not misunderstand this as permission to bypass security or reflection rules.
+- `nestPrivateAccess=true` is private field access between nestmates **inside m.target**; it grants no extra permissions to the client.
+- `borrowedModuleMode=false` shows that a `Lookup` obtained via `privateLookupIn` from another module does not keep the `MODULE` flag, even though `opens` permitted obtaining the private lookup.
 
-## 5. Vì sao nestmate không tự mở tài nguyên của module đích?
+## 5. Why doesn't nestmate membership automatically open target module resources?
 
-Quan hệ **nest** do JVM dùng để kiểm tra quyền truy cập private member giữa các class cùng nest host. Nó không phải danh sách module được phép đọc resource.
+The **nest** relationship is used by the JVM to check private member access between classes sharing a nest host. It is not a list of modules permitted to read resources.
 
-Trong ví dụ, `Target.NestMember` truy cập private field `SECRET` của `Target` được, nhưng điều đó không làm `p.secret` mở cho `m.client`. Muốn module khác đọc một resource bị đóng gói, bạn vẫn phải thiết kế một trong các cơ chế rõ ràng sau:
+In the example, `Target.NestMember` can access `Target`'s private field `SECRET`, yet that does not open `p.secret` to `m.client`. To let another module read an encapsulated resource, you still have to design one of these explicit mechanisms:
 
-1. Khai báo `opens p.secret to m.client;` nếu thực sự muốn module client trực tiếp truy cập resource trong package đó và chấp nhận hệ quả mở package cho deep reflection.
-2. Cung cấp **public API có kiểm soát** bên trong module đích, ví dụ `Target.readClosedResource()`, chỉ trả dữ liệu mà ứng dụng chủ động cho phép.
-3. Đưa resource cần chia sẻ tới một thiết kế đóng gói phù hợp với chính sách API thay vì mở cả package kín chỉ để đọc một file.
+1. Declare `opens p.secret to m.client;` if you genuinely want the client module to directly access resources in that package and accept the consequence of opening the package for deep reflection.
+2. Provide a **controlled public API** inside the target module, such as `Target.readClosedResource()`, returning only the data the application intentionally allows.
+3. Place resources meant to be shared into a packaging structure aligned with your API policy rather than opening an entire private package just to read a single file.
 
-Hệ thống có thể có hidden class từ `MethodHandles.Lookup.defineHiddenClass(..., NESTMATE)` trong Java 15+. Hidden class này có quan hệ nestmate thích hợp và thuộc runtime package/module của lookup class. Điều đó **không cho phép một Lookup tùy ý của m.client tự trở thành thành viên module m.target**. Việc định nghĩa hidden class đòi hỏi quyền lookup phù hợp; `NESTMATE` điều khiển quan hệ nest, không xóa kiểm tra quyền module hay resource.
+A system may use hidden classes from `MethodHandles.Lookup.defineHiddenClass(..., NESTMATE)` in Java 15+. Such a hidden class has the appropriate nestmate relationship and belongs to the lookup class's runtime package/module. That **does not let an arbitrary Lookup in m.client make itself a member of module m.target**. Defining a hidden class requires appropriate lookup privileges; `NESTMATE` governs nest membership, without removing module or resource permission checks.
 
-### 5.1. `privateLookupIn` và giới hạn khi đi qua module
+### 5.1. `privateLookupIn` and boundaries when crossing modules
 
-`MethodHandles.privateLookupIn(Target.class, MethodHandles.lookup())` cần module client đọc module target **và** package target mở cho client, ngoài các điều kiện lookup access. Với `opens p.target to m.client;`, mã kiểm thử phía trên lấy được private lookup.
+`MethodHandles.privateLookupIn(Target.class, MethodHandles.lookup())` requires the client module to read the target module **and** the target package to be open to the client, in addition to lookup access conditions. With `opens p.target to m.client;`, the test code above obtains a private lookup.
 
-Tuy nhiên, khi caller/target thuộc **hai module khác nhau**, lookup trả về **không có `MODULE` mode**. Vì vậy không thể suy ra từ đó rằng nó là *full-privilege lookup* đủ cho `defineHiddenClass` bên trong module đích. Cũng đừng dùng quyền `privateLookupIn` để kết luận resource của mọi package ở module đích đã được mở.
+However, when the caller and target are in **two different modules**, the returned lookup **lacks the `MODULE` mode**. Thus you cannot infer from it that it is a *full-privilege lookup* sufficient for `defineHiddenClass` inside the target module. Nor should you use `privateLookupIn` access to conclude that resources in every package of the target module are open.
 
-Quyền truy cập private member, khả năng định nghĩa class runtime và khả năng đọc tệp resource là các hợp đồng API khác nhau. Cần kiểm tra **đúng phương thức được gọi và module của code đang gọi**.
+Private member access, runtime class definition capability, and reading resource files are distinct API contracts. Always check **the exact method being called and the module of the calling code**.
 
-## 6. Hướng thiết kế an toàn cho ứng dụng thực tế
+## 6. Safe design guidelines for real-world applications
 
-### 6.1. Ưu tiên API do module đích cung cấp khi không muốn mở package
+### 6.1. Prefer APIs provided by the target module when you do not want to open a package
 
-Nếu module đích cần cho client đọc một template cụ thể nhưng không muốn mở package, có thể chủ động cung cấp phương thức public:
+If the target module needs to let clients read a specific template without opening the package, it can explicitly provide a public method:
 
 ```java
-// Mã minh họa bên trong một class public thuộc module đích:
+// Illustrative code inside a public class belonging to the target module:
 public static String readTemplate() throws java.io.IOException {
     try (var in = Target.class.getResourceAsStream("message.txt")) {
         if (in == null) {
@@ -415,83 +415,83 @@ public static String readTemplate() throws java.io.IOException {
 }
 ```
 
-Phương thức nằm trong **module đích** nên có thể tìm resource của chính nó theo quy tắc module. Client chỉ gọi API đã export. Bạn có thể chủ động kiểm soát loại dữ liệu xuất, caching, xử lý lỗi, phân quyền ứng dụng và không vô tình mở package cho deep reflection. Đây là định hướng phù hợp khi package chứa thêm các cấu hình không nên tiết lộ.
+Because the method resides in the **target module**, it can locate its own resource under module rules. The client only calls the exported API. You retain control over exported data types, caching, error handling, and application-level authorization without accidentally opening the package to deep reflection. This is the right direction when a package also holds configurations that must not be exposed.
 
-### 6.2. Dữ liệu mật không nên được bảo vệ chỉ bằng resource encapsulation
+### 6.2. Sensitive data should not be protected solely by resource encapsulation
 
-JPMS là cơ chế module encapsulation và kiểm soát truy cập ở mức API/runtime; nó **không phải kho giữ bí mật**. Tệp được đóng gói trong JAR có thể bị đọc bằng công cụ quản lý tệp hoặc giải nén nếu người dùng có file. Không đóng gói mật khẩu, khóa riêng hay thông tin bí mật trong resource với kỳ vọng `opens` sẽ bảo vệ chúng tuyệt đối.
+JPMS is a module encapsulation and API/runtime access-control mechanism; it is **not a secret vault**. Files packaged in a JAR can be read using archive tools or extraction if someone possesses the file. Do not package passwords, private keys, or confidential secrets in resources expecting `opens` to protect them absolutely.
 
-### 6.3. Không dùng `--add-opens` như thiết kế mặc định
+### 6.3. Do not use `--add-opens` as a default design
 
-Khi debugging hoặc tích hợp thư viện đặc biệt, Java có thể được chạy với tùy chọn kiểu:
+During debugging or special library integration, Java can be launched with flags such as:
 
 ```bash
 java --add-opens m.target/p.target=m.client \
   --module-path out --module m.client/q.client.Client
 ```
 
-Đây là cách điều chỉnh quyền mở package cho tiến trình đang chạy, **không phải thay thế tốt cho hợp đồng module rõ ràng**. Với resource thông thường, việc mở có điều kiện cho `m.client` cũng không có nghĩa `ClassLoader.getResourceAsStream` sẽ tìm thấy file khi package không được mở **vô điều kiện**.
+This adjusts package-open permissions for a running process; it is **not a good substitute for an explicit module contract**. For ordinary resources, opening conditionally to `m.client` still does not make `ClassLoader.getResourceAsStream` find the file unless the package is opened **unconditionally**.
 
-Với ứng dụng production, ưu tiên module descriptor, API rõ ràng và bài kiểm thử phù hợp. Tránh mở package quá rộng chỉ để “làm cho resource được tìm thấy”.
+For production applications, prefer module descriptors, explicit APIs, and proper tests. Avoid opening packages overly broadly just to "make a resource discoverable."
 
-## 7. Cách chẩn đoán khi getResourceAsStream trả null
+## 7. How to diagnose when getResourceAsStream returns null
 
-Đừng coi `null` là lỗi quyền truy cập duy nhất. Hãy kiểm tra theo thứ tự:
+Do not assume `null` is solely a permission error. Check in order:
 
-1. **Tên resource:** `Module.getResourceAsStream` dùng đường dẫn tương đối từ gốc module, phân cách bằng `/`. `Class.getResourceAsStream` thêm package nếu không có `/` ở đầu.
-2. **Tài nguyên có nằm trong output không?** Kiểm tra quá trình copy resource từ `src` vào `out/m.target/...` hoặc đóng gói vào JAR.
-3. **Đang đọc từ đúng module đích không?** Với code modular, `Target.class.getModule()` đáng tin hơn việc đoán module qua class loader hay tên file.
-4. **Resource nằm trong package thật sự của module không?** Một đường dẫn trông giống tên package nhưng package không tồn tại có thể có quy tắc encapsulation khác.
-5. **Package có mở cho module gọi không?** Kiểm tra `target.isOpen("p.target", client)`; `isExported` không thay được `isOpen`.
-6. **Đang dùng API nào?** Với `ClassLoader.getResourceAsStream`, qualified opens vẫn không đủ cho resource thường trong package named module.
-7. **Dữ liệu dạng `.class` hay resource thông thường?** Có ngoại lệ `.class` ở lớp tìm resource nhưng không nên suy rộng thành quyền phản chiếu.
-8. **Có thêm lỗi đọc I/O không?** Nếu stream đã được mở, hãy dùng `try-with-resources` và xử lý `IOException`; đừng nuốt lỗi rồi báo sai rằng resource không tồn tại.
+1. **Resource name:** `Module.getResourceAsStream` uses a `/`-separated path relative to the module root. `Class.getResourceAsStream` prepends the package if there is no leading `/`.
+2. **Is the resource present in the output?** Verify the resource copy step from `src` to `out/m.target/...` or packaging into the JAR.
+3. **Are you reading from the right target module?** In modular code, `Target.class.getModule()` is more reliable than guessing the module from a class loader or filename.
+4. **Is the resource inside an actual package of the module?** A path resembling a package name where no package actually exists may follow different encapsulation rules.
+5. **Is the package open to the calling module?** Check `target.isOpen("p.target", client)`; `isExported` cannot substitute for `isOpen`.
+6. **Which API are you using?** With `ClassLoader.getResourceAsStream`, qualified opens are still not enough for ordinary resources in a named module's package.
+7. **Is the data a `.class` file or an ordinary resource?** The `.class` exception applies at resource lookup, yet should not be generalized into reflection permission.
+8. **Was there an I/O read error?** Once the stream is opened, use `try-with-resources` and handle `IOException`; do not swallow errors and falsely report that the resource is missing.
 
-### Bảng lỗi phổ biến
+### Common issues table
 
-| Lỗi | Lý do | Cách sửa |
+| Issue | Reason | Fix |
 | --- | --- | --- |
-| `import Target` chạy được, nhưng `message.txt` không thấy | `exports` không tự mở package cho resource | Cân nhắc `opens ... to ...` hoặc API đọc resource từ trong target |
-| `target.isExported(...) == true` nhưng stream vẫn null | Hai loại quyền khác nhau | Kiểm tra `isOpen(package, callerModule)` |
-| `Module.getResourceAsStream` đọc được nhưng `ClassLoader.getResourceAsStream` không | Package chỉ mở có điều kiện | Dùng API module-aware, không ép mở vô điều kiện khi không cần |
-| Resource nằm trong `src` nhưng không có khi chạy | Trình biên dịch không copy `.txt` | Cấu hình copy resource vào build output/JAR |
-| `Target.class.getResourceAsStream("p/target/message.txt")` trả null | Class API diễn giải đây là đường dẫn tương đối, thêm package lần nữa | Dùng `"message.txt"` hoặc `"/p/target/message.txt"` |
-| Tưởng thành viên cùng nest đồng nghĩa có quyền đọc mọi resource | Nest chỉ điều khiển private member access | Dùng đúng kiểm tra opens/API của module |
-| Dùng `privateLookupIn` để tự định nghĩa hidden class ở module khác | Lookup liên module mất `MODULE` mode | Định nghĩa class trong ngữ cảnh lookup có đủ quyền |
-| Mở cả module chỉ để đọc một file | Quyền mở rộng hơn mức cần thiết | Đề xuất public resource API hoặc mở package có điều kiện |
-| Di chuyển sang module path thì resource lookup đổi hành vi | Named module áp dụng encapsulation khác classpath | Kiểm thử trong cấu hình module path thật |
+| `import Target` works, but `message.txt` is not visible | `exports` does not open the package for resources | Consider `opens ... to ...` or an API reading the resource inside the target |
+| `target.isExported(...) == true` yet the stream is still null | Two different types of permission | Check `isOpen(package, callerModule)` |
+| `Module.getResourceAsStream` can read it, but `ClassLoader.getResourceAsStream` cannot | Package is only conditionally open | Use a module-aware API; avoid forcing unconditional opens needlessly |
+| Resource exists in `src` yet is missing at runtime | The compiler does not copy `.txt` files | Configure copying resources to the build output/JAR |
+| `Target.class.getResourceAsStream("p/target/message.txt")` returns null | The Class API treats this as a relative path and prepends the package again | Use `"message.txt"` or `"/p/target/message.txt"` |
+| Assuming nestmates can read all resources | Nests control only private member access | Use proper module `opens`/API checks |
+| Using `privateLookupIn` to define a hidden class in another module | Cross-module lookup loses the `MODULE` mode | Define the class in a lookup context with sufficient privileges |
+| Opening an entire module just to read one file | Overly broad permissions | Expose a public resource API or conditionally open the package |
+| Switching to the module path changes resource lookup behavior | Named modules enforce encapsulation unlike the classpath | Test under a real module-path configuration |
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-check exercises
 
-**Bài 1.** Module `m.target` khai báo `exports p.target;`; module `m.client` khai báo `requires m.target;`. Có chắc `Module.getResourceAsStream("p/target/config.json")` từ client trả stream không?
+**Exercise 1.** Module `m.target` declares `exports p.target;`; module `m.client` declares `requires m.target;`. Is `Module.getResourceAsStream("p/target/config.json")` from the client guaranteed to return a stream?
 
-**Đáp án:** Không. Nếu `p.target` là package của module đích, một resource `.json` ở đó cần package mở cho caller; `exports` không tự đủ. Ngoài ra file phải tồn tại trong build output.
+**Answer:** No. If `p.target` is a package of the target module, a `.json` resource there requires the package to be open to the caller; `exports` alone is not enough. In addition, the file must exist in the build output.
 
-**Bài 2.** Package được khai báo `opens p.target to m.client;`. Vì sao `ClassLoader.getResourceAsStream("p/target/config.json")` vẫn có thể không tìm thấy?
+**Exercise 2.** The package is declared `opens p.target to m.client;`. Why might `ClassLoader.getResourceAsStream("p/target/config.json")` still fail to find it?
 
-**Đáp án:** Với resource thông thường nằm trong package named module, phương thức `ClassLoader` yêu cầu package **opened unconditionally**; qualified opens chỉ mở cho module được chỉ định.
+**Answer:** For an ordinary resource inside a named module's package, the `ClassLoader` method requires the package to be **opened unconditionally**; a qualified open only opens it to the named module.
 
-**Bài 3.** Tại sao code gọi `Target.readClosedResource()` từ client vẫn nhận dữ liệu, dù `p.secret` không mở cho client?
+**Exercise 3.** Why does calling `Target.readClosedResource()` from the client still return data, even though `p.secret` is not open to the client?
 
-**Đáp án:** Lệnh đọc resource thật sự chạy **bên trong m.target**, nơi target có thể đọc dữ liệu của chính mình; client chỉ gọi public method được phép. Đây là quyết định API của module đích, không phải client vượt encapsulation.
+**Answer:** The actual resource read runs **inside m.target**, where the target can read its own data; the client only calls a permitted public method. This is an API decision of the target module, not the client bypassing encapsulation.
 
-**Bài 4.** `Target.NestMember` truy cập private field `SECRET` được. Điều đó có cho client đọc `p/secret/private.txt` không?
+**Exercise 4.** `Target.NestMember` can access the private field `SECRET`. Does that let the client read `p/secret/private.txt`?
 
-**Đáp án:** Không. Nestmate access liên quan tới private member của class cùng nest, không thay thế quy tắc resource encapsulation của JPMS.
+**Answer:** No. Nestmate access concerns private members of classes in the same nest; it does not replace JPMS resource encapsulation rules.
 
-**Bài 5.** Một resource mang tên `p/secret/Marker.class` trong named module có chịu cùng quy tắc encapsulation như `p/secret/private.txt` không?
+**Exercise 5.** Does a resource named `p/secret/Marker.class` in a named module follow the same encapsulation rules as `p/secret/private.txt`?
 
-**Đáp án:** Không theo quy tắc `Module.getResourceAsStream`: tên kết thúc bằng `.class` là trường hợp ngoại lệ không bị encapsulated tại bước tìm resource; điều này không đồng nghĩa code có quyền gọi hoặc phản chiếu tùy ý lên class ấy.
+**Answer:** Not under `Module.getResourceAsStream`: names ending in `.class` are an exception that are not encapsulated at resource lookup time; this does not mean code has permission to invoke or reflect on that class arbitrarily.
 
-## Ghi nhớ
+## Key takeaways
 
-Khả năng truy cập tài nguyên thuộc **module đích** không chỉ dựa vào `requires` hay `exports`. Với resource thường ở một package thật sự của named module, **module đích cần mở package cho module gọi**, trừ khi code đọc thực sự chạy trong module đích hoặc áp dụng ngoại lệ resource theo đặc tả. `Module.getResourceAsStream` và `Class.getResourceAsStream` có thể tôn trọng *qualified opens*, trong khi `ClassLoader.getResourceAsStream` cần *unconditional opens* đối với resource thường trong package. Quan hệ nestmate và quyền `Lookup` điều khiển truy cập thành viên/class runtime, **không tự vượt qua** quyền truy cập tài nguyên của JPMS.
+Accessibility of **target module resources** does not depend solely on `requires` or `exports`. For an ordinary resource in an actual package of a named module, **the target module must open the package to the calling module**, unless the reading code actually executes inside the target module or a resource exception in the specification applies. `Module.getResourceAsStream` and `Class.getResourceAsStream` can honor *qualified opens*, whereas `ClassLoader.getResourceAsStream` requires *unconditional opens* for ordinary resources in a package. Nestmate relationships and `Lookup` privileges govern member/runtime-class access and **do not automatically bypass** JPMS resource access controls.
 
-### Tài liệu chính thức còn áp dụng
+### Still-applicable official documentation
 
 - [Java SE 17 — Module: getResourceAsStream, isOpen, isExported](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Module.html)
 - [Java SE 17 — Class: getResourceAsStream, getModule, isNestmateOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html)
-- [Java SE 17 — ClassLoader: getResourceAsStream và quy tắc opened unconditionally](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html)
-- [Java SE 17 — MethodHandles, privateLookupIn và lookup modes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html)
+- [Java SE 17 — ClassLoader: getResourceAsStream and opened unconditionally rules](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html)
+- [Java SE 17 — MethodHandles, privateLookupIn, and lookup modes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html)
 - [Java Language Specification — Module Declarations, §7.7](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html#jls-7.7)
 - [JEP 371 — Hidden Classes (Java 15)](https://openjdk.org/jeps/371)

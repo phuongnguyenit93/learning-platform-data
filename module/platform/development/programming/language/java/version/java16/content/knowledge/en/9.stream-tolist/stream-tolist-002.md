@@ -1,14 +1,14 @@
-# Encounter order của danh sách kết quả với nguồn có thứ tự
+# Encounter Order of the Resulting List with Ordered Sources
 
-`Stream.toList()` thu các phần tử của pipeline thành một `List`. Nếu stream có **encounter order** (thứ tự gặp phần tử), danh sách kết quả giữ đúng thứ tự đó. Phương thức không tự sắp xếp phần tử theo giá trị, thời gian hay một tiêu chí nghiệp vụ nào; nó phản ánh thứ tự mà pipeline quy định.
+`Stream.toList()` collects the elements of a pipeline into a `List`. If the stream has an **encounter order**, the resulting list preserves that exact order. The method does not automatically sort elements by value, time, or any business criterion; it reflects the order defined by the pipeline.
 
-Điều này đặc biệt hữu ích khi kết quả cần giữ thứ tự ban đầu của dữ liệu, chẳng hạn danh sách công việc theo thứ tự ưu tiên đã có, các dòng trong tệp, hoặc các bản ghi theo thứ tự xuất hiện. Muốn có thứ tự khác, hãy định nghĩa thứ tự đó rõ ràng trong pipeline.
+This is especially useful when the result needs to preserve the original order of the data, such as a task list in its existing priority order, lines in a file, or records in their order of appearance. If you want a different order, define that order explicitly in the pipeline.
 
-## 1. Encounter order là gì?
+## 1. What is encounter order?
 
-Encounter order là thứ tự mà một stream có quy định khi duyệt các phần tử. Thứ tự này phụ thuộc vào nguồn dữ liệu và các intermediate operation đã áp dụng.
+Encounter order is the order a stream defines when traversing elements. This order depends on the data source and the intermediate operations applied.
 
-Ví dụ, một `List` có thứ tự phần tử `["B", "A", "C", "D"]`. Khi dùng `filter` để bỏ `C` rồi `map` để chuyển chữ thành chữ thường, các phần tử còn lại vẫn xuất hiện theo thứ tự tương đối ban đầu:
+For example, a `List` has elements in the order `["B", "A", "C", "D"]`. When using `filter` to remove `C` and then `map` to convert letters to lowercase, the remaining elements still appear in their original relative order:
 
 ```java
 import java.util.List;
@@ -22,23 +22,23 @@ System.out.println(result);
 // [b, a, d]
 ```
 
-`toList()` giữ thứ tự `b`, `a`, `d`. Nó không tự đổi thành `[a, b, d]`; muốn sắp xếp theo chữ cái, cần gọi `sorted()`.
+`toList()` preserves the order `b`, `a`, `d`. It does not automatically change it to `[a, b, d]`; to sort alphabetically, you need to call `sorted()`.
 
-## 2. Nguồn nào có encounter order?
+## 2. Which sources have an encounter order?
 
-Không phải mọi stream đều có thứ tự được bảo đảm. Hãy xem loại collection hoặc nguồn dữ liệu trước khi dựa vào vị trí của phần tử trong kết quả.
+Not every stream has a guaranteed order. Check the type of collection or data source before relying on element positions in the result.
 
-| Nguồn stream | Encounter order | Ý nghĩa khi gọi `toList()` |
+| Stream source | Encounter order | Meaning when calling `toList()` |
 | --- | --- | --- |
-| `List` hoặc mảng | Có | Giữ thứ tự phần tử trong list hoặc mảng. |
-| `LinkedHashSet` | Có | Giữ thứ tự duyệt, thường tương ứng thứ tự thêm phần tử. |
-| `TreeSet` | Có | Giữ thứ tự duyệt theo natural order hoặc comparator của set. |
-| `HashSet` | Không được bảo đảm | Không dựa vào thứ tự cụ thể của danh sách kết quả. |
-| `HashMap.entrySet()` hoặc `Map.of(...).entrySet()` | Không được bảo đảm | Thứ tự duyệt entry không phải hợp đồng để dựa vào. |
-| `Stream.iterate(...)` | Có | Giữ thứ tự sinh ra từ seed và hàm kế tiếp. |
-| `Stream.generate(...)` | Không | Không có encounter order được xác định. |
+| `List` or array | Yes | Preserves the order of elements in the list or array. |
+| `LinkedHashSet` | Yes | Preserves iteration order, typically matching insertion order. |
+| `TreeSet` | Yes | Preserves iteration order according to natural order or the set's comparator. |
+| `HashSet` | Not guaranteed | Do not rely on a specific order of the resulting list. |
+| `HashMap.entrySet()` or `Map.of(...).entrySet()` | Not guaranteed | Entry iteration order is not a contract to rely on. |
+| `Stream.iterate(...)` | Yes | Preserves the generation order from the seed and the next-element function. |
+| `Stream.generate(...)` | No | No defined encounter order. |
 
-Ví dụ với `LinkedHashSet`, thứ tự duyệt được giữ khi chuyển sang list:
+For example, with `LinkedHashSet`, iteration order is preserved when converting to a list:
 
 ```java
 import java.util.LinkedHashSet;
@@ -46,33 +46,33 @@ import java.util.List;
 import java.util.Set;
 
 Set<String> steps = new LinkedHashSet<>();
-steps.add("Nhận yêu cầu");
-steps.add("Xử lý dữ liệu");
-steps.add("Trả kết quả");
+steps.add("Receive request");
+steps.add("Process data");
+steps.add("Return result");
 
 List<String> workflow = steps.stream().toList();
 System.out.println(workflow);
-// [Nhận yêu cầu, Xử lý dữ liệu, Trả kết quả]
+// [Receive request, Process data, Return result]
 ```
 
-Ngược lại, `HashSet` không cam kết thứ tự duyệt. Một lần chạy có thể tình cờ cho ra một thứ tự dễ đoán, nhưng chương trình không được coi thứ tự đó là hợp đồng ổn định.
+Conversely, `HashSet` does not guarantee iteration order. One run may happen to produce a predictable order, but the program must not treat that order as a stable contract.
 
-## 3. Các operation ảnh hưởng đến encounter order
+## 3. Operations that affect encounter order
 
-Các intermediate operation có thể giữ nguyên, áp đặt hoặc loại bỏ encounter order. Những hành vi thường gặp:
+Intermediate operations can preserve, impose, or remove encounter order. Common behaviors include:
 
-| Operation | Ảnh hưởng đến thứ tự |
+| Operation | Effect on order |
 | --- | --- |
-| `filter(...)` | Giữ thứ tự tương đối của các phần tử vượt qua điều kiện. |
-| `map(...)` | Giữ vị trí tương đối; thay đổi giá trị hoặc kiểu phần tử, không tự sắp xếp. |
-| `flatMap(...)` | Giữ thứ tự các phần tử nguồn bên ngoài; trong mỗi nhóm, thứ tự phụ thuộc encounter order của stream con nếu có. |
-| `distinct()` | Với stream có thứ tự, giữ phần tử xuất hiện đầu tiên trong mỗi nhóm phần tử trùng nhau. |
-| `sorted()` | Áp đặt thứ tự theo natural order hoặc comparator được cung cấp. Với stream có thứ tự, phép sắp xếp là stable. |
-| `unordered()` | Loại bỏ ràng buộc encounter order của stream. |
+| `filter(...)` | Preserves the relative order of elements that pass the condition. |
+| `map(...)` | Preserves relative positions; transforms element values or types without sorting. |
+| `flatMap(...)` | Preserves the order of the outer source elements; within each group, order depends on the sub-stream's encounter order if any. |
+| `distinct()` | For an ordered stream, retains the first occurrence in each group of duplicate elements. |
+| `sorted()` | Imposes order according to natural order or the provided comparator. For an ordered stream, the sort is stable. |
+| `unordered()` | Removes the stream's encounter order constraint. |
 
-### Sắp xếp theo quy tắc nghiệp vụ
+### Sorting by business rules
 
-Nếu cần danh sách theo một tiêu chí cụ thể, hãy biểu diễn tiêu chí bằng `Comparator`. Ví dụ sau xếp công việc theo độ ưu tiên giảm dần, sau đó theo mã công việc tăng dần để phân định các trường hợp cùng độ ưu tiên:
+If you need a list ordered by a specific criterion, express that criterion with a `Comparator`. The following example sorts tasks by descending priority, then by ascending task code to break ties for equal priorities:
 
 ```java
 import java.util.Comparator;
@@ -98,11 +98,11 @@ System.out.println(orderedTasks);
 //  Task[code=CV-03, priority=2], Task[code=CV-04, priority=1]]
 ```
 
-`sorted()` là stateful intermediate operation: nó cần xem các phần tử để xác định thứ tự trước khi phát kết quả. Với stream có thứ tự, sort stable nghĩa là nếu comparator xem hai phần tử là bằng nhau, thứ tự tương đối ban đầu của chúng được giữ. Trong ví dụ trên, `thenComparing(Task::code)` tạo thêm tiêu chí phân định rõ ràng, giúp kết quả không phụ thuộc thứ tự nguồn khi hai công việc có cùng priority.
+`sorted()` is a stateful intermediate operation: it needs to inspect the elements to determine the order before emitting results. For an ordered stream, a stable sort means that if the comparator treats two elements as equal, their original relative order is preserved. In the example above, `thenComparing(Task::code)` adds an explicit tie-breaker, preventing the result from depending on source order when two tasks share the same priority.
 
-## 4. Encounter order trong parallel stream
+## 4. Encounter order in parallel streams
 
-Chuyển một stream có thứ tự sang parallel stream không tự loại bỏ encounter order. Khi pipeline vẫn có ràng buộc thứ tự, `toList()` tiếp tục tạo danh sách theo thứ tự đó, dù các phần tử có thể được xử lý ở những thread khác nhau.
+Converting an ordered stream to a parallel stream does not automatically discard encounter order. As long as the pipeline retains an ordering constraint, `toList()` continues to build the list in that order, even though elements may be processed on different threads.
 
 ```java
 import java.util.List;
@@ -115,9 +115,9 @@ System.out.println(doubled);
 // [2, 4, 6, 8, 10]
 ```
 
-Thứ tự xử lý và thứ tự kết quả là hai khái niệm khác nhau. Một phần tử có thể được xử lý trước phần tử đứng trước nó trong nguồn, nhưng `toList()` vẫn sắp kết quả theo encounter order đã được bảo đảm.
+Processing order and result order are two different concepts. One element may be processed before an element that precedes it in the source, yet `toList()` still assembles the result according to the guaranteed encounter order.
 
-Điều này không có nghĩa mọi terminal operation đều giữ thứ tự. Với parallel stream, `forEach()` không bảo đảm thực hiện action theo encounter order. Nếu cần thực hiện action lần lượt theo thứ tự nguồn, dùng `forEachOrdered()`:
+This does not mean every terminal operation preserves order. With a parallel stream, `forEach()` does not guarantee executing the action in encounter order. If you need to execute the action sequentially in source order, use `forEachOrdered()`:
 
 ```java
 import java.util.List;
@@ -125,17 +125,17 @@ import java.util.List;
 List<Integer> numbers = List.of(1, 2, 3, 4, 5);
 
 numbers.parallelStream().forEach(System.out::println);
-// Không bảo đảm thứ tự dòng được in.
+// Print order of lines is not guaranteed.
 
 numbers.parallelStream().forEachOrdered(System.out::println);
-// Bảo đảm in theo thứ tự 1, 2, 3, 4, 5.
+// Guaranteed to print in order 1, 2, 3, 4, 5.
 ```
 
-`forEachOrdered()` có thể hạn chế mức độ song song vì action phải được thực hiện theo thứ tự. Với thao tác chỉ thu kết quả thành danh sách, hãy dùng `toList()` và để pipeline giữ encounter order khi nghiệp vụ yêu cầu.
+`forEachOrdered()` can limit parallelism because the action must run in order. For operations that only collect results into a list, use `toList()` and let the pipeline preserve encounter order when business logic requires it.
 
-## 5. Khi nào nên dùng `unordered()`?
+## 5. When should you use `unordered()`?
 
-`unordered()` trả về một stream không còn ràng buộc encounter order. Phương thức này **không xáo trộn dữ liệu** và cũng không hứa rằng thứ tự kết quả sẽ thay đổi. Nó cho phép implementation lựa chọn cách xử lý không cần duy trì thứ tự, có thể hữu ích với một số pipeline song song hoặc operation có trạng thái như `distinct()`.
+`unordered()` returns a stream that no longer has an encounter order constraint. This method **does not shuffle data** and does not promise that the result order will change. It allows the implementation to choose a processing strategy that does not maintain order, which can be useful for certain parallel pipelines or stateful operations like `distinct()`.
 
 ```java
 import java.util.List;
@@ -145,14 +145,14 @@ List<Integer> selected = List.of(8, 3, 6, 1, 4, 9).parallelStream()
     .filter(number -> number % 2 == 0)
     .toList();
 
-// Không được giả định kết quả luôn là [8, 6, 4].
+// Do not assume the result is always [8, 6, 4].
 ```
 
-Chỉ gọi `unordered()` khi logic chương trình không phụ thuộc thứ tự. Nếu kết quả cần được trình bày theo thứ tự xác định, hãy giữ encounter order hoặc áp đặt thứ tự bằng `sorted(...)` trước `toList()`.
+Call `unordered()` only when program logic does not depend on order. If the result must be presented in a deterministic order, preserve encounter order or impose an order with `sorted(...)` before `toList()`.
 
-## 6. Tạo thứ tự rõ ràng từ nguồn không có thứ tự
+## 6. Creating an explicit order from an unordered source
 
-Khi dữ liệu đến từ nguồn không có encounter order nhưng giao diện hoặc nghiệp vụ cần kết quả ổn định, hãy sắp xếp theo một khóa xác định. Ví dụ, `Map.of(...)` không cung cấp thứ tự duyệt để chương trình dựa vào; có thể sắp xếp entry theo key trước khi thu thập:
+When data comes from an unordered source but the UI or business logic needs a stable result, sort by a deterministic key. For example, `Map.of(...)` does not provide an iteration order to rely on; you can sort entries by key before collecting:
 
 ```java
 import java.util.List;
@@ -173,20 +173,20 @@ System.out.println(names);
 // [An, Bình, Chi]
 ```
 
-Nếu nhiều phần tử có cùng khóa sắp xếp, hãy thêm tiêu chí phụ bằng `thenComparing(...)` để quy định rõ thứ tự giữa chúng. Điều này đặc biệt quan trọng khi kết quả được dùng để hiển thị, xuất báo cáo, so sánh snapshot hoặc tạo dữ liệu cần lặp lại ổn định.
+If multiple elements share the same sort key, add a secondary criterion with `thenComparing(...)` to define the order between them clearly. This is especially important when the result is used for display, exporting reports, comparing snapshots, or generating data that must repeat consistently.
 
-## 7. Checklist khi dùng `Stream.toList()`
+## 7. Checklist when using `Stream.toList()`
 
-- Xác định nguồn có encounter order hay không trước khi dựa vào vị trí phần tử.
-- Nhớ rằng `toList()` giữ encounter order nếu stream có thứ tự; nó không tự sắp xếp.
-- Kiểm tra pipeline có gọi `unordered()` hay operation nào thay đổi thứ tự hay không.
-- Với nguồn không có thứ tự, dùng `sorted(...)` nếu cần kết quả xác định.
-- Không nhầm thứ tự xử lý trong parallel stream với thứ tự phần tử trong danh sách kết quả.
-- Không dùng `forEach()` nếu action bắt buộc phải chạy theo encounter order; cân nhắc `forEachOrdered()` khi thực sự cần thứ tự cho side effect.
+- Determine whether the source has an encounter order before relying on element positions.
+- Remember that `toList()` preserves encounter order if the stream is ordered; it does not sort automatically.
+- Check whether the pipeline calls `unordered()` or any operation that alters order.
+- For unordered sources, use `sorted(...)` if a deterministic result is needed.
+- Do not confuse processing order in a parallel stream with element order in the resulting list.
+- Do not use `forEach()` if the action must run in encounter order; consider `forEachOrdered()` when order is genuinely required for side effects.
 
-`Stream.toList()` có từ Java 16 và vẫn là API chuẩn trong Java hiện đại. Khi hiểu encounter order, bạn có thể dự đoán chính xác thứ tự kết quả, tránh phụ thuộc vào hành vi tình cờ của collection và chủ động cân bằng giữa yêu cầu thứ tự với hiệu năng xử lý song song.
+`Stream.toList()` has been available since Java 16 and remains the standard API in modern Java. Once you understand encounter order, you can accurately predict result ordering, avoid depending on incidental collection behavior, and deliberately balance ordering requirements against parallel processing performance.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [Package java.util.stream – Ordering, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html#Ordering)

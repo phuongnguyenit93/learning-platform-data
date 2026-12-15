@@ -1,89 +1,89 @@
-# Mục đích của javac --release
+# Purpose of javac --release
 
-Tùy chọn **--release** của **javac** giúp biên dịch mã nguồn bằng một JDK mới nhưng giới hạn kết quả theo một phiên bản Java SE được chọn. Nó kết hợp ba yêu cầu trong cùng một lựa chọn: quy tắc ngôn ngữ Java, định dạng bytecode và tập API công khai được hỗ trợ của phiên bản đích.
+The **--release** option of **javac** enables compiling source code with a newer JDK while constraining the output to a selected Java SE version. It combines three requirements into a single option: Java language rules, bytecode format, and the supported public API surface of the target version.
 
-Ví dụ, dùng JDK 24 để biên dịch ứng dụng cho Java 17:
+For example, using JDK 24 to compile an application for Java 17:
 
 ~~~bash
 javac --release 17 -d out src/Main.java
 ~~~
 
-Compiler sẽ kiểm tra cú pháp theo Java 17, tạo class file phù hợp Java 17 và chỉ cho phép dùng các API Java SE có trong phiên bản 17. Đây là mục đích quan trọng nhất của **--release**: giúp phát hiện sớm việc vô tình dùng cú pháp hoặc API mới hơn phiên bản Java mà ứng dụng cam kết hỗ trợ.
+The compiler checks syntax according to Java 17, generates Java 17-compatible class files, and permits only Java SE APIs present in version 17. This is the primary purpose of **--release**: catching accidental use of syntax or APIs newer than the Java version the application commits to support.
 
-## 1. Vấn đề khi chỉ dùng -source và -target
+## 1. The Problem When Using Only -source and -target
 
-Trước khi có **--release**, nhiều dự án dùng hai tùy chọn:
+Before **--release**, many projects used two options:
 
-- **-source**: chọn phiên bản cú pháp/ngôn ngữ Java mà compiler chấp nhận.
-- **-target**: chọn phiên bản bytecode/class file được tạo ra.
+- **-source**: selects the Java syntax/language version accepted by the compiler.
+- **-target**: selects the bytecode/class-file version generated.
 
-Ví dụ:
+For example:
 
 ~~~bash
 javac -source 11 -target 11 -d out src/Main.java
 ~~~
 
-Hai tùy chọn này không tự giới hạn tập API mà compiler nhìn thấy. Nếu compiler đang chạy trên JDK 24, mã có thể tham chiếu một method chỉ xuất hiện từ Java 15 nhưng vẫn tạo class file mang phiên bản Java 11. Class đó có thể biên dịch thành công nhưng gặp **NoSuchMethodError** khi chạy trên Java 11.
+These two options do not by themselves restrict the API set visible to the compiler. If the compiler runs on JDK 24, code can reference a method introduced in Java 15 while still producing a class file stamped with the Java 11 version. That class may compile successfully yet throw **NoSuchMethodError** when executed on Java 11.
 
-Đây là khoảng cách giữa bytecode compatibility và API compatibility. Class file có phiên bản cũ không có nghĩa mọi API mà nó gọi đều tồn tại trên runtime cũ.
+This is the gap between bytecode compatibility and API compatibility. An older class-file version does not mean every API it calls exists on the older runtime.
 
-JDK 24.0.2 đã kiểm chứng khác biệt này:
+JDK 24.0.2 verified this difference:
 
-- **-source 11 -target 11** vẫn biên dịch được ví dụ dùng **String.stripIndent()**, kèm cảnh báo về system modules.
-- **--release 11** từ chối cùng mã nguồn vì API đó chưa có trong Java 11.
+- **-source 11 -target 11** still compiles an example using **String.stripIndent()**, accompanied by a warning about system modules.
+- **--release 11** rejects the same source code because that API did not exist in Java 11.
 
-Vì vậy, khi build bằng JDK mới cho một Java release cũ hơn, **--release** thường là lựa chọn phù hợp hơn.
+Therefore, when building with a newer JDK for an older Java release, **--release** is usually the better choice.
 
-## 2. --release kiểm soát những gì?
+## 2. What Does --release Control?
 
-Khi chạy:
+When running:
 
 ~~~bash
 javac --release 17 ...
 ~~~
 
-compiler áp dụng đồng thời ba lớp kiểm tra:
+the compiler applies three checks simultaneously:
 
-| Thành phần | Điều được giới hạn |
+| Component | What Is Restricted |
 |---|---|
-| Source language | Cú pháp và tính năng ngôn ngữ được phép trong Java 17 |
-| Target class file | Bytecode được tạo có định dạng tương thích Java 17 |
-| Platform API | Chỉ các API công khai, được hỗ trợ của Java SE 17 được phép tham chiếu |
+| Source language | Syntax and language features permitted in Java 17 |
+| Target class file | Bytecode generated in a Java 17-compatible format |
+| Platform API | Only public, supported APIs of Java SE 17 are permitted to be referenced |
 
-Ba giới hạn này bổ sung cho nhau. Nếu chỉ giới hạn source language, compiler vẫn có thể nhìn thấy API mới. Nếu chỉ giới hạn target bytecode, class file có thể chứa tham chiếu tới method runtime cũ không có.
+These three restrictions complement one another. Restricting only the source language still leaves newer APIs visible to the compiler. Restricting only the target bytecode allows class files to contain references to methods missing on the older runtime.
 
-**--release** được giới thiệu từ JDK 9 để cung cấp cách biên dịch đa phiên bản đáng tin cậy hơn. Nó hữu ích cho ứng dụng cần chạy trên một Java release thấp hơn JDK đang dùng để build, cũng như thư viện muốn công bố rõ phiên bản Java tối thiểu được hỗ trợ.
+**--release** was introduced in JDK 9 to provide a more reliable way to perform cross-version compilation. It is useful for applications that must run on a Java release lower than the JDK used to build them, as well as for libraries that want to declare a clear minimum supported Java version.
 
-## 3. Khác nhau giữa --release, --source và --target
+## 3. Differences Among --release, --source, and --target
 
-| Tùy chọn | Cú pháp/ngôn ngữ | Phiên bản bytecode | Tập API nền tảng |
+| Option | Syntax / Language | Bytecode Version | Platform API Set |
 |---|---:|---:|---:|
-| **--source 17** | Java 17 | Theo target mặc định nếu không chỉ định riêng | API của JDK đang chạy compiler |
-| **--target 17** | Theo source mặc định nếu không chỉ định riêng | Java 17 | API của JDK đang chạy compiler |
-| **-source 17 -target 17** | Java 17 | Java 17 | API của JDK đang chạy compiler |
-| **--release 17** | Java 17 | Java 17 | API công khai, được hỗ trợ của Java SE 17 |
+| **--source 17** | Java 17 | Default target if unspecified | APIs of the JDK running the compiler |
+| **--target 17** | Default source if unspecified | Java 17 | APIs of the JDK running the compiler |
+| **-source 17 -target 17** | Java 17 | Java 17 | APIs of the JDK running the compiler |
+| **--release 17** | Java 17 | Java 17 | Public, supported APIs of Java SE 17 |
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- **--source** và **--target** vẫn là các tùy chọn hợp lệ khi cần kiểm soát riêng từng chiều.
-- Dùng riêng **-source/-target** không bảo đảm API tương thích với runtime đích.
-- **--release N** gói cả ba mục tiêu vào một lựa chọn và tránh phải tự cấu hình API boot/platform tương ứng.
-- Không kết hợp **--release** với **--source** hoặc **--target** trong cùng lệnh.
-- Không dùng **--release** như một cách chọn JDK cài đặt. Compiler vẫn là compiler của JDK đang chạy.
+- **--source** and **--target** remain valid options when individual dimensions need separate control.
+- Using **-source/-target** alone does not guarantee API compatibility with the target runtime.
+- **--release N** bundles all three goals into a single option and avoids manual configuration of the corresponding boot/platform APIs.
+- Do not combine **--release** with **--source** or **--target** in the same command.
+- Do not treat **--release** as a way to switch installed JDKs. The compiler is still the compiler of the running JDK.
 
-Trên JDK 24, danh sách release mà compiler hỗ trợ được hiển thị bằng:
+On JDK 24, the list of releases supported by the compiler is displayed with:
 
 ~~~bash
 javac --help
 ~~~
 
-Danh sách thay đổi theo phiên bản JDK. JDK 24.0.2 hỗ trợ **--release 8** đến **--release 24**. Không giả định mọi compiler đều hỗ trợ mọi release lịch sử; hãy xem danh sách của chính compiler trong build environment.
+The list varies by JDK version. JDK 24.0.2 supports **--release 8** through **--release 24**. Do not assume every compiler supports every historical release; check the list reported by the compiler in your build environment.
 
-## 4. Ví dụ: biên dịch cho Java 17 bằng JDK 24
+## 4. Example: Compiling for Java 17 Using JDK 24
 
-Giả sử dự án cần chạy từ Java 17 trở lên, nhưng máy build đã cài JDK 24.
+Suppose a project must run on Java 17 or later, while the build machine has JDK 24 installed.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 project/
@@ -92,7 +92,7 @@ project/
   out/
 ~~~
 
-**Tệp src/ApiLevel.java:**
+**File src/ApiLevel.java:**
 
 ~~~java
 public final class ApiLevel {
@@ -103,15 +103,15 @@ public final class ApiLevel {
 }
 ~~~
 
-Method **String.stripIndent()** có từ Java 15. Do đó, API này tồn tại trong Java 17 nhưng không tồn tại trong Java 11.
+The **String.stripIndent()** method has existed since Java 15. Thus, this API exists in Java 17 but does not exist in Java 11.
 
-Biên dịch bằng JDK 24, giới hạn ở Java 17:
+Compile with JDK 24, targeting Java 17:
 
 ~~~bash
 javac --release 17 -d out src/ApiLevel.java
 ~~~
 
-Chạy bằng runtime JDK 24:
+Run using the JDK 24 runtime:
 
 ~~~bash
 java -cp out ApiLevel
@@ -123,15 +123,15 @@ Output:
 Java 17
 ~~~
 
-Lệnh biên dịch thành công vì cú pháp và API đều nằm trong phạm vi Java 17. Việc chạy trên JDK 24 cho thấy class file Java 17 vẫn chạy được trên runtime mới hơn tương thích.
+The compilation succeeds because both the syntax and the API fall within Java 17. Running on JDK 24 demonstrates that Java 17 class files still run on a compatible newer runtime.
 
-Kiểm tra phiên bản class file:
+Inspect the class-file version:
 
 ~~~bash
 javap -verbose -classpath out ApiLevel
 ~~~
 
-Phần đầu output có:
+The top of the output shows:
 
 ~~~text
 public final class ApiLevel
@@ -139,17 +139,17 @@ public final class ApiLevel
   major version: 61
 ~~~
 
-Major version **61** tương ứng class file Java 17.
+Major version **61** corresponds to the Java 17 class-file format.
 
-## 5. Ví dụ: --release phát hiện API mới hơn phiên bản đích
+## 5. Example: --release Detects APIs Newer Than the Target Version
 
-Giữ nguyên tệp **ApiLevel.java**, thử biên dịch cho Java 11:
+Keeping **ApiLevel.java** unchanged, try compiling for Java 11:
 
 ~~~bash
 javac --release 11 -d out11 src/ApiLevel.java
 ~~~
 
-Compiler báo lỗi tương tự:
+The compiler reports an error similar to:
 
 ~~~text
 error: cannot find symbol
@@ -159,36 +159,36 @@ error: cannot find symbol
   location: variable text of type String
 ~~~
 
-Đây là kết quả mong muốn. Compiler đang kiểm tra chương trình như thể chỉ có API Java 11, nên không cho phép dùng method được thêm từ Java 15.
+This is the expected result. The compiler checks the program as if only Java 11 APIs were available, so it disallows using a method added in Java 15.
 
-Nếu thay lệnh bằng:
+If you replace the command with:
 
 ~~~bash
 javac -source 11 -target 11 -d out11 src/ApiLevel.java
 ~~~
 
-JDK 24 có thể biên dịch thành công vì compiler vẫn nhìn thấy API của JDK 24. Điều đó không chứng minh class chạy được trên Java 11; runtime Java 11 không có **String.stripIndent()** và có thể ném **NoSuchMethodError** khi thực thi dòng lệnh đó.
+JDK 24 can compile it successfully because the compiler still sees JDK 24 APIs. That does not prove the class can run on Java 11; the Java 11 runtime lacks **String.stripIndent()** and may throw **NoSuchMethodError** when executing that statement.
 
-Không nên dựa vào việc hạ class-file version để suy ra API compatibility. Hãy dùng **--release** để compiler kiểm tra cả hai.
+Do not rely on lowering the class-file version to infer API compatibility. Use **--release** so the compiler checks both.
 
-## 6. API nào được phép dùng khi chọn một release?
+## 6. Which APIs Are Allowed When Selecting a Release?
 
-Khi chọn **--release N**, compiler kiểm tra các API công khai và được hỗ trợ của Java SE release N. Các chi tiết triển khai nội bộ của JDK không trở thành API hợp lệ chỉ vì chúng có mặt trong JDK đang cài.
+When selecting **--release N**, the compiler checks against the public, supported APIs of Java SE release N. Internal implementation details of the JDK do not become valid APIs merely because they exist in the installed JDK.
 
-Ví dụ:
+For example:
 
-- **--release 8** giới hạn theo API Java SE 8.
-- **--release 11** cho phép API được bổ sung trong Java 9, 10 và 11 nếu chúng thuộc Java SE và có trong release 11.
-- **--release 17** cho phép API Java SE có trong release 17, bao gồm các API được thêm từ các release trước.
-- **--release 24** cho phép API thuộc Java SE 24 mà compiler hỗ trợ.
+- **--release 8** restricts to Java SE 8 APIs.
+- **--release 11** allows APIs added in Java 9, 10, and 11 if they belong to Java SE and are present in release 11.
+- **--release 17** allows Java SE APIs present in release 17, including APIs added in earlier releases.
+- **--release 24** allows Java SE 24 APIs supported by the compiler.
 
-Một số package mở rộng hoặc API đặc thù của nhà cung cấp không thuộc API Java SE được cam kết. Nếu ứng dụng phụ thuộc vào API riêng của một JDK distribution, cần kiểm tra riêng khả năng tương thích với nhà cung cấp và runtime triển khai.
+Certain extension packages or vendor-specific APIs are not part of the guaranteed Java SE API surface. If an application depends on APIs specific to a JDK distribution, verify compatibility separately with the vendor and deployment runtime.
 
-**--release** cũng không phải công cụ phân tích mọi dependency của sản phẩm. Nó kiểm tra các tham chiếu mà compiler nhìn thấy trong lần biên dịch đó. Dependency JAR, mã được nạp động, reflection, JNI và module/plugin bên ngoài cần được kiểm tra bằng các bước phù hợp khác.
+**--release** is also not an analyzer for every dependency in the product. It checks references visible to the compiler during that compilation pass. Dependency JARs, dynamically loaded code, reflection, JNI, and external modules/plugins must be verified through appropriate separate steps.
 
-## 7. Dùng --release trong dự án nhiều module
+## 7. Using --release in Multi-Module Projects
 
-Với ứng dụng modular, có thể dùng **--release** cùng module source path:
+For modular applications, **--release** can be used together with the module source path:
 
 ~~~bash
 javac --release 17 \
@@ -197,71 +197,71 @@ javac --release 17 \
     -m com.example.app
 ~~~
 
-Module descriptor và mã nguồn vẫn phải tuân theo khả năng của Java release đích. Nếu module sử dụng API chỉ có từ Java 21, biên dịch với **--release 17** sẽ báo lỗi tại tham chiếu đó.
+Both the module descriptor and source code must conform to the capabilities of the target Java release. If a module uses an API introduced in Java 21, compiling with **--release 17** will fail at that reference.
 
-Một dự án có nhiều module nhưng cùng yêu cầu Java tối thiểu nên thống nhất release target. Nếu mỗi module có target khác nhau, cần xác định rõ ranh giới bytecode/API giữa chúng và bảo đảm module được dùng ở runtime không đòi hỏi phiên bản mới hơn runtime chung.
+A multi-module project sharing the same minimum Java requirement should standardize on a single release target. If individual modules have different targets, clearly define the bytecode/API boundaries between them and ensure modules used at runtime do not require a newer version than the shared runtime.
 
-**--release** không thay thế việc khai báo dependency trong **module-info.java**. Các directive **requires**, **exports**, **opens** và module path vẫn có nhiệm vụ riêng trong JPMS.
+**--release** does not replace declaring dependencies in **module-info.java**. The **requires**, **exports**, **opens** directives and the module path serve their own roles in JPMS.
 
-## 8. Preview features và giới hạn của release target
+## 8. Preview Features and Release Target Limitations
 
-Preview feature gắn với một phiên bản Java cụ thể. Compiler hiện đại cho phép kết hợp **--enable-preview** với **--release** của chính feature release hiện tại, ví dụ trên JDK 24:
+Preview features are tied to a specific Java version. Modern compilers allow combining **--enable-preview** with **--release** of the current feature release itself, for example on JDK 24:
 
 ~~~bash
-javac --release 24 --enable-preview -d out src/Main.java
+javac --release 24 --enable-preview -d out src/PreviewExample.java
 ~~~
 
-Khi mã nguồn thực sự dùng preview feature, chạy class bằng runtime cùng release và bật preview:
+When the source code actually uses a preview feature, run the class with a runtime of the same release and preview enabled:
 
 ~~~bash
 java --enable-preview -cp out Main
 ~~~
 
-Không dùng preview feature của JDK 24 rồi kỳ vọng class chạy trên Java 17. **--release 17** không thể bật preview feature của một release khác. Nếu sản phẩm cần tương thích với một Java release đã phát hành ổn định, tránh phụ thuộc preview feature trong artifact đó.
+Do not use a JDK 24 preview feature and expect the class to run on Java 17. **--release 17** cannot enable preview features from another release. If the product requires compatibility with a stable Java release, avoid depending on preview features in that artifact.
 
-## 9. Những tùy chọn không nên ghép với --release
+## 9. Options That Should Not Be Combined with --release
 
-**--release** được thiết kế để kiểm tra API của một Java SE release cụ thể. Vì vậy, không thể kết hợp nó với **--source** hoặc **--target**:
+**--release** is designed to validate against the APIs of a specific Java SE release. Therefore, it cannot be combined with **--source** or **--target**:
 
 ~~~bash
 javac --release 17 --source 17 Main.java
 ~~~
 
-Lệnh trên bị từ chối với thông báo:
+The command above is rejected with the message:
 
 ~~~text
 error: option --source cannot be used together with --release
 ~~~
 
-Tùy chọn **--release** cũng không cho phép dùng **--add-exports** để mở rộng các package của system module khi biên dịch theo một release cụ thể. Nếu mã phụ thuộc vào JDK internal API, hãy tìm API công khai thay thế và đánh giá lại thiết kế; đừng xem việc mở package nội bộ là giải pháp tương thích lâu dài.
+The **--release** option also disallows using **--add-exports** to expose packages of system modules when compiling for a specific release. If code depends on JDK internal APIs, look for public alternative APIs and reassess the design; do not treat opening internal packages as a long-term compatibility solution.
 
-Khi cần xem các ràng buộc chính xác của compiler đang dùng, kiểm tra:
+To check the exact constraints of the compiler in use, run:
 
 ~~~bash
 javac --help
 javac --help-extra
 ~~~
 
-Tránh sao chép cấu hình từ build script cũ mà không kiểm tra. Các tùy chọn legacy như **-bootclasspath** hoặc **-profile** không phải cách chuẩn hiện nay để thiết lập API tương thích khi compiler hỗ trợ **--release**.
+Avoid copying settings from legacy build scripts without checking them. Legacy options such as **-bootclasspath** or **-profile** are not the standard approach today for configuring API compatibility when the compiler supports **--release**.
 
-## 10. --release không thay thế việc chọn JDK toolchain
+## 10. --release Does Not Replace Selecting a JDK Toolchain
 
-Có hai quyết định riêng:
+There are two separate decisions:
 
-1. Dùng JDK/compiler nào để thực hiện build?
-2. Artifact phải tương thích với Java release nào?
+1. Which JDK/compiler is used to perform the build?
+2. Which Java release must the artifact be compatible with?
 
-Ví dụ, máy build dùng JDK 24 nhưng ứng dụng hỗ trợ Java 17:
+For example, the build machine uses JDK 24 while the application supports Java 17:
 
 ~~~bash
 javac --release 17 -d out src/Main.java
 ~~~
 
-Lệnh này vẫn chạy compiler JDK 24. **--release 17** điều khiển mục tiêu biên dịch, không thay thế compiler bằng javac 17.
+This command still runs the JDK 24 compiler. **--release 17** controls the compilation target; it does not replace the compiler with javac 17.
 
-Nếu cần tái lập build bằng đúng compiler của JDK 17, hãy cấu hình toolchain riêng. Điều này có thể cần khi kiểm tra khác biệt compiler, annotation processor, plugin build hoặc hành vi đặc thù của nhà cung cấp.
+If you need to reproduce a build using the exact JDK 17 compiler, configure a dedicated toolchain. This may be necessary when investigating compiler differences, annotation processors, build plugins, or vendor-specific behavior.
 
-Một cấu hình Maven phổ biến là đặt release trong compiler plugin:
+A common Maven configuration sets release in the compiler plugin:
 
 ~~~xml
 <properties>
@@ -269,7 +269,7 @@ Một cấu hình Maven phổ biến là đặt release trong compiler plugin:
 </properties>
 ~~~
 
-Với Gradle Kotlin DSL, có thể đặt release cho JavaCompile:
+With Gradle Kotlin DSL, you can set release on `JavaCompile`:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -277,60 +277,60 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Khi dùng build tool, kiểm tra toolchain đang thực thi compiler và xác nhận log build có truyền release target đúng như dự kiến.
+When using a build tool, verify the toolchain executing the compiler and check the build logs to confirm the intended release target is passed.
 
-## 11. Những gì --release không bảo đảm
+## 11. What --release Does Not Guarantee
 
-Biên dịch thành công với **--release 17** là bằng chứng tốt về source, bytecode và API Java SE ở thời điểm compile. Tuy nhiên, nó không bảo đảm toàn bộ sản phẩm sẽ chạy được trên mọi runtime Java 17.
+A successful compilation with **--release 17** provides strong evidence regarding source, bytecode, and Java SE APIs at compile time. However, it does not guarantee that the entire product will run on every Java 17 runtime.
 
-Các yếu tố vẫn cần kiểm tra:
+Factors that still require verification:
 
-- Dependency bên thứ ba có thể yêu cầu Java 21 hoặc phiên bản mới hơn.
-- Reflection có thể tìm class/method theo tên và không được compiler kiểm tra đầy đủ.
-- JNI/native library phải tương thích hệ điều hành, kiến trúc và runtime.
-- Service provider, resource, cấu hình và plugin phải được đóng gói đúng.
-- Hành vi TLS, charset, timezone, security provider và hệ điều hành có thể khác.
-- Annotation processor hoặc plugin build chạy trong môi trường JDK đang dùng để build và cần được quản lý riêng.
-- Mã nguồn được sinh động hoặc được nạp từ nơi khác có thể không đi qua cùng lần kiểm tra **--release**.
+- Third-party dependencies may require Java 21 or newer.
+- Reflection can look up classes/methods by name and is not fully checked by the compiler.
+- JNI/native libraries must be compatible with the operating system, architecture, and runtime.
+- Service providers, resources, configurations, and plugins must be packaged properly.
+- Behavior of TLS, charsets, timezones, security providers, and operating systems may differ.
+- Annotation processors or build plugins run in the JDK environment used for building and must be managed separately.
+- Dynamically generated or externally loaded code may not pass through the same **--release** check.
 
-Vì vậy, build bằng **--release** cần đi cùng test trên runtime tối thiểu được hỗ trợ và kiểm tra dependency trong artifact phát hành.
+Therefore, building with **--release** must be paired with testing on the minimum supported runtime and checking dependencies within the distribution artifact.
 
-## 12. Quy trình chọn release target
+## 12. Process for Choosing a Release Target
 
-Trước khi cấu hình build, xác định phiên bản Java thấp nhất mà sản phẩm cam kết hỗ trợ. Sau đó:
+Before configuring the build, determine the lowest Java version the product commits to support. Then:
 
-1. Chọn release target đúng với cam kết hỗ trợ.
-2. Kiểm tra compiler đang dùng có hỗ trợ release đó bằng **javac --help**.
-3. Dùng **--release N** cho mọi module cần cùng baseline.
-4. Build toàn bộ dependency nội bộ và kiểm tra dependency bên thứ ba.
-5. Chạy test trên runtime Java N thực tế, không chỉ trên JDK mới ở máy build.
-6. Kiểm tra class-file version bằng **javap -verbose** khi cần xác minh artifact.
-7. Ghi release target trong build configuration để CI và máy phát triển dùng thống nhất.
+1. Choose the release target matching the support commitment.
+2. Verify the current compiler supports that release using **javac --help**.
+3. Use **--release N** for all modules sharing the same baseline.
+4. Build all internal dependencies and check third-party dependencies.
+5. Run tests on an actual Java N runtime, not solely on the newer JDK on the build machine.
+6. Verify class-file versions with **javap -verbose** when validating artifacts.
+7. Record the release target in build configuration so CI and developer machines use it consistently.
 
-Ví dụ ma trận kiểm tra:
+Example verification matrix:
 
-| Mục tiêu | Cách xác minh |
+| Goal | Verification Method |
 |---|---|
-| Ngôn ngữ Java đúng release | Biên dịch bằng **--release N** |
-| Bytecode đúng release | **javap -verbose** kiểm tra major version |
-| Không dùng API mới hơn | Thử biên dịch với **--release N** |
-| Dependency tương thích | Kiểm tra metadata/bytecode và build/test trên runtime N |
-| Ứng dụng chạy thật | Integration test trên JDK/runtime N |
+| Java language matches release | Compile with **--release N** |
+| Bytecode matches release | Check major version with **javap -verbose** |
+| No newer APIs used | Compile with **--release N** |
+| Compatible dependencies | Check metadata/bytecode and build/test on runtime N |
+| Application actually runs | Integration tests on JDK/runtime N |
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] Đã xác định phiên bản Java tối thiểu được hỗ trợ.
-- [ ] Đã dùng **javac --release N** thay vì chỉ hạ **-source/-target**.
-- [ ] Compiler hiện tại hỗ trợ release N.
-- [ ] Không kết hợp **--release** với **--source** hoặc **--target**.
-- [ ] Đã kiểm tra API Java SE mới hơn release mục tiêu bị từ chối.
-- [ ] Đã kiểm tra bytecode version khi cần.
-- [ ] Dependency và annotation processor đã được rà soát riêng.
-- [ ] Không dựa vào preview feature nếu artifact cần chạy trên release khác.
-- [ ] Đã chạy test trên runtime thấp nhất được hỗ trợ.
-- [ ] Build tool/CI ghi nhận cùng release target.
+- [ ] Minimum supported Java version is identified.
+- [ ] **javac --release N** is used instead of only lowering **-source/-target**.
+- [ ] Current compiler supports release N.
+- [ ] **--release** is not combined with **--source** or **--target**.
+- [ ] Verified that Java SE APIs newer than the target release are rejected.
+- [ ] Bytecode version checked where needed.
+- [ ] Dependencies and annotation processors reviewed separately.
+- [ ] No reliance on preview features if the artifact must run on other releases.
+- [ ] Tests executed on the lowest supported runtime.
+- [ ] Build tool/CI records the same release target.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Java SE 24 — javac compiler options](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html)
 - [Java SE 24 API — Java Compiler](https://docs.oracle.com/en/java/javase/24/docs/api/java.compiler/module-summary.html)

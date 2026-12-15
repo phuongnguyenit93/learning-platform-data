@@ -1,57 +1,57 @@
-# Wildcard trong giá trị khóa ObjectName khi làm việc với MXBean
+# Wildcards in ObjectName Key Values When Working with MXBeans
 
-**`javax.management.ObjectName`** là định danh của một MBean hoặc MXBean trong Java Management Extensions (JMX). Ngoài việc biểu diễn **một tên cụ thể**, `ObjectName` còn có thể biểu diễn **mẫu truy vấn** để tìm nhiều MBeans theo domain, danh sách khóa và **giá trị khóa**. Điểm trọng tâm của bài này là hai ký tự wildcard **`*`** và **`?`** khi nằm trong **giá trị** như `name=worker*` hay `region=e?`.
+**`javax.management.ObjectName`** is the identifier of an MBean or MXBean in Java Management Extensions (JMX). Beyond representing **a specific name**, `ObjectName` can also represent a **query pattern** to match multiple MBeans by domain, key list, and **key values**. The focus of this lesson is the two wildcard characters **`*`** and **`?`** when used inside **values** such as `name=worker*` or `region=e?`.
 
-Một sự khác biệt nhỏ có thể gây lỗi lớn: nếu bạn muốn đăng ký MXBean có tên thật là `alpha*literal`, viết `name=alpha*literal` sẽ tạo **pattern**, không phải tên literal. **Đưa giá trị vào dấu nháy kép cũng chưa đủ**: `name="alpha*"` vẫn là một **property-value pattern**. Khi cần một giá trị literal có `*`, `?`, dấu phẩy, dấu bằng, dấu nháy hoặc ký tự đặc biệt, hãy dùng **`ObjectName.quote(rawValue)`** để mã hóa/escape chính xác.
+A small difference can cause major bugs: if you want to register an MXBean whose real name is `alpha*literal`, writing `name=alpha*literal` creates a **pattern**, not a literal name. **Wrapping the value in double quotes is still not enough**: `name="alpha*"` remains a **property-value pattern**. When a literal value contains `*`, `?`, commas, equals signs, quotes, or special characters, use **`ObjectName.quote(rawValue)`** to encode and escape it properly.
 
-Bài thuộc nhóm **MXBean** và sử dụng các API còn áp dụng trong **Java 17+ / Java SE 26**. Một chương trình Java độc lập đăng ký **chín MXBeans trong một MBeanServer cục bộ**, minh họa truy vấn wildcard và các lỗi thường gặp. Code đã biên dịch với `javac --release 17` và chạy thành công trên JDK trong môi trường làm việc, **28/28 kiểm tra PASS**; không khởi động JMX remote connector hoặc mở cổng mạng.
+This lesson belongs to the **MXBean** topic and uses APIs valid in **Java 17+ / Java SE 26**. A standalone Java program registers **nine MXBeans in a local `MBeanServer`**, demonstrating wildcard queries and common pitfalls. The code compiled with `javac --release 17` and ran successfully on the workspace JDK, with **28/28 checks PASS**; no JMX remote connector or network port is opened.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt `ObjectName` định danh chính xác và `ObjectName` dạng pattern dùng cho truy vấn.
-2. Viết cú pháp `domain:key=value,key2=value2` và nêu giới hạn của tên domain, tên khóa, giá trị khóa.
-3. Hiểu `*` khớp **0 hoặc nhiều ký tự**, `?` khớp **đúng 1 ký tự** khi dùng trong property value pattern.
-4. Giải thích vì sao wildcard **trong dấu nháy kép** vẫn có thể có ý nghĩa pattern.
-5. Dùng `ObjectName.quote` và `ObjectName.unquote` để tạo/đọc giá trị literal chứa `*`, `?`, `,`, `=`, dấu nháy và backslash.
-6. Phân biệt **property-value pattern**, **property-list pattern** và **domain pattern**.
-7. Dùng `isPattern()`, `isPropertyValuePattern()`, `isPropertyValuePattern("name")`, `isPropertyListPattern()` và `isDomainPattern()`.
-8. Hiểu rằng pattern `name=alpha*` **không mặc định cho phép các khóa bổ sung**: cần `,*` khi cần khớp thêm properties.
-9. Phân biệt pattern `name=alpha*,*` với `name="alpha*",*` nếu registry chứa cả giá trị quoted và unquoted.
-10. Đăng ký MXBean bằng **non-pattern ObjectName**, truy vấn bằng `MBeanServer.queryNames(pattern, null)`.
-11. Dùng `StandardMBean(implementation, interface, true)` và `JMX.newMXBeanProxy` với typed MXBean.
-12. Biết key-property order không làm tên khác nhau, `getCanonicalName()` giúp biểu diễn ổn định.
-13. Ngăn việc ghép giá trị đầu vào thành tên JMX làm thay đổi số lượng properties hoặc mở rộng wildcard ngoài ý muốn.
-14. Không dùng wildcard query như cơ chế authentication/authorization; bảo vệ JMX management interface.
+1. Distinguish an exact identifying `ObjectName` from a pattern `ObjectName` used in queries.
+2. Write the `domain:key=value,key2=value2` syntax and state the constraints on domain names, key names, and key values.
+3. Understand that `*` matches **0 or more characters** and `?` matches **exactly 1 character** in property-value patterns.
+4. Explain why wildcards **inside double quotes** can still act as patterns.
+5. Use `ObjectName.quote` and `ObjectName.unquote` to build and decode literal values containing `*`, `?`, `,`, `=`, quotes, and backslashes.
+6. Distinguish **property-value patterns**, **property-list patterns**, and **domain patterns**.
+7. Use `isPattern()`, `isPropertyValuePattern()`, `isPropertyValuePattern("name")`, `isPropertyListPattern()`, and `isDomainPattern()`.
+8. Understand that `name=alpha*` **does not allow extra keys by default**: `,*` is required to match additional properties.
+9. Distinguish patterns `name=alpha*,*` and `name="alpha*",*` when the registry contains both quoted and unquoted values.
+10. Register MXBeans using **non-pattern `ObjectName`s**, and query using `MBeanServer.queryNames(pattern, null)`.
+11. Use `StandardMBean(implementation, interface, true)` and `JMX.newMXBeanProxy` with a typed MXBean.
+12. Understand that key-property order does not change identity, and `getCanonicalName()` provides a stable representation.
+13. Prevent concatenating raw input into JMX names from altering property counts or unintentionally injecting wildcards.
+14. Never treat wildcard queries as an authentication/authorization mechanism; secure the JMX management interface properly.
 
-## 2. ObjectName là gì?
+## 2. What is an `ObjectName`?
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
 domain:key1=value1,key2=value2
 ```
 
-Ví dụ một MXBean giám sát cache:
+Example of an MXBean monitoring a cache:
 
 ```text
 com.example.jmx:type=Cache,name=alpha1,region=eu
 ```
 
-- **Domain**: `com.example.jmx`, dùng để phân nhóm MBeans. Kiểu reverse-DNS giúp giảm va chạm tên giữa thư viện và ứng dụng.
-- **Key property** `type=Cache`: một thuộc tính của tên. `type` là **khóa**, `Cache` là **giá trị**.
-- **Key property** `name=alpha1`: định danh cache trong nhóm.
-- **Key property** `region=eu`: chỉ khu vực, được chọn làm một phần danh tính của MXBean ở ví dụ.
-- **Thứ tự properties không quan trọng với equality**. `type=Cache,name=alpha1,region=eu` và `region=eu,name=alpha1,type=Cache` là cùng một `ObjectName`.
+- **Domain**: `com.example.jmx`, used to group MBeans. Reverse-DNS naming reduces collisions across libraries and applications.
+- **Key property** `type=Cache`: one property of the name. `type` is the **key**, `Cache` is the **value**.
+- **Key property** `name=alpha1`: identifies the cache within the group.
+- **Key property** `region=eu`: indicates the region, chosen as part of this example MXBean's identity.
+- **Property order does not affect equality**. `type=Cache,name=alpha1,region=eu` and `region=eu,name=alpha1,type=Cache` are the exact same `ObjectName`.
 
-`ObjectName` là immutable. Nó **không phải** MXBean implementation, không chứa metrics, không thực hiện network I/O và không cấp quyền truy cập. JMX server sử dụng tên đó để đăng ký và truy vấn các MBeans.
+`ObjectName` is immutable. It is **not** an MXBean implementation, holds no metrics, performs no network I/O, and grants no permissions. The JMX server uses it to register and query MBeans.
 
-### 2.1. Phân biệt MXBean và ObjectName
+### 2.1. Distinguishing MXBean and `ObjectName`
 
-Một **MXBean** mô tả management interface, thường gồm getters/setters/operations có kiểu dữ liệu thích hợp với JMX Open Types. `ObjectName` đơn giản là **tên đăng ký** của instance.
+An **MXBean** defines the management interface, typically getters/setters/operations using types compatible with JMX Open Types. `ObjectName` is simply the instance's **registration name**.
 
-Ví dụ interface:
+Example interface:
 
 ```java
 public interface CacheStatsMXBean {
@@ -60,65 +60,65 @@ public interface CacheStatsMXBean {
 }
 ```
 
-Đây là **đoạn interface minh họa**. Chương trình hoàn chỉnh mục 9 định nghĩa class, tạo `StandardMBean(..., true)`, đăng ký với `MBeanServer` và gọi `JMX.newMXBeanProxy`.
+This is an **illustrative interface snippet**. The complete program in section 9 defines the class, wraps it with `StandardMBean(..., true)`, registers it with `MBeanServer`, and invokes `JMX.newMXBeanProxy`.
 
-Các quy tắc wildcard của `ObjectName` áp dụng cho **MBean lẫn MXBean**. Không có cú pháp wildcard riêng biệt chỉ vì interface tên kết thúc bằng `MXBean`.
+`ObjectName` wildcard rules apply identically to **both MBeans and MXBeans**. There is no separate wildcard syntax just because an interface name ends with `MXBean`.
 
-### 2.2. Giới hạn ký tự trong domain, key và value
+### 2.2. Character restrictions in domain, key, and value
 
-| Phần | Ví dụ | Quy tắc quan trọng |
+| Part | Example | Key rules |
 | --- | --- | --- |
-| Domain | `com.example.jmx` | Không chứa `:`. Chứa `*` hay `?` thì là domain pattern. |
-| Key name | `type`, `name`, `region` | Phải không rỗng; không chứa `,`, `=`, `:`, `*` hoặc `?`. Không có duplicate keys. |
-| Unquoted value | `alpha1`, `alpha*`, `e?` | Không chứa `,`, `=`, `:` hay dấu nháy; `*`/`?` là wildcard. |
-| Quoted value | `"alpha zone"`, `"alpha\*literal"` | Quotes và backslash escaping có ý nghĩa; wildcard **không escape** vẫn là pattern. |
-| Key-property list | `type=Cache,name=alpha1` | Các cặp khóa–giá trị cách nhau bằng dấu phẩy. |
-| Wildcard list | `type=Cache,*` | Dấu `*` là phần tử **riêng** trong property list, cho phép thêm các properties khác. |
+| Domain | `com.example.jmx` | Cannot contain `:`. Containing `*` or `?` makes it a domain pattern. |
+| Key name | `type`, `name`, `region` | Must be non-empty; cannot contain `,`, `=`, `:`, `*`, or `?`. No duplicate keys. |
+| Unquoted value | `alpha1`, `alpha*`, `e?` | Cannot contain `,`, `=`, `:`, or quotes; `*`/`?` act as wildcards. |
+| Quoted value | `"alpha zone"`, `"alpha\*literal"` | Quotes and backslash escapes have meaning; **unescaped** wildcards remain patterns. |
+| Key-property list | `type=Cache,name=alpha1` | Key–value pairs separated by commas. |
+| Wildcard list | `type=Cache,*` | `*` is a **standalone element** in the property list, permitting additional properties. |
 
-**Khoảng trắng có ý nghĩa** trong tên. `name=alpha1` khác `name= alpha1`; các khoảng trắng quanh dấu phẩy có thể vô tình trở thành phần của tên khóa. Không tự động `trim()` cấu trúc tên mà không có quy tắc rõ ràng.
+**Whitespace is significant** in names. `name=alpha1` differs from `name= alpha1`; spaces around commas can inadvertently become part of key names. Never arbitrarily `trim()` name parts without explicit rules.
 
-### 2.3. Tên chính xác và tên mẫu
+### 2.3. Exact names and pattern names
 
 ```text
-Tên chính xác:
+Exact name:
   com.example.jmx:type=Cache,name=alpha1,region=eu
 
-Mẫu giá trị:
+Value pattern:
   com.example.jmx:type=Cache,name=alpha*,region=eu
 
-Mẫu cho phép thêm properties:
+Pattern allowing extra properties:
   com.example.jmx:type=Cache,name=alpha*,*
 
-Mẫu domain và property-list:
+Domain and property-list pattern:
   com.example.*:type=Cache,*
 ```
 
-Một `ObjectName` có pattern được dùng để chọn **nhiều** MBeans, không phải định danh một instance đăng ký. Với code dynamic, nên kiểm tra `name.isPattern() == false` trước `registerMBean`.
+A pattern `ObjectName` is used to match **multiple** MBeans, never to identify a single registered instance. In dynamic code, assert `name.isPattern() == false` before `registerMBean`.
 
-## 3. Hai wildcard của giá trị khóa: * và ?
+## 3. Two key-value wildcards: `*` and `?`
 
-Với **property-value pattern**:
+In a **property-value pattern**:
 
-- **`*`** khớp một chuỗi **0 hoặc nhiều** ký tự.
-- **`?`** khớp **chính xác một** ký tự.
-- Nhiều ký tự có thể kết hợp: `name=api-*-?`.
-- Đây là matching trong **giá trị của cùng khóa**, không phải cú pháp chọn nhiều key names.
-- Việc khớp **phân biệt chữ hoa/thường**; `ALPHA*` khác `alpha*`.
+- **`*`** matches a sequence of **0 or more** characters.
+- **`?`** matches **exactly one** character.
+- Multiple wildcards can be combined: `name=api-*-?`.
+- Matching operates within **the value of that specific key**, not as a syntax for matching multiple key names.
+- Matching is **case-sensitive**; `ALPHA*` differs from `alpha*`.
 
-Ví dụ ý nghĩa khi giá trị **không quote**:
+Examples when values are **unquoted**:
 
-| Pattern | Giá trị khớp | Giá trị không khớp |
+| Pattern | Matching values | Non-matching values |
 | --- | --- | --- |
 | `name=alpha*` | `alpha`, `alpha1`, `alpha-prod` | `beta` |
 | `name=alpha?` | `alpha1`, `alphaX` | `alpha`, `alpha123` |
 | `name=*prod` | `prod`, `west-prod` | `product-us` |
 | `region=e?` | `eu`, `en` | `e`, `europe` |
 | `type=Cache` | `Cache` | `cache` |
-| `name=*` | Mọi giá trị hợp lệ của key `name` theo pattern. | Không tự cho phép thiếu key `name`. |
+| `name=*` | Any valid value for key `name` matching the pattern. | Does not allow missing the `name` key. |
 
-**Lưu ý thứ hai của bảng:** một match property value chỉ xét giá trị của **khóa được nêu**. Nếu pattern không có `name`, nó không đặt điều kiện lên giá trị của `name`; nếu pattern có `name=*`, nó yêu cầu có key `name` trong tên cụ thể.
+**Second table note:** a property-value match inspects only the **named key's** value. If a pattern omits `name`, it places no constraint on `name`; if a pattern includes `name=*`, it requires the `name` key to be present on the target name.
 
-### 3.1. Vì sao tên có dấu * lại thành pattern?
+### 3.1. Why does a name with `*` become a pattern?
 
 ```java
 ObjectName valuePattern = new ObjectName(
@@ -129,17 +129,17 @@ System.out.println(valuePattern.isPropertyValuePattern()); // true
 System.out.println(valuePattern.isPropertyValuePattern("name")); // true
 ```
 
-Đây là **mảnh code**; cần `import javax.management.ObjectName` và method xử lý checked exception. Ký tự `*` đang dùng để tìm tên bắt đầu `alpha`, chứ không miêu tả một cache có tên literal `alpha*`.
+This is a **code snippet**; it requires `import javax.management.ObjectName` and handling checked exceptions. The `*` character searches for names starting with `alpha`, rather than describing a cache literally named `alpha*`.
 
-### 3.2. Quoted value vẫn có thể là wildcard
+### 3.2. Quoted values can still contain wildcards
 
-Một nhầm lẫn thường thấy:
+A common misconception:
 
 ```text
 name="alpha*"
 ```
 
-Đây **vẫn là pattern** nếu `*` không được escape bên trong quoted value. Javadoc `ObjectName` nêu rõ dấu `*`/`?` bên trong cặp quotes được coi là wildcard trừ khi đứng sau backslash hợp lệ. Trong Java:
+This **is still a pattern** if `*` is unescaped inside the quoted value. The `ObjectName` Javadoc explicitly states that `*`/`?` inside quotes are treated as wildcards unless preceded by a valid backslash escape. In Java:
 
 ```java
 ObjectName quotedPattern = new ObjectName(
@@ -147,11 +147,11 @@ ObjectName quotedPattern = new ObjectName(
 System.out.println(quotedPattern.isPropertyValuePattern("name")); // true
 ```
 
-Đây là mảnh code. **Quotes không tự tắt wildcard**, đặc biệt nguy hiểm nếu code chỉ bọc `"` quanh giá trị của user rồi tin là đã escape an toàn.
+This is a snippet. **Quotes do not disable wildcards**, which is especially dangerous if code merely wraps user input in `"` assuming it is safely escaped.
 
-## 4. Dùng ObjectName.quote để giữ * và ? dưới dạng literal
+## 4. Using `ObjectName.quote` to keep `*` and `?` literal
 
-Khi dữ liệu là **tên thực của một instance**, luôn xem nó là **literal value**, không phải pattern. Dùng:
+When data represents an **actual instance name**, always treat it as a **literal value**, never a pattern. Use:
 
 ```java
 String rawName = "alpha*literal";
@@ -164,29 +164,29 @@ ObjectName exact = new ObjectName(
 System.out.println(exact.isPattern()); // false
 ```
 
-`ObjectName.quote("alpha*literal")` trả chuỗi tên có dấu quotes và wildcard được escape, tương đương cách viết trong văn bản JMX:
+`ObjectName.quote("alpha*literal")` returns a quoted string with escaped wildcards, equivalent to JMX text form:
 
 ```text
 name="alpha\*literal"
 ```
 
-Cũng tương tự, `ObjectName.quote("alpha?literal")` tạo:
+Similarly, `ObjectName.quote("alpha?literal")` produces:
 
 ```text
 name="alpha\?literal"
 ```
 
-Ký tự backslash `\` trong **quoted value** là escape cho `*` hoặc `?`. Trong **Java String literal** khi tự viết escape bằng tay, dấu backslash thường phải được viết thành `\\`. Chính vì thế `ObjectName.quote(raw)` an toàn, dễ đọc hơn xây escapes thủ công.
+The backslash `\` inside a **quoted value** escapes `*` or `?`. Inside a **Java string literal** when writing escapes manually, each backslash must be doubled as `\\`. That is why `ObjectName.quote(raw)` is safer and cleaner than building escapes by hand.
 
-### 4.1. quote còn bảo vệ dấu phẩy và dấu bằng
+### 4.1. `quote` also protects commas and equals signs
 
-Giả sử tên instance do người dùng nhập là:
+Suppose a user-supplied instance name is:
 
 ```text
 sales,west=1
 ```
 
-Sai:
+Wrong:
 
 ```java
 String unsafe = "com.example.jmx:type=Cache,name="
@@ -194,9 +194,9 @@ String unsafe = "com.example.jmx:type=Cache,name="
 ObjectName parsed = new ObjectName(unsafe);
 ```
 
-Nếu `userInput == "sales,west=1"`, tên trên bị hiểu thành **4 key properties**: `type=Cache`, `name=sales`, `west=1`, `region=ap`. Đoạn này có thể **không ném exception** mà vẫn mang sai cấu trúc tên.
+If `userInput == "sales,west=1"`, that name is parsed as **4 key properties**: `type=Cache`, `name=sales`, `west=1`, `region=ap`. It may **succeed without throwing** while carrying a corrupted name structure.
 
-Đúng:
+Right:
 
 ```java
 ObjectName safe = new ObjectName(
@@ -205,52 +205,52 @@ ObjectName safe = new ObjectName(
         + ",region=ap");
 ```
 
-Khi quote đúng, `getKeyPropertyList().size() == 3`, còn `ObjectName.unquote(safe.getKeyProperty("name"))` cho lại `sales,west=1`.
+When properly quoted, `getKeyPropertyList().size() == 3`, and `ObjectName.unquote(safe.getKeyProperty("name"))` returns `sales,west=1`.
 
-**Quy tắc bảo vệ:** đừng nối trực tiếp raw user input vào `ObjectName`. Coi việc quote là biện pháp giữ **cấu trúc tên đúng và không tạo pattern ngoài ý muốn**. Nó không thay thế authentication, authorization hoặc tenant isolation của JMX management operations.
+**Protective rule:** never concatenate raw user input directly into an `ObjectName`. Treat quoting as ensuring **structural integrity and preventing unintended patterns**. It does not replace authentication, authorization, or tenant isolation for JMX management operations.
 
-### 4.2. Những ký tự ObjectName.quote xử lý
+### 4.2. Characters handled by `ObjectName.quote`
 
-Theo Javadoc Java SE 26, `ObjectName.quote(String)` xử lý:
+Per the Java SE 26 Javadoc, `ObjectName.quote(String)` handles:
 
-- Dấu nháy kép `"` bằng escape.
-- `*` bằng `\*`.
-- `?` bằng `\?`.
-- Backslash bằng hai dấu backslash.
-- Newline bằng chuỗi escape `\n` trong quoted value.
+- Double quote `"` via escaping.
+- `*` as `\*`.
+- `?` as `\?`.
+- Backslash as a double backslash.
+- Newline as the `\n` escape sequence inside the quoted value.
 
-Trên `ObjectName`, **raw newline không hợp lệ**, nhưng quoted escaped newline có thể biểu diễn nội dung newline. Chương trình mục 9 kiểm tra `quoteProtectsSpecialCharacters=PASS` bằng dữ liệu thử có dấu phẩy, bằng, dấu hai chấm, backslash, quotes, wildcard và newline.
+In `ObjectName`, **raw newlines are invalid**, whereas a quoted escaped newline can represent newline content. The program in section 9 verifies `quoteProtectsSpecialCharacters=PASS` using test data with commas, equals signs, colons, backslashes, quotes, wildcards, and newlines.
 
-### 4.3. ObjectName.unquote chỉ dùng với quoted value
+### 4.3. `ObjectName.unquote` is only for quoted values
 
-`ObjectName.getKeyProperty("name")` trả **representation** của giá trị khóa. Nếu lúc đăng ký bạn dùng `ObjectName.quote(...)`, giá trị trả về vẫn chứa quotes/escapes. Để lấy lại string nguyên bản:
+`ObjectName.getKeyProperty("name")` returns the stored **representation** of the key value. If you used `ObjectName.quote(...)` at registration, the returned value still contains quotes/escapes. To recover the original string:
 
 ```java
 String original = ObjectName.unquote(
         registeredName.getKeyProperty("name"));
 ```
 
-Đây là mảnh code khi `registeredName` đã được tạo từ **quoted name**. `unquote` yêu cầu dữ liệu ở dạng quoted hợp lệ, không nên gọi bừa trên mọi unquoted property value. Nếu hệ thống có cả quoted và unquoted values, hãy xác định quy ước serialization trước khi decode.
+This snippet assumes `registeredName` was built from a **quoted name**. `unquote` requires valid quoted input and should not be called blindly on unquoted property values. If a system mixes quoted and unquoted values, define the serialization convention before decoding.
 
-### 4.4. Không dùng escape kiểu shell/SQL để thay quote
+### 4.4. Do not use shell/SQL-style escaping instead of `quote`
 
-Các đoạn như `name=alpha\*literal` **không phải cách an toàn thay thế** `ObjectName.quote` trong một unquoted value. Với `ObjectName`, quy tắc escape backslash cho wildcard áp dụng trong **quoted value**. Trên JDK đã kiểm thử, `name=alpha\*literal` không quote vẫn là property-value pattern, không phải tên literal. Dùng `ObjectName.quote` để loại bỏ mơ hồ.
+Forms like `name=alpha\*literal` are **not a safe substitute** for `ObjectName.quote` in unquoted values. In `ObjectName`, backslash escaping of wildcards applies inside **quoted values**. On the tested JDK, unquoted `name=alpha\*literal` remains a property-value pattern, not a literal name. Always use `ObjectName.quote` to eliminate ambiguity.
 
-## 5. Ba cấp độ pattern khác nhau
+## 5. Three distinct pattern levels
 
-`ObjectName` có ba chiều pattern:
+`ObjectName` supports three pattern dimensions:
 
-| Loại | Ví dụ | Vai trò | API kiểm tra |
+| Type | Example | Role | Inspection API |
 | --- | --- | --- | --- |
-| **Domain pattern** | `com.example.*:type=Cache,region=eu` | Domain có `*` hoặc `?`. | `isDomainPattern()` |
-| **Property-value pattern** | `name=alpha*`, `region=e?` | Wildcard bên trong **giá trị khóa**. | `isPropertyValuePattern()`, `isPropertyValuePattern(key)` |
-| **Property-list pattern** | `type=Cache,*` | Cho phép **thêm các key properties** ngoài ones đã nêu. | `isPropertyListPattern()` |
+| **Domain pattern** | `com.example.*:type=Cache,region=eu` | Domain contains `*` or `?`. | `isDomainPattern()` |
+| **Property-value pattern** | `name=alpha*`, `region=e?` | Wildcard inside a **key value**. | `isPropertyValuePattern()`, `isPropertyValuePattern(key)` |
+| **Property-list pattern** | `type=Cache,*` | Allows **additional key properties** beyond those listed. | `isPropertyListPattern()` |
 
-`isPropertyPattern()` là true nếu có **value pattern hoặc list pattern hoặc cả hai**. `isPattern()` là true nếu có **domain pattern hoặc property pattern**.
+`isPropertyPattern()` is true if there is a **value pattern, a list pattern, or both**. `isPattern()` is true if there is a **domain pattern or a property pattern**.
 
-### 5.1. Property-value pattern không giống property-list pattern
+### 5.1. Property-value pattern vs. property-list pattern
 
-Xét ba MXBeans:
+Consider three MXBeans:
 
 ```text
 com.example.jmx:type=Cache,name=alpha,region=eu
@@ -258,52 +258,52 @@ com.example.jmx:type=Cache,name=alpha1,region=eu
 com.example.jmx:type=Cache,name=alpha2,region=us
 ```
 
-Hai pattern:
+Two patterns:
 
 ```text
 com.example.jmx:type=Cache,name=alpha*
 com.example.jmx:type=Cache,name=alpha*,*
 ```
 
-Mẫu thứ nhất **không khớp** ba tên trên bởi pattern chỉ liệt kê các keys `type` và `name`, còn tên đăng ký có thêm `region`. Mẫu thứ hai với **`,*`** cho phép key `region` bổ sung, nên tìm đủ ba tên.
+The first pattern **matches none** of the three names above because it lists only `type` and `name`, while the registered names also have `region`. The second pattern with **`,*`** permits the extra `region` key and matches all three.
 
-**Đây là lỗi phổ biến nhất khi queryNames trả tập rỗng dù nhìn thấy prefix đúng.**
+**This is the most common mistake when `queryNames` returns an empty set despite a matching prefix.**
 
-### 5.2. Dấu * ngoài property value có nghĩa riêng
+### 5.2. `*` outside a property value has a distinct meaning
 
-Trong:
+In:
 
 ```text
 domain:type=Cache,*
 ```
 
-`*` là một **phần tử riêng trong danh sách thuộc tính**, có nghĩa cho phép bất kỳ số lượng key properties còn lại, không phải đang so giá trị khóa nào.
+`*` is a **standalone element in the property list**, meaning any number of additional key properties are permitted—it is not matching a specific key's value.
 
-Trong:
+In:
 
 ```text
 domain:type=Cache,name=*
 ```
 
-`*` nằm **sau dấu `=`**, nghĩa nó là **wildcard của giá trị name**; không có quyền thêm key ngoài hai keys đã liệt kê.
+`*` sits **after `=`**, meaning it is a **value wildcard for `name`**; it does not permit any keys beyond those two listed keys.
 
-Trong:
+In:
 
 ```text
 domain:type=Cache,name=*,*
 ```
 
-có **cả hai loại wildcard**: mọi giá trị name và cho phép properties bổ sung.
+both **wildcard types are combined**: any value for `name`, plus additional properties permitted.
 
-### 5.3. Không có wildcard cho phần tên key
+### 5.3. No wildcards in key names
 
-Một property key phải là tên cụ thể hợp lệ. Ví dụ `nam*=alpha` không phải cách chọn các keys bắt đầu bằng `nam`. Đặt wildcard ở vị trí key vi phạm syntax. Muốn biết instance có key `name` hay `service`, truy vấn rộng có giới hạn sau đó phân loại keys, hoặc áp một naming convention thống nhất.
+A property key must be a valid concrete name. For instance, `nam*=alpha` is not valid syntax for selecting keys starting with `nam`. Placing wildcards in key names violates the grammar. To discover instances that may use `name` or `service`, run a scoped broad query and inspect keys afterward, or enforce a uniform naming convention.
 
-## 6. Quoted wildcard và unquoted wildcard có thể cho kết quả khác nhau
+## 6. Quoted and unquoted wildcards can yield different results
 
-Điều này đặc biệt dễ bị bỏ sót nếu ứng dụng đôi lúc dùng `ObjectName.quote`, đôi lúc ghép unquoted names.
+This is especially easy to overlook if an application sometimes calls `ObjectName.quote` and other times builds unquoted names.
 
-Giả sử registry có:
+Suppose the registry holds:
 
 ```text
 Unquoted:
@@ -318,29 +318,29 @@ Quoted:
   name="alphaX"
 ```
 
-Mọi tên trên còn có `type=Cache` và `region=...`. Trên JDK được kiểm thử:
+Every name above also has `type=Cache` and `region=...`. On the tested JDK:
 
-| Truy vấn có thêm `,*` | Kết quả | Vì sao |
+| Query with `,*` | Result | Why |
 | --- | --- | --- |
-| `name=alpha*,*` | Ba **unquoted** names. | Prefix match trên representation không có quotes. |
-| `name=alpha?,*` | Hai unquoted `alpha1` và `alpha2`. | `?` khớp đúng một ký tự. |
-| `name="alpha*",*` | Bốn **quoted** names. | Quotes là một phần representation, wildcard vẫn có ý nghĩa. |
-| `name="alpha?",*` | Một quoted `"alphaX"`. | `?` khớp đúng một ký tự trước quote đóng. |
-| `name="alpha\*literal",region=eu` | Đúng tên quoted có literal `*`. | Dấu `\*` là escaped literal trong quoted value. |
+| `name=alpha*,*` | Three **unquoted** names. | Prefix match on representations without quotes. |
+| `name=alpha?,*` | Two unquoted: `alpha1` and `alpha2`. | `?` matches one character. |
+| `name="alpha*",*` | Four **quoted** names. | Quotes are part of the representation; wildcard remains active. |
+| `name="alpha?",*` | One quoted: `"alphaX"`. | `?` matches one character before the closing quote. |
+| `name="alpha\*literal",region=eu` | Exact quoted name with literal `*`. | `\*` is an escaped literal inside the quoted value. |
 
-**Vì sao dấu quotes quan trọng?** Javadoc quy định quotes và backslashes của quoted values được xem là một phần giá trị `ObjectName`. Vì vậy pattern trên representation không quote và pattern trên representation có quote không nhất thiết tương đương.
+**Why do quotes matter?** The Javadoc specifies that quotes and backslashes of quoted values are part of the `ObjectName`'s value representation. Consequently, unquoted patterns and quoted patterns are not necessarily equivalent.
 
-Hệ quả:
+Consequences:
 
-- Nếu **luôn quote string values lúc đăng ký**, khi xây pattern tìm theo tên bạn cần nhất quán với **quoted representation**.
-- Nếu registry có cả quoted/unquoted names, một wildcard pattern duy nhất có thể không bao phủ hết như bạn nghĩ.
-- Đừng tự suy diễn rằng `ObjectName.quote(prefix + "*")` là cách tạo prefix pattern: hàm `quote` sẽ **escape dấu `*` thành literal**, vì nó được thiết kế cho **giá trị thật**, không phải wildcard query.
-- Nếu cần pattern động, xây theo **một naming convention cố định**, escape mọi phần user-controlled, sau đó thêm wildcard do code tin cậy quyết định; viết tests cả quoted/unquoted cases.
-- Với phần lớn ứng dụng, chọn một convention đơn giản **quote mọi string dynamic values khi đăng ký** và thiết kế các query patterns tương thích ngay từ đầu.
+- If you **always quote string values at registration**, query patterns searching by name must match the **quoted representation**.
+- If the registry mixes quoted and unquoted names, a single wildcard pattern may not cover both groups as expected.
+- Never assume `ObjectName.quote(prefix + "*")` builds a prefix pattern: `quote` **escapes `*` into a literal**, because it is built for **concrete values**, not wildcard queries.
+- When dynamic patterns are needed, build them under a **fixed naming convention**, escape all user-controlled segments, and append wildcards only under trusted code control; test both quoted and unquoted cases.
+- For most applications, pick one simple convention—**quote all dynamic string values at registration**—and design compatible query patterns from the start.
 
-## 7. API kiểm tra pattern và truy vấn MBeanServer
+## 7. APIs for checking patterns and querying `MBeanServer`
 
-Một vài methods hữu ích:
+Useful methods:
 
 ```java
 ObjectName pattern = new ObjectName(
@@ -354,15 +354,15 @@ boolean listPattern = pattern.isPropertyListPattern();
 boolean propertyPattern = pattern.isPropertyPattern();
 ```
 
-Đây là mảnh code; `isPropertyValuePattern("name")` có thể ném `IllegalArgumentException` nếu key được yêu cầu không tồn tại, và `NullPointerException` nếu key là null.
+This is a snippet; `isPropertyValuePattern("name")` can throw `IllegalArgumentException` if the requested key does not exist, and `NullPointerException` if the key is null.
 
-### 7.1. queryNames và tập kết quả
+### 7.1. `queryNames` and result sets
 
 ```java
 Set<ObjectName> matchedNames = server.queryNames(pattern, null);
 ```
 
-`server` là một `MBeanServer` đã được tạo. Tham số `null` nghĩa không áp thêm `QueryExp` filter. Kết quả là một `Set<ObjectName>`, **không bảo đảm thứ tự lặp**. Nếu cần output có thứ tự ổn định:
+`server` is an initialized `MBeanServer`. Passing `null` means no additional `QueryExp` filter is applied. The result is a `Set<ObjectName>` with **no guaranteed iteration order**. When stable output ordering is needed:
 
 ```java
 List<String> ordered = matchedNames.stream()
@@ -371,11 +371,11 @@ List<String> ordered = matchedNames.stream()
         .toList();
 ```
 
-Hai mảnh code này yêu cầu imports tương ứng. Khi các MBeans đăng ký/hủy động, tập kết quả có thể thay đổi giữa những lần gọi `queryNames`; đừng coi query là ảnh chụp bất biến của toàn hệ thống khi có concurrency.
+Both snippets require appropriate imports. When MBeans are registered/unregistered dynamically, the result set can change between `queryNames` calls; never treat a query as a globally immutable snapshot under concurrency.
 
-### 7.2. apply(ObjectName) để đối chiếu một tên
+### 7.2. `apply(ObjectName)` to test matching against a name
 
-`ObjectName.apply(otherName)` trả true nếu pattern khớp một **non-pattern ObjectName**, hoặc hai non-pattern names bằng nhau. Theo Javadoc, nếu `otherName` **bản thân là pattern**, `apply` trả false.
+`ObjectName.apply(otherName)` returns true if the pattern matches a **non-pattern `ObjectName`**, or if two non-pattern names are equal. Per the Javadoc, if `otherName` **is itself a pattern**, `apply` returns false.
 
 ```java
 ObjectName prefix = new ObjectName(
@@ -387,28 +387,28 @@ System.out.println(prefix.apply(exact)); // true
 System.out.println(prefix.apply(prefix)); // false
 ```
 
-Đây là mảnh code. `apply` không có nghĩa gọi qua JMX server hoặc kiểm tra authorization; nó so hai `ObjectName` theo matching semantics của JMX.
+This is a snippet. `apply` does not contact the JMX server or check authorization; it compares two `ObjectName`s according to JMX matching semantics.
 
-### 7.3. isRegistered và registerMBean không phải wildcard query
+### 7.3. `isRegistered` and `registerMBean` are not wildcard queries
 
-`MBeanServer.registerMBean(mbean, name)` cần định danh **một MBean cụ thể**; pattern không thích hợp và runtime có thể ném `RuntimeOperationsException`. Trên JDK thử nghiệm, đăng ký với `name=alpha*` đã bị từ chối đúng như vậy.
+`MBeanServer.registerMBean(mbean, name)` requires identifying **one concrete MBean**; patterns are invalid and runtime can throw `RuntimeOperationsException`. On the tested JDK, registering `name=alpha*` was rejected in exactly that way.
 
-`isRegistered(exactName)` kiểm tra một tên đã đăng ký. Để truy vấn theo pattern, hãy dùng `queryNames(pattern, null)`, không dùng `isRegistered(pattern)` như thay thế.
+`isRegistered(exactName)` checks a single registered name. To search by pattern, use `queryNames(pattern, null)`, never `isRegistered(pattern)`.
 
-### 7.4. Canonical name giúp so và log
+### 7.4. Canonical name aids comparison and logging
 
-`ObjectName.getCanonicalName()` sắp xếp key properties theo tên khóa trong biểu diễn canonical:
+`ObjectName.getCanonicalName()` sorts key properties by key name in canonical form:
 
 ```text
 Input:     com.example.jmx:type=Cache,name=alpha1,region=eu
 Canonical: com.example.jmx:name=alpha1,region=eu,type=Cache
 ```
 
-Equality của ObjectName không phụ thuộc thứ tự keys. Tránh tự so các chuỗi trước và sau khi thay đổi property order; dùng `ObjectName.equals` hoặc canonical form.
+`ObjectName` equality does not depend on key order. Avoid comparing raw strings before and after property reordering; use `ObjectName.equals` or the canonical form.
 
-## 8. Đăng ký MXBean mà vẫn giữ ObjectName đúng
+## 8. Registering an MXBean while keeping `ObjectName` accurate
 
-Trong JMX, có thể tạo một MXBean bằng class implements management interface rồi wrap:
+In JMX, you can construct an MXBean from a class implementing a management interface and wrap it:
 
 ```java
 StandardMBean mx = new StandardMBean(
@@ -422,38 +422,38 @@ ObjectName name = new ObjectName(
 server.registerMBean(mx, name);
 ```
 
-Đây là **mảnh code trong ngữ cảnh class cụ thể**; chương trình độc lập ở phần tiếp theo có `CacheStats`, `CacheStatsMXBean`, `server`, imports và lifecycle đầy đủ.
+This is a **snippet within a concrete class context**; the standalone program in the next section provides `CacheStats`, `CacheStatsMXBean`, `server`, imports, and full lifecycle.
 
-Điểm cốt lõi:
+Key points:
 
-- `true` trong `StandardMBean(..., true)` biểu thị interface dùng quy tắc **MXBean**, không phải Standard MBean.
-- `name` cần **không phải pattern**.
-- `getAttribute(name,"HitCount")` đọc management attribute từ getter `getHitCount()`.
-- `JMX.newMXBeanProxy(connection, name, CacheStatsMXBean.class)` cho phép truy cập theo interface MXBean.
-- Naming và matching của `ObjectName` độc lập với cơ chế Open Type mapping của MXBean.
-- Hủy đăng ký bằng `unregisterMBean(name)` khi vòng đời object kết thúc; tránh registry stale và name collision.
+- `true` in `StandardMBean(..., true)` indicates the interface uses **MXBean** rules rather than Standard MBean rules.
+- `name` must **not be a pattern**.
+- `getAttribute(name,"HitCount")` reads the management attribute from `getHitCount()`.
+- `JMX.newMXBeanProxy(connection, name, CacheStatsMXBean.class)` provides typed MXBean interface access.
+- `ObjectName` naming and matching are orthogonal to MXBean Open Type mapping.
+- Unregister with `unregisterMBean(name)` when the object's lifecycle ends to avoid stale registrations and name collisions.
 
-## 9. Chương trình Java 17+ hoàn chỉnh: ObjectNameWildcardDemo.java
+## 9. Complete Java 17+ program: `ObjectNameWildcardDemo.java`
 
-Chương trình tạo một **MBeanServer riêng trong tiến trình**, đăng ký 9 cache-statistics MXBeans. Mọi ví dụ miền `com.example.jmx` đều là dữ liệu test; không kết nối đến domain thật hoặc mở JMX remote.
+The program creates an **in-process private `MBeanServer`** and registers 9 cache-statistics MXBeans. All `com.example.jmx` domain examples are test data; it connects to no real domain and opens no remote JMX.
 
-Dữ liệu gồm:
+Data included:
 
-| Tên giá trị | Kiểu serialization | Region | Vai trò |
+| Value name | Serialization style | Region | Purpose |
 | --- | --- | --- | --- |
-| `alpha` | Unquoted | `eu` | Chứng minh `*` khớp cả suffix rỗng. |
-| `alpha1` | Unquoted | `eu` | Chứng minh `?` khớp một ký tự. |
-| `alpha2` | Unquoted | `us` | Chứng minh wildcard xuyên nhiều region. |
+| `alpha` | Unquoted | `eu` | Proves `*` matches an empty suffix. |
+| `alpha1` | Unquoted | `eu` | Proves `?` matches one character. |
+| `alpha2` | Unquoted | `us` | Proves wildcard matches across regions. |
 | `beta` | Unquoted | `eu` | Negative match. |
-| `alpha zone` | Quoted | `us` | Giá trị có dấu cách. |
-| `alpha*literal` | Quoted, escaped `*` | `eu` | Wildcard literal cần quote. |
-| `alpha?literal` | Quoted, escaped `?` | `us` | Wildcard literal cần quote. |
-| `alphaX` | Quoted | `eu` | `?` trong quoted pattern khớp một ký tự. |
-| `sales,west=1` | Quoted | `ap` | Không cho dấu phẩy tạo property mới. |
+| `alpha zone` | Quoted | `us` | Value containing spaces. |
+| `alpha*literal` | Quoted, escaped `*` | `eu` | Literal wildcard requiring quoting. |
+| `alpha?literal` | Quoted, escaped `?` | `us` | Literal wildcard requiring quoting. |
+| `alphaX` | Quoted | `eu` | `?` in quoted pattern matches one character. |
+| `sales,west=1` | Quoted | `ap` | Prevents comma from creating a new property. |
 
-### 9.1. Source đầy đủ
+### 9.1. Full source
 
-**Lưu UTF-8 thành file `ObjectNameWildcardDemo.java`:**
+**Save as UTF-8 in `ObjectNameWildcardDemo.java`:**
 
 ```java
 import javax.management.JMX;
@@ -673,22 +673,22 @@ public final class ObjectNameWildcardDemo {
 }
 ```
 
-**Giải thích code:** `name(...)` cố ý có tham số `quote` để tạo hai nhóm tên phục vụ bài test. **Trong ứng dụng nhận input động, dùng `ObjectName.quote(rawValue)` cho mọi value lấy từ dữ liệu**, không dùng `quote=false` với user input. Giá trị `quote=false` trong demo chỉ áp dụng các chuỗi test literal đã biết từ source code.
+**Code explanation:** `name(...)` intentionally takes a `quote` parameter to construct two name groups for testing. **In applications accepting dynamic input, use `ObjectName.quote(rawValue)` for every data-derived value**, never `quote=false` with user input. `quote=false` in the demo applies solely to known literal test strings in source code.
 
-Chương trình dùng `StandardMBean(...,true)` để MXBean được nhận diện rõ; `MBeanServerFactory.createMBeanServer()` tạo server JMX cục bộ riêng, khác với việc bật remote JMX agent. `finally` hủy các registrations đã tạo và release server.
+The program uses `StandardMBean(...,true)` so the MXBean is explicitly recognized; `MBeanServerFactory.createMBeanServer()` creates a private local JMX server rather than enabling a remote JMX agent. `finally` unregisters the created registrations and releases the server.
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compiling and running
 
-Yêu cầu JDK 17 trở lên; trong terminal tại thư mục chứa tệp:
+Requires JDK 17 or newer; in a terminal inside the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 ObjectNameWildcardDemo.java
 java ObjectNameWildcardDemo
 ```
 
-`javax.management` nằm trong module chuẩn **`java.management`** của Java. Với source chạy theo classpath như trên không cần Maven/Gradle, thư viện ngoài hay `--add-exports`. Khi dùng **named module** với `module-info.java`, khai báo `requires java.management;`.
+`javax.management` resides in Java's standard **`java.management`** module. Running from the classpath as above requires no Maven/Gradle, external libraries, or `--add-exports`. When using a **named module** with `module-info.java`, declare `requires java.management;`.
 
-### 9.3. Stdout chính xác đã kiểm chứng
+### 9.3. Verified exact stdout
 
 ```text
 registeredNineExact=PASS
@@ -722,95 +722,95 @@ canonicalNameSorted=PASS
 checks=28/28
 ```
 
-Có **28 kết quả PASS và một dòng tổng kết**, hoàn toàn deterministic vì chỉ in nhãn kiểm tra, không in thông tin MBeanServer delegate hoặc thứ tự lặp ngẫu nhiên của Set. Toàn bộ chương trình đã biên dịch bằng `--release 17` và chạy thành công trong môi trường JDK có sẵn, không sử dụng JMX remote connector.
+There are **28 PASS results and one summary line**, completely deterministic because it prints only check labels rather than `MBeanServerDelegate` details or random `Set` iteration order. The entire program compiled with `--release 17` and ran successfully in the available JDK environment without using a JMX remote connector.
 
-## 10. Hiểu kết quả kiểm thử theo từng nhóm
+## 10. Understanding test results by group
 
-### 10.1. MXBean có tên thực và gọi được
+### 10.1. Real-named, callable MXBeans
 
-- `registeredNineExact` kiểm tra đã tạo đủ 9 MBeans, cả 9 ObjectName **không phải pattern** và đều được đăng ký.
-- `mxbeanAttribute` đọc `HitCount=11` từ `getHitCount()` qua JMX.
-- `mxbeanProxy` dùng typed proxy và kiểm tra trạng thái `READY`.
-- `canonicalOrderEquals` khẳng định `region=eu,name=alpha1,type=Cache` bằng tên có các properties đảo thứ tự.
+- `registeredNineExact` confirms 9 MBeans were created, all 9 `ObjectName`s are **non-patterns**, and all are registered.
+- `mxbeanAttribute` reads `HitCount=11` from `getHitCount()` via JMX.
+- `mxbeanProxy` uses a typed proxy and checks state `READY`.
+- `canonicalOrderEquals` confirms `region=eu,name=alpha1,type=Cache` equals the name with reordered properties.
 
-### 10.2. Property-value wildcard vs property-list wildcard
+### 10.2. Property-value wildcard vs. property-list wildcard
 
-- `valuePatternFlag`: `name=alpha*` được nhận diện là value pattern, `type=Cache` thì không.
-- `listPatternFlag`: thêm `,*` làm `isPropertyListPattern()` thành true.
-- `noListWildcardRequiresExactKeys`: query thiếu `region` và thiếu list wildcard không match, kết quả rỗng.
-- `unquotedStarPrefixThree`: với `,*`, prefix `alpha*` tìm đủ `alpha`, `alpha1`, `alpha2`; ngôi `alpha` chứng minh wildcard `*` có thể khớp **zero characters**.
-- `unquotedQuestionOneCharacter`: `alpha?` chỉ khớp `alpha1` và `alpha2`.
-- `unquotedRegionEuTwo`: `alpha*` kết hợp `region=eu` chỉ tìm `alpha` và `alpha1`.
-- `wildcardRegionOneCharacter`: `region=e?` khớp `eu` nhưng không khớp `us`.
+- `valuePatternFlag`: `name=alpha*` is recognized as a value pattern, while `type=Cache` is not.
+- `listPatternFlag`: adding `,*` makes `isPropertyListPattern()` true.
+- `noListWildcardRequiresExactKeys`: a query omitting `region` and omitting the list wildcard matches nothing, returning empty.
+- `unquotedStarPrefixThree`: with `,*`, prefix `alpha*` matches `alpha`, `alpha1`, and `alpha2`; `alpha` proves `*` can match **zero characters**.
+- `unquotedQuestionOneCharacter`: `alpha?` matches only `alpha1` and `alpha2`.
+- `unquotedRegionEuTwo`: `alpha*` combined with `region=eu` matches only `alpha` and `alpha1`.
+- `wildcardRegionOneCharacter`: `region=e?` matches `eu` but not `us`.
 
-### 10.3. Quoted wildcard không bị tắt
+### 10.3. Quoted wildcards are not disabled
 
-- `quotedStarStillPattern` xác nhận `name="alpha*"` vẫn là value pattern.
-- `quotedWildcardMatchesFourQuoted`: truy vấn quoted form tìm `alpha zone`, `alpha*literal`, `alpha?literal` và `alphaX` đã được đăng ký bằng quoted representation.
-- `quotedPatternDoesNotMatchUnquoted`: quoted query không tìm `alpha`/`alpha1` unquoted.
-- `quotedQuestionMatchesOneQuoted`: quoted `name="alpha?"` chỉ tìm tên `"alphaX"`.
+- `quotedStarStillPattern` confirms `name="alpha*"` is still a value pattern.
+- `quotedWildcardMatchesFourQuoted`: the quoted query finds `alpha zone`, `alpha*literal`, `alpha?literal`, and `alphaX` registered with quoted representations.
+- `quotedPatternDoesNotMatchUnquoted`: the quoted query does not match unquoted `alpha`/`alpha1`.
+- `quotedQuestionMatchesOneQuoted`: quoted `name="alpha?"` matches only `"alphaX"`.
 
-Đây là minh họa đã được kiểm chứng trên JDK: **quotes không thay thế escape**, và matching có thể khác khi registry trộn quoted/unquoted values.
+This is a JDK-verified demonstration: **quotes do not replace escaping**, and matching can differ when a registry mixes quoted and unquoted values.
 
 ### 10.4. Quoting literal values
 
-- `quoteEscapesLiteralStar`: tên có raw `alpha*literal` được quote thành literal, không còn là pattern.
-- `quoteEscapesLiteralQuestion`: tương tự với `alpha?literal`.
-- `unquoteRoundTrip`: giải mã đúng về raw value.
-- `unquotedStarWouldBePattern`: nếu viết raw `alpha*literal` vào ObjectName không quote, nó sẽ là pattern.
-- `quoteProtectsSpecialCharacters`: cả punctuation, backslash, quotes, wildcard, newline đều được quote/unquote chính xác.
+- `quoteEscapesLiteralStar`: raw `alpha*literal` is quoted into a literal and is no longer a pattern.
+- `quoteEscapesLiteralQuestion`: same for `alpha?literal`.
+- `unquoteRoundTrip`: decodes cleanly back to the raw value.
+- `unquotedStarWouldBePattern`: writing raw `alpha*literal` unquoted into `ObjectName` makes it a pattern.
+- `quoteProtectsSpecialCharacters`: punctuation, backslashes, quotes, wildcards, and newlines are all quoted/unquoted accurately.
 
-### 10.5. An toàn cấu trúc tên
+### 10.5. Name structural safety
 
-- `rawCommaChangesKeySet`: input `sales,west=1` ghép raw bị tách thành **hai properties** `name=sales` và `west=1`.
-- `quotedCommaKeepsThreeKeys`: dùng `ObjectName.quote` giữ nguyên giá trị `sales,west=1` và chỉ có ba keys như dự kiến.
-- `patternCannotBeRegistrationName`: server từ chối register pattern ObjectName.
-- `patternApplyMatchesOnlyNonPattern`: `apply` không coi một pattern khác như concrete MBean name.
+- `rawCommaChangesKeySet`: raw concatenation of `sales,west=1` splits into **two properties** `name=sales` and `west=1`.
+- `quotedCommaKeepsThreeKeys`: `ObjectName.quote` preserves `sales,west=1` as a single value and keeps the expected three keys.
+- `patternCannotBeRegistrationName`: the server rejects registering a pattern `ObjectName`.
+- `patternApplyMatchesOnlyNonPattern`: `apply` does not treat another pattern as a concrete MBean name.
 
-### 10.6. Domain và canonicalization
+### 10.6. Domain and canonicalization
 
-- `domainWildcardMatchesNine` tìm đủ 9 MXBeans trong domain `com.example.*`.
-- `caseSensitiveNoMatch` cho thấy `ALPHA*` không khớp `alpha...`.
-- `propertyListWildcardMatchesNine` truy vấn toàn bộ Cache MXBeans trong domain bằng `type=Cache,*`.
-- `canonicalNameSorted` xác nhận biểu diễn canonical sắp keys theo thứ tự từ điển.
+- `domainWildcardMatchesNine` finds all 9 MXBeans in domain `com.example.*`.
+- `caseSensitiveNoMatch` shows `ALPHA*` does not match `alpha...`.
+- `propertyListWildcardMatchesNine` queries all `Cache` MXBeans in the domain via `type=Cache,*`.
+- `canonicalNameSorted` confirms canonical representation sorts keys lexically.
 
-## 11. Các lỗi dễ gặp trong ứng dụng MXBean thật
+## 11. Common mistakes in real MXBean applications
 
-| Sai lầm | Biểu hiện | Cách sửa |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Tạo tên từ `name=alpha*literal` để đăng ký. | `isPattern()==true`, không đăng ký được như một tên cụ thể. | `ObjectName.quote("alpha*literal")`. |
-| Chỉ thêm dấu nháy `name="alpha*"`. | Vẫn là wildcard pattern. | Escape `*` thành literal bằng `quote`. |
-| Ghép raw tên chứa `,` hoặc `=`. | Thêm/sửa key properties ngoài dự kiến. | Quote raw string values; validate key schema. |
-| Nghĩ `name=alpha*` cũng cho phép thêm `region`. | `queryNames` trả rỗng dù có names matching prefix. | Thêm `,*` hoặc liệt kê đủ keys. |
-| Nhầm `name=*` với `,*`. | Query trả kết quả khác. | Phân biệt value wildcard và property-list wildcard. |
-| Viết `name=alpha\*literal` không quote. | Không đạt literal escaping như ý. | Sử dụng quoted value qua `ObjectName.quote`. |
-| Đăng ký names lúc quote lúc không quote. | Query prefix chỉ tìm một nhóm. | Quy ước serialization nhất quán. |
-| Dùng `ObjectName.quote(prefix + "*")` để search. | Wildcard được escape, trở thành literal. | Xây pattern có chủ đích, test riêng. |
-| Coi wildcard là regex `alpha.*`. | JMX glob semantics khác regex. | `*` cho chuỗi bất kỳ, `?` cho một ký tự. |
-| Đặt `*` trong key name `na*=...`. | Không phải cú pháp hợp lệ. | Chỉ pattern domain/value/list. |
-| Tự so tên bằng raw String với property order khác. | Báo sai khác. | ObjectName equality/canonical form. |
-| Cho rằng Set kết quả query có thứ tự ổn định. | Output/test flaky. | Sort canonical names nếu cần hiển thị. |
-| Dùng `isRegistered(pattern)` để tìm nhiều beans. | Không có semantics truy vấn như mong muốn. | `queryNames(pattern,null)`. |
-| Nhầm ObjectName pattern với Java `Pattern` regex. | Query không khớp/khớp quá nhiều. | Dùng chính xác JMX ObjectName syntax. |
-| Dùng tên có wildcard để authorize dữ liệu tenant. | Có thể match MBeans ngoài tenant. | AuthN/AuthZ độc lập, enforce scope. |
-| Bật remote JMX không có xác thực/TLS. | Lộ thông tin vận hành, có thể có operations nhạy cảm. | Giới hạn network, authentication, TLS và quyền. |
-| Không unregister MBeans. | Registry stale, trùng tên hoặc memory pressure. | Vòng đời registration và cleanup rõ ràng. |
-| Đặt domain tên chung `default` trong nhiều thư viện. | Dễ va chạm tên. | Reverse-DNS domain theo owner. |
-| Log user input đã chứa credentials trong ObjectName. | Dữ liệu nhạy cảm bị lộ qua JMX/listing. | Không đưa secrets/PII vào MXBean names. |
+| Building registration name from `name=alpha*literal`. | `isPattern()==true`; cannot register as a concrete name. | `ObjectName.quote("alpha*literal")`. |
+| Only adding quotes `name="alpha*"`. | Still a wildcard pattern. | Escape `*` as literal via `quote`. |
+| Raw-concatenating names with `,` or `=`. | Adds/alters key properties unexpectedly. | Quote raw string values; validate key schema. |
+| Thinking `name=alpha*` also permits `region`. | `queryNames` returns empty despite matching prefix names. | Add `,*` or list all keys. |
+| Confusing `name=*` with `,*`. | Query returns unexpected results. | Distinguish value wildcard from property-list wildcard. |
+| Writing unquoted `name=alpha\*literal`. | Does not achieve intended literal escaping. | Use quoted values via `ObjectName.quote`. |
+| Registering some names quoted and others unquoted. | Prefix query matches only one group. | Enforce a consistent serialization convention. |
+| Using `ObjectName.quote(prefix + "*")` to search. | Wildcard gets escaped into a literal. | Construct search patterns intentionally and test separately. |
+| Treating wildcards as regex `alpha.*`. | JMX glob semantics differ from regex. | `*` matches any string, `?` matches one character. |
+| Putting `*` in key name `na*=...`. | Invalid syntax. | Wildcards belong only in domain/value/list positions. |
+| Comparing names by raw `String` with different property orders. | Reports false mismatches. | Use `ObjectName.equals` or canonical form. |
+| Assuming query `Set` has stable order. | Flaky output/tests. | Sort canonical names when displaying. |
+| Using `isRegistered(pattern)` to find multiple beans. | Does not perform query matching as expected. | `queryNames(pattern,null)`. |
+| Confusing `ObjectName` patterns with Java `Pattern` regex. | Query matches too few or too many beans. | Use exact JMX `ObjectName` syntax. |
+| Using wildcard names to authorize tenant data. | Can match MBeans outside the tenant. | Independent AuthN/AuthZ enforcing scope. |
+| Enabling remote JMX without auth/TLS. | Exposes operational data and sensitive operations. | Restrict network, enforce auth, TLS, and permissions. |
+| Not unregistering MBeans. | Stale registry, collisions, or memory pressure. | Clear registration and cleanup lifecycles. |
+| Using generic domain `default` across libraries. | High risk of name collisions. | Reverse-DNS domain per owner. |
+| Logging user input containing credentials into `ObjectName`. | Sensitive data exposed via JMX/listings. | Never put secrets/PII into MXBean names. |
 
-## 12. Xây tên động an toàn và có thể truy vấn lâu dài
+## 12. Building dynamic names safely and queryable long-term
 
-### 12.1. Định nghĩa schema tên rõ ràng
+### 12.1. Define an explicit naming schema
 
-Ví dụ một naming convention:
+Example naming convention:
 
 ```text
 com.example.jmx:type=Cache,name="raw-id",region=us
 ```
 
-Mỗi instance có đúng ba keys: `type`, `name`, `region`. Tất cả `name` từ dữ liệu được quote, kể cả khi nó không có ký tự đặc biệt. `region` nên đến từ một allowlist nội bộ hoặc cũng được quote nếu lấy từ dữ liệu không tin cậy.
+Every instance has exactly three keys: `type`, `name`, and `region`. Every data-derived `name` is quoted, even when it has no special characters. `region` should come from an internal allowlist or also be quoted if sourced from untrusted data.
 
-Mẫu:
+Pattern:
 
 ```java
 String rawId = externalName;
@@ -827,174 +827,174 @@ if (exact.isPattern()) {
 }
 ```
 
-Đây là đoạn minh họa yêu cầu `externalName`/`region` có giá trị và imports phù hợp; không phải Java file độc lập. Khi bạn **quote cả region**, query pattern cũng phải áp quy tắc matching tương thích với quoted values.
+This is an illustrative snippet requiring populated `externalName`/`region` and imports; it is not a standalone Java file. When you **also quote `region`**, query patterns must follow matching rules compatible with quoted values.
 
-### 12.2. Không lẫn raw value và pattern text
+### 12.2. Never mix raw values and pattern text
 
-Hai loại dữ liệu nên được đặt tên khác nhau trong code:
+Keep the two concepts distinctly named in code:
 
-- `rawName`: tên người dùng/instance, **literal**, phải quote.
-- `queryPattern`: mẫu tìm kiếm **được code tin cậy thiết kế**, có `*`/`?` cố ý.
-- `exactObjectName`: phải `!isPattern()` để register, getAttribute theo một MBean.
-- `objectNamePattern`: dùng `queryNames`, không register.
+- `rawName`: user/instance name, **literal**, must be quoted.
+- `queryPattern`: search pattern **constructed by trusted code**, containing intentional `*`/`?`.
+- `exactObjectName`: must satisfy `!isPattern()` for registration and single-MBean `getAttribute`.
+- `objectNamePattern`: for `queryNames`, never registration.
 
-Nếu cho end-user điều khiển wildcard trong query, áp allowlist/quotas để hạn chế matching scope và số results. Không đưa wildcard parser trực tiếp ra một API quản trị mà thiếu auth.
+If end users can supply wildcards in queries, enforce allowlists and quotas to bound match scope and result counts. Never expose a raw wildcard parser on an unauthenticated management API.
 
-### 12.3. Không tự tạo namespace phân quyền chỉ bằng domain
+### 12.3. Never invent an authorization boundary solely via domain names
 
-Domain và key properties là **tên định danh**, không phải một sandbox. Một query `*:type=Cache,*` có thể tìm nhiều MBeans nếu caller có khả năng xem registry. Bảo mật remote JMX bằng authenticated connector, transport protection, access controls và giới hạn exposure; kiểm tra quyền tenant/resource ở tầng application. Không đặt password, token hoặc dữ liệu khách hàng vào `ObjectName`.
+Domains and key properties are **identifiers**, not a sandbox. A query `*:type=Cache,*` can discover many MBeans if the caller can inspect the registry. Protect remote JMX with authenticated connectors, transport protection, access controls, and bounded exposure; enforce tenant/resource authorization at the application layer. Never place passwords, tokens, or customer data in `ObjectName`.
 
-### 12.4. Đừng đổi naming format âm thầm
+### 12.4. Do not silently change naming formats
 
-Nếu phiên bản cũ đăng ký unquoted `name=alpha1`, bản mới quote `name="alpha1"`, **đó có thể là hai ObjectNames khác nhau**. Các scripts và monitoring queries cũ có thể không còn match.
+If an older version registered unquoted `name=alpha1` and a newer version quotes `name="alpha1"`, **those can be two distinct `ObjectName`s**. Existing scripts and monitoring queries may stop matching.
 
-Khi migrate:
-1. Kiểm kê naming conventions.
-2. Lưu lại các query patterns đang dùng.
-3. Chọn canonical schema và quoting policy mới.
-4. Test queries trên hỗn hợp old/new registrations.
-5. Thực hiện migration/alias nếu cần và có rollback.
-6. Cập nhật dashboard/alert filters.
-7. Không đổi lén key names hoặc quotes rồi nghĩ ObjectName equality vẫn y như cũ.
+When migrating:
+1. Inventory existing naming conventions.
+2. Record all query patterns currently in use.
+3. Choose a new canonical schema and quoting policy.
+4. Test queries against mixed old/new registrations.
+5. Roll out migrations/aliases if needed with a rollback plan.
+6. Update dashboard/alert filters.
+7. Never silently change key names or quoting expecting `ObjectName` equality to stay identical.
 
-## 13. An toàn JMX và hiệu năng truy vấn
+## 13. JMX security and query performance
 
-### 13.1. queryNames trả metadata, không bảo đảm permission
+### 13.1. `queryNames` returns metadata, not permission guarantees
 
-`MBeanServer.queryNames(pattern,null)` là API truy vấn tên trong server được cấp quyền tương ứng. Việc pattern chứa `tenant=abc` hoặc `name=abc*` không tự xác minh user đang truy vấn có được phép xem tenant ABC hay không. Với management console/service:
+`MBeanServer.queryNames(pattern,null)` queries names in the server as permitted to the caller. Having `tenant=abc` or `name=abc*` in a pattern does not verify whether the querying user is authorized for tenant ABC. For management consoles/services:
 
-- Bảo vệ kết nối remote JMX và credentials.
-- Không bật remote connector mở ra Internet không có authentication/TLS.
-- Áp access control phù hợp cho attributes và operations.
-- Không để người dùng nhập `*:*` tùy ý nếu không có quyền quản trị toàn cục.
-- Không chứa secrets/PII trong ObjectNames hoặc metric names.
-- Log/monitor truy vấn quá rộng hoặc quá thường xuyên; tránh enumerate hàng nghìn MBeans mỗi request.
-- Với multi-tenant, kiểm tra quyền thực ở service trước/ngoài matching.
+- Secure remote JMX connections and credentials.
+- Never open a remote connector to the Internet without authentication/TLS.
+- Enforce proper access controls on attributes and operations.
+- Do not let non-global admins run `*:*` queries arbitrarily.
+- Keep secrets/PII out of `ObjectName`s and metric names.
+- Log/monitor overly broad or frequent queries; avoid enumerating thousands of MBeans per request.
+- In multi-tenant setups, enforce permissions in the service layer independently of name matching.
 
-### 13.2. queryNames không phải indexing query engine
+### 13.2. `queryNames` is not an indexed query engine
 
-JMX `ObjectName` pattern là công cụ **khám phá MBeans** theo naming scheme, không thay database, search engine hoặc authorization engine. Với số lượng lớn registrations:
+JMX `ObjectName` patterns are a **discovery** mechanism based on naming schemes, not a replacement for databases, search engines, or authorization engines. At large registration counts:
 
-- Dùng domain/namespaces hẹp trước.
-- Gắn đúng exact properties hoặc pattern ngắn thay vì `*:*`.
-- Giới hạn tần suất, số lượng kết quả và thời gian truy vấn theo khả năng service.
-- Lưu cached names cẩn thận vì registrations có thể đến/đi.
-- Không dùng kết quả query của một thời điểm để suy kết toàn bộ trạng thái hệ thống khi MBeans đăng ký/hủy liên tục.
+- Narrow by domain/namespace first.
+- Specify exact properties or tight patterns instead of `*:*`.
+- Limit query frequency, result counts, and execution time per service capacity.
+- Cache discovered names carefully, as registrations can appear and disappear.
+- Never treat a single query snapshot as the complete system state while MBeans register/unregister concurrently.
 
-### 13.3. Một local MBeanServer không tự mở JMX TCP port
+### 13.3. A local `MBeanServer` does not open a JMX TCP port
 
-Demo tạo `MBeanServerFactory.createMBeanServer()`, đăng ký các MXBeans **trong cùng JVM** rồi giải phóng khi xong. Nó không tạo một JMX remote connector. Nếu ứng dụng chủ động dùng remote monitoring, đó là bước cấu hình riêng với trust/auth/access policy. Không kết luận “mọi MXBean đều tự public qua mạng” chỉ vì có ObjectName.
+The demo calls `MBeanServerFactory.createMBeanServer()`, registers MXBeans **in the same JVM**, and releases the server on completion. It creates no JMX remote connector. Remote monitoring requires separate explicit configuration with trust, authentication, and access policies. Never conclude “every MXBean is automatically exposed over the network” merely because it has an `ObjectName`.
 
-## 14. Bảng kiểm tra trước khi đăng ký và truy vấn
+## 14. Pre-registration and pre-query checklist
 
-- [ ] Domain đã theo naming convention thống nhất (ưu tiên reverse-DNS)?
-- [ ] Tất cả keys không rỗng và không chứa ký tự cấm?
-- [ ] Không có duplicate property keys?
-- [ ] Raw dynamic values được đưa qua `ObjectName.quote`?
-- [ ] `ObjectName.isPattern()` là false trước `registerMBean`?
-- [ ] Tên có literal `*`/`?` không bị hiểu thành wildcard?
-- [ ] Chuỗi có dấu phẩy, dấu bằng hoặc newline được quote đúng?
-- [ ] Có xử lý `MalformedObjectNameException`/`RuntimeOperationsException` hợp lý?
-- [ ] Có phân biệt `name=*` với `,*`?
-- [ ] Nếu đăng ký thêm `region`/`tenant`, query có liệt kê key hoặc `,*`?
-- [ ] Query dùng wildcard `*` và `?` đúng semantics (không phải regex)?
-- [ ] Query quoted/unquoted phù hợp naming convention của registry?
-- [ ] Đã test `name="alpha*"` vẫn là pattern khi `*` không escape?
-- [ ] Có kiểm tra `isPropertyValuePattern("name")` khi debug?
-- [ ] Không dùng `isRegistered(pattern)` thay `queryNames`?
-- [ ] Không dựa vào thứ tự iteration của `Set<ObjectName>`?
-- [ ] Đã dùng `ObjectName.equals`/`getCanonicalName` thay tự so raw strings?
-- [ ] Có lifecycle `unregisterMBean` khi instance kết thúc?
-- [ ] Có giới hạn query scope, quyền remote JMX, số results?
-- [ ] Không để user-supplied wildcard trở thành wildcard query ngoài ý muốn?
-- [ ] Không đặt mật khẩu, token, PII hoặc tenant secrets trong name?
-- [ ] Có tests thực tế với cả quoted và unquoted names?
-- [ ] Có đo và giới hạn tác động monitoring wildcard query lên ứng dụng?
+- [ ] Does the domain follow a uniform naming convention (preferably reverse-DNS)?
+- [ ] Are all keys non-empty and free of forbidden characters?
+- [ ] Are there zero duplicate property keys?
+- [ ] Are raw dynamic values passed through `ObjectName.quote`?
+- [ ] Is `ObjectName.isPattern()` false prior to `registerMBean`?
+- [ ] Are names containing literal `*`/`?` protected from being parsed as wildcards?
+- [ ] Are strings with commas, equals signs, or newlines quoted properly?
+- [ ] Are `MalformedObjectNameException` and `RuntimeOperationsException` handled cleanly?
+- [ ] Is `name=*` clearly distinguished from `,*`?
+- [ ] If registering extra keys like `region`/`tenant`, do queries list them or include `,*`?
+- [ ] Do queries use `*` and `?` per JMX semantics (not regex)?
+- [ ] Do quoted/unquoted queries match the registry's naming convention?
+- [ ] Was `name="alpha*"` verified to still be a pattern when `*` is unescaped?
+- [ ] Is `isPropertyValuePattern("name")` checked when debugging?
+- [ ] Is `queryNames` used instead of `isRegistered(pattern)`?
+- [ ] Does code avoid relying on `Set<ObjectName>` iteration order?
+- [ ] Are `ObjectName.equals`/`getCanonicalName` used instead of comparing raw strings?
+- [ ] Is there an `unregisterMBean` lifecycle hook when instances shut down?
+- [ ] Are query scope, remote JMX permissions, and result counts bounded?
+- [ ] Are user-supplied wildcards prevented from turning into unintended wildcard queries?
+- [ ] Are passwords, tokens, PII, and tenant secrets kept out of names?
+- [ ] Are both quoted and unquoted names tested realistically?
+- [ ] Is the performance impact of wildcard monitoring queries measured and bounded?
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-**A — Wildcard rỗng.** Đăng ký `name=alpha`, `alpha1` và `alpha2`, rồi truy vấn `name=alpha*,*`. Giải thích vì sao `alpha` cũng khớp.
+**A — Empty wildcard.** Register `name=alpha`, `alpha1`, and `alpha2`, then query `name=alpha*,*`. Explain why `alpha` also matches.
 
-**B — Một ký tự.** Đổi pattern `name=alpha*` thành `name=alpha?` và quan sát số lượng. So sánh `alpha` với `alpha2` và `alpha-long`.
+**B — Single character.** Change `name=alpha*` to `name=alpha?` and observe the match count. Compare `alpha`, `alpha2`, and `alpha-long`.
 
-**C — Quoted không tắt wildcard.** Tạo `new ObjectName("d:name=\"foo*\"")`, gọi `isPropertyValuePattern("name")`. Tại sao nó vẫn true?
+**C — Quotes do not disable wildcards.** Create `new ObjectName("d:name=\"foo*\"")` and call `isPropertyValuePattern("name")`. Why is it still true?
 
-**D — Escape literal.** Dùng `ObjectName.quote("foo*bar")` và `ObjectName.quote("foo?bar")`; khẳng định `isPattern() == false` khi tạo tên đầy đủ.
+**D — Escaping literals.** Use `ObjectName.quote("foo*bar")` and `ObjectName.quote("foo?bar")`; confirm `isPattern() == false` on the full `ObjectName`.
 
-**E — List wildcard.** Có `d:type=Cache,name=a,region=eu`. So sánh `queryNames` với `d:type=Cache,name=a*` và `d:type=Cache,name=a*,*`.
+**E — List wildcard.** Given `d:type=Cache,name=a,region=eu`, compare `queryNames` with `d:type=Cache,name=a*` vs. `d:type=Cache,name=a*,*`.
 
-**F — Quotes và representation.** Tạo một tên bằng raw `name=alpha1` và một tên bằng `ObjectName.quote("alpha1")`. Chứng minh hai representations khác nhau và thiết kế query tương ứng.
+**F — Quotes and representation.** Create one name with raw `name=alpha1` and another with `ObjectName.quote("alpha1")`. Prove their representations differ and design matching queries.
 
-**G — Dấu phẩy trong dữ liệu.** Với `name=sales,west=1`, đếm keys trước/sau khi quote; vì sao không thể chỉ dựa vào việc constructor không throw exception?
+**G — Commas in data.** With `name=sales,west=1`, count the keys before and after quoting; why can't you rely solely on the constructor not throwing an exception?
 
-**H — Key wildcards.** Thử tên `d:na*=foo` và tìm exception; phân biệt key wildcard không hợp lệ với value wildcard.
+**H — Key wildcards.** Try `d:na*=foo` and inspect the exception; distinguish invalid key wildcards from valid value wildcards.
 
-**I — Canonical form.** Hoán vị ba keys `name`, `region`, `type` và so equality, `getCanonicalName()`.
+**I — Canonical form.** Permute the three keys `name`, `region`, `type` and compare equality and `getCanonicalName()`.
 
-**J — Apply.** Thử `ObjectName.apply` với exact ObjectName và với một pattern ObjectName khác, phân tích kết quả false cho pattern target.
+**J — Apply.** Test `ObjectName.apply` with an exact `ObjectName` and with another pattern `ObjectName`, analyzing why a pattern target returns false.
 
-**K — MXBean attribute.** Thêm getter `getMissCount()` và kiểm tra `MBeanServer.getAttribute`/`JMX.newMXBeanProxy` trên một tên exact.
+**K — MXBean attribute.** Add getter `getMissCount()` and verify `MBeanServer.getAttribute`/`JMX.newMXBeanProxy` on an exact name.
 
-**L — Query an toàn.** Thiết kế REST endpoint quản trị nhận `namePrefix` từ user. Phân tách raw literal prefix, pattern do ứng dụng cho phép, authZ và max-results, tránh gửi thẳng string đầu vào tới `new ObjectName`.
+**L — Safe querying.** Design an admin REST endpoint accepting `namePrefix` from a user. Separate raw literal prefixes, application-allowed patterns, AuthZ, and max-results without passing raw user strings straight into `new ObjectName`.
 
-**M — Case sensitivity.** Truy vấn `name=ALPHA*,*` khi registry chỉ có `alpha...`; kết quả thế nào?
+**M — Case sensitivity.** Query `name=ALPHA*,*` when the registry only contains `alpha...`; what is the result?
 
-**N — Domain patterns.** Thêm một domain `com.example.other` và so `com.example.*:type=Cache,*` với domain exact.
+**N — Domain patterns.** Add a second domain `com.example.other` and compare `com.example.*:type=Cache,*` with an exact domain query.
 
-**O — Migration.** Thiết kế kế hoạch chuyển from unquoted names to consistently quoted names mà monitoring dashboards/alerts không mất dữ liệu.
+**O — Migration.** Design a migration plan from unquoted names to consistently quoted names without losing monitoring dashboard/alert data.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. ObjectName có thể là tên cụ thể và pattern không?** — Có. Phân biệt bằng `isPattern()`.
+**1. Can an `ObjectName` represent both concrete names and patterns?** — Yes. Distinguish them with `isPattern()`.
 
-**2. Hai ký tự wildcard property value là gì?** — `*` cho 0 hoặc nhiều ký tự, `?` cho đúng một ký tự.
+**2. What are the two property-value wildcard characters?** — `*` for 0 or more characters, `?` for exactly one character.
 
-**3. `name="foo*"` có tự biến `*` thành literal không?** — Không, wildcard chưa escape vẫn là pattern.
+**3. Does `name="foo*"` turn `*` into a literal automatically?** — No, unescaped wildcards remain patterns.
 
-**4. Cách đúng để giữ raw value `foo*bar`?** — `ObjectName.quote("foo*bar")`.
+**4. What is the right way to preserve raw value `foo*bar`?** — `ObjectName.quote("foo*bar")`.
 
-**5. Có thể dùng `name=foo\*bar` không quote để escape không?** — Không nên. Quy tắc escaping wildcard là bên trong quoted value; dùng `quote`.
+**5. Can unquoted `name=foo\*bar` be used to escape?** — Do not rely on it. Wildcard escaping rules apply inside quoted values; use `quote`.
 
-**6. Khác nhau giữa `name=*` và `,*`?** — Cái đầu wildcard giá trị key `name`, cái sau cho phép thêm những key properties khác.
+**6. How do `name=*` and `,*` differ?** — The first wildcards the value of key `name`; the second permits additional key properties.
 
-**7. Vì sao `name=alpha*` query có thể rỗng dù tồn tại `name=alpha1,region=eu`?** — Nếu query thiếu `region` và không có property-list wildcard `,*` thì không match key set.
+**7. Why might `name=alpha*` return empty even when `name=alpha1,region=eu` exists?** — Because the query lacks `region` and lacks the property-list wildcard `,*`, so the key set does not match.
 
-**8. `name=alpha?` có match `alpha` không?** — Không; `?` cần đúng một ký tự.
+**8. Does `name=alpha?` match `alpha`?** — No; `?` requires exactly one character.
 
-**9. Quoted và unquoted patterns luôn match như nhau?** — Không. Representation quotes/backslashes của ObjectName có tác động.
+**9. Do quoted and unquoted patterns always match identically?** — No. `ObjectName`'s quotes/backslashes representation affects matching.
 
-**10. MBeanServer.registerMBean có đăng ký với wildcard name được không?** — Không. Cần exact ObjectName, không phải pattern.
+**10. Can `MBeanServer.registerMBean` register a wildcard name?** — No. It requires an exact `ObjectName`, not a pattern.
 
-**11. MBeanServer.queryNames trả kiểu gì?** — `Set<ObjectName>`; không bảo đảm iteration order.
+**11. What type does `MBeanServer.queryNames` return?** — `Set<ObjectName>`; iteration order is not guaranteed.
 
-**12. Dùng isRegistered(pattern) để tìm nhiều MBeans được không?** — Không; dùng `queryNames`.
+**12. Can `isRegistered(pattern)` find multiple MBeans?** — No; use `queryNames`.
 
-**13. Có wildcard trong key names không?** — Không, `*` và `?` bị cấm ở key name.
+**13. Are wildcards allowed in key names?** — No, `*` and `?` are forbidden in key names.
 
-**14. ObjectName.quote bảo vệ gì ngoài * và ??** — Quotes, backslashes, newline, dấu phẩy/dấu bằng để raw value không làm sai cấu trúc.
+**14. What else does `ObjectName.quote` protect besides `*` and `?`?** — Quotes, backslashes, newlines, commas, and equals signs so raw values cannot corrupt name structure.
 
-**15. getKeyProperty trả về raw string sau unescape không?** — Với quoted value, representation có quotes/backslashes; dùng `ObjectName.unquote` đúng điều kiện.
+**15. Does `getKeyProperty` return the unescaped raw string?** — For quoted values, the representation includes quotes/backslashes; use `ObjectName.unquote` when appropriate.
 
-**16. CanonicalName dùng để làm gì?** — Biểu diễn key properties theo thứ tự cố định, so/log/debug thuận tiện.
+**16. What is `getCanonicalName()` used for?** — Representing key properties in a fixed sorted order for clean comparison, logging, and debugging.
 
-**17. Wildcard query có là kiểm tra quyền tenant không?** — Không, JMX authorization phải được bảo vệ riêng.
+**17. Is a wildcard query a tenant permission check?** — No, JMX authorization must be enforced separately.
 
-**18. Có cần bật remote JMX để chạy demo không?** — Không, demo dùng local `MBeanServer`.
+**18. Must remote JMX be enabled to run the demo?** — No, the demo uses a local `MBeanServer`.
 
-**19. Java test dùng external library không?** — Không, chỉ dùng module chuẩn `java.management`.
+**19. Does the Java test use external libraries?** — No, only the standard `java.management` module.
 
-**20. Bài demo đã kiểm chứng bao nhiêu điều kiện?** — **28/28 PASS**, biên dịch `javac --release 17` và chạy bằng Java trong môi trường làm việc.
+**20. How many conditions did the demo verify?** — **28/28 PASS**, compiled with `javac --release 17` and run with Java in the workspace.
 
-## 17. Tài liệu tham khảo chính thức, còn áp dụng
+## 17. Current authoritative references
 
-- [ObjectName — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/ObjectName.html): cú pháp domain/keys/values, wildcard `*`/`?`, quoted escapes, `isPropertyValuePattern`, `isPropertyListPattern`, `apply`, `quote` và `unquote`.
+- [ObjectName — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/ObjectName.html): domain/key/value syntax, `*`/`?` wildcards, quoted escapes, `isPropertyValuePattern`, `isPropertyListPattern`, `apply`, `quote`, and `unquote`.
 - [MBeanServer — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServer.html): `registerMBean`, `queryNames`, `isRegistered`, `getAttribute`, `unregisterMBean`.
-- [MBeanServerFactory — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerFactory.html): tạo/release local MBeanServer.
-- [StandardMBean — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/StandardMBean.html): overload `StandardMBean(implementation, interface, true)` dùng cho MXBean.
-- [JMX — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): `newMXBeanProxy` và các tiện ích JMX.
-- [MXBean — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html): interface MXBean và typing.
-- [ObjectName — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/ObjectName.html): API tương thích với `--release 17` của chương trình.
-- [Oracle — JMX Best Practices](https://www.oracle.com/java/technologies/javase/management-extensions-best-practices.html): conventions, case sensitivity, quoting và key order.
-- [Oracle — Java Management Extensions Guide](https://docs.oracle.com/en/java/javase/26/management/java-management-extensions-jmx.html): tham khảo quản trị JMX trên Java hiện hành nếu có tài liệu tương ứng cho bản triển khai.
+- [MBeanServerFactory — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerFactory.html): creating and releasing local `MBeanServer`s.
+- [StandardMBean — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/StandardMBean.html): `StandardMBean(implementation, interface, true)` overload for MXBeans.
+- [JMX — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): `newMXBeanProxy` and JMX utilities.
+- [MXBean — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html): MXBean interfaces and typing.
+- [ObjectName — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/ObjectName.html): API matching the program's `--release 17` target.
+- [Oracle — JMX Best Practices](https://www.oracle.com/java/technologies/javase/management-extensions-best-practices.html): conventions, case sensitivity, quoting, and key ordering.
+- [Oracle — Java Management Extensions Guide](https://docs.oracle.com/en/java/javase/26/management/java-management-extensions-jmx.html): JMX administration reference on modern Java where applicable to the deployment.
 
-**Ghi nhớ:** `ObjectName` không chỉ là chuỗi định danh, nó còn có thể mang ý nghĩa **pattern**. Trong **giá trị khóa**, `*`/`?` là wildcard; dấu nháy kép không tự làm chúng thành literal. Dùng **`ObjectName.quote(raw)` để tạo tên đăng ký từ dữ liệu thật**, kiểm tra `!isPattern()`, phân biệt wildcard của **giá trị** và wildcard của **danh sách properties** `,*`, rồi dùng `queryNames` với pattern được xây dựng có chủ đích. Với MXBean, quản lý registration lifecycle và quyền truy cập JMX độc lập khỏi wildcard matching.
+**Remember:** `ObjectName` is not merely an identifier string—it can also express **patterns**. Inside **key values**, `*`/`?` act as wildcards, and double quotes alone do not make them literal. Use **`ObjectName.quote(raw)` to build registration names from real data**, assert `!isPattern()`, distinguish **value** wildcards from **property-list** wildcards `,*`, and call `queryNames` with intentionally constructed patterns. For MXBeans, manage registration lifecycles and JMX access control independently of wildcard matching.

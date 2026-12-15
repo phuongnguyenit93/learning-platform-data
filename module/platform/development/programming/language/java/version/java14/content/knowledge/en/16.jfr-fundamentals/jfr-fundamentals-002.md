@@ -1,68 +1,68 @@
-# Phân biệt ghi sự kiện với tiêu thụ sự kiện liên tục trong Java Flight Recorder (JFR)
+# Distinguishing Event Recording from Continuous Event Consumption in Java Flight Recorder (JFR)
 
-> **Phạm vi:** Chủ đề **Java 14 → Nền tảng JFR**. Bài giải thích hai công việc khác nhau: **ghi dữ liệu sự kiện** và **tiêu thụ các sự kiện qua stream liên tục**. JFR và API streaming giới thiệu từ Java 14 vẫn được hỗ trợ trong Java hiện hành; ví dụ dùng **JDK 17 trở lên**, không yêu cầu `--enable-preview` và không sử dụng các khả năng preview cũ.
+> **Scope:** Topic **Java 14 → JFR Fundamentals**. This lesson explains two distinct tasks: **recording event data** and **consuming events via a continuous stream**. JFR and the streaming API introduced in Java 14 remain supported in modern Java; examples use **JDK 17 or later**, do not require `--enable-preview`, and do not rely on legacy preview features.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đường đi của một JFR event từ **producer** qua cơ chế ghi, repository/file đến **consumer**.
-2. Phân biệt `jdk.jfr.Event` và `Event.commit()` với `jdk.jfr.Recording`, `RecordingFile`, `EventStream`, `RecordingStream`.
-3. Giải thích vì sao `commit()` **không phải** lời gọi đồng bộ tới `onEvent(...)`.
-4. Chọn giữa **record → stop/dump → đọc file offline** và **record + callback liên tục** tùy nhu cầu.
-5. Hiểu `EventStream.openRepository()` chỉ **đọc repository**, còn `RecordingStream` **tạo recording trong JVM hiện tại và stream event**.
-6. Viết custom event và code Java 17+ chạy được cho cả chế độ ghi và stream.
-7. Nắm điều kiện phát sinh event: `enable`, `threshold`, `isEnabled`, `shouldCommit`.
-8. Quản lý `start`/`stop`/`dump`/`close`, giới hạn `maxAge/maxSize`, batching/flush và thread safety.
-9. Biết giới hạn bảo đảm của JFR, tránh xem nó như cơ sở dữ liệu giao dịch hoặc message broker có delivery guarantee.
+1. Describe the path of a JFR event from **producer** through the recording mechanism and repository/file to **consumer**.
+2. Distinguish `jdk.jfr.Event` and `Event.commit()` from `jdk.jfr.Recording`, `RecordingFile`, `EventStream`, and `RecordingStream`.
+3. Explain why `commit()` is **not** a synchronous call to `onEvent(...)`.
+4. Choose between **record → stop/dump → offline file reading** and **record + continuous callbacks** depending on your needs.
+5. Understand that `EventStream.openRepository()` only **reads the repository**, whereas `RecordingStream` **creates a recording in the current JVM and streams events**.
+6. Write custom events and runnable Java 17+ code for both recording and streaming modes.
+7. Master event emission conditions: `enable`, `threshold`, `isEnabled`, and `shouldCommit`.
+8. Manage `start`/`stop`/`dump`/`close`, `maxAge`/`maxSize` limits, batching/flushing, and thread safety.
+9. Know JFR's guarantee boundaries, avoiding treating it as a transactional database or a message broker with delivery guarantees.
 
-**Kết luận nền tảng:** *Ghi sự kiện* tạo dữ liệu chẩn đoán trong JFR; *tiêu thụ sự kiện liên tục* là đọc các dữ liệu đó khi chúng được JVM flush và chuyển cho callback. Chúng liên quan nhưng không đồng nhất.
+**Foundational takeaway:** *Recording events* produces diagnostic data inside JFR; *continuous event consumption* reads that data as it is flushed by the JVM and delivered to callbacks. They are related, but not identical.
 
-## 2. Bức tranh tổng thể
+## 2. The Big Picture
 
-**Java Flight Recorder (JFR)** là cơ chế thu thập các sự kiện liên quan runtime, như CPU, GC, thread, I/O và các sự kiện tùy biến do ứng dụng định nghĩa. Nó phục vụ quan sát, profiling, điều tra sự cố và phát hiện tín hiệu hiệu năng.
+**Java Flight Recorder (JFR)** is a mechanism for collecting runtime-related events such as CPU, GC, threads, I/O, and custom application-defined events. It serves observability, profiling, incident investigation, and performance signal detection.
 
 ```text
 Custom event / JVM event
           |
-          | e.commit() hoặc JVM ghi event nội bộ
+          | e.commit() or internal JVM event emission
           v
-JFR engine thu thập sự kiện
+JFR event collection engine
           |
           +----------------------+------------------+
           |                      |                  |
           v                      v                  v
-Recording đang chạy     Repository/chunks      RecordingStream
+Active Recording        Repository/chunks      RecordingStream
           |                      |                  |
           v                      v                  v
 stop + dump(file)      EventStream.openRepository    onEvent(callback)
           |
           v
-File .jfr
+.jfr File
           |
           +--> RecordingFile.readEvent/readAllEvents
           +--> EventStream.openFile
-          +--> jfr print, jfr summary, công cụ phân tích
+          +--> jfr print, jfr summary, analysis tools
 ```
 
-Sơ đồ thể hiện các cách nhìn dữ liệu. Nó **không** khẳng định mọi sự kiện đều được ghi, giữ nguyên mãi trong repository hay xuất hiện tức thời ở callback. Setting, ngưỡng thời gian, flush, retention, thời điểm bắt đầu consumer và giới hạn môi trường có thể làm thay đổi tập dữ liệu thực tế.
+This diagram illustrates the ways data can be viewed. It does **not** guarantee that every event is recorded, kept forever in the repository, or delivered instantaneously to callbacks. Settings, duration thresholds, flushing, retention, consumer start timing, and environment limits can alter the actual dataset.
 
-### Tên và trách nhiệm các API
+### API Names and Responsibilities
 
-| API | Chịu trách nhiệm | Có tự tạo recording? |
+| API | Responsibility | Creates a recording automatically? |
 | --- | --- | --- |
-| `jdk.jfr.Event` | Lớp cha của custom event, dùng `begin`/`end`/`commit` | Không |
-| `jdk.jfr.Recording` | Cấu hình, `start`, `stop`, `dump` để thu thập dữ liệu | **Có** |
-| `jdk.jfr.consumer.RecordingFile` | Đọc các event đã lưu ở file `.jfr` | Không |
-| `jdk.jfr.consumer.EventStream` | Đăng ký `onEvent` và tiêu thụ từ file/repository | **Không** với `openFile`/`openRepository` |
-| `jdk.jfr.consumer.RecordingStream` | Recording kết hợp stream cho **JVM hiện tại** | **Có** |
-| `jdk.jfr.consumer.RecordedEvent` | Đại diện dữ liệu event mà consumer đọc được | Không |
+| `jdk.jfr.Event` | Base class for custom events, using `begin`/`end`/`commit` | No |
+| `jdk.jfr.Recording` | Configures, `start`, `stop`, and `dump` to collect data | **Yes** |
+| `jdk.jfr.consumer.RecordingFile` | Reads events already stored in a `.jfr` file | No |
+| `jdk.jfr.consumer.EventStream` | Registers `onEvent` and consumes from a file or repository | **No** for `openFile`/`openRepository` |
+| `jdk.jfr.consumer.RecordingStream` | Recording combined with streaming for the **current JVM** | **Yes** |
+| `jdk.jfr.consumer.RecordedEvent` | Represents event data read by a consumer | No |
 
-Một `Recording` không tự phát callback trực tiếp. Một `EventStream` đọc repository không tự bật loại event. Một `RecordingStream` kết hợp được cả hai việc trong cùng JVM.
+A `Recording` does not directly fire callbacks. An `EventStream` reading a repository does not automatically enable event types. A `RecordingStream` combines both responsibilities within the same JVM.
 
-## 3. Producer: tạo và commit custom event
+## 3. Producer: Creating and Committing Custom Events
 
-Một custom event kế thừa `jdk.jfr.Event`, có thể gắn annotation `@Name` để ổn định tên:
+A custom event extends `jdk.jfr.Event` and can carry `@Name` to stabilize its name:
 
 ```java
 import jdk.jfr.Event;
@@ -75,7 +75,7 @@ class OrderPlaced extends Event {
 }
 ```
 
-Sau đó ứng dụng có thể tạo và commit:
+The application can then instantiate and commit it:
 
 ```java
 OrderPlaced e = new OrderPlaced();
@@ -84,18 +84,18 @@ e.status = "ACCEPTED";
 e.commit();
 ```
 
-Hai đoạn code trên là **mã minh họa**, chưa có `main`. `e.commit()` ghi sự kiện qua hệ thống JFR **nếu cấu hình recording và điều kiện của event cho phép**. Nó không trả về object `RecordedEvent` và không chờ consumer `onEvent` xử lý xong.
+These two snippets are **illustrative code**, without a `main` method. `e.commit()` records the event through the JFR system **if the recording configuration and event conditions allow it**. It does not return a `RecordedEvent` object and does not wait for an `onEvent` consumer to finish processing.
 
-**Những điểm quan trọng:**
+**Key points:**
 
-- Có thể không có recording đang bật event `demo.OrderPlaced`; lúc đó không được giả định event đã được lưu.
-- Event settings như `enabled` và `threshold` quyết định có ghi sự kiện hay không.
-- `Event.isEnabled()` kiểm tra trạng thái bật ghi; `Event.shouldCommit()` giúp tránh thu thập payload đắt đỏ khi event không vượt các điều kiện ghi.
-- Event fields của JFR chỉ hỗ trợ những kiểu nhất định; primitive, `String`, `Thread` và `Class` là các kiểu được Javadoc `Event` nêu. Không mặc định mọi custom object/collection sẽ được ghi nguyên vẹn.
-- `commit()` không có nghĩa tạo một file riêng; ghi file là một hoạt động **khác** của recording.
-- Không ghi bí mật, token, dữ liệu cá nhân nhạy cảm hoặc payload lớn không cần thiết vào JFR.
+- There may be no recording enabling `demo.OrderPlaced`; in that case, do not assume the event was saved.
+- Event settings such as `enabled` and `threshold` determine whether the event is recorded.
+- `Event.isEnabled()` checks whether recording is enabled; `Event.shouldCommit()` helps avoid computing expensive payloads when the event does not meet recording criteria.
+- JFR event fields only support specific types; primitives, `String`, `Thread`, and `Class` are the types listed in the `Event` Javadoc. Do not assume arbitrary custom objects or collections will be serialized intact.
+- `commit()` does not create a separate file; writing a file is a **distinct** operation of a recording.
+- Do not record secrets, tokens, sensitive personal data, or unnecessarily large payloads into JFR.
 
-Có thể dùng pattern:
+You can use this pattern:
 
 ```java
 OrderPlaced e = new OrderPlaced();
@@ -106,34 +106,34 @@ if (e.shouldCommit()) {
 }
 ```
 
-Trong mẫu minh họa này, `calculateDiagnosticStatus()` là tên hàm do ứng dụng giả định có, **không phải API Java/JFR**. Mục đích là để hiểu cách tránh tính toán payload khi sự kiện không cần ghi.
+In this illustrative pattern, `calculateDiagnosticStatus()` is a hypothetical application method name, **not a Java/JFR API**. The goal is to demonstrate how to avoid computing payloads when the event does not need to be recorded.
 
-## 4. Ghi bằng `Recording`: thu thập trước, đọc sau
+## 4. Recording with `Recording`: Collect First, Read Later
 
-`Recording` quản lý một khoảng ghi được cấu hình rõ:
+`Recording` manages an explicitly configured recording window:
 
 ```text
-new Recording()      → trạng thái NEW
+new Recording()      → NEW state
 recording.start()    → RUNNING
 recording.stop()     → STOPPED
-recording.dump(path) → dữ liệu đã ghi được xuất ra file .jfr
-recording.close()    → giải phóng tài nguyên
+recording.dump(path) → recorded data exported to a .jfr file
+recording.close()    → releases resources
 ```
 
-Các bước thường dùng:
+Typical steps:
 
-1. Tạo recording (`new Recording()` hoặc dùng `Configuration` như `"default"`).
-2. Bật loại sự kiện cần ghi, ví dụ `recording.enable(OrderPlaced.class).withoutThreshold()`.
-3. Khi muốn giữ dữ liệu qua disk repository, cấu hình `setToDisk(true)`; có thể giới hạn bằng `setMaxAge(...)` và `setMaxSize(...)`.
-4. Gọi `start()`, thực hiện tác vụ ứng dụng, rồi `stop()` nếu muốn kết thúc khoảng ghi.
-5. Gọi `dump(Path)` để xuất file `.jfr`, rồi đóng tài nguyên.
-6. Đọc bằng `RecordingFile` hoặc dùng công cụ `jfr`/JDK Mission Control.
+1. Create a recording (`new Recording()` or using a `Configuration` such as `"default"`).
+2. Enable the event types to record, for example `recording.enable(OrderPlaced.class).withoutThreshold()`.
+3. To persist data via a disk repository, configure `setToDisk(true)`; optionally bound it with `setMaxAge(...)` and `setMaxSize(...)`.
+4. Call `start()`, run the application workload, then call `stop()` to end the collection interval.
+5. Call `dump(Path)` to export the `.jfr` file, then close resources.
+6. Read using `RecordingFile` or tools like `jfr`/JDK Mission Control.
 
-**Cần tách ba khái niệm:** `stop()` kết thúc thu thập, `dump()` xuất dữ liệu, `close()` giải phóng recording. Đừng cho rằng ba thao tác này là một hoặc rằng `stop` luôn tự tạo file ở đường dẫn bạn muốn.
+**Separate these three concepts:** `stop()` ends collection, `dump()` exports data, and `close()` releases the recording. Do not treat these three operations as one or assume `stop` always creates a file at your desired path automatically.
 
-### 4.1. Chương trình Java độc lập: ghi hai event và đọc lại
+### 4.1. Standalone Java Program: Recording Two Events and Reading Them Back
 
-Lưu file **`JfrRecordingDemo.java`**:
+Save as **`JfrRecordingDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -174,7 +174,7 @@ public class JfrRecordingDemo {
                 recording.dump(file);
             }
 
-            // Đọc file sau khi recording đã kết thúc.
+            // Read the file after the recording has stopped.
             List<Integer> ids = RecordingFile.readAllEvents(file)
                     .stream()
                     .filter(e -> e.getEventType().getName()
@@ -192,43 +192,43 @@ public class JfrRecordingDemo {
 }
 ```
 
-Biên dịch trên JDK 17+ có module `jdk.jfr`:
+Compile on JDK 17+ with the `jdk.jfr` module:
 
 ```bash
 javac --release 17 JfrRecordingDemo.java
 java JfrRecordingDemo
 ```
 
-**Stdout dự kiến trên một JDK hỗ trợ JFR và có quyền ghi file:**
+**Expected stdout on a JDK supporting JFR with file write permissions:**
 
 ```text
 recorded=[101, 102]
 count=2
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `@Name("demo.OrderPlaced")` đặt tên cho loại custom event. Field `orderId` là kiểu số nguyên được hỗ trợ.
-- `enable(...).withoutThreshold()` bật event type và bỏ ngưỡng thời lượng đối với recording này, để event rất ngắn cũng có thể được ghi.
-- `recording.start()` bắt đầu ghi, rồi `placeOrder` thực hiện hai `commit()`.
-- `stop()` kết thúc thu thập; `dump(file)` tạo nội dung file `.jfr` để đọc.
-- `RecordingFile.readAllEvents` đọc các events từ file, lọc đúng loại custom event và lấy field bằng `getInt("orderId")`.
-- `sorted()` làm kết quả hiển thị ổn định; không phụ thuộc thứ tự những loại event hệ thống có thể được ghi cùng file.
-- `finally` xóa file tạm, tránh tích lũy dữ liệu quan sát trên đĩa.
+- `@Name("demo.OrderPlaced")` names the custom event type. The `orderId` field is a supported integer type.
+- `enable(...).withoutThreshold()` enables the event type and removes the duration threshold for this recording so even very short events can be recorded.
+- `recording.start()` starts recording, and `placeOrder` performs two `commit()` calls.
+- `stop()` ends collection; `dump(file)` writes the `.jfr` file contents for reading.
+- `RecordingFile.readAllEvents` reads events from the file, filters for the custom event type, and retrieves the field using `getInt("orderId")`.
+- `sorted()` keeps the displayed result deterministic, independent of the order of system events that might also be recorded in the file.
+- `finally` deletes the temporary file to avoid accumulating diagnostic data on disk.
 
-**Cảnh báo dữ liệu lớn:** Javadoc `RecordingFile.readAllEvents` nói phương thức này dành cho trường hợp thuận tiện, **không nên dùng để đọc toàn bộ file rất lớn vào heap**. Với file lớn, dùng `RecordingFile` và duyệt tăng dần bằng `hasMoreEvents()/readEvent()`.
+**Large-file warning:** The `RecordingFile.readAllEvents` Javadoc notes that this method is a convenience helper and **should not be used to read an entire very large file into the heap**. For large files, use `RecordingFile` and iterate incrementally with `hasMoreEvents()/readEvent()`.
 
-**Đặc tính của chế độ này:** Bạn có **artifact `.jfr`** để phân tích, nhưng consumer chỉ được gọi sau khi file đã có. Đây là **tiêu thụ offline**, không phải callback live.
+**Characteristics of this mode:** You get a **`.jfr` artifact** for analysis, but the consumer runs only after the file exists. This is **offline consumption**, not live callbacks.
 
-## 5. Đọc file đã ghi: `RecordingFile` và `EventStream.openFile`
+## 5. Reading Recorded Files: `RecordingFile` and `EventStream.openFile`
 
-Có hai cách đọc một file `.jfr`:
+There are two ways to read a `.jfr` file:
 
-**Cách A — duyệt tuần tự** bằng `RecordingFile`:
+**Approach A — sequential iteration** using `RecordingFile`:
 
 ```java
-// Code minh họa trong một phương thức có throws Exception.
-// File "trace.jfr" phải được tạo trước.
+// Illustrative code inside a method throwing Exception.
+// File "trace.jfr" must exist beforehand.
 try (var file = new jdk.jfr.consumer.RecordingFile(
         java.nio.file.Path.of("trace.jfr"))) {
     while (file.hasMoreEvents()) {
@@ -240,10 +240,10 @@ try (var file = new jdk.jfr.consumer.RecordingFile(
 }
 ```
 
-**Cách B — callback nhưng vẫn offline** bằng `EventStream.openFile`:
+**Approach B — callback style, still offline** using `EventStream.openFile`:
 
 ```java
-// Code minh họa trong một phương thức có throws Exception.
+// Illustrative code inside a method throwing Exception.
 try (var stream = jdk.jfr.consumer.EventStream.openFile(
         java.nio.file.Path.of("trace.jfr"))) {
     stream.onEvent("jdk.GarbageCollection",
@@ -252,16 +252,16 @@ try (var stream = jdk.jfr.consumer.EventStream.openFile(
 }
 ```
 
-`EventStream.openFile` đọc file hữu hạn và thường kết thúc khi hết event. **Chữ «stream» ở tên API không biến file tĩnh thành nguồn theo dõi runtime liên tục.**
+`EventStream.openFile` reads a finite file and normally terminates when all events have been read. **The word "stream" in the API name does not turn a static file into a continuous runtime monitoring source.**
 
-Hai cách này **không** tạo thêm recording. File phải tồn tại và có dữ liệu đáng tin cậy; Javadoc khuyên chỉ đọc file recording từ nguồn tin cậy.
+Neither approach creates a new recording. The file must exist and contain trustworthy data; the Javadoc recommends reading recording files only from trusted sources.
 
-## 6. Tiêu thụ sự kiện liên tục bằng `EventStream`
+## 6. Continuous Event Consumption with `EventStream`
 
-`EventStream` là giao diện của một stream sự kiện. Đối tượng consumer đăng ký action:
+`EventStream` is the interface for an event stream. A consumer registers an action:
 
 ```java
-// Code minh họa trong một phương thức có throws Exception.
+// Illustrative code inside a method throwing Exception.
 try (var stream = jdk.jfr.consumer.EventStream.openRepository()) {
     stream.onEvent("jdk.GarbageCollection", event -> {
         System.out.println("gc-end=" + event.getEndTime());
@@ -270,51 +270,51 @@ try (var stream = jdk.jfr.consumer.EventStream.openRepository()) {
 }
 ```
 
-Điều cần hiểu:
+Important points to understand:
 
-- `openRepository()` đọc repository của JVM hiện tại, **không tự bắt đầu recording hoặc bật sự kiện GC**.
-- Nếu một recording khác đã ghi event phù hợp, consumer có thể thấy các event đó khi chúng được flush.
-- Mặc định, repository stream bắt đầu từ **sự kiện được JFR flush tiếp theo**, không mặc nhiên phát lại mọi event quá khứ.
-- `onEvent(name, callback)` chỉ lọc và đăng ký callback, **không thiết lập event settings trên producer**.
-- `start()` xử lý callback trên thread hiện tại và có thể block cho đến khi stream đóng.
-- `startAsync()` xử lý callback trên thread riêng. Gọi `close()` để dừng stream và giải phóng tài nguyên.
-- Đóng `EventStream.openRepository()` không bắt buộc dừng một `Recording` độc lập đã được cấu hình ở chỗ khác.
+- `openRepository()` reads the current JVM's repository; **it does not automatically start a recording or enable GC events**.
+- If another recording is already writing matching events, the consumer can observe those events once flushed.
+- By default, a repository stream starts from **the next event flushed by JFR**, rather than automatically replaying all past events.
+- `onEvent(name, callback)` only filters and registers a callback; **it does not configure event settings on the producer**.
+- `start()` processes callbacks on the current thread and may block until the stream closes.
+- `startAsync()` processes callbacks on a separate thread. Call `close()` to stop the stream and release resources.
+- Closing `EventStream.openRepository()` does not force an independent `Recording` configured elsewhere to stop.
 
-**Một lỗi điển hình:** Mở repository stream, đăng ký `onEvent("demo.OrderPlaced", ...)` nhưng không có producer/recording nào enable `demo.OrderPlaced`. Kết quả không có callback không đủ để kết luận API hỏng.
+**A typical mistake:** Opening a repository stream, registering `onEvent("demo.OrderPlaced", ...)`, without any producer/recording enabling `demo.OrderPlaced`. Seeing no callbacks does not prove the API is broken.
 
-### 6.1. Có thể bắt đầu đọc từ một thời điểm cũ hơn không?
+### 6.1. Can you start reading from an earlier point in time?
 
-`EventStream` có `setStartTime(Instant)` và `setEndTime(Instant)` để chọn khoảng thời gian. Tuy vậy, yêu cầu lấy dữ liệu lịch sử chỉ có ý nghĩa nếu **repository còn giữ** những chunks tương ứng. Retention, việc xoay vòng file và thời điểm recording được bật quyết định dữ liệu có sẵn. Không xem `setStartTime` như một cách tự khôi phục events chưa từng được ghi.
+`EventStream` provides `setStartTime(Instant)` and `setEndTime(Instant)` to select a time range. However, requesting historical data only works if **the repository still retains** the corresponding chunks. Retention, file rotation, and when the recording was enabled determine what data is available. Do not treat `setStartTime` as a way to recover events that were never recorded.
 
-## 7. `RecordingStream`: tự ghi và tự tiêu thụ từ JVM hiện tại
+## 7. `RecordingStream`: Self-Recording and Consuming from the Current JVM
 
-`jdk.jfr.consumer.RecordingStream` kết hợp **recording + event stream** trong JVM đang chạy. Nó implement `EventStream`, bổ sung khả năng chọn event types qua `enable(String)` hoặc `enable(Class<? extends Event>)`.
+`jdk.jfr.consumer.RecordingStream` combines a **recording + event stream** in the running JVM. It implements `EventStream` and adds the ability to select event types via `enable(String)` or `enable(Class<? extends Event>)`.
 
 ```text
-RecordingStream được tạo
+RecordingStream created
     |
     +--> enable(custom JFR events)
     +--> onEvent(name, callback)
     +--> onError(handler)
     |
     v
-startAsync() hoặc start()
+startAsync() or start()
     |
-    +--> JVM ghi event
-    +--> JFR flush events thành batches
-    +--> callbacks được gọi khi có event phù hợp
+    +--> JVM records events
+    +--> JFR flushes events in batches
+    +--> callbacks are invoked when matching events arrive
     |
     v
-close() qua try-with-resources
+close() via try-with-resources
 ```
 
-Khác với `EventStream.openRepository()`, bạn không cần tạo một `Recording` khác chỉ để bắt đầu ghi event của JVM hiện tại.
+Unlike `EventStream.openRepository()`, you do not need to create a separate `Recording` just to begin recording events from the current JVM.
 
-**Lưu ý:** Gọi `onEvent(...)` không thay thế `enable(...)` khi event chưa được bật. `RecordingStream` tự có recording, nhưng phải cấu hình đúng **loại event** và ngưỡng.
+**Note:** Calling `onEvent(...)` does not replace `enable(...)` when an event is not yet enabled. `RecordingStream` manages its own recording, but you must still configure the right **event types** and thresholds.
 
-### 7.1. Chương trình Java 17+ chạy được, có timeout
+### 7.1. Runnable Java 17+ Program with Timeout
 
-Lưu file **`JfrStreamingDemo.java`**:
+Save as **`JfrStreamingDemo.java`**:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -350,190 +350,190 @@ public class JfrStreamingDemo {
                 event.sequence = i;
                 event.commit();
 
-                // Callback có thể đến sau khi JFR flush một batch.
+                // Callback may arrive after JFR flushes a batch.
                 observed = received.await(100, TimeUnit.MILLISECONDS);
             }
 
             System.out.println("callback-observed=" + observed);
-            // close() được gọi khi ra khỏi try-with-resources.
+            // close() is called on exiting try-with-resources.
         }
     }
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 17 JfrStreamingDemo.java
 java JfrStreamingDemo
 ```
 
-**Output minh họa khi event được flush và nhận kịp thời:**
+**Illustrative output when an event is flushed and received in time:**
 
 ```text
 callback-observed=true
 ```
 
-**Đây không phải stdout được bảo đảm trên mọi máy/tải.** Nếu callback chưa có cơ hội xử lý sự kiện trong thời gian chờ hữu hạn, chương trình có thể in `callback-observed=false`. Đây là đặc điểm **asynchronous delivery**, không phải xác nhận rằng mọi JFR event sẽ thất lạc. Chương trình có timeout để tránh treo vô hạn.
+**This stdout is not guaranteed on every machine or load.** If the callback does not get a chance to process an event within the finite wait time, the program may print `callback-observed=false`. This reflects **asynchronous delivery**, not a confirmation that all JFR events will be lost. The program uses a timeout to avoid hanging indefinitely.
 
-Phân tích kỹ:
+Detailed breakdown:
 
-1. `RecordingStream` tạo recording và consumer trong JVM hiện tại.
-2. `stream.enable(Heartbeat.class).withoutThreshold()` bật custom event, không loại những event quá ngắn.
-3. `onEvent("demo.Heartbeat", ...)` gắn callback với một loại event. Dữ liệu trong callback là `RecordedEvent`, không phải object `Heartbeat` gốc.
-4. `startAsync()` chạy processing ở thread riêng; main thread vẫn có thể tạo `Heartbeat`.
-5. `CountDownLatch` giúp hai thread trao đổi tín hiệu an toàn, tránh dùng biến `boolean` thường mà thiếu synchronization.
-6. Phát nhiều event thay vì chỉ một giúp giảm rủi ro race khi bắt đầu stream, nhưng **không** biến callback thành lời hứa đúng thời điểm.
-7. Try-with-resources luôn `close()` stream, kể cả khi xảy ra ngoại lệ.
+1. `RecordingStream` creates both the recording and the consumer in the current JVM.
+2. `stream.enable(Heartbeat.class).withoutThreshold()` enables the custom event without filtering out very short events.
+3. `onEvent("demo.Heartbeat", ...)` attaches a callback to an event type. The data delivered to the callback is a `RecordedEvent`, not the original `Heartbeat` object.
+4. `startAsync()` runs processing on a separate thread; the main thread can keep generating `Heartbeat` events.
+5. `CountDownLatch` allows safe signaling between the two threads, avoiding a plain `boolean` variable without synchronization.
+6. Emitting multiple events rather than just one reduces startup race risk when starting the stream, though it does **not** turn callbacks into real-time promises.
+7. Try-with-resources always calls `close()` on the stream, even if an exception occurs.
 
-**Nếu cần kiểm tra toàn bộ chính xác một khoảng công việc**, dùng `Recording` rồi `stop()/dump()/RecordingFile` thường dễ xác định ranh giới hơn. Nếu cần nhận tín hiệu trong lúc ứng dụng vẫn hoạt động, `RecordingStream` phù hợp hơn.
+**If you need to inspect an exact interval of work completely**, using `Recording` followed by `stop()/dump()/RecordingFile` usually provides clearer boundaries. If you need signals while the application keeps running, `RecordingStream` is a better fit.
 
-## 8. Bảng chọn cơ chế đúng
+## 8. Choosing the Right Mechanism
 
-| Nhu cầu | API nên xét | Vì sao |
+| Need | API to consider | Why |
 | --- | --- | --- |
-| Muốn lưu lịch sử của một tác vụ để phân tích hôm sau | `Recording` → `dump` → `RecordingFile`/JFR tools | Có file phân tích offline |
-| Muốn assert số custom events sau khi tác vụ kết thúc | `Recording` + `RecordingFile` | Có ranh giới stop/dump rõ |
-| Muốn callback khi app đang chạy | `RecordingStream` | Kết hợp ghi và tiêu thụ |
-| Muốn nghe sự kiện của một recording đã được bật trong JVM | `EventStream.openRepository()` | Consumer không tự sở hữu recording |
-| Muốn callback khi đọc một file đã lưu | `EventStream.openFile()` | Callback style, nguồn dữ liệu vẫn là file |
-| Muốn bảo đảm giao dịch được lưu đúng một lần, có xác nhận nhận bản tin | Database/transaction log/message broker chuyên dụng | JFR là kênh chẩn đoán, không bảo đảm exactly-once |
+| Save history of a task for analysis the next day | `Recording` → `dump` → `RecordingFile`/JFR tools | Produces an offline file for analysis |
+| Assert exact count of custom events after a task completes | `Recording` + `RecordingFile` | Clear stop/dump boundaries |
+| Receive callbacks while the app is running | `RecordingStream` | Combines recording and consumption |
+| Listen to events from an existing recording in the JVM | `EventStream.openRepository()` | Consumer does not own the recording |
+| Use callbacks when reading a saved file | `EventStream.openFile()` | Callback style, data source is still a file |
+| Guarantee transactions are stored exactly once with delivery acks | Dedicated database/transaction log/message broker | JFR is a diagnostic channel without exactly-once guarantees |
 
-**Không nên đánh đồng:** Ghi event vào JFR không phải ghi log văn bản và cũng không phải publish vào message queue. Một sự kiện có thể được sử dụng để quan sát gần thời gian thực, được ghi file hoặc cả hai, tùy cấu hình.
+**Do not conflate them:** Writing a JFR event is neither writing a text log nor publishing to a message queue. An event can be used for near-real-time observation, written to a file, or both, depending on configuration.
 
-## 9. Khi `commit()` xảy ra, callback đã chạy chưa?
+## 9. When `commit()` Happens, Has the Callback Run Yet?
 
-**Chưa chắc.** Javadoc `EventStream` quy định sự kiện được giao theo **batches**; khi JFR flush thì consumer mới có dữ liệu để phân phối.
+**Not necessarily.** The `EventStream` Javadoc specifies that events are delivered in **batches**; only after JFR flushes does the consumer have data to dispatch.
 
 ```text
 Producer                  JFR / repository                 Consumer
    |                            |                            |
    | event.commit()             |                            |
-   +--------------------------->| buffer / lưu sự kiện       |
+   +--------------------------->| buffer / store event       |
    |                            |                            |
-   | làm việc tiếp              | flush một batch            |
+   | continues working          | flush a batch              |
    |                            +--------------------------->| onEvent()
-   |                            |                            | callback xử lý
+   |                            |                            | callback processes
 ```
 
-Hệ quả:
+Consequences:
 
-- `commit()` không chờ `onEvent` xong.
-- Có thể có **độ trễ** từ producer đến callback.
-- `onFlush(Runnable)` chạy sau một batch flush, không phải sau mỗi sự kiện riêng lẻ.
-- `setOrdered(boolean)` điều chỉnh việc sắp thứ tự; Javadoc mô tả ordering trong batch và giới hạn giữa các batch, **không có bảo đảm thứ tự toàn cục tuyệt đối** khi events chưa sẵn sàng cùng lúc.
-- Nếu callback chậm, hệ thống có thể không bắt kịp tốc độ sự kiện; cần giảm chi phí callback và giới hạn lưu trữ.
-- Streaming không thay thế hệ thống có ràng buộc delivery, replay và transactional semantics.
+- `commit()` does not wait for `onEvent` to finish.
+- There may be **latency** from producer to callback.
+- `onFlush(Runnable)` runs after a batch flush, not after every individual event.
+- `setOrdered(boolean)` controls ordering; the Javadoc describes ordering within batches and limits across batches, with **no absolute global ordering guarantee** when events are not ready simultaneously.
+- If callbacks are slow, the system may not keep up with event rates; keep callback work lightweight and bound retention.
+- Streaming does not replace systems with strict delivery, replay, and transactional semantics.
 
-### 9.1. `onEvent` và `onFlush` khác nhau
+### 9.1. `onEvent` vs. `onFlush`
 
-`onEvent("demo.Heartbeat", action)` chạy action theo **event phù hợp** được phân phối.
+`onEvent("demo.Heartbeat", action)` executes the action for each dispatched **matching event**.
 
-`onFlush(action)` chạy action **sau một đợt flush**, hữu ích để đẩy số liệu gộp theo batch. Một batch có thể có nhiều events, nên không thể dùng `onFlush` làm bộ đếm sự kiện trực tiếp nếu không chủ động tổng hợp trong các `onEvent` callback trước đó.
+`onFlush(action)` executes the action **after a flush batch**, useful for emitting batch-aggregated metrics. A single batch can contain multiple events, so `onFlush` cannot be used directly as an event counter unless you explicitly aggregate inside preceding `onEvent` callbacks.
 
-### 9.2. Về thời điểm mở repository stream
+### 9.2. Timing of Opening a Repository Stream
 
-`EventStream.openRepository()` mặc định bắt đầu từ **event mới được flush tiếp theo**. Nếu consumer khởi động muộn, những sự kiện trước đó không tự được phát lại trừ khi bạn dùng API thời gian bắt đầu thích hợp và dữ liệu vẫn còn trong repository.
+`EventStream.openRepository()` defaults to starting from **the next newly flushed event**. If a consumer starts late, earlier events are not automatically replayed unless you use the appropriate start-time API and the data still remains in the repository.
 
-Với `RecordingStream`, cấu hình callback và enable **trước khi `start()`/`startAsync()`** để giảm race do đăng ký muộn.
+With `RecordingStream`, configure callbacks and `enable` **before calling `start()`/`startAsync()`** to reduce late-registration races.
 
-## 10. Quản lý vòng đời và tài nguyên
+## 10. Lifecycle and Resource Management
 
 ### 10.1. `Recording`
 
-- `new Recording()` tạo recording ở trạng thái mới.
-- `start()` bắt đầu; `stop()` kết thúc. Một recording đã stop không được start lại.
-- `dump(path)` xuất nội dung theo điều kiện Javadoc, có thể dump khi recording còn chạy hoặc đã stop nếu đã ghi ra disk đúng cấu hình.
-- `setDestination(path)` là lựa chọn khác để ghi file tự động khi stop; đừng trộn lẫn với `dump` mà không nắm vòng đời.
-- `setMaxAge(Duration)` và `setMaxSize(long)` giới hạn lịch sử giữ trong disk repository.
-- `close()` giải phóng dữ liệu/tài nguyên recording.
+- `new Recording()` creates a recording in the `NEW` state.
+- `start()` begins it; `stop()` ends it. A stopped recording cannot be started again.
+- `dump(path)` exports content per the Javadoc contract; you can dump while the recording is running or after it is stopped if configured properly for disk.
+- `setDestination(path)` is another option to automatically write a file on `stop`; do not mix it with `dump` without understanding the lifecycle.
+- `setMaxAge(Duration)` and `setMaxSize(long)` limit history retained in the disk repository.
+- `close()` releases recording data and resources.
 
-### 10.2. `EventStream` và `RecordingStream`
+### 10.2. `EventStream` and `RecordingStream`
 
-- Đăng ký `onEvent`, `onError`, `onFlush` trước khi start.
-- `start()` chạy callbacks ở thread hiện tại và có thể block.
-- `startAsync()` chạy callbacks ở thread riêng; cần giữ scope sống đủ lâu.
-- `close()` giải phóng stream. Với `RecordingStream`, nó cũng kết thúc recording do stream quản lý.
-- Việc đóng `EventStream.openRepository()` **không tự đóng mọi recording độc lập** đang ghi.
-- Không đưa mã blocking dài vào callback. Tách sang queue có giới hạn nếu xử lý nặng.
+- Register `onEvent`, `onError`, and `onFlush` before starting.
+- `start()` runs callbacks on the current thread and may block.
+- `startAsync()` runs callbacks on a separate thread; keep the scope alive long enough.
+- `close()` releases the stream. For `RecordingStream`, it also stops the recording managed by the stream.
+- Closing `EventStream.openRepository()` **does not automatically close independent recordings** that are actively writing.
+- Do not put long blocking code inside callbacks. Offload to a bounded queue if heavy processing is needed.
 
-**Chú ý phiên bản:** Một số phương thức mới trên `RecordingStream` có mốc ra đời sau Java 17. Các ví dụ Java 17 của bài chỉ dùng `enable`, `onEvent`, `onError`, `startAsync` và `close`, không sử dụng phương thức yêu cầu JDK mới hơn.
+**Version note:** Some newer methods on `RecordingStream` were introduced after Java 17. The Java 17 examples in this lesson only use `enable`, `onEvent`, `onError`, `startAsync`, and `close`, without methods requiring a newer JDK.
 
-### 10.3. Giới hạn lưu trữ và chi phí
+### 10.3. Storage Limits and Cost
 
-- `setToDisk(true)` giúp `Recording` dùng disk repository; cấu hình này có ảnh hưởng tới khả năng dump/getStream.
-- `maxAge` và `maxSize` hạn chế dữ liệu giữ lại; khi quá giới hạn, lịch sử cũ có thể không còn.
-- Event có nhiều stack traces, payload lớn hoặc tần suất cao làm tăng overhead.
-- Không tự động mở toàn bộ file recording lớn bằng `readAllEvents`; xử lý tuần tự hoặc bằng công cụ phân tích.
-- Không giữ vô hạn các `RecordedEvent` trong một list; nên lọc/tổng hợp theo nhu cầu.
+- `setToDisk(true)` configures a `Recording` to use a disk repository; this affects `dump` and `getStream` capabilities.
+- `maxAge` and `maxSize` limit retained data; once exceeded, older history may no longer be available.
+- Events with many stack traces, large payloads, or high frequency increase overhead.
+- Do not load huge recording files via `readAllEvents`; process sequentially or with analysis tools.
+- Do not retain `RecordedEvent` instances indefinitely in a list; filter or aggregate as needed.
 
-**Quan trọng:** Một đoạn `RecordingStream` có callback thành công không chứng minh dữ liệu sẽ được giữ lâu dài. Nếu cần artifact `.jfr`, thiết kế riêng quy trình dump/lưu trữ với chính sách retention.
+**Important:** A `RecordingStream` snippet with successful callbacks does not prove data is persisted long term. If you need a `.jfr` artifact, design a dedicated dump/storage workflow with a retention policy.
 
-## 11. Thread safety và `RecordedEvent`
+## 11. Thread Safety and `RecordedEvent`
 
-Khi gọi `startAsync()`, callback có thể chạy ở thread riêng. Mọi state chia sẻ với main thread cần visibility/synchronization đúng, chẳng hạn:
+When calling `startAsync()`, callbacks can execute on a separate thread. Any state shared with the main thread requires proper visibility/synchronization, such as:
 
-- `AtomicInteger` cho bộ đếm;
-- `CountDownLatch` hoặc `CompletableFuture` cho tín hiệu hoàn tất;
-- Concurrent queue có giới hạn để chuyển payload sang worker chuyên biệt.
+- `AtomicInteger` for counters;
+- `CountDownLatch` or `CompletableFuture` for completion signals;
+- Bounded concurrent queues to pass payloads to a dedicated worker.
 
-`RecordedEvent` mang nội dung đã ghi. Nó **không** phải cùng instance với custom `Event` do producer tạo ra.
+`RecordedEvent` carries the recorded content. It is **not** the same instance as the custom `Event` created by the producer.
 
-Ví dụ:
+Example:
 
 ```java
-// Code minh họa trong một method có biến stream.
+// Illustrative code inside a method with a stream variable.
 stream.onEvent("demo.OrderPlaced", recorded -> {
     int id = recorded.getInt("orderId");
     java.time.Instant timestamp = recorded.getEndTime();
-    // Đưa dữ liệu id/timestamp vào bộ tổng hợp thread-safe nếu cần.
+    // Pass id/timestamp into a thread-safe aggregator if needed.
 });
 ```
 
-Javadoc `EventStream` cho phép cùng một `RecordedEvent` object có thể được **tái sử dụng** khi phân phối. Nếu cần dùng event object **sau callback**, hãy xem `setReuse(false)` hoặc chỉ sao chép những giá trị cần thiết, không giả định object sẽ bất biến/sống độc lập mãi.
+The `EventStream` Javadoc allows the same `RecordedEvent` object to be **reused** during dispatch. If you need to use an event object **after the callback**, check `setReuse(false)` or copy only the required values; do not assume the object is immutable or independently long-lived.
 
-**Không lưu dữ liệu diagnostic nhạy cảm quá lâu** chỉ vì callback đã nhận nó: thiết lập giới hạn và quyền truy cập cho cả file, queue và hệ thống metrics.
+**Do not retain sensitive diagnostic data too long** just because a callback received it: enforce limits and access controls for files, queues, and metric systems alike.
 
-## 12. Công cụ dòng lệnh JFR
+## 12. JFR Command-Line Tools
 
-Với một JVM đang chạy, các công cụ của JDK như `jcmd` và `jfr` cho phép điều khiển/đọc recording:
+For a running JVM, JDK tools such as `jcmd` and `jfr` allow controlling and reading recordings:
 
 ```bash
-# Xem những tiến trình JVM có thể thao tác:
+# List JVM processes available to inspect:
 jcmd -l
 
-# Dùng PID thực tế của JVM mục tiêu thay cho số minh họa 12345:
+# Replace the illustrative 12345 with the actual PID of the target JVM:
 jcmd 12345 JFR.start name=app-monitor settings=default
 jcmd 12345 JFR.dump name=app-monitor filename=app-monitor.jfr
 
-# Đọc dữ liệu file đã tạo:
+# Read data from the generated file:
 jfr summary app-monitor.jfr
 jfr print --events jdk.GarbageCollection app-monitor.jfr
 ```
 
-**Số `12345` chỉ là ví dụ**, phải thay bằng PID của một JVM bạn được phép quản lý. Khả năng sử dụng `jcmd` phụ thuộc quyền attach, toolchain JDK và môi trường triển khai. Không chạy lệnh ở JVM sản xuất mà chưa kiểm tra tác động và quyền quản trị.
+**`12345` is only an example**; replace it with the PID of a JVM you are authorized to manage. Using `jcmd` depends on attach permissions, JDK toolchain, and deployment environment. Do not run commands against production JVMs without checking impact and administrative authorization.
 
-- `JFR.start` bắt đầu **recording**.
-- `JFR.dump` xuất dữ liệu thành file.
-- `jfr summary` / `jfr print` **đọc file offline**.
-- `RecordingStream` / `EventStream` là API để **tiêu thụ qua callback** trong code Java.
+- `JFR.start` starts a **recording**.
+- `JFR.dump` exports data to a file.
+- `jfr summary` / `jfr print` **read offline files**.
+- `RecordingStream` / `EventStream` are APIs for **consuming via callbacks** in Java code.
 
-Không nhầm công cụ `jfr print` với một lời gọi `onEvent` đang theo dõi runtime liên tục.
+Do not confuse the `jfr print` tool with an `onEvent` call continuously monitoring runtime behavior.
 
-## 13. Bài toán thực tế
+## 13. Practical Scenarios
 
-### Trường hợp A — Phân tích sự cố đã xảy ra
+### Case A — Post-incident analysis
 
-Bạn muốn có lịch sử GC/CPU/thread trước và sau lúc ứng dụng chậm. Hãy bật recording phù hợp, có giới hạn lưu, rồi dump dữ liệu và phân tích bằng công cụ JFR.
+You want GC/CPU/thread history before and after the application slowed down. Enable an appropriate recording with retention limits, then dump the data and analyze it with JFR tools.
 
-**Hướng chọn:** Recording + file offline. Lý do: bạn cần *bối cảnh liên tục của một khoảng thời gian* để phân tích sau.
+**Choice:** Recording + offline file. Reason: you need *continuous context over a time window* for post-hoc analysis.
 
-### Trường hợp B — Cập nhật metric khi có GC
+### Case B — Updating metrics when GC occurs
 
-`RecordingStream` cho phép đăng ký event hệ thống:
+`RecordingStream` lets you subscribe to system events:
 
 ```java
-// Code minh họa trong phương thức có throws Exception.
+// Illustrative code inside a method throwing Exception.
 try (var stream = new jdk.jfr.consumer.RecordingStream()) {
     stream.enable("jdk.GarbageCollection");
     stream.onEvent("jdk.GarbageCollection", event -> {
@@ -544,114 +544,114 @@ try (var stream = new jdk.jfr.consumer.RecordingStream()) {
 }
 ```
 
-Output phụ thuộc workload và cấu hình JVM: có thể **không** có sự kiện GC trong năm giây. Không hứa callback GC sẽ xuất hiện theo lịch cố định và không dùng `System.gc()` như một cam kết GC phải xảy ra.
+Output depends on workload and JVM configuration: there might be **no** GC events in five seconds. Do not promise GC callbacks will arrive on a fixed schedule, and do not rely on `System.gc()` as a guarantee that GC must occur.
 
-### Trường hợp C — Đếm chính xác custom events trong một test tích hợp
+### Case C — Counting exact custom events in an integration test
 
-Muốn xác nhận tác vụ phát sinh đúng hai `demo.OrderPlaced`, dùng `Recording`, enable đúng event type, thực thi tác vụ, stop/dump, đọc file rồi assert số lượng. Một stream có timeout có thể phục vụ integration test riêng, nhưng không nên dùng timing ngẫu nhiên làm tiêu chí duy nhất cho correctness của producer.
+To verify a task emits exactly two `demo.OrderPlaced` events, use `Recording`, enable the exact event type, execute the task, stop/dump, read the file, and assert the count. A stream with a timeout can serve separate integration tests, but do not use arbitrary timing as the sole correctness criterion for the producer.
 
-### Trường hợp D — Quan sát một recording đã được bật sẵn
+### Case D — Observing an already enabled recording
 
-Nếu một thành phần khác đang quản lý vòng đời recording, consumer có thể dùng `EventStream.openRepository()`. Chú ý quyền truy cập repository, event settings và thời điểm stream bắt đầu.
+If another component manages the recording lifecycle, a consumer can use `EventStream.openRepository()`. Pay attention to repository permissions, event settings, and when the stream starts.
 
-## 14. Sai lầm phổ biến và cách khắc phục
+## 14. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao không đúng | Cách khắc phục |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Nghĩ `commit()` đồng nghĩa callback đã chạy | Producer và consumer qua batching/flush | Test riêng việc ghi và việc nhận stream |
-| Tưởng tạo `Recording` là tự in sự kiện liên tục | `Recording` không đăng ký `onEvent` | Dùng `RecordingStream` hoặc consumer khác |
-| Tưởng `onEvent` tự enable event | Nó chỉ đăng ký callback | Cấu hình `enable` trên recording/RecordingStream |
-| Dùng `EventStream.openRepository` khi không có recording | Không có nguồn dữ liệu phù hợp để nhận | Bắt đầu một recording phù hợp hoặc dùng RecordingStream |
-| Nghĩ `EventStream.openFile` là realtime | Nó đọc file hữu hạn | Dùng repository stream hoặc RecordingStream để quan sát live |
-| `startAsync()` rồi đóng ngay | Callback chưa kịp nhận flush | Giữ stream sống, dùng timeout/synchronization |
-| Dùng `start()` trên main thread rồi chờ code phía sau chạy ngay | `start()` có thể block | Dùng async hoặc đóng stream từ đường điều khiển khác |
-| Tin mọi event đều được nhận đúng một lần | JFR không là message broker có exactly-once | Dùng hệ thống transactional khi cần |
-| Đọc `.jfr` khổng lồ bằng `readAllEvents` | Có thể chiếm nhiều heap | Duyệt từng event với RecordingFile |
-| Giả định thứ tự tuyệt đối giữa mọi batch | Stream có giới hạn ordering | Tổng hợp không phụ thuộc thứ tự toàn cục |
-| Giữ raw `RecordedEvent` sau callback | Object có thể được reuse | `setReuse(false)` hoặc copy field cần thiết |
-| Bỏ qua cấu hình retention | Có thể hết dung lượng hoặc mất lịch sử | Cấu hình maxAge/maxSize, vòng đời file |
-| Ghi bí mật vào JFR event | File/callback có thể tiết lộ thông tin | Thiết kế event schema tối thiểu và quyền truy cập |
+| Thinking `commit()` means callbacks already ran | Producer and consumer are decoupled by batching/flushing | Test recording and stream reception separately |
+| Thinking creating a `Recording` streams events continuously | `Recording` does not register `onEvent` | Use `RecordingStream` or another consumer |
+| Thinking `onEvent` automatically enables an event | It only registers a callback | Configure `enable` on the recording/`RecordingStream` |
+| Using `EventStream.openRepository` with no recording | No matching data source exists | Start a suitable recording or use `RecordingStream` |
+| Thinking `EventStream.openFile` is real-time | It reads a finite file | Use a repository stream or `RecordingStream` for live observation |
+| Calling `startAsync()` and closing immediately | Callbacks have no time to receive a flush | Keep stream alive; use timeouts/synchronization |
+| Calling `start()` on the main thread and expecting following code to run immediately | `start()` can block | Use `startAsync()` or close the stream from another control path |
+| Believing every event is delivered exactly once | JFR is not an exactly-once message broker | Use a transactional system when required |
+| Reading a huge `.jfr` with `readAllEvents` | Can consume large amounts of heap | Iterate event by event with `RecordingFile` |
+| Assuming strict global ordering across all batches | Streams have ordering limits | Aggregate without relying on global ordering |
+| Retaining raw `RecordedEvent` after the callback | Objects may be reused | Use `setReuse(false)` or copy needed fields |
+| Ignoring retention configuration | Can exhaust disk or lose history | Configure `maxAge`/`maxSize` and file lifecycle |
+| Writing secrets into JFR events | Files/callbacks can leak sensitive data | Design minimal event schemas and access controls |
 
-## 15. Lưu ý bảo mật, hiệu năng và môi trường
+## 15. Security, Performance, and Environment Notes
 
-JFR có ích ở production nhưng vẫn cần chính sách:
+JFR is valuable in production, but still requires clear policies:
 
-- **Bảo mật:** Nội dung event có thể có tên class, thread, stack trace, đường dẫn, địa chỉ và custom fields. Hạn chế dữ liệu nhạy cảm; chỉ cho phép đọc file/repository trong phạm vi được cấp quyền.
-- **Hiệu năng:** Chọn những event thực sự cần, hạn chế tần suất, stack trace và chi phí payload. Dùng `shouldCommit()` khi bước tạo payload đắt đỏ.
-- **Callback:** Xử lý nhanh, tránh network call nặng hoặc I/O chậm trực tiếp trên streaming thread; nếu cần, chuyển payload rút gọn sang queue có giới hạn.
-- **Dung lượng:** Giới hạn lưu `maxAge/maxSize`, quy định thời hạn giữ file `.jfr` và cách xóa.
-- **Khả năng triển khai:** Runtime tạo riêng có thể không gồm module `jdk.jfr`; JFR có thể không hoạt động do quyền ghi repository hoặc hạn chế JVM. Kiểm tra môi trường trước khi vận hành.
-- **Độ tin cậy:** JFR ưu tiên quan sát/chẩn đoán, không phải cơ sở dữ liệu giao dịch có xác nhận delivery và replay không mất dữ liệu.
+- **Security:** Event contents can include class names, threads, stack traces, paths, addresses, and custom fields. Minimize sensitive data; allow reading files/repositories only within authorized scope.
+- **Performance:** Select only genuinely needed events, limiting frequency, stack traces, and payload computation cost. Use `shouldCommit()` when building payloads is expensive.
+- **Callbacks:** Keep processing fast; avoid heavy network calls or slow I/O directly on the streaming thread; if needed, pass compact payloads to a bounded queue.
+- **Storage:** Bound `maxAge`/`maxSize`, define `.jfr` retention periods and deletion procedures.
+- **Deployability:** Custom runtime images may exclude the `jdk.jfr` module; JFR might not operate due to repository write permissions or JVM restrictions. Verify the target environment before operating.
+- **Reliability:** JFR prioritizes observability/diagnostics, not a transactional database with delivery confirmations and lossless replay.
 
-**Không dùng JFR để lưu dữ liệu định danh người dùng hay giao dịch bắt buộc chính xác chỉ vì việc emit event rất tiện.** Tách hệ thống quan sát khỏi hệ thống lưu trữ nghiệp vụ.
+**Do not use JFR to store user-identifying data or strictly required business transactions just because emitting events is convenient.** Keep observability separate from business persistence systems.
 
-## 16. Checklist để review mã JFR
+## 16. Checklist for Reviewing JFR Code
 
-1. **Mục tiêu:** cần lịch sử file hay tín hiệu liên tục? Có cần file artifact để phân tích sau không?
-2. **Event schema:** tên event, field types, dữ liệu nhạy cảm và chi phí tính payload có hợp lý?
-3. **Producer settings:** event đã enable chưa, threshold/period đúng chưa?
-4. **Nguồn consumer:** file, repository hay recording do RecordingStream tự tạo?
-5. **Lifecycle:** start/stop/dump/close đúng chỗ, có try-with-resources không?
-6. **Async:** callback có được đăng ký trước khi start, main thread có chờ hoặc đóng quá sớm không?
-7. **Test:** kết quả offline được kiểm chứng bằng stop/dump/read file; streaming có timeout hợp lý.
-8. **Batching:** người dùng có hiểu callback không tức thời, `onFlush` khác `onEvent`?
-9. **Retention:** chính sách maxAge/maxSize và xóa file có rõ ràng?
-10. **Thread safety:** callback có sửa state chia sẻ đúng kỹ thuật? Có giữ `RecordedEvent` quá lâu?
-11. **Vận hành:** JDK cung cấp module `jdk.jfr`, quyền repository và công cụ JFR ở môi trường đích?
-12. **Giới hạn tin cậy:** nếu cần exactly-once hoặc lưu vĩnh viễn, cơ chế khác đã chịu trách nhiệm chưa?
+1. **Goal:** do you need file history or continuous signals? Do you need a file artifact for later analysis?
+2. **Event schema:** are event names, field types, sensitive data exposure, and payload computation costs reasonable?
+3. **Producer settings:** is the event enabled, and are threshold/period settings right?
+4. **Consumer source:** file, repository, or recording created by `RecordingStream`?
+5. **Lifecycle:** are start/stop/dump/close in the right places, with try-with-resources?
+6. **Async:** are callbacks registered before start, and does the main thread wait properly instead of closing too early?
+7. **Tests:** are offline results verified via stop/dump/file read, and do streaming tests use reasonable timeouts?
+8. **Batching:** does the author understand callbacks are not synchronous, and `onFlush` differs from `onEvent`?
+9. **Retention:** are `maxAge`/`maxSize` and file deletion policies explicit?
+10. **Thread safety:** do callbacks update shared state safely? Are `RecordedEvent` instances retained too long?
+11. **Operations:** does the JDK provide module `jdk.jfr`, repository permissions, and JFR tools in the target environment?
+12. **Reliability boundaries:** if exactly-once delivery or permanent storage is needed, is another mechanism responsible?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1 — Chọn đúng API:** Cần ghi một khoảng 30 giây rồi gửi file `.jfr` cho người phân tích sau.
+**Question 1 — Choosing the right API:** You need to record a 30-second window and send the `.jfr` file to someone for later analysis.
 
-**Đáp án:** `Recording` + `dump(Path)`, đọc bằng `RecordingFile` hoặc công cụ JFR. Không cần `onEvent` trực tiếp.
+**Answer:** `Recording` + `dump(Path)`, read with `RecordingFile` or JFR tools. No direct `onEvent` needed.
 
-**Câu 2 — Lý do không thấy callback:** Đã gọi `EventStream.openRepository()` và `onEvent("demo.OrderPlaced", ...)`, nhưng không thấy event.
+**Question 2 — Why no callbacks appear:** You called `EventStream.openRepository()` and `onEvent("demo.OrderPlaced", ...)`, but no events arrive.
 
-**Đáp án:** Stream chỉ tiêu thụ repository; cần recording đang bật và enable đúng loại sự kiện, có dữ liệu flush, stream đang chạy và retention phù hợp.
+**Answer:** The stream only consumes the repository; an active recording must enable that event type, data must be flushed, the stream must be running, and retention must permit it.
 
-**Câu 3 — `commit()` có chờ callback không?**
+**Question 3 — Does `commit()` wait for callbacks?**
 
-**Đáp án:** Không. JFR ghi/đệm event, rồi consumer nhận theo batch/flush; một commit không xác nhận callback đã hoàn tất.
+**Answer:** No. JFR records/buffers the event, and the consumer receives batches after flush; a commit does not confirm callback completion.
 
-**Câu 4 — `RecordingStream` khác `Recording` thế nào?**
+**Question 4 — How does `RecordingStream` differ from `Recording`?**
 
-**Đáp án:** `Recording` phục vụ cấu hình/thu thập và xuất dữ liệu; `RecordingStream` vừa tạo recording trong JVM hiện tại, vừa phân phối event cho callback.
+**Answer:** `Recording` configures/collects and exports data; `RecordingStream` both creates a recording in the current JVM and dispatches events to callbacks.
 
-**Câu 5 — Dùng `EventStream.openFile` để giám sát app realtime được không?**
+**Question 5 — Can `EventStream.openFile` monitor an app in real time?**
 
-**Đáp án:** Nó tiêu thụ file đã có, không tự khởi tạo recording đang chạy. Để giám sát live, dùng repository stream với recording đang hoạt động hoặc `RecordingStream`.
+**Answer:** It consumes an existing file and does not create an active recording. For live monitoring, use a repository stream with an active recording or `RecordingStream`.
 
-**Câu 6 — Vì sao cần `CountDownLatch` trong ví dụ async?**
+**Question 6 — Why is `CountDownLatch` needed in the async example?**
 
-**Đáp án:** Callback chạy ở thread riêng. Latch cho phép main thread chờ tín hiệu một cách thread-safe, tránh race của biến thường.
+**Answer:** Callbacks run on a separate thread. A latch lets the main thread wait for a signal thread-safely, avoiding races on plain variables.
 
-**Câu 7 — `RecordingFile.readAllEvents` có phù hợp với file rất lớn không?**
+**Question 7 — Is `RecordingFile.readAllEvents` suitable for very large files?**
 
-**Đáp án:** Không nên; nó đọc toàn bộ vào `List`. Dùng `RecordingFile` duyệt tuần tự hoặc công cụ phân tích chuyên dụng.
+**Answer:** No; it loads all events into a `List`. Use `RecordingFile` to iterate sequentially or dedicated analysis tools.
 
-**Câu 8 — JFR có phải message queue bền vững không?**
+**Question 8 — Is JFR a durable message queue?**
 
-**Đáp án:** Không. Đây là hệ thống chẩn đoán. Không nên dựa vào nó để thực hiện nghiệp vụ cần exactly-once, xác nhận nhận bản tin hoặc replay không mất sự kiện.
+**Answer:** No. It is a diagnostic system. Do not rely on it for business workflows requiring exactly-once semantics, delivery acknowledgments, or lossless replay.
 
-**Câu 9 — Muốn một callback mỗi khi `commit()` thực thi, có làm được bằng JFR không?**
+**Question 9 — If you want a callback every time `commit()` executes, can JFR guarantee that?**
 
-**Đáp án:** Không có cam kết như lời gọi hàm đồng bộ. Callback chỉ đến khi event được ghi và stream nhận sau flush; tốc độ, cấu hình và retention đều ảnh hưởng.
+**Answer:** There is no guarantee like a synchronous method call. Callbacks arrive only if the event is recorded and received by the stream after flush; rate, configuration, and retention all affect delivery.
 
-**Câu 10 — Phân biệt `RecordedEvent` với custom `Event`:**
+**Question 10 — Distinguish `RecordedEvent` from a custom `Event`:**
 
-**Đáp án:** Custom `Event` do producer tạo và commit; `RecordedEvent` là dữ liệu được consumer giải mã. Không phải cùng một Java object.
+**Answer:** A custom `Event` is created and committed by the producer; `RecordedEvent` is the decoded event data read by the consumer. They are not the same Java object.
 
-## 18. Tài liệu chính thức còn áp dụng
+## 18. Applicable Official References
 
-1. [Java SE 25 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): start/stop, dump, disk, maxAge, maxSize và vòng đời recording.
+1. [Java SE 25 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): start/stop, dump, disk, maxAge, maxSize, and recording lifecycle.
 2. [Java SE 25 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events, commit, shouldCommit, supported fields.
-3. [Java SE 25 — `jdk.jfr.consumer.RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): vừa ghi vừa stream từ JVM hiện tại, callback và startAsync.
-4. [Java SE 25 — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): onEvent, onFlush, openRepository, openFile, batch, ordering và reuse.
-5. [Java SE 25 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): duyệt/đọc dữ liệu từ file; cảnh báo với `readAllEvents`.
-6. [Java SE 25 — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): withoutThreshold, withThreshold và các setting.
-7. [Java SE 17 — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): đối chiếu API trên `--release 17`.
-8. [JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): streaming được đưa vào Java 14, tiếp tục là API ổn định.
-9. [Java SE 25 — package `jdk.jfr.consumer`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): tổng quan tiêu thụ dữ liệu JFR.
+3. [Java SE 25 — `jdk.jfr.consumer.RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): combined recording and streaming from the current JVM, callbacks, and startAsync.
+4. [Java SE 25 — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): onEvent, onFlush, openRepository, openFile, batching, ordering, and reuse.
+5. [Java SE 25 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): iterating/reading events from files; warning regarding `readAllEvents`.
+6. [Java SE 25 — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): withoutThreshold, withThreshold, and settings.
+7. [Java SE 17 — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): API reference for `--release 17`.
+8. [JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): streaming introduced in Java 14, continuing as a stable API.
+9. [Java SE 25 — package `jdk.jfr.consumer`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): overview of consuming JFR data.
 
-**Ghi nhớ:** `Event.commit()` phát sinh event; `Recording` thu thập và lưu một recording; `RecordingFile` đọc file offline; `EventStream` tiêu thụ từ file/repository; `RecordingStream` kết hợp recording và streaming trong JVM hiện tại. Ghi và tiêu thụ có thể chạy đồng thời, nhưng **không đồng bộ từng event**, vì JFR áp dụng batch/flush và retention.
+**Remember:** `Event.commit()` emits an event; `Recording` collects and stores a recording; `RecordingFile` reads files offline; `EventStream` consumes from files or repositories; `RecordingStream` combines recording and streaming in the current JVM. Recording and consumption can run concurrently, but **not synchronously per event**, because JFR uses batching, flushing, and retention.

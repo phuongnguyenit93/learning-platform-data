@@ -1,56 +1,56 @@
-# Lập ma trận build, kiểm thử hồi quy và đo hiệu năng trước khi chuyển đổi
+# Designing a Build Matrix, Regression Testing, and Performance Benchmarking Before Switching Over
 
-> **Phạm vi:** Java 27 — chương **Nâng cấp và tương thích Java 27**. Bài học hướng dẫn thiết kế **ma trận thử nghiệm có thể tái hiện**, đánh giá tương thích nguồn/nhị phân/hành vi, kiểm thử hồi quy chức năng và so sánh hiệu năng trước khi chuyển runtime hoặc toolchain sang JDK 27. Nguyên tắc là **giữ một đường baseline chạy trên JDK hiện tại, đổi từng biến có kiểm soát, dùng tiêu chí đạt/không đạt định lượng và chuẩn bị rollback**. Các công cụ và API trình bày đều còn sử dụng được; thay đổi cụ thể của Java 27 được đối chiếu với **Oracle JDK Migration Guide 27**, release notes và tài liệu công cụ chính thức.
+> **Scope:** Java 27 — **Java 27 Upgrade and Compatibility** chapter. This lesson guides designing a **reproducible test matrix**, evaluating source/binary/behavioral compatibility, executing functional regression tests, and comparing performance before switching runtimes or toolchains to JDK 27. The core principle is **maintaining a baseline running on the current JDK, varying one factor in a controlled manner, applying quantitative pass/fail criteria, and preparing rollback**. All presented tools and APIs remain current; Java 27-specific changes are cross-checked against the **Oracle JDK Migration Guide 27**, release notes, and official tool documentation.
 
-## 1. Vì sao không nên chỉ đổi JAVA_HOME và chạy một lần?
+## 1. Why Not Just Change `JAVA_HOME` and Run Once?
 
-Một dịch vụ có thể khởi động thành công trên JDK 27 nhưng vẫn gặp:
+A service may start up cleanly on JDK 27 yet still suffer from:
 
-- Một thư viện gọi API đã bị loại bỏ hoặc hành vi thư viện bị thay đổi.
-- Test fixtures và build plugins chưa đọc được class-file version của Java 27.
-- Mã dùng reflection sâu, JNI/FFM hoặc class loading động có hành vi khác.
-- Thay đổi định dạng thời gian, locale, timezone, TLS/certificate hoặc truy vấn database.
-- Kết quả JSON, SQL, số học, sorting, encoding hoặc quy tắc HTTP khác baseline.
-- Độ trễ p99, GC pauses hoặc memory RSS thay đổi dưới tải cao.
-- Một bản đóng gói chạy trên developer laptop nhưng không chạy trong container production.
-- Hệ thống giám sát, agent, profiler hoặc logging plugin bị lỗi dù request chính vẫn trả thành công.
+- A library invoking a removed API or exhibiting altered behavior.
+- Test fixtures and build plugins unable to parse Java 27's class-file version.
+- Code using deep reflection, JNI/FFM, or dynamic class loading behaving differently.
+- Changes in date/time formatting, locales, timezones, TLS/certificates, or database queries.
+- JSON, SQL, arithmetic, sorting, encoding, or HTTP rules diverging from baseline.
+- p99 latency, GC pauses, or memory RSS shifting under high load.
+- A package running on a developer laptop yet failing inside the production container.
+- Monitoring, agents, profilers, or logging plugins failing while primary requests still return success.
 
-Đặc biệt, có **ba kiểu tương thích khác nhau** cần đánh giá độc lập:
+Specifically, **three distinct compatibility dimensions** must be evaluated independently:
 
-| Tầng | Câu hỏi | Ví dụ lỗi |
+| Layer | Question | Example Failure |
 | --- | --- | --- |
-| **Source compatibility** | Mã nguồn cũ có còn biên dịch được khi dùng compiler/API JDK 27? | Compile errors, type inference hoặc API bị loại bỏ |
-| **Binary compatibility** | Class/JAR đã biên dịch có còn load/link trên runtime JDK 27? | `NoSuchMethodError`, `NoClassDefFoundError`, `UnsupportedClassVersionError` |
-| **Behavioral compatibility** | Khi chạy cùng workload, hệ thống còn trả kết quả và hiệu năng đúng contract? | Thay đổi locale/HTTP path matching, security defaults, timing/GC |
+| **Source compatibility** | Does existing source compile under JDK 27's compiler and APIs? | Compile errors, type inference, or removed APIs |
+| **Binary compatibility** | Do precompiled classes/JARs load and link on the JDK 27 runtime? | `NoSuchMethodError`, `NoClassDefFoundError`, `UnsupportedClassVersionError` |
+| **Behavioral compatibility** | Under the same workload, does the system deliver contract-compliant outputs and performance? | Locale/HTTP path-matching changes, security defaults, timing/GC |
 
-**Quy tắc:** build xanh **không chứng minh** runtime đúng; runtime khởi động **không chứng minh** nghiệp vụ đúng; hồi quy chức năng đạt **không chứng minh** latency/memory đạt.
+**Rule:** a green build **does not prove** runtime correctness; successful runtime startup **does not prove** business correctness; passing functional regressions **does not prove** latency/memory SLOs hold.
 
-### 1.1. Kết quả bàn giao phải là một quyết định có căn cứ
+### 1.1. The Deliverable Must Be an Evidence-Backed Decision
 
-Sau chiến dịch đánh giá, nhóm cần có:
+After the evaluation campaign, the team needs:
 
-1. Ma trận `JDK × build tool × OS/arch × dependency set × test suite` với những ô đã chạy thật.
-2. Danh mục warnings, breakages, incompatible dependencies và người phụ trách.
-3. Reports về unit/integration/contract/end-to-end/security tests.
-4. Baseline và candidate performance trên cùng workload/hạ tầng.
-5. Các **release gates** và ngưỡng dừng/rollback đã được thống nhất **trước khi đo**.
-6. Bộ artifact, flags, dependency lock versions và kết quả đo đủ để tái hiện.
-7. Quyết định: **GO**, **NO-GO** hoặc **GO WITH CONDITIONS** kèm rủi ro.
+1. A `JDK × build tool × OS/arch × dependency set × test suite` matrix showing actually executed cells.
+2. An inventory of warnings, breakages, incompatible dependencies, and owners.
+3. Unit, integration, contract, end-to-end, and security test reports.
+4. Baseline vs. candidate performance metrics on identical workloads and infrastructure.
+5. **Release gates** and stop/rollback thresholds agreed **prior to measurement**.
+6. Archived artifacts, flags, locked dependency versions, and measurement outputs sufficient for reproduction.
+7. Decision: **GO**, **NO-GO**, or **GO WITH CONDITIONS** with documented risks.
 
-Không dùng câu “chạy được trên máy tôi” làm biên bản chấp nhận nâng cấp.
+Never use "it works on my machine" as an upgrade sign-off record.
 
-## 2. Xác định phạm vi thay đổi trước khi lập ma trận
+## 2. Scope the Changes Before Building the Matrix
 
-Một lần “nâng Java” có thể đồng thời thay đổi nhiều thành phần. Cần phân biệt:
+A single "Java upgrade" can change several components at once. Distinguish:
 
 ~~~text
-                TRẠNG THÁI HIỆN TẠI
+                  CURRENT STATE
   Source code ─── Dependency graph ─── Build plugins
        │                  │                   │
        ▼                  ▼                   ▼
   javac release       Framework/ORM       Maven/Gradle
        │                  │                   │
-       └───────── Build artifact ────────────┘
+       └───────── Build artifact ─────────────┘
                               │
                               ▼
                  Runtime JDK + VM flags
@@ -65,44 +65,44 @@ Một lần “nâng Java” có thể đồng thời thay đổi nhiều thành
                   Observed behavior/metrics
 ~~~
 
-Mỗi thay đổi bổ sung làm khó việc quy trách nhiệm cho regression. Vì vậy nên **tách thời điểm**:
+Every additional concurrent change makes attributing a regression harder. Therefore, **separate phases over time**:
 
-- **R0 / Baseline:** artifact hiện đang chạy, JDK hiện tại, dependencies và flags hiện tại.
-- **R1 / Runtime-only:** **chính bytecode/JAR của R0** nhưng chạy trên JDK 27. Không đồng thời đổi major framework version nếu chưa bắt buộc.
-- **R2 / Rebuild-only:** biên dịch lại với compiler/toolchain JDK 27, giữ source logic và dependency set có thể so sánh, vẫn chạy trên JDK 27.
-- **R3 / Compatibility fixes:** áp dụng những thay đổi thư viện/build/flags cần thiết, có changelog riêng; chạy lại full test + performance.
-- **R4 / Adoption (tùy chọn):** dùng Java 27 language/library features mới. Đây là dự án riêng, **không bắt buộc** để hoàn tất runtime migration.
+- **R0 / Baseline:** currently running artifact, current JDK, current dependencies, and current flags.
+- **R1 / Runtime-only:** **the exact bytecode/JAR of R0** running on JDK 27. Do not upgrade major framework versions simultaneously unless forced.
+- **R2 / Rebuild-only:** recompile with the JDK 27 compiler/toolchain, keeping comparable source logic and dependency sets, running on JDK 27.
+- **R3 / Compatibility fixes:** apply necessary library/build/flag updates with an isolated changelog; re-run full test and performance suites.
+- **R4 / Adoption (optional):** adopt new Java 27 language/library features. This is a separate project and **not required** to complete runtime migration.
 
-**Oracle JDK Migration Guide 27 khuyến nghị thử chạy ứng dụng trên JDK mới trước khi compile lại**, sau đó cập nhật thư viện, biên dịch và phân tích dependencies theo vòng lặp. Cách tiếp cận này giúp phân biệt binary/runtime compatibility với vấn đề compile-time.
+**Oracle JDK Migration Guide 27 recommends running the application on the new JDK before recompiling**, then updating libraries, compiling, and analyzing dependencies iteratively. This isolates binary/runtime compatibility issues from compile-time issues.
 
-### 2.1. Đừng giả định bản Java trước đó là Java 21
+### 2.1. Do Not Assume the Previous Java Version Is Java 21
 
-Ví dụ trong bài dùng **JDK 21 làm baseline** vì đây là một mốc thường gặp, nhưng bạn có thể thay bằng JDK 17, 25 hoặc 26 đang chạy thật. Ma trận phải ghi **patch level, vendor và runtime options cụ thể**, không chỉ “21” hoặc “27”.
+Examples here use **JDK 21 as a baseline** because it is a common milestone, though you may substitute JDK 17, 25, or 26 matching your real system. The matrix must record **exact patch level, vendor, and runtime options**, not simply "21" or "27."
 
-JDK 27 là một release theo cadence 6 tháng, **không** phải bản LTS mới theo mọi vendor. Vòng đời hỗ trợ và thời hạn vá bảo mật khác nhau theo vendor/phân phối. Trước khi chuyển production, xác minh chính sách support và lộ trình nâng cấp kế tiếp của tổ chức.
+JDK 27 is a 6-month cadence release, **not** a new LTS release across all vendors. Support lifecycles and security-patch windows vary by vendor and distribution. Before production cutover, verify your organization's vendor support policy and subsequent upgrade roadmap.
 
-## 3. Lập bản kiểm kê (inventory) trước khi đo
+## 3. Capture an Inventory Before Measuring
 
-### 3.1. Thông tin cần lưu cho từng dịch vụ
+### 3.1. Mandatory Data to Record per Service
 
-| Nhóm | Dữ liệu bắt buộc |
+| Category | Required Data |
 | --- | --- |
 | Runtime | `java -version`, vendor/build, `JAVA_HOME`, GC, JVM flags, security properties |
 | Build | Maven/Gradle/Wrapper version, compiler/toolchains, plugin versions, annotation processors |
 | Artifact | Commit SHA, artifact coordinates, hash, `--release`/major version, packaging |
-| Dependencies | Direct/transitive JAR versions, JNI/native libs, agents, framework, JDBC driver |
+| Dependencies | Direct/transitive JAR versions, JNI/native libs, agents, frameworks, JDBC drivers |
 | Platform | OS, architecture, CPU model/quota, RAM/cgroup limits, container base image |
 | Traffic | Arrival rate, concurrency, peak/steady workload, request/response sizes |
 | Storage/IO | DB topology, connection pools, filesystem, TLS, DNS, downstream timeouts |
 | Tests | Unit, integration, end-to-end, contract, concurrency, localization, security |
-| Observability | Metrics names, JFR/GC logs, tracing sampling, latency histograms |
-| Rollback | Đường quay về runtime cũ, database schema compatibility, deployment strategy |
+| Observability | Metric names, JFR/GC logs, tracing sampling, latency histograms |
+| Rollback | Path back to old runtime, database schema compatibility, deployment strategy |
 
-Dữ liệu này là **đầu vào của phép so sánh**. Nếu baseline và candidate dùng khác CPU quota hoặc database dataset, kết luận chênh lệch 5% latency thường không đáng tin.
+This data forms the **input to the comparison**. If baseline and candidate run under different CPU quotas or database datasets, a 5% latency difference is rarely trustworthy.
 
-### 3.2. Lệnh xác nhận JDK và môi trường
+### 3.2. Commands to Confirm JDK and Environment
 
-Trên đúng máy/container cần kiểm thử:
+On the exact target host or container under test:
 
 ~~~bash
 java -version
@@ -110,7 +110,7 @@ javac -version
 jcmd -l
 ~~~
 
-Kiểm tra thêm **đúng process** khi server đang chạy:
+Inspect **the live process** while the server is running:
 
 ~~~bash
 jcmd <pid> VM.version
@@ -119,71 +119,71 @@ jcmd <pid> VM.flags
 jcmd <pid> VM.system_properties
 ~~~
 
-Thận trọng: `VM.command_line`/`VM.system_properties` có thể chứa URL nội bộ, token, system property bí mật. Đừng đẩy nguyên output vào issue/CI artifacts công khai; áp dụng masking và quyền truy cập phù hợp.
+Caution: `VM.command_line`/`VM.system_properties` may expose internal URLs, tokens, or secret system properties. Do not publish raw output to public issues or CI artifacts; apply masking and access controls.
 
-Nếu không có `jcmd` trong minimal runtime image hoặc container, dùng JDK diagnostic tool có quyền attach thích hợp, JFR startup recording hoặc metrics có sẵn. **Không** suy diễn runtime hiện tại từ một `java` trên developer PATH.
+If `jcmd` is absent in a minimal runtime image or container, use an appropriately authorized JDK diagnostic tool, a startup JFR recording, or existing metrics. **Never** infer the live runtime from a `java` binary on a developer's `PATH`.
 
-### 3.3. Giữ nguyên input, dataset và workload
+### 3.3. Hold Inputs, Datasets, and Workloads Constant
 
-Baseline nên lưu:
+The baseline record should store:
 
-- Git commit/tag và artifact checksum.
-- Dependency lock/effective dependency tree.
-- Seeds của random generators và cách tạo dataset test.
+- Git commit/tag and artifact checksums.
+- Dependency lockfile / effective dependency tree.
+- Random generator seeds and test dataset generation instructions.
 - API fixtures, serialized payloads, DB schema/migrations.
-- Traffic replay distribution (method, size, hot/cold keys, think time).
-- Một bảng JVM flags được **giải thích**, không copy những flag lỗi thời qua release mới.
-- Nơi và thời gian đo, patch version, OS/kernel/container cgroup quota.
+- Traffic replay distribution (methods, sizes, hot/cold keys, think time).
+- A **justified** JVM flags table — never copy obsolete flags across releases.
+- Measurement location and timestamp, patch versions, OS/kernel/container cgroup quotas.
 
-Không nhúng credentials hay production user data chưa được phép vào bộ benchmark. Tạo dữ liệu tổng hợp hoặc bản sao đã khử nhạy cảm.
+Never embed credentials or unauthorized production user data into benchmark suites. Generate synthetic data or properly sanitized copies.
 
-## 4. Thiết kế ma trận tương thích tối thiểu
+## 4. Designing a Minimum Compatibility Matrix
 
-Một ma trận tốt là **có chủ đích**. Không cần chạy mọi tổ hợp lý thuyết, nhưng phải bao phủ các khác biệt có thể ảnh hưởng deployment.
+A good matrix is **deliberate**. You do not need every theoretical combination, but you must cover variations capable of affecting deployment.
 
-### 4.1. Ma trận phát triển theo giai đoạn
+### 4.1. Phased Progression Matrix
 
-| Mã ô | Compiler/toolchain | Build artifact | Runtime | Mục tiêu |
+| Cell ID | Compiler/toolchain | Build artifact | Runtime | Goal |
 | --- | --- | --- | --- | --- |
-| **M0** | JDK hiện tại, ví dụ 21 | Artifact cũ A | JDK 21 | **Baseline**: chứng minh workflow và kết quả hiện trạng |
-| **M1** | **Không rebuild** | **Chính artifact A** | **JDK 27** | Kiểm tra binary + runtime/behavior compatibility |
-| **M2** | JDK 27, `--release 21` nếu hỗ trợ source/API | Artifact B | JDK 21 | Kiểm tra **tương thích ngược** nếu vẫn hỗ trợ runtime cũ |
-| **M3** | JDK 27, `--release 21` | Artifact B | JDK 27 | Tách ảnh hưởng compiler mới với target cũ |
-| **M4** | JDK 27, `--release 27` | Artifact C | JDK 27 | Trạng thái đích sau rebuild |
-| **M5** | JDK 27 + bộ dependencies/plugins đã nâng | Artifact D | JDK 27 | Đánh giá những compatibility fixes bắt buộc |
+| **M0** | Current JDK, e.g., 21 | Old artifact A | JDK 21 | **Baseline**: establish current behavior and metrics |
+| **M1** | **No rebuild** | **Exact artifact A** | **JDK 27** | Verify binary + runtime/behavioral compatibility |
+| **M2** | JDK 27, `--release 21` if source/API allows | Artifact B | JDK 21 | Verify **backward compatibility** if old runtime remains supported |
+| **M3** | JDK 27, `--release 21` | Artifact B | JDK 27 | Isolate new-compiler effects from old target |
+| **M4** | JDK 27, `--release 27` | Artifact C | JDK 27 | Target state after rebuild |
+| **M5** | JDK 27 + upgraded dependencies/plugins | Artifact D | JDK 27 | Validate required compatibility fixes |
 
-Chữ `A/B/C/D` là **nhãn artifact theo ma trận**, không mặc định các artifacts khác nhau nếu compiler tạo bytecode giống nhau. Mỗi artifact phải có checksum và commit/dependency set tương ứng.
+Letters `A/B/C/D` are **matrix artifact labels**, not an assumption that artifacts differ if compilers emit identical bytecode. Each artifact must track its checksum and commit/dependency set.
 
-**Chú ý:** nếu phát hành vẫn cần chạy trên JDK 21, `--release 27` tạo class file major **71** và **không** chạy được trên JVM 21 (major **65**). Ô `M2` quan trọng khi hỗ trợ đồng thời cả hai runtime, còn `M4` chỉ hợp lệ nếu deployment cho phép Java 27 runtime.
+**Note:** if releases must still run on JDK 21, `--release 27` emits class files at major **71**, which **cannot** run on a Java 21 JVM (major **65**). Cell `M2` matters whenever both runtimes remain supported, whereas `M4` is valid only once deployment permits a Java 27 runtime.
 
-### 4.2. Ma trận hệ điều hành và kiến trúc
+### 4.2. OS and Architecture Matrix
 
-| Platform | Ô tối thiểu nên chọn | Lý do |
+| Platform | Minimum Cells to Pick | Reason |
 | --- | --- | --- |
-| Linux x86-64 container giống production | M0/M1/M4/M5 | Base image, cgroups, native libs, TLS |
-| Linux AArch64 nếu production dùng | M1/M4/M5 | Native artifacts, CPU architecture và JIT |
-| Windows desktop/server nếu triển khai | M1/M4 | Filesystem, process behavior, timezone, paths |
-| macOS nếu là nền tảng sản phẩm | M1/M4 | Signing, native libraries và runtime |
-| CI ephemeral runner | M0/M1/M4 | Reproducibility, toolchain resolution, reports |
-| Custom `jlink` image | M4/M5 trên **image đã link** | Runtime thiếu modules/services so với full JDK |
+| Production-like Linux x86-64 container | M0/M1/M4/M5 | Base image, cgroups, native libs, TLS |
+| Linux AArch64 if used in production | M1/M4/M5 | Native artifacts, CPU architecture, and JIT |
+| Windows desktop/server if deployed | M1/M4 | Filesystem, process behavior, timezone, paths |
+| macOS if a supported product platform | M1/M4 | Signing, native libraries, and runtime |
+| Ephemeral CI runner | M0/M1/M4 | Reproducibility, toolchain resolution, reports |
+| Custom `jlink` image | M4/M5 on **the linked image** | Runtime lacks modules/services compared to a full JDK |
 
-Không cần thêm mọi OS không được sản phẩm hỗ trợ; ngược lại **không được bỏ** một platform sản xuất chỉ vì unit tests trên Linux đã qua.
+Do not add unsupported OSes needlessly; conversely, **never omit** a production platform simply because Linux unit tests passed.
 
-### 4.3. Tổ chức ưu tiên để tránh bùng nổ tổ hợp
+### 4.3. Prioritizing to Avoid Combinatorial Explosion
 
-Thay vì Cartesian product của mọi dependency version × JDK × OS × GC × workload:
+Instead of taking the Cartesian product of every dependency version × JDK × OS × GC × workload:
 
-1. **Gate 1:** chạy M0, M1 trên platform chính.
-2. **Gate 2:** chạy M2/M3 nếu cần backward compatibility.
-3. **Gate 3:** chạy M4 và M5 trên platform chính, then thêm OS/arch production còn lại.
-4. **Gate 4:** mở rộng sang GC, JVM flags, các external systems có rủi ro cao.
-5. **Gate 5:** mới thử nghiệm canary với traffic thật.
+1. **Gate 1:** run M0 and M1 on the primary platform.
+2. **Gate 2:** run M2/M3 if backward compatibility is required.
+3. **Gate 3:** run M4 and M5 on the primary platform, then expand to remaining production OS/arch targets.
+4. **Gate 4:** expand to GC options, JVM flags, and high-risk external systems.
+5. **Gate 5:** only then run canary trials with live traffic.
 
-**Pairwise coverage** có ích cho tổ hợp phụ, nhưng **không thay thế** những tổ hợp critical path có nguy cơ cao (JDBC/native/crypto/runtime image).
+**Pairwise coverage** helps for secondary combinations, yet **cannot replace** high-risk critical-path cells (JDBC/native/crypto/runtime images).
 
-## 5. Ghi ma trận thành dữ liệu có thể vận hành
+## 5. Encoding the Matrix as Actionable Data
 
-Ma trận nên nằm trong tài liệu/CI configuration có tên ô và expected outputs rõ ràng. Ví dụ YAML **minh họa** (không phải syntax mặc định của GitHub Actions/GitLab CI):
+The matrix should live in documentation or CI configuration with clear cell names and expected outputs. **Illustrative** YAML example (not literal syntax for GitHub Actions/GitLab CI):
 
 ~~~yaml
 migration:
@@ -219,13 +219,13 @@ migration:
     throughputRelativeMin: 0.97
 ~~~
 
-Các con số `1.05`, `1.10`, `0.97` là **ngưỡng ví dụ**, không phải SLO mặc định của Java 27. Phải thống nhất với chủ sở hữu dịch vụ dựa trên baseline variability, độ rủi ro và business requirements trước khi chạy đo.
+Values `1.05`, `1.10`, and `0.97` are **illustrative thresholds**, not universal Java 27 SLOs. Agree upon concrete limits with service owners based on baseline variance, risk tolerance, and business requirements before running benchmarks.
 
-Ma trận cần ghi thêm **PASS/FAIL/SKIP**, test report URI, environment, SHA, compiler/daemon/toolchain versions, người phê duyệt và lý do SKIP. Không tô “PASS” một ô **chưa chạy**.
+Also record **PASS/FAIL/SKIP**, test report URIs, environments, SHAs, compiler/daemon/toolchain versions, approvers, and reasons for any SKIP. Never mark a cell "PASS" when **it has not run**.
 
-### 5.1. Ô bị bỏ qua không được ngầm coi là đạt
+### 5.1. Skipped Cells Must Never Be Treated as Passing
 
-Nếu một CI runner không thể cấp JDK 27 hoặc driver chưa hỗ trợ:
+If a CI runner cannot supply JDK 27 or a driver lacks support:
 
 ~~~text
 M4 / linux-arm64 / integration-db = BLOCKED
@@ -234,15 +234,15 @@ Owner: data-platform
 Decision: NO-GO for ARM64 deployment
 ~~~
 
-**BLOCKED** khác **FAILED** và **PASS**. Rủi ro chưa được kiểm chứng không biến mất chỉ vì build trên platform khác xanh.
+**BLOCKED** differs from both **FAILED** and **PASS**. Unverified risk does not vanish just because another platform's build turned green.
 
-## 6. Kiểm tra build tool và compiler trước khi chạy matrix
+## 6. Verifying Build Tools and Compilers Before Running the Matrix
 
-Đổi JDK runtime và đổi compiler là hai việc khác nhau; phải ghi lại cả hai.
+Swapping the runtime JDK and swapping the compiler are distinct actions; record both.
 
-### 6.1. Maven: compiler --release và JVM chạy Maven
+### 6.1. Maven: Compiler `--release` vs. JVM Running Maven
 
-Trong `pom.xml`, một cấu hình compile Java 27 điển hình:
+In `pom.xml`, a typical Java 27 compilation configuration:
 
 ~~~xml
 <properties>
@@ -251,30 +251,30 @@ Trong `pom.xml`, một cấu hình compile Java 27 điển hình:
 </properties>
 ~~~
 
-Cần Maven Compiler Plugin được duy trì và phiên bản đã được xác minh tương thích với JDK 27. **Khai `release=27` không tự tải JDK 27**. Dùng `mvn -version` để biết Java version mà Maven process đang sử dụng; nếu tổ chức dùng Maven Toolchains, phải kiểm tra JDK thực sự được compiler plugin chọn.
+Requires a maintained Maven Compiler Plugin version verified compatible with JDK 27. **Setting `release=27` does not download JDK 27 automatically.** Run `mvn -version` to verify which Java version runs the Maven process; if your organization uses Maven Toolchains, verify which JDK the compiler plugin actually resolves.
 
-Lệnh kiểm tra:
+Verification commands:
 
 ~~~bash
 mvn -version
 mvn --batch-mode --no-transfer-progress verify
 ~~~
 
-Lệnh `verify` chạy các checks/plugins **đã được cấu hình**; không tự chứng minh dự án có integration/performance suite.
+`verify` executes **configured** checks/plugins; it does not prove the project actually contains integration or performance suites.
 
-Nếu artifact vẫn cần tương thích Java 21, dùng:
+If the artifact must stay Java-21 compatible, set:
 
 ~~~xml
 <maven.compiler.release>21</maven.compiler.release>
 ~~~
 
-và biên dịch bằng compiler đủ mới hỗ trợ `--release 21`, đồng thời chạy tests trên runtime JDK 21 **và** JDK 27. Không được đổi `release` rồi bỏ bước kiểm thử backward compatibility.
+and compile with a compiler recent enough to support `--release 21`, while running tests on **both** JDK 21 and JDK 27 runtimes. Never change `release` and skip backward-compatibility testing.
 
-### 6.2. Gradle: xác nhận compatibility matrix Java 27
+### 6.2. Gradle: Confirming the Java 27 Compatibility Matrix
 
-Theo **Gradle Compatibility Matrix (9.9.2)**, **Gradle 9.8.0 trở lên** hỗ trợ Java 27 cả cho **toolchains** và **chạy Gradle**. Bản Gradle 9.8.0 đã phát hành ngày 24/09/2026; ưu tiên patch release hiện hành đã được nhóm phê duyệt thay vì mặc định dùng bản đầu tiên.
+Per the **Gradle Compatibility Matrix (9.9.2)**, **Gradle 9.8.0 and above** support Java 27 for both **toolchains** and **running Gradle**. Gradle 9.8.0 was released on 24/09/2026; prefer the current team-approved patch release rather than defaulting to the very first release.
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -292,41 +292,41 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Nếu vẫn cần Java 21 API/class-file target, giữ toolchain 27 nhưng đổi `options.release = 21` và kiểm thử với runtime 21. **Gradle toolchain 27** quyết định compiler được chọn; **`options.release`** kiểm soát source/API/classfile target. Chúng không phải một thiết lập giống nhau.
+If Java 21 API/class-file targets remain required, keep toolchain 27 while changing `options.release = 21` and testing on runtime 21. **Gradle toolchain 27** selects the compiler; **`options.release`** controls source/API/classfile targets. They are not the same setting.
 
-Kiểm tra:
+Verify with:
 
 ~~~bash
 ./gradlew --version
 ./gradlew --no-daemon clean build
 ~~~
 
-Windows PowerShell dùng `.\gradlew.bat`. Nếu JDK toolchain chưa được cài hoặc provision, build có thể thất bại trước khi compile. Nếu dự án dùng annotation processors, Kotlin/Groovy/Scala plugin hoặc bytecode instrumentation, xác minh **từng plugin** hỗ trợ Java 27; Gradle core tương thích **không bảo đảm** mọi plugin bên thứ ba cũng vậy.
+On Windows PowerShell, use `.\gradlew.bat`. If the JDK toolchain is not installed or provisioned, builds can fail before compilation starts. If the project uses annotation processors, Kotlin/Groovy/Scala plugins, or bytecode instrumentation, verify **every plugin** supports Java 27; Gradle core compatibility **does not guarantee** third-party plugin compatibility.
 
-### 6.3. Tạm thời không nâng cùng lúc nhiều yếu tố
+### 6.3. Avoid Changing Multiple Factors Simultaneously
 
-| Bước | JDK | Build tool | Framework/dependencies | Mục tiêu |
+| Step | JDK | Build tool | Framework/dependencies | Goal |
 | --- | --- | --- | --- | --- |
-| Baseline | Current | Current | Current | Xác nhận hiện trạng |
-| Runtime-only | **27** | Không rebuild | **Giữ nguyên** | Xem runtime compatibility |
-| Build tool upgrade | 27 | Phiên bản tương thích | Chỉ nâng khi cần | Tách lỗi build engine |
-| Library fixes | 27 | Đã ổn định | Nâng mục tiêu | Xem ABI/behavior |
-| Optimization | 27 | Đã ổn định | Đã ổn định | Đo hiệu năng sau chức năng |
+| Baseline | Current | Current | Current | Confirm current state |
+| Runtime-only | **27** | No rebuild | **Unchanged** | Observe runtime compatibility |
+| Build tool upgrade | 27 | Compatible version | Upgrade only as needed | Isolate build engine failures |
+| Library fixes | 27 | Stabilized | Target upgrades | Observe ABI/behavior |
+| Optimization | 27 | Stabilized | Stabilized | Measure performance post-correctness |
 
-Có trường hợp phải đổi framework trước để ứng dụng khởi động trên Java 27. Khi đó ghi rõ **dependency change set**, so sánh nhiều baseline phụ và tránh kết luận mọi chênh lệch là do JDK.
+Sometimes a framework must be upgraded first just for the app to boot on Java 27. In that case, log the **dependency change set**, keep intermediate sub-baselines, and avoid blaming every delta on the JDK.
 
-## 7. Kiểm tra artifact, dependency graph và class-file version
+## 7. Verifying Artifacts, Dependency Graphs, and Class-File Versions
 
-Trước khi chạy regression suite, cần biết **chính artifact nào** và **bộ dependencies nào** được đưa vào từng ô của ma trận.
+Before running the regression suite, know **which exact artifact** and **which dependency set** enter each matrix cell.
 
-### 7.1. Kiểm tra đúng class file
+### 7.1. Inspecting Exact Class Files
 
 ~~~bash
 jar --list --file app.jar
 javap -verbose path/to/Main.class
 ~~~
 
-Trong output `javap -verbose`, tìm `major version`:
+In `javap -verbose` output, locate `major version`:
 
 | Java target | Class-file major |
 | --- | ---: |
@@ -336,41 +336,41 @@ Trong output `javap -verbose`, tìm `major version`:
 | 26 | 70 |
 | **27** | **71** |
 
-Một class file major **71** không chạy trên JVM 21 chỉ vì code không dùng tính năng Java 27. **`--release 21`** mới là cơ chế biên dịch source/classfile/API phù hợp khi hỗ trợ runtime 21. Artifact có nhiều modules hoặc multi-release JARs cần kiểm tra **từng variant** thực sự được runtime chọn.
+A class file at major **71** will not run on JVM 21 merely because the source uses no Java 27 language features. **`--release 21`** is the proper compilation mechanism for source/classfile/API compatibility when supporting runtime 21. For multi-module artifacts or multi-release JARs, inspect **each variant** actually selected by the runtime.
 
-### 7.2. Phân tích JDK internal APIs
+### 7.2. Analyzing JDK Internal APIs
 
 ~~~bash
 jdeps --jdk-internals --multi-release 27 app.jar
 ~~~
 
-Nếu app có third-party dependencies:
+If the app has third-party dependencies:
 
 ~~~bash
 jdeps --multi-release 27 --class-path "lib/*" --jdk-internals app.jar
 ~~~
 
-Lệnh ví dụ cho Unix shell (đặt classpath trong dấu ngoặc kép để tránh shell tự expand). Trên Windows cũng có thể dùng `"lib/*"` khi mục tiêu là tất cả JARs trong thư mục. `jdeps` giúp phát hiện tham chiếu **tĩnh** tới internal JDK APIs; nó **không tìm được mọi hành động reflection**, native invocation hoặc những class names chỉ nằm trong config.
+Example command for Unix shells (quoting classpath prevents premature shell expansion). On Windows, `"lib/*"` also works to match all JARs in that folder. `jdeps` detects **static** references to internal JDK APIs; it **cannot find all reflection**, native invocations, or class names supplied solely via config files.
 
-Không xem `--add-opens`/`--add-exports` là giải pháp dài hạn để tiếp tục dùng unsupported internal APIs. Nếu framework cũ đòi flag tạm thời, lưu owner, lý do và ngày loại bỏ; ưu tiên cập nhật thư viện dùng API được hỗ trợ.
+Do not treat `--add-opens`/`--add-exports` as permanent fixes for continued use of unsupported internal APIs. If a legacy framework requires temporary flags, record owner, rationale, and removal date; prioritize upgrading to a library version using supported APIs.
 
-### 7.3. Quét API deprecated và đã đánh dấu for removal
+### 7.3. Scanning Deprecated and For-Removal APIs
 
 ~~~bash
 jdeprscan --for-removal --class-path "lib/*" app.jar
 ~~~
 
-`jdeprscan` phân tích những Java SE APIs được đánh dấu deprecated-for-removal. Nó **không** quét deprecations của mọi thư viện bên ngoài JDK và **không** phát hiện hết hành vi gọi gián tiếp. Phải bổ sung static analysis/check dependency vulnerabilities của toolchain hiện tại.
+`jdeprscan` scans Java SE APIs marked deprecated for removal. It **does not** scan deprecations in third-party libraries outside the JDK and **cannot** detect all indirect invocations. Supplement it with static analysis and vulnerability checks from your current toolchain.
 
-Nếu quét bị báo thiếu class:
+If the scan reports missing classes:
 
-- Kiểm tra lại `--class-path`, modular dependencies và version JAR.
-- Không đánh dấu kết quả “sạch” khi scanner chưa phân tích được đủ input.
-- Với ứng dụng modular, sử dụng các tùy chọn module path phù hợp theo `jdeprscan --help` của JDK 27.
+- Recheck `--class-path`, modular dependencies, and JAR versions.
+- Do not mark results "clean" when the scanner lacked complete inputs.
+- For modular apps, use module-path options per `jdeprscan --help` in JDK 27.
 
-### 7.4. Dependency resolution là một dữ liệu kiểm thử
+### 7.4. Dependency Resolution Is Test Data
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn -version
@@ -378,7 +378,7 @@ mvn dependency:tree
 mvn help:effective-pom
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew --version
@@ -386,32 +386,32 @@ Với Gradle:
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency slf4j-api
 ~~~
 
-Một lần nâng plugin/framework có thể đổi cả transitive dependencies, security providers hoặc JDBC drivers. Nếu giữ JDK cố định mà dependency graph đã đổi, **chênh lệch kết quả không thể chỉ quy về JDK**.
+Upgrading a plugin or framework can shift transitive dependencies, security providers, or JDBC drivers. If the JDK stays fixed while the dependency graph changes, **differences cannot be attributed solely to the JDK**.
 
-Khi giữ baseline, lưu `group:artifact:version`, checksums, repository provenance và runtime dependency graph. Nếu có plugin bytecode generator/coverage instrumentation, ghi cả version để phân biệt lỗi của plugin với lỗi bytecode do Java 27 tạo.
+When archiving a baseline, save `group:artifact:version`, checksums, repository provenance, and the runtime dependency graph. If bytecode generators or coverage instrumentation plugins are active, record their versions too to separate plugin bugs from Java 27 bytecode issues.
 
-## 8. Những thay đổi Java 27 cần đưa vào regression checklist
+## 8. Java 27 Changes to Add to Your Regression Checklist
 
-Không phải mọi ứng dụng đều chịu ảnh hưởng những thay đổi này. Chọn test theo API/framework/flags đang **thực sự sử dụng**, không thêm cơ học mọi test cho mọi hệ thống.
+Not every application is affected by all of these changes. Pick tests matching APIs, frameworks, and flags **actually used**, rather than mechanically adding every check to every system.
 
-### 8.1. Một số thay đổi cụ thể của JDK 27
+### 8.1. Specific JDK 27 Changes
 
-| Thay đổi theo release notes Java 27 | Nhóm test nên có | Hướng xử lý |
+| Change per Java 27 Release Notes | Recommended Test Group | Remediation |
 | --- | --- | --- |
-| Bỏ các flags `-noverify`, `-Xverify:none`, `-verifyremote` và `-noclassgc` | **Startup smoke** và kiểm tra toàn bộ JVM arguments | Xóa flags không còn được hỗ trợ; không bypass verifier |
-| Bỏ thử nghiệm **JVMCI** và các modules/flags tương ứng | Startup/agent/JIT-plugin compatibility | Nâng cấp hoặc loại integration phụ thuộc JVMCI nội bộ |
-| `java.locale.useOldISOCodes` không còn tác dụng | Locale/language-tag tests | Dùng mã ngôn ngữ chuẩn mới (`he`, `yi`, `id`) |
-| JDK `HttpServer` đổi xử lý đường dẫn từ **string-prefix** sang **path-prefix** | Routing/authz boundary tests | Kiểm tra `/foo` khác `/foobar`, đừng dựa hành vi cũ |
-| CLDR/locale data và timezone database được cập nhật | Format/parse date, currency, locale, DST | Dùng expected behavior theo contract và ghi tzdb version |
-| **Compact object headers được bật mặc định** trong HotSpot (JEP 534) | Heap/RSS/GC, tool/agent compatibility | So sánh memory và profiler/agent behavior |
-| G1 thay đổi giá trị mặc định `MinHeapFreeRatio`/`MaxHeapFreeRatio` | Heap resizing/GC regression | Ghi GC options và đo theo workload |
-| Cảnh báo về deep reflection sửa `final` fields | Serialization/ORM/DI/reflection tests | Sửa thư viện/code; tránh tắt cảnh báo đại trà |
+| Removal of `-noverify`, `-Xverify:none`, `-verifyremote`, and `-noclassgc` | **Startup smoke** and full JVM argument audit | Remove unsupported flags; do not bypass verification |
+| Removal of experimental **JVMCI** and associated modules/flags | Startup/agent/JIT-plugin compatibility | Upgrade or remove integrations tied to internal JVMCI |
+| `java.locale.useOldISOCodes` has no effect | Locale/language-tag tests | Use current standard codes (`he`, `yi`, `id`) |
+| JDK `HttpServer` changes path matching from **string-prefix** to **path-prefix** | Routing/authz boundary tests | Verify `/foo` differs from `/foobar`; do not rely on old behavior |
+| Updated CLDR/locale data and timezone database | Date, currency, locale, DST formatting/parsing | Match contract expectations and record tzdb version |
+| **Compact Object Headers enabled by default** in HotSpot (JEP 534) | Heap/RSS/GC, tool/agent compatibility | Compare memory and profiler/agent behavior |
+| G1 changed default `MinHeapFreeRatio`/`MaxHeapFreeRatio` | Heap resizing/GC regressions | Record GC options and measure under workload |
+| Warnings on deep reflection mutating `final` fields | Serialization/ORM/DI/reflection tests | Fix library/code; avoid blanket warning suppression |
 
-Các ví dụ trên được xác minh từ **Oracle JDK 27 Migration Guide và Release Notes (tháng 9/2026)**. Những bug fixes hoặc updates ở patch release có thể bổ sung thay đổi; vì vậy ma trận phải ghi **full runtime version**, không chỉ feature version `27`.
+These examples are verified against the **Oracle JDK 27 Migration Guide and Release Notes (September 2026)**. Patch updates may introduce additional fixes or changes; therefore, record the **full runtime version** in your matrix, not just feature version `27`.
 
-### 8.2. Startup smoke với flags hiện tại
+### 8.2. Startup Smoke Tests with Existing Flags
 
-Việc đầu tiên sau khi chuyển JDK:
+First step after switching JDKs:
 
 ~~~bash
 java -version
@@ -419,92 +419,92 @@ java -XshowSettings:properties -version
 java -jar app.jar
 ~~~
 
-Dòng `java -jar app.jar` là **ví dụ cho executable JAR có `Main-Class` và runtime dependencies phù hợp**. Nếu artifact dùng modular launch, dùng `java --module-path ... --module module/main`; nếu là container hoặc framework launcher, chạy đúng entrypoint thật.
+`java -jar app.jar` is an **example for an executable JAR with a `Main-Class` and appropriate runtime dependencies**. For modular launches, use `java --module-path ... --module module/main`; for containers or framework launchers, run the exact real entrypoint.
 
-Khi JVM không khởi động:
+When the JVM fails to start:
 
-- Xem thông báo `Unrecognized VM option` trước khi điều tra Java source.
-- Kiểm tra service manager, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` và container environment.
-- Không đổi cùng lúc GC, heap, agent và runtime chỉ để làm warning biến mất.
-- Loại bỏ flags bị xóa thay vì cố tìm một flag “tắt verification” thay thế.
+- Check for `Unrecognized VM option` before debugging Java source.
+- Inspect service managers, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, and container environment variables.
+- Avoid changing GC, heap, agents, and runtime simultaneously just to silence warnings.
+- Remove deleted flags rather than hunting for another flag to "disable verification."
 
-### 8.3. Ví dụ hợp đồng HTTP path
+### 8.3. HTTP Path Contract Example
 
-Nếu dùng **JDK built-in `com.sun.net.httpserver.HttpServer`**, phải thử những đường dẫn có prefix gần giống:
+If using the **JDK built-in `com.sun.net.httpserver.HttpServer`**, test paths with similar prefixes:
 
-| Context khai báo | Request path | Kết quả routing cần xác định trên JDK 27 |
+| Declared Context | Request Path | Routing Result to Verify on JDK 27 |
 | --- | --- | --- |
-| `/api` | `/api` | Context tương ứng |
-| `/api` | `/api/orders` | Context tương ứng |
-| `/api` | `/apix` | **Không** match chỉ vì cùng tiền tố chuỗi |
-| `/admin` | `/administrator` | **Không** match chỉ vì cùng tiền tố chuỗi |
+| `/api` | `/api` | Matches corresponding context |
+| `/api` | `/api/orders` | Matches corresponding context |
+| `/api` | `/apix` | Does **not** match merely by string prefix |
+| `/admin` | `/administrator` | Does **not** match merely by string prefix |
 
-Những dòng này minh họa thay đổi **path-prefix matching**. Nếu ứng dụng dùng Netty, Servlet container hoặc routing framework khác, **không áp dụng** thay đổi của JDK `HttpServer` cho chúng một cách máy móc. Dù framework nào, authorization tests vẫn nên kiểm tra overlapping paths để tránh lỗi security.
+These rows illustrate the **path-prefix matching** change. If your app uses Netty, a Servlet container, or another routing framework, **do not mechanically apply** JDK `HttpServer` changes to them. Regardless of framework, authorization tests should always verify overlapping paths to avoid security bugs.
 
-### 8.4. Final fields và reflection
+### 8.4. `final` Fields and Reflection
 
-Nếu ORM/serializer/DI framework dùng deep reflection để thay đổi `final` fields, Java 27 có thể phát cảnh báo về việc cần chuẩn bị cho những hạn chế tương lai. Hãy:
+If an ORM/serializer/DI framework uses deep reflection to mutate `final` fields, Java 27 may warn to prepare for stricter future enforcement. Do the following:
 
-1. Chạy integration tests trên **bản framework hiện hành được hỗ trợ**.
-2. Ghi warning stacks và API liên quan.
-3. Ưu tiên constructors, records và những cơ chế khởi tạo được hỗ trợ thay vì mutate `final`.
-4. Chỉ xem flags cho phép ngoại lệ có phạm vi hẹp theo **JEP 500** nếu library thực sự cần và tổ chức chấp nhận rủi ro.
-5. Đừng dùng `--add-opens` như cam kết vĩnh viễn rằng mọi final-field mutation sẽ được phép.
+1. Run integration tests on a **currently supported framework release**.
+2. Capture warning stacks and involved APIs.
+3. Prefer constructors, records, and supported instantiation hooks instead of mutating `final` fields.
+4. Use scoped exemption flags under **JEP 500** only when a library genuinely requires them and the organization accepts the risk.
+5. Never treat `--add-opens` as a permanent promise that all `final`-field mutations will remain permitted.
 
-### 8.5. Không trộn preview features vào migration bắt buộc
+### 8.5. Do Not Mix Preview Features into Mandatory Migration
 
-Java 27 có những **preview** features riêng. Chúng không phải điều kiện để chạy artifact cũ trên JDK 27. Nếu nhóm muốn thử preview:
+Java 27 has its own **preview** features. They are never required to run existing artifacts on JDK 27. If the team wishes to test preview features:
 
-- Tách một nhánh/ma trận riêng.
-- Biên dịch và chạy với `--enable-preview` theo release đích.
-- Không đưa class file preview vào ứng dụng production mặc định khi chưa có chính sách quản lý vòng đời.
-- Đừng cho rằng bytecode preview Java 27 chạy trên JDK 26 hoặc JDK 28 giống hệt.
+- Isolate a separate branch/matrix.
+- Compile and run with `--enable-preview` matching the target release.
+- Never ship preview class files into default production apps without a lifecycle management policy.
+- Never assume Java 27 preview bytecode behaves identically on JDK 26 or JDK 28.
 
-Mục tiêu của bài là **chuyển đổi an toàn**, không phải ép chuyển source sang feature chưa final.
+The goal of this lesson is a **safe transition**, not forcing source onto non-final features.
 
-## 9. Xây dựng chiến lược kiểm thử hồi quy nhiều lớp
+## 9. Building a Multi-Layered Regression Testing Strategy
 
-Một test suite đủ tin cậy cần kiểm tra từ những logic đơn lẻ tới hoạt động của cả hệ thống.
+A trustworthy test suite checks everything from isolated logic up to full-system behavior.
 
-| Lớp kiểm thử | Điều cần bắt | Ví dụ |
+| Test Layer | What It Catches | Examples |
 | --- | --- | --- |
-| Compile/API checks | Source/API/annotation processor incompatibility | `javac --release`, build plugins |
-| Unit tests | Logic xác định, edge cases | Parse, số học, mapping, validation |
-| Component tests | Tương tác vài class/module với test doubles | JSON serializer, cache logic |
-| Contract tests | Request/response/event schema compatibility | HTTP DTO, Kafka/AMQP schemas, Protobuf |
-| Integration tests | Library ↔ DB/broker/TLS/filesystem | JDBC transaction, connection pool, TLS handshake |
-| End-to-end tests | User flow thực qua nhiều services | Login → create order → retrieve |
-| Concurrency tests | Locking, ordering, race/deadlock, cancellation | Executor/virtual threads, transactional retries |
-| Migration-specific tests | Những thay đổi JDK 27 thực sự ảnh hưởng | Locale, built-in HttpServer, JVM flags, reflection |
-| Security tests | TLS, certificate, authz, crypto providers | HTTPS, token verification, path traversal |
-| Performance tests | Throughput, latency, memory, GC, CPU | Replay workload tại tải đại diện |
-| Resilience tests | Timeout/retries/partial failures/rollback | DB outage, downstream errors, restart |
+| Compile/API checks | Source/API/annotation-processor incompatibilities | `javac --release`, build plugins |
+| Unit tests | Deterministic logic, edge cases | Parsing, arithmetic, mapping, validation |
+| Component tests | Multi-class/module interactions with test doubles | JSON serializers, cache logic |
+| Contract tests | Request/response/event schema compatibility | HTTP DTOs, Kafka/AMQP schemas, Protobuf |
+| Integration tests | Library ↔ DB/broker/TLS/filesystem | JDBC transactions, connection pools, TLS handshakes |
+| End-to-end tests | Real user flows across services | Login → create order → retrieve |
+| Concurrency tests | Locking, ordering, races/deadlocks, cancellation | Executors/virtual threads, transactional retries |
+| Migration-specific tests | JDK 27 changes actually impacting the app | Locale, built-in `HttpServer`, JVM flags, reflection |
+| Security tests | TLS, certificates, authz, crypto providers | HTTPS, token verification, path traversal |
+| Performance tests | Throughput, latency, memory, GC, CPU | Replay workload at representative load |
+| Resilience tests | Timeouts/retries/partial failures/rollback | DB outages, downstream errors, restarts |
 
-**Định nghĩa pass trước khi chạy:** test assertions phải có expected result dựa trên nghiệp vụ, không chỉ chạy rồi chụp snapshot ngẫu nhiên từ runtime hiện tại.
+**Define pass criteria before running:** test assertions must encode business-expected outcomes, rather than capturing arbitrary snapshots from the current runtime.
 
-### 9.1. Prioritize theo mức độ rủi ro
+### 9.1. Prioritize by Risk Level
 
-Ví dụ ưu tiên cao cho ứng dụng backend:
+High-priority areas for backend services typically include:
 
-- Dữ liệu tiền tệ, thuế, rounding và `BigDecimal`.
-- Date/time parsing, DST, timezone conversion và lưu UTC.
+- Monetary values, taxes, rounding, and `BigDecimal`.
+- Date/time parsing, DST, timezone conversions, and UTC storage.
 - Serialization, reflection, dependency injection, polymorphic DTOs.
-- TLS, certificate chain, truststore và authentication.
-- SQL transactions, JDBC driver, isolation, unique constraints.
-- HTTP request paths, proxy headers và authorization.
-- Background jobs, scheduler, retries, virtual threads và interruption.
+- TLS, certificate chains, truststores, and authentication.
+- SQL transactions, JDBC drivers, isolation, unique constraints.
+- HTTP request paths, proxy headers, and authorization.
+- Background jobs, schedulers, retries, virtual threads, and interruption.
 - Native libraries/FFM/JNI, instrumentation agents.
-- Custom `jlink` runtime image và service providers.
+- Custom `jlink` runtime images and service providers.
 
-Với CLI app thuần không có DB/network, bỏ test DB là hợp lý — nhưng vẫn cần kiểm tra file encoding/paths, runtime packaging và input/output behavior.
+For a pure CLI app with no DB/network, skipping DB tests makes sense — yet you must still verify file encoding/paths, runtime packaging, and I/O behavior.
 
-## 10. Viết assertions ổn định qua nhiều runtime
+## 10. Writing Assertions That Stay Stable Across Runtimes
 
-Một regression test tốt nên phụ thuộc **hợp đồng** thay vì chi tiết không được đặc tả.
+A good regression test relies on **contractual guarantees** rather than unspecified details.
 
-### 10.1. Ví dụ unit test với JUnit Jupiter
+### 10.1. Unit Test Example with JUnit Jupiter
 
-Giả sử module đã khai báo `org.junit.jupiter:junit-jupiter` và test engine/plugin tương thích trong Maven/Gradle; ví dụ này **không tự quản lý dependencies**. File `src/test/java/com/example/MoneyContractTest.java`:
+Assuming the module declares `org.junit.jupiter:junit-jupiter` and a compatible test engine/plugin in Maven/Gradle; this example **does not manage dependencies**. File `src/test/java/com/example/MoneyContractTest.java`:
 
 ~~~java
 package com.example;
@@ -540,30 +540,30 @@ final class MoneyContractTest {
 }
 ~~~
 
-Ý nghĩa:
+Why this works well:
 
-- Dùng string constructor của `BigDecimal`, không dùng binary `double` để định nghĩa giá trị tiền tệ mong đợi.
-- Có `RoundingMode` explicit.
-- `assertEquals` so sánh value **và scale** trong `BigDecimal`, vì vậy ví dụ chủ động thống nhất scale `2`.
-- Cùng test chạy trên cả baseline và candidate, tạo cơ sở so sánh không phụ thuộc OS scheduler.
+- Uses `BigDecimal`'s string constructor rather than binary `double` for exact expected currency values.
+- Specifies an explicit `RoundingMode`.
+- `assertEquals` compares both value **and scale** on `BigDecimal`, so the example enforces scale `2`.
+- Running the same test on baseline and candidate yields a comparison independent of OS scheduling.
 
-### 10.2. Đừng so sánh trực tiếp những output vốn biến thiên
+### 10.2. Do Not Assert Directly on Inherently Variable Outputs
 
-Những thứ **không nên** dùng làm exact snapshot nếu không có contract quy định:
+Never use these as exact snapshots unless mandated by contract:
 
-- Thứ tự iteration của `HashMap`/`HashSet`.
-- `Object.toString()` có identity hash; memory addresses.
-- Thread names/IDs, thời điểm scheduler quyết định chạy.
-- Giá trị `System.currentTimeMillis()` hoặc `Instant.now()` chưa mock.
-- Lỗi JVM stack trace với số dòng hoặc phương pháp in khác nhau.
-- Default locale/timezone không được cố định trước.
-- Nội dung JSON object keys khi schema không ràng buộc thứ tự.
+- Iteration order of `HashMap`/`HashSet`.
+- `Object.toString()` containing identity hashes; memory addresses.
+- Thread names/IDs or scheduler execution timing.
+- Unmocked `System.currentTimeMillis()` or `Instant.now()` values.
+- JVM stack traces across line numbers or different printing methods.
+- Unpinned default locales/timezones.
+- JSON object key ordering when the schema leaves key order unspecified.
 
-Hãy **chuẩn hóa** dữ liệu chỉ ở những khía cạnh không thuộc contract: so sánh JSON object theo cấu trúc, sắp xếp collections có tính tập hợp, inject `Clock` trong logic thời gian, dùng explicit `Locale`/`ZoneId` khi nghiệp vụ yêu cầu.
+**Normalize** only aspects outside the contract: compare JSON objects structurally, sort set-like collections, inject a `Clock` in time logic, and pass explicit `Locale`/`ZoneId` when business rules require them.
 
-Nhưng **không chuẩn hóa mất một regression thật**. Nếu hợp đồng yêu cầu một trường `createdAt` chính xác hoặc thứ tự sort cụ thể, kiểm tra chúng đúng như contract.
+However, **never normalize away a real regression**. If the contract mandates an exact `createdAt` field or specific sort order, assert them strictly per contract.
 
-### 10.3. Regression với thời gian và múi giờ
+### 10.3. Regressions Around Time and Timezones
 
 ~~~java
 import java.time.Instant;
@@ -577,16 +577,16 @@ public final class TimeContract {
 }
 ~~~
 
-Với code nghiệp vụ dùng timezone cố định, test nhận input `Instant` ổn định và kiểm tra expected calendar fields. Với locale-sensitive rendering, dùng `DateTimeFormatter.withLocale(...)` và `withZone(...)` rõ ràng.
+For fixed-timezone business logic, feed deterministic `Instant` inputs and assert expected calendar fields. For locale-sensitive formatting, pass explicit `DateTimeFormatter.withLocale(...)` and `withZone(...)`.
 
-**Phân biệt hai loại thay đổi:**
+**Distinguish two types of change:**
 
-1. Hành vi định dạng/parse bị thay đổi ngoài dự kiến → regression cần sửa.
-2. Timezone/CLDR data được cập nhật hợp lệ vì luật hoặc chuẩn mới → có thể là thay đổi **mong muốn**, cần review contract và golden fixtures trước khi kết luận fail.
+1. Unexpected formatting/parsing behavior shift → regression to fix.
+2. Legitimate timezone/CLDR update reflecting new laws or standards → possibly an **intended** change; review contracts and golden fixtures before declaring failure.
 
-## 11. Tạo bộ golden tests và contract fixtures
+## 11. Creating Golden Tests and Contract Fixtures
 
-Một **golden test** lưu input và expected output đã được chủ sở hữu nghiệp vụ duyệt, ví dụ:
+A **golden test** stores inputs and expected outputs approved by business owners, for example:
 
 ~~~text
 fixtures/
@@ -600,100 +600,100 @@ fixtures/
     order-created-v2.json
 ~~~
 
-Bộ fixture này là mô hình minh họa; không được Worker tạo thêm file theo path trên.
+This fixture layout is illustrative; Workers must not create extra files at those paths.
 
-### 11.1. Cách so sánh
+### 11.1. Comparison Strategy
 
-- Lấy input giống nhau gửi vào baseline và candidate.
-- So sánh response status, headers quan trọng, body schema, error codes.
-- Trên event streams, kiểm tra schema/version/key/order contract.
-- Với DB writes, kiểm tra trạng thái cuối và side effects, không chỉ HTTP `200`.
-- Nếu format cho phép thứ tự keys tùy ý, dùng structural JSON comparison.
-- Nếu response chứa timestamps/UUIDs không xác định, inject deterministic clock/ID generator trong test environment.
-- Chạy cả **positive cases**, **negative cases** và **security boundary cases**.
+- Replay identical inputs against both baseline and candidate.
+- Compare response status codes, critical headers, body schemas, and error codes.
+- On event streams, check schema/version/key/ordering contracts.
+- For DB writes, inspect final database state and side effects, not just HTTP `200`.
+- When formats permit arbitrary key ordering, use structural JSON comparison.
+- When responses include non-deterministic timestamps/UUIDs, inject deterministic clocks/ID generators in tests.
+- Cover **positive cases**, **negative cases**, and **security boundary cases**.
 
-### 11.2. Migration không nên thay đổi contract vô tình
+### 11.2. Migration Must Not Silently Alter Contracts
 
-Một ứng dụng chỉ nâng JDK nhưng đổi output của endpoint từ `200` thành `201`, đổi error JSON schema hoặc đổi rounding policy là behavioral regression, trừ khi thay đổi đó đã được yêu cầu/chấp nhận riêng.
+An application that merely upgrades the JDK yet changes an endpoint response from `200` to `201`, alters an error JSON schema, or changes rounding policy has introduced a behavioral regression, unless explicitly requested and approved separately.
 
-Quy tắc chấp nhận:
+Acceptance rule:
 
 ~~~text
-Input + dữ liệu + cấu hình giống nhau
+Identical input + data + configuration
            │
            ▼
 Baseline JDK → expected contract
 Candidate JDK → observed contract
            │
            ▼
-Nếu khác nhau:
+If different:
   ├─ Bug regression → BLOCK
-  ├─ Intentional change + approved versioning → ACCEPT riêng
+  ├─ Intentional change + approved versioning → ACCEPT separately
   └─ Environment/test artifact issue → FIX TEST/INFRA
 ~~~
 
-Đừng “làm xanh” test bằng cách thay expected output theo candidate chưa được review.
+Never make tests pass by overwriting expected outputs with unreviewed candidate outputs.
 
-## 12. Integration tests: DB, TLS, services và native libraries
+## 12. Integration Tests: DB, TLS, Services, and Native Libraries
 
 ### 12.1. Database/JDBC
 
-Ma trận cần kiểm tra **đúng JDBC driver và database version** sản phẩm đang dùng:
+The matrix must test **the exact JDBC driver and database version** used in production:
 
-- Connection pool acquisition, validation và release khi có lỗi.
-- Prepared statements, batch operations, transaction commit/rollback.
+- Connection pool acquisition, validation, and release on errors.
+- Prepared statements, batch operations, transaction commits/rollbacks.
 - Isolation/locking, deadlock retries, idempotent writes.
-- Query/timeouts và cancellation behavior.
-- Driver class loading, service provider discovery và native dependencies nếu có.
-- Nhiều concurrent requests/virtual threads sử dụng pool có giới hạn.
-- Schema migration forward/backward compatibility nếu có canary/rollback.
+- Query timeouts and cancellation behavior.
+- Driver class loading, service provider discovery, and native dependencies if any.
+- Concurrent requests/virtual threads contending on a bounded pool.
+- Schema migration forward/backward compatibility during canary/rollback.
 
-JDK thay đổi **không tự nâng DB schema**, nhưng có thể buộc nâng ORM/JDBC driver — khi đó cần thêm ô test phân biệt dependency changes.
+Changing the JDK **does not automatically upgrade the DB schema**, though it may force upgrading the ORM or JDBC driver — in which case add a matrix cell isolating dependency changes.
 
-### 12.2. TLS, truststore và security
+### 12.2. TLS, Truststores, and Security
 
-Kiểm tra:
+Verify:
 
-- HTTPS mutual TLS/one-way TLS, CA chain, hostname validation.
-- Algorithms, providers, keystore/truststore và expired certificate behaviors.
+- HTTPS mutual TLS / one-way TLS, CA chains, hostname validation.
+- Algorithms, providers, keystores/truststores, and expired-certificate behavior.
 - Client ↔ downstream protocol negotiation.
-- Token signing/verification và cipher modes.
-- Cấu hình `java.security`, `jdk.tls.disabledAlgorithms` nếu app phụ thuộc.
-- FIPS/native security providers khi tổ chức dùng.
+- Token signing/verification and cipher modes.
+- `java.security` and `jdk.tls.disabledAlgorithms` settings if relied upon.
+- FIPS/native security providers when used by the organization.
 
-Không tắt certificate validation hoặc nới crypto policy chỉ để “hồi quy xanh”. Nếu JDK 27 chặn một thuật toán yếu, phân loại đó là security compatibility work cần xử lý đúng thay vì coi là false alarm.
+Never disable certificate validation or weaken crypto policies just to turn regression tests green. If JDK 27 blocks a weak algorithm, treat it as security compatibility work rather than a false alarm.
 
-### 12.3. Native/JNI/FFM và agents
+### 12.3. Native/JNI/FFM and Agents
 
-Đây là vùng rủi ro cao vì phụ thuộc implementation/platform:
+This is a high-risk area because it depends heavily on implementation and platform:
 
-- JNI/native/JNA/FFM library versions và ABI.
-- Profilers/bytecode agents/instrumentation.
-- Bytecode generation bởi ORM/proxy/mock frameworks.
-- Reflection/module `opens` theo contract.
-- Runtime image modules và service providers.
-- Container base OS, architecture, libc, native dependencies.
+- JNI/native/JNA/FFM library versions and ABIs.
+- Profilers, bytecode agents, and instrumentation.
+- Bytecode generation by ORM/proxy/mocking frameworks.
+- Reflection/module `opens` per contract.
+- Runtime image modules and service providers.
+- Container base OS, architecture, `libc`, and native dependencies.
 
-Agent cũ có thể khởi động nhưng làm sai kết quả profiling/coverage hoặc gây overhead đáng kể. Ghi phiên bản agent cùng với JDK và đo lại với **agent bật như production**, không chỉ chạy JVM trần.
+An older agent might boot yet corrupt profiling/coverage results or add significant overhead. Record agent versions alongside the JDK and measure with **agents enabled just like production**, not on a bare JVM.
 
-## 13. Concurrency, lifecycle và kiểm thử tính bền vững
+## 13. Concurrency, Lifecycle, and Stability Testing
 
-Một Java upgrade có thể làm thay đổi scheduling/JIT/GC timing mà không sai semantics. Test dựa trên sleep/dự đoán interleaving thường flaky ngay từ trước.
+A Java upgrade can shift thread scheduling, JIT, or GC timing without violating semantics. Tests built around arbitrary sleeps or assumed interleavings are inherently flaky.
 
-### 13.1. Kiểm thử điều kiện thay vì thời gian sleep cố định
+### 13.1. Test Conditions Rather Than Fixed Sleeps
 
-Không nên:
+Avoid:
 
 ~~~java
-// Mã kiểm thử không ổn định:
+// Flaky test pattern:
 // startWorker();
 // Thread.sleep(200);
 // assertEquals(1, sharedCounter.get());
 ~~~
 
-Thay vào đó, dùng `Future.get()`, `CountDownLatch`, test clock hoặc synchronization primitives để chờ sự kiện có hợp đồng.
+Instead, use `Future.get()`, `CountDownLatch`, test clocks, or synchronization primitives to await contractual completion.
 
-Ví dụ Java SE, không cần JUnit:
+Java SE example without JUnit:
 
 ~~~java
 import java.util.ArrayList;
@@ -716,7 +716,7 @@ public final class ConcurrencySmoke {
             }
 
             for (Future<?> task : tasks) {
-                task.get(); // phát hiện exception trong task
+                task.get(); // surface exceptions thrown inside tasks
             }
         }
 
@@ -728,217 +728,217 @@ public final class ConcurrencySmoke {
 }
 ~~~
 
-Đoạn này dùng virtual threads có từ Java 21; nếu baseline JDK **thấp hơn Java 21**, không chạy được cùng sample trên baseline mà cần test tương đương với một executor phù hợp. Mục đích là **xác nhận task lifecycle và synchronization**, không phải benchmark throughput.
+This snippet uses virtual threads introduced in Java 21; if the baseline JDK is **older than Java 21**, the identical sample cannot run on baseline and needs an equivalent test using a suitable executor. Its purpose is **verifying task lifecycle and synchronization**, not benchmarking throughput.
 
-### 13.2. Những điều cần thử dưới tải
+### 13.2. What to Stress Under Load
 
-- Lock contention, deadlock và repeated retries.
+- Lock contention, deadlocks, and repeated retries.
 - Thread interruption, task cancellation, timeout propagation.
-- Executor shutdown và graceful service shutdown.
-- Connection pool exhaustion và memory pressure khi tạo nhiều task.
-- ServiceLoader/context propagation/ThreadLocal assumptions.
-- Background scheduled tasks, batch jobs và retries.
-- Virtual-thread pinning khi có native/foreign code (xem JFR trên JDK 27).
+- Executor shutdown and graceful service shutdown.
+- Connection pool exhaustion and memory pressure under high task concurrency.
+- `ServiceLoader`, context propagation, and `ThreadLocal` assumptions.
+- Background scheduled tasks, batch jobs, and retries.
+- Virtual-thread pinning around native/foreign calls (inspect JFR on JDK 27).
 
-Đối với Java 27, **không mặc định synchronized pin virtual threads** theo lời khuyên dành cho JDK 21–23: JEP 491 đã loại bỏ kiểu pinning do intrinsic monitor thông thường từ JDK 24. Nhưng contention, native blocking và lỗi phối hợp đồng thời vẫn có thể tồn tại.
+In Java 27, **do not assume `synchronized` pins virtual threads** as warned in JDK 21–23 advice: JEP 491 eliminated typical intrinsic-monitor pinning in JDK 24. Still, contention, native blocking, and concurrency coordination bugs can still occur.
 
-## 14. Hiệu năng: mục tiêu đo là năng lực hệ thống, không chỉ benchmark một hàm
+## 14. Performance: Measure System Capacity, Not Just a Single Function
 
-Một chương trình có thể chạy chức năng đúng trên JDK 27 nhưng tiêu thụ CPU/RAM nhiều hơn hoặc có tail latency lớn hơn. Cần chia **performance** theo cấp:
+A program can be functionally accurate on JDK 27 yet consume more CPU/RAM or show worse tail latency. Separate **performance** into tiers:
 
-| Cấp đo | Ví dụ chỉ số | Dùng để trả lời |
+| Measurement Tier | Example Metrics | What It Answers |
 | --- | --- | --- |
-| Microbenchmark | Nanoseconds/op, operations/sec cho một phép tính | Một thuật toán/thư viện có thay đổi tốc độ không? |
-| Component benchmark | Throughput JSON/JDBC/serialization, allocation/op | Một dependency/path quan trọng có regression không? |
-| Service load test | Requests/sec, p50/p95/p99, errors, queue length | Dịch vụ có đạt SLO dưới lưu lượng đại diện không? |
-| Soak/stability test | RSS, heap usage, GC, thread counts theo giờ | Có leak/fragmentation/GC pressure lâu dài không? |
-| Startup/cold-start | Time-to-first-request, peak memory lúc boot | CLI, serverless và rollout có bị chậm không? |
-| Resource efficiency | CPU-seconds/request, memory/request, DB connections | Cùng throughput dùng tài nguyên hiệu quả hơn hay kém? |
+| Microbenchmark | Nanoseconds/op, operations/sec for one calculation | Did a specific algorithm/library change speed? |
+| Component benchmark | JSON/JDBC/serialization throughput, allocation/op | Did a critical path or dependency regress? |
+| Service load test | Requests/sec, p50/p95/p99, errors, queue depth | Does the service meet SLOs under representative traffic? |
+| Soak/stability test | RSS, heap usage, GC, thread counts over hours | Are there leaks, fragmentation, or long-term GC pressure? |
+| Startup/cold-start | Time-to-first-request, peak boot memory | Are CLIs, serverless functions, or rollouts slowed? |
+| Resource efficiency | CPU-seconds/request, memory/request, DB connections | Does identical throughput cost more or fewer resources? |
 
-**Không dùng benchmark JMH của một method để kết luận toàn bộ HTTP service nhanh hơn.** Cũng không dùng benchmark HTTP đơn lẻ để giải thích vì sao method nội bộ chậm — cần profiling/JFR để tìm path có ý nghĩa.
+**Never cite a JMH microbenchmark of one method to conclude an entire HTTP service is faster.** Nor use a macro HTTP benchmark alone to explain why an internal method slowed down — use profiling/JFR to isolate meaningful paths.
 
-### 14.1. Xây performance budget trước khi chạy
+### 14.1. Define a Performance Budget Before Running
 
-Ví dụ **minh họa**, không phải khuyến nghị chung:
+**Illustrative** example, not a universal recommendation:
 
-| Chỉ số | Ngưỡng mục tiêu ví dụ |
+| Metric | Example Target Threshold |
 | --- | --- |
-| Correctness/error rate | Không có regression chức năng; error rate không vượt SLO |
-| Throughput ở điều kiện saturation ổn định | Không thấp hơn baseline quá 3% |
-| p95 latency ở **cùng offered load** | Không tăng quá 5% |
-| p99 latency ở **cùng offered load** | Không tăng quá 10% |
-| Heap live size sau GC ổn định | Không tăng vượt mức ngân sách đã duyệt |
-| Peak RSS trong container | Không vượt hard memory limit/headroom |
-| GC pause p99 | Không vượt SLO latency được phân bổ |
-| Startup time | Không vượt startup readiness budget |
+| Correctness/error rate | Zero functional regressions; error rate within SLO |
+| Throughput at steady saturation | No more than 3% below baseline |
+| p95 latency at **identical offered load** | No more than 5% increase |
+| p99 latency at **identical offered load** | No more than 10% increase |
+| Steady live heap size post-GC | Within approved budget |
+| Peak RSS inside container | Within hard memory limit/headroom |
+| GC pause p99 | Within allocated latency SLO |
+| Startup time | Within startup readiness budget |
 
-Hãy xem **noise/variance** trong baseline trước khi chọn 3–5–10%. Nếu baseline p99 dao động ±20% theo các lần chạy mà gate đặt 2%, kết quả sẽ báo động giả thường xuyên. Ngược lại, với hệ thống tài chính có hợp đồng độ trễ rất chặt, 10% có thể đã quá cao.
+Examine **noise/variance** in your baseline before picking 3–5–10%. If baseline p99 fluctuates ±20% across runs while the gate demands 2%, false alarms will fire constantly. Conversely, in low-latency financial systems, 10% may already be far too loose.
 
-### 14.2. Các kịch bản tải bắt buộc
+### 14.2. Mandatory Load Scenarios
 
-- **Cold start:** process mới, caches chưa warm, services chưa kết nối đủ.
-- **Warm steady state:** tải ổn định sau JVM/JIT/GC warmup.
-- **Ramp-up:** tăng lưu lượng từ thấp đến mức mục tiêu có kiểm soát.
-- **Peak/burst:** tải cao trong khoảng ngắn, kiểm tra queues/backpressure.
-- **Saturation:** xác định giới hạn throughput và điểm error/latency bắt đầu tăng mạnh.
-- **Soak:** tải chạy lâu đủ quan sát leak/GC behavior, connection churn.
-- **Failure injection:** DB chậm, retry storms, downstream timeout, restart.
-- **Mixed workload:** tỷ lệ read/write, kích thước payload, số lượng concurrent tenants đại diện.
+- **Cold start:** fresh process, cold caches, warm-up connections unestablished.
+- **Warm steady state:** stable load after JVM/JIT/GC warmup.
+- **Ramp-up:** controlled traffic climb from low to target load.
+- **Peak/burst:** short high-load spikes verifying queues and backpressure.
+- **Saturation:** finding max throughput and where errors/latency spike.
+- **Soak:** extended duration revealing leaks, GC drift, or connection churn.
+- **Failure injection:** slow DB, retry storms, downstream timeouts, restarts.
+- **Mixed workload:** representative read/write ratios, payload sizes, and concurrent tenants.
 
-Nếu dịch vụ bị giới hạn từ DB hoặc downstream, chỉ thay JDK có thể **không** tăng throughput; sự khác biệt JIT/GC có thể bị che. Cần theo dõi backend latency/resource state song song với app.
+If a service is bottlenecked by the DB or a downstream service, swapping the JDK alone may **not** raise throughput; JIT/GC improvements or regressions can be masked. Monitor backend latency and resource state alongside the app.
 
-## 15. Thiết kế thí nghiệm hiệu năng công bằng
+## 15. Designing Fair Performance Experiments
 
-Phép đo chỉ hữu ích nếu sự khác nhau giữa baseline và candidate là **biến đang muốn kiểm tra**.
+Measurements are meaningful only when differences between baseline and candidate come from **the variable under test**.
 
-### 15.1. Giữ điều kiện tương đồng
+### 15.1. Hold Conditions Constant
 
-| Biến | Hành động kiểm soát |
+| Variable | Control Action |
 | --- | --- |
-| Source code | Dùng cùng commit hoặc diff được giải thích |
-| Dependencies | Cùng versions nếu đang so runtime-only |
-| JDK | Ghi vendor, feature/patch/build; đây là biến cần đổi |
-| OS/CPU | Cùng loại máy, CPU architecture, quota/cgroup, kernel phù hợp |
-| CPU frequency/noisy neighbors | Dedicated benchmark runners hoặc kiểm soát variance |
-| Heap/GC options | Chọn **hai loại phép thử**: cùng flags nếu hợp lệ, và default được JDK hỗ trợ |
-| Dataset/DB | Cùng database snapshot và schema, không dùng live production không kiểm soát |
-| Traffic profile | Cùng arrival distribution, request mix, payload sizes |
-| Warmup | Cùng quy trình và điều kiện dừng warmup |
-| Agents/monitoring | Cùng cấu hình log/tracing/JFR hoặc ghi rõ overhead |
-| Concurrency | Cùng offered load để so latency; thêm saturation test riêng |
+| Source code | Exact same commit or explained diff |
+| Dependencies | Identical versions when comparing runtime-only |
+| JDK | Record vendor, feature/patch/build; this is the variable changed |
+| OS/CPU | Identical machine class, CPU architecture, quotas/cgroups, compatible kernel |
+| CPU frequency/noisy neighbors | Dedicated benchmark runners or variance controls |
+| Heap/GC options | Run **two experiment modes**: matching valid flags, and JDK-supported defaults |
+| Dataset/DB | Identical DB snapshot and schema; never test against uncontrolled live prod |
+| Traffic profile | Identical arrival distribution, request mix, payload sizes |
+| Warmup | Identical procedure and warmup exit criteria |
+| Agents/monitoring | Identical logging/tracing/JFR setup or explicitly accounted overhead |
+| Concurrency | Identical offered load for latency comparison; separate saturation tests |
 
-Đặc biệt **đừng ép tất cả flags cũ sang JDK 27**. Một số flags bị xóa hoặc semantics thay đổi. Có hai phép thử hợp lệ:
+Specifically, **do not force all legacy flags onto JDK 27**. Some flags were removed or changed semantics. Two experiment modes are valid:
 
-1. **Default-to-default:** baseline dùng defaults của JDK hiện tại, candidate dùng defaults JDK 27. Phép thử đánh giá **trải nghiệm nâng runtime thực tế**.
-2. **Controlled knobs:** cố định các tham số **còn được hỗ trợ và tương đương**, như heap limits/GC selection khi cần, để phân tích riêng ảnh hưởng của VM. Ghi lý do từng flag.
+1. **Default-to-default:** baseline uses current JDK defaults; candidate uses JDK 27 defaults. Evaluates the **real-world runtime upgrade experience**.
+2. **Controlled knobs:** fix parameters that remain **supported and equivalent** (such as heap limits or GC choice) to isolate VM effects. Document the reason for each flag.
 
-Một số thay đổi **defaults là chủ đích của JDK 27** (ví dụ compact object headers). Không cố tắt mọi default mới chỉ để làm số liệu giống trước, trừ khi đó là một experiment riêng có lý do rõ.
+Some **default changes are intentional improvements in JDK 27** (e.g., compact object headers). Do not disable every new default just to force numbers to look identical unless running a targeted diagnostic experiment.
 
-### 15.2. Thứ tự chạy và độ lặp
+### 15.2. Run Ordering and Repetition
 
-Một kế hoạch tối thiểu:
+A minimal schedule:
 
 ~~~text
-Chạy baseline (A) → candidate (B) → B → A
-     hoặc
-B → A → A → B (theo block)
+Run baseline (A) → candidate (B) → B → A
+     or
+B → A → A → B (blocked order)
 ~~~
 
-Lặp nhiều vòng trong điều kiện tương đương giúp giảm tác động của drift do hạ tầng, nhiệt CPU, cache và sự thay đổi backend. Nếu khả thi, randomize thứ tự A/B theo các vòng và ghi thời điểm.
+Multiple interleaved rounds under identical conditions reduce bias from infrastructure drift, CPU thermals, caches, and backend variance. When feasible, randomize A/B ordering across rounds and log timestamps.
 
-**Không chỉ chạy A một lần lúc sáng và B một lần lúc chiều rồi nói B chậm hơn 4%.** Sai số thời điểm hoặc shared infrastructure có thể lớn hơn khác biệt JDK.
+**Never run A once in the morning and B once in the afternoon and claim B is 4% slower.** Time-of-day variance or shared infrastructure noise often exceeds JDK deltas.
 
-### 15.3. Open-loop và closed-loop load khác nhau
+### 15.3. Open-Loop vs. Closed-Loop Load Differ
 
-- **Open-loop / fixed arrival rate:** cố gửi request theo tốc độ đặt trước, kể cả khi response chậm. Phù hợp khi cần quan sát queueing và tail latency khi service quá tải.
-- **Closed-loop / fixed concurrent users:** mỗi client gửi request mới sau khi request trước hoàn tất. Dễ kiểm soát số user đồng thời, nhưng offered load **giảm khi hệ thống chậm**, dễ che đuôi phân bố latency nếu chỉ nhìn average.
+- **Open-loop / fixed arrival rate:** continues sending requests at the configured rate even when responses slow down. Essential for observing queueing and tail latency under overload.
+- **Closed-loop / fixed concurrent users:** each client sends a new request only after the previous finishes. Easy to bound concurrent users, yet offered load **drops when the system slows down**, hiding tail-latency spikes if you only look at averages.
 
-Cả hai đều có giá trị, nhưng không được so p99 giữa hai kiểu workload mà coi là tương đương. Nếu tool có **coordinated omission** correction, cần hiểu nó làm biến đổi thống kê như thế nào; đảm bảo baseline và candidate được xử lý cùng chính sách.
+Both have value, but never compare p99 across the two load models as if equivalent. If your load generator applies **coordinated omission** correction, understand how it adjusts statistics and ensure baseline and candidate use the exact same policy.
 
-### 15.4. Warmup và steady state
+### 15.4. Warmup and Steady State
 
-JVM có tiered compilation, class loading, caches và GC behavior thay đổi trong quá trình khởi động. Thời gian warmup cần dựa trên tín hiệu:
+The JVM exhibits tiered compilation, class loading, caches, and GC behavior that evolve during startup. Base warmup duration on observable signals:
 
-- Request throughput/latency ổn định trong nhiều cửa sổ.
-- Compiler activity/CPU và cache hit rates dần ổn định.
-- DB pools và kết nối ngoài đã sẵn sàng.
-- Không còn initialization/background migration bất thường.
+- Request throughput/latency stabilizing over multiple windows.
+- Compiler CPU activity and cache hit rates stabilizing.
+- DB pools and external connections warmed and ready.
+- Absence of anomalous startup initialization or background migrations.
 
-Không áp một số giây warmup cứng cho mọi hệ thống. Với **cold-start benchmark**, lại **không nên warmup trước**; mục tiêu chính là đo đường khởi động thật.
+Avoid hardcoding one arbitrary warmup duration across all systems. Conversely, for **cold-start benchmarks**, **do not pre-warm**; measuring the real startup trajectory is the objective.
 
-## 16. JVM diagnostics và JFR: giải thích tại sao hiệu năng đổi
+## 16. JVM Diagnostics and JFR: Explaining Why Performance Changed
 
-### 16.1. Bật GC log thống nhất khi chạy performance test
+### 16.1. Enable Unified GC Logging During Performance Runs
 
-Ví dụ HotSpot trên JDK hỗ trợ unified logging:
+Example on HotSpot JDKs supporting unified logging:
 
 ~~~bash
 java -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Các output artifacts `gc.log` chỉ là **file do người học tạo khi thực hành**, không phải file Worker phải ghi vào repository này.
+`gc.log` artifacts are **files learners generate during practice**, not files Workers should commit to this repository.
 
-Thu thập:
+Collect:
 
-- GC frequency, pause duration, pause p95/p99.
-- Allocation rate, heap occupancy trước/sau collections.
-- Heap expansion/shrink behavior, remembered set pressure nếu liên quan.
-- Object promotion và old-generation behavior theo collector.
-- CPU cost của GC, không chỉ số lần GC.
-- RSS và native memory nếu heap nhỏ nhưng process vẫn lớn.
+- GC frequency, pause durations, pause p95/p99.
+- Allocation rate, heap occupancy before/after collections.
+- Heap expansion/shrink behavior, remembered-set pressure where relevant.
+- Object promotion and old-generation behavior per collector.
+- GC CPU cost, not merely collection counts.
+- RSS and native memory if heap is small while process footprint grows.
 
-**Tham số `-Xlog:gc*` có thể tạo log lớn.** Trên production cần retention/rotation/cấp quyền và test overhead. Nếu app dùng collector khác G1, hãy phân tích theo event và model của collector đó; đừng áp một cách giải thích G1 lên ZGC.
+**`-Xlog:gc*` can generate large logs.** In production, configure log rotation, retention, permissions, and overhead tests. If the app uses a collector other than G1, analyze events under that collector's model rather than applying G1 heuristics to ZGC.
 
-### 16.2. Ghi JFR khi tải đại diện
+### 16.2. Record JFR Under Representative Load
 
-Ví dụ khi khởi động:
+At startup:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=migration.jfr,settings=profile,dumponexit=true -jar app.jar
 ~~~
 
-Hoặc gắn vào JVM đang chạy:
+Or attach to a running JVM:
 
 ~~~bash
 jcmd <pid> JFR.start name=Migration settings=profile duration=120s filename=migration.jfr
 jcmd <pid> JFR.check
 ~~~
 
-Phân tích:
+Analyze:
 
 ~~~bash
 jfr summary migration.jfr
 jfr print --events jdk.CPULoad,jdk.GarbageCollection,jdk.JavaMonitorEnter,jdk.SocketRead migration.jfr
 ~~~
 
-**Tùy JFR profile/settings**, event có thể không được bật, bị threshold hoặc sampling giới hạn. Không kết luận event không tồn tại chỉ từ recording trống khi chưa kiểm tra cấu hình, cửa sổ ghi và tải thực tế.
+**Depending on JFR profile/settings**, certain events may be disabled, thresholded, or rate-limited. Never conclude an event never occurred from an empty recording without checking event configuration, recording window, and actual workload.
 
-JFR hỗ trợ tìm hot methods, allocations, GC pauses, monitor contention, IO và nhiều chẩn đoán JVM khác. Khi nghi virtual-thread pinning, có thể xem `jdk.VirtualThreadPinned`; trên JDK 27, **synchronized thông thường không còn tự tạo loại pinning cũ** từ JDK 21–23 do JEP 491.
+JFR helps pinpoint hot methods, allocations, GC pauses, monitor contention, I/O stalls, and more. When suspecting virtual-thread pinning, inspect `jdk.VirtualThreadPinned`; on JDK 27, **ordinary `synchronized` blocks no longer cause JDK 21–23-style pinning** thanks to JEP 491.
 
-### 16.3. Một số lựa chọn đo sâu hơn
+### 16.3. Deeper Diagnostic Options
 
-| Câu hỏi | Công cụ/nguồn |
+| Question | Tool / Source |
 | --- | --- |
-| JDK thực sự chạy và flags? | `jcmd VM.version`, `VM.flags` |
+| Which JDK and flags are actually running? | `jcmd VM.version`, `VM.flags` |
 | JVM CPU/GC allocations? | JFR + unified GC logging |
-| Thread contention/deadlocks? | JFR monitor events, thread dump |
-| Heap object graph/leak? | Heap dump + profiler, cẩn trọng dữ liệu nhạy cảm |
-| Native memory pressure? | RSS/cgroups metrics, JDK Native Memory Tracking nếu đã bật phù hợp |
-| Compiled vs interpreted hot path? | JFR profile/JIT diagnostics và controlled profiling |
+| Thread contention/deadlocks? | JFR monitor events, thread dumps |
+| Heap object graph/leaks? | Heap dumps + profilers (guard sensitive data) |
+| Native memory pressure? | RSS/cgroups metrics, JDK Native Memory Tracking when enabled |
+| Compiled vs. interpreted hot paths? | JFR profile/JIT diagnostics and controlled profiling |
 | Network/DB stalls? | Tracing, JDBC pool metrics, socket JFR events |
-| Container CPU throttling? | Host/cgroup metrics và quota |
-| Runtime image thiếu service? | Module list, service provider checks và integration tests |
+| Container CPU throttling? | Host/cgroup metrics and quotas |
+| Runtime image missing services? | Module list, service provider checks, integration tests |
 
-**Đừng kết luận GC gây ra mọi p99 spike** chỉ vì thấy GC gần cùng thời điểm. Cần timeline correlation, measurement và loại trừ network/DB/scheduler/lock bottlenecks.
+**Never blame GC for every p99 spike** simply because a GC event occurred nearby. Correlate timelines, measure, and rule out network, DB, scheduler, or lock bottlenecks.
 
-### 16.4. Đối chiếu thay đổi HotSpot mặc định trong Java 27
+### 16.4. Cross-Checking Default HotSpot Changes in Java 27
 
-Theo Release Notes, Java 27:
+Per Release Notes, Java 27:
 
-- Bật **Compact Object Headers** mặc định trên HotSpot (JEP 534). Có thể làm giảm object header footprint; ảnh hưởng tổng heap phụ thuộc object mix, compressed references, alignment và runtime behavior.
-- Thay đổi giá trị mặc định một số cờ heap resizing `MinHeapFreeRatio`/`MaxHeapFreeRatio` của G1. Điều này có thể làm cách heap expansion/shrink thể hiện khác baseline khi ứng dụng gọi `System.gc()` hoặc thay đổi workload.
-- Có những thay đổi khác về compiler/runtime/GC; xem patch-specific release notes của **đúng build**.
+- Enables **Compact Object Headers** by default in HotSpot (JEP 534). This can reduce object header footprint; overall heap impact depends on object mix, compressed references, alignment, and runtime behavior.
+- Changes default G1 heap-resizing flags `MinHeapFreeRatio`/`MaxHeapFreeRatio`. This can alter heap expansion/shrinking compared to baseline when `System.gc()` is called or load fluctuates.
+- Includes other compiler/runtime/GC updates; read patch-specific release notes for **your exact build**.
 
-**Tuyệt đối không chép một kết quả benchmark “JDK 27 nhanh hơn X%” từ internet làm expected result của dự án**. Thực tế phụ thuộc tỷ lệ object nhỏ/lớn, compiler warmup, concurrency, CPU cache, heap size và workload.
+**Never copy an internet benchmark claiming "JDK 27 is X% faster" as your project's expected outcome.** Real results depend on small/large object ratios, compiler warmup, concurrency, CPU caches, heap sizes, and workloads.
 
-## 17. Dùng JMH cho microbenchmark đúng cách
+## 17. Using JMH Properly for Microbenchmarks
 
-**JMH (Java Microbenchmark Harness)** là công cụ của dự án OpenJDK Code Tools, phù hợp khi cần đo một hàm/đường tính toán nhỏ. Nó **không** phải API chuẩn của JDK mà dự án Java nào cũng có sẵn; cần khai dependency/annotation processor theo hướng dẫn JMH.
+**JMH (Java Microbenchmark Harness)** is an OpenJDK Code Tools project suited for measuring small functions or tight computational paths. It is **not** a standard JDK API present in every Java project; declare its dependency and annotation processor per JMH instructions.
 
-JMH quan trọng vì JVM có thể thực hiện:
+JMH matters because the JVM performs:
 
-- Dead-code elimination (bỏ tính toán không quan sát được).
+- Dead-code elimination (removing unobserved computations).
 - Constant folding/inlining.
-- Warmup và tiered compilation.
+- Warmup and tiered compilation.
 - Escape analysis/scalar replacement.
-- Speculative optimizations và deoptimization.
-- Các tối ưu hóa phụ thuộc benchmark state/scope.
+- Speculative optimizations and deoptimization.
+- Optimizations sensitive to benchmark state/scope.
 
-Một vòng lặp `System.nanoTime()` tự viết quanh vài lần gọi method **không đủ** để kết luận hiệu năng Java 21 vs 27.
+A hand-written `System.nanoTime()` loop around a few method calls **is insufficient** to evaluate Java 21 vs. 27 performance.
 
-### 17.1. Ví dụ JMH microbenchmark
+### 17.1. JMH Microbenchmark Example
 
-Tạo một benchmark trong project **đã cấu hình JMH**:
+Create a benchmark in a project **already configured with JMH**:
 
 ~~~java
 package com.example.bench;
@@ -972,96 +972,96 @@ public class NumberParsingBenchmark {
 }
 ~~~
 
-Điểm đúng:
+Key practices:
 
-- `@State(Scope.Thread)` cung cấp state cho benchmark worker thread.
-- `@Param` giúp thử nhiều input, tránh một literal compile-time duy nhất trong method body.
-- Trả kết quả để JMH có thể tiêu thụ kết quả theo harness, giảm nguy cơ dead-code elimination không đúng ý định.
-- Warmup/forks/measurement được khai tường minh, nhưng **các con số 3/5/1 giây chỉ là mặc định ví dụ**, cần điều chỉnh theo độ ổn định.
-- Cần cấu hình **JMH annotation processing**/harness đúng cách; chỉ copy class này vào Java project không có JMH dependency **sẽ không compile**.
+- `@State(Scope.Thread)` provides per-worker-thread state.
+- `@Param` exercises multiple inputs, preventing a single compile-time literal inside the method body.
+- Returning the value lets JMH consume it via its harness, reducing unintended dead-code elimination.
+- Warmup/forks/measurement are declared explicitly, though **3/5/1-second settings are merely example defaults** to tune for stability.
+- **JMH annotation processing**/harness must be configured properly; copying this class into a plain Java project without JMH dependencies **will not compile**.
 
-### 17.2. Chạy JMH trong hai runtime
+### 17.2. Running JMH Across Two Runtimes
 
-Theo hướng dẫn OpenJDK JMH, cách phổ biến là **project benchmark riêng** với cấu hình build/annotation processors phù hợp. Sau khi build thành executable benchmark artifact, có thể dùng **cùng artifact** trên hai JVM:
+Per OpenJDK JMH guidance, the common pattern is a **dedicated benchmark project** with appropriate build/annotation-processor settings. Once built into an executable benchmark artifact, run **the exact same artifact** on both JVMs:
 
 ~~~bash
 /path/to/jdk21/bin/java -jar target/benchmarks.jar NumberParsingBenchmark
 /path/to/jdk27/bin/java -jar target/benchmarks.jar NumberParsingBenchmark
 ~~~
 
-Đường dẫn `target/benchmarks.jar` là **convention thường gặp của ví dụ JMH Maven archetype**, không phải file tự động có trong mọi project. Hãy xác nhận JMH harness và classpath thực tế.
+`target/benchmarks.jar` is a **common convention of the JMH Maven archetype**, not a file automatically present in every project. Verify your actual JMH harness and classpath.
 
-Khi so sánh:
+When comparing:
 
-- Dùng cùng build artifact, benchmark params, forks, warmup và heap/CPU policy.
-- Chạy riêng baseline/candidate theo nhiều vòng thay phiên.
-- Xem confidence intervals/variance, không chỉ mean.
-- Với allocation-sensitive code, bổ sung GC profiling `-prof gc` nếu profile tương thích.
-- Nếu microbenchmark nhanh hơn nhưng service throughput không đổi, có thể path đó không phải bottleneck.
-- Nếu performance critical là HTTP+DB, cần thêm macro load tests.
+- Use the exact same build artifact, benchmark parameters, forks, warmup, and heap/CPU policy.
+- Alternate baseline and candidate across multiple rounds.
+- Inspect confidence intervals/variance, not just means.
+- For allocation-sensitive code, add GC profiling (`-prof gc`) when compatible.
+- If a microbenchmark speeds up while service throughput stays flat, that path is not the bottleneck.
+- If performance-critical paths involve HTTP+DB, add macro load tests.
 
-## 18. Cách đọc số liệu và kết luận regression
+## 18. Reading Metrics and Concluding Regressions
 
-### 18.1. So sánh tỷ lệ, không chỉ số tuyệt đối
+### 18.1. Compare Ratios, Not Only Absolute Numbers
 
-Với số đo có cùng đơn vị và workload:
+For measurements using identical units and workloads:
 
-\`LatencyRatio = p95_candidate / p95_baseline\`
+`LatencyRatio = p95_candidate / p95_baseline`
 
-\`ThroughputRatio = throughput_candidate / throughput_baseline\`
+`ThroughputRatio = throughput_candidate / throughput_baseline`
 
-Ví dụ **minh họa**:
+**Illustrative** example:
 
-| Chỉ số | Baseline (M0) | Candidate (M4) | Diễn giải |
+| Metric | Baseline (M0) | Candidate (M4) | Interpretation |
 | --- | ---: | ---: | --- |
-| p95 (ms) | 100 | 104 | Ratio 1,04 → tăng 4% |
-| p99 (ms) | 220 | 245 | Ratio ≈1,114 → tăng khoảng 11,4% |
-| Throughput (req/s) ở saturation | 1.000 | 975 | Ratio 0,975 → giảm 2,5% |
-| Peak RSS (MiB) | 800 | 735 | Giảm khoảng 8,1% |
-| Error rate | 0,10% | 0,10% | Không tăng trong ví dụ |
+| p95 (ms) | 100 | 104 | Ratio 1.04 → +4% |
+| p99 (ms) | 220 | 245 | Ratio ≈1.114 → ~+11.4% |
+| Throughput (req/s) at saturation | 1,000 | 975 | Ratio 0.975 → -2.5% |
+| Peak RSS (MiB) | 800 | 735 | ~-8.1% |
+| Error rate | 0.10% | 0.10% | Unchanged in example |
 
-Nếu gate đặt `p95≤1,05`, `p99≤1,10`, `throughput≥0,97` thì ví dụ trên **FAIL ở p99**, dù p95, throughput và RSS đạt.
+If gates are `p95 ≤ 1.05`, `p99 ≤ 1.10`, and `throughput ≥ 0.97`, this example **FAILS on p99**, even though p95, throughput, and RSS pass.
 
-**Lưu ý:** throughput saturation phải đo ở điều kiện xác định giống nhau, còn p95/p99 cần đo tại **cùng offered load**. Không được lấy p99 của hai điểm tải khác nhau để áp ratio.
+**Note:** measure saturation throughput under identical deterministic conditions, and measure p95/p99 at **identical offered load**. Never compute ratios from p99s measured at two different load levels.
 
-### 18.2. Sự khác biệt “có ý nghĩa” cần xét variance
+### 18.2. Meaningful Differences Require Examining Variance
 
-Khi các lần chạy có chênh lệch nhỏ:
+When deltas across runs are small:
 
-- Xem từng vòng A/B, không chỉ trung bình gộp.
-- Ước lượng độ biến thiên/confidence interval phù hợp với phân bố và độ tự tương quan.
-- Với tail latency, cần đủ số request: p99 trên 100 requests không có độ tin cậy hữu ích.
-- Các mẫu trong cùng load test **không nhất thiết độc lập**; không báo cáo CI quá hẹp do coi mỗi request là một thí nghiệm độc lập.
-- Theo dõi drift của database, network và shared runner.
-- Nếu kết luận chưa chắc chắn, phân loại **INCONCLUSIVE** và đo lại trong điều kiện tốt hơn.
+- Inspect individual A/B rounds, not just pooled averages.
+- Estimate variability/confidence intervals suited to the distribution and autocorrelation.
+- For tail latency, collect sufficient requests: p99 across 100 requests has poor statistical reliability.
+- Samples within one load test **are not necessarily independent**; avoid reporting artificially narrow confidence intervals that treat every request as an independent trial.
+- Watch for database, network, and shared-runner drift.
+- When conclusions remain uncertain, classify **INCONCLUSIVE** and re-measure under cleaner conditions.
 
-Một “cải thiện” 1% với noise ±5% không đủ để nói JDK mới tốt hơn. Ngược lại, lỗi nghiệp vụ hoặc security boundary không được cho qua chỉ vì mẫu latency đẹp.
+A 1% "improvement" inside ±5% noise is no proof the new JDK is faster. Conversely, business bugs or security-boundary failures must never be waived because latency looks good.
 
-### 18.3. Gates nên có hai loại
+### 18.3. Use Two Categories of Gates
 
-**Hard gates** (fail là dừng):
+**Hard gates** (failure halts progression):
 
-- Unit/integration/contract/security regression thật.
-- Runtime không khởi động hoặc thiếu dependency thiết yếu.
-- Unresolved critical security vulnerability không có quyết định chấp nhận rủi ro.
-- Data corruption, transaction inconsistency, authentication/authorization sai.
-- Không có đường rollback hoạt động trong phạm vi yêu cầu.
+- Real unit/integration/contract/security regressions.
+- Failure to boot or missing critical dependencies.
+- Unresolved critical security vulnerabilities lacking approved risk acceptance.
+- Data corruption, transaction inconsistency, broken authentication/authorization.
+- Lack of a working rollback path within required windows.
 
-**Soft/review gates** (cần chủ sở hữu quyết định):
+**Soft/review gates** (require owner sign-off):
 
-- Performance regression nhỏ gần noise floor.
-- Tăng memory nhưng vẫn trong resource budget.
-- Startup chậm hơn trong tình huống ít quan trọng.
-- Logs có warning không ảnh hưởng nghiệp vụ nhưng cần remediation trước hạn.
-- Tăng GC pause metrics nhưng p99 request không bị ảnh hưởng rõ.
+- Small performance regressions near the noise floor.
+- Higher memory consumption still within resource budgets.
+- Slower startup in non-critical contexts.
+- Non-business-impacting warning logs needing remediation before a deadline.
+- Higher GC pause metrics without noticeable p99 request impact.
 
-Không biến mọi số đo thành quy tắc if/else thiếu ngữ cảnh. Mỗi exception cần người phê duyệt, lý do, thời hạn và kế hoạch xử lý.
+Do not reduce every metric to context-free `if/else` rules. Every exception requires an approver, rationale, deadline, and remediation plan.
 
-## 19. Gắn ma trận vào CI mà không tạo build xanh giả
+## 19. Integrating the Matrix into CI Without Creating False Green Builds
 
-CI cần phân biệt **trạng thái của từng ô**, không chỉ kết quả một lệnh `mvn verify`.
+CI must distinguish **each cell's status**, not just the exit status of a single `mvn verify` run.
 
-### 19.1. Pipeline đề xuất
+### 19.1. Recommended Pipeline
 
 ~~~text
                    Checkout + inventory
@@ -1071,7 +1071,7 @@ CI cần phân biệt **trạng thái của từng ô**, không chỉ kết qu�
                             │
                  ┌──────────┴─────────┐
                  ▼                    ▼
-           JDK hiện tại             JDK 27
+           Current JDK             JDK 27
             M0 (old A)            M1 (old A)
                  │                    │
                  ├──────────┬─────────┤
@@ -1104,11 +1104,11 @@ CI cần phân biệt **trạng thái của từng ô**, không chỉ kết qu�
               Production rollout
 ~~~
 
-Đây là **logic quy trình**, không phải cú pháp YAML của một CI provider cụ thể. Có thể triển khai bằng GitHub Actions, GitLab CI, Jenkins hoặc hệ thống khác, nhưng phải bảo đảm job M1 chạy **đúng artifact A** đã được M0 kiểm chứng.
+This depicts **workflow logic**, not YAML syntax for a specific CI provider. It can be implemented in GitHub Actions, GitLab CI, Jenkins, or others, provided job M1 runs **the exact artifact A** verified by M0.
 
-### 19.2. Pseudocode CI matrix
+### 19.2. Pseudocode CI Matrix
 
-Ví dụ YAML **mang tính thuật toán**, không phải file cấu hình có thể copy nguyên vào một CI provider:
+**Algorithmic** YAML example, not a drop-in config file for a CI provider:
 
 ~~~yaml
 jobs:
@@ -1139,16 +1139,16 @@ jobs:
     steps: [collect-results, compare-to-baseline, decide-go-no-go]
 ~~~
 
-Đối với test suites cần test classes đã biên dịch, job `mvn test` có thể **recompile test sources**, và như vậy không còn runtime-only test tinh khiết. Để chứng minh M1:
+For suites requiring compiled test classes, `mvn test` may **recompile test sources**, ceasing to be a pure runtime-only check. To verify M1 cleanly:
 
-1. Build baseline và lưu immutable app **cùng test artifacts**.
-2. Jobs M0/M1 chạy lại **chính các artifacts** trên hai runtimes.
-3. Job M4 compile/test lại trên JDK 27.
-4. Job tổng hợp gắn mọi report vào mã ô tương ứng.
+1. Build baseline and archive immutable app **plus test artifacts**.
+2. Jobs M0/M1 run **those exact archived artifacts** on both runtimes.
+3. Job M4 recompiles and tests on JDK 27.
+4. Aggregation jobs tag every report with its exact cell ID.
 
-### 19.3. Mỗi job phải xuất metadata
+### 19.3. Every Job Must Emit Metadata
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ~~~json
 {
@@ -1172,110 +1172,110 @@ Ví dụ JSON minh họa:
 }
 ~~~
 
-Một ô có test **SKIPPED** cần lý do và đánh giá ảnh hưởng coverage. Không gán `skipped=0` bằng cách xóa những tests không chạy được trên JDK 27. Phải lưu failures, warnings và tool versions.
+A cell containing **SKIPPED** tests requires a rationale and coverage-impact assessment. Never force `skipped=0` by deleting tests that fail on JDK 27. Archive failures, warnings, and tool versions.
 
-### 19.4. Những biến CI cần kiểm soát
+### 19.4. CI Variables to Control
 
-- JDK distribution/version, build tool Wrapper và plugins.
-- Source revision cùng dependency graph/lock state.
-- OS/container base image, CPU/memory quota.
-- Database/test services versions và schema fixtures.
-- Secret access policy (không đưa secrets vào reports).
-- Test feature flags, clock/locale/timezone theo contract.
-- JFR/GC logging options và log retention.
-- Trình tự chạy suite, test reports và artifact hashes.
+- JDK distribution/version, build-tool wrappers, and plugins.
+- Source revision and dependency graph/lock state.
+- OS/container base images, CPU/memory quotas.
+- Database/test-service versions and schema fixtures.
+- Secret access policies (keep secrets out of reports).
+- Test feature flags, clocks, locales, and timezones per contract.
+- JFR/GC logging options and log retention.
+- Suite execution order, test reports, and artifact hashes.
 
-Không dùng latest-tag trôi tự do cho benchmark mà không ghi digest/version thực. Khi JDK patch update khác giữa hai lần đo, đó là một biến cần nêu rõ.
+Never use floating `latest` tags for benchmarks without recording actual digests/versions. When JDK patch updates differ between two runs, document that difference explicitly.
 
-## 20. Canary rollout, rollback và dữ liệu trạng thái
+## 20. Canary Rollout, Rollback, and Stateful Data
 
-Ma trận CI sạch chỉ chứng minh những tình huống đã được kiểm thử. Trước khi triển khai toàn bộ, cần **canary** hoặc rollout theo giai đoạn phù hợp với tính chất dịch vụ.
+A clean CI matrix proves only the tested scenarios. Before full rollout, run a **canary** or phased rollout tailored to the service.
 
-### 20.1. Ví dụ rollout có điều kiện
+### 20.1. Conditional Rollout Example
 
 ~~~text
 0% production       Staging / shadow traffic
      │
      ▼
-1–5% canary         Theo dõi error, p95/p99, DB, GC, RSS
+1–5% canary         Monitor errors, p95/p99, DB, GC, RSS
      │
      ├─ Gate fail → rollback / stop
      │
      ▼
-10–25% traffic      Kiểm tra concurrency cao hơn
+10–25% traffic      Verify higher concurrency
      │
      ├─ Gate fail → rollback / stop
      │
      ▼
-50% → 100%          Phát hành dần + quan sát
+50% → 100%          Progressive rollout + observation
      │
      ▼
-Post-release soak   Memory leak, jobs, tải theo chu kỳ
+Post-release soak   Memory leaks, jobs, periodic loads
 ~~~
 
-**Các phần trăm chỉ minh họa.** Hệ thống tài chính hoặc migration dữ liệu nhạy cảm có thể cần shadow reads, blue/green hay cơ chế khác để không nhân đôi side effects.
+**Percentages are illustrative only.** Financial systems or sensitive data migrations may require shadow reads, blue/green swaps, or safeguards preventing duplicated side effects.
 
-### 20.2. Tránh shadow traffic làm trùng giao dịch
+### 20.2. Avoid Duplicating Transactions with Shadow Traffic
 
-Replay một GET thuần read-only có thể đơn giản; replay trực tiếp POST tạo đơn hàng, gửi email hoặc thanh toán **có thể tạo giao dịch thật lần hai**.
+Replaying read-only GETs may be straightforward; replaying order-creating POSTs, emails, or payments **can trigger duplicate real transactions**.
 
-Cần:
+Ensure you:
 
-- Cô lập state/database hoặc chặn writes trong shadow.
-- Sử dụng idempotency keys nếu business contract hỗ trợ.
-- Ẩn/giảm thiểu dữ liệu cá nhân được replay.
-- Đảm bảo background jobs không tự chạy cùng input hai lần.
-- Không dùng production secrets trong môi trường shadow không có quyền tương đương.
+- Isolate state/databases or block writes during shadowing.
+- Enforce idempotency keys where business contracts support them.
+- Redact/minimize personal data in replayed traffic.
+- Prevent background jobs from running twice on the same inputs.
+- Never share production secrets with unprivileged shadow environments.
 
-### 20.3. Rollback JDK chưa chắc rollback toàn hệ thống
+### 20.3. Rolling Back the JDK May Not Roll Back the Whole System
 
-Nếu ứng dụng Java 27 đã:
+If the Java 27 instance has already:
 
-- Chạy database migration **không tương thích ngược**.
-- Ghi message/event schema mới.
-- Lưu dữ liệu serialization định dạng khác.
-- Thay đổi cache key hoặc encryption behavior.
-- Bật feature flag mà bản cũ không hiểu.
+- Executed **non-backward-compatible** database migrations.
+- Emitted new message/event schemas.
+- Persisted serialized data in a new format.
+- Altered cache keys or encryption behaviors.
+- Enabled feature flags unknown to the previous version.
 
-...thì chỉ đổi container/JDK trở lại có thể **không** khôi phục chức năng. Để rollback an toàn:
+...then simply reverting the container/JDK may **fail** to restore functionality. For safe rollback:
 
-1. Giữ database migration theo **expand-and-contract** nếu có thể.
-2. Dùng message/schema evolution tương thích.
-3. Xác minh bản cũ đọc được dữ liệu đã ghi bởi candidate.
-4. Ghi rõ thứ tự rollback app, flags, traffic và DB.
-5. Diễn tập trên staging với dữ liệu sau migration.
-6. Chỉ tắt compatibility mode sau rollback window.
+1. Use **expand-and-contract** database migrations whenever possible.
+2. Maintain backward-compatible message/schema evolution.
+3. Verify the old version can read data written by the candidate.
+4. Document the exact rollback order for app, flags, traffic, and DB.
+5. Rehearse rollback on staging using post-migration data.
+6. Disable compatibility mode only after the rollback window closes.
 
-### 20.4. So sánh canary đúng cách
+### 20.4. Comparing Canaries Fairly
 
-Canary thường nhận một phần traffic, dễ có **traffic selection bias**. Nếu baseline nhận request nặng còn candidate nhận request nhẹ, so p95 trực tiếp sẽ sai.
+Canaries often take a traffic slice vulnerable to **traffic selection bias**. If baseline handles heavy requests while the canary gets light ones, direct p95 comparisons mislead.
 
-- Phân tầng theo endpoint, tenant, payload size và request class.
-- Dùng cùng metric definitions/histogram boundaries.
-- So sánh ở workload tương đương.
-- Không kết luận về p99 khi canary mới có ít request.
-- Theo dõi error budget, GC/RSS, connection pools và throttling.
-- Phân biệt cold-start sau rollout với steady state.
+- Stratify by endpoint, tenant, payload size, and request class.
+- Use identical metric definitions and histogram bucket boundaries.
+- Compare across equivalent workloads.
+- Do not judge p99 when the canary has minimal request volume.
+- Watch error budgets, GC/RSS, connection pools, and throttling.
+- Separate post-rollout cold-start from steady state.
 
-**Release gate phải gắn với ảnh hưởng người dùng**, không chỉ “số metrics của JVM tốt hơn”.
+**Release gates must reflect user impact**, not just "better JVM numbers."
 
-## 21. Khi nào cần dừng chuyển đổi?
+## 21. When to Halt the Switch?
 
-Quyết định **NO-GO** hợp lệ khi:
+A **NO-GO** decision is warranted when:
 
-- Các đường code chủ chốt khác contract mà chưa được duyệt.
-- Có `LinkageError`/`NoClassDefFoundError` chưa giải quyết.
-- Agent/framework/driver chưa tương thích Java 27 trên production platform.
-- Không chạy được security/integration suite thiết yếu.
-- Có nguy cơ mất dữ liệu, double writes, authorization bypass hoặc TLS validation lỗi.
-- Không biết bản runtime chính xác nào sẽ được deploy.
-- Candidate vượt resource/latency/error SLO ngoài giới hạn.
-- Rollback/forward data compatibility chưa được thử.
-- JDK vendor không cung cấp support/patch lifecycle theo chính sách production.
+- Critical code paths diverge from contracts without approval.
+- Unresolved `LinkageError`/`NoClassDefFoundError` occurs.
+- Agents, frameworks, or drivers lack Java 27 compatibility on the production platform.
+- Essential security or integration suites cannot run.
+- Risks of data loss, double writes, authorization bypass, or broken TLS validation exist.
+- The exact production runtime build is unknown.
+- Candidate breaches resource, latency, or error SLOs beyond limits.
+- Rollback/forward data compatibility has not been tested.
+- The JDK vendor lacks support/patching lifecycles matching production policy.
 
-**GO WITH CONDITIONS** chỉ phù hợp khi còn những vấn đề không critical, có owner, deadline, monitoring và rollback rõ. Không dùng nó để bỏ qua lỗi correctness/security.
+**GO WITH CONDITIONS** applies only when remaining issues are non-critical, with clear owners, deadlines, monitoring, and rollback. Never use it to waive correctness or security failures.
 
-### 21.1. Mẫu biên bản GO/NO-GO
+### 21.1. GO/NO-GO Sign-Off Template
 
 ~~~text
 Service: orders-api
@@ -1296,87 +1296,87 @@ Decision: NO-GO / GO / GO WITH CONDITIONS
 Owners + approvals: ...
 ~~~
 
-Đây là template, **không phải báo cáo đo lường thật**. Không điền PASS khi chưa có kết quả tương ứng.
+This is a template, **not a real measurement report**. Never fill in PASS without matching executed results.
 
-## 22. Bảng chẩn đoán regression khi thử JDK 27
+## 22. Regression Diagnostic Table When Testing JDK 27
 
-| Triệu chứng | Khả năng nguyên nhân | Bằng chứng cần xem |
+| Symptom | Likely Cause | Evidence to Inspect |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` trên runtime cũ | Artifact target `--release 27` (major 71) | `javap -verbose`, runtime version |
-| Build plugin/annotation processor lỗi | Tool/plugin chưa đọc được bytecode/API 27 | Plugin versions, errors, changelog |
-| Gradle daemon không chạy trên Java 27 | Gradle quá cũ | Compatibility Matrix (9.8.0+), Wrapper |
-| JVM báo `Unrecognized VM option` | Flags đã bị loại bỏ | Java 27 removed options/startup logs |
+| `UnsupportedClassVersionError` on old runtime | Artifact targeted `--release 27` (major 71) | `javap -verbose`, runtime version |
+| Build plugin/annotation processor fails | Tool/plugin cannot parse 27 bytecode/APIs | Plugin versions, errors, changelogs |
+| Gradle daemon fails on Java 27 | Gradle too old | Compatibility Matrix (9.8.0+), Wrapper |
+| JVM prints `Unrecognized VM option` | Removed flags | Java 27 removed options, startup logs |
 | `NoSuchMethodError`/`NoClassDefFoundError` | Binary mismatch/missing JAR | Runtime classpath/module graph |
-| `InaccessibleObjectException` | Reflection vượt JPMS encapsulation | Stack trace, framework version |
-| Warning về `final` field mutation | Deep reflection của ORM/serializer/agent | Warning stack, JEP 500 |
-| HTTP context routing khác trước | Built-in JDK `HttpServer` path-prefix matching | Route contract tests |
-| Locale/timezone formatted khác | CLDR/tzdb/locale defaults | Explicit Locale/ZoneId, fixtures |
-| TLS handshake thất bại | Provider/cert/cipher policy | SSL logs và truststore |
-| p99 tăng nhưng CPU không tăng | DB, network, lock contention hoặc queue | Traces, JDBC pool và JFR |
-| RSS tăng nhưng heap ổn định | Native memory/metaspace/stack | cgroup/RSS, NMT khi có |
-| GC pause thay đổi | GC defaults, heap config hoặc workload drift | GC logs/JFR |
-| Virtual-thread throughput giảm | Native blocking, downstream saturation, pinning | JFR `jdk.VirtualThreadPinned` |
-| Canary tốt nhưng production fail sau nhiều ngày | Soak test thiếu, periodic jobs/leak | Memory trends và schedule |
-| Golden tests khác nhưng nghiệp vụ vẫn đúng | Test dựa vào ordering/time không xác định | Contract và snapshot semantics |
-| Regression chỉ trên ARM64 | Native lib/JIT/architecture | OS/arch artifacts, platform tests |
-| jlink image thiếu API | Runtime modules/providers thiếu | `image/bin/java --list-modules` |
+| `InaccessibleObjectException` | Reflection blocked by JPMS encapsulation | Stack trace, framework version |
+| Warning about `final`-field mutation | Deep reflection by ORM/serializer/agent | Warning stacks, JEP 500 |
+| HTTP context routing differs | Built-in JDK `HttpServer` path-prefix matching | Route contract tests |
+| Locale/timezone formatting differs | CLDR/tzdb/locale defaults | Explicit `Locale`/`ZoneId`, fixtures |
+| TLS handshake fails | Provider/cert/cipher policies | SSL logs and truststores |
+| p99 rises without CPU increase | DB, network, lock contention, or queueing | Traces, JDBC pools, and JFR |
+| RSS rises while heap stays flat | Native memory/metaspace/stacks | cgroup/RSS, NMT if enabled |
+| GC pauses change | GC defaults, heap configs, or workload drift | GC logs/JFR |
+| Virtual-thread throughput drops | Native blocking, downstream saturation, pinning | JFR `jdk.VirtualThreadPinned` |
+| Canary passes, prod fails days later | Missing soak tests, periodic jobs/leaks | Memory trends and schedules |
+| Golden tests differ while business logic is sound | Tests relied on non-deterministic ordering/time | Contracts and snapshot semantics |
+| Regression only on ARM64 | Native libs/JIT/architecture | OS/arch artifacts, platform tests |
+| `jlink` image missing APIs | Missing runtime modules/providers | `image/bin/java --list-modules` |
 
-### 22.1. Suy luận nguyên nhân từ các ô ma trận
+### 22.1. Inferring Root Cause from Matrix Cells
 
 ~~~text
 M0 PASS, M1 FAIL
-    → Nghi runtime JDK 27, flags, agent, behavior,
+    → Suspect JDK 27 runtime, flags, agents, behavior,
       VM/platform/driver compatibility.
 
 M1 PASS, M3 FAIL
-    → Nghi compiler 27 target cũ, build tool/plugin,
-      hoặc artifact/dependency graph khác.
+    → Suspect compiler 27 with old target, build tool/plugins,
+      or differing artifact/dependency graph.
 
 M3 PASS, M4 FAIL
-    → Nghi API/classfile target 27, packaging hoặc
-      khác biệt ở target.
+    → Suspect target-27 APIs/classfiles, packaging, or
+      target-specific differences.
 
 M4 PASS, M5 FAIL
-    → Nghi library/framework/plugin upgrades.
+    → Suspect library/framework/plugin upgrades.
 
-M0 và M1 đều FAIL
-    → Có thể là fixture/CI/baseline issue;
-      không tự động quy lỗi cho JDK 27.
+Both M0 and M1 FAIL
+    → Likely a fixture/CI/baseline problem;
+      do not automatically blame JDK 27.
 ~~~
 
-Đây là **heuristic**, không phải chứng minh. Khi có nhiều yếu tố thay đổi, cần thu hẹp bằng artifacts/môi trường được kiểm soát.
-## 23. Case study minh họa: chuyển API backend từ Java 21 lên Java 27
+These are **heuristics**, not formal proofs. When multiple factors shift, narrow them down using controlled artifacts and environments.
+## 23. Illustrative Case Study: Migrating a Backend API from Java 21 to Java 27
 
-Giả sử một dịch vụ:
+Suppose a service has:
 
-- Baseline JDK 21, Maven build, PostgreSQL JDBC driver và JSON library.
-- Chạy container Linux AMD64, có JVM metrics và distributed tracing.
-- API tạo/đọc đơn hàng, background notifications và HTTPS clients.
-- Mục tiêu: chuyển runtime Java 27, **chưa áp dụng tính năng Java 27 mới**.
+- Baseline JDK 21, Maven build, PostgreSQL JDBC driver, and a JSON library.
+- Linux AMD64 containers with JVM metrics and distributed tracing.
+- Order create/read APIs, background notifications, and HTTPS clients.
+- Goal: switch to the Java 27 runtime **without yet adopting new Java 27 features**.
 
-Đây là **tình huống giả định để học phương pháp**, không phải hệ thống đã được đo hoặc triển khai.
+This is a **hypothetical scenario for learning the methodology**, not a measured or deployed production system.
 
-### 23.1. Thử M0/M1
+### 23.1. Running M0/M1
 
-1. Lưu `orders-api-A.jar` từ baseline đã qua QA, hash và test artifacts.
-2. Chạy chính artifact đó trên JDK 21 → baseline functional/performance.
-3. Chạy **cùng JAR** trên JDK 27 → binary/runtime compatibility.
-4. Kiểm tra JVM flags, agents, HTTPS, JDBC, JSON, jobs, authorization và routes.
-5. Thu logs, JFR, GC và results gắn với mã ô M0/M1.
+1. Archive `orders-api-A.jar` from a QA-approved baseline, along with hashes and test artifacts.
+2. Run that exact artifact on JDK 21 → baseline functional/performance metrics.
+3. Run **the exact same JAR** on JDK 27 → binary/runtime compatibility.
+4. Verify JVM flags, agents, HTTPS, JDBC, JSON, jobs, authorization, and routes.
+5. Tag logs, JFR, GC, and test outputs with cell IDs M0/M1.
 
-Nếu M1 lỗi vì agent cũ dùng **JVMCI** (đã bị loại bỏ ở JDK 27), không kết luận application business code sai. Phân loại là **agent/runtime compatibility**, thay đúng agent theo nhà cung cấp và chạy lại M1 với dependency change được ghi rõ.
+If M1 fails because an old agent relies on **JVMCI** (removed in JDK 27), do not blame application business logic. Classify as **agent/runtime compatibility**, swap to the vendor's supported agent, and rerun M1 with the dependency change explicitly logged.
 
-### 23.2. Thử M3/M4
+### 23.2. Running M3/M4
 
-1. Dùng compiler JDK 27 nhưng giữ `--release 21` ở M3.
-2. Chạy artifact M3 trên runtime 21 và 27 nếu phải hỗ trợ cả hai.
-3. Chỉ chuyển sang `--release 27` ở M4 khi tất cả deployments đã dùng runtime Java 27.
-4. Xem `javap -verbose` để xác nhận class-file major 71.
-5. Nếu buộc nâng library/framework, tách change set và chạy M5.
+1. Use the JDK 27 compiler while keeping `--release 21` in M3.
+2. Test the M3 artifact on both 21 and 27 runtimes if supporting both remains required.
+3. Switch to `--release 27` in M4 only once all deployments run Java 27.
+4. Run `javap -verbose` to verify class-file major 71.
+5. If library/framework upgrades are mandatory, isolate the change set and run M5.
 
-### 23.3. Đo A/B
+### 23.3. A/B Measurement
 
-Giữ một workload có đặc điểm **ví dụ**:
+Keep a workload with **illustrative** characteristics:
 
 ~~~text
 HTTP traffic mix: 70% GET, 25% POST, 5% DELETE
@@ -1388,121 +1388,121 @@ GC logs: enabled and retained
 JFR: same profile, same recording window
 ~~~
 
-Các tỷ lệ/cấu hình chỉ là **giả định minh họa**. Bằng chứng thực cần:
+Ratios and resource numbers are **illustrative assumptions**. Actual evidence requires:
 
-- M0 và M1/M4 ở cùng offered load.
-- Latency histograms theo endpoint và toàn service.
-- GC/RSS/CPU/DB acquisition metrics.
-- Số errors/timeouts/retries.
-- Nhiều lần chạy A/B để đánh giá noise.
+- M0 and M1/M4 at identical offered loads.
+- Per-endpoint and service-wide latency histograms.
+- GC/RSS/CPU/DB pool acquisition metrics.
+- Error/timeout/retry counts.
+- Multiple interleaved A/B runs to quantify noise.
 
-Nếu p99 của M4 vượt ngưỡng nhưng DB connection wait tăng tương ứng, phải kiểm tra **DB/pool/workload variability** trước khi khẳng định JVM JDK 27 gây chậm. Có thể chạy lại với DB snapshot isolated để loại trừ ảnh hưởng bên ngoài.
+If M4 p99 breaches threshold while DB connection wait rises proportionally, inspect **DB/pool/workload variability** before blaming the JDK 27 JVM. Re-run against an isolated DB snapshot to rule out external interference.
 
 ### 23.4. Rollout
 
-Chỉ triển khai canary sau khi:
+Start canary only after:
 
-- Hard gates đã đạt.
-- Không còn critical compatibility issues.
-- Có rollback rehearsal và dữ liệu backward-compatible.
-- Monitoring phân tách theo runtime version.
-- Có owner đủ quyền quyết định dừng/rollback.
+- Hard gates pass.
+- No critical compatibility blockers remain.
+- Rollback rehearsal passes and data is backward-compatible.
+- Monitoring segments metrics by runtime version.
+- An owner is empowered to halt or roll back.
 
-Sau khi canary đạt, tăng dần traffic. Nếu p99/DB errors vượt SLO, rollback hoặc dừng theo policy. **Không xóa baseline runtime artifacts** ngay khi rollout 100% nếu rollback window vẫn mở.
+Once canary passes, ramp traffic gradually. If p99 or DB errors breach SLOs, roll back or halt per policy. **Do not delete baseline runtime artifacts** immediately upon reaching 100% if the rollback window remains open.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why Dangerous | Remediation |
 | --- | --- | --- |
-| Chỉ chạy `java -version` rồi chuyển production | Không xác minh app/dependencies | Dùng M0/M1 và full tests |
-| Nâng JDK, framework và DB driver cùng lúc | Không xác định được nguyên nhân regression | Tách các giai đoạn |
-| Biên dịch lại ngay từ đầu | Mất phép thử runtime-only | Chạy old artifact trên JDK 27 trước |
-| Đặt `--release 27` nhưng vẫn deploy Java 21 | JVM 21 không đọc major 71 | Giữ target 21 nếu còn backward support |
-| Gradle core hỗ trợ Java 27 nên mọi plugin cũng hỗ trợ | Plugins có ASM/classfile constraints riêng | Xác minh từng plugin/processor |
-| Unit tests xanh nên bỏ integration tests | Không bắt được TLS/DB/OS/native issues | Full risk-based coverage |
-| Chụp golden outputs từ candidate rồi ghi đè expected | Che behavioral regression | Review delta theo contract |
-| So p99 tại hai tải khác nhau | Sai cơ sở thống kê | Cùng offered load; saturation test riêng |
-| JMH tốt hơn nên production chắc chắn nhanh hơn | Microbenchmark không phải service load test | Thêm macro tests |
-| Một lần đo là đủ | JIT/GC/cache/CPU noise | Warmup, repetitions và A/B blocks |
-| Chỉ quan sát heap mà bỏ RSS/native | Container vẫn có thể OOM | Đo JVM + OS/cgroup |
-| Copy mọi flags cũ sang JDK 27 | Có flags đã bị loại bỏ | Rà release notes và đo defaults mới |
-| Test full JDK nhưng deploy minimal jlink image | Image có thể thiếu modules/providers | Test đúng image được phát hành |
-| Đếm skipped tests là PASS | Coverage gap chưa được xử lý | Báo BLOCKED/SKIPPED minh bạch |
-| Không kiểm tra rollback DB schema | Rollback app có thể hỏng dữ liệu | Expand/contract và rehearsal |
-| Tắt TLS validation để sửa lỗi sau upgrade | Tạo lỗ hổng | Sửa certificate/provider |
-| Thấy một JFR event rồi kết luận nguyên nhân | Tương quan chưa đủ | Stack, timeline, metrics và re-run |
-| Đánh giá canary khi lượng traffic rất ít | Tail latency thiếu mẫu | Đủ samples/metrics theo tình huống |
-| Không lưu artifact/checksum/toolchain | Không thể tái hiện | Immutable artifacts + metadata |
-| Trộn migration với áp dụng preview features | Thêm rủi ro không cần thiết | Tách migration khỏi feature adoption |
+| Running only `java -version` before switching prod | Leaves app and dependencies unverified | Execute M0/M1 and full test suites |
+| Upgrading JDK, framework, and DB driver together | Cannot isolate root cause of regressions | Separate into stages |
+| Recompiling immediately from the start | Loses the runtime-only check | Run the old artifact on JDK 27 first |
+| Setting `--release 27` while still deploying to Java 21 | JVM 21 cannot read major 71 | Keep target 21 while backward support remains |
+| Assuming Gradle core support covers all plugins | Plugins have independent ASM/classfile constraints | Verify every plugin and processor |
+| Skipping integration tests because unit tests passed | Misses TLS/DB/OS/native issues | Full risk-based coverage |
+| Overwriting expected golden outputs from candidate runs | Masks behavioral regressions | Review deltas against contracts |
+| Comparing p99 across different load levels | Statistically invalid comparison | Match offered load; run separate saturation tests |
+| Concluding production is faster from JMH alone | Microbenchmarks are not service load tests | Add macro load tests |
+| Trusting a single benchmark run | JIT/GC/cache/CPU noise | Warmup, repetitions, and A/B blocks |
+| Monitoring heap while ignoring RSS/native memory | Containers can still OOM | Measure both JVM and OS/cgroups |
+| Copying all legacy flags to JDK 27 | Flags may have been removed | Audit release notes and test new defaults |
+| Testing on full JDK but deploying minimal `jlink` image | Image may omit modules/providers | Test the exact deployable image |
+| Counting skipped tests as PASS | Unaddressed coverage gaps | Report BLOCKED/SKIPPED transparently |
+| Ignoring DB schema rollback | App rollback can corrupt or reject data | Expand-and-contract and rehearsal |
+| Disabling TLS validation to fix upgrade errors | Introduces security vulnerabilities | Fix certificates/providers |
+| Blaming root cause from a single JFR event | Correlation is not proof | Correlate stacks, timelines, metrics, and reruns |
+| Evaluating canary with tiny traffic volume | Insufficient samples for tail latency | Wait for representative sample size |
+| Not archiving artifacts/checksums/toolchains | Cannot reproduce results | Immutable artifacts + metadata |
+| Mixing migration with preview feature adoption | Adds unnecessary risk | Decouple migration from feature adoption |
 
-## 25. Checklist trước khi phê duyệt Java 27
+## 25. Pre-Approval Checklist for Java 27
 
-### 25.1. Build và tương thích
+### 25.1. Build and Compatibility
 
-- [ ] Đã ghi JDK vendor/build/patch của baseline và candidate.
-- [ ] Đã xác minh Maven/Gradle/Wrapper/plugins tương thích Java 27.
-- [ ] Nếu dùng Gradle, bản được chọn đạt mốc hỗ trợ JDK 27 và plugins tương ứng.
-- [ ] Compiler toolchain/`--release` đúng runtime support policy.
-- [ ] M0 artifact được lưu bất biến; M1 chạy chính artifact đó trên Java 27.
-- [ ] Đã quét `jdeps --jdk-internals`/`jdeprscan --for-removal` khi phù hợp.
-- [ ] Đã loại bỏ JVM options không được Java 27 hỗ trợ.
-- [ ] Đã rà class-file major, dependency graph, JNI/native và agents.
-- [ ] Đã phân biệt runtime-only/compile/framework-upgrade changes.
+- [ ] Recorded JDK vendor/build/patch for both baseline and candidate.
+- [ ] Verified Maven/Gradle/Wrapper/plugins support Java 27.
+- [ ] If using Gradle, selected version meets the JDK 27 support milestone along with plugins.
+- [ ] Compiler toolchain/`--release` matches runtime support policy.
+- [ ] M0 artifact archived immutably; M1 runs that exact artifact on Java 27.
+- [ ] Scanned with `jdeps --jdk-internals` and `jdeprscan --for-removal` as appropriate.
+- [ ] Removed JVM options unsupported in Java 27.
+- [ ] Audited class-file major versions, dependency graphs, JNI/native libs, and agents.
+- [ ] Separated runtime-only, compile, and framework-upgrade changes.
 
-### 25.2. Chức năng, bảo mật và hồi quy
+### 25.2. Functionality, Security, and Regressions
 
-- [ ] Unit/component/contract/integration suites đạt trên các ô liên quan.
-- [ ] Đã thử DB transaction, JDBC driver, TLS, HTTP routing và serialization.
-- [ ] Locale/date/timezone/number formatting được test nếu ứng dụng phụ thuộc.
-- [ ] JDK 27 thay đổi trong built-in HttpServer được kiểm tra nếu đang dùng.
-- [ ] Warnings về final-field reflection có owner và phương án xử lý.
-- [ ] Concurrency/virtual-thread tests không dựa vào arbitrary sleeps.
-- [ ] Canary/shadow mode không nhân đôi side effects.
-- [ ] Không có regression về data correctness/authentication/authorization.
-- [ ] Các ô BLOCKED/SKIPPED có lý do và owner, không được xem là PASS.
+- [ ] Unit/component/contract/integration suites pass on relevant cells.
+- [ ] Tested DB transactions, JDBC driver, TLS, HTTP routing, and serialization.
+- [ ] Tested locale/date/timezone/number formatting if used by the application.
+- [ ] Checked JDK 27's built-in `HttpServer` change if applicable.
+- [ ] Final-field reflection warnings have owners and remediation plans.
+- [ ] Concurrency/virtual-thread tests avoid arbitrary sleeps.
+- [ ] Canary/shadow traffic does not duplicate side effects.
+- [ ] Zero regressions in data correctness, authentication, or authorization.
+- [ ] BLOCKED/SKIPPED cells list reasons and owners, never counted as PASS.
 
-### 25.3. Hiệu năng, vận hành và phát hành
+### 25.3. Performance, Operations, and Release
 
-- [ ] Benchmark dùng artifacts/hạ tầng/workload có thể so sánh.
-- [ ] Có cold start và warm steady-state tests khi liên quan.
-- [ ] Đã thu p50/p95/p99, throughput, errors, CPU, RSS, GC.
-- [ ] Có JFR/tracing/pool metrics để lý giải regression.
-- [ ] Đã lặp lại phép đo hoặc phân tích độ tin cậy với chênh lệch nhỏ.
-- [ ] Performance gates được thống nhất **trước** khi đo.
-- [ ] Custom runtime image/container được kiểm thử đúng modules/providers.
-- [ ] Có kế hoạch canary và monitoring phân tách theo runtime version.
-- [ ] Database schema/event payloads còn tương thích trong rollback window.
-- [ ] Rollback rehearsal thành công, artifact cũ vẫn truy cập được.
-- [ ] JDK update/support lifecycle phù hợp chính sách tổ chức.
-- [ ] Quyết định GO/NO-GO có reports và người phê duyệt.
+- [ ] Benchmarks use comparable artifacts, infrastructure, and workloads.
+- [ ] Included cold-start and warm steady-state runs where relevant.
+- [ ] Collected p50/p95/p99, throughput, errors, CPU, RSS, and GC.
+- [ ] Collected JFR/tracing/pool metrics to explain regressions.
+- [ ] Repeated measurements or analyzed confidence for small deltas.
+- [ ] Agreed upon performance gates **before** measuring.
+- [ ] Tested custom runtime images/containers with exact modules and providers.
+- [ ] Prepared canary plan and monitoring segmented by runtime version.
+- [ ] Verified database schema and event payloads stay compatible across the rollback window.
+- [ ] Rehearsed rollback successfully with old artifacts still accessible.
+- [ ] Confirmed JDK update/support lifecycle fits organizational policy.
+- [ ] Recorded GO/NO-GO decision with attached reports and approvers.
 
-## 26. Tài liệu chính thức và nguồn tham khảo
+## 26. Official Documentation and References
 
-### Hướng dẫn nâng cấp Java 27
+### Java 27 Upgrade Guidance
 
-- [Oracle JDK Migration Guide — Release 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — quy trình chuyển JDK, removed APIs/tools và compatibility work.
-- [Oracle JDK 27 — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html) — thử chạy ứng dụng trước khi compile lại; update libraries và dùng `jdeps`.
-- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — Compact Object Headers, final-field warnings và thay đổi cần đo.
-- [Oracle JDK 27 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — flags/APIs/tooling bị loại bỏ.
-- [Oracle JDK 27 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — API/VM/security/locale/behavior changes và các bug fixes theo release.
+- [Oracle JDK Migration Guide — Release 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — JDK upgrade process, removed APIs/tools, and compatibility work.
+- [Oracle JDK 27 — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html) — running apps before recompiling; updating libraries and using `jdeps`.
+- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — Compact Object Headers, final-field warnings, and changes to measure.
+- [Oracle JDK 27 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — removed flags, APIs, and tooling.
+- [Oracle JDK 27 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — API/VM/security/locale/behavioral changes and per-release bug fixes.
 
-### Build tools, phân tích và kiểm thử
+### Build Tools, Analysis, and Testing
 
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — mốc hỗ trợ JDK 27 (9.8.0 trở lên).
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — JDK 27 support milestone (9.8.0 and above).
 - [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — compiler/runtime toolchains.
-- [Apache Maven — Compiler Plugin, --release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — source/API/class-file target.
+- [Apache Maven — Compiler Plugin, --release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — source/API/class-file targets.
 - [Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release`.
 - [Java SE 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — internal API/dependency scanning.
-- [Java SE 27 — jdeprscan](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html) — Java SE deprecated APIs.
+- [Java SE 27 — jdeprscan](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html) — deprecated Java SE APIs.
 - [Java SE 27 — javap](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html) — major version/method descriptors.
-- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — giải thích thay đổi virtual-thread pinning từ JDK 24.
+- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — explains virtual-thread pinning changes since JDK 24.
 
-### Đo hiệu năng và phát hành
+### Performance Benchmarking and Release
 
-- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh) — microbenchmark harness và lưu ý đo.
-- [Java SE 27 — JFR API module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/module-summary.html) — các API JFR chính thức.
-- [Java SE 27 — jcmd](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — VM flags/version, JFR và runtime diagnostics.
-- [Java SE 27 — jfr](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — đọc JFR recordings.
+- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh) — microbenchmark harness and measurement notes.
+- [Java SE 27 — JFR API module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/module-summary.html) — official JFR APIs.
+- [Java SE 27 — jcmd](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html) — VM flags/version, JFR, and runtime diagnostics.
+- [Java SE 27 — jfr](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html) — reading JFR recordings.
 - [Java SE 27 — java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — startup flags, unified logging, runtime.
 
-**Kết luận:** Chuyển sang Java 27 an toàn là một **quy trình có bằng chứng**, không phải thao tác đổi `JAVA_HOME`. Hãy **chạy artifact cũ trên runtime mới trước**, lập ma trận build/runtime/OS có truy vết, kiểm thử hồi quy dựa trên contract, đo hiệu năng bằng workload tương đương với JFR/JMH đúng mục đích. Chỉ triển khai canary khi hard gates đạt, những thay đổi tương thích của JDK 27 đã được xét và rollback đã được diễn tập. Mỗi quyết định GO/NO-GO cần gắn với **artifact, phiên bản, kết quả đo và người chịu trách nhiệm**.
+**Conclusion:** Moving safely to Java 27 is an **evidence-based process**, not a `JAVA_HOME` swap. **Run old artifacts on the new runtime first**, build a traceable build/runtime/OS matrix, execute contract-driven regression tests, and measure performance under equivalent workloads using JFR and JMH appropriately. Proceed to canary rollout only once hard gates pass, JDK 27 compatibility changes are accounted for, and rollback has been rehearsed. Every GO/NO-GO decision must be tied to **specific artifacts, versions, measurements, and accountable owners**.

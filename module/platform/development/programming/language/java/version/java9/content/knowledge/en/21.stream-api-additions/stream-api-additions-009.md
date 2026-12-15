@@ -1,18 +1,18 @@
-# Tránh trạng thái dùng chung và tác dụng phụ trong Stream pipeline
+# Avoiding Shared State and Side Effects in Stream Pipelines
 
-Stream API giúp mô tả quá trình xử lý dữ liệu theo các bước như lọc, chuyển đổi và tổng hợp. Một pipeline dễ hiểu và đáng tin cậy khi mỗi bước chủ yếu nhận dữ liệu đầu vào, tính kết quả và trả kết quả tiếp theo. Nếu lambda sửa một biến bên ngoài, thay đổi nguồn dữ liệu hoặc phụ thuộc vào trạng thái có thể thay đổi trong lúc chạy, pipeline trở nên khó dự đoán. Rủi ro tăng rõ rệt khi chuyển từ stream tuần tự sang parallel stream.
+The Stream API helps describe data processing in steps such as filtering, transforming, and aggregating. A pipeline is easy to understand and reliable when each step primarily takes input data, computes a result, and passes that result onward. If a lambda modifies an external variable, mutates the data source, or depends on state that can change during execution, the pipeline becomes unpredictable. This risk increases sharply when switching from a sequential stream to a parallel stream.
 
-Nguyên tắc thực hành là giữ các hàm truyền vào pipeline *stateless* và *non-interfering*, tránh dùng trạng thái mutable bên ngoài để tích lũy kết quả, và để các collector quản lý việc gom dữ liệu. Khi cần tác dụng phụ thật sự như ghi dữ liệu ra hệ thống bên ngoài, hãy đặt nó ở bước terminal phù hợp và kiểm soát thứ tự, lỗi và khả năng thực thi song song.
+The practical principle is to keep functions passed into a pipeline *stateless* and *non-interfering*, avoid using external mutable state to accumulate results, and let collectors manage data aggregation. When genuine side effects are needed, such as writing data to an external system, place them in an appropriate terminal step and control ordering, errors, and parallel execution.
 
-## 1. Pipeline thực thi như thế nào?
+## 1. How Does a Pipeline Execute?
 
-Một stream pipeline thường có ba phần:
+A stream pipeline typically has three parts:
 
-1. **Nguồn dữ liệu (source):** collection, array, I/O source hoặc một nguồn tạo phần tử khác.
-2. **Các intermediate operation:** `filter`, `map`, `flatMap`, `distinct`, `sorted`... Các bước này tạo pipeline tiếp theo và thường được thực thi lazy.
-3. **Terminal operation:** `toList`, `collect`, `reduce`, `count`, `forEach`... Bước này kích hoạt quá trình xử lý và tạo kết quả hoặc tác dụng cuối cùng.
+1. **Data source:** a collection, array, I/O source, or another element-generating source.
+2. **Intermediate operations:** `filter`, `map`, `flatMap`, `distinct`, `sorted`, etc. These steps construct the next pipeline stage and are usually executed lazily.
+3. **Terminal operation:** `toList`, `collect`, `reduce`, `count`, `forEach`, etc. This step triggers processing and produces the final result or effect.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> result = names.stream()
@@ -21,22 +21,22 @@ List<String> result = names.stream()
         .toList();
 ```
 
-`filter` quyết định phần tử nào được giữ lại; `map` chuyển từng phần tử thành giá trị mới; `toList` thu kết quả. Hai lambda đầu không cần thay đổi collection nguồn hay một biến bên ngoài. Nhờ vậy, có thể đọc pipeline theo luồng dữ liệu từ trái sang phải.
+`filter` decides which elements are kept; `map` transforms each element into a new value; `toList` collects the results. The first two lambdas do not need to modify the source collection or an external variable. As a result, the pipeline can be read left-to-right following the data flow.
 
-Vì intermediate operation là lazy, chỉ khai báo pipeline chưa có nghĩa mọi lambda đã được chạy. Terminal operation quyết định việc duyệt và thực thi pipeline; một số terminal operation có thể dừng sớm khi đã đủ kết quả.
+Because intermediate operations are lazy, merely declaring a pipeline does not mean all lambdas have executed. The terminal operation drives traversal and pipeline execution; some terminal operations can stop early once sufficient results are obtained.
 
-## 2. Stateless và non-interfering có ý nghĩa gì?
+## 2. What Do Stateless and Non-Interfering Mean?
 
-**Stateless (không phụ thuộc trạng thái thay đổi):** kết quả xử lý một phần tử không phụ thuộc vào trạng thái mutable bên ngoài hoặc vào việc phần tử khác đã được xử lý trước đó. Với cùng đầu vào, lambda nên tạo cùng kết quả theo logic của nó.
+**Stateless:** the result of processing an element does not depend on external mutable state or on whether another element was processed beforehand. Given the same input, the lambda should produce the same result according to its logic.
 
-Ví dụ stateless:
+Stateless example:
 
 ```java
 Predicate<String> nonBlank = value -> !value.isBlank();
 Function<String, String> normalized = String::strip;
 ```
 
-Ví dụ stateful:
+Stateful example:
 
 ```java
 Set<String> seen = new HashSet<>();
@@ -45,7 +45,7 @@ List<String> unique = names.stream()
         .toList();
 ```
 
-Predicate `seen::add` thay đổi một `Set` bên ngoài và kết quả phụ thuộc vào phần tử đã gặp trước đó. Trong stream tuần tự, đoạn mã có thể tạo ra kết quả như mong muốn trong một số trường hợp, nhưng hành vi phụ thuộc trạng thái và không an toàn khi đổi sang parallel stream. Hãy dùng `distinct()` để diễn đạt mục đích loại phần tử trùng:
+The predicate `seen::add` mutates an external `Set` and its outcome depends on previously encountered elements. In a sequential stream, this snippet may happen to produce the desired output in some cases, yet its behavior depends on state and is unsafe when switched to a parallel stream. Use `distinct()` to express the intent of removing duplicates:
 
 ```java
 List<String> unique = names.stream()
@@ -53,15 +53,15 @@ List<String> unique = names.stream()
         .toList();
 ```
 
-**Non-interfering (không can thiệp nguồn):** lambda không sửa đổi nguồn stream trong lúc pipeline đang xử lý nguồn đó. Không thêm hoặc xóa phần tử khỏi collection nguồn từ bên trong `filter`, `map`, `peek` hay `forEach` của chính pipeline đang duyệt collection ấy.
+**Non-interfering:** the lambda does not modify the stream's source while the pipeline is processing that source. Do not add or remove elements from the source collection inside `filter`, `map`, `peek`, or `forEach` of the very pipeline traversing that collection.
 
-Không nên nhầm *stateful lambda* với *stateful intermediate operation*. Những operation như `distinct()` hoặc `sorted()` có thể cần giữ trạng thái nội bộ để thực hiện đúng hợp đồng của API. Trạng thái này do implementation của Stream quản lý. Điều cần tránh là lambda tự sửa trạng thái dùng chung bên ngoài hoặc làm thay đổi nguồn dữ liệu.
+Do not confuse a *stateful lambda* with a *stateful intermediate operation*. Operations like `distinct()` or `sorted()` may need to maintain internal state to fulfill the API contract. That state is managed by the Stream implementation. What must be avoided is lambdas mutating shared external state or modifying the data source.
 
-## 3. Vì sao trạng thái dùng chung gây lỗi?
+## 3. Why Does Shared State Cause Bugs?
 
-Xét một biến hoặc collection được khai báo bên ngoài pipeline rồi bị nhiều lambda cùng cập nhật. Với parallel stream, các phần tử có thể được xử lý đồng thời trên nhiều thread. Nếu các thread cùng sửa `ArrayList`, `HashMap`, bộ đếm hoặc một object mutable không có cơ chế đồng bộ phù hợp, chương trình có thể gặp race condition, mất cập nhật, kết quả không ổn định hoặc lỗi cấu trúc dữ liệu.
+Consider a variable or collection declared outside the pipeline and updated concurrently by multiple lambdas. In a parallel stream, elements may be processed concurrently across multiple threads. If threads concurrently modify an `ArrayList`, `HashMap`, counter, or mutable object without proper synchronization, the program can suffer race conditions, lost updates, inconsistent results, or data structure corruption.
 
-Ví dụ sau là cách làm không an toàn:
+The following example is unsafe:
 
 ```java
 List<String> customers = new ArrayList<>();
@@ -69,15 +69,15 @@ orders.parallelStream()
         .forEach(order -> customers.add(order.customer()));
 ```
 
-`ArrayList` không hỗ trợ nhiều thread cùng thêm phần tử. Ngoài ra, thứ tự thêm có thể khác nhau giữa các lần chạy. Việc thay `ArrayList` bằng một collection thread-safe cũng chưa chắc giải quyết yêu cầu về thứ tự, tính duy nhất hay việc gom kết quả; trước hết hãy chọn cách biểu diễn kết quả phù hợp bằng collector.
+`ArrayList` does not support concurrent element addition from multiple threads. Moreover, insertion order may vary across runs. Replacing `ArrayList` with a thread-safe collection also may not satisfy requirements for ordering, uniqueness, or aggregation; first choose the right way to express the result using a collector.
 
-Một lỗi khác là cập nhật biến đếm bên ngoài trong `map` hoặc `filter`: lambda không còn là phép biến đổi độc lập, và phép cập nhật có thể bị cạnh tranh giữa các thread. Nếu mục tiêu là đếm phần tử, dùng terminal operation `count()` hoặc một collector phù hợp.
+Another mistake is updating an external counter inside `map` or `filter`: the lambda is no longer an independent transformation, and updates can race across threads. If the goal is to count elements, use the terminal operation `count()` or an appropriate collector.
 
-## 4. Dùng collect thay cho biến mutable dùng chung
+## 4. Use collect Instead of Shared Mutable Variables
 
-`collect()` được thiết kế cho việc gom các phần tử thành một kết quả. Với collector chuẩn, framework quản lý các vùng tích lũy trung gian và kết hợp chúng theo hợp đồng của collector, kể cả khi pipeline được thực thi song song và collector không yêu cầu một container dùng chung giữa các thread.
+`collect()` is designed to gather elements into a result. With standard collectors, the framework manages intermediate accumulation containers and combines them according to the collector's contract, even when the pipeline executes in parallel and the collector does not require a single container shared across threads.
 
-Ví dụ, thay vì cập nhật một `Map` bên ngoài trong `forEach`, dùng `groupingBy` và `summingInt`:
+For example, instead of updating an external `Map` inside `forEach`, use `groupingBy` and `summingInt`:
 
 ```java
 Map<String, Integer> totals = orders.stream().collect(
@@ -89,9 +89,9 @@ Map<String, Integer> totals = orders.stream().collect(
 );
 ```
 
-Collector tạo map kết quả, nhóm các đơn hàng theo khách hàng và cộng số tiền trong mỗi nhóm. Không cần tự quản lý `containsKey`, `put` hoặc trạng thái map ở bên ngoài lambda.
+The collector creates the result map, groups orders by customer, and sums amounts within each group. There is no need to manually manage `containsKey`, `put`, or map state outside the lambda.
 
-Nếu cần một collection kết quả có thể sửa, chỉ rõ implementation bằng `toCollection`:
+If a modifiable result collection is needed, specify the implementation with `toCollection`:
 
 ```java
 List<Order> editable = orders.stream()
@@ -99,11 +99,11 @@ List<Order> editable = orders.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Điều này thể hiện rõ rằng kết quả cần là một `ArrayList` mutable. `Stream.toList()` trả về list không sửa được; `Collectors.toList()` không cam kết cụ thể implementation hoặc khả năng sửa. Khi khả năng mutable là một yêu cầu, `Collectors.toCollection(ArrayList::new)` rõ ràng hơn.
+This clearly states that the result must be a mutable `ArrayList`. `Stream.toList()` returns an unmodifiable list; `Collectors.toList()` makes no specific guarantee about implementation or mutability. When mutability is a requirement, `Collectors.toCollection(ArrayList::new)` is clearer.
 
-## 5. Chọn reduce hay collect
+## 5. Choosing reduce or collect
 
-Dùng `reduce()` khi cần kết hợp các giá trị thành một kết quả bằng phép kết hợp có tính kết hợp (associative) và có identity phù hợp. Ví dụ tính tổng số tiền:
+Use `reduce()` when combining values into a single result using an associative combining operation with an appropriate identity. For example, summing amounts:
 
 ```java
 int total = orders.parallelStream()
@@ -111,25 +111,25 @@ int total = orders.parallelStream()
         .sum();
 ```
 
-Phép cộng số nguyên có identity là `0`, nên tổng có thể được tính từ các phần dữ liệu rồi kết hợp lại. `sum()`, `min()`, `max()` hoặc một `reduce` đúng hợp đồng phù hợp cho dạng tổng hợp giá trị này.
+Integer addition has identity `0`, so the sum can be computed over chunks and then combined. `sum()`, `min()`, `max()`, or a contract-compliant `reduce` suit this form of value aggregation.
 
-Không dùng `reduce()` với một accumulator mutable được chia sẻ hoặc identity mutable. Ví dụ, dùng cùng một `StringBuilder` làm identity rồi sửa nó trong accumulator có thể khiến các nhánh xử lý song song dùng chung object hoặc kết hợp kết quả sai.
+Do not use `reduce()` with a shared mutable accumulator or mutable identity. For example, using the same `StringBuilder` as an identity and mutating it inside the accumulator can cause parallel branches to share the same object or combine results incorrectly.
 
-Khi cần tích lũy vào một container mutable như `ArrayList`, `StringBuilder` hoặc `Map`, hãy dùng `collect()` với supplier, accumulator và combiner phù hợp, hoặc collector chuẩn. `collect()` được thiết kế riêng cho mutable reduction; `reduce()` được thiết kế cho phép kết hợp giá trị.
+When accumulating into a mutable container like `ArrayList`, `StringBuilder`, or `Map`, use `collect()` with appropriate supplier, accumulator, and combiner, or a standard collector. `collect()` is specifically designed for mutable reduction; `reduce()` is designed for value combination.
 
-## 6. Tác dụng phụ ở terminal operation
+## 6. Side Effects in Terminal Operations
 
-Không phải mọi tác dụng phụ đều bị cấm. Chương trình có thể cần gửi thông điệp, ghi log, ghi file hoặc cập nhật hệ thống bên ngoài. Điểm quan trọng là hiểu rằng tác dụng phụ không nên được giấu trong một intermediate operation dùng để biến đổi dữ liệu.
+Not all side effects are forbidden. Programs may need to send messages, write logs, write files, or update external systems. The important point is recognizing that side effects should not be hidden inside an intermediate operation meant for data transformation.
 
-`forEach()` là terminal operation dành cho việc thực hiện hành động trên các phần tử. Với parallel stream, hành động có thể chạy đồng thời và không bảo đảm encounter order. Chỉ dùng nó khi hành động độc lập giữa các phần tử hoặc đích nhận có cơ chế đồng bộ phù hợp.
+`forEach()` is a terminal operation intended for performing an action on elements. On a parallel stream, actions may execute concurrently without guaranteeing encounter order. Use it only when the action is independent across elements or the target has appropriate synchronization.
 
-`forEachOrdered()` giữ encounter order đối với stream có thứ tự, nhưng có thể làm giảm khả năng song song hóa. Dùng khi thứ tự tác động bên ngoài là một phần yêu cầu nghiệp vụ; không dùng chỉ để che một thiết kế đang phụ thuộc trạng thái dùng chung.
+`forEachOrdered()` preserves encounter order for ordered streams, though it can reduce parallelizability. Use it when external action order is a business requirement; do not use it merely to paper over a design that relies on shared state.
 
-Trước khi thực hiện I/O hoặc gọi dịch vụ bên ngoài trong terminal action, hãy xem xét khả năng lỗi một phần, retry, tính idempotent và giới hạn tốc độ. Parallel stream không tự tạo ra giao dịch nguyên tử cho các tác động bên ngoài.
+Before performing I/O or external service calls inside a terminal action, consider partial failures, retries, idempotency, and rate limits. A parallel stream does not automatically create atomic transactions for external effects.
 
-## 7. Không dùng peek cho logic nghiệp vụ
+## 7. Do Not Use peek for Business Logic
 
-`peek()` chủ yếu hỗ trợ quan sát và gỡ lỗi luồng phần tử:
+`peek()` is primarily intended to help observe and debug element flow:
 
 ```java
 List<String> normalized = names.stream()
@@ -138,15 +138,15 @@ List<String> normalized = names.stream()
         .toList();
 ```
 
-Không dùng `peek()` để cập nhật cơ sở dữ liệu, tăng bộ đếm nghiệp vụ hoặc ghi trạng thái bắt buộc. Pipeline lazy và implementation có thể tối ưu việc xử lý; trong một số trường hợp có thể xác định kết quả terminal operation mà không cần duyệt mọi phần tử. Ví dụ `count()` trên nguồn có kích thước đã biết có thể bỏ qua một số intermediate operation không ảnh hưởng kết quả, nên không được dựa vào `peek()` để bảo đảm một hành động xảy ra.
+Do not use `peek()` to update a database, increment a business counter, or write mandatory state. Pipelines are lazy and implementations may optimize processing; in some cases, the terminal operation result can be determined without traversing every element. For instance, `count()` on a sized source may skip certain intermediate operations that do not affect the outcome, so you must not rely on `peek()` to guarantee an action executes.
 
-Nếu hành động là yêu cầu bắt buộc, hãy đặt nó ở terminal operation hoặc trong một bước xử lý có hợp đồng thực thi rõ ràng.
+If an action is mandatory, place it in a terminal operation or in a processing step with an explicit execution contract.
 
-## 8. Ví dụ hoàn chỉnh: pipeline không dùng trạng thái chia sẻ
+## 8. Complete Example: Pipeline Without Shared State
 
-Ví dụ dưới đây lọc đơn hàng, chuyển đổi thành nhãn, nhóm doanh thu theo khách hàng và tính tổng bằng parallel stream. Các phép biến đổi không sửa nguồn; việc gom nhóm do collector quản lý.
+The example below filters orders, converts them to labels, groups revenue by customer, and computes the total using a parallel stream. Transformations do not mutate the source; grouping is managed by collectors.
 
-Tạo tệp `StreamPipelineSafety.java`:
+Create file `StreamPipelineSafety.java`:
 
 ```java
 import java.util.ArrayList;
@@ -195,14 +195,14 @@ public class StreamPipelineSafety {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 StreamPipelineSafety.java
 java StreamPipelineSafety
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Qualified: [An:120, Chi:200]
@@ -211,17 +211,17 @@ Total: 450
 Editable result size: 3
 ```
 
-`LinkedHashMap` trong ví dụ giữ thứ tự nhóm theo lần xuất hiện đầu tiên trong stream tuần tự, giúp stdout ổn định. Phép tính tổng dùng parallel stream nhưng không phụ thuộc thứ tự vì phép cộng có tính kết hợp. Danh sách mutable được tạo riêng bằng collector; collection nguồn vẫn nguyên vẹn.
+`LinkedHashMap` in the example preserves group order by first appearance in the sequential stream, keeping stdout deterministic. The sum uses a parallel stream without order dependence because addition is associative. The mutable list is created separately by a collector; the source collection remains untouched.
 
-## 9. Checklist khi viết pipeline
+## 9. Pipeline Checklist
 
-1. Giữ `filter`, `map` và các behavioral parameter khác độc lập với trạng thái mutable bên ngoài.
-2. Không sửa collection nguồn trong khi pipeline đang duyệt collection đó.
-3. Không dùng một `ArrayList`, `HashMap` hoặc bộ đếm dùng chung để gom kết quả từ `parallelStream().forEach(...)`.
-4. Dùng `distinct`, `groupingBy`, `mapping`, `summingInt`, `count` hoặc collector phù hợp thay cho tự quản lý trạng thái.
-5. Dùng `reduce` cho phép kết hợp giá trị có identity và tính kết hợp; dùng `collect` cho mutable reduction.
-6. Chỉ dùng `forEach` khi thực sự cần hành động ở terminal stage; xem xét thứ tự và tính an toàn khi chạy song song.
-7. Dùng `peek` để gỡ lỗi, không để thực hiện logic nghiệp vụ bắt buộc.
-8. Chỉ chuyển sang parallel stream khi công việc phù hợp, phép xử lý an toàn và chi phí song song có lợi; parallel không tự làm pipeline nhanh hơn.
+1. Keep `filter`, `map`, and other behavioral parameters independent of external mutable state.
+2. Do not modify the source collection while the pipeline is traversing that collection.
+3. Do not use a shared `ArrayList`, `HashMap`, or counter to accumulate results from `parallelStream().forEach(...)`.
+4. Use `distinct`, `groupingBy`, `mapping`, `summingInt`, `count`, or an appropriate collector instead of managing state manually.
+5. Use `reduce` for associative value combination with an identity; use `collect` for mutable reduction.
+6. Use `forEach` only when an action at the terminal stage is genuinely needed; consider ordering and safety under parallel execution.
+7. Use `peek` for debugging, not to execute mandatory business logic.
+8. Switch to parallel streams only when the workload fits, processing is safe, and parallel overhead is worthwhile; parallel does not automatically make a pipeline faster.
 
-Pipeline tốt mô tả dữ liệu đi qua các phép biến đổi rõ ràng. Khi tránh trạng thái dùng chung và tác dụng phụ trong intermediate operation, chương trình dễ kiểm tra hơn, ít phụ thuộc thứ tự thực thi và có thể chuyển sang parallel stream an toàn hơn khi các phép xử lý cùng đáp ứng yêu cầu của Stream API.
+A well-written pipeline describes data flowing through clear transformations. Avoiding shared state and side effects in intermediate operations makes programs easier to test, less dependent on execution order, and safer to parallelize when operations satisfy the Stream API requirements.

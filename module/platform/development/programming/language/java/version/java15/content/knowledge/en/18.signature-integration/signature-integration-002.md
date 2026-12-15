@@ -1,19 +1,19 @@
-# Phân phối public key và xác thực nguồn khóa trong tích hợp chữ ký số Java 15+
+# Public Key Distribution and Key Provenance Verification in Java 15+ Digital Signature Integration
 
-## Mục tiêu
+## Objectives
 
-Khi tích hợp chữ ký số, một lỗi thiết kế nghiêm trọng là **nhận public key từ chính thông điệp chưa được xác thực**, rồi dùng public key đó để gọi `Signature.verify(...)`. Attacker có thể tự tạo cặp khóa của mình, ký dữ liệu giả và gửi cả chữ ký lẫn khóa. Phép toán chữ ký vẫn hợp lệ — nhưng **không có bằng chứng khóa đó thuộc người ký mà hệ thống muốn tin cậy**.
+When integrating digital signatures, a critical design flaw is **accepting a public key directly from an unauthenticated message** and using that public key to call `Signature.verify(...)`. An attacker can generate their own key pair, sign forged data, and send both the signature and the key. The signature math will still check out — yet **there is no proof that the key belongs to the signer the system intends to trust**.
 
-Bài học này tập trung vào hai khâu riêng biệt:
+This lesson focuses on two distinct stages:
 
-1. **Phân phối public key:** bên nhận được dữ liệu khóa qua một biểu diễn như SPKI/Base64, chứng chỉ X.509 hoặc một kho khóa.
-2. **Xác thực nguồn khóa:** bên nhận ràng buộc khóa với **issuer/danh tính/mục đích** qua một trust anchor hoặc kênh đáng tin, trước khi chấp nhận kết quả chữ ký.
+1. **Public key distribution:** the receiver obtains key material via a representation such as SPKI/Base64, an X.509 certificate, or a key repository.
+2. **Key provenance verification:** the receiver binds the key to an **issuer/identity/purpose** through a trust anchor or trusted channel before accepting the signature result.
 
-Bạn sẽ học cách sử dụng `KeyFactory`, `X509EncodedKeySpec`, `MessageDigest`, `Signature`, cách dùng fingerprint SHA-256 và các mô hình PKIX/keyset. Ví dụ biên dịch bằng **JDK 17+**, dùng thuật toán **Ed25519** được hỗ trợ chính thức từ Java 15. Toàn bộ hướng dẫn sử dụng API và kiến thức vẫn áp dụng cho các JDK hiện đại, không dựa vào phương pháp cryptography lỗi thời/legacy.
+You will learn how to use `KeyFactory`, `X509EncodedKeySpec`, `MessageDigest`, `Signature`, SHA-256 fingerprints, and PKIX/keyset models. The examples compile with **JDK 17+** using **Ed25519**, officially supported since Java 15. All API usage and concepts remain applicable in modern JDKs without relying on obsolete/legacy cryptography.
 
-## 1. Xác minh chữ ký khác với xác thực public key
+## 1. Signature Verification Is Different from Public Key Authentication
 
-Giả sử server nhận JSON:
+Suppose a server receives JSON:
 
 ```json
 {
@@ -23,48 +23,48 @@ Giả sử server nhận JSON:
 }
 ```
 
-Nếu code chỉ giải mã `publicKeySpki` rồi thực hiện:
+If the code simply decodes `publicKeySpki` and executes:
 
 ```java
-// Trích đoạn minh họa: candidate, bytes, sig đã có.
+// Illustrative snippet: candidate, bytes, and sig are already populated.
 Signature verifier = Signature.getInstance("Ed25519");
 verifier.initVerify(candidate);
 verifier.update(bytes);
 boolean valid = verifier.verify(sig);
 ```
 
-thì `valid=true` chỉ khẳng định rằng **sig phù hợp với bytes và candidate**. Nó không khẳng định `candidate` thuộc nhà phát hành A, đối tác B hoặc đúng tenant.
+then `valid=true` only confirms that **sig matches bytes and candidate**. It does not establish that `candidate` belongs to issuer A, partner B, or the right tenant.
 
-Attacker có thể:
+An attacker can:
 
-1. Sinh cặp khóa Ed25519 hoàn toàn hợp lệ.
-2. Tạo dữ liệu `"order:42:approved"` giả hoặc nội dung khác.
-3. Ký bằng **private key attacker**.
-4. Gửi **public key attacker** cùng dữ liệu và chữ ký.
+1. Generate a completely valid Ed25519 key pair.
+2. Craft a forged `"order:42:approved"` payload or other content.
+3. Sign with the **attacker's private key**.
+4. Send the **attacker's public key** alongside the data and signature.
 
-Nếu bên nhận dùng khóa do attacker gửi mà không có bước trust, `verify` có thể trả `true`. Đây là **key-substitution attack** / thiếu ràng buộc danh tính, không phải lỗi trong thuật toán Ed25519.
+If the receiver uses the attacker-supplied key without a trust step, `verify` can return `true`. This is a **key-substitution attack** / missing identity binding, not a flaw in the Ed25519 algorithm.
 
-Quy trình an toàn phải là:
+A secure workflow must be:
 
 ```text
-Nhận thông điệp, chữ ký và key ID / chứng chỉ / SPKI
+Receive message, signature, and key ID / certificate / SPKI
             |
             v
-Kiểm tra encoding, kích thước, format, thuật toán allowlist
+Validate encoding, size, format, and algorithm allowlist
             |
             v
-Xác định expected issuer, tenant, purpose từ nghiệp vụ
+Determine expected issuer, tenant, and purpose from business context
             |
             v
-Tìm khóa ứng viên trong registry / chứng chỉ
+Look up candidate key in registry / certificate
             |
             v
-XÁC THỰC NGUỒN KHÓA với trust anchor độc lập
+VERIFY KEY PROVENANCE against an independent trust anchor
         |                           |
       FAIL                         PASS
         |                           |
         v                           v
-     TỪ CHỐI           initVerify(publicKey)
+     REJECT            initVerify(publicKey)
                                   |
                                   v
                             update(bytes)
@@ -72,29 +72,29 @@ XÁC THỰC NGUỒN KHÓA với trust anchor độc lập
                                   v
                             verify(sig)
                               |        |
-                          false/lỗi   true
+                          false/err   true
                               |        |
                               v        v
-                           TỪ CHỐI  Kiểm tra freshness,
-                                    replay, quyền rồi chấp nhận
+                           REJECT   Check freshness,
+                                    replay, and permissions before accepting
 ```
 
-Chỉ xem là **thành công** khi cả trust policy, chữ ký và yêu cầu nghiệp vụ đều đạt.
+Only treat verification as **successful** when trust policy, signature verification, and business requirements all pass.
 
-## 2. Các biểu diễn public key thường gặp
+## 2. Common Public Key Representations
 
 ### 2.1. SPKI/DER
 
-`PublicKey.getEncoded()` của khóa xuất được thường trả cấu trúc **SubjectPublicKeyInfo (SPKI)** theo X.509, mã hóa ASN.1 DER. SPKI chứa định danh thuật toán và dữ liệu public key; **không phải chứng chỉ X.509**.
+`PublicKey.getEncoded()` on an exportable key typically returns an X.509 **SubjectPublicKeyInfo (SPKI)** structure, ASN.1 DER encoded. SPKI contains the algorithm identifier and public key data; it is **not an X.509 certificate**.
 
-Ví dụ để truyền khóa Ed25519 dưới dạng Base64:
+Example for transmitting an Ed25519 key as Base64:
 
 ```java
 String encoded = java.util.Base64.getEncoder()
         .encodeToString(publicKey.getEncoded());
 ```
 
-Bên nhận giải mã và tạo đối tượng `PublicKey`:
+The receiver decodes and constructs a `PublicKey` object:
 
 ```java
 byte[] spki = java.util.Base64.getDecoder().decode(encoded);
@@ -102,81 +102,81 @@ PublicKey key = java.security.KeyFactory.getInstance("Ed25519")
         .generatePublic(new java.security.spec.X509EncodedKeySpec(spki));
 ```
 
-Các đoạn trên là **mã minh họa trong phương thức**, giả định đã khai báo `publicKey`, `encoded` và import `PublicKey` phù hợp. Chúng **chỉ giải mã và parse khóa**, chưa chứng minh khóa đáng tin.
+These snippets are **illustrative in-method code**, assuming `publicKey`, `encoded`, and appropriate `PublicKey` imports exist. They **only decode and parse the key**; they do not prove the key is trustworthy.
 
-| API | Công việc thực hiện | Không tự làm |
+| API | What it does | What it does NOT do automatically |
 | --- | --- | --- |
-| `Base64.Decoder.decode` | Chuyển chuỗi Base64 thành bytes | Xác thực người gửi |
-| `X509EncodedKeySpec` | Biểu diễn SPKI bytes để `KeyFactory` xử lý | Kiểm tra certificate chain |
-| `KeyFactory.generatePublic` | Chấp nhận khóa đúng format/thuật toán | Liên kết khóa với issuer |
-| `PublicKey.getEncoded` | Xuất encoding được hỗ trợ | Bảo đảm mọi khóa HSM/KMS export được |
-| `Signature.verify` | Kiểm tra toán học chữ ký trên message/key | Xác nhận nguồn public key |
+| `Base64.Decoder.decode` | Converts a Base64 string to bytes | Authenticate the sender |
+| `X509EncodedKeySpec` | Wraps SPKI bytes for `KeyFactory` | Validate a certificate chain |
+| `KeyFactory.generatePublic` | Accepts a key matching format/algorithm | Bind the key to an issuer |
+| `PublicKey.getEncoded` | Exports supported encoding | Guarantee all HSM/KMS keys are exportable |
+| `Signature.verify` | Mathematically checks signature against message/key | Verify public key provenance |
 
-Một số khóa được quản lý bởi thiết bị/hệ thống chuyên biệt có thể không hỗ trợ xuất encoded key. Chương trình bên dưới dùng khóa sinh trong JDK nên có SPKI xuất được.
+Some keys managed by specialized hardware/systems may not support exporting encoded key material. The program below uses JDK-generated keys, which provide exportable SPKI.
 
-### 2.2. Public key khác private key và certificate
+### 2.2. Public Keys Differ from Private Keys and Certificates
 
-**Private key** dùng ký và phải được bảo vệ; **public key** có thể công khai, nhưng **bản ghi ai sở hữu hoặc được phép sử dụng nó** phải được bảo vệ khỏi giả mạo.
+A **private key** is used for signing and must be protected; a **public key** may be public, yet **the record of who owns it or is authorized to use it** must be protected from tampering.
 
-`X509EncodedKeySpec` có chữ `X509` trong tên nhưng chỉ biểu diễn **public key SPKI**, không có issuer, subject, validity hay chữ ký của CA. Một **X.509 certificate** mới có các trường, extension và chữ ký issuer để có thể kiểm tra trong một đường tin cậy PKIX.
+`X509EncodedKeySpec` has `X509` in its name, yet it only represents an **SPKI public key**—it has no issuer, subject, validity period, or CA signature. Only an **X.509 certificate** contains those fields, extensions, and an issuer signature that can be validated along a PKIX trust path.
 
-Chỉ đọc chứng chỉ bằng `CertificateFactory.getInstance("X.509")` hoặc gọi `cert.getPublicKey()` **không có nghĩa đã xác minh nguồn khóa**.
+Merely parsing a certificate with `CertificateFactory.getInstance("X.509")` or calling `cert.getPublicKey()` **does not mean key provenance has been verified**.
 
-## 3. Ba cơ chế xác thực nguồn khóa hiện đại
+## 3. Three Modern Key Provenance Verification Mechanisms
 
-### 3.1. Public key hoặc SHA-256 fingerprint được provision độc lập
+### 3.1. Independently provisioned public key or SHA-256 fingerprint
 
-Trong một hệ thống ít người ký cố định, ứng dụng có thể lưu **public key đã được phê duyệt** hoặc fingerprint từ quy trình cấu hình bảo mật ngoài băng (*out-of-band*). Ví dụ đội vận hành kiểm tra khóa của nhà phát hành A qua kênh tin cậy rồi đưa vào registry có quyền ghi hạn chế.
+In a system with a small, fixed set of signers, the application can store **approved public keys** or fingerprints obtained through an *out-of-band* secure configuration process. For example, operations verifies issuer A's key over a trusted channel and adds it to a write-restricted registry.
 
-Từ đó, mỗi request mới chỉ được chấp nhận nếu public key ứng viên **khớp với nguồn khóa đã tin cậy**; attacker gửi khóa khác sẽ bị loại ngay cả khi chữ ký của attacker toán học hợp lệ.
+From then on, each new request is accepted only if the candidate public key **matches the trusted key source**; an attacker sending another key is rejected even if the attacker's signature is mathematically valid.
 
-Ưu điểm: rõ ràng, không cần xác minh chuỗi CA tại mỗi request nếu chính sách dùng pin. Nhược điểm: cần kế hoạch **key rotation**, phục hồi khi mất khóa, cập nhật pin và thu hồi khẩn cấp.
+Pros: straightforward, no per-request CA chain validation when pinning is used. Cons: requires planning for **key rotation**, recovery from lost keys, pin updates, and emergency revocation.
 
-**Cấm vòng lặp tin cậy:** không tính `expectedPin` từ chính `receivedKey` của request chưa xác thực rồi xem đối chiếu là bằng chứng. So sánh một khóa với chính nó luôn qua.
+**Forbidden trust loop:** never compute `expectedPin` from `receivedKey` of an unauthenticated request and treat the comparison as proof. Comparing a key to itself always succeeds.
 
-### 3.2. Chứng chỉ X.509 và PKIX
+### 3.2. X.509 certificates and PKIX
 
-Trong PKI, khóa ký có thể nằm trong một chứng chỉ được phát hành qua một chuỗi chứng chỉ. Bên nhận cần:
+In PKI, a signing key can reside in a certificate issued through a certificate chain. The receiver must:
 
-- Trust anchor (CA root hoặc tổ chức phát hành được tin cậy theo chính sách) **được quản lý trước**.
-- Cert path được kiểm tra bằng **PKIX** về chữ ký issuer, constraints, thời gian và chính sách.
-- Ràng buộc subject/SAN hoặc danh tính ứng dụng với **expected issuer**; không chỉ tin vì chứng chỉ có thể tạo được đối tượng Java.
-- Kiểm tra key usage/extended key usage, mục đích dùng khóa, tình trạng thu hồi theo chính sách và thuật toán được phép.
-- Sau khi đã xác thực certificate, dùng public key của nó để verify chữ ký message.
+- Maintain a **pre-managed trust anchor** (root CA or policy-trusted issuing authority).
+- Validate the cert path via **PKIX** for issuer signatures, constraints, validity window, and policies.
+- Bind the subject/SAN or application identity to the **expected issuer**; do not trust a certificate merely because Java can instantiate it.
+- Verify key usage/extended key usage, key purpose, revocation status per policy, and allowed algorithms.
+- After validating the certificate, use its public key to verify the message signature.
 
-API Java tương ứng: `X509Certificate`, `CertPathValidator.getInstance("PKIX")`, `PKIXParameters`, `TrustAnchor`, `PKIXRevocationChecker`. Với kết nối TLS, JSSE và trust manager xử lý đường tin cậy; còn cần kiểm tra đúng danh tính endpoint như hostname.
+Corresponding Java APIs: `X509Certificate`, `CertPathValidator.getInstance("PKIX")`, `PKIXParameters`, `TrustAnchor`, `PKIXRevocationChecker`. For TLS connections, JSSE and trust managers handle the trust path; you still need to verify endpoint identity such as hostname.
 
-**Đừng đánh đồng chứng chỉ TLS của website với quyền ký mọi tài liệu nghiệp vụ.** Một CA đáng tin để cấp chứng chỉ server không tự cấp quyền cho mọi certificate của CA đó ký đơn hàng. Danh tính và mục đích cần policy rõ.
+**Do not equate a website TLS certificate with authority to sign arbitrary business documents.** A CA trusted to issue server certificates does not automatically authorize every certificate it issues to sign orders. Identity and purpose require explicit policy.
 
-### 3.3. Keyset/JWKS hoặc manifest được xác thực
+### 3.3. Authenticated keyset/JWKS or signed manifest
 
-Hệ thống nhiều khóa thường công bố registry chứa `key ID (kid)`, thuật toán, issuer, trạng thái và material public key. Có thể tải keyset từ endpoint **HTTPS đã xác thực và gắn cố định với issuer tin cậy**, hoặc dùng **manifest có chữ ký** của một khóa gốc đã tin cậy.
+Multi-key systems often publish a registry containing `key ID (kid)`, algorithm, issuer, status, and public key material. The keyset can be fetched from an **authenticated HTTPS endpoint pinned to a trusted issuer**, or delivered as a **signed manifest** signed by a trusted root key.
 
-Để tránh thay khóa trái phép hoặc replay danh sách cũ, metadata nên có version, thời hạn, trạng thái thu hồi, chữ ký và cơ chế chống rollback.
+To prevent unauthorized key replacement or replay of stale lists, metadata should include a version, expiration, revocation status, signature, and rollback protection.
 
-Những lỗi phổ biến:
+Common mistakes:
 
-- Tin `kid` như bằng chứng quyền ký. Thực tế `kid` chỉ là **nhãn tra khóa** trong registry đáng tin, không phải chữ ký.
-- Cho payload quyết định thuật toán `alg` theo ý nó; phải dùng **allowlist theo issuer/loại message**.
-- Tải public key từ bất kỳ URL `jku`/`x5u` do request cung cấp. Điều này mở đường tới giả mạo nguồn khóa và SSRF; chỉ dùng endpoint đã cấu hình/allowlist và xác thực.
-- Dùng một khóa vừa nằm trong manifest vừa tự ký manifest mà không có **trust anchor độc lập**. Làm vậy chưa giải quyết nguồn khóa từ đâu.
+- Treating `kid` as proof of signing authority. In reality, `kid` is only a **key lookup label** in a trusted registry, not a signature.
+- Letting the payload choose the `alg` algorithm arbitrarily; enforce an **allowlist per issuer/message type**.
+- Fetching public keys from an arbitrary `jku`/`x5u` URL supplied by the request. This opens the door to key-source spoofing and SSRF; use only preconfigured/allowlisted and authenticated endpoints.
+- Using a key listed inside the manifest itself to self-sign the manifest without an **independent trust anchor**. That fails to establish where trust originates.
 
-## 4. Fingerprint SHA-256 của SPKI
+## 4. SHA-256 Fingerprint of SPKI
 
-Một cách ràng buộc nguồn khóa là lưu fingerprint:
+One way to bind key provenance is to store a fingerprint:
 
 ```text
 SPKI pin = SHA-256( DER-encoded SubjectPublicKeyInfo )
 ```
 
-Trong Java:
+In Java:
 
 ```java
 byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
         .digest(publicKey.getEncoded());
 ```
 
-Đây là **32 byte** có thể biểu diễn dưới dạng hex hoặc Base64 để lưu cấu hình. Việc chọn cách biểu diễn không thay đổi nội dung hash. Tại bên nhận, tính digest trên SPKI chuẩn và so với digest đã được provision:
+This produces **32 bytes**, which can be represented as hex or Base64 for configuration storage. The encoding representation does not alter the hash contents. On the receiver, compute the digest over the canonical SPKI and compare it with the provisioned digest:
 
 ```java
 byte[] receivedDigest = MessageDigest.getInstance("SHA-256")
@@ -184,21 +184,21 @@ byte[] receivedDigest = MessageDigest.getInstance("SHA-256")
 boolean trusted = MessageDigest.isEqual(expectedPin, receivedDigest);
 ```
 
-Hai trích đoạn chỉ có ý nghĩa khi `expectedPin` **đến từ nguồn tin cậy độc lập**. `MessageDigest.isEqual` so sánh mảng bytes, nhưng không tự tạo ra trust.
+Both snippets are meaningful only when `expectedPin` **comes from an independent trusted source**. `MessageDigest.isEqual` compares byte arrays, but it does not create trust on its own.
 
-**Phân biệt:** fingerprint SPKI là SHA-256 của **public key encoding**; fingerprint chứng chỉ là SHA-256 của **toàn bộ DER certificate**. Chúng khác nhau. Nếu nhà phát hành đổi chứng chỉ nhưng **giữ cùng public key**, certificate fingerprint đổi còn SPKI pin có thể không đổi. Hai phía phải đồng ý đang pin thứ gì.
+**Distinction:** an SPKI fingerprint is the SHA-256 of the **public key encoding**; a certificate fingerprint is the SHA-256 of the **entire DER certificate**. They differ. If an issuer renews a certificate while **keeping the same public key**, the certificate fingerprint changes while the SPKI pin may remain unchanged. Both parties must agree on what is being pinned.
 
-Pinning tạo ràng buộc mạnh với khóa đã được chấp thuận nhưng có **rủi ro vận hành** khi khóa hết hạn, đổi nhà cung cấp, bị lộ hoặc bị mất. Với ứng dụng HTTPS thông thường, ưu tiên kiểm tra TLS/PKIX đúng chuẩn; chỉ dùng pinning khi có yêu cầu đã phân tích cùng kế hoạch rotate và recovery.
+Pinning creates a strong binding to an approved key, but carries **operational risk** when keys expire, providers change, or keys are compromised or lost. For standard HTTPS applications, prefer proper TLS/PKIX validation; use pinning only when justified by requirements with a rotation and recovery plan.
 
-## 5. Chương trình Java hoàn chỉnh: chứng minh key substitution
+## 5. Complete Java Program: Demonstrating Key Substitution
 
-Tệp `PublicKeyTrustDemo.java` dưới đây dùng Ed25519, SPKI, Base64 và fingerprint SHA-256. Publisher và verifier nằm cùng một process để bài chạy độc lập; bước tạo `trustedPin` từ public key publisher **mô phỏng** việc verifier đã được provision đáng tin cậy từ trước.
+The file `PublicKeyTrustDemo.java` below uses Ed25519, SPKI, Base64, and SHA-256 fingerprints. Publisher and verifier run in the same process so the example is self-contained; deriving `trustedPin` from the publisher's public key **simulates** the verifier having been securely provisioned beforehand.
 
-**Cảnh báo:** Trong production, **không** tính expected fingerprint bằng cách lấy key đến từ request, và không để attacker thay cấu hình pin. Ứng dụng thực phải nhận trust anchor từ kênh xác thực, cấu hình được bảo vệ, PKI hoặc key manifest có chữ ký đã được kiểm chứng.
+**Warning:** in production, **never** compute the expected fingerprint from a key arriving in a request, and do not allow an attacker to alter pin configuration. A real application must obtain trust anchors from an authenticated channel, protected configuration, PKI, or a verified signed key manifest.
 
-Chương trình mô phỏng attacker tạo khóa và ký message giả. Kết quả `attackerMathValid=PASS` là bằng chứng nguy cơ: chữ ký giả xác minh đúng với khóa attacker nhưng **bị từ chối vì không khớp trust anchor của publisher**.
+The program simulates an attacker generating a key and signing a forged message. The output `attackerMathValid=PASS` demonstrates the threat: the forged signature verifies mathematically with the attacker's key, yet **is rejected because it fails to match the publisher's trust anchor**.
 
-### 5.1. Toàn bộ mã nguồn
+### 5.1. Complete source code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -324,16 +324,16 @@ public final class PublicKeyTrustDemo {
 }
 ```
 
-### 5.2. Biên dịch, chạy và stdout
+### 5.2. Compilation, execution, and stdout
 
-Trong thư mục chứa tệp, dùng JDK 17 trở lên:
+In the directory containing the file, using JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 PublicKeyTrustDemo.java
 java PublicKeyTrustDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 spkiRoundTrip=PASS
@@ -349,39 +349,39 @@ invalidSpkiRejected=PASS
 invalidBase64Rejected=PASS
 ```
 
-### 5.3. Giải thích các ca quan trọng
+### 5.3. Explanation of key cases
 
-- `spkiRoundTrip=PASS`: SPKI của public key Ed25519 được mã hóa Base64, giải mã và tạo lại qua `KeyFactory` mà không làm mất dữ liệu key.
-- `pinMatches=PASS`: SHA-256 SPKI của khóa nhận khớp expected pin mô phỏng từ giai đoạn enrollment đã tin cậy.
-- `trustedSignature=PASS`: chỉ sau khi khớp pin mới gọi `verify`, và chữ ký của publisher được chấp nhận.
-- `tamperRejected=PASS`: publisher đã ký `"catalog:v1:42"`, nên chữ ký không còn hợp lệ với `"catalog:v1:43"`.
-- `attackerMathValid=PASS`: attacker tự ký một dữ liệu giả bằng private key của mình và chữ ký **vẫn đúng toán học** khi xác minh bằng public key attacker.
-- `attackerPinMismatch=PASS`: khóa attacker khác khóa publisher đã provision.
-- `attackerNotTrusted=PASS`: luồng tích hợp trust trước khi verify **từ chối attacker**, dù signature của attacker đúng với key của attacker.
-- `wrongPublicKeyRejected=PASS`: chữ ký thật của publisher không khớp với khóa công khai attacker.
-- `signatureLength=PASS`: chữ ký Ed25519 luôn có 64 byte.
-- `invalidSpkiRejected=PASS`: DER/SPKI sai format bị `KeyFactory` từ chối bằng `InvalidKeySpecException`.
-- `invalidBase64Rejected=PASS`: chuỗi Base64 sai cú pháp bị từ chối trước bước parse key.
+- `spkiRoundTrip=PASS`: the Ed25519 public key SPKI is Base64-encoded, decoded, and reconstructed via `KeyFactory` without losing key material.
+- `pinMatches=PASS`: the SHA-256 SPKI of the received key matches the expected pin simulated from a trusted enrollment phase.
+- `trustedSignature=PASS`: `verify` is called only after the pin matches, and the publisher's signature is accepted.
+- `tamperRejected=PASS`: the publisher signed `"catalog:v1:42"`, so the signature is no longer valid for `"catalog:v1:43"`.
+- `attackerMathValid=PASS`: the attacker signs forged data with their own private key, and the signature **is mathematically valid** when verified with the attacker's public key.
+- `attackerPinMismatch=PASS`: the attacker's key differs from the provisioned publisher key.
+- `attackerNotTrusted=PASS`: the workflow that integrates trust prior to verification **rejects the attacker**, even though the attacker's signature matches the attacker's key.
+- `wrongPublicKeyRejected=PASS`: the legitimate publisher signature does not match the attacker's public key.
+- `signatureLength=PASS`: Ed25519 signatures are always 64 bytes.
+- `invalidSpkiRejected=PASS`: malformed DER/SPKI is rejected by `KeyFactory` with `InvalidKeySpecException`.
+- `invalidBase64Rejected=PASS`: syntactically invalid Base64 is rejected prior to key parsing.
 
-Private key được tạo tạm thời mỗi lần chạy. **Không** dùng kỹ thuật lấy pin trong cùng process như bằng chứng bảo mật cho request từ mạng. Điểm an toàn phụ thuộc **nguồn của expectedPin**, chứ không phải sức mạnh của `SHA-256` khi so sánh một giá trị không được tin cậy.
+Private keys are generated ephemerally on each run. **Never** use in-process pin derivation as security proof for network requests. Security depends on **the provenance of `expectedPin`**, not on the strength of `SHA-256` when comparing against an untrusted value.
 
-## 6. Quy trình tích hợp vào hệ thống thực
+## 6. Real-World System Integration Workflow
 
-Một dịch vụ xác minh thông điệp có thể áp dụng thứ tự sau:
+A message verification service can follow this sequence:
 
-1. **Xác định issuer/tenant mong đợi** từ endpoint, access policy hoặc ngữ cảnh đã xác thực; không mặc định tin trường issuer nằm trong payload.
-2. **Chọn thuật toán bằng policy**, chẳng hạn `Ed25519` cho issuer tương ứng. Không để header yêu cầu thuật toán ngoài allowlist, kể cả `none`.
-3. **Tìm public key được phép** theo issuer + `kid` trong registry đã xác thực. `kid` chỉ là gợi ý tra khóa, không là chứng minh danh tính.
-4. Nếu key đi kèm chứng chỉ, **xác thực certificate path và quyền sử dụng** trước khi dùng `getPublicKey()`. Nếu key đi kèm SPKI, so fingerprint với pin đã provision an toàn hoặc chứng thực bằng trust policy tương đương.
-5. Kiểm tra tình trạng key: `active`, chưa bị thu hồi, đúng purpose, còn trong thời gian được phép ký, đúng tenant.
-6. Kiểm tra bytes của payload: format, giới hạn kích thước, charset/serialization/canonicalization, version schema.
-7. Dùng `Signature.initVerify → update → verify`; chỉ chấp nhận kết quả `true` khi các điều kiện trust đã đạt.
-8. Kiểm tra anti-replay/freshness (nonce, sequence, thời hạn, audience) đã được gắn vào phần dữ liệu có chữ ký.
-9. **Fail closed**: mọi lỗi parse, decode, key mismatch, `SignatureException`, lỗi PKIX hoặc `verify=false` đều không cho phép xử lý giao dịch như đã xác thực.
+1. **Determine the expected issuer/tenant** from the endpoint, access policy, or authenticated context; never blindly trust an issuer field inside the payload.
+2. **Select the algorithm by policy**, such as `Ed25519` for the corresponding issuer. Do not let a header request an algorithm outside the allowlist, including `none`.
+3. **Look up the authorized public key** by issuer + `kid` in an authenticated registry. `kid` is only a lookup hint, not proof of identity.
+4. If the key arrives in a certificate, **validate the certificate path and key usage permissions** before calling `getPublicKey()`. If the key arrives as SPKI, compare its fingerprint against a securely provisioned pin or validate via an equivalent trust policy.
+5. Check key status: `active`, not revoked, matching purpose, within allowed signing validity window, matching tenant.
+6. Validate payload bytes: format, size limits, charset/serialization/canonicalization, and schema version.
+7. Run `Signature.initVerify → update → verify`; accept `true` only once trust conditions are met.
+8. Check anti-replay/freshness (nonce, sequence, expiration, audience) bound within the signed data.
+9. **Fail closed**: any parse error, decode error, key mismatch, `SignatureException`, PKIX failure, or `verify=false` must prevent the transaction from being processed as authenticated.
 
-Chỉ kiểm tra chữ ký toán học với một khóa hợp lệ về định dạng **không bảo đảm** khóa được cấp đúng quyền để duyệt đơn hàng, chuyển tiền, phát hành artifact hoặc xác nhận danh tính.
+Merely checking a mathematical signature against a syntactically valid key **does not guarantee** the key is authorized to approve orders, transfer funds, issue artifacts, or assert identity.
 
-### Ví dụ metadata registry (chỉ minh họa)
+### Illustrative registry metadata (for demonstration only)
 
 ```json
 {
@@ -396,147 +396,147 @@ Chỉ kiểm tra chữ ký toán học với một khóa hợp lệ về định
 }
 ```
 
-Đây là **mô hình dữ liệu giả định**, không phải schema chuẩn cho mọi giao thức. Registry chỉ đáng tin khi **quá trình tạo/cập nhật nó được xác thực, kiểm soát quyền và audit**. Nếu attacker sửa được cả mapping `issuer → pin`, mọi phép so sánh sau đó đều có nguy cơ chấp nhận khóa giả.
+This is a **hypothetical data model**, not a universal schema for every protocol. A registry is trustworthy only when **its creation and update processes are authenticated, access-controlled, and audited**. If an attacker can modify the `issuer → pin` mapping itself, every subsequent comparison risks accepting forged keys.
 
-## 7. Phân phối qua HTTPS có đủ không?
+## 7. Is Distribution Over HTTPS Enough?
 
-HTTPS cung cấp tính toàn vẹn và xác thực **endpoint TLS** theo chính sách trust và hostname verification. Nó có thể là một kênh hữu ích để lấy public key của issuer, nhưng cần làm rõ:
+HTTPS provides integrity and authentication of the **TLS endpoint** according to trust policy and hostname verification. It can be a useful channel for retrieving an issuer's public keys, with clear caveats:
 
-- Endpoint URL/domain phải **được cấu hình hoặc phát hiện qua nguồn tin cậy** phù hợp với issuer; không cho payload không tin cậy tự chọn URL khóa.
-- Phải dùng TLS certificate validation và hostname verification; **không cài TrustManager chấp nhận mọi chứng chỉ** hoặc tắt kiểm tra hostname.
-- Xác thực endpoint phân phối **không tự đồng nghĩa** mọi khóa trong response được phép ký mọi loại tài liệu. Cần mapping identity/purpose.
-- Cần giới hạn redirects, kích thước dữ liệu, timeout, cache, keyset version và phương pháp chống rollback.
-- Nếu quy trình yêu cầu độ bảo đảm cao, có thể bổ sung chữ ký của một trust anchor trên manifest khóa.
+- The endpoint URL/domain must **be configured or discovered via a trusted source** matching the issuer; never let an untrusted payload pick the key URL.
+- Enforce TLS certificate validation and hostname verification; **never install an accept-all TrustManager** or disable hostname checks.
+- Authenticating the distribution endpoint **does not automatically mean** every key in the response is authorized to sign every document type. Identity/purpose mapping is required.
+- Enforce redirect limits, payload size limits, timeouts, caching rules, keyset versioning, and anti-rollback controls.
+- If the workflow requires high assurance, add a signature from a trust anchor over the key manifest itself.
 
-Java có API `java.net.http.HttpClient` cho HTTPS; cách dùng cụ thể phụ thuộc trust store và cơ chế xác thực endpoint trong sản phẩm. Ví dụ chạy độc lập phía trên không tạo HTTP request để tránh nhầm rằng một URL tùy ý tự mang lại niềm tin.
+Java provides `java.net.http.HttpClient` for HTTPS; exact usage depends on the product's trust store and endpoint authentication mechanism. The standalone example above makes no HTTP requests to avoid implying that an arbitrary URL grants trust by itself.
 
-**Lưu ý vận hành:** SPKI pinning trong TLS khác với pin fingerprint của **application signing key**. Chúng có thể liên quan nhưng thuộc các chính sách khác nhau. Không nên coi một certificate TLS hợp lệ là giấy phép ký mọi payload nghiệp vụ.
+**Operational note:** SPKI pinning in TLS differs from pinning the fingerprint of an **application signing key**. They may be related, yet belong to different policies. Do not treat a valid TLS certificate as a blanket license to sign arbitrary business payloads.
 
-## 8. Key rotation, thu hồi và chống rollback
+## 8. Key Rotation, Revocation, and Rollback Protection
 
-Một hệ thống có cơ chế nguồn khóa tốt phải có kế hoạch khi khóa hết hạn, bị mất, bị lộ hoặc cần thay thuật toán.
+A system with sound key provenance must plan for key expiration, loss, compromise, or algorithm migration.
 
-### 8.1. Thay khóa có kiểm soát
+### 8.1. Controlled key rotation
 
-1. Tạo cặp khóa mới, bảo vệ private key trong giải pháp quản lý khóa phù hợp (keystore/KMS/HSM theo chính sách).
-2. Đăng ký public key mới vào registry đáng tin, gắn `kid` mới, issuer, purpose và mốc hiệu lực.
-3. Phân phối metadata khóa mới **qua kênh được xác thực**. Nếu dùng pinning, hỗ trợ giai đoạn chuyển đổi có giới hạn hoặc quy trình recovery đã định trước.
-4. Sau khi verifier đã biết khóa mới, chuyển bên ký sang khóa đó.
-5. Ngừng chấp nhận khóa cũ theo chính sách, trừ khi có quy tắc riêng cho xác minh **chữ ký lịch sử**.
-6. Khi nghi ngờ private key lộ, thực hiện **thu hồi khẩn cấp** và không tiếp tục chấp nhận request mới ký bằng khóa đó.
+1. Generate a new key pair, protecting the private key in an appropriate key-management solution (keystore/KMS/HSM per policy).
+2. Register the new public key in the trusted registry with a new `kid`, issuer, purpose, and validity timestamps.
+3. Distribute the new key metadata **over an authenticated channel**. When using pinning, support a bounded transition window or predefined recovery procedure.
+4. Once verifiers know the new key, switch the signer over to it.
+5. Stop accepting the old key per policy, unless separate rules govern **historical signature verification**.
+6. Upon suspected private key compromise, perform **emergency revocation** and stop accepting new requests signed with that key.
 
-Cẩn thận với bản keyset cũ nhưng chữ ký manifest vẫn đúng: attacker có thể replay keyset đã hết hiệu lực và **khôi phục khóa bị thu hồi**. Metadata cần version/sequence hoặc monotonic epoch, expiry và cơ chế từ chối rollback; các trường này phải được bảo vệ trong phần manifest có chữ ký.
+Beware of stale keysets whose manifest signatures are still valid: an attacker can replay an expired keyset and **resurrect a revoked key**. Metadata needs a version/sequence or monotonic epoch, expiry, and rollback rejection; these fields must be protected inside the signed portion of the manifest.
 
-### 8.2. Chữ ký tài liệu cũ và request mới
+### 8.2. Historical document signatures vs. new requests
 
-Xác minh chữ ký trên tài liệu lưu trữ nhiều năm có thể cần giữ public key/chứng chỉ cũ và bằng chứng thời điểm ký. Nhưng điều đó khác với việc **cho phép một khóa đã bị thu hồi ký giao dịch mới**. Phải phân biệt policy “historical verification” với “current authorization”.
+Verifying signatures on documents archived for years may require retaining old public keys/certificates and signing-time evidence. That is distinct from **allowing a revoked key to sign new transactions**. Separate "historical verification" policy from "current authorization" policy.
 
-**Đừng chỉ dựa vào `Signature.verify == true` để quyết định quyền theo thời gian**: API chữ ký không biết trạng thái active/revoked hay quy tắc của ứng dụng.
+**Do not rely on `Signature.verify == true` alone for time-based authorization**: the signature API has no knowledge of active/revoked status or application rules.
 
-## 9. Ràng buộc chữ ký với ngữ cảnh và chống replay
+## 9. Binding Signatures to Context and Replay Protection
 
-Ngay cả khi public key **đúng và được tin cậy**, attacker vẫn có thể phát lại nguyên văn một request trước đó cùng chữ ký. Chữ ký không tự đảm bảo request là mới.
+Even when a public key is **correct and trusted**, an attacker can replay a previously valid request verbatim along with its signature. A signature alone does not prove freshness.
 
-Tùy giao thức, các trường sau nên nằm trong phần dữ liệu **được ký**:
+Depending on the protocol, the following fields should be inside the **signed data**:
 
-- Issuer/tenant, audience và mục đích sử dụng.
-- Payload nghiệp vụ và version schema.
-- Timestamp, expiry window, nonce/request ID hoặc sequence number.
-- Những tham số nhạy cảm như amount, recipient, permission scope.
-- Thông tin context cần để tránh cùng chữ ký được dùng ở giao thức khác (domain separation).
+- Issuer/tenant, audience, and intended purpose.
+- Business payload and schema version.
+- Timestamp, expiry window, nonce/request ID, or sequence number.
+- Sensitive parameters such as amount, recipient, and permission scope.
+- Context information needed to prevent cross-protocol signature reuse (domain separation).
 
-Server cần lưu/kiểm tra nonce hoặc sequence theo policy để **ngăn replay**. Nếu thời hạn/nonce được truyền ngoài dữ liệu ký mà không có bảo vệ khác, attacker có thể tự sửa nó.
+The server must store/check nonces or sequences per policy to **prevent replay**. If expiry or nonce is passed outside the signed data without other protection, an attacker can modify it freely.
 
-Với JSON, hai đoạn có cấu trúc giống nhau nhưng thứ tự field/whitespace khác có thể mang **bytes khác nhau**. Java `Signature` xác minh trên **đúng bytes mà bạn đưa vào `update`**, không canonicalize JSON. Hãy thống nhất raw bytes hay chuẩn canonicalization, charset và newline.
+With JSON, two documents having the same structure but different field order or whitespace can have **different bytes**. Java `Signature` verifies the **exact bytes passed to `update`**, without canonicalizing JSON. Agree explicitly on raw bytes or a canonicalization standard, charset, and newline convention.
 
-## 10. Kiểm thử các trường hợp phải từ chối
+## 10. Testing Mandatory Rejection Cases
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| Đúng issuer, đúng key đã xác thực và chữ ký hợp lệ | Chấp nhận nếu policy/freshness cũng đạt |
-| Message bị sửa sau khi ký | Từ chối vì chữ ký không hợp lệ |
-| Attacker tự ký bằng private key của mình, cung cấp public key tương ứng | `verify` với key attacker **có thể true**, nhưng **trust check phải từ chối** |
-| Base64 của public key sai cú pháp | `IllegalArgumentException` từ decoder, từ chối |
-| SPKI hỏng hoặc sai thuật toán | `InvalidKeySpecException`/lỗi parse, từ chối |
-| Key ID không có trong registry | Từ chối, không tự tải endpoint chưa tin cậy |
-| Issuer hoặc tenant không khớp quyền khóa | Từ chối dù chữ ký toán học đúng |
-| Khóa hết hạn hoặc bị thu hồi | Từ chối request mới |
-| Keyset có chữ ký nhưng là phiên bản cũ đã bị rollback | Từ chối theo anti-rollback policy |
-| Header yêu cầu thuật toán khác policy | Từ chối, không algorithm downgrade |
-| Request đã xử lý trước đó được phát lại nguyên văn | Từ chối theo nonce/sequence/time window |
-| Chứng chỉ X.509 parse được nhưng chain không có trust anchor hợp lệ | Từ chối, parse không phải PKIX validation |
+| Valid issuer, verified key, and valid signature | Accept if policy/freshness checks also pass |
+| Message modified after signing | Reject due to invalid signature |
+| Attacker self-signs with own private key and supplies matching public key | `verify` with attacker key **may return true**, but **trust check must reject** |
+| Syntactically invalid public key Base64 | `IllegalArgumentException` from decoder, reject |
+| Corrupted SPKI or wrong algorithm | `InvalidKeySpecException`/parse error, reject |
+| Key ID absent from registry | Reject, do not fetch from untrusted endpoint |
+| Issuer or tenant mismatches key authorization | Reject even if signature math passes |
+| Expired or revoked key | Reject new requests |
+| Signed keyset that is a rolled-back older version | Reject per anti-rollback policy |
+| Header requests algorithm outside policy | Reject, no algorithm downgrade |
+| Previously processed request replayed verbatim | Reject per nonce/sequence/time window |
+| Parseable X.509 certificate whose chain lacks a valid trust anchor | Reject, parsing is not PKIX validation |
 
-### Đừng quên đường lỗi
+### Do not forget error paths
 
-Đối với Java, cần xử lý:
+In Java, handle:
 
-- `IllegalArgumentException` khi Base64 sai hoặc dữ liệu request có offset/độ dài không hợp lệ.
-- `InvalidKeySpecException` khi SPKI không tạo được khóa theo thuật toán yêu cầu.
-- `InvalidKeyException` khi thuật toán chữ ký không nhận khóa.
-- `SignatureException` khi trạng thái hoặc chữ ký không được engine xử lý bình thường.
-- `NoSuchAlgorithmException` nếu thuật toán/provider không sẵn có.
-- `CertPathValidatorException` hoặc lỗi PKIX/JSSE khi chain/trust không hợp lệ.
+- `IllegalArgumentException` when Base64 is invalid or request data has invalid offset/length.
+- `InvalidKeySpecException` when SPKI cannot construct a key for the requested algorithm.
+- `InvalidKeyException` when the signature algorithm rejects the key.
+- `SignatureException` when engine state or signature cannot be processed normally.
+- `NoSuchAlgorithmException` if the algorithm/provider is unavailable.
+- `CertPathValidatorException` or PKIX/JSSE errors when chain/trust validation fails.
 
-**Không được** biến bất cứ exception nào thành xác thực thành công. Một hệ thống có thể trả lỗi bên ngoài thống nhất để tránh lộ thông tin, trong khi log nội bộ vẫn phân biệt `UNTRUSTED_KEY`, `BAD_FORMAT`, `INVALID_SIGNATURE`, `EXPIRED_OR_REVOKED_KEY` và `SYSTEM_ERROR`.
+**Never** turn any exception into successful authentication. A system can return a uniform external error to avoid information disclosure while internal logs distinguish `UNTRUSTED_KEY`, `BAD_FORMAT`, `INVALID_SIGNATURE`, `EXPIRED_OR_REVOKED_KEY`, and `SYSTEM_ERROR`.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tin ngay public key đính kèm request | Kẻ tấn công tự ký hợp lệ bằng khóa của mình | Xác thực nguồn khóa độc lập với payload |
-| Tính `expectedPin` từ chính khóa nhận | So sánh luôn đúng | Lưu pin/key đã phê duyệt từ nguồn an toàn |
-| Nhầm SPKI với chứng chỉ X.509 | Tưởng `KeyFactory` đã xác minh CA | Dùng PKIX hoặc pinning đúng policy |
-| Chỉ gọi `certificate.checkValidity()` | Không kiểm tra chain, issuer và purpose | Xác thực đầy đủ cert path/danh tính |
-| Cho phép tải `jku` tự do từ request | SSRF/key substitution | Allowlist nguồn, ràng buộc issuer |
-| Tin `kid` như chữ ký hoặc mật khẩu | Kẻ tấn công ghi được `kid` bất kỳ | `kid` chỉ lookup vào registry đã tin |
-| Tin `alg` do attacker chọn | Rủi ro algorithm confusion/downgrade | Algorithm allowlist cố định theo issuer |
-| Tắt hostname validation hoặc dùng accept-all TrustManager | Mất xác thực TLS | Sử dụng JSSE/trust store chuẩn |
-| Pin một khóa không có backup/rotation | Khóa đổi gây mất kết nối | Quy trình thay pin và phục hồi có kiểm soát |
-| Không chặn keyset rollback | Khóa đã thu hồi có thể tái xuất hiện | Version/expiry/monotonic state được bảo vệ |
-| Không kiểm tra tenant/purpose | Chữ ký của bên A bị dùng cho bên B | Ràng buộc issuer, scope, purpose với khóa |
-| Không kiểm tra chống replay | Request cũ ký đúng được dùng nhiều lần | Nonce/sequence/expiry trong message ký |
-| So sánh SPKI pin với hash cả chứng chỉ | Hai fingerprint không cùng đối tượng | Thống nhất SPKI DER hoặc certificate DER |
-| In private key ra log | Lộ quyền ký | Bảo vệ private key, không log secret |
-| Cho rằng SHA-256 pin tự tạo ra nguồn tin cậy | Fingerprint chỉ băm bytes | Nguồn expected pin mới là trust anchor |
-| Chỉ nhìn `verify == true` rồi cấp quyền | Thiếu identity, key status, replay policy | Thực hiện full trust + signature + policy |
+| Immediately trusting a public key attached to a request | Attacker self-signs validly with own key | Authenticate key provenance independently of payload |
+| Computing `expectedPin` from the received key itself | Comparison always passes | Store approved pins/keys from a secure source |
+| Confusing SPKI with an X.509 certificate | Assuming `KeyFactory` verified a CA | Use PKIX or policy-driven pinning |
+| Calling only `certificate.checkValidity()` | Fails to check chain, issuer, and purpose | Validate full cert path and identity |
+| Allowing arbitrary `jku` fetching from requests | SSRF / key substitution | Allowlist sources and bind issuer |
+| Trusting `kid` like a signature or secret | Attacker can supply any `kid` | Use `kid` only to look up in a trusted registry |
+| Trusting attacker-selected `alg` | Algorithm confusion / downgrade risk | Fixed algorithm allowlist per issuer |
+| Disabling hostname validation or using an accept-all TrustManager | Loss of TLS authentication | Use standard JSSE / trust store |
+| Pinning a single key without backup/rotation | Key change breaks connectivity | Controlled pin rotation and recovery procedure |
+| Not blocking keyset rollback | Revoked keys can reappear | Protect version/expiry/monotonic state |
+| Skipping tenant/purpose checks | Party A's signature used for Party B | Bind issuer, scope, and purpose to the key |
+| Skipping replay checks | Valid old signed requests reused repeatedly | Include nonce/sequence/expiry in signed message |
+| Comparing SPKI pin with whole-certificate hash | Two fingerprints hash different objects | Standardize on SPKI DER or certificate DER |
+| Printing private keys to logs | Signing authority exposed | Protect private keys, never log secrets |
+| Thinking a SHA-256 pin creates trust by itself | Fingerprint merely hashes bytes | The source of the expected pin is the trust anchor |
+| Looking only at `verify == true` to grant access | Misses identity, key status, and replay policy | Enforce full trust + signature + policy |
 
-## 12. Bài tập và đáp án
+## 12. Exercises and Answers
 
-**Bài 1.** Một server nhận public key, message và chữ ký từ request; `Signature.verify(...)` trả true. Server đã chứng minh đây là message của đối tác A chưa?
+**Exercise 1.** A server receives a public key, message, and signature from a request; `Signature.verify(...)` returns `true`. Has the server proved the message came from partner A?
 
-**Đáp án:** Chưa. Server mới chứng minh chữ ký khớp với key **được request cung cấp**. Phải kiểm tra key thuộc A qua nguồn tin cậy.
+**Answer:** No. The server only proved the signature matches the key **supplied by the request**. It must verify via a trusted source that the key belongs to A.
 
-**Bài 2.** Có thể dùng `X509EncodedKeySpec` thành công để kết luận khóa đã được CA cấp và xác thực không?
+**Exercise 2.** Does using `X509EncodedKeySpec` successfully allow concluding that a key was CA-issued and validated?
 
-**Đáp án:** Không. SPKI chỉ biểu diễn public key. Certificate chain và trust anchor là khái niệm khác.
+**Answer:** No. SPKI only represents a public key. Certificate chains and trust anchors are separate concepts.
 
-**Bài 3.** Vì sao cách tính `expectedPin = SHA256(receivedKey.getEncoded())` ngay khi nhận request rồi so với chính received key là sai?
+**Exercise 3.** Why is computing `expectedPin = SHA256(receivedKey.getEncoded())` upon receiving a request and comparing it to the received key wrong?
 
-**Đáp án:** Vì attacker kiểm soát cả candidate lẫn “expected”, khiến kết quả luôn khớp. Expected pin phải đến từ một quá trình provision độc lập đáng tin.
+**Answer:** Because an attacker controls both the candidate and the "expected" value, making the comparison always match. The expected pin must come from an independent, trusted provisioning process.
 
-**Bài 4.** `kid` có chứng minh danh tính người ký không? Nếu `kid` không có trong registry, có nên tải URL `jku` tùy ý từ request không?
+**Exercise 4.** Does `kid` prove the signer's identity? If `kid` is not in the registry, should you fetch an arbitrary `jku` URL from the request?
 
-**Đáp án:** `kid` không phải bằng chứng danh tính, chỉ giúp chọn khóa từ registry. Không tải tùy ý vì rủi ro nguồn khóa giả và SSRF.
+**Answer:** `kid` is not proof of identity; it only selects a key from the registry. Never fetch arbitrary URLs due to fake key-source risks and SSRF.
 
-**Bài 5.** Khi private key cũ bị lộ nhưng chữ ký bằng nó vẫn verify true, có nên chấp nhận request mới?
+**Exercise 5.** When an old private key is compromised but signatures made with it still verify `true`, should new requests be accepted?
 
-**Đáp án:** Không. Phép toán không kiểm tra trạng thái thu hồi; phải áp dụng chính sách key revocation/validity.
+**Answer:** No. The cryptographic math does not check revocation status; key revocation/validity policies must be enforced.
 
-**Bài 6.** Một giao dịch đã được xác minh thành công hôm qua. Ngày nay attacker gửi lại nguyên vẹn chữ ký và bytes. Điều gì còn thiếu?
+**Exercise 6.** A transaction was verified successfully yesterday. Today an attacker resends the exact same signature and bytes. What is missing?
 
-**Đáp án:** Chống replay bằng nonce/sequence, timestamp/expiry, audience và dữ liệu signed context được kiểm tra ở server.
+**Answer:** Replay protection using a nonce/sequence, timestamp/expiry, audience, and signed context data verified on the server.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Public key công khai nhưng nguồn của nó phải xác thực.** Định dạng SPKI/Base64, chứng chỉ X.509 hay danh sách JWKS chỉ là phương tiện phân phối. Một khóa được coi là đáng tin khi nó được ràng buộc với issuer/tenant/purpose bởi trust anchor độc lập, thông qua provision an toàn, PKIX hoặc metadata có chữ ký hợp lệ. Chỉ sau đó Java mới dùng `Signature.initVerify → update → verify` để kiểm tra bytes. Kết quả `true` của chữ ký **không** thay thế xác thực nguồn khóa, hạn sử dụng, trạng thái thu hồi và chống replay.
+**A public key is public, but its provenance must be authenticated.** SPKI/Base64 formats, X.509 certificates, or JWKS lists are merely distribution vehicles. A key is trustworthy only when bound to an issuer/tenant/purpose by an independent trust anchor—through secure provisioning, PKIX, or validly signed metadata. Only after that does Java run `Signature.initVerify → update → verify` on the bytes. A `true` signature result **never** replaces key provenance authentication, expiration checks, revocation status, and replay protection.
 
-### Tài liệu còn áp dụng
+### Current Reference Documentation
 
 - [Java SE 17 — PublicKey](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/PublicKey.html)
 - [Java SE 17 — X509EncodedKeySpec / SubjectPublicKeyInfo](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html)
 - [Java SE 17 — KeyFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyFactory.html)
 - [Java SE 17 — Signature](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html)
-- [Java SE 17 — MessageDigest và isEqual](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html)
+- [Java SE 17 — MessageDigest and isEqual](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html)
 - [Java SE 17 — CertPathValidator (PKIX)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/cert/CertPathValidator.html)
 - [Oracle Java PKI Programmer's Guide](https://docs.oracle.com/en/java/javase/17/security/java-pki-programmers-guide.html)
-- [OpenJDK JEP 339 — EdDSA từ Java 15](https://openjdk.org/jeps/339)
+- [OpenJDK JEP 339 — EdDSA since Java 15](https://openjdk.org/jeps/339)

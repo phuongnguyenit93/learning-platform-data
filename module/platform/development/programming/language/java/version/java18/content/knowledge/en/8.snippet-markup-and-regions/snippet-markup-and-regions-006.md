@@ -1,37 +1,37 @@
-# `@link`: nối phần mã minh họa đến lớp, field, constructor hoặc method đích
+# `@link`: Linking Code Segments to Target Classes, Fields, Constructors, or Methods
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Java 18 giới thiệu `{@snippet}` qua JEP 413. Ngoài việc tô nổi bật hoặc thay đổi phần chữ hiển thị, snippet còn có thể tạo **liên kết ngay trên tên trong đoạn mã**. Markup tag `@link` biến một phần văn bản trong snippet thành hyperlink đến trang tài liệu của một phần tử API.
+Java 18 introduced `{@snippet}` via JEP 413. Beyond highlighting or replacing displayed text, snippets can also turn **names inside code into links**. The `@link` markup tag turns a selected portion of snippet text into a hyperlink to the documentation page of an API element.
 
-Khả năng này tiếp tục được hỗ trợ trong JDK hiện đại. Nó hữu ích khi người đọc đang xem một ví dụ mã và muốn mở ngay tài liệu của lớp, field, constructor hoặc method được sử dụng.
+This capability remains supported in modern JDKs. It is useful when readers inspect a code example and want to open the documentation for a class, field, constructor, or method used there right away.
 
-Bài học thuộc chương **Markup và region** của module `JAVA_VERSION_JAVA18`. Sau khi học, bạn có thể:
+This lesson belongs to the **Markup and Regions** chapter of module `JAVA_VERSION_JAVA18`. After studying it, you will be able to:
 
-- Dùng `@link` để liên kết văn bản trong snippet đến một phần tử API.
-- Viết đúng thuộc tính `target` theo cú pháp reference của `{@link}`.
-- Liên kết đến class, field, constructor và method.
-- Chỉ định danh sách tham số để phân biệt các overload.
-- Chọn `type=link` hoặc `type=linkplain` cho kiểu hiển thị của liên kết.
-- Mở rộng phạm vi liên kết qua nhiều dòng bằng `region`.
-- Tránh liên kết chồng lấn và cấu hình liên kết đến API bên ngoài.
+- Use `@link` to link text inside a snippet to an API element.
+- Write the `target` attribute accurately following `{@link}` reference syntax.
+- Link to classes, fields, constructors, and methods.
+- Specify parameter lists to distinguish overloads.
+- Choose `type=link` or `type=linkplain` for link presentation.
+- Extend linking scope across multiple lines using `region`.
+- Avoid overlapping links and configure links to external APIs.
 
-## 1. `@link` trong snippet giải quyết vấn đề gì?
+## 1. What Problem Does `@link` in a Snippet Solve?
 
-Một ví dụ mã thường nhắc đến nhiều API:
+A code example often refers to multiple APIs:
 
 ~~~java
 String normalized = input.strip();
 System.out.println(normalized);
 ~~~
 
-Người đọc có thể nhận ra tên method nhưng vẫn phải rời khỏi đoạn ví dụ để tìm tài liệu tương ứng. `@link` cho phép gắn liên kết vào chính chữ `strip()` hoặc `println` trong khối mã.
+Readers may recognize a method name yet still have to leave the example to find its documentation. `@link` lets you attach a link directly to `strip()` or `println` inside the code block.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi đầu vào:
+ * Normalizes an input string:
  * {@snippet :
  *     String normalized = input.strip(); // @link substring="strip()" target="java.lang.String#strip()"
  * }
@@ -40,142 +40,142 @@ public class StringSnippetDoc {
 }
 ~~~
 
-Khi `javadoc` tạo HTML:
+When `javadoc` generates HTML:
 
-- Dòng mã vẫn được hiển thị.
-- Comment điều khiển `// @link ...` bị lược khỏi khối mã.
-- Văn bản `strip()` trở thành một liên kết đến tài liệu method `String.strip()` nếu target được phân giải thành công.
+- The code line remains visible.
+- The `// @link ...` control comment is stripped from the code block.
+- The text `strip()` becomes a link to the `String.strip()` method documentation if the target resolves successfully.
 
-`@link` là **markup comment nằm trong snippet**. Nó khác với `{@link ...}` ở phần văn xuôi của Javadoc:
+`@link` is a **markup comment inside a snippet**. It differs from `{@link ...}` in Javadoc prose:
 
-| Cú pháp | Vị trí | Tác dụng |
+| Syntax | Location | Effect |
 | --- | --- | --- |
-| `{@link String#strip()}` | Phần mô tả bằng văn bản của Javadoc. | Tạo liên kết inline trong câu văn. |
-| `// @link substring="strip()" target="java.lang.String#strip()"` | Comment bên trong nội dung snippet. | Tạo liên kết ngay trên phần mã được chọn. |
+| `{@link String#strip()}` | Textual description section of Javadoc. | Creates an inline link within a sentence. |
+| `// @link substring="strip()" target="java.lang.String#strip()"` | Comment inside snippet content. | Creates a link directly on the selected code span. |
 
-Cả hai dùng chung quy tắc tham chiếu đến phần tử API, nhưng phục vụ hai vị trí hiển thị khác nhau.
+Both share the same API element reference rules, but serve different display contexts.
 
-## 2. Cú pháp của markup tag `@link`
+## 2. Syntax of the `@link` Markup Tag
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
-// @link [substring="văn bản" | regex="biểu_thức"] [region="tên_vùng"] target="API_REFERENCE" [type=link|linkplain]
+// @link [substring="text" | regex="expression"] [region="region_name"] target="API_REFERENCE" [type=link|linkplain]
 ~~~
 
-Các thuộc tính:
+Attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `substring` | Chọn mỗi lần xuất hiện của chuỗi ký tự nguyên văn trong phạm vi. |
-| `regex` | Chọn mỗi đoạn văn bản khớp biểu thức chính quy trong phạm vi. |
-| `region` | Mở rộng phạm vi liên kết từ dòng hiện tại sang một region kết thúc bằng `@end` tương ứng. |
-| `target` | Đích liên kết, viết theo cú pháp reference dùng bởi `{@link}`. |
-| `type` | Kiểu liên kết: `link` (mặc định) hoặc `linkplain`. |
+| `substring` | Selects every occurrence of the literal character string within scope. |
+| `regex` | Selects every text span matching the regular expression within scope. |
+| `region` | Extends link scope from the current line to a region closed by a matching `@end`. |
+| `target` | Link destination, written using the reference syntax used by `{@link}`. |
+| `type` | Link style: `link` (default) or `linkplain`. |
 
-**Hai quyết định độc lập:**
+**Two independent decisions:**
 
-1. `substring`, `regex` và `region` xác định **đoạn mã nào được gắn liên kết**.
-2. `target` xác định **liên kết dẫn tới đâu**; `type` xác định cách hiển thị liên kết.
+1. `substring`, `regex`, and `region` determine **which code span receives the link**.
+2. `target` determines **where the link points**; `type` determines how the link is styled.
 
-Nếu không có `substring` hoặc `regex`, toàn bộ phạm vi được liên kết. Phạm vi mặc định là dòng chứa markup comment; nếu có `region`, phạm vi là các dòng trong region đó. Vì vậy, hãy chỉ định selector khi không muốn biến cả dòng mã thành một liên kết.
+If neither `substring` nor `regex` is given, the entire scope is linked. The default scope is the line containing the markup comment; with `region`, the scope is the lines inside that region. Therefore, always specify a selector when you do not want to turn the entire code line into one link.
 
-Ví dụ liên kết đúng một tên method:
+Example linking only a method name:
 
 ~~~java
 item.strip(); // @link substring="strip()" target="java.lang.String#strip()"
 ~~~
 
-Ví dụ liên kết tất cả lần xuất hiện của một chuỗi trong một dòng:
+Example linking all occurrences of a string on a line:
 
 ~~~java
 System.out.println("done"); // @link substring="println" target="java.io.PrintStream#println(java.lang.String)"
 ~~~
 
-Ví dụ trên chỉ phù hợp nếu `println` được dùng với đối số `String`. Nếu dòng có overload khác, cần chọn đúng target tương ứng.
+The example above is appropriate only when `println` is called with a `String` argument. If the line invokes another overload, pick the corresponding target.
 
-## 3. Hiểu cú pháp `target`: class và member reference
+## 3. Understanding `target` Syntax: Class and Member References
 
-`target` sử dụng cùng dạng tham chiếu phần tử chương trình như `{@link ...}`. Dạng tổng quát:
+`target` uses the same program element reference format as `{@link ...}`. General form:
 
 ~~~text
 module/package.Class#member
 ~~~
 
-Các phần đầu có thể lược bỏ nếu `javadoc` suy ra được từ ngữ cảnh, nhưng khi viết bài học hoặc ví dụ có thể tái sử dụng, nên ghi rõ tên class và member để dễ đọc.
+Leading qualifiers may be omitted if `javadoc` can infer them from context, but when writing lessons or reusable examples, spelling out the class and member names improves readability.
 
-| Loại đích | Ví dụ target | Ý nghĩa |
+| Target Kind | Example Target | Meaning |
 | --- | --- | --- |
-| Class hoặc interface | `java.lang.String` | Trang tài liệu của kiểu `String`. |
-| Field | `java.lang.System#out` | Field `out` của `System`. |
-| Enum constant | `java.time.DayOfWeek#MONDAY` | Hằng enum `MONDAY`. |
-| Constructor | `java.lang.String#String()` | Constructor không tham số của `String`. |
-| Method | `java.lang.String#strip()` | Method `strip()` của `String`. |
-| Overloaded method | `java.io.PrintStream#println(java.lang.String)` | Overload nhận một tham số kiểu `String`. |
+| Class or interface | `java.lang.String` | Documentation page of type `String`. |
+| Field | `java.lang.System#out` | Field `out` of `System`. |
+| Enum constant | `java.time.DayOfWeek#MONDAY` | Enum constant `MONDAY`. |
+| Constructor | `java.lang.String#String()` | No-argument constructor of `String`. |
+| Method | `java.lang.String#strip()` | Method `strip()` of `String`. |
+| Overloaded method | `java.io.PrintStream#println(java.lang.String)` | Overload taking one `String` parameter. |
 
-Một reference có thể trỏ đến constructor, method, field, enum member hoặc class/interface. Đối với constructor, tên member dùng chính tên class. Dấu `#` ngăn cách class với member.
+A reference can point to a constructor, method, field, enum member, or class/interface. For constructors, the member name uses the class name itself. The `#` character separates the class from the member.
 
-### 3.1. Liên kết đến class
+### 3.1. Linking to a Class
 
 ~~~java
 LinkTargets item; // @link substring="LinkTargets" target="LinkTargets"
 ~~~
 
-Ở đây, chữ `LinkTargets` được nối đến tài liệu của class `LinkTargets` trong cùng package hoặc trong bộ tài liệu được tạo.
+Here, the text `LinkTargets` links to the documentation for class `LinkTargets` in the same package or in the generated documentation set.
 
-Có thể dùng tên đầy đủ:
+A fully qualified name can be used:
 
 ~~~java
 String value; // @link substring="String" target="java.lang.String"
 ~~~
 
-Dùng tên đầy đủ giúp tránh nhầm khi có nhiều class cùng tên trong các package khác nhau.
+Using a fully qualified name avoids ambiguity when multiple classes share the same simple name across packages.
 
-### 3.2. Liên kết đến field
+### 3.2. Linking to a Field
 
 ~~~java
 int limit = LinkTargets.DEFAULT_LIMIT; // @link substring="DEFAULT_LIMIT" target="LinkTargets#DEFAULT_LIMIT"
 ~~~
 
-`target` có dạng `Class#fieldName`. Chỉ phần `DEFAULT_LIMIT` được chọn, còn các phần khác của dòng không trở thành liên kết.
+`target` has the form `Class#fieldName`. Only `DEFAULT_LIMIT` is selected, while the rest of the line remains non-linked code.
 
-Field đích phải là một phần tử mà `javadoc` có thể phân giải và có tài liệu đích tương ứng. Nếu field không được đưa vào tập tài liệu được sinh, hoặc không có thông tin liên kết đến tài liệu ngoài, liên kết có thể không được tạo như mong muốn.
+The target field must be an element that `javadoc` can resolve and that has a corresponding destination doc entry. If the field is excluded from the generated doc set, or external doc linking info is missing, the link may not be produced as intended.
 
-### 3.3. Liên kết đến constructor
+### 3.3. Linking to a Constructor
 
-Constructor được tham chiếu bằng tên class sau dấu `#`:
+A constructor is referenced by repeating the class name after `#`:
 
 ~~~java
 item = new LinkTargets("A"); // @link substring="new LinkTargets" target="LinkTargets#LinkTargets(java.lang.String)"
 ~~~
 
-Ở đây:
+Here:
 
-- `LinkTargets#LinkTargets(...)` chỉ constructor của class `LinkTargets`.
-- `java.lang.String` là kiểu tham số constructor.
-- Selector `new LinkTargets` khiến cả cụm được liên kết đến constructor, trong khi các phần khác của dòng vẫn là mã thông thường.
+- `LinkTargets#LinkTargets(...)` identifies the constructor of class `LinkTargets`.
+- `java.lang.String` is the constructor parameter type.
+- Selector `new LinkTargets` links the whole phrase to the constructor while the rest of the line stays plain code.
 
-Nếu class có nhiều constructor, hãy ghi danh sách tham số để phân biệt chính xác. Không dựa vào tên constructor một mình khi có nhiều overload.
+If a class has multiple constructors, include the parameter list to disambiguate accurately. Do not rely on the constructor name alone when overloads exist.
 
-### 3.4. Liên kết đến method
+### 3.4. Linking to a Method
 
 ~~~java
 String value = item.value(); // @link substring="value()" target="LinkTargets#value()"
 ~~~
 
-Reference `LinkTargets#value()` trỏ đến method `value()`. Dấu ngoặc đơn thể hiện danh sách tham số rỗng.
+Reference `LinkTargets#value()` points to method `value()`. The parentheses denote an empty parameter list.
 
-Với method nhận tham số:
+For a method taking parameters:
 
 ~~~java
 LinkTargets result = LinkTargets.of("A"); // @link substring="of" target="LinkTargets#of(java.lang.String)"
 ~~~
 
-Method `of` được chọn và nối đến overload có một tham số kiểu `String`.
+Method `of` is selected and linked to the overload accepting one `String` parameter.
 
-## 4. Overload: vì sao nên ghi kiểu tham số trong target?
+## 4. Overloads: Why Parameter Types Should Be Included in `target`
 
-Một class có thể khai báo nhiều method cùng tên nhưng khác danh sách tham số:
+A class may declare several methods with the same name but different parameter lists:
 
 ~~~java
 public static LinkTargets of(String value) { ... }
@@ -183,59 +183,59 @@ public static LinkTargets of(String value) { ... }
 public static LinkTargets of(String value, int version) { ... }
 ~~~
 
-Nếu chỉ ghi `LinkTargets#of`, `javadoc` có thể suy ra method khi tên đó là duy nhất. Nhưng khi có overload, reference nên ghi rõ tham số để đích không mơ hồ.
+Writing just `LinkTargets#of` lets `javadoc` resolve the method only when that name is unique. When overloads exist, the reference should spell out parameters so the destination is unambiguous.
 
 ~~~java
 LinkTargets first = LinkTargets.of("A"); // @link substring="of" target="LinkTargets#of(java.lang.String)"
 LinkTargets second = LinkTargets.of("B", 2); // @link substring="of" target="LinkTargets#of(java.lang.String, int)"
 ~~~
 
-Hai dòng đều chọn chữ `of`, nhưng target khác nhau:
+Both lines select `of`, yet their targets differ:
 
-- `LinkTargets#of(java.lang.String)` là overload nhận một tham số `String`.
-- `LinkTargets#of(java.lang.String, int)` là overload nhận `String` và `int`.
+- `LinkTargets#of(java.lang.String)` is the overload taking one `String` parameter.
+- `LinkTargets#of(java.lang.String, int)` is the overload taking `String` and `int`.
 
-Một số quy tắc khi viết parameter list:
+Rules for writing parameter lists:
 
-- Tham số được ghi theo thứ tự khai báo của method hoặc constructor.
-- Dùng tên kiểu đầy đủ nếu muốn reference dễ phân giải trong mọi ngữ cảnh.
-- Có thể có khoảng trắng giữa các token trong parameter list, ví dụ `(java.lang.String, int)`.
-- Nếu method hoặc constructor không overload và tên không trùng field/enum member trong cùng class, parameter list có thể được bỏ; tuy nhiên, ghi rõ chữ ký vẫn giúp ví dụ dễ kiểm tra hơn.
+- Parameters appear in the order declared by the method or constructor.
+- Use fully qualified type names when you want the reference to resolve reliably in any context.
+- Whitespace is permitted between tokens in the parameter list, such as `(java.lang.String, int)`.
+- If a method or constructor is not overloaded and its name does not collide with a field/enum member in the same class, the parameter list can be omitted; however, writing the signature explicitly still makes examples easier to verify.
 
-**Đừng nhầm selector với target:** `substring="of"` chọn văn bản `of` trong snippet; `target="LinkTargets#of(java.lang.String, int)"` chọn overload nhận hai tham số. Hai thuộc tính giải quyết hai vấn đề khác nhau.
+**Do not confuse selector with target:** `substring="of"` selects the text `of` in the snippet; `target="LinkTargets#of(java.lang.String, int)"` selects the two-parameter overload. The two attributes solve different problems.
 
-## 5. Ví dụ hoàn chỉnh: liên kết class, field, constructor và method
+## 5. Complete Example: Linking Class, Field, Constructor, and Method
 
-Ta tạo một class API nhỏ để các đích liên kết đều nằm trong cùng bộ tài liệu. Cách này giúp kiểm tra từng loại reference mà không phụ thuộc vào tài liệu API bên ngoài.
+Let's create a small API class so all link targets reside within the same documentation run. This lets us verify each reference type without depending on external API docs.
 
 File `LinkTargets.java`:
 
 ~~~java
 /**
- * Một kiểu đơn giản dùng làm đích liên kết cho snippet.
+ * A simple type used as link targets for snippets.
  */
 public final class LinkTargets {
-    /** Giới hạn mặc định của ví dụ. */
+    /** Default limit for the example. */
     public static final int DEFAULT_LIMIT = 10;
 
     private final String value;
 
-    /** Tạo một đối tượng từ chuỗi đầu vào. */
+    /** Creates an instance from an input string. */
     public LinkTargets(String value) {
         this.value = value;
     }
 
-    /** Trả về giá trị đã lưu. */
+    /** Returns the stored value. */
     public String value() {
         return value;
     }
 
-    /** Tạo đối tượng với chuỗi đầu vào. */
+    /** Creates an instance with an input string. */
     public static LinkTargets of(String value) {
         return new LinkTargets(value);
     }
 
-    /** Tạo đối tượng với chuỗi và phiên bản. */
+    /** Creates an instance with a string and version. */
     public static LinkTargets of(String value, int version) {
         return new LinkTargets(value + "-" + version);
     }
@@ -246,7 +246,7 @@ File `SnippetLinkDoc.java`:
 
 ~~~java
 /**
- * Ví dụ cho thấy cách gắn liên kết đến các loại API khác nhau.
+ * Example showing how to link to different kinds of API elements.
  *
  * {@snippet :
  *     LinkTargets item; // @link substring="LinkTargets" target="LinkTargets"
@@ -261,52 +261,52 @@ public class SnippetLinkDoc {
 }
 ~~~
 
-Các liên kết được tạo:
+Links generated:
 
-| Văn bản trong snippet | Target | Phần tử đích |
+| Text in Snippet | Target | Target Element |
 | --- | --- | --- |
 | `LinkTargets` | `LinkTargets` | Class. |
 | `new LinkTargets` | `LinkTargets#LinkTargets(java.lang.String)` | Constructor. |
 | `DEFAULT_LIMIT` | `LinkTargets#DEFAULT_LIMIT` | Field. |
-| `of` ở dòng đầu | `LinkTargets#of(java.lang.String)` | Overload một tham số. |
-| `of` ở dòng thứ hai | `LinkTargets#of(java.lang.String, int)` | Overload hai tham số. |
+| `of` on first line | `LinkTargets#of(java.lang.String)` | One-parameter overload. |
+| `of` on second line | `LinkTargets#of(java.lang.String, int)` | Two-parameter overload. |
 | `value()` | `LinkTargets#value()` | Method. |
 
-Ở đây, mỗi markup comment chọn một đoạn riêng, nên các liên kết không chồng lên nhau. Comment điều khiển bị bỏ khỏi mã hiển thị; phần văn bản được chọn trở thành anchor link trong HTML.
+Here, each markup comment selects a distinct span, so links do not overlap. Control comments are stripped from the displayed code; the selected text spans become anchor links in HTML.
 
-## 6. `type=link` và `type=linkplain`
+## 6. `type=link` and `type=linkplain`
 
-Markup `@link` hỗ trợ hai giá trị cho thuộc tính `type`:
+`@link` markup supports two values for the `type` attribute:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `link` | Kiểu mặc định. Liên kết thường hiển thị theo font monospace, phù hợp với tên phần tử API trong đoạn mã. |
-| `linkplain` | Liên kết được hiển thị theo kiểu chữ thông thường, không dùng kiểu monospace của code link. |
+| `link` | Default style. The link typically renders in monospace font, suited to API element names inside code. |
+| `linkplain` | The link renders in regular text style rather than code-link monospace style. |
 
-Ví dụ:
+Example:
 
 ~~~java
 int limit = LinkTargets.DEFAULT_LIMIT; // @link substring="DEFAULT_LIMIT" target="LinkTargets#DEFAULT_LIMIT" type=link
 String name = item.value(); // @link substring="value()" target="LinkTargets#value()" type=linkplain
 ~~~
 
-Cả hai đều tạo liên kết đến cùng loại đích API như trước. Thuộc tính `type` chỉ thay đổi cách trình bày chữ liên kết.
+Both create links to the same kinds of API targets as before. The `type` attribute changes only how the link text is styled.
 
-Thông thường:
+Typically:
 
-- Dùng `link` cho tên class, method, field hoặc constructor trong mã.
-- Dùng `linkplain` khi nhãn hiển thị là một cụm từ tự nhiên, hoặc khi muốn kiểu chữ của liên kết hòa vào văn bản.
-- Nếu không ghi `type`, mặc định là `link`.
+- Use `link` for class, method, field, or constructor names in code.
+- Use `linkplain` when the displayed label is a natural phrase, or when you want the link font to blend into regular prose styling.
+- If `type` is omitted, the default is `link`.
 
-Đừng nhầm `type` của `@link` với `type` của `@highlight`. `@highlight` dùng `bold`, `italic` hoặc `highlighted`; `@link` dùng `link` hoặc `linkplain`.
+Do not confuse `@link`'s `type` with `@highlight`'s `type`. `@highlight` uses `bold`, `italic`, or `highlighted`; `@link` uses `link` or `linkplain`.
 
-## 7. Liên kết nhiều lần trong một region
+## 7. Linking Multiple Occurrences in a Region
 
-Nếu một method xuất hiện nhiều lần trong nhiều dòng và tất cả cần trỏ đến cùng một tài liệu, có thể dùng `region`:
+If a method appears multiple times across several lines and all should point to the same documentation, use `region`:
 
 ~~~java
 /**
- * Các lời gọi value() đều dẫn đến cùng method:
+ * All value() calls link to the same method:
  * {@snippet :
  *     // @link region="valueCalls" substring="value()" target="LinkTargets#value()" :
  *     String first = item.value();
@@ -319,157 +319,157 @@ public class RegionLinkDoc {
 }
 ~~~
 
-`@link region="valueCalls"` mở phạm vi liên kết. Selector `substring="value()"` được áp dụng trên các dòng trong region; mỗi lần xuất hiện của `value()` đều được nối đến `LinkTargets#value()`. Dòng marker `@end` kết thúc phạm vi.
+`@link region="valueCalls"` opens the linking scope. The selector `substring="value()"` applies across lines inside the region; every occurrence of `value()` links to `LinkTargets#value()`. The `@end` marker line terminates the scope.
 
-Nếu bỏ `region`, selector chỉ được áp dụng trên dòng chứa markup comment. Nếu bỏ cả `substring` lẫn `regex`, toàn bộ region sẽ trở thành liên kết. Cần cân nhắc điều này trước khi dùng vì một vùng lớn có thể biến cả đoạn mã thành một anchor duy nhất.
+If `region` is omitted, the selector applies only to the line containing the markup comment. If both `substring` and `regex` are omitted, the entire region becomes a link. Consider this carefully before using it, because a large region can turn an entire block of code into a single anchor.
 
-Region cũng có thể được mở bằng `@start region=...` rồi kết thúc bằng `@end region=...`. Riêng `@link region=...` có thể vừa mở region, vừa xác định hành vi liên kết trong vùng đó.
+A region can also be opened with `@start region=...` and closed with `@end region=...`. Specifically, `@link region=...` both opens a region and defines the linking behavior inside it.
 
-## 8. Không để các liên kết chồng lấn
+## 8. Avoid Overlapping Links
 
-`javadoc` báo lỗi nếu nhiều markup `@link` cùng áp dụng lên một phần văn bản. Các liên kết chồng lấn có thể xuất phát từ hai selector `substring` hoặc `regex` khác nhau.
+`javadoc` reports an error if multiple `@link` directives apply to overlapping text. Overlapping links can originate from two `substring` or `regex` selectors.
 
-Ví dụ không nên tạo:
+Example to avoid:
 
 ~~~java
 item.value(); // @link substring="value" target="LinkTargets#value()" @link substring="value()" target="LinkTargets#value()"
 ~~~
 
-Hai selector cùng chọn phần `value` trong `value()`. Vì vậy, một vùng văn bản nhận nhiều target là trường hợp không hợp lệ.
+Both selectors match `value` inside `value()`. Assigning multiple targets to a shared text span is invalid.
 
-Cách sửa là chọn một selector duy nhất cho mỗi đoạn, hoặc chia ví dụ thành những dòng khác nhau nếu cần các đích khác nhau:
+The fix is to pick a single selector per span, or split the example across separate lines when different targets are needed:
 
 ~~~java
 String value = item.value(); // @link substring="value()" target="LinkTargets#value()"
 LinkTargets copy = LinkTargets.of("A"); // @link substring="of" target="LinkTargets#of(java.lang.String)"
 ~~~
 
-Khi dùng regex, hãy kiểm tra các lần khớp thực tế. Một mẫu rộng như `.*` có thể làm toàn bộ dòng trở thành một liên kết, gây chồng lấn với một markup link khác trên cùng vùng.
+When using regex, check the actual matches. A broad pattern like `.*` can turn the entire line into one link, colliding with another link markup on the same region.
 
-## 9. Liên kết đến API bên ngoài
+## 9. Linking to External APIs
 
-Khi target nằm trong một class được tạo tài liệu ở cùng lần chạy `javadoc`, standard doclet có thể tạo liên kết trực tiếp. Khi target nằm trong một bộ tài liệu API bên ngoài, cần cung cấp thông tin liên kết ngoài phù hợp.
+When the target belongs to a class documented in the same `javadoc` run, the standard doclet creates the link directly. When the target resides in an external API documentation set, you must supply external linking information.
 
-Ví dụ snippet tham chiếu đến `java.lang.String#strip()` hoặc `java.io.PrintStream#println(java.lang.String)`. Khi cần nối tới tài liệu Java SE được phát hành độc lập với source của dự án, có thể cấu hình tùy chọn `-link` hoặc `-linkoffline` của `javadoc`.
+For example, a snippet may reference `java.lang.String#strip()` or `java.io.PrintStream#println(java.lang.String)`. To link to Java SE documentation published independently of your project's source, configure the `-link` or `-linkoffline` option of `javadoc`.
 
-Ví dụ với bộ tài liệu Java SE 26:
+Example with Java SE 26 documentation:
 
 ~~~bash
 javadoc -d docs -link https://docs.oracle.com/en/java/javase/26/docs/api/ LinkExternalDoc.java
 ~~~
 
-URL phải tương ứng với bộ tài liệu API mà bạn muốn tham chiếu. Nếu xây dựng tài liệu với JDK khác, hãy chọn URL version phù hợp và kiểm tra liên kết đầu ra. `-linkoffline` phù hợp khi muốn dùng package-list hoặc element-list đã tải sẵn, không cần tải tài liệu API trực tiếp trong lần chạy.
+The URL must match the API documentation set you intend to reference. If building docs with another JDK, pick the matching version URL and verify the output links. `-linkoffline` is useful when you want to use a pre-downloaded `package-list` or `element-list` without fetching external API docs live during the run.
 
-Nếu thiếu thông tin liên kết ngoài, target có thể không tạo được hyperlink đúng dù cú pháp `@link` đã viết đúng. Khi debug, hãy tách hai việc: **reference có hợp lệ không** và **Javadoc có biết URL của bộ tài liệu đích không**.
+Without external link configuration, a target may fail to produce a hyperlink even if the `@link` syntax is valid. When debugging, separate two checks: **is the reference valid** and **does Javadoc know the URL of the target documentation set**.
 
-## 10. Cách kiểm chứng bằng `javadoc`
+## 10. How to Verify with `javadoc`
 
-Đặt hai file `LinkTargets.java` và `SnippetLinkDoc.java` trong cùng thư mục. Chạy:
+Place `LinkTargets.java` and `SnippetLinkDoc.java` in the same directory. Run:
 
 ~~~bash
 javadoc -d docs LinkTargets.java SnippetLinkDoc.java
 ~~~
 
-Mở `docs/SnippetLinkDoc.html` và kiểm tra:
+Open `docs/SnippetLinkDoc.html` and verify:
 
-1. `LinkTargets` dẫn đến trang tài liệu class.
-2. `new LinkTargets` dẫn đến constructor có tham số `String`.
-3. `DEFAULT_LIMIT` dẫn đến field tương ứng.
-4. Hai chữ `of` dẫn đến hai overload khác nhau.
-5. `value()` dẫn đến method `value()`.
-6. Các markup comment `// @link ...` không xuất hiện trong khối mã.
-7. Nếu có dùng `type=linkplain`, kiểu chữ của liên kết khác với `type=link` theo stylesheet.
+1. `LinkTargets` links to the class documentation page.
+2. `new LinkTargets` links to the `String`-parameter constructor.
+3. `DEFAULT_LIMIT` links to the corresponding field.
+4. The two occurrences of `of` link to the two distinct overloads.
+5. `value()` links to the `value()` method.
+6. The `// @link ...` markup comments do not appear in the code block.
+7. If `type=linkplain` is used, the link's typography differs from `type=link` according to the stylesheet.
 
-Trong HTML, các phần được liên kết sẽ được bao bởi phần tử anchor với thuộc tính `href` trỏ đến tài liệu đích. Có thể dùng Inspect của trình duyệt để xem URL thực tế; không nên tự đoán tên file HTML hoặc fragment khi class, package hay overload thay đổi.
+In HTML, linked portions are wrapped in anchor elements whose `href` points to the target documentation. You can use the browser's Inspect tool to check the actual URL; do not guess HTML filenames or fragments when classes, packages, or overloads change.
 
-Nếu target là API bên ngoài, thử thêm `-link` với URL tài liệu tương ứng. Nếu target là overload, kiểm tra lại đầy đủ kiểu tham số và thứ tự tham số. Khi `javadoc` báo lỗi, đọc thông báo về reference trước khi thay selector.
+If the target is an external API, try adding `-link` with the corresponding documentation URL. If the target is an overload, re-check the full parameter types and parameter order. When `javadoc` reports an error, read the reference diagnostic before changing the selector.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Dùng `target="String#strip()"` nhưng reference không được phân giải. | Tên class không được suy ra từ ngữ cảnh hoặc import. | Dùng tên đầy đủ `java.lang.String#strip()`. |
-| Link method overload chỉ bằng tên `#of`. | Có nhiều method cùng tên nên target mơ hồ. | Ghi rõ parameter list, ví dụ `#of(java.lang.String, int)`. |
-| Dùng `target="LinkTargets.of"`. | Target dùng cú pháp reference của Javadoc, không phải cú pháp gọi method Java bằng dấu chấm. | Dùng `LinkTargets#of(java.lang.String)`. |
-| Muốn link constructor nhưng dùng target là tên method khác. | Constructor được tham chiếu bằng tên class sau dấu `#`. | Dùng `LinkTargets#LinkTargets(java.lang.String)`. |
-| Bỏ selector và vô tình link cả dòng. | Khi không có `substring`/`regex`, toàn bộ phạm vi được liên kết. | Thêm `substring` hoặc `regex`. |
-| Hai markup link cùng chọn một đoạn chữ. | Overlapping links không được phép; Javadoc báo lỗi. | Tách selector hoặc tách dòng để các phần được chọn không giao nhau. |
-| Target ở thư viện bên ngoài nhưng không có liên kết tài liệu ngoài. | Javadoc không có thông tin vị trí tài liệu đích. | Cấu hình `-link` hoặc `-linkoffline`. |
-| Dùng `type=bold` trong `@link`. | Đây là kiểu của `@highlight`, không phải kiểu link. | Dùng `type=link` hoặc `type=linkplain`. |
-| Nghĩ link markup sẽ đổi cách chạy chương trình. | `@link` chỉ tạo anchor trong HTML Javadoc. | Xem liên kết như trợ giúp điều hướng tài liệu, không phải thay đổi mã Java. |
+| Using `target="String#strip()"` and the reference fails to resolve. | The class name cannot be inferred from context or imports. | Use the fully qualified name `java.lang.String#strip()`. |
+| Linking an overloaded method using only `#of`. | Multiple methods share the name, making the target ambiguous. | Specify the parameter list, e.g. `#of(java.lang.String, int)`. |
+| Using `target="LinkTargets.of"`. | `target` uses Javadoc reference syntax, not dot-separated Java method call syntax. | Use `LinkTargets#of(java.lang.String)`. |
+| Trying to link a constructor using a different method name as target. | Constructors are referenced using the class name after `#`. | Use `LinkTargets#LinkTargets(java.lang.String)`. |
+| Omitting the selector and accidentally linking the entire line. | Without `substring`/`regex`, the entire scope is linked. | Add `substring` or `regex`. |
+| Two link markups selecting overlapping text. | Overlapping links are disallowed; Javadoc reports an error. | Adjust selectors or split lines so selected spans do not intersect. |
+| Target in an external library without external doc links configured. | Javadoc has no location info for the destination docs. | Configure `-link` or `-linkoffline`. |
+| Using `type=bold` in `@link`. | That is a style for `@highlight`, not a link type. | Use `type=link` or `type=linkplain`. |
+| Thinking link markup changes program execution. | `@link` only generates anchors in Javadoc HTML. | Treat links as documentation navigation aids, not Java code changes. |
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Check Exercises
 
-### Bài 1 — Liên kết đến field
+### Exercise 1 — Linking to a Field
 
-Cho dòng:
+Given the line:
 
 ~~~java
 int limit = LinkTargets.DEFAULT_LIMIT;
 ~~~
 
-Muốn chỉ chữ `DEFAULT_LIMIT` dẫn đến field tương ứng, viết markup nào?
+To make only `DEFAULT_LIMIT` link to the corresponding field, what markup should you write?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 int limit = LinkTargets.DEFAULT_LIMIT; // @link substring="DEFAULT_LIMIT" target="LinkTargets#DEFAULT_LIMIT"
 ~~~
 
-### Bài 2 — Liên kết đúng constructor
+### Exercise 2 — Linking to the Right Constructor
 
-Cho câu lệnh:
+Given the statement:
 
 ~~~java
 LinkTargets item = new LinkTargets("A");
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 LinkTargets item = new LinkTargets("A"); // @link substring="new LinkTargets" target="LinkTargets#LinkTargets(java.lang.String)"
 ~~~
 
-Target dùng tên class lặp lại sau `#` và kiểu tham số constructor.
+The target repeats the class name after `#` along with the constructor parameter type.
 
-### Bài 3 — Phân biệt overload
+### Exercise 3 — Distinguishing Overloads
 
-Class có hai method `of(String)` và `of(String, int)`. Hãy viết target cho từng lời gọi.
+A class has two methods `of(String)` and `of(String, int)`. Write the targets for each call.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 LinkTargets first = LinkTargets.of("A"); // @link substring="of" target="LinkTargets#of(java.lang.String)"
 LinkTargets second = LinkTargets.of("B", 2); // @link substring="of" target="LinkTargets#of(java.lang.String, int)"
 ~~~
 
-### Bài 4 — Chọn kiểu hiển thị
+### Exercise 4 — Choosing Presentation Style
 
-Khi muốn link tên method trong code theo font monospace mặc định, dùng `type` nào?
+When you want to link a method name in code using the default monospace font, which `type` do you use?
 
-**Đáp án:** `type=link`, cũng là giá trị mặc định. `type=linkplain` tạo liên kết với kiểu chữ thông thường.
+**Answer:** `type=link`, which is also the default value. `type=linkplain` renders the link in normal prose font.
 
-### Bài 5 — Vì sao Javadoc báo lỗi overlapping links?
+### Exercise 5 — Why Does Javadoc Report Overlapping Links?
 
-Một dòng có hai markup link, một selector `substring="value"` và một selector `substring="value()"`, cùng áp dụng trên `item.value()`.
+A line has two link markups, one with `substring="value"` and one with `substring="value()"`, both applied to `item.value()`.
 
-**Đáp án:** Hai selector cùng chọn phần văn bản chồng lấn. Javadoc không cho phép nhiều markup link áp dụng lên cùng đoạn. Hãy giữ một selector phù hợp hoặc chia các mục tiêu thành các dòng riêng.
+**Answer:** The two selectors select overlapping text spans. Javadoc forbids multiple link markups from applying to the same text segment. Keep one appropriate selector or separate the targets onto different lines.
 
-## Tổng kết
+## Summary
 
-- `@link` là markup comment trong `{@snippet}` để gắn hyperlink lên văn bản mã.
-- `substring`, `regex` và `region` chọn **đoạn mã được liên kết**; `target` chọn phần tử API đích.
-- `target` dùng cú pháp reference như `{@link}`: class, field, enum member, constructor hoặc method.
-- Với overload, ghi rõ danh sách kiểu tham số; constructor dùng tên class sau dấu `#`.
-- `type=link` là mặc định, `type=linkplain` dùng kiểu chữ thông thường.
-- Nếu không có selector, toàn bộ dòng hoặc region được liên kết. Các link chồng lấn gây lỗi.
-- Với API ngoài, cấu hình `-link` hoặc `-linkoffline` để cung cấp URL tài liệu.
-- `@link` được giới thiệu trong Java 18 và vẫn có trong đặc tả Javadoc JDK 27.
+- `@link` is a markup comment in `{@snippet}` to attach hyperlinks onto code text.
+- `substring`, `regex`, and `region` select **which code span is linked**; `target` specifies the destination API element.
+- `target` uses `{@link}` reference syntax: class, field, enum member, constructor, or method.
+- For overloads, specify the parameter type list; constructors use the class name after `#`.
+- `type=link` is the default; `type=linkplain` uses regular text style.
+- Without a selector, the whole line or region is linked. Overlapping links cause an error.
+- For external APIs, configure `-link` or `-linkoffline` to provide documentation URLs.
+- `@link` was introduced in Java 18 and remains in the JDK 27 Javadoc specification.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, mục Linking text](https://download.java.net/java/early_access/jdk27/docs/specs/javadoc/doc-comment-spec.html#snippet): thuộc tính `substring`, `regex`, `region`, `target`, `type` và quy tắc overlapping links.
-2. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, mục References](https://download.java.net/java/early_access/jdk27/docs/specs/javadoc/doc-comment-spec.html#references): cú pháp tham chiếu class, field, constructor, method và overload.
-3. [Oracle — JavaDoc Guide, JDK 26, chương Markup Comments](https://docs.oracle.com/en/java/javase/26/javadoc/javadoc-guide.pdf): ví dụ thực tế về liên kết văn bản trong snippet.
-4. [Oracle — The javadoc Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): tùy chọn `-link` và `-linkoffline` cho tài liệu API bên ngoài.
-5. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): nguồn gốc tính năng `{@snippet}` và markup comment trong Java 18.
+1. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, section Linking text](https://download.java.net/java/early_access/jdk27/docs/specs/javadoc/doc-comment-spec.html#snippet): `substring`, `regex`, `region`, `target`, `type` attributes and overlapping links rules.
+2. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, section References](https://download.java.net/java/early_access/jdk27/docs/specs/javadoc/doc-comment-spec.html#references): reference syntax for classes, fields, constructors, methods, and overloads.
+3. [Oracle — JavaDoc Guide, JDK 26, chapter Markup Comments](https://docs.oracle.com/en/java/javase/26/javadoc/javadoc-guide.pdf): practical examples of linking text in snippets.
+4. [Oracle — The javadoc Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): `-link` and `-linkoffline` options for external API documentation.
+5. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): origin of `{@snippet}` and markup comments in Java 18.

@@ -1,23 +1,23 @@
-# Tham chiếu phương thức instance đã gắn đối tượng (bound instance method reference)
+# Bound Instance Method References in Java (`object::instanceMethod`)
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong Java, biểu thức **`object::instanceMethod`** tham chiếu một phương thức instance trên **một đối tượng nhận (*receiver*) đã xác định**. Đây là dạng *bound instance method reference*, được Java 8 giới thiệu và vẫn là cú pháp chuẩn trên các JDK được duy trì hiện nay. Nó hữu ích khi muốn chuyển một phương thức có sẵn thành callback ngắn gọn mà không viết lambda chỉ để gọi lại phương thức đó.
+In Java, the expression **`object::instanceMethod`** references an instance method on **a specific receiving object (*receiver*)**. This is a *bound instance method reference*, introduced in Java 8 and still standard syntax across currently maintained JDKs. It is useful when you want to turn an existing method into a concise callback without writing a lambda solely to call that method.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt `object::method` với `Type::instanceMethod`, `Type::staticMethod` và `Type::new`.
-- Chọn đúng target functional interface và đếm đúng số tham số: receiver **đã được cố định**, nên không xuất hiện trong tham số của hàm đích.
-- Giải thích chính xác **thời điểm đánh giá receiver**, thời điểm gọi phương thức, khác biệt với lambda và lúc xảy ra `NullPointerException`.
-- Hiểu object identity: method reference giữ đối tượng nhận đã chọn, trong khi **trạng thái có thể thay đổi** trên cùng đối tượng vẫn được quan sát lúc gọi.
-- Áp dụng vào `Supplier`, `Function`, `Consumer`, `Predicate` và callback thực tế; biết giới hạn về exceptions, overload, side effect và đồng thời.
-- Biên dịch, chạy chương trình độc lập và giải thích stdout theo từng dòng.
+- Distinguish `object::method` from `Type::instanceMethod`, `Type::staticMethod`, and `Type::new`.
+- Choose the right target functional interface and count parameters accurately: the receiver **is already fixed**, so it does not appear in the target function's parameters.
+- Explain accurately **when the receiver is evaluated**, when the method is called, how it differs from a lambda, and when a `NullPointerException` occurs.
+- Understand object identity: the method reference retains the chosen receiver object, while **mutable state** on that same object is still observed at invocation time.
+- Apply it to `Supplier`, `Function`, `Consumer`, `Predicate`, and real-world callbacks; understand limitations regarding exceptions, overloads, side effects, and concurrency.
+- Compile and run a standalone program and explain stdout line by line.
 
-Ví dụ dùng cú pháp và API đã có từ Java 8 nhưng được thực hành trên **JDK hiện đại còn nhận cập nhật**, theo chính sách của dự án. Khi cần kiểm tra tương thích nguồn và API Java 8, dùng `javac --release 8` nếu compiler đang dùng hỗ trợ tùy chọn này. Không cần cài một JDK cũ chỉ để học method reference.
+Examples use syntax and APIs available since Java 8, practiced on a **modern supported JDK** per project policy. When verifying Java 8 source and API compatibility, use `javac --release 8` if your compiler supports that flag. There is no need to install an old JDK just to learn method references.
 
-## 2. Định nghĩa và sơ đồ ánh xạ
+## 2. Definition and Mapping Diagram
 
-Ví dụ một đối tượng hiện có:
+Example with an existing object:
 
 ~~~java
 String prefix = "ID-";
@@ -25,20 +25,20 @@ java.util.function.Function<String, String> format = prefix::concat;
 System.out.println(format.apply("42"));  // ID-42
 ~~~
 
-Ở đây:
+Here:
 
-1. `prefix` là **receiver**, một `String` cụ thể chứa `"ID-"`.
-2. `concat(String suffix)` là **phương thức instance** được tham chiếu.
-3. Target type `Function<String,String>` có phương thức trừu tượng `String apply(String input)`.
-4. Khi gọi `format.apply("42")`, chương trình gọi tương đương `prefix.concat("42")` trên **receiver đã được gắn**.
+1. `prefix` is the **receiver**, a specific `String` containing `"ID-"`.
+2. `concat(String suffix)` is the referenced **instance method**.
+3. The target type `Function<String,String>` has abstract method `String apply(String input)`.
+4. When `format.apply("42")` is called, the program executes the equivalent of `prefix.concat("42")` on the **bound receiver**.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Tạo tham chiếu:       prefix::concat
+Create reference:     prefix::concat
                           |
                           v
-               lưu receiver = "ID-"
+               store receiver = "ID-"
                           |
                  Function<String,String>
                           |
@@ -48,20 +48,20 @@ Tạo tham chiếu:       prefix::concat
                         "ID-42"
 ~~~
 
-**Quan trọng:** Tạo method reference không có nghĩa phương thức `concat` đã được gọi. Việc **đánh giá biểu thức receiver** xảy ra ngay khi gặp `::`; việc **thực thi phương thức được tham chiếu** xảy ra sau, khi functional method (`apply`, `get`, `accept`,...) được gọi.
+**Important:** Creating a method reference does not mean the `concat` method has been called. **Evaluating the receiver expression** happens immediately when `::` is encountered; **executing the referenced method** happens later, when the functional method (`apply`, `get`, `accept`, etc.) is called.
 
-Method reference phải xuất hiện trong **ngữ cảnh có target type** là functional interface, hoặc ở nơi compiler có thể suy ra target type qua đối số phương thức, phép gán hay cast. `object::method` không tự chứa một kiểu hàm chung để có thể gán cho `Object` mà không có ngữ cảnh.
+A method reference must appear in a **context with a target type** that is a functional interface, or where the compiler can infer the target type through a method argument, assignment, or cast. `object::method` does not carry a general function type on its own that can be assigned to `Object` without context.
 
-## 3. Phân biệt bốn dạng method reference
+## 3. Distinguishing the Four Forms of Method References
 
-| Dạng | Ví dụ | Receiver được lấy ở đâu? | Một target type điển hình |
+| Form | Example | Where does the receiver come from? | A typical target type |
 | --- | --- | --- | --- |
-| Instance đã gắn đối tượng | `prefix::concat` | `prefix` được đánh giá khi tạo reference | `Function<String,String>` |
-| Instance chưa gắn đối tượng (*unbound*) | `String::concat` | Đối số đầu tiên của functional method | `BiFunction<String,String,String>` |
-| Static method | `Integer::parseInt` | Không có receiver instance | `Function<String,Integer>` |
-| Constructor | `StringBuilder::new` | Tạo đối tượng mới khi gọi | `Supplier<StringBuilder>` |
+| Bound instance | `prefix::concat` | `prefix` evaluated when creating the reference | `Function<String,String>` |
+| Unbound instance | `String::concat` | First argument of the functional method | `BiFunction<String,String,String>` |
+| Static method | `Integer::parseInt` | No receiver instance | `Function<String,Integer>` |
+| Constructor | `StringBuilder::new` | New object created upon invocation | `Supplier<StringBuilder>` |
 
-Ví dụ cùng phép nối chuỗi:
+Example with the same string concatenation:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -69,19 +69,19 @@ import java.util.function.Function;
 
 String prefix = "ID-";
 
-// Bound: receiver đã cố định, apply chỉ cần một đối số.
+// Bound: receiver is fixed, apply needs only one argument.
 Function<String, String> bound = prefix::concat;
 
-// Unbound: apply cần receiver và phần được nối.
+// Unbound: apply needs both the receiver and the appended string.
 BiFunction<String, String, String> unbound = String::concat;
 
 System.out.println(bound.apply("7"));          // ID-7
 System.out.println(unbound.apply("ID-", "7"));  // ID-7
 ~~~
 
-`String::concat` không có receiver cố định nên `BiFunction.apply(first, second)` lấy `first` làm receiver và `second` làm đối số của `concat`. Trong khi đó `prefix::concat` đã gắn receiver, chỉ cần đối số còn lại. **Đừng chuyển nguyên xi hai dạng rồi giữ nguyên functional interface**; arity và ý nghĩa tham số sẽ sai.
+`String::concat` has no fixed receiver, so `BiFunction.apply(first, second)` takes `first` as the receiver and `second` as the argument to `concat`. Meanwhile, `prefix::concat` already has a bound receiver and only needs the remaining argument. **Do not swap the two forms verbatim while keeping the same functional interface**; the arity and parameter meanings will be wrong.
 
-Một method reference bound cũng có thể nhắm tới phương thức **không nhận đối số**:
+A bound method reference can also target a method **taking no arguments**:
 
 ~~~java
 import java.util.function.Supplier;
@@ -90,14 +90,14 @@ Supplier<String> clean = message::trim;
 System.out.println("[" + clean.get() + "]"); // [Java]
 ~~~
 
-Vì `trim()` không có tham số nên target `Supplier<String>` cũng không nhận tham số. Đây là kỹ thuật gọn khi UI/callback cần một hành vi đọc giá trị trên đối tượng hiện có.
+Because `trim()` takes no parameters, the target `Supplier<String>` also takes no parameters. This is a clean technique when a UI or callback needs behavior that reads a value from an existing object.
 
-## 4. Quy tắc then chốt: receiver được đánh giá ngay và đúng một lần
+## 4. Key Rule: The Receiver Is Evaluated Immediately and Exactly Once
 
-Xét hai cách viết tưởng như tương đương:
+Consider two seemingly equivalent forms:
 
 ~~~java
-// Giả sử registry.current() trả về một đối tượng có method format(int).
+// Assume registry.current() returns an object with method format(int).
 java.util.function.IntFunction<String> bound =
     registry.current()::format;
 
@@ -105,67 +105,67 @@ java.util.function.IntFunction<String> lambda =
     number -> registry.current().format(number);
 ~~~
 
-**Bound reference:** `registry.current()` được chạy **ngay tại biểu thức tạo reference**, kết quả được giữ làm receiver. Khi gọi `bound.apply(n)` nhiều lần, **không gọi lại `registry.current()`** chỉ để lấy receiver.
+**Bound reference:** `registry.current()` runs **immediately at the reference-creation expression**, and the result is retained as the receiver. Calling `bound.apply(n)` multiple times **does not call `registry.current()` again** just to obtain the receiver.
 
-**Lambda:** thân `number -> ...` chưa chạy lúc tạo lambda. Mỗi lần gọi `lambda.apply(n)` sẽ đánh giá `registry.current()` lại trong thân lambda. Nếu registry đã trỏ sang đối tượng khác, lambda có thể sử dụng đối tượng mới.
+**Lambda:** the body `number -> ...` does not run when the lambda is created. Each call to `lambda.apply(n)` re-evaluates `registry.current()` inside the lambda body. If the registry has switched to pointing to a different object, the lambda can use the new object.
 
-Sự khác biệt có thể quan sát được nếu `registry.current()` ghi log, đếm số lần truy vấn, đọc configuration hiện hành hoặc thay đổi giá trị trả về. Trong code production, chỉ dùng bound reference nếu **cố định receiver tại thời điểm đăng ký callback** đúng với yêu cầu nghiệp vụ.
+The difference is observable if `registry.current()` logs, increments a query counter, reads active configuration, or changes its return value. In production code, only use a bound reference if **fixing the receiver at callback registration time** matches the business requirement.
 
-### Đừng nhầm "cố định đối tượng" với "đóng băng dữ liệu"
+### Do Not Confuse "Fixing the Object" with "Freezing Data"
 
-Nếu receiver là một object mutable, `receiver::method` lưu **tham chiếu tới object**, không sao chép mọi field của nó. Khi field thay đổi trên **chính object ấy**, lời gọi method reference sau này nhìn thấy trạng thái mới theo các quy tắc Java Memory Model và bảo đảm đồng bộ thực tế.
+If the receiver is a mutable object, `receiver::method` stores **a reference to the object**, without copying all of its fields. When fields change on **that exact object**, subsequent invocations of the method reference see the new state according to Java Memory Model rules and actual synchronization guarantees.
 
-Ngược lại, nếu biến `receiver` hoặc registry được gán để trỏ sang **một object khác**, bound reference vẫn gắn với object cũ. Đây là mô hình "giữ danh tính, đọc state khi gọi", không phải snapshot bất biến.
+Conversely, if the `receiver` variable or registry is reassigned to point to **a different object**, the bound reference remains attached to the old object. This is a "retain identity, read state at call time" model, not an immutable snapshot.
 
-### Lambda nào gần giống bound reference hơn?
+### Which Lambda Is Closer to a Bound Reference?
 
 ~~~java
-// Trong một method:
+// Inside a method:
 Formatter saved = registry.current();
 java.util.function.IntFunction<String> callback =
     number -> saved.format(number);
 ~~~
 
-Cách này cũng gọi `registry.current()` một lần và capture tham chiếu `saved` (phải final/effectively final). Nó gần tương đương về **đối tượng nhận** với `registry.current()::format` khi receiver không null, nhưng **vẫn khác về thời điểm lỗi null**: `saved.format(number)` nằm trong thân lambda, còn bound reference kiểm tra receiver lúc tạo.
+This approach also calls `registry.current()` once and captures the reference `saved` (which must be final/effectively final). It is closely equivalent in terms of **receiving object** to `registry.current()::format` when the receiver is non-null, yet **still differs in null-error timing**: `saved.format(number)` resides inside the lambda body, whereas a bound reference checks the receiver upon creation.
 
-## 5. Null receiver: thời điểm phát sinh ngoại lệ khác nhau
+## 5. Null Receiver: Exceptions Arise at Different Times
 
-Đây là quy tắc đặc biệt dễ gây lỗi khi đổi lambda sang method reference:
+This rule is especially error-prone when converting a lambda to a method reference:
 
 ~~~java
 import java.util.function.Supplier;
 
 String absent = null;
 
-// Bound reference: NPE NGAY khi đánh giá biểu thức.
+// Bound reference: NPE IMMEDIATELY when evaluating the expression.
 // Supplier<String> wrong = absent::trim;
 
-// Lambda: tạo được vì thân chưa chạy.
+// Lambda: created successfully because the body has not run yet.
 Supplier<String> later = () -> absent.trim();
 
-// later.get() mới ném NullPointerException.
+// Calling later.get() is what throws NullPointerException.
 ~~~
 
-Nếu biểu thức nằm bên trái `::` là một expression name hoặc primary cho method reference bound và giá trị đánh giá là `null`, Java ném `NullPointerException` **ngay khi tạo method reference**. Lambda tương ứng có thể chỉ ném khi callback được gọi.
+If the expression to the left of `::` is an expression name or primary for a bound method reference and evaluates to `null`, Java throws `NullPointerException` **immediately upon creating the method reference**. The corresponding lambda might throw only when the callback is invoked.
 
-Điều đó quan trọng trong quá trình đăng ký handler, cấu hình công việc định kỳ hoặc truyền callback: đổi `() -> service.send()` thành `service::send` có thể đẩy lỗi `null` từ **lúc thực hiện tác vụ** sang **lúc đăng ký tác vụ**. Thời điểm thất bại và nơi bắt lỗi có thể thay đổi.
+This matters when registering handlers, configuring scheduled tasks, or passing callbacks: changing `() -> service.send()` to `service::send` can shift a `null` failure from **task execution time** to **task registration time**. When the failure happens and where it is caught can change.
 
-Nếu receiver có thể vắng mặt, hãy xử lý có chủ đích:
+If a receiver might be absent, handle it deliberately:
 
 ~~~java
 import java.util.Objects;
 import java.util.function.Supplier;
 
-// Với một String name có thể null:
+// Given a String name that could be null:
 String nonNull = Objects.requireNonNull(name, "name");
 Supplier<String> supplier = nonNull::trim;
 ~~~
 
-Ví dụ trên là **trích đoạn trong method** và yêu cầu biến `name` đã tồn tại. `Objects.requireNonNull` diễn đạt rõ ràng điều kiện bắt buộc. Nếu vắng mặt là trạng thái nghiệp vụ hợp lệ, thiết kế callback có kết quả vắng mặt hoặc giá trị fallback được quy định thay vì che lỗi tự động.
+The example above is an **excerpt inside a method** and requires `name` to already exist. `Objects.requireNonNull` clearly states the precondition. If absence is a valid business state, design the callback with an absent result or a specified fallback value instead of masking errors automatically.
 
-## 6. Ví dụ chạy độc lập trên JDK được duy trì
+## 6. Standalone Runnable Example on a Maintained JDK
 
-Tạo file **`BoundMethodReferenceDemo.java`** với encoding UTF-8:
+Create **`BoundMethodReferenceDemo.java`** with UTF-8 encoding:
 
 ~~~java
 import java.util.function.Consumer;
@@ -207,10 +207,10 @@ public class BoundMethodReferenceDemo {
         Formatter second = new Formatter("B=");
         Registry registry = new Registry(first);
 
-        // active() được gọi ngay một lần.
+        // active() is called once immediately.
         IntFunction<String> bound = registry.active()::format;
 
-        // active() chỉ chạy khi lambda được gọi.
+        // active() only runs when the lambda is called.
         IntFunction<String> deferred =
             value -> registry.active().format(value);
 
@@ -221,7 +221,7 @@ public class BoundMethodReferenceDemo {
         System.out.println("lambda 7: " + deferred.apply(7));
         System.out.println("lookups after calls: " + registry.lookups);
 
-        // Bound vẫn chọn first, nhưng nhìn thấy state mới trên first.
+        // Bound still targets first, yet sees new state on first.
         first.prefix = "A*=";
         System.out.println("bound after state: " + bound.apply(9));
         System.out.println("calls first/second: "
@@ -241,7 +241,7 @@ public class BoundMethodReferenceDemo {
 
         Formatter missing = null;
         try {
-            // Lỗi xuất hiện trước khi callback có cơ hội được gọi.
+            // Failure occurs before the callback has a chance to be called.
             IntFunction<String> impossible = missing::format;
             System.out.println(impossible.apply(1));
         } catch (NullPointerException expected) {
@@ -259,16 +259,16 @@ public class BoundMethodReferenceDemo {
 }
 ~~~
 
-**Biên dịch và chạy** trong thư mục chứa file, trên JDK hiện đại có hỗ trợ target 8:
+**Compile and run** in the directory containing the file, on a modern JDK supporting target 8:
 
 ~~~text
 javac --release 8 -encoding UTF-8 BoundMethodReferenceDemo.java
 java BoundMethodReferenceDemo
 ~~~
 
-Nếu dự án chỉ nhắm tới bản JDK runtime đang triển khai, dùng toolchain và `--release` đúng theo hợp đồng dự án, không buộc mọi ứng dụng mới phải xuất bytecode Java 8.
+If your project exclusively targets the deployed JDK runtime, use the toolchain and `--release` matching your project contract, rather than forcing every new application to emit Java 8 bytecode.
 
-**Stdout kỳ vọng, đúng 12 dòng:**
+**Expected stdout, exact 12 lines:**
 
 ~~~text
 lookups after bind: 1
@@ -285,23 +285,23 @@ lambda created: yes
 lambda null: invocation
 ~~~
 
-### Giải thích kết quả
+### Output Explanation
 
-1. `registry.active()::format` gọi `active()` ngay: `lookups=1` và receiver cố định là `first`. Bản thân `format` chưa được gọi.
-2. Thay `registry.current` bằng `second` không đổi receiver của `bound`: `bound.apply(7)` vẫn gọi `first.format(7)` và in `A=7`.
-3. `deferred.apply(7)` thực thi thân lambda, gọi `registry.active()` lần nữa, nhận `second` và in `B=7`; `lookups=2`.
-4. Khi sửa `first.prefix` thành `"A*="`, bound reference vẫn dùng `first` nhưng method đọc field mới nên trả `A*=9`. `first.format` đã chạy hai lần, `second.format` một lần.
-5. `sample::trim` cố định receiver chứa `"  Java  "`; `String::trim` chưa gắn receiver và nhận chuỗi qua `Function.apply`. Cả hai bỏ khoảng trắng đầu/cuối.
-6. `builder::append` phù hợp `Consumer<String>`: mặc dù `StringBuilder.append(String)` trả `StringBuilder`, target `Consumer.accept` trả `void` nên giá trị trả về không được dùng; việc thêm chuỗi vẫn diễn ra trên **cùng builder**.
-7. `missing::format` ném `NullPointerException` khi tạo method reference. `value -> missing.format(value)` được tạo thành công; NPE chỉ xuất hiện khi gọi `apply`.
+1. `registry.active()::format` calls `active()` immediately: `lookups=1` and the fixed receiver is `first`. `format` itself has not been called yet.
+2. Changing `registry.current` to `second` does not alter `bound`'s receiver: `bound.apply(7)` still invokes `first.format(7)` and prints `A=7`.
+3. `deferred.apply(7)` executes the lambda body, calls `registry.active()` again, receives `second`, and prints `B=7`; `lookups=2`.
+4. When modifying `first.prefix` to `"A*="`, the bound reference still uses `first`, yet the method reads the new field and returns `A*=9`. `first.format` has executed twice, `second.format` once.
+5. `sample::trim` fixes the receiver containing `"  Java  "`; `String::trim` has no bound receiver and receives a string via `Function.apply`. Both strip leading/trailing whitespace.
+6. `builder::append` matches `Consumer<String>`: although `StringBuilder.append(String)` returns `StringBuilder`, the target `Consumer.accept` returns `void` so the return value is unused; the append still occurs on **the same builder**.
+7. `missing::format` throws `NullPointerException` when creating the method reference. `value -> missing.format(value)` is created successfully; NPE occurs only when `apply` is called.
 
-Ví dụ minh họa rõ **lúc gắn receiver**, **lúc chạy method**, **object identity** và **hành vi khi null**; không cần đoán bằng cách kiểm tra bytecode do compiler sinh ra.
+The example clearly illustrates **when the receiver is bound**, **when the method runs**, **object identity**, and **null behavior**, without needing to guess by inspecting compiler-generated bytecode.
 
-## 7. Chọn đúng functional interface cho bound method
+## 7. Choosing the Right Functional Interface for a Bound Method
 
-Phương thức instance và target interface phải tương thích về **số tham số còn lại**, kiểu tham số, kiểu trả về và checked exceptions. Với bound reference, **không đưa receiver vào danh sách tham số target** vì receiver đã được gắn.
+The instance method and target interface must be compatible in **remaining parameter count**, parameter types, return type, and checked exceptions. With a bound reference, **do not include the receiver in the target parameter list** because the receiver is already bound.
 
-| Method của receiver | Bound reference | Target phù hợp | Cách gọi |
+| Receiver method | Bound reference | Matching target | How to invoke |
 | --- | --- | --- | --- |
 | `String trim()` | `text::trim` | `Supplier<String>` | `get()` |
 | `String concat(String value)` | `prefix::concat` | `Function<String,String>` | `apply(value)` |
@@ -310,34 +310,34 @@ Phương thức instance và target interface phải tương thích về **số 
 | `void log(String message)` | `logger::log` | `Consumer<String>` | `accept(message)` |
 | `int compare(String a,String b)` | `comparator::compare` | `Comparator<String>` | `compare(a,b)` |
 
-`logger` trong bảng đại diện object do ứng dụng định nghĩa có `log(String)`; không mặc định là API của một thư viện cụ thể. `comparator::compare` có hai tham số dù receiver đã gắn, vì method `compare(a,b)` thật sự nhận hai đối số.
+`logger` in the table represents an application-defined object having `log(String)`; do not assume it is a specific library's API. `comparator::compare` takes two parameters even though the receiver is bound, because `compare(a,b)` actually takes two arguments.
 
-### Method trả giá trị có thể thích nghi với callback void
+### A Value-Returning Method Can Adapt to a `void` Callback
 
-`Consumer<String> append = builder::append;` trong mục 6 hợp lệ mặc dù `append` trả object. Đây là **void-compatible method reference**: giá trị trả về bị bỏ qua khi target SAM trả `void`. Chiều ngược lại không tương đương: một method `void print(String)` không thể gán cho `Function<String,String>` vì `apply` bắt buộc trả `String`.
+`Consumer<String> append = builder::append;` in Section 6 is valid even though `append` returns an object. This is a **void-compatible method reference**: the return value is ignored when the target SAM returns `void`. The reverse is not equivalent: a `void print(String)` method cannot be assigned to `Function<String,String>` because `apply` must return a `String`.
 
-### Một số lỗi kiểu thường gặp
+### Common Type Errors
 
 ~~~java
 String prefix = "ID-";
 
-// ĐÚNG: receiver đã gắn, một input String.
+// VALID: receiver is bound, one String input.
 java.util.function.Function<String, String> f = prefix::concat;
 
-// SAI: BiFunction yêu cầu hai input, trong khi bound concat chỉ cần một.
+// INVALID: BiFunction requires two inputs, while bound concat needs only one.
 // java.util.function.BiFunction<String, String, String> wrong = prefix::concat;
 
-// ĐÚNG: dạng unbound cần receiver String như đối số đầu tiên.
+// VALID: unbound form needs the String receiver as its first argument.
 java.util.function.BiFunction<String, String, String> g = String::concat;
 ~~~
 
-Lỗi được đánh dấu `SAI` ở đây là **minh họa không biên dịch**, được comment để có thể đặt cạnh mã đúng.
+The error marked `INVALID` here is a **non-compiling illustration**, commented out so it can sit alongside valid code.
 
-## 8. Bound method reference không phải cú pháp curry tự động
+## 8. A Bound Method Reference Is Not Automatic Currying Syntax
 
-Có thể dễ nhầm `object::method` với *partial application* chung cho mọi tham số. Thực tế, cú pháp này **chỉ cố định receiver instance**, không tự chọn trước một tham số bất kỳ của method.
+It is easy to confuse `object::method` with general *partial application* for arbitrary parameters. In reality, this syntax **only fixes the receiver instance**; it does not pre-select an arbitrary parameter of the method.
 
-Nếu có:
+Given:
 
 ~~~java
 class TicketService {
@@ -347,25 +347,25 @@ class TicketService {
 }
 ~~~
 
-`service::eligible` vẫn yêu cầu **cả hai tham số của method**:
+`service::eligible` still requires **both parameters of the method**:
 
 ~~~java
-// Trong một phương thức:
+// Inside a method:
 TicketService service = new TicketService();
 
 java.util.function.BiPredicate<String, Integer> both =
     service::eligible;
 
-// Cố định thêm threshold=5 thì cần lambda:
+// Fixing threshold=5 additionally requires a lambda:
 java.util.function.Predicate<String> minFive =
     code -> service.eligible(code, 5);
 ~~~
 
-`service::eligible` gắn `service` nhưng **không gắn sẵn `threshold`**. Khi cần cố định bất kỳ tham số nghiệp vụ nào khác, lambda là cách diễn đạt trực tiếp và rõ ràng. Không cố tạo nhiều tầng method reference nếu làm code khó đọc.
+`service::eligible` binds `service` but **does not pre-bind `threshold`**. When you need to fix any other business parameter, a lambda is the direct and clear expression. Avoid creating multiple layers of method references if doing so makes the code harder to read.
 
-## 9. Tích hợp trong ứng dụng hiện đại
+## 9. Integration in Modern Applications
 
-### Callback của đối tượng dịch vụ
+### Service Object Callbacks
 
 ~~~java
 import java.util.List;
@@ -377,22 +377,22 @@ class NotificationSink {
     }
 }
 
-// Trong một phương thức:
+// Inside a method:
 NotificationSink sink = new NotificationSink();
 Consumer<String> consumer = sink::emit;
 List<String> messages = java.util.Arrays.asList("A", "B");
 messages.forEach(consumer);
 ~~~
 
-`sink::emit` bảo đảm các lần callback gọi trên cùng `sink`. Đây là trích đoạn cho việc đăng ký callback; ví dụ thật nên quy định rõ vòng đời của `sink`, các lỗi có thể phát sinh và liệu callback được chạy đồng thời hay không. Một callback bound có thể giữ object được tham chiếu **còn reachable**; tránh giữ lâu các resource lẽ ra phải được giải phóng.
+`sink::emit` ensures every callback invocation runs on the same `sink`. This is an excerpt for callback registration; a real example should clearly specify `sink`'s lifecycle, potential exceptions, and whether callbacks execute concurrently. A bound callback can keep the referenced object **reachable**; avoid holding onto resources that ought to be released.
 
-### Bộ định dạng hoặc comparator đã cấu hình
+### Pre-Configured Formatters or Comparators
 
-Nếu đối tượng `formatter` hoặc `comparator` có cấu hình bất biến, tham chiếu `formatter::format` hoặc `comparator::compare` thể hiện rõ việc dùng một cấu hình đã chọn trước. Nếu cấu hình của receiver mutable và đang được chia sẻ giữa thread, bản thân method reference không cung cấp đồng bộ hay snapshot.
+If a `formatter` or `comparator` object has immutable configuration, `formatter::format` or `comparator::compare` clearly indicates using a pre-selected configuration. If the receiver's configuration is mutable and shared across threads, the method reference itself provides neither synchronization nor a snapshot.
 
-Với nhu cầu độ chính xác ngôn ngữ/locale, đừng dùng `String::toLowerCase` không có locale như một phép chuẩn hóa toàn cục để so sánh nghiệp vụ. Nếu thực sự cần xử lý locale, dùng API locale/collation có tham số rõ ràng và kiểm thử dữ liệu quốc tế; lựa chọn này là **ngoài phạm vi** cơ chế bound reference.
+When language/locale precision is required, do not use locale-less `String::toLowerCase` as a global normalization for business comparisons. If locale handling is truly needed, use a locale/collation API with explicit parameters and test internationalized data; that choice is **outside the scope** of the bound reference mechanism.
 
-### Stream và đánh giá lười
+### Streams and Lazy Evaluation
 
 ~~~java
 String prefix = "CODE-";
@@ -405,13 +405,13 @@ java.util.List<String> result =
 // result = ["CODE-1", "CODE-2"]
 ~~~
 
-`prefix::concat` được đánh giá khi tạo `addPrefix`; phương thức `concat` được gọi khi pipeline của Stream được chạy bởi terminal operation `collect`. Đừng nhầm **đánh giá receiver** với việc Stream thực thi pipeline, đặc biệt khi receiver có side effect lúc được tìm qua một lời gọi method.
+`prefix::concat` is evaluated when creating `addPrefix`; the `concat` method is invoked when the Stream pipeline is run by the terminal operation `collect`. Do not confuse **receiver evaluation** with Stream pipeline execution, especially when finding the receiver via a method call has side effects.
 
-## 10. Overload, dynamic dispatch và ngoại lệ
+## 10. Overloads, Dynamic Dispatch, and Exceptions
 
-### Overload được chọn dựa vào target type
+### Overloads Are Selected Based on Target Type
 
-Nếu receiver có nhiều method cùng tên:
+If the receiver has multiple methods with the same name:
 
 ~~~java
 class Writer {
@@ -425,22 +425,22 @@ class Writer {
 }
 ~~~
 
-Compiler dùng target functional interface để tìm method phù hợp:
+The compiler uses the target functional interface to find the matching method:
 
 ~~~java
-// Trong một phương thức:
+// Inside a method:
 Writer writer = new Writer();
 java.util.function.Consumer<String> stringWriter = writer::write;
 java.util.function.IntConsumer intWriter = writer::write;
 ~~~
 
-Hai reference cùng gắn receiver `writer` nhưng có chữ ký target khác nhau. Nếu overload gây mơ hồ, viết lambda có kiểu rõ ràng hoặc cast target khi hợp lý. Đừng đoán method được chọn chỉ từ tên sau dấu `::`.
+Both references bind the receiver `writer` yet have different target signatures. If overloads cause ambiguity, write an explicitly typed lambda or cast the target when appropriate. Do not guess the selected method solely from the name after `::`.
 
-### Receiver cố định không có nghĩa phương thức bị "đóng băng"
+### A Fixed Receiver Does Not Mean the Method Is "Frozen"
 
-Bound method reference gắn **một object**. Nếu method là virtual và object thuộc subclass override method đó, quy tắc **dynamic dispatch** Java vẫn áp dụng. `object::method` không tự biến method thành static hay đóng băng nội dung triển khai. Nếu object có field mutable, phương thức vẫn đọc field theo các quy tắc thông thường.
+A bound method reference binds **an object**. If the method is virtual and the object belongs to a subclass overriding that method, Java's **dynamic dispatch** rules still apply. `object::method` does not turn the method into a static method or freeze its implementation body. If the object has mutable fields, the method still reads those fields according to normal rules.
 
-### Checked exception phải khớp hợp đồng
+### Checked Exceptions Must Match the Contract
 
 ~~~java
 import java.io.IOException;
@@ -452,14 +452,14 @@ class FileReaderService {
     }
 }
 
-// Trong một phương thức:
+// Inside a method:
 FileReaderService service = new FileReaderService();
 
-// LỖI: Supplier.get() không khai báo throws IOException.
+// ERROR: Supplier.get() does not declare throws IOException.
 // Supplier<String> wrong = service::read;
 ~~~
 
-Để giữ hợp đồng checked exception, định nghĩa một functional interface thích hợp:
+To preserve the checked exception contract, define an appropriate functional interface:
 
 ~~~java
 @FunctionalInterface
@@ -467,63 +467,63 @@ interface CheckedSupplier<T> {
     T get() throws java.io.IOException;
 }
 
-// Trong một phương thức:
+// Inside a method:
 FileReaderService service = new FileReaderService();
 CheckedSupplier<String> allowed = service::read;
 ~~~
 
-Khi gọi `allowed.get()`, caller phải catch `IOException` hoặc khai báo `throws IOException`. Không dùng "sneaky throw" hay nuốt lỗi chỉ để ép reference phù hợp `Supplier`; hãy chọn một adapter có xử lý lỗi rõ ràng nếu API thư viện buộc dùng `Supplier`.
+When calling `allowed.get()`, the caller must catch `IOException` or declare `throws IOException`. Do not use "sneaky throws" or swallow errors just to force a reference to fit `Supplier`; choose an adapter with explicit error handling if a library API requires `Supplier`.
 
-## 11. Vòng đời, thread safety và độ tin cậy
+## 11. Lifecycle, Thread Safety, and Reliability
 
-1. **Receiver được giữ tham chiếu:** Callback `service::send` giữ object `service` làm receiver. Nếu callback tồn tại lâu hơn service, cần thiết kế vòng đời đăng ký/hủy để không giữ resource ngoài ý muốn.
-2. **Không có đảm bảo thread-safe tự động:** Nhiều thread cùng gọi `builder::append` trên một `StringBuilder` là không an toàn nếu không quản lý truy cập. Method reference không thay thế đồng bộ hoặc cấu trúc thread-safe.
-3. **Thời điểm lỗi null là một phần hành vi:** `nullableService::send` thất bại ngay tại chỗ tạo; lambda tương đương có thể thất bại lúc xử lý sau này. Điều này ảnh hưởng vị trí test và xử lý lỗi.
-4. **Đừng dựa vào identity của chính callback:** Java không bảo đảm mỗi lần đánh giá method reference đều tạo một object mới, cũng không bảo đảm hai reference bằng nhau theo `==`. Nếu cần hủy listener bằng cùng reference, lưu biến callback đã đăng ký rồi dùng chính biến đó.
-5. **Không tự động snapshot trạng thái:** Thay field trên receiver không đổi reference nhưng có thể đổi output. Muốn hành vi bất biến, thiết kế receiver immutable hoặc chụp dữ liệu một cách có chủ đích.
-6. **Tránh side effect trong method dùng làm predicate/mapper:** Khi dùng trong Stream hoặc luồng xử lý song song, method side-effectful có thể khiến kết quả khó dự đoán. Đặt side effect ở đúng ranh giới và kiểm thử.
-7. **Làm rõ ownership và khả năng hủy:** Callback gắn với UI component, connection, subscription hoặc task cần kế hoạch giải phóng và hủy theo API tương ứng; giữ method reference trong registry lâu dài có thể kéo dài vòng đời receiver.
-8. **Đo hiệu năng trước khi tối ưu:** Chọn lambda/method reference theo semantics và khả năng đọc. Đừng giả định method reference luôn ít cấp phát hơn hoặc nhanh hơn lambda, vì JVM có quyền tối ưu hai dạng.
+1. **Receiver reference is retained:** A `service::send` callback holds the `service` object as its receiver. If the callback outlives the service, design a registration/deregistration lifecycle so resources are not retained unintentionally.
+2. **No automatic thread-safety guarantees:** Multiple threads calling `builder::append` concurrently on a single `StringBuilder` is unsafe without access control. A method reference does not replace synchronization or thread-safe structures.
+3. **Null error timing is part of behavior:** `nullableService::send` fails immediately at creation time; an equivalent lambda might fail later during processing. This affects test placement and error handling.
+4. **Do not rely on the callback's own identity:** Java does not guarantee that evaluating a method reference twice creates a new object each time, nor that two references are equal under `==`. If you need to unregister a listener using the same reference, store the registered callback variable and use that exact variable.
+5. **No automatic state snapshots:** Mutating fields on the receiver does not change the reference yet can change the output. For immutable behavior, design an immutable receiver or explicitly capture a data snapshot.
+6. **Avoid side effects in methods used as predicates/mappers:** When used in Streams or parallel pipelines, side-effectful methods can make results unpredictable. Place side effects at proper boundaries and test them.
+7. **Clarify ownership and cancellation:** Callbacks bound to UI components, connections, subscriptions, or tasks need a release and cancellation plan per the corresponding API; keeping method references in a long-lived registry can extend receiver lifetimes.
+8. **Measure performance before optimizing:** Choose between lambdas and method references based on semantics and readability. Do not assume a method reference always allocates less or runs faster than a lambda, as the JVM is free to optimize both forms.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and How to Fix Them
 
-| Tình huống | Nguyên nhân | Cách sửa |
+| Situation | Cause | Fix |
 | --- | --- | --- |
-| Compiler báo functional target không hợp | Đếm sai đối số vì quên receiver đã gắn | Đọc chữ ký method và SAM; chọn `Function` hay `BiFunction` phù hợp |
-| `NullPointerException` ngay khi đăng ký callback | Biểu thức bên trái `::` trả null | Kiểm tra/khởi tạo receiver trước; dùng chính sách null có chủ đích |
-| Callback vẫn gọi service cũ | Bound reference giữ receiver đã chọn khi tạo | Dùng lambda tra cứu service lúc gọi nếu nghiệp vụ yêu cầu cập nhật |
-| Callback nhìn thấy state mới khó hiểu | Object cũ vẫn mutable | Dùng receiver immutable hoặc đồng bộ state đúng cách |
-| `incompatible thrown types` | Method ném checked exception không được SAM cho phép | Dùng target SAM khai báo `throws` hoặc adapter xử lý |
-| Method overload không rõ | Target type không đủ phân biệt overload | Chỉ rõ kiểu tham số hoặc dùng lambda/cast minh bạch |
-| Mất thứ tự/side effect khi dùng Stream | Hiểu nhầm receiver binding với lazy evaluation của pipeline | Tách thời điểm tạo reference khỏi thời điểm terminal operation chạy |
-| Không gỡ được listener | Tạo lại một reference khác và giả định `==` cùng object | Giữ đúng instance callback dùng lúc đăng ký |
-| Race condition trên mutable receiver | Nhiều callback cùng sửa receiver | Đồng bộ truy cập hoặc chọn thiết kế thread-safe |
+| Compiler reports incompatible functional target | Miscounted arguments by forgetting the bound receiver | Read method and SAM signatures; pick `Function` or `BiFunction` appropriately |
+| `NullPointerException` right when registering callback | Expression on the left of `::` returns null | Validate/initialize receiver beforehand; use an intentional null policy |
+| Callback keeps calling the old service | Bound reference retained the receiver selected at creation | Use a lambda to look up the service at invocation time if business logic requires updates |
+| Callback sees confusing new state | The old object is still mutable | Use an immutable receiver or synchronize state properly |
+| `incompatible thrown types` | Method throws a checked exception not allowed by the SAM | Use a target SAM declaring `throws` or a handling adapter |
+| Ambiguous method overload | Target type is insufficient to distinguish overloads | Specify parameter types or use a transparent lambda/cast |
+| Lost ordering/side effects with Stream | Confusing receiver binding with lazy pipeline evaluation | Separate reference creation time from terminal operation execution time |
+| Unable to remove listener | Recreating another reference and assuming `==` is the same object | Keep the exact callback instance used during registration |
+| Race condition on mutable receiver | Multiple callbacks mutating the receiver concurrently | Synchronize access or choose a thread-safe design |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1 — Đếm lần gọi receiver:** Viết class `Registry` có `lookup()` tăng một biến đếm. Tạo `Function<String,String> f = registry.lookup()::format;` và `Function<String,String> g = s -> registry.lookup().format(s);`. Gọi mỗi callback ba lần. Dự đoán số lần `lookup`: **1** do bound, **3** do lambda (tổng **4**), nếu không có thao tác nào khác.
+**Exercise 1 — Counting receiver lookups:** Write a `Registry` class whose `lookup()` increments a counter. Create `Function<String,String> f = registry.lookup()::format;` and `Function<String,String> g = s -> registry.lookup().format(s);`. Invoke each callback three times. Predict the `lookup` count: **1** from bound, **3** from lambda (total **4**), assuming no other calls.
 
-**Bài 2 — Đổi instance:** Tạo hai formatter lần lượt có prefix `"OLD-"` và `"NEW-"`; gắn `old::format` rồi đổi registry thành `new`. Dự đoán bound vẫn dùng formatter cũ, còn lambda gọi registry mỗi lần có thể dùng formatter mới.
+**Exercise 2 — Swapping instances:** Create two formatters with prefixes `"OLD-"` and `"NEW-"`; bind `old::format`, then switch the registry to `new`. Predict that the bound reference still uses the old formatter, whereas the lambda querying the registry each time can use the new formatter.
 
-**Bài 3 — Null timing:** Với `String absent = null`, so sánh `Supplier<String> a = absent::trim;` và `Supplier<String> b = () -> absent.trim();`. Xác định chính xác dòng nào gây lỗi tại lúc tạo callback và dòng nào gây lỗi lúc gọi `get()`.
+**Exercise 3 — Null timing:** Given `String absent = null`, compare `Supplier<String> a = absent::trim;` and `Supplier<String> b = () -> absent.trim();`. Identify the exact line that fails at callback creation time and the line that fails when `get()` is called.
 
-**Bài 4 — Bound và unbound:** Viết `Function<String,String> bound = "P-"::concat;` và `BiFunction<String,String,String> unbound = String::concat;`. Kiểm tra `bound.apply("1")` và `unbound.apply("P-","1")` đều trả `"P-1"`; giải thích vì sao số đối số khác nhau.
+**Exercise 4 — Bound vs. unbound:** Write `Function<String,String> bound = "P-"::concat;` and `BiFunction<String,String,String> unbound = String::concat;`. Verify that `bound.apply("1")` and `unbound.apply("P-","1")` both return `"P-1"`; explain why the argument counts differ.
 
-**Bài 5 — Thay state receiver:** Viết một class có field `suffix` và method `decorate(String)`. Sau khi gắn `formatter::decorate`, đổi `suffix` trên đúng formatter; dự đoán callback phản ánh dữ liệu mới nhưng vẫn dùng cùng object.
+**Exercise 5 — Mutating receiver state:** Write a class with a `suffix` field and a `decorate(String)` method. After binding `formatter::decorate`, change `suffix` on the same formatter; predict that the callback reflects the new data while still using the same object.
 
-**Bài 6 — Consumer trả void:** Gắn `StringBuilder::append` theo dạng có receiver `builder::append` vào `Consumer<String>`. Giải thích vì sao `accept` hợp lệ dù `append` trả `StringBuilder`; chạy hai lần và đối chiếu nội dung builder.
+**Exercise 6 — Void-returning Consumer:** Bind `StringBuilder::append` as a bound reference `builder::append` to `Consumer<String>`. Explain why `accept` is valid even though `append` returns `StringBuilder`; run it twice and verify the builder contents.
 
-**Bài 7 — Exception contract:** Viết method `String load() throws IOException` trên một object. Thử gán `object::load` cho `Supplier<String>` và `CheckedSupplier<String>`. Giải thích chỉ target thứ hai hợp lệ khi checked exception có thể thoát ra.
+**Exercise 7 — Exception contract:** Write a method `String load() throws IOException` on an object. Try assigning `object::load` to `Supplier<String>` and `CheckedSupplier<String>`. Explain why only the second target is valid when checked exceptions can escape.
 
-**Bài 8 — Callback ownership:** Trong một API listener có `addListener`/`removeListener`, đăng ký bằng một biến `Consumer<Event> listener = handler::handle;` rồi gỡ bằng đúng biến đó. So sánh với việc viết lại `handler::handle` tại chỗ và giải thích tại sao không nên dựa vào identity của expression mới.
+**Exercise 8 — Callback ownership:** In a listener API with `addListener`/`removeListener`, register using a variable `Consumer<Event> listener = handler::handle;` and unregister using that exact variable. Compare with rewriting `handler::handle` inline and explain why you should not rely on the identity of a new expression.
 
-**Đạt yêu cầu khi** bạn giải thích được receiver nào đã gắn và lúc nào, phân biệt thời điểm lỗi null, áp dụng đúng functional interface, chạy chương trình ở mục 6 khớp output, và chọn bound reference hay lambda theo đúng yêu cầu vòng đời/định tuyến của ứng dụng.
+**You have met the objectives when** you can explain which receiver was bound and when, distinguish null error timing, apply the right functional interface, run the program in Section 6 matching the output, and choose between a bound reference and a lambda based on the application's lifecycle and routing requirements.
 
-## 14. Tài liệu chính thức để đối chiếu
+## 14. Official References
 
-- Java Language Specification `15.13 Method Reference Expressions, đặc biệt `15.13.3 Run-Time Evaluation: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13.3
-- Java Language Specification `15.27 Lambda Expressions (đối chiếu quy tắc lambda): https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27
+- Java Language Specification §15.13 Method Reference Expressions, especially §15.13.3 Run-Time Evaluation: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13.3
+- Java Language Specification §15.27 Lambda Expressions (comparing lambda rules): https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27
 - Java SE API `java.util.function`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html
-- Tài liệu `IntFunction`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/IntFunction.html
+- `IntFunction` Documentation: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/IntFunction.html
 
-**Ghi nhớ:** `object::method` giữ **đối tượng nhận cụ thể được đánh giá ngay**, còn việc gọi method vẫn xảy ra khi functional callback được thực thi. Hai thời điểm khác nhau này là chìa khóa để hiểu null, state, registry, vòng đời và refactor an toàn trên Java hiện đại.
+**Takeaway:** `object::method` holds **a specific receiving object evaluated immediately**, while the method invocation itself still occurs when the functional callback is executed. These two distinct points in time are the key to understanding nulls, state, registries, lifecycles, and safe refactoring in modern Java.

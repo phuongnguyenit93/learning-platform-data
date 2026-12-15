@@ -1,8 +1,8 @@
-# ResultSet và ánh xạ dữ liệu sang mô hình Java
+# ResultSet and mapping data to Java models
 
-Trong Java 27, **JDBC** vẫn là API chuẩn để một ứng dụng Java làm việc với cơ sở dữ liệu quan hệ thông qua driver phù hợp. Sau khi thực thi một truy vấn SQL bằng `PreparedStatement`, ứng dụng thường nhận một `ResultSet`: tập các dòng kết quả có con trỏ (*cursor*), có thể đọc tuần tự và chuyển thành các đối tượng nghiệp vụ, DTO hoặc `record` Java.
+In Java 27, **JDBC** remains the standard API for a Java application to work with relational databases through an appropriate driver. After executing an SQL query with `PreparedStatement`, the application typically receives a `ResultSet`: a cursor-backed collection of result rows that can be read sequentially and converted into business objects, DTOs, or Java `record`s.
 
-Từ một dòng SQL như:
+From an SQL row such as:
 
 ```text
 id | email             | credit_limit | joined_on  | active | loyalty_points
@@ -10,7 +10,7 @@ id | email             | credit_limit | joined_on  | active | loyalty_points
  7 | lan@example.test  |       250.50 | 2026-11-27 | true   | NULL
 ```
 
-ứng dụng muốn tạo một giá trị Java có kiểu rõ ràng:
+the application wants to construct a strongly typed Java value:
 
 ```java
 record Customer(
@@ -23,37 +23,37 @@ record Customer(
 ) {}
 ```
 
-Phép chuyển đổi đó không chỉ là gọi `getString()` cho mọi cột. Cần biết **kiểu SQL**, cách xử lý **SQL NULL**, thứ tự di chuyển cursor, thời điểm đóng tài nguyên, ràng buộc của miền dữ liệu và khả năng chuyển đổi mà **JDBC driver** đang sử dụng hỗ trợ.
+That conversion is not just calling `getString()` for every column. You need to know the **SQL type**, how to handle **SQL NULL**, cursor movement order, when to close resources, domain constraints, and the conversions supported by the **JDBC driver** in use.
 
-Mục tiêu của bài học thuộc chương **Truy cập cơ sở dữ liệu**:
+Objectives of this lesson in the **Database Access** chapter:
 
-- Hiểu vòng đời `Connection → PreparedStatement → ResultSet`.
-- Đọc kết quả qua column label hoặc column index một cách có kiểm soát.
-- Ánh xạ `VARCHAR`, `BIGINT`, `DECIMAL`, `BOOLEAN`, `DATE` và dữ liệu nullable vào các kiểu Java phù hợp.
-- Viết một **row mapper** tách biệt giữa SQL và mô hình Java.
-- Sử dụng `try-with-resources`, `SQLException`, metadata và các kỹ thuật giảm chi phí khi kết quả lớn.
-- Tránh những lỗi như làm mất SQL NULL, giảm độ chính xác tiền tệ, lệch alias hoặc để `ResultSet` sống quá thời gian mở kết nối.
+- Understand the `Connection → PreparedStatement → ResultSet` lifecycle.
+- Read results by column label or column index in a controlled manner.
+- Map `VARCHAR`, `BIGINT`, `DECIMAL`, `BOOLEAN`, `DATE`, and nullable data to appropriate Java types.
+- Write a **row mapper** that separates SQL from Java models.
+- Use `try-with-resources`, `SQLException`, metadata, and techniques to reduce overhead for large results.
+- Avoid bugs such as losing SQL NULL, reducing monetary precision, mismatched aliases, or letting a `ResultSet` outlive an open connection.
 
-Nội dung dùng API JDBC còn được hỗ trợ chính thức trong Java SE 27, không dựa vào cơ chế cũ đã lỗi thời.
+The content uses the JDBC API officially supported in Java SE 27, without relying on obsolete mechanisms.
 
-## 1. ResultSet nằm ở đâu trong quy trình truy cập dữ liệu?
+## 1. Where does ResultSet fit in the data access pipeline?
 
-Một truy vấn đi qua các thành phần:
+A query flows through these components:
 
 ```mermaid
 flowchart LR
     A["Repository / DAO"] --> B["Connection"]
     B --> C["PreparedStatement"]
-    C --> D["SQL + tham số đã bind"]
-    D --> E["Cơ sở dữ liệu + JDBC driver"]
-    E --> F["ResultSet: cursor + cột"]
+    C --> D["SQL + bound parameters"]
+    D --> E["Database + JDBC driver"]
+    E --> F["ResultSet: cursor + columns"]
     F --> G["Row mapper"]
     G --> H["Customer record / DTO"]
 ```
 
-**`Connection`** đại diện cho một phiên làm việc JDBC với database. **`PreparedStatement`** đại diện cho câu SQL đã chuẩn bị cùng các tham số giá trị. **`ResultSet`** đại diện cho kết quả truy vấn, không phải một `List` tự động giữ sẵn các đối tượng Java của miền nghiệp vụ.
+**`Connection`** represents a JDBC session with the database. **`PreparedStatement`** represents a prepared SQL statement together with value parameters. **`ResultSet`** represents the query result, not a `List` automatically holding ready-made domain Java objects.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 import java.sql.Connection;
@@ -81,13 +81,13 @@ static void printEmails(Connection connection) throws SQLException {
 }
 ```
 
-Đoạn mã giả định bảng `customers` có các cột tương ứng và `connection` đã được khởi tạo. `PreparedStatement.executeQuery()` dành cho câu SQL tạo ra một tập kết quả; với thao tác `INSERT`, `UPDATE`, `DELETE` thông thường, sử dụng `executeUpdate()` hoặc API chuyên biệt tương ứng.
+The snippet assumes a `customers` table with matching columns and an already-initialized `connection`. `PreparedStatement.executeQuery()` is for SQL statements producing a result set; for ordinary `INSERT`, `UPDATE`, and `DELETE` operations, use `executeUpdate()` or the corresponding dedicated API.
 
-`ResultSet` thường phụ thuộc vào `Statement` và `Connection` đã tạo ra nó. Vì vậy, hãy ánh xạ dữ liệu **bên trong phạm vi tài nguyên còn mở**, sau đó trả về DTO/record độc lập thay vì trả một `ResultSet` đang sống cho tầng trình bày.
+A `ResultSet` typically depends on the `Statement` and `Connection` that created it. Therefore, map the data **while resources remain open**, then return standalone DTOs/records rather than returning a live `ResultSet` to the presentation layer.
 
-## 2. Cursor của ResultSet: trước dòng đầu tiên, next(), kết thúc
+## 2. ResultSet cursor: before first row, next(), end
 
-Theo Java SE 27 API, khi nhận `ResultSet`, cursor ban đầu ở **trước dòng đầu tiên** (*before first*). Gọi `rs.next()` để chuyển đến dòng dữ liệu tiếp theo:
+According to the Java SE 27 API, when receiving a `ResultSet`, the cursor starts **before the first row** (*before first*). Call `rs.next()` to advance to the next data row:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -98,32 +98,32 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-`next()` trả về:
+`next()` returns:
 
-- `true`: cursor đã chuyển tới một dòng hợp lệ, có thể gọi các getter trên dòng đó.
-- `false`: không còn dòng tiếp theo.
+- `true`: the cursor moved to a valid row; getters may be called on that row.
+- `false`: no further rows remain.
 
-Với kết quả rỗng, `next()` trả `false` ngay lần đầu; vòng lặp không chạy.
+For an empty result, `next()` returns `false` on the very first call; the loop body does not execute.
 
 ```text
-Vừa thực thi truy vấn:
-    cursor -> [trước dòng 1]
+Right after executing query:
+    cursor -> [before row 1]
 
 rs.next() == true:
-    [dòng 1] <- cursor
+    [row 1] <- cursor
 
 rs.next() == true:
-    [dòng 2] <- cursor
+    [row 2] <- cursor
 
 rs.next() == false:
-    [sau dòng cuối]
+    [after last row]
 ```
 
-### Không đọc trước khi gọi next()
+### Do not read before calling next()
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
-    // Sai: chưa đưa cursor tới dòng dữ liệu nào.
+    // Wrong: cursor has not moved to any data row yet.
     // String email = rs.getString("email");
 
     if (rs.next()) {
@@ -132,56 +132,56 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-Đừng viết `rs.next()` một lần để “khởi tạo”, rồi bắt đầu `while (rs.next())`; mẫu đó sẽ **bỏ qua dòng đầu tiên**.
+Do not write one `rs.next()` to “initialize” and then begin `while (rs.next())`; that pattern **skips the first row**.
 
-### Tìm đúng một dòng
+### Finding exactly one row
 
-Nếu truy vấn được kỳ vọng trả nhiều nhất một dòng, dùng `if`:
+If a query is expected to return at most one row, use `if`:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
     if (!rs.next()) {
-        // Không có dữ liệu.
+        // No data.
     } else {
-        // Đọc một dòng đã tìm thấy.
+        // Read the single found row.
     }
 }
 ```
 
-Nếu hợp đồng nghiệp vụ **bắt buộc đúng một dòng**, còn cần kiểm tra `rs.next()` lần nữa để phát hiện hai dòng trở lên. Tốt hơn hết, SQL nên có ràng buộc khóa duy nhất phù hợp và truy vấn dùng đúng khóa, thay vì chỉ kiểm tra số dòng ở phía Java.
+If the business contract **requires strictly one row**, also check `rs.next()` a second time to detect two or more rows. Better yet, SQL should enforce an appropriate unique key constraint and the query should filter by that key, rather than only checking row counts in Java.
 
-### Scrollable ResultSet có tồn tại, nhưng không phải mặc định
+### Scrollable ResultSets exist, but are not the default
 
-`ResultSet` mặc định là loại **forward-only, read-only**:
+The default `ResultSet` is **forward-only, read-only**:
 
 ```java
 ResultSet.TYPE_FORWARD_ONLY
 ResultSet.CONCUR_READ_ONLY
 ```
 
-JDBC có các loại khác như `TYPE_SCROLL_INSENSITIVE` và `TYPE_SCROLL_SENSITIVE`, cùng cursor navigation `absolute`, `relative`, `previous`. Việc driver và database hỗ trợ tới mức nào khác nhau; đừng gọi các thao tác scroll trên một `ResultSet` forward-only rồi giả định chúng luôn hoạt động.
+JDBC has other types such as `TYPE_SCROLL_INSENSITIVE` and `TYPE_SCROLL_SENSITIVE`, along with cursor navigation `absolute`, `relative`, and `previous`. How well drivers and databases support them varies; do not invoke scrolling operations on a forward-only `ResultSet` assuming they always work.
 
-Đối với các dịch vụ chủ yếu đọc dữ liệu và ánh xạ vào record/DTO, **duyệt tiến bằng `next()`** thường là lựa chọn đơn giản, dễ kiểm soát bộ nhớ và dễ tương thích.
+For services that mainly read data and map to records/DTOs, **forward iteration with `next()`** is usually the simplest, most memory-controllable, and most compatible choice.
 
-## 3. Đọc cột bằng index hay column label?
+## 3. Reading columns by index or column label?
 
-JDBC cho phép lấy giá trị qua **số thứ tự cột** hoặc **nhãn cột**:
+JDBC allows retrieving values by **column ordinal index** or **column label**:
 
 ```java
 long id = rs.getLong(1);
 String email = rs.getString(2);
 ```
 
-hoặc:
+or:
 
 ```java
 long id = rs.getLong("customer_id");
 String email = rs.getString("customer_email");
 ```
 
-**Column index bắt đầu từ 1**, không phải 0 như `List` hay mảng Java. Thứ tự cột tính theo thứ tự xuất hiện trong câu `SELECT`, không nhất thiết theo thứ tự khai báo trong bảng.
+**Column indices start at 1**, not 0 like a Java `List` or array. Column order follows the order in the `SELECT` list, not necessarily the declaration order in the table.
 
-Ví dụ dùng alias để tách tên bên trong database khỏi tên đầu ra:
+Example using aliases to decouple internal database names from output names:
 
 ```sql
 SELECT
@@ -190,104 +190,104 @@ SELECT
 FROM customers c
 ```
 
-Đọc đúng các **nhãn kết quả**:
+Reading the exact **result labels**:
 
 ```java
 long id = rs.getLong("customer_id");
 String email = rs.getString("customer_email");
 ```
 
-Nếu dùng `AS`, nhãn trả về là alias; khi không dùng `AS`, nhãn thường là tên cột. Trong truy vấn có `JOIN`, đặc biệt tránh trùng nhãn như `id`, `name` ở nhiều bảng vì khi tra cứu theo tên, JDBC có thể chọn **cột khớp đầu tiên**.
+When `AS` is used, the returned label is the alias; without `AS`, the label is usually the column name. In queries with `JOIN`, especially avoid duplicate labels like `id` or `name` across multiple tables, because when looking up by name, JDBC may select the **first matching column**.
 
-| Cách truy cập | Ưu điểm | Rủi ro |
+| Access method | Advantage | Risk |
 |---|---|---|
-| `getLong(1)` | Ngắn, có thể giảm chi phí tra cứu tên | Đổi thứ tự `SELECT` dễ làm mapper sai |
-| `getLong("customer_id")` | Tự mô tả, gắn với alias rõ ràng | Đổi alias sẽ làm mapper phải cập nhật |
-| `findColumn("customer_id")` | Lấy index từ nhãn khi cần dùng lặp lại | Cần xử lý `SQLException` nếu nhãn không hợp lệ |
+| `getLong(1)` | Concise, may reduce name-lookup overhead | Changing `SELECT` order easily breaks the mapper |
+| `getLong("customer_id")` | Self-describing, tied to explicit alias | Renaming alias requires updating the mapper |
+| `findColumn("customer_id")` | Resolves index from label for repeated access | Must handle `SQLException` if label is invalid |
 
-**Khuyến nghị:** truy vấn ứng dụng nên liệt kê các cột cần dùng, đặt alias duy nhất và viết mapper bám theo alias. Tránh `SELECT *` trong phần lớn repository vì schema thay đổi có thể kéo theo dữ liệu thừa, tên cột trùng và những phụ thuộc ngoài ý muốn.
+**Recommendation:** application queries should list required columns explicitly, assign unique aliases, and write mappers against those aliases. Avoid `SELECT *` in most repositories because schema changes can pull in extra data, duplicate column names, and unintended dependencies.
 
-## 4. Chọn getter tương ứng với kiểu SQL
+## 4. Choosing getters matching SQL types
 
-Các phương thức `ResultSet` sẽ nhờ driver chuyển dữ liệu từ SQL sang kiểu Java. Những mapping phổ biến:
+`ResultSet` methods ask the driver to convert data from SQL to Java types. Common mappings:
 
-| Kiểu SQL | Getter Java thường dùng | Kiểu Java |
+| SQL type | Common Java getter | Java type |
 |---|---|---|
 | `VARCHAR`, `CHAR`, `NVARCHAR` | `getString(...)` | `String` |
 | `INTEGER` | `getInt(...)` | `int` |
 | `BIGINT` | `getLong(...)` | `long` |
-| `BOOLEAN` / kiểu tương đương của hệ DB | `getBoolean(...)` | `boolean` |
+| `BOOLEAN` / DB-equivalent type | `getBoolean(...)` | `boolean` |
 | `DECIMAL(p,s)`, `NUMERIC(p,s)` | `getBigDecimal(...)` | `BigDecimal` |
 | `DATE` | `getObject(label, LocalDate.class)` | `LocalDate` |
 | `TIME` | `getObject(label, LocalTime.class)` | `LocalTime` |
-| `TIMESTAMP` không có múi giờ | `getObject(label, LocalDateTime.class)` | `LocalDateTime` |
+| `TIMESTAMP` without time zone | `getObject(label, LocalDateTime.class)` | `LocalDateTime` |
 | `TIMESTAMP WITH TIME ZONE` | `getObject(label, OffsetDateTime.class)` | `OffsetDateTime` |
 | `VARBINARY` | `getBytes(...)` | `byte[]` |
-| `BLOB`, `CLOB` | `getBinaryStream(...)`, `getCharacterStream(...)` hoặc LOB API thích hợp | `InputStream`, `Reader`, `Blob`, `Clob` |
+| `BLOB`, `CLOB` | `getBinaryStream(...)`, `getCharacterStream(...)`, or appropriate LOB API | `InputStream`, `Reader`, `Blob`, `Clob` |
 
-Đây là **hướng dẫn lựa chọn ban đầu**, không phải cam kết mọi driver đều hỗ trợ mọi chuyển đổi kiểu: khả năng hỗ trợ phụ thuộc JDBC specification, phiên bản driver, kiểu SQL cụ thể và cách database lưu dữ liệu. Ví dụ `BOOLEAN`, `TIMESTAMP WITH TIME ZONE` và `UUID` có thể được hiện thực khác nhau giữa các hệ cơ sở dữ liệu.
+This is an **initial selection guide**, not a promise that every driver supports every type conversion: support depends on the JDBC specification, driver version, concrete SQL type, and how the database stores values. For instance, `BOOLEAN`, `TIMESTAMP WITH TIME ZONE`, and `UUID` may be implemented differently across database engines.
 
-Đối với kiểu số nguyên nullable, getter primitive `getInt`/`getLong` cần `wasNull()` hoặc một getter object phù hợp để giữ thông tin thiếu dữ liệu.
+For nullable integer columns, primitive getters `getInt`/`getLong` require `wasNull()` or a suitable object getter to preserve missing-value information.
 
-### Không coi mọi cột như một String
+### Do not treat every column as a String
 
 ```java
-// Kém phù hợp nếu credit_limit là DECIMAL:
+// Less suitable if credit_limit is DECIMAL:
 BigDecimal limit = new BigDecimal(rs.getString("credit_limit"));
 
-// Rõ nghĩa hơn và giữ precision số thập phân:
+// Clearer intent and preserves decimal precision:
 BigDecimal limit = rs.getBigDecimal("credit_limit");
 ```
 
-Dùng `getBigDecimal` cho DECIMAL/NUMERIC thay vì `getDouble` rồi chuyển lại. Khi xử lý số tiền, không làm tròn âm thầm trong tầng mapper nếu chính sách nghiệp vụ yêu cầu giữ giá trị nguyên gốc để đối soát.
+Use `getBigDecimal` for DECIMAL/NUMERIC rather than `getDouble` followed by conversion. When handling monetary amounts, do not silently round in the mapper layer if business policy requires preserving original values for reconciliation.
 
-## 5. SQL NULL và bẫy với getter primitive
+## 5. SQL NULL and the primitive getter trap
 
-SQL `NULL` khác với chuỗi rỗng `""`, số `0` hoặc boolean `false`. Tuy nhiên, getter Java trả kiểu primitive không thể biểu diễn `null`.
+SQL `NULL` differs from the empty string `""`, the number `0`, or boolean `false`. However, Java getters returning primitive types cannot represent `null`.
 
-Ví dụ với một cột `loyalty_points INTEGER NULL`:
+Example with a `loyalty_points INTEGER NULL` column:
 
 ```java
 int points = rs.getInt("loyalty_points");
 
 if (rs.wasNull()) {
-    System.out.println("Điểm chưa được xác định");
+    System.out.println("Points not yet set");
 } else {
-    System.out.println("Điểm: " + points);
+    System.out.println("Points: " + points);
 }
 ```
 
-Đối với giá trị SQL `NULL`:
+For an SQL `NULL` value:
 
-- `getInt(...)` trả `0`.
-- `getLong(...)` trả `0L`.
-- `getBoolean(...)` trả `false`.
-- `wasNull()` cho biết **cột vừa đọc bằng getter gần nhất có phải SQL NULL không**.
+- `getInt(...)` returns `0`.
+- `getLong(...)` returns `0L`.
+- `getBoolean(...)` returns `false`.
+- `wasNull()` reports whether **the column read by the most recent getter was SQL NULL**.
 
-Không có `wasNull()`, số điểm `0` và số điểm **chưa tồn tại** bị nhập làm một. Tương tự, tài khoản `false` và trạng thái chưa xác định có thể bị nhầm lẫn.
+Without `wasNull()`, `0` points and **non-existent** points collapse into one. Similarly, an account that is `false` and an undetermined status can be conflated.
 
-### wasNull phải gọi ngay sau getter cần kiểm tra
+### wasNull must be called immediately after the getter being checked
 
 ```java
 int points = rs.getInt("loyalty_points");
-boolean pointsMissing = rs.wasNull(); // Kiểm tra đúng cột vừa đọc.
+boolean pointsMissing = rs.wasNull(); // Checks the exact column just read.
 
 String email = rs.getString("email");
-// rs.wasNull() lúc này sẽ nói về email, KHÔNG còn là points.
+// rs.wasNull() now refers to email, NO LONGER points.
 
 Integer nullablePoints = pointsMissing ? null : points;
 ```
 
-Đây là một trong những lỗi phổ biến nhất khi mapper có nhiều cột nullable.
+This is one of the most frequent bugs when a mapper reads multiple nullable columns.
 
-### Getter trả object xử lý NULL tự nhiên hơn
+### Object-returning getters handle NULL more naturally
 
 ```java
-String nickname = rs.getString("nickname");        // null nếu SQL NULL
-BigDecimal price = rs.getBigDecimal("credit_limit"); // null nếu SQL NULL
+String nickname = rs.getString("nickname");          // null if SQL NULL
+BigDecimal price = rs.getBigDecimal("credit_limit"); // null if SQL NULL
 ```
 
-Overload có kiểu đích có thể tiện khi driver hỗ trợ:
+Typed overloads can be convenient when supported by the driver:
 
 ```java
 Integer nullablePoints = rs.getObject(
@@ -296,19 +296,19 @@ Integer nullablePoints = rs.getObject(
 );
 ```
 
-Theo hợp đồng `getObject(columnLabel, Class<T>)`, driver chỉ chuyển đổi khi kiểu được hỗ trợ; các kiểu chuyển đổi không hỗ trợ có thể ném `SQLException` hoặc `SQLFeatureNotSupportedException`. Không áp dụng một mapping đối tượng tiện dụng nhưng chưa kiểm tra vào mọi database/driver một cách mù quáng.
+Per the `getObject(columnLabel, Class<T>)` contract, the driver converts only when the type is supported; unsupported conversions can throw `SQLException` or `SQLFeatureNotSupportedException`. Do not blindly apply a convenient typed object mapping across all databases/drivers without testing.
 
-### Required và optional: quyết định ở boundary
+### Required vs. optional: decide at the boundary
 
-- Cột **bắt buộc** theo schema/miền nghiệp vụ: nếu SQL trả `NULL`, mapper nên báo lỗi có ngữ cảnh, tránh tạo record không hợp lệ.
-- Cột **tùy chọn**: cho phép `null` trong DTO nếu hợp đồng thể hiện rõ, hoặc chuyển sang mô hình miền phù hợp ở tầng sau.
-- Không tự đổi `NULL` thành `0`, `false`, `""` hoặc ngày hiện tại nếu không có quy tắc nghiệp vụ xác nhận.
+- **Required** column per schema/domain: if SQL returns `NULL`, the mapper should raise a contextual error to avoid constructing an invalid record.
+- **Optional** column: allow `null` in the DTO if the contract states it clearly, or convert to an appropriate domain model in a later layer.
+- Do not silently replace `NULL` with `0`, `false`, `""`, or the current date without a confirmed business rule.
 
-`Optional<T>` hữu ích để biểu thị **có hoặc không có một đối tượng kết quả** trong API repository; không bắt buộc bọc mọi thuộc tính record bằng `Optional<T>`. Nên xác định rõ hợp đồng nullability của từng thuộc tính.
+`Optional<T>` is useful to indicate **presence or absence of a result object** in a repository API; you do not have to wrap every record field in `Optional<T>`. Define each field's nullability contract clearly.
 
-## 6. getObject(..., Class<T>) và thời gian của java.time
+## 6. getObject(..., Class<T>) and java.time temporal types
 
-Từ JDBC 4.2, JDBC có các mapping hỗ trợ các kiểu ngày giờ hiện đại trong `java.time`, tùy driver và kiểu cột:
+Since JDBC 4.2, JDBC includes mappings supporting modern date/time types in `java.time`, depending on the driver and column type:
 
 ```java
 import java.time.LocalDate;
@@ -328,27 +328,27 @@ OffsetDateTime createdOffset = rs.getObject(
 );
 ```
 
-Đây là các ví dụ riêng, giả định câu truy vấn có đủ các cột tương ứng.
+These are standalone examples assuming the query includes the corresponding columns.
 
-| Trường hợp | Kiểu Java nên cân nhắc | Điều cần xác định |
+| Case | Java type to consider | What must be verified |
 |---|---|---|
-| Ngày sinh/ngày gia nhập | `LocalDate` | Không có giờ, không có múi giờ |
-| Giờ địa phương | `LocalTime` | Quy tắc ngày và múi giờ đến từ nơi khác |
-| Thời gian lịch địa phương | `LocalDateTime` | Không đại diện duy nhất cho một instant |
-| Thời gian có độ lệch UTC | `OffsetDateTime` | Driver/schema có hỗ trợ lưu và khôi phục offset không? |
-| Thời điểm tuyệt đối | `Instant` trong model ứng dụng | Cần hợp đồng chuyển đổi rõ từ kiểu SQL/driver |
+| Birth date / join date | `LocalDate` | No time of day, no time zone |
+| Local wall time | `LocalTime` | Date and time-zone rules come from elsewhere |
+| Local calendar date-time | `LocalDateTime` | Does not uniquely identify an instant |
+| Time with UTC offset | `OffsetDateTime` | Does the driver/schema preserve and restore the offset? |
+| Absolute instant | `Instant` in application model | Requires a clear conversion contract from SQL/driver type |
 
-**Đặc biệt:** `LocalDateTime` không có timezone; không thể tự suy ra thời điểm tuyệt đối chỉ từ `2026-11-27T09:00:00` nếu chưa biết vùng giờ. `TIMESTAMP WITH TIME ZONE` cũng có ngữ nghĩa khác nhau theo từng DB, không phải DB nào cũng lưu nguyên offset ban đầu.
+**Specifically:** `LocalDateTime` has no time zone; you cannot infer an absolute instant from `2026-11-27T09:00:00` alone without knowing the zone. `TIMESTAMP WITH TIME ZONE` also has different semantics across DBs; not every DB preserves the original offset.
 
-Nếu dùng `rs.getTimestamp(...).toInstant()` làm fallback, hãy kiểm tra ý nghĩa của cột và cách driver chuyển múi giờ; với `TIMESTAMP` không có timezone, phép chuyển có thể phụ thuộc cấu hình và dẫn đến hiểu sai thời điểm.
+If falling back to `rs.getTimestamp(...).toInstant()`, verify the column's meaning and how the driver applies time zones; for `TIMESTAMP` without time zone, conversion may depend on configuration and misinterpret the instant.
 
-Không dùng API ngày giờ cũ chỉ vì những ví dụ JDBC trước đây từng dùng nó; ưu tiên `java.time` và mapping được driver hỗ trợ, có kiểm thử round-trip cho thời gian và timezone.
+Do not use legacy date/time APIs merely because older JDBC examples used them; prefer `java.time` and driver-supported mappings with round-trip tests for dates and time zones.
 
-## 7. Thiết kế record/DTO thay vì chuyển ResultSet lên tầng nghiệp vụ
+## 7. Designing records/DTOs instead of passing ResultSet up to the business layer
 
-Một mapper tốt tạo ra **giá trị Java độc lập** với tài nguyên JDBC.
+A good mapper produces **Java values independent** of JDBC resources.
 
-Ví dụ model đọc dữ liệu:
+Example read model:
 
 ```java
 import java.math.BigDecimal;
@@ -365,17 +365,17 @@ record CustomerView(
 ) {}
 ```
 
-Lợi ích:
+Benefits:
 
-- Tầng nghiệp vụ không phải biết `SQLException` hoặc column index khi đọc thuộc tính.
-- Một record có tên component rõ ràng, thích hợp làm DTO bất biến nông.
-- Không giữ `ResultSet`, `Connection` hoặc `Statement` trong đối tượng kết quả.
-- Có thể viết test cho mapper và nghiệp vụ riêng.
-- Dễ diễn đạt điều kiện bắt buộc/tùy chọn ở ranh giới dữ liệu.
+- The business layer does not need to know about `SQLException` or column indices when reading fields.
+- A record has explicit component names, making it suitable as a shallowly immutable DTO.
+- Does not retain `ResultSet`, `Connection`, or `Statement` inside result objects.
+- Enables testing the mapper and business logic separately.
+- Makes required/optional rules easy to express at the data boundary.
 
-Tuy nhiên, record không tự xác thực giá trị từ database. Nếu cần ràng buộc `email` không rỗng, `creditLimit` không âm hoặc `joinedOn` không null, hãy kiểm tra trong mapper, record constructor hoặc lớp domain phù hợp. Cần thống nhất nơi chịu trách nhiệm để tránh hai tầng trả ra các loại lỗi mâu thuẫn.
+However, a record does not validate database values automatically. If constraints such as non-blank `email`, non-negative `creditLimit`, or non-null `joinedOn` are needed, check them in the mapper, record constructor, or appropriate domain class. Agree on which layer owns validation to avoid conflicting error types.
 
-### Row mapper có trách nhiệm gì?
+### What is a RowMapper's responsibility?
 
 ```java
 @FunctionalInterface
@@ -384,23 +384,23 @@ interface RowMapper<T> {
 }
 ```
 
-Một `RowMapper` chuyển **dòng hiện tại** của `ResultSet` thành một đối tượng. Nó **không** tự gọi `rs.next()` nếu vòng lặp chính đang sở hữu cursor. Tránh trộn điều khiển cursor với ánh xạ thuộc tính, vì sẽ làm bỏ dòng hoặc đọc chồng các dòng.
+A `RowMapper` converts the **current row** of a `ResultSet` into an object. It **does not** call `rs.next()` itself when the outer loop owns the cursor. Avoid mixing cursor control with field mapping, which causes skipped rows or overlapping reads.
 
-Các quy ước nên tuân thủ:
+Conventions to follow:
 
-1. Mapper nhận `ResultSet` **đã nằm ở dòng hợp lệ**.
-2. Mapper đọc đúng các alias đã công bố trong câu SQL.
-3. Mapper kiểm tra SQL NULL trước khi biến thành primitive/domain value.
-4. Mapper không giữ tham chiếu tới `ResultSet` hoặc LOB resource cần tiếp tục sống sau khi cursor đóng.
-5. Mapper không thực hiện query khác cho mỗi dòng nếu có thể thiết kế một truy vấn/batch thích hợp.
+1. The mapper receives a `ResultSet` **already positioned on a valid row**.
+2. The mapper reads the exact aliases declared in the SQL statement.
+3. The mapper checks SQL NULL before converting to primitives/domain values.
+4. The mapper does not retain references to `ResultSet` or LOB resources that must remain alive after the cursor closes.
+5. The mapper does not fire additional queries per row when an appropriate query/batch can be designed instead.
 
-## 8. Ví dụ hoàn chỉnh: query và ánh xạ ResultSet sang Customer record
+## 8. Complete example: querying and mapping ResultSet to a Customer record
 
-Ví dụ sau dùng đúng **JDBC API của JDK 27**; phần kết nối cần **JDBC driver** của database thực tế. JDK cung cấp API JDBC nhưng không tự chứa driver cho mọi cơ sở dữ liệu.
+The following example uses the **standard JDK 27 JDBC API**; connecting requires the real database's **JDBC driver**. The JDK provides the JDBC API but does not bundle drivers for every database.
 
-### 8.1. Lược đồ dữ liệu minh họa
+### 8.1. Illustrative schema
 
-SQL dưới đây thể hiện ý nghĩa các cột, có thể cần điều chỉnh cú pháp/boolean type theo DBMS:
+The SQL below shows the meaning of the columns; syntax/boolean type may need adjustment per DBMS:
 
 ```sql
 CREATE TABLE customers (
@@ -414,7 +414,7 @@ CREATE TABLE customers (
 );
 ```
 
-Một dòng mẫu:
+A sample row:
 
 ```text
 id=7
@@ -426,11 +426,11 @@ active=true
 loyalty_points=NULL
 ```
 
-Mỗi database có quy tắc riêng về `BOOLEAN`, `DATE`, tên schema và tài khoản kết nối. Ví dụ này không khẳng định DDL chạy nguyên văn trên mọi DBMS.
+Each database has its own rules for `BOOLEAN`, `DATE`, schema names, and connection accounts. This example does not claim the DDL executes verbatim on every DBMS.
 
-### 8.2. Mã nguồn Java
+### 8.2. Java source code
 
-Lưu thành **`CustomerResultSetDemo.java`**:
+Save as **`CustomerResultSetDemo.java`**:
 
 ```java
 import java.math.BigDecimal;
@@ -459,7 +459,7 @@ public class CustomerResultSetDemo {
             throws SQLException {
         if (value == null) {
             throw new SQLException(
-                "Cột bắt buộc có giá trị NULL: " + column
+                "Required column has NULL value: " + column
             );
         }
         return value;
@@ -468,7 +468,7 @@ public class CustomerResultSetDemo {
     static Customer mapCustomer(ResultSet rs) throws SQLException {
         long id = rs.getLong("customer_id");
         if (rs.wasNull()) {
-            throw new SQLException("customer_id không được NULL");
+            throw new SQLException("customer_id must not be NULL");
         }
 
         String email = required(
@@ -487,7 +487,7 @@ public class CustomerResultSetDemo {
 
         boolean active = rs.getBoolean("active");
         if (rs.wasNull()) {
-            throw new SQLException("active không được NULL");
+            throw new SQLException("active must not be NULL");
         }
 
         int rawPoints = rs.getInt("loyalty_points");
@@ -544,7 +544,7 @@ public class CustomerResultSetDemo {
 
         if (url == null || user == null || password == null) {
             throw new IllegalStateException(
-                "Cần cấu hình JDBC_URL, JDBC_USER và JDBC_PASSWORD"
+                "JDBC_URL, JDBC_USER, and JDBC_PASSWORD must be configured"
             );
         }
 
@@ -565,39 +565,39 @@ public class CustomerResultSetDemo {
 }
 ```
 
-Cách chạy (ví dụ shell Unix-like, sau khi đã cấu hình database và driver thích hợp):
+How to run (Unix-like shell example, after configuring an appropriate database and driver):
 
 ```shell
-# Driver JAR do nhà cung cấp database hoặc hệ thống build cung cấp.
+# Driver JAR provided by the database vendor or build system.
 javac --release 27 CustomerResultSetDemo.java
 
-# Linux/macOS: dùng ':' để phân tách classpath.
+# Linux/macOS: use ':' as the classpath separator.
 java -cp ".:path/to/jdbc-driver.jar" CustomerResultSetDemo
 ```
 
-Trước khi chạy, cung cấp biến môi trường `JDBC_URL`, `JDBC_USER`, `JDBC_PASSWORD` trong shell hoặc công cụ cấu hình an toàn. Ví dụ không nhúng mật khẩu vào source. Trên Windows, classpath separator thông thường là `;`; trong Gradle/Maven, nên khai báo JDBC driver như một dependency runtime thay vì quản lý JAR bằng tay.
+Before running, provide the `JDBC_URL`, `JDBC_USER`, and `JDBC_PASSWORD` environment variables in your shell or a secure configuration tool. The example does not embed passwords in source. On Windows, the typical classpath separator is `;`; in Gradle/Maven, declare the JDBC driver as a runtime dependency instead of managing JARs manually.
 
-**Quan trọng:** ví dụ **biên dịch bằng JDBC API chuẩn**; để kết nối và đọc dữ liệu thực, bạn phải có driver tương thích, bảng `customers` và quyền truy cập. Vì dữ liệu thật chưa được cung cấp, output phụ thuộc các dòng đang có trong database. Với dòng mẫu ở trên (và `active = true`), output tương ứng có dạng:
+**Important:** the example **compiles with standard JDBC APIs**; to connect and read real data, you must have a compatible driver, the `customers` table, and access permissions. Because real data is not bundled, output depends on the rows present in the database. With the sample row above (and `active = true`), the corresponding output looks like:
 
 ```text
 id=7, email=lan@example.test, creditLimit=250.50, joinedOn=2026-11-27, points=null
 ```
 
-Một số driver/DBMS có thể khác nhau về cách trình bày scale của `BigDecimal`, hỗ trợ `getObject(..., LocalDate.class)` và kiểu `BOOLEAN`; cần integration test với đúng driver đang vận hành.
+Some drivers/DBMSs may differ in `BigDecimal` scale formatting, `getObject(..., LocalDate.class)` support, and `BOOLEAN` handling; run integration tests against the actual driver in use.
 
-### Phân tích ví dụ
+### Example breakdown
 
-- Câu `SELECT` công bố alias `customer_id` và `customer_email`, nên mapper không phụ thuộc vào vị trí cột.
-- `getLong`, `getBoolean`, `getInt` được kiểm tra `wasNull` **ngay sau getter**.
-- `getBigDecimal` giữ số thập phân, không chuyển qua `double`.
-- `LocalDate` biểu diễn ngày gia nhập không có giờ.
-- `displayName` và `loyaltyPoints` có thể null; model biểu diễn rõ bằng `String`/`Integer`.
-- Statement và ResultSet được đóng trong khối try; Connection do `main` sở hữu và đóng khi hoàn tất.
-- Phương thức `findActiveCustomers` thu kết quả về List. Cách này phù hợp **khi số dòng đã được giới hạn**; không nên dùng để nạp vô hạn dữ liệu.
+- The `SELECT` declares aliases `customer_id` and `customer_email`, so the mapper does not depend on column position.
+- `getLong`, `getBoolean`, and `getInt` are checked with `wasNull` **immediately after each getter**.
+- `getBigDecimal` preserves decimal digits without converting through `double`.
+- `LocalDate` represents the join date without time of day.
+- `displayName` and `loyaltyPoints` may be null; the model expresses this cleanly with `String`/`Integer`.
+- Statement and ResultSet are closed inside try blocks; the Connection is owned by `main` and closed on completion.
+- `findActiveCustomers` collects results into a List. This is appropriate **when row counts are bounded**; do not use it to load unbounded datasets.
 
-## 9. RowMapper tái sử dụng: tách kiểm soát cursor khỏi logic chuyển đổi
+## 9. Reusable RowMapper: separating cursor control from conversion logic
 
-Nếu nhiều truy vấn cùng ánh xạ một dạng dữ liệu, có thể khai báo interface với exception phù hợp:
+If multiple queries map the same data shape, you can declare an interface with the appropriate exception:
 
 ```java
 @FunctionalInterface
@@ -606,7 +606,7 @@ interface RowMapper<T> {
 }
 ```
 
-Tạo một phương thức chỉ đọc qua cursor và ánh xạ:
+Create a method dedicated to advancing the cursor and mapping:
 
 ```java
 static <T> List<T> mapAll(
@@ -623,7 +623,7 @@ static <T> List<T> mapAll(
 }
 ```
 
-Sử dụng trong phạm vi ResultSet còn mở:
+Use within the scope where `ResultSet` is open:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -632,26 +632,26 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-Đoạn gọi trên giả định phương thức `mapAll` được đặt trong phạm vi có thể truy cập kiểu và mapper của `CustomerResultSetDemo`; nếu tổ chức thành lớp thư viện riêng, cần chỉnh visibility và khai báo package tương ứng.
+The call above assumes `mapAll` is placed where `CustomerResultSetDemo`'s type and mapper are accessible; if organized into a separate library class, adjust visibility and package declarations accordingly.
 
-Điểm then chốt là **một nơi duy nhất chịu trách nhiệm `rs.next()`**. Mapper chỉ xử lý dòng hiện tại. Không trộn `next()` vào mapper rồi đặt mapper trong `while (rs.next())`; thao tác đó dễ làm mất các dòng xen kẽ.
+The key point is that **a single place is responsible for `rs.next()`**. The mapper processes only the current row. Do not put `next()` inside a mapper and pass that mapper into `while (rs.next())`; doing so drops alternating rows.
 
-### Không trả ResultSet làm đối tượng đầu ra của DAO
+### Do not return ResultSet as a DAO output type
 
-Mẫu nên tránh:
+Pattern to avoid:
 
 ```java
-// Tránh thiết kế API kiểu này:
+// Avoid designing APIs like this:
 ResultSet findCustomers();
 ```
 
-Nó làm caller phải giữ/đóng statement, connection và xử lý `SQLException` ở tầng không phù hợp. Đặc biệt, nếu DAO đã đóng connection rồi mới trả ResultSet, caller có thể không đọc được dữ liệu.
+It forces the caller to retain/close the statement and connection and handle `SQLException` at an inappropriate layer. Especially if the DAO closes the connection before returning the `ResultSet`, the caller may be unable to read data.
 
-Một repository nên có API trả về kiểu Java như `List<Customer>`, `Optional<Customer>`, `Page<Customer>` hoặc một cơ chế xử lý tuần tự có **vòng đời rõ ràng**.
+A repository API should return Java types like `List<Customer>`, `Optional<Customer>`, `Page<Customer>`, or a sequential processing mechanism with a **clear resource lifecycle**.
 
-## 10. Lấy một dòng bằng Optional<T>
+## 10. Fetching a single row with Optional<T>
 
-Nếu truy vấn theo khóa duy nhất, API có thể trả về `Optional<Customer>`:
+When querying by a unique key, the API can return `Optional<Customer>`:
 
 ```java
 import java.sql.Connection;
@@ -691,7 +691,7 @@ static Optional<CustomerResultSetDemo.Customer> findById(
 
             if (rs.next()) {
                 throw new SQLException(
-                    "Truy vấn theo ID trả về nhiều hơn một dòng"
+                    "Query by ID returned more than one row"
                 );
             }
 
@@ -701,13 +701,13 @@ static Optional<CustomerResultSetDemo.Customer> findById(
 }
 ```
 
-`Optional.empty()` thể hiện **không tồn tại dòng**. Điều này khác với một dòng có một số cột SQL NULL. Với `id` là primary key, cơ sở dữ liệu có trách nhiệm bảo đảm tính duy nhất; kiểm tra thêm chỉ giúp phát hiện dữ liệu hoặc truy vấn không đúng giả định.
+`Optional.empty()` represents **no matching row**. This differs from a row containing some SQL NULL columns. With `id` as primary key, the database is responsible for enforcing uniqueness; the extra check simply catches data or query anomalies violating assumptions.
 
-**Không** dùng `Optional.ofNullable(mapCustomer(rs))` như cách thay thế kiểm tra không có dòng: mapper chỉ được gọi khi cursor đã chuyển tới dòng hợp lệ.
+**Do not** use `Optional.ofNullable(mapCustomer(rs))` as a substitute for checking row absence: the mapper must only be called once the cursor has moved to a valid row.
 
-## 11. ResultSetMetaData: kiểm tra hình dạng kết quả
+## 11. ResultSetMetaData: inspecting result shape
 
-Khi xây công cụ đọc dữ liệu động hoặc muốn chẩn đoán lỗi schema, dùng `ResultSetMetaData`:
+When building dynamic data readers or diagnosing schema errors, use `ResultSetMetaData`:
 
 ```java
 import java.sql.ResultSetMetaData;
@@ -726,32 +726,32 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-Các phương thức hữu ích:
+Useful methods:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| `getColumnCount()` | Số cột trong kết quả |
-| `getColumnLabel(i)` | Nhãn cột, ưu tiên alias của `AS` |
-| `getColumnName(i)` | Tên cột theo metadata của driver |
-| `getColumnType(i)` | Mã kiểu SQL theo `java.sql.Types` |
-| `getColumnTypeName(i)` | Tên kiểu do DBMS/driver trả |
-| `getColumnClassName(i)` | Lớp Java thường trả về từ `getObject(i)` |
-| `getPrecision(i)`, `getScale(i)` | Thông số số học hoặc kích thước theo metadata |
-| `isNullable(i)` | Khả năng NULL: có, không hoặc không biết |
+| `getColumnCount()` | Number of columns in the result |
+| `getColumnLabel(i)` | Column label, honoring `AS` alias |
+| `getColumnName(i)` | Column name per driver metadata |
+| `getColumnType(i)` | SQL type code per `java.sql.Types` |
+| `getColumnTypeName(i)` | Type name returned by DBMS/driver |
+| `getColumnClassName(i)` | Java class typically returned by `getObject(i)` |
+| `getPrecision(i)`, `getScale(i)` | Numeric or size parameters per metadata |
+| `isNullable(i)` | Nullability: nullable, no nulls, or unknown |
 
-Nếu `isNullable(i)` trả `columnNullableUnknown`, **không được** suy ra cột không có NULL. Metadata là thông tin từ driver/database, không thay cho hợp đồng nghiệp vụ. Truy vấn với biểu thức, JOIN hoặc aggregate có thể tạo ra cột mang kiểu/nullability khác so với cột gốc.
+If `isNullable(i)` returns `columnNullableUnknown`, **do not** infer that the column is non-null. Metadata comes from the driver/database and does not replace business contracts. Queries with expressions, JOINs, or aggregates can produce columns whose type/nullability differs from the underlying table columns.
 
-`getColumnLabel` khác `getColumnName`; khi dùng `AS`, hãy tập trung vào **label** mà mapper đang đọc.
+`getColumnLabel` differs from `getColumnName`; when using `AS`, focus on the **label** your mapper reads.
 
-### Không dùng metadata để thay thế schema versioning
+### Do not use metadata to replace schema versioning
 
-Một mapper dùng riêng cho ứng dụng thường nên dựa trên một SQL projection ổn định và schema migration được kiểm soát. Việc đọc metadata cho tất cả truy vấn rồi tự đoán cách ánh xạ có thể làm hệ thống khó phát hiện schema drift.
+An application-specific mapper should normally rely on a stable SQL projection and controlled schema migrations. Inspecting metadata for every query and guessing mappings at runtime makes schema drift harder to catch.
 
-Metadata phù hợp cho export dữ liệu động, trình xem kết quả query, công cụ admin hoặc thông báo chẩn đoán. Với domain model tĩnh, tên cột và kiểu Java rõ ràng thường an toàn và dễ kiểm thử hơn.
+Metadata is suited for dynamic data exports, query result viewers, admin tools, or diagnostics. For static domain models, explicit column names and Java types are safer and easier to test.
 
-## 12. Mapping JOIN và aggregate: một dòng SQL không luôn là một entity
+## 12. Mapping JOINs and aggregates: one SQL row is not always one entity
 
-Ví dụ JOIN:
+JOIN example:
 
 ```sql
 SELECT
@@ -764,22 +764,22 @@ JOIN order_items i ON i.order_id = o.id
 ORDER BY o.id, i.id
 ```
 
-Một đơn hàng có ba dòng hàng sẽ xuất hiện **ba dòng trong ResultSet**. Nếu mapper tạo một `Order` hoàn chỉnh cho mỗi dòng, bạn có thể tạo ra ba đối tượng order trùng lặp và thiếu logic gom các dòng con.
+An order with three line items will appear as **three rows in the ResultSet**. If a mapper creates a complete `Order` for every row, you may end up with three duplicate order objects and miss aggregating child items.
 
-Có hai chiến lược thường gặp:
+Two common strategies:
 
-1. **Projection phẳng:** ánh xạ mỗi dòng thành `OrderItemRow(orderId, customerId, itemId, quantity)`, sau đó nhóm theo `orderId` trong bước riêng.
-2. **Aggregate assembler:** duyệt ResultSet có thứ tự, tạo/bổ sung một aggregate `Order` cho mỗi `orderId`, kiểm soát duplicate và dữ liệu con.
+1. **Flat projection:** map each row to `OrderItemRow(orderId, customerId, itemId, quantity)`, then group by `orderId` in a separate step.
+2. **Aggregate assembler:** iterate an ordered ResultSet, creating/populating one `Order` aggregate per `orderId`, guarding against duplicates and assembling child data.
 
-Nếu dùng `LEFT JOIN`, các cột phía bảng con có thể là SQL NULL khi không có phần tử con. Không được gọi `getLong("item_id")` rồi tạo item ID bằng 0 nếu NULL thực sự nghĩa là **không có item**.
+With `LEFT JOIN`, child-table columns can be SQL NULL when no child exists. Never call `getLong("item_id")` and construct an item with ID 0 when NULL actually means **no item exists**.
 
-Các truy vấn aggregate như `COUNT(*)` hoặc `SUM(amount)` cũng có kiểu/nullability riêng: `COUNT(*)` thường trả số đếm không NULL, còn `SUM(...)` có thể trả NULL khi không có giá trị hợp lệ để tổng hợp. Chọn `Long`, `BigDecimal` và cách xử lý trường hợp rỗng dựa trên truy vấn cụ thể, không dựa trên kiểu cột gốc đơn lẻ.
+Aggregate queries like `COUNT(*)` or `SUM(amount)` also have specific types/nullability: `COUNT(*)` normally returns a non-NULL count, while `SUM(...)` can return NULL when no valid values exist to sum. Choose `Long`, `BigDecimal`, and empty-case handling based on the specific query rather than a single base column's type.
 
-## 13. Những kiểu khó: enum, JSON, array và LOB
+## 13. Tricky types: enum, JSON, array, and LOB
 
-Không phải mọi kiểu SQL đều có một cách chuyển Java thống nhất trên mọi database.
+Not every SQL type has a uniform Java conversion across all databases.
 
-### Enum lưu dưới dạng VARCHAR
+### Enums stored as VARCHAR
 
 ```java
 enum OrderStatus {
@@ -789,7 +789,7 @@ enum OrderStatus {
 String rawStatus = rs.getString("status");
 
 if (rawStatus == null) {
-    throw new SQLException("status không được NULL");
+    throw new SQLException("status must not be NULL");
 }
 
 OrderStatus status;
@@ -797,32 +797,32 @@ try {
     status = OrderStatus.valueOf(rawStatus);
 } catch (IllegalArgumentException exception) {
     throw new SQLException(
-        "Giá trị status không được hỗ trợ: " + rawStatus,
+        "Unsupported status value: " + rawStatus,
         exception
     );
 }
 ```
 
-`valueOf` phân biệt chữ hoa/thường và chỉ chấp nhận tên enum chính xác. Khi dữ liệu ngoài database hoặc version khác nhau có thể sinh trạng thái mới, cần chính sách versioning: fail-fast, mapping tương thích hoặc giá trị `UNKNOWN` được định nghĩa rõ. Đừng tự chuyển lỗi thành một enum mặc định nếu điều đó làm mất ý nghĩa nghiệp vụ.
+`valueOf` is case-sensitive and accepts only exact enum names. When external data or different versions can introduce new states, define a versioning policy: fail-fast, compatibility mapping, or an explicit `UNKNOWN` value. Never silently map unknown errors to a default enum if doing so alters business meaning.
 
 ### JSON, UUID, ARRAY
 
-- `JSON` có thể được driver trả về `String`, đối tượng chuyên biệt hoặc kiểu SQL mở rộng.
-- `UUID` có thể hỗ trợ `getObject(label, UUID.class)` trên một số driver, nhưng không phải hợp đồng chung cho mọi kiểu cột/string.
-- `ARRAY` có thể đọc qua `ResultSet.getArray`, nhưng kiểu phần tử, quy tắc null và cách giải phóng resource phụ thuộc driver.
+- `JSON` may be returned by the driver as a `String`, a specialized object, or an extended SQL type.
+- `UUID` may support `getObject(label, UUID.class)` on some drivers, though it is not a universal contract across all column/string representations.
+- `ARRAY` can be read via `ResultSet.getArray`, though element types, null rules, and resource release depend on the driver.
 
-Với JSON, nên dùng parser/serializer đúng chuẩn schema thay vì tự cắt chuỗi. Với UUID, nếu DB lưu văn bản, có thể đọc bằng `getString` và `UUID.fromString` sau khi xác thực, hoặc dùng typed getter **khi driver đã được kiểm chứng**.
+For JSON, use a proper parser/serializer matching the schema instead of ad-hoc string slicing. For UUID, if stored as text, you can read with `getString` and parse via `UUID.fromString` after validation, or use a typed getter **when verified for your driver**.
 
-### BLOB/CLOB và tài nguyên luồng
+### BLOB/CLOB and streaming resources
 
-Với file đính kèm hoặc tài liệu lớn, không nên đưa toàn bộ dữ liệu vào `byte[]` hay `String` nếu kích thước không được giới hạn.
+For attachments or large documents, avoid loading the entire payload into a `byte[]` or `String` when size is unbounded.
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
     while (rs.next()) {
         try (var input = rs.getBinaryStream("file_payload")) {
             if (input != null) {
-                // Chuyển dữ liệu theo luồng tới nơi được phép lưu.
+                // Stream data to an authorized storage target.
                 copyPayload(input);
             }
         }
@@ -830,13 +830,13 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-`copyPayload` là phương thức ứng dụng giả định nhận `InputStream`; nó phải có chính sách giới hạn kích thước, xử lý lỗi và nơi lưu thích hợp. `getCharacterStream` dành cho dữ liệu ký tự lớn.
+`copyPayload` is an illustrative application method taking an `InputStream`; it must enforce size limits, error handling, and safe storage placement. `getCharacterStream` is for large character data.
 
-**Lưu ý:** các stream lấy từ ResultSet có thể chỉ còn hợp lệ khi cursor/ResultSet tương ứng còn mở, và một số driver có hạn chế khi chuyển cursor hoặc đọc cột khác. Xử lý nội dung trong phạm vi dòng hiện tại, đóng tài nguyên đúng cách, không giữ stream để đọc sau khi DAO đã đóng connection.
+**Note:** streams obtained from a `ResultSet` may remain valid only while the corresponding cursor/`ResultSet` is open, and some drivers impose restrictions when advancing the cursor or reading other columns. Process contents within the current row's scope, close resources properly, and do not keep streams to read after the DAO has closed the connection.
 
-## 14. Vòng đời và try-with-resources
+## 14. Lifecycle and try-with-resources
 
-Một phạm vi tài nguyên rõ ràng:
+A clear resource scope:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -846,34 +846,34 @@ try (Connection connection = dataSource.getConnection();
 
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
-            // Chuyển dữ liệu sang object Java tại đây.
+            // Map data to Java objects here.
         }
     }
 }
 ```
 
-Trong ví dụ, `dataSource`, `sql` và `customerId` đã được khai báo ở tầng ứng dụng. Cách viết dùng `javax.sql.DataSource` hiện hành phù hợp với ứng dụng server và connection pooling.
+In this example, `dataSource`, `sql`, and `customerId` are declared at the application layer. Using current `javax.sql.DataSource` fits server applications and connection pooling.
 
 Try-with-resources:
 
-- Đóng `ResultSet`, rồi `PreparedStatement`, rồi `Connection` theo thứ tự ngược với cách tài nguyên được mở.
-- Đóng cả khi mapper ném `SQLException` hoặc một lỗi runtime.
-- Cho phép caller quyết định xử lý lỗi thay vì nuốt lỗi trong DAO.
-- Với `DataSource` có pooling, `Connection.close()` thường **trả kết nối về pool** theo implementation, không nhất thiết đóng socket vật lý ngay.
+- Closes `ResultSet`, then `PreparedStatement`, then `Connection` in reverse order of acquisition.
+- Closes them even if the mapper throws `SQLException` or a runtime error.
+- Lets the caller decide error handling rather than swallowing errors inside the DAO.
+- With a pooled `DataSource`, `Connection.close()` usually **returns the connection to the pool** per implementation, rather than immediately closing the physical socket.
 
-Không nên giữ một `ResultSet` làm field trong singleton hay chia sẻ cùng ResultSet cho nhiều virtual thread: cursor có trạng thái và các thao tác JDBC chưa tự nhiên trở thành thread-safe chỉ vì ứng dụng dùng thread concurrency hiện đại.
+Do not store a `ResultSet` in a singleton field or share the same `ResultSet` across multiple virtual threads: the cursor is stateful, and JDBC operations do not become thread-safe simply because the application uses modern thread concurrency.
 
-### Close có thể xảy ra sớm hơn bạn nghĩ
+### Closing may happen sooner than you think
 
-Một `Statement` thường đóng `ResultSet` hiện tại khi nó được đóng hoặc được thực thi lại theo quy tắc JDBC. Vậy nên, đừng dùng lại cùng một `PreparedStatement` để thực hiện query khác khi caller vẫn đang tiêu thụ kết quả trước đó.
+A `Statement` typically closes its current `ResultSet` when the statement is closed or re-executed per JDBC rules. Therefore, do not reuse the same `PreparedStatement` to run another query while a caller is still consuming the previous result.
 
-Nếu business logic gọi API ngoài (HTTP, email, RPC) trong `while(rs.next())`, kết nối database có thể bị giữ lâu trong suốt thời gian chờ mạng. Nên tách bước lấy dữ liệu với bước xử lý ngoài database khi có thể và khi bộ nhớ cho phép, hoặc tổ chức streaming/transaction có giới hạn rõ ràng.
+If business logic calls external APIs (HTTP, email, RPC) inside `while(rs.next())`, the database connection can be held open during network waits. Separate data retrieval from external processing when possible and memory permits, or design bounded streaming/transactions carefully.
 
-## 15. Đọc kết quả lớn: fetchSize, giới hạn dòng và phân trang
+## 15. Reading large results: fetchSize, row limits, and pagination
 
-Ví dụ `findActiveCustomers` trước đó lưu mọi dòng vào `ArrayList`. Nếu bảng có vài triệu dòng, cách này tốn bộ nhớ và giữ kết nối lâu.
+The earlier `findActiveCustomers` example stored every row in an `ArrayList`. If a table has millions of rows, that consumes excessive memory and holds connections open too long.
 
-### setFetchSize chỉ là một gợi ý
+### setFetchSize is only a hint
 
 ```java
 try (PreparedStatement statement =
@@ -889,21 +889,21 @@ try (PreparedStatement statement =
 }
 ```
 
-`setFetchSize(200)` là **hint** về số dòng driver nên lấy mỗi lần khi cần thêm dữ liệu; không phải giới hạn chính xác 200 dòng, không phải phân trang, và **không** bảo đảm mọi driver sẽ stream thay vì tải tất cả kết quả về bộ nhớ. Có driver yêu cầu cấu hình transaction, fetch mode hoặc URL riêng.
+`setFetchSize(200)` is a **hint** about how many rows the driver should fetch at a time when more rows are needed; it is not an exact 200-row cap, not pagination, and **does not** guarantee every driver streams rather than buffering the entire result in memory. Some drivers require specific transaction modes, fetch modes, or URL properties.
 
-`processRow(rs)` ở ví dụ là phương thức xử lý dòng hiện tại, cần thực hiện nhanh và không giữ tài nguyên ngoài phạm vi.
+`processRow(rs)` in the example processes the current row; it should execute quickly and not retain resources beyond scope.
 
-### setMaxRows không thay thế chính sách pagination
+### setMaxRows does not replace a pagination policy
 
 ```java
 statement.setMaxRows(500);
 ```
 
-Theo API, đây là giới hạn tối đa số dòng của một `ResultSet` do statement tạo ra. Nó hữu ích để tránh đọc quá nhiều dòng, nhưng không bảo đảm database sẽ thực thi câu query hiệu quả như SQL có `WHERE`, `ORDER BY` và giới hạn hàng phù hợp; cũng không tự cung cấp pagination ổn định.
+Per the API, this caps the maximum number of rows in a `ResultSet` produced by the statement. It helps prevent reading excessive rows, but does not guarantee the database executes the query as efficiently as SQL with `WHERE`, `ORDER BY`, and an explicit row limit; nor does it provide stable pagination on its own.
 
-### Phân trang bằng khóa
+### Keyset pagination
 
-Với nhiều giao dịch hoặc bảng lớn, có thể dùng *keyset pagination* trên khóa có thứ tự ổn định:
+For large tables or high-volume endpoints, you can use *keyset pagination* on a stably ordered key:
 
 ```sql
 SELECT id, email, credit_limit
@@ -913,32 +913,32 @@ ORDER BY id
 FETCH FIRST 100 ROWS ONLY
 ```
 
-`FETCH FIRST ... ROWS ONLY` được hỗ trợ ở nhiều DBMS hiện hành, nhưng cú pháp giới hạn hàng có thể khác nhau giữa các hệ thống. Dùng cú pháp đúng cho DBMS đang triển khai; `? ` trong truy vấn trên là parameter của `PreparedStatement`, không phải phép thay thế cho tên bảng/cột.
+`FETCH FIRST ... ROWS ONLY` is supported in many modern DBMSs, though row-limiting syntax differs across engines. Use the right syntax for your DBMS; `?` in the query above is a `PreparedStatement` parameter, not a placeholder for table/column names.
 
-Keyset pagination giảm rủi ro offset quá lớn, nhưng dữ liệu thay đổi đồng thời vẫn có thể tác động tới tập kết quả tùy transaction isolation và business contract. Nếu thứ tự không duy nhất, hãy thêm khóa phụ để có một thứ tự xác định.
+Keyset pagination avoids large-offset degradation, though concurrent data changes can still affect result sets depending on transaction isolation and business contracts. If the sort column is not unique, add a secondary tie-breaker key for deterministic ordering.
 
-### Đừng biến ResultSet thành Java Stream một cách tùy tiện
+### Do not turn ResultSet into a Java Stream lightly
 
-JDBC `ResultSet` có con trỏ và vòng đời phụ thuộc connection; nó **không tự là `java.util.stream.Stream`**. Một adapter `Stream<Customer>` nếu không quản lý close và exception rõ ràng sẽ dễ gây rò rỉ connection hoặc chỉ phát hiện lỗi I/O khi caller đã thoát khỏi phạm vi DAO.
+A JDBC `ResultSet` has a cursor and a lifecycle tied to a connection; it **is not itself a `java.util.stream.Stream`**. A `Stream<Customer>` adapter without strict close and exception management easily leaks connections or surfaces I/O errors only after the caller has exited the DAO scope.
 
-Với khối lượng lớn, API nhận callback/lambda có checked `SQLException`, cơ chế phân trang, hoặc chuyên biệt cho batch thường dễ kiểm soát hơn việc phơi bày một stream lazy không có chủ sở hữu tài nguyên.
+For large volumes, APIs taking callbacks/lambdas with checked `SQLException`, pagination mechanisms, or dedicated batch processors are usually easier to control than exposing a lazy stream lacking clear resource ownership.
 
-## 16. SQLException và chẩn đoán lỗi ánh xạ
+## 16. SQLException and diagnosing mapping errors
 
-Các nguyên nhân lỗi có thể gồm:
+Causes of failure can include:
 
-- Không tìm thấy column label do alias đã đổi.
-- Driver không hỗ trợ chuyển từ kiểu SQL sang kiểu Java được yêu cầu.
-- Dữ liệu cột không hợp lệ với ràng buộc domain.
-- Kết nối đã đóng hoặc ResultSet đã đóng.
-- Mạng/database thất bại trong khi fetch các dòng sau.
-- Schema migration và mã ứng dụng đang ở hai version không tương thích.
+- Column label not found because an alias changed.
+- Driver does not support converting from the SQL type to the requested Java type.
+- Column value violates domain constraints.
+- Connection or `ResultSet` already closed.
+- Network/database failure while fetching subsequent rows.
+- Schema migration and application code are on incompatible versions.
 
-Ví dụ:
+Example:
 
 ```java
 try {
-    // Thực hiện query và mapping.
+    // Execute query and mapping.
 } catch (SQLException exception) {
     System.err.println(
         "SQLState=" + exception.getSQLState()
@@ -948,14 +948,14 @@ try {
 }
 ```
 
-`SQLException.getSQLState()` và `getErrorCode()` có thể hỗ trợ phân loại sự cố, nhưng mã chi tiết còn phụ thuộc DBMS/driver. Không log toàn bộ câu SQL có tham số nhạy cảm hoặc dữ liệu cá nhân chỉ để debug.
+`SQLException.getSQLState()` and `getErrorCode()` assist incident triage, though exact codes depend on the DBMS/driver. Never log full SQL statements containing sensitive parameters or personal data just for debugging.
 
-Một mapper cũng có thể ném lỗi validation khi dữ liệu vi phạm invariant. Hãy phân biệt **dữ liệu bất thường**, **lỗi conversion** và **lỗi hạ tầng** theo hợp đồng tầng truy cập; không tùy tiện chuyển mọi exception thành “không tìm thấy khách hàng”.
+A mapper can also throw validation errors when data breaks invariants. Distinguish **anomalous data**, **conversion errors**, and **infrastructure failures** per the data-access layer contract; never blindly turn every exception into “customer not found.”
 
-### Không âm thầm thay giá trị khi mapping thất bại
+### Do not silently substitute values when mapping fails
 
 ```java
-// Không nên:
+// Do not:
 // try {
 //     return rs.getObject("joined_on", LocalDate.class);
 // } catch (SQLException e) {
@@ -963,15 +963,15 @@ Một mapper cũng có thể ném lỗi validation khi dữ liệu vi phạm inv
 // }
 ```
 
-Ngày hiện tại không phải giá trị tương đương với ngày gia nhập bị lỗi đọc. Việc này khiến dữ liệu sai trông như hợp lệ và cản trở kiểm toán.
+Today's date is not equivalent to a join date that failed to read. Doing this makes corrupted data appear valid and impedes auditing.
 
-Nếu cần fallback vì driver không hỗ trợ typed getter, hãy xác định trước mapping tương đương, triển khai có kiểm thử và chỉ bắt loại lỗi liên quan, thay vì bắt mọi `SQLException` rồi mặc định tự thay dữ liệu.
+If a fallback is needed because a driver lacks typed getter support, define an equivalent mapping ahead of time, test it, and catch only the relevant exception type rather than catching all `SQLException`s and fabricating default data.
 
-## 17. An toàn dữ liệu và truy vấn có tham số
+## 17. Data safety and parameterized queries
 
-`ResultSet` chủ yếu là API đọc kết quả, nhưng mapper chỉ đáng tin khi đầu vào SQL được tạo đúng cách.
+`ResultSet` is primarily a read API, yet a mapper is only trustworthy when the input SQL was built properly.
 
-### Tránh SQL injection bằng PreparedStatement
+### Preventing SQL injection with PreparedStatement
 
 ```java
 String sql = """
@@ -986,79 +986,79 @@ try (PreparedStatement statement =
 
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
-            // Mapping theo cột đã khai báo.
+            // Map declared columns.
         }
     }
 }
 ```
 
-Giá trị `userEmail` được bind như **dữ liệu**, không ghép vào cấu trúc SQL. Dấu `?` đại diện cho **giá trị tham số**, không đại diện cho tên bảng, tên cột hoặc đoạn SQL tùy ý. Với yêu cầu sort/field động, dùng **allowlist** tên cột được chương trình cho phép và xây câu SQL có kiểm soát.
+`userEmail` is bound as **data**, never concatenated into SQL structure. The `?` marker represents a **parameter value**, not a table name, column name, or arbitrary SQL fragment. For dynamic sort/field requests, use an **allowlist** of permitted column names and build SQL in a controlled manner.
 
-### Không đưa dữ liệu nhạy cảm ra log
+### Do not emit sensitive data to logs
 
-Các cột như email, số tài khoản, token hoặc thông tin cá nhân có thể nằm trong ResultSet. Chỉ log thông tin cần chẩn đoán và được phép ghi nhận; tránh `System.out.println(rs.getString("password_hash"))` hoặc dump mọi cột metadata/value trong production.
+Columns such as email, account number, tokens, or personal details can appear in a `ResultSet`. Log only diagnostic information permitted for recording; avoid `System.out.println(rs.getString("password_hash"))` or dumping all column metadata/values in production.
 
-### Không tự tin rằng Java model bất biến là dữ liệu đã an toàn
+### Do not assume an immutable Java model means safe data
 
-`record` bất biến nông giúp giảm lỗi thay đổi thuộc tính ngoài ý muốn. Nhưng dữ liệu database vẫn phải được kiểm tra khi dùng trong các ngữ cảnh khác: HTML, JSON, SQL thứ cấp, đường dẫn tệp hoặc quy tắc nghiệp vụ. Mapper không thay thế bộ mã hóa đầu ra hoặc lớp kiểm soát quyền truy cập.
+A shallowly immutable `record` prevents accidental mutation of fields. However, database values must still be validated or encoded when used in other contexts: HTML, JSON, secondary SQL, file paths, or business rules. A mapper does not replace output encoders or authorization checks.
 
-## 18. Kiểm thử mapper và tích hợp JDBC
+## 18. Testing mappers and JDBC integration
 
-Test một row mapper nên bao phủ các trường hợp **có dữ liệu**, **thiếu dữ liệu** và **sai dữ liệu**.
+Tests for a row mapper should cover **present data**, **missing data**, and **invalid data**.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Một dòng đầy đủ | Tạo đúng record/DTO |
-| Không có dòng | Repository trả list rỗng hoặc `Optional.empty()` |
-| SQL NULL ở thuộc tính tùy chọn | Giữ `null` hoặc biểu diễn “không có” đã thống nhất |
-| SQL NULL ở thuộc tính bắt buộc | Báo lỗi rõ ràng, không tự thay bằng giá trị mặc định |
-| `0` ở cột nullable integer | Phân biệt với SQL NULL bằng `wasNull` |
-| `false` ở cột nullable boolean | Phân biệt với SQL NULL nếu cần |
-| DECIMAL có scale lớn | Giữ `BigDecimal` không mất precision |
-| Ngày tháng và timezone | Kiểm tra mapping đúng miền ngày/giờ |
-| Alias hoặc schema thay đổi | Phát hiện lỗi mapping khi clean test |
-| Nhiều dòng và JOIN | Đúng số phần tử, không bỏ dòng đầu hoặc nhân bản aggregate |
-| Driver không hỗ trợ conversion | Có xử lý lỗi/phương án mapping được kiểm chứng |
-| Ngoại lệ khi duyệt ResultSet | Statement/ResultSet/Connection vẫn được đóng |
+| Complete single row | Constructs accurate record/DTO |
+| Zero rows | Repository returns empty list or `Optional.empty()` |
+| SQL NULL on optional field | Preserves `null` or agreed “absent” representation |
+| SQL NULL on required field | Fails clearly without substituting default values |
+| `0` in nullable integer column | Distinguished from SQL NULL via `wasNull` |
+| `false` in nullable boolean column | Distinguished from SQL NULL when needed |
+| High-scale DECIMAL | Preserves `BigDecimal` without precision loss |
+| Dates and time zones | Verified mapping across intended date/time range |
+| Alias or schema changes | Mapping failures caught cleanly in tests |
+| Multiple rows and JOINs | Correct element count, no skipped first row or duplicated aggregates |
+| Driver unsupported conversion | Tested error handling or verified mapping fallback |
+| Exception while reading ResultSet | Statement/ResultSet/Connection still closed |
 
-### Nên kiểm thử với driver thật
+### Test with a real driver
 
-Kiểm thử unit bằng mock `ResultSet` giúp kiểm tra luồng gọi getter và `wasNull`, nhưng **không** mô phỏng hết kiểu dữ liệu và conversion của driver.
+Unit tests with a mock `ResultSet` verify getter call sequences and `wasNull`, but **cannot** simulate all driver type conversions and SQL behaviors.
 
-Một integration test với DBMS/driver giống môi trường triển khai cần xác nhận:
+An integration test against a DBMS/driver matching production should verify:
 
-1. Các cột DATE/TIMESTAMP có được trả đúng kiểu `java.time` hay không.
-2. DECIMAL/NUMERIC có giữ scale/precision đúng hay không.
-3. NULL và alias hoạt động như mong đợi.
-4. `setFetchSize`, transaction, cursor và timeout có hành vi phù hợp.
-5. Query vẫn đúng sau các lần schema migration.
+1. Whether `DATE`/`TIMESTAMP` columns map accurately to `java.time` types.
+2. Whether `DECIMAL`/`NUMERIC` preserves scale/precision properly.
+3. Whether `NULL` and aliases behave as expected.
+4. Whether `setFetchSize`, transactions, cursors, and timeouts behave properly.
+5. Whether queries remain valid after schema migrations.
 
-JDK 27 cung cấp API JDBC; **driver database không phải thành phần mặc định của JDK cho mọi DBMS**. Không coi ví dụ Java chỉ dùng `java.sql` là integration test đã thành công khi chưa có một database và driver thực sự.
+JDK 27 provides the JDBC API; **database drivers are not built into the JDK for every DBMS**. Do not treat a Java example using only `java.sql` as a passed integration test without a real database and driver.
 
-## 19. Checklist thiết kế mapper
+## 19. Mapper design checklist
 
-Trước khi hoàn thành một repository đọc dữ liệu, hãy tự kiểm tra:
+Before finalizing a read repository, verify:
 
-1. **Projection có rõ ràng không?** `SELECT` chỉ lấy cột cần thiết, alias duy nhất, tránh `SELECT *`.
-2. **Có một nơi duy nhất gọi `ResultSet.next()` không?** Tránh bỏ dòng đầu.
-3. **Kiểu Java có phản ánh kiểu SQL không?** Dùng `BigDecimal` cho DECIMAL, `java.time` cho ngày/giờ phù hợp.
-4. **SQL NULL có được xử lý tường minh không?** Nhất là primitive getter và `wasNull`.
-5. **Ràng buộc required/optional đã xác định chưa?** Không đổi thiếu dữ liệu thành giá trị mặc định tùy tiện.
-6. **Mapper có tách khỏi business flow không?** Nó chỉ biến dòng hiện tại thành một đối tượng.
-7. **Có giữ `ResultSet`/stream LOB ra khỏi phạm vi đóng tài nguyên không?**
-8. **Có kiểm soát số dòng và fetch size không?** Không nạp dữ liệu vô hạn vào `List`.
-9. **Có giữ truy vấn an toàn không?** Dùng `PreparedStatement` và bind giá trị.
-10. **Có kiểm thử với driver DB thật và schema migration không?**
-11. **Có timeout, kế hoạch đóng connection và quản lý transaction không?**
-12. **Có phân biệt lỗi không có dòng với lỗi đọc dữ liệu không?**
+1. **Is the projection explicit?** `SELECT` only needed columns, unique aliases, avoid `SELECT *`.
+2. **Is `ResultSet.next()` called in only one place?** Avoid skipping the first row.
+3. **Do Java types reflect SQL types?** Use `BigDecimal` for DECIMAL, `java.time` appropriately for date/time.
+4. **Is SQL NULL handled explicitly?** Especially with primitive getters and `wasNull`.
+5. **Are required/optional rules defined?** Do not turn missing values into arbitrary defaults.
+6. **Is the mapper decoupled from business flow?** It only converts the current row to an object.
+7. **Does `ResultSet`/LOB stream escape the resource-closing scope?**
+8. **Are row counts and fetch size controlled?** Do not load unbounded rows into a `List`.
+9. **Are queries safe?** Use `PreparedStatement` and value binding.
+10. **Tested against a real DB driver and schema migrations?**
+11. **Are timeouts, connection closing, and transaction management in place?**
+12. **Are empty results distinguished from data-reading errors?**
 
-Một mapper tốt không phải mapper có ít dòng code nhất; nó là mapper **giữ nguyên ý nghĩa của dữ liệu**, làm rõ hợp đồng và để lỗi lộ ra đúng nơi.
+The best mapper is not the one with the fewest lines of code; it is the mapper that **preserves the meaning of data**, makes contracts explicit, and surfaces errors at the right place.
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-### Bài 1 — Cursor
+### Exercise 1 — Cursor
 
-Với `ResultSet` có 3 dòng, đoạn code sau đọc bao nhiêu dòng?
+With a `ResultSet` containing 3 rows, how many rows does the following snippet read?
 
 ```java
 rs.next();
@@ -1067,15 +1067,15 @@ while (rs.next()) {
 }
 ```
 
-Hãy sửa để duyệt đủ 3 dòng.
+Fix it so all 3 rows are processed.
 
-### Bài 2 — Null với getter primitive
+### Exercise 2 — Null with primitive getters
 
-Cột `discount_percent INTEGER NULL` có thể là `0`, `20` hoặc `NULL`. Viết đoạn Java ánh xạ thành `Integer` sao cho ba trạng thái được giữ đúng.
+Column `discount_percent INTEGER NULL` can hold `0`, `20`, or `NULL`. Write Java code mapping it to `Integer` so all three states are preserved accurately.
 
-### Bài 3 — Alias
+### Exercise 3 — Aliases
 
-Cho SQL:
+Given SQL:
 
 ```sql
 SELECT c.id AS customer_id, o.id AS order_id
@@ -1083,61 +1083,61 @@ FROM customers c
 JOIN orders o ON o.customer_id = c.id
 ```
 
-Tại sao `rs.getLong("id")` không phải lựa chọn phù hợp? Hãy viết hai lời gọi đúng với alias.
+Why is `rs.getLong("id")` unsuitable? Write two correct calls using the aliases.
 
-### Bài 4 — DATE và DECIMAL
+### Exercise 4 — DATE and DECIMAL
 
-Ánh xạ `joined_on DATE NOT NULL` và `balance DECIMAL(12,2) NOT NULL` vào `LocalDate` và `BigDecimal`. Nếu một cột trả SQL NULL dù schema quy định NOT NULL, mapper nên làm gì?
+Map `joined_on DATE NOT NULL` and `balance DECIMAL(12,2) NOT NULL` to `LocalDate` and `BigDecimal`. If a column returns SQL NULL despite the schema declaring NOT NULL, what should the mapper do?
 
-### Bài 5 — Trả về Optional
+### Exercise 5 — Returning Optional
 
-Viết repository `findById(Connection, long)` trả `Optional<Customer>`; phân biệt trường hợp **không có dòng** với **dòng có cột tùy chọn NULL**.
+Write a repository method `findById(Connection, long)` returning `Optional<Customer>`; distinguish **no row found** from **a row with an optional NULL column**.
 
-### Bài 6 — Dữ liệu lớn
+### Exercise 6 — Large datasets
 
-Một truy vấn trả 5 triệu dòng. Giải thích vì sao `while(rs.next()) { list.add(map(rs)); }` có thể không phù hợp và nêu ít nhất hai lựa chọn khác.
+A query returns 5 million rows. Explain why `while(rs.next()) { list.add(map(rs)); }` may be unsuitable and name at least two alternatives.
 
-### Bài 7 — Metadata
+### Exercise 7 — Metadata
 
-Viết code lấy `getColumnCount()` và duyệt từ `1` đến số cột để in `getColumnLabel(i)` cùng `getColumnTypeName(i)`.
+Write code that gets `getColumnCount()` and loops from `1` to the column count to print `getColumnLabel(i)` alongside `getColumnTypeName(i)`.
 
-### Bài 8 — JOIN một-nhiều
+### Exercise 8 — One-to-many JOIN
 
-Một đơn hàng có 4 items tạo 4 dòng từ JOIN. Hãy thiết kế `OrderItemRow` hoặc một cách gom dòng thành `Order` có 4 items, không tạo 4 order riêng.
+One order with 4 items produces 4 rows from a JOIN. Design an `OrderItemRow` or an aggregation approach to group rows into an `Order` with 4 items without creating 4 separate orders.
 
-### Bài 9 — JDBC và bảo mật
+### Exercise 9 — JDBC and security
 
-Truy vấn theo email được nhập từ bên ngoài. Vì sao `"WHERE email = '" + email + "'"` nguy hiểm? Dùng công cụ nào để đưa email vào SQL như giá trị thay vì đoạn cú pháp?
+Querying by an externally supplied email: why is `"WHERE email = '" + email + "'"` dangerous? Which tool should be used to pass the email as a value rather than syntax?
 
-### Bài 10 — Driver-specific
+### Exercise 10 — Driver-specific behavior
 
-Một driver ném `SQLFeatureNotSupportedException` khi gọi `getObject("joined_on", LocalDate.class)`. Hãy nêu các bước tìm nguyên nhân và yêu cầu kiểm thử trước khi đổi sang một phương thức chuyển đổi khác.
+A driver throws `SQLFeatureNotSupportedException` when calling `getObject("joined_on", LocalDate.class)`. List the steps to investigate the cause and testing requirements before switching to another conversion method.
 
-### Đáp án gợi ý
+### Suggested answers
 
 ```java
-// Bài 1: không gọi next() trước vòng lặp.
+// Exercise 1: do not call next() before the loop.
 while (rs.next()) {
     System.out.println(rs.getLong("id"));
 }
 
-// Bài 2: giữ nguyên NULL.
+// Exercise 2: preserve NULL.
 int rawDiscount = rs.getInt("discount_percent");
 Integer discount = rs.wasNull() ? null : rawDiscount;
 
-// Bài 3: alias rõ ràng.
+// Exercise 3: explicit aliases.
 long customerId = rs.getLong("customer_id");
 long orderId = rs.getLong("order_id");
 
-// Bài 4: kiểu và ràng buộc.
+// Exercise 4: types and constraints.
 LocalDate joined = rs.getObject("joined_on", LocalDate.class);
 BigDecimal balance = rs.getBigDecimal("balance");
 
 if (joined == null || balance == null) {
-    throw new SQLException("Cột bắt buộc bị NULL");
+    throw new SQLException("Required column is NULL");
 }
 
-// Bài 7: metadata dùng index 1-based.
+// Exercise 7: metadata uses 1-based indexing.
 var metadata = rs.getMetaData();
 for (int i = 1; i <= metadata.getColumnCount(); i++) {
     System.out.println(
@@ -1147,33 +1147,33 @@ for (int i = 1; i <= metadata.getColumnCount(); i++) {
 }
 ```
 
-Bài 5: dùng `if (!rs.next()) return Optional.empty()`, còn cột nullable được giữ ở đối tượng mapping. Bài 6: dùng pagination, callback xử lý từng dòng hoặc một kết quả đã được DB aggregate; `setFetchSize` là hint, không tự giải quyết việc lưu cả 5 triệu đối tượng vào RAM. Bài 8: gom theo `orderId` hoặc xây projection phẳng rồi assemble có chủ đích. Bài 9: dùng `PreparedStatement` với `?` và `setString`. Bài 10: kiểm tra kiểu SQL, version driver, hợp đồng JDBC và test với database thật; không nuốt mọi lỗi chuyển đổi.
+Exercise 5: use `if (!rs.next()) return Optional.empty()`, while nullable columns remain null on the mapped object. Exercise 6: use pagination, row-by-row callback processing, or DB-side aggregation; `setFetchSize` is a hint and does not solve storing 5 million objects in RAM. Exercise 8: group by `orderId` or map a flat projection and assemble intentionally. Exercise 9: use `PreparedStatement` with `?` and `setString`. Exercise 10: check SQL type, driver version, JDBC contract, and test against a real database; do not swallow conversion errors.
 
-## 21. Tổng kết
+## 21. Summary
 
-`ResultSet` trong Java 27 là một **cursor trên kết quả JDBC**, không phải danh sách các domain object. Nó bắt đầu trước dòng đầu tiên, cần `next()` để di chuyển và cần được đọc khi `Statement`/`Connection` còn hợp lệ. Getter đọc giá trị SQL theo index hoặc label và phụ thuộc vào quy tắc chuyển đổi của driver.
+`ResultSet` in Java 27 is a **cursor over JDBC results**, not a list of domain objects. It starts before the first row, requires `next()` to advance, and must be read while `Statement`/`Connection` remain valid. Getters read SQL values by index or label and depend on driver conversion rules.
 
-Ánh xạ đúng dữ liệu sang Java đòi hỏi:
+Accurate mapping to Java requires:
 
-- **Tên cột/alias ổn định và duy nhất**.
-- **Kiểu Java phù hợp**: `BigDecimal` cho decimal, `LocalDate`/`LocalDateTime`/`OffsetDateTime` theo nghĩa thời gian, kiểu reference cho giá trị nullable.
-- **Kiểm tra `wasNull()` ngay sau primitive getter** để không nhầm SQL NULL với `0` hoặc `false`.
-- **Row mapper có trách nhiệm rõ ràng**, tạo record/DTO độc lập và không tự điều khiển cursor nếu caller đã duyệt.
-- **Quản lý vòng đời bằng try-with-resources**, kết hợp phân trang, giới hạn số dòng, timeout và chính sách xử lý `SQLException`.
-- **Integration test với đúng DBMS/driver**, đặc biệt khi ánh xạ thời gian, LOB, kiểu mở rộng và dữ liệu không thể biểu diễn mặc định.
+- **Stable and unique column names/aliases**.
+- **Matching Java types**: `BigDecimal` for decimals, `LocalDate`/`LocalDateTime`/`OffsetDateTime` per temporal semantics, reference types for nullable values.
+- **Checking `wasNull()` immediately after primitive getters** to avoid conflating SQL NULL with `0` or `false`.
+- **Well-scoped row mappers**, returning standalone records/DTOs without manipulating the cursor when the caller drives iteration.
+- **Lifecycle management via try-with-resources**, combined with pagination, row limits, timeouts, and `SQLException` handling policies.
+- **Integration testing against the real DBMS/driver**, especially for temporal mappings, LOBs, extended types, and edge-case values.
 
-Khi tuân thủ các nguyên tắc đó, tầng truy cập dữ liệu sẽ dễ bảo trì và giảm nguy cơ làm sai ý nghĩa dữ liệu ngay tại ranh giới giữa SQL và Java.
+Following these principles keeps the data access layer maintainable and reduces the risk of corrupting data semantics right at the SQL–Java boundary.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — ResultSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/ResultSet.html): cursor, `next()`, getter theo cột, `wasNull()`, `getObject(..., Class<T>)` và vòng đời.
-- [Java SE 27 API — ResultSetMetaData](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/ResultSetMetaData.html): `getColumnCount`, label, name, SQL type, precision, scale và nullability.
-- [Java SE 27 API — PreparedStatement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): bind tham số, `executeQuery()` và quản lý statement.
-- [Java SE 27 API — Connection](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Connection.html): quản lý kết nối, transaction và vòng đời tài nguyên.
-- [Java SE 27 API — Statement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Statement.html): fetch size, giới hạn dòng, query timeout và result set.
-- [Java SE 27 API — SQLException](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/SQLException.html): SQLState, error code và chuỗi nguyên nhân.
-- [Java SE 27 API — Types](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Types.html): các mã kiểu JDBC.
-- [Java SE 27 API — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): biểu diễn số thập phân chính xác.
-- [Java SE 27 API — LocalDate](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/LocalDate.html): ngày không có thông tin giờ và múi giờ.
-- [Java SE 27 API — DataSource](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/DataSource.html): cơ chế lấy kết nối trong ứng dụng.
-- [JDBC 4.3 Specification (JSR 221)](https://jcp.org/en/jsr/detail?id=221): quy tắc chuyển đổi giữa JDBC/SQL và kiểu Java; cần đối chiếu driver đang vận hành.
+- [Java SE 27 API — ResultSet](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/ResultSet.html): cursor, `next()`, column getters, `wasNull()`, `getObject(..., Class<T>)`, and lifecycle.
+- [Java SE 27 API — ResultSetMetaData](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/ResultSetMetaData.html): `getColumnCount`, label, name, SQL type, precision, scale, and nullability.
+- [Java SE 27 API — PreparedStatement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding, `executeQuery()`, and statement management.
+- [Java SE 27 API — Connection](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Connection.html): connection management, transactions, and resource lifecycles.
+- [Java SE 27 API — Statement](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Statement.html): fetch size, row limits, query timeout, and result sets.
+- [Java SE 27 API — SQLException](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/SQLException.html): SQLState, error code, and exception chains.
+- [Java SE 27 API — Types](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/Types.html): JDBC type codes.
+- [Java SE 27 API — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): exact decimal representation.
+- [Java SE 27 API — LocalDate](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/LocalDate.html): date without time or time-zone information.
+- [Java SE 27 API — DataSource](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/javax/sql/DataSource.html): obtaining connections in applications.
+- [JDBC 4.3 Specification (JSR 221)](https://jcp.org/en/jsr/detail?id=221): conversion rules between JDBC/SQL and Java types; verify against the running driver.

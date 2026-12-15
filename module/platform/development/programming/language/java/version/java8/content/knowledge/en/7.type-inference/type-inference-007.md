@@ -1,12 +1,12 @@
-# Intersection type và ràng buộc nhiều interface trong suy luận kiểu Java
+# Intersection Types and Multiple Interface Bounds in Java Type Inference
 
-Java không hỗ trợ một class `extends` nhiều class, nhưng một đối tượng có thể thực hiện **nhiều interface cùng lúc**. Đôi khi một phương thức cần đối tượng **đồng thời** có hai hay nhiều năng lực, chẳng hạn vừa có mã định danh, vừa có thể so sánh, hoặc vừa chạy được vừa đóng tài nguyên. Khi ấy, **intersection type** (kiểu giao) và **multiple bounds** (nhiều ràng buộc của tham số kiểu) là công cụ diễn đạt hợp đồng chính xác.
+Java does not support a class extending multiple classes, yet an object can implement **multiple interfaces at once**. Sometimes a method needs an object that **simultaneously** has two or more capabilities—for instance, having both an identifier and comparability, or being both runnable and closeable. In those cases, **intersection types** and **multiple bounds** on type parameters are the exact tools for expressing the contract.
 
-Điểm cốt lõi: `A & B` nói về một kiểu thỏa **cả A lẫn B**, không phải chọn A **hoặc** B. Trong Java hiện đại, kiểu giao xuất hiện qua các ràng buộc generic, cast, suy luận kiểu và một số ngữ cảnh kiểu đích của lambda/method reference. Cú pháp đã có từ Java 8 và vẫn còn được hỗ trợ; bài này tập trung các kỹ thuật đang có giá trị trong mã Java 17+.
+Core point: `A & B` denotes a type satisfying **both A and B**, not choosing A **or** B. In modern Java, intersection types appear through generic bounds, casts, type inference, and certain lambda/method reference target-type contexts. The syntax has existed since Java 8 and remains supported; this lesson focuses on techniques valuable in Java 17+ code.
 
-## 1. Khái niệm: “vừa là A, vừa là B”
+## 1. Concept: "Both A and B"
 
-Xét hai interface độc lập:
+Consider two independent interfaces:
 
 ```java
 interface HasCode {
@@ -18,7 +18,7 @@ interface HasAmount {
 }
 ```
 
-Đây là **định nghĩa minh họa**, chưa phải chương trình độc lập. Nếu một class implement cả hai:
+These are **illustrative definitions**, not a standalone program. If a class implements both:
 
 ```java
 final class Invoice implements HasCode, HasAmount {
@@ -30,9 +30,9 @@ final class Invoice implements HasCode, HasAmount {
 }
 ```
 
-Một `Invoice` thỏa đồng thời hợp đồng của `HasCode` và `HasAmount`. Chỉ truyền nó qua biến kiểu `HasCode` thì bên trong phương thức không thể trực tiếp gọi `amount()` vì **kiểu khai báo** không hứa hẹn điều đó; tương tự với biến `HasAmount` và `code()`.
+An `Invoice` satisfies both the `HasCode` and `HasAmount` contracts at once. Passing it only via a `HasCode` variable prevents the method from calling `amount()` directly because the **declared type** does not promise it; likewise with a `HasAmount` variable and `code()`.
 
-Với generic bound:
+With a generic bound:
 
 ```java
 static <T extends HasCode & HasAmount> String describe(T item) {
@@ -40,9 +40,9 @@ static <T extends HasCode & HasAmount> String describe(T item) {
 }
 ```
 
-Đây là **phương thức minh họa**, cần đặt cùng ngữ cảnh có hai interface trên. Compiler bảo đảm rằng **mọi T hợp lệ** đều hỗ trợ cả `code()` lẫn `amount()`. Do đó không cần cast riêng từng năng lực trong thân `describe`.
+This is an **illustrative method**, which must be placed in the same context as the two interfaces above. The compiler guarantees that **every valid `T`** supports both `code()` and `amount()`. Thus, no separate casts for each capability are needed inside `describe`.
 
-Ý nghĩa kiểu giao:
+Meaning of an intersection type:
 
 ```text
              HasCode
@@ -53,22 +53,22 @@ static <T extends HasCode & HasAmount> String describe(T item) {
              HasAmount
 
 T extends HasCode & HasAmount
-=> mọi giá trị T phải thỏa cả hai hợp đồng
+=> every value of T must satisfy both contracts
 ```
 
-Hình trên chỉ là minh họa quan hệ kiểu; `&` ở đây không phải toán tử bitwise-and hay boolean-and được dùng trong biểu thức tính toán.
+The diagram above only illustrates type relationships; `&` here is not the bitwise-and or boolean-and operator used in value expressions.
 
-## 2. Multiple bounds: cú pháp generic chính xác
+## 2. Multiple Bounds: Exact Generic Syntax
 
-Một tham số kiểu có thể có một ràng buộc đầu tiên và các ràng buộc tiếp theo:
+A type parameter can have a first bound and subsequent bounds:
 
 ```java
 <T extends InterfaceA & InterfaceB & InterfaceC>
 ```
 
-Trong khai báo này, từ khóa `extends` chỉ xuất hiện **một lần**, còn các bound nối bằng `&`. Mỗi bound tiếp theo phải là **interface**. Bound đầu tiên có thể là **class hoặc interface**.
+In this declaration, the keyword `extends` appears **only once**, while bounds are joined by `&`. Every subsequent bound must be an **interface**. The first bound can be a **class or an interface**.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 static <T extends CharSequence & Comparable<? super T>>
@@ -77,15 +77,15 @@ T later(T left, T right) {
 }
 ```
 
-Đây là một **phương thức minh họa** đặt trong class. Nó đòi `T` vừa là `CharSequence`, vừa có thể so sánh với các giá trị kiểu `T`. `String` đáp ứng hai điều kiện này:
+This is an **illustrative method** placed inside a class. It requires `T` to be both a `CharSequence` and comparable with values of type `T`. `String` meets both conditions:
 
 ```java
 String winner = later("Ada", "Binh"); // "Binh"
 ```
 
-`CharSequence` cung cấp `length()`, `charAt(...)` và những khả năng đọc chuỗi, còn `Comparable<? super T>` cho phép `compareTo` với kiểu so sánh tương thích. Thân phương thức có thể gọi các method phù hợp từ **mọi bound**.
+`CharSequence` provides `length()`, `charAt(...)`, and string-reading capabilities, while `Comparable<? super T>` enables `compareTo` with a compatible compared type. The method body can call matching methods from **any bound**.
 
-### Một class bound, rồi các interface bound
+### One Class Bound, Followed by Interface Bounds
 
 ```java
 static <T extends Number & Comparable<T>>
@@ -94,40 +94,40 @@ T larger(T a, T b) {
 }
 ```
 
-Đây là phương thức minh họa. `Number` là class bound đứng **đầu tiên**; `Comparable<T>` là interface bound. `Integer` và `BigDecimal` đều có thể là kiểu `T` trong những lời gọi phù hợp **riêng biệt**. Phương thức không hứa có thể lấy một `Integer` và một `BigDecimal` để so sánh trực tiếp dưới cùng `T`.
+This is an illustrative method. `Number` is the class bound standing **first**; `Comparable<T>` is an interface bound. `Integer` and `BigDecimal` can each serve as `T` in **separate** valid invocations. The method does not promise it can take one `Integer` and one `BigDecimal` to compare directly under the same `T`.
 
-Ví dụ **không hợp lệ**:
+**Invalid** examples:
 
 ```java
-// SAI: class bound phải đứng trước các interface bound.
+// WRONG: the class bound must precede interface bounds.
 // <T extends Comparable<T> & Number>
 
-// SAI: không thể dùng hai class bounds khác nhau.
+// WRONG: cannot use two different class bounds.
 // <T extends Number & Thread>
 
-// SAI: dùng extends lại cho bound thứ hai.
+// WRONG: repeating extends for the second bound.
 // <T extends Number extends Comparable<T>>
 ```
 
-Các dòng trên là các dạng lỗi đã comment, **không dùng làm mã chạy**. Kể cả khi hai interface độc lập có các phương thức hợp lệ, một class có thể implement cả hai; nhưng Java vẫn chỉ cho **tối đa một class bound và nó phải đứng trước**.
+The lines above are commented-out error forms, **not runnable code**. Even though a class can implement two independent interfaces with valid methods, Java still permits **at most one class bound and it must come first**.
 
-### Những giới hạn ở danh sách bound
+### Constraints on the Bound List
 
-Không phải cứ viết nhiều tên interface sau `&` là hợp lệ. Các bound phải có cách thỏa mãn nhất quán: cùng một generic interface không thể xuất hiện với hai parameterizations không tương thích, và các yêu cầu về phương thức không được tạo các signature/return type bất khả thi.
+Simply writing multiple interface names after `&` is not always valid. The bounds must be consistently satisfiable: the same generic interface cannot appear with two incompatible parameterizations, and method requirements must not produce impossible signatures/return types.
 
 ```java
-// SAI: cùng generic interface với hai type argument khác nhau.
+// WRONG: the same generic interface with two different type arguments.
 // <T extends Comparable<String> & Comparable<Integer>>
 ```
 
-Java không có cách tạo một class implement đồng thời cả `Comparable<String>` và `Comparable<Integer>` như hai hiện thực generic độc lập, vì ràng buộc liên quan đến erasure và tính nhất quán của hệ kiểu.
+Java has no way to create a class implementing both `Comparable<String>` and `Comparable<Integer>` as two independent generic realizations, due to erasure constraints and type-system consistency.
 
-## 3. Vì sao dùng bound thay vì nhận Object rồi cast?
+## 3. Why Use Bounds Instead of Accepting `Object` and Casting?
 
-So sánh hai thiết kế:
+Compare two designs:
 
 ```java
-// KHÔNG NÊN: nhận Object khiến compiler không bảo đảm hợp đồng.
+// AVOID: taking Object prevents the compiler from enforcing the contract.
 static String unsafe(Object input) {
     HasCode code = (HasCode) input;
     HasAmount amount = (HasAmount) input;
@@ -135,9 +135,9 @@ static String unsafe(Object input) {
 }
 ```
 
-Đây là phương thức minh họa. Người gọi có thể truyền một object chỉ implement `HasCode`, dẫn tới `ClassCastException` khi runtime ép sang `HasAmount`.
+This is an illustrative method. A caller could pass an object implementing only `HasCode`, resulting in a `ClassCastException` at runtime when casting to `HasAmount`.
 
-Phiên bản generic:
+Generic version:
 
 ```java
 static <T extends HasCode & HasAmount> String safe(T value) {
@@ -145,13 +145,13 @@ static <T extends HasCode & HasAmount> String safe(T value) {
 }
 ```
 
-Dưới những lời gọi Java bình thường với kiểu tĩnh đầy đủ, compiler sẽ từ chối đối số không thỏa cả hai interface. Ngay trong body, cả hai phương thức được gọi không cần cast. Giải pháp cũng tự mô tả hợp đồng cho API documentation và IDE.
+Under normal Java invocations with full static types, the compiler rejects any argument that does not satisfy both interfaces. Inside the body, both methods are invoked without casts. This solution is also self-documenting for API documentation and IDEs.
 
-Lưu ý: **generic bounds không phải cơ chế xác thực dữ liệu ngoài**. Raw types, unchecked casts và reflection có thể vượt qua một số bảo đảm compile-time; kiểu runtime vẫn có những kiểm tra riêng. Cách thiết kế tốt là không dùng cast không an toàn tại ranh giới API.
+Note: **generic bounds are not an external data validation mechanism**. Raw types, unchecked casts, and reflection can bypass certain compile-time guarantees; runtime types still have their own checks. Good design avoids unsafe casts at API boundaries.
 
-## 4. Intersection cast: thể hiện một kiểu giao tại biểu thức
+## 4. Intersection Casts: Expressing an Intersection Type in an Expression
 
-Ngoài khai báo generic, Java cho phép viết intersection type trong **cast expression**:
+Beyond generic declarations, Java allows writing an intersection type in a **cast expression**:
 
 ```java
 Object unknown = new Invoice();
@@ -160,9 +160,9 @@ HasCode view = (HasCode & HasAmount) unknown;
 System.out.println(view.code()); // INV-7
 ```
 
-Đây là đoạn minh họa phụ thuộc vào `Invoice` đã được định nghĩa. Cast yêu cầu đối tượng runtime tương thích **cả hai interface**. Biểu thức `(HasCode & HasAmount) unknown` có kiểu giao trong ngữ cảnh biểu thức, nhưng biến `view` được khai báo là `HasCode`, nên trên biến này chỉ gọi trực tiếp những phương thức của `HasCode`.
+This is an illustrative snippet depending on `Invoice` defined earlier. The cast requires the runtime object to be compatible with **both interfaces**. The expression `(HasCode & HasAmount) unknown` has an intersection type in expression context, though the variable `view` is declared as `HasCode`, so only `HasCode` methods can be called directly on that variable.
 
-Để dùng cả hai năng lực, hãy truyền **chính biểu thức kiểu giao** vào một phương thức yêu cầu multiple bounds:
+To use both capabilities, pass the **intersection-typed expression itself** into a method requiring multiple bounds:
 
 ```java
 Object unknown = new Invoice();
@@ -170,40 +170,40 @@ String text = describe((HasCode & HasAmount) unknown);
 // "INV-7:250"
 ```
 
-Đoạn minh họa phụ thuộc vào `describe` và `Invoice`. Đây là điểm giao nhau giữa **casting** và **type inference**: compiler có thể sử dụng kiểu giao của biểu thức làm bằng chứng rằng đối số thỏa hai bound.
+Illustrative snippet depending on `describe` and `Invoice`. This is where **casting** meets **type inference**: the compiler can use the expression's intersection type as proof that the argument satisfies both bounds.
 
-### Cast kiểm tra điều gì lúc runtime?
+### What Does the Cast Check at Runtime?
 
-Nếu object chỉ implement một interface:
+If the object implements only one interface:
 
 ```java
 Object onlyCode = (HasCode) () -> "X";
 // describe((HasCode & HasAmount) onlyCode);
-// Sẽ thất bại với ClassCastException ở runtime.
+// Will fail with ClassCastException at runtime.
 ```
 
-Dòng cast thứ nhất là minh họa hợp lệ vì `HasCode` có một abstract method và là functional interface. Dòng tiếp theo được comment: một lambda object tạo từ target `HasCode` không tự động implement `HasAmount`. **Cast không thêm khả năng mới** cho object; nó chỉ kiểm tra khả năng thực sự tồn tại.
+The first cast line is a valid illustration because `HasCode` has one abstract method and is a functional interface. The next line is commented out: a lambda object created with target `HasCode` does not automatically implement `HasAmount`. **Casting does not add new capabilities** to an object; it only verifies capabilities that actually exist.
 
-Tương tự, `(A & B) value` không có nghĩa “nếu là A thì chấp nhận, nếu không là B cũng được”: đó là **điều kiện đồng thời**, không phải union type.
+Similarly, `(A & B) value` does not mean "accept if it is A, or if not then B is fine too": it is a **conjunctive requirement**, not a union type.
 
-### Không dùng dấu & trong khai báo biến bình thường
+### Do Not Use `&` in Ordinary Variable Declarations
 
 ```java
-// SAI: đây không phải cú pháp khai báo biến cục bộ hợp lệ.
+// WRONG: this is not valid local-variable declaration syntax.
 // HasCode & HasAmount both = new Invoice();
 ```
 
-Nếu cần một tên kiểu sử dụng ở nhiều vị trí, hãy định nghĩa interface tổng hợp:
+If you need a named type used in many places, define a combined interface:
 
 ```java
 interface CodedAmount extends HasCode, HasAmount {}
 ```
 
-Nhưng phải chú ý **Java dùng nominal typing**: việc `Invoice implements HasCode, HasAmount` không tự khiến `Invoice` trở thành subtype của `CodedAmount`. Để gán `Invoice` cho biến `CodedAmount`, `Invoice` phải trực tiếp hoặc gián tiếp implement `CodedAmount`. Nếu không muốn sửa class, helper có type parameter `<T extends HasCode & HasAmount>` thường là lựa chọn tốt.
+Keep in mind that **Java uses nominal typing**: having `Invoice implements HasCode, HasAmount` does not automatically make `Invoice` a subtype of `CodedAmount`. To assign an `Invoice` to a `CodedAmount` variable, `Invoice` must directly or indirectly implement `CodedAmount`. If you do not want to modify the class, a helper with type parameter `<T extends HasCode & HasAmount>` is usually a good choice.
 
-## 5. Kiểu giao và suy luận kiểu của generic method
+## 5. Intersection Types and Generic Method Type Inference
 
-Khi gọi generic method, Java thu thập các **ràng buộc kiểu** từ lời gọi và target context để chọn type argument phù hợp.
+When calling a generic method, Java gathers **type constraints** from the call and target context to choose an appropriate type argument.
 
 ```java
 static <T extends HasCode & HasAmount> long doubled(T value) {
@@ -211,25 +211,25 @@ static <T extends HasCode & HasAmount> long doubled(T value) {
 }
 ```
 
-Đây là phương thức minh họa. Với:
+This is an illustrative method. With:
 
 ```java
 Invoice invoice = new Invoice();
 long amount = doubled(invoice); // 500
 ```
 
-Compiler có thể suy luận `T = Invoice`, vì `Invoice` đáp ứng tất cả bound. Ngược lại:
+The compiler can infer `T = Invoice`, because `Invoice` satisfies all bounds. Conversely:
 
 ```java
 HasCode generalView = invoice;
-// doubled(generalView); // Lỗi biên dịch: kiểu tĩnh chưa chứng minh HasAmount.
+// doubled(generalView); // Compile error: static type does not prove HasAmount.
 ```
 
-Mặc dù receiver runtime là `Invoice`, **biến `generalView` có kiểu tĩnh `HasCode`**, nên compiler không tự sử dụng thông tin “đằng sau” để giả định nó có `amount()`.
+Even though the runtime receiver is `Invoice`, **the variable `generalView` has static type `HasCode`**, so the compiler does not use "behind-the-scenes" runtime knowledge to assume it has `amount()`.
 
-Nếu ranh giới dữ liệu thực sự đã kiểm tra đủ hai interface, có thể cast hợp lệ hoặc thiết kế API trả kiểu mang đủ hai hợp đồng. Nhưng đừng thêm cast chỉ để vượt lỗi compile-time mà không có bảo đảm về runtime type.
+If the data boundary has genuinely verified both interfaces, you can cast validly or design the API to return a type carrying both contracts. However, do not add a cast just to silence a compile-time error without a guarantee about the runtime type.
 
-### Suy luận từ nhiều đối số
+### Inferring from Multiple Arguments
 
 ```java
 static <T extends CharSequence & Comparable<? super T>>
@@ -238,15 +238,15 @@ T maxText(T a, T b) {
 }
 ```
 
-Đây là phương thức minh họa. Với hai `String`, `T` được xác định dễ dàng. Khi các đối số có **hai kiểu con khác nhau**, compiler phải tìm một kiểu phù hợp cho *tất cả* ràng buộc và target context. Kết quả không phải lúc nào cũng bằng “tên class chung gần nhất”; những phép suy luận hiện đại còn có thể sinh ra một kiểu giao. Vì vậy, nên để compiler kiểm tra, không cố tự đoán kiểu chỉ từ một đoạn hierarchy.
+This is an illustrative method. With two `String`s, `T` is determined easily. When arguments have **two different subtypes**, the compiler must find a type fitting *all* constraints and the target context. The result is not always just "the nearest common class name"; modern inference can even produce an intersection type. Therefore, let the compiler check it rather than trying to guess the type from a snippet of the hierarchy.
 
-Đối với API phức tạp, có thể dùng biến trung gian có kiểu rõ, chia method thành các bước dễ suy luận hoặc bổ sung type witness như `ClassName.<Type>method(...)` khi thích hợp. Type witness chỉ định một type argument, **không xóa các bound bắt buộc**.
+For complex APIs, you can use a clearly typed intermediate variable, split the method into easier-to-infer steps, or add a type witness like `ClassName.<Type>method(...)` when appropriate. A type witness specifies a type argument; **it does not waive required bounds**.
 
-## 6. Intersection type và lambda: cần một function type hợp lệ
+## 6. Intersection Types and Lambdas: A Valid Function Type Is Required
 
-Lambda cần một **target type mang hợp đồng SAM**. Một intersection có thể là target hợp lệ nếu phần chức năng của giao vẫn xác định được **một functional interface** theo quy tắc JLS.
+A lambda requires a **target type carrying a SAM contract**. An intersection can be a valid target if the functional part of the intersection still defines **a single functional interface** under JLS rules.
 
-Ví dụ: một interface chức năng và một marker interface không có method trừu tượng:
+Example: one functional interface and one marker interface with no abstract methods:
 
 ```java
 interface Tracked {}
@@ -255,20 +255,20 @@ java.util.function.IntUnaryOperator twice =
         (java.util.function.IntUnaryOperator & Tracked) n -> n * 2;
 ```
 
-Đây là đoạn minh họa, cần đặt `Tracked` trong scope hợp lệ. Intersection `IntUnaryOperator & Tracked` có SAM là `int applyAsInt(int)`; `Tracked` chỉ đóng vai trò marker và không thêm abstract method.
+This is an illustrative snippet; `Tracked` must be placed in an accessible scope. The intersection `IntUnaryOperator & Tracked` has SAM `int applyAsInt(int)`; `Tracked` serves purely as a marker and adds no abstract method.
 
-Có thể kiểm tra:
+You can test:
 
 ```java
 System.out.println(twice.applyAsInt(5)); // 10
 System.out.println(twice instanceof Tracked); // true
 ```
 
-Cú pháp `(IntUnaryOperator & Tracked) n -> ...` **không có nghĩa cast một lambda đã tồn tại sang Tracked**. Nó cung cấp target intersection **khi lambda được chuyển thành object**, nên object được tạo tương thích cả hai interface theo hợp đồng. Đây là khác biệt quan trọng với ví dụ `onlyCode` đã được tạo trước đó.
+The syntax `(IntUnaryOperator & Tracked) n -> ...` **does not mean casting an existing lambda to `Tracked`**. It provides an intersection target **when the lambda is converted into an object**, so the created object implements both interfaces according to the contract. This is an important contrast with the `onlyCode` object created earlier.
 
-### Giao hai interface cùng mô tả một chức năng tương thích
+### Intersecting Two Interfaces That Describe One Compatible Function
 
-Một intersection vẫn có thể là functional nếu các phương thức trừu tượng có thể hợp nhất thành một SAM hợp lệ.
+An intersection can still be functional if the abstract methods can merge into a single valid SAM.
 
 ```java
 interface Sender {
@@ -283,9 +283,9 @@ Sender combined = (Sender & Reporter) msg ->
         System.out.println(msg);
 ```
 
-Đây là định nghĩa và câu lệnh minh họa. Hai interface có **cùng chữ ký và cùng kiểu kết quả void**; chức năng có thể được xem như một hợp đồng chung. Khi tạo lambda với intersection target, object thực hiện cả hai interface. Biến `combined` được khai báo là `Sender`; nếu muốn dùng như `Reporter`, cần một tham chiếu kiểu thích hợp.
+These are illustrative definitions and statement. Both interfaces share the **same signature and `void` return type**; the functionality can be treated as one shared contract. When creating the lambda with the intersection target, the object implements both interfaces. The variable `combined` is declared as `Sender`; to use it as a `Reporter`, an appropriately typed reference is needed.
 
-### Giao hai SAM không tương thích không phải target cho lambda
+### Intersecting Two Incompatible SAMs Is Not a Valid Lambda Target
 
 ```java
 interface CanRun {
@@ -296,13 +296,13 @@ interface CanClose {
     void close();
 }
 
-// SAI: hai abstract methods khác nhau; không phải một SAM.
+// WRONG: two distinct abstract methods; not a single SAM.
 // Object invalid = (CanRun & CanClose) () -> System.out.println("go");
 ```
 
-Các interface trên là định nghĩa minh họa; dòng gán lỗi đã comment. Hai method `run()` và `close()` không thể trở thành một phương thức chức năng duy nhất chỉ bằng intersection cast.
+The interfaces above are illustrative definitions; the erroneous assignment is commented out. The two methods `run()` and `close()` cannot become a single functional method merely via an intersection cast.
 
-**Nhưng** một **object class bình thường** vẫn có thể implement cả hai:
+**However**, an **ordinary class object** can still implement both:
 
 ```java
 class RunAndClose implements CanRun, CanClose {
@@ -311,11 +311,11 @@ class RunAndClose implements CanRun, CanClose {
 }
 ```
 
-Định nghĩa trên hợp lệ; `(CanRun & CanClose) new RunAndClose()` có thể cast thành công. **Khả năng cast một object** và **khả năng target một lambda** là hai điều khác nhau.
+The definition above is valid; `(CanRun & CanClose) new RunAndClose()` can cast successfully. **Being able to cast an object** and **being able to target a lambda** are two different things.
 
-## 7. Dùng intersection với Runnable và AutoCloseable
+## 7. Using Intersections with `Runnable` and `AutoCloseable`
 
-Nhiều ứng dụng cần một đối tượng vừa `Runnable`, vừa `AutoCloseable`. Một type parameter nhiều bound thể hiện điều đó chính xác:
+Many applications need an object that is both `Runnable` and `AutoCloseable`. A multiple-bound type parameter expresses this accurately:
 
 ```java
 static <T extends Runnable & AutoCloseable> void execute(T job)
@@ -326,11 +326,11 @@ static <T extends Runnable & AutoCloseable> void execute(T job)
 }
 ```
 
-Đây là phương thức minh họa, cần đặt trong class. **Java 9+** cho phép đưa một biến resource đã khai báo và effectively final vào `try (job)`; ví dụ chạy trên Java 17+. Nếu cần hỗ trợ Java 8, khai báo resource ngay trong `try (...)` với một biến mới hợp lệ, hoặc dùng API quản lý vòng đời phù hợp.
+This is an illustrative method that must be placed in a class. **Java 9+** allows passing an already-declared, effectively final resource variable into `try (job)`; the example runs on Java 17+. If Java 8 support is required, declare the resource directly inside `try (...)` with a fresh variable, or use an appropriate lifecycle management API.
 
-`try-with-resources` tự gọi `close()` sau block, kể cả khi body ném ngoại lệ, theo các quy tắc exception suppression của Java. Vì `AutoCloseable.close()` có thể ném checked `Exception`, method trên khai báo `throws Exception`.
+`try-with-resources` automatically calls `close()` after the block, even if the body throws an exception, following Java's exception-suppression rules. Because `AutoCloseable.close()` can throw checked `Exception`, the method above declares `throws Exception`.
 
-Ví dụ class triển khai:
+Example implementing class:
 
 ```java
 final class WorkUnit implements Runnable, AutoCloseable {
@@ -346,23 +346,23 @@ final class WorkUnit implements Runnable, AutoCloseable {
 }
 ```
 
-Đây là class minh họa. `execute(new WorkUnit())` hợp lệ và **trình tự output là `running` rồi `closed`**. Nếu method chỉ nhận `Runnable`, compiler không thể bảo đảm gọi `close()`; nếu chỉ nhận `AutoCloseable`, không thể bảo đảm gọi `run()`. Hai bound giúp mã hóa ràng buộc của API.
+This is an illustrative class. `execute(new WorkUnit())` is valid and **the output order is `running` then `closed`**. If the method took only `Runnable`, the compiler could not guarantee calling `close()`; if it took only `AutoCloseable`, it could not guarantee calling `run()`. Both bounds encode the API's constraint.
 
-### Interface tổng hợp hay generic bound?
+### Combined Interface or Generic Bounds?
 
-Có thể định nghĩa:
+You could define:
 
 ```java
 interface ClosableTask extends Runnable, AutoCloseable {}
 ```
 
-Nên dùng **interface tổng hợp** khi đây là một **khái niệm miền ổn định** mà các implementor chủ động cam kết thực hiện. Dùng **generic multiple bounds** khi method cần phối hợp các năng lực **đã độc lập**, không nên buộc tất cả class phải implement thêm một interface mới chỉ để gọi helper.
+Use a **combined interface** when it represents a **stable domain concept** that implementors intentionally commit to. Use **generic multiple bounds** when a method coordinates **already-independent** capabilities without forcing every class to implement a new interface just to call a helper.
 
-Ví dụ một class đã `implements Runnable, AutoCloseable` nhưng không `implements ClosableTask` vẫn hợp lệ với `execute(T)` generic; nó không tự động là subtype của `ClosableTask`.
+For example, a class that already has `implements Runnable, AutoCloseable` without `implements ClosableTask` is still valid for the generic `execute(T)`; it is not automatically a subtype of `ClosableTask`.
 
-## 8. Ràng buộc kiểu class và interface: thứ tự ảnh hưởng cả erasure
+## 8. Class and Interface Bounds: Order Also Affects Erasure
 
-Giả sử:
+Suppose:
 
 ```java
 static <T extends Number & Comparable<T>> int compare(
@@ -371,32 +371,32 @@ static <T extends Number & Comparable<T>> int compare(
 }
 ```
 
-Đây là minh họa. Thứ tự bound có ý nghĩa ở nhiều cấp:
+This is an illustration. Bound ordering matters at multiple levels:
 
-1. **Cú pháp:** nếu có class bound, class bắt buộc đứng đầu.
-2. **Hợp đồng:** mọi `T` hợp lệ đều phải là `Number` và `Comparable<T>`.
-3. **Type erasure:** erasure của type variable được xác định bởi erasure của **bound đầu tiên**, nên việc chọn thứ tự các interface bound cũng có thể ảnh hưởng chữ ký sau erasure và tính tương thích nhị phân của API.
+1. **Syntax:** if there is a class bound, the class must come first.
+2. **Contract:** every valid `T` must be both `Number` and `Comparable<T>`.
+3. **Type erasure:** the erasure of a type variable is determined by the erasure of its **first bound**, so the choice of order even among interface bounds can affect the post-erasure signature and API binary compatibility.
 
-Đừng tùy tiện thay đổi thứ tự bound trong **public library API** mà không xem xét binary compatibility. Compiler thực hiện các kiểm tra/cast cần thiết để code generic sử dụng được các method từ bound khác; người viết code không nên suy ra rằng mọi thông tin generic được giữ nguyên tại runtime.
+Do not arbitrarily reorder bounds in a **public library API** without considering binary compatibility. The compiler inserts necessary checks/casts so generic code can invoke methods from other bounds; authors should not assume all generic information is preserved at runtime.
 
-### Generic không tự sinh “kiểu giao có tên” ở runtime
+### Generics Do Not Generate a Named "Intersection Class" at Runtime
 
-Java generic dùng **type erasure**. Tham số `T` bị xóa về bound đầu tiên theo quy tắc JLS; không có một class JVM mới tên “`Number & Comparable`” được tạo cho mỗi tổ hợp. Compile-time vẫn xác nhận các bound, còn runtime dựa trên những cơ chế như class/interface, object casts và bridge methods khi cần.
+Java generics use **type erasure**. The type parameter `T` is erased to its first bound per JLS rules; no new JVM class named "`Number & Comparable`" is created for each combination. Compile time still validates the bounds, while runtime relies on mechanisms like classes/interfaces, object casts, and bridge methods where needed.
 
-Vì vậy, **đừng dùng reflection hoặc chuỗi tên kiểu** để tự suy diễn một “intersection object” tồn tại như class riêng biệt. Intersection type là thành phần của **hệ thống kiểu Java**, không phải một kiểu object có constructor độc lập.
+Therefore, **do not use reflection or type name strings** expecting an "intersection object" to exist as a separate class. An intersection type is part of **Java's type system**, not an object type with an independent constructor.
 
-## 9. Wildcard không hỗ trợ trực tiếp cú pháp nhiều bounds
+## 9. Wildcards Do Not Directly Support Multiple-Bounds Syntax
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
-// SAI: wildcard bound không dùng cú pháp A & B như type parameter.
+// WRONG: wildcard bounds do not use A & B syntax like type parameters.
 // List<? extends HasCode & HasAmount> items;
 ```
 
-Đây là **dòng lỗi minh họa**. `? extends HasCode` hợp lệ, nhưng cú pháp wildcard không cho liệt kê thêm `& HasAmount` theo cách khai báo type parameter.
+This is an **illustrative error line**. `? extends HasCode` is valid, but wildcard syntax does not allow listing `& HasAmount` the way a type parameter declaration does.
 
-Cách viết hợp lệ là tạo một method generic với named type parameter:
+A valid way is to create a generic method with a named type parameter:
 
 ```java
 static <T extends HasCode & HasAmount> void printAll(
@@ -407,13 +407,13 @@ static <T extends HasCode & HasAmount> void printAll(
 }
 ```
 
-Đây là phương thức minh họa. Nếu class nguồn đã implement cả hai interface, chẳng hạn `Invoice`, có thể truyền `List<Invoice>` vào `printAll`.
+This is an illustrative method. If the source class already implements both interfaces, such as `Invoice`, `List<Invoice>` can be passed to `printAll`.
 
-Hoặc định nghĩa **interface tổng hợp có tên** và dùng `List<? extends CodedAmount>` nếu các class đã implement `CodedAmount`. Không nên dùng raw `List` hay unchecked cast chỉ để mô phỏng multiple bounds trên wildcard.
+Alternatively, define a **named combined interface** and use `List<? extends CodedAmount>` if classes already implement `CodedAmount`. Do not use raw `List` or unchecked casts merely to simulate multiple bounds on a wildcard.
 
-## 10. Điều gì xảy ra nếu các bound có phương thức xung đột?
+## 10. What Happens If Bounds Have Conflicting Methods?
 
-Một intersection type yêu cầu các bound có thể cùng đúng. Java không tự chọn ngẫu nhiên implementation từ hai interface ngang hàng có cùng default method.
+An intersection type requires that all bounds can be satisfied together. Java does not randomly pick an implementation from two peer interfaces sharing the same default method.
 
 ```java
 interface Left {
@@ -428,11 +428,11 @@ interface Right {
     }
 }
 
-// Class này không thể để nguyên mà không giải quyết xung đột.
+// This class cannot remain as-is without resolving the conflict.
 // class Broken implements Left, Right {}
 ```
 
-Đây là ví dụ minh họa với class lỗi đã comment. Cách triển khai:
+This is an illustrative example with the erroneous class commented out. How to implement it:
 
 ```java
 class Combined implements Left, Right {
@@ -443,15 +443,15 @@ class Combined implements Left, Right {
 }
 ```
 
-Class trên hợp lệ và `new Combined().label()` trả `"L/R"`. **Multiple bounds không bỏ qua quy tắc kế thừa/override default method của interface**. Nếu một tổ hợp interface không thể cùng được implement hợp lệ, không thể dùng cast hay suy luận kiểu để “cưỡng ép” nó trở thành một hợp đồng có thể hiện thực.
+The class above is valid and `new Combined().label()` returns `"L/R"`. **Multiple bounds do not bypass interface default-method inheritance/overriding rules.** If a combination of interfaces cannot be validly implemented together, neither casting nor type inference can "force" it into an implementable contract.
 
-Khi các bound có phương thức abstract cùng signature hợp lệ, một class có thể triển khai một method thỏa cả hai hợp đồng. Khi có kết quả trả về không tương thích, compiler sẽ phát hiện sự bất nhất ở nơi thích hợp. Hãy kiểm tra đầy đủ **signature, kiểu trả về, generic erasure và khả năng truy cập**, không chỉ so tên phương thức.
+When bounds have abstract methods with compatible signatures, a class can implement a single method satisfying both contracts. When return types are incompatible, the compiler detects the inconsistency in the appropriate place. Always check **full signatures, return types, generic erasure, and accessibility**, not just method names.
 
-## 11. Multiple bounds và method reference
+## 11. Multiple Bounds and Method References
 
-Method reference, giống lambda, là một **poly expression** và cần target type phù hợp. Có thể dùng nó trong generic API nhận hàm có ràng buộc kiểu, nhưng không nên suy luận rằng chỉ nhìn cú pháp `Type::method` là biết mọi khả năng được yêu cầu.
+A method reference, like a lambda, is a **poly expression** and requires a matching target type. You can use it in generic APIs taking functions with type bounds, though you should not assume just looking at `Type::method` reveals all required capabilities.
 
-Ví dụ:
+Example:
 
 ```java
 static <T extends CharSequence & Comparable<? super T>>
@@ -461,13 +461,13 @@ String report(T first, T second) {
 }
 ```
 
-Đây là phương thức minh họa. Java biết `T` có `compareTo` và `length` từ hai bound. Cách dùng:
+This is an illustrative method. Java knows `T` has `compareTo` and `length` from the two bounds. Usage:
 
 ```java
 String result = report("An", "Binh"); // "Binh (4)"
 ```
 
-Một tình huống lambda với các interface kế thừa nhiều năng lực:
+A lambda scenario with an interface inheriting multiple capabilities:
 
 ```java
 @FunctionalInterface
@@ -476,32 +476,32 @@ interface NamedRule extends java.util.function.Predicate<String>,
 }
 ```
 
-Đây là **định nghĩa minh họa**: `Predicate<String>` cung cấp `boolean test(String)`, còn `Serializable` là marker interface; vì vậy `NamedRule` có SAM phù hợp để dùng lambda:
+This is an **illustrative definition**: `Predicate<String>` supplies `boolean test(String)`, and `Serializable` is a marker interface; therefore, `NamedRule` has a valid SAM for lambdas:
 
 ```java
 NamedRule rule = s -> s.length() > 2;
 System.out.println(rule.test("Java")); // true
 ```
 
-Việc kết hợp marker interface với functional interface vẫn dùng được. **Không nên suy ra rằng mọi lambda đều serialize an toàn để lưu lâu dài** chỉ vì một target có `Serializable`. Các đối tượng lambda có thể thay đổi biểu diễn qua phiên bản code/runtime; việc serialization cần contract và chiến lược tương thích riêng. Nếu chỉ muốn gắn metadata nghiệp vụ, một class rõ ràng thường dễ kiểm soát hơn.
+Combining a marker interface with a functional interface works. **Do not infer that every lambda serializes safely for long-term storage** just because a target includes `Serializable`. Lambda objects can change representation across code/runtime versions; serialization requires its own compatibility contract and strategy. If you only want to attach business metadata, an explicit class is usually easier to control.
 
-## 12. Intersection cast: không nên dùng để thay thiết kế API rõ ràng
+## 12. Intersection Casts: Do Not Use Them to Replace Clear API Design
 
-Cast kiểu giao hữu dụng nhưng nên là công cụ có chủ đích. Xét trường hợp một thư viện trả `Object`:
+Intersection casts are useful, yet should be an intentional tool. Consider when a library returns `Object`:
 
 ```java
 Object response = getResponseFromLegacyBoundary();
-// Không biết chắc runtime type của response.
+// Runtime type of response is uncertain.
 ```
 
-Đây là **đoạn giả lập minh họa** (phương thức `getResponseFromLegacyBoundary` không tồn tại trong JDK). Viết thẳng:
+This is a **mock illustrative snippet** (the method `getResponseFromLegacyBoundary` does not exist in the JDK). Writing directly:
 
 ```java
-// RỦI RO: chỉ có thể chạy nếu runtime object thực sự thỏa cả hai.
+// RISKY: only runs if the runtime object actually satisfies both.
 // String output = describe((HasCode & HasAmount) response);
 ```
 
-sẽ có nguy cơ `ClassCastException`. Thiết kế hiện đại ưu tiên trả kiểu có hợp đồng chính xác từ đầu: generic return type, interface tổng hợp có tên, sealed hierarchy khi phù hợp hoặc lớp DTO rõ ràng. Nếu dữ liệu thực sự động, hãy **kiểm tra từng năng lực** rồi xử lý:
+carries the risk of `ClassCastException`. Modern design prefers returning a type with an exact contract from the start: generic return types, named combined interfaces, sealed hierarchies when suitable, or clear DTO classes. If data is genuinely dynamic, **check each capability** before handling:
 
 ```java
 if (response instanceof HasCode code
@@ -513,22 +513,22 @@ if (response instanceof HasCode code
 }
 ```
 
-Đây là **đoạn minh họa cần biến `response` trong scope**, và sử dụng pattern matching for `instanceof` đã được chuẩn hóa từ Java 16. Nó diễn đạt rõ nhánh hợp lệ và lỗi, thay vì để cast ném lỗi không có ngữ cảnh.
+This is an **illustrative snippet requiring `response` in scope**, using pattern matching for `instanceof` standardized in Java 16. It clearly expresses both valid and error branches instead of letting a cast throw an uncontextualized error.
 
-**Lưu ý quan trọng:** cú pháp `instanceof HasCode & HasAmount` **không hợp lệ**. Ở đây là **hai phép kiểm tra `instanceof` riêng** kết hợp bằng toán tử logic `&&`. Intersection type ở *casting context* dùng cú pháp `(HasCode & HasAmount) expression`, không dùng cú pháp đó để viết một `instanceof` duy nhất.
+**Important note:** the syntax `instanceof HasCode & HasAmount` **is invalid**. Here there are **two separate `instanceof` checks** combined with logical `&&`. Intersection type syntax in a *casting context* uses `(HasCode & HasAmount) expression`, not a single `instanceof` check.
 
-## 13. Chương trình Java 17+ hoàn chỉnh: tất cả kỹ thuật chính
+## 13. Complete Java 17+ Program: All Key Techniques
 
-Ví dụ sau kiểm chứng trong một file:
+The following example verifies in one file:
 
-- Một class thực hiện hai interface độc lập và đi qua generic method nhiều bound.
-- Suy luận `T` với giao của `CharSequence` và `Comparable<? super T>`.
-- Một lambda có intersection target gồm functional interface và marker interface.
-- Một object được cast sang kiểu giao tại call site.
-- Một resource vừa `Runnable` vừa `AutoCloseable` dùng trong `try-with-resources`.
-- Nhánh pattern matching `instanceof` để kiểm tra hai interface mà không dựa vào cast không kiểm soát.
+- A class implementing two independent interfaces passed through a multi-bound generic method.
+- Inferring `T` with the intersection of `CharSequence` and `Comparable<? super T>`.
+- A lambda with an intersection target combining a functional interface and a marker interface.
+- An object cast to an intersection type at a call site.
+- A resource that is both `Runnable` and `AutoCloseable` used in `try-with-resources`.
+- A pattern-matching `instanceof` branch checking two interfaces without relying on an unchecked cast.
 
-Lưu thành **IntersectionBoundsDemo.java**:
+Save as **IntersectionBoundsDemo.java**:
 
 ```java
 import java.util.List;
@@ -635,14 +635,14 @@ public class IntersectionBoundsDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac IntersectionBoundsDemo.java
 java IntersectionBoundsDemo
 ```
 
-**Kết quả chuẩn (stdout):**
+**Expected output (stdout):**
 
 ```text
 direct: INV-7:250
@@ -657,28 +657,28 @@ closedFlag: true
 checked: INV-7:250
 ```
 
-**Giải thích lần lượt:**
+**Step-by-step explanation:**
 
-1. `Invoice` implements cả `HasCode` và `HasAmount`, nên `describe(first)` được chấp nhận mà không cần cast.
-2. `map(IntersectionBoundsDemo::describe)` dùng method reference đến một **generic method**; với Stream các `Invoice`, compiler suy luận kiểu phù hợp và thu được hai chuỗi đã mô tả.
-3. `later("Ada","Binh")` nhận `String` thỏa `CharSequence & Comparable<? super String>`; so sánh `String.compareTo` theo thứ tự từ điển cho `"Binh"` lớn hơn `"Ada"`.
-4. `(IntUnaryOperator & Tracked) value -> value * 2` là lambda được target typed theo kiểu giao chức năng, nên `applyAsInt(7)` trả `14` và object trả lời `true` với `instanceof Tracked`.
-5. `fromBoundary` được khai báo là `Object`, nhưng thực tế giữ `Invoice`, nên cast sang `HasCode & HasAmount` hợp lệ. Nếu thay bằng object không thỏa cả hai interface, cast sẽ thất bại ở runtime.
-6. `execute(work)` nhận `WorkUnit` thỏa cả `Runnable` lẫn `AutoCloseable`. Block gọi `run()` trước; khi rời block, `try-with-resources` gọi `close()`. Do đó các dòng `running`, `closed` rồi `closedFlag: true` xuất hiện theo đúng thứ tự.
-7. Hai pattern `instanceof` kiểm tra năng lực độc lập trước khi truy cập; trường hợp này trả `INV-7:250`.
+1. `Invoice` implements both `HasCode` and `HasAmount`, so `describe(first)` is accepted without casting.
+2. `map(IntersectionBoundsDemo::describe)` uses a method reference to a **generic method**; on a `Stream` of `Invoice`, the compiler infers the appropriate type and produces the two formatted strings.
+3. `later("Ada","Binh")` receives `String` satisfying `CharSequence & Comparable<? super String>`; lexicographical `String.compareTo` orders `"Binh"` greater than `"Ada"`.
+4. `(IntUnaryOperator & Tracked) value -> value * 2` is a lambda target-typed with a functional intersection type, so `applyAsInt(7)` returns `14` and the object answers `true` to `instanceof Tracked`.
+5. `fromBoundary` is declared as `Object`, yet holds `Invoice` at runtime, so casting to `HasCode & HasAmount` succeeds. If replaced by an object not satisfying both interfaces, the cast would fail at runtime.
+6. `execute(work)` receives `WorkUnit` satisfying both `Runnable` and `AutoCloseable`. The block invokes `run()` first; on exiting the block, `try-with-resources` calls `close()`. Thus `running`, `closed`, and `closedFlag: true` appear in that exact order.
+7. Two `instanceof` patterns check capabilities independently before accessing them; this case outputs `INV-7:250`.
 
-Ví dụ chỉ dùng API còn được hỗ trợ hiện nay. Nó không phụ thuộc thư viện ngoài, không tự serialize lambda và không dùng raw types hay unchecked casts.
+The example uses only currently supported APIs. It has no external dependencies, does not serialize lambdas, and uses no raw types or unchecked casts.
 
-## 14. Lỗi thường gặp khi dùng intersection và nhiều bound
+## 14. Common Mistakes When Using Intersections and Multiple Bounds
 
-### Lỗi 1 — Dùng dấu phẩy thay cho &
+### Mistake 1 — Using a Comma Instead of `&`
 
 ```java
-// SAI:
+// WRONG:
 // static <T extends HasCode, HasAmount> void show(T x) {}
 ```
 
-Dấu phẩy ở generic declaration dùng để tách **các type parameters khác nhau**, không phải nhiều bound của **cùng một type parameter**. Muốn một `T` phải thỏa cả hai, viết:
+Commas in a generic declaration separate **different type parameters**, not multiple bounds on **the same type parameter**. To require a single `T` to satisfy both, write:
 
 ```java
 static <T extends HasCode & HasAmount> void show(T x) {
@@ -686,18 +686,18 @@ static <T extends HasCode & HasAmount> void show(T x) {
 }
 ```
 
-Đây là phương thức minh họa; cần hai interface đã định nghĩa.
+This is an illustrative method; the two previously defined interfaces are required.
 
-### Lỗi 2 — Viết hai class trong một bound
+### Mistake 2 — Writing Two Classes in One Bound
 
 ```java
-// SAI: Java class không có multiple inheritance bằng extends.
+// WRONG: Java classes do not have multiple inheritance via extends.
 // <T extends Number & Thread>
 ```
 
-Một tham số kiểu có thể có **nhiều interface bounds**, nhưng tối đa một bound là class và nó đứng đầu.
+A type parameter can have **multiple interface bounds**, but at most one bound may be a class and it must come first.
 
-### Lỗi 3 — Nghĩ implements A, B đồng nghĩa implements C extends A, B
+### Mistake 3 — Thinking `implements A, B` Means `implements C extends A, B`
 
 ```java
 interface A {}
@@ -706,82 +706,82 @@ interface C extends A, B {}
 
 class AB implements A, B {}
 
-// SAI: AB không tự là subtype của C.
+// WRONG: AB is not automatically a subtype of C.
 // C value = new AB();
 ```
 
-Các định nghĩa trong đoạn minh họa hợp lệ, dòng gán lỗi đã comment. Java là **nominally typed**. Nếu cần kiểu `C`, class phải công khai implement `C` hoặc kế thừa từ type đã implement `C`. Đừng dùng unchecked cast để vượt giới hạn này.
+The definitions in the illustrative snippet are valid; the erroneous assignment is commented out. Java is **nominally typed**. If type `C` is required, the class must explicitly implement `C` or extend a type that implements `C`. Do not use unchecked casts to bypass this rule.
 
-### Lỗi 4 — Nghĩ intersection cast tự cấp thêm interface
+### Mistake 4 — Thinking an Intersection Cast Grants Extra Interfaces
 
 ```java
 Object value = new Object();
-// SAI LÚC CHẠY: Object này không thỏa Runnable và AutoCloseable.
+// WRONG AT RUNTIME: this Object does not satisfy Runnable and AutoCloseable.
 // Object both = (Runnable & AutoCloseable) value;
 ```
 
-Cast chỉ kiểm tra, không “trang bị” hành vi. Khi kết hợp với lambda, target intersection có thể yêu cầu lambda object sinh ra implement thêm marker interface, nhưng đây là **quá trình tạo lambda có target type**, không phải phép nâng cấp một object có sẵn.
+Casting only checks; it does not "equip" behavior. When combined with a lambda, an intersection target can cause the generated lambda object to implement additional marker interfaces, but that is **target-typed lambda creation**, not upgrading an existing object.
 
-### Lỗi 5 — Tạo lambda cho hai SAM độc lập
+### Mistake 5 — Creating a Lambda for Two Independent SAMs
 
 ```java
 interface Openable { void open(); }
 interface Closable { void close(); }
 
-// SAI: giao của hai SAM không tương thích không phải functional.
+// WRONG: intersection of two incompatible SAMs is not functional.
 // Object action = (Openable & Closable) () -> {};
 ```
 
-Cần một class/record hoặc adapter **cụ thể** thực hiện cả hai, hoặc thiết kế lại interface nếu cả hai hành vi thực chất là một contract.
+You need a **concrete** class/record or adapter implementing both, or redesign the interface if both behaviors actually form a single contract.
 
-### Lỗi 6 — Cho rằng generic bảo đảm không còn cast runtime
+### Mistake 6 — Assuming Generics Guarantee No Runtime Casts
 
-Trong mã generic, erasure xóa nhiều thông tin type argument. Compiler chèn các kiểm tra/cast cần thiết khi dùng thêm bounds. Dù đó là thực thi đúng của Java, nó không biến một cast không an toàn hoặc raw type thành an toàn. Hãy bảo đảm lời gọi và kiểu khai báo khớp với contract.
+In generic code, erasure removes many type arguments. The compiler inserts necessary checks/casts when using additional bounds. Although that is proper Java compilation, it does not make an unsafe cast or raw type safe. Ensure call sites and declared types match the contract.
 
-### Lỗi 7 — Đặt serialization làm lý do chính để dùng intersection lambda
+### Mistake 7 — Making Serialization the Main Reason to Use Intersection Lambdas
 
-Cú pháp `(Runnable & Serializable) () -> ...` hợp lệ về mặt kiểu, nhưng việc lưu lambda đã serialize để khôi phục xuyên phiên bản code là một rủi ro bảo trì. Trừ khi đã có hợp đồng serialization rõ ràng, nên dùng một kiểu dữ liệu có định dạng ổn định để lưu trạng thái; tạo lại hành vi từ dữ liệu lúc runtime.
+The syntax `(Runnable & Serializable) () -> ...` is type-valid, yet persisting serialized lambdas to restore across code versions is a maintenance hazard. Unless there is an explicit serialization contract, use a data type with a stable format to store state and recreate behavior from data at runtime.
 
-### Lỗi 8 — Overengineering
+### Mistake 8 — Overengineering
 
-Nếu mọi giá trị trong hệ thống đều có cùng một khái niệm nghiệp vụ rõ ràng, việc lặp lại `<T extends A & B & C>` trên nhiều phương thức có thể khiến API khó đọc. Cân nhắc interface tổng hợp có tên để mô tả vai trò. Ngược lại, nếu chỉ một utility method tạm thời cần hai năng lực độc lập, multiple bounds là công cụ hợp lý, không cần tạo thêm một hierarchy.
+If every value in a system shares one clear domain concept, repeating `<T extends A & B & C>` across many methods can make the API hard to read. Consider a named combined interface to express the role. Conversely, if only a temporary utility method needs two independent capabilities, multiple bounds are a reasonable tool without creating another hierarchy.
 
-## 15. Quy trình suy luận và kiểm thử kiểu giao
+## 15. Procedure for Inferring and Testing Intersection Types
 
-Khi đọc một chữ ký như `<T extends A & B>`:
+When reading a signature like `<T extends A & B>`:
 
-1. **Định nghĩa hợp đồng:** `A` và `B` thực sự cung cấp những method hoặc tính chất nào? Có default methods/abstract methods xung đột không?
-2. **Kiểm tra vị trí bound:** có class bound không? Nếu có, nó đã đứng đầu chưa? Các bound còn lại có phải interface không?
-3. **Xác định kiểu tĩnh của đối số:** một biến `A` không tự đủ điều kiện truyền vào `T extends A & B` dù runtime object có thể là `B`.
-4. **Xem type inference:** compiler có thể tìm một `T` thỏa mọi ràng buộc từ đối số và target context không?
-5. **Nếu cast intersection:** runtime object có thực sự implement từng thành phần không? Nếu sai sẽ ném `ClassCastException`.
-6. **Nếu lambda/method reference:** intersection có SAM hợp lệ không? Marker/default method không thêm abstract method, nhưng hai SAM không tương thích làm target không hợp lệ.
-7. **Nếu API public:** có nên dùng interface tổng hợp tên rõ hơn? Có ảnh hưởng erasure/binary compatibility không?
-8. **Thử trường hợp lỗi:** đối số chỉ thỏa `A`, chỉ thỏa `B`, hai interface default xung đột, input đến từ `Object`, generic type khác dự kiến.
+1. **Define the contract:** what methods or properties do `A` and `B` actually provide? Are there conflicting default or abstract methods?
+2. **Check bound placement:** is there a class bound? If so, is it first? Are all remaining bounds interfaces?
+3. **Determine the argument's static type:** a variable of type `A` does not qualify for `T extends A & B` even if the runtime object also happens to be `B`.
+4. **Inspect type inference:** can the compiler find a `T` satisfying every constraint from arguments and target context?
+5. **If using an intersection cast:** does the runtime object genuinely implement every component? Otherwise it throws `ClassCastException`.
+6. **If using a lambda/method reference:** does the intersection have a valid SAM? Marker/default methods add no abstract methods, while two incompatible SAMs make the target invalid.
+7. **If it is a public API:** should a clearer named combined interface be used? Does it affect erasure/binary compatibility?
+8. **Test failure cases:** argument satisfying only `A`, only `B`, two interfaces with conflicting defaults, input coming from `Object`, unexpected generic types.
 
-### Bài tập 1 — Thêm một năng lực
+### Exercise 1 — Adding a Capability
 
-Cho `interface HasName { String name(); }` và `interface HasAge { int age(); }`. Viết `static <T extends HasName & HasAge> String summary(T person)` ghép tên và tuổi. **Gợi ý:** compiler cho phép gọi cả `name()` lẫn `age()` trên biến `T`.
+Given `interface HasName { String name(); }` and `interface HasAge { int age(); }`, write `static <T extends HasName & HasAge> String summary(T person)` combining name and age. **Hint:** the compiler allows calling both `name()` and `age()` on the `T` variable.
 
-### Bài tập 2 — Kiểu tĩnh và kiểu thực
+### Exercise 2 — Static Type vs. Actual Type
 
-Một class `Person` implement `HasName` và `HasAge`, nhưng biến `HasName p = new Person();`. Tại sao `summary(p)` lỗi dù runtime object là `Person`? **Đáp án:** static type `HasName` không bảo đảm bound `HasAge`. Cần biểu diễn đủ contract ở call site.
+A class `Person` implements `HasName` and `HasAge`, yet a variable is declared as `HasName p = new Person();`. Why does `summary(p)` fail even though the runtime object is `Person`? **Answer:** static type `HasName` does not guarantee the `HasAge` bound. You must express the full contract at the call site.
 
-### Bài tập 3 — Lambda intersection với marker
+### Exercise 3 — Lambda Intersection with a Marker
 
-Tạo `interface Marked {}` rồi viết lambda dạng `(IntPredicate & Marked) n -> n > 0`. Kiểm tra `test(5)` và `instanceof Marked`. **Đáp án định hướng:** `true` và `true`.
+Create `interface Marked {}` and write a lambda of the form `(IntPredicate & Marked) n -> n > 0`. Check `test(5)` and `instanceof Marked`. **Guided answer:** `true` and `true`.
 
-### Bài tập 4 — Hai SAM khác nhau
+### Exercise 4 — Two Different SAMs
 
-Vì sao không thể viết `(Runnable & AutoCloseable) () -> ...` trực tiếp để có đủ cả `run` và `close`? **Đáp án:** giao này không có một SAM hợp lệ; cần một class thực hiện cả hai.
+Why can't you write `(Runnable & AutoCloseable) () -> ...` directly to get both `run` and `close`? **Answer:** this intersection does not have a single valid SAM; a class implementing both is needed.
 
-### Bài tập 5 — Cast có rủi ro
+### Exercise 5 — Risky Casts
 
-Một API trả `Object`. Viết kiểm tra hai điều kiện `instanceof HasName` và `instanceof HasAge` bằng `&&` trước khi truy cập. Giải thích vì sao kiểm tra này không giống `instanceof HasName & HasAge` (không hợp lệ về cú pháp).
+An API returns `Object`. Write a check combining `instanceof HasName` and `instanceof HasAge` with `&&` before accessing them. Explain why this check is not the same as `instanceof HasName & HasAge` (which is syntactically invalid).
 
-### Bài tập 6 — Chữ ký bound và erasure
+### Exercise 6 — Bound Signatures and Erasure
 
-Đánh giá hai chữ ký:
+Evaluate two signatures:
 
 ```java
 static <T extends CharSequence & Comparable<? super T>>
@@ -795,29 +795,29 @@ int compareNumber(T a, T b) {
 }
 ```
 
-**Câu hỏi:** hai bound làm gì? Erasure của `T` trong mỗi phương thức bắt đầu từ bound nào? **Đáp án:** cả hai yêu cầu đồng thời hai năng lực; first bound lần lượt là `CharSequence` và `Number`, là cơ sở erasure của type variable.
+**Question:** what do the two bounds enforce? From which bound does the erasure of `T` start in each method? **Answer:** both require two capabilities simultaneously; the first bounds are `CharSequence` and `Number`, respectively, which serve as the basis for erasing the type variable.
 
-### Bài tập 7 — Thiết kế API
+### Exercise 7 — API Design
 
-Khi nào nên tạo `interface IdentifiedAndPriced extends HasCode, HasAmount`, khi nào nên chọn `<T extends HasCode & HasAmount>`? **Gợi ý:** cân nhắc đây là vai trò nghiệp vụ ổn định hay chỉ một yêu cầu cho method, và các class đang tồn tại có sẵn implement interface tổng hợp hay không.
+When should you create `interface IdentifiedAndPriced extends HasCode, HasAmount`, and when should you choose `<T extends HasCode & HasAmount>`? **Hint:** consider whether this is a stable domain role or just a method-level requirement, and whether existing classes already implement the combined interface.
 
-## 16. Ghi nhớ ngắn gọn
+## 16. Concise Takeaways
 
-- **Intersection type** `A & B` diễn đạt **phải thỏa đồng thời A và B**.
-- **Multiple bounds** `<T extends A & B>` giúp code generic truy cập năng lực từ cả hai interface với kiểm tra compile-time.
-- **Class bound** nếu có phải đứng trước; những bound tiếp theo phải là interface.
-- **Intersection cast** `(A & B) expression` kiểm tra khả năng runtime, không thêm interface cho object.
-- **Lambda target intersection** chỉ hợp lệ khi kiểu giao có SAM duy nhất theo quy tắc Java; functional interface + marker interface là trường hợp phổ biến.
-- **Nominal typing** nghĩa là implement riêng `A` và `B` không tự đồng nghĩa implement một interface mới `C extends A,B`.
-- **Type inference** dựa vào kiểu tĩnh và mọi bound, không suy từ việc compiler “biết” runtime object nào sẽ xuất hiện.
-- **Erasure** vẫn tồn tại; bound đầu tiên quan trọng khi thiết kế API generic và tương thích nhị phân.
-- Chỉ dùng cast khi có căn cứ về runtime type. Ưu tiên thiết kế kiểu và API có hợp đồng rõ ràng trước khi dùng thủ thuật ép kiểu.
+- **Intersection type** `A & B` expresses **must satisfy both A and B simultaneously**.
+- **Multiple bounds** `<T extends A & B>` let generic code access capabilities from both interfaces with compile-time checking.
+- **Class bound**, if present, must come first; subsequent bounds must be interfaces.
+- **Intersection cast** `(A & B) expression` checks runtime capabilities; it does not add interfaces to an object.
+- **Lambda target intersection** is valid only when the intersection type has a single SAM under Java's rules; a functional interface + marker interface is the common case.
+- **Nominal typing** means implementing `A` and `B` separately does not automatically implement a new interface `C extends A,B`.
+- **Type inference** relies on static types and all bounds, not on the compiler "knowing" which runtime object will appear.
+- **Erasure** still applies; the first bound matters when designing generic APIs and binary compatibility.
+- Use casts only when justified by runtime types. Prefer clear type and API contracts before reaching for casting tricks.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [JLS `4.9 — Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9)
-- [JLS `4.4 — Type Variables and Bounds](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4)
-- [JLS `5.5 — Casting Contexts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.5)
-- [JLS `9.8 — Functional Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.8)
-- [JLS `18 — Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html)
+- [JLS §4.9 — Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9)
+- [JLS §4.4 — Type Variables and Bounds](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4)
+- [JLS §5.5 — Casting Contexts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.5)
+- [JLS §9.8 — Functional Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.8)
+- [JLS §18 — Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html)
 - [Java SE 25 — java.util.function.IntUnaryOperator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/IntUnaryOperator.html)

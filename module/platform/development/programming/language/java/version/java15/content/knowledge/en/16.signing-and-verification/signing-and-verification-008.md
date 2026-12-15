@@ -1,53 +1,53 @@
-# Kết quả false và SignatureException khi xác minh chữ ký số trong Java
+# False Results vs. SignatureException When Verifying Digital Signatures in Java
 
-## Mục tiêu
+## Objectives
 
-Với API `java.security.Signature`, lời gọi `verify(...)` **không chỉ có hai kết cục “đúng/sai” đơn giản**. Khi đối tượng đã khởi tạo đúng chế độ và phép kiểm tra được xử lý bình thường, nó trả `true` hoặc `false`. Trong các tình huống khác—chẳng hạn chưa khởi tạo, sai chế độ, chữ ký sai định dạng hoặc engine không xử lý được dữ liệu—lời gọi có thể ném **`SignatureException`**. Ngoài ra, một số lỗi đối số không hợp lệ được báo bằng **`IllegalArgumentException`**.
+With the `java.security.Signature` API, calling `verify(...)` **does not have only two simple "true/false" outcomes**. When the object is initialized in the right mode and verification runs normally, it returns `true` or `false`. In other situations—such as being uninitialized, in the wrong mode, receiving a malformed signature, or the engine being unable to process the data—the call can throw **`SignatureException`**. Additionally, certain invalid argument errors are reported via **`IllegalArgumentException`**.
 
-Đây là bài học thuộc nhóm **Ký và xác minh** trong Java 15. Bạn sẽ:
+This lesson belongs to the **Signing and Verification** section in Java 15. You will:
 
-1. Phân biệt chính xác ý nghĩa của `verify(...) == false` và `SignatureException`.
-2. Nhớ vòng đời `getInstance → initVerify → update → verify`, trạng thái reset sau một lần xác minh hoàn tất và cách phục hồi sau exception.
-3. Hiểu vì sao **một chữ ký sai có thể cho `false`**, nhưng **chữ ký sai cấu trúc có thể cho `false` *hoặc* ném exception** tùy thuật toán/provider.
-4. Xử lý ba kết quả nghiệp vụ rõ ràng: **hợp lệ**, **không hợp lệ**, **lỗi xử lý**; không để lỗi biến thành xác thực thành công.
-5. Viết chương trình chạy được trên **JDK 17+** với **Ed25519**, một thuật toán được Java hỗ trợ từ Java 15, và kiểm thử 11 tình huống.
+1. Distinguish accurately between `verify(...) == false` and `SignatureException`.
+2. Remember the `getInstance → initVerify → update → verify` lifecycle, the reset state after a completed verification, and how to recover after an exception.
+3. Understand why **a wrong signature can return `false`**, whereas a **structurally malformed signature can return `false` *or* throw an exception** depending on the algorithm/provider.
+4. Handle three clear business outcomes: **valid**, **invalid**, and **processing error**; never let an error turn into successful authentication.
+5. Write a program runnable on **JDK 17+** with **Ed25519**, an algorithm supported by Java since Java 15, and test 11 scenarios.
 
-**Giới hạn kiến thức hiện hành:** Các API `Signature`, `KeyPairGenerator` và Ed25519 vẫn được sử dụng trong Java hiện đại. Bài không đề xuất chữ ký MD5 hay SHA-1 cho thiết kế mới, không dùng API nội bộ/legacy và không phụ thuộc cấu hình preview.
+**Scope of current knowledge:** The `Signature`, `KeyPairGenerator`, and Ed25519 APIs remain in use in modern Java. This lesson does not recommend MD5 or SHA-1 signatures for new designs, uses no internal/legacy APIs, and does not depend on preview flags.
 
-## 1. Ý nghĩa của ba khả năng từ verify
+## 1. Meaning of the Three Outcomes from `verify`
 
-Giả sử bạn có một `Signature verifier` đang ở trạng thái VERIFY, một khóa công khai đã được tin cậy, một mảng byte thông điệp và mảng byte chữ ký:
+Suppose you have a `Signature verifier` in VERIFY state, a trusted public key, a message byte array, and a signature byte array:
 
 ```java
 boolean valid = verifier.verify(signatureBytes);
 ```
 
-Hành vi của API được mô tả như sau:
+API behavior is described as follows:
 
-| Kết cục | Ý nghĩa API | Xử lý bảo mật |
+| Outcome | API Meaning | Security Handling |
 | --- | --- | --- |
-| Trả `true` | Chữ ký được xác minh thành công đối với byte thông điệp, khóa công khai và thuật toán đang dùng | Chỉ tiếp tục khi **khóa được tin cậy**, thông điệp hợp lệ và mọi điều kiện nghiệp vụ cũng đạt |
-| Trả `false` | Chữ ký **không xác minh được** đối với dữ liệu/khóa/thuật toán đang kiểm tra | **Từ chối**; không công nhận thông điệp đã được ký hợp lệ |
-| Ném `SignatureException` | Engine không hoàn tất bình thường: có thể chưa khởi tạo, sai trạng thái, chữ ký sai định dạng/loại, hoặc thuật toán/provider không xử lý được dữ liệu | **Từ chối**, đồng thời ghi nhận/giám sát đây là lỗi xử lý hoặc đầu vào; không chuyển thành `true` |
+| Returns `true` | The signature verified successfully for the message bytes, public key, and algorithm in use | Proceed only if the **key is trusted**, the message is valid, and all business rules also pass |
+| Returns `false` | The signature **failed to verify** for the data/key/algorithm under check | **Reject**; do not accept the message as validly signed |
+| Throws `SignatureException` | The engine did not complete normally: possibly uninitialized, wrong state, malformed signature encoding/type, or algorithm/provider could not process the data | **Reject**, while recording/monitoring this as a processing or input error; never convert to `true` |
 
-**Cốt lõi:** `false` là **kết quả boolean của một lần kiểm tra chữ ký**; `SignatureException` là **một ngoại lệ báo phép kiểm tra không hoàn tất bình thường theo hợp đồng API**. Chúng đều không cấp quyền chấp nhận dữ liệu, nhưng **không nên coi chúng có cùng ý nghĩa vận hành**.
+**Core point:** `false` is the **boolean result of a signature check**; `SignatureException` is **an exception reporting that the check did not complete normally per the API contract**. Neither grants permission to accept the data, yet **they should not be treated as having the same operational meaning**.
 
-Lỗi thường gặp:
+Common mistake:
 
 ```java
-// Sai nghiêm trọng: lỗi lại biến thành chấp nhận.
+// Critical bug: turning an error into acceptance.
 try {
     return verifier.verify(signatureBytes);
 } catch (SignatureException error) {
-    return true; // TUYỆT ĐỐI KHÔNG
+    return true; // ABSOLUTELY NEVER
 }
 ```
 
-Ngược lại, việc luôn ném mọi `false` thành exception cũng làm mất thông tin: một chữ ký không khớp là tình huống đầu vào không được chấp nhận **thông thường** trong nhiều giao thức, không nhất thiết là bug hệ thống.
+Conversely, always turning every `false` into a system exception also loses signal: a mismatched signature is an **ordinary** unaccepted input condition in many protocols, not necessarily a system bug.
 
-## 2. Các điều kiện phải đúng trước khi gọi verify
+## 2. Preconditions That Must Hold Before Calling `verify`
 
-Đường xác minh chuẩn:
+Standard verification path:
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -56,18 +56,18 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(signatureBytes);
 ```
 
-Đây là **trích đoạn bên trong một phương thức**, với `trustedPublicKey`, `messageBytes` và `signatureBytes` đã được cung cấp đúng kiểu.
+This is an **excerpt inside a method**, with `trustedPublicKey`, `messageBytes`, and `signatureBytes` already supplied with proper types.
 
-Các bước có ý nghĩa khác nhau:
+Each step has a distinct meaning:
 
-- `Signature.getInstance("Ed25519")` tạo engine qua JCA provider. Nếu thuật toán không có ở provider đã chọn, nó có thể ném `NoSuchAlgorithmException`.
-- `initVerify(PublicKey)` thiết lập **VERIFY mode** và khóa công khai. Nếu khóa không phù hợp, nó có thể ném `InvalidKeyException`.
-- `update(...)` đưa các byte thông điệp vào trạng thái xác minh. Có thể gọi nhiều lần theo đúng thứ tự; **chưa tạo kết quả true/false**.
-- `verify(signatureBytes)` xử lý chữ ký nhị phân trên các byte đã `update`; trả `boolean` hoặc ném `SignatureException`.
+- `Signature.getInstance("Ed25519")` creates an engine via a JCA provider. If the algorithm is absent from the chosen provider, it can throw `NoSuchAlgorithmException`.
+- `initVerify(PublicKey)` sets **VERIFY mode** and the public key. If the key is unsuitable, it can throw `InvalidKeyException`.
+- `update(...)` feeds message bytes into the verification state. It can be called multiple times in exact order; **it does not yet produce a true/false result**.
+- `verify(signatureBytes)` evaluates the binary signature over the bytes fed to `update`; returns `boolean` or throws `SignatureException`.
 
-**Tuyệt đối không thay `initVerify` bằng `initSign` rồi kỳ vọng `verify` sẽ hoạt động.** Hai chế độ dùng hai loại khóa khác nhau.
+**Never replace `initVerify` with `initSign` and expect `verify` to work.** The two modes use two different kinds of keys.
 
-### Sơ đồ trạng thái dễ nhớ
+### Easy-to-Remember State Diagram
 
 ```text
 getInstance(...)
@@ -85,71 +85,71 @@ UNINITIALIZED
       v
  verify(signatureBytes)
       |
-      +-- true  --> xác minh hợp lệ, reset dữ liệu message
+      +-- true  --> valid verification, resets message data
       |
-      +-- false --> không hợp lệ, reset dữ liệu message
+      +-- false --> invalid, resets message data
       |
-      +-- SignatureException --> từ chối; khởi tạo lại
-                               hoặc tạo engine mới trước khi tái sử dụng
+      +-- SignatureException --> reject; reinitialize
+                               or create a new engine before reuse
 ```
 
-Một lời gọi `verify` **hoàn tất với giá trị boolean** làm đối tượng quay về trạng thái như sau `initVerify`: có thể `update` thông điệp mới và `verify` tiếp bằng cùng khóa. Sau **ngoại lệ**, cách an toàn là gọi lại `initVerify` hoặc tạo `Signature` mới; đừng suy đoán trạng thái buffer hoặc trạng thái provider còn dùng được.
+A `verify` call that **completes with a boolean value** returns the object to the state right after `initVerify`: you can `update` a new message and `verify` again with the same key. After an **exception**, the safe approach is to call `initVerify` again or create a new `Signature`; do not guess whether the buffer or provider state remains usable.
 
-## 3. Trường hợp nào thường cho false?
+## 3. Which Cases Typically Return `false`?
 
-### 3.1. Thông điệp đã bị sửa sau khi ký
+### 3.1. Message Modified After Signing
 
 ```java
 byte[] original = "payload".getBytes(StandardCharsets.UTF_8);
 byte[] changed = "Payload".getBytes(StandardCharsets.UTF_8);
 
-// Chữ ký được tạo trên original, nhưng verifier.update(changed).
+// Signature was created over original, but verifier.update(changed).
 ```
 
-Chữ hoa `P` và chữ thường `p` tạo các byte khác nhau. Một chữ ký hợp lệ của `original` không hợp lệ với `changed`. Với một signature đúng định dạng được tạo từ cặp khóa phù hợp, trường hợp này thông thường cho `verify(...) == false`.
+Uppercase `P` and lowercase `p` produce different bytes. A valid signature for `original` is invalid for `changed`. With a properly formatted signature created from the matching key pair, this case normally produces `verify(...) == false`.
 
-Các thay đổi khác cũng ảnh hưởng byte: thêm dấu cách, đổi line ending `\n` sang `\r\n`, thay thứ tự trường JSON hoặc đổi cách mã hóa chuỗi.
+Other modifications also affect bytes: adding spaces, changing line endings `\n` to `\r\n`, reordering JSON fields, or changing string encoding.
 
-### 3.2. Sử dụng public key không cùng cặp với private key ký
+### 3.2. Using a Public Key Not Paired with the Signing Private Key
 
-Nếu thông điệp được ký bằng private key của A nhưng bên nhận xác minh bằng public key của B, phép kiểm tra không khớp và thường trả `false` với chữ ký đúng định dạng.
+If a message was signed with A's private key and the recipient verifies with B's public key, the check mismatches and normally returns `false` for a validly formatted signature.
 
-**Phân biệt:** public key B là một **khóa hợp lệ về cấu trúc** nhưng **không phải khóa đúng**. Lỗi này khác `InvalidKeyException` xảy ra khi `initVerify` không chấp nhận khóa đầu vào. Một public key có định dạng hợp lệ cũng không tự được tin cậy: ứng dụng phải xác minh danh tính/nguồn khóa theo PKI, trust store hoặc chính sách của mình.
+**Distinction:** B's public key is a **structurally valid key** yet **not the right key**. This differs from `InvalidKeyException` raised when `initVerify` rejects the input key. Nor is a validly formatted public key automatically trusted: the application must verify key identity/origin via PKI, a trust store, or its own policy.
 
-### 3.3. Sai byte hoặc thứ tự update
+### 3.3. Wrong Bytes or Wrong `update` Order
 
 ```java
-// Bên ký:
+// Signer:
 signer.update(part1);
 signer.update(part2);
 
-// Bên xác minh:
+// Verifier:
 verifier.update(part2);
-verifier.update(part1); // Sai thứ tự.
+verifier.update(part1); // Wrong order.
 ```
 
-Hai bên phải cung cấp **đúng cùng dãy byte**. Việc chia dữ liệu thành nhiều chunk là hợp lệ nếu thứ tự và tổng số byte không đổi; Java không tự thêm separator. Nếu bên ký ghi `A || B` mà bên xác minh ghi `B || A`, chữ ký sẽ không khớp.
+Both sides must feed the **exact same sequence of bytes**. Splitting data into multiple chunks is valid if order and total byte count are unchanged; Java inserts no separators. If the signer feeds `A || B` and the verifier feeds `B || A`, the signature will not match.
 
-### 3.4. Không nên chỉ sửa byte chữ ký một cách tùy ý để chứng minh false
+### 3.4. Do Not Arbitrarily Flip Signature Bytes Alone to Prove `false`
 
-Thay một byte của **thông điệp** là phép kiểm tra âm tương đối ổn định: chữ ký ban đầu vẫn có cấu trúc hợp lệ, nhưng không khớp nội dung mới.
+Changing a byte of the **message** is a relatively stable negative test: the original signature keeps its valid structure, yet fails to match the new content.
 
-Nếu thay byte của **chính chữ ký**, nó có thể trở thành chữ ký **không đúng dạng encoding hoặc sai độ dài**. Tùy thuật toán và provider, `verify` có thể trả `false` **hoặc ném `SignatureException`**. Vì vậy test “sửa chữ ký phải luôn cho false” không phải giả định có thể áp dụng chung cho mọi thuật toán/provider.
+If you flip bytes of the **signature itself**, it may become a signature with **invalid encoding or wrong length**. Depending on the algorithm and provider, `verify` may return `false` **or throw `SignatureException`**. Therefore, asserting "corrupting a signature must always return false" is not an assumption that holds universally across all algorithms/providers.
 
-## 4. Khi nào SignatureException xuất hiện?
+## 4. When Does `SignatureException` Occur?
 
-`SignatureException` là **checked exception** thuộc `java.security`. Tài liệu của `Signature.verify` cho phép exception khi đối tượng chưa được khởi tạo đúng, chữ ký sai mã hóa hoặc sai loại, hay thuật toán không thể xử lý dữ liệu.
+`SignatureException` is a **checked exception** in `java.security`. The `Signature.verify` documentation permits this exception when the object is improperly initialized, the signature is malformed or the wrong type, or the algorithm cannot process the data.
 
-### 4.1. Verify trước initVerify
+### 4.1. Calling `verify` Before `initVerify`
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
 verifier.verify(signatureBytes); // SignatureException
 ```
 
-Đối tượng mới chỉ ở trạng thái **UNINITIALIZED**. Chưa có public key phù hợp để xác minh. Đây là **lỗi vòng đời**, không phải kết quả `false` của chữ ký không hợp lệ.
+The object is still in **UNINITIALIZED** state. There is no public key configured for verification. This is a **lifecycle error**, not a `false` outcome for an invalid signature.
 
-### 4.2. Verify trong chế độ SIGN
+### 4.2. Calling `verify` in SIGN Mode
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
@@ -158,84 +158,84 @@ signer.update(messageBytes);
 signer.verify(signatureBytes); // SignatureException
 ```
 
-Đây cũng là lỗi vòng đời: đối tượng được khởi tạo để **ký**, nhưng code yêu cầu **xác minh**. Khi muốn xác minh, tạo engine khác hoặc gọi lại `initVerify(publicKey)`.
+This is also a lifecycle error: the object was initialized to **sign**, yet the code asks to **verify**. To verify, create a separate engine or call `initVerify(publicKey)`.
 
-Đừng cố gắng “bắt Exception rồi thử ngược lại” theo chuỗi không rõ ràng; hãy cấu trúc đường ký/xác minh rõ ngay từ đầu.
+Do not "catch Exception and retry the opposite operation" in unclear chains; structure signing and verification paths cleanly from the start.
 
-### 4.3. Chữ ký bị hỏng định dạng hoặc sai độ dài
+### 4.3. Malformed Encoding or Wrong Length in the Signature
 
-Đối với Ed25519, chữ ký chuẩn dài **64 byte**. Một mảng `new byte[0]` không phải chữ ký Ed25519 hợp lệ. Provider có thể ném `SignatureException` khi gặp dạng chữ ký không chấp nhận được; một số engine có thể từ chối bằng `false`.
+For Ed25519, a standard signature is **64 bytes** long. An array `new byte[0]` is not a valid Ed25519 signature. A provider may throw `SignatureException` upon encountering an unacceptable signature format; some engines may reject with `false`.
 
 ```java
 verifier.initVerify(publicKey);
 verifier.update(messageBytes);
 try {
     boolean accepted = verifier.verify(new byte[0]);
-    // Nếu trả false: chữ ký bị từ chối.
+    // If false is returned: signature is rejected.
 } catch (SignatureException malformed) {
-    // Nếu ném exception: cũng phải từ chối, và xử lý lỗi có cấu trúc.
+    // If exception is thrown: must also reject, and handle error structurally.
 }
 ```
 
-**Không thiết kế API dựa vào giả định “mọi chữ ký sai độ dài luôn ném `SignatureException`” cho mọi provider**, cũng không mặc định một chữ ký sửa byte bất kỳ chỉ cho `false`. Hợp đồng bảo mật là **chỉ chấp nhận khi trả `true` mà không có lỗi**.
+**Do not design APIs assuming "every wrong-length signature always throws `SignatureException`" across all providers**, nor assume flipping an arbitrary signature byte only returns `false`. The security contract is **accept only when returning `true` with no errors**.
 
-### 4.4. Lỗi của engine/provider trong quá trình xử lý
+### 4.4. Engine/Provider Failure During Processing
 
-Một provider có thể không xử lý được đầu vào hoặc gặp lỗi khi thực hiện thuật toán. `SignatureException` cũng là cách API báo một số lỗi đó. Tùy tình huống còn có unchecked exception từ provider; code production không nên che giấu lỗi nghiêm trọng bằng cách trả giá trị chấp nhận.
+A provider may be unable to process input or encounter a failure executing the algorithm. `SignatureException` is also how the API reports several of these failures. Depending on the situation, unchecked provider exceptions can also occur; production code must never mask serious failures by returning an accepted result.
 
-Phân biệt **kiểu lỗi** giúp chẩn đoán:
+Distinguishing **error types** aids diagnostics:
 
-| Vị trí / thao tác | Lỗi tiêu biểu | Khác gì `false`? |
+| Location / Operation | Typical Error | How It Differs from `false` |
 | --- | --- | --- |
-| `getInstance("UnknownAlg")` | `NoSuchAlgorithmException` | Không lấy được engine |
-| `initVerify(invalidKey)` | `InvalidKeyException` | Khóa không phù hợp/được chấp nhận |
-| `update(...)` trước khi init | `SignatureException` | Sai trạng thái |
-| `verify(...)` trước init hoặc đang ở SIGN | `SignatureException` | Sai trạng thái |
-| `verify(...)` với signature sai cấu trúc | `false` **hoặc** `SignatureException` | Đầu vào chữ ký không được chấp nhận |
-| `verify(sig, -1, len)` | `IllegalArgumentException` | Tham số vùng cắt không hợp lệ |
-| Giải mã Base64 sai cú pháp | `IllegalArgumentException` từ Base64 decoder | Chưa đến bước kiểm tra mật mã |
-| `verify(...)` trên chữ ký đúng cấu trúc nhưng không khớp message | `false` | Phép so khớp chữ ký đã trả kết quả âm |
+| `getInstance("UnknownAlg")` | `NoSuchAlgorithmException` | Could not obtain an engine |
+| `initVerify(invalidKey)` | `InvalidKeyException` | Key unsuitable/unaccepted |
+| `update(...)` before init | `SignatureException` | Wrong state |
+| `verify(...)` before init or in SIGN mode | `SignatureException` | Wrong state |
+| `verify(...)` with malformed signature | `false` **or** `SignatureException` | Unacceptable signature input |
+| `verify(sig, -1, len)` | `IllegalArgumentException` | Invalid slice range arguments |
+| Syntax error in Base64 decode | `IllegalArgumentException` from Base64 decoder | Failed before reaching cryptographic check |
+| `verify(...)` on well-formed signature that mismatches message | `false` | Signature matching produced a negative result |
 
-Trong mọi tình huống chưa có kết quả `true`, request **chưa được xác thực**. Có thể phân loại lỗi để giám sát nhưng không được “fallback sang chấp nhận”.
+In any situation without a `true` outcome, the request **is not authenticated**. You can categorize errors for monitoring, but never "fall back to accepting."
 
-## 5. verify(byte[]) và verify(byte[], offset, length)
+## 5. `verify(byte[])` and `verify(byte[], offset, length)`
 
-Hai overload đều trả `boolean` và có thể ném `SignatureException`. Với gói dữ liệu chứa chữ ký ở một vùng cụ thể:
+Both overloads return `boolean` and can throw `SignatureException`. For a packet containing a signature at a specific slice:
 
 ```java
 boolean valid = verifier.verify(signatureBuffer, offset, signatureLength);
 ```
 
-Lưu ý:
+Notes:
 
-- `offset` là chỉ số bắt đầu, `length` là **số byte**, không phải end index.
-- `signatureBuffer` phải khác null; `offset` và `length` không âm; vùng cắt nằm trong mảng.
-- Các lỗi vùng cắt như `offset = -1` hoặc `length` vượt mảng gây **`IllegalArgumentException`**, không phải `false`.
-- `verify(signatureBytes)` dùng cả mảng byte chữ ký. Việc gọi `verify(signatureBytes, offset, length)` không có nghĩa là bạn đã xác minh luôn thông điệp: thông điệp phải được đưa vào `update` **trước đó**.
-- Đừng lẫn vùng cắt chữ ký của `verify` với `update(message, offset, length)`, vốn chọn vùng của **thông điệp được ký/xác minh**.
+- `offset` is the starting index, `length` is the **number of bytes**, not the end index.
+- `signatureBuffer` must be non-null; `offset` and `length` non-negative; slice within array bounds.
+- Slice range errors such as `offset = -1` or `length` exceeding array bounds cause **`IllegalArgumentException`**, not `false`.
+- `verify(signatureBytes)` uses the entire signature byte array. Calling `verify(signatureBytes, offset, length)` does not mean you verified the message too: the message must have been fed into `update` **beforehand**.
+- Do not confuse the signature slice of `verify` with `update(message, offset, length)`, which selects a slice of the **signed/verified message**.
 
-Nếu nhận đầu vào từ mạng, phải kiểm tra độ dài và cấu trúc gói trước khi cắt vùng. Đối với protocol có giới hạn chữ ký cố định (chẳng hạn Ed25519 64 byte), nên xác thực độ dài đầu vào theo hợp đồng giao thức, rồi vẫn xử lý `verify` có thể trả false hoặc ném exception.
+When receiving network input, validate packet length and structure before slicing. For protocols with fixed signature lengths (such as 64-byte Ed25519), validate input length per the protocol contract, while still handling `verify` returning `false` or throwing an exception.
 
-## 6. Thiết kế luồng kết quả nghiệp vụ: VALID, INVALID, ERROR
+## 6. Designing Business Outcome Flows: VALID, INVALID, ERROR
 
-Một thiết kế dễ kiểm soát hơn việc trộn `false` và exception là phân biệt **ba trạng thái**:
+A cleaner design than conflating `false` and exceptions distinguishes **three states**:
 
 ```text
                                   +-- true ------------> VALID
 initVerify -> update -> verify ---|
-                                  +-- false ------------> INVALID
+                                  +-- false -----------> INVALID
                                   |
-                                  +-- exception --------> ERROR
-                                                           (không chấp nhận)
+                                  +-- exception -------> ERROR
+                                                           (do not accept)
 ```
 
-Ý nghĩa thực tế:
+Practical meaning:
 
-- **VALID:** thuật toán xác minh chữ ký thành công với public key đã được gắn với danh tính/nguồn tin cậy, và các yêu cầu khác của nghiệp vụ cũng đạt.
-- **INVALID:** thuật toán đã chạy và trả kết quả không khớp. Đây có thể là message bị sửa, khóa không đúng, signature không hợp lệ hoặc dữ liệu được canonicalize khác.
-- **ERROR:** chưa có kết luận xác minh thành công vì môi trường, trạng thái, input, provider hoặc định dạng làm phép kiểm tra không hoàn tất như mong muốn. Luồng này phải **fail closed** giống INVALID về quyền chấp nhận, nhưng cần thông tin chẩn đoán phù hợp.
+- **VALID:** the algorithm verified the signature successfully with a public key bound to a trusted identity/origin, and other business checks also pass.
+- **INVALID:** the algorithm ran and returned a mismatch. Possible causes include a modified message, wrong key, invalid signature, or differently canonicalized data.
+- **ERROR:** no successful verification verdict was reached because environment, state, input, provider, or format prevented the check from completing as expected. This path must **fail closed** just like INVALID for authorization, while recording suitable diagnostics.
 
-Ví dụ mã khung ứng dụng, giả định các biến khóa/byte có sẵn:
+Illustrative application skeleton assuming key/byte variables exist:
 
 ```java
 enum Verdict { VALID, INVALID, ERROR }
@@ -252,24 +252,24 @@ static Verdict classify(
                 ? Verdict.VALID
                 : Verdict.INVALID;
     } catch (java.security.GeneralSecurityException ex) {
-        // Không tiết lộ dữ liệu nhạy cảm trong log.
-        // Ghi loại lỗi để điều tra và từ chối xác thực.
+        // Do not expose sensitive data in logs.
+        // Record error type for investigation and reject authentication.
         return Verdict.ERROR;
     }
 }
 ```
 
-Đây là **trích đoạn phương thức**, không phải tệp Java độc lập: nó cần import `java.security.Signature` và khai báo enum trong lớp thích hợp. Trong ứng dụng thật, nên log/giám sát lỗi theo chính sách, trả mã lỗi phù hợp ở boundary API và quyết định có cần chuyển `IllegalArgumentException` (input malformed) sang ERROR riêng. Không “nuốt” lỗi vận hành chỉ để trả `false` mà không có dữ liệu chẩn đoán.
+This is a **method excerpt**, not a standalone Java file: it requires importing `java.security.Signature` and declaring the enum in a suitable class. In real applications, log/monitor errors per policy, return appropriate status codes at API boundaries, and decide whether `IllegalArgumentException` (malformed input) should map to a separate ERROR path. Never "swallow" operational errors merely to return `false` with no diagnostics.
 
-**Chú ý về trust:** việc `verify(...) == true` không tự chứng minh public key thuộc người gửi được mong đợi. Đừng lấy public key từ chính payload chưa xác thực rồi xem mọi chữ ký có thể verify bằng nó là đáng tin.
+**Trust note:** `verify(...) == true` does not automatically prove the public key belongs to the expected sender. Never pull a public key from the unauthenticated payload itself and treat any signature verifiable by it as trustworthy.
 
-## 7. Chương trình Java đầy đủ: true, false và exception
+## 7. Complete Java Program: `true`, `false`, and Exceptions
 
-Đây là chương trình có thể biên dịch và chạy trên **JDK 17 trở lên**. Nó dùng Ed25519 được hỗ trợ từ Java 15, sinh cặp khóa tạm thời cho mục đích học tập, và kiểm tra cả kết quả boolean, ngoại lệ trạng thái và ngoại lệ đối số.
+This program compiles and runs on **JDK 17 and later**. It uses Ed25519 supported since Java 15, generates a temporary key pair for learning purposes, and tests boolean results, state exceptions, and argument exceptions.
 
-Chương trình **không phụ thuộc** vào việc provider cụ thể xử lý chữ ký rỗng bằng `false` hay `SignatureException`: cả hai đều được nhận diện là *rejected*. Đây là chủ đích giúp test tránh áp đặt hành vi không được hợp đồng chung bảo đảm.
+The program **does not depend** on whether a specific provider rejects an empty signature with `false` or `SignatureException`: both are recognized as *rejected*. That is intentional so tests avoid enforcing behavior not guaranteed by the shared contract.
 
-Lưu tệp **`SignatureResultDemo.java`** bằng UTF-8:
+Save the file **`SignatureResultDemo.java`** in UTF-8:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -370,14 +370,14 @@ public final class SignatureResultDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SignatureResultDemo.java
 java SignatureResultDemo
 ```
 
-**Stdout chính xác (đã kiểm chứng):**
+**Exact stdout (verified):**
 
 ```text
 signatureLength=PASS
@@ -393,66 +393,66 @@ reinitAfterFailure=PASS
 base64RoundTrip=PASS
 ```
 
-### Giải thích những kiểm thử mấu chốt
+### Explanation of Key Checks
 
-- `validTrue=PASS`: đúng thông điệp, đúng cặp khóa và chữ ký được sinh thành công.
-- `changedMessageFalse=PASS`: thay một byte **trong thông điệp**, không sửa byte chữ ký, nên phép xác minh trả kết quả không khớp.
-- `validAfterFalse=PASS`: một lần `verify` trả `false` đã kết thúc; engine có thể `update` lại với đúng message và verify thành công, không cần giả định message trước còn nằm trong buffer.
-- `wrongKeyFalse=PASS`: chữ ký vẫn đúng dạng Ed25519 nhưng public key đến từ cặp khác.
-- `verifyBeforeInitException=PASS`: chưa khởi tạo `initVerify`; không phải trường hợp boolean false.
-- `verifyInSignModeException=PASS`: engine đang ở SIGN mode sau `initSign/sign`, nên `verify` bị từ chối.
-- `malformedRejected=PASS`: chữ ký rỗng không được chấp nhận; code cho phép engine trả `false` hoặc ném `SignatureException`. Test không áp đặt cơ chế provider cụ thể.
-- `badRangeIllegalArgument=PASS`: `offset=-1` vi phạm điều kiện của overload vùng cắt, nên phải bắt **`IllegalArgumentException`**, không gộp với `SignatureException`.
-- `reinitAfterFailure=PASS`: khởi tạo lại đúng khóa và đưa vào đúng byte sẽ xác minh thành công.
-- `base64RoundTrip=PASS`: Base64 chỉ mã hóa/giải mã chữ ký thành dạng văn bản để vận chuyển; **điểm quyết định vẫn là `verify`**.
+- `validTrue=PASS`: right message, right key pair, and validly generated signature.
+- `changedMessageFalse=PASS`: modifying one byte **in the message**, without modifying signature bytes, makes verification return a mismatch.
+- `validAfterFalse=PASS`: a `verify` call returning `false` has completed; the engine can `update` again with the right message and verify successfully without assuming the previous message lingers in the buffer.
+- `wrongKeyFalse=PASS`: the signature still has valid Ed25519 format, yet the public key comes from another pair.
+- `verifyBeforeInitException=PASS`: `initVerify` was not called; not a boolean `false` case.
+- `verifyInSignModeException=PASS`: engine is in SIGN mode after `initSign/sign`, so `verify` is rejected.
+- `malformedRejected=PASS`: empty signature is rejected; the code allows the engine to return `false` or throw `SignatureException`. The test avoids enforcing a single provider-specific behavior.
+- `badRangeIllegalArgument=PASS`: `offset=-1` violates the slice overload contract, so **`IllegalArgumentException`** must be caught rather than conflating it with `SignatureException`.
+- `reinitAfterFailure=PASS`: reinitializing with the right key and supplying the exact bytes verifies successfully.
+- `base64RoundTrip=PASS`: Base64 only encodes/decodes a signature as text for transport; **the deciding step remains `verify`**.
 
-Cặp khóa được tạo tạm thời mỗi lần chạy nên bytes chữ ký thay đổi theo khóa; chỉ khẳng định những tính chất ổn định như chiều dài Ed25519 và kết quả xác minh, không hardcode chữ ký nhị phân.
+Key pairs are created ephemerally per run so signature bytes change with the key; assert only stable invariants such as Ed25519 length and verification outcomes, without hard-coding binary signatures.
 
-## 8. Lỗi Base64, chữ ký nhị phân và dữ liệu giao thức
+## 8. Base64 Errors, Binary Signatures, and Protocol Data
 
-Trong nhiều API, chữ ký được truyền qua JSON hoặc HTTP bằng Base64:
+In many APIs, signatures travel over JSON or HTTP via Base64:
 
 ```java
 String encoded = Base64.getEncoder().encodeToString(signatureBytes);
 byte[] bytes = Base64.getDecoder().decode(encoded);
 ```
 
-Đoạn trích này giả định import `java.util.Base64` và biến `signatureBytes` tồn tại. Bản thân việc decode **không chứng minh chữ ký hợp lệ**. Nếu Base64 bị sai cú pháp, decoder có thể ném `IllegalArgumentException` **trước cả bước gọi `verify`**.
+This snippet assumes `java.util.Base64` is imported and `signatureBytes` exists. Decoding itself **does not prove the signature is valid**. If Base64 is syntactically invalid, the decoder can throw `IllegalArgumentException` **even before reaching `verify`**.
 
-Một luồng nhận dữ liệu hợp lý:
+A sensible receive flow:
 
-1. Kiểm tra giới hạn kích thước request và cấu trúc payload, tránh cấp phát không kiểm soát.
-2. Lấy public key **đã được xác thực nguồn** theo danh tính/key ID phù hợp.
-3. Giải mã signature theo encoding giao thức, kiểm tra chiều dài/định dạng tối thiểu được quy định.
-4. Xác định **chính xác byte message đã được ký**; tránh parse rồi serialize khác đi nếu giao thức ký raw bytes.
-5. Gọi `initVerify → update → verify`.
-6. Chỉ chấp nhận khi `verify` trả `true` và các kiểm tra nghiệp vụ đều đạt. Với `false` hoặc exception, từ chối; phân loại lỗi để chẩn đoán, không tiết lộ dữ liệu nhạy cảm trong log.
+1. Validate request size limits and payload structure to avoid unbounded allocations.
+2. Obtain the **origin-authenticated** public key for the appropriate identity/key ID.
+3. Decode the signature per protocol encoding, checking required minimum length/format.
+4. Identify the **exact signed message bytes**; avoid parsing and re-serializing differently when the protocol signs raw bytes.
+5. Call `initVerify → update → verify`.
+6. Accept only when `verify` returns `true` and all business checks pass. On `false` or exception, reject; categorize errors for diagnostics without leaking sensitive data in logs.
 
-Với Ed25519, chữ ký chuẩn có độ dài 64 byte. Kiểm tra kích thước là một bước kiểm soát input tốt nhưng **không thay thế xác minh mật mã**. Một mảng ngẫu nhiên dài 64 byte vẫn có thể không hợp lệ.
+For Ed25519, a standard signature is 64 bytes long. Length checking is a good input validation step, yet **never replaces cryptographic verification**. A random 64-byte array will still be invalid.
 
-## 9. Test gì để không nhầm false và exception?
+## 9. What to Test So `false` and Exceptions Are Not Confused
 
-### 9.1. Unit test bảng hành vi
+### 9.1. Behavior Matrix for Unit Tests
 
-| Test case | Đầu vào/trạng thái | Kỳ vọng |
+| Test Case | Input / State | Expected |
 | --- | --- | --- |
-| Đúng chữ ký | đúng message, public key và signature | `verify` trả `true` |
-| Message thay đổi | chữ ký cũ, message bị đổi 1 byte | `verify` trả `false` |
-| Sai cặp khóa | đúng message/signature, public key khác | `verify` trả `false` |
-| Chưa init | `getInstance` rồi `verify` | `SignatureException` |
-| Sai mode | `initSign` rồi `verify` | `SignatureException` |
-| Signature sai độ dài | ví dụ `new byte[0]` với Ed25519 | Phải **bị từ chối**; `false` hoặc `SignatureException` theo provider |
-| Vùng cắt chữ ký sai | `offset < 0` ở overload vùng cắt | `IllegalArgumentException` |
-| Sau một lượt `false` | `update` message gốc rồi `verify` lại | `true` nếu chữ ký đúng |
-| Sau một exception | khởi tạo lại engine rồi verify đúng | xác minh được, không phụ thuộc trạng thái lỗi trước |
-| Chữ ký đi qua Base64 | encode/decode rồi verify | vẫn `true` nếu byte không đổi |
+| Valid signature | right message, public key, and signature | `verify` returns `true` |
+| Modified message | old signature, message altered by 1 byte | `verify` returns `false` |
+| Wrong key pair | right message/signature, different public key | `verify` returns `false` |
+| Uninitialized | `getInstance` then `verify` | `SignatureException` |
+| Wrong mode | `initSign` then `verify` | `SignatureException` |
+| Wrong-length signature | e.g., `new byte[0]` for Ed25519 | Must **be rejected**; `false` or `SignatureException` per provider |
+| Invalid signature slice | `offset < 0` in slice overload | `IllegalArgumentException` |
+| After a `false` call | `update` original message then `verify` again | `true` if signature is valid |
+| After an exception | reinitialize engine then verify properly | verifies cleanly, independent of prior error state |
+| Signature passed through Base64 | encode/decode then verify | still `true` if bytes unchanged |
 
-Test nên kiểm tra **kiểu exception chính xác** ở những trường hợp API cam kết. Với chữ ký malformed, đừng mặc định cách provider phân biệt `false` và `SignatureException` nếu đặc tả không bắt buộc một cách duy nhất. Việc bỏ qua khác biệt này dễ khiến test chỉ chạy được trên một engine.
+Tests should assert the **exact exception type** where guaranteed by the API. For malformed signatures, do not assume how every provider distinguishes `false` vs. `SignatureException` if the specification does not mandate a single behavior. Ignoring this distinction makes tests pass only on one engine.
 
-### 9.2. Gợi ý JUnit Jupiter (đã có dependency JUnit)
+### 9.2. JUnit Jupiter Example (Assuming JUnit Dependency Present)
 
 ```java
-// Trích đoạn trong lớp kiểm thử có import JUnit và Java Security.
+// Snippet inside a test class importing JUnit and Java Security.
 @Test
 void tamperedMessageIsNotVerified() throws Exception {
     var keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -472,64 +472,64 @@ void tamperedMessageIsNotVerified() throws Exception {
 }
 ```
 
-Đây là **mã minh họa trong lớp JUnit**, không tự biên dịch chỉ bằng `javac` nếu dự án chưa có JUnit và import thích hợp. Unit test nêu đúng kỳ vọng `false` của trường hợp message khác; nên thêm test `assertThrows(SignatureException.class, ...)` cho lời gọi verify trước init và sai chế độ.
+This is **illustrative code inside a JUnit class**, not standalone compilable with plain `javac` unless the project has JUnit and proper imports. The unit test expresses the exact `false` expectation for a modified message; add `assertThrows(SignatureException.class, ...)` tests for calling `verify` before init and in the wrong mode.
 
-Không phải trường hợp “không xác minh được” nào cũng nên được biểu diễn bởi cùng một exception ở tầng HTTP. Ứng dụng có thể trả lỗi truy cập thống nhất để tránh tiết lộ thông tin, trong khi giám sát nội bộ vẫn phân biệt lỗi xác minh thông thường, input bị hỏng và lỗi hệ thống.
+Not every "failed to verify" case should surface as the same exception at the HTTP layer. An application may return a uniform access-denied response externally to avoid leaking information, while internal monitoring still distinguishes normal verification mismatches, malformed input, and system errors.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `catch (SignatureException) { return true; }` | Lỗi xử lý lại cho phép xác thực | **Fail closed**: luôn từ chối nếu chưa có `true` |
-| Luôn coi `verify == false` là “provider hỏng” | Một chữ ký không khớp thường là kết quả kiểm tra hợp lệ | Ghi nhận INVALID, không tự quy lỗi hệ thống |
-| Nghĩ mọi chữ ký malformed đều chỉ trả `false` | API cho phép `SignatureException` khi chữ ký sai encoding/loại | Xử lý cả boolean và exception |
-| Nghĩ mọi chữ ký sai độ dài đều phải ném exception | Phụ thuộc thuật toán/provider | Kiểm tra rejection, không áp đặt một kiểu kết quả mọi nơi |
-| Thấy `SignatureException` rồi thử tiếp trên engine cũ | Trạng thái sau lỗi có thể không như dự kiến | `initVerify` lại hoặc tạo engine mới |
-| Gọi `verify` trước `initVerify` | Chưa có key, sai state | Khởi tạo đúng mode trước update/verify |
-| Gọi `verify` trên signer ở SIGN mode | Không thể xác minh trong chế độ ký | Tạo/verifier instance với `initVerify` |
-| Nhầm `verify(sig, offset, len)` với phân đoạn message | Cắt nhầm dữ liệu chữ ký | `update` chọn message; `verify` chọn signature |
-| Bắt `SignatureException` để xử lý `offset < 0` | Overload cắt có thể ném `IllegalArgumentException` | Xác thực biên, bắt đúng kiểu lỗi |
-| Đưa Base64 string bytes trực tiếp vào `verify` | Byte Base64 khác byte chữ ký gốc | Decode Base64 trước; kiểm tra kích thước |
-| Chỉ dùng `verify == true` với public key do attacker tự cung cấp | Chữ ký có thể đúng với khóa không được tin | Xác thực nguồn public key/trust policy |
-| Ký chuỗi dùng default charset | Byte giữa hai hệ thống có thể khác | Chọn UTF-8 hoặc chuẩn hóa được hợp đồng yêu cầu |
-| So khớp message dựa trên cách hiển thị | Whitespace, newline, JSON field order có thể khác | Kiểm tra raw/canonical bytes thật |
-| Chia sẻ một `Signature` instance giữa các luồng | Engine có trạng thái message/khóa, dễ trộn dữ liệu | Tạo mới theo request hoặc bảo vệ state đúng cách |
-| Hardcode exact message của exception | Provider/JDK có thể đổi thông báo | Khẳng định kiểu lỗi và nhánh xử lý |
+| `catch (SignatureException) { return true; }` | Processing failure grants authentication | **Fail closed**: always reject unless `true` is returned |
+| Always treating `verify == false` as "broken provider" | A mismatched signature is normally a valid check outcome | Record INVALID, do not automatically blame system failure |
+| Thinking all malformed signatures only return `false` | API permits `SignatureException` on wrong encoding/type | Handle both boolean and exception |
+| Thinking all wrong-length signatures must throw an exception | Depends on algorithm/provider | Assert rejection without forcing a single outcome across all engines |
+| Seeing `SignatureException` and retrying on the same engine | Post-error state may not match expectations | Call `initVerify` again or create a new engine |
+| Calling `verify` before `initVerify` | No key yet, wrong state | Initialize in the right mode before `update/verify` |
+| Calling `verify` on a signer in SIGN mode | Cannot verify while in signing mode | Use a verifier instance with `initVerify` |
+| Confusing `verify(sig, offset, len)` with message chunking | Slices signature data by mistake | `update` feeds message; `verify` slices signature |
+| Catching `SignatureException` to handle `offset < 0` | Slice overload throws `IllegalArgumentException` | Validate bounds and catch the right exception type |
+| Passing Base64 string bytes straight to `verify` | Base64 bytes differ from raw signature bytes | Decode Base64 first; check size |
+| Relying on `verify == true` with an attacker-supplied public key | Signature can match an untrusted key | Authenticate public key origin / trust policy |
+| Signing strings using the default charset | Bytes can differ between two systems | Pick UTF-8 or contract-mandated normalization |
+| Matching messages based on visual appearance | Whitespace, newlines, JSON field order may differ | Inspect exact raw/canonical bytes |
+| Sharing one `Signature` instance across threads | Engine holds message/key state and mixes data | Create per request or isolate state properly |
+| Hard-coding exact exception message text | Provider/JDK may change messages | Assert exception type and handling branch |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** Một chữ ký đúng định dạng được tạo trên `"hello"`. Bạn kiểm tra chữ ký đó trên `"Hello"` với cùng public key. Kết quả thông thường là gì?
+**Exercise 1.** A properly formatted signature was created over `"hello"`. You verify that signature against `"Hello"` using the same public key. What is the typical result?
 
-**Đáp án:** `false` vì byte thông điệp khác nhau; không nên chờ `SignatureException` chỉ vì message bị sửa.
+**Answer:** `false` because the message bytes differ; do not expect `SignatureException` merely because the message was modified.
 
-**Bài 2.** Một `Signature` mới lấy từ `getInstance` chưa được `initVerify`. Nếu gọi `verify(signatureBytes)`, nên kiểm tra kết quả nào?
+**Exercise 2.** A fresh `Signature` from `getInstance` has not called `initVerify`. If you call `verify(signatureBytes)`, what result should you check for?
 
-**Đáp án:** Nó báo lỗi trạng thái bằng `SignatureException`, không phải một boolean `false` “chữ ký sai”.
+**Answer:** It reports a state error via `SignatureException`, not a boolean `false` "wrong signature."
 
-**Bài 3.** Tại sao test với `new byte[0]` không nên luôn yêu cầu `assertFalse(verifier.verify(...))` cho mọi provider?
+**Exercise 3.** Why shouldn't a test with `new byte[0]` always require `assertFalse(verifier.verify(...))` for every provider?
 
-**Đáp án:** Chữ ký không đúng cấu trúc có thể bị từ chối bằng `false` hoặc `SignatureException` theo thuật toán/provider. Hợp đồng quan trọng là **không chấp nhận chữ ký rỗng**.
+**Answer:** A structurally invalid signature may be rejected via `false` or `SignatureException` depending on the algorithm/provider. The key contract is **not accepting an empty signature**.
 
-**Bài 4.** Sau khi `verify(...)` trả `false` bình thường, có thể dùng cùng verifier với public key cũ để kiểm tra một thông điệp khác không?
+**Exercise 4.** After `verify(...)` returns `false` normally, can you reuse the same verifier with the existing public key to check another message?
 
-**Đáp án:** Có. Một lời gọi `verify` hoàn tất sẽ reset engine về trạng thái sau `initVerify`; cần `update` byte của **thông điệp mới**. Sau exception nên chủ động khởi tạo lại.
+**Answer:** Yes. A completed `verify` call resets the engine back to the state after `initVerify`; you must `update` the bytes of the **new message**. After an exception, actively reinitialize.
 
-**Bài 5.** Lệnh `verify(signatureBytes, -1, signatureBytes.length)` nên báo lỗi gì?
+**Exercise 5.** What error should `verify(signatureBytes, -1, signatureBytes.length)` report?
 
-**Đáp án:** `IllegalArgumentException` do tham số vùng cắt không hợp lệ, khác với `SignatureException` do trạng thái hoặc engine kiểm tra chữ ký.
+**Answer:** `IllegalArgumentException` due to invalid slice arguments, distinct from `SignatureException` for state or signature-checking failures.
 
-**Bài 6.** Một server trả thành công khi `verify` ném `SignatureException`, vì cho rằng lỗi không chứng minh chữ ký sai. Có đúng không?
+**Exercise 6.** A server returns success when `verify` throws `SignatureException`, reasoning that an error does not prove the signature is wrong. Is that right?
 
-**Đáp án:** Không. **Chưa xác minh thành công thì không được chấp nhận**. Server cần fail closed; có thể ghi nhận ERROR khác INVALID để xử lý vận hành, nhưng cả hai đều không cấp quyền tin vào thông điệp.
+**Answer:** No. **Without successful verification, nothing may be accepted.** The server must fail closed; it can log ERROR distinctly from INVALID for operations, yet neither grants trust in the message.
 
-## Ghi nhớ
+## Key Takeaways
 
-`Signature.verify(...)` có ba kết cục thực tế cần phân biệt: **`true`** là đã xác minh được chữ ký trên byte và khóa đang xét; **`false`** là kiểm tra hoàn tất nhưng không khớp; **`SignatureException`** là lỗi khiến phép kiểm tra không hoàn tất bình thường (chẳng hạn sai state hoặc signature sai encoding). Trường hợp chữ ký malformed có thể trả `false` **hoặc** ném exception tùy provider; lỗi vùng cắt của overload còn có thể là `IllegalArgumentException`. Đường an toàn luôn là **`initVerify → update → verify`**, chỉ chấp nhận khi có `true` và khóa đã được xác thực nguồn; sau exception nên khởi tạo lại hoặc tạo instance mới.
+`Signature.verify(...)` has three practical outcomes to distinguish: **`true`** means the signature verified against the bytes and key under check; **`false`** means the check completed yet failed to match; **`SignatureException`** means an error prevented normal completion (such as wrong state or invalid signature encoding). Malformed signatures may return `false` **or** throw an exception depending on the provider; slice-bounds errors on the overload can also raise `IllegalArgumentException`. The safe path is always **`initVerify → update → verify`**, accepting only on `true` with an origin-authenticated key; after an exception, reinitialize or create a new instance.
 
-### Tài liệu chính thức còn áp dụng
+### Official, Currently Applicable References
 
-- [Java SE 17 — java.security.Signature: verify, SignatureException và vòng đời](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html)
-- [Java SE 17 — SignatureSpi: engineVerify và các dạng lỗi](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SignatureSpi.html)
-- [Java Cryptography Architecture Reference Guide — Signature states và sử dụng](https://docs.oracle.com/en/java/javase/17/security/java-cryptography-architecture-jca-reference-guide.html)
+- [Java SE 17 — java.security.Signature: verify, SignatureException, and lifecycle](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html)
+- [Java SE 17 — SignatureSpi: engineVerify and error forms](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SignatureSpi.html)
+- [Java Cryptography Architecture Reference Guide — Signature states and usage](https://docs.oracle.com/en/java/javase/17/security/java-cryptography-architecture-jca-reference-guide.html)
 - [Java SE 17 — KeyPairGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyPairGenerator.html)
-- [JEP 339 — EdDSA chính thức từ Java 15](https://openjdk.org/jeps/339)
+- [JEP 339 — EdDSA official since Java 15](https://openjdk.org/jeps/339)

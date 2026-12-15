@@ -1,45 +1,45 @@
-# Đo sau khi làm nóng, kiểm tra kết quả và chi phí bộ nhớ
+# Measuring After Warmup, Verifying Correctness, and Memory Cost
 
-Vector API có thể biểu diễn phép tính SIMD, nhưng viết mã vector chưa đủ để kết luận chương trình nhanh hơn. HotSpot cần thời gian chạy để thu thập profile và biên dịch mã nóng; hiệu năng còn phụ thuộc kích thước dữ liệu, cache, băng thông bộ nhớ, CPU và cách xử lý phần tử dư. Vì vậy, cần đo sau warmup, kiểm tra kết quả trước khi benchmark và tách chi phí tính toán khỏi chi phí cấp phát bộ nhớ.
+The Vector API can express SIMD computations, yet writing vector code alone is not enough to conclude a program is faster. HotSpot needs runtime execution to gather profiles and compile hot code; performance also depends on data size, caches, memory bandwidth, CPU, and tail handling. Therefore, you must measure after warmup, verify correctness before benchmarking, and separate computation cost from memory allocation cost.
 
-Trong JDK 26, Vector API là **JEP 529 — Eleventh Incubator**; JDK 27 tiếp tục là **JEP 537 — Twelfth Incubator**. API vẫn nằm trong module `jdk.incubator.vector`. Bài này dùng JMH để so sánh một vòng lặp scalar với Vector API, kiểm tra kết quả và quan sát allocation/GC. Đây là phương pháp đo có thể áp dụng cho các JDK hiện hành, đồng thời giữ đúng trạng thái incubator của Vector API.
+In JDK 26, the Vector API is **JEP 529 — Eleventh Incubator**; JDK 27 continues as **JEP 537 — Twelfth Incubator**. The API remains in the `jdk.incubator.vector` module. This lesson uses JMH to compare a scalar loop against the Vector API, verify results, and observe allocation/GC. This measurement methodology applies across current JDKs while preserving the Vector API's incubator status.
 
-## 1. Vì sao phải warmup trước khi đo?
+## 1. Why warm up before measuring?
 
-Java chạy trên JVM có nhiều tầng thực thi. Khi ứng dụng mới khởi động, một phần mã được thông dịch hoặc chạy ở mức tối ưu thấp. Khi một method được gọi đủ thường xuyên, JVM thu thập profile rồi có thể biên dịch method đó thành machine code tối ưu hơn bằng JIT compiler.
+Java executes on the JVM across multiple tiers. When an application first starts, part of the code is interpreted or runs at lower optimization levels. Once a method is invoked frequently enough, the JVM gathers profile data and can compile that method into more optimized machine code via the JIT compiler.
 
-Nếu đo ngay từ những lần gọi đầu tiên, kết quả có thể phản ánh chi phí khởi động, thông dịch và biên dịch thay vì hiệu năng ổn định của phép tính. Một benchmark tốt cần tách:
+Measuring immediately from the first invocations can reflect startup, interpretation, and compilation costs rather than steady-state computation performance. A proper benchmark separates:
 
-1. **Setup:** cấp phát mảng, tạo dữ liệu đầu vào, kiểm tra kết quả. Những việc này thường không thuộc phần cần đo.
-2. **Warmup:** gọi benchmark nhiều lần để JVM đạt trạng thái thực thi ổn định hơn.
-3. **Measurement:** thu thập thời gian hoặc throughput sau warmup.
-4. **Fork:** chạy benchmark trong các JVM process độc lập để giảm ảnh hưởng của profile, JIT state và thứ tự benchmark trước đó.
+1. **Setup:** allocating arrays, generating input data, verifying results. These generally do not belong in the measured region.
+2. **Warmup:** invoking the benchmark repeatedly so the JVM reaches a steadier execution state.
+3. **Measurement:** collecting timing or throughput after warmup.
+4. **Fork:** running benchmarks in independent JVM processes to reduce interference from profiles, JIT state, and prior benchmark order.
 
-Warmup không có một số vòng cố định phù hợp với mọi chương trình. Mã càng phức tạp hoặc có nhiều nhánh/kiểu dữ liệu thì càng cần quan sát score qua các iteration. Nếu kết quả còn biến động mạnh giữa các vòng, hãy tìm nguyên nhân trước khi kết luận.
+Warmup has no single fixed iteration count suited to every program. More complex code or code with multiple branches/data types requires inspecting scores across iterations. If scores still fluctuate widely between iterations, investigate the cause before drawing conclusions.
 
-## 2. Dùng JMH thay vì tự đo bằng vòng lặp thời gian
+## 2. Using JMH instead of hand-rolled timing loops
 
-**JMH (Java Microbenchmark Harness)** là framework chuyên dùng để đo benchmark trên JVM. JMH quản lý warmup, measurement, fork, thread, tiêu thụ kết quả và xuất thống kê. Không nên tự viết một vòng lặp `System.nanoTime()` rồi lấy thời gian trung bình làm kết luận cho phép tính nhỏ.
+**JMH (Java Microbenchmark Harness)** is a framework dedicated to benchmarking on the JVM. JMH manages warmup, measurement, forks, threads, result consumption, and statistical reporting. Avoid writing a manual `System.nanoTime()` loop and averaging elapsed times to judge small computations.
 
-Các annotation thường dùng:
+Common annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@Benchmark` | Đánh dấu method cần đo |
-| `@State(Scope.Thread)` | Cấp state riêng cho mỗi benchmark thread |
-| `@Param` | Chạy cùng benchmark với nhiều kích thước/giá trị đầu vào |
-| `@Setup(Level.Trial)` | Chuẩn bị dữ liệu một lần cho mỗi trial, trước warmup và measurement |
-| `@Warmup` | Cấu hình các vòng làm nóng |
-| `@Measurement` | Cấu hình các vòng thu thập kết quả |
-| `@Fork` | Chạy benchmark trong JVM process riêng |
-| `@BenchmarkMode` | Chọn kiểu đo như throughput hoặc average time |
-| `@OutputTimeUnit` | Chọn đơn vị hiển thị kết quả |
+| `@Benchmark` | Marks a method to be measured |
+| `@State(Scope.Thread)` | Provides separate state per benchmark thread |
+| `@Param` | Runs the same benchmark across multiple input sizes/values |
+| `@Setup(Level.Trial)` | Prepares data once per trial, before warmup and measurement |
+| `@Warmup` | Configures warmup iterations |
+| `@Measurement` | Configures measurement iterations |
+| `@Fork` | Runs the benchmark in separate JVM processes |
+| `@BenchmarkMode` | Selects measurement mode such as throughput or average time |
+| `@OutputTimeUnit` | Selects the display time unit for results |
 
-JMH nên được đặt trong benchmark source set riêng hoặc module benchmark, không trộn annotation và dependency JMH vào mã production. Dự án cần `jmh-core` cùng annotation processor `jmh-generator-annprocess`; dùng phiên bản JMH tương thích với JDK và build tool của dự án. Tài liệu JMH có các sample chính thức để cấu hình Maven/Gradle và tạo executable benchmark JAR.
+JMH should live in a separate benchmark source set or benchmark module rather than mixing JMH annotations and dependencies into production code. The project needs `jmh-core` along with the `jmh-generator-annprocess` annotation processor; use a JMH version compatible with the project's JDK and build tool. JMH documentation provides official samples for configuring Maven/Gradle and building an executable benchmark JAR.
 
-## 3. Tạo benchmark so sánh scalar và Vector API
+## 3. Building a benchmark comparing scalar and the Vector API
 
-Ví dụ sau đo phép nhân từng phần tử của hai mảng `float`. Cả hai phiên bản dùng cùng dữ liệu, cùng output buffer và cùng số phần tử. `@Param` cho phép kiểm tra từ mảng nhỏ đến mảng lớn để thấy ảnh hưởng của cache và memory bandwidth.
+The following example measures element-wise multiplication of two `float` arrays. Both versions use identical inputs, output buffers, and element counts. `@Param` tests from small arrays to large arrays to reveal cache and memory bandwidth effects.
 
 ```java
 package benchmarks;
@@ -91,7 +91,7 @@ public class MultiplyBenchmark {
             b[i] = (i % 97) * 0.5f + 1.0f;
         }
 
-        // Kiểm tra tính đúng trước khi JMH bắt đầu warmup/measurement.
+        // Verify correctness before JMH begins warmup/measurement.
         float[] scalarResult = new float[size];
         float[] vectorResult = new float[size];
         scalarKernel(a, b, scalarResult);
@@ -121,7 +121,7 @@ public class MultiplyBenchmark {
             va.mul(vb).intoArray(out, i);
         }
 
-        // Scalar tail cho số phần tử chưa đủ một vector.
+        // Scalar tail for elements that do not fill a full vector.
         for (; i < a.length; i++) {
             out[i] = a[i] * b[i];
         }
@@ -155,59 +155,59 @@ public class MultiplyBenchmark {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@State(Scope.Thread)` tạo dữ liệu và output riêng cho mỗi benchmark thread; không có nhiều thread cùng ghi một mảng kết quả.
-- `@Threads(1)` giữ phép so sánh ở một benchmark thread. Mục tiêu là đo SIMD, không đo tăng throughput bằng cách tăng số thread.
-- `@Setup(Level.Trial)` tạo dữ liệu và kiểm tra hai kernel trước khi đo. Thời gian setup không nằm trong score của benchmark method.
-- `@Warmup` cho JVM năm vòng làm nóng; `@Measurement` lấy score từ tám vòng đo.
-- `@Fork(3)` chạy ba JVM độc lập. Cờ `--add-modules` được thêm cho các JVM fork.
-- Các method benchmark trả về output array để kết quả được JMH tiêu thụ, tránh phép tính bị loại bỏ như dead code.
-- `scalarReuseOutput` và `vectorReuseOutput` tái sử dụng mảng kết quả, tập trung đo kernel.
-- `scalarAllocateOutput` và `vectorAllocateOutput` cấp phát mảng mới trong mỗi invocation, đo thêm chi phí cấp phát và ghi output.
+- `@State(Scope.Thread)` provides isolated inputs and outputs per benchmark thread; multiple threads never write to the same result array.
+- `@Threads(1)` keeps the comparison on a single benchmark thread. The goal is measuring SIMD, not scaling throughput by adding threads.
+- `@Setup(Level.Trial)` initializes data and validates both kernels before measurement. Setup time is excluded from benchmark method scores.
+- `@Warmup` gives the JVM five warmup iterations; `@Measurement` collects scores across eight measurement iterations.
+- `@Fork(3)` launches three independent JVMs. The `--add-modules` flag is appended to each forked JVM.
+- Benchmark methods return the output array so JMH consumes the result, preventing dead-code elimination of the computation.
+- `scalarReuseOutput` and `vectorReuseOutput` reuse the result array, focusing on the kernel itself.
+- `scalarAllocateOutput` and `vectorAllocateOutput` allocate a fresh array on every invocation, measuring allocation and output write costs as well.
 
-Các giá trị `@Param` là ví dụ. Hãy bổ sung kích thước phù hợp với dữ liệu production, đồng thời tránh chạy quá nhiều combination khiến thời gian benchmark tăng không cần thiết.
+The `@Param` values are examples. Add sizes representative of production data while avoiding excessive parameter combinations that needlessly lengthen benchmark runtime.
 
-## 4. Kiểm tra tính đúng trước khi so sánh tốc độ
+## 4. Verifying correctness before comparing speed
 
-Benchmark chỉ có ý nghĩa khi hai phiên bản thực hiện cùng một công việc và cho kết quả đúng. Không nên chỉ nhìn score mà bỏ qua output.
+Benchmarks are meaningful only when both versions perform the same work and produce valid outputs. Never inspect scores while ignoring output correctness.
 
-Trong `setup()` ở ví dụ trên, hai kernel chạy trên cùng dữ liệu và kết quả được so sánh trước warmup. Phép nhân từng phần tử `float` có cùng phép toán scalar ở cả hai nhánh, nên ví dụ kiểm tra bit pattern bằng `Float.floatToIntBits`.
+In `setup()` above, both kernels run on identical data and results are compared before warmup. Element-wise `float` multiplication executes identical scalar arithmetic in both paths, so the example checks bit patterns using `Float.floatToIntBits`.
 
-Với thuật toán khác, cách kiểm tra có thể cần điều chỉnh:
+For other algorithms, verification may need adjustment:
 
-- Với số nguyên hoặc phép toán có kết quả xác định chính xác, so sánh từng phần tử hoặc dùng `Arrays.equals`.
-- Với floating-point reduction, thứ tự phép cộng giữa scalar và vector có thể khác; dùng sai số tuyệt đối/tương đối phù hợp với miền dữ liệu và yêu cầu nghiệp vụ.
-- Với dữ liệu ngẫu nhiên, dùng seed cố định để kết quả có thể tái lập; bổ sung các trường hợp biên như mảng rỗng, mảng ngắn hơn một vector, độ dài chia hết và không chia hết cho số lane.
-- Kiểm tra NaN, vô cực, signed zero và overflow nếu thuật toán có thể gặp các giá trị đó.
-- Kiểm tra cả input lẫn output không bị thay đổi ngoài ý muốn.
+- For integers or operations with exact deterministic results, compare element by element or use `Arrays.equals`.
+- For floating-point reductions, summation order between scalar and vector may differ; use absolute/relative tolerances suited to the data domain and business requirements.
+- With random data, use a fixed seed for reproducibility; include boundary cases such as empty arrays, arrays shorter than one vector, divisible lengths, and non-divisible lengths.
+- Check `NaN`, infinities, signed zero, and overflow if the algorithm can encounter them.
+- Verify neither inputs nor outputs are mutated unexpectedly.
 
-Không đặt vòng kiểm tra toàn bộ output vào trong method benchmark nếu mục tiêu là chỉ đo kernel; thao tác so sánh có thể lớn hơn chính phép tính. Dùng setup, unit test hoặc một bước validation riêng trước khi chạy JMH.
+Do not place full-output validation loops inside the `@Benchmark` method when the goal is measuring only the kernel; checking cost can exceed the computation itself. Use setup, unit tests, or a separate validation step before running JMH.
 
-## 5. Vì sao phải đo nhiều kích thước dữ liệu?
+## 5. Why measure across multiple data sizes?
 
-Một benchmark với một kích thước mảng có thể dẫn đến kết luận sai. Dữ liệu nhỏ có thể nằm trọn trong cache gần CPU; dữ liệu lớn có thể bị giới hạn bởi memory bandwidth. SIMD tăng số phép toán trên mỗi lệnh, nhưng không làm RAM truyền dữ liệu nhanh hơn.
+Benchmarking a single array size can yield misleading conclusions. Small data may fit completely inside caches close to the CPU; large data can hit memory bandwidth limits. SIMD increases operations per instruction, yet does not make RAM transfer bytes faster.
 
-Với phép nhân hai mảng `float` và ghi một mảng kết quả, lượng dữ liệu logic tối thiểu cho mỗi phần tử là:
+For multiplying two `float` arrays and storing one result array, the minimum logical data volume per element is:
 
-- Đọc `a[i]`: 4 byte.
-- Đọc `b[i]`: 4 byte.
-- Ghi `out[i]`: 4 byte.
+- Read `a[i]`: 4 bytes.
+- Read `b[i]`: 4 bytes.
+- Write `out[i]`: 4 bytes.
 
-Tổng cộng khoảng **12 byte cho mỗi phần tử** trước khi xét cache line, write-allocate, prefetch và các chi tiết của memory subsystem. Với 1.048.576 phần tử, ba mảng chiếm xấp xỉ 12 MiB bộ nhớ dữ liệu.
+That totals roughly **12 bytes per element** before accounting for cache lines, write-allocate, prefetching, and memory subsystem details. At 1,048,576 elements, the three arrays occupy approximately 12 MiB of data memory.
 
-| Kích thước `size` | Bộ nhớ của 3 mảng `float` | Điều cần quan sát |
+| `size` value | Memory of 3 `float` arrays | What to observe |
 | ---: | ---: | --- |
-| 128 | 1,5 KiB | Chi phí gọi method, loop và vector setup có thể đáng kể |
-| 4.096 | 48 KiB | Có thể nằm trong cache gần CPU tùy phần cứng |
-| 65.536 | 768 KiB | Có thể vượt L1/L2 và phụ thuộc cache cấp cao hơn |
-| 1.048.576 | 12 MiB | Bắt đầu thấy rõ ảnh hưởng của cache lớn và memory bandwidth |
+| 128 | 1.5 KiB | Method call, loop, and vector setup overhead can be significant |
+| 4,096 | 48 KiB | May fit inside CPU-near caches depending on hardware |
+| 65,536 | 768 KiB | May exceed L1/L2 and depend on higher-level caches |
+| 1,048,576 | 12 MiB | Large-cache and memory-bandwidth effects become apparent |
 
-Các mức này chỉ là ví dụ; dung lượng cache khác nhau theo CPU. Không gắn nhãn L1/L2/L3 cho một kích thước nếu chưa kiểm tra phần cứng thực tế. Hãy chạy nhiều kích thước và quan sát nơi lợi thế vector bắt đầu xuất hiện hoặc giảm đi.
+These thresholds are illustrative; cache sizes vary by CPU. Do not label a size as L1/L2/L3 without inspecting actual hardware. Run across multiple sizes and observe where vector advantage emerges or diminishes.
 
-## 6. Chạy JMH đúng cách
+## 6. Running JMH properly
 
-Vì benchmark tham chiếu `jdk.incubator.vector`, module phải được phân giải khi biên dịch. Ví dụ với Maven Compiler Plugin:
+Because the benchmark references `jdk.incubator.vector`, the module must be resolved at compile time. Example with the Maven Compiler Plugin:
 
 ```xml
 <plugin>
@@ -222,9 +222,9 @@ Vì benchmark tham chiếu `jdk.incubator.vector`, module phải được phân 
 </plugin>
 ```
 
-Đồng thời, JMH cần annotation processor `jmh-generator-annprocess` để tạo benchmark harness. Cấu hình build phải đưa cả benchmark source set và annotation processor vào quá trình biên dịch.
+At the same time, JMH requires the `jmh-generator-annprocess` annotation processor to generate the benchmark harness. Build configuration must include both the benchmark source set and the annotation processor during compilation.
 
-Sau khi build ra executable benchmark JAR, chạy trên JDK 26 hoặc 27:
+Once the executable benchmark JAR is built, run it on JDK 26 or 27:
 
 ```bash
 java --add-modules jdk.incubator.vector \
@@ -232,25 +232,25 @@ java --add-modules jdk.incubator.vector \
      -p size=128,4096,65536,1048576
 ```
 
-Trong ví dụ, `@Warmup`, `@Measurement`, `@Fork` đã cấu hình trên class. `java --add-modules` giúp JVM chạy JMH parent phân giải module; `jvmArgsAppend` trong `@Fork` thêm module cho các JVM con thực hiện benchmark. Nếu dùng tùy chọn dòng lệnh để thay cấu hình fork, JMH hỗ trợ `-jvmArgs` và `-jvmArgsAppend`; bảo đảm cờ module vẫn có ở forked JVM.
+In the example, `@Warmup`, `@Measurement`, and `@Fork` are configured on the class. `java --add-modules` enables the JMH parent JVM to resolve the module; `jvmArgsAppend` in `@Fork` adds the module to the forked child JVMs executing the benchmark. If overriding fork options via command line, JMH supports `-jvmArgs` and `-jvmArgsAppend`; ensure the module flag remains present on forked JVMs.
 
-Vector API là incubator module, nên cần `--add-modules jdk.incubator.vector`; không cần `--enable-preview` chỉ vì dùng Vector API. Khi chuyển JDK, dùng đúng JDK cho cả compiler, JMH parent và forked JVM. JDK 26 là Eleventh Incubator, JDK 27 là Twelfth Incubator; biên dịch lại trên JDK đích trước khi so sánh.
+Because the Vector API is an incubator module, `--add-modules jdk.incubator.vector` is required; `--enable-preview` is not needed solely for using the Vector API. When switching JDKs, use the matching JDK for the compiler, JMH parent, and forked JVMs. JDK 26 is the Eleventh Incubator and JDK 27 is the Twelfth Incubator; recompile on the target JDK before comparing.
 
-## 7. Đọc score: AverageTime, Throughput và sai số
+## 7. Reading scores: AverageTime, Throughput, and error
 
-JMH có nhiều benchmark mode. Hai mode thường dùng:
+JMH offers several benchmark modes. Two commonly used modes:
 
-| Mode | Kết quả | Cách diễn giải |
+| Mode | Result | Interpretation |
 | --- | --- | --- |
-| `Mode.AverageTime` | Thời gian trung bình mỗi invocation | Số càng thấp thường càng tốt |
-| `Mode.Throughput` | Số invocation hoàn thành trong một đơn vị thời gian | Số càng cao thường càng tốt |
-| `Mode.SampleTime` | Phân phối thời gian các invocation được lấy mẫu | Hữu ích khi quan tâm tail latency |
+| `Mode.AverageTime` | Average time per invocation | Lower numbers are generally better |
+| `Mode.Throughput` | Invocations completed per unit time | Higher numbers are generally better |
+| `Mode.SampleTime` | Distribution of sampled invocation times | Useful when tail latency matters |
 
-Ví dụ trên dùng `AverageTime` với đơn vị microsecond. Mỗi invocation xử lý một mảng; score là thời gian của cả mảng, không phải thời gian của một phần tử. Khi so sánh các kích thước khác nhau, phải đọc cột `size` cùng score.
+The example above uses `AverageTime` in microseconds. Each invocation processes one array; the score represents the time for the whole array, not per element. When comparing across sizes, read the `size` column together with the score.
 
-JMH hiển thị số lần đo (`Cnt`), score và error. Không nên chỉ so hai con số trung bình rồi tuyên bố vector nhanh hơn. Hãy xem độ biến động, khoảng sai số, sự nhất quán giữa các fork và mức chênh lệch có ý nghĩa thực tế hay không. Nếu score scalar/vector gần nhau hơn nhiễu đo, chưa có bằng chứng rõ rằng Vector API cải thiện workload đó.
+JMH prints the sample count (`Cnt`), score, and error margin. Never compare two averages alone and declare vectors faster. Inspect variance, error bounds, consistency across forks, and whether the difference is practically meaningful. If scalar and vector scores overlap within measurement noise, there is no clear evidence that the Vector API improves that workload.
 
-Có thể đổi mode khi chạy:
+You can switch modes at runtime:
 
 ```bash
 java --add-modules jdk.incubator.vector \
@@ -258,13 +258,13 @@ java --add-modules jdk.incubator.vector \
      -bm thrpt -p size=65536,1048576
 ```
 
-Throughput của benchmark này là số mảng xử lý mỗi đơn vị thời gian. Muốn suy ra số phần tử/giây, nhân throughput với `size`, đồng thời ghi rõ kích thước đang xét. Không so throughput của hai benchmark nếu chúng thực hiện lượng công việc khác nhau.
+Throughput in this benchmark measures arrays processed per unit time. To derive elements/second, multiply throughput by `size` and clearly note the size under evaluation. Do not compare throughput between two benchmarks if they perform different amounts of work.
 
-## 8. Đo allocation và chi phí GC
+## 8. Measuring allocation and GC cost
 
-Phép tính vector không nhất thiết cấp phát một object Java cho mỗi vector operation; các vector value thường được JIT biểu diễn bằng vector registers hoặc scalar values tùy implementation. Tuy nhiên, chương trình vẫn có thể cấp phát mảng kết quả, wrapper, object trung gian hoặc cấu trúc dữ liệu khác.
+Vector computations do not necessarily allocate a Java object per vector operation; vector values are often represented by the JIT in vector registers or scalar values depending on implementation. Nevertheless, the program may still allocate result arrays, wrappers, intermediate objects, or other data structures.
 
-Trong benchmark ở trên, hai method `*ReuseOutput` tái sử dụng `result`, còn hai method `*AllocateOutput` tạo `new float[size]` cho mỗi invocation. Chạy GC profiler:
+In the benchmark above, the two `*ReuseOutput` methods reuse `result`, whereas the two `*AllocateOutput` methods allocate `new float[size]` on each invocation. Run the GC profiler:
 
 ```bash
 java --add-modules jdk.incubator.vector \
@@ -272,97 +272,97 @@ java --add-modules jdk.incubator.vector \
      -prof gc
 ```
 
-Các metric cần chú ý:
+Metrics to inspect:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `gc.alloc.rate` | Tốc độ cấp phát, thường hiển thị MB/giây |
-| `gc.alloc.rate.norm` | Lượng cấp phát chuẩn hóa trên mỗi operation, thường là B/op |
-| `gc.count` | Số lần GC trong thời gian đo |
-| `gc.time` | Tổng thời gian dành cho GC |
+| `gc.alloc.rate` | Allocation rate, typically shown in MB/sec |
+| `gc.alloc.rate.norm` | Normalized allocation per operation, typically B/op |
+| `gc.count` | Number of GC events during measurement |
+| `gc.time` | Total time spent in GC |
 
-`gc.alloc.rate.norm` đặc biệt hữu ích khi so sánh hai cách triển khai vì nó thể hiện số byte cấp phát cho một invocation. `gc.alloc.rate` còn phụ thuộc tốc độ benchmark: cùng số byte/op nhưng benchmark nhanh hơn sẽ có MB/s cao hơn.
+`gc.alloc.rate.norm` is especially helpful when comparing two implementations because it reports bytes allocated per invocation. `gc.alloc.rate` also depends on benchmark speed: with the same bytes/op, a faster benchmark shows a higher MB/s rate.
 
-Nếu mục tiêu là đo riêng chi phí phép tính, dùng các method reuse output. Nếu muốn đo chi phí end-to-end của một thao tác thực tế có cấp phát kết quả, dùng các method allocate output. Không trộn hai câu hỏi này thành một score duy nhất.
+If the goal is measuring computation cost alone, use the reuse-output methods. If measuring the end-to-end cost of a realistic operation that allocates its result, use the allocate-output methods. Do not conflate both questions into a single score.
 
-## 9. Phân biệt chi phí tính toán, cấp phát và memory bandwidth
+## 9. Separating computation, allocation, and memory bandwidth costs
 
-Một benchmark vector có thể nhanh hơn ở mảng nhỏ nhưng không cải thiện nhiều ở mảng lớn. Một số nguyên nhân:
+A vector benchmark may run faster on small arrays yet show little improvement on large arrays. Possible causes:
 
-- **Compute-bound:** phép tính số học chiếm phần lớn thời gian; SIMD có thể tăng số phép tính trên mỗi lệnh.
-- **Memory-bound:** thời gian chủ yếu dùng để nạp/ghi dữ liệu; tăng vector width không làm băng thông bộ nhớ tăng tương ứng.
-- **Allocation-bound:** cấp phát mảng/object và GC chiếm phần đáng kể; tối ưu phép nhân có thể không thay đổi tổng thời gian nhiều.
-- **Cache-bound:** dữ liệu thường xuyên nằm trong cache thì kết quả khác so với khi phải lấy từ RAM.
-- **JIT/code-shape-bound:** JIT có thể tự vector hóa vòng lặp scalar hoặc không sinh được vector instruction cho một shape/operation cụ thể.
+- **Compute-bound:** arithmetic accounts for most runtime; SIMD can increase operations per instruction.
+- **Memory-bound:** time is dominated by loading/storing data; wider vectors do not proportionally increase memory bandwidth.
+- **Allocation-bound:** array/object allocation and GC represent a major portion; optimizing multiplication may barely alter total time.
+- **Cache-bound:** data staying resident in cache behaves differently from data fetched from RAM.
+- **JIT/code-shape-bound:** the JIT may auto-vectorize the scalar loop or fail to emit vector instructions for a specific shape/operation.
 
-Để tách nguyên nhân, chạy ít nhất các phép đo sau:
+To isolate the cause, run at least the following measurements:
 
-1. Reuse output để đo kernel, không tính cấp phát output.
-2. Allocate output để đo cả cấp phát và phép tính.
-3. Dùng `-prof gc` để xem allocation/GC.
-4. Chạy nhiều kích thước dữ liệu để quan sát cache và memory bandwidth.
-5. Nếu cần hiểu code thực thi, dùng profiler phù hợp hoặc xem assembly do JIT sinh ra trên đúng CPU/JDK; đừng chỉ suy luận từ source code.
+1. Reuse output to measure the kernel without output allocation.
+2. Allocate output to measure both allocation and computation.
+3. Use `-prof gc` to inspect allocation and GC.
+4. Run multiple data sizes to observe cache and memory bandwidth effects.
+5. When deeper understanding of executed code is needed, use an appropriate profiler or inspect JIT-generated assembly on the exact CPU/JDK rather than guessing from source code.
 
-Đừng ép GC giữa mỗi iteration chỉ để score ổn định. `-gc` của JMH có thể làm thay đổi hành vi GC tự nhiên và ảnh hưởng kết quả. Chỉ dùng khi có giả thuyết đo cụ thể, sau đó đối chiếu với phép đo mặc định.
+Do not force GC between iterations just to stabilize scores. JMH's `-gc` option can perturb natural GC behavior and skew results. Use it only to test a specific hypothesis, then cross-check against default runs.
 
-## 10. Những lỗi benchmark thường gặp
+## 10. Common benchmarking mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Đo ngay từ lần gọi đầu | Bao gồm interpreter/JIT warmup | Dùng warmup iteration đủ dài và xem score qua từng iteration |
-| Không dùng fork | Benchmark bị ảnh hưởng bởi JIT/profile hoặc benchmark chạy trước | Dùng nhiều fork JVM độc lập |
-| Không tiêu thụ kết quả | JIT có thể loại bỏ phép tính không quan sát được | Trả kết quả hoặc dùng `Blackhole` theo hướng dẫn JMH |
-| Tạo dữ liệu trong method benchmark | Đo cả setup/random generation thay vì kernel | Chuẩn bị dữ liệu ở `@Setup(Level.Trial)` |
-| Scalar và vector xử lý dữ liệu khác nhau | So sánh không công bằng | Dùng cùng input, cùng kích thước, cùng output semantics |
-| Chỉ benchmark một kích thước | Không thấy ảnh hưởng cache/memory | Dùng `@Param` nhiều kích thước đại diện |
-| Không kiểm tra kết quả | Có thể đo một thuật toán sai hoặc bỏ sót phần tử cuối | Validate trước benchmark và có unit tests |
-| Chỉ nhìn một score | Bỏ qua sai số và biến động giữa fork | Xem score, error, Cnt và kết quả lặp lại |
-| Trộn allocation với kernel | Không biết cải thiện đến từ phép tính hay cấp phát | Đo riêng reuse output và allocate output |
-| Tăng benchmark thread khi muốn đo SIMD | Trộn hiệu quả SIMD với concurrency và tranh chấp bộ nhớ | Bắt đầu bằng một thread; đo scaling riêng nếu cần |
-| Dùng `System.nanoTime()` trong vòng lặp thủ công | Timer, JIT và dead-code elimination gây sai lệch | Dùng JMH và tuân theo sample chính thức |
+| Measuring from the first call | Includes interpreter/JIT warmup | Use sufficient warmup iterations and inspect per-iteration scores |
+| Running without forks | Benchmark is biased by prior JIT/profile state or earlier benchmarks | Use multiple independent JVM forks |
+| Not consuming results | JIT may eliminate unobservable computations | Return results or use `Blackhole` per JMH guidelines |
+| Generating data inside the benchmark method | Measures setup/RNG alongside the kernel | Prepare data in `@Setup(Level.Trial)` |
+| Scalar and vector process different data | Unfair comparison | Use identical inputs, sizes, and output semantics |
+| Benchmarking only one size | Misses cache/memory effects | Use `@Param` with multiple representative sizes |
+| Skipping result validation | May benchmark an incorrect algorithm or missed tail elements | Validate before benchmarking and maintain unit tests |
+| Looking only at one score | Ignores error margins and cross-fork variance | Inspect score, error, `Cnt`, and repeatability |
+| Mixing allocation with the kernel | Unclear whether gains come from math or allocation | Measure reuse-output and allocate-output separately |
+| Increasing benchmark threads to measure SIMD | Conflates SIMD effectiveness with concurrency and memory contention | Start with one thread; measure scaling separately if needed |
+| Using `System.nanoTime()` in a manual loop | Timers, JIT, and dead-code elimination skew results | Use JMH and follow official samples |
 
-## 11. Cách kết luận từ một lần đo
+## 11. Drawing conclusions from a measurement
 
-Một báo cáo benchmark nên ghi lại tối thiểu:
+A benchmark report should record at minimum:
 
-- Phiên bản JDK, vendor/build và cờ JVM.
-- CPU model, kiến trúc, số core, hệ điều hành và cấu hình nguồn điện nếu có thể ảnh hưởng xung nhịp.
-- Kích thước dữ liệu, kiểu phần tử, số byte đọc/ghi và cách khởi tạo dữ liệu.
-- JMH version, benchmark mode, warmup, measurement, số fork và số thread.
-- Scalar baseline, Vector API variant, species được chọn và cách xử lý tail.
-- Score cùng sai số, allocation B/op, GC count/time nếu đo bộ nhớ.
-- Kết quả correctness và cách xác minh.
+- JDK version, vendor/build, and JVM flags.
+- CPU model, architecture, core count, operating system, and power profile if it affects clock frequency.
+- Data size, element type, bytes read/written, and initialization pattern.
+- JMH version, benchmark mode, warmup, measurement, fork count, and thread count.
+- Scalar baseline, Vector API variant, chosen species, and tail-handling strategy.
+- Score with error margin, allocation B/op, and GC count/time if profiling memory.
+- Correctness results and verification method.
 
-Ví dụ kết luận tốt: “Với JDK 26 trên CPU X, mảng 65.536 phần tử, Vector API giảm average time so với scalar baseline trong ba fork; mảng 128 phần tử không có lợi ích rõ ràng. `gc.alloc.rate.norm` tương đương khi reuse output. Kết quả chỉ áp dụng cho workload và cấu hình đã ghi.” Không kết luận rằng Vector API luôn nhanh hơn trên mọi CPU hoặc mọi kích thước dữ liệu.
+Example of a sound conclusion: "On JDK 26 and CPU X, for 65,536-element arrays, the Vector API reduced average time compared to the scalar baseline across three forks; 128-element arrays showed no clear gain. `gc.alloc.rate.norm` was equivalent when reusing output. These results apply only to the recorded workload and configuration." Do not conclude that the Vector API is universally faster across all CPUs or data sizes.
 
-## 12. Trạng thái và tính ổn định của Vector API
+## 12. Status and stability of the Vector API
 
-Vector API là incubator module, không phải preview feature. Trong JDK 26, module là JEP 529 — Eleventh Incubator; JDK 27 là JEP 537 — Twelfth Incubator. Vì vậy:
+The Vector API is an incubator module, not a preview feature. In JDK 26, the module is JEP 529 — Eleventh Incubator; in JDK 27, it is JEP 537 — Twelfth Incubator. Therefore:
 
-- Thêm module bằng `--add-modules jdk.incubator.vector` ở compile time và runtime.
-- Không cần `--enable-preview` chỉ vì sử dụng Vector API.
-- Dùng đúng JDK cho compile, JMH parent và forked JVM.
-- Khi nâng JDK, đọc lại JEP/API Specification, biên dịch và chạy correctness test/benchmark lại.
-- Không để kiểu incubator trở thành hợp đồng public của thư viện dài hạn nếu không kiểm soát được phiên bản JDK.
+- Add the module with `--add-modules jdk.incubator.vector` at compile time and runtime.
+- `--enable-preview` is not needed solely for using the Vector API.
+- Use the exact same JDK for compilation, the JMH parent, and forked JVMs.
+- When upgrading JDKs, re-read the JEP/API Specification, recompile, and re-run correctness tests and benchmarks.
+- Avoid exposing incubator types as the public contract of long-lived libraries if you cannot control the JDK version.
 
-## Ghi nhớ
+## Key takeaways
 
-- Warmup cho JVM thời gian thu thập profile và JIT compile; measurement mới là các vòng dùng để tính score.
-- Dùng JMH, nhiều fork và nhiều iteration; tránh tự đo microbenchmark bằng `System.nanoTime()`.
-- Kiểm tra correctness trước benchmark, giữ cùng input và semantics cho scalar/vector.
-- Đo nhiều kích thước để thấy ảnh hưởng của cache, memory bandwidth và overhead.
-- Tách benchmark reuse output khỏi benchmark allocate output để phân biệt kernel với allocation.
-- Dùng `-prof gc` và xem `gc.alloc.rate.norm` để đo byte cấp phát trên mỗi operation.
-- Trả kết quả hoặc dùng Blackhole để tránh dead-code elimination.
-- Vector API vẫn incubator: JDK 26 JEP 529, JDK 27 JEP 537; cần `--add-modules`, không cần preview flag.
+- Warmup gives the JVM time to gather profiles and JIT-compile; measurement iterations are what determine the score.
+- Use JMH, multiple forks, and multiple iterations; avoid manual microbenchmarking with `System.nanoTime()`.
+- Verify correctness before benchmarking, keeping identical inputs and semantics for scalar and vector versions.
+- Measure across multiple sizes to reveal cache, memory bandwidth, and overhead effects.
+- Separate reuse-output benchmarks from allocate-output benchmarks to distinguish kernel cost from allocation cost.
+- Use `-prof gc` and inspect `gc.alloc.rate.norm` to measure bytes allocated per operation.
+- Return results or use `Blackhole` to avoid dead-code elimination.
+- The Vector API remains incubating: JDK 26 JEP 529, JDK 27 JEP 537; requires `--add-modules`, not the preview flag.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenJDK JMH project](https://openjdk.org/projects/code-tools/jmh/) — framework benchmark và hướng dẫn sử dụng.
-- [JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples) — ví dụ chính thức về warmup, state, fork, blackhole và profiler.
-- [JMH Sample 09 — Blackholes](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_09_Blackholes.java) — cách giữ kết quả benchmark không bị loại bỏ.
-- [JMH Sample 35 — Profilers](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_35_Profilers.java) — đọc `gc.alloc.rate.norm`, allocation và GC metrics.
-- [JMH Command Line Options, JMH Core API](https://javadoc.io/doc/org.openjdk.jmh/jmh-core/latest/org/openjdk/jmh/runner/options/CommandLineOptions.html) — `-wi`, `-i`, `-f`, `-jvmArgs` và `-jvmArgsAppend`.
-- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529) và [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — trạng thái incubator trong JDK 26/27.
-- [Package `jdk.incubator.vector`, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — scalar tail, preferred species và performance notes.
-- [Vector, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — khả năng SIMD và giới hạn phần cứng.
+- [OpenJDK JMH project](https://openjdk.org/projects/code-tools/jmh/) — benchmark framework and usage guide.
+- [JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples) — official examples for warmup, state, forks, blackholes, and profilers.
+- [JMH Sample 09 — Blackholes](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_09_Blackholes.java) — preventing benchmark results from being eliminated.
+- [JMH Sample 35 — Profilers](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_35_Profilers.java) — reading `gc.alloc.rate.norm`, allocation, and GC metrics.
+- [JMH Command Line Options, JMH Core API](https://javadoc.io/doc/org.openjdk.jmh/jmh-core/latest/org/openjdk/jmh/runner/options/CommandLineOptions.html) — `-wi`, `-i`, `-f`, `-jvmArgs`, and `-jvmArgsAppend`.
+- [JEP 529 — Vector API (Eleventh Incubator)](https://openjdk.org/jeps/529) and [JEP 537 — Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — incubator status in JDK 26/27.
+- [Package `jdk.incubator.vector`, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — scalar tail, preferred species, and performance notes.
+- [Vector, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — SIMD capabilities and hardware limitations.

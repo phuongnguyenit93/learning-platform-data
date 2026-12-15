@@ -1,24 +1,24 @@
-# ResourceBundle và PropertyResourceBundle: đối chiếu quy tắc đọc tệp properties riêng của API
+# ResourceBundle and PropertyResourceBundle: Comparing the API's Own Properties-File Reading Rules
 
-## 1. Hai lớp phối hợp để nạp tài nguyên theo Locale
+## 1. Two Classes Working Together to Load Resources by Locale
 
-`ResourceBundle` và `PropertyResourceBundle` thường được dùng cùng nhau khi ứng dụng cần hiển thị thông báo, nhãn giao diện hoặc nội dung theo ngôn ngữ và vùng địa lý.
+`ResourceBundle` and `PropertyResourceBundle` are commonly used together when an application needs to display messages, UI labels, or content tailored by language and geographic region.
 
-- `ResourceBundle` là API tra cứu một họ tài nguyên theo `baseName` và `Locale`. Nó tìm bundle phù hợp, xây dựng chuỗi bundle cha, cung cấp API lấy giá trị theo key và cache kết quả.
-- `PropertyResourceBundle` là một triển khai cụ thể của `ResourceBundle`. Nó đọc các cặp key/value từ nội dung theo cú pháp `.properties`.
-- Khi tìm thấy tệp `.properties`, cơ chế nạp mặc định của `ResourceBundle` tạo `PropertyResourceBundle` từ luồng byte của resource.
-- Quy tắc charset của `PropertyResourceBundle(InputStream)` là quy tắc riêng của API: UTF-8 trước, sau đó có thể fallback ISO-8859-1 nếu gặp byte UTF-8 malformed hoặc unmappable.
+- `ResourceBundle` is the API for looking up a family of resources by `baseName` and `Locale`. It locates the matching bundle, constructs the parent bundle chain, provides value lookup by key, and caches results.
+- `PropertyResourceBundle` is a concrete implementation of `ResourceBundle`. It reads key/value pairs from content following `.properties` syntax.
+- When a `.properties` file is found, `ResourceBundle`'s default loading mechanism creates a `PropertyResourceBundle` from the resource's byte stream.
+- The charset rule of `PropertyResourceBundle(InputStream)` is specific to this API: UTF-8 first, with a possible fallback to ISO-8859-1 if malformed or unmappable UTF-8 bytes are encountered.
 
-Điểm cần nhớ trong Java 18+ là hành vi UTF-8 của resource bundle properties đã có từ **Java 9** theo **JEP 226 — UTF-8 Properties Files**. Đây là thay đổi riêng của ResourceBundle/PropertyResourceBundle, không phải hệ quả của JEP 400 (UTF-8 by Default) trong Java 18.
+A key point to remember in Java 18+ is that UTF-8 behavior for property resource bundles has existed since **Java 9** under **JEP 226 — UTF-8 Properties Files**. This is a change specific to ResourceBundle/PropertyResourceBundle, not a consequence of JEP 400 (UTF-8 by Default) in Java 18.
 
-```text
+````text
 ResourceBundle.getBundle(baseName, locale)
              |
-             | tìm tên bundle theo Locale
+             | locate bundle names by Locale
              v
       Messages_vi_VN
              |
-             | ưu tiên class bundle, sau đó properties
+             | prefer class bundle first, then properties
              v
       Messages_vi_VN.properties
              |
@@ -26,22 +26,22 @@ ResourceBundle.getBundle(baseName, locale)
              v
       UTF-8 decode
              |
-             | nếu malformed/unmappable: thử ISO-8859-1
+             | if malformed/unmappable: try ISO-8859-1
              v
       ResourceBundle (key -> value)
              |
-             | key không có thì tìm bundle cha
+             | if key absent, check parent bundle
              v
-      Giá trị trả về cho ứng dụng
-```
+      Value returned to application
+````
 
-Bài này tập trung vào cách ResourceBundle tìm và ghép các bundle, quy tắc đọc byte của PropertyResourceBundle, sự khác nhau giữa `InputStream` và `Reader`, và cách chọn encoding phù hợp cho file `.properties` hiện nay.
+This lesson focuses on how ResourceBundle locates and chains bundles, PropertyResourceBundle's byte-reading rules, the difference between `InputStream` and `Reader`, and how to choose an appropriate encoding for `.properties` files today.
 
-## 2. Tổ chức một họ resource bundle
+## 2. Organizing a Resource Bundle Family
 
-Một họ bundle có chung `baseName`, còn hậu tố thể hiện Locale. Ví dụ:
+A bundle family shares a common `baseName`, while suffixes denote the Locale. For example:
 
-```text
+````text
 src/main/resources/
 └── com/
     └── example/
@@ -51,46 +51,46 @@ src/main/resources/
             ├── Messages_vi_VN.properties
             ├── Messages_en.properties
             └── Messages_fr.properties
-```
+````
 
-Tên bundle gốc là `com.example.i18n.Messages`.
+The base bundle name is `com.example.i18n.Messages`.
 
-| Tệp | Vai trò |
+| File | Role |
 | --- | --- |
-| `Messages.properties` | Bundle gốc, dùng khi không có bản địa hóa cụ thể phù hợp |
-| `Messages_vi.properties` | Nội dung theo ngôn ngữ tiếng Việt |
-| `Messages_vi_VN.properties` | Nội dung riêng cho tiếng Việt tại Việt Nam |
-| `Messages_en.properties` | Nội dung tiếng Anh |
-| `Messages_fr.properties` | Nội dung tiếng Pháp |
+| `Messages.properties` | Root bundle, used when no specific localization matches |
+| `Messages_vi.properties` | Content for the Vietnamese language |
+| `Messages_vi_VN.properties` | Content specific to Vietnamese in Vietnam |
+| `Messages_en.properties` | English content |
+| `Messages_fr.properties` | French content |
 
-Ví dụ nội dung:
+Example content:
 
-```properties
+````properties
 # Messages.properties
 app.title=Application
 button.save=Save
 message.welcome=Welcome
-```
+````
 
-```properties
+````properties
 # Messages_vi.properties
 app.title=Ứng dụng
 button.save=Lưu
 message.welcome=Chào mừng
-```
+````
 
-```properties
+````properties
 # Messages_vi_VN.properties
 message.welcome=Chào mừng bạn đến với ứng dụng
-```
+````
 
-Tên key phân biệt chữ hoa và chữ thường. Các file trong cùng họ nên dùng cùng key cho những nội dung tương đương; một locale có thể chỉ định nghĩa các key cần ghi đè, còn key thiếu sẽ được tra ở bundle cha.
+Key names are case-sensitive. Files in the same family should use the same keys for equivalent content; a specific locale can define only the keys it needs to override, while missing keys are looked up in the parent bundle.
 
-## 3. Nạp bundle bằng ResourceBundle.getBundle
+## 3. Loading a Bundle with ResourceBundle.getBundle
 
-Ứng dụng thường không cần tự mở file `.properties`. Gọi `ResourceBundle.getBundle` để API tìm và nạp bundle:
+Applications usually do not need to open `.properties` files manually. Call `ResourceBundle.getBundle` so the API locates and loads the bundle:
 
-```java
+````java
 import java.util.Locale;
 import java.util.ResourceBundle;
 
@@ -108,79 +108,79 @@ System.out.println(title);
 System.out.println(save);
 System.out.println(welcome);
 System.out.println(messages.getLocale());
-```
+````
 
-`getBundle` trả về kiểu trừu tượng `ResourceBundle`, không yêu cầu ứng dụng biết bundle thực tế là `PropertyResourceBundle` hay một lớp resource bundle khác.
+`getBundle` returns the abstract `ResourceBundle` type, without requiring the application to know whether the actual bundle is a `PropertyResourceBundle` or another resource bundle class.
 
-Nếu tìm thấy file `Messages_vi_VN.properties`, nó có thể được nạp thành `PropertyResourceBundle`. Nếu không có file locale đó, ResourceBundle tiếp tục tìm ứng viên ít cụ thể hơn theo quy tắc Locale.
+If `Messages_vi_VN.properties` is found, it can be loaded as a `PropertyResourceBundle`. If that locale file does not exist, ResourceBundle continues searching less specific candidates according to Locale rules.
 
-Không truyền `Locale` khiến overload `getBundle(baseName)` sử dụng default Locale của JVM. Với kết quả cần ổn định giữa các máy, service hoặc bài kiểm thử, hãy truyền Locale tường minh.
+Omitting `Locale` causes the `getBundle(baseName)` overload to use the JVM's default Locale. For results that must be deterministic across machines, services, or tests, pass the Locale explicitly.
 
-## 4. Quy tắc tìm bundle theo Locale
+## 4. Bundle Lookup Rules by Locale
 
-Với yêu cầu `Locale.forLanguageTag("vi-VN")`, danh sách ứng viên thông thường là:
+For a request with `Locale.forLanguageTag("vi-VN")`, the typical candidate list is:
 
 1. `Messages_vi_VN`
 2. `Messages_vi`
 3. `Messages` (root bundle)
 
-ResourceBundle thử các ứng viên theo thứ tự. Với mỗi tên ứng viên, định dạng mặc định ưu tiên bundle dạng class (`java.class`) trước, rồi mới đến file properties (`java.properties`).
+ResourceBundle tries candidates in order. For each candidate name, the default format order checks class bundles (`java.class`) first, and only then properties files (`java.properties`).
 
-Ví dụ, nếu có `Messages_vi_VN.class` và `Messages_vi_VN.properties`, class bundle sẽ được chọn cho cùng tên ứng viên. Vì vậy, một class bundle có thể che khuất file properties cùng tên.
+For example, if both `Messages_vi_VN.class` and `Messages_vi_VN.properties` exist, the class bundle is chosen for that candidate name. Thus, a class bundle can shadow a properties file of the same name.
 
-Nếu không tìm được bundle cho Locale được yêu cầu, cơ chế mặc định có thể thử lại bằng default Locale của JVM trước khi kết thúc ở bundle gốc. Điều này có nghĩa kết quả cuối cùng có thể phụ thuộc cấu hình Locale của tiến trình nếu ứng dụng không truyền Locale và không kiểm soát fallback.
+If no bundle is found for the requested Locale, the default mechanism may retry using the JVM's default Locale before falling back to the root bundle. This means the final result can depend on the process's Locale configuration if the application omits the Locale or does not control fallback.
 
-### 4.1. Bundle cha và fallback cho từng key
+### 4.1. Parent Bundles and Key-Level Fallback
 
-Giả sử chỉ có:
+Suppose only these exist:
 
-```text
+````text
 Messages.properties
 Messages_vi.properties
-```
+````
 
-Không có `Messages_vi_VN.properties`. Khi yêu cầu `vi-VN`, bundle `Messages_vi` có thể được chọn và bundle gốc trở thành parent.
+There is no `Messages_vi_VN.properties`. When requesting `vi-VN`, the `Messages_vi` bundle can be selected, with the root bundle becoming its parent.
 
-Nếu `Messages_vi.properties` có `button.save` nhưng không có `app.title`, thao tác `getString("app.title")` tiếp tục tìm trong parent `Messages.properties`.
+If `Messages_vi.properties` defines `button.save` but omits `app.title`, calling `getString("app.title")` continues searching in the parent `Messages.properties`.
 
-```java
+````java
 ResourceBundle messages = ResourceBundle.getBundle(
         "com.example.i18n.Messages",
         Locale.forLanguageTag("vi-VN"));
 
-String save = messages.getString("button.save"); // Có thể lấy từ Messages_vi
-String title = messages.getString("app.title");  // Có thể lấy từ Messages.properties
-```
+String save = messages.getString("button.save"); // May come from Messages_vi
+String title = messages.getString("app.title");  // May come from Messages.properties
+````
 
-Có hai tầng fallback cần phân biệt:
+Two levels of fallback must be distinguished:
 
-- **Fallback theo Locale:** chọn bundle ngôn ngữ/vùng phù hợp, ví dụ `vi_VN` rồi `vi` rồi root.
-- **Fallback theo key:** khi key không có trong bundle đã chọn, ResourceBundle tìm key đó trong bundle cha.
+- **Locale fallback:** selecting a matching language/region bundle, e.g., `vi_VN`, then `vi`, then root.
+- **Key fallback:** when a key is absent from the selected bundle, ResourceBundle looks up that key in its parent bundle.
 
-`getLocale()` trả về Locale của bundle thực tế được chọn, giúp kiểm tra ứng dụng có nhận đúng bản địa hóa mong đợi hay đang dùng fallback.
+`getLocale()` returns the Locale of the bundle actually selected, helping verify whether the application received the expected localization or fell back.
 
 ### 4.2. MissingResourceException
 
-Nếu không tìm được bundle phù hợp, `getBundle` ném `MissingResourceException`. Nếu bundle tồn tại nhưng key không có trong bundle đó hoặc chuỗi parent, `getString`/`getObject` cũng ném `MissingResourceException`.
+If no matching bundle is found, `getBundle` throws `MissingResourceException`. If the bundle exists but the key is missing from that bundle and its parent chain, `getString`/`getObject` also throws `MissingResourceException`.
 
-```java
+````java
 try {
     String text = messages.getString("message.not.defined");
 } catch (java.util.MissingResourceException e) {
-    // Key không tồn tại trong bundle và các bundle cha.
-    System.err.println("Thiếu resource: " + e.getKey());
+    // Key does not exist in the bundle or its parent bundles.
+    System.err.println("Missing resource: " + e.getKey());
 }
-```
+````
 
-Không nên dùng exception như luồng điều khiển bình thường cho mọi key tùy chọn. Nếu key có thể vắng mặt theo thiết kế, kiểm tra `containsKey(key)` hoặc cung cấp giá trị mặc định ở tầng ứng dụng.
+Do not use exceptions as normal control flow for optional keys. If a key can be absent by design, check `containsKey(key)` or provide a default value at the application layer.
 
-## 5. PropertyResourceBundle là triển khai cho file properties
+## 5. PropertyResourceBundle Is the Implementation for Properties Files
 
-`PropertyResourceBundle` là lớp con cụ thể của `ResourceBundle`, đọc các cặp key/value theo cú pháp properties. Ứng dụng thông thường để `ResourceBundle.getBundle` tự nạp lớp này khi tìm thấy resource `.properties`.
+`PropertyResourceBundle` is a concrete subclass of `ResourceBundle` that reads key/value pairs according to properties syntax. Applications normally let `ResourceBundle.getBundle` load this class automatically when a `.properties` resource is found.
 
-Có thể tạo trực tiếp khi cần đọc một nguồn riêng:
+It can be instantiated directly when reading a standalone source:
 
-```java
+````java
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -193,82 +193,82 @@ try (InputStream input = Files.newInputStream(path)) {
     ResourceBundle bundle = new PropertyResourceBundle(input);
     System.out.println(bundle.getString("message.welcome"));
 }
-```
+````
 
-Constructor nhận `InputStream` có hợp đồng encoding riêng. Trên JDK hiện đại, nó đọc UTF-8 trước; nếu decoder phát hiện byte malformed hoặc unmappable, mặc định nó đọc lại từ đầu bằng ISO-8859-1.
+The constructor taking `InputStream` has its own encoding contract. On modern JDKs, it reads as UTF-8 first; if the decoder detects malformed or unmappable bytes, by default it re-reads from the beginning as ISO-8859-1.
 
-Khi dùng trực tiếp constructor, ứng dụng chịu trách nhiệm quản lý stream. Khi dùng `ResourceBundle.getBundle`, quá trình mở và nạp resource được API quản lý nội bộ.
+When using the constructor directly, the application is responsible for managing the stream. When using `ResourceBundle.getBundle`, opening and loading the resource are managed internally by the API.
 
-## 6. UTF-8 Properties Files từ Java 9: JEP 226
+## 6. UTF-8 Properties Files Since Java 9: JEP 226
 
-Trước Java 9, property resource bundles được đọc theo ISO-8859-1 khi nạp từ luồng byte. Java 9 đưa **JEP 226 — UTF-8 Properties Files** vào nền tảng, giúp các file bản địa hóa lưu trực tiếp tiếng Việt và nhiều ngôn ngữ khác thuận tiện hơn.
+Prior to Java 9, property resource bundles were read as ISO-8859-1 when loaded from a byte stream. Java 9 introduced **JEP 226 — UTF-8 Properties Files** into the platform, making it more convenient for localization files to store Vietnamese and many other languages directly.
 
-Quy tắc hiện hành của `PropertyResourceBundle(InputStream)`:
+Current rule for `PropertyResourceBundle(InputStream)`:
 
-1. Thử giải mã luồng byte bằng UTF-8.
-2. Nếu UTF-8 đọc thành công, dùng kết quả UTF-8.
-3. Nếu gặp `MalformedInputException` hoặc `UnmappableCharacterException`, mặc định quay về trạng thái đầu và đọc lại toàn bộ luồng bằng ISO-8859-1.
-4. Nếu việc đọc lại hoặc phân tích cú pháp gặp lỗi khác, ngoại lệ tương ứng được báo ra.
+1. Attempt to decode the byte stream as UTF-8.
+2. If UTF-8 decoding succeeds, use the UTF-8 result.
+3. If `MalformedInputException` or `UnmappableCharacterException` occurs, by default reset to the beginning and re-read the entire stream as ISO-8859-1.
+4. If re-reading or parsing encounters another error, that exception is thrown.
 
-| Nguồn byte | Kết quả mặc định |
+| Byte Source | Default Result |
 | --- | --- |
-| UTF-8 hợp lệ | Đọc bằng UTF-8 |
-| Byte ISO-8859-1 chứa `E9` độc lập | UTF-8 lỗi, thử lại bằng ISO-8859-1 |
-| ASCII thuần | UTF-8 hợp lệ; kết quả giống ISO-8859-1 cho vùng ASCII |
-| Byte malformed theo UTF-8 nhưng hợp lệ dưới Latin-1 | Fallback có thể đọc được theo ISO-8859-1 |
+| Valid UTF-8 | Read as UTF-8 |
+| ISO-8859-1 bytes containing standalone `E9` | UTF-8 fails, retried as ISO-8859-1 |
+| Pure ASCII | Valid UTF-8; result matches ISO-8859-1 for ASCII range |
+| Bytes malformed in UTF-8 but valid in Latin-1 | Fallback can read them as ISO-8859-1 |
 
-Điều này giải thích vì sao phần lớn file properties ASCII cũ tiếp tục hoạt động, trong khi file ISO-8859-1 có byte ngoài ASCII thường được đọc lại theo Latin-1 nếu chuỗi byte đó không hợp lệ với UTF-8.
+This explains why most legacy ASCII properties files continue to work, while ISO-8859-1 files containing non-ASCII bytes are usually re-read as Latin-1 if those byte sequences are invalid in UTF-8.
 
-## 7. Fallback ISO-8859-1 không phải cơ chế tự nhận diện charset
+## 7. ISO-8859-1 Fallback Is Not Charset Auto-Detection
 
-Fallback chỉ xảy ra khi UTF-8 decoder phát hiện chuỗi byte malformed hoặc unmappable. Nó không xác định chắc chắn encoding thật của file.
+Fallback only occurs when the UTF-8 decoder detects a malformed or unmappable byte sequence. It does not reliably identify the true encoding of a file.
 
-Ví dụ, byte `E9` độc lập không hợp lệ trong UTF-8 nên có thể kích hoạt fallback. Nhưng chuỗi byte `C3 A9` là UTF-8 hợp lệ. Nếu file ISO-8859-1 có đúng hai byte đó, PropertyResourceBundle sẽ chấp nhận UTF-8 và tạo ký tự `é`, dù ý nghĩa Latin-1 ban đầu có thể là hai ký tự `Ã©`.
+For example, a standalone byte `E9` is invalid in UTF-8 and therefore triggers fallback. However, the byte sequence `C3 A9` is valid UTF-8. If an ISO-8859-1 file happens to contain those exact two bytes, `PropertyResourceBundle` accepts UTF-8 and produces the character `é`, even though the original Latin-1 meaning may have been the two characters `Ã©`.
 
-Nói cách khác, một file Latin-1 có thể vô tình là chuỗi byte UTF-8 hợp lệ. Khi đó không có lỗi malformed để kích hoạt fallback, và kết quả có thể khác ý định của người tạo file.
+In other words, a Latin-1 file can coincidentally be a valid UTF-8 byte sequence. In that case, no malformed error occurs to trigger fallback, and the result can differ from the file author's intent.
 
-**Không dùng fallback như công cụ đoán encoding.** Với hệ thống đang kiểm soát được, chuẩn hóa file resource sang UTF-8 và xác nhận byte đầu ra. Với file cũ có encoding đã biết, khóa encoding tường minh hoặc dùng Reader phù hợp.
+**Do not use fallback as an encoding-guessing tool.** For systems under your control, standardize resource files on UTF-8 and verify output bytes. For legacy files with a known encoding, lock the encoding explicitly or use an appropriate Reader.
 
-## 8. Điều khiển encoding qua system property
+## 8. Controlling Encoding via System Property
 
-`PropertyResourceBundle` hỗ trợ system property:
+`PropertyResourceBundle` supports the system property:
 
-```text
+````text
 java.util.PropertyResourceBundle.encoding
-```
+````
 
-Khi property này được đặt thành một trong hai giá trị được hỗ trợ, constructor `PropertyResourceBundle(InputStream)` chỉ sử dụng encoding đó và không fallback sang encoding còn lại.
+When this property is set to one of the two supported values, the `PropertyResourceBundle(InputStream)` constructor uses only that encoding and does not fall back to the other encoding.
 
-| Giá trị property | Hành vi của constructor InputStream |
+| Property Value | Behavior of InputStream Constructor |
 | --- | --- |
-| Không đặt | Thử UTF-8; nếu malformed/unmappable thì đọc lại bằng ISO-8859-1 |
-| `UTF-8` | Chỉ đọc UTF-8; byte không hợp lệ gây ngoại lệ |
-| `ISO-8859-1` | Chỉ đọc ISO-8859-1; ký tự ngoài Latin-1 phải dùng Unicode escape |
-| Giá trị khác | Bị bỏ qua; hành vi mặc định được sử dụng |
+| Unset | Try UTF-8; if malformed/unmappable, re-read as ISO-8859-1 |
+| `UTF-8` | Read only UTF-8; invalid bytes throw an exception |
+| `ISO-8859-1` | Read only ISO-8859-1; characters outside Latin-1 must use Unicode escapes |
+| Other values | Ignored; default behavior is used |
 
-Ví dụ khóa UTF-8 ngay khi khởi động JVM:
+Example locking UTF-8 at JVM startup:
 
-```bash
+````bash
 java -Djava.util.PropertyResourceBundle.encoding=UTF-8 -cp app.jar com.example.Main
-```
+````
 
-Khi khóa UTF-8, dữ liệu malformed sẽ được báo lỗi thay vì tự fallback. Đây là lựa chọn hữu ích nếu toàn bộ resource bundle trong tiến trình phải tuân thủ UTF-8.
+When locked to UTF-8, malformed data raises an error instead of silently falling back. This is a useful option if all resource bundles in the process must strictly conform to UTF-8.
 
-### 8.1. Property chỉ được đọc khi lớp khởi tạo
+### 8.1. The Property Is Only Read When the Class Initializes
 
-Giá trị `java.util.PropertyResourceBundle.encoding` được đọc và đánh giá khi lớp `PropertyResourceBundle` được khởi tạo lần đầu. Thay đổi hoặc xóa property sau thời điểm đó không làm thay đổi hành vi của các lần tạo bundle tiếp theo trong cùng tiến trình.
+The value of `java.util.PropertyResourceBundle.encoding` is read and evaluated when the `PropertyResourceBundle` class is initialized for the first time. Changing or clearing the property after that point does not alter the behavior of subsequent bundle creations in the same process.
 
-Vì vậy, nếu cần đặt property, cấu hình bằng tham số `-D` trước khi ứng dụng bắt đầu. Không trông chờ `System.setProperty(...)` ngay trước một lần gọi `getBundle` sẽ thay đổi encoding nếu lớp đã được khởi tạo.
+Therefore, if the property must be set, configure it via `-D` flags before the application starts. Do not expect calling `System.setProperty(...)` right before a `getBundle` call to change the encoding if the class has already been initialized.
 
-Property này là cấu hình toàn tiến trình cho constructor InputStream, không phải tham số chọn charset riêng cho từng file. Nếu mỗi file có encoding khác nhau, hãy tạo Reader với charset tương ứng rồi dùng constructor Reader.
+This property is a process-wide setting for the InputStream constructor, not a per-file charset selector. If different files have different encodings, create a Reader with the corresponding charset and use the Reader constructor.
 
-## 9. Constructor Reader: charset do ứng dụng quyết định
+## 9. Reader Constructor: Charset Decided by the Application
 
-`PropertyResourceBundle(Reader)` nhận ký tự đã được giải mã. Constructor này không giới hạn encoding của file nguồn vì Reader đã quyết định cách chuyển byte thành ký tự.
+`PropertyResourceBundle(Reader)` accepts already-decoded characters. This constructor does not restrict the source file's encoding because the Reader has already decided how bytes are converted to characters.
 
-Ví dụ đọc file UTF-8 trực tiếp:
+Example reading a UTF-8 file directly:
 
-```java
+````java
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -281,29 +281,29 @@ try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     PropertyResourceBundle bundle = new PropertyResourceBundle(reader);
     System.out.println(bundle.getString("message.welcome"));
 }
-```
+````
 
-Nếu file nguồn là ISO-8859-1, truyền charset đó cho Reader:
+If the source file is ISO-8859-1, pass that charset to the Reader:
 
-```java
+````java
 try (Reader reader = Files.newBufferedReader(
         path, StandardCharsets.ISO_8859_1)) {
     PropertyResourceBundle bundle = new PropertyResourceBundle(reader);
 }
-```
+````
 
-Với Reader constructor:
+With the Reader constructor:
 
-- Không có bước thử UTF-8 rồi fallback ISO-8859-1.
-- Không có giới hạn ISO-8859-1 của constructor InputStream.
-- Charset, chính sách malformed và nguồn dữ liệu thuộc về Reader.
-- Unicode có thể được cung cấp trực tiếp từ Reader; không bắt buộc biểu diễn ký tự ngoài Latin-1 bằng `\uXXXX`.
+- There is no try-UTF-8-then-fallback-to-ISO-8859-1 step.
+- There is no ISO-8859-1 restriction from the InputStream constructor.
+- The charset, malformed-input policy, and data source belong to the Reader.
+- Unicode can be supplied directly from the Reader; representing non-Latin-1 characters as `\uXXXX` is not mandatory.
 
-### 9.1. Yêu cầu decode UTF-8 nghiêm ngặt
+### 9.1. Requiring Strict UTF-8 Decoding
 
-`Files.newBufferedReader(path, StandardCharsets.UTF_8)` sử dụng charset được chỉ định và báo lỗi I/O nếu gặp chuỗi byte malformed hoặc unmappable. Có thể dùng trực tiếp khi muốn từ chối file không phải UTF-8 hợp lệ:
+`Files.newBufferedReader(path, StandardCharsets.UTF_8)` uses the specified charset and raises an I/O error if it encounters malformed or unmappable byte sequences. It can be used directly when you want to reject files that are not valid UTF-8:
 
-```java
+````java
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -314,11 +314,11 @@ try (Reader reader = Files.newBufferedReader(
         Path.of("Messages_vi.properties"), StandardCharsets.UTF_8)) {
     PropertyResourceBundle bundle = new PropertyResourceBundle(reader);
 }
-```
+````
 
-Nếu cần kiểm soát rõ `CodingErrorAction`, tạo `CharsetDecoder` với `REPORT` rồi truyền vào `InputStreamReader`:
+If explicit control over `CodingErrorAction` is needed, create a `CharsetDecoder` with `REPORT` and pass it to `InputStreamReader`:
 
-```java
+````java
 import java.io.InputStreamReader;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -334,92 +334,92 @@ try (var reader = new InputStreamReader(
         Files.newInputStream(Path.of("Messages_vi.properties")), decoder)) {
     PropertyResourceBundle bundle = new PropertyResourceBundle(reader);
 }
-```
+````
 
-Đây là cách kiểm soát theo từng nguồn. Nó không phụ thuộc vào `java.util.PropertyResourceBundle.encoding`.
+This provides per-source control. It does not depend on `java.util.PropertyResourceBundle.encoding`.
 
-## 10. So sánh với Properties.load(InputStream)
+## 10. Comparison with Properties.load(InputStream)
 
-Không nên suy luận rằng mọi API đọc `.properties` có cùng charset. `Properties` và `PropertyResourceBundle` là hai API khác nhau, với hợp đồng byte khác nhau:
+Do not infer that all APIs reading `.properties` files share the same charset. `Properties` and `PropertyResourceBundle` are two different APIs with different byte contracts:
 
-| API | Khi nhận InputStream | Khi nhận Reader |
+| API | When Given InputStream | When Given Reader |
 | --- | --- | --- |
-| `Properties.load(...)` | ISO-8859-1 theo hợp đồng API | Reader quyết định charset |
-| `PropertyResourceBundle` | UTF-8 trước, fallback ISO-8859-1 khi malformed/unmappable (trừ khi bị khóa bằng system property) | Reader quyết định charset, không fallback |
+| `Properties.load(...)` | ISO-8859-1 per API contract | Reader decides charset |
+| `PropertyResourceBundle` | UTF-8 first, fallback to ISO-8859-1 on malformed/unmappable (unless locked by system property) | Reader decides charset, no fallback |
 
-Ví dụ, `Properties.load(InputStream)` vẫn dùng ISO-8859-1 trên Java 18+. `PropertyResourceBundle(InputStream)` lại có quy tắc UTF-8 từ Java 9. JEP 400 không thay đổi hai hợp đồng này.
+For example, `Properties.load(InputStream)` still uses ISO-8859-1 on Java 18+. `PropertyResourceBundle(InputStream)` has had the UTF-8 rule since Java 9. JEP 400 did not change either of these two contracts.
 
-Nếu một file được đọc bằng `Properties.load(InputStream)` và một ứng dụng khác dùng `ResourceBundle`, kết quả có thể khác nhau nếu file chứa byte ngoài ASCII. Hãy xác định API mà ứng dụng thực sự dùng trước khi chẩn đoán lỗi tiếng Việt.
+If one file is read using `Properties.load(InputStream)` and another application uses `ResourceBundle`, results can differ when the file contains non-ASCII bytes. Identify which API the application actually uses before diagnosing Vietnamese text issues.
 
-## 11. Cú pháp properties vẫn được áp dụng sau khi decode
+## 11. Properties Syntax Still Applies After Decoding
 
-Charset chỉ quyết định byte thành ký tự. Sau bước đó, `PropertyResourceBundle` phân tích cú pháp properties:
+Charset only determines bytes to characters. After that step, `PropertyResourceBundle` parses properties syntax:
 
-- Dòng trống bị bỏ qua.
-- Comment bắt đầu bằng `#` hoặc `!` ở ký tự không phải whitespace đầu tiên.
-- Key và value được phân tách bởi `=`, `:` hoặc whitespace chưa escape.
-- Dấu gạch chéo ngược dùng để escape ký tự đặc biệt và hỗ trợ nối dòng.
-- Unicode escape `\uXXXX` được diễn giải thành đơn vị mã UTF-16.
-- Key phân biệt chữ hoa/chữ thường.
+- Blank lines are ignored.
+- Comments start with `#` or `!` at the first non-whitespace character.
+- Keys and values are separated by `=`, `:`, or unescaped whitespace.
+- Backslashes escape special characters and support line continuation.
+- Unicode escapes `\uXXXX` are interpreted as UTF-16 code units.
+- Keys are case-sensitive.
 
-Ví dụ:
+Example:
 
-```properties
-# Resource bundle tiếng Việt
+````properties
+# Vietnamese resource bundle
 button.save=Lưu
 message.welcome=Chào mừng
 currency=\u20AC
-```
+````
 
-Khi dùng UTF-8, các ký tự tiếng Việt có thể được ghi trực tiếp. Unicode escape vẫn hữu ích khi cần biểu diễn dữ liệu theo định dạng ASCII hoặc duy trì tương thích với file cũ.
+When using UTF-8, Vietnamese characters can be written directly. Unicode escapes remain useful when data must be represented in ASCII format or maintain compatibility with older files.
 
-Không nhầm escape của properties với escape của Java string literal. Quy tắc parser properties được áp dụng bởi `PropertyResourceBundle`, bất kể byte đầu vào được giải mã bằng UTF-8 hay ISO-8859-1.
+Do not confuse properties escapes with Java string literal escapes. Properties parser rules are applied by `PropertyResourceBundle` regardless of whether input bytes were decoded as UTF-8 or ISO-8859-1.
 
-## 12. ResourceBundle cache và cập nhật file resource
+## 12. ResourceBundle Cache and Updating Resource Files
 
-`ResourceBundle.getBundle` cache các bundle đã nạp. Vì vậy, sửa file `.properties` trong lúc ứng dụng đang chạy không bảo đảm lần gọi `getBundle` tiếp theo đọc lại file ngay.
+`ResourceBundle.getBundle` caches loaded bundles. Therefore, modifying a `.properties` file while an application is running does not guarantee the next `getBundle` call immediately re-reads the file.
 
-Trong ứng dụng cần chủ động làm mới bundle, có thể xóa cache phù hợp:
+In applications that need to actively refresh bundles, you can clear the appropriate cache:
 
-```java
+````java
 ResourceBundle.clearCache();
-```
+````
 
-Hoặc với class loader cụ thể:
+Or for a specific class loader:
 
-```java
+````java
 ResourceBundle.clearCache(MyApplication.class.getClassLoader());
-```
+````
 
-`clearCache` xóa các bundle được cache theo phạm vi tương ứng; nó không sửa file resource và cũng không tự tạo nội dung mới. Sau đó, lần gọi `getBundle` tiếp theo mới thực hiện lại quá trình tìm/nạp theo cơ chế cache và loader hiện hành.
+`clearCache` removes cached bundles for the corresponding scope; it does not edit resource files and does not generate new content. Afterward, the next `getBundle` call runs the lookup/loading process again according to current cache and loader mechanisms.
 
-Trong ứng dụng production, resource bundle thường được đóng gói cùng ứng dụng và không thay đổi tại runtime. Không dùng việc sửa file trên đĩa như cơ chế cấu hình nóng nếu chưa thiết kế rõ cache, class loader và chiến lược reload.
+In production applications, resource bundles are usually packaged with the application and do not change at runtime. Do not rely on editing files on disk as a hot-reload configuration mechanism without clearly designing caching, class loaders, and reload strategies.
 
-## 13. Resource bundle trong named modules
+## 13. Resource Bundles in Named Modules
 
-Trên JDK hiện đại, resource bundle có thể nằm trong named module. Khi đó, quy tắc đóng gói resource và quyền truy cập của module cần được tính đến.
+On modern JDKs, resource bundles can reside inside named modules. In that case, resource encapsulation rules and module access permissions must be considered.
 
-- Bundle nằm trong cùng module có thể được nạp bằng các overload `ResourceBundle.getBundle` phù hợp với caller module.
-- Resource bundle trong named module có thể bị encapsulate; resource package cần được mở phù hợp để cơ chế tra cứu truy cập được.
-- `ResourceBundle.Control` không được hỗ trợ khi gọi các overload `getBundle` có tham số Control từ named module; lời gọi đó ném `UnsupportedOperationException`.
-- Nếu cần cung cấp bundle theo định dạng tùy chỉnh trong kiến trúc module, dùng cơ chế `ResourceBundleProvider` thay cho việc phụ thuộc `ResourceBundle.Control`.
+- A bundle inside the same module can be loaded using `ResourceBundle.getBundle` overloads appropriate for the caller module.
+- A resource bundle in a named module can be encapsulated; the resource package must be opened appropriately so the lookup mechanism can access it.
+- `ResourceBundle.Control` is not supported when calling `getBundle` overloads taking a Control from a named module; such a call throws `UnsupportedOperationException`.
+- If custom-format bundles must be provided in a modular architecture, use the `ResourceBundleProvider` mechanism instead of relying on `ResourceBundle.Control`.
 
-Với ứng dụng classpath/unnamed module, các overload dùng `ClassLoader` và `ResourceBundle.Control` vẫn có thể được dùng theo hợp đồng của chúng. Không đưa ví dụ custom Control vào code chạy trong named module mà không kiểm tra giới hạn này.
+For classpath/unnamed-module applications, overloads using `ClassLoader` and `ResourceBundle.Control` can still be used per their contracts. Do not put custom Control examples into code running inside a named module without accounting for this limitation.
 
-## 14. Ví dụ hoàn chỉnh: nạp bundle tiếng Việt theo Locale
+## 14. Complete Example: Loading a Vietnamese Bundle by Locale
 
-Giả sử resource nằm trong:
+Suppose resources are located at:
 
-```text
+````text
 src/main/resources/com/example/i18n/
     Messages.properties
     Messages_vi.properties
     Messages_vi_VN.properties
-```
+````
 
 Code:
 
-```java
+````java
 import java.util.Locale;
 import java.util.ResourceBundle;
 
@@ -436,17 +436,17 @@ public class MessageDemo {
         System.out.println(messages.getString("message.welcome"));
     }
 }
-```
+````
 
-Nếu các file `.properties` được lưu bằng UTF-8, cơ chế mặc định trên JDK 18+ đọc chúng bằng UTF-8 theo quy tắc của PropertyResourceBundle. Nếu `Messages_vi_VN.properties` thiếu một key, giá trị có thể được lấy từ `Messages_vi.properties` hoặc bundle gốc.
+If the `.properties` files are saved in UTF-8, the default mechanism on JDK 18+ reads them as UTF-8 per `PropertyResourceBundle`'s rules. If `Messages_vi_VN.properties` lacks a key, its value can be retrieved from `Messages_vi.properties` or the root bundle.
 
-Nếu chỉ có bundle gốc, `getBundle` có thể trả về bundle đó sau quá trình tìm kiếm và fallback. Hãy kiểm tra `messages.getLocale()` khi cần xác nhận chính xác bản dịch đã được chọn.
+If only the root bundle exists, `getBundle` may return that bundle after search and fallback. Check `messages.getLocale()` when you need to confirm exactly which translation was selected.
 
-## 15. Ví dụ kiểm chứng InputStream fallback và Reader encoding
+## 15. Example Verifying InputStream Fallback and Reader Encoding
 
-Có thể tạo bundle trực tiếp từ byte trong bộ nhớ để kiểm chứng hành vi constructor. Ví dụ sau dùng byte Latin-1 có `E9`, một byte không hợp lệ khi đứng riêng trong UTF-8:
+You can create a bundle directly from in-memory bytes to verify constructor behavior. The following example uses Latin-1 bytes containing `E9`, a byte invalid on its own in UTF-8:
 
-```java
+````java
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.PropertyResourceBundle;
@@ -460,13 +460,13 @@ try (var input = new ByteArrayInputStream(latin1)) {
     PropertyResourceBundle bundle = new PropertyResourceBundle(input);
     System.out.println(bundle.getString("greeting")); // café
 }
-```
+````
 
-Với mặc định (không khóa `java.util.PropertyResourceBundle.encoding` thành `UTF-8` hoặc `ISO-8859-1`), UTF-8 decoder phát hiện byte `E9` malformed và PropertyResourceBundle đọc lại bằng ISO-8859-1. Ví dụ này chỉ minh họa fallback theo hợp đồng; với resource mới, nên lưu file UTF-8 thay vì dựa vào fallback.
+By default (without locking `java.util.PropertyResourceBundle.encoding` to `UTF-8` or `ISO-8859-1`), the UTF-8 decoder detects malformed byte `E9` and `PropertyResourceBundle` re-reads using ISO-8859-1. This example only illustrates fallback per contract; for new resources, save files as UTF-8 rather than relying on fallback.
 
-Cùng dữ liệu nhưng nếu truyền Reader UTF-8, Reader sẽ quyết định decode và có thể báo lỗi malformed:
+With the same data, if a UTF-8 Reader is passed, the Reader decides decoding and can report malformed errors:
 
-```java
+````java
 import java.io.ByteArrayInputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.CodingErrorAction;
@@ -481,41 +481,40 @@ try (var reader = new InputStreamReader(
         new ByteArrayInputStream(latin1), decoder)) {
     PropertyResourceBundle bundle = new PropertyResourceBundle(reader);
 }
-```
+````
 
-Ở ví dụ thứ hai không có fallback ISO-8859-1 vì `PropertyResourceBundle(Reader)` không quyết định charset và không thử encoding khác. Lỗi decode đến từ Reader đã cấu hình `REPORT`.
+In the second example, there is no ISO-8859-1 fallback because `PropertyResourceBundle(Reader)` does not select a charset and does not try another encoding. The decode error comes from the Reader configured with `REPORT`.
 
-## 16. Checklist khi rà soát lỗi ResourceBundle
+## 16. Checklist When Auditing ResourceBundle Issues
 
-1. Xác nhận tên `baseName`, vị trí resource và tên file theo Locale.
-2. Kiểm tra có class bundle cùng tên đang che khuất file `.properties` không.
-3. Xác định file `.properties` thực tế là UTF-8 hay ISO-8859-1; đừng đoán từ nội dung hiển thị.
-4. Xác định ứng dụng dùng `ResourceBundle.getBundle`, `PropertyResourceBundle(InputStream)`, `PropertyResourceBundle(Reader)` hay `Properties.load`.
-5. Nếu dùng InputStream constructor, hiểu UTF-8-first và fallback ISO-8859-1.
-6. Nếu cần khóa encoding toàn tiến trình, cấu hình `java.util.PropertyResourceBundle.encoding` trước khi lớp được khởi tạo.
-7. Nếu cần encoding riêng theo từng file, tạo Reader với charset đã biết rồi gọi constructor Reader.
-8. Kiểm tra Locale thực tế bằng `getLocale()` và xác nhận key có thể đến từ bundle cha.
-9. Kiểm tra cache nếu resource được thay đổi trong môi trường phát triển hoặc hệ thống có reload.
-10. Với named modules, kiểm tra encapsulation và dùng `ResourceBundleProvider` khi cần provider tùy chỉnh.
+1. Confirm `baseName`, resource location, and filenames per Locale.
+2. Check whether a class bundle of the same name is shadowing the `.properties` file.
+3. Determine whether the `.properties` file is actually UTF-8 or ISO-8859-1; do not guess from displayed output.
+4. Identify whether the application uses `ResourceBundle.getBundle`, `PropertyResourceBundle(InputStream)`, `PropertyResourceBundle(Reader)`, or `Properties.load`.
+5. If using the InputStream constructor, understand UTF-8-first and ISO-8859-1 fallback.
+6. If encoding must be locked process-wide, configure `java.util.PropertyResourceBundle.encoding` before the class is initialized.
+7. If per-file encoding is needed, create a Reader with the known charset and call the Reader constructor.
+8. Check the actual Locale via `getLocale()` and remember keys may come from parent bundles.
+9. Check caching if resources are modified in development environments or systems with reloading.
+10. With named modules, verify encapsulation and use `ResourceBundleProvider` when custom providers are required.
 
-## 17. Những nhận định dễ nhầm
+## 17. Common Misconceptions
 
-- **“Java 18 mới khiến ResourceBundle properties dùng UTF-8.”** Sai. UTF-8 cho `PropertyResourceBundle(InputStream)` được đưa vào từ Java 9 theo JEP 226.
-- **“ResourceBundle properties dùng cùng encoding với Properties.load(InputStream).”** Sai. `PropertyResourceBundle(InputStream)` UTF-8 trước và có fallback ISO-8859-1; `Properties.load(InputStream)` dùng ISO-8859-1 theo hợp đồng.
-- **“Fallback ISO-8859-1 là tự nhận diện encoding.”** Sai. Fallback chỉ xảy ra khi UTF-8 malformed/unmappable; chuỗi byte Latin-1 tình cờ hợp lệ UTF-8 vẫn được đọc bằng UTF-8.
-- **“Đặt system property encoding sau khi ứng dụng chạy sẽ đổi cách đọc.”** Sai. Property được đọc lúc `PropertyResourceBundle` khởi tạo.
-- **“Constructor Reader cũng tự fallback giống InputStream.”** Sai. Reader đã quyết định charset; không có fallback trong constructor này.
-- **“ResourceBundle.getBundle luôn trả đúng file locale yêu cầu.”** Không bảo đảm. Nó có thể chọn locale ít cụ thể hơn hoặc fallback theo default Locale và bundle gốc.
-- **“Thiếu key trong file locale là MissingResourceException ngay.”** Không nhất thiết. ResourceBundle tìm key trong parent bundle trước.
-- **“Sửa file properties thì getBundle lập tức đọc lại.”** Sai. Bundle được cache; cần chiến lược cache/reload phù hợp.
-- **“Có thể dùng ResourceBundle.Control trong mọi ứng dụng module.”** Sai. Các overload nhận Control không được hỗ trợ trong named modules; dùng ResourceBundleProvider cho cơ chế provider.
+- **"Java 18 is what made ResourceBundle properties use UTF-8."** False. UTF-8 for `PropertyResourceBundle(InputStream)` was introduced in Java 9 under JEP 226.
+- **"ResourceBundle properties use the same encoding as Properties.load(InputStream)."** False. `PropertyResourceBundle(InputStream)` tries UTF-8 first and falls back to ISO-8859-1; `Properties.load(InputStream)` uses ISO-8859-1 per contract.
+- **"ISO-8859-1 fallback is encoding auto-detection."** False. Fallback only triggers on malformed/unmappable UTF-8; a Latin-1 byte sequence that happens to be valid UTF-8 is still read as UTF-8.
+- **"Setting the encoding system property after the application starts changes how files are read."** False. The property is read when `PropertyResourceBundle` initializes.
+- **"The Reader constructor also falls back automatically like InputStream."** False. The Reader already decided the charset; there is no fallback in this constructor.
+- **"ResourceBundle.getBundle always returns the exact requested locale file."** Not guaranteed. It can pick a less specific locale or fall back via the default Locale and root bundle.
+- **"A missing key in the locale file immediately causes MissingResourceException."** Not necessarily. ResourceBundle searches the parent bundle first.
+- **"Editing a properties file causes getBundle to re-read it immediately."** False. Bundles are cached; an appropriate cache/reload strategy is required.
+- **"ResourceBundle.Control can be used in any modular application."** False. Overloads accepting Control are not supported in named modules; use `ResourceBundleProvider` for provider mechanisms.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [PropertyResourceBundle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): constructor InputStream/Reader, UTF-8-first, fallback ISO-8859-1 và system property encoding.
-- [ResourceBundle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): `getBundle`, candidate Locale, parent chain, fallback và cache.
-- [ResourceBundle.Control — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): thứ tự format, candidate locale, giới hạn trong named modules và `ResourceBundleProvider`.
-- [JEP 226 — UTF-8 Properties Files](https://openjdk.org/jeps/226): thay đổi encoding cho property resource bundles từ Java 9.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): phạm vi thay đổi default charset từ Java 18; phân biệt với hợp đồng riêng của ResourceBundle.
-- [Internationalization Enhancements in JDK 9 — UTF-8 Properties Files](https://docs.oracle.com/javase/9/intl/internationalization-enhancements-jdk-9.htm): mô tả tương thích và fallback cho file properties bản địa hóa.
-
+- [PropertyResourceBundle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): InputStream/Reader constructors, UTF-8-first, ISO-8859-1 fallback, and encoding system property.
+- [ResourceBundle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): `getBundle`, candidate Locales, parent chain, fallback, and caching.
+- [ResourceBundle.Control — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): format order, candidate locales, named-module limitations, and `ResourceBundleProvider`.
+- [JEP 226 — UTF-8 Properties Files](https://openjdk.org/jeps/226): encoding change for property resource bundles from Java 9.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): scope of the default charset change from Java 18; distinct from ResourceBundle's own contract.
+- [Internationalization Enhancements in JDK 9 — UTF-8 Properties Files](https://docs.oracle.com/javase/9/intl/internationalization-enhancements-jdk-9.htm): compatibility and fallback description for localized properties files.

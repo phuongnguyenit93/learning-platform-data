@@ -1,29 +1,29 @@
-# Giới hạn của type annotation: annotation không tự tạo kiểm tra runtime trong Java
+# Limits of Type Annotations: Annotations Do Not Automatically Create Runtime Checks in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Type annotation** cho phép gắn metadata lên **vị trí sử dụng kiểu dữ liệu (type use)**, chẳng hạn kiểu của biến, kiểu phần tử generic, kiểu trả về, kiểu của tham số phương thức hoặc một thành phần trong kiểu mảng. Cú pháp này được mở rộng trong Java 8 và vẫn được sử dụng trên các JDK hiện đại.
+**Type annotations** allow attaching metadata to **positions where a data type is used (type use)**, such as a variable type, generic element type, return type, method parameter type, or an array type component. This syntax was expanded in Java 8 and remains in use on modern JDKs.
 
-Tuy nhiên, một giới hạn đặc biệt quan trọng là: **việc đặt annotation lên kiểu không tự khiến JVM hoặc javac kiểm tra quy tắc nghiệp vụ mà annotation diễn đạt**. Ví dụ, bạn có thể viết một annotation mang ý nghĩa “không được null”, nhưng chỉ riêng annotation đó không tự phát sinh câu lệnh ném lỗi khi bạn truyền null.
+However, a particularly important limit is: **placing an annotation on a type does not make the JVM or `javac` automatically check the business rule expressed by the annotation**. For example, you can write an annotation meaning "must not be null", yet that annotation alone does not automatically generate a statement throwing an error when you pass null.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-- Hiểu **type annotation** là gì và khác gì với annotation trên khai báo.
-- Phân biệt **annotation hiện diện trong source**, **được lưu trong class file**, **đọc được qua reflection** và **thực sự được kiểm tra**.
-- Nắm vai trò của **@Target**, **ElementType.TYPE_USE**, **ElementType.TYPE_PARAMETER** và **@Retention**.
-- Biết vì sao **@Retention(RUNTIME)** không đồng nghĩa “tự chạy validator”.
-- Phân biệt việc **javac kiểm tra cú pháp/vị trí annotation** với việc kiểm tra **quy tắc do annotation muốn diễn đạt**.
-- Sử dụng **AnnotatedType** và các API reflection liên quan để đọc annotation trên kiểu.
-- Chọn cách triển khai kiểm tra phù hợp: **Objects.requireNonNull**, mã validation thủ công, static checker được cấu hình, hoặc validation framework có cơ chế kích hoạt rõ ràng.
-- Nhận ra giới hạn của metadata ở các vị trí generic, mảng, nested type và dữ liệu đến từ bên ngoài.
+- Understand what a **type annotation** is and how it differs from a declaration annotation.
+- Distinguish **annotations present in source**, **stored in class files**, **readable via reflection**, and **actually enforced**.
+- Grasp the roles of **@Target**, **ElementType.TYPE_USE**, **ElementType.TYPE_PARAMETER**, and **@Retention**.
+- Know why **@Retention(RUNTIME)** does not mean "automatically run a validator".
+- Distinguish **`javac` checking annotation syntax/placement** from checking the **rule the annotation aims to express**.
+- Use **AnnotatedType** and related reflection APIs to read annotations on types.
+- Choose the right way to implement checks: **Objects.requireNonNull**, manual validation code, a configured static checker, or a validation framework with an explicit activation mechanism.
+- Recognize metadata limits at generic, array, nested type positions, and with data arriving from outside.
 
-Các ví dụ hoàn chỉnh dùng cú pháp tương thích Java 8 và có thể chạy trên JDK 8+, gồm JDK 17 và các bản mới hơn. Những thông tin được trình bày là các quy tắc còn áp dụng; không dựa vào cơ chế annotation đã lỗi thời.
+The complete examples use Java 8-compatible syntax and can run on JDK 8+, including JDK 17 and newer releases. The presented rules remain applicable; they do not rely on deprecated annotation mechanisms.
 
-## 1. Type annotation là gì?
+## 1. What Is a Type Annotation?
 
-Trước Java 8, nhiều vị trí phổ biến của annotation thường được hiểu như **chú thích cho một khai báo**: lớp, phương thức, biến, field. Java 8 mở rộng hệ thống annotation để có thể chú thích **kiểu được dùng** trong các biểu thức, khai báo và thành phần kiểu.
+Before Java 8, many common annotation positions were understood as **annotations on a declaration**: classes, methods, variables, fields. Java 8 expanded the annotation system so annotations can describe **types being used** in expressions, declarations, and type components.
 
-Ví dụ minh họa (cần định nghĩa annotation **NonNullLike** và đặt trong một class phù hợp):
+Illustrative example (requires defining annotation **NonNullLike** and placing it inside a suitable class):
 
 ~~~java
 @NonNullLike String name;
@@ -35,9 +35,9 @@ java.util.List<@NonNullLike String> names;
 String @NonNullLike [] values;
 ~~~
 
-Điểm cần chú ý: type annotation có thể xuất hiện ở những vị trí chi tiết như **String nằm trong List<String>** hoặc **thành phần mảng**. Nó không chỉ gắn nhãn cho một field hay một method như một khối.
+Point to note: type annotations can appear in granular positions such as **`String` inside `List<String>`** or an **array component**. They do not merely label a field or method as a whole block.
 
-Một annotation dùng cho type use có thể khai báo:
+An annotation for type uses can be declared as:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -51,49 +51,49 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Đây là đoạn khai báo minh họa. **ElementType.TYPE_USE** cho phép dùng annotation trên vị trí sử dụng kiểu. **RetentionPolicy.RUNTIME** yêu cầu metadata tương ứng được giữ lại để có thể truy cập qua những API reflection được hỗ trợ tại runtime.
+This is an illustrative declaration snippet. **ElementType.TYPE_USE** permits using the annotation at type-use positions. **RetentionPolicy.RUNTIME** requests that the corresponding metadata be kept so it can be accessed through supported reflection APIs at runtime.
 
-**Điều không xảy ra:** khai báo annotation tên NonNullLike không tự biến String thành kiểu runtime đặc biệt, không làm câu lệnh gán null tự động báo lỗi, cũng không thêm kiểm tra null vào mọi phương thức.
+**What does not happen:** declaring an annotation named NonNullLike does not turn String into a special runtime type, does not make null-assignment statements fail automatically, and does not insert null checks into every method.
 
-Tên annotation do bạn đặt (NonNullLike, Checked, Safe, Required...) **không phải một từ khóa mà javac hiểu về ý nghĩa**. Nếu không có công cụ phân tích hoặc mã kiểm tra sử dụng annotation, phần lớn các quy tắc nghiệp vụ bạn gắn lên nó chỉ là **metadata**.
+The annotation name you choose (NonNullLike, Checked, Safe, Required...) **is not a keyword whose meaning `javac` understands**. Without an analysis tool or checking code using the annotation, most business rules you attach to it are simply **metadata**.
 
-## 2. Bốn tầng cần phân biệt
+## 2. Four Layers to Distinguish
 
-Một annotation có thể tham gia những tầng khác nhau của chương trình. Đừng gộp tất cả thành “Java đã kiểm tra annotation”.
+An annotation can participate in different layers of a program. Do not lump all of them into "Java already checked the annotation".
 
-| Tầng | Điều thực sự xảy ra | Điều không được bảo đảm |
+| Layer | What actually happens | What is not guaranteed |
 | --- | --- | --- |
-| **Source/biên dịch** | Javac kiểm tra cú pháp, annotation type, vị trí dùng, giá trị thành phần và các quy tắc Java liên quan | Không mặc định hiểu mọi ý nghĩa nghiệp vụ như “non-null” |
-| **Class file** | Metadata có thể được ghi vào bytecode/class file tùy retention và loại annotation | Chỉ có metadata không làm chương trình tự kiểm tra |
-| **Reflection runtime** | Annotation có retention RUNTIME có thể được đọc bằng API reflection tương ứng | Reflection không tự gọi validator và không tự sửa dữ liệu |
-| **Enforcement** | Một checker, framework, agent hoặc mã ứng dụng **được cấu hình và chạy** sử dụng metadata để kiểm tra | Không xảy ra chỉ vì annotation tồn tại |
+| **Source/compilation** | Javac checks syntax, annotation type, placement, element values, and related Java rules | Does not understand arbitrary business meanings like "non-null" by default |
+| **Class file** | Metadata may be written into bytecode/class file depending on retention and annotation type | Having metadata alone does not make the program perform checks |
+| **Runtime reflection** | Annotations with RUNTIME retention can be read via matching reflection APIs | Reflection does not auto-call validators and does not sanitize data |
+| **Enforcement** | A checker, framework, agent, or application code **configured and running** uses metadata to check | Does not happen merely because an annotation exists |
 
-Hãy phân biệt các câu sau:
+Distinguish the following statements:
 
-1. **“Annotation được phép đặt ở đó.”** Liên quan @Target và ngữ cảnh cú pháp.
-2. **“Annotation được lưu lại.”** Liên quan @Retention và dạng metadata.
-3. **“Annotation có thể được tìm thấy.”** Liên quan retention, API reflection và vị trí gắn annotation.
-4. **“Một quy tắc được thực thi.”** Đòi một **cơ chế sử dụng annotation**, không phải chỉ có metadata.
+1. **"The annotation is allowed to be placed there."** Relates to @Target and syntactic context.
+2. **"The annotation is retained."** Relates to @Retention and metadata format.
+3. **"The annotation can be found."** Relates to retention, reflection APIs, and annotation placement.
+4. **"A rule is enforced."** Requires a **mechanism that consumes the annotation**, not merely metadata.
 
-Vì vậy câu **“@Retention(RUNTIME) sẽ kiểm tra lúc chạy”** là **sai**. RUNTIME nói về khả năng lưu và truy xuất annotation, không định nghĩa một hook kiểm tra mặc định.
+Hence the statement **"@Retention(RUNTIME) will check at runtime"** is **false**. RUNTIME specifies storing and retrieving the annotation, not a default validation hook.
 
-## 3. @Target: annotation được phép dùng ở vị trí nào?
+## 3. @Target: Where Is an Annotation Allowed to Be Used?
 
-Các giá trị thuộc **ElementType** định nghĩa vị trí mà annotation có thể áp dụng. Với chủ đề này, hai giá trị quan trọng nhất là:
+Values of **ElementType** define positions where an annotation may apply. For this topic, the two most important values are:
 
-- **ElementType.TYPE_USE**: sử dụng trên một vị trí có kiểu, ví dụ String trong List<String>, kiểu trả về, kiểu tham số, thành phần của mảng, cast hoặc kiểu trong biểu thức tạo đối tượng khi hợp lệ.
-- **ElementType.TYPE_PARAMETER**: khai báo tham số kiểu, ví dụ **class Box<@Marker T>** hoặc **<@Marker T> T identity(T value)**.
+- **ElementType.TYPE_USE**: use on a type position, such as String in List<String>, return types, parameter types, array components, casts, or types in object creation expressions where valid.
+- **ElementType.TYPE_PARAMETER**: declaration of a type parameter, such as **class Box<@Marker T>** or **<@Marker T> T identity(T value)**.
 
-Khi một annotation được khai báo **@Target(ElementType.TYPE_USE)**, nó còn có phạm vi áp dụng rộng liên quan tới những vị trí sử dụng kiểu theo quy tắc Java. Để tài liệu API dễ hiểu, vẫn nên biết điểm khác biệt giữa **kiểu của một giá trị** và **khai báo một type parameter**.
+When an annotation is declared **@Target(ElementType.TYPE_USE)**, it also has broad applicability covering type-use positions per Java's rules. To keep API documentation clear, still understand the difference between **a value's type** and **a type parameter declaration**.
 
-Các target khác có thể dùng khi cần một annotation trên khai báo:
+Other targets can be used when an annotation is needed on declarations:
 
-- **ElementType.FIELD** cho khai báo field.
-- **ElementType.PARAMETER** cho khai báo tham số phương thức.
-- **ElementType.METHOD** cho khai báo phương thức.
-- **ElementType.TYPE** cho khai báo lớp/interface/enum/annotation type.
+- **ElementType.FIELD** for field declarations.
+- **ElementType.PARAMETER** for method parameter declarations.
+- **ElementType.METHOD** for method declarations.
+- **ElementType.TYPE** for class/interface/enum/annotation type declarations.
 
-Một annotation có thể hỗ trợ nhiều target:
+An annotation can support multiple targets:
 
 ~~~java
 @Target({
@@ -106,23 +106,23 @@ Một annotation có thể hỗ trợ nhiều target:
 }
 ~~~
 
-Đây là đoạn minh họa. Việc đưa thêm PARAMETER không khiến annotation tự kiểm tra giá trị tham số. Nó chỉ cho phép annotation được sử dụng như metadata của khai báo tham số ở những ngữ cảnh phù hợp.
+This is an illustrative snippet. Adding PARAMETER does not make the annotation check parameter values automatically. It only allows the annotation to serve as parameter declaration metadata in appropriate contexts.
 
-**Cạm bẫy:** annotation gắn lên **khai báo tham số** và annotation gắn lên **kiểu của tham số** không nhất thiết được tìm qua cùng một API reflection. Hãy chọn vị trí đặt và API đọc metadata phù hợp. Nếu annotation chỉ có TYPE_USE, đừng mặc nhiên cho rằng mọi trường hợp đều xuất hiện trong danh sách annotation khai báo trả bởi Parameter.getAnnotations().
+**Pitfall:** annotations attached to a **parameter declaration** and annotations attached to a **parameter's type** are not necessarily retrieved through the same reflection API. Choose the placement and metadata-reading API carefully. If an annotation only has TYPE_USE, do not assume it always appears in the declaration annotation list returned by Parameter.getAnnotations().
 
-## 4. @Retention: SOURCE, CLASS và RUNTIME khác nhau
+## 4. @Retention: SOURCE, CLASS, and RUNTIME Differ
 
-Ba mức retention phổ biến:
+Three common retention levels:
 
-| Retention | Có trong source | Có trong class file | Đọc qua reflection runtime tiêu chuẩn? |
+| Retention | Present in source | Present in class file | Readable via standard runtime reflection? |
 | --- | --- | --- | --- |
-| **SOURCE** | Có | Không giữ lại như annotation | Không |
-| **CLASS** | Có | Có | Thường không qua reflection runtime tiêu chuẩn |
-| **RUNTIME** | Có | Có | Có, qua API tương ứng khi annotation ở vị trí được hỗ trợ |
+| **SOURCE** | Yes | Not retained as an annotation | No |
+| **CLASS** | Yes | Yes | Usually not via standard runtime reflection |
+| **RUNTIME** | Yes | Yes | Yes, via corresponding APIs when the annotation is at a supported position |
 
-Nếu không khai báo @Retention, chính sách mặc định là **CLASS**.
+If @Retention is omitted, the default policy is **CLASS**.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Retention(RetentionPolicy.SOURCE)
@@ -141,13 +141,13 @@ Ví dụ:
 }
 ~~~
 
-Đây là ba khai báo minh họa; cần import annotation types. Chúng có thể dùng để bổ sung thông tin cho công cụ, nhưng **cả ba không tự trở thành một điều kiện if hoặc một lệnh throw** trong chương trình.
+These are three illustrative declarations; import the annotation types. They can supply additional information to tools, yet **all three do not automatically become an if-condition or a throw statement** in the program.
 
-SOURCE thích hợp nếu thông tin chỉ cần trong quá trình xử lý source. CLASS giữ metadata trong class file để công cụ phân tích class file có thể sử dụng. RUNTIME cho phép code reflection đọc metadata. Chọn retention theo **ai cần tiêu thụ metadata** chứ không theo giả định rằng retention cao hơn đồng nghĩa kiểm tra mạnh hơn.
+SOURCE suits information needed only during source processing. CLASS keeps metadata in the class file for class-file analysis tools to use. RUNTIME lets reflection code read metadata. Choose retention according to **who needs to consume the metadata**, not on the assumption that higher retention means stronger enforcement.
 
-### “Giữ lại đến runtime” không đồng nghĩa “gọi validator”
+### "Retained until runtime" does not mean "invokes a validator"
 
-Một annotation runtime có thể chỉ mang nhãn hiển thị hoặc chú thích một kiểu. Nếu không có code thực hiện:
+A runtime annotation can merely carry a display label or document a type. Without code executing:
 
 ~~~java
 if (value == null) {
@@ -155,11 +155,11 @@ if (value == null) {
 }
 ~~~
 
-hoặc một cơ chế tương đương, Java không tự suy luận quy tắc kiểm tra từ tên annotation. Đoạn trên là code minh họa kiểm tra thủ công, cần nằm trong phương thức có biến value phù hợp.
+or an equivalent mechanism, Java does not infer checking rules from an annotation name. The snippet above is illustrative manual checking code, to be placed inside a method with a matching `value` variable.
 
-## 5. Ví dụ hoàn chỉnh: annotation hiển thị qua reflection nhưng không cấm null
+## 5. Complete Example: Annotation Visible via Reflection Yet Does Not Forbid Null
 
-Tạo tệp **TypeAnnotationMetadataDemo.java**:
+Create the file **TypeAnnotationMetadataDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -220,14 +220,14 @@ public class TypeAnnotationMetadataDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 TypeAnnotationMetadataDemo.java
 java TypeAnnotationMetadataDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Element annotation: element
@@ -235,21 +235,21 @@ Return annotation: return-type
 Null element allowed at runtime: true
 ~~~
 
-Phân tích:
+Analysis:
 
-1. Annotation Label được khai báo **TYPE_USE** và **RUNTIME**. Lúc biên dịch, Java cho phép đặt Label trên kiểu String nằm trong **List<String>** và trên kiểu String trả về của phương thức first().
-2. **Field.getAnnotatedType()** trả đối tượng mô tả kiểu được chú thích của field. Với List<...>, có thể cast sang **AnnotatedParameterizedType** để xem các tham số kiểu đã chú thích.
-3. **getAnnotatedActualTypeArguments()[0]** truy cập metadata của String trong List. **getAnnotation(Label.class)** tìm Label tại vị trí đó.
-4. **Method.getAnnotatedReturnType()** truy cập annotation trên kiểu trả về của phương thức; đây không phải luôn là cùng nơi lưu annotation của khai báo phương thức.
-5. Danh sách **vẫn chứa null**. JVM không đọc tên "element" hay việc Label gắn lên String rồi tự cấm phần tử null.
+1. Annotation Label is declared **TYPE_USE** and **RUNTIME**. At compile time, Java permits placing Label on the String type inside **List<String>** and on the String return type of method first().
+2. **Field.getAnnotatedType()** returns an object describing the annotated type of the field. For List<...>, you can cast to **AnnotatedParameterizedType** to inspect annotated type parameters.
+3. **getAnnotatedActualTypeArguments()[0]** accesses the metadata of String inside List. **getAnnotation(Label.class)** finds Label at that position.
+4. **Method.getAnnotatedReturnType()** accesses the annotation on the method's return type; this is not always the same place where method declaration annotations are stored.
+5. The list **still contains null**. The JVM does not read the name "element" or Label's attachment to String and forbid null elements automatically.
 
-**Thông điệp:** reflection cho thấy annotation được **lưu và tìm thấy**, nhưng không có bước kiểm tra tự động. Nếu muốn bảo đảm các phần tử trong danh sách không null, code/framework cần kiểm tra các phần tử bằng một cơ chế riêng.
+**Takeaway:** reflection shows the annotation was **stored and found**, yet there is no automatic checking step. If elements in the list must be non-null, code/framework must inspect elements via a separate mechanism.
 
-Một biểu thức có thể dùng List<@Label String> để mô tả ý định, nhưng generic metadata không biến phần tử String thành một runtime type mới. Kiểu Java tham số hóa vẫn tuân theo các quy tắc generics và type erasure hiện hành.
+An expression can use List<@Label String> to document intent, yet generic metadata does not turn String elements into a new runtime type. Parameterized Java types still obey current generics and type erasure rules.
 
-## 6. Type annotation không thay đổi giá trị null được phép ở Java
+## 6. Type Annotations Do Not Change Permitted Null Values in Java
 
-Giả sử ta định nghĩa:
+Suppose we define:
 
 ~~~java
 @Target(ElementType.TYPE_USE)
@@ -258,7 +258,7 @@ Giả sử ta định nghĩa:
 }
 ~~~
 
-Và viết:
+And write:
 
 ~~~java
 static @RequiredValue String echo(@RequiredValue String value) {
@@ -266,22 +266,22 @@ static @RequiredValue String echo(@RequiredValue String value) {
 }
 ~~~
 
-Hai đoạn này là minh họa cần import annotation types và đặt khai báo trong một lớp.
+These two snippets are illustrations needing annotation type imports and class placement.
 
-Nếu gọi **echo(null)**, Java không mặc định phát sinh lỗi chỉ vì tham số được đánh dấu **@RequiredValue**. Thân echo chỉ trả lại value; kết quả có thể là null.
+If calling **echo(null)**, Java does not raise an error by default simply because the parameter is marked **@RequiredValue**. The body of echo just returns value; the result can be null.
 
-Cần phân biệt các cơ chế:
+Distinguish the mechanisms:
 
-- **Ngôn ngữ Java**: kiểu tham chiếu như String thường có thể mang giá trị null; type annotation tùy chỉnh không tự biến nó thành loại kiểu khác được JVM cưỡng chế.
-- **Static analyzer**: một công cụ được cấu hình có thể diễn giải annotation nullness và báo lỗi/cảnh báo ở compile time.
-- **Runtime validator**: mã được kích hoạt có thể kiểm tra null bằng if, Objects.requireNonNull hoặc framework chuyên biệt.
-- **Reflection**: chỉ đọc metadata nếu có; tự nó không bắt buộc một hành động nào.
+- **Java language**: reference types like String can normally hold null; a custom type annotation does not turn it into another kind of type enforced by the JVM.
+- **Static analyzer**: a configured tool can interpret nullness annotations and emit compile-time errors/warnings.
+- **Runtime validator**: activated code can check null using if, Objects.requireNonNull, or a specialized framework.
+- **Reflection**: only reads metadata if present; on its own it enforces no action.
 
-Annotation không phải là một **type system bảo đảm non-null nội tại** của Java. Câu nói “đã ghi @NonNull nên method chắc chắn không nhận null” chỉ đúng nếu kiến trúc dự án có **điều kiện bổ sung được bảo đảm**; bản thân cú pháp không đủ.
+Annotations are not an **intrinsic non-null type system** of Java. The claim "since @NonNull is written, the method definitely cannot receive null" is only true if the project architecture has **enforced additional conditions**; syntax alone is insufficient.
 
-## 7. Ví dụ hoàn chỉnh: kiểm tra null đến từ code, không đến từ annotation
+## 7. Complete Example: Null Checking Comes from Code, Not from Annotations
 
-Tạo tệp **ExplicitRuntimeValidationDemo.java**:
+Create the file **ExplicitRuntimeValidationDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -326,14 +326,14 @@ public class ExplicitRuntimeValidationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ExplicitRuntimeValidationDemo.java
 java ExplicitRuntimeValidationDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Unchecked accepts null: true
@@ -341,39 +341,39 @@ Checked error: value must not be null
 Checked value: Java
 ~~~
 
-**Vì sao hai phương thức khác nhau?**
+**Why do the two methods differ?**
 
-- Cả unchecked và checked cùng có annotation trên kiểu tham số và kiểu trả về.
-- **unchecked** không có câu lệnh nào cấm null, nên trả null như bình thường.
-- **checked** gọi **Objects.requireNonNull(...)**, do đó ném NullPointerException với thông báo rõ khi giá trị null.
-- Nếu xóa annotation khỏi checked mà giữ lại requireNonNull, kiểm tra vẫn chạy. Nếu xóa requireNonNull mà giữ annotation, kiểm tra không còn.
+- Both unchecked and checked carry the same annotations on their parameter type and return type.
+- **unchecked** has no statement forbidding null, so it returns null normally.
+- **checked** calls **Objects.requireNonNull(...)**, thus throwing NullPointerException with a clear message when the value is null.
+- If you remove the annotations from checked while keeping requireNonNull, the check still runs. If you remove requireNonNull while keeping the annotations, the check disappears.
 
-Đó là cách kiểm chứng đơn giản nhất rằng **annotation không phải chính câu lệnh validation**.
+That is the simplest way to prove that **an annotation is not the validation statement itself**.
 
-### Có phải luôn dùng Objects.requireNonNull?
+### Should you always use Objects.requireNonNull?
 
-Không. Chọn exception và chính sách theo hợp đồng API:
+No. Choose exceptions and policies per the API contract:
 
-- **Objects.requireNonNull(value, "name")** hợp lý khi null vi phạm điều kiện tham số phải có.
-- **IllegalArgumentException** có thể phù hợp khi dữ liệu là chuỗi rỗng, số âm hoặc cấu trúc không hợp lệ.
-- **Optional** phù hợp khi việc **không có giá trị** là một tình huống bình thường cần được biểu diễn trong kiểu trả về, thay vì một lỗi phải ném.
-- Ở biên hệ thống, dữ liệu từ JSON/HTTP/database cần chính sách validation riêng; annotation không tự làm dữ liệu đầu vào đáng tin cậy.
+- **Objects.requireNonNull(value, "name")** makes sense when null violates a required parameter precondition.
+- **IllegalArgumentException** can be suitable when data is an empty string, negative number, or invalid structure.
+- **Optional** is suitable when **absence of a value** is a normal case to represent in the return type, rather than an error to throw.
+- At system boundaries, data from JSON/HTTP/databases needs dedicated validation policies; annotations do not make external input trustworthy on their own.
 
-## 8. Reflection chỉ cung cấp nguyên liệu cho một validator được viết rõ
+## 8. Reflection Only Supplies Raw Material for an Explicitly Written Validator
 
-Nếu muốn annotation thực sự có tác dụng ở runtime, bạn có thể **viết một cơ chế kiểm tra**. Mã cần:
+If you want an annotation to take real effect at runtime, you can **write a checking mechanism**. The code needs to:
 
-1. Xác định nơi đặt annotation và cách đọc metadata.
-2. Nhìn vào giá trị thực tế.
-3. Quyết định trường hợp hợp lệ/không hợp lệ.
-4. Ném exception hoặc trả kết quả lỗi theo hợp đồng.
-5. Bảo đảm API gọi cơ chế đó trên mọi đường dữ liệu cần bảo vệ.
+1. Identify where the annotation is placed and how to read its metadata.
+2. Inspect the actual runtime value.
+3. Decide valid/invalid cases.
+4. Throw an exception or return an error result per the contract.
+5. Ensure the API routes calls through that mechanism on every data path that needs protection.
 
-Đây là lý do một framework validation thường cần **tích hợp và kích hoạt**: có annotation trên classpath không có nghĩa mọi constructor hoặc method call trong Java sẽ tự chạy framework.
+This is why a validation framework normally requires **integration and activation**: having an annotation on the classpath does not mean every constructor or method call in Java automatically runs the framework.
 
-### Ví dụ hoàn chỉnh: tự dùng annotation để chủ động kiểm tra
+### Complete example: actively using an annotation to perform checks
 
-Tạo tệp **OptInReflectionValidatorDemo.java**:
+Create the file **OptInReflectionValidatorDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -431,14 +431,14 @@ public class OptInReflectionValidatorDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 OptInReflectionValidatorDemo.java
 java OptInReflectionValidatorDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Direct call: NULL
@@ -446,86 +446,86 @@ Validated call: value is required
 Valid call: JAVA
 ~~~
 
-**Điều chứng minh của ví dụ:**
+**What the example proves:**
 
-- **normalize(null)** chạy trực tiếp và không bị chặn chỉ vì tham số có @Required. String.valueOf(null) trả "null", sau đó toUpperCase cho "NULL".
-- **callChecked** chủ động truy cập **method.getAnnotatedParameterTypes()[0]** và kiểm tra annotation ở **kiểu của tham số**.
-- Khi gặp null và có @Required, code viết tay ném **IllegalArgumentException**.
-- Khi truyền "java", quá trình kiểm tra cho phép gọi phương thức bằng reflection và nhận "JAVA".
+- **normalize(null)** runs directly and is not blocked merely because the parameter has @Required. String.valueOf(null) returns "null", and toUpperCase yields "NULL".
+- **callChecked** explicitly accesses **method.getAnnotatedParameterTypes()[0]** and checks the annotation on the **parameter's type**.
+- When encountering null and @Required, handwritten code throws **IllegalArgumentException**.
+- When passing "java", checking permits invoking the method via reflection and returns "JAVA".
 
-Đây là **trình kiểm tra minh họa rất hẹp**, không phải bộ validation tổng quát. Nó chỉ xử lý một tham số String của một phương thức static, không hỗ trợ đủ nested generic type, instance receiver, overloaded methods, primitive, collections, recursion, exception propagation hoặc chính sách chuẩn hóa lỗi.
+This is a **very narrow illustrative checker**, not a general validation suite. It only handles one String parameter of a static method, and does not fully support nested generic types, instance receivers, overloaded methods, primitives, collections, recursion, exception propagation, or standardized error policies.
 
-**Quan trọng:** việc gọi normalize bằng cách thông thường vẫn không đi qua callChecked. Bạn phải chủ động dẫn lời gọi qua validator, hoặc sử dụng cơ chế của framework để mọi đường thực thi được kiểm tra theo hợp đồng.
+**Important:** calling normalize directly still bypasses callChecked. You must explicitly route calls through the validator, or use a framework mechanism so every execution path is checked per the contract.
 
-## 9. Static checker, IDE và annotation processor khác runtime validator
+## 9. Static Checkers, IDEs, and Annotation Processors Differ from Runtime Validators
 
-Một annotation có thể **hữu ích tại compile time** dù nó không tự tạo kiểm tra runtime.
+An annotation can be **useful at compile time** even if it does not automatically create runtime checks.
 
-Ví dụ, một dự án có thể dùng **Checker Framework** hoặc một bộ phân tích nullness được cấu hình để hiểu các qualifier liên quan tới nullability. Công cụ đó có thể phát hiện một đường code gửi null vào tham số được đánh dấu non-null, hoặc cảnh báo về các thao tác có nguy cơ.
+For instance, a project may use the **Checker Framework** or a configured nullness analyzer that understands nullability qualifiers. That tool can detect a code path passing null into a non-null annotated parameter, or warn about risky operations.
 
-Nhưng cần nhớ:
+However, remember:
 
-- Không phải annotation mang tên **@NonNull** nào cũng được mọi checker hiểu như nhau.
-- Một checker phải được **cài đặt/cấu hình** cho build hoặc IDE và sử dụng đúng hệ annotation mà nó hỗ trợ.
-- **Javac chuẩn** vẫn kiểm tra các quy tắc Java của annotation, nhưng không tự động hiểu toàn bộ ngữ nghĩa của annotation nghiệp vụ tùy chỉnh.
-- Một hệ thống static checker có thể phát hiện lỗi **trước khi chạy**, nhưng nó không tự bảo đảm dữ liệu runtime đến từ bên ngoài tuân thủ hợp đồng nếu đường dữ liệu không được kiểm soát.
-- Một annotation processor hoặc compiler plugin cũng không nhất thiết thêm bytecode kiểm tra vào method. Chức năng phụ thuộc công cụ, không phụ thuộc riêng tên annotation.
+- Not every annotation named **@NonNull** is understood identically by every checker.
+- A checker must be **installed/configured** for the build or IDE and use the exact annotation system it supports.
+- **Standard `javac`** still checks Java's annotation rules, yet does not automatically understand the full semantics of custom business annotations.
+- A static checking system can detect bugs **before running**, yet it does not automatically guarantee external runtime data obeys the contract if data paths are uncontrolled.
+- An annotation processor or compiler plugin does not necessarily inject bytecode checks into methods either. Functionality depends on the tool, not on the annotation name alone.
 
-**Ví dụ giả định:** nếu dự án được cấu hình với một nullness checker hỗ trợ annotation bạn dùng, biểu thức truyền null có thể bị báo lỗi compile-time hoặc warning. Nhưng nếu chỉ viết annotation tùy chỉnh và chạy **javac** thông thường, không có lời hứa rằng phép truyền null bị từ chối.
+**Hypothetical example:** if a project is configured with a nullness checker supporting the annotation you use, an expression passing null may produce a compile-time error or warning. Yet if you only write a custom annotation and run standard **javac**, there is no promise that passing null will be rejected.
 
-**Không đánh đồng “IDE gạch đỏ” với “JVM sẽ ném lỗi”.** IDE kiểm tra source theo cấu hình, còn JVM thực thi bytecode và những phép kiểm tra runtime thực tế được chương trình hoặc môi trường hỗ trợ.
+**Do not equate "IDE red underline" with "the JVM will throw an error".** The IDE inspects source per its settings, whereas the JVM executes bytecode and actual runtime checks supported by the program or environment.
 
-### Type annotation không nhất thiết xuất hiện ở runtime
+### Type annotations do not necessarily appear at runtime
 
-Một annotation có **RetentionPolicy.CLASS** có thể có ích cho công cụ xử lý class file hay static analysis, nhưng **getAnnotation(...)** thông qua reflection thông thường không trả nó như RUNTIME annotation. Vì vậy:
+An annotation with **RetentionPolicy.CLASS** can be useful for class-file tools or static analysis, yet **getAnnotation(...)** via ordinary reflection does not return it like a RUNTIME annotation. Therefore:
 
-- Muốn **static analysis**, chọn hệ annotation và quy trình build mà công cụ thực sự hỗ trợ.
-- Muốn **đọc qua reflection runtime**, cần retention RUNTIME và đúng API.
-- Muốn **cưỡng chế runtime**, cần thêm một **cơ chế kiểm tra** rõ ràng.
+- To get **static analysis**, choose an annotation system and build workflow genuinely supported by the tool.
+- To **read via runtime reflection**, you need RUNTIME retention and the right API.
+- To **enforce at runtime**, add an explicit **checking mechanism**.
 
-Ba mục tiêu đó có thể liên quan nhưng không phải cùng một hành động.
+Those three goals may relate, yet they are not the same action.
 
-## 10. Bean Validation và framework: annotation chỉ hoạt động khi được kích hoạt
+## 10. Bean Validation and Frameworks: Annotations Only Work When Activated
 
-Trong hệ sinh thái Java hiện đại, có thể gặp những annotation validation như **@NotNull**, **@Size**, **@Min** từ một API validation phù hợp. Tuy nhiên:
+In the modern Java ecosystem, you may encounter validation annotations like **@NotNull**, **@Size**, **@Min** from a matching validation API. However:
 
-- Các annotation đó **không phải cú pháp tự chạy của ngôn ngữ Java**.
-- Chúng thuộc **thư viện/hệ validation** tương ứng, không tự nằm trong mọi chương trình Java thuần chỉ vì javac hỗ trợ @interface.
-- Phải có **validation provider** và lời gọi validation hoặc một tích hợp framework thực sự kích hoạt validator, ví dụ ở biên request, bean hoặc method validation khi đã cấu hình.
-- Phải kiểm tra **version và namespace** đúng với framework hiện đang dùng; các dự án hiện đại có thể dùng namespace **jakarta.validation**. Không chép máy móc import của một phiên bản khác.
-- Nếu gọi một phương thức trực tiếp ngoài cơ chế interception/validation, đừng mặc nhiên cho rằng parameter constraints được kiểm tra.
+- Those annotations **are not self-executing Java language syntax**.
+- They belong to the corresponding **validation library/system**, not automatically to every plain Java program merely because `javac` supports `@interface`.
+- There must be a **validation provider** and a validation call or framework integration that actually triggers the validator, e.g., at request boundaries, beans, or method validation when configured.
+- Verify the **version and namespace** matching the framework currently used; modern projects may use the **jakarta.validation** namespace. Do not blindly copy imports from another version.
+- If calling a method directly outside an interception/validation mechanism, do not assume parameter constraints are checked.
 
-Ví dụ về mặt ý tưởng (không phải chương trình Java độc lập):
+Conceptual example (not a standalone Java program):
 
 ~~~java
-// Một mô hình dùng Jakarta Validation khi framework và provider
-// đã được cấu hình; import, dependency và lệnh kích hoạt cần có.
+// A pattern using Jakarta Validation when the framework and provider
+// are configured; imports, dependencies, and activation calls are required.
 class RegistrationInput {
     @jakarta.validation.constraints.NotNull
     String email;
 }
 ~~~
 
-Việc khai báo **@NotNull** trên field là metadata của một constraint. **Khi có validator được gọi hoặc framework kích hoạt**, provider mới đánh giá các constraint theo hợp đồng. Nếu bạn tự tạo đối tượng rồi gán email = null mà **không bao giờ kích hoạt validation**, Java không tự động chặn gán chỉ nhờ field có @NotNull.
+Declaring **@NotNull** on the field is constraint metadata. **When a validator is invoked or a framework triggers it**, the provider evaluates constraints per the contract. If you instantiate the object yourself and assign `email = null` while **never triggering validation**, Java does not automatically block the assignment just because the field has @NotNull.
 
-**Lưu ý không nhầm:** annotation dùng cho **validation framework** với một annotation **TYPE_USE** tùy chỉnh có thể có target, retention và semantics khác nhau. Dùng đúng annotation do công cụ mục tiêu hỗ trợ; không suy đoán tất cả đều có cùng cách diễn giải.
+**Do not confuse:** annotations used by a **validation framework** and a custom **TYPE_USE** annotation can have different targets, retentions, and semantics. Use the exact annotation supported by your target tool; do not assume all share the same interpretation.
 
-## 11. Kiểm tra đầu vào tại biên hệ thống vẫn là trách nhiệm riêng
+## 11. Validating Input at System Boundaries Remains a Separate Responsibility
 
-Ngay cả khi một dự án có static nullness checker, dữ liệu runtime vẫn có thể đến từ:
+Even when a project has a static nullness checker, runtime data can still arrive from:
 
-- Body HTTP/JSON của client.
-- Database hoặc external API.
+- HTTP/JSON request bodies from clients.
+- Databases or external APIs.
 - Reflection, serialization, deserialization.
-- Code bên thứ ba không tuân theo cùng hệ thống annotation.
-- Dữ liệu cũ có chất lượng thấp hoặc bị sai.
-- Bất kỳ đường vào nào không được static checker bao phủ đầy đủ.
+- Third-party code not following the same annotation system.
+- Legacy data of poor quality or corrupted state.
+- Any entry path not fully covered by the static checker.
 
-Ví dụ một method khai báo tham số @NonNullLike String, nhưng HTTP request lại có field null. Static checker phân tích source có thể không chứng minh được giá trị của payload bên ngoài. Thêm một annotation vào DTO cũng chưa tự khởi chạy validator.
+For example, a method declares parameter `@NonNullLike String`, yet an HTTP request sends a null field. A static checker analyzing source cannot prove the value of an external payload. Adding an annotation to a DTO does not launch a validator by itself either.
 
-**Khuyến nghị thực tế:** xây validation ở **boundary** nơi giá trị không tin cậy đi vào ứng dụng. Sau khi kiểm tra, truyền dữ liệu qua các API domain có invariant rõ ràng, dùng constructor/factory để bảo vệ tính hợp lệ của đối tượng.
+**Practical recommendation:** build validation at **boundaries** where untrusted values enter the application. Once validated, pass data through domain APIs with clear invariants, using constructors/factories to guard object validity.
 
-Chẳng hạn:
+For instance:
 
 ~~~java
 static String normalizeEmail(String email) {
@@ -541,23 +541,23 @@ static String normalizeEmail(String email) {
 }
 ~~~
 
-Đoạn này là phương thức minh họa, không nhằm kiểm tra email đầy đủ theo tiêu chuẩn địa chỉ thư điện tử. Nó chứng minh việc **kiểm tra null và chuỗi rỗng** được viết bằng code thực tế, độc lập với annotation.
+This snippet is an illustrative method, not intended to validate full email addresses per mail standards. It demonstrates that **checking null and empty strings** is written in real code, independent of annotations.
 
-Đừng xây chính sách bảo mật/validation chỉ dựa vào một annotation mà không kiểm tra xem môi trường runtime có thật sự thực thi nó hay không.
+Do not build security/validation policies solely on an annotation without verifying whether the runtime environment actually enforces it.
 
-## 12. Type annotation trên generic không kiểm tra tự động từng phần tử
+## 12. Type Annotations on Generics Do Not Automatically Validate Every Element
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.List<@NonNullLike String> names;
 ~~~
 
-Cú pháp này chú thích **kiểu phần tử generic**. Nó không làm cho mỗi lần gọi **names.add(null)** tự động kích hoạt một lệnh kiểm tra do JVM tạo ra. Java generics dùng **type erasure**, và annotation trên generic type argument không biến từng phần tử thành đối tượng có runtime tag non-null.
+This syntax annotates the **generic element type**. It does not cause every call to **names.add(null)** to trigger a JVM-generated check. Java generics use **type erasure**, and annotations on generic type arguments do not give each element a runtime non-null tag.
 
-Ngay cả với retention RUNTIME, reflection chỉ cho phép bạn **xem annotation trên thành phần kiểu khai báo**. Muốn kiểm tra nội dung danh sách, một validator phải duyệt phần tử theo quy tắc nó hỗ trợ.
+Even with RUNTIME retention, reflection only lets you **inspect annotations on the declared type component**. To validate list contents, a validator must iterate over elements per the rules it supports.
 
-Ví dụ code thủ công:
+Manual code example:
 
 ~~~java
 static void rejectNullElements(
@@ -571,74 +571,74 @@ static void rejectNullElements(
 }
 ~~~
 
-Đoạn này minh họa validation thực tế. Nó không đọc bất kỳ annotation nào: tác dụng đến từ vòng lặp và điều kiện if. Nếu muốn validation dựa trên **List<@NonNullLike T>**, validator cần vừa đọc metadata kiểu lồng nhau, vừa biết dữ liệu tương ứng ở runtime và chính sách xử lý.
+This snippet illustrates real validation. It reads no annotation at all: the effect comes from the loop and `if` check. If you want validation driven by **List<@NonNullLike T>**, a validator must both read nested type metadata and know the corresponding runtime data and handling policy.
 
-### Nested generic và các loại kiểu phức tạp
+### Nested generics and complex types
 
-Các trường hợp như:
+Cases like:
 
 ~~~java
 java.util.Map<String,
     java.util.List<@NonNullLike String>> registry;
 ~~~
 
-đặt annotation sâu trong generic type. Reflection có thể biểu diễn các cấu trúc kiểu parameterized qua **AnnotatedParameterizedType**, nhưng validator đúng phải xử lý nhiều mức, wildcard, mảng, generic type variables, cycle và null container. Không thể giả định một lệnh **field.getAnnotation(...)** là đủ để hiểu mọi annotation bên trong kiểu.
+place annotations deep inside a generic type. Reflection can represent parameterized type structures via **AnnotatedParameterizedType**, yet a proper validator must handle multiple levels, wildcards, arrays, generic type variables, cycles, and null containers. You cannot assume a single **field.getAnnotation(...)** call suffices to understand every annotation inside a type.
 
-**Type annotation là thông tin mô tả vị trí kiểu**, không phải một bộ máy duyệt object graph.
+**Type annotations are information describing type positions**, not an object-graph traversal engine.
 
-## 13. Annotation trên mảng: phân biệt array và element
+## 13. Annotations on Arrays: Distinguishing Array and Element
 
-Cú pháp annotation trên mảng có những vị trí dễ nhầm:
+Array annotation syntax has positions that are easy to confuse:
 
 ~~~java
 @NonNullLike String[] values;
 String @NonNullLike [] values2;
 ~~~
 
-Hai đoạn là minh họa và cần khai báo annotation TYPE_USE hợp lệ. Chúng có thể gắn annotation lên **thành phần kiểu** hoặc **mức mảng** khác nhau, tùy vị trí cú pháp. Với type annotation, vị trí viết annotation trên mảng là có ý nghĩa; đừng mặc nhiên hiểu “không null” gắn cùng một đối tượng trong mọi cách viết.
+Both snippets are illustrative and require a valid TYPE_USE annotation declaration. They can attach annotations to the **component type** or a different **array level**, depending on syntactic placement. With type annotations, where the annotation appears on an array is meaningful; do not assume "non-null" attaches to the same target in every syntax form.
 
-Đây là một lý do API reflection có các đối tượng **AnnotatedArrayType** để xem component type và annotation trên các mức của kiểu mảng.
+This is one reason the reflection API has **AnnotatedArrayType** objects to inspect the component type and annotations across array type levels.
 
-Dù chú thích ở mức nào, Java thuần **không tự phát sinh phép kiểm tra null** cho mảng hoặc phần tử mảng khi bạn khai báo annotation tùy chỉnh. Nếu muốn cả **mảng không null** lẫn **mọi phần tử không null**, hãy định nghĩa hợp đồng rõ và dùng static checker/runtime validator phù hợp.
+Regardless of which level is annotated, plain Java **does not automatically generate null checks** for arrays or array elements when you declare a custom annotation. If you want both a **non-null array** and **non-null elements**, define a clear contract and use an appropriate static checker/runtime validator.
 
-## 14. Phân biệt annotation trên declaration và trên type use khi dùng reflection
+## 14. Distinguishing Declaration vs. Type-Use Annotations in Reflection
 
-Giả sử một field có annotation trên **khai báo field** và annotation trên **kiểu của field**. Hai nơi đó khác nhau về ý nghĩa:
+Suppose a field has an annotation on the **field declaration** and an annotation on the **field's type**. Those two places differ in meaning:
 
-- **Field.getAnnotations()**: lấy annotation của phần tử khai báo (field declaration), theo quy tắc reflection và retention tương ứng.
-- **Field.getAnnotatedType()**: lấy AnnotatedType của **kiểu field**.
-- **Method.getAnnotatedReturnType()**: lấy annotation của **kiểu trả về**.
-- **Method.getAnnotatedParameterTypes()**: lấy các AnnotatedType của **kiểu tham số**.
-- **Executable.getAnnotatedExceptionTypes()**: truy cập các kiểu ngoại lệ được chú thích ở phần throws, khi phù hợp.
-- **AnnotatedParameterizedType.getAnnotatedActualTypeArguments()**: truy cập type arguments có annotation trong kiểu generic.
-- **AnnotatedArrayType.getAnnotatedGenericComponentType()**: truy cập kiểu thành phần mảng có annotation.
+- **Field.getAnnotations()**: retrieves annotations on the declaration element (field declaration), per reflection rules and corresponding retention.
+- **Field.getAnnotatedType()**: retrieves the AnnotatedType of the **field type**.
+- **Method.getAnnotatedReturnType()**: retrieves annotations on the **return type**.
+- **Method.getAnnotatedParameterTypes()**: retrieves AnnotatedTypes of **parameter types**.
+- **Executable.getAnnotatedExceptionTypes()**: accesses annotated exception types in throws clauses, where applicable.
+- **AnnotatedParameterizedType.getAnnotatedActualTypeArguments()**: accesses annotated type arguments in generic types.
+- **AnnotatedArrayType.getAnnotatedGenericComponentType()**: accesses the annotated array component type.
 
-Để tránh nhầm, hãy hỏi:
+To avoid confusion, ask:
 
-1. Annotation của **cái gì**? Phương thức, field, tham số khai báo, hay kiểu được dùng?
-2. Annotation có **retention** nào?
-3. API reflection bạn gọi có đọc đúng **vị trí metadata** không?
-4. Sau khi đọc được annotation, chương trình có thực sự gọi một **validator** không?
+1. Annotation of **what**? Method, field, declared parameter, or used type?
+2. What **retention** does the annotation have?
+3. Does the reflection API you call read the right **metadata location**?
+4. After reading the annotation, does the program actually invoke a **validator**?
 
-Câu trả lời cho (4) vẫn là **không**, trừ khi bạn đã viết hoặc cấu hình cơ chế đó.
+The answer to (4) remains **no**, unless you wrote or configured that mechanism.
 
-### Annotation không phải runtime subtype
+### Annotations are not runtime subtypes
 
-Nếu **@Safe String** là một type use, biểu thức kiểu @Safe String không trở thành một class riêng có thể phân biệt bằng **instanceof @Safe String** theo ý nghĩa dữ liệu non-null. Không có “runtime class SafeString” được sinh ra bởi một annotation tùy chỉnh. Type annotation cũng không làm **String.class** trở thành một Class khác.
+If **@Safe String** is a type use, the `@Safe String` type expression does not become a separate class distinguishable via **instanceof @Safe String** for non-null data semantics. No "runtime class SafeString" is generated by a custom annotation. Nor does a type annotation turn **String.class** into a different `Class`.
 
-## 15. Những gì javac vẫn có thể báo lỗi dù annotation không tự validation
+## 15. What javac Can Still Flag Even When Annotations Do Not Self-Validate
 
-Không nên nói rằng Java **bỏ qua hoàn toàn annotation**. Trình biên dịch vẫn kiểm tra **các quy tắc ngôn ngữ** dành cho annotation:
+Do not say Java **completely ignores annotations**. The compiler still checks **language rules** for annotations:
 
-- Annotation có được phép đặt tại vị trí đó theo **@Target** không?
-- Giá trị cho annotation element có đúng kiểu được cho phép không?
-- Một element bắt buộc có được cung cấp hay có giá trị mặc định không?
-- Có sử dụng annotation lặp lại đúng cách theo **@Repeatable** nếu áp dụng không?
-- Các quy tắc về khai báo annotation và các loại target có được tuân thủ không?
+- Is the annotation allowed at that position per **@Target**?
+- Do annotation element values match permitted types?
+- Is a required element supplied or given a default value?
+- Are repeated annotations used properly per **@Repeatable** if applicable?
+- Are rules for annotation declarations and target kinds obeyed?
 
-Ví dụ, nếu annotation chỉ khai báo **@Target(ElementType.METHOD)**, thì gắn nó lên một type argument trong List<...> là lỗi về **vị trí annotation**.
+For example, if an annotation declares only **@Target(ElementType.METHOD)**, placing it on a type argument in `List<...>` is an error regarding **annotation target/placement**.
 
-Nhưng javac chuẩn không tự hiểu rằng tên **@PositiveValue** có nghĩa số phải lớn hơn 0. Một annotation có thể định nghĩa:
+However, standard `javac` does not automatically know that the name **@PositiveValue** means a number must be greater than 0. An annotation can be defined:
 
 ~~~java
 @Target(ElementType.TYPE_USE)
@@ -646,11 +646,11 @@ Nhưng javac chuẩn không tự hiểu rằng tên **@PositiveValue** có nghĩ
 }
 ~~~
 
-Đây là đoạn khai báo minh họa. Nếu không có công cụ hoặc code xử lý, Java không tự chèn điều kiện **number > 0**. Có sự khác biệt giữa **kiểm tra hợp lệ của annotation** và **kiểm tra điều kiện nghiệp vụ do annotation diễn đạt**.
+This is an illustrative declaration snippet. Without tooling or processing code, Java does not insert a **number > 0** condition. There is a difference between **checking annotation validity** and **checking business conditions expressed by the annotation**.
 
-## 16. Runtime annotation không đồng nghĩa runtime contract
+## 16. Runtime Annotations Do Not Mean Runtime Contracts
 
-Hãy tưởng tượng API công khai:
+Imagine a public API:
 
 ~~~java
 static @NonNullLike String findUser(
@@ -659,36 +659,36 @@ static @NonNullLike String findUser(
 }
 ~~~
 
-Đây là **phương thức minh họa**. Dù annotation tên NonNullLike xuất hiện ở cả đầu vào và đầu ra, Java thuần vẫn cho phép thân trả null nếu không có checker hoặc ràng buộc khác buộc phát hiện.
+This is an **illustrative method**. Even though an annotation named NonNullLike appears on both input and output, plain Java still allows the body to return null unless a checker or another constraint forces detection.
 
-Nếu phần mềm giả định **findUser(...) chắc chắn trả String không-null**, có thể dẫn đến NullPointerException ở một nơi xa nguyên nhân ban đầu. Giải pháp bền vững là:
+If software assumes **findUser(...) definitely returns a non-null String**, it can cause a NullPointerException far from the original source. Sustainable solutions are:
 
-- Tại nơi implement, bảo đảm invariant bằng code hoặc static checker được cấu hình.
-- Tại boundary, kiểm tra dữ liệu không đáng tin.
-- Nếu không có user là kết quả bình thường, dùng **Optional<String>** hoặc một kiểu kết quả biểu diễn sự vắng mặt hợp lý.
-- Không dùng annotation để che giấu một giá trị return vốn có thể null.
+- At implementation sites, guarantee invariants via code or a configured static checker.
+- At boundaries, validate untrusted data.
+- If missing user is a normal outcome, use **Optional<String>** or a result type representing absence cleanly.
+- Do not use annotations to mask a return value that can actually be null.
 
-**Một API chỉ an toàn bằng những bảo đảm thực sự có hiệu lực.** Annotation giúp truyền đạt hợp đồng và tích hợp công cụ, nhưng không thay thế cơ chế thực thi hợp đồng.
+**An API is only as safe as the guarantees actually in force.** Annotations help communicate contracts and integrate tooling, yet do not replace contract-enforcement mechanisms.
 
-## 17. Thiết kế một hệ thống dựa vào type annotation đúng trách nhiệm
+## 17. Designing a System Around Type Annotations with Proper Responsibilities
 
-Một thiết kế tốt có thể chia việc thành các tầng:
+A good design can split work into layers:
 
-| Tầng | Vai trò | Công cụ/cách tiếp cận |
+| Layer | Role | Tooling / approach |
 | --- | --- | --- |
-| **Khai báo hợp đồng** | Mô tả kỳ vọng của kiểu/phương thức | Type annotation nhất quán, JavaDoc, kiểu trả về phù hợp |
-| **Phân tích source** | Phát hiện một số sai phạm trước khi chạy | IDE/static analyzer/compiler plugin được cấu hình |
-| **Kiểm tra boundary** | Xác nhận dữ liệu thực tế đến từ bên ngoài | Validation framework hoặc code rõ ràng |
-| **Kiểm tra invariant** | Không cho đối tượng rơi vào trạng thái sai | Constructor/factory và method guard |
-| **Quan sát lỗi** | Thông báo lỗi, log, metric, test | Exception và báo cáo có ngữ cảnh |
+| **Contract declaration** | Describe type/method expectations | Consistent type annotations, JavaDoc, appropriate return types |
+| **Source analysis** | Catch certain violations before running | Configured IDE/static analyzer/compiler plugin |
+| **Boundary checking** | Verify actual external incoming data | Validation framework or explicit code |
+| **Invariant checking** | Prevent objects from entering invalid state | Constructors/factories and method guards |
+| **Failure observability** | Error reporting, logs, metrics, tests | Contextual exceptions and reports |
 
-Đừng để cùng một quy tắc được kiểm tra ngẫu nhiên ở vài đường code nhưng bỏ sót những đường khác. Ví dụ nếu **@Required** trên tham số chỉ được kiểm tra khi gọi qua một proxy/framework, lời gọi trực tiếp hoặc việc tạo đối tượng thủ công có thể không đi qua cơ chế đó.
+Do not let the same rule be checked sporadically on some code paths while bypassed on others. For instance, if **@Required** on a parameter is only checked when invoked through a proxy/framework, direct calls or manual object instantiation might skip that mechanism.
 
-Hãy viết test cho **đường gọi thật** của ứng dụng, không chỉ một test chứng minh reflection đọc thấy annotation.
+Write tests for the application's **real call paths**, not just a test proving reflection can read the annotation.
 
-### Kiểm tra không-null trong constructor
+### Checking non-null in constructors
 
-Đối với một đối tượng phải luôn có tên:
+For an object that must always have a name:
 
 ~~~java
 final class User {
@@ -705,49 +705,49 @@ final class User {
 }
 ~~~
 
-Đây là đoạn class minh họa. Invariant được bảo vệ ở constructor; nó không lệ thuộc vào lời gọi qua framework hay việc người tạo đối tượng có nhớ kích hoạt validator hay không.
+This is an illustrative class snippet. The invariant is protected in the constructor; it does not rely on calls passing through a framework or whether the caller remembered to trigger a validator.
 
-Nếu đặt thêm một annotation TYPE_USE nhằm phục vụ static checker, annotation đó có thể tăng độ rõ của hợp đồng, nhưng **requireNonNull** vẫn là code trực tiếp thực thi việc chặn null ở runtime.
+Adding a TYPE_USE annotation to support a static checker can make the contract clearer, while **requireNonNull** remains the code directly enforcing null rejection at runtime.
 
-## 18. Sai lầm phổ biến và cách sửa
+## 18. Common Mistakes and Fixes
 
-| Nhận định hoặc thao tác sai | Vì sao sai | Cách làm đúng |
+| Wrong claim or action | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| “Đã ghi @NonNull nên null tự bị cấm” | Java thuần không hiểu tự động annotation tùy chỉnh | Dùng checker/validator được cấu hình hoặc code kiểm tra |
-| “@Retention(RUNTIME) nghĩa là được validate runtime” | Retention chỉ quy định giữ metadata | Viết/kích hoạt validator riêng |
-| “Reflection sẽ tự thực thi constraint” | Reflection chỉ truy xuất metadata | Phải xử lý annotation và dữ liệu bằng code |
-| “@Target(TYPE_USE) sẽ kiểm tra mọi phần tử List” | TYPE_USE là vị trí gắn chú thích, không phải loop kiểm tra | Validator phải duyệt phần tử nếu cần |
-| “@Target(PARAMETER) và TYPE_USE luôn đọc giống nhau” | Khai báo tham số và kiểu tham số là vị trí khác nhau | Chọn đúng API reflection |
-| “CLASS retention vẫn luôn đọc được bằng getAnnotation ở runtime” | Reflection thường cần RUNTIME retention | Chọn RUNTIME khi cần truy cập reflection |
-| “Annotation ở generic tạo runtime class mới” | Generics/type annotation không sinh subtype riêng như vậy | Hiểu type erasure và metadata |
-| “Có validation dependency thì mọi method call sẽ validate” | Framework phải có đường kích hoạt thực tế | Xác minh provider, interception, configuration |
-| “Tất cả annotation @NotNull đều giống nhau” | Khác package, target, retention, checker và semantics | Theo tài liệu công cụ đang dùng |
-| “Checker compile-time thay thế validation input” | Dữ liệu ngoài có thể không được checker chứng minh | Vẫn kiểm tra ở boundary |
-| “Không cần test null vì field đã annotated” | Annotation không tự ngăn giá trị sai | Test constructor, method và đường vào dữ liệu |
-| “Gắn annotation lên mảng ở đâu cũng như nhau” | Vị trí có thể chú thích cấp mảng hoặc phần tử | Đọc đúng cú pháp và AnnotatedArrayType |
-| “Có annotation là JVM sẽ ném exception đẹp” | Không có exception mặc định cho ràng buộc tùy chỉnh | Chọn chính sách lỗi cụ thể và nhất quán |
-| “Chỉ cần đặt tên annotation là Positive/Valid” | Tên không tạo logic tự động | Dùng công cụ hiểu annotation hoặc kiểm tra thủ công |
+| "Since @NonNull is written, null is blocked automatically" | Plain Java does not auto-interpret custom annotations | Use a configured checker/validator or checking code |
+| "@Retention(RUNTIME) means runtime-validated" | Retention only governs keeping metadata | Write/activate a separate validator |
+| "Reflection will enforce the constraint automatically" | Reflection only retrieves metadata | Process annotations and data in code |
+| "@Target(TYPE_USE) checks every List element" | TYPE_USE is an annotation placement, not a checking loop | Validator must iterate elements if needed |
+| "@Target(PARAMETER) and TYPE_USE always read identically" | Parameter declaration and parameter type are different positions | Choose the right reflection API |
+| "CLASS retention is always readable via runtime getAnnotation" | Reflection normally requires RUNTIME retention | Choose RUNTIME when reflection access is needed |
+| "Annotations on generics create new runtime classes" | Generics/type annotations do not generate separate subtypes like that | Understand type erasure and metadata |
+| "Having a validation dependency makes every method call validate" | Frameworks require an actual activation path | Verify provider, interception, and configuration |
+| "All @NotNull annotations are identical" | They differ in package, target, retention, checker, and semantics | Follow the documentation of the tool in use |
+| "Compile-time checkers replace input validation" | External data may not be statically provable by the checker | Continue checking at boundaries |
+| "No need for null tests because the field is annotated" | Annotations do not prevent invalid values on their own | Test constructors, methods, and data entry paths |
+| "Placing an annotation anywhere on an array is identical" | Placement may annotate array level or element | Read syntax carefully and use AnnotatedArrayType |
+| "Having an annotation makes the JVM throw nice exceptions" | There is no default exception for custom constraints | Choose a concrete, consistent error policy |
+| "Just naming an annotation Positive/Valid is enough" | Names do not create automatic logic | Use tooling that understands the annotation or manual checks |
 
-## 19. Quy trình kiểm tra khi thấy một type annotation lạ
+## 19. Inspection Workflow When Encountering an Unfamiliar Type Annotation
 
-Khi đọc dự án có các annotation như **@NonNull**, **@Nullable**, **@ReadOnly** hay một tên nội bộ, hãy điều tra theo thứ tự:
+When reading a project containing annotations such as **@NonNull**, **@Nullable**, **@ReadOnly**, or an internal name, investigate in order:
 
-1. **Xem import và định nghĩa annotation.** Nó đến từ thư viện nào, package nào, có @Target gì?
-2. **Xem retention.** SOURCE, CLASS hay RUNTIME? Ai có thể đọc?
-3. **Tìm nơi tiêu thụ annotation.** Static checker, processor, IDE plugin, reflection validator hay framework nào?
-4. **Xem cấu hình build/runtime.** Dependency có đủ chưa, plugin có thực chạy không, validator có được kích hoạt không?
-5. **Phân biệt đường gọi.** Gọi trực tiếp khác gì gọi qua proxy/framework/validation endpoint?
-6. **Xem hành vi khi vi phạm.** Warning, compilation failure, exception, validation result hay không có gì?
-7. **Viết test nhỏ cho ràng buộc quan trọng.** Truyền null, danh sách chứa null, dữ liệu thiếu field hoặc giá trị sai rồi quan sát đúng đường vào.
-8. **Không kết luận từ mỗi cái tên annotation.** Chỉ tin vào hợp đồng có tài liệu, cấu hình và bằng chứng thực thi.
+1. **Check imports and annotation definition.** Which library and package does it come from, and what @Target does it have?
+2. **Check retention.** SOURCE, CLASS, or RUNTIME? Who can read it?
+3. **Locate the annotation consumer.** Which static checker, processor, IDE plugin, reflection validator, or framework uses it?
+4. **Check build/runtime configuration.** Are dependencies complete, does the plugin actually run, is the validator activated?
+5. **Distinguish call paths.** How does a direct call differ from a call through a proxy/framework/validation endpoint?
+6. **Check violation behavior.** Warning, compilation failure, exception, validation result, or nothing at all?
+7. **Write a small test for critical constraints.** Pass null, a list containing null, missing fields, or invalid values and observe the real entry path.
+8. **Never draw conclusions from the annotation name alone.** Trust only documented contracts, configuration, and execution evidence.
 
-Những câu hỏi này giúp tránh cả hai cực đoan: **tin annotation tự có phép màu**, hoặc **cho rằng annotation vô dụng**. Annotation có giá trị thực khi đúng công cụ biết cách tiêu thụ nó.
+These questions help avoid both extremes: **believing annotations have magic powers**, or **thinking annotations are useless**. Annotations deliver real value when the right tooling knows how to consume them.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài 1: Annotation cấm null chưa?
+### Exercise 1: Does the annotation forbid null yet?
 
-Có:
+Given:
 
 ~~~java
 @Target(ElementType.TYPE_USE)
@@ -760,68 +760,68 @@ static String echo(@Required String text) {
 }
 ~~~
 
-Đây là hai khai báo minh họa. Nếu gọi **echo(null)** mà không có checker/validator, có tự ném lỗi không?
+These are two illustrative declarations. If calling **echo(null)** without a checker/validator, does it throw an error automatically?
 
-**Đáp án:** không. Annotation chỉ là metadata. echo trả lại null. Nếu muốn chặn null runtime, gọi **Objects.requireNonNull(text, "...")** hoặc dùng một cơ chế validation được kích hoạt.
+**Answer:** no. The annotation is only metadata. echo returns null. To block null at runtime, call **Objects.requireNonNull(text, "...")** or use an activated validation mechanism.
 
-### Bài 2: RUNTIME retention nghĩa là gì?
+### Exercise 2: What does RUNTIME retention mean?
 
-Nếu annotation khai báo **@Retention(RetentionPolicy.RUNTIME)**, điều gì được bảo đảm?
+If an annotation declares **@Retention(RetentionPolicy.RUNTIME)**, what is guaranteed?
 
-**Đáp án:** metadata annotation có thể được giữ để truy xuất qua reflection theo quy tắc và vị trí hỗ trợ. Không bảo đảm annotation có logic kiểm tra dữ liệu hoặc được một framework tự thực thi.
+**Answer:** annotation metadata can be kept for retrieval via reflection under supported rules and positions. It does not guarantee the annotation carries data-checking logic or is automatically enforced by a framework.
 
-### Bài 3: Đọc annotation ở kiểu phần tử generic
+### Exercise 3: Reading annotations on generic element types
 
-Nếu field khai báo **List<@Label String>**, tại sao chỉ gọi **field.getAnnotations()** có thể không thấy annotation đó?
+If a field is declared **List<@Label String>**, why might calling **field.getAnnotations()** alone miss that annotation?
 
-**Đáp án:** annotation gắn lên **kiểu argument String**, không phải bản thân khai báo field. Có thể cần **field.getAnnotatedType()**, cast sang **AnnotatedParameterizedType**, rồi xem type arguments.
+**Answer:** the annotation attaches to the **argument type String**, not the field declaration itself. You may need **field.getAnnotatedType()**, cast to **AnnotatedParameterizedType**, and inspect type arguments.
 
-### Bài 4: Biến mất khi chạy
+### Exercise 4: Disappearing at runtime
 
-Một annotation có retention **CLASS**. Người viết muốn dùng **Field.getAnnotatedType()...getAnnotation(...)** để đọc nó ở runtime thông thường. Có vấn đề gì?
+An annotation has **CLASS** retention. A developer tries to use **Field.getAnnotatedType()...getAnnotation(...)** to read it in standard runtime code. What is the issue?
 
-**Đáp án:** CLASS retention không bảo đảm khả năng đọc qua reflection runtime tiêu chuẩn. Nếu runtime reflection là mục tiêu, cần retention RUNTIME. Dù đọc được, vẫn phải tự viết/kích hoạt validator.
+**Answer:** CLASS retention does not guarantee readability via standard runtime reflection. If runtime reflection is the goal, RUNTIME retention is needed. Even when readable, you still must write/activate a validator.
 
-### Bài 5: List chứa null
+### Exercise 5: List containing null
 
-Một List<@Required String> chứa các phần tử ["A", null]. Việc ghi @Required lên type argument tự biến **list.add(null)** thành IllegalArgumentException không?
+A `List<@Required String>` contains elements `["A", null]`. Does writing `@Required` on the type argument turn **list.add(null)** into an IllegalArgumentException?
 
-**Đáp án:** không. Phải có checker/validator được cấu hình hoặc một code path kiểm tra phần tử.
+**Answer:** no. There must be a configured checker/validator or a code path checking elements.
 
-### Bài 6: Phân biệt static và runtime
+### Exercise 6: Distinguishing static and runtime
 
-Một IDE gạch đỏ khi bạn gán null cho tham số annotated. Có thể kết luận JVM cũng chặn null khi nhận dữ liệu JSON từ client không?
+An IDE shows a red underline when you pass null to an annotated parameter. Can you conclude the JVM will also block null when receiving JSON data from a client?
 
-**Đáp án:** không. IDE hoặc static checker có thể dựa trên phân tích source, còn JSON là dữ liệu runtime. Cần kiểm tra tại boundary hoặc một đường validation được kích hoạt.
+**Answer:** no. An IDE or static checker may rely on source analysis, whereas JSON is runtime data. Validation is needed at boundaries or through an activated validation path.
 
-### Bài 7: Kiểm tra invariant
+### Exercise 7: Checking invariants
 
-Một class User không bao giờ được có name null. Chỉ viết **@Required String name;** hay dùng constructor có **Objects.requireNonNull(name)** đáng tin hơn cho enforcement runtime?
+A User class must never have a null name. Is merely writing **@Required String name;** or using a constructor with **Objects.requireNonNull(name)** more reliable for runtime enforcement?
 
-**Đáp án:** constructor kiểm tra null trực tiếp. Annotation có thể bổ trợ cho tài liệu/static analysis, nhưng không thay thế guard của constructor nếu yêu cầu không-null là invariant cần bảo vệ khi chạy.
+**Answer:** the constructor checking null directly. Annotations can assist documentation/static analysis, yet do not replace constructor guards when non-nullness is an invariant to protect at runtime.
 
-### Bài 8: Framework validation
+### Exercise 8: Framework validation
 
-Bạn thêm một dependency chứa @NotNull và đánh dấu field; sau đó tự tạo object, gán null nhưng không gọi validator. Java có luôn ném lỗi không?
+You add a dependency containing @NotNull and mark a field; then you instantiate the object yourself and assign null without calling a validator. Does Java always throw an error?
 
-**Đáp án:** không. Cần provider và một bước validation hoặc tích hợp framework được cấu hình để kiểm tra đường dữ liệu đó. Tên annotation và dependency riêng lẻ không tự tạo execution path.
+**Answer:** no. You need a provider and a validation step or configured framework integration checking that data path. An annotation name and dependency alone do not create an execution path.
 
-### Bài 9: Annotation trên kiểu trả về
+### Exercise 9: Annotation on return type
 
-Một phương thức trả **@Required String** nhưng trong thân viết **return null;**. Nếu không có checker hay validation, javac chuẩn có mặc định cấm không?
+A method returns **@Required String**, yet inside its body writes **return null;**. Without a checker or validation, does standard `javac` forbid this by default?
 
-**Đáp án:** không theo ý nghĩa Required tùy chỉnh. Javac vẫn kiểm tra target/cú pháp annotation hợp lệ; việc hiểu “Required = không được null” cần công cụ hoặc code riêng.
+**Answer:** not under a custom Required meaning. Javac still checks valid annotation target/syntax; interpreting "Required = non-null" requires separate tooling or code.
 
-### Bài 10: Xác định cơ chế thực thi
+### Exercise 10: Identifying enforcement mechanisms
 
-Một nhóm muốn dùng annotation để bảo đảm toàn bộ API không nhận null. Họ nên làm những bước nào?
+A team wants to use annotations to ensure their entire API never accepts null. What steps should they take?
 
-**Đáp án:** chọn annotation và semantics thống nhất; xác định static checker hay runtime validator; cấu hình nó thật trong build/runtime; bảo vệ các boundary; thêm test các đường gọi thực; và tài liệu hóa hành vi lỗi. Chỉ thêm annotation lên chữ ký không đủ.
+**Answer:** pick consistent annotations and semantics; decide between static checker or runtime validator; configure it genuinely in build/runtime; protect boundaries; add tests on real call paths; and document error behavior. Merely adding annotations to signatures is not enough.
 
-## Tổng kết
+## Summary
 
-**Type annotation là metadata gắn lên vị trí sử dụng kiểu dữ liệu.** Java 8 mở rộng khả năng viết annotation lên generic type arguments, array components, return types và nhiều vị trí khác. **@Target** cho biết được phép đặt ở đâu; **@Retention** cho biết annotation được giữ đến giai đoạn nào; **reflection** cho phép đọc metadata phù hợp ở runtime.
+**Type annotations are metadata attached to positions where data types are used.** Java 8 expanded the ability to write annotations on generic type arguments, array components, return types, and many other positions. **@Target** specifies where they may be placed; **@Retention** specifies how long annotations are kept; **reflection** allows reading matching metadata at runtime.
 
-Nhưng **annotation không tự tạo kiểm tra runtime**. Không có bước cưỡng chế nào được JVM tạo ra chỉ vì một annotation tùy chỉnh có tên Required, NonNull hoặc Positive. Enforcement đến từ **mã kiểm tra được viết rõ**, **framework được kích hoạt** hoặc **static checker được cấu hình**, với phạm vi và giới hạn tương ứng.
+However, **annotations do not automatically create runtime checks**. No enforcement step is generated by the JVM simply because a custom annotation is named Required, NonNull, or Positive. Enforcement comes from **explicitly written checking code**, **an activated framework**, or **a configured static checker**, each with its own scope and limits.
 
-Khi gặp một annotation, luôn hỏi: **“Nó được gắn ở đâu, được lưu đến lúc nào, ai đọc nó, và chính xác ai thực thi quy tắc?”** Trả lời đủ bốn câu đó giúp sử dụng type annotation an toàn, tránh kỳ vọng sai và xây dựng ứng dụng Java hiện đại có hợp đồng dữ liệu thực sự được bảo vệ.
+Whenever encountering an annotation, always ask: **"Where is it attached, until when is it stored, who reads it, and who exactly enforces the rule?"** Answering all four questions helps use type annotations safely, avoid false expectations, and build modern Java applications with genuinely protected data contracts.

@@ -1,41 +1,41 @@
-# Đo thời gian khởi động và bộ nhớ khi có nhiều tiến trình với AppCDS
+# Measuring Startup Time and Memory Across Multiple Processes with AppCDS
 
-> **Java 10 — Vận hành AppCDS.** AppCDS (Application Class-Data Sharing), được giới thiệu bằng **JEP 310 trong Java 10**, có thể giúp ứng dụng Java khởi động nhanh hơn và chia sẻ một phần metadata lớp giữa **nhiều tiến trình JVM** cùng dùng archive tương thích. Muốn đánh giá hiệu quả, cần đo **từ lúc tạo tiến trình tới READY**, **thời điểm cả nhóm tiến trình sẵn sàng** và **bộ nhớ thực sự sử dụng của nhóm**, không chỉ xem một JVM hoặc cộng chỉ số RSS một cách máy móc. Bài hướng dẫn quy trình có đối chứng, các công cụ đang dùng trên JDK hiện đại, ví dụ Java tính toán đã kiểm thử và một harness Linux thu thập số đo thực. Nội dung không dựa vào tùy chọn, chính sách cấp phép hay hành vi legacy chỉ đúng với JDK 10 cũ.
+> **Java 10 — AppCDS Operations.** AppCDS (Application Class-Data Sharing), introduced by **JEP 310 in Java 10**, can help Java applications start up faster and share part of class metadata across **multiple JVM processes** using a compatible archive. To evaluate effectiveness, measure **from process spawn to READY**, **when the entire process group is ready**, and the **group's actual memory footprint**, rather than inspecting a single JVM or summing RSS mechanically. This lesson covers a controlled procedure, tools active on modern JDKs, a tested computational Java example, and a Linux harness collecting real measurements. Content does not rely on options, licensing policies, or legacy behaviors specific only to old JDK 10.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **CDS mặc định**, **application archive của AppCDS** và trạng thái tắt CDS bằng `-Xshare:off`.
-2. Giải thích vì sao nhiều JVM cùng memory-map một archive có thể tiết kiệm physical memory mà tổng **RSS của các tiến trình** không giảm tương ứng.
-3. Định nghĩa chính xác **per-process startup**, **group readiness** và điểm lấy mẫu bộ nhớ khi N JVM cùng khởi động.
-4. Đọc đúng các chỉ số Linux `Rss`, `Pss`, `Private_Clean`, `Private_Dirty` trong `/proc/<PID>/smaps_rollup`; hiểu giới hạn của từng chỉ số.
-5. Tổ chức baseline công bằng: **CDS mặc định** so với **CDS + archive ứng dụng** trên cùng bản JDK, ứng dụng, heap, GC, CPU quota và số lượng JVM.
-6. Tạo một dynamic archive bằng `-XX:ArchiveClassesAtExit`, nạp bằng `-XX:SharedArchiveFile` và xác minh bằng `-Xlog:cds=info` trên HotSpot được hỗ trợ.
-7. Thu thập startup bằng **đồng hồ monotonic từ ngoài JVM**, không nhầm thời gian bắt đầu `main` với thời điểm spawn tiến trình.
-8. Phân biệt đo startup **từng JVM**, đo **N JVM khởi động đồng thời** và đo **N JVM khởi động tuần tự**.
-9. Biết khi nào dùng `jcmd VM.native_memory` để chẩn đoán, và vì sao Native Memory Tracking (NMT) **không thay thế PSS/RSS từ OS**.
-10. Trình bày median, p95, độ biến thiên, tổng PSS và các giới hạn về file cache/cgroup/permissions thay vì kết luận từ một lần đo.
-11. Chạy Java lab độc lập với **22 dòng stdout xác định** và dùng harness thực nghiệm không có output cố định trên Linux.
-12. Kết luận rõ lợi ích **startup/footprint** mà không tự khẳng định AppCDS làm tăng steady-state throughput.
+1. Distinguish **default CDS**, **AppCDS application archive**, and CDS disabled via `-Xshare:off`.
+2. Explain why multiple JVMs memory-mapping an archive can save physical memory even when summed **process RSS** does not drop proportionally.
+3. Define **per-process startup**, **group readiness**, and memory sampling points precisely when N JVMs launch together.
+4. Read Linux `Rss`, `Pss`, `Private_Clean`, and `Private_Dirty` in `/proc/<PID>/smaps_rollup` accurately and understand each metric's limits.
+5. Structure a fair baseline: **default CDS** vs. **CDS + application archive** on identical JDK, application, heap, GC, CPU quota, and JVM count.
+6. Create a dynamic archive with `-XX:ArchiveClassesAtExit`, load it with `-XX:SharedArchiveFile`, and verify with `-Xlog:cds=info` on supported HotSpot.
+7. Capture startup with an **external monotonic clock outside the JVM**, without confusing `main` start time with process spawn time.
+8. Distinguish measuring **per-JVM** startup, **N JVMs starting concurrently**, and **N JVMs starting sequentially**.
+9. Know when to use `jcmd VM.native_memory` for diagnostics, and why Native Memory Tracking (NMT) **does not replace OS PSS/RSS**.
+10. Report medians, p95, variance, aggregate PSS, and file cache/cgroup/permission caveats instead of concluding from a single run.
+11. Run the standalone Java lab with **22 deterministic stdout lines** and use the Linux empirical harness with machine-dependent output.
+12. State **startup/footprint** gains clearly without claiming AppCDS increases steady-state throughput.
 
-## 2. Cơ chế AppCDS và điều kiện chia sẻ giữa các JVM
+## 2. How AppCDS Shares Data Across JVMs
 
-### 2.1. Archive class metadata là gì?
+### 2.1. What Is Class Metadata Archiving?
 
-**Class Data Sharing (CDS)** cho phép HotSpot tạo/sử dụng một archive chứa dữ liệu liên quan tới những lớp Java. JVM có thể **memory-map** các vùng dữ liệu phù hợp từ archive, thay vì lặp lại toàn bộ công việc đọc/xử lý metadata của những lớp đó. Các trang chỉ đọc được ánh xạ từ cùng một archive tương thích có thể được **nhiều tiến trình cùng chia sẻ** theo cơ chế quản lý bộ nhớ của OS.
+**Class Data Sharing (CDS)** lets HotSpot create/use an archive holding data for Java classes. The JVM can **memory-map** eligible data regions from the archive instead of repeating all class reading and metadata processing. Read-only pages mapped from the same compatible archive can be **shared across multiple processes** via OS memory management.
 
-**AppCDS** mở rộng phạm vi tới các lớp ứng dụng được archive. Động cơ chính trong **JEP 310**:
-- giảm một phần công việc tải/xử lý class ở lúc khởi động;
-- giảm footprint khi nhiều JVM chạy cùng tập class;
-- có hiệu quả đặc biệt khi các tiến trình dùng chung archive và lớp được thực sự nạp từ archive.
+**AppCDS** expands scope to archived application classes. Key motivations in **JEP 310**:
+- reduce part of class loading/processing work at startup;
+- lower memory footprint when multiple JVMs run the same class set;
+- especially effective when processes share the archive and classes genuinely load from it.
 
-**Đây không phải:** snapshot heap, backup database, bản biên dịch native của toàn bộ ứng dụng, cơ chế tự chia sẻ object heap giữa các JVM hoặc bảo đảm sẵn sàng phục vụ tức thì.
+**This is not:** a heap snapshot, a database backup, native compilation of the whole app, automatic sharing of heap objects across JVMs, or a guarantee of instant readiness.
 
-### 2.2. Một archive chung không biến nhiều JVM thành một JVM
+### 2.2. One Shared Archive Does Not Turn Multiple JVMs into One JVM
 
 ```text
-                        app.jsa (archive phù hợp)
+                        app.jsa (compatible archive)
                                  |
              +-------------------+-------------------+
              |                   |                   |
@@ -46,38 +46,38 @@ Sau bài này, người học có thể:
        code cache          code cache          code cache
        app objects         app objects         app objects
 
-           Các trang metadata phù hợp có thể dùng chung
-           Heap, thread stack, kết nối và phần lớn runtime
-           state vẫn tách biệt theo tiến trình.
+           Eligible metadata pages can be shared
+           Heap, thread stacks, connections, and most runtime
+           state remain isolated per process.
 ```
 
-Nếu có bốn JVM với mỗi JVM dùng 500 MiB heap thì AppCDS không tự biến bốn heap ấy thành một heap 500 MiB. Lợi ích bộ nhớ chủ yếu đến từ metadata lớp/shared mappings phù hợp, trong khi các vùng private vẫn cần thiết cho mỗi tiến trình.
+If four JVMs each use a 500 MiB heap, AppCDS does not collapse those four heaps into one 500 MiB heap. Memory savings come mainly from eligible class metadata/shared mappings, while private regions remain required per process.
 
-### 2.3. Default CDS đã bật trong nhiều JDK hiện đại
+### 2.3. Default CDS Is Already Enabled in Many Modern JDKs
 
-Theo tài liệu **Oracle JDK 25**, bản phân phối Oracle JDK từ JDK 12 có một **default CDS archive** được đóng gói; JVM có thể dùng archive mặc định ở điều kiện tương thích và `-Xshare:off` sẽ tắt CDS.
+Per **Oracle JDK 25** docs, Oracle JDK distributions since JDK 12 bundle a **default CDS archive**; the JVM can use the default archive when compatible, and `-Xshare:off` disables CDS.
 
-Để đo **lợi ích bổ sung của AppCDS** cần so sánh:
+To measure the **incremental benefit of AppCDS**, compare:
 
-| Nhóm | Cách chạy | Ý nghĩa |
+| Group | How to Run | Meaning |
 | --- | --- | --- |
-| **A — Baseline** | Chạy ứng dụng bình thường với CDS mặc định | Trạng thái sản phẩm đang sử dụng |
-| **B — Candidate** | Cùng JDK, cùng ứng dụng và flags, nhưng thêm archive ứng dụng | Chênh lệch có thể quy cho AppCDS khi kiểm soát nhiễu |
-| **C — Diagnostic** | `-Xshare:off` | Tắt **cả CDS** để chẩn đoán tổng ảnh hưởng của chia sẻ lớp; **không phải baseline tương đương A** |
+| **A — Baseline** | Run application normally with default CDS | Current production state |
+| **B — Candidate** | Same JDK, application, and flags, adding application archive | Difference attributable to AppCDS when noise is controlled |
+| **C — Diagnostic** | `-Xshare:off` | Disables **all CDS** to inspect total class-sharing impact; **not equivalent to baseline A** |
 
-Không nên so **C với B** rồi tuyên bố toàn bộ chênh lệch là phần lợi ích riêng của archive ứng dụng. Cấu hình B có thể còn hưởng CDS cho các lớp nền tảng, vốn đã có ở baseline A.
+Do not compare **C against B** and claim the entire gap as the standalone benefit of the application archive. Configuration B also benefits from CDS for platform classes, already present in baseline A.
 
-## 3. Đo chính xác “khởi động nhanh hơn” nghĩa là gì?
+## 3. Defining "Faster Startup" Precisely
 
-### 3.1. Ba mốc thời gian khác nhau
+### 3.1. Three Distinct Timestamps
 
-Một phép đo hữu ích cần định nghĩa:
+A sound measurement defines:
 
-- **`t_launch`:** thời điểm bộ đo bắt đầu yêu cầu OS spawn tiến trình Java, ghi bằng đồng hồ monotonic của **harness ngoài JVM**.
-- **`t_ready_i`:** thời điểm JVM thứ i được xác nhận đủ điều kiện phục vụ bằng readiness marker/probe.
-- **`t_all_ready`:** thời điểm **JVM cuối cùng** trong nhóm được xác nhận READY.
+- **`t_launch`:** when the harness instructs the OS to spawn the Java process, recorded via an **external monotonic clock outside the JVM**.
+- **`t_ready_i`:** when the i-th JVM is confirmed ready to serve via a readiness marker/probe.
+- **`t_all_ready`:** when the **last JVM** in the group is confirmed READY.
 
-Đặt:
+Let:
 
 \[
 T_i = t_{\mathrm{ready},i}-t_{\mathrm{launch},i}
@@ -88,115 +88,115 @@ T_{\mathrm{group}} =
 \max_i(t_{\mathrm{ready},i})-\min_i(t_{\mathrm{launch},i})
 \]
 
-`T_i` là **thời gian khởi động của tiến trình i**. `T_group` là **thời gian từ lần spawn đầu tới khi toàn nhóm sẵn sàng**, hữu ích khi tăng scale từ 0 lên N replica.
+`T_i` is **startup time of process i**. `T_group` is **time from first spawn until the whole group is ready**, useful when scaling from 0 to N replicas.
 
-**Không được gộp hai số này:** nhóm bốn JVM có thể có median startup nhanh nhưng một JVM rất chậm khiến `T_group` vẫn lớn. Ngược lại, nếu spawn lần lượt, `T_group` còn chứa khoảng trễ do chính chương trình khởi tạo các tiến trình.
+**Do not conflate these two metrics:** a group of four JVMs can have a fast median startup while one slow JVM keeps `T_group` high. Conversely, if spawned sequentially, `T_group` includes the harness's own inter-process spawn intervals.
 
-### 3.2. READY phải phản ánh hợp đồng ứng dụng
+### 3.2. READY Must Reflect the Application Contract
 
-Với HTTP microservice, READY có thể là:
-- socket đã mở;
-- health/readiness endpoint trả thành công;
-- dependency thiết yếu như database/cache sẵn sàng;
-- một request nghiệp vụ tối thiểu được phục vụ thành công.
+For an HTTP microservice, READY may mean:
+- socket listening;
+- health/readiness endpoint succeeding;
+- essential dependencies like database/cache initialized;
+- one minimal business request served cleanly.
 
-Với CLI/batch, READY có thể là “tác vụ đầu tiên bắt đầu được xử lý” hoặc “toàn bộ batch đã hoàn thành”. **Chọn trước một mốc phù hợp với mục tiêu đo.**
+For CLI/batch jobs, READY may mean "first task begins processing" or "entire batch completed." **Pick one milestone matching your measurement goal upfront.**
 
-`System.nanoTime()` đặt ở đầu `main` **không** đo toàn bộ process launch → ready vì thời gian JVM bootstrap trước `main` đã trôi qua. Các sự kiện trước `main` có thể chính là nơi CDS/AppCDS có tác động, nên dùng đồng hồ ngoài là rất quan trọng.
+`System.nanoTime()` at the start of `main` **does not** measure full process launch → ready because JVM bootstrap before `main` already elapsed. Pre-`main` work is precisely where CDS/AppCDS acts, making external timers essential.
 
-### 3.3. Đồng hồ monotonic và độ phân giải
+### 3.3. Monotonic Clocks and Resolution
 
-Ở Python, `time.perf_counter_ns()` hoặc `time.monotonic_ns()` cung cấp đồng hồ monotonic thích hợp đo khoảng thời gian. Ở Java, `System.nanoTime()` thích hợp đo elapsed time **trong cùng tiến trình**; nó không giúp tự quan sát mốc trước khi JVM bắt đầu.
+In Python, `time.perf_counter_ns()` or `time.monotonic_ns()` provides a monotonic clock suitable for intervals. In Java, `System.nanoTime()` measures elapsed time **within the same process**; it cannot observe the instant before the JVM starts.
 
-Một harness đo READY qua HTTP polling mỗi 500 ms có thể tạo sai số rất lớn nếu thay đổi kỳ vọng chỉ 20–50 ms. Dùng interval phù hợp, ghi độ phân giải và sử dụng cách đồng bộ marker/pipe nếu test application cho phép.
+A harness polling READY over HTTP every 500 ms introduces huge error when expected gains are 20–50 ms. Use tight polling or synchronous pipe markers if the test application supports them, and record timer resolution.
 
-**Lưu ý:** Nếu một tiến trình in `READY` rồi harness đọc dòng này qua pipe, mốc `t_ready` phản ánh thời điểm **harness nhận thông điệp**, không phải tuyệt đối thời điểm dòng code in marker. Độ trễ scheduling/pipe là một phần sai số và cần giữ tương đương giữa A/B.
+**Note:** if a process prints `READY` and the harness reads that line via a pipe, `t_ready` reflects when **the harness receives the message**, not the exact nanosecond the print executed. Scheduling/pipe latency is part of measurement error and must stay consistent between A and B.
 
-### 3.4. Khởi động đồng thời khác khởi động tuần tự
+### 3.4. Concurrent Startup vs. Sequential Startup
 
-Với N=4, có hai kịch bản hữu ích:
+With N=4, two scenarios are informative:
 
-**Concurrent scale-out:** spawn bốn JVM trong thời gian ngắn, mỗi JVM bắt đầu chạy trong khi những JVM khác đang startup. Cần đo:
+**Concurrent scale-out:** spawn four JVMs in rapid succession so each starts while others are also starting. Measure:
 - median/max `T_i`;
 - `T_group`;
-- CPU quota/CPU throttling trong cả đợt;
-- băng thông disk/page cache và contention khi nhiều JVM đọc archive;
-- xác suất JVM thất bại hoặc timeout.
+- CPU quota/throttling across the burst;
+- disk/page-cache bandwidth and contention reading the archive;
+- failure or timeout rate.
 
-**Sequential startup:** chờ JVM thứ i READY rồi mới spawn JVM i+1. Điều này giảm CPU/IO contention nhưng làm thời gian cả nhóm READY cộng dồn, nên không thể so trực tiếp với scale-out đồng thời.
+**Sequential startup:** wait for JVM i to reach READY before spawning JVM i+1. This reduces CPU/IO contention while accumulating total group READY time, so it cannot be compared directly with concurrent scale-out.
 
-Cần làm rõ câu hỏi vận hành: **rollout từng pod, autoscale nhiều pod cùng lúc, hay khởi động hàng loạt worker ngắn hạn?** Các kịch bản khác nhau sẽ cho những lợi ích AppCDS khác nhau.
+Clarify the operational question: **rolling one pod at a time, autoscaling multiple pods simultaneously, or launching bursts of short-lived workers?** Different scenarios yield different AppCDS benefits.
 
-## 4. Đo bộ nhớ nhiều JVM: RSS, PSS và private memory
+## 4. Multi-JVM Memory Measurement: RSS, PSS, and Private Memory
 
-### 4.1. Vì sao cộng RSS dễ đếm trùng?
+### 4.1. Why Does Summing RSS Double-Count?
 
-**RSS (Resident Set Size)** của một tiến trình bao gồm những trang bộ nhớ resident mà tiến trình đang map, gồm cả trang private và shared. Nếu bốn JVM cùng map một trang từ `app.jsa`, trang ấy có thể xuất hiện trong RSS của **cả bốn**.
+**RSS (Resident Set Size)** of a process covers resident memory pages currently mapped by that process, including both private and shared pages. If four JVMs map one page from `app.jsa`, that page can appear in the RSS of **all four**.
 
-Vì thế:
+Therefore:
 
 \[
 \sum_i RSS_i
 \]
 
-có thể **đếm lại các trang vật lý chung nhiều lần**, không phải tổng RAM duy nhất mà nhóm JVM dùng.
+can **count shared physical pages multiple times**, rather than reporting unique RAM used by the JVM group.
 
-**PSS (Proportional Set Size)** phân chia chi phí của mỗi trang resident giữa các tiến trình cùng sử dụng trang. Nếu một trang được chia đều giữa bốn tiến trình thì mỗi tiến trình ghi nhận **1/4 trang vào PSS** của mình. Tổng PSS của nhóm là thước đo thực tế hơn để so các workload nhiều JVM **trong các điều kiện được kiểm soát**.
+**PSS (Proportional Set Size)** splits each resident page's cost across all processes sharing it. If a page is shared equally by four processes, each records **1/4 of that page in its PSS**. Aggregate group PSS is a more realistic metric for comparing multi-JVM footprints **under controlled conditions**.
 
-Lưu ý: Nếu các trang cũng được chia sẻ với **tiến trình ngoài nhóm**, tổng PSS của nhóm chỉ nhận **phần tỷ lệ của nhóm**; nó không phải một đồng hồ đếm toàn bộ physical RAM đang cấp cho node. Cách diễn giải phải nói rõ ranh giới đo.
+Note: if pages are also shared with **processes outside the group**, group aggregate PSS captures only the **group's proportional share**; it is not a counter of all physical RAM allocated on the node. State measurement boundaries clearly.
 
-### 4.2. Ví dụ chia sẻ 80 MiB giữa bốn JVM
+### 4.2. Example Sharing 80 MiB Across Four JVMs
 
-Giả định:
-- 4 tiến trình JVM.
-- Mỗi JVM có **100 MiB private resident**.
-- Có **80 MiB trang resident shared** dùng chung chính xác bởi 4 JVM này.
-- Bỏ qua mọi vùng khác để minh họa.
+Assume:
+- 4 JVM processes.
+- Each JVM has **100 MiB private resident**.
+- **80 MiB of shared resident pages** are shared strictly among these 4 JVMs.
+- Ignore all other regions for illustration.
 
-Với mỗi JVM:
+Per JVM:
 
 \[
-RSS_{\mathrm{mỗi\ JVM}}=100+80=180\ \mathrm{MiB}
+RSS_{\mathrm{per\ JVM}}=100+80=180\ \mathrm{MiB}
 \]
 
 \[
-PSS_{\mathrm{mỗi\ JVM}}=100+\frac{80}{4}=120\ \mathrm{MiB}
+PSS_{\mathrm{per\ JVM}}=100+\frac{80}{4}=120\ \mathrm{MiB}
 \]
 
-Tổng nhóm:
+Group totals:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| Tổng private resident | 4 × 100 = **400 MiB** |
-| Shared resident thực sự | **80 MiB** |
-| Tổng RSS đọc ở bốn JVM | 4 × 180 = **720 MiB** |
-| Tổng PSS đọc ở bốn JVM | 4 × 120 = **480 MiB** |
-| Số MiB shared bị đếm trùng trong tổng RSS | **240 MiB** |
+| Total private resident | 4 × 100 = **400 MiB** |
+| Actual shared resident | **80 MiB** |
+| Aggregate RSS across 4 JVMs | 4 × 180 = **720 MiB** |
+| Aggregate PSS across 4 JVMs | 4 × 120 = **480 MiB** |
+| Shared MiB double-counted in aggregate RSS | **240 MiB** |
 
-Ví dụ này giả định **không có tiến trình ngoài nhóm chia sẻ các trang đó**. Nó chỉ minh họa cách RSS/PSS hạch toán shared pages, **không phải đo thực tế một JDK**.
+This example assumes **no external processes share those pages**. It illustrates how RSS/PSS accounts for shared pages, **not an actual JDK measurement**.
 
-### 4.3. USS và vùng private
+### 4.3. USS and Private Regions
 
-**USS (Unique Set Size)** thường được diễn giải là các trang resident private của tiến trình. Trên Linux, có thể xấp xỉ qua tổng `Private_Clean + Private_Dirty` trong `smaps`/`smaps_rollup` của thời điểm đọc; cần chú ý thêm các field liên quan swap và những khác biệt phiên bản kernel/tool.
+**USS (Unique Set Size)** generally refers to a process's private resident pages. On Linux, it can be approximated by `Private_Clean + Private_Dirty` in `smaps`/`smaps_rollup` at read time; watch swap fields and kernel/tool version differences.
 
-- `Private_Clean`: trang private không bị đánh dấu dirty.
-- `Private_Dirty`: trang private bị thay đổi.
-- `Shared_Clean`, `Shared_Dirty`: các trang shared được kernel phân loại tại thời điểm lấy mẫu.
+- `Private_Clean`: unmodified private pages.
+- `Private_Dirty`: modified private pages.
+- `Shared_Clean`, `Shared_Dirty`: shared pages categorized by the kernel at sampling time.
 
-**Không suy từ một giá trị USS bằng tổng chi phí bộ nhớ của JVM.** Nó không bao gồm phần chia sẻ mà tiến trình thực sự sử dụng, và không phải phép đo dung lượng heap. Với nhóm nhiều JVM, thường nên báo ít nhất **RSS, PSS, private resident** và **tổng PSS của nhóm**.
+**Do not treat USS as total JVM memory cost.** It excludes shared portions the process actively uses and does not measure heap capacity. For multi-JVM groups, report at least **RSS, PSS, private resident**, and **aggregate group PSS**.
 
-### 4.4. `/proc/<PID>/smaps_rollup` trên Linux
+### 4.4. `/proc/<PID>/smaps_rollup` on Linux
 
-Linux kernel cung cấp:
+The Linux kernel exposes:
 
 ```text
 /proc/<PID>/smaps
 /proc/<PID>/smaps_rollup
 ```
 
-`smaps` mô tả theo từng memory mapping; `smaps_rollup` tổng hợp một số liệu cho **toàn bộ mapping của tiến trình**, thường nhanh hơn và phù hợp cho phép đo nhiều JVM.
+`smaps` breaks down per memory mapping; `smaps_rollup` sums metrics across **all mappings of the process**, usually faster and ideal for multi-JVM checks.
 
-Các trường thường gặp:
+Common fields:
 
 ```text
 Rss:           <number> kB
@@ -205,38 +205,38 @@ Private_Clean: <number> kB
 Private_Dirty: <number> kB
 ```
 
-Ở đây `kB` là nhãn đơn vị mà kernel hiển thị cho các số liệu bộ nhớ, thường tính theo 1024 byte. Trong bảng báo cáo hãy thống nhất **MiB = KiB / 1024**, không trộn ký hiệu `MB` thập phân với số đo vừa chia cho 1024.
+Here `kB` is the label the kernel prints for memory metrics, measured in 1024-byte units. In reports, stay consistent with **MiB = KiB / 1024**, never mixing decimal `MB` labels with numbers divided by 1024.
 
-Trên Linux, có thể xem:
+On Linux, inspect with:
 
 ```bash
 cat /proc/12345/smaps_rollup
 grep -E '^(Rss|Pss|Private_Clean|Private_Dirty):' /proc/12345/smaps_rollup
 ```
 
-**Thay `12345` bằng PID thật** của một JVM đang còn sống. Đọc các trường này có thể cần quyền tương ứng; container hoặc security policy có thể chặn truy cập. Nếu không đọc được, báo thiếu quyền/thiếu dữ liệu thay vì tự điền số 0.
+**Replace `12345` with the real PID** of a live JVM. Reading these fields requires appropriate permissions; containers or security policies may restrict access. If unreadable, report missing permissions/data rather than substituting 0.
 
-### 4.5. Snapshot và peak khác nhau
+### 4.5. Snapshots vs. Peaks
 
-`smaps_rollup` đọc được trạng thái **ở một thời điểm**. Nó không tự cung cấp:
-- peak RSS từ lúc tiến trình sinh ra;
-- tổng memory allocation qua cả vòng đời;
-- lượng memory vật lý một file JSA chiếm trên disk;
-- số memory một JVM đã dùng từ startup đến lúc sample.
+`smaps_rollup` captures state **at one instant**. It does not directly provide:
+- peak RSS since process creation;
+- cumulative memory allocations over the process lifetime;
+- disk space of a JSA file;
+- transient memory used between startup and sample time.
 
-Để đo **memory at READY**, lấy mẫu ngay khi nhóm READY; để đo **warm-state memory**, chờ theo policy rồi sample; để đo peak cần lấy mẫu định kỳ hoặc dùng công cụ/cgroup phù hợp. **Không trộn snapshot warm-state với peak startup** rồi coi chúng là cùng một metric.
+To measure **memory at READY**, sample right when the group reaches READY; for **warm-state memory**, wait per policy before sampling; for peak, poll periodically or use cgroup peak counters. **Never mix warm-state snapshots with startup peaks** as if they were the same metric.
 
-## 5. Native Memory Tracking (NMT) có giúp đánh giá AppCDS không?
+## 5. Does Native Memory Tracking (NMT) Help Evaluate AppCDS?
 
-Có, **nhưng chỉ làm công cụ bổ trợ**.
+Yes, **but only as a supporting diagnostic tool**.
 
-HotSpot hỗ trợ NMT, ví dụ bật:
+HotSpot supports NMT, enabled via:
 
 ```text
 -XX:NativeMemoryTracking=summary
 ```
 
-Sau đó kiểm tra JVM đang chạy:
+Then inspect a running JVM:
 
 ```bash
 jcmd 12345 VM.native_memory summary
@@ -244,84 +244,84 @@ jcmd 12345 VM.native_memory baseline
 jcmd 12345 VM.native_memory summary.diff
 ```
 
-Theo tài liệu Oracle Java SE 25:
-- NMT **tắt mặc định**; phải bật khi khởi động.
-- NMT theo dõi một phần cấu trúc bộ nhớ nội bộ của HotSpot, **không theo dõi mọi thư viện native bên thứ ba**.
-- **NMT không cung cấp hình ảnh đầy đủ về CDS archive**, nên không lấy `VM.native_memory summary` làm phép đo thay thế tổng PSS.
-- Bật NMT có overhead hiệu năng, tài liệu Oracle ghi nhận khoảng **5–10%** trong một số trường hợp; phải kiểm soát chuyện này khi so benchmark.
-- `reserved` khác `committed`, và cả hai **không tự đồng nghĩa resident physical memory**.
+Per Oracle Java SE 25 docs:
+- NMT is **disabled by default**; must be enabled at startup.
+- NMT tracks parts of HotSpot internal memory structures, **not all third-party native libraries**.
+- **NMT does not provide a complete picture of CDS archives**, so never substitute `VM.native_memory summary` for aggregate PSS.
+- Enabling NMT incurs performance overhead—Oracle docs note roughly **5–10%** in some cases; control for this in benchmarks.
+- `reserved` differs from `committed`, and neither **equals resident physical memory**.
 
-Quy tắc thực hành:
-- Nếu KPI chính là **startup**, đo với **NMT tắt ở cả A/B** để hạn chế nhiễu, sau đó chạy pha chẩn đoán NMT riêng nếu cần.
-- Nếu muốn so NMT trong A/B, **bật cùng mức NMT ở cả hai nhóm** và ghi rõ overhead.
-- Khi KPI là **memory footprint của N JVM**, ưu tiên OS-level PSS/private/cgroup metrics và dùng NMT để giải thích một số phần chênh lệch ở VM.
+Practical rules:
+- If the main KPI is **startup**, measure with **NMT off in both A and B** to avoid noise, running NMT in a separate diagnostic pass if needed.
+- If comparing NMT in A/B, **enable identical NMT levels in both groups** and document the overhead.
+- When the KPI is **multi-JVM memory footprint**, prioritize OS-level PSS/private/cgroup metrics and use NMT to explain internal VM deltas.
 
-Đừng bật NMT ở candidate nhưng để baseline tắt rồi quy số đo memory/CPU khác nhau cho AppCDS.
+Never enable NMT on the candidate while leaving it off on the baseline and attribute the difference to AppCDS.
 
-## 6. Thiết kế thí nghiệm A/B có tính so sánh
+## 6. Designing Comparable A/B Experiments
 
-### 6.1. Tất cả điều kiện phải được giữ đồng nhất
+### 6.1. Keep All Conditions Uniform
 
-| Nhóm điều kiện | Cần giữ nhất quán |
+| Condition Group | Keep Consistent |
 | --- | --- |
-| JVM | JDK distribution, version/build, kiến trúc CPU, JDK flags khác CDS |
-| Ứng dụng | Cùng bytecode/JAR, libraries, classpath/module path, config |
-| Runtime memory | `-Xms`, `-Xmx`, metaspace/GC flags nếu dùng |
-| Tài nguyên | CPU quota, số core thực, RAM, cgroup limits, swap policy |
-| Nhiều tiến trình | Cùng N, cùng lịch spawn, cùng shared archive, cùng isolation |
-| Readiness | Cùng marker/probe và timeout, cùng dependencies |
-| Workload | Cùng startup path, class loading path, dataset và traffic |
-| Cache | Ghi trạng thái OS page cache/JIT warmup; có chiến lược lặp và đảo thứ tự |
-| Bộ đo | Cùng timer, poll interval, công cụ snapshot và quyền truy cập |
-| Lỗi | Ghi số startup fail, bị timeout, archive rejected; không âm thầm loại khỏi phân phối |
+| JVM | JDK distribution, version/build, CPU architecture, non-CDS JDK flags |
+| Application | Identical bytecode/JARs, libraries, classpath/module path, config |
+| Runtime memory | `-Xms`, `-Xmx`, metaspace/GC flags if set |
+| Resources | CPU quota, real cores, RAM, cgroup limits, swap policy |
+| Multi-process | Same N, same spawn schedule, same shared archive, same isolation |
+| Readiness | Identical marker/probe and timeout, identical dependencies |
+| Workload | Same startup path, class loading path, dataset, and traffic |
+| Cache | Record OS page cache/JIT warmup state; repeat and interleave order |
+| Instrumentation | Same timers, poll intervals, snapshot tools, and permissions |
+| Errors | Report startup failures, timeouts, archive rejections; never silently drop from distributions |
 
-Nếu baseline chạy trên JDK 21 còn candidate chạy JDK 25, bạn đã thay nhiều biến (JIT, GC, archive/AOT cơ chế), không thể kết luận chênh lệch do riêng AppCDS Java 10.
+If baseline runs on JDK 21 and candidate runs on JDK 25, you altered multiple variables (JIT, GC, archive/AOT mechanics) and cannot attribute the delta solely to Java 10 AppCDS.
 
-### 6.2. Đo hai workload riêng
+### 6.2. Measure Two Separate Workloads
 
-**Thử nghiệm A — Startup/restart:**
-1. Tạo một nhóm N JVM từ trạng thái đã biết.
-2. Đo launch → READY theo từng JVM.
-3. Đo thời điểm tất cả đã READY.
-4. Lặp nhiều trial, có cả baseline và candidate, đảo hoặc ngẫu nhiên hóa thứ tự.
-5. Thống kê median, p95 hoặc distribution phù hợp, cùng số lần fail/timeout.
+**Experiment A — Startup/restart:**
+1. Spawn N JVMs from a known state.
+2. Measure launch → READY per JVM.
+3. Measure time until all are READY.
+4. Repeat many trials across both baseline and candidate, interleaving or randomizing order.
+5. Compute median, p95, or distribution metrics, plus fail/timeout counts.
 
-**Thử nghiệm B — Memory at stable state:**
-1. Tạo N JVM và để **toàn nhóm READY**.
-2. Chạy workload giống nhau đủ thời gian để đạt trạng thái cần đo.
-3. Chụp RSS/PSS/private của toàn bộ N PID **trong khoảng thời gian tương đồng**.
-4. Tổng hợp, ghi số lượng JVM, tuổi tiến trình và dữ liệu cgroup/host khi có.
-5. Lặp nhiều lần để thấy độ biến thiên và kiểm tra ảnh hưởng cache, GC.
+**Experiment B — Memory at stable state:**
+1. Spawn N JVMs and wait for **all to reach READY**.
+2. Run identical workloads long enough to reach the target state.
+3. Capture RSS/PSS/private for all N PIDs **within a tight, consistent window**.
+4. Aggregate and record JVM count, process age, and cgroup/host data where available.
+5. Repeat across multiple trials to gauge variance, cache, and GC effects.
 
-Chỉ đo bộ nhớ của **một JVM** có thể bỏ sót lợi ích sharing ở kịch bản bốn, tám hoặc hàng chục JVM. Ngược lại, chỉ đo **tổng node memory** khi node chạy workload khác có thể bị nhiễu đáng kể.
+Measuring **one JVM** misses sharing benefits across four, eight, or dozens of JVMs. Conversely, measuring **total node memory** while unrelated workloads run on the node introduces heavy noise.
 
-### 6.3. Đừng so snapshot ở các trạng thái khác nhau
+### 6.3. Do Not Compare Snapshots Taken in Different States
 
-Nếu candidate READY sớm hơn baseline, lấy mẫu cả hai “ở giây thứ 1 kể từ launch” có thể khiến:
-- candidate đã chạy application logic và cấp phát cache;
-- baseline còn đang class loading.
+If the candidate reaches READY sooner than baseline, sampling both "at 1 second after launch" may catch:
+- candidate already executing app logic and filling caches;
+- baseline still loading classes.
 
-Đó không phải cùng trạng thái nghiệp vụ. Nên công bố rõ snapshot thuộc loại **at READY**, **N giây sau READY**, hay **after steady warmup**, và giữ nguyên quy tắc cho hai nhóm. Thông thường cần **nhiều snapshot** để hiểu memory profile thay vì một mẫu đơn lẻ.
+Those are not equivalent business states. Specify whether snapshots are **at READY**, **N seconds after READY**, or **after steady warmup**, applying the exact same rule to both groups. Typically **multiple snapshots** give a clearer profile than one isolated sample.
 
-### 6.4. Thống kê để tránh kết luận từ nhiễu
+### 6.4. Statistics to Avoid Concluding from Noise
 
-Với từng trial, ghi:
-- N JVM được yêu cầu spawn, số đã READY và số thất bại.
-- `median(T_i)` và `max(T_i)` của N tiến trình.
-- `T_group`, thời gian từ đợt launch đầu tới lần READY cuối.
-- Tổng RSS, PSS, private resident (MiB), và PSS trên mỗi replica.
-- CPU/time, error messages, page faults và archive coverage nếu đo.
-- Trial ID, JDK version, flags, thứ tự A/B, cấu hình tài nguyên.
+For each trial, record:
+- Requested N JVMs, count READY, and count failed.
+- `median(T_i)` and `max(T_i)` of the N processes.
+- `T_group`, time from first launch to last READY.
+- Aggregate RSS, PSS, private resident (MiB), and PSS per replica.
+- CPU/time, error messages, page faults, and archive coverage if measured.
+- Trial ID, JDK version, flags, A/B order, and resource limits.
 
-Khi N=4, **median startup trong một trial** chỉ phản ánh bốn tiến trình ở trial đó; không phải một phân phối đáng tin để suy ra p95 startup của mọi lượt deploy. Hãy làm nhiều trial và tính p95 trên bộ mẫu phù hợp, báo số lượng mẫu thật.
+With N=4, **median startup within a single trial** reflects only those four processes in that run; it is not a reliable distribution for p95 startup across deployments. Run many trials and compute p95 over the full sample set, reporting exact sample counts.
 
-## 7. Quy trình AppCDS trên HotSpot hiện đại
+## 7. AppCDS Workflow on Modern HotSpot
 
-Các ví dụ dưới đây dành cho **HotSpot** với những option đã được Oracle JDK 25 tài liệu hóa, không phải contract của mọi JVM provider.
+The examples below target **HotSpot** using options documented in Oracle JDK 25, not a contract across all JVM providers.
 
-### 7.1. Chuẩn bị một ứng dụng nhỏ cho ví dụ
+### 7.1. Prepare a Small Example Application
 
-Tạo file **`CdsWorker.java`**:
+Create **`CdsWorker.java`**:
 
 ```java
 import java.time.LocalDate;
@@ -344,7 +344,7 @@ public final class CdsWorker {
     public static void main(String[] args) throws Exception {
         loadRepresentativeClasses();
 
-        // Training phải kết thúc bình thường để JVM ghi archive.
+        // Training must exit normally so the JVM writes the archive.
         if (args.length > 0 && "--train".equals(args[0])) {
             return;
         }
@@ -352,84 +352,84 @@ public final class CdsWorker {
         System.out.println("READY");
         System.out.flush();
 
-        // Giữ JVM sống để harness lấy snapshot memory.
+        // Keep JVM alive so the harness can take a memory snapshot.
         Thread.sleep(60_000L);
     }
 }
 ```
 
-Biên dịch trên đúng JDK đang dùng cho thí nghiệm:
+Compile on the exact JDK used for the experiment:
 
 ```bash
 javac CdsWorker.java
 ```
 
-`CdsWorker` cố tình đơn giản để người học thấy rõ quy trình. **Archive của ứng dụng nhỏ có thể giúp rất ít hoặc không giúp**, vì phần lớn lớp được dùng đã có trong CDS mặc định; mục tiêu ở đây là luyện cách đo, không phải hứa cải thiện có thể thấy rõ với 4 JVM toy.
+`CdsWorker` is intentionally simple so learners can see the workflow clearly. **A tiny app's archive may offer little or no measurable gain**, since most used classes already live in default CDS; the goal here is practicing measurement, not promising dramatic gains on 4 toy JVMs.
 
-### 7.2. Tạo dynamic application archive
+### 7.2. Create the Dynamic Application Archive
 
-Trong thư mục có `CdsWorker.class`:
+In the directory containing `CdsWorker.class`:
 
 ```bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp . CdsWorker --train
 ```
 
-Tác vụ training chạy đường code mẫu, sau đó kết thúc bình thường để HotSpot có thể ghi `app.jsa`. Không tính thời gian **training/dump** này như mỗi lần startup của production **nếu** archive được tạo sẵn ở build pipeline.
+The training run exercises the sample code path and exits normally so HotSpot can write `app.jsa`. Do not count this **training/dump** duration as part of every production startup **when** the archive is pre-built in a build pipeline.
 
-Xác minh sử dụng archive bằng một run chẩn đoán:
+Verify archive usage with a diagnostic run:
 
 ```bash
 java -Xlog:cds=info -XX:SharedArchiveFile=app.jsa -cp . CdsWorker --train
 ```
 
-Xem log để xác nhận archive được map/chấp nhận; nếu bị từ chối do JDK, classpath, nội dung ứng dụng, option hoặc platform mismatch, thí nghiệm candidate không hợp lệ. Có thể sử dụng các tag class-load thích hợp để kiểm tra lớp nào được load từ archive ở pha diagnosis; không dựa vào sự tồn tại của file `app.jsa` mà khẳng định nó đã được sử dụng.
+Inspect logs to confirm the archive was mapped/accepted; if rejected due to JDK, classpath, app contents, options, or platform mismatch, the candidate experiment is invalid. Use class-load tags in diagnostics to check which classes loaded from the archive; never rely on `app.jsa` existing on disk to claim it was used.
 
-**Không chạy log rất chi tiết trong chỉ một nhánh của benchmark chính:** logging tạo I/O và overhead. Chỉ dùng run chẩn đoán riêng, hoặc bật cùng mức logging cho cả A/B.
+**Do not enable verbose logging in only one branch of the main benchmark:** logging adds I/O and overhead. Keep it in a separate diagnostic pass or match logging levels across A and B.
 
-### 7.3. Các lệnh baseline và candidate
+### 7.3. Baseline and Candidate Commands
 
 ```bash
-# Baseline: JVM thường với default CDS.
+# Baseline: standard JVM with default CDS.
 java -Xms64m -Xmx256m -cp . CdsWorker
 
-# Candidate: cùng JVM/heap/app, thêm archive ứng dụng.
+# Candidate: identical JVM/heap/app, adding the application archive.
 java -Xms64m -Xmx256m \
   -XX:SharedArchiveFile=app.jsa \
   -cp . CdsWorker
 ```
 
-Dấu `\` nối dòng trong ví dụ dành cho **shell POSIX**. Trên PowerShell, hãy đặt toàn bộ lệnh trên một dòng hoặc dùng cú pháp nối dòng của PowerShell.
+Trailing `\` line continuations follow **POSIX shell** syntax. In PowerShell, put the entire command on one line or use PowerShell's line continuation.
 
-**Không dùng `-Xshare:off` làm baseline cho phép đo incremental AppCDS**. Tùy bản phân phối JDK, việc dùng dynamic archive có điều kiện tương thích với static default archive; làm theo tài liệu `java` launcher của phiên bản đang chạy.
+**Do not use `-Xshare:off` as the baseline for incremental AppCDS measurement.** Depending on the JDK distribution, dynamic archives rely on compatibility with the static default archive; follow the `java` launcher docs for your active version.
 
-### 7.4. Tương thích archive và bảo mật
+### 7.4. Archive Compatibility and Security
 
-Archive CDS là artifact liên quan chặt tới JDK/application:
-- Không tự đổi JDK major/minor/update, classpath hay class binaries rồi giả định archive cũ vẫn dùng được.
-- Tạo archive bằng đúng runtime và đường class loading đại diện ứng dụng thật.
-- Lưu archive có provenance/checksum và không cho user không tin cậy sửa nội dung archive.
-- Xác nhận việc dùng archive ở mỗi vòng cập nhật JDK/JAR.
-- Có quy trình fallback/rollback nếu archive không tương thích hoặc load bị lỗi.
-- Nếu nhu cầu dựa vào tính năng mới của JDK 24/25 **AOT Cache**, báo đúng tên cơ chế và flags thay vì gọi tất cả là AppCDS Java 10.
+CDS archives are tightly bound to the JDK and application:
+- Do not change JDK major/minor/update, classpath, or class binaries assuming old archives remain valid.
+- Build archives using the exact runtime and class-loading paths representative of the real app.
+- Store archives with provenance/checksums and block untrusted users from modifying archive contents.
+- Re-verify archive usage on every JDK/JAR update.
+- Have fallback/rollback procedures ready if an archive is incompatible or fails to load.
+- If relying on JDK 24/25 **AOT Cache** features, state the exact mechanism and flags rather than calling everything Java 10 AppCDS.
 
-**`-Xshare:on` dành chủ yếu cho testing**; Oracle cảnh báo nó có thể làm JVM thoát nếu archive không dùng được, không nên áp dụng rộng trong production.
+**`-Xshare:on` is primarily for testing**; Oracle warns it can cause the JVM to exit if the archive is unusable, so avoid broad production usage.
 
-## 8. Harness Linux đo N JVM thật bằng Python 3 tiêu chuẩn
+## 8. Linux Harness Measuring N Real JVMs with Standard Python 3
 
-Phần này dành riêng cho **Linux**, vì dùng `/proc/PID/smaps_rollup`. Nó là ví dụ vận hành có thể chạy khi máy có Java, Python 3, quyền đọc `/proc` và file `CdsWorker.class`/`app.jsa` chuẩn bị ở trên. **Output phụ thuộc hoàn toàn máy và lần chạy**; không có một stdout “chính xác” cho phép đo thật.
+This section is **Linux-only**, as it reads `/proc/PID/smaps_rollup`. It is a runnable operational example when the host has Java, Python 3, `/proc` read access, and the `CdsWorker.class`/`app.jsa` files prepared above. **Output depends entirely on the machine and run**; there is no fixed "exact" stdout for live measurements.
 
-### 8.1. Ý tưởng
+### 8.1. Design
 
-- Chạy **N** child JVM gần đồng thời từ một Python parent.
-- Parent bắt đầu `perf_counter_ns()` **ngay trước** khi spawn từng JVM.
-- Mỗi child in duy nhất dòng `READY` rồi giữ tiến trình sống.
-- Parent dùng `selectors` để nhận READY từ mọi child, tránh phải chờ theo thứ tự tạo và làm lệch mốc READY của child sau.
-- Sau khi tất cả READY, chờ một khoảng có chủ đích trước snapshot.
-- Đọc `smaps_rollup` từng PID để lấy RSS/PSS/private (KiB), cộng toàn nhóm, hiển thị MiB.
-- Dọn dẹp toàn bộ JVM trong `finally`, kể cả khi xảy ra timeout/lỗi.
-- Không bật NMT hoặc logging CDS chi tiết trong thời gian đo.
+- Launch **N** child JVMs nearly concurrently from a Python parent.
+- Parent captures `perf_counter_ns()` **right before** spawning each JVM.
+- Each child prints a single `READY` line and stays alive.
+- Parent uses `selectors` to collect READY from every child, avoiding ordered waits that skew later children's READY timestamps.
+- Once all are READY, wait a fixed delay before taking snapshots.
+- Read `smaps_rollup` per PID for RSS/PSS/private (KiB), sum across the group, and display MiB.
+- Clean up all JVMs in `finally`, even on timeout or error.
+- Keep NMT and verbose CDS logging disabled during measurement.
 
-### 8.2. Mã `bench_multi.py`
+### 8.2. Code `bench_multi.py`
 
 ```python
 #!/usr/bin/env python3
@@ -580,23 +580,23 @@ if __name__ == "__main__":
     run(sys.argv[1], int(sys.argv[2]))
 ```
 
-### 8.3. Chạy thí nghiệm
+### 8.3. Running the Experiment
 
-Với Linux và Python 3:
+With Linux and Python 3:
 
 ```bash
-# Chuẩn bị:
+# Preparation:
 javac CdsWorker.java
 java -XX:ArchiveClassesAtExit=app.jsa -cp . CdsWorker --train
 
-# Đối chứng A:
+# Control A:
 python3 bench_multi.py baseline 4
 
 # Candidate B:
 python3 bench_multi.py archive 4
 ```
 
-Kết quả ví dụ định dạng, **các số sau dấu hai chấm chỉ là MINH HỌA**:
+Example output format—**numbers after the colons are ILLUSTRATIVE ONLY**:
 
 ```text
 mode: baseline, replicas: 4
@@ -608,45 +608,45 @@ aggregate PSS MiB: 214.32
 aggregate private resident MiB: 183.21
 ```
 
-Ở nhóm archive, cùng định dạng nhưng số liệu có thể lớn hơn, nhỏ hơn hoặc gần bằng baseline. Các số bên trên **không phải một phép đo đã thực hiện** và không được trình bày như kết quả thật của AppCDS.
+In the archive group, the format matches while numbers may be higher, lower, or close to baseline. The figures above are **not an actual executed measurement** and must never be presented as real AppCDS results.
 
-### 8.4. Những giới hạn của harness
+### 8.4. Limitations of the Harness
 
-1. Parent nhận `READY` qua pipe; có sai số scheduling/pipe; không tương đương HTTP readiness của service thật.
-2. Harness spawn các JVM trong vòng lặp nhanh, **không đồng thời đúng cùng một nanosecond**. `T_group` bao gồm cả thời gian tạo lần lượt những process.
-3. Mỗi child chỉ chạy `loadRepresentativeClasses` và sleep; không có request/traffic hoặc JIT warmup thực tế.
-4. Chụp bộ nhớ **1 giây sau khi READY cuối**; đây là snapshot tĩnh, không phải startup peak.
-5. Chỉ chạy trên Linux có `smaps_rollup` và quyền truy cập; nếu không có dữ liệu, **phải báo lỗi**, không dùng 0 giả.
-6. 4 child có thể dùng shared pages với JVM khác trên máy; PSS tổng nhóm bị ảnh hưởng bởi các tiến trình ngoài thí nghiệm.
-7. Python parent cũng tiêu thụ bộ nhớ/CPU, chưa được tính vào số tổng các JVM; nếu đo chi phí **toàn hệ thống**, phải đo cả node/container/pod theo hợp đồng.
-8. Kernel page cache, numa, CPU throttling, antivirus/scanning, background load và JDK flags có thể làm kết quả khác giữa trial.
-9. `stderr` được nối pipe để tránh làm rối stdout, nhưng ví dụ không trình bày đầy đủ log khi child thất bại; trong hệ thống vận hành nên lưu stderr vào file riêng theo trial với giới hạn kích thước.
-10. Chỉ có một lần chạy baseline và candidate là chưa đủ. Cần **nhiều trial và đảo thứ tự** để đánh giá nhiễu.
-11. Nếu JVM chạy hết `Thread.sleep(60_000L)` trước khi lấy mẫu, script có thể báo lỗi đọc `/proc`; thực nghiệm phải bảo đảm tiến trình còn sống ở thời điểm chụp.
-12. Không chạy trên môi trường production đang xử lý dữ liệu quan trọng chỉ để kiểm thử demo; cần workload/test account và resource limit dành riêng.
+1. Parent reads `READY` over a pipe; scheduling/pipe latency adds noise and does not match HTTP readiness of a real service.
+2. The harness spawns JVMs in a tight loop, **not at the exact same nanosecond**. `T_group` includes sequential process spawn overhead.
+3. Each child only runs `loadRepresentativeClasses` and sleeps; there is no real request traffic or JIT warmup.
+4. Memory is captured **1 second after the last READY**; this is a static snapshot, not startup peak.
+5. Runs only on Linux with `smaps_rollup` and read permissions; if unreadable, **raise an error** rather than faking 0.
+6. The 4 children may share pages with other JVMs on the host; group PSS is affected by processes outside the experiment.
+7. The Python parent also consumes memory/CPU not included in JVM totals; when measuring **whole-system** cost, measure the node/container/pod per contract.
+8. Kernel page cache, NUMA, CPU throttling, AV/scanning, background load, and JDK flags can vary across trials.
+9. `stderr` is piped to avoid cluttering stdout, though the demo does not dump full logs on child failure; in production tooling, write per-trial stderr to bounded files.
+10. One baseline run and one candidate run are insufficient. Run **many trials and interleave order** to evaluate variance.
+11. If a JVM finishes `Thread.sleep(60_000L)` before sampling, reading `/proc` fails; experiments must keep processes alive through sampling.
+12. Never run demo benchmarks on a production host handling live traffic; use isolated test environments and dedicated resource limits.
 
-Nếu không có quyền đọc `smaps_rollup`, vẫn có thể đo startup và dùng bộ đo memory OS khác, nhưng **không được gọi số RSS đó là PSS**. Trên Windows/macOS, dùng công cụ native và diễn giải đơn vị theo tài liệu hệ điều hành; không có đường dẫn `/proc/PID/smaps_rollup` portable.
+If `smaps_rollup` access is unavailable, you can still measure startup and use another OS memory tool, yet **never label RSS as PSS**. On Windows/macOS, use native tools and interpret units per OS docs; `/proc/PID/smaps_rollup` is not portable.
 
-### 8.5. Điểm nâng cấp cho benchmark nghiêm túc
+### 8.5. Upgrades for a Serious Benchmark
 
-Một harness sản xuất nên:
-- Lặp 20–50 trial hoặc số trial do thống kê/độ nhiễu quyết định, xen kẽ A/B.
-- Lưu raw measurements theo trial: mỗi PID, mốc launch/ready, RSS/PSS, exit status.
-- Có deadline chung, bắt lỗi và **không loại những trial thất bại khỏi phân phối mà không báo**.
-- Warmup phụ thuộc workload thật, không chỉ sleep 1 giây.
-- Đo memory theo chuỗi thời gian để lấy peak và steady snapshots.
-- Thu thập cgroup memory (đúng container), CPU throttling, page faults và NUMA nếu cần.
-- Công bố phiên bản JDK, SHA artifact/JS archive, tất cả JVM flags và cấu hình máy.
+A production-grade harness should:
+- Repeat 20–50 trials (or enough per variance/statistics), alternating A/B.
+- Persist raw per-trial measurements: each PID, launch/ready timestamps, RSS/PSS, exit status.
+- Enforce a shared deadline, catch errors, and **never silently drop failed trials from distributions**.
+- Warm up with realistic workloads, not just a 1-second sleep.
+- Sample memory as a time series to capture both peak and steady states.
+- Collect cgroup memory (inside containers), CPU throttling, page faults, and NUMA stats when needed.
+- Publish JDK version, artifact/archive SHA, all JVM flags, and hardware configuration.
 
-Bài tập ở đây làm rõ cách đo; không biến một harness demo thành công cụ benchmark chính thức khi chưa đánh giá các nhiễu và điều kiện thất bại.
+This exercise clarifies measurement methodology; do not treat a demo harness as an official benchmark tool without accounting for noise and failure modes.
 
-## 9. Java lab độc lập: phân tích nhiều JVM bằng số liệu giả định
+## 9. Standalone Java Lab: Multi-JVM Analysis Using Synthetic Data
 
-Trước khi đo thật, hãy hiểu số liệu nên được tính và báo như thế nào. Chương trình này dùng **một bộ dữ liệu giả định** để có stdout chính xác trên mọi JDK 17+; nó **không nạp hoặc benchmark AppCDS**.
+Before running live measurements, understand how metrics should be calculated and reported. This program uses a **synthetic dataset** to produce deterministic stdout on any JDK 17+; it **does not load or benchmark AppCDS**.
 
-### 9.1. Mã nguồn Java
+### 9.1. Java Source Code
 
-Lưu thành **`MultiJvmAppCdsMetricsLab.java`**:
+Save as **`MultiJvmAppCdsMetricsLab.java`**:
 
 ```java
 import java.util.Arrays;
@@ -769,14 +769,14 @@ public class MultiJvmAppCdsMetricsLab {
 }
 ```
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compile and Run
 
 ```bash
 javac MultiJvmAppCdsMetricsLab.java
 java MultiJvmAppCdsMetricsLab
 ```
 
-### 9.3. Stdout xác định (22 dòng)
+### 9.3. Deterministic Stdout (22 Lines)
 
 ```text
 workers: 4
@@ -803,263 +803,263 @@ empty sample rejected: true
 synthetic data, not measured AppCDS: true
 ```
 
-Dữ liệu **100/80/120/180 MiB** ở phần chia sẻ là một ví dụ tách biệt với bộ dữ liệu **600/544 MiB tổng PSS** phía trên. Cả hai đều **giả lập**, không nên cộng chéo chúng như các phép đo cùng một nhóm JVM.
+The **100/80/120/180 MiB** sharing figures are a separate example from the **600/544 MiB aggregate PSS** dataset above. Both are **synthetic**, and must not be cross-combined as measurements from the same JVM group.
 
-### 9.4. Diễn giải chính xác các kết quả
+### 9.4. Interpreting the Results Accurately
 
-**Startup:** median baseline 1.240 ms, candidate 905 ms, giảm **335 ms** hay khoảng **27,0%** trong tập dữ liệu giả định. Điều này đo **median thời gian các tiến trình READY** chứ không đo thời gian cả nhóm READY; muốn tính `T_group` cần cả mốc launch và ready của từng tiến trình.
+**Startup:** baseline median 1,240 ms, candidate 905 ms—a **335 ms** or ~**27.0%** reduction in this synthetic dataset. This measures **median process READY time**, not whole-group READY time; computing `T_group` requires individual launch and ready timestamps for every process.
 
-**RSS:** tổng baseline 744 MiB, candidate 732 MiB. Đó là **tổng RSS**, có khả năng double-count shared pages; không được coi chênh lệch 12 MiB là toàn bộ bộ nhớ vật lý tiết kiệm.
+**RSS:** baseline sum 744 MiB, candidate 732 MiB. That is **aggregate RSS**, which can double-count shared pages; never equate the 12 MiB gap with total physical memory saved.
 
-**PSS:** tổng baseline 600 MiB và candidate 544 MiB; giảm **56 MiB**, tương ứng **9,3%**. Chỉ trong bối cảnh các JVM/OS/khoảng thời gian được kiểm soát, đây mới là một loại bằng chứng về footprint. Không suy ra tỉ lệ này cho JDK khác.
+**PSS:** baseline sum 600 MiB, candidate 544 MiB; saved **56 MiB**, or **9.3%**. Only under controlled JVMs/OS/windows does this serve as footprint evidence. Never extrapolate that percentage to other JDKs.
 
-**Mô hình trang chia sẻ:** bốn JVM cùng dùng 80 MiB shared resident và mỗi JVM có 100 MiB private, nên tổng RSS=720 MiB còn tổng PSS=480 MiB. Chênh 240 MiB là phần bị tính nhiều lần khi cộng RSS.
+**Shared-page model:** four JVMs sharing 80 MiB shared resident with 100 MiB private each yield aggregate RSS = 720 MiB and aggregate PSS = 480 MiB. The 240 MiB difference is the portion double-counted when summing RSS.
 
-**Throughput:** mọi phép tính trên **không có yêu cầu thực tế nào**, nên dòng `steady throughput proven higher: false` nhắc rằng startup/PSS không chứng minh requests/second đã tăng.
+**Throughput:** none of these calculations involve real requests, so `steady throughput proven higher: false` reminds us that startup/PSS gains do not prove higher requests/second.
 
-## 10. Đọc kết quả đo và ra quyết định
+## 10. Reading Measurements and Making Decisions
 
-### 10.1. Báo cáo phải phân biệt các đại lượng
+### 10.1. Reports Must Separate Quantities
 
-Một bảng thực nghiệm nên có dạng:
+An experimental table should resemble:
 
-| Chỉ số | Baseline (CDS mặc định) | Candidate (AppCDS) | Cần ghi chú |
+| Metric | Baseline (Default CDS) | Candidate (AppCDS) | Notes |
 | --- | --- | --- | --- |
-| Số replica N | N | N | Cùng thời điểm/cách spawn |
-| Median startup per-JVM | ms | ms | Đo launch → readiness |
-| P95 startup per-JVM | ms | ms | Nhiều trial, có số mẫu |
-| Group all-ready | ms | ms | Từ launch đầu đến READY cuối |
-| Startup failures/timeouts | count | count | Không loại bỏ thất bại |
-| Aggregate RSS | MiB | MiB | Có thể cộng trùng trang chung |
-| Aggregate PSS | MiB | MiB | Thực tế hơn cho nhóm JVM |
-| Aggregate private resident | MiB | MiB | `Private_Clean+Private_Dirty` nếu Linux |
-| Host/container memory | MiB | MiB | Có thể gồm page cache/sidecars khác |
-| Steady RPS/P99 (nếu đo) | metric riêng | metric riêng | Không suy từ startup/PSS |
-| Archive verified | default | yes/no | Log chẩn đoán độc lập |
+| Replica count N | N | N | Same spawn timing/method |
+| Median per-JVM startup | ms | ms | Launch → readiness |
+| P95 per-JVM startup | ms | ms | Multiple trials, sample count stated |
+| Group all-ready | ms | ms | First launch to last READY |
+| Startup failures/timeouts | count | count | Never omit failures |
+| Aggregate RSS | MiB | MiB | May double-count shared pages |
+| Aggregate PSS | MiB | MiB | More realistic for JVM groups |
+| Aggregate private resident | MiB | MiB | `Private_Clean+Private_Dirty` on Linux |
+| Host/container memory | MiB | MiB | May include page cache/sidecars |
+| Steady RPS/P99 (if measured) | separate metric | separate metric | Not inferred from startup/PSS |
+| Archive verified | default | yes/no | Independent diagnostic logs |
 
-Kết luận mẫu **có điều kiện**:
+Sample **qualified conclusion**:
 
-> “Trên N=4 JVM cùng JDK/cấu hình, application archive làm median startup giảm X ms (Y%) và tổng PSS sau READY giảm Z MiB so với default CDS. Tổng RSS khác biệt theo W MiB nhưng có thể đếm trang shared nhiều lần. Không đưa ra kết luận về steady throughput vì chưa có thí nghiệm tải ổn định.”
+> "Across N=4 JVMs with identical JDK/configuration, the application archive reduced median startup by X ms (Y%) and post-READY aggregate PSS by Z MiB compared to default CDS. Aggregate RSS differed by W MiB, though it may double-count shared pages. No claim is made about steady-state throughput because no sustained load test was run."
 
-Không điền X/Y/Z/W nếu chưa đo được; không dùng số từ **Java lab giả lập** làm benchmark sản phẩm.
+Never fill in X/Y/Z/W without measuring; never cite numbers from the **synthetic Java lab** as product benchmarks.
 
-### 10.2. Khi nào kết luận AppCDS thực sự có ích?
+### 10.2. When Is AppCDS Genuinely Useful?
 
-Giá trị phụ thuộc hệ thống:
-- **CLI và job ngắn:** vài trăm mili-giây giảm khi startup có thể chiếm phần lớn thời gian end-to-end.
-- **Serverless/scale-to-zero:** giảm cold start có thể giảm latency request đầu và chi phí scale-out.
-- **Microservice có nhiều replica:** memory sharing có thể giảm footprint trên node và giúp tăng mật độ triển khai.
-- **Service sống nhiều ngày:** startup được amortize, nhưng footprint nhiều JVM vẫn có thể đáng giá.
-- **Batch có throughput CPU-bound:** nếu thời gian xử lý sau warmup chiếm gần hết thì startup cải thiện có thể ít ảnh hưởng tổng thời gian.
+Value depends on the system:
+- **CLIs and short jobs:** saving hundreds of milliseconds at startup can dominate end-to-end runtime.
+- **Serverless/scale-to-zero:** lower cold starts reduce first-request latency and scale-out cost.
+- **High-replica microservices:** memory sharing can lower node footprint and boost packing density.
+- **Long-lived services (days):** startup amortizes away, though multi-JVM footprint may still justify it.
+- **CPU-bound batch jobs:** if post-warmup processing dominates total runtime, startup savings barely register.
 
-**Không hứa tăng peak requests/second** chỉ dựa trên CDS. Để khẳng định throughput/latency cần load test riêng, cùng dataset, concurrency, GC và CPU quota.
+**Never promise higher peak requests/second** from CDS alone. Proving throughput/latency requires a dedicated load test with identical dataset, concurrency, GC, and CPU quota.
 
-### 10.3. Chi phí vận hành archive cũng cần tính
+### 10.3. Archive Operational Costs Count Too
 
-Ứng dụng có thể phải:
-- chạy training để tạo archive;
-- lưu file `.jsa` hoặc cache AOT;
-- tái tạo khi JDK, classpath và application version thay đổi;
-- bảo đảm archive có nguồn gốc đáng tin cậy;
-- kiểm tra archive được nạp ở mỗi deployment;
-- xử lý rollback/fallback nếu archive không tương thích.
+Applications may incur:
+- running training to build the archive;
+- storing `.jsa` or AOT cache files;
+- rebuilding when JDK, classpath, or app version changes;
+- ensuring trusted archive provenance;
+- verifying archive loading on every deployment;
+- handling rollback/fallback if an archive mismatches.
 
-Đặc biệt với **một ứng dụng rất nhỏ**, công sức duy trì archive có thể lớn hơn lợi ích startup/memory đo được. Quyết định dựa trên dữ liệu và SLO, không chỉ vì feature có sẵn.
+Especially for **very small applications**, archive maintenance effort may outweigh measured startup/memory savings. Base decisions on data and SLOs, not mere feature availability.
 
-## 11. JDK 24/25 và AOT cache: ghi đúng công nghệ được đo
+## 11. JDK 24/25 and AOT Cache: Credit the Right Technology Measured
 
-JDK 24/25 bổ sung các cải thiện **Ahead-of-Time (AOT) cache** bên cạnh CDS/AppCDS:
+JDK 24/25 added **Ahead-of-Time (AOT) cache** improvements alongside CDS/AppCDS:
 - **JDK 24 / JEP 483:** Ahead-of-Time Class Loading & Linking.
-- **JDK 25 / JEP 514:** đơn giản hóa lệnh tạo AOT cache.
+- **JDK 25 / JEP 514:** simplified AOT cache creation commands.
 - **JDK 25 / JEP 515:** Ahead-of-Time Method Profiling.
 
-Các cơ chế AOT mới có thể lưu **nhiều loại công việc trước startup** hơn archive class dữ liệu truyền thống, và có thể cải thiện warmup. Không thể đo bằng việc đổi JDK 21 default CDS → JDK 25 AOT cache rồi quy toàn bộ chênh lệch cho **AppCDS Java 10**.
+Modern AOT mechanisms can save **more pre-startup work** than traditional class-data archives and improve warmup. You cannot switch from JDK 21 default CDS → JDK 25 AOT cache and attribute the entire gain to **Java 10 AppCDS**.
 
-Nếu mục tiêu là so AppCDS riêng:
-1. Giữ **cùng một JDK**.
-2. Thay **chỉ** trạng thái application archive.
-3. Xác minh archive chấp nhận.
-4. Đo startup và PSS nhóm JVM theo cùng điều kiện.
+If isolating AppCDS alone:
+1. Keep the **same JDK**.
+2. Change **only** whether the application archive is used.
+3. Verify archive acceptance.
+4. Measure group JVM startup and PSS under identical conditions.
 
-Nếu mục tiêu là tối ưu cả CDS/AOT trên JDK 25:
-- Nêu rõ AOT cache và các flags theo tài liệu JDK cụ thể;
-- báo separate trial cho cải thiện startup/warmup;
-- không gọi mọi lợi ích là tác động duy nhất của JEP 310.
+If optimizing with CDS/AOT on JDK 25:
+- Explicitly state the AOT cache and flags per JDK docs;
+- report separate trials for startup and warmup improvements;
+- do not credit all gains solely to JEP 310.
 
-## 12. Những lỗi vận hành hay gặp
+## 12. Common Operational Mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Đo mỗi một JVM rồi suy ra tiết kiệm RAM cho 10 JVM | Sharing thay đổi theo số tiến trình và tập lớp | Test đúng số replica |
-| Cộng RSS và gọi đó là physical memory tổng | Shared pages bị tính nhiều lần | Dùng PSS, private và host/cgroup metrics |
-| Đọc `/proc/PID/status` rồi gọi VmRSS là PSS | `VmRSS` là resident, không phải proportional share | Dùng `smaps_rollup` khi có quyền |
-| Coi reserved heap = resident RAM | Reserved/committed/resident khác nhau | Chọn chỉ số đúng |
-| Chỉ đọc NMT rồi kết luận toàn bộ CDS memory | NMT không đầy đủ cho CDS archive | OS-level PSS và xác nhận maps/archive |
-| Bật NMT ở B nhưng không bật ở A | Tạo sai khác overhead | Dùng đối chứng ngang hoặc chẩn đoán riêng |
-| Bỏ qua default CDS trong baseline | Đo sai phần lợi ích bổ sung của AppCDS | So default CDS với custom archive |
-| So ứng dụng đã warm với ứng dụng mới start | Trạng thái không tương đương | Đồng bộ snapshot theo readiness/warm-state |
-| Đo ở đầu `main` | Bỏ thời gian JVM bootstrap | Timer ngoài process |
-| Bắt đầu N JVM lần lượt nhưng báo all-ready như concurrent | Thời gian group chứa scheduling khác | Ghi kịch bản spawn |
-| Không ghi số JVM failed/timeout | Kết quả chỉ từ các sample thành công bị thiên lệch | Báo mọi trial |
-| Không xác nhận archive được nạp | Candidate thực tế có thể fallback | Diagnostic `-Xlog:cds=info` |
-| Training tải không đủ class | Archive chưa đại diện ứng dụng | Chạy đường khởi động và tải tiêu biểu |
-| Chỉ benchmark một vòng | OS cache/CPU noise tác động mạnh | Lặp, đảo A/B, báo phân phối |
-| Đổi JDK/GC/heap/CPU quota cùng lúc | Không cô lập nguyên nhân | Thay một biến trong thử nghiệm |
-| Kết luận tăng steady throughput từ startup giảm | Khác định nghĩa | Benchmark throughput riêng |
-| Coi số MiB từ `smaps` là MB thập phân | Hệ đơn vị có thể lệch 1000/1024 | Báo đúng KiB/MiB |
-| Cho rằng mọi OS có `smaps_rollup` | Linux-specific, quyền có thể hạn chế | Công cụ OS tương ứng và ghi phạm vi |
-| Nhiều JVM cùng node có nghĩa PSS nhóm bao trọn RAM node | Có process ngoài nhóm/cgroup/page cache | Báo ranh giới đo và số liệu bổ sung |
-| Không tái tạo archive sau cập nhật JDK | Có thể bị từ chối hoặc không còn tương thích | Regenerate và verify |
-| Có file `app.jsa` nên tin đã dùng | File tồn tại không chứng minh JVM đã nạp | Kiểm tra log và class loading |
+| Measuring one JVM and extrapolating RAM savings for 10 JVMs | Sharing scales with process count and class set | Test with exact replica count |
+| Summing RSS and calling it total physical memory | Shared pages get counted multiple times | Use PSS, private, and host/cgroup metrics |
+| Reading `/proc/PID/status` and calling `VmRSS` PSS | `VmRSS` is resident, not proportional share | Use `smaps_rollup` when permitted |
+| Treating reserved heap as resident RAM | Reserved, committed, and resident differ | Pick the right metric |
+| Reading NMT alone for total CDS memory | NMT is incomplete for CDS archives | Use OS-level PSS and verify maps/archive |
+| Enabling NMT in B but not in A | Introduces asymmetric overhead | Match NMT state or diagnose separately |
+| Omitting default CDS from baseline | Overstates incremental AppCDS benefit | Compare default CDS vs. custom archive |
+| Comparing a warmed app against a freshly started app | States are non-equivalent | Synchronize snapshots at READY/warm state |
+| Measuring from start of `main` | Misses JVM bootstrap time | Use an external process timer |
+| Starting N JVMs sequentially but reporting all-ready as concurrent | Group time reflects different scheduling | Document spawn strategy |
+| Dropping failed/timed-out JVMs | Biases results toward successful samples | Report all trials |
+| Failing to verify the archive loaded | Candidate may actually fall back | Diagnose with `-Xlog:cds=info` |
+| Training loads too few classes | Archive misses real app classes | Run representative startup and load paths |
+| Running only one benchmark pass | OS cache/CPU noise dominates | Repeat, interleave A/B, report distributions |
+| Changing JDK/GC/heap/CPU quota simultaneously | Fails to isolate cause | Vary one experimental variable at a time |
+| Inferring higher steady throughput from faster startup | Different metrics | Benchmark steady throughput separately |
+| Treating `smaps` MiB values as decimal MB | Unit mismatch (1000 vs 1024) | Report KiB/MiB accurately |
+| Assuming every OS has `smaps_rollup` | Linux-specific and permission-gated | Use native OS tools and state scope |
+| Assuming group PSS covers whole node RAM | External processes/cgroup/page cache exist | State measurement boundaries and extra metrics |
+| Skipping archive rebuild after JDK update | Archive may reject or mismatch | Regenerate and re-verify |
+| Seeing `app.jsa` and assuming it was used | File existence does not prove JVM loaded it | Inspect CDS and class-loading logs |
 
-## 13. Bài tập có đáp án
+## 13. Exercises with Answers
 
-### Bài 1 — Ý nghĩa của AppCDS
+### Exercise 1 — Meaning of AppCDS
 
-**Hỏi:** AppCDS từ Java 10 chủ yếu giảm startup/memory hay tăng throughput steady-state?
+**Question:** Does Java 10 AppCDS primarily reduce startup/memory or increase steady-state throughput?
 
-**Đáp án:** Chủ yếu giảm một phần chi phí class loading/startup và footprint metadata khi nhiều JVM dùng chung archive. Không mặc nhiên tăng throughput steady-state; muốn xác nhận RPS phải benchmark riêng.
+**Answer:** Primarily reduces part of class loading/startup cost and metadata footprint when multiple JVMs share an archive. It does not automatically increase steady-state throughput; proving higher RPS requires a dedicated benchmark.
 
-### Bài 2 — Tổng RSS của bốn JVM
+### Exercise 2 — Total RSS of Four JVMs
 
-Bốn JVM mỗi JVM có 100 MiB private resident, cùng chia sẻ 80 MiB resident. Hỏi tổng RSS và tổng PSS của nhóm?
+Four JVMs each have 100 MiB private resident and share 80 MiB resident. What are group aggregate RSS and aggregate PSS?
 
-**Đáp án:** Mỗi RSS = 180 MiB, tổng RSS = 720 MiB. Mỗi PSS = 100 + 80/4 = 120 MiB, tổng PSS = 480 MiB (giả định trang shared chỉ thuộc bốn JVM này).
+**Answer:** Each RSS = 180 MiB, aggregate RSS = 720 MiB. Each PSS = 100 + 80/4 = 120 MiB, aggregate PSS = 480 MiB (assuming shared pages belong exclusively to these four JVMs).
 
-### Bài 3 — Group readiness
+### Exercise 3 — Group Readiness
 
-Ba JVM có `t_launch` lần lượt 0, 20, 40 ms và `t_ready` lần lượt 700, 650, 900 ms. `T_group` là bao nhiêu?
+Three JVMs have `t_launch` of 0, 20, 40 ms and `t_ready` of 700, 650, 900 ms. What is `T_group`?
 
-**Đáp án:** `max(700,650,900)−min(0,20,40)=900 ms`. Cần tách nó khỏi median `T_i` vì các JVM bắt đầu ở thời điểm khác nhau.
+**Answer:** `max(700,650,900)−min(0,20,40)=900 ms`. Separate this from median `T_i` because the JVMs launched at different times.
 
-### Bài 4 — Per-process startup
+### Exercise 4 — Per-Process Startup
 
-Với dữ liệu bài 3, thời gian startup từng JVM bằng bao nhiêu?
+Using Exercise 3's data, what is each JVM's startup time?
 
-**Đáp án:** `700−0=700 ms`, `650−20=630 ms`, `900−40=860 ms`. Median là `700 ms`; group all-ready là `900 ms`.
+**Answer:** `700−0=700 ms`, `650−20=630 ms`, `900−40=860 ms`. Median is `700 ms`; group all-ready is `900 ms`.
 
-### Bài 5 — Baseline CDS
+### Exercise 5 — CDS Baseline
 
-Tại sao so `-Xshare:off` với `-XX:SharedArchiveFile=app.jsa` không cô lập lợi ích riêng AppCDS?
+Why does comparing `-Xshare:off` against `-XX:SharedArchiveFile=app.jsa` fail to isolate AppCDS's standalone benefit?
 
-**Đáp án:** `-Xshare:off` tắt cả CDS mặc định. Candidate dùng application archive và có thể hưởng dữ liệu nền tảng. Phải so **default CDS** với **default CDS + app archive** để quan sát phần bổ sung.
+**Answer:** `-Xshare:off` also disables default CDS. The candidate uses the application archive and can benefit from base platform data. Compare **default CDS** vs. **default CDS + app archive** to observe the incremental gain.
 
-### Bài 6 — Ý nghĩa của PSS
+### Exercise 6 — Meaning of PSS
 
-Hai JVM cùng map một trang 4 KiB và không có tiến trình khác dùng trang này. Trang đó đóng góp bao nhiêu PSS cho mỗi JVM?
+Two JVMs map the same 4 KiB page with no other processes using it. How much PSS does that page contribute to each JVM?
 
-**Đáp án:** Mỗi JVM có 2 KiB PSS cho trang ấy; hai JVM cộng lại 4 KiB. RSS của mỗi JVM có thể tính đủ 4 KiB cho cùng trang, nên cộng RSS ra 8 KiB.
+**Answer:** Each JVM gets 2 KiB PSS for that page; both sum to 4 KiB. Each JVM's RSS may count the full 4 KiB, causing summed RSS to be 8 KiB.
 
-### Bài 7 — USS
+### Exercise 7 — USS
 
-Có thể lấy PSS làm chính xác “private memory” của một JVM không?
+Can PSS be treated as exact "private memory" of a JVM?
 
-**Đáp án:** Không. PSS gồm private resident **và phần tỷ lệ shared**. USS/private resident thường được ước lượng qua `Private_Clean + Private_Dirty` ở Linux; xác nhận cách diễn giải theo kernel/tool.
+**Answer:** No. PSS includes private resident **plus a proportional share of shared pages**. USS/private resident is typically approximated via `Private_Clean + Private_Dirty` on Linux; confirm exact semantics per kernel/tool.
 
-### Bài 8 — NMT và CDS
+### Exercise 8 — NMT and CDS
 
-`jcmd VM.native_memory summary` có thay phép đo tổng bộ nhớ CDS của nhiều JVM không?
+Does `jcmd VM.native_memory summary` replace multi-JVM total CDS memory measurement?
 
-**Đáp án:** Không. NMT không cung cấp đầy đủ thông tin CDS archive; nó còn có overhead nếu bật. Dùng PSS/RSS/private OS-level cho footprint toàn nhóm và NMT bổ trợ phân tích JVM internals.
+**Answer:** No. NMT does not report complete CDS archive memory and adds overhead when enabled. Use OS-level PSS/RSS/private for group footprint and NMT as a supporting JVM internals view.
 
-### Bài 9 — Time-to-ready
+### Exercise 9 — Time-to-Ready
 
-Vì sao `System.nanoTime()` ở `main` không phải startup wall time toàn tiến trình?
+Why is `System.nanoTime()` in `main` not whole-process wall startup time?
 
-**Đáp án:** Nó bắt đầu sau một phần quá trình khởi tạo JVM. Dùng đồng hồ monotonic ngoài process từ mốc spawn tới READY, hoặc cơ chế tracing đồng bộ tương đương.
+**Answer:** It begins after part of JVM initialization has already run. Use an external monotonic clock from process spawn to READY, or equivalent synchronized tracing.
 
-### Bài 10 — Snapshot memory
+### Exercise 10 — Memory Snapshot
 
-Baseline được đo 5 phút sau READY còn candidate được đo ngay tại READY. Có nên kết luận candidate sử dụng ít memory hơn?
+Baseline is measured 5 minutes after READY while candidate is measured right at READY. Should you conclude candidate uses less memory?
 
-**Đáp án:** Chưa. Hai ứng dụng ở trạng thái khác nhau, có thể khác cache/heap/threads. Chụp cùng mốc trạng thái, tốt nhất cả memory at READY và after warmup, rồi so.
+**Answer:** No. Both apps are in different runtime states with differing caches/heaps/threads. Sample at identical states—ideally both at READY and after warmup—before comparing.
 
-### Bài 11 — Archive tồn tại nhưng không nạp được
+### Exercise 11 — Archive Exists Yet Fails to Load
 
-File `app.jsa` có trên disk; JVM báo mismatch và fallback. Có coi candidate là phép thử AppCDS hợp lệ không?
+`app.jsa` sits on disk; the JVM reports a mismatch and falls back. Is the candidate run a valid AppCDS test?
 
-**Đáp án:** Không. Phải xác minh archive đã thực sự dùng bằng log, class loading/diagnostic và smoke test. Nếu không dùng được, kết luận về candidate vô nghĩa.
+**Answer:** No. Confirm the archive actually ran via logs, class loading/diagnostics, and smoke tests. If unusable, candidate comparisons are invalid.
 
-### Bài 12 — Nhiều process bên ngoài nhóm
+### Exercise 12 — External Processes Outside the Group
 
-Một trang shared của một JVM benchmark còn được hai JVM không thuộc thử nghiệm sử dụng. Tổng PSS của riêng nhóm thử nghiệm có tính toàn bộ trang không?
+A shared page used by a benchmark JVM is also mapped by two unrelated JVMs on the host. Does the benchmark group's aggregate PSS capture the whole page?
 
-**Đáp án:** Không. PSS chia chi phí giữa **tất cả** tiến trình đang share, kể cả ngoài nhóm. Báo ranh giới đo hoặc cách ly workload để giảm sai lệch.
+**Answer:** No. PSS divides cost across **all** sharing processes, including ones outside the group. State measurement boundaries or isolate workloads to minimize skew.
 
-### Bài 13 — Tạo archive có nên tính vào startup?
+### Exercise 13 — Should Archive Creation Count Toward Startup?
 
-Nếu archive được tạo **một lần ở build pipeline**, có nên cộng thời gian training vào **mỗi** production startup?
+If the archive is built **once in the build pipeline**, should training time be added to **every** production startup?
 
-**Đáp án:** Không. Báo training/build overhead riêng; đo startup production với archive đã tồn tại. Nếu hệ thống tạo archive trong mỗi lần chạy, cách tính tổng chi phí sẽ khác.
+**Answer:** No. Report training/build overhead separately; measure production startup with the pre-built archive. Only include creation time if the system actually rebuilds the archive on every launch.
 
-### Bài 14 — Đọc số liệu giả lập Java
+### Exercise 14 — Reading Synthetic Java Metrics
 
-Lab có median startup baseline 1240 ms, AppCDS 905 ms. Tỷ lệ giảm là bao nhiêu?
+The lab shows baseline median startup 1240 ms and AppCDS 905 ms. What is the percentage reduction?
 
-**Đáp án:** `(1240−905)/1240×100≈27,0%`. Đây là số liệu giả định để luyện tính, không phải mức giảm chuẩn của AppCDS trên JDK 25.
+**Answer:** `(1240−905)/1240×100≈27.0%`. These are synthetic practice figures, not a standard AppCDS reduction on JDK 25.
 
-### Bài 15 — Tổng PSS của nhóm
+### Exercise 15 — Group Aggregate PSS
 
-Bốn JVM baseline mỗi JVM 150 MiB PSS, candidate 136 MiB. Nhóm tiết kiệm bao nhiêu MiB và bao nhiêu %?
+Four baseline JVMs use 150 MiB PSS each; candidate uses 136 MiB each. How many MiB and what % did the group save?
 
-**Đáp án:** Baseline 600 MiB, candidate 544 MiB; tiết kiệm 56 MiB, khoảng 9,3% tổng PSS của baseline.
+**Answer:** Baseline 600 MiB, candidate 544 MiB; saved 56 MiB, roughly 9.3% of baseline aggregate PSS.
 
-### Bài 16 — Thay đổi CPU quota
+### Exercise 16 — Changing CPU Quota
 
-Baseline chạy trong 1 CPU quota, candidate 4 CPU quota. Candidate READY nhanh hơn 40%. Có thể quy toàn bộ cho AppCDS không?
+Baseline ran under 1 CPU quota, candidate under 4 CPU quota, reaching READY 40% faster. Can all 40% be credited to AppCDS?
 
-**Đáp án:** Không. CPU quota thay đổi, nên phải thử lại cùng CPU quota và điều kiện khác để xem phần thực sự liên quan archive.
+**Answer:** No. CPU quota changed, so rerun under identical CPU quota and conditions to isolate archive impact.
 
-### Bài 17 — Chỉ số steady-state
+### Exercise 17 — Steady-State Metric
 
-AppCDS giúp 4 JVM READY sớm hơn, nhưng sau 10 phút warmup cả hai cấu hình đều xử lý 1000 RPS. Điều gì đã được cải thiện?
+AppCDS gets 4 JVMs READY sooner, yet after 10 minutes of warmup both setups sustain 1000 RPS. What improved?
 
-**Đáp án:** Startup/time-to-ready và có thể số request sớm trong cửa sổ cold start; **không** có dữ liệu chứng minh peak/steady RPS tăng. Cần kết luận theo metric.
+**Answer:** Startup/time-to-ready and possibly early request handling in the cold-start window; **no** data proves peak/steady RPS increased. State conclusions strictly by metric.
 
-### Bài 18 — Quyền đọc `smaps_rollup`
+### Exercise 18 — `smaps_rollup` Read Permissions
 
-Harness báo `PermissionError` khi mở `/proc/PID/smaps_rollup`. Có thể thay bằng 0 MiB để hoàn thành báo cáo không?
+The harness throws `PermissionError` opening `/proc/PID/smaps_rollup`. Can you substitute 0 MiB to finish the report?
 
-**Đáp án:** Không. Đây là dữ liệu thiếu do quyền truy cập, không phải bộ nhớ bằng 0. Cần cấp quyền hợp lệ, dùng công cụ được phép hoặc báo phép đo memory không thực hiện được.
+**Answer:** No. That is missing data due to access permissions, not zero memory. Grant valid permissions, use authorized tooling, or report the memory measurement as unavailable.
 
-## 14. Checklist trước khi chốt hiệu năng AppCDS
+## 14. Pre-Conclusion Checklist for AppCDS Performance
 
-- [ ] Xác định phiên bản JDK hiện đại đang được hỗ trợ, đúng HotSpot flags và application artifact.
-- [ ] Biết AppCDS được bổ sung trong Java 10; CDS mặc định có thể đã hoạt động trên JDK mới.
-- [ ] Đặt baseline default CDS, candidate cùng cấu hình + archive ứng dụng.
-- [ ] Chạy một pha diagnosis để chứng minh app archive được nạp.
-- [ ] Định nghĩa READY theo ứng dụng chứ không chỉ `main`.
-- [ ] Đo từng JVM bằng monotonic timer ngoài tiến trình.
-- [ ] Báo median/max per-JVM startup và group all-ready riêng.
-- [ ] Chạy đúng số replica và chiến lược spawn của production.
-- [ ] Có nhiều trial, có thứ tự A/B xen kẽ, cùng điều kiện CPU/memory.
-- [ ] Báo startup failures/timeouts, không chỉ những lần thành công.
-- [ ] Đọc `smaps_rollup` khi Linux cho phép; không gọi RSS là PSS.
-- [ ] Báo aggregate RSS, aggregate PSS và private resident với đơn vị MiB.
-- [ ] Hiểu shared pages có thể được tính nhiều lần trong RSS.
-- [ ] Ghi rõ thời điểm chụp memory, snapshots vs peak, warmup state.
-- [ ] Biết PSS nhóm bị ảnh hưởng nếu có tiến trình ngoài nhóm cùng share pages.
-- [ ] Không dùng NMT làm phép đo đầy đủ của CDS archive.
-- [ ] Nếu bật NMT, kiểm soát overhead và bật đều A/B.
-- [ ] Không cộng training/dump cost vào mỗi startup trừ khi deployment thực sự làm vậy.
-- [ ] Không quy cải thiện JDK 25 AOT profiling cho AppCDS Java 10 thuần túy.
-- [ ] Không mặc định AppCDS làm tăng thông lượng sau warmup.
-- [ ] Có quyết định cuối dựa trên SLO: startup, cold latency, memory density và chi phí vận hành.
-- [ ] Chạy `MultiJvmAppCdsMetricsLab.java` để kiểm tra **22 dòng stdout giả lập**, sau đó mới đọc số đo thật với harness Linux.
+- [ ] Identified the supported modern JDK version, exact HotSpot flags, and application artifacts.
+- [ ] Aware AppCDS arrived in Java 10 while default CDS may already be active in modern JDKs.
+- [ ] Set baseline to default CDS and candidate to identical config + application archive.
+- [ ] Ran a diagnostic pass proving the application archive loaded.
+- [ ] Defined READY by application contract, not just `main`.
+- [ ] Measured each JVM with an external monotonic timer.
+- [ ] Reported per-JVM median/max startup and group all-ready separately.
+- [ ] Tested with production replica count and spawn strategy.
+- [ ] Ran multiple trials, alternating A/B order, under identical CPU/memory limits.
+- [ ] Reported startup failures/timeouts, not just successful runs.
+- [ ] Read `smaps_rollup` on Linux where permitted; never called RSS PSS.
+- [ ] Reported aggregate RSS, aggregate PSS, and private resident in MiB.
+- [ ] Understood shared pages may be double-counted in RSS.
+- [ ] Documented memory sample timing, snapshots vs. peaks, and warmup state.
+- [ ] Recognized group PSS is affected if external processes share pages.
+- [ ] Avoided treating NMT as a complete CDS archive measurement.
+- [ ] When using NMT, accounted for overhead and enabled equally across A/B.
+- [ ] Excluded training/dump cost from per-startup latency unless deployment actually rebuilds per run.
+- [ ] Avoided attributing JDK 25 AOT profiling gains solely to Java 10 AppCDS.
+- [ ] Avoided assuming AppCDS increases post-warmup throughput.
+- [ ] Made final decision based on SLOs: startup, cold latency, memory density, and ops cost.
+- [ ] Ran `MultiJvmAppCdsMetricsLab.java` to verify **22 synthetic stdout lines** before inspecting live Linux harness results.
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Với AppCDS, phải đo ít nhất hai nhóm độc lập: thời gian từ spawn tới READY của từng JVM/nhóm JVM và bộ nhớ của nhiều JVM khi cùng chạy.** AppCDS có thể giúp load class nhanh hơn và tạo shared archive mappings, nhưng **RSS cộng dồn có thể đếm trùng**; trên Linux, tổng PSS và các chỉ số private thường phù hợp hơn để khảo sát footprint của một nhóm tiến trình.
+**With AppCDS, measure at least two independent dimensions: spawn-to-READY latency per JVM/group and multi-JVM memory footprint.** AppCDS can speed up class loading and enable shared archive mappings, yet **summing RSS can double-count shared pages**; on Linux, aggregate PSS and private metrics better reflect a process group's footprint.
 
-Thử nghiệm có giá trị phải so **default CDS** với **AppCDS** trên cùng JDK và workload, xác nhận archive thực sự được dùng, đo nhiều lần với đồng hồ monotonic, ghi rõ thời điểm chụp `smaps_rollup` và mọi giới hạn về OS/process sharing/cgroup. **Không tự suy ra thông lượng steady-state tăng** từ startup hoặc PSS tốt hơn. Đây là cách tiếp cận còn áp dụng trên các JDK hiện đại dù các cơ chế CDS/AOT tiếp tục được cải tiến.
+Valid experiments compare **default CDS** against **AppCDS** on the same JDK and workload, confirm the archive actually loaded, measure repeatedly with monotonic clocks, record `smaps_rollup` timing, and document OS/sharing/cgroup boundaries. **Never infer higher steady-state throughput** from better startup or PSS. This methodology remains sound across modern JDKs even as CDS/AOT capabilities continue to evolve.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): mục tiêu giảm startup và memory footprint, chia sẻ metadata của lớp ứng dụng từ Java 10.
-- [Oracle Java SE 25 VM Guide — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): default CDS, memory-mapped archive, nhiều JVM dùng chung metadata, `-Xshare:off` và `-Xshare:on`.
-- [Oracle Java SE 25 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, dynamic archive, tùy chọn log.
-- [Oracle Java SE 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): `-XX:NativeMemoryTracking`, `jcmd VM.native_memory`, chi phí tracking và giới hạn đối với CDS archive.
-- [Linux Kernel Documentation — The /proc Filesystem](https://docs.kernel.org/filesystems/proc.html): `/proc/PID/smaps`, `smaps_rollup`, PSS/RSS, shared/private và ý nghĩa các trường thống kê.
-- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): JDK 24 AOT class loading và linking.
-- [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): JDK 25 tạo cache thuận tiện hơn.
-- [OpenJDK JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): JDK 25 lưu method profiles trong AOT cache, hữu ích cho warmup.
+- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): startup and memory footprint goals, sharing application class metadata from Java 10.
+- [Oracle Java SE 25 VM Guide — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): default CDS, memory-mapped archives, multi-JVM metadata sharing, `-Xshare:off`, and `-Xshare:on`.
+- [Oracle Java SE 25 — The java Command, Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, dynamic archives, logging options.
+- [Oracle Java SE 25 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html): `-XX:NativeMemoryTracking`, `jcmd VM.native_memory`, tracking overhead, and limits regarding CDS archives.
+- [Linux Kernel Documentation — The /proc Filesystem](https://docs.kernel.org/filesystems/proc.html): `/proc/PID/smaps`, `smaps_rollup`, PSS/RSS, shared/private, and field semantics.
+- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): JDK 24 AOT class loading and linking.
+- [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): JDK 25 streamlined cache creation.
+- [OpenJDK JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): JDK 25 storing method profiles in the AOT cache for warmup.

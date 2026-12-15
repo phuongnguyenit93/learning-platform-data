@@ -1,150 +1,150 @@
-# Lưu khóa EdEC bằng cơ chế phù hợp và kiểm soát truy cập trong Java 15+
+# Storing EdEC Keys with Appropriate Mechanisms and Access Control in Java 15+
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Một cặp khóa **EdEC** (Edwards-Curve) dùng cho **EdDSA** gồm **private key** và **public key**. Với Java 15+, hai lựa chọn thông dụng được JCA hỗ trợ là **Ed25519** và **Ed448**. Private key tạo chữ ký số; public key xác minh chữ ký. Sinh được cặp khóa bằng `KeyPairGenerator` mới là bước đầu: với một hệ thống thật, bạn phải quyết định **khóa được lưu ở đâu, ai được dùng nó, có được xuất khóa gốc không, khóa được xoay vòng và thu hồi thế nào**.
+An **EdEC** (Edwards-Curve) key pair used for **EdDSA** consists of a **private key** and a **public key**. Since Java 15+, the two standard options supported by JCA are **Ed25519** and **Ed448**. The private key creates digital signatures; the public key verifies signatures. Generating a key pair with `KeyPairGenerator` is only the first step: in a real system, you must decide **where keys are stored, who can use them, whether the raw key can be exported, and how keys are rotated and revoked**.
 
-Bài học tập trung vào **lưu trữ và kiểm soát truy cập khóa EdEC** — không nhầm việc viết một file `.key` với quản lý khóa an toàn. Sau bài này, bạn có thể:
+This lesson focuses on **storing and controlling access to EdEC keys** — do not confuse writing a `.key` file with secure key management. After this lesson, you will be able to:
 
-1. Phân biệt **private key, public key, certificate, key alias/key ID** và bản mã hóa khóa.
-2. Chọn cơ chế lưu phù hợp: **Java `KeyStore` với `PKCS12`**, kho khóa của hệ điều hành, **HSM/PKCS#11** hoặc **KMS** được vận hành có kiểm soát.
-3. Biết vì sao `KeyStore.PrivateKeyEntry` cần **private key đi kèm certificate chain**, và vì sao một chứng chỉ tự ký trong ví dụ không tự tạo sự tin cậy.
-4. Đọc một khóa Ed25519 từ PKCS12, ký và xác minh bằng **JCA `Signature`**, không ghi private key vào log.
-5. Thiết kế chính sách quyền truy cập tối thiểu, quản lý mật khẩu, audit, sao lưu, xoay vòng, thu hồi và ứng phó lộ khóa.
-6. Tránh lỗi nguy hiểm: ghi PKCS#8 chưa mã hóa vào repository, nhầm public key với private key, dùng mật khẩu trong source/CLI hoặc xem `verify()==true` là bằng chứng danh tính tuyệt đối.
+1. Distinguish **private keys, public keys, certificates, key aliases/key IDs**, and key encodings.
+2. Choose an appropriate storage mechanism: **Java `KeyStore` with `PKCS12`**, OS key stores, **HSM/PKCS#11**, or a **KMS** operated under controlled policies.
+3. Know why `KeyStore.PrivateKeyEntry` requires a **private key paired with a certificate chain**, and why a self-signed certificate in an example does not establish trust on its own.
+4. Load an Ed25519 key from PKCS12, sign and verify using **JCA `Signature`**, without logging the private key.
+5. Design least-privilege access policies, password management, auditing, backup, rotation, revocation, and key-compromise response.
+6. Avoid dangerous mistakes: committing unencrypted PKCS#8 into a repository, confusing public and private keys, putting passwords in source/CLI, or treating `verify()==true` as absolute proof of identity.
 
-**Phạm vi:** sử dụng Java SE 15+ và các cơ chế vẫn có giá trị trong JDK hiện đại. Không khuyên áp dụng các cơ chế nội bộ/lỗi thời hoặc triển khai dự án mới trên một runtime Java 15 đã hết hỗ trợ. Hãy dùng JDK còn được nhà cung cấp bảo trì và chọn API tương thích theo môi trường.
+**Scope:** uses Java SE 15+ and mechanisms still valid in modern JDKs. It does not recommend internal/deprecated mechanisms or deploying new projects on an end-of-life Java 15 runtime. Use a vendor-maintained JDK and select APIs compatible with your environment.
 
-## 2. Hiểu đúng dữ liệu khóa EdEC trước khi lưu
+## 2. Understanding EdEC Key Data Properly Before Storing
 
-### 2.1. Private key và public key có vai trò khác nhau
+### 2.1. Private Keys and Public Keys Serve Different Roles
 
-| Đối tượng | Vai trò | Có cần bí mật? | Cách xử lý thường gặp |
+| Object | Role | Must stay secret? | Common handling |
 | --- | --- | --- | --- |
-| `PrivateKey` Ed25519/Ed448 | **Ký** một thông điệp | **Có** | Lưu trong keystore/KMS/HSM; giới hạn ai có thể dùng; không xuất/log khi không cần |
-| `PublicKey` Ed25519/Ed448 | **Xác minh** chữ ký | Không phải bí mật | Phân phối có xác thực nguồn gốc, pinning hoặc certificate chain đáng tin cậy |
-| `Certificate` X.509 | Liên kết public key với thông tin chủ thể và chữ ký cấp phát | Thường công khai | Cần xác minh chuỗi tin cậy, thời hạn, policy và danh tính thích hợp |
-| `alias` / `keyId` | Định danh một entry/phiên bản khóa | Không phải private key | Đặt tên ổn định, ghi metadata, dùng khi chọn khóa ký/xác minh |
+| Ed25519/Ed448 `PrivateKey` | **Sign** a message | **Yes** | Store in keystore/KMS/HSM; restrict who can use it; do not export/log needlessly |
+| Ed25519/Ed448 `PublicKey` | **Verify** signatures | Not secret | Distribute with origin authentication, pinning, or a trusted certificate chain |
+| X.509 `Certificate` | Binds a public key to subject info and issuer signature | Typically public | Must verify trust chain, validity period, policy, and proper identity |
+| `alias` / `keyId` | Identifies an entry/key version | Not a private key | Name consistently, track metadata, use when selecting signing/verifying keys |
 
-**EdEC/EdDSA là chữ ký số, không phải mã hóa dữ liệu.** Một chữ ký đúng bảo đảm sự khớp giữa dữ liệu, chữ ký và public key dùng để xác minh; việc gán public key ấy cho một người/tổ chức vẫn phải dựa vào **hệ thống tin cậy** của bạn.
+**EdEC/EdDSA is for digital signatures, not data encryption.** A valid signature ensures a match between the data, signature, and public key used for verification; assigning that public key to a person/organization still relies on your **trust system**.
 
-**Ed25519 không đồng nghĩa X25519; Ed448 không đồng nghĩa X448.** `Ed25519`/`Ed448` thuộc EdDSA; `X25519`/`X448` thuộc XDH (trao đổi khóa). Không tự dùng một private key EdDSA như khóa XDH hoặc ngược lại. Khi protocol yêu cầu Ed25519, chọn `Signature.getInstance("Ed25519")`, không dùng tên `"EC"`/ECDSA.
+**Ed25519 is not X25519; Ed448 is not X448.** `Ed25519`/`Ed448` belong to EdDSA; `X25519`/`X448` belong to XDH (key exchange). Never use an EdDSA private key as an XDH key or vice versa. When a protocol requires Ed25519, choose `Signature.getInstance("Ed25519")`, not `"EC"`/ECDSA.
 
-### 2.2. `getEncoded()` không đồng nghĩa “đã được bảo vệ”
+### 2.2. `getEncoded()` Does Not Mean "Protected"
 
-Một khóa JCA có thể cung cấp `getEncoded()`, nhưng **định dạng encoding** và **bảo mật của nơi lưu** là hai vấn đề khác nhau.
+A JCA key may provide `getEncoded()`, yet **encoding format** and **storage security** are two separate concerns.
 
-- `PublicKey.getEncoded()` thường trả về DER **SubjectPublicKeyInfo**, và `getFormat()` thường là `"X.509"`. Đó là dữ liệu khóa công khai **không phải** một chứng chỉ X.509.
-- `PrivateKey.getEncoded()` thường trả về DER **PKCS#8 PrivateKeyInfo** (hoặc `"PKCS#8"` trong `getFormat()`). Nếu dữ liệu ở dạng `PrivateKeyInfo` không mã hóa, file chứa nó là **private key xuất trực tiếp** dù có đuôi `.der`, `.key` hay được bọc Base64/PEM.
-- Một PEM block chứa `-----BEGIN PRIVATE KEY-----` có thể chỉ là Base64 của khóa chưa mã hóa. **Base64 không phải encryption**. Ngay cả `-----BEGIN ENCRYPTED PRIVATE KEY-----` cũng cần mật khẩu mạnh, thuật toán mã hóa phù hợp và chính sách giữ bí mật.
-- Với HSM hoặc khóa không xuất được, `getEncoded()` có thể trả về **`null`**; điều đó không làm khóa vô dụng. Ta vẫn có thể ký qua provider nếu provider cho phép.
+- `PublicKey.getEncoded()` typically returns DER **SubjectPublicKeyInfo**, and `getFormat()` is usually `"X.509"`. That is public key data, **not** an X.509 certificate.
+- `PrivateKey.getEncoded()` typically returns DER **PKCS#8 PrivateKeyInfo** (or `"PKCS#8"` in `getFormat()`). If the data is unencrypted `PrivateKeyInfo`, the file containing it is a **directly exported private key** regardless of `.der`, `.key` extensions or Base64/PEM wrapping.
+- A PEM block containing `-----BEGIN PRIVATE KEY-----` can simply be Base64 of an unencrypted key. **Base64 is not encryption**. Even `-----BEGIN ENCRYPTED PRIVATE KEY-----` still requires a strong password, suitable encryption algorithm, and secret-keeping policies.
+- With HSMs or non-exportable keys, `getEncoded()` can return **`null`**; that does not render the key useless. You can still sign via the provider if the provider permits.
 
-**Đừng coi kích thước `getEncoded()` là kích thước raw seed.** Ed25519 có raw private seed theo RFC 8032, nhưng PKCS#8 mang thêm cấu trúc/metadata. Public key Ed25519 dạng encoded point và `X509EncodedKeySpec` cũng không phải cùng định dạng. Không chuyển đổi bằng cách cắt đầu/cuối byte array theo con số đoán trước.
+**Do not treat `getEncoded()` length as the raw seed length.** Ed25519 has a raw private seed per RFC 8032, yet PKCS#8 carries additional structure/metadata. An Ed25519 public key as an encoded point and `X509EncodedKeySpec` are also not the same format. Do not convert by slicing array heads/tails at guessed lengths.
 
-### 2.3. Các API có liên quan
+### 2.3. Relevant APIs
 
-- `KeyPairGenerator.getInstance("Ed25519")` hoặc `"Ed448"`: tạo khóa.
-- `java.security.interfaces.EdECPrivateKey` / `EdECPublicKey`: giao diện EdEC. Một số khóa có thể không cho xuất byte bí mật.
-- `KeyFactory.getInstance("Ed25519")`: xây dựng khóa từ `PKCS8EncodedKeySpec` / `X509EncodedKeySpec` hoặc spec EdEC phù hợp.
-- `KeyStore.getInstance("PKCS12")`: làm việc với kho khóa theo format PKCS#12.
-- `Signature.getInstance("Ed25519")` / `"Ed448"`: ký và xác minh.
-- `java.security.cert.Certificate`, `CertPathValidator` hoặc bộ quản lý trust tương ứng: xử lý danh tính/chứng chỉ khi mô hình tin cậy cần chứng chỉ.
+- `KeyPairGenerator.getInstance("Ed25519")` or `"Ed448"`: creates keys.
+- `java.security.interfaces.EdECPrivateKey` / `EdECPublicKey`: EdEC interfaces. Some keys may disallow exporting secret bytes.
+- `KeyFactory.getInstance("Ed25519")`: builds keys from `PKCS8EncodedKeySpec` / `X509EncodedKeySpec` or appropriate EdEC specs.
+- `KeyStore.getInstance("PKCS12")`: works with keystores in PKCS#12 format.
+- `Signature.getInstance("Ed25519")` / `"Ed448"`: signs and verifies.
+- `java.security.cert.Certificate`, `CertPathValidator`, or appropriate trust managers: handle identity/certificates when the trust model requires certificates.
 
-**Lưu ý:** một `PublicKey` trong DER SPKI không tự chứng minh mình thuộc về ai; một `Certificate` tự ký cũng không tự chứng minh ai đó đã xác thực danh tính của chủ thể.
+**Note:** a `PublicKey` in DER SPKI does not prove who owns it; a self-signed `Certificate` also does not prove anyone verified the subject's identity.
 
-## 3. Bắt đầu bằng mô hình đe dọa
+## 3. Start with a Threat Model
 
-Trước khi quyết định format file, hãy trả lời:
+Before choosing a file format, answer:
 
-1. **Khóa dùng làm gì?** Ký nội bộ cho service, ký release, xác thực tài liệu, chứng thực danh tính, hay khóa thử nghiệm?
-2. **Ai có quyền ký?** Chỉ một service account, nhiều replica, một nhân sự vận hành hay một thiết bị phần cứng?
-3. **Khóa có cần xuất ra ngoài hay không?** Nếu không, ưu tiên cơ chế **non-exportable** có thể thao tác ký ngay trong KMS/HSM.
-4. **Thời gian tồn tại?** Khóa tạm cho test, khóa hoạt động nhiều tháng, hay khóa gốc dùng dài hạn?
-5. **Giới hạn rủi ro?** Điều gì xảy ra nếu file keystore, password, máy chủ ứng dụng, tài khoản cloud hoặc log bị đọc trộm?
-6. **Cần audit, revoke, rotate và recover tới mức nào?** Có cần biết chính xác người/service đã sử dụng một phiên bản khóa?
+1. **What is the key used for?** Internal service signing, release signing, document authentication, identity attestation, or testing keys?
+2. **Who is authorized to sign?** Only one service account, multiple replicas, an operations engineer, or a hardware device?
+3. **Does the key ever need to be exported?** If not, prefer a **non-exportable** mechanism that signs directly inside KMS/HSM.
+4. **What is its lifetime?** Temporary test key, multi-month operational key, or long-lived root key?
+5. **What is the blast radius?** What happens if the keystore file, password, app server, cloud account, or logs are read without authorization?
+6. **What level of auditing, revocation, rotation, and recovery is needed?** Do you need to know exactly which user/service used a given key version?
 
-### Không có một kiểu lưu trữ tốt cho mọi ứng dụng
+### No Single Storage Type Fits Every Application
 
-| Cơ chế | Khi phù hợp | Ưu điểm | Giới hạn cần biết |
+| Mechanism | When Suitable | Advantages | Limitations to Know |
 | --- | --- | --- | --- |
-| `KeyStore` file `PKCS12` | Ứng dụng Java, môi trường có filesystem được kiểm soát, phân phối có quy trình | Chuẩn, JCA hỗ trợ sẵn, private-key entry có thể được bảo vệ bằng mật khẩu | Nếu kẻ tấn công lấy được **file + password**, họ có thể giải mã/xuất khóa; phải có ACL, backup và quản lý password |
-| OS key store / credential store | Ứng dụng desktop/service có tích hợp bảo mật OS | Có thể gắn quyền với account/device | API/provider và khả năng hỗ trợ EdEC khác nhau theo hệ điều hành; không giả định portable |
-| HSM / token + PKCS#11 provider | Giá trị khóa cao, cần chính sách **non-exportable**, ký trong thiết bị và audit | Khóa gốc có thể không rời thiết bị; kiểm soát bằng token/PIN/role | Cần phần cứng/provider, vận hành, backup/HA, policy và hỗ trợ Ed25519/Ed448 thực tế |
-| Managed KMS / cloud HSM | Dịch vụ nhiều node, cần IAM, audit tập trung, rotation và availability | Chính sách quyền, lifecycle, logging tập trung; nhiều giải pháp cho ký **không xuất private bytes** | Chỉ dùng nếu provider/dịch vụ hỗ trợ đúng **Ed25519/Ed448, thuật toán, chữ ký và định dạng** mà giao thức yêu cầu; có độ trễ/chi phí/phụ thuộc mạng |
-| Raw `PKCS#8` file đã mã hóa phù hợp | Một số hệ thống cần trao đổi khóa chuẩn và có giải pháp bảo vệ riêng | Dễ tương tác với hệ thống bên ngoài | Phải lựa chọn encryption/KDF phù hợp, kiểm soát file và password; **không** coi PKCS#8 hoặc PEM thường là mã hóa sẵn |
+| `KeyStore` `PKCS12` file | Java apps, environments with controlled filesystems, governed distribution | Standard, built-in JCA support, private-key entries can be password-protected | If an attacker obtains **file + password**, they can decrypt/export the key; requires ACLs, backups, and password management |
+| OS key store / credential store | Desktop/service apps with OS security integration | Can bind permissions to account/device | API/provider and EdEC support vary by OS; do not assume portability |
+| HSM / token + PKCS#11 provider | High-value keys needing **non-exportable** policy, in-device signing, and auditing | Root key need not leave device; controlled via token/PIN/role | Requires hardware/provider, operations, backup/HA, policies, and verified Ed25519/Ed448 support |
+| Managed KMS / cloud HSM | Multi-node services needing IAM, centralized audit, rotation, and availability | Centralized permissions, lifecycle, logging; many allow signing **without exporting private bytes** | Use only if provider/service supports the exact **Ed25519/Ed448, algorithm, signature, and format** required by the protocol; adds latency/cost/network dependency |
+| Properly encrypted raw `PKCS#8` file | Systems requiring standard key exchange with dedicated protection | Easy interoperability with external systems | Must select suitable encryption/KDF, protect files and passwords; **never** treat plain PKCS#8 or PEM as pre-encrypted |
 
-Trong một ứng dụng production ký các thông điệp quan trọng, **KMS/HSM có quyền gọi ký tách biệt** thường là thiết kế đáng cân nhắc. Trong ứng dụng Java nhỏ cần keystore local, `PKCS12` với secret delivery, ACL và quy trình xoay vòng rõ ràng là cách tiếp cận hợp lý. Cần kiểm tra **tính sẵn có của EdDSA trong provider**; một kho khóa có tên PKCS12 hoặc PKCS11 chưa bảo đảm thuật toán ký được hỗ trợ.
+In a production application signing critical messages, a **KMS/HSM with isolated signing permissions** is often worth considering. In a smaller Java app needing a local keystore, `PKCS12` with secure secret delivery, ACLs, and clear rotation procedures is a reasonable approach. Verify **EdDSA availability in the provider**; a keystore named PKCS12 or PKCS11 does not guarantee the signature algorithm is supported.
 
-## 4. `KeyStore` và `PKCS12`: hiểu đúng entry và quyền bảo vệ
+## 4. `KeyStore` and `PKCS12`: Understanding Entries and Protection Layers
 
-### 4.1. Vì sao chọn PKCS12?
+### 4.1. Why Choose PKCS12?
 
-`java.security.KeyStore` là API trừu tượng để lưu/đọc các entry mật mã. **`PKCS12`** là type chuẩn được Java SE yêu cầu hỗ trợ, có tính tương tác tốt hơn các format keystore riêng biệt. Dùng tường minh:
+`java.security.KeyStore` is the abstract API for storing/loading cryptographic entries. **`PKCS12`** is a standard type required by Java SE, offering better interoperability than proprietary keystore formats. Specify explicitly:
 
 ```java
 KeyStore store = KeyStore.getInstance("PKCS12");
 ```
 
-Đây là **dòng minh họa**, cần import `java.security.KeyStore` và đặt trong method có xử lý exception. Type `PKCS12` xác định cơ chế/định dạng keystore; nó **không tự tạo role, file permissions hay network isolation**.
+This is an **illustrative line**, requiring `import java.security.KeyStore` inside a method handling exceptions. The `PKCS12` type identifies the keystore mechanism/format; it **does not automatically create roles, file permissions, or network isolation**.
 
-### 4.2. `PrivateKeyEntry` chứa private key **và certificate chain**
+### 4.2. `PrivateKeyEntry` Holds a Private Key **and a Certificate Chain**
 
-`KeyStore.PrivateKeyEntry` lưu một private key và **chuỗi certificate** đi kèm. Để gọi `KeyStore.setKeyEntry(alias, privateKey, password, chain)` với `PrivateKey`, thông thường cần cung cấp **certificate chain tương ứng**, không phải `null`. Bạn không thể giả định API PKCS12 sẽ chấp nhận một bare Ed25519 private key không có certificate như một `PrivateKeyEntry` bình thường.
+`KeyStore.PrivateKeyEntry` stores a private key and its accompanying **certificate chain**. To call `KeyStore.setKeyEntry(alias, privateKey, password, chain)` with a `PrivateKey`, you normally must supply a **matching certificate chain**, not `null`. You cannot assume the PKCS12 API will accept a bare Ed25519 private key without a certificate as a normal `PrivateKeyEntry`.
 
-Một `KeyStore.TrustedCertificateEntry` lưu **chứng chỉ tin cậy**, **không** chứa private key để ký. `KeyStore.SecretKeyEntry` dùng cho `SecretKey` đối xứng, **không** dùng để đưa trực tiếp private key Ed25519 vào thay cho `PrivateKeyEntry`.
+A `KeyStore.TrustedCertificateEntry` stores a **trusted certificate** and does **not** hold a private key for signing. `KeyStore.SecretKeyEntry` is for symmetric `SecretKey` objects, **not** for storing an Ed25519 private key in place of `PrivateKeyEntry`.
 
-Có ba lớp cần phân biệt:
+Three layers must be distinguished:
 
-- **Keystore password:** dùng để mở/kiểm tra tính toàn vẹn và bảo vệ keystore tùy provider.
-- **Key entry protection:** dùng khi truy cập key entry, ví dụ `KeyStore.PasswordProtection`; với một số provider PKCS12 thường dùng cùng password cho store và key.
-- **File/host permissions:** quyết định **ai có thể đọc file bytes**, không được sinh tự động chỉ vì bạn gọi `KeyStore.store`.
+- **Keystore password:** used to open/check integrity and protect the keystore depending on the provider.
+- **Key entry protection:** used when accessing a key entry, e.g., `KeyStore.PasswordProtection`; with some PKCS12 providers, the same password is typically used for both store and key.
+- **File/host permissions:** control **who can read the file bytes**; not automatically configured simply because you called `KeyStore.store`.
 
-Mật khẩu keystore **không thay thế** file ACL, IAM, backup security hoặc khả năng phát hiện một chương trình có đặc quyền đang chạy trong cùng account.
+A keystore password **does not replace** file ACLs, IAM, backup security, or protection against a privileged process running under the same account.
 
-### 4.3. Chứng chỉ tự ký trong bài lab **không** phải chứng chỉ production
+### 4.3. Self-Signed Certificates in Labs Are **Not** Production Certificates
 
-`keytool -genkeypair` có thể tạo một cặp Ed25519 và chứng chỉ **self-signed** X.509 chỉ để làm đầy một `PrivateKeyEntry` phục vụ thí nghiệm. Chứng chỉ này không được một CA đáng tin xác minh danh tính; do đó:
+`keytool -genkeypair` can create an Ed25519 pair and a **self-signed** X.509 certificate solely to populate a `PrivateKeyEntry` for experimentation. That certificate has not had its identity verified by a trusted CA; therefore:
 
-- `entry.getCertificate().getPublicKey()` cung cấp đúng public key để kiểm tra **chữ ký vừa tạo trong bài lab**.
-- `Signature.verify(...) == true` chỉ chứng minh chữ ký khớp **public key đang đưa vào** và bytes thông điệp đã ký.
-- Nó **không tự xác nhận** tên CN, chủ sở hữu, vai trò hay bất kỳ danh tính bên ngoài nào.
-- Với production, phải có **trust model**: certificate path validation (khi dùng PKI), key pinning có phân phối tin cậy, hoặc key registry ánh xạ `keyId` tới public key hợp lệ. Khi sử dụng certificate, cần xem validity, key usage/policy phù hợp và tình trạng thu hồi theo yêu cầu giao thức.
+- `entry.getCertificate().getPublicKey()` supplies the right public key to check **the signature just created in the lab**.
+- `Signature.verify(...) == true` only proves the signature matches the **supplied public key** and the signed message bytes.
+- It **does not verify** the CN name, owner, role, or any external identity.
+- For production, you must have a **trust model**: certificate path validation (when using PKI), key pinning with trusted distribution, or a key registry mapping `keyId` to valid public keys. When using certificates, check validity, appropriate key usage/policy, and revocation status per protocol requirements.
 
-**Đừng tự động import bất kỳ self-signed certificate nào vào truststore chung rồi xem như đã đáng tin.**
+**Never automatically import arbitrary self-signed certificates into a shared truststore and treat them as trusted.**
 
-## 5. Ví dụ Java 15+ chạy được: tạo PKCS12 Ed25519, mở và ký
+## 5. Runnable Java 15+ Example: Creating PKCS12 Ed25519, Opening, and Signing
 
-Ví dụ sử dụng **chỉ công cụ `keytool` của JDK và thư viện chuẩn Java SE**. Nó tạo keystore file cho mục đích học, dùng `Console.readPassword` để tránh để mật khẩu trong **mã nguồn** hoặc đối số command-line, lấy `PrivateKeyEntry` và ký/xác minh một thông điệp. Không in private key, password hay dữ liệu chữ ký.
+The example uses **only the JDK's `keytool` utility and Java SE standard library**. It creates a keystore file for learning purposes, uses `Console.readPassword` to avoid placing passwords in **source code** or command-line arguments, retrieves `PrivateKeyEntry`, and signs/verifies a message. It does not print private keys, passwords, or signature data.
 
-### 5.1. Tạo keystore dùng `keytool`
+### 5.1. Creating the Keystore with `keytool`
 
-Tại một **thư mục thử nghiệm riêng**, chạy bằng JDK có hỗ trợ Ed25519 (Java 15+):
+In a **dedicated test directory**, run with a JDK supporting Ed25519 (Java 15+):
 
 ```bash
 keytool -genkeypair -alias app-signing -keyalg Ed25519 -sigalg Ed25519 -storetype PKCS12 -keystore demo-ed25519.p12 -dname "CN=Learning Only" -validity 30
 ```
 
-`keytool` yêu cầu nhập mật khẩu keystore **tương tác**; hãy dùng mật khẩu thử nghiệm riêng, đủ mạnh để công cụ chấp nhận. **Đừng chèn `-storepass YOUR_REAL_PASSWORD` hoặc `-keypass YOUR_REAL_PASSWORD` vào command line/script**: mật khẩu có thể lộ trong shell history, process listing, bản ghi CI và log.
+`keytool` prompts for the keystore password **interactively**; use a dedicated test password strong enough for the tool to accept. **Do not pass `-storepass YOUR_REAL_PASSWORD` or `-keypass YOUR_REAL_PASSWORD` on the command line/in scripts**: passwords can leak into shell history, process listings, CI logs, and recordings.
 
-Lệnh trên tạo một `PKCS12` chứa entry alias `app-signing` với:
+The command above creates a `PKCS12` file containing entry alias `app-signing` with:
 
-- Một **private key Ed25519**.
-- Một **chứng chỉ X.509 tự ký** tương ứng, hợp lệ theo thời gian ví dụ 30 ngày.
-- Các thông số bảo vệ do provider/`keytool` hiện hành chọn. Cần kiểm tra tính tương thích/thuật toán nếu đem file sang một runtime khác.
+- An **Ed25519 private key**.
+- A corresponding **self-signed X.509 certificate**, valid for e.g. 30 days.
+- Protection parameters chosen by the current provider/`keytool`. Verify compatibility/algorithms if transferring the file to a different runtime.
 
-**Không dùng chính file thử nghiệm này làm danh tính production.** Mục đích của certificate trong bài là để có một `PrivateKeyEntry` và public key tương ứng phục vụ xác minh trực tiếp.
+**Do not use this test file as a production identity.** The certificate's purpose here is to provide a `PrivateKeyEntry` and corresponding public key for direct verification.
 
-Sau khi tạo, chỉ người dùng/tiến trình phù hợp mới nên có quyền đọc file. Trên hệ Unix, có thể kiểm tra quyền và giới hạn cho user sở hữu:
+After creation, only the appropriate user/process should have read access to the file. On Unix systems, you can restrict permissions to the owning user:
 
 ```bash
 chmod 600 demo-ed25519.p12
 ```
 
-`chmod` chỉ áp dụng trên hệ thống/volume có ngữ nghĩa quyền POSIX phù hợp. Trên Windows, hãy cấu hình **NTFS ACL** theo account chạy ứng dụng. File permissions **là một lớp bảo vệ**, không thay thế mật khẩu hay ngăn một process đã có đặc quyền tương đương.
+`chmod` applies only on systems/volumes with POSIX permission semantics. On Windows, configure **NTFS ACLs** for the account running the application. File permissions are **one layer of defense**, not a replacement for passwords or protection against a process with equivalent privileges.
 
 ### 5.2. File `EdECKeyStoreDemo.java`
 
-Tạo file cùng thư mục với `demo-ed25519.p12`:
+Create the file in the same directory as `demo-ed25519.p12`:
 
 ```java
 import java.io.Console;
@@ -219,18 +219,18 @@ public class EdECKeyStoreDemo {
 }
 ```
 
-### 5.3. Biên dịch và chạy
+### 5.3. Compiling and Running
 
-Dùng JDK hiện đại hỗ trợ `--release 15`, ví dụ JDK 21 hoặc mới hơn có hỗ trợ target này:
+Use a modern JDK supporting `--release 15`, such as JDK 21 or newer supporting this target:
 
 ```bash
 javac --release 15 -encoding UTF-8 EdECKeyStoreDemo.java
 java EdECKeyStoreDemo
 ```
 
-Khi Java hiện dấu nhắc `PKCS12 password:`, nhập **đúng mật khẩu đã chọn khi chạy `keytool`**. Password input không cần echo ra màn hình.
+When Java displays the `PKCS12 password:` prompt, enter the **exact password chosen when running `keytool`**. Password input is not echoed to the screen.
 
-**Sau dấu nhắc mật khẩu**, với JDK/provider hỗ trợ Ed25519, chương trình in chính xác:
+**After the password prompt**, with a JDK/provider supporting Ed25519, the program prints exact output:
 
 ```text
 entryPresent=true
@@ -240,216 +240,216 @@ verified=true
 tamperedVerified=false
 ```
 
-Đây là output đã được kiểm tra với một keystore Ed25519 tạo bằng `keytool` và mã biên dịch ở mức `--release 15`. Không in giá trị khóa hoặc chữ ký vì chúng không cần thiết để xác định sự thành công và không nên được đưa vào log. Độ dài chữ ký Ed25519 thuần là **64 byte**.
+This output has been tested with an Ed25519 keystore created by `keytool` and code compiled at `--release 15`. Key or signature values are not printed because they are unnecessary to confirm success and should not enter logs. The pure Ed25519 signature length is **64 bytes**.
 
-Nếu chạy từ IDE hoặc môi trường không có **interactive console**, `System.console()` có thể trả `null`. Khi đó ví dụ chủ động báo lỗi; hãy chạy từ một terminal có hỗ trợ console. Trong ứng dụng server/CI, **không dùng dấu nhắc tương tác**: tích hợp một nguồn secret an toàn có chính sách truy cập, chẳng hạn secret manager/KMS, callback bảo mật của provider hoặc cơ chế cấp bí mật được tổ chức phê duyệt.
+If run from an IDE or environment without an **interactive console**, `System.console()` may return `null`. In that case, the example intentionally reports an error; run from a console-capable terminal. In server/CI applications, **do not use interactive prompts**: integrate a secure secret source with access policies, such as a secret manager/KMS, provider security callback, or an organization-approved secret delivery mechanism.
 
-### 5.4. Từng bước trong code
+### 5.4. Step-by-Step Through the Code
 
-1. `Console.readPassword` nhận password dưới dạng `char[]`, tránh viết password literal vào file source và tránh truyền qua CLI arguments. `char[]` có thể được xóa sau dùng, nhưng **không bảo đảm xóa sạch mọi bản sao bí mật trong memory/native provider**.
-2. `KeyStore.getInstance("PKCS12")` chọn keystore format chuẩn; `store.load(in, password)` mở file. Mật khẩu sai hoặc file lỗi sẽ được báo qua exception thích hợp.
-3. `entryInstanceOf(..., PrivateKeyEntry.class)` xác nhận alias chính xác là private-key entry, không phải certificate-only entry hoặc alias không tồn tại.
-4. `PasswordProtection` cung cấp password khi gọi `getEntry`. `protection.destroy()` xóa bản sao password thuộc protection object trong `finally`.
-5. `entry.getPrivateKey()` cung cấp `PrivateKey` cho provider `Signature`. Code **không** gọi `getEncoded()` để xuất private bytes, và không lưu private key vào file/log khác.
-6. `entry.getCertificate().getPublicKey()` lấy public key tương ứng từ certificate của entry; dùng để verify, **không** tự đánh giá tính tin cậy của certificate.
-7. `Signature.getInstance("Ed25519")` ký đúng bytes `"Hello EdEC"` được mã hóa UTF-8; cùng public key xác minh thành công.
-8. Khi đổi dữ liệu sang `"tampered"` mà giữ chữ ký cũ, `verify` là `false`. Đây là kiểm tra cơ bản về tính toàn vẹn.
-9. `Arrays.fill(password, '\0')` giảm thời gian password nằm trong mảng Java do ứng dụng kiểm soát, nhưng không thay thế mã hóa, ACL hoặc bí mật ở cấp hệ điều hành.
+1. `Console.readPassword` reads the password as a `char[]`, avoiding password literals in source files and passing via CLI arguments. The `char[]` can be cleared after use, though **that does not guarantee wiping every secret copy in memory/native providers**.
+2. `KeyStore.getInstance("PKCS12")` selects the standard keystore format; `store.load(in, password)` opens the file. Wrong passwords or corrupted files are reported via appropriate exceptions.
+3. `entryInstanceOf(..., PrivateKeyEntry.class)` confirms the alias is indeed a private-key entry, not a certificate-only entry or nonexistent alias.
+4. `PasswordProtection` supplies the password when calling `getEntry`. `protection.destroy()` clears the protection object's password copy in `finally`.
+5. `entry.getPrivateKey()` supplies the `PrivateKey` to the `Signature` provider. The code **does not** call `getEncoded()` to export private bytes, and does not save the private key to another file/log.
+6. `entry.getCertificate().getPublicKey()` obtains the corresponding public key from the entry's certificate; used for verification, **without** evaluating certificate trustworthiness itself.
+7. `Signature.getInstance("Ed25519")` signs the exact UTF-8 encoded `"Hello EdEC"` bytes; the same public key verifies successfully.
+8. When changing the data to `"tampered"` while keeping the old signature, `verify` returns `false`. This is a basic integrity check.
+9. `Arrays.fill(password, '\0')` reduces how long the password lingers in an application-controlled Java array, but does not replace encryption, ACLs, or OS-level secrets.
 
-**Không hard-code mật khẩu cho deployment.** Bài dùng nhập thủ công để giữ ví dụ tự chạy được mà không đưa secret vào command line. Trong production, ngay cả password an toàn cũng không đủ nếu account chạy app có khả năng đọc cả keystore và nơi lưu mật khẩu, hoặc mã độc đã chạy trong cùng process.
+**Do not hardcode passwords for deployment.** This article uses manual entry to keep the example self-contained without putting secrets on the command line. In production, even a strong password is insufficient if the account running the app can read both the keystore and password storage, or if malware runs inside the same process.
 
-## 6. PKCS12 không phải khóa không xuất được
+## 6. PKCS12 Is Not a Non-Exportable Key
 
-Một keystore file PKCS12 mã hóa private key để **bảo vệ khi lưu trữ**. Nhưng sau khi nạp thành công với password, ứng dụng/provider có thể có private key ở memory và có thể xuất nó tùy loại khóa. Vì vậy:
+A PKCS12 keystore file encrypts private keys for **protection at rest**. However, once loaded successfully with a password, the application/provider may hold the private key in memory and may be able to export it depending on key type. Therefore:
 
-- Một file `.p12` bị sao chép không nhất thiết dẫn ngay đến lộ private key nếu bảo vệ mật khẩu và thuật toán đủ mạnh, nhưng vẫn là **sự kiện phải điều tra**.
-- Nếu **cả keystore file và mật khẩu bị lộ**, attacker có thể khôi phục private key và tạo chữ ký trái phép.
-- Chỉ giới hạn quyền đọc file là **chưa đủ** nếu bất kỳ process nào trong cùng account cũng có thể yêu cầu ứng dụng ký tùy ý.
-- Với nhu cầu **non-exportable**, cân nhắc HSM/KMS cung cấp quyền `sign` mà không xuất private key thô. Lưu ý “không xuất được” không tự ngăn attacker **lạm dụng API ký** khi họ đã chiếm được quyền gọi.
+- A copied `.p12` file does not necessarily result in immediate private key compromise if password protection and algorithms are sufficiently strong, yet it remains **an incident requiring investigation**.
+- If **both the keystore file and the password are exposed**, an attacker can recover the private key and forge signatures.
+- Restricting file read permissions alone is **insufficient** if any process under the same account can arbitrarily ask the application to sign.
+- For **non-exportable** needs, consider an HSM/KMS offering `sign` permission without exporting raw private keys. Note that "non-exportable" does not automatically stop an attacker from **abusing the signing API** if they gain permission to call it.
 
-Nếu đang tạo cặp khóa Ed25519 bằng `KeyPairGenerator` ngay trong Java, muốn đưa `PrivateKey` vào `KeyStore.PrivateKeyEntry` cần một **certificate chain tương ứng**; không chỉ gọi `setKeyEntry(alias, privateKey, password, null)` rồi kỳ vọng mọi provider sẽ cho lưu. Nếu hệ thống không dùng PKI/certificates và cần khóa không xuất được, một KMS/HSM hỗ trợ EdDSA hoặc kho khóa chuyên biệt có thể phù hợp hơn.
+If generating an Ed25519 key pair directly in Java with `KeyPairGenerator`, placing the `PrivateKey` into a `KeyStore.PrivateKeyEntry` requires a **matching certificate chain**; you cannot simply call `setKeyEntry(alias, privateKey, password, null)` and expect every provider to store it. If the system does not use PKI/certificates and needs non-exportable keys, an EdDSA-capable KMS/HSM or dedicated keystore may be a better fit.
 
-## 7. Lưu public key và định danh khóa
+## 7. Storing Public Keys and Key Identifiers
 
-Public key không phải bí mật như private key nhưng **nguồn gốc của public key cực kỳ quan trọng**. Nếu kẻ tấn công đổi được public key trong cấu hình bên xác minh, họ có thể ký bằng private key khác của họ và khiến `verify` thành công với public key giả.
+Public keys are not secrets like private keys, yet **the origin of a public key is critical**. If an attacker swaps the public key in the verifier's configuration, they can sign with their own private key and make `verify` succeed against the fake public key.
 
-### 7.1. Public key DER SPKI
+### 7.1. Public Key DER SPKI
 
-Đối với khóa công khai có khả năng export, `PublicKey.getEncoded()` thường cho DER **SubjectPublicKeyInfo**. Khi cần khôi phục từ biểu diễn ấy:
+For exportable public keys, `PublicKey.getEncoded()` typically yields DER **SubjectPublicKeyInfo**. To restore from that representation:
 
 ```java
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 
-// Đoạn minh họa bên trong method, với spkiBytes là DER hợp lệ:
+// Illustrative snippet inside a method, where spkiBytes is valid DER:
 PublicKey publicKey = KeyFactory.getInstance("Ed25519")
         .generatePublic(new X509EncodedKeySpec(spkiBytes));
 ```
 
-Đoạn trên **không độc lập** vì `spkiBytes` phải được cấp từ dữ liệu thực tế và đã có ranh giới trust. Nó chỉ chuyển **encoding sang đối tượng khóa**, không xác minh ai là chủ sở hữu.
+The snippet above is **not standalone** because `spkiBytes` must be supplied from real data with an established trust boundary. It only converts **encoding to key object**, without verifying ownership.
 
-Để phân phối, có thể chuyển bytes DER sang PEM **public key** dạng Base64 và lưu cùng metadata `keyId`, curve và phiên bản. Không nhầm public key X.509 **SPKI** với **X.509 Certificate**. Nếu dùng chứng chỉ, việc đọc `Certificate.getPublicKey()` cũng **không** tự thực hiện `CertPathValidator` hoặc kiểm tra độ tin cậy.
+For distribution, DER bytes can be Base64-encoded as a **public key** PEM and stored alongside `keyId`, curve, and version metadata. Do not confuse an X.509 **SPKI** public key with an **X.509 Certificate**. When using certificates, calling `Certificate.getPublicKey()` also **does not** automatically perform `CertPathValidator` or trust checks.
 
-### 7.2. Key ID, version và rotation
+### 7.2. Key ID, Versioning, and Rotation
 
-Một chữ ký trong hệ thống nhiều phiên bản khóa nên gắn với định danh phù hợp (ví dụ `keyId="sign-2026-11"`) và metadata của giao thức:
+A signature in a multi-version key system should carry an appropriate identifier (e.g. `keyId="sign-2026-11"`) and protocol metadata:
 
-- Khi **ký**, chọn private key đang active; ghi `keyId`/curve/mode vào cấu trúc dữ liệu cần ký hoặc thông điệp theo quy tắc chống thay thế/nhầm khóa của giao thức.
-- Khi **verify**, dựa trên `keyId` được kiểm soát để chọn **public key đáng tin** tương ứng, rồi kiểm tra chữ ký trên bytes chính xác.
-- Khi **rotate**, tạo khóa mới; chuyển writer sang khóa mới và giữ các public keys cũ đủ lâu để verify dữ liệu cũ theo chính sách.
-- Khi **revoke**, ngừng ký bằng khóa nghi ngờ, quyết định cách xử lý chữ ký cũ (thời điểm ký, trust, revocation, audit và yêu cầu pháp lý/nghiệp vụ).
-- Nếu cần chữ ký dài hạn, thiết kế thêm bằng chứng về **thời gian ký, danh tính và tình trạng chứng chỉ**; Ed25519 `verify` một mình không cung cấp tính năng ấy.
+- When **signing**, select the active private key; include `keyId`/curve/mode in the signed data structure or message per the protocol's anti-substitution/key-confusion rules.
+- When **verifying**, use the controlled `keyId` to select the corresponding **trusted public key**, then check the signature over the exact bytes.
+- When **rotating**, create a new key; switch writers to the new key and retain old public keys long enough to verify historical data per policy.
+- When **revoking**, stop signing with the suspected key, decide how to handle prior signatures (signing time, trust, revocation, auditing, and legal/business requirements).
+- If long-term signatures are required, design additional evidence of **signing time, identity, and certificate status**; Ed25519 `verify` alone does not provide those features.
 
-**Đừng dùng alias cố định `app-signing` để xóa/mặc định ghi đè entry cũ trong production** nếu ứng dụng còn phải xác minh chữ ký đã phát hành bằng khóa cũ. Hãy thiết kế version và chính sách lưu giữ phù hợp.
+**Do not use a fixed alias `app-signing` to overwrite/delete old entries in production** if the application still needs to verify signatures issued under older keys. Design proper versioning and retention policies.
 
-## 8. HSM, PKCS#11, KMS: khi không nên mang private bytes vào JVM
+## 8. HSM, PKCS#11, KMS: When Private Bytes Should Not Enter the JVM
 
 ### 8.1. HSM/PKCS#11
 
-**PKCS#11** là chuẩn giao tiếp với token và module mật mã. JDK có hỗ trợ tích hợp provider cho các tình huống phù hợp, nhưng **không phải mọi thiết bị/token/provider đều hỗ trợ Ed25519 hay Ed448**.
+**PKCS#11** is a standard interface for cryptographic tokens and modules. The JDK supports provider integration for applicable setups, yet **not every device/token/provider supports Ed25519 or Ed448**.
 
-Một số mô hình cấp quyền:
+Common authorization models:
 
-- Private key được **sinh ngay trong thiết bị**, được gắn nhãn **non-extractable** và policy ký.
-- Ứng dụng dùng identity/role/token/PIN hoặc cơ chế định danh khác để truy cập.
-- JCA `Signature` có thể làm việc với private key object do provider cung cấp **nếu** provider hỗ trợ thuật toán. Với một số nhà cung cấp, cần SDK/API riêng thay vì giả định JCA portable.
-- Có cơ chế audit, rate limit, dual control và backup/HA theo nền tảng.
+- Private keys are **generated directly inside the device**, flagged **non-extractable** with a signing policy.
+- Applications use an identity/role/token/PIN or another authentication mechanism for access.
+- JCA `Signature` can work with a provider-supplied private key object **if** the provider supports the algorithm. For some vendors, a dedicated SDK/API is needed rather than assuming portable JCA.
+- Auditing, rate limits, dual control, and platform backup/HA are configured.
 
-**Không cố gọi `privateKey.getEncoded()` để “sao lưu” khóa non-exportable.** Nếu trả `null`, đó có thể là thiết kế bảo mật. Hãy dùng quy trình backup/replication/key recovery **được chính HSM hỗ trợ** nếu hệ thống cần.
+**Never call `privateKey.getEncoded()` to "back up" a non-exportable key.** If it returns `null`, that may be intentional security design. Use **HSM-supported** backup/replication/key-recovery procedures if needed.
 
 ### 8.2. Managed KMS
 
-Trong mô hình **KMS**, ứng dụng thường gửi digest/thông điệp theo định dạng API đã quy định và yêu cầu dịch vụ **ký bằng key ID**, rồi nhận signature. Nhưng không thể khẳng định mọi KMS đều hỗ trợ Ed25519/Ed448, hoặc API nào cũng nhận cùng byte/cho ra cùng encoding. Phải đối chiếu:
+In a **KMS** model, applications typically send a digest/message in a prescribed API format, ask the service to **sign using a key ID**, and receive a signature. However, you cannot assume every KMS supports Ed25519/Ed448, or that every API accepts the same bytes or outputs the same encoding. Verify:
 
-- Provider có hỗ trợ **Ed25519/Ed448** thật không? Đó có phải thuật toán được cho phép theo policy/fips mode?
-- API ký nhận **raw message** hay **prehashed digest**? EdDSA thuần và prehash **không phải một**.
-- Chữ ký xuất ra theo **RFC 8032 raw signature** hay định dạng container khác?
-- API verify/trust, public-key format, curve ID và giới hạn kích thước?
-- IAM/service identity, key state, rate limit, audit logging, HA, region và policy xóa/rotate?
-- Secret/service credentials của ứng dụng có được bảo vệ tốt hơn việc chép private bytes vào file không?
+- Does the provider truly support **Ed25519/Ed448**? Is that algorithm allowed under policy/FIPS mode?
+- Does the signing API accept a **raw message** or a **prehashed digest**? Pure EdDSA and prehash **are not the same**.
+- Is the signature output as an **RFC 8032 raw signature** or another container format?
+- Verify/trust APIs, public-key format, curve ID, and size limits?
+- IAM/service identity, key state, rate limits, audit logging, HA, region, and deletion/rotation policies?
+- Are the application's service credentials protected better than writing private bytes to a file?
 
-**Quyền gọi KMS Sign là một quyền nhạy cảm:** dù private key không export được, attacker có quyền ký vẫn có thể tạo chữ ký trái phép. Áp dụng least privilege theo workload và giám sát số lượng/kiểu yêu cầu ký.
+**Permission to call KMS Sign is a sensitive privilege:** even though the private key is non-exportable, an attacker with signing permission can still create unauthorized signatures. Apply least privilege per workload and monitor signing request volume and patterns.
 
-## 9. Kiểm soát truy cập phải được thiết kế theo nhiều lớp
+## 9. Access Control Must Be Designed in Layers
 
-| Lớp | Cần kiểm soát gì? | Ví dụ thực hành |
+| Layer | What to control? | Practical examples |
 | --- | --- | --- |
-| **Quản trị khóa** | Ai được tạo/xóa/rotate/disable và thay policy? | Tách nhóm admin khóa khỏi service ký; audit thay đổi cấu hình |
-| **Sử dụng khóa** | Ai được gọi `Sign` và trong điều kiện nào? | Role tối thiểu, chỉ workload cần thiết, xác thực mạnh |
-| **File/host** | Ai có thể đọc/copy/sửa `.p12`, backup và process memory? | OS ACL, account service riêng, filesystem hardening, hạn chế root/admin |
-| **Mật khẩu/secret** | Secret được đưa vào app theo đường nào? | Console cho lab, secret manager/callback an toàn cho server; không hard-code, không để trong source/args |
-| **Runtime** | Ai có quyền chạy code trong cùng process hoặc attach/debug? | Giới hạn shell access, debug/heap dump, monitoring agent và deployment privileges |
-| **Giao thức** | Ai có thể yêu cầu ký message nào? | Authorization business-level, domain separation, kiểm soát payload, limits/rate limiting |
-| **Giám sát** | Có phát hiện lạm dụng/đọc trái phép không? | Audit alias/key ID, actor, thời gian, action, kết quả; không ghi raw secret |
-| **Khôi phục** | Khi mất/lộ khóa phải làm gì? | Backup được mã hóa, restore drill, rotation/revocation playbook |
+| **Key administration** | Who can create/delete/rotate/disable keys and change policies? | Separate key admins from signing services; audit config changes |
+| **Key usage** | Who can invoke `Sign` and under what conditions? | Least-privilege roles, only required workloads, strong authentication |
+| **File/host** | Who can read/copy/modify `.p12`, backups, and process memory? | OS ACLs, dedicated service accounts, filesystem hardening, limit root/admin |
+| **Passwords/secrets** | How are secrets delivered into the app? | Console for labs, secret manager/secure callback for servers; no hardcoding, no source/args |
+| **Runtime** | Who can run code in the same process or attach/debug? | Restrict shell access, debug/heap dumps, monitoring agents, and deployment privileges |
+| **Protocol** | Who can request signing which messages? | Business-level authorization, domain separation, payload checks, limits/rate limiting |
+| **Monitoring** | Can misuse/unauthorized reads be detected? | Audit alias/key ID, actor, timestamp, action, outcome; never log raw secrets |
+| **Recovery** | What to do upon key loss/compromise? | Encrypted backups, restore drills, rotation/revocation playbooks |
 
-**Tách quyền “đọc file khóa” với “được phép yêu cầu ký”**. Ví dụ một API nội bộ không nên ký bất kỳ bytes nào do client chưa được ủy quyền gửi chỉ vì service có access tới `PrivateKey`.
+**Separate "reading key files" from "authorization to request a signature."** For example, an internal API must not blindly sign arbitrary bytes sent by an unauthorized client simply because the service has access to the `PrivateKey`.
 
-Với hệ thống nhiều người thuê (*multi-tenant*), nên tách khóa/alias hoặc policy phù hợp từng tenant và kiểm tra authorization trước khi chọn key ID. Không sử dụng một alias do request khách hàng cung cấp mà không kiểm soát/giới hạn danh sách cho phép.
+In *multi-tenant* systems, isolate keys/aliases or policies per tenant and verify authorization before selecting a key ID. Never use a client-supplied alias directly without validating/restricting against an allowlist.
 
-## 10. Quản lý vòng đời: tạo, phân phối, rotate, revoke, backup
+## 10. Lifecycle Management: Creation, Distribution, Rotation, Revocation, Backup
 
-### Giai đoạn 1 — tạo khóa
+### Phase 1 — Key Creation
 
-- Dùng nguồn ngẫu nhiên mật mã phù hợp của provider; `KeyPairGenerator.getInstance("Ed25519")` là lựa chọn JCA khi cần khóa export được.
-- Ưu tiên tạo khóa **bên trong HSM/KMS** nếu yêu cầu non-exportable.
-- Ghi metadata: owner, mục đích, thuật toán, curve, key ID, ngày kích hoạt/hết hạn, hệ thống dùng và policy.
+- Use the provider's cryptographic randomness source; `KeyPairGenerator.getInstance("Ed25519")` is the JCA choice when exportable keys are needed.
+- Prefer generating keys **inside an HSM/KMS** if non-exportability is required.
+- Record metadata: owner, purpose, algorithm, curve, key ID, activation/expiration dates, consuming systems, and policy.
 
-### Giai đoạn 2 — lưu và cấp quyền
+### Phase 2 — Storage and Authorization
 
-- PKCS12: bảo vệ password, quyền file, nơi backup, quyền process và secrets injection.
-- HSM/KMS: phân tách role thao tác ký, role quản trị, policy xuất khóa và audit.
-- Không phân phối private key cho nhiều server nếu có thể dùng dịch vụ ký tập trung hoặc cơ chế cấp quyền theo workload tốt hơn.
+- PKCS12: protect passwords, file permissions, backup locations, process privileges, and secret injection.
+- HSM/KMS: separate signing roles, admin roles, key export policies, and auditing.
+- Do not distribute private keys across many servers if a centralized signing service or better workload-scoped authorization is viable.
 
-### Giai đoạn 3 — sử dụng
+### Phase 3 — Usage
 
-- Kiểm tra caller trước khi ký; áp dụng allowlist định dạng hoặc domain separation nếu giao thức yêu cầu.
-- Bảo đảm **chính xác message bytes**, encoding UTF-8/canonicalization và EdDSA mode giữa bên ký và verify.
-- Không ghi private key, raw private encoding, password, session PIN hoặc dữ liệu nhạy cảm vào log.
-- Audit **key ID và quyết định truy cập**, không audit raw secret.
+- Authorize callers before signing; enforce format allowlists or domain separation if required by the protocol.
+- Ensure **exact message bytes**, UTF-8/canonicalization encoding, and EdDSA mode match between signer and verifier.
+- Never log private keys, raw private encodings, passwords, session PINs, or sensitive data.
+- Audit **key IDs and access decisions**, never raw secrets.
 
-### Giai đoạn 4 — rotate và revoke
+### Phase 4 — Rotation and Revocation
 
-- Tạo key ID mới thay vì ghi đè âm thầm khóa active.
-- Phân phối public key mới có xác thực; chuyển writer sang key mới.
-- Giữ public key cũ để xác minh dữ liệu lịch sử trong khoảng retention theo chính sách.
-- Khi nghi lộ private key, **ngừng ký**, vô hiệu hóa/revoke key, điều tra việc sử dụng trái phép, phát hành khóa mới và xem xét chữ ký đã phát hành có còn được tin hay không.
+- Create a new key ID rather than silently overwriting the active key.
+- Distribute the new public key with authentication; switch writers to the new key.
+- Retain old public keys to verify historical data during the retention window per policy.
+- Upon suspected private key compromise, **stop signing**, disable/revoke the key, investigate unauthorized usage, issue a new key, and evaluate whether previously issued signatures remain trustworthy.
 
-### Giai đoạn 5 — backup, restore và hủy
+### Phase 5 — Backup, Restore, and Destruction
 
-- Backup phải được mã hóa và có quyền truy cập tối thiểu; restore cần được thử, không chỉ giả định có file backup là đủ.
-- Với HSM non-exportable, phải có cơ chế vendor-supported backup/HA hoặc kế hoạch mất khóa; không giả định xuất private bytes.
-- Khi xóa khóa, đánh giá cả cache, snapshots, backups, replicas và bản copy đã từng export.
-- Xóa một file hoặc ghi đè byte array **không đảm bảo** xóa an toàn mọi bản sao trên SSD, JVM heap, swap hoặc cloud snapshots; xử lý theo chính sách storage và encryption-at-rest.
+- Backups must be encrypted with minimal access; restores must be tested, not merely assumed sufficient because a backup file exists.
+- With non-exportable HSMs, establish vendor-supported backup/HA or a key-loss plan; do not assume raw private bytes can be exported.
+- When deleting keys, account for caches, snapshots, backups, replicas, and any previously exported copies.
+- Deleting a file or overwriting a byte array **does not guarantee** secure erasure of all copies on SSDs, JVM heap, swap, or cloud snapshots; follow storage and encryption-at-rest policies.
 
-## 11. Sai lầm thường gặp và cách sửa
+## 11. Common Mistakes and Fixes
 
-| Sai lầm | Rủi ro | Cách đúng |
+| Mistake | Risk | Right approach |
 | --- | --- | --- |
-| Lưu `privateKey.getEncoded()` vào `.txt`, Git hoặc database plaintext | Lộ private key đầy đủ | KeyStore mã hóa có ACL hoặc HSM/KMS; không xuất nếu không cần |
-| Xem Base64/PEM là encryption | Ai có file cũng có raw secret | Phân biệt encoding và encryption; dùng container được bảo vệ |
-| Dùng `-storepass real-password` trong command line của production | Lộ secret qua shell history/log/process args | Prompt, callback bảo mật, secret manager hoặc provider-specific protected path |
-| Chỉ đặt mật khẩu file `.p12` nhưng không giới hạn file permissions | Process khác có thể copy dữ liệu để tấn công offline | Giới hạn ACL và bảo vệ password/backup |
-| Coi self-signed certificate từ `keytool` là danh tính production | Bất cứ ai cũng có thể tự ký một cert | Xác thực trust chain/pinning/registry theo policy |
-| Xem `verify() == true` là đã xác thực người gửi | Chỉ biết chữ ký khớp public key đầu vào | Xác thực nguồn gốc của public key và quyền/key ID |
-| Dùng `KeyStore.TrustedCertificateEntry` để lấy private key | Entry đó không có private key | Dùng `PrivateKeyEntry` và certificate chain |
-| `setKeyEntry(alias, privateKey, password, null)` | Không có chain phù hợp với private-key entry | Cung cấp certificate chain tương ứng hoặc chọn kho khóa khác |
-| Nhầm `X509EncodedKeySpec` là certificate | Không có thông tin CA/chain/trust | Phân biệt SPKI public key với certificate |
-| Tin rằng mọi EdEC key có `getEncoded()` | HSM/provider có thể trả `null` | Ký thông qua provider; không dựa vào export |
-| Xem KMS non-exportable là không thể bị lạm dụng | Attacker vẫn có thể gọi Sign nếu có quyền | Giới hạn service identity, authorization, audit, rate limits |
-| Trộn Ed25519 với X25519 | Thuật toán chữ ký và key agreement khác nhau | Giữ đúng loại key/curve và protocol |
-| Ký dữ liệu sau khi phía verify chuẩn hóa khác | Chữ ký không còn khớp | Quy định canonical byte representation duy nhất |
-| Chỉ rotate private key mà không cập nhật public keys/ID | Không verify được dữ liệu cũ hoặc nhận nhầm khóa | Version hóa key ID và phát hành public key đáng tin |
-| Giữ password trong `String`/heap dump/log | Có nhiều bản sao bí mật khó xóa | Tối thiểu hóa vòng đời, dùng `char[]`/API bí mật khi có thể; harden runtime |
+| Storing `privateKey.getEncoded()` in `.txt`, Git, or plaintext databases | Full private key compromise | Encrypted KeyStore with ACLs or HSM/KMS; do not export needlessly |
+| Treating Base64/PEM as encryption | Anyone with the file gets the raw secret | Distinguish encoding from encryption; use protected containers |
+| Passing `-storepass real-password` on production command lines | Secret leaks via shell history/logs/process args | Prompt, secure callback, secret manager, or provider-specific protected path |
+| Setting a `.p12` password without restricting file permissions | Other processes can copy the file for offline attacks | Restrict ACLs and protect passwords/backups |
+| Treating a `keytool` self-signed certificate as production identity | Anyone can self-sign a cert | Validate trust chain/pinning/registry per policy |
+| Treating `verify() == true` as sender authentication | Only proves signature matches the supplied public key | Authenticate public key origin, permissions, and key ID |
+| Using `KeyStore.TrustedCertificateEntry` to retrieve a private key | That entry holds no private key | Use `PrivateKeyEntry` and certificate chain |
+| `setKeyEntry(alias, privateKey, password, null)` | Missing certificate chain for private-key entry | Supply matching certificate chain or choose a different store |
+| Confusing `X509EncodedKeySpec` with a certificate | Lacks CA/chain/trust info | Distinguish SPKI public key from certificate |
+| Assuming every EdEC key has `getEncoded()` | HSM/provider may return `null` | Sign through the provider; do not rely on export |
+| Assuming non-exportable KMS cannot be abused | Attackers can still call Sign if authorized | Restrict service identity, authorization, auditing, rate limits |
+| Mixing Ed25519 with X25519 | Signature and key agreement algorithms differ | Keep right key/curve types and protocols |
+| Signing data after verifier normalizes differently | Signatures fail to match | Define a single canonical byte representation |
+| Rotating only the private key without updating public keys/IDs | Cannot verify old data or confuses keys | Version key IDs and publish trusted public keys |
+| Keeping passwords in `String`/heap dumps/logs | Leaves multiple hard-to-erase secret copies | Minimize lifetime, use `char[]`/secret APIs when possible; harden runtime |
 
-## 12. Lỗi Java/API cần nhận diện
+## 12. Java/API Errors to Recognize
 
-| Lỗi | Khả năng nguyên nhân | Hướng xử lý |
+| Error | Likely Cause | Resolution |
 | --- | --- | --- |
-| `IOException` tại `KeyStore.load` | Sai password, dữ liệu keystore lỗi, I/O hoặc integrity check thất bại | Kiểm tra đường dẫn, đúng type/password và backup; không in password |
-| `KeyStoreException` | Keystore chưa load, loại entry/provider không hợp lệ, hoặc thao tác thất bại | Kiểm tra `getInstance("PKCS12")`, trạng thái `load`, alias và provider |
-| `UnrecoverableKeyException` / `UnrecoverableEntryException` | Password bảo vệ entry sai hoặc entry không thể phục hồi | Xác định cơ chế password riêng và khôi phục qua quy trình hợp lệ |
-| `NoSuchAlgorithmException` | Provider thiếu thuật toán EdDSA/Ed25519/Ed448 hoặc cơ chế bảo vệ tương ứng | Kiểm tra JDK/provider/security policy; không âm thầm đổi thuật toán |
-| `CertificateException` | Certificate không hợp lệ khi load/store hoặc parse | Kiểm tra certificate chain và định dạng, xử lý qua PKI phù hợp |
-| `InvalidKeyException` | Key không phù hợp `Signature` hoặc không có quyền dùng | Dùng đúng Ed25519/Ed448 và provider |
-| `SignatureException` | Engine ký/xác minh gặp dữ liệu/trạng thái không hợp lệ | Kiểm tra thứ tự `initSign/initVerify → update → sign/verify` và signature encoding |
-| `verify() == false` | Signature/message/public key không khớp | Kiểm tra bytes, curve, key ID, EdDSA parameters và nguồn key |
-| `System.console() == null` | Chạy IDE, script/pipe hoặc môi trường không tương tác | Dùng terminal cho ví dụ; dùng secret delivery thích hợp trong server |
-| `null` khi gọi `getEncoded()` | Key không thể export theo provider | Không ép xuất; dùng handle/API ký được provider hỗ trợ |
-| Alias thiếu, trả `null` | Tên entry sai hoặc keystore không có key | Kiểm tra `containsAlias` / `entryInstanceOf` trước khi dùng |
-| Certificate không được trust | File tạo bằng `keytool` là self-signed hoặc chain chưa được xác minh | Thực hiện trust validation phù hợp; không bỏ qua certificate errors |
+| `IOException` in `KeyStore.load` | Wrong password, corrupted keystore data, I/O, or integrity check failure | Check path, matching type/password, and backups; never print passwords |
+| `KeyStoreException` | Keystore not loaded, invalid entry/provider type, or operation failure | Check `getInstance("PKCS12")`, `load` state, alias, and provider |
+| `UnrecoverableKeyException` / `UnrecoverableEntryException` | Wrong entry protection password or unrecoverable entry | Determine entry-specific password mechanism and recover via valid process |
+| `NoSuchAlgorithmException` | Provider lacks EdDSA/Ed25519/Ed448 or corresponding protection mechanism | Check JDK/provider/security policy; do not silently switch algorithms |
+| `CertificateException` | Invalid certificate during load/store or parsing | Check certificate chain and format; handle via proper PKI |
+| `InvalidKeyException` | Key incompatible with `Signature` or unauthorized | Use matching Ed25519/Ed448 and provider |
+| `SignatureException` | Signing/verifying engine encountered invalid data/state | Check `initSign/initVerify → update → sign/verify` sequence and signature encoding |
+| `verify() == false` | Signature/message/public key mismatch | Check bytes, curve, key ID, EdDSA parameters, and key origin |
+| `System.console() == null` | Running in IDE, script/pipe, or non-interactive environment | Use a terminal for the example; use proper secret delivery on servers |
+| `null` from `getEncoded()` | Key is non-exportable per provider | Do not force export; use provider-supported signing handle/API |
+| Missing alias, returns `null` | Wrong entry name or keystore lacks the key | Check `containsAlias` / `entryInstanceOf` before using |
+| Untrusted certificate | `keytool`-created file is self-signed or chain unverified | Perform proper trust validation; never ignore certificate errors |
 
-Nếu ứng dụng thực thi chữ ký, **thất bại khi khôi phục key hoặc xác thực trust phải là lỗi rõ ràng**; đừng bắt mọi `GeneralSecurityException` rồi trả mặc định `true` hoặc tự dùng một private key khác không được ủy quyền.
+If an application enforces signatures, **failing to recover a key or validate trust must be an explicit error**; never catch all `GeneralSecurityException` exceptions and default to `true`, or silently fall back to an unauthorized key.
 
-## 13. Checklist trước khi đưa EdEC key vào môi trường thật
+## 13. Pre-Production Checklist for EdEC Keys
 
-- [ ] Thuật toán và giao thức đã quy định đúng `Ed25519` hay `Ed448` (không nhầm XDH/ECDSA)?
-- [ ] Private key cần **non-exportable** hay có thể bảo vệ đủ bằng file PKCS12?
-- [ ] Nếu dùng PKCS12, đã lưu dưới dạng `PrivateKeyEntry` có certificate chain phù hợp, password mạnh, ACL và backup được bảo vệ?
-- [ ] Nếu dùng HSM/KMS, provider **thực sự hỗ trợ EdDSA curve, signature format và mode** được yêu cầu?
-- [ ] Password/credential có được cấp bằng kênh an toàn, không hard-code hoặc đưa vào process args/log?
-- [ ] Quyền ký, quyền tạo/xóa khóa, quyền cấp grant và quyền khôi phục được tách rõ?
-- [ ] Có authorization business-level trước khi service ký message cho caller không?
-- [ ] Public key có được **phân phối và gắn danh tính/key ID theo cơ chế tin cậy**, không chỉ được tải từ nơi khách hàng chọn?
-- [ ] Hệ thống có policy rotate, revoke, retention public key cũ và response khi private key bị lộ?
-- [ ] Audit có actor/action/key ID và kết quả, nhưng **không** chứa private key/password?
-- [ ] Đã thử khôi phục keystore/backup ở môi trường tách biệt và kiểm tra hỗ trợ provider/JVM đích?
-- [ ] Có test **ký đúng**, **verify đúng**, **thay thông điệp verify false**, sai alias/password và mất certificate?
-- [ ] Có chính sách kiểm soát heap dumps, debug access, snapshots, secret exposure và cleanup?
-- [ ] Khi dùng một chứng chỉ tự ký trong bài lab, có phân biệt **test signature validity** với **production identity trust** không?
+- [ ] Do the algorithm and protocol properly specify `Ed25519` or `Ed448` (without confusing XDH/ECDSA)?
+- [ ] Does the private key need to be **non-exportable**, or is a PKCS12 file sufficient protection?
+- [ ] If using PKCS12, is it stored as a `PrivateKeyEntry` with an appropriate certificate chain, strong password, ACLs, and protected backups?
+- [ ] If using HSM/KMS, does the provider **genuinely support the required EdDSA curve, signature format, and mode**?
+- [ ] Are passwords/credentials delivered through secure channels, never hardcoded or placed in process args/logs?
+- [ ] Are signing permissions, key creation/deletion, grant administration, and recovery permissions separated?
+- [ ] Is business-level authorization enforced before a service signs messages for callers?
+- [ ] Are public keys **distributed and bound to identity/key ID via a trusted mechanism**, rather than fetched from client-chosen locations?
+- [ ] Does the system have policies for rotation, revocation, old public key retention, and private-key compromise response?
+- [ ] Do audit logs capture actor/action/key ID and outcome **without** private keys/passwords?
+- [ ] Have keystore/backup restores been tested in an isolated environment, and target JVM/provider support verified?
+- [ ] Are there tests for **valid signing**, **valid verification**, **altered message verifying false**, wrong alias/password, and missing certificate?
+- [ ] Are policies in place for heap dumps, debug access, snapshots, secret exposure, and cleanup?
+- [ ] When using a self-signed certificate in labs, is **test signature validity** clearly separated from **production identity trust**?
 
-## 14. Tài liệu chính thức và tiêu chuẩn
+## 14. Official Documentation and Standards
 
-- **Java SE 15 — `java.security.KeyStore`**, `PrivateKeyEntry`, `PasswordProtection`, `getEntry`, `load` và `store`: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/KeyStore.html
-- **Java SE hiện đại — `KeyStore` và bảo vệ private-key entry:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyStore.html
-- **Java SE 15 — `keytool`**, `-genkeypair`, `-storetype`, certificate chain và password handling: https://docs.oracle.com/en/java/javase/15/docs/specs/man/keytool.html
-- **Java SE 15 — Java Security Overview**, cơ chế key/certificate storage: https://docs.oracle.com/en/java/javase/15/security/java-security-overview1.html
-- **Java SE hiện đại — JCA Reference Guide**, keystore, provider và lựa chọn API: https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html
-- **Java SE 15 — `Signature`**, xác thực chữ ký: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/Signature.html
-- **Java SE 15 — `EdECPrivateKey` và `EdECPublicKey`**, giao diện khóa Edwards-Curve: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html và https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPublicKey.html
-- **Java SE 15 — `PKCS8EncodedKeySpec` / `X509EncodedKeySpec`**, các định dạng encoding: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html và https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html
-- **OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm**, tính năng chính thức từ Java 15: https://openjdk.org/jeps/339
-- **RFC 8032 — EdDSA**, thông số của Ed25519 và Ed448: https://www.rfc-editor.org/rfc/rfc8032
+- **Java SE 15 — `java.security.KeyStore`**, `PrivateKeyEntry`, `PasswordProtection`, `getEntry`, `load`, and `store`: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/KeyStore.html
+- **Modern Java SE — `KeyStore` and private-key entry protection:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyStore.html
+- **Java SE 15 — `keytool`**, `-genkeypair`, `-storetype`, certificate chains, and password handling: https://docs.oracle.com/en/java/javase/15/docs/specs/man/keytool.html
+- **Java SE 15 — Java Security Overview**, key/certificate storage mechanisms: https://docs.oracle.com/en/java/javase/15/security/java-security-overview1.html
+- **Modern Java SE — JCA Reference Guide**, keystores, providers, and API selection: https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html
+- **Java SE 15 — `Signature`**, signature verification: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/Signature.html
+- **Java SE 15 — `EdECPrivateKey` and `EdECPublicKey`**, Edwards-Curve key interfaces: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html and https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/interfaces/EdECPublicKey.html
+- **Java SE 15 — `PKCS8EncodedKeySpec` / `X509EncodedKeySpec`**, encoding formats: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html and https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html
+- **OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm**, official feature since Java 15: https://openjdk.org/jeps/339
+- **RFC 8032 — EdDSA**, Ed25519 and Ed448 parameters: https://www.rfc-editor.org/rfc/rfc8032
 
-**Kết luận:** Lưu khóa EdEC an toàn không chỉ là chọn một file format. `PKCS12` + quyền file + quản lý mật khẩu là một hướng lưu trữ tiêu chuẩn cho ứng dụng Java; khi cần private key không xuất được, kiểm soát ký tập trung và audit mạnh, cân nhắc HSM/KMS thực sự hỗ trợ EdDSA. Dù dùng cơ chế nào, **quyền dùng khóa, danh tính của public key, rotation, backup và kế hoạch ứng phó lộ khóa** phải được thiết kế rõ ràng. Những nguyên tắc và API trong bài đều còn phù hợp với Java hiện đại.
+**Conclusion:** Storing EdEC keys securely is not just choosing a file format. `PKCS12` + file permissions + password management is a standard storage path for Java applications; when non-exportable private keys, centralized signing control, and strong auditing are needed, consider an HSM/KMS that truly supports EdDSA. Regardless of the mechanism, **key usage permissions, public key identity, rotation, backups, and compromise-response plans** must be designed explicitly. All principles and APIs in this article remain applicable to modern Java.

@@ -1,12 +1,12 @@
-# Xử lý văn bản ngoài bằng `stripIndent()` và `translateEscapes()` trong Java
+# Processing External Text with `stripIndent()` and `translateEscapes()` in Java
 
-Hai phương thức `String.stripIndent()` và `String.translateEscapes()` được bổ sung chính thức từ **Java 15** và vẫn có trong API `java.lang.String` của Java hiện đại. Chúng rất hữu ích khi đọc **văn bản ngoài chương trình** — chẳng hạn file UTF-8, một template hoặc nội dung cấu hình được định nghĩa theo quy ước Java-style escapes — rồi cần (1) bỏ phần thụt lề chung của nhiều dòng và (2) biến chuỗi ký tự như dấu gạch chéo ngược + `n` thành ký tự xuống dòng thật.
+The two methods `String.stripIndent()` and `String.translateEscapes()` were finalized in **Java 15** and remain in the `java.lang.String` API of modern Java. They are very useful when reading **external text**—such as a UTF-8 file, a template, or configuration content defined using Java-style escapes—and needing to (1) remove common multi-line indentation and (2) convert character sequences such as a backslash + `n` into an actual newline character.
 
-Đây là các phương thức trên **chuỗi đã nằm trong bộ nhớ**, không trực tiếp đọc file, không phải parser JSON/YAML/XML, cũng không phải công cụ làm sạch dữ liệu bảo mật. Chỉ áp dụng bước nào thực sự nằm trong hợp đồng của định dạng đầu vào. Bài dùng **Java 17+**, mặc dù hai API đã ổn định từ Java 15, nhằm thực hành trên JDK còn được sử dụng rộng rãi.
+These methods operate on **strings already in memory**; they do not read files directly, are not JSON/YAML/XML parsers, and are not security sanitization tools. Apply only the steps that actually belong to the input format's contract. This lesson uses **Java 17+**, even though both APIs stabilized in Java 15, so that you practice on widely supported JDKs.
 
-## 1. Vì sao văn bản ngoài cần xử lý khác string literal?
+## 1. Why External Text Needs Different Handling from String Literals
 
-Giả sử file bên ngoài chứa những ký tự nhìn thấy được dưới đây (các dấu `\n`, `\t` trong nội dung là **hai ký tự**: `` và chữ theo sau):
+Suppose an external file contains the visible characters below (where `\n` and `\t` in the content are **two characters**: `\` followed by the letter):
 
 ~~~text
     name: Lan\nAn
@@ -14,31 +14,31 @@ Giả sử file bên ngoài chứa những ký tự nhìn thấy được dướ
     end: done
 ~~~
 
-Vì file được đọc từ đĩa, Java **không tự** chuyển `\n` thành newline hay `\t` thành tab. Khi gọi `Files.readString(path, UTF_8)`, ta nhận chuỗi giữ nguyên các ký tự ấy. Tùy định dạng mong muốn, có thể cần:
+Because the file is read from disk, Java **does not automatically** convert `\n` into a newline or `\t` into a tab. Calling `Files.readString(path, UTF_8)` returns a string preserving those literal characters. Depending on the desired format, you may need:
 
-1. `stripIndent()` để loại bốn khoảng trắng chung ở đầu mỗi dòng và giữ lại hai khoảng trắng thụt lề tương đối của `note`.
-2. `translateEscapes()` để đổi `\n` và `\t` được ghi dưới dạng ký tự trong file thành newline/tab thực tế.
+1. `stripIndent()` to remove the four common leading spaces on each line while preserving the two relative indentation spaces on `note`.
+2. `translateEscapes()` to convert `\n` and `\t` stored as literal characters in the file into actual newlines and tabs.
 
-Hai thao tác **khác nhiệm vụ**. `stripIndent` không diễn giải gạch chéo ngược; `translateEscapes` không tự tính phần indent chung. Khi kết hợp theo cách gần với cơ chế xử lý Java text blocks, thứ tự thường là **`stripIndent().translateEscapes()`**; cần kiểm tra xem điều này có phù hợp với định dạng file cụ thể hay không.
+The two operations have **distinct responsibilities**. `stripIndent` does not interpret backslashes; `translateEscapes` does not compute common indentation. When combined to resemble Java text-block processing, the typical order is **`stripIndent().translateEscapes()`**; verify whether this matches the specific file format.
 
-## 2. `stripIndent()` hoạt động như thế nào?
+## 2. How Does `stripIndent()` Work?
 
-Chữ ký API:
+API signature:
 
 ~~~java
 String result = input.stripIndent();
 ~~~
 
-`stripIndent()` bỏ **incidental indentation** (thụt lề phụ để trình bày), dựa trên những quy tắc chính sau:
+`stripIndent()` removes **incidental indentation** (formatting indentation) based on these core rules:
 
-- Phân chia input thành các dòng theo `\n`, `\r` hoặc `\r\n`. Kết quả dùng **LF (`\n`)** làm ký tự phân cách, cho dù file gốc dùng CRLF của Windows.
-- Đếm số ký tự whitespace đầu mỗi dòng **không trống** (`!line.isBlank()`). **Dòng cuối cũng tham gia tính độ thụt lề tối thiểu kể cả khi chỉ chứa whitespace hoặc rỗng.**
-- Lấy độ thụt lề **nhỏ nhất** trong các dòng được xét, loại đúng số ký tự whitespace đó khỏi đầu mỗi dòng không trống.
-- Bỏ whitespace **cuối mỗi dòng không trống**; các dòng chỉ có whitespace trở thành dòng rỗng, tức giữa hai newline không còn space/tab.
-- Giữ tương quan thụt lề giữa các dòng: nếu một dòng thụt sâu hơn dòng ít thụt nhất hai ký tự, kết quả vẫn sâu hơn hai ký tự.
-- Giữ **số lượng line terminator**, kể cả trường hợp input kết thúc bằng một line terminator.
+- Splits the input into lines by `\n`, `\r`, or `\r\n`. The result uses **LF (`\n`)** as the line separator, even if the original file used Windows CRLF.
+- Counts leading whitespace characters on each **non-blank** line (`!line.isBlank()`). **The last line also participates in calculating the minimum indentation, even if it is whitespace-only or empty.**
+- Takes the **minimum** indentation among the considered lines and strips that exact number of whitespace characters from the start of each non-blank line.
+- Strips whitespace at the **end of each non-blank line**; whitespace-only lines become empty lines, leaving no spaces/tabs between two newlines.
+- Preserves relative indentation between lines: if one line is indented two characters deeper than the least-indented line, it remains two characters deeper in the result.
+- Preserves the **number of line terminators**, including when the input ends with a line terminator.
 
-Ví dụ không có newline cuối:
+Example without a trailing newline:
 
 ~~~java
 String text = "    <root>  \r\n"
@@ -51,11 +51,11 @@ System.out.println(result.equals(
         "<root>\n  <item>42</item>\n</root>")); // true
 ~~~
 
-Đây là đoạn mã đặt **bên trong một phương thức**. Các dấu cách dư ở cuối dòng bị xóa; `\r\n` đổi thành `\n`; phần thụt lề tương đối của `<item>` vẫn còn hai dấu cách.
+This snippet is placed **inside a method**. Trailing spaces on each line are stripped; `\r\n` is normalized to `\n`; the relative indentation of `<item>` retains its two spaces.
 
-### Bẫy thực tế: file có newline ở cuối có thể không bị kéo trái
+### Practical Pitfall: A File Ending with a Newline May Not Shift Left
 
-Điều kiện về **dòng cuối** rất quan trọng. Xem hai chuỗi:
+The rule about the **last line** is critical. Compare these two strings:
 
 ~~~java
 String noFinalLf = "    A\n      B";
@@ -67,9 +67,9 @@ System.out.println(
         withFinalLf.stripIndent().equals("    A\n      B\n")); // true
 ~~~
 
-Vì `withFinalLf` kết thúc bằng newline, dòng cuối theo thuật toán `stripIndent()` là một **dòng rỗng có độ thụt lề 0**. Giá trị `min` vì thế bằng 0, nên phần indent đầu các dòng có nội dung **không giảm**. Đây là hành vi theo đặc tả, không phải lỗi của API.
+Because `withFinalLf` ends with a newline, the last line under `stripIndent()`'s algorithm is an **empty line with indentation 0**. Thus `min` equals 0, so the leading indentation on content lines is **not reduced**. This is specified behavior, not an API bug.
 
-Nếu nguồn được tạo theo quy ước Java text block và cần bỏ indent, có thể dùng **dòng kết thúc có indent** khi kiểm soát được cách tạo đầu vào:
+If the source follows Java text-block conventions and needs indentation stripped, you can use an **indented closing line** when you control how the input is generated:
 
 ~~~java
 String withIndentedLastLine = "    A\n      B\n    ";
@@ -78,52 +78,52 @@ System.out.println(
         withIndentedLastLine.stripIndent().equals("A\n  B\n")); // true
 ~~~
 
-Tuy nhiên **không được tự ý xóa newline cuối của một file** chỉ để ép thuật toán rút indent nếu ứng dụng cần giữ byte/line structure nguyên bản. Hãy thiết kế quy ước đầu vào hoặc một thuật toán deindent riêng có kiểm thử, đặc biệt với dữ liệu CSV, chữ ký số, YAML, thơ, source code hoặc các định dạng mà khoảng trắng mang ý nghĩa.
+However, **do not arbitrarily delete the trailing newline of a file** just to force the algorithm to strip indentation if the application needs to preserve the original byte/line structure. Design an input convention or a custom tested de-indentation algorithm instead—especially for CSV, digital signatures, YAML, poetry, source code, or formats where whitespace is significant.
 
-### Tab và Unicode whitespace
+### Tabs and Unicode Whitespace
 
-`stripIndent` đếm **mỗi ký tự whitespace ở đầu dòng là một đơn vị**; tab `\t` cũng chỉ tính là một ký tự, **không được mở rộng thành bốn hay tám cột**. Khi nguồn trộn space và tab, mắt nhìn có thể thấy kết quả lệch dù thuật toán đúng. Khái niệm whitespace dựa trên `Character.isWhitespace`, không đồng nghĩa với mọi ký tự Unicode có bề ngoài giống dấu cách. Nếu phải giữ vị trí cột chính xác, hãy quy định kiểu indent nhất quán ngay từ nguồn.
+`stripIndent` counts **each leading whitespace character as one unit**; a tab `\t` counts as one character, **not expanded to four or eight columns**. When a source mixes spaces and tabs, the visual output can look misaligned even though the algorithm is behaving correctly. Whitespace detection relies on `Character.isWhitespace`, which is not synonymous with every Unicode character that visually resembles a space. If exact column alignment matters, enforce a consistent indentation style at the source.
 
-So sánh nhanh:
+Quick comparison:
 
-| Phương thức | Phạm vi tác động | Dùng khi nào? |
+| Method | Scope of Effect | When to Use |
 | --- | --- | --- |
-| `stripIndent()` (Java 15+) | Tự tính indent tối thiểu trên **nhiều dòng**, bỏ trailing whitespace từng dòng, chuẩn hóa newline | Muốn đưa một block nhiều dòng về lề trái nhưng giữ indent tương đối |
-| `strip()` (Java 11+) | Bỏ whitespace ở **hai đầu toàn chuỗi** | Muốn bỏ khoảng trống bao ngoài; không chỉnh indent từng dòng |
-| `trim()` | Bỏ các ký tự mã ≤ U+0020 ở hai đầu toàn chuỗi | Chỉ khi thật sự cần ngữ nghĩa cũ của `trim` |
-| `indent(n)` (Java 12+) | Thêm `n` dấu cách hoặc bớt tối đa `-n` whitespace mỗi dòng; chuẩn hóa newline | Đã biết mức thay đổi indent cụ thể, không muốn tự dò min |
+| `stripIndent()` (Java 15+) | Computes minimum indent across **multiple lines**, strips per-line trailing whitespace, normalizes newlines | Shifting a multi-line block to the left margin while keeping relative indentation |
+| `strip()` (Java 11+) | Strips whitespace at **both ends of the entire string** | Removing outer whitespace; does not adjust per-line indentation |
+| `trim()` | Strips characters `<= U+0020` at both ends of the entire string | Only when legacy `trim` semantics are specifically needed |
+| `indent(n)` (Java 12+) | Adds `n` spaces or removes up to `-n` whitespace chars per line; normalizes newlines | When the exact indent delta is known rather than auto-detecting minimum |
 
-Không thay `stripIndent` bằng `replace("    ", "")`: việc thay toàn bộ bốn dấu cách sẽ phá cả khoảng trắng **bên trong** một dòng, còn `stripIndent` chỉ tác động vào thụt lề đầu và whitespace cuối dòng.
+Do not replace `stripIndent` with `replace("    ", "")`: replacing all occurrences of four spaces will corrupt spaces **inside** a line, whereas `stripIndent` affects only leading indentation and trailing line whitespace.
 
-## 3. `translateEscapes()` giải mã những chuỗi nào?
+## 3. Which Sequences Does `translateEscapes()` Decode?
 
-Chữ ký API:
+API signature:
 
 ~~~java
 String decoded = input.translateEscapes();
 ~~~
 
-Phương thức diễn giải **Java-style escape sequences** trong nội dung *đang có ở runtime*. Những nhóm được hỗ trợ gồm:
+This method interprets **Java-style escape sequences** in content *present at runtime*. Supported groups include:
 
-| Ký tự thô trong input | Kết quả của `translateEscapes()` |
+| Raw Characters in Input | Result of `translateEscapes()` |
 | --- | --- |
-| `\n` | LF, ký tự xuống dòng U+000A |
-| `\r` | CR, ký tự U+000D |
-| `\t` | Tab ngang U+0009 |
+| `\n` | LF, newline character U+000A |
+| `\r` | CR, character U+000D |
+| `\t` | Horizontal tab U+0009 |
 | `\b`, `\f` | Backspace U+0008, form feed U+000C |
-| `\s` | Một dấu cách U+0020 |
-| `\"`, `\'`, `\` | Dấu nháy kép, nháy đơn, một dấu `` |
-| `\0` đến các dạng escape **bát phân** hợp lệ đến `\377` | Ký tự có giá trị tương ứng trong bảng mã |
-| Một dấu `` theo ngay sau bởi **line terminator thực sự** | Nối tiếp dòng: bỏ dấu `` và line terminator đó |
+| `\s` | Single space U+0020 |
+| `\"`, `\'`, `\` | Double quote, single quote, single `\` |
+| `\0` through valid **octal** escapes up to `\377` | Character with the corresponding code point value |
+| A `\` immediately followed by an **actual line terminator** | Line continuation: removes the `\` and that line terminator |
 
-Điểm rất dễ nhầm:
+Easy-to-miss points:
 
-- `translateEscapes()` **không** hỗ trợ diễn giải escape Unicode kiểu Java source `\uXXXX`. Tại bước biên dịch **mã nguồn**, Java có cơ chế xử lý Unicode escapes riêng và sớm hơn; file văn bản ngoài **không** đi qua cơ chế ấy. Khi runtime gặp `\u0041` dưới dạng chuỗi escape, đây là escape không được hỗ trợ và có thể bị từ chối bằng `IllegalArgumentException`; **không** được dự đoán đầu ra là chữ `A`.
-- `\x41` hoặc `\q` không phải Java-style escape hợp lệ với phương thức này; ký tự `` ở cuối không có ký tự theo sau cũng sai.
-- Phương thức trả về chuỗi mới hoặc kết quả tương đương, **không sửa** String gốc (String là immutable).
-- Đừng tự động giải mã dữ liệu hai lần. `translateEscapes` không phải một thao tác an toàn để áp dụng lặp lại: kết quả lượt đầu có thể còn chuỗi backslash mang nghĩa khác cho lượt tiếp theo.
+- `translateEscapes()` **does not** interpret Java-source Unicode escapes `\uXXXX`. During **source-code** compilation, Java runs a separate, earlier Unicode escape translation pass; external text files **do not** go through that pass. When `\u0041` appears as an escape sequence at runtime, it is unsupported and may be rejected with `IllegalArgumentException`; **do not** expect the output to be `A`.
+- `\x41` or `\q` are not valid Java-style escapes for this method; a trailing `\` with no following character is also invalid.
+- The method returns a new string or equivalent result; it **does not mutate** the original String (`String` is immutable).
+- Do not decode data twice automatically. `translateEscapes` is not idempotent: the output of the first pass may contain backslash sequences that take on a different meaning in a second pass.
 
-Ví dụ (đặt trong `main`):
+Example (placed inside `main`):
 
 ~~~java
 String encoded = "line 1\\nline 2\\tOK\\s!";
@@ -133,14 +133,14 @@ System.out.println(decoded.equals("line 1\nline 2\tOK !")); // true
 System.out.println(decoded.lines().count());              // 2
 ~~~
 
-Trong **mã Java**, `"\\n"` biểu diễn hai ký tự `` + `n` ở runtime, còn `"\n"` biểu diễn **một ký tự LF**. Trong file UTF-8 bên ngoài, không có bước Java compiler “tự mở escape” như trong source code: `Files.readString` trả về đúng dữ liệu được đọc.
+In **Java code**, `"\\n"` represents the two characters `\` + `n` at runtime, whereas `"\n"` represents **one LF character**. In an external UTF-8 file, there is no Java compiler step "expanding escapes" as in source code: `Files.readString` returns the exact data read.
 
-### Escape bị lỗi phải được xử lý có chủ đích
+### Invalid Escapes Must Be Handled Intentionally
 
 ~~~java
-String bad = "\\" + "q";             // input chứa dấu \ rồi chữ q
-String unicodeLike = "\\" + "u0041"; // input chứa \u0041
-String trailingSlash = "abc" + "\\"; // input kết thúc bằng \
+String bad = "\\" + "q";             // input contains \ followed by q
+String unicodeLike = "\\" + "u0041"; // input contains \u0041
+String trailingSlash = "abc" + "\\"; // input ends with \
 
 try {
     bad.translateEscapes();
@@ -150,13 +150,13 @@ try {
 }
 ~~~
 
-Đây là **mã minh họa đặt trong phương thức**, không phải file chạy độc lập. Hai chuỗi `unicodeLike` và `trailingSlash` cũng không giải mã được bằng API này. Việc nối chuỗi trong code tránh nhầm **escape ở mã nguồn Java** với **escape trong dữ liệu runtime**. Trong ứng dụng thực, nên báo vị trí/dòng lỗi, không bắt `IllegalArgumentException` rồi âm thầm trả về chuỗi đã giải mã dở.
+This is an **illustrative snippet placed inside a method**, not a standalone runnable file. Both `unicodeLike` and `trailingSlash` also cannot be decoded by this API. Using string concatenation in the code avoids confusing **escapes in Java source** with **escapes in runtime data**. In a real application, report the error line/position rather than catching `IllegalArgumentException` and silently returning a partially decoded string.
 
-`translateEscapes` cũng không tự diễn giải quy tắc escape của JSON như `\/` và `\uXXXX`. Nếu file là JSON, dùng **JSON parser**; nếu là XML/HTML/YAML/CSV, dùng parser/reader tương ứng. Không dùng `translateEscapes` để thay thế validation hoặc escaping khi dữ liệu được đưa vào SQL, HTML, shell, template hay đường dẫn.
+`translateEscapes` also does not interpret JSON escape rules such as `\/` and `\uXXXX`. If the file is JSON, use a **JSON parser**; if XML/HTML/YAML/CSV, use the appropriate parser/reader. Never use `translateEscapes` as a substitute for validation or escaping when passing data to SQL, HTML, shell commands, templates, or file paths.
 
-## 4. Thứ tự xử lý ảnh hưởng kết quả
+## 4. Processing Order Affects the Output
 
-Giả sử input từ file là:
+Suppose the input from a file is:
 
 ~~~text
     item: one\nsecond
@@ -164,22 +164,22 @@ Giả sử input từ file là:
     done
 ~~~
 
-Nếu gọi `stripIndent()` **trước**, tất cả các dòng vật lý ban đầu còn có ít nhất bốn dấu cách ở đầu, nên loại được indent chung. Sau đó `translateEscapes()` mới biến `\n` bên trong `one\nsecond` thành một dòng mới thực sự.
+If `stripIndent()` is called **first**, all initial physical lines still have at least four leading spaces, so common indentation is removed. Afterward, `translateEscapes()` turns `\n` inside `one\nsecond` into an actual newline.
 
-Nếu đảo ngược thành `translateEscapes().stripIndent()`, việc giải mã sẽ tạo thêm dòng `second` có **độ thụt lề 0** trước khi tính indent tối thiểu; do đó `stripIndent` có thể không loại bốn khoảng trắng ở các dòng cũ. Với những format yêu cầu dữ liệu được deindent rồi decode, thứ tự phù hợp là:
+If reversed to `translateEscapes().stripIndent()`, decoding first creates a new `second` line with **indentation 0** before computing the minimum indent; consequently, `stripIndent` may fail to strip the four spaces on the original lines. For formats requiring de-indentation followed by escape decoding, the appropriate order is:
 
 ~~~java
 String normalized = externalText.stripIndent();
 String decoded = normalized.translateEscapes();
 ~~~
 
-Đây cũng là hướng thứ tự xử lý **nội dung text block trong Java source**: chuẩn hóa line terminators, xử lý incidental indentation, rồi diễn giải escape. Lưu ý: text block được **compiler** xử lý sẵn; không cần mặc định gọi lại các phương thức trên chỉ vì biến String ban đầu được khai báo bằng `"""`.
+This also mirrors the processing order of **text block contents in Java source**: normalize line terminators, process incidental indentation, then interpret escapes. Note: text blocks are already processed by the **compiler**; do not call these methods by default just because a String variable was originally declared with `"""`.
 
-Trên dữ liệu ngoài không hoàn toàn đáng tin, **bước giải mã có thể tạo thêm newline, tab, CR hay backspace**, làm thay đổi số dòng/định dạng downstream. Chỉ giải mã khi định dạng input đã quy định escape sequences; nếu đó là văn bản người dùng muốn giữ nguyên, chỉ đọc và xử lý phần indent cần thiết.
+On partially untrusted external data, **decoding can introduce new newlines, tabs, CRs, or backspaces**, changing line counts and downstream formatting. Decode only when the input format specifies escape sequences; if it is user text meant to be kept verbatim, read it and process only the required indentation.
 
-## 5. Chương trình đầy đủ: đọc file UTF-8 hoặc chạy dữ liệu mẫu
+## 5. Complete Program: Reading a UTF-8 File or Running Sample Data
 
-Tạo file **`ExternalTextDemo.java`** với nội dung dưới đây. Không cần Maven, Gradle hoặc thư viện ngoài; dùng JDK 17+ với `java.nio.file.Files`.
+Create **`ExternalTextDemo.java`** with the content below. No Maven, Gradle, or external libraries are needed; use JDK 17+ with `java.nio.file.Files`.
 
 ~~~java
 import java.io.IOException;
@@ -194,8 +194,8 @@ public final class ExternalTextDemo {
                     "Usage: java ExternalTextDemo [path-to-utf8-file]");
         }
 
-        // Không truyền argument: dùng dữ liệu mẫu mô phỏng văn bản bên ngoài.
-        // \\n và \\t trong Java source tạo hai ký tự thô \ + n, \ + t.
+        // No argument passed: use sample data simulating external text.
+        // \\n and \\t in Java source create raw two-character sequences \ + n, \ + t.
         String raw = args.length == 1
                 ? Files.readString(Path.of(args[0]), StandardCharsets.UTF_8)
                 : "    name: Lan\\nAn  \r\n"
@@ -229,14 +229,14 @@ public final class ExternalTextDemo {
 }
 ~~~
 
-Các lệnh chạy tại thư mục có file `ExternalTextDemo.java`:
+Run these commands in the directory containing `ExternalTextDemo.java`:
 
 ~~~bash
 javac --release 17 ExternalTextDemo.java
 java ExternalTextDemo
 ~~~
 
-Khi chạy **không truyền đường dẫn**, đầu ra chính xác là:
+When run **without a file path**, the exact output is:
 
 ~~~text
 stripIndent=name: Lan\nAn|  note: Tab\tOK|end: done
@@ -245,26 +245,26 @@ decodedMatches=true
 lastLineRule=true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Đầu ra `stripIndent=...` vẫn có các ký tự `\n` và `\t` được ghi từ dữ liệu, vì lúc này chưa giải mã.
-- Trong `translateEscapes=...`, `|` đại diện cho **LF thật** và `<TAB>` đại diện cho **tab thật**; hàm `visible` chỉ giúp nhìn thấy chúng trên một dòng console.
-- Biểu thức `decodedMatches` so sánh chuỗi sau cả hai bước với giá trị mong đợi, trả về `true`.
-- Biểu thức `lastLineRule` xác nhận quy tắc dòng cuối rỗng: input có newline cuối không nhất thiết bị loại phần indent chung.
+- The `stripIndent=...` output still shows literal `\n` and `\t` from the data because decoding has not run yet.
+- In `translateEscapes=...`, `|` represents an **actual LF** and `<TAB>` represents an **actual tab**; the `visible` helper simply makes them visible on a single console line.
+- `decodedMatches` compares the string after both steps against the expected value, returning `true`.
+- `lastLineRule` confirms the trailing empty-line rule: input ending with a newline does not necessarily have common indentation removed.
 
-Để dùng văn bản thực tế do người dùng/ứng dụng tạo, cung cấp đường dẫn đến một file UTF-8 có cấu trúc và escape theo đúng quy ước trên:
+To use real text produced by a user or application, supply the path to a UTF-8 file formatted and escaped under the same conventions:
 
 ~~~bash
 java ExternalTextDemo input.txt
 ~~~
 
-Lần này chương trình lấy byte từ **file ngoài** bằng `Files.readString`, tự xử lý và chỉ in hai dòng trực quan. Kết quả phụ thuộc nội dung file; không có stdout cố định cho trường hợp này. Nếu file không tồn tại hoặc không đọc được, `IOException` sẽ được truyền ra. Nếu file chứa escape sai, `IllegalArgumentException` có nguyên nhân lồng bên trong; hệ thống thật nên đổi thành thông báo người dùng hiểu được, có thông tin dòng/cột nếu có parser riêng.
+This time the program reads bytes from the **external file** using `Files.readString`, processes them, and prints only the two visual lines. The result depends on the file contents; there is no fixed stdout for this case. If the file does not exist or cannot be read, `IOException` propagates. If the file contains an invalid escape, `IllegalArgumentException` wraps the underlying cause; real systems should convert this into a user-friendly message with line/column info if a dedicated parser exists.
 
-Trên Windows, các lệnh cũng chạy được trong PowerShell hoặc Command Prompt nếu `java` và `javac` thuộc JDK thích hợp có trong `PATH`. Lệnh `javac --release 17` yêu cầu compiler hỗ trợ release 17. Hãy kiểm tra `java --version` và `javac --version` để biết môi trường đang dùng.
+On Windows, these commands also run in PowerShell or Command Prompt as long as `java` and `javac` from an appropriate JDK are in `PATH`. `javac --release 17` requires a compiler supporting release 17. Check `java --version` and `javac --version` to verify the active environment.
 
-## 6. Kiểm thử riêng từng hợp đồng, bao gồm phản ví dụ
+## 6. Testing Individual Contracts, Including Counterexamples
 
-Khi ứng dụng cần tự động kiểm thử, viết các test riêng cho việc bỏ indent và giải mã escape. Ví dụ sau là **một class JUnit Jupiter** tại `src/test/java/ExternalTextTest.java` trong dự án đã cấu hình JUnit; đây không phải file chạy độc lập bằng `java ExternalTextTest`.
+When an application needs automated tests, write separate tests for indentation stripping and escape decoding. The example below is a **JUnit Jupiter class** at `src/test/java/ExternalTextTest.java` in a project configured with JUnit; it is not a file to run standalone with `java ExternalTextTest`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -314,52 +314,52 @@ class ExternalTextTest {
 }
 ~~~
 
-Mỗi phép kiểm tra nhắm vào một hợp đồng có ý nghĩa: CRLF, khoảng trắng cuối dòng, dòng cuối rỗng, escape đúng, escape sai và thứ tự xử lý. Không nên chỉ assert “không ném exception” vì một pipeline có thể chạy thành công nhưng đã thay đổi lề hoặc line endings không như dự định.
+Each test targets a meaningful contract: CRLF, trailing whitespace, trailing empty line, valid escapes, invalid escapes, and processing order. Avoid merely asserting "no exception thrown", because a pipeline can succeed while altering margins or line endings unexpectedly.
 
-Nếu bài kiểm thử dùng fixture **file thật**, tạo file UTF-8 bằng test temporary directory và kiểm tra đồng thời kết quả `Files.readString`; tránh phụ thuộc xuống dòng mặc định của máy chạy CI. Với Maven/Gradle, bảo đảm JDK thực thi test có cả hai API (`String.stripIndent` và `String.translateEscapes` xuất hiện từ Java 15).
+If tests use real **file fixtures**, create UTF-8 files in a test temporary directory and verify `Files.readString` output as well; avoid depending on the CI runner's default line separator. With Maven/Gradle, ensure the test JDK includes both APIs (`String.stripIndent` and `String.translateEscapes` appeared in Java 15).
 
-## 7. Lỗi phổ biến và cách chẩn đoán
+## 7. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `stripIndent()` không xóa bốn dấu cách chung | File kết thúc bằng newline, dòng cuối rỗng làm mức `min = 0` | Kiểm tra ký tự kết thúc; thiết kế lại định dạng/thuật toán bỏ indent phù hợp |
-| Các dòng còn trông lệch sau khi strip | Trộn tab và space; tab tính một ký tự, không bằng số cột hiển thị | Chuẩn hóa quy ước indent tại nguồn |
-| Không còn dấu cách cuối dòng | `stripIndent()` chủ động xóa trailing whitespace | Đừng dùng khi trailing whitespace có ý nghĩa nghiệp vụ |
-| `\n` vẫn hiển thị thành gạch chéo + chữ n | Chỉ gọi `stripIndent` hoặc input không được giải mã | Chỉ gọi `translateEscapes` nếu format có Java-style escapes |
-| Text sau giải mã bị chia dòng ngoài ý muốn | `translateEscapes()` chuyển `\n`, `\r` thành control characters | Xác nhận input contract và kiểm soát xử lý downstream |
-| `IllegalArgumentException: Invalid escape...` | Có `\q`, `\uXXXX`, gạch chéo cuối, hoặc escape không hợp lệ | Sửa định dạng nguồn; không bỏ qua lỗi im lặng |
-| Đã xử lý nhưng nội dung thay đổi khi chạy lại | Giải mã lặp hai lần có thể có kết quả khác lần đầu | Chỉ thực hiện tại một ranh giới parse xác định |
-| Nội dung JSON không giải mã được | JSON hỗ trợ escape khác Java runtime API | Sử dụng JSON parser có kiểm tra schema |
-| File đọc sai dấu tiếng Việt | Sai charset giữa file và reader, chẳng hạn dùng charset hệ thống ngầm định | Khai báo rõ `StandardCharsets.UTF_8` và xác minh encoding thực tế của file |
-| Kết quả khác khi so sánh byte hoặc chữ ký | `stripIndent` chuẩn hóa CRLF/CR thành LF và xóa whitespace | Giữ dữ liệu nguyên gốc cho kiểm tra byte/chữ ký; chỉ transform trên bản sao phục vụ hiển thị |
+| `stripIndent()` does not remove four common leading spaces | File ends with a newline, making the empty last line set `min = 0` | Check trailing character; redesign format or de-indent logic |
+| Lines still look misaligned after stripping | Mixing tabs and spaces; a tab counts as one char, not display columns | Standardize indentation conventions at the source |
+| Trailing spaces disappeared | `stripIndent()` intentionally removes trailing whitespace | Do not use it when trailing whitespace is significant |
+| `\n` still shows as backslash + `n` | Only `stripIndent` was called or input was not decoded | Call `translateEscapes` only if the format uses Java-style escapes |
+| Text breaks into extra lines unexpectedly after decoding | `translateEscapes()` converts `\n` and `\r` into control characters | Verify input contract and control downstream handling |
+| `IllegalArgumentException: Invalid escape...` | Contains `\q`, `\uXXXX`, trailing backslash, or invalid escape | Fix source formatting; do not silently ignore errors |
+| Re-running processing changes the content | Decoding twice can yield a different result than decoding once | Run decoding only at one well-defined parse boundary |
+| JSON content fails to decode | JSON escapes differ from Java runtime API rules | Use a JSON parser with schema validation |
+| Vietnamese accents read incorrectly from file | Charset mismatch between file and reader, e.g., relying on system default charset | Specify `StandardCharsets.UTF_8` explicitly and verify file encoding |
+| Byte or signature comparison fails | `stripIndent` normalizes CRLF/CR to LF and strips whitespace | Keep raw bytes for byte/signature checks; transform only a display copy |
 
-Những giới hạn cần giữ trong môi trường sản xuất:
+Production guardrails to maintain:
 
-- **Quy ước dữ liệu trước, biến đổi sau.** `stripIndent` phù hợp với đoạn văn nhiều dòng được indent thống nhất; `translateEscapes` chỉ dùng khi phía phát dữ liệu cam kết cú pháp escape kiểu Java. Không tự suy đoán rằng mọi dấu `` là escape.
-- **Không dùng làm sanitizer.** Chuyển `\n` thành newline không bảo vệ khỏi injection; ngược lại, nó có thể đưa control characters vào logs, HTML, CSV, terminal hoặc lệnh chạy. Luôn escape/encode đúng **ngữ cảnh đầu ra**.
-- **Không giới hạn dữ liệu chỉ theo biểu thức String.** Đầu vào lớn có thể tốn bộ nhớ vì `Files.readString` đọc toàn bộ file và các phép biến đổi có thể cấp phát chuỗi mới. Với file lớn, dùng streaming/line reader và thuật toán riêng; việc tính indent tối thiểu cho toàn bộ file có thể cần hai lượt đọc hoặc vùng đệm.
-- **Không bỏ qua phiên bản JDK mục tiêu.** Hai phương thức có `@since 15`; nếu chạy trên Java 11 hoặc 14, việc cố gọi sẽ không hợp lệ. Với môi trường mới, ưu tiên JDK LTS còn được hỗ trợ và chạy test trên runtime thực tế.
-- **Giữ dữ liệu gốc khi cần điều tra.** Để phân tích lỗi, log một cách an toàn số dòng, charset, kiểu newline và loại lỗi; tránh in nguyên văn dữ liệu không tin cậy chứa bí mật hoặc control characters.
+- **Establish the data convention first, transform second.** `stripIndent` suits consistently indented multi-line blocks; `translateEscapes` applies only when the producer guarantees Java-style escape syntax. Never assume every `\` is an escape.
+- **Do not use as a sanitizer.** Converting `\n` to a newline does not protect against injection; on the contrary, it can introduce control characters into logs, HTML, CSV, terminals, or shell commands. Always escape/encode properly for the **output context**.
+- **Do not assume unbounded Strings work for huge inputs.** Large inputs consume memory because `Files.readString` loads the entire file and transformations allocate new strings. For large files, use streaming/line readers and a dedicated algorithm; finding minimum indentation across a whole file may require two passes or buffering.
+- **Do not ignore the target JDK version.** Both methods carry `@since 15`; calling them on Java 11 or 14 is invalid. For new deployments, prefer a supported LTS JDK and run tests on the actual runtime.
+- **Preserve original data for investigation.** For failure analysis, safely log line numbers, charset, newline style, and error type; avoid printing raw untrusted inputs containing secrets or control characters.
 
-## 8. Checklist trước khi đưa vào pipeline
+## 8. Pre-Pipeline Checklist
 
-- [ ] File/nguồn bên ngoài có **charset xác định** (ví dụ UTF-8), đường dẫn và giới hạn dung lượng phù hợp.
-- [ ] Biết chắc mục tiêu là bỏ thụt lề chung, không phải xóa mọi space/tab.
-- [ ] Đã kiểm tra **dòng cuối có newline hay không**, các dòng trắng, các ký tự CRLF và việc trộn tab/space.
-- [ ] Chỉ gọi `translateEscapes()` nếu dữ liệu thực sự dùng cú pháp escape kiểu Java và có quy tắc xử lý lỗi.
-- [ ] Không nhầm escape Unicode của Java source với việc giải mã dữ liệu runtime; không dùng API này thay JSON parser.
-- [ ] Chọn thứ tự biến đổi có test xác nhận, thông thường **`stripIndent()` rồi `translateEscapes()`** đối với format có indent của block và Java-style escapes.
-- [ ] Có test cho cả input đúng lẫn input sai; assert **nội dung, whitespace và line endings**, không chỉ test việc chạy thành công.
-- [ ] Chạy trên **JDK 15+** (và JDK được sản phẩm hỗ trợ hiện nay), xác nhận kết quả với file thực tế.
-- [ ] Chỉ dùng văn bản đã transform ở những nơi phù hợp; xử lý escape/validation tại vị trí xuất dữ liệu nếu có ngữ cảnh bảo mật.
+- [ ] External file/source has a **defined charset** (such as UTF-8), path validation, and appropriate size limits.
+- [ ] Confirmed that the goal is removing common indentation, not stripping every space/tab.
+- [ ] Checked whether **the last line has a trailing newline**, blank lines, CRLF characters, and mixed tabs/spaces.
+- [ ] Call `translateEscapes()` only if the data genuinely uses Java-style escape syntax and has error-handling rules.
+- [ ] Do not confuse Java-source Unicode escapes with runtime decoding; do not use this API instead of a JSON parser.
+- [ ] Chose a transformation order backed by tests—typically **`stripIndent()` then `translateEscapes()`** for block-indented formats with Java-style escapes.
+- [ ] Tests cover both valid and invalid inputs and assert **content, whitespace, and line endings**, not just successful execution.
+- [ ] Runs on **JDK 15+** (and the currently supported production JDK), verified against real files.
+- [ ] Transformed text is used only where appropriate; output escaping/validation is applied where security contexts require it.
 
-Điều cốt lõi: `stripIndent()` giải quyết **bố cục nhiều dòng**, còn `translateEscapes()` giải quyết **cú pháp escape của Java ở runtime**. Khi đọc văn bản ngoài, hai phương thức có thể phối hợp rất hiệu quả, nhưng newline cuối file, thứ tự xử lý và cú pháp escape cần được quy định và kiểm thử rõ ràng.
+The core takeaway: `stripIndent()` handles **multi-line layout**, while `translateEscapes()` handles **Java escape syntax at runtime**. When reading external text, these two methods work well together, provided the trailing-newline behavior, processing order, and escape syntax are clearly specified and tested.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 25 – `String.stripIndent()` và `String.translateEscapes()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#stripIndent())
+- [Java SE 25 – `String.stripIndent()` and `String.translateEscapes()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#stripIndent())
 - [Java SE 25 – `String.translateEscapes()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#translateEscapes())
-- [Oracle – Programmer's Guide to Text Blocks: thuật toán xử lý indent và escape](https://docs.oracle.com/en/java/javase/15/text-blocks/index.html)
+- [Oracle – Programmer's Guide to Text Blocks: indentation and escape algorithms](https://docs.oracle.com/en/java/javase/15/text-blocks/index.html)
 - [Java SE 25 – `Files.readString(Path, Charset)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#readString(java.nio.file.Path,java.nio.charset.Charset))
 - [Java SE 25 – `String.lines()`, `isBlank()`, `indent(int)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html)
 - [OpenJDK JEP 378 – Text Blocks (finalized Java 15)](https://openjdk.org/jeps/378)

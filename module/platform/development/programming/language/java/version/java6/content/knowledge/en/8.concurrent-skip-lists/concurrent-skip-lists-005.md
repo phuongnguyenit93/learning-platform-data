@@ -1,50 +1,50 @@
-# Iterator nhất quán yếu khi dữ liệu đang thay đổi
+# Weakly consistent iterators while data is changing
 
-## 1. Bài toán: duyệt mà không dừng toàn bộ bên ghi
+## 1. The problem: traversing without stopping all writers
 
-Một dịch vụ có thể vừa cập nhật chỉ mục vừa duyệt để hiển thị trạng thái. Nếu dùng một cấu trúc không hỗ trợ đồng thời rồi sửa nó tùy ý khi đang duyệt, chương trình có thể sai hoặc gặp lỗi phát hiện sửa đổi.
+A service may simultaneously update an index and traverse it to display status. If you use a non-concurrent structure and modify it arbitrarily while iterating, the program can behave incorrectly or fail with a modification-detection error.
 
-`ConcurrentSkipListMap` và `ConcurrentSkipListSet` cho phép truy cập đồng thời, trong đó iterator có chính sách **nhất quán yếu (weakly consistent)**.
+`ConcurrentSkipListMap` and `ConcurrentSkipListSet` allow concurrent access, where iterators follow a **weakly consistent** policy.
 
-Ý nghĩa thực tế: iterator vẫn có thể tiến trong khi cấu trúc thay đổi, nhưng một lượt duyệt không mặc nhiên là bản chụp toàn bộ dữ liệu ở một thời điểm duy nhất.
+Practical meaning: an iterator can still make progress while the structure changes, but a traversal is not by default a snapshot of all data at a single point in time.
 
-Cần phân biệt:
+It is necessary to distinguish:
 
-- **An toàn của cấu trúc:** thêm/xóa/đọc đồng thời không phá cấu trúc theo hợp đồng lớp.
-- **Thứ tự duyệt:** skip list vẫn có thứ tự dựa trên comparator.
-- **Tính nhất quán của toàn bộ kết quả:** các phần tử quan sát được có thể phản ánh những thời điểm khác nhau.
+- **Structural safety:** concurrent add/remove/read does not corrupt the structure under the class contract.
+- **Traversal order:** the skip list remains ordered based on the comparator.
+- **Consistency of the overall result:** observed elements may reflect different points in time.
 
-Tính chất thứ nhất và thứ hai không tự tạo ra tính chất thứ ba. Bài này dùng API hiện hành và ví dụ Java 17 trở lên.
+The first and second properties do not automatically create the third. This lesson uses current APIs and Java 17 or later examples.
 
-## 2. Hợp đồng cần nhớ
+## 2. The contract to remember
 
-Iterator nhất quán yếu cho phép tiếp tục duyệt song song với các thao tác khác. Nó không ném `ConcurrentModificationException` chỉ vì cấu trúc có thay đổi đồng thời. Những thay đổi xảy ra sau khi tạo iterator có thể được phản ánh, nhưng không có bảo đảm mọi thay đổi đều phải xuất hiện trong cùng lượt duyệt.
+A weakly consistent iterator allows traversal to proceed concurrently with other operations. It does not throw `ConcurrentModificationException` merely because the structure is concurrently modified. Changes occurring after iterator creation may be reflected, but there is no guarantee that every change must appear in the same traversal pass.
 
-Đây là chính sách được mô tả trong [java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html), đồng thời được công bố cho cả [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) và [ConcurrentSkipListSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html).
+This is the policy described in [java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html), and published for both [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) and [ConcurrentSkipListSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html).
 
-### 2.1. Nhất quán yếu không có nghĩa ngẫu nhiên vô hạn
+### 2.1. Weakly consistent does not mean unboundedly random
 
-Iterator không được tùy tiện sinh ra phần tử chưa từng tồn tại hoặc bỏ qua hợp đồng thứ tự. Nhưng bên gọi không được yêu cầu nó đồng thời hành xử như:
+The iterator must not arbitrarily invent elements that never existed or violate the ordering contract. However, the caller must not simultaneously demand that it behave like:
 
-- Một bản sao đóng băng lúc iterator được tạo.
-- Một nguồn phát mọi sự kiện thêm/xóa theo thời gian.
-- Một lượt đọc nguyên tử của toàn bộ cấu trúc.
+- A frozen copy at the moment the iterator was created.
+- A stream emitting every add/remove event over time.
+- An atomic read of the entire structure.
 
-Không có ghi đồng thời và dữ liệu không thay đổi, iterator vẫn duyệt bình thường. Chữ “yếu” mô tả cách phối hợp với thay đổi đồng thời, không có nghĩa một tập ổn định cũng chỉ trả dữ liệu tùy hứng.
+Without concurrent writes and when data is unchanging, the iterator traverses normally. The word "weakly" describes how it coordinates with concurrent changes, not that a stable set returns arbitrary data.
 
-### 2.2. So sánh ba kiểu kỳ vọng
+### 2.2. Comparing three expectation models
 
-| Chính sách | Khi dữ liệu gốc đổi | Điều không nên suy ra |
+| Policy | When underlying data changes | What must not be inferred |
 | --- | --- | --- |
-| Fail-fast của một cấu trúc thông thường | Có thể phát hiện và ném lỗi sửa đổi đồng thời theo nỗ lực tốt nhất | Không phải cơ chế khóa hoặc bằng chứng chương trình an toàn |
-| Iterator snapshot của cấu trúc có hợp đồng snapshot | Duyệt dữ liệu đã được xác định theo hợp đồng bản chụp | Không đồng nghĩa sao chép sâu mọi đối tượng |
-| Iterator nhất quán yếu của skip list đồng thời | Cho phép duyệt tiếp, có thể phản ánh một phần thay đổi | Không phải snapshot toàn bộ ở một thời điểm |
+| Fail-fast of an ordinary structure | May detect and throw concurrent modification error on a best-effort basis | Not a locking mechanism or proof of a safe program |
+| Snapshot iterator of a structure with a snapshot contract | Traverses data determined under the snapshot contract | Does not mean deep copying every object |
+| Weakly consistent iterator of a concurrent skip list | Allows continued traversal, may reflect partial changes | Not a full snapshot at a single point in time |
 
-Không gọi kiểu thứ ba là “fail-safe” rồi gán cho nó mọi thuộc tính của snapshot. Thuật ngữ chính xác cần dùng ở đây là weakly consistent.
+Do not call the third type "fail-safe" and attribute all snapshot properties to it. The accurate term to use here is weakly consistent.
 
-## 3. Một lịch thay đổi và điều có thể quan sát
+## 3. A change schedule and what can be observed
 
-Giả sử set ban đầu có `[0, 10, 20]` và reader bắt đầu duyệt. Sau khi reader đã lấy 0, writer thực hiện:
+Suppose a set initially has `[0, 10, 20]` and the reader begins traversing. After the reader has taken 0, the writer performs:
 
 ```text
 remove(10)
@@ -52,34 +52,34 @@ add(5)
 add(15)
 ```
 
-Khi writer hoàn tất, set hiện tại là `[0, 5, 15, 20]`. Tuy nhiên, iterator đã được tạo trước đó không có nghĩa vụ biến danh sách kết quả của mình thành đúng bản mới này.
+When the writer finishes, the current set is `[0, 5, 15, 20]`. However, the previously created iterator has no obligation to turn its result list into this exact new version.
 
-Cũng không được đóng đinh kết quả iterator cũ là `[0, 10, 20]` chỉ vì đó là dữ liệu ban đầu. Những thay đổi sau khi tạo là một phần của chính sách quan sát.
+Nor should you pin the old iterator's result to `[0, 10, 20]` just because that was the initial data. Changes after creation are part of the observation policy.
 
-Một cách kiểm chứng phù hợp trong thí nghiệm này:
+An appropriate way to verify in this experiment:
 
-- Iterator hoàn thành mà không có lỗi fail-fast do những cập nhật được hỗ trợ.
-- Các phần tử được trả theo chiều tăng đang dùng.
-- Những khóa quan sát được thuộc dữ liệu hợp lệ của thí nghiệm.
-- Sau khi chờ writer hoàn tất và không còn bên ghi, một **iterator mới** thấy dữ liệu cuối ổn định.
+- The iterator completes without fail-fast errors caused by supported updates.
+- Elements are returned in the ascending order in use.
+- Observed keys belong to valid data of the experiment.
+- After waiting for the writer to finish and with no writers remaining, a **new iterator** sees the stable final data.
 
-Không nên kiểm tra “chắc chắn phải thấy 5” hoặc “chắc chắn không được thấy 10” trên iterator cũ, nếu điều đó không được hợp đồng cụ thể bảo đảm. Việc một JDK cho cùng kết quả trong nhiều lần chạy cũng không biến chi tiết quan sát ấy thành hợp đồng có thể dựa vào.
+You should not assert "must definitely see 5" or "must definitely not see 10" on the old iterator if that is not guaranteed by a specific contract. One JDK producing the same result across many runs does not turn that observed detail into a contract you can rely on.
 
-## 4. Chương trình có phối hợp thời điểm, không dựa vào sleep
+## 4. Program with time coordination, not relying on sleep
 
-Ví dụ dùng hai `CountDownLatch`:
+The example uses two `CountDownLatch` instances:
 
-1. Reader tạo iterator và lấy phần tử đầu.
-2. Reader báo `firstRead`.
-3. Writer chờ tín hiệu ấy rồi xóa/thêm dữ liệu.
-4. Writer báo `changed`.
-5. Reader tiếp tục iterator đã tạo từ trước.
+1. Reader creates the iterator and retrieves the first element.
+2. Reader signals `firstRead`.
+3. Writer waits for that signal, then removes/adds data.
+4. Writer signals `changed`.
+5. Reader continues the previously created iterator.
 
-Như vậy chắc chắn có thay đổi **trong vòng đời lượt duyệt**. Không cần đoán rằng `Thread.sleep` bao lâu thì hai luồng sẽ chạy theo ý muốn.
+This guarantees changes happen **during the lifetime of the traversal**. No need to guess how long to `Thread.sleep` for the two threads to run as intended.
 
-Chương trình không in danh sách chính xác do iterator cũ trả về, vì chi tiết đó không phải kết quả cần đóng đinh. Nó in các thuộc tính được kiểm tra và trạng thái cuối sau khi đã chờ các tác vụ.
+The program does not print the exact list returned by the old iterator, because that detail is not a result to pin down. It prints the verified properties and the final state after waiting for the tasks.
 
-Lưu thành **WeakIteratorDemo.java**:
+Save as **WeakIteratorDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -167,14 +167,14 @@ public class WeakIteratorDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 WeakIteratorDemo.java
 java WeakIteratorDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Traversal completed: true
@@ -188,68 +188,68 @@ Current map value: new
 Entry setValue rejected
 ```
 
-### 4.1. Những bảo đảm đến từ đâu?
+### 4.1. Where do the guarantees come from?
 
-`CountDownLatch` tạo quan hệ thứ tự giữa các bước của hai tác vụ. `Future.get()` bảo đảm main chỉ kiểm tra dữ liệu sau khi tác vụ tương ứng đã hoàn thành và công bố kết quả.
+`CountDownLatch` creates an ordering relationship between the steps of the two tasks. `Future.get()` ensures main checks data only after the corresponding task has completed and published its result.
 
-Những công cụ này làm thí nghiệm dễ kiểm chứng; chúng không thay hợp đồng iterator thành snapshot. Ta vẫn không xác nhận một tập thành viên cố định cho iterator cũ.
+These tools make the experiment easy to verify; they do not change the iterator contract into a snapshot. We still do not assert a fixed membership set for the old iterator.
 
-Danh sách observed chỉ do reader ghi trước khi trả về. Main đọc nó sau Future.get, nên không có hai luồng cùng sửa ArrayList đó.
+The observed list is written only by reader before returning. Main reads it after Future.get, so no two threads concurrently mutate that ArrayList.
 
-### 4.2. Vì sao trạng thái cuối có kết quả cố định?
+### 4.2. Why does the final state have a fixed result?
 
-Khi in `Final set after join`, cả reader và writer đều đã xong. Không còn bên ghi. Thao tác writer đã xác định rõ: bỏ 10, thêm 5 và 15.
+When `Final set after join` is printed, both reader and writer have finished. No writers remain. The writer operations were deterministic: remove 10, add 5 and 15.
 
-`Fresh traversal` tạo lượt đọc mới sau thời điểm ấy, vì vậy phải thấy `[0, 5, 15, 20]` trong thí nghiệm. Đây là kiểm tra dữ liệu ổn định sau phối hợp, không phải bằng chứng iterator cũ đã nhìn cùng một ảnh chụp.
+`Fresh traversal` creates a new read pass after that point, so it must see `[0, 5, 15, 20]` in the experiment. This is a check of stabilized data after coordination, not proof that the old iterator saw the same snapshot.
 
-## 5. Map còn có hai mức snapshot khác nhau
+## 5. The map also has two different snapshot levels
 
-### 5.1. Entry riêng lẻ là snapshot, iterator tổng thể vẫn nhất quán yếu
+### 5.1. An individual Entry is a snapshot, while the overall iterator remains weakly consistent
 
-ConcurrentSkipListMap trả các `Map.Entry` là ảnh chụp ánh xạ tại lúc chúng được tạo ra. Các entry này không hỗ trợ `setValue`, kể cả entry nhận từ iterator của entrySet.
+ConcurrentSkipListMap returns `Map.Entry` instances that are snapshots of the mapping at the time they were created. These entries do not support `setValue`, including entries obtained from the entrySet iterator.
 
-Trong ví dụ:
+In the example:
 
 ```text
-Entry nhận được: 1=old
-Map được cập nhật thành: 1=new
+Entry received: 1=old
+Map updated to: 1=new
 
 entry.getValue() -> old
 map.get(1)       -> new
 ```
 
-Việc một entry là snapshot không có nghĩa mọi entry của một lượt duyệt được chụp cùng lúc. Có thể xem đây là những quan sát riêng của các ánh xạ trong quá trình reader tiến.
+That a single entry is a snapshot does not mean every entry in a traversal pass was captured at the same time. You can think of them as individual observations of mappings as the reader advances.
 
-Do đó không được tổng hợp một lượt duyệt rồi khẳng định “đây là toàn bộ trạng thái map tại đúng thời điểm t” nếu chưa có cơ chế riêng bảo đảm điều đó.
+Therefore, you must not aggregate a traversal pass and claim "this is the entire map state at exact time t" without a dedicated mechanism guaranteeing that.
 
-### 5.2. Muốn sửa value thì dùng map API
+### 5.2. To modify a value, use the map API
 
-Không áp dụng mẫu `entry.setValue(...)` của một iterator TreeMap cho ConcurrentSkipListMap. Hãy chọn `put`, `replace`, `merge` hoặc thao tác phù hợp với điều kiện cập nhật.
+Do not apply TreeMap iterator's `entry.setValue(...)` pattern to ConcurrentSkipListMap. Choose `put`, `replace`, `merge`, or an operation suited to the update condition.
 
-Nếu muốn chỉ xóa khi khóa vẫn ánh xạ tới giá trị đã thấy, cân nhắc `remove(key, expectedValue)`. Điều kiện này kiểm tra value tại khóa, không tự bảo đảm khóa vẫn là ứng viên nhỏ nhất, lớn nhất hoặc floor theo một mốc.
+If you want to remove only when the key still maps to the observed value, consider `remove(key, expectedValue)`. This condition checks the value at the key; it does not automatically guarantee the key is still the smallest, largest, or floor candidate for a bound.
 
-Snapshot của value vẫn là sao chép nông. Nếu V là một ArrayList đang được nhiều luồng sửa, concurrent map không tự làm mọi thao tác trên ArrayList đó an toàn.
+The value snapshot is still a shallow copy. If V is an ArrayList being modified by multiple threads, the concurrent map does not automatically make all operations on that ArrayList safe.
 
-## 6. Duyệt được không có nghĩa sở hữu công việc
+## 6. Being traversable does not mean owning work
 
-Giả sử hai worker cùng duyệt map công việc. Cả hai có thể quan sát cùng một khóa và cùng bắt đầu xử lý nó. Iterator không phân chia phần tử giữa các worker.
+Suppose two workers traverse a work map simultaneously. Both can observe the same key and start processing it. Iterators do not partition elements among workers.
 
-Nếu muốn một worker nhận một công việc, cần một thao tác nhận có ý nghĩa rõ ràng, ví dụ:
+If you want one worker to claim a task, you need a claim operation with clear semantics, for example:
 
-- Poll một đầu khi mô hình cho phép lấy/xóa theo thứ tự.
-- Xóa có điều kiện ánh xạ đã thấy, chỉ xử lý khi lần xóa thành công.
-- Chuyển trạng thái công việc theo một giao thức riêng.
+- Poll one end when the model allows taking/removing in order.
+- Conditionally remove the observed mapping, processing only when the removal succeeds.
+- Transition task state according to a dedicated protocol.
 
-Dù nhận được việc không trùng theo cấu trúc trong bộ nhớ, còn phải xét lỗi xử lý, thêm lại công việc hoặc khởi động lại tiến trình nếu nghiệp vụ yêu cầu. Một lượt iterator không cung cấp cơ chế xác nhận hoàn tất.
+Even when claiming work without duplicates in the in-memory structure, you must still consider processing failures, re-queuing work, or process restarts if business logic requires them. An iterator pass provides no completion-acknowledgment mechanism.
 
-Cũng không dùng iterator như một nguồn theo dõi thay đổi liên tục. Iterator có thể đi hết trước khi một producer thêm dữ liệu mới; nó không chờ và không tự phát sự kiện cho mọi lần cập nhật sau đó.
+Nor should you use an iterator as a continuous change-monitoring feed. An iterator can finish before a producer adds new data; it does not wait and does not emit events for subsequent updates.
 
-## 7. Iterator.remove và thay đổi qua nguồn khác
+## 7. Iterator.remove and changes from other sources
 
-Iterator của hai lớp hỗ trợ thao tác remove theo hợp đồng của chúng. Trong chương trình, phần xóa 15 chạy sau khi mọi tác vụ đã dừng, giúp thấy riêng vòng đời của remove:
+Iterators of both classes support the remove operation according to their contracts. In the program, removing 15 runs after all tasks have stopped, isolating the lifecycle of remove:
 
 ```java
-// Đoạn minh họa với ConcurrentSkipListSet<Integer> values.
+// Illustrative snippet with ConcurrentSkipListSet<Integer> values.
 Iterator<Integer> iterator = values.iterator();
 while (iterator.hasNext()) {
     if (iterator.next() == 15) {
@@ -258,105 +258,105 @@ while (iterator.hasNext()) {
 }
 ```
 
-`remove` xóa phần tử vừa được next trả về. Không gọi trước next hoặc hai lần liên tiếp cho cùng một kết quả next.
+`remove` deletes the element most recently returned by next. Do not call it before next or twice in a row for the same next result.
 
-Khác iterator fail-fast của TreeSet, iterator của skip list đồng thời cho phép các thay đổi đồng thời được lớp hỗ trợ mà không cần dừng vì một bộ đếm thay đổi cấu trúc. Nhưng điều đó không tạo một giao dịch cho các bước:
+Unlike TreeSet's fail-fast iterator, a concurrent skip list's iterator allows concurrent modifications supported by the class without stopping over a structural modification counter. But that does not create a transaction for the steps:
 
 ```text
-đọc phần tử -> kiểm tra nghiệp vụ -> xóa -> xử lý bên ngoài
+read element -> business check -> remove -> external processing
 ```
 
-Nếu điều kiện xóa phụ thuộc vào value map đã đọc, đừng mặc định một lần iterator.remove đã kiểm tra lại mọi điều kiện ấy. Chọn thao tác có điều kiện trên map khi cần, và xử lý kết quả thành công/thất bại.
+If the removal condition depends on a map value that was read, do not assume a single iterator.remove re-checks all those conditions. Choose a conditional operation on the map when needed, and handle success/failure results.
 
-Việc iterator không fail-fast cũng không cho phép sửa tùy tiện đối tượng khóa hoặc thay comparator trong khi dữ liệu đang dùng. Thứ tự ổn định vẫn là yêu cầu của cấu trúc.
+An iterator not being fail-fast also does not permit arbitrarily mutating key objects or changing the comparator while the data is in use. Stable ordering remains a requirement of the structure.
 
-## 8. Những thao tác nhìn giống snapshot nhưng chưa đủ
+## 8. Operations that look like snapshots but are not enough
 
-### 8.1. Sao chép trong lúc nguồn vẫn đổi
+### 8.1. Copying while the source is still changing
 
-Các biểu thức như:
+Expressions like:
 
 ```java
-// Đoạn minh họa: source đang được luồng khác cập nhật.
+// Illustrative snippet: source is being updated by another thread.
 List<Integer> copy = new ArrayList<>(source);
 ```
 
-tạo ra một danh sách độc lập **sau khi sao chép xong**, nhưng quá trình đọc source không mặc nhiên là một thao tác nguyên tử tại một thời điểm.
+produce an independent list **after copying completes**, but reading the source is not inherently an atomic operation at a single point in time.
 
-Bản copy có thể dùng ổn định sau đó, nhưng ý nghĩa nghiệp vụ của tập phần tử đã chép vẫn phụ thuộc quá trình quan sát nguồn. “Độc lập sau sao chép” và “chụp nguyên tử tại một thời điểm” là hai thuộc tính khác nhau.
+The copy can be used stably afterward, but the business meaning of the copied element set still depends on how the source was observed. "Independent after copying" and "atomically captured at a single point in time" are two different properties.
 
-### 8.2. size và lượt duyệt không phải cùng một phép đọc
+### 8.2. size and traversal are not the same read
 
-Không yêu cầu `size()` trước vòng lặp bằng đúng số phần tử vừa duyệt nếu vẫn có writer. Hai quan sát có thể diễn ra trên dữ liệu khác nhau.
+Do not require `size()` before a loop to equal the exact number of elements traversed if writers are still active. The two observations may occur on different data states.
 
-Tương tự, `equals`, `toArray`, `putAll`, `clear` hoặc một lượt forEach không được mặc định nguyên tử trên toàn bộ cấu trúc. Một bulk update có thể được reader nhìn thấy từng phần.
+Similarly, `equals`, `toArray`, `putAll`, `clear`, or a `forEach` pass must not be assumed atomic across the entire structure. A bulk update may be seen partially by a reader.
 
-### 8.3. synchronized riêng ở reader chưa phối hợp được writer
+### 8.3. synchronized only on the reader does not coordinate writers
 
-Một khối:
+A block like:
 
 ```java
-// Đoạn minh họa về yêu cầu phối hợp, không phải tự động khóa nội bộ map.
+// Illustrative snippet about coordination requirement, not automatic internal map locking.
 synchronized (gate) {
-    // Sao chép hoặc duyệt dữ liệu.
+    // Copy or traverse data.
 }
 ```
 
-chỉ tạo một vùng phối hợp nếu mọi writer liên quan cũng tuân thủ cùng gate hoặc một giao thức tương đương. ConcurrentSkipListMap không tự kiểm tra khóa gate do ứng dụng đặt.
+creates a coordinated region only if all related writers also obey the same gate or an equivalent protocol. ConcurrentSkipListMap does not automatically check an application-defined gate lock.
 
-Nếu writer vẫn tự do cập nhật ngoài gate, reader chỉ đang khóa một đối tượng mà writer không dùng; ảnh chụp chưa được bảo đảm.
+If writers are still free to update outside the gate, the reader is only locking an object that writers do not use; a snapshot is not guaranteed.
 
-## 9. Nếu nghiệp vụ cần một trạng thái toàn cục nhất quán
+## 9. When business logic requires a consistent global state
 
-Chọn theo yêu cầu thay vì ép iterator làm điều không thuộc hợp đồng:
+Choose according to requirements instead of forcing the iterator to do something outside its contract:
 
-| Nhu cầu | Cách suy nghĩ phù hợp |
+| Need | Appropriate mindset |
 | --- | --- |
-| Hiển thị trạng thái đang hoạt động | Thường có thể chấp nhận lượt duyệt nhất quán yếu nếu giao diện diễn đạt phù hợp |
-| Chờ tác vụ hoàn tất rồi kiểm tra kết quả | Dùng điểm phối hợp và duyệt sau khi không còn writer liên quan |
-| Báo cáo phải nhất quán tại một thời điểm | Thiết kế snapshot dưới giao thức đồng bộ/phiên bản phù hợp |
-| Dữ liệu chủ yếu đọc, cập nhật theo phiên bản | Có thể công bố một cấu trúc bất biến mới theo từng phiên bản |
-| Mỗi công việc phải được nhận bởi một worker | Dùng thao tác nhận/xóa/chuyển trạng thái, không chỉ iterator |
-| Theo dõi mọi thay đổi theo thứ tự thời gian | Cần cơ chế sự kiện/nhật ký thay đổi, không phải duyệt tập hiện tại |
+| Displaying live active status | A weakly consistent traversal is often acceptable if the UI expresses it appropriately |
+| Waiting for tasks to finish then checking results | Use a coordination point and traverse after relevant writers are gone |
+| Report must be consistent at a single point in time | Design a snapshot under an appropriate synchronization/versioning protocol |
+| Read-mostly data, updated by version | Can publish a new immutable structure per version |
+| Each task must be claimed by one worker | Use a claim/remove/state-transition operation, not just an iterator |
+| Tracking all changes in chronological order | Needs an event/change-log mechanism, not traversing the current set |
 
-Không có một lựa chọn chung cho mọi trường hợp. Tính nhất quán mạnh hơn có chi phí về khóa, sao chép, phiên bản hoặc phối hợp; cần chọn đúng mức mà nghiệp vụ yêu cầu.
+There is no one-size-fits-all choice. Stronger consistency carries costs in locking, copying, versioning, or coordination; choose the exact level business logic requires.
 
-Nếu dữ liệu chứa đối tượng mutable, còn phải kiểm soát trạng thái của chính đối tượng ấy. Chụp cấu trúc map không tự chụp nhất quán mọi trường bên trong các value dùng chung.
+If the data contains mutable objects, you must also control the state of those objects themselves. Capturing the map structure does not automatically capture consistent snapshots of internal fields in shared values.
 
-## 10. Kiểm thử đúng hợp đồng
+## 10. Testing according to the contract
 
-Một kiểm thử đồng thời tốt cần nói rõ thuộc tính đang kiểm chứng:
+A good concurrency test should state clearly the property it is verifying:
 
-1. **Điều khiển mốc thời gian:** dùng latch/barrier để cập nhật diễn ra ở giai đoạn dự định; không dựa vào sleep để đoán lịch chạy.
-2. **Chờ và thu lỗi:** Future.get hoặc cơ chế tương đương để biết tác vụ đã xong và nhận ngoại lệ từ luồng nền.
-3. **Kiểm tra thứ tự:** kết quả phải đi theo comparator trong phạm vi điều kiện thử đã thiết kế.
-4. **Không đóng đinh chi tiết không được bảo đảm:** tránh yêu cầu mọi khóa vừa thêm phải xuất hiện trong iterator cũ.
-5. **Tách kiểm tra cuối:** khi writer dừng, đối chiếu dữ liệu cuối với các cập nhật đã thực hiện.
-6. **Không suy từ một lần chạy:** “đã luôn thấy khóa mới trên máy này” không thay thế hợp đồng API.
+1. **Control timing milestones:** use latches/barriers so updates happen at the intended stage; do not rely on sleep to guess execution schedules.
+2. **Wait and collect errors:** Future.get or equivalent mechanism to know tasks finished and receive exceptions from background threads.
+3. **Check ordering:** results must follow the comparator within the designed test conditions.
+4. **Do not pin unguaranteed details:** avoid requiring every newly added key to appear in an old iterator.
+5. **Separate final verification:** once writers stop, reconcile final data against the updates performed.
+6. **Do not generalize from a single run:** "always saw the new key on this machine" does not replace the API contract.
 
-Nếu cần quan sát lịch chạy, có thể ghi observed trong một thí nghiệm riêng và xem nó như dữ liệu của lần chạy đó. Đừng chép một kết quả quan sát thành stdout được hứa cho mọi JDK.
+If you need to observe an execution schedule, you can log observed in a separate experiment and treat it as data from that run. Do not copy an observed result as guaranteed stdout for every JDK.
 
-## 11. Lỗi thường gặp và thực hành
+## 11. Common mistakes and practice
 
-| Lỗi | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Không có ConcurrentModificationException nên kết quả là snapshot | Phân biệt khả năng duyệt và tính nguyên tử toàn bộ |
-| Iterator phải thấy mọi thay đổi sau khi tạo | Chỉ dựa vào bảo đảm của nhất quán yếu |
-| Iterator phân việc cho nhiều consumer | Dùng thao tác nhận công việc phù hợp |
-| Gọi entry.setValue trên ConcurrentSkipListMap | Cập nhật qua map API |
-| Copy list rồi gọi đó là snapshot nguyên tử | Kiểm soát giai đoạn đọc nguồn nếu cần |
-| Dùng size trước để xác nhận số phần tử sẽ thấy | Quan sát có thể thuộc thời điểm khác |
-| Chỉ khóa reader bằng một gate riêng | Mọi bên ghi phải tham gia cùng giao thức |
-| Giá trị mutable tự được map bảo vệ | Thiết kế đồng thời riêng cho value |
-| Dùng sleep để bảo đảm thứ tự hai luồng | Dùng công cụ phối hợp rõ quan hệ trước/sau |
+| No ConcurrentModificationException means the result is a snapshot | Distinguish traversability from whole-structure atomicity |
+| Iterator must see all changes made after creation | Rely only on weak consistency guarantees |
+| Iterator distributes work across multiple consumers | Use an appropriate work-claiming operation |
+| Calling entry.setValue on ConcurrentSkipListMap | Update via map API |
+| Copying a list and calling it an atomic snapshot | Control the source-reading phase if needed |
+| Using size beforehand to confirm the number of elements to be seen | Observations may belong to different points in time |
+| Locking only the reader with a separate gate | All writers must participate in the same protocol |
+| Mutable values are automatically protected by the map | Design concurrency separately for values |
+| Using sleep to ensure order between two threads | Use coordination tools with clear happens-before relationships |
 
-Bài tập:
+Exercises:
 
-1. Chạy chương trình nhiều lần nhưng chỉ khẳng định các thuộc tính mà nó kiểm tra, không yêu cầu danh sách observed cố định.
-2. Trong một bản thí nghiệm, in observed và giải thích vì sao một kết quả cụ thể không tạo ra bảo đảm mới cho iterator.
-3. Bỏ writer và duyệt một set ổn định. Kết quả phải trùng toàn bộ dữ liệu hiện có theo thứ tự comparator.
-4. Tạo entry iterator của ConcurrentSkipListMap, thay value trong map, rồi so entry đã giữ với giá trị đọc mới. Xác minh setValue không được hỗ trợ.
-5. Thiết kế một báo cáo phải nhất quán giữa hai khóa. Nêu rõ cách phối hợp cả writer lẫn reader; đừng chỉ thêm synchronized ở phía đọc.
-6. Giải thích vì sao hai worker cùng for-each có thể xử lý cùng một công việc, rồi đề xuất một thao tác nhận việc có kết quả kiểm tra được.
+1. Run the program multiple times while only asserting the properties it checks, without requiring a fixed observed list.
+2. In an experimental copy, print observed and explain why a specific output does not establish a new guarantee for the iterator.
+3. Remove the writer and traverse a stable set. The result must match all existing data in comparator order.
+4. Create an entry iterator of ConcurrentSkipListMap, change the value in the map, then compare the retained entry with a fresh read. Verify setValue is unsupported.
+5. Design a report that must be consistent across two keys. Specify how both writers and readers coordinate; do not just add synchronized on the read side.
+6. Explain why two workers both running for-each can process the same task, then propose a claim operation with a verifiable outcome.
 
-Iterator nhất quán yếu giúp reader tiếp tục làm việc khi dữ liệu thay đổi. Muốn dùng kết quả đúng, cần xác định rõ đang cần một lượt quan sát linh hoạt, một ảnh chụp toàn cục hay quyền xử lý một phần tử; ba nhu cầu ấy cần các hợp đồng khác nhau.
+Weakly consistent iterators allow readers to keep working while data changes. To use the result correctly, you must clarify whether you need a flexible observation pass, a global snapshot, or exclusive processing rights for an element; those three needs require different contracts.

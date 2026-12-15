@@ -1,148 +1,148 @@
-# Đặt mức ngôn ngữ Java theo tính năng chính thức thực sự sử dụng
+# Setting the Java Language Level Based on the Official Features Actually Used
 
-## 1. Mục tiêu: mức Java tối thiểu phải phản ánh đúng code đang phát hành
+## 1. Goal: the minimum Java level must accurately reflect the released code
 
-Trong một dự án Java, dòng chữ “**học Java 14**”, tên JDK đang cài trên máy, mức `source` trong IDE và phiên bản JVM triển khai **không tự động là cùng một con số**. Muốn khẳng định một artifact tương thích với Java N, phải biết code **thực sự dùng cú pháp ngôn ngữ, API nền tảng, class files và dependencies nào**, trong đó cần đặc biệt phân biệt **tính năng đã chính thức (*final/permanent*)** với tính năng **preview** ở các bản Java cũ.
+In a Java project, the label “**learning Java 14**”, the JDK name installed on the machine, the `source` level in the IDE, and the deployment JVM version **are not automatically the same number**. To assert that an artifact is compatible with Java N, you must know which **language syntax, platform APIs, class files, and dependencies the code actually uses**, especially distinguishing **finalized (*final/permanent*) features** from **preview** features in older Java versions.
 
-Ví dụ điển hình:
+Typical examples:
 
-- `switch expression`, nhãn `case ... ->` và `yield` trở thành tính năng ngôn ngữ **chính thức từ Java 14**.
-- `text blocks` dùng dấu ba nháy kép `"""` chỉ chính thức từ **Java 15**; ở Java 14 chúng còn là preview.
-- `record` và pattern matching cho `instanceof` chính thức từ **Java 16**; Java 14 chỉ có bản preview.
-- `sealed class/interface` chính thức từ **Java 17**.
-- Pattern matching trong `switch` và record patterns chính thức từ **Java 21**.
-- `Stream.toList()` là **API thư viện xuất hiện từ Java 16**, không phải cú pháp ngôn ngữ. Một file chỉ dùng cú pháp Java 14 nhưng gọi API này vẫn **không chạy được trên Java 14** nếu API đó không tồn tại.
+- `switch expression`, `case ... ->` labels, and `yield` became **official language features starting in Java 14**.
+- `text blocks` using triple double quotes `"""` only became official in **Java 15**; in Java 14 they were still in preview.
+- `record` and pattern matching for `instanceof` became official in **Java 16**; Java 14 only had preview versions.
+- `sealed class/interface` became official in **Java 17**.
+- Pattern matching in `switch` and record patterns became official in **Java 21**.
+- `Stream.toList()` is a **library API introduced in Java 16**, not language syntax. A file that only uses Java 14 syntax yet calls this API still **cannot run on Java 14** because that API does not exist.
 
-**Nguyên tắc trọng tâm:** chọn **mức phát hành thấp nhất đáp ứng tất cả tính năng chính thức và API mà mã nguồn thực sự sử dụng**, đồng thời kiểm tra class files và dependencies trên runtime mục tiêu. Trong pipeline dùng JDK mới để biên dịch cho Java cũ, hãy ưu tiên `javac --release N` thay vì chỉ `-source N -target N`.
+**Core principle:** choose the **lowest release level that satisfies all official features and APIs that the source code actually uses**, and verify class files and dependencies on the target runtime. In pipelines using a newer JDK to compile for an older Java version, prefer `javac --release N` rather than only `-source N -target N`.
 
-Bài tập trung vào **những tính năng và công cụ hiện vẫn được hỗ trợ**. Các bản preview Java 14 chỉ được nhắc để **tránh chọn nhầm mức tương thích**; không khuyến khích mang cú pháp preview cũ làm nền tảng sản phẩm mới.
+This lesson focuses on **features and tools that are still currently supported**. Java 14 preview versions are only mentioned to **avoid choosing the wrong compatibility level**; using old preview syntax as the foundation for a new product is not recommended.
 
-## 2. Năm loại “phiên bản Java” cần tách riêng
+## 2. Five types of “Java version” to separate
 
-| Khái niệm | Ví dụ | Trả lời câu hỏi | Giới hạn |
+| Concept | Example | Question answered | Limitation |
 | --- | --- | --- | --- |
-| **JDK dùng để build** | `javac 24.0.2` | Compiler, công cụ và API compile-time hiện có trên máy là gì? | Không tự chứng minh artifact chạy được trên JVM cũ |
-| **Source/language level** | Java 14 | Cú pháp ngôn ngữ nào compiler chấp nhận? | Không đủ để giới hạn API dùng từ JDK mới |
-| **API release level** | Java 14 | Có được phép tham chiếu `java.*`/JDK API chỉ xuất hiện sau bản 14 không? | Không kiểm soát toàn bộ hành vi của external libraries |
-| **Bytecode/class-file target** | major version `58` | JVM có thể đọc định dạng class file không? | Bytecode đọc được chưa chắc các API/dependencies tồn tại |
-| **Runtime tối thiểu thực tế** | JVM 14/17/21 | Artifact cùng dependencies và cấu hình có chạy được trên runtime đích không? | Phải kiểm chứng bằng chạy test trên JVM tương ứng |
+| **Build JDK** | `javac 24.0.2` | What compiler, tools, and compile-time APIs are available on the machine? | Does not automatically prove the artifact runs on an older JVM |
+| **Source/language level** | Java 14 | What language syntax does the compiler accept? | Not sufficient to restrict APIs used from a newer JDK |
+| **API release level** | Java 14 | Is referencing `java.*`/JDK APIs introduced after release 14 allowed? | Does not control all behavior of external libraries |
+| **Bytecode/class-file target** | major version `58` | Can the JVM read the class file format? | Readable bytecode does not guarantee APIs/dependencies exist |
+| **Actual minimum runtime** | JVM 14/17/21 | Do the artifact, its dependencies, and configuration run on the target runtime? | Must be verified by running tests on the corresponding JVM |
 
-Thêm một tầng rất quan trọng: **phiên bản của dependency và framework**. Bạn có thể xuất một class file theo Java 14 nhưng phụ thuộc JAR chỉ hỗ trợ Java 17; JVM 14 vẫn không thể chạy ứng dụng đầy đủ.
+There is another very important layer: **dependency and framework versions**. You may emit a class file targeting Java 14 while depending on a JAR that only supports Java 17; JVM 14 still cannot run the full application.
 
-### 2.1. Công thức tư duy
+### 2.1. Mental formula
 
 ```text
-Phiên bản phát hành tối thiểu thực tế
-  >= phiên bản cú pháp CHÍNH THỨC mới nhất trong source
-  >=? (đánh giá độc lập) phiên bản API JDK mới nhất mà source dùng
-  >=? (đánh giá độc lập) phiên bản runtime tối thiểu của dependencies
-  >=? (đánh giá độc lập) yêu cầu VM/native/tooling của artifact
+Actual minimum release version
+  >= latest OFFICIAL syntax version in source
+  >=? (evaluated independently) latest JDK API version used by source
+  >=? (evaluated independently) minimum runtime version of dependencies
+  >=? (evaluated independently) VM/native/tooling requirements of the artifact
 
-Quyết định cuối cùng = mức tương thích nghiêm ngặt nhất
-                       trong toàn bộ chuỗi sản phẩm.
+Final decision = the strictest compatibility level
+                 across the entire product chain.
 ```
 
-Hai dấu `>=?` nhắc rằng đây là **các điều kiện riêng** chứ không phải phép so sánh số học tự động. Một ứng dụng có thể không dùng cú pháp mới nhưng vẫn yêu cầu JDK 21 do API hoặc thư viện; ngược lại code dùng cú pháp Java 14 có thể chạy trên các JDK mới hơn mà không cần preview.
+The two `>=?` operators remind us that these are **separate conditions**, not automatic arithmetic comparisons. An application may use no new syntax and still require JDK 21 because of an API or library; conversely, code using Java 14 syntax can run on newer JDKs without needing preview.
 
-### 2.2. “Dùng JDK 24 để build” không đồng nghĩa “ngôn ngữ Java 24”
+### 2.2. “Building with JDK 24” does not mean “Java 24 language”
 
-Compiler JDK mới có thể biên dịch cho mức cũ bằng `--release`, miễn release đó còn nằm trong danh sách được compiler hỗ trợ. Ví dụ thực tế đã xác minh:
+A newer JDK compiler can compile for an older level using `--release`, as long as that release is still in the list supported by the compiler. Verified practical example:
 
 ```bash
 javac --release 14 -d out14 Switch14Demo.java
 ```
 
-Dù lệnh `javac` được thực thi trên **JDK 24.0.2**, compiler áp dụng **ngữ pháp, API và class-file target Java 14** cho file nguồn. Nếu mã nguồn dùng tính năng chỉ chính thức từ Java 16, bước build này thất bại, thay vì tự động “hạ cấp” tính năng.
+Even though the `javac` command is executed on **JDK 24.0.2**, the compiler applies **Java 14 grammar, APIs, and class-file target** to the source file. If the source code uses a feature that only became official in Java 16, this build step fails instead of automatically “downgrading” the feature.
 
-## 3. Bảng các tính năng ngôn ngữ chính thức cần dùng để chọn mức
+## 3. Table of official language features for choosing the level
 
-| Tính năng | Trạng thái tại Java 14 | **Phiên bản chính thức tối thiểu** | Có cần `--enable-preview` khi dùng ở mức chính thức? |
+| Feature | Status at Java 14 | **Minimum official version** | Is `--enable-preview` needed when used at the official level? |
 | --- | --- | --- | --- |
-| Local variable type inference `var` | Đã chính thức | Java **10** | Không |
-| Dùng `var` cho lambda parameters | Đã chính thức | Java **11** | Không |
-| `switch expression`, `case ->`, `yield` | **Chính thức** | Java **14** — JEP 361 | Không |
-| Text blocks `"""..."""` | **Preview lần hai** | Java **15** — JEP 378 | Không từ 15 trở đi |
-| Record classes `record Point(...)` | **Preview lần đầu** | Java **16** — JEP 395 | Không từ 16 trở đi |
-| Pattern matching cho `instanceof` | **Preview lần đầu** | Java **16** — JEP 394 | Không từ 16 trở đi |
-| Sealed classes/interfaces | Chưa chính thức | Java **17** — JEP 409 | Không từ 17 trở đi |
-| Record patterns | Chưa chính thức | Java **21** — JEP 440 | Không từ 21 trở đi |
-| Pattern matching cho `switch` | Chưa chính thức | Java **21** — JEP 441 | Không từ 21 trở đi |
-| Unnamed variables/patterns `_` | Chưa chính thức | Java **22** — JEP 456 | Không từ 22 trở đi |
+| Local variable type inference `var` | Already official | Java **10** | No |
+| Using `var` for lambda parameters | Already official | Java **11** | No |
+| `switch expression`, `case ->`, `yield` | **Official** | Java **14** — JEP 361 | No |
+| Text blocks `"""..."""` | **Second preview** | Java **15** — JEP 378 | No from 15 onward |
+| Record classes `record Point(...)` | **First preview** | Java **16** — JEP 395 | No from 16 onward |
+| Pattern matching for `instanceof` | **First preview** | Java **16** — JEP 394 | No from 16 onward |
+| Sealed classes/interfaces | Not yet official | Java **17** — JEP 409 | No from 17 onward |
+| Record patterns | Not yet official | Java **21** — JEP 440 | No from 21 onward |
+| Pattern matching for `switch` | Not yet official | Java **21** — JEP 441 | No from 21 onward |
+| Unnamed variables/patterns `_` | Not yet official | Java **22** — JEP 456 | No from 22 onward |
 
-Thông tin dựa vào bảng **Java Language Changes Summary** của Oracle Java SE 26 và các JEP của từng tính năng. Nếu Java đang dùng không có tính năng bạn cần ở dạng chính thức, có hai cách rõ ràng:
+This information is based on Oracle Java SE 26's **Java Language Changes Summary** table and each feature's JEP. If the Java version you are using does not include the feature you need in official form, there are two clear paths:
 
-1. **Giữ baseline cũ, viết code bằng cú pháp/API có sẵn.**
-2. **Nâng baseline** lên bản Java đầu tiên mà tính năng được chính thức hóa (hoặc bản cao hơn do chính sách sản phẩm).
+1. **Keep the old baseline and write code using available syntax/APIs.**
+2. **Raise the baseline** to the first Java version where the feature was finalized (or a higher version due to product policy).
 
-**Không dùng “tính năng đã preview từ Java 14” như cách tuyên bố rằng code chính thức tương thích Java 14**. Một tính năng có thể được chỉnh sửa trong thời gian preview trước khi thành final; artifacts preview còn gắn với phiên bản JVM cụ thể.
+**Do not use “the feature was previewed in Java 14” as a way to claim that production code is Java 14 compatible.** A feature may be modified during preview before becoming final; preview artifacts are also tied to a specific JVM version.
 
-### 3.1. Tính năng ngôn ngữ khác API thư viện và công cụ
+### 3.1. Language features differ from library APIs and tools
 
-| Thứ được dùng | Thuộc nhóm | Mức cần chú ý |
+| Item used | Category | Level to watch |
 | --- | --- | --- |
-| `case 1 -> "one"` | Cú pháp `switch` | Chính thức Java 14 |
-| `record User(String name) {}` | Cú pháp khai báo class | Chính thức Java 16 |
-| `"hello".strip()` | Phương thức thư viện `String` | API từ Java 11 |
-| `Stream.of(1, 2).toList()` | Phương thức thư viện `Stream` | API từ Java 16 |
-| `Thread.ofVirtual()` | API virtual thread builder | Java 21 |
-| `jpackage` | Công cụ đóng gói | Được đưa vào JDK 14 dạng incubating; production-ready từ JDK 16 |
-| `--release 14` | Option của `javac` | Giới hạn cú pháp + API JDK + bytecode |
+| `case 1 -> "one"` | `switch` syntax | Official Java 14 |
+| `record User(String name) {}` | Class declaration syntax | Official Java 16 |
+| `"hello".strip()` | `String` library method | API from Java 11 |
+| `Stream.of(1, 2).toList()` | `Stream` library method | API from Java 16 |
+| `Thread.ofVirtual()` | Virtual thread builder API | Java 21 |
+| `jpackage` | Packaging tool | Introduced in JDK 14 as incubating; production-ready from JDK 16 |
+| `--release 14` | `javac` option | Constrains syntax + JDK APIs + bytecode |
 
-Việc một phần **công cụ** như `jpackage` xuất hiện ở bản Java nào **không có nghĩa** source code chương trình tự động có language level bằng bản đó. Quy tắc chọn release phải áp dụng cho **mã thực tế, API và runtime sản phẩm**, không chỉ tên bài học hoặc tên JEP.
+The fact that a **tool** such as `jpackage` appeared in a given Java version **does not mean** the program's source code automatically has that language level. The release-selection rule must be applied to **actual code, APIs, and product runtime**, not just lesson names or JEP numbers.
 
-## 4. API đúng nhất để đặt mức tương thích: `javac --release N`
+## 4. The most accurate way to set compatibility level: `javac --release N`
 
-Khi build trên JDK hỗ trợ mục tiêu, dùng:
+When building on a JDK that supports the target, use:
 
 ```bash
 javac --release 14 -d out14 Switch14Demo.java
 ```
 
-`--release 14` yêu cầu compiler đồng thời:
+`--release 14` instructs the compiler to simultaneously:
 
-1. Dùng **quy tắc ngôn ngữ** của Java 14.
-2. Tạo **class files** cho Java 14.
-3. Biên dịch đối chiếu với **Java SE và JDK API được cung cấp trong Java 14** theo định nghĩa công cụ.
+1. Use the **language rules** of Java 14.
+2. Generate **class files** for Java 14.
+3. Compile against the **Java SE and JDK APIs provided in Java 14** as defined by the tool.
 
-Ví dụ code gọi `Stream.toList()` phải bị compiler từ chối khi `--release 14`, vì phương thức ấy xuất hiện sau Java 14. **Đó là điểm quan trọng làm `--release` khác với việc chỉ đặt `-source` và `-target`.**
+For example, code calling `Stream.toList()` must be rejected by the compiler with `--release 14`, because that method appeared after Java 14. **That is the key difference that distinguishes `--release` from merely setting `-source` and `-target`.**
 
-### 4.1. `--release` và `-source/-target` không tương đương
+### 4.1. `--release` and `-source/-target` are not equivalent
 
-| Cách đặt compiler | Kiểm tra cú pháp cũ? | Đặt bytecode target? | Ràng buộc JDK APIs phiên bản cũ? | Khuyến nghị |
+| Compiler setting | Checks old syntax? | Sets bytecode target? | Constrains old JDK APIs? | Recommendation |
 | --- | --- | --- | --- | --- |
-| `javac --release 14` | Có | Có | **Có** | **Ưu tiên** |
-| `javac -source 14 -target 14` | Có | Có | **Không tự bảo đảm**; có thể tham chiếu API JDK build mới | Tránh làm lựa chọn duy nhất |
-| `javac` không option | Theo JDK đang chạy | Theo JDK đang chạy | Theo JDK đang chạy | Không đủ nếu sản phẩm đòi runtime cũ |
-| IDE chọn “Language level 14” nhưng build pipeline không khóa release | Phụ thuộc IDE/build | Phụ thuộc build | Có thể khác giữa IDE và CI | Đồng bộ cấu hình tại build |
+| `javac --release 14` | Yes | Yes | **Yes** | **Preferred** |
+| `javac -source 14 -target 14` | Yes | Yes | **Not guaranteed automatically**; can reference newer build JDK APIs | Avoid as the sole choice |
+| `javac` without options | Matches running JDK | Matches running JDK | Matches running JDK | Insufficient if product requires an older runtime |
+| IDE selects “Language level 14” but build pipeline does not lock release | Depends on IDE/build | Depends on build | May differ between IDE and CI | Synchronize configuration in the build |
 
-Oracle `javac` và Gradle đều khuyến nghị `--release` cho strict cross-compilation khi có thể. Không thể kết hợp `--release` cùng `-source` hoặc `-target` trong một lời gọi `javac`.
+Both Oracle `javac` and Gradle recommend `--release` for strict cross-compilation when available. You cannot combine `--release` with `-source` or `-target` in a single `javac` invocation.
 
-**Điều kiện áp dụng:** compiler chỉ hỗ trợ **một số phiên bản cũ nhất định**, không nhất thiết mọi release từng tồn tại. Kiểm tra:
+**Applicability condition:** the compiler only supports **a specific set of older versions**, not necessarily every release that ever existed. Check:
 
 ```bash
 javac -version
 javac --help
 ```
 
-Nếu JDK dùng để build không hỗ trợ target đã chọn, chọn toolchain JDK phù hợp; không tự thêm các flag không tương thích để ép compiler nhận một release không được hỗ trợ.
+If the build JDK does not support the chosen target, choose an appropriate JDK toolchain; do not add incompatible flags to force the compiler to accept an unsupported release.
 
-### 4.2. Những gì `--release` không bảo đảm
+### 4.2. What `--release` does not guarantee
 
-`--release` kiểm soát **cú pháp, bytecode và Java SE/JDK APIs** của compiler; nó **không**:
+`--release` controls the compiler's **syntax, bytecode, and Java SE/JDK APIs**; it does **not**:
 
-- Đảm bảo mọi dependency bên thứ ba được biên dịch cho Java 14.
-- Tạo JVM 14 hoặc tự chạy test trên Java 14.
-- Đảm bảo native library, JNI, OS, kiến trúc CPU và cấu hình container tương thích.
-- Ngăn ứng dụng dùng reflection, dynamic class loading hoặc service provider truy cập một API chỉ có ở bản mới khi chạy.
-- Đảm bảo semantic behavior của thư viện ngoài giống nhau trên mọi JDK.
-- Biến feature preview cũ thành tính năng chính thức.
-- Tự cấu hình test runtime, packaging runtime hoặc JDK trong production.
+- Guarantee that every third-party dependency is compiled for Java 14.
+- Create a JVM 14 or automatically run tests on Java 14.
+- Guarantee compatibility with native libraries, JNI, OS, CPU architecture, or container configuration.
+- Prevent the application from using reflection, dynamic class loading, or service providers to access a newer-only API at runtime.
+- Guarantee identical semantic behavior of external libraries across all JDKs.
+- Turn an old preview feature into an official feature.
+- Automatically configure the test runtime, packaging runtime, or production JDK.
 
-Vì vậy **đã biên dịch bằng `--release 14`** là điều kiện **cần**, nhưng chưa **đủ** để tuyên bố cả sản phẩm tương thích JVM 14.
+Therefore, **compiling with `--release 14`** is a **necessary** condition, not a **sufficient** one to declare the entire product compatible with JVM 14.
 
-## 5. Ví dụ hoàn chỉnh: `switch expression` chỉ dùng tính năng chính thức từ Java 14
+## 5. Complete example: `switch expression` using only features official from Java 14
 
-Lưu thành **`Switch14Demo.java`**:
+Save as **`Switch14Demo.java`**:
 
 ```java
 public class Switch14Demo {
@@ -165,45 +165,45 @@ public class Switch14Demo {
 }
 ```
 
-### 5.1. Vì sao code này phù hợp Java 14?
+### 5.1. Why does this code fit Java 14?
 
-- `switch` dùng như một **biểu thức** trả `String`.
-- Nhãn `case 0 ->`, `case 1, 2 ->` và `yield` là cú pháp đã trở thành **permanent** ở Java 14.
-- Các kiểu `String`, `int` và `System.out.println` không cần API mới sau Java 14.
-- Không sử dụng records, text blocks, pattern matching, sealed types hoặc preview.
+- `switch` is used as an **expression** returning a `String`.
+- `case 0 ->`, `case 1, 2 ->` labels and `yield` are syntax that became **permanent** in Java 14.
+- `String`, `int`, and `System.out.println` require no APIs newer than Java 14.
+- It does not use records, text blocks, pattern matching, sealed types, or preview features.
 
-### 5.2. Biên dịch và chạy
+### 5.2. Compile and run
 
 ```bash
 javac --release 14 -d out14 Switch14Demo.java
 java -cp out14 Switch14Demo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 switch14=zero,small,other
 ```
 
-Bản demo đã được biên dịch trên **OpenJDK 24.0.2** với `--release 14` và chạy trên **JVM 24.0.2**. Điều này chứng minh compiler chấp nhận **đặc tả Java 14** và class chạy được trên JDK mới; **chưa phải phép thử trực tiếp trên JVM 14**, vì môi trường kiểm thử không chạy JVM 14.
+This demo was compiled on **OpenJDK 24.0.2** with `--release 14` and run on **JVM 24.0.2**. This proves the compiler accepts the **Java 14 specification** and the class runs on the newer JDK; **it is not a direct test on JVM 14**, because the test environment was not running JVM 14.
 
-### 5.3. Kiểm tra bytecode major version
+### 5.3. Checking bytecode major version
 
 ```bash
 javap -verbose -classpath out14 Switch14Demo
 ```
 
-Trong output của `javap` có dòng:
+In `javap` output there is the line:
 
 ```text
 major version: 58
 ```
 
-Java 14 sử dụng class-file **major version 58**. Có thể kiểm tra nhanh bằng `javap -verbose` nhưng **class-file version phù hợp chưa bảo đảm link/runtime APIs và dependencies tương thích**. Nếu dự án bắt buộc hỗ trợ Java 14, phải chạy test suite trên Java 14 thật theo ma trận tương thích.
+Java 14 uses class-file **major version 58**. You can inspect this quickly with `javap -verbose`, but **a matching class-file version does not guarantee compatible link/runtime APIs and dependencies**. If a project must support Java 14, the test suite must be run on a real Java 14 according to the compatibility matrix.
 
-## 6. Text blocks: được preview ở Java 14 nhưng chính thức từ Java 15
+## 6. Text blocks: previewed in Java 14 but official from Java 15
 
-Lưu file **`TextBlock15Demo.java`**:
+Save the file **`TextBlock15Demo.java`**:
 
 ```java
 public class TextBlock15Demo {
@@ -217,41 +217,41 @@ public class TextBlock15Demo {
 }
 ```
 
-### 6.1. Kiểm tra mức thấp hơn
+### 6.1. Checking a lower level
 
 ```bash
 javac --release 14 TextBlock15Demo.java
 ```
 
-**Kết quả mong đợi và đã xác minh:** exit code khác 0, compiler JDK 24 báo:
+**Expected and verified result:** non-zero exit code; the JDK 24 compiler reports:
 
 ```text
 error: text blocks are not supported in -source 14
   (use -source 15 or higher to enable text blocks)
 ```
 
-Đây là bằng chứng rằng **chọn mức ngôn ngữ chính thức Java 14 không được phép dùng text block syntax**. Dù Java 14 từng có text blocks dưới dạng preview, một chương trình stable Java 14 không nên dựa vào bản preview lịch sử.
+This is proof that **choosing the official Java 14 language level does not allow text block syntax**. Although Java 14 had text blocks in preview, a stable Java 14 program must not rely on a historical preview version.
 
-### 6.2. Biên dịch ở mức chính thức đầu tiên
+### 6.2. Compiling at the first official level
 
 ```bash
 javac --release 15 -d out15 TextBlock15Demo.java
 java -cp out15 TextBlock15Demo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 text15=hello|world|
 ```
 
-Bytecode có `major version: 59`. Mốc Java 15 là kết quả chính thức của **JEP 378**.
+The bytecode has `major version: 59`. The Java 15 milestone is the official outcome of **JEP 378**.
 
-**Điểm cần nhớ:** nếu bài học hoặc sản phẩm dùng text blocks thì **chọn tối thiểu Java 15** cho tính năng chính thức đó, ngay cả khi các câu lệnh còn lại chỉ cần Java 14. Không chọn Java 14 rồi tự động thêm `--enable-preview` như giải pháp release mặc định.
+**Key takeaway:** if a lesson or product uses text blocks, **choose at least Java 15** for that official feature, even if the remaining statements only need Java 14. Do not choose Java 14 and automatically add `--enable-preview` as a default release solution.
 
-## 7. Record classes: chính thức từ Java 16
+## 7. Record classes: official from Java 16
 
-Lưu thành **`Record16Demo.java`**:
+Save as **`Record16Demo.java`**:
 
 ```java
 public class Record16Demo {
@@ -263,41 +263,41 @@ public class Record16Demo {
 }
 ```
 
-### 7.1. Mức 14 bị từ chối
+### 7.1. Rejected at level 14
 
 ```bash
 javac --release 14 Record16Demo.java
 ```
 
-JDK 24 đã báo đúng loại lỗi:
+JDK 24 reported the expected error:
 
 ```text
 error: records are not supported in -source 14
   (use -source 16 or higher to enable records)
 ```
 
-### 7.2. Mức 16 thành công
+### 7.2. Succeeds at level 16
 
 ```bash
 javac --release 16 -d out16 Record16Demo.java
 java -cp out16 Record16Demo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 record16=Point[x=3, y=4]
 ```
 
-Class file của Java 16 có **major version 60**. Record được đề xuất preview ở Java 14/15 nhưng **chính thức từ Java 16 (JEP 395)**. Việc tạo một `record` trong source mới phải được tính vào **mức ngôn ngữ tối thiểu 16**, bất kể nội dung chỉ có hai trường `int`.
+Java 16 class files have **major version 60**. Records were proposed as preview in Java 14/15 but became **official in Java 16 (JEP 395)**. Creating a `record` in new source code must count toward a **minimum language level of 16**, regardless of having only two `int` fields.
 
-### 7.3. Record còn liên quan tới API
+### 7.3. Records also involve APIs
 
-Ngoài cú pháp `record`, Java 16 còn cung cấp reflection features để nhận diện record và contract record class. Không đánh giá khả năng tương thích chỉ dựa trên việc compiler hiểu cú pháp; code reflection, serialization libraries và version compatibility của các dependencies cũng cần được thử trên JVM mục tiêu.
+In addition to `record` syntax, Java 16 provides reflection features to identify records and the record class contract. Do not evaluate compatibility based solely on whether the compiler understands the syntax; reflection code, serialization libraries, and dependency version compatibility also need to be tested on the target JVM.
 
-## 8. Pattern matching cho `instanceof`: chính thức từ Java 16
+## 8. Pattern matching for `instanceof`: official from Java 16
 
-Lưu thành **`Pattern16Demo.java`**:
+Save as **`Pattern16Demo.java`**:
 
 ```java
 public class Pattern16Demo {
@@ -311,33 +311,33 @@ public class Pattern16Demo {
 }
 ```
 
-Lệnh:
+The command:
 
 ```bash
 javac --release 14 Pattern16Demo.java
 ```
 
-bị từ chối trên JDK 24 với thông điệp:
+is rejected on JDK 24 with the message:
 
 ```text
 error: pattern matching in instanceof is not supported in -source 14
   (use -source 16 or higher to enable pattern matching in instanceof)
 ```
 
-Lệnh chính thức:
+The official command:
 
 ```bash
 javac --release 16 -d out16 Pattern16Demo.java
 java -cp out16 Pattern16Demo
 ```
 
-cho output:
+produces the output:
 
 ```text
 pattern16=length=4
 ```
 
-**Cẩn thận phân biệt:**
+**Distinguish carefully:**
 
 ```java
 if (value instanceof String) {
@@ -346,11 +346,11 @@ if (value instanceof String) {
 }
 ```
 
-Kiểu `instanceof` + ép kiểu truyền thống tồn tại từ trước Java 14. Cú pháp **`instanceof String text`** gắn pattern variable là tính năng khác, chỉ trở thành chính thức từ Java 16. Không gán mức ngôn ngữ dựa trên một từ khóa quen thuộc; hãy xem **cấu trúc cú pháp thực tế**.
+Traditional `instanceof` + casting existed before Java 14. The **`instanceof String text`** syntax binding a pattern variable is a different feature that only became official in Java 16. Do not assign a language level based on a familiar keyword; inspect the **actual syntactic construct**.
 
-## 9. Sealed classes: chính thức từ Java 17
+## 9. Sealed classes: official from Java 17
 
-Lưu file **`Sealed17Demo.java`**:
+Save the file **`Sealed17Demo.java`**:
 
 ```java
 sealed interface Shape permits Circle {}
@@ -366,29 +366,29 @@ public class Sealed17Demo {
 }
 ```
 
-Ví dụ kết hợp:
+The example combines:
 
-- `sealed interface`, `permits`: **chính thức từ Java 17**.
-- `record`: chính thức từ Java 16.
+- `sealed interface`, `permits`: **official from Java 17**.
+- `record`: official from Java 16.
 
-Mốc tổng hợp phải là **max(17, 16) = 17**.
+The combined milestone must be **max(17, 16) = 17**.
 
 ```bash
 javac --release 17 -d out17 Sealed17Demo.java
 java -cp out17 Sealed17Demo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 sealed17=Circle
 ```
 
-`javap -verbose` cho class-file **major version 61**. Với `--release 14`, compiler báo sealed classes không được hỗ trợ ở source 14. Không cố dùng chế độ preview của Java 15/16 như một cơ chế ổn định tương đương với Java 17.
+`javap -verbose` reports class-file **major version 61**. With `--release 14`, the compiler reports that sealed classes are not supported in source 14. Do not attempt to treat the Java 15/16 preview mode as a stable mechanism equivalent to Java 17.
 
-## 10. Trường hợp tinh vi: cú pháp Java 14 nhưng API cần Java 16
+## 10. Subtle case: Java 14 syntax, but API requires Java 16
 
-Lưu thành **`Api16Demo.java`**:
+Save as **`Api16Demo.java`**:
 
 ```java
 import java.util.stream.Stream;
@@ -401,50 +401,50 @@ public class Api16Demo {
 }
 ```
 
-Mã này không có `record`, text block, sealed class hay cú pháp mới. Tuy nhiên:
+This code contains no `record`, text block, sealed class, or new syntax. However:
 
-- `Stream.of(...)` xuất hiện từ Java 8.
-- `Stream.toList()` là **method của API `Stream` mới có từ Java 16**.
-- Do đó **mức cú pháp cũ không đủ**: runtime tối thiểu cho API này là **Java 16**.
+- `Stream.of(...)` appeared in Java 8.
+- `Stream.toList()` is a **`Stream` API method added in Java 16**.
+- Therefore, **the older syntax level is not enough**: the minimum runtime for this API is **Java 16**.
 
-### 10.1. Kiểm tra đúng bằng `--release 14`
+### 10.1. Checking properly with `--release 14`
 
 ```bash
 javac --release 14 Api16Demo.java
 ```
 
-Compiler JDK 24 từ chối với lỗi tương ứng:
+The JDK 24 compiler rejects it with the corresponding error:
 
 ```text
 error: cannot find symbol
 ```
 
-Nguyên nhân là `Stream.toList()` **không có trong API Java 14**, không phải vì dấu chấm hoặc cú pháp Java của method invocation không hợp lệ.
+The cause is that `Stream.toList()` **does not exist in the Java 14 API**, not that the dot or Java method invocation syntax is invalid.
 
-### 10.2. Biên dịch ở mức Java 16
+### 10.2. Compiling at Java 16 level
 
 ```bash
 javac --release 16 -d out16 Api16Demo.java
 java -cp out16 Api16Demo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 api16=[A, B]
 ```
 
-Đây là bài học quan trọng nhất khi dự án dùng Java mới để build: **ngay cả khi không dùng một cú pháp mới, API JDK mới cũng có thể đẩy runtime tối thiểu lên**.
+This is the most important lesson when a project uses a newer Java to build: **even without using any new syntax, a newer JDK API can still push the minimum runtime upward**.
 
-## 11. Cạm bẫy: `-source 14 -target 14` có thể biên dịch code không chạy được trên Java 14
+## 11. Pitfall: `-source 14 -target 14` can compile code that cannot run on Java 14
 
-Vẫn dùng `Api16Demo.java` như trên, nhưng thử:
+Still using `Api16Demo.java` above, try:
 
 ```bash
 javac -source 14 -target 14 -d out-unsafe Api16Demo.java
 ```
 
-**Trên JDK 24.0.2 đã kiểm chứng: exit code = 0**, dù code gọi `Stream.toList()` chỉ có từ Java 16. Compiler cảnh báo rằng system modules location chưa được cấu hình tương thích:
+**Verified on JDK 24.0.2: exit code = 0**, even though the code calls `Stream.toList()`, which only exists from Java 16. The compiler warns that the system modules location has not been configured compatibly:
 
 ```text
 warning: [options] location of system modules is not set in conjunction with -source 14
@@ -452,85 +452,85 @@ warning: [options] location of system modules is not set in conjunction with -so
     --release 14 is recommended instead of -source 14 -target 14 because it sets the location of system modules automatically
 ```
 
-Xem bytecode:
+Inspect the bytecode:
 
 ```bash
 javap -verbose -classpath out-unsafe Api16Demo
 ```
 
-thấy:
+shows:
 
 ```text
 major version: 58
 ```
 
-**Tại sao đây là bug nguy hiểm?** Class file mang số phiên bản **Java 14** (58) nhưng chứa lời gọi tới một method **không tồn tại trong JDK 14**. Khi chạy trên JVM 14, việc resolve lời gọi có thể dẫn đến **`NoSuchMethodError`**; class-file version một mình **không đủ** để bảo đảm runtime API compatibility.
+**Why is this a dangerous bug?** The class file carries the **Java 14** version number (58) yet contains a call to a method **that does not exist in JDK 14**. When executed on JVM 14, resolving the call can lead to **`NoSuchMethodError`**; the class-file version alone **is not enough** to guarantee runtime API compatibility.
 
-**Không được dùng một build thành công trên JDK 24 với `-source 14 -target 14` làm bằng chứng hỗ trợ Java 14.** Cách nên dùng:
+**Do not use a successful build on JDK 24 with `-source 14 -target 14` as proof of Java 14 support.** What you should use:
 
 ```bash
 javac --release 14 Api16Demo.java
 ```
 
-Nó từ chối đúng từ bước build, trước khi giao artifact cho người dùng. Đây cũng là lý do Maven và Gradle hiện hành khuyến nghị cấu hình **`release`**.
+It rejects the code right at the build step, before delivering the artifact to users. This is also why modern Maven and Gradle recommend configuring **`release`**.
 
-### 11.1. Một tình huống khác: dependencies có class-file major cao hơn
+### 11.1. Another scenario: dependencies with a higher class-file major version
 
-Giả sử application chính biên dịch thành class-file **58**, nhưng một thư viện phụ thuộc được phát hành với class-file **61** (Java 17). JVM 14 vẫn không thể nạp các class Java 17 mà application cần, có thể báo **`UnsupportedClassVersionError`**.
+Suppose the main application compiles to class-file **58**, but a dependency library is published with class-file **61** (Java 17). JVM 14 still cannot load the Java 17 classes required by the application and may report **`UnsupportedClassVersionError`**.
 
-`--release 14` **không tự kiểm định toàn bộ dependency graph** có hỗ trợ JVM 14 hay không. Dùng dependency audit, kiểm tra bytecode của JAR và **chạy test trên JVM 14 thật** nếu runtime 14 là cam kết.
+`--release 14` **does not automatically verify whether the entire dependency graph** supports JVM 14. Use dependency audits, inspect JAR bytecode, and **run tests on a real JVM 14** if runtime 14 is a commitment.
 
-## 12. Hiểu preview đúng để không đưa mức Java sai vào sản phẩm
+## 12. Understanding preview properly so you do not ship the wrong Java level to production
 
-### 12.1. Preview không phải permanent feature
+### 12.1. Preview is not a permanent feature
 
-Java sử dụng cơ chế **preview** cho những ngôn ngữ/VM features có thiết kế đủ hoàn chỉnh để thử nhưng **chưa trở thành permanent**. Tính năng có thể thay đổi, lặp preview nhiều lần, được hoàn thiện hoặc bị rút lại.
+Java uses the **preview** mechanism for language/VM features whose design is complete enough to try out but **have not yet become permanent**. A feature can change, repeat preview multiple times, be finalized, or be withdrawn.
 
-Ở **Java 14**:
+In **Java 14**:
 
-- `switch expressions` đã **final**: dùng trong build `--release 14` bình thường.
-- `records` vẫn **preview**: chỉ **final ở Java 16**.
-- `pattern matching instanceof` vẫn **preview**: chỉ **final ở Java 16**.
-- `text blocks` vẫn **preview**: chỉ **final ở Java 15**.
+- `switch expressions` are already **final**: use normally in `--release 14` builds.
+- `records` are still **preview**: only **final in Java 16**.
+- `pattern matching instanceof` is still **preview**: only **final in Java 16**.
+- `text blocks` are still **preview**: only **final in Java 15**.
 
-Vì vậy lựa chọn “dùng Java 14 để chạy code record” bằng một thử nghiệm preview cũ **không tương đương** lựa chọn “dùng cú pháp record đã được chuẩn hóa từ Java 16”.
+Therefore, choosing “use Java 14 to run record code” via an old preview experiment is **not equivalent** to choosing “use record syntax standardized from Java 16”.
 
-### 12.2. `--enable-preview` là ràng buộc theo đúng JDK release
+### 12.2. `--enable-preview` is bound to the exact JDK release
 
-Đối với một tính năng **preview của JDK phiên bản n**, biên dịch thử nghiệm bằng **compiler JDK n** với:
+For a **preview feature of JDK version n**, compile experimentally with **JDK n compiler** using:
 
 ```text
 javac --enable-preview --release n ...
 java --enable-preview ...
 ```
 
-Đây là **mẫu lệnh ký hiệu**, trong đó `n` phải được thay bằng **số release của JDK đang dùng**, không phải chữ `n` literal hay wildcard. Khi biên dịch preview, runtime tương ứng cũng phải bật preview và dùng release thích hợp.
+This is a **symbolic command template**, where `n` must be replaced by the **release number of the JDK in use**, not the literal letter `n` or a wildcard. When compiling preview code, the corresponding runtime must also enable preview and use the appropriate release.
 
-Chẳng hạn: không dùng **compiler JDK 24** để mở preview lịch sử của **Java 14**. Thử nghiệm:
+For instance, do not use the **JDK 24 compiler** to enable a historical preview from **Java 14**. Experiment:
 
 ```bash
 javac --release 14 --enable-preview Switch14Demo.java
 ```
 
-**JDK 24 đã từ chối**:
+**JDK 24 rejected it**:
 
 ```text
 error: invalid source release 14 with --enable-preview
 ```
 
-Không phải switch expression cần preview — thực tế nó **đã final từ 14**. Lỗi đến từ việc `--enable-preview` **không thể bật preview của một Java release lịch sử** bằng compiler khác phiên bản.
+Not because switch expressions need preview—in fact they **became final in 14**. The error comes from `--enable-preview` **not being able to enable a preview of a historical Java release** with a compiler of a different version.
 
-### 12.3. Class-file preview bị ràng buộc chặt với release
+### 12.3. Preview class files are strictly tied to the release
 
-Theo JVM Specification, class file phụ thuộc preview thường được đánh dấu với **minor version 65535** và major version của release phát hành preview. Những class files này **không được nạp trên JDK release khác** dù JDK mới cũng có `--enable-preview`. Vì vậy preview không phải nền tảng đáng tin để tuyên bố “biên dịch một lần, chạy qua các phiên bản Java”.
+According to the JVM Specification, class files depending on preview features are normally marked with **minor version 65535** and the major version of the release that shipped the preview. These class files **cannot be loaded on a different JDK release** even if the newer JDK also has `--enable-preview`. Therefore, preview is not a reliable foundation to claim “compile once, run across Java versions”.
 
-**Quy trình production:** chỉ dùng các tính năng đã chính thức tại baseline cam kết; nếu đang thử nghiệm preview mới, tạo môi trường test/nhánh cấu hình tách biệt, chấp nhận tính thay đổi và không gọi đó là bản build tương thích ngược.
+**Production workflow:** only use features that are already official at the committed baseline; if experimenting with a new preview, create a separate test environment/configuration branch, accept volatility, and do not call it a backward-compatible build.
 
-### 12.4. Không áp quy tắc preview cho mọi JEP
+### 12.4. Do not apply preview rules to every JEP
 
-JEP có thể mô tả công cụ, thư viện, GC, API incubation hay cơ chế runtime chứ không phải cú pháp Java. Ví dụ `jpackage` xuất hiện dạng incubating ở JDK 14 nhưng thành công cụ production-ready từ JDK 16; điều này **không cho phép** suy luận rằng mọi Java source của app-image phải dùng source level 16 hoặc 14. Đánh giá riêng **source language**, **API calls** và **tool/runtime packaging**.
+A JEP may describe a tool, library, GC, API incubation, or runtime mechanism rather than Java syntax. For example, `jpackage` appeared as incubating in JDK 14 and became a production-ready tool in JDK 16; this **does not permit** inferring that all Java sources of an app-image must use source level 16 or 14. Evaluate **source language**, **API calls**, and **tool/runtime packaging** separately.
 
-## 13. Dùng bytecode version để kiểm tra nhanh (nhưng không đủ)
+## 13. Using bytecode version for quick checks (but not as sufficient proof)
 
 | Java release | Class-file major version |
 | --- | --- |
@@ -544,37 +544,37 @@ JEP có thể mô tả công cụ, thư viện, GC, API incubation hay cơ chế
 | Java 25 | 69 |
 | Java 26 | 70 |
 
-Có thể kiểm tra trực tiếp:
+You can inspect directly:
 
 ```bash
 javap -verbose -classpath out14 Switch14Demo
 ```
 
-Tìm dòng `major version: 58`. Trong CI, có thể sử dụng bytecode validation plugin để kiểm tra cả artifact đầu ra và dependencies, nhưng **không thay thế test trên JVM tối thiểu**.
+Look for the line `major version: 58`. In CI, you can use a bytecode validation plugin to check both output artifacts and dependencies, but **it does not replace testing on the minimum JVM**.
 
-### 13.1. Không nhầm class-file version với API support
+### 13.1. Do not confuse class-file version with API support
 
-Các lỗi thường xuất hiện ở giai đoạn khác nhau:
+Errors typically appear at different stages:
 
-| Lỗi | Nguyên nhân khả dĩ |
+| Error | Possible cause |
 | --- | --- |
-| `error: records are not supported in -source 14` | Code dùng cú pháp final từ Java 16 nhưng target 14 |
-| `cannot find symbol: method toList()` | API `Stream.toList()` không có trong release 14 |
-| `UnsupportedClassVersionError` | Class-file version mới hơn khả năng JVM nạp |
-| `NoSuchMethodError` | Bytecode tham chiếu method không tồn tại trong runtime class đã nạp |
-| `NoClassDefFoundError` | Class cần thiết bị thiếu/không nạp được lúc chạy |
-| `ClassNotFoundException` | Tìm class theo tên không có trong classpath/module path như mong đợi |
-| `UnsupportedOperationException` | Hành vi API/data structure không cho operation; **không tự chứng minh** sai Java release |
+| `error: records are not supported in -source 14` | Code uses syntax finalized in Java 16 while targeting 14 |
+| `cannot find symbol: method toList()` | API `Stream.toList()` does not exist in release 14 |
+| `UnsupportedClassVersionError` | Class-file version is newer than what the JVM can load |
+| `NoSuchMethodError` | Bytecode references a method that does not exist in the loaded runtime class |
+| `NoClassDefFoundError` | Required class is missing or fails to load at runtime |
+| `ClassNotFoundException` | Looking up a class by name not found on classpath/module path as expected |
+| `UnsupportedOperationException` | API/data structure behavior forbids the operation; **does not prove** a wrong Java release |
 
-Không tự động “nâng target Java” để sửa mọi lỗi. Trước hết xác định lỗi thuộc cú pháp, API, dependency, packaging hay application logic.
+Do not automatically “bump the Java target” to fix every error. First identify whether the error belongs to syntax, API, dependency, packaging, or application logic.
 
-## 14. Cấu hình Maven đúng: đặt `maven.compiler.release`
+## 14. Correct Maven configuration: set `maven.compiler.release`
 
-Trong dự án **Maven**, nên đặt trong `pom.xml`:
+In a **Maven** project, set in `pom.xml`:
 
 ```xml
 <project>
-  <!-- Các phần cấu hình Maven project khác được đặt tại đây. -->
+  <!-- Other Maven project configuration elements go here. -->
   <properties>
     <maven.compiler.release>14</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -582,18 +582,18 @@ Trong dự án **Maven**, nên đặt trong `pom.xml`:
 </project>
 ```
 
-**Đây là đoạn cấu hình minh họa, không phải `pom.xml` hoàn chỉnh để chạy một mình**: project thật phải có model/version/groupId/artifactId phù hợp. Property `maven.compiler.release` được Maven Compiler Plugin hiện hành hỗ trợ và tương ứng với compiler `--release` khi công cụ hỗ trợ.
+**This is an illustrative snippet, not a complete standalone `pom.xml`**: a real project must have appropriate model/version/groupId/artifactId. The `maven.compiler.release` property is supported by the modern Maven Compiler Plugin and corresponds to compiler `--release` when supported by the tool.
 
-Kiểm tra:
+Check:
 
 ```bash
 mvn -version
 mvn clean verify
 ```
 
-### 14.1. Cấu hình plugin trực tiếp
+### 14.1. Configuring the plugin directly
 
-Nếu dự án khai báo `maven-compiler-plugin` riêng, có thể cấu hình:
+If the project declares `maven-compiler-plugin` explicitly, you can configure:
 
 ```xml
 <plugin>
@@ -606,17 +606,17 @@ Nếu dự án khai báo `maven-compiler-plugin` riêng, có thể cấu hình:
 </plugin>
 ```
 
-Đây là ví dụ phiên bản plugin đã được tài liệu chính thức Apache Maven mô tả; dự án cần **kiểm tra plugin/toolchain version thực tế**. Không được đặt `<release>14</release>` chỉ để tên bảng là “Java 14” nếu mã nguồn thực sự dùng tính năng final từ 16/17 hoặc API mới.
+This is an example plugin version described in official Apache Maven documentation; the project needs to **verify actual plugin/toolchain versions**. Do not set `<release>14</release>` just so the label says “Java 14” if the source code actually uses features finalized in 16/17 or newer APIs.
 
-**Quan trọng:** `maven.compiler.release` kiểm soát **main/test compilation** theo cấu hình compiler plugin nhưng **không tự buộc Maven Surefire chạy unit/integration tests bằng JDK 14**. JVM chạy Maven/CI và test runtime cần được thiết kế riêng khi cam kết hỗ trợ Java 14.
+**Important:** `maven.compiler.release` controls **main/test compilation** per the compiler plugin configuration, but **does not automatically force Maven Surefire to run unit/integration tests on JDK 14**. The JVM running Maven/CI and the test runtime must be configured separately when committing to Java 14 support.
 
-### 14.2. API release không giải quyết hết external dependencies
+### 14.2. API release does not resolve all external dependencies
 
-Ngay cả khi `mvn clean verify` trên JDK 24 thành công, vẫn cần audit dependencies, transitive dependencies, runtime-activated classes và integration tests. Nếu thư viện yêu cầu JVM 17, ứng dụng không thể phát hành cho Java 14 chỉ bằng cách giảm `<release>` của compiler.
+Even when `mvn clean verify` succeeds on JDK 24, you still must audit dependencies, transitive dependencies, runtime-activated classes, and integration tests. If a library requires JVM 17, the application cannot be shipped for Java 14 merely by lowering the compiler's `<release>`.
 
-## 15. Cấu hình Gradle đúng: Java toolchain + `options.release`
+## 15. Correct Gradle configuration: Java toolchain + `options.release`
 
-Trong dự án **Gradle Kotlin DSL** (`build.gradle.kts`):
+In a **Gradle Kotlin DSL** project (`build.gradle.kts`):
 
 ```kotlin
 plugins {
@@ -634,24 +634,24 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `toolchain.languageVersion = JavaLanguageVersion.of(17)`: chọn **JDK 17 làm compiler/toolchain**.
-- `options.release = 14`: yêu cầu JavaCompile áp dụng **ngôn ngữ/API/class-file level Java 14**.
-- Toolchain và release có thể khác nhau. Chọn JDK 17 ở đây **không có nghĩa** source code phải dùng tính năng Java 17.
-- Gradle phải có cấu hình tìm JDK 17 và phiên bản Gradle tương thích; toolchain download tự động chỉ hoạt động khi có cấu hình nguồn tải phù hợp.
+- `toolchain.languageVersion = JavaLanguageVersion.of(17)`: selects **JDK 17 as the compiler/toolchain**.
+- `options.release = 14`: instructs JavaCompile to apply **Java 14 language/API/class-file level**.
+- Toolchain and release can differ. Selecting JDK 17 here **does not mean** the source code must use Java 17 features.
+- Gradle must be configured to locate JDK 17 and use a compatible Gradle version; automatic toolchain download only works when an appropriate download source is configured.
 
-Tham khảo `Gradle Toolchains for JVM projects`. Với **Gradle Groovy DSL** (`build.gradle`), syntax setter khác nhưng ý nghĩa `options.release` giữ nguyên.
+See `Gradle Toolchains for JVM projects`. In **Gradle Groovy DSL** (`build.gradle`), setter syntax differs, but the meaning of `options.release` remains the same.
 
-### 15.1. Vì sao không chỉ cấu hình `sourceCompatibility/targetCompatibility`?
+### 15.1. Why not only configure `sourceCompatibility/targetCompatibility`?
 
-Hai thuộc tính đó tương đương ý tưởng `-source/-target`; chúng **không tự ngăn** tham chiếu đến APIs mới hơn từ compiler JDK mới. Gradle hiện hành khuyến nghị `options.release` cho strict cross-compilation, kết hợp toolchain nếu cần build reproducibility.
+Those two properties are conceptually equivalent to `-source/-target`; they **do not automatically prevent** referencing newer APIs from a newer JDK compiler. Current Gradle recommends `options.release` for strict cross-compilation, combined with toolchains when build reproducibility is needed.
 
-Nếu chọn minimum runtime 17, hãy dùng `options.release = 17` thay vì 14; **chọn số từ yêu cầu sản phẩm và tính năng đã thực sự dùng**.
+If you choose a minimum runtime of 17, use `options.release = 17` instead of 14; **choose the number from product requirements and the features actually used**.
 
-### 15.2. IDE language level phải đồng bộ với build file
+### 15.2. IDE language level must stay in sync with the build file
 
-Khi IntelliJ IDEA, Eclipse hay IDE khác chỉ kiểm soát highlight/inspection, build thật còn phụ thuộc Maven/Gradle compiler. Không để:
+While IntelliJ IDEA, Eclipse, or other IDEs only control highlighting/inspections, the real build depends on the Maven/Gradle compiler. Avoid letting this happen:
 
 ```text
 IDE language level = 14
@@ -660,102 +660,102 @@ CI compiler       = 24 default
 Production JVM    = 14
 ```
 
-mà không có nguyên tắc nhất quán. Nếu IDE và build tool mâu thuẫn, có thể code thấy “hợp lệ” trong IDE nhưng CI/runtime thất bại. Chọn một **source of truth** như `pom.xml`/`build.gradle.kts` và cấu hình IDE import từ build tool.
+without a consistent rule. If the IDE and build tool conflict, code can look “valid” in the IDE while failing in CI/runtime. Pick a single **source of truth** such as `pom.xml`/`build.gradle.kts` and configure the IDE to import from the build tool.
 
-## 16. Kiểm thử tương thích theo nhiều tầng
+## 16. Multi-layer compatibility testing
 
-Một pipeline đáng tin nên có ít nhất:
+A reliable pipeline should include at least:
 
-1. **Compilation gate**: compiler chạy `--release N`, tắt preview ở baseline stable.
-2. **Dependency gate**: các JAR và transitive dependencies hỗ trợ JVM N; kiểm tra class-file versions và các APIs sử dụng.
-3. **Runtime gate**: chạy unit/integration smoke tests trên **JVM thấp nhất được hỗ trợ**, không chỉ JDK build mới.
-4. **Newer runtime gate**: chạy thêm trên JDK mới/lâu dài hỗ trợ để phát hiện thay đổi hành vi hoặc option bị bỏ.
-5. **Packaging gate**: image/container/runtime được đóng gói có đúng JDK và modules cần thiết, không lẫn phiên bản trong CI.
-6. **Release evidence**: ghi ra build metadata source release, compiler version, target runtime, dependency baseline, kết quả test.
+1. **Compilation gate**: compiler runs `--release N`, preview disabled on the stable baseline.
+2. **Dependency gate**: JARs and transitive dependencies support JVM N; inspect class-file versions and used APIs.
+3. **Runtime gate**: run unit/integration smoke tests on the **lowest supported JVM**, not just the newer build JDK.
+4. **Newer runtime gate**: also run on newer/long-term-supported JDKs to catch behavior changes or removed options.
+5. **Packaging gate**: the packaged image/container/runtime has the right JDK and required modules, without version mixing in CI.
+6. **Release evidence**: record build metadata for source release, compiler version, target runtime, dependency baseline, and test results.
 
-### 16.1. Ví dụ ma trận cho dự án chủ đích hỗ trợ Java 14
+### 16.1. Example matrix for a project intentionally supporting Java 14
 
-| Môi trường | Mục đích | Kỳ vọng |
+| Environment | Purpose | Expectation |
 | --- | --- | --- |
-| JDK 24 compiler với `--release 14` (nếu còn được hỗ trợ) | Chặn cú pháp/API mới | `Switch14Demo` PASS; `Record16Demo` FAIL |
-| JVM 14 thật | Kiểm chứng runtime tối thiểu | Artifact và dependencies chạy trên JVM 14 nếu thật sự cam kết |
-| JVM 17/21/25 (theo hệ thống hỗ trợ) | Kiểm tra compatibility phía trước | Không lỗi runtime API/logic/packaging |
-| Static/dependency scan | Kiểm tra cả thư viện và binary | Không có class-file major vượt mức runtime tối thiểu |
-| Các phép test reflection/JNI/OS | Những phần `--release` không kiểm soát đầy đủ | Chạy trên platform thật |
+| JDK 24 compiler with `--release 14` (if still supported) | Block newer syntax/APIs | `Switch14Demo` PASS; `Record16Demo` FAIL |
+| Real JVM 14 | Verify minimum runtime | Artifact and dependencies run on JVM 14 if genuinely committed |
+| JVM 17/21/25 (per supported systems) | Check forward compatibility | No runtime API/logic/packaging errors |
+| Static/dependency scan | Inspect both libraries and binaries | No class-file major version exceeding the minimum runtime |
+| Reflection/JNI/OS tests | Parts `--release` does not fully control | Run on real platforms |
 
-**Ghi chú triển khai:** Java 14 là bản **không thuộc nhóm LTS** và có vòng đời cập nhật lịch sử hạn chế. Nếu không có yêu cầu tương thích cũ, nên chọn một **baseline JDK hiện còn được bảo trì trong hệ thống của tổ chức**, thường là một release LTS được hỗ trợ như Java 17, 21 hoặc 25. Mục tiêu của bài là **chọn mức đúng**, không nhất thiết giữ 14 cho mọi sản phẩm mới.
+**Deployment note:** Java 14 is a **non-LTS** release with a limited historical update lifecycle. Unless there is a legacy compatibility requirement, choose a **JDK baseline currently maintained within your organization's systems**, typically a supported LTS release such as Java 17, 21, or 25. The goal of this lesson is to **choose the right level**, not necessarily to keep 14 for every new product.
 
-### 16.2. Chạy test trên JDK mới chưa chứng minh chạy được trên JDK cũ
+### 16.2. Running tests on a newer JDK does not prove they run on an older JDK
 
-`javac --release 14` tạo class-file 58. Khi chạy:
+`javac --release 14` produces class-file 58. When running:
 
 ```bash
 java -cp out14 Switch14Demo
 ```
 
-nếu `java` trong PATH là JDK 24, test này **chạy trên JDK 24**. Hãy kiểm tra `java -version` và cấu hình một **JDK 14 thật** nếu cam kết runtime 14.
+if `java` in PATH is JDK 24, this test **runs on JDK 24**. Check `java -version` and configure a **real JDK 14** if committing to runtime 14.
 
-**Không tuyên bố đã test trên JVM 14** chỉ vì dùng compiler option `--release 14` hoặc thấy `major version 58`. Bài demo ở đây chỉ xác nhận compile cho target Java 14 và chạy trên JDK 24 thực có.
+**Do not claim you tested on JVM 14** merely because you used compiler option `--release 14` or saw `major version 58`. The demos here only verify compiling for target Java 14 and running on the available JDK 24.
 
-## 17. Tổng kết bộ kiểm thử trực tiếp đã thực hiện
+## 17. Summary of the direct test suite executed
 
-Trên **OpenJDK 24.0.2**, sáu file ví dụ được biên dịch bằng `javac --release ...`. Kết quả đối chiếu:
+On **OpenJDK 24.0.2**, six example files were compiled using `javac --release ...`. Comparison results:
 
-| File nguồn | `--release 14` | Release chính thức được thử thành công | Output/đặc điểm |
+| Source file | `--release 14` | Official release tested successfully | Output/characteristics |
 | --- | --- | --- | --- |
 | `Switch14Demo.java` | **PASS** | **14** | `switch14=zero,small,other`, major 58 |
-| `TextBlock15Demo.java` | FAIL: text blocks chưa final ở 14 | **15** | `text15=hello|world|`, major 59 |
-| `Record16Demo.java` | FAIL: records chưa final ở 14 | **16** | `record16=Point[x=3, y=4]`, major 60 |
-| `Pattern16Demo.java` | FAIL: pattern instanceof chưa final ở 14 | **16** | `pattern16=length=4`, major 60 |
-| `Sealed17Demo.java` | FAIL: sealed chưa final ở 14 | **17** | `sealed17=Circle`, major 61 |
-| `Api16Demo.java` | FAIL: API `Stream.toList` chưa tồn tại ở 14 | **16** | `api16=[A, B]`, major 60 |
+| `TextBlock15Demo.java` | FAIL: text blocks not final in 14 | **15** | `text15=hello|world|`, major 59 |
+| `Record16Demo.java` | FAIL: records not final in 14 | **16** | `record16=Point[x=3, y=4]`, major 60 |
+| `Pattern16Demo.java` | FAIL: pattern instanceof not final in 14 | **16** | `pattern16=length=4`, major 60 |
+| `Sealed17Demo.java` | FAIL: sealed not final in 14 | **17** | `sealed17=Circle`, major 61 |
+| `Api16Demo.java` | FAIL: API `Stream.toList` does not exist in 14 | **16** | `api16=[A, B]`, major 60 |
 
-Các phép thử bổ sung:
+Additional checks:
 
-- `javac -source 14 -target 14 Api16Demo.java` trên JDK 24: **exit 0**, vẫn tạo **major version 58** dù tham chiếu API 16; compiler có cảnh báo nên dùng `--release 14`.
-- `javac --release 14 --enable-preview Switch14Demo.java` trên JDK 24: **bị từ chối**, vì compiler không cho phép bật preview cho một release lịch sử.
-- Mỗi chương trình được chạy bằng **JVM 24** sau khi biên dịch thành công và stdout đúng từng dòng đã ghi.
+- `javac -source 14 -target 14 Api16Demo.java` on JDK 24: **exit 0**, still produces **major version 58** despite referencing a Java 16 API; the compiler warns to use `--release 14`.
+- `javac --release 14 --enable-preview Switch14Demo.java` on JDK 24: **rejected**, because the compiler does not allow enabling preview for a historical release.
+- Each program was run on **JVM 24** after successful compilation and produced exact stdout as recorded.
 
-Đây là **kết quả thực nghiệm trên JDK 24**, không phải cam kết tất cả phiên bản JDK sẽ in đúng từng dấu trong error messages. Compiler version khác có thể thay nội dung thông báo, nhưng **ranh giới feature release và ý nghĩa `--release`** vẫn là các hợp đồng cần dựa vào.
+These are **empirical results on JDK 24**, not a guarantee that every JDK version will print identical punctuation in error messages. Different compiler versions may alter message wording, but **feature release boundaries and `--release` semantics** remain the contracts to rely on.
 
-## 18. Quy trình chọn baseline Java theo tính năng chính thức
+## 18. Process for choosing a Java baseline based on official features
 
-### Bước 1 — Ghi chính xác các cấu trúc source đang dùng
+### Step 1 — Record the exact source constructs in use
 
-Đọc code/build source thay vì dựa vào tên dự án, commit message hoặc Java version của IDE. Xác định có:
+Read the code/build sources instead of relying on project names, commit messages, or the IDE's Java version. Identify whether there are:
 
-- `switch expression` và `yield`?
+- `switch expression` and `yield`?
 - Text blocks?
 - Records, pattern matching for `instanceof`?
 - Sealed classes, record patterns, pattern `switch`?
-- Các feature mới hơn hoặc đang preview?
+- Newer or preview features?
 
-Lập bảng feature → release **đầu tiên trở thành final**. Nếu feature chỉ là preview trên baseline hiện tại, **không coi nó là final**.
+Build a table mapping feature → **first release where it became final**. If a feature is only preview on the current baseline, **do not treat it as final**.
 
-### Bước 2 — Kiểm tra API JDK sử dụng
+### Step 2 — Check the JDK APIs used
 
-Đọc imports và method calls, đặc biệt những APIs thêm sau baseline. Ví dụ:
+Inspect imports and method calls, especially APIs added after the baseline. For example:
 
-- `String.strip` (Java 11) không ép baseline cao hơn 14.
-- `Stream.toList` (Java 16) ép baseline Java 16 nếu được gọi trực tiếp.
-- `Thread.ofVirtual` (Java 21) ép baseline Java 21 nếu dùng API đó.
+- `String.strip` (Java 11) does not force a baseline higher than 14.
+- `Stream.toList` (Java 16) forces a Java 16 baseline if called directly.
+- `Thread.ofVirtual` (Java 21) forces a Java 21 baseline if that API is used.
 
-Dùng `javac --release N` làm **bộ lọc compiler** để phát hiện sai khác, không chỉ đọc danh sách method thủ công.
+Use `javac --release N` as a **compiler filter** to catch mismatches rather than only checking method lists manually.
 
-### Bước 3 — Kiểm tra dependency graph
+### Step 3 — Check the dependency graph
 
-Dự án có thể dùng một thư viện cập nhật mới chỉ hỗ trợ JDK17+. Hỏi:
+A project might use a newly updated library that only supports JDK 17+. Ask:
 
-- Phiên bản thư viện nào có minimum runtime Java tương ứng?
-- Transitive dependencies có class-file mới hơn không?
-- Framework có yêu cầu API runtime mới trong class loading hoặc reflection không?
-- Native library/JNI có hỗ trợ host OS/architecture mục tiêu không?
+- Which library versions have the corresponding minimum Java runtime?
+- Do transitive dependencies have newer class-file versions?
+- Does the framework require newer runtime APIs during class loading or reflection?
+- Do native libraries/JNI support the target host OS/architecture?
 
-Đừng suy ra từ việc source của chính bạn chỉ dùng `switch expression` rằng toàn bộ ứng dụng chắc chắn tương thích Java14.
+Do not infer from your own source only using `switch expression` that the entire application is definitely Java 14 compatible.
 
-### Bước 4 — Chọn release là **giá trị lớn nhất** từ các yêu cầu thật
+### Step 4 — Choose the release as the **maximum value** among real requirements
 
-Ví dụ:
+Example:
 
 ```text
 switch expression        → Java 14
@@ -765,158 +765,158 @@ sealed interface         → Java 17
 API Thread.ofVirtual()   → Java 21
 dependency runtime >= 17 → Java 17
 
-Nếu dùng tất cả, runtime tối thiểu ít nhất = Java 21
+If all are used, minimum runtime is at least = Java 21
 ```
 
-Đây là bài toán chọn **mức tối thiểu đáp ứng tất cả**. Nếu công ty yêu cầu Java 17 nhưng bạn cần virtual threads, phải **đổi implementation** hoặc **nâng runtime tối thiểu**, không thể chỉ đặt `--release 17` để khiến API mới tồn tại.
+This is a problem of choosing the **minimum level that satisfies everything**. If the company requires Java 17 but you need virtual threads, you must **change the implementation** or **raise the minimum runtime**—you cannot simply set `--release 17` to make a new API exist.
 
-### Bước 5 — Khóa phiên bản và thử thật
+### Step 5 — Lock the version and test for real
 
-- Maven `<maven.compiler.release>N</maven.compiler.release>` hoặc Gradle `options.release = N`.
-- Chọn compiler/toolchain hỗ trợ N.
-- Build không dùng preview trong stable baseline.
-- Chạy test trên JVM N thật.
-- Kiểm tra bytecode và dependencies.
-- Test thêm các JDK khác theo ma trận sản phẩm.
+- Maven `<maven.compiler.release>N</maven.compiler.release>` or Gradle `options.release = N`.
+- Choose a compiler/toolchain supporting N.
+- Build without preview on the stable baseline.
+- Run tests on a real JVM N.
+- Verify bytecode and dependencies.
+- Also test other JDKs per the product matrix.
 
-### Bước 6 — Duy trì tài liệu theo release, không theo nhãn chung
+### Step 6 — Maintain documentation by release, not by generic labels
 
-Khi code dùng thêm record hoặc API mới, cập nhật ngay tài liệu support matrix, build config và CI. Tên bài học “Java 14” chỉ cho biết **ngữ cảnh giảng dạy**, không thể thay thế bằng chứng code thực sự dùng đúng release.
+When code starts using records or a new API, immediately update the support matrix documentation, build config, and CI. A lesson title like “Java 14” only indicates the **teaching context**; it cannot replace evidence that the code actually uses the right release.
 
-## 19. Những lỗi phổ biến
+## 19. Common mistakes
 
-### Lỗi A — Dùng `--release 14` cho code có record
+### Mistake A — Using `--release 14` for code containing records
 
-**Sai về baseline chính thức:** record chỉ final ở Java 16. Compiler sẽ từ chối. Sửa bằng cách chuyển sang Java class bình thường khi cần giữ 14, hoặc nâng min runtime/source release lên 16+.
+**Wrong about the official baseline:** records only became final in Java 16. The compiler will reject it. Fix by converting to a regular Java class when you need to stay on 14, or raising the min runtime/source release to 16+.
 
-### Lỗi B — Thấy text blocks từng preview ở Java 14 nên cho rằng `--release 14` hợp lệ
+### Mistake B — Seeing text blocks previewed in Java 14 and assuming `--release 14` is valid
 
-Không. `--release 14` stable không hỗ trợ text blocks là tính năng permanent. Dùng 15+ hoặc cú pháp string thông thường nếu cần 14.
+No. Stable `--release 14` does not support text blocks as a permanent feature. Use 15+ or regular string syntax if 14 is required.
 
-### Lỗi C — Mọi `switch` đều đòi Java 14
+### Mistake C — Every `switch` requires Java 14
 
-Không. `switch statement` truyền thống có từ lâu. **`switch expression` + `case ->` + `yield` theo mô hình mới là feature chính thức Java 14**.
+No. Traditional `switch statement` has existed for a long time. **`switch expression` + `case ->` + `yield` under the new model is the official Java 14 feature**.
 
-### Lỗi D — Mọi `instanceof` đều đòi Java 16
+### Mistake D — Every `instanceof` requires Java 16
 
-Không. `instanceof` truyền thống tồn tại lâu; pattern variable như `instanceof String s` mới final ở Java 16.
+No. Traditional `instanceof` has existed for a long time; a pattern variable like `instanceof String s` only became final in Java 16.
 
-### Lỗi E — Chỉ nhìn class-file major version
+### Mistake E — Looking only at the class-file major version
 
-Không đủ. Major 58 có thể chứa lời gọi `Stream.toList` từ JDK mới nếu compiler dùng `-source/-target` không khóa API.
+Insufficient. Major 58 can contain a call to `Stream.toList` from a newer JDK if the compiler used `-source/-target` without locking APIs.
 
-### Lỗi F — Chỉ đặt `-source/-target`
+### Mistake F — Setting only `-source/-target`
 
-Không khóa đúng JDK platform APIs; có thể tạo class file nhìn tương thích nhưng không thực sự chạy trên JVM thấp hơn. Dùng `--release`.
+Does not properly lock JDK platform APIs; can produce class files that look compatible yet do not actually run on a lower JVM. Use `--release`.
 
-### Lỗi G — Đặt `--enable-preview` rồi gọi bản build đó là permanent
+### Mistake G — Setting `--enable-preview` and calling that build permanent
 
-Preview gắn chặt với release, có thể thay đổi và cần đúng JDK/runtime preview. Với sản phẩm cần compatibility stable, dùng feature đã final tại target.
+Preview is tightly bound to a release, can change, and requires the exact preview JDK/runtime. For products needing stable compatibility, use features already final at the target.
 
-### Lỗi H — Đặt release theo JDK build thay vì product runtime
+### Mistake H — Setting release to the build JDK instead of the product runtime
 
-Build trên JDK24 không buộc product phải dùng language 24; nếu cần Java17, cấu hình `--release 17`, rồi test trên JVM17.
+Building on JDK 24 does not force the product to use language 24; if Java 17 is needed, configure `--release 17`, then test on JVM 17.
 
-### Lỗi I — Coi JDK14 “đã cũ” là lý do bỏ hẳn kiểm thử tương thích
+### Mistake I — Treating JDK 14 being “old” as a reason to skip compatibility testing altogether
 
-Nếu ứng dụng **thực sự còn hợp đồng chạy trên Java14**, phải kiểm tra bằng Java14; đồng thời ghi nhận rủi ro bảo trì/bảo mật và có lộ trình nâng lên JDK được hỗ trợ. Ngược lại, không tự áp Java14 làm minimum cho dự án mới chỉ vì khóa học có tên Java14.
+If the application **genuinely still has a contract to run on Java 14**, it must be tested with Java 14, while documenting maintenance/security risks and having a roadmap to upgrade to a supported JDK. Conversely, do not force Java 14 as the minimum for a new project just because the course is named Java 14.
 
-### Lỗi J — Bỏ qua runtime dependencies
+### Mistake J — Ignoring runtime dependencies
 
-Main class version58 chưa đủ khi một transitive JAR dùng major61 hoặc API chỉ có Java17. Test đúng dependency graph và runtime.
+A main class version 58 is not enough when a transitive JAR uses major 61 or a Java 17-only API. Test the actual dependency graph and runtime.
 
-### Lỗi K — IDE hiển thị đúng nhưng CI build khác
+### Mistake K — IDE displays fine, but CI builds differently
 
-IDE source level và build tool compiler release phải đồng bộ. CI nên đọc cấu hình từ Maven/Gradle và in ra compiler/runtime versions để truy lỗi.
+IDE source level and build tool compiler release must match. CI should read configuration from Maven/Gradle and print compiler/runtime versions for troubleshooting.
 
-### Lỗi L — Không phân biệt API JVM với tool phát hành
+### Mistake L — Not distinguishing JVM APIs from release tools
 
-`jpackage` là công cụ xây package, không phải cú pháp Java main. Một app dùng Java14 switch có thể được đóng gói bởi JDK mới, nhưng **runtime bundle** phải đủ tương thích với API/bytecode của app và chính policy triển khai.
+`jpackage` is a packaging tool, not main Java syntax. An app using Java 14 switch can be packaged by a newer JDK, but the **runtime bundle** must be compatible with the app's APIs/bytecode and deployment policy.
 
-### Lỗi M — Tin rằng compile trên JDK mới với `--release 14` đã kiểm thử JVM14
+### Mistake M — Believing compiling on a newer JDK with `--release 14` has tested JVM 14
 
-Chưa. Compiler check mạnh nhưng không thay runtime test. Chạy test suite bằng **JDK14 thật** nếu phải hỗ trợ nó, đồng thời kiểm tra dependencies và native integration.
+Not yet. Compiler checks are strong, but do not replace runtime tests. Run the test suite on a **real JDK 14** if you must support it, and also verify dependencies and native integration.
 
-## 20. Bài tập tự đánh giá
+## 20. Self-assessment exercises
 
-**Câu 1.** Một class chỉ dùng `switch expression`/`yield`, không gọi API mới. Chọn mức ngôn ngữ chính thức tối thiểu?
+**Question 1.** A class only uses `switch expression`/`yield` and calls no newer APIs. Choose the minimum official language level?
 
-**Đáp án:** Java **14**.
+**Answer:** Java **14**.
 
-**Câu 2.** Thêm text block vào class ở câu 1. Mức mới?
+**Question 2.** Add a text block to the class in question 1. New level?
 
-**Đáp án:** Java **15**. Text blocks preview ở 14 nhưng permanent ở 15.
+**Answer:** Java **15**. Text blocks were preview in 14 but permanent in 15.
 
-**Câu 3.** Thêm `record Point(int x, int y)`. Mức mới?
+**Question 3.** Add `record Point(int x, int y)`. New level?
 
-**Đáp án:** Java **16**. Records chỉ permanent từ Java16.
+**Answer:** Java **16**. Records only became permanent from Java 16.
 
-**Câu 4.** Có `if (obj instanceof String s)` thì tối thiểu bao nhiêu?
+**Question 4.** With `if (obj instanceof String s)`, what is the minimum?
 
-**Đáp án:** Java **16** cho pattern matching instanceof; `instanceof String` không pattern không có yêu cầu đó.
+**Answer:** Java **16** for pattern matching instanceof; plain `instanceof String` without a pattern has no such requirement.
 
-**Câu 5.** Dự án có record và sealed interface. Mức tối thiểu?
+**Question 5.** A project has a record and a sealed interface. Minimum level?
 
-**Đáp án:** Java **17**. Lấy mức lớn nhất giữa các tính năng cần.
+**Answer:** Java **17**. Take the maximum level among the required features.
 
-**Câu 6.** Chương trình không dùng cú pháp mới nhưng gọi `Stream.toList()`. `--release 14` sẽ như thế nào?
+**Question 6.** A program uses no new syntax but calls `Stream.toList()`. What will `--release 14` do?
 
-**Đáp án:** Bị từ chối vì API không tồn tại ở Java14. Muốn dùng trực tiếp method này cần Java16+ hoặc thay bằng một API sẵn có ở baseline.
+**Answer:** Reject it because the API does not exist in Java 14. Calling this method directly requires Java 16+ or replacing it with an API available on the baseline.
 
-**Câu 7.** Vì sao `javac -source 14 -target 14` có thể gây lỗi runtime?
+**Question 7.** Why can `javac -source 14 -target 14` cause runtime errors?
 
-**Đáp án:** Hai option chỉ điều khiển syntax và class-file target; không tự chặn APIs chỉ có ở JDK compiler mới. Artifact có thể link tới method vắng mặt ở runtime cũ.
+**Answer:** Those two options only control syntax and class-file target; they do not automatically block APIs only present in the newer compiler JDK. The artifact can link against a method absent in the older runtime.
 
-**Câu 8.** Class có `major version 58`. Có được tuyên bố toàn bộ app chạy trên JVM14 không?
+**Question 8.** A class has `major version 58`. Can you declare the whole app runs on JVM 14?
 
-**Đáp án:** Không. Cần kiểm tra các class phụ thuộc, platform APIs và chạy trên JVM14 thật.
+**Answer:** No. You must inspect dependent classes, platform APIs, and run on a real JVM 14.
 
-**Câu 9.** Tại sao không dùng `--enable-preview --release 14` với compiler JDK24?
+**Question 9.** Why can't you use `--enable-preview --release 14` with the JDK 24 compiler?
 
-**Đáp án:** Preview chỉ được bật cho release tương ứng với compiler đang chạy. JDK24 không dùng để bật preview lịch sử Java14; compiler từ chối.
+**Answer:** Preview can only be enabled for the release matching the running compiler. JDK 24 cannot be used to enable historical Java 14 preview features; the compiler rejects it.
 
-**Câu 10.** Maven và Gradle nên khóa ở đâu?
+**Question 10.** Where should Maven and Gradle lock the release?
 
-**Đáp án:** Maven dùng `maven.compiler.release` hoặc cấu hình compiler plugin `release`. Gradle dùng `options.release`, thường kết hợp Java toolchain.
+**Answer:** Maven uses `maven.compiler.release` or compiler plugin `release` configuration. Gradle uses `options.release`, usually combined with a Java toolchain.
 
-**Câu 11.** Compile bằng `--release 14` trên JDK24 và chạy trên JDK24 thành công. Còn thiếu kiểm chứng gì nếu phải hỗ trợ Java14?
+**Question 11.** Compiling with `--release 14` on JDK 24 and running on JDK 24 succeeds. What verification is still missing if Java 14 must be supported?
 
-**Đáp án:** Chạy unit/integration smoke tests trên **JVM14 thật**, kiểm tra dependencies và hành vi native/OS.
+**Answer:** Running unit/integration smoke tests on a **real JVM 14**, checking dependencies, and verifying native/OS behavior.
 
-**Câu 12.** Nếu product yêu cầu JVM17 nhưng code gọi `Thread.ofVirtual()` thì sao?
+**Question 12.** What if the product requires JVM 17, but code calls `Thread.ofVirtual()`?
 
-**Đáp án:** Đây là API Java21; hoặc nâng min runtime lên Java21, hoặc sửa code dùng API hợp lệ ở Java17. Không giải quyết bằng `-source 17 -target 17`.
+**Answer:** That is a Java 21 API; either raise the minimum runtime to Java 21 or rewrite the code to use an API valid in Java 17. It cannot be solved with `-source 17 -target 17`.
 
-## 21. Checklist cho bài kiểm thử tương thích
+## 21. Checklist for compatibility testing
 
-- [ ] Biết chính xác runtime JDK thấp nhất **sản phẩm** phải hỗ trợ.
-- [ ] Phân biệt JDK build, language level, platform API release, class-file target và runtime JVM.
-- [ ] Liệt kê cú pháp hiện dùng theo **phiên bản trở thành permanent**, không theo bản preview đầu tiên.
-- [ ] Java14: `switch expression/yield` permanent; records/pattern instanceof/text blocks ở đó vẫn preview.
-- [ ] Với text blocks chọn tối thiểu Java15, records và instanceof patterns Java16, sealed Java17.
-- [ ] Quét cả **JDK API method calls**, ví dụ `Stream.toList` cần Java16.
-- [ ] Dùng `javac --release N` hoặc tương đương Maven/Gradle; không chỉ `-source/-target`.
-- [ ] Không bật `--enable-preview` khi xây baseline stable không dùng preview.
-- [ ] Kiểm tra compiler có hỗ trợ target N bằng `javac --help`; không giả định mọi JDK giữ tất cả historical targets.
-- [ ] Dùng `javap -verbose`/bytecode tool kiểm tra class-file major, nhưng không xem đó là phép chứng minh cuối cùng.
-- [ ] Kiểm tra transitive dependencies, plugin/framework runtime requirements.
-- [ ] Chạy test trên JVM tối thiểu thực tế; một JDK build mới không thay test này.
-- [ ] Test thêm trên JDK mới được hỗ trợ trong sản phẩm, và trên đúng OS/container.
-- [ ] Đồng bộ IDE và CI với Maven/Gradle toolchains/build config.
-- [ ] Ghi lại compiler/runtime versions, source release và bằng chứng test trong phát hành.
-- [ ] Đối với dự án mới, ưu tiên một phiên bản JDK còn được nhà cung cấp/tổ chức hỗ trợ thay vì mặc định giữ release non-LTS cũ.
-- [ ] Mỗi khi đưa thêm tính năng/API, cập nhật release baseline, CI matrix và tài liệu hỗ trợ.
+- [ ] Know the exact lowest JDK runtime the **product** must support.
+- [ ] Distinguish build JDK, language level, platform API release, class-file target, and runtime JVM.
+- [ ] List used syntax by the **version where it became permanent**, not by its first preview.
+- [ ] Java 14: `switch expression/yield` are permanent; records/pattern instanceof/text blocks were still preview there.
+- [ ] For text blocks choose at least Java 15, records and instanceof patterns Java 16, sealed types Java 17.
+- [ ] Also scan **JDK API method calls**, e.g., `Stream.toList` requires Java 16.
+- [ ] Use `javac --release N` or Maven/Gradle equivalents; never only `-source/-target`.
+- [ ] Do not enable `--enable-preview` when building a stable baseline that does not use preview.
+- [ ] Verify the compiler supports target N with `javac --help`; do not assume every JDK retains all historical targets.
+- [ ] Use `javap -verbose`/bytecode tools to inspect class-file major version, without treating it as final proof.
+- [ ] Verify transitive dependencies and plugin/framework runtime requirements.
+- [ ] Run tests on the actual minimum JVM; a newer build JDK does not substitute for this test.
+- [ ] Also test on newer JDKs supported by the product, and on the right OS/container.
+- [ ] Keep IDE and CI aligned with Maven/Gradle toolchains/build config.
+- [ ] Record compiler/runtime versions, source release, and test evidence in the release.
+- [ ] For new projects, prefer a JDK version still supported by the vendor/organization instead of keeping an old non-LTS release by default.
+- [ ] Whenever adding new features/APIs, update the release baseline, CI matrix, and support documentation.
 
-## 22. Tài liệu chính thức còn áp dụng
+## 22. Applicable official documentation
 
-1. [Oracle Java SE 26 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html): bảng tính năng permanent/preview từ Java9 đến Java26, bao gồm switch14, text blocks15, record/instanceof16, sealed17, pattern switch21.
-2. [Oracle Java SE 25 — `javac` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): định nghĩa chính xác `--release`, `-source`, `-target`, platform API compatibility, hạn chế cross-compilation.
-3. [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): tính chất chưa permanent, flags biên dịch/runtime và ràng buộc theo JDK release.
-4. [OpenJDK — JEP 361: Switch Expressions](https://openjdk.org/jeps/361): feature permanent Java14.
-5. [OpenJDK — JEP 378: Text Blocks](https://openjdk.org/jeps/378): feature permanent Java15.
-6. [OpenJDK — JEP 395: Records](https://openjdk.org/jeps/395): feature permanent Java16.
-7. [OpenJDK — JEP 394: Pattern Matching for instanceof](https://openjdk.org/jeps/394): feature permanent Java16.
-8. [OpenJDK — JEP 409: Sealed Classes](https://openjdk.org/jeps/409): feature permanent Java17.
-9. [Apache Maven Compiler Plugin — Setting `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): cấu hình `maven.compiler.release` và các giới hạn.
-10. [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): kết hợp toolchain với `options.release`, cảnh báo `sourceCompatibility/targetCompatibility`.
-11. [The Java Virtual Machine Specification — Class-file Versions](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html): `major_version`, `minor_version` và quy tắc bytecode/preview.
+1. [Oracle Java SE 26 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html): table of permanent/preview features from Java 9 to Java 26, including switch 14, text blocks 15, record/instanceof 16, sealed 17, pattern switch 21.
+2. [Oracle Java SE 25 — `javac` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): exact definitions of `--release`, `-source`, `-target`, platform API compatibility, and cross-compilation limits.
+3. [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): non-permanent nature, compile/runtime flags, and JDK-release binding.
+4. [OpenJDK — JEP 361: Switch Expressions](https://openjdk.org/jeps/361): permanent feature in Java 14.
+5. [OpenJDK — JEP 378: Text Blocks](https://openjdk.org/jeps/378): permanent feature in Java 15.
+6. [OpenJDK — JEP 395: Records](https://openjdk.org/jeps/395): permanent feature in Java 16.
+7. [OpenJDK — JEP 394: Pattern Matching for instanceof](https://openjdk.org/jeps/394): permanent feature in Java 16.
+8. [OpenJDK — JEP 409: Sealed Classes](https://openjdk.org/jeps/409): permanent feature in Java 17.
+9. [Apache Maven Compiler Plugin — Setting `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): configuring `maven.compiler.release` and its limitations.
+10. [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): combining toolchains with `options.release`, and warnings on `sourceCompatibility/targetCompatibility`.
+11. [The Java Virtual Machine Specification — Class-file Versions](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html): `major_version`, `minor_version`, and bytecode/preview rules.

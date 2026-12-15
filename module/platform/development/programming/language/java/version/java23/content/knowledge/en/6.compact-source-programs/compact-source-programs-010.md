@@ -1,16 +1,16 @@
-# Giới hạn package, constructor và tham chiếu lớp ngầm định
+# Package, Constructor, and Reference Limitations of the Implicit Class
 
-Compact source file giúp viết chương trình Java nhỏ mà không cần khai báo lớp bao quanh. Trình biên dịch tự tạo một lớp cấp cao nhất để chứa các trường, phương thức và kiểu thành viên được khai báo trực tiếp trong tệp. Lớp này được gọi là *implicitly declared class* (lớp ngầm định).
+Compact source files let you write small Java programs without declaring an enclosing class. The compiler automatically generates a top-level class to contain the fields, methods, and member types declared directly in the file. This class is called an *implicitly declared class*.
 
-Cơ chế này phù hợp với chương trình một tệp, bài thực hành và ví dụ minh họa. Tuy nhiên, lớp ngầm định có một số đặc tính cố định: nó thuộc unnamed package, không có tên dùng được trong mã nguồn, không cho phép khai báo constructor, và không thể chọn superclass hoặc superinterface. Hiểu các giới hạn này giúp xác định lúc nào nên tiếp tục dùng compact source file và lúc nào cần chuyển sang lớp thông thường.
+This mechanism suits single-file programs, exercises, and illustrative examples. However, an implicitly declared class has fixed characteristics: it belongs to the unnamed package, has no name usable in source code, disallows declaring constructors, and cannot choose a superclass or superinterface. Understanding these boundaries helps determine when to keep using a compact source file and when to move to an ordinary class.
 
-Các quy tắc trong bài là hành vi ổn định từ Java 25, được giữ trong Java 26. Java 23 từng giới thiệu compact source file ở trạng thái preview; nội dung dưới đây tập trung vào đặc tả đã hoàn thiện, không dựa vào hành vi preview cũ.
+The rules in this lesson reflect stable behavior starting in Java 25, retained in Java 26. Java 23 introduced compact source files in preview; the material below focuses on the finalized specification rather than relying on old preview behavior.
 
-## 1. Lớp ngầm định được tạo như thế nào?
+## 1. How Is the Implicitly Declared Class Created?
 
-Một compact source file có thể chứa các khai báo `import`, trường, phương thức, lớp thành viên và interface thành viên. Ít nhất một phương thức phải được khai báo. Các thành viên không nằm trong một khai báo `class` tường minh được hiểu là thành viên của lớp ngầm định.
+A compact source file can contain `import` declarations, fields, methods, member classes, and member interfaces. At least one method must be declared. Members outside an explicit `class` declaration are interpreted as members of the implicitly declared class.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 String greeting = "Xin chào Java";
@@ -20,26 +20,26 @@ void main() {
 }
 ```
 
-Mã nguồn không khai báo `class`, nhưng trình biên dịch vẫn tạo một lớp để chứa trường `greeting` và phương thức `main`. Phương thức `main` ở đây là instance main method; launcher tạo một đối tượng của lớp ngầm định bằng constructor mặc định rồi gọi phương thức đó.
+The source code does not declare `class`, yet the compiler still creates a class to hold the `greeting` field and `main` method. The `main` method here is an instance main method; the launcher instantiates an object of the implicitly declared class using its default constructor and then invokes that method.
 
-Lớp ngầm định có các đặc điểm sau:
+The implicitly declared class has these properties:
 
-- Là lớp cấp cao nhất (`top-level class`) và có modifier `final`.
-- Có quyền truy cập package (`package access`), không phải lớp `public`.
-- Nằm trong unnamed package và unnamed module.
-- Kế thừa trực tiếp `java.lang.Object` và không triển khai interface nào.
-- Có tên hợp lệ do host system quyết định. Trong cách triển khai lưu mã nguồn theo tệp, tên này thường dựa trên tên tệp, nhưng đó là chi tiết triển khai.
-- Phải có ít nhất một `main` method phù hợp với quy tắc khởi chạy Java.
+- It is a top-level class (`top-level class`) and has the `final` modifier.
+- It has package access (`package access`), not `public`.
+- It resides in the unnamed package and unnamed module.
+- It directly extends `java.lang.Object` and implements no interfaces.
+- It has a valid name chosen by the host system. In file-based source implementations, this name is typically based on the filename, though that is an implementation detail.
+- It must have at least one `main` method satisfying Java's launch rules.
 
-Các trường, phương thức, lớp và interface khai báo trực tiếp trong compact source file trở thành thành viên của lớp ngầm định. Chúng không trở thành các kiểu cấp cao nhất ngang hàng với lớp ngầm định.
+Fields, methods, classes, and interfaces declared directly in a compact source file become members of the implicitly declared class. They do not become independent top-level types alongside the implicitly declared class.
 
-## 2. Giới hạn về package và module
+## 2. Package and Module Limitations
 
-### Không thể khai báo package có tên
+### Cannot Declare a Named Package
 
-Cú pháp của compact compilation unit cho phép các khai báo `import` ở đầu tệp, sau đó là các khai báo thành viên lớp. Cú pháp này không có vị trí cho khai báo `package`.
+The syntax of a compact compilation unit allows `import` declarations at the top of the file, followed by class member declarations. There is no syntactic position for a `package` declaration.
 
-Vì vậy, compact source file luôn tạo lớp ngầm định trong unnamed package. Ví dụ sau không hợp lệ:
+Therefore, a compact source file always creates the implicitly declared class in the unnamed package. The following example is invalid:
 
 ```java
 package com.example.report;
@@ -49,7 +49,7 @@ void main() {
 }
 ```
 
-Nếu chương trình cần thuộc package `com.example.report`, hãy dùng compilation unit thông thường và khai báo lớp tường minh:
+If the program needs to belong to package `com.example.report`, use an ordinary compilation unit and declare an explicit class:
 
 ```java
 package com.example.report;
@@ -61,15 +61,15 @@ public class DailyReport {
 }
 ```
 
-### Không thể dùng lớp ngầm định làm API của package
+### Cannot Use the Implicit Class as a Package API
 
-Các lớp trong unnamed package không thể được tham chiếu tường minh từ mã nguồn thuộc package có tên. Tương tự, mã trong named module không thể dựa vào package thuộc unnamed module như một dependency thông thường.
+Classes in the unnamed package cannot be explicitly referenced from source code inside a named package. Likewise, code in a named module cannot depend on a package in the unnamed module as a normal dependency.
 
-Lớp ngầm định cũng chỉ có package access. Do đó, compact source file không phù hợp để tạo một lớp `public` làm điểm truy cập cho module hoặc thư viện khác. Nếu cần công bố API, hãy đặt lớp trong package có tên, khai báo quyền truy cập phù hợp và tổ chức module theo cấu trúc của ứng dụng.
+The implicitly declared class also has only package access. Consequently, a compact source file is unsuitable for creating a `public` class as an entry point for other modules or libraries. When publishing an API, place the class in a named package, declare suitable access modifiers, and organize modules according to the application's structure.
 
-### Kiểu được khai báo trong tệp là kiểu thành viên
+### Types Declared in the File Are Member Types
 
-Nếu viết một khai báo lớp hoặc interface trực tiếp trong compact source file, kiểu đó trở thành member class hoặc member interface của lớp ngầm định. Ví dụ:
+If you write a class or interface declaration directly in a compact source file, that type becomes a member class or member interface of the implicitly declared class. Example:
 
 ```java
 void main() {
@@ -84,15 +84,15 @@ static class Formatter {
 }
 ```
 
-`Formatter` là lớp thành viên lồng bên trong lớp ngầm định, không phải một lớp cấp cao nhất độc lập trong package. Cách này tiện cho helper chỉ phục vụ chương trình một tệp. Nếu cần nhiều kiểu độc lập để tái sử dụng từ các package khác, hãy chuyển chúng thành các lớp riêng trong package có tên.
+`Formatter` is a nested member class inside the implicitly declared class, not an independent top-level class in the package. This is convenient for helpers serving only a single-file program. If multiple standalone types are needed for reuse across packages, move them into separate classes in named packages.
 
-## 3. Giới hạn về constructor và khởi tạo
+## 3. Constructor and Initialization Limitations
 
-### Chỉ có constructor mặc định không tham số
+### Only a Default No-Argument Constructor
 
-Lớp ngầm định được cung cấp một default constructor không tham số. Compact source file không thể khai báo constructor tường minh, cũng không thể khai báo constructor có tham số hoặc overload constructor.
+The implicitly declared class is provided with a default no-argument constructor. A compact source file cannot declare an explicit constructor, nor can it declare parameterized constructors or overload constructors.
 
-Đoạn sau không hợp lệ:
+The following is invalid:
 
 ```java
 void main() {
@@ -100,27 +100,27 @@ void main() {
 }
 
 Inventory(String name) {
-    // Không thể khai báo constructor cho lớp ngầm định.
+    // Cannot declare a constructor for the implicitly declared class.
 }
 ```
 
-Launcher sử dụng constructor mặc định này khi cần tạo đối tượng để gọi instance main method. Lập trình viên không thể viết `new Inventory(...)` để tự tạo đối tượng của lớp ngầm định vì tên lớp không thể được tham chiếu trong mã nguồn.
+The launcher uses this default constructor when it needs to create an object to invoke an instance main method. Programmers cannot write `new Inventory(...)` to instantiate the implicitly declared class themselves because the class name cannot be referenced in source code.
 
-### Không có instance initializer hoặc static initializer
+### No Instance Initializers or Static Initializers
 
-Compact source file cũng không thể khai báo các khối khởi tạo dạng:
+A compact source file also cannot declare initializer blocks of the form:
 
 ```java
 {
-    // Instance initializer: không được phép ở cấp compact source file.
+    // Instance initializer: disallowed at compact source file level.
 }
 
 static {
-    // Static initializer: không được phép ở cấp compact source file.
+    // Static initializer: disallowed at compact source file level.
 }
 ```
 
-Khai báo trường với biểu thức khởi tạo vẫn hợp lệ. Với logic khởi tạo nhiều bước, hãy viết một phương thức riêng và gọi nó từ `main`:
+Field declarations with initializer expressions remain valid. For multi-step initialization logic, write a dedicated method and call it from `main`:
 
 ```java
 String reportName = "Daily inventory";
@@ -137,28 +137,28 @@ void loadSampleData() {
 }
 ```
 
-Trong ví dụ, trường được khởi tạo ngay tại khai báo; phương thức `loadSampleData()` thực hiện phần thiết lập cần nhiều câu lệnh. `List` và `ArrayList` có thể được dùng bằng tên đơn giản vì các package tương ứng được `java.base` export.
+In this example, fields are initialized right at declaration; the `loadSampleData()` method handles setup requiring multiple statements. `List` and `ArrayList` can be used by simple name because their corresponding packages are exported by `java.base`.
 
-### Không thể chọn superclass hoặc interface cho lớp ngầm định
+### Cannot Choose a Superclass or Interface for the Implicit Class
 
-Lớp ngầm định luôn kế thừa `Object`, không có superinterface và được khai báo `final`. Vì vậy, compact source file không cung cấp chỗ để viết `extends BaseClass` hoặc `implements Runnable` cho chính lớp ngầm định.
+The implicitly declared class always extends `Object`, has no superinterfaces, and is declared `final`. Therefore, a compact source file provides no place to write `extends BaseClass` or `implements Runnable` for the implicit class itself.
 
-Điều này không ngăn các lớp thành viên được khai báo trong tệp kế thừa lớp khác hoặc triển khai interface. Giới hạn áp dụng cho lớp ngầm định bao quanh các thành viên. Nếu chính lớp chương trình cần tham gia một hierarchy, hãy khai báo lớp tường minh.
+This does not prevent member classes declared inside the file from extending other classes or implementing interfaces. The restriction applies to the implicitly declared class enclosing the members. If the program class itself must participate in an inheritance hierarchy, declare an explicit class.
 
-## 4. Giới hạn khi tham chiếu đến lớp ngầm định
+## 4. Limitations When Referencing the Implicit Class
 
-Tên của lớp ngầm định do host system quyết định và không nằm trong phạm vi tên có thể dùng trong mã nguồn. Vì vậy, không thể dựa vào tên tệp để tham chiếu đến lớp này, kể cả khi trình biên dịch tạo file `.class` có tên tương ứng.
+The name of the implicitly declared class is determined by the host system and is not in the name scope usable within source code. Hence, you cannot rely on the filename to reference this class, even if the compiler emits a `.class` file with a matching name.
 
-Ví dụ, trong tệp `Inventory.java`, không được giả định rằng có thể viết:
+For instance, inside `Inventory.java`, you must not assume you can write:
 
 ```java
-Inventory app = new Inventory(); // Lỗi: không thể tham chiếu lớp ngầm định bằng tên.
-Function<String, String> normalizer = Inventory::normalize; // Giả sử normalize là static method.
+Inventory app = new Inventory(); // Error: cannot reference the implicit class by name.
+Function<String, String> normalizer = Inventory::normalize; // Assuming normalize is a static method.
 ```
 
-Hai cách viết trên cần tên lớp `Inventory` có thể truy cập được. Lớp ngầm định không cung cấp tên như vậy, nên không thể dùng nó để tạo đối tượng trực tiếp hoặc làm qualifier cho method reference đến phương thức static của chính lớp.
+Both expressions require an accessible class name `Inventory`. The implicitly declared class provides no such name, so it cannot be used to instantiate objects directly or as a qualifier for a method reference to a static method of that same class.
 
-Trong phạm vi lớp ngầm định, vẫn có thể gọi các thành viên bằng tên đơn giản. Trong instance method hoặc instance main method, có thể dùng `this` và method reference đến phương thức instance:
+Within the implicitly declared class, members can still be invoked by simple name. Inside an instance method or instance main method, `this` and method references to instance methods can be used:
 
 ```java
 import java.util.function.Supplier;
@@ -176,11 +176,11 @@ String currentName() {
 }
 ```
 
-`this::currentName` tham chiếu đến phương thức instance trên đối tượng mà launcher đã tạo. `this` không dùng được trong static method. Nếu cần dùng một phương thức static bên trong cùng lớp, có thể gọi nó bằng tên phương thức trong phạm vi lớp; nhưng không thể viết method reference theo dạng `Inventory::normalize` vì tên lớp ngầm định không thể được tham chiếu.
+`this::currentName` refers to the instance method on the object created by the launcher. `this` cannot be used inside a static method. To call a static method within the same class, call it by method name within class scope; however, you cannot write a method reference like `Inventory::normalize` because the implicit class name cannot be referenced.
 
-## 5. Ví dụ tổng hợp và cách chuyển sang lớp tường minh
+## 5. Comprehensive Example and How to Move to an Explicit Class
 
-Ví dụ sau thể hiện cách tổ chức phù hợp với compact source file: trường và phương thức thuộc lớp ngầm định, helper là lớp thành viên, và instance main là điểm bắt đầu chương trình.
+The following example shows an organization suited to a compact source file: fields and methods belong to the implicitly declared class, the helper is a member class, and instance main is the program entry point.
 
 ```java
 String reportName = "Daily inventory";
@@ -202,7 +202,7 @@ static class Formatter {
 }
 ```
 
-Đây là cách viết gọn cho chương trình độc lập. Khi chương trình cần package có tên, constructor có tham số, khả năng được tham chiếu từ lớp khác, hoặc cần kế thừa/triển khai interface ở lớp chính, hãy chuyển sang lớp thông thường:
+This is a concise style for standalone programs. When the program needs a named package, parameterized constructors, the ability to be referenced from other classes, or inheritance/interface implementation on the main class, convert to an ordinary class:
 
 ```java
 package com.example.inventory;
@@ -231,27 +231,27 @@ public class InventoryReport {
 }
 ```
 
-Lớp tường minh có tên ổn định để lớp khác tham chiếu, thuộc package được chỉ định, có thể khai báo constructor, initializer, superclass và interface theo nhu cầu. Đây là lựa chọn phù hợp khi chương trình bắt đầu có nhiều thành phần hoặc cần trở thành một phần của thư viện hay ứng dụng lớn.
+An explicit class has a stable name for other classes to reference, belongs to a specified package, and can declare constructors, initializers, superclasses, and interfaces as needed. This is the right choice once the program starts gaining multiple components or needs to become part of a library or large application.
 
-## 6. Cách chọn cấu trúc phù hợp
+## 6. Choosing the Appropriate Structure
 
-| Nhu cầu | Compact source file | Lớp thông thường |
+| Requirement | Compact Source File | Ordinary Class |
 | --- | --- | --- |
-| Ví dụ ngắn, bài thực hành, tiện ích một tệp | Phù hợp | Có thể dùng nhưng cần nhiều khai báo hơn |
-| Dùng package có tên | Không hỗ trợ cho lớp ngầm định | Hỗ trợ |
-| Cung cấp lớp `public` để package khác sử dụng | Không phù hợp | Hỗ trợ |
-| Constructor có tham số hoặc nhiều constructor | Không hỗ trợ cho lớp ngầm định | Hỗ trợ |
-| Kế thừa hoặc triển khai interface ở lớp chính | Không hỗ trợ cho lớp ngầm định | Hỗ trợ |
-| Helper chỉ dùng trong một chương trình | Có thể khai báo member class/interface | Có thể khai báo lớp riêng |
-| Được lớp khác tham chiếu trực tiếp bằng tên | Không thể tham chiếu lớp ngầm định | Có thể tham chiếu theo quy tắc truy cập |
+| Short example, exercise, single-file utility | Suitable | Usable, though requires more declarations |
+| Use a named package | Not supported for implicit class | Supported |
+| Provide a `public` class for other packages | Not suitable | Supported |
+| Parameterized or multiple constructors | Not supported for implicit class | Supported |
+| Inheritance or implementing interfaces on main class | Not supported for implicit class | Supported |
+| Helper used only within one program | Can declare member class/interface | Can declare separate class |
+| Referenced directly by name from other classes | Cannot reference implicit class | Referenceable per access rules |
 
-Nếu chương trình chỉ cần một điểm vào để minh họa cú pháp hoặc xử lý một tác vụ nhỏ, compact source file giúp tập trung vào logic. Khi cần namespace, API có thể tái sử dụng, constructor tùy chỉnh hoặc quan hệ kế thừa, hãy chuyển sang lớp tường minh thay vì cố gắng biến lớp ngầm định thành một thành phần kiến trúc.
+If a program only needs an entry point to demonstrate syntax or handle a small task, a compact source file helps keep focus on the logic. When needing namespaces, reusable APIs, custom constructors, or inheritance hierarchies, switch to an explicit class rather than trying to turn the implicit class into an architectural component.
 
-Compact source files là tính năng ổn định từ Java 25. Trên JDK 25 hoặc mới hơn, có thể sử dụng trực tiếp mà không cần bật preview. Khi biên soạn tài liệu hoặc ví dụ cho JDK 23, cần ghi rõ tính năng khi đó còn ở trạng thái preview; không lấy các chi tiết preview đã thay đổi làm quy tắc cho JDK hiện hành.
+Compact source files are a stable feature starting in Java 25. On JDK 25 or later, they can be used directly without enabling preview. When authoring docs or examples for JDK 23, state clearly that the feature was in preview at that time; do not take preview details that have changed as rules for current JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification 26, §7.3 — Compilation Units](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.3): cú pháp compact compilation unit, phạm vi package và nhập kiểu tự động.
-- [Java Language Specification 26, §8.1.8 — Implicitly Declared Classes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.8): đặc tính lớp ngầm định, constructor mặc định và các thành viên được phép.
-- [Oracle Java 26 Language Guide — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/26/language/compact-source-files-instance-main-methods.html): ví dụ, giới hạn package, constructor, tham chiếu lớp và cách mở rộng chương trình.
-- [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): cơ sở thiết kế và trạng thái chính thức của tính năng trong Java 25.
+- [Java Language Specification 26, §7.3 — Compilation Units](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.3): compact compilation unit syntax, package scope, and automatic type imports.
+- [Java Language Specification 26, §8.1.8 — Implicitly Declared Classes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.8): implicitly declared class properties, default constructor, and allowed members.
+- [Oracle Java 26 Language Guide — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/26/language/compact-source-files-instance-main-methods.html): examples, package/constructor/class-reference limitations, and growing a program.
+- [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): design rationale and official status of the feature in Java 25.

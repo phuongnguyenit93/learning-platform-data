@@ -1,91 +1,91 @@
-# Khác biệt giữa suy luận `var` và phép thu hẹp hằng số khi gán trong Java
+# Difference Between `var` Inference and Constant Narrowing in Assignment in Java
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi học Java 10+ và khai báo biến bằng `var`, một câu hỏi dễ gây nhầm lẫn là: vì sao `byte a = 100;` biên dịch được nhưng `var a = 100;` lại tạo ra biến kiểu `int`, không phải `byte`? Cả hai đều được trình biên dịch xử lý trước lúc chương trình chạy, nhưng **đó là hai quy tắc khác nhau**.
+When learning Java 10+ and declaring variables with `var`, a confusing question often arises: why does `byte a = 100;` compile whereas `var a = 100;` creates an `int` variable rather than a `byte`? Both are processed by the compiler before the program runs, yet **they are two distinct rules**.
 
-Sau bài học, bạn có thể:
-- Xác định kiểu của biến khi dùng `var` và literal số nguyên.
-- Giải thích khi nào Java cho phép tự động thu hẹp *biểu thức hằng* trong ngữ cảnh gán.
-- Phân biệt `var`, kiểu đích tường minh, ép kiểu `(byte)` và việc dùng `final`.
-- Nhận biết lỗi khi giá trị vượt phạm vi, khi biểu thức không còn là hằng hoặc khi biểu thức có kiểu `long`.
+After this lesson, you can:
+- Determine a variable's type when using `var` and integer literals.
+- Explain when Java allows automatic narrowing of *constant expressions* in assignment contexts.
+- Distinguish `var`, explicit target types, `(byte)` casts, and the use of `final`.
+- Recognize errors when a value exceeds range, when an expression is no longer constant, or when an expression has type `long`.
 
-> Các quy tắc dưới đây vẫn áp dụng trong Java hiện đại. Ví dụ chạy độc lập với JDK 17 trở lên; `var` cho biến cục bộ được hỗ trợ từ Java 10.
+> The rules below still apply in modern Java. Examples run standalone on JDK 17 or later; `var` for local variables has been supported since Java 10.
 
-## 1. Hai khai báo trông gần giống nhưng có kiểu khác nhau
+## 1. Two Similar-Looking Declarations with Different Types
 
 ~~~java
-byte small = 100;       // small có kiểu byte
-var number = 100;       // number có kiểu int
-var another = (byte) 100; // another có kiểu byte
+byte small = 100;       // small has type byte
+var number = 100;       // number has type int
+var another = (byte) 100; // another has type byte
 ~~~
 
-**`byte small = 100;` — chuyển đổi trong ngữ cảnh gán.** Bên trái đã chỉ rõ kiểu đích là `byte`. Bên phải `100` là một *integer literal* kiểu `int`, nhưng cũng là biểu thức hằng biết trước giá trị lúc biên dịch. Vì 100 nằm trong phạm vi của `byte`, Java cho phép chuyển đổi thu hẹp đặc biệt từ `int` sang `byte` mà không cần viết `(byte)`.
+**`byte small = 100;` — conversion in an assignment context.** The left-hand side explicitly specifies the target type `byte`. On the right-hand side, `100` is an *integer literal* of type `int`, but it is also a constant expression whose value is known at compile time. Because 100 is within the range of `byte`, Java allows a special narrowing conversion from `int` to `byte` without writing `(byte)`.
 
-**`var number = 100;` — suy luận kiểu của biến cục bộ.** Bên trái chưa đưa ra kiểu đích `byte`. Trình biên dịch xác định kiểu của biểu thức khởi tạo `100` là `int` và suy luận `number` cũng có kiểu **`int`**. Java **không chọn kiểu nguyên thủy nhỏ nhất đủ chứa giá trị**.
+**`var number = 100;` — local-variable type inference.** The left-hand side does not provide a `byte` target type. The compiler determines the type of the initializer expression `100` as `int` and infers that `number` also has type **`int`**. Java **does not choose the smallest primitive type capable of holding the value**.
 
-**`var another = (byte) 100;` — suy luận từ biểu thức đã ép kiểu.** Biểu thức `(byte) 100` có kiểu `byte`, vì vậy `another` được suy luận là `byte`. Ở đây kiểu `byte` đến từ phép ép kiểu viết rõ trong biểu thức khởi tạo, không phải do `var` tự thu hẹp `100`.
+**`var another = (byte) 100;` — inference from a cast expression.** The expression `(byte) 100` has type `byte`, so `another` is inferred as `byte`. Here, the `byte` type comes from the explicit cast written in the initializer expression, not from `var` narrowing `100`.
 
-Quy tắc quan trọng: **Giá trị có vừa `byte` hay không không tự quyết định kiểu của `var`**. Kiểu tĩnh của biểu thức khởi tạo mới quyết định kiểu suy luận.
+Important rule: **Whether a value fits in `byte` does not by itself determine the type of `var`**. The static type of the initializer expression determines the inferred type.
 
-## 2. Phép thu hẹp hằng số trong ngữ cảnh gán là gì?
+## 2. What Is Constant Narrowing in Assignment Contexts?
 
-Theo quy tắc *assignment contexts* của Java Language Specification (JLS §5.2), một biểu thức hằng có kiểu `byte`, `short`, `char` hoặc `int` có thể được chuyển đổi thu hẹp sang **`byte`, `short` hoặc `char`** khi giá trị của nó biểu diễn được trong kiểu đích.
+According to the *assignment contexts* rules in the Java Language Specification (JLS §5.2), a constant expression of type `byte`, `short`, `char`, or `int` can be narrowed to **`byte`, `short`, or `char`** when its value is representable in the target type.
 
-Các giới hạn thường cần nhớ:
+Common limits to remember:
 
-| Kiểu đích | Phạm vi giá trị |
+| Target type | Value range |
 | --- | --- |
-| `byte` | -128 đến 127 |
-| `short` | -32.768 đến 32.767 |
-| `char` | 0 đến 65.535, biểu diễn một đơn vị mã UTF-16 |
+| `byte` | -128 to 127 |
+| `short` | -32,768 to 32,767 |
+| `char` | 0 to 65,535, representing a UTF-16 code unit |
 
-Ví dụ sau đều hợp lệ:
+All of the following examples are valid:
 
 ~~~java
-byte a = 127;             // 127 là hằng int và nằm trong phạm vi byte
-byte b = 40 + 2;          // 40 + 2 là biểu thức hằng int có giá trị 42
-short c = 20_000 + 100;   // Biểu thức hằng int có giá trị 20_100
-char letter = 65;         // Ký tự 'A' có mã UTF-16 là 65
+byte a = 127;             // 127 is an int constant and fits in byte range
+byte b = 40 + 2;          // 40 + 2 is an int constant expression with value 42
+short c = 20_000 + 100;   // int constant expression with value 20_100
+char letter = 65;         // Character 'A' has UTF-16 code 65
 ~~~
 
-Điểm đặc biệt: `40 + 2` thường có **kiểu biểu thức `int`**; nhờ kiểu đích `byte` và giá trị hằng phù hợp, khai báo `byte b = 40 + 2;` mới được chấp nhận. Đừng diễn giải rằng phép cộng nguyên trong Java tự tạo ra `byte`.
+Key detail: `40 + 2` normally has **expression type `int`**; thanks to the `byte` target type and the fitting constant value, the declaration `byte b = 40 + 2;` is accepted. Do not interpret this as integer addition in Java producing a `byte` by itself.
 
-**Không phải mọi số nhỏ đều được tự động thu hẹp.** Những khai báo sau là **lỗi biên dịch có chủ ý**:
+**Not every small number is automatically narrowed.** The following declarations are **intentional compile errors**:
 
 ~~~java
-// byte tooLarge = 128;  // 128 vượt giá trị lớn nhất của byte
+// byte tooLarge = 128;  // 128 exceeds the maximum byte value
 // short tooLarge = 32768;
-// char negative = -1;    // char không chứa giá trị âm
-// byte fromLong = 100L;  // 100L có kiểu long, không thuộc quy tắc thu hẹp hằng số này
+// char negative = -1;    // char cannot hold negative values
+// byte fromLong = 100L;  // 100L has type long, outside this constant narrowing rule
 ~~~
 
-Dù giá trị của `100L` có thể chứa trong một `byte`, quy tắc đặc biệt ở §5.2 không cho phép gán thẳng *hằng kiểu `long`* cho `byte` theo cách ấy.
+Even though the value of `100L` could fit in a `byte`, the special rule in §5.2 does not allow directly assigning a *`long` constant* to `byte` in that way.
 
-## 3. Vì sao `var` không thực hiện thu hẹp hằng số?
+## 3. Why Doesn't `var` Perform Constant Narrowing?
 
-Khi khai báo một biến cục bộ bằng `var`, JLS §14.4.1 chỉ dẫn xét biểu thức khởi tạo **như một biểu thức độc lập, không có ngữ cảnh gán tới kiểu đích được khai báo**. Bởi vậy không có kiểu đích `byte` để kích hoạt quy tắc thu hẹp hằng số của §5.2.
+When declaring a local variable with `var`, JLS §14.4.1 specifies evaluating the initializer expression **as a standalone expression, without an assignment context toward a declared target type**. Hence there is no `byte` target type to trigger the constant narrowing rule of §5.2.
 
-So sánh:
+Comparison:
 
-| Khai báo | Kết quả | Lý do |
+| Declaration | Result | Reason |
 | --- | --- | --- |
-| `byte x = 100;` | Hợp lệ, `x: byte` | Có kiểu đích `byte`; hằng `int` nằm trong miền giá trị |
-| `var x = 100;` | Hợp lệ, `x: int` | Literal `100` có kiểu `int` |
-| `var x = (byte) 100;` | Hợp lệ, `x: byte` | Biểu thức ép kiểu có kiểu `byte` |
-| `short x = 10 + 20;` | Hợp lệ, `x: short` | Biểu thức hằng `int` có giá trị 30 |
-| `var x = 10 + 20;` | Hợp lệ, `x: int` | Kết quả của biểu thức cộng có kiểu `int` |
-| `char x = 65;` | Hợp lệ, `x: char` | Hằng `int` 65 vừa kiểu `char` |
-| `var x = 65;` | Hợp lệ, `x: int` | `var` suy luận từ literal `int` |
-| `var x = 'A';` | Hợp lệ, `x: char` | Literal ký tự `'A'` đã có kiểu `char` |
-| `var x = 100L;` | Hợp lệ, `x: long` | Hậu tố `L` cho kiểu `long` |
-| `var x = 1.0;` | Hợp lệ, `x: double` | Literal dấu phẩy động mặc định `double` |
+| `byte x = 100;` | Valid, `x: byte` | Has target type `byte`; `int` constant is within range |
+| `var x = 100;` | Valid, `x: int` | Literal `100` has type `int` |
+| `var x = (byte) 100;` | Valid, `x: byte` | Cast expression has type `byte` |
+| `short x = 10 + 20;` | Valid, `x: short` | `int` constant expression has value 30 |
+| `var x = 10 + 20;` | Valid, `x: int` | Result of addition expression has type `int` |
+| `char x = 65;` | Valid, `x: char` | `int` constant 65 fits `char` |
+| `var x = 65;` | Valid, `x: int` | `var` infers from `int` literal |
+| `var x = 'A';` | Valid, `x: char` | Character literal `'A'` already has type `char` |
+| `var x = 100L;` | Valid, `x: long` | `L` suffix gives type `long` |
+| `var x = 1.0;` | Valid, `x: double` | Floating-point literal defaults to `double` |
 
-Trong từng dòng của bảng, hãy hiểu đây là **các khai báo độc lập**; nếu chép cùng khối thì cần đổi tên `x` để tránh khai báo trùng.
+Treat each row in the table as an **independent declaration**; if copying into the same block, rename `x` to avoid duplicate declarations.
 
-## 4. Chương trình minh họa có thể biên dịch và chạy trên Java 17+
+## 4. Compilable and Runnable Demonstration Program on Java 17+
 
-Lưu vào tệp **VarAndConstantNarrowingDemo.java**:
+Save as **VarAndConstantNarrowingDemo.java**:
 
 ~~~java
 public class VarAndConstantNarrowingDemo {
@@ -124,14 +124,14 @@ public class VarAndConstantNarrowingDemo {
 }
 ~~~
 
-Mở terminal tại thư mục chứa tệp rồi chạy:
+Open a terminal in the directory containing the file and run:
 
 ~~~bash
 javac VarAndConstantNarrowingDemo.java
 java VarAndConstantNarrowingDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 byte explicit: byte
@@ -145,81 +145,81 @@ from constant: 120
 boxed value: 42
 ~~~
 
-**Điểm quan sát:**
+**Observations:**
 
-- Hai phương thức `typeOf(byte)` và `typeOf(int)` minh họa lựa chọn overload dựa trên **kiểu tĩnh lúc biên dịch**. Kết quả `var literal: int` cho thấy trình biên dịch không suy luận `byte` từ giá trị 100.
-- `var inferredFromByte = explicitByte;` có kiểu `byte` vì biểu thức khởi tạo là một biến `byte`. Không phải cứ dùng `var` là suy ra `int`.
-- `explicitByte + 1` có kiểu `int` do quy tắc *binary numeric promotion* của phép toán số nguyên; vì vậy `promoted` là `int`.
-- `final int LIMIT = 120;` là biến hằng kiểu nguyên thủy được khởi tạo bằng biểu thức hằng; `byte fromConstant = LIMIT;` hợp lệ vì giá trị được biết lúc biên dịch và nằm trong miền `byte`.
-- `Byte boxed = 42;` hợp lệ nhờ trường hợp đặc biệt trong ngữ cảnh gán: từ hằng `int` 42, Java cho phép thu hẹp sang `byte` rồi boxing sang `Byte`. Đừng nhầm cơ chế này với việc `var` tự suy ra `Byte`.
+- The two methods `typeOf(byte)` and `typeOf(int)` demonstrate overload selection based on **compile-time static type**. The output `var literal: int` shows the compiler does not infer `byte` from the value 100.
+- `var inferredFromByte = explicitByte;` has type `byte` because the initializer expression is a `byte` variable. Using `var` does not always infer `int`.
+- `explicitByte + 1` has type `int` due to *binary numeric promotion* rules for integer operations; hence `promoted` is `int`.
+- `final int LIMIT = 120;` is a primitive constant variable initialized with a constant expression; `byte fromConstant = LIMIT;` is valid because the value is known at compile time and fits within `byte`.
+- `Byte boxed = 42;` is valid thanks to a special case in assignment contexts: from the `int` constant 42, Java allows narrowing to `byte` followed by boxing to `Byte`. Do not confuse this mechanism with `var` automatically inferring `Byte`.
 
-Các ví dụ này chỉ dựa vào khả năng của ngôn ngữ Java vẫn còn dùng trong JDK hiện hành; không cần thư viện ngoài.
+These examples rely solely on Java language capabilities still used in current JDKs; no external libraries are needed.
 
-## 5. Khi giá trị nằm trong miền `byte` nhưng vẫn không gán trực tiếp được
+## 5. When a Value Is Within `byte` Range Yet Still Cannot Be Assigned Directly
 
-Phép thu hẹp hằng số **không phụ thuộc đơn thuần vào giá trị thực tế lúc chạy**, mà phụ thuộc việc biểu thức phía phải có phải biểu thức hằng hợp lệ hay không.
+Constant narrowing **does not depend merely on the actual runtime value**, but on whether the right-hand side is a valid constant expression.
 
-### 5.1. Biến `int` thông thường không phải biểu thức hằng
+### 5.1. Ordinary `int` Variables Are Not Constant Expressions
 
 ~~~java
 int ordinary = 100;
-// byte a = ordinary;  // Lỗi biên dịch: int -> byte cần phép chuyển đổi phù hợp
+// byte a = ordinary;  // Compile error: int -> byte requires a suitable conversion
 
 var inferred = 100;
-// byte b = inferred;  // Lỗi tương tự: inferred có kiểu int
+// byte b = inferred;  // Similar error: inferred has type int
 
-byte c = (byte) ordinary; // Hợp lệ: có ép kiểu tường minh
+byte c = (byte) ordinary; // Valid: explicit cast
 ~~~
 
-Dù cả `ordinary` và `inferred` đang chứa 100, chúng đều là biến `int` thông thường. Java không lấy thông tin *giá trị hiện tại* của chúng để tự thu hẹp khi gán sang `byte`.
+Even though both `ordinary` and `inferred` hold 100, they are ordinary `int` variables. Java does not use information about their *current value* to narrow automatically when assigning to `byte`.
 
-### 5.2. `final` chỉ giúp nếu thỏa định nghĩa biến hằng
+### 5.2. `final` Only Helps If It Satisfies the Definition of a Constant Variable
 
 ~~~java
-final int LIMIT = 127; // Biến hằng: final, primitive, initializer là biểu thức hằng
-byte a = LIMIT;        // Hợp lệ
+final int LIMIT = 127; // Constant variable: final, primitive, initializer is a constant expression
+byte a = LIMIT;        // Valid
 
 final int computed = 60 + 10;
-byte b = computed;     // Hợp lệ, vì 60 + 10 là biểu thức hằng
+byte b = computed;     // Valid, since 60 + 10 is a constant expression
 
 final int runtime = Integer.parseInt("100");
-// byte c = runtime;   // Lỗi: initializer gọi phương thức, không phải biểu thức hằng
+// byte c = runtime;   // Error: initializer calls a method, not a constant expression
 ~~~
 
-Một biến `final` không thể gán lại sau khi đã khởi tạo, nhưng **không phải mọi biến `final` đều là biến hằng theo ngôn ngữ Java**. Khi giá trị cần được tính bằng một lời gọi phương thức lúc chạy, compiler không áp dụng cùng ngoại lệ thu hẹp hằng số.
+A `final` variable cannot be reassigned after initialization, but **not every `final` variable is a constant variable in the Java language**. When the value must be computed by a method call at runtime, the compiler does not apply the same constant narrowing exception.
 
-Tương tự, `final var k = 100;` vẫn suy luận `k` là `int`; từ khóa `final` không làm `var` chọn kiểu hẹp hơn.
+Similarly, `final var k = 100;` still infers `k` as `int`; the `final` keyword does not cause `var` to choose a narrower type.
 
-### 5.3. Biểu thức không phải hằng: `byte` với phép cộng
+### 5.3. Non-Constant Expressions: `byte` with Addition
 
 ~~~java
 byte a = 10;
 byte b = 20;
 
-// byte sum = a + b;   // Lỗi: a + b có kiểu int và không phải hằng compile-time
-var sum = a + b;       // Hợp lệ: sum có kiểu int
+// byte sum = a + b;   // Error: a + b has type int and is not a compile-time constant
+var sum = a + b;       // Valid: sum has type int
 byte narrowed = (byte) (a + b);
 ~~~
 
-Kể cả khi hai biến `a`, `b` có kiểu `byte`, phép cộng số nguyên thường đưa toán hạng lên `int`. `var sum` phản ánh đúng kiểu kết quả của biểu thức cộng.
+Even when both variables `a` and `b` have type `byte`, integer addition normally promotes operands to `int`. `var sum` accurately reflects the result type of the addition expression.
 
-Nếu bắt buộc lưu kết quả vào `byte`, hãy kiểm tra điều kiện miền giá trị. Ép kiểu rõ ràng có thể mất dữ liệu: `(byte) 128` tạo ra `-128`, trong khi `byte x = 128;` báo lỗi biên dịch. Lựa chọn an toàn khi tính toán là dùng `int` cho kết quả và chỉ chuyển sang `byte` sau khi xác nhận kết quả nằm trong `[-128, 127]`.
+If storing the result in `byte` is required, check range conditions. Explicit casting can lose data: `(byte) 128` produces `-128`, whereas `byte x = 128;` reports a compile error. A safe choice during calculation is using `int` for the result and converting to `byte` only after confirming the result lies in `[-128, 127]`.
 
-## 6. Thu hẹp hằng số trong phép gán không đồng nghĩa với mọi chỗ dùng số hằng
+## 6. Constant Narrowing in Assignment Does Not Apply Everywhere Constants Are Used
 
-Ngữ cảnh gán cho biến và ngữ cảnh truyền đối số vào phương thức tuân theo các quy tắc chuyển đổi khác nhau.
+Variable assignment contexts and method argument passing contexts follow different conversion rules.
 
-Ví dụ sau **minh họa lỗi biên dịch**:
+The following example **demonstrates a compile error**:
 
 ~~~java
 static void acceptByte(byte value) {
     System.out.println(value);
 }
 
-// acceptByte(100); // Lỗi: truyền int literal vào tham số byte không tự thu hẹp
+// acceptByte(100); // Error: passing an int literal to a byte parameter does not auto-narrow
 ~~~
 
-Với phương thức trên, cách gọi hợp lệ là:
+For the method above, valid calls are:
 
 ~~~java
 acceptByte((byte) 100);
@@ -227,13 +227,13 @@ byte value = 100;
 acceptByte(value);
 ~~~
 
-Hai đoạn này là **mã minh họa đặt trong lớp và phương thức phù hợp**, không phải một chương trình độc lập. Tương tự, phép gán vào một biến có kiểu đích tường minh không nên được suy diễn thành quy tắc cho tất cả biểu thức hoặc tất cả lời gọi phương thức.
+These two snippets are **illustrative code placed in an appropriate class and method**, not a standalone program. Likewise, assignment to a variable with an explicit target type should not be extrapolated into a rule for all expressions or all method calls.
 
-Ngoài ra, toán tử gán kết hợp (ví dụ `byte x = 1; x += 1;`) có quy tắc chuyển đổi riêng. Nó không chứng minh rằng phép gán thông thường `x = x + 1` sẽ hợp lệ; trong trường hợp này `x + 1` là `int`. Khi giải thích suy luận `var`, hãy xét **kiểu của biểu thức khởi tạo**, không trộn với ngoại lệ của gán kết hợp.
+In addition, compound assignment operators (e.g., `byte x = 1; x += 1;`) have their own conversion rules. That does not prove ordinary assignment `x = x + 1` is valid; in that case `x + 1` is `int`. When explaining `var` inference, inspect **the type of the initializer expression**, without mixing it with the compound-assignment exception.
 
-## 7. Nên chọn `var` hay kiểu tường minh?
+## 7. Should You Choose `var` or an Explicit Type?
 
-**Nên viết rõ `byte`, `short`, `char` khi kiểu lưu trữ là một phần yêu cầu**, ví dụ giao thức nhị phân, hợp đồng dữ liệu hoặc API xác định kiểu cụ thể:
+**Write `byte`, `short`, `char` explicitly when the storage type is part of the requirement**, such as binary protocols, data contracts, or APIs specifying exact types:
 
 ~~~java
 byte protocolCode = 100;
@@ -241,7 +241,7 @@ short packetCount = 250;
 char initial = 'A';
 ~~~
 
-**Có thể dùng `var` khi kiểu biểu thức rõ ràng** và bạn thực sự muốn giữ kiểu của nó:
+**Use `var` when the expression's type is clear** and you genuinely want to keep its type:
 
 ~~~java
 var code = 100;             // int
@@ -249,13 +249,13 @@ var longCode = 100L;        // long
 var byteCode = (byte) 100;  // byte
 ~~~
 
-Đừng chọn `var` chỉ vì số hiện tại nhỏ, rồi mặc định nó tiết kiệm bộ nhớ như `byte`. Mục đích của `var` là giảm việc ghi lặp tên kiểu, **không phải tối ưu kích cỡ kiểu số**. Với biểu thức số học, đặc biệt là literal và toán tử `+`, `-`, `*`, hãy biết quy tắc xác định kiểu của biểu thức.
+Do not choose `var` simply because the current number is small and assume it saves memory like `byte`. The purpose of `var` is to reduce repetitive type names, **not to optimize numeric type sizes**. For arithmetic expressions, especially literals and operators `+`, `-`, `*`, know the rules that determine an expression's type.
 
-Cũng đừng dùng phép ép kiểu để che việc giá trị có thể tràn miền. Nếu dữ liệu cần `byte` nhưng đầu vào có thể vượt phạm vi, hãy kiểm tra miền trước, sau đó mới ép kiểu theo chủ đích.
+Also avoid using casts to hide potential out-of-range values. If data requires `byte` but input may exceed range, validate the range first, then cast intentionally.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-Đọc từng dòng như một khai báo độc lập, xác định kiểu/kết quả hoặc lỗi biên dịch:
+Read each line as an independent declaration and determine the type/result or compile error:
 
 ~~~java
 byte a = 10 + 20;
@@ -271,27 +271,27 @@ byte i = h;
 var k = 12L;
 ~~~
 
-**Đáp án:**
+**Answers:**
 
-1. `a` là `byte`, vì `10 + 20` là biểu thức hằng `int` có giá trị 30 và vừa `byte`.
-2. `b` là `int`, vì kết quả của phép cộng hai literal `int` có kiểu `int`.
-3. `c` là `short`, do biểu thức khởi tạo có ép kiểu `(short)`.
-4. `d` là `short`; `e` lỗi vì 32.768 vượt `short`.
-5. `f` là `int`; `g` lỗi vì `f` không phải biểu thức hằng.
-6. `h` là biến hằng `int`; `i` là `byte`, khai báo được vì 12 vừa miền `byte`.
-7. `j` lỗi vì `12L` có kiểu `long`; `k` có kiểu `long`.
+1. `a` is `byte`, because `10 + 20` is an `int` constant expression with value 30 and fits in `byte`.
+2. `b` is `int`, because the result of adding two `int` literals has type `int`.
+3. `c` is `short`, because the initializer expression has a `(short)` cast.
+4. `d` is `short`; `e` errors because 32,768 exceeds `short`.
+5. `f` is `int`; `g` errors because `f` is not a constant expression.
+6. `h` is an `int` constant variable; `i` is `byte`, valid because 12 fits in `byte`.
+7. `j` errors because `12L` has type `long`; `k` has type `long`.
 
-## 9. Ghi nhớ và tài liệu chuẩn
+## 9. Key Takeaways and Official References
 
-- **`var`**: xác định kiểu của biến từ **kiểu biểu thức khởi tạo**, với biểu thức được xét độc lập, không lấy kiểu nhỏ nhất chứa được giá trị.
-- **Thu hẹp hằng số khi gán**: cần **kiểu đích rõ ràng**, một biểu thức hằng thuộc kiểu được phép và giá trị nằm trong phạm vi kiểu đích.
-- **Ép kiểu `(byte)`, `(short)`, `(char)`**: làm đổi kiểu của biểu thức một cách tường minh, có thể mất dữ liệu nếu giá trị vượt miền.
-- **`final`**: không làm kiểu suy luận của `var` tự thu hẹp; chỉ các biến `final` thỏa định nghĩa *constant variable* mới tham gia biểu thức hằng theo quy tắc ngôn ngữ.
+- **`var`**: determines the variable's type from **the initializer expression's type**, with the expression evaluated standalone, rather than picking the smallest type that can hold the value.
+- **Constant narrowing on assignment**: requires an **explicit target type**, a constant expression of an allowed type, and a value within the target type's range.
+- **Casts `(byte)`, `(short)`, `(char)`**: explicitly change the expression's type, risking data loss if the value is out of range.
+- **`final`**: does not make `var` infer a narrower type; only `final` variables satisfying the definition of a *constant variable* participate in constant expressions according to language rules.
 
-Tham khảo:
-- [JLS §14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4.1): kiểu của biến cục bộ khai báo với `var`.
-- [JLS §5.2 — Assignment Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.2): điều kiện thu hẹp biểu thức hằng khi gán.
-- [JLS §4.12.4 — `final` Variables](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.12.4): định nghĩa biến hằng.
-- [JLS §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.29): những biểu thức được tính là hằng tại thời điểm biên dịch.
+References:
+- [JLS §14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4.1): type of local variables declared with `var`.
+- [JLS §5.2 — Assignment Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.2): conditions for narrowing constant expressions on assignment.
+- [JLS §4.12.4 — `final` Variables](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.12.4): definition of constant variables.
+- [JLS §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.29): expressions evaluated as constants at compile time.
 
-**Kết luận:** `byte x = 100;` và `var x = 100;` khác nhau vì dòng thứ nhất có **kiểu đích `byte`** cho quy tắc thu hẹp hằng số, còn dòng thứ hai suy luận trực tiếp **kiểu `int` của biểu thức `100`**. Cả hai đều an toàn kiểu tĩnh và vẫn là quy tắc của Java hiện đại.
+**Conclusion:** `byte x = 100;` and `var x = 100;` differ because the first has **target type `byte`** for the constant narrowing rule, whereas the second directly infers **type `int` of the expression `100`**. Both are statically type-safe and remain the rules of modern Java.

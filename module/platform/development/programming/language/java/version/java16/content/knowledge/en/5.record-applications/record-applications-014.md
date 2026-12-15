@@ -1,35 +1,35 @@
-# Kiểm thử round-trip dữ liệu qua mapper mà vẫn chạy validation constructor
+# Round-Trip Testing Data Through Mappers While Still Running Constructor Validation
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record phù hợp để biểu diễn DTO, command và value object vì component được thiết lập qua constructor, có accessor rõ ràng và equality theo giá trị. Trong ứng dụng thực tế, dữ liệu thường đi qua nhiều bước: JSON được ánh xạ thành DTO, mapper chuyển DTO thành mô hình miền, rồi mapper khác tạo response hoặc dữ liệu lưu trữ. Bài học này hướng dẫn kiểm thử round-trip qua các bước đó, đồng thời chứng minh validation trong canonical hoặc compact constructor vẫn được thực thi khi mapper và thư viện tạo record.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records are well-suited for representing DTOs, commands, and value objects because components are populated via constructors, have clear accessors, and provide value-based equality. In real applications, data often passes through several layers: JSON is mapped to a DTO, a mapper converts the DTO to a domain model, and another mapper builds a response or persistence payload. This lesson shows how to round-trip test across those steps while proving that validation inside canonical or compact constructors still executes when mappers and libraries instantiate records.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt round-trip qua mapper với round-trip qua JSON.
-- Thiết kế record có invariant và defensive copy trong constructor.
-- Viết mapper chuyển đổi DTO sang domain record và chiều ngược lại.
-- Kiểm tra round-trip bằng `equals()` của record khi semantics phù hợp.
-- Kiểm tra JSON bằng cấu trúc dữ liệu thay vì so sánh chuỗi JSON thô.
-- Xác minh constructor validation chạy trong quá trình deserialize và mapping.
-- Kiểm thử dữ liệu thiếu, null, sai kiểu, giá trị ngoài miền và collection lồng nhau.
-- Tránh các test chỉ chứng minh serialize thành công nhưng bỏ sót lỗi deserialize hoặc mapping.
+- Distinguish mapper round-trips from JSON round-trips.
+- Design records with invariants and defensive copies inside their constructors.
+- Write mappers converting DTOs to domain records and back.
+- Verify round-trips using record `equals()` when semantics match.
+- Verify JSON structurally rather than comparing raw JSON strings.
+- Confirm constructor validation executes during deserialization and mapping.
+- Test missing fields, nulls, type mismatches, out-of-range values, and nested collections.
+- Avoid tests that prove serialization succeeds while missing deserialization or mapping bugs.
 
-## 1. Round-trip đang kiểm tra điều gì?
+## 1. What Does Round-Trip Testing Actually Verify?
 
-Round-trip nghĩa là đưa dữ liệu đi qua một chuỗi chuyển đổi rồi kiểm tra dữ liệu thu được có giữ đúng thông tin mà hợp đồng yêu cầu hay không. Trong ứng dụng Java dùng record, có ít nhất ba đường đi thường gặp:
+Round-trip testing sends data through a chain of transformations and checks whether the resulting data retains every piece of information required by the contract. In Java applications using records, at least three paths are common:
 
 1. **Mapper round-trip:** domain record → DTO record → domain record.
 2. **JSON round-trip:** record → JSON → record.
 3. **Boundary round-trip:** JSON → request DTO → domain command/value object → response DTO → JSON.
 
-Ba đường đi này kiểm tra các hợp đồng khác nhau. Một mapper có thể chuyển đổi đúng nhưng JSON annotation sai; JSON có thể đọc được nhưng mapper làm mất một component; serialization có thể thành công trong khi deserialization không gọi được constructor hoặc constructor từ chối dữ liệu.
+These three paths verify different contracts. A mapper might convert cleanly while JSON annotations are wrong; JSON might parse cleanly while a mapper drops a component; serialization might succeed while deserialization fails to invoke the constructor or the constructor rejects the data.
 
-Không nên gom tất cả vào một test duy nhất. Tách test theo từng ranh giới giúp xác định chính xác lớp nào làm sai dữ liệu.
+Do not lump everything into a single test. Separating tests by boundary pinpoints exactly which layer corrupted or dropped data.
 
-### 1.1. Record hỗ trợ kiểm tra equality theo giá trị
+### 1.1. Records Support Value-Based Equality Checks
 
-Record tự sinh `equals()` và `hashCode()` dựa trên component. Điều này hữu ích khi kiểm tra một giá trị được tạo lại có tương đương với giá trị ban đầu hay không:
+Records automatically generate `equals()` and `hashCode()` from their components. This helps verify whether a reconstructed value matches the original:
 
 ```java
 record Coordinate(int x, int y) {}
@@ -40,23 +40,23 @@ Coordinate restored = new Coordinate(10, 20);
 System.out.println(original.equals(restored)); // true
 ```
 
-Với record có component là List, Set hoặc Map, equality của record sử dụng equality của collection. Với component là object khác, kết quả phụ thuộc semantics `equals()` của object đó.
+For records with `List`, `Set`, or `Map` components, record equality delegates to collection equality. For other object components, results depend on those objects' `equals()` semantics.
 
-Equality không có nghĩa mọi object graph đều được so sánh sâu theo nội dung mong muốn. Ví dụ, mảng Java dùng equality theo identity nếu không tự bọc hoặc so sánh riêng. Với `BigDecimal`, `equals()` phân biệt scale: `new BigDecimal("2.0")` không bằng `new BigDecimal("2.00")`, dù `compareTo()` trả về 0. Test phải theo đúng hợp đồng của kiểu dữ liệu.
+Equality does not guarantee that every object graph is deeply compared by content as desired. For instance, Java arrays use identity equality unless wrapped or compared explicitly. With `BigDecimal`, `equals()` distinguishes scale: `new BigDecimal("2.0")` does not equal `new BigDecimal("2.00")`, even though `compareTo()` returns 0. Tests must align with each type's actual contract.
 
-### 1.2. Không phải mọi mapper đều có phép nghịch đảo hoàn hảo
+### 1.2. Not Every Mapper Has a Perfect Inverse
 
-Một mapper có thể bỏ một field nội bộ, chuẩn hóa chuỗi, chuyển tiền tệ hoặc làm tròn số. Trong trường hợp đó:
+A mapper may omit internal fields, normalize strings, convert currencies, or round numbers. In such cases:
 
-- Domain → DTO → domain có thể giữ nguyên các component công khai.
-- DTO → domain → DTO có thể giữ nguyên hợp đồng API.
-- Hai object không nhất thiết `equals()` nếu một chiều chuyển đổi cố ý bỏ dữ liệu.
+- Domain → DTO → domain may preserve exposed components.
+- DTO → domain → DTO may preserve the API contract.
+- Two objects are not necessarily `equals()` if one direction intentionally discards or normalizes data.
 
-Trước khi viết assertion, xác định thông tin nào phải được bảo toàn và thông tin nào được phép thay đổi. Không viết `assertEquals(original, restored)` một cách máy móc khi mapper có chủ đích chuẩn hóa hoặc loại bỏ dữ liệu.
+Before writing assertions, determine which fields must be preserved and which are allowed to change. Never write `assertEquals(original, restored)` mechanically when a mapper intentionally normalizes or drops data.
 
-## 2. Thiết kế record với invariant rõ ràng
+## 2. Designing Records with Explicit Invariants
 
-Ta dùng ví dụ đặt hàng để kiểm thử nhiều tầng. Một dòng hàng có mã SKU, số lượng và đơn giá. Record miền `OrderLine` bảo vệ invariant: SKU không rỗng, số lượng dương và đơn giá lớn hơn 0.
+Let us use an order-placement example across multiple layers. Each order line has a SKU, quantity, and unit price. The domain record `OrderLine` enforces invariants: non-blank SKU, positive quantity, and unit price greater than 0.
 
 ```java
 import java.math.BigDecimal;
@@ -86,9 +86,9 @@ public record OrderLine(
 }
 ```
 
-Compact constructor được gọi khi code ứng dụng tạo `new OrderLine(...)`. Nó cũng được gọi khi một thư viện record-aware tạo record qua canonical constructor. Vì vậy, đây là một điểm bảo vệ invariant ổn định cho dữ liệu miền.
+The compact constructor runs whenever application code executes `new OrderLine(...)`. It also runs when a record-aware library instantiates the record via its canonical constructor. Thus, it acts as a consistent invariant gate for domain data.
 
-Command chứa nhiều dòng hàng:
+A command containing multiple order lines:
 
 ```java
 import java.util.List;
@@ -115,13 +115,13 @@ public record PlaceOrderCommand(
 }
 ```
 
-`List.copyOf()` tạo collection không sửa được và từ chối phần tử null. Constructor kiểm tra cả collection reference, phần tử và điều kiện nghiệp vụ của command. Nếu collection nguồn bị thay đổi sau khi tạo command, cấu trúc list bên trong command không bị thay đổi theo.
+`List.copyOf()` creates an unmodifiable collection and rejects `null` elements. The constructor validates the collection reference, elements, and business rules of the command. If the source list is mutated after creating the command, the internal list structure inside the command remains unaffected.
 
-## 3. DTO và mapper ở ranh giới
+## 3. DTOs and Mappers at the Boundary
 
-DTO phản ánh dữ liệu được nhận từ API. DTO có thể kiểm tra cấu trúc đầu vào, trong khi record miền kiểm tra invariant nghiệp vụ mạnh hơn.
+DTOs reflect data received from the API. A DTO can validate input structure, while domain records enforce stricter business invariants.
 
-Ví dụ request DTO:
+Example request DTO:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -149,9 +149,9 @@ public record CreateOrderLineRequest(
 }
 ```
 
-Trong ví dụ này DTO kiểm tra các điều kiện cơ bản. Điều kiện đơn giá phải dương được bảo vệ ở `OrderLine`, để minh họa rằng mapper phải tạo record miền bằng constructor và không được bỏ qua invariant miền.
+In this example, the DTO validates basic conditions. The positive unit price rule is enforced in `OrderLine`, demonstrating that the mapper must construct domain records through their constructors and never bypass domain invariants.
 
-Request cấp đơn hàng:
+Order-level request:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -179,7 +179,7 @@ public record CreateOrderRequest(
 }
 ```
 
-Mapper chuyển request DTO sang domain command và ngược lại:
+Mapper converting request DTO to domain command and back:
 
 ```java
 import java.util.Objects;
@@ -217,20 +217,20 @@ public final class OrderMapper {
 }
 ```
 
-Điểm cần quan sát: `toCommand()` gọi `new OrderLine(...)` cho từng dòng. Mapper không gán trực tiếp vào field và không dùng reflection để bỏ qua constructor. Nếu một giá trị không hợp lệ lọt qua DTO, constructor `OrderLine` vẫn có cơ hội từ chối nó.
+Key observation: `toCommand()` invokes `new OrderLine(...)` for each line. The mapper does not assign fields directly or use reflection to bypass constructors. If an invalid value slips past the DTO, the `OrderLine` constructor still rejects it.
 
-`Stream.toList()` có từ Java 16 và trả danh sách không sửa được. Constructor `PlaceOrderCommand` tiếp tục tạo defensive copy bằng `List.copyOf()`, nhờ đó hợp đồng của command không phụ thuộc vào implementation collection của mapper.
+`Stream.toList()` was introduced in Java 16 and returns an unmodifiable list. `PlaceOrderCommand`'s constructor still makes a defensive copy via `List.copyOf()`, ensuring the command's contract does not depend on the mapper's collection implementation.
 
-## 4. Kiểm thử round-trip mapper với JUnit 5
+## 4. Mapper Round-Trip Testing with JUnit 5
 
-Test mapper cần chứng minh:
+Mapper tests should prove that:
 
-- Từng component được chuyển đúng.
-- Các dòng lồng nhau không bị bỏ sót.
-- Chiều chuyển đổi ngược giữ dữ liệu theo hợp đồng.
-- Mapper tạo object thông qua constructor có validation.
+- Every component transfers accurately.
+- Nested lines are not dropped.
+- The reverse conversion preserves data per contract.
+- The mapper constructs objects through validating constructors.
 
-Ví dụ test:
+Example test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -264,15 +264,15 @@ class OrderMapperTest {
 }
 ```
 
-Test này dùng `equals()` của record để kiểm tra cả component cấp ngoài và collection lồng nhau. Các `BigDecimal` được tạo với cùng scale để phép so sánh theo `equals()` phù hợp.
+This test uses record `equals()` to check both top-level components and the nested collection. `BigDecimal` values are created with matching scale so `equals()` comparison behaves appropriately.
 
-Nếu nghiệp vụ chỉ quan tâm giá trị số mà không quan tâm scale, có thể kiểm tra bằng `compareTo()` hoặc chuẩn hóa scale tại constructor. Không thay đổi semantics chỉ để làm test dễ pass.
+If the domain cares only about numerical value and not scale, compare using `compareTo()` or normalize scale in the constructor. Never alter domain semantics solely to make tests pass easily.
 
-### 4.1. Kiểm tra chiều domain → DTO → domain
+### 4.1. Testing the Domain → DTO → Domain Direction
 
-Nếu mục tiêu là bảo toàn command, có thể kiểm tra chiều ngược:
+When preserving the command is the goal, test the reverse direction:
 
-Đây là method bổ sung trong `OrderMapperTest` ở phần trên; dùng lại các import và fixture của class đó.
+This is an additional method inside `OrderMapperTest` above; reuse that class's imports and fixtures.
 
 ```java
 @Test
@@ -292,11 +292,11 @@ void roundTripsDomainCommandThroughRequestDto() {
 }
 ```
 
-Test này chứng minh hai chiều mapper bảo toàn dữ liệu mà command và request DTO cùng biểu diễn. Nếu DTO không chứa một component của domain, hãy kiểm tra các component được phép bảo toàn thay vì đòi `equals()` toàn object.
+This test proves both mapper directions preserve all data represented by both the command and request DTO. If the DTO omits a domain component, assert only the components intended to survive rather than demanding full-object `equals()`.
 
-### 4.2. Kiểm tra defensive copy của collection
+### 4.2. Testing Defensive Collection Copying
 
-Một mapper có thể tạo đúng dữ liệu lúc đầu nhưng vô tình để collection mutable bị chia sẻ. Hãy kiểm tra cả nguồn và kết quả:
+A mapper might map values accurately initially yet accidentally leave a mutable collection shared. Test both source isolation and immutability:
 
 ```java
 @Test
@@ -314,9 +314,9 @@ void commandKeepsItsOwnUnmodifiableList() {
 }
 ```
 
-Có thể kiểm tra accessor không cho sửa:
+You can also verify the accessor rejects modifications:
 
-Đây cũng là method bổ sung trong `OrderMapperTest`.
+This is also an additional method inside `OrderMapperTest`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -336,13 +336,13 @@ void commandDoesNotExposeMutableList() {
 }
 ```
 
-Hai test này kiểm tra cấu trúc collection. `List.copyOf()` không tự làm các phần tử mutable trở thành bất biến sâu; nếu component chứa object mutable, cần quyết định có chuyển chúng thành snapshot riêng hay không.
+These two tests verify collection structure. `List.copyOf()` does not automatically make mutable elements deeply immutable; if components contain mutable objects, decide whether to convert them into dedicated snapshots.
 
-## 5. Kiểm thử JSON round-trip với Jackson
+## 5. JSON Round-Trip Testing with Jackson
 
-Mapper round-trip chưa kiểm tra annotation JSON, naming strategy hoặc thư viện có gọi đúng constructor khi deserialize hay không. Cần một test riêng cho đường JSON.
+Mapper round-trips do not test JSON annotations, naming strategies, or whether the library invokes constructors properly during deserialization. A dedicated test for the JSON path is necessary.
 
-Jackson Databind từ phiên bản 2.12 hỗ trợ record. Ví dụ cấu hình mapper rõ ràng:
+Jackson Databind 2.12 and later support records. Example explicit mapper configuration:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -353,7 +353,7 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Test serialize rồi deserialize:
+Test serializing and then deserializing:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -386,13 +386,13 @@ class OrderJsonRoundTripTest {
 }
 ```
 
-Khi deserialize, Jackson tạo `CreateOrderRequest` và các record con qua constructor tương ứng. Compact constructor của từng record được thực thi, nên validation và defensive copy vẫn có hiệu lực.
+During deserialization, Jackson creates `CreateOrderRequest` and its child records through their corresponding constructors. Each record's compact constructor runs, keeping validation and defensive copying active.
 
-### 5.1. Không so sánh JSON thô nếu thứ tự property không phải hợp đồng
+### 5.1. Do Not Compare Raw JSON Strings When Property Order Is Not Contracted
 
-Một test như `assertEquals(expectedJson, actualJson)` có thể thất bại do khác khoảng trắng hoặc thứ tự property, dù hai JSON có cùng cấu trúc và giá trị.
+A test like `assertEquals(expectedJson, actualJson)` can fail due to whitespace or property ordering differences even when both JSON payloads share the exact same structure and values.
 
-Nếu hợp đồng không yêu cầu thứ tự property, thêm assertion JSON tree vào cùng test method sau khi đã tạo biến `json` và `mapper`:
+If property order is not part of the contract, add a JSON tree assertion in the same test method after creating `json` and `mapper`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -417,13 +417,13 @@ JsonNode actual = mapper.readTree(json);
 assertEquals(expected, actual);
 ```
 
-Cách này kiểm tra cấu trúc JSON, tên property, số lượng phần tử và giá trị. Nếu định dạng số hoặc chuỗi là hợp đồng cần kiểm tra chính xác, hãy viết assertion riêng cho trường đó.
+This checks JSON structure, property names, array length, and values. If exact numeric or string formatting is part of the contract, write a dedicated assertion for that field.
 
-## 6. Chứng minh constructor validation không bị bỏ qua
+## 6. Proving Constructor Validation Is Not Bypassed
 
-Một round-trip chỉ dùng dữ liệu hợp lệ chưa chứng minh constructor validation đang bảo vệ dữ liệu. Cần tạo trường hợp không hợp lệ và xác minh nó bị từ chối.
+A round-trip using only valid inputs does not prove constructor validation is protecting your data. Create invalid inputs and verify they are rejected.
 
-### 6.1. Kiểm tra constructor trực tiếp
+### 6.1. Testing the Constructor Directly
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -442,11 +442,11 @@ class OrderLineValidationTest {
 }
 ```
 
-Test này xác nhận invariant ở domain record. Nhưng nó chưa chứng minh mapper hoặc thư viện JSON thực sự đi qua constructor đó.
+This test confirms the invariant on the domain record. However, it does not prove that mappers or JSON libraries actually route through that constructor.
 
-### 6.2. Kiểm tra validation qua mapper
+### 6.2. Testing Validation Through the Mapper
 
-DTO ở ví dụ trên kiểm tra SKU và quantity, nhưng để minh họa mapper không bỏ qua invariant miền, nó chưa từ chối đơn giá bằng 0. Khi mapper tạo `OrderLine`, constructor miền phải ném lỗi:
+In the example above, the DTO checks SKU and quantity, while leaving zero unit price unchecked to demonstrate that the mapper does not bypass domain invariants. When the mapper creates `OrderLine`, the domain constructor must throw:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -472,11 +472,11 @@ class OrderMapperValidationTest {
 }
 ```
 
-Test này có ý nghĩa quan trọng: mapper không chỉ chuyển field mà còn phải tạo domain object hợp lệ. Nếu sau này ai đó thay mapper bằng cách dùng reflection hoặc cơ chế khởi tạo bỏ qua constructor, test này sẽ phát hiện hành vi thay đổi.
+This test matters: the mapper does more than copy fields—it must build valid domain objects. If someone later replaces the mapper with reflection or an instantiation mechanism that skips constructors, this test catches the regression.
 
-### 6.3. Kiểm tra validation khi deserialize JSON trực tiếp thành domain record
+### 6.3. Testing Validation When Deserializing JSON Directly into a Domain Record
 
-Nếu ứng dụng deserialize trực tiếp record miền, hãy kiểm tra constructor validation trên đường đó:
+If the application deserializes JSON directly into a domain record, test constructor validation along that path:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -521,15 +521,15 @@ class OrderLineJsonValidationTest {
 }
 ```
 
-Jackson thường bọc exception từ constructor trong exception mapping. Vì vậy, test kiểm tra loại exception mapping bên ngoài và kiểm tra cause chain chứa `IllegalArgumentException`. Cách này tránh phụ thuộc vào toàn bộ nội dung thông báo lỗi của thư viện.
+Jackson typically wraps constructor exceptions inside a mapping exception. Therefore, the test asserts the outer mapping exception type and checks the cause chain for `IllegalArgumentException`. This avoids coupling the test to exact library error message wording.
 
-Trong code test hoàn chỉnh, khai báo `mapper` giống test JSON round-trip ở phần trước. Nếu framework của ứng dụng chuẩn hóa lỗi thành exception riêng, hãy kiểm tra loại exception ở đúng ranh giới ứng dụng thay vì buộc test phụ thuộc exception nội bộ của Jackson.
+In complete test code, declare `mapper` just as in the JSON round-trip test above. If your application framework translates errors into custom exceptions, assert the exception type at the application boundary rather than tying tests to Jackson's internal exceptions.
 
-## 7. Kiểm thử field thiếu, null và collection lồng nhau
+## 7. Testing Missing Fields, Nulls, and Nested Collections
 
-Dữ liệu JSON có thể thiếu property hoặc ghi rõ null. Với component tham chiếu, cả hai trường hợp có thể dẫn đến null được truyền vào constructor, tùy cấu hình mapper. Với primitive, field thiếu có thể thành giá trị mặc định như 0 hoặc false.
+Incoming JSON may omit properties or explicitly contain `null`. For reference components, both cases can pass `null` into the constructor depending on mapper settings. For primitives, missing fields may become defaults like `0` or `false`.
 
-Các method test dưới đây được thêm vào một test class có field mapper. Ví dụ phần khai báo tối thiểu:
+The test methods below are added to a test class with a `mapper` field. Minimal declaration example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -540,11 +540,11 @@ import org.junit.jupiter.api.Test;
 
 class CreateOrderRequestBindingTest {
     private final JsonMapper mapper = JsonMapper.builder().build();
-    // Đặt các method test tiếp theo trước dấu đóng class.
+    // Place subsequent test methods before the closing brace of the class.
 }
 ```
 
-Ví dụ `CreateOrderRequest` yêu cầu `customerId` và `lines` khác null. Hãy kiểm tra cả hai dạng đầu vào:
+For example, `CreateOrderRequest` requires `customerId` and `lines` to be non-null. Test both input forms:
 
 ```java
 @Test
@@ -563,7 +563,7 @@ void rejectsNullRequiredComponent() {
 }
 ```
 
-Property bị thiếu:
+Missing property:
 
 ```java
 @Test
@@ -581,7 +581,7 @@ void rejectsMissingRequiredCollection() {
 }
 ```
 
-Collection hiện diện nhưng có giá trị null:
+Collection present with an explicit `null` value:
 
 ```java
 @Test
@@ -600,11 +600,11 @@ void rejectsNullRequiredCollection() {
 }
 ```
 
-Các test trên dựa vào constructor dùng `Objects.requireNonNull`. Nếu API muốn chuẩn hóa missing thành collection rỗng, hãy thay hợp đồng constructor và test theo chính sách đó. Không để hành vi mặc định của thư viện quyết định ngữ nghĩa nghiệp vụ một cách vô tình.
+These tests rely on the constructor using `Objects.requireNonNull`. If your API normalizes missing collections to empty lists, adjust the constructor contract and tests accordingly. Never let a library's default behavior silently dictate business semantics.
 
-### 7.1. Kiểm tra primitive thiếu field
+### 7.1. Testing Missing Primitive Fields
 
-Với `quantity` kiểu `int`, JSON thiếu property có thể đưa giá trị 0 vào constructor. Constructor `CreateOrderLineRequest` từ chối quantity không dương, do đó test có thể xác minh field thiếu bị phát hiện:
+With `int quantity`, missing JSON properties may pass `0` into the constructor. `CreateOrderLineRequest`'s constructor rejects non-positive quantities, so a test verifies that missing fields are caught:
 
 ```java
 @Test
@@ -623,11 +623,11 @@ void rejectsMissingPrimitiveQuantity() {
 }
 ```
 
-Nếu cần phân biệt rõ “không có quantity” với quantity bằng 0, dùng `Integer` trong DTO đầu vào rồi kiểm tra null tường minh. Primitive chỉ giữ giá trị số, không giữ trạng thái property đã xuất hiện hay chưa.
+If you need to distinguish "quantity omitted" from "quantity is 0", use `Integer` in the input DTO and check for `null` explicitly. Primitives carry only numeric values, not whether a property was present.
 
-### 7.2. Kiểm tra collection con và phần tử null
+### 7.2. Testing Child Collections and Null Elements
 
-`List.copyOf()` từ chối phần tử null. Khi request có phần tử null trong `lines`, constructor phải từ chối:
+`List.copyOf()` rejects `null` elements. When a request contains a `null` element inside `lines`, the constructor must reject it:
 
 ```java
 @Test
@@ -646,71 +646,71 @@ void rejectsNullElementInsideLines() {
 }
 ```
 
-Test này khác với test collection reference null. Một list có thể tồn tại nhưng chứa phần tử null; hợp đồng của record cần quyết định riêng cả hai trường hợp.
+This test differs from testing a `null` collection reference. A list can exist yet contain `null` elements; the record's contract should govern both cases explicitly.
 
-## 8. Tổ chức test để dễ bảo trì
+## 8. Organizing Tests for Maintainability
 
-Một bộ test tốt thường chia theo ranh giới:
+A well-structured test suite separates tests by boundary:
 
-| Nhóm test | Đối tượng | Điều cần chứng minh |
+| Test group | Target | What it proves |
 |---|---|---|
-| Constructor test | Domain record | Invariant và defensive copy |
-| Mapper test | DTO ↔ domain | Component được chuyển đúng, không mất dữ liệu |
-| JSON round-trip | Jackson/Gson và DTO | Tên property, serialization, deserialization |
-| JSON validation test | JSON → record | Constructor từ chối dữ liệu không hợp lệ |
-| Boundary test | Toàn bộ luồng | Lỗi được chuyển thành response phù hợp |
+| Constructor tests | Domain records | Invariants and defensive copying |
+| Mapper tests | DTO ↔ domain | Components map accurately without data loss |
+| JSON round-trip | Jackson/Gson and DTOs | Property names, serialization, deserialization |
+| JSON validation tests | JSON → record | Constructors reject invalid inputs |
+| Boundary tests | Full flow | Errors translate into appropriate responses |
 
-Không nhất thiết mỗi test phải khởi động toàn bộ Spring context hoặc database. Dùng unit test cho constructor và mapper; chỉ dùng integration test khi cần xác minh cấu hình framework thực tế, custom module, dependency injection hoặc exception translation.
+Not every test needs to boot an entire Spring context or database. Use unit tests for constructors and mappers; reserve integration tests for verifying real framework configuration, custom modules, dependency injection, or exception translation.
 
-### 8.1. Tránh test quá phụ thuộc chi tiết triển khai
+### 8.1. Avoid Tests Over-Coupled to Implementation Details
 
-Không nên:
+Avoid:
 
-- So sánh chuỗi JSON thô nếu khoảng trắng và thứ tự property không phải hợp đồng.
-- Khẳng định constructor được gọi bằng cách kiểm tra reflection nội bộ của thư viện.
-- So sánh stack trace hoặc thông báo exception đầy đủ.
-- Dùng `assertEquals()` cho object có semantics equality không phù hợp.
-- Kiểm tra một mapper bằng cách gọi lại chính mapper để tạo expected value.
-- Chỉ kiểm tra serialize mà không deserialize.
-- Chỉ kiểm tra dữ liệu hợp lệ mà không kiểm tra invariant bị vi phạm.
+- Comparing raw JSON strings when whitespace and property order are not contracted.
+- Asserting constructor invocation by inspecting internal library reflection.
+- Asserting full stack traces or exact exception message strings.
+- Using `assertEquals()` on objects whose equality semantics do not match.
+- Testing a mapper by calling that same mapper to build the expected value.
+- Testing serialization without testing deserialization.
+- Testing only valid inputs without testing violated invariants.
 
-Nên tạo expected object độc lập, kiểm tra từng component quan trọng và xác minh lỗi tại ranh giới được ứng dụng công bố.
+Construct expected objects independently, assert critical components, and verify failures at application-declared boundaries.
 
-### 8.2. Kiểm tra phiên bản thư viện trong môi trường test
+### 8.2. Verifying Library Versions in the Test Environment
 
-Jackson cần phiên bản có record support và các module liên quan phải đồng bộ. Test chạy trong IDE có thể dùng classpath khác với runtime của ứng dụng nếu dependency management bị lệch.
+Jackson requires a version with record support and aligned modules. Tests run inside an IDE may resolve a different classpath than the application runtime if dependency management is misaligned.
 
-Khi nâng cấp dependency, chạy lại test round-trip trên classpath test và runtime phù hợp. Với Jackson, giữ `jackson-databind`, `jackson-core`, `jackson-annotations` và module Java Time cùng dòng phiên bản do BOM/framework quản lý.
+When upgrading dependencies, re-run round-trip tests against the proper test and runtime classpaths. With Jackson, keep `jackson-databind`, `jackson-core`, `jackson-annotations`, and the Java Time module aligned under the version line managed by your BOM/framework.
 
-Nếu ứng dụng dùng Gson, viết test tương tự với `Gson.fromJson()` và `Gson.toJson()`. Đối với `java.time`, đăng ký adapter có định dạng rõ ràng; không giả định thư viện tự chọn đúng biểu diễn JSON nghiệp vụ.
+If the application uses Gson, write analogous tests using `Gson.fromJson()` and `Gson.toJson()`. For `java.time` types, register adapters with explicit formats; do not assume the library picks your business JSON representation automatically.
 
-## 9. Checklist cho round-trip và constructor validation
+## 9. Checklist for Round-Trips and Constructor Validation
 
-Trước khi xem một mapper hoặc record DTO đã được kiểm thử, hãy xác nhận:
+Before considering a mapper or DTO record tested, confirm:
 
-1. Đã xác định dữ liệu nào phải được bảo toàn qua round-trip chưa?
-2. Có test riêng cho mapper và JSON serialization/deserialization chưa?
-3. Có kiểm tra tất cả component lồng nhau và collection chưa?
-4. Record constructor có kiểm tra null, rỗng, miền giá trị và defensive copy chưa?
-5. Có test chứng minh mapper tạo domain record qua constructor hợp lệ không?
-6. Có test dữ liệu không hợp lệ qua JSON và kiểm tra cause của exception không?
-7. Field thiếu, null và primitive default đã được kiểm tra riêng chưa?
-8. Test có tránh phụ thuộc thứ tự property hoặc thông báo lỗi không ổn định không?
-9. Có xác minh equality phù hợp với kiểu component như BigDecimal, array và collection không?
-10. Test chạy với đúng phiên bản thư viện và cấu hình runtime của ứng dụng không?
+1. Have you defined which data must survive the round-trip?
+2. Are there separate tests for mappers and JSON serialization/deserialization?
+3. Are all nested components and collections covered?
+4. Do record constructors check nulls, blanks, value ranges, and defensive copying?
+5. Do tests prove the mapper constructs domain records through valid constructors?
+6. Are invalid JSON inputs tested, including checking the exception cause chain?
+7. Are missing fields, nulls, and primitive defaults tested separately?
+8. Do tests avoid depending on property ordering or unstable error strings?
+9. Is equality verified appropriately for component types like `BigDecimal`, arrays, and collections?
+10. Do tests run with the exact library versions and runtime configuration used by the application?
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-**Bài 1 — Round-trip mapper:** Hoàn thiện `OrderMapper.toCommand()` và `toRequest()`. Tạo dữ liệu gồm nhiều dòng hàng, kiểm tra domain → DTO → domain bằng `assertEquals()`.
+**Exercise 1 — Mapper round-trip:** Complete `OrderMapper.toCommand()` and `toRequest()`. Build multi-line test data and verify domain → DTO → domain with `assertEquals()`.
 
-**Bài 2 — Invariant constructor:** Thêm quy tắc đơn giá phải lớn hơn 0 vào `OrderLine`. Viết test constructor trực tiếp và test mapper nhận DTO có đơn giá bằng 0.
+**Exercise 2 — Constructor invariants:** Add the rule requiring unit price to be greater than 0 to `OrderLine`. Write a direct constructor test and a mapper test passing a DTO with unit price 0.
 
-**Bài 3 — JSON round-trip:** Dùng Jackson để serialize và deserialize `CreateOrderRequest`. So sánh record sau khi đọc và JSON tree để kiểm tra tên property.
+**Exercise 3 — JSON round-trip:** Use Jackson to serialize and deserialize `CreateOrderRequest`. Compare both the deserialized record and the JSON tree to verify property names.
 
-**Bài 4 — Missing và null:** Viết test cho `customer_id` bị thiếu, `customer_id` null, `lines` null, phần tử null và `quantity` bị thiếu. Giải thích test nào thất bại ở constructor DTO và test nào thất bại ở constructor domain.
+**Exercise 4 — Missing and null:** Write tests for missing `customer_id`, `null` `customer_id`, `null` `lines`, a `null` line element, and missing `quantity`. Explain which tests fail in the DTO constructor versus the domain constructor.
 
-**Bài 5 — Giá trị có scale:** Thay đơn giá bằng `BigDecimal("2.0")` và `BigDecimal("2.00")`. So sánh `equals()` với `compareTo()` và quyết định scale có phải một phần hợp đồng của ứng dụng không.
+**Exercise 5 — Scaled values:** Replace unit prices with `BigDecimal("2.0")` and `BigDecimal("2.00")`. Compare `equals()` with `compareTo()` and decide whether scale is part of the application's contract.
 
 ---
 
-**Ghi nhớ:** Round-trip chỉ có ý nghĩa khi xác định rõ dữ liệu nào phải được bảo toàn. Hãy kiểm tra riêng mapper, JSON và luồng qua ranh giới ứng dụng. Dữ liệu hợp lệ phải tạo ra record đúng giá trị; dữ liệu vi phạm invariant phải bị constructor từ chối cả khi code gọi trực tiếp, mapper chuyển đổi hay thư viện deserialize record.
+**Remember:** Round-trip testing is meaningful only when you specify clearly what data must be preserved. Test mappers, JSON, and application boundaries separately. Valid inputs must reconstruct records with accurate values; invariant-violating inputs must be rejected by constructors whether called directly, through a mapper, or via library deserialization.

@@ -1,30 +1,30 @@
-# StringBuffer.repeat và lựa chọn cấu trúc chuỗi phù hợp
+# StringBuffer.repeat and Choosing the Right String Structure
 
-Java 21 bổ sung hai overload `repeat(...)` cho `StringBuffer` và `StringBuilder`, giúp nối lặp một Unicode code point hoặc một `CharSequence` vào buffer mà không cần tự viết vòng lặp `append`. Việc chọn `String`, `StringBuilder`, `StringBuffer` hay `StringJoiner` vẫn phụ thuộc vào mục đích: chuỗi bất biến, dựng chuỗi có thể thay đổi, chia sẻ buffer giữa nhiều thread hay ghép nhiều giá trị bằng dấu phân cách.
+Java 21 adds two `repeat(...)` overloads to `StringBuffer` and `StringBuilder`, making it possible to repeatedly append a Unicode code point or a `CharSequence` into a buffer without manually writing an `append` loop. Choosing among `String`, `StringBuilder`, `StringBuffer`, and `StringJoiner` still depends on your purpose: an immutable string, building a mutable string, sharing a buffer across multiple threads, or joining multiple values with a delimiter.
 
-`StringBuffer.repeat(...)` sửa chính buffer hiện tại và trả lại chính buffer đó để có thể nối chuỗi lệnh. Hai overload nhận `int codePoint` và `CharSequence` có ý nghĩa khác nhau. Khi làm việc với Unicode, cần nhớ code point không đồng nghĩa với ký tự hiển thị (grapheme cluster), còn `StringBuffer.length()` đếm đơn vị UTF-16 chứ không đếm số code point.
+`StringBuffer.repeat(...)` modifies the current buffer and returns that same buffer so calls can be chained. The two overloads taking `int codePoint` and `CharSequence` have different meanings. When working with Unicode, keep in mind that a code point is not synonymous with a display character (grapheme cluster), and `StringBuffer.length()` counts UTF-16 units rather than code points.
 
-## 1. StringBuffer.repeat có từ Java 21
+## 1. StringBuffer.repeat added in Java 21
 
-Java 21 cung cấp hai phương thức:
+Java 21 provides two methods:
 
 ```java
 StringBuffer repeat(int codePoint, int count)
 StringBuffer repeat(CharSequence cs, int count)
 ```
 
-- `repeat(int codePoint, int count)`: nối `count` lần code point được chỉ định vào buffer.
-- `repeat(CharSequence cs, int count)`: nối `count` lần toàn bộ chuỗi ký tự `cs` vào buffer.
-- `count == 0`: không thêm nội dung.
-- `count < 0`: ném `IllegalArgumentException`.
-- Overload nhận `CharSequence` không chấp nhận `null`; truyền `null` sẽ gây `NullPointerException`.
-- Overload nhận code point yêu cầu một code point hợp lệ; giá trị không hợp lệ gây `IllegalArgumentException`.
+- `repeat(int codePoint, int count)`: appends the specified code point `count` times to the buffer.
+- `repeat(CharSequence cs, int count)`: appends the entire character sequence `cs` `count` times to the buffer.
+- `count == 0`: adds no content.
+- `count < 0`: throws `IllegalArgumentException`.
+- The overload taking `CharSequence` does not accept `null`; passing `null` causes a `NullPointerException`.
+- The overload taking a code point requires a valid code point; an invalid value causes an `IllegalArgumentException`.
 
-Hai phương thức sửa đổi đối tượng `StringBuffer` hiện tại và trả về tham chiếu đến buffer đó. Chúng không tạo một `StringBuffer` mới cho kết quả.
+Both methods modify the current `StringBuffer` object and return a reference to that buffer. They do not create a new `StringBuffer` for the result.
 
-## 2. Dùng repeat(int codePoint, int count)
+## 2. Using repeat(int codePoint, int count)
 
-Overload nhận `int` phù hợp khi muốn lặp một Unicode code point, chẳng hạn dấu chấm, ký tự trang trí hoặc emoji:
+The overload taking `int` is suitable when you want to repeat a Unicode code point, such as dots, decorative symbols, or emojis:
 
 ```java
 public class RepeatCodePointDemo {
@@ -46,7 +46,7 @@ public class RepeatCodePointDemo {
 }
 ```
 
-Kết quả với ba emoji rocket:
+Output with three rocket emojis:
 
 ```text
 🚀🚀🚀
@@ -54,13 +54,13 @@ Kết quả với ba emoji rocket:
 3
 ```
 
-Rocket nằm ngoài Basic Multilingual Plane nên mỗi code point được mã hóa bằng một cặp surrogate UTF-16. Vì vậy, ba code point chiếm sáu `char` trong buffer. `length()` trả về số đơn vị UTF-16; `codePointCount(...)` đếm số code point trong đoạn chỉ định.
+The rocket lies outside the Basic Multilingual Plane, so each code point is encoded using a UTF-16 surrogate pair. Therefore, three code points occupy six `char`s in the buffer. `length()` returns the number of UTF-16 units; `codePointCount(...)` counts the number of code points in the specified range.
 
-Có thể truyền một `char` như `'.'` vào overload `int` vì `char` được mở rộng thành `int`. Với ký tự supplementary như emoji, dùng giá trị code point dạng `int` hoặc `Character` API phù hợp; không thể biểu diễn một code point supplementary bằng một `char` đơn lẻ.
+You can pass a `char` such as `'.'` to the `int` overload because `char` is widened to `int`. For supplementary characters such as emojis, use an `int` code point value or the appropriate `Character` API; a supplementary code point cannot be represented by a single `char`.
 
-## 3. Dùng repeat(CharSequence cs, int count)
+## 3. Using repeat(CharSequence cs, int count)
 
-Overload nhận `CharSequence` lặp toàn bộ chuỗi được truyền vào. Dùng nó khi đơn vị cần lặp gồm nhiều code point hoặc nhiều đơn vị UTF-16:
+The overload taking `CharSequence` repeats the entire passed-in sequence. Use it when the unit to repeat consists of multiple code points or multiple UTF-16 units:
 
 ```java
 public class RepeatSequenceDemo {
@@ -80,9 +80,9 @@ public class RepeatSequenceDemo {
 }
 ```
 
-Chuỗi emoji gia đình chứa nhiều code point được nối bằng Zero Width Joiner (ZWJ). Lặp cả `CharSequence` giúp giữ nguyên chuỗi code point đó trong mỗi lần lặp. Nếu chỉ lặp một code point riêng lẻ, kết quả có thể không còn là một ký tự hiển thị giống ban đầu.
+The family emoji string contains multiple code points joined by Zero Width Joiners (ZWJ). Repeating the entire `CharSequence` preserves that code point sequence in each repetition. Repeating only an individual code point may no longer produce the same displayed character.
 
-Một ví dụ khác là chữ `e` kết hợp dấu sắc dạng combining mark:
+Another example is the letter `e` combined with a combining acute accent:
 
 ```java
 String decomposed = "e\u0301"; // e + COMBINING ACUTE ACCENT
@@ -93,39 +93,39 @@ text.repeat(decomposed, 3);
 System.out.println(text); // ééé
 ```
 
-Ở đây, `repeat(decomposed, 3)` lặp cả chuỗi gồm chữ cái và dấu kết hợp. `repeat('e', 3)` chỉ lặp chữ `e`, không tự thêm combining mark.
+Here, `repeat(decomposed, 3)` repeats the entire sequence of the base letter and the combining mark. `repeat('e', 3)` only repeats the letter `e` and does not automatically include the combining mark.
 
-## 4. Code point không phải lúc nào cũng là một ký tự hiển thị
+## 4. A code point is not always a display character
 
-Unicode có nhiều khái niệm cần phân biệt:
+Unicode has several concepts that must be distinguished:
 
-- **UTF-16 code unit:** một giá trị `char` 16 bit trong Java. `String.length()` và `StringBuffer.length()` trả về số code unit.
-- **Code point:** một giá trị trong không gian mã Unicode. Một code point có thể chiếm một hoặc hai code unit UTF-16.
-- **Grapheme cluster:** đơn vị văn bản mà người dùng thường cảm nhận là một ký tự hiển thị. Một grapheme cluster có thể gồm nhiều code point, chẳng hạn chữ cái và dấu kết hợp hoặc chuỗi emoji có ZWJ.
+- **UTF-16 code unit:** a 16-bit `char` value in Java. `String.length()` and `StringBuffer.length()` return the number of code units.
+- **Code point:** a value in the Unicode codespace. A code point can occupy one or two UTF-16 code units.
+- **Grapheme cluster:** the unit of text a user typically perceives as a single displayed character. A grapheme cluster can consist of multiple code points, such as a base letter and combining mark or an emoji sequence joined with ZWJ.
 
-Do đó, `repeat(int codePoint, count)` lặp code point, không lặp một grapheme cluster tổng quát. Nếu cần lặp nguyên một ký tự hiển thị được tạo từ nhiều code point, hãy truyền cả chuỗi dưới dạng `CharSequence`.
+Therefore, `repeat(int codePoint, count)` repeats a code point, not a general grapheme cluster. If you need to repeat an entire displayed character formed from multiple code points, pass the whole sequence as a `CharSequence`.
 
-| Dữ liệu | Số code point | Số UTF-16 code unit (thường gặp) | Cách lặp phù hợp |
+| Data | Number of code points | Number of UTF-16 code units (typical) | Appropriate repeat call |
 |---|---:|---:|---|
 | `A` | 1 | 1 | `repeat('A', count)` |
 | `🚀` | 1 | 2 | `repeat(0x1F680, count)` |
 | `e` + combining acute accent | 2 | 2 | `repeat("e\u0301", count)` |
-| Emoji gia đình có ZWJ | Nhiều | Nhiều | `repeat(familySequence, count)` |
+| Family emoji with ZWJ | Multiple | Multiple | `repeat(familySequence, count)` |
 
-Không nên dùng `charAt(index)` hoặc lặp từng `char` nếu mục tiêu là xử lý code point Unicode tổng quát; thao tác đó có thể tách một cặp surrogate. Với xử lý theo code point, dùng `codePointAt`, `codePoints`, `Character.charCount` và các API tương ứng.
+Do not use `charAt(index)` or iterate `char` by `char` if the goal is general Unicode code point processing; doing so can split a surrogate pair. For code point processing, use `codePointAt`, `codePoints`, `Character.charCount`, and the corresponding APIs.
 
-## 5. repeat trên StringBuffer và StringBuilder
+## 5. repeat on StringBuffer and StringBuilder
 
-`StringBuffer` và `StringBuilder` đều là chuỗi có thể thay đổi, và Java 21 có `repeat(...)` trên cả hai. Điểm khác biệt chính là đồng bộ hóa:
+`StringBuffer` and `StringBuilder` are both mutable strings, and Java 21 provides `repeat(...)` on both. The main difference is synchronization:
 
-| Đặc điểm | String | StringBuilder | StringBuffer |
+| Characteristic | String | StringBuilder | StringBuffer |
 |---|---|---|---|
-| Có thể thay đổi nội dung sau khi tạo? | Không | Có | Có |
-| `repeat(...)` trên chính đối tượng? | Không; `String.repeat(int)` trả về String mới | Có | Có |
-| Đồng bộ hóa các phương thức instance? | Không áp dụng vì bất biến | Không | Có |
-| Trường hợp dùng thường gặp | Giá trị chuỗi bất biến | Dựng chuỗi trong một thread hoặc một tác vụ | Buffer mutable được chia sẻ giữa nhiều thread khi cần đồng bộ ở từng thao tác |
+| Mutable after creation? | No | Yes | Yes |
+| `repeat(...)` on the receiver itself? | No; `String.repeat(int)` returns a new `String` | Yes | Yes |
+| Instance methods synchronized? | Not applicable because immutable | No | Yes |
+| Common use cases | Immutable string values | Building strings in a single thread or single task | Mutable buffer shared across multiple threads when per-operation synchronization is needed |
 
-Ví dụ cùng một thao tác với `StringBuilder`:
+Example of the same operation with `StringBuilder`:
 
 ```java
 StringBuilder builder = new StringBuilder("ID-");
@@ -135,9 +135,9 @@ builder.append(42);
 System.out.println(builder); // ID-0000042
 ```
 
-Nếu buffer chỉ được một thread sử dụng, `StringBuilder` thường là lựa chọn phù hợp. Nếu thật sự cần một buffer mutable được nhiều thread truy cập, `StringBuffer` cung cấp đồng bộ hóa ở cấp phương thức. Tuy nhiên, điều đó không tự làm cho một chuỗi nhiều lời gọi trở thành một thao tác nguyên tử.
+If the buffer is only used by a single thread, `StringBuilder` is usually the right choice. If you genuinely need a mutable buffer accessed by multiple threads, `StringBuffer` provides method-level synchronization. However, that does not automatically make a sequence of multiple calls atomic.
 
-Ví dụ, hai thread có thể xen kẽ giữa `append("A")` và `append("B")`; mỗi lời gọi riêng được đồng bộ nhưng cả cặp không được bảo đảm chạy liền nhau. Nếu cần một nhóm thao tác không bị xen kẽ, hãy đồng bộ trên cùng buffer:
+For example, two threads can interleave between `append("A")` and `append("B")`; each individual call is synchronized, but the pair as a whole is not guaranteed to run consecutively. If a group of operations must not interleave, synchronize on the buffer itself:
 
 ```java
 synchronized (buffer) {
@@ -147,11 +147,11 @@ synchronized (buffer) {
 }
 ```
 
-Trong ứng dụng thực tế, thường dễ quản lý hơn nếu mỗi tác vụ dựng chuỗi trong buffer riêng rồi chuyển kết quả thành `String` bất biến để chia sẻ.
+In real-world applications, it is usually easier to manage if each task builds its string in its own buffer and then converts the result into an immutable `String` for sharing.
 
-## 6. Phân biệt String.repeat và StringBuffer.repeat
+## 6. Distinguishing String.repeat and StringBuffer.repeat
 
-`String.repeat(int count)` đã có từ Java 11. Nó trả về một `String` mới chứa chuỗi ban đầu được lặp lại; nó không sửa đổi chuỗi ban đầu. `StringBuffer.repeat(...)` được bổ sung ở Java 21 và nối trực tiếp vào buffer mutable.
+`String.repeat(int count)` has been available since Java 11. It returns a new `String` containing the original string repeated; it does not mutate the original string. `StringBuffer.repeat(...)` was added in Java 21 and appends directly into a mutable buffer.
 
 ```java
 String token = "ab";
@@ -166,17 +166,17 @@ buffer.repeat(token, 3);
 System.out.println(buffer);   // prefix-ababab
 ```
 
-Chọn theo kết quả cần nhận:
+Choose based on the desired result:
 
-- Đã có một `String` và muốn tạo một `String` lặp: dùng `String.repeat(count)`.
-- Đang dựng một chuỗi lớn bằng nhiều thao tác append/repeat: dùng `StringBuilder` hoặc `StringBuffer` phù hợp với yêu cầu đồng bộ.
-- Chỉ cần thêm một đoạn lặp vào buffer đang có: dùng `buffer.repeat(...)`.
+- Already have a `String` and want to produce a repeated `String`: use `String.repeat(count)`.
+- Building a large string via multiple append/repeat operations: use `StringBuilder` or `StringBuffer` depending on synchronization requirements.
+- Simply need to add a repeated segment to an existing buffer: use `buffer.repeat(...)`.
 
-Không cần chuyển mọi lời gọi `String.repeat` thành `StringBuffer`. Nếu kết quả cần là một giá trị bất biến và chỉ có một phép lặp, `String.repeat` diễn đạt đúng mục tiêu.
+There is no need to convert every `String.repeat` call into `StringBuffer`. If the desired result is an immutable value and only a single repetition is needed, `String.repeat` expresses the intent directly.
 
-## 7. Khi nào dùng StringJoiner hoặc String.join?
+## 7. When to use StringJoiner or String.join?
 
-`repeat` dùng để lặp nội dung giống nhau. Khi cần ghép nhiều phần tử với dấu phân cách, `StringJoiner`, `String.join` hoặc `Collectors.joining` phù hợp hơn.
+`repeat` is for repeating identical content. When joining multiple elements with a delimiter, `StringJoiner`, `String.join`, or `Collectors.joining` is more suitable.
 
 ```java
 import java.util.StringJoiner;
@@ -189,20 +189,20 @@ joiner.add("Strings");
 System.out.println(joiner); // [Java, Unicode, Strings]
 ```
 
-Hoặc ghép một tập hợp chuỗi:
+Or joining a collection of strings:
 
 ```java
 String languages = String.join(" | ", "Java", "Kotlin", "Scala");
 System.out.println(languages); // Java | Kotlin | Scala
 ```
 
-Không dùng `repeat` để mô phỏng việc ghép danh sách có các phần tử khác nhau. Hãy chọn API phản ánh đúng cấu trúc dữ liệu và dấu phân cách cần tạo.
+Do not use `repeat` to emulate joining a list of different elements. Choose the API that accurately reflects the data structure and delimiter you need to produce.
 
-## 8. Xử lý count, capacity và dữ liệu đầu vào
+## 8. Handling count, capacity, and input data
 
-Lặp một chuỗi rất dài nhiều lần có thể làm buffer tăng kích thước đáng kể. Trước khi gọi `repeat`, hãy xác thực count và giới hạn kích thước đầu ra nếu giá trị đến từ request hoặc file bên ngoài.
+Repeating a very long string many times can cause the buffer to grow significantly in size. Before calling `repeat`, validate `count` and cap the output size if values come from an external request or file.
 
-Ví dụ, kiểm tra số lần lặp và ước lượng kích thước theo UTF-16 code unit:
+For example, validating the repeat count and estimating size in UTF-16 code units:
 
 ```java
 static StringBuffer repeatWithLimit(String text, int count, int maxChars) {
@@ -223,33 +223,33 @@ static StringBuffer repeatWithLimit(String text, int count, int maxChars) {
 }
 ```
 
-Phép nhân được thực hiện bằng `long` để tránh tràn số nguyên khi ước lượng kích thước. `maxChars` là giới hạn nghiệp vụ do ứng dụng chọn; nó không phải giới hạn chung của Java. Việc cấp phát vẫn có thể thất bại nếu bộ nhớ không đủ, vì vậy không nên xem kiểm tra độ dài là bảo đảm rằng cấp phát sẽ thành công.
+The multiplication is performed in `long` to avoid integer overflow when estimating the size. `maxChars` is an application-chosen business limit; it is not a universal Java limit. Allocation can still fail if memory is insufficient, so a length check should not be treated as a guarantee that allocation will succeed.
 
-Khi biết trước kích thước đầu ra, truyền capacity ban đầu phù hợp có thể giảm số lần mở rộng buffer. Không đặt capacity cực lớn chỉ để tránh mở rộng; điều đó có thể giữ nhiều bộ nhớ hơn cần thiết. Với dữ liệu người dùng, giới hạn count và tổng kích thước trước khi dựng chuỗi để tránh tiêu thụ bộ nhớ ngoài dự kiến.
+When the output size is known in advance, passing an appropriate initial capacity can reduce buffer reallocations. Do not set an excessively huge capacity merely to avoid resizing; doing so can retain more memory than needed. For user-supplied data, bound `count` and total size before constructing the string to avoid unexpected memory consumption.
 
-## 9. Lỗi thường gặp
+## 9. Common mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Solution |
 |---|---|---|
-| `IllegalArgumentException` khi gọi repeat | Count âm hoặc code point không hợp lệ | Kiểm tra đầu vào trước khi gọi |
-| `NullPointerException` với overload CharSequence | Đối số `cs` là null | Xác định chính sách null và kiểm tra trước |
-| Emoji bị đếm nhiều hơn số lần lặp | `length()` đếm UTF-16 code unit, không đếm code point | Dùng `codePointCount(...)` khi cần đếm code point |
-| Dấu kết hợp hoặc emoji hiển thị không như mong đợi | Chỉ lặp một code point trong khi ký tự hiển thị gồm nhiều code point | Lặp toàn bộ `CharSequence` đại diện cho grapheme cluster |
-| Dùng StringBuffer nhưng thao tác ghép vẫn xen kẽ | Đồng bộ từng method không bảo đảm một chuỗi method call là atomic | Đồng bộ trên cùng buffer quanh nhóm thao tác hoặc dùng buffer riêng cho mỗi task |
-| Dùng StringBuffer trong code một thread mà không có lý do | Chọn cấu trúc có đồng bộ hóa không cần thiết | Ưu tiên StringBuilder nếu buffer chỉ thuộc một thread |
-| Bộ nhớ tăng mạnh khi repeat | Count hoặc nội dung lặp quá lớn | Đặt giới hạn đầu ra, kiểm tra kích thước và đo mức cấp phát |
+| `IllegalArgumentException` when calling `repeat` | Negative `count` or invalid code point | Validate input before calling |
+| `NullPointerException` with the `CharSequence` overload | The `cs` argument is `null` | Define a null policy and check beforehand |
+| Emojis counted as more than the repeat count | `length()` counts UTF-16 code units, not code points | Use `codePointCount(...)` when counting code points |
+| Combining marks or emojis render unexpectedly | Only one code point was repeated while the displayed character consists of multiple code points | Repeat the entire `CharSequence` representing the grapheme cluster |
+| Using `StringBuffer` yet append operations still interleave | Per-method synchronization does not guarantee a sequence of method calls is atomic | Synchronize on the same buffer around the group of operations or use a separate buffer per task |
+| Using `StringBuffer` in single-threaded code without reason | Choosing a structure with unnecessary synchronization | Prefer `StringBuilder` if the buffer belongs to a single thread |
+| Sharp memory spike during `repeat` | `count` or repeated content is too large | Enforce output limits, check sizes, and measure allocation levels |
 
-## 10. Checklist chọn cấu trúc chuỗi
+## 10. Checklist for choosing a string structure
 
-- Dùng `String` cho giá trị bất biến, dễ chia sẻ và truyền giữa các thành phần.
-- Dùng `String.repeat(count)` khi cần tạo một String lặp từ String có sẵn.
-- Dùng `StringBuilder` để dựng chuỗi mutable trong một thread hoặc một tác vụ riêng.
-- Dùng `StringBuffer` khi cần buffer mutable có đồng bộ ở từng phương thức; đồng bộ thêm nếu một nhóm lời gọi phải nguyên tử.
-- Dùng `repeat(int codePoint, count)` khi muốn lặp một code point Unicode.
-- Dùng `repeat(CharSequence, count)` khi đơn vị cần lặp có thể chứa nhiều code point, combining marks hoặc ZWJ.
-- Phân biệt UTF-16 code unit, code point và grapheme cluster khi đo độ dài hoặc xử lý ký tự hiển thị.
-- Dùng `StringJoiner` hoặc `String.join` để ghép các phần tử khác nhau bằng delimiter.
-- Kiểm tra count, null và giới hạn kích thước trước khi dựng chuỗi lớn từ dữ liệu bên ngoài.
-- Chỉ tối ưu capacity hoặc chọn cấu trúc theo hiệu năng sau khi đã xác định workload và đo đạc phù hợp.
+- Use `String` for immutable values that are easy to share and pass between components.
+- Use `String.repeat(count)` when you need to create a repeated `String` from an existing `String`.
+- Use `StringBuilder` to build mutable strings within a single thread or isolated task.
+- Use `StringBuffer` when you need a mutable buffer with per-method synchronization; add explicit synchronization if a group of calls must be atomic.
+- Use `repeat(int codePoint, count)` when you want to repeat a single Unicode code point.
+- Use `repeat(CharSequence, count)` when the repeated unit may contain multiple code points, combining marks, or ZWJ.
+- Distinguish UTF-16 code units, code points, and grapheme clusters when measuring length or handling display characters.
+- Use `StringJoiner` or `String.join` to join different elements with a delimiter.
+- Validate `count`, `null`, and size limits before building large strings from external data.
+- Only optimize capacity or choose a structure for performance after identifying the workload and measuring appropriately.
 
-`StringBuffer.repeat` giúp diễn đạt việc nối lặp trực tiếp trên buffer, còn lựa chọn giữa `String`, `StringBuilder`, `StringBuffer` và `StringJoiner` phụ thuộc vào tính bất biến, khả năng sửa đổi, chia sẻ giữa thread và hình thức dữ liệu cần ghép. Với Unicode, hãy chọn overload theo đơn vị muốn lặp: một code point hay cả chuỗi code point tạo nên nội dung hiển thị.
+`StringBuffer.repeat` cleanly expresses repeated appending directly on a buffer, while choosing among `String`, `StringBuilder`, `StringBuffer`, and `StringJoiner` depends on immutability, mutability, cross-thread sharing, and the shape of the data being assembled. With Unicode, pick the overload matching the unit you want to repeat: a single code point or the entire sequence of code points forming the displayed content.

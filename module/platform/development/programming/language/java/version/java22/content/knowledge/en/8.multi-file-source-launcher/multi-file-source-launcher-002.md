@@ -1,14 +1,14 @@
-# Chọn tệp chứa điểm vào và chạy chương trình bằng lệnh `java` với tệp nguồn
+# Choosing the Entry-Point File and Running a Program with the `java` Command Using Source Files
 
-Từ Java 22, lệnh `java` có thể khởi chạy chương trình được tổ chức trong nhiều tệp nguồn `.java` mà không cần chạy `javac` trước. Đây là nội dung của JEP 458, *Launch Multi-File Source-Code Programs*. Bạn chỉ định tệp nguồn chứa điểm vào; launcher tự tìm và biên dịch các tệp nguồn khác mà chương trình tham chiếu trong cùng source tree.
+Starting in Java 22, the `java` command can launch programs organized across multiple `.java` source files without running `javac` first. This is the subject of JEP 458, *Launch Multi-File Source-Code Programs*. You specify the source file containing the entry point; the launcher automatically locates and compiles other source files referenced by the program within the same source tree.
 
-Tính năng này là một phần chính thức của JDK từ Java 22, không phải preview hay incubator. Cách dùng `java Main.java` và các quy tắc source-file mode vẫn áp dụng trên JDK hiện đại, bao gồm JDK 27. Tính đến ngày 25/11/2026, JDK 27 là feature release mới nhất và JDK 25 là LTS mới nhất. Bài này dùng cú pháp truyền thống `public static void main(String[] args)` để ví dụ có thể chạy trên Java 22 trở lên.
+This feature is an official part of the JDK as of Java 22, not a preview or incubator feature. Using `java Main.java` and the source-file mode rules still apply on modern JDKs, including JDK 27. As of November 25, 2026, JDK 27 is the latest feature release and JDK 25 is the latest LTS. This lesson uses the traditional `public static void main(String[] args)` syntax so the examples can run on Java 22 and later.
 
-## 1. Chọn tệp nguồn chứa điểm vào
+## 1. Choosing the Source File Containing the Entry Point
 
-Khi chạy ở source-file mode, đối số đầu tiên không phải option của launcher là đường dẫn đến tệp nguồn được dùng để khởi chạy chương trình. Với source file dạng truyền thống, top-level class đầu tiên trong tệp là class được chạy và phải có entry `main` method.
+When running in source-file mode, the first non-option argument to the launcher is the path to the source file used to launch the program. For a traditional source file, the first top-level class in the file is the class that gets executed and must have an entry `main` method.
 
-Ví dụ với chương trình chỉ có một tệp:
+Example with a single-file program:
 
 ```java
 // Main.java
@@ -19,19 +19,19 @@ public class Main {
 }
 ```
 
-Chạy trực tiếp từ thư mục chứa tệp:
+Run directly from the directory containing the file:
 
 ```bash
 java Main.java
 ```
 
-Launcher biên dịch mã nguồn vào bộ nhớ rồi chạy class điểm vào. Không cần tạo thư mục chứa `.class` bằng `javac` trước.
+The launcher compiles the source code into memory and then runs the entry-point class. There is no need to create a directory of `.class` files with `javac` beforehand.
 
-Nếu tệp có nhiều top-level class, class đầu tiên trong tệp là class được launcher chọn. Vì vậy, hãy đặt class chứa `main` lên đầu và chỉ định đúng tệp nguồn khi chạy. Tên tệp không nhất thiết phải trùng với tên top-level class theo quy tắc thông thường dành cho public class trong compilation thông thường, nhưng đặt tên tệp rõ ràng như `Main.java` giúp người đọc nhận ra điểm vào.
+If a file contains multiple top-level classes, the first class in the file is the one selected by the launcher. Therefore, place the class containing `main` first and specify the right source file when running. The file name does not strictly have to match the top-level class name under the usual rule for public classes in standard compilation, but using a clear file name like `Main.java` helps readers identify the entry point.
 
-**Lưu ý với JDK 25 trở lên:** JEP 512 bổ sung *compact source files* và instance `main` methods. Một source file có thể khai báo method/field ở cấp cao nhất mà không cần viết `class` tường minh; compiler tạo một implicitly declared class làm điểm vào. `main` cũng có thể là instance method, chẳng hạn `void main()` hoặc `void main(String[] args)`. Cú pháp này là tính năng chính thức từ Java 25. Các ví dụ chính trong bài vẫn dùng `public static void main(String[] args)` để chạy được từ Java 22.
+**Note for JDK 25 and later:** JEP 512 adds *compact source files* and instance `main` methods. A source file can declare top-level methods/fields without explicitly writing `class`; the compiler generates an implicitly declared class as the entry point. `main` can also be an instance method, such as `void main()` or `void main(String[] args)`. This syntax is a standard feature starting in Java 25. The main examples in this lesson continue to use `public static void main(String[] args)` so they work from Java 22 onward.
 
-Ví dụ compact source file trên JDK 25 trở lên:
+Example of a compact source file on JDK 25 and later:
 
 ```java
 // Main.java
@@ -50,13 +50,13 @@ class Greeter {
 }
 ```
 
-Chạy bằng `java Main.java Lan` trên JDK 25 trở lên. Trên Java 22–24, hãy dùng dạng class truyền thống vì compact source files và instance `main` chưa phải API/ngôn ngữ chính thức ở các phiên bản đó.
+Run with `java Main.java Lan` on JDK 25 and later. On Java 22–24, use the traditional class form because compact source files and instance `main` are not yet standard API/language features in those releases.
 
-## 2. Tổ chức chương trình trong nhiều tệp
+## 2. Organizing a Program Across Multiple Files
 
-JEP 458 mở rộng source-file mode từ một tệp sang một source tree. Khi class điểm vào tham chiếu đến class chưa được tìm thấy trong các class đã biên dịch hoặc thư viện, launcher/compiler có thể tìm tệp `.java` tương ứng trong source tree và biên dịch nó cùng chương trình.
+JEP 458 extends source-file mode from a single file to a source tree. When the entry-point class references a class not yet found among already-compiled classes or libraries, the launcher/compiler can locate the corresponding `.java` file in the source tree and compile it along with the program.
 
-Ví dụ, chương trình được tổ chức như sau:
+For example, suppose a program is organized as follows:
 
 ```text
 project/
@@ -69,7 +69,7 @@ project/
             └── GreetingService.java
 ```
 
-`Main.java` chứa điểm vào và sử dụng hai class nằm trong package con:
+`Main.java` contains the entry point and uses two classes located in subpackages:
 
 ```java
 // src/demo/Main.java
@@ -110,102 +110,102 @@ public class GreetingService {
 }
 ```
 
-Từ thư mục `project`, chạy:
+From the `project` directory, run:
 
 ```bash
 java src/demo/Main.java Lan
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Lan!
 ```
 
-Bạn chỉ định `Main.java`. Launcher suy ra source root là `src` từ package `demo` và vị trí `src/demo/Main.java`. Các package và thư mục con còn lại tuân theo cấu trúc package, nên `demo.model.User` được tìm trong `src/demo/model/User.java`, còn `demo.service.GreetingService` được tìm trong `src/demo/service/GreetingService.java`.
+You only specify `Main.java`. The launcher infers the source root to be `src` from the package `demo` and the location `src/demo/Main.java`. The remaining packages and subdirectories follow the package structure, so `demo.model.User` is found in `src/demo/model/User.java`, and `demo.service.GreetingService` is found in `src/demo/service/GreetingService.java`.
 
-**Không cần liệt kê mọi tệp nguồn trên command line.** Các tệp phụ thuộc được tìm tự động khi cần theo source tree. Đây là điểm khác biệt quan trọng so với cách biên dịch nhiều tệp bằng `javac`, nơi bạn thường chỉ định danh sách tệp hoặc cấu hình source path.
+**You do not need to list every source file on the command line.** Dependent files are located automatically as needed within the source tree. This is a key difference from compiling multiple files with `javac`, where you typically specify the file list or configure a source path.
 
-## 3. Source root và quy tắc package
+## 3. Source Root and Package Rules
 
-Launcher xác định source root dựa trên package của class được khởi chạy. Thư mục chứa tệp nguồn phải phản ánh package path:
+The launcher determines the source root based on the package of the launched class. The directory containing the source file must reflect the package path:
 
-| Khai báo trong `Main.java` | Vị trí tệp | Source root |
+| Declaration in `Main.java` | File location | Source root |
 | --- | --- | --- |
-| Không có `package` | `project/Main.java` | `project/` |
+| No `package` | `project/Main.java` | `project/` |
 | `package demo;` | `project/src/demo/Main.java` | `project/src/` |
 | `package com.example.app;` | `project/src/com/example/app/Main.java` | `project/src/` |
 
-Với package có tên, chạy bằng đường dẫn tới chính tệp nguồn:
+With a named package, run using the path to the source file itself:
 
 ```bash
 java src/com/example/app/Main.java
 ```
 
-Các source file được tìm trong source tree bắt đầu từ source root đó. Tệp phụ thuộc cần nằm trong thư mục tương ứng với package của nó. Nếu một class nằm ngoài source tree hoặc cấu trúc thư mục không khớp package, launcher có thể không tìm thấy source file.
+Source files are searched in the source tree starting from that source root. Dependent files need to be placed in the directory corresponding to their package. If a class lies outside the source tree or the directory structure does not match the package, the launcher may fail to find the source file.
 
-## 4. Phân biệt option của launcher và đối số của chương trình
+## 4. Distinguishing Launcher Options from Program Arguments
 
-Các option cần cho JVM hoặc môi trường biên dịch phải đặt trước source file. Những đối số nằm sau source file được chuyển vào `main(String[] args)`.
+Options required for the JVM or compilation environment must be placed before the source file. Arguments appearing after the source file are passed to `main(String[] args)`.
 
-Ví dụ truyền thư viện bên ngoài qua class path:
+Example passing an external library via the class path:
 
 ```bash
 java --class-path "lib/*" src/demo/Main.java Lan
 ```
 
-Trong lệnh trên:
+In the command above:
 
-- `--class-path "lib/*"` là option của launcher, dùng để tìm các class/JAR phụ thuộc đã biên dịch.
-- `src/demo/Main.java` là source file chứa điểm vào.
-- `Lan` là đối số của chương trình, xuất hiện trong `args[0]`.
+- `--class-path "lib/*"` is a launcher option, used to find compiled dependent classes/JARs.
+- `src/demo/Main.java` is the source file containing the entry point.
+- `Lan` is a program argument, appearing in `args[0]`.
 
-Một số option thường dùng trước source file:
+Some commonly used options before the source file:
 
-| Option | Công dụng |
+| Option | Purpose |
 | --- | --- |
-| `-cp`, `-classpath`, `--class-path` | Khai báo class path cho thư viện đã biên dịch. |
-| `-p`, `--module-path` | Khai báo module path cho các module phụ thuộc. |
-| `--add-modules` | Thêm module vào tập module được resolve. |
-| `-Dname=value` | Thiết lập system property cho JVM. |
-| `-ea` | Bật assertion khi chạy. |
-| `--source N` | Chọn source/API release N cho việc biên dịch source file. |
+| `-cp`, `-classpath`, `--class-path` | Specifies the class path for compiled libraries. |
+| `-p`, `--module-path` | Specifies the module path for dependent modules. |
+| `--add-modules` | Adds modules to the set of resolved modules. |
+| `-Dname=value` | Sets a system property for the JVM. |
+| `-ea` | Enables assertions at runtime. |
+| `--source N` | Selects source/API release N for compiling source files. |
 
-Ví dụ nhận cả system property và đối số ứng dụng:
+Example receiving both a system property and application arguments:
 
 ```bash
 java -Dapp.env=dev --class-path "lib/*" src/demo/Main.java Lan 25
 ```
 
-Trong `main`, `args` chứa `"Lan"` và `"25"`; system property được đọc bằng `System.getProperty("app.env")`.
+In `main`, `args` contains `"Lan"` and `"25"`; the system property is read with `System.getProperty("app.env")`.
 
-Đặt option sau source file sẽ khiến token đó được xem là đối số chương trình. Vì vậy, hãy đặt option JVM, class path và module path trước source file.
+Placing options after the source file causes those tokens to be treated as program arguments. Therefore, place JVM, class path, and module path options before the source file.
 
-## 5. Chọn phiên bản ngôn ngữ bằng `--source`
+## 5. Selecting the Language Version with `--source`
 
-Mặc định, launcher sử dụng phiên bản source tương ứng với JDK đang chạy. Có thể dùng `--source N` để chọn một source/API release được JDK hiện tại hỗ trợ:
+By default, the launcher uses the source version corresponding to the running JDK. You can use `--source N` to select a source/API release supported by the current JDK:
 
 ```bash
 java --source 27 src/demo/Main.java Lan
 ```
 
-`--source N` không chỉ giới hạn cú pháp ngôn ngữ. Nó còn giới hạn các public API mà mã nguồn được phép sử dụng theo JDK N, tương đương việc compiler áp dụng release tương ứng. Ví dụ, nếu cần kiểm tra chương trình theo API của một JDK cũ, chọn release đó thay vì chỉ thay đổi mức cú pháp.
+`--source N` does not merely restrict language syntax. It also restricts the public APIs that the source code is allowed to use according to JDK N, equivalent to the compiler applying the corresponding release. For example, if you need to check a program against the API of an older JDK, choose that release instead of changing only the syntax level.
 
-Danh sách giá trị `N` được hỗ trợ thay đổi theo từng JDK. Hãy xem `java --help` hoặc tài liệu của đúng JDK đang cài trước khi dùng một release cũ. Không giả định mọi JDK mới đều tiếp tục hỗ trợ tất cả source version từng tồn tại.
+The list of supported `N` values varies by JDK. Check `java --help` or the documentation of the exact JDK installed before using an older release. Do not assume that every new JDK continues to support every source version that has ever existed.
 
-Nếu source file dùng tên không kết thúc bằng `.java`, phải chỉ định `--source` để launcher nhận biết đó là source file:
+If a source file uses a name that does not end in `.java`, you must specify `--source` so the launcher recognizes it as a source file:
 
 ```bash
 java --source 27 script
 ```
 
-Đây là cách dùng dành cho file nguồn được đặt tên như script. Với chương trình Java thông thường, giữ phần mở rộng `.java` giúp command line rõ ràng hơn.
+This is intended for source files named like scripts. For regular Java programs, keeping the `.java` extension makes the command line clearer.
 
-## 6. Dùng với module
+## 6. Using with Modules
 
-Nếu source root có `module-info.java`, launcher sử dụng khai báo module đó để đặt các class được biên dịch từ source tree vào named module. Nếu không có `module-info.java`, các class được biên dịch thuộc unnamed module.
+If the source root contains `module-info.java`, the launcher uses that module declaration to place classes compiled from the source tree into a named module. If there is no `module-info.java`, compiled classes belong to an unnamed module.
 
-Ví dụ source tree có module descriptor:
+Example of a source tree with a module descriptor:
 
 ```text
 project/
@@ -215,66 +215,65 @@ project/
         └── Main.java
 ```
 
-`module-info.java` có thể khai báo module và các package export/require theo nhu cầu của ứng dụng. Khi khởi chạy `src/demo/Main.java`, source root được xác định là `src`, do đó launcher tìm `module-info.java` ở đó.
+`module-info.java` can declare the module and the exported/required packages according to the application's needs. When launching `src/demo/Main.java`, the source root is determined as `src`, so the launcher looks for `module-info.java` there.
 
-Với chương trình nhỏ không cần module riêng, không cần tạo `module-info.java`. Khi dùng module path cho thư viện phụ thuộc, đặt `--module-path` trước source file. Với ứng dụng module phức tạp, nhiều module nguồn hoặc quy trình build cần cấu hình chặt chẽ, nên dùng `javac` cùng build tool để kiểm soát module graph rõ ràng.
+For small programs that do not need their own module, there is no need to create `module-info.java`. When using the module path for dependent libraries, place `--module-path` before the source file. For complex modular applications, multiple source modules, or build workflows requiring strict configuration, use `javac` together with a build tool to control the module graph clearly.
 
-## 7. Những giới hạn cần biết
+## 7. Limitations to Know
 
-Source-file mode được thiết kế cho việc chạy nhanh chương trình từ mã nguồn, không thay thế toàn bộ quy trình build của một ứng dụng lớn.
+Source-file mode is designed for quickly running programs from source code, not for replacing the entire build workflow of a large application.
 
-### 7.1. Annotation processing bị tắt
+### 7.1. Annotation Processing Is Disabled
 
-Trong source-file mode, annotation processing bị tắt như thể compiler nhận `-proc:none`. Vì vậy, không dựa vào source launcher để chạy annotation processor sinh mã trong lúc biên dịch. Những công cụ cần annotation processing như Lombok hoặc MapStruct cần được cấu hình qua quy trình build phù hợp.
+In source-file mode, annotation processing is disabled as if the compiler received `-proc:none`. Therefore, do not rely on the source launcher to run code-generating annotation processors during compilation. Tools that require annotation processing such as Lombok or MapStruct need to be configured through an appropriate build workflow.
 
-### 7.2. Không truyền được mọi compiler option
+### 7.2. Not All Compiler Options Can Be Passed
 
-Launcher nhận một số option liên quan đến môi trường biên dịch như class path, module path và source release. Nó không cung cấp cơ chế tổng quát để truyền mọi option riêng của `javac`, chẳng hạn `-processor` hoặc `-Werror`. Nếu cần kiểm soát đầy đủ compiler flags, hãy gọi `javac` trực tiếp hoặc dùng Maven/Gradle.
+The launcher accepts certain compilation-environment options such as class path, module path, and source release. It does not provide a general mechanism to pass every `javac`-specific option, such as `-processor` or `-Werror`. If you need full control over compiler flags, invoke `javac` directly or use Maven/Gradle.
 
-### 7.3. Class đã biên dịch không thể phụ thuộc ngược vào class đang biên dịch từ source tree
+### 7.3. Compiled Classes Cannot Depend Back on Classes Compiled from the Source Tree
 
-Các class được tạo từ source file được nạp bằng custom class loader, loader này ủy quyền cho application class loader. Do đó, class có sẵn trên application class path không thể tham chiếu đến class chỉ được biên dịch trong source-file mode. Chiều ngược lại vẫn dùng được: source file có thể tham chiếu đến class/JAR đã có trên class path.
+Classes generated from source files are loaded by a custom class loader, which delegates to the application class loader. Consequently, classes already on the application class path cannot reference classes compiled only in source-file mode. The reverse direction works: source files can reference classes/JARs already on the class path.
 
-### 7.4. Trùng tên với class trên class path
+### 7.4. Name Collisions with Classes on the Class Path
 
-Nếu application class path đã có class cùng tên với class điểm vào, launcher báo lỗi thay vì âm thầm chọn một trong hai. Hãy kiểm tra class path và source tree để tránh trùng lặp.
+If the application class path already contains a class with the same name as the entry-point class, the launcher reports an error rather than silently choosing one of them. Check the class path and source tree to avoid duplicates.
 
-### 7.5. Không tạo thư mục output class file như `javac -d`
+### 7.5. No `.class` File Output Directory Like `javac -d`
 
-Source file được biên dịch vào bộ nhớ để chạy. Nếu cần lưu `.class`, đóng gói JAR, kiểm soát artifact, chạy kiểm thử trong pipeline hoặc triển khai, hãy dùng `javac`/build tool.
+Source files are compiled into memory to run. If you need to save `.class` files, package JARs, control artifacts, run tests in a pipeline, or deploy, use `javac`/a build tool.
 
-### 7.6. Phạm vi source tree có giới hạn
+### 7.6. Limited Source Tree Scope
 
-Launcher chỉ tìm source phụ thuộc trong source tree được xác định từ package của tệp điểm vào. Với source nằm ở nhiều root, nhiều module nguồn hoặc được sinh ra trong các bước build, cấu hình source launcher sẽ không thay thế được một build system đầy đủ.
+The launcher only searches for dependent sources in the source tree determined from the entry-point file's package. For sources spanning multiple roots, multiple source modules, or generated during build steps, source launcher configuration cannot replace a full build system.
 
-## 8. Khi nào nên dùng source launcher?
+## 8. When Should You Use the Source Launcher?
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate Approach |
 | --- | --- |
-| Học Java, thử API hoặc chạy ví dụ nhỏ có vài class | `java Main.java` |
-| Chương trình nhiều package nhưng nằm trong một source tree đơn giản | `java path/to/Main.java` |
-| Cần dùng JAR bên ngoài đã có sẵn | Source launcher kết hợp `--class-path` |
-| Cần annotation processing, compiler flags tùy chỉnh hoặc sinh mã | `javac` hoặc build tool |
-| Cần build reproducible, test, dependency management, đóng gói và phát hành | Maven, Gradle hoặc hệ thống build tương đương |
-| Dự án nhiều module nguồn hoặc có quy trình compile phức tạp | Build tool và `javac` với cấu hình module rõ ràng |
+| Learning Java, trying APIs, or running small examples with a few classes | `java Main.java` |
+| Programs with multiple packages inside a single simple source tree | `java path/to/Main.java` |
+| Needing to use existing external JARs | Source launcher combined with `--class-path` |
+| Needing annotation processing, custom compiler flags, or code generation | `javac` or a build tool |
+| Needing reproducible builds, testing, dependency management, packaging, and releases | Maven, Gradle, or an equivalent build system |
+| Projects with multiple source modules or complex compilation workflows | A build tool and `javac` with explicit module configuration |
 
-Source launcher giúp giảm bước thiết lập khi thử nghiệm hoặc học tập. Khi dự án cần quản lý dependency, kiểm thử, đóng gói và triển khai nhất quán, hãy chuyển sang quy trình build chuyên dụng.
+The source launcher reduces setup steps when experimenting or learning. When a project requires dependency management, testing, packaging, and consistent deployment, switch to a dedicated build workflow.
 
-## Ghi nhớ
+## Takeaways
 
-- JEP 458 đưa khả năng chạy chương trình nhiều source file vào Java 22; đây là tính năng chính thức, không phải preview.
-- Chỉ định tệp nguồn chứa điểm vào bằng `java path/to/Main.java`; với source file truyền thống, top-level class đầu tiên được chọn. Từ Java 25, compact source file cũng có thể cung cấp entry point qua implicitly declared class và instance `main`.
-- Launcher tự tìm và biên dịch source file phụ thuộc trong source tree; không cần liệt kê từng file `.java` trên command line.
-- Source root được suy ra từ package của class điểm vào và cấu trúc thư mục phải khớp package.
-- Đặt JVM/compiler options trước source file; các token sau source file được chuyển vào `main(String[] args)`.
-- `--source N` chọn source/API release được JDK hiện tại hỗ trợ; mặc định là release của JDK đang chạy.
-- Annotation processing bị tắt và không phải mọi compiler option của `javac` đều có thể truyền qua launcher.
-- Dùng source launcher cho chương trình nhỏ, ví dụ và thử nghiệm; dùng build tool khi cần quy trình build, test và phát hành đầy đủ.
+- JEP 458 introduces the ability to run multi-file source programs in Java 22; this is an official feature, not a preview feature.
+- Specify the source file containing the entry point with `java path/to/Main.java`; for traditional source files, the first top-level class is selected. Starting in Java 25, compact source files can also provide an entry point via an implicitly declared class and an instance `main`.
+- The launcher automatically finds and compiles dependent source files in the source tree; there is no need to list each `.java` file on the command line.
+- The source root is inferred from the entry-point class's package, and the directory structure must match the package.
+- Place JVM/compiler options before the source file; tokens after the source file are passed to `main(String[] args)`.
+- `--source N` selects a source/API release supported by the current JDK; the default is the release of the running JDK.
+- Annotation processing is disabled and not all `javac` compiler options can be passed through the launcher.
+- Use the source launcher for small programs, examples, and experiments; use a build tool when you need a full build, test, and release workflow.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 458: Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458)
-- [JEP 512: Compact Source Files and Instance Main Methods (Final, JDK 25)](https://openjdk.org/jeps/512)
 - [Java SE 27 — The `java` Command, Using Source-File Mode](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs)
 - [Java SE 22 — The `java` Command](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html)
 - [Java SE 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html)

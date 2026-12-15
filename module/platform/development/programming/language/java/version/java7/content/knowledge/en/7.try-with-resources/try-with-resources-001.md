@@ -1,46 +1,46 @@
-# Quyền sở hữu và thời điểm kết thúc tài nguyên với try-with-resources
+# Resource Ownership and Lifetime Boundaries with try-with-resources
 
-**Chủ đề:** Java 7 — `try-with-resources`  
-**Bài học:** Quyền sở hữu và thời điểm kết thúc tài nguyên  
-**Phiên bản thực hành:** Java 17+ (các quy tắc cơ bản của `try-with-resources` đã có từ Java 7; cú pháp `try (existingVariable)` có từ Java 9).
+**Topic:** Java 7 — `try-with-resources`  
+**Lesson:** Resource ownership and termination timing  
+**Practice version:** Java 17+ (the core rules of `try-with-resources` have existed since Java 7; the `try (existingVariable)` syntax has existed since Java 9).
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Đọc tệp, mở socket, xử lý ZIP, làm việc với JDBC hay xử lý một stream gắn với tệp đều sử dụng **tài nguyên có vòng đời**. Bên cạnh việc thực hiện đúng thao tác, chương trình còn phải biết:
+Reading files, opening sockets, processing ZIP archives, working with JDBC, or processing a file-backed stream all use **resources with a lifecycle**. Beyond performing the operation itself, a program must know:
 
-1. **Ai có trách nhiệm đóng?** Đối tượng có thể do phương thức hiện tại tạo, do caller cho mượn hoặc do framework/pool quản lý.
-2. **Đóng lúc nào?** Sau thao tác bình thường, khi `return` sớm, khi exception xuất hiện hoặc khi khởi tạo tài nguyên tiếp theo thất bại.
-3. **Nếu đóng thất bại thì sao?** Không được làm mất exception gốc hay coi giải phóng tài nguyên tương đương với việc commit dữ liệu.
+1. **Who is responsible for closing?** The object may be created by the current method, borrowed from a caller, or managed by a framework/pool.
+2. **When should it be closed?** After a normal operation, on an early `return`, when an exception occurs, or when initializing a subsequent resource fails.
+3. **What happens if closing fails?** The original exception must not be lost, and releasing a resource must not be treated as equivalent to committing data.
 
-`try-with-resources` (TWR) giúp tự động gọi `close()` cho những tài nguyên được đăng ký trong phần `try (...)`. Tuy nhiên, **TWR quyết định thời điểm đóng theo phạm vi; nó không tự quyết định ai thực sự sở hữu tài nguyên**. Trước khi viết TWR, phải xác định hợp đồng ownership.
+`try-with-resources` (TWR) automatically calls `close()` for resources registered in the `try (...)` header. However, **TWR determines when to close by scope; it does not automatically decide who actually owns the resource**. Before writing TWR, you must establish the ownership contract.
 
-## 2. Ba trạng thái ownership cần phân biệt
+## 2. Three Ownership States to Distinguish
 
-| Trạng thái | Ý nghĩa | Nguyên tắc đóng |
+| State | Meaning | Closing Rule |
 | --- | --- | --- |
-| **Owned** (sở hữu) | Scope/method hiện tại tạo hoặc nhận trách nhiệm quản lý tài nguyên | Đóng bằng TWR sau khi sử dụng, hoặc chuyển giao ownership một cách rõ ràng |
-| **Borrowed** (mượn) | Method được dùng resource do caller sở hữu, không nhận trách nhiệm kết thúc vòng đời | Không đóng; caller vẫn quản lý thời điểm đóng |
-| **Transferred** (chuyển quyền) | Caller/factory bàn giao trách nhiệm đóng cho bên nhận | Bên nhận đóng; bên giao không còn dùng resource như thể nó còn hợp lệ |
+| **Owned** | The current scope/method creates or assumes responsibility for managing the resource | Close with TWR after use, or transfer ownership explicitly |
+| **Borrowed** | The method is allowed to use a resource owned by the caller without taking responsibility for ending its lifecycle | Do not close; the caller still manages when it is closed |
+| **Transferred** | The caller/factory hands over closing responsibility to the recipient | The recipient closes it; the giver no longer uses the resource as if it were still valid |
 
-Ví dụ:
+Examples:
 
-- `Files.newBufferedReader(path)` được mở trong một method để trả ra `String`: method đó là **owner** của reader, nên đóng reader trước khi trả dữ liệu.
-- `parse(BufferedReader reader)` nhận reader từ caller để đọc: nếu hợp đồng nói chỉ **borrow**, không tự đóng reader.
-- `openStream(Path path)` trả về một `InputStream` đang mở: factory chuyển ownership cho **caller**, cần ghi rõ caller phải `close()`.
-- `System.in` do process quản lý và còn được dùng ở nơi khác: helper chỉ **mượn**, không được đóng chỉ vì helper xử lý xong.
-- `Connection` do pool cho mượn: code có thể sở hữu một **lượt mượn** và cần `close()` để trả connection về pool, nhưng không sở hữu cả pool.
+- `Files.newBufferedReader(path)` opened inside a method to return a `String`: that method is the **owner** of the reader, so it closes the reader before returning the data.
+- `parse(BufferedReader reader)` receives a reader from the caller to read from: if the contract states it only **borrows** it, it does not close the reader itself.
+- `openStream(Path path)` returns an open `InputStream`: the factory transfers ownership to the **caller**, and must clearly document that the caller must `close()` it.
+- `System.in` is managed by the process and still used elsewhere: a helper only **borrows** it and must not close it just because the helper finished processing.
+- A `Connection` checked out from a pool: code may own a **checkout/lease** and need to call `close()` to return the connection to the pool, while not owning the entire pool.
 
-**Quy tắc:** *Bên sở hữu đóng, bên mượn không tự đóng*. Tên `close()` trong API không trao quyền tự động cho mọi nơi cầm tham chiếu gọi nó. Quyền đóng phải đến từ thiết kế và tài liệu của API.
+**Rule:** *The owner closes; the borrower does not close on its own.* Having a `close()` method in an API does not automatically grant permission for every holder of a reference to call it. Closing authority must come from the API's design and documentation.
 
-### 2.1. Một scope ngắn là một hợp đồng dễ kiểm chứng
+### 2.1. A Short Scope Is an Easily Verifiable Contract
 
-Mở gần nơi dùng, xử lý xong thì đóng ngay giúp tránh rò rỉ và giảm thời gian giữ file handle, connection hay khóa. Đối với dữ liệu có thể vật hóa trong bộ nhớ, thường tốt hơn là **trả kết quả đã đọc** thay vì trả resource đang sống.
+Opening near the point of use and closing immediately after processing helps prevent leaks and reduces the time file handles, connections, or locks are held. For data that can be materialized in memory, it is usually better to **return the read result** rather than returning a live resource.
 
-Nếu bắt buộc trả resource đang mở, hãy ghi rõ trong JavaDoc hoặc hợp đồng phương thức rằng **caller phải đóng**. Đừng vừa đặt resource trong TWR vừa trả chính resource đó ra ngoài; nó sẽ bị đóng **trước khi caller dùng**.
+If you must return an open resource, state clearly in the JavaDoc or method contract that **the caller must close it**. Never both place a resource in TWR and return that same resource; it will be closed **before the caller uses it**.
 
-## 3. TWR quản lý vòng đời như thế nào?
+## 3. How Does TWR Manage the Lifecycle?
 
-Cú pháp minh họa (các tên class/hàm cần được định nghĩa trong ứng dụng):
+Illustrative syntax (class/function names must be defined in the application):
 
 ```java
 try (Reader reader = openReader()) {
@@ -48,39 +48,39 @@ try (Reader reader = openReader()) {
 }
 ```
 
-`Reader` triển khai `Closeable`, là subtype của `AutoCloseable`. Trình tự TWR:
+`Reader` implements `Closeable`, which is a subtype of `AutoCloseable`. The TWR sequence is:
 
-1. Đánh giá biểu thức khởi tạo tài nguyên.
-2. Nếu khởi tạo thành công, thực hiện thân `try`.
-3. Khi rời thân `try`, **gọi `close()`** trước khi chuyển sang phần xử lý tiếp theo.
-4. Việc đóng xảy ra ngay cả khi thân `try` ném exception, `return`, `break` hoặc `continue`.
-5. Nếu TWR có `catch`/`finally`, quá trình đóng tài nguyên đã diễn ra **trước khi** chạy các block đó.
+1. Evaluate the resource initialization expression.
+2. If initialization succeeds, execute the `try` body.
+3. Upon exiting the `try` body, **call `close()`** before moving on to subsequent processing.
+4. Closing happens even if the `try` body throws an exception, executes `return`, `break`, or `continue`.
+5. If TWR has `catch`/`finally` blocks, resource closing has already taken place **before** those blocks run.
 
-TWR không cần chờ garbage collector. Việc tài nguyên bị mất tham chiếu hoặc đối tượng Java được thu hồi **không phải chiến lược đóng handle**.
+TWR does not need to wait for the garbage collector. Losing references to a resource or having a Java object reclaimed **is not a handle-closing strategy**.
 
-### 3.1. Nhiều tài nguyên
+### 3.1. Multiple Resources
 
-Khi có nhiều resource:
+When there are multiple resources:
 
 ```java
 try (Connection connection = openConnection();
      Statement statement = connection.createStatement();
      ResultSet rows = statement.executeQuery("SELECT 1")) {
-    // Sử dụng rows.
+    // Use rows.
 }
 ```
 
-Đây là **mã minh họa JDBC**; không thể chạy độc lập nếu thiếu DB connection và import. Thứ tự **khởi tạo từ trái sang phải**: `connection` → `statement` → `rows`. Thứ tự **đóng từ phải sang trái**: `rows` → `statement` → `connection`.
+This is **illustrative JDBC code**; it cannot run standalone without a DB connection and imports. The **initialization order is left-to-right**: `connection` → `statement` → `rows`. The **closing order is right-to-left**: `rows` → `statement` → `connection`.
 
 ```text
-open A -> open B -> body -> close B -> close A -> đi tiếp
+open A -> open B -> body -> close B -> close A -> continue
 ```
 
-**Lý do thiết kế:** resource phụ thuộc nên được kết thúc trước resource nền mà nó dựa vào. TWR xử lý đúng thứ tự cho những resource được khai báo trong cùng câu lệnh.
+**Design rationale:** a dependent resource should be terminated before the underlying resource it relies on. TWR handles the order properly for resources declared in the same statement.
 
-### 3.2. Ví dụ đầy đủ: đóng ngược và đóng trước return
+### 3.2. Full Example: Reverse Closing and Closing Before Return
 
-Tạo `ResourceOrderDemo.java`:
+Create `ResourceOrderDemo.java`:
 
 ```java
 public class ResourceOrderDemo {
@@ -122,7 +122,7 @@ javac -encoding UTF-8 ResourceOrderDemo.java
 java ResourceOrderDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 open:first
@@ -137,15 +137,15 @@ close:early
 result=7
 ```
 
-Chú ý `calculate()`: biểu thức `return 7` đã được tính nhưng `early.close()` chạy **trước** khi caller nhận kết quả `7`. Do đó `close:early` xuất hiện trước `result=7`. Nếu `close()` ném exception, lệnh return đang chờ có thể bị thay bằng việc ném exception: không thể giả định có `return` thì hoàn toàn bỏ qua lỗi đóng.
+Notice `calculate()`: the `return 7` expression has already been evaluated, yet `early.close()` runs **before** the caller receives the result `7`. Therefore `close:early` appears before `result=7`. If `close()` throws an exception, the pending return can be replaced by throwing that exception: you cannot assume that having a `return` completely skips closing failures.
 
-Trong ví dụ này, các resource được tạo **chỉ để ghi lại thứ tự close** nên không cần gọi method nghiệp vụ trên chúng trong thân `try`. Khi bật mọi tùy chọn `javac -Xlint:all`, compiler có thể báo cảnh báo `[try]` rằng resource variable không được nhắc đến trong body; cảnh báo này **không có nghĩa TWR không đóng tài nguyên**. Đó là lựa chọn có chủ đích để đo vòng đời.
+In this example, the resources are created **solely to log the close order**, so no business methods need to be called on them inside the `try` body. When enabling all options with `javac -Xlint:all`, the compiler may emit a `[try]` warning that the resource variable is not referenced in the body; this warning **does not mean TWR fails to close the resource**. It is an intentional choice to measure the lifecycle.
 
-## 4. Nếu khởi tạo tài nguyên chưa hoàn tất
+## 4. What If Resource Initialization Is Incomplete?
 
-TWR chỉ nhận ownership đối với các **resource đã được khởi tạo thành công** trong danh sách resource. Nếu khởi tạo resource thứ hai thất bại, resource thứ nhất vẫn được đóng, resource thứ hai chưa được đăng ký thì không có `close()`.
+TWR only assumes ownership for **resources that have been successfully initialized** in the resource list. If initializing the second resource fails, the first resource is still closed, while the second resource was never registered and therefore has no `close()` called on it.
 
-Tạo `AcquisitionFailureDemo.java`:
+Create `AcquisitionFailureDemo.java`:
 
 ```java
 public class AcquisitionFailureDemo {
@@ -193,19 +193,19 @@ close:first
 caught=failed:second
 ```
 
-Vì lời gọi `open("second", true)` ném lỗi trước khi trả về một `Tracked`, không có `close:second`. Tuy nhiên, `first` đã được mở thành công nên vẫn được đóng trước `catch`.
+Because the call `open("second", true)` throws an error before returning a `Tracked`, there is no `close:second`. However, `first` had already been opened successfully, so it is still closed before `catch`.
 
-**Phân biệt việc mở dở bên trong factory:** nếu `openResource()` tự mở nhiều handle nội bộ rồi ném exception trước khi trả object cho bên ngoài, TWR bên ngoài **không biết** về các handle chưa bàn giao đó. Factory phải tự dọn phần khởi tạo dở, hoặc dùng TWR **bên trong factory** để bảo đảm không rò rỉ. Đây là ranh giới trách nhiệm thường bị bỏ sót.
+**Distinguishing partial opening inside a factory:** if `openResource()` opens multiple internal handles on its own and then throws an exception before returning an object to the outside, the outer TWR **knows nothing** about those unhanded-over handles. The factory must clean up its partial initialization itself, or use TWR **inside the factory** to guarantee no leaks. This is an often-overlooked responsibility boundary.
 
-## 5. Owned và borrowed khi truyền Reader giữa các hàm
+## 5. Owned and Borrowed When Passing a Reader Between Functions
 
-Đây là một quy ước API dễ áp dụng:
+Here is an easy-to-follow API convention:
 
-- `readFile(Path path)`: method **mở** reader và chịu trách nhiệm đóng.
-- `parse(BufferedReader borrowed)`: method **chỉ dùng** reader, caller chịu trách nhiệm đóng.
-- `consumeTransferred(BufferedReader transferred)`: method nhận quyền quản lý và **đóng reader**, caller không nên sử dụng tiếp.
+- `readFile(Path path)`: the method **opens** the reader and is responsible for closing it.
+- `parse(BufferedReader borrowed)`: the method **only uses** the reader; the caller is responsible for closing it.
+- `consumeTransferred(BufferedReader transferred)`: the method takes over management authority and **closes the reader**; the caller should not continue using it.
 
-Tạo `OwnershipDemo.java`:
+Create `OwnershipDemo.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -280,19 +280,19 @@ transferred-first=sent
 transferred-closed=IOException
 ```
 
-**Diễn giải ownership:**
+**Ownership breakdown:**
 
-- Caller tự mở `callerOwned` trong TWR, sau đó **cho `countNonBlank` mượn**. Helper đọc đến EOF nhưng không đóng. Caller vẫn có thể gọi `readLine()` (nhận `null` ở EOF, không bị exception) rồi chính TWR của caller đóng.
-- `readFileFirstLine` (minh họa cách dùng thực tế, không cần có file để chạy `main`) mở reader từ `Path`, trả về **`String` đã đọc** chứ không trả handle; TWR của method đóng reader đúng lúc.
-- `consumeTransferred` dùng cú pháp `try (transferred)`, cho phép từ **Java 9** nếu biến tham chiếu đã khai báo là **final hoặc effectively final**. Method **nhận quyền đóng theo hợp đồng chuyển ownership**, nên reader bị đóng trước khi method trả về `"sent"`. Caller không thể tiếp tục đọc.
+- The caller opens `callerOwned` in its own TWR, then **lends it to `countNonBlank`**. The helper reads to EOF without closing it. The caller can still call `readLine()` (receiving `null` at EOF, with no exception), and then the caller's own TWR closes it.
+- `readFileFirstLine` (illustrating real-world usage; no file is needed to run `main`) opens a reader from `Path` and returns the **read `String`** rather than returning a handle; the method's TWR closes the reader at the right time.
+- `consumeTransferred` uses the `try (transferred)` syntax, allowed since **Java 9** when the reference variable is declared **final or effectively final**. The method **receives closing authority under the transfer-of-ownership contract**, so the reader is closed before the method returns `"sent"`. The caller cannot keep reading from it.
 
-Nếu đổi `countNonBlank` thành `try (borrowed)`, helper sẽ vô tình **đóng resource thuộc caller**, dù tên biến và hợp đồng nói chỉ mượn. Code có thể vẫn biên dịch nhưng sai lifecycle. Không dùng TWR chỉ vì IDE gợi ý “resource có close()”; phải xác nhận owner.
+If you changed `countNonBlank` to use `try (borrowed)`, the helper would accidentally **close a resource belonging to the caller**, even though the variable name and contract state it is only borrowed. The code might still compile, yet have an incorrect lifecycle. Do not use TWR simply because an IDE suggests “resource has close()”; confirm the owner first.
 
-`String.isBlank()` được dùng trong code để bỏ qua dòng toàn khoảng trắng và có từ Java 11; ví dụ chạy trên Java 17+ như đã công bố.
+`String.isBlank()` is used in the code to skip whitespace-only lines and has been available since Java 11; the example runs on Java 17+ as stated.
 
-### 5.1. Khi trả tài nguyên mở ra ngoài
+### 5.1. Returning an Open Resource to the Caller
 
-Một factory có thể chủ đích trả `InputStream` để caller tự xử lý:
+A factory may intentionally return an `InputStream` for the caller to process on its own:
 
 ```java
 static java.io.InputStream openOwnedStream(
@@ -301,57 +301,57 @@ static java.io.InputStream openOwnedStream(
 }
 ```
 
-Đây là **phương thức minh họa**, đặt trong lớp. Vì method **chuyển quyền sở hữu sang caller**, nó không đặt stream trả về trong một TWR của chính mình. Caller phải viết:
+This is an **illustrative method** placed inside a class. Because the method **transfers ownership to the caller**, it does not wrap the returned stream in its own TWR. The caller must write:
 
 ```java
 try (java.io.InputStream owned = openOwnedStream(path)) {
-    // Đọc từ owned...
+    // Read from owned...
 }
 ```
 
-Đây là snippet, `path` cần được khai báo trước. Nếu viết `try (InputStream stream = ...){ return stream; }`, stream sẽ bị **đóng trước khi caller có cơ hội đọc**. Không nhầm việc trả tham chiếu với việc chuyển ownership thành công: đối tượng đã đóng không thể trở lại mở chỉ vì có caller mới.
+This is a snippet, so `path` must be declared beforehand. If you write `try (InputStream stream = ...){ return stream; }`, the stream will be **closed before the caller has a chance to read it**. Do not confuse returning a reference with successfully transferring ownership: an already-closed object does not reopen simply because there is a new caller.
 
-## 6. TWR đóng những đối tượng nào?
+## 6. Which Objects Does TWR Close?
 
-Tài nguyên trong TWR phải có kiểu triển khai `AutoCloseable` hoặc subtype. `Closeable` là subtype của `AutoCloseable` và có hợp đồng `close() throws IOException`; trong khi `AutoCloseable.close()` khai báo `throws Exception`, implementation có thể thu hẹp loại lỗi hoặc không ném checked exception.
+A resource in TWR must have a type implementing `AutoCloseable` or a subtype. `Closeable` is a subtype of `AutoCloseable` with the contract `close() throws IOException`; whereas `AutoCloseable.close()` declares `throws Exception`, and implementations may narrow the exception type or throw no checked exception.
 
-| Loại thường gặp | Phạm vi owner | Lưu ý |
+| Common Type | Owner Scope | Notes |
 | --- | --- | --- |
-| `InputStream`, `OutputStream`, `Reader`, `Writer` | Scope xử lý I/O tương ứng | Đóng có thể giải phóng handle, flush buffer hoặc ném `IOException`. |
-| `BufferedReader`/`BufferedWriter` | Scope sở hữu wrapper | Đóng wrapper tiêu chuẩn thường **đóng tiếp nguồn được bọc**. |
-| `FileChannel`, `ZipFile` | Scope thao tác file/ZIP | Không dựa vào GC để giải phóng handle. |
-| `Connection`, `PreparedStatement`, `ResultSet` | Scope mượn/khai thác JDBC | Kiểm tra ownership của connection và transaction. |
-| `Stream<String>` do `Files.lines(path)` trả về | Scope xử lý file-backed stream | Đóng stream để giải phóng tài nguyên I/O của pipeline. |
-| `StringReader` | Scope nếu caller thật sự sở hữu | Có thể không giữ handle OS, nhưng việc quyền đóng vẫn do hợp đồng quyết định. |
+| `InputStream`, `OutputStream`, `Reader`, `Writer` | Corresponding I/O processing scope | Closing may release a handle, flush a buffer, or throw `IOException`. |
+| `BufferedReader`/`BufferedWriter` | Wrapper-owning scope | Closing a standard wrapper usually **chains down to close the wrapped source**. |
+| `FileChannel`, `ZipFile` | File/ZIP operation scope | Do not rely on GC to release handles. |
+| `Connection`, `PreparedStatement`, `ResultSet` | JDBC lease/usage scope | Check ownership of the connection and transaction. |
+| `Stream<String>` returned by `Files.lines(path)` | File-backed stream processing scope | Close the stream to release the pipeline's I/O resources. |
+| `StringReader` | Scope if the caller genuinely owns it | May not hold an OS handle, but closing authority is still determined by contract. |
 
-### 6.1. Tài nguyên wrapper và hiệu ứng đóng theo chuỗi
+### 6.1. Wrapper Resources and Chained Closing Effects
 
-`BufferedReader` có thể bọc `InputStreamReader`, bên trong lại bọc `InputStream`. Với các wrapper I/O tiêu chuẩn, đóng wrapper ngoài **thường đóng cả stream bên dưới**. Nếu method chỉ **mượn** `InputStream` mà tự tạo wrapper rồi đóng wrapper, nó có thể làm đóng luôn stream của caller.
+A `BufferedReader` may wrap an `InputStreamReader`, which in turn wraps an `InputStream`. With standard I/O wrappers, closing the outer wrapper **typically closes the underlying stream as well**. If a method only **borrows** an `InputStream` yet constructs a wrapper and closes that wrapper, it can end up closing the caller's stream too.
 
-Một mẫu chỉ phù hợp khi method sở hữu cả pipeline:
+A pattern only appropriate when the method owns the entire pipeline:
 
 ```java
 try (BufferedReader reader = new BufferedReader(
         new InputStreamReader(
             Files.newInputStream(path),
             StandardCharsets.UTF_8))) {
-    // Xử lý reader.
+    // Process reader.
 }
 ```
 
-Đây là **đoạn minh họa** trong phương thức, cần import và xử lý `IOException`. Đóng `reader` sẽ dẫn đến đóng các lớp bọc tiêu chuẩn bên dưới. Nếu việc khởi tạo wrapper có thể thất bại **sau khi stream nguồn đã mở**, cần thiết kế để không làm rò rỉ stream mở dở; nhưng không nên tùy tiện đăng ký cả wrapper và underlying như hai owner độc lập nếu API không cam kết close nhiều lần là an toàn.
+This is an **illustrative snippet** inside a method, requiring imports and `IOException` handling. Closing `reader` will result in closing the standard wrapped layers underneath. If wrapper construction can fail **after the source stream has already opened**, you need a design that avoids leaking a half-opened stream; however, you should not arbitrarily register both the wrapper and the underlying stream as two independent owners unless the API guarantees multiple closes are safe.
 
-**Không giả định `close()` idempotent cho mọi `AutoCloseable`.** Interface không yêu cầu hành vi an toàn khi gọi close lặp; một vài implementation có thể ném lỗi hoặc thực hiện side effect.
+**Do not assume `close()` is idempotent for every `AutoCloseable`.** The interface does not mandate safe behavior on repeated close calls; some implementations may throw an error or trigger side effects.
 
-### 6.2. `System.in`, `System.out` và tài nguyên dùng chung
+### 6.2. `System.in`, `System.out`, and Shared Resources
 
-Standard streams thường thuộc vòng đời của process. Một helper tạm thời đọc từ `System.in` **không nên** viết TWR làm đóng luồng chuẩn khi ứng dụng còn dùng nó. `BufferedReader.close()` cũng có thể đóng underlying `System.in` nếu wrapper chứa luồng đó.
+Standard streams usually belong to the process lifecycle. A temporary helper reading from `System.in` **should not** use TWR in a way that closes the standard stream while the application still needs it. `BufferedReader.close()` can also close the underlying `System.in` if the wrapper contains that stream.
 
-Với `System.out`/`System.err`, đừng đóng từ helper như một cách thay `flush()`. Nếu cần flush, dùng API phù hợp với hợp đồng luồng, còn việc kết thúc vòng đời nguồn chia sẻ thuộc phạm vi ứng dụng.
+For `System.out`/`System.err`, do not close them from a helper as a substitute for `flush()`. If flushing is needed, use the API appropriate to the stream's contract, while ending the lifecycle of shared sources belongs to the application scope.
 
-## 7. File-backed stream phải được đóng sau terminal operation
+## 7. File-Backed Streams Must Be Closed After Terminal Operations
 
-`Files.lines(path, UTF_8)` trả về một `Stream<String>` được backed bởi file. Việc gọi `count()`/`forEach()` **không đồng nghĩa** có thể bỏ qua close; cần giải phóng handle khi hoàn thành pipeline.
+`Files.lines(path, UTF_8)` returns a file-backed `Stream<String>`. Calling `count()`/`forEach()` **does not mean** you can skip closing; the handle must be released once the pipeline finishes.
 
 ```java
 import java.io.IOException;
@@ -360,7 +360,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.stream.Stream;
 
-// Đoạn minh họa thành viên của một lớp:
+// Illustrative snippet as a member of a class:
 static long countNonBlankLines(Path path) throws IOException {
     try (Stream<String> lines =
             Files.lines(path, StandardCharsets.UTF_8)) {
@@ -369,19 +369,19 @@ static long countNonBlankLines(Path path) throws IOException {
 }
 ```
 
-Method **trả `long`**, không trả `Stream` đã bị đóng. Nếu cần trả stream đang mở, factory phải trả stream **chưa đóng** và công bố caller sẽ đóng nó. Với công việc đơn giản, trả dữ liệu được tính xong trong scope là cách thiết kế ít rủi ro hơn.
+The method **returns a `long`**, not an already-closed `Stream`. If you need to return an open stream, the factory must return an **unclosed** stream and document that the caller will close it. For straightforward tasks, returning the computed data within the scope is a lower-risk design.
 
-**Quan trọng:** không phải mọi stream Java đều gắn OS handle. `Stream.of(...)` hay `list.stream()` thường không cần close để giải phóng tài nguyên hệ thống; `Files.lines` thì có hợp đồng giải phóng tài nguyên I/O. Đừng máy móc thêm TWR vào mọi stream, nhưng đừng bỏ TWR đối với stream đọc từ file.
+**Important:** not every Java stream holds an OS handle. `Stream.of(...)` or `list.stream()` normally do not require closing to release system resources; `Files.lines`, however, carries a contract to release I/O resources. Do not mechanically wrap every stream in TWR, but do not omit TWR for file-backed streams.
 
-## 8. Primary exception và suppressed exception
+## 8. Primary Exceptions and Suppressed Exceptions
 
-Giả sử body ném lỗi và `close()` cũng ném lỗi. Nếu cleanup được viết vụng trong `finally`, exception của cleanup có thể **che** lỗi gốc. TWR được thiết kế để lưu cả hai:
+Suppose the body throws an error and `close()` also throws an error. If cleanup is written clumsily in `finally`, the cleanup exception can **mask** the original error. TWR is designed to preserve both:
 
-- **Primary exception**: lỗi được ném từ body hoặc từ bước phù hợp của quá trình thực thi.
-- **Suppressed exception**: lỗi `close()` khi đã có một lỗi primary trước đó; truy cập bằng `Throwable.getSuppressed()`.
-- Nếu body bình thường nhưng nhiều resource cùng lỗi khi đóng, exception do tài nguyên **đóng đầu tiên** (theo thứ tự ngược) có thể là primary, lỗi từ các lần đóng sau là suppressed.
+- **Primary exception**: the error thrown from the body or the relevant execution step.
+- **Suppressed exception**: a `close()` error when a primary error already exists; accessed via `Throwable.getSuppressed()`.
+- If the body succeeds but multiple resources fail while closing, the exception from the resource **closed first** (in reverse order) can be primary, and errors from subsequent closes are suppressed.
 
-Tạo tệp `CloseFailureDemo.java`:
+Create the file `CloseFailureDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -459,19 +459,19 @@ primary-close=close-D
 secondary-close=close-C
 ```
 
-Lần thứ nhất, `IllegalStateException("body")` là primary và hai lỗi đóng được gắn vào nó theo thứ tự `B` rồi `A`. Lần thứ hai, body thành công, `D.close()` ném exception primary còn lỗi của `C.close()` được gắn suppressed. **TWR vẫn cố đóng các resource còn lại** dù một `close()` đã thất bại.
+In the first case, `IllegalStateException("body")` is primary and the two close errors are attached to it in the order `B` then `A`. In the second case, the body succeeds, `D.close()` throws the primary exception, and the error from `C.close()` is attached as suppressed. **TWR still attempts to close the remaining resources** even after one `close()` fails.
 
-Mã production cần logging bảo toàn stack trace, cause và suppressed exceptions khi cần chẩn đoán. Không nuốt hết `IOException` trong một khối `catch` rỗng chỉ vì “body đã hoàn thành”.
+Production code needs logging that preserves the stack trace, cause, and suppressed exceptions when diagnosis is required. Do not swallow `IOException` in an empty `catch` block just because “the body finished”.
 
-### 8.1. TWR với `catch` và `finally`
+### 8.1. TWR with `catch` and `finally`
 
-`catch` và `finally` vẫn có thể xuất hiện cùng TWR. **Resource đã được đóng (hoặc đã được cố đóng) trước khi các block `catch`/`finally` đó chạy**. `finally` dùng cho việc khác như đánh dấu trạng thái hoặc gửi metric, không phải nơi để lặp close của resource đã được TWR quản lý.
+`catch` and `finally` can still appear alongside TWR. **Resources have already been closed (or attempted to be closed) before those `catch`/`finally` blocks run.** `finally` is used for other work such as setting status or emitting metrics, not as a place to repeat closing a resource already managed by TWR.
 
-Một exception mới ném từ `finally` có thể che exception đang lan truyền nếu code viết sai. TWR làm rõ cleanup; đừng tái tạo vấn đề bằng nhiều nơi đóng cùng object.
+A new exception thrown from `finally` can mask an exception currently propagating if the code is written poorly. TWR makes cleanup clear; do not recreate the problem by closing the same object in multiple places.
 
-## 9. Thời điểm và quyền đóng ở JDBC
+## 9. Closing Timing and Authority in JDBC
 
-Trong một scope **tự nhận quyền mượn** connection từ pool:
+In a scope that **acquires a lease** on a connection from a pool:
 
 ```java
 try (Connection conn = dataSource.getConnection();
@@ -484,15 +484,15 @@ try (Connection conn = dataSource.getConnection();
 }
 ```
 
-Đây là **mã minh họa JDBC**, cần `dataSource`/schema/import thực tế. Thứ tự đóng là `rs` → `ps` → `conn`. Với pooled connection, `conn.close()` thường biểu thị **trả connection về pool**, không có nghĩa đóng toàn bộ pool.
+This is **illustrative JDBC code**, requiring an actual `dataSource`/schema/imports. The close order is `rs` → `ps` → `conn`. With a pooled connection, `conn.close()` usually signifies **returning the connection to the pool**, not shutting down the entire pool.
 
-**TWR không đồng nghĩa transaction management:** nếu dùng `setAutoCommit(false)`, nghiệp vụ vẫn phải quyết định `commit()` khi thành công và `rollback()` khi thất bại. Không suy ra “đã close thì dữ liệu đã commit”. Nếu một helper chỉ **mượn connection** đang thuộc transaction của caller, helper không được tự ý đóng connection làm kết thúc scope ngoài dự kiến.
+**TWR does not mean transaction management:** if using `setAutoCommit(false)`, business logic must still decide to `commit()` on success and `rollback()` on failure. Do not infer “it closed, therefore the data is committed.” If a helper only **borrows a connection** belonging to the caller's transaction, the helper must not arbitrarily close the connection and end the scope unexpectedly.
 
-Với connection pool, transaction boundary và resource scope có thể do framework quản lý; cần đọc hợp đồng framework trước khi tự thêm TWR vào một connection đang được tiêm vào từ tầng khác.
+With a connection pool, transaction boundaries and resource scope may be managed by a framework; read the framework contract before adding TWR yourself to a connection injected from another layer.
 
-## 10. Java 9+ cho phép tham chiếu biến resource đã khai báo
+## 10. Java 9+ Allows Referencing Already-Declared Resource Variables
 
-Cú pháp Java 7 dạng:
+Java 7 syntax looks like:
 
 ```java
 try (BufferedReader reader =
@@ -501,7 +501,7 @@ try (BufferedReader reader =
 }
 ```
 
-Từ Java 9, có thể viết:
+Since Java 9, you can write:
 
 ```java
 BufferedReader reader =
@@ -511,72 +511,72 @@ try (reader) {
 }
 ```
 
-Cả hai là **đoạn minh họa** trong phương thức có import và xử lý `IOException`. Ở dạng thứ hai, `reader` là một biến **final hoặc effectively final** (không được gán lại). TWR vẫn đóng object **trước khi** kết thúc statement, dù tên biến `reader` còn nằm trong scope của method.
+Both are **illustrative snippets** inside a method with imports and `IOException` handling. In the second form, `reader` is a **final or effectively final** variable (not reassigned). TWR still closes the object **before** the statement finishes, even though the variable name `reader` remains in the method's scope.
 
-Điểm đặc biệt đáng nhớ: **cú pháp hợp lệ không làm thay đổi ownership**. Nếu `reader` là tham số method chỉ mượn của caller, đặt nó vào `try (reader)` sẽ đóng một tài nguyên **không thuộc sở hữu method**.
+A notable point to remember: **valid syntax does not change ownership**. If `reader` is a parameter that the method merely borrows from the caller, placing it in `try (reader)` will close a resource **not owned by the method**.
 
-## 11. Bảng thời điểm đóng cần nhớ
+## 11. Closing Timing Summary Table
 
-| Điều xảy ra | Đóng tài nguyên khi nào? | Điều cần kiểm tra |
+| What happens | When are resources closed? | What to verify |
 | --- | --- | --- |
-| Thân `try` thành công | Ngay khi rời body, trước statement tiếp theo | Lỗi close vẫn có thể làm TWR kết thúc bằng exception |
-| Có `return` trong body | Trước khi caller nhận return | Lỗi close có thể ngăn return hoàn thành |
-| Body ném exception | Đóng ngược thứ tự rồi mới lan truyền lỗi | Body exception primary; lỗi close được suppressed |
-| Resource thứ hai khởi tạo lỗi | Resource đầu đã mở sẽ được đóng | Factory phải dọn handle nội bộ chưa bàn giao |
-| Nhiều resource cùng lỗi lúc close | Vẫn cố đóng tất cả theo thứ tự ngược | Lỗi đóng đầu tiên có thể là primary, các lỗi còn lại suppressed |
-| Method chỉ mượn resource | Không được tự đóng | Owner bên ngoài quyết định thời điểm close |
-| Factory trả resource đang mở | Caller đóng sau khi sử dụng | Không trả resource từ scope TWR đã đóng nó |
+| `try` body succeeds | Immediately upon leaving the body, before the next statement | A close error can still cause TWR to end with an exception |
+| `return` inside the body | Before the caller receives the return value | A close error can prevent the return from completing |
+| Body throws an exception | Closed in reverse order before propagating the error | Body exception is primary; close errors are suppressed |
+| Second resource fails to initialize | The first already-opened resource is closed | Factories must clean up unhanded-over internal handles |
+| Multiple resources fail during close | Still attempts to close all in reverse order | The first close error can be primary; remaining ones are suppressed |
+| Method only borrows a resource | Must not close it | The external owner decides when to close |
+| Factory returns an open resource | Caller closes it after use | Do not return a resource from a TWR scope that has already closed it |
 
-**Resource reference bằng `null`:** TWR không gọi `close()` trên resource bằng `null`. Nhưng không nên dùng điều này để xây dựng hợp đồng ownership mơ hồ; việc mở không thành công cần chính sách riêng.
+**`null` resource reference:** TWR does not call `close()` on a `null` resource. However, do not rely on this to construct ambiguous ownership contracts; failure to open needs its own policy.
 
-**Không giả định close có thể gọi nhiều lần:** `AutoCloseable` không bắt buộc idempotent, nên chỉ có một owner và một điểm đóng có trách nhiệm là cách thiết kế dễ dự đoán hơn.
+**Do not assume close can be called multiple times:** `AutoCloseable` does not require idempotence, so having a single owner and a single responsible closing point is a more predictable design.
 
-**Không coi close là đảm bảo lưu trữ bền vững:** `close()`/flush và `fsync`/transaction commit/protocol acknowledgement là những mức bảo đảm khác nhau, tùy loại tài nguyên.
+**Do not treat close as a durability guarantee:** `close()`/flush and `fsync`/transaction commit/protocol acknowledgement are different levels of guarantee depending on the resource type.
 
-## 12. Checklist code review
+## 12. Code Review Checklist
 
-1. **Tìm owner:** ai mở tài nguyên? Caller, callee hay framework/pool? Có chuyển ownership không?
-2. **Giữ scope ngắn:** có thể trả dữ liệu đã tính thay vì trả handle mở không?
-3. **Kiểm tra đường thành công và thất bại:** close có chạy khi `return`, exception và khởi tạo resource sau thất bại?
-4. **Kiểm tra thứ tự phụ thuộc:** resource nào cần đóng trước resource nào?
-5. **Tìm resource rò rỉ trong factory:** có mở dở rồi ném exception trước khi trả object ra ngoài không?
-6. **Không đóng resource borrowed:** nhất là `System.in`, connection của transaction ngoài, stream caller còn dùng.
-7. **Kiểm tra wrapper:** đóng wrapper có đóng underlying resource không, và ai sở hữu underlying?
-8. **Không trả object đã đóng:** tránh `return reader`/`return stream` từ trong scope TWR của chính chúng.
-9. **Quan sát suppressed exceptions:** logging phải giữ cause, stack trace và suppressed nếu có lỗi cleanup.
-10. **Đừng nhầm close với commit/durability:** xác định bước nghiệp vụ cần commit, rollback hoặc flush bền vững riêng.
-11. **Kiểm tra đúng phiên bản:** `try (variable)` cần Java 9+, `String.isBlank()` cần Java 11+, các chương trình ở đây chạy trên Java 17+.
-12. **Đảm bảo test không chỉ kiểm tra đường vui:** mô phỏng đóng lỗi, mở lỗi, body lỗi và thứ tự đóng.
+1. **Find the owner:** who opens the resource? Caller, callee, or framework/pool? Is ownership transferred?
+2. **Keep scopes short:** can you return computed data instead of returning an open handle?
+3. **Check success and failure paths:** does close run on `return`, exceptions, and failure of subsequent resource initialization?
+4. **Check dependency order:** which resource needs to be closed before which other resource?
+5. **Look for leaks in factories:** does it open partially and throw an exception before returning an object?
+6. **Do not close borrowed resources:** especially `System.in`, a connection of an outer transaction, or a stream the caller still uses.
+7. **Check wrappers:** does closing the wrapper close the underlying resource, and who owns the underlying resource?
+8. **Do not return already-closed objects:** avoid `return reader`/`return stream` from within their own TWR scope.
+9. **Watch suppressed exceptions:** logging must preserve cause, stack trace, and suppressed exceptions when cleanup fails.
+10. **Do not confuse close with commit/durability:** define separate business steps for commit, rollback, or durable flush.
+11. **Check the right version:** `try (variable)` requires Java 9+, `String.isBlank()` requires Java 11+, and the programs here run on Java 17+.
+12. **Ensure tests do not only check the happy path:** simulate close failure, open failure, body failure, and close order.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Đo vòng đời.** Chạy `ResourceOrderDemo`, đoán thứ tự `open`/`close` và vị trí dòng `result=7` trước khi xem output. Giải thích vì sao `return` không bỏ qua close.
+**Exercise 1 — Measure the lifecycle.** Run `ResourceOrderDemo`, predict the `open`/`close` order and the position of the `result=7` line before looking at the output. Explain why `return` does not skip close.
 
-**Bài 2 — Khởi tạo thất bại.** Chạy `AcquisitionFailureDemo`, thử làm lỗi xuất hiện ở resource đầu tiên thay vì thứ hai. Resource nào được đăng ký với TWR, resource nào bị đóng?
+**Exercise 2 — Initialization failure.** Run `AcquisitionFailureDemo`, and try making the error occur on the first resource instead of the second. Which resource is registered with TWR, and which resource is closed?
 
-**Bài 3 — Borrowed và transferred.** Chạy `OwnershipDemo`. Vì sao `countNonBlank` không đóng reader? Vì sao `consumeTransferred` được phép đóng? Mô tả điều gì sai nếu caller vẫn cần đọc tiếp sau khi gọi `consumeTransferred`.
+**Exercise 3 — Borrowed and transferred.** Run `OwnershipDemo`. Why does `countNonBlank` not close the reader? Why is `consumeTransferred` allowed to close it? Describe what goes wrong if the caller still needs to keep reading after calling `consumeTransferred`.
 
-**Bài 4 — Lỗi khi đóng.** Chạy `CloseFailureDemo`, ghi rõ primary và từng suppressed exception. Thay một resource không còn ném lỗi khi đóng và so sánh kết quả.
+**Exercise 4 — Failure on close.** Run `CloseFailureDemo`, and identify the primary and each suppressed exception. Change one resource so it no longer throws an error on close and compare the output.
 
-**Bài 5 — File-backed Stream.** Viết phương thức đếm số dòng có chữ bằng `Files.lines(path, UTF_8)`. Đặt terminal operation bên trong TWR và chỉ trả `long`. Giải thích vì sao không trả trực tiếp stream từ TWR.
+**Exercise 5 — File-backed Stream.** Write a method that counts lines containing text using `Files.lines(path, UTF_8)`. Put the terminal operation inside TWR and return only `long`. Explain why you should not return the stream directly from TWR.
 
-**Bài 6 — JDBC.** Vẽ sơ đồ sở hữu và thứ tự close cho `Connection`/`PreparedStatement`/`ResultSet`. Nếu transaction thuộc caller, helper có quyền đóng connection không? Viết bước commit/rollback riêng.
+**Exercise 6 — JDBC.** Draw an ownership and close-order diagram for `Connection`/`PreparedStatement`/`ResultSet`. If the transaction belongs to the caller, does a helper have the right to close the connection? Write the commit/rollback steps separately.
 
-**Bài 7 — Contract.** Viết JavaDoc cho API nhận `InputStream borrowed` và API trả `InputStream` cho caller. Ghi rõ owner, nghĩa vụ close, và cách xử lý ngoại lệ. Thiết kế test để phát hiện helper đóng nhầm stream được mượn.
+**Exercise 7 — Contract.** Write JavaDoc for an API taking `InputStream borrowed` and an API returning `InputStream` to the caller. Clearly document the owner, closing obligation, and exception handling. Design a test to detect a helper accidentally closing a borrowed stream.
 
-## 14. Tổng kết
+## 14. Summary
 
-- **Ownership trả lời “ai đóng”; TWR trả lời “khi nào đóng”.**
-- Mỗi tài nguyên thuộc scope TWR được đóng khi rời scope, **cả trên đường bình thường, `return` và exception**.
-- Khởi tạo nhiều tài nguyên theo chiều trái → phải; đóng các tài nguyên thành công theo chiều **phải → trái**.
-- **Borrowed không được tự đóng; transferred phải có hợp đồng rõ.** Factory không tự đóng resource mà nó chuyển ownership cho caller.
-- **Không trả resource đã bị TWR đóng** và không đóng tùy tiện stream dùng chung hay wrapper chứa stream được mượn.
-- **Close có thể ném lỗi.** Khi body thất bại, lỗi close thường ở `getSuppressed()`; khi body thành công, lỗi close có thể thành primary.
-- **Close không thay commit/rollback hay durability guarantee.**
-- `try-with-resources` là kỹ thuật Java 7 **vẫn hiện hành**; Java 9+ cho phép `try (existingVariable)` khi final/effectively final, và các API JDK hiện đại nên được dùng theo hợp đồng ownership của chúng.
+- **Ownership answers “who closes”; TWR answers “when to close”.**
+- Every resource in a TWR scope is closed when leaving the scope, **across normal paths, `return`, and exceptions**.
+- Multiple resources are initialized left → right; successfully initialized resources are closed **right → left**.
+- **Borrowed resources must not be closed by the borrower; transferred resources require a clear contract.** A factory does not close a resource whose ownership it transfers to the caller.
+- **Do not return a resource already closed by TWR**, and do not arbitrarily close shared streams or wrappers containing a borrowed stream.
+- **Close can throw an error.** When the body fails, close errors typically appear in `getSuppressed()`; when the body succeeds, a close error can become primary.
+- **Close does not replace commit/rollback or durability guarantees.**
+- `try-with-resources` is a Java 7 technique that **remains current**; Java 9+ allows `try (existingVariable)` when final/effectively final, and modern JDK APIs should be used according to their ownership contracts.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [JLS `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): thứ tự khởi tạo, close, exceptions/suppressed, resource variables.
-- [AutoCloseable JavaDoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng `close()`, exception và tính idempotent.
-- [Files JavaDoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): file-backed streams và vòng đời resource.
+- [JLS `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): initialization order, close, exceptions/suppressed, resource variables.
+- [AutoCloseable JavaDoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html): `close()` contract, exceptions, and idempotence.
+- [Files JavaDoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): file-backed streams and resource lifecycle.

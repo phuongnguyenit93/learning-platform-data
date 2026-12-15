@@ -1,23 +1,23 @@
-# Phân biệt tùy chọn launcher với tham số ứng dụng khi chạy chương trình Java từ tệp nguồn
+# Distinguishing Launcher Options from Application Arguments When Running Java Programs from a Source File
 
-## 1. Hai nhóm đối số trong cùng một lệnh `java`
+## 1. Two Groups of Arguments in the Same `java` Command
 
-Từ **Java 11**, Java launcher hỗ trợ chạy trực tiếp tệp mã nguồn có phần mở rộng `.java`, ví dụ `java LauncherArgsDemo.java`. Cơ chế này tiếp tục được hỗ trợ trên các JDK hiện đại. Khi chạy theo cách đó, một dòng lệnh có dạng:
+Starting in **Java 11**, the Java launcher supports running source files with the `.java` extension directly, for example `java LauncherArgsDemo.java`. This mechanism continues to be supported on modern JDKs. When invoked this way, a command line has the form:
 
 ```text
-java [tùy chọn của launcher/JVM] LauncherArgsDemo.java [tham số ứng dụng...]
+java [launcher/JVM options] LauncherArgsDemo.java [application arguments...]
 ```
 
-Trong ví dụ trên, **`LauncherArgsDemo.java` là ranh giới** giữa hai phần:
+In the example above, **`LauncherArgsDemo.java` is the boundary** between the two parts:
 
-- **Trước tên tệp nguồn**: `java` xử lý các tùy chọn của launcher/JVM như `-Dkey=value` (system property), `-Xmx256m` (giới hạn heap), `--class-path` hoặc `-cp` (classpath), `--module-path` (module path), `--source` (phiên bản nguồn dùng cho chế độ chạy mã nguồn). Một số tùy chọn có đối số đi kèm, chẳng hạn `--source 17`.
-- **Sau tên tệp nguồn**: các đối số của chương trình được truyền vào `String[] args` của phương thức `main`. Chuỗi có hình thức giống tùy chọn JVM, ví dụ `-Dkey=value` hoặc `-Xmx256m`, cũng chỉ là **chuỗi đối số ứng dụng** nếu đứng sau `.java`.
+- **Before the source file name**: `java` processes launcher/JVM options such as `-Dkey=value` (system property), `-Xmx256m` (heap limit), `--class-path` or `-cp` (classpath), `--module-path` (module path), and `--source` (source version used for source-file mode). Some options take a following value, such as `--source 17`.
+- **After the source file name**: program arguments are passed into `String[] args` of the `main` method. Strings shaped like JVM options, such as `-Dkey=value` or `-Xmx256m`, are merely **application argument strings** if placed after `.java`.
 
-Phân biệt này quyết định **ai tiêu thụ đối số**: Java launcher/JVM hay mã của ứng dụng. `--port`, `--input`, `--verbose` là các ví dụ về cờ do *ứng dụng tự quy ước*; Java không tự hiểu chúng và cũng không tự chuyển chúng thành cấu hình.
+This distinction determines **who consumes the argument**: the Java launcher/JVM or your application code. `--port`, `--input`, and `--verbose` are examples of *application-defined* flags; Java neither interprets them automatically nor turns them into configuration.
 
-## 2. Ví dụ Java 11+ chạy được
+## 2. Runnable Java 11+ Example
 
-Tạo tệp **`LauncherArgsDemo.java`** với nội dung sau:
+Create the file **`LauncherArgsDemo.java`** with the following content:
 
 ```java
 public class LauncherArgsDemo {
@@ -32,15 +32,15 @@ public class LauncherArgsDemo {
 }
 ```
 
-Chương trình đọc một **system property** bằng `System.getProperty` và lần lượt in các **tham số ứng dụng** từ `args`. Đây là hai nguồn dữ liệu khác nhau. Dùng JDK **11 trở lên**, mở terminal tại thư mục chứa tệp và thực hiện các lệnh sau. Không cần chạy `javac` trước vì Java launcher có thể biên dịch và chạy tệp nguồn trực tiếp.
+The program reads a **system property** using `System.getProperty` and prints each **application argument** from `args`. These are two different data sources. Using JDK **11 or later**, open a terminal in the directory containing the file and run the commands below. There is no need to run `javac` first because the Java launcher can compile and run the source file directly.
 
-### Trường hợp A — `-D` đứng trước tệp nguồn
+### Case A — `-D` Placed Before the Source File
 
 ```bash
 java -Ddemo.env=dev LauncherArgsDemo.java --port 8080
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 env=dev
@@ -49,15 +49,15 @@ args[0]=--port
 args[1]=8080
 ```
 
-Giải thích: launcher xử lý `-Ddemo.env=dev` nên `System.getProperty("demo.env")` trả về `dev`. Hai đối số `--port` và `8080` đứng sau tên tệp nên được chuyển đến `main(String[] args)`. Chương trình **chưa** xử lý giá trị cổng; nó mới in hai chuỗi.
+Explanation: the launcher handles `-Ddemo.env=dev`, so `System.getProperty("demo.env")` returns `dev`. The two arguments `--port` and `8080` appear after the file name, so they are passed to `main(String[] args)`. The program does **not** process the port value yet; it merely prints the two strings.
 
-### Trường hợp B — cùng chuỗi `-D` nhưng đặt sau tệp nguồn
+### Case B — Same `-D` String Placed After the Source File
 
 ```bash
 java LauncherArgsDemo.java -Ddemo.env=dev --port 8080
 ```
 
-Kết quả chính xác (khi chưa đặt `demo.env` bằng cách khác):
+Exact output (when `demo.env` is not set elsewhere):
 
 ```text
 env=unset
@@ -67,15 +67,15 @@ args[1]=--port
 args[2]=8080
 ```
 
-Lúc này `-Ddemo.env=dev` **không cấu hình system property** vì đã nằm trong phần tham số ứng dụng. Java không tự phân tích chuỗi này như tùy chọn JVM sau khi đã chọn tệp nguồn để chạy. Đây là nguyên nhân thường gặp khi một ứng dụng đọc `System.getProperty(...)` mà không thấy giá trị mong đợi.
+Here `-Ddemo.env=dev` **does not configure a system property** because it lies in the application-argument section. Java does not parse this string as a JVM option once it has selected the source file to run. This is a common cause when an application calls `System.getProperty(...)` and fails to see the expected value.
 
-### Trường hợp C — tham số trông giống tùy chọn launcher
+### Case C — Arguments That Look Like Launcher Options
 
 ```bash
 java -Ddemo.env=prod LauncherArgsDemo.java -Xmx512m "--profile name"
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 env=prod
@@ -84,52 +84,52 @@ args[0]=-Xmx512m
 args[1]=--profile name
 ```
 
-`-Xmx512m` đứng **sau** tệp nguồn nên không đặt giới hạn heap thành 512 MB. Nó chỉ là `args[0]`. Dấu ngoặc kép giữ chuỗi có khoảng trắng `--profile name` thành một đối số khi shell xử lý dòng lệnh; dấu ngoặc kép không nằm trong giá trị `args[1]`.
+`-Xmx512m` appears **after** the source file, so it does not set the heap limit to 512 MB. It is just `args[0]`. Double quotes keep the string containing a space `--profile name` as a single argument when the shell parses the command line; the quotes are not included in the value of `args[1]`.
 
-## 3. Bảng nhận diện nhanh
+## 3. Quick Identification Table
 
-| Lệnh | Phần Java launcher/JVM xử lý | Phần chương trình nhận |
+| Command | Handled by Java Launcher/JVM | Received by Program |
 | --- | --- | --- |
 | `java -Ddemo.env=dev LauncherArgsDemo.java hello` | `-Ddemo.env=dev` | `args[0] = "hello"` |
-| `java LauncherArgsDemo.java -Ddemo.env=dev` | Không có `-D` trước tệp | `args[0] = "-Ddemo.env=dev"` |
+| `java LauncherArgsDemo.java -Ddemo.env=dev` | No `-D` before the file | `args[0] = "-Ddemo.env=dev"` |
 | `java -Xmx256m LauncherArgsDemo.java -Xmx1g` | `-Xmx256m` | `args[0] = "-Xmx1g"` |
 | `java --source 17 LauncherArgsDemo.java --source 11` | `--source 17` | `args[0] = "--source"`, `args[1] = "11"` |
-| `java LauncherArgsDemo.java --help` | Chạy tệp nguồn | `args[0] = "--help"` |
-| `java --help` | In trợ giúp của Java launcher | Không chạy ứng dụng |
+| `java LauncherArgsDemo.java --help` | Runs source file | `args[0] = "--help"` |
+| `java --help` | Prints Java launcher help | Application does not run |
 
-Dòng dùng `--source 17` yêu cầu JDK hỗ trợ mức nguồn 17 (ví dụ JDK 17 trở lên ở những phiên bản vẫn hỗ trợ mức này). Đây là tùy chọn xác định mức ngôn ngữ/API của mã nguồn được biên dịch, **không** có nghĩa thay đổi JDK đang chạy thành JDK 17. Với chương trình ví dụ, có thể bỏ hẳn `--source` và chỉ chạy `java LauncherArgsDemo.java`.
+The line using `--source 17` requires a JDK that supports source level 17 (for instance, JDK 17 or later in releases that still support that level). This option specifies the language/API level of the compiled source code; it does **not** change the running JDK into JDK 17. For the example program, you can omit `--source` altogether and simply run `java LauncherArgsDemo.java`.
 
-## 4. Tùy chọn có giá trị đi kèm phải đặt đúng phía
+## 4. Options Taking Values Must Be on the Right Side
 
-Một số tùy chọn của launcher có giá trị nằm ở token tiếp theo:
+Some launcher options take a value in the next token:
 
 ```text
 java --class-path "libs/*" LauncherArgsDemo.java input.txt
-     └──── launcher ─────┘ └─ tệp nguồn ─┘ └─ args[0] ─┘
+     └──── launcher ─────┘ └─ source file ─┘     └─ args[0] ─┘
 ```
 
-Ở đây, `--class-path` và `"libs/*"` thuộc cấu hình lớp/thư viện cho Java launcher, còn `input.txt` là tham số ứng dụng. Thư mục `libs` chỉ là ví dụ cho trường hợp chương trình thật có thư viện ngoài; **chương trình mẫu ở trên không cần classpath tùy chỉnh**.
+Here `--class-path` and `"libs/*"` belong to class/library configuration for the Java launcher, while `input.txt` is an application argument. The `libs` directory is just an example for a real program with external libraries; **the sample program above does not require a custom classpath**.
 
-Nếu chuyển `--class-path` ra sau `.java`, ví dụ:
+If you move `--class-path` after `.java`, for example:
 
 ```bash
 java LauncherArgsDemo.java --class-path libs
 ```
 
-thì ứng dụng chỉ nhận `args[0] = "--class-path"` và `args[1] = "libs"`. Classpath của launcher không được thay đổi bởi hai chuỗi này.
+the application simply receives `args[0] = "--class-path"` and `args[1] = "libs"`. The launcher's classpath is unchanged by those two strings.
 
-Tương tự, `--source 17` phải nằm trước tên tệp nguồn nếu muốn áp dụng khi launcher biên dịch nguồn. Các lựa chọn cấu hình runtime như `-D` hoặc `-Xmx` cũng phải nằm trước tên tệp. Nếu một tùy chọn đứng trước tệp nhưng cần giá trị, giá trị đó **vẫn thuộc về tùy chọn**, không phải tên tệp hay tham số của `main`.
+Similarly, `--source 17` must come before the source file name to apply when the launcher compiles the source. Runtime configuration options like `-D` or `-Xmx` must also precede the file name. If an option before the file requires a value, that value **still belongs to the option**, not as the file name or an argument to `main`.
 
-## 5. `--help` và các cờ ứng dụng dễ gây nhầm lẫn
+## 5. `--help` and Confusing Application Flags
 
-Hai lệnh dưới đây có mục đích khác nhau:
+The two commands below serve different purposes:
 
 ```bash
 java --help
 java LauncherArgsDemo.java --help
 ```
 
-Lệnh đầu yêu cầu Java launcher hiển thị hướng dẫn về lệnh `java`. Lệnh thứ hai **chạy ứng dụng**, và với chương trình mẫu, `args` chứa duy nhất chuỗi `"--help"`:
+The first asks the Java launcher to display help for the `java` command. The second **runs the application**, and for the sample program `args` contains the single string `"--help"`:
 
 ```text
 env=unset
@@ -137,9 +137,9 @@ count=1
 args[0]=--help
 ```
 
-Java launcher không tự tạo trang trợ giúp cho ứng dụng. Nếu muốn `--help`, `--port 8080` hay `--verbose` có ý nghĩa nghiệp vụ, **mã ứng dụng hoặc thư viện phân tích tham số của nó** phải chủ động đọc `args` và triển khai ý nghĩa tương ứng.
+The Java launcher does not generate a help page for your application. If you want `--help`, `--port 8080`, or `--verbose` to have application meaning, **your application code or its argument-parsing library** must actively read `args` and implement that behavior.
 
-Với chương trình đơn giản, có thể tự nhận diện một cờ:
+For simple programs, you can recognize a flag manually:
 
 ```java
 for (String arg : args) {
@@ -149,34 +149,34 @@ for (String arg : args) {
 }
 ```
 
-Đây là một đoạn mã minh họa **bên trong `main`**, không phải một chương trình Java độc lập mới. Nó cho thấy việc diễn giải cờ do ứng dụng quyết định, thay vì do JVM thực hiện.
+This is an illustrative snippet **inside `main`**, not a new standalone Java program. It shows that flag interpretation is decided by the application rather than performed by the JVM.
 
-## 6. Cơ chế và cách kiểm tra khi kết quả khác mong đợi
+## 6. How It Works and How to Debug Unexpected Results
 
-Quá trình xử lý dòng lệnh có thể hiểu theo thứ tự:
+Command-line processing can be understood in this order:
 
-1. **Shell** xử lý cú pháp dòng lệnh trước: khoảng trắng, dấu ngoặc kép, mở rộng biến và các quy tắc riêng của shell. Vì vậy `"hello world"` thường được truyền dưới dạng một đối số.
-2. **Java launcher** nhận các token kết quả, phân tích tùy chọn của mình cho đến phần chỉ định chương trình cần chạy: tệp `.java` trong chế độ source-file.
-3. **Launcher/JVM** chuẩn bị môi trường thực thi, biên dịch nguồn nếu cần và gọi điểm vào của chương trình.
-4. **Ứng dụng** nhận các đối số sau tệp nguồn trong `main(String[] args)`, rồi tự quyết định cách dùng chúng.
+1. **The shell** processes command-line syntax first: spaces, quotes, variable expansion, and shell-specific rules. Thus `"hello world"` is usually passed as a single argument.
+2. **The Java launcher** receives the resulting tokens and parses its own options up to the token identifying the program to run: the `.java` file in source-file mode.
+3. **The launcher/JVM** prepares the execution environment, compiles the source if needed, and invokes the program entry point.
+4. **The application** receives arguments after the source file in `main(String[] args)`, then decides how to use them.
 
-Lưu ý chính xác: một số cơ chế như **`@argument-file`** có thể được launcher mở rộng theo quy tắc riêng, nên “các đối số sau tên tệp được truyền vào `args`” nên hiểu trên danh sách đối số đã qua xử lý dòng lệnh; không suy luận rằng mọi ký tự người dùng gõ sẽ được giữ nguyên tuyệt đối.
+Precise note: mechanisms such as **`@argument-file`** can be expanded by the launcher under its own rules, so "arguments after the file name are passed into `args`" applies to the post-command-line-processing argument list; do not assume every typed character is preserved literally in all cases.
 
-Khi gỡ lỗi, hãy thực hiện theo trình tự:
+When debugging, follow these steps in order:
 
-1. Xác định chính xác tên tệp `.java` đóng vai trò ranh giới giữa hai phần của lệnh.
-2. Kiểm tra `-D`, `-Xmx`, `--source`, `-cp` và các tùy chọn Java khác có nằm **trước** ranh giới đó không.
-3. In `System.getProperty("key")` hoặc kiểm tra cấu hình runtime bằng công cụ thích hợp khi cần xác nhận tùy chọn JVM.
-4. In `args.length` và từng `args[i]` để kiểm tra chương trình thực sự nhận những chuỗi nào.
-5. Nếu có tham số ứng dụng nhiều từ, dùng cú pháp trích dẫn phù hợp với shell đang chạy.
+1. Identify the exact `.java` file name acting as the boundary between the two halves of the command.
+2. Verify whether `-D`, `-Xmx`, `--source`, `-cp`, and other Java options sit **before** that boundary.
+3. Print `System.getProperty("key")` or inspect runtime settings with an appropriate tool when verifying JVM options.
+4. Print `args.length` and every `args[i]` to see the exact strings the program actually received.
+5. If an application argument has multiple words, use quoting syntax appropriate for your shell.
 
-## 7. Những hiểu lầm cần tránh
+## 7. Misconceptions to Avoid
 
-- **“`-D` đặt ở đâu cũng được.”** Sai. Sau tên tệp nguồn, `-D...` trở thành tham số của `main`.
-- **“`--port 8080` sẽ tự đổi cổng của JVM.”** Sai. Đây là hai chuỗi mà ứng dụng phải tự xử lý. Ý nghĩa của chúng tùy chương trình.
-- **“`-Xmx512m` sau `.java` giới hạn heap.”** Sai. Muốn điều chỉnh heap, đặt tùy chọn đó trước tệp nguồn.
-- **“Chạy trực tiếp `.java` nghĩa là Java không biên dịch.”** Sai. Launcher biên dịch mã nguồn để chạy; cơ chế này không yêu cầu bước `javac` thủ công và thường không tạo `.class` trong thư mục nguồn cho ví dụ đơn giản.
-- **“Source-file mode vĩnh viễn chỉ đọc đúng một tệp nguồn.”** Không chính xác với các JDK hiện đại có hỗ trợ giải quyết thêm nguồn phụ thuộc. Bài này dùng **một tệp** để minh họa cú pháp và ranh giới đối số; nguyên tắc phân biệt launcher và `args` vẫn giữ nguyên.
-- **“`--source` luôn chấp nhận mọi số phiên bản Java.”** Sai. Mức nguồn được hỗ trợ phụ thuộc JDK đang chạy; nên tra `java --help` hoặc tài liệu phù hợp nếu cần chỉ định phiên bản.
+- **"`-D` works anywhere."** False. After the source file name, `-D...` becomes an argument to `main`.
+- **"`--port 8080` automatically changes the JVM port."** False. Those are two strings the application must handle itself. Their meaning depends on the program.
+- **"`-Xmx512m` after `.java` limits the heap."** False. To adjust heap size, place that option before the source file name.
+- **"Running `.java` directly means Java does not compile."** False. The launcher compiles the source code to run it; this mechanism skips a manual `javac` step and normally writes no `.class` files in the source directory for simple examples.
+- **"Source-file mode forever reads strictly one source file."** Inaccurate for modern JDKs that support resolving additional dependent sources. This lesson uses **one file** to illustrate syntax and the argument boundary; the rule separating launcher options from `args` stays the same.
+- **"`--source` always accepts any Java version number."** False. Supported source levels depend on the active JDK; check `java --help` or relevant documentation when specifying a version.
 
-**Ghi nhớ:** Trong lệnh `java [options] File.java [args...]`, vị trí của **`File.java`** quyết định ranh giới. Tùy chọn launcher/JVM phải đứng trước tệp; tham số ứng dụng đứng sau tệp và được chương trình đọc qua `main(String[] args)`. Quy tắc này vẫn hữu ích khi chạy mã nguồn trực tiếp bằng các JDK hiện đại.
+**Key takeaway:** In `java [options] File.java [args...]`, the position of **`File.java`** defines the boundary. Launcher/JVM options must precede the file; application arguments follow the file and are read by the program via `main(String[] args)`. This rule remains practical when running source code directly on modern JDKs.

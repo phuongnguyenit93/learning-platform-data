@@ -1,49 +1,49 @@
-# Tái cấu trúc chuỗi kiểm tra kiểu mà giữ thứ tự và hành vi
+# Refactoring type-check chains while preserving order and behavior
 
-## 1. Mục tiêu của việc tái cấu trúc
+## 1. Goal of the refactoring
 
-Trong mã Java, một chuỗi `if` / `else if` thường kiểm tra cùng một giá trị để quyết định cách xử lý theo kiểu thực tế của đối tượng. Trước Java 16, mỗi nhánh thường lặp lại kiểu cần kiểm tra và phép ép kiểu:
+In Java code, an `if` / `else if` chain often inspects the same value to decide how to handle it based on the object's runtime type. Before Java 16, each branch typically repeated the type to check and the cast:
 
 ~~~java
 if (value instanceof Invoice) {
     Invoice invoice = (Invoice) value;
-    return "Hóa đơn: " + invoice.title();
+    return "Invoice: " + invoice.title();
 } else if (value instanceof Document) {
     Document document = (Document) value;
-    return "Tài liệu: " + document.title();
+    return "Document: " + document.title();
 } else if (value instanceof CharSequence) {
     CharSequence text = (CharSequence) value;
-    return "Văn bản: " + text;
+    return "Text: " + text;
 }
 ~~~
 
-Từ Java 16, pattern matching for `instanceof` cho phép gộp phép kiểm tra kiểu với khai báo biến:
+Starting in Java 16, pattern matching for `instanceof` lets you combine the type check with the variable declaration:
 
 ~~~java
 if (value instanceof Invoice invoice) {
-    return "Hóa đơn: " + invoice.title();
+    return "Invoice: " + invoice.title();
 } else if (value instanceof Document document) {
-    return "Tài liệu: " + document.title();
+    return "Document: " + document.title();
 } else if (value instanceof CharSequence text) {
-    return "Văn bản: " + text;
+    return "Text: " + text;
 }
 ~~~
 
-Việc tái cấu trúc có vẻ đơn giản, nhưng cần giữ nguyên những quyết định vốn có của chuỗi điều kiện:
+The refactoring looks straightforward, yet it must preserve the decisions inherent in the conditional chain:
 
-- Nhánh nào được kiểm tra trước.
-- Nhánh nào được chọn khi một đối tượng khớp nhiều kiểu.
-- Điều kiện phụ và thứ tự đánh giá của chúng.
-- Giá trị trả về, ngoại lệ và tác dụng phụ của từng nhánh.
-- Cách xử lý `null` và trường hợp không khớp.
+- Which branch is checked first.
+- Which branch is chosen when an object matches multiple types.
+- Secondary conditions and their evaluation order.
+- Return values, exceptions, and side effects of each branch.
+- How `null` and unmatched cases are handled.
 
-Type pattern giúp loại bỏ ép kiểu lặp lại. Nó không tự quyết định thứ tự nghiệp vụ của các nhánh.
+Type patterns eliminate repetitive casting. They do not automatically decide the business ordering of branches.
 
-## 2. Giữ nguyên thứ tự từ kiểu cụ thể đến kiểu tổng quát
+## 2. Preserving order from specific types to general types
 
-Một lớp con cũng là instance của lớp cha. Vì vậy, khi các nhánh có quan hệ kế thừa, thứ tự kiểm tra ảnh hưởng trực tiếp đến kết quả.
+A subclass is also an instance of its superclass. Therefore, when branches have an inheritance relationship, the order of checks directly affects the result.
 
-Ví dụ, `Invoice` kế thừa `Document`:
+For example, `Invoice` extends `Document`:
 
 ~~~java
 public class DocumentFormatter {
@@ -80,24 +80,24 @@ public class DocumentFormatter {
 
     static String describe(Object value) {
         if (value instanceof Invoice invoice) {
-            return "Hóa đơn: " + invoice.title()
-                    + ", tổng tiền: " + invoice.totalCents();
+            return "Invoice: " + invoice.title()
+                    + ", total: " + invoice.totalCents();
         } else if (value instanceof Document document) {
-            return "Tài liệu: " + document.title();
+            return "Document: " + document.title();
         } else if (value instanceof CharSequence text) {
-            return "Văn bản: " + text;
+            return "Text: " + text;
         } else if (value == null) {
-            return "Không có dữ liệu";
+            return "No data";
         } else {
-            return "Kiểu khác: " + value.getClass().getSimpleName();
+            return "Other type: " + value.getClass().getSimpleName();
         }
     }
 
     public static void main(String[] args) {
         Object[] values = {
                 new Invoice("INV-100", 250_000),
-                new Note("Ghi chú nội bộ"),
-                "Văn bản tự do",
+                new Note("Internal note"),
+                "Free text",
                 42,
                 null
         };
@@ -109,23 +109,23 @@ public class DocumentFormatter {
 }
 ~~~
 
-Nhánh `Invoice` phải đứng trước `Document`. Một `Invoice` cũng là một `Document`, nên nếu kiểm tra `Document` trước, nhánh tổng quát sẽ nhận đối tượng và nhánh `Invoice` phía sau không còn cơ hội chạy.
+The `Invoice` branch must come before `Document`. An `Invoice` is also a `Document`, so if `Document` is checked first, the general branch captures the object and the trailing `Invoice` branch never gets a chance to run.
 
-Kết quả của ví dụ:
+Output of the example:
 
 ~~~text
-Hóa đơn: INV-100, tổng tiền: 250000
-Tài liệu: Ghi chú nội bộ
-Văn bản: Văn bản tự do
-Kiểu khác: Integer
-Không có dữ liệu
+Invoice: INV-100, total: 250000
+Document: Internal note
+Text: Free text
+Other type: Integer
+No data
 ~~~
 
-Khi chuyển một chuỗi kiểm tra cũ sang type pattern, hãy giữ nguyên thứ tự các nhánh trước tiên. Chỉ thay phần kiểm tra và ép kiểu; đừng đổi vị trí các nhánh cùng lúc nếu chưa xác nhận đó là thay đổi nghiệp vụ mong muốn.
+When converting an old check chain to type patterns, keep the branch order intact first. Replace only the check and cast; do not reorder branches at the same time unless you have confirmed that is an intended business change.
 
-## 3. `else if` có ý nghĩa khác với nhiều câu `if` độc lập
+## 3. `else if` has a different meaning from multiple independent `if` statements
 
-Một đối tượng có thể triển khai nhiều interface cùng lúc. Trong chuỗi `if` / `else if`, chỉ nhánh đầu tiên đúng được thực hiện:
+An object can implement multiple interfaces at the same time. In an `if` / `else if` chain, only the first true branch executes:
 
 ~~~java
 interface Printable {
@@ -139,12 +139,12 @@ interface Auditable {
 class Report implements Printable, Auditable {
     @Override
     public void print() {
-        System.out.println("In báo cáo");
+        System.out.println("Print report");
     }
 
     @Override
     public void audit() {
-        System.out.println("Ghi nhật ký kiểm tra");
+        System.out.println("Write audit log");
     }
 }
 
@@ -159,7 +159,7 @@ class ReportDispatcher {
 }
 ~~~
 
-`Report` triển khai cả `Printable` và `Auditable`, nhưng `handle` chỉ gọi `print()` vì nhánh đầu tiên đã khớp. Nếu thay `else if` bằng một câu `if` độc lập, cả hai hành vi đều được thực hiện:
+`Report` implements both `Printable` and `Auditable`, yet `handle` calls only `print()` because the first branch matched. If `else if` is replaced with an independent `if` statement, both behaviors execute:
 
 ~~~java
 if (value instanceof Printable printable) {
@@ -170,38 +170,38 @@ if (value instanceof Auditable auditable) {
 }
 ~~~
 
-Đây là thay đổi hành vi, không chỉ là thay đổi cách trình bày. Khi tái cấu trúc, giữ `else if` nếu mục đích ban đầu là chọn đúng một nhánh. Chỉ dùng các câu `if` độc lập khi nghiệp vụ thật sự yêu cầu mọi hành vi phù hợp đều được chạy.
+This is a behavior change, not just a formatting change. When refactoring, keep `else if` if the original intent was to pick exactly one branch. Use independent `if` statements only when business requirements genuinely call for every matching behavior to run.
 
-## 4. Giữ điều kiện phụ và thứ tự đánh giá
+## 4. Preserving secondary conditions and evaluation order
 
-Pattern variable có thể dùng ngay trong vế phải của `&&`, vì vế phải chỉ được đánh giá sau khi pattern khớp:
+A pattern variable can be used immediately on the right-hand side of `&&`, because the right-hand side is evaluated only after the pattern matches:
 
 ~~~java
 class TextFormatter {
     static String format(Object value) {
         if (value instanceof String text && !text.isBlank()) {
-            return "Chuỗi có nội dung: " + text.strip();
+            return "Non-blank string: " + text.strip();
         } else if (value instanceof CharSequence sequence) {
-            return "Dữ liệu dạng văn bản: " + sequence.length();
+            return "Text-like data: " + sequence.length();
         }
-        return "Không phải văn bản";
+        return "Not text";
     }
 }
 ~~~
 
-Thứ tự này có chủ đích:
+This order is intentional:
 
-- Chuỗi không rỗng đi vào nhánh `String`.
-- Chuỗi rỗng hoặc chỉ có khoảng trắng không vượt qua điều kiện phụ, nhưng vẫn có thể khớp `CharSequence` ở nhánh kế tiếp.
-- Giá trị `null` không khớp cả hai pattern và đi đến kết quả mặc định.
+- Non-blank strings enter the `String` branch.
+- Empty or whitespace-only strings do not pass the secondary condition, yet can still match `CharSequence` in the next branch.
+- `null` values match neither pattern and reach the default result.
 
-Không nên chuyển điều kiện phụ sang vị trí làm thay đổi nhánh được chọn. Ví dụ, nếu bỏ điều kiện `!text.isBlank()`, chuỗi trắng sẽ được xử lý như chuỗi có nội dung. Nếu đổi thứ tự hai nhánh, `String` sẽ bị nhận bởi nhánh `CharSequence` trước.
+Do not move secondary conditions to positions that alter which branch is chosen. For example, if you remove `!text.isBlank()`, blank strings will be treated as non-blank strings. If you swap the two branches, `String` will be captured by the `CharSequence` branch first.
 
-Với điều kiện phức tạp, nên giữ nguyên toán tử và thứ tự ngắn mạch. `&&` dừng khi vế trái sai; `||` dừng khi vế trái đúng. Các quy tắc này có thể quyết định một phương thức có được gọi hay không và pattern variable có được phép dùng ở vị trí đó hay không.
+For complex conditions, preserve operators and short-circuit order. `&&` stops when the left-hand side is false; `||` stops when the left-hand side is true. These rules can determine whether a method is called and whether a pattern variable is allowed in that position.
 
-## 5. Có thể thay ép kiểu bằng guard clause mà vẫn giữ ý nghĩa
+## 5. Replacing casts with guard clauses while preserving meaning
 
-Một chuỗi `else if` đôi khi có thể được viết thành các guard clause khi mỗi nhánh kết thúc bằng `return` hoặc `throw`:
+An `else if` chain can sometimes be written as guard clauses when each branch ends with `return` or `throw`:
 
 ~~~java
 class ValueFormatter {
@@ -215,7 +215,7 @@ class ValueFormatter {
         }
 
         if (value == null) {
-            return "(trống)";
+            return "(empty)";
         }
 
         return value.getClass().getSimpleName();
@@ -223,51 +223,51 @@ class ValueFormatter {
 }
 ~~~
 
-Ở đây các câu `if` độc lập vẫn chỉ thực hiện một nhánh vì mỗi nhánh khớp đều kết thúc phương thức. Cách viết này có thể làm luồng xử lý dễ theo dõi hơn.
+Here independent `if` statements still execute only one branch because each matching branch terminates the method. This style can make the control flow easier to follow.
 
-Điều kiện để chuyển an toàn là nhánh trước phải kết thúc đường đi hiện tại. Nếu nhánh trước chỉ ghi log hoặc cập nhật trạng thái rồi tiếp tục, thay `else if` bằng `if` độc lập có thể khiến các nhánh sau cũng chạy. Hãy kiểm tra `return`, `throw`, `break`, `continue` và mọi đường đi còn tiếp tục trước khi đổi cấu trúc.
+The condition for converting safely is that the preceding branch must terminate the current path. If the preceding branch only logs or updates state and then falls through, replacing `else if` with an independent `if` can cause later branches to run as well. Check `return`, `throw`, `break`, `continue`, and any continuing paths before changing the structure.
 
-## 6. Giữ nguyên xử lý `null` và nhánh mặc định
+## 6. Preserving `null` handling and the default branch
 
-`instanceof` trả về `false` khi biểu thức nguồn là `null`, kể cả khi dùng type pattern. Vì vậy, một chuỗi kiểm tra kiểu có thể để `null` rơi xuống nhánh mặc định:
+`instanceof` returns `false` when the source expression is `null`, even when using a type pattern. Therefore, a type-check chain can let `null` fall through to the default branch:
 
 ~~~java
 class DefaultValueFormatter {
     static String describe(Object value) {
         if (value instanceof String text) {
-            return "Chuỗi: " + text;
+            return "String: " + text;
         } else if (value instanceof Number number) {
-            return "Số: " + number;
+            return "Number: " + number;
         } else {
-            return "Giá trị khác";
+            return "Other value";
         }
     }
 }
 ~~~
 
-Trong ví dụ này, `null` trả về `"Giá trị khác"`. Nếu phiên bản cũ xử lý `null` theo cách riêng, phải giữ nhánh đó:
+In this example, `null` returns `"Other value"`. If the old version handled `null` specially, that branch must be preserved:
 
 ~~~java
 class ExplicitNullFormatter {
     static String describe(Object value) {
         if (value instanceof String text) {
-            return "Chuỗi: " + text;
+            return "String: " + text;
         } else if (value == null) {
-            return "Không có dữ liệu";
+            return "No data";
         } else if (value instanceof Number number) {
-            return "Số: " + number;
+            return "Number: " + number;
         } else {
-            return "Giá trị khác";
+            return "Other value";
         }
     }
 }
 ~~~
 
-Di chuyển nhánh `null` có thể an toàn trong một số chuỗi điều kiện vì các pattern không khớp với `null`, nhưng vẫn cần giữ nguyên thứ tự nếu nhánh có thêm điều kiện, log hoặc tác dụng phụ. Cách rõ ràng nhất là xác định trước kết quả mong đợi cho `null`, sai kiểu và kiểu hợp lệ.
+Moving the `null` branch can be safe in some conditional chains because patterns do not match `null`, yet you should still preserve the order if branches have extra conditions, logging, or side effects. The clearest approach is to establish the expected outcome for `null`, wrong types, and valid types beforehand.
 
-## 7. Tránh thay đổi số lần đánh giá biểu thức nguồn
+## 7. Avoid changing how many times the source expression is evaluated
 
-Nếu biểu thức nguồn là biến cục bộ ổn định, dùng lại biến đó trong các nhánh là tự nhiên. Nếu biểu thức là lời gọi phương thức, việc lặp lại lời gọi có thể tạo ra tác dụng phụ hoặc trả về kết quả khác nhau:
+If the source expression is a stable local variable, reusing that variable across branches is natural. If the expression is a method call, repeating the call can produce side effects or return different results:
 
 ~~~java
 class ValueSource {
@@ -280,7 +280,7 @@ class ValueSource {
 }
 ~~~
 
-Ví dụ, chuỗi điều kiện gọi `source.next()` riêng ở từng nhánh:
+For example, a conditional chain calls `source.next()` separately in each branch:
 
 ~~~java
 class RepeatedSourceEvaluation {
@@ -294,7 +294,7 @@ class RepeatedSourceEvaluation {
 }
 ~~~
 
-Hai nhánh có thể kiểm tra hai đối tượng khác nhau vì `next()` được gọi lại khi nhánh đầu không khớp. Với `ValueSource` trên, lần gọi đầu trả về `Integer`, lần gọi thứ hai trả về `String`; do đó nhánh kiểm tra `Number` nhận một giá trị khác với giá trị đã kiểm tra ở nhánh đầu. Nếu đổi thành:
+The two branches can inspect two different objects because `next()` is called again when the first branch fails to match. With `ValueSource` above, the first call returns an `Integer` and the second call returns a `String`; thus the `Number` branch receives a different value from the one checked in the first branch. If changed to:
 
 ~~~java
 class SingleSourceEvaluation {
@@ -310,31 +310,31 @@ class SingleSourceEvaluation {
 }
 ~~~
 
-thì chỉ một đối tượng được lấy và mọi nhánh kiểm tra cùng đối tượng đó. Đây thường là thiết kế mong muốn khi xử lý một giá trị đầu vào, nhưng nó không tương đương với mã cũ nếu `next()` có tác dụng phụ hoặc kết quả thay đổi theo lần gọi.
+then only one object is retrieved and every branch inspects that same object. This is usually the desired design when processing a single input value, but it is not equivalent to the old code if `next()` has side effects or its result changes across calls.
 
-Khi tái cấu trúc, xác định rõ biểu thức nguồn có cần được đánh giá một lần hay nhiều lần. Nếu muốn giữ hành vi cũ, không tự ý thay đổi số lần gọi. Nếu muốn sửa lỗi do gọi lặp, hãy xem đó là một thay đổi hành vi riêng và kiểm tra lại yêu cầu của chương trình.
+When refactoring, determine clearly whether the source expression should be evaluated once or multiple times. If you want to preserve old behavior, do not arbitrarily change the call count. If you want to fix a bug caused by repeated calls, treat that as a separate behavior change and re-verify the program's requirements.
 
-## 8. Checklist giữ nguyên hành vi khi refactor
+## 8. Checklist for preserving behavior during refactoring
 
-Trước khi hoàn tất, so sánh chuỗi cũ và chuỗi mới theo từng điểm:
+Before finishing, compare the old chain and the new chain item by item:
 
-| Điểm cần kiểm tra | Câu hỏi |
+| Item to check | Question |
 | --- | --- |
-| Thứ tự nhánh | Kiểu con có còn được kiểm tra trước kiểu cha không? |
-| Quan hệ interface | Đối tượng triển khai nhiều interface có còn đi vào đúng nhánh đầu tiên không? |
-| Cấu trúc điều kiện | `else if` có bị đổi thành `if` độc lập không? |
-| Điều kiện phụ | Các điều kiện `&&`/`||` có giữ nguyên vị trí và thứ tự không? |
-| Giá trị trả về | Mỗi nhánh còn trả về cùng giá trị như trước không? |
-| Ngoại lệ | Điều kiện hoặc thao tác nào có thể ném ngoại lệ đã bị chuyển vị trí không? |
-| Tác dụng phụ | Các lời gọi phương thức, ghi log hoặc cập nhật trạng thái có đổi số lần chạy không? |
-| `null` và fallback | `null`, kiểu không hỗ trợ và nhánh mặc định có giữ kết quả cũ không? |
-| Pattern variable | Mỗi biến chỉ được dùng trong phạm vi mà pattern đã khớp không? |
+| Branch order | Are subtypes still checked before supertypes? |
+| Interface relationships | Does an object implementing multiple interfaces still enter the right first branch? |
+| Conditional structure | Was `else if` accidentally turned into independent `if` statements? |
+| Secondary conditions | Do `&&`/`||` conditions retain their positions and order? |
+| Return values | Does each branch still return the same value as before? |
+| Exceptions | Has any condition or operation that can throw an exception been moved? |
+| Side effects | Did method calls, logging, or state updates change how many times they run? |
+| `null` and fallback | Do `null`, unsupported types, and the default branch keep the old results? |
+| Pattern variables | Is each variable used only within the scope where its pattern matched? |
 
-Một cách thực tế là lập bảng đầu vào đại diện trước khi sửa: một instance của từng subtype, một instance chỉ thuộc kiểu cha, đối tượng triển khai nhiều interface, `null` và một kiểu không được hỗ trợ. So sánh kết quả hoặc tác dụng phụ trước và sau khi thay đổi.
+A practical technique is to list representative inputs before editing: an instance of each subtype, an instance of only the supertype, an object implementing multiple interfaces, `null`, and an unsupported type. Compare the outputs or side effects before and after the change.
 
-## 9. Phạm vi cú pháp Java 16
+## 9. Java 16 syntax scope
 
-Trong bài này, cú pháp mới được sử dụng là type pattern của `instanceof`:
+In this lesson, the new syntax used is the `instanceof` type pattern:
 
 ~~~java
 class InvoiceReader {
@@ -352,8 +352,8 @@ class InvoiceReader {
 }
 ~~~
 
-Biến `invoice` đại diện cho toàn bộ đối tượng `Invoice`. Nếu cần dữ liệu bên trong, gọi phương thức hoặc accessor thông thường của kiểu đó.
+The variable `invoice` represents the entire `Invoice` object. If internal data is needed, call normal methods or accessors of that type.
 
-Khi viết mã tương thích Java 16, không cần chuyển chuỗi kiểm tra kiểu thành cú pháp pattern `switch` hoặc record pattern của các phiên bản Java sau. Chuỗi `if` / `else if` với type pattern đã giải quyết được việc bỏ ép kiểu thủ công mà vẫn giữ thứ tự và hành vi của chương trình.
+When writing Java 16–compatible code, there is no need to convert the type-check chain into pattern `switch` or record pattern syntax from later Java versions. An `if` / `else if` chain with type patterns already eliminates manual casting while preserving the program's order and behavior.
 
-**Ghi nhớ:** Refactor chuỗi `instanceof` an toàn là thay phần kiểm tra và ép kiểu bằng type pattern, đồng thời giữ nguyên thứ tự nhánh, cấu trúc `else if`, điều kiện phụ, giá trị trả về, tác dụng phụ và xử lý `null`. Đặc biệt, hãy kiểm tra các subtype và interface có thể cùng khớp trước khi đổi thứ tự hoặc tách nhánh.
+**Remember:** Safely refactoring an `instanceof` chain means replacing the check and cast with a type pattern while preserving branch order, `else if` structure, secondary conditions, return values, side effects, and `null` handling. In particular, check subtypes and interfaces that can match together before reordering or splitting branches.

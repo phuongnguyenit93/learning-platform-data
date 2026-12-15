@@ -1,38 +1,38 @@
-# XMLResolver và chính sách tài nguyên bên ngoài trong StAX nâng cao
+# XMLResolver and External Resource Policy in Advanced StAX
 
-Trong StAX, một tài liệu XML có thể chứa tham chiếu đến **DTD hoặc entity được khai báo ở tài nguyên bên ngoài**. Nếu parser tự động mở `file:`, `http:`, `https:` hoặc những URI khác do tài liệu XML cung cấp, ứng dụng có thể gặp **XXE (XML External Entity), SSRF, đọc tệp ngoài ý muốn, lộ dữ liệu hoặc tiêu thụ tài nguyên quá mức**. Vì vậy, vấn đề không chỉ là "đọc XML được hay không", mà là **ai có quyền quyết định nguồn bên ngoài nào được truy cập**.
+In StAX, an XML document can contain references to **DTDs or entities declared in external resources**. If the parser automatically opens `file:`, `http:`, `https:`, or other URIs supplied by the XML document, the application can suffer **XXE (XML External Entity), SSRF, unintended file reads, data exfiltration, or excessive resource consumption**. Therefore, the issue is not merely "whether the XML can be parsed," but **who has authority to decide which external sources may be accessed**.
 
-`javax.xml.stream.XMLResolver` là giao diện dành cho **custom external-resource resolution** của StAX. Ta đăng ký resolver vào `XMLInputFactory` qua `setXMLResolver(XMLResolver)`; khi parser cần phân giải một external resource mà tính năng tương ứng được bật, nó có thể gọi resolver thay vì tự đi tới URI do XML cung cấp.
+`javax.xml.stream.XMLResolver` is StAX's interface for **custom external-resource resolution**. You register a resolver on `XMLInputFactory` via `setXMLResolver(XMLResolver)`; when the parser needs to resolve an external resource and the corresponding feature is enabled, it can call the resolver instead of fetching the XML-supplied URI directly.
 
-Có hai chính sách phù hợp với hệ thống hiện đại:
+Two policies suit modern systems:
 
-- **Mặc định từ chối (deny-by-default):** nếu ứng dụng không cần DTD/external entities, tắt chức năng đó, đặt `XMLConstants.ACCESS_EXTERNAL_DTD=""` và không cung cấp bất kỳ đường fallback mở tài nguyên nào.
-- **Chỉ cho phép tài nguyên đã duyệt (explicit allowlist):** nếu ứng dụng thực sự phải dùng một DTD/entity cố định, custom `XMLResolver` hoặc **XML Catalog** ánh xạ định danh bên ngoài tới nội dung/tệp cục bộ do ứng dụng quản lý. Mọi định danh không có trong allowlist phải **ném lỗi**, không âm thầm trả `null` cho parser thử phân giải mặc định.
+- **Deny-by-default:** if the application does not need DTDs/external entities, disable those features, set `XMLConstants.ACCESS_EXTERNAL_DTD=""`, and provide no fallback path to open resources.
+- **Allow only approved resources (explicit allowlist):** if the application genuinely requires a fixed DTD/entity, a custom `XMLResolver` or **XML Catalog** maps external identifiers to local content/files managed by the application. Any identifier not on the allowlist must **throw an error**, never silently return `null` to let the parser fall back to default resolution.
 
-**Điểm bảo mật quan trọng nhất:** nếu `XMLResolver.resolveEntity(...)` trả `null`, StAX được phép dùng **cơ chế phân giải mặc định**. Ngược lại, nếu resolver trả **một tài nguyên không null**, giới hạn `ACCESS_EXTERNAL_DTD` **không kiểm soát hành động mở tài nguyên do chính resolver thực hiện**. Một resolver tự gọi `URL.openStream()` theo URI người dùng gửi vào vẫn nguy hiểm dù factory đã đặt `ACCESS_EXTERNAL_DTD=""`.
+**Most critical security point:** if `XMLResolver.resolveEntity(...)` returns `null`, StAX is permitted to use the **default resolution mechanism**. Conversely, if the resolver returns **a non-null resource**, the `ACCESS_EXTERNAL_DTD` restriction **does not control resource-opening actions performed by the resolver itself**. A resolver that calls `URL.openStream()` on a user-supplied URI remains dangerous even when the factory has `ACCESS_EXTERNAL_DTD=""`.
 
-Bài này thuộc nhóm **StAX nâng cao**, chỉ sử dụng các API **còn áp dụng trên Java 17+ và Java SE hiện hành**: `XMLResolver`, `XMLInputFactory`, `XMLStreamReader`, `XMLStreamException`, `XMLConstants.ACCESS_EXTERNAL_DTD` và `javax.xml.catalog`. Hai chương trình minh họa **Java 17+ chạy độc lập** đã biên dịch bằng `javac --release 17` và chạy trên **JDK 24**, tổng cộng **9 kiểm tra PASS**. Ví dụ không sử dụng database, không chủ động kết nối mạng và không dựa vào một URI Internet đang hoạt động.
+This article belongs to **Advanced StAX** and uses only APIs **still applicable in Java 17+ and current Java SE**: `XMLResolver`, `XMLInputFactory`, `XMLStreamReader`, `XMLStreamException`, `XMLConstants.ACCESS_EXTERNAL_DTD`, and `javax.xml.catalog`. Two **standalone Java 17+** demonstration programs compiled with `javac --release 17` and ran on **JDK 24**, totaling **9 PASS checks**. The examples use no database, make no network connections, and do not depend on any live Internet URI.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Kết thúc bài, bạn sẽ:
+By the end of this article, you will:
 
-1. Biết `XMLResolver` được gọi để giải quyết external references trong StAX khi parser có nhu cầu và cho phép xử lý DTD/entity.
-2. Hiểu đủ bốn tham số `publicID`, `systemID`, `baseURI`, `namespace` và các kiểu dữ liệu có thể trả về từ `resolveEntity`.
-3. Phân biệt **return null** với **return resource** và **throw XMLStreamException**.
-4. Đặt chính sách mặc định **không mở external resources** bằng `XMLInputFactory.SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES` và `ACCESS_EXTERNAL_DTD`.
-5. Xây resolver **allowlist đúng định danh** trả một `InputStream` cục bộ bất biến, không gọi network theo input.
-6. Biết khi nào nên dùng `CatalogResolver` thuộc Java XML Catalog API với `CatalogFeatures.Feature.RESOLVE="strict"`.
-7. Hiểu vì sao resolver có thể làm *bypass* một phần external-access controls nếu implementation mở URI một cách thiếu kiểm soát.
-8. Phân tích URI tương đối, `baseURI`, percent encoding, path traversal, redirects và allowlist host/path.
-9. Kiểm soát tài nguyên: input bytes, entity expansion, nesting, memory, timeout, stream lifecycle và parser providers.
-10. Viết negative tests chống XXE/SSRF, kiểm tra URI không được duyệt bị từ chối thay vì bị truy cập.
-11. Biết giới hạn của `SUPPORT_DTD=false`: không xử lý DTD **không đồng nghĩa** luôn báo lỗi khi thấy DOCTYPE.
-12. Phân biệt `XMLResolver` của StAX với `EntityResolver` của SAX/DOM, `URIResolver` của XSLT và `LSResourceResolver` của XSD validation.
+1. Know that `XMLResolver` is invoked to resolve external references in StAX when the parser needs them and DTD/entity processing is enabled.
+2. Understand all four parameters—`publicID`, `systemID`, `baseURI`, `namespace`—and the valid return types from `resolveEntity`.
+3. Distinguish **returning `null`** from **returning a resource** and **throwing `XMLStreamException`**.
+4. Configure the default **no external access** policy using `XMLInputFactory.SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, and `ACCESS_EXTERNAL_DTD`.
+5. Build an **exact-identifier allowlist** resolver returning an immutable local `InputStream` without making network calls based on input.
+6. Know when to use `CatalogResolver` from the Java XML Catalog API with `CatalogFeatures.Feature.RESOLVE="strict"`.
+7. Understand why a resolver can partially *bypass* external-access controls if its implementation opens URIs carelessly.
+8. Analyze relative URIs, `baseURI`, percent encoding, path traversal, redirects, and host/path allowlists.
+9. Control resources: input bytes, entity expansion, nesting, memory, timeouts, stream lifecycle, and parser providers.
+10. Write negative tests against XXE/SSRF verifying that unapproved URIs are rejected rather than accessed.
+11. Know the limitation of `SUPPORT_DTD=false`: disabling DTD processing **does not guarantee** an error is thrown whenever a `DOCTYPE` appears.
+12. Distinguish StAX's `XMLResolver` from SAX/DOM's `EntityResolver`, XSLT's `URIResolver`, and XSD validation's `LSResourceResolver`.
 
-## 2. DTD và external entity xuất hiện từ đâu?
+## 2. Where Do DTDs and External Entities Come From?
 
-Một XML có thể khai báo external DTD:
+An XML document may declare an external DTD:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,15 +40,15 @@ Một XML có thể khai báo external DTD:
 <doc>&company;</doc>
 ```
 
-Trong ví dụ này, `SYSTEM "https://schemas.example.invalid/approved.dtd"` là **system identifier**. Nếu parser đọc DTD, DTD có thể định nghĩa entity như:
+In this example, `SYSTEM "https://schemas.example.invalid/approved.dtd"` is the **system identifier**. If the parser reads the DTD, the DTD can define an entity such as:
 
 ```text
 <!ENTITY company "Approved-Co">
 ```
 
-Khi entity được xử lý, `&company;` có thể biến thành ký tự `Approved-Co` trong nội dung `<doc>`. DTD không nằm trong XML document ban đầu, và parser cần một cơ chế để lấy nó.
+When entities are processed, `&company;` can expand to the text `Approved-Co` inside `<doc>`. The DTD is not in the original XML document, so the parser needs a mechanism to fetch it.
 
-Một ví dụ khác dùng external general entity được khai báo trong **internal subset**:
+Another example uses an external general entity declared in the **internal subset**:
 
 ```xml
 <!DOCTYPE doc [
@@ -57,40 +57,40 @@ Một ví dụ khác dùng external general entity được khai báo trong **in
 <doc>&external;</doc>
 ```
 
-Nếu parser tự mở URI không được kiểm soát, XML không đáng tin có thể dẫn đến việc truy cập tài nguyên ngoài ý muốn. Đây là một trong các dạng rủi ro XXE/SSRF.
+If the parser opens uncontrolled URIs automatically, untrusted XML can trigger unintended resource access. This is one of the forms of XXE/SSRF risk.
 
-**DTD/entity processing là một khả năng riêng, không cần cho mọi ứng dụng XML.** Nếu dữ liệu chỉ có element, attribute, text, CDATA và namespaces thông thường, giải pháp an toàn hơn thường là **tắt DTD và external entity resolution**, không xây resolver phức tạp chỉ để xử lý XML cơ bản.
+**DTD/entity processing is a separate capability, unnecessary for most XML applications.** If data consists only of regular elements, attributes, text, CDATA, and namespaces, the safer solution is usually to **disable DTD and external entity resolution**, rather than building a complex resolver just to handle basic XML.
 
-### 2.1. Luồng xử lý không có kiểm soát và có kiểm soát
+### 2.1. Uncontrolled vs. Controlled Processing Flow
 
 ```text
-Mô hình dễ gặp rủi ro:
+Risk-prone model:
 
 XML upload
   -> StAX parser
-  -> DTD/entity systemId do XML cung cấp
-  -> parser hoặc custom resolver tự mở URL/file
-  -> dữ liệu bên ngoài đi vào quá trình parse
+  -> DTD/entity systemId supplied by XML
+  -> parser or custom resolver opens URL/file itself
+  -> external data enters the parsing process
 
-Mô hình chủ động kiểm soát:
+Proactively controlled model:
 
 XML upload
-  -> XMLInputFactory cấu hình chặn access mặc định
-  -> cần external resource?
-       | không -> xử lý XML không có DTD/entity ngoài
-       | có
+  -> XMLInputFactory configured to block default access
+  -> external resource needed?
+       | no -> parse XML without external DTD/entities
+       | yes
        v
     XMLResolver / CatalogResolver
-       | allowlisted exact identifier -> InputStream/tệp tin TRUSTED được duyệt
-       | bất kỳ identifier khác -> THROW / REJECT
-  -> parser xử lý trong size/depth/entity limits
+       | allowlisted exact identifier -> approved TRUSTED InputStream/file
+       | any other identifier -> THROW / REJECT
+  -> parser processes within size/depth/entity limits
 ```
 
-Các URI có hậu tố `example.invalid` là **giá trị nhận dạng giả lập** dành cho test. Chúng không phải địa chỉ DTD thật và không yêu cầu kết nối Internet.
+URIs ending in `example.invalid` are **mock identifier values** for testing. They are not real DTD addresses and require no Internet connection.
 
-## 3. Interface XMLResolver
+## 3. The XMLResolver Interface
 
-Chữ ký của `javax.xml.stream.XMLResolver` trong Java SE:
+Signature of `javax.xml.stream.XMLResolver` in Java SE:
 
 ```java
 public interface XMLResolver {
@@ -102,36 +102,36 @@ public interface XMLResolver {
 }
 ```
 
-Đây là chữ ký **giải thích API**, không phải một source file độc lập. `XMLResolver` là một **functional interface về mặt sử dụng** với một method trừu tượng, vì vậy có thể triển khai bằng lambda.
+This is an **API explanation signature**, not a standalone source file. `XMLResolver` is a **functional interface in practice** with a single abstract method, so it can be implemented as a lambda.
 
-| Tham số | Ý nghĩa | Điều không nên mặc định |
+| Parameter | Meaning | What Not to Assume |
 | --- | --- | --- |
-| `publicID` | Public identifier của external entity, có thể `null`. | Không phải URL an toàn hoặc thông tin đã xác thực. |
-| `systemID` | System identifier của external entity, có thể là URI tương đối hoặc tuyệt đối theo ngữ cảnh. | Không được mở trực tiếp như URL do user nhập. |
-| `baseURI` | Base URI dùng để giải quyết system identifier tương đối khi được cung cấp. | Không phải lúc nào cũng non-null; không tự có quyền mở mọi file dưới base. |
-| `namespace` | Namespace liên quan đến resource theo API/processor. | Không phải whitelist host, không mặc định có giá trị. |
-| Kết quả `Object` | Resource để parser đọc, hoặc `null`. | Không phải mọi Java Object bất kỳ đều được hỗ trợ. |
+| `publicID` | Public identifier of the external entity; may be `null`. | Neither a safe URL nor verified information. |
+| `systemID` | System identifier of the external entity; may be a relative or absolute URI depending on context. | Must not be opened directly as a user-supplied URL. |
+| `baseURI` | Base URI used to resolve relative system identifiers when provided. | Not always non-null; does not grant permission to open arbitrary files under the base. |
+| `namespace` | Namespace related to the resource per the API/processor. | Not a host whitelist; not guaranteed to be populated. |
+| `Object` return value | Resource for the parser to read, or `null`. | Not every arbitrary Java `Object` is supported. |
 
-Theo API Java SE 17, resolver có thể trả một trong ba loại resource được chỉ định:
+Per the Java SE 17 API, the resolver can return one of three specified resource types:
 
 - `java.io.InputStream`.
 - `javax.xml.stream.XMLStreamReader`.
 - `javax.xml.stream.XMLEventReader`.
 
-Method có thể ném `XMLStreamException` để báo không thể hoặc không được phép phân giải.
+The method may throw `XMLStreamException` to report that resolution is impossible or forbidden.
 
-### 3.1. Ba kết quả khác nhau
+### 3.1. Three Different Outcomes
 
-| Resolver trả gì? | Diễn giải | Phù hợp khi nào? |
+| What Does the Resolver Return? | Interpretation | When Appropriate? |
 | --- | --- | --- |
-| `new ByteArrayInputStream(approvedBytes)` | Parser nhận nội dung đã được ứng dụng lựa chọn. | URI nằm chính xác trong allowlist; bytes/tài nguyên do ứng dụng tin cậy cung cấp. |
-| `XMLStreamReader` / `XMLEventReader` hợp lệ | Parser nhận một nguồn sự kiện XML. | Trường hợp chuyên biệt theo contract của provider. |
-| `null` | Parser **có thể tiếp tục default resolution**, không có nghĩa từ chối. | Chỉ khi bạn chủ động chấp nhận fallback và đã có policy bảo vệ độc lập. |
-| `throw new XMLStreamException(...)` | Không cung cấp resource và báo lỗi. | Cách **fail closed** cho identifier không được duyệt. |
+| `new ByteArrayInputStream(approvedBytes)` | Parser receives content chosen by the application. | The URI is an exact match on the allowlist; bytes/resource are supplied from trusted application data. |
+| Valid `XMLStreamReader` / `XMLEventReader` | Parser receives an XML event source. | Specialized cases per the provider's contract. |
+| `null` | Parser **may proceed with default resolution**; does not mean rejection. | Only when you intentionally accept fallback and have an independent protective policy. |
+| `throw new XMLStreamException(...)` | Provides no resource and signals an error. | **Fail-closed** behavior for unapproved identifiers. |
 
-**Chống chỉ định:** viết resolver trả `null` cho mọi URI không có trong danh sách rồi kết luận “đã deny”. Cách đó trao lại quyết định cho parser/catalog mặc định; bên ngoài có thể vẫn được xử lý tùy cấu hình runtime.
+**Contraindication:** writing a resolver that returns `null` for every unlisted URI and concluding "it has been denied." Doing so hands the decision back to the default parser/catalog; external access may still occur depending on runtime configuration.
 
-### 3.2. Đăng ký resolver với factory
+### 3.2. Registering the Resolver on the Factory
 
 ```java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -140,13 +140,13 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ```
 
-Đây là mảnh code đặt trong method có import `javax.xml.stream.*`. `setXMLResolver` là API trực tiếp, tương đương việc dùng property `XMLInputFactory.RESOLVER` qua `setProperty` khi implementation hỗ trợ đúng.
+This is a code fragment inside a method importing `javax.xml.stream.*`. `setXMLResolver` is the direct API, equivalent to setting the `XMLInputFactory.RESOLVER` property via `setProperty` when supported properly by the implementation.
 
-Mọi `XMLStreamReader`/`XMLEventReader` được tạo **sau khi** factory được cấu hình sẽ nhận resolver tương ứng. Đừng thay đổi factory settings giữa lúc nhiều threads cùng tạo readers mà không có chiến lược đồng bộ/ownership rõ ràng.
+Any `XMLStreamReader`/`XMLEventReader` created **after** the factory is configured receives that resolver. Do not mutate factory settings while multiple threads are concurrently creating readers without a clear synchronization/ownership strategy.
 
-## 4. Chính sách mặc định: không cho external access
+## 4. Default Policy: Disallow External Access
 
-Một factory StAX dùng cho XML không cần DTD có thể được cấu hình:
+A StAX factory used for XML that does not need DTDs can be configured as:
 
 ```java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -158,87 +158,87 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ```
 
-**Các thuộc tính có vai trò khác nhau:**
+**Each property plays a distinct role:**
 
-| Thiết lập | Chính sách |
+| Setting | Policy |
 | --- | --- |
-| `SUPPORT_DTD=false` | Không xử lý DTD theo yêu cầu của ứng dụng. |
-| `IS_SUPPORTING_EXTERNAL_ENTITIES=false` | Không resolve các external parsed entities. |
-| `ACCESS_EXTERNAL_DTD=""` | Chặn các giao thức bên ngoài mà parser **tự** mở cho DTD/external entities. |
-| Resolver always-throw | Nếu parser gọi resolver với external reference, callback từ chối thay vì trả tài nguyên hoặc `null`. |
+| `SUPPORT_DTD=false` | Disables DTD processing as requested by the application. |
+| `IS_SUPPORTING_EXTERNAL_ENTITIES=false` | Disables resolving external parsed entities. |
+| `ACCESS_EXTERNAL_DTD=""` | Blocks external protocols that the parser **itself** opens for DTDs/external entities. |
+| Always-throw resolver | If the parser calls the resolver on an external reference, the callback rejects it rather than returning a resource or `null`. |
 
-Hãy cấu hình trước khi tạo parser. `setProperty` có thể ném `IllegalArgumentException` nếu parser/provider không hỗ trợ một property hoặc giá trị; **không catch rồi im lặng bỏ qua cấu hình bảo mật**. Khi provider khác JDK được sử dụng, kiểm thử hiệu lực thực tế của từng setting.
+Configure the factory before creating parsers. `setProperty` can throw `IllegalArgumentException` if the parser/provider does not support a property or value; **never catch and silently ignore security configuration errors**. When using a non-JDK provider, test the actual effectiveness of each setting.
 
-### 4.1. Tắt DTD khác với từ chối một tài liệu có DOCTYPE
+### 4.1. Disabling DTDs Differs from Rejecting a Document Containing DOCTYPE
 
-`SUPPORT_DTD=false` yêu cầu processor không xử lý DTD, nhưng **không bảo đảm mọi implementation sẽ từ chối toàn bộ document chỉ vì có `<!DOCTYPE ...>`**. Một số parser có thể bỏ qua DTD mà vẫn xử lý các phần còn lại.
+`SUPPORT_DTD=false` asks the processor not to process DTDs, but **does not guarantee every implementation will reject an entire document merely because `<!DOCTYPE ...>` is present**. Some parsers skip the DTD and continue processing the rest of the document.
 
-Nếu chính sách ứng dụng là **không cho phép bất kỳ DOCTYPE nào**, cần cơ chế kiểm soát rõ ràng và được kiểm chứng:
+If application policy is **no `DOCTYPE` allowed at all**, you need an explicit, verified control:
 
-- Kiểm tra sự xuất hiện của `DTD` event theo parser đang dùng khi thích hợp, và từ chối trước khi tiếp tục xử lý.
-- Hoặc dùng cấu hình DTD *deny* của JDK có hỗ trợ theo phiên bản/processor đã được kiểm chứng.
-- Không dựa vào một phép tìm substring `"<!DOCTYPE"` trên raw XML làm XML parser/security control đầy đủ: encoding, whitespace, entity và các trường hợp lexical khác có thể làm check hời hợt bị bypass.
-- Dù dùng cách nào, vẫn giữ `ACCESS_EXTERNAL_DTD=""` và không cho resolver fallback ngoài kiểm soát.
+- Check for the `DTD` event on the parser in use when appropriate, and reject before continuing.
+- Or use a verified JDK DTD *deny* configuration supported by your version/processor.
+- Do not rely on a substring search for `"<!DOCTYPE"` on raw XML as a complete XML parser/security control: encoding, whitespace, entities, and other lexical cases can bypass superficial checks.
+- Either way, keep `ACCESS_EXTERNAL_DTD=""` and prevent uncontrolled resolver fallbacks.
 
-**Mã ví dụ ở mục 7:** `configured(false, false)` minh họa parser không xử lý DTD và từ chối resolver request; bài test này **không tuyên bố đã tự từ chối mọi DOCTYPE**. Những nhánh negative tests cho phép parser gặp DTD để xác minh resolver từ chối request.
+**Example code in Section 7:** `configured(false, false)` demonstrates the parser not processing DTDs and denying resolver requests; this test **does not claim to reject every `DOCTYPE` automatically**. Negative test branches allow the parser to encounter the DTD in order to verify the resolver rejects the request.
 
-### 4.2. StAX không dùng FSP theo cách DOM/SAX
+### 4.2. StAX Does Not Use FSP Like DOM/SAX
 
-`XMLConstants.FEATURE_SECURE_PROCESSING` (FSP) được áp dụng cho các JAXP factories khác như DOM/SAX/Transformer theo cách riêng. Theo **JAXP Security Guide**, StAX **không hỗ trợ FSP** như các factory đó; vì thế, đừng gọi:
+`XMLConstants.FEATURE_SECURE_PROCESSING` (FSP) applies to other JAXP factories such as DOM/SAX/Transformer in their own ways. Per the **JAXP Security Guide**, StAX **does not support FSP** like those factories; therefore, do not call:
 
 ```java
-// Không phải một cấu hình FSP portable cho XMLInputFactory:
+// Not a portable FSP configuration for XMLInputFactory:
 factory.setProperty(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 ```
 
-Hãy dùng StAX properties, external access restrictions, JDK XML processing limits và application-level policy phù hợp. Việc tắt DTD/external entities không thay thế các giới hạn dữ liệu đầu vào lớn.
+Use StAX properties, external access restrictions, JDK XML processing limits, and appropriate application-level policies instead. Disabling DTDs/external entities does not replace limits on large inputs.
 
-## 5. ACCESS_EXTERNAL_DTD: giới hạn phạm vi nào?
+## 5. ACCESS_EXTERNAL_DTD: What Scope Does It Restrict?
 
-`XMLConstants.ACCESS_EXTERNAL_DTD` là một **External Access Property (EAP)**. Giá trị có thể là:
+`XMLConstants.ACCESS_EXTERNAL_DTD` is an **External Access Property (EAP)**. Values can be:
 
-- `""`: không cho phép protocol nào.
-- `"file"`: parser có thể mở tài nguyên file theo chính sách của EAP.
-- `"https"`: parser có thể mở HTTPS resources theo chính sách EAP.
-- `"file,https"`: cho phép hai schemes.
-- `"all"`: không giới hạn giao thức bằng EAP, **không nên dùng cho XML không tin cậy**.
+- `""`: no protocols allowed.
+- `"file"`: parser may open file resources per EAP policy.
+- `"https"`: parser may open HTTPS resources per EAP policy.
+- `"file,https"`: allows both schemes.
+- `"all"`: does not restrict protocols via EAP; **do not use for untrusted XML**.
 
-Giá trị là **danh sách protocol/scheme**, **không phải danh sách các hostname, path hoặc tài nguyên được duyệt cụ thể**. Cấu hình `"https"` **không giới hạn** parser chỉ được gọi một host an toàn; nếu resolver/parser có quyền làm HTTP tới mọi địa chỉ HTTPS, nguy cơ SSRF vẫn tồn tại.
+The value is a **list of protocols/schemes**, **not a list of specific approved hostnames, paths, or resources**. Setting `"https"` **does not restrict** the parser to calling only one safe host; if the resolver/parser can make HTTP requests to any HTTPS address, SSRF risk remains.
 
-Vì vậy, cấu hình bảo thủ nhất trong đa số ứng dụng là:
+Therefore, the most conservative configuration for most applications is:
 
 ```java
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 ```
 
-### 5.1. Một ngoại lệ quan trọng: resolver do ứng dụng viết
+### 5.1. A Crucial Exception: Application-Written Resolvers
 
-Tài liệu Oracle xác nhận EAP **không áp dụng** lên các external references đã được custom resolver giải quyết bằng **nguồn không null**. Điều này có ích khi dùng local catalog nhưng cũng là điểm nguy hiểm:
+Oracle documentation confirms that EAP **does not apply** to external references already resolved by a custom resolver returning a **non-null source**. This is useful for local catalogs, but it is also a dangerous trap:
 
 ```java
-// Anti-pattern: KHÔNG DÙNG với XML không tin cậy.
-// Một resolver tự mở URL do XML gửi đến.
+// Anti-pattern: DO NOT USE with untrusted XML.
+// A resolver that opens a URL sent by XML.
 factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
     return java.net.URI.create(systemId).toURL().openStream();
 });
 ```
 
-Đoạn trên là **mảnh code sai về bảo mật**, minh họa nguyên nhân rủi ro, không phải ví dụ để chạy. Nó còn chưa xử lý URI tương đối/null, redirects, timeout và lifecycle. EAP `""` **không tự ngăn** lời gọi `openStream()` trong Java application code.
+The snippet above is **security-broken code** illustrating the cause of the risk, not an example to run. It also lacks handling for relative/null URIs, redirects, timeouts, and lifecycle. EAP `""` **does not block** calling `openStream()` inside Java application code.
 
-**Chính sách đúng:** resolver chỉ trả về resource do **application kiểm soát**; không cho URI từ XML quyết định network/file path của hàm mở nguồn. Nếu thực sự cần fetch có kiểm soát, phải có một hệ thống resource-fetch riêng với URI canonicalization, strict allowlist, DNS/IP validation, redirect policy, timeouts và size limits, chứ không trực tiếp fetch trong XMLResolver từ input không tin cậy.
+**Right policy:** the resolver returns only **application-controlled** resources; never let a URI from XML determine the network/file path opened by a resource-loading function. If controlled fetching is truly necessary, build a dedicated resource-fetch layer with URI canonicalization, strict allowlists, DNS/IP validation, redirect policy, timeouts, and size limits, rather than fetching directly inside `XMLResolver` from untrusted input.
 
-## 6. Thiết kế một XMLResolver allowlist
+## 6. Designing an Allowlist XMLResolver
 
-Một resolver an toàn nhất khi chỉ cần một số DTD/entity cố định có thể làm:
+The safest resolver when only a few fixed DTDs/entities are needed can do the following:
 
-1. Nhận `publicID`, `systemID`, `baseURI`, `namespace`.
-2. Chỉ chấp nhận **identifier chính xác** được cấu hình, kèm các điều kiện về publicID nếu cần.
-3. Không lấy nguồn từ `systemID`/`baseURI` một cách trực tiếp.
-4. Trả về **bytes được đóng gói/kiểm soát** của ứng dụng hoặc tệp cục bộ đã được phê duyệt.
-5. Với mọi identifier còn lại, **ném `XMLStreamException`**, tuyệt đối không trả `null` để parser fallback.
-6. Bổ sung giới hạn kích thước và entity expansion trong parser, kể cả với DTD được duyệt.
+1. Receive `publicID`, `systemID`, `baseURI`, and `namespace`.
+2. Accept only configured **exact identifiers**, along with `publicID` conditions if needed.
+3. Never derive the source directly from `systemID`/`baseURI`.
+4. Return **application-packaged/controlled bytes** or an approved local file.
+5. For every other identifier, **throw `XMLStreamException`**—never return `null` to let the parser fall back.
+6. Add size and entity-expansion limits in the parser, even for approved DTDs.
 
-Mảnh ý tưởng:
+Conceptual snippet:
 
 ```java
 private static final String APPROVED =
@@ -247,7 +247,7 @@ private static final byte[] APPROVED_BYTES =
         "<!ENTITY company \"Approved-Co\">"
                 .getBytes(StandardCharsets.UTF_8);
 
-// Trong XMLInputFactory.setXMLResolver(...)
+// Inside XMLInputFactory.setXMLResolver(...)
 (publicId, systemId, baseUri, namespace) -> {
     if (publicId == null && APPROVED.equals(systemId)) {
         return new ByteArrayInputStream(APPROVED_BYTES);
@@ -256,26 +256,26 @@ private static final byte[] APPROVED_BYTES =
 }
 ```
 
-Đây là **mảnh thiết kế**, không phải source file độc lập. `APPROVED_BYTES` là bản DTD cố định; URI có hậu tố `example.invalid` chỉ là **tên định danh giả**. Không cần network: chỉ mở `ByteArrayInputStream` trên nội dung đã biết.
+This is a **design snippet**, not a standalone source file. `APPROVED_BYTES` is a fixed DTD; the URI ending in `example.invalid` is only a **mock identifier**. No network is required: it merely opens a `ByteArrayInputStream` over known content.
 
-### 6.1. Vì sao không dùng startsWith để kiểm tra địa chỉ?
+### 6.1. Why Not Use startsWith to Validate Addresses?
 
-Không nên:
+Avoid:
 
 ```java
-// Sai: host/path không được kiểm tra chính xác.
+// Wrong: host/path are not checked precisely.
 if (systemId.startsWith("https://trusted.example")) {
-    // Cho phép mở URL...
+    // Allow opening URL...
 }
 ```
 
-Các địa chỉ như `https://trusted.example.evil.invalid/...` hoặc `https://trusted.example@other.invalid/...` làm phép so prefix không đủ an toàn. URI encoding, Unicode hostnames, redirects, path normalization và relative paths có thể tạo thêm trường hợp bỏ sót.
+Addresses such as `https://trusted.example.evil.invalid/...` or `https://trusted.example@other.invalid/...` render prefix matching unsafe. URI encoding, Unicode hostnames, redirects, path normalization, and relative paths introduce further bypasses.
 
-**Trong ví dụ chạy được**, phép so `APPROVED.equals(systemId)` chỉ chấp nhận **một identifier tuyệt đối đã xác định**, và **không hỗ trợ relative identifiers**. Đây là thiết kế có chủ đích: mọi relative ID đều bị từ chối thay vì được cố suy diễn từ baseURI có thể không đáng tin.
+**In the runnable example**, `APPROVED.equals(systemId)` accepts only **a single defined absolute identifier** and **does not support relative identifiers**. This is intentional: every relative ID is rejected rather than guessed from a potentially untrusted `baseURI`.
 
-### 6.2. Khi cần relative systemId và baseURI
+### 6.2. When Relative systemId and baseURI Are Needed
 
-Nếu nghiệp vụ thực sự cần tham chiếu tương đối như `"schemas/book.dtd"`:
+If business logic genuinely requires relative references such as `"schemas/book.dtd"`:
 
 ```text
 systemID = "schemas/book.dtd"
@@ -283,37 +283,37 @@ baseURI  = "https://schemas.example.invalid/v1/"
 effective URI = "https://schemas.example.invalid/v1/schemas/book.dtd"
 ```
 
-Một thành phần được giao **quyền resolution** có thể dùng `java.net.URI` để resolve:
+A component granted **resolution authority** can use `java.net.URI` to resolve:
 
 ```java
 URI base = URI.create(baseURI);
 URI resolved = base.resolve(systemID).normalize();
 ```
 
-Nhưng đây chỉ là **bước tính URI**, không tự là kiểm soát bảo mật. Trước khi mở bất kỳ nguồn nào, phải:
+Yet this is only the **URI calculation step**, not a security control by itself. Before opening any source, you must:
 
-- Xác minh `baseURI` thật sự do ứng dụng tin cậy cấp hoặc đã được policy chấp nhận.
-- Kiểm tra `scheme`, `host`, `port`, `userInfo`, `fragment`, path sau normalization và encoding theo một bộ quy tắc nhất quán.
-- Không chấp nhận `file:`, `jar:`, `http:` hoặc một scheme lạ nếu chính sách chỉ dùng resource nội bộ.
-- Ngăn path traversal với `..`, encoded separators và symbolic links nếu ánh xạ sang filesystem.
-- Nếu có HTTP fetch ở tầng riêng, xác nhận DNS/IP cuối cùng và **mọi lần redirect**, chặn loopback/metadata/private endpoints theo threat model.
-- Không chuyển `URI.resolve` thành `URL.openStream` trên user-controlled URI mà thiếu các bước trên.
+- Verify that `baseURI` was genuinely issued by a trusted part of the application or approved by policy.
+- Validate `scheme`, `host`, `port`, `userInfo`, `fragment`, normalized path, and encoding against consistent rules.
+- Reject `file:`, `jar:`, `http:`, or unusual schemes if policy only permits internal resources.
+- Prevent path traversal via `..`, encoded separators, and symbolic links when mapping to a filesystem.
+- If a separate layer performs HTTP fetches, verify the final DNS/IP and **every redirect**, blocking loopback/metadata/private endpoints per the threat model.
+- Never turn `URI.resolve` into `URL.openStream` on user-controlled URIs without all of the above checks.
 
-Với phần lớn XML import, **strict mapping sang embedded resources** ít rủi ro và dễ kiểm thử hơn network fetch.
+For most XML imports, **strict mapping to embedded resources** carries less risk and is easier to test than network fetching.
 
-## 7. Chương trình 1: resolver strict, DTD chỉ có trong memory
+## 7. Program 1: Strict Resolver with In-Memory DTD Only
 
-Đây là chương trình Java 17+ chạy đầy đủ, **không cần file cấu hình, không cần database, không cần kết nối Internet**. Nó kiểm thử:
+This is a complete, runnable Java 17+ program requiring **no config files, no database, and no Internet connection**. It tests:
 
-- XML không dùng DTD được đọc với factory đã tắt DTD/external entities.
-- Một DTD có **systemId được allowlist** được trả từ `ByteArrayInputStream`, và entity được expand thành text.
-- Một DTD không được allowlist bị từ chối bằng `XMLStreamException`.
-- Trong một negative test khác, resolver luôn từ chối dù parser được cấu hình xử lý DTD.
-- Bộ đếm kiểm tra resolver thật sự được gọi đúng số lần.
+- XML without DTDs is read with a factory that has DTD/external entities disabled.
+- A DTD with an **allowlisted `systemId`** is returned from `ByteArrayInputStream`, and the entity is expanded into text.
+- A non-allowlisted DTD is rejected with `XMLStreamException`.
+- In another negative test, the resolver always denies even when the parser is configured to process DTDs.
+- Counters verify the resolver is actually called the expected number of times.
 
-**Tệp đầy đủ:** `XmlResolverPolicyDemo.java`.
+**Full file:** `XmlResolverPolicyDemo.java`.
 
-### 7.1. Source code
+### 7.1. Source Code
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -412,16 +412,16 @@ public final class XmlResolverPolicyDemo {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
 ```bash
 javac --release 17 -encoding UTF-8 XmlResolverPolicyDemo.java
 java XmlResolverPolicyDemo
 ```
 
-`XMLInputFactory.newDefaultFactory()` có từ Java 9 và còn hoạt động trên Java 17+, giúp demo chọn default JDK StAX provider thay vì tình cờ chọn provider bên thứ ba trên classpath. Trong sản phẩm thực, `newFactory()` có thể chọn implementation theo cơ chế JAXP provider discovery; phải kiểm chứng settings trên provider thật.
+`XMLInputFactory.newDefaultFactory()` has existed since Java 9 and still works on Java 17+, helping the demo select the default JDK StAX provider instead of accidentally picking a third-party provider on the classpath. In real products, `newFactory()` may pick an implementation via JAXP provider discovery; verify settings on the real provider.
 
-### 7.3. Stdout chính xác đã kiểm chứng trên JDK 24
+### 7.3. Exact Stdout Verified on JDK 24
 
 ```text
 normalXml=PASS
@@ -433,46 +433,46 @@ denyAllRejected=PASS
 denyAllResolverCalls=PASS
 ```
 
-**7/7 kiểm tra PASS.** Không có lệnh HTTP hoặc file network fetch trong chương trình. Các URI `example.invalid` chỉ là identifiers và không được dùng để mở network connection.
+**7/7 checks PASS.** There are no HTTP calls or file network fetches in the program. The `example.invalid` URIs are merely identifiers and are never used to open network connections.
 
-### 7.4. Giải thích từng kết quả
+### 7.4. Explaining Each Output
 
-**`normalXml=PASS`:** factory đặt `needsDtd=false` nên không xử lý DTD và không resolve external parsed entities cho tài liệu thuần `<doc>Xin chào 😀</doc>`. Đọc XML text thông thường không đòi hỏi resolver callback.
+**`normalXml=PASS`:** the factory sets `needsDtd=false`, so it does not process DTDs or resolve external parsed entities for plain `<doc>Xin chào 😀</doc>`. Reading ordinary XML text does not trigger a resolver callback.
 
-**`approvedLocalDtd=PASS`:** trong test này **chỉ riêng** `needsDtd=true` để parser có thể dùng DTD. Resolver nhận identifier chính xác `APPROVED`, trả một `ByteArrayInputStream` từ `DTD` được hardcode. Text nhận được là `Chào 😀 Approved-Co`, chứng minh entity `company` đã được thay đúng và unicode từ tài liệu chính được giữ.
+**`approvedLocalDtd=PASS`:** in this test **only**, `needsDtd=true` so the parser can use the DTD. The resolver receives the exact identifier `APPROVED` and returns a `ByteArrayInputStream` from the hardcoded `DTD`. The resulting text is `Chào 😀 Approved-Co`, proving the `company` entity was replaced properly and Unicode from the main document was preserved.
 
-**`approvedResolverCalls=PASS`:** callback allowlist được gọi **đúng một lần** trong môi trường JDK 24 của test. Không suy luận mọi parser/version bắt buộc dùng cùng một số callbacks với mọi tài liệu, DTD phức tạp hoặc nested entity.
+**`approvedResolverCalls=PASS`:** the allowlist callback was invoked **exactly once** in the tested JDK 24 environment. Do not infer that every parser/version must invoke the exact same number of callbacks for every document, complex DTD, or nested entity.
 
-**`unlistedRejected=PASS`:** một URI khác với `APPROVED` khiến resolver ném `XMLStreamException`, **không trả `null` để kích hoạt fallback**. Test không cần truy cập URL thực.
+**`unlistedRejected=PASS`:** a URI different from `APPROVED` causes the resolver to throw `XMLStreamException` rather than **returning `null` to trigger a fallback**. The test does not need to access a real URL.
 
-**`deniedResolverCalls=PASS`:** biến `denied` đã tăng một lần cho URI lạ.
+**`deniedResolverCalls=PASS`:** the `denied` counter incremented once for the unknown URI.
 
-**`denyAllRejected=PASS`:** test chủ động cho xử lý DTD với `needsDtd=true` nhưng `allowApproved=false` để đảm bảo callback từ chối ngay cả URI `APPROVED`. Đây là negative test để quan sát resolver, **không** phải cấu hình default khuyên dùng cho XML không cần DTD.
+**`denyAllRejected=PASS`:** the test intentionally enables DTD processing with `needsDtd=true` while setting `allowApproved=false` to ensure the callback rejects even the `APPROVED` URI. This is a negative test to observe the resolver, **not** a recommended default configuration for XML that does not need DTDs.
 
-**`denyAllResolverCalls=PASS`:** bộ đếm cho thấy có thêm một yêu cầu bị từ chối.
+**`denyAllResolverCalls=PASS`:** the counter shows one more denied request.
 
-### 7.5. Giới hạn của ví dụ
+### 7.5. Limitations of the Example
 
-- DTD được phép chỉ định nghĩa một entity ASCII `Approved-Co`. Văn bản XML chính có tiếng Việt và emoji, nhưng bài này **không phải bài kiểm thử toàn bộ DTD encoding edge cases**.
-- Không có mạng để kiểm tra SSRF thật; tính an toàn của ví dụ đến từ **logic không mở URI**, không từ một công cụ giám sát network được trình bày trong đây. Production nên bổ sung network egress policy và test kiểm chứng truy cập bị chặn.
-- `XMLInputFactory.newDefaultFactory()` khiến bài test ổn định trên JDK; provider khác có thể khác chi tiết callback/event handling.
-- `AtomicInteger` chỉ dùng đếm lượt trong test; không biến việc chia sẻ một XMLInputFactory tùy ý giữa nhiều threads thành an toàn.
-- Chương trình chỉ đọc một element text-only bằng `getElementText()`. Nếu XML có nested elements, phải dùng StAX event loop theo phạm vi thay vì getElementText.
+- The permitted DTD defines only an ASCII entity `Approved-Co`. The main XML text has Vietnamese characters and emoji, but this article **is not an exhaustive test of all DTD encoding edge cases**.
+- There is no network to test real SSRF; the example's safety comes from **logic that never opens URIs**, not from a network monitoring tool demonstrated here. Production should add network egress policies and tests verifying blocked access.
+- `XMLInputFactory.newDefaultFactory()` makes the test deterministic on the JDK; other providers may differ in callback/event-handling details.
+- `AtomicInteger` is used only for counting in the test; it does not make sharing an arbitrary `XMLInputFactory` across multiple threads safe.
+- The program reads only a text-only element with `getElementText()`. If XML has nested elements, use a scoped StAX event loop instead of `getElementText`.
 
-## 8. XML Catalog: giải pháp quản lý nhiều DTD/entity
+## 8. XML Catalog: Managing Multiple DTDs/Entities
 
-Nếu hệ thống có nhiều DTD/XSD/tài nguyên cố định cần quản lý, thay vì tự viết một danh sách hàng chục `if (...)`, có thể dùng **XML Catalog API** trong package `javax.xml.catalog` (còn được hỗ trợ trên Java 17+).
+If a system needs to manage many fixed DTDs/XSDs/resources, instead of manually writing dozens of `if (...)` branches, you can use the **XML Catalog API** in the `javax.xml.catalog` package (still supported on Java 17+).
 
 `CatalogResolver` implements:
 
-- `javax.xml.stream.XMLResolver` cho StAX.
-- `org.xml.sax.EntityResolver` cho SAX/DOM.
-- `javax.xml.transform.URIResolver` cho transformations.
-- `org.w3c.dom.ls.LSResourceResolver` cho schema validation.
+- `javax.xml.stream.XMLResolver` for StAX.
+- `org.xml.sax.EntityResolver` for SAX/DOM.
+- `javax.xml.transform.URIResolver` for transformations.
+- `org.w3c.dom.ls.LSResourceResolver` for schema validation.
 
-Do đó một catalog có thể **ánh xạ định danh ngoài tới resource nội bộ** ở nhiều API; tuy nhiên policy cụ thể của mỗi parser/validator vẫn phải được cấu hình độc lập.
+Thus one catalog can **map external identifiers to internal resources** across multiple APIs; however, the specific policy of each parser/validator must still be configured independently.
 
-### 8.1. Ví dụ catalog XML
+### 8.1. Example Catalog XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -483,33 +483,33 @@ Do đó một catalog có thể **ánh xạ định danh ngoài tới resource n
 </catalog>
 ```
 
-Catalog file này nói: khi gặp `systemId` chính xác của DTD đã duyệt, dùng tệp `approved.dtd` **tương đối với vị trí catalog**. Trong production, catalog và DTD phải được cấp phát từ **nguồn cài đặt tin cậy**, không từ một thư mục upload hoặc một đường dẫn có thể bị attacker thay đổi.
+This catalog file says: when encountering the exact `systemId` of the approved DTD, use the file `approved.dtd` **relative to the catalog's location**. In production, the catalog and DTDs must be provisioned from a **trusted installation source**, never from an upload directory or path modifiable by an attacker.
 
-Các dạng mapping khác trong OASIS XML Catalog gồm `public`, `uri`, `rewriteSystem`, `systemSuffix` và catalog chaining. Mapping rộng bằng suffix/rewrites có thể tạo bất ngờ nếu mục tiêu là chỉ cho phép một URI tuyệt đối: ưu tiên **exact `system` mapping** cho tài nguyên nhạy cảm.
+Other mapping forms in OASIS XML Catalog include `public`, `uri`, `rewriteSystem`, `systemSuffix`, and catalog chaining. Broad mappings using suffixes or rewrites can cause surprises if the goal is to allow only a single absolute URI: prefer **exact `system` mappings** for sensitive resources.
 
-### 8.2. Strict là lựa chọn quan trọng
+### 8.2. Strict Is an Important Choice
 
-`CatalogFeatures.Feature.RESOLVE` có các giá trị như:
+`CatalogFeatures.Feature.RESOLVE` accepts values such as:
 
-| Giá trị | Khi không tìm thấy mapping | Tác động tới bảo mật |
+| Value | When No Mapping Is Found | Security Impact |
 | --- | --- | --- |
-| `"strict"` | Báo lỗi `CatalogException`/từ chối theo Catalog API. | Phù hợp khi mọi external resource phải nằm trong catalog. |
-| `"continue"` | Cho phép parser tiếp tục xử lý bằng cơ chế khác. | Có thể mở đường fallback không mong muốn nếu các kiểm soát khác yếu. |
-| `"ignore"` | Bỏ qua external resource khi không có mapping. | Không tương đương kiểm tra đầy đủ tài liệu; có thể khiến parse thiếu entity/DTD. |
+| `"strict"` | Throws `CatalogException`/rejects per the Catalog API. | Appropriate when every external resource must be in the catalog. |
+| `"continue"` | Allows the parser to continue resolving via another mechanism. | Can open unintended fallback paths if other controls are weak. |
+| `"ignore"` | Ignores the external resource when unmapped. | Not equivalent to full document validation; may cause parsing to miss entities/DTDs. |
 
-Chính sách cần **fail closed** khi một tài nguyên bắt buộc không được ánh xạ; dùng `"strict"` và vẫn giữ `ACCESS_EXTERNAL_DTD=""` để chặn parser tự fetch những URI không được resolver giải quyết.
+Policy should **fail closed** when a required resource is unmapped; use `"strict"` and still keep `ACCESS_EXTERNAL_DTD=""` to stop the parser from fetching URIs not resolved by the resolver.
 
-**Đặc biệt:** Catalog là resolver. Khi nó trả tệp cục bộ đã cho phép, `ACCESS_EXTERNAL_DTD=""` **không tự chặn** việc cung cấp resource ấy, vì nó đến từ resolver chứ không phải truy cập mặc định của parser. Bởi vậy phải kiểm soát nội dung/catalog/tệp nội bộ.
+**Specifically:** Catalog is a resolver. When it returns an approved local file, `ACCESS_EXTERNAL_DTD=""` **does not automatically block** supplying that resource, because it came from the resolver rather than the parser's default access. Hence you must control the contents of the catalog and internal files.
 
-## 9. Chương trình 2: CatalogResolver strict với local DTD tạm thời
+## 9. Program 2: Strict CatalogResolver with a Temporary Local DTD
 
-Chương trình hoàn chỉnh sau tự tạo **một thư mục tạm**, ghi một DTD/ catalog cục bộ, đăng ký CatalogResolver cho StAX, đọc XML và xác nhận unknown ID bị từ chối. Cuối cùng, nó **xóa đúng các tệp tạm do nó tạo ra**.
+The following complete program creates **a temporary directory**, writes a local DTD and catalog, registers `CatalogResolver` with StAX, reads XML, and confirms an unknown ID is rejected. Finally, it **deletes the temporary files it created**.
 
-Không có JDBC driver, không cần kết nối mạng. URI ở XML chỉ dùng làm **system identifier**. Tệp DTD local là một tài nguyên mà **chính chương trình** đã tạo trong thư mục temp riêng.
+No JDBC driver and no network connection required. The URI in the XML is used only as a **system identifier**. The local DTD file is a resource **the program itself** created in its private temp directory.
 
-**Tệp:** `CatalogPolicyDemo.java`.
+**File:** `CatalogPolicyDemo.java`.
 
-### 9.1. Source code
+### 9.1. Source Code
 
 ```java
 import java.io.StringReader;
@@ -600,67 +600,67 @@ public final class CatalogPolicyDemo {
 }
 ```
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compiling and Running
 
 ```bash
 javac --release 17 -encoding UTF-8 CatalogPolicyDemo.java
 java CatalogPolicyDemo
 ```
 
-**Stdout đã kiểm chứng trên JDK 24:**
+**Stdout verified on JDK 24:**
 
 ```text
 catalogApproved=PASS
 catalogUnlisted=REJECTED
 ```
 
-Hai kiểm tra đã thành công. `catalogApproved` nghĩa là định danh được duyệt được ánh xạ tới DTD tạm cục bộ; `catalogUnlisted` nghĩa là URI ngoài catalog không được chấp nhận theo chế độ strict.
+Both checks passed. `catalogApproved` means the approved identifier mapped to the temporary local DTD; `catalogUnlisted` means an out-of-catalog URI was rejected under strict mode.
 
-### 9.3. Những chi tiết cần hiểu
+### 9.3. Details to Understand
 
-- `CatalogFeatures.builder().with(Feature.RESOLVE,"strict")` chọn **fail-closed lookup**.
-- `CatalogManager.catalogResolver(features,catalogFile.toUri())` tạo resolver từ một **URI absolute** trỏ đến catalog file.
-- `catalogFile` và `approved.dtd` nằm trong cùng thư mục temp; catalog dùng `uri="approved.dtd"` tương đối với **tệp catalog** do ứng dụng quản lý.
-- Factory bật DTD trong **bài thử catalog có chủ đích** để DTD được sử dụng. Đừng bê nguyên `SUPPORT_DTD=true` vào parser dành cho XML không cần DTD.
-- EAP đặt chuỗi rỗng để không cho parser tự do tải external resources.
-- `CatalogResolver` triển khai `XMLResolver`, nên có thể truyền vào `factory.setXMLResolver(resolver)` trực tiếp.
-- Catch `RuntimeException` là để ghi nhận những dạng lỗi catalog như `CatalogException`, không phải khuyến nghị production nuốt mọi RuntimeException. Trong production, nên phân biệt lỗi catalog, XML syntax, filesystem và operation context.
-- Test xóa các tệp đã tạo. Nó không sửa repository hoặc tạo tệp ghi nhớ dài hạn.
-- Tệp catalog có thể được tải qua filesystem API do **ứng dụng cung cấp**. EAP của StAX không phải sandbox bảo vệ mọi file reads trong ứng dụng.
+- `CatalogFeatures.builder().with(Feature.RESOLVE,"strict")` selects **fail-closed lookup**.
+- `CatalogManager.catalogResolver(features,catalogFile.toUri())` creates a resolver from an **absolute URI** pointing to the catalog file.
+- `catalogFile` and `approved.dtd` sit in the same temp directory; the catalog uses `uri="approved.dtd"` relative to the application-managed **catalog file**.
+- The factory enables DTDs in this **intentional catalog test** so the DTD is exercised. Do not blindly copy `SUPPORT_DTD=true` into a parser meant for XML that does not need DTDs.
+- EAP is set to the empty string so the parser cannot freely load external resources.
+- `CatalogResolver` implements `XMLResolver`, so it can be passed directly to `factory.setXMLResolver(resolver)`.
+- Catching `RuntimeException` captures catalog errors such as `CatalogException`; it is not a recommendation to swallow all `RuntimeException`s in production. In production, distinguish catalog errors, XML syntax errors, filesystem errors, and operational context.
+- The test deletes the files it created. It does not modify the repository or leave persistent files behind.
+- The catalog file is loaded via the filesystem API **supplied by the application**. StAX's EAP is not a sandbox protecting all file reads across the application.
 
-### 9.4. Độ tin cậy và hạn chế
+### 9.4. Trustworthiness and Limitations
 
-Một local catalog cũng phải được coi là **dependency có phiên bản**. Nếu người khác có thể sửa catalog hoặc DTD, mapping “được duyệt” vẫn có thể trỏ vào tài nguyên độc hại.
+A local catalog must also be treated as a **versioned dependency**. If someone else can alter the catalog or DTD, an "approved" mapping can still point to malicious content.
 
-Trong môi trường thật:
+In real environments:
 
-- Đóng gói DTD/catalog trong artifact hoặc thư mục read-only với quyền tối thiểu.
-- Bảo vệ pipeline cập nhật và kiểm tra integrity/signature/hash khi hợp đồng yêu cầu.
-- Tránh trỏ catalog đến symlink hay thư mục do user upload kiểm soát.
-- Không dùng `CatalogFeatures.RESOLVE="continue"` nếu yêu cầu mọi tham chiếu phải giải quyết trong allowlist.
-- Kiểm thử tất cả referenced nested DTDs/parameter entities, không chỉ URI ở cấp ngoài.
-- Kiểm soát đường dẫn thực/realpath và giới hạn file size, ngay cả với local resources.
-- Có logging an toàn khi catalog miss, không tạo raw URL fetch fallback.
+- Package DTDs/catalogs inside artifacts or read-only directories with least-privilege permissions.
+- Protect update pipelines and verify integrity/signatures/hashes when required by contract.
+- Avoid pointing catalogs at symlinks or user-upload-controlled directories.
+- Do not use `CatalogFeatures.RESOLVE="continue"` if all references must resolve within the allowlist.
+- Test all referenced nested DTDs/parameter entities, not just the top-level URI.
+- Validate canonical/realpath paths and enforce file size limits, even for local resources.
+- Implement safe logging on catalog misses without creating raw URL fetch fallbacks.
 
-## 10. So sánh XMLResolver với CatalogResolver
+## 10. Comparing XMLResolver and CatalogResolver
 
-| Tiêu chí | Custom XMLResolver | CatalogResolver |
+| Criterion | Custom XMLResolver | CatalogResolver |
 | --- | --- | --- |
-| Mục tiêu | Chính sách resolve theo logic ứng dụng. | Mapping resource theo catalog chuẩn. |
-| Cấu hình | Java code/lambda/class. | Catalog XML và `CatalogFeatures`. |
-| Input | `publicID`, `systemID`, `baseURI`, `namespace`. | Sử dụng định danh qua hệ catalog. |
-| Allowlist | Developer tự kiểm tra chặt chẽ. | System/public/URI mappings. |
-| Unmapped resource | Tự `throw XMLStreamException`. | `RESOLVE="strict"` để fail. |
-| Local resource | `InputStream` từ bytes trusted hoặc source được duyệt. | Catalog trỏ đến resource đã cấu hình. |
-| Portability | API StAX tiêu chuẩn, behavior resolver phụ thuộc provider. | Java XML Catalog API có từ Java 9; JDK hỗ trợ. |
-| Rủi ro | Viết nhầm resolver tự mở URL/path. | Catalog/map quá rộng hoặc file bị sửa. |
-| Phù hợp | Một số resource hoặc policy động rất hạn chế. | Nhiều DTD/schema được version hóa theo artifact. |
+| Purpose | Resolution policy via application logic. | Standard catalog-based resource mapping. |
+| Configuration | Java code/lambda/class. | Catalog XML and `CatalogFeatures`. |
+| Input | `publicID`, `systemID`, `baseURI`, `namespace`. | Resolves identifiers through the catalog system. |
+| Allowlist | Developer writes strict checks manually. | System/public/URI mappings. |
+| Unmapped resource | Manually `throw XMLStreamException`. | `RESOLVE="strict"` to fail. |
+| Local resource | `InputStream` from trusted bytes or approved source. | Catalog points to configured resource. |
+| Portability | Standard StAX API; resolver behavior depends on provider. | Java XML Catalog API since Java 9; supported by JDK. |
+| Risk | Mistakenly writing a resolver that opens URLs/paths. | Overly broad catalog/mapping or tampered files. |
+| Best suited for | A small number of resources or tightly constrained dynamic policy. | Many DTDs/schemas versioned as artifacts. |
 
-Không cần dùng cả hai cùng lúc. Nếu ứng dụng chỉ cần **từ chối toàn bộ external resources**, cấu hình deny-by-default không sử dụng catalog là đơn giản hơn. Nếu phải dùng DTD, hãy chọn cách giải quyết có thể kiểm chứng và giới hạn tốt nhất.
+You do not need both at once. If the application simply needs to **deny all external resources**, a deny-by-default configuration without a catalog is simpler. If DTDs must be used, pick the approach that is easiest to verify and most tightly bounded.
 
-## 11. Quy tắc của XMLResolver khi identifier không nằm trong allowlist
+## 11. Rules for XMLResolver When an Identifier Is Not Allowlisted
 
-Một resolver có thể thấy:
+A resolver may receive:
 
 ```text
 publicID = null
@@ -669,117 +669,117 @@ baseURI  = null
 namespace = null
 ```
 
-Đó là **ví dụ một callback có thể xảy ra**; không phải giá trị bắt buộc trên mọi implementation/document.
+That is **an example of a possible callback**, not guaranteed values across every implementation or document.
 
-Các lựa chọn:
+Options:
 
-**A. Trả `null`:**
+**A. Return `null`:**
 
 ```java
 return null;
 ```
 
-Nghĩa là **để parser tiếp tục** giải quyết resource theo cơ chế mặc định. Nếu EAP không được khóa, điều này có thể dẫn đến network/file access. Nếu EAP đã khóa, parser có thể ném lỗi/không resolve, nhưng bảo mật giờ phụ thuộc vào một tầng khác.
+This means **let the parser proceed** with default resource resolution. If EAP is unlocked, this can lead to network/file access. If EAP is locked down, the parser may throw or refuse resolution, but security now depends on another layer.
 
-**B. Trả `new ByteArrayInputStream(new byte[0])`:**
+**B. Return `new ByteArrayInputStream(new byte[0])`:**
 
 ```java
 return new ByteArrayInputStream(new byte[0]);
 ```
 
-Nghĩa là cung cấp **nguồn rỗng** cho parser, **không giống từ chối**. Trong một số trường hợp, parser có thể tiếp tục thiếu DTD/entity declarations và khiến dữ liệu đầu ra bị sai hoặc thiếu. Không dùng cách này làm “deny” khi nghiệp vụ yêu cầu thông báo lỗi rõ ràng.
+This supplies an **empty source** to the parser, **not the same as rejecting**. In some cases, the parser may proceed without DTD/entity declarations and produce wrong or incomplete output data. Do not use this as a "deny" when business requirements demand a clear error.
 
-**C. Ném lỗi:**
+**C. Throw an error:**
 
 ```java
 throw new XMLStreamException("External resource not allowed");
 ```
 
-Đây là lựa chọn rõ ràng cho **strict deny policy**, làm parse thất bại thay vì im lặng hoặc thử fallback. Nếu cần cho client một lỗi an toàn, hãy dùng mã lỗi nghiệp vụ chung và correlation ID; tránh trả nguyên systemID nhạy cảm ra HTTP response.
+This is the clear choice for a **strict deny policy**, failing the parse instead of staying silent or attempting a fallback. If you need to give the client a safe error, use a generic business error code and correlation ID; avoid returning raw sensitive `systemID`s in HTTP responses.
 
-## 12. DTD/entity processing là tính năng riêng, không chỉ chuyện fetch
+## 12. DTD/Entity Processing Is a Separate Feature, Not Just Fetching
 
-Kể cả khi **không mở tài nguyên bên ngoài**, một DTD chứa **internal entities** có thể tạo resource-exhaustion nếu entity được mở rộng quá mức. Ví dụ các entity lồng nhau làm lượng text được mở rộng lớn hơn nhiều so với XML input nhỏ ban đầu.
+Even when **no external resources are opened**, a DTD containing **internal entities** can cause resource exhaustion if entities expand excessively. For example, nested entities can amplify text output far beyond a tiny initial XML input.
 
-Vì vậy, nên phân lớp:
+Therefore, layer your defenses:
 
-1. **Không cần DTD:** `SUPPORT_DTD=false`; `IS_SUPPORTING_EXTERNAL_ENTITIES=false`.
-2. **Không tự mở URL/file:** `ACCESS_EXTERNAL_DTD=""`.
-3. **Nếu có resolver:** chỉ cấp **resource đã duyệt**, throw cho mọi trường hợp khác.
-4. **Processing limits:** hạn chế tổng số entity expansions, entity sizes, input bytes, text length và nesting depth.
-5. **Application limits:** giới hạn số business records, request timeout, memory budget và thời gian parse.
-6. **Test độc lập:** malformed XML, huge input, nested entity definitions, external references, catalog misses và cleanup.
+1. **No DTD needed:** `SUPPORT_DTD=false`; `IS_SUPPORTING_EXTERNAL_ENTITIES=false`.
+2. **No automatic URL/file opening:** `ACCESS_EXTERNAL_DTD=""`.
+3. **If a resolver exists:** serve only **approved resources**, throw for everything else.
+4. **Processing limits:** cap total entity expansions, entity sizes, input bytes, text length, and nesting depth.
+5. **Application limits:** cap business record counts, request timeouts, memory budgets, and parse duration.
+6. **Independent tests:** malformed XML, huge input, nested entity definitions, external references, catalog misses, and cleanup.
 
-JDK JAXP Security Guide mô tả các cấu hình liên quan như `jdk.xml.entityExpansionLimit`, `jdk.xml.totalEntitySizeLimit` và `jdk.xml.maxElementDepth`. **Tên/kiểu property và khả năng áp dụng phải xác nhận trên phiên bản JDK/parser**, không tự giả định một vendor StAX bên thứ ba sẽ hiểu hết mọi JDK-specific setting.
+The JDK JAXP Security Guide describes related settings such as `jdk.xml.entityExpansionLimit`, `jdk.xml.totalEntitySizeLimit`, and `jdk.xml.maxElementDepth`. **Property names/types and applicability must be confirmed on the specific JDK/parser version**; never assume a third-party StAX vendor honors every JDK-specific setting.
 
-### 12.1. XMLInputFactory không phải network firewall
+### 12.1. XMLInputFactory Is Not a Network Firewall
 
-Parser có thể được cấu hình đúng, nhưng các đoạn code khác trong ứng dụng vẫn có khả năng mở network. Nếu hệ thống chạy ở môi trường nhạy cảm, cân nhắc:
+The parser may be configured properly, yet other code in the application could still open network connections. In sensitive environments, consider:
 
-- Egress network policy/firewall theo service role.
-- Không cấp quyền truy cập cloud instance metadata endpoints.
-- File permissions tối thiểu và filesystem sandbox phù hợp.
-- DNS/IP/redirect controls nếu thật sự cần HTTP fetch.
-- Không cho tự cập nhật/catalog từ nguồn XML không tin cậy.
-- Telemetry để phát hiện các attempts bị resolver từ chối.
+- Egress network policy/firewall per service role.
+- Denying access to cloud instance metadata endpoints.
+- Least-privilege file permissions and appropriate filesystem sandboxing.
+- DNS/IP/redirect controls if HTTP fetching is genuinely required.
+- Never auto-updating catalogs from untrusted XML sources.
+- Telemetry to detect attempts rejected by the resolver.
 
-**Defense in depth** quan trọng hơn một cờ boolean trên factory.
+**Defense in depth** matters more than a single boolean flag on a factory.
 
-## 13. Public ID, System ID, Base URI và namespace
+## 13. Public ID, System ID, Base URI, and Namespace
 
-Từng tham số có thể thiếu, thay đổi theo provider hoặc theo cách parser nhìn external reference.
+Each parameter may be absent or vary by provider and how the parser interprets the external reference.
 
 ### 13.1. Public ID
 
-XML cho phép khai báo:
+XML allows declarations such as:
 
 ```xml
 <!DOCTYPE doc PUBLIC "-//Example//DTD Doc 1.0//EN"
                      "https://schemas.example.invalid/doc.dtd">
 ```
 
-Một resolver/catalog có thể tra theo public identifier, system identifier hoặc phối hợp chúng. Không đánh đồng publicID với DNS host hay xác thực nguồn. Tên public ID là dữ liệu được document cung cấp; chỉ dùng để match với policy cụ thể.
+A resolver/catalog can look up by public identifier, system identifier, or both. Do not equate `publicID` with a DNS host or source authentication. A public ID is document-supplied data; use it only to match against a specific policy.
 
 ### 13.2. System ID
 
-System ID thường biểu diễn một URI hoặc URI reference. Nó có thể là absolute hoặc relative tùy ngữ cảnh; có thể chứa encoded characters. **Không gọi `new URL(systemId).openStream()` chỉ vì API cung cấp một systemID**.
+A System ID typically represents a URI or URI reference. It can be absolute or relative depending on context and may contain encoded characters. **Never call `new URL(systemId).openStream()` simply because the API provides a `systemID`.**
 
-Nếu muốn cho phép một ID như `APPROVED`, phép `APPROVED.equals(systemId)` là đủ cho **đúng một canonical identifier bạn đã chọn**, nhưng có thể từ chối các cách biểu diễn hợp lệ khác. Đó là trade-off **có chủ đích** trong strict policy.
+If you want to permit an ID like `APPROVED`, `APPROVED.equals(systemId)` suffices for **the exact canonical identifier you chose**, though it may reject other valid representations. That is an **intentional** trade-off in a strict policy.
 
 ### 13.3. Base URI
 
-`baseURI` phục vụ phân giải relative IDs. Khi không có baseURI đáng tin hoặc input có thể dẫn đến filesystem/network ngoài ý muốn, **từ chối relative ID** là chiến lược an toàn. Nếu resolver chấp nhận relative, sau khi resolve vẫn phải kiểm tra host/path/encoding và scope của tài nguyên.
+`baseURI` assists in resolving relative IDs. When there is no trusted `baseURI` or input could lead to unintended filesystem/network access, **rejecting relative IDs** is the safe strategy. If a resolver accepts relative IDs, you must still validate host/path/encoding and resource scope after resolution.
 
 ### 13.4. Namespace
 
-`namespace` không có nghĩa là external resource sẽ an toàn nếu thuộc một XML namespace hợp lệ. Namespace URI trong XML thường là identifier; **không phải lời cho phép tự tải tài nguyên từ URI đó**. Việc parse XML bình thường có `xmlns="..."` không yêu cầu parser truy cập URL của namespace.
+`namespace` does not mean an external resource is safe just because it belongs to a valid XML namespace. A namespace URI in XML is normally just an identifier; **it is not permission to download resources from that URI**. Normal XML parsing with `xmlns="..."` does not require the parser to access the namespace's URL.
 
-## 14. XML schemaLocation, XSD và XSLT: không phải tất cả đều qua XMLResolver
+## 14. XML schemaLocation, XSD, and XSLT: Not Everything Goes Through XMLResolver
 
-Một tài liệu có thể chứa:
+A document may contain:
 
 ```xml
 <root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="urn:example https://schemas.example.invalid/types.xsd"/>
 ```
 
-**StAX XMLResolver chủ yếu liên quan DTD/external entity resolution của StAX parser**. Nó không tự làm XSD validation; nếu ứng dụng sau đó gọi `SchemaFactory`, `Validator` hoặc transform bằng `TransformerFactory`, các processors đó có **policy và resource resolvers riêng**.
+**StAX's `XMLResolver` relates primarily to DTD/external entity resolution in the StAX parser.** It does not perform XSD validation itself; if the application subsequently invokes `SchemaFactory`, `Validator`, or transforms with `TransformerFactory`, those processors have **their own policies and resource resolvers**.
 
-| XML processing API | Resolver thường dùng | Cấu hình external access liên quan |
+| XML Processing API | Typical Resolver | Related External Access Configuration |
 | --- | --- | --- |
 | StAX `XMLInputFactory` | `javax.xml.stream.XMLResolver` | `ACCESS_EXTERNAL_DTD`, DTD/entity properties. |
 | SAX/DOM | `org.xml.sax.EntityResolver` | External DTD/entity feature flags, EAP. |
-| XSD `SchemaFactory`/`Validator` | `org.w3c.dom.ls.LSResourceResolver` | `ACCESS_EXTERNAL_SCHEMA` và DTD/other parser controls. |
-| XSLT `TransformerFactory` | `javax.xml.transform.URIResolver` | `ACCESS_EXTERNAL_STYLESHEET`, FSP và extension/function policy. |
-| Java Catalog | `CatalogResolver` có thể tích hợp nhiều API trên | `CatalogFeatures`/catalog mapping + policy từng processor. |
+| XSD `SchemaFactory`/`Validator` | `org.w3c.dom.ls.LSResourceResolver` | `ACCESS_EXTERNAL_SCHEMA` and DTD/other parser controls. |
+| XSLT `TransformerFactory` | `javax.xml.transform.URIResolver` | `ACCESS_EXTERNAL_STYLESHEET`, FSP, and extension/function policy. |
+| Java Catalog | `CatalogResolver` integrates with many of the above APIs | `CatalogFeatures`/catalog mapping + each processor's own policy. |
 
-`XMLConstants.ACCESS_EXTERNAL_SCHEMA` và `ACCESS_EXTERNAL_STYLESHEET` có giá trị khi xử lý schema/stylesheet, nhưng **không thay cho `ACCESS_EXTERNAL_DTD` của StAX**. Đặt một EAP không tự áp lên tất cả loại tài nguyên.
+`XMLConstants.ACCESS_EXTERNAL_SCHEMA` and `ACCESS_EXTERNAL_STYLESHEET` apply when processing schemas/stylesheets, but **do not replace StAX's `ACCESS_EXTERNAL_DTD`**. Setting one EAP does not automatically apply to every resource category.
 
-Nếu pipeline của bạn parse bằng StAX rồi validate XSD bằng schema processor, phải áp dụng restrictions cho **cả hai tầng**; không coi việc StAX không tải XSD khi chỉ parse là chứng minh validator cũng an toàn.
+If your pipeline parses with StAX and then validates XSD with a schema processor, apply restrictions to **both layers**; do not treat StAX's not fetching the XSD during plain parsing as proof that the validator is also safe.
 
-## 15. Thứ tự cấu hình và thay đổi provider
+## 15. Configuration Order and Provider Changes
 
-StAX có thể được cấp bởi JDK built-in provider hoặc library XML parser khác. Các method hiện hành:
+StAX can be provided by the JDK built-in provider or another XML parser library. Current methods:
 
 ```java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -790,26 +790,26 @@ factory.setXMLResolver(resolver);
 XMLStreamReader reader = factory.createXMLStreamReader(source);
 ```
 
-`resolver` và `source` ở đây là những biến được ứng dụng cung cấp; đây là **mảnh code tích hợp**, không phải source độc lập.
+Here `resolver` and `source` are application-supplied variables; this is an **integration snippet**, not standalone source.
 
-Chú ý:
+Notes:
 
-- **Thứ tự** nên là tạo factory → đặt policy/properties/resolver → tạo reader → parse.
-- Không thay policy của một factory đang được dùng chung một cách không đồng bộ rồi giả định mọi readers lập tức nhận cập nhật.
-- Với `newFactory()`, provider discovery có thể chọn parser bên ngoài; xem class/vendor trong môi trường thử nếu quan trọng.
-- Với `newDefaultFactory()` trên Java 17+, JDK default implementation được chọn; thích hợp cho test deterministic của bài.
-- Nếu `setProperty` ném `IllegalArgumentException`, không bỏ qua thiết lập bảo mật quan trọng; fail deployment hoặc chuyển sang provider có hỗ trợ.
-- `getProperty`/`isPropertySupported` có thể giúp thăm dò, nhưng **support flag không thay cho thử nghiệm hành vi thực**.
+- The **order** should be: create factory → set policy/properties/resolver → create reader → parse.
+- Do not unsafely mutate the policy of a shared factory and assume all readers immediately reflect the update.
+- With `newFactory()`, provider discovery may select an external parser; inspect the class/vendor in test environments if important.
+- With `newDefaultFactory()` on Java 17+, the JDK default implementation is chosen, which is well-suited for this article's deterministic tests.
+- If `setProperty` throws `IllegalArgumentException`, do not ignore critical security settings; fail deployment or switch to a supporting provider.
+- `getProperty`/`isPropertySupported` can help probe capabilities, but **support flags do not substitute for behavioral testing**.
 
-### 15.1. Resolver có thể được gọi nhiều lần
+### 15.1. The Resolver Can Be Called Multiple Times
 
-Một tài liệu có thể tham chiếu nhiều DTDs, parameter entities và external general entities. Đừng viết resolver chỉ kiểm tra “lần gọi đầu được duyệt” rồi cho những lần sau đi qua. **Mỗi lần callback phải kiểm tra policy độc lập**, kể cả nguồn phát sinh trong tài nguyên đã được allowlist.
+A document can reference multiple DTDs, parameter entities, and external general entities. Do not write a resolver that checks only whether "the first call is approved" and waves subsequent ones through. **Every callback must enforce policy independently**, even for references originating inside an already-allowlisted resource.
 
-Trong tests đơn giản của bài, callback count bằng 1 cho DTD được cho phép, nhưng production không được phụ thuộc vào con số đó.
+In this article's simple tests, the callback count is 1 for the allowed DTD, but production code must never rely on that number.
 
-### 15.2. Vòng đời InputStream/Reader
+### 15.2. InputStream/Reader Lifecycle
 
-`XMLStreamReader.close()` giải phóng tài nguyên do reader sở hữu **nhưng không bảo đảm tự đóng nguồn `InputStream` hoặc `Reader` mà caller đã truyền vào**. Cấu trúc tài nguyên:
+`XMLStreamReader.close()` frees resources owned by the reader **but is not guaranteed to close the `InputStream` or `Reader` passed in by the caller**. Resource pattern:
 
 ```java
 try (InputStream input = Files.newInputStream(path)) {
@@ -817,7 +817,7 @@ try (InputStream input = Files.newInputStream(path)) {
     try {
         while (reader.hasNext()) {
             reader.next();
-            // Xử lý events.
+            // Process events.
         }
     } finally {
         reader.close();
@@ -825,35 +825,35 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Đây là mảnh code tích hợp cần `path`, `factory`, imports và file hợp lệ. Nguồn bên ngoài được resolver trả về cũng cần được quản lý theo contract parser/provider, đặc biệt nếu mở file hoặc stream dài; không giữ file descriptors vô hạn hoặc cache một InputStream đã bị đọc hết để tái sử dụng cho lần callback khác.
+This is an integration snippet requiring `path`, `factory`, imports, and a valid file. External resources returned by a resolver must also be managed per the parser/provider contract, especially if opening files or long streams; do not leak unbounded file descriptors or cache a depleted `InputStream` to reuse across callbacks.
 
-Trong demo, mỗi lần phân giải tạo một **ByteArrayInputStream mới**, tránh dùng chung vị trí đọc giữa các lần parse.
+In the demo, each resolution creates a **fresh `ByteArrayInputStream`**, avoiding shared read positions across parses.
 
-## 16. Điều kiện phải kiểm thử trước khi triển khai
+## 16. Conditions to Test Before Deployment
 
-| Kiểm thử | Input/policy | Kết quả cần đạt |
+| Test | Input/Policy | Required Outcome |
 | --- | --- | --- |
-| XML không DTD | Element/text thông thường | Parse bình thường, không truy cập external resource. |
-| URI allowlisted | DTD cố định/đúng ID | Resolver cấp nội dung trusted, parse đúng. |
-| Unknown systemID | URI ngoài danh sách | **Reject**, không trả null/default fetch. |
-| PublicID giả | Đúng systemID nhưng publicID khác policy | Từ chối nếu policy chỉ chấp nhận publicID null/đúng giá trị. |
-| Relative ID | `systemID="a.dtd"` | Reject nếu không có explicit trusted base/mapping. |
-| File URI | `file:///...` | Không truy cập file ngoài policy. |
-| Network URI | `http/https://...` không duyệt | Không thực hiện fetch, trả lỗi. |
-| Redirect/host deception | Host tương tự, userInfo, redirect | Không vượt allowlist. |
-| Nested external entity | Approved DTD chứa một external reference mới | Callback thứ hai phải được kiểm tra, unknown bị reject. |
-| Malformed XML | Thẻ không khớp | XMLStreamException, không chuyển thành default fetch. |
-| Internal entity expansion | DTD/entity lồng quá nhiều | Processing limits chặn resource exhaustion. |
-| Large document | XML input lớn | Đúng quota/timeouts/heap budget. |
-| Catalog strict miss | ID không có trong catalog | Lỗi catalog, không tiếp tục tìm ngoài. |
-| Unsupported property | Provider không hỗ trợ EAP/DTD setting | Parser setup fail, không silently relax policy. |
-| Resource cleanup | Parse thành công/lỗi giữa chừng | Reader/input streams được đóng, không leak. |
+| XML without DTD | Ordinary elements/text | Parses normally, no external resource access. |
+| Allowlisted URI | Fixed DTD/exact ID | Resolver serves trusted content, parses correctly. |
+| Unknown `systemID` | Unlisted URI | **Rejects**, does not return `null` or default fetch. |
+| Spoofed `publicID` | Matching `systemID` but policy-mismatched `publicID` | Rejects if policy only accepts `null` or a specific `publicID`. |
+| Relative ID | `systemID="a.dtd"` | Rejects if no explicit trusted base/mapping exists. |
+| File URI | `file:///...` | Does not access files outside policy. |
+| Network URI | Unapproved `http/https://...` | Performs no fetch, returns error. |
+| Redirect/host deception | Lookalike host, `userInfo`, redirect | Does not bypass allowlist. |
+| Nested external entity | Approved DTD contains a new external reference | Second callback is checked; unknown is rejected. |
+| Malformed XML | Mismatched tags | `XMLStreamException`, does not fall back to default fetch. |
+| Internal entity expansion | Deeply nested DTD/entities | Processing limits prevent resource exhaustion. |
+| Large document | Large XML input | Stays within quotas/timeouts/heap budget. |
+| Catalog strict miss | ID absent from catalog | Catalog error, does not search externally. |
+| Unsupported property | Provider rejects EAP/DTD setting | Parser setup fails, never silently relaxes policy. |
+| Resource cleanup | Parse succeeds or fails mid-way | Reader/input streams closed, no leaks. |
 
-**Tách kết quả khác nhau:** "XML có cú pháp không hợp lệ", "DTD bị chính sách từ chối", "catalog không có mapping", "property không được hỗ trợ" và "I/O lỗi" là những nguyên nhân khác nhau. Không gom mọi `XMLStreamException` thành "XML malformed".
+**Separate different outcomes:** "invalid XML syntax," "DTD rejected by policy," "catalog missing mapping," "unsupported property," and "I/O error" are distinct causes. Do not lump every `XMLStreamException` together as "malformed XML."
 
-### 16.1. Ghi log an toàn
+### 16.1. Safe Logging
 
-Có thể ghi:
+You can log:
 
 ```text
 event=xml.external_resource.denied
@@ -865,123 +865,123 @@ correlationId=<request-id>
 outcome=REJECTED
 ```
 
-Đây là **mẫu log**, không phải stdout từ code. Nếu systemID chứa thông tin nhạy cảm, query token hoặc nội bộ network path, cần redaction/hash hoặc bỏ URI thô khỏi log. Không ghi toàn XML document người dùng tải lên nếu không có cơ sở và chính sách bảo mật dữ liệu.
+This is a **log sample**, not stdout from code. If `systemID` contains sensitive data, query tokens, or internal network paths, redact/hash it or omit the raw URI from logs. Never log the entire user-uploaded XML document without justification and data-security approval.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-| Hiểu nhầm | Vì sao sai | Cách đúng |
+| Misconception | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| `resolveEntity()` trả null nghĩa từ chối. | Parser có thể tiếp tục default resolution. | Throw cho ID không được duyệt. |
-| `ACCESS_EXTERNAL_DTD=""` bảo vệ cả code resolver. | EAP không hạn chế non-null resource do resolver tự cấp. | Resolver chỉ cấp nguồn trusted. |
-| `ACCESS_EXTERNAL_DTD="https"` chỉ cho host của tôi. | EAP giới hạn protocol, không hostname/path. | Exact allowlist hoặc local catalog. |
-| Chỉ cấm `http:` là đủ. | `https:`, `file:`, `jar:` và schemes khác vẫn có thể rủi ro. | Deny-by-default toàn bộ. |
-| Dùng `startsWith(trustedHost)` để allowlist. | Host confusion và URI parser tricks. | So exact canonical identifiers/URI fields. |
-| Gọi `new URL(systemId).openStream()` trong resolver. | URI không tin cậy điều khiển network/file I/O. | Không fetch trực tiếp; map tới local resource. |
-| `SUPPORT_DTD=false` luôn throw khi có DOCTYPE. | Có parser chỉ bỏ qua DTD. | Nếu cần reject DOCTYPE, áp chính sách explicit và test. |
-| Tắt external entities là hết XML bomb. | Internal entity expansion/large XML vẫn có thể tốn tài nguyên. | Processing limits và input quotas. |
-| Chỉ bảo vệ factory trước parser provider JDK. | Provider được thay đổi khi dùng newFactory. | Test provider thật, fail closed. |
-| Catalog strict miss sẽ fallback network. | Strict định nghĩa hành vi lỗi khi không map. | Giữ strict và EAP deny. |
-| Chọn catalog với `continue` vẫn deny. | Continue cho cơ chế khác xử lý. | Dùng strict nếu yêu cầu allowlist. |
-| File catalog luôn an toàn. | File/symlink bị sửa có thể trỏ tài nguyên khác. | Trusted immutable catalog và filesystem access control. |
-| Cấu hình StAX sẽ bảo vệ XSD/XSLT. | Validator/transformer có resolvers/EAP riêng. | Cấu hình từng processor. |
-| Namespace URI trong XML phải được tải qua HTTP. | Namespace thường chỉ là identifier. | Không tự dereference namespace URI. |
-| Chỉ kiểm tra callback đầu tiên. | Có nested DTD/parameter entities. | Kiểm tra từng resolver invocation. |
-| Dùng một InputStream cho nhiều lần resolve. | Stream đã bị đọc/đóng một phần. | Tạo source mới mỗi lần. |
-| Đóng XMLStreamReader là đóng mọi input. | Caller-owned source không được bảo đảm đóng. | Quản lý InputStream/Reader riêng. |
-| Khi XML parse lỗi, cứ retry network fetch. | Có thể tăng rủi ro/độ trễ và phá policy. | Phân loại lỗi, không tự retry external URIs. |
-| Log raw systemID/DTD toàn bộ. | Có thể chứa nội bộ file paths, tokens/PII. | Redaction và structured logging. |
+| Returning `null` from `resolveEntity()` means deny. | The parser may continue with default resolution. | Throw for unapproved IDs. |
+| `ACCESS_EXTERNAL_DTD=""` also protects resolver code. | EAP does not restrict non-null resources returned by the resolver. | Resolver must serve only trusted sources. |
+| `ACCESS_EXTERNAL_DTD="https"` restricts to my host only. | EAP restricts protocols, not hostnames/paths. | Exact allowlist or local catalog. |
+| Blocking only `http:` is enough. | `https:`, `file:`, `jar:`, and other schemes can also pose risks. | Deny-by-default across all schemes. |
+| Using `startsWith(trustedHost)` as an allowlist. | Vulnerable to host confusion and URI parser tricks. | Match exact canonical identifiers/URI fields. |
+| Calling `new URL(systemId).openStream()` inside resolver. | Untrusted URI drives network/file I/O. | Never fetch directly; map to local resources. |
+| `SUPPORT_DTD=false` always throws on `DOCTYPE`. | Some parsers merely skip DTDs. | If `DOCTYPE` must be rejected, apply explicit policy and test. |
+| Disabling external entities stops all XML bombs. | Internal entity expansion/huge XML can still exhaust resources. | Enforce processing limits and input quotas. |
+| Hardening only for the JDK parser provider. | `newFactory` can select a different provider. | Test the real provider and fail closed. |
+| Catalog strict miss falls back to network. | Strict mode defines an error on unmapped entries. | Keep strict mode and EAP deny. |
+| Catalog with `continue` still denies. | `continue` lets other mechanisms resolve. | Use `strict` if an allowlist is required. |
+| Catalog files are always safe. | Modified files/symlinks can point elsewhere. | Trusted immutable catalog and filesystem access controls. |
+| StAX configuration protects XSD/XSLT too. | Validators/transformers have separate resolvers/EAPs. | Configure each processor individually. |
+| Namespace URIs in `xmlns` must be fetched over HTTP. | Namespaces are normally just identifiers. | Never auto-dereference namespace URIs. |
+| Checking only the first callback is enough. | Nested DTDs/parameter entities trigger more calls. | Check every resolver invocation. |
+| Reusing one `InputStream` across multiple resolutions. | Stream may be partially read or closed. | Create a fresh source each time. |
+| Closing `XMLStreamReader` closes all inputs. | Caller-owned sources are not guaranteed to close. | Manage `InputStream`/`Reader` separately. |
+| Retrying network fetch when XML parsing fails. | Increases risk/latency and breaks policy. | Classify errors; never auto-retry external URIs. |
+| Logging full raw `systemID`/DTD. | May expose internal file paths, tokens, or PII. | Redact and use structured logging. |
 
-## 18. Checklist kiến trúc production
+## 18. Production Architecture Checklist
 
-- [ ] Đã xác định XML documents có **thực sự cần DTD/external entities** hay không?
-- [ ] Nếu không cần, đã đặt `SUPPORT_DTD=false` và `IS_SUPPORTING_EXTERNAL_ENTITIES=false`?
-- [ ] `ACCESS_EXTERNAL_DTD=""` được set trước khi tạo parser?
-- [ ] Có resolver fail-closed khi cần, không trả null cho ID lạ?
-- [ ] Khi cho phép một DTD, mapping chỉ tới nội dung/tệp **trusted**?
-- [ ] Không có `URL.openStream()` hoặc open file trực tiếp bằng untrusted systemID?
-- [ ] Nếu có relative URI, baseURI và kết quả resolve có được chuẩn hóa/kiểm tra lại?
-- [ ] Có chặn host confusion, redirect, userInfo, path traversal và unsafe schemes?
-- [ ] Nếu dùng catalog, `RESOLVE="strict"` và catalog immutable?
-- [ ] Mọi nested references cũng được áp chính sách?
-- [ ] DTD/entity expansion, total input bytes, nesting và parse duration có limits?
-- [ ] Parser provider thực được test trong CI với negative cases?
-- [ ] Unsupported security property làm setup fail, không silently ignore?
-- [ ] Application-level network egress/file permissions được hạn chế thêm?
-- [ ] Đã phân biệt policy reject và malformed XML trong diagnostics?
-- [ ] Đã bảo vệ XSD `SchemaFactory`/XSLT `TransformerFactory` nếu pipeline sử dụng?
-- [ ] Đã đóng reader/source streams và resource resolver đúng ownership?
-- [ ] Có test unknown URI, relative URI, file URI, network URI, nested DTD và catalog miss?
-- [ ] Có kiểm tra đúng SQL/XML StAX business outcome mà không cần external fetch?
-- [ ] Các lỗi bị từ chối không rò raw XML/token/path trong logs hoặc client messages?
+- [ ] Have you verified whether XML documents **genuinely need DTDs/external entities**?
+- [ ] If not needed, are `SUPPORT_DTD=false` and `IS_SUPPORTING_EXTERNAL_ENTITIES=false` set?
+- [ ] Is `ACCESS_EXTERNAL_DTD=""` set before creating parsers?
+- [ ] Is a fail-closed resolver in place when needed, never returning `null` for unknown IDs?
+- [ ] When permitting a DTD, does the mapping point only to **trusted** content/files?
+- [ ] Are there zero `URL.openStream()` or direct file opens driven by untrusted `systemID`s?
+- [ ] If relative URIs are allowed, are `baseURI` and the resolved result normalized and re-validated?
+- [ ] Are host confusion, redirects, `userInfo`, path traversal, and unsafe schemes blocked?
+- [ ] If using a catalog, is `RESOLVE="strict"` set and the catalog immutable?
+- [ ] Is policy enforced across all nested references?
+- [ ] Are DTD/entity expansion, total input bytes, nesting, and parse duration capped?
+- [ ] Is the real parser provider tested in CI with negative cases?
+- [ ] Do unsupported security properties fail setup instead of being silently ignored?
+- [ ] Are application-level network egress and file permissions further restricted?
+- [ ] Are policy rejections distinguished from malformed XML in diagnostics?
+- [ ] Are XSD `SchemaFactory`/XSLT `TransformerFactory` protected if used in the pipeline?
+- [ ] Are reader/source streams and resolver resources closed according to ownership?
+- [ ] Are unknown URIs, relative URIs, `file` URIs, network URIs, nested DTDs, and catalog misses tested?
+- [ ] Are SQL/XML StAX business outcomes tested without requiring external fetches?
+- [ ] Do rejection errors avoid leaking raw XML/tokens/paths in logs or client responses?
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-**A — Deny-by-default.** Trong `XmlResolverPolicyDemo.java`, thử tài liệu XML bình thường không có DTD. Giải thích vì sao `SUPPORT_DTD=false` và `IS_SUPPORTING_EXTERNAL_ENTITIES=false` phù hợp.
+**A — Deny-by-default.** In `XmlResolverPolicyDemo.java`, try a plain XML document without a DTD. Explain why `SUPPORT_DTD=false` and `IS_SUPPORTING_EXTERNAL_ENTITIES=false` are appropriate.
 
-**B — Không được fallback.** Thay nhánh `throw new XMLStreamException(...)` bằng `return null` trong một sandbox có EAP vẫn khóa; quan sát sự thay đổi loại lỗi. Giải thích vì sao return null **không phải** một policy deny an toàn nếu EAP/cấu hình provider thay đổi.
+**B — No fallback.** Replace the `throw new XMLStreamException(...)` branch with `return null` in a sandbox where EAP remains locked down; observe how the error type changes. Explain why returning `null` **is not** a safe deny policy if EAP or provider configuration changes.
 
-**C — Allowlist.** Thêm một định danh DTD thứ hai trong code và content riêng. Làm sao bảo đảm mỗi identifier chỉ nhận đúng nội dung đã được duyệt?
+**C — Allowlist.** Add a second DTD identifier in code with its own content. How do you ensure each identifier receives only its own approved content?
 
-**D — Public ID.** Cho XML có `PUBLIC` identifier và cùng systemID. Kiểm tra callback `publicID` và sửa policy theo business requirements.
+**D — Public ID.** Supply XML with a `PUBLIC` identifier alongside the same `systemID`. Inspect the `publicID` callback argument and update the policy to match business requirements.
 
-**E — Relative URI.** Gửi `"approved.dtd"` thay vì absolute systemID. Trong demo strict hiện tại nó bị từ chối. Hãy giải thích lợi ích bảo mật của việc không tự resolve bằng baseURI từ XML.
+**E — Relative URI.** Pass `"approved.dtd"` instead of an absolute `systemID`. In the current strict demo it is rejected. Explain the security benefit of not auto-resolving against an XML-supplied `baseURI`.
 
-**F — Catalog strict.** Trong `CatalogPolicyDemo.java`, đổi `systemId` của input sang URI không có mapping; vì sao kết quả là REJECTED và không phải một HTTP request thành công?
+**F — Strict catalog.** In `CatalogPolicyDemo.java`, change the input's `systemId` to an unmapped URI; why is the outcome `REJECTED` rather than a successful HTTP request?
 
-**G — Catalog continue.** So sánh `RESOLVE="strict"` với `"continue"` trong một sandbox có EAP deny và một môi trường có EAP lỏng. Vì sao môi trường cấu hình khác có thể thay đổi hành vi fallback?
+**G — Catalog continue.** Compare `RESOLVE="strict"` with `"continue"` in a sandbox with EAP deny and in an environment with permissive EAP. Why can differing environment configurations alter fallback behavior?
 
-**H — Nested entities.** Thêm một external entity trong DTD được duyệt trỏ tới một URI không được allowlist. Thiết kế test chứng minh callback mới vẫn bị từ chối.
+**H — Nested entities.** Add an external entity inside the approved DTD pointing to an unallowlisted URI. Design a test proving the second callback is still rejected.
 
-**I — Resource limits.** Tạo dữ liệu XML có nhiều internal entity expansions nhưng **giữ quy mô nhỏ, an toàn trong sandbox**. Bật entity-expansion limits và kiểm tra failure category.
+**I — Resource limits.** Construct XML with multiple internal entity expansions while **keeping the scale small and safe in a sandbox**. Enable entity-expansion limits and check the failure category.
 
-**J — Provider differences.** Thay parser provider trên một môi trường thử, kiểm chứng `isPropertySupported`, security settings, expected exceptions và reader cleanup. Không coi mọi implementation có cùng event layout/callback counts.
+**J — Provider differences.** Swap the parser provider in a test environment and verify `isPropertySupported`, security settings, expected exceptions, and reader cleanup. Do not assume every implementation has identical event layouts or callback counts.
 
-**K — Egress policy.** Tại tầng môi trường triển khai, chặn toàn bộ outbound Internet requests của XML-import worker, để dù resolver bị viết sai vẫn không đọc được metadata/internal networks.
+**K — Egress policy.** At the deployment environment layer, block all outbound Internet requests from the XML-import worker so that even a miswritten resolver cannot read metadata or internal networks.
 
-**L — Logging.** Viết formatter chỉ ghi operation ID, event category, correlation ID và mã policy rejection; tránh raw systemIDs hoặc nội dung tài liệu có dữ liệu nhạy cảm.
+**L — Logging.** Write a formatter that logs only operation ID, event category, correlation ID, and policy rejection code; avoid raw `systemID`s or document contents containing sensitive data.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1.** `XMLResolver.resolveEntity` được gọi để làm gì? — Để ứng dụng tùy chỉnh cách StAX phân giải tài nguyên bên ngoài khi parser cần xử lý references.
+**1.** What is `XMLResolver.resolveEntity` called for? — To let the application customize how StAX resolves external resources when the parser needs to process references.
 
-**2.** Callback có những tham số nào? — `publicID`, `systemID`, `baseURI`, `namespace`.
+**2.** What parameters does the callback take? — `publicID`, `systemID`, `baseURI`, `namespace`.
 
-**3.** Có thể trả những kiểu object nào? — Theo Java SE: `InputStream`, `XMLStreamReader` hoặc `XMLEventReader`, hoặc trả null để parser thử cơ chế mặc định.
+**3.** Which object types can it return? — Per Java SE: `InputStream`, `XMLStreamReader`, or `XMLEventReader`, or `null` to let the parser try its default mechanism.
 
-**4.** `return null` có phải deny tuyệt đối? — **Không.** Nó cho parser cơ hội fallback; strict policy nên throw.
+**4.** Is `return null` an absolute deny? — **No.** It gives the parser an opportunity to fall back; a strict policy should throw.
 
-**5.** `ACCESS_EXTERNAL_DTD=""` có chặn resolver tự gọi `URL.openStream` không? — **Không**. EAP không kiểm soát non-null resource do custom resolver cấp.
+**5.** Does `ACCESS_EXTERNAL_DTD=""` stop a resolver from calling `URL.openStream` itself? — **No.** EAP does not govern non-null resources returned by a custom resolver.
 
-**6.** Có nên để `ACCESS_EXTERNAL_DTD="https"` để chỉ cho một host duy nhất không? — **Không.** Giá trị chỉ liệt kê protocols, không phải danh sách host.
+**6.** Should you set `ACCESS_EXTERNAL_DTD="https"` to allow only a single host? — **No.** The value lists protocols, not hosts.
 
-**7.** Nếu không cần DTD, cấu hình nào thường phù hợp? — `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, `ACCESS_EXTERNAL_DTD=""` và resolver deny nếu được gọi.
+**7.** When DTDs are not needed, what configuration is typically appropriate? — `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, `ACCESS_EXTERNAL_DTD=""`, and a denying resolver if invoked.
 
-**8.** `SUPPORT_DTD=false` có luôn từ chối XML chứa DOCTYPE? — **Không được giả định**; một số parser bỏ qua DTD. Nếu yêu cầu reject toàn bộ DOCTYPE, cần policy/test riêng.
+**8.** Does `SUPPORT_DTD=false` always reject XML containing a `DOCTYPE`? — **Do not assume so**; some parsers ignore DTDs. If all `DOCTYPE`s must be rejected, add explicit policy and tests.
 
-**9.** Một DTD được duyệt có thể chứa nested references không? — Có. Mỗi callback cần kiểm tra allowlist lại.
+**9.** Can an approved DTD contain nested references? — Yes. Every callback must re-check the allowlist.
 
-**10.** `CatalogResolver` có dùng được làm StAX XMLResolver không? — **Có.** Nó implements `XMLResolver` trong Java XML Catalog API.
+**10.** Can `CatalogResolver` be used as a StAX `XMLResolver`? — **Yes.** It implements `XMLResolver` in the Java XML Catalog API.
 
-**11.** `CatalogFeatures.Feature.RESOLVE="strict"` có ý nghĩa gì? — Khi không tìm thấy mapping, catalog báo lỗi thay vì cho parser tiếp tục tự tìm tài nguyên.
+**11.** What does `CatalogFeatures.Feature.RESOLVE="strict"` mean? — When no mapping is found, the catalog throws an error instead of letting the parser search elsewhere.
 
-**12.** Đã có XMLResolver an toàn thì có cần processing limits? — **Có.** Nội dung trusted vẫn có thể lớn hoặc khai báo internal entities tốn tài nguyên.
+**12.** If you already have a safe `XMLResolver`, do you still need processing limits? — **Yes.** Trusted content can still be huge or declare resource-intensive internal entities.
 
-**13.** Namespace URI trong `xmlns` có luôn là địa chỉ cần tải không? — **Không.** Nó thường là identifier, parser không cần mở URL chỉ vì thấy namespace declaration.
+**13.** Does a namespace URI in `xmlns` always point to an address that must be downloaded? — **No.** It is typically just an identifier; the parser does not need to open a URL just because a namespace declaration appears.
 
-**14.** Nếu pipeline còn validate XSD hoặc transform XSLT, có cần cấu hình resolver khác không? — **Có.** Các processors có policy/EAP/resolvers riêng.
+**14.** If the pipeline also validates XSD or transforms XSLT, must other resolvers be configured? — **Yes.** Those processors have their own policies, EAPs, and resolvers.
 
-**15.** Hai chương trình ví dụ đã được kiểm thử trên môi trường nào? — `javac --release 17` trên JDK 24, 7 checks cho custom resolver và 2 checks cho strict XML catalog. Không có network/database dependency.
+**15.** In what environment were the two example programs tested? — `javac --release 17` on JDK 24, with 7 checks for the custom resolver and 2 checks for the strict XML catalog. No network or database dependencies.
 
-## 21. Tài liệu chính thức hiện hành
+## 21. Current Official Documentation
 
-- [XMLResolver — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLResolver.html): `resolveEntity(publicID,systemID,baseURI,namespace)`, return types và null fallback.
-- [XMLInputFactory — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): `setXMLResolver`, `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, `RESOLVER` và `ACCESS_EXTERNAL_DTD`.
-- [XMLStreamReader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): StAX reader events, `getElementText` và lifecycle.
-- [XMLStreamException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): lỗi phân giải/parse, location và cause.
-- [CatalogResolver — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html): implementation đa giao diện, resolve modes và mappings.
+- [XMLResolver — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLResolver.html): `resolveEntity(publicID,systemID,baseURI,namespace)`, return types, and `null` fallback.
+- [XMLInputFactory — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): `setXMLResolver`, `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, `RESOLVER`, and `ACCESS_EXTERNAL_DTD`.
+- [XMLStreamReader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): StAX reader events, `getElementText`, and lifecycle.
+- [XMLStreamException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): resolution/parse errors, location, and cause.
+- [CatalogResolver — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html): multi-interface implementation, resolve modes, and mappings.
 - [CatalogFeatures — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html): `FILES`, `PREFER`, `DEFER`, `RESOLVE`, strict/continue/ignore.
-- [CatalogManager — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/catalog/CatalogManager.html): tạo catalog và catalog resolver.
+- [CatalogManager — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/catalog/CatalogManager.html): creating catalogs and catalog resolvers.
 - [XMLConstants — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/XMLConstants.html): `ACCESS_EXTERNAL_DTD`, `ACCESS_EXTERNAL_SCHEMA`, `ACCESS_EXTERNAL_STYLESHEET`.
-- [JAXP Security Guide — Java SE 25](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): giải thích resolver precedence, EAPs, StAX FSP limitations, XML Catalog API, DTD và processing limits.
+- [JAXP Security Guide — Java SE 25](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): explains resolver precedence, EAPs, StAX FSP limitations, XML Catalog API, DTDs, and processing limits.
 
-**Ghi nhớ:** `XMLResolver` không chỉ là tiện ích tìm DTD; nó là một **ranh giới kiểm soát tài nguyên**. **Không cần external resources thì tắt DTD/entity resolution và đặt EAP deny**. Khi thật sự cần, chỉ ánh xạ định danh **được duyệt chính xác** sang tài nguyên trusted, **throw với mọi ID khác**, không trả null để fallback. `ACCESS_EXTERNAL_DTD=""` không thay thế việc viết resolver an toàn, vì non-null resolver result vượt qua bước kiểm soát giao thức của parser. Dùng `CatalogResolver` strict nếu có nhiều resources, kiểm soát nested references, limits, provider và lifecycle bằng tests cụ thể.
+**Key takeaway:** `XMLResolver` is not merely a DTD lookup utility; it is a **resource-control boundary**. **When external resources are unnecessary, disable DTD/entity resolution and set EAP to deny.** When genuinely required, map only **strictly approved** identifiers to trusted resources and **throw for every other ID**, never returning `null` to fall back. `ACCESS_EXTERNAL_DTD=""` does not substitute for writing a safe resolver, because non-null resolver results bypass the parser's protocol check. Use a strict `CatalogResolver` when managing multiple resources, and verify nested references, limits, providers, and lifecycles with concrete tests.

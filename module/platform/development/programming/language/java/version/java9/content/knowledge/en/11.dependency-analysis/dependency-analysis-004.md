@@ -1,53 +1,53 @@
-# Kiểm tra descriptor và phụ thuộc thừa bằng jdeps --check
+# Checking Descriptors and Redundant Dependencies with jdeps --check
 
-JPMS (Java Platform Module System) dùng module descriptor để khai báo các module mà một module cần đọc, package được công bố và quan hệ dịch vụ. Theo thời gian, descriptor có thể giữ lại một directive requires không còn cần thiết hoặc một qualified export mà module nhận quyền không thực sự sử dụng.
+JPMS (Java Platform Module System) uses module descriptors to declare the modules a module needs to read, exported packages, and service relationships. Over time, a descriptor can retain a `requires` directive that is no longer needed or a qualified export whose grantee module does not actually use it.
 
-Công cụ jdeps đi kèm JDK có tùy chọn --check để phân tích module đã biên dịch. Tùy chọn này giúp đối chiếu descriptor hiện tại với phụ thuộc được suy ra từ bytecode, xem đồ thị phụ thuộc sau khi rút gọn và phát hiện qualified export không được dùng.
+The `jdeps` tool included with the JDK provides the `--check` option to analyze compiled modules. This option helps compare the current descriptor against dependencies inferred from bytecode, inspect the reduced dependency graph, and detect unused qualified exports.
 
-Có hai việc cần phân biệt:
+Two items need to be distinguished:
 
-- **requires thừa:** so sánh phần Module descriptor với Suggested module descriptor. Một requires có trong descriptor hiện tại nhưng vắng mặt trong đề xuất có thể không cần cho các phụ thuộc tĩnh mà jdeps nhìn thấy.
-- **qualified exports không dùng:** jdeps có thể liệt kê rõ trong phần Unused qualified exports những package đang export có giới hạn tới module không sử dụng package đó.
+- **Redundant requires:** compare the `Module descriptor` section with `Suggested module descriptor`. A `requires` present in the current descriptor but absent from the suggestion may not be needed for the static dependencies that `jdeps` observes.
+- **Unused qualified exports:** `jdeps` can explicitly list in `Unused qualified exports` packages that are exported with restrictions to modules that do not use those packages.
 
-jdeps chỉ phân tích và đưa ra thông tin. Công cụ không tự sửa module-info.java hay ghi đè JAR.
+`jdeps` only analyzes and reports information. The tool does not modify `module-info.java` or overwrite JARs on its own.
 
-## 1. jdeps --check dùng để làm gì?
+## 1. What Is jdeps --check Used For?
 
-jdeps là công cụ phân tích dependency của Java, được phân phối cùng JDK. Tùy chọn --check phân tích một hoặc nhiều named module được chỉ định theo tên module.
+`jdeps` is Java's dependency analysis tool, distributed with the JDK. The `--check` option analyzes one or more named modules specified by module name.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~bash
 jdeps --module-path mods --check com.example.app
 ~~~
 
-Trong đó:
+Where:
 
-- jdeps là công cụ phân tích phụ thuộc của JDK.
-- --module-path mods chỉ định nơi chứa các module ứng dụng và thư viện cần phân tích.
-- --check yêu cầu phân tích module được nêu tên.
-- com.example.app là tên module trong module descriptor, không nhất thiết trùng tên file JAR.
+- `jdeps` is the JDK dependency analysis tool.
+- `--module-path mods` specifies where to locate the application and library modules to analyze.
+- `--check` requests analysis of the named module(s).
+- `com.example.app` is the module name in the module descriptor, which does not necessarily match the JAR filename.
 
-Có thể kiểm tra nhiều module trong một lần bằng danh sách tên module phân tách bởi dấu phẩy:
+You can check multiple modules in one run using a comma-separated list of module names:
 
 ~~~bash
 jdeps --module-path mods --check com.example.app,com.example.api
 ~~~
 
-Khi cần đọc kết quả rõ ràng, nên chạy từng module riêng để dễ đối chiếu descriptor của module nào với đề xuất tương ứng.
+When clear output is needed, run one module at a time so it is easy to compare each module's descriptor against its corresponding suggestion.
 
-### 1.1. Các phần quan trọng trong output
+### 1.1. Important Output Sections
 
-Tùy phiên bản JDK và module được kiểm tra, output có thể có các phần:
+Depending on the JDK version and the checked module, the output may include these sections:
 
-| Phần output | Ý nghĩa |
+| Output section | Meaning |
 |---|---|
-| Module descriptor | Các directive hiện có trong module descriptor đã biên dịch |
-| Suggested module descriptor | Descriptor được đề xuất dựa trên phân tích dependency |
-| Transitive reduced graph | Đồ thị module sau khi loại bỏ các cạnh đọc được suy ra gián tiếp |
-| Unused qualified exports | Các qualified exports mà module nhận quyền không sử dụng package được export |
+| Module descriptor | Directives currently present in the compiled module descriptor |
+| Suggested module descriptor | Descriptor proposed based on dependency analysis |
+| Transitive reduced graph | Module graph after removing readability edges inferred indirectly |
+| Unused qualified exports | Qualified exports where the target module does not use the exported package |
 
-Ví dụ phần descriptor:
+Example descriptor section:
 
 ~~~text
 [Module descriptor]
@@ -56,9 +56,9 @@ Ví dụ phần descriptor:
   requires java.sql (@24.0.2);
 ~~~
 
-Đây là các requires hiện tại mà jdeps đọc được từ module đã biên dịch.
+These are the current `requires` that `jdeps` read from the compiled module.
 
-Phần đề xuất:
+Suggested section:
 
 ~~~text
 [Suggested module descriptor for com.example.client]
@@ -66,23 +66,23 @@ Phần đề xuất:
   requires mandated java.base;
 ~~~
 
-Nếu java.sql xuất hiện trong Module descriptor nhưng không xuất hiện trong Suggested module descriptor, jdeps không tìm thấy phụ thuộc bytecode cần thiết tới java.sql trong phạm vi phân tích module đó. Đây là dấu hiệu để xem xét loại bỏ requires java.sql.
+If `java.sql` appears in `Module descriptor` but not in `Suggested module descriptor`, `jdeps` found no required bytecode dependency on `java.sql` within the analysis scope of that module. This is a signal to review removing `requires java.sql`.
 
-Dòng mandated java.base là phụ thuộc nền tảng được module system quy định ngầm định. Không nên hiểu nó như một requires thừa do người viết dự án thêm vào.
+The `mandated java.base` line is the foundational dependency mandated implicitly by the module system. Do not treat it as a redundant `requires` added by the project author.
 
-### 1.2. Transitive reduced graph là gì?
+### 1.2. What Is the Transitive Reduced Graph?
 
-Module có thể đọc một module gián tiếp thông qua requires transitive. Ví dụ, nếu A đọc B và B khai báo requires transitive C, thì A cũng có thể đọc C theo đồ thị module.
+A module can read another module indirectly through `requires transitive`. For example, if A reads B and B declares `requires transitive C`, then A can also read C through the module graph.
 
-Transitive reduced graph trình bày đồ thị sau khi loại bỏ những cạnh đọc đã được suy ra từ các cạnh transitive khác. Phần này giúp nhìn các quan hệ phụ thuộc cần thiết trong cấu hình module mà không lặp lại mọi cạnh đọc được ngầm định.
+The `Transitive reduced graph` presents the graph after removing readability edges already implied by other transitive edges. This section helps reveal the required dependency relationships in the module configuration without repeating every implicitly readable edge.
 
-Không nên nhầm đồ thị rút gọn với danh sách toàn bộ JAR hoặc thư viện được đóng gói trong ứng dụng. Đây là đồ thị quan hệ đọc giữa module.
+Do not confuse the reduced graph with the list of all JARs or libraries packaged in the application. It is a graph of module readability relationships.
 
-## 2. Kiểm tra requires không còn cần thiết
+## 2. Checking Unneeded requires Directives
 
-Một module có thể từng sử dụng một thư viện rồi sau đó mã nguồn thay đổi. Directive requires vẫn còn trong module-info.java dù bytecode hiện tại không còn tham chiếu tới module đó.
+A module may have used a library previously and then had its source code changed. The `requires` directive can still remain in `module-info.java` even though current bytecode no longer references that module.
 
-Ví dụ module client khai báo:
+For example, the client module declares:
 
 ~~~java
 module com.example.client {
@@ -91,17 +91,17 @@ module com.example.client {
 }
 ~~~
 
-Giả sử các lớp của com.example.client chỉ gọi API trong com.example.api và không sử dụng lớp nào của java.sql. jdeps có thể đề xuất descriptor không còn requires java.sql.
+Suppose the classes of `com.example.client` only call APIs in `com.example.api` and use no classes from `java.sql`. `jdeps` may suggest a descriptor without `requires java.sql`.
 
-### 2.1. Cách đọc phần Suggested module descriptor
+### 2.1. Reading the Suggested Module Descriptor Section
 
-Khi chạy:
+When running:
 
 ~~~bash
 jdeps --module-path out --check com.example.client
 ~~~
 
-Đối chiếu hai phần:
+Compare the two sections:
 
 ~~~text
 [Module descriptor]
@@ -114,33 +114,33 @@ jdeps --module-path out --check com.example.client
   requires mandated java.base;
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- com.example.api vẫn có trong đề xuất vì bytecode client sử dụng API từ module đó.
-- java.sql có trong descriptor hiện tại nhưng không có trong đề xuất.
-- java.base là module nền tảng cơ bản và được đánh dấu mandated.
+- `com.example.api` remains in the suggestion because client bytecode uses APIs from that module.
+- `java.sql` is in the current descriptor but absent from the suggestion.
+- `java.base` is the foundational platform module and is marked `mandated`.
 
-Đề xuất cho thấy requires java.sql có thể đang dư thừa đối với bytecode được phân tích.
+The suggestion indicates that `requires java.sql` may be redundant with respect to the analyzed bytecode.
 
-### 2.2. Không xóa requires chỉ dựa trên một dòng output
+### 2.2. Do Not Remove requires Based on a Single Output Line
 
-jdeps phân tích phụ thuộc tĩnh mà nó có thể quan sát từ class đã biên dịch và module descriptor. Nó không thể suy ra mọi nhu cầu runtime do cấu hình bên ngoài quyết định.
+`jdeps` analyzes static dependencies observable from compiled classes and module descriptors. It cannot infer every runtime need determined by external configuration.
 
-Trước khi xóa một requires, cần kiểm tra:
+Before removing a `requires`, check:
 
-- Ứng dụng có nạp class bằng tên chuỗi qua reflection hay không.
-- Framework có đọc cấu hình để nạp implementation hoặc driver hay không.
-- Service provider có được phát hiện qua uses/provides hay cấu hình service hay không.
-- Module có cung cấp API public dùng kiểu thuộc module dependency hay không.
-- Có profile, plugin hoặc đường chạy khác không được đưa vào lần phân tích hay không.
+- Whether the application loads classes by string name via reflection.
+- Whether a framework reads configuration to load implementations or drivers.
+- Whether service providers are discovered via `uses`/`provides` or service configuration.
+- Whether the module exposes public APIs using types from the dependent module.
+- Whether other profiles, plugins, or execution paths were excluded from the analysis run.
 
-Một dependency không xuất hiện trong bytecode trực tiếp vẫn có thể được sử dụng theo cách động. Hãy xem Suggested module descriptor là gợi ý để review, sau đó chạy kiểm thử trên các cấu hình runtime thực tế.
+A dependency absent from direct bytecode can still be used dynamically. Treat `Suggested module descriptor` as a prompt for review, then run tests across realistic runtime configurations.
 
-## 3. Phát hiện qualified exports không được sử dụng
+## 3. Detecting Unused Qualified Exports
 
-Qualified export giới hạn package được công bố cho một hoặc nhiều module cụ thể.
+A qualified export restricts an exported package to one or more specific modules.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.api {
@@ -150,53 +150,53 @@ module com.example.api {
 }
 ~~~
 
-Trong ví dụ này, cả com.example.client và com.example.legacy.client đều được phép truy cập package com.example.api.
+In this example, both `com.example.client` and `com.example.legacy.client` are permitted to access package `com.example.api`.
 
-Nếu com.example.legacy.client không sử dụng package đó, qualified export tới module này có thể đã lỗi thời. Khi kiểm tra module API:
+If `com.example.legacy.client` does not use that package, the qualified export to that module may be obsolete. When checking the API module:
 
 ~~~bash
 jdeps --module-path out --check com.example.api
 ~~~
 
-jdeps có thể hiển thị:
+`jdeps` may display:
 
 ~~~text
 [Unused qualified exports in com.example.api]
   exports com.example.api to com.example.legacy.client
 ~~~
 
-Điều này cho biết qualified export tới com.example.legacy.client không được sử dụng trong phạm vi các module mà jdeps phân tích.
+This indicates that the qualified export to `com.example.legacy.client` is not used within the scope of modules analyzed by `jdeps`.
 
-### 3.1. Vì sao cần kiểm tra module API?
+### 3.1. Why Must You Check the API Module?
 
-Để tìm requires dư thừa, thường kiểm tra module consumer vì cần biết consumer thực sự dùng module nào.
+To find redundant `requires`, you typically check consumer modules because you need to know which modules a consumer actually uses.
 
-Để tìm unused qualified exports, kiểm tra module sở hữu package được export. jdeps cần biết descriptor của module nguồn và các module nhận quyền có mặt trong module path.
+To find unused qualified exports, check the module that owns the exported package. `jdeps` needs the source module's descriptor and the grantee modules present on the module path.
 
-Không nên chỉ chạy --check trên ứng dụng chính rồi kết luận tất cả qualified exports của thư viện đều đã được kiểm tra. Hãy kiểm tra cả module cung cấp API khi mục tiêu là rà soát exports.
+Do not run `--check` only on the main application and conclude that all qualified exports of libraries have been checked. Check API-providing modules as well when your goal is to audit exports.
 
-### 3.2. Qualified export không dùng không đồng nghĩa có thể xóa ngay
+### 3.2. Unused Qualified Export Does Not Mean Immediate Removal
 
-Trước khi xóa một qualified export:
+Before removing a qualified export:
 
-- Xác nhận module đích có còn được hỗ trợ trong các bản phát hành khác hay không.
-- Kiểm tra các plugin hoặc ứng dụng bên ngoài không có mặt trong module path hiện tại.
-- Xác nhận module đích không còn dùng package thông qua một cấu hình hoặc phiên bản triển khai khác.
-- Đánh giá ảnh hưởng tương thích nếu package từng là hợp đồng được công bố cho module đó.
+- Confirm whether the target module is still supported in other releases.
+- Check external plugins or applications not present on the current module path.
+- Confirm that the target module does not still use the package via another deployment configuration or version.
+- Evaluate compatibility impact if the package was a published contract for that module.
 
-jdeps chỉ biết những module và bytecode trong phạm vi phân tích. Nó không biết mọi module có thể được triển khai trong tương lai.
+`jdeps` knows only the modules and bytecode within the analysis scope. It does not know every module that may be deployed in the future.
 
-Ngoài ra, --check tập trung nhận diện unused qualified exports. Không có cảnh báo không có nghĩa mọi unqualified exports đều đang được dùng; export không giới hạn người nhận không thể được đánh giá đầy đủ chỉ từ một tập module hiện có.
+Additionally, `--check` focuses on identifying unused qualified exports. The absence of warnings does not mean all unqualified exports are in use; unrestricted exports cannot be fully evaluated from a single existing module set alone.
 
-## 4. Ví dụ hoàn chỉnh: tìm requires thừa và qualified export không dùng
+## 4. Complete Example: Finding Redundant requires and Unused Qualified Exports
 
-Ví dụ gồm ba module:
+The example uses three modules:
 
-- com.example.api cung cấp package API và export package đó cho hai client.
-- com.example.client sử dụng API nhưng khai báo thêm requires java.sql không cần thiết.
-- com.example.legacy.client đọc module API nhưng không sử dụng package được export.
+- `com.example.api` provides an API package and exports it to two clients.
+- `com.example.client` uses the API but declares an unnecessary `requires java.sql`.
+- `com.example.legacy.client` reads the API module but does not use the exported package.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -214,9 +214,9 @@ src/
         └── LegacyMain.java
 ~~~
 
-### 4.1. Module API
+### 4.1. API Module
 
-File src/com.example.api/module-info.java:
+File `src/com.example.api/module-info.java`:
 
 ~~~java
 module com.example.api {
@@ -226,7 +226,7 @@ module com.example.api {
 }
 ~~~
 
-File src/com.example.api/com/example/api/Formatter.java:
+File `src/com.example.api/com/example/api/Formatter.java`:
 
 ~~~java
 package com.example.api;
@@ -241,11 +241,11 @@ public final class Formatter {
 }
 ~~~
 
-Module API công bố package com.example.api cho hai module client.
+The API module exports package `com.example.api` to two client modules.
 
-### 4.2. Module client có dependency thừa
+### 4.2. Client Module with Redundant Dependency
 
-File src/com.example.client/module-info.java:
+File `src/com.example.client/module-info.java`:
 
 ~~~java
 module com.example.client {
@@ -254,7 +254,7 @@ module com.example.client {
 }
 ~~~
 
-File src/com.example.client/com/example/client/Main.java:
+File `src/com.example.client/com/example/client/Main.java`:
 
 ~~~java
 package com.example.client;
@@ -268,11 +268,11 @@ public class Main {
 }
 ~~~
 
-Main chỉ sử dụng Formatter. Không có class nào từ java.sql được tham chiếu trong bytecode của module này.
+`Main` only uses `Formatter`. No classes from `java.sql` are referenced in this module's bytecode.
 
-### 4.3. Module legacy client không sử dụng package được export
+### 4.3. Legacy Client Module Not Using the Exported Package
 
-File src/com.example.legacy.client/module-info.java:
+File `src/com.example.legacy.client/module-info.java`:
 
 ~~~java
 module com.example.legacy.client {
@@ -280,7 +280,7 @@ module com.example.legacy.client {
 }
 ~~~
 
-File src/com.example.legacy.client/com/example/legacy/LegacyMain.java:
+File `src/com.example.legacy.client/com/example/legacy/LegacyMain.java`:
 
 ~~~java
 package com.example.legacy;
@@ -292,45 +292,45 @@ public class LegacyMain {
 }
 ~~~
 
-Module này đọc com.example.api nhưng không import hoặc gọi kiểu nào trong package com.example.api. Vì vậy, qualified export tới module này là ứng viên để loại bỏ sau khi xác nhận phạm vi triển khai.
+This module reads `com.example.api` but neither imports nor calls any type in package `com.example.api`. Therefore, the qualified export to this module is a candidate for removal after confirming deployment scope.
 
-### 4.4. Biên dịch cả ba module
+### 4.4. Compiling All Three Modules
 
-Từ thư mục chứa src, tạo thư mục đầu ra:
+From the directory containing `src`, create the output directory:
 
 ~~~bash
 mkdir -p out
 javac -d out --module-source-path src -m com.example.api,com.example.client,com.example.legacy.client
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
 javac -d out --module-source-path src -m com.example.api,com.example.client,com.example.legacy.client
 ~~~
 
-Chạy client để xác nhận chương trình hoạt động:
+Run the client to verify the program works:
 
 ~~~bash
 java --module-path out -m com.example.client/com.example.client.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 MODULE CHECK
 ~~~
 
-### 4.5. Kiểm tra descriptor của consumer
+### 4.5. Checking the Consumer Descriptor
 
-Chạy:
+Run:
 
 ~~~bash
 jdeps --module-path out --check com.example.client
 ~~~
 
-Output minh họa trên JDK 24:
+Illustrative output on JDK 24:
 
 ~~~text
 com.example.client
@@ -346,24 +346,24 @@ com.example.client
     requires mandated java.base;
 ~~~
 
-Cách đọc:
+How to read it:
 
-- Module descriptor có requires java.sql.
-- Suggested module descriptor không còn requires java.sql.
-- com.example.api vẫn được giữ lại vì client dùng Formatter.
-- java.base là phụ thuộc nền tảng mandated.
+- `Module descriptor` contains `requires java.sql`.
+- `Suggested module descriptor` no longer contains `requires java.sql`.
+- `com.example.api` is retained because the client uses `Formatter`.
+- `java.base` is the `mandated` platform dependency.
 
-Trong ví dụ này, java.sql là dependency dư đối với bytecode của com.example.client. Sau khi review các đường chạy động và cấu hình runtime, có thể sửa module-info.java để bỏ requires java.sql.
+In this example, `java.sql` is a redundant dependency for `com.example.client`'s bytecode. After reviewing dynamic execution paths and runtime configuration, you can edit `module-info.java` to remove `requires java.sql`.
 
-### 4.6. Kiểm tra descriptor của module API
+### 4.6. Checking the API Module Descriptor
 
-Chạy:
+Run:
 
 ~~~bash
 jdeps --module-path out --check com.example.api
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~text
 com.example.api
@@ -377,13 +377,13 @@ com.example.api
     exports com.example.api to com.example.legacy.client
 ~~~
 
-Module com.example.client sử dụng package API nên qualified export tới module này vẫn cần thiết. Module com.example.legacy.client không dùng package nên jdeps liệt kê qualified export tương ứng là unused.
+Module `com.example.client` uses the API package, so the qualified export to it remains necessary. Module `com.example.legacy.client` does not use the package, so `jdeps` lists the corresponding qualified export as unused.
 
-Đường dẫn module và phần version annotation trong output thay đổi theo vị trí dự án và JDK đang chạy. Các phần tiêu đề và directive quan trọng là căn cứ để đối chiếu.
+Module paths and version annotations in the output vary by project location and running JDK. The section headers and directives are the key basis for comparison.
 
-## 5. Cập nhật descriptor sau khi review
+## 5. Updating Descriptors After Review
 
-Nếu xác nhận java.sql không cần cho runtime hoặc API công khai, sửa module-info.java của client:
+If you confirm `java.sql` is not needed for runtime or public API, update the client's `module-info.java`:
 
 ~~~java
 module com.example.client {
@@ -391,7 +391,7 @@ module com.example.client {
 }
 ~~~
 
-Nếu xác nhận legacy client không còn là module nhận quyền được hỗ trợ, sửa descriptor API:
+If you confirm the legacy client is no longer a supported grantee module, update the API descriptor:
 
 ~~~java
 module com.example.api {
@@ -399,79 +399,79 @@ module com.example.api {
 }
 ~~~
 
-Sau khi chỉnh sửa:
+After editing:
 
-1. Biên dịch lại toàn bộ module liên quan.
-2. Chạy lại ứng dụng và các kiểm thử tích hợp.
-3. Chạy jdeps --check trên consumer và module API.
-4. Xác nhận suggested descriptor không còn chỉ ra dependency cần xem xét.
-5. Xác nhận qualified exports không còn target thừa trong phạm vi module được hỗ trợ.
+1. Recompile all related modules.
+2. Re-run the application and integration tests.
+3. Run `jdeps --check` on both the consumer and the API module.
+4. Confirm the suggested descriptor no longer flags dependencies needing review.
+5. Confirm qualified exports have no redundant targets within the supported module scope.
 
-jdeps không tự thực hiện các thay đổi trên. Người phát triển phải quyết định và chỉnh module-info.java, sau đó biên dịch lại để tạo descriptor mới.
+`jdeps` does not perform these changes automatically. Developers must decide and edit `module-info.java`, then recompile to produce the updated descriptor.
 
-## 6. Giới hạn của jdeps --check
+## 6. Limitations of jdeps --check
 
-### 6.1. Phân tích tĩnh không thấy mọi dependency động
+### 6.1. Static Analysis Does Not See Every Dynamic Dependency
 
-jdeps phân tích bytecode và module metadata. Một số dependency được tạo ra lúc chạy có thể không xuất hiện dưới dạng tham chiếu class thông thường:
+`jdeps` analyzes bytecode and module metadata. Some dependencies created at runtime may not appear as ordinary class references:
 
-- Class được nạp bằng Class.forName với tên lấy từ file cấu hình.
-- Plugin được phát hiện từ thư mục hoặc metadata bên ngoài.
-- Driver, implementation hoặc adapter được chọn bằng cấu hình.
-- Reflection truy cập lớp hoặc thành viên theo tên.
-- Resource và service được tìm qua cơ chế runtime.
+- Classes loaded via `Class.forName` with names read from configuration files.
+- Plugins discovered from directories or external metadata.
+- Drivers, implementations, or adapters selected via configuration.
+- Reflection accessing classes or members by name.
+- Resources and services looked up via runtime mechanisms.
 
-Trước khi xóa requires, kiểm tra các đường chạy này. Nếu dependency chỉ phục vụ một profile hoặc plugin tùy chọn, cần ghi rõ phạm vi của cấu hình đó.
+Before removing a `requires`, check these execution paths. If a dependency only serves an optional profile or plugin, clearly document that configuration's scope.
 
-### 6.2. Phạm vi module path ảnh hưởng kết quả
+### 6.2. Module Path Scope Affects Results
 
-Nếu module cần phân tích hoặc module phụ thuộc không có trên module path, jdeps không thể xây dựng đầy đủ đồ thị tương ứng. Hãy đưa các module ứng dụng và thư viện cần thiết vào module path.
+If the module being analyzed or a dependent module is missing from the module path, `jdeps` cannot build the full graph. Include the necessary application and library modules on the module path.
 
-Module hệ thống được lấy từ JDK đang chạy, trừ khi cấu hình hệ thống thay thế được chỉ định. Khi phân tích ứng dụng nhắm tới runtime khác, hãy dùng đúng JDK hoặc system module path phù hợp.
+System modules come from the running JDK unless an alternative system module configuration is specified. When analyzing an application targeting a different runtime, use the matching JDK or appropriate system module path.
 
-### 6.3. Không nhầm --check với các tùy chọn jdeps khác
+### 6.3. Do Not Confuse --check with Other jdeps Options
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| --check module | In descriptor, dependency được phân tích, đồ thị rút gọn và unused qualified exports |
-| --list-deps | Liệt kê các module phụ thuộc được phân tích |
-| --list-reduced-deps | Liệt kê dependency sau khi bỏ các cạnh đọc được suy ra |
-| --print-module-deps | In danh sách tên module phân tách bằng dấu phẩy, hữu ích khi chuẩn bị jlink |
-| --missing-deps | Tìm dependency bị thiếu |
-| --generate-module-info dir | Sinh module-info.java ban đầu cho JAR chưa modular hóa |
+| `--check module` | Prints the descriptor, analyzed dependencies, reduced graph, and unused qualified exports |
+| `--list-deps` | Lists analyzed module dependencies |
+| `--list-reduced-deps` | Lists dependencies after removing implied readability edges |
+| `--print-module-deps` | Prints a comma-separated list of module names, useful when preparing `jlink` |
+| `--missing-deps` | Finds missing dependencies |
+| `--generate-module-info dir` | Generates an initial `module-info.java` for unmodularized JARs |
 
-Nếu mục tiêu là review descriptor hiện có và phát hiện qualified export không dùng, dùng --check. Nếu mục tiêu là xem danh sách module cần cho một custom runtime image, --print-module-deps phù hợp hơn.
+If the goal is to audit existing descriptors and find unused qualified exports, use `--check`. If the goal is to get the module list required for a custom runtime image, `--print-module-deps` is more suitable.
 
-## 7. Quy trình review dependency đề xuất
+## 7. Workflow for Reviewing Suggested Dependencies
 
-1. Xác định đúng module và phiên bản artifact cần kiểm tra.
-2. Đảm bảo các module liên quan có mặt trên module path.
-3. Chạy jdeps --check cho từng consumer để xem descriptor hiện tại và suggested descriptor.
-4. So sánh requires giữa hai phần để xác định dependency cần review.
-5. Chạy jdeps --check trên module cung cấp API để xem unused qualified exports.
-6. Kiểm tra các dependency được dùng qua reflection, service, cấu hình, plugin hoặc resource.
-7. Xác nhận các requires transitive, requires static và service directive vẫn đúng với hợp đồng module.
-8. Chỉnh module-info.java sau khi có quyết định kỹ thuật.
-9. Biên dịch lại và chạy kiểm thử trên runtime mục tiêu.
-10. Chạy lại --check để xác nhận descriptor sau chỉnh sửa.
+1. Identify the exact module and artifact version to inspect.
+2. Ensure related modules are present on the module path.
+3. Run `jdeps --check` for each consumer to view the current descriptor and suggested descriptor.
+4. Compare `requires` between the two sections to identify dependencies for review.
+5. Run `jdeps --check` on API-providing modules to check for unused qualified exports.
+6. Check dependencies used via reflection, services, configuration, plugins, or resources.
+7. Confirm that `requires transitive`, `requires static`, and service directives still match the module contract.
+8. Edit `module-info.java` once the engineering decision is made.
+9. Recompile and run tests on the target runtime.
+10. Re-run `--check` to verify the descriptor after editing.
 
 ## 8. Checklist
 
-- [ ] Đã dùng jdeps từ JDK phù hợp với runtime mục tiêu.
-- [ ] Module cần kiểm tra có trên module path.
-- [ ] Đã đọc phần Module descriptor.
-- [ ] Đã đối chiếu phần Suggested module descriptor.
-- [ ] Đã review requires có trong descriptor nhưng không còn trong đề xuất.
-- [ ] Đã hiểu requires mandated java.base.
-- [ ] Đã đọc Transitive reduced graph khi cần kiểm tra quan hệ đọc.
-- [ ] Đã chạy --check trên module API để kiểm tra unused qualified exports.
-- [ ] Đã xem xét dependency động qua reflection, service, plugin và cấu hình.
-- [ ] Không xóa dependency chỉ dựa vào một kết quả phân tích tĩnh.
-- [ ] Đã biên dịch lại và chạy kiểm thử sau khi chỉnh descriptor.
+- [ ] Used `jdeps` from a JDK matching the target runtime.
+- [ ] The module under inspection is on the module path.
+- [ ] Read the `Module descriptor` section.
+- [ ] Compared against the `Suggested module descriptor` section.
+- [ ] Reviewed `requires` present in the descriptor but absent from the suggestion.
+- [ ] Accounted for `requires mandated java.base`.
+- [ ] Read `Transitive reduced graph` when checking readability relationships.
+- [ ] Ran `--check` on API modules to check for unused qualified exports.
+- [ ] Considered dynamic dependencies via reflection, services, plugins, and configuration.
+- [ ] Did not remove dependencies based on a single static analysis result alone.
+- [ ] Recompiled and ran tests after editing descriptors.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [Java SE 26 — jdeps command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): cú pháp --check, module path, dependency graph và các tùy chọn phân tích.
-- [Java Language Specification, Java SE 26 — Module Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): requires, exports, qualified exports và module descriptor.
-- [Java Platform Module System — Module Resolution](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.7.5): cách module system phân giải module và quan hệ đọc.
-- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): hướng dẫn thực hành JPMS và thiết kế module.
+- [Java SE 26 — jdeps command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): `--check` syntax, module path, dependency graph, and analysis options.
+- [Java Language Specification, Java SE 26 — Module Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): `requires`, `exports`, qualified exports, and module descriptors.
+- [Java Platform Module System — Module Resolution](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.7.5): how the module system resolves modules and readability relationships.
+- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): practical guide to JPMS and module design.

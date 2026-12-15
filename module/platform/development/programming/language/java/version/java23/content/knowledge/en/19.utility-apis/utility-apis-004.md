@@ -1,52 +1,52 @@
-# Xử lý trường hợp không có console và bảo vệ dữ liệu nhập nhạy cảm
+# Handling Missing Console and Protecting Sensitive Input
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `System.console()` có thể trả về `null` trong IDE, service, container hoặc môi trường redirect input/output.
-- Xử lý rõ ràng trường hợp không có console và trường hợp người dùng kết thúc input.
-- Dùng `Console.readPassword()` để nhập mật khẩu mà không hiển thị ký tự trên terminal.
-- Xử lý kết quả `char[]`, xóa nội dung sau khi dùng và giảm việc tạo bản sao `String` không thể xóa.
-- Thiết kế fallback phù hợp cho ứng dụng tương tác, service và tác vụ tự động.
-- Tránh ghi secret vào log, command line, exception, system property hoặc thông tin chẩn đoán.
+- Explain why `System.console()` can return `null` in IDEs, services, containers, or environments with redirected input/output.
+- Explicitly handle missing console cases and end-of-input conditions.
+- Use `Console.readPassword()` to read passwords without displaying characters on the terminal.
+- Handle `char[]` results, clear their contents after use, and minimize creating non-erasable `String` copies.
+- Design appropriate fallbacks for interactive applications, services, and automated jobs.
+- Avoid leaking secrets into logs, command lines, exceptions, system properties, or diagnostic information.
 
-## `System.console()` không phải lúc nào cũng có
+## `System.console()` Is Not Always Available
 
-`java.io.Console` cung cấp API đọc và ghi với thiết bị console gắn với JVM. Lấy đối tượng này bằng:
+`java.io.Console` provides an API for reading from and writing to the console device attached to the JVM. Obtain this object via:
 
 ```java
 Console console = System.console();
 ```
 
-`System.console()` trả về đối tượng `Console` nếu JVM có console; nếu không, phương thức trả về `null`. Đây là hành vi được thiết kế có chủ đích, không phải lỗi khởi tạo JVM.
+`System.console()` returns a `Console` object if the JVM has a console; otherwise, it returns `null`. This is intentional design behavior, not a JVM startup failure.
 
-Theo Javadoc Java SE 27, console thường tồn tại khi chương trình được khởi chạy từ command line tương tác và cả standard input lẫn standard output không bị redirect. Console có thể không tồn tại khi:
+According to the Java SE 27 Javadoc, a console typically exists when a program is launched from an interactive command line and neither standard input nor standard output is redirected. A console may not exist when:
 
-- JVM được chạy từ IDE mà IDE cấp stdin/stdout qua pipe hoặc stream riêng.
-- Ứng dụng chạy như service hoặc background job.
-- Chạy trong container, CI runner hoặc scheduler mà không có terminal tương tác.
-- Standard input hoặc standard output được redirect tới file hoặc pipe.
-- Trên Windows, chương trình được khởi chạy bằng `javaw`, vốn không gắn cửa sổ console.
+- The JVM is launched from an IDE that provides stdin/stdout via pipes or custom streams.
+- The application runs as a service or background job.
+- Running inside a container, CI runner, or scheduler without an interactive terminal.
+- Standard input or standard output is redirected to a file or pipe.
+- On Windows, the program is launched with `javaw`, which does not attach a console window.
 
-Không thể suy ra console có tồn tại chỉ từ việc `System.in` và `System.out` không phải `null`. Hai stream chuẩn vẫn có thể được nối với pipe hoặc file trong khi `System.console()` trả về `null`.
+You cannot infer that a console exists merely because `System.in` and `System.out` are non-null. Both standard streams can still be connected to pipes or files while `System.console()` returns `null`.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng cần nhập dữ liệu] --> B[System.console()]
-    B --> C{Console có tồn tại?}
-    C -->|Có| D[Console.readLine / readPassword]
-    C -->|Không| E{Dữ liệu có nhạy cảm?}
-    E -->|Không| F[Input stream hoặc nguồn input được cấu hình]
-    E -->|Có| G[SecretProvider được cấu hình]
-    G --> H{Có provider?}
-    H -->|Có| I[Đọc secret từ nguồn tin cậy]
-    H -->|Không| J[Fail closed với thông báo rõ ràng]
+    A[Application needs input] --> B[System.console()]
+    B --> C{Console exists?}
+    C -->|Yes| D[Console.readLine / readPassword]
+    C -->|No| E{Is data sensitive?}
+    E -->|No| F[Input stream or configured input source]
+    E -->|Yes| G[Configured SecretProvider]
+    G --> H{Provider available?}
+    H -->|Yes| I[Read secret from trusted source]
+    H -->|No| J[Fail closed with clear message]
 ```
 
-## Xử lý `null` trước khi gọi Console
+## Checking for `null` Before Using `Console`
 
-Không gọi `readLine()` hoặc `readPassword()` trực tiếp trên kết quả `System.console()` mà chưa kiểm tra `null`.
+Never call `readLine()` or `readPassword()` directly on the result of `System.console()` without checking for `null`.
 
 ```java
 import java.io.Console;
@@ -55,43 +55,43 @@ static String readUserName() {
     Console console = System.console();
     if (console == null) {
         throw new IllegalStateException(
-            "Không có console; hãy cung cấp user name qua input đã cấu hình"
+            "No console available; provide user name via configured input"
         );
     }
 
     String userName = console.readLine("User name: ");
     if (userName == null) {
-        throw new IllegalStateException("Input đã kết thúc trước khi nhận user name");
+        throw new IllegalStateException("Input ended before receiving user name");
     }
     return userName;
 }
 ```
 
-`readLine()` trả về `String` khi đọc được một dòng và trả `null` khi gặp end-of-stream (EOF). EOF có thể xảy ra khi người dùng nhấn Ctrl+D trên Unix hoặc Ctrl+Z trên Windows. Vì vậy, cần phân biệt ba trường hợp:
+`readLine()` returns a `String` when a line is read and returns `null` when end-of-stream (EOF) is reached. EOF can occur when the user presses Ctrl+D on Unix or Ctrl+Z on Windows. Therefore, distinguish three cases:
 
-| Trường hợp | Ý nghĩa | Cách xử lý |
+| Case | Meaning | How to Handle |
 |---|---|---|
-| `System.console() == null` | JVM không có console gắn với nó. | Chọn nguồn input khác đã được cấu hình hoặc báo lỗi. |
-| `readLine()` trả `null` | Console input đã kết thúc. | Dừng thao tác hoặc xử lý EOF theo hợp đồng ứng dụng. |
-| `readLine()` trả chuỗi rỗng | Người dùng gửi một dòng rỗng. | Kiểm tra theo quy tắc nghiệp vụ; không coi là EOF. |
+| `System.console() == null` | The JVM has no console attached. | Choose another configured input source or report an error. |
+| `readLine()` returns `null` | Console input has ended. | Stop the operation or handle EOF per application contract. |
+| `readLine()` returns an empty string | The user submitted an empty line. | Validate according to business rules; do not treat as EOF. |
 
-Trong JDK 27, `Console.isTerminal()` trả về `true` khi một đối tượng `Console` tồn tại, vì `System.console()` chỉ cung cấp Console khi stdin và stdout không bị redirect. Kiểm tra `console != null` là bước cần thiết; không gọi `isTerminal()` để thay thế việc kiểm tra null.
+In JDK 27, `Console.isTerminal()` returns `true` when a `Console` object exists, because `System.console()` only provides a `Console` when stdin and stdout are not redirected. Checking `console != null` is required; do not call `isTerminal()` as a substitute for a null check.
 
-Các thao tác đọc/ghi của `Console` được đồng bộ hóa. Trong ứng dụng đa luồng, lời gọi `readLine()`, `readPassword()`, `printf()` hoặc thao tác qua reader/writer có thể block các thao tác Console khác. Nên gom prompt tương tác tại một luồng điều phối thay vì để nhiều request đồng thời cùng hỏi dữ liệu.
+`Console` read/write operations are synchronized. In multithreaded applications, calls to `readLine()`, `readPassword()`, `printf()`, or operations via reader/writer can block other `Console` operations. Centralize interactive prompts in one coordinating thread rather than letting multiple concurrent requests prompt simultaneously.
 
-## Dùng `readPassword()` để không echo mật khẩu
+## Using `readPassword()` to Avoid Echoing Passwords
 
-Không dùng `readLine()` để hỏi mật khẩu. `readLine()` trả về `String` và ký tự nhập có thể được hiển thị trên terminal. API dành cho mật khẩu là `Console.readPassword()`:
+Do not use `readLine()` to ask for a password. `readLine()` returns a `String` and typed characters may be displayed on the terminal. The API for passwords is `Console.readPassword()`:
 
 ```java
 char[] password = console.readPassword("Password: ");
 ```
 
-Phương thức này đọc mật khẩu hoặc passphrase với echo bị tắt. Kết quả là `char[]`, không phải `String`, để ứng dụng có thể ghi đè nội dung mảng sau khi sử dụng. Các overload có format cho phép hiển thị prompt; JDK 23 bổ sung overload nhận `Locale`.
+This method reads a password or passphrase with echoing disabled. The result is `char[]`, not `String`, so the application can overwrite the array contents after use. Formatted overloads allow displaying a prompt; JDK 23 added overloads accepting `Locale`.
 
-`readPassword()` có thể trả `null` khi gặp EOF. Nếu người dùng nhấn Enter mà không nhập ký tự, kết quả là mảng rỗng; đây không phải EOF. Ứng dụng phải kiểm tra riêng hai trường hợp và áp dụng quy tắc mật khẩu rỗng nếu nghiệp vụ không cho phép.
+`readPassword()` can return `null` on EOF. If the user presses Enter without typing any characters, the result is an empty array; this is not EOF. The application must check these two cases separately and enforce empty-password rules if business logic forbids empty passwords.
 
-### Ví dụ nhập và xóa mật khẩu
+### Example: Reading and Clearing a Password
 
 ```java
 import java.io.Console;
@@ -101,18 +101,18 @@ static void authenticateInteractively() {
     Console console = System.console();
     if (console == null) {
         throw new IllegalStateException(
-            "Không có console; không thể nhập mật khẩu tương tác an toàn"
+            "No console available; cannot securely read password interactively"
         );
     }
 
     char[] password = console.readPassword("Password: ");
     if (password == null) {
-        throw new IllegalStateException("Input đã kết thúc trước khi nhận mật khẩu");
+        throw new IllegalStateException("Input ended before receiving password");
     }
 
     try {
         if (password.length == 0) {
-            throw new IllegalArgumentException("Mật khẩu không được để trống");
+            throw new IllegalArgumentException("Password must not be empty");
         }
 
         authenticate(password);
@@ -122,42 +122,42 @@ static void authenticateInteractively() {
 }
 
 static void authenticate(char[] password) {
-    // Chuyển trực tiếp tới API xác thực có hỗ trợ char[].
-    // Không lưu lại hoặc tạo bản sao String của password.
+    // Pass directly to an authentication API that supports char[].
+    // Do not retain or create a String copy of the password.
 }
 ```
 
-Khối `finally` bảo đảm mảng được ghi đè ngay cả khi xác thực ném exception. Hàm `authenticate` trong ví dụ phải xử lý đồng bộ và không giữ lại tham chiếu đến mảng sau khi trả về.
+The `finally` block ensures the array is overwritten even if authentication throws an exception. The `authenticate` method in the example must process synchronously and not retain a reference to the array after returning.
 
-Xóa mảng không bảo đảm mọi bản sao bí mật đã biến mất khỏi bộ nhớ JVM. JVM, thư viện hoặc API native có thể đã tạo bản sao nội bộ; GC cũng không cung cấp cam kết xóa an toàn mật mã. Tuy nhiên, ghi đè mảng mà ứng dụng sở hữu giúp rút ngắn thời gian secret còn nằm trong vùng nhớ có thể kiểm soát.
+Clearing the array does not guarantee that all copies of the secret have vanished from JVM memory. The JVM, libraries, or native APIs may have made internal copies; GC also provides no cryptographic-erasure guarantees. However, overwriting the array owned by the application shortens the time the secret remains in controllable memory.
 
-## Vì sao nên giữ `char[]` thay vì chuyển sang `String`?
+## Why Keep `char[]` Instead of Converting to `String`?
 
-`String` là immutable. Sau khi tạo `String` chứa mật khẩu, ứng dụng không thể ghi đè trực tiếp vùng ký tự của đối tượng đó. Đối tượng chỉ được thu hồi khi GC thấy không còn tham chiếu; thời điểm thu hồi không xác định.
+`String` is immutable. Once a `String` containing a password is created, the application cannot directly overwrite that object's character storage. The object is only reclaimed when GC finds no remaining references; reclamation timing is non-deterministic.
 
-Không nên viết:
+Avoid writing:
 
 ```java
 char[] password = console.readPassword("Password: ");
-String secret = new String(password); // Tạo bản sao String không thể xóa trực tiếp.
+String secret = new String(password); // Creates a String copy that cannot be directly cleared.
 ```
 
-Ưu tiên API nhận `char[]`, `char[]` slice hoặc credential provider có vòng đời rõ ràng. Nếu một thư viện chỉ nhận `String`, việc chuyển đổi sẽ tạo thêm một bản sao khó xóa. Khi không thể thay API đó, hãy giới hạn phạm vi của String, không lưu vào field/cache, không log và tránh giữ tham chiếu lâu hơn thao tác cần thiết. Việc xóa mảng nguồn vẫn hữu ích nhưng không xóa được String đã tạo.
+Prefer APIs that accept `char[]`, a `char[]` slice, or a credential provider with an explicit lifecycle. If a library only accepts `String`, converting creates another copy that is hard to erase. When that API cannot be replaced, restrict the scope of the `String`, do not store it in fields/caches, do not log it, and avoid holding references longer than necessary. Clearing the source array is still worthwhile, though it does not clear the created `String`.
 
-## Không có console: thiết kế fallback theo loại ứng dụng
+## Missing Console: Designing Fallbacks by Application Type
 
-Không có một fallback duy nhất phù hợp cho mọi môi trường. Hãy xác định ứng dụng cần dữ liệu không nhạy cảm hay secret, và liệu nó có được thiết kế để tương tác hay chạy tự động.
+No single fallback fits every environment. Determine whether the application needs non-sensitive data or a secret, and whether it is designed to be interactive or automated.
 
-| Môi trường | Dữ liệu không nhạy cảm | Mật khẩu/token/secret |
+| Environment | Non-sensitive Data | Passwords/Tokens/Secrets |
 |---|---|---|
-| CLI tương tác | Dùng `Console.readLine()`. Nếu không có Console, thông báo cách chạy trong terminal hoặc dùng input pipe được tài liệu hóa. | Dùng `Console.readPassword()`. Nếu không có Console, yêu cầu nguồn secret đã cấu hình hoặc dừng với lỗi rõ ràng. |
-| IDE | Dùng input console của IDE nếu runtime thực sự cung cấp Console; nếu không, dùng tham số cấu hình không nhạy cảm hoặc UI của IDE. | Dùng secret store/dev credential provider; không giả định cửa sổ Run hỗ trợ nhập password ẩn. |
-| Service/server | Đọc cấu hình đã được xác thực hoặc nhận dữ liệu qua giao thức ứng dụng. Không prompt trong request thread. | Dùng secret manager, workload identity, credential provider hoặc secret mount có quyền truy cập hạn chế. |
-| Container/CI/scheduler | Dùng input đã định nghĩa trong pipeline, file cấu hình hoặc giao thức stdin có kiểm soát. | Dùng tích hợp secret của nền tảng hoặc secret provider; không ghi secret vào image hay log build. |
+| Interactive CLI | Use `Console.readLine()`. If no `Console` exists, instruct the user how to run in a terminal or use a documented piped input. | Use `Console.readPassword()`. If no `Console` exists, require a configured secret source or fail with a clear error. |
+| IDE | Use the IDE console input if the runtime actually provides a `Console`; otherwise, use non-sensitive config parameters or IDE UI. | Use a secret store/dev credential provider; do not assume the Run window supports hidden password input. |
+| Service/server | Read validated configuration or receive data via the application protocol. Never prompt on a request thread. | Use a secret manager, workload identity, credential provider, or restricted-permission secret mount. |
+| Container/CI/scheduler | Use pipeline-defined input, config files, or a controlled stdin protocol. | Use platform secret integration or a secret provider; never embed secrets in images or build logs. |
 
-### Fallback cho input không nhạy cảm
+### Fallback for Non-Sensitive Input
 
-Nếu ứng dụng CLI được thiết kế để đọc input từ pipe hoặc file, có thể đọc `System.in` bằng `BufferedReader` hoặc `Scanner`. Đây là input stream, không phải Console; nó có thể không có prompt tương tác và có thể đã được redirect.
+If a CLI application is designed to read input from a pipe or file, it can read `System.in` using `BufferedReader` or `Scanner`. This is an input stream, not a `Console`; it may not have interactive prompts and may have been redirected.
 
 ```java
 import java.io.BufferedReader;
@@ -173,22 +173,22 @@ static String readBatchName() throws IOException {
 
     String value = reader.readLine();
     if (value == null) {
-        throw new IOException("Không có dữ liệu batch trong standard input");
+        throw new IOException("No batch data in standard input");
     }
     return value;
 }
 ```
 
-Ví dụ này chỉ dành cho dữ liệu không nhạy cảm và giả định ứng dụng sở hữu việc đọc `System.in`. Không tạo nhiều reader hoặc scanner độc lập cùng đọc một `System.in`, vì chúng có thể tiêu thụ dữ liệu của nhau. Nếu định dạng input của ứng dụng được cố định là UTF-8, có thể chỉ định `StandardCharsets.UTF_8`; nếu phụ thuộc môi trường, JDK 27 cung cấp `stdin.encoding` để xác định encoding của standard input.
+This example is only for non-sensitive data and assumes the application owns reading `System.in`. Do not create multiple independent readers or scanners reading from the same `System.in`, as they can consume each other's data. If the application's input format is fixed to UTF-8, specify `StandardCharsets.UTF_8`; if environment-dependent, JDK 27 provides `stdin.encoding` to identify standard input's encoding.
 
-### Fallback cho secret: dùng `SecretProvider`
+### Fallback for Secrets: Using `SecretProvider`
 
-Với ứng dụng không có console, nên tách việc lấy secret khỏi logic xác thực. Một interface nhỏ cho phép triển khai bằng secret manager, credential store của hệ điều hành, workload identity hoặc secret mount được nền tảng cấp quyền hạn chế.
+For applications without a console, separate secret retrieval from authentication logic. A small interface enables implementations backed by a secret manager, OS credential store, workload identity, or platform-restricted secret mount.
 
 ```java
 @FunctionalInterface
 interface SecretProvider {
-    // Trả về mảng char[] thuộc quyền sở hữu của caller.
+    // Returns a char[] array owned by the caller.
     char[] load(String secretId) throws Exception;
 }
 
@@ -198,20 +198,20 @@ static char[] obtainPassword(SecretProvider provider) throws Exception {
     if (console != null) {
         char[] password = console.readPassword("Password: ");
         if (password == null) {
-            throw new IllegalStateException("Input đã kết thúc trước khi nhận mật khẩu");
+            throw new IllegalStateException("Input ended before receiving password");
         }
         return password;
     }
 
     if (provider == null) {
         throw new IllegalStateException(
-            "Không có console và chưa cấu hình SecretProvider"
+            "No console available and no SecretProvider configured"
         );
     }
 
     char[] password = provider.load("application-login");
     if (password == null) {
-        throw new IllegalStateException("SecretProvider không trả về secret");
+        throw new IllegalStateException("SecretProvider returned no secret");
     }
     return password;
 }
@@ -226,71 +226,71 @@ static void authenticate(SecretProvider provider) throws Exception {
 }
 ```
 
-Hợp đồng của `SecretProvider` cần nêu rõ caller sở hữu mảng trả về và sẽ xóa nó. Provider phải tự dọn các buffer nội bộ hoặc bản sao do chính nó tạo ra. Nếu provider đọc từ secret manager, nên dùng danh tính workload và quyền tối thiểu thay vì lưu một mật khẩu dài hạn trong cấu hình ứng dụng.
+The `SecretProvider` contract should state that the caller owns the returned array and will clear it. The provider must clean up its own internal buffers or copies it creates. If the provider reads from a secret manager, use workload identity and least-privilege access rather than storing a long-lived password in application configuration.
 
-Không tự động chuyển sang `Scanner(System.in)` để đọc password khi `System.console()` trả `null`. Scanner không tắt echo của terminal; nó cũng trả dữ liệu dạng `String` trong các API đọc chuỗi. Fallback đó có thể làm lộ mật khẩu trên màn hình và tạo thêm bản sao khó xóa.
+Do not automatically fall back to `Scanner(System.in)` to read passwords when `System.console()` returns `null`. `Scanner` does not disable terminal echo; it also returns data as `String` in its string-reading APIs. That fallback can expose passwords on screen and create extra hard-to-erase copies.
 
-## Tránh rò rỉ secret qua log và cấu hình
+## Avoiding Secret Leaks via Logs and Configuration
 
-Không ghi mật khẩu, token, API key, private key hoặc nội dung credential vào:
+Never write passwords, tokens, API keys, private keys, or credential contents to:
 
-- Log ứng dụng, access log, audit log hoặc thông báo exception.
-- Command-line arguments, vì command line có thể xuất hiện trong process listing hoặc công cụ chẩn đoán.
-- System properties, vì chúng có thể bị in trong diagnostic dump hoặc log cấu hình.
-- Nội dung `toString()` của object cấu hình, record hoặc request.
-- Thông báo lỗi gửi tới người dùng, telemetry, tracing span hoặc crash report.
+- Application logs, access logs, audit logs, or exception messages.
+- Command-line arguments, because command lines can appear in process listings or diagnostic tools.
+- System properties, because they can be printed in diagnostic dumps or configuration logs.
+- `toString()` output of configuration objects, records, or requests.
+- Error messages sent to users, telemetry, tracing spans, or crash reports.
 
-Environment variable đôi khi được nền tảng triển khai dùng để inject secret, nhưng giá trị của nó vẫn là `String` khi đọc qua `System.getenv()`, có thể được kế thừa bởi process con và có thể xuất hiện trong công cụ chẩn đoán tùy hệ điều hành. Không coi environment variable là secret store an toàn tuyệt đối; chỉ dùng khi nền tảng có cơ chế bảo vệ phù hợp và không có lựa chọn tích hợp secret tốt hơn.
+Environment variables are sometimes used by deployment platforms to inject secrets, but their values are still `String`s when read via `System.getenv()`, can be inherited by child processes, and may be visible in diagnostic tools depending on the OS. Do not treat environment variables as an unconditionally secure secret store; use them only when the platform provides suitable protections and no better secret integration option exists.
 
-Log thông tin đủ để chẩn đoán mà không chứa secret, ví dụ:
+Log enough information for diagnostics without containing secrets, for example:
 
 ```java
 logger.warn("Authentication failed for accountId={}", accountId);
 ```
 
-Không viết:
+Do not write:
 
 ```java
 logger.warn("Authentication failed with password={}", password);
-logger.debug("Request payload: {}", request); // Nếu request chứa credential.
+logger.debug("Request payload: {}", request); // If request contains credentials.
 ```
 
-Nếu cần correlation, log request ID hoặc account ID đã được phép ghi nhận. Không log giá trị credential, kể cả khi xác thực thất bại hoặc đang bật debug.
+If correlation is needed, log an approved request ID or account ID. Never log credential values, even when authentication fails or debug logging is enabled.
 
-## Quy tắc an toàn khi xử lý secret
+## Safety Rules for Handling Secrets
 
-1. **Chọn đúng API nhập:** dùng `readPassword()` cho mật khẩu tương tác; `readLine()` chỉ dành cho dữ liệu không nhạy cảm.
-2. **Kiểm tra null:** xử lý riêng `System.console() == null` và `readPassword() == null` do EOF.
-3. **Giữ dạng `char[]`:** tránh tạo `String` hoặc bản sao không cần thiết.
-4. **Giới hạn phạm vi:** chỉ giữ secret trong thời gian xác thực hoặc thao tác cần thiết.
-5. **Xóa trong `finally`:** dùng `Arrays.fill(secret, '\0')` khi đã hoàn tất, kể cả khi có exception.
-6. **Không giữ tham chiếu:** API nhận secret không được giữ mảng sau khi trả về, trừ khi hợp đồng ownership nói rõ và có cơ chế dọn dẹp riêng.
-7. **Fail closed:** nếu không có Console và không có provider đáng tin cậy, dừng với thông báo không chứa secret; không tự chuyển sang input không an toàn.
-8. **Giới hạn quyền truy cập:** secret provider chỉ cấp secret cần thiết cho đúng service hoặc workload.
-9. **Không log dữ liệu nhạy cảm:** lọc secret khỏi log, tracing, metrics label, exception và diagnostic output.
-10. **Kiểm thử cả môi trường không tương tác:** chạy thử trong IDE, container, CI và service launcher để xác nhận nhánh fallback hoạt động như dự kiến.
+1. **Choose the right input API:** use `readPassword()` for interactive passwords; `readLine()` is only for non-sensitive data.
+2. **Check for null:** handle `System.console() == null` and `readPassword() == null` (from EOF) separately.
+3. **Keep as `char[]`:** avoid creating `String`s or unnecessary copies.
+4. **Limit scope:** retain secrets only for the duration of authentication or the required operation.
+5. **Clear in `finally`:** use `Arrays.fill(secret, '\0')` when finished, even if an exception occurs.
+6. **Do not retain references:** APIs receiving secrets must not retain the array after returning, unless the ownership contract specifies otherwise and provides its own cleanup mechanism.
+7. **Fail closed:** if there is no `Console` and no trusted provider, stop with a message containing no secrets; do not silently switch to insecure input.
+8. **Restrict permissions:** secret providers should grant only the secrets needed by the specific service or workload.
+9. **Never log sensitive data:** scrub secrets from logs, tracing, metrics labels, exceptions, and diagnostic output.
+10. **Test non-interactive environments too:** test inside IDEs, containers, CI, and service launchers to verify fallback branches behave as expected.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-- **Giả định `System.console()` luôn khác null:** môi trường khởi chạy quyết định Console có tồn tại hay không.
-- **Dùng `readLine()` để nhập password:** ký tự có thể bị echo và kết quả là `String` không thể xóa trực tiếp.
-- **Không kiểm tra EOF:** `readLine()` và `readPassword()` đều có thể trả `null` khi input kết thúc.
-- **Quên xóa `char[]`:** luôn đặt việc xóa trong `finally` sau khi hoàn tất xử lý.
-- **Chuyển password sang String rồi xóa mảng:** String vẫn tồn tại độc lập; xóa mảng nguồn không xóa String.
-- **Dùng Scanner làm fallback password:** Scanner không cung cấp cơ chế nhập password ẩn như `Console.readPassword()`.
-- **Prompt trong service hoặc request handler:** service không có người dùng tương tác để trả lời; hãy inject secret provider lúc khởi tạo hoặc qua cấu hình bảo mật.
-- **Đưa secret vào command line hoặc system property:** các giá trị này có thể bị lộ qua process inspection và diagnostic tooling.
-- **Log toàn bộ request/configuration:** object có thể chứa credential trong field hoặc `toString()`.
-- **Cho rằng xóa mảng là xóa sạch mọi bản sao trong JVM:** thao tác chỉ ghi đè mảng đang sở hữu; không bảo đảm xóa các bản sao nội bộ hoặc vùng nhớ do thư viện quản lý.
+- **Assuming `System.console()` is always non-null:** the launch environment determines whether a `Console` exists.
+- **Using `readLine()` to enter passwords:** characters may be echoed and the result is a `String` that cannot be directly erased.
+- **Failing to check EOF:** both `readLine()` and `readPassword()` can return `null` when input ends.
+- **Forgetting to clear `char[]`:** always put the clear operation in a `finally` block after processing finishes.
+- **Converting password to `String` and then clearing the array:** the `String` still exists independently; clearing the source array does not clear the `String`.
+- **Using `Scanner` as a password fallback:** `Scanner` provides no hidden-input mechanism like `Console.readPassword()`.
+- **Prompting inside services or request handlers:** services have no interactive user to answer; inject a secret provider at startup or via secure configuration.
+- **Putting secrets in command lines or system properties:** these values can be exposed via process inspection and diagnostic tooling.
+- **Logging entire requests/configurations:** objects may contain credentials in fields or `toString()`.
+- **Assuming clearing an array erases every copy in the JVM:** the operation only overwrites the owned array; it does not guarantee clearing internal copies or memory managed by libraries.
 
-## Kết luận
+## Conclusion
 
-`System.console()` có thể trả `null` khi JVM chạy trong IDE, service, container, scheduler hoặc khi stdin/stdout bị redirect. Luôn kiểm tra null trước khi đọc. Với mật khẩu tương tác, dùng `Console.readPassword()` vì API tắt echo và trả về `char[]`; kiểm tra EOF và xóa mảng trong `finally` sau khi xác thực. Nếu không có console, hãy dùng secret provider hoặc cơ chế credential của nền tảng đã được cấu hình; nếu không có nguồn đáng tin cậy thì fail closed. Không chuyển secret thành `String` nếu có thể tránh, không đưa secret vào command line/system property và không ghi credential vào log. Đây là cách thiết kế phù hợp cho CLI, IDE, service và container trên JDK 27.
+`System.console()` can return `null` when the JVM runs in an IDE, service, container, scheduler, or when stdin/stdout are redirected. Always check for null before reading. For interactive passwords, use `Console.readPassword()` because the API disables echo and returns `char[]`; check for EOF and clear the array in `finally` after authentication. If no console is available, use a configured secret provider or platform credential mechanism; if no trusted source exists, fail closed. Avoid converting secrets to `String` whenever possible, do not put secrets in command lines or system properties, and never write credentials to logs. This is the right design approach for CLIs, IDEs, services, and containers on JDK 27.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — `Console`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Console.html) — điều kiện tồn tại của Console, `readLine`, `readPassword`, EOF, echo disabled, `char[]` và yêu cầu xóa mảng nhạy cảm.
-- [Java SE 27 API — `System.console()`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#console()) — trả về Console hiện tại hoặc `null` nếu JVM không có console.
-- [Java SE 27 API — `System.in`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#in) — standard input và cách đọc dữ liệu theo encoding của môi trường.
-- [Java SE 27 API — `System.getenv()`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#getenv()) — truy cập environment variables và kiểu dữ liệu String.
-- [Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — khác biệt giữa `java` và `javaw`, cách launcher kết nối với console.
+- [Java SE 27 API — `Console`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Console.html) — conditions for `Console` existence, `readLine`, `readPassword`, EOF, echo disabled, `char[]`, and requirements for clearing sensitive arrays.
+- [Java SE 27 API — `System.console()`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#console()) — returns the current `Console` or `null` if the JVM has no console.
+- [Java SE 27 API — `System.in`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#in) — standard input and reading data using the environment's encoding.
+- [Java SE 27 API — `System.getenv()`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#getenv()) — accessing environment variables and their `String` data type.
+- [Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — differences between `java` and `javaw`, and how the launcher connects to a console.

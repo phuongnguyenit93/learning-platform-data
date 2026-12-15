@@ -1,63 +1,63 @@
-# Điều kiện when và phạm vi biến pattern
+# The when clause and pattern variable scope
 
-Pattern matching giúp kiểm tra kiểu và lấy giá trị đã khớp trong cùng một biểu thức. Với switch, mệnh đề when bổ sung điều kiện để một pattern chỉ khớp khi giá trị thỏa thêm một quy tắc nghiệp vụ. Biến pattern được khai báo trong nhãn case có phạm vi xác định: dùng được trong guard và nhánh xử lý tương ứng, nhưng không tự động tồn tại ở các nhãn khác hoặc sau câu lệnh switch.
+Pattern matching tests a type and extracts the matched value in a single expression. With switch, the when clause adds a condition so that a pattern matches only when the value also satisfies a business rule. A pattern variable declared in a case label has a defined scope: it is usable in the guard and the corresponding branch body, but does not automatically exist in other labels or after the switch statement.
 
-Cần phân biệt hai phần của ngôn ngữ Java:
+Two parts of the Java language must be distinguished:
 
-- Pattern matching với instanceof là tính năng chính thức từ Java 16; biến pattern tuân theo quy tắc flow scoping.
-- Pattern matching với switch, bao gồm guard when, là tính năng chính thức từ Java 21. Có thể dùng với pattern kiểu tham chiếu mà không bật preview.
-- Mở rộng pattern sang kiểu nguyên thủy trong JDK 26 vẫn là preview lần thứ tư theo JEP 530. Đây là phần riêng, không làm cho when hoặc pattern switch kiểu tham chiếu trở thành preview.
+- Pattern matching with instanceof has been a permanent feature since Java 16; pattern variables follow flow scoping rules.
+- Pattern matching for switch, including when guards, has been a permanent feature since Java 21. It can be used with reference type patterns without enabling preview.
+- Extending patterns to primitive types in JDK 26 remains the fourth preview under JEP 530. This is a separate part and does not make when or reference-type pattern switches a preview feature.
 
-## 1. when dùng để làm gì?
+## 1. What is when used for?
 
-Một guarded pattern label có dạng:
+A guarded pattern label has the form:
 
 ~~~java
 case Pattern p when booleanExpression -> action;
 ~~~
 
-Khi switch xét nhãn này, Java thực hiện theo thứ tự:
+When switch evaluates this label, Java proceeds in order:
 
-1. Kiểm tra giá trị selector có khớp với pattern hay không.
-2. Nếu pattern khớp, khởi tạo các biến pattern được khai báo trong pattern.
-3. Đánh giá biểu thức boolean sau when.
-4. Nếu guard là true, thực hiện nhánh case.
-5. Nếu guard là false, tiếp tục xét nhãn case tiếp theo.
+1. Check whether the selector value matches the pattern.
+2. If the pattern matches, initialize the pattern variables declared in the pattern.
+3. Evaluate the boolean expression after when.
+4. If the guard is true, execute the case branch.
+5. If the guard is false, continue evaluating the next case label.
 
-Vì biến pattern đã được khởi tạo trước khi guard được đánh giá, guard có thể sử dụng biến đó để kiểm tra dữ liệu.
+Because pattern variables are initialized before the guard is evaluated, the guard can use those variables to inspect the data.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 static String describe(Object value) {
     return switch (value) {
-        case String text when text.isBlank() -> "Chuỗi rỗng";
-        case String text when text.length() <= 3 -> "Chuỗi ngắn";
-        case String text -> "Chuỗi: " + text;
-        default -> "Giá trị khác";
+        case String text when text.isBlank() -> "Empty string";
+        case String text when text.length() <= 3 -> "Short string";
+        case String text -> "String: " + text;
+        default -> "Other value";
     };
 }
 ~~~
 
-Nếu value là chuỗi "   ", pattern String text khớp và guard text.isBlank() trả về true. Nếu là "Java", guard đầu tiên trả về false, guard thứ hai cũng trả về false, rồi nhãn case String text cuối cùng xử lý giá trị.
+If value is the string "   ", the String text pattern matches and the guard text.isBlank() returns true. If it is "Java", the first guard returns false, the second guard also returns false, and the final case String text label handles the value.
 
-Guard là biểu thức boolean. Nó có thể gọi phương thức, kết hợp nhiều điều kiện bằng &&, ||, !, hoặc dùng các phép so sánh. Guard không phải một khối lệnh để khai báo biến cục bộ hoặc thực hiện nhiều câu lệnh.
+A guard is a boolean expression. It can call methods, combine multiple conditions with &&, ||, !, or use comparison operators. A guard is not a statement block for declaring local variables or executing multiple statements.
 
-Từ khóa when đi sau một nhãn case có pattern. Nó không phải cú pháp để thêm điều kiện vào nhãn hằng số như case 1.
+The when keyword follows a case label that has a pattern. It is not syntax for attaching a condition to a constant label like case 1.
 
-## 2. Phạm vi của biến pattern trong switch
+## 2. Scope of pattern variables in switch
 
-Biến được khai báo trong pattern của nhãn case chỉ có hiệu lực tại những vị trí mà pattern đã được khớp.
+A variable declared in a case label's pattern is in scope only at locations where the pattern has definitely matched.
 
-### 2.1. Biến có hiệu lực trong guard
+### 2.1. Variable is in scope in the guard
 
 ~~~java
-case String text when text.length() >= 8 -> "Dài";
+case String text when text.length() >= 8 -> "Long";
 ~~~
 
-text có thể được dùng trong guard vì Java chỉ đánh giá guard sau khi pattern String text khớp. Không cần cast thủ công và cũng không cần kiểm tra kiểu lần thứ hai.
+text can be used inside the guard because Java evaluates the guard only after the String text pattern matches. Neither a manual cast nor a second type check is needed.
 
-Với record pattern, các biến được khai báo ở thành phần lồng bên trong cũng có thể được dùng trong guard:
+With record patterns, variables declared in nested components can also be used in the guard:
 
 ~~~java
 record User(String name, String role) { }
@@ -65,19 +65,19 @@ record User(String name, String role) { }
 static String describeUser(Object value) {
     return switch (value) {
         case User(String name, String role) when role.equals("admin") ->
-            "Quản trị viên: " + name;
+            "Administrator: " + name;
         case User(String name, String role) ->
-            "Người dùng: " + name;
-        default -> "Không phải User";
+            "User: " + name;
+        default -> "Not a User";
     };
 }
 ~~~
 
-Trong nhãn đầu tiên, name và role được khai báo bởi record pattern. Cả hai đều nằm trong phạm vi của guard và nhánh trả về kết quả. Pattern thành phần String role không khớp nếu thành phần role là null, vì vậy guard không gọi equals trên một giá trị null.
+In the first label, name and role are declared by the record pattern. Both are in scope for the guard and the branch returning the result. The component pattern String role does not match if the role component is null, so the guard will not call equals on a null value.
 
-### 2.2. Biến có hiệu lực trong nhánh case tương ứng
+### 2.2. Variable is in scope in the corresponding case branch
 
-Với switch rule dùng ->, biến pattern được dùng trong expression, block hoặc câu lệnh throw ở bên phải mũi tên:
+With switch rules using ->, pattern variables are in scope in the expression, block, or throw statement on the right side of the arrow:
 
 ~~~java
 static String format(Object value) {
@@ -86,35 +86,35 @@ static String format(Object value) {
             String normalized = text.strip();
             yield normalized.toUpperCase();
         }
-        case String text -> "(không có nội dung)";
-        default -> "(không phải chuỗi)";
+        case String text -> "(no content)";
+        default -> "(not a string)";
     };
 }
 ~~~
 
-Biến text của nhãn đầu tiên được dùng trong guard và block đầu tiên. Biến text của nhãn thứ hai là một khai báo pattern riêng, có phạm vi trong nhãn và nhánh xử lý thứ hai. Hai biến trùng tên nhưng thuộc hai nhánh độc lập nên không xung đột.
+The variable text of the first label is used in the guard and the first block. The variable text of the second label is a separate pattern declaration scoped to the second label and branch. The two variables share the same name but belong to independent branches, so they do not conflict.
 
-Biến pattern không có hiệu lực sau khi kết thúc nhánh case, và cũng không thể dùng ở nhãn case kế tiếp. Ví dụ sau không hợp lệ:
+Pattern variables are not in scope after the case branch ends, nor can they be used in subsequent case labels. The following example is invalid:
 
 ~~~java
 switch (value) {
     case String text -> System.out.println(text);
-    default -> System.out.println(text); // Lỗi: text ngoài phạm vi
+    default -> System.out.println(text); // Error: text is out of scope
 }
 ~~~
 
-Nếu cần dùng dữ liệu sau switch, hãy gán kết quả của switch expression vào một biến có phạm vi phù hợp, hoặc trả về giá trị từ phương thức.
+If you need to use the data after the switch, assign the result of the switch expression to a variable with appropriate scope, or return the value from the method.
 
-Các ví dụ dùng pattern kiểu tham chiếu và when có thể biên dịch bằng JDK 21 trở lên mà không cần bật preview:
+Examples using reference type patterns and when can be compiled on JDK 21 or later without enabling preview:
 
 ~~~sh
 javac PatternGuardDemo.java
 java PatternGuardDemo
 ~~~
 
-### 2.3. Switch statement dùng nhãn case ... :
+### 2.3. Switch statements using case ... : labels
 
-Java vẫn hỗ trợ switch statement dùng dấu hai chấm. Với nhãn khai báo pattern variable, biến có hiệu lực trong switch-labeled statement group tương ứng.
+Java still supports switch statements using colons. With a label declaring a pattern variable, the variable is in scope within the corresponding switch-labeled statement group.
 
 ~~~java
 static void print(Object value) {
@@ -123,16 +123,16 @@ static void print(Object value) {
             System.out.println(text.strip());
             break;
         default:
-            System.out.println("Không phải chuỗi");
+            System.out.println("Not a string");
     }
 }
 ~~~
 
-Không được để luồng thực thi rơi từ statement group trước vào một nhãn khai báo pattern variable. Nếu điều đó có thể xảy ra, chương trình bị lỗi biên dịch vì biến pattern có thể chưa được khởi tạo. Với code mới, switch rule dùng -> thường dễ đọc và tránh nhầm lẫn về fall-through.
+Execution must not fall through from a preceding statement group into a label declaring a pattern variable. If that could happen, the program produces a compile error because the pattern variable might not be initialized. For new code, switch rules using -> are usually easier to read and avoid fall-through mistakes.
 
-## 3. Phân biệt when trong switch và flow scoping của instanceof
+## 3. Distinguishing when in switch and flow scoping of instanceof
 
-Từ Java 16, instanceof có thể khai báo biến pattern trực tiếp:
+Since Java 16, instanceof can declare a pattern variable directly:
 
 ~~~java
 if (value instanceof String text) {
@@ -140,9 +140,9 @@ if (value instanceof String text) {
 }
 ~~~
 
-Đây là pattern matching cho instanceof. Nó không dùng từ khóa when. Điều kiện bổ sung được viết bằng toán tử boolean, thường là &&.
+This is pattern matching for instanceof. It does not use the when keyword. Additional conditions are written with boolean operators, typically &&.
 
-### 3.1. Biến có hiệu lực ở nhánh chắc chắn đã khớp
+### 3.1. Variable is in scope in branches where a match is guaranteed
 
 ~~~java
 if (value instanceof String text && !text.isBlank()) {
@@ -150,9 +150,9 @@ if (value instanceof String text && !text.isBlank()) {
 }
 ~~~
 
-Toán tử && đánh giá vế phải chỉ khi vế trái là true. Do đó, khi chương trình đi đến !text.isBlank(), pattern String text đã khớp và text được khởi tạo.
+The && operator evaluates its right-hand side only when its left-hand side is true. Therefore, when execution reaches !text.isBlank(), the String text pattern has matched and text is initialized.
 
-Flow scoping còn cho phép dùng biến sau một điều kiện phủ định nếu nhánh không khớp đã kết thúc:
+Flow scoping also allows using the variable after a negated condition if the non-matching branch completes abruptly or exits:
 
 ~~~java
 static int lengthOfText(Object value) {
@@ -160,78 +160,78 @@ static int lengthOfText(Object value) {
         return -1;
     }
 
-    // Đến đây, value chắc chắn đã khớp String text.
+    // Here, value has definitely matched String text.
     return text.length();
 }
 ~~~
 
-Khi luồng thực thi đi qua câu lệnh if, điều kiện !(value instanceof String text) phải là false; vì vậy value instanceof String text là true. Compiler có thể xác định text đã được khởi tạo trên đường đi này.
+When execution continues past the if statement, the condition !(value instanceof String text) must have been false; hence value instanceof String text is true. The compiler can prove that text is initialized on this path.
 
-### 3.2. Vì sao không thể dùng biến ở vế phải của ||?
+### 3.2. Why can a variable not be used on the right side of ||?
 
 ~~~java
 if (value instanceof String text || text.isBlank()) {
-    // Lỗi biên dịch
+    // Compile error
 }
 ~~~
 
-Vế phải của || được đánh giá khi vế trái là false. Trong trường hợp đó, value instanceof String text không khớp và text chưa được khởi tạo. Compiler từ chối chương trình vì có đường đi có thể truy cập biến chưa được xác định.
+The right-hand side of || is evaluated when the left-hand side is false. In that case, value instanceof String text did not match and text has not been initialized. The compiler rejects the program because there is a path that could access an unassigned variable.
 
-Có thể viết lại tùy mục tiêu:
+It can be rewritten depending on the goal:
 
 ~~~java
 if (value instanceof String text && text.isBlank()) {
-    System.out.println("Chuỗi rỗng");
+    System.out.println("Empty string");
 }
 ~~~
 
-Quy tắc này cũng giải thích cách viết guard trong switch: guard chỉ được đánh giá sau khi pattern của chính nhãn đó đã khớp, nên biến pattern nằm trong phạm vi và đã được khởi tạo.
+This rule also explains how guards work in switch: a guard is evaluated only after the pattern of that same label has matched, so the pattern variable is in scope and initialized.
 
-## 4. Guard sai thì chuyện gì xảy ra?
+## 4. What happens when a guard is false?
 
-Guard false có nghĩa là nhãn hiện tại không khớp hoàn toàn. Java tiếp tục xét các nhãn sau theo thứ tự xuất hiện.
+A false guard means the current label does not match completely. Java continues testing subsequent labels in order of appearance.
 
 ~~~java
 static String classify(String text) {
     return switch (text) {
-        case String s when s.length() >= 10 -> "Dài";
-        case String s when s.length() >= 5 -> "Trung bình";
-        case String s -> "Ngắn";
+        case String s when s.length() >= 10 -> "Long";
+        case String s when s.length() >= 5 -> "Medium";
+        case String s -> "Short";
     };
 }
 ~~~
 
-Với chuỗi có 7 ký tự, guard đầu tiên sai, guard thứ hai đúng và nhánh "Trung bình" được chọn.
+For a 7-character string, the first guard is false, the second guard is true, and the "Medium" branch is selected.
 
-Nếu guard gọi phương thức ném exception, exception được truyền ra ngoài theo quy tắc thông thường. Java không xem exception như kết quả false để tự động thử nhãn kế tiếp. Vì vậy, guard nên tập trung vào điều kiện kiểm tra rõ ràng và tránh chứa thao tác có side effect khó kiểm soát.
+If a guard calls a method that throws an exception, the exception propagates outward according to normal rules. Java does not treat an exception as a false result to automatically try the next label. Therefore, guards should focus on clear check conditions and avoid operations with hard-to-control side effects.
 
-## 5. Thứ tự nhãn và pattern dominance
+## 5. Label ordering and pattern dominance
 
-Compiler kiểm tra một số trường hợp nhãn phía sau không bao giờ có cơ hội được xét vì nhãn trước đã bao phủ toàn bộ giá trị mà nó có thể khớp. Quy tắc này gọi là pattern label dominance.
+The compiler checks for cases where a later label can never be considered because a preceding label already covers every value it could match. This rule is called pattern label dominance.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ~~~java
 static String describe(Object value) {
     return switch (value) {
         case Object obj -> "Object";
-        case String text -> "String"; // Lỗi: bị nhãn Object chi phối
+        case String text -> "String"; // Error: dominated by Object label
     };
 }
 ~~~
 
-Mọi String đều là Object, nên nhãn đầu tiên đã bao phủ nhãn thứ hai.
+Every String is an Object, so the first label already covers the second label.
 
-Một pattern không có guard cũng có thể chi phối pattern cùng loại có guard nếu pattern không guard xuất hiện trước:
+An unguarded pattern can also dominate a guarded pattern of the same type if the unguarded pattern appears first:
 
 ~~~java
 switch (value) {
     case String text -> System.out.println(text);
-    case String text when text.isBlank() -> System.out.println("Blank"); // Lỗi
+    case String text when text.isBlank() -> System.out.println("Blank"); // Error
 }
 ~~~
 
-Đảo thứ tự để guard được xét trước:
+Reverse the order so the guard is evaluated first:
 
 ~~~java
 switch (value) {
@@ -241,52 +241,52 @@ switch (value) {
 }
 ~~~
 
-Guarded pattern thường không được dùng để kết luận dominance với các nhãn khác vì compiler không thể chứng minh tổng quát kết quả của biểu thức guard. Tuy vậy, nên sắp xếp nhãn theo thứ tự dễ hiểu:
+Guarded patterns are generally not used to establish dominance over other labels because the compiler cannot in general prove the outcome of a guard expression. Even so, order labels in a clear sequence:
 
-1. Các hằng số cụ thể.
-2. Pattern có guard, từ điều kiện hẹp đến rộng.
-3. Pattern không guard bao quát loại dữ liệu.
-4. default nếu cần.
+1. Specific constants.
+2. Guarded patterns, from narrow to broad conditions.
+3. Unguarded patterns covering the data type.
+4. default if needed.
 
-Một guard là constant expression có giá trị true được xem như nhãn không guard cho mục đích dominance. Không dùng when true để né quy tắc dominance.
+A guard that is a constant expression evaluating to true is treated as an unguarded label for dominance purposes. Do not use when true to bypass dominance rules.
 
-## 6. Xử lý null trong pattern switch
+## 6. Handling null in pattern switches
 
-Pattern kiểu tham chiếu không khớp với null. Nếu selector của switch là null và không có nhãn case null, switch statement hoặc switch expression ném NullPointerException.
+Reference type patterns do not match null. If the switch selector is null and there is no case null label, the switch statement or switch expression throws NullPointerException.
 
 ~~~java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Không có giá trị";
-        case String text when text.isBlank() -> "Chuỗi rỗng";
-        case String text -> "Chuỗi có nội dung";
-        default -> "Kiểu khác";
+        case null -> "No value";
+        case String text when text.isBlank() -> "Empty string";
+        case String text -> "String with content";
+        default -> "Other type";
     };
 }
 ~~~
 
-Đặt case null khi null là một đầu vào hợp lệ cần xử lý. Không dựa vào default để bắt null. Với pattern thành phần trong record, cũng cần hiểu cách pattern lồng nhau xử lý null: type pattern cho một thành phần tham chiếu không khớp với null, nên toàn bộ record pattern có thể không khớp và nhãn sau được xét.
+Add case null when null is a valid input to handle. Do not rely on default to catch null. With component patterns inside records, also understand how nested patterns handle null: a type pattern for a reference component does not match null, so the whole record pattern may fail to match and later labels are evaluated.
 
-## 7. Phân biệt tính năng ổn định và primitive patterns preview trong Java 26
+## 7. Distinguishing stable features and Java 26 primitive patterns preview
 
-Không phải mọi cú pháp có when đều có cùng trạng thái phát hành.
+Not every construct using when has the same release status.
 
-| Khả năng | Trạng thái |
+| Capability | Status |
 |---|---|
-| Pattern matching với instanceof | Chính thức từ Java 16 (JEP 394) |
-| Pattern matching cho switch và guard when với pattern kiểu tham chiếu | Chính thức từ Java 21 (JEP 441) |
-| Record patterns | Chính thức từ Java 21 (JEP 440) |
-| Pattern kiểu nguyên thủy ở top-level, primitive instanceof và primitive patterns trong record/switch | Preview lần thứ tư trong Java 26 (JEP 530) |
+| Pattern matching with instanceof | Permanent since Java 16 (JEP 394) |
+| Pattern matching for switch and when guards with reference type patterns | Permanent since Java 21 (JEP 441) |
+| Record patterns | Permanent since Java 21 (JEP 440) |
+| Top-level primitive type patterns, primitive instanceof, and primitive patterns in record/switch | Fourth preview in Java 26 (JEP 530) |
 
-Ví dụ sau minh họa primitive pattern có guard. Đặt phương thức này trong file PrimitivePatternDemo.java:
+The following example illustrates a guarded primitive pattern. Place this method in PrimitivePatternDemo.java:
 
 ~~~java
 public class PrimitivePatternDemo {
     static String bucket(int value) {
         return switch (value) {
-            case int n when n < 0 -> "Âm";
-            case int n when n == 0 -> "Không";
-            case int n -> "Dương";
+            case int n when n < 0 -> "Negative";
+            case int n when n == 0 -> "Zero";
+            case int n -> "Positive";
         };
     }
 
@@ -298,51 +298,50 @@ public class PrimitivePatternDemo {
 }
 ~~~
 
-Trong JDK 26, cú pháp case int n với selector nguyên thủy thuộc preview JEP 530. Muốn thử đúng bản Java 26, dùng JDK 26 để biên dịch và chạy:
+In JDK 26, the case int n syntax with a primitive selector belongs to the JEP 530 preview. To test on Java 26 specifically, compile and run using JDK 26:
 
 ~~~sh
 javac --enable-preview --release 26 PrimitivePatternDemo.java
 java --enable-preview PrimitivePatternDemo
 ~~~
 
-Chỉ bật preview ở môi trường học tập hoặc thử nghiệm. Preview gắn với phiên bản JDK cụ thể; mã biên dịch bằng preview của JDK 26 không phải cam kết tương thích với JDK 27 hoặc JDK 28.
+Enable preview only in learning or experimental environments. Preview features are tied to a specific JDK version; code compiled with JDK 26 preview carries no compatibility guarantee with JDK 27 or JDK 28.
 
-**Cập nhật vòng đời tính năng:** JDK 26 phát hành primitive patterns dưới dạng preview lần thứ tư. Ngày 11-11-2026, nhóm Java thông báo dừng phát triển tính năng này, rút draft JEP cho preview tiếp theo và dự kiến loại bỏ primitive-pattern preview khỏi JDK 28. Vì vậy, hãy xem cú pháp primitive pattern là nội dung cần nhận diện khi đọc hoặc thử mã nhắm đúng JDK 26; không thiết kế API hoặc code production mới phụ thuộc vào nó. Quy tắc when với pattern kiểu tham chiếu và flow scoping của instanceof vẫn là các tính năng chính thức, tiếp tục áp dụng độc lập.
+**Feature lifecycle update:** JDK 26 ships primitive patterns as its fourth preview. On 2026-11-11, the Java team announced stopping development of this feature, withdrawing the draft JEP for the next preview, and planning to remove the primitive-pattern preview from JDK 28. Therefore, treat primitive pattern syntax as something to recognize when reading or testing code targeting JDK 26 specifically; do not design new APIs or production code depending on it. The rules for when with reference type patterns and instanceof flow scoping remain permanent features and continue to apply independently.
 
-## 8. Lỗi thường gặp
+## 8. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Không dùng được biến trong when | Biến chưa được khai báo bởi pattern của chính nhãn đó hoặc tên biến bị viết sai | Khai báo biến trong pattern trước when |
-| Dùng biến pattern ở nhãn kế tiếp | Phạm vi biến chỉ thuộc nhãn và nhánh xử lý tương ứng | Khai báo pattern riêng trong nhãn cần dùng |
-| Dùng biến ở vế phải của || trong instanceof | Vế phải có thể được đánh giá khi pattern không khớp | Dùng && hoặc cấu trúc early return |
-| Nhãn bị compiler báo dominated | Nhãn trước đã bao phủ mọi giá trị của nhãn sau | Sắp xếp lại thứ tự; đặt pattern hẹp/guard trước pattern bao quát |
-| Guard không chạy | Pattern không khớp nên guard không được đánh giá | Kiểm tra kiểu và cấu trúc pattern trước |
-| Guard ném NullPointerException | Guard gọi phương thức trên thành phần có thể null | Dùng pattern phù hợp hoặc kiểm tra null trước khi gọi |
-| Switch nhận null rồi ném NPE | Không có nhãn case null | Thêm case null nếu null là đầu vào hợp lệ |
-| Primitive pattern báo preview disabled | Dùng cú pháp JEP 530 nhưng chưa bật preview của đúng JDK | Chỉ trong thử nghiệm Java 26, dùng --enable-preview --release 26 cho compile và --enable-preview cho run |
+| Cannot use variable in when | Variable was not declared by that label's own pattern or variable name was misspelled | Declare the variable in the pattern before when |
+| Using pattern variable in next label | Variable scope belongs only to that label and its corresponding branch | Declare a separate pattern in the label that needs it |
+| Using variable on right side of \|\| in instanceof | Right side may execute when the pattern did not match | Use && or an early-return structure |
+| Label reported as dominated by compiler | Preceding label already covers all values of the following label | Reorder labels; place narrow/guarded patterns before broad patterns |
+| Guard does not run | Pattern did not match, so guard was not evaluated | Check pattern type and structure first |
+| Guard throws NullPointerException | Guard invokes a method on a component that may be null | Use an appropriate pattern or check null before calling |
+| Switch receives null and throws NPE | Missing case null label | Add case null if null is a valid input |
+| Primitive pattern reports preview disabled | Used JEP 530 syntax without enabling preview for the right JDK | Only in Java 26 experiments, pass --enable-preview --release 26 for compile and --enable-preview for run |
 
-## 9. Checklist áp dụng
+## 9. Application checklist
 
-- [ ] Xác định pattern đang dùng là pattern kiểu tham chiếu ổn định hay primitive pattern preview.
-- [ ] Dùng when cho guard trong case pattern label; dùng &&/|| cho điều kiện instanceof.
-- [ ] Chỉ tham chiếu biến pattern sau khi flow đã bảo đảm pattern khớp.
-- [ ] Giữ biến pattern trong guard và nhánh xử lý của đúng nhãn case.
-- [ ] Đặt pattern có guard trước pattern không guard có thể bao phủ nó.
-- [ ] Kiểm tra dominance khi compiler báo nhãn không thể được chọn.
-- [ ] Xử lý null rõ ràng trong switch selector kiểu tham chiếu.
-- [ ] Không giả định default xử lý được null.
-- [ ] Không bật preview cho pattern switch kiểu tham chiếu hoặc instanceof ổn định.
-- [ ] Không phụ thuộc primitive-pattern preview trong code production; nếu cần đọc mã Java 26 thử nghiệm, kiểm tra đúng JDK và cờ preview.
+- [ ] Determine whether the pattern in use is a stable reference type pattern or a preview primitive pattern.
+- [ ] Use when for guards in case pattern labels; use &&/|| for instanceof conditions.
+- [ ] Reference a pattern variable only where control flow guarantees the pattern matched.
+- [ ] Keep pattern variables within the guard and branch body of the exact case label.
+- [ ] Place guarded patterns before unguarded patterns that could cover them.
+- [ ] Check dominance whenever the compiler reports an unreachable label.
+- [ ] Handle null explicitly in switch selectors of reference types.
+- [ ] Do not assume default handles null.
+- [ ] Do not enable preview for stable reference-type pattern switches or instanceof.
+- [ ] Do not depend on primitive-pattern preview in production code; if reading experimental Java 26 code, check the exact JDK and preview flags.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 26 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/26/language/pattern-matching-switch.html): guard when, dominance, phạm vi biến pattern, null case labels.
-- [Java SE 26 — Pattern Matching with instanceof](https://docs.oracle.com/en/java/javase/26/language/pattern-matching-instanceof.html): flow scoping và phạm vi pattern variable.
-- [Java SE 26 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): phân biệt tính năng chính thức và preview theo phiên bản.
-- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394): tính năng chính thức từ Java 16.
-- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): record patterns chính thức từ Java 21.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): pattern switch và guarded patterns chính thức từ Java 21.
-- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): trạng thái preview của primitive patterns trong Java 26.
-- [OpenJDK: Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/): thông báo dừng phát triển và dự kiến loại bỏ primitive-pattern preview khỏi JDK 28.
-
+- [Java SE 26 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/26/language/pattern-matching-switch.html): when guards, dominance, pattern variable scope, null case labels.
+- [Java SE 26 — Pattern Matching with instanceof](https://docs.oracle.com/en/java/javase/26/language/pattern-matching-instanceof.html): flow scoping and pattern variable scope.
+- [Java SE 26 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): distinguishing permanent and preview features by release.
+- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394): permanent feature since Java 16.
+- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): record patterns permanent since Java 21.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): pattern switch and guarded patterns permanent since Java 21.
+- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): preview status of primitive patterns in Java 26.
+- [OpenJDK: Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/): announcement of stopping development and planned removal of primitive-pattern preview from JDK 28.

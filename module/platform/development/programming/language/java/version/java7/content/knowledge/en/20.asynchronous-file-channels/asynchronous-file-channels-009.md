@@ -1,37 +1,37 @@
-# Đo lợi ích theo kiểu tải thay vì giả định bất đồng bộ luôn nhanh hơn
+# Measuring Benefits by Workload Instead of Assuming Asynchronous Is Always Faster
 
-## 1. Bài toán và thông điệp chính
+## 1. Problem Statement and Core Message
 
-Trong Java, lập trình viên có thể đọc/ghi tệp bằng **`FileChannel`** hoặc **`AsynchronousFileChannel`**. Khi nhìn thấy chữ *asynchronous*, một suy đoán rất dễ xuất hiện:
+In Java, developers can read/write files using **`FileChannel`** or **`AsynchronousFileChannel`**. Upon seeing the word *asynchronous*, an easy assumption often appears:
 
-> “Đọc/ghi bất đồng bộ chắc chắn nhanh hơn đọc/ghi đồng bộ.”
+> "Asynchronous read/write is definitely faster than synchronous read/write."
 
-Suy đoán đó **không đúng như một quy tắc tổng quát**.
+That assumption is **false as a general rule**.
 
-Bất đồng bộ chủ yếu thay đổi **cách ứng dụng khởi tạo thao tác và nhận kết quả**, từ đó có thể chồng lấp công việc, cho phép nhiều yêu cầu đang chờ I/O hoặc tránh chặn một thread điều phối. Điều này có thể tăng throughput hoặc giảm nhu cầu thread của một số workload, nhưng cũng có thể thêm chi phí `Future`, callback, thread pool, chuyển ngữ cảnh, quản lý buffer và điều phối hàng đợi.
+Asynchrony primarily changes **how an application initiates operations and receives results**, thereby enabling work overlap, allowing multiple requests awaiting I/O, or avoiding blocking a coordinator thread. This can increase throughput or reduce thread demand for certain workloads, yet it also adds overhead from `Future`s, callbacks, thread pools, context switching, buffer management, and queue coordination.
 
-Lợi ích thực tế phụ thuộc vào **kiểu tải (workload)**, nền tảng I/O, số yêu cầu đồng thời, kích cỡ block, mô hình thread, trạng thái file-system cache, độ dài hàng đợi và mục tiêu của ứng dụng. Một workload nhỏ đã được cache có thể cho kết quả **đồng bộ nhanh hơn**, trong khi workload I/O độ trễ cao, nhiều thao tác độc lập có thể hưởng lợi khi có đủ request đang outstanding.
+Actual benefit depends on the **workload**, I/O platform, concurrent request count, block size, threading model, filesystem cache state, queue depth, and application goals. A small cached workload can show **synchronous being faster**, whereas a high-latency I/O workload with many independent operations can benefit when enough requests are outstanding.
 
-Bài này thuộc phần **Kênh tệp bất đồng bộ** trong Java 7, tập trung vào phương pháp **đo, so sánh và quyết định kiến trúc**, không biến việc học API thành một tuyên bố tốc độ thiếu kiểm chứng.
+This lesson belongs to **Asynchronous File Channels** in Java 7 and focuses on methods for **measuring, comparing, and making architectural decisions**, rather than turning API study into an unverified speed claim.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt “API không bắt caller chờ” với “thao tác hoàn tất nhanh hơn”.
-2. Chọn các kiểu tải đọc/ghi phản ánh sản phẩm thật, bao gồm tuần tự, ngẫu nhiên và nhiều request đồng thời.
-3. Xác định đúng **latency, throughput, IOPS, độ sâu hàng đợi, CPU, bộ nhớ và p95/p99**.
-4. Thiết kế phép so sánh công bằng giữa `FileChannel` và `AsynchronousFileChannel`.
-5. Đọc kết quả mà không nhầm hiệu năng **cache/JIT/test harness** với hiệu năng thiết bị lưu trữ.
-6. Chạy một chương trình **Java 17+** kiểm chứng correctness và đo nhiều cấu hình.
-7. Nhận diện trường hợp nên dùng async, trường hợp sync đơn giản hơn và trường hợp cần đo thêm.
-8. Thiết kế thí nghiệm production-like trước khi quyết định chuyển một hệ thống từ sync sang async.
+1. Distinguish "the API does not force the caller to wait" from "the operation finishes faster".
+2. Select read/write workloads reflecting real production, including sequential, random, and multiple concurrent requests.
+3. Properly define **latency, throughput, IOPS, queue depth, CPU, memory, and p95/p99**.
+4. Design a fair comparison between `FileChannel` and `AsynchronousFileChannel`.
+5. Read results without confusing **cache/JIT/test harness** performance with storage device performance.
+6. Run a **Java 17+** program verifying correctness and measuring multiple configurations.
+7. Identify cases favoring async, cases where simple sync is better, and cases needing further measurement.
+8. Design production-like experiments before deciding to migrate a system from sync to async.
 
-**Nguyên tắc xuyên suốt:** Không chọn `AsynchronousFileChannel` chỉ vì tên của nó. Trước tiên hãy nói rõ “tải nào, kích cỡ nào, concurrency bao nhiêu, giới hạn CPU nào, SLA nào, lưu trữ nào”; sau đó đo **cùng một công việc** và kiểm chứng kết quả.
+**Guiding principle:** Never choose `AsynchronousFileChannel` just for its name. First state clearly "which workload, what size, how much concurrency, what CPU budget, what SLA, which storage"; then measure the **exact same work** and verify results.
 
-## 2. API đồng bộ và bất đồng bộ thực sự khác nhau ở đâu?
+## 2. Where Do Synchronous and Asynchronous APIs Actually Differ?
 
-### 2.1. `FileChannel`: caller chờ cho tới khi lời gọi read hoàn tất
+### 2.1. `FileChannel`: caller waits until the read call completes
 
-Một lệnh đọc vị trí tuyệt đối:
+An absolute-position read:
 
 ```java
 import java.nio.ByteBuffer;
@@ -49,13 +49,13 @@ try (FileChannel channel =
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức có xử lý `IOException`**; tệp phải tồn tại, độ dài thực tế có thể nhỏ hơn 4096 và `bytesRead` có thể là `-1` ở EOF. `FileChannel.read(buffer,position)` có thể **chặn thread đang gọi** trong lúc đọc. Đổi lại, luồng điều khiển thường đơn giản.
+This is an **illustrative in-method snippet with `IOException` handling**; the file must exist, actual length may be under 4096, and `bytesRead` may be `-1` at EOF. `FileChannel.read(buffer,position)` may **block the calling thread** while reading. In exchange, control flow is typically straightforward.
 
-`FileChannel` cũng có I/O tại **vị trí tuyệt đối** nên phép so sánh không nên gắn nhãn sai rằng sync bắt buộc phải thay đổi con trỏ file dùng chung. API `read(dst,position)` không cập nhật current position của channel.
+`FileChannel` also has **absolute-position** I/O, so comparisons must not falsely label sync as forced to mutate a shared file cursor. The `read(dst,position)` API does not update the channel's current position.
 
-### 2.2. `AsynchronousFileChannel`: khởi tạo I/O và nhận kết quả sau
+### 2.2. `AsynchronousFileChannel`: initiating I/O and receiving results later
 
-Mẫu dùng `Future<Integer>`:
+Pattern using `Future<Integer>`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -71,101 +71,101 @@ try (AsynchronousFileChannel channel =
     ByteBuffer buffer = ByteBuffer.allocate(4096);
     Future<Integer> pending = channel.read(buffer, 0L);
 
-    // Thread có thể làm việc KHÔNG phụ thuộc buffer ở đây.
+    // The thread can do work NOT depending on buffer here.
     int bytesRead = pending.get();
     System.out.println(bytesRead);
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức xử lý `IOException`, `InterruptedException` và `ExecutionException`**, cùng các lỗi khởi tạo I/O có thể phát sinh. `channel.read(buffer,position)` **khởi tạo yêu cầu** và trả một `Future`; `pending.get()` có thể **chặn thread gọi cho tới khi hoàn tất**.
+This is an **illustrative in-method snippet handling `IOException`, `InterruptedException`, and `ExecutionException`**, along with potential I/O initiation errors. `channel.read(buffer,position)` **initiates the request** and returns a `Future`; `pending.get()` may **block the calling thread until completion**.
 
-Nếu code gọi `future.get()` ngay sau **mọi** lần submit, nó thường không tạo được nhiều thao tác outstanding. Khi đó chỉ thêm tầng bất đồng bộ/cơ chế điều phối mà không tạo được khả năng chồng lấp công việc đáng kể.
+If code calls `future.get()` immediately after **every** submit, it rarely creates many outstanding operations. That adds an asynchronous/coordination layer without achieving meaningful work overlap.
 
-### 2.3. Overload dùng `CompletionHandler`
+### 2.3. Overload using `CompletionHandler`
 
 ```java
 channel.read(buffer, position, requestId,
         new CompletionHandler<Integer, String>() {
             @Override
             public void completed(Integer count, String id) {
-                // Xử lý trạng thái hoàn tất; kiểm tra count và buffer.
+                // Handle completion state; inspect count and buffer.
             }
 
             @Override
             public void failed(Throwable failure, String id) {
-                // Báo lỗi tới owner/caller theo cơ chế thread-safe.
+                // Report error to owner/caller via thread-safe mechanism.
             }
         });
 ```
 
-Đây là **mã minh họa chưa chạy độc lập** vì `channel`, `buffer`, `position`, `requestId` và import `CompletionHandler` cần được khai báo trong ứng dụng. Completion handler nhận kết quả từ thread pool của async channel; không giả định callback chạy trên thread đã khởi tạo yêu cầu, cũng không giả định các callback hoàn tất đúng thứ tự submit.
+This is **non-standalone illustrative code** because `channel`, `buffer`, `position`, `requestId`, and `CompletionHandler` imports must be declared in the application. Completion handlers receive results from the async channel's thread pool; do not assume callbacks run on the initiating thread, nor assume callbacks complete in submission order.
 
-### 2.4. “Async” không đồng nghĩa “native kernel non-blocking trên mọi OS”
+### 2.4. "Async" does not mean "native kernel non-blocking on every OS"
 
-Theo hợp đồng Java, `AsynchronousFileChannel` được liên kết với **thread pool** để xử lý event/dispatch completion. Các provider có thể triển khai bằng những cơ chế hệ điều hành khác nhau; API không hứa rằng mọi thao tác sẽ dùng một syscall bất đồng bộ thuần native hoặc không tiêu thụ thread ở tầng triển khai.
+Per Java contract, `AsynchronousFileChannel` is associated with a **thread pool** to handle events/dispatch completions. Providers may implement it using different OS mechanisms; the API does not promise every operation uses a pure native async syscall or consumes zero threads in the implementation layer.
 
-Do đó chi phí của:
+Therefore, the overhead of:
 
 - `Future`/`CompletionHandler`,
-- đẩy việc vào thread pool,
-- scheduling và context switching,
-- quản lý callback,
-- đồng bộ dữ liệu và ownership,
-- giới hạn queue depth của provider,
+- dispatching tasks onto the thread pool,
+- scheduling and context switching,
+- callback management,
+- data synchronization and ownership,
+- provider queue-depth limits,
 
-có thể trở nên đáng kể khi file data đã ở trong page cache hoặc thao tác I/O rất nhỏ.
+can become substantial when file data already sits in the page cache or I/O operations are tiny.
 
-**Lợi ích của async là khả năng tổ chức concurrency và không chặn caller, không phải đảm bảo mỗi read mất ít nanosecond hơn.**
+**Async's advantage is structuring concurrency and avoiding blocking the caller, not guaranteeing each read takes fewer nanoseconds.**
 
-## 3. Trước khi benchmark: xác định câu hỏi cần trả lời
+## 3. Before Benchmarking: Define the Question to Answer
 
-Không bắt đầu bằng “API nào nhanh hơn?”. Hãy thay bằng một mục tiêu có thể đo:
+Do not start with "which API is faster?". Replace it with a measurable question:
 
-- “Đọc 4 KiB từ hàng nghìn vị trí ngẫu nhiên trên ổ SSD khi có 32 yêu cầu đồng thời, throughput và p99 latency thay đổi thế nào?”
-- “Worker hiện đang chờ `FileChannel.read` và không xử lý công việc khác; nếu chuyển sang async, tổng thời gian xử lý một batch thực tế có giảm không?”
-- “Với tệp 1 GiB đọc tuần tự, liệu async pipelining có tăng tốc so với sync read bằng buffer 1 MiB?”
-- “Nếu một thread service phải phục vụ nhiều phiên đọc, có thể giảm số thread bị block mà vẫn đạt SLA?”
-- “Khi storage ở xa có độ trễ cao, mức `inFlight` nào tạo điểm cân bằng giữa throughput và p99?”
-- “Nếu cần đọc có checksum/parse sau mỗi block, tính toán có thể chồng lấp I/O không, hay trở thành bottleneck mới?”
+- "Reading 4 KiB from thousands of random offsets on an SSD with 32 concurrent requests, how do throughput and p99 latency change?"
+- "Workers currently wait on `FileChannel.read` without doing other work; if switched to async, does total elapsed time for a realistic batch drop?"
+- "For a 1 GiB file read sequentially, does async pipelining beat sync reading with a 1 MiB buffer?"
+- "If one service thread serves many read sessions, can we reduce blocked threads while still meeting SLA?"
+- "With high-latency remote storage, what `inFlight` level strikes the balance between throughput and p99?"
+- "When checksumming/parsing after each block read, can computation overlap I/O, or does it become the new bottleneck?"
 
-### 3.1. Xác định mục tiêu ưu tiên
+### 3.1. Identify the priority goal
 
-| Mục tiêu | Cần đo | Điều không nên suy |
+| Goal | What to Measure | What Not to Infer |
 | --- | --- | --- |
-| Tăng số request hoàn tất mỗi giây | Operations/s hoặc IOPS có correctness | Async luôn tăng throughput |
-| Chuyển nhiều byte hơn | MiB/s hoặc GiB/s | Đọc nhanh từ page cache bằng tốc độ SSD thật |
-| Giảm độ trễ người dùng | End-to-end p50/p95/p99 và timeout | Chỉ giảm thời gian `read` là đủ |
-| Giảm thread bị block | Thread count, blocked time, scheduler activity | Ít thread đồng nghĩa ít CPU |
-| Giữ CPU thấp | CPU time/%, context switches, GC | Async không dùng CPU |
-| Bảo vệ bộ nhớ | Bounded queue, số buffer × bytes, allocation rate | Tăng `inFlight` vô hạn là tốt |
-| Hoàn tất trước deadline | Deadline violations/error rate | Throughput cao luôn cải thiện p99 |
-| Tính đúng đắn và độ bền | Byte count, checksum, lỗi/partial I/O, `force` nếu write | Benchmark nhanh nhưng sai byte là hợp lệ |
+| Increase completed requests per second | Operations/s or IOPS with correctness | Async always raises throughput |
+| Transfer more bytes | MiB/s or GiB/s | Fast reads from page cache equal real SSD speed |
+| Reduce user-facing latency | End-to-end p50/p95/p99 and timeouts | Simply reducing `read` time suffices |
+| Reduce blocked threads | Thread count, blocked time, scheduler activity | Fewer threads means less CPU |
+| Keep CPU low | CPU time/%, context switches, GC | Async uses no CPU |
+| Protect memory | Bounded queue, buffer count × bytes, allocation rate | Increasing `inFlight` infinitely is good |
+| Finish before deadline | Deadline violations/error rate | High throughput always improves p99 |
+| Correctness and durability | Byte count, checksum, errors/partial I/O, `force` on write | Fast benchmark with wrong bytes is valid |
 
-Một thiết kế tốt có thể chấp nhận throughput thấp hơn đôi chút để đổi lấy p99 tốt hơn và ít biến động. Cũng có ứng dụng batch chấp nhận latency từng tác vụ cao hơn để tối đa hóa tổng throughput. **Không có một metric tối ưu cho mọi trường hợp.**
+A good design may trade slightly lower throughput for better p99 and lower variance. Conversely, batch applications may accept higher single-task latency to maximize total throughput. **No single metric is optimal for every scenario.**
 
-## 4. Kiểu tải ảnh hưởng tới lợi ích của async như thế nào?
+## 4. How Does Workload Shape Async's Benefit?
 
-| Workload | Đặc điểm | Lý do cần đo riêng |
+| Workload | Characteristics | Why Measure Separately |
 | --- | --- | --- |
-| Đọc tuần tự một file lớn | Truy cập offset tăng dần, block tương đối lớn | Read-ahead/page cache có thể làm sync đơn giản đã rất hiệu quả |
-| Đọc ngẫu nhiên block nhỏ | Mỗi request ở offset khác nhau | IOPS/queue depth quan trọng; nhiều outstanding có thể giúp một số storage |
-| Rất nhiều file nhỏ | Open/close/metadata có thể chiếm chi phí lớn | Bottleneck có thể không nằm ở `read` |
-| Nhiều file đọc độc lập | Có thể có nhiều request cùng lúc | Async giúp tổ chức concurrency nhưng sync worker pool cũng là baseline |
-| Đọc rồi parse/giải nén | I/O xen kẽ CPU | Có thể chồng lấp công việc độc lập; CPU có thể trở thành nút thắt |
-| Ghi tuần tự | Byte stream lớn, cache ghi của OS | Cần tách tốc độ accept write với durability thực sự |
-| Ghi ngẫu nhiên, overwrite | Nhiều offset, có thể xung đột | Phải xử lý thứ tự/ownership, checksum, flush |
-| Ổ đĩa cơ học | Seek latency cao khi random | Queue sâu có thể làm seek nhiều hơn, không đảm bảo nhanh |
-| NVMe SSD | Hỗ trợ nhiều request outstanding | Có thể tận dụng concurrency nếu stack/provider/hardware hỗ trợ |
-| Network filesystem | Độ trễ, cache và giới hạn mạng | Pool, số round trip, tail latency và contention trở nên quan trọng |
-| Data nóng trong page cache | Hầu như không chờ thiết bị | Overhead async có thể chiếm tỷ trọng lớn |
-| Data vượt RAM/cache | Nhiều đọc thật tới thiết bị | Kết quả khác hoàn toàn warm-cache |
-| Phần lớn request nhỏ, thỉnh thoảng request lớn | Phân phối kích thước lệch | p99 và fairness có thể xấu đi khi queue sâu |
+| Sequential read of one large file | Increasing offsets, relatively large blocks | Read-ahead/page cache may already make simple sync highly effective |
+| Random read of small blocks | Each request at a different offset | IOPS/queue depth matters; multiple outstanding ops can help some storage |
+| Many tiny files | Open/close/metadata can dominate cost | Bottleneck may not be in `read` |
+| Many independent files read | Multiple requests can run concurrently | Async helps structure concurrency, though sync worker pool is also a baseline |
+| Read then parse/decompress | I/O interleaved with CPU | Can overlap independent work; CPU may become the bottleneck |
+| Sequential write | Large byte stream, OS write cache | Must separate write-accept speed from true durability |
+| Random write, overwrites | Multiple offsets, potential conflicts | Must handle ordering/ownership, checksums, flush |
+| Mechanical HDD | High seek latency on random access | Deep queues can increase seeking, not guarantee speedup |
+| NVMe SSD | Supports many outstanding requests | Can exploit concurrency if stack/provider/hardware support it |
+| Network filesystem | Latency, caching, network limits | Pools, round trips, tail latency, and contention become critical |
+| Hot data in page cache | Almost zero device waiting | Async overhead can represent a large fraction |
+| Data exceeding RAM/cache | Many real device reads | Completely different results from warm cache |
+| Mostly small requests, occasional large ones | Skewed size distribution | p99 and fairness can degrade under deep queues |
 
-**Không lấy một workload duy nhất để thay mặt các workload khác.** Đo đọc ngẫu nhiên 4 KiB không đủ để kết luận cho sao lưu tuần tự 1 MiB; đo một file tạm 4 MiB đọc lặp nhiều lần càng không thay được benchmark cold-cache trên một tập dữ liệu lớn hơn RAM.
+**Never let a single workload speak for all workloads.** Measuring 4 KiB random reads cannot support conclusions for 1 MiB sequential backups; measuring a 4 MiB temp file read repeatedly certainly cannot substitute for a cold-cache benchmark on a dataset larger than RAM.
 
-### 4.1. Độ sâu yêu cầu đang chờ — `inFlight`
+### 4.1. Pending request depth — `inFlight`
 
-Giả sử ứng dụng submit các phép đọc async độc lập:
+Suppose an application submits independent async reads:
 
 ```text
 depth=1:
@@ -175,103 +175,103 @@ depth=4:
 submit A,B,C,D -> collect completions -> submit next batch
 ```
 
-`depth=4` cho phép nhiều I/O cùng outstanding, nhưng cũng yêu cầu nhiều buffer độc lập và có thể tăng áp lực queue/thread pool. Nếu storage hoặc CPU đã bão hòa, tăng depth chỉ làm **thời gian chờ trong hàng đợi** và p99 tăng.
+`depth=4` keeps multiple I/O operations outstanding, yet also requires multiple independent buffers and can raise queue/thread-pool pressure. Once storage or CPU is saturated, increasing depth only increases **queue wait time** and p99.
 
-Cần kiểm tra các mức ví dụ `1, 2, 4, 8, 16, 32` trong giới hạn môi trường, không coi `32` mặc định tốt hơn `8`.
+Test levels such as `1, 2, 4, 8, 16, 32` within environment limits; do not assume `32` is inherently better than `8`.
 
-### 4.2. Không so serial sync với async depth=32 rồi kết luận “API nhanh hơn”
+### 4.2. Never compare serial sync against async depth=32 and conclude "the API is faster"
 
-Nếu bên sync chạy một thread với một request tại một thời điểm, còn bên async có 32 request cùng lúc, phép thử đã thay đổi **cả API lẫn concurrency**. Khi thấy async throughput cao hơn, không thể tách riêng tác động của bất đồng bộ với tác động của nhiều request outstanding.
+If sync runs one thread with one request at a time while async has 32 simultaneous requests, the test changed **both the API and the concurrency**. Seeing higher async throughput cannot separate the effect of asynchrony from the effect of multiple outstanding requests.
 
-Cần có baseline thứ ba:
+Include a third baseline:
 
-- **Sync serial:** một `FileChannel`, một worker.
-- **Sync concurrent:** nhiều worker với `FileChannel.read(ByteBuffer,position)` hoặc một thiết kế sync có concurrency tương đương.
-- **Async concurrent:** `AsynchronousFileChannel`, cùng số request đang chờ và cùng giới hạn tài nguyên.
+- **Sync serial:** one `FileChannel`, one worker.
+- **Sync concurrent:** multiple workers using `FileChannel.read(ByteBuffer,position)` or an equivalent concurrent sync design.
+- **Async concurrent:** `AsynchronousFileChannel`, same outstanding request count and same resource limits.
 
-Chỉ khi so cùng mức concurrency, cùng data và điều kiện tương đương mới có cơ sở nói về **chi phí/lợi ích API** ngoài yếu tố đồng thời.
+Only when comparing at equal concurrency, identical data, and equivalent conditions can you speak about **API cost/benefit** separate from concurrency.
 
-## 5. Các metric quan trọng và công thức
+## 5. Key Metrics and Formulas
 
-### 5.1. Throughput theo byte
+### 5.1. Byte throughput
 
-Nếu một batch đọc thành công `B` byte trong `T` giây:
+If a batch successfully reads `B` bytes in `T` seconds:
 
 \[
 \text{Throughput (MiB/s)}=\frac{B}{1024^2 \times T}
 \]
 
-Dùng **MiB** (1 MiB = 1.048.576 byte) khi chia cho `1024²`; nếu báo `MB/s` theo hệ thập phân phải chia cho `1.000.000`. Không trộn hai đơn vị khi so.
+Use **MiB** (1 MiB = 1,048,576 bytes) when dividing by `1024²`; if reporting decimal `MB/s`, divide by `1,000,000`. Do not mix the two units when comparing.
 
-Ví dụ 40 MiB trong 2 giây cho throughput **20 MiB/s**. Nhưng nếu 40 MiB được đọc từ cache, con số không phải thông số băng thông vật lý của ổ đĩa.
+For instance, 40 MiB in 2 seconds gives **20 MiB/s**. Yet if those 40 MiB were read from cache, the figure is not the disk's physical bandwidth.
 
-### 5.2. IOPS và operations/s
+### 5.2. IOPS and operations/s
 
 \[
-\text{Operations/s}=\frac{\text{Số thao tác hoàn tất}}{\text{Thời gian đo (giây)}}
+\text{Operations/s}=\frac{\text{Completed operations}}{\text{Measurement duration (seconds)}}
 \]
 
-Với tất cả thao tác đều là một read 4 KiB, operations/s gần với **IOPS ở tầng lời gọi ứng dụng**. Nhưng **không tự đồng nhất** với số I/O thật gửi tới SSD: page cache, read-ahead và provider có thể ghép/tách những yêu cầu.
+When every operation is a single 4 KiB read, operations/s approximates **application-call-layer IOPS**. However, **do not automatically equate it** with actual I/Os sent to the SSD: page cache, read-ahead, and providers may coalesce/split requests.
 
-Nếu một request logical gồm nhiều `read` do partial completion, cần quyết định đếm **request logical** hay **lần gọi read vật lý/API**, và dùng định nghĩa nhất quán.
+If one logical request comprises multiple `read` calls due to partial completions, decide whether to count **logical requests** or **physical/API read calls**, and stick to a consistent definition.
 
-### 5.3. Latency của một request
+### 5.3. Latency of a single request
 
-Ví dụ một request bắt đầu lúc `t0` và hoàn tất lúc `t1`:
+Suppose a request starts at `t0` and finishes at `t1`:
 
 \[
 L=t_1-t_0
 \]
 
-Phải nói rõ **ranh giới**:
+State **boundaries** explicitly:
 
-- **Submission-to-completion latency:** tính từ lúc ứng dụng submit `read` đến callback/`Future` hoàn tất.
-- **Queue + I/O + validation latency:** tính từ lúc request đi vào hàng đợi ứng dụng đến khi byte được kiểm chứng và sẵn sàng cho bước tiếp theo.
-- **End-to-end user latency:** từ lúc nhận tác vụ người dùng đến khi trả kết quả, bao gồm queue, I/O, CPU, serialization, network và các bước khác.
+- **Submission-to-completion latency:** from when the application submits `read` until the callback/`Future` completes.
+- **Queue + I/O + validation latency:** from when the request enters the application queue until bytes are verified and ready for the next step.
+- **End-to-end user latency:** from receiving the user task until returning the response, including queueing, I/O, CPU, serialization, network, and other steps.
 
-Một benchmark chỉ đo `Future.get()` **sau khi operation đã chạy được một lúc** có thể đo thiếu phần thời gian thao tác xảy ra trước `get()`. Dùng mốc bắt đầu nhất quán để đo toàn bộ latency.
+A benchmark that only times `Future.get()` **after the operation has already been running for a while** misses the portion of operation time prior to `get()`. Use a consistent start timestamp to measure full latency.
 
-### 5.4. p50, p95 và p99
+### 5.4. p50, p95, and p99
 
-Với `N` thời gian **của từng request**, sắp xếp chúng và tính các phân vị:
+Given `N` durations **of individual requests**, sort them and compute percentiles:
 
-- **p50:** 50% request có latency không vượt quá mức gần phân vị này.
-- **p95:** mức gần 95% request không vượt quá.
-- **p99:** phản ánh vùng đuôi độ trễ, quan trọng khi có SLA chặt.
+- **p50:** 50% of requests have latency no greater than roughly this percentile.
+- **p95:** level not exceeded by roughly 95% of requests.
+- **p99:** reflects the latency tail, critical under strict SLAs.
 
-**Không lấy “median của năm thời gian chạy cả batch” rồi gọi đó là “p50 request latency”.** Hai đối tượng thống kê khác nhau: một bên là **run-level elapsed time**, một bên là **request-level latency distribution**.
+**Never take "the median of five whole-batch run times" and call it "p50 request latency".** They are different statistical quantities: one is **run-level elapsed time**, while the other is the **request-level latency distribution**.
 
-Với số quan sát nhỏ, ước lượng p99 kém ổn định. Muốn đo p99 nghiêm túc phải có đủ request, workload lặp có kiểm soát và ghi nhận outliers/retries.
+With few observations, p99 estimates are unstable. Serious p99 measurement requires enough requests, controlled repetition, and tracking outliers/retries.
 
-### 5.5. CPU, GC, thread và context switch
+### 5.5. CPU, GC, threads, and context switches
 
-Thời gian wall-clock không đủ để hiểu chi phí:
+Wall-clock time alone cannot explain costs:
 
-- `ThreadMXBean`/profiler có thể giúp đo thời gian CPU theo thread khi hỗ trợ.
-- JFR (Java Flight Recorder), GC logs, metrics OS có thể hỗ trợ quan sát allocation, GC pause, thread scheduling và file I/O theo khả năng nền tảng.
-- Theo dõi **số thread sống**, thread bị block, pool queue, callback latency, contention và số buffer đang outstanding.
-- Tăng throughput nhưng CPU tăng mạnh hoặc GC nhiều hơn có thể không đáng với một dịch vụ cần tài nguyên ổn định.
+- `ThreadMXBean`/profilers can measure per-thread CPU time where supported.
+- JFR (Java Flight Recorder), GC logs, and OS metrics help observe allocation, GC pauses, thread scheduling, and file I/O per platform support.
+- Track **live thread counts**, blocked threads, pool queues, callback latency, contention, and outstanding buffer counts.
+- Higher throughput paired with surging CPU or heavier GC may not be worthwhile for a service needing stable resources.
 
-**Không báo “async ít CPU hơn” chỉ dựa vào số thread ứng dụng không phải đợi trong `Future.get()`**; chi phí có thể chuyển sang thread pool của provider.
+**Never claim "async uses less CPU" merely because application threads aren't waiting in `Future.get()`**; work may simply shift onto the provider's thread pool.
 
-### 5.6. Error rate và completeness
+### 5.6. Error rate and completeness
 
-Một bài đo performance hợp lệ cần kiểm tra:
+A valid performance benchmark must verify:
 
-- Tổng số logical operation mong đợi = thực tế hoàn tất.
-- Số byte đọc/ghi, EOF và partial completions được xử lý đúng.
-- ByteBuffer không bị sửa hoặc tái sử dụng khi I/O còn outstanding.
-- Dữ liệu nhận được đúng offset/byte, có checksum/validation phù hợp.
-- Timeout, cancellation, interrupted wait và channel close được xử lý minh bạch.
-- Không âm thầm bỏ request lỗi rồi báo throughput cao.
+- Expected logical operation count == actually completed count.
+- Bytes read/written, EOF, and partial completions were handled correctly.
+- ByteBuffers were never mutated or reused while I/O was outstanding.
+- Received data matches expected offsets/bytes via appropriate checksum/validation.
+- Timeouts, cancellations, interrupted waits, and channel closes were handled transparently.
+- Failed requests were never silently dropped to inflate throughput.
 
-**Nhanh nhưng đọc sai dữ liệu không phải một chiến thắng hiệu năng.**
+**Fast but reading wrong data is not a performance victory.**
 
-## 6. Queueing: vì sao concurrency có điểm bão hòa?
+## 6. Queueing: Why Does Concurrency Have a Saturation Point?
 
-Hãy xem một hệ thống nơi mỗi I/O phải đi qua hàng đợi ứng dụng, thread pool của async provider, file-system cache và thiết bị lưu trữ.
+Consider a system where every I/O passes through an application queue, the async provider's thread pool, the filesystem cache, and the storage device.
 
-Khi tải thấp, tăng số yêu cầu đồng thời có thể giúp **giữ thiết bị bận**. Nhưng khi số yêu cầu đến vượt năng lực hoàn tất ổn định, backlog tăng:
+At low load, increasing concurrent requests can **keep the device busy**. Once arrival rate exceeds sustainable completion capacity, backlog grows:
 
 ```text
 incoming requests
@@ -292,130 +292,130 @@ OS/filesystem/cache/storage
 completion -> validation -> response
 ```
 
-Nếu ứng dụng tiếp tục submit không giới hạn khi thiết bị đã bão hòa:
+If the application keeps submitting unboundedly once the device is saturated:
 
-- Throughput có thể **không tăng thêm**.
-- p95/p99 thường có nguy cơ tăng do hàng đợi dài.
-- Bộ nhớ tăng theo số buffer và Future/request state.
-- Callback/worker pool có thể trở thành bottleneck.
-- Timeout có thể tăng; việc hủy có thể tạo thêm chi phí.
-- Việc đóng/shutdown mất nhiều công việc dở hơn.
+- Throughput may **stop increasing**.
+- p95/p99 typically risk rising due to long queues.
+- Memory grows with buffer counts and Future/request state.
+- The callback/worker pool can become a bottleneck.
+- Timeouts may rise; cancellations can add extra overhead.
+- Closing/shutdown leaves more unfinished work.
 
-### 6.1. Little's Law để định hướng, không dùng mù quáng
+### 6.1. Little's Law for guidance, not blind application
 
-Trong một hệ thống ổn định, một quan hệ thường dùng là:
+In a stable system, a commonly used relationship is:
 
 \[
 L=\lambda W
 \]
 
-Ở đây `L` là số request trung bình trong hệ thống, `λ` là thông lượng request/giây và `W` là thời gian một request trung bình ở trong hệ thống.
+Here `L` is the average number of requests in the system, `λ` is the arrival/completion rate (requests/second), and `W` is the average time a request spends in the system.
 
-Ví dụ nếu 500 request/giây và mỗi request trung bình sống 0,02 giây, mức concurrency trung bình xấp xỉ `10` request. Đây là **ước tính ở trạng thái ổn định**, không phải lời hứa rằng đặt queue depth=10 luôn tối ưu.
+For example, at 500 requests/second with an average residence time of 0.02 seconds, average concurrency is roughly `10` requests. This is a **steady-state estimate**, not a promise that setting queue depth=10 is always optimal.
 
-Nếu hệ thống có burst, backlog không ổn định, p99 lớn hoặc saturation, phải đo phân phối và chính sách backpressure thực tế. Không lấy trung bình để thay cho tail-latency SLA.
+With bursts, unstable backlogs, heavy p99 tails, or saturation, measure the actual distribution and backpressure policy. Never substitute averages for tail-latency SLAs.
 
-### 6.2. Bounded in-flight và buffer budget
+### 6.2. Bounded in-flight and buffer budgets
 
-Mỗi yêu cầu async sử dụng `ByteBuffer` riêng 64 KiB và ứng dụng cho phép 128 request outstanding thì **riêng dung lượng payload của các buffer đó** đã là 8 MiB, chưa kể Future, metadata, cache, pool và object bổ trợ. Nếu buffer lớn hơn hoặc request tăng không giới hạn, bộ nhớ có thể tăng rất nhanh.
+If each async request uses its own 64 KiB `ByteBuffer` and the application permits 128 outstanding requests, **the payload capacity of those buffers alone** is 8 MiB, excluding Futures, metadata, caches, pools, and helper objects. With larger buffers or unbounded requests, memory usage can spike rapidly.
 
-Cần quản lý **buffer ownership**: chỉ tái sử dụng buffer sau khi request liên quan đã thực sự hoàn tất, không chỉ sau khi đã submit hoặc khi một waiter timeout.
+Enforce **buffer ownership**: reuse a buffer only after its associated request has genuinely completed, not right after submission or when a waiter times out.
 
-## 7. Quy trình thiết kế benchmark công bằng
+## 7. Process for Designing a Fair Benchmark
 
-### 7.1. Ghi giả thuyết, đừng chỉ thu số
+### 7.1. State a hypothesis, don't just collect numbers
 
-Một giả thuyết có thể kiểm chứng:
+A testable hypothesis:
 
-> Với 1.000 request đọc độc lập, block 4 KiB, dataset lớn hơn RAM và storage hỗ trợ nhiều request đồng thời, async depth=8 có thể cải thiện throughput so với sync serial; nhưng muốn quy công cho async phải so thêm sync concurrent depth=8.
+> For 1,000 independent 4 KiB read requests on a dataset larger than RAM and storage supporting multiple concurrent requests, async depth=8 may improve throughput over sync serial; however, attributing the gain to async requires comparing against sync concurrent depth=8.
 
-Các từ **“có thể”**, “khi” và mô tả điều kiện có ý nghĩa thật: kết quả không được xác định trước.
+Words like **"may"**, "when", and explicit conditions matter: outcomes are not predetermined.
 
-### 7.2. Đảm bảo cùng một lượng công việc
+### 7.2. Ensure the exact same amount of work
 
-Giữa các biến thể:
+Across variants:
 
-- Cùng nội dung file và cùng tổng byte.
-- Cùng danh sách offset, thứ tự tuần tự/ngẫu nhiên theo seed cố định nếu đó là yếu tố muốn kiểm soát.
-- Cùng kích cỡ block và cách xử lý partial read.
-- Cùng kiểm chứng byte kết quả.
-- Cùng mức concurrency ở nhóm so sánh “API với API”; nếu thay queue depth, hãy ghi rõ.
-- Cùng trạng thái cache mong muốn (warm hoặc cold), cùng pool/resource lifecycle được chỉ định.
-- Cùng dữ liệu đầu ra/logging (tốt nhất không in log trong vùng đo).
-- Không thay đồng thời kích thước block, thuật toán checksum và số thread rồi quy toàn bộ khác biệt cho async.
+- Same file content and same total bytes.
+- Same offset list, sequential/random order using a fixed seed when controlling that factor.
+- Same block size and partial-read handling.
+- Same verification of result bytes.
+- Same concurrency level when comparing "API vs API"; if varying queue depth, document it clearly.
+- Same intended cache state (warm or cold) and specified pool/resource lifecycle.
+- Same output/logging behavior (ideally no logging inside the timed region).
+- Do not change block size, checksum algorithm, and thread count simultaneously and credit the entire difference to async.
 
-### 7.3. Tách setup khỏi đoạn timing
+### 7.3. Separate setup from the timed section
 
-Một microbenchmark chỉ định đo read nên **không tính** vào vùng đo:
+A microbenchmark intending to measure reads alone should **exclude** from the timed region:
 
-- Tạo fixture và ghi file ban đầu.
-- Tạo danh sách offset ngẫu nhiên.
-- Đọc cấu hình môi trường hoặc khởi động JVM.
-- In log từng request.
-- Tạo một thư mục tạm mỗi lần đọc.
-- Mở/đóng channel, **trừ khi lifecycle mở/đóng là đúng điều bạn cần đo**.
+- Creating fixtures and writing the initial file.
+- Generating random offset lists.
+- Reading environment configuration or starting the JVM.
+- Printing per-request logs.
+- Creating a temp directory per read.
+- Opening/closing channels, **unless open/close lifecycle is specifically what you intend to measure**.
 
-Nếu sản phẩm cần mở và đóng một file cho mỗi tác vụ, benchmark end-to-end **phải tính cả open/close**. Còn nếu sản phẩm giữ channel lâu dài, benchmark steady-state nên mở channel trước đoạn đo. Hai phép thử trả lời hai câu hỏi khác nhau.
+If production opens and closes a file per task, an end-to-end benchmark **must include open/close**. If production keeps channels open long-term, steady-state benchmarks should open channels before the timed section. Those two tests answer two different questions.
 
-### 7.4. JIT warmup và thứ tự chạy
+### 7.4. JIT warmup and execution order
 
-Một lần chạy đầu có thể mang overhead class loading, JVM/JIT compilation và khởi tạo thread pool. Cần:
+An initial run can include class loading, JVM/JIT compilation, and thread pool initialization overhead. You must:
 
-1. Warmup mỗi biến thể.
-2. Chạy nhiều vòng đo sau warmup.
-3. Hoán đổi hoặc xoay thứ tự các biến thể để hạn chế một mode luôn hưởng lợi từ cache/JIT ở cuối.
-4. Công bố phân phối theo lần đo thay vì chọn một sample đẹp.
-5. Khi cần đo microbenchmark nghiêm túc, cân nhắc JMH, fork JVM và cơ chế blackhole/kiểm soát tối ưu hóa thích hợp; **đọc/ghi file vẫn cần thận trọng với page cache và môi trường I/O**.
+1. Warm up every variant.
+2. Run multiple measurement rounds after warmup.
+3. Rotate or alternate variant execution order to limit one mode from always benefiting from cache/JIT at the end.
+4. Report the distribution across runs rather than cherry-picking one pretty sample.
+5. For serious microbenchmarking, consider JMH, forked JVMs, and proper blackholes/dead-code-elimination guards; **file read/write still requires caution regarding page cache and I/O environment**.
 
-Trong ví dụ chạy được phía dưới, có warmup và **năm vòng đo**, xoay thứ tự ba mode. Đây là **demo phương pháp**, không phải một bộ suite kết luận hiệu năng production.
+In the runnable example below, there is a warmup and **five measurement rounds**, rotating the three modes' order. This is a **methodology demo**, not a conclusive production performance suite.
 
-### 7.5. Caching: warm-cache và cold-cache là hai workload khác nhau
+### 7.5. Caching: warm-cache and cold-cache are two distinct workloads
 
-Nếu tạo file 4 MiB rồi liên tục đọc lại trong một JVM, rất có khả năng dữ liệu vẫn ở **OS page cache**. Lúc đó con số MiB/s của read có thể chủ yếu phản ánh:
+If you create a 4 MiB file and read it repeatedly in a JVM, the data very likely stays in the **OS page cache**. Then measured MiB/s may primarily reflect:
 
-- Copy từ cache và overhead API;
-- Chi phí callback/Future/scheduler;
-- Cache CPU và mức tối ưu của hệ điều hành;
-- JIT/allocator và đo thời gian ngắn.
+- Copying from cache and API overhead;
+- Callback/Future/scheduler costs;
+- CPU caches and OS optimizations;
+- JIT/allocators and short-duration timing.
 
-Điều đó **không sai** nếu sản phẩm cũng thường đọc dữ liệu nóng từ cache. Nhưng không dùng nó để công bố throughput ổ NVMe hay kết luận về dữ liệu lạnh từ network share.
+That is **not wrong** if production also routinely reads hot cached data. Yet never use it to publish NVMe drive throughput or draw conclusions about cold data on a network share.
 
-Muốn đo cold-cache cần **định nghĩa và kiểm soát trạng thái dữ liệu** theo môi trường: dataset đủ lớn, phương pháp chuẩn bị, ảnh hưởng của file system và OS, cùng quyền thao tác. Không khuyến nghị xóa cache toàn hệ thống trên máy dùng chung chỉ để làm benchmark và không nói rằng tạo tên file mới đảm bảo 100% cold-cache.
+Measuring cold-cache requires **defining and controlling data state** per environment: sufficiently large datasets, preparation methods, filesystem/OS behavior, and appropriate permissions. Flushing system-wide caches on shared machines just for benchmarking is discouraged, and creating a new filename does not guarantee 100% cold-cache reads.
 
-### 7.6. Môi trường hệ thống phải được ghi lại
+### 7.6. Record the system environment
 
-Tối thiểu ghi:
+At minimum record:
 
-- Phiên bản JDK/build/vendor, OS và Java runtime options.
-- Loại file system và storage thực tế (SSD/HDD/NAS/network mount).
-- Kích cỡ fixture và tỷ lệ so với RAM/page cache.
-- CPU cores, bộ nhớ, cgroup/VM/container nếu có.
-- Mức tải ngoài/antivirus/indexing, công việc song song.
-- Cách cấu hình thread pool, số worker, `inFlight` và buffer memory.
-- Kiểu đọc/ghi, block size, offset distribution, dataset và seed.
-- Số vòng warmup, số vòng đo, đo wall-clock hay CPU.
-- Lỗi, timeout và tỷ lệ hoàn tất.
+- JDK version/build/vendor, OS, and Java runtime options.
+- Filesystem type and actual storage (SSD/HDD/NAS/network mount).
+- Fixture size and its ratio to RAM/page cache.
+- CPU cores, memory, and cgroup/VM/container limits if any.
+- External load / antivirus / indexing and concurrent tasks.
+- Thread pool configuration, worker count, `inFlight`, and buffer memory.
+- Read/write pattern, block size, offset distribution, dataset, and seed.
+- Warmup rounds, measurement rounds, and wall-clock vs CPU timing.
+- Errors, timeouts, and completion rate.
 
-Không dùng số benchmark từ một laptop làm đặc tả performance cho production server nếu không có kiểm chứng trên môi trường đích.
+Never use benchmark numbers from a laptop as a performance specification for a production server without validating on the target environment.
 
-## 8. Bộ kiểm thử Java 17+ — so sánh cùng dữ liệu, không hardcode kết luận
+## 8. Java 17+ Test Suite — Comparing Identical Data Without Hardcoded Conclusions
 
-Ví dụ **`WorkloadDrivenIoBenchmark.java`** thực hiện:
+The example **`WorkloadDrivenIoBenchmark.java`** performs:
 
-1. Tạo một file tạm **4 MiB**, gồm **1.024 block × 4.096 byte**, chứa dấu kiểm tra theo chỉ số block.
-2. Chuẩn bị hai kiểu tải: đọc **tuần tự** và đọc theo thứ tự **xáo trộn có seed cố định**.
-3. Mở **`FileChannel`** và **`AsynchronousFileChannel`** trên cùng file ở chế độ READ.
-4. So ba phương án: **sync serial**, **async depth=1**, **async depth=8**.
-5. Với mỗi kiểu tải, chạy thử mỗi phương án một lần để warmup và kiểm tra correctness.
-6. Chạy **5 vòng đo**, xoay thứ tự ba phương án.
-7. Dùng `System.nanoTime()` để tính **elapsed time của toàn bộ batch đọc**, không dùng timestamp làm độ trễ một request riêng lẻ.
-8. Kiểm tra các byte dấu hiệu ở đầu/giữa/cuối block và fingerprint tổng, cùng số byte đã đọc.
-9. In **median của năm thời gian batch** theo millisecond; kết quả này **không phải p50 latency của từng request**.
-10. Đóng cả hai channel và xóa file tạm.
+1. Creates a **4 MiB** temp file consisting of **1,024 blocks × 4,096 bytes**, containing markers tied to block index.
+2. Prepares two workloads: **sequential** reads and **fixed-seed shuffled** reads.
+3. Opens **`FileChannel`** and **`AsynchronousFileChannel`** on the same file in READ mode.
+4. Compares three approaches: **sync serial**, **async depth=1**, and **async depth=8**.
+5. For each workload, runs each approach once for warmup and correctness verification.
+6. Runs **5 measurement rounds**, rotating the order of the three modes.
+7. Uses `System.nanoTime()` to compute **elapsed time of the entire read batch**, not individual request latencies.
+8. Checks marker bytes at block start/near-start/end, an overall fingerprint, and total bytes read.
+9. Prints the **median of the five batch times** in milliseconds; this result is **not per-request p50 latency**.
+10. Closes both channels and deletes the temp file.
 
-Đây là **benchmark giáo dục nhỏ**: tốt để thấy kết quả có thể trái với khẩu hiệu “async luôn nhanh hơn”, nhưng không có đủ điều kiện để tuyên bố API nhanh hơn nói chung hoặc thiết bị lưu trữ đạt throughput được đo trên dataset đã cache.
+This is a **small educational benchmark**: good for seeing results contradict the "async is always faster" slogan, yet insufficient for claiming an API is universally faster or that the storage device achieves the throughput measured on a cached dataset.
 
-### 8.1. Mã đầy đủ: `WorkloadDrivenIoBenchmark.java`
+### 8.1. Complete code: `WorkloadDrivenIoBenchmark.java`
 
 ```java
 import java.io.IOException;
@@ -655,16 +655,16 @@ public final class WorkloadDrivenIoBenchmark {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 WorkloadDrivenIoBenchmark.java
 java WorkloadDrivenIoBenchmark
 ```
 
-### 8.2. Kết quả một lần chạy thực tế trong môi trường kiểm thử
+### 8.2. Results of one actual run in the test environment
 
-Bản dưới là **stdout một lần chạy thành công đã kiểm chứng trên Windows/JDK 17, file system mặc định**. Những số millisecond **không phải output cố định**: chúng sẽ khác khi đổi máy, tải CPU, file system, JDK và ngay cả giữa hai lần chạy trên cùng máy.
+Below is the **stdout of one verified successful run on Windows/JDK 17, default filesystem**. These millisecond numbers **are not fixed outputs**: they will change across machines, CPU loads, filesystems, JDKs, and even between two runs on the same machine.
 
 ```text
 fixture bytes = 4194304
@@ -682,68 +682,68 @@ checks = PASS
 cleanup = done
 ```
 
-Kết quả **trong một lần chạy này**:
+Results **in this single run**:
 
-- Cả ba cấu hình đều vượt kiểm tra dữ liệu.
-- Đọc đồng bộ serial có median batch time thấp nhất trong cả hai kiểu tải.
-- Async depth=8 tốt hơn async depth=1, nhưng vẫn chậm hơn sync serial ở fixture **4 MiB** này.
-- Không có căn cứ khẳng định đây là xếp hạng đúng trên NVMe dưới tải cao, network filesystem, ứng dụng có CPU work xen kẽ, hoặc dataset lớn hơn RAM.
-- Không có căn cứ suy ra số MiB/s tính từ kết quả này là throughput vật lý của thiết bị; file nhỏ có thể đã nằm trong page cache.
+- All three configurations passed data verification.
+- Synchronous serial reading had the lowest median batch time across both workloads.
+- Async depth=8 beat async depth=1, yet remained slower than sync serial on this **4 MiB** fixture.
+- There is no basis to claim this ranking holds on NVMe under heavy load, network filesystems, applications interleaving CPU work, or datasets larger than RAM.
+- There is no basis to treat MiB/s derived from these numbers as physical device throughput; the small file may reside in page cache.
 
-**Đây chính là thông điệp của chủ đề:** không đo thì không biết phương án nào phù hợp; đo **một lần** và bỏ qua workload thực cũng vẫn chưa đủ để quyết định production.
+**This is the core message of the topic:** without measuring, you do not know which option fits; measuring **once** and ignoring real workloads is still not enough for production decisions.
 
-### 8.3. Vì sao ba cấu hình này **chưa** chứng minh async chậm hơn sync nói chung?
+### 8.3. Why do these three configurations **not** prove async is slower than sync in general?
 
-Phép so được thiết kế để dạy phương pháp, nhưng có các giới hạn cố ý và cần nói rõ:
+The comparison is designed to teach methodology, with deliberate limitations that must be stated explicitly:
 
-1. Dataset chỉ **4 MiB**, nhiều khả năng **warm-cache**.
-2. `FileChannel` chạy **một thread**, async depth=8 có nhiều request outstanding; mức concurrency chưa tương đương.
-3. Biến thể async dùng `Future.get` theo **thứ tự submit**, có thể bị *head-of-line blocking* nếu request sau hoàn tất trước request đầu.
-4. Async depth=8 submit **theo từng batch**, chưa có một sliding window liên tục để lấp chỗ trống ngay khi có request hoàn tất.
-5. Chưa đo p50/p99 **của từng I/O**, cũng chưa đo CPU time, GC, pool queue hay context switch.
-6. Chưa có sync thread-pool baseline depth=8.
-7. Chưa thay block size, dataset size, read/write ratio, số producer hoặc mức tải ngoài.
-8. Một file tạm vừa tạo đã được ghi 4 MiB trước khi benchmark, khiến cache có lợi cho các lượt đọc.
-9. Median chỉ gồm năm vòng; dữ liệu chưa đủ cho kết luận độ ổn định dài hạn.
-10. Không benchmark quá trình **mở channel/đóng channel**, vì đây là bài đo read steady-state, không phải end-to-end request lifecycle.
+1. Dataset is only **4 MiB**, very likely **warm-cache**.
+2. `FileChannel` runs on **one thread**, whereas async depth=8 has multiple outstanding requests; concurrency levels are not equalized.
+3. The async variant calls `Future.get` in **submission order**, risking *head-of-line blocking* if a later request completes before the first.
+4. Async depth=8 submits **per batch**, without a continuous sliding window refilling slots the instant a request completes.
+5. Neither **per-I/O** p50/p99 nor CPU time, GC, pool queues, or context switches were measured.
+6. No sync thread-pool baseline at depth=8 was included.
+7. Block size, dataset size, read/write ratio, producer count, and external load were not varied.
+8. A freshly created temp file had 4 MiB written right before benchmarking, warming the cache for reads.
+9. Median spans only five rounds; data is insufficient for long-term stability conclusions.
+10. **Channel open/close** was not benchmarked, as this measures steady-state reads rather than end-to-end request lifecycle.
 
-Thử nghiệm vẫn hợp lệ để **kiểm tra mã chạy, quan sát chi phí tương đối trong fixture cụ thể và dạy cách đọc kết quả**. Để đưa ra quyết định kiến trúc, mở rộng nó theo ma trận thử nghiệm ở các phần sau.
+The experiment remains valid to **verify runnable code, observe relative overhead on a concrete fixture, and teach how to interpret results**. For architectural decisions, expand it using the experiment matrix in later sections.
 
-### 8.4. Vì sao code kiểm tra partial reads?
+### 8.4. Why does the code check for partial reads?
 
-Kể cả một read yêu cầu 4096 byte, kết quả có thể chuyển **ít hơn số byte còn trống**. Do đó cả sync và async đều kiểm tra `buffer.hasRemaining()` và tiếp tục đọc tại `offset + buffer.position()` cho đến đủ block hoặc gặp lỗi.
+Even when a read requests 4096 bytes, the result can transfer **fewer than the available bytes**. Hence both sync and async check `buffer.hasRemaining()` and keep reading at `offset + buffer.position()` until the block is full or an error occurs.
 
-Với `AsynchronousFileChannel`, một `Future<Integer>` hoàn tất mới bảo đảm **lần đọc đó** đã kết thúc; nếu còn byte thiếu, code submit một read tiếp theo sau completion. Không dùng cùng `ByteBuffer` cho hai operation outstanding cùng lúc. Mỗi slot của batch có buffer riêng, được tái sử dụng **chỉ sau khi toàn bộ batch đã được chờ hoàn tất**.
+With `AsynchronousFileChannel`, one `Future<Integer>` completing only guarantees **that single read** finished; if bytes remain missing, the code submits the next read after completion. Never use the same `ByteBuffer` for two simultaneously outstanding operations. Each batch slot has its own buffer, reused **only after the entire batch has completed**.
 
-### 8.5. Vì sao dùng `get(10, TimeUnit.SECONDS)`?
+### 8.5. Why use `get(10, TimeUnit.SECONDS)`?
 
-Timeout 10 giây là **giới hạn test cho mỗi Future read**, giúp demo không chờ mãi nếu provider/storage gặp sự cố. Nó không có nghĩa async sẽ tự cancel request khi hết 10 giây. Trong ứng dụng production, timeout phải đi kèm state machine, chính sách cancellation, quản lý buffer và cleanup; không bỏ qua operation có thể hoàn tất muộn.
+The 10-second timeout is a **test safety bound per Future read**, preventing the demo from hanging forever if the provider/storage stalls. It does not mean async automatically cancels the request after 10 seconds. In production, timeouts must be paired with state machines, cancellation policies, buffer management, and cleanup; do not ignore an operation that might complete late.
 
-### 8.6. Vì sao không dùng phép đo p99 từ chương trình này?
+### 8.6. Why not take p99 from this program?
 
-Code đo thời gian của **1024 block như một batch**, mỗi biến thể có **năm thời gian đo**. `medianMillis` là median của **năm batch durations**, không phải p50 request-level latency. Muốn p95/p99 của request, phải ghi timestamp cho **từng logical I/O** (bao gồm hàng đợi theo định nghĩa) và có nhiều observation hơn.
+The code times **1024 blocks as a batch**, with **five timing samples** per variant. `medianMillis` is the median of **five batch durations**, not p50 request-level latency. For request p95/p99, record timestamps for **each logical I/O** (including queue wait per definition) across many more observations.
 
-### 8.7. Kiểm tra fingerprint có đủ để bảo đảm toàn vẹn sản xuất?
+### 8.7. Is the fingerprint check sufficient for production integrity?
 
-Không. Code kiểm tra dấu `int` ở đầu block, một byte gần đầu, byte cuối và tổng fingerprint — đủ phát hiện nhiều lỗi offset/partial read trong fixture, nhưng **không phải cryptographic digest và không kiểm chứng mọi byte của mọi block**.
+No. The code checks an `int` marker at block start, one byte near the start, the last byte, and a summed fingerprint — enough to catch many offset/partial-read bugs in the fixture, yet **not a cryptographic digest and does not verify every byte of every block**.
 
-Với một hệ thống lưu trữ dữ liệu quan trọng, benchmark cần checksum mạnh hơn hoặc đối chiếu toàn bộ payload, cùng xác nhận byte count và semantic correctness. Không lấy sự thành công của fingerprint minh họa làm bằng chứng nội dung mọi byte không thể sai.
+For a critical storage system, benchmarks need stronger checksums or full-payload comparison alongside byte counts and semantic correctness. Never treat the illustrative fingerprint passing as proof no byte could ever be wrong.
 
-## 9. Thiết kế benchmark nâng cao: baseline đồng bộ nhiều worker
+## 9. Advanced Benchmark Design: Multi-Worker Synchronous Baseline
 
-Nếu muốn tách tác động **API** khỏi tác động **concurrency**, phải có nhóm sync concurrent với cùng `inFlight`.
+To separate **API** impact from **concurrency** impact, include a concurrent sync group with matching `inFlight`.
 
-Một hướng thiết kế:
+One design approach:
 
-1. Khởi tạo một `ExecutorService` có đúng `N` worker.
-2. Với mỗi index, submit một `Callable` đọc một block bằng positional `FileChannel.read(buffer,offset)`, bảo đảm mỗi task có `ByteBuffer` riêng hoặc pool buffer có ownership rõ.
-3. Bounded submission: chỉ cho phép tối đa `N` hoặc một giới hạn tương đương đang outstanding.
-4. Dùng `CompletionService`, `Future` hoặc cơ chế khác để thu kết quả và thay request đã hoàn tất bằng request mới.
-5. Không ghi log trong vùng đo; checksum/validation tương đương.
-6. Chạy song song nhóm async depth=`N` trên cùng offset list và tài nguyên CPU/storage.
-7. So cả throughput, p95/p99, CPU, số thread và memory footprint.
+1. Create an `ExecutorService` with `N` workers.
+2. For each index, submit a `Callable` reading one block via positional `FileChannel.read(buffer,offset)`, ensuring each task has its own `ByteBuffer` or a pool buffer with clear ownership.
+3. Bounded submission: permit at most `N` or an equivalent limit outstanding.
+4. Use `CompletionService`, `Future`, or another mechanism to collect results and replace completed requests with new ones.
+5. Do not log inside the timed region; apply equivalent checksum/validation.
+6. Run alongside the async depth=`N` group using the same offset list and CPU/storage resources.
+7. Compare throughput, p95/p99, CPU, thread count, and memory footprint.
 
-Đoạn khung minh họa:
+Illustrative skeleton:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -755,363 +755,363 @@ try {
     ExecutorCompletionService<Long> completed =
             new ExecutorCompletionService<>(pool);
 
-    // Submit các tác vụ đọc một block bằng FileChannel positional read,
-    // giữ tối đa 8 task outstanding và đọc kết quả hoàn tất.
-    // Mỗi tác vụ phải sở hữu buffer riêng; không ghi đồng thời một buffer.
+    // Submit tasks reading one block via FileChannel positional read,
+    // keeping at most 8 tasks outstanding and collecting completed results.
+    // Each task must own its own buffer; never write concurrently to one buffer.
 } finally {
     pool.shutdown();
 }
 ```
 
-Đây là **đoạn phác thảo trong một phương thức**, chưa phải code runnable đầy đủ: phải khai báo tác vụ, channel, danh sách offsets và chờ kết quả/`awaitTermination`. Nó chỉ mô tả cách lập baseline, không giả vờ rằng vài dòng trên đã tạo một so sánh công bằng.
+This is an **in-method outline**, not complete runnable code: tasks, channel, offset list, and result collection/`awaitTermination` must be supplied. It simply sketches how to build the baseline rather than pretending a few lines form a fair comparison.
 
-**Điểm quan trọng:** `FileChannel` hỗ trợ positional I/O và an toàn dùng nhiều thread theo hợp đồng; tuy nhiên implementation có thể tuần tự hóa một số operation và storage có thể là giới hạn. Benchmark cần đo **thực tế** thay vì cho rằng tám thread sync tương đương chính xác tám I/O đồng thời ở tầng kernel.
+**Important point:** `FileChannel` supports positional I/O and is thread-safe per contract; however, an implementation might serialize certain operations and storage itself can limit concurrency. Benchmarks must measure **in reality** rather than assuming eight sync threads equal exactly eight concurrent kernel-level I/Os.
 
-## 10. Cải thiện phép đo async: thu kết quả theo completion, không theo submit
+## 10. Improving Async Measurement: Collecting by Completion, Not Submission
 
-Chương trình đầy đủ dùng từng batch depth=8 và đợi các Future **theo thứ tự gửi**. Đây là một thiết kế dễ hiểu cho người mới học, nhưng có thể gây *head-of-line blocking* ở thread thu kết quả.
+The full program uses batches of depth=8 and awaits Futures **in submission order**. That design is easy for beginners to follow, yet can introduce *head-of-line blocking* on the collecting thread.
 
-Giả sử:
+Suppose:
 
 ```text
 t=0: submit A, B, C, D
-t=2: B hoàn tất
-t=3: C hoàn tất
-t=4: D hoàn tất
-t=20: A hoàn tất
+t=2: B completes
+t=3: C completes
+t=4: D completes
+t=20: A completes
 
-Future.get theo thứ tự: đợi A tới t=20, rồi mới thu B/C/D.
-Completion-driven: thu B/C/D từ t=2,3,4 và có thể nạp request mới.
+Ordered Future.get: waits for A until t=20 before collecting B/C/D.
+Completion-driven: collects B/C/D at t=2,3,4 and can submit new requests.
 ```
 
-Các thời điểm là **ví dụ tưởng tượng minh họa thuật toán**, không phải kết quả thực của một JVM/thiết bị cụ thể.
+These timestamps are **hypothetical algorithm illustrations**, not actual measurements of a specific JVM/device.
 
-Khi ứng dụng có nhiều request độc lập, hãy thử thiết kế **completion-driven sliding window**:
+When an application has many independent requests, try a **completion-driven sliding window** design:
 
-- Cấp phát trước tối đa `depth` buffer/request state.
-- Submit `depth` request ban đầu.
-- Mỗi callback `completed` xác minh byte/partial read, ghi nhận kết quả rồi **trả buffer về pool** khi không còn outstanding.
-- Khi một request logical hoàn tất, submit request tiếp theo để giữ mức outstanding gần với mục tiêu.
-- Nếu một operation fail/timeout, đánh dấu trạng thái và điều phối cleanup; không mất buffer ownership.
-- Dùng `Semaphore`/bounded queue nếu producer có thể đưa vào nhanh hơn consumer/thiết bị.
-- Tránh block callback thread trên tác vụ CPU nặng hoặc một `Future.get()` đợi kết quả của callback khác cùng pool.
+- Pre-allocate up to `depth` buffers/request states.
+- Submit the initial `depth` requests.
+- Each `completed` callback verifies bytes/partial reads, records the result, and **returns the buffer to the pool** once no longer outstanding.
+- When a logical request finishes, submit the next request to keep outstanding count near the target.
+- If an operation fails/times out, update state and coordinate cleanup without losing buffer ownership.
+- Use `Semaphore`/bounded queues if producers can submit faster than consumers/devices drain.
+- Avoid blocking callback threads on heavy CPU work or a `Future.get()` waiting on another callback in the same pool.
 
-Một mô hình sai là submit hàng triệu `channel.read(...)` cùng lúc chỉ để “tận dụng async”. Nó có thể chiếm nhiều heap, tạo queue rất dài và làm tail latency tồi hơn.
+An anti-pattern is submitting millions of `channel.read(...)` calls at once just to "leverage async". That consumes large amounts of heap, creates huge queues, and worsens tail latency.
 
-### 10.1. Mẫu callback có trách nhiệm ownership
+### 10.1. Callback pattern with ownership responsibility
 
 ```java
 channel.read(buffer, offset, requestId,
         new CompletionHandler<Integer, String>() {
             @Override
             public void completed(Integer count, String id) {
-                // Kiểm tra count; nếu partial, phải lên lịch phần còn lại.
-                // Khi logical request xong, trả buffer về pool an toàn.
-                // Chuyển kết quả tới tầng ứng dụng theo cơ chế thread-safe.
+                // Check count; if partial, schedule remainder.
+                // Once logical request finishes, safely return buffer to pool.
+                // Forward result to application layer via thread-safe mechanism.
             }
 
             @Override
             public void failed(Throwable error, String id) {
-                // Đánh dấu lỗi, thu hồi request state/buffer an toàn,
-                // chuyển nguyên nhân tới owner, cập nhật quota in-flight.
+                // Mark error, safely reclaim request state/buffer,
+                // notify owner of cause, update in-flight quota.
             }
         });
 ```
 
-Đây là **khung ý tưởng** với các biến chưa định nghĩa, không phải chương trình hoàn chỉnh. Không release buffer ngay sau `channel.read` trả về; chỉ làm vậy khi operation chắc chắn đã hoàn tất và không còn thao tác async nào giữ tham chiếu.
+This is a **conceptual skeleton** with undefined variables, not a complete program. Do not release the buffer right after `channel.read` returns; only do so once the operation has definitely completed and no async operation retains a reference.
 
-### 10.2. Không đảm bảo thứ tự hoàn tất
+### 10.2. Completion order is not guaranteed
 
-`AsynchronousFileChannel` có thể có nhiều request outstanding; **thứ tự thực hiện và thứ tự callback không được bảo đảm** trùng với thứ tự khởi tạo. Nếu ứng dụng ghi nhiều vùng chồng lấn vào cùng file, cần cơ chế điều phối thứ tự và dữ liệu đúng — không dựa vào việc “submit A rồi B nên A chắc chắn ghi xong trước B”.
+`AsynchronousFileChannel` can have multiple outstanding requests; **execution order and callback order are not guaranteed** to match initiation order. If an application writes multiple overlapping regions in the same file, coordinate ordering and data correctness explicitly — do not rely on "submitted A then B, so A definitely finishes writing before B".
 
-## 11. Ma trận thử nghiệm theo workload
+## 11. Workload-Based Experiment Matrix
 
-Một kế hoạch có tính đại diện có thể chia biến thành những chiều độc lập:
+A representative test plan can vary dimensions independently:
 
-| Chiều | Các mức ví dụ | Cần ghi nhận |
+| Dimension | Example Levels | What to Record |
 | --- | --- | --- |
-| I/O operation | Read, write, mixed | Tỷ lệ, sync/durability policy |
-| Access pattern | Sequential, random, clustered, hot set | Seed và phân phối offset |
-| Block size | 4 KiB, 16 KiB, 64 KiB, 1 MiB | Byte/read, allocation budget |
-| Dataset size | 4 MiB, 1 GiB, lớn hơn cache | Dung lượng so RAM |
-| Concurrency | 1, 2, 4, 8, 16, 32 | In-flight thực tế và số thread |
-| File count | 1 file, vài file, nhiều file nhỏ | Open/close và metadata |
-| Storage | Local SSD, HDD, NAS, remote mount | Cache, latency, throughput nền |
-| Cache state | Warm, cold-like, mixed | Chuẩn bị dữ liệu và tính lặp |
-| CPU work | I/O only, checksum, parse, transform | Có chồng lấp CPU và I/O được không |
-| Runtime config | Default async pool, controlled executor | Số worker và queue |
-| Duration | Warmup, steady state, burst | Khoảng thời gian và outlier |
-| Correctness | Byte count, checksum, error/timeouts | Không bỏ request lỗi |
+| I/O operation | Read, write, mixed | Ratios, sync/durability policy |
+| Access pattern | Sequential, random, clustered, hot set | Seed and offset distribution |
+| Block size | 4 KiB, 16 KiB, 64 KiB, 1 MiB | Bytes/read, allocation budget |
+| Dataset size | 4 MiB, 1 GiB, larger than cache | Size relative to RAM |
+| Concurrency | 1, 2, 4, 8, 16, 32 | Actual in-flight and thread count |
+| File count | 1 file, a few files, many small files | Open/close and metadata |
+| Storage | Local SSD, HDD, NAS, remote mount | Cache, baseline latency/throughput |
+| Cache state | Warm, cold-like, mixed | Data prep and repetition |
+| CPU work | I/O only, checksum, parse, transform | Whether CPU and I/O can overlap |
+| Runtime config | Default async pool, controlled executor | Worker count and queues |
+| Duration | Warmup, steady state, burst | Intervals and outliers |
+| Correctness | Byte count, checksum, errors/timeouts | Never discard failed requests |
 
-Đây là ma trận **thiết kế thí nghiệm**, không khuyên chạy tất cả tổ hợp theo tích Descartes nếu quá tốn nguồn lực. Chọn các tổ hợp phản ánh tải thật và tách từng yếu tố cần nghiên cứu.
+This is an **experiment-design matrix**, not advice to run the full Cartesian product if resources are limited. Pick combinations reflecting real load and isolate each factor under study.
 
-### 11.1. Các kịch bản ưu tiên
+### 11.1. Priority scenarios
 
-**Kịch bản A — đọc ngẫu nhiên block nhỏ, dataset lớn:** đánh giá IOPS, queue depth, p99 và CPU. Async có thể đem lại lợi ích nếu storage/pool xử lý được nhiều outstanding; nhưng sync concurrent cũng phải được đưa vào baseline.
+**Scenario A — random small-block reads, large dataset:** evaluate IOPS, queue depth, p99, and CPU. Async may help if storage/pools handle many outstanding requests; yet concurrent sync must still be baselined.
 
-**Kịch bản B — đọc tuần tự file lớn:** đánh giá MiB/s, kích thước block, read-ahead/cache, số thread và mức CPU. Một `FileChannel` đọc tuần tự đơn giản có thể đã tốt, hoặc một chiến lược mapped/transfer (khi đúng bài toán) có thể phù hợp hơn.
+**Scenario B — sequential read of a large file:** evaluate MiB/s, block size, read-ahead/cache, thread count, and CPU. A simple sequential `FileChannel` read may already perform well, or a mapped/transfer strategy (when fitting) may be better.
 
-**Kịch bản C — rất nhiều file nhỏ:** đánh giá tổng thời gian open/read/close và metadata. Nếu chi phí file lookup/permission/metadata chiếm đa số, chỉ thay read API có thể ít tác dụng.
+**Scenario C — many tiny files:** evaluate total open/read/close and metadata time. If file lookup/permission/metadata dominates, swapping read APIs alone may have minimal effect.
 
-**Kịch bản D — I/O xen kẽ CPU:** đo thời gian end-to-end khi có thể xử lý block A trong lúc B đang đọc. Nếu CPU chiếm phần lớn thời gian, thêm I/O concurrency có thể không tăng throughput nữa.
+**Scenario D — I/O interleaved with CPU:** measure end-to-end time when processing block A while reading B. If CPU dominates runtime, adding I/O concurrency may not raise throughput.
 
-**Kịch bản E — ghi có yêu cầu durable:** đo cả chính sách `force`/flush đúng hợp đồng, thay vì gọi write rồi tuyên bố thành công trước khi dữ liệu được cam kết theo yêu cầu. So async và sync phải có **cùng mức bảo đảm**.
+**Scenario E — writes requiring durability:** include proper `force`/flush policy per contract, rather than calling write and declaring success before data is committed as required. Async vs sync comparisons must share the **same durability guarantee**.
 
-**Kịch bản F — network storage:** đo round-trip, biến động tail latency, queue depth, timeouts và khả năng phục hồi. Kết luận từ file cache trên máy local có thể hoàn toàn không áp dụng.
+**Scenario F — network storage:** measure round-trips, tail-latency variance, queue depth, timeouts, and recovery. Conclusions from cached local files may not apply at all.
 
-### 11.2. Cùng ổ đĩa nhưng khác phân phối offset
+### 11.2. Same disk, different offset distributions
 
-Một benchmark random uniform trên toàn file khác workload có **hot 10% data** hoặc 90% request tập trung vào một số block. Storage cache/IO scheduler và concurrency có thể phản ứng rất khác. Nếu hệ thống thật có skew, nên tái tạo skew đó thay vì chỉ `Collections.shuffle` một lượt.
+A uniform-random benchmark across the whole file differs from a workload with a **10% hot dataset** or 90% of requests hitting a few blocks. Storage caches/I/O schedulers and concurrency behave very differently. If production has skew, reproduce that skew rather than just running one `Collections.shuffle`.
 
-### 11.3. Tách read vs write
+### 11.3. Separating reads vs writes
 
-Ghi dữ liệu có những yếu tố khác đọc:
+Writing data involves factors distinct from reading:
 
-- OS có thể nhận write vào page cache rồi flush xuống storage sau.
-- Thời điểm callback/Future write hoàn tất không nhất thiết cùng mức **durability** mà ứng dụng yêu cầu.
-- `AsynchronousFileChannel.force(boolean)` và `FileChannel.force(boolean)` cung cấp thao tác ép dữ liệu/metadata xuống thiết bị theo hợp đồng, nhưng thêm chi phí và có giới hạn phụ thuộc nền tảng.
-- Ghi chồng lấn offset có thể gây nondeterminism về thứ tự hoàn tất.
-- File có thể thay đổi kích thước trong khi đo, tạo nhiễu metadata/allocation.
+- The OS may accept writes into page cache and flush to storage later.
+- When a write callback/Future completes does not necessarily match the **durability** level required by the application.
+- `AsynchronousFileChannel.force(boolean)` and `FileChannel.force(boolean)` push data/metadata to the device per contract, adding cost with platform-dependent guarantees.
+- Overlapping offset writes cause nondeterminism in completion ordering.
+- Files may grow during measurement, adding metadata/allocation noise.
 
-Không đo “sync có `force` sau mỗi ghi” rồi so với “async không `force`” và kết luận async nhanh hơn — hai phép đo không cùng mức đảm bảo.
+Never measure "sync with `force` after every write" against "async without `force`" and claim async is faster — the two runs lack equivalent guarantees.
 
-## 12. Đọc kết quả một cách khoa học
+## 12. Interpreting Results Scientifically
 
-### 12.1. Chênh lệch nhỏ có thể chỉ là nhiễu
+### 12.1. Small differences may just be noise
 
-Nếu hai mode có median cách nhau rất ít và phân phối run-to-run chồng lấn lớn, chưa đủ bằng chứng để khẳng định mode nào tốt hơn. Cần tăng thời lượng, số vòng, kiểm soát môi trường, test trên thiết bị đích và đo confidence/variance theo mục tiêu.
+If two modes have very close medians and heavily overlapping run-to-run distributions, evidence is insufficient to declare a winner. Increase duration, rounds, environmental control, test on target hardware, and evaluate confidence/variance per goal.
 
-Không chọn duy nhất một lần có số thấp nhất rồi gắn nhãn “fastest”; đó có thể là may mắn từ cache/scheduler.
+Never pick a single lowest sample and label a mode "fastest"; that may just be luck from caching or scheduling.
 
-### 12.2. Amdahl's Law: tối ưu I/O không chữa được mọi bottleneck
+### 12.2. Amdahl's Law: optimizing I/O cannot fix every bottleneck
 
-Nếu chỉ 20% thời gian end-to-end thật nằm ở I/O bạn định tối ưu, kể cả rút ngắn I/O đó xuống gần 0 cũng không thể giảm tổng thời gian quá 20% theo mô hình lý tưởng đơn giản. Các bước CPU, network, serialization, locks hoặc DB vẫn tồn tại.
+If only 20% of real end-to-end time is spent in the I/O you plan to optimize, even shrinking that I/O nearly to zero cannot cut total time by more than 20% under a simple ideal model. CPU, network, serialization, locks, and DB steps remain.
 
-Có thể viết dạng khái niệm:
+Conceptually:
 
 \[
 S_\text{overall}=\frac{1}{(1-f)+f/s}
 \]
 
-Trong đó `f` là tỷ phần thời gian có thể tối ưu và `s` là hệ số tăng tốc của phần đó. Nếu phần I/O chỉ chiếm một tỷ lệ nhỏ, việc chuyển sang async có thể tăng độ phức tạp mà đem lại ít lợi ích tổng.
+where `f` is the optimizable fraction of time and `s` is the speedup of that portion. If I/O accounts for a small share, switching to async can add complexity for little overall gain.
 
-### 12.3. Async có thể giúp concurrency dù một operation không nhanh hơn
+### 12.3. Async can aid concurrency even when one operation is not faster
 
-Một thread phải đồng thời giám sát nhiều phép đọc, xử lý request khác và nhận kết quả khi I/O hoàn tất. Trong tình huống đó, async có thể giúp **thread không bị chặn** khi công việc khác vẫn sẵn có, dù latency một I/O giống hoặc cao hơn sync.
+A thread must monitor multiple reads, process other requests, and handle results as I/O completes. There, async helps **avoid blocking the thread** while other work exists, even if single-I/O latency equals or exceeds sync.
 
-**Đừng đo nhầm:** Nếu mục tiêu là giải phóng request-handling threads, metric cần có số thread block, throughput end-to-end và p99 service latency, không chỉ thời gian đọc một block đơn lẻ.
+**Do not measure the wrong thing:** If the goal is freeing request-handling threads, metrics must include blocked thread count, end-to-end throughput, and p99 service latency, not solely single-block read duration.
 
-### 12.4. Sync concurrent cũng có giá trị
+### 12.4. Concurrent sync also has real value
 
-Một mô hình `FileChannel` + worker pool với positional reads thường **dễ suy luận và debug**. Trong một ứng dụng có concurrency vừa phải, sync pool có thể đạt SLA với ít complexity hơn async callbacks. Hãy cân nhắc:
+A `FileChannel` + worker pool model using positional reads is often **easier to reason about and debug**. In an application with moderate concurrency, a sync pool can meet SLA with less complexity than async callbacks. Weigh:
 
-- Dễ triển khai/cancellation và exception propagation.
-- Resource ownership rõ.
-- Tác động heap/CPU.
-- Khi overload, queue có bị giới hạn không?
-- Debugging, tracing, profiling và p99.
-- Độ ổn định giữa OS/JDK/provider.
+- Ease of implementation, cancellation, and exception propagation.
+- Clear resource ownership.
+- Heap/CPU impact.
+- Queue bounds under overload.
+- Debugging, tracing, profiling, and p99.
+- Stability across OS/JDK/providers.
 
-Không chỉ tối ưu số millisecond trên một bài đo rồi bỏ qua khả năng vận hành và bảo trì.
+Never optimize solely for milliseconds on one benchmark while ignoring operability and maintainability.
 
-## 13. Lỗi thường gặp khi đo hiệu năng
+## 13. Common Performance-Measurement Mistakes
 
-| Sai lầm | Vì sao gây sai kết luận | Cách sửa |
+| Mistake | Why It Misleads | Fix |
 | --- | --- | --- |
-| “Bất đồng bộ mặc định nhanh hơn” | API model không đảm bảo thời gian I/O nhỏ hơn | Xây giả thuyết theo workload, đo |
-| So sync serial với async depth=32 | Vừa đổi API vừa đổi concurrency | Thêm baseline sync concurrent |
-| Gọi `Future.get()` ngay sau mỗi submit | Chỉ còn một request outstanding | Pipeline/CompletionHandler khi phù hợp |
-| Submit vô hạn Future | Tăng memory/queue, tail latency | Bounded in-flight, backpressure |
-| Không kiểm tra bytes read | Partial read/EOF gây benchmark “nhanh” sai | Đọc đủ hoặc báo lỗi |
-| Tái sử dụng ByteBuffer trước completion | Data race/corruption | Một buffer mỗi outstanding request |
-| In log mỗi block trong vùng đo | Console I/O lấn át file I/O | Ghi metrics ngoài timing |
-| Tạo fixture ngay trong timing | So chi phí ghi setup, không chỉ read | Tách setup và đo |
-| Không warmup | Class loading/JIT/pool startup lẫn vào kết quả | Warmup, nhiều vòng |
-| Luôn chạy sync trước async | Cache/JIT ưu ái mode chạy sau | Xoay/random hóa thứ tự |
-| Dữ liệu 4 MiB rồi gọi là “đo tốc độ SSD” | Có thể hoàn toàn nằm trong cache | Ghi rõ warm-cache; dataset lớn cho cold-like |
-| So MB/s với MiB/s | Khác hệ chia số byte | Nêu đơn vị tường minh |
-| Gọi median batch time là p50 I/O | Không cùng tập quan sát | Instrument per-request latency |
-| Quên p99 | Throughput cao có thể kèm tail latency xấu | Ghi phân phối latency |
-| Không đo CPU/GC | Hidden scheduling/allocation cost | Dùng JFR/metrics OS |
-| Benchmark chỉ một run | Rất nhạy nhiễu và outlier | Lặp, median/variance |
-| Đọc/ghi không cùng byte/offset | Công việc khác nhau | Cùng fixture, seed và dữ liệu |
-| So write có flush với write không flush | Durability khác nhau | Đồng nhất chính sách |
-| Gọi buffer checksum giả làm hash hoàn chỉnh | Có thể bỏ sót dữ liệu sai | Dùng checksum/digest đầy đủ khi cần |
-| Tin completion order bằng submit order | Async không đảm bảo thứ tự completion | Có request ID và coordinator |
-| Chặn callback với phép tính nặng | Saturate completion threads | Offload sang pool thích hợp |
-| Quên error/timeout trong kết quả | Thống kê chỉ request thành công | Báo success/error/deadline rate |
-| Tắt GC hoặc cache hệ thống tùy tiện | Làm môi trường không phản ánh thực tế hoặc gây hại | Kiểm soát có chủ đích và được phép |
-| Chạy cùng máy có tải nền thất thường | Nhiễu hệ thống | Cô lập/ghi nhận tải |
-| Không thử storage sản xuất | Kết quả môi trường khác không áp dụng | Benchmark trên đích thực |
-| Chỉ benchmark microseconds | Bỏ open/close, parse, queue, retry | Có thêm end-to-end test |
-| Đổi Java flags/pool mà không ghi nhận | Kết quả không tái lập | Ghi configuration/version |
-| Không chờ async tasks hoàn tất trước đóng | Missing results/cancellation | Quản lý lifecycle và outstanding |
+| "Async is faster by default" | API model does not guarantee lower I/O time | Form workload-based hypotheses, measure |
+| Comparing sync serial vs async depth=32 | Changed both API and concurrency | Add concurrent sync baseline |
+| Calling `Future.get()` right after each submit | Only one request outstanding | Pipeline / CompletionHandler where appropriate |
+| Submitting unbounded Futures | Raises memory/queue, tail latency | Bounded in-flight, backpressure |
+| Not checking bytes read | Partial read/EOF fakes "fast" benchmark | Read fully or report errors |
+| Reusing ByteBuffer before completion | Data race / corruption | One buffer per outstanding request |
+| Logging every block inside timed section | Console I/O dwarfs file I/O | Record metrics outside timing |
+| Creating fixture inside timed section | Compares setup write cost, not just reads | Separate setup and measurement |
+| Skipping warmup | Class loading/JIT/pool startup pollute results | Warm up, run multiple rounds |
+| Always running sync before async | Cache/JIT favors whichever runs later | Rotate/randomize execution order |
+| 4 MiB dataset labeled "measuring SSD speed" | Likely entirely cached | Label warm-cache; large dataset for cold-like |
+| Mixing MB/s with MiB/s | Different byte divisors | State units explicitly |
+| Calling batch median p50 I/O latency | Different observation set | Instrument per-request latency |
+| Ignoring p99 | High throughput can hide bad tail latency | Capture latency distribution |
+| Not measuring CPU/GC | Hidden scheduling/allocation costs | Use JFR / OS metrics |
+| Single-run benchmark | Highly sensitive to noise and outliers | Repeat, track median/variance |
+| Different bytes/offsets read or written | Different workloads | Same fixture, seed, and data |
+| Comparing flushed writes vs unflushed writes | Different durability | Standardize durability policy |
+| Calling partial buffer check a full hash | Can miss corrupted bytes | Use full checksum/digest when needed |
+| Assuming completion order equals submit order | Async does not guarantee completion order | Use request IDs and coordinator |
+| Blocking callbacks with heavy compute | Saturates completion threads | Offload to appropriate pool |
+| Dropping errors/timeouts from results | Counts only lucky successes | Report success/error/deadline rates |
+| Disabling GC or clearing OS caches recklessly | Unrealistic environment or harmful side effects | Controlled, authorized benchmarking |
+| Running with erratic background load | System noise | Isolate / record background load |
+| Not testing on production storage | Other environments do not carry over | Benchmark on real target storage |
+| Measuring only microseconds | Ignores open/close, parsing, queues, retries | Include end-to-end tests |
+| Changing JVM flags/pools unrecorded | Unreproducible results | Record config and versions |
+| Closing before async tasks finish | Missing results / cancellations | Manage lifecycle and outstanding work |
 
-## 14. Các câu hỏi phân tích sau khi có số liệu
+## 14. Questions to Analyze Once Data Is Collected
 
-Một quyết định chuyển sang `AsynchronousFileChannel` nên trả lời được:
+A decision to switch to `AsynchronousFileChannel` should answer:
 
-1. Với workload đại diện, **throughput** tăng bao nhiêu? So với sync concurrent **cùng concurrency** thì sao?
-2. **p95/p99 end-to-end** tăng hay giảm khi concurrency cao?
-3. CPU/GC/thread pool cost có tăng bao nhiêu? Có bị bottleneck mới ở callback executor không?
-4. Khi giảm/increase block size, xu hướng có giữ nguyên không?
-5. Khi tăng dataset vượt cache, kết quả đổi chiều không?
-6. Khi storage bị tải nền hoặc network jitter, timeout rate thế nào?
-7. Byte correctness, partial reads, Buffer ownership và cleanup có được xác nhận?
-8. Khi có cancellation/shutdown, request nào có thể hoàn tất muộn? Có rò rỉ buffer/resource không?
-9. Nếu chỉ một phần workload hưởng lợi, có thể áp dụng async **có chọn lọc** thay vì chuyển toàn hệ thống không?
-10. Mức complexity vận hành so với lợi ích hiệu năng có chấp nhận được không?
+1. On representative workloads, how much did **throughput** improve? How does it compare to concurrent sync at the **same concurrency**?
+2. Did **end-to-end p95/p99** improve or worsen under higher concurrency?
+3. How much did CPU/GC/thread-pool overhead grow? Did a new bottleneck appear in the callback executor?
+4. When decreasing/increasing block size, does the trend hold?
+5. When dataset grows beyond cache, does the conclusion reverse?
+6. Under storage background load or network jitter, what is the timeout rate?
+7. Are byte correctness, partial reads, buffer ownership, and cleanup verified?
+8. On cancellation/shutdown, which requests might complete late? Any buffer/resource leaks?
+9. If only part of a workload benefits, can async be applied **selectively** instead of rewriting the whole system?
+10. Is operational complexity acceptable relative to the measured performance gain?
 
-**Quyết định tốt có thể là không đổi API.** Nếu `FileChannel` hiện đáp ứng SLA, có CPU thấp, dễ vận hành và async không cải thiện kết quả đại diện, lựa chọn giữ sync là hoàn toàn hợp lý.
+**A good decision may be not changing the API.** If `FileChannel` meets SLA with low CPU, simple operations, and async fails to improve representative metrics, keeping sync is completely sound.
 
-## 15. Bài tập tự luyện có đáp án
+## 15. Self-Study Exercises with Answers
 
-### Bài 1 — Đọc nhanh từ cache
+### Exercise 1 — Fast cache reads
 
-Một demo tạo file 4 MiB rồi đo 20 lần liên tiếp và thấy sync nhanh hơn async. Có thể kết luận async chậm hơn trên mọi hệ thống không?
+A demo creates a 4 MiB file, measures 20 consecutive runs, and finds sync faster than async. Can you conclude async is slower on every system?
 
-**Đáp án:** Không. Data rất có thể nằm trong page cache, khiến overhead Future/pool trở nên nổi bật. Kết luận chỉ có giá trị với workload/môi trường đo; muốn suy rộng cần dataset, storage, concurrency và nhiều chỉ tiêu phù hợp.
+**Answer:** No. Data is very likely in page cache, making Future/pool overhead stand out. Conclusions hold only for the measured workload/environment; generalizing requires appropriate datasets, storage, concurrency, and metrics.
 
-### Bài 2 — Future không tự tạo concurrency
+### Exercise 2 — Future does not create concurrency by itself
 
-`for` lần lượt gọi `channel.read(buffer,offset).get()`. Vì sao có thể không có lợi ích async đáng kể?
+A `for` loop calls `channel.read(buffer,offset).get()` on each iteration. Why might there be no meaningful async gain?
 
-**Đáp án:** Vì mỗi request được đợi hoàn tất trước khi submit request kế tiếp; chỉ có khoảng một request outstanding. Cần pipeline hoặc cơ chế điều phối nhiều request độc lập nếu muốn kiểm tra lợi ích concurrency.
+**Answer:** Each request is awaited to completion before the next is submitted; only about one request is ever outstanding. Pipelining or coordinating multiple independent requests is needed to test concurrency gains.
 
-### Bài 3 — So sánh công bằng
+### Exercise 3 — Fair comparison
 
-Sync dùng một thread còn async submit 16 read song song. Async nhanh hơn 2 lần. Có thể quy khác biệt do bản thân API async không?
+Sync uses one thread while async submits 16 reads in parallel. Async is 2x faster. Can the difference be attributed to the async API itself?
 
-**Đáp án:** Không. Đã thay đổi concurrency. Cần thêm baseline sync dùng nhiều worker và giới hạn outstanding tương đương.
+**Answer:** No. Concurrency changed. You need a concurrent sync baseline using multiple workers and equivalent outstanding limits.
 
-### Bài 4 — Tính MiB/s
+### Exercise 4 — Calculating MiB/s
 
-Đọc 80 MiB trong 4 giây đạt bao nhiêu MiB/s?
+Reading 80 MiB in 4 seconds yields how many MiB/s?
 
-**Đáp án:** `80 / 4 = 20 MiB/s`. Phải bảo đảm 80 MiB thực sự đọc/hoàn tất và 4 giây là khoảng đo đã định.
+**Answer:** `80 / 4 = 20 MiB/s`. Ensure all 80 MiB actually completed and 4 seconds is the defined measurement window.
 
-### Bài 5 — p50 của request hay của run?
+### Exercise 5 — Request p50 vs run duration
 
-Chạy benchmark năm lần rồi lấy median thời gian mỗi lần đọc 1.024 block. Đã có p50 I/O latency chưa?
+Running a benchmark five times and taking the median duration of reading 1,024 blocks: do you have p50 I/O latency?
 
-**Đáp án:** Chưa. Đó là median **batch run duration**, không phải phân phối latency của 1.024 logical requests. Muốn p50/p99 request phải đo thời gian từng request với ranh giới rõ ràng.
+**Answer:** No. That is the median **batch run duration**, not the latency distribution of the 1,024 logical requests. Per-request p50/p99 requires timing individual requests with clear boundaries.
 
-### Bài 6 — Queue depth
+### Exercise 6 — Queue depth
 
-Async depth=16 đạt throughput gần bằng depth=8 nhưng p99 tăng rất mạnh và memory nhiều hơn. Nên luôn chọn 16 vì “nhiều request hơn” không?
+Async depth=16 yields nearly the same throughput as depth=8, while p99 spikes sharply and memory rises. Should you always pick 16 for "more requests"?
 
-**Đáp án:** Không. Độ sâu lớn có thể đẩy hệ thống vào saturation/queueing. Chọn điểm cân bằng throughput, p99, CPU và memory theo SLA; có thể depth=8 tốt hơn.
+**Answer:** No. Higher depth can push the system into saturation/queueing. Pick the balance point across throughput, p99, CPU, and memory per SLA; depth=8 may be better.
 
-### Bài 7 — Bộ nhớ của buffer
+### Exercise 7 — Buffer memory
 
-Có 64 request đang chờ, mỗi request giữ ByteBuffer 128 KiB. Chỉ riêng dung lượng payload buffer là bao nhiêu?
+With 64 pending requests each holding a 128 KiB ByteBuffer, what is the buffer payload memory alone?
 
-**Đáp án:** `64 × 128 KiB = 8.192 KiB = 8 MiB`, chưa kể object, queue, Future, heap overhead và caching.
+**Answer:** `64 × 128 KiB = 8,192 KiB = 8 MiB`, excluding objects, queues, Futures, heap overhead, and caching.
 
-### Bài 8 — Partial read
+### Exercise 8 — Partial read
 
-`channel.read(buffer,position)` hoàn tất với 2.048 byte khi buffer cần 4.096. Có thể đếm là một block 4.096 byte hoàn tất không?
+`channel.read(buffer,position)` completes with 2,048 bytes when the buffer needs 4,096. Can that count as a completed 4,096-byte block?
 
-**Đáp án:** Không. Phải tiếp tục đọc phần còn thiếu hoặc báo EOF/lỗi. Không tính bytes mong muốn thành bytes đã đọc nếu operation chỉ hoàn tất một phần.
+**Answer:** No. You must continue reading the remaining bytes or report EOF/error. Never count desired bytes as read bytes when an operation completes only partially.
 
-### Bài 9 — Thứ tự callback
+### Exercise 9 — Callback ordering
 
-Submit write A rồi write B vào cùng vùng byte. Có thể chắc callback A đến trước B và file cuối cùng chứa dữ liệu B không?
+Submit write A then write B to the same byte region. Can you be sure callback A arrives before B and the final file contains B's data?
 
-**Đáp án:** Không. Async không đảm bảo completion order theo submission order. Cần điều phối các write phụ thuộc và quyết định rõ ownership/thứ tự.
+**Answer:** No. Async does not guarantee completion order matches submission order. Coordinate dependent writes and establish clear ownership/ordering.
 
-### Bài 10 — Cold cache
+### Exercise 10 — Cold cache
 
-Benchmark sau khi vừa ghi file tạm 4 MiB có thể tuyên bố đo được tốc độ đọc từ đĩa lạnh không?
+Can a benchmark run right after writing a 4 MiB temp file claim to measure cold-disk read speed?
 
-**Đáp án:** Không. Fixture mới được ghi có thể đã nằm trong OS page cache. Cần phương pháp kiểm soát cache/dataset có preconditions và ghi rõ giới hạn.
+**Answer:** No. The newly written fixture is likely already in the OS page cache. Cache/dataset control requires explicit preconditions and stating limitations.
 
-### Bài 11 — I/O vs CPU bottleneck
+### Exercise 11 — I/O vs CPU bottleneck
 
-Ứng dụng tốn 80% thời gian để parse dữ liệu và chỉ 20% để đọc file. Việc giảm thời gian đọc một nửa có bảo đảm toàn bộ ứng dụng nhanh gấp đôi không?
+An application spends 80% of its time parsing data and only 20% reading files. Cutting file read time in half guarantees doubling total application speed?
 
-**Đáp án:** Không. Theo mô hình đơn giản, tổng thời gian từ `0,8+0,2 =1` giảm xuống `0,8+0,1=0,9`, tức nhanh hơn khoảng `1/0,9≈1,11` lần, không phải 2 lần. Và con số thực có thể khác do chồng lấp/chờ.
+**Answer:** No. Under a simple model, total time drops from `0.8+0.2=1` to `0.8+0.1=0.9`, roughly `1/0.9 ≈ 1.11x` faster, not 2x. Real numbers may vary due to overlap/waiting.
 
-### Bài 12 — Async callback nặng
+### Exercise 12 — Heavy async callback
 
-Callback `completed()` thực hiện parse một file rất lớn ngay trên callback executor. Rủi ro gì?
+The `completed()` callback parses a massive file directly on the callback executor. What is the risk?
 
-**Đáp án:** Làm thread xử lý completion bị chiếm lâu, có thể chặn các completion khác và giảm throughput. Nên giữ callback gọn, bàn giao task sang worker có backpressure theo ownership rõ ràng.
+**Answer:** Occupies completion-handling threads for a long time, potentially blocking other completions and lowering throughput. Keep callbacks lean and hand off tasks to bounded/backpressured workers with clear ownership.
 
-### Bài 13 — Checksum mẫu
+### Exercise 13 — Sampled checksum
 
-Một benchmark chỉ kiểm tra 3 byte mỗi block rồi in “verified”. Có chứng minh toàn bộ payload đúng tuyệt đối không?
+A benchmark checks only 3 bytes per block and prints "verified". Does that prove the entire payload is 100% accurate?
 
-**Đáp án:** Không. Chỉ kiểm tra các vị trí lấy mẫu, có thể bỏ qua lỗi ở byte khác. Khi cần bảo đảm toàn vẹn, dùng hash/checksum toàn bộ hoặc so byte đầy đủ và xác minh semantics.
+**Answer:** No. Sampling spots misses errors in unchecked bytes. When full integrity is required, use full-payload hashing/checksums or full byte comparisons and verify semantics.
 
-### Bài 14 — Timeout của Future
+### Exercise 14 — Future timeout
 
-`future.get(100,MILLISECONDS)` timeout. Có chắc operation đã dừng hoặc buffer có thể tái sử dụng ngay không?
+`future.get(100,MILLISECONDS)` times out. Is it certain the operation stopped or the buffer can be reused right away?
 
-**Đáp án:** Không. Timeout của waiter không tự cancel operation. Buffer vẫn có thể đang được I/O sử dụng; cần quản lý completion/cancellation/cleanup đúng lifecycle.
+**Answer:** No. Waiter timeout does not auto-cancel the operation. The buffer may still be in use by I/O; manage completion/cancellation/cleanup per lifecycle.
 
-### Bài 15 — Chi phí mở channel
+### Exercise 15 — Channel open cost
 
-Ứng dụng thực tế mở một file, đọc 1 KiB rồi đóng cho mỗi request. Benchmark chỉ đo read trên channel đã mở sẵn có đại diện cho toàn request không?
+The real application opens a file, reads 1 KiB, and closes it per request. Does a benchmark measuring only `read` on an already-open channel represent the full request?
 
-**Đáp án:** Không. Phải đo thêm end-to-end open/read/close vì lifecycle có thể chiếm phần lớn latency của workload file nhỏ.
+**Answer:** No. You must also measure end-to-end open/read/close, as lifecycle overhead can dominate tiny-file workloads.
 
-### Bài 16 — Chọn kiến trúc
+### Exercise 16 — Choosing architecture
 
-Sau nhiều vòng đo đúng tải, sync thread pool 8 có throughput tương đương async depth 8, p99 thấp hơn và code dễ vận hành hơn. Có cần vẫn chọn async không?
+After multiple representative runs, a sync thread pool of 8 matches async depth=8 in throughput, achieves lower p99, and is easier to operate. Must you still choose async?
 
-**Đáp án:** Không. Có thể giữ sync vì đạt SLA tốt hơn ở workload thật. Async chỉ là một lựa chọn thiết kế; không phải mục tiêu tự thân.
+**Answer:** No. Keep sync since it meets SLAs better on the real workload. Async is a design tool, not an end in itself.
 
-### Bài 17 — Benchmark theo tốc độ của thiết bị
+### Exercise 17 — Device-speed claims
 
-Một file 4 MiB trong cache được đọc ở tốc độ tính toán nhiều GiB/s. Điều đó chứng minh SSD vật lý đạt con số này không?
+A cached 4 MiB file is read at a computed rate of many GiB/s. Does that prove the physical SSD hits that speed?
 
-**Đáp án:** Không. Đó có thể là throughput từ OS page cache sang memory. Phải tách cold/warm, dataset vượt cache, I/O thật và đo thiết bị khi cần.
+**Answer:** No. That is likely memory-copy throughput from OS page cache. Separate cold/warm runs, use datasets exceeding cache, and measure real device I/O when needed.
 
-### Bài 18 — Chọn loại metric
+### Exercise 18 — Choosing the right metric
 
-Một service có p99 yêu cầu dưới 100 ms. Async tăng tổng operations/s 20% nhưng p99 tăng từ 80 lên 180 ms. Có thể gọi là cải thiện toàn diện không?
+A service has a p99 SLA under 100 ms. Async boosts total operations/s by 20% while raising p99 from 80 ms to 180 ms. Is this an overall improvement?
 
-**Đáp án:** Không. Dù throughput tăng, nó **vi phạm SLA p99**. Cần đánh đổi/giảm depth/backpressure hoặc chọn cấu hình khác.
+**Answer:** No. Despite higher throughput, it **violates the p99 SLA**. You must trade off, lower depth, add backpressure, or choose another configuration.
 
-## 16. Checklist trước khi quyết định dùng AsynchronousFileChannel
+## 16. Checklist Before Deciding to Use AsynchronousFileChannel
 
-- [ ] Có mô tả workload thực: kích thước file, phân phối offset, block size, read/write mix, concurrency.
-- [ ] Đã phân biệt mục tiêu **không chặn caller** với mục tiêu **giảm thời gian hoàn tất I/O**.
-- [ ] Có baseline `FileChannel` serial, và baseline sync concurrent khi so với async có nhiều outstanding.
-- [ ] Cùng dữ liệu, tổng byte, offset list, validation và điều kiện resource.
-- [ ] Có giới hạn `inFlight`/bounded queue và memory buffer budget.
-- [ ] Không gọi `Future.get()` ngay sau mọi submit nếu định đo lợi ích pipelining.
-- [ ] Có xem xét head-of-line blocking của thứ tự Future và completion-driven window.
-- [ ] Có benchmark warm-cache và workload có tính đại diện cho storage/dataset thực tế.
-- [ ] Warmup mỗi biến thể, xoay thứ tự và chạy nhiều vòng đo.
-- [ ] Ghi JDK, OS, filesystem, storage, page cache, CPU load, pool config và runtime flags.
-- [ ] Đo throughput và đúng đơn vị MB/s hoặc MiB/s, không trộn.
-- [ ] Đo per-request p50/p95/p99 riêng, không nhầm median batch thời gian với latency của request.
-- [ ] Đo CPU/GC/thread count/context switch/buffer memory và error/timeout rate.
-- [ ] Xử lý partial read/write, EOF và không tái sử dụng buffer khi I/O còn pending.
-- [ ] Không bỏ kết quả lỗi khi tính throughput hoặc so sánh.
-- [ ] Với write, cùng chính sách durability/`force` khi so.
-- [ ] Không mặc định async callbacks hoàn tất đúng thứ tự submit.
-- [ ] Không chặn callback thread với công việc nặng.
-- [ ] Có kiểm chứng tính đúng đắn dữ liệu đủ mạnh cho nghiệp vụ.
-- [ ] Có test end-to-end với open/close/parse/queue nếu ứng dụng thật có các bước đó.
-- [ ] Có test trên môi trường storage mà production đang dùng.
-- [ ] Kết luận có điều kiện theo workload, SLA, maintenance và độ tin cậy, **không tuyên bố async luôn nhanh hơn**.
-- [ ] Ghi rõ Java NIO.2 API từ Java 7; ví dụ full dùng `record`/`switch expression` của Java hiện đại và biên dịch với `--release 17`.
+- [ ] Described the real workload: file sizes, offset distribution, block size, read/write mix, concurrency.
+- [ ] Distinguished **avoiding caller blocking** from **reducing I/O completion time**.
+- [ ] Included a serial `FileChannel` baseline, and a concurrent sync baseline when testing multi-outstanding async.
+- [ ] Used identical data, total bytes, offset lists, validation, and resource limits.
+- [ ] Bounded `inFlight` / queues and memory buffer budgets.
+- [ ] Avoided calling `Future.get()` right after every submit when measuring pipelining benefits.
+- [ ] Accounted for Future-order head-of-line blocking vs completion-driven windows.
+- [ ] Benchmarked warm-cache and workloads representative of real storage/datasets.
+- [ ] Warmed up every variant, rotated order, and ran multiple measurement rounds.
+- [ ] Recorded JDK, OS, filesystem, storage, page cache, CPU load, pool config, and runtime flags.
+- [ ] Measured throughput in explicit MB/s or MiB/s without mixing units.
+- [ ] Measured per-request p50/p95/p99 separately without confusing batch median with request latency.
+- [ ] Measured CPU/GC/thread count/context switches/buffer memory and error/timeout rates.
+- [ ] Handled partial reads/writes, EOF, and never reused buffers while I/O was pending.
+- [ ] Did not discard failed results when computing throughput or comparisons.
+- [ ] For writes, enforced identical durability/`force` policies across variants.
+- [ ] Did not assume async callbacks complete in submission order.
+- [ ] Did not block callback threads with heavy work.
+- [ ] Used data verification strong enough for business correctness.
+- [ ] Included end-to-end tests with open/close/parse/queue if production does those steps.
+- [ ] Tested on the exact storage environment used in production.
+- [ ] Framed conclusions conditionally by workload, SLA, maintenance, and reliability, **never claiming async is always faster**.
+- [ ] Noted Java NIO.2 API dates from Java 7; full example uses modern Java `record`/`switch` expressions and compiles with `--release 17`.
 
-## 17. Nguồn tham khảo chính thức
+## 17. Official References
 
-- [Java SE 17 — AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): Future/CompletionHandler, thread pool, I/O positional, nhiều operation outstanding và không đảm bảo thứ tự completion.
-- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): positioned read/write, synchronous I/O và cấu trúc channel.
-- [Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): position, limit, remaining, flip/clear và trách nhiệm sử dụng buffer đúng vòng đời.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): công cụ microbenchmark cho mã JVM; cần bổ sung kiểm soát filesystem/cache khi benchmark I/O thật.
-- [Java SE 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): thời gian đơn điệu để tính elapsed duration; không dùng như timestamp epoch.
+- [Java SE 17 — AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): Future/CompletionHandler, thread pools, positional I/O, multiple outstanding operations, and lack of guaranteed completion order.
+- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): positioned read/write, synchronous I/O, and channel structure.
+- [Java SE 17 — ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): position, limit, remaining, flip/clear, and lifecycle responsibility when using buffers.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): JVM code microbenchmarking harness; requires additional filesystem/cache controls when benchmarking real I/O.
+- [Java SE 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): monotonic clock for elapsed durations; do not use as epoch timestamps.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**`AsynchronousFileChannel` không tự động nhanh hơn `FileChannel`.** Nó thay đổi mô hình **khởi tạo và nhận kết quả I/O**, cho phép nhiều thao tác outstanding và giúp caller tổ chức công việc trong lúc chờ. Lợi ích performance chỉ xuất hiện khi workload, queue depth, thread pool, storage và ứng dụng thật cho phép tận dụng concurrency đó; overhead bất đồng bộ cũng có thể làm một benchmark nhỏ đã cache chạy chậm hơn.
+**`AsynchronousFileChannel` is not automatically faster than `FileChannel`.** It changes the model of **initiating I/O and receiving results**, allowing multiple outstanding operations and helping the caller schedule other work while waiting. Performance benefits appear only when the workload, queue depth, thread pool, storage, and application truly exploit that concurrency; asynchronous overhead can also make a small cached benchmark run slower.
 
-Một kết luận đáng tin phải đi từ **workload đại diện, baseline công bằng, kiểm tra byte đúng, warmup và nhiều vòng đo**, rồi tới **throughput, p95/p99, CPU, GC, memory, tail latency và lỗi**. Ví dụ Java 17 đã chạy cho thấy trong **một môi trường thử nghiệm cụ thể**, sync serial nhanh hơn async depth=1 và depth=8 trên tệp 4 MiB; điều đó minh họa phương pháp đo chứ không phải quy luật chung.
+Reliable conclusions come from **representative workloads, fair baselines, accurate byte verification, warmup, and multiple measurement rounds**, examining **throughput, p95/p99, CPU, GC, memory, tail latency, and errors**. The executed Java 17 example demonstrated that in **one specific test environment**, serial sync outperformed async depth=1 and depth=8 on a 4 MiB file; that illustrates measurement methodology, not a universal rule.
 
-Hãy quyết định theo SLA, tính đúng đắn và chi phí vận hành: có khi async phù hợp để phục vụ nhiều I/O độc lập hoặc chồng lấp xử lý CPU; có khi sync worker pool đơn giản, ổn định và đạt cùng hiệu quả. Điều không nên làm là chọn kiến trúc chỉ vì chữ “bất đồng bộ”.
+Decide based on SLAs, correctness, and operational cost: sometimes async fits serving many independent I/Os or overlapping CPU work; sometimes a simple, stable sync worker pool delivers equal effectiveness. What you should never do is choose an architecture solely for the word "asynchronous".

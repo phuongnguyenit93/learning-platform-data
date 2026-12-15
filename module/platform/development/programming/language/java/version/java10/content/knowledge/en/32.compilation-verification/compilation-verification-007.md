@@ -1,35 +1,35 @@
-# javac -h và quy trình sinh header JNI đang sử dụng (Java 10+)
+# `javac -h` and the Current JNI Header Generation Workflow (Java 10+)
 
-## 1. Bài toán: từ một phương thức `native` trong Java tới một hàm C thật
+## 1. The Problem: From a `native` Java Method to a Real C Function
 
-Trong Java, khai báo:
+In Java, the declaration:
 
 ```java
 public static native int add(int a, int b);
 ```
 
-chỉ nói rằng phương thức **được triển khai bằng mã native**. Trình biên dịch Java có thể biên dịch khai báo ấy thành bytecode, nhưng **không tự viết hàm C, không tạo thư viện .so/.dylib/.dll và không tự kết nối một file thư viện**. Để Java Native Interface (JNI) tìm được hàm đúng, ta cần một **hợp đồng ABI** giữa Java và C/C++: tên symbol, kiểu tham số, kiểu trả về, cách truyền receiver và các quy tắc vòng đời.
+only states that the method **is implemented in native code**. The Java compiler can compile that declaration into bytecode, yet it **does not write the C function, build a `.so`/`.dylib`/`.dll` library, or automatically link a library file**. For Java Native Interface (JNI) to find the right function, an **ABI contract** between Java and C/C++ is needed: symbol name, parameter types, return type, how the receiver is passed, and lifecycle rules.
 
-Trong quy trình hiện hành, công cụ tạo **C/C++ header JNI** trực tiếp là:
+In the current workflow, the tool that generates the **C/C++ JNI header** directly is:
 
 ```bash
 javac -h build/headers -d build/classes src/example/jni/NativeCalculator.java
 ```
 
-Tùy chọn `-h` sinh file header khi **biên dịch source Java**. Sau đó C/C++ code **include file header được sinh**, triển khai các hàm JNI, build thành native library, và Java tải thư viện lúc chạy.
+The `-h` option generates header files while **compiling Java source**. C/C++ code then **includes the generated header**, implements the JNI functions, compiles into a native library, and Java loads that library at runtime.
 
-### Liên hệ trực tiếp với Java 10
+### Direct Connection to Java 10
 
-- **JEP 313 — Remove the Native-Header Generation Tool (javah)** được thực hiện trong **JDK 10**: công cụ `javah` đã bị loại khỏi JDK.
-- `javac -h` đã được hỗ trợ **từ JDK 8** và **vẫn là cách chính thức được tài liệu `javac` của JDK hiện hành mô tả**.
-- Không áp dụng quy trình lịch sử `javah -jni ...` cho dự án mới. Cũng không giả định phải có công cụ `javah` trong một JDK 17/21/25/27 hiện đại.
-- `javac -h` **không loại bỏ JNI**; nó chỉ kết hợp việc sinh header và biên dịch trong cùng công cụ.
+- **JEP 313 — Remove the Native-Header Generation Tool (javah)** was delivered in **JDK 10**: the `javah` tool was removed from the JDK.
+- `javac -h` has been supported **since JDK 8** and **remains the official approach documented by `javac` in current JDKs**.
+- Do not follow the historical `javah -jni ...` workflow for new projects. Nor should you assume `javah` exists in a modern JDK 17/21/25/27.
+- `javac -h` **does not remove JNI**; it simply combines header generation and compilation in the same tool.
 
-**Mục tiêu bài:** hiểu chi tiết `-h`, cấu trúc header và JNI signatures; thực hành Java 17+, có phần C được triển khai theo header; kiểm tra kết quả biên dịch với `javap`; build thư viện trên Linux, macOS hoặc Windows; chạy với native-access policy JDK 24+; tránh các nhầm lẫn về classpath, library path và lifecycle trong CI/CD.
+**Lesson objectives:** understand `-h`, header structure, and JNI signatures in detail; practice with Java 17+ and a C implementation matching the header; inspect compiled output with `javap`; build libraries on Linux, macOS, or Windows; run under JDK 24+ native-access policy; and avoid mistakes with classpath, library path, and CI/CD lifecycles.
 
-**Special Note:** mọi khuyến nghị kỹ thuật ở đây dựa trên JNI và `javac -h` còn được hỗ trợ trên JDK mới, không hướng dẫn dùng `javah` đã bị xóa hoặc những giao diện JVM nội bộ không ổn định.
+**Special Note:** all technical recommendations here rely on JNI and `javac -h` still supported on modern JDKs; we do not instruct using the removed `javah` tool or unstable internal JVM interfaces.
 
-## 2. Quy trình JNI hiện hành theo một sơ đồ
+## 2. The Current JNI Workflow in One Diagram
 
 ```text
 src/example/jni/NativeCalculator.java
@@ -40,7 +40,7 @@ src/example/jni/NativeCalculator.java
        |
        +--> build/headers/example_jni_NativeCalculator.h
                                      |
-                                     | #include trong native/mathbridge.c
+                                     | #include in native/mathbridge.c
                                      v
                              C compiler + linker
                                      |
@@ -53,53 +53,53 @@ src/example/jni/NativeCalculator.java
                                      |
                          System.loadLibrary("mathbridge")
                                      |
-                           JVM tìm native symbol
+                           JVM resolves native symbol
                                      |
-                            Java method gọi hàm C
+                            Java method calls C function
 ```
 
-Cần phân biệt **bốn loại artifact**:
+Distinguish **four types of artifacts**:
 
-| Artifact | Công cụ tạo | Nơi dùng |
+| Artifact | Generating Tool | Where Used |
 | --- | --- | --- |
 | `NativeCalculator.class` | `javac -d` | Java classpath/module path |
-| `example_jni_NativeCalculator.h` | `javac -h` | C/C++ compiler, qua `#include` |
-| `mathbridge.c` | Lập trình viên viết | C compiler/linker |
-| `libmathbridge.so`, `libmathbridge.dylib` hoặc `mathbridge.dll` | Native linker | JVM load lúc chạy |
+| `example_jni_NativeCalculator.h` | `javac -h` | C/C++ compiler, via `#include` |
+| `mathbridge.c` | Written by developer | C compiler/linker |
+| `libmathbridge.so`, `libmathbridge.dylib`, or `mathbridge.dll` | Native linker | Loaded by JVM at runtime |
 
-File `.h` chỉ là **khai báo C và constants**. Nó **không** tự chạy, không chứa thư viện native hoàn chỉnh, cũng không được thêm vào Java classpath.
+The `.h` file contains only **C declarations and constants**. It does **not** execute by itself, does not contain a compiled native library, and does not belong on the Java classpath.
 
-## 3. Cú pháp chính xác của `javac -h`
+## 3. Exact Syntax of `javac -h`
 
-Theo Java SE 27 `javac` manual:
+Per the Java SE 27 `javac` manual:
 
 ```text
 -h directory
 ```
 
-Chỉ định vị trí ghi **các header files được sinh**. Khi bật tùy chọn này, `javac` sinh header cho mỗi class:
+Specifies the location to write **generated header files**. When enabled, `javac` generates a header for each class that:
 
-1. có **ít nhất một phương thức `native`**, hoặc
-2. có **ít nhất một hằng số được đánh dấu `@java.lang.annotation.Native`**.
+1. has **at least one `native` method**, or
+2. has **at least one constant annotated with `@java.lang.annotation.Native`**.
 
-Thư mục đích và các thư mục con cần thiết có thể được tạo khi chưa tồn tại. Với named modules, layout output có thể có thư mục phản ánh module và package theo quy định của JDK. **Đừng áp đặt một đường dẫn file cố định cho mọi module/build tool**: quan sát file thật trong `-h` destination.
+The destination directory and needed subdirectories can be created if they do not exist. With named modules, output layout may include directories reflecting module and package per JDK rules. **Do not hardcode a single file path across all modules/build tools**: inspect actual files produced in the `-h` destination.
 
-### 3.1. `-h` khác `-d`
+### 3.1. `-h` Differs from `-d`
 
 ```bash
 javac -h build/headers -d build/classes \
       src/example/jni/NativeCalculator.java
 ```
 
-- `-h build/headers`: sinh **C header files**.
-- `-d build/classes`: sinh **Java `.class` files**.
-- Không trộn header và class vào cùng thư mục khi thiết kế build pipeline.
-- Không sử dụng `-h` như tên file đơn lẻ: tham số cần là **directory**.
-- Không gọi `javac -h` với một file `.class` để “sinh header sau biên dịch”; đó là công việc của công cụ lịch sử `javah` đã bị loại bỏ. **`javac` biên dịch source**.
+- `-h build/headers`: outputs **C header files**.
+- `-d build/classes`: outputs **Java `.class` files**.
+- Do not mix headers and classes into the same directory when designing build pipelines.
+- Do not pass a single filename to `-h`: the argument must be a **directory**.
+- Do not pass a `.class` file to `javac -h` to "generate a header after compilation"; that was the job of the removed `javah` tool. **`javac` compiles source files.**
 
-### 3.2. `--release 17` có liên quan gì?
+### 3.2. How Does `--release 17` Relate?
 
-Trong ví dụ hiện hành:
+In the current example:
 
 ```bash
 javac --release 17 -encoding UTF-8 \
@@ -107,13 +107,13 @@ javac --release 17 -encoding UTF-8 \
       src/example/jni/NativeCalculator.java
 ```
 
-`--release 17` bảo đảm compiler biên dịch source theo Java 17 API/bytecode compatibility. Nó **không biên dịch thư viện C tương ứng cho một kiến trúc khác**.
+`--release 17` ensures the compiler compiles the Java source with Java 17 API/bytecode compatibility. It **does not cross-compile the corresponding C library for another architecture**.
 
-Một file JNI native library được build cho **OS/architecture/ABI cụ thể**, không có tính portable như `.class`. Muốn chạy trên Linux, macOS và Windows phải có **native build phù hợp từng nền tảng**.
+A JNI native library binary is built for a **specific OS/architecture/ABI**, unlike portable `.class` files. Running on Linux, macOS, and Windows requires a **matching native build per platform**.
 
-### 3.3. Trường hợp chỉ có `@Native`
+### 3.3. Case with Only `@Native`
 
-`java.lang.annotation.Native` đánh dấu một constant field để trình biên dịch đưa thông tin của nó vào header. Ví dụ:
+`java.lang.annotation.Native` marks a constant field so the compiler emits its definition into the header. Example:
 
 ```java
 import java.lang.annotation.Native;
@@ -123,22 +123,22 @@ public final class Constants {
 }
 ```
 
-Đoạn code trên là **minh họa**. Dù class không có native method, `javac -h` vẫn có thể sinh header chứa một macro cho constant field. Trong lab bên dưới, một class vừa có `@Native` constant vừa có hai native methods nên ta quan sát cả hai loại nội dung trong cùng header.
+The code above is **illustrative**. Even if a class has no native methods, `javac -h` can generate a header containing a macro for the constant field. In the lab below, a single class has both a `@Native` constant and two native methods so we observe both kinds of entries in the same header.
 
-`@Native` **không** tự biến một trường thành native allocation, không phải annotation liên quan JNI library loading, và không buộc mọi field Java phải được xuất sang C.
+`@Native` **does not** turn a field into a native allocation, is not related to JNI library loading, and does not force every Java field to be exported to C.
 
-## 4. Chuẩn bị bài thực hành Java 17+
+## 4. Preparing the Java 17+ Lab
 
-Bài mẫu được thiết kế để:
+The sample is structured so that:
 
-- phần **Java source và header** có thể được biên dịch/kiểm tra bằng JDK 17+ mà **không cần C compiler**;
-- phần **native C** chỉ yêu cầu trình biên dịch phù hợp với OS;
-- output kiểm chứng header có thể được xác định chính xác trên JDK đã thử;
-- phần chạy native có output dự kiến rõ, nhưng chỉ đạt được **sau khi bạn thực sự build shared library**.
+- the **Java source and header** can be compiled and checked with JDK 17+ **without a C compiler**;
+- the **native C** part requires only a compiler suitable for your OS;
+- header verification output can be checked deterministically on the tested JDK;
+- native execution has clear expected output, reached **only after you actually build the shared library**.
 
-### 4.1. Cấu trúc project
+### 4.1. Project Layout
 
-Từ một thư mục lab trống:
+Starting from an empty lab directory:
 
 ```text
 jni-lab/
@@ -155,11 +155,11 @@ jni-lab/
     └── native/
 ```
 
-`build/*` là output do công cụ tạo. `HeaderAudit.java` là chương trình kiểm tra header không cần native library; `NativeCalculator.java` là class Java **có native methods**; `mathbridge.c` sẽ implement các hàm được khai báo trong generated header.
+`build/*` holds tool-generated outputs. `HeaderAudit.java` checks the header without requiring the native library; `NativeCalculator.java` is the Java class **with native methods**; `mathbridge.c` implements the functions declared in the generated header.
 
-### 4.2. Source chính: `NativeCalculator.java`
+### 4.2. Main Source: `NativeCalculator.java`
 
-Lưu đúng file `src/example/jni/NativeCalculator.java`:
+Save the exact file `src/example/jni/NativeCalculator.java`:
 
 ```java
 package example.jni;
@@ -184,20 +184,20 @@ public final class NativeCalculator {
 }
 ```
 
-**Giải thích từng thành phần:**
+**Component breakdown:**
 
-1. `package example.jni` tham gia xác định tên symbol JNI.
-2. `@Native ... ABI_VERSION = 3` cho phép đưa constant này vào C header.
-3. `static { System.loadLibrary("mathbridge"); }` yêu cầu JVM tải native library theo **tên logic** `mathbridge` khi class được khởi tạo.
-4. `static native int add(int,int)` không có thân Java; C sẽ triển khai nó và nhận tham số class (`jclass`) làm receiver.
-5. `native String hello()` là instance method; C sẽ nhận object (`jobject`) làm receiver và trả một `jstring`.
-6. `main` chỉ là harness để chạy thử sau khi native library đã build.
+1. `package example.jni` participates in constructing the JNI symbol name.
+2. `@Native ... ABI_VERSION = 3` exports this constant into the C header.
+3. `static { System.loadLibrary("mathbridge"); }` instructs the JVM to load the native library by **logical name** `mathbridge` when the class initializes.
+4. `static native int add(int,int)` has no Java body; C implements it and receives the class (`jclass`) as receiver.
+5. `native String hello()` is an instance method; C receives the object (`jobject`) as receiver and returns a `jstring`.
+6. `main` serves as a harness to test after building the native library.
 
-**Cảnh báo:** chạy `NativeCalculator.main` **trước khi có native library** sẽ thất bại khi class được khởi tạo; đó là hành vi mong đợi, không phải lỗi của `javac -h`.
+**Warning:** running `NativeCalculator.main` **before the native library exists** fails during class initialization; that is expected behavior, not a `javac -h` failure.
 
-### 4.3. Biên dịch và sinh header cùng một lần
+### 4.3. Compiling and Generating Headers in One Step
 
-Tại thư mục `jni-lab`, trên POSIX shell:
+Inside `jni-lab`, on a POSIX shell:
 
 ```bash
 mkdir -p build/classes build/headers build/native
@@ -206,27 +206,27 @@ javac --release 17 -encoding UTF-8 \
       src/example/jni/NativeCalculator.java
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path build/classes,build/headers,build/native
 javac --release 17 -encoding UTF-8 -d build/classes -h build/headers src/example/jni/NativeCalculator.java
 ```
 
-Kiểm tra hai artifact:
+Verify both artifacts:
 
 ```text
 build/classes/example/jni/NativeCalculator.class
 build/headers/example_jni_NativeCalculator.h
 ```
 
-**Đây là đường dẫn đã xác minh trên OpenJDK 24.0.2 trong bài lab classpath (không dùng named module)**. Với một project module hoặc compiler pipeline khác, layout header có thể được đặt thêm dưới thư mục module.
+**These paths were verified on OpenJDK 24.0.2 in this classpath lab (without a named module).** With a modular project or different compiler pipeline, header output may be nested under a module directory.
 
-Không cần gọi `javah`.
+There is no need to invoke `javah`.
 
-## 5. Generated JNI header thực sự chứa gì?
+## 5. What Does the Generated JNI Header Actually Contain?
 
-Trong lab JDK 24.0.2, `build/headers/example_jni_NativeCalculator.h` chứa phần cốt lõi:
+In the JDK 24.0.2 lab, `build/headers/example_jni_NativeCalculator.h` contains the core contents:
 
 ```c
 /* DO NOT EDIT THIS FILE - it is machine generated */
@@ -263,34 +263,34 @@ JNIEXPORT jstring JNICALL Java_example_jni_NativeCalculator_hello
 #endif
 ```
 
-**Đây là header được trích chính xác về nội dung có ý nghĩa trên JDK thử nghiệm**. Một JDK mới có thể thay đổi comments, khoảng trắng, cấu trúc guard hoặc layout, nhưng ABI JNI phải theo spec.
+**This header accurately reproduces the meaningful content produced on the tested JDK.** Newer JDKs may vary comments, whitespace, guard formatting, or layout, while the JNI ABI must follow the spec.
 
 ### 5.1. `#include <jni.h>`
 
-`jni.h` định nghĩa các kiểu và macro của JNI:
+`jni.h` defines JNI types and macros:
 
 - `JNIEnv` / `JavaVM`;
-- `jint`, `jlong`, `jboolean`, `jobject`, `jclass`, `jstring`, các kiểu mảng;
-- `JNIEXPORT` để xuất symbol khi native linker yêu cầu;
-- `JNICALL` quy định calling convention thích hợp.
+- `jint`, `jlong`, `jboolean`, `jobject`, `jclass`, `jstring`, and array types;
+- `JNIEXPORT` for symbol visibility when required by native linkers;
+- `JNICALL` specifying the appropriate calling convention.
 
-**Bạn cần include path tới `jni.h` và `jni_md.h`** theo OS khi biên dịch C. Chỉ truyền header sinh từ `javac -h` cho compiler mà không cung cấp JDK include directories có thể dẫn đến `jni.h: No such file or directory`.
+**You must supply include paths to `jni.h` and OS-specific `jni_md.h`** when compiling C. Passing only the `javac -h` output directory without JDK include directories causes `jni.h: No such file or directory`.
 
-### 5.2. Include guard và `extern "C"`
+### 5.2. Include Guard and `extern "C"`
 
-Header có include guard ngăn khai báo lặp. Khi compile C++, `extern "C"` giúp khai báo các symbol dùng C linkage, tránh việc C++ compiler tự mangling tên.
+The include guard prevents duplicate declarations. When compiling as C++, `extern "C"` declares symbols with C linkage, preventing C++ name mangling.
 
-**Nên include generated header trong chính source C/C++ triển khai** để compiler kiểm tra prototypes và linkage, không tự viết tên hàm thủ công ở file native.
+**Include the generated header in the C/C++ implementation source** so the compiler checks prototypes and linkage instead of typing function signatures manually in the native file.
 
-### 5.3. Constant macro
+### 5.3. Constant Macro
 
 ```c
 #define example_jni_NativeCalculator_ABI_VERSION 3L
 ```
 
-Được sinh từ `@Native public static final int ABI_VERSION = 3`. Phần này cho phép mã native chia sẻ một constant value. Nếu thay `ABI_VERSION` trong Java, **phải regenerate header và rebuild C library** để tránh hai phía bất đồng giá trị.
+Generated from `@Native public static final int ABI_VERSION = 3`. This lets native code share the constant value. If `ABI_VERSION` changes in Java, **regenerate the header and rebuild the C library** so both sides stay in sync.
 
-### 5.4. Native method signature
+### 5.4. Native Method Signatures
 
 ```text
 add(int,int) -> int:
@@ -300,24 +300,24 @@ hello() -> java.lang.String:
   descriptor ()Ljava/lang/String;
 ```
 
-`(II)I`: hai tham số kiểu primitive `int`, trả về `int`. `()Ljava/lang/String;`: không có tham số Java, trả về object reference kiểu `java.lang.String`.
+`(II)I`: two primitive `int` parameters, returning `int`. `()Ljava/lang/String;`: no Java parameters, returning an object reference of type `java.lang.String`.
 
-Đây là **JVM type descriptors**, không phải C function parameter list. Bên C còn có tham số ẩn `JNIEnv *` và `jclass/jobject`.
+These are **JVM type descriptors**, not C function parameter lists. On the C side, hidden parameters `JNIEnv *` and `jclass`/`jobject` are prepended.
 
-### 5.5. Vì sao tên symbol trông dài?
+### 5.5. Why Do Symbol Names Look So Long?
 
 ```text
 Java_example_jni_NativeCalculator_add
 Java_example_jni_NativeCalculator_hello
 ```
 
-JNI dùng quy tắc mã hóa package/class/method name. **Đổi tên package/class/native method mà không rebuild native library có thể tạo `UnsatisfiedLinkError`**, dù Java compile thành công.
+JNI encodes package, class, and method names using mangling rules. **Renaming a package, class, or native method without rebuilding the native library causes `UnsatisfiedLinkError`**, even when Java compiles cleanly.
 
-Quy tắc cụ thể cho tên có dấu gạch dưới, ký tự Unicode và overload phức tạp hơn việc thay toàn bộ dấu chấm thành `_`; phải để `javac -h` tạo tên đúng và kiểm tra generated header.
+Exact rules for underscores, Unicode characters, and overloaded methods go beyond simply replacing dots with `_`; always let `javac -h` generate the names and inspect the header.
 
-## 6. Phân biệt `JNIEnv*`, `jclass` và `jobject`
+## 6. Distinguishing `JNIEnv*`, `jclass`, and `jobject`
 
-Đoạn header:
+Header excerpt:
 
 ```c
 JNIEXPORT jint JNICALL Java_example_jni_NativeCalculator_add
@@ -327,21 +327,21 @@ JNIEXPORT jstring JNICALL Java_example_jni_NativeCalculator_hello
   (JNIEnv *, jobject);
 ```
 
-Cho biết:
+Shows:
 
-| C tham số / kiểu | Vai trò |
+| C Parameter / Type | Role |
 | --- | --- |
-| `JNIEnv *env` | Giao diện để native code gọi JNI functions của JVM; gắn với context thread hiện tại |
-| `jclass cls` | Receiver ẩn khi Java method là `static native` |
-| `jobject self` | Receiver ẩn khi Java method là **instance native** |
-| `jint a, jint b` | Hai `int` Java đã được chuyển sang kiểu JNI tương ứng |
-| `jstring` | Java `String` reference, **không phải C `char *`** |
+| `JNIEnv *env` | Interface for native code to invoke JVM JNI functions; bound to the current thread context |
+| `jclass cls` | Hidden receiver when the Java method is `static native` |
+| `jobject self` | Hidden receiver when the Java method is **instance `native`** |
+| `jint a, jint b` | Two Java `int` values converted to the matching JNI type |
+| `jstring` | Java `String` reference, **not a C `char *`** |
 
-`JNIEnv*` **không** là một con trỏ tiện dụng để truyền tùy ý sang thread native khác rồi tái sử dụng. Native threads được attach vào JVM theo cơ chế JNI phù hợp phải lấy environment của đúng thread; tham chiếu JNI còn chịu quy tắc local/global references.
+`JNIEnv*` is **not** a pointer you can pass freely to another native thread and reuse. Native threads attaching to the JVM via the JNI Invocation API must obtain that thread's own environment; JNI references also obey local/global reference rules.
 
-### 6.1. Bảng chuyển một số kiểu Java sang JNI
+### 6.1. Mapping Common Java Types to JNI
 
-| Java | JNI C type |
+| Java | JNI C Type |
 | --- | --- |
 | `boolean` | `jboolean` |
 | `byte` | `jbyte` |
@@ -358,17 +358,17 @@ Cho biết:
 | `byte[]` | `jbyteArray` |
 | `String[]` | `jobjectArray` |
 
-Với reference types, ABI JNI thường dùng các handle/opaque references. **Không** cast `jstring` thành `const char *` để đọc chuỗi như C string. Dùng JNI functions thích hợp và giải phóng resources đúng vòng đời.
+For reference types, the JNI ABI uses opaque handles/references. **Do not** cast `jstring` to `const char *` to read it as a C string. Use proper JNI functions and release resources per lifecycle rules.
 
-### 6.2. Primitive và reference values không giống nhau
+### 6.2. Primitives and Reference Values Are Different
 
-`jint` đại diện giá trị số nguyên Java trong hợp đồng JNI. Nhưng `jobject`/`jstring` không phải pointer trực tiếp tới object layout mà C có thể dereference tùy ý. GC có thể di chuyển objects; JNI handles và access functions bảo đảm sự tương tác hợp lệ khi dùng đúng spec.
+`jint` represents a Java integer value under the JNI contract. In contrast, `jobject`/`jstring` are not direct pointers to object memory layouts that C can dereference freely. The GC may relocate objects; JNI handles and access functions preserve valid interaction when used per spec.
 
-**Không** dùng `sizeof(jobject)` hay phép cộng pointer để đo kích thước Java object, và không suy từ một `jstring` rằng C đã sở hữu bytes UTF-8.
+**Do not** use `sizeof(jobject)` or pointer arithmetic to measure Java object size, and do not assume a `jstring` means C owns UTF-8 bytes.
 
-## 7. Viết phần triển khai native C
+## 7. Writing the Native C Implementation
 
-Lưu file `native/mathbridge.c`:
+Save `native/mathbridge.c`:
 
 ```c
 #include "example_jni_NativeCalculator.h"
@@ -387,47 +387,47 @@ JNIEXPORT jstring JNICALL Java_example_jni_NativeCalculator_hello(
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `#include "example_jni_NativeCalculator.h"` nhập **prototype do `javac` sinh**.
-- `JNIEXPORT` và `JNICALL` giữ đúng ABI, export/calling convention.
-- `add` nhận `JNIEnv *`, `jclass` và hai `jint`; trong lab không cần dùng `env/cls` nên viết `(void)` để tránh warnings.
-- `hello` nhận `JNIEnv *` và `jobject` của instance hiện tại.
-- `(*env)->NewStringUTF(env, "Hello from C")` tạo **Java String** từ một chuỗi ASCII hợp lệ. Không trả trực tiếp `char *` hoặc pointer tới stack C.
-- Trong C (không phải C++), gọi JNI functions thông qua `(*env)->Function(env, ...)`.
+- `#include "example_jni_NativeCalculator.h"` imports **the prototypes generated by `javac`**.
+- `JNIEXPORT` and `JNICALL` preserve ABI export and calling conventions.
+- `add` receives `JNIEnv *`, `jclass`, and two `jint`s; since this lab does not use `env`/`cls`, `(void)` avoids compiler warnings.
+- `hello` receives `JNIEnv *` and the current instance's `jobject`.
+- `(*env)->NewStringUTF(env, "Hello from C")` constructs a **Java `String`** from a valid ASCII string. Never return a raw `char *` or a pointer to the C stack.
+- In C (as opposed to C++), JNI functions are invoked via `(*env)->Function(env, ...)`.
 
-`NewStringUTF` dùng **Modified UTF-8** của JNI, không phải cam kết giải mã mọi byte stream UTF-8 chuẩn tùy ý. Để chuyển nội dung non-ASCII/Unicode phức tạp, xem đúng contract JNI và quản lý lỗi/bộ nhớ cẩn thận. Bài chọn literal ASCII để đầu ra và phương pháp minh bạch.
+`NewStringUTF` expects JNI **Modified UTF-8**, not arbitrary raw UTF-8 byte streams. For non-ASCII/Unicode strings, check the JNI contract and handle errors and memory carefully. This lesson uses an ASCII literal for clarity of output and method.
 
-### 7.1. Vì sao không cần `free` cho kết quả `NewStringUTF`?
+### 7.1. Why Do We Not Call `free` on `NewStringUTF`'s Result?
 
-Hàm `NewStringUTF` tạo một **Java string object** được JVM quản lý và trả local reference cho native method. C code không sở hữu vùng C string output kiểu `malloc` phải gọi `free` ở đây.
+`NewStringUTF` allocates a **JVM-managed Java string object** and returns a local reference from the native method. C code does not own a `malloc`-style C string buffer to `free` here.
 
-Trường hợp ngược lại — dùng `GetStringUTFChars` để nhận một native character buffer/view — có **quy tắc `ReleaseStringUTFChars` tương ứng**. Đừng học sai rằng mọi tài nguyên JNI đều được GC tự dọn tức thì.
+Conversely — when calling `GetStringUTFChars` to obtain a native character buffer/view — there is a **matching `ReleaseStringUTFChars` rule**. Do not assume the GC automatically frees every native JNI resource immediately.
 
-### 7.2. Đừng sửa generated header
+### 7.2. Never Edit the Generated Header
 
-Một số developer thấy C compiler báo mismatch rồi sửa prototype trong file `.h` để “build được”. Cách đó tạo nguy cơ Java/C ABI không còn cùng hợp đồng, và lần build kế tiếp `javac -h` lại ghi đè.
+Some developers see a C compiler mismatch and edit prototypes inside the `.h` file "to make it compile." That breaks the Java/C ABI contract, and the next `javac -h` build overwrites it anyway.
 
-**Nguồn sự thật là khai báo Java native method và generated header mới nhất.** Sửa signature trong Java theo thiết kế, regenerate header rồi cập nhật source C cho khớp; kiểm tra lại cả ba artifact.
+**The source of truth is the Java native method declaration and the latest generated header.** Update the Java signature as designed, regenerate the header, update the C source to match, and re-verify all three artifacts.
 
-### 7.3. C++ khác C ở chỗ nào?
+### 7.3. How Does C++ Differ from C?
 
-JNI hỗ trợ viết native code bằng C hoặc C++. Với C++, cách gọi `JNIEnv` method thường dùng cú pháp đối tượng C++ như `env->NewStringUTF(...)`, còn C dùng `(*env)->NewStringUTF(env, ...)`.
+JNI supports native implementations in either C or C++. In C++, `JNIEnv` methods are normally invoked with C++ member syntax such as `env->NewStringUTF(...)`, whereas C uses `(*env)->NewStringUTF(env, ...)`.
 
-**File demo là `.c` và cú pháp C**, nên các lệnh build bên dưới dùng C compiler. Nếu đổi sang `.cpp`, cần compiler C++, giữ linkage JNI mà generated header quy định và điều chỉnh cú pháp `JNIEnv` theo C++ interface. Không copy nguyên phần body C rồi giả định mọi cú pháp JNI đều tương đương.
+**The demo file is `.c` using C syntax**, so the build commands below invoke a C compiler. If switching to `.cpp`, use a C++ compiler, keep the `extern "C"` JNI linkage provided in the generated header, and update `JNIEnv` calls to C++ syntax. Do not copy C bodies verbatim assuming identical JNI syntax.
 
-## 8. Build thư viện native trên Linux, macOS và Windows
+## 8. Building the Native Library on Linux, macOS, and Windows
 
-**Hai điều kiện đầu tiên:**
+**Two prerequisites first:**
 
-1. Có **JDK headers** (`$JAVA_HOME/include/jni.h` và header nền tảng tương ứng `jni_md.h`).
-2. Có C compiler/linker cho OS/CPU mục tiêu.
+1. **JDK headers** (`$JAVA_HOME/include/jni.h` and the platform-specific `jni_md.h`).
+2. A C compiler/linker for the target OS/CPU.
 
-Môi trường có `javac` không đồng nghĩa có GCC/Clang/MSVC. **`javac -h` tự nó không yêu cầu C compiler**, nhưng tạo native library thì có.
+Having `javac` does not guarantee GCC/Clang/MSVC is installed. **`javac -h` itself does not require a C compiler**, whereas creating the native library does.
 
 ### 8.1. Linux — GCC/Clang
 
-Tại thư mục `jni-lab`:
+From `jni-lab`:
 
 ```bash
 cc -std=c11 -fPIC -shared \
@@ -438,13 +438,13 @@ cc -std=c11 -fPIC -shared \
    native/mathbridge.c
 ```
 
-- `-fPIC`: tạo position-independent code phù hợp shared library.
-- `-shared`: liên kết thành shared object.
-- `-I .../include` và `-I .../include/linux`: tìm `jni.h` và `jni_md.h`.
-- `-I"build/headers"`: tìm generated header.
-- `-o libmathbridge.so`: tên thư viện đúng quy ước Linux cho logical name `mathbridge`.
+- `-fPIC`: generates position-independent code required for shared libraries.
+- `-shared`: links into a shared object.
+- `-I .../include` and `-I .../include/linux`: locates `jni.h` and `jni_md.h`.
+- `-I"build/headers"`: locates the generated header.
+- `-o libmathbridge.so`: follows Linux naming conventions for logical name `mathbridge`.
 
-**Không** cố đặt file `.so` vào Java classpath; JVM tìm native libraries theo native-library search path hoặc đường dẫn nạp rõ ràng.
+**Do not** place `.so` files onto the Java classpath; the JVM locates native libraries via the native-library search path or explicit load paths.
 
 ### 8.2. macOS — Clang
 
@@ -457,46 +457,46 @@ cc -std=c11 -dynamiclib \
    native/mathbridge.c
 ```
 
-macOS dùng thư mục include platform `darwin` và tên thư viện `libmathbridge.dylib`. Các bản JDK/compiler/toolchain có yêu cầu architecture/signing riêng; đảm bảo library được build cho cùng architecture mà JVM chạy (ví dụ arm64 vs x86_64).
+macOS uses the `darwin` platform include directory and library filename `libmathbridge.dylib`. JDKs/compilers/toolchains have architecture and code-signing requirements; ensure the library matches the JVM's architecture (e.g., arm64 vs. x86_64).
 
 ### 8.3. Windows — MSVC Developer Command Prompt
 
-Mở **Developer Command Prompt** đã cấu hình MSVC toolchain, tại `jni-lab`:
+Open a **Developer Command Prompt** configured with the MSVC toolchain, inside `jni-lab`:
 
 ```bat
 cl /nologo /LD /I"%JAVA_HOME%\include" /I"%JAVA_HOME%\include\win32" /I"build\headers" native\mathbridge.c /link /OUT:build\native\mathbridge.dll
 ```
 
-- `/LD`: tạo DLL.
-- `JNIEXPORT` từ JDK headers giúp export symbol theo môi trường Windows.
-- `/I` dẫn compiler tới `jni.h`, `jni_md.h`, generated header.
-- `/OUT` tạo `mathbridge.dll`, tên mà `System.loadLibrary("mathbridge")` tìm trên Windows.
+- `/LD`: builds a DLL.
+- `JNIEXPORT` from JDK headers exports symbols on Windows.
+- `/I` points the compiler to `jni.h`, `jni_md.h`, and the generated header.
+- `/OUT` produces `mathbridge.dll`, the filename `System.loadLibrary("mathbridge")` looks for on Windows.
 
-**Lưu ý:** `cl` không tự có sẵn trong một PowerShell mới mở; cần Developer Command Prompt hoặc shell đã nạp Visual Studio build environment. Bài không giả định hệ thống nào có C compiler chỉ vì JDK đã cài.
+**Note:** `cl` is not available in a fresh PowerShell session by default; use a Developer Command Prompt or load the Visual Studio build environment first. This lesson does not assume a C compiler is present solely because a JDK is installed.
 
-### 8.4. Khác biệt tên native library theo OS
+### 8.4. Native Library Filename Differences by OS
 
-| OS | Logical name truyền vào Java | Filename thường dùng |
+| OS | Logical Name Passed to Java | Typical Filename |
 | --- | --- | --- |
 | Linux | `mathbridge` | `libmathbridge.so` |
 | macOS | `mathbridge` | `libmathbridge.dylib` |
 | Windows | `mathbridge` | `mathbridge.dll` |
 
-`System.loadLibrary("mathbridge")` tự áp quy tắc mapping của hệ điều hành; **không truyền `"libmathbridge.so"` hoặc đường dẫn file đầy đủ cho `loadLibrary`**. Nếu bạn thật sự muốn load theo **đường dẫn tuyệt đối**, dùng `System.load(path)` có contract khác.
+`System.loadLibrary("mathbridge")` applies the OS naming convention automatically; **do not pass `"libmathbridge.so"` or a full file path to `loadLibrary`**. If you genuinely want to load by **absolute path**, use `System.load(path)`, which has a different contract.
 
-### 8.5. Không nhầm library search path với compiler include path
+### 8.5. Do Not Confuse Library Search Path with Compiler Include Path
 
-- `-I...` của C compiler: nơi tìm **header**.
-- `-h...` của `javac`: nơi **ghi generated header**.
-- `-d...` của `javac`: nơi **ghi class files**.
-- `-cp...` của `java`: nơi **tìm Java classes**.
-- `-Djava.library.path=...`: nơi **JVM tìm native library** khi nạp theo tên logic.
+- C compiler `-I...`: where to find **headers**.
+- `javac -h...`: where to **write generated headers**.
+- `javac -d...`: where to **write class files**.
+- `java -cp...`: where to **find Java classes**.
+- `-Djava.library.path=...`: where the **JVM searches for native libraries** loaded by logical name.
 
-Đây là năm cơ chế **khác nhau**. Đừng thử sửa `UnsatisfiedLinkError: no mathbridge in java.library.path` bằng việc thêm `.dll` vào Java classpath.
+These are five **separate mechanisms**. Never try to fix `UnsatisfiedLinkError: no mathbridge in java.library.path` by adding a `.dll` to the Java classpath.
 
-## 9. Chạy Java với native library vừa build
+## 9. Running Java with the Built Native Library
 
-Sau khi đã biên dịch đúng thư viện theo OS, tại thư mục `jni-lab`:
+Once the library is compiled for your OS, from `jni-lab`:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED \
@@ -504,13 +504,13 @@ java --enable-native-access=ALL-UNNAMED \
      -cp build/classes example.jni.NativeCalculator
 ```
 
-Dấu `\` nối dòng dành cho shell POSIX. Trên PowerShell chạy một dòng:
+The `\` line continuation is for POSIX shells. In PowerShell, run on one line:
 
 ```powershell
 java --enable-native-access=ALL-UNNAMED -Djava.library.path=build/native -cp build/classes example.jni.NativeCalculator
 ```
 
-**Stdout mong đợi nếu bạn đã build đúng native library từ C source trong bài:**
+**Expected stdout once you have built the native library from the C source in this lesson:**
 
 ```text
 abi=3
@@ -518,44 +518,44 @@ sum=12
 message=Hello from C
 ```
 
-**Phạm vi kiểm thử:** Mình đã kiểm chứng đầy đủ lệnh `javac -h`, generated header, JNI prototypes và chương trình Java kiểm tra header trên OpenJDK 24.0.2. Máy kiểm thử **không có C compiler trong PATH**, nên không tuyên bố đã thực thi phần `mathbridge.c` end-to-end. Ba dòng stdout ở trên là **kết quả được suy ra trực tiếp từ C implementation khi thư viện đã được build và load thành công**, không phải log đo được từ máy thiếu C compiler.
+**Verification scope:** I verified `javac -h`, the generated header, JNI prototypes, and the Java header-audit program on OpenJDK 24.0.2. The test machine **had no C compiler in `PATH`**, so I do not claim end-to-end execution of `mathbridge.c`. The three stdout lines above are **inferred directly from the C implementation once the library is built and loaded**, not captured from a machine lacking a C compiler.
 
-### 9.1. Vì sao cần `--enable-native-access=ALL-UNNAMED`?
+### 9.1. Why Is `--enable-native-access=ALL-UNNAMED` Needed?
 
-Từ **JDK 24**, **JEP 472 — Prepare to Restrict the Use of JNI** điều chỉnh native library loading/binding theo chính sách *integrity by default*:
+Starting in **JDK 24**, **JEP 472 — Prepare to Restrict the Use of JNI** brings native library loading and binding under *integrity by default*:
 
-- Lệnh nạp như `System.loadLibrary` và các khai báo/native methods chịu chính sách **restricted native access**.
-- Trên JDK 24, gọi mà không cho phép native access có thể tạo **cảnh báo**; các JDK sau có thể siết chặt hơn tùy chính sách hiện hành.
-- Với ví dụ Java chạy trên **classpath / unnamed module**, dùng `--enable-native-access=ALL-UNNAMED`.
-- Với **named module**, ưu tiên grant chọn lọc `--enable-native-access=example.module` tương ứng, thay vì mở mọi module.
-- Đây là **quyền opt-in có chủ đích cho native code**, không làm JNI memory-safe.
+- Calls such as `System.loadLibrary` and native method bindings are subject to **restricted native access**.
+- On JDK 24, invoking them without permitting native access can emit **warnings**; subsequent JDKs may tighten enforcement per current policy.
+- For Java code running on the **classpath / unnamed module**, use `--enable-native-access=ALL-UNNAMED`.
+- For a **named module**, prefer granting selectively with `--enable-native-access=example.module` rather than opening every module.
+- This is an **intentional opt-in permission for native code**; it does not make JNI memory-safe.
 
-Tùy chọn `--enable-native-access` được mô tả trong JEP hiện hành và dùng để chuẩn bị khi policy chặt hơn. **Không** dựa vào `--illegal-native-access=allow` như workaround lâu dài; khi có native code hợp lệ, hãy grant native access đúng scope.
+`--enable-native-access` is documented in current JEPs to prepare for stricter defaults. **Do not** rely on `--illegal-native-access=allow` as a long-term workaround; when native code is legitimate, grant native access to the exact scope needed.
 
-### 9.2. Native code có khả năng crash process
+### 9.2. Native Code Can Crash the Process
 
-C/C++ JNI có thể:
+C/C++ JNI code can:
 
-- dereference pointer sai;
-- truy cập ngoài bounds;
-- giữ reference quá hạn;
-- tạo data race hoặc deadlock;
-- vi phạm GC safepoint/threading contracts;
-- khiến JVM crash mà không phải Java exception thông thường.
+- dereference invalid pointers;
+- read/write out of bounds;
+- retain stale references;
+- create data races or deadlocks;
+- violate GC safepoint/threading contracts;
+- crash the JVM outright rather than throwing a normal Java exception.
 
-Do đó, **native access phải được quản trị như một khả năng rủi ro cao hơn Java bytecode thuần**. Native library nên được build từ nguồn tin cậy, phân phối có kiểm soát và kiểm thử với đúng runtime/architecture.
+Therefore, **native access must be governed as a higher-risk capability than pure Java bytecode**. Build native libraries from trusted sources, distribute them under control, and test against the exact runtime and architecture.
 
-### 9.3. JVM và native library phải cùng architecture
+### 9.3. JVM and Native Library Must Match Architecture
 
-`64-bit JVM` cần native library ABI tương thích. Ví dụ không thể nạp một DLL 32-bit vào JVM Windows 64-bit. Tương tự, macOS arm64 và x86_64 cần binary đúng architecture hoặc universal binary phù hợp.
+A `64-bit JVM` requires a compatible native library ABI. For example, a 32-bit DLL cannot load into a 64-bit Windows JVM. Likewise, macOS arm64 and x86_64 require matching-architecture binaries or an appropriate universal binary.
 
-Khi deployment dùng nhiều nền tảng, build mỗi library riêng trong CI matrix và đưa đúng artifact vào package tương ứng. **`javac --release 17` không tự biên dịch C cho các target khác.**
+When deploying across platforms, build each library separately in a CI matrix and bundle the matching artifact per target. **`javac --release 17` does not compile C code for other targets.**
 
-## 10. Kiểm chứng header bằng Java 17+ ngay cả khi chưa có C compiler
+## 10. Verifying the Header with Java 17+ Even Without a C Compiler
 
-Để kiểm chứng workflow `javac -h` một cách **tự động và độc lập với native toolchain**, ta có thể dùng một Java program chỉ đọc generated header.
+To verify the `javac -h` workflow **automatically and independently of a native toolchain**, we can write a Java program that inspects the generated header.
 
-Lưu file `HeaderAudit.java` ở gốc `jni-lab`:
+Save `HeaderAudit.java` at the root of `jni-lab`:
 
 ```java
 import java.nio.file.Files;
@@ -588,14 +588,14 @@ public final class HeaderAudit {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 -d build/classes HeaderAudit.java
 java -cp build/classes HeaderAudit
 ```
 
-**Stdout đã kiểm thử chính xác trên OpenJDK 24.0.2** sau khi chạy `javac -h`:
+**Exact stdout verified on OpenJDK 24.0.2** after running `javac -h`:
 
 ```text
 headerExists=true
@@ -609,21 +609,21 @@ instanceReceiver=true
 nativeConstant=true
 ```
 
-Nếu dùng JDK khác với **format comments/whitespace header** khác, một assertion theo `contains(...)` trong chương trình này có thể cần điều chỉnh. Đây là **bài test của ví dụ/header layout đã kiểm chứng**, không phải một đặc tả đầy đủ cho việc kiểm thử JNI ABI trên mọi phiên bản/compiler.
+On another JDK with **different header comment/whitespace formatting**, `contains(...)` assertions in this program might need adjustment. This is a **test tailored to the verified example/header layout**, not a universal JNI ABI specification test across every compiler version.
 
-### 10.1. Tại sao HeaderAudit không gây `UnsatisfiedLinkError`?
+### 10.1. Why Doesn't `HeaderAudit` Throw `UnsatisfiedLinkError`?
 
-`HeaderAudit` chỉ đọc **file văn bản generated header**, không gọi `NativeCalculator.main()`, không gọi `add/hello`, và không khởi tạo class `NativeCalculator`. Vì vậy static initializer `System.loadLibrary("mathbridge")` **không chạy**.
+`HeaderAudit` only reads the **generated header text file**; it does not call `NativeCalculator.main()`, does not invoke `add`/`hello`, and does not initialize class `NativeCalculator`. Consequently, the static initializer `System.loadLibrary("mathbridge")` **never executes**.
 
-Đây là cách tách giai đoạn **compile/header QA** khỏi giai đoạn **native runtime integration QA** trong pipeline.
+This separates **compile/header QA** from **native runtime integration QA** in a pipeline.
 
-### 10.2. Kiểm tra descriptors bằng `javap`
+### 10.2. Inspecting Descriptors with `javap`
 
 ```bash
 javap -classpath build/classes -s -p example.jni.NativeCalculator
 ```
 
-Trong output của JDK thử nghiệm:
+In the tested JDK's output:
 
 ```text
 public static native int add(int, int);
@@ -633,23 +633,23 @@ public native java.lang.String hello();
   descriptor: ()Ljava/lang/String;
 ```
 
-Đây là **trích đoạn** từ output đầy đủ, không phải toàn bộ stdout. `javap -s -p` cho phép đối chiếu Java class ABI mà JVM thực sự nhìn thấy, bổ sung cho việc đọc generated header.
+This is an **excerpt** from the full output, not the entire stdout. `javap -s -p` verifies the Java class ABI seen by the JVM alongside reading the generated header.
 
-Nếu signature Java đổi, regenerate header và rebuild native library ngay. Không giữ cả file `.class` mới và `.so` cũ khi đang thử JNI.
+Whenever a Java signature changes, regenerate the header and rebuild the native library immediately. Never mix a new `.class` file with an old `.so` during JNI testing.
 
-## 11. JNI naming, overloading và ký hiệu descriptor
+## 11. JNI Naming, Overloading, and Descriptor Notation
 
-### 11.1. Các thành phần của native symbol
+### 11.1. Components of a Native Symbol
 
-Một tên JNI thông thường có dạng:
+A standard JNI symbol name has the form:
 
 ```text
 Java_<mangled-class-name>_<mangled-native-method-name>
 ```
 
-Khi có overload cần phân biệt tham số, có thể có **suffix `__`** kèm encoded argument descriptor.
+When overloads must be disambiguated by parameters, a **`__` suffix** with the encoded argument descriptor can be appended.
 
-Ví dụ trong bài:
+In this lesson:
 
 ```text
 package: example.jni
@@ -659,151 +659,151 @@ method:  add
 => Java_example_jni_NativeCalculator_add
 ```
 
-Đây là output của `javac -h`, không phải thuật toán tự viết tùy ý. JNI specification có quy tắc escape đặc biệt:
+This comes from `javac -h`, not an arbitrary hand-written rule. The JNI specification defines special escaping rules:
 
-- `/` của internal binary name thành `_`;
-- ký tự `_` trong tên gốc phải escape thành `_1`;
-- một số ký tự Unicode được escape thành mã dạng `_0xxxx`;
-- overload xử lý tham số theo encoding quy định.
+- `/` in the internal binary name becomes `_`;
+- literal `_` in original names must be escaped as `_1`;
+- certain Unicode characters are escaped as `_0xxxx`;
+- overloads encode parameters according to spec.
 
-Đừng dùng `replace('.', '_')` cho mọi tên rồi tin chắc không xung đột; **đọc generated header**.
+Never blindly run `replace('.', '_')` and assume no collisions; **read the generated header**.
 
-### 11.2. Một method overload có thể làm symbol đổi
+### 11.2. An Overloaded Method Can Change the Symbol
 
-Giả sử bạn thêm:
+Suppose you add:
 
 ```java
-// Đoạn minh họa, không thuộc NativeCalculator.java đang chạy.
+// Illustrative snippet, not part of runnable NativeCalculator.java.
 public static native int add(int a, int b, int c);
 ```
 
-Khi có overload, tên JNI có thể dùng suffix mã hóa descriptors để phân biệt. Nếu native source vẫn export symbol cũ, kết nối có thể fail hoặc chọn symbol không mong muốn theo quy tắc tra cứu của JVM.
+When overloaded, JNI names can gain descriptor-encoded suffixes to distinguish them. If the native source still exports only the un-suffixed symbol, linking can fail or bind the wrong symbol under JVM lookup rules.
 
-**Không đoán tên mới**. Chạy lại `javac -h`, đọc cả header và `javap -s`, cập nhật C source, compile/relink, rồi kiểm thử runtime.
+**Never guess the new name.** Re-run `javac -h`, inspect both the header and `javap -s`, update the C source, recompile/relink, and run runtime tests.
 
-### 11.3. Generic erasure và native ABI
+### 11.3. Generic Erasure and the Native ABI
 
-Một số kiểu Java generic không tồn tại ở runtime ở mức giống source; JVM descriptors dùng **erased types**. Khi giao tiếp JNI, phải dựa trên **bytecode signature** chứ không dựa vào cách hiển thị generic type trong IDE.
+Certain Java generic types do not exist at runtime in the same form as in source; JVM descriptors use **erased types**. Across JNI, rely on **bytecode signatures**, not how an IDE renders generic types.
 
-Tương tự, JNI không thể dùng Java overload resolution phía C như trong source Java. C functions/symbols phải tuân quy tắc do JVM và generated header quy định.
+Similarly, JNI does not provide Java-style overload resolution on the C side. C functions and symbols must follow the exact rules dictated by the JVM and generated header.
 
-### 11.4. Native symbol lookup và `RegisterNatives`
+### 11.4. Native Symbol Lookup and `RegisterNatives`
 
-JNI còn hỗ trợ đăng ký native implementations bằng `RegisterNatives` thay vì chỉ dựa vào tên exported functions chuẩn. Đây là cơ chế JNI hiện hành nhưng mang thêm trách nhiệm tạo bảng method names/signatures và quản lý đúng classloader/lifetime.
+JNI also supports registering native implementations dynamically via `RegisterNatives` instead of relying purely on standard exported symbol names. This is a supported JNI mechanism, adding responsibility for maintaining a method name/signature table and managing classloader/lifetime rules.
 
-Bài cơ bản dùng **name-based JNI export** vì minh bạch, dễ theo dõi từ `javac -h` tới C function. Nếu framework/native library dùng `RegisterNatives`, việc không nhìn thấy symbol `Java_...` trong exported symbols **không tự chứng minh phương thức chưa được liên kết**.
+This introductory lesson uses **name-based JNI exports** because they are transparent and easy to trace from `javac -h` to the C function. If a framework or library uses `RegisterNatives`, the absence of `Java_...` exported symbols **does not by itself prove the methods are unlinked**.
 
-## 12. JNI threading, references và memory management
+## 12. JNI Threading, References, and Memory Management
 
-### 12.1. `JNIEnv*` không chia sẻ tùy ý giữa threads
+### 12.1. `JNIEnv*` Cannot Be Shared Across Threads
 
-JNI specification quy định `JNIEnv*` là context cho một thread. Khi native code tạo threads ngoài JVM rồi muốn gọi lại Java, cần dùng JNI Invocation API như `AttachCurrentThread` đúng cách, quản lý attach/detach và lấy environment hợp lệ.
+The JNI specification defines `JNIEnv*` as a per-thread context. When native code spawns non-JVM threads that need to call into Java, use the JNI Invocation API such as `AttachCurrentThread`, manage attach/detach properly, and obtain a valid environment for that thread.
 
-Không lưu `JNIEnv*` trong một global variable và dùng trực tiếp từ mọi native thread.
+Never store `JNIEnv*` in a global variable and reuse it directly across arbitrary native threads.
 
-### 12.2. Local vs global references
+### 12.2. Local vs. Global References
 
-Các đối tượng nhận từ JNI thường là local references có thời hạn tương ứng với native call/frame. Nếu cần giữ reference sau khi phương thức native return, dùng global reference qua API tương ứng, và giải phóng khi không còn dùng.
+Objects passed into or created by JNI are typically local references scoped to that native call/frame. If you must retain a reference beyond the native method's return, create a global reference with the appropriate API and delete it when finished.
 
-**Không** lưu `jobject` local reference làm pointer sống vĩnh viễn. GC có thể di chuyển hoặc reclaim đối tượng theo semantics của JNI references.
+**Never** cache a `jobject` local reference as a permanent pointer. The GC may move or reclaim the object according to JNI reference semantics.
 
-### 12.3. String/array pinning và releases
+### 12.3. String/Array Pinning and Releases
 
-Các API như `GetStringUTFChars`, `GetByteArrayElements` hoặc `GetPrimitiveArrayCritical` có hợp đồng cấp phát/pin/copy và release riêng. Nếu quên `Release...`, ứng dụng có thể giữ resources hoặc làm GC bị ảnh hưởng.
+APIs such as `GetStringUTFChars`, `GetByteArrayElements`, or `GetPrimitiveArrayCritical` carry strict allocate/pin/copy and release contracts. Forgetting `Release...` can leak resources or stall GC.
 
-Bài dùng `NewStringUTF` để giảm độ phức tạp, nhưng không có nghĩa JNI luôn dễ như cộng hai số.
+This lesson uses `NewStringUTF` to stay simple, but do not assume JNI is always as trivial as adding two integers.
 
-### 12.4. Kiểm tra pending exceptions
+### 12.4. Checking for Pending Exceptions
 
-Nhiều JNI calls có thể thất bại hoặc để lại pending Java exception (ví dụ out-of-memory). Nếu native function tiếp tục thao tác khi đang có exception pending mà không tuân quy tắc JNI, có thể gây lỗi.
+Many JNI calls can fail or leave a pending Java exception (e.g., out-of-memory). If a native function keeps executing JNI operations while an exception is pending without obeying JNI rules, severe errors can result.
 
-Trong C thực tế, kiểm tra kết quả trả về và dùng `ExceptionCheck`/`ExceptionOccurred` khi cần. Không ép một C pointer NULL thành một Java object thành công.
+In real C code, check return values and call `ExceptionCheck`/`ExceptionOccurred` as needed. Never treat a `NULL` pointer returned by a JNI call as a valid Java object.
 
-### 12.5. Chỉ gọi JNI code đáng tin cậy
+### 12.5. Call Only Trusted JNI Code
 
-Native library có khả năng can thiệp memory toàn process. Cần quản trị:
+A native library can access and corrupt memory across the entire process. Govern:
 
-- provenance của thư viện;
-- code review và native memory safety;
-- compiler sanitizers/test tools khi phù hợp;
-- binary dependencies và architecture;
-- đường dẫn nạp library không cho thư viện giả mạo chen vào;
-- native access policies theo module;
-- crash handling và observability.
+- library provenance;
+- code reviews and native memory safety;
+- compiler sanitizers and test tools where appropriate;
+- binary dependencies and target architecture;
+- library loading paths protected from untrusted tampering;
+- per-module native access policies;
+- crash handling and observability.
 
-Đừng xử lý lỗi JNI bằng cách thêm tùy chọn cho phép access bừa bãi hoặc nạp library từ thư mục có thể bị bên không tin cậy sửa.
+Never silence JNI issues by granting overly broad access flags or loading libraries from directories writable by untrusted parties.
 
-## 13. Lỗi thường gặp: triệu chứng và cách xử lý
+## 13. Common Errors: Symptoms and Fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động |
+| Symptom | Common Cause | Action |
 | --- | --- | --- |
-| `javah: command not found` | Công cụ bị **xóa từ Java 10** | Dùng `javac -h` |
-| `javac: invalid flag: -h` | Dùng compiler khác/command bị viết sai hoặc JDK không phù hợp | Kiểm tra `javac -version` và `javac --help` |
-| Không có generated `.h` | Class không có native method/`@Native`, output path khác, source không được compile | Kiểm tra class/source và `-h` directory |
-| Header trống hoặc cũ | Incremental build không compile lại sources, output stale | Regenerate từ source hiện tại, clean build |
-| C báo `jni.h: No such file` | Chưa include JDK headers | Thêm `-I"$JAVA_HOME/include"` |
-| C báo `jni_md.h: No such file` | Thiếu include OS-specific | Thêm `-I"$JAVA_HOME/include/linux"` hoặc `darwin/win32` |
-| C báo conflicting types | Signature C không khớp header | Sửa implementation theo generated prototype |
-| `UnsatisfiedLinkError: no mathbridge in java.library.path` | JVM không tìm được shared library theo logical name | Kiểm tra filename, native path, permissions, architecture |
-| `UnsatisfiedLinkError: ...add...` | DLL được nạp nhưng không export đúng function/symbol, ABI stale | So generated symbol với native exports |
-| `wrong ELF class` hoặc `%1 is not a valid Win32 application` | Architecture/ABI mismatch | Build đúng target OS/CPU |
-| Warnings JNI native access trên JDK 24+ | Chưa opt-in native access | Grant `--enable-native-access` đúng module/classpath |
-| `IllegalCallerException` cho native access | Chính sách `--illegal-native-access` chặt hơn | Grant native access đúng module, không bỏ security bằng workaround |
-| Java prints `abi=3` rồi dừng | Có thể `System.loadLibrary` hoặc native binding lỗi trước dòng sau | Đọc stacktrace/OS loader errors và symbol exports |
-| Chạy nhầm JNI library version | `java.library.path`/OS dependencies trỏ file cũ | Chốt version/digest, kiểm tra library được nạp thực tế |
+| `javah: command not found` | Tool **removed in Java 10** | Use `javac -h` |
+| `javac: invalid flag: -h` | Different compiler, typo, or unsupported JDK | Check `javac -version` and `javac --help` |
+| No `.h` generated | Class lacks native method/`@Native`, different output path, source not compiled | Check class/source and `-h` directory |
+| Empty or stale header | Incremental build skipped recompiling sources; stale output | Regenerate from current source; clean build |
+| C reports `jni.h: No such file` | JDK headers not included | Add `-I"$JAVA_HOME/include"` |
+| C reports `jni_md.h: No such file` | Missing OS-specific include path | Add `-I"$JAVA_HOME/include/linux"` (or `darwin`/`win32`) |
+| C reports conflicting types | C signature mismatches header | Align implementation with generated prototype |
+| `UnsatisfiedLinkError: no mathbridge in java.library.path` | JVM cannot locate shared library by logical name | Verify filename, native path, permissions, architecture |
+| `UnsatisfiedLinkError: ...add...` | Library loaded, but expected symbol missing or ABI stale | Compare generated symbol against native exports |
+| `wrong ELF class` or `%1 is not a valid Win32 application` | Architecture/ABI mismatch | Build for matching target OS/CPU |
+| JNI native access warnings on JDK 24+ | Native access not opted in | Grant `--enable-native-access` to exact module/classpath |
+| `IllegalCallerException` on native access | Stricter `--illegal-native-access` policy | Grant native access to proper module; don't bypass security |
+| Java prints `abi=3` then fails | `System.loadLibrary` or native binding failed before next line | Check stack trace, OS loader errors, and symbol exports |
+| Running wrong JNI library version | `java.library.path`/OS dependencies point to old file | Pin version/digest; verify actually loaded library |
 
-Đặc biệt lưu ý: một file DLL/.so có tên đúng vẫn có thể **không tải được các native dependencies khác** mà nó cần. Lỗi loader vì thiếu thư viện phụ khác với lỗi Java classpath.
+In particular, a `.dll`/`.so` with the right filename can still **fail to load if its own transitive native dependencies are missing**. OS loader errors for missing native dependencies differ from Java classpath errors.
 
-### 13.1. Lỗi `UnsatisfiedLinkError` có hai nhóm chính
+### 13.1. `UnsatisfiedLinkError` Has Two Main Categories
 
-**Nhóm A — không tìm/tải được native library:**
+**Category A — cannot find or load the native library:**
 
 ```text
 java.lang.UnsatisfiedLinkError: no mathbridge in java.library.path
 ```
 
-Đây là **ví dụ dạng lỗi**, không phải output bắt buộc của bài. Kiểm tra vị trí file, extension/prefix, OS architecture, loader dependencies, quyền truy cập và `java.library.path`.
+This is an **illustrative error pattern**, not required output of this lesson. Check file location, prefix/extension, OS architecture, loader dependencies, permissions, and `java.library.path`.
 
-**Nhóm B — tải library thành công nhưng không tìm thấy native method implementation:**
+**Category B — library loaded, but native method implementation not found:**
 
 ```text
 java.lang.UnsatisfiedLinkError: 'int example.jni.NativeCalculator.add(int, int)'
 ```
 
-Ví dụ dạng lỗi tương tự có thể xuất hiện nếu export symbol khác, method signature lệch hoặc implementation library không còn khớp với `.class`. Regenerate header và rebuild C, rồi đọc exports thật.
+Similar errors appear when exported symbols differ, method signatures drift, or the library no longer matches `.class`. Regenerate headers, rebuild C code, and inspect actual exports.
 
-**Đừng** cố khắc phục Nhóm B chỉ bằng cách đổi `java.library.path` nếu DLL đã nạp đúng.
+**Do not** try to fix Category B by changing `java.library.path` if the DLL already loaded properly.
 
-### 13.2. Kiểm tra native exports
+### 13.2. Inspecting Native Exports
 
-Một số công cụ OS có thể giúp:
+Helpful OS utilities:
 
-- Linux: `nm -D build/native/libmathbridge.so` hoặc `readelf -Ws`.
+- Linux: `nm -D build/native/libmathbridge.so` or `readelf -Ws`.
 - macOS: `nm -gU build/native/libmathbridge.dylib`.
 - Windows Developer Command Prompt: `dumpbin /EXPORTS build\native\mathbridge.dll`.
 
-Tìm `Java_example_jni_NativeCalculator_add` và `Java_example_jni_NativeCalculator_hello`. Tên hiển thị và decorations phụ thuộc toolchain/architecture, nhưng đây là symbols mà generated header của demo yêu cầu.
+Look for `Java_example_jni_NativeCalculator_add` and `Java_example_jni_NativeCalculator_hello`. Exact formatting/decorations depend on toolchain and architecture, yet these are the symbols required by the demo's generated header.
 
-Nếu library dùng `RegisterNatives` thay vì exported JNI names, phải kiểm tra cơ chế đăng ký riêng; không bắt buộc mọi JNI library có symbols `Java_...`.
+If a library uses `RegisterNatives` instead of exported JNI names, verify its registration table separately; not every JNI library exports `Java_...` symbols.
 
-## 14. Quy trình CI/CD: bảo đảm Java và native ABI luôn cùng phiên bản
+## 14. CI/CD Workflow: Keeping Java and Native ABIs Synchronized
 
-Một pipeline đáng tin cậy nên làm theo thứ tự:
+A reliable pipeline should follow this order:
 
-1. **Chốt JDK toolchain**: vendor, feature/update/build; ghi nhận `javac -version`.
-2. **Compile Java + generate JNI headers**: `javac -h ... -d ...` từ source chính thức.
-3. **Xác minh header có nội dung**: tên class, prototypes, descriptors, constants khi có.
-4. **Compile C/C++** với generated headers mới và JDK headers của toolchain đã chọn.
-5. **Link native library** theo OS/architecture matrix.
-6. **Kiểm tra exported JNI symbols** hoặc cơ chế `RegisterNatives` nếu có.
-7. **Package/deploy `.class/.jar` và native binaries cùng release**.
-8. **Chạy native integration test** bằng JVM thật với native access policy đúng.
-9. **Quan sát** `UnsatisfiedLinkError`, stderr warnings, loader dependency và crash diagnostics.
-10. **Không publish** khi ABI Java/C mismatch hoặc native test chưa chạy cho target được cam kết hỗ trợ.
+1. **Pin the JDK toolchain**: vendor, feature/update/build; log `javac -version`.
+2. **Compile Java + generate JNI headers**: `javac -h ... -d ...` from canonical source.
+3. **Verify header contents**: class names, prototypes, descriptors, constants if any.
+4. **Compile C/C++** against fresh generated headers and the chosen toolchain's JDK headers.
+5. **Link the native library** per OS/architecture matrix.
+6. **Verify exported JNI symbols** (or `RegisterNatives` setup where applicable).
+7. **Package/deploy `.class`/`.jar` and native binaries from the same release**.
+8. **Run native integration tests** on an actual JVM with proper native-access flags.
+9. **Monitor** `UnsatisfiedLinkError`, stderr warnings, loader dependencies, and crash diagnostics.
+10. **Do not publish** when Java/C ABIs mismatch or native tests have not run on supported targets.
 
-### 14.1. Header là artifact được sinh, không phải nguồn sửa chính
+### 14.1. Headers Are Generated Artifacts, Not Primary Editable Source
 
-Đặt generated headers dưới thư mục `build` (hoặc generated sources phù hợp build tool). Dựng dependency graph:
+Place generated headers under `build` (or your build tool's generated-sources directory). Model the dependency graph:
 
 ```text
 compileJava --(-h)--> generatedHeader
@@ -818,263 +818,263 @@ compileJava --(-h)--> generatedHeader
                        integrationTest
 ```
 
-Nếu một native method parameter thay đổi, các bước native build phải được chạy lại. **Không giữ header từ release trước** nếu Java source/class đã thay đổi.
+Whenever a native method parameter changes, native build steps must re-run. **Never reuse a header from an earlier release** after Java source/class changes.
 
-### 14.2. Incremental build và stale outputs
+### 14.2. Incremental Builds and Stale Outputs
 
-Một lỗi tinh vi: build tool thấy Java source “up to date”, bỏ qua compileJava nhưng C compiler vẫn dùng **header cũ** từ build cache.
+A subtle bug: the build tool sees Java source as "up to date," skips `compileJava`, and the C compiler reads an **old header** from build cache.
 
-Các biện pháp:
+Mitigations:
 
-- khai báo header generation như một output/dependency của task Java compile;
-- đảm bảo header directory có trong build artifacts đúng phiên;
-- tự động clean/regenerate khi thay package/native method signature;
-- nếu dùng remote build cache, khóa key theo **Java sources, JDK toolchain và compiler options**;
-- chạy `javap -s -p` hoặc ABI checker khi có thay đổi JNI interface;
-- không lấy generated headers được copy tay từ một workspace khác làm dữ liệu nguồn.
+- declare header generation as an explicit output/dependency of the Java compile task;
+- ensure the header directory is included in build artifacts for that build;
+- clean/regenerate automatically when packages or native method signatures change;
+- if using remote build cache, key entries on **Java sources, JDK toolchain, and compiler options**;
+- run `javap -s -p` or an ABI checker when JNI interfaces change;
+- never copy generated headers manually from another workspace as primary source inputs.
 
-### 14.3. Maven/Gradle và `-h`
+### 14.3. Maven/Gradle and `-h`
 
-Maven Compiler Plugin hoặc Gradle JavaCompile thường có cách chuyển **compiler arguments** bổ sung tới `javac`. Bạn có thể cấu hình `-h <generated-header-directory>` và đảm bảo bước C/C++ phụ thuộc vào bước Java compile.
+Maven Compiler Plugin and Gradle `JavaCompile` usually provide ways to pass extra **compiler arguments** to `javac`. You can configure `-h <generated-header-directory>` and make the C/C++ build step depend on Java compilation.
 
-Tuy nhiên, **đừng giả định mỗi build tool tự triển khai JNI header generation đúng cách nếu bạn chưa cấu hình**. Kiểm tra compilation command và output trên đúng JDK. Không gợi ý dùng plugin `javah` đời cũ như một giải pháp hiện hành.
+However, **do not assume a build tool configures JNI header generation properly unless you set it up**. Inspect the actual compiler invocation and outputs on the target JDK. Do not suggest legacy `javah` plugins as a modern solution.
 
-### 14.4. Modular JARs và named modules
+### 14.4. Modular JARs and Named Modules
 
-Với JPMS, `javac -h` có thể đặt generated headers vào cấu trúc output phản ánh **module**. `--enable-native-access=module.name` cần cấu hình phù hợp khi Java module gọi restricted native operations trên JDK mới.
+With JPMS, `javac -h` can place generated headers under a directory structure reflecting the **module**. Configure `--enable-native-access=module.name` appropriately when a Java module performs restricted native operations on newer JDKs.
 
-Đừng copy máy móc `ALL-UNNAMED` vào một ứng dụng đã chia module rõ ràng mà không đánh giá phạm vi. Mặt khác, **Java classpath** không tự mang tên named module cho grant riêng: `ALL-UNNAMED` là cách thể hiện scope tương ứng khi cần.
+Do not blindly copy `ALL-UNNAMED` into a modularized application without reviewing scope. Conversely, **Java classpath** execution has no named module for targeted grants: `ALL-UNNAMED` expresses that scope when needed.
 
-### 14.5. Native libraries trong container
+### 14.5. Native Libraries in Containers
 
-Một image Linux muốn chạy JNI cần:
+A Linux container image running JNI needs:
 
-- JDK/runtime image phù hợp Java bytecode;
-- `libmathbridge.so` build cho Linux architecture đó;
-- mọi native dependencies yêu cầu;
-- loader path phù hợp và quyền đọc/execute;
-- startup flags native access theo policy;
-- smoke test chạy trong **image cuối cùng**.
+- a JDK/runtime image matching the Java bytecode;
+- `libmathbridge.so` compiled for that Linux architecture;
+- any required native dependencies;
+- appropriate loader path and read/execute permissions;
+- policy-compliant native-access startup flags;
+- a smoke test run inside the **final image**.
 
-Không xây DLL trên Windows rồi copy sang Linux container. Không nghĩ `--release 17` biến native artifact thành cross-platform.
+Never build a DLL on Windows and copy it into a Linux container. Never assume `--release 17` makes native binaries cross-platform.
 
-## 15. JNI hiện hành và Foreign Function & Memory API (FFM)
+## 15. Modern JNI and Foreign Function & Memory API (FFM)
 
-JNI **vẫn được hỗ trợ** trên JDK mới. Tuy nhiên, với những tác vụ chỉ cần gọi thư viện native bên ngoài, **Foreign Function & Memory API** đã được chuẩn hóa trong **Java 22 / JEP 454** và có thể đáng đánh giá.
+JNI **remains supported** on modern JDKs. However, for tasks that merely call external native libraries, the **Foreign Function & Memory API** was standardized in **Java 22 / JEP 454** and may be worth evaluating.
 
-| Nhu cầu | JNI có phù hợp? | Cân nhắc FFM |
+| Use Case | Is JNI Suitable? | Considering FFM |
 | --- | --- | --- |
-| Native code cần callback/truy cập Java objects, class/methods | Thường phù hợp | Tùy thiết kế |
-| Tích hợp thư viện C có ABI rõ, chủ yếu primitive/struct calls | Có thể dùng | Có thể tránh một số JNI glue |
-| Codebase đang có native methods/JNI headers | Tiếp tục phù hợp | Migration không tự cần thiết |
-| Muốn Java trực tiếp quản lý native memory theo scope | JNI vẫn có lựa chọn | FFM `Arena/MemorySegment` hiện hành |
-| Mục tiêu giảm rủi ro crash native code | JNI không memory-safe | FFM cải thiện một số contracts nhưng vẫn có restricted native operations |
+| Native code needs callbacks / access to Java objects, classes/methods | Often suitable | Depends on design |
+| Integrating a C library with a clean ABI, mostly primitives/structs | Can be used | Can avoid much JNI glue |
+| Existing codebase already uses native methods/JNI headers | Remains suitable | Migration not automatically required |
+| Java directly managing scoped native memory | JNI still has options | Modern FFM `Arena`/`MemorySegment` |
+| Reducing crash risk in native glue | JNI is not memory-safe | FFM improves some contracts, though restricted native ops remain |
 
-**`javac -h` là công cụ đúng khi bạn chọn JNI native methods.** Nó không tạo header cho FFM downcalls; đó là mô hình tương tác khác. Không dùng FFM incubator APIs của các JDK thử nghiệm cũ cho project mới khi API chuẩn có sẵn.
+**`javac -h` is the right tool when choosing JNI native methods.** It does not generate headers for FFM downcalls, which is a different interop model. Do not use old incubator FFM APIs from experimental JDKs in new projects now that the standard API exists.
 
-Từ JDK 24, cả JNI và FFM cùng được đặt trong lộ trình **native access restrictions**. Lựa chọn công nghệ không loại bỏ nhu cầu đánh giá security, phân phối native libraries và kiểm thử ABI.
+Starting in JDK 24, both JNI and FFM fall under **native access restrictions**. Choice of technology does not eliminate security review, native library distribution, or ABI testing.
 
-## 16. Thực hành tự kiểm tra và mở rộng
+## 16. Self-Check Practice and Extensions
 
-### Bài tập 1 — Đổi hằng số `@Native`
+### Exercise 1 — Changing the `@Native` Constant
 
-Thay `ABI_VERSION=3` thành `4`, chạy `javac -h` lại, xem macro `#define ... ABI_VERSION 4L`. Nếu C source có code dựa vào giá trị macro cũ, phải rebuild library.
+Change `ABI_VERSION=3` to `4`, re-run `javac -h`, and observe `#define ... ABI_VERSION 4L`. If C code uses that macro value, rebuild the library.
 
-**Mục tiêu:** hiểu generated header là artifact của **Java source version hiện tại**.
+**Goal:** understand that the generated header is an artifact of the **current Java source version**.
 
-### Bài tập 2 — Đổi phương thức `add`
+### Exercise 2 — Changing the `add` Method
 
-Thay `int add(int,int)` bằng `long add(long,long)` rồi regenerate header.
+Change `int add(int,int)` to `long add(long,long)` and regenerate the header.
 
-Quan sát:
+Observe:
 
-- Java descriptor thay từ `(II)I` thành `(JJ)J`.
-- JNI C types chuyển `jint` thành `jlong`.
-- C implementation cũ không còn khớp prototype.
+- Java descriptor changes from `(II)I` to `(JJ)J`.
+- JNI C types shift from `jint` to `jlong`.
+- The old C implementation no longer matches the prototype.
 
-**Mục tiêu:** hiểu native ABI là hợp đồng nhạy cảm với kiểu, không thể chỉ sửa Java code.
+**Goal:** understand that the native ABI is a type-sensitive contract, not just a Java-side edit.
 
-### Bài tập 3 — Đổi package
+### Exercise 3 — Renaming the Package
 
-Đổi `example.jni` thành `example.nativebridge` và đặt file Java vào path source tương ứng. Regenerate header và thấy tên exported symbol thay đổi.
+Rename `example.jni` to `example.nativebridge` and move the Java file to the matching source path. Regenerate the header and observe how exported symbol names change.
 
-**Mục tiêu:** biết package/class rename có thể phá native symbols; build và deploy phải đồng bộ.
+**Goal:** learn that package/class renames break native symbols unless build and deployment stay synchronized.
 
-### Bài tập 4 — Thử không có native library
+### Exercise 4 — Running Without the Native Library
 
-Sau khi generate header nhưng chưa build `mathbridge`, chạy `NativeCalculator.main`.
+After generating the header but before building `mathbridge`, run `NativeCalculator.main`.
 
-**Kết quả mong đợi:** lỗi nạp native library (thường `UnsatisfiedLinkError`). Đây là minh họa sự khác biệt **compiler tạo header** và **runtime có library**.
+**Expected result:** native library load failure (typically `UnsatisfiedLinkError`). This illustrates the gap between **the compiler generating a header** and **the runtime having a library**.
 
-### Bài tập 5 — Ghi nhận lỗi path
+### Exercise 5 — Diagnosing a Path Error
 
-Đặt library vào `build/native` nhưng bỏ `-Djava.library.path`. Xác định thông báo lỗi và kiểm tra vị trí JVM tìm thư viện.
+Place the built library in `build/native` but omit `-Djava.library.path`. Note the error message and check where the JVM searches for libraries.
 
-**Mục tiêu:** phân biệt Java `-cp` và native library path.
+**Goal:** distinguish Java `-cp` from the native library path.
 
-### Bài tập 6 — Xác minh JNI receiver
+### Exercise 6 — Verifying JNI Receivers
 
-Đọc generated header: `add` static nhận `jclass`; `hello` instance nhận `jobject`.
+Inspect the generated header: static `add` receives `jclass`; instance `hello` receives `jobject`.
 
-**Mục tiêu:** hiểu tham số ẩn mà Java source không viết.
+**Goal:** understand the hidden parameters omitted from Java source declarations.
 
-### Bài tập 7 — Build Linux vs Windows
+### Exercise 7 — Linux vs. Windows Builds
 
-So sánh `libmathbridge.so` và `mathbridge.dll`. Kiểm tra `System.mapLibraryName("mathbridge")` để thấy tên theo runtime OS nếu cần.
+Compare `libmathbridge.so` and `mathbridge.dll`. Check `System.mapLibraryName("mathbridge")` to see how the runtime OS maps names if needed.
 
-**Mục tiêu:** không mang native binaries qua OS/arch một cách tùy tiện.
+**Goal:** never carry native binaries arbitrarily across OS/architectures.
 
-### Bài tập 8 — JDK 24+ native access
+### Exercise 8 — JDK 24+ Native Access
 
-Chạy integration test có/không có `--enable-native-access=ALL-UNNAMED` trên JDK 24 với JVM policy thích hợp; quan sát stderr native access warnings hoặc lỗi.
+Run integration tests with and without `--enable-native-access=ALL-UNNAMED` on JDK 24 under an appropriate JVM policy; observe stderr native-access warnings or errors.
 
-**Mục tiêu:** quản trị native access như một quyền có chủ đích. Không dùng flag cho phép bừa bãi trên production.
+**Goal:** govern native access as an explicit privilege. Avoid permissive flags indiscriminately in production.
 
-### Bài tập 9 — Giả lập stale header
+### Exercise 9 — Simulating a Stale Header
 
-Giữ header cũ, thay Java signature, rồi thử compile native code; kết quả có thể build được/không tùy mức lệch nhưng ABI runtime có thể sai. Đừng lấy việc C compile thành công với header cũ làm chứng nhận tương thích Java mới.
+Keep the old header, alter the Java signature, and try compiling the native code; it may or may not compile depending on the drift, yet the runtime ABI can break. Do not treat C compiling against an old header as proof of compatibility with new Java code.
 
-**Mục tiêu:** CI cần regenerate + integration test, không chỉ build từng bên riêng lẻ.
+**Goal:** CI needs regeneration + integration tests, not isolated builds of each side.
 
-### Bài tập 10 — Đọc descriptors
+### Exercise 10 — Reading Descriptors
 
-Dùng `javap -s -p` cho class có native method nhận `String` và `int[]`. So với header `jstring` và `jintArray`.
+Run `javap -s -p` on a class with a native method taking `String` and `int[]`. Compare against `jstring` and `jintArray` in the header.
 
-**Mục tiêu:** biết descriptor và JNI C type khác nguồn chữ ký Java.
+**Goal:** understand how bytecode descriptors and JNI C types correspond to Java signatures.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-**Nhầm lẫn 1 — “Java 10 có `javah` nên cứ dùng.”**  
-Sai. **JDK 10 đã xóa `javah`**; dùng `javac -h`.
+**Misconception 1 — "Java 10 has `javah`, so just use it."**  
+False. **JDK 10 removed `javah`**; use `javac -h`.
 
-**Nhầm lẫn 2 — “`javac -h` biên dịch cả file C.”**  
-Sai. Nó biên dịch Java và sinh header; C compiler/linker là bước riêng.
+**Misconception 2 — "`javac -h` compiles C files too."**  
+False. It compiles Java and generates headers; the C compiler/linker is a separate step.
 
-**Nhầm lẫn 3 — “`-h` và `-d` đều là nơi xuất class.”**  
-Sai. `-h` ghi header, `-d` ghi class output.
+**Misconception 3 — "`-h` and `-d` both output class files."**  
+False. `-h` writes headers, `-d` writes class files.
 
-**Nhầm lẫn 4 — “Mỗi Java class luôn có generated header.”**  
-Sai. Phải có native method hoặc ít nhất một constant `@Native` được compiler xử lý.
+**Misconception 4 — "Every Java class always gets a generated header."**  
+False. A class must contain a native method or at least one `@Native` constant processed by the compiler.
 
-**Nhầm lẫn 5 — “Cứ đổi package Java nhưng giữ .so cũ là được.”**  
-Không bảo đảm. JNI names gắn với binary class/method name.
+**Misconception 5 — "Renaming a Java package while keeping the old `.so` works fine."**  
+Not guaranteed. JNI symbol names encode binary class/method names.
 
-**Nhầm lẫn 6 — “Gọi `System.loadLibrary("libmathbridge.so")` trên mọi OS.”**  
-Sai. `loadLibrary` nhận logical library name; OS mapping tự thêm prefix/extension.
+**Misconception 6 — "Call `System.loadLibrary("libmathbridge.so")` on all OSes."**  
+False. `loadLibrary` takes a logical library name; OS mapping adds prefixes and extensions.
 
-**Nhầm lẫn 7 — “Đặt .so vào `-cp` là đủ.”**  
-Sai. Java classpath và native library path là hai cơ chế khác nhau.
+**Misconception 7 — "Putting the `.so` on `-cp` is enough."**  
+False. Java classpath and native library path are separate mechanisms.
 
-**Nhầm lẫn 8 — “`jni.h` là generated header trong `build/headers`.”**  
-Sai. `jni.h` thuộc JDK include; header project là file riêng do `javac -h` tạo.
+**Misconception 8 — "`jni.h` is the generated header in `build/headers`."**  
+False. `jni.h` belongs to the JDK includes; your project header is a separate file produced by `javac -h`.
 
-**Nhầm lẫn 9 — “C function nhận đúng số tham số viết ở Java.”**  
-Sai. Có thêm `JNIEnv*` và `jclass/jobject`.
+**Misconception 9 — "The C function takes the exact parameter count written in Java."**  
+False. `JNIEnv*` and `jclass`/`jobject` are prepended.
 
-**Nhầm lẫn 10 — “`jstring` chính là `char *`.”**  
-Sai. Nó là Java string reference; phải dùng JNI functions.
+**Misconception 10 — "`jstring` is literally `char *`."**  
+False. It is a Java string reference; JNI functions must be used.
 
-**Nhầm lẫn 11 — “`JNIEnv *` có thể chia sẻ giữa mọi threads.”**  
-Sai. Thread-attached context và reference lifetimes phải theo JNI specification.
+**Misconception 11 — "`JNIEnv *` can be shared freely across all threads."**  
+False. Thread-attached contexts and reference lifetimes must obey the JNI specification.
 
-**Nhầm lẫn 12 — “Có header mới thì .so cũ tự tương thích.”**  
-Sai. Phải rebuild và kiểm thử ABI giữa Java/C cùng version.
+**Misconception 12 — "A new header automatically makes the old `.so` compatible."**  
+False. You must rebuild and test the Java/C ABI together.
 
-**Nhầm lẫn 13 — “`javac --release 17` giúp .dll chạy trên Linux.”**  
-Sai. Java bytecode target và native ABI portability khác nhau.
+**Misconception 13 — "`javac --release 17` lets a `.dll` run on Linux."**  
+False. Java bytecode targets and native ABI portability are completely different.
 
-**Nhầm lẫn 14 — “Thấy `UnsatisfiedLinkError` tức Java source sai.”**  
-Không nhất thiết. Có thể do thiếu native library, sai architecture, loader path, symbol hoặc dependencies.
+**Misconception 14 — "`UnsatisfiedLinkError` means the Java source is wrong."**  
+Not necessarily. It may be a missing native library, wrong architecture, loader path, symbol mismatch, or missing native dependency.
 
-**Nhầm lẫn 15 — “JDK mới bỏ JNI, phải viết lại FFM.”**  
-Sai. JNI vẫn được hỗ trợ, nhưng JDK 24+ có native access restrictions cần cấu hình.
+**Misconception 15 — "Modern JDKs removed JNI; everything must be rewritten in FFM."**  
+False. JNI remains supported, though JDK 24+ requires configuring native-access restrictions.
 
-**Nhầm lẫn 16 — “`ALL-UNNAMED` luôn tối ưu về security cho mọi module.”**  
-Không. Named modules cho phép grant chọn lọc.
+**Misconception 16 — "`ALL-UNNAMED` is always security-optimal for every module."**  
+No. Named modules enable selective grants.
 
-**Nhầm lẫn 17 — “Có C source là chắc stdout đúng trên mọi OS.”**  
-Không. Phải build/link đúng toolchain/OS/architecture, rồi chạy integration test thực tế.
+**Misconception 17 — "Having C source guarantees identical stdout on every OS."**  
+No. You must build/link with the right toolchain/OS/architecture and run real integration tests.
 
-**Nhầm lẫn 18 — “Có thể sửa generated .h để chữa ABI mismatch.”**  
-Không. Sửa Java source, regenerate header, rebuild native library.
+**Misconception 18 — "Edit the generated `.h` to fix an ABI mismatch."**  
+No. Fix the Java source, regenerate the header, and rebuild the native library.
 
-## 18. Câu hỏi kiểm tra kiến thức
+## 18. Knowledge Check Questions
 
-**Câu 1.** `javah` còn dùng được trên JDK 21/25/27 không?  
-**Đáp án:** Không; công cụ bị xóa ở **JDK 10**, dùng `javac -h`.
+**Q1.** Does `javah` still work on JDK 21/25/27?  
+**A:** No; the tool was removed in **JDK 10** — use `javac -h`.
 
-**Câu 2.** `-h` trong `javac` có nghĩa là gì?  
-**Đáp án:** Chỉ định thư mục để sinh native headers.
+**Q2.** What does `-h` in `javac` mean?  
+**A:** Specifies the directory where native headers are generated.
 
-**Câu 3.** `-d` trong cùng lệnh là gì?  
-**Đáp án:** Chỉ định thư mục output chứa Java class files.
+**Q3.** What is `-d` in the same command?  
+**A:** Specifies the output directory for compiled Java class files.
 
-**Câu 4.** Có thể sinh header cho class chỉ có `@Native` constant không?  
-**Đáp án:** Có, theo tài liệu `javac -h` hiện hành.
+**Q4.** Can a header be generated for a class with only a `@Native` constant?  
+**A:** Yes, per current `javac -h` documentation.
 
-**Câu 5.** Vì sao `NativeCalculator.class` tồn tại mà Java vẫn báo `UnsatisfiedLinkError`?  
-**Đáp án:** Header/class compile chưa tạo hoặc chưa nạp được thư viện native.
+**Q5.** Why can `NativeCalculator.class` exist while Java still throws `UnsatisfiedLinkError`?  
+**A:** Compiling classes/headers does not build or load the native library.
 
-**Câu 6.** Hai JNI symbols của bài là gì?  
-**Đáp án:** `Java_example_jni_NativeCalculator_add` và `Java_example_jni_NativeCalculator_hello`.
+**Q6.** What are the two JNI symbols in this lesson?  
+**A:** `Java_example_jni_NativeCalculator_add` and `Java_example_jni_NativeCalculator_hello`.
 
-**Câu 7.** Vì sao static native `add` nhận `jclass` mà instance native `hello` nhận `jobject`?  
-**Đáp án:** Vì receiver ẩn của JNI phụ thuộc phương thức static hay instance.
+**Q7.** Why does static native `add` receive `jclass` while instance native `hello` receives `jobject`?  
+**A:** Because the hidden JNI receiver depends on whether the method is static or instance.
 
-**Câu 8.** Descriptor `(II)I` là gì?  
-**Đáp án:** Phương thức nhận hai `int` và trả `int`.
+**Q8.** What is descriptor `(II)I`?  
+**A:** A method taking two `int`s and returning `int`.
 
-**Câu 9.** Header project có cần `#include <jni.h>` không?  
-**Đáp án:** Có, để lấy JNI types và macros của JDK.
+**Q9.** Does the project header require `#include <jni.h>`?  
+**A:** Yes, to bring in JDK JNI types and macros.
 
-**Câu 10.** Tên thư viện Linux dùng với `System.loadLibrary("mathbridge")` thường là gì?  
-**Đáp án:** `libmathbridge.so`.
+**Q10.** What is the typical Linux library filename for `System.loadLibrary("mathbridge")`?  
+**A:** `libmathbridge.so`.
 
-**Câu 11.** Có thể thay `JNIEnv*` bằng `void*` để đỡ include JNI header không?  
-**Đáp án:** Không. Phải tuân đúng JNI prototypes/ABI.
+**Q11.** Can you replace `JNIEnv*` with `void*` to avoid including JNI headers?  
+**A:** No. You must adhere strictly to JNI prototypes and ABI.
 
-**Câu 12.** Thay signature Java từ `int` sang `long` mà không rebuild native library có an toàn không?  
-**Đáp án:** Không, có nguy cơ ABI mismatch/link failure hoặc hành vi lỗi.
+**Q12.** Is changing a Java signature from `int` to `long` without rebuilding the native library safe?  
+**A:** No; it risks ABI mismatch, linkage failures, or corrupted behavior.
 
-**Câu 13.** JNI trên JDK 24+ cần quan tâm chính sách nào?  
-**Đáp án:** Native access restrictions theo JEP 472; opt-in bằng `--enable-native-access` đúng scope.
+**Q13.** Which policy affects JNI on JDK 24+?  
+**A:** Native access restrictions under JEP 472; opt in with `--enable-native-access` for the exact scope.
 
-**Câu 14.** `-Djava.library.path` và `-cp` khác nhau thế nào?  
-**Đáp án:** Một cấu hình native library lookup, một cấu hình Java class loading.
+**Q14.** How do `-Djava.library.path` and `-cp` differ?  
+**A:** One configures native library lookup; the other configures Java class loading.
 
-**Câu 15.** Chương trình `HeaderAudit` có cần native library không?  
-**Đáp án:** Không. Nó chỉ đọc file header do `javac` sinh.
+**Q15.** Does `HeaderAudit` require the native library?  
+**A:** No. It only reads the header file emitted by `javac`.
 
-**Câu 16.** Kiểm tra ABI Java đang thực sự có bằng công cụ nào?  
-**Đáp án:** `javap -s -p` để xem descriptors, kết hợp generated header và integration test.
+**Q16.** Which tool checks the actual Java ABI alongside headers?  
+**A:** `javap -s -p` to inspect descriptors, combined with the generated header and integration tests.
 
-**Câu 17.** Có nên commit generated header vào source rồi chỉnh tay liên tục không?  
-**Đáp án:** Không nên; coi nó là generated artifact tái lập từ source Java và quản lý dependency build.
+**Q17.** Should you commit generated headers into source control and keep hand-editing them?  
+**A:** No; treat them as generated artifacts reproducible from Java source and manage build dependencies properly.
 
-**Câu 18.** Nếu source C compile được trên Windows, có đủ chứng minh chạy trên Linux chưa?  
-**Đáp án:** Chưa. Phải build/link và thử trên Linux target.
+**Q18.** If C source compiles on Windows, does that prove it runs on Linux?  
+**A:** No. You must build, link, and test on the Linux target.
 
-**Câu 19.** JNI và FFM có phải cùng một cách sinh header không?  
-**Đáp án:** Không. `javac -h` phục vụ JNI native methods; FFM có mô hình downcall/memory khác.
+**Q19.** Do JNI and FFM use the same header-generation workflow?  
+**A:** No. `javac -h` serves JNI native methods; FFM uses a different downcall/memory model.
 
-**Câu 20.** Khi Java/C ABI mismatch trong CI, trình tự sửa đúng là gì?  
-**Đáp án:** Sửa khai báo Java hoặc C source cho nhất quán → `javac -h` mới → rebuild native → kiểm tra symbol → chạy integration test trên target.
+**Q20.** When a Java/C ABI mismatch occurs in CI, what is the proper fix sequence?  
+**A:** Align Java declaration and C source → run fresh `javac -h` → rebuild native library → check symbols → run integration tests on target.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-1. **Java 10/JEP 313 xóa `javah`; `javac -h` là công cụ hiện hành để sinh JNI headers.**
-2. **`javac -h` sinh header và biên dịch Java cùng lúc**, nhưng **không** biên dịch C/C++ thành native library.
-3. `-h` là thư mục header; `-d` là thư mục class output.
-4. Header sinh cho class có **native methods** hoặc `@Native` constants; tên/prototypes/ABI do compiler/JNI quy định.
-5. Đọc generated header để thấy **`JNIEnv*`, `jclass/jobject`, `jint/jstring`** và mangled native symbols.
-6. Native source phải **include generated header**, tuân đúng C ABI, link thành `.so/.dylib/.dll` theo OS/CPU.
-7. `System.loadLibrary("mathbridge")` dùng **logical name**; native library path khác Java classpath.
-8. Từ **JDK 24/JEP 472**, cần quản trị **native access opt-in** cho classpath/named modules; không dựa vào quyền mặc định của các bản cũ.
-9. **Regenerate header và rebuild native code** khi Java signature/package/constant thay đổi; kiểm chứng bằng `javap -s` và integration test.
-10. **Không nhầm kiểm tra header với chạy được JNI end-to-end**: phần native cần compiler/linker và environment thật.
-11. JNI vẫn được hỗ trợ, còn FFM API từ JDK 22 là một lựa chọn khác cho những use cases phù hợp.
+1. **Java 10 / JEP 313 removed `javah`; `javac -h` is the current tool to generate JNI headers.**
+2. **`javac -h` generates headers while compiling Java**, but it **does not** compile C/C++ into native libraries.
+3. `-h` is the header directory; `-d` is the class output directory.
+4. Headers are generated for classes with **native methods** or `@Native` constants; names, prototypes, and ABI follow compiler/JNI rules.
+5. Inspect the generated header to see **`JNIEnv*`, `jclass`/`jobject`, `jint`/`jstring`**, and mangled native symbols.
+6. Native source must **include the generated header**, follow the C ABI, and link into `.so`/`.dylib`/`.dll` per OS/CPU.
+7. `System.loadLibrary("mathbridge")` takes a **logical name**; native library path differs from Java classpath.
+8. Starting in **JDK 24 / JEP 472**, manage **native access opt-in** for classpath/named modules rather than relying on older default permissions.
+9. **Regenerate headers and rebuild native code** whenever Java signatures, packages, or `@Native` constants change; verify with `javap -s` and integration tests.
+10. **Do not confuse header checks with running JNI end-to-end**: the native side requires a real C compiler/linker and runtime environment.
+11. JNI remains supported, while the FFM API from JDK 22 is an alternative for suitable use cases.
 
-## Tài liệu tham khảo chính thức, vẫn có hiệu lực
+## Official, Still-Effective References
 
 - OpenJDK **JEP 313 — Remove the Native-Header Generation Tool (javah)**, delivered in Java 10: https://openjdk.org/jeps/313
 - Oracle **JDK Migration Guide — Removed Native-Header Generation Tool (javah)**: https://docs.oracle.com/en/java/javase/17/migrate/removed-tools-and-components.html
@@ -1085,4 +1085,4 @@ Không. Sửa Java source, regenerate header, rebuild native library.
 - Oracle **Java Native Interface Specification — Invocation API**, `JNI_OnLoad`, classloaders/native libraries: https://docs.oracle.com/en/java/javase/26/docs/specs/jni/invocation.html
 - OpenJDK **JEP 472 — Prepare to Restrict the Use of JNI**, introduced in JDK 24: https://openjdk.org/jeps/472
 - Oracle **JDK Migration Guide — Native Access Restrictions**: https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html
-- OpenJDK **JEP 454 — Foreign Function & Memory API**, standardized JDK 22: https://openjdk.org/jeps/454
+- OpenJDK **JEP 454 — Foreign Function & Memory API**, standardized in JDK 22: https://openjdk.org/jeps/454

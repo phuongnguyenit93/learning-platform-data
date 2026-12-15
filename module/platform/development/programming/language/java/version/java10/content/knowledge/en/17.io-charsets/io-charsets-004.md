@@ -1,17 +1,17 @@
-# Scanner với File, Path và Charset (Java 10+)
+# Scanner with File, Path, and Charset (Java 10+)
 
-## 1. Mục tiêu và kết luận
+## 1. Objective and Summary
 
-Khi đọc một tệp văn bản bằng `java.util.Scanner`, có hai việc khác nhau: **mở nguồn dữ liệu** (tệp do `File` hoặc `Path` chỉ đến) và **giải mã byte thành ký tự** (dựa trên `Charset`). Từ **Java 10**, `Scanner` có hai constructor nhận trực tiếp một đối tượng `Charset`:
+When reading a text file with `java.util.Scanner`, there are two separate concerns: **opening the data source** (the file pointed to by `File` or `Path`) and **decoding bytes into characters** (based on `Charset`). Since **Java 10**, `Scanner` provides two constructors that accept a `Charset` object directly:
 
 ~~~java
 Scanner(File source, Charset charset) throws IOException
 Scanner(Path source, Charset charset) throws IOException
 ~~~
 
-Đây là **chữ ký constructor của thư viện chuẩn**, không phải mã cần định nghĩa lại. Cả hai được đánh dấu **`Since: 10`** trong Javadoc Java hiện hành.
+These are **standard library constructor signatures**, not code to redefine. Both are marked **`Since: 10`** in current Java Javadoc.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 import java.io.File;
@@ -20,65 +20,65 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Scanner;
 
-// Những dòng sau đặt trong phương thức throws IOException:
+// The following lines go inside a method that throws IOException:
 File file = new File("data.txt");
 Path path = Paths.get("data.txt");
 
 try (Scanner byFile = new Scanner(file, StandardCharsets.UTF_8)) {
-    // Đọc các token/dòng qua byFile.
+    // Read tokens/lines via byFile.
 }
 
 try (Scanner byPath = new Scanner(path, StandardCharsets.UTF_8)) {
-    // Đọc cùng tệp theo đường dẫn Path.
+    // Read the same file via Path.
 }
 ~~~
 
-Điều kiện của ví dụ: `data.txt` phải tồn tại trong **thư mục làm việc** tương ứng khi chương trình chạy. `StandardCharsets.UTF_8` cho biết **byte trong tệp phải được giải mã theo UTF-8**.
+Precondition for the example: `data.txt` must exist in the corresponding **working directory** when the program runs. `StandardCharsets.UTF_8` indicates **the bytes in the file must be decoded as UTF-8**.
 
-**Ghi nhớ:**
+**Key points:**
 
-- `File` và `Path` là hai cách biểu diễn vị trí tệp; chúng **không phải nội dung tệp**.
-- `Charset` mô tả cách chuyển **byte sang ký tự Unicode**.
-- `Scanner` sau khi giải mã còn **phân tích token** thành chuỗi, số hoặc các kiểu dữ liệu khác; charset không quyết định delimiter hay locale.
-- Khai báo charset tường minh giúp tránh phụ thuộc vào charset mặc định của môi trường.
-- Khi làm việc với nguồn file, dùng **`try-with-resources`** để đóng `Scanner` và tài nguyên bên dưới.
+- `File` and `Path` are two ways to represent a file location; they **are not the file's contents**.
+- `Charset` describes how to convert **bytes to Unicode characters**.
+- After decoding, `Scanner` also **parses tokens** into strings, numbers, or other types; charset does not determine delimiters or locale.
+- Declaring the charset explicitly avoids relying on the environment's default charset.
+- When working with file sources, use **`try-with-resources`** to close `Scanner` and underlying resources.
 
-Bài này sử dụng các API vẫn còn áp dụng; ví dụ chương trình hoàn chỉnh được thiết kế cho **Java 10 trở lên** và có thể chạy bằng **JDK 17+**.
+This lesson uses APIs that remain applicable; the complete example program is designed for **Java 10 and above** and can be run on **JDK 17+**.
 
-## 2. `File`, `Path` và `Charset` khác nhau thế nào?
+## 2. How Do `File`, `Path`, and `Charset` Differ?
 
-| Khái niệm | Kiểu Java | Vai trò |
+| Concept | Java Type | Role |
 | --- | --- | --- |
-| File | `java.io.File` | Đại diện một đường dẫn tệp/thư mục theo API `java.io`; không tự chứa byte dữ liệu |
-| Path | `java.nio.file.Path` | Đại diện đường dẫn trong hệ thống tệp theo API NIO.2; làm việc tự nhiên với `Files` |
-| Charset | `java.nio.charset.Charset` | Xác định cách giải mã byte đã lưu thành ký tự, ví dụ UTF-8 |
-| Scanner | `java.util.Scanner` | Đọc nguồn, tách token/dòng và chuyển token thành dữ liệu như `int`, `double`, `String` |
+| File | `java.io.File` | Represents a file/directory path under the `java.io` API; does not itself hold data bytes |
+| Path | `java.nio.file.Path` | Represents a filesystem path under the NIO.2 API; works naturally with `Files` |
+| Charset | `java.nio.charset.Charset` | Defines how stored bytes are decoded into characters, e.g., UTF-8 |
+| Scanner | `java.util.Scanner` | Reads a source, splits tokens/lines, and converts tokens into data like `int`, `double`, `String` |
 
-Luồng xử lý khi dùng các constructor hai đối số:
+Processing flow when using the two-argument constructors:
 
 ~~~text
-Tệp trên đĩa (byte)
+File on disk (bytes)
      |
-     | File / Path: xác định vị trí và mở nguồn
+     | File / Path: locate and open the source
      v
-Dữ liệu byte
+Byte data
      |
-     | Charset: giải mã
+     | Charset: decode
      v
-Ký tự Unicode
+Unicode characters
      |
-     | Scanner: phân tách dòng/token, xử lý locale, chuyển kiểu
+     | Scanner: split lines/tokens, apply locale, convert types
      v
-String / int / double / ... trong ứng dụng
+String / int / double / ... in the application
 ~~~
 
-**Không nhầm `Charset` với ký tự phân cách.** `UTF_8` không nói rằng tệp có dấu phẩy hay dấu cách. Sau khi mở thành công, `Scanner` mặc định phân tách token theo whitespace; muốn dùng delimiter khác phải gọi `useDelimiter(...)`.
+**Do not confuse `Charset` with a delimiter.** `UTF_8` does not say whether the file has commas or spaces. After opening successfully, `Scanner` splits tokens on whitespace by default; to use another delimiter, call `useDelimiter(...)`.
 
-**Không nhầm charset với locale.** `StandardCharsets.UTF_8` hỗ trợ đọc ký tự có dấu; `Locale.US` lại ảnh hưởng cách `Scanner.nextDouble()` nhận dạng dấu thập phân và một số quy ước số. Một file UTF-8 vẫn có thể chứa chuỗi số `"1,5"` hoặc `"1.5"` tùy quy ước ứng dụng.
+**Do not confuse charset with locale.** `StandardCharsets.UTF_8` supports reading accented characters; `Locale.US` affects how `Scanner.nextDouble()` recognizes decimal points and certain numeric conventions. A UTF-8 file can still contain `"1,5"` or `"1.5"` depending on the application's conventions.
 
 ## 3. Constructor `Scanner(File, Charset)`
 
-`File` đến từ `java.io`. Khi ứng dụng đã có một đối tượng `File`, có thể truyền trực tiếp:
+`File` comes from `java.io`. When an application already has a `File` object, it can pass it directly:
 
 ~~~java
 import java.io.File;
@@ -101,27 +101,27 @@ public class ReadFromFile {
 }
 ~~~
 
-**Đây là một chương trình Java độc lập** có tên tệp `ReadFromFile.java`. Cần chuẩn bị `notes.txt` có nội dung UTF-8 trong thư mục chạy. Nếu không có tệp hoặc không thể mở, constructor có thể ném `IOException`.
+**This is a standalone Java program** saved as `ReadFromFile.java`. Prepare `notes.txt` with UTF-8 content in the working directory. If the file does not exist or cannot be opened, the constructor can throw `IOException`.
 
-Khai báo phương thức tương ứng:
+Corresponding method declaration:
 
 ~~~java
 public Scanner(File source, Charset charset) throws IOException
 ~~~
 
-Điểm đáng chú ý: overload `Scanner(File, Charset)` của Java 10 khai báo **`IOException`**, không nên giả định rằng chỉ có `FileNotFoundException` là ngoại lệ checked có thể xuất hiện. `FileNotFoundException` là một lớp con của `IOException` và có liên quan tới một số constructor `Scanner(File, ...)` khác, nhưng khi viết mã cho overload `Charset`, **`IOException` là kiểu cần xử lý/khai báo theo Javadoc**.
+Notable point: Java 10's `Scanner(File, Charset)` overload declares **`IOException`**; do not assume `FileNotFoundException` is the only checked exception that can appear. `FileNotFoundException` is a subclass of `IOException` and is associated with some other `Scanner(File, ...)` constructors, but when writing code for the `Charset` overload, **`IOException` is the type to handle/declare per the Javadoc**.
 
-### Khi nào chọn `File`?
+### When to Choose `File`?
 
-- API có sẵn trả về `File`.
-- Mã cần tích hợp với thư viện đang sử dụng `java.io.File`.
-- Không cần chuyển kiểu chỉ để gọi constructor: `new Scanner(file, StandardCharsets.UTF_8)` là hợp lệ.
+- Existing APIs return a `File`.
+- Code integrates with libraries using `java.io.File`.
+- No type conversion is needed just to call the constructor: `new Scanner(file, StandardCharsets.UTF_8)` is valid.
 
-`File` không được xem là một đối tượng chứa nội dung file; `new File("notes.txt")` chỉ tạo đối tượng đường dẫn, còn việc mở và đọc thực sự xảy ra trong các API I/O tương ứng.
+`File` is not considered an object containing file data; `new File("notes.txt")` only creates a path object, while actual opening and reading happen in the corresponding I/O APIs.
 
 ## 4. Constructor `Scanner(Path, Charset)`
 
-`Path` thuộc `java.nio.file`. Với mã Java hiện đại thường dùng `Files` để xử lý tệp, đường dẫn `Path` là lựa chọn tự nhiên:
+`Path` belongs to `java.nio.file`. In modern Java code that routinely uses `Files` to work with files, `Path` is the natural choice:
 
 ~~~java
 import java.io.IOException;
@@ -144,15 +144,15 @@ public class ReadFromPath {
 }
 ~~~
 
-Tương tự, `notes.txt` cần tồn tại và được mã hóa đúng charset. Chữ ký:
+Likewise, `notes.txt` must exist and be encoded in the right charset. Signature:
 
 ~~~java
 public Scanner(Path source, Charset charset) throws IOException
 ~~~
 
-**`Paths.get(...)` dùng được từ trước Java 10.** Trong các phiên bản Java mới, `Path.of(...)` cũng phổ biến, nhưng **`Path.of` xuất hiện từ Java 11**, nên chương trình trên dùng `Paths.get(...)` để giữ tương thích Java 10.
+**`Paths.get(...)` has worked since before Java 10.** In newer Java versions, `Path.of(...)` is also common, but **`Path.of` appeared in Java 11**, so the program above uses `Paths.get(...)` to maintain Java 10 compatibility.
 
-Khi có `Path`, không cần chuyển sang `File` để đọc:
+When you have a `Path`, there is no need to convert it to `File` to read:
 
 ~~~java
 Path path = Paths.get("notes.txt");
@@ -161,24 +161,24 @@ try (Scanner s = new Scanner(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Đối với các `Path` thuộc hệ thống tệp đặc biệt, việc chuyển sang `File` không phải lúc nào cũng khả thi hoặc thích hợp. Đó cũng là một lý do dùng overload nhận `Path` trực tiếp.
+For `Path` instances belonging to special filesystems, converting to `File` is not always possible or appropriate. That is another reason to use the overload taking `Path` directly.
 
-### So sánh nhanh `File` và `Path`
+### Quick Comparison: `File` vs. `Path`
 
-| Tiêu chí | `Scanner(File, Charset)` | `Scanner(Path, Charset)` |
+| Criterion | `Scanner(File, Charset)` | `Scanner(Path, Charset)` |
 | --- | --- | --- |
-| Tham số nguồn | `java.io.File` | `java.nio.file.Path` |
-| Tham số bộ mã | `java.nio.charset.Charset` | `java.nio.charset.Charset` |
-| Bổ sung từ Java | 10 | 10 |
-| Checked exception khi mở | `IOException` | `IOException` |
-| Đọc dòng/token sau khi mở | Các phương thức `Scanner` như nhau | Các phương thức `Scanner` như nhau |
-| Khuyến nghị | Phù hợp khi API sẵn dùng `File` | Tự nhiên với mã dùng `Path` và `Files` |
+| Source parameter | `java.io.File` | `java.nio.file.Path` |
+| Encoding parameter | `java.nio.charset.Charset` | `java.nio.charset.Charset` |
+| Added in Java | 10 | 10 |
+| Checked exception on open | `IOException` | `IOException` |
+| Reading lines/tokens after open | Identical `Scanner` methods | Identical `Scanner` methods |
+| Recommendation | Suits code already using `File` | Natural for code using `Path` and `Files` |
 
-Không có sự khác nhau về đơn vị token/dòng chỉ vì đã chọn `File` thay vì `Path`. Khi hai constructor trỏ đến **cùng một file** và nhận **cùng charset**, các ký tự được giải mã có cùng ý nghĩa; việc phân tích token do cùng `Scanner` đảm nhiệm.
+There is no difference in token/line units just from choosing `File` instead of `Path`. When both constructors point to **the same file** and receive **the same charset**, decoded characters have the same meaning; token parsing is handled by the same `Scanner`.
 
-## 5. Vì sao nên truyền `StandardCharsets.UTF_8` thay vì dựa vào mặc định?
+## 5. Why Pass `StandardCharsets.UTF_8` Instead of Relying on Defaults?
 
-`StandardCharsets` cung cấp sẵn các đối tượng charset chuẩn, chẳng hạn:
+`StandardCharsets` provides standard charset objects out of the box, such as:
 
 ~~~java
 StandardCharsets.UTF_8
@@ -189,20 +189,20 @@ StandardCharsets.UTF_16BE
 StandardCharsets.UTF_16LE
 ~~~
 
-`StandardCharsets.UTF_8` là lựa chọn thường dùng cho văn bản có tiếng Việt và nhiều ngôn ngữ. Khi mã hóa/giải mã, quan trọng nhất là **charset thực tế của tệp** phải khớp charset được yêu cầu.
+`StandardCharsets.UTF_8` is commonly chosen for Vietnamese text and many other languages. When encoding/decoding, the most important rule is that **the file's actual charset** must match the requested charset.
 
-**Đừng nhầm “hỗ trợ tiếng Việt” với “mọi file tiếng Việt đều là UTF-8”.** Một file cũ có thể dùng charset khác; cần biết nguồn dữ liệu, chuyển mã rõ ràng hoặc có quy trình nhận diện/phê duyệt charset. Nếu file thực sự là UTF-8 mà lại đọc theo Latin-1, có thể xuất hiện chữ lỗi (*mojibake*).
+**Do not confuse "supports Vietnamese" with "every Vietnamese file is UTF-8".** A legacy file might use a different charset; you must know the data source, explicitly transcode, or have a charset identification/approval step. If a file is actually UTF-8 yet read as Latin-1, corrupted text (*mojibake*) can appear.
 
-Các constructor không có charset tường minh, ví dụ:
+Constructors without an explicit charset, such as:
 
 ~~~java
 new Scanner(file)
 new Scanner(path)
 ~~~
 
-sử dụng **default charset** của môi trường theo hợp đồng tương ứng. Từ Java 18, JEP 400 chuẩn hóa UTF-8 làm default charset trong đa số cấu hình Java SE, nhưng có các chi tiết cấu hình/môi trường và mã Java 10 cũ mà bạn không nên dựa vào khi cần giao tiếp dữ liệu nhất quán.
+use the environment's **default charset** under their respective contracts. Since Java 18, JEP 400 standardizes UTF-8 as the default charset in most Java SE configurations, yet there are configuration/environment details and older Java 10 behavior you should not rely upon when consistent data exchange is needed.
 
-**Khuyến nghị hiện nay:** khi file có hợp đồng mã hóa rõ, hãy truyền chính xác `Charset` thay vì dựa vào thiết lập máy chạy. Ví dụ:
+**Current recommendation:** when a file has a clear encoding contract, pass the exact `Charset` instead of relying on the host machine's settings. For example:
 
 ~~~java
 try (Scanner scanner = new Scanner(
@@ -211,52 +211,52 @@ try (Scanner scanner = new Scanner(
 }
 ~~~
 
-### `Charset` so với tên charset dưới dạng `String`
+### `Charset` vs. Charset Name as a `String`
 
-Java có overload cũ nhận tên bộ mã:
+Java has older overloads taking an encoding name:
 
 ~~~java
 new Scanner(file, "UTF-8")
 new Scanner(path, "UTF-8")
 ~~~
 
-Chúng **vẫn còn dùng được**, không phải API bị xóa. Tuy nhiên khi đã có một đối tượng `Charset`, truyền trực tiếp thường dễ bảo trì và tránh sai chính tả tên charset:
+They **still work** and are not removed APIs. However, once you have a `Charset` object, passing it directly is easier to maintain and avoids charset-name typos:
 
 ~~~java
 Charset charset = StandardCharsets.UTF_8;
 Scanner scanner = new Scanner(path, charset);
 ~~~
 
-Khi chọn charset theo cấu hình động, có thể dùng `Charset.forName(name)` để chuyển một tên hợp lệ sang đối tượng `Charset`; cần xử lý cấu hình sai, charset không được hỗ trợ và giới hạn nguồn tin của tên nhận từ bên ngoài.
+When choosing a charset from dynamic configuration, you can use `Charset.forName(name)` to resolve a valid name to a `Charset` object; handle invalid configuration, unsupported charsets, and untrusted external names appropriately.
 
-**Không phải mọi giá trị `String` truyền vào `Scanner` đều là tên charset:** constructor `new Scanner("hello")` có **một tham số String** và hiểu String đó là **nội dung cần quét**, không phải tên tệp hay charset.
+**Not every `String` passed to `Scanner` is a charset name:** the single-argument constructor `new Scanner("hello")` takes a **single String parameter** and interprets that String as **the content to scan**, not a file name or charset.
 
-## 6. Phân biệt rất quan trọng: `new Scanner(String)` không mở tệp!
+## 6. Critical Distinction: `new Scanner(String)` Does Not Open a File!
 
-Sai lầm phổ biến:
+Common mistake:
 
 ~~~java
 String filename = "notes.txt";
 Scanner scanner = new Scanner(filename);
 ~~~
 
-Đoạn trên tạo Scanner đọc **chính chuỗi `"notes.txt"`**, **không mở file `notes.txt`**. Vì vậy:
+The snippet above creates a Scanner reading **the string `"notes.txt"` itself**, **not opening the file `notes.txt`**. Thus:
 
 ~~~java
 Scanner scanner = new Scanner("100 200");
 System.out.println(scanner.nextInt()); // 100
 ~~~
 
-Ở đây nguồn là chuỗi literal đã có trong bộ nhớ. Ngược lại:
+Here the source is a string literal already in memory. By contrast:
 
 ~~~java
 Path path = Paths.get("notes.txt");
 try (Scanner scanner = new Scanner(path, StandardCharsets.UTF_8)) {
-    // Mở dữ liệu của tệp do path chỉ tới.
+    // Opens the data of the file pointed to by path.
 }
 ~~~
 
-Nếu người dùng có một String chứa đường dẫn, trước tiên chuyển nó thành đối tượng đường dẫn:
+If the user has a String containing a path, first convert it to a path object:
 
 ~~~java
 String filename = "notes.txt";
@@ -267,14 +267,14 @@ try (Scanner scanner = new Scanner(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Không nên kiểm tra một dòng `new Scanner(path.toString())` rồi kết luận Scanner đã đọc file. Overload ở đây là `Scanner(String)`, khác hoàn toàn với `Scanner(Path, Charset)`.
+Never test a line like `new Scanner(path.toString())` and assume Scanner read the file. The overload here is `Scanner(String)`, completely different from `Scanner(Path, Charset)`.
 
-## 7. Charset chỉ lo giải mã; `Scanner` còn có delimiter, locale và quy tắc token
+## 7. Charset Only Handles Decoding; `Scanner` Also Has Delimiters, Locale, and Token Rules
 
-Mặc định, Scanner xem các ký tự whitespace là dấu ngăn cách token, vì vậy:
+By default, Scanner treats whitespace characters as token separators, so:
 
 ~~~java
-// Đoạn minh họa trong phương thức:
+// Snippet inside a method:
 Scanner scanner = new Scanner("42 7 1.5");
 scanner.useLocale(java.util.Locale.US);
 
@@ -284,11 +284,11 @@ double c = scanner.nextDouble(); // 1.5
 scanner.close();
 ~~~
 
-**Điều này không phụ thuộc việc Scanner nhận File hay Path.** Sau khi giải mã thành văn bản, cách quét token là như nhau.
+**This does not depend on whether Scanner received a File or a Path.** Once decoded to text, token scanning works identically.
 
 ### Delimiter
 
-Nếu dữ liệu đơn giản phân tách bằng dấu phẩy:
+If simple data is separated by commas:
 
 ~~~java
 try (Scanner scanner = new Scanner("A,B,C")) {
@@ -299,9 +299,9 @@ try (Scanner scanner = new Scanner("A,B,C")) {
 }
 ~~~
 
-Kết quả các dòng là `A`, `B` và `C`. Đối với dữ liệu CSV chuẩn có dấu ngoặc kép, ký tự thoát, dấu phẩy bên trong trường, không nên coi `useDelimiter(",")` là một CSV parser đầy đủ. Hãy dùng thư viện CSV phù hợp khi định dạng phức tạp.
+The output lines are `A`, `B`, and `C`. For standard CSV data with quotes, escape characters, and commas inside fields, do not treat `useDelimiter(",")` as a full CSV parser. Use an appropriate CSV library when formats are complex.
 
-### Locale khi đọc số
+### Locale When Reading Numbers
 
 ~~~java
 try (Scanner scanner = new Scanner("1.5")) {
@@ -310,29 +310,29 @@ try (Scanner scanner = new Scanner("1.5")) {
 }
 ~~~
 
-`Locale` quyết định cách nhận dạng nhiều định dạng số. Một tài liệu UTF-8 có ký tự `"1.5"` không tự buộc `Scanner` sử dụng dấu chấm làm dấu thập phân nếu locale định dạng hiện hành khác. Dùng `useLocale(...)` khi dữ liệu có định dạng số đã quy định rõ.
+`Locale` governs how various numeric formats are recognized. A UTF-8 document containing the characters `"1.5"` does not automatically force `Scanner` to treat a dot as the decimal point if the active formatting locale differs. Use `useLocale(...)` when data has a well-defined number format.
 
-### `nextLine` và `nextInt` không tiêu thụ theo cùng cách
+### `nextLine` and `nextInt` Do Not Consume Input the Same Way
 
 ~~~java
 try (Scanner scanner = new Scanner("42 7\nNext line")) {
     int a = scanner.nextInt();
     int b = scanner.nextInt();
 
-    String restOfLine = scanner.nextLine(); // Chuỗi rỗng.
+    String restOfLine = scanner.nextLine(); // Empty string.
     String nextLine = scanner.nextLine();   // "Next line"
 }
 ~~~
 
-`nextInt` đọc token số; ký tự xuống dòng ở cuối dòng có thể còn chờ `nextLine`. **`nextLine` đầu tiên** ở ví dụ này tiêu thụ phần cuối của dòng số và trả về chuỗi rỗng. Đây là hành vi phân tích văn bản, **không phải lỗi UTF-8 hay lỗi constructor `Path`**.
+`nextInt` reads a numeric token; the trailing newline at the end of the line may remain waiting for `nextLine`. **The first `nextLine`** in this example consumes the end of the numeric line and returns an empty string. That is text-parsing behavior, **not a UTF-8 bug or a `Path` constructor bug**.
 
-Nếu mục tiêu là xử lý theo dòng, ưu tiên một vòng lặp `hasNextLine()/nextLine()`. Nếu mục tiêu là xử lý token số, dùng `hasNextInt()/nextInt()` và kiểm soát delimiter, locale, cũng như ranh giới dòng.
+If the goal is line-by-line processing, prefer a `hasNextLine()/nextLine()` loop. If the goal is numeric token processing, use `hasNextInt()/nextInt()` and explicitly manage delimiters, locale, and line boundaries.
 
-## 8. Chương trình hoàn chỉnh: File, Path, UTF-8 và kết quả có thể kiểm chứng
+## 8. Complete Program: File, Path, UTF-8, and Verifiable Output
 
-Chương trình này **tự tạo tệp tạm**, ghi dữ liệu UTF-8, mở nó lần lượt bằng `Scanner(Path, Charset)` và `Scanner(File, Charset)`, thử giải mã bằng charset sai, rồi xóa tệp tạm. Không cần tải hoặc tạo `notes.txt` bằng tay.
+This program **creates its own temporary file**, writes UTF-8 data, opens it in turn with `Scanner(Path, Charset)` and `Scanner(File, Charset)`, tests decoding with the wrong charset, and deletes the temporary file. There is no need to download or manually create `notes.txt`.
 
-Lưu vào tệp **`CharsetScannerDemo.java`**:
+Save to **`CharsetScannerDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -349,8 +349,8 @@ public class CharsetScannerDemo {
         Path path = Files.createTempFile("scanner-java10-", ".txt");
 
         try {
-            // "Café Việt" và hai dòng số, được lưu dưới UTF-8.
-            // Escape Unicode giữ file mã nguồn Java độc lập charset editor.
+            // "Café Việt" and two lines of numbers, saved as UTF-8.
+            // Unicode escapes keep the Java source file independent of editor charset.
             String content = "Caf\u00E9 Vi\u1EC7t\n42 7\n1.5\n";
 
             Files.write(path,
@@ -359,7 +359,7 @@ public class CharsetScannerDemo {
             String expectedLine =
                     content.substring(0, content.indexOf('\n'));
 
-            // 1. Dùng Path + Charset.
+            // 1. Use Path + Charset.
             try (Scanner scanner =
                          new Scanner(path, StandardCharsets.UTF_8)) {
                 scanner.useLocale(Locale.US);
@@ -381,7 +381,7 @@ public class CharsetScannerDemo {
                 System.out.println("pathRatio=" + ratio);
             }
 
-            // 2. Dùng File + Charset với chính tệp đó.
+            // 2. Use File + Charset on the exact same file.
             try (Scanner scanner =
                          new Scanner(path.toFile(), StandardCharsets.UTF_8)) {
                 System.out.println("fileTextOK="
@@ -390,20 +390,20 @@ public class CharsetScannerDemo {
                         "fileNextLine=" + scanner.nextLine());
             }
 
-            // 3. Giải mã UTF-8 bằng charset không phù hợp.
+            // 3. Decode UTF-8 using a mismatched charset.
             try (Scanner scanner = new Scanner(
                     path, StandardCharsets.ISO_8859_1)) {
                 System.out.println("wrongCharsetMatches="
                         + scanner.nextLine().equals(expectedLine));
             }
 
-            // 4. Scanner(String) KHÔNG đọc nội dung file.
+            // 4. Scanner(String) does NOT read file contents.
             try (Scanner scanner = new Scanner(path.toString())) {
                 System.out.println("stringSourceIsPathText="
                         + scanner.nextLine().equals(path.toString()));
             }
 
-            // 5. Charset là null là đối số không hợp lệ.
+            // 5. A null Charset is an invalid argument.
             try (Scanner ignored = new Scanner(path, (Charset) null)) {
                 System.out.println("nullCharset=unexpected");
             } catch (NullPointerException ex) {
@@ -417,16 +417,16 @@ public class CharsetScannerDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac CharsetScannerDemo.java
 java CharsetScannerDemo
 ~~~
 
-Chương trình sử dụng các API có thể biên dịch với **JDK 10 trở lên**; nên chạy bằng **JDK 17+** khi học Java hiện đại.
+The program uses APIs compilable with **JDK 10 or later**; running on **JDK 17+** is recommended when learning modern Java.
 
-**`stdout` được đối chiếu bằng JDK 24:**
+**`stdout` verified on JDK 24:**
 
 ~~~text
 pathTextOK=true
@@ -442,43 +442,43 @@ stringSourceIsPathText=true
 nullCharset=NPE
 ~~~
 
-### Giải thích từng nhóm kết quả
+### Explanation of Each Result Group
 
-1. `pathTextOK=true`: tệp được lưu bằng UTF-8 và đọc đúng bằng cùng charset.
-2. `utf16Units=9`, `utf8Bytes=12`: dòng `"Café Việt"` có **9 đơn vị UTF-16** nhưng **12 byte UTF-8**. Scanner giải mã byte trước khi phân tích; hai con số đo hai khía cạnh khác nhau.
-3. `pathNumbers=42,7`: `nextInt` đọc hai token số từ dòng thứ hai.
-4. `lineRemainderEmpty=true`: sau hai `nextInt`, `nextLine` đầu tiên xử lý phần còn lại của dòng số (rỗng).
-5. `pathRatio=1.5`: số thập phân được đọc theo `Locale.US`, không phụ thuộc locale của máy chạy.
-6. `fileTextOK=true` và `fileNextLine=42 7`: overload nhận `File` đọc chính cùng nội dung UTF-8.
-7. `wrongCharsetMatches=false`: đọc byte UTF-8 theo `ISO_8859_1` tạo văn bản khác. Đây là minh họa *mojibake*, không phải bằng chứng Scanner bỏ qua Charset.
-8. `stringSourceIsPathText=true`: overload `Scanner(String)` quét chuỗi đường dẫn, **không mở file**.
-9. `nullCharset=NPE`: `Charset` truyền vào constructor `Path` không được null.
+1. `pathTextOK=true`: the file was saved in UTF-8 and read accurately using the same charset.
+2. `utf16Units=9`, `utf8Bytes=12`: the line `"Café Việt"` has **9 UTF-16 units** but **12 UTF-8 bytes**. Scanner decodes bytes before parsing; the two numbers measure two different aspects.
+3. `pathNumbers=42,7`: `nextInt` reads two numeric tokens from the second line.
+4. `lineRemainderEmpty=true`: after two `nextInt` calls, the first `nextLine` consumes the remainder of the numeric line (empty).
+5. `pathRatio=1.5`: the decimal number is read under `Locale.US`, independent of the host machine's locale.
+6. `fileTextOK=true` and `fileNextLine=42 7`: the `File` overload reads the exact same UTF-8 content.
+7. `wrongCharsetMatches=false`: reading UTF-8 bytes as `ISO_8859_1` produces different text. This demonstrates *mojibake*, not that Scanner ignored Charset.
+8. `stringSourceIsPathText=true`: the `Scanner(String)` overload scans the path string itself, **without opening the file**.
+9. `nullCharset=NPE`: the `Charset` passed to the `Path` constructor cannot be null.
 
-**Không in tên file tạm** vì đường dẫn là ngẫu nhiên theo môi trường; chương trình chỉ in các điều kiện và số liệu có kết quả ổn định. `Files.deleteIfExists(path)` nằm trong `finally` để thu dọn tệp sau khi các Scanner đã đóng.
+**The temporary file name is not printed** because the path is environment-randomized; the program only prints deterministic conditions and figures. `Files.deleteIfExists(path)` sits in `finally` to clean up the file after all Scanners are closed.
 
-## 9. Quản lý tài nguyên và `try-with-resources`
+## 9. Resource Management and `try-with-resources`
 
-`Scanner` triển khai `Closeable`/`AutoCloseable`. Khi nguồn của Scanner cũng là một nguồn có thể đóng, `Scanner.close()` sẽ đóng nó theo hợp đồng. Với Scanner đọc file, nên:
+`Scanner` implements `Closeable`/`AutoCloseable`. When Scanner's source is also closeable, `Scanner.close()` closes it per contract. For file-reading Scanners, you should:
 
 ~~~java
 try (Scanner scanner = new Scanner(
         Paths.get("data.txt"), StandardCharsets.UTF_8)) {
     while (scanner.hasNextLine()) {
         String line = scanner.nextLine();
-        // Xử lý line.
+        // Process line.
     }
 }
 ~~~
 
-Trong chương trình thực, đặt khối này trong phương thức khai báo hoặc xử lý `IOException`, và tệp `data.txt` phải tồn tại. Khối try-with-resources đóng Scanner ngay cả khi có exception bên trong khối.
+In real programs, place this block inside a method declaring or handling `IOException`, and `data.txt` must exist. The try-with-resources block closes Scanner even if an exception occurs inside the block.
 
-**Đừng bỏ quên đóng Scanner** được tạo từ file, vì nó sở hữu tài nguyên bên dưới. Ngược lại, một `Scanner` tạo từ `System.in` cũng có thể đóng luồng đầu vào chuẩn khi đóng Scanner; đó là tình huống quản lý vòng đời khác, không phải lý do để bỏ try-with-resources khi Scanner tự mở file.
+**Do not forget to close a Scanner** created from a file, because it owns the underlying resource. Conversely, a `Scanner` created from `System.in` may also close standard input when the Scanner closes; that is a different lifecycle scenario, not a reason to omit try-with-resources when Scanner opens a file itself.
 
-Sau khi `Scanner` đã đóng, các lời gọi quét như `nextLine()` hoặc `hasNext()` sẽ ném `IllegalStateException`. Không tái sử dụng một Scanner đã đóng.
+Once `Scanner` is closed, scanning calls such as `nextLine()` or `hasNext()` throw `IllegalStateException`. Do not reuse a closed Scanner.
 
-### Khi cần mở lại và đọc từ đầu
+### When You Need to Reopen and Read from the Beginning
 
-Một Scanner không phải “cửa sổ” tự động chạy lại từ đầu. Khi duyệt hết file, muốn đọc từ đầu lần nữa, thường tạo một Scanner **mới**:
+A Scanner is not a "window" that automatically rewinds to the start. Once you finish iterating through a file and want to read from the beginning again, normally create a **new** Scanner:
 
 ~~~java
 Path path = Paths.get("data.txt");
@@ -490,24 +490,24 @@ try (Scanner first = new Scanner(path, StandardCharsets.UTF_8)) {
 }
 
 try (Scanner second = new Scanner(path, StandardCharsets.UTF_8)) {
-    // Đọc lại từ đầu.
+    // Read from the beginning again.
 }
 ~~~
 
-Cần cân nhắc rằng nội dung file có thể đã thay đổi giữa hai lần mở. Nếu yêu cầu một snapshot nội dung cố định, hãy thiết kế luồng xử lý và cách lưu dữ liệu theo hợp đồng đó.
+Keep in mind that file contents may have changed between the two opens. If a fixed snapshot of contents is required, design your processing flow and storage according to that contract.
 
-## 10. Ngoại lệ và sai sót khi mở/đọc tệp
+## 10. Exceptions and Failures When Opening/Reading Files
 
-### `IOException` khi mở nguồn
+### `IOException` When Opening the Source
 
-Hai overload Java 10 được quan tâm đều khai báo:
+Both Java 10 overloads of interest declare:
 
 ~~~java
 new Scanner(File source, Charset charset) // throws IOException
 new Scanner(Path source, Charset charset) // throws IOException
 ~~~
 
-Ví dụ tệp không tồn tại, đường dẫn không thể truy cập, quyền đọc bị từ chối hoặc có lỗi I/O mở file. Không cần giả định một subclass ngoại lệ cố định ở mọi nền tảng; ứng dụng có thể bắt `IOException` để xử lý chung và phân loại nguyên nhân cụ thể khi cần.
+Examples include a missing file, inaccessible path, denied read permission, or file-opening I/O error. Do not assume a single fixed exception subclass across all platforms; applications can catch `IOException` for general handling and classify specific causes when needed.
 
 ~~~java
 try (Scanner scanner =
@@ -520,26 +520,26 @@ try (Scanner scanner =
 }
 ~~~
 
-Đây là ví dụ **phụ thuộc vào file thực tế**; nếu file tồn tại thì không có lỗi. Đừng dùng ví dụ này để làm kiểm thử có `stdout` cố định.
+This example **depends on the real file**: if the file exists, there is no error. Do not use this example for tests expecting fixed `stdout`.
 
-### Tham số `null`
+### `null` Arguments
 
-Không được truyền `null` làm `File`/`Path`/`Charset` cho các constructor trên. Các tham số `null` không hợp lệ có thể gây `NullPointerException` ngay khi xây Scanner.
+Never pass `null` as `File`/`Path`/`Charset` to these constructors. Invalid `null` arguments can cause `NullPointerException` right when constructing the Scanner.
 
 ~~~java
-// Ví dụ lỗi cố ý:
+// Intentional error examples:
 // new Scanner((Path) null, StandardCharsets.UTF_8);
 // new Scanner(Paths.get("data.txt"), (Charset) null);
 ~~~
 
-Cần dùng cast trong ví dụ null có thể gây mơ hồ overload, để trình biên dịch biết chính xác constructor được gọi.
+A cast is needed in null examples that could cause overload ambiguity, so the compiler knows exactly which constructor is called.
 
-### Lỗi I/O phát sinh trong lúc quét
+### I/O Errors Occurring While Scanning
 
-Một chi tiết dễ bỏ sót của `Scanner`: khi `Readable` bên dưới phát sinh `IOException` trong quá trình đọc, Scanner thường xem như đã chạm cuối dữ liệu. **Ngoại lệ I/O gần nhất có thể được truy vấn bằng `scanner.ioException()`**; nếu không có, phương thức trả về `null`.
+An easily overlooked detail of `Scanner`: when the underlying `Readable` raises an `IOException` during reading, Scanner generally treats it as reaching the end of data. **The most recent I/O exception can be queried via `scanner.ioException()`**; if none occurred, the method returns `null`.
 
 ~~~java
-// scanner giả định là Scanner đã tạo và còn mở.
+// scanner is assumed to be an already created and open Scanner.
 while (scanner.hasNextLine()) {
     process(scanner.nextLine());
 }
@@ -550,25 +550,25 @@ if (ioError != null) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong một phương thức**, trong đó `process(String)` là hàm ứng dụng cần tự định nghĩa. Điểm chính: **không suy luận chỉ từ `hasNextLine() == false` rằng mọi byte đã được đọc thành công** nếu cần phân biệt EOF bình thường với lỗi I/O.
+This is an **illustrative snippet inside a method**, where `process(String)` is an application-defined function. The key point: **do not infer solely from `hasNextLine() == false` that all bytes were read successfully** when you need to distinguish normal EOF from I/O failures.
 
-`ioException()` báo lỗi gần nhất từ nguồn `Readable` trong quá trình Scanner hoạt động; nó không thay cho xử lý `IOException` lúc **mở file**.
+`ioException()` reports the latest error from the `Readable` source while Scanner operates; it does not replace handling `IOException` when **opening the file**.
 
-### Lỗi phân tích token
+### Token-Parsing Errors
 
-Những lỗi này là **khác** lỗi charset và mở file:
+These errors are **distinct** from charset and file-opening errors:
 
-- `InputMismatchException`: token có mặt nhưng không hợp định dạng kiểu yêu cầu, ví dụ `nextInt()` gặp `"abc"`.
-- `NoSuchElementException`: cố đọc token/dòng mà Scanner không còn cung cấp.
-- `IllegalStateException`: thao tác quét sau khi Scanner đã đóng.
+- `InputMismatchException`: a token is present but does not match the requested type format, e.g., `nextInt()` encountering `"abc"`.
+- `NoSuchElementException`: attempting to read a token/line when Scanner has none left to provide.
+- `IllegalStateException`: scanning after Scanner has been closed.
 
-Nên dùng `hasNextInt()`/`hasNextDouble()`, xác thực từng dòng, hoặc bắt ngoại lệ có chủ đích theo dữ liệu đầu vào. Nhưng nhớ `hasNextInt()` cũng dùng locale/radix của Scanner, không phải tự động đoán ý định của người viết file.
+Use `hasNextInt()`/`hasNextDouble()`, validate per line, or catch exceptions deliberately depending on the input data. Remember too that `hasNextInt()` also uses the Scanner's locale/radix, rather than guessing the file author's intent automatically.
 
-## 11. Xử lý BOM, sai mã hóa và dữ liệu không hợp lệ
+## 11. Handling BOM, Wrong Encoding, and Invalid Data
 
-Nếu một file UTF-8 có **BOM** (byte-order mark), ký tự `U+FEFF` có thể xuất hiện ở đầu dữ liệu sau giải mã, tùy API/đường đọc. Nó có thể ảnh hưởng token đầu tiên hoặc thao tác `nextInt` nếu bạn giả định file bắt đầu ngay bằng chữ số. Vì vậy, đừng chỉ nghĩ “đọc đúng UTF-8” là mọi tiền tố đặc biệt đều biến mất.
+If a UTF-8 file has a **BOM** (byte-order mark), the `U+FEFF` character can appear at the start of data after decoding, depending on the API/read path. It can affect the first token or a `nextInt` call if you assume the file begins immediately with digits. Thus, do not assume "reading UTF-8 properly" makes all special prefixes vanish.
 
-Khi hợp đồng nguồn dữ liệu có BOM, hãy xác định chính sách bỏ BOM ở tầng đọc văn bản. Ví dụ sau chỉ minh họa loại bỏ BOM nếu **chuỗi đầu vào** thực sự bắt đầu bằng `U+FEFF`:
+When the source data contract includes a BOM, define a BOM-stripping policy at the text-reading layer. The following example only illustrates removing a BOM if the **input string** actually starts with `U+FEFF`:
 
 ~~~java
 String line = scanner.nextLine();
@@ -577,9 +577,9 @@ if (!line.isEmpty() && line.charAt(0) == '\uFEFF') {
 }
 ~~~
 
-**Không tự xóa ký tự U+FEFF ở mọi nơi trong văn bản**; đây là ví dụ xử lý một dấu BOM đầu nội dung, không phải biến đổi Unicode tổng quát.
+**Do not blindly strip `U+FEFF` everywhere in text**; this illustrates handling a leading BOM marker, not a general Unicode transformation.
 
-Nếu dùng sai charset, văn bản có thể bị giải mã sai hoặc phát sinh ký tự thay thế. Tùy pipeline giải mã, dữ liệu byte không hợp lệ có thể được xử lý theo cơ chế báo lỗi/thay thế. **Đừng dựa vào `Scanner` như một trình xác thực byte/charset nghiêm ngặt**. Khi bắt buộc phát hiện lỗi mã hóa, dùng `CharsetDecoder` với chính sách `CodingErrorAction.REPORT` trong một pipeline giải mã có kiểm soát.
+If the wrong charset is used, text may be decoded incorrectly or produce replacement characters. Depending on the decoding pipeline, invalid byte data may be handled by reporting or replacement mechanisms. **Do not rely on `Scanner` as a strict byte/charset validator**. When detecting encoding errors is mandatory, use a `CharsetDecoder` with `CodingErrorAction.REPORT` inside a controlled decoding pipeline.
 
 ~~~java
 var decoder = StandardCharsets.UTF_8.newDecoder()
@@ -589,20 +589,20 @@ var decoder = StandardCharsets.UTF_8.newDecoder()
                 java.nio.charset.CodingErrorAction.REPORT);
 ~~~
 
-Đây là **đoạn minh họa cấu hình decoder**, chưa phải một chương trình đọc file hoàn chỉnh; cần truyền nó cho pipeline giải mã tương ứng.
+This is an **illustrative decoder-configuration snippet**, not a complete file-reading program; it must be passed into the corresponding decoding pipeline.
 
-Điểm cần nhớ là cả hai overload `Scanner(File, Charset)` và `Scanner(Path, Charset)` giải mã byte theo charset được chỉ định, nhưng vẫn cần xử lý dữ liệu đầu vào không khớp đặc tả thực tế của file.
+Remember that both `Scanner(File, Charset)` and `Scanner(Path, Charset)` overloads decode bytes according to the specified charset, yet you must still handle input data that violates the file's actual specification.
 
-## 12. Khi nào nên dùng `Scanner` và khi nào chọn API khác?
+## 12. When to Use `Scanner` and When to Choose Another API?
 
-`Scanner` hợp lý khi cần:
+`Scanner` makes sense when you need to:
 
-- Đọc một file văn bản thành **các token**.
-- Chuyển token trực tiếp thành `int`, `long`, `double`, `boolean` với `Locale`/radix phù hợp.
-- Xử lý từng dòng bằng `hasNextLine()/nextLine()` cho dữ liệu vừa phải.
-- Mở tệp với `File` hoặc `Path` và **charset tường minh**.
+- Read a text file into **tokens**.
+- Convert tokens directly to `int`, `long`, `double`, `boolean` with appropriate `Locale`/radix.
+- Process line by line via `hasNextLine()/nextLine()` for moderate data sizes.
+- Open files with `File` or `Path` and an **explicit charset**.
 
-Nếu ứng dụng chỉ cần đọc từng dòng mà không phân tích số/token, `BufferedReader` thường đơn giản hơn:
+If the application only needs to read line by line without parsing numbers/tokens, `BufferedReader` is usually simpler:
 
 ~~~java
 try (var reader = java.nio.file.Files.newBufferedReader(
@@ -616,38 +616,38 @@ try (var reader = java.nio.file.Files.newBufferedReader(
 }
 ~~~
 
-Đoạn này cần đặt trong phương thức xử lý hoặc khai báo `IOException` và tệp phải tồn tại. Trong ứng dụng lớn, chọn API theo yêu cầu sử dụng, đặc biệt với luồng dữ liệu lớn: Scanner có thể chậm hơn các giải pháp đọc tuyến tính chuyên dụng do phải phân tích token bằng biểu thức chính quy/định dạng.
+This snippet must be placed in a method that handles or declares `IOException`, and the file must exist. In large applications, choose APIs by usage requirements, especially for high-volume data streams: Scanner can be slower than dedicated linear readers due to regex/format token parsing.
 
-Nếu file có cấu trúc JSON, XML hoặc CSV đầy đủ, việc dùng Scanner với delimiter đơn giản dễ dẫn tới xử lý sai quy tắc quoting/escaping. Hãy dùng parser phù hợp với định dạng, thay vì cố “sửa” bằng cách đổi Charset.
+If a file has JSON, XML, or full CSV structure, using Scanner with a simple delimiter easily leads to mishandling quoting/escaping rules. Use a parser suited to the format instead of trying to "fix" it by changing the Charset.
 
-### Khi nào Charset không liên quan?
+### When Is Charset Irrelevant?
 
 ~~~java
 new Scanner("42 7")
 ~~~
 
-Đây là `Scanner(String)`, đầu vào đã là **ký tự trong bộ nhớ**, không có bước giải mã byte từ file. Vì thế không thể “sửa lỗi tên file” bằng cách chỉ đổi charset khi thực chất đang dùng nhầm constructor `Scanner(String)`.
+This is `Scanner(String)`, where input is already **characters in memory**, with no byte-decoding step from a file. Therefore, you cannot "fix a filename issue" by merely changing the charset when you are actually calling the wrong constructor `Scanner(String)`.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Lỗi/hiểu nhầm | Thực tế | Cách sửa |
+| Mistake / Misconception | Reality | Fix |
 | --- | --- | --- |
-| `new Scanner("notes.txt")` mở file | Không: quét literal `"notes.txt"` | Dùng `new Scanner(Paths.get("notes.txt"), UTF_8)` hoặc `new Scanner(new File(...), UTF_8)` |
-| `File` chứa sẵn nội dung | `File` đại diện đường dẫn | Truyền `File` vào API mở/đọc thực tế |
-| Chỉ `Scanner(File)` mới đọc được file | `Scanner(Path, Charset)` cũng hỗ trợ trực tiếp | Ưu tiên kiểu đường dẫn đang có |
-| Constructor `(File, Charset)` chỉ ném `FileNotFoundException` | Chữ ký khai báo `IOException` | Xử lý hoặc khai báo `IOException` |
-| UTF-8 là delimiter | Charset chỉ giải mã byte | Sử dụng `useDelimiter` khi cần |
-| UTF-8 tự quy định dấu thập phân | Số phụ thuộc locale/radix của Scanner | Gọi `useLocale(...)` phù hợp |
-| `nextLine` sau `nextInt` “bị lỗi” | Token scan có thể để lại phần cuối dòng | Chủ động tiêu thụ dòng còn lại |
-| Dùng `new Scanner(path.toString())` đọc file | Đây là `Scanner(String)` | Truyền `Path` trực tiếp |
-| Sai charset nhưng cố sửa bằng `nextLine` | Ký tự đã được giải mã sai | Xác định charset thật của file |
-| Không đóng Scanner đọc file | Có thể rò rỉ handle/tài nguyên | Dùng try-with-resources |
-| Kết thúc vòng đọc nghĩa là không có lỗi I/O | Scanner có thể coi IOException bên dưới như EOF | Kiểm tra `scanner.ioException()` nếu cần |
-| Dùng `Scanner` để phân tích CSV/JSON phức tạp | Delimiter thường không hiểu quoting/nesting | Dùng parser định dạng chuyên biệt |
+| `new Scanner("notes.txt")` opens a file | No: scans the literal `"notes.txt"` | Use `new Scanner(Paths.get("notes.txt"), UTF_8)` or `new Scanner(new File(...), UTF_8)` |
+| `File` already contains the contents | `File` represents a path | Pass `File` to an actual open/read API |
+| Only `Scanner(File)` can read files | `Scanner(Path, Charset)` also supports it directly | Prefer whichever path type you already have |
+| `(File, Charset)` constructor only throws `FileNotFoundException` | Signature declares `IOException` | Handle or declare `IOException` |
+| UTF-8 is a delimiter | Charset only decodes bytes | Call `useDelimiter` when needed |
+| UTF-8 itself decides the decimal mark | Numbers depend on Scanner's locale/radix | Call the appropriate `useLocale(...)` |
+| `nextLine` after `nextInt` is "broken" | Token scanning can leave trailing end-of-line | Explicitly consume the remainder of the line |
+| Using `new Scanner(path.toString())` to read a file | That calls `Scanner(String)` | Pass `Path` directly |
+| Wrong charset, trying to fix via `nextLine` | Characters were already decoded wrongly | Identify the file's true charset |
+| Not closing a file-reading Scanner | Can leak handles/resources | Use try-with-resources |
+| Read loop ending means no I/O error | Scanner can treat underlying IOException as EOF | Check `scanner.ioException()` when needed |
+| Using `Scanner` to parse complex CSV/JSON | Simple delimiters don't understand quoting/nesting | Use a dedicated format parser |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-### Câu 1 — Constructor nào đọc file bằng UTF-8?
+### Question 1 — Which constructor reads a file as UTF-8?
 
 ~~~java
 Path p = Paths.get("notes.txt");
@@ -655,45 +655,45 @@ Scanner a = new Scanner(p.toString());
 Scanner b = new Scanner(p, StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `b` mở file qua `Path` với UTF-8; `a` chỉ quét chuỗi tên đường dẫn. Để chạy, tệp phải tồn tại, mã cần xử lý `IOException`, và phải đóng `Scanner` bằng try-with-resources hoặc `close()`.
+**Answer:** `b` opens the file via `Path` with UTF-8; `a` only scans the path-name string. To run, the file must exist, code must handle `IOException`, and `Scanner` must be closed with try-with-resources or `close()`.
 
-### Câu 2 — `File` hay `Path` khác cách giải mã Unicode không?
+### Question 2 — Do `File` and `Path` decode Unicode differently?
 
-**Đáp án:** Không tự khác. Với cùng file và cùng `Charset`, cả hai constructor cho dữ liệu ký tự có cùng ý nghĩa. Việc đọc số/dòng còn phụ thuộc delimiter/locale, không phụ thuộc kiểu đối tượng đường dẫn.
+**Answer:** Not inherently. Given the same file and the same `Charset`, both constructors yield character data with the same meaning. Reading numbers/lines still depends on delimiter/locale, not the path object's type.
 
-### Câu 3 — UTF-8 và `Locale.US` điều khiển việc gì?
+### Question 3 — What do UTF-8 and `Locale.US` control?
 
-**Đáp án:** `StandardCharsets.UTF_8` giải mã byte thành ký tự; `Locale.US` hỗ trợ cách nhận dạng số như `1.5` khi `nextDouble` được gọi. Hai cơ chế giải quyết hai vấn đề độc lập.
+**Answer:** `StandardCharsets.UTF_8` decodes bytes into characters; `Locale.US` governs how numbers like `1.5` are recognized when `nextDouble` is called. The two mechanisms solve two independent problems.
 
-### Câu 4 — Tệp có dòng `42 7` rồi xuống dòng; gọi `nextInt` hai lần rồi `nextLine` được gì?
+### Question 4 — A file has the line `42 7` followed by a newline; what do two `nextInt` calls and one `nextLine` call return?
 
-**Đáp án:** Hai `nextInt` trả `42` và `7`. `nextLine` đầu tiên thường trả chuỗi rỗng vì nó xử lý phần còn lại của dòng hiện tại sau token `7`.
+**Answer:** The two `nextInt` calls return `42` and `7`. The first `nextLine` typically returns an empty string because it consumes the remainder of the current line after token `7`.
 
-### Câu 5 — File UTF-8 đọc bằng ISO-8859-1 có chắc đọc đúng dấu tiếng Việt không?
+### Question 5 — Will a UTF-8 file read as ISO-8859-1 reliably read Vietnamese accents?
 
-**Đáp án:** Không. Với các ký tự không nằm trong ASCII, giải mã UTF-8 bằng Latin-1 thường tạo chuỗi khác. Bài kiểm thử `"Café Việt"` cho `wrongCharsetMatches=false`.
+**Answer:** No. For characters outside ASCII, decoding UTF-8 as Latin-1 generally produces a different string. The `"Café Việt"` test yields `wrongCharsetMatches=false`.
 
-### Câu 6 — Tại sao dùng `try-with-resources`?
+### Question 6 — Why use `try-with-resources`?
 
-**Đáp án:** Scanner đọc file quản lý một nguồn I/O cần được đóng. `try-with-resources` giúp đóng nó kể cả khi có ngoại lệ trong quá trình phân tích dữ liệu.
+**Answer:** A file-reading Scanner manages an I/O source that must be closed. `try-with-resources` ensures it closes even when an exception occurs during data parsing.
 
-### Câu 7 — Nếu `hasNextLine()` trả false thì luôn đọc file thành công?
+### Question 7 — If `hasNextLine()` returns false, was the file always read successfully?
 
-**Đáp án:** Không nhất thiết. Nếu nguồn `Readable` bị lỗi I/O trong lúc quét, Scanner có thể coi đó là kết thúc; `scanner.ioException()` cho phép kiểm tra ngoại lệ I/O gần nhất. Việc mở file ban đầu vẫn có thể ném `IOException` riêng.
+**Answer:** Not necessarily. If the `Readable` source hits an I/O error during scanning, Scanner may treat that as the end; `scanner.ioException()` lets you check the most recent I/O exception. Initial file opening can still throw `IOException` separately.
 
-## 15. Tổng kết và nguồn chính thức
+## 15. Summary and Official Sources
 
-- **`Scanner(File, Charset)` và `Scanner(Path, Charset)` cùng được bổ sung từ Java 10**, vẫn áp dụng hiện nay.
-- Cả hai đọc **byte từ file** và giải mã theo **Charset tường minh**, ví dụ `StandardCharsets.UTF_8`.
-- **`File`/`Path` mô tả vị trí file**, không phải nội dung; `Scanner(String)` quét chính nội dung String và **không tự mở file**.
-- **Charset không thay cho delimiter hay locale**. Dùng `useDelimiter`/`useLocale` khi dữ liệu yêu cầu.
-- **Hai overload với Charset khai báo `throws IOException` khi mở nguồn**; dùng try-with-resources và, nếu cần kiểm tra lỗi lúc đọc, `ioException()`.
-- Dữ liệu UTF-8 phải đọc bằng charset phù hợp; sai charset có thể gây *mojibake*. Khi cần kiểm tra nghiêm ngặt byte không hợp lệ, thiết kế pipeline giải mã với `CharsetDecoder`.
-- **Ưu tiên `Path` với NIO hiện đại** nếu đã có `Path`; dùng `File` khi API đang dùng `File`; cả hai đều là lựa chọn còn phù hợp.
+- **`Scanner(File, Charset)` and `Scanner(Path, Charset)` were both added in Java 10**, and still apply today.
+- Both read **bytes from a file** and decode using an **explicit Charset**, such as `StandardCharsets.UTF_8`.
+- **`File`/`Path` describe a file location**, not its content; `Scanner(String)` scans the String's contents and **does not open a file**.
+- **Charset does not replace delimiters or locale**. Use `useDelimiter`/`useLocale` when data requires them.
+- **Both Charset overloads declare `throws IOException` on open**; use try-with-resources and, if checking read errors is needed, `ioException()`.
+- UTF-8 data must be read with the matching charset; wrong charset can cause *mojibake*. When strict validation of invalid bytes is needed, build a decoding pipeline with `CharsetDecoder`.
+- **Prefer `Path` with modern NIO** if you already have a `Path`; use `File` when APIs already use `File`; both remain appropriate choices.
 
-### Tài liệu tham khảo chính thức
+### Official Documentation
 
-- [Java SE 26 — `Scanner` constructors và `ioException()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Scanner.html): hai constructor nhận `File/Path, Charset`; `Since: 10`, `IOException` và các phương thức quét.
-- [Java SE 26 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): các đối tượng charset chuẩn.
-- [Java SE 26 — `CharsetDecoder` và `CodingErrorAction`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): chính sách khi giải mã byte sai.
-- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset từ Java 18; lý do vẫn nên ghi rõ charset theo hợp đồng nguồn dữ liệu.
+- [Java SE 26 — `Scanner` constructors and `ioException()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Scanner.html): both `File/Path, Charset` constructors; `Since: 10`, `IOException`, and scanning methods.
+- [Java SE 26 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard encoding constants.
+- [Java SE 26 — `CharsetDecoder` and `CodingErrorAction`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): policies when decoding invalid bytes.
+- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change in Java 18; why charsets should still be specified explicitly per the data source contract.

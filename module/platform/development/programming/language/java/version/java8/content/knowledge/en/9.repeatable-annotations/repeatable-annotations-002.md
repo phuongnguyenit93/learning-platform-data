@@ -1,15 +1,15 @@
-# Annotation chứa và thuộc tính value trong repeatable annotations (Java)
+# Containing Annotations and the value Attribute in Repeatable Annotations (Java)
 
-Trong Java, annotation có thể mô tả một khai báo lớp, phương thức, trường, tham số hoặc những vị trí mà `@Target` cho phép. Thông thường, không thể đặt **nhiều annotation cùng một kiểu** trên cùng một vị trí. Từ **Java 8**, `@Repeatable` cho phép làm điều đó khi kiểu annotation được khai báo đúng và có một **annotation chứa** (*containing annotation type* hay *container annotation*).
+In Java, an annotation can describe a class, method, field, parameter declaration, or other locations permitted by `@Target`. Normally, you cannot place **multiple annotations of the same type** on the same location. Since **Java 8**, `@Repeatable` allows doing so when the annotation type is declared properly and has a **containing annotation type** (*container annotation*).
 
-Bài này tập trung vào hai thành phần không thể thiếu:
+This lesson focuses on two indispensable components:
 
-1. **Annotation chứa** là kiểu annotation dùng để gom các instance của annotation lặp. Ví dụ `@Roles` chứa các annotation `@Role`.
-2. **Thuộc tính `value()` của annotation chứa** phải trả về **mảng đúng kiểu annotation lặp**, ví dụ `Role[] value();`, chứ không phải `String[]`, `Object[]` hoặc một `List<Role>`.
+1. **The containing annotation** is the annotation type used to group instances of the repeatable annotation. For example, `@Roles` contains `@Role` annotations.
+2. **The `value()` attribute of the containing annotation** must return an **array of the exact repeatable annotation type**, e.g., `Role[] value();`, rather than `String[]`, `Object[]`, or a `List<Role>`.
 
-Mối liên hệ này được khai báo bằng `@Repeatable(ContainerType.class)` ngay trên **annotation được lặp**.
+This relationship is declared with `@Repeatable(ContainerType.class)` directly on the **annotation to be repeated**.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 import java.lang.annotation.Repeatable;
@@ -29,32 +29,32 @@ class AccountService {
 }
 ```
 
-Hai dòng `@Role(...)` có thể xuất hiện cùng nhau vì `Role` đã chỉ định `Roles` làm container. Khi cần biểu diễn nhiều `@Role` trên cùng phần tử, compiler dùng dạng tương đương về mặt cấu trúc với một `@Roles` chứa mảng các `@Role` theo thứ tự xuất hiện. Cơ chế này vẫn có trong Java hiện đại; không phải tính năng legacy.
+The two `@Role(...)` lines can appear together because `Role` designates `Roles` as its container. When multiple `@Role` annotations need to be represented on the same element, the compiler uses a structurally equivalent form with one `@Roles` containing an array of `@Role` in order of appearance. This mechanism still exists in modern Java; it is not a legacy feature.
 
-**Nhớ ba câu:**
+**Remember three sentences:**
 
-- `@Repeatable(Roles.class)` nằm trên `Role` — **kiểu được phép lặp**.
-- `Roles.value()` bắt buộc trả `Role[]` — **các annotation con**.
-- Muốn lấy từng `Role` qua reflection, ưu tiên `getAnnotationsByType(Role.class)` hoặc `getDeclaredAnnotationsByType(Role.class)`, không mặc định `getAnnotation(Role.class)` sẽ tự mở container.
+- `@Repeatable(Roles.class)` is placed on `Role` — **the type allowed to repeat**.
+- `Roles.value()` must return `Role[]` — **the child annotations**.
+- To retrieve each `Role` via reflection, prefer `getAnnotationsByType(Role.class)` or `getDeclaredAnnotationsByType(Role.class)`; do not assume `getAnnotation(Role.class)` will unwrap the container automatically.
 
-## 1. Phân biệt annotation lặp, container và một lần sử dụng annotation
+## 1. Distinguishing repeatable annotation, container, and an annotation use
 
-Có ba thực thể dễ nhầm:
+There are three entities that are easy to confuse:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Kiểu annotation lặp (*repeatable annotation type*) | `@interface Role` | Định nghĩa loại metadata có thể xuất hiện nhiều lần |
-| Kiểu annotation chứa (*containing annotation type*) | `@interface Roles` | Định nghĩa nơi chứa các `Role` trong `value()` |
-| Một lần sử dụng annotation (*annotation instance / annotation use*) | `@Role("reader")` | Một giá trị metadata cụ thể gắn ở nơi được phép |
+| Repeatable annotation type | `@interface Role` | Defines the kind of metadata that can appear multiple times |
+| Containing annotation type | `@interface Roles` | Defines where `Role` instances are held in `value()` |
+| Annotation instance / annotation use | `@Role("reader")` | A concrete metadata value attached at a permitted location |
 
-Có thể trực quan hóa:
+This can be visualized as:
 
 ```text
 @Role("reader")
 @Role("writer")
 class AccountService { }
 
-Biểu diễn logic của container khi có nhiều lần lặp:
+Logical representation of the container when repeated multiple times:
 @Roles({
     @Role("reader"),
     @Role("writer")
@@ -62,17 +62,17 @@ Biểu diễn logic của container khi có nhiều lần lặp:
 class AccountService { }
 ```
 
-Đây là hình minh họa cấu trúc, không phải việc một lớp luôn đồng thời giữ hai kiểu khai báo nguồn ở đúng một vị trí. Trong cùng một vị trí, **không viết đồng thời cả các `@Role` lặp lẫn `@Roles` tường minh**, vì JLS giới hạn việc trộn annotation lặp với container trên cùng ngữ cảnh.
+This is a structural illustration, not a claim that a class always holds both source forms at the exact same location simultaneously. In the same location, **do not write both repeated `@Role` annotations and an explicit `@Roles` simultaneously**, because the JLS restricts mixing repeatable annotations with their container in the same context.
 
-### 1.1. `@Repeatable` là annotation chuẩn
+### 1.1. `@Repeatable` is a standard annotation
 
-`@Repeatable` thuộc package:
+`@Repeatable` belongs to the package:
 
 ```java
 java.lang.annotation.Repeatable
 ```
 
-Nó nhận **class token** của kiểu annotation chứa:
+It accepts the **class token** of the containing annotation type:
 
 ```java
 @Repeatable(Roles.class)
@@ -81,17 +81,17 @@ Nó nhận **class token** của kiểu annotation chứa:
 }
 ```
 
-`Roles.class` là tham chiếu kiểu container, **không** phải một instance `@Roles`, và không phải tên chuỗi `"Roles"`. Bạn có thể khai báo `Roles` trước hoặc sau `Role` trong mã nguồn phù hợp; compiler giải quyết tham chiếu theo quy tắc Java.
+`Roles.class` is a type reference to the container, **not** an `@Roles` instance, and not the string name `"Roles"`. You can declare `Roles` before or after `Role` in valid source code; the compiler resolves references according to Java rules.
 
-### 1.2. Mỗi kiểu repeatable chỉ chọn một container trực tiếp
+### 1.2. Each repeatable type selects only one direct container
 
-Một annotation type được khai báo `@Repeatable(Container.class)` chỉ chỉ định **một kiểu container** cho cơ chế lặp của chính nó. Không thể tạo hai lựa chọn thay thế tùy nơi dùng như `@Repeatable(Roles.class)` và `@Repeatable(OtherRoles.class)` trên cùng kiểu `Role`.
+An annotation type declared with `@Repeatable(Container.class)` specifies **only one container type** for its own repetition mechanism. You cannot create two interchangeable alternatives depending on usage site, such as `@Repeatable(Roles.class)` and `@Repeatable(OtherRoles.class)` on the same `Role` type.
 
-Một container có thể có metadata riêng, nhưng **không nên nhầm** việc container có thêm phần tử với việc có hai cách đóng gói lặp mà compiler tự chọn.
+A container may have its own metadata, but **do not confuse** a container having extra elements with having two repetition-wrapping choices for the compiler to choose between.
 
-## 2. `value()` là hợp đồng bắt buộc của annotation chứa
+## 2. `value()` is the mandatory contract of the containing annotation
 
-Xét:
+Consider:
 
 ```java
 @interface Roles {
@@ -99,56 +99,56 @@ Xét:
 }
 ```
 
-Tại đây, `value` là **tên element/method bắt buộc** theo hợp đồng chứa repeatable annotation. Kiểu trả về phải **chính xác là `Role[]`** nếu `Roles` được khai báo làm container cho `Role`.
+Here, `value` is the **mandatory element/method name** required by the repeatable annotation container contract. The return type must be **exactly `Role[]`** if `Roles` is declared as the container for `Role`.
 
-| Khai báo `value()` trong `Roles` | Có được dùng làm container của `Role`? | Vì sao |
+| Declaration of `value()` in `Roles` | Valid as container of `Role`? | Why |
 | --- | --- | --- |
-| `Role[] value();` | Có, nếu các quy tắc khác đều đúng | Đúng mảng annotation lặp |
-| `String[] value();` | Không | Mảng String, không phải `Role[]` |
-| `Object[] value();` | Không | Kiểu phần tử sai, dù mọi annotation đều là object |
-| `Role value();` | Không | Chỉ một `Role`, thiếu mảng |
-| `List<Role> value();` | Không | Annotation element cũng không cho phép kiểu `List` ở đây |
-| `Role[][] value();` | Không | Mảng hai chiều không phải `Role[]` |
-| `Role[] roles();` mà không có `value()` | Không | Thiếu tên element bắt buộc `value` |
+| `Role[] value();` | Yes, if all other rules hold | Exact array of the repeatable annotation |
+| `String[] value();` | No | String array, not `Role[]` |
+| `Object[] value();` | No | Wrong element type, even though every annotation is an object |
+| `Role value();` | No | Single `Role`, missing array |
+| `List<Role> value();` | No | Annotation elements do not allow `List` types here either |
+| `Role[][] value();` | No | Two-dimensional array is not `Role[]` |
+| `Role[] roles();` without `value()` | No | Missing mandatory element name `value` |
 
-Những dòng trong bảng là **mẫu chữ ký**, không phải các định nghĩa có thể chép tất cả vào cùng một interface. Hãy kiểm tra cả **tên** và **kiểu trả về**.
+The rows in the table are **signature patterns**, not definitions you can copy together into the same interface. Check both the **name** and the **return type**.
 
-### 2.1. Vì sao thuộc tính tên `value` quan trọng?
+### 2.1. Why does the attribute name `value` matter?
 
-Trong Java annotation, element có tên `value` cho phép **cú pháp ngắn** khi đó là element duy nhất cần điền:
+In Java annotations, an element named `value` enables **shorthand syntax** when it is the only element to supply:
 
 ```java
 @Role("reader")
 ```
 
-tương đương với:
+which is equivalent to:
 
 ```java
 @Role(value = "reader")
 ```
 
-Tương tự, khi khai báo container một cách tường minh:
+Similarly, when declaring the container explicitly:
 
 ```java
 @Roles({@Role("reader"), @Role("writer")})
 ```
 
-tương đương:
+which is equivalent to:
 
 ```java
 @Roles(value = {@Role("reader"), @Role("writer")})
 ```
 
-**Nhưng cần phân biệt hai `value()`:**
+**However, distinguish the two `value()` methods:**
 
-- `Role.value()` là dữ liệu của **mỗi Role**, ở ví dụ này trả `String`.
-- `Roles.value()` là **mảng `Role[]`**, bắt buộc để `Roles` là container.
+- `Role.value()` is the data of **each Role**, returning `String` in this example.
+- `Roles.value()` is the **`Role[]` array**, mandatory for `Roles` to serve as a container.
 
-Không có yêu cầu `Role` cũng phải có element `value()`; annotation lặp hoàn toàn có thể dùng `String name()`, `int priority()`, v.v. Yêu cầu cố định về mảng `value()` thuộc **kiểu container**.
+There is no requirement that `Role` also has a `value()` element; a repeatable annotation can perfectly well use `String name()`, `int priority()`, etc. The fixed requirement for an array `value()` belongs to the **container type**.
 
-### 2.2. Khai báo container có các element bổ sung
+### 2.2. Declaring a container with additional elements
 
-Container **được phép có các element ngoài `value()`**, nhưng **mọi element bổ sung phải có default value** nếu container được dùng cho `@Repeatable`:
+A container **is allowed to have elements besides `value()`**, but **every additional element must have a default value** if the container is used for `@Repeatable`:
 
 ```java
 @interface Roles {
@@ -158,9 +158,9 @@ Container **được phép có các element ngoài `value()`**, nhưng **mọi e
 }
 ```
 
-Đây là container hợp lệ nếu các điều kiện khác cũng đúng. Vì compiler phải có khả năng tạo container ngầm từ nhiều `@Role`, các element bổ sung phải có giá trị mặc định; nếu không, container ngầm sẽ không thể điền đủ các giá trị yêu cầu.
+This is a valid container if the remaining conditions also hold. Because the compiler must be able to synthesize an implicit container from multiple `@Role` annotations, extra elements must have default values; otherwise, the implicit container could not populate all required values.
 
-Khi bạn muốn cấu hình thêm metadata của container một cách tường minh:
+When you want to configure additional container metadata explicitly:
 
 ```java
 @Roles(
@@ -172,11 +172,11 @@ class ExplicitService {
 }
 ```
 
-Các giá trị `origin` và `audited` áp dụng cho **container**, không tự được sao chép thành element trên từng `Role`. Khi dùng lặp `@Role` ngắn gọn, container ngầm lấy giá trị mặc định của những element phụ này.
+The `origin` and `audited` values apply to the **container**, and are not automatically copied as elements onto each `Role`. When using the concise repeated `@Role` syntax, the implicit container takes the default values of those extra elements.
 
-## 3. Tại sao container phải được định nghĩa đúng?
+## 3. Why must the container be defined properly?
 
-Khi compiler gặp:
+When the compiler encounters:
 
 ```java
 @Role("reader")
@@ -184,19 +184,19 @@ Khi compiler gặp:
 class AccountService {}
 ```
 
-nó cần có cách chuẩn hóa biểu diễn các annotation cùng kiểu. Theo JLS về multiple annotations, nhiều `@Role` cùng một ngữ cảnh có thể được xem như một annotation chứa ngầm, với `value` bao gồm các annotation lặp **theo thứ tự từ trái sang phải** như đã xuất hiện trong source.
+it needs a standardized way to represent annotations of the same type. According to the JLS on multiple annotations, multiple `@Role` annotations in the same context can be treated as an implicit containing annotation, with `value` comprising the repeated annotations **in left-to-right order** as they appeared in source.
 
-Điều này mang lại ba lợi ích:
+This provides three benefits:
 
-1. **Tính tương thích cấu trúc metadata:** nhiều repeatable annotations được đóng gói trong container rõ kiểu.
-2. **Suy luận nhất quán:** compiler biết chính xác annotation type nào tạo thành array.
-3. **Reflection thuận tiện:** Java 8 cung cấp API để đọc các annotations lặp trực tiếp/gián tiếp mà không cần người dùng tự mở container trong trường hợp thường gặp.
+1. **Metadata structural compatibility:** multiple repeatable annotations are packaged in a strongly typed container.
+2. **Consistent inference:** the compiler knows the exact annotation type forming the array.
+3. **Convenient reflection:** Java 8 provides APIs to read directly/indirectly present repeatable annotations without requiring users to unwrap containers manually in common cases.
 
-Hệ thống annotation từ trước Java 8 đã có những dự án dùng mô hình “container thủ công” theo dạng `@Roles({@Role(...), ...})`. Java 8 bổ sung `@Repeatable` để người dùng có thể viết `@Role` nhiều lần một cách tự nhiên, trong khi vẫn duy trì kiểu container làm một phần hợp đồng. Khi viết mã hiện đại, **không bắt buộc ép người dùng luôn ghi container tường minh**.
+Annotation systems prior to Java 8 had projects using a "manual container" pattern such as `@Roles({@Role(...), ...})`. Java 8 added `@Repeatable` so users can write `@Role` multiple times naturally while keeping the container type as part of the contract. In modern code, **it is not necessary to force users to always write the container explicitly**.
 
-## 4. Ví dụ đầy đủ: khai báo `@Repeatable` và container nhất quán
+## 4. Complete example: declaring `@Repeatable` and container consistently
 
-Đây là bộ khai báo điển hình khi ứng dụng cần đọc metadata lúc chạy:
+Here is a typical set of declarations when an application needs to read metadata at runtime:
 
 ```java
 import java.lang.annotation.Documented;
@@ -227,7 +227,7 @@ import java.lang.annotation.Target;
 }
 ```
 
-Hai kiểu `Tag` và `Tags` có mối quan hệ:
+The two types `Tag` and `Tags` relate as follows:
 
 ```text
 Tag:
@@ -236,13 +236,13 @@ Tag:
   level(): int = 1
 
 Tags:
-  value(): Tag[]             [bắt buộc]
-  source(): String = implicit [element phụ có default]
+  value(): Tag[]              [mandatory]
+  source(): String = implicit [extra element with default]
 ```
 
-`@Retention(RUNTIME)`, `@Target`, `@Documented` và `@Inherited` được viết đồng bộ trên cả hai kiểu để đáp ứng quy tắc của JLS và mục tiêu đọc runtime. Không phải mọi bài toán đều cần `@Inherited` hoặc `@Documented`; ở đây chúng được dùng để minh họa các ràng buộc và ý nghĩa cụ thể.
+`@Retention(RUNTIME)`, `@Target`, `@Documented`, and `@Inherited` are written consistently on both types to satisfy JLS rules and runtime-reading goals. Not every problem needs `@Inherited` or `@Documented`; here they are used to illustrate specific constraints and meanings.
 
-### 4.1. Chỉ dùng hai annotation lặp, không phải `@Tags` tường minh
+### 4.1. Using only two repeated annotations, without explicit `@Tags`
 
 ```java
 @Tag("stable")
@@ -251,9 +251,9 @@ class OrderHandler {
 }
 ```
 
-Đây là cú pháp được `@Repeatable` mở khóa. Compiler có thể biểu diễn cùng hai tag dưới container với `value` là hai `Tag` theo thứ tự trên.
+This is the syntax unlocked by `@Repeatable`. The compiler can represent the same two tags under a container whose `value` holds the two `Tag` instances in the order above.
 
-### 4.2. Dùng container tường minh khi có lý do
+### 4.2. Using an explicit container when there is a reason
 
 ```java
 @Tags(
@@ -267,11 +267,11 @@ class ConfiguredHandler {
 }
 ```
 
-Cú pháp trên có lý khi bạn thật sự cần set thêm element cấp container `source`. Nếu chỉ muốn hai `Tag` và không cần thuộc tính phụ, cách viết lặp ngắn gọn thường dễ đọc hơn.
+This syntax makes sense when you genuinely need to set the container-level `source` element. If you only want two `Tag` annotations and do not need extra attributes, the concise repeated syntax is usually easier to read.
 
-### 4.3. Một annotation đơn lẻ không bắt buộc tạo container ngầm
+### 4.3. A single annotation does not require synthesizing an implicit container
 
-Khi có một `@Tag`:
+When there is one `@Tag`:
 
 ```java
 @Tag("single")
@@ -279,19 +279,19 @@ class SingleTag {
 }
 ```
 
-Trong trường hợp này, annotation `Tag` có thể **directly present** trên khai báo; không nhất thiết có `@Tags` bao quanh. Điều đó ảnh hưởng đến cách bạn truy vấn bằng reflection:
+In this case, the `Tag` annotation can be **directly present** on the declaration; there is not necessarily a wrapping `@Tags`. That affects how you query via reflection:
 
-- `SingleTag.class.getAnnotation(Tag.class)` có thể trả về `Tag` trực tiếp.
-- `SingleTag.class.getAnnotation(Tags.class)` thường trả về `null` nếu không có container được khai báo.
-- `SingleTag.class.getAnnotationsByType(Tag.class)` trả một phần tử.
+- `SingleTag.class.getAnnotation(Tag.class)` can return `Tag` directly.
+- `SingleTag.class.getAnnotation(Tags.class)` typically returns `null` if no container is declared.
+- `SingleTag.class.getAnnotationsByType(Tag.class)` returns one element.
 
-Với nhiều `@Tag` ở cùng vị trí, container ngầm thường xuất hiện; khi đó `getAnnotation(Tag.class)` không phải API đáng tin để lấy đủ danh sách.
+With multiple `@Tag` annotations at the same location, an implicit container normally appears; in that case, `getAnnotation(Tag.class)` is not a reliable API for getting the full list.
 
-## 5. Các ràng buộc bắt buộc của annotation chứa theo JLS
+## 5. Mandatory constraints of a containing annotation under the JLS
 
-Để `@Repeatable(Tags.class)` hợp lệ, kiểu `Tags` phải là một *containing annotation type* thực sự của `Tag`. JLS đặt ra các điều kiện rõ ràng, không chỉ kiểm tra `value()`.
+For `@Repeatable(Tags.class)` to be valid, `Tags` must be a genuine *containing annotation type* of `Tag`. The JLS sets clear conditions, not merely checking `value()`.
 
-### 5.1. Quy tắc 1 — `value()` phải trả mảng đúng kiểu
+### 5.1. Rule 1 — `value()` must return an array of the exact type
 
 ```java
 @interface Tags {
@@ -299,11 +299,11 @@ Với nhiều `@Tag` ở cùng vị trí, container ngầm thường xuất hi�
 }
 ```
 
-Nếu viết `String[] value()`, `Object[] value()` hay `Tag value()`, compiler từ chối khai báo `@Repeatable(Tags.class)`. Không thể bỏ qua kiểm tra này bằng cách cast.
+If you write `String[] value()`, `Object[] value()`, or `Tag value()`, the compiler rejects the `@Repeatable(Tags.class)` declaration. You cannot bypass this check with a cast.
 
-### 5.2. Quy tắc 2 — Các element khác phải có giá trị mặc định
+### 5.2. Rule 2 — Other elements must have default values
 
-Hợp lệ:
+Valid:
 
 ```java
 @interface Tags {
@@ -312,43 +312,43 @@ Hợp lệ:
 }
 ```
 
-Không hợp lệ để làm container cho `Tag`:
+Invalid as a container for `Tag`:
 
 ```java
 @interface Tags {
     Tag[] value();
-    String note(); // KHÔNG có default.
+    String note(); // NO default.
 }
 ```
 
-Ở ví dụ lỗi, việc tạo container ngầm từ nhiều `@Tag` không có giá trị bắt buộc cho `note`, nên compiler không thể đáp ứng hợp đồng. Các đoạn trong mục 5 là **các biến thể độc lập để phân tích**, không khai báo lặp tên `Tags` cùng một file.
+In the erroneous example, synthesizing an implicit container from multiple `@Tag` annotations has no required value for `note`, so the compiler cannot satisfy the contract. The snippets in Section 5 are **independent variants for analysis**, not repeated declarations of `Tags` in the same file.
 
-### 5.3. Quy tắc 3 — Retention của container không được ngắn hơn annotation lặp
+### 5.3. Rule 3 — Container retention must not be shorter than the repeatable annotation
 
-`@Retention` chọn annotation tồn tại đến giai đoạn nào:
+`@Retention` selects how long an annotation persists:
 
-| Policy | Ý nghĩa |
+| Policy | Meaning |
 | --- | --- |
-| `SOURCE` | Chỉ tồn tại ở mức nguồn |
-| `CLASS` | Lưu trong class file, không yêu cầu phản chiếu runtime thông thường |
-| `RUNTIME` | Có thể đọc bằng reflection khi được ghi ở vị trí được hỗ trợ |
+| `SOURCE` | Exists only at the source level |
+| `CLASS` | Stored in the class file, not required to be reflected via standard runtime reflection |
+| `RUNTIME` | Readable via reflection when written at a supported location |
 
-Theo JLS, **container phải được giữ ít nhất lâu bằng annotation lặp**:
+According to the JLS, **the container must be retained at least as long as the repeatable annotation**:
 
-- Nếu `Tag` có `RUNTIME`, `Tags` cũng phải có `RUNTIME`.
-- Nếu `Tag` có `CLASS`, `Tags` có thể là `CLASS` hoặc `RUNTIME`.
-- Nếu `Tag` có `SOURCE`, container có thể có retention không ngắn hơn `SOURCE`.
-- Nếu không có `@Retention`, mặc định là `CLASS`; đừng giả định đang ở `RUNTIME`.
+- If `Tag` has `RUNTIME`, `Tags` must also have `RUNTIME`.
+- If `Tag` has `CLASS`, `Tags` can be `CLASS` or `RUNTIME`.
+- If `Tag` has `SOURCE`, the container can have a retention policy no shorter than `SOURCE`.
+- Without `@Retention`, the default is `CLASS`; do not assume it is `RUNTIME`.
 
-Một kiểu annotation `RUNTIME` nhưng container chỉ `CLASS` sẽ bị compiler từ chối như một cặp `@Repeatable` không hợp lệ.
+A `RUNTIME` annotation type whose container is only `CLASS` is rejected by the compiler as an invalid `@Repeatable` pair.
 
-**Thiết kế đơn giản nhất:** khi cần reflection runtime, đặt cùng `@Retention(RUNTIME)` trên cả annotation lặp và container.
+**Simplest design:** when runtime reflection is needed, put the same `@Retention(RUNTIME)` on both the repeatable annotation and the container.
 
-### 5.4. Quy tắc 4 — `@Target` phải tương thích
+### 5.4. Rule 4 — `@Target` must be compatible
 
-`@Target` giới hạn annotation có thể áp dụng lên loại chương trình nào.
+`@Target` restricts which program element kinds an annotation can be applied to.
 
-Ví dụ minh bạch, dễ bảo trì:
+Transparent, maintainable example:
 
 ```java
 @Target({ElementType.TYPE, ElementType.METHOD})
@@ -363,38 +363,38 @@ Ví dụ minh bạch, dễ bảo trì:
 }
 ```
 
-Với các annotation cho lớp/phương thức, giữ `@Target` nhất quán như ví dụ trên sẽ giúp tránh nhiều lỗi và khó hiểu. Quy tắc chính xác của JLS cho container có những trường hợp đặc biệt liên quan `TYPE`/`TYPE_USE`, `TYPE_PARAMETER`/`TYPE_USE`, cũng như `ANNOTATION_TYPE` và một số ngữ cảnh declaration khác. Vì vậy **không diễn đạt cứng** rằng hai tập `@Target` luôn phải giống hệt nhau; yêu cầu là chúng **tương thích theo JLS**, và những vị trí lặp thực tế phải hợp lệ cho cả base annotation và container ngầm.
+For class/method annotations, keeping `@Target` consistent like the example above avoids many errors and misunderstandings. The exact JLS rules for containers have special cases involving `TYPE`/`TYPE_USE`, `TYPE_PARAMETER`/`TYPE_USE`, as well as `ANNOTATION_TYPE` and certain other declaration contexts. Therefore, **do not state rigidly** that the two `@Target` sets must always be identical; the requirement is that they are **compatible per the JLS**, and actual repetition sites must be valid for both the base annotation and the implicit container.
 
-Nếu bạn muốn lặp trên field, thêm `ElementType.FIELD` một cách hợp lệ ở cả hai. Nếu muốn lặp trên type-use, xem `TYPE_USE` và các quy tắc type annotations; không tự suy luận một annotation dành riêng cho method sẽ lặp được trên mọi type-use.
+If you want to repeat on fields, add `ElementType.FIELD` validly to both. If you want to repeat on type-use, check `TYPE_USE` and type annotation rules; do not assume a method-only annotation can be repeated on every type-use.
 
-### 5.5. Quy tắc 5 — `@Documented` cần được truyền sang container
+### 5.5. Rule 5 — `@Documented` must carry over to the container
 
-Nếu annotation lặp `Tag` được khai báo `@Documented`, container `Tags` **cũng phải** được khai báo `@Documented`.
+If the repeatable annotation `Tag` is declared `@Documented`, the container `Tags` **must also** be declared `@Documented`.
 
-`@Documented` có vai trò hỗ trợ công cụ tạo tài liệu như Javadoc. Nó không khiến annotation tự được phản chiếu khi chạy. Chiều ngược lại được cho phép: một container có thể `@Documented` ngay cả khi base annotation không có annotation đó.
+`@Documented` assists documentation tools such as Javadoc. It does not make an annotation automatically reflected at runtime. The reverse direction is permitted: a container can be `@Documented` even if the base annotation is not.
 
-### 5.6. Quy tắc 6 — `@Inherited` cần được truyền sang container
+### 5.6. Rule 6 — `@Inherited` must carry over to the container
 
-Nếu annotation lặp `Tag` được khai báo `@Inherited`, container `Tags` **cũng phải** có `@Inherited`.
+If the repeatable annotation `Tag` is declared `@Inherited`, the container `Tags` **must also** have `@Inherited`.
 
-`@Inherited` có tác dụng trong phạm vi kế thừa annotation **trên lớp**, không phải cơ chế tổng quát cho method, field, interface hoặc type-use annotation. Một container có thể `@Inherited` ngay cả khi base annotation không có, nhưng đó thường là cấu hình khó hiểu khi sử dụng reflection; với nhu cầu kế thừa tag rõ ràng, chọn metadata nhất quán.
+`@Inherited` operates within **class-level** annotation inheritance, not as a general mechanism for method, field, interface, or type-use annotations. A container can be `@Inherited` even when the base annotation is not, though that is usually a confusing configuration when using reflection; for clear tag inheritance needs, choose consistent metadata.
 
-### 5.7. Ghi nhớ các điều kiện
+### 5.7. Summary of conditions
 
-| Điều kiện trên container | Yêu cầu |
+| Condition on container | Requirement |
 | --- | --- |
-| `value()` | Đúng mảng `Tag[]` |
-| Các element khác | Bắt buộc có default |
-| Retention | Không ngắn hơn `Tag` |
-| Target | Tương thích theo luật `@Target` |
-| `@Documented` | Bắt buộc có nếu `Tag` có |
-| `@Inherited` | Bắt buộc có nếu `Tag` có |
+| `value()` | Exact array `Tag[]` |
+| Other elements | Must have defaults |
+| Retention | No shorter than `Tag` |
+| Target | Compatible per `@Target` rules |
+| `@Documented` | Required if `Tag` has it |
+| `@Inherited` | Required if `Tag` has it |
 
-Một container chỉ có `value()` đúng kiểu **chưa bảo đảm** bộ khai báo `@Repeatable` hợp lệ nếu vi phạm các điều kiện còn lại.
+A container that merely has the right `value()` type **does not guarantee** a valid `@Repeatable` declaration pair if it violates the remaining conditions.
 
-## 6. Compiler xử lý nhiều annotation cùng kiểu thế nào?
+## 6. How does the compiler handle multiple annotations of the same type?
 
-Với annotation lặp:
+Given repeated annotations:
 
 ```java
 @Tag("first")
@@ -403,7 +403,7 @@ Với annotation lặp:
 class MultiTagged {}
 ```
 
-Khi các quy tắc về repeatable và vị trí áp dụng được thỏa mãn, compiler tạo một annotation container ngầm về mặt biểu diễn metadata, có nội dung tương ứng:
+When repeatable and applicability rules are satisfied, the compiler creates an implicit container annotation in metadata representation with content corresponding to:
 
 ```java
 @Tags({
@@ -414,40 +414,40 @@ Khi các quy tắc về repeatable và vị trí áp dụng được thỏa mãn
 class MultiTagged {}
 ```
 
-**Thứ tự mảng** `value()` là thứ tự các lần lặp ở nguồn, từ trái sang phải. Đây là chi tiết hữu ích khi ứng dụng xem các tag như metadata có trình tự. Tuy vậy, với ý nghĩa như permission hoặc feature flag, bạn nên xác định trong hợp đồng liệu thứ tự có quan trọng hay không, không vô tình dựa vào thứ tự để tạo chính sách không rõ ràng.
+The **array order** of `value()` is the order of repetitions in source, from left to right. This is a useful detail when an application treats tags as ordered metadata. Still, for semantics like permissions or feature flags, you should specify in the contract whether order matters, rather than accidentally relying on order to create an unclear policy.
 
-### 6.1. Container được sinh khi lặp từ hai lần trở lên
+### 6.1. Container is synthesized when repeated two or more times
 
-Đối với một lần `@Tag`, thường có annotation trực tiếp `Tag` thay vì một container ngầm `Tags`. Đối với nhiều `@Tag` cùng một vị trí, annotation được biểu diễn **gián tiếp thông qua container** cho các API không tự mở container.
+For a single `@Tag`, there is typically a direct `Tag` annotation rather than an implicit `Tags` container. For multiple `@Tag` annotations at the same location, the annotations are represented **indirectly through the container** for APIs that do not unwrap containers automatically.
 
-Điều này lý giải vì sao hai kiểu truy vấn có thể cho kết quả khác nhau:
+This explains why two query styles can return different results:
 
 ```java
-// Với class có hai @Tag trên cùng vị trí:
+// For a class with two @Tag annotations at the same location:
 Tag direct = MultiTagged.class.getAnnotation(Tag.class);
 Tag[] all = MultiTagged.class.getAnnotationsByType(Tag.class);
 ```
 
-`direct` có thể là `null` vì không có `Tag` directly present; `all` có ba phần tử trong ví dụ có ba tag.
+`direct` may be `null` because no `Tag` is directly present; `all` has three elements in the three-tag example.
 
-### 6.2. Không trộn `@Tag` lặp với `@Tags` trên cùng phần tử
+### 6.2. Do not mix repeated `@Tag` with `@Tags` on the same element
 
-Mã sau cố ý sai khi ở cùng một declaration context:
+The following code is intentionally invalid in the same declaration context:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // @Tag("one")
 // @Tags({@Tag("two"), @Tag("three")})
 // class InvalidCombination {}
 ```
 
-Đây là xung đột giữa một lần dùng annotation lặp và container tường minh trên cùng ngữ cảnh. Hãy chọn một cách: **lặp các `@Tag`** hoặc **dùng một `@Tags` chứa mảng**.
+This is a conflict between a repeatable annotation use and an explicit container in the same context. Choose one approach: **repeat `@Tag`** or **use a single `@Tags` holding an array**.
 
-Việc có một annotation lặp duy nhất trong chương trình không bắt buộc viết container bằng tay. Chỉ dùng container tường minh khi bạn cần biểu đạt metadata bổ sung của nó hoặc tương thích với một API cụ thể.
+Having only a single repeatable annotation in a program does not force you to write the container manually. Use an explicit container only when you need to express its extra metadata or interoperate with a specific API.
 
-## 7. Reflection: cách đọc `value()` của container
+## 7. Reflection: how to read the container's `value()`
 
-Khi `@Retention(RUNTIME)` được áp dụng đúng, có thể lấy container để đọc mảng:
+When `@Retention(RUNTIME)` is applied properly, you can obtain the container to read the array:
 
 ```java
 Tags container =
@@ -460,57 +460,57 @@ if (container != null) {
 }
 ```
 
-Ở ví dụ `MultiTagged` có nhiều `@Tag`, compiler có thể đưa container ngầm vào metadata. `container.value()` trả về mảng `Tag[]`; `tag.value()` bên trong lại trả `String`. Hai lời gọi có cùng tên `value()` nhưng là **hai tầng dữ liệu** khác nhau.
+In the `MultiTagged` example with multiple `@Tag` annotations, the compiler can place an implicit container in metadata. `container.value()` returns a `Tag[]` array; `tag.value()` inside returns a `String`. The two calls share the name `value()`, but operate at **two different data layers**.
 
-### 7.1. Cần đọc một hay nhiều annotation?
+### 7.1. Need to read one or multiple annotations?
 
-`getAnnotation(Tag.class)` và `getDeclaredAnnotation(Tag.class)` tìm **một annotation trực tiếp/hiện diện theo các quy tắc tương ứng**. Với annotation lặp được đóng trong container, chúng **không phải lựa chọn mặc định để lấy toàn bộ danh sách**.
+`getAnnotation(Tag.class)` and `getDeclaredAnnotation(Tag.class)` search for **one direct/present annotation under their respective rules**. For repeatable annotations wrapped in a container, they are **not the default choice for retrieving the entire list**.
 
-API Java 8 nên dùng là:
+The Java 8 API to use is:
 
 ```java
 Tag[] tags = MultiTagged.class.getAnnotationsByType(Tag.class);
 ```
 
-Khi muốn **chỉ annotation được khai báo tại chính phần tử** và không xét inheritance của lớp:
+When you want **only annotations declared on the element itself** without considering class inheritance:
 
 ```java
 Tag[] tags =
         MultiTagged.class.getDeclaredAnnotationsByType(Tag.class);
 ```
 
-Hai phương thức có hậu tố `ByType` hiểu kiểu annotation lặp và có thể **nhìn xuyên qua container** để trả các instance bên trong mà bạn không cần gọi `container.value()` thủ công.
+The two methods suffixed with `ByType` understand repeatable annotation types and can **look through the container** to return the inner instances without requiring you to call `container.value()` manually.
 
-### 7.2. Phân biệt các API reflection
+### 7.2. Distinguishing reflection APIs
 
-| API | Có tự mở container của `@Repeatable`? | Có thể liên quan inheritance của class? |
+| API | Automatically unwraps `@Repeatable` container? | Can involve class inheritance? |
 | --- | --- | --- |
-| `getAnnotation(Tag.class)` | Không; tìm một `Tag` theo nghĩa trực tiếp/hiện diện | Có, theo `@Inherited` khi áp dụng |
-| `getDeclaredAnnotation(Tag.class)` | Không | Không |
-| `getAnnotationsByType(Tag.class)` | **Có** | Có, khi `@Inherited` và các quy tắc associated annotations cho phép |
-| `getDeclaredAnnotationsByType(Tag.class)` | **Có** | Không |
-| `getAnnotation(Tags.class)` | Trả chính container nếu present, không tự chuyển thành `Tag[]` | Có, tùy `@Inherited` của container |
-| `getDeclaredAnnotation(Tags.class)` | Trả trực tiếp container nếu có | Không |
+| `getAnnotation(Tag.class)` | No; finds a single `Tag` in the direct/present sense | Yes, per `@Inherited` when applicable |
+| `getDeclaredAnnotation(Tag.class)` | No | No |
+| `getAnnotationsByType(Tag.class)` | **Yes** | Yes, when `@Inherited` and associated-annotation rules allow |
+| `getDeclaredAnnotationsByType(Tag.class)` | **Yes** | No |
+| `getAnnotation(Tags.class)` | Returns the container itself if present; does not convert to `Tag[]` | Yes, depending on container's `@Inherited` |
+| `getDeclaredAnnotation(Tags.class)` | Returns the container directly if present | No |
 
-**Gợi ý:** code xử lý các annotation lặp nên thường bắt đầu bằng `getAnnotationsByType(Tag.class)` hoặc `getDeclaredAnnotationsByType(Tag.class)`. Code cần metadata riêng của container, chẳng hạn `source()`, mới truy vấn `Tags.class` và gọi `value()`/`source()`.
+**Tip:** code processing repeatable annotations should normally start with `getAnnotationsByType(Tag.class)` or `getDeclaredAnnotationsByType(Tag.class)`. Only code needing container-specific metadata, such as `source()`, should query `Tags.class` and call `value()`/`source()`.
 
-### 7.3. `getAnnotations()` có thể khiến bạn bất ngờ
+### 7.3. `getAnnotations()` may surprise you
 
-`Class.getDeclaredAnnotations()` hoặc `getAnnotations()` trả các annotation ở mức khai báo theo mô hình “directly present / present”. Với nhiều `@Tag` được đóng gói, bạn có thể gặp **một annotation `Tags`** thay vì nhiều đối tượng `Tag` riêng biệt.
+`Class.getDeclaredAnnotations()` or `getAnnotations()` returns declaration-level annotations under the "directly present / present" model. With multiple wrapped `@Tag` annotations, you may encounter **one `Tags` annotation** instead of multiple individual `Tag` objects.
 
-Vì vậy, không nên lặp qua `getDeclaredAnnotations()` rồi lọc `instanceof Tag` để thu thập đầy đủ repeatable annotations. API `ByType` được thiết kế chính cho tình huống đó.
+Therefore, do not iterate over `getDeclaredAnnotations()` and filter with `instanceof Tag` to collect all repeatable annotations. The `ByType` APIs are designed specifically for that scenario.
 
-### 7.4. Không lẫn declaration annotation với type-use annotation
+### 7.4. Do not confuse declaration annotations with type-use annotations
 
-Nếu một annotation lặp có `@Target(TYPE_USE)` và được gắn lên **kiểu sử dụng**, vị trí reflection thích hợp có thể là `AnnotatedType`, ví dụ `Field.getAnnotatedType()` hoặc `Method.getAnnotatedReturnType()`, thay vì chỉ tìm declaration annotations trên `Field`/`Method`.
+If a repeatable annotation has `@Target(TYPE_USE)` and is placed on a **type use**, the appropriate reflection site may be `AnnotatedType`, such as `Field.getAnnotatedType()` or `Method.getAnnotatedReturnType()`, instead of only checking declaration annotations on `Field`/`Method`.
 
-Cách truy vấn phải phản ánh **vị trí thực sự được annotation**. Chữ ký `getAnnotationsByType` có thể có trên các đối tượng hỗ trợ `AnnotatedElement`, nhưng không vì thế mà mọi type-use annotation tự nằm ở lớp/field declaration. Không coi annotation lặp và vị trí gắn annotation là cùng một khái niệm.
+The query method must reflect the **actual annotated location**. Having `getAnnotationsByType` on `AnnotatedElement`-implementing objects does not mean every type-use annotation automatically resides on the class/field declaration. Do not treat repeatable annotations and annotation placement locations as the same concept.
 
-## 8. `@Inherited` và repeatable annotations: inherited và local có khác nhau
+## 8. `@Inherited` and repeatable annotations: inherited vs. local differ
 
-`@Inherited` chỉ có ý nghĩa cho annotation gắn trên **class declaration** theo cách Java định nghĩa; nó không tự thừa kế annotation trên các method override.
+`@Inherited` only has meaning for annotations attached to a **class declaration** as Java defines it; it does not automatically inherit annotations onto overriding methods.
 
-Ví dụ:
+For example:
 
 ```java
 @Tag("base-a")
@@ -520,43 +520,43 @@ class BaseHandler {}
 class SubHandler extends BaseHandler {}
 ```
 
-Nếu cả `Tag` và `Tags` được khai báo `@Inherited`, thì:
+If both `Tag` and `Tags` are declared `@Inherited`, then:
 
 ```java
 Tag[] inherited =
         SubHandler.class.getAnnotationsByType(Tag.class);
-// Hai phần tử được associated từ BaseHandler theo quy tắc @Inherited.
+// Two elements associated from BaseHandler per @Inherited rules.
 ```
 
-Nhưng:
+However:
 
 ```java
 @Tag("local")
 class CustomHandler extends BaseHandler {}
 ```
 
-thì `CustomHandler.class.getAnnotationsByType(Tag.class)` trả annotation **local**. Nó không tự nối hai tag của superclass vào cuối danh sách. Đây là quy tắc quan trọng: **annotation có mặt ở lớp con không đồng nghĩa danh sách được cộng dồn theo class hierarchy**.
+then `CustomHandler.class.getAnnotationsByType(Tag.class)` returns the **local** annotation. It does not automatically append the superclass's two tags to the end of the list. This is an important rule: **an annotation present on a subclass does not mean lists are accumulated across the class hierarchy**.
 
-Nếu nghiệp vụ thật sự cần hợp nhất tag từ nhiều mức kế thừa, phải viết rõ chính sách traversal và merge trong code, thay vì tin rằng `getAnnotationsByType` tự gom mọi lớp cha.
+If business logic truly needs to merge tags from multiple inheritance levels, you must explicitly write traversal and merge policies in code, rather than expecting `getAnnotationsByType` to collect from every superclass automatically.
 
-### 8.1. `@Inherited` không hoạt động như override method
+### 8.1. `@Inherited` does not behave like method overriding
 
-Lớp con có thể kế thừa metadata class theo chính sách `@Inherited`. Điều này **không có nghĩa** annotation ở method trong superclass sẽ tự xuất hiện trên method override của subclass. Reflection trên method cụ thể xem metadata theo declaration mà bạn truy vấn.
+A subclass can inherit class metadata according to the `@Inherited` policy. This **does not mean** annotations on a superclass method will automatically appear on an overriding method in a subclass. Reflection on a specific method examines metadata according to the declaration you query.
 
-### 8.2. Container và inherited metadata cần khai báo nhất quán
+### 8.2. Container and inherited metadata must be declared consistently
 
-Nếu muốn repeatable annotation `Tag` có hành vi kế thừa, JLS yêu cầu container `Tags` cũng có `@Inherited`. Hai metadata phải phù hợp ngay **khi khai báo annotation type**; không thể “bật” kế thừa ở caller bằng cách cast hoặc sửa truy vấn reflection.
+If you want the repeatable annotation `Tag` to exhibit inheritance behavior, the JLS requires the `Tags` container to also have `@Inherited`. Both pieces of metadata must match **when declaring the annotation types**; you cannot "enable" inheritance at the call site by casting or modifying the reflection query.
 
-## 9. Chương trình Java hoàn chỉnh: lặp, container và `value()`
+## 9. Complete Java program: repetition, container, and `value()`
 
-Tạo tệp **`RepeatableContainerDemo.java`**. Chương trình biên dịch được trên JDK 17+ và chỉ dùng cú pháp/API hỗ trợ từ Java 8. Nó kiểm tra:
+Create the file **`RepeatableContainerDemo.java`**. The program compiles on JDK 17+ and uses only syntax/APIs supported since Java 8. It tests:
 
-1. Hai annotation `@Tag` lặp trên một class.
-2. Container ngầm và mảng `Tag[] value()`.
-3. Một `@Tag` duy nhất, không có container ngầm.
-4. Container được khai báo tường minh với element bổ sung `source`.
-5. `@Inherited` ở class, khác với khai báo tag local trên subclass.
-6. Nhiều annotation trên method được đọc bằng `getDeclaredAnnotationsByType`.
+1. Two repeated `@Tag` annotations on a class.
+2. Implicit container and `Tag[] value()` array.
+3. A single `@Tag` without an implicit container.
+4. An explicitly declared container with extra element `source`.
+5. `@Inherited` on a class, contrasted with declaring a local tag on a subclass.
+6. Multiple annotations on a method read via `getDeclaredAnnotationsByType`.
 
 ```java
 import java.lang.annotation.Documented;
@@ -672,14 +672,14 @@ public class RepeatableContainerDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac RepeatableContainerDemo.java
 java RepeatableContainerDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 Service count: 2
@@ -698,22 +698,22 @@ Method count: 2
 Method direct Tag: false
 ```
 
-Giải thích stdout:
+Stdout explanation:
 
-- `Service` có hai `@Tag`, nên `getAnnotationsByType` trả 2 và giữ thứ tự nguồn `api` trước `stable`. `level` mặc định là 1 ở tag thứ nhất, được ghi tường minh là 2 ở tag thứ hai.
-- `getDeclaredAnnotation(Tags.class)` trên `Service` nhận được container ngầm; `value().length` bằng 2, còn `source()` lấy default `"implicit"` do không có cấu hình khác.
-- `Service.class.getDeclaredAnnotation(Tag.class)` không tìm ra một `Tag` trực tiếp vì hai `Tag` được biểu diễn gián tiếp qua container. Trái lại, `Single` chỉ có một `@Tag` nên truy vấn trực tiếp thành công và không có `Tags` ngầm.
-- `Explicit` khai báo một `@Tags` chứa hai `Tag` và đặt `source="manual"`. Reflection bằng `getAnnotationsByType(Tag.class)` vẫn trả đủ hai annotation bên trong.
-- `Child` kế thừa hai annotation từ `Base` khi dùng `@Inherited` theo quy tắc class annotation. `LocalChild` có một `@Tag` local, nên `getAnnotationsByType` không tự hợp nhất thêm hai annotation của `Base`.
-- `execute` có hai `@Tag` gắn trên method. `getDeclaredAnnotationsByType` trả 2, còn `getDeclaredAnnotation(Tag.class)` không tự mở container nên là null.
+- `Service` has two `@Tag` annotations, so `getAnnotationsByType` returns 2 and preserves source order `api` before `stable`. `level` defaults to 1 on the first tag and is explicitly set to 2 on the second.
+- `getDeclaredAnnotation(Tags.class)` on `Service` receives the implicit container; `value().length` equals 2, and `source()` takes the default `"implicit"` since no other value was configured.
+- `Service.class.getDeclaredAnnotation(Tag.class)` does not find a direct `Tag` because the two `Tag` annotations are represented indirectly through the container. Conversely, `Single` has only one `@Tag`, so the direct query succeeds and there is no implicit `Tags`.
+- `Explicit` declares a `@Tags` containing two `Tag` instances and sets `source="manual"`. Reflection via `getAnnotationsByType(Tag.class)` still returns both inner annotations.
+- `Child` inherits two annotations from `Base` when using `@Inherited` under class annotation rules. `LocalChild` has a local `@Tag`, so `getAnnotationsByType` does not automatically merge the two annotations from `Base`.
+- `execute` has two `@Tag` annotations attached to the method. `getDeclaredAnnotationsByType` returns 2, whereas `getDeclaredAnnotation(Tag.class)` does not unwrap containers and thus returns null.
 
-Chương trình không phụ thuộc thứ tự reflection trả nhiều **loại annotation không liên quan**; nó chỉ đọc các annotation cùng repeatable type theo thứ tự mà JLS xác định cho container.
+The program does not depend on the order in which reflection returns **unrelated annotation types**; it only reads annotations of the same repeatable type in the order defined by the JLS for the container.
 
-## 10. Các lỗi biên dịch phổ biến và cách sửa
+## 10. Common compilation errors and how to fix them
 
-### 10.1. Container có `value()` sai kiểu
+### 10.1. Container has `value()` with the wrong type
 
-Sai:
+Wrong:
 
 ```java
 @Repeatable(Roles.class)
@@ -722,11 +722,11 @@ Sai:
 }
 
 @interface Roles {
-    String[] value(); // SAI: phải là Role[].
+    String[] value(); // WRONG: must be Role[].
 }
 ```
 
-Đây là đoạn **cố ý không biên dịch**. Sửa:
+This snippet **intentionally fails to compile**. Fix:
 
 ```java
 @interface Roles {
@@ -734,9 +734,9 @@ Sai:
 }
 ```
 
-### 10.2. Container thiếu `value()`
+### 10.2. Container is missing `value()`
 
-Sai:
+Wrong:
 
 ```java
 @Repeatable(Roles.class)
@@ -745,15 +745,15 @@ Sai:
 }
 
 @interface Roles {
-    Role[] entries(); // SAI: tên phải là value().
+    Role[] entries(); // WRONG: name must be value().
 }
 ```
 
-Dù `entries()` trả đúng mảng `Role[]`, nó không thỏa yêu cầu **tên element** của container. Phải đổi thành `Role[] value();`.
+Even though `entries()` returns the correct `Role[]` array, it does not satisfy the container's **element name** requirement. It must be changed to `Role[] value();`.
 
-### 10.3. Element phụ của container không có default
+### 10.3. Extra container element has no default
 
-Sai:
+Wrong:
 
 ```java
 @Repeatable(Roles.class)
@@ -763,15 +763,15 @@ Sai:
 
 @interface Roles {
     Role[] value();
-    String owner(); // SAI: không có default.
+    String owner(); // WRONG: no default.
 }
 ```
 
-Sửa thành `String owner() default "";` hoặc bỏ `owner` nếu không cần. Điều này cho phép compiler tạo container ngầm khi lặp `@Role`.
+Fix it to `String owner() default "";` or remove `owner` if unnecessary. This allows the compiler to synthesize the implicit container when `@Role` is repeated.
 
-### 10.4. Annotation base là RUNTIME, container chỉ CLASS
+### 10.4. Base annotation is RUNTIME, container is only CLASS
 
-Sai về retention:
+Retention error:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -785,9 +785,9 @@ Sai về retention:
 }
 ```
 
-Java từ chối cấu hình container có retention ngắn hơn repeatable annotation. Để đọc bằng reflection, chọn `RUNTIME` cho cả hai.
+Java rejects a container configuration whose retention is shorter than the repeatable annotation's retention. To read via reflection, choose `RUNTIME` for both.
 
-### 10.5. Base có `@Inherited`, container không có
+### 10.5. Base has `@Inherited`, container does not
 
 ```java
 @Inherited
@@ -800,9 +800,9 @@ Java từ chối cấu hình container có retention ngắn hơn repeatable anno
 }
 ```
 
-Đây là một cấu hình không hợp lệ để `Roles` làm container của `Role`. Khi `Role` khai báo `@Inherited`, `Roles` cũng phải có `@Inherited`.
+This is an invalid configuration for `Roles` to act as the container of `Role`. When `Role` declares `@Inherited`, `Roles` must also have `@Inherited`.
 
-### 10.6. Base có `@Documented`, container không có
+### 10.6. Base has `@Documented`, container does not
 
 ```java
 @Documented
@@ -815,137 +815,137 @@ Java từ chối cấu hình container có retention ngắn hơn repeatable anno
 }
 ```
 
-Nếu `Role` có `@Documented`, `Roles` phải được đánh dấu `@Documented`. Lỗi này liên quan đến quy tắc khai báo annotation types, không phải do Javadoc command bị thiếu.
+If `Role` has `@Documented`, `Roles` must be marked `@Documented`. This error relates to annotation type declaration rules, not a missing Javadoc command.
 
-### 10.7. `@Target` không phù hợp giữa base và container
+### 10.7. Incompatible `@Target` between base and container
 
-Nếu `Role` có thể lặp trên `ElementType.METHOD` nhưng `Roles` chỉ được phép trên một loại declaration không tương thích, nhiều lần `@Role` trên method không thể được biểu diễn hợp lệ. Cần đối chiếu quy tắc của JLS và chọn container có mục tiêu tương thích.
+If `Role` can repeat on `ElementType.METHOD` while `Roles` is only allowed on an incompatible declaration kind, multiple `@Role` annotations on a method cannot be validly represented. Check the JLS rules and choose a container with compatible targets.
 
-Giải pháp thông thường: đặt cùng `@Target({ElementType.TYPE, ElementType.METHOD})` trên cả `Role` và `Roles` nếu đây đúng là các vị trí nghiệp vụ cần hỗ trợ.
+Usual solution: place the same `@Target({ElementType.TYPE, ElementType.METHOD})` on both `Role` and `Roles` if those are indeed the business locations to support.
 
-### 10.8. Trộn annotation base lặp và container cùng vị trí
+### 10.8. Mixing repeated base annotations and container at the same location
 
-Sai:
+Wrong:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // @Role(name = "reader")
 // @Roles({@Role(name = "writer")})
 // class Mixed {}
 ```
 
-Chọn chỉ `@Role` nhiều lần hoặc chỉ một `@Roles` tường minh. Không cố “bổ sung phần còn thiếu” bằng cách trộn hai kiểu biểu diễn cùng lúc ở một declaration context.
+Choose only multiple `@Role` annotations or only one explicit `@Roles`. Do not try to "supplement what is missing" by mixing both representation styles at the same declaration context.
 
-### 10.9. Dùng `getAnnotation(Role.class)` để lấy mọi Role
+### 10.9. Using `getAnnotation(Role.class)` to fetch all Roles
 
-`getAnnotation` không tự bung các phần tử được chứa gián tiếp khi có nhiều `@Role`. Khi ứng dụng cần tất cả, phải dùng `getAnnotationsByType(Role.class)` hoặc đọc trực tiếp `Roles.value()` nếu có lý do cần thao tác container.
+`getAnnotation` does not automatically unwrap indirectly contained elements when there are multiple `@Role` annotations. When the application needs all of them, you must use `getAnnotationsByType(Role.class)` or read `Roles.value()` directly if there is a reason to manipulate the container.
 
-### 10.10. Tưởng `@Repeatable` thay thế `@Retention`
+### 10.10. Assuming `@Repeatable` replaces `@Retention`
 
-`@Repeatable` chỉ mở cơ chế lặp, không buộc metadata được giữ lại đến runtime. Nếu cần reflection, vẫn phải dùng `@Retention(RUNTIME)` và đảm bảo container có retention không ngắn hơn. Nếu thiếu retention, mặc định là `CLASS`.
+`@Repeatable` only enables the repetition mechanism; it does not force metadata to be retained until runtime. If reflection is needed, you still must use `@Retention(RUNTIME)` and ensure the container has retention no shorter. If retention is omitted, the default is `CLASS`.
 
-## 11. Thiết kế API annotation bền vững
+## 11. Sustainable annotation API design
 
-### 11.1. Ưu tiên tên số nhiều cho container
+### 11.1. Prefer plural names for containers
 
-Ví dụ:
+For example:
 
 - `@Role` / `@Roles`.
 - `@Tag` / `@Tags`.
 - `@Permission` / `@Permissions`.
 
-Tên số nhiều là **quy ước dễ đọc**, không phải ràng buộc của compiler. Compiler chỉ kiểm tra `@Repeatable(Container.class)` và các điều kiện của annotation chứa.
+Plural naming is a **readability convention**, not a compiler constraint. The compiler only checks `@Repeatable(Container.class)` and the conditions on the containing annotation.
 
-### 11.2. Không dùng container để đánh lừa logic nghiệp vụ
+### 11.2. Do not use containers to mislead business logic
 
-Giả sử annotation `@Permission` mô tả quyền truy cập. Bạn có thể có nhiều annotation, nhưng nên xác định rõ liệu các quyền là:
+Suppose the `@Permission` annotation describes access permissions. You can have multiple annotations, but you should clearly define whether the permissions are:
 
-- Một tập hợp OR (chỉ cần một quyền).
-- Một tập hợp AND (phải có tất cả quyền).
-- Danh sách ưu tiên, có thứ tự.
-- Một bảng quy tắc hợp nhất theo role, tenant hoặc environment.
+- An OR set (only one permission required).
+- An AND set (all permissions required).
+- A prioritized, ordered list.
+- A rule table merged by role, tenant, or environment.
 
-**`@Repeatable` không đưa ra ngữ nghĩa bảo mật.** Nó chỉ cho phép cú pháp metadata lặp và container hóa. Mọi quyết định xác thực/phân quyền cần code hoặc framework chính sách đã được kiểm thử.
+**`@Repeatable` does not provide security semantics.** It only enables repeated metadata syntax and containerization. Every authentication/authorization decision requires tested policy code or framework logic.
 
-### 11.3. Dùng element phụ của container một cách có chủ đích
+### 11.3. Use extra container elements intentionally
 
-Nếu cần `source` hoặc `group` ở cấp container, hãy cân nhắc:
+If you need `source` or `group` at the container level, consider:
 
-- Những element đó có thật sự có ý nghĩa chung cho tất cả các tag trong mảng không?
-- Có default giá trị hợp lý không? JLS **bắt buộc default** cho element phụ.
-- Người dùng có cần khai báo container tường minh để đặt element phụ không?
-- Nếu thiếu thông tin, có nên dùng dữ liệu trên từng base annotation thay vì container không?
+- Do those elements truly share a common meaning across all tags in the array?
+- Is there a sensible default value? The JLS **requires defaults** for extra elements.
+- Will users need to declare the container explicitly to set extra elements?
+- If information is missing, should the data live on each base annotation instead of the container?
 
-Vì cú pháp các lần lặp `@Tag` không mang theo các tùy chọn container như `source`, thiết kế element phụ nên tránh những trường dữ liệu bắt buộc về mặt nghiệp vụ nhưng bị JLS buộc phải có default ở mức annotation container.
+Because repeated `@Tag` syntax does not carry container options like `source`, extra-element design should avoid fields that are mandatory in business terms yet forced by the JLS to have defaults at the container annotation level.
 
-### 11.4. Đừng giả định mọi annotation lặp đều là class declaration annotation
+### 11.4. Do not assume every repeatable annotation is a class declaration annotation
 
-`@Target` quyết định vị trí. Bạn có thể có repeatable annotations dành cho method, field, parameter hoặc type-use. Mỗi vị trí tương ứng với cách truy xuất metadata bằng reflection/compiler khác nhau.
+`@Target` determines placement. You can have repeatable annotations for methods, fields, parameters, or type-use. Each placement corresponds to a different way of retrieving metadata via reflection or compiler APIs.
 
-Với type-use annotation lặp trong generics hoặc kiểu của biến, hãy kiểm tra API `AnnotatedType` phù hợp; không tự suy ra `Class.getAnnotationsByType` bao quát mọi nơi mà annotation xuất hiện.
+For repeated type-use annotations in generics or variable types, inspect the appropriate `AnnotatedType` API; do not assume `Class.getAnnotationsByType` covers every place where an annotation appears.
 
-### 11.5. Khi nào cần container tường minh?
+### 11.5. When is an explicit container needed?
 
-Thông thường, caller chỉ cần lặp:
+Normally, callers only need to repeat:
 
 ```java
 @Tag("first")
 @Tag("second")
 ```
 
-Dùng `@Tags({...})` tường minh khi:
+Use explicit `@Tags({...})` when:
 
-- API hoặc công cụ xử lý đang cần một cấu trúc chứa được cấu hình cụ thể.
-- Bạn muốn ghi thêm element phụ của container như `source`.
-- Bạn đang tương tác với một thiết kế annotation hiện có đã công bố container như một phần của giao diện cấu hình.
+- An API or processing tool requires a specifically configured container structure.
+- You want to supply extra container elements such as `source`.
+- You are interoperating with an existing annotation design that already exposed the container as part of its configuration interface.
 
-Đừng ép mọi caller viết container thủ công nếu `@Repeatable` đã đáp ứng yêu cầu.
+Do not force callers to write the container manually when `@Repeatable` already meets the requirements.
 
-## 12. Checklist trước khi công bố một repeatable annotation
+## 12. Checklist before publishing a repeatable annotation
 
-1. Định nghĩa rõ base annotation, ví dụ `@interface Tag`.
-2. Chọn tên container, ví dụ `@interface Tags`.
-3. Trên base đặt `@Repeatable(Tags.class)`.
-4. Trong container có **`Tag[] value();`**, đúng tên và đúng kiểu.
-5. Mọi element khác trong container đều có `default`.
-6. Chọn retention: nếu cần reflection, cả hai dùng `@Retention(RUNTIME)`.
-7. Chọn target tương thích giữa base và container theo JLS; bắt đầu bằng cùng `@Target` nếu phù hợp.
-8. Nếu base có `@Documented`, container cũng phải có.
-9. Nếu base có `@Inherited`, container cũng phải có; hiểu rõ rằng inheritance chỉ có ý nghĩa thích hợp với lớp.
-10. Viết test cho một base annotation, hai base annotations và container tường minh.
-11. Test `getAnnotationsByType` và `getDeclaredAnnotationsByType`; tránh chỉ dùng `getAnnotation`.
-12. Nếu container có element phụ, test giá trị default và giá trị tường minh của nó.
-13. Xác định chính sách nghiệp vụ cho thứ tự, trùng lặp hoặc xung đột metadata.
-14. Khi nâng cấp annotation đã public, kiểm thử compatibility với các class/library cũ và người dùng reflection.
-15. Dùng công cụ/compiler JDK được hỗ trợ thực tế, không dựa vào cú pháp annotation riêng của framework nếu muốn đây là hợp đồng Java thuần.
+1. Clearly define the base annotation, e.g., `@interface Tag`.
+2. Choose the container name, e.g., `@interface Tags`.
+3. Place `@Repeatable(Tags.class)` on the base.
+4. Ensure the container has **`Tag[] value();`**, with the exact name and type.
+5. Ensure every other element in the container has a `default`.
+6. Choose retention: if reflection is needed, both use `@Retention(RUNTIME)`.
+7. Choose compatible targets between base and container per JLS; start with the same `@Target` if appropriate.
+8. If the base has `@Documented`, the container must also have it.
+9. If the base has `@Inherited`, the container must also have it; understand that inheritance only has relevant semantics for classes.
+10. Write tests for one base annotation, two base annotations, and an explicit container.
+11. Test `getAnnotationsByType` and `getDeclaredAnnotationsByType`; avoid using only `getAnnotation`.
+12. If the container has extra elements, test both their default and explicit values.
+13. Define business policies for ordering, duplicates, or metadata conflicts.
+14. When upgrading a published annotation, test compatibility with older classes/libraries and reflection consumers.
+15. Use actually supported JDK tools/compilers, without relying on framework-specific annotation syntax if this is meant to be a pure Java contract.
 
-## 13. Tóm tắt và câu hỏi tự kiểm tra
+## 13. Summary and self-check questions
 
-**Tóm tắt:**
+**Summary:**
 
-- `@Repeatable(Tags.class)` khai báo `Tag` là repeatable, với `Tags` là annotation chứa.
-- `Tags` **bắt buộc** có `Tag[] value();`.
-- Mọi element khác của `Tags` đều phải có giá trị mặc định.
-- Retention và target phải hợp lệ; `@Documented`/`@Inherited` của base tạo ràng buộc đối với container.
-- Nhiều `@Tag` trên cùng vị trí được biểu diễn qua container với mảng `value()` theo thứ tự từ trái sang phải.
-- Một `@Tag` duy nhất có thể trực tiếp hiện diện, không có container ngầm.
-- `getAnnotationsByType(Tag.class)` giúp lấy tất cả base annotations, kể cả khi nằm trong container.
-- `getDeclaredAnnotationsByType(Tag.class)` chỉ đọc theo declaration của chính phần tử, không kế thừa từ superclass.
-- `@Inherited` không có nghĩa là cộng dồn mọi annotation từ toàn bộ chuỗi kế thừa.
-- Container là cấu trúc metadata, **không tự định nghĩa chính sách nghiệp vụ**.
+- `@Repeatable(Tags.class)` declares `Tag` as repeatable, with `Tags` as the containing annotation.
+- `Tags` **must** have `Tag[] value();`.
+- Every other element of `Tags` must have a default value.
+- Retention and target must be valid; `@Documented`/`@Inherited` on the base impose constraints on the container.
+- Multiple `@Tag` annotations at the same location are represented via the container with the `value()` array in left-to-right order.
+- A single `@Tag` can be directly present without an implicit container.
+- `getAnnotationsByType(Tag.class)` retrieves all base annotations, including when wrapped inside a container.
+- `getDeclaredAnnotationsByType(Tag.class)` reads only the element's own declaration, without inheriting from a superclass.
+- `@Inherited` does not mean accumulating every annotation across the entire inheritance chain.
+- The container is a metadata structure and **does not define business policies by itself**.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-1. Vì sao `Role[] value();` phải thuộc container `Roles`, trong khi `Role.value()` có thể là `String`?
-2. Nếu `Roles` thêm `String owner();` mà không có `default`, compiler xử lý khai báo `@Repeatable(Roles.class)` thế nào?
-3. Vì sao `@Retention(CLASS)` trên container không phù hợp nếu annotation lặp có `RUNTIME`?
-4. Khi một class có ba `@Tag`, `getAnnotation(Tag.class)` và `getAnnotationsByType(Tag.class)` khác nhau thế nào?
-5. Khi một class chỉ có một `@Tag`, có nhất thiết tồn tại một `@Tags` ngầm không?
-6. Nếu `@Tag` có `@Inherited`, container cần meta-annotation nào? Việc này có làm method annotations tự kế thừa không?
-7. Nếu bạn muốn thêm `source="manual"` vào container, nên dùng cú pháp lặp hay container tường minh?
-8. Khi cần xem repeatable type annotation trên kiểu trả về của method, nên kiểm tra `Method.getAnnotationsByType` hay `Method.getAnnotatedReturnType()`?
+1. Why must `Role[] value();` belong to the `Roles` container, while `Role.value()` can be `String`?
+2. If `Roles` adds `String owner();` without a `default`, how does the compiler handle the `@Repeatable(Roles.class)` declaration?
+3. Why is `@Retention(CLASS)` on the container invalid if the repeatable annotation has `RUNTIME`?
+4. When a class has three `@Tag` annotations, how do `getAnnotation(Tag.class)` and `getAnnotationsByType(Tag.class)` differ?
+5. When a class has only one `@Tag`, does an implicit `@Tags` necessarily exist?
+6. If `@Tag` has `@Inherited`, which meta-annotation does the container need? Does this make method annotations automatically inherited?
+7. If you want to add `source="manual"` to the container, should you use repeated syntax or an explicit container?
+8. When checking a repeatable type annotation on a method's return type, should you inspect `Method.getAnnotationsByType` or `Method.getAnnotatedReturnType()`?
 
-## Tài liệu chuẩn
+## Official documentation
 
 - Java Language Specification (Java SE 25), **`9.6.3 Repeatable Annotation Interfaces**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.3
 - Java Language Specification (Java SE 25), **`9.7.5 Multiple Annotations of the Same Interface**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7.5

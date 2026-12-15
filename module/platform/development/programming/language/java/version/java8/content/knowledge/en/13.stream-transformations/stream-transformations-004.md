@@ -1,23 +1,23 @@
-# mapToInt, mapToLong, mapToDouble trong Java Stream
+# `mapToInt`, `mapToLong`, and `mapToDouble` in Java Streams
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Khi xử lý dữ liệu bằng Stream, ta thường bắt đầu bằng **Stream<T>** chứa đối tượng như Product, Order, String hoặc Integer, nhưng kết quả muốn tính lại là **số nguyên, số nguyên dài hoặc số thực**. Java 8 cung cấp ba intermediate operations chuyên dụng để chuyển từ object stream sang **primitive stream**:
+When processing data with Streams, we often start with a **`Stream<T>`** containing objects such as `Product`, `Order`, `String`, or `Integer`, while the result we want to compute is an **int, long, or double**. Java 8 provides three specialized intermediate operations to convert from an object stream to a **primitive stream**:
 
-- **mapToInt(ToIntFunction<? super T>)**: chuyển mỗi phần tử T thành **int**, tạo **IntStream**.
-- **mapToLong(ToLongFunction<? super T>)**: chuyển mỗi phần tử T thành **long**, tạo **LongStream**.
-- **mapToDouble(ToDoubleFunction<? super T>)**: chuyển mỗi phần tử T thành **double**, tạo **DoubleStream**.
+- **`mapToInt(ToIntFunction<? super T>)`**: converts each `T` element into an **`int`**, producing an **`IntStream`**.
+- **`mapToLong(ToLongFunction<? super T>)`**: converts each `T` element into a **`long`**, producing a **`LongStream`**.
+- **`mapToDouble(ToDoubleFunction<? super T>)`**: converts each `T` element into a **`double`**, producing a **`DoubleStream`**.
 
-Đây là các API vẫn áp dụng trên những phiên bản Java hiện đại. Cả ba giải quyết bài toán **ánh xạ một phần tử đầu vào thành một giá trị số nguyên thủy** (one-to-one mapping), đồng thời mở ra những terminal operations như **sum()**, **average()**, **summaryStatistics()**, **min()**, **max()** mà Stream<T> thông thường không có trực tiếp.
+These APIs still apply in modern Java versions. All three solve the problem of **mapping each input element to a single primitive numeric value** (one-to-one mapping), while unlocking terminal operations such as **`sum()`**, **`average()`**, **`summaryStatistics()`**, **`min()`**, and **`max()`** that standard `Stream<T>` does not provide directly.
 
-Bài học sẽ giải thích các chữ ký API, quan hệ với functional interfaces, tính lazy, kiểu suy luận, boxing/unboxing, xử lý null và chuỗi không hợp lệ, số học tràn, độ chính xác double, kết quả của luồng rỗng và cách chuyển đổi qua lại giữa object stream và primitive stream. Ví dụ độc lập được viết theo cú pháp Java 8, kèm lệnh javac/java và stdout. Những ghi chú về JDK hiện đại chỉ dùng các kiến thức còn hiệu lực.
+This lesson explains the API signatures, relationship to functional interfaces, laziness, type inference, boxing/unboxing, null and invalid string handling, arithmetic overflow, `double` precision, empty stream results, and converting back and forth between object streams and primitive streams. Standalone examples are written in Java 8 syntax with `javac`/`java` commands and stdout. Notes on modern JDKs use only still-valid knowledge.
 
-## 2. Vị trí của ba phương thức trong Stream pipeline
+## 2. Position of the Three Methods in a Stream Pipeline
 
-Một pipeline có ba thành phần dễ nhận diện:
+A pipeline has three easily identifiable parts:
 
 ~~~text
-Nguồn: List<Product> hoặc Stream<String>
+Source: List<Product> or Stream<String>
                   |
                   v
           Stream<T> (object stream)
@@ -35,10 +35,10 @@ Nguồn: List<Product> hoặc Stream<String>
      min, summaryStatistics, toArray...
                   |
                   v
-           Kết quả cuối cùng
+            Final Result
 ~~~
 
-Ví dụ chuyển chuỗi số sang int:
+Example converting numeric strings to `int`:
 
 ~~~java
 int total = java.util.stream.Stream.of("10", "20", "5")
@@ -46,20 +46,20 @@ int total = java.util.stream.Stream.of("10", "20", "5")
     .sum();
 ~~~
 
-**total = 35**. Ở đây:
+**total = 35**. Here:
 
-1. **Stream.of(...)** tạo Stream<String>.
-2. **Integer::parseInt** là hàm nhận String và trả **int**.
-3. **mapToInt(...)** tạo IntStream, không phải Stream<Integer>.
-4. **sum()** là terminal operation của IntStream.
+1. **`Stream.of(...)`** creates a `Stream<String>`.
+2. **`Integer::parseInt`** is a function taking `String` and returning **`int`**.
+3. **`mapToInt(...)`** creates an `IntStream`, not a `Stream<Integer>`.
+4. **`sum()`** is the terminal operation of `IntStream`.
 
-Phương thức **mapToInt** không tự tính tổng; chính **sum()** mới tiêu thụ pipeline. Việc ánh xạ thường lazy: nếu chỉ khai báo IntStream mà chưa gọi terminal operation, parseInt chưa nhất thiết được thực thi.
+`mapToInt` does not compute the sum itself; **`sum()`** is what consumes the pipeline. Mapping is typically lazy: if you only declare an `IntStream` without calling a terminal operation, `parseInt` is not necessarily executed yet.
 
-### Nhắc lại quy tắc single-use
+### Reminder of the Single-Use Rule
 
-**Stream, IntStream, LongStream và DoubleStream đều chỉ được vận hành một lần.** Sau khi gọi sum() hoặc count(), không gọi terminal operation khác trên chính đối tượng stream ấy.
+**`Stream`, `IntStream`, `LongStream`, and `DoubleStream` can each be operated on only once.** After calling `sum()` or `count()`, do not call another terminal operation on that same stream object.
 
-Sai:
+Wrong:
 
 ~~~java
 java.util.stream.IntStream ages =
@@ -67,10 +67,10 @@ java.util.stream.IntStream ages =
         .mapToInt(Integer::parseInt);
 
 int total = ages.sum();
-long count = ages.count(); // Sai: dùng lại IntStream.
+long count = ages.count(); // Wrong: reusing IntStream.
 ~~~
 
-Đúng là tạo nguồn Stream mới hoặc tính nhiều thống kê trong một lượt:
+The right approach is to create a fresh Stream from the source or compute multiple statistics in one pass:
 
 ~~~java
 java.util.IntSummaryStatistics stats =
@@ -79,11 +79,11 @@ java.util.IntSummaryStatistics stats =
         .summaryStatistics();
 ~~~
 
-Những đoạn mã trên minh họa API, chưa phải chương trình độc lập. **stats** chứa count, sum, min, max và average từ **một terminal operation**.
+The snippets above illustrate the API and are not standalone programs. **`stats`** contains count, sum, min, max, and average from **a single terminal operation**.
 
-## 3. Chữ ký và functional interfaces
+## 3. Signatures and Functional Interfaces
 
-Trên **Stream<T>**, các chữ ký quan trọng là:
+On **`Stream<T>`**, the key signatures are:
 
 ~~~java
 IntStream mapToInt(ToIntFunction<? super T> mapper);
@@ -93,9 +93,9 @@ LongStream mapToLong(ToLongFunction<? super T> mapper);
 DoubleStream mapToDouble(ToDoubleFunction<? super T> mapper);
 ~~~
 
-Đây là chữ ký rút gọn nhằm giải thích API; các tên kiểu thuộc **java.util.stream** và **java.util.function**.
+These are simplified signatures for explaining the API; the type names belong to **`java.util.stream`** and **`java.util.function`**.
 
-Mỗi functional interface có **một phương thức trừu tượng**:
+Each functional interface has **one abstract method**:
 
 ~~~java
 int applyAsInt(T value);
@@ -105,7 +105,7 @@ long applyAsLong(T value);
 double applyAsDouble(T value);
 ~~~
 
-Ví dụ ánh xạ qua lambda:
+Example mapping via lambda:
 
 ~~~java
 List<String> numbers = Arrays.asList("4", "6", "9");
@@ -115,7 +115,7 @@ int sum = numbers.stream()
     .sum();
 ~~~
 
-Cũng có thể dùng method reference cho gọn:
+You can also use a method reference for brevity:
 
 ~~~java
 int sum = numbers.stream()
@@ -123,26 +123,26 @@ int sum = numbers.stream()
     .sum();
 ~~~
 
-Cả hai trả **19**. Các đoạn này cần khai báo List và import Arrays, được đặt trong phương thức.
+Both return **19**. These snippets require declaring `List` and importing `Arrays` inside a method.
 
-### Vì sao mapper nhận T nhưng trả primitive?
+### Why Does the Mapper Accept `T` Yet Return a Primitive?
 
-**ToIntFunction<T>** nhận một đối tượng đầu vào kiểu T và kết quả trả là **int**. Đây không phải **Function<T,Integer>** trả đối tượng Integer. Sự khác biệt giúp giảm nhu cầu boxing từng giá trị số trong những pipeline chỉ tính toán số học.
+**`ToIntFunction<T>`** takes an input object of type `T` and returns an **`int`**. This is not **`Function<T,Integer>`** returning an `Integer` object. The distinction reduces the need to box every numeric value in pipelines that only perform arithmetic.
 
-| Mapper | Kiểu đầu vào | Kiểu kết quả | Dùng với |
+| Mapper | Input Type | Return Type | Used With |
 | --- | --- | --- | --- |
-| **Function<T,R>** | T | R (reference type) | map(...) |
-| **ToIntFunction<T>** | T | int | mapToInt(...) |
-| **ToLongFunction<T>** | T | long | mapToLong(...) |
-| **ToDoubleFunction<T>** | T | double | mapToDouble(...) |
+| **`Function<T,R>`** | `T` | `R` (reference type) | `map(...)` |
+| **`ToIntFunction<T>`** | `T` | `int` | `mapToInt(...)` |
+| **`ToLongFunction<T>`** | `T` | `long` | `mapToLong(...)` |
+| **`ToDoubleFunction<T>`** | `T` | `double` | `mapToDouble(...)` |
 
-**? super T** trong chữ ký cho phép truyền mapper xử lý T hoặc một supertype của T, phù hợp quy tắc variance của Java generics. Người dùng thường không cần khai báo wildcard thủ công khi viết lambda hoặc method reference; target typing của javac sẽ giải quyết.
+**`? super T`** in the signature lets you pass a mapper handling `T` or a supertype of `T`, matching Java generics variance rules. Users rarely need to write the wildcard manually with lambdas or method references; `javac` target typing resolves it.
 
-## 4. mapToInt: từ đối tượng sang IntStream
+## 4. `mapToInt`: From Objects to `IntStream`
 
-Dùng **mapToInt** khi mỗi đối tượng có thể ánh xạ thành một giá trị int và bạn muốn thực hiện các phép toán số nguyên.
+Use **`mapToInt`** when each object maps to an `int` value and you want to perform integer operations.
 
-Các trường hợp phổ biến:
+Common cases:
 
 ~~~java
 List<String> words = Arrays.asList("Java", "API", "Stream");
@@ -152,7 +152,7 @@ int totalLength = words.stream()
     .sum(); // 4 + 3 + 6 = 13
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 List<Integer> values = Arrays.asList(2, 5, 8);
@@ -162,28 +162,28 @@ int sum = values.stream()
     .sum(); // 15
 ~~~
 
-Với **List<Integer>**, bước **Integer::intValue** thực hiện unboxing thành int. Với danh sách Product, mapper có thể là **Product::getQuantity**, nếu getQuantity() trả int.
+With **`List<Integer>`**, **`Integer::intValue`** unboxes to `int`. With a list of `Product`, the mapper could be **`Product::getQuantity`**, if `getQuantity()` returns `int`.
 
-### Những terminal operations hữu ích trên IntStream
+### Useful Terminal Operations on `IntStream`
 
-| Operation | Kiểu kết quả | Ý nghĩa |
+| Operation | Return Type | Meaning |
 | --- | --- | --- |
-| **sum()** | int | Tổng các phần tử |
-| **average()** | OptionalDouble | Trung bình nếu có phần tử |
-| **min() / max()** | OptionalInt | Giá trị nhỏ nhất/lớn nhất khi có |
-| **count()** | long | Số phần tử |
-| **summaryStatistics()** | IntSummaryStatistics | Count, sum, min, max, average |
-| **toArray()** | int[] | Gom các số nguyên thủy |
-| **boxed()** | Stream<Integer> | Đổi lại object stream |
-| **mapToObj(...)** | Stream<R> | Biến mỗi int thành đối tượng R |
+| **`sum()`** | `int` | Sum of elements |
+| **`average()`** | `OptionalDouble` | Average if elements exist |
+| **`min() / max()`** | `OptionalInt` | Minimum/maximum value if present |
+| **`count()`** | `long` | Number of elements |
+| **`summaryStatistics()`** | `IntSummaryStatistics` | Count, sum, min, max, average |
+| **`toArray()`** | `int[]` | Collects primitive ints |
+| **`boxed()`** | `Stream<Integer>` | Converts back to an object stream |
+| **`mapToObj(...)`** | `Stream<R>` | Turns each `int` into an object `R` |
 
-Không phải mọi operation đều trả int. **average()** trả OptionalDouble vì trung bình có thể là số thực và luồng có thể rỗng; **count()** trả long để chứa số lượng phần tử lớn hơn phạm vi int.
+Not every operation returns `int`. **`average()`** returns `OptionalDouble` because an average may be fractional and the stream may be empty; **`count()`** returns `long` to hold element counts exceeding `int` range.
 
-## 5. mapToLong: số lượng lớn, tổng tiền theo đơn vị nguyên
+## 5. `mapToLong`: Large Counts and Monetary Totals in Integer Units
 
-Dùng **mapToLong** khi kết quả ánh xạ là long, đặc biệt với giá trị có thể vượt phạm vi int.
+Use **`mapToLong`** when the mapped value is `long`, especially for values that can exceed `int` range.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> amounts = Arrays.asList(1_000_000_000, 1_000_000_000);
@@ -193,7 +193,7 @@ long total = amounts.stream()
     .sum(); // 2_000_000_000L
 ~~~
 
-Một ứng dụng có thể dùng long để lưu **số cent** thay vì dùng double cho tiền. Chẳng hạn Order có method **getTotalCents()** trả long:
+An application might use `long` to store **cents** instead of `double` for currency. For example, `Order` has **`getTotalCents()`** returning `long`:
 
 ~~~java
 long totalCents = orders.stream()
@@ -201,25 +201,25 @@ long totalCents = orders.stream()
     .sum();
 ~~~
 
-Đây là đoạn minh họa; cần định nghĩa Order và orders.
+This is an illustrative snippet; `Order` and `orders` must be defined.
 
-### Nhân kiểu int với long: để ý nơi phép tính diễn ra
+### Multiplying `int` With `long`: Watch Where Arithmetic Occurs
 
-Xét đoạn mapper:
+Consider the mapper:
 
 ~~~java
 long amount = order.getQuantity() * order.getUnitCents();
 ~~~
 
-Nếu **getQuantity()** trả int và **getUnitCents()** trả long, phép nhân được thực hiện với long vì Java áp dụng binary numeric promotion. Nhưng nếu cả hai method đều trả **int**, biểu thức được nhân bằng int **trước** khi gán sang long, nên có thể tràn int.
+If **`getQuantity()`** returns `int` and **`getUnitCents()`** returns `long`, multiplication uses `long` because Java applies binary numeric promotion. However, if both methods return **`int`**, the expression multiplies as `int` **before** assigning to `long`, which can overflow `int`.
 
-Đúng khi cả hai đầu vào là int mà kết quả cần long:
+Correct when both inputs are `int` and the result needs `long`:
 
 ~~~java
 long amount = (long) order.getQuantity() * order.getUnitPrice();
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 long amount = Math.multiplyExact(
@@ -227,11 +227,11 @@ long amount = Math.multiplyExact(
     (long) order.getUnitPrice());
 ~~~
 
-Các đoạn này chỉ là minh họa, cần Order có method tương ứng. Việc chọn long rộng hơn **không tự bảo đảm không tràn**: long cũng có giới hạn, và **LongStream.sum()** không tự kiểm tra overflow.
+These snippets are illustrative and require matching methods on `Order`. Choosing wider `long` **does not automatically guarantee no overflow**: `long` also has limits, and **`LongStream.sum()`** does not check for overflow.
 
-## 6. mapToDouble: giá trị thực và trung bình
+## 6. `mapToDouble`: Floating-Point Values and Averages
 
-Dùng **mapToDouble** khi mỗi phần tử ánh xạ thành **double**, ví dụ điểm số, nhiệt độ hoặc phép đo.
+Use **`mapToDouble`** when each element maps to **`double`**, such as scores, temperatures, or measurements.
 
 ~~~java
 List<Double> temperatures = Arrays.asList(21.5, 22.0, 23.5);
@@ -242,9 +242,9 @@ double average = temperatures.stream()
     .orElse(Double.NaN);
 ~~~
 
-Giá trị average là **22.333...** (đây chỉ là đoạn minh họa). **DoubleStream.average()** trả **OptionalDouble** vì một luồng rỗng không có giá trị trung bình.
+The average is **22.333...** (illustrative snippet). **`DoubleStream.average()`** returns **`OptionalDouble`** because an empty stream has no average.
 
-Nếu một đối tượng SensorReading có getValue() trả double:
+If a `SensorReading` object has `getValue()` returning `double`:
 
 ~~~java
 double maxReading = readings.stream()
@@ -253,24 +253,24 @@ double maxReading = readings.stream()
     .orElseThrow(IllegalStateException::new);
 ~~~
 
-Đây là đoạn minh họa, yêu cầu readings và SensorReading được định nghĩa. **orElseThrow(...)** phù hợp khi hợp đồng ứng dụng yêu cầu ít nhất một reading; **orElse(...)** chỉ hợp lý nếu giá trị mặc định có ý nghĩa nghiệp vụ rõ.
+This illustrative snippet requires `readings` and `SensorReading` to be defined. **`orElseThrow(...)`** fits when the application contract requires at least one reading; **`orElse(...)`** makes sense only when a default value has clear business meaning.
 
-### Double không phải số thập phân chính xác tuyệt đối
+### `double` Is Not Exact Decimal Arithmetic
 
-**double** là kiểu số thực dấu chấm động nhị phân IEEE 754, nên nhiều phân số thập phân như 0.1 không được biểu diễn chính xác. DoubleStream.sum()/average() có hợp đồng riêng về độ chính xác số học, thứ tự cộng và giá trị đặc biệt như **NaN**.
+**`double`** is an IEEE 754 binary floating-point type, so many decimal fractions like 0.1 cannot be represented exactly. `DoubleStream.sum()`/`average()` have specific contracts regarding arithmetic precision, summation order, and special values such as **`NaN`**.
 
-Dùng **mapToDouble** cho các phép đo hoặc dữ liệu vốn có semantics floating-point. Với tiền cần độ chính xác thập phân, thường nên dùng:
+Use **`mapToDouble`** for measurements or data with inherent floating-point semantics. For money requiring decimal exactness, usually prefer:
 
-- **long** biểu diễn đơn vị nhỏ nhất khi hợp đồng cho phép và phạm vi đủ lớn; hoặc
-- **BigDecimal** với quy tắc scale/rounding được quy định.
+- **`long`** representing the smallest unit when the contract permits and the range is sufficient; or
+- **`BigDecimal`** with explicitly defined scale/rounding rules.
 
-Đừng mặc nhiên đổi BigDecimal sang double chỉ vì muốn gọi **DoubleStream.sum()**.
+Do not casually convert `BigDecimal` to `double` just to call **`DoubleStream.sum()`**.
 
 ---
 
-## 7. Chương trình hoàn chỉnh: ba phép ánh xạ trên đối tượng Product
+## 7. Complete Program: Three Mappings on a `Product` Object
 
-Tạo tệp **PrimitiveMappingDemo.java**:
+Create the file **`PrimitiveMappingDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -337,14 +337,14 @@ public class PrimitiveMappingDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 PrimitiveMappingDemo.java
 java PrimitiveMappingDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Total quantity: 5
@@ -353,75 +353,75 @@ Average rating: 4.5
 Quantities: [2, 3]
 ~~~
 
-**Giải thích từng pipeline:**
+**Explanation of each pipeline:**
 
-1. **products.stream()** tạo Stream<Product> từ List.
-2. **mapToInt(Product::getQuantity)** cho các giá trị 2 và 3; sum là 5.
-3. **mapToLong(...)** tạo long bằng cách nhân quantity với unitCents: 2×125 + 3×425 = 1525 cent.
-4. **mapToDouble(Product::getRating)** tạo giá trị 4.0 và 5.0; trung bình là 4.5.
-5. **toArray()** trên IntStream trả **int[]**, không phải Integer[].
-6. Mỗi lần gọi **products.stream()** là một Stream mới. Không có pipeline nào được tiêu thụ lần thứ hai.
+1. **`products.stream()`** creates a `Stream<Product>` from the List.
+2. **`mapToInt(Product::getQuantity)`** yields 2 and 3; sum is 5.
+3. **`mapToLong(...)`** produces `long` values by multiplying quantity by `unitCents`: 2×125 + 3×425 = 1525 cents.
+4. **`mapToDouble(Product::getRating)`** produces 4.0 and 5.0; average is 4.5.
+5. **`toArray()`** on `IntStream` returns **`int[]`**, not `Integer[]`.
+6. Each call to **`products.stream()`** creates a new Stream. No pipeline is consumed twice.
 
-**Lưu ý:** tên field name được đưa vào để mô phỏng Product, nhưng không phải mọi field đều cần được ánh xạ. Chọn đúng thuộc tính cho primitive mapper, tránh trộn quantity và giá tiền.
+**Note:** the field `name` is included to model `Product`, though not every field needs to be mapped. Pick the right property for the primitive mapper and avoid mixing quantities with monetary amounts.
 
-## 8. map(...) và mapToInt(...) khác nhau ở đầu ra
+## 8. `map(...)` and `mapToInt(...)` Differ in Output Type
 
-Một pipeline dùng **map(String::length)**:
+A pipeline using **`map(String::length)`**:
 
 ~~~java
 Stream<Integer> boxedLengths = words.stream()
     .map(String::length);
 ~~~
 
-Điều này tạo **Stream<Integer>**. Từng giá trị int trả bởi String.length() được boxing thành Integer để phù hợp với generic Stream<R>.
+creates **`Stream<Integer>`**. Each `int` returned by `String.length()` is boxed into an `Integer` to fit the generic `Stream<R>`.
 
-Còn:
+Whereas:
 
 ~~~java
 IntStream primitiveLengths = words.stream()
     .mapToInt(String::length);
 ~~~
 
-tạo **IntStream**, là luồng primitive int. Điều này có thể giảm boxing khi chỉ thực hiện các phép toán số học.
+creates **`IntStream`**, a stream of primitive `int`s. This can reduce boxing when performing only arithmetic operations.
 
-| Tiêu chí | map(String::length) | mapToInt(String::length) |
+| Criterion | `map(String::length)` | `mapToInt(String::length)` |
 | --- | --- | --- |
-| Kiểu trả về | Stream<Integer> | IntStream |
-| Giá trị phần tử | Integer object | int |
-| Có **sum()** trực tiếp? | Không | Có |
-| Có **summaryStatistics()** trực tiếp? | Không theo cùng API | Có |
-| Có **collect(Collectors.toList())** trực tiếp? | Có | Không; cần boxed/mapToObj |
-| Phù hợp khi | Cần đối tượng/generic pipeline | Tính toán số học primitive |
+| Return type | `Stream<Integer>` | `IntStream` |
+| Element value | `Integer` object | `int` |
+| Has **`sum()`** directly? | No | Yes |
+| Has **`summaryStatistics()`** directly? | Not via the same API | Yes |
+| Has **`collect(Collectors.toList())`** directly? | Yes | No; needs `boxed`/`mapToObj` |
+| Appropriate when | Object/generic pipeline needed | Primitive numeric calculations |
 
-Không phải **map** là sai hoặc obsolete; đó là phép biến đổi đối tượng tổng quát. Khi đầu ra là dữ liệu số và cần tổng hợp, **mapToInt/Long/Double** thường rõ hơn.
+It is not that **`map`** is wrong or obsolete; it is the general object transformation. When the output is numeric and aggregations are needed, **`mapToInt/Long/Double`** is usually clearer.
 
-### Khi cần quay lại đối tượng
+### When You Need to Return to Objects
 
-Trên IntStream:
+On `IntStream`:
 
 ~~~java
 Stream<Integer> integers = lengths.boxed();
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 Stream<String> labels = lengths.mapToObj(n -> "length=" + n);
 ~~~
 
-Các đoạn này minh họa; cần một IntStream **chưa bị tiêu thụ** cho từng lời gọi. Không gọi cả hai trên cùng lengths nếu thao tác đầu đã liên kết/tiêu thụ nó trong một pipeline.
+These snippets are illustrative; each call requires an **unconsumed** `IntStream`. Do not invoke both on the same `lengths` if the first operation already linked or consumed it in a pipeline.
 
-**boxed()** chuyển primitive stream thành object stream cùng wrapper tương ứng:
+**`boxed()`** converts a primitive stream into an object stream of its corresponding wrapper:
 
-- IntStream.boxed() → Stream<Integer>.
-- LongStream.boxed() → Stream<Long>.
-- DoubleStream.boxed() → Stream<Double>.
+- `IntStream.boxed()` → `Stream<Integer>`.
+- `LongStream.boxed()` → `Stream<Long>`.
+- `DoubleStream.boxed()` → `Stream<Double>`.
 
-Nếu cần String thay vì wrapper số, **mapToObj(...)** thích hợp hơn boxed() rồi map(...).
+If you want Strings instead of numeric wrappers, **`mapToObj(...)`** is better than `boxed()` followed by `map(...)`.
 
-## 9. Ví dụ hoàn chỉnh: số học nguyên thủy và trở lại Stream đối tượng
+## 9. Complete Example: Primitive Arithmetic and Back to Object Stream
 
-Tạo tệp **MappingAndBoxingDemo.java**:
+Create the file **`MappingAndBoxingDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -471,7 +471,7 @@ public class MappingAndBoxingDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 MappingAndBoxingDemo.java
@@ -489,22 +489,22 @@ min/max: 3/6
 average: 4.33
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- **map(String::length)** tạo Stream<Integer>; collector thu được [4, 3, 6].
-- **mapToInt(String::length)** tạo IntStream; sum trực tiếp bằng 13.
-- **summaryStatistics()** duyệt một lượt khác và cung cấp min=3, max=6, average=13/3.
-- **boxed()** đưa các giá trị int trở lại Stream<Integer>.
-- **mapToObj(...)** tạo Stream<String> chứa nhãn.
-- **Locale.ROOT** giúp kết quả định dạng trung bình dùng dấu chấm như stdout nêu trên, không phụ thuộc locale mặc định của máy.
+- **`map(String::length)`** produces `Stream<Integer>`; the collector builds `[4, 3, 6]`.
+- **`mapToInt(String::length)`** produces `IntStream`; `sum` directly yields 13.
+- **`summaryStatistics()`** runs another pass and supplies min=3, max=6, average=13/3.
+- **`boxed()`** brings the `int` values back to `Stream<Integer>`.
+- **`mapToObj(...)`** produces a `Stream<String>` of labels.
+- **`Locale.ROOT`** ensures formatting uses a dot decimal point as in the stdout above, independent of the machine's default locale.
 
-Một số người lạm dụng chuỗi **map(...).mapToInt(Integer::intValue)** dù chỉ cần String.length(). Nếu mục tiêu là tính số học, thường nên gọi **mapToInt(String::length)** ngay để tránh vòng boxing/unboxing trung gian.
+Some people overuse chains like **`map(...).mapToInt(Integer::intValue)`** when only `String.length()` is needed. If the goal is arithmetic, calling **`mapToInt(String::length)`** directly is usually better to avoid an intermediate boxing/unboxing round trip.
 
 ---
 
-## 10. Dùng mapper đúng kiểu: ToIntFunction, ToLongFunction, ToDoubleFunction
+## 10. Using Properly Typed Mappers: `ToIntFunction`, `ToLongFunction`, `ToDoubleFunction`
 
-Các functional interfaces này có thể dùng qua lambda, method reference hoặc đối tượng function được tái sử dụng.
+These functional interfaces can be used via lambdas, method references, or reusable function objects.
 
 ~~~java
 ToIntFunction<String> length = String::length;
@@ -514,9 +514,9 @@ int total = words.stream()
     .sum();
 ~~~
 
-Đây là đoạn minh họa, cần import java.util.function.ToIntFunction và định nghĩa words. **ToIntFunction<T>** nhận một T và trả int.
+This illustrative snippet requires importing `java.util.function.ToIntFunction` and defining `words`. **`ToIntFunction<T>`** takes a `T` and returns `int`.
 
-Tương tự:
+Similarly:
 
 ~~~java
 ToLongFunction<String> parsedLong = Long::parseLong;
@@ -526,7 +526,7 @@ long total = numericTexts.stream()
     .sum();
 ~~~
 
-Và:
+And:
 
 ~~~java
 ToDoubleFunction<String> parsedDouble =
@@ -537,13 +537,13 @@ double total = decimalTexts.stream()
     .sum();
 ~~~
 
-Những ví dụ cần import ToLongFunction, ToDoubleFunction và khai báo collection nguồn thích hợp.
+These examples require importing `ToLongFunction`, `ToDoubleFunction`, and declaring appropriate source collections.
 
-### Overload và method reference
+### Overloads and Method References
 
-**Integer::parseInt** có overload nhận String và String cùng radix int. Nhưng trong ngữ cảnh **ToIntFunction<String>**, compiler chọn một phương thức nhận một tham số String phù hợp.
+**`Integer::parseInt`** has overloads taking `(String)` and `(String, int radix)`. In a **`ToIntFunction<String>`** context, the compiler selects the single-`String`-parameter method.
 
-Nếu lambda cần điều kiện, radix hoặc fallback, viết rõ:
+If a lambda needs a condition, radix, or fallback, write it explicitly:
 
 ~~~java
 int result = Stream.of("FF", "10")
@@ -551,29 +551,29 @@ int result = Stream.of("FF", "10")
     .sum(); // 255 + 16 = 271
 ~~~
 
-Khi converter có thể ném exception, method reference không tự biến lỗi thành Optional. Ví dụ **Integer.parseInt("oops")** vẫn ném NumberFormatException khi mapper thực thi.
+When a converter can throw an exception, a method reference does not automatically convert errors into `Optional`. For instance, **`Integer.parseInt("oops")`** still throws `NumberFormatException` when the mapper runs.
 
-### Generic target typing
+### Generic Target Typing
 
-Nếu nguồn là **Stream<? extends Number>**, một mapper có thể nhận Number và trả primitive:
+If the source is **`Stream<? extends Number>`**, a mapper can accept `Number` and return a primitive:
 
 ~~~java
 ToDoubleFunction<Number> asDouble =
     Number::doubleValue;
 ~~~
 
-Rồi có thể dùng trên Stream<Number> hoặc Stream<? extends Number> theo quy tắc target typing phù hợp. **? super T** trong chữ ký mapToDouble giúp hỗ trợ những mapper xử lý loại đầu vào rộng hơn.
+It can then be used on `Stream<Number>` or `Stream<? extends Number>` under target-typing rules. **`? super T`** in `mapToDouble`'s signature enables mappers that accept a broader input type.
 
-Đừng dùng raw types khi không cần thiết; khai báo generic rõ ràng giúp javac phát hiện mapping sai trước runtime.
+Avoid raw types when unnecessary; explicit generic declarations let `javac` catch wrong mappings before runtime.
 
-## 11. Đặt filter trước hay sau mapToInt?
+## 11. Should `filter` Be Placed Before or After `mapToInt`?
 
-Về chức năng có thể có hai loại lọc:
+Functionally, there are two kinds of filtering:
 
-- **Lọc đối tượng** theo thuộc tính của T trước khi chuyển đổi.
-- **Lọc giá trị số** sau khi chuyển đổi.
+- **Filtering objects** by properties of `T` before conversion.
+- **Filtering numeric values** after conversion.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 long count = users.stream()
@@ -583,19 +583,19 @@ long count = users.stream()
     .count();
 ~~~
 
-Đây là đoạn minh họa, cần định nghĩa User và users. filter trước dùng Predicate<User>; filter sau dùng IntPredicate.
+This is an illustrative snippet requiring `User` and `users` to be defined. The first `filter` takes `Predicate<User>`; the second `filter` takes `IntPredicate`.
 
-**Khi nên lọc trước:** nếu điều kiện loại bỏ dữ liệu mà mapper xử lý tốn chi phí, lọc trước có thể tránh việc chuyển đổi không cần thiết. Chẳng hạn nếu muốn bỏ String rỗng trước khi parseInt, hãy lọc trước.
+**When to filter before:** if the condition discards data that would be expensive for the mapper to process, filtering first avoids unnecessary conversion. For instance, if empty Strings should be dropped before `parseInt`, filter first.
 
-**Khi nên lọc sau:** nếu điều kiện dựa trực tiếp trên giá trị số đã chuyển đổi, dùng primitive filter để biểu đạt rõ yêu cầu.
+**When to filter after:** if the condition relies directly on the converted numeric value, use a primitive filter to express the requirement clearly.
 
-Không được thay đổi thứ tự bừa bãi khi mapper có thể ném lỗi. Ví dụ **parseInt** sẽ thất bại với chuỗi không hợp lệ; nếu có những giá trị có thể bỏ qua được theo chính sách, chúng phải được xử lý trước mapper hoặc bằng parser trả kết quả có thể kiểm soát.
+Never reorder stages arbitrarily when the mapper can throw errors. For instance, **`parseInt`** fails on invalid strings; if certain values may be skipped by policy, handle them before the mapper or use a parser returning a controllable result.
 
-### mapToInt khác flatMapToInt
+### `mapToInt` Differs From `flatMapToInt`
 
-**mapToInt** ánh xạ **mỗi phần tử T thành một int**. Nếu mỗi đối tượng chứa **nhiều số** cần trải phẳng, dùng **flatMapToInt**.
+**`mapToInt`** maps **each `T` element to one `int`**. If each object contains **multiple numbers** that need flattening, use **`flatMapToInt`**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 int total = groups.stream()
@@ -605,15 +605,15 @@ int total = groups.stream()
     .sum();
 ~~~
 
-Nếu group.getNumbers() là List<Integer>, mỗi group có thể đóng góp nhiều số, khác với mapToInt chỉ trả một int trên mỗi group.
+If `group.getNumbers()` is `List<Integer>`, each group can contribute multiple numbers, unlike `mapToInt` which returns only one `int` per group.
 
-Không dùng **mapToInt** để cố trả **int[]** hoặc **IntStream** từ mapper: chữ ký đòi kết quả **int**, không phải một luồng con hay mảng.
+Do not try to make **`mapToInt`** return **`int[]`** or **`IntStream`** from the mapper: the signature requires an **`int`** return value, not a sub-stream or array.
 
 ---
 
-## 12. Xử lý null và chuỗi đầu vào không hợp lệ
+## 12. Handling Null and Invalid Input Strings
 
-Khi gọi:
+When calling:
 
 ~~~java
 Stream.of("12", null, "8")
@@ -621,9 +621,9 @@ Stream.of("12", null, "8")
     .sum();
 ~~~
 
-thì mapper sẽ gặp null và có thể ném lỗi. **mapToInt** không tự loại null hoặc tự sửa chuỗi không hợp lệ.
+the mapper encounters `null` and can throw an error. **`mapToInt`** does not automatically drop nulls or fix invalid strings.
 
-Một quy trình phù hợp với dữ liệu mà null/chuỗi trắng phải **bỏ qua**:
+A workflow suitable when nulls and blank strings are allowed to be **skipped**:
 
 ~~~java
 int total = texts.stream()
@@ -634,22 +634,22 @@ int total = texts.stream()
     .sum();
 ~~~
 
-Đây là đoạn minh họa, cần java.util.Objects, texts phù hợp.
+This illustrative snippet requires `java.util.Objects` and an appropriate `texts`.
 
-**Nhưng bỏ qua không luôn đúng.** Với các hệ thống quan trọng, dữ liệu null hoặc không hợp lệ có thể phải bị **từ chối** kèm thông báo rõ. Chính sách nên được định nghĩa trước khi viết pipeline.
+**However, skipping is not always right.** In critical systems, null or invalid data may need to be **rejected** with a clear error message. Policy should be defined before writing the pipeline.
 
-Chú ý các trường hợp:
+Watch these cases:
 
-- **" 12 "**: parseInt(String) không tự bỏ dấu cách; trim() giúp nếu policy cho phép.
-- **""**: parseInt ném NumberFormatException; bỏ qua hay báo lỗi tùy hợp đồng.
-- **"12x"**: trim không biến thành số; vẫn không hợp lệ.
-- **giá trị vượt phạm vi int**: Integer.parseInt ném NumberFormatException.
-- **null Integer** khi gọi Integer::intValue: unboxing sẽ thất bại bằng NullPointerException.
-- **Double.parseDouble** chấp nhận các biểu diễn đặc biệt như NaN/Infinity theo API; hãy kiểm tra nếu business rule chỉ cho phép số hữu hạn.
+- **`" 12 "`**: `parseInt(String)` does not strip spaces automatically; `trim()` helps if policy permits.
+- **`""`**: `parseInt` throws `NumberFormatException`; skipping or failing depends on the contract.
+- **`"12x"`**: `trim` does not turn it into a number; still invalid.
+- **value outside `int` range**: `Integer.parseInt` throws `NumberFormatException`.
+- **`null Integer`** with `Integer::intValue`: unboxing fails with `NullPointerException`.
+- **`Double.parseDouble`** accepts special representations like `NaN`/`Infinity` per API; check explicitly if business rules only allow finite numbers.
 
-### Ví dụ hoàn chỉnh: pipeline dữ liệu đầu vào có điều kiện
+### Complete Example: Conditional Input Data Pipeline
 
-Tạo tệp **NumericInputPipelineDemo.java**:
+Create the file **`NumericInputPipelineDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -708,14 +708,14 @@ public class NumericInputPipelineDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 NumericInputPipelineDemo.java
 java NumericInputPipelineDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Sum: 35
@@ -725,33 +725,33 @@ Empty sum: 0
 Invalid input: NumberFormatException
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Pipeline bỏ null, trim khoảng trắng, bỏ chuỗi rỗng, sau đó parse "10", "20", "5".
-2. Tổng là 35; trung bình là 35/3, được định dạng thành 11.67.
-3. **max()** trên IntStream rỗng trả OptionalInt rỗng.
-4. **sum()** trên IntStream rỗng trả **0**. Điều này không chứng minh nguồn thực sự chứa giá trị 0.
-5. **Integer.parseInt("oops")** ném NumberFormatException khi terminal operation duyệt tới phần tử này; **mapToInt** không tự xử lý lỗi parse.
+1. The pipeline drops null, trims whitespace, drops empty strings, and then parses `"10"`, `"20"`, `"5"`.
+2. Sum is 35; average is 35/3, formatted as 11.67.
+3. **`max()`** on an empty `IntStream` returns an empty `OptionalInt`.
+4. **`sum()`** on an empty `IntStream` returns **`0`**. This does not prove the source actually contained the value 0.
+5. **`Integer.parseInt("oops")`** throws `NumberFormatException` when the terminal reaches that element; **`mapToInt`** does not handle parse errors on its own.
 
-Nếu dữ liệu không hợp lệ phải được báo cáo theo từng dòng, một pipeline chuyển chuỗi sang đối tượng chứa kết quả và lỗi có thể phù hợp hơn việc bỏ qua bằng filter. Đừng nuốt ngoại lệ tùy tiện chỉ để tính được một tổng.
+If invalid data must be reported per row, a pipeline transforming strings into objects holding results and errors may be better than dropping them via `filter`. Do not swallow exceptions carelessly just to get a sum.
 
-## 13. Luồng rỗng và OptionalInt, OptionalLong, OptionalDouble
+## 13. Empty Streams and `OptionalInt`, `OptionalLong`, `OptionalDouble`
 
-Một số terminal operations trả primitive trực tiếp, trong khi những phép khác trả **Optional** chuyên dụng:
+Some terminal operations return primitives directly, while others return specialized **`Optional`** types:
 
-| Operation | IntStream | LongStream | DoubleStream |
+| Operation | `IntStream` | `LongStream` | `DoubleStream` |
 | --- | --- | --- | --- |
-| **sum()** | int, rỗng → 0 | long, rỗng → 0L | double, rỗng → 0.0 |
-| **count()** | long | long | long |
-| **average()** | OptionalDouble | OptionalDouble | OptionalDouble |
-| **min()** | OptionalInt | OptionalLong | OptionalDouble |
-| **max()** | OptionalInt | OptionalLong | OptionalDouble |
-| **findFirst()** | OptionalInt | OptionalLong | OptionalDouble |
-| **summaryStatistics()** | IntSummaryStatistics | LongSummaryStatistics | DoubleSummaryStatistics |
+| **`sum()`** | `int`, empty → 0 | `long`, empty → 0L | `double`, empty → 0.0 |
+| **`count()`** | `long` | `long` | `long` |
+| **`average()`** | `OptionalDouble` | `OptionalDouble` | `OptionalDouble` |
+| **`min()`** | `OptionalInt` | `OptionalLong` | `OptionalDouble` |
+| **`max()`** | `OptionalInt` | `OptionalLong` | `OptionalDouble` |
+| **`findFirst()`** | `OptionalInt` | `OptionalLong` | `OptionalDouble` |
+| **`summaryStatistics()`** | `IntSummaryStatistics` | `LongSummaryStatistics` | `DoubleSummaryStatistics` |
 
-Điểm cần nhớ: một **OptionalDouble rỗng** không phải là một trung bình bằng 0. Nếu bạn dùng **orElse(0.0)**, đó là **chính sách fallback của ứng dụng**, không phải định nghĩa toán học của trung bình tập rỗng.
+Point to remember: an **empty `OptionalDouble`** does not mean an average of 0. If you call **`orElse(0.0)`**, that is an **application fallback policy**, not the mathematical definition of the average of an empty set.
 
-Ví dụ:
+Example:
 
 ~~~java
 OptionalDouble avg = Stream.<String>empty()
@@ -761,21 +761,21 @@ OptionalDouble avg = Stream.<String>empty()
 System.out.println(avg.isPresent()); // false
 ~~~
 
-Đây là đoạn minh họa cần import OptionalDouble và Stream.
+This illustrative snippet requires importing `OptionalDouble` and `Stream`.
 
-Nếu ứng dụng bắt buộc có ít nhất một phần tử, có thể dùng **orElseThrow(...)** với exception phù hợp. Với hệ thống phân tích dữ liệu, đôi khi nên giữ **OptionalDouble** để caller tự quyết định trường hợp không có dữ liệu.
+If the application requires at least one element, you can use **`orElseThrow(...)`** with an appropriate exception. In analytics systems, it is often better to keep **`OptionalDouble`** so the caller decides how to handle missing data.
 
-### Những trường hợp nguồn chứa null khi đếm
+### Streams Containing Null When Counting
 
-Ví dụ **Stream.of((String) null).mapToInt(...)** có một phần tử null, nhưng mapper có thể gây lỗi khi được thực thi. **Stream.empty()** thì có **không phần tử**. Đừng nhầm luồng chứa null với luồng rỗng.
+For example, **`Stream.of((String) null).mapToInt(...)`** has one null element, and the mapper can fail when executed. **`Stream.empty()`** has **zero elements**. Do not confuse a stream containing null with an empty stream.
 
 ---
 
-## 14. Tràn số: chuyển sang long đúng lúc
+## 14. Overflow: Widening to `long` at the Right Time
 
-**IntStream.sum()** dùng số học int theo Java. Nếu tổng vượt phạm vi **Integer.MIN_VALUE .. Integer.MAX_VALUE**, kết quả có thể bị **overflow**, không tự ném exception.
+**`IntStream.sum()`** uses Java `int` arithmetic. If the sum exceeds **`Integer.MIN_VALUE .. Integer.MAX_VALUE`**, the result can **overflow** without throwing an exception automatically.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> values =
@@ -786,7 +786,7 @@ int wrapped = values.stream()
     .sum();
 ~~~
 
-Giá trị **wrapped** là **Integer.MIN_VALUE** (-2147483648). Nếu mục tiêu là tổng toán học 2147483648, cần tăng kiểu trước khi cộng:
+The value of **`wrapped`** is **`Integer.MIN_VALUE`** (-2147483648). If the goal is the mathematical sum 2147483648, widen the type before summing:
 
 ~~~java
 long exact = values.stream()
@@ -794,11 +794,11 @@ long exact = values.stream()
     .sum();
 ~~~
 
-**exact** bằng 2147483648L.
+**`exact`** equals 2147483648L.
 
-### Chuyển kiểu sau sum là quá muộn
+### Converting Types After `sum` Is Too Late
 
-Sai:
+Wrong:
 
 ~~~java
 long stillWrong = (long) values.stream()
@@ -806,9 +806,9 @@ long stillWrong = (long) values.stream()
     .sum();
 ~~~
 
-Tổng đã tràn trong int trước, rồi mới được cast sang long; giá trị đã sai không thể phục hồi.
+The sum already overflowed inside `int` first, and only afterward was cast to `long`; the corrupted value cannot be recovered.
 
-Đúng:
+Correct:
 
 ~~~java
 long total = values.stream()
@@ -816,7 +816,7 @@ long total = values.stream()
     .sum();
 ~~~
 
-Nếu chính các giá trị long cũng có thể tạo tổng vượt long, LongStream.sum() cũng có nguy cơ overflow. Khi cần kiểm tra:
+If the `long` values themselves can sum beyond `long` limits, `LongStream.sum()` also risks overflow. When checking is needed:
 
 ~~~java
 long checked = values.stream()
@@ -824,35 +824,35 @@ long checked = values.stream()
     .reduce(0L, Math::addExact);
 ~~~
 
-Đây là đoạn minh họa với values kiểu List<Integer>; **Math.addExact(long,long)** ném ArithmeticException nếu tổng vượt long. Nhưng trong **parallel stream**, quá trình reduce phải được cân nhắc với hợp đồng associativity và xử lý exception của phép toán; ưu tiên đơn giản, tuần tự và kiểm thử kỹ nếu tài chính hoặc số học cần exactness.
+This is an illustrative snippet with `values` of type `List<Integer>`; **`Math.addExact(long,long)`** throws `ArithmeticException` if the sum overflows `long`. However, in a **parallel stream**, reduction must respect associativity contracts and exception handling of the operation; prefer simple, sequential execution and thorough testing when financial or arithmetic exactness is required.
 
-### Nhân trước khi ánh xạ
+### Multiplying Before Mapping
 
-Nếu cần tính quantity × unitPrice mà cả hai là int, dùng **(long) quantity * unitPrice** trước khi mapToLong trả kết quả. Chỉ thay kiểu trả về của mapper sau một phép nhân int đã overflow sẽ không sửa lỗi.
+If you need `quantity × unitPrice` where both are `int`, use **`(long) quantity * unitPrice`** before returning from `mapToLong`. Changing only the mapper's return type after an `int` multiplication has already overflowed will not fix the bug.
 
-## 15. BigDecimal cho tiền và giới hạn của double
+## 15. `BigDecimal` for Money and Limits of `double`
 
-**DoubleStream.sum()** rất hữu ích cho phép đo, nhưng không bảo đảm tính chính xác thập phân đối với các giá trị như 0.10 và 0.20. Khi dùng tiền, cân nhắc **BigDecimal**.
+**`DoubleStream.sum()`** is very useful for measurements, yet does not guarantee decimal exactness for values like 0.10 and 0.20. For money, consider **`BigDecimal`**.
 
-Ví dụ:
+Example:
 
 ~~~java
 BigDecimal total = money.stream()
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Đây là đoạn minh họa, cần import BigDecimal và có danh sách money. **BigDecimal("0.10")** và **BigDecimal("0.20")** cộng đúng thành **0.30** theo số học thập phân.
+This illustrative snippet requires importing `BigDecimal` and having a `money` list. **`BigDecimal("0.10")`** and **`BigDecimal("0.20")`** add up accurately to **`0.30`** in decimal arithmetic.
 
-Lưu ý:
+Notes:
 
-- Nên tạo BigDecimal từ **chuỗi thập phân** hoặc các factory phù hợp khi cần giữ đúng giá trị decimal, không tùy tiện dùng **new BigDecimal(0.1)**.
-- BigDecimal không phải primitive stream; nó được xử lý trong **Stream<BigDecimal>** với reduce hoặc collector thích hợp.
-- Nếu miền nghiệp vụ dùng long theo đơn vị cent, **mapToLong** cũng có thể rất tốt khi các phép nhân/cộng được thiết kế tránh overflow.
-- Đừng đổi BigDecimal thành double rồi khẳng định tổng tiền luôn chính xác.
+- Prefer constructing `BigDecimal` from **decimal strings** or appropriate factories when exact decimal values are required; avoid carelessly calling **`new BigDecimal(0.1)`**.
+- `BigDecimal` has no primitive stream; it is processed in **`Stream<BigDecimal>`** with `reduce` or a suitable collector.
+- If the business domain uses `long` in cents, **`mapToLong`** can also work very well when multiplications and additions are designed to avoid overflow.
+- Do not convert `BigDecimal` to `double` and claim monetary sums are always exact.
 
-### Ví dụ hoàn chỉnh: overflow và tiền
+### Complete Example: Overflow and Money
 
-Tạo tệp **NumericOverflowDemo.java**:
+Create the file **`NumericOverflowDemo.java`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -895,7 +895,7 @@ public class NumericOverflowDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 NumericOverflowDemo.java
@@ -911,28 +911,28 @@ Narrowing: ArithmeticException
 Exact money: 0.30
 ~~~
 
-**Phân tích:** int sum đã tràn; mapToLong giúp cộng bằng long; Math.toIntExact chỉ cho phép thu hẹp nếu giá trị nằm trong int. BigDecimal thực hiện phép cộng decimal đúng với hai input string.
+**Analysis:** `int` sum overflowed; `mapToLong` sums in `long`; `Math.toIntExact` permits narrowing only if the value fits in `int`. `BigDecimal` performs exact decimal addition on the two string inputs.
 
-**Không mở rộng kết luận:** mapToLong không tự giải quyết mọi bài toán về overflow hoặc precision. Nó chỉ đưa ra kiểu số nguyên có miền lớn hơn int.
+**Do not overgeneralize:** `mapToLong` does not solve every overflow or precision problem. It simply provides an integer type with a wider range than `int`.
 
 ---
 
-## 16. Chuyển đổi giữa các primitive streams
+## 16. Converting Between Primitive Streams
 
-Sau khi đã có IntStream, LongStream hoặc DoubleStream, bạn có thể tiếp tục biến đổi bằng các operation chuyên biệt.
+Once you have an `IntStream`, `LongStream`, or `DoubleStream`, you can continue transforming with specialized operations.
 
-Các API quen thuộc:
+Familiar APIs:
 
-- **IntStream.map(IntUnaryOperator)**: int → int.
-- **IntStream.mapToLong(IntToLongFunction)**: int → long.
-- **IntStream.mapToDouble(IntToDoubleFunction)**: int → double.
-- **IntStream.mapToObj(IntFunction<R>)**: int → R.
-- **IntStream.asLongStream()** và **asDoubleStream()**: mở rộng giá trị sang primitive stream loại khác.
-- **LongStream.mapToInt(LongToIntFunction)** hoặc **mapToDouble(LongToDoubleFunction)**.
-- **DoubleStream.mapToInt(DoubleToIntFunction)** hoặc **mapToLong(DoubleToLongFunction)**.
-- **boxed()**: chuyển primitive stream thành Stream wrapper.
+- **`IntStream.map(IntUnaryOperator)`**: `int` → `int`.
+- **`IntStream.mapToLong(IntToLongFunction)`**: `int` → `long`.
+- **`IntStream.mapToDouble(IntToDoubleFunction)`**: `int` → `double`.
+- **`IntStream.mapToObj(IntFunction<R>)`**: `int` → `R`.
+- **`IntStream.asLongStream()`** and **`asDoubleStream()`**: widen values to another primitive stream type.
+- **`LongStream.mapToInt(LongToIntFunction)`** or **`mapToDouble(LongToDoubleFunction)`**.
+- **`DoubleStream.mapToInt(DoubleToIntFunction)`** or **`mapToLong(DoubleToLongFunction)`**.
+- **`boxed()`**: convert a primitive stream into a wrapper Stream.
 
-Ví dụ:
+Example:
 
 ~~~java
 long total = Stream.of("2", "5", "8")
@@ -941,30 +941,30 @@ long total = Stream.of("2", "5", "8")
     .sum();
 ~~~
 
-**total = 15L**. Không có boxing bắt buộc chỉ để chuyển IntStream sang LongStream.
+**`total = 15L`**. No boxing is required just to convert `IntStream` to `LongStream`.
 
-### Chuyển từ double sang int có thể mất dữ liệu
+### Converting From `double` to `int` Can Lose Data
 
-**DoubleStream.mapToInt(d -> (int) d)** thực hiện **narrowing conversion** theo Java: phần thập phân bị cắt về 0, giá trị ngoài phạm vi/NaN có những quy tắc chuyển đổi đặc biệt. Đây không phải phép làm tròn toán học gần nhất.
+**`DoubleStream.mapToInt(d -> (int) d)`** performs a Java **narrowing conversion**: the fractional part is truncated toward zero, and out-of-range/`NaN` values follow special conversion rules. This is not round-to-nearest.
 
-Nếu muốn rounding cụ thể, hãy dùng **Math.round(...)** và xác nhận kiểu/phạm vi kết quả:
+If specific rounding is needed, use **`Math.round(...)`** and verify the result type and range:
 
 ~~~java
 long rounded = Math.round(3.6); // 4L
 ~~~
 
-Không trộn phép làm tròn với ép kiểu thu hẹp nếu dữ liệu nhạy cảm về độ chính xác.
+Do not confuse rounding with narrowing casts if data is precision-sensitive.
 
-### mapToObj khác boxed
+### `mapToObj` vs. `boxed`
 
-- **boxed()** giữ giá trị số nhưng đưa vào wrapper: 3 → Integer(3).
-- **mapToObj(...)** cho phép tạo bất kỳ đối tượng R: 3 → "3 items", một DTO, một record (nếu đang dùng JDK mới) hoặc một domain object.
+- **`boxed()`** preserves the numeric value inside a wrapper: `3` → `Integer(3)`.
+- **`mapToObj(...)`** lets you construct any object `R`: `3` → `"3 items"`, a DTO, a `record` (on modern JDKs), or a domain object.
 
-Trong bài học Java 8, những ví dụ runnable dùng class thông thường thay vì record để giữ khả năng biên dịch ở JDK 8.
+In a Java 8 lesson, runnable examples use regular classes rather than records to maintain JDK 8 compilability.
 
-## 17. Ví dụ hoàn chỉnh: nối các phép biến đổi số
+## 17. Complete Example: Chaining Numeric Transformations
 
-Tạo tệp **PrimitiveConversionDemo.java**:
+Create the file **`PrimitiveConversionDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -1009,7 +1009,7 @@ public class PrimitiveConversionDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 PrimitiveConversionDemo.java
@@ -1025,63 +1025,63 @@ Squares: [4, 25, 64]
 Formatted: [2.0, 5.0, 8.0]
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **mapToInt(Integer::parseInt)** chuyển String thành int; **asLongStream()** mở rộng thành long rồi tính tổng.
-2. **mapToLong(Long::parseLong)** đọc String thành long; **asDoubleStream()** tạo double primitive values, average cho 5.0.
-3. **map(n -> n*n)** trên IntStream là **IntStream.map**, vẫn trả IntStream; sau **boxed()**, collect cho List<Integer>.
-4. **mapToDouble(Double::parseDouble)** tạo DoubleStream; **mapToObj** định dạng từng số thành String dùng Locale.ROOT.
-5. Tất cả pipeline đều được tạo mới từ **texts.stream()**, không tái sử dụng một Stream đã có terminal operation.
+1. **`mapToInt(Integer::parseInt)`** converts Strings to `int`; **`asLongStream()`** widens to `long` and then sums.
+2. **`mapToLong(Long::parseLong)`** reads Strings as `long`; **`asDoubleStream()`** produces `double` primitive values, averaging 5.0.
+3. **`map(n -> n * n)`** on `IntStream` is **`IntStream.map`**, still returning `IntStream`; after **`boxed()`**, `collect` produces `List<Integer>`.
+4. **`mapToDouble(Double::parseDouble)`** produces a `DoubleStream`; **`mapToObj`** formats each number as a String using `Locale.ROOT`.
+5. All pipelines are created fresh from **`texts.stream()`**, without reusing a Stream after a terminal operation.
 
-## 18. Nhìn lại Stream.map và các phương thức mapTo* trên primitive stream
+## 18. Revisiting `Stream.map` vs. `mapTo*` Methods on Primitive Streams
 
-Đây là điểm phân biệt quan trọng khi đọc code:
+This is an important distinction when reading code:
 
 ~~~java
 Stream<String> source = Stream.of("10", "20");
 IntStream ints = source.mapToInt(Integer::parseInt);
 ~~~
 
-Sau dòng thứ hai, đối tượng được giữ trong biến ints là **IntStream**. Nếu muốn chuyển **int thành long**, bạn không gọi **ints.mapToLong(Integer::longValue)** vì kiểu đầu vào giờ là primitive int, không phải Integer object. Trên IntStream, mapper tương ứng nhận **int**.
+After the second line, the object held in `ints` is an **`IntStream`**. If you want to convert **`int` to `long`**, you do not call **`ints.mapToLong(Integer::longValue)`** because the input type is now primitive `int`, not an `Integer` object. On `IntStream`, the corresponding mapper accepts **`int`**.
 
-Dùng:
+Use:
 
 ~~~java
 LongStream widened = ints.mapToLong(i -> (long) i);
 ~~~
 
-Hoặc đơn giản:
+Or simply:
 
 ~~~java
 LongStream widened = ints.asLongStream();
 ~~~
 
-Đây là các đoạn minh họa thay thế: **không dùng lại cùng ints cho cả hai nhánh**. Việc gọi một intermediate operation có thể liên kết một Stream vào pipeline; tạo hai nhánh từ cùng một Stream không phải mô hình hợp lệ.
+These are alternative illustrative snippets: **do not reuse the same `ints` for both branches**. Calling an intermediate operation links a Stream into a pipeline; splitting two branches off the same Stream is not a valid model.
 
-### Bảng chọn API theo kiểu hiện tại
+### API Selection Table by Current Stream Type
 
-| Kiểu nguồn hiện tại | Muốn kết quả | Chọn |
+| Current Source Type | Desired Result | Choose |
 | --- | --- | --- |
-| Stream<T> | Stream<R> | map(Function<T,R>) |
-| Stream<T> | IntStream | mapToInt(ToIntFunction<T>) |
-| Stream<T> | LongStream | mapToLong(ToLongFunction<T>) |
-| Stream<T> | DoubleStream | mapToDouble(ToDoubleFunction<T>) |
-| IntStream | IntStream | map(IntUnaryOperator) |
-| IntStream | LongStream | mapToLong(IntToLongFunction) / asLongStream() |
-| IntStream | DoubleStream | mapToDouble(IntToDoubleFunction) / asDoubleStream() |
-| IntStream | Stream<R> | mapToObj(IntFunction<R>) |
-| LongStream | Stream<Long> | boxed() |
-| DoubleStream | Stream<Double> | boxed() |
+| `Stream<T>` | `Stream<R>` | `map(Function<T,R>)` |
+| `Stream<T>` | `IntStream` | `mapToInt(ToIntFunction<T>)` |
+| `Stream<T>` | `LongStream` | `mapToLong(ToLongFunction<T>)` |
+| `Stream<T>` | `DoubleStream` | `mapToDouble(ToDoubleFunction<T>)` |
+| `IntStream` | `IntStream` | `map(IntUnaryOperator)` |
+| `IntStream` | `LongStream` | `mapToLong(IntToLongFunction)` / `asLongStream()` |
+| `IntStream` | `DoubleStream` | `mapToDouble(IntToDoubleFunction)` / `asDoubleStream()` |
+| `IntStream` | `Stream<R>` | `mapToObj(IntFunction<R>)` |
+| `LongStream` | `Stream<Long>` | `boxed()` |
+| `DoubleStream` | `Stream<Double>` | `boxed()` |
 
-Đây là lý do method reference cần có **chữ ký tương thích với functional interface của bước pipeline đang gọi**. Thay đổi từ Stream<Integer> sang IntStream khiến kiểu đầu vào của mapper chuyển từ Integer object sang int primitive.
+This is why a method reference must have a **signature compatible with the functional interface of the pipeline stage being called**. Changing from `Stream<Integer>` to `IntStream` switches the mapper's input type from `Integer` object to primitive `int`.
 
 ---
 
-## 19. Hiệu năng: lợi ích primitive stream và những giới hạn
+## 19. Performance: Benefits of Primitive Streams and Their Limits
 
-Primitive streams giúp tránh **boxing/unboxing** không cần thiết trong các bước xử lý số, đặc biệt khi thao tác trên nhiều phần tử.
+Primitive streams help avoid unnecessary **boxing/unboxing** in numeric processing steps, especially across many elements.
 
-Ví dụ:
+Example:
 
 ~~~java
 int sum = values.stream()
@@ -1089,33 +1089,33 @@ int sum = values.stream()
     .sum();
 ~~~
 
-so với pipeline boxed tổng quát:
+compared with a general boxed pipeline:
 
 ~~~java
 int sum = values.stream()
     .reduce(0, Integer::sum);
 ~~~
 
-Hai đoạn là lựa chọn thay thế, giả định values là List<Integer> không chứa null. Đoạn đầu rõ ý định chuyển về primitive rồi tính tổng. Đoạn sau vẫn hợp lệ nhưng dùng API generic reduce và có thể phát sinh thao tác boxing/unboxing.
+These two snippets are alternatives assuming `values` is a `List<Integer>` without nulls. The first clearly states intent to switch to primitives and sum. The second is still valid yet uses the generic `reduce` API and may incur boxing/unboxing operations.
 
-**Không khẳng định mapToInt luôn nhanh hơn trong mọi hoàn cảnh.** Hiệu năng phụ thuộc nguồn dữ liệu, JIT, số lượng phần tử, độ phức tạp mapper, cách collect, việc dùng parallel và cấu trúc bộ nhớ. Hãy đo benchmark thực tế khi tối ưu hóa quan trọng.
+**Do not claim `mapToInt` is always faster in every situation.** Performance depends on data source, JIT, element count, mapper complexity, collection strategy, parallelism, and memory layout. Measure with real benchmarks when optimization matters.
 
-Các yếu tố khác:
+Other factors:
 
-- Nếu đầu vào vốn là List<Integer>, những Integer objects đã tồn tại; mapToInt chỉ tránh boxing ở **các bước số học tiếp theo**, không làm dữ liệu đầu vào magically primitive.
-- Nếu dữ liệu vốn nằm trong **int[]**, dùng **Arrays.stream(intArray)** trả IntStream trực tiếp, có thể đơn giản hơn tạo Stream<Integer>.
-- **IntStream.range(...)** cung cấp dãy int theo khoảng; không cần tạo danh sách Integer chỉ để thực hiện vòng lặp số học.
-- Với dữ liệu quá nhỏ, code rõ ràng và đúng hợp đồng thường quan trọng hơn chi phí boxing vi mô.
+- If the input is already `List<Integer>`, those `Integer` objects already exist; `mapToInt` only avoids boxing in **subsequent arithmetic steps**, without magically making input data primitive.
+- If the data is already in an **`int[]`**, **`Arrays.stream(intArray)`** returns `IntStream` directly, which can be simpler than creating a `Stream<Integer>`.
+- **`IntStream.range(...)`** provides an integer sequence over a range; no need to allocate a list of `Integer` just to run a numeric loop.
+- For very small datasets, readable code and contract correctness usually matter more than micro-level boxing costs.
 
-### Parallel không tự loại mọi chi phí
+### Parallelism Does Not Automatically Eliminate Overhead
 
-Có thể dùng **parallelStream().mapToInt(...).sum()**, nhưng không mặc nhiên nhanh hơn sequential. Mapper cần tránh mutable shared state và side effects; sự phân chia công việc, chi phí kết hợp và kích thước nguồn quyết định hiệu quả.
+You can use **`parallelStream().mapToInt(...).sum()`**, though it is not automatically faster than sequential. The mapper must avoid mutable shared state and side effects; work splitting, combining costs, and source size determine effectiveness.
 
-Với số thực, giảm/thay đổi thứ tự cộng trong xử lý song song có thể làm kết quả double khác biệt do tính không kết hợp tuyệt đối của floating-point arithmetic. Không dùng parallel như một cách bảo đảm kết quả double chính xác hơn.
+With floating-point numbers, changing summation order in parallel execution can alter `double` results due to the non-associativity of floating-point arithmetic. Do not use parallelism as a way to guarantee more accurate `double` results.
 
-## 20. Tính lazy và side effects của mapper
+## 20. Laziness and Mapper Side Effects
 
-Một intermediate operation như **mapToInt** thường **lazy**:
+An intermediate operation like **`mapToInt`** is usually **lazy**:
 
 ~~~java
 IntStream lengths = words.stream()
@@ -1125,21 +1125,21 @@ IntStream lengths = words.stream()
     });
 ~~~
 
-Chưa có terminal operation, mapper có thể chưa được gọi. Khi gọi sum()/toArray()/forEach(...), pipeline mới được tiêu thụ.
+Without a terminal operation, the mapper may not be called yet. When `sum()`/`toArray()`/`forEach(...)` is called, the pipeline is consumed.
 
-Tuy nhiên không nên dùng side effect trong mapper như một phần bắt buộc của business logic. Một số terminal operations có thể tối ưu dựa trên kích thước nguồn và bỏ qua việc chạy mapper nếu không cần đánh giá giá trị để sinh kết quả; cũng có short-circuit operations khiến không phải mọi phần tử đều được xử lý.
+However, do not use side effects inside a mapper as a mandatory part of business logic. Some terminal operations can optimize using source size and skip running the mapper if values do not need to be evaluated to produce the result; short-circuiting operations can also leave some elements unprocessed.
 
-**Ví dụ cần tránh:** dùng mapToInt chỉ để ghi log cho từng phần tử, sau đó gọi count() và kỳ vọng mọi dòng log đều xuất hiện. Một pipeline có thể tối ưu số phần tử đầu ra mà không cần thực thi mapper trong một số ngữ cảnh hợp lệ.
+**Example to avoid:** using `mapToInt` solely to log each element, then calling `count()` expecting every log line to appear. A pipeline can optimize output count without running the mapper in valid contexts.
 
-Hãy ưu tiên **pure mapper**: cùng input cho cùng output, không sửa state dùng chung, không phụ thuộc thứ tự chạy. Nếu thực sự cần side effect, chọn một terminal operation phù hợp với yêu cầu và hiểu quy tắc thứ tự của nó.
+Prefer **pure mappers**: same input yields same output, no shared state mutations, no dependence on execution order. If side effects are genuinely needed, pick a terminal operation matching the requirement and understand its ordering rules.
 
-## 21. Hợp đồng số học của double: NaN, Infinity và precision
+## 21. Arithmetic Contracts of `double`: `NaN`, Infinity, and Precision
 
-Trong DoubleStream, các giá trị có thể gồm **NaN**, **positive Infinity** và **negative Infinity**. Các terminal operations như sum(), min(), max(), average() tuân theo hợp đồng số học floating-point của Java, không phải luôn giống quy tắc số thực toán học thông thường.
+In `DoubleStream`, values may include **`NaN`**, **positive Infinity**, and **negative Infinity**. Terminal operations like `sum()`, `min()`, `max()`, and `average()` follow Java's floating-point arithmetic contracts, which do not always match ordinary real-number math.
 
-### NaN
+### `NaN`
 
-Nếu mapper trả **Double.NaN**, kết quả thống kê liên quan có thể mang NaN theo hợp đồng API. Nếu ứng dụng không cho phép NaN, lọc hoặc từ chối rõ ràng:
+If a mapper returns **`Double.NaN`**, related summary results can become `NaN` per the API contract. If the application forbids `NaN`, filter or reject it explicitly:
 
 ~~~java
 double total = readings.stream()
@@ -1148,72 +1148,72 @@ double total = readings.stream()
     .sum();
 ~~~
 
-Đây là đoạn minh họa và **Double.isFinite(double)** có từ Java 8. Lọc bỏ NaN/Infinity là một **chính sách dữ liệu**, không tự động đúng cho mọi hệ thống. Nếu giá trị bất thường phải được báo lỗi thay vì bỏ qua, hãy validate trước.
+This is an illustrative snippet, and **`Double.isFinite(double)`** has existed since Java 8. Filtering out `NaN`/`Infinity` is a **data policy**, not automatically appropriate for every system. If anomalous values must raise an error instead of being skipped, validate beforehand.
 
-### Floating-point summation
+### Floating-Point Summation
 
-Do làm tròn nhị phân, **DoubleStream.sum()** có thể khác một tổng toán học thập phân chính xác. Đừng kiểm tra double bằng **==** khi cần so sánh gần đúng với tolerance có ý nghĩa. Với tiền, dùng BigDecimal hoặc integer minor units như đã nêu.
+Because of binary rounding, **`DoubleStream.sum()`** can differ from an exact decimal sum. Do not compare `double` values using **`==`** when approximate comparison with a meaningful tolerance is needed. For currency, use `BigDecimal` or integer minor units as explained earlier.
 
-### Khác nhau giữa dữ liệu "không có" và NaN
+### Difference Between "No Data" and `NaN`
 
-- **average()** trên luồng rỗng trả **OptionalDouble.empty()**.
-- **average()** trên luồng có dữ liệu NaN có thể trả **OptionalDouble có giá trị NaN**.
+- **`average()`** on an empty stream returns **`OptionalDouble.empty()`**.
+- **`average()`** on a stream containing `NaN` can return an **`OptionalDouble` holding `NaN`**.
 
-Hai tình huống không đồng nghĩa. **isPresent()** không phải phép kiểm tra dữ liệu hữu hạn; cần kiểm tra **Double.isFinite(...)** nếu hợp đồng yêu cầu.
+The two situations are not synonymous. **`isPresent()`** is not a check for finite data; check **`Double.isFinite(...)`** if the contract requires it.
 
 ---
 
-## 22. Bảng so sánh ba phép ánh xạ
+## 22. Comparison Table of the Three Mapping Operations
 
-| Nội dung | mapToInt | mapToLong | mapToDouble |
+| Aspect | `mapToInt` | `mapToLong` | `mapToDouble` |
 | --- | --- | --- | --- |
-| Đầu vào | Stream<T> | Stream<T> | Stream<T> |
-| Mapper | ToIntFunction<T> | ToLongFunction<T> | ToDoubleFunction<T> |
-| Mapper trả | int | long | double |
-| Kết quả | IntStream | LongStream | DoubleStream |
-| sum() trả | int | long | double |
-| average() trả | OptionalDouble | OptionalDouble | OptionalDouble |
-| min/max trả | OptionalInt | OptionalLong | OptionalDouble |
-| toArray() trả | int[] | long[] | double[] |
-| boxed() trả | Stream<Integer> | Stream<Long> | Stream<Double> |
-| Ứng dụng ví dụ | Length, quantity, age | Id numeric, count lớn, cent | Temperature, score, measurement |
-| Rủi ro đặc thù | Tràn int | Tràn long | Precision, NaN, Infinity |
-| Có thể dùng lại sau terminal? | Không | Không | Không |
+| Input | `Stream<T>` | `Stream<T>` | `Stream<T>` |
+| Mapper | `ToIntFunction<T>` | `ToLongFunction<T>` | `ToDoubleFunction<T>` |
+| Mapper returns | `int` | `long` | `double` |
+| Result | `IntStream` | `LongStream` | `DoubleStream` |
+| `sum()` returns | `int` | `long` | `double` |
+| `average()` returns | `OptionalDouble` | `OptionalDouble` | `OptionalDouble` |
+| `min`/`max` returns | `OptionalInt` | `OptionalLong` | `OptionalDouble` |
+| `toArray()` returns | `int[]` | `long[]` | `double[]` |
+| `boxed()` returns | `Stream<Integer>` | `Stream<Long>` | `Stream<Double>` |
+| Example applications | Length, quantity, age | Numeric ID, large count, cents | Temperature, score, measurement |
+| Specific risks | `int` overflow | `long` overflow | Precision, `NaN`, `Infinity` |
+| Reusable after terminal? | No | No | No |
 
-**Lựa chọn kiểu không chỉ dựa trên “kiểu nào lớn hơn”.** Chọn theo miền giá trị, cách đo, yêu cầu chính xác và hợp đồng nghiệp vụ.
+**Type selection is not just "which type is larger."** Choose based on value domain, measurement style, accuracy requirements, and business contracts.
 
-## 23. Những lỗi phổ biến
+## 23. Common Mistakes
 
-| Lỗi | Vì sao xảy ra | Cách xử lý |
+| Mistake | Why It Happens | How to Handle |
 | --- | --- | --- |
-| Dùng **map(String::length)** rồi gọi sum() | map trả Stream<Integer>, không có sum() trực tiếp | Dùng mapToInt |
-| Dùng mapToInt nhưng mapper trả String | ToIntFunction phải trả int | Chuyển đổi/parse thành int |
-| Dùng **mapToInt(Integer::parseInt)** với null | Mapper có thể gặp null | Validate/filter theo chính sách |
-| Dùng parseInt trên chuỗi sai | NumberFormatException | Làm sạch/kiểm tra đầu vào, báo lỗi rõ |
-| Mong mapToInt tự chạy ngay | Intermediate thường lazy | Cần terminal operation |
-| Gọi hai terminal operations trên cùng IntStream | Stream single-use | Tạo Stream mới hoặc summaryStatistics |
-| Cộng các giá trị lớn bằng IntStream.sum() | Int overflow | Widen sang long **trước** sum |
-| Cộng long quá phạm vi | LongStream.sum cũng có thể overflow | Kiểm tra range/Math.addExact/BigInteger |
-| Lấy **average().getAsDouble()** của luồng rỗng | OptionalDouble rỗng | Kiểm tra isPresent hoặc fallback có chủ đích |
-| Dùng orElse(0) rồi coi trung bình rỗng là 0 thật | “Không có dữ liệu” khác giá trị 0 | Giữ Optional khi cần |
-| Dùng double cho tiền chính xác decimal | Floating-point rounding | BigDecimal hoặc long minor units |
-| Dùng **Double::isFinite** để âm thầm lọc mọi dữ liệu xấu | Có thể che giấu data issue | Chọn reject hay filter rõ ràng |
-| Dùng **(int) doubleValue** rồi cho là Math.round | Cast cắt phần thập phân, có quy tắc biên | Dùng API rounding phù hợp |
-| Dùng boxed() rồi quên boxing | Đưa primitive về object | Chỉ boxed khi cần Stream wrapper |
-| Dùng mapToInt để trả nhiều số trên một item | mapToInt là one-to-one | flatMapToInt nếu cần flatten |
-| Dùng parallel mà mapper sửa shared List | Data race, side effects | Dùng pure mapper/collector phù hợp |
-| Dùng count() để bảo đảm mapper side-effect chạy | Có thể tối ưu, bỏ qua mapper | Không dùng side effect như invariant |
-| Lấy toArray rồi gán Integer[] | IntStream.toArray trả int[] | Dùng int[] hoặc boxed |
-| Dùng mapper thu hẹp long sang int không kiểm tra | Có thể mất dữ liệu | Dùng Math.toIntExact khi cần |
-| Coi mapToDouble luôn tạo số chính xác | double vẫn là floating-point | Định nghĩa tolerance/BigDecimal |
+| Using **`map(String::length)`** then calling `sum()` | `map` returns `Stream<Integer>`, which lacks `sum()` directly | Use `mapToInt` |
+| Using `mapToInt` when mapper returns `String` | `ToIntFunction` must return `int` | Convert/parse to `int` |
+| Using **`mapToInt(Integer::parseInt)`** with null | Mapper can encounter null | Validate/filter per policy |
+| Calling `parseInt` on malformed strings | `NumberFormatException` | Clean/validate input, report errors clearly |
+| Expecting `mapToInt` to run immediately | Intermediates are usually lazy | Needs a terminal operation |
+| Calling two terminal operations on the same `IntStream` | Streams are single-use | Create a fresh Stream or `summaryStatistics` |
+| Summing large values with `IntStream.sum()` | `int` overflow | Widen to `long` **before** summing |
+| Summing `long` beyond range | `LongStream.sum()` can also overflow | Check range/`Math.addExact`/`BigInteger` |
+| Calling **`average().getAsDouble()`** on an empty stream | Empty `OptionalDouble` | Check `isPresent` or use an intentional fallback |
+| Using `orElse(0)` and treating empty average as real 0 | "No data" differs from value 0 | Keep `Optional` when needed |
+| Using `double` for exact decimal currency | Floating-point rounding | `BigDecimal` or `long` minor units |
+| Using **`Double::isFinite`** to silently drop all bad data | Can hide data issues | Explicitly choose reject vs. filter |
+| Using **`(int) doubleValue`** thinking it equals `Math.round` | Cast truncates decimals with boundary rules | Use an appropriate rounding API |
+| Calling `boxed()` and forgetting boxing cost | Converts primitive back to objects | Only call `boxed` when a wrapper Stream is needed |
+| Using `mapToInt` to return multiple numbers per item | `mapToInt` is one-to-one | Use `flatMapToInt` if flattening is needed |
+| Using parallel while mapper mutates shared List | Data races, side effects | Use pure mappers / suitable collectors |
+| Using `count()` to ensure mapper side effects run | Optimizer may skip mapper | Never rely on side effects as invariants |
+| Assigning `toArray` result to `Integer[]` | `IntStream.toArray` returns `int[]` | Use `int[]` or `boxed` |
+| Narrowing `long` to `int` in mapper without checks | Possible silent data loss | Use `Math.toIntExact` when needed |
+| Assuming `mapToDouble` always produces exact numbers | `double` is still floating-point | Define tolerance/`BigDecimal` |
 
-## 24. Bài tập thực hành có đáp án
+## 24. Practice Exercises With Answers
 
-### Bài 1 — Chuyển độ dài String
+### Exercise 1 — Converting String Lengths
 
-Cho List<String> words = Arrays.asList("A","BB","CCC"). Dùng một pipeline tính tổng độ dài.
+Given `List<String> words = Arrays.asList("A","BB","CCC")`. Use one pipeline to compute total length.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 int total = words.stream()
@@ -1221,17 +1221,17 @@ int total = words.stream()
     .sum();
 ~~~
 
-**total = 6**. Đoạn này cần import List/Arrays và khai báo trong method.
+**`total = 6`**. Requires importing `List`/`Arrays` and placing inside a method.
 
-### Bài 2 — Tại sao map không có sum?
+### Exercise 2 — Why Doesn't `map` Have `sum`?
 
-**Stream<String>.map(String::length)** có kiểu trả về gì?
+What is the return type of **`Stream<String>.map(String::length)`**?
 
-**Đáp án:** Stream<Integer>. Dùng **mapToInt(String::length)** để nhận IntStream và gọi sum() trực tiếp.
+**Answer:** `Stream<Integer>`. Use **`mapToInt(String::length)`** to obtain an `IntStream` and call `sum()` directly.
 
-### Bài 3 — Tính tổng tiền cent
+### Exercise 3 — Summing Cents
 
-Order có method **long getTotalCents()**. Tính tổng:
+`Order` has **`long getTotalCents()`**. Compute the total:
 
 ~~~java
 long total = orders.stream()
@@ -1239,11 +1239,11 @@ long total = orders.stream()
     .sum();
 ~~~
 
-**Đáp án:** đây là đúng hướng nếu dữ liệu cent nằm trong miền long và hợp đồng cộng không bị overflow. Nếu dữ liệu có nguy cơ vượt long, cần cơ chế số học an toàn hơn.
+**Answer:** this is the right direction provided cent values fit in `long` and summing does not overflow. If data risks exceeding `long`, use safer arithmetic mechanisms.
 
-### Bài 4 — Trung bình không có phần tử
+### Exercise 4 — Average With No Elements
 
-Điều gì xảy ra với:
+What happens with:
 
 ~~~java
 OptionalDouble average = Stream.<String>empty()
@@ -1251,53 +1251,53 @@ OptionalDouble average = Stream.<String>empty()
     .average();
 ~~~
 
-**Đáp án:** OptionalDouble.empty(). Không nên gọi getAsDouble() mà không kiểm tra. Nếu dùng orElse(0.0), đó là chính sách fallback của ứng dụng.
+**Answer:** `OptionalDouble.empty()`. Do not call `getAsDouble()` without checking. If using `orElse(0.0)`, that is an application fallback policy.
 
-### Bài 5 — Int overflow
+### Exercise 5 — Int Overflow
 
-Cho **Integer.MAX_VALUE** và 1. IntStream.sum() sẽ trả bao nhiêu?
+Given **`Integer.MAX_VALUE`** and `1`, what will `IntStream.sum()` return?
 
-**Đáp án:** **-2147483648** do overflow của số học int. Dùng mapToLong(Integer::longValue) trước sum để được **2147483648L**.
+**Answer:** **`-2147483648`** due to `int` arithmetic overflow. Use `mapToLong(Integer::longValue)` before summing to get **`2147483648L`**.
 
-### Bài 6 — Parse chuỗi rỗng
+### Exercise 6 — Parsing Empty String
 
-Vì sao pipeline **Stream.of("12","","4").mapToInt(Integer::parseInt).sum()** có thể lỗi?
+Why can the pipeline **`Stream.of("12","","4").mapToInt(Integer::parseInt).sum()`** fail?
 
-**Đáp án:** Integer.parseInt("") ném NumberFormatException. Xác định rõ trường hợp rỗng nên được bỏ qua, dùng giá trị mặc định hay báo lỗi.
+**Answer:** `Integer.parseInt("")` throws `NumberFormatException`. Clarify whether empty strings should be skipped, assigned a default, or rejected with an error.
 
-### Bài 7 — mapToInt hay flatMapToInt?
+### Exercise 7 — `mapToInt` or `flatMapToInt`?
 
-Một Batch chứa List<Integer> items và bạn muốn stream tất cả số của nhiều Batch. Dùng gì?
+A `Batch` contains `List<Integer> items` and you want a stream of all numbers across multiple `Batch`es. What should you use?
 
-**Đáp án:** **flatMapToInt(batch -> batch.getItems().stream().mapToInt(Integer::intValue))** nếu mỗi Batch đóng góp nhiều số. mapToInt chỉ trả một int cho mỗi Batch.
+**Answer:** **`flatMapToInt(batch -> batch.getItems().stream().mapToInt(Integer::intValue))`** if each `Batch` contributes multiple numbers. `mapToInt` returns only one `int` per `Batch`.
 
-### Bài 8 — Boxing
+### Exercise 8 — Boxing
 
-**IntStream.boxed()** trả kiểu gì?
+What type does **`IntStream.boxed()`** return?
 
-**Đáp án:** **Stream<Integer>**. Dùng khi cần collector hoặc API generic trên wrapper objects. Nếu chỉ cần sum/max/min, giữ primitive stream.
+**Answer:** **`Stream<Integer>`**. Use when a collector or generic API on wrapper objects is needed. If only sum/max/min are needed, stay in the primitive stream.
 
-### Bài 9 — Định dạng kết quả double
+### Exercise 9 — Formatting `double` Results
 
-Vì sao các phép cộng double không luôn trả đúng số thập phân lý tưởng?
+Why don't `double` additions always return exact ideal decimal values?
 
-**Đáp án:** biểu diễn floating-point nhị phân có sai số làm tròn. Với tiền chính xác, cân nhắc BigDecimal hoặc long theo minor unit thay vì mapToDouble.
+**Answer:** binary floating-point representation has rounding error. For exact money, consider `BigDecimal` or `long` in minor units instead of `mapToDouble`.
 
-### Bài 10 — Mutable state và parallel
+### Exercise 10 — Mutable State and Parallelism
 
-Một mapper tăng một shared int variable trong **parallelStream().mapToInt(...)** có phải cách đáng tin để đếm phần tử?
+Is a mapper incrementing a shared `int` variable inside **`parallelStream().mapToInt(...)`** a reliable way to count elements?
 
-**Đáp án:** không. Có nguy cơ data race và những vấn đề về side effects/optimization. Dùng **count()** hoặc collector/reduction phù hợp.
+**Answer:** no. There is a risk of data races and side-effect/optimization issues. Use **`count()`** or an appropriate collector/reduction.
 
-### Bài 11 — Hai lần sum và average
+### Exercise 11 — Calling Both `sum` and `average`
 
-Bạn tạo **IntStream stream = products.stream().mapToInt(Product::getQuantity)** rồi gọi sum() và average() trên cùng stream. Hợp lệ không?
+You create **`IntStream stream = products.stream().mapToInt(Product::getQuantity)`** and then call `sum()` and `average()` on the same stream. Is this valid?
 
-**Đáp án:** không. IntStream đã bị tiêu thụ bởi sum(). Dùng **summaryStatistics()** trong một lượt hoặc tạo Stream mới cho lượt thứ hai.
+**Answer:** no. `IntStream` was already consumed by `sum()`. Use **`summaryStatistics()`** in one pass or create a fresh Stream for the second pass.
 
-### Bài 12 — Lọc theo giá trị số
+### Exercise 12 — Filtering by Numeric Value
 
-Muốn đếm người dùng active và từ 18 tuổi:
+To count active users aged 18 or older:
 
 ~~~java
 long count = users.stream()
@@ -1307,59 +1307,59 @@ long count = users.stream()
     .count();
 ~~~
 
-**Đáp án:** filter đầu xét đối tượng; mapToInt chuyển sang age int; filter sau xét int; count trả long. Đoạn minh họa cần User/users được khai báo.
+**Answer:** the first `filter` inspects objects; `mapToInt` converts to `int` age; the second `filter` inspects `int`; `count` returns `long`. This illustrative snippet requires `User` and `users` to be declared.
 
-### Bài 13 — Long sang int
+### Exercise 13 — `long` to `int`
 
-Cần chuyển một long về int nhưng muốn phát hiện overflow. Cách nào rõ hơn cast?
+You need to convert a `long` to `int` while detecting overflow. What is clearer than a cast?
 
-**Đáp án:** **Math.toIntExact(longValue)** ném ArithmeticException khi giá trị nằm ngoài int.
+**Answer:** **`Math.toIntExact(longValue)`** throws `ArithmeticException` when the value is outside `int` range.
 
-### Bài 14 — NaN
+### Exercise 14 — `NaN`
 
-Một phép đo có thể là Double.NaN. **DoubleStream.average().isPresent()** có đủ để xác nhận đó là giá trị hữu hạn không?
+A measurement can be `Double.NaN`. Is **`DoubleStream.average().isPresent()`** sufficient to confirm the value is finite?
 
-**Đáp án:** không. OptionalDouble có thể có giá trị NaN. Nếu cần số hữu hạn, kiểm tra **Double.isFinite(...)** theo chính sách dữ liệu.
+**Answer:** no. `OptionalDouble` can hold `NaN`. If finite numbers are required, check **`Double.isFinite(...)`** per your data policy.
 
-### Bài 15 — Nhìn kiểu API
+### Exercise 15 — Checking API Types
 
-Bạn đã có **IntStream**. Có nên gọi **mapToInt** của Stream<T> để nhân mỗi giá trị với 2 không?
+You already have an **`IntStream`**. Should you call `Stream<T>`'s **`mapToInt`** to multiply each value by 2?
 
-**Đáp án:** không cần. Trên IntStream, dùng **map(n -> n * 2)**; nó vẫn trả IntStream.
+**Answer:** unnecessary. On `IntStream`, use **`map(n -> n * 2)`**; it still returns an `IntStream`.
 
-## 25. Checklist thiết kế pipeline số học
+## 25. Numeric Pipeline Design Checklist
 
-**Trước khi ánh xạ:**
+**Before mapping:**
 
-- Đầu vào đang là Stream<T>, IntStream, LongStream hay DoubleStream?
-- Một phần tử đầu vào được ánh xạ thành **một** số hay **nhiều** số?
-- Kiểu đúng của giá trị đầu ra là int, long, double hay BigDecimal?
-- Có null, chuỗi trắng, chuỗi lỗi hoặc số vượt phạm vi không?
-- Mapper có thể ném exception hoặc mang side effect không?
+- Is the input currently `Stream<T>`, `IntStream`, `LongStream`, or `DoubleStream`?
+- Does one input element map to **one** number or **multiple** numbers?
+- Is the right output value type `int`, `long`, `double`, or `BigDecimal`?
+- Can there be nulls, blank strings, invalid strings, or out-of-range numbers?
+- Can the mapper throw exceptions or carry side effects?
 
-**Trong pipeline:**
+**Inside the pipeline:**
 
-- Dùng mapToInt/Long/Double với mapper trả đúng primitive.
-- Đặt filter ở vị trí phù hợp để loại dữ liệu theo chính sách.
-- Không tái sử dụng Stream hoặc primitive stream sau terminal operation.
-- Không dùng boxing trung gian nếu mục tiêu chỉ là tổng hợp số.
-- Nếu cần nhiều thống kê trong một lượt, cân nhắc summaryStatistics().
-- Cẩn thận với chuyển kiểu trước/sau phép toán có thể overflow.
-- Tránh shared mutable state trong parallel stream.
+- Use `mapToInt`/`Long`/`Double` with a mapper returning the right primitive.
+- Place `filter` in the proper position to exclude data according to policy.
+- Never reuse a `Stream` or primitive stream after a terminal operation.
+- Avoid intermediate boxing if the only goal is numeric aggregation.
+- If multiple statistics are needed in one pass, consider `summaryStatistics()`.
+- Be careful with type conversions before vs. after operations that can overflow.
+- Avoid shared mutable state in parallel streams.
 
-**Sau khi tính:**
+**After computing:**
 
-- Kết quả rỗng được xử lý đúng qua OptionalInt/Long/Double?
-- Có cần kiểm tra NaN/Infinity cho dữ liệu double?
-- Số tiền có cần decimal exactness không?
-- Có cần chuyển về Stream object bằng boxed/mapToObj?
-- stdout và test có dùng locale phù hợp nếu định dạng số?
-- Test các trường hợp: không dữ liệu, một phần tử, null, input lỗi, giá trị biên int/long và precision của double.
+- Are empty results handled properly via `OptionalInt`/`Long`/`Double`?
+- Does `double` data require checking for `NaN`/`Infinity`?
+- Do monetary amounts require decimal exactness?
+- Do you need to return to an object Stream via `boxed`/`mapToObj`?
+- Do stdout and tests use an explicit locale when formatting numbers?
+- Test cases: empty data, single element, null, bad input, `int`/`long` boundary values, and `double` precision.
 
-## Tổng kết
+## Summary
 
-**mapToInt**, **mapToLong** và **mapToDouble** là các intermediate operations trên **Stream<T>** để ánh xạ mỗi đối tượng thành một giá trị primitive, lần lượt tạo **IntStream**, **LongStream** và **DoubleStream**. Chúng dùng **ToIntFunction**, **ToLongFunction** và **ToDoubleFunction**, phù hợp với lambda hoặc method reference có kiểu trả về tương ứng.
+**`mapToInt`**, **`mapToLong`**, and **`mapToDouble`** are intermediate operations on **`Stream<T>`** that map each object to a primitive value, producing **`IntStream`**, **`LongStream`**, and **`DoubleStream`** respectively. They accept **`ToIntFunction`**, **`ToLongFunction`**, and **`ToDoubleFunction`**, compatible with lambdas or method references having the corresponding return type.
 
-Primitive streams giúp code tính tổng, trung bình, cực trị và thống kê rõ ràng, đồng thời tránh boxing không cần thiết ở nhiều bước số học. Tuy nhiên, bạn vẫn cần chọn đúng miền số: **int** có thể overflow, **long** cũng có giới hạn, **double** có sai số và giá trị đặc biệt. Những operation trả **Optional** biểu diễn tình huống không có dữ liệu; không tự gán cho nó một ý nghĩa nghiệp vụ không được quy định.
+Primitive streams make code for sums, averages, extrema, and statistics clear while avoiding unnecessary boxing across numeric steps. However, you must still choose the right numeric domain: **`int`** can overflow, **`long`** also has limits, and **`double`** has rounding errors and special values. Operations returning **`Optional`** represent missing data; do not assign them an undocumented business meaning.
 
-Hãy dùng **mapToInt** khi cần int, **mapToLong** cho long, **mapToDouble** cho double; giữ primitive stream nếu tiếp tục tính số, dùng **boxed()/mapToObj()** khi cần quay lại đối tượng và dùng **flatMapToInt** khi mỗi đầu vào chứa nhiều số. Cuối cùng, nhớ rằng các pipeline vẫn **lazy**, **single-use**, không tự validate dữ liệu đầu vào và không biến các phép tính sai miền số thành chính xác.
+Use **`mapToInt`** when `int` is needed, **`mapToLong`** for `long`, and **`mapToDouble`** for `double`; stay in the primitive stream for further numeric calculations, use **`boxed()`/`mapToObj()`** when returning to objects, and use **`flatMapToInt`** when each input yields multiple numbers. Finally, remember that pipelines remain **lazy**, **single-use**, do not validate input data automatically, and do not make wrong-domain arithmetic accurate.

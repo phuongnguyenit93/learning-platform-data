@@ -1,70 +1,70 @@
-# Giới hạn gán trường thành phần trong compact constructor của Java record
+# Restrictions on Component Field Assignment in Java Record Compact Constructors
 
-## 1. Quy tắc quan trọng nhất
+## 1. The most important rule
 
-Với một `record`, các tên trong **record header** là *record components*. Mỗi component có một trường instance tương ứng, do Java khai báo ngầm định với các thuộc tính **`private final`**. Khi viết **compact canonical constructor** (thường gọi ngắn là *compact constructor*), lập trình viên **không được tự gán** vào các trường thành phần ấy trong thân constructor.
+For a `record`, the names in the **record header** are *record components*. Each component has a corresponding instance field implicitly declared by Java with **`private final`** modifiers. When writing a **compact canonical constructor** (often shortened to *compact constructor*), the programmer **must not manually assign** to those component fields inside the constructor body.
 
-Ví dụ:
+Example:
 
 ```java
 record Person(String name, int age) {
     Person {
-        name = name.trim(); // ĐÚNG: gán lại tham số ngầm định "name"
+        name = name.trim(); // CORRECT: reassigns the implicit parameter "name"
         if (age < 0) {
             throw new IllegalArgumentException("age must be >= 0");
         }
-        // this.name = name; // SAI: không được tự gán component field
-        // this.age = age;   // SAI: Java tự khởi tạo sau thân constructor
+        // this.name = name; // WRONG: cannot assign component field directly
+        // this.age = age;   // WRONG: Java auto-initializes after constructor body
     }
 }
 ```
 
-**Phân biệt hai đối tượng được gán:**
+**Distinguish the two assignment targets:**
 
-- `name = name.trim();`: vế trái `name` là **tham số ngầm định của constructor**, có thể thay đổi để chuẩn hóa đầu vào.
-- `this.name = name;`: vế trái `this.name` là **component field `private final`** của object; gán như vậy trong compact constructor là lỗi biên dịch.
-- Nếu thân compact constructor hoàn tất **bình thường**, Java tự gán các tham số cuối cùng cho các component fields theo thứ tự khai báo trên header. Vì thế **không cần** viết câu lệnh khởi tạo trường.
+- `name = name.trim();`: the left-hand side `name` is the **implicit constructor parameter**, which can be modified to normalize input.
+- `this.name = name;`: the left-hand side `this.name` is the object's **`private final` component field**; assigning to it in a compact constructor is a compile-time error.
+- If the compact constructor body completes **normally**, Java automatically assigns the final parameters to the component fields in the order declared in the header. Therefore, you **do not need** to write field initialization statements.
 
-Record đã trở thành tính năng chính thức từ **Java 16** (JEP 395), và các quy tắc này vẫn có trong Java hiện hành. Những ví dụ trong bài dùng Java **17+**, không dựa vào record preview trước đây.
+Records became a standard feature in **Java 16** (JEP 395), and these rules remain in current Java. The examples in this lesson use Java **17+**, without relying on the earlier preview records.
 
-## 2. Constructor nào đang được nói đến?
+## 2. Which constructor are we talking about?
 
 ```java
 record Product(String code, int quantity) {
     Product {
-        // Compact constructor: KHÔNG lặp lại danh sách tham số.
+        // Compact constructor: DO NOT repeat the parameter list.
     }
 }
 ```
 
-`Product { ... }` là một **compact canonical constructor**. Chữ ký và danh sách tham số của nó do Java suy ra từ `(String code, int quantity)` trong header. Điều này khác với **normal canonical constructor**:
+`Product { ... }` is a **compact canonical constructor**. Its signature and parameter list are inferred by Java from `(String code, int quantity)` in the header. This differs from a **normal canonical constructor**:
 
 ```java
 record Product(String code, int quantity) {
     Product(String code, int quantity) {
-        // Normal canonical constructor: khai báo đầy đủ tham số.
+        // Normal canonical constructor: explicitly declares all parameters.
         this.code = code;
         this.quantity = quantity;
     }
 }
 ```
 
-Hai ví dụ trên là **hai phiên bản thay thế nhau** của cùng record; **không đặt cả hai constructor trong cùng một record**, vì chúng cùng đại diện cho canonical constructor.
+The two examples above are **alternative versions** of the same record; **do not place both constructors in the same record**, because both represent the canonical constructor.
 
-| Đặc điểm | Compact canonical constructor | Normal canonical constructor |
+| Characteristic | Compact canonical constructor | Normal canonical constructor |
 | --- | --- | --- |
-| Cú pháp | `Product { ... }` | `Product(String code, int quantity) { ... }` |
-| Tham số component | Ngầm định từ header | Viết tường minh |
-| Được gán lại tham số để chuẩn hóa? | Có: `code = code.trim()` | Có nếu tham số không khai báo `final` |
-| Được viết `this.code = code;`? | **Không** | **Có**, và cần khởi tạo đủ các component fields theo quy tắc *definite assignment* |
-| Ai khởi tạo component fields? | Java tự gán khi thân compact constructor hoàn tất bình thường | Constructor tường minh phải chịu trách nhiệm khởi tạo |
-| Dùng phù hợp | Validate, chuẩn hóa, sao chép phòng vệ đầu vào | Cần điều khiển khởi tạo trường theo dạng constructor đầy đủ |
+| Syntax | `Product { ... }` | `Product(String code, int quantity) { ... }` |
+| Component parameters | Implicit from header | Explicitly written |
+| Reassign parameter to normalize? | Yes: `code = code.trim()` | Yes, unless parameter is declared `final` |
+| Allowed to write `this.code = code;`? | **No** | **Yes**, and all component fields must be initialized per *definite assignment* rules |
+| Who initializes component fields? | Java auto-assigns when compact constructor body completes normally | Explicit constructor is responsible for initialization |
+| Best suited for | Validation, normalization, defensive copying of inputs | Needing explicit field-initialization control in full constructor form |
 
-**Đừng nhầm:** Quy tắc “cấm `this.code = ...`” áp dụng cho **thân compact constructor**. Gán component field trong **normal canonical constructor** hợp lệ khi đáp ứng các quy tắc dành cho trường `final`; đó là hai kiểu khai báo khác nhau.
+**Do not confuse:** The "forbid `this.code = ...`" rule applies to a **compact constructor body**. Assigning component fields in a **normal canonical constructor** is valid when satisfying rules for `final` fields; they are two distinct declaration forms.
 
-## 3. Cơ chế Java gán trường sau compact constructor
+## 3. Mechanism of Java assigning fields after a compact constructor
 
-Xét:
+Consider:
 
 ```java
 record Interval(int start, int end) {
@@ -78,43 +78,43 @@ record Interval(int start, int end) {
 }
 ```
 
-Với `new Interval(9, 3)`, luồng khái niệm là:
+With `new Interval(9, 3)`, the conceptual flow is:
 
-1. Tham số ngầm định ban đầu: `start = 9`, `end = 3`.
-2. Kiểm tra `start > end` đúng, nên hai **tham số** được hoán đổi: `start = 3`, `end = 9`.
-3. Thân compact constructor kết thúc bình thường.
-4. **Java ngầm gán** `this.start` bằng tham số `start` (3) và `this.end` bằng tham số `end` (9).
-5. Record được khởi tạo hoàn chỉnh. `new Interval(9, 3)` cho biểu diễn `Interval[start=3, end=9]`.
+1. Initial implicit parameters: `start = 9`, `end = 3`.
+2. The check `start > end` is true, so the two **parameters** are swapped: `start = 3`, `end = 9`.
+3. The compact constructor body ends normally.
+4. **Java implicitly assigns** `this.start` from parameter `start` (3) and `this.end` from parameter `end` (9).
+5. The record is completely initialized. `new Interval(9, 3)` produces `Interval[start=3, end=9]`.
 
-Để hiểu hiệu ứng, có thể hình dung thao tác tự động sau ở **mức ngữ nghĩa** (không viết vào compact constructor):
+To understand the effect, you can picture the following automatic operations at the **semantic level** (do not copy into a compact constructor):
 
 ```java
-// MÔ PHỎNG Ý NGHĨA cuối compact constructor, KHÔNG phải mã được phép chép vào:
+// SEMANTIC ILLUSTRATION of the end of a compact constructor, NOT valid code to paste in:
 this.start = start;
 this.end = end;
 ```
 
-Theo đặc tả, Java khởi tạo các component fields theo **thứ tự các component khai báo trong header**. Nếu thân constructor ném ngoại lệ, constructor **không hoàn tất bình thường**, nên đối tượng không được trả về như một instance đã khởi tạo thành công.
+Per the specification, Java initializes component fields in **the order components are declared in the header**. If the constructor body throws an exception, the constructor **does not complete normally**, so no successfully initialized instance is returned.
 
-### Vì sao `start` và `this.start` khác nhau?
+### Why are `start` and `this.start` different?
 
-Trong thân compact constructor, tên đơn giản `start` biểu thị **tham số ngầm định `start`**, không phải trường của instance. Điều này cho phép kiểm tra và sửa giá trị đầu vào:
+Inside a compact constructor body, the simple name `start` denotes the **implicit parameter `start`**, not the instance field. This enables validating and adjusting input values:
 
 ```java
 record NonNegative(int value) {
     NonNegative {
-        value = Math.max(0, value); // HỢP LỆ: sửa tham số
+        value = Math.max(0, value); // VALID: updates parameter
     }
 }
 ```
 
-Trường tương ứng vẫn là `private final int value`. Java không có cơ chế setter cho component field sau khi constructor kết thúc.
+The corresponding field remains `private final int value`. Java has no setter mechanism for component fields after the constructor finishes.
 
-## 4. Điều được làm: kiểm tra và chuẩn hóa tham số
+## 4. What is allowed: validating and normalizing parameters
 
-Compact constructor được thiết kế để **validate** dữ liệu và/hoặc **normalize** các tham số trước khi Java tự lưu chúng vào trường.
+Compact constructors are designed to **validate** data and/or **normalize** parameters before Java automatically stores them in fields.
 
-### 4.1. Chặn dữ liệu sai bằng ngoại lệ
+### 4.1. Rejecting invalid data with exceptions
 
 ```java
 record Age(int value) {
@@ -126,9 +126,9 @@ record Age(int value) {
 }
 ```
 
-`new Age(25)` hợp lệ; `new Age(-1)` ném `IllegalArgumentException`. **`throw` là hợp lệ** trong compact constructor; nó dừng việc tạo đối tượng khi dữ liệu đầu vào không hợp lệ.
+`new Age(25)` succeeds; `new Age(-1)` throws `IllegalArgumentException`. **`throw` is valid** in a compact constructor; it aborts object creation when input data is invalid.
 
-### 4.2. Chuẩn hóa chuỗi trước khi lưu
+### 4.2. Normalizing strings before storing
 
 ```java
 record Username(String value) {
@@ -142,32 +142,32 @@ record Username(String value) {
 }
 ```
 
-`new Username("  ALICE ")` dẫn đến `value()` trả `"alice"`. Các phép gán đều tác động vào **tham số `value`**, và Java lưu phiên bản cuối khi khởi tạo component field.
+`new Username("  ALICE ")` results in `value()` returning `"alice"`. All assignments act on the **parameter `value`**, and Java stores its final version when initializing the component field.
 
-Trong xử lý chuỗi dùng để lưu trữ/đối chiếu không phụ thuộc ngôn ngữ tự nhiên, `Locale.ROOT` tránh sự phụ thuộc ngoài ý muốn vào locale mặc định của máy. Việc có nên lowercase dữ liệu là quyết định nghiệp vụ; không áp dụng tự động với thông tin phân biệt chữ hoa/chữ thường.
+In string processing used for storage/comparison independent of natural language, `Locale.ROOT` avoids unintended dependence on the machine's default locale. Whether to lowercase data is a business decision; do not apply it automatically to case-sensitive information.
 
-### 4.3. Sao chép đầu vào tham chiếu khi cần
+### 4.3. Copying reference inputs when needed
 
 ```java
 record Tags(java.util.List<String> values) {
     Tags {
-        values = java.util.List.copyOf(values); // Gán lại THAM SỐ
+        values = java.util.List.copyOf(values); // Reassigns the PARAMETER
     }
 }
 ```
 
-`List.copyOf` tạo ra danh sách không sửa được và tránh giữ tham chiếu đến một danh sách nguồn có thể bị sửa. Record chỉ bảo đảm **bất biến nông** cho trường `private final`: nếu một component chứa `List`, mảng, hay đối tượng mutable, bản thân `final` không tự đóng băng dữ liệu phía trong. Với danh sách các phần tử mutable, còn cần xem xét sao chép/thiết kế ở cấp phần tử.
+`List.copyOf` produces an unmodifiable list and avoids retaining a reference to a source list that could be mutated. Records only guarantee **shallow immutability** for `private final` fields: if a component holds a `List`, array, or mutable object, `final` itself does not freeze the inner data. For a list of mutable elements, element-level copying/design must also be considered.
 
-Ví dụ trên vẫn tuân thủ nguyên tắc: thay tham số `values` bằng tham chiếu đến danh sách đã được phòng vệ; **không** dùng `this.values = ...` trong compact constructor.
+The example above still follows the rule: replace the `values` parameter with a reference to the protected list; **do not** use `this.values = ...` inside the compact constructor.
 
-## 5. Điều bị cấm: tự gán component fields
+## 5. What is forbidden: assigning component fields directly
 
-### 5.1. Gán trực tiếp `this.field = ...` là lỗi
+### 5.1. Direct assignment `this.field = ...` is an error
 
-Tệp sau **cố ý không biên dịch**:
+The following file **intentionally does not compile**:
 
 ```java
-// BadField.java — cố ý sai để quan sát compiler
+// BadField.java — intentionally wrong to observe the compiler
 record BadField(int value) {
     BadField {
         this.value = value;
@@ -175,15 +175,15 @@ record BadField(int value) {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 javac --release 17 BadField.java
 ```
 
-Kết quả là **lỗi biên dịch**, chẳng hạn `cannot assign a value to final variable value`. Java không “bỏ qua” dòng gán này rồi tự khởi tạo lần nữa: việc gán component field trong thân compact constructor bị cấm.
+The result is a **compile-time error**, such as `cannot assign a value to final variable value`. Java does not "ignore" this assignment and auto-initialize again: assigning a component field in a compact constructor body is prohibited.
 
-Sửa:
+Fix:
 
 ```java
 record FixedField(int value) {
@@ -191,73 +191,73 @@ record FixedField(int value) {
         if (value < 0) {
             throw new IllegalArgumentException("negative value");
         }
-        // Không cần this.value = value.
+        // No need for this.value = value.
     }
 }
 ```
 
-### 5.2. Gán kết hợp hoặc tăng/giảm trường cũng sai
+### 5.2. Compound assignment or increment/decrement on fields is also invalid
 
-Các biểu thức sau đều cố thay đổi **component field** và **không hợp lệ** trong thân compact constructor:
+All of the following expressions attempt to mutate a **component field** and are **invalid** inside a compact constructor body:
 
 ```java
-// Những dòng cố ý sai nếu đặt trong record Counter(int count) { Counter { ... } }
-this.count += 1; // SAI: compound assignment vào component field
-this.count++;    // SAI: tăng component field
-++this.count;    // SAI: tăng component field
+// Intentionally wrong lines if placed inside record Counter(int count) { Counter { ... } }
+this.count += 1; // WRONG: compound assignment to component field
+this.count++;    // WRONG: incrementing component field
+++this.count;    // WRONG: incrementing component field
 ```
 
-Ngược lại, `count += 1;` hoặc `count++;` (không có `this.`) thay đổi **tham số ngầm định** và hợp lệ khi kiểu/phép toán cho phép. Cần phân biệt rõ biến bị gán, không chỉ nhìn thấy toán tử `=`.
+Conversely, `count += 1;` or `count++;` (without `this.`) modifies the **implicit parameter** and is valid when types/operations permit. Carefully distinguish which variable is being assigned, not merely looking for the `=` operator.
 
-### 5.3. Đọc trường chưa được khởi tạo là vấn đề khác
+### 5.3. Reading an uninitialized field is a separate issue
 
-Trong thân compact constructor, việc cố đọc trực tiếp `this.value` trước điểm tự khởi tạo có thể bị chặn bởi kiểm tra *definite assignment*:
+Inside a compact constructor body, attempting to read `this.value` directly before the auto-initialization point can be blocked by *definite assignment* checks:
 
 ```java
-// BadRead.java — cố ý sai
+// BadRead.java — intentionally wrong
 record BadRead(int value) {
     BadRead {
-        System.out.println(this.value); // LỖI: value có thể chưa được khởi tạo
+        System.out.println(this.value); // ERROR: value might not have been initialized
     }
 }
 ```
 
-Với `javac --release 17`, ví dụ trên báo `variable value might not have been initialized`. Nếu cần kiểm tra hay in giá trị đầu vào bên trong compact constructor, hãy dùng **tham số**:
+With `javac --release 17`, the example above reports `variable value might not have been initialized`. If you need to inspect or print the input value inside a compact constructor, use the **parameter**:
 
 ```java
 record DebugValue(int value) {
     DebugValue {
-        System.out.println(value); // Đúng: đọc tham số ngầm định
+        System.out.println(value); // Correct: reads implicit parameter
     }
 }
 ```
 
-Không dựa vào accessor `value()` trong giai đoạn khởi tạo để lấy một trạng thái component field chưa được hoàn tất. Chuẩn hóa mọi dữ liệu thông qua các tham số trước khi kết thúc compact constructor.
+Do not rely on the `value()` accessor during construction to read an incomplete component field state. Normalize all data through the parameters before exiting the compact constructor.
 
-## 6. Giới hạn điều khiển luồng cũng ảnh hưởng đến phép gán
+## 6. Control-flow restrictions also affect assignments
 
-### 6.1. Không viết `return` trong thân compact constructor
+### 6.1. Do not write `return` inside a compact constructor body
 
 ```java
-// BadReturn.java — cố ý không biên dịch
+// BadReturn.java — intentionally does not compile
 record BadReturn(int value) {
     BadReturn {
         if (value == 0) {
-            return; // LỖI: compact constructor không được chứa return
+            return; // ERROR: compact constructor must not have return statements
         }
     }
 }
 ```
 
-Với `javac --release 17`, trình biên dịch báo lỗi kiểu `compact constructor must not have return statements`. Dù `return;` không mang giá trị, nó vẫn không được phép trong compact constructor.
+With `javac --release 17`, the compiler reports an error like `compact constructor must not have return statements`. Even a value-less `return;` is disallowed in a compact constructor.
 
-Nếu muốn bác bỏ giá trị không hợp lệ, dùng `throw new IllegalArgumentException(...)`; nếu muốn chấp nhận, để luồng chạy đến cuối thân constructor, Java sẽ tự gán các trường. `return` không phải cách bỏ qua việc khởi tạo một vài component.
+If you want to reject an invalid value, use `throw new IllegalArgumentException(...)`; if you want to accept it, let execution reach the end of the constructor body so Java assigns the fields automatically. `return` is not a way to skip initializing certain components.
 
-### 6.2. Không gọi constructor khác bằng `this(...)` hoặc `super(...)` trong thân compact constructor
+### 6.2. Do not invoke another constructor via `this(...)` or `super(...)` inside a compact constructor body
 
-Một compact constructor không được chứa **explicit constructor invocation**. Vì nó chính là canonical constructor, Java đã xác định trách nhiệm khởi tạo tất cả component fields sau khi thân hoàn tất bình thường.
+A compact constructor must not contain an **explicit constructor invocation**. Since it is itself the canonical constructor, Java already defines the responsibility of initializing all component fields after the body completes normally.
 
-Nếu muốn có **constructor phụ** nhận danh sách tham số khác, viết constructor phụ riêng và ủy quyền về canonical constructor:
+If you want an **additional constructor** accepting a different parameter list, write a separate additional constructor and delegate to the canonical constructor:
 
 ```java
 record Product(String code, int quantity) {
@@ -267,16 +267,16 @@ record Product(String code, int quantity) {
     }
 
     Product(String code) {
-        this(code, 1); // HỢP LỆ trong constructor phụ, không đặt trong Product { ... }
+        this(code, 1); // VALID in an additional constructor, not placed in Product { ... }
     }
 }
 ```
 
-Không tạo thêm một compact constructor thứ hai hoặc đồng thời khai báo compact constructor và normal canonical constructor với cùng chữ ký trong một record.
+Do not add a second compact constructor or declare both a compact constructor and a normal canonical constructor with the same signature in a record.
 
-### 6.3. Tất cả component fields được khởi tạo như một bộ
+### 6.3. All component fields are initialized as a single set
 
-Dù compact constructor chỉ kiểm tra một component, Java vẫn tự gán **tất cả** component fields sau thân constructor. Không phải viết lệnh gán cho từng trường và cũng không thể lựa chọn “chỉ khởi tạo `name`, để `age` chưa khởi tạo” trên một đối tượng tạo thành công.
+Even if a compact constructor validates only one component, Java still automatically assigns **all** component fields after the constructor body. You do not write assignment statements for each field, nor can you choose to "initialize only `name`, leaving `age` uninitialized" on a successfully created object.
 
 ```java
 record Person(String name, int age) {
@@ -284,14 +284,14 @@ record Person(String name, int age) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("name required");
         }
-        // age không bị thay đổi, nhưng Java vẫn tự khởi tạo age từ tham số.
+        // age is untouched, yet Java still auto-initializes age from its parameter.
     }
 }
 ```
 
-## 7. Ví dụ độc lập chạy được với Java 17+
+## 7. Standalone example runnable with Java 17+
 
-Lưu thành tệp **`CompactConstructorDemo.java`**:
+Save as **`CompactConstructorDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -363,14 +363,14 @@ public class CompactConstructorDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac --release 17 CompactConstructorDemo.java
 java CompactConstructorDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Interval[start=3, end=9]
@@ -381,33 +381,33 @@ BOX
 Rejected: empty code
 ```
 
-**Giải thích theo từng dòng:**
+**Line-by-line explanation:**
 
-1. `Interval[start=3, end=9]`: hai **tham số** `start`/`end` được đổi chỗ; Java tự khởi tạo hai component fields bằng các giá trị cuối.
-2. `Product[code=ITEM-7, quantity=2]`: tham số `code` được trim rồi chuyển uppercase; `quantity` giữ nguyên.
-3. `BOX`: constructor phụ `Product(String)` gọi `this(code, 1)` để về compact canonical constructor; accessor `code()` thấy dữ liệu đã được chuẩn hóa.
-4. `[java]`: tham số `values` được thay bằng `List.copyOf(values)` trước khi Java khởi tạo field. Sửa danh sách gốc sau đó không làm đổi danh sách đã lưu.
-5. `4`: normal canonical constructor `Explicit(int value)` dùng `this.value = value;` **hợp lệ**. Điều này đối chiếu trực tiếp với lệnh gán bị cấm ở compact constructor.
-6. `Rejected: empty code`: compact constructor kiểm tra tên rỗng và ném ngoại lệ; không có `Product` hợp lệ nào được trả về.
+1. `Interval[start=3, end=9]`: the two **parameters** `start`/`end` are swapped; Java automatically initializes both component fields with the final values.
+2. `Product[code=ITEM-7, quantity=2]`: parameter `code` is trimmed and uppercased; `quantity` stays unchanged.
+3. `BOX`: additional constructor `Product(String)` calls `this(code, 1)` to reach the compact canonical constructor; the `code()` accessor observes the normalized data.
+4. `[java]`: parameter `values` is replaced with `List.copyOf(values)` before Java initializes the field. Mutating the original list afterward does not alter the stored list.
+5. `4`: normal canonical constructor `Explicit(int value)` uses `this.value = value;` **validly**. This directly contrasts with the forbidden assignment in a compact constructor.
+6. `Rejected: empty code`: compact constructor catches the blank name and throws an exception; no valid `Product` is returned.
 
-Ví dụ được thiết kế với tính năng record đã chính thức, không cần `--enable-preview`.
+The example is designed using standardized record features, without `--enable-preview`.
 
-## 8. Bảng xử lý tình huống thực tế
+## 8. Practical scenario reference table
 
-| Việc muốn làm trong compact constructor | Cách đúng | Cách sai/nhầm |
+| What you want to do in a compact constructor | Correct way | Wrong/confused way |
 | --- | --- | --- |
-| Chuẩn hóa tên | `name = name.trim();` | `this.name = name.trim();` |
-| Ép giá trị không âm | `value = Math.max(value, 0);` | `this.value = Math.max(this.value, 0);` |
-| Đổi chỗ hai mốc | Đổi `start`, `end` (tham số) | Đổi `this.start`, `this.end` |
-| Kiểm tra điều kiện | `if (x < 0) throw ...;` | Dùng `return;` để kết thúc sớm |
-| Copy danh sách | `items = List.copyOf(items);` | `this.items = List.copyOf(items);` |
-| Gán toàn bộ trường | **Để Java tự thực hiện** | Viết lệnh `this.field = ...` |
-| Muốn tự điều khiển gán field | Chọn **normal canonical constructor** | Vẫn dùng compact constructor rồi tự gán field |
-| Muốn thêm constructor nhận ít tham số | Viết constructor phụ gọi `this(...)` tới canonical constructor | Gọi `this(...)` trong thân compact constructor |
+| Normalize a name | `name = name.trim();` | `this.name = name.trim();` |
+| Clamp to non-negative | `value = Math.max(value, 0);` | `this.value = Math.max(this.value, 0);` |
+| Swap two endpoints | Swap `start`, `end` (parameters) | Swap `this.start`, `this.end` |
+| Check conditions | `if (x < 0) throw ...;` | Use `return;` to exit early |
+| Copy a list | `items = List.copyOf(items);` | `this.items = List.copyOf(items);` |
+| Assign all fields | **Let Java do it automatically** | Write `this.field = ...` statements |
+| Want manual control over field assignment | Choose a **normal canonical constructor** | Still use compact constructor and assign fields manually |
+| Want to add a constructor with fewer parameters | Write an additional constructor calling `this(...)` to canonical | Call `this(...)` inside the compact constructor body |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-check exercises
 
-### Câu 1. Đoạn nào hợp lệ?
+### Question 1. Which line is valid?
 
 ```java
 record Total(int amount) {
@@ -418,9 +418,9 @@ record Total(int amount) {
 }
 ```
 
-**Đáp án:** (A) hợp lệ vì sửa tham số. Nếu bỏ chú thích (B), biên dịch lỗi vì cố sửa component field trong compact constructor.
+**Answer:** (A) is valid because it modifies the parameter. If (B) is uncommented, compilation fails for attempting to modify a component field inside a compact constructor.
 
-### Câu 2. Khi nào các trường được khởi tạo?
+### Question 2. When are the fields initialized?
 
 ```java
 record Label(String value) {
@@ -430,33 +430,33 @@ record Label(String value) {
 }
 ```
 
-**Đáp án:** Sau khi thân compact constructor hoàn tất bình thường, Java tự khởi tạo trường `private final String value` từ tham số `value` đã được `strip()`. Accessor `value()` sau đó trả chuỗi đã chuẩn hóa.
+**Answer:** After the compact constructor body completes normally, Java automatically initializes the `private final String value` field from the stripped `value` parameter. The `value()` accessor then returns the normalized string.
 
-### Câu 3. Có thể vừa compact vừa normal canonical constructor?
+### Question 3. Can you have both a compact and a normal canonical constructor?
 
-**Đáp án:** Không, vì cả hai cùng đại diện cho canonical constructor và có chữ ký tương ứng nhau. Chọn **một** dạng; vẫn có thể có constructor phụ với danh sách tham số khác và ủy quyền tới canonical constructor.
+**Answer:** No, because both represent the canonical constructor and share matching signatures. Choose **one** form; you may still have additional constructors with different parameter lists that delegate to the canonical constructor.
 
-### Câu 4. `throw` có giống `return` không?
+### Question 4. Is `throw` like `return`?
 
-**Đáp án:** Không. `throw` hợp lệ khi dữ liệu sai và làm quá trình tạo object thất bại bằng ngoại lệ. `return` bị cấm trong thân compact constructor, kể cả `return;`.
+**Answer:** No. `throw` is valid when data is invalid and causes object construction to fail with an exception. `return` is forbidden in a compact constructor body, even `return;`.
 
-### Câu 5. Vì sao `final` không làm `List<String>` bất biến hoàn toàn?
+### Question 5. Why doesn't `final` make `List<String>` completely immutable?
 
-**Đáp án:** `final` ngăn thay đổi **tham chiếu component field**, không cấm sửa đối tượng được tham chiếu. Gán `items = List.copyOf(items);` vào tham số trước khi constructor kết thúc giúp bảo vệ cấu trúc danh sách, nhưng phần tử mutable bên trong vẫn cần xem xét.
+**Answer:** `final` prevents changing the **component field reference**, not mutating the referenced object. Assigning `items = List.copyOf(items);` to the parameter before the constructor ends helps protect the list structure, though mutable inner elements still require consideration.
 
-## 10. Checklist dùng trong mã thật
+## 10. Checklist for production code
 
-- [ ] Trong `RecordName { ... }` chỉ thao tác với **tham số ngầm định** khi validate/normalize, không tự gán `this.component`.
-- [ ] Không để `return`, `this(...)` hoặc `super(...)` trong thân compact constructor.
-- [ ] Khi dữ liệu không hợp lệ, ném ngoại lệ; khi hợp lệ, để thân constructor kết thúc bình thường.
-- [ ] Với component tham chiếu, cân nhắc `Objects.requireNonNull`, `List.copyOf` hoặc defensive copy phù hợp **trước** bước Java tự khởi tạo field.
-- [ ] Nếu thực sự cần tự viết `this.component = ...`, cân nhắc normal canonical constructor và kiểm tra khởi tạo đầy đủ trường `final`.
-- [ ] Mỗi record có tối đa một canonical constructor được áp dụng; constructor phụ cần ủy quyền phù hợp.
-- [ ] Dùng JDK 17+ hoặc `javac --release 17` để thực hành với record đã chính thức; không cần tính năng preview cũ.
+- [ ] Inside `RecordName { ... }`, interact only with **implicit parameters** when validating/normalizing; do not manually assign `this.component`.
+- [ ] Do not place `return`, `this(...)`, or `super(...)` inside a compact constructor body.
+- [ ] When data is invalid, throw an exception; when valid, let the constructor body finish normally.
+- [ ] For reference components, consider `Objects.requireNonNull`, `List.copyOf`, or appropriate defensive copies **before** Java's automatic field initialization step.
+- [ ] If writing `this.component = ...` manually is truly needed, consider a normal canonical constructor and verify full initialization of `final` fields.
+- [ ] Each record has at most one canonical constructor applied; additional constructors must delegate properly.
+- [ ] Use JDK 17+ or `javac --release 17` to practice with standard records; old preview features are unnecessary.
 
-## Tài liệu chuẩn còn áp dụng
+## Authoritative references still applicable
 
-- [Java Language Specification, Java SE 26 — `8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10.4.2): nguyên tắc cấm gán component fields trong thân compact constructor, tham số ngầm định, tự khởi tạo cuối thân, cấm `return` và lời gọi constructor tường minh.
-- [Java Language Specification, Java SE 26 — `8.10.3 Record Members](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10.3): mỗi component tương ứng với trường `private final` và accessor.
-- [Java SE 27 — Java Language Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/index.html): bộ đặc tả Java hiện hành, bao gồm quy tắc record constructors.
-- [Oracle — Record Classes (Java 25)](https://docs.oracle.com/en/java/javase/25/language/records.html): ví dụ compact constructor, canonical constructor và constructor phụ.
+- [Java Language Specification, Java SE 26 — `8.10.4.2 Compact Canonical Constructors](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10.4.2): rules forbidding component field assignments in compact constructor bodies, implicit parameters, auto-initialization at the end of the body, forbidding `return` and explicit constructor invocations.
+- [Java Language Specification, Java SE 26 — `8.10.3 Record Members](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10.3): each component corresponds to a `private final` field and an accessor.
+- [Java SE 27 — Java Language Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/index.html): current Java specification, including record constructor rules.
+- [Oracle — Record Classes (Java 25)](https://docs.oracle.com/en/java/javase/25/language/records.html): examples of compact constructors, canonical constructors, and additional constructors.

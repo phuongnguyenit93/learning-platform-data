@@ -1,14 +1,14 @@
-# Autoboxing, valueOf và bẫy suy luận equality từ cache wrapper
+# Autoboxing, valueOf, and the Trap of Inferring Equality from Wrapper Caching
 
-Java cho phép chuyển đổi tự động giữa kiểu nguyên thủy và lớp wrapper. Nhờ *autoboxing* và *unboxing*, lập trình viên có thể viết **Integer count = 10** hoặc **int total = count** mà không cần gọi phương thức chuyển đổi một cách tường minh. Các API như **Integer.valueOf()** cũng giúp tạo wrapper thuận tiện và có thể tái sử dụng một số instance.
+Java allows automatic conversion between primitive types and wrapper classes. Thanks to *autoboxing* and *unboxing*, developers can write **Integer count = 10** or **int total = count** without explicitly calling conversion methods. APIs such as **Integer.valueOf()** also make wrapper creation convenient and can reuse certain instances.
 
-Sự tiện lợi này dễ dẫn đến một nhầm lẫn: hai wrapper chứa cùng một số có nhất thiết là cùng một object hay không? Câu trả lời phụ thuộc vào loại phép chuyển đổi và phạm vi bảo đảm của Java. Bài học này giải thích quy tắc boxing trong Java Language Specification, cache wrapper, cách dùng **valueOf()** và cách tránh phụ thuộc vào identity trong Java hiện đại.
+This convenience easily leads to a confusion: are two wrappers containing the same number necessarily the same object? The answer depends on the kind of conversion and Java's guarantee scope. This lesson explains boxing rules in the Java Language Specification, wrapper caching, how to use **valueOf()**, and how to avoid relying on identity in modern Java.
 
-## 1. Wrapper và autoboxing là gì?
+## 1. What Are Wrappers and Autoboxing?
 
-Mỗi kiểu nguyên thủy trong Java có một lớp wrapper tương ứng:
+Each primitive type in Java has a corresponding wrapper class:
 
-| Kiểu nguyên thủy | Lớp wrapper |
+| Primitive Type | Wrapper Class |
 | --- | --- |
 | **boolean** | **Boolean** |
 | **byte** | **Byte** |
@@ -19,53 +19,53 @@ Mỗi kiểu nguyên thủy trong Java có một lớp wrapper tương ứng:
 | **float** | **Float** |
 | **double** | **Double** |
 
-Wrapper cho phép biểu diễn giá trị nguyên thủy dưới dạng object. Điều này cần thiết khi làm việc với generic, collection và các API nhận object. Ví dụ, **List<int>** không hợp lệ, nhưng **List<Integer>** hợp lệ.
+Wrappers allow primitive values to be represented as objects. This is necessary when working with generics, collections, and APIs that accept objects. For example, **List<int>** is invalid, whereas **List<Integer>** is valid.
 
 ### Autoboxing
 
-Autoboxing là chuyển đổi tự động từ kiểu nguyên thủy sang wrapper tương ứng:
+Autoboxing is the automatic conversion from a primitive type to its corresponding wrapper:
 
 ~~~java
 int primitive = 42;
 Integer wrapped = primitive; // Autoboxing
 ~~~
 
-Về mặt ngôn ngữ, compiler thực hiện một boxing conversion theo quy tắc của Java Language Specification. Có thể viết tường minh bằng **Integer.valueOf()**:
+At the language level, the compiler performs a boxing conversion according to the rules of the Java Language Specification. It can be written explicitly using **Integer.valueOf()**:
 
 ~~~java
 int primitive = 42;
 Integer wrapped = Integer.valueOf(primitive);
 ~~~
 
-Cách viết autoboxing ngắn gọn hơn, còn **valueOf()** giúp thể hiện rõ rằng chương trình đang tạo hoặc lấy một wrapper từ giá trị nguyên thủy.
+Autoboxing syntax is more concise, while **valueOf()** makes it explicit that the program is creating or retrieving a wrapper from a primitive value.
 
 ### Unboxing
 
-Unboxing là chuyển đổi ngược từ wrapper sang kiểu nguyên thủy:
+Unboxing is the reverse conversion from a wrapper to a primitive type:
 
 ~~~java
 Integer wrapped = Integer.valueOf(42);
 int primitive = wrapped; // Unboxing
 ~~~
 
-Compiler thực hiện thao tác tương đương gọi phương thức lấy giá trị nguyên thủy, chẳng hạn **wrapped.intValue()**.
+The compiler performs an operation equivalent to calling the method that retrieves the primitive value, such as **wrapped.intValue()**.
 
-Unboxing chỉ an toàn khi wrapper khác **null**. Nếu reference đang là **null**, thao tác unboxing sẽ ném **NullPointerException**:
+Unboxing is safe only when the wrapper is non-**null**. If the reference is **null**, the unboxing operation throws **NullPointerException**:
 
 ~~~java
 Integer count = null;
 
-// Phát sinh NullPointerException do unboxing
+// Throws NullPointerException due to unboxing
 // int value = count;
 ~~~
 
-Vì vậy, cần kiểm tra null trước khi sử dụng wrapper trong phép tính hoặc phép so sánh với primitive.
+Therefore, check for null before using a wrapper in arithmetic operations or comparisons with primitives.
 
-## 2. valueOf() và cache wrapper
+## 2. valueOf() and Wrapper Caching
 
-Các phương thức **valueOf()** tạo wrapper từ giá trị nguyên thủy hoặc chuỗi. Một số lớp wrapper tái sử dụng instance trong một phạm vi giá trị nhất định. Cơ chế này thường được gọi là *wrapper cache*.
+**valueOf()** methods create wrappers from primitive values or strings. Some wrapper classes reuse instances within a certain value range. This mechanism is commonly called the *wrapper cache*.
 
-Ví dụ với **Integer**:
+Example with **Integer**:
 
 ~~~java
 Integer first = Integer.valueOf(100);
@@ -74,64 +74,64 @@ Integer second = Integer.valueOf(100);
 System.out.println(first == second); // true
 ~~~
 
-Với **Integer.valueOf(int)**, Java API bảo đảm cache các giá trị từ **-128** đến **127**, đồng thời cho phép implementation cache thêm giá trị ngoài phạm vi này. Vì vậy, hai lời gọi với cùng giá trị **100** trả về cùng instance, nhưng không có bảo đảm tương tự cho **1000**.
+For **Integer.valueOf(int)**, the Java API guarantees caching values from **-128** to **127**, while allowing implementations to cache additional values outside this range. Therefore, two calls with the same value **100** return the same instance, whereas there is no such guarantee for **1000**.
 
-Các factory wrapper phổ biến có những bảo đảm cache được ghi rõ trong Java API:
+Common wrapper factories have cache guarantees explicitly stated in the Java API:
 
-| Factory | Phạm vi cache được API mô tả |
+| Factory | Cache Range Described by the API |
 | --- | --- |
-| **Boolean.valueOf(boolean)** | Trả về **Boolean.TRUE** hoặc **Boolean.FALSE** tương ứng |
-| **Byte.valueOf(byte)** | Cache toàn bộ giá trị có thể biểu diễn bằng **byte** |
-| **Short.valueOf(short)**, **Integer.valueOf(int)**, **Long.valueOf(long)** | Luôn cache từ **-128** đến **127**; có thể cache thêm giá trị khác |
-| **Character.valueOf(char)** | Luôn cache từ **U+0000** đến **U+007F**; có thể cache thêm ký tự khác |
-| **Float.valueOf(float)**, **Double.valueOf(double)** | API không cam kết tái sử dụng instance theo identity |
+| **Boolean.valueOf(boolean)** | Returns **Boolean.TRUE** or **Boolean.FALSE** respectively |
+| **Byte.valueOf(byte)** | Caches all values representable by **byte** |
+| **Short.valueOf(short)**, **Integer.valueOf(int)**, **Long.valueOf(long)** | Always caches from **-128** to **127**; may cache additional values |
+| **Character.valueOf(char)** | Always caches from **U+0000** to **U+007F**; may cache additional characters |
+| **Float.valueOf(float)**, **Double.valueOf(double)** | The API does not guarantee reusing instances by identity |
 
-Các mô tả này thuộc hợp đồng của từng factory. Chúng không có nghĩa ứng dụng nên dùng **==** để so sánh wrapper; cache là chi tiết nhằm tiết kiệm tài nguyên, còn equality theo giá trị vẫn cần dựa trên **equals()**.
+These descriptions belong to each factory's contract. They do not mean applications should use **==** to compare wrappers; caching is a detail for saving resources, while value equality must still rely on **equals()**.
 
-Ví dụ ngoài phạm vi được bảo đảm:
+Example outside the guaranteed range:
 
 ~~~java
 Integer first = Integer.valueOf(1000);
 Integer second = Integer.valueOf(1000);
 
-System.out.println(first == second); // Không có cam kết về kết quả
+System.out.println(first == second); // No guarantee about the result
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai wrapper có cùng giá trị số, nhưng chương trình không được dựa vào việc chúng có cùng identity hay không. Runtime có thể tái sử dụng instance hoặc tạo instance khác theo những gì API cho phép.
+The two wrappers have the same numeric value, but the program must not rely on whether they have the same identity. The runtime may reuse an instance or create a different instance as permitted by the API.
 
-### Phạm vi cache và bảo đảm của Java
+### Cache Range and Java Guarantees
 
-Cần phân biệt hai khái niệm:
+Two concepts must be distinguished:
 
-- **Bảo đảm của ngôn ngữ và API:** những trường hợp mà Java Language Specification hoặc Java API yêu cầu các phép chuyển đổi phải cho kết quả identity nhất định.
-- **Chi tiết triển khai:** runtime có thể cache thêm các giá trị ngoài phạm vi tối thiểu được bảo đảm.
+- **Language and API guarantees:** cases where the Java Language Specification or Java API requires conversions to produce a specific identity result.
+- **Implementation details:** the runtime may cache additional values beyond the minimum guaranteed range.
 
-Theo quy tắc boxing conversion trong Java Language Specification, khi boxing kết quả của một biểu thức hằng thuộc các kiểu **boolean**, **byte**, **char**, **short**, **int** hoặc **long** trong những phạm vi được chỉ định, Java bảo đảm các phép boxing tương ứng có cùng identity. Với các kiểu số nguyên, phạm vi hằng số được bảo đảm chung là từ **-128** đến **127**; với **char**, phạm vi là từ **U+0000** đến **U+007F**; với **boolean**, hai giá trị **true** và **false** có identity ổn định.
+According to the boxing conversion rules in the Java Language Specification, when boxing the result of a constant expression of types **boolean**, **byte**, **char**, **short**, **int**, or **long** within the specified ranges, Java guarantees that the corresponding boxing conversions yield the same identity. For integer types, the common guaranteed constant range is **-128** to **127**; for **char**, the range is **U+0000** to **U+007F**; for **boolean**, the two values **true** and **false** have stable identity.
 
-Quy tắc này áp dụng cho *boxing conversion* của biểu thức hằng phù hợp. Không suy rộng thành cam kết rằng mọi biến wrapper có giá trị nằm trong khoảng đó luôn cùng tham chiếu trong mọi tình huống.
+This rule applies to *boxing conversion* of qualifying constant expressions. Do not overgeneralize it into a guarantee that any wrapper variables whose values fall within that range will always share the same reference in every situation.
 
-Ví dụ:
+For example:
 
 ~~~java
 Integer a = 127;
 Integer b = 127;
 
-System.out.println(a == b); // true theo bảo đảm boxing conversion
+System.out.println(a == b); // true per boxing conversion guarantee
 ~~~
 
-Với giá trị ngoài phạm vi:
+For values outside the range:
 
 ~~~java
 Integer a = 128;
 Integer b = 128;
 
-System.out.println(a == b); // Không được đặc tả kết quả
+System.out.println(a == b); // Result is unspecified
 ~~~
 
-Một implementation có thể cache thêm giá trị **128**, nên trên một runtime cụ thể kết quả có thể là **true**. Runtime khác hoặc cấu hình khác có thể cho **false**. Cả hai đều không làm thay đổi hợp đồng so sánh giá trị của **Integer**.
+An implementation may cache the value **128** as well, so on a specific runtime the result may be **true**. Another runtime or configuration may produce **false**. Neither changes the value comparison contract of **Integer**.
 
-Cũng cần chú ý rằng biểu thức hằng và biến thông thường là hai trường hợp khác nhau:
+Note also that constant expressions and ordinary variables are two different cases:
 
 ~~~java
 int source = 127;
@@ -139,15 +139,15 @@ int source = 127;
 Integer first = source;
 Integer second = source;
 
-System.out.println(first == second); // Không có bảo đảm identity từ quy tắc hằng số
+System.out.println(first == second); // No identity guarantee from constant rule
 System.out.println(first.equals(second)); // true
 ~~~
 
-**source** là biến, không phải biểu thức hằng tại vị trí boxing. Việc runtime có cache hay không không nên trở thành một phần logic của ứng dụng.
+**source** is a variable, not a constant expression at the boxing site. Whether the runtime caches or not should not become part of application logic.
 
-## 3. Không dùng == để kiểm tra giá trị của wrapper
+## 3. Do Not Use == to Test Wrapper Values
 
-Với hai wrapper reference, **==** kiểm tra identity. Nó không kiểm tra hai wrapper có chứa cùng giá trị hay không.
+With two wrapper references, **==** checks identity. It does not check whether the two wrappers hold the same value.
 
 ~~~java
 Integer first = Integer.valueOf(10);
@@ -157,20 +157,20 @@ boolean sameObject = first == second;
 boolean sameValue = first.equals(second);
 ~~~
 
-Trong ví dụ này, **sameObject** có thể là **true** do cache, nhưng **sameValue** mới là kết quả mà logic nghiệp vụ cần dựa vào.
+In this example, **sameObject** may be **true** due to caching, but **sameValue** is the result that business logic needs to rely on.
 
-Hãy so sánh theo giá trị:
+Compare by value instead:
 
 ~~~java
 Integer first = Integer.valueOf(1000);
 Integer second = Integer.valueOf(1000);
 
 if (first.equals(second)) {
-    System.out.println("Hai giá trị bằng nhau");
+    System.out.println("Both values are equal");
 }
 ~~~
 
-Nếu cả hai wrapper có thể null, dùng **Objects.equals()**:
+If both wrappers can be null, use **Objects.equals()**:
 
 ~~~java
 import java.util.Objects;
@@ -181,44 +181,44 @@ Integer second = null;
 System.out.println(Objects.equals(first, second)); // true
 ~~~
 
-**Objects.equals()** trả về **true** khi cả hai cùng null, **false** khi chỉ một bên null và gọi **equals()** khi cả hai khác null.
+**Objects.equals()** returns **true** when both are null, **false** when only one side is null, and calls **equals()** when both are non-null.
 
-### Khi so sánh wrapper với primitive
+### When Comparing a Wrapper with a Primitive
 
-Nếu một toán hạng là primitive, wrapper sẽ được unbox và phép so sánh thực hiện trên giá trị nguyên thủy:
+If one operand is a primitive, the wrapper is unboxed and the comparison is performed on primitive values:
 
 ~~~java
 Integer wrapped = Integer.valueOf(1000);
 int primitive = 1000;
 
-System.out.println(wrapped == primitive); // true: wrapper được unbox
+System.out.println(wrapped == primitive); // true: wrapper is unboxed
 ~~~
 
-Điều này khác với so sánh hai wrapper:
+This differs from comparing two wrappers:
 
 ~~~java
 Integer first = Integer.valueOf(1000);
 Integer second = Integer.valueOf(1000);
 
-System.out.println(first == second);      // So sánh identity
-System.out.println(first.intValue() == second.intValue()); // So sánh số nguyên
-System.out.println(first.equals(second)); // So sánh theo hợp đồng wrapper
+System.out.println(first == second);      // Identity comparison
+System.out.println(first.intValue() == second.intValue()); // Integer comparison
+System.out.println(first.equals(second)); // Comparison per wrapper contract
 ~~~
 
-Không nên cố ý dựa vào unboxing để thay thế **equals()**. Khi viết code với wrapper, dùng **equals()** hoặc **Objects.equals()** thể hiện rõ ý định so sánh object theo giá trị và tránh lỗi khi giá trị có thể null.
+Do not intentionally rely on unboxing to replace **equals()**. When writing code with wrappers, using **equals()** or **Objects.equals()** clearly expresses the intent to compare objects by value and avoids errors when values may be null.
 
-## 4. Dùng autoboxing và valueOf đúng cách
+## 4. Using Autoboxing and valueOf Properly
 
-### Khi nào nên dùng wrapper?
+### When Should Wrappers Be Used?
 
-Wrapper hữu ích trong những trường hợp cần object:
+Wrappers are useful in situations where an object is required:
 
-- Phần tử của collection và kiểu tham số generic, ví dụ **List<Integer>**.
-- Giá trị có thể vắng mặt, khi cần kết hợp wrapper nullable với mô hình dữ liệu phù hợp.
-- API nhận hoặc trả về wrapper.
-- Một số API yêu cầu object để làm việc với reflection, annotation hoặc framework.
+- Elements of collections and generic type arguments, e.g., **List<Integer>**.
+- Absent-capable values, when combining a nullable wrapper with an appropriate data model.
+- APIs that accept or return wrappers.
+- Certain APIs that require objects to work with reflection, annotations, or frameworks.
 
-Nếu chỉ thực hiện tính toán số học, kiểu nguyên thủy thường rõ ràng và tránh chi phí boxing/unboxing không cần thiết.
+If you only perform arithmetic computations, primitive types are usually clearer and avoid unnecessary boxing/unboxing overhead.
 
 ~~~java
 int total = 0;
@@ -228,21 +228,21 @@ for (int i = 0; i < 1000; i++) {
 }
 ~~~
 
-Nếu dùng wrapper trong vòng lặp:
+If a wrapper is used inside a loop:
 
 ~~~java
 Integer total = 0;
 
 for (int i = 0; i < 1000; i++) {
-    total += i; // Unbox total, cộng số nguyên, rồi box kết quả
+    total += i; // Unbox total, add integer, then box the result
 }
 ~~~
 
-Đoạn thứ hai vẫn hợp lệ, nhưng có thể tạo thêm thao tác boxing và unboxing. Compiler và runtime có thể tối ưu một số trường hợp, song không nên chọn wrapper cho phép tính thuần túy khi primitive đã đáp ứng nhu cầu.
+The second snippet is still valid, but it can introduce extra boxing and unboxing operations. The compiler and runtime may optimize some cases, yet wrappers should not be chosen for pure arithmetic when primitives already meet the need.
 
-### Chọn valueOf() hoặc parseXxx()
+### Choosing valueOf() or parseXxx()
 
-Khi có dữ liệu dạng chuỗi, chọn API theo kiểu kết quả mong muốn:
+When working with string data, choose the API according to the desired result type:
 
 ~~~java
 String raw = "256";
@@ -251,22 +251,22 @@ Integer boxed = Integer.valueOf(raw);
 int primitive = Integer.parseInt(raw);
 ~~~
 
-- **Integer.valueOf(String)** trả về wrapper **Integer**.
-- **Integer.parseInt(String)** trả về primitive **int**.
+- **Integer.valueOf(String)** returns an **Integer** wrapper.
+- **Integer.parseInt(String)** returns a primitive **int**.
 
-Nếu cần truyền vào collection hoặc API generic, dùng wrapper. Nếu chỉ cần tính toán, dùng primitive. Các phương thức **valueOf()** cũng là cách tạo wrapper thông dụng vì chúng có thể tận dụng cache theo hợp đồng API.
+If you need to pass into a collection or generic API, use the wrapper. If you only need computation, use the primitive. **valueOf()** methods are also the standard way to create wrappers because they can leverage caching according to the API contract.
 
-### Tránh constructor wrapper đã deprecated
+### Avoiding Deprecated Wrapper Constructors
 
-Không dùng cách tạo wrapper bằng constructor như:
+Do not create wrappers using constructors such as:
 
 ~~~java
-// Các constructor wrapper này đã deprecated
+// These wrapper constructors are deprecated
 // Integer count = new Integer(10);
 // Boolean enabled = new Boolean(true);
 ~~~
 
-Hãy dùng autoboxing hoặc **valueOf()**:
+Use autoboxing or **valueOf()** instead:
 
 ~~~java
 Integer count = 10;
@@ -275,24 +275,24 @@ Boolean enabled = Boolean.TRUE;
 Integer parsedCount = Integer.valueOf("10");
 ~~~
 
-Cách viết hiện hành giúp tránh tạo object trực tiếp không cần thiết và tránh nhầm lẫn về identity.
+Modern syntax avoids unnecessary direct object creation and avoids confusion about identity.
 
-## 5. Cache wrapper không phải cơ chế đồng bộ hoặc định danh
+## 5. Wrapper Caching Is Not a Synchronization or Identification Mechanism
 
-Vì cache có thể khiến hai biến cùng trỏ tới một object, không sử dụng wrapper làm khóa cho **synchronized**:
+Because caching can cause two variables to point to the same object, do not use wrappers as locks for **synchronized**:
 
 ~~~java
 Integer lock = Integer.valueOf(1);
 
-// Không dùng value-based instance làm monitor
+// Do not use a value-based instance as a monitor
 // synchronized (lock) {
 //     updateSharedState();
 // }
 ~~~
 
-Các lớp wrapper là value-based class. Hợp đồng của chúng không bảo đảm identity riêng cho từng giá trị và không cho phép chương trình dựa vào monitor của instance để đồng bộ. Một đoạn code khác có thể nhận cùng instance từ cache, dẫn tới các luồng hoặc thành phần không liên quan vô tình dùng chung monitor.
+Wrapper classes are value-based classes. Their contract does not guarantee a separate identity for each value and does not allow programs to rely on an instance's monitor for synchronization. Other code may obtain the same instance from the cache, causing unrelated threads or components to accidentally share a monitor.
 
-Hãy tạo một object khóa riêng do lớp sở hữu:
+Create a private lock object owned by the class instead:
 
 ~~~java
 public class Inventory {
@@ -307,11 +307,11 @@ public class Inventory {
 }
 ~~~
 
-Tương tự, không dùng **System.identityHashCode(wrapper)** hoặc **IdentityHashMap** để nhận diện các giá trị wrapper. Khi cần lưu trữ và tìm kiếm theo giá trị, dùng collection dựa trên **equals()** và **hashCode()** như **HashMap** hoặc **HashSet**.
+Similarly, do not use **System.identityHashCode(wrapper)** or **IdentityHashMap** to identify wrapper values. When you need to store and look up by value, use collections based on **equals()** and **hashCode()** such as **HashMap** or **HashSet**.
 
-## 6. Ví dụ tổng hợp
+## 6. Combined Example
 
-Ví dụ sau cho thấy sự khác nhau giữa boxing, cache, unboxing và so sánh theo giá trị:
+The following example illustrates the difference between boxing, caching, unboxing, and value comparison:
 
 ~~~java
 import java.util.Objects;
@@ -324,12 +324,12 @@ public class WrapperEqualityDemo {
         Integer largeA = 1000;
         Integer largeB = 1000;
 
-        System.out.println(smallA == smallB);       // true theo boxing guarantee
-        System.out.println(largeA == largeB);       // Không được bảo đảm
+        System.out.println(smallA == smallB);       // true per boxing guarantee
+        System.out.println(largeA == largeB);       // Not guaranteed
         System.out.println(largeA.equals(largeB));  // true
 
         int primitive = 1000;
-        System.out.println(largeA == primitive);    // true sau unboxing
+        System.out.println(largeA == primitive);    // true after unboxing
 
         Integer absent = null;
         System.out.println(Objects.equals(absent, largeA)); // false
@@ -337,25 +337,25 @@ public class WrapperEqualityDemo {
 }
 ~~~
 
-Các kết quả có ý nghĩa như sau:
+The results have the following meanings:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| **smallA == smallB** | Hai phép boxing của hằng **127** có identity được bảo đảm theo JLS |
-| **largeA == largeB** | So sánh identity; kết quả không được bảo đảm |
-| **largeA.equals(largeB)** | So sánh giá trị wrapper |
-| **largeA == primitive** | Unbox **largeA**, rồi so sánh hai giá trị **int** |
-| **Objects.equals(absent, largeA)** | So sánh an toàn khi một tham chiếu có thể null |
+| **smallA == smallB** | Two boxing conversions of constant **127** have identity guaranteed per the JLS |
+| **largeA == largeB** | Identity comparison; result is not guaranteed |
+| **largeA.equals(largeB)** | Wrapper value comparison |
+| **largeA == primitive** | Unboxes **largeA**, then compares two **int** values |
+| **Objects.equals(absent, largeA)** | Safe comparison when one reference may be null |
 
-Ví dụ này cũng cho thấy vì sao không nên viết logic ứng dụng dựa trên kết quả **==** của wrapper. Một đoạn code có thể chạy đúng trên môi trường phát triển vì cache được mở rộng, rồi thể hiện kết quả khác khi chạy trên môi trường khác.
+This example also shows why application logic should not be written based on the result of **==** on wrappers. A piece of code might work properly in a development environment because the cache is expanded, and then produce different results when run in another environment.
 
-## 7. Kết luận
+## 7. Conclusion
 
-Autoboxing và unboxing giúp Java kết hợp kiểu nguyên thủy với wrapper một cách thuận tiện. Các API **valueOf()** có thể tận dụng cache để tái sử dụng instance, còn Java Language Specification quy định một số bảo đảm identity hẹp cho boxing conversion của các giá trị hằng.
+Autoboxing and unboxing allow Java to combine primitive types and wrappers conveniently. **valueOf()** APIs can leverage caching to reuse instances, and the Java Language Specification defines narrow identity guarantees for boxing conversions of constant values.
 
-Những bảo đảm đó không biến wrapper thành đối tượng có identity phù hợp cho logic nghiệp vụ. Khi so sánh hai wrapper theo giá trị, hãy dùng **equals()** hoặc **Objects.equals()**; khi cần tính toán, cân nhắc unbox sang primitive và kiểm tra null trước. Dùng wrapper cache như một chi tiết tối ưu của nền tảng, không dùng nó để suy luận equality, khóa đồng bộ hoặc định danh object.
+Those guarantees do not turn wrappers into objects with identity suitable for business logic. When comparing two wrappers by value, use **equals()** or **Objects.equals()**; when computation is needed, consider unboxing to a primitive and check for null first. Treat wrapper caching as a platform optimization detail, not as a basis for inferring equality, synchronization locks, or object identification.
 
-## Tài liệu tham khảo
+## References
 
 - [JLS 27 — Boxing Conversion (Section 5.1.7)](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html#jls-5.1.7)
 - [Integer — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Integer.html)
@@ -368,4 +368,3 @@ Những bảo đảm đó không biến wrapper thành đối tượng có ident
 - [Double — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Double.html)
 - [Value-based Classes — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/doc-files/ValueBased.html)
 - [JEP 390: Warnings for Value-Based Classes](https://openjdk.org/jeps/390)
-

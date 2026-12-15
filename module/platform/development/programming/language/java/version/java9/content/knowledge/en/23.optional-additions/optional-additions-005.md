@@ -1,23 +1,23 @@
-# Trải phẳng tập các Optional trong Stream bằng Java
+# Flattening a Collection of Optionals in a Java Stream
 
-## Mục tiêu
+## Objective
 
-Trong Java, **Optional<T>** biểu diễn một giá trị có thể hiện diện hoặc vắng mặt. Khi một collection hoặc Stream chứa nhiều Optional, ta thường muốn loại bỏ các giá trị rỗng và thu được một Stream chứa trực tiếp các giá trị có mặt.
+In Java, **Optional<T>** represents a value that may be present or absent. When a collection or `Stream` contains multiple `Optional`s, we often want to discard the empty ones and obtain a `Stream` containing the present values directly.
 
-Từ Java 9, **Optional.stream()** cung cấp cách chuẩn để chuyển một Optional thành Stream có 0 hoặc 1 phần tử. Kết hợp với **Stream.flatMap()**, ta có thể trải phẳng **Stream<Optional<T>>** thành **Stream<T>** mà không cần tự viết điều kiện kiểm tra từng Optional.
+Since Java 9, **Optional.stream()** provides the standard way to convert an `Optional` into a `Stream` with 0 or 1 element. Combined with **Stream.flatMap()**, we can flatten **Stream<Optional<T>>** into **Stream<T>** without having to write conditional checks for each `Optional`.
 
-Cách làm này vẫn là API hiện hành trong Java 17+. Java cũng có **OptionalInt.stream()**, **OptionalLong.stream()** và **OptionalDouble.stream()** để xử lý các giá trị nguyên thủy tương ứng.
+This approach remains the current API in Java 17+. Java also provides **OptionalInt.stream()**, **OptionalLong.stream()**, and **OptionalDouble.stream()** to handle the corresponding primitive values.
 
-## 1. Vì sao cần trải phẳng Optional?
+## 1. Why Flatten Optionals?
 
-Một Optional có hai trạng thái:
+An `Optional` has two states:
 
-- **Optional.of(value)**: chứa một giá trị khác null.
-- **Optional.empty()**: không chứa giá trị.
+- **Optional.of(value)**: contains a non-null value.
+- **Optional.empty()**: contains no value.
 
-Khi nhiều Optional nằm trong một Stream, kiểu dữ liệu là **Stream<Optional<T>>**. Mỗi phần tử của Stream vẫn là một wrapper Optional, không phải giá trị T trực tiếp.
+When multiple `Optional`s are placed in a `Stream`, the data type is **Stream<Optional<T>>**. Each element of the `Stream` is still an `Optional` wrapper, not the `T` value directly.
 
-Ví dụ, một danh sách có thể chứa tên đã tìm thấy và tên không tồn tại:
+For example, a list might contain found names and non-existent names:
 
 ```java
 List<Optional<String>> names = List.of(
@@ -26,21 +26,21 @@ List<Optional<String>> names = List.of(
         Optional.of("Linus"));
 ```
 
-Nếu muốn thu được Stream<String> chỉ chứa các tên thực sự có mặt, ta cần thực hiện hai việc:
+If we want to obtain a `Stream<String>` containing only the names actually present, we need to do two things:
 
-1. Chuyển mỗi Optional thành một Stream: Optional có giá trị tạo Stream một phần tử; Optional rỗng tạo Stream rỗng.
-2. Nối các Stream con đó thành một Stream duy nhất.
+1. Convert each `Optional` into a `Stream`: a present `Optional` creates a single-element `Stream`; an empty `Optional` creates an empty `Stream`.
+2. Concatenate those substreams into a single `Stream`.
 
-Đó chính là công việc của **Optional.stream()** và **Stream.flatMap()**.
+That is precisely the job of **Optional.stream()** and **Stream.flatMap()**.
 
-## 2. Optional.stream() hoạt động như thế nào?
+## 2. How Does `Optional.stream()` Work?
 
-**Optional.stream()** được bổ sung từ Java 9. Phương thức trả về một Stream tuần tự:
+**Optional.stream()** was added in Java 9. The method returns a sequential `Stream`:
 
-- Nếu Optional chứa giá trị, Stream có đúng một phần tử là giá trị đó.
-- Nếu Optional rỗng, Stream không có phần tử nào.
+- If the `Optional` contains a value, the `Stream` has exactly one element, which is that value.
+- If the `Optional` is empty, the `Stream` has no elements.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<String> present = Optional.of("Java");
@@ -57,9 +57,9 @@ Stdout:
 0
 ```
 
-Optional.stream() không tạo ra một giá trị mặc định cho trường hợp rỗng. Nó biểu diễn trường hợp rỗng bằng Stream.empty(), do đó các thao tác tiếp theo có thể bỏ qua trường hợp này một cách tự nhiên.
+`Optional.stream()` does not generate a default value for the empty case. It represents the empty case using `Stream.empty()`, so subsequent operations can skip it naturally.
 
-Có thể dùng Optional.stream() độc lập để tiếp tục xử lý một giá trị có thể vắng mặt bằng các phép toán Stream:
+You can use `Optional.stream()` standalone to continue processing a possibly absent value with `Stream` operations:
 
 ```java
 Optional<String> candidate = Optional.of("  Java  ");
@@ -70,13 +70,13 @@ List<String> result = candidate.stream()
         .toList();
 ```
 
-Nếu Optional rỗng, các thao tác map và filter không nhận phần tử nào và kết quả là danh sách rỗng.
+If the `Optional` is empty, `map` and `filter` receive no elements and the result is an empty list.
 
-## 3. Stream.flatMap() dùng để làm gì?
+## 3. What Is `Stream.flatMap()` Used For?
 
-**map()** biến đổi mỗi phần tử đầu vào thành đúng một phần tử đầu ra. Nếu hàm ánh xạ trả về một Stream, kết quả sẽ là Stream chứa các Stream con.
+**map()** transforms each input element into exactly one output element. If the mapping function returns a `Stream`, the result will be a `Stream` containing substreams.
 
-Ví dụ:
+Example:
 
 ```java
 Stream<Optional<String>> optionals = Stream.of(
@@ -87,18 +87,18 @@ Stream<Optional<String>> optionals = Stream.of(
 Stream<Stream<String>> nested = optionals.map(Optional::stream);
 ```
 
-Kiểu kết quả là **Stream<Stream<String>>**. Ta chưa có một Stream<String> phẳng; các Stream con vẫn là phần tử bên trong Stream ngoài.
+The result type is **Stream<Stream<String>>**. We do not yet have a flat `Stream<String>`; the substreams are still elements inside the outer `Stream`.
 
-**flatMap()** giải quyết việc này. Với mỗi phần tử, hàm ánh xạ trả về một Stream; flatMap lấy các phần tử từ từng Stream con và nối chúng thành một Stream kết quả duy nhất.
+**flatMap()** solves this. For each element, the mapping function returns a `Stream`; `flatMap` extracts the elements from each substream and concatenates them into a single result `Stream`.
 
-Chữ ký khái quát:
+General signature:
 
 ```java
 <R> Stream<R> flatMap(
         Function<? super T, ? extends Stream<? extends R>> mapper)
 ```
 
-Khi dùng với Optional:
+When used with `Optional`:
 
 ```java
 List<String> names = Stream.of(
@@ -109,51 +109,51 @@ List<String> names = Stream.of(
         .toList();
 ```
 
-Kết quả:
+Output:
 
 ```text
 [Ada, Linus]
 ```
 
-Mỗi Optional được ánh xạ thành một Stream 0 hoặc 1 phần tử. flatMap nối tất cả phần tử đó lại, vì vậy Optional.empty() đóng góp 0 phần tử và không tạo giá trị null hay giá trị mặc định.
+Each `Optional` is mapped to a `Stream` of 0 or 1 element. `flatMap` concatenates all those elements, so `Optional.empty()` contributes 0 elements and produces neither `null` nor a default value.
 
-## 4. Công thức thường dùng: flatMap(Optional::stream)
+## 4. Common Idiom: `flatMap(Optional::stream)`
 
-Với nguồn dữ liệu có kiểu **Stream<Optional<T>>**, biểu thức sau là mẫu thông dụng:
+For a data source of type **Stream<Optional<T>>**, the following expression is the standard pattern:
 
 ```java
 streamOfOptionals
         .flatMap(Optional::stream)
 ```
 
-Kết quả có kiểu **Stream<T>**.
+The result has type **Stream<T>**.
 
-Có thể đọc biểu thức theo từng bước:
+You can read the expression step by step:
 
-1. Stream ngoài lần lượt đưa từng Optional cho mapper.
-2. Optional.stream() trả về Stream một phần tử hoặc Stream rỗng.
-3. flatMap lấy phần tử bên trong các Stream con.
-4. Các giá trị có mặt được nối theo encounter order của Stream nguồn khi nguồn có thứ tự.
-5. Optional rỗng không đóng góp phần tử nào.
+1. The outer `Stream` passes each `Optional` in turn to the mapper.
+2. `Optional.stream()` returns a single-element `Stream` or an empty `Stream`.
+3. `flatMap` extracts the elements inside the substreams.
+4. Present values are concatenated in the encounter order of the source `Stream` when the source is ordered.
+5. Empty `Optional`s contribute no elements.
 
-Đây là một cách diễn đạt ngắn gọn và an toàn kiểu để loại bỏ các Optional rỗng khi muốn làm việc trực tiếp với giá trị bên trong.
+This is a concise, type-safe way to discard empty `Optional`s when you want to work directly with the inner values.
 
-### So sánh map và flatMap
+### Comparing `map` and `flatMap`
 
-| Biểu thức | Kiểu kết quả | Ý nghĩa |
+| Expression | Result type | Meaning |
 |---|---|---|
-| **map(Optional::stream)** | **Stream<Stream<T>>** | Tạo một Stream con cho mỗi Optional |
-| **flatMap(Optional::stream)** | **Stream<T>** | Trải phẳng các Stream con thành một Stream |
-| **filter(Optional::isPresent)** | **Stream<Optional<T>>** | Giữ lại wrapper Optional có giá trị |
-| **filter(Optional::isPresent).map(Optional::orElseThrow)** | **Stream<T>** | Lọc rồi lấy giá trị từ Optional còn lại |
+| **map(Optional::stream)** | **Stream<Stream<T>>** | Creates one substream per `Optional` |
+| **flatMap(Optional::stream)** | **Stream<T>** | Flattens the substreams into a single `Stream` |
+| **filter(Optional::isPresent)** | **Stream<Optional<T>>** | Keeps the `Optional` wrappers that hold a value |
+| **filter(Optional::isPresent).map(Optional::orElseThrow)** | **Stream<T>** | Filters and then extracts the value from the remaining `Optional`s |
 
-Cách filter kết hợp map cũng có thể dùng, nhưng **flatMap(Optional::stream)** diễn đạt trực tiếp việc chuyển 0/1 giá trị thành luồng phần tử và không cần tách riêng bước kiểm tra trạng thái.
+The `filter` combined with `map` approach also works, but **flatMap(Optional::stream)** directly expresses turning 0/1 values into a stream of elements without splitting out a separate state-checking step.
 
-## 5. Ví dụ thực tế: tìm dữ liệu có thể không tồn tại
+## 5. Practical Example: Looking Up Data That May Not Exist
 
-Một phương thức tra cứu thường trả về `Optional<T>` để biểu diễn rằng dữ liệu có thể được tìm thấy hoặc không. Khi cần tra cứu nhiều ID và chỉ giữ các email thực sự tồn tại, có thể kết hợp method reference với `flatMap(Optional::stream)`.
+A lookup method often returns `Optional<T>` to represent that data may or may not be found. When you need to look up multiple IDs and keep only the emails that actually exist, you can combine a method reference with `flatMap(Optional::stream)`.
 
-Ví dụ hoàn chỉnh sau tương thích với Java 9 trở lên. Phương thức `findEmail` được khai báo ngay trong lớp `EmailLookupDemo`, vì vậy method reference dùng tên lớp cụ thể, không cần placeholder:
+The following complete example is compatible with Java 9 or later. The `findEmail` method is declared directly inside the `EmailLookupDemo` class, so the method reference uses the concrete class name with no placeholder needed:
 
 ```java
 import java.util.Arrays;
@@ -187,42 +187,42 @@ public class EmailLookupDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 EmailLookupDemo.java
 java EmailLookupDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 [ada@example.com, linus@example.com]
 ```
 
-Kết quả chỉ gồm email của `u1` và `u3`. `u2` và `unknown` trả về `Optional.empty()`, vì vậy mỗi phần tử rỗng đóng góp 0 phần tử vào Stream sau khi flatten.
+The result contains only the emails of `u1` and `u3`. `u2` and `unknown` return `Optional.empty()`, so each empty element contributes 0 elements to the `Stream` after flattening.
 
-Cách này hữu ích khi tra cứu cache hoặc repository, phân tích dữ liệu có thể không hợp lệ, chuyển đổi chuỗi có thể thất bại hoặc lấy thuộc tính tùy chọn từ các phần tử trong collection. Nếu phương thức tra cứu nằm trong một lớp khác, hãy dùng method reference đến đúng lớp thực tế hoặc lambda tương ứng với chữ ký của phương thức.
+This approach is useful when looking up caches or repositories, parsing potentially invalid data, converting strings that may fail, or extracting optional attributes from collection elements. If the lookup method resides in another class, use a method reference to the actual class or a lambda matching the method signature.
 
-## 6. Trải phẳng Optional từ các kiểu primitive
+## 6. Flattening Optionals for Primitive Types
 
-Java có ba Optional chuyên biệt cho kiểu số nguyên thủy:
+Java has three specialized `Optional` types for primitive numeric types:
 
-| Kiểu Optional | Giá trị chứa | Phương thức stream |
+| Optional type | Held value | `stream` method |
 |---|---|---|
-| **OptionalInt** | **int** | Trả về **IntStream** có 0 hoặc 1 phần tử |
-| **OptionalLong** | **long** | Trả về **LongStream** có 0 hoặc 1 phần tử |
-| **OptionalDouble** | **double** | Trả về **DoubleStream** có 0 hoặc 1 phần tử |
+| **OptionalInt** | **int** | Returns an **IntStream** with 0 or 1 element |
+| **OptionalLong** | **long** | Returns a **LongStream** with 0 or 1 element |
+| **OptionalDouble** | **double** | Returns a **DoubleStream** with 0 or 1 element |
 
-Các phương thức stream() này cũng được bổ sung từ Java 9.
+These `stream()` methods were also added in Java 9.
 
-Khi nguồn là Stream chứa Optional primitive, hãy dùng đúng phương thức flatMap chuyên biệt:
+When the source is a `Stream` containing primitive `Optional`s, use the matching specialized `flatMap` method:
 
 - **Stream<OptionalInt>.flatMapToInt(OptionalInt::stream)**
 - **Stream<OptionalLong>.flatMapToLong(OptionalLong::stream)**
 - **Stream<OptionalDouble>.flatMapToDouble(OptionalDouble::stream)**
 
-Ví dụ:
+Example:
 
 ```java
 List<OptionalInt> scores = List.of(
@@ -243,7 +243,7 @@ Stdout:
 40
 ```
 
-Tương tự, với OptionalLong:
+Similarly, with `OptionalLong`:
 
 ```java
 List<OptionalLong> ids = List.of(
@@ -256,7 +256,7 @@ long total = ids.stream()
         .sum();
 ```
 
-Với OptionalDouble:
+With `OptionalDouble`:
 
 ```java
 List<OptionalDouble> readings = List.of(
@@ -270,13 +270,13 @@ double average = readings.stream()
         .orElse(0.0);
 ```
 
-Dùng các phương thức flatMapToInt, flatMapToLong và flatMapToDouble giúp giữ dữ liệu ở dạng primitive stream, phù hợp khi cần sum, average, min, max hoặc các phép tính số khác mà không phải boxing thành Integer, Long hay Double.
+Using `flatMapToInt`, `flatMapToLong`, and `flatMapToDouble` keeps the data as a primitive stream, which is suitable when you need `sum`, `average`, `min`, `max`, or other numeric operations without boxing into `Integer`, `Long`, or `Double`.
 
-## 7. Ví dụ Java hoàn chỉnh
+## 7. Complete Java Example
 
-Ví dụ sau minh họa cả Optional object và ba Optional primitive. Mã dùng List.of() và Stream.toList(), do đó chạy trên Java 17+.
+The following example demonstrates both object `Optional`s and the three primitive `Optional`s. The code uses `List.of()` and `Stream.toList()`, so it runs on Java 17+.
 
-Tạo tệp **FlattenOptionalsDemo.java**:
+Create the file **FlattenOptionalsDemo.java**:
 
 ```java
 import java.util.List;
@@ -338,14 +338,14 @@ public class FlattenOptionalsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FlattenOptionalsDemo.java
 java FlattenOptionalsDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 present: [Ada, Linus, Grace]
@@ -356,23 +356,23 @@ reading average: 2.0
 nonblank count: 2
 ```
 
-Giải thích:
+Explanation:
 
-- **present** chỉ chứa các giá trị thực sự có mặt; Optional.empty() bị loại bỏ trong bước flatMap.
-- **normalized** giữ một phần tử cho mỗi đầu vào bằng cách thay trường hợp rỗng bằng chuỗi "(missing)". Đây là cách xử lý khác với flatten vì số phần tử đầu ra vẫn bằng số Optional đầu vào.
-- **score total**, **id total** và **reading average** dùng primitive stream để tính toán trực tiếp.
-- **nonBlankCount** minh họa tạo Optional từ kết quả xử lý rồi trải phẳng các giá trị không rỗng.
+- **present** contains only the values actually present; `Optional.empty()` is removed in the `flatMap` step.
+- **normalized** keeps one element per input by replacing the empty case with the string `"(missing)"`. This is a different way of handling it compared to flattening because the output element count remains equal to the input `Optional` count.
+- **score total**, **id total**, and **reading average** use primitive streams to compute results directly.
+- **nonBlankCount** demonstrates creating `Optional`s from processed results and then flattening the non-empty values.
 
-## 8. Optional.flatMap và Stream.flatMap là hai thao tác khác nhau
+## 8. `Optional.flatMap` and `Stream.flatMap` Are Two Different Operations
 
-Hai phương thức cùng tên nhưng hoạt động trên hai abstraction khác nhau:
+The two methods share the same name but operate on two different abstractions:
 
-| Phương thức | Đầu vào | Hàm ánh xạ trả về | Kết quả |
+| Method | Input | Mapping function returns | Result |
 |---|---|---|---|
-| **Optional.flatMap()** | Một **Optional<T>** | **Optional<R>** | Một Optional, không tạo Optional lồng nhau |
-| **Stream.flatMap()** | Một **Stream<T>** | **Stream<R>** cho mỗi phần tử | Một Stream đã trải phẳng |
+| **Optional.flatMap()** | One **Optional<T>** | **Optional<R>** | One `Optional`, without creating nested `Optional`s |
+| **Stream.flatMap()** | One **Stream<T>** | **Stream<R>** for each element | One flattened `Stream` |
 
-Ví dụ với Optional.flatMap:
+Example with `Optional.flatMap`:
 
 ```java
 Optional<String> name = Optional.of("Ada");
@@ -383,9 +383,9 @@ Optional<String> normalized = name.flatMap(
                 : Optional.of(value.trim()));
 ```
 
-Phương thức này biến đổi một Optional thành một Optional khác. Nó không xử lý tập hợp nhiều Optional.
+This method transforms one `Optional` into another `Optional`. It does not process a collection of multiple `Optional`s.
 
-Ví dụ với Stream.flatMap:
+Example with `Stream.flatMap`:
 
 ```java
 Stream<Optional<String>> names = Stream.of(
@@ -395,71 +395,71 @@ Stream<Optional<String>> names = Stream.of(
 Stream<String> flattened = names.flatMap(Optional::stream);
 ```
 
-Phương thức này xử lý từng Optional trong Stream và nối các giá trị thành một Stream duy nhất.
+This method processes each `Optional` in the `Stream` and concatenates the values into a single `Stream`.
 
-Khi đề bài nói "trải phẳng tập các Optional trong Stream", thao tác cần dùng là **Stream.flatMap(Optional::stream)**.
+When a task specifies "flattening a collection of Optionals in a Stream", the operation to use is **Stream.flatMap(Optional::stream)**.
 
-## 9. Trường hợp rỗng, null và thứ tự
+## 9. Empty Cases, `null`, and Ordering
 
-### Optional.empty()
+### `Optional.empty()`
 
-Optional.empty() được chuyển thành Stream rỗng. Khi flatMap xử lý Stream rỗng, nó không thêm phần tử nào vào kết quả.
+`Optional.empty()` is converted into an empty `Stream`. When `flatMap` processes an empty `Stream`, it adds no elements to the result.
 
-Nếu tất cả Optional đều rỗng, Stream sau khi flatten cũng rỗng. Các terminal operation cần lưu ý trường hợp này:
+If all `Optional`s are empty, the `Stream` after flattening is also empty. Terminal operations should account for this case:
 
-- **count()** trả về 0.
-- **toList()** trả về danh sách rỗng.
-- **findFirst()** trả về Optional.empty().
-- **average()** trên primitive stream trả OptionalDouble.empty(); cần dùng orElse hoặc orElseGet nếu muốn giá trị thay thế.
+- **count()** returns 0.
+- **toList()** returns an empty list.
+- **findFirst()** returns `Optional.empty()`.
+- **average()** on a primitive stream returns `OptionalDouble.empty()`; use `orElse` or `orElseGet` if you want a fallback value.
 
-### Optional reference là null
+### Null `Optional` References
 
-Một Optional đúng cách không chứa null; hãy dùng Optional.empty() hoặc Optional.ofNullable(value) để biểu diễn giá trị có thể null.
+A properly constructed `Optional` does not contain `null`; use `Optional.empty()` or `Optional.ofNullable(value)` to represent a possibly null value.
 
-Nếu chính đối tượng Optional trong Stream lại là null, **Optional::stream** sẽ gây NullPointerException. Ví dụ, Stream.of(Optional.of("A"), null) không phải nguồn dữ liệu Optional hợp lệ để dùng trực tiếp với flatMap(Optional::stream).
+If an `Optional` object itself inside the `Stream` is `null`, **Optional::stream** will throw a `NullPointerException`. For example, `Stream.of(Optional.of("A"), null)` is not a valid `Optional` data source to pass directly to `flatMap(Optional::stream)`.
 
-Hãy chuẩn hóa dữ liệu ngay khi tạo Optional:
+Normalize data as soon as you create the `Optional`:
 
 ```java
 String raw = getPossiblyNullValue();
 Optional<String> value = Optional.ofNullable(raw);
 ```
 
-Sau đó đưa Optional không null vào collection hoặc Stream.
+Then place the non-null `Optional` into the collection or `Stream`.
 
-Nếu hệ thống đầu vào bắt buộc có thể chứa cả tham chiếu Optional null, cần xác định chính sách xử lý null rõ ràng. Có thể xử lý riêng bằng mapper có kiểm tra null, nhưng trong API nội bộ nên duy trì invariant rằng bản thân Optional không bao giờ null.
+If an input system might necessarily contain `null` `Optional` references, establish a clear null-handling policy. You can handle it separately using a mapper with a null check, though in internal APIs you should maintain the invariant that an `Optional` reference itself is never `null`.
 
-### Thứ tự phần tử
+### Element Ordering
 
-Với Stream nguồn có encounter order, flatMap giữ thứ tự các phần tử được phát ra từ từng Stream con theo thứ tự nguồn. Optional chỉ chứa tối đa một phần tử, vì vậy các giá trị còn lại xuất hiện theo thứ tự Optional ban đầu.
+For a source `Stream` with an encounter order, `flatMap` preserves the order of elements emitted from each substream according to the source order. An `Optional` holds at most one element, so the remaining values appear in the order of the original `Optional`s.
 
-Không nên thêm unordered() nếu thứ tự kết quả là yêu cầu nghiệp vụ. Với parallel stream, thứ tự kết quả vẫn được bảo toàn khi pipeline yêu cầu encounter order và terminal operation phù hợp, nhưng việc xử lý song song có thể làm thay đổi thời điểm thực thi các mapper.
+Do not add `unordered()` if output ordering is a business requirement. With a parallel stream, output order is still preserved when the pipeline requires encounter order and uses an appropriate terminal operation, though parallel execution may change the timing of when mappers run.
 
-## 10. Khi nào nên flatten và khi nào nên dùng giá trị thay thế?
+## 10. When to Flatten vs. When to Use a Fallback Value
 
-Chọn cách xử lý theo ý nghĩa dữ liệu:
+Choose the approach based on the meaning of the data:
 
-- Dùng **flatMap(Optional::stream)** khi muốn bỏ qua các trường hợp không có giá trị và xử lý một Stream chỉ gồm các giá trị hiện diện.
-- Dùng **map(optional -> optional.orElse(defaultValue))** khi mỗi đầu vào phải tạo đúng một kết quả và trường hợp rỗng cần giá trị thay thế.
-- Dùng **filter(Optional::isPresent)** khi muốn giữ lại wrapper Optional để xử lý trạng thái sau đó; nếu cần lấy giá trị, có thể map tiếp bằng **Optional::orElseThrow** sau filter.
-- Dùng **Optional.map()** khi chỉ có một Optional và muốn biến đổi giá trị bên trong nó.
-- Dùng **Optional.flatMap()** khi phép biến đổi của một giá trị đã trả về Optional và muốn tránh Optional lồng nhau.
+- Use **flatMap(Optional::stream)** when you want to ignore absent cases and process a `Stream` consisting solely of present values.
+- Use **map(optional -> optional.orElse(defaultValue))** when every input must produce exactly one result and empty cases need a fallback value.
+- Use **filter(Optional::isPresent)** when you want to retain the `Optional` wrapper to handle state later; if you then need the value, you can follow `filter` with **Optional::orElseThrow**.
+- Use **Optional.map()** when you only have a single `Optional` and want to transform the value inside it.
+- Use **Optional.flatMap()** when the transformation of a value already returns an `Optional` and you want to avoid nested `Optional`s.
 
-Không có cách nào luôn đúng cho mọi tình huống. Flatten làm giảm số phần tử khi Optional rỗng; thay thế bằng default giữ số phần tử và mang một ý nghĩa nghiệp vụ khác.
+No single approach is right for every situation. Flattening reduces the number of elements when `Optional`s are empty; replacing with a default preserves the element count and carries a different business meaning.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Dùng map thay vì flatMap**: kết quả là Stream<Stream<T>>, không phải Stream<T>. Hãy dùng flatMap(Optional::stream).
-2. **Nhầm Optional.stream() với Stream.of(optional)**: Stream.of(optional) tạo một Stream chứa chính Optional; nó không lấy giá trị bên trong.
-3. **Gọi get() mà chưa kiểm tra**: Optional.get() ném NoSuchElementException nếu Optional rỗng. Dùng stream() khi muốn bỏ qua trường hợp rỗng hoặc dùng orElse/orElseThrow khi muốn xử lý rõ ràng.
-4. **Nhầm Optional.flatMap với Stream.flatMap**: một phương thức xử lý một Optional, phương thức kia trải phẳng các Stream con.
-5. **Cho rằng Optional reference null tương đương Optional.empty()**: null là tham chiếu không hợp lệ; gọi stream() trên nó gây NullPointerException.
-6. **Dùng flatMap khi cần giữ một kết quả cho mọi đầu vào**: flatten loại bỏ phần tử rỗng. Nếu cần giữ vị trí hoặc số lượng đầu vào, hãy ánh xạ Optional sang giá trị thay thế phù hợp.
-7. **Boxing dữ liệu số không cần thiết**: với OptionalInt, OptionalLong và OptionalDouble, dùng flatMapToInt, flatMapToLong và flatMapToDouble để giữ primitive stream.
-8. **Tái sử dụng Stream đã tiêu thụ**: Stream là pipeline dùng một lần. Sau terminal operation, hãy tạo Stream mới từ nguồn nếu cần xử lý lần nữa.
+1. **Using `map` instead of `flatMap`**: the result is `Stream<Stream<T>>`, not `Stream<T>`. Use `flatMap(Optional::stream)`.
+2. **Confusing `Optional.stream()` with `Stream.of(optional)`**: `Stream.of(optional)` creates a `Stream` containing the `Optional` itself; it does not extract the inner value.
+3. **Calling `get()` without checking**: `Optional.get()` throws `NoSuchElementException` if the `Optional` is empty. Use `stream()` when you want to skip empty cases, or use `orElse`/`orElseThrow` when you want to handle them explicitly.
+4. **Confusing `Optional.flatMap` with `Stream.flatMap`**: one operates on a single `Optional`, while the other flattens substreams.
+5. **Assuming a `null` `Optional` reference is equivalent to `Optional.empty()`**: `null` is an invalid reference; calling `stream()` on it causes `NullPointerException`.
+6. **Using `flatMap` when one result is required for every input**: flattening drops empty elements. If you need to preserve positions or input count, map the `Optional` to an appropriate fallback value.
+7. **Unnecessary boxing of numeric data**: for `OptionalInt`, `OptionalLong`, and `OptionalDouble`, use `flatMapToInt`, `flatMapToLong`, and `flatMapToDouble` to stay in primitive streams.
+8. **Reusing an already consumed `Stream`**: a `Stream` is a single-use pipeline. After a terminal operation, create a new `Stream` from the source if you need to process it again.
 
-## Kết luận
+## Conclusion
 
-Để trải phẳng một Stream chứa nhiều Optional, hãy chuyển mỗi Optional thành Stream 0 hoặc 1 phần tử bằng **Optional.stream()**, sau đó dùng **Stream.flatMap(Optional::stream)**. Kết quả là một Stream chỉ chứa các giá trị hiện diện, không còn lớp Optional bao quanh và không cần tự kiểm tra từng phần tử.
+To flatten a `Stream` containing multiple `Optional`s, convert each `Optional` into a 0- or 1-element `Stream` with **Optional.stream()**, then use **Stream.flatMap(Optional::stream)**. The result is a `Stream` containing only present values, without the surrounding `Optional` wrapper and without needing manual checks on each element.
 
-Với kiểu nguyên thủy, dùng **OptionalInt.stream()**, **OptionalLong.stream()**, **OptionalDouble.stream()** cùng **flatMapToInt**, **flatMapToLong** và **flatMapToDouble**. Chọn flatten khi muốn bỏ qua giá trị vắng mặt; chọn giá trị mặc định khi nghiệp vụ yêu cầu giữ một kết quả cho mỗi đầu vào.
+For primitive types, use **OptionalInt.stream()**, **OptionalLong.stream()**, and **OptionalDouble.stream()** together with **flatMapToInt**, **flatMapToLong**, and **flatMapToDouble**. Choose flattening when you want to skip absent values; choose a default value when business logic requires keeping one result per input.

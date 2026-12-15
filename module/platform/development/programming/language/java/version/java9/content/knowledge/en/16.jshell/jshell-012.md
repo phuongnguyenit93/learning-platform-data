@@ -1,130 +1,130 @@
-# Quản lý nguồn đầu vào tin cậy và đóng JShell khi hoàn tất
+# Managing Trusted Input Sources and Closing JShell When Done
 
-JShell cho phép nhập và thực thi Java ngay trong một phiên tương tác. Mỗi snippet có thể gọi API của JDK, thư viện bên ngoài, truy cập file, đọc biến môi trường, mở kết nối mạng hoặc khởi chạy tiến trình con theo quyền của tiến trình JShell. Vì vậy, nguồn mã và thư viện được nạp vào JShell cần được kiểm tra trước khi thực thi. Khi công việc kết thúc, cần đóng tài nguyên đã mở và thoát phiên đúng cách.
+JShell lets you enter and execute Java directly in an interactive session. Each snippet can call JDK APIs, external libraries, access files, read environment variables, open network connections, or launch child processes with the privileges of the JShell process. Therefore, code sources and libraries loaded into JShell must be verified before execution. When work is finished, opened resources must be closed and the session exited properly.
 
-Hai mục tiêu của quy trình này là:
+The two goals of this workflow are:
 
-- **Tin cậy nguồn đầu vào:** biết mã đến từ đâu, kiểm tra nội dung và dependency, giới hạn quyền của môi trường chạy.
-- **Kết thúc phiên có kiểm soát:** đóng tài nguyên, dừng tác vụ nền, thoát JShell và kiểm tra tiến trình đã kết thúc.
+- **Trust input sources:** know where code comes from, inspect contents and dependencies, and limit the privileges of the execution environment.
+- **End sessions cleanly:** close resources, stop background tasks, exit JShell, and verify the process has terminated.
 
-## 1. Những nguồn đầu vào cần kiểm tra
+## 1. Input Sources to Inspect
 
-Đầu vào của JShell không chỉ là dòng Java được nhập tại dấu nhắc. Cần xem xét toàn bộ những thành phần có thể ảnh hưởng đến việc thực thi:
+JShell inputs are not limited to Java lines typed at the prompt. Consider every component that can influence execution:
 
-| Nguồn | Ví dụ | Rủi ro cần đánh giá |
+| Source | Example | Risks to Assess |
 |---|---|---|
-| Mã nhập trực tiếp | Biểu thức, method, class được dán vào JShell | Mã có thể đọc, sửa hoặc gửi dữ liệu bằng quyền của người dùng hiện tại |
-| Script JShell | Tệp .jsh được nạp bằng /open | Script có thể chứa nhiều snippet và lệnh có tác dụng phụ |
-| Thư viện bên ngoài | JAR trong classpath hoặc module path | Mã thư viện cũng được thực thi trong tiến trình; dependency có thể kéo theo dependency khác |
-| Mã khởi tạo | Startup script hoặc cấu hình khởi chạy tùy chỉnh | Nội dung có thể được thực thi trước khi người dùng bắt đầu thao tác |
-| Dữ liệu và cấu hình | File cấu hình, biến môi trường, system properties | Có thể chứa bí mật, đường dẫn hoặc endpoint nhạy cảm |
-| Nội dung tải từ mạng | Script, JAR, ví dụ mã hoặc lệnh từ website | Nguồn có thể bị giả mạo, thay đổi hoặc chứa mã độc |
+| Directly entered code | Expressions, methods, classes pasted into JShell | Code can read, modify, or transmit data using the current user's privileges |
+| JShell scripts | `.jsh` files loaded via `/open` | Scripts can contain many snippets and commands with side effects |
+| External libraries | JARs on the class path or module path | Library code also executes in the process; dependencies can pull in transitive dependencies |
+| Startup code | Startup scripts or custom launch configurations | Content can execute before the user begins interacting |
+| Data and configuration | Config files, environment variables, system properties | May contain secrets, paths, or sensitive endpoints |
+| Network-downloaded content | Scripts, JARs, code examples, or commands from websites | Sources can be spoofed, altered, or contain malicious code |
 
-Không xem một đoạn mã là an toàn chỉ vì nó ngắn, có vẻ dễ hiểu hoặc được chia sẻ trong tài liệu. Một lời gọi method có thể dẫn tới code khác trong thư viện, đọc file, gọi mạng hoặc tạo tiến trình con.
+Never assume a piece of code is safe merely because it is short, looks easy to understand, or was shared in documentation. A single method call can lead to other code inside a library, read files, make network calls, or spawn child processes.
 
-## 2. Hiểu đúng quyền thực thi của JShell
+## 2. Understanding JShell's Execution Privileges
 
-JShell thực thi mã Java trong môi trường của tiến trình và có thể sử dụng các quyền mà tài khoản đang chạy có. Ví dụ, mã có thể:
+JShell executes Java code in the process environment and can use the privileges held by the account running it. For example, code can:
 
-- Đọc các file mà tài khoản có quyền đọc và ghi vào các file mà tài khoản có quyền ghi.
-- Đọc biến môi trường và system properties có sẵn trong tiến trình.
-- Kết nối tới hệ thống mạng mà máy có thể truy cập.
-- Tạo thread, mở socket, khởi chạy tiến trình con hoặc sử dụng thư viện native.
-- Gọi các API của thư viện đã được đưa vào classpath hoặc module path.
+- Read files the account has permission to read and write to files the account has permission to write.
+- Read environment variables and system properties available in the process.
+- Connect to network systems reachable by the machine.
+- Create threads, open sockets, launch child processes, or use native libraries.
+- Call APIs of libraries placed on the class path or module path.
 
-Do đó, không chạy script chưa kiểm tra bằng tài khoản quản trị hoặc trên máy có sẵn thông tin đăng nhập production. Không đưa mật khẩu, access token, private key, cookie hay dữ liệu khách hàng vào snippet để thử nghiệm.
+Therefore, do not run unverified scripts under an administrator account or on a machine holding production credentials. Do not enter passwords, access tokens, private keys, cookies, or customer data into snippets for testing.
 
-**JShell không phải sandbox cho mã Java không đáng tin cậy.** Không dựa vào Security Manager để cách ly mã: cơ chế này đã bị đánh dấu loại bỏ từ JDK 17 và bị vô hiệu hóa hoàn toàn từ JDK 24. Cần kiểm soát quyền ở cấp hệ điều hành và môi trường chạy.
+**JShell is not a sandbox for untrusted Java code.** Do not rely on the Security Manager to isolate code: this mechanism was deprecated for removal in JDK 17 and permanently disabled in JDK 24. Enforce privilege controls at the operating system and runtime environment level.
 
-## 3. Xác minh nguồn mã trước khi thực thi
+## 3. Verifying Code Sources Before Execution
 
-Trước khi nhập mã hoặc nạp một tệp .jsh:
+Before entering code or loading a `.jsh` file:
 
-1. Xác định tác giả, repository hoặc nhà phát hành. Ưu tiên nguồn chính thức và kênh phân phối đã được tổ chức phê duyệt.
-2. Kiểm tra URL, tên repository, nhánh, tag hoặc commit. Không dựa vào tên file hay tên tài khoản giống với nguồn chính thức.
-3. Đọc toàn bộ script, kể cả các đoạn được gọi gián tiếp, import, khai báo class và lệnh JShell.
-4. Tìm các hành động có tác dụng phụ như đọc/ghi file, gọi mạng, xử lý credential, chạy ProcessBuilder, Runtime.exec, tạo thread hoặc tải thêm mã.
-5. Xác nhận script chỉ thực hiện các thao tác cần thiết cho mục đích thử nghiệm.
-6. Nếu không xác minh được nguồn hoặc không hiểu một đoạn mã quan trọng, không nạp đoạn đó vào phiên có quyền truy cập dữ liệu thật.
+1. Identify the author, repository, or publisher. Prefer official sources and organization-approved distribution channels.
+2. Check the URL, repository name, branch, tag, or commit. Do not rely on a filename or account name resembling an official source.
+3. Read the entire script, including indirectly called sections, imports, class declarations, and JShell commands.
+4. Look for actions with side effects such as file read/write, network calls, credential handling, running ProcessBuilder or Runtime.exec, creating threads, or loading more code.
+5. Confirm the script performs only operations necessary for testing.
+6. If the source cannot be verified or an important piece of code is not understood, do not load it into a session with access to real data.
 
-Không thực thi trực tiếp lệnh terminal được sao chép từ một trang web hoặc cuộc trò chuyện chưa xác minh. Hãy đọc lệnh, hiểu từng tham số và kiểm tra đường dẫn đích trước khi chạy.
+Do not directly run terminal commands copied from an unverified website or chat. Read the command, understand each parameter, and check target paths before running.
 
-### Kiểm tra tính toàn vẹn của tệp
+### Checking File Integrity
 
-Nếu nhà phát hành cung cấp checksum, hãy so sánh checksum của tệp tải về với giá trị lấy từ một kênh tin cậy độc lập. Ví dụ:
+If the publisher provides a checksum, compare the downloaded file's checksum with a value obtained from an independent trusted channel. For example:
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 sha256sum trusted-demo.jsh
 ~~~
 
-Trên macOS:
+On macOS:
 
 ~~~bash
 shasum -a 256 trusted-demo.jsh
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash .\trusted-demo.jsh -Algorithm SHA256
 ~~~
 
-Checksum chỉ xác nhận tệp có khớp với giá trị tham chiếu. Nếu giá trị tham chiếu cũng lấy từ cùng một nguồn không đáng tin, phép so sánh không chứng minh được nguồn phát hành là hợp lệ.
+A checksum only confirms that the file matches a reference value. If the reference value also came from the same untrusted source, the comparison does not prove the publisher is legitimate.
 
-Với artifact có chữ ký số, kiểm tra chữ ký và danh tính signer theo quy trình tin cậy của tổ chức. Chữ ký hợp lệ cho biết nội dung được ký bởi khóa tương ứng; vẫn cần xác minh khóa đó thực sự thuộc nhà phát hành mong đợi.
+For digitally signed artifacts, verify the signature and signer identity according to your organization's trust procedures. A valid signature shows the content was signed by the corresponding key; you still need to verify that the key actually belongs to the expected publisher.
 
-## 4. Kiểm soát thư viện và dependency
+## 4. Controlling Libraries and Dependencies
 
-Thư viện được nạp vào JShell có cùng khả năng thực thi mã trong tiến trình. Một JAR không rõ nguồn gốc có thể chứa mã chạy ngay khi class được khởi tạo hoặc khi method của nó được gọi.
+Libraries loaded into JShell have the same ability to execute code within the process. A JAR from an unknown source can contain code that runs as soon as a class is initialized or when its methods are called.
 
-Khi sử dụng dependency:
+When using dependencies:
 
-- Chỉ lấy JAR từ repository hoặc registry đã được phê duyệt.
-- Cố định phiên bản dependency; tránh phiên bản động hoặc tải artifact không xác định.
-- Kiểm tra dependency bắc cầu, bởi một thư viện có thể kéo theo nhiều thư viện khác.
-- Dùng checksum, chữ ký hoặc cơ chế xác minh dependency của build tool khi tổ chức hỗ trợ.
-- Không đưa cả thư mục chứa JAR tùy ý vào classpath.
-- Chỉ cấp classpath và module path chứa những thư viện thực sự cần thiết.
+- Obtain JARs only from approved repositories or registries.
+- Pin dependency versions; avoid dynamic versions or downloading unspecified artifacts.
+- Check transitive dependencies, since one library can pull in many others.
+- Use checksums, signatures, or build-tool dependency verification mechanisms when supported by your organization.
+- Do not put an entire directory containing arbitrary JARs onto the class path.
+- Only provide a class path and module path containing libraries that are actually needed.
 
-Ví dụ, nếu cần một thư viện đã được phê duyệt:
+For example, if an approved library is needed:
 
 ~~~bash
 jshell --class-path lib/approved-client.jar
 ~~~
 
-Lệnh này chỉ thêm JAR vào classpath; nó không xác minh độ an toàn của JAR. Việc kiểm tra nguồn gốc và tính toàn vẹn phải hoàn tất trước khi khởi chạy.
+This command only adds the JAR to the class path; it does not verify the JAR's safety. Origin and integrity verification must be completed before launching.
 
-Đối với dự án Maven hoặc Gradle, nên dùng cấu hình dependency được quản lý trong repository, kiểm tra cây dependency và bật cơ chế khóa hoặc xác minh dependency phù hợp. Không tải dependency ngẫu nhiên từ một URL rồi đưa trực tiếp vào JShell.
+For Maven or Gradle projects, use dependency configurations managed in the repository, inspect the dependency tree, and enable appropriate dependency locking or verification mechanisms. Do not download a random dependency from a URL and pass it directly into JShell.
 
-## 5. Tạo môi trường chạy có quyền tối thiểu
+## 5. Creating a Least-Privilege Execution Environment
 
-Khi kiểm thử mã đáng tin nhưng có thể tác động đến file hoặc dịch vụ, hãy dùng tài khoản và thư mục làm việc dành riêng cho thử nghiệm:
+When testing trusted code that may affect files or services, use a dedicated test account and working directory:
 
-- Chạy bằng tài khoản thông thường, không có quyền administrator hoặc root.
-- Dùng thư mục thử nghiệm riêng; chỉ cấp quyền đọc/ghi cho những file cần thiết.
-- Không mount thư mục chứa SSH key, credential, source code nhạy cảm hoặc dữ liệu production vào môi trường thử nghiệm.
-- Dùng dữ liệu giả lập và endpoint thử nghiệm.
-- Giới hạn biến môi trường và system properties ở mức cần thiết.
-- Đặt timeout và giới hạn tài nguyên cho các tác vụ có thể chạy lâu.
-- Ghi lại JDK, phiên bản thư viện và cấu hình môi trường để có thể tái hiện kết quả.
+- Run under a standard account without administrator or root privileges.
+- Use a separate test directory; grant read/write permissions only to required files.
+- Do not mount directories containing SSH keys, credentials, sensitive source code, or production data into the test environment.
+- Use mock data and test endpoints.
+- Limit environment variables and system properties to what is needed.
+- Set timeouts and resource limits for tasks that might run long.
+- Record the JDK, library versions, and environment configuration so results can be reproduced.
 
-Với mã chưa thể xác minh đầy đủ hoặc có nguồn gốc không chắc chắn, không chạy trong phiên JShell thông thường trên máy làm việc. Nếu việc kiểm tra là cần thiết, hãy dùng VM hoặc container dùng một lần với tài khoản không đặc quyền, filesystem hạn chế, giới hạn CPU/bộ nhớ, network bị tắt hoặc chỉ cho phép endpoint cần thiết và không gắn secret. Container chỉ cung cấp lớp cách ly khi được cấu hình đúng; không xem container mặc định là ranh giới bảo mật tuyệt đối.
+For code that cannot be fully verified or has an uncertain origin, do not run it in a normal JShell session on a work machine. If testing is necessary, use a disposable VM or container with an unprivileged account, restricted filesystem, CPU/memory limits, network disabled or restricted to required endpoints, and no mounted secrets. Containers only provide an isolation layer when properly configured; do not treat default containers as an absolute security boundary.
 
-## 6. Nạp script có kiểm soát
+## 6. Loading Scripts in a Controlled Manner
 
-Trước khi dùng /open, hãy xem nội dung tệp .jsh bằng trình soạn thảo hoặc công cụ đọc văn bản. Xác nhận:
+Before using /open, inspect the `.jsh` file contents in an editor or text viewer. Verify:
 
-- Tệp đến từ repository hoặc nguồn đã được xác minh.
-- Mọi snippet và lệnh JShell đều nằm trong phạm vi công việc.
-- Không có lệnh xóa dữ liệu, thay đổi cấu hình, tải mã hoặc gửi dữ liệu ra ngoài ngoài dự kiến.
-- Dependency và đường dẫn file được chỉ định rõ.
-- Không có credential hoặc dữ liệu nhạy cảm được hard-code.
+- The file comes from a verified repository or source.
+- Every snippet and JShell command is within the task scope.
+- There are no unexpected commands that delete data, change configuration, download code, or exfiltrate data.
+- Dependencies and file paths are explicitly specified.
+- No credentials or sensitive data are hard-coded.
 
-Khi cần kiểm tra nhanh một script, hãy mở trong môi trường thử nghiệm với dữ liệu giả lập. Không nạp tệp từ thư mục Downloads hoặc thư mục chia sẻ chung chỉ vì tên tệp có vẻ quen thuộc.
+When needing to quickly test a script, open it in a test environment with mock data. Do not load files from a Downloads folder or shared folder merely because the filename looks familiar.
 
-Một quy trình đơn giản:
+A simple workflow:
 
 ~~~text
 $ jshell --version
@@ -133,34 +133,34 @@ jshell> /open trusted-demo.jsh
 jshell> /list
 ~~~
 
-Lệnh /list giúp xem các snippet đã được nạp. Nó không phải công cụ kiểm tra bảo mật và không thay thế việc review nội dung script trước khi thực thi. Nếu script có hành động bên ngoài, cần kiểm tra kết quả và tác động trên môi trường thử nghiệm.
+The /list command helps view loaded snippets. It is not a security inspection tool and does not replace reviewing script contents before execution. If the script performs external actions, inspect the results and impact in the test environment.
 
-## 7. Quản lý bí mật và dữ liệu nhạy cảm
+## 7. Managing Secrets and Sensitive Data
 
-JShell phù hợp để thử nghiệm nhanh, nhưng lịch sử và script có thể lưu lại nội dung đã nhập. Cần coi chúng như file mã nguồn có thể được người khác đọc.
+JShell is great for quick experiments, yet history and scripts can store entered inputs. Treat them like source code files that others could read.
 
-- Không nhập trực tiếp mật khẩu, token, private key, session cookie hoặc chuỗi kết nối có thông tin xác thực.
-- Không lưu credential vào file .jsh, tệp lịch sử, command line hoặc repository.
-- Không in toàn bộ biến môi trường, system properties hoặc nội dung cấu hình ra màn hình/log.
-- Không chia sẻ ảnh chụp màn hình hoặc lịch sử phiên nếu chúng có dữ liệu nhạy cảm.
-- Nếu cần xác thực với dịch vụ, dùng cơ chế cấp credential thử nghiệm có thời hạn ngắn và quyền tối thiểu.
-- Thu hồi credential thử nghiệm sau khi hoàn tất nếu quy trình cấp phát yêu cầu.
+- Do not directly enter passwords, tokens, private keys, session cookies, or connection strings containing authentication details.
+- Do not save credentials in `.jsh` files, history files, command lines, or repositories.
+- Do not print all environment variables, system properties, or configuration contents to the screen/logs.
+- Do not share screenshots or session histories if they contain sensitive data.
+- If authenticating with a service is required, use short-lived, least-privilege test credential issuance mechanisms.
+- Revoke test credentials after completion if issuance policies require it.
 
-Nếu phát hiện bí mật đã được nhập hoặc lưu vào file lịch sử, xử lý như một lần lộ thông tin: xóa bản sao theo quy trình lưu trữ, thu hồi hoặc xoay vòng credential và kiểm tra nơi tệp đã được đồng bộ.
+If you discover a secret was entered or saved to a history file, treat it as an exposure incident: delete copies according to retention policies, revoke or rotate the credential, and check where the file may have been synced.
 
-## 8. Đóng tài nguyên trước khi thoát
+## 8. Closing Resources Before Exiting
 
-Thoát JShell không thay thế việc giải phóng mọi tài nguyên mà snippet đã mở. Hãy đóng rõ ràng những đối tượng có vòng đời riêng:
+Exiting JShell does not replace releasing every resource opened by snippets. Explicitly close objects with their own lifecycle:
 
-- Đóng stream, reader, writer và file handle.
-- Đóng JDBC connection, statement và result set.
-- Đóng HTTP client, socket và các client kết nối dịch vụ khi API yêu cầu.
-- Dừng ExecutorService, scheduler và thread do snippet tạo.
-- Hủy tác vụ đang chạy và đóng tài nguyên tạm.
-- Dừng tiến trình con hoặc dịch vụ thử nghiệm do phiên khởi chạy.
-- Xóa file tạm nếu không cần lưu lại.
+- Close streams, readers, writers, and file handles.
+- Close JDBC connections, statements, and result sets.
+- Close HTTP clients, sockets, and service clients when required by the API.
+- Shut down ExecutorServices, schedulers, and threads created by snippets.
+- Cancel running tasks and close temporary resources.
+- Stop child processes or test servers started by the session.
+- Delete temporary files if they do not need to be kept.
 
-Với tài nguyên hỗ trợ AutoCloseable, ưu tiên try-with-resources trong đoạn mã thực thi:
+For resources supporting AutoCloseable, prefer try-with-resources in executable code:
 
 ~~~java
 import java.nio.file.Files;
@@ -171,9 +171,9 @@ try (var reader = Files.newBufferedReader(Path.of("sample.txt"))) {
 }
 ~~~
 
-Khi khối try kết thúc, reader được đóng tự động kể cả khi có exception. Với tài nguyên sống lâu hơn một snippet, hãy giữ tham chiếu và gọi close hoặc shutdown tương ứng trước khi thoát.
+When the try block exits, reader is closed automatically even if an exception occurs. For resources outliving a single snippet, keep a reference and call close or shutdown appropriately before exiting.
 
-Ví dụ, nếu đã tạo executor:
+For example, if you created an executor:
 
 ~~~java
 import java.util.concurrent.Executors;
@@ -183,72 +183,72 @@ executor.submit(() -> System.out.println("Task completed"));
 executor.shutdown();
 ~~~
 
-shutdown ngăn nhận task mới và cho phép task đã gửi hoàn tất. Nếu cần chờ hoàn tất, dùng awaitTermination với timeout phù hợp; nếu hết thời gian, xử lý tác vụ còn lại theo chính sách của ứng dụng. Không để thread nền hoặc tác vụ chờ vô hạn.
+shutdown prevents accepting new tasks and lets submitted tasks finish. If you need to wait for completion, use awaitTermination with an appropriate timeout; if it times out, handle remaining tasks per application policy. Do not leave background threads or tasks waiting indefinitely.
 
-## 9. Thoát JShell đúng cách
+## 9. Exiting JShell Properly
 
-Khi đã hoàn tất công việc và đóng tài nguyên, dùng lệnh:
+Once work is complete and resources are closed, use the command:
 
 ~~~text
 jshell> /exit
 ~~~
 
-/exit kết thúc phiên JShell và trả quyền điều khiển về terminal hoặc shell đã khởi chạy nó. Đây là cách thoát thông thường, giúp người dùng kết thúc REPL một cách rõ ràng.
+/exit ends the JShell session and returns control to the terminal or shell that launched it. This is the normal way to exit, allowing the user to terminate the REPL cleanly.
 
-Nếu cần thoát trong một script thao tác có kiểm soát, hãy hoàn tất việc ghi kết quả và đóng tài nguyên trước khi gọi /exit. Không dùng lệnh thoát để thay cho cleanup.
+If you need to exit in a controlled scripted run, finish writing results and close resources before calling /exit. Do not use the exit command as a substitute for cleanup.
 
-Sau khi thoát:
+After exiting:
 
-1. Xác nhận dấu nhắc terminal của hệ điều hành xuất hiện trở lại.
-2. Kiểm tra lệnh hoặc script đã trả mã thoát phù hợp nếu phiên được chạy từ automation.
-3. Xác nhận tiến trình con, server thử nghiệm hoặc tác vụ nền do snippet tạo đã dừng.
-4. Kiểm tra file tạm và dữ liệu thử nghiệm, giữ lại hoặc xóa theo yêu cầu công việc.
-5. Xóa credential tạm và thu hồi quyền truy cập nếu đã cấp.
-6. Không để lại cửa sổ terminal, phiên JShell hoặc tiến trình thử nghiệm không còn sử dụng.
+1. Confirm the operating system terminal prompt reappears.
+2. Check that the command or script returned an appropriate exit code if the session was run from automation.
+3. Confirm child processes, test servers, or background tasks created by snippets have stopped.
+4. Check temporary files and test data, keeping or deleting them as required by the task.
+5. Delete temporary credentials and revoke access permissions if granted.
+6. Do not leave unused terminal windows, JShell sessions, or test processes running.
 
-Nếu terminal vẫn bị giữ sau khi /exit, hãy xác định thread hoặc tiến trình nào còn hoạt động. Đóng tài nguyên, dừng executor và kết thúc tiến trình con theo cách phù hợp. Không kết thúc cưỡng bức một tiến trình trước khi xác định nó có đang ghi dữ liệu hoặc thực hiện công việc cần hoàn tất hay không.
+If the terminal remains held after /exit, identify which thread or process is still active. Close resources, stop executors, and terminate child processes appropriately. Do not forcibly kill a process before checking whether it is writing data or performing work that needs to finish.
 
-## 10. Quy trình thực hành từ đầu đến cuối
+## 10. End-to-End Practical Workflow
 
-Một quy trình an toàn, có thể lặp lại:
+A safe, repeatable workflow:
 
-1. Xác định mục tiêu thử nghiệm, JDK cần dùng và các quyền thực sự cần thiết.
-2. Lấy script và dependency từ nguồn đã được phê duyệt.
-3. Kiểm tra repository, phiên bản, checksum hoặc chữ ký theo chính sách tổ chức.
-4. Đọc script, xác định thao tác file, network, credential, process và tác dụng phụ.
-5. Chuẩn bị tài khoản, thư mục, dữ liệu và endpoint thử nghiệm với quyền tối thiểu.
-6. Khởi chạy JShell từ đúng JDK; chỉ thêm classpath/module path đã xác minh.
-7. Nạp script và chạy các bước cần thiết; quan sát output và log.
-8. Đóng stream, kết nối, executor và tiến trình con do phiên tạo ra.
-9. Dùng /exit để thoát JShell.
-10. Kiểm tra tiến trình, file tạm, dữ liệu thử nghiệm và credential còn tồn tại; dọn dẹp theo chính sách.
+1. Define the testing goal, required JDK, and truly needed privileges.
+2. Obtain scripts and dependencies from approved sources.
+3. Check repository, version, checksum, or signature according to organizational policy.
+4. Read the script, identifying file, network, credential, process operations, and side effects.
+5. Prepare a least-privilege test account, directory, data, and endpoints.
+6. Launch JShell from the right JDK; add only verified class path/module path entries.
+7. Load the script and run necessary steps; observe output and logs.
+8. Close streams, connections, executors, and child processes created by the session.
+9. Use /exit to exit JShell.
+10. Check for leftover processes, temporary files, test data, and credentials; clean up per policy.
 
-Nếu cần lưu script để dùng lại, chỉ lưu mã đã review và không chứa bí mật. Việc lưu một tệp .jsh không làm cho nội dung trở nên đáng tin; lần sử dụng sau vẫn cần xác minh nguồn và dependency.
+If you need to save a script for reuse, save only reviewed code containing no secrets. Saving a `.jsh` file does not make its contents trustworthy; subsequent uses still require verifying sources and dependencies.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Tình huống | Rủi ro hoặc nguyên nhân | Cách xử lý |
+| Situation | Risk or Cause | How to Handle |
 |---|---|---|
-| Script từ nguồn không rõ | Có thể chứa lệnh hoặc code thực thi ngoài mục tiêu | Dừng trước /open; xác minh nguồn và review toàn bộ tệp |
-| Checksum không khớp | Tệp tải về bị thay đổi, sai phiên bản hoặc giá trị tham chiếu không đúng | Không thực thi; tải lại từ nguồn tin cậy và xác minh giá trị tham chiếu |
-| JAR không rõ nguồn trong classpath | Mã thư viện có thể chạy với quyền của phiên | Gỡ khỏi classpath, xác minh nguồn và dependency trước khi dùng |
-| Script đọc được bí mật | JShell đang chạy với quyền của tài khoản hiện tại | Dừng thử nghiệm, đánh giá dữ liệu đã truy cập và xoay vòng bí mật nếu bị lộ |
-| /exit nhưng tiến trình vẫn còn | Thread, executor hoặc tiến trình con chưa dừng | Xác định tác vụ còn hoạt động, đóng tài nguyên và dừng đúng tiến trình |
-| File tạm hoặc kết nối còn tồn tại | Cleanup chưa hoàn tất hoặc tài nguyên nằm ngoài vòng đời JShell | Đóng rõ ràng và kiểm tra trạng thái bên ngoài |
-| Muốn cách ly mã bằng Security Manager | Cơ chế không còn là lựa chọn sandbox được hỗ trợ trên JDK hiện đại | Dùng ranh giới cách ly ở cấp hệ điều hành, VM hoặc container được cấu hình hạn chế |
+| Script from unknown source | May contain commands or code executing beyond the goal | Stop before /open; verify source and review the entire file |
+| Checksum mismatch | Downloaded file was altered, wrong version, or reference value is wrong | Do not execute; re-download from a trusted source and verify reference value |
+| Unknown-origin JAR on class path | Library code can run with session privileges | Remove from class path, verify source and dependencies before use |
+| Script can read secrets | JShell is running with the current account's privileges | Stop testing, assess accessed data, and rotate secrets if exposed |
+| /exit but process still remains | Thread, executor, or child process did not stop | Identify active tasks, close resources, and stop the right process |
+| Temporary files or connections still exist | Cleanup incomplete or resources outside JShell lifecycle | Close explicitly and check external state |
+| Wanting to isolate code with Security Manager | Mechanism is no longer a supported sandbox option on modern JDKs | Use isolation boundaries at OS, VM, or restricted container level |
 
-## 12. Checklist nghiệm thu
+## 12. Acceptance Checklist
 
-- [ ] Đã xác định nguồn của mọi đoạn mã, script và thư viện được nạp.
-- [ ] Đã kiểm tra nội dung script trước khi dùng /open.
-- [ ] Đã xác minh checksum hoặc chữ ký khi nguồn cung cấp thông tin xác thực.
-- [ ] Dependency được cố định phiên bản và lấy từ repository đã phê duyệt.
-- [ ] Không có credential hoặc dữ liệu nhạy cảm trong snippet, script hay lịch sử.
-- [ ] JShell chạy bằng tài khoản không đặc quyền trong môi trường phù hợp.
-- [ ] Mã chưa tin cậy được kiểm tra trong môi trường cách ly có giới hạn.
-- [ ] Các stream, connection, executor và tiến trình con đã được đóng hoặc dừng.
-- [ ] Đã dùng /exit và xác nhận terminal nhận lại quyền điều khiển.
-- [ ] File tạm, dữ liệu thử nghiệm và credential được xử lý theo chính sách.
-- [ ] Không còn phiên hoặc tiến trình thử nghiệm không cần thiết.
+- [ ] Identified the source of every loaded code snippet, script, and library.
+- [ ] Inspected script contents before using /open.
+- [ ] Verified checksum or signature when the source provides verification info.
+- [ ] Dependencies are version-pinned and obtained from approved repositories.
+- [ ] No credentials or sensitive data in snippets, scripts, or history.
+- [ ] JShell runs under an unprivileged account in an appropriate environment.
+- [ ] Untrusted code is tested in a restricted isolated environment.
+- [ ] Streams, connections, executors, and child processes have been closed or stopped.
+- [ ] Used /exit and confirmed the terminal regained control.
+- [ ] Temporary files, test data, and credentials handled per policy.
+- [ ] No unnecessary test sessions or processes left running.
 
-**Tiêu chí hoàn thành:** nguồn mã và dependency đã được xác minh theo mức phù hợp với rủi ro; phiên JShell chỉ chạy với quyền cần thiết; mọi tài nguyên và tác vụ do phiên tạo ra đã được xử lý; JShell đã thoát bằng /exit và môi trường thử nghiệm đã được dọn dẹp.
+**Completion criteria:** code sources and dependencies verified according to risk level; JShell session runs only with required privileges; all resources and tasks created by the session handled; JShell exited via /exit and test environment cleaned up.

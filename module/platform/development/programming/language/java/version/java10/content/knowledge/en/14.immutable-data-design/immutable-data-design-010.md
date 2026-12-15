@@ -1,28 +1,28 @@
-# Kiểm thử sự độc lập giữa nguồn và kết quả khi thiết kế dữ liệu chỉ đọc trong Java
+# Testing Independence Between Source and Result in Read-Only Data Design in Java
 
-> **Chủ đề Java 10 — Thiết kế dữ liệu chỉ đọc.** Bài hướng dẫn kiểm chứng rằng collection được công bố dưới dạng **snapshot** không thay đổi cấu trúc khi collection nguồn bị sửa về sau, phân biệt snapshot với **unmodifiable live view**, kiểm tra defensive copying tại ranh giới API và phát hiện giới hạn của sao chép nông. Các API `List.copyOf`, `Set.copyOf`, `Map.copyOf` và `Collectors.toUnmodifiable*` có từ Java 10, vẫn áp dụng trên các JDK hiện đại được hỗ trợ. Không yêu cầu sử dụng runtime Java 10 đã cũ.
+> **Java 10 Topic — Read-Only Data Design.** This guide verifies that a collection published as a **snapshot** does not change structure when the source collection is modified later, distinguishes snapshots from **unmodifiable live views**, tests defensive copying at API boundaries, and uncovers the limits of shallow copying. `List.copyOf`, `Set.copyOf`, `Map.copyOf`, and `Collectors.toUnmodifiable*` have existed since Java 10 and still apply on modern supported JDKs. Using an outdated Java 10 runtime is not required.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **độc lập khỏi nguồn** có nghĩa gì đối với **thành viên và ánh xạ** trong `List`, `Set` và `Map`; không nhầm với “deep immutable”.
-2. Thiết kế kiểm thử theo trình tự **chuẩn bị nguồn → tạo kết quả → thay đổi nguồn → đối chiếu cả hai** thay vì chỉ kiểm tra giá trị trước khi sửa.
-3. Phân biệt **snapshot unmodifiable** tạo bằng `copyOf` với **unmodifiable view** tạo bằng `Collections.unmodifiableList/Set/Map`.
-4. Kiểm tra cả hai hợp đồng độc lập: **không sửa được kết quả** và **sửa nguồn không làm đổi cấu trúc kết quả**.
-5. Viết test không phụ thuộc thứ tự duyệt `Set/Map`, object identity, thông báo exception hoặc implementation cụ thể.
-6. Phát hiện aliasing ở **phần tử mutable** và **collection lồng nhau**; thực hiện defensive copy đủ sâu theo hợp đồng miền.
-7. Kiểm thử constructor/getter trả dữ liệu chỉ đọc, duplicate và null hợp lệ hoặc không hợp lệ, đồng thời hiểu giới hạn của test trong môi trường có nhiều thread.
-8. Chạy được chương trình độc lập với **19 phép kiểm tra và thông báo lỗi rõ ràng** trên JDK hiện đại.
+1. Explain what **independence from the source** means for **membership and mappings** in `List`, `Set`, and `Map`, without confusing it with “deeply immutable.”
+2. Design tests following the sequence **prepare source → create result → mutate source → compare both**, rather than checking values only before mutation.
+3. Distinguish an **unmodifiable snapshot** created with `copyOf` from an **unmodifiable view** created with `Collections.unmodifiableList/Set/Map`.
+4. Test both independent contracts: **cannot mutate the result** and **mutating the source does not change the result's structure**.
+5. Write tests that do not depend on `Set/Map` iteration order, object identity, exception messages, or specific implementations.
+6. Detect aliasing in **mutable elements** and **nested collections**; apply defensive copying deeply enough per domain contract.
+7. Test constructors/getters returning read-only data, duplicates, and valid or invalid nulls, while understanding test limits in multi-threaded environments.
+8. Run a standalone program with **19 checks and clear failure messages** on a modern JDK.
 
-## 2. Định nghĩa đúng phạm vi “độc lập”
+## 2. Properly Defining the Scope of “Independence”
 
-### 2.1. Snapshot khác live view
+### 2.1. Snapshot Differs from Live View
 
-Một ví dụ ngắn:
+A brief example:
 
 ```java
-// Các dòng nằm trong một phương thức.
+// Lines placed inside a method.
 var source = new java.util.ArrayList<>(
         java.util.List.of("A", "B"));
 
@@ -35,20 +35,20 @@ System.out.println(snapshot); // [A, B]
 System.out.println(view);     // [A, B, C]
 ```
 
-- `snapshot` có các phần tử đang có **tại thời điểm `copyOf`**. Việc thêm/xóa/thay thành viên của `source` về sau không phản ánh vào `snapshot`.
-- `view` **không cho sửa qua chính view**, nhưng mọi thao tác đọc từ view “đọc xuyên qua” collection gốc. `source.add("C")` khiến `view` nhìn thấy `C`.
-- Cả `snapshot.add("D")` và `view.add("D")` đều không được hỗ trợ và ném `UnsupportedOperationException`. Vì vậy **chỉ kiểm tra exception từ `add` là chưa đủ** để chứng minh nguồn và kết quả độc lập.
+- `snapshot` holds the elements present **at the time of `copyOf`**. Later additions/removals/replacements on `source` are not reflected in `snapshot`.
+- `view` **forbids modification through the view itself**, yet every read on the view “reads through” to the original collection. `source.add("C")` causes `view` to see `C`.
+- Both `snapshot.add("D")` and `view.add("D")` are unsupported and throw `UnsupportedOperationException`. Therefore, **checking only the exception from `add` is insufficient** to prove source and result are independent.
 
-Đây là hai yêu cầu tách biệt:
+These are two separate requirements:
 
-1. **Unmodifiable:** caller không thể sửa collection qua tham chiếu kết quả.
-2. **Independent snapshot:** caller hoặc thành phần khác sửa collection nguồn về sau không làm thay đổi **cấu trúc** kết quả đã nhận.
+1. **Unmodifiable:** callers cannot modify the collection through the returned reference.
+2. **Independent snapshot:** a caller or another component modifying the source collection later does not alter the **structure** of the received result.
 
-`Collections.unmodifiableList(source)` đáp ứng điều thứ nhất nhưng **không đáp ứng điều thứ hai** khi backing list còn bị sửa. `List.copyOf(source)` đáp ứng cả hai ở mức **thành viên list**, với điều kiện nguồn ổn định trong quá trình tạo snapshot.
+`Collections.unmodifiableList(source)` satisfies the first requirement yet **fails the second** when the backing list continues to be modified. `List.copyOf(source)` satisfies both at the **list membership** level, provided the source is stable while creating the snapshot.
 
-### 2.2. Độc lập cấu trúc không đồng nghĩa bất biến sâu
+### 2.2. Structural Independence Does Not Imply Deep Immutability
 
-Nếu danh sách chứa các đối tượng có thể sửa:
+If a list holds modifiable objects:
 
 ```java
 var builder = new StringBuilder("v1");
@@ -59,26 +59,26 @@ builder.append("-v2");
 System.out.println(snapshot.get(0)); // v1-v2
 ```
 
-`snapshot` không thay phần tử ở vị trí 0, nhưng chính **đối tượng `StringBuilder`** mà phần tử trỏ tới đã đổi trạng thái. `copyOf` **không deep-copy** phần tử. Kiểm thử phải phân biệt:
+`snapshot` did not change the element at index 0, yet **the `StringBuilder` object itself** pointed to by that element changed state. `copyOf` **does not deep-copy** elements. Testing must distinguish:
 
-| Thuộc tính cần kiểm chứng | Ví dụ kỳ vọng | `List.copyOf` trực tiếp bảo đảm? |
+| Property to Verify | Expected Example | Directly Guaranteed by `List.copyOf`? |
 | --- | --- | --- |
-| Thêm phần tử vào nguồn sau `copyOf` | Snapshot không xuất hiện phần tử mới | Có |
-| Xóa phần tử khỏi nguồn | Snapshot vẫn có thành viên cũ | Có |
-| `set(index,newElement)` trên nguồn | Snapshot vẫn giữ tham chiếu phần tử cũ | Có |
-| Gọi `add/set/remove` trên snapshot | Ném `UnsupportedOperationException` | Có |
-| Thay đổi **trạng thái** phần tử mutable đã được copy | Không nhìn thấy trạng thái mới | **Không** |
-| Một map value là `List` mutable bị sửa | Nội dung list value không đổi | **Không** |
-| Cấu trúc nguồn bị sửa **đồng thời với** `copyOf` | Có snapshot nguyên tử, nhất quán | **Không được bảo đảm bởi `copyOf`** |
-| So sánh danh tính kết quả với nguồn | Luôn là hai object khác nhau | **Không**; API có thể tái sử dụng một instance unmodifiable thích hợp |
+| Adding element to source after `copyOf` | New element does not appear in snapshot | Yes |
+| Removing element from source | Snapshot keeps old membership | Yes |
+| `set(index,newElement)` on source | Snapshot retains old element reference | Yes |
+| Calling `add/set/remove` on snapshot | Throws `UnsupportedOperationException` | Yes |
+| Changing **state** of a copied mutable element | New state is not observed | **No** |
+| A map value that is a mutable `List` is edited | Value list contents remain unchanged | **No** |
+| Source structure modified **concurrently with** `copyOf` | Produces an atomic, consistent snapshot | **Not guaranteed by `copyOf`** |
+| Comparing result identity against source | Always two distinct objects | **No**; API may reuse a suitable unmodifiable instance |
 
-Vì vậy, trong tài liệu thiết kế cần nêu rõ “snapshot của **cấu trúc collection**” hoặc “snapshot của **toàn bộ giá trị miền**” thay vì dùng từ *immutable* một cách mơ hồ.
+Hence, design docs should state “snapshot of **collection structure**” or “snapshot of **all domain values**” rather than using the word *immutable* ambiguously.
 
-## 3. Những kiểm thử bắt buộc để xác nhận độc lập
+## 3. Mandatory Tests to Confirm Independence
 
-### 3.1. Test A — trạng thái ban đầu đúng
+### 3.1. Test A — Correct Initial State
 
-Lấy nguồn mutable đã biết, tạo snapshot và kiểm tra snapshot có giá trị kỳ vọng:
+Take a known mutable source, create a snapshot, and check it holds expected values:
 
 ```java
 var source = new java.util.ArrayList<>(
@@ -90,9 +90,9 @@ if (!result.equals(java.util.List.of("X", "Y"))) {
 }
 ```
 
-Test này **cần**, nhưng chưa chứng minh độc lập. Một view của nguồn cũng sẽ pass vì tại thời điểm này hai đối tượng đều hiển thị `[X,Y]`.
+This test is **necessary**, yet does not prove independence. A view over the source would pass too because at this moment both show `[X,Y]`.
 
-### 3.2. Test B — sửa nguồn sau khi tạo kết quả
+### 3.2. Test B — Mutating the Source After Creating the Result
 
 ```java
 source.set(0, "NEW");
@@ -103,11 +103,11 @@ if (!result.equals(java.util.List.of("X", "Y"))) {
 }
 ```
 
-Đây là phần trọng tâm: `result` phải giữ nguyên thành viên ở thời điểm copy. Nếu thay `List.copyOf(source)` bằng `Collections.unmodifiableList(source)`, test này **không pass** vì view phản ánh sửa đổi từ nguồn.
+This is the core check: `result` must keep the membership from copy time. If `List.copyOf(source)` were replaced with `Collections.unmodifiableList(source)`, this test **fails** because the view reflects edits from the source.
 
-### 3.3. Test C — nguồn vẫn có thể thay đổi
+### 3.3. Test C — The Source Remains Mutable
 
-Không nên vô tình khóa cả nguồn:
+Do not accidentally lock the source itself:
 
 ```java
 if (!source.equals(java.util.List.of("NEW", "Y", "Z"))) {
@@ -115,60 +115,60 @@ if (!source.equals(java.util.List.of("NEW", "Y", "Z"))) {
 }
 ```
 
-Điều này chứng minh bước kích thích test **thực sự đã sửa nguồn**. Nếu code test không làm nguồn thay đổi, kết luận “kết quả vẫn độc lập” có thể là một **false positive**.
+This proves the test stimulus **actually mutated the source**. If the test code failed to alter the source, concluding “the result stayed independent” could be a **false positive**.
 
-### 3.4. Test D — kết quả từ chối sửa trực tiếp
+### 3.4. Test D — Result Rejects Direct Modification
 
 ```java
 try {
     result.add("NOT_ALLOWED");
     throw new AssertionError("Expected UnsupportedOperationException");
 } catch (UnsupportedOperationException expected) {
-    // Hợp đồng unmodifiable được tuân thủ.
+    // Unmodifiable contract satisfied.
 }
 ```
 
-Đoạn trên cố ý bắt loại exception, **không phụ thuộc message** hoặc stack trace của JDK. Nhưng như đã nói, test D **không thay thế** test B.
+The snippet intentionally catches the exception type, **without depending on the JDK's message** or stack trace. Yet as noted, Test D **does not replace** Test B.
 
-### 3.5. Test E — sửa nguồn bằng những cách khác nhau
+### 3.5. Test E — Mutating the Source in Different Ways
 
-Khi nguồn là `List`, nên thử ít nhất:
-- `add`: thêm thành viên.
-- `remove`: xóa thành viên.
-- `set`: thay phần tử tại vị trí.
+When the source is a `List`, test at least:
+- `add`: adding a member.
+- `remove`: removing a member.
+- `set`: replacing an element at a position.
 
-Với `Set`, thử `add` và `remove`; với `Map`, thử `put` trên khóa có sẵn, `put` khóa mới và `remove`. Việc thử nhiều loại mutation giúp phát hiện wrapper, alias hoặc copy không đúng hợp đồng.
+For `Set`, try `add` and `remove`; for `Map`, try `put` on an existing key, `put` on a new key, and `remove`. Trying multiple mutation forms helps catch wrappers, aliases, or non-compliant copies.
 
-Không nhất thiết viết hàng trăm test trùng lặp. Hãy chọn mỗi nhóm mutation có rủi ro lớn với API đang xây và một test contract tổng hợp cho snapshot.
+There is no need to write hundreds of duplicate tests. Pick each high-risk mutation group for the API being built along with a combined contract test for snapshots.
 
-## 4. Ma trận kiểm thử cho List, Set, Map và Collector
+## 4. Test Matrix for List, Set, Map, and Collectors
 
-| Đầu vào mutable | API tạo kết quả | Kích thích sau khi tạo | Điều kiện pass về độc lập | Kiểm tra khác |
+| Mutable Input | Result-Creating API | Stimulus After Creation | Pass Condition for Independence | Other Checks |
 | --- | --- | --- | --- | --- |
-| `ArrayList<String>` | `List.copyOf(source)` | `set/add/remove` nguồn | `List` kết quả giữ thứ tự và các phần tử cũ | `result.add` bị từ chối |
-| `LinkedHashSet<String>` | `Set.copyOf(source)` | `add/remove` nguồn | Thành viên tập kết quả không đổi theo `equals/contains` | Không assert thứ tự duyệt |
-| `HashMap<String,Integer>` | `Map.copyOf(source)` | `put/remove` nguồn | `get(key)`, `size`, `containsKey` phản ánh bản cũ | `result.put` bị từ chối |
-| `ArrayList<String>` | `Collections.unmodifiableList(source)` | `source.add` | **Kỳ vọng view thay đổi**; đây là test phân biệt | `view.add` vẫn bị từ chối |
-| `HashMap<String,Integer>` | `Collections.unmodifiableMap(source)` | `source.put` | **Kỳ vọng view phản ánh giá trị mới** | `view.put` bị từ chối |
-| `ArrayList<String>` | `source.stream().collect(toUnmodifiableList())` | `source.set` sau terminal operation | Collection kết quả không phản ánh thay đổi thành viên nguồn | Không cho sửa |
-| `List<List<String>>` hoặc `Map<K,List<V>>` | `copyOf` chỉ ở lớp ngoài | Sửa collection con qua tham chiếu cũ | **Thay đổi con vẫn có thể nhìn thấy** | Test cho thấy nhu cầu defensive copy sâu hơn |
-| Dữ liệu chứa `null` | `List/Set/Map.copyOf` | Thực hiện copy | `NullPointerException` theo hợp đồng | Trường hợp không hợp lệ, khác mục đích test độc lập |
-| List có giá trị lặp | `Set.copyOf` | Tạo tập | `size` bằng số giá trị phân biệt | Không mặc định giữ phần tử đầu tiên |
+| `ArrayList<String>` | `List.copyOf(source)` | `set/add/remove` on source | Resulting `List` keeps order and old elements | `result.add` is rejected |
+| `LinkedHashSet<String>` | `Set.copyOf(source)` | `add/remove` on source | Resulting set membership unchanged per `equals/contains` | Do not assert iteration order |
+| `HashMap<String,Integer>` | `Map.copyOf(source)` | `put/remove` on source | `get(key)`, `size`, `containsKey` reflect old version | `result.put` is rejected |
+| `ArrayList<String>` | `Collections.unmodifiableList(source)` | `source.add` | **Expect view to change**; this is the distinguishing test | `view.add` is still rejected |
+| `HashMap<String,Integer>` | `Collections.unmodifiableMap(source)` | `source.put` | **Expect view to reflect new value** | `view.put` is rejected |
+| `ArrayList<String>` | `source.stream().collect(toUnmodifiableList())` | `source.set` after terminal operation | Collected collection does not reflect source membership changes | Disallows modification |
+| `List<List<String>>` or `Map<K,List<V>>` | `copyOf` only at outer layer | Mutate inner collection via old reference | **Inner changes remain visible** | Test highlights need for deeper defensive copying |
+| Data containing `null` | `List/Set/Map.copyOf` | Perform copy | `NullPointerException` per contract | Invalid-input case, distinct from independence testing |
+| List with repeated values | `Set.copyOf` | Create set | `size` equals distinct value count | Do not assume first element is kept |
 
-Lưu ý quan trọng cho `Set.copyOf`: khi các phần tử của nguồn bằng nhau theo `equals`, kết quả chỉ giữ một đại diện cho mỗi nhóm. Việc chọn đại diện nào và thứ tự duyệt Set không phải là cơ sở test ổn định. Với `Map.copyOf`, map nguồn đã có một entry cho mỗi key nên phải kiểm thử **duplicate keys** ở giai đoạn xây builder, không phải tại thao tác copy.
+Important note for `Set.copyOf`: when source elements are equal under `equals`, the result retains one representative per group. Which representative is chosen and Set iteration order are not stable test bases. For `Map.copyOf`, the source map already has one entry per key, so **duplicate keys** must be tested during builder construction, not at copy time.
 
-## 5. Chương trình hoàn chỉnh chạy 19 phép kiểm thử, không phụ thuộc thư viện ngoài
+## 5. Complete Program Running 19 Checks with Zero External Dependencies
 
-### 5.1. Môi trường
+### 5.1. Environment
 
-Sử dụng một **JDK đang được bảo trì và cập nhật bản vá**, chẳng hạn JDK 21 hoặc 25 LTS theo chính sách dự án. Ví dụ dùng Java 10 APIs `List.copyOf`/`Set.copyOf`/`Map.copyOf`/`Collectors.toUnmodifiableList` và cú pháp tương thích Java hiện đại. Không phải cài Java 10 lỗi thời.
+Use a **maintained and patched JDK**, such as JDK 21 or 25 LTS per project policy. Examples use the Java 10 APIs `List.copyOf`/`Set.copyOf`/`Map.copyOf`/`Collectors.toUnmodifiableList` and modern Java-compatible syntax. Installing an outdated Java 10 runtime is unnecessary.
 
 ```bash
 java -version
 javac -version
 ```
 
-Tạo đúng tệp **`SnapshotIsolationLab.java`** với mã nguồn sau:
+Create the exact file **`SnapshotIsolationLab.java`** with the following source code:
 
 ```java
 import java.util.ArrayList;
@@ -184,7 +184,7 @@ import java.util.stream.Collectors;
 public class SnapshotIsolationLab {
     private static int tests;
 
-    // Không phụ thuộc assert của JVM: mặc định Java có thể tắt -ea.
+    // Do not depend on JVM assert: Java disables -ea by default.
     private static void check(String name, boolean condition) {
         if (!condition) {
             throw new AssertionError("FAILED " + name);
@@ -193,7 +193,7 @@ public class SnapshotIsolationLab {
         System.out.println("PASS " + name);
     }
 
-    // Kiểm tra chính xác loại ngoại lệ theo hợp đồng.
+    // Verify exact exception type per contract.
     private static void expect(String name,
             Class<? extends RuntimeException> expected,
             Runnable action) {
@@ -211,7 +211,7 @@ public class SnapshotIsolationLab {
                 name + ": expected " + expected.getSimpleName());
     }
 
-    // Class mô hình hóa API nhận dữ liệu mutable từ caller.
+    // Class modeling an API receiving mutable data from caller.
     private static final class Catalog {
         private final List<String> codes;
         private final Set<String> roles;
@@ -250,7 +250,7 @@ public class SnapshotIsolationLab {
                 UnsupportedOperationException.class,
                 () -> codesView.add("D"));
 
-        // B. Set.copyOf: thành viên cũ không đổi, không test thứ tự.
+        // B. Set.copyOf: old membership unchanged, do not test ordering.
         var rolesSource = new LinkedHashSet<>(
                 List.of("read", "write"));
         var rolesSnapshot = Set.copyOf(rolesSource);
@@ -272,7 +272,7 @@ public class SnapshotIsolationLab {
         check("map-view-tracks-source",
                 limitsView.equals(Map.of("max", 5, "extra", 2)));
 
-        // D. Defensive copy khi nhận dữ liệu; getter giữ contract.
+        // D. Defensive copy on receipt; getters preserve contract.
         var catalog = new Catalog(
                 codesSource, rolesSource, limitsSource);
         codesSource.add("Z");
@@ -290,7 +290,7 @@ public class SnapshotIsolationLab {
                 UnsupportedOperationException.class,
                 () -> catalog.codes().add("D"));
 
-        // E. Tính bất biến nông: cùng object phần tử bị sửa.
+        // E. Shallow immutability: same element object mutated.
         var builder = new StringBuilder("v1");
         var builders = new ArrayList<StringBuilder>();
         builders.add(builder);
@@ -300,7 +300,7 @@ public class SnapshotIsolationLab {
         check("shallow-element-shared",
                 shallow.get(0).toString().equals("v1-v2"));
 
-        // F. Map.copyOf không copy sâu List value.
+        // F. Map.copyOf does not deep-copy List values.
         var nested = new HashMap<String, List<String>>();
         var tags = new ArrayList<>(List.of("t1"));
         nested.put("tags", tags);
@@ -316,7 +316,7 @@ public class SnapshotIsolationLab {
         check("nested-defensive-copy",
                 stableInner.get("tags").equals(List.of("t1")));
 
-        // G. Input không hợp lệ: null bị copyOf từ chối.
+        // G. Invalid input: null rejected by copyOf.
         var badList = new ArrayList<String>();
         badList.add(null);
         expect("null-list-copy-rejected",
@@ -329,11 +329,11 @@ public class SnapshotIsolationLab {
                 NullPointerException.class,
                 () -> Map.copyOf(badMap));
 
-        // H. Set.copyOf gom phần tử bằng nhau.
+        // H. Set.copyOf deduplicates equal elements.
         check("set-copy-deduplicates",
                 Set.copyOf(List.of("a", "a", "b")).size() == 2);
 
-        // I. Terminal Stream.collect tạo kết quả riêng.
+        // I. Terminal Stream.collect produces separate result.
         var eventSource = new ArrayList<>(
                 List.of("red", "blue"));
         var streamResult = eventSource.stream()
@@ -351,18 +351,18 @@ public class SnapshotIsolationLab {
 }
 ```
 
-### 5.2. Biên dịch và chạy
+### 5.2. Compiling and Running
 
-Trong thư mục chứa tệp, chạy:
+In the directory containing the file, run:
 
 ```bash
 javac SnapshotIsolationLab.java
 java SnapshotIsolationLab
 ```
 
-Hàm `check` ném `AssertionError` ngay khi điều kiện sai. Hàm `expect` kiểm tra **đúng loại ngoại lệ** và cũng ném `AssertionError` nếu không thấy ngoại lệ. Vì không dùng keyword `assert` của Java, bạn **không cần bật `-ea`** để nhận biết test fail. Chương trình kết thúc bất thường khi một phép thử không đạt.
+`check` throws `AssertionError` immediately when a condition is false. `expect` verifies the **exact exception type** and also throws `AssertionError` if no exception occurs. Because Java's `assert` keyword is not used, you **do not need `-ea` enabled** to detect failed tests. The program terminates abnormally whenever a test fails.
 
-### 5.3. Stdout chuẩn — 19 test PASS
+### 5.3. Expected Stdout — 19 PASS Tests
 
 ```text
 PASS list-snapshot-isolated
@@ -387,69 +387,69 @@ PASS collector-unmodifiable
 ALL TESTS PASSED: 19
 ```
 
-Các phép kiểm tra đã được thử trên một JDK hiện đại. Output **không in thứ tự duyệt `HashMap` hoặc `Set.copyOf`**, không phụ thuộc danh tính object, và không so sánh message của ngoại lệ, nên là kiểm thử theo **hợp đồng API**, không theo chi tiết triển khai.
+These checks were run on a modern JDK. Output **does not print `HashMap` or `Set.copyOf` iteration order**, does not depend on object identity, and does not compare exception messages, so it tests **API contracts** rather than implementation details.
 
-## 6. Phân tích từng nhóm kiểm thử trong lab
+## 6. Analyzing Each Test Group in the Lab
 
-### 6.1. Nhóm List — chứng minh hai thuộc tính tách biệt
+### 6.1. List Group — Proving Two Separate Properties
 
-`codesSnapshot` và `codesView` đều được tạo khi `codesSource` là `[A,B]`. Sau `codesSource.set(0,"X")` và `add("C")`:
+Both `codesSnapshot` and `codesView` were created when `codesSource` was `[A,B]`. After `codesSource.set(0,"X")` and `add("C")`:
 
-- `codesSnapshot` vẫn là `[A,B]`.
-- `codesView` hiện là `[X,B,C]` vì nó là một view của nguồn.
-- Cả hai cùng từ chối `add("D")`.
+- `codesSnapshot` remains `[A,B]`.
+- `codesView` is now `[X,B,C]` because it is a view over the source.
+- Both reject `add("D")`.
 
-Điểm quyết định là kiểm tra **nội dung sau khi nguồn bị sửa**. Nếu một test chỉ xác nhận cả hai đều ném `UnsupportedOperationException` thì nó không phân biệt được snapshot với view.
+The decisive check is verifying **contents after source mutation**. If a test only verifies that both throw `UnsupportedOperationException`, it fails to distinguish a snapshot from a view.
 
-### 6.2. Nhóm Set — kiểm tra bằng tập thành viên, không thứ tự
+### 6.2. Set Group — Comparing by Membership, Not Order
 
-`rolesSource` là `LinkedHashSet` ban đầu chứa `read` và `write`, rồi có thêm `admin` sau `Set.copyOf`. `rolesSnapshot.equals(Set.of("read","write"))` trả `true`.
+`rolesSource` is a `LinkedHashSet` initially containing `read` and `write`, then `admin` is added after `Set.copyOf`. `rolesSnapshot.equals(Set.of("read","write"))` returns `true`.
 
-Tại đây test **không yêu cầu** `iterator().next()` trả `read` hay `write` trước, vì thứ tự duyệt `Set.copyOf` không được bảo đảm. Một test kiểu `assertEquals("[read, write]", snapshot.toString())` là rủi ro, dù logic snapshot đúng.
+Here the test **does not require** `iterator().next()` to return `read` or `write` first, because `Set.copyOf` iteration order is not guaranteed. A test like `assertEquals("[read, write]", snapshot.toString())` is fragile even when snapshot logic is right.
 
-### 6.3. Nhóm Map — so sánh map theo entry và key
+### 6.3. Map Group — Comparing Maps by Entries and Keys
 
-`limitsSnapshot` chụp `max=3`. Sau khi nguồn được sửa thành `max=5` và thêm `extra=2`:
+`limitsSnapshot` captured `max=3`. After the source was changed to `max=5` and `extra=2` added:
 
-- `limitsSnapshot.equals(Map.of("max",3))` vẫn đúng.
-- `limitsView.equals(Map.of("max",5,"extra",2))` đúng vì view đọc xuyên qua backing map.
+- `limitsSnapshot.equals(Map.of("max",3))` stays true.
+- `limitsView.equals(Map.of("max",5,"extra",2))` is true because the view reads through to the backing map.
 
-`Map.equals` so sánh tập các ánh xạ key/value, không yêu cầu một thứ tự duyệt cụ thể. Do đó đây là cách kiểm tra chính xác và dễ bảo trì hơn việc so sánh `Map.toString()`.
+`Map.equals` compares the set of key/value mappings without requiring a specific iteration order. It is therefore more accurate and maintainable than comparing `Map.toString()`.
 
-### 6.4. Nhóm Catalog — kiểm thử defensive copying tại constructor
+### 6.4. Catalog Group — Testing Defensive Copying in the Constructor
 
-`new Catalog(codesSource,rolesSource,limitsSource)` tạo snapshot ngay trong constructor. Sau đó mã test sửa **cả ba nguồn** từ bên ngoài. Nếu `Catalog` đã lưu thẳng tham chiếu nguồn mutable, các điều kiện `catalog-*-defensive` sẽ thất bại.
+`new Catalog(codesSource,rolesSource,limitsSource)` creates snapshots right inside the constructor. Then the test mutates **all three sources** from outside. Had `Catalog` stored raw mutable source references, the `catalog-*-defensive` checks would fail.
 
-Getter `codes()` trả list không cho sửa; kết quả `expect("catalog-getter-unmodifiable",...)` xác nhận caller không thể thêm một mã qua đường getter.
+The `codes()` getter returns an unmodifiable list; `expect("catalog-getter-unmodifiable",...)` verifies callers cannot add a code through the getter.
 
-Đây là mẫu kiểm thử rất hữu ích cho class chứa cấu hình, giá trị trả từ repository hoặc danh sách quyền mà caller không được can thiệp.
+This is a very useful test pattern for configuration classes, repository return values, or permission lists that callers must not interfere with.
 
-### 6.5. Nhóm shallow-element — chỉ ra giới hạn thực tế
+### 6.5. Shallow-Element Group — Demonstrating a Practical Limitation
 
-Một `StringBuilder` có thể được sửa trong khi vẫn giữ cùng identity. `List.copyOf` không thay thế nó bằng `String` hoặc một bản sao `StringBuilder`. Test `shallow-element-shared` **cố ý xác nhận rằng thay đổi của phần tử vẫn nhìn thấy được**, để ngăn tuyên bố sai rằng `copyOf` tạo deep immutable data.
+A `StringBuilder` can be modified while keeping the same identity. `List.copyOf` does not replace it with a `String` or a copy of `StringBuilder`. The `shallow-element-shared` test **intentionally confirms element changes remain visible**, preventing false claims that `copyOf` yields deeply immutable data.
 
-### 6.6. Nhóm nested map — phải copy cả giá trị con nếu muốn cố định
+### 6.6. Nested Map Group — Inner Values Must Also Be Copied to Stay Fixed
 
-Hai map đều có kiểu tĩnh `Map<String,List<String>>`:
+Both maps have static type `Map<String,List<String>>`:
 
-- `shallowOuter = Map.copyOf(nested)`: phần value `List<String>` vẫn là `tags` mutable.
-- `stableInner = Map.copyOf(Map.of("tags", List.copyOf(tags)))`: value đã được chuyển thành list snapshot trước khi copy map ngoài.
+- `shallowOuter = Map.copyOf(nested)`: the `List<String>` value is still the mutable `tags`.
+- `stableInner = Map.copyOf(Map.of("tags", List.copyOf(tags)))`: the value was already turned into a list snapshot before copying the outer map.
 
-Sau `tags.add("t2")`, map thứ nhất nhìn thấy danh sách `[t1,t2]`; map thứ hai vẫn có `[t1]`. Với các phần tử `String` bất biến, đây là mức copy đủ để ổn định giá trị chuỗi của ví dụ. Nếu value list chứa bean mutable, phải copy chính bean hoặc chuyển thành value object bất biến.
+After `tags.add("t2")`, the first map sees `[t1,t2]`; the second keeps `[t1]`. With immutable `String` elements, this copy depth suffices to stabilize the string values in the example. If the value list holds mutable beans, copy the beans themselves or convert them into immutable value objects.
 
-### 6.7. Null, duplicate và collector là các hợp đồng liên quan
+### 6.7. Nulls, Duplicates, and Collectors Are Related Contracts
 
-`List.copyOf` từ chối phần tử null; `Map.copyOf` từ chối key hoặc value null; `Set.copyOf` cũng từ chối null. Đây là các ca kiểm thử input validation **khác** với việc kiểm tra độc lập, nhưng cần đưa vào suite để API không âm thầm thay dữ liệu.
+`List.copyOf` rejects null elements; `Map.copyOf` rejects null keys or values; `Set.copyOf` also rejects null. These are **input validation** test cases distinct from independence checks, yet belong in the suite so the API does not silently alter data.
 
-`Set.copyOf(List.of("a","a","b"))` có hai thành viên phân biệt, không ném lỗi duplicate. Đừng dùng kích thước đầu vào `3` làm kỳ vọng cho kích thước snapshot Set.
+`Set.copyOf(List.of("a","a","b"))` has two distinct members and throws no duplicate error. Do not use the input size `3` as the expected size for a Set snapshot.
 
-`Collectors.toUnmodifiableList()` tạo list không cho sửa sau khi Stream kết thúc. Sửa cấu trúc nguồn về sau không làm thay đổi list kết quả đã collect. Tuy nhiên, nếu Stream truyền tiếp **phần tử mutable**, bản chất chia sẻ tham chiếu như `copyOf` vẫn cần được đánh giá.
+`Collectors.toUnmodifiableList()` produces an unmodifiable list once the Stream finishes. Subsequent structural modifications to the source do not change the collected list. However, if the Stream passes through **mutable elements**, reference sharing just like `copyOf` still must be evaluated.
 
-## 7. Kiểm thử hồi quy để phân biệt đúng và sai trong implementation
+## 7. Regression Testing to Distinguish Right from Wrong Implementations
 
-### 7.1. Một implementation dễ gây lỗi
+### 7.1. An Error-Prone Implementation
 
-Đoạn sau minh họa việc một lớp giữ **view trên nguồn mutable của caller**, thay vì snapshot:
+The snippet below illustrates a class holding **a view over the caller's mutable source**, instead of a snapshot:
 
 ```java
 import java.util.Collections;
@@ -468,9 +468,9 @@ final class BuggyCatalog {
 }
 ```
 
-Nếu bên gọi còn giữ `supplied`, họ có thể gọi `supplied.add("INJECTED")`. Getter của `BuggyCatalog` sẽ phản ánh phần tử ấy, dù getter không cho sửa trực tiếp.
+If the caller still holds `supplied`, they can invoke `supplied.add("INJECTED")`. `BuggyCatalog`'s getter will reflect that element, even though the getter disallows direct modification.
 
-### 7.2. Phiên bản sửa đúng hợp đồng snapshot
+### 7.2. Fixed Version Matching the Snapshot Contract
 
 ```java
 import java.util.List;
@@ -488,10 +488,10 @@ final class SafeCatalog {
 }
 ```
 
-Hai lớp này là **mã minh họa tách biệt khỏi chương trình lab** và chỉ nên dùng trong các tệp Java có tên/đường dẫn phù hợp dự án. Kiểm thử hồi quy có thể cùng một kịch bản:
+These two classes are **illustrative code separate from the lab program** and should only be placed in Java files matching project naming/paths. Regression tests can run the same scenario:
 
 ```java
-// Trong một phương thức:
+// Inside a method:
 var mutable = new java.util.ArrayList<>(
         java.util.List.of("A"));
 
@@ -504,17 +504,17 @@ mutable.add("B");
 // safe.codes().size() == 1
 ```
 
-Chỉ cần một mutation nguồn sau constructor đã bộc lộ khác biệt. Nếu nghiệp vụ **thật sự mong muốn live view**, `BuggyCatalog` không nhất thiết sai; vấn đề là hợp đồng phải nói rõ kết quả theo dõi nguồn. Trong ví dụ này, mục tiêu đã xác định là snapshot nên view là sai lựa chọn.
+A single source mutation after the constructor immediately exposes the difference. If business logic **genuinely wants a live view**, `BuggyCatalog` is not necessarily wrong; the point is that the contract must state that results track the source. In this example, the stated goal is a snapshot, so a view is the wrong choice.
 
-### 7.3. Mutation testing đối với chính test suite
+### 7.3. Mutation Testing on the Test Suite Itself
 
-Một cách tự kiểm tra chất lượng test là **cố tình thay `List.copyOf` bằng `Collections.unmodifiableList`** trong một bản sao mã thử nghiệm. Test về `add` sẽ vẫn pass, nhưng test về `source.add`/`source.set` sau khi tạo snapshot phải thất bại. Nếu mọi test đều xanh, suite chưa kiểm chứng được sự độc lập như mong đợi.
+A way to self-check test quality is to **intentionally replace `List.copyOf` with `Collections.unmodifiableList`** in a temporary copy of the code under test. Tests on `add` will still pass, yet tests mutating `source.add`/`source.set` after creating the snapshot must fail. If all tests stay green, the suite has not yet verified the expected independence.
 
-Đừng thực hiện mutation testing trực tiếp trên nhánh chính hoặc dữ liệu production. Thử trên fixture/test branch có thể phục hồi, chỉ để biết test có thực sự phát hiện lỗi mong muốn hay không.
+Do not perform mutation testing directly on the main branch or production data. Test on a reversible fixture/test branch purely to confirm tests catch the intended defect.
 
-## 8. Viết cùng ý tưởng bằng JUnit trong dự án
+## 8. Expressing the Same Idea with JUnit in a Project
 
-Chương trình ở phần 5 chạy độc lập với JDK. Khi dự án **đã có JUnit Jupiter** được cấu hình, có thể diễn đạt cùng hợp đồng bằng `assertEquals` và `assertThrows`:
+The program in section 5 runs standalone on the JDK. When a project **already has JUnit Jupiter** configured, the same contract can be written using `assertEquals` and `assertThrows`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -553,65 +553,65 @@ class SnapshotContractTest {
 }
 ```
 
-Đây là **JUnit test class** phụ thuộc vào JUnit Jupiter do hệ thống build của dự án cung cấp; không chạy bằng `javac SnapshotContractTest.java` trên một JDK trống nếu chưa cấu hình dependency và test runner. Không nhầm test framework này với ví dụ độc lập ở phần 5.
+This is a **JUnit test class** depending on JUnit Jupiter provided by the project's build system; it cannot be run with `javac SnapshotContractTest.java` on a bare JDK without configuring dependencies and a test runner. Do not confuse this test framework example with the standalone program in section 5.
 
-### Nguyên tắc sử dụng assertion
+### Principles for Using Assertions
 
-- Dùng `assertEquals` cho List có thứ tự; dùng `assertEquals` trên Set/Map hoặc kiểm tra `contains/size/get` cho kiểu không có thứ tự duyệt.
-- Dùng `assertThrows(UnsupportedOperationException.class, ...)` khi muốn xác nhận thao tác sửa bị chặn; vẫn phải có test nguồn thay đổi sau copy.
-- Dùng `assertNotEquals` nếu có lý do cụ thể; tránh viết assertion chỉ kiểm tra cả nguồn và kết quả không `null`.
-- **Không dùng `assertNotSame(source,snapshot)` làm bằng chứng độc lập.** `copyOf` được phép tái sử dụng instance phù hợp khi nguồn đã unmodifiable; danh tính object không phải hợp đồng của collection dạng value-based.
-- Không kiểm tra chính xác chuỗi exception message; thông báo có thể khác giữa các bản JDK dù loại exception đúng.
+- Use `assertEquals` for ordered Lists; use `assertEquals` on Sets/Maps or check `contains/size/get` for types without guaranteed iteration order.
+- Use `assertThrows(UnsupportedOperationException.class, ...)` to confirm mutations are blocked; still include a test modifying the source after copying.
+- Use `assertNotEquals` when there is a concrete reason; avoid assertions that merely check neither source nor result is `null`.
+- **Do not use `assertNotSame(source,snapshot)` as proof of independence.** `copyOf` is permitted to reuse a suitable instance when the source is already unmodifiable; object identity is not a contract of value-based collections.
+- Do not assert exact exception message strings; messages can differ across JDK versions even when the exception type is right.
 
-## 9. Các trường hợp cần tránh kết luận sai
+## 9. Pitfalls Leading to False Conclusions
 
-### 9.1. Source chưa bị sửa: false positive
+### 9.1. Source Never Modified: False Positive
 
-Kiểm tra `copy.equals(source)` ngay sau khi tạo không chứng minh kết quả độc lập. Mọi view đều có thể bằng nguồn ở thời điểm đầu.
+Checking `copy.equals(source)` right after creation does not prove the result is independent. Any view will equal the source initially.
 
-**Cần test có hành động cụ thể:** thêm, xóa, thay phần tử/entry ở nguồn **sau khi** copy và đối chiếu snapshot với giá trị ban đầu.
+**Tests need concrete action:** add, remove, or replace elements/entries in the source **after** copying and compare the snapshot against initial values.
 
-### 9.2. Source không còn được giữ: thiếu bằng chứng
+### 9.2. Source No Longer Retained: Missing Evidence
 
-Nếu một factory tạo `List.copyOf` từ một List local rồi hủy tham chiếu nguồn, có thể khó mô phỏng việc caller còn giữ alias. Trong unit test, chủ động tạo source mutable ở phía caller và truyền vào constructor, sau đó giữ reference để sửa. Đây là cách tái hiện rủi ro aliasing.
+If a factory creates `List.copyOf` from a local List and discards the source reference, it may look hard to simulate caller aliasing. In unit tests, deliberately create a mutable source on the caller side, pass it to the constructor, and keep the reference to mutate afterward. This reproduces aliasing risks.
 
-### 9.3. So sánh hai đối tượng bằng identity
+### 9.3. Comparing Two Objects by Identity
 
-Javadoc của các factory `List.of/copyOf`, `Set.of/copyOf` và `Map.of/copyOf` có các lưu ý về value-based instances và khả năng tái sử dụng. Việc `source == result` hay `source != result` **không phải** cách đúng để tuyên bố tính độc lập. Hãy so **trạng thái và hành vi** sau khi sửa nguồn.
+The Javadocs for `List.of/copyOf`, `Set.of/copyOf`, and `Map.of/copyOf` note value-based instances and possible reuse. Whether `source == result` or `source != result` is **not** a valid criterion for declaring independence. Compare **state and behavior** after mutating the source.
 
-### 9.4. Assert thứ tự không được bảo đảm
+### 9.4. Asserting Unguaranteed Ordering
 
-`Set.copyOf` và `Map.copyOf` không bảo đảm thứ tự duyệt. Test `result.toString().equals(...)` hoặc `result.iterator().next()` có thể fail ở JDK khác dù mọi thành viên đúng.
+`Set.copyOf` and `Map.copyOf` do not guarantee iteration order. Tests like `result.toString().equals(...)` or `result.iterator().next()` may fail on another JDK even when all members are right.
 
-Thay bằng:
-- `set.equals(Set.of("A","B"))` hoặc `set.size()==2 && set.contains("A")`.
-- `map.equals(Map.of("A",1,"B",2))` hoặc `map.get("A")==1` và `containsKey("B")`.
-- Chỉ test thứ tự khi hợp đồng **thực sự bảo đảm** thứ tự, chẳng hạn `List` hoặc một cấu trúc có contract sắp xếp riêng.
+Use instead:
+- `set.equals(Set.of("A","B"))` or `set.size()==2 && set.contains("A")`.
+- `map.equals(Map.of("A",1,"B",2))` or `map.get("A")==1` and `containsKey("B")`.
+- Only test order when the contract **genuinely guarantees** order, such as `List` or a structure with an explicit ordering contract.
 
-### 9.5. Nhầm giữa snapshot và deep copy
+### 9.5. Confusing Snapshot with Deep Copy
 
-Nếu value/element mutable, test chỉ sửa list/map **bên ngoài** có thể xanh nhưng trạng thái bên trong vẫn thay đổi. Một suite cần test cả một trong các tình huống lồng nhau có giá trị nghiệp vụ: `List<MutableItem>`, `Map<String,List<String>>` hoặc `Map<Id,MutableRecord>`.
+If values/elements are mutable, tests modifying only the **outer** list/map may pass while internal state still changes. A test suite should test at least one business-relevant nested case: `List<MutableItem>`, `Map<String,List<String>>`, or `Map<Id,MutableRecord>`.
 
-Đối với keys của Map hoặc members của Set, nếu `equals/hashCode` phụ thuộc trường mutable bị sửa, việc sửa sau khi đưa đối tượng vào collection có thể làm phép tra cứu hoạt động bất nhất. Tránh dùng các loại key như vậy; sử dụng value objects có equality ổn định hoặc chuyển đổi sang khóa bất biến.
+For Map keys or Set members, if `equals/hashCode` depends on mutable fields that change, mutating after insertion can make lookups behave inconsistently. Avoid such key types; use value objects with stable equality or convert to immutable keys.
 
-### 9.6. Null và trùng làm test fail vì lý do khác
+### 9.6. Nulls and Duplicates Causing Tests to Fail for Other Reasons
 
-`List/Set/Map.copyOf` từ chối null. Với đầu vào chứa null, exception xuất hiện **trước khi** bạn kiểm chứng được ảnh hưởng của việc sửa nguồn. Hãy tách testcase **input validation** khỏi testcase **snapshot independence**.
+`List/Set/Map.copyOf` reject null. With inputs containing null, an exception occurs **before** you verify the effect of source edits. Separate **input validation** test cases from **snapshot independence** test cases.
 
-`Set.copyOf` tự loại trùng. Kết quả `size` có thể nhỏ hơn size nguồn **ngay trước** khi có mutation. Đừng quy kết chênh lệch ban đầu là lỗi snapshot; phải tính theo ngữ nghĩa Set.
+`Set.copyOf` automatically deduplicates. Resulting `size` can be smaller than source size **even before** mutation. Do not attribute that initial difference to a snapshot bug; account for Set semantics.
 
-### 9.7. Tính đồng thời: đừng tạo race test không ổn định
+### 9.7. Concurrency: Do Not Write Flaky Race Tests
 
-Nếu collection nguồn bị sửa **trong lúc** `copyOf` đang duyệt, `copyOf` không tự cung cấp transaction hoặc khóa để đảm bảo một ảnh chụp nguyên tử. Một test đa luồng chạy “ngẫu nhiên” có thể xanh hoặc đỏ tùy lịch trình.
+If a source collection is mutated **while** `copyOf` is iterating, `copyOf` provides no built-in transaction or lock to ensure an atomic snapshot. A multi-threaded test running “randomly” can pass or fail depending on scheduling.
 
-Để kiểm thử độc lập của snapshot theo hợp đồng, **dựng nguồn ở trạng thái ổn định, copy xong rồi mới sửa nguồn**. Với concurrency, hãy thiết kế và kiểm thử riêng cơ chế đồng bộ/công bố, ví dụ writer xây bản sao private → publish qua `AtomicReference` hoặc `volatile` theo mô hình phù hợp. Không coi `List.copyOf` là công cụ thay cho thread synchronization.
+To test snapshot independence per contract, **prepare the source in a stable state, copy it, and then mutate the source**. For concurrency, design and test the synchronization/publication mechanism separately—e.g., writer builds a private copy → publishes via `AtomicReference` or `volatile` under a suitable model. Do not treat `List.copyOf` as a substitute for thread synchronization.
 
-## 10. Kiểm thử sự độc lập trong API nhiều phiên bản dữ liệu
+## 10. Testing Independence in Multi-Version Data APIs
 
-Một hệ thống có thể cập nhật cấu hình nhiều lần. Kiểm tra cả hai snapshot:
+A system may update configuration multiple times. Check both snapshots:
 
 ```java
-// Trong một phương thức:
+// Inside a method:
 var working = new java.util.HashMap<String, Integer>();
 working.put("timeoutMs", 500);
 
@@ -627,18 +627,18 @@ if (v2.get("timeoutMs") != 1000) {
 }
 ```
 
-Điều này kiểm tra rằng `v1` vẫn chứa giá trị ban đầu và `v2` phản ánh trạng thái ở lúc tạo. Bản thân `Map.copyOf` không lưu lịch sử hoặc tự gắn số phiên bản; việc đặt tên `v1/v2` và quản lý lifecycle thuộc ứng dụng.
+This checks that `v1` retains the initial value while `v2` reflects the state at its creation time. `Map.copyOf` itself does not keep history or attach version numbers; naming `v1/v2` and managing lifecycles belong to the application.
 
-Khi giữ snapshot trong một service, test tốt còn xác nhận rằng:
-1. Bản mới chỉ được công bố **sau khi validate toàn bộ**.
-2. Một request lấy một tham chiếu snapshot ở đầu tác vụ và dùng nó nhất quán, không đọc từng key qua nhiều lần fetch có thể gặp nhiều phiên bản.
-3. Nếu việc nạp cấu hình mới lỗi, snapshot đang hoạt động không bị thay bằng một map nửa chừng.
+When storing snapshots inside a service, good tests also verify that:
+1. A new version is published **only after full validation**.
+2. A request grabs one snapshot reference at the start of an operation and uses it consistently, rather than reading individual keys across multiple fetches that could hit different versions.
+3. If loading a new config fails, the active snapshot is not replaced by a half-built map.
 
-Những điểm trên là yêu cầu hệ thống **xây quanh** `Map.copyOf`, không phải bảo đảm tự động từ phương thức copy.
+These are system requirements **built around** `Map.copyOf`, not automatic guarantees from the copy method.
 
-## 11. Bài tập thực hành có lời giải
+## 11. Practice Exercises with Solutions
 
-### Bài 1 — Chứng minh độc lập của List
+### Exercise 1 — Proving List Independence
 
 ```java
 var source = new java.util.ArrayList<>(java.util.List.of("A"));
@@ -646,13 +646,13 @@ var result = java.util.List.copyOf(source);
 source.add("B");
 ```
 
-**Hỏi:** `result` còn chứa gì? Cần assertion nào?
+**Question:** What does `result` still contain? Which assertions are needed?
 
-**Đáp án:** `result.equals(List.of("A"))` phải đúng. Nên thêm assertion `source.equals(List.of("A","B"))` để xác nhận mutation nguồn đã thực hiện. Chỉ kiểm tra `result.size()==1` cũng có ích nhưng so sánh toàn bộ giá trị dễ phát hiện thêm lỗi khác.
+**Answer:** `result.equals(List.of("A"))` must be true. Also add `source.equals(List.of("A","B"))` to verify the source mutation took place. Checking `result.size()==1` helps too, yet comparing full values catches more bugs.
 
-### Bài 2 — Test không đủ mạnh
+### Exercise 2 — Weak Test
 
-Một unit test chỉ viết:
+A unit test writes only:
 
 ```java
 var view = java.util.Collections.unmodifiableList(source);
@@ -660,11 +660,11 @@ assertThrows(UnsupportedOperationException.class,
         () -> view.add("C"));
 ```
 
-**Hỏi:** Có chứng minh view độc lập với nguồn không?
+**Question:** Does this prove `view` is independent from `source`?
 
-**Đáp án:** Không. Test chỉ cho thấy view không hỗ trợ sửa qua reference được trả. Cần sửa `source` **sau khi** tạo kết quả và kiểm tra snapshot giữ nội dung cũ; với `unmodifiableList`, view sẽ nhìn thấy thay đổi đó.
+**Answer:** No. The test only shows `view` rejects mutations through the returned reference. You must mutate `source` **after** creating the result and verify the snapshot retains old contents; with `unmodifiableList`, `view` will see that change.
 
-### Bài 3 — Dùng đúng Set assertions
+### Exercise 3 — Using Proper Set Assertions
 
 ```java
 var source = new java.util.LinkedHashSet<>(
@@ -673,9 +673,9 @@ var snapshot = java.util.Set.copyOf(source);
 source.add("C");
 ```
 
-**Đáp án:** `snapshot.equals(Set.of("A","B"))` đúng; `snapshot.contains("C")` sai. Không yêu cầu `snapshot.toString()` có thứ tự `[A,B]`. Nếu `source` có phần tử trùng từ trước, phải chú ý Set đã chỉ giữ giá trị phân biệt.
+**Answer:** `snapshot.equals(Set.of("A","B"))` is true; `snapshot.contains("C")` is false. Do not require `snapshot.toString()` to have order `[A,B]`. If `source` already had duplicates, remember Set retains only distinct values.
 
-### Bài 4 — Map entry bị thay
+### Exercise 4 — Mutated Map Entry
 
 ```java
 var source = new java.util.HashMap<String, Integer>();
@@ -684,15 +684,15 @@ var snapshot = java.util.Map.copyOf(source);
 source.put("limit", 9);
 ```
 
-**Đáp án:** `snapshot.get("limit")==5`, trong khi `source.get("limit")==9`. Có thể kiểm tra cả `snapshot.size()==1`. Không phụ thuộc vào thứ tự in Map.
+**Answer:** `snapshot.get("limit")==5`, while `source.get("limit")==9`. You can also check `snapshot.size()==1`. Do not depend on Map print order.
 
-### Bài 5 — Test defensive copying ở constructor
+### Exercise 5 — Testing Defensive Copying in Constructor
 
-Một service nhận `List<String> ids` từ caller và lưu lại. Nên kiểm thử như thế nào?
+A service receives `List<String> ids` from callers and stores it. How should it be tested?
 
-**Đáp án:** Truyền một `ArrayList` mutable, tạo service, sửa `ArrayList` ở phía caller, đọc lại getter. Nếu hợp đồng yêu cầu snapshot, getter phải giữ các ID trước khi sửa. Thêm test gọi `getter.add(...)` và mong đợi `UnsupportedOperationException`; hai test xác nhận hai thuộc tính khác nhau.
+**Answer:** Pass a mutable `ArrayList`, instantiate the service, mutate the caller's `ArrayList`, and read the getter again. If the contract requires a snapshot, the getter must retain the pre-mutation IDs. Add a test calling `getter.add(...)` expecting `UnsupportedOperationException`; the two tests verify two distinct properties.
 
-### Bài 6 — Lỗi deep-copy assumption
+### Exercise 6 — Deep-Copy Assumption Bug
 
 ```java
 var item = new StringBuilder("old");
@@ -701,9 +701,9 @@ var snapshot = java.util.List.copyOf(
 item.append("-new");
 ```
 
-**Đáp án:** `snapshot.get(0).toString()` là `"old-new"`. `copyOf` giữ tham chiếu phần tử. Để snapshot nội dung chuỗi, chuyển item thành `String` trước: `List.copyOf(List.of(item.toString()))`.
+**Answer:** `snapshot.get(0).toString()` is `"old-new"`. `copyOf` retains element references. To snapshot the string content, convert the item to `String` first: `List.copyOf(List.of(item.toString()))`.
 
-### Bài 7 — Map chứa List mutable
+### Exercise 7 — Map Containing a Mutable List
 
 ```java
 var tags = new java.util.ArrayList<>(
@@ -713,11 +713,11 @@ var copy = java.util.Map.copyOf(source);
 tags.add("B");
 ```
 
-**Đáp án:** `copy.get("tags")` nhìn thấy `[A,B]` vì value `tags` vẫn là một List mutable được chia sẻ. Để tạo snapshot cho collection lồng, hãy copy `List.copyOf(tags)` **trước khi** thêm `B`, rồi công bố map ngoài. Kết quả cần các phần tử trong list cũng là giá trị bất biến nếu yêu cầu bất biến sâu.
+**Answer:** `copy.get("tags")` sees `[A,B]` because the `tags` value is still a shared mutable `List`. To snapshot nested collections, copy `List.copyOf(tags)` **before** adding `B`, then publish the outer map. Elements inside the list must also be immutable values if deep immutability is required.
 
-### Bài 8 — Copy kết quả đã unmodifiable
+### Exercise 8 — Copying an Already-Unmodifiable Result
 
-Tại sao không nên kiểm tra:
+Why should you not test:
 
 ```java
 var original = java.util.List.of("A", "B");
@@ -727,50 +727,50 @@ if (copied == original) {
 }
 ```
 
-**Đáp án:** Không có yêu cầu `copyOf` luôn cấp phát instance mới; nó có thể tái sử dụng unmodifiable list phù hợp. Hợp đồng là không cho sửa và không phản ánh thay đổi cấu trúc nguồn, **không phải** identity khác nhau. Test trên còn dùng `==` làm tiêu chuẩn không đúng.
+**Answer:** There is no requirement for `copyOf` to always allocate a new instance; it may reuse a suitable unmodifiable list. The contract is unmodifiability and not reflecting source structural changes, **not** distinct identity. That test also wrongly uses `==` as its criterion.
 
-### Bài 9 — Race condition
+### Exercise 9 — Race Condition
 
-Một thread thực hiện `Map.copyOf(sharedHashMap)` cùng lúc thread khác liên tục `put`. Có thể kết luận snapshot nguyên tử vì test thường xuyên xanh không?
+One thread executes `Map.copyOf(sharedHashMap)` while another repeatedly calls `put`. Can you conclude the snapshot is atomic because tests usually pass?
 
-**Đáp án:** Không. `HashMap` không được thiết kế cho truy cập sửa đồng thời không đồng bộ và `copyOf` không khóa nguồn. Cần kiểm soát cách xây/sao chép và công bố dữ liệu bằng synchronization/ownership phù hợp. Với unit test snapshot, hãy copy trên nguồn ổn định trước.
+**Answer:** No. `HashMap` is not designed for unsynchronized concurrent writes and `copyOf` does not lock the source. Control how data is built/copied and published using appropriate synchronization/ownership. For snapshot unit tests, copy from a stable source first.
 
-### Bài 10 — Thiết kế regression test cho thư viện
+### Exercise 10 — Designing a Regression Test for a Library
 
-Một thay đổi refactor thay constructor `List.copyOf(input)` bằng `Collections.unmodifiableList(input)`. Test nào nhất thiết phải bắt được lỗi?
+A refactor replaces `List.copyOf(input)` in a constructor with `Collections.unmodifiableList(input)`. Which test must fail to catch the bug?
 
-**Đáp án:** Test **mutate source after construction** rồi khẳng định getter vẫn có trạng thái lúc tạo. Chỉ test getter không cho sửa sẽ không bắt được thay đổi, vì cả hai implementation đều từ chối `add`.
+**Answer:** A test that **mutates the source after construction** and asserts the getter still holds creation-time state. Testing only that the getter rejects edits will not catch the change, because both implementations reject `add`.
 
-## 12. Checklist kiểm thử trong code review
+## 12. Testing Checklist in Code Reviews
 
-- [ ] Xác nhận kết quả là snapshot hay live view theo **hợp đồng API**; không suy luận chỉ từ từ “read-only”.
-- [ ] Tạo dữ liệu nguồn **mutable và có ít nhất hai phần tử/entry phân biệt** ở thời điểm chuẩn bị.
-- [ ] Tạo kết quả trước, sau đó **thực sự** gọi `add/set/remove/put` trên nguồn.
-- [ ] So sánh giá trị kết quả với **trạng thái đã biết ở thời điểm snapshot**.
-- [ ] Kiểm tra nguồn đã thay đổi đúng, tránh test giả xanh.
-- [ ] Test thao tác sửa kết quả ném `UnsupportedOperationException`, riêng biệt với test độc lập.
-- [ ] Với `Set/Map`, so sánh thành viên/entries thay vì chuỗi hiển thị hoặc iteration order.
-- [ ] Không dùng `==`/`assertNotSame` làm bằng chứng `copyOf` cấp phát object mới.
-- [ ] Kiểm tra defensive copy trong constructor và getter ở ranh giới module.
-- [ ] Kiểm tra ít nhất một trường hợp giá trị/element mutable để tránh ngộ nhận deep copy.
-- [ ] Kiểm tra collection lồng nhau nếu domain chứa `List`/`Map` bên trong.
-- [ ] Kiểm thử null và duplicate như **ca input validation riêng**, không trộn với mục tiêu độc lập.
-- [ ] Không suy đoán tính nhất quán khi nguồn bị sửa đồng thời trong lúc copy.
-- [ ] Chương trình `SnapshotIsolationLab.java` biên dịch, chạy, in **19 dòng PASS** và dòng tổng kết đúng.
-- [ ] Các test xác nhận **hợp đồng công khai**, không khóa chặt implementation JDK hoặc ngoại lệ message.
+- [ ] Confirmed whether the result is a snapshot or live view per **API contract**; do not infer merely from the word “read-only.”
+- [ ] Created **mutable** source data with **at least two distinct elements/entries** during setup.
+- [ ] Created the result first, then **actually** called `add/set/remove/put` on the source.
+- [ ] Compared result values against **the known state at snapshot time**.
+- [ ] Verified the source actually changed, avoiding false-green tests.
+- [ ] Tested that mutating the result throws `UnsupportedOperationException`, separately from independence tests.
+- [ ] For `Set/Map`, compared members/entries instead of display strings or iteration order.
+- [ ] Did not use `==`/`assertNotSame` as proof that `copyOf` allocated a new object.
+- [ ] Verified defensive copying in constructors and getters at module boundaries.
+- [ ] Tested at least one mutable value/element case to avoid deep-copy misconceptions.
+- [ ] Tested nested collections if the domain contains inner `List`/`Map` structures.
+- [ ] Tested nulls and duplicates as **separate input-validation cases**, not mixed into independence checks.
+- [ ] Did not assume consistency when the source is modified concurrently during copying.
+- [ ] `SnapshotIsolationLab.java` compiles, runs, prints **19 PASS lines**, and the correct summary line.
+- [ ] Tests verify **public contracts**, without locking onto JDK implementation details or exception messages.
 
-## 13. Kết luận
+## 13. Conclusion
 
-**Để chứng minh kết quả độc lập khỏi nguồn, bắt buộc phải sửa nguồn *sau khi tạo kết quả* và kiểm tra kết quả vẫn giữ trạng thái ban đầu.** Test chỉ xác nhận collection không cho `add/put` chưa đủ, vì **unmodifiable live view** cũng chặn thao tác sửa qua view nhưng phản ánh thay đổi từ backing collection.
+**To prove a result is independent from its source, you must mutate the source *after creating the result* and verify the result retains its initial state.** Tests checking only that a collection rejects `add/put` are insufficient, because an **unmodifiable live view** also blocks edits through the view yet reflects changes from the backing collection.
 
-`List.copyOf`, `Set.copyOf` và `Map.copyOf` (Java 10) là công cụ tốt để công bố snapshot **cấu trúc collection**. Muốn bảo vệ toàn bộ trạng thái nghiệp vụ, hãy đảm bảo phần tử/key/value đủ bất biến, tạo defensive copy ở các tầng lồng nhau và áp dụng chính sách an toàn đồng thời khi dữ liệu chia sẻ giữa nhiều thread. Các quy tắc kiểm thử này vẫn hữu ích với Java hiện đại.
+`List.copyOf`, `Set.copyOf`, and `Map.copyOf` (Java 10) are solid tools for publishing **collection-structure** snapshots. To protect entire business state, ensure elements/keys/values are sufficiently immutable, make defensive copies at nested layers, and apply concurrency-safe policies when data is shared across threads. These testing rules remain useful in modern Java.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle Java SE 25 API — List.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): snapshot theo thứ tự nguồn, từ chối null, không hỗ trợ sửa.
-- [Oracle Java SE 25 API — Set.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): snapshot tập thành viên, gộp trùng, không cam kết thứ tự duyệt.
-- [Oracle Java SE 25 API — Map.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): snapshot entry, từ chối null key/value, không cam kết iteration order.
-- [Oracle Java SE 25 API — Collections.unmodifiableList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): view không cho sửa và đọc xuyên qua backing list.
-- [Oracle Java SE 25 API — Collection: View Collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): phân biệt unmodifiable view và collection có trạng thái được quản lý riêng.
-- [Oracle Java SE 25 API — Collectors.toUnmodifiableList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableList()): collector Java 10 tạo kết quả unmodifiable từ Stream.
-- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): hướng dẫn lựa chọn `copyOf` so với view.
+- [Oracle Java SE 25 API — List.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): snapshot in source order, rejects null, disallows edits.
+- [Oracle Java SE 25 API — Set.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): membership snapshot, deduplicates, unguaranteed iteration order.
+- [Oracle Java SE 25 API — Map.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): entry snapshot, rejects null keys/values, unguaranteed iteration order.
+- [Oracle Java SE 25 API — Collections.unmodifiableList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)): unmodifiable view reading through to backing list.
+- [Oracle Java SE 25 API — Collection: View Collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): distinguishing unmodifiable views from collections managing their own state.
+- [Oracle Java SE 25 API — Collectors.toUnmodifiableList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableList()): Java 10 collector producing unmodifiable results from Streams.
+- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): guidance on choosing `copyOf` vs. views.

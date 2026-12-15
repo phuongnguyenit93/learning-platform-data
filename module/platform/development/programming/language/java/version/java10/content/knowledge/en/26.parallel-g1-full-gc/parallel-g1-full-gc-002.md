@@ -1,14 +1,14 @@
-# Phân biệt thu gom trẻ, thu gom hỗn hợp và Full GC trong G1
+# Distinguishing Young, Mixed, and Full GC in G1
 
-## 1. Ba kiểu thu gom thường gặp của G1
+## 1. Three Common Collection Types in G1
 
-**G1 (Garbage-First Garbage Collector)** là bộ thu gom rác theo thế hệ của HotSpot JVM. Nó chia Java heap thành nhiều **region**, cho phép ưu tiên những vùng có khả năng giải phóng bộ nhớ hiệu quả mà không phải lần nào cũng xử lý toàn bộ heap. Ba nhóm sự kiện quan trọng khi đọc GC log:
+**G1 (Garbage-First Garbage Collector)** is a generational garbage collector of the HotSpot JVM. It divides the Java heap into many **regions**, allowing it to prioritize areas capable of reclaiming memory efficiently without processing the entire heap every time. Three key event groups when reading GC logs:
 
-1. **Young-only collection (thu gom trẻ):** chủ yếu thu gom các region thuộc thế hệ trẻ (Eden/Survivor), copy object còn sống sang vùng đích và có thể promote object lên Old.
-2. **Mixed collection (thu gom hỗn hợp):** thu gom region trẻ **và một số region Old được chọn**, nhằm lấy lại bộ nhớ Old theo nhiều đợt nhỏ.
-3. **Full GC:** thu gom và compact ở phạm vi **toàn heap**, thường là đường đi dự phòng khi G1 không kịp tạo không gian trống hoặc có yêu cầu GC đặc biệt.
+1. **Young-only collection:** primarily collects regions belonging to the young generation (Eden/Survivor), copies live objects to destination regions, and may promote objects to Old.
+2. **Mixed collection:** collects young regions **and a selected set of Old regions**, aiming to reclaim Old memory in multiple small increments.
+3. **Full GC:** collects and compacts across the **entire heap**, usually as a fallback path when G1 cannot create free space fast enough or receives a special GC request.
 
-Những nhãn log điển hình của HotSpot:
+Typical HotSpot log labels:
 
 ~~~text
 Pause Young (Normal) (G1 Evacuation Pause)
@@ -16,25 +16,25 @@ Pause Young (Mixed) (G1 Evacuation Pause)
 Pause Full (G1 Compaction Pause)
 ~~~
 
-**Trọng tâm Java 10:** JEP 307, **Parallel Full GC for G1**, được đưa vào JDK 10 để làm đường đi Full GC của G1 **song song** thay vì đơn luồng. Song song ở đây có nghĩa nhiều **GC worker threads** cùng thực hiện các pha cần thiết, **không** có nghĩa các luồng ứng dụng tiếp tục chạy trong Full GC. Full GC **vẫn stop-the-world (STW)**.
+**Java 10 focus:** JEP 307, **Parallel Full GC for G1**, was introduced in JDK 10 to make G1's Full GC path **parallel** instead of single-threaded. Parallel here means multiple **GC worker threads** perform the necessary phases together, **not** that application threads continue running during Full GC. Full GC is **still stop-the-world (STW)**.
 
-G1 thường cố gắng tránh Full GC qua Young-only, concurrent marking và Mixed; không có bảo đảm rằng chỉ vì JDK mới đã song song hóa Full GC thì mọi pause đều ngắn hay Full GC không thể xảy ra.
+G1 usually tries to avoid Full GC through Young-only, concurrent marking, and Mixed; there is no guarantee that simply because newer JDKs parallelize Full GC, every pause is short or Full GC cannot happen.
 
-## 2. Region, Eden, Survivor, Old và collection set
+## 2. Region, Eden, Survivor, Old, and Collection Set
 
-Trong G1, thế hệ trẻ và già không nhất thiết là hai dải bộ nhớ vật lý liền kề. Heap được chia thành các **region** có kích thước cố định trong một runtime, nhưng mỗi region có thể đóng vai trò khác nhau.
+In G1, the young and old generations do not have to be two physically contiguous memory ranges. The heap is divided into **regions** of a fixed size within a runtime, yet each region can play different roles.
 
-| Loại region | Nội dung tiêu biểu | Ý nghĩa với GC |
+| Region Type | Typical Contents | Meaning for GC |
 | --- | --- | --- |
-| Eden | Phần lớn object mới tạo | Thường là nguồn rác có vòng đời ngắn |
-| Survivor | Object sống sót qua một hoặc nhiều Young GC | Object còn sống có thể chuyển tiếp hoặc được promote |
-| Old | Object tồn tại lâu hoặc được promote | Ứng viên reclaim một phần trong Mixed |
-| Humongous | Object lớn, thường ít nhất nửa kích thước region | Thuộc quy tắc phân bổ đặc biệt, nhiều region liên tiếp; không copy như object nhỏ thông thường |
+| Eden | Most newly created objects | Usually a source of short-lived garbage |
+| Survivor | Objects surviving one or more Young GCs | Live objects may move onward or be promoted |
+| Old | Long-lived or promoted objects | Candidates for partial reclamation in Mixed |
+| Humongous | Large objects, usually at least half a region size | Follow special allocation rules, multiple contiguous regions; not copied like ordinary small objects |
 
-G1 chọn một **collection set (CSet)** cho mỗi evacuation pause. CSet là tập region nguồn G1 định xử lý trong lần thu gom đó:
+G1 selects a **collection set (CSet)** for each evacuation pause. The CSet is the set of source regions G1 intends to process in that collection:
 
 ~~~text
-Heap gồm nhiều region:
+Heap composed of multiple regions:
 [Eden][Old ][Survivor][Old ][Eden][Old ][Humongous][Old ]
 
 Young-only CSet:
@@ -44,58 +44,58 @@ Mixed CSet:
 [Eden][Old candidate][Survivor][Eden][Old candidate]
 
 Full GC:
-Thao tác đánh dấu/compact toàn heap, không chỉ một CSet nhỏ.
+Whole-heap mark/compact operation, not just a small CSet.
 ~~~
 
-Nhìn vào CSet là cách phân biệt **chính xác hơn** so với suy đoán “có tác động đến Old thì phải là Mixed”: Young GC vẫn có thể **promote** object sang Old và G1 có tối ưu thu hồi sớm một số humongous object.
+Looking at the CSet is a **more accurate** way to distinguish than guessing "touching Old means Mixed": Young GC can still **promote** objects to Old, and G1 has optimizations to reclaim some humongous objects early.
 
-### Evacuation là gì?
+### What Is Evacuation?
 
-Ở đường đi Young/Mixed bình thường, G1 di chuyển những object còn sống khỏi region nguồn:
+On the normal Young/Mixed path, G1 moves live objects out of source regions:
 
-1. Xác định object có thể truy cập được qua roots/tham chiếu.
-2. Copy object còn sống sang region đích phù hợp (Survivor hoặc Old).
-3. Điều chỉnh các tham chiếu tới object đã được di chuyển.
-4. Giải phóng region nguồn đã evacuation thành công cho lần cấp phát tiếp theo.
+1. Identify reachable objects via roots/references.
+2. Copy live objects to suitable destination regions (Survivor or Old).
+3. Adjust references pointing to moved objects.
+4. Free successfully evacuated source regions for future allocations.
 
-Không phải tất cả object đều luôn có thể di chuyển. Object dạng humongous được quản lý đặc biệt; các trường hợp vùng/object bị pin hoặc không đủ vùng đích có thể gây **evacuation failure**.
+Not all objects can always move. Humongous objects are managed specially; cases where regions/objects are pinned or destination regions are insufficient can cause **evacuation failure**.
 
-## 3. Young-only GC: thu gom thế hệ trẻ
+## 3. Young-Only GC: Collecting the Young Generation
 
-### 3.1. Phạm vi và mục đích
+### 3.1. Scope and Purpose
 
-Young-only thường dọn các vùng **Eden và Survivor**. Nhiều object Java có vòng đời ngắn, nên cách thu gom thường xuyên vùng trẻ giúp G1 duy trì heap mà chưa cần đụng nhiều Old region.
+Young-only usually cleans **Eden and Survivor** regions. Many Java objects are short-lived, so frequent young collection lets G1 maintain the heap without touching many Old regions.
 
-Một đợt Young-only:
+A Young-only collection:
 
-- Là một **stop-the-world evacuation pause**, không phải thu gom hoàn toàn concurrent.
-- Thường gom các region Young trong CSet.
-- Copy object còn sống sang Survivor hoặc Old tùy tuổi/chính sách.
-- Reclaim các region trẻ khi hoàn tất.
-- Có thể làm dung lượng **Old tăng** do promotion.
+- Is a **stop-the-world evacuation pause**, not a fully concurrent collection.
+- Typically collects Young regions in the CSet.
+- Copies live objects to Survivor or Old depending on age/policy.
+- Reclaims young regions upon completion.
+- Can cause **Old capacity used to grow** due to promotion.
 
-Đừng nói Young-only “chỉ thu gom Eden”: vùng Survivor cũng là thành phần của thế hệ trẻ.
+Do not say Young-only "only collects Eden": Survivor regions are also part of the young generation.
 
-### 3.2. Khi nào xảy ra?
+### 3.2. When Does It Occur?
 
-Khi ứng dụng cấp phát nhiều object, Eden dần đầy. G1 dựa vào heuristic về heap, tốc độ cấp phát, tuổi object và pause-time goal để quyết định thời điểm/khối lượng công việc.
+As the application allocates many objects, Eden gradually fills. G1 uses heuristics based on the heap, allocation rate, object age, and pause-time goal to decide timing and workload.
 
-Một log **minh họa**, không phải kết quả máy nào cũng phải sinh ra:
+An **illustrative** log, not output that every machine must produce:
 
 ~~~text
 [0.240s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 70M->15M(256M) 4.200ms
 ~~~
 
-- `Pause Young (Normal)`: loại thu gom trẻ bình thường.
-- `70M->15M(256M)`: heap used trước/sau cùng kích thước heap theo log.
-- `4.200ms`: pause time của event.
-- `GC(0)`: ID giúp gom các dòng thông tin thuộc cùng sự kiện.
+- `Pause Young (Normal)`: normal young collection type.
+- `70M->15M(256M)`: heap used before/after along with heap size per the log.
+- `4.200ms`: pause time of the event.
+- `GC(0)`: ID to group log lines belonging to the same event.
 
-Không suy ra số byte chênh lệch là “rác Eden chính xác” vì thống kê heap chịu ảnh hưởng việc copy, promote và những cơ chế reclaim khác.
+Do not infer the byte difference is "exact Eden garbage" because heap statistics are affected by copying, promotion, and other reclamation mechanisms.
 
-### 3.3. Normal, Concurrent Start, Prepare Mixed đều có chữ Young
+### 3.3. Normal, Concurrent Start, Prepare Mixed All Contain "Young"
 
-Có thể gặp:
+You may encounter:
 
 ~~~text
 Pause Young (Normal) (G1 Evacuation Pause)
@@ -103,50 +103,50 @@ Pause Young (Concurrent Start) (G1 Evacuation Pause)
 Pause Young (Prepare Mixed) (G1 Evacuation Pause)
 ~~~
 
-Cả ba đều là các sự kiện **Young-only** về việc chọn Old CSet thông thường:
+All three are **Young-only** events with respect to normal Old CSet selection:
 
-- **Normal**: lượt thu gom trẻ bình thường.
-- **Concurrent Start**: một Young GC đồng thời khởi động chu kỳ **concurrent marking** để chuẩn bị cho reclaim Old về sau; bản thân event đó chưa phải Mixed.
-- **Prepare Mixed**: một Young GC chuyển tiếp sau đánh dấu, chuẩn bị bước vào các Mixed collections; đừng gọi nó là Mixed chỉ vì có chữ `Mixed` trong tên.
+- **Normal**: normal young collection pass.
+- **Concurrent Start**: a Young GC that simultaneously initiates a **concurrent marking** cycle to prepare for later Old reclamation; the event itself is not Mixed yet.
+- **Prepare Mixed**: a transitional Young GC after marking, preparing to enter Mixed collections; do not call it Mixed just because `Mixed` is in the name.
 
-Một parser log kiểm `line.contains("Mixed")` quá đơn giản sẽ gộp nhầm **Prepare Mixed** vào **Mixed**.
+A naive log parser checking `line.contains("Mixed")` will mistakenly lump **Prepare Mixed** into **Mixed**.
 
-### 3.4. Vì sao Old có thể tăng sau Young-only?
+### 3.4. Why Can Old Grow After Young-Only?
 
-Một object sống sót đủ lâu có thể được **promote** sang Old. Vì vậy log chi tiết có thể ghi số `Old regions` tăng sau một Young-only. Đây không phải dấu hiệu Mixed; Mixed đòi hỏi trong CSet có **những Old region được chọn để evacuate**, không chỉ có promotion sang Old.
+An object surviving long enough can be **promoted** to Old. Therefore, detailed logs may show `Old regions` increasing after a Young-only. This is not a sign of Mixed; Mixed requires the CSet to include **selected Old regions to evacuate**, not merely promotion into Old.
 
-Young-only cũng phải xem những tham chiếu từ Old vào Young để bảo toàn object còn sống. Công việc xử lý cross-region references **không đồng nghĩa** Old region được thêm vào CSet như Mixed.
+Young-only must also examine references from Old into Young to preserve live objects. Processing cross-region references **does not mean** Old regions are added to the CSet as in Mixed.
 
-## 4. Mixed GC: thu gom trẻ cộng một số vùng Old
+## 4. Mixed GC: Collecting Young Plus Selected Old Regions
 
-### 4.1. Đặc điểm
+### 4.1. Characteristics
 
-Mixed collection là một G1 evacuation pause trong đó CSet gồm **Young và những Old region được chọn**. Nó giúp lấy lại bộ nhớ của Old generation từng đợt, tránh phải dồn tất cả công việc Old vào một Full GC.
+A Mixed collection is a G1 evacuation pause whose CSet contains **Young and selected Old regions**. It helps reclaim Old-generation memory incrementally, avoiding piling all Old work into a single Full GC.
 
-Dòng log điển hình:
+Typical log line:
 
 ~~~text
 [2.680s][info][gc] GC(7) Pause Young (Mixed) (G1 Evacuation Pause) 183M->126M(256M) 7.400ms
 ~~~
 
-**Điểm dễ nhầm:** nhãn bắt đầu bằng `Pause Young`, nhưng phần `(Mixed)` là thông tin phân loại quan trọng. Hãy gọi đúng là **Mixed GC**, không phải Young-only.
+**Common point of confusion:** the label starts with `Pause Young`, but the `(Mixed)` part is the key classification info. Call it **Mixed GC**, not Young-only.
 
-### 4.2. Vì sao Mixed không xử lý tất cả Old?
+### 4.2. Why Doesn't Mixed Process All of Old?
 
-G1 ưu tiên những Old region có tỷ lệ object sống thấp và triển vọng reclaim tốt. Dựa vào thông tin liveness từ chu kỳ đánh dấu, G1 chọn các ứng viên theo dự đoán chi phí:
+G1 prioritizes Old regions with a low live-object ratio and good reclamation yield. Using liveness information from the marking cycle, G1 picks candidates by cost prediction:
 
-- Old region chứa nhiều object đã chết có thể giải phóng nhiều vùng trống.
-- Old region gần như toàn object sống thường không có lợi bằng khi tính chi phí copy.
-- Giới hạn pause time khiến G1 phân chia công việc Old qua **nhiều Mixed collections**.
-- G1 có thể kết thúc pha reclaim Old khi các ứng viên còn lại không đáng thu gom trong chu kỳ đó.
+- Old regions containing many dead objects can free many empty regions.
+- Old regions packed almost full of live objects are usually less worthwhile given copy cost.
+- Pause-time limits make G1 split Old work across **multiple Mixed collections**.
+- G1 may end the Old reclamation phase when remaining candidates are not worth collecting in that cycle.
 
-Vì vậy **Mixed không có nghĩa compact toàn bộ Old**. Một lần Mixed chỉ thu hồi một tập con Old candidates cùng với Young regions. Những Old region không chọn vẫn giữ nguyên cho giai đoạn khác.
+Therefore **Mixed does not mean compacting all of Old**. A single Mixed collection only reclaims a subset of Old candidates alongside Young regions. Unselected Old regions remain untouched until another phase.
 
-### 4.3. Mixed thường đến sau concurrent marking
+### 4.3. Mixed Usually Follows Concurrent Marking
 
-Để chọn được Old candidates, G1 cần có thông tin về object còn sống. Nó thu thập thông tin này chủ yếu thông qua chu kỳ **concurrent marking**, phần lớn tiến hành song song với ứng dụng.
+To select Old candidates, G1 needs information on live objects. It gathers this primarily through a **concurrent marking** cycle, which runs mostly concurrently with the application.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
 Young-only phase
@@ -159,224 +159,224 @@ Young-only phase
    |       +-- Pause Remark        (STW)
    |       +-- Pause Cleanup       (STW)
    |
-   +-- Young Prepare Mixed         (vẫn young-only)
+   +-- Young Prepare Mixed         (still young-only)
    |
    v
 Space-Reclamation phase
    |
-   +-- Young Mixed                 (young + chọn old)
+   +-- Young Mixed                 (young + selected old)
    +-- Young Mixed
-   +-- ... nếu còn ứng viên có lợi
+   +-- ... while worthwhile candidates remain
    |
    v
-Young-only phase tiếp theo
+Next Young-only phase
 ~~~
 
-Đây không phải chuỗi sự kiện có số lượng cố định. G1 có thể thực hiện Young Normal trong lúc marking, có thể không tạo Mixed đáng kể nếu ít ứng viên Old phù hợp, và các event cụ thể phụ thuộc JVM/workload.
+This is not a fixed-count sequence of events. G1 can run Young Normal during marking, may produce no significant Mixed collections if few suitable Old candidates exist, and specific events depend on the JVM/workload.
 
-### 4.4. Concurrent Mark Cycle không phải Mixed hoặc Full
+### 4.4. Concurrent Mark Cycle Is Neither Mixed Nor Full
 
-- **Concurrent marking:** tìm object còn sống, phần lớn hoạt động khi các thread ứng dụng vẫn chạy.
-- **Remark/Cleanup:** những pause phục vụ hoàn tất chu kỳ mark/chọn ứng viên.
-- **Mixed:** một evacuation pause có CSet Young + một số Old.
-- **Full:** đường đi compact toàn heap, STW.
+- **Concurrent marking:** finds live objects, mostly operating while application threads continue running.
+- **Remark/Cleanup:** pauses used to finalize the marking cycle/candidate selection.
+- **Mixed:** an evacuation pause with a CSet of Young + some Old.
+- **Full:** whole-heap compaction path, STW.
 
-Nếu log có `Concurrent Mark Cycle`, không được báo “Full GC đang chạy”. Nếu log có `Pause Remark`, đó cũng không phải Mixed eviction/evacuation.
+If the log shows `Concurrent Mark Cycle`, do not report "Full GC is running." If the log shows `Pause Remark`, that is also not a Mixed eviction/evacuation.
 
-### 4.5. Vì sao Mixed GC có thể chậm?
+### 4.5. Why Can Mixed GC Be Slow?
 
-Mixed phải xử lý các region trẻ **cộng thêm** lượng object còn sống trong Old regions. Tốc độ copy/scan và số lượng cross-region references có thể khiến pause dài hơn dự đoán.
+Mixed must process young regions **plus** the live objects in selected Old regions. Copy/scan speed and the volume of cross-region references can make the pause longer than predicted.
 
-Oracle gợi ý sử dụng `-Xlog:gc+ergo+cset=debug` để xem G1 dự tính phần Young và Old mất bao nhiêu thời gian, trước khi cân nhắc tinh chỉnh các cờ như:
+Oracle suggests using `-Xlog:gc+ergo+cset=debug` to inspect how much time G1 estimates for Young and Old parts before considering tuning flags such as:
 
-- `-XX:G1MixedGCCountTarget`: mục tiêu về số đợt mixed trong pha reclaim.
-- `-XX:G1MixedGCLiveThresholdPercent`: điều kiện live occupancy của Old region ứng viên.
-- `-XX:G1HeapWastePercent`: mức reclaim còn lại có thể chấp nhận trước khi kết thúc pha.
+- `-XX:G1MixedGCCountTarget`: target number of mixed collections in a reclamation phase.
+- `-XX:G1MixedGCLiveThresholdPercent`: live occupancy condition for candidate Old regions.
+- `-XX:G1HeapWastePercent`: acceptable remaining reclaimable waste before ending the phase.
 
-Những cờ này **không phải công thức tăng tốc chung**. Trải công việc ra thêm nhiều đợt có thể giảm từng pause nhưng làm tăng số pause; giới hạn Old candidates có thể giảm độ trễ mà cũng làm giảm lượng bộ nhớ được reclaimed.
+These flags are **not a universal speedup formula**. Spreading work over more batches may reduce individual pauses while increasing pause count; restricting Old candidates may reduce latency while also reducing reclaimed memory.
 
-## 5. Full GC: thu gom toàn heap và dừng ứng dụng
+## 5. Full GC: Whole-Heap Collection and Stopping the Application
 
-### 5.1. Bản chất
+### 5.1. Nature
 
-G1 được thiết kế để tránh phải thường xuyên làm Full GC. Nhưng khi không có đủ vùng trống hoặc các đường đi bình thường không tiến triển, JVM có thể cần **full heap compaction**.
+G1 is designed to avoid having to do Full GC frequently. However, when free regions are insufficient or normal paths fail to make progress, the JVM may need **full heap compaction**.
 
-Log ví dụ:
+Example log:
 
 ~~~text
 [8.200s][info][gc] GC(42) Pause Full (G1 Compaction Pause) 250M->219M(256M) 430.000ms
 ~~~
 
-Đây là **ví dụ minh họa** để nhận diện chuỗi `Pause Full (G1 Compaction Pause)`. Các con số heap/time thay đổi theo môi trường, không thể coi là stdout chuẩn.
+This is an **illustrative example** for recognizing the string `Pause Full (G1 Compaction Pause)`. Heap/time numbers vary by environment and cannot be treated as standard stdout.
 
-Full GC thường liên quan:
+Full GC is commonly associated with:
 
-- Áp lực bộ nhớ Old quá cao.
-- Concurrent marking không hoàn thành đủ sớm để có Mixed reclamation.
-- Tốc độ cấp phát/promotion cao hơn tốc độ reclaim.
-- Thiếu vùng đích cho evacuation và các lần thu gom sau không giải quyết được tình trạng.
+- Excessive Old memory pressure.
+- Concurrent marking failing to finish soon enough for Mixed reclamation.
+- Allocation/promotion rate exceeding reclamation rate.
+- Lack of destination regions for evacuation that later collections cannot resolve.
 - Humongous allocation/fragmentation.
-- Yêu cầu thu gom từ ứng dụng hoặc công cụ (tùy cấu hình).
+- Collection requests from the application or tools (depending on configuration).
 
-### 5.2. Full GC khác Mixed ở phạm vi
+### 5.2. Full GC Differs from Mixed in Scope
 
-Mixed chọn một nhóm Old regions có lợi ích thu gom, làm từng đợt; Full GC thực hiện quá trình mark/sweep/compact ở **phạm vi toàn heap**.
+Mixed selects a group of Old regions with reclamation benefit and processes them incrementally; Full GC performs mark/sweep/compact at **whole-heap scope**.
 
-Không được giải thích rằng mọi byte đều được di chuyển. Một số đối tượng đặc biệt như **humongous objects** có giới hạn di chuyển theo cơ chế G1. “Full” diễn tả **phạm vi công việc thu gom/compact**, không phải cam kết mọi object còn sống đều đổi địa chỉ.
+Do not explain that every byte is moved. Certain special objects like **humongous objects** have movement restrictions under G1 mechanisms. "Full" describes the **scope of collection/compaction work**, not a promise that every live object changes address.
 
-Nếu phần lớn object vẫn reachable, Full GC có thể giải phóng rất ít dung lượng và ứng dụng vẫn có thể rơi vào `OutOfMemoryError`.
+If most objects remain reachable, Full GC may free very little capacity and the application can still hit `OutOfMemoryError`.
 
-### 5.3. Full GC có phải luôn được chạy ngay sau evacuation failure?
+### 5.3. Does Full GC Always Run Immediately After Evacuation Failure?
 
-Không. `Evacuation Failure` là tình huống G1 không thể copy một số object sang region đích. Nó có thể xử lý phần còn lại của pause và cho ứng dụng chạy tiếp; chỉ khi không đủ chỗ/không thể tiến triển về sau, Full GC mới có thể xuất hiện.
+No. `Evacuation Failure` is a situation where G1 cannot copy some objects to destination regions. It can finish the rest of the pause and let the application keep running; only when space remains insufficient or progress cannot be made afterward may Full GC appear.
 
-Muốn kết luận Full GC đã diễn ra, hãy tìm **event `Pause Full` thực tế**, không dựa vào một dấu hiệu báo trước duy nhất.
+To conclude a Full GC occurred, look for an actual **`Pause Full` event**, not just a single precursor sign.
 
-### 5.4. System.gc() không bảo đảm một Full GC
+### 5.4. System.gc() Does Not Guarantee a Full GC
 
-`System.gc()` chỉ là lời yêu cầu. Cấu hình HotSpot có thể:
+`System.gc()` is only a request. HotSpot configuration can:
 
-- Cho phép xử lý yêu cầu theo đường đi GC phù hợp.
-- Bỏ qua yêu cầu với `-XX:+DisableExplicitGC`.
-- Thực hiện một kiểu concurrent GC với `-XX:+ExplicitGCInvokesConcurrent`.
+- Allow the request to be handled via an appropriate GC path.
+- Ignore the request with `-XX:+DisableExplicitGC`.
+- Perform a form of concurrent GC with `-XX:+ExplicitGCInvokesConcurrent`.
 
-Đừng ép `System.gc()` trong test để tuyên bố chắc chắn đã có Full GC. Một bài demo có thể chỉ quan sát kết quả G1 quyết định, không bắt JVM phải sinh event bằng cách cố tình gây `OutOfMemoryError`.
+Do not force `System.gc()` in a test and claim a Full GC definitely happened. A demo may simply observe what G1 decides, without forcing the JVM to emit events by intentionally causing `OutOfMemoryError`.
 
-## 6. Điểm mới Java 10: Parallel Full GC for G1 (JEP 307)
+## 6. What Is New in Java 10: Parallel Full GC for G1 (JEP 307)
 
-### 6.1. Trước và sau JEP 307
+### 6.1. Before and After JEP 307
 
-Trước cải tiến này, đường đi Full GC của G1 trong tình huống dự phòng sử dụng thuật toán mark-sweep-compact **đơn luồng**. JEP 307 đưa việc song song hóa các pha Full GC vào **Java 10** để giảm độ trễ trường hợp xấu.
+Before this enhancement, G1's Full GC fallback path used a **single-threaded** mark-sweep-compact algorithm. JEP 307 introduced parallelization of Full GC phases in **Java 10** to reduce worst-case latency.
 
-| Tiêu chí | Full GC cũ trước Java 10 | Full GC từ Java 10+ |
+| Criterion | Old Full GC Before Java 10 | Full GC from Java 10+ |
 | --- | --- | --- |
-| Phạm vi | Toàn heap | Toàn heap |
-| Kiểu xử lý | Đường đi đơn luồng | **Song song**, có nhiều GC worker |
-| Luồng ứng dụng có chạy cùng lúc? | Không, STW | **Không, vẫn STW** |
-| Mục đích | Reclaim và compact khi cần | Như cũ, giảm worst-case latency |
-| Có bảo đảm không còn Full GC? | Không | Không |
-| Có bảo đảm pause tối đa? | Không | Không |
+| Scope | Whole heap | Whole heap |
+| Execution style | Single-threaded path | **Parallel**, multiple GC workers |
+| Do application threads run concurrently? | No, STW | **No, still STW** |
+| Purpose | Reclaim and compact when needed | Same, reducing worst-case latency |
+| Guarantees no more Full GCs? | No | No |
+| Guarantees a max pause? | No | No |
 
-**Parallel** nghĩa là nhiều GC thread hoạt động cùng lúc.
+**Parallel** means multiple GC threads work at the same time.
 
-**Concurrent** nghĩa là GC thực hiện một phần công việc đồng thời với **mutator/application threads**.
+**Concurrent** means GC performs part of its work simultaneously with **mutator/application threads**.
 
-Do đó, Full GC song song từ JDK 10 **không đồng nghĩa** Full GC concurrent. Nói “JDK 10 đã bỏ Full GC STW của G1” là sai.
+Therefore, parallel Full GC since JDK 10 **does not mean** concurrent Full GC. Saying "JDK 10 removed G1's STW Full GC" is false.
 
-### 6.2. Cờ điều khiển số worker
+### 6.2. Flags Controlling Worker Count
 
 ~~~text
 -XX:ParallelGCThreads=<number>
 -XX:ConcGCThreads=<number>
 ~~~
 
-- `ParallelGCThreads` ảnh hưởng số thread dùng cho công việc GC **trong các pause song song**, gồm Young/Mixed/Full.
-- `ConcGCThreads` điều chỉnh thread làm việc **concurrent**, trong đó có đánh dấu.
-- JVM có heuristic riêng dựa trên CPU và heap; không cần đặt hai cờ bằng số core một cách mù quáng.
-- Nếu chỉ muốn cải thiện Full GC, tăng `ParallelGCThreads` có thể ảnh hưởng cả Young/Mixed, thay đổi throughput, overhead và mức tranh chấp CPU.
+- `ParallelGCThreads` affects the number of threads used for GC work **in parallel pauses**, including Young/Mixed/Full.
+- `ConcGCThreads` tunes threads doing **concurrent** work, including marking.
+- The JVM has its own heuristics based on CPU and heap; do not blindly set both flags to core count.
+- If you only want to improve Full GC, raising `ParallelGCThreads` can affect Young/Mixed too, changing throughput, overhead, and CPU contention.
 
-JEP 307 không biến một lệnh Java thông thường thành API tùy chỉnh Full GC. Lợi ích ở mức **HotSpot collector implementation**, không cần sửa source code để bật đường đi Full GC đã được song song hóa.
+JEP 307 does not turn an ordinary Java call into a Full GC customization API. The benefit is at the **HotSpot collector implementation** level; no source code changes are needed to enable the parallelized Full GC path.
 
-### 6.3. Tại sao Full GC vẫn có thể rất lâu?
+### 6.3. Why Can Full GC Still Be Very Long?
 
-Đường đi song song vẫn phải:
+The parallel path must still:
 
-1. Dừng ứng dụng.
-2. Tìm các object còn sống trên phạm vi heap.
-3. Thực hiện các bước chuẩn bị và compact/điều chỉnh tham chiếu.
-4. Hoàn tất để trả quyền chạy lại cho các thread ứng dụng.
+1. Stop the application.
+2. Find live objects across the heap.
+3. Perform preparation steps and compaction/reference adjustment.
+4. Finish to return execution to application threads.
 
-Heap quá lớn, live-data set lớn, memory bandwidth giới hạn, CPU quota thấp, object graph phức tạp hoặc nhiều humongous regions đều có thể khiến Full GC tốn thời gian. Một số pha có chi phí không chia hoàn toàn đều giữa các worker.
+An overly large heap, large live-data set, limited memory bandwidth, low CPU quota, complex object graphs, or many humongous regions can all make Full GC time-consuming. Some phases have costs that do not split evenly across workers.
 
-**Không coi JEP 307 là cách chữa memory leak**: đối tượng còn reachable vẫn tồn tại sau Full GC, dù JVM có nhiều thread hỗ trợ.
+**Do not treat JEP 307 as a cure for memory leaks**: reachable objects still survive after Full GC, no matter how many threads assist the JVM.
 
-## 7. Bảng so sánh tổng hợp
+## 7. Summary Comparison Table
 
-| Thuộc tính | Young-only | Mixed | Full GC |
+| Attribute | Young-only | Mixed | Full GC |
 | --- | --- | --- | --- |
-| Region chính trong tập xử lý | Eden + Survivor | Eden/Survivor + **một số Old** | **Toàn heap** |
-| Thu hồi Old bằng chọn CSet | Không như Mixed | Có, các Old candidates | Full heap compaction |
-| Có thể promote object lên Old? | Có | Có | Thu gom/compact toàn heap, không phải promotion Young thông thường |
-| Cần concurrent mark hoàn tất trước? | Không | Thường có để có Old candidates | Không phải điều kiện bắt buộc |
-| Stop-the-world? | Có | Có | Có |
-| Công việc trong pause có song song? | Có thể | Có thể | **Có, từ Java 10** |
-| Nhãn GC log điển hình | `Pause Young (Normal)` | `Pause Young (Mixed)` | `Pause Full` |
-| Tần suất/mục đích | Thường xuyên | Theo pha reclaim Old | Dự phòng/đặc biệt |
-| Pause goal là hard guarantee? | Không | Không | Không |
-| Khi đọc log cần chú ý | Concurrent Start/Prepare Mixed vẫn là Young | `(Mixed)` chọn thêm Old | Full STW không bị xóa bởi song song hóa |
+| Main regions in target set | Eden + Survivor | Eden/Survivor + **some Old** | **Whole heap** |
+| Reclaims Old via CSet selection | Not like Mixed | Yes, Old candidates | Full heap compaction |
+| Can promote objects to Old? | Yes | Yes | Whole-heap collection/compaction, not ordinary Young promotion |
+| Requires prior completed concurrent mark? | No | Usually yes to have Old candidates | Not a mandatory prerequisite |
+| Stop-the-world? | Yes | Yes | Yes |
+| Work inside pause is parallel? | Can be | Can be | **Yes, since Java 10** |
+| Typical GC log label | `Pause Young (Normal)` | `Pause Young (Mixed)` | `Pause Full` |
+| Frequency/purpose | Frequent | During Old reclamation phase | Fallback/special |
+| Is pause goal a hard guarantee? | No | No | No |
+| Watch out when reading logs | Concurrent Start/Prepare Mixed are still Young | `(Mixed)` selects additional Old | Full STW is not eliminated by parallelization |
 
-### Những ngoại lệ tinh tế
+### Subtle Exceptions
 
-- Young-only có thể **promote** object lên Old hoặc reclaim một số humongous regions. Điều đó không làm nó thành Mixed.
-- Mixed không xử lý **tất cả** Old regions. Nó tránh làm quá nhiều công việc Old trong cùng một pause.
-- `Pause Young (Prepare Mixed)` là Young-only chuyển tiếp; `Pause Young (Mixed)` mới là Mixed.
-- Các pha `Pause Remark`, `Pause Cleanup` hỗ trợ marking, không được gọi là “Full GC” chỉ vì có STW.
-- Không suy rằng G1 sẽ luôn có một Mixed ngay sau mỗi concurrent marking cycle; có thể không đủ ứng viên có lợi.
+- Young-only can **promote** objects to Old or reclaim some humongous regions. That does not make it Mixed.
+- Mixed does not process **all** Old regions. It avoids doing too much Old work in a single pause.
+- `Pause Young (Prepare Mixed)` is a transitional Young-only; `Pause Young (Mixed)` is actually Mixed.
+- `Pause Remark` and `Pause Cleanup` phases support marking and must not be called "Full GC" just because they are STW.
+- Do not assume G1 will always have a Mixed collection right after every concurrent marking cycle; there may not be enough worthwhile candidates.
 
-## 8. Đọc log GC trên JDK hiện đại
+## 8. Reading GC Logs on Modern JDKs
 
-### 8.1. Bật G1 và unified logging
+### 8.1. Enabling G1 and Unified Logging
 
-Chọn G1 tường minh khi muốn test một kết quả nhất quán về **loại collector**:
+Explicitly select G1 when you want to test consistent behavior for a **collector type**:
 
 ~~~bash
 java -XX:+UseG1GC -Xms128m -Xmx256m -Xlog:gc=info -cp . G1Workload
 ~~~
 
-Để ghi log chi tiết vào file:
+To write detailed logs to a file:
 
 ~~~bash
 java -XX:+UseG1GC -Xms128m -Xmx256m -Xlog:gc*=info:file=g1.log:uptime,level,tags -cp . G1Workload
 ~~~
 
-Khi cần chẩn đoán sâu, tăng level:
+When deep diagnostics are needed, increase the level:
 
 ~~~bash
 java -XX:+UseG1GC -Xms128m -Xmx256m -Xlog:gc*=debug:file=g1-debug.log:uptime,level,tags -cp . G1Workload
 ~~~
 
-Các con số heap trong lệnh **chỉ dành cho demo**, không phải khuyến nghị mặc định cho ứng dụng thực. `-Xlog` thuộc hệ thống **Unified Logging** và vẫn là cơ chế hiện đại. Mức `debug` có thể tạo log rất lớn hoặc gây overhead; không bật mọi lúc trong benchmark latency.
+The heap numbers in these commands are **for demo purposes only**, not default recommendations for real applications. `-Xlog` belongs to **Unified Logging** and remains the modern mechanism. `debug` level can produce huge logs or add overhead; do not leave it on all the time in latency benchmarks.
 
-### 8.2. Nhãn và ý nghĩa
+### 8.2. Labels and Meanings
 
-| Chuỗi xuất hiện trong log | Phân loại |
+| String Appearing in Log | Classification |
 | --- | --- |
 | `Pause Young (Normal)` | Young-only |
-| `Pause Young (Concurrent Start)` | Young-only bắt đầu một chu kỳ mark |
-| `Concurrent Mark Cycle` | Quá trình marking; không phải một Mixed pause |
-| `Pause Remark` | Pause marking, không phải Mixed hoặc Full |
-| `Pause Cleanup` | Pause kiểm ứng viên/thu hồi liên quan mark |
-| `Pause Young (Prepare Mixed)` | Young-only chuyển tiếp |
+| `Pause Young (Concurrent Start)` | Young-only starting a mark cycle |
+| `Concurrent Mark Cycle` | Marking process; not a Mixed pause |
+| `Pause Remark` | Marking pause, neither Mixed nor Full |
+| `Pause Cleanup` | Candidate-check/reclaim pause related to mark |
+| `Pause Young (Prepare Mixed)` | Transitional Young-only |
 | `Pause Young (Mixed)` | **Mixed**: Young + Old candidates |
 | `Pause Full (G1 Compaction Pause)` | **Full**: heap compaction |
-| `Evacuation Failure: Allocation` | Một lý do khó khăn khi copy, không tự xác nhận Full |
-| `Evacuation Failure: Pinned` | Có object/region bị pin theo khả năng JVM hiện đại |
+| `Evacuation Failure: Allocation` | A copy-difficulty reason, does not self-confirm Full |
+| `Evacuation Failure: Pinned` | Pinned object/region per modern JVM capability |
 
-Một số log còn thêm cause sau loại pause như `G1 Humongous Allocation` hoặc `System.gc()`. Đó là **lý do kích hoạt**, không thay thế phân loại collection.
+Some logs also append a cause after the pause type such as `G1 Humongous Allocation` or `System.gc()`. That is the **trigger reason**, not a replacement for collection classification.
 
-### 8.3. Đọc heap và thời gian pause
+### 8.3. Reading Heap and Pause Duration
 
 ~~~text
 [2.600s][info][gc] GC(12) Pause Young (Mixed) (G1 Evacuation Pause) 180M->120M(256M) 7.600ms
 ~~~
 
-Đây là **log mẫu** để phân tích, không phải stdout cố định:
+This is a **sample log** for analysis, not fixed stdout:
 
-- `[2.600s]`: uptime/decoration của log.
-- `GC(12)`: ID của một collection.
+- `[2.600s]`: log uptime/decoration.
+- `GC(12)`: ID of a collection.
 - `Pause Young (Mixed)`: Mixed GC.
-- `180M->120M(256M)`: heap used trước/sau và mức heap được log.
+- `180M->120M(256M)`: heap used before/after and logged heap size.
 - `7.600ms`: pause duration.
 
-Không khẳng định chênh lệch `60M` là rác Old vì Mixed xử lý cả Young và có thể move nhiều object. Để phân tích từng region, bật `gc+heap` hoặc `gc+ergo+cset` theo nhu cầu.
+Do not assert the `60M` difference is Old garbage because Mixed processes Young too and may move many objects. To analyze per-region data, enable `gc+heap` or `gc+ergo+cset` as needed.
 
-## 9. Ví dụ Java 17+ hoàn chỉnh để phân loại log
+## 9. Complete Java 17+ Example for Log Classification
 
-Một chương trình ngắn **không thể bảo đảm** JVM sẽ sinh đủ Young/Mixed/Full theo một thứ tự cố định: quyết định phụ thuộc heap, allocation/promotion rate, CPU và timing.
+A short program **cannot guarantee** the JVM will produce Young/Mixed/Full in a fixed order: decisions depend on heap, allocation/promotion rate, CPU, and timing.
 
-Vì vậy, ví dụ chính sau dùng **dòng GC log minh họa** cố định để dạy cách phân loại. Nó **không giả vờ thực hiện Full GC thật**.
+Therefore, the following main example uses fixed **illustrative GC log lines** to teach classification. It **does not pretend to execute a real Full GC**.
 
-Lưu file **`G1CollectionTypesDemo.java`**:
+Save file **`G1CollectionTypesDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -397,12 +397,12 @@ public class G1CollectionTypesDemo {
             return Kind.FULL;
         }
 
-        // Kiểm Mixed trước Pause Young tổng quát.
+        // Check Mixed before general Pause Young.
         if (line.contains("Pause Young (Mixed)")) {
             return Kind.MIXED;
         }
 
-        // Normal, Concurrent Start, Prepare Mixed đều là young.
+        // Normal, Concurrent Start, Prepare Mixed are all young.
         if (line.contains("Pause Young (")) {
             return Kind.YOUNG_ONLY;
         }
@@ -465,14 +465,14 @@ public class G1CollectionTypesDemo {
 }
 ~~~
 
-Biên dịch và chạy trên **Java 17+**:
+Compile and run on **Java 17+**:
 
 ~~~bash
 javac --release 17 G1CollectionTypesDemo.java
 java G1CollectionTypesDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 normal=YOUNG_ONLY
@@ -489,20 +489,20 @@ prepareMixedIsYoung=true
 mixedNotYoungOnly=true
 ~~~
 
-### Giải thích và giới hạn của ví dụ
+### Explanation and Limitations of the Example
 
-1. `Normal`, `Concurrent Start`, `Prepare Mixed` đều là các sự kiện Young-only.
-2. `Concurrent Mark Cycle` và `Pause Remark` thuộc marking, nên `OTHER`.
-3. `Pause Young (Mixed)` phải được ưu tiên nhận diện trước quy tắc `Pause Young` tổng quát.
-4. `Pause Full` được phân loại FULL.
-5. Trong tập bảy mẫu, có ba Young-only, một Mixed, một Full và hai sự kiện khác.
-6. Đây là bộ phân loại **đơn giản dành cho học tập**, không phải parser production cho mọi kiểu log HotSpot. Log thực có thể có decorations, nhiều dòng cùng `GC(id)`, giai đoạn con, reason tags và khác biệt phiên bản.
+1. `Normal`, `Concurrent Start`, and `Prepare Mixed` are all Young-only events.
+2. `Concurrent Mark Cycle` and `Pause Remark` belong to marking, so `OTHER`.
+3. `Pause Young (Mixed)` must be matched before the general `Pause Young` rule.
+4. `Pause Full` is classified as FULL.
+5. In the seven-sample set, there are three Young-only, one Mixed, one Full, and two other events.
+6. This is a **simple educational classifier**, not a production parser for all HotSpot log formats. Real logs can have decorations, multiple lines with the same `GC(id)`, sub-phases, reason tags, and version differences.
 
-Khi cần phân tích log thực, dùng định dạng/tags nhất quán trên JDK mục tiêu, kiểm chính xác event summary và thêm test với các mẫu log thực tế.
+When analyzing real logs, use consistent formats/tags on the target JDK, check the exact event summary, and add tests with real log samples.
 
-## 10. Quan sát hành vi G1 thật mà không ép số lượng GC
+## 10. Observing Real G1 Behavior Without Forcing GC Counts
 
-Lưu file **`G1Workload.java`**:
+Save file **`G1Workload.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -520,7 +520,7 @@ public class G1Workload {
             block[0] = (byte) i;
             checksum += block[0];
 
-            // Giữ lại một phần; những mảng khác sớm thành rác.
+            // Retain a fraction; the remaining arrays soon become garbage.
             if (i % 400 == 0) {
                 retained.add(block);
             }
@@ -531,184 +531,184 @@ public class G1Workload {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 G1Workload.java
 java -XX:+UseG1GC -Xms128m -Xmx256m -Xlog:gc*=info:file=g1.log:uptime,level,tags G1Workload
 ~~~
 
-**Stdout ứng dụng chính xác:**
+**Exact application stdout:**
 
 ~~~text
 retained=50
 ~~~
 
-File `g1.log` có thể ghi một số event, nhưng **không có bảo đảm** sẽ xuất hiện Mixed hoặc Full trong một lượt chạy như vậy. Số lượng GC, lý do và pause time phụ thuộc heap, thời điểm, GC heuristics và hệ điều hành. Vì thế, việc không thấy `Pause Full` ở test nhỏ này không chứng minh ứng dụng không thể có Full trong production.
+The file `g1.log` may record several events, but there is **no guarantee** that Mixed or Full will appear in a run like this. GC count, reasons, and pause times depend on heap, timing, GC heuristics, and OS. Thus, not seeing `Pause Full` in this small test does not prove the application cannot hit Full GC in production.
 
-### Không dùng System.gc() để chứng minh Full GC bắt buộc
+### Do Not Use System.gc() to Prove Mandatory Full GC
 
-Một số cờ như `-XX:+DisableExplicitGC` có thể khiến JVM bỏ qua lời gọi, hoặc `-XX:+ExplicitGCInvokesConcurrent` cho phép thực hiện đường đi concurrent thay vì Full GC theo giả định.
+Flags like `-XX:+DisableExplicitGC` can make the JVM ignore the call, or `-XX:+ExplicitGCInvokesConcurrent` allows taking a concurrent path rather than the assumed Full GC.
 
-Nếu muốn kiểm Full GC thực, hãy phân tích **GC log từ tình huống xảy ra thật** hoặc từ môi trường tái hiện được, không thiết kế một unit test dựa vào ý tưởng `System.gc()` luôn ra một Full GC.
+If you want to inspect real Full GCs, analyze **GC logs from real incidents** or a reproducible environment; do not design a unit test around the idea that `System.gc()` always produces a Full GC.
 
-### Bài học từ log thật
+### Lessons from Real Logs
 
-- Xem `Pause Young (Normal)` có xảy ra thường xuyên không.
-- Khi G1 đạt ngưỡng marking, xem `Pause Young (Concurrent Start)`, `Concurrent Mark Cycle`, `Pause Remark` và `Pause Cleanup`.
-- Sau đó, nếu có Old candidates đáng reclaim, tìm `Pause Young (Mixed)`.
-- Nếu có `Pause Full (G1 Compaction Pause)`, xem sự kiện trước đó và mức heap còn sống.
-- Kiểm `Evacuation Failure`, humongous regions và old occupancy khi GC gặp áp lực.
-- Phân biệt số liệu của ứng dụng (latency, throughput) với chi phí quan sát do bật log.
+- Check whether `Pause Young (Normal)` occurs frequently.
+- When G1 hits the marking threshold, inspect `Pause Young (Concurrent Start)`, `Concurrent Mark Cycle`, `Pause Remark`, and `Pause Cleanup`.
+- Afterward, if there are Old candidates worth reclaiming, look for `Pause Young (Mixed)`.
+- If `Pause Full (G1 Compaction Pause)` occurs, inspect prior events and live heap occupancy.
+- Check `Evacuation Failure`, humongous regions, and old occupancy when GC is under pressure.
+- Distinguish application metrics (latency, throughput) from observation overhead caused by enabling logging.
 
-## 11. G1 tuning: hành động theo triệu chứng
+## 11. G1 Tuning: Acting on Symptoms
 
-### 11.1. Bắt đầu bằng cấu hình đơn giản
+### 11.1. Start with a Simple Configuration
 
-Oracle khuyên thường nên để G1 tự điều chỉnh nhiều tham số. Một ví dụ chọn collector, heap và pause goal:
+Oracle recommends generally letting G1 tune many parameters automatically. An example selecting collector, heap, and pause goal:
 
 ~~~bash
 java -XX:+UseG1GC -Xms512m -Xmx2g -XX:MaxGCPauseMillis=200 -jar app.jar
 ~~~
 
-Các mức `512m`, `2g` và `200` ms chỉ mang tính **minh họa**, không phải khuyến nghị mặc định. `MaxGCPauseMillis` là **mục tiêu mềm**. G1 cố gắng đạt mục tiêu với xác suất cao, chứ không bảo đảm một pause không bao giờ vượt ngưỡng.
+The levels `512m`, `2g`, and `200` ms are **illustrative only**, not default recommendations. `MaxGCPauseMillis` is a **soft goal**. G1 tries to meet the goal with high probability, rather than guaranteeing a pause never exceeds the threshold.
 
-Đừng vội cố định Young size bằng `-Xmn`: điều này có thể làm mất khả năng G1 tự cân đối Young generation theo pause-time goal.
+Do not rush to fix the Young size with `-Xmn`: doing so can take away G1's ability to balance the Young generation around the pause-time goal.
 
-### 11.2. Young GC quá nhiều hoặc chậm
+### 11.2. Young GC Too Frequent or Slow
 
-Xem:
+Check:
 
-- Allocation rate của object và khả năng giảm tạo object tạm.
-- Tỷ lệ object sống sót, promotion rate sang Old.
-- Cỡ Young generation và khả năng JVM tự điều chỉnh.
-- Object copy/scan roots/remembered sets cost.
-- CPU budget, heap thực, container quota.
-- Độ trễ ứng dụng và throughput thay vì chỉ một GC event.
+- Object allocation rate and opportunities to reduce temporary object creation.
+- Survival rate and promotion rate to Old.
+- Young generation size and JVM self-tuning capability.
+- Object copy/root-scan/remembered-set costs.
+- CPU budget, actual heap, container quota.
+- Application latency and throughput rather than a single GC event.
 
-Không kết luận cứ Young lớn hơn là tốt: số event có thể giảm nhưng mỗi pause lại lâu hơn.
+Do not conclude a bigger Young generation is always better: event count may drop while each pause gets longer.
 
-### 11.3. Mixed GC quá dài
+### 11.3. Mixed GC Too Long
 
-Kiểm `gc+ergo+cset`: mất bao nhiêu thời gian dự kiến cho Young và Old. Nếu cần, cân nhắc `-XX:G1MixedGCCountTarget`, `-XX:G1MixedGCLiveThresholdPercent`, `-XX:G1HeapWastePercent` theo log.
+Check `gc+ergo+cset`: how much time is predicted for Young and Old. If needed, consider `-XX:G1MixedGCCountTarget`, `-XX:G1MixedGCLiveThresholdPercent`, `-XX:G1HeapWastePercent` based on logs.
 
-Trải reclaim Old ra nhiều event có thể giảm thời gian mỗi pause nhưng tăng số lượng GC; bỏ bớt region sống nhiều sẽ giảm chi phí mà cũng có thể giảm lượng reclaimed. Cần benchmark cùng workload và theo dõi cả latency lẫn hiệu quả giải phóng bộ nhớ.
+Spreading Old reclamation across more events can reduce individual pause times while increasing GC count; skipping regions with high live ratios reduces cost but may also reduce reclaimed memory. Benchmark under the same workload and track both latency and reclamation effectiveness.
 
-### 11.4. Full GC quá thường xuyên
+### 11.4. Full GC Too Frequent
 
-Nên điều tra **nguyên nhân gốc**:
+Investigate the **root cause**:
 
-1. Heap quá nhỏ so với **live-data set**?
-2. Có cache/collection giữ reference vượt nhu cầu, gây retention hoặc leak?
-3. Promotion rate hoặc humongous allocation tăng?
-4. Concurrent marking không kịp kết thúc?
-5. Có `System.gc()` hoặc công cụ bên ngoài yêu cầu Full?
-6. Có mất cân đối CPU, quota, region fragmentation hay pressure từ container?
-7. Sau Full, heap giảm ít hay nhiều?
+1. Is the heap too small for the **live-data set**?
+2. Is a cache/collection holding references beyond need, causing retention or a leak?
+3. Did promotion rate or humongous allocation increase?
+4. Is concurrent marking failing to finish in time?
+5. Is `System.gc()` or an external tool requesting Full GC?
+6. Is there CPU/quota imbalance, region fragmentation, or container pressure?
+7. After Full GC, does the heap drop a little or a lot?
 
-Nếu Full GC giải phóng rất ít bộ nhớ, ưu tiên phân tích reference graph, heap dump/JFR/profiler và các cấu trúc giữ object. Tăng heap có thể làm giảm áp lực nhất thời nhưng không tự sửa leak.
+If Full GC frees very little memory, prioritize analyzing the reference graph, heap dump/JFR/profiler, and object-retaining structures. Increasing heap can temporarily relieve pressure but does not fix a leak by itself.
 
-### 11.5. Vì sao song song hóa Full chưa đủ?
+### 11.5. Why Parallelizing Full GC Alone Is Not Enough
 
-Một Full GC của G1 từ Java 10 có thể dùng nhiều GC worker, nhưng application threads **vẫn phải dừng**. Nếu live set lớn, CPU thiếu hoặc memory bandwidth bị giới hạn, pause vẫn có thể rất dài.
+A G1 Full GC since Java 10 can use multiple GC workers, yet application threads **must still stop**. If the live set is large, CPU is scarce, or memory bandwidth is limited, pauses can still be very long.
 
-Thay đổi `ParallelGCThreads` tác động công việc song song ở cả Young/Mixed/Full. `ConcGCThreads` là nhóm khác cho concurrent work. Nếu chưa có số liệu cho thấy JVM chọn số worker không phù hợp, tránh ép cấu hình chỉ dựa trên tổng số CPU logic.
+Changing `ParallelGCThreads` affects parallel work across Young/Mixed/Full. `ConcGCThreads` is a separate group for concurrent work. Without data showing the JVM chose an unsuitable worker count, avoid forcing configuration based solely on logical CPU count.
 
-## 12. Các lỗi hiểu nhầm phổ biến
+## 12. Common Misconceptions
 
-| Nhận định sai | Vì sao sai? | Cách sửa |
+| Wrong Claim | Why It Is Wrong | Correction |
 | --- | --- | --- |
-| Young GC chỉ thu gom Eden | CSet Young còn có Survivor | Hiểu Eden + Survivor, và promotion |
-| Young-only hoàn toàn không động tới Old | Có promotion/cross-region refs/humongous reclaim | Phân biệt Old CSet với ảnh hưởng gián tiếp |
-| Mixed xử lý tất cả Old | Nó chỉ chọn một số Old candidates | Kiểm collection set và liveness |
-| Hễ có chữ Young là Young-only | `Pause Young (Mixed)` là Mixed | Đọc đầy đủ nhãn |
-| `Prepare Mixed` đã là Mixed | Đây là Young collection chuyển tiếp | Chỉ `(Mixed)` mới là Mixed |
-| `Concurrent Mark Cycle` = Full GC | Marking phần lớn concurrent | Không gộp marking với full compaction |
-| G1 Full GC trên JDK 17 vẫn đơn luồng | JEP 307 đã song song hóa từ Java 10 | Full parallel nhưng STW |
-| Full parallel = không dừng ứng dụng | Parallel khác concurrent | Hiểu GC worker với mutator threads |
-| MaxGCPauseMillis là SLA cứng | G1 chỉ cố đạt soft target | Đo p95/p99 |
-| Evacuation Failure tức thì là Full | G1 có thể tiếp tục không Full | Kiểm `Pause Full` thực |
-| Full luôn giải phóng nhiều heap | Object vẫn reachable không thể reclaim | Điều tra live set |
-| System.gc luôn kích hoạt Full | JVM có cờ bỏ qua/chuyển concurrent | Không dùng làm test bắt buộc |
-| Tăng GC threads chỉ làm Full nhanh | Ảnh hưởng nhiều pause và CPU overhead | Đo tổng thể |
-| Mixed luôn xuất hiện sau mọi mark | Có thể không đủ candidates | Xem Cleanup và điều kiện chọn |
-| Cứ tăng -Xmn sẽ giảm pause | Cố định Young có thể gây pause dài | Giữ adaptive sizing |
-| Nhãn Minor/Major ở collector khác giống G1 | Tên event tùy collector | Xác định G1 trước khi parse |
+| Young GC only collects Eden | Young CSet also includes Survivor | Understand Eden + Survivor, and promotion |
+| Young-only never touches Old | There is promotion/cross-region refs/humongous reclaim | Distinguish Old CSet from indirect impact |
+| Mixed processes all of Old | It only selects some Old candidates | Check collection set and liveness |
+| Anything with "Young" is Young-only | `Pause Young (Mixed)` is Mixed | Read the full label |
+| `Prepare Mixed` is already Mixed | It is a transitional Young collection | Only `(Mixed)` is Mixed |
+| `Concurrent Mark Cycle` = Full GC | Marking is mostly concurrent | Do not conflate marking with full compaction |
+| G1 Full GC on JDK 17 is still single-threaded | JEP 307 parallelized it since Java 10 | Full is parallel but STW |
+| Parallel Full = no app pause | Parallel differs from concurrent | Understand GC workers vs. mutator threads |
+| MaxGCPauseMillis is a hard SLA | G1 only tries to meet a soft target | Measure p95/p99 |
+| Evacuation Failure means immediate Full | G1 can continue without Full | Verify actual `Pause Full` |
+| Full always frees a lot of heap | Reachable objects cannot be reclaimed | Investigate the live set |
+| System.gc always triggers Full | JVM has flags to ignore/route to concurrent | Do not use as a mandatory test |
+| Raising GC threads only speeds up Full | Affects multiple pauses and CPU overhead | Measure holistically |
+| Mixed always appears after every mark | There may not be enough candidates | Check Cleanup and selection criteria |
+| Always raising -Xmn reduces pauses | Fixing Young can cause long pauses | Keep adaptive sizing |
+| Minor/Major labels in other collectors match G1 | Event names vary by collector | Identify G1 before parsing |
 
-## 13. Checklist và tự kiểm tra
+## 13. Checklist and Self-Check
 
-### Checklist khi điều tra GC
+### Checklist When Investigating GC
 
-1. Xác nhận JVM thực dùng G1, kiểm JDK build và GC flags.
-2. Thu `-Xlog:gc*=info`; chỉ bật debug khi cần.
-3. Tách Young Normal, Young Concurrent Start, Young Prepare Mixed, Young Mixed và Pause Full.
-4. Không đếm Remark, Cleanup hay Concurrent Mark Cycle như Full.
-5. Đọc GC ID, heap used trước/sau, thời gian pause và biến động Old.
-6. Quan sát `Evacuation Failure` và humongous regions trước Full.
-7. Ghi nhận CPU quota, heap, workload, thời gian warm-up và JDK.
-8. Đo p95/p99 latency và throughput thực thay vì một log điển hình.
-9. Benchmark không bật logging debug quá nhiều.
-10. Nếu điều chỉnh cờ GC, so kết quả trước/sau trong điều kiện nhất quán.
+1. Confirm the JVM actually uses G1; check JDK build and GC flags.
+2. Collect `-Xlog:gc*=info`; enable debug only when needed.
+3. Separate Young Normal, Young Concurrent Start, Young Prepare Mixed, Young Mixed, and Pause Full.
+4. Do not count Remark, Cleanup, or Concurrent Mark Cycle as Full.
+5. Read GC ID, heap used before/after, pause duration, and Old changes.
+6. Observe `Evacuation Failure` and humongous regions before Full.
+7. Record CPU quota, heap, workload, warm-up duration, and JDK.
+8. Measure p95/p99 latency and real throughput rather than one typical log.
+9. Benchmark without excessive debug logging.
+10. If adjusting GC flags, compare before/after under consistent conditions.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**Câu 1.** Young-only chỉ thu gom Eden?
+**Q1.** Does Young-only only collect Eden?
 
-**Đáp án:** Không, có cả Survivor trong CSet Young; object còn sống có thể promote lên Old.
+**Answer:** No, Survivor is also in the Young CSet; surviving objects can promote to Old.
 
-**Câu 2.** `Pause Young (Mixed)` có phải Young-only?
+**Q2.** Is `Pause Young (Mixed)` Young-only?
 
-**Đáp án:** Không. Đây là Mixed collection vì CSet có Young và một số Old regions.
+**Answer:** No. It is a Mixed collection because the CSet contains Young and some Old regions.
 
-**Câu 3.** `Pause Young (Prepare Mixed)` đã thu gom Old candidates?
+**Q3.** Does `Pause Young (Prepare Mixed)` already collect Old candidates?
 
-**Đáp án:** Nó là Young collection chuyển tiếp, không phải Mixed evacuation bình thường.
+**Answer:** It is a transitional Young collection, not a normal Mixed evacuation.
 
-**Câu 4.** Mixed có xử lý toàn bộ Old như Full không?
+**Q4.** Does Mixed process all of Old like Full?
 
-**Đáp án:** Không. Nó chọn một số Old candidates, thường phân chia qua nhiều pause.
+**Answer:** No. It selects some Old candidates, typically split across multiple pauses.
 
-**Câu 5.** Concurrent marking có phải Full GC?
+**Q5.** Is concurrent marking a Full GC?
 
-**Đáp án:** Không. Nó dùng để nhận diện object sống, phần lớn diễn ra đồng thời với ứng dụng.
+**Answer:** No. It is used to identify live objects and mostly runs concurrently with the application.
 
-**Câu 6.** Java 10 thay đổi gì về G1 Full GC?
+**Q6.** What did Java 10 change about G1 Full GC?
 
-**Đáp án:** JEP 307 song song hóa đường đi Full GC nhằm giảm worst-case pause latency.
+**Answer:** JEP 307 parallelized the Full GC path to reduce worst-case pause latency.
 
-**Câu 7.** Full GC sau Java 10 còn STW không?
+**Q7.** Is Full GC after Java 10 still STW?
 
-**Đáp án:** Có. Song song giữa GC workers không đồng nghĩa concurrent với ứng dụng.
+**Answer:** Yes. Parallelism among GC workers does not mean concurrent with the application.
 
-**Câu 8.** Evacuation failure có chắc sinh Full ngay không?
+**Q8.** Does an evacuation failure definitely trigger Full immediately?
 
-**Đáp án:** Không. G1 có thể xử lý pause hiện tại và tiếp tục; Full là trường hợp khi không tiến triển được hoặc do nguyên nhân khác.
+**Answer:** No. G1 can finish the current pause and continue; Full occurs when progress cannot be made or due to other causes.
 
-**Câu 9.** Một Full GC giải phóng rất ít heap nói lên điều gì?
+**Q9.** What does a Full GC that frees very little heap indicate?
 
-**Đáp án:** Có thể live-data set lớn hoặc object bị giữ bởi tham chiếu; cần phân tích root/reference graph.
+**Answer:** Possibly a large live-data set or objects retained by references; analyze the root/reference graph.
 
-**Câu 10.** Vì sao không ép `System.gc()` rồi kỳ vọng luôn có `Pause Full`?
+**Q10.** Why not force `System.gc()` and expect `Pause Full` every time?
 
-**Đáp án:** JVM có thể bỏ qua hoặc dùng cơ chế concurrent tùy option.
+**Answer:** The JVM may ignore it or use a concurrent mechanism depending on options.
 
-**Câu 11.** `-XX:ParallelGCThreads` chỉ điều khiển Full?
+**Q11.** Does `-XX:ParallelGCThreads` only control Full?
 
-**Đáp án:** Không. Nó ảnh hưởng công việc GC song song ở Young/Mixed/Full.
+**Answer:** No. It affects parallel GC work in Young/Mixed/Full.
 
-**Câu 12.** Nên tăng `-Xmn` để G1 tự tối ưu pause?
+**Q12.** Should you increase `-Xmn` so G1 optimizes pauses?
 
-**Đáp án:** Không mặc định; cố định Young size có thể cản cơ chế tự điều chỉnh của G1.
+**Answer:** Not by default; fixing the Young size can hinder G1's self-tuning mechanism.
 
-## 14. Nguồn chính thức hiện còn áp dụng
+## 14. Current Official Sources
 
-- [Oracle Java SE 26 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html): young-only phase, space-reclamation phase, Mixed, Full GC, CSet và evacuation failure.
-- [Oracle Java SE 25 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): hướng dẫn đọc `Pause Full (G1 Compaction Pause)`, tìm nguyên nhân Full và mixed pause.
-- [Oracle Java SE 17 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-g1-garbage-collector1.html): phân loại Young/Mixed/Full theo chu kỳ G1 của Java 17.
-- [Oracle Java SE 17 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-garbage-collector-tuning.html): cấu hình/diagnostic trên Java 17.
-- [OpenJDK JEP 307 — Parallel Full GC for G1](https://openjdk.org/jeps/307): thay đổi Java 10 giúp G1 Full GC chạy song song, vẫn là STW.
-- [Oracle Java SE 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-XX:+UseG1GC` và `-Xlog`.
-- [OpenJDK JEP 423 — Region Pinning for G1](https://openjdk.org/jeps/423): các trường hợp object/region bị pin trong G1 hiện đại.
-- [Dev.java — The G1 Garbage Collector](https://dev.java/learn/jvm/tool/garbage-collection/g1gc-overview/): tổng quan và hướng dẫn G1 hiện hành.
+- [Oracle Java SE 26 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html): young-only phase, space-reclamation phase, Mixed, Full GC, CSet, and evacuation failure.
+- [Oracle Java SE 25 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): guide to reading `Pause Full (G1 Compaction Pause)`, finding Full and mixed pause causes.
+- [Oracle Java SE 17 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-g1-garbage-collector1.html): Young/Mixed/Full classification in Java 17's G1 cycle.
+- [Oracle Java SE 17 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-garbage-collector-tuning.html): configuration/diagnostics on Java 17.
+- [OpenJDK JEP 307 — Parallel Full GC for G1](https://openjdk.org/jeps/307): Java 10 change making G1 Full GC run in parallel, still STW.
+- [Oracle Java SE 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-XX:+UseG1GC` and `-Xlog`.
+- [OpenJDK JEP 423 — Region Pinning for G1](https://openjdk.org/jeps/423): cases of pinned objects/regions in modern G1.
+- [Dev.java — The G1 Garbage Collector](https://dev.java/learn/jvm/tool/garbage-collection/g1gc-overview/): overview and current G1 guide.
 
-**Ghi nhớ:** **Young-only** xử lý các region trẻ; **Mixed** xử lý region trẻ **cộng một tập con Old** sau khi có thông tin marking; **Full GC** compact **toàn heap** và là **STW**. Từ Java 10, JEP 307 giúp G1 Full GC **song song** nhưng không biến nó thành concurrent. Khi chẩn đoán, phải đọc đúng nhãn log, thời gian pause, phạm vi CSet và áp lực bộ nhớ thực tế.
+**Remember:** **Young-only** processes young regions; **Mixed** processes young regions **plus a subset of Old** after marking info is available; **Full GC** compacts the **entire heap** and is **STW**. Since Java 10, JEP 307 makes G1 Full GC **parallel** but does not turn it concurrent. When diagnosing, read the log label, pause time, CSet scope, and actual memory pressure accurately.

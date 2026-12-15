@@ -1,24 +1,24 @@
-# Đóng gói JAR đa phiên bản và kiểm thử trên các JDK đích — Java 9+
+# Packaging a Multi-Release JAR and Testing Against Target JDKs — Java 9+
 
-## 1. Bài toán: một thư viện, nhiều phiên bản JDK
+## 1. Problem Statement: One Library, Multiple JDK Versions
 
-Một thư viện Java có thể phải phục vụ các ứng dụng triển khai trên những bản JDK khác nhau. Nếu chỉ biên dịch mọi class theo phiên bản Java mới nhất, ứng dụng chạy bằng JDK cũ có thể gặp `UnsupportedClassVersionError`, hoặc `NoSuchMethodError` khi code tham chiếu API chưa có ở runtime đích. Nếu chỉ sử dụng tập API cũ nhất, nhà phát triển không tận dụng được API mới hơn để cải thiện triển khai bên trong thư viện.
+A Java library often has to serve applications deployed across different JDK releases. If every class is compiled for the newest Java release, applications running on older JDKs can hit `UnsupportedClassVersionError` or `NoSuchMethodError` when referencing APIs missing from the target runtime. Conversely, restricting the entire codebase to the oldest API set prevents library authors from using newer APIs to improve internal implementations.
 
-**Multi-Release JAR (MRJAR)**, được chuẩn hóa từ **Java 9 qua JEP 238**, giải quyết một trường hợp cụ thể: một tệp JAR chứa **triển khai cơ sở** và các **biến thể của class cho từng phiên bản Java**, trong khi chương trình vẫn sử dụng cùng một tên class/API. Class loader của runtime Java 9+ chọn class phù hợp nhất theo số phiên bản JDK hiện tại.
+**Multi-Release JAR (MRJAR)**, standardized in **Java 9 via JEP 238**, solves a specific problem: a single JAR file contains a **base implementation** alongside **version-specific class variants**, while callers continue using the exact same class names and public APIs. A Java 9+ runtime class loader selects the most suitable class variant matching the active JDK release number.
 
-Ví dụ bài thực hành này dùng các mức còn phổ biến trong những môi trường Java hiện đại: **Java 11 làm baseline**, phiên bản thay thế **Java 17**, và phiên bản thay thế **Java 21**. Một tệp `app.jar` sẽ chạy cùng tên `demo.Greeting` nhưng dùng mã được biên dịch tương ứng với release được chọn. Java 9 là mốc **ra đời cơ chế MRJAR**, chứ không phải bắt buộc mọi dự án ngày nay phải giữ compatibility với Java 9 hoặc Java 8.
+This practice uses levels still common in modern Java environments: **Java 11 as the baseline**, an overlay for **Java 17**, and an overlay for **Java 21**. One `app.jar` runs under the same `demo.Greeting` class name while executing bytecode compiled for the matching release. Java 9 is the milestone that **introduced the MRJAR mechanism**, rather than requiring modern projects to retain Java 9 or Java 8 compatibility.
 
-Khi áp dụng vào dự án, hãy quyết định phạm vi JDK thực sự phải hỗ trợ trước. Một MRJAR **không phải công cụ nâng cấp tự động**: vẫn cần biên dịch riêng từng biến thể, bảo toàn public API và thử chạy trên từng runtime đích.
+Before adopting MRJARs, decide which JDK versions you genuinely need to support. An MRJAR is **not an automatic upgrade tool**: you must still compile each variant separately, keep the public API consistent, and test on every target runtime.
 
-## 2. Cấu trúc và quy tắc lựa chọn class
+## 2. Structure and Class Selection Rules
 
-Một MRJAR hợp lệ chứa thuộc tính main manifest:
+A valid MRJAR includes the main manifest attribute:
 
 ```text
 Multi-Release: true
 ```
 
-và những class phiên bản đặc biệt nằm dưới `META-INF/versions/N/`, trong đó **N là số phiên bản release nguyên từ 9 trở lên**:
+and version-specific classes placed beneath `META-INF/versions/N/`, where **N is an integer release number of 9 or higher**:
 
 ```text
 app.jar
@@ -26,57 +26,57 @@ app.jar
 │   ├── MANIFEST.MF                (Multi-Release: true)
 │   └── versions/
 │       ├── 17/
-│       │   └── demo/Greeting.class  (biến thể dùng được từ Java 17)
+│       │   └── demo/Greeting.class  (variant usable from Java 17+)
 │       └── 21/
-│           └── demo/Greeting.class  (biến thể dùng được từ Java 21)
+│           └── demo/Greeting.class  (variant usable from Java 21+)
 └── demo/
-    ├── Greeting.class              (baseline Java 11)
-    └── Main.class                  (entry point Java 11)
+    ├── Greeting.class              (Java 11 baseline)
+    └── Main.class                  (Java 11 entry point)
 ```
 
-Quy tắc tìm class `demo.Greeting` trên **runtime Java 9+**: xét các version directory **không vượt quá phiên bản của runtime**, theo thứ tự giảm dần; nếu không có, dùng entry ở root của JAR.
+Resolution rule for `demo.Greeting` on a **Java 9+ runtime**: inspect versioned directories **not exceeding the running runtime's feature version**, in descending order; if none matches, fall back to the JAR root entry.
 
-| Runtime được dùng | Entry được chọn trong ví dụ | Vì sao? |
+| Active Runtime | Selected Entry in Example | Why? |
 | --- | --- | --- |
-| Java 11 | `demo/Greeting.class` ở root | Chưa đủ Java 17; bản cơ sở biên dịch cho Java 11. |
-| Java 17 | `META-INF/versions/17/demo/Greeting.class` | Bản 17 có mặt và tương thích. |
-| Java 21 | `META-INF/versions/21/demo/Greeting.class` | Chọn biến thể 21. |
-| Java 22–24 | `META-INF/versions/21/demo/Greeting.class` | Không có biến thể cao hơn 21 trong JAR nên dùng bản lớn nhất phù hợp. |
+| Java 11 | `demo/Greeting.class` at root | Below Java 17; baseline was compiled for Java 11. |
+| Java 17 | `META-INF/versions/17/demo/Greeting.class` | Version 17 entry is present and compatible. |
+| Java 21 | `META-INF/versions/21/demo/Greeting.class` | Selects version 21 variant. |
+| Java 22–24 | `META-INF/versions/21/demo/Greeting.class` | No variant above 21 exists in the JAR, so the highest matching variant is chosen. |
 
-Với một runtime Java 19, class loader cũng chọn bản 17; **không** chọn bản 21 chỉ vì nó nằm trong tệp JAR. Với Java 11, class loader chọn root. Nếu JAR không có `Multi-Release: true`, các entry trong `META-INF/versions/*` sẽ **không** được xử lý như biến thể khi chọn class theo quy tắc MRJAR.
+On a Java 19 runtime, the class loader likewise picks version 17—**not** version 21 simply because it exists in the JAR. On Java 11, it selects the root entry. If the JAR lacks `Multi-Release: true`, entries under `META-INF/versions/*` are **not** treated as versioned overrides during MRJAR resolution.
 
-**Điều kiện quan trọng:** runtime không thể giải mã class bytecode của release cao hơn phiên bản mà nó hiểu. Đặt một class được biên dịch bằng `--release 21` vào `META-INF/versions/17/` là sai: class loader trên Java 17 có thể chọn nó rồi thất bại. Vì vậy phải **đồng bộ release khi biên dịch và thư mục phiên bản khi đóng gói**.
+**Critical constraint:** a runtime cannot load class bytecode targeting a newer release than it understands. Putting a class compiled with `--release 21` inside `META-INF/versions/17/` is invalid: Java 17's class loader will pick it up and fail. Always **align compilation `--release` with its target versioned directory during packaging**.
 
-## 3. Phạm vi áp dụng và những điều MRJAR không làm
+## 3. Applicability and What MRJAR Does Not Solve
 
-MRJAR phù hợp cho **thư viện** và thành phần framework cần duy trì một API công khai xuyên nhiều release, nhưng muốn triển khai nội bộ khác nhau. Ví dụ:
+MRJARs fit **libraries** and framework components that must preserve one public API across multiple releases while varying internal implementations. For example:
 
-- Dùng API `java.util.HexFormat` (Java 17) trong triển khai 17, giữ triển khai dự phòng cho baseline.
-- Dùng các API collection xuất hiện ở Java 21 trong một phần triển khai mới, trong khi caller vẫn gọi một public method có signature giống bản cơ sở.
-- Tối ưu thao tác I/O, dữ liệu, logging hoặc platform integration theo khả năng runtime.
+- Using `java.util.HexFormat` (Java 17) inside the version-17 overlay while keeping a fallback implementation in the baseline.
+- Using Java 21 collection APIs inside a newer overlay while callers invoke a public method with the exact baseline signature.
+- Optimizing I/O, data handling, logging, or platform integration based on runtime capabilities.
 
-MRJAR **không** bảo đảm:
+An MRJAR does **not** guarantee that:
 
-1. Những dependency khác của ứng dụng tự trở nên tương thích với JDK đích.
-2. Biến thể của class đã dùng đúng API trong release mà nó khai báo.
-3. Public API xuyên các bản biến thể tự nhất quán.
-4. Kiểm thử trên JDK build mới nhất tương đương với thử trên JDK cũ thực.
-5. Mọi công cụ đọc JAR, bytecode transformer hoặc scanner bên ngoài đều hiểu MRJAR theo cùng cách.
-6. Một JAR có thể sử dụng tất cả API mới khi chạy trên runtime cũ: **code trong baseline phải chỉ dùng API tồn tại ở baseline**.
+1. Other application dependencies are automatically compatible with target JDKs.
+2. Each class variant uses only APIs available in the release it claims.
+3. Public APIs across variants stay consistent automatically.
+4. Testing on the latest JDK substitutes for running on older target JDKs.
+5. Every external JAR reader, bytecode transformer, or scanner understands MRJARs identically.
+6. One JAR can use brand-new APIs when running on older runtimes: **baseline code must use only APIs present in the baseline release**.
 
-**Không phải dự án nào cũng nên làm MRJAR.** Nếu toàn bộ người dùng có thể nâng lên Java 21, một thư viện chỉ nhắm Java 21 sẽ đơn giản hơn. MRJAR đáng giá khi cần hỗ trợ đồng thời nhiều runtime và khác biệt implementation thực sự mang lại lợi ích rõ.
+**Not every project needs an MRJAR.** If all consumers can upgrade to Java 21, a plain library targeting Java 21 is much simpler. MRJARs pay off when you must support multiple runtimes concurrently and implementation differences deliver clear value.
 
-## 4. Chuẩn bị bài thực hành độc lập
+## 4. Setting Up the Standalone Practice
 
-Ta tạo ba phiên bản của **cùng một class `demo.Greeting`**, cùng chữ ký public:
+We will create three versions of **the exact same `demo.Greeting` class**, sharing one public signature:
 
 ```java
 public static String text()
 ```
 
-Bản base chạy từ Java 11; bản 17 dùng API `HexFormat` có từ Java 17; bản 21 dùng `List.reversed()` và `getFirst()` theo collection API Java 21. `demo.Main` chỉ nằm ở root và gọi `Greeting.text()`.
+The base version runs on Java 11+; the version-17 overlay uses `HexFormat` introduced in Java 17; the version-21 overlay uses `List.reversed()` and `getFirst()` from Java 21 sequenced collections. `demo.Main` lives only at the root and calls `Greeting.text()`.
 
-Cấu trúc thư mục trước khi biên dịch:
+Directory layout prior to compilation:
 
 ```text
 mrjar-demo/
@@ -91,24 +91,24 @@ mrjar-demo/
 │   └── v21/
 │       └── demo/
 │           └── Greeting.java
-└── build/                     (được tạo trước khi biên dịch)
+└── build/                     (created prior to compilation)
     ├── base/
     ├── v17/
     └── v21/
 ```
 
-Cần một **JDK có thể biên dịch các target 11, 17 và 21**. Ví dụ này đã được kiểm thử với OpenJDK 24 và `javac --release 11/17/21`. Có thể biên dịch bằng JDK 21+ khi các mức `--release` tương ứng vẫn được compiler cung cấp; không giả định một `javac` cũ có thể hiểu target 21.
+You need a **JDK capable of compiling targets 11, 17, and 21**. This example was verified with OpenJDK 24 and `javac --release 11/17/21`. Any JDK 21+ compiler supporting those `--release` targets works; do not expect an older `javac` to recognize target 21.
 
-**Tạo các thư mục** bằng công cụ file manager hoặc các lệnh phù hợp hệ điều hành. Ví dụ trong Bash:
+**Create the directories** using your file manager or OS commands. For example, in Bash:
 
 ```bash
 mkdir -p src/base/demo src/v17/demo src/v21/demo
 mkdir -p build/base build/v17 build/v21
 ```
 
-Trên PowerShell có thể tạo folder bằng `New-Item -ItemType Directory -Force -Path ...` hoặc tạo thủ công. Sau đó lưu đúng năm file Java dưới đây. Tên package `demo` phải khớp đường dẫn `demo/`.
+In PowerShell, create folders with `New-Item -ItemType Directory -Force -Path ...` or manually. Then save the five Java files below. The package declaration `demo` must match the `demo/` directory.
 
-## 5. File nguồn: phiên bản cơ sở Java 11
+## 5. Source Files: Java 11 Baseline
 
 File **`src/base/demo/Greeting.java`**:
 
@@ -124,7 +124,7 @@ public final class Greeting {
 }
 ```
 
-Đây là bản duy nhất mà runtime Java 11 dùng. Không import API chỉ có từ Java 17 hoặc Java 21 vào mã nguồn base.
+This is the sole implementation seen by Java 11 runtimes. Never import APIs introduced in Java 17 or Java 21 into baseline sources.
 
 File **`src/base/demo/Main.java`**:
 
@@ -138,11 +138,11 @@ public final class Main {
 }
 ```
 
-`Main` không biết bản `Greeting` nào sẽ được class loader chọn. **Đó là điểm mạnh của MRJAR**: caller chỉ phụ thuộc vào API chung, không cần viết `if (javaVersion >= 21)` để tự chọn class ở từng thư mục.
+`Main` has no idea which variant of `Greeting` the class loader will select. **That is the strength of MRJARs**: callers code against a unified API instead of branching with `if (javaVersion >= 21)` to pick classes manually.
 
-Bản base cần tuân thủ hợp đồng API xuyên release. Nếu `Main` gọi một method không có trong bản Java 11, chương trình có thể thất bại trên Java 11 dù đã đóng gói đầy đủ các bản cao hơn.
+The baseline must uphold the cross-release API contract. If `Main` calls a method absent from the Java 11 baseline, execution fails on Java 11 even if higher overlays are packaged properly.
 
-## 6. File nguồn: biến thể Java 17
+## 6. Source File: Java 17 Variant
 
 File **`src/v17/demo/Greeting.java`**:
 
@@ -161,11 +161,11 @@ public final class Greeting {
 }
 ```
 
-`HexFormat` có từ Java 17, nên **không được** đặt bytecode của class này ở root nếu muốn chạy trên Java 11. Ở release 17 trở lên, chương trình in ký tự hex của byte `42` (thập phân), tức `2a`.
+`HexFormat` arrived in Java 17, so its bytecode **must not** reside at the root if Java 11 support is required. On Java 17+, this prints the hexadecimal representation of decimal byte `42`, namely `2a`.
 
-Ở đây chỉ **implementation** khác bản base: class vẫn là `public final class demo.Greeting`, constructor private, method `public static String text()`. Đó là chiến lược an toàn hơn việc đổi chữ ký method/kiểu trả về giữa các phiên bản.
+Only the **implementation** differs from the baseline: the class remains `public final class demo.Greeting` with a private constructor and `public static String text()`. That is far safer than changing method signatures or return types between versions.
 
-## 7. File nguồn: biến thể Java 21
+## 7. Source File: Java 21 Variant
 
 File **`src/v21/demo/Greeting.java`**:
 
@@ -184,13 +184,13 @@ public final class Greeting {
 }
 ```
 
-Trong Java 21, `List` có các thao tác của sequenced collections: `reversed()` trả view theo chiều ngược, `getFirst()` trả phần tử đầu tiên. Với danh sách `["A", "B"]`, kết quả là `B`. Method công khai của `Greeting` **vẫn y hệt** hai bản kia.
+In Java 21, `List` gains sequenced collection operations: `reversed()` returns a reverse-ordered view, and `getFirst()` retrieves the first element. For `["A", "B"]`, the result is `B`. `Greeting`'s public signature **remains identical** to the other two versions.
 
-Đây không phải trick “thêm class mới cho Java 21” mà là **thay thế cùng một class** ở thời điểm load. Class `demo.Greeting` mà caller nhìn thấy trong một JVM chỉ có một bản được chọn bởi class loader ấy. Nếu chương trình tạo các custom classloader riêng biệt, việc chọn có thể theo cấu hình và phạm vi của từng classloader; đừng trộn hai bản class cùng tên trong cùng một loader rồi kỳ vọng chúng đồng tồn tại.
+This is not a trick to "add brand-new classes only for Java 21", but rather **substituting the same class** at class-load time. Any given class loader sees only one loaded version of `demo.Greeting` inside a JVM. If an application creates separate custom class loaders, selection follows each loader's configuration and scope; never expect two versions of the same class name to coexist in a single loader.
 
-## 8. Biên dịch từng bộ nguồn với `javac --release`
+## 8. Compiling Each Source Set with `javac --release`
 
-Từ thư mục `mrjar-demo`, chạy lần lượt:
+From `mrjar-demo`, compile in order:
 
 ```bash
 javac --release 11 -d build/base src/base/demo/Greeting.java src/base/demo/Main.java
@@ -198,56 +198,56 @@ javac --release 17 -cp build/base -d build/v17 src/v17/demo/Greeting.java
 javac --release 21 -cp build/base -d build/v21 src/v21/demo/Greeting.java
 ```
 
-Giải thích:
+Explanation:
 
-- `--release 11` yêu cầu mã nguồn và thư viện Java chuẩn dùng cho release 11; bytecode root có thể được runtime Java 11 đọc.
-- `--release 17` cho phép sử dụng `HexFormat` nhưng không cho dùng API chỉ xuất hiện từ Java 21.
-- `--release 21` cho phép `List.reversed()`/`getFirst()` từ Java 21.
-- `-d build/...` đặt output riêng để không ghi đè file `Greeting.class` của bản khác.
-- `-cp build/base` đưa API chung đã biên dịch vào compile classpath cho các biến thể; trong ví dụ, class `Greeting` không cần truy cập helper, nhưng đây là cách hữu ích khi biến thể tham chiếu các class chung của dự án. Phải kiểm soát classpath để tránh compiler vô tình đọc một phiên bản dependency không tương thích.
-- `--release` khác `-source`/`-target`: nó còn giới hạn các API chuẩn có thể tham chiếu trong source. Chỉ chỉnh bytecode target mà vẫn compile với API mới có thể dẫn tới lỗi tại runtime cũ.
+- `--release 11` restricts syntax and standard Java APIs to release 11 so root bytecode runs on Java 11 runtimes.
+- `--release 17` permits `HexFormat` while disallowing Java 21-only APIs.
+- `--release 21` enables `List.reversed()` and `getFirst()` from Java 21.
+- `-d build/...` isolates outputs so overlays do not overwrite each other's `Greeting.class`.
+- `-cp build/base` places compiled shared classes on the variant compile classpath; in this minimal example `Greeting` does not reference helpers, yet this pattern is essential when variants call shared project classes. Keep the classpath controlled so the compiler never accidentally resolves an incompatible dependency version.
+- `--release` differs from `-source`/`-target`: it also restricts visible platform APIs during compilation. Changing only target bytecode while compiling against newer JDK APIs risks runtime linkage failures on older JDKs.
 
-Sau lệnh trên:
+After compiling:
 
 ```text
-build/base/demo/Greeting.class      (target Java 11)
+build/base/demo/Greeting.class      (Java 11 target)
 build/base/demo/Main.class
-build/v17/demo/Greeting.class       (target Java 17)
-build/v21/demo/Greeting.class       (target Java 21)
+build/v17/demo/Greeting.class       (Java 17 target)
+build/v21/demo/Greeting.class       (Java 21 target)
 ```
 
-Các số class-file major tương ứng thông thường là **55** (Java 11), **61** (Java 17), **65** (Java 21). Có thể kiểm tra bằng `javap -verbose ...` hoặc qua công cụ phân tích bytecode đáng tin. Với một bản patch release, cấp bytecode phù hợp vẫn không thay thế kiểm thử API runtime.
+Their corresponding class-file major versions are normally **55** (Java 11), **61** (Java 17), and **65** (Java 21). You can verify them with `javap -verbose ...` or a reliable bytecode inspection tool. Matching class-file major versions still never replace runtime API testing.
 
-**Không compile ba class `Greeting.java` vào một output directory**: file sau sẽ ghi đè file trước, khiến JAR không còn base và phiên bản đúng.
+**Never compile all three `Greeting.java` files into the same output directory**: later compilations overwrite earlier `.class` files, destroying the base and versioned separation.
 
-## 9. Tạo JAR đa phiên bản bằng công cụ `jar` của JDK
+## 9. Building the Multi-Release JAR with the JDK `jar` Tool
 
-Một lệnh `jar` từ JDK hiện đại có thể đặt class root và các class biến thể vào đúng vị trí ngay khi tạo:
+A single invocation of `jar` from a modern JDK places root and versioned classes into their proper locations during creation:
 
 ```bash
 jar --create --file app.jar --main-class demo.Main -C build/base . --release 17 -C build/v17 . --release 21 -C build/v21 .
 ```
 
-Phân tích chính xác:
+Exact breakdown:
 
-| Đoạn lệnh | Tác dụng |
+| Segment | Effect |
 | --- | --- |
-| `jar --create --file app.jar` | Tạo file lưu trữ JAR mới. |
-| `--main-class demo.Main` | Ghi `Main-Class: demo.Main` vào manifest, để chạy bằng `java -jar app.jar`. |
-| `-C build/base .` | Đóng gói **mọi nội dung của build/base vào root**. |
-| `--release 17 -C build/v17 .` | Đưa class tiếp theo vào `META-INF/versions/17/`. |
-| `--release 21 -C build/v21 .` | Đưa class tiếp theo vào `META-INF/versions/21/`. |
+| `jar --create --file app.jar` | Creates a new JAR archive. |
+| `--main-class demo.Main` | Writes `Main-Class: demo.Main` into the manifest for `java -jar app.jar`. |
+| `-C build/base .` | Packages **everything in `build/base` at the JAR root**. |
+| `--release 17 -C build/v17 .` | Places subsequent classes into `META-INF/versions/17/`. |
+| `--release 21 -C build/v21 .` | Places subsequent classes into `META-INF/versions/21/`. |
 
-Khi tạo MRJAR bằng các vùng `--release`, công cụ `jar` chuẩn thêm thông tin multi-release vào manifest. **Manifest phải có `Multi-Release: true` trong phần main attributes** để Java runtime xem các version entries là class thay thế. Nếu bạn sử dụng công cụ build/JAR khác, phải cấu hình hoặc xác minh thuộc tính ấy, không chỉ chép các file vào `META-INF/versions`.
+When creating an MRJAR with `--release` sections, the standard `jar` tool automatically adds the multi-release header to the manifest. **The manifest must include `Multi-Release: true` in its main attributes** for Java runtimes to treat versioned entries as overrides. If you use another build or JAR tool, explicitly configure or verify that attribute rather than merely copying files into `META-INF/versions`.
 
-Kiểm tra JAR:
+Inspect the JAR:
 
 ```bash
 jar --list --file app.jar
 jar --validate --file app.jar
 ```
 
-`jar --list` trong bài này cho thấy các entry chính:
+`jar --list` displays the key entries for this artifact:
 
 ```text
 META-INF/
@@ -263,13 +263,13 @@ META-INF/versions/21/demo/
 META-INF/versions/21/demo/Greeting.class
 ```
 
-Với artifact đúng như ví dụ, `jar --validate --file app.jar` **thành công, exit code 0 và không in lỗi** trên OpenJDK 24. Bộ kiểm tra này phát hiện các vấn đề cấu trúc và nhất quán API công khai giữa biến thể theo khả năng của công cụ. Không xem một lần validate thành công là bằng chứng chắc chắn tương thích runtime hoặc đúng hành vi nghiệp vụ.
+On a properly structured artifact like this example, `jar --validate --file app.jar` **succeeds with exit code 0 and prints no errors** on OpenJDK 24. Validation checks structural integrity and public API consistency within the tool's capabilities, though a clean validation pass never guarantees runtime compatibility or correct business semantics.
 
-**Đừng dùng `jar --extract` trên artifact nguồn cần giữ nguyên để “xem class đang được chọn”**: extract chỉ giải nén entry vật lý. Việc class loader chọn biến thể xảy ra khi runtime nạp class từ tệp JAR có manifest đúng.
+**Never run `jar --extract` on an artifact expecting to "see which class gets selected"**: extraction unpacks physical archive entries. Variant resolution occurs dynamically at runtime when the class loader reads a JAR with a valid manifest.
 
-## 10. Thực thi và quan sát lựa chọn class
+## 10. Running and Observing Class Selection
 
-Trên **OpenJDK 24** đã kiểm thử:
+Tested on **OpenJDK 24**:
 
 ```bash
 java -jar app.jar
@@ -281,9 +281,9 @@ Stdout:
 version 21: B
 ```
 
-Vì runtime là Java 24, nó chọn versioned class **21**, không phải versioned class **17** hoặc root **11**. Trường hợp này cũng minh họa **fallback xuống N lớn nhất không vượt runtime** khi JAR không có bản 24.
+Because the runtime is Java 24, it chooses versioned class **21**, rather than versioned class **17** or root **11**. This also illustrates **falling back to the highest N not exceeding the runtime** when the JAR has no version-24 entry.
 
-Với cùng OpenJDK 24, có thể sử dụng các **thuộc tính runtime phục vụ chẩn đoán** để quan sát resolver theo một mức tối đa thấp hơn:
+On the same OpenJDK 24 installation, you can pass **diagnostic runtime properties** to observe the resolver capped at a lower maximum version:
 
 ```bash
 java -Djdk.util.jar.version=17 -jar app.jar
@@ -291,7 +291,7 @@ java -Djdk.util.jar.version=11 -jar app.jar
 java -Djdk.util.jar.enableMultiRelease=false -jar app.jar
 ```
 
-Kết quả **theo đúng thứ tự ba lệnh** khi kiểm thử trên OpenJDK 24:
+Observed output **in exact order for all three commands** on OpenJDK 24:
 
 ```text
 version 17: 2a
@@ -299,30 +299,30 @@ base: Java 11+
 base: Java 11+
 ```
 
-Giải thích:
+Explanation:
 
-- `jdk.util.jar.version=17` giới hạn effective version tối đa mà xử lý MRJAR của JDK này xét đến. Class bản 17 được chọn.
-- `jdk.util.jar.version=11` khiến runtime JDK 24 giả lập việc giải quyết entry theo mức 11; trong JAR ví dụ không có biến thể 11 nên chọn base.
-- `jdk.util.jar.enableMultiRelease=false` tắt xử lý multi-release cho quá trình kiểm thử trên runtime JDK hỗ trợ property này.
+- `jdk.util.jar.version=17` caps the effective maximum version considered by this JDK's MRJAR resolver at 17, selecting the version-17 class.
+- `jdk.util.jar.version=11` causes JDK 24's runtime to resolve entries as if capped at 11; since our JAR has no version-11 overlay, it picks the base class.
+- `jdk.util.jar.enableMultiRelease=false` disables multi-release resolution on JDK runtimes supporting this diagnostic property.
 
-**Cảnh báo cực quan trọng:** các `-Djdk.util.jar.*` ở đây là **tùy chọn chẩn đoán của JDK đang chạy**, **không** biến OpenJDK 24 thành Java 11/17 thực, **không** hạ cấp runtime API, class verifier, TLS provider, GC hay môi trường module của một JDK đích cũ. Vì thế chạy được với `-Djdk.util.jar.version=11` **không chứng minh** ứng dụng chạy được trên một tiến trình Java 11 thật. Để chốt tương thích, phải chạy JAR trên **từng JDK thật** trong danh sách hỗ trợ.
+**Critical warning:** these `-Djdk.util.jar.*` flags are **diagnostic properties of the running JDK**. They **do not** turn OpenJDK 24 into real Java 11 or 17, and **do not** downgrade runtime APIs, the bytecode verifier, TLS providers, GC, or the module graph of an older target JDK. Succeeding with `-Djdk.util.jar.version=11` **does not prove** the app runs on a genuine Java 11 process. To establish compatibility, execute the JAR on **every real JDK** in your support matrix.
 
-Ngoài ra, `-D...` trong một số shell cần được truyền như một đối số nguyên vẹn. Với **Windows PowerShell**, nếu parser của shell tách sai dấu chấm hoặc dấu bằng, đặt toàn bộ option trong dấu nháy đơn, ví dụ `java '-Djdk.util.jar.version=17' -jar app.jar`.
+Also note that `-D...` flags must reach `java` as single intact arguments in some shells. On **Windows PowerShell**, if shell parsing splits dots or equals signs unexpectedly, wrap the entire option in single quotes, e.g., `java '-Djdk.util.jar.version=17' -jar app.jar`.
 
-## 11. Kiểm thử bắt buộc trên các JDK đích thật
+## 11. Mandatory Testing on Real Target JDKs
 
-Dùng CI matrix hoặc các JDK được cài độc lập. Với ví dụ, mục tiêu hỗ trợ gồm **11, 17, 21**, và thêm runtime mới nhất mà sản phẩm dùng (ví dụ 24/25 tùy chính sách) để phát hiện thay đổi hành vi tương lai.
+Use a CI matrix or independently installed JDKs. For this example, targets are **11, 17, and 21**, plus the newest runtime your product targets (such as 24/25 per policy) to catch future behavior changes early.
 
-| JDK **thực sự khởi động tiến trình** | Lệnh | Kết quả mong đợi |
+| JDK **Actually Launching the Process** | Command | Expected Output |
 | --- | --- | --- |
-| Java 11 | `java -jar app.jar` bằng `java` của JDK 11 | `base: Java 11+` |
-| Java 17 | `java -jar app.jar` bằng `java` của JDK 17 | `version 17: 2a` |
-| Java 21 | `java -jar app.jar` bằng `java` của JDK 21 | `version 21: B` |
-| Java 24 | `java -jar app.jar` bằng `java` của JDK 24 | `version 21: B` |
+| Java 11 | `java -jar app.jar` using JDK 11's `java` | `base: Java 11+` |
+| Java 17 | `java -jar app.jar` using JDK 17's `java` | `version 17: 2a` |
+| Java 21 | `java -jar app.jar` using JDK 21's `java` | `version 21: B` |
+| Java 24 | `java -jar app.jar` using JDK 24's `java` | `version 21: B` |
 
-Ở dòng Java 11/17/21, **kết quả là kỳ vọng từ quy tắc MRJAR và code đã biên dịch**, chưa phải log kiểm chứng trên máy này nếu ba JDK đó không được cài. Dòng Java 24 đã được kiểm tra thực tế.
+For the Java 11/17/21 rows, **the outputs shown are expected from MRJAR rules and compiled code**, rather than local execution logs if those three JDKs are absent on the local machine. The Java 24 row was executed and verified directly.
 
-Mẫu lệnh cho **Bash** nếu đã cài các JDK và gán đúng biến môi trường `JDK11_HOME`, `JDK17_HOME`, `JDK21_HOME`:
+Sample **Bash** commands when JDKs are installed and pointed to by `JDK11_HOME`, `JDK17_HOME`, and `JDK21_HOME`:
 
 ```bash
 "$JDK11_HOME/bin/java" -version
@@ -335,7 +335,7 @@ Mẫu lệnh cho **Bash** nếu đã cài các JDK và gán đúng biến môi t
 "$JDK21_HOME/bin/java" -jar app.jar
 ```
 
-Trong **PowerShell**, một ví dụ tương đương khi các biến môi trường đã có giá trị:
+Equivalent **PowerShell** commands when those environment variables are set:
 
 ```powershell
 & "$env:JDK11_HOME\bin\java.exe" -version
@@ -348,68 +348,68 @@ Trong **PowerShell**, một ví dụ tương đương khi các biến môi trư�
 & "$env:JDK21_HOME\bin\java.exe" -jar app.jar
 ```
 
-Quan trọng là xác minh `java -version`/`java --version` (tùy bản JDK) của **đúng executable** trước khi chạy, thay vì tin giá trị `JAVA_HOME` hoặc cái `java` đứng đầu `PATH`. Với CI container, có thể dùng các runtime image được pin theo version/vendor và chạy lại artifact **được build một lần**.
+Always check `java -version` / `java --version` (depending on JDK version) on the **exact executable** prior to testing instead of trusting `JAVA_HOME` or whichever `java` appears first on `PATH`. In CI containers, pin runtime images by version and vendor and execute **the exact single built artifact** across all of them.
 
-Nhóm kiểm thử nên gồm:
+Test categories should include:
 
-1. **Smoke test:** `java -jar app.jar` và assert stdout/exit status tương ứng release.
-2. **Unit/contract tests:** API public của các biến thể phải cùng chức năng theo tài liệu, không chỉ khác text minh họa.
-3. **Dependency tests:** thử classpath/module path và các dependency phiên bản tương ứng trên từng JDK.
-4. **Integration tests:** dùng ứng dụng thật tiêu thụ JAR, kể cả custom class loader, ServiceLoader hoặc framework packaging nếu có.
-5. **Negative tests:** artifact giả thiếu manifest hoặc chứa class cao hơn thư mục N phải bị phát hiện trước phát hành.
-6. **Matrix maintenance:** thử các bản JDK LTS đang được tổ chức hỗ trợ và bản JDK sắp nâng cấp; ghi rõ khi bỏ một bản cũ khỏi danh sách.
+1. **Smoke test:** run `java -jar app.jar` and assert stdout and exit status for each release.
+2. **Unit/contract tests:** verify every variant's public API fulfills the documented behavior, not just differing sample strings.
+3. **Dependency tests:** exercise classpath/module-path resolution and matching dependency versions on each JDK.
+4. **Integration tests:** embed the JAR in a realistic consuming app, including custom class loaders, `ServiceLoader`, or framework packaging if used.
+5. **Negative tests:** verify that malformed artifacts missing `Multi-Release: true` or holding higher bytecode inside lower `N` directories fail pre-release checks.
+6. **Matrix maintenance:** cover every LTS release supported by your organization plus upcoming upgrade targets; document explicitly when dropping older releases.
 
-## 12. Vì sao `javac --release` chưa đủ để chứng minh tương thích?
+## 12. Why `javac --release` Alone Does Not Prove Compatibility
 
-`--release N` kiểm soát **ngôn ngữ, bytecode target và các API Java chuẩn khả dụng ở thời điểm compile**. Nó **không** chạy mã trên JVM N, không kiểm chứng compatibility của thư viện bên ngoài với N, không kiểm tra đầy đủ cấu hình TLS, hệ điều hành hay việc một API được gọi qua reflection chỉ khi đến runtime.
+`--release N` governs **language syntax, bytecode target, and standard Java APIs visible at compile time**. It does **not** execute code on JVM `N`, verify third-party library compatibility with `N`, exercise TLS/OS configuration, or catch APIs invoked via reflection at runtime.
 
-Ví dụ sai:
+Invalid example:
 
 ```text
 javac --release 21 -d build/base ...
              ↑
-root JAR được chạy trên Java 11
+root JAR executed on Java 11
              ↓
-Java 11 gặp class major 65 không đọc được → UnsupportedClassVersionError
+Java 11 encounters class major 65 it cannot read → UnsupportedClassVersionError
 ```
 
-Ví dụ khác: class root compile với `--release 11` nhưng dùng dependency bên thứ ba có bytecode Java 21, hoặc reflection gọi `List.reversed` ở Java 11. Compiler có thể không phát hiện mọi trường hợp đó, nhất là khi dependency được nạp động; runtime test mới bắt được.
+Another example: a root class compiles under `--release 11`, yet calls a third-party dependency compiled for Java 21 or reflectively looks up `List.reversed` on Java 11. The compiler cannot detect every dynamic linkage issue; only runtime testing catches it.
 
-Ngoài ra, một biến thể Java 17 có thể chạy bình thường trên Java 24 nhưng lỗi trên Java 17 nếu vô tình dùng tính năng API Java 21 qua reflection hoặc dependency. Do đó luôn kiểm thử **release thấp nhất của từng biến thể**.
+Likewise, a Java 17 variant might pass on Java 24 yet crash on Java 17 if it accidentally pulls in a Java 21 API via reflection or a transitive dependency. Always test each variant on its **lowest target release**.
 
-Chính sách kiểm chứng nên phân hai lớp:
+Structure verification into two layers:
 
-- **Static/build checks:** `javac --release N`, `jar --validate`, `jdeps --multi-release N`, kiểm tra version bytecode và consistency API.
-- **Runtime/integration checks:** khởi động JVM thực của từng đích, thực thi method đặc trưng của bản đó, chạy contract tests và kiểm tra dependency.
+- **Static/build checks:** `javac --release N`, `jar --validate`, `jdeps --multi-release N`, bytecode major-version verification, and API consistency checks.
+- **Runtime/integration checks:** launch the actual target JVM for each supported version, exercise variant-specific code paths, run contract tests, and validate dependencies.
 
-Không thay thế lớp thứ hai bằng property `jdk.util.jar.version`; property ấy chỉ giúp quan sát việc lựa chọn entry của JDK hiện hành.
+Never substitute `jdk.util.jar.version` for the second layer; that property only inspects entry selection within the active JDK.
 
-## 13. Kiểm tra với `jdeps`, `javap` và manifest
+## 13. Inspecting with `jdeps`, `javap`, and the Manifest
 
-### 13.1. Phân tích phụ thuộc theo từng release
+### 13.1. Per-release dependency analysis
 
-`jdeps` có tùy chọn **`--multi-release version`**, với `version` là `base` hoặc số nguyên từ 9 trở lên, để phân tích các class của MRJAR theo góc nhìn release được chọn.
+`jdeps` supports **`--multi-release version`**, where `version` is `base` or an integer 9 or higher, analyzing MRJAR classes from the perspective of that release.
 
-Ví dụ đã chạy trên OpenJDK 24:
+Examples run on OpenJDK 24:
 
 ```bash
 jdeps --multi-release base --summary app.jar
 jdeps --multi-release 21 --summary app.jar
 ```
 
-Với artifact nhỏ trong bài, cả hai lệnh trả:
+For our compact artifact, both commands print:
 
 ```text
 app.jar -> java.base
 ```
 
-Vì `HexFormat` và `List` đều thuộc module `java.base`, bản tóm tắt module **giống nhau** dù implementation đã thay đổi. Đừng coi `jdeps --summary` đủ để xác minh mọi API mới: muốn phân tích chi tiết, dùng `--verbose:class` hoặc giải mã bytecode và đối chiếu release.
+Because both `HexFormat` and `List` live in `java.base`, the module-level summary looks **identical** despite different implementations. Do not assume `jdeps --summary` validates every API shift: pass `--verbose:class` or disassemble bytecode to audit release compatibility in detail.
 
-Khi chạy `jdeps` với các JAR phụ thuộc dự án thật, thêm classpath/module path cần thiết để công cụ tìm được dependency, tránh hiểu nhầm `not found` là một API JDK bị mất.
+When analyzing real project JARs with external dependencies, supply the necessary classpath or module path to `jdeps` so missing external libraries are not misread as missing JDK APIs.
 
-### 13.2. Kiểm tra class-file major version
+### 13.2. Checking class-file major versions
 
-Có thể xem header class đã biên dịch:
+Inspect compiled class headers:
 
 ```bash
 javap -verbose build/base/demo/Greeting.class
@@ -417,11 +417,11 @@ javap -verbose build/v17/demo/Greeting.class
 javap -verbose build/v21/demo/Greeting.class
 ```
 
-Tìm dòng `major version`; lần lượt phải là **55**, **61**, **65** trong bài này. Một JAR MRJAR đúng không thể chỉ đổi tên thư mục `META-INF/versions/17` để biến bytecode Java 21 thành Java 17.
+Locate the `major version` line; it must be **55**, **61**, and **65** respectively in this lab. Merely renaming a directory to `META-INF/versions/17` never converts Java 21 bytecode into Java 17 bytecode.
 
-### 13.3. Kiểm tra manifest
+### 13.3. Checking the manifest
 
-Trong JAR phải có:
+The JAR manifest must contain:
 
 ```text
 Manifest-Version: 1.0
@@ -429,113 +429,113 @@ Main-Class: demo.Main
 Multi-Release: true
 ```
 
-Trên một JAR không phải ứng dụng executable, `Main-Class` không bắt buộc. **`Multi-Release: true` mới là tín hiệu nhận diện MRJAR**, được ghi ở phần main section của `META-INF/MANIFEST.MF`. Một file `MANIFEST.MF` thủ công cần định dạng manifest hợp lệ (các header và dòng trống đúng quy tắc); cách ít lỗi là dùng `jar --release` hoặc build plugin có hỗ trợ MRJAR rồi **kiểm tra artifact cuối cùng**.
+In a non-executable library JAR, `Main-Class` is optional. **`Multi-Release: true` is the signal enabling MRJAR resolution**, placed in the main section of `META-INF/MANIFEST.MF`. Hand-crafted `MANIFEST.MF` files must obey manifest header and blank-line formatting rules; the least error-prone workflow is letting `jar --release` or an MRJAR-aware build plugin generate it, then **inspecting the final artifact**.
 
-Nếu công cụ đóng gói khác thêm manifest thủ công nhưng quên `Multi-Release`, Java runtime sẽ đọc bản base dù các entry `versions/*` vẫn tồn tại vật lý. Đó là lý do `jar --list` và `java -jar` là **hai phép kiểm tra khác nhau**.
+If another packaging tool writes a custom manifest without `Multi-Release`, Java runtimes load the base classes even when `versions/*` entries physically exist inside the archive. That is why `jar --list` and `java -jar` serve as **two distinct checks**.
 
-## 14. Hợp đồng API xuyên release và giới hạn đặc tả
+## 14. Cross-Release API Contracts and Specification Limits
 
-JAR File Specification yêu cầu public/protected API của những class có versioned variant **phải nhất quán** giữa các release tương ứng. Nên giữ cùng:
+The JAR File Specification requires the public/protected API of any class with versioned variants to **stay consistent** across releases. Preserve identical:
 
-- Tên class đầy đủ và các modifier có ý nghĩa API.
-- Constructor public/protected được phơi ra bên ngoài.
-- Tên, tham số, return type và visibility của public/protected methods.
-- Các public/protected fields và kiểu dữ liệu của chúng.
-- Các interface và kiểu public mà caller cần dùng; hành vi phải đáp ứng cùng contract nghiệp vụ.
+- Fully qualified class names and API-significant modifiers.
+- Exposed `public`/`protected` constructors.
+- Names, parameter types, return types, and visibility of `public`/`protected` methods.
+- `public`/`protected` fields and their types.
+- Implemented interfaces and public types expected by callers; behavior must honor the same business contract.
 
-**Ví dụ không nên làm:** class `demo.Greeting` ở base có `public static String text()`, còn version 21 chỉ có `public static List<String> text()`. Code đã compile với base sẽ không tìm được method có descriptor cũ trong bản 21 và có thể gặp `NoSuchMethodError`.
+**What not to do:** `demo.Greeting` in the baseline declares `public static String text()`, while version 21 declares `public static List<String> text()`. Code compiled against the baseline fails to link the old method descriptor on version 21 and throws `NoSuchMethodError`.
 
-Trong ví dụ, cả ba bản giữ nguyên `public static String text()`, nên caller có thể compile với **base** và chạy trên runtime có chọn phiên bản cao hơn mà không đổi lời gọi. Giá trị text khác chỉ để chứng minh lựa chọn class. Trong một thư viện thực, **ý nghĩa nghiệp vụ của method nên ổn định**, không đổi semantics chỉ để tận dụng API mới.
+In our lab, all three versions declare `public static String text()`, so callers compile cleanly against the **baseline** and execute seamlessly on newer runtimes picking higher variants. Only the returned text varies to prove which class loaded. In production libraries, **business semantics must remain consistent**, never shifting behavior merely to showcase a newer API.
 
-`jar --validate` kiểm tra một phần tính hợp lệ cấu trúc và consistency API, nhưng **không thay thế** suite kiểm thử binary compatibility, reflection behavior, serialization hoặc kiểm thử method contract. Nếu thư viện được publish cho người dùng bên ngoài, hãy đưa cả kiểm tra binary/API compatibility vào CI.
+`jar --validate` checks structural validity and basic API consistency, yet **cannot replace** binary-compatibility suites, reflection checks, serialization tests, or behavioral contract tests. For publicly distributed libraries, add dedicated binary/API compatibility checks in CI.
 
-Một lưu ý với **package**: đặt versioned class đúng cấu trúc package, không tự phát minh thêm public class chỉ xuất hiện trên phiên bản cao mà API public base không có. Cách tiếp cận ổn định thường là chỉ thay **implementation** của class đã tồn tại.
+Note on **packages**: keep versioned classes in matching package paths, and avoid introducing brand-new public classes in higher overlays absent from the baseline public API. The safest rule of thumb is replacing only **implementations** of existing classes.
 
-Với **resources**: MRJAR có thể chứa một số resource theo version, nhưng các entry đặc biệt bên trong `META-INF` (ví dụ cấu hình dịch vụ) có quy tắc riêng; **không** đặt `META-INF/services/...` trong `META-INF/versions/N/META-INF/services/...` rồi mặc định cơ chế `ServiceLoader` sẽ nhận như muốn. Cấu hình dịch vụ và module metadata cần được kiểm tra theo JAR specification.
+Note on **resources**: MRJARs can include versioned resources, though special `META-INF` entries (such as service provider configurations) follow specific rules; **do not** place `META-INF/services/...` inside `META-INF/versions/N/META-INF/services/...` expecting `ServiceLoader` to pick them up automatically. Verify service configurations and module metadata against the JAR specification.
 
-## 15. Modular JAR, classpath, module path và các công cụ đóng gói
+## 15. Modular JARs, Classpath, Module Path, and Build Tools
 
-MRJAR và **modular JAR** là hai khái niệm có thể kết hợp nhưng không đồng nhất:
+MRJAR and **modular JAR** are orthogonal features that can be combined without being identical:
 
-- MRJAR: chọn các class/resources phù hợp với **runtime version**.
-- Modular JAR: khai báo module qua `module-info.class` và tuân theo cách truy cập module của Java Platform Module System.
-- Một MRJAR **không có** module descriptor khi đặt trên module path có thể được xử lý như automatic module theo quy tắc JPMS.
-- Một dự án cần bảo toàn baseline trước Java 9 nhưng vẫn dùng module descriptor trên các release mới có thể bố trí `module-info.class` trong versioned area thích hợp; đây là trường hợp nâng cao và cần kiểm tra đặc tả module/multi-release. Với ví dụ baseline Java 11, ta **không cần** cấu trúc phức tạp này.
+- MRJAR: selects class/resource variants matching the **active runtime version**.
+- Modular JAR: declares module boundaries via `module-info.class` under the Java Platform Module System.
+- An MRJAR **without** a module descriptor placed on the module path acts as an automatic module per JPMS rules.
+- A project supporting a pre-Java 9 baseline while shipping a module descriptor for newer releases can place `module-info.class` in the appropriate versioned directory; this is an advanced case requiring close review of the module/MRJAR specifications. With a Java 11 baseline like our example, that complexity is **unnecessary**.
 
-Bài mẫu đóng gói trên **classpath bằng `java -jar`**, không dùng `module-info.java`. Nếu dự án chạy trên module path, thêm kiểm thử `java --module-path ... --module ...` phù hợp module name và main class được cấu hình; đừng mặc định bài test classpath bao phủ cả module readability/exports/opens.
+This sample packages a **classpath JAR launched with `java -jar`**, without `module-info.java`. If your project runs on the module path, add `java --module-path ... --module ...` tests matching your module name and main class; never assume classpath tests verify module readability, `exports`, or `opens`.
 
-Một thư viện Java thường được đóng bằng Maven hoặc Gradle. Ở đó cần:
+In production, Java libraries are normally built with Maven or Gradle, requiring:
 
-1. **Source set riêng** cho base và từng biến thể; tránh compile cùng tên class vào một folder rồi ghi đè.
-2. Compiler/toolchain có thể compile target tương ứng bằng `--release N`.
-3. Bước packaging đặt output base ở root, output variant ở `META-INF/versions/N`.
-4. Manifest có `Multi-Release: true`.
-5. Plugin kiểm tra consistency hoặc `jar --validate` chạy trên **artifact cuối**.
-6. CI matrix thực thi **chính artifact đã build** trên các JDK đích.
+1. **Separate source sets** for the baseline and each variant so identical class names never overwrite one another in one output folder.
+2. Compilers/toolchains targeting each release via `--release N`.
+3. Packaging steps placing baseline output at the archive root and variants under `META-INF/versions/N`.
+4. `Multi-Release: true` set in the manifest.
+5. Consistency validation (`jar --validate` or plugin checks) executed on the **final artifact**.
+6. A CI matrix running **the exact built artifact** across every target JDK.
 
-Maven Compiler Plugin phiên bản hiện hành có tài liệu về **multi-release output** và các executions riêng; Maven JAR Plugin hỗ trợ manifest entries và một số phiên bản có tự phát hiện multi-release layout. Cấu hình chi tiết nên khớp đúng phiên bản plugin mà dự án pin, không sao chép tùy chọn từ plugin đời khác. Với Gradle cũng tương tự: các task/toolchain biên dịch từng release, copy output đúng nơi và cấu hình manifest rõ ràng.
+Current Maven Compiler Plugin releases document **multi-release output** and per-execution configuration; Maven JAR Plugin supports manifest entries and modern versions can auto-detect multi-release layouts. Match exact configuration options to the pinned plugin version in your project rather than copying flags from older plugin versions. Gradle follows the same principle: configure per-release compilation tasks/toolchains, place outputs into the matching archive paths, and set manifest attributes explicitly.
 
-**Không phải cứ thêm `Multi-Release: true` là build plugin tự biên dịch các biến thể.** Manifest và bytecode theo release là hai trách nhiệm khác nhau.
+**Adding `Multi-Release: true` alone never compiles versioned variants automatically.** Manifest metadata and multi-release compilation are separate build responsibilities.
 
-## 16. Checklist CI đề xuất trước khi phát hành
+## 16. Recommended Pre-Release CI Checklist
 
-| Giai đoạn | Bằng chứng cần thu |
+| Stage | Evidence to Collect |
 | --- | --- |
-| Chọn hỗ trợ | Danh sách JDK baseline và overlay rõ ràng; ví dụ 11/17/21. |
-| Compile base | `javac --release 11` thành công, không tham chiếu API Java 17/21. |
-| Compile 17/21 | `javac --release 17` và `--release 21` thành công bằng toolchain phù hợp. |
-| Build | JAR chứa class root + versioned 17/21 đúng package path. |
-| Manifest | Có `Multi-Release: true`; `Main-Class` đúng nếu executable. |
-| Validate | `jar --validate --file app.jar` trả exit 0; xử lý warning/error theo chính sách. |
-| Dependency | `jdeps --multi-release base/17/21` và kiểm tra classpath/modulepath cần thiết. |
-| API contract | Public/protected signatures tương thích; kiểm thử binary/API compatibility. |
-| JDK 11 thật | Chạy `java -jar app.jar` và unit tests, kỳ vọng base. |
-| JDK 17 thật | Chạy artifact giống hệt trên JDK 17, kỳ vọng version 17. |
-| JDK 21 thật | Chạy artifact giống hệt trên JDK 21, kỳ vọng version 21. |
-| JDK mới hơn | Chạy trên runtime dự kiến triển khai, xác nhận fallback và integration. |
-| Báo cáo | Lưu artifact hash, build JDK, kết quả matrix, version của plugin/dependency. |
+| Support scope | Explicit list of baseline and overlay JDKs (e.g., 11/17/21). |
+| Baseline compile | `javac --release 11` succeeds with zero references to Java 17/21 APIs. |
+| 17/21 compile | `javac --release 17` and `--release 21` succeed using compatible toolchains. |
+| Build | JAR contains root classes plus versioned 17/21 entries under matching package paths. |
+| Manifest | `Multi-Release: true` present; `Main-Class` accurate if executable. |
+| Validate | `jar --validate --file app.jar` exits 0; warnings/errors handled per policy. |
+| Dependencies | `jdeps --multi-release base/17/21` run with required classpath/module path. |
+| API contract | Public/protected signatures compatible; binary/API compatibility verified. |
+| Real JDK 11 | `java -jar app.jar` and unit tests pass on real JDK 11, selecting baseline. |
+| Real JDK 17 | Exact same artifact runs on real JDK 17, selecting version 17. |
+| Real JDK 21 | Exact same artifact runs on real JDK 21, selecting version 21. |
+| Newer JDK | Tested on expected deployment runtime, verifying fallback and integration. |
+| Reporting | Archive artifact hashes, build JDK, matrix results, and plugin/dependency versions. |
 
-Trong CI, nên **build một lần, kiểm thử cùng JAR đã tạo** trên nhiều JDK. Nếu chạy một build khác nhau trên mỗi JDK rồi so sánh output, bạn không còn kiểm tra chính xác tính portable của **một** artifact MRJAR.
+In CI, **build once and test that identical JAR** across multiple JDKs. Rebuilding separately on each JDK and comparing outputs no longer tests the portability of **one** MRJAR artifact.
 
-Ngoài việc so sánh stdout, hãy kiểm tra **exit code**, các luồng stderr, output phụ, tests và những tình huống khó phát hiện bằng smoke test: reflection, serialization, service loading, checksum, resource lookup và các code path được kích hoạt ở runtime cao hơn.
+Beyond comparing stdout, verify **exit codes**, stderr output, secondary outputs, full test suites, and areas missed by basic smoke tests: reflection, serialization, service loading, checksums, resource lookups, and code paths active only on newer runtimes.
 
-## 17. Lỗi thường gặp và xử lý
+## 17. Common Errors and Troubleshooting
 
-| Triệu chứng | Cách giải thích / khắc phục |
+| Symptom | Explanation / Fix |
 | --- | --- |
-| Trên JDK 21 vẫn luôn chạy code ở root | Thiếu `Multi-Release: true`; versioned path sai; không chạy file JAR cuối; hoặc thiết lập MRJAR bị tắt. |
-| `UnsupportedClassVersionError` trên JDK thấp | Root hay versioned class chứa bytecode release cao hơn JDK/đường dẫn N; kiểm tra `javac --release`, major version và đóng gói. |
-| `NoSuchMethodError` khi gọi class variant | Public API giữa bản base và overlay không tương thích; kiểm tra signature và binary contract. |
-| `jar --validate` báo API không đồng nhất | Class có public/protected signature khác nhau; thiết kế lại API chung và build lại các variants. |
-| Tạo JAR từ nhiều thư mục nhưng chỉ có một `Greeting.class` | Đã ghi đè các class vào cùng output dir trước khi đóng gói. |
-| App trên JDK 11 lỗi dù `--release 11` thành công | Có dependency không tương thích, reflection, native library hay cấu hình runtime; chạy tests trên JDK 11 thật. |
-| Chạy `java -Djdk.util.jar.version=11` trên JDK 24 OK rồi nghĩ đã test JDK 11 | Sai: mới kiểm tra lựa chọn entry, không kiểm thử runtime 11 thực. |
-| `jdeps` trả cùng `java.base` với bản base và 21 | Các API đều ở module java.base; cần phân tích chi tiết hơn và test runtime. |
-| Ứng dụng tìm service resources sai | Nhầm các rule `META-INF` hoặc trình load resource không xử lý MRJAR như class loader mong đợi. |
-| Versioned class có tên package lệch root | Cơ chế override theo path không tìm đúng class; kiểm tra `jar --list` và class binary names. |
-| Build Maven/Gradle chạy nhưng artifact không phải MRJAR | Kiểm tra output layout, manifest, toolchain, CI và cấu hình plugin. |
-| Chương trình launch bằng IDE khác `java -jar` | IDE chạy thư mục `build/classes`, không chạy JAR; MRJAR resolution chỉ được áp dụng đúng khi load từ file JAR với manifest hợp lệ. |
-| Test trên JDK mới thất bại khi thêm bản overlay | Có thể overlay dùng API vượt target, behavior khác contract, hoặc dependency; kiểm tra riêng Java versions N-1/N/N+1. |
+| Always runs root code even on JDK 21 | Missing `Multi-Release: true`; wrong versioned path; running stale JAR; or MRJAR support disabled. |
+| `UnsupportedClassVersionError` on older JDK | Root or versioned class contains bytecode compiled for a release higher than the JDK or directory `N`; verify `javac --release`, major versions, and packaging. |
+| `NoSuchMethodError` calling variant class | Public API mismatch between baseline and overlay; inspect method signatures and binary contract. |
+| `jar --validate` reports inconsistent API | Variants have differing public/protected signatures; align the shared API and rebuild all variants. |
+| Packaged from multiple folders yet only one `Greeting.class` exists | Classes overwrote each other in a shared output directory prior to packaging. |
+| Fails on JDK 11 despite passing `--release 11` | Incompatible dependency, reflection, native library, or runtime config; run tests on genuine JDK 11. |
+| Passing `java -Djdk.util.jar.version=11` on JDK 24 mistaken for testing JDK 11 | Invalid: only tests entry selection, not the genuine Java 11 runtime. |
+| `jdeps` prints identical `java.base` for base and 21 | Both APIs belong to `java.base`; run deeper inspection and runtime tests. |
+| Service resources fail to load as expected | Misapplied `META-INF` rules or custom resource loader unaware of MRJAR conventions. |
+| Versioned class package path mismatches root | Override path lookup misses the class; check `jar --list` and binary class names. |
+| Maven/Gradle builds, artifact is not an MRJAR | Check output layout, manifest attributes, toolchain, CI, and plugin configuration. |
+| Launching from IDE differs from `java -jar` | IDE executes `build/classes` directly rather than the JAR; MRJAR resolution applies when loading from a JAR with a valid manifest. |
+| Tests fail on newer JDK after adding overlay | Overlay likely uses APIs beyond its target release, alters contract behavior, or breaks dependencies; test versions `N-1`, `N`, and `N+1`. |
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-Check Knowledge Quiz
 
-**Câu 1.** JAR có base 11, biến thể 17 và 21. Trên Java 19, class `demo.Greeting` nào được chọn? **Biến thể 17**: 21 cao hơn 19 nên không xét, 17 là version lớn nhất còn phù hợp.
+**Question 1.** A JAR has a Java 11 baseline plus 17 and 21 variants. On Java 19, which `demo.Greeting` class is loaded? **Variant 17**: 21 exceeds 19 and is skipped, making 17 the highest matching version.
 
-**Câu 2.** Vì sao code ở thư mục `META-INF/versions/21` vẫn có thể gây lỗi trên Java 21? **Có thể** vì bytecode được biên dịch cho Java 24, API trong class không tồn tại ở 21, dependency thiếu hoặc API đã không giữ tương thích với base. Chỉ đặt đúng tên thư mục không đủ.
+**Question 2.** Why can code inside `META-INF/versions/21` still fail on Java 21? **Possibly** because bytecode was compiled for Java 24, an API inside the class doesn't exist in 21, a dependency is missing, or the API broke baseline compatibility. Naming the directory correctly is not enough by itself.
 
-**Câu 3.** Có thể nói JAR đã hỗ trợ Java 11 sau khi chạy `java -Djdk.util.jar.version=11 -jar app.jar` bằng JDK 24 không? **Không**. Phải chạy chính tệp JAR đó bằng Java 11 thật.
+**Question 3.** Can you claim a JAR supports Java 11 after running `java -Djdk.util.jar.version=11 -jar app.jar` on JDK 24? **No**. You must execute that exact JAR on a real Java 11 runtime.
 
-**Câu 4.** Nếu project dùng Java 21 làm baseline và không cần hỗ trợ Java 11/17, MRJAR có còn cần thiết? **Không nhất thiết**: một JAR thông thường được biên dịch cho Java 21 đơn giản hơn và thường phù hợp.
+**Question 4.** If a project sets Java 21 as its baseline and drops Java 11/17 support, is an MRJAR still necessary? **Not necessarily**: a standard single-version JAR compiled for Java 21 is simpler and usually preferable.
 
-**Câu 5.** `jar --validate` thành công có bảo đảm toàn bộ application contract tương thích giữa ba release không? **Không**. Nó hỗ trợ kiểm tra cấu trúc/nhất quán API theo khả năng của công cụ; cần binary compatibility test và integration tests trên runtime đích.
+**Question 5.** Does a passing `jar --validate` guarantee the full application contract is compatible across all three releases? **No**. It validates structure and basic API consistency within tool limits; you still need binary-compatibility checks and integration tests on every target runtime.
 
-## Tài liệu chính thức và hướng dẫn còn áp dụng
+## Applicable Official Documentation and Guides
 
-- OpenJDK — [JEP 238: Multi-Release JAR Files](https://openjdk.org/jeps/238): lý do thiết kế, phạm vi chọn class và yêu cầu MRJAR từ Java 9.
-- Oracle Java SE 25 — [JAR File Specification — Multi-release JAR files](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html): `Multi-Release: true`, `META-INF/versions/N`, API consistency, resources và module descriptors.
-- Oracle Java SE 25 — [`jar` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): `--release`, `--main-class`, `--list` và `--validate`.
-- Oracle Java SE 26 — [`jdeps` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): `--multi-release base|N` và phân tích dependencies.
-- Oracle Java SE 25 — [`java.util.jar.JarFile`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/jar/JarFile.html): cấu hình runtime version và hành vi của phiên bản JAR entry.
-- Apache Maven — [Guide to Multi-Release JARs](https://maven.apache.org/guides/mini/guide-multi-release-jars.html): hướng dẫn build MRJAR và considerations với Maven plugins.
+- OpenJDK — [JEP 238: Multi-Release JAR Files](https://openjdk.org/jeps/238): design rationale, class selection scope, and MRJAR requirements since Java 9.
+- Oracle Java SE 25 — [JAR File Specification — Multi-release JAR files](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html): `Multi-Release: true`, `META-INF/versions/N`, API consistency, resources, and module descriptors.
+- Oracle Java SE 25 — [`jar` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): `--release`, `--main-class`, `--list`, and `--validate`.
+- Oracle Java SE 26 — [`jdeps` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): `--multi-release base|N` and dependency analysis.
+- Oracle Java SE 25 — [`java.util.jar.JarFile`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/jar/JarFile.html): runtime version configuration and versioned JAR entry behavior.
+- Apache Maven — [Guide to Multi-Release JARs](https://maven.apache.org/guides/mini/guide-multi-release-jars.html): MRJAR build guide and Maven plugin considerations.
 
-**Ghi nhớ:** MRJAR là **một JAR** có implementation cơ sở và các biến thể bytecode dưới `META-INF/versions/N`, được kích hoạt bằng `Multi-Release: true`. Từ Java 9, runtime chọn biến thể cao nhất không vượt phiên bản JDK. Muốn phát hành an toàn, cần biên dịch **từng release**, giữ **public API nhất quán**, xác thực cấu trúc bằng `jar --validate`, kiểm tra dependencies, và đặc biệt **chạy chính JAR đó trên các JDK đích thật**.
+**Key takeaway:** An MRJAR is **a single JAR** holding a baseline implementation alongside versioned bytecode overlays under `META-INF/versions/N`, enabled by `Multi-Release: true`. Since Java 9, runtimes choose the highest matching variant not exceeding the active JDK version. To ship safely, compile **each release separately**, preserve a **consistent public API**, run `jar --validate`, inspect dependencies, and always **execute the exact JAR on every real target JDK**.

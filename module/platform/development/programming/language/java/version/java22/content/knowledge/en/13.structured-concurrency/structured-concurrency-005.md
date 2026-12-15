@@ -1,98 +1,98 @@
-# Chiến lược chờ mọi kết quả, thất bại sớm và lấy kết quả thành công phù hợp
+# Strategies for Waiting for All Results, Failing Fast, and Obtaining a Suitable Successful Result
 
-## 1. Chọn chính sách theo điều kiện hoàn thành của công việc
+## 1. Choosing a Policy Based on Work Completion Criteria
 
-Structured Concurrency nhóm các tác vụ liên quan vào một phạm vi có chủ sở hữu và vòng đời chung. Khi tách một công việc thành nhiều tác vụ con, cần xác định **bao nhiêu kết quả và loại kết quả nào đủ để kết luận công việc cha**.
+Structured Concurrency groups related tasks into a scope with a shared owner and lifecycle. When splitting a unit of work into multiple subtasks, you must define **how many results and what kinds of results are sufficient to conclude the parent task**.
 
-Có ba nhu cầu thường gặp:
+There are three common requirements:
 
-1. Thu thập kết quả của mọi tác vụ, kể cả kết quả thất bại.
-2. Yêu cầu tất cả tác vụ bắt buộc thành công; nếu có lỗi thì kết luận thất bại sớm.
-3. Chỉ cần một kết quả thành công đáp ứng điều kiện nghiệp vụ; các ứng viên còn lại có thể hủy.
+1. Collect the outcomes of every task, including failed ones.
+2. Require all mandatory tasks to succeed; if any error occurs, conclude failure early.
+3. Require only one successful result that satisfies business criteria; remaining candidates can be cancelled.
 
-Đây là kiến thức còn hữu ích khi học các tính năng có mặt ở Java 22. Tuy nhiên, Structured Concurrency trong Java 22 là API preview; API đã tiếp tục thay đổi. **Các ví dụ trong bài dùng JDK 27**, nơi tính năng vẫn là preview lần thứ bảy tại thời điểm đối chiếu 25/11/2026. Không ghép các ví dụ này với cú pháp preview cũ hoặc biên dịch chúng bằng JDK 22. Xem [API Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) và [ghi chú phát hành JDK 27](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
+This knowledge remains useful when learning features introduced in Java 22. However, Structured Concurrency in Java 22 is a preview API; the API continued to evolve. **The examples in this article use JDK 27**, where the feature is still in its seventh preview as of the reference date 2026-11-25. Do not mix these examples with older preview syntax or compile them with JDK 22. See [Java 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) and [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
 
-Trong JDK 27, mở scope bằng `StructuredTaskScope.open(...)` và chọn chính sách qua `Joiner`. Bài tập trung vào cách ra quyết định và API hiện đại tương ứng, thay vì hướng dẫn những dạng API preview đã được thay thế.
+In JDK 27, open a scope with `StructuredTaskScope.open(...)` and choose a policy via a `Joiner`. This article focuses on decision-making and the corresponding modern API, rather than teaching preview forms that have already been replaced.
 
-## 2. So sánh ba chiến lược
+## 2. Comparing the Three Strategies
 
-| Chiến lược | Cần chờ tới khi nào? | Gặp một tác vụ lỗi | Đã có một kết quả thành công | Ví dụ nhu cầu |
+| Strategy | Wait Until When? | Encountering a Failed Task | Already Have One Successful Result | Example Requirement |
 | --- | --- | --- | --- | --- |
-| Chờ mọi kết quả | Mọi tác vụ đã hoàn tất, trừ khi bị hủy hoặc hết ngân sách thời gian | Ghi nhận lỗi và tiếp tục chờ các tác vụ khác | Vẫn chờ các kết quả còn lại | Báo cáo trạng thái nhiều dịch vụ |
-| Thất bại sớm | Tất cả thành công hoặc xuất hiện một thất bại đủ để kết luận | Hủy phần công việc không còn cần thiết | Chưa đủ nếu còn dữ liệu bắt buộc | Ghép hồ sơ và tồn kho bắt buộc |
-| Một thành công phù hợp | Có một kết quả đạt yêu cầu hoặc không còn ứng viên có thể thành công | Tiếp tục chờ ứng viên khác | Có thể hủy phần còn lại nếu kết quả đạt yêu cầu | Đọc từ các bản sao tương đương |
+| Wait for all outcomes | All tasks have finished, unless cancelled or time budget expires | Record failure and continue waiting for other tasks | Still wait for remaining results | Multi-service status report |
+| Fail fast | All succeed or one failure occurs that suffices to conclude | Cancel work no longer needed | Not enough if mandatory data remains | Combining mandatory profile and inventory |
+| One suitable success | One result meets requirements or no candidate can still succeed | Continue waiting for other candidates | Can cancel remaining tasks if result meets requirements | Reading from equivalent replicas |
 
-Các ánh xạ chính trong **JDK 27**:
+Key mappings in **JDK 27**:
 
-| Nhu cầu API | Joiner | Giá trị của `join()` |
+| API Requirement | Joiner | Value of `join()` |
 | --- | --- | --- |
-| Thu mọi kết cục, không dừng vì một tác vụ lỗi | `Joiner.<T>allUntil(task -> false)` | `List<Subtask<T>>` để xem từng trạng thái |
-| Tất cả thành công, lấy danh sách kết quả cùng kiểu | `Joiner.<T>allSuccessfulOrThrow()` | `List<T>` |
-| Tất cả thành công, giữ riêng các handle kết quả | `Joiner.awaitAllSuccessfulOrThrow()` | `null`; đọc các `Subtask` sau khi join thành công |
-| Chỉ cần một thành công | `Joiner.<T>anySuccessfulOrThrow()` | Một kết quả kiểu `T` |
+| Collect all outcomes without stopping on one failed task | `Joiner.<T>allUntil(task -> false)` | `List<Subtask<T>>` to inspect each state |
+| All succeed, obtain list of same-typed results | `Joiner.<T>allSuccessfulOrThrow()` | `List<T>` |
+| All succeed, keep individual result handles | `Joiner.awaitAllSuccessfulOrThrow()` | `null`; read `Subtask` handles after join succeeds |
+| Only one success needed | `Joiner.<T>anySuccessfulOrThrow()` | One result of type `T` |
 
-Đặc tả [Joiner của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) là nguồn đối chiếu tên phương thức và kiểu trả về. Đặc biệt, ví dụ `allSuccessfulOrThrow()` trong bài trả về danh sách giá trị, không dùng kiểu trả về của các vòng preview trước.
+The [Java 27 Joiner specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) is the reference for method names and return types. In particular, `allSuccessfulOrThrow()` in this article returns a list of values, not the return type from earlier preview rounds.
 
-### 2.1. Cùng một tập tác vụ, chính sách khác nhau cho kết luận khác nhau
+### 2.1. Same Task Set, Different Policies Yield Different Conclusions
 
-Giả sử các tác vụ gần như bắt đầu cùng lúc và diễn biến như sau:
+Suppose tasks start around the same time and unfold as follows:
 
 ```text
-A: sau khoảng 40 ms  -> lỗi
-B: sau khoảng 100 ms -> thành công
-C: sau khoảng 300 ms -> thành công
+A: after ~40 ms  -> fails
+B: after ~100 ms -> succeeds
+C: after ~300 ms -> succeeds
 ```
 
-- **Chờ mọi kết quả:** cần cả ba kết cục, nên tiếp tục tới khi C hoàn tất.
-- **Thất bại sớm:** lỗi của A đủ để kết luận thất bại, nên yêu cầu hủy B và C.
-- **Một thành công phù hợp:** lỗi của A chưa quyết định kết quả chung; tiếp tục chờ B hoặc C đạt yêu cầu.
+- **Wait for all outcomes:** needs all three outcomes, so it continues until C completes.
+- **Fail fast:** A's failure suffices to conclude failure, so B and C are requested to cancel.
+- **One suitable success:** A's failure does not decide the overall result yet; continues waiting for B or C to meet requirements.
 
-Các mốc thời gian chỉ minh họa điều kiện quyết định, không phải cam kết độ trễ thực tế. Lịch thực thi, thời gian dọn dẹp và việc tác vụ có đáp ứng hủy hay không đều ảnh hưởng thời điểm phương thức trả về.
+These timestamps only illustrate decision conditions, not real latency guarantees. Execution scheduling, cleanup time, and whether tasks respond to cancellation all affect when the method returns.
 
-## 3. Chờ mọi kết quả: giữ lại cả dữ liệu lẫn thông tin lỗi
+## 3. Waiting for All Outcomes: Preserving Both Data and Failure Info
 
-Chiến lược này phù hợp khi từng tác vụ đóng góp thông tin độc lập. Ví dụ, một trang vận hành cần hiển thị trạng thái của ba dịch vụ. Một dịch vụ lỗi vẫn là dữ liệu hữu ích của báo cáo; lỗi đó không làm hai kết quả còn lại mất ý nghĩa.
+This strategy fits when each task contributes independent information. For instance, an operations page needs to display the status of three services. One failing service is still useful report data; that error does not render the other two results meaningless.
 
-Trong ví dụ của bài, `allUntil(task -> false)` có predicate luôn trả về `false`, nên không yêu cầu hủy vì bất kỳ kết cục riêng lẻ nào. Khi không có timeout hoặc hủy từ bên ngoài, scope chờ các tác vụ hoàn tất rồi trả danh sách handle.
+In this article's example, `allUntil(task -> false)` uses a predicate that always returns `false`, so it does not request cancellation for any individual outcome. When there is no timeout or external cancellation, the scope waits for the tasks to finish and returns the list of handles.
 
-Sau `join()`, đọc từng handle theo trạng thái:
+After `join()`, read each handle by state:
 
-| Trạng thái | Cách xử lý |
+| State | Handling |
 | --- | --- |
-| `SUCCESS` | Lấy giá trị bằng `get()` |
-| `FAILED` | Lấy lỗi bằng `exception()` |
-| `UNAVAILABLE` | Không có kết quả hoặc lỗi để đọc; phải xử lý riêng |
+| `SUCCESS` | Retrieve value with `get()` |
+| `FAILED` | Retrieve error with `exception()` |
+| `UNAVAILABLE` | No result or error to read; must be handled separately |
 
-`get()` không phải lệnh chờ tương đương một `Future.get()`. Trong mã của scope owner, cần join trước và chỉ đọc giá trị ở trạng thái thành công. Xem [hợp đồng Subtask](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
+`get()` is not a waiting command equivalent to `Future.get()`. In scope-owner code, join first and only read values in the succeeded state. See [Subtask contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
 
-Cách thu thập này cho phép ứng dụng quyết định sau:
+This collection approach lets the application decide afterward:
 
-- Trả báo cáo đầy đủ có cả mục lỗi.
-- Trả dữ liệu một phần kèm danh sách nguồn không khả dụng.
-- Kết luận thất bại nếu số kết quả thành công thấp hơn yêu cầu.
+- Return a full report including failed entries.
+- Return partial data alongside a list of unavailable sources.
+- Conclude failure if the number of successful results falls below a threshold.
 
-Không nên đổi mọi lỗi thành một danh sách rỗng rồi gọi đó là thành công. “Nguồn không có dữ liệu” và “không đọc được nguồn” có thể cần hai cách hiển thị khác nhau.
+Do not convert every error into an empty list and call it a success. “Source has no data” and “could not read source” may require two different presentations.
 
-### 3.1. Chờ hoàn tất khác với yêu cầu tất cả thành công
+### 3.1. Waiting for Completion Differs from Requiring All to Succeed
 
-Tên `allSuccessfulOrThrow()` mô tả yêu cầu thành công của toàn bộ tác vụ. Khi một tác vụ lỗi, chính sách đó không tiếp tục chờ để thu đủ mọi thông tin lỗi.
+The name `allSuccessfulOrThrow()` expresses the requirement that every task succeed. When one task fails, that policy does not continue waiting to collect all remaining error details.
 
-Ngược lại, chiến lược thu mọi kết cục cần giữ lại thất bại như một phần thông tin của từng tác vụ. Một danh sách handle có đủ phần tử cũng chưa nói rằng tất cả phần tử đều có giá trị thành công.
+Conversely, the collect-all-outcomes strategy must retain failures as part of each task's information. A handle list having all elements does not imply that all elements carry a successful value.
 
-## 4. Thất bại sớm: dùng khi thiếu một phần bắt buộc thì kết quả chung vô nghĩa
+## 4. Fail Fast: Used When Missing One Mandatory Part Makes the Overall Result Meaningless
 
-Giả sử cần tải hồ sơ khách hàng và tồn kho để dựng một phản hồi bắt buộc có cả hai phần. Khi tải tồn kho thất bại, việc tiếp tục đợi hồ sơ không giúp tạo ra phản hồi hợp lệ theo hợp đồng này.
+Suppose you need to load customer profile and inventory to build a response requiring both parts. When loading inventory fails, continuing to wait for the profile cannot produce a valid response under this contract.
 
-Chính sách phù hợp là:
+The appropriate policy is:
 
 ```text
-tất cả tác vụ thành công -> trả kết quả tổng hợp
-bất kỳ tác vụ bắt buộc nào thất bại -> kết luận lỗi, yêu cầu hủy phần còn lại
+all tasks succeed -> return aggregated result
+any mandatory task fails -> conclude error, request cancellation of the rest
 ```
 
-Nếu các tác vụ trả cùng kiểu dữ liệu, dùng `allSuccessfulOrThrow()` để lấy trực tiếp danh sách giá trị. Nếu trả các kiểu khác nhau, có thể dùng chính sách mặc định của `StructuredTaskScope.open()`, giữ từng handle, gọi `join()`, rồi dựng đối tượng tổng hợp từ các handle thành công.
+If tasks return the same data type, use `allSuccessfulOrThrow()` to get the list of values directly. If they return different types, use the default policy of `StructuredTaskScope.open()`, retain each handle, call `join()`, and build the composite object from the succeeded handles.
 
-Ví dụ dạng mã, giả sử `loadProfile()`, `loadStock()` và kiểu `PageData` thuộc ứng dụng:
+Code-shaped example, assuming `loadProfile()`, `loadStock()`, and type `PageData` belong to the application:
 
 ```java
 try (var scope = StructuredTaskScope.open()) {
@@ -105,70 +105,70 @@ try (var scope = StructuredTaskScope.open()) {
 }
 ```
 
-Với chính sách mặc định của JDK 27, `join()` ném `ExecutionException` nếu một tác vụ lỗi, với lỗi tác vụ làm cause. Xem [StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+With the JDK 27 default policy, `join()` throws `ExecutionException` if a task fails, with the task's error as the cause. See [StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-### 4.1. Chính sách chỉ đúng khi các tác vụ thực sự bắt buộc
+### 4.1. This Policy Is Correct Only When Tasks Are Truly Mandatory
 
-Nếu phần gợi ý sản phẩm là tùy chọn, việc hủy toàn bộ yêu cầu vì dịch vụ gợi ý lỗi có thể trái với mục tiêu nghiệp vụ.
+If product recommendations are optional, cancelling the entire request because the recommendation service fails may violate the business objective.
 
-Khi đó, có thể:
+In that case, you can:
 
-- Đặt các tác vụ bắt buộc vào nhóm yêu cầu tất cả thành công.
-- Mô hình hóa kết cục của tác vụ tùy chọn thành dữ liệu riêng, bao gồm lỗi hoặc thiếu dữ liệu.
-- Tổng hợp phần tùy chọn theo một ngân sách thời gian rõ ràng.
+- Put mandatory tasks into a group requiring all to succeed.
+- Model the optional task's outcome as separate data, including errors or missing data.
+- Aggregate the optional part under an explicit time budget.
 
-Việc phân loại bắt buộc hay tùy chọn phải đến từ hợp đồng của phản hồi. Tên phương thức đồng thời không tự quyết định điều này.
+Classifying tasks as mandatory or optional must come from the response contract. Concurrency method names do not decide this on their own.
 
-### 4.2. Thất bại sớm không thu gom toàn bộ lỗi
+### 4.2. Fail Fast Does Not Collect All Errors
 
-Khi lỗi đầu tiên đủ để dừng, những tác vụ khác có thể chưa hoàn tất hoặc chưa bắt đầu thực thi. Không nên giả định ngoại lệ cuối cùng chứa đầy đủ lỗi của mọi tác vụ.
+When the first error suffices to stop, other tasks may not have finished or even started executing yet. Do not assume the final exception contains every error across all tasks.
 
-Nếu mục tiêu là báo cáo toàn bộ lỗi độc lập, hãy chọn chiến lược chờ mọi kết cục ngay từ đầu.
+If the goal is reporting all independent failures, choose the wait-for-all-outcomes strategy from the outset.
 
-## 5. Một kết quả thành công phù hợp: lỗi sớm chưa phải thất bại chung
+## 5. One Suitable Successful Result: Early Error Is Not Overall Failure
 
-Chiến lược này phù hợp khi nhiều tác vụ là những cách thay thế để lấy cùng loại thông tin, và một kết quả đạt yêu cầu đã đủ.
+This strategy fits when multiple tasks are alternative ways to retrieve the same kind of information, and one acceptable result is sufficient.
 
-Ví dụ, ba nguồn tìm kiếm cùng có thể trả về một kết quả sử dụng được. Khi một nguồn lỗi, hai nguồn còn lại vẫn có thể thành công.
+For example, three search sources can each return a usable result. When one source fails, the other two can still succeed.
 
-Cần phân biệt ba mốc:
+Distinguish three milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| Hoàn tất đầu tiên | Có thể là một ngoại lệ |
-| Thành công đầu tiên được chấp nhận | Tác vụ trả về bình thường và đạt điều kiện của ứng dụng |
-| Kết quả tốt nhất | Cần so sánh nhiều ứng viên theo tiêu chí tối ưu |
+| First to finish | Could be an exception |
+| First accepted success | Task returns normally and satisfies application criteria |
+| Best result | Requires comparing multiple candidates against optimization criteria |
 
-`anySuccessfulOrThrow()` phục vụ nhu cầu có một thành công. Nó không tự xếp hạng chất lượng hay bảo đảm chọn nguồn theo thứ tự khai báo.
+`anySuccessfulOrThrow()` serves the need for a single success. It does not automatically rank quality or guarantee picking sources in declaration order.
 
-### 5.1. Xác định “phù hợp” trước khi để tác vụ được tính là thành công
+### 5.1. Define “Suitable” Before Letting a Task Count as a Success
 
-Giả sử một nguồn trả rất nhanh nhưng kết quả có điểm chất lượng dưới ngưỡng. Nếu tác vụ vẫn trả về bình thường, chính sách lấy một thành công có thể chọn ngay kết quả đó.
+Suppose one source responds very quickly but its result has a quality score below threshold. If the task still returns normally, a single-success policy may pick that result immediately.
 
-Một cách tổ chức là kiểm tra kết quả **bên trong tác vụ**, trước khi trả về:
+One way to organize this is checking the result **inside the task**, before returning:
 
 ```text
-gọi nguồn -> kiểm tra dữ liệu -> đạt yêu cầu thì return
-                             -> không đạt thì báo không có ứng viên hợp lệ
+call source -> validate data -> meets criteria then return
+                             -> fails criteria then report no valid candidate
 ```
 
-Các kiểm tra có thể bao gồm dữ liệu không rỗng, đúng phiên bản, đúng ngữ cảnh yêu cầu hoặc đủ ngưỡng chất lượng. Nếu API có thể trả `null`, cần xử lý rõ; trả `null` bình thường không tự trở thành thất bại của tác vụ.
+Checks can include non-empty data, matching version, matching request context, or meeting a quality threshold. If the API can return `null`, handle it explicitly; returning `null` normally does not automatically count as task failure.
 
-Ví dụ ở phần sau dùng ngoại lệ để loại ứng viên dưới ngưỡng. Đây là quy ước của ví dụ. Nếu “không có ứng viên” là kết cục thường xuyên, có thể mô hình hóa thành dữ liệu và dùng `allUntil` với predicate kiểm tra kết quả phù hợp. Sau đó, bên điều phối vẫn phải chọn một handle thành công đạt điều kiện và xử lý trường hợp không có ứng viên.
+The example in the next section uses an exception to reject below-threshold candidates. That is a convention of the example. If “no candidate” is a frequent outcome, model it as data and use `allUntil` with a predicate checking for suitable results. Afterward, the coordinator still has to pick one qualifying successful handle and handle the case of no candidates.
 
-Predicate dùng trong `allUntil` cần an toàn khi được gọi đồng thời. Tránh sửa một `ArrayList` dùng chung hoặc bộ đếm thường từ predicate.
+A predicate used in `allUntil` must be safe under concurrent invocation. Avoid mutating a shared `ArrayList` or plain counter from the predicate.
 
-### 5.2. Có một thành công không đồng nghĩa đã tối ưu
+### 5.2. Having One Success Does Not Mean Optimal
 
-Nếu chỉ cần điểm từ 80 trở lên, ứng viên đạt 85 có thể đủ để kết luận và hủy ứng viên đang tính điểm 95.
+If you only need a score of 80 or higher, a candidate scoring 85 may suffice to conclude and cancel a candidate computing a score of 95.
 
-Nếu hợp đồng yêu cầu điểm cao nhất trong mọi nguồn, không thể dùng việc xuất hiện một kết quả hợp lệ để khẳng định tối ưu. Khi đó, cần thu đủ kết quả để so sánh, hoặc có một điều kiện dừng khác chứng minh rằng không ứng viên còn lại nào có thể tốt hơn.
+If the contract requires the highest score across all sources, you cannot use the arrival of one valid result to claim optimality. In that case, collect enough results to compare, or establish another stopping condition proving no remaining candidate can do better.
 
-Khi tất cả ứng viên lỗi, chính sách lấy một thành công phải báo lỗi. Khi không có tác vụ nào được fork, JDK 27 báo `ExecutionException` với cause là `NoSuchElementException`; ứng dụng cũng có thể kiểm tra danh sách nguồn rỗng trước khi mở scope.
+When all candidates fail, the single-success policy must report an error. When no tasks are forked, JDK 27 reports `ExecutionException` with cause `NoSuchElementException`; the application can also check for an empty source list before opening the scope.
 
-## 6. Ví dụ hoàn chỉnh bằng JDK 27
+## 6. Complete Example in JDK 27
 
-Lưu thành `PoliciesDemo.java` nếu muốn thực hành. Mã dùng `Thread.sleep` để mô phỏng độ trễ, không truy cập dịch vụ thật.
+Save as `PoliciesDemo.java` if you want to practice. The code uses `Thread.sleep` to simulate latency and does not access real services.
 
 ```java
 import java.util.List;
@@ -249,68 +249,68 @@ public class PoliciesDemo {
 }
 ```
 
-Biên dịch và chạy bằng **đúng bộ công cụ JDK 27**:
+Compile and run with the **exact JDK 27 toolchain**:
 
 ```shell
 javac --enable-preview --release 27 PoliciesDemo.java
 java --enable-preview PoliciesDemo
 ```
 
-Cần bật preview ở cả hai bước. Phạm vi sử dụng preview được nêu trong [hướng dẫn Structured Concurrency của Java 27](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
+Preview must be enabled at both steps. The scope of preview usage is noted in [Java 27's Structured Concurrency guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
 
-Các đặc điểm dự kiến:
+Expected characteristics:
 
-- `EVERY_OUTCOME` chứa hai mục thành công và một mục lỗi, theo thứ tự fork.
-- `ALL_REQUIRED` chứa ba giá trị khi `inventoryFails` là `false`.
-- `ONE_ACCEPTABLE` chỉ trả một `SearchHit` có điểm ít nhất 80. Nguồn điểm 55 bị loại dù thường hoàn tất sớm nhất.
-- Do lịch chạy thực tế, không dùng các độ trễ giả lập để khẳng định một nguồn luôn thắng. Kết quả được chọn cũng không nhất thiết có điểm cao nhất.
+- `EVERY_OUTCOME` contains two succeeded items and one failed item, in fork order.
+- `ALL_REQUIRED` contains three values when `inventoryFails` is `false`.
+- `ONE_ACCEPTABLE` returns only a `SearchHit` with a score of at least 80. The 55-score source is rejected even though it typically finishes earliest.
+- Due to real execution scheduling, do not use simulated delays to assert that a particular source always wins. Nor does the selected result necessarily have the highest score.
 
-Nếu đổi lời gọi thành `allRequired(true)`, chính sách yêu cầu toàn bộ thành công sẽ báo lỗi. Trong `main` hiện tại, ngoại lệ được truyền ra ngoài nên dòng gọi tiếp theo không chạy.
+If the call is changed to `allRequired(true)`, the all-must-succeed policy reports an error. In the current `main`, the exception propagates outward so the subsequent line does not run.
 
-Các danh sách trong ví dụ phục vụ minh họa. Với báo cáo thật, nên lưu tên nguồn, trạng thái, dữ liệu và lỗi bằng kiểu dữ liệu có cấu trúc thay vì chỉ ghép chuỗi.
+The lists in the example serve for illustration. In real reports, store source name, state, data, and error using structured data types rather than merely concatenating strings.
 
-## 7. Phân biệt thời điểm có kết luận với thời điểm đã dừng mọi tác vụ
+## 7. Distinguishing Decision Time from Stopping All Tasks
 
-Một nhầm lẫn phổ biến là nghĩ “thất bại sớm” hoặc “có kết quả sớm” luôn khiến phương thức trả về ngay lập tức.
+A common misconception is thinking “fail fast” or “early result” always causes the method to return immediately.
 
-Vòng đời cần nhìn thành hai phần:
+The lifecycle should be viewed in two parts:
 
 ```text
-fork các tác vụ
+fork tasks
       |
       v
-join có kết luận theo chính sách
+join reaches a conclusion per policy
       |
       v
-close chờ các luồng tác vụ kết thúc
+close waits for task threads to finish
       |
       v
-phương thức thoát khỏi try-with-resources
+method exits try-with-resources
 ```
 
-Khi scope bị hủy, các tác vụ chưa hoàn tất được yêu cầu dừng bằng interruption. `close()` vẫn chờ các luồng kết thúc. Vì vậy, nếu một tác vụ bỏ qua interruption hoặc mắc trong một thao tác không đáp ứng hủy, phần dọn dẹp có thể kéo dài dù đã có kết luận.
+When a scope is cancelled, incomplete tasks are requested to stop via interruption. `close()` still waits for threads to finish. Therefore, if a task ignores interruption or blocks in an uninterruptible operation, cleanup can take a long time even after a conclusion is reached.
 
-Đây là lý do cần đọc cả chính sách và hành vi dừng của tác vụ; xem [hợp đồng close()](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
+That is why both the policy and task stopping behavior matter; see [the `close()` contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
 
-### 7.1. Hủy là cơ chế hợp tác
+### 7.1. Cancellation Is a Cooperative Mechanism
 
-Trong ví dụ, `Thread.sleep` ném `InterruptedException` khi bị interrupt, và các phương thức cho ngoại lệ truyền ra. Điều đó cho phép tác vụ kết thúc khi scope không còn cần nó.
+In the example, `Thread.sleep` throws `InterruptedException` when interrupted, and the methods let the exception propagate. This allows a task to exit when the scope no longer needs it.
 
-Với vòng lặp tính toán dài, mã tác vụ cần có điểm kiểm tra interruption phù hợp. Khi bắt `InterruptedException`, thường truyền tiếp; nếu chuyển sang cách xử lý khác, cần khôi phục interrupted status theo hợp đồng của lớp bao ngoài. Xem [Thread Interruption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interruption).
+For long computational loops, task code should include appropriate interruption check points. When catching `InterruptedException`, usually propagate it; if switching to other handling, restore the interrupted status per the enclosing layer's contract. See [Thread Interruption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interruption).
 
-Không bắt interruption rồi tiếp tục làm việc như chưa có yêu cầu hủy.
+Do not catch interruption and continue working as if no cancellation request occurred.
 
-### 7.2. Hủy không hoàn tác tác dụng phụ
+### 7.2. Cancellation Does Not Undo Side Effects
 
-Nếu tác vụ đã gửi lệnh ghi ra một hệ thống bên ngoài, việc interrupt luồng Java không chứng minh lệnh đó đã bị rút lại.
+If a task has already sent a write command to an external system, interrupting the Java thread does not prove the command was retracted.
 
-Do đó, đua nhiều nguồn phù hợp nhất với các thao tác có thể thay thế nhau và có ngữ nghĩa hủy rõ ràng. Với thao tác ghi, phải phân tích trùng lặp và cơ chế bảo đảm của hệ thống đích. Chính sách của task scope không tạo giao dịch phân tán.
+Therefore, racing multiple sources works best for interchangeable operations with clear cancellation semantics. For writes, analyze idempotency/duplication and the target system's guarantees. A task scope policy does not create a distributed transaction.
 
-## 8. Thêm ngân sách thời gian mà vẫn giữ đúng chính sách
+## 8. Adding a Time Budget While Preserving the Policy
 
-Ba chiến lược đều cần trả lời câu hỏi: nếu một nguồn không bao giờ trả kết quả thì chờ đến khi nào?
+All three strategies must answer: if a source never responds, how long do we wait?
 
-JDK 27 cho phép cấu hình timeout khi mở scope. Ví dụ sau là đoạn mã đặt trong một phương thức của lớp `PoliciesDemo`, có khai báo `throws InterruptedException, ExecutionException`:
+JDK 27 allows configuring a timeout when opening the scope. The following example is a snippet placed in a method of `PoliciesDemo` declaring `throws InterruptedException, ExecutionException`, alongside the imports already present:
 
 ```java
 try (var scope = StructuredTaskScope.open(
@@ -325,42 +325,42 @@ try (var scope = StructuredTaskScope.open(
 }
 ```
 
-Timeout bắt đầu tính khi scope mở, không chỉ từ lúc gọi `join()`. Có thể cấu hình theo ngân sách thời gian còn lại của yêu cầu; xem [Configuration.withTimeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html#withTimeout(java.time.Duration)) và đặc tả scope.
+The timeout starts counting when the scope opens, not only when `join()` is called. It can be configured from the request's remaining time budget; see [`Configuration.withTimeout`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html#withTimeout(java.time.Duration)) and the scope specification.
 
-Cách xử lý timeout phụ thuộc chính sách:
+Timeout handling depends on the policy:
 
-| Chính sách JDK 27 dùng trong bài | Khi timeout làm scope bị hủy |
+| JDK 27 Policy Used in This Article | When Timeout Cancels the Scope |
 | --- | --- |
-| `allSuccessfulOrThrow()` | Báo `ExecutionException` với cause là `CancelledByTimeoutException` |
-| `anySuccessfulOrThrow()` | Cũng báo lỗi timeout nếu chưa có thành công để kết luận |
-| `allUntil(task -> false)` | Trả danh sách handle, có thể gồm `UNAVAILABLE`; không tự ném lỗi chỉ vì timeout |
+| `allSuccessfulOrThrow()` | Throws `ExecutionException` with cause `CancelledByTimeoutException` |
+| `anySuccessfulOrThrow()` | Also throws timeout error if no success has concluded yet |
+| `allUntil(task -> false)` | Returns handle list, possibly containing `UNAVAILABLE`; does not throw solely due to timeout |
 
-`CancelledByTimeoutException` mô tả nguyên nhân hủy do hết thời gian; xem [đặc tả ngoại lệ này](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html).
+`CancelledByTimeoutException` describes cancellation due to timeout expiration; see [the exception specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html).
 
-Với chiến lược thu kết cục, phải phân biệt “mọi tác vụ đã cho kết quả” và “đã hết thời gian chờ”. `UNAVAILABLE` có thể xuất hiện khi tác vụ chưa hoàn tất, được fork sau khi scope bị hủy hoặc hoàn tất sau thời điểm hủy. Nó không phải một giá trị thành công và cũng không tự cung cấp ngoại lệ của tác vụ; xem [Subtask.State](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html).
+With the collect-outcomes strategy, distinguish “every task produced a result” from “waiting timed out”. `UNAVAILABLE` can appear when a task did not complete, was forked after the scope was cancelled, or finished after cancellation time. It is not a succeeded value and does not automatically provide a task exception; see [`Subtask.State`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html).
 
-Timeout của scope cũng không bảo đảm toàn bộ phương thức kết thúc đúng tại mốc đó, vì còn bước `close()` chờ tác vụ dừng. Nên phối hợp ngân sách tổng với timeout và cơ chế hủy mà các lời gọi bên trong hỗ trợ.
+A scope timeout also does not guarantee the entire method ends right at that mark, because `close()` still waits for tasks to stop. Pair the total budget with timeouts and cancellation mechanisms supported by the underlying calls.
 
-## 9. Cách chọn trong ứng dụng
+## 9. How to Choose in an Application
 
-Có thể bắt đầu bằng một câu hoàn chỉnh mô tả điều kiện đủ:
+Start with a complete sentence describing the sufficiency condition:
 
-- “Tôi cần biết kết cục của từng nguồn để lập báo cáo.”
-- “Tôi cần đủ mọi phần bắt buộc để tạo phản hồi hợp lệ.”
-- “Tôi chỉ cần một ứng viên đạt điều kiện đã định nghĩa.”
+- “I need to know each source's outcome to build a report.”
+- “I need all mandatory parts to produce a valid response.”
+- “I only need one candidate meeting the defined criteria.”
 
-Sau đó xác định điều kiện dừng, dữ liệu cần giữ và cách báo lỗi:
+Then determine stopping conditions, data to retain, and error reporting:
 
-| Câu hỏi | Quyết định cần có |
+| Question | Decision Needed |
 | --- | --- |
-| Một nguồn lỗi có làm kết quả chung vô nghĩa không? | Có thì cân nhắc thất bại sớm; không thì giữ kết cục hoặc chờ ứng viên khác |
-| Các tác vụ bổ sung cho nhau hay thay thế nhau? | Bổ sung thường cần nhiều kết quả; thay thế có thể chỉ cần một |
-| Một giá trị trả về bình thường đã đủ tốt chưa? | Nếu chưa, đặt kiểm tra chấp nhận trước khi kết luận |
-| Có cần kết quả tốt nhất hoặc đủ số phiếu không? | Cần thêm điều kiện so sánh hoặc chính sách quorum |
-| Cần giữ tất cả lỗi để chẩn đoán không? | Thu từng kết cục thay vì chỉ dựa vào lỗi đầu tiên |
-| Hết thời gian thì được trả dữ liệu một phần không? | Định nghĩa cách xử lý các mục chưa có kết quả |
-| Tác vụ có dừng khi bị hủy không? | Kiểm tra hợp đồng interruption, I/O và bước dọn dẹp |
+| Does one source error render the overall result meaningless? | If yes, consider fail fast; otherwise keep outcomes or wait for other candidates |
+| Do tasks complement each other or substitute for each other? | Complementary usually needs multiple results; substitutable may need only one |
+| Is a normal return value good enough on its own? | If not, add acceptance checks before concluding |
+| Do you need the best result or a vote threshold? | Needs comparison rules or a quorum policy |
+| Do you need to retain all errors for diagnostics? | Collect each outcome rather than relying solely on the first error |
+| When time expires, is returning partial data allowed? | Define how to handle items without results |
+| Do tasks stop when cancelled? | Verify interruption, I/O, and cleanup contracts |
 
-Yêu cầu “ít nhất hai trong ba nguồn đồng ý” là một chính sách quorum, không phải lấy một thành công. Yêu cầu “chọn kết quả tốt nhất trước deadline” cũng cần một quy tắc đánh giá riêng. Khi dùng predicate hoặc Joiner tùy chỉnh, trạng thái dùng chung của bộ điều phối phải được thiết kế cho truy cập đồng thời.
+A requirement like “at least two out of three sources agree” is a quorum policy, not single-success. A requirement like “pick the best result before deadline” also needs its own evaluation rule. When using a custom predicate or `Joiner`, shared coordinator state must be designed for concurrent access.
 
-Mọi chiến lược đều cần giữ cấu trúc vòng đời: mở scope, fork, join, xử lý kết cục và đóng scope. Điểm khác nhau nằm ở điều kiện đủ để kết luận và thông tin cần giữ lại cho bên gọi.
+Every strategy must preserve the lifecycle structure: open scope, fork, join, process outcomes, and close scope. The difference lies in the sufficiency condition to conclude and the information retained for the caller.

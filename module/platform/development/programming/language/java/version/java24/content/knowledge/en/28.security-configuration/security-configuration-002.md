@@ -1,38 +1,38 @@
-# Tùy chỉnh số TLS 1.3 session ticket qua `jdk.tls.server.newSessionTicketCount`
+# Customizing TLS 1.3 Session Ticket Count via `jdk.tls.server.newSessionTicketCount`
 
-## 1. Mục tiêu và phạm vi áp dụng
+## 1. Objectives and scope
 
-**TLS 1.3 session resumption** cho phép client dùng một **resumption ticket** đã được server cấp sau kết nối trước để thiết lập phiên TLS tiếp theo với ít công việc bắt tay hơn. Từ **Java 24**, SunJSSE — triển khai TLS trong các bản OpenJDK/Oracle JDK thông dụng — có **system property `jdk.tls.server.newSessionTicketCount`** để đặt **số thông điệp `NewSessionTicket` mà JSSE server phát cho một phiên TLS 1.3**.
+**TLS 1.3 session resumption** lets a client use a **resumption ticket** issued by the server after a previous connection to establish a subsequent TLS session with less handshake work. Starting in **Java 24**, SunJSSE — the TLS implementation in standard OpenJDK/Oracle JDK distributions — provides the **system property `jdk.tls.server.newSessionTicketCount`** to set **the number of `NewSessionTicket` messages that a JSSE server emits for a TLS 1.3 session**.
 
-Bài này thuộc chương **Cấu hình bảo mật JDK 24** trong học phần **`JAVA_VERSION_JAVA24`**. Trọng tâm là **cú pháp chính xác của property, giá trị hợp lệ, những gì nó thật sự điều khiển và cách kiểm thử**. Nội dung được đối chiếu với tài liệu JDK 24 và hành vi trên JDK mới; không đề xuất dùng cơ chế TLS legacy để giải quyết một vấn đề của TLS 1.3.
+This lesson belongs to the **JDK 24 Security Configuration** chapter in module **`JAVA_VERSION_JAVA24`**. It focuses on the **exact property syntax, valid values, what it actually controls, and how to test it**. The content is cross-checked against JDK 24 documentation and behavior on newer JDKs; it does not recommend using legacy TLS mechanisms to solve a TLS 1.3 problem.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **TLS handshake**, **`NewSessionTicket` sau handshake**, **PSK resumption** và việc tái sử dụng TCP/HTTP connection.
-2. Cấu hình `-Djdk.tls.server.newSessionTicketCount=N` với **`0 <= N <= 10`**, hiểu **mặc định 1**.
-3. Hiểu `N = 0` làm server không phát **ticket mới**, nhưng không thay thế mọi cơ chế xác thực/chính sách phiên.
-4. Nhận diện **giá trị không hợp lệ** được SunJSSE **bỏ qua và dùng mặc định** thay vì tự báo lỗi khởi động.
-5. Xác định chính xác **TLS termination point**: JVM, reverse proxy/load balancer hay một provider TLS khác.
-6. Kiểm thử trên TLS 1.3 bằng `javax.net.debug=ssl,handshake`, đánh giá số lượng ticket và resumption.
-7. Chọn cấu hình qua số liệu, không giả định “nhiều ticket = nhanh hơn” hoặc “tắt ticket = chặn mọi session reuse”.
+1. Distinguish between a **TLS handshake**, **post-handshake `NewSessionTicket`**, **PSK resumption**, and TCP/HTTP connection reuse.
+2. Configure `-Djdk.tls.server.newSessionTicketCount=N` with **`0 <= N <= 10`**, understanding the **default of 1**.
+3. Understand that `N = 0` prevents the server from emitting **new tickets**, without replacing all authentication/session policies.
+4. Identify **invalid values** that SunJSSE **ignores and falls back to the default** instead of failing at startup.
+5. Pinpoint the exact **TLS termination point**: the JVM, a reverse proxy/load balancer, or another TLS provider.
+6. Test on TLS 1.3 using `javax.net.debug=ssl,handshake` to evaluate ticket counts and resumption.
+7. Choose configuration based on measurements, rather than assuming “more tickets = faster” or “disabling tickets = blocking all session reuse”.
 
-### 1.1. Trạng thái theo phiên bản
+### 1.1. Version status
 
-| Phiên bản | Trạng thái | Cách hiểu hiện hành |
+| Version | Status | Current interpretation |
 | --- | --- | --- |
-| **Java 24** | **JDK-8328608 — Configurable New Session Tickets Count for TLSv1.3** | Giới thiệu system property `jdk.tls.server.newSessionTicketCount` trong SunJSSE |
-| **Java 25–27** | Tính năng tiếp tục tồn tại trong JDK mới | Vẫn có thể đặt `-D...Count=N`, nên xác minh đúng build/provider khi triển khai |
-| **Các nhánh JDK LTS có bản cập nhật mới** | Một số vendor/backport cũng mang tính năng này | **Không suy ra từ số major version**; kiểm tra release notes của bản update cụ thể |
+| **Java 24** | **JDK-8328608 — Configurable New Session Tickets Count for TLSv1.3** | Introduces the `jdk.tls.server.newSessionTicketCount` system property in SunJSSE |
+| **Java 25–27** | Feature continues to exist in newer JDKs | `-D...Count=N` can still be set; verify the exact build/provider when deploying |
+| **Newer updates of LTS JDK branches** | Some vendors/backports also include this feature | **Do not infer from major version number alone**; check the release notes of the specific update |
 
-Đây **không phải JEP**, **không phải preview API** và **không cần `--enable-preview`**. Nó là **tùy chọn triển khai SunJSSE** được công bố trong **JDK 24 Release Notes**, không phải phương thức chuẩn trong `SSLSocket` hay `SSLContext`.
+This is **not a JEP**, **not a preview API**, and **does not require `--enable-preview`**. It is a **SunJSSE implementation option** announced in the **JDK 24 Release Notes**, not a standard method on `SSLSocket` or `SSLContext`.
 
-> **Cảnh báo tên property:** Tên chính xác là **`jdk.tls.server.newSessionTicketCount`** (**có `Count` ở cuối**), theo Oracle JDK 24 Release Notes và mã triển khai SunJSSE. Một số bảng/tóm tắt tài liệu JSSE viết nhầm thành **`jdk.tls.server.newSessionTicket`** — không dùng tên thiếu `Count` để cấu hình số ticket. Java vẫn có thể chấp nhận một system property bất kỳ về mặt cú pháp, nên `System.getProperty(...)` có giá trị **không chứng minh** SunJSSE đã đọc property đó.
+> **Property name warning:** The exact name is **`jdk.tls.server.newSessionTicketCount`** (**with `Count` at the end**), per the Oracle JDK 24 Release Notes and SunJSSE implementation code. Some JSSE documentation tables/summaries mistakenly write **`jdk.tls.server.newSessionTicket`** — do not use the name missing `Count` to configure ticket counts. Java syntactically accepts any arbitrary system property, so `System.getProperty(...)` returning a value **does not prove** that SunJSSE read that property.
 
-## 2. TLS 1.3 session ticket là gì?
+## 2. What is a TLS 1.3 session ticket?
 
-### 2.1. Kết nối ban đầu và ticket được gửi sau handshake
+### 2.1. Initial connection and post-handshake tickets
 
-TLS 1.3 dùng **resumption PSK (pre-shared key)** cho phiên được nối lại. Sau khi handshake đầu tiên hoàn thành, server có thể gửi **một hoặc nhiều thông điệp `NewSessionTicket`** trên kết nối đã mã hóa. Client lưu các ticket có thể sử dụng cho những handshake sau, nếu cả hai bên và chính sách phiên cho phép.
+TLS 1.3 uses **PSK (pre-shared key) resumption** for resumed sessions. After the initial handshake completes, the server can send **one or more `NewSessionTicket` messages** over the encrypted connection. The client stores usable tickets for subsequent handshakes if both sides and session policies permit.
 
 ```text
           Client                                      JSSE TLS 1.3 Server
@@ -42,130 +42,130 @@ TLS 1.3 dùng **resumption PSK (pre-shared key)** cho phiên được nối lạ
             |<-- Certificate, CertificateVerify, Finished ----|
             |--- Finished ----------------------------------->|
             |                                                  |
-            |     Handshake hoàn tất, dữ liệu ứng dụng          |
+            |     Handshake complete, application data         |
             |<============ encrypted application data ========>|
             |                                                  |
             |<-- NewSessionTicket #1 (post-handshake) ---------|
-            |<-- NewSessionTicket #2 (nếu N >= 2) -------------|
+            |<-- NewSessionTicket #2 (if N >= 2) --------------|
             |                                                  |
-   đóng kết nối rồi mở kết nối TLS mới                          |
+   close connection, then open a new TLS connection             |
             |                                                  |
             |--- ClientHello + PSK identity/ticket ----------->|
-            |<-- ... resumption handshake, nếu được chấp nhận -|
+            |<-- ... resumption handshake, if accepted --------|
             |                                                  |
 ```
 
-Sơ đồ là **mô hình khái niệm**, không phải transcript bắt buộc theo đúng thứ tự từng record: TLS 1.3 cho phép `NewSessionTicket` được gửi sau handshake vào những thời điểm thích hợp; ứng dụng và client cần **thực sự xử lý dữ liệu sau handshake** để nhận nó.
+The diagram is a **conceptual model**, not a strict record-by-record transcript: TLS 1.3 allows `NewSessionTicket` to be sent post-handshake at appropriate times; both the application and client need to **actually process post-handshake data** to receive it.
 
-**Đừng nhầm**:
+**Do not confuse**:
 
-- **TLS 1.3 resumption**: handshake TLS mới có thể dựa vào PSK/ticket đã nhận.
-- **HTTP keep-alive hoặc HTTP/2 multiplexing**: nhiều request dùng **cùng kết nối TCP/TLS đang tồn tại**, **không cần** handshake mới, nên không phải phép thử TLS resumption.
-- **TLS session ID**: một trường nhìn thấy qua `SSLSession.getId()`; sự bằng nhau/khác nhau của session ID **không phải phép chứng minh duy nhất** cho PSK resumption trên TLS 1.3.
-- **0-RTT early data**: cơ chế tùy chọn khác của TLS 1.3, có rủi ro replay. Số lượng ticket **không phải công tắc trực tiếp** bật/tắt early data.
+- **TLS 1.3 resumption**: a new TLS handshake that can rely on a received PSK/ticket.
+- **HTTP keep-alive or HTTP/2 multiplexing**: multiple requests sharing the **same existing TCP/TLS connection**, **requiring no** new handshake, and therefore not testing TLS resumption.
+- **TLS session ID**: a field visible via `SSLSession.getId()`; equality or difference between session IDs **is not sole proof** of PSK resumption in TLS 1.3.
+- **0-RTT early data**: a separate optional TLS 1.3 mechanism with replay risks. Ticket count **is not a direct switch** to enable/disable early data.
 
-### 2.2. Nội dung và vòng đời ticket
+### 2.2. Ticket contents and lifecycle
 
-Một `NewSessionTicket` theo **RFC 8446 `4.6.1** mang các trường khái niệm như `ticket_lifetime`, `ticket_age_add`, `ticket_nonce`, `ticket` và extensions. Phần ticket có thể chứa trạng thái **được mã hóa và xác thực bởi server** hoặc là tham chiếu đến trạng thái phía server, tùy cách JSSE cấu hình.
+A `NewSessionTicket` per **RFC 8446 Section 4.6.1** carries conceptual fields such as `ticket_lifetime`, `ticket_age_add`, `ticket_nonce`, `ticket`, and extensions. The ticket payload may hold **server-encrypted and authenticated** state or a reference to server-side state, depending on how JSSE is configured.
 
-Client giữ ticket để thử nối lại phiên sau. Ticket **không phải plaintext certificate**, không phải cookie ứng dụng và không đồng nghĩa với việc client đã đăng nhập/được ủy quyền truy cập tài nguyên nghiệp vụ.
+The client keeps the ticket to attempt session resumption later. A ticket is **not a plaintext certificate**, not an application cookie, and does not mean the client is logged in or authorized to access business resources.
 
-Các yếu tố ảnh hưởng khả năng resumption:
+Factors affecting resumption capability:
 
-1. Client có nhận và lưu `NewSessionTicket` không?
-2. Ticket còn trong thời hạn và chưa bị invalidate/evict không?
-3. Server còn khóa/trạng thái có thể nhận diện ticket không?
-4. Hai lần handshake có tương thích về TLS version, SNI, ALPN, chính sách xác thực và provider không?
-5. Kết nối mới thật sự đến **TLS endpoint** có thể xử lý ticket đã cấp không?
+1. Does the client receive and store `NewSessionTicket`?
+2. Is the ticket still within its lifetime and not invalidated/evicted?
+3. Does the server still hold the keys/state needed to recognize the ticket?
+4. Are the two handshakes compatible on TLS version, SNI, ALPN, authentication policy, and provider?
+5. Does the new connection actually reach a **TLS endpoint** that can process the issued ticket?
 
-Vì vậy **tăng số lượng ticket** không đảm bảo một tỷ lệ resumption hoặc độ trễ cụ thể.
+Therefore, **increasing the ticket count** does not guarantee a specific resumption rate or latency.
 
-## 3. Cú pháp chính xác của `jdk.tls.server.newSessionTicketCount`
+## 3. Exact syntax of `jdk.tls.server.newSessionTicketCount`
 
-### 3.1. Đây là **Java system property**
+### 3.1. This is a **Java system property**
 
-Cú pháp đặt lúc **khởi động process server**:
+Syntax set when **starting the server process**:
 
 ```bash
 java -Djdk.tls.server.newSessionTicketCount=2 -jar server.jar
 ```
 
-Trong PowerShell 5.1, nên quote đối số có dấu chấm và dấu `=` nếu cần:
+In PowerShell 5.1, quote arguments containing dots and `=` if needed:
 
 ```powershell
 java '-Djdk.tls.server.newSessionTicketCount=2' -jar server.jar
 ```
 
-**Đặt trên JVM đang kết thúc TLS ở phía server**, không phải tùy tiện trên JVM của client HTTP. Nếu dịch vụ Java chạy sau một proxy thực hiện TLS termination, server JSSE bên trong Java **không phát ticket TLS của kết nối ngoài**; phải cấu hình proxy hoặc TLS terminator thực tế.
+**Set it on the JVM terminating TLS on the server side**, not arbitrarily on an HTTP client JVM. If a Java service runs behind a proxy performing TLS termination, the internal Java JSSE server **does not issue TLS tickets for the external connection**; you must configure the proxy or actual TLS terminator.
 
-Đây là **system property** (dùng `-D` hoặc một cấu hình launcher tương ứng), **không phải security property** đặt trong `conf/security/java.security`. Không dùng `-XX:` cho nó.
+This is a **system property** (set with `-D` or an equivalent launcher configuration), **not a security property** placed in `conf/security/java.security`. Do not use `-XX:` for it.
 
-### 3.2. Miền giá trị và mặc định
+### 3.2. Valid range and default
 
-| Giá trị `N` | Ý nghĩa ở SunJSSE TLS 1.3 server | Gợi ý |
+| Value `N` | Meaning on SunJSSE TLS 1.3 server | Recommendation |
 | ---: | --- | --- |
-| **0** | Không phát ticket resumption **mới** cho phiên đó | Hữu ích khi muốn thử hành vi không phát ticket hoặc có chính sách không cấp vé |
-| **1** | Phát một ticket khi điều kiện cho phép | **Giá trị mặc định** |
-| **2** | Cấu hình hai ticket | Kiểm thử nhiều ticket/client support nếu có yêu cầu |
-| **3–10** | Cấu hình nhiều ticket hơn, **tối đa 10** | Chỉ tăng sau khi đo lợi ích và overhead |
-| **-1, 11, chữ, rỗng, ...** | Giá trị không hợp lệ: **rơi về mặc định 1** trong SunJSSE hiện hành | Lỗi cấu hình cần phát hiện sớm |
-| **Không đặt property** | Mặc định **1** | Điểm xuất phát hợp lý |
+| **0** | Emit no **new** resumption tickets for that session | Useful for testing no-ticket behavior or enforcing a no-ticket policy |
+| **1** | Emit one ticket when conditions allow | **Default value** |
+| **2** | Configure two tickets | Test multi-ticket/client support if required |
+| **3–10** | Configure more tickets, **maximum 10** | Increase only after measuring benefits and overhead |
+| **-1, 11, text, empty, ...** | Invalid value: **falls back to default 1** in current SunJSSE | Configuration error that should be caught early |
+| **Property unset** | Default **1** | Sensible starting point |
 
-Theo Oracle JDK 24 Release Notes, property này nhận **một số nguyên trong khoảng 0–10**, **mặc định 1**. Mã `SSLConfiguration` trong OpenJDK kiểm tra giá trị, nếu không parse được hoặc nằm ngoài khoảng thì dùng mặc định. **Không viết CI với giả định JVM sẽ từ chối khởi động khi cấu hình `N=11`**; cần tự kiểm tra.
+According to Oracle JDK 24 Release Notes, this property accepts **an integer in the range 0–10**, **default 1**. OpenJDK's `SSLConfiguration` code checks the value; if it cannot be parsed or is out of range, it uses the default. **Do not write CI assuming the JVM will refuse to start when configured with `N=11`**; validate explicitly.
 
-Không hiểu “2 ticket” là “2 TCP connections”, “2 certificate” hoặc “2 phiên HTTP đăng nhập”. Các tickets là **khả năng cho các lần handshake TLS 1.3 tiếp theo**.
+Do not interpret “2 tickets” as “2 TCP connections”, “2 certificates”, or “2 logged-in HTTP sessions”. Tickets are **capabilities for subsequent TLS 1.3 handshakes**.
 
-### 3.3. Property được đọc khi JSSE khởi tạo
+### 3.3. The property is read when JSSE initializes
 
-SunJSSE xử lý giá trị property trong quá trình khởi tạo phần cấu hình SSL/TLS. Do vậy:
+SunJSSE processes the property value while initializing SSL/TLS configuration. Therefore:
 
 ```java
-// Chỉ minh họa đọc system property, KHÔNG phải xác nhận provider dùng nó.
+// Illustrates reading the system property only, NOT confirming the provider uses it.
 System.out.println(
     System.getProperty("jdk.tls.server.newSessionTicketCount", "(unset)")
 );
 ```
 
-**Không thay đổi liên tục** bằng `System.setProperty(...)` sau khi SSLContext/JSSE đã được khởi tạo rồi kỳ vọng mỗi handshake nhận số mới. Để chắc chắn, **đặt `-D...` trước khi JVM khởi tạo JSSE và khởi động lại tiến trình** mỗi khi đổi giá trị cấu hình.
+**Do not change it repeatedly** via `System.setProperty(...)` after `SSLContext`/JSSE has already initialized and expect each handshake to pick up the new number. To be certain, **set `-D...` before the JVM initializes JSSE and restart the process** whenever changing the configuration value.
 
-Nếu chính sách ứng dụng tự xác thực cấu hình trước khi tạo SSLContext, hãy dùng mã như sau:
+If application policy validates configuration before creating an `SSLContext`, use code like:
 
 ```java
 static int validateTicketCount(String raw) {
-    if (raw == null) return 1; // Giá trị mặc định tài liệu SunJSSE
+    if (raw == null) return 1; // Documented SunJSSE default value
     try {
         int count = Integer.parseInt(raw);
         if (count >= 0 && count <= 10) return count;
     } catch (NumberFormatException ignored) {
-        // Ứng dụng phải báo lỗi cấu hình, KHÔNG silently fallback.
+        // Application must report config error, NOT silently fall back.
     }
     throw new IllegalArgumentException(
-        "jdk.tls.server.newSessionTicketCount phải là số nguyên từ 0 đến 10"
+        "jdk.tls.server.newSessionTicketCount must be an integer from 0 to 10"
     );
 }
 ```
 
-Đây là **validation do ứng dụng chủ động làm**, không phải API riêng của JSSE; nó giúp CI/production **fail fast**, tránh việc Java âm thầm dùng `1` khi configuration provider bị sai.
+This is **proactive validation performed by the application**, not a dedicated JSSE API; it helps CI/production **fail fast**, avoiding Java silently falling back to `1` when a configuration provider supplies a bad value.
 
-## 4. So sánh với các cấu hình TLS khác để không dùng sai công tắc
+## 4. Comparing with other TLS settings to avoid flipping the wrong switch
 
-| Tùy chọn | Phạm vi | Không nên nhầm với |
+| Option | Scope | Do not confuse with |
 | --- | --- | --- |
-| **`jdk.tls.server.newSessionTicketCount`** | **Số NewSessionTicket mà SunJSSE server phát cho TLS 1.3** | Số session cache, timeout, số kết nối TCP |
-| `jdk.tls.server.sessionTicketTimeout` | Tuổi thọ session trong cache hoặc stateless resumption tickets, mặc định theo docs **86.400 giây** | **Số lượng** ticket được phát |
-| `jdk.tls.server.enableSessionTicketExtension` | Quyết định **kiểu stateful/stateless** của ticket ở phía server trong SunJSSE | Không phải cờ trực tiếp đặt count = 0 |
-| `jdk.tls.client.enableSessionTicketExtension` | Điều khiển extension cho client **TLS 1.2 trở về trước** | Không phải cách cấu hình số ticket TLS 1.3 server |
-| `SSLSessionContext.setSessionTimeout(int)` | Chỉnh session timeout theo `SSLSessionContext` | Không đổi số ticket mới server phát |
-| `jdk.tls.server.protocols` / `SSLParameters.setProtocols(...)` | Phiên bản TLS cho phép khi handshake | Không ép client thực sự tái sử dụng ticket |
-| `javax.net.debug=ssl,handshake` | Bật debug TLS handshake/post-handshake | Không thay đổi số ticket |
+| **`jdk.tls.server.newSessionTicketCount`** | **Number of `NewSessionTicket` messages SunJSSE server emits for TLS 1.3** | Session cache size, timeout, TCP connection count |
+| `jdk.tls.server.sessionTicketTimeout` | Lifetime of sessions in cache or stateless resumption tickets, documented default **86,400 seconds** | **Number** of tickets issued |
+| `jdk.tls.server.enableSessionTicketExtension` | Determines **stateful/stateless style** of server-side tickets in SunJSSE | Not a direct flag setting count = 0 |
+| `jdk.tls.client.enableSessionTicketExtension` | Controls the extension for **TLS 1.2 and earlier** clients | Not how TLS 1.3 server ticket count is configured |
+| `SSLSessionContext.setSessionTimeout(int)` | Adjusts session timeout per `SSLSessionContext` | Does not change how many new tickets the server emits |
+| `jdk.tls.server.protocols` / `SSLParameters.setProtocols(...)` | TLS versions allowed during handshake | Does not force clients to actually reuse tickets |
+| `javax.net.debug=ssl,handshake` | Enables TLS handshake/post-handshake debug logging | Does not change ticket count |
 
-**Nuance TLS 1.3 quan trọng:** theo Oracle JSSE Guide, `jdk.tls.server.enableSessionTicketExtension=false` không nhất thiết tắt **mọi TLS 1.3 resumption**; nó thay đổi cách **trạng thái ticket được lưu phía server**, trong khi TLS 1.3 dùng **PSK resumption extension**. Nếu muốn thử “không phát ticket mới” cho SunJSSE TLS 1.3, tùy chọn nhắm đúng là **`newSessionTicketCount=0`**.
+**Important TLS 1.3 nuance:** per the Oracle JSSE Guide, `jdk.tls.server.enableSessionTicketExtension=false` does not necessarily disable **all TLS 1.3 resumption**; it changes how **ticket state is stored on the server**, while TLS 1.3 uses the **PSK resumption extension**. If you want to test “emit no new tickets” for SunJSSE TLS 1.3, the right option is **`newSessionTicketCount=0`**.
 
-## 5. Ví dụ tối thiểu: kiểm tra property đã được SunJSSE nhận
+## 5. Minimal example: verifying the property was picked up by SunJSSE
 
-**`System.getProperty` chỉ chứng minh option đã đến JVM**. Để xác nhận *SunJSSE* thật sự đọc property, cần khiến JSSE tạo cấu hình, đồng thời bật TLS debug.
+**`System.getProperty` only proves the option reached the JVM**. To confirm *SunJSSE* actually read the property, make JSSE initialize its configuration while enabling TLS debugging.
 
-Tạo `Tls13TicketConfigProbe.java`:
+Create `Tls13TicketConfigProbe.java`:
 
 ```java
 import javax.net.ssl.SSLContext;
@@ -180,37 +180,37 @@ public class Tls13TicketConfigProbe {
         SSLContext context = SSLContext.getInstance("TLSv1.3");
         context.init(null, null, new SecureRandom());
 
-        // Tạo server-side engine để JVM khởi tạo cấu hình SunJSSE.
+        // Create a server-side engine so the JVM initializes SunJSSE configuration.
         SSLEngine engine = context.createSSLEngine();
         engine.setUseClientMode(false);
 
         System.out.println("provider=" + context.getProvider().getName());
         System.out.println("serverMode=" + !engine.getUseClientMode());
-        // Không có handshake/ticket trong probe này.
+        // No handshake/ticket occurs in this probe.
     }
 }
 ```
 
-Biên dịch và chạy trên JDK 24+:
+Compile and run on JDK 24+:
 
 ```bash
 javac Tls13TicketConfigProbe.java
 
-# 1 ticket (mặc định), không đặt property
+# 1 ticket (default), property unset
 java -Djavax.net.debug=ssl,handshake Tls13TicketConfigProbe
 
-# Cấu hình rõ 3 tickets
+# Explicitly configure 3 tickets
 java -Djdk.tls.server.newSessionTicketCount=3 \
      -Djavax.net.debug=ssl,handshake \
      Tls13TicketConfigProbe
 
-# Thử giá trị ngoài miền hợp lệ: JVM vẫn khởi động, dùng mặc định 1
+# Test out-of-range value: JVM still starts, uses default 1
 java -Djdk.tls.server.newSessionTicketCount=11 \
      -Djavax.net.debug=ssl,handshake \
      Tls13TicketConfigProbe
 ```
 
-**Minh họa phần log cần tìm** trong bản SunJSSE phù hợp:
+**Illustrative log lines to look for** in a matching SunJSSE build:
 
 ```text
 jdk.tls.server.newSessionTicketCount set to 3
@@ -219,21 +219,21 @@ jdk.tls.server.newSessionTicketCount defaults to 1
 as the property was not between 0 and 10
 ```
 
-Hai dòng minh họa thuộc **hai lần chạy khác nhau**, không phải cùng một process; tên lớp/số dòng trong debug thay đổi qua JDK/vendor.
+The two illustrative lines belong to **two separate runs**, not the same process; class names and line numbers in debug logs vary across JDKs/vendors.
 
-**Đã kiểm tra trực tiếp trên OpenJDK 25.0.1:** khi `N=3`, log `SSLConfiguration` xác nhận đã chọn `3`; khi `N=11`, log xác nhận **fallback về 1**. Tuy nhiên **probe không có TCP/TLS handshake**, nên **không thể chứng minh đã phát đúng 3 ticket**. Phần tiếp theo hướng dẫn kiểm thử bằng kết nối TLS 1.3 thực.
+**Directly verified on OpenJDK 25.0.1:** with `N=3`, the `SSLConfiguration` log confirms `3` was selected; with `N=11`, the log confirms **fallback to 1**. However, **the probe performs no TCP/TLS handshake**, so it **cannot prove 3 tickets were actually emitted**. The next section guides testing with real TLS 1.3 connections.
 
-## 6. Bài thực hành: server và client TLS 1.3 chạy trên localhost
+## 6. Hands-on lab: TLS 1.3 server and client running on localhost
 
-Bài tập này dùng **`SSLServerSocket`/`SSLSocket` từ JSSE** và một **certificate thử nghiệm**. Nó giúp quan sát `NewSessionTicket` qua TLS debug, **không dùng máy chủ mạng công cộng hoặc secret production**.
+This exercise uses **`SSLServerSocket`/`SSLSocket` from JSSE** and a **test certificate**. It lets you observe `NewSessionTicket` via TLS debug logs, **without using public servers or production secrets**.
 
-### 6.1. Tạo keystore và truststore thử nghiệm
+### 6.1. Create a test keystore and truststore
 
-Chạy **chỉ trong thư mục bài thực hành cục bộ**, không đưa khóa riêng vào Git:
+Run **only in a local lab directory**, and never commit private keys to Git:
 
 ```bash
-# Tạo khóa EC + certificate tự ký, chỉ dùng cho localhost.
-# Mật khẩu ví dụ cố ý đơn giản: KHÔNG dùng trên production.
+# Generate an EC key + self-signed certificate for localhost only.
+# Example passwords are intentionally simple: DO NOT use in production.
 keytool -genkeypair \
   -alias local-server \
   -keyalg EC -groupname secp256r1 \
@@ -246,14 +246,14 @@ keytool -genkeypair \
   -storepass changeit \
   -keypass changeit
 
-# Xuất certificate công khai, không xuất private key.
+# Export the public certificate, without exporting the private key.
 keytool -exportcert \
   -alias local-server \
   -keystore dev-server.p12 \
   -storepass changeit \
   -file dev-server.cer
 
-# Chỉ trong test: tin cậy certificate tự ký này ở client.
+# For testing only: trust this self-signed certificate on the client.
 keytool -importcert -noprompt \
   -alias local-server \
   -file dev-server.cer \
@@ -262,7 +262,7 @@ keytool -importcert -noprompt \
   -storepass changeit
 ```
 
-**Không sử dụng** trust-all `X509TrustManager`, `HostnameVerifier` luôn trả `true`, hay `-Djavax.net.ssl.trustStore` trỏ đến một truststore “trống” để cho handshake qua. Bài thực hành giữ nguyên kiểm tra trust và hostname: certificate có SAN `127.0.0.1`, client kết nối đến **127.0.0.1**.
+**Do not use** a trust-all `X509TrustManager`, a `HostnameVerifier` that always returns `true`, or `-Djavax.net.ssl.trustStore` pointing to an “empty” truststore to force the handshake through. The lab preserves trust and hostname checks: the certificate has SAN `127.0.0.1`, and the client connects to **127.0.0.1**.
 
 ### 6.2. Server: `Tls13TicketServer.java`
 
@@ -280,7 +280,7 @@ import javax.net.ssl.SSLSocket;
 
 public class Tls13TicketServer {
     public static void main(String[] args) throws Exception {
-        char[] password = "changeit".toCharArray(); // Chỉ dùng local demo
+        char[] password = "changeit".toCharArray(); // Local demo only
         KeyStore store = KeyStore.getInstance("PKCS12");
         try (InputStream in =
                  Files.newInputStream(Path.of("dev-server.p12"))) {
@@ -307,7 +307,7 @@ public class Tls13TicketServer {
             listener.setEnabledProtocols(new String[] {"TLSv1.3"});
             System.out.println("Listening on 127.0.0.1:8443");
 
-            // Phục vụ 3 kết nối, đủ cho client thử reuse session ticket.
+            // Serve 3 connections, enough for the client to try reusing a session ticket.
             for (int n = 1; n <= 3; n++) {
                 try (SSLSocket socket = (SSLSocket) listener.accept()) {
                     socket.setEnabledProtocols(new String[] {"TLSv1.3"});
@@ -316,11 +316,11 @@ public class Tls13TicketServer {
                     System.out.println("server handshake " + n + ": " +
                         socket.getSession().getProtocol());
 
-                    // Trao đổi data để phía client có cơ hội xử lý
-                    // thông điệp post-handshake NewSessionTicket.
+                    // Exchange data so the client has a chance to process
+                    // post-handshake NewSessionTicket messages.
                     socket.getOutputStream().write(42);
                     socket.getOutputStream().flush();
-                    socket.getInputStream().read(); // Đọc 1 byte xác nhận
+                    socket.getInputStream().read(); // Read 1 confirmation byte
                 }
             }
         }
@@ -328,7 +328,7 @@ public class Tls13TicketServer {
 }
 ```
 
-**Chú ý:** server giới hạn 3 kết nối nên kết thúc sau khi client hoàn thành. Port 8443 chỉ dành cho localhost; không chạy demo này như một dịch vụ TLS mở Internet. Chương trình **không báo số tickets đã gửi bằng Java API công khai**, vì vậy cần xem TLS debug log hoặc instrumentation phù hợp.
+**Note:** the server stops after 3 connections, exiting once the client finishes. Port 8443 is for localhost only; do not run this demo as an Internet-facing TLS service. The program **does not report the number of sent tickets via a public Java API**, so inspect TLS debug logs or appropriate instrumentation.
 
 ### 6.3. Client: `Tls13TicketClient.java`
 
@@ -356,7 +356,7 @@ public class Tls13TicketClient {
         );
         tmf.init(trust);
 
-        // Dùng CÙNG một SSLContext để client có cơ hội cache tickets.
+        // Reuse the SAME SSLContext so the client can cache tickets.
         SSLContext context = SSLContext.getInstance("TLSv1.3");
         context.init(null, tmf.getTrustManagers(), new SecureRandom());
 
@@ -366,7 +366,7 @@ public class Tls13TicketClient {
                         "127.0.0.1", 8443)) {
                 socket.setEnabledProtocols(new String[] {"TLSv1.3"});
 
-                // Quan trọng: kiểm tra certificate đúng địa chỉ server.
+                // Important: verify certificate matches the server address.
                 SSLParameters params = socket.getSSLParameters();
                 params.setEndpointIdentificationAlgorithm("HTTPS");
                 socket.setSSLParameters(params);
@@ -388,53 +388,53 @@ public class Tls13TicketClient {
 }
 ```
 
-**Vì sao dùng lại `SSLContext`?** JSSE có thể giữ session/ticket trong session cache gắn với context. Nếu mỗi lần tạo context mới, client khó có cơ hội dùng lại ticket ở handshake tiếp theo. Trong production, session resumption còn phụ thuộc server, ALPN/SNI, chính sách authentication và lifecycle của ticket.
+**Why reuse `SSLContext`?** JSSE can store sessions/tickets in a session cache bound to the context. Creating a new context each time makes it unlikely the client can reuse a ticket in the next handshake. In production, session resumption also depends on the server, ALPN/SNI, authentication policy, and ticket lifecycle.
 
-### 6.4. Biên dịch và chạy ở hai terminal
+### 6.4. Compile and run in two terminals
 
 ```bash
-# Trong thư mục chứa 2 file Java + keystore/truststore demo:
+# In the directory containing both Java files + demo keystore/truststore:
 javac Tls13TicketServer.java Tls13TicketClient.java
 
-# Terminal 1: chạy server. Chạy trước client.
+# Terminal 1: run server. Start before client.
 java -Djdk.tls.server.newSessionTicketCount=2 \
      -Djavax.net.debug=ssl,handshake \
      Tls13TicketServer 2> server-2.log
 
-# Terminal 2: mở terminal khác, sau khi thấy "Listening...":
+# Terminal 2: open another terminal, after seeing "Listening...":
 java -Djavax.net.debug=ssl,handshake \
      Tls13TicketClient 2> client-2.log
 ```
 
-Nếu đang dùng **Windows PowerShell**:
+If using **Windows PowerShell**:
 
 ```powershell
 # Terminal 1
 javac Tls13TicketServer.java Tls13TicketClient.java
 java '-Djdk.tls.server.newSessionTicketCount=2' '-Djavax.net.debug=ssl,handshake' Tls13TicketServer 2> server-2.log
 
-# Terminal 2 (chạy sau khi server listening)
+# Terminal 2 (run after server is listening)
 java '-Djavax.net.debug=ssl,handshake' Tls13TicketClient 2> client-2.log
 ```
 
-Khi hai chương trình khớp keystore và truststore, server và client dự kiến in **ba lần `TLSv1.3`**. Nếu nhận `Connection refused`, kiểm tra server đã chạy và port chưa bị chiếm; nếu `SSLHandshakeException` hoặc `PKIX path building failed`, kiểm tra **truststore, certificate SAN và endpoint identification**. Không tắt certificate validation để ép test qua.
+When both programs match their keystore and truststore, server and client are expected to print **`TLSv1.3` three times**. If you get `Connection refused`, verify the server is running and the port is free; if `SSLHandshakeException` or `PKIX path building failed`, check the **truststore, certificate SAN, and endpoint identification**. Do not disable certificate validation to force the test to pass.
 
-### 6.5. Kiểm tra ticket trong debug log
+### 6.5. Inspecting tickets in debug logs
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
-# Tìm log phát ticket phía SERVER:
+# Find ticket emission logs on the SERVER side:
 grep -n "NewSessionTicket" server-2.log
 
-# Tìm log nhận ticket phía CLIENT:
+# Find ticket consumption logs on the CLIENT side:
 grep -n "NewSessionTicket" client-2.log
 
-# Tìm thêm dấu hiệu PSK resumption trong các handshake sau:
+# Also search for PSK resumption markers in subsequent handshakes:
 grep -n "pre_shared_key\|PreSharedKey\|resum" client-2.log
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Select-String -Path server-2.log -Pattern 'NewSessionTicket'
@@ -442,7 +442,7 @@ Select-String -Path client-2.log -Pattern 'NewSessionTicket'
 Select-String -Path client-2.log -Pattern 'pre_shared_key','PreSharedKey','resum'
 ```
 
-Các log có thể có dấu hiệu kiểu:
+Logs may show indicators like:
 
 ```text
 Produced NewSessionTicket message
@@ -450,63 +450,63 @@ Consuming NewSessionTicket message
 pre_shared_key
 ```
 
-**Không bảo đảm chính xác những chuỗi này ở mọi JDK/vendor.** Một số bản JSSE ghi trace nhiều dòng, có thể in cả nội dung nhị phân của ticket, certificate chain hoặc thông tin phiên. **Không đưa nguyên log `javax.net.debug` lên hệ thống log công khai**, vì nó có thể chứa dữ liệu nhạy cảm và metadata đủ giúp phân tích giao tiếp TLS.
+**These exact strings are not guaranteed across every JDK/vendor.** Some JSSE builds emit multi-line traces and may print binary ticket contents, certificate chains, or session details. **Do not send raw `javax.net.debug` logs to public logging systems**, as they may contain sensitive data and metadata sufficient to analyze TLS traffic.
 
-**Phương pháp đo đúng:** server phục vụ **3 TLS connections** nên `N = 2` có thể dẫn đến **nhiều hơn 2 dòng `NewSessionTicket` trong toàn bộ log**. Phải **phân nhóm theo từng handshake/connection**, không lấy tổng số dòng trên toàn file so trực tiếp với `N`. TLS record và post-handshake messages có thể được gửi/nhận ở những thời điểm khác nhau; nên giữ kết nối và trao đổi application data để client có cơ hội đọc tickets.
+**Proper measurement method:** the server handles **3 TLS connections**, so `N = 2` can result in **more than 2 `NewSessionTicket` lines across the whole log**. You must **group by each handshake/connection**, rather than comparing the total line count across the entire file directly against `N`. TLS records and post-handshake messages can be sent/received at different times; keep the connection open and exchange application data so the client can read tickets.
 
-### 6.6. Chạy đối chiếu `N = 0, 1, 2, 3`
+### 6.6. Comparative runs with `N = 0, 1, 2, 3`
 
-Lần lượt **khởi động lại server** và **chạy lại client bằng process mới** trong bốn vòng (chỉ một server trên port 8443 mỗi lúc):
+Successively **restart the server** and **re-run the client in a new process** over four rounds (only one server on port 8443 at a time):
 
 ```bash
-# Ví dụ lần chạy KHÔNG cấp ticket mới:
+# Example run issuing NO new tickets:
 java -Djdk.tls.server.newSessionTicketCount=0 \
      -Djavax.net.debug=ssl,handshake Tls13TicketServer 2> server-0.log
 
-# Sau đó chạy client từ terminal thứ hai.
+# Then run the client from the second terminal.
 java -Djavax.net.debug=ssl,handshake \
      Tls13TicketClient 2> client-0.log
 ```
 
-Làm tương tự với `1`, `2` và `3`, đổi tên log tương ứng. Mỗi lần **cần khởi động server mới**, vì property được xử lý trong pha JSSE initialization. **Khởi động client mới** cũng giúp loại bỏ tickets/cache giữa các kịch bản. Việc thử `N=0` là một phép kiểm tra **không cấp ticket mới**, không phải tuyên bố mọi cached resumption ticket cũ trên thế giới đã bị thu hồi.
+Repeat similarly for `1`, `2`, and `3`, renaming the log files accordingly. Each time you **must start a new server**, because the property is processed during the JSSE initialization phase. **Starting a new client** also clears tickets/caches between scenarios. Testing `N=0` is a test of **issuing no new tickets**, not a claim that every previously cached resumption ticket everywhere is revoked.
 
-| Kịch bản | Mong đợi ở server JSSE TLS 1.3 | Kiểm thử thêm |
+| Scenario | Expected on SunJSSE TLS 1.3 server | Additional check |
 | --- | --- | --- |
-| **N=0** | Không phát `NewSessionTicket` mới cho handshake đủ điều kiện | Các kết nối thường vẫn handshake đầy đủ |
-| **N=1** | Một ticket mới mỗi session đủ điều kiện | Client có thể sử dụng ticket cho handshake sau |
-| **N=2** | Hai tickets mới mỗi session đủ điều kiện | Client có thể nhận/lưu nhiều tickets |
-| **N=3** | Ba tickets mới mỗi session đủ điều kiện | Đo overhead thêm và khả năng thực tế của client |
+| **N=0** | No new `NewSessionTicket` emitted for eligible handshakes | Connections normally still perform full handshakes |
+| **N=1** | One new ticket per eligible session | Client can use the ticket for a later handshake |
+| **N=2** | Two new tickets per eligible session | Client can receive/store multiple tickets |
+| **N=3** | Three new tickets per eligible session | Measure extra overhead and actual client capability |
 
-Đây là **mục đích cấu hình**, không phải lời hứa rằng một client bất kỳ sẽ luôn **nhận, lưu hoặc sử dụng chính xác N tickets**. Phân tích cụ thể sẽ phụ thuộc protocol, JSSE provider, version và thao tác đóng kết nối.
+This is a **configuration target**, not a guarantee that any arbitrary client will always **receive, store, or use exactly N tickets**. Specific behavior depends on the protocol, JSSE provider, version, and connection-closing sequence.
 
-## 7. Kiểm tra lỗi cấu hình: không để SunJSSE fallback âm thầm
+## 7. Validating misconfiguration: do not let SunJSSE silently fall back
 
-### 7.1. Invalid values không nhất thiết làm JVM thất bại
+### 7.1. Invalid values do not necessarily fail the JVM
 
-Theo OpenJDK `SSLConfiguration`, các giá trị ngoài miền hoặc không parse được khiến SunJSSE dùng mặc định **1**. Ví dụ:
+According to OpenJDK `SSLConfiguration`, out-of-range or unparseable values cause SunJSSE to default to **1**. For example:
 
 ```bash
-# KHÔNG HỢP LỆ: sẽ fallback 1 trong SunJSSE, không phải "11 tickets".
+# INVALID: falls back to 1 in SunJSSE, not "11 tickets".
 java -Djdk.tls.server.newSessionTicketCount=11 \
      -Djavax.net.debug=ssl,handshake Tls13TicketConfigProbe
 
-# KHÔNG HỢP LỆ: không thể parse số nguyên.
+# INVALID: cannot parse as integer.
 java -Djdk.tls.server.newSessionTicketCount=many \
      -Djavax.net.debug=ssl,handshake Tls13TicketConfigProbe
 ```
 
-**Trên OpenJDK 25.0.1**, việc khởi tạo JSSE với `11` đã được kiểm tra và sinh debug line có nghĩa:
+**On OpenJDK 25.0.1**, initializing JSSE with `11` was tested and produced a meaningful debug line:
 
 ```text
 jdk.tls.server.newSessionTicketCount defaults to 1
 as the property was not between 0 and 10
 ```
 
-Đừng dùng giá trị ngoài khoảng như cách “vô hiệu hóa số ticket” hoặc trông đợi một `IllegalArgumentException` lúc startup. Nếu chính sách của hệ thống yêu cầu `N=0` hoặc `N=2`, cấu hình sai làm fallback `1` có thể thay đổi hành vi mà dashboard không phát hiện ngay.
+Do not use an out-of-range value as a way to “disable ticket count” or expect an `IllegalArgumentException` at startup. If system policy requires `N=0` or `N=2`, a bad config falling back to `1` can alter behavior without dashboards noticing immediately.
 
-### 7.2. Một bước validate dễ đưa vào CI
+### 7.2. An easy validation step for CI
 
-Ứng dụng có thể xác minh property **trước khi khởi tạo bất kỳ JSSE context nào**:
+An application can validate the property **before initializing any JSSE context**:
 
 ```java
 public final class TicketConfigGuard {
@@ -524,23 +524,23 @@ public final class TicketConfigGuard {
 }
 ```
 
-Đoạn trên **ném `NumberFormatException`** nếu input không phải số nguyên; đó là một kiểu `IllegalArgumentException` có thể báo lỗi cấu hình rõ ràng thay vì silently fallback. Khi tích hợp production, nên ghi rõ tên cấu hình/giá trị số (không phải key material), **fail fast** và chỉ cho phép những giá trị được nhóm bảo mật phê duyệt.
+This snippet **throws `NumberFormatException`** if the input is not an integer; that is a type of `IllegalArgumentException` that clearly reports configuration errors instead of silently falling back. When integrating into production, log the property name/numeric value (never key material), **fail fast**, and allow only values approved by the security team.
 
-**Cẩn trọng:** kiểm tra `System.getProperty` không xác nhận TLS được termination ở JVM và không xác nhận provider chọn SunJSSE. Phải kết hợp với **TLS handshake test** và kiểm tra **`SSLContext.getProvider()`**.
+**Caution:** checking `System.getProperty` does not confirm TLS terminates in the JVM and does not confirm SunJSSE is the chosen provider. Pair it with a **TLS handshake test** and check **`SSLContext.getProvider()`**.
 
-### 7.3. Tên property thiếu `Count` rất dễ bị bỏ sót
+### 7.3. Missing `Count` in the property name is easy to overlook
 
 ```bash
-# SAI: tên xuất hiện thiếu hậu tố trong một số bảng/tóm tắt tài liệu.
+# INCORRECT: name appears without suffix in some doc tables/summaries.
 java -Djdk.tls.server.newSessionTicket=3 -jar server.jar
 
-# ĐÚNG: tên được Oracle JDK 24 Release Notes và mã SunJSSE sử dụng.
+# CORRECT: name used by Oracle JDK 24 Release Notes and SunJSSE code.
 java -Djdk.tls.server.newSessionTicketCount=3 -jar server.jar
 ```
 
-Java chấp nhận nhiều tên `-D` không biết trước như những giá trị system properties thông thường; do đó **lệnh sai vẫn có thể khởi động**. Phần cấu hình TLS sẽ **không nhận đúng yêu cầu 3 tickets** khi chỉ đặt tên sai.
+Java accepts many unrecognized `-D` names as ordinary system properties; thus **the wrong command can still start**. The TLS configuration will **not pick up the 3-ticket request** when the wrong name is set.
 
-Kiểm tra trước khi deploy:
+Verify before deploying:
 
 ```text
 Expected key: jdk.tls.server.newSessionTicketCount
@@ -551,47 +551,47 @@ TLS termination: Java JVM (verify)
 TLS version: TLSv1.3 (verify)
 ```
 
-## 8. Tác động hiệu năng và bảo mật: khi nào chỉnh số ticket?
+## 8. Performance and security impact: when to adjust the ticket count?
 
-### 8.1. Vì sao có thể muốn nhiều hơn một ticket?
+### 8.1. Why might you want more than one ticket?
 
-Trong TLS 1.3, client có thể lưu và sử dụng tickets cho **những kết nối tương lai**. Việc cấp nhiều ticket có thể hữu ích trong các client/workload có nhiều khả năng reconnect hoặc sử dụng các vé theo chính sách một lần. Tuy nhiên, lợi ích phụ thuộc:
+In TLS 1.3, clients can store and use tickets for **future connections**. Issuing multiple tickets can help with clients/workloads that frequently reconnect or consume tickets under a single-use policy. However, the benefit depends on:
 
-- Client có cache/consume được nhiều tickets không?
-- Cùng TLS termination point hoặc cùng cụm server có chấp nhận ticket cũ không?
-- Session ticket lifetime và session cache có phù hợp không?
-- Số lượng handshakes mới so với số request dùng kết nối sẵn có là bao nhiêu?
-- Chi phí full TLS 1.3 handshake, CPU crypto và TLS handshake latency thực tế là bao nhiêu?
+- Does the client cache/consume multiple tickets?
+- Does the same TLS termination point or server cluster accept older tickets?
+- Are session ticket lifetime and session cache settings appropriate?
+- What is the ratio of new handshakes to requests reusing existing connections?
+- What are the actual full TLS 1.3 handshake cost, crypto CPU, and TLS handshake latency?
 
-**Không** kết luận `N=10` chắc chắn tối ưu, bởi mỗi ticket bổ sung cũng tiêu tốn **bytes trên wire, thời gian tạo/giải mã, bộ nhớ/metadata ở client** và có thể có những chi phí quản trị phiên.
+**Do not** assume `N=10` is guaranteed to be optimal, because each extra ticket also consumes **bytes on the wire, creation/decryption time, client memory/metadata**, and potential session-management overhead.
 
-### 8.2. Vì sao có thể chọn `0`?
+### 8.2. Why might you choose `0`?
 
-Một hệ thống có chính sách không muốn **phát ticket TLS 1.3 mới** có thể chọn:
+A system whose policy forbids **issuing new TLS 1.3 tickets** can choose:
 
 ```bash
 java -Djdk.tls.server.newSessionTicketCount=0 -jar server.jar
 ```
 
-Điều này hữu ích khi thử bắt buộc các kết nối mới **không có ticket được cấp từ phiên trước trong phép thử ấy**, hoặc khi cần giảm việc phát resumption credentials. Nhưng **không nên suy diễn**:
+This is useful when testing that new connections **do not have a ticket issued from a prior session in that test**, or when reducing resumption-credential issuance. However, **do not extrapolate**:
 
-- “Mọi TLS session đã tồn tại bị đăng xuất”: **không đúng**, kết nối đang mở vẫn có thể tiếp tục.
-- “Mọi ticket cũ lập tức vô hiệu”: **không được bảo đảm**, ticket/cached state cũ phải được quản lý riêng.
-- “Bảo vệ dữ liệu ứng dụng không cần authn/authz”: **không đúng**.
-- “Mọi implementation TLS/server ở ngoài JVM đều tuân theo”: **không đúng**.
-- “Tắt session ticket chắc chắn cải thiện bảo mật toàn diện”: **không thể kết luận chỉ từ một flag**.
+- “All existing TLS sessions are logged out”: **false**, already-open connections can continue.
+- “All old tickets are immediately invalidated”: **not guaranteed**, prior tickets/cached state must be managed separately.
+- “Application data is protected without authn/authz”: **false**.
+- “Every TLS/server implementation outside the JVM obeys this”: **false**.
+- “Disabling session tickets guarantees overall security improvement”: **cannot be concluded from a single flag**.
 
-Quản lý ticket signing/encryption keys, thời gian tồn tại, nguy cơ replay và chiến lược vô hiệu hóa phải được thiết kế phù hợp với hạ tầng TLS thực tế.
+Ticket signing/encryption key management, lifetimes, replay risks, and invalidation strategies must be designed for the actual TLS infrastructure.
 
-### 8.3. Không nhầm resumption với authentication hoặc authorization
+### 8.3. Do not confuse resumption with authentication or authorization
 
-Một ticket giúp tăng tốc TLS resumption, không tự cấp quyền đọc đơn hàng, xem file hoặc thanh toán. Nếu user bị thu hồi quyền sau khi ticket được cấp, **ứng dụng vẫn phải kiểm tra quyền ở tầng nghiệp vụ** trên từng request theo chính sách hiện hành.
+A ticket speeds up TLS resumption; it does not grant permission to read orders, view files, or process payments. If a user's permissions are revoked after a ticket is issued, **the application must still enforce business-layer authorization** on every request per current policy.
 
-Với mTLS, chính sách về client certificate và khả năng resume cần test riêng; đừng kết luận rằng đổi `N` là đủ để buộc mọi kết nối sau phải thực hiện lại **toàn bộ** bước xác thực mà protocol/application yêu cầu.
+With mTLS, client certificate policy and resumability must be tested separately; do not assume changing `N` suffices to force every subsequent connection to re-run **all** authentication steps required by protocol or application.
 
-## 9. Bối cảnh triển khai: property có thật sự tác dụng không?
+## 9. Deployment context: does the property actually take effect?
 
-### 9.1. Java trực tiếp kết thúc TLS
+### 9.1. Java terminates TLS directly
 
 ```text
 User/Browser ── TLS 1.3 ──> Java/SunJSSE server
@@ -599,161 +599,161 @@ User/Browser ── TLS 1.3 ──> Java/SunJSSE server
                                └─ -Djdk.tls.server.newSessionTicketCount=2
 ```
 
-Trong mô hình này, property có thể tác động đúng **server-side TLS handshake**. Cần bảo đảm ứng dụng sử dụng **SunJSSE**, không tùy chọn chuyển sang native TLS provider bên thứ ba.
+In this setup, the property can govern the **server-side TLS handshake**. Ensure the application uses **SunJSSE**, rather than switching to a third-party native TLS provider.
 
-### 9.2. TLS termination ở proxy hoặc load balancer
+### 9.2. TLS termination at a proxy or load balancer
 
 ```text
 User/Browser ── TLS ──> Load balancer/Proxy ── HTTP ──> Java service
                                |
-                               └─ Ticket TLS của kết nối ngoài nằm ở đây
+                               └─ TLS tickets for the external connection live here
 ```
 
-Đặt `-D...Count=2` trên **Java service** không làm load balancer phát thêm tickets. Nếu **proxy→Java** cũng chạy TLS, đó là **một kết nối TLS riêng**: phải xác định muốn cấu hình phía nào.
+Setting `-D...Count=2` on the **Java service** does not make the load balancer emit more tickets. If **proxy→Java** also uses TLS, that is a **separate TLS connection**: determine which hop you intend to configure.
 
-Các ví dụ phổ biến là TLS do nginx, Envoy, cloud LB hoặc native OpenSSL provider xử lý. **Không gán tùy chọn SunJSSE cho một TLS stack không dùng SunJSSE** và mong có hiệu lực.
+Common examples include TLS handled by nginx, Envoy, cloud LBs, or native OpenSSL providers. **Do not apply a SunJSSE option to a non-SunJSSE TLS stack** and expect it to work.
 
-### 9.3. Cụm nhiều server
+### 9.3. Multi-server clusters
 
-Ở môi trường có nhiều replica, session ticket phát bởi replica A chỉ hữu ích nếu endpoint nhận handshake kế tiếp **có thể hiểu/giải mã ticket** theo kiến trúc của provider. Việc cấp **10 tickets** từ A không giải quyết được vấn đề **ticket keys không được chia sẻ/đồng bộ** hoặc traffic đi sang proxy khác.
+In multi-replica environments, a session ticket issued by replica A is only useful if the endpoint receiving the next handshake **can understand/decrypt the ticket** per the provider's architecture. Issuing **10 tickets** from A does not solve **unshared/unsynchronized ticket keys** or traffic routing to a different proxy.
 
-Đo resumption rate **trên đúng TLS terminator** và từng nhóm client. Không suy ra từ metric application-level session hoặc từ tốc độ endpoint mà không quan sát TLS layer.
+Measure resumption rate **on the actual TLS terminator** and per client group. Do not infer it from application-level session metrics or endpoint latency without observing the TLS layer.
 
-## 10. Hướng dẫn benchmark và quan sát
+## 10. Benchmarking and observability guide
 
-### 10.1. Những số liệu cần thu thập
+### 10.1. Metrics to collect
 
-| Chỉ số | Vì sao cần |
+| Metric | Why it is needed |
 | --- | --- |
-| Số full TLS 1.3 handshakes | Chi phí bắt tay không có PSK resumption |
-| Số resumption/PSK handshakes thành công | Mục tiêu tối ưu thực sự, không chỉ số tickets phát |
-| TLS handshake latency p50/p95/p99 | Độ trễ của phần thiết lập TLS |
-| CPU TLS termination | Thay đổi công việc crypto và tạo tickets |
-| Bytes handshake/post-handshake | Chi phí truyền nhiều tickets |
-| Tỷ lệ reconnect và connection reuse | Một ứng dụng chủ yếu dùng keep-alive có thể ít hưởng lợi |
-| Memory/session cache và ticket lifetime | Chi phí phía client/server, điều kiện reuse |
-| TLS errors, negotiation failures | Bảo đảm thay đổi không gây lỗi tương thích |
+| Full TLS 1.3 handshake count | Cost of handshakes without PSK resumption |
+| Successful resumption/PSK handshake count | Actual optimization target, not just emitted ticket count |
+| TLS handshake latency p50/p95/p99 | Latency of TLS establishment |
+| TLS termination CPU | Changes in crypto work and ticket generation |
+| Handshake/post-handshake bytes | Wire cost of sending multiple tickets |
+| Reconnect and connection-reuse rate | Apps mostly using keep-alive may gain little benefit |
+| Memory/session cache and ticket lifetime | Client/server cost and reuse eligibility |
+| TLS errors, negotiation failures | Ensure the change causes no compatibility errors |
 
-Đo dưới **cùng JDK build, provider, certificate, TLSv1.3, traffic, CPU limit và client pool**. Thay đổi **chỉ N** trong mỗi lần test nếu muốn phân lập tác động của property.
+Measure under the **same JDK build, provider, certificate, TLSv1.3, traffic, CPU limit, and client pool**. Vary **only N** per test run if you want to isolate the property's impact.
 
-### 10.2. Vì sao không dựa vào `SSLSession.getId()`?
+### 10.2. Why not rely on `SSLSession.getId()`?
 
-`SSLSession` là API tổng quát cho TLS sessions; trong TLS 1.3, cache, PSK và session tickets có chi tiết triển khai riêng. So sánh hai `getId()` và nhận “trùng” hoặc “khác” **không phải phép kiểm chứng độc lập đầy đủ** rằng server đã chấp nhận **PSK resumption**.
+`SSLSession` is a general API for TLS sessions; in TLS 1.3, caches, PSKs, and session tickets have specific implementation details. Comparing two `getId()` values and seeing “equal” or “different” **is not sufficient independent proof** that the server accepted **PSK resumption**.
 
-Ưu tiên xem **TLS handshake transcript** và dấu hiệu `pre_shared_key` từ JSSE debug, hoặc dùng metric của **TLS terminator** nếu nó xuất được handshake-resumption events. Không dựa vào đếm dòng debug duy nhất vì format thay đổi qua phiên bản.
+Prefer inspecting the **TLS handshake transcript** and `pre_shared_key` indicators from JSSE debug logs, or using metrics from the **TLS terminator** if it exports handshake-resumption events. Do not rely on counting a single debug line string because log formats change across versions.
 
-### 10.3. Một test thành công chưa đủ chứng minh resumption luôn xảy ra
+### 10.3. One successful test does not prove resumption always occurs
 
-Ngay cả khi `N=2`, client có thể:
+Even with `N=2`, a client may:
 
-- Không đọc thông điệp post-handshake trước khi đóng kết nối.
-- Có cache bị xóa, timeout hoặc policy không cho reuse.
-- Kết nối tới endpoint khác không giải được ticket cũ.
-- Negotiation bị thay đổi khiến server từ chối ticket.
+- Fail to read post-handshake messages before closing the connection.
+- Have its cache cleared, timed out, or restricted by a reuse policy.
+- Connect to another endpoint unable to decrypt the old ticket.
+- Change negotiation parameters, causing the server to reject the ticket.
 
-Vì thế, đánh giá tính năng bằng nhiều lần kết nối với **một client context có session cache**, xử lý data sau handshake, và xác nhận server **thật sự chấp nhận PSK**. Không coi “không thấy resumption một lần” là “property không hoạt động”.
+Therefore, evaluate the feature across multiple connections using **one client context with a session cache**, process post-handshake data, and confirm the server **actually accepts PSK**. Do not treat “resumption wasn't seen once” as “the property doesn't work”.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common errors and troubleshooting
 
-| Dấu hiệu | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Check steps |
 | --- | --- | --- |
-| Có `System.getProperty` nhưng số ticket không đổi | Đặt **sai tên**, thiếu `Count`; JSSE đã init trước khi đặt | Kiểm tra exact key, đặt `-D` lúc startup, bật debug |
-| `N=11` nhưng không có exception | SunJSSE fallback về mặc định `1` | Validate cấu hình ở ứng dụng/CI, tìm debug fallback |
-| `N=0` nhưng client vẫn có session/cached state cũ | Cờ chỉ ngăn **phát ticket mới**, không xóa trạng thái trước đó | Dùng fresh client process/cache và kiểm tra ticket lifetime |
-| Server log có nhiều hơn `N` dòng `NewSessionTicket` | Nhiều TLS handshakes/connections, có thể phát lại ticket mỗi session | Nhóm log theo handshake/connection |
-| Client không thấy `Consuming NewSessionTicket` | Không đọc post-handshake data, đóng socket quá sớm, client khác implementation | Giữ socket mở, truyền data, xem hai phía |
-| Server được cấu hình `N=2` nhưng browser không resume | Cache/client policy, timing, SNI/ALPN, endpoints khác nhau | Quan sát PSK negotiation, TLS terminator thực |
-| JVM config không tác động traffic ngoài | TLS kết thúc ở reverse proxy/LB | Cấu hình đúng TLS terminator |
-| TLS 1.2 không đổi hành vi | Property dành cho **TLS 1.3** | Kiểm tra `getSession().getProtocol()`, không ép TLS 1.2 để test |
-| `SSLHandshakeException` / `PKIX` | Truststore/certificate/SAN không đúng | Sửa TLS authentication, không tắt xác thực |
-| `Address already in use` trên localhost:8443 | Server cũ chưa đóng hoặc port bị chiếm | Đóng server trước khi chạy cấu hình mới |
-| Debug output quá lớn hoặc chứa thông tin nhạy cảm | `javax.net.debug` sinh transcript chi tiết | Chỉ bật trong test, bảo vệ logs và hạn chế retention |
-| Property hoạt động ở JDK 24 nhưng không ở server khác | JDK update/vendor/provider khác nhau hoặc native TLS stack | Kiểm chứng runtime thật, release notes và provider |
+| `System.getProperty` set, but ticket count unchanged | **Wrong name** (missing `Count`); JSSE initialized before setting | Verify exact key, pass `-D` at startup, enable debug |
+| `N=11` without any exception | SunJSSE fell back to default `1` | Validate config in app/CI, look for debug fallback line |
+| `N=0`, yet client still has old session/cached state | Flag only stops **issuing new tickets**, does not wipe prior state | Use fresh client process/cache and check ticket lifetime |
+| Server log has more than `N` `NewSessionTicket` lines | Multiple TLS handshakes/connections, re-issuing tickets per session | Group log lines by handshake/connection |
+| Client does not show `Consuming NewSessionTicket` | Post-handshake data unread, socket closed too early, different client implementation | Keep socket open, exchange data, inspect both sides |
+| Server configured `N=2`, yet browser does not resume | Cache/client policy, timing, SNI/ALPN, different endpoints | Inspect PSK negotiation and actual TLS terminator |
+| JVM config has no effect on external traffic | TLS terminates at reverse proxy/LB | Configure the actual TLS terminator |
+| TLS 1.2 behavior unchanged | Property is for **TLS 1.3** | Check `getSession().getProtocol()`, do not force TLS 1.2 for testing |
+| `SSLHandshakeException` / `PKIX` | Incorrect truststore/certificate/SAN | Fix TLS authentication; do not disable verification |
+| `Address already in use` on localhost:8443 | Previous server still open or port occupied | Stop previous server before starting a new configuration |
+| Debug output huge or contains sensitive info | `javax.net.debug` emits detailed transcripts | Enable only in tests, protect logs, limit retention |
+| Property works on JDK 24 but not another server | Different JDK update/vendor/provider or native TLS stack | Verify actual runtime, release notes, and provider |
 
-## 12. Checklist vận hành và triển khai
+## 12. Operations and deployment checklist
 
 ```text
-[ ] java --version/vendor xác nhận bản JDK có hỗ trợ property
-[ ] Cấu hình đúng jdk.tls.server.newSessionTicketCount (CÓ Count)
-[ ] N là số nguyên 0..10; nếu không đặt thì hiểu mặc định 1
-[ ] Xác định TLS termination point thực tế (JVM hay proxy/LB)
-[ ] Xác minh JSSE provider bằng SSLContext.getProvider()
-[ ] Đặt -D...Count=N trước khi JSSE khởi tạo; restart khi đổi
-[ ] Xác minh giao thức được negotiate là TLSv1.3
-[ ] Chạy smoke test N=0, N=1, N=2 (và các giá trị cần dùng)
-[ ] Dùng TLS debug trong test; không công khai log nhạy cảm
-[ ] Quan sát Produced/Consuming NewSessionTicket theo từng connection
-[ ] Kiểm tra PSK resumption thực sự, không chỉ đếm tickets
-[ ] Kiểm thử reconnect/connection reuse và multi-replica TLS termination
-[ ] Đánh giá p95/p99 handshake latency, CPU, bytes, errors
-[ ] Có test invalid config để tránh fallback âm thầm
-[ ] Đảm bảo authn/authz nghiệp vụ độc lập với resumption
-[ ] Giữ khả năng rollback theo môi trường và JDK vendor
+[ ] java --version/vendor confirms the JDK build supports the property
+[ ] Configured exact key jdk.tls.server.newSessionTicketCount (WITH Count)
+[ ] N is integer 0..10; if unset, understood as default 1
+[ ] Actual TLS termination point identified (JVM or proxy/LB)
+[ ] JSSE provider verified via SSLContext.getProvider()
+[ ] -D...Count=N set before JSSE initializes; restart when changed
+[ ] Negotiated protocol verified as TLSv1.3
+[ ] Smoke tests run for N=0, N=1, N=2 (and any target values)
+[ ] TLS debug used in tests; sensitive logs not exposed publicly
+[ ] Produced/Consuming NewSessionTicket observed per connection
+[ ] Actual PSK resumption verified, not just ticket count
+[ ] Reconnect/connection reuse and multi-replica TLS termination tested
+[ ] p95/p99 handshake latency, CPU, bytes, errors evaluated
+[ ] Invalid config tests in place to prevent silent fallback
+[ ] Business authn/authz ensured independent of resumption
+[ ] Rollback capability maintained per environment and JDK vendor
 ```
 
-## 13. Bài tập tư duy và thực hành
+## 13. Thought exercises and practice
 
-### Bài 1 — Xác định các giá trị
+### Exercise 1 — Identify valid values
 
-Cho `-Djdk.tls.server.newSessionTicketCount=N` với `N` lần lượt là `0, 1, 2, 10, 11, -1`. Những giá trị nào hợp lệ và khi không hợp lệ SunJSSE chọn giá trị nào?
+Given `-Djdk.tls.server.newSessionTicketCount=N` with `N` equal to `0, 1, 2, 10, 11, -1`. Which values are valid, and when invalid what value does SunJSSE pick?
 
-**Đáp án:** `0,1,2,10` hợp lệ; `11,-1` không hợp lệ nên fallback về **`1`** trên SunJSSE hiện hành.
+**Answer:** `0,1,2,10` are valid; `11,-1` are invalid and fall back to **`1`** in current SunJSSE.
 
-### Bài 2 — Tìm typo
+### Exercise 2 — Spot the typo
 
-Một tài liệu nội bộ ghi `-Djdk.tls.server.newSessionTicket=3`. Vì sao JVM vẫn chạy mà TLS server không phát ba tickets như mong muốn?
+An internal doc states `-Djdk.tls.server.newSessionTicket=3`. Why does the JVM still run while the TLS server does not emit three tickets as intended?
 
-**Đáp án:** thiếu hậu tố **`Count`**; đây là system property sai tên, JVM không nhất thiết báo lỗi khi ứng dụng đặt một system property tùy ý.
+**Answer:** missing the **`Count`** suffix; this is a misspelled system property name, and the JVM does not necessarily error when an arbitrary system property is set.
 
-### Bài 3 — Phân biệt TLS/HTTP
+### Exercise 3 — Distinguish TLS/HTTP
 
-Một browser gửi 100 request qua một kết nối HTTP/2 đã mở. Liệu `newSessionTicketCount=10` có làm 100 request đó tái handshake TLS 10 lần không?
+A browser sends 100 requests over an already-open HTTP/2 connection. Does `newSessionTicketCount=10` cause those 100 requests to re-handshake TLS 10 times?
 
-**Đáp án:** không; **reusing an existing connection** khác với **TLS session resumption ở kết nối mới**.
+**Answer:** no; **reusing an existing connection** is different from **TLS session resumption on new connections**.
 
-### Bài 4 — Tắt ticket mới
+### Exercise 4 — Disabling new tickets
 
-Sau khi cấu hình `N=0`, có thể tuyên bố “mọi user đã đăng xuất, mọi ticket cũ hết hiệu lực” không?
+After setting `N=0`, can you declare “all users are logged out and all old tickets are invalid”?
 
-**Đáp án:** không. Tùy chọn không phát **ticket mới**, không nhất thiết thu hồi ticket/cache hiện có hay logout session ứng dụng.
+**Answer:** no. The option stops issuing **new tickets**; it does not necessarily revoke existing tickets/caches or log out application sessions.
 
-### Bài 5 — Hai cấu hình dễ nhầm
+### Exercise 5 — Easily confused settings
 
-Phân biệt `newSessionTicketCount`, `sessionTicketTimeout` và `enableSessionTicketExtension`.
+Distinguish `newSessionTicketCount`, `sessionTicketTimeout`, and `enableSessionTicketExtension`.
 
-**Gợi ý:** số tickets mới, thời hạn session/ticket, và cơ chế lưu trạng thái ticket server-side — ba trách nhiệm khác nhau.
+**Hint:** number of new tickets, session/ticket lifetime, and server-side ticket state storage mechanism — three separate responsibilities.
 
-### Bài 6 — Tại sao ba handshake in nhiều tickets?
+### Exercise 6 — Why do three handshakes print many tickets?
 
-Trong ví dụ, server chấp nhận 3 kết nối và `N=2`. Bạn đếm 6 dòng `NewSessionTicket`. Đây có phải lỗi không?
+In the example, the server accepts 3 connections with `N=2`. You count 6 `NewSessionTicket` lines. Is this a bug?
 
-**Đáp án:** không nhất thiết. `N` áp dụng **cho mỗi session/handshake đủ điều kiện**, không phải tổng số tickets trong log của cả process. Cần phân nhóm theo connection.
+**Answer:** not necessarily. `N` applies **per eligible session/handshake**, not as a total ticket count across the entire process log. Group lines by connection.
 
-### Bài 7 — Cấu hình không có tác dụng
+### Exercise 7 — Config with no effect
 
-Một service Spring chạy HTTP nội bộ sau ingress nginx kết thúc TLS từ browser. Team đặt `-Djdk.tls.server.newSessionTicketCount=3` trên JVM của service. Bạn sẽ kiểm tra gì?
+A Spring service runs internal HTTP behind an nginx ingress that terminates TLS from browsers. The team sets `-Djdk.tls.server.newSessionTicketCount=3` on the service JVM. What will you check?
 
-**Gợi ý:** property thuộc **SunJSSE server endpoint**; traffic từ browser được nginx xử lý nên phải cấu hình/đo ở nginx hoặc load balancer thực tế.
+**Hint:** the property belongs to a **SunJSSE server endpoint**; browser traffic is handled by nginx, so you must configure/measure at nginx or the actual load balancer.
 
-### Bài 8 — Benchmark công bằng
+### Exercise 8 — Fair benchmark
 
-Hãy thiết kế thí nghiệm so sánh `N=0,1,2,3` với TLS 1.3, cùng provider/client context/certificates/CPU và cùng tỷ lệ reconnect. Nêu ít nhất 5 chỉ số, trong đó có **resumption thực sự**, không chỉ số ticket được phát.
+Design an experiment comparing `N=0,1,2,3` with TLS 1.3, using the same provider, client context, certificates, CPU, and reconnect ratio. List at least 5 metrics, including **actual resumption**, not just emitted ticket count.
 
-### Bài 9 — Kiểm thử lỗi cấu hình
+### Exercise 9 — Testing misconfiguration
 
-JDK log cho thấy `jdk.tls.server.newSessionTicketCount defaults to 1 as the property was not between 0 and 10` dù deployment muốn `2`. Cần thay code TLS hay sửa configuration trước?
+JDK logs show `jdk.tls.server.newSessionTicketCount defaults to 1 as the property was not between 0 and 10` even though the deployment intended `2`. Should you change TLS code or fix the configuration first?
 
-**Gợi ý:** kiểm tra startup options, nguồn cấu hình, chính tả `Count`, các flags trùng nhau và giá trị `N`; nên fail fast tại config boundary.
+**Hint:** check startup options, configuration sources, `Count` spelling, duplicate flags, and the value of `N`; fail fast at the config boundary.
 
-## 14. Tài liệu chính thức và đối chiếu hiện hành
+## 14. Official documentation and current references
 
-- [Oracle — JDK 24 Release Notes, JDK-8328608](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): **nguồn chuẩn xác cho tên `jdk.tls.server.newSessionTicketCount`**, miền **0–10**, mặc định **1**.
-- [Oracle — Consolidated JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): cùng thay đổi dưới nhóm `security-libs/javax.net.ssl`.
-- [Oracle JDK 24 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html): `SunJSSE`, cấu hình TLS 1.3, PSK resumption, `NewSessionTicket`, timeout và stateless/stateful tickets. **Lưu ý bảng property có chỗ thiếu hậu tố `Count`; ưu tiên tên từ Release Notes và triển khai SunJSSE**.
-- [Oracle JDK 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): đối chiếu hành vi TLS 1.3/resumption trên JDK mới, kiểm chứng các system properties liên quan.
-- [OpenJDK — `SSLConfiguration` source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/sun/security/ssl/SSLConfiguration.java): xử lý `jdk.tls.server.newSessionTicketCount`, miền hợp lệ và fallback về default.
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): `4.6.1 New Session Ticket Message` và `2.2 Resumption and Pre-Shared Key`.
-- [Oracle — `javax.net.debug` và JSSE debugging](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html): kiểm tra TLS handshake/post-handshake logs; tránh dùng debug như phép đo throughput production.
-- [Red Hat OpenJDK 21.0.11 Release Notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/21/html/release_notes_for_red_hat_build_of_openjdk_21.0.11/rn_openjdk-21011-features_openjdk): ví dụ **backport** property lên một nhánh JDK LTS, nhắc rằng vendor/update version cũng quan trọng.
+- [Oracle — JDK 24 Release Notes, JDK-8328608](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): **authoritative source for the name `jdk.tls.server.newSessionTicketCount`**, range **0–10**, default **1**.
+- [Oracle — Consolidated JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): same change under `security-libs/javax.net.ssl`.
+- [Oracle JDK 24 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html): `SunJSSE`, TLS 1.3 configuration, PSK resumption, `NewSessionTicket`, timeouts, and stateless/stateful tickets. **Note that a property table omits the `Count` suffix in one spot; prioritize the name from Release Notes and the SunJSSE implementation**.
+- [Oracle JDK 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): compare TLS 1.3/resumption behavior on newer JDKs and verify related system properties.
+- [OpenJDK — `SSLConfiguration` source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/sun/security/ssl/SSLConfiguration.java): handling of `jdk.tls.server.newSessionTicketCount`, valid range, and fallback to default.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): `4.6.1 New Session Ticket Message` and `2.2 Resumption and Pre-Shared Key`.
+- [Oracle — `javax.net.debug` and JSSE debugging](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html): inspecting TLS handshake/post-handshake logs; avoid using debug mode for production throughput measurements.
+- [Red Hat OpenJDK 21.0.11 Release Notes](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/21/html/release_notes_for_red_hat_build_of_openjdk_21.0.11/rn_openjdk-21011-features_openjdk): example of **backporting** the property to an LTS JDK branch, illustrating that vendor/update version also matters.
 
-**Tổng kết:** `jdk.tls.server.newSessionTicketCount` là **system property của SunJSSE** để điều chỉnh **số TLS 1.3 `NewSessionTicket` phát từ server cho mỗi session**, xuất hiện từ **Java 24** (và có thể được backport). Mặc định **1**, chấp nhận **0–10**; `0` nghĩa là không cấp tickets mới, còn input không hợp lệ **fallback về 1** trong SunJSSE hiện hành. Tên property **phải có `Count`**. Hãy cấu hình ở **đúng TLS terminator**, xác minh provider/phiên bản, đọc cả **server và client debug**, đo **PSK resumption thực tế** và tiếp tục thực hiện authn/authz như một trách nhiệm độc lập.
+**Summary:** `jdk.tls.server.newSessionTicketCount` is a **SunJSSE system property** for adjusting the **number of TLS 1.3 `NewSessionTicket` messages emitted by the server per session**, introduced in **Java 24** (and potentially backported). Default is **1**, accepting **0–10**; `0` means no new tickets are issued, while invalid inputs **fall back to 1** in current SunJSSE. The property name **must include `Count`**. Configure it on the **actual TLS terminator**, verify the provider/version, inspect both **server and client debug logs**, measure **actual PSK resumption**, and continue enforcing authn/authz as an independent responsibility.

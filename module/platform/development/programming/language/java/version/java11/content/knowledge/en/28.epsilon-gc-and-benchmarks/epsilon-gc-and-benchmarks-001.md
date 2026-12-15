@@ -1,33 +1,33 @@
-# Epsilon GC không thu hồi bộ nhớ và mục đích kiểm thử có kiểm soát trong Java 11
+# Epsilon GC: Non-Reclaiming Behavior and Controlled Testing Purposes in Java 11
 
-**Chủ đề cha:** Epsilon và phép đo  
-**Đề bài:** GC không thu hồi và mục đích kiểm thử có kiểm soát  
-**Phạm vi:** JEP 318, cơ chế no-op garbage collector của HotSpot, cấp phát và cạn Java heap, cờ chạy JVM trong Java 11, phân biệt allocation rate với live set, thử nghiệm allocation budget, đo tác động GC, xử lý OutOfMemoryError trong tiến trình riêng, giới hạn thực nghiệm và so sánh với GC có thu hồi. Chỉ trình bày **kiến thức vẫn còn áp dụng hiện nay**; không khuyên sử dụng cờ/collector lỗi thời hoặc coi Epsilon là GC mặc định để vận hành production.
+**Parent topic:** Epsilon and measurement  
+**Prompt:** Non-reclaiming GC and controlled testing purposes  
+**Scope:** JEP 318, HotSpot's no-op garbage collector mechanism, allocation and Java heap exhaustion, JVM launch flags in Java 11, distinguishing allocation rate from live set, allocation budget testing, measuring GC impact, handling OutOfMemoryError in a separate process, experimental limits, and comparison with reclaiming collectors. Present only **knowledge still applicable today**; do not recommend using deprecated flags/collectors or treating Epsilon as a default GC for production operation.
 
-**Epsilon GC** (JEP 318, xuất hiện từ Java 11) là **garbage collector không thực hiện thu hồi** (*no-op garbage collector*). Nó hỗ trợ JVM **cấp phát object trên Java heap**, nhưng **không đánh dấu/thu gom và tái sử dụng vùng heap của object đã không còn được tham chiếu**. Khi đã sử dụng hết ngân sách cấp phát của heap, JVM có thể phát sinh `OutOfMemoryError` và **chấm dứt tiến trình**. Vì vậy Epsilon chủ yếu là công cụ để **thử nghiệm, đo lường, nghiên cứu runtime và kiểm chứng ngân sách bộ nhớ trong điều kiện kiểm soát**, không phải lựa chọn GC thông thường cho dịch vụ Java sống lâu.
+**Epsilon GC** (JEP 318, introduced in Java 11) is a **non-reclaiming garbage collector** (*no-op garbage collector*). It supports the JVM in **allocating objects on the Java heap**, but **does not mark/collect and reuse heap regions of objects that are no longer referenced**. Once the heap allocation budget is exhausted, the JVM can raise an `OutOfMemoryError` and **terminate the process**. Therefore, Epsilon is primarily a tool for **testing, measurement, runtime research, and verifying memory budgets under controlled conditions**, not a general GC choice for long-lived Java services.
 
-Điểm cốt lõi: **“Không GC” không có nghĩa “không dùng bộ nhớ”**. Epsilon vẫn có allocator, heap bookkeeping, thread-local allocation buffers và hoạt động JVM thông thường; nó chỉ bỏ đi cơ chế *reclamation* của Java heap. Đây chính là lý do Epsilon có ích để cô lập một phần chi phí GC trong phép thử, đồng thời nguy hiểm nếu chạy trên workload có phát sinh rác lâu dài.
+Key point: **"No GC" does not mean "no memory usage"**. Epsilon still has an allocator, heap bookkeeping, thread-local allocation buffers, and normal JVM activity; it only omits the *reclamation* mechanism of the Java heap. This is precisely why Epsilon is useful for isolating part of the GC overhead in experiments, while remaining dangerous if run on workloads with continuous garbage generation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích khác biệt giữa **allocation**, **object reachability**, **heap reclamation** và **process termination**.
-2. Phân biệt Epsilon với G1 và các collector thực sự thu gom rác.
-3. Bật Epsilon đúng cú pháp trên **HotSpot Java 11**: `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`, đặt `-Xms`/`-Xmx` có chủ đích.
-4. Hiểu vì sao `System.gc()` không thể biến Epsilon thành collector có thu hồi và vì sao bỏ reference cũng không giải phóng heap cho vòng cấp phát tiếp theo.
-5. Tạo phép thử **có giới hạn heap và số vòng lặp**; tách trường hợp cố tình cạn bộ nhớ vào Java **child process**, không làm hỏng dịch vụ/test runner chính.
-6. Đọc thông tin collector và heap qua `ManagementFactory`/`MemoryMXBean`/`GarbageCollectorMXBean`, kiểm tra GC log với `-Xlog:gc=info`.
-7. So sánh cùng workload dưới G1 và Epsilon, nhưng **không suy diễn** “Epsilon luôn nhanh nhất”.
-8. Phân biệt tổng cấp phát với **live set**, phát hiện allocation pressure với xác nhận memory leak thực sự.
-9. Thiết kế phép thử performance, footprint và OOME có giới hạn thời gian/tài nguyên, bao gồm CI, subprocess exit code và cleanup.
-10. Nhận diện các trường hợp **không nên dùng Epsilon**: service dài hạn, runtime có vòng đời không giới hạn, job không có allocation budget, workload phụ thuộc cleanup theo GC.
+1. Explain the differences between **allocation**, **object reachability**, **heap reclamation**, and **process termination**.
+2. Distinguish Epsilon from G1 and collectors that actually collect garbage.
+3. Enable Epsilon with the correct syntax on **HotSpot Java 11**: `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`, and set `-Xms`/`-Xmx` intentionally.
+4. Understand why `System.gc()` cannot turn Epsilon into a reclaiming collector and why dropping references does not free heap space for subsequent allocations.
+5. Create tests **with bounded heap and iteration counts**; isolate intentional memory-exhaustion cases into a Java **child process**, without disrupting the main service or test runner.
+6. Read collector and heap information via `ManagementFactory`/`MemoryMXBean`/`GarbageCollectorMXBean`, and inspect GC logs with `-Xlog:gc=info`.
+7. Compare the same workload under G1 and Epsilon, without **extrapolating** that "Epsilon is always fastest".
+8. Distinguish total allocations from **live set**, and allocation pressure detection from confirming an actual memory leak.
+9. Design performance, footprint, and OOME tests with time/resource limits, including CI, subprocess exit codes, and cleanup.
+10. Identify cases where **Epsilon should not be used**: long-running services, runtimes with unbounded lifetimes, jobs without an allocation budget, and workloads relying on GC-triggered cleanup.
 
-## 2. Epsilon “không thu hồi” nghĩa là gì?
+## 2. What Does Epsilon "Not Reclaiming" Mean?
 
-Một GC thu gom như G1 có thể tìm những object không còn reachable từ GC roots rồi thu hồi vùng nhớ của chúng để cấp phát cho object mới. Epsilon **không làm điều đó**.
+A reclaiming GC such as G1 can find objects that are no longer reachable from GC roots and reclaim their memory regions to allocate new objects. Epsilon **does not do that**.
 
-Ví dụ, với chương trình:
+For example, in the following program:
 
 ```java
 byte[] previous = new byte[1024 * 1024];
@@ -35,11 +35,11 @@ previous = null;
 byte[] next = new byte[1024 * 1024];
 ```
 
-Đây là trích đoạn, không phải class runnable. Sau `previous = null`, object đầu tiên có thể không còn reachable, nhưng **Epsilon không lấy lại 1 MiB đã cấp phát**. Object thứ hai cần **thêm** dung lượng heap. Nếu lặp lại đủ nhiều lần, ứng dụng có thể hết heap dù tại một thời điểm chỉ giữ reference đến một object nhỏ.
+This is a snippet, not a runnable class. After `previous = null`, the first object may no longer be reachable, but **Epsilon does not reclaim the 1 MiB that was allocated**. The second object requires **additional** heap space. If repeated enough times, the application can run out of heap even though at any given point it only holds a reference to one small object.
 
-Điều này khác cơ bản với “ứng dụng bị memory leak”: một chương trình có thể **không giữ references cũ** nhưng vẫn hết heap dưới Epsilon vì đó là **thiết kế chủ động của collector**. Không được kết luận “memory leak” chỉ từ đồ thị heap tăng khi chạy Epsilon.
+This is fundamentally different from "the application has a memory leak": a program may **not retain old references** yet still exhaust the heap under Epsilon because that is the **intentional design of the collector**. You must not conclude "memory leak" merely from a rising heap graph when running Epsilon.
 
-### 2.1 Luồng xử lý bộ nhớ
+### 2.1 Memory Handling Flow
 
 ```text
 Application: new Object()/new byte[]
@@ -47,47 +47,47 @@ Application: new Object()/new byte[]
                v
          Epsilon allocator
                |
-      Có chỗ trống trong heap?
+      Space left in heap?
           /               \
-        Có                 Không
+        Yes                No
          |                   |
-  Trả object mới        Heap exhausted
+  Return new object     Heap exhausted
          |                   |
-  Reference mất              v
+  Reference lost             v
          |              OutOfMemoryError /
          v              process termination
-  Không có reclamation        |
+  No reclamation             |
          |                   v
-  Chỗ cấp phát không    Kết thúc run,
-  được tái sử dụng      heap trả lại cho OS
-  trong cùng JVM        khi tiến trình kết thúc
+  Allocated space is    Run ends, heap is
+  not reused within     returned to the OS
+  the same JVM          when the process exits
 ```
 
-Heap của Epsilon vẫn có **dung lượng hữu hạn** do JVM và `-Xmx`/ergonomics quyết định. Epsilon không “chuyển object sang stack” và không cấp phát mãi ra native RAM vượt vô hạn. Những phép đo GC trong bài áp dụng với **Java heap**, không phải mọi nguồn sử dụng memory của JVM.
+Epsilon's heap still has a **finite capacity** determined by the JVM and `-Xmx`/ergonomics. Epsilon does not "move objects onto the stack" and does not allocate infinitely into native RAM without bound. The GC measurements in this lesson apply to the **Java heap**, not every source of JVM memory usage.
 
-### 2.2 Bảng phân biệt
+### 2.2 Comparison Table
 
-| Thuộc tính | Epsilon GC | Collector có thu hồi, ví dụ G1 |
+| Property | Epsilon GC | Reclaiming Collector, e.g., G1 |
 |---|---|---|
-| Cấp phát object trên heap | Có | Có |
-| Nhận diện/thu hồi object không còn reachable | **Không** | Có |
-| Heap allocation sau khi bỏ reference | Vẫn tăng theo allocation budget | Có thể tái sử dụng vùng đã reclaim |
-| Stop-the-world do **chu kỳ thu gom rác** | Không có chu kỳ thu gom thông thường | Có thể có pause/pha GC tùy collector |
-| `System.gc()` để lấy lại heap | **Không giúp reclaim** | Có thể yêu cầu GC, không đảm bảo hành vi/thời điểm tuyệt đối |
-| GC pressure khi app sống lâu | Dẫn đến cạn heap nếu tiếp tục cấp phát | GC cố gắng lấy lại vùng có thể thu hồi |
-| Trường hợp phổ biến | Phép đo/kiểm thử, job rất ngắn đã chứng minh footprint | Dịch vụ, batch dài, workload chung |
-| Khi hết heap | Có thể kết thúc JVM do OOME | Có thể OOME nếu không còn chỗ cho object sống hoặc heap quá nhỏ |
-| Kết luận “nhanh hơn” | Không thể kết luận nếu chưa đo | Không thể kết luận nếu chưa đo |
+| Allocate objects on heap | Yes | Yes |
+| Identify/reclaim unreachable objects | **No** | Yes |
+| Heap allocation after dropping references | Continues increasing toward allocation budget | Can reuse reclaimed regions |
+| Stop-the-world due to **garbage collection cycles** | No normal collection cycles | May have pauses/GC phases depending on collector |
+| `System.gc()` to recover heap | **Does not reclaim** | Can request GC, with no absolute guarantee of behavior/timing |
+| GC pressure in a long-lived app | Leads to heap exhaustion if allocation continues | GC attempts to reclaim collectible regions |
+| Common use cases | Measurement/testing, very short jobs with a proven footprint | Services, long batches, general workloads |
+| When heap is exhausted | Can terminate the JVM due to OOME | Can throw OOME if no room remains for live objects or heap is too small |
+| "Faster" conclusion | Cannot conclude without measuring | Cannot conclude without measuring |
 
-Epsilon bỏ đi chi phí **thu hồi**, nhưng không bảo đảm loại bỏ mọi safepoint, cấp phát, memory commit, synchronization, JIT hoặc hệ quả hiệu năng khác. Không gọi nó là “garbage collector hiệu quả nhất cho mọi ứng dụng”.
+Epsilon removes **reclamation** cost, but does not guarantee the elimination of all safepoints, allocation, memory commit, synchronization, JIT, or other performance effects. Do not call it "the most efficient garbage collector for every application".
 
-## 3. Nguồn gốc và trạng thái hỗ trợ
+## 3. Origin and Support Status
 
-**JEP 318 — Epsilon: A No-Op Garbage Collector** được tích hợp từ **JDK 11** với mục tiêu cung cấp cơ chế GC tối giản, xử lý cấp phát nhưng không reclaim memory. Trong HotSpot Java 11, Epsilon được đánh dấu **experimental**; phải chủ động mở khóa các tùy chọn thử nghiệm mới bật được. Đây **không phải** một tính năng đã lỗi thời chỉ vì mang nhãn experimental: nó vẫn có ích trong các quy trình kiểm thử và nghiên cứu JVM hiện nay, nhưng **không có ý định là lựa chọn production GC chung**.
+**JEP 318 — Epsilon: A No-Op Garbage Collector** was integrated in **JDK 11** to provide a minimal GC mechanism that handles allocation without reclaiming memory. In HotSpot Java 11, Epsilon is marked **experimental**; experimental options must be explicitly unlocked to enable it. This is **not** a deprecated feature merely because it carries the experimental label: it remains useful in modern testing workflows and JVM research, though it is **not intended as a general production GC choice**.
 
-Trên một số bản JDK hiện đại, Epsilon vẫn được cung cấp và vẫn gắn với cờ thử nghiệm. Tuy nhiên, collector availability, startup warnings và hành vi cờ **phụ thuộc phiên bản/vendor/VM**; phải kiểm tra chính JVM mục tiêu. Không mặc định OpenJ9, HotSpot và GraalVM/native runtime hiểu mọi cờ giống nhau.
+On some modern JDK releases, Epsilon is still provided and still tied to experimental flags. However, collector availability, startup warnings, and flag behavior **depend on version/vendor/VM**; you must verify against the target JVM itself. Do not assume OpenJ9, HotSpot, and GraalVM/native runtimes interpret every flag identically.
 
-### 3.1 Lệnh bật Epsilon trên HotSpot Java 11
+### 3.1 Command to Enable Epsilon on HotSpot Java 11
 
 ```bash
 javac --release 11 -encoding UTF-8 EpsilonNoReclaimDemo.java
@@ -98,94 +98,94 @@ java -Xms32m -Xmx32m \
   EpsilonNoReclaimDemo
 ```
 
-Dấu `\` ở cuối dòng là cú pháp **shell kiểu Bash**; với Windows PowerShell nên chạy cùng lệnh trên **một dòng**, hoặc dùng backtick continuation của PowerShell đúng chỗ. Bốn demo trong bài có lệnh một dòng để dễ copy trên nhiều môi trường.
+The trailing `\` is **Bash-style shell** syntax; on Windows PowerShell, run the same command on **a single line**, or use PowerShell's backtick continuation appropriately. The four demos in this lesson use single-line commands for easy copying across environments.
 
-Ý nghĩa:
+Meaning:
 
-- `-XX:+UnlockExperimentalVMOptions` mở các tùy chọn HotSpot experimental. **Đặt trước** `-XX:+UseEpsilonGC` để JVM xử lý flag đúng.
-- `-XX:+UseEpsilonGC` chọn no-op collector.
-- `-Xms32m` thiết lập initial heap 32 MiB.
-- `-Xmx32m` giới hạn maximum heap 32 MiB; dùng mức nhỏ cho demo trong **tiến trình test riêng**.
-- `-Xms` bằng `-Xmx` giúp tránh biến thiên do heap resize và làm phép đo dễ kiểm soát hơn; đổi lại commit/footprint ban đầu có thể tăng.
-- `--release 11` chỉ bảo đảm API/classfile **tương thích Java 11** khi biên dịch, không biến JDK runtime hiện tại thành Java 11.
+- `-XX:+UnlockExperimentalVMOptions` unlocks HotSpot experimental options. **Place it before** `-XX:+UseEpsilonGC` so the JVM processes the flag properly.
+- `-XX:+UseEpsilonGC` selects the no-op collector.
+- `-Xms32m` sets the initial heap to 32 MiB.
+- `-Xmx32m` caps the maximum heap at 32 MiB; use a small value for demos in a **separate test process**.
+- Setting `-Xms` equal to `-Xmx` avoids variance from heap resizing and makes measurements easier to control; in return, initial commit/footprint may increase.
+- `--release 11` only ensures **Java 11-compatible** APIs/classfiles when compiling; it does not turn the current runtime JDK into Java 11.
 
-**Không sử dụng cấu hình này cho dịch vụ đang phục vụ người dùng**: 32 MiB chỉ là ví dụ kỹ thuật, và Epsilon sẽ không thu gom object dù bạn tăng `-Xmx` lên hàng GB.
+**Do not use this configuration for a service serving live users**: 32 MiB is only a technical example, and Epsilon will not collect objects even if you raise `-Xmx` to gigabytes.
 
-### 3.2 Xác nhận JVM đã dùng đúng collector
+### 3.2 Verifying the JVM Uses the Right Collector
 
-Có thể bật GC log:
+You can enable GC logging:
 
 ```bash
 java -Xms32m -Xmx32m -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -Xlog:gc=info -version
 ```
 
-Với HotSpot hỗ trợ, log startup có thông tin kiểu **`Using Epsilon`**; output khác giữa các JDK/vendor và có thể in thêm cảnh báo/đề xuất liên quan memory pre-touch, heap sizing. Trong Java code, kiểm tra `ManagementFactory.getGarbageCollectorMXBeans()` và tên collector; đây là cách demo 1 và 2 dùng để phát hiện Epsilon khi thử nghiệm.
+On a supporting HotSpot build, startup logs include information like **`Using Epsilon`**; output varies across JDKs/vendors and may print additional warnings/suggestions regarding memory pre-touch and heap sizing. In Java code, inspect `ManagementFactory.getGarbageCollectorMXBeans()` and the collector name; this is how demos 1 and 2 detect Epsilon during testing.
 
-**Đừng bật hai collector đối nghịch trong cùng lệnh** (ví dụ Epsilon và G1) rồi giả định JVM sẽ tự tạo hybrid mode. Hãy chạy **hai tiến trình riêng** với flags riêng nếu muốn so sánh.
+**Do not enable two conflicting collectors in the same command** (such as Epsilon and G1) and assume the JVM will create a hybrid mode. Run **two separate processes** with separate flags if you want to compare them.
 
-### 3.3 Tên flag theo vendor
+### 3.3 Vendor-Specific Flag Names
 
-Trên HotSpot, dùng `-XX:+UseEpsilonGC`. Một số VM khác, ví dụ Eclipse OpenJ9, có chính sách **no-GC** của riêng mình (`-Xgcpolicy:nogc` hoặc tùy chọn tương thích do vendor công bố). Chúng có thể cùng mục tiêu nhưng **không phải tên flag bảo đảm liên thông**. Bài này kiểm chứng HotSpot có Epsilon; nếu VM từ chối flag, xác nhận VM vendor trước, không dùng một flag tình cờ được ghi trên blog cho môi trường khác.
+On HotSpot, use `-XX:+UseEpsilonGC`. Some other VMs, such as Eclipse OpenJ9, have their own **no-GC** policy (`-Xgcpolicy:nogc` or compatible options published by the vendor). They may share a similar goal, but **flag names are not guaranteed to be portable across VMs**. This lesson verifies HotSpot with Epsilon; if a VM rejects the flag, confirm the VM vendor first rather than blindly copying a flag noted in a blog post for another environment.
 
-## 4. Các trường hợp sử dụng còn phù hợp
+## 4. Valid Use Cases Today
 
-### 4.1 Baseline hiệu năng khi bỏ phần chi phí GC
+### 4.1 Performance Baseline Without the GC Reclamation Portion
 
-Để đánh giá GC overhead, có thể chạy một workload có giới hạn allocation dưới GC chuẩn và dưới Epsilon với:
+To evaluate GC overhead, you can run an allocation-bounded workload under a standard GC and under Epsilon with:
 
-- Cùng binary/app version/JDK build và hardware.
-- Cùng input dataset, số thao tác, phân bố object sizes.
-- Cùng `-Xms`/`-Xmx` và startup flags khác nếu hợp lý.
-- Warm-up, JIT compilation, pinning/thermal conditions, số threads có kiểm soát.
-- Đo throughput/latency/CPU/allocations/heap/GC logs.
-- Bảo đảm workload Epsilon **không chạm ngưỡng cạn heap**, vì như thế so sánh thất bại.
+- The same binary/app version/JDK build and hardware.
+- The same input dataset, number of operations, and object size distribution.
+- The same `-Xms`/`-Xmx` and other startup flags where appropriate.
+- Controlled warm-up, JIT compilation, pinning/thermal conditions, and thread count.
+- Measuring throughput/latency/CPU/allocations/heap/GC logs.
+- Ensuring the Epsilon workload **does not hit heap exhaustion**, as that invalidates the comparison.
 
-Mục tiêu là tìm một **điểm tham chiếu không có reclamation GC**, không phải quảng cáo “độ trễ bằng không” cho mọi thành phần JVM. Epsilon có thể khác G1 cả về allocator, barriers và heuristics, nên **hiệu số runtime không thể diễn dịch hoàn toàn là thời gian pause của G1**. Nếu cần microbenchmark đáng tin, dùng framework được bảo trì như **JMH** và nhiều fork/repetition, không dựa vào một `System.nanoTime` duy nhất.
+The goal is to find a **reference point without GC reclamation**, not to advertise "zero latency" for all JVM components. Epsilon can differ from G1 in allocators, barriers, and heuristics, so **the runtime difference cannot be interpreted purely as G1 pause time**. If you need reliable microbenchmarks, use a maintained framework like **JMH** with multiple forks/repetitions rather than relying on a single `System.nanoTime`.
 
-### 4.2 Thử ngân sách cấp phát và sức ép bộ nhớ
+### 4.2 Allocation Budget and Memory Pressure Testing
 
-Epsilon giúp biến một dạng câu hỏi từ “GC có kịp dọn không?” thành “đoạn chương trình đã yêu cầu bao nhiêu allocation trước khi hoàn thành?”. Ví dụ một batch phải xử lý trong **allocation budget** đã được kiểm soát. Nếu một phiên bản code bất ngờ tạo quá nhiều temporary objects, nó có thể vượt ngưỡng đã đặt.
+Epsilon helps turn a question from "Can GC keep up with cleanup?" into "How much allocation did this program request before completing?". For example, a batch job must finish within a controlled **allocation budget**. If a new code version unexpectedly creates too many temporary objects, it can exceed the configured threshold.
 
-Đây là kiểm thử **allocation pressure**, không phải đo live memory chính xác. Nếu ứng dụng chỉ giữ 1 MiB state nhưng mỗi lần thực hiện cấp phát 100 MiB rồi bỏ hết, Epsilon vẫn tính vào heap budget, trong khi một GC thu hồi có thể xử lý được nhờ tái sử dụng vùng nhớ.
+This tests **allocation pressure**, not exact live memory. If an application retains only 1 MiB of state yet allocates 100 MiB per iteration and discards it all, Epsilon still counts all of it against the heap budget, whereas a reclaiming GC can handle it by reusing memory.
 
-Có thể chạy hai kịch bản:
+Two scenarios can be run:
 
-1. **Positive:** job giới hạn N thao tác và heap đủ lớn, phải hoàn tất với mã thoát 0.
-2. **Negative:** job bị cấp phát vượt heap trong child process, kỳ vọng Epsilon dừng không thành công; ghi nhận đây là phép thử được **chủ động thiết kế**, không phải lỗi bất ngờ của hệ thống.
+1. **Positive:** a job bounded to N operations with a sufficiently large heap must complete with exit code 0.
+2. **Negative:** a job forced to allocate beyond the heap in a child process, expecting Epsilon to stop unsuccessfully; record this as an **intentionally designed** test, not an unexpected system failure.
 
-### 4.3 Test hành vi của JVM/GC integration
+### 4.3 Testing JVM/GC Integration Behavior
 
-JEP 318 còn phục vụ phát triển và kiểm thử các thành phần JVM/GC interface: allocator, khởi tạo heap, ranh giới allocation, logging/monitoring và một số đường lỗi. Đây là công việc cho engineer JVM/tooling, không phải chức năng cần đưa vào code nghiệp vụ bình thường.
+JEP 318 also serves the development and testing of JVM/GC interface components: allocators, heap initialization, allocation boundaries, logging/monitoring, and certain error paths. This is work for JVM/tooling engineers, not functionality to put into normal business code.
 
-### 4.4 Job rất ngắn và footprint đã chứng minh
+### 4.4 Very Short Jobs with a Proven Footprint
 
-Có thể tồn tại batch/command-line job chỉ chạy vài mili giây/giây, allocation ít, **toàn bộ quá trình** đã được đo là nằm trong heap budget, không cần thu hồi trước khi process exit. Khi JVM kết thúc, hệ điều hành lấy lại vùng nhớ của tiến trình. Trong trường hợp cực kỳ đặc thù đó Epsilon **có thể** đáng thử, nhưng phải đánh giá rủi ro OOME/latency/host capacity và có phương án fallback. **Không** khuyên bật Epsilon theo mặc định cho server, request processor, worker nhận job liên tục hoặc ứng dụng chạy không giới hạn thời gian.
+There may be batch/command-line jobs that run for only a few milliseconds or seconds, allocate little, whose **entire execution** has been measured to fit within the heap budget without needing reclamation before process exit. When the JVM terminates, the OS reclaims the process's memory. In such highly specific cases, Epsilon **may** be worth testing, provided you evaluate OOME/latency/host capacity risks and keep a fallback plan. **Do not** recommend enabling Epsilon by default for servers, request processors, continuous job workers, or applications with unbounded runtime.
 
-## 5. Những hiểu lầm quan trọng
+## 5. Important Misconceptions
 
-| Hiểu lầm | Sự thật |
+| Misconception | Reality |
 |---|---|
-| “No-op” nghĩa không cần heap | Epsilon vẫn quản lý allocation trên heap |
-| Object mất reference sẽ được dùng lại | **Không có reclamation** |
-| `System.gc()` có thể cứu Epsilon | Không làm Epsilon thu gom rác |
-| Epsilon là công cụ kiểm tra memory leak chuẩn | Nó ghi nhận **tổng cấp phát**, không phân biệt rác với live objects |
-| Chỉ có một object sống thì không OOME | Có thể OOME do từng object đã cấp phát trước đó |
-| Không có GC pause nghĩa không có pause nào | JIT, safepoints, OS scheduling, I/O vẫn có |
-| Epsilon luôn nhanh hơn G1 | Phải benchmark cùng workload, Epsilon cũng có chi phí allocator/commit |
-| Có thể catch OOME rồi chạy tiếp bình thường | Không an toàn; JVM có thể **chủ động kết thúc** |
-| `-Xmx` là giới hạn tổng RAM process | `-Xmx` chủ yếu giới hạn Java heap, không phải toàn bộ RSS/native memory |
-| Flags luôn giống nhau trên mọi JVM | HotSpot/OpenJ9/vendor khác nhau |
-| Heap chưa đầy nghĩa không có memory pressure | Native memory, thread stack, direct buffers và các giới hạn khác vẫn tồn tại |
-| Bật Epsilon 24/7 là cách tắt overhead GC | Với allocation không giới hạn, heap chắc chắn cạn |
-| Không có GC thì reference/cleanup hoạt động hệt GC khác | Nhiều xử lý phụ thuộc reclamation/reference processing không xảy ra theo lịch thông thường |
+| "No-op" means no heap is needed | Epsilon still manages allocations on the heap |
+| Objects that lose references will be reused | **There is no reclamation** |
+| `System.gc()` can rescue Epsilon | It does not make Epsilon collect garbage |
+| Epsilon is a standard tool for detecting memory leaks | It records **total allocations**, without distinguishing garbage from live objects |
+| Having only one live object prevents OOME | OOME can still occur due to all previously allocated objects |
+| No GC pause means no pauses at all | JIT, safepoints, OS scheduling, and I/O still occur |
+| Epsilon is always faster than G1 | Must benchmark the same workload; Epsilon also has allocator/commit costs |
+| You can catch OOME and continue running normally | Unsafe; the JVM may **actively terminate** |
+| `-Xmx` limits total process RAM | `-Xmx` primarily limits Java heap, not total RSS/native memory |
+| Flags are identical across all JVMs | HotSpot/OpenJ9/vendors differ |
+| Heap not full means no memory pressure | Native memory, thread stacks, direct buffers, and other limits still exist |
+| Running Epsilon 24/7 is how to disable GC overhead | With unbounded allocation, heap exhaustion is inevitable |
+| Without GC, references/cleanup work like other GCs | Many operations depending on reclamation/reference processing do not run on a normal schedule |
 
-## 6. Demo 1 — Bỏ tham chiếu nhưng heap không được thu hồi
+## 6. Demo 1 — Dropping References Without Heap Reclamation
 
-Chương trình này sử dụng Epsilon với heap 32 MiB. Nó tạo 160 mảng, mỗi mảng 64 KiB, tương đương **10 MiB allocations**. Biến static volatile `latest` chỉ giữ mảng mới nhất để JIT không loại bỏ toàn bộ việc cấp phát như dead code. Những mảng cũ không còn được chương trình giữ, nhưng Epsilon không thu hồi chúng. Sau đó gọi `System.gc()` và xem heap used không giảm.
+This program uses Epsilon with a 32 MiB heap. It creates 160 arrays of 64 KiB each, totaling **10 MiB of allocations**. The static volatile variable `latest` keeps only the newest array so the JIT does not eliminate all allocations as dead code. Older arrays are no longer held by the program, yet Epsilon does not reclaim them. It then calls `System.gc()` and observes that heap used does not decrease.
 
-Bài test **không giữ một list 160 mảng**; vì vậy việc heap tăng không do một collection trong app giữ lại. Nó minh họa trực tiếp sự khác nhau giữa *không reachable* và *được thu hồi*.
+The test **does not retain a list of 160 arrays**; therefore, heap growth is not caused by an application collection holding them. It directly demonstrates the difference between *unreachable* and *reclaimed*.
 
-Lưu thành **`EpsilonNoReclaimDemo.java`**:
+Save as **`EpsilonNoReclaimDemo.java`**:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -235,14 +235,14 @@ public class EpsilonNoReclaimDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 11 -encoding UTF-8 EpsilonNoReclaimDemo.java
 java -Xms32m -Xmx32m -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC EpsilonNoReclaimDemo
 ```
 
-**Stdout đã kiểm chứng trên một bản OpenJDK hỗ trợ Epsilon** (biên dịch Java 11-compatible):
+**Verified stdout on an OpenJDK build supporting Epsilon** (compiled Java 11-compatible):
 
 ```text
 epsilon-selected=true
@@ -251,27 +251,27 @@ explicit-request-did-not-reclaim=true
 last-block-length=65536
 ```
 
-Giải thích:
+Explanation:
 
-1. `epsilon-selected=true`: `GarbageCollectorMXBean` chứa collector tên Epsilon. Kết quả phụ thuộc VM/vendor; demo này dành cho HotSpot có Epsilon.
-2. `used-increased-over-8MiB=true`: 160 lần cấp mảng 64 KiB tương đương 10 MiB; measurement thấy used heap tăng hơn 8 MiB, dù app chỉ giữ mảng cuối.
-3. `explicit-request-did-not-reclaim=true`: sau `System.gc()`, heap used không giảm; đây là hành vi mong đợi của no-op GC.
-4. `last-block-length=65536` xác nhận mảng cuối còn reachable, giúp trình biên dịch không có cớ bỏ toàn bộ kết quả cấp phát.
+1. `epsilon-selected=true`: `GarbageCollectorMXBean` contains a collector named Epsilon. Results depend on VM/vendor; this demo targets HotSpot with Epsilon.
+2. `used-increased-over-8MiB=true`: 160 allocations of 64 KiB arrays equal 10 MiB; measurement observes used heap increasing by more than 8 MiB, even though the app only holds the last array.
+3. `explicit-request-did-not-reclaim=true`: after `System.gc()`, heap used does not decrease; this is the expected behavior of a no-op GC.
+4. `last-block-length=65536` confirms the final array remains reachable, preventing the compiler from optimizing away all allocation results.
 
-**Không biến một lần đo thành định luật byte-for-byte:** `MemoryMXBean.getHeapMemoryUsage().getUsed()` là phép đo dùng cho quan sát; khác biệt có thể đến từ JVM overhead, allocator/TLAB, chế độ compiler và JDK/vendor. Kiểm thử đáng tin nên tập trung vào hướng thay đổi và contract, không assert “used tăng đúng 10.485.760 byte”. Cũng đừng suy ra GC bình thường sẽ lập tức giảm `getUsed` ngay khi `System.gc()` được gọi: nhiều collector có chính sách và thời điểm riêng.
+**Do not turn a single measurement into a byte-for-byte law:** `MemoryMXBean.getHeapMemoryUsage().getUsed()` is an observational metric; differences can arise from JVM overhead, allocator/TLAB, compiler modes, and JDK/vendor. Reliable tests should focus on direction of change and contracts, not asserting "used increased by exactly 10,485,760 bytes". Also do not assume normal GCs will immediately lower `getUsed` the instant `System.gc()` is called: many collectors have their own policies and timing.
 
-## 7. Demo 2 — Dừng trước ngân sách an toàn, không cố chạm OOME
+## 7. Demo 2 — Stopping Before a Safety Budget Instead of Hitting OOME
 
-Trong một công cụ benchmark có giới hạn, giải pháp an toàn hơn việc cố làm JVM hết heap là **dừng sớm theo high-water mark**. Demo dùng:
+In a bounded benchmark tool, a safer approach than pushing the JVM to heap exhaustion is **stopping early based on a high-water mark**. The demo uses:
 
-- Heap tối đa 32 MiB, initial 32 MiB.
-- Vòng lặp **tối đa 1.000** lần cấp mảng **256 KiB**.
-- Ngưỡng mềm là 60% `maxMemory()`.
-- Trước mỗi allocation kiểm tra `used + BLOCK_BYTES + 4 MiB reserve >= soft ceiling`; nếu tới ngưỡng thì ngừng.
-- Giữ `latest` để xác nhận có object thật được tạo, nhưng không giữ mảng trước đó.
-- Không cố catch OOME hay chủ động restart cùng heap đã cạn.
+- Maximum heap 32 MiB, initial 32 MiB.
+- A loop of **at most 1,000** allocations of **256 KiB** arrays.
+- A soft ceiling at 60% of `maxMemory()`.
+- Before each allocation, check `used + BLOCK_BYTES + 4 MiB reserve >= soft ceiling`; stop if reached.
+- Retain `latest` to confirm real objects are created, without keeping previous arrays.
+- Do not attempt to catch OOME or actively restart within an already exhausted heap.
 
-Lưu thành **`EpsilonBudgetGuardDemo.java`**:
+Save as **`EpsilonBudgetGuardDemo.java`**:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -322,14 +322,14 @@ public class EpsilonBudgetGuardDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 11 -encoding UTF-8 EpsilonBudgetGuardDemo.java
 java -Xms32m -Xmx32m -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC EpsilonBudgetGuardDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 epsilon-selected=true
@@ -340,19 +340,19 @@ heap-under-max=true
 still-reachable=true
 ```
 
-Ý nghĩa: `budget-stopped=true` cho thấy **một phép kiểm tra budget mềm** dừng job trước 1.000 allocations. `heap-under-max=true` xác nhận tại thời điểm đo nó chưa dùng hết heap. Đây **không phải** một memory guard tuyệt đối đủ dùng cho mọi ứng dụng: JVM có thể cấp phát thêm giữa hai lần đo, nhiều threads cùng allocate, metadata và runtime allocations vẫn tốn chỗ. Với production/CI, hãy có **heap reserve đáng kể, giới hạn số thao tác, watchdog timeout và isolation**, thay vì chỉ tin một điều kiện `MemoryMXBean` rồi nghĩ không thể OOME.
+Meaning: `budget-stopped=true` shows **a soft budget check** stops the job before 1,000 allocations. `heap-under-max=true` confirms that at the time of measurement, the heap had not been exhausted. This is **not** an absolute memory guard sufficient for every application: the JVM can allocate more between measurements, multiple threads can allocate concurrently, and metadata and runtime allocations still consume space. For production/CI, include a **substantial heap reserve, operation limits, watchdog timeouts, and isolation**, rather than trusting a single `MemoryMXBean` condition and assuming OOME is impossible.
 
-Mức 60% và 4 MiB reserve chỉ là thông số test có chủ đích, không phải công thức chuẩn cho mọi heap và hệ điều hành. Với batch thật, tính **worst-case allocations + safety margin**, đo trên JDK/JVM đúng phiên bản deployment và giữ một phương án fallback.
+The 60% threshold and 4 MiB reserve are deliberate test parameters, not a universal formula for all heaps and operating systems. For real batches, calculate **worst-case allocations + safety margin**, measure on the exact deployment JDK/JVM version, and keep a fallback plan.
 
-## 8. Demo 3 — Cùng một workload có thể hoàn tất với G1 nhưng Epsilon dừng vì heap cạn
+## 8. Demo 3 — The Same Workload Completes with G1 While Epsilon Stops Due to Heap Exhaustion
 
-Đây là phần minh họa rõ nhất về **không thu hồi**. Chương trình chỉ giữ reference đến **một mảng cuối cùng**, nhưng trong vòng đời nó tạo tối đa 1.024 mảng kích thước 256 KiB — tổng lượng yêu cầu cấp phát lý thuyết khoảng **256 MiB**, vượt `-Xmx32m` nếu không được reclaim.
+This is the clearest illustration of **no reclamation**. The program keeps a reference to only **one final array**, yet over its lifetime it creates up to 1,024 arrays of 256 KiB—a theoretical total allocation demand of about **256 MiB**, exceeding `-Xmx32m` without reclamation.
 
-- Khi chạy với **G1** và 32 MiB heap, các mảng cũ không còn reachable và collector có thể thu hồi chúng để hoàn tất 1.024 vòng. Kết quả test thực tế: chương trình in `probe-completed=true`, exit code 0.
-- Khi chạy với **Epsilon** và 32 MiB heap, allocation tích lũy làm cạn heap, JVM kết thúc với `OutOfMemoryError: Java heap space`. Kết quả test thực tế: tiến trình Epsilon kết thúc với **exit code khác 0**.
-- Số lần cấp phát thực hiện được trước khi lỗi, dòng cảnh báo, exit code cụ thể và thời điểm OOME **có thể khác nhau** theo JVM/version/startup/flags. Không assert đúng iteration N hoặc đúng mã thoát 3.
+- When run with **G1** and a 32 MiB heap, older arrays become unreachable and the collector can reclaim them to complete all 1,024 iterations. Actual test result: the program prints `probe-completed=true`, exit code 0.
+- When run with **Epsilon** and a 32 MiB heap, cumulative allocations exhaust the heap, and the JVM terminates with `OutOfMemoryError: Java heap space`. Actual test result: the Epsilon process exits with a **non-zero exit code**.
+- The exact number of allocations completed before failure, warning lines, specific exit code, and timing of OOME **can vary** across JVMs/versions/startups/flags. Do not assert an exact iteration N or an exact exit code 3.
 
-Lưu thành **`EpsilonExhaustionProbe.java`**:
+Save as **`EpsilonExhaustionProbe.java`**:
 
 ```java
 public class EpsilonExhaustionProbe {
@@ -370,16 +370,16 @@ public class EpsilonExhaustionProbe {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 11 -encoding UTF-8 EpsilonExhaustionProbe.java
 ```
 
-**Chỉ chạy trong child process/CI runner được cô lập**, không chạy trong JVM của service. Lệnh dưới đây chạy hai phép thử riêng với heap 32 MiB:
+**Run only inside an isolated child process/CI runner**, not in a service JVM. The commands below run two separate tests with a 32 MiB heap:
 
 ```powershell
-# PowerShell: mỗi lệnh java mở một JVM riêng, không tái sử dụng heap.
+# PowerShell: each java invocation starts a separate JVM, without reusing the heap.
 java -Xms32m -Xmx32m -XX:+UseG1GC EpsilonExhaustionProbe
 $g1Exit = $LASTEXITCODE
 
@@ -390,7 +390,7 @@ Write-Output ("g1-exit-zero=" + ($g1Exit -eq 0))
 Write-Output ("epsilon-exit-nonzero=" + ($epsilonExit -ne 0))
 ```
 
-**Output cốt lõi đã kiểm chứng:**
+**Verified core output:**
 
 ```text
 probe-started=true
@@ -401,39 +401,39 @@ g1-exit-zero=True
 epsilon-exit-nonzero=True
 ```
 
-Các dòng `Terminating due to...` là **stderr/console từ HotSpot** trong môi trường kiểm thử, không được code Java in ra; wording có thể thay đổi. Hai dòng boolean cuối phản ánh exit code độc lập của hai JVM. Trên Bash/Linux, dùng `$?` ngay sau từng lệnh `java` để lấy exit status tương ứng; PowerShell dùng `$LASTEXITCODE`.
+The `Terminating due to...` lines are **stderr/console output from HotSpot** in the test environment, not printed by Java code; wording may vary. The last two boolean lines reflect the independent exit codes of the two JVMs. On Bash/Linux, use `$?` immediately after each `java` command to capture the corresponding exit status; PowerShell uses `$LASTEXITCODE`.
 
-### 8.1 Vì sao không thử/catch OOME trong cùng tiến trình?
+### 8.1 Why Not Try/Catch OOME in the Same Process?
 
-HotSpot Epsilon có thể đặt `ExitOnOutOfMemoryError` theo mặc định hoặc có hành vi kết thúc JVM khi cạn heap. Vì vậy một đoạn:
+HotSpot Epsilon may enable `ExitOnOutOfMemoryError` by default or terminate the JVM upon heap exhaustion. Thus a block like:
 
 ```java
 try {
-    // Allocation không giới hạn...
+    // Unbounded allocation...
 } catch (OutOfMemoryError error) {
-    // Không được dựa vào đây để phục hồi và tiếp tục service.
+    // Do not rely on this to recover and keep the service running.
 }
 ```
 
-chỉ là **trích đoạn cảnh báo**, không phải cách giải quyết. Kể cả JVM có ném exception cho Java bắt được, việc tiếp tục một tiến trình gần hết memory cũng có rủi ro (logging, exception handling, thread, cleanup còn cần cấp phát). Đặt phép thử cạn heap trong **process tách biệt**, giới hạn `-Xmx`/thời gian/OS resources, coi **exit code** là kết quả. Không dùng `-XX:+CrashOnOutOfMemoryError` cho demo đơn giản và tránh tạo heap dump cỡ lớn nếu không thật sự cần.
+is merely a **cautionary snippet**, not a solution. Even if the JVM throws an exception that Java code can catch, continuing in a nearly out-of-memory process carries risks (logging, exception handling, threads, and cleanup themselves require allocations). Place heap-exhaustion tests in a **separate process**, bound `-Xmx`/time/OS resources, and treat the **exit code** as the outcome. Do not use `-XX:+CrashOnOutOfMemoryError` for simple demos and avoid generating huge heap dumps unless truly needed.
 
-### 8.2 Kiểm soát rủi ro của phép thử negative
+### 8.2 Controlling Risks of Negative Tests
 
-1. Không chạy trên production host hoặc cùng JVM chứa dữ liệu đang xử lý.
-2. Dùng heap nhỏ có giới hạn; tránh cấp phát native/direct buffers hoặc tạo hàng nghìn threads.
-3. Số lần cấp phát **có trần** (1.024) thay vì vòng lặp vô hạn.
-4. Dùng runner có timeout/cancel, resource quota và quyền file tối thiểu.
-5. Không tái sử dụng kết quả log OOME như bằng chứng bug memory leak.
-6. Không dựa vào thông điệp lỗi chính xác cho automation; kiểm tra status và dấu hiệu JVM Epsilon thích hợp.
-7. Không làm phép thử cạn heap chạy song song quá nhiều child processes, vì cộng dồn vẫn có thể gây áp lực RAM toàn máy.
+1. Do not run on a production host or inside the same JVM holding live data being processed.
+2. Use a small bounded heap; avoid allocating native/direct buffers or spawning thousands of threads.
+3. **Cap** the allocation count (1,024) rather than using an infinite loop.
+4. Use a runner with timeouts/cancellation, resource quotas, and minimal file permissions.
+5. Do not reuse OOME log results as proof of a memory leak bug.
+6. Do not rely on exact error message text for automation; check exit status and appropriate Epsilon JVM markers.
+7. Do not run too many heap-exhaustion child processes in parallel, as their combined footprint can still put RAM pressure on the host machine.
 
-## 9. Demo 4 — Cùng code đo workload dưới Epsilon và G1
+## 9. Demo 4 — Measuring the Same Workload Under Epsilon and G1
 
-Khi mục tiêu là so sánh chi phí GC, cần bảo đảm hai collector thực hiện **cùng một công việc**. Demo tạo 400 mảng để warm up đường code, sau đó đo 1.000 allocations mảng 4 KiB. Mảng được gán cho biến `volatile latest` để việc tạo đối tượng có tác dụng quan sát được; cộng checksum làm sanity check. Nó đọc số lần GC hoàn tất qua `GarbageCollectorMXBean.getCollectionCount()` và thời gian bằng `System.nanoTime()`.
+When the goal is to compare GC cost, you must ensure both collectors perform **the exact same work**. The demo creates 400 arrays to warm up the code path, then measures 1,000 allocations of 4 KiB arrays. Each array is assigned to the `volatile` variable `latest` so object creation has an observable effect; a checksum is accumulated as a sanity check. It reads completed collection count via `GarbageCollectorMXBean.getCollectionCount()` and elapsed time via `System.nanoTime()`.
 
-**Đây là harness minh họa cách kiểm chứng workload**, **không phải benchmark production đáng tin**: 400 allocations không phải warm-up chuẩn JMH, một vòng timing có thể bị ảnh hưởng của JIT, scheduler, power management, CPU cache và JVM startup. Đừng công bố tỉ lệ performance từ một phép chạy.
+**This is a harness demonstrating how to verify a workload**, **not a reliable production benchmark**: 400 allocations is not a proper JMH warm-up, and a single timing loop can be skewed by JIT, scheduler, power management, CPU cache, and JVM startup. Never publish performance ratios from a single run.
 
-Lưu thành **`EpsilonCompareWorkloadDemo.java`**:
+Save as **`EpsilonCompareWorkloadDemo.java`**:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -496,20 +496,20 @@ public class EpsilonCompareWorkloadDemo {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 11 -encoding UTF-8 EpsilonCompareWorkloadDemo.java
 ```
 
-Chạy hai JVM riêng:
+Run two separate JVMs:
 
 ```bash
 java -Xms32m -Xmx32m -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC EpsilonCompareWorkloadDemo
 java -Xms32m -Xmx32m -XX:+UseG1GC EpsilonCompareWorkloadDemo
 ```
 
-**Stdout đã kiểm chứng, thứ tự Epsilon trước rồi G1:**
+**Verified stdout, Epsilon first then G1:**
 
 ```text
 epsilon-selected=true
@@ -526,59 +526,59 @@ gc-count-did-not-increase=true
 last-block-bytes=4096
 ```
 
-Kết quả này minh họa một bẫy trong đọc số liệu: **G1 cũng có thể có `gc-count-did-not-increase=true`** với một workload nhỏ không gây áp lực cần thu gom. Vì vậy “cả hai không ghi nhận GC cycle trong đúng khoảng đo” **không** cho phép kết luận Epsilon tốt hơn về độ trễ. Phải chọn workload/đo lường phù hợp và dùng nhiều fork/trial.
+This result illustrates a metric-reading trap: **G1 can also show `gc-count-did-not-increase=true`** for a small workload that does not trigger collection pressure. Thus, "neither recorded a GC cycle during the measured window" **does not** allow concluding that Epsilon has better latency. You must choose an appropriate workload/measurement and use multiple forks/trials.
 
-`checksum=62252` bảo đảm phép tính trong demo đúng với 1.000 iterations. Dòng `elapsed-positive=true` chỉ xác nhận thời gian đo dương, **không ghi số nanosecond biến động thành oracle cố định**; số thực cần được thu bởi framework đo chuẩn trên môi trường mục tiêu.
+`checksum=62252` ensures the calculation in the demo matches 1,000 iterations. The line `elapsed-positive=true` only confirms positive measured time—**do not treat fluctuating nanosecond timings as a fixed oracle**; real numbers must be collected using a proper measurement framework in the target environment.
 
-## 10. Phép đo hiệu năng có kiểm soát: cần ghi lại những gì?
+## 10. Controlled Performance Measurement: What Should Be Recorded?
 
-Trước khi so sánh, xác định câu hỏi: “latency do GC pause?”, “CPU spent in GC?”, “heap allocation budget?”, “file/serialization chậm?” hay “live heap memory leak?”. Epsilon giúp trả lời một số câu hỏi, nhưng **không đồng nhất** chúng.
+Before comparing, define the question: "latency due to GC pause?", "CPU spent in GC?", "heap allocation budget?", "slow file/serialization?", or "live heap memory leak?". Epsilon helps answer some of these questions, but **does not conflate them**.
 
-### 10.1 Các đại lượng nên tách riêng
+### 10.1 Metrics to Keep Separate
 
-| Chỉ số | Ghi nhận bằng gì | Giới hạn |
+| Metric | Recorded With | Limitation |
 |---|---|---|
-| Heap maximum | `Runtime.getRuntime().maxMemory()` | Không bằng RSS hay RAM máy |
-| Heap used tại mốc | `MemoryMXBean.getHeapMemoryUsage().getUsed()` | Một snapshot; có overhead, không chỉ live objects |
-| GC collection count | `GarbageCollectorMXBean.getCollectionCount()` | Có thể -1 khi không hỗ trợ, khác theo collector |
-| GC collection time | `getCollectionTime()` hoặc GC logs | Không thay thế toàn bộ latency/performance |
-| Total allocation rate | JFR `jdk.ObjectAllocation*` phù hợp hoặc profiler | Event availability/sampling/overhead phụ thuộc JDK/config |
-| Wall-clock time | `System.nanoTime()`/JMH | Chịu ảnh hưởng warm-up, JIT, scheduling |
-| Throughput | Số request/work items trên giây | Phải đảm bảo same input và correctness |
-| Tail latency | p95/p99 của nhiều samples | Không suy từ average một lần chạy |
-| CPU utilization | OS/process metrics | Không tự chỉ riêng GC cost |
-| RSS/native memory | OS/JVM native-memory tooling | Không phản ánh chỉ Java heap |
-| Peak allocation budget | Epsilon + bộ dữ liệu/boundary test | Không chứng minh live-set size hay leak |
-| Object lifetime | Profiling/reachability analysis | Epsilon không thu hồi nên không tự phân loại |
+| Heap maximum | `Runtime.getRuntime().maxMemory()` | Not equal to RSS or machine RAM |
+| Heap used at checkpoint | `MemoryMXBean.getHeapMemoryUsage().getUsed()` | A snapshot; includes overhead, not just live objects |
+| GC collection count | `GarbageCollectorMXBean.getCollectionCount()` | May be -1 when unsupported; varies by collector |
+| GC collection time | `getCollectionTime()` or GC logs | Does not replace total latency/performance |
+| Total allocation rate | Appropriate JFR `jdk.ObjectAllocation*` or profiler | Event availability/sampling/overhead depend on JDK/config |
+| Wall-clock time | `System.nanoTime()`/JMH | Affected by warm-up, JIT, and scheduling |
+| Throughput | Requests/work items per second | Must ensure same input and correctness |
+| Tail latency | p95/p99 across multiple samples | Cannot infer from a single-run average |
+| CPU utilization | OS/process metrics | Does not isolate GC cost alone |
+| RSS/native memory | OS/JVM native-memory tooling | Does not reflect Java heap alone |
+| Peak allocation budget | Epsilon + dataset/boundary tests | Does not prove live-set size or leaks |
+| Object lifetime | Profiling/reachability analysis | Epsilon does not reclaim, so it does not classify lifetimes |
 
-**Heap maximum** `-Xmx` không giới hạn native direct buffer memory, metaspace, code cache, stack memory, JNI/native allocations và các loại RSS khác. Một chương trình Epsilon có thể gặp vấn đề native memory trước khi Java heap hết. Với môi trường container, phải xét **memory limit container** bên cạnh heap flags.
+**Heap maximum** `-Xmx` does not cap native direct buffer memory, metaspace, code cache, stack memory, JNI/native allocations, and other RSS contributors. An Epsilon program can hit native memory issues before Java heap runs out. In container environments, consider the **container memory limit** alongside heap flags.
 
-### 10.2 Thiết kế phép thử lặp lại được
+### 10.2 Designing Repeatable Tests
 
-1. Ghi chính xác `java -version`, `javac -version`, vendor, CPU, OS, số cores, memory quota, commit/branch và input dataset.
-2. Dùng cùng JVM build, heap bound, hardware và binary cho các phép so sánh; thay **một yếu tố có chủ đích** như GC.
-3. Không chạy thêm benchmark khác làm tranh CPU/RAM/IO nếu cần so sánh công bằng.
-4. Tách phase JVM startup, class loading, JIT warm-up và measured steady-state.
-5. Chạy nhiều fork/repetition, báo median/percentiles/variance, không một lần snapshot.
-6. Đảm bảo **kết quả tính toán** giống nhau; checksum trong demo giúp kiểm tra tối thiểu nhưng không thay thế assertion nghiệp vụ.
-7. Ngăn dead-code elimination: nếu tạo object chỉ để đo mà không bao giờ dùng, JIT có thể tối ưu allocation đi; sử dụng observable sink/blackhole đúng cách.
-8. Theo dõi số events/heap used/GC count và code path cả hai bên; Epsilon không có reclaimed events, G1 có thể không thu gom nếu bài test quá nhỏ.
-9. Gắn timeout, giới hạn heap/resource và logic xác nhận result; OOME test dùng subprocess.
-10. Giữ báo cáo của run complete tách khỏi run partial/fail; không gộp nhanh/chậm của các quá trình đã bị kill vào benchmark thành công.
+1. Record exact `java -version`, `javac -version`, vendor, CPU, OS, core count, memory quota, commit/branch, and input dataset.
+2. Use the same JVM build, heap bounds, hardware, and binary across comparisons; vary **one deliberate factor** such as GC.
+3. Do not run competing benchmarks concurrently for CPU/RAM/IO if a fair comparison is required.
+4. Separate JVM startup, class loading, JIT warm-up, and measured steady-state phases.
+5. Run multiple forks/repetitions and report median/percentiles/variance, not a single snapshot.
+6. Ensure **computation results** match; a checksum in a demo serves as a minimal check but does not replace business assertions.
+7. Prevent dead-code elimination: if objects are created solely for measurement and never used, JIT may optimize the allocations away; use an observable sink/blackhole properly.
+8. Track event counts/heap used/GC count and code paths on both sides; Epsilon has no reclaimed events, and G1 may not collect if the test is too small.
+9. Set timeouts, heap/resource limits, and result validation logic; run OOME tests in subprocesses.
+10. Keep reports of completed runs separate from partial/failed runs; never mix fast/slow timings from killed processes into successful benchmark results.
 
-### 10.3 Pre-touch và heap commit
+### 10.3 Pre-Touch and Heap Commit
 
-Epsilon có thể gợi ý `-Xms` bằng `-Xmx` hoặc `-XX:+AlwaysPreTouch` để tránh gián đoạn do heap resize/commit khi đo, nhưng **không phải tất cả phép thử cần bật các cờ này**. Pre-touch có thể **tăng thời gian startup và RSS commit**; nó thay đổi chính điều được đo. Nếu benchmark tính cả startup, phải giữ flags nhất quán và báo rõ. Đừng chạy pre-touch với `-Xmx` khổng lồ trên máy chia sẻ chỉ để “tối ưu”.
+Epsilon may suggest setting `-Xms` equal to `-Xmx` or `-XX:+AlwaysPreTouch` to avoid heap resize/commit hiccups during measurement, but **not every test needs these flags enabled**. Pre-touch can **increase startup time and committed RSS**; it changes the very thing being measured. If a benchmark includes startup, keep flags consistent and report them clearly. Do not run pre-touch with a massive `-Xmx` on a shared machine just to "optimize".
 
-### 10.4 GC logs và JFR
+### 10.4 GC Logs and JFR
 
-Dùng `-Xlog:gc=info` xác nhận collector và các thông tin GC. Với GC bình thường có thể thấy các chu kỳ thu gom khi workload đủ áp lực; với Epsilon bạn sẽ thấy startup collector nhưng **không có chu kỳ reclamation**. Không dùng việc thiếu GC log làm bằng chứng rằng app không allocate: allocation vẫn diễn ra, như demo 1.
+Use `-Xlog:gc=info` to confirm the collector and GC information. With a normal GC, collection cycles appear when workload pressure is sufficient; with Epsilon, you see collector startup but **no reclamation cycles**. Do not use the absence of GC log cycles as proof that the app is not allocating: allocations still occur, as shown in Demo 1.
 
-JFR có thể hỗ trợ đọc allocation events và GC events để phân tích, nhưng cần cấu hình event types, threshold/period phù hợp; không khẳng định bộ event JFR hay sampling giống nhau giữa các vendor/JDK. Nếu test cần chính xác lượng bytes cấp phát, dùng profiler/measurement methodology đã xác minh; Epsilon chỉ là một phương tiện hỗ trợ chứ không phải phép đếm hoàn hảo cho mọi object.
+JFR can help inspect allocation events and GC events for analysis, but requires proper event types and threshold/period settings; do not assume JFR event sets or sampling behave identically across vendors/JDKs. If a test requires exact allocated byte counts, use a verified profiler/measurement methodology; Epsilon is a supporting tool, not a perfect counter for every object.
 
-## 11. Epsilon và memory leak: hai câu hỏi khác nhau
+## 11. Epsilon and Memory Leaks: Two Different Questions
 
-Memory leak ở Java thường là **giữ reference ngoài ý muốn** khiến live-set không giảm dù GC có khả năng thu hồi. Epsilon lại **không thu hồi object không còn reachable** ngay cả khi ứng dụng viết đúng. Vì vậy, dưới Epsilon:
+A memory leak in Java is usually **unintended reference retention** causing the live set not to shrink even though GC could otherwise reclaim it. Epsilon, by contrast, **does not reclaim unreachable objects** even when the application is written properly. Therefore, under Epsilon:
 
 ```text
 Memory used increase
@@ -587,160 +587,160 @@ Memory used increase
     - no recovered Java-heap memory
 ```
 
-Đó chỉ là một mô hình trực quan, **không** là công thức đo bytes tuyệt đối. Nếu dùng Epsilon để thử xem code có tạo nhiều temporary objects hay không, bạn đang đo **allocation behavior**, không phải chứng minh toàn bộ objects là live hoặc retained.
+That is only an intuitive model, **not** an exact byte measurement formula. If you use Epsilon to test whether code creates many temporary objects, you are measuring **allocation behavior**, not proving all objects are live or retained.
 
-Cách phân biệt trong thực tế:
+How to distinguish them in practice:
 
-- **Allocation pressure:** đo bytes/objects được cấp phát theo request hoặc unit of work, hotspot allocation rate, profiling; Epsilon có thể làm tín hiệu heap pressure rõ hơn.
-- **Retained memory/leak:** chạy với collector có thu hồi, dùng heap dump/dominator tree/object reference analysis, đo live set sau chu kỳ thích hợp.
-- **Native leak:** dùng OS metrics/native memory tracking hoặc công cụ tương ứng; `-Xmx` và Epsilon không tự phát hiện trực tiếp.
-- **Resource leak:** file descriptors, sockets, threads, direct buffers không nhất thiết hiện thành Java heap OOME theo cùng một đường; dùng resource tracking và close rõ ràng.
+- **Allocation pressure:** measure bytes/objects allocated per request or unit of work, allocation rate hotspots, and profiling; Epsilon can make heap pressure signals clearer.
+- **Retained memory/leak:** run with a reclaiming collector, use heap dumps/dominator trees/object reference analysis, and measure live set after appropriate cycles.
+- **Native leak:** use OS metrics/native memory tracking or corresponding tools; `-Xmx` and Epsilon do not detect this directly.
+- **Resource leak:** file descriptors, sockets, threads, and direct buffers do not necessarily manifest as Java heap OOME along the same path; use resource tracking and explicit closing.
 
-Không được đề xuất chạy Epsilon nhiều ngày để “chờ thấy leak”; ứng dụng đủ cấp phát bình thường cũng sẽ hết heap. Đó là **kết quả không có thông tin phân loại memory leak**.
+Never propose running Epsilon for days to "wait and see a leak"; a healthy application that allocates normally will still exhaust the heap. That is a **result with zero diagnostic information for classifying memory leaks**.
 
-## 12. Tác động đến reference processing và cleanup
+## 12. Impact on Reference Processing and Cleanup
 
-Với GC thu hồi, một số xử lý liên quan `WeakReference`, `SoftReference`, `PhantomReference` hoặc công việc cleanup có thể được kích hoạt khi collector xác định reachability phù hợp. **Epsilon không có chu kỳ thu gom thông thường** nên đừng giả định các tiến trình cleanup phụ thuộc GC sẽ diễn ra đúng lúc hoặc diễn ra trước khi JVM exit.
+With a reclaiming GC, certain operations involving `WeakReference`, `SoftReference`, `PhantomReference`, or cleanup tasks may be triggered when the collector determines appropriate reachability. **Epsilon has no regular collection cycles**, so do not assume GC-dependent cleanup routines will run on time or run before JVM exit.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Không đặt logic correctness dựa trên `System.gc()` hay sự kiện “object chết” dưới Epsilon.
-- Đóng file/socket/stream trực tiếp bằng `AutoCloseable`/`try-with-resources` thay vì chờ GC cleanup.
-- Với direct/native memory, phải tuân thủ contract của API quản lý vòng đời và đóng tài nguyên có thể đóng; việc không có GC còn có thể gây áp lực native memory không phản ánh đầy đủ qua Java heap.
-- Không dùng finalization làm cơ chế chủ đạo — đây là hướng thiết kế không còn được khuyến nghị trên Java hiện đại.
-- Nếu job chỉ tồn tại ngắn, đừng suy rằng toàn bộ cleanup hooks/finalizers/cleaners chắc chắn đã chạy trước khi OS thu hồi address space khi process kết thúc.
+- Do not base correctness logic on `System.gc()` or "object death" events under Epsilon.
+- Close files/sockets/streams explicitly using `AutoCloseable`/`try-with-resources` rather than waiting for GC cleanup.
+- For direct/native memory, follow lifecycle management contracts and close closeable resources; lacking GC can also put pressure on native memory not fully reflected in the Java heap.
+- Do not use finalization as a primary mechanism—this design pattern is no longer recommended in modern Java.
+- For short-lived jobs, do not assume all cleanup hooks/finalizers/cleaners have certainly executed before the OS reclaims the address space on process exit.
 
-**Không cần hiểu mọi chi tiết reference processing để sử dụng Epsilon trong phép thử**, nhưng phải biết sự phụ thuộc vào GC của thư viện có thể làm phép thử không đại diện cho production GC.
+**You do not need to understand every detail of reference processing to use Epsilon in tests**, but you must know that library reliance on GC can make an experiment unrepresentative of a production GC.
 
-## 13. Khi nào KHÔNG dùng Epsilon?
+## 13. When NOT to Use Epsilon
 
-| Workload | Vì sao không phù hợp |
+| Workload | Why Unsuitable |
 |---|---|
-| HTTP server chạy liên tục | Mỗi request thường tạo temporary objects; heap chỉ tăng |
-| Queue/consumer chạy không giới hạn | Không có lifetime/allocation budget đảm bảo |
-| Batch nhiều giờ với input biến thiên | Có thể vượt dự tính về allocation |
-| Workload có native memory lớn không kiểm soát | `-Xmx` không quản lý toàn RSS |
-| Service cần tự phục hồi OOME | Epsilon có thể chấm dứt tiến trình |
-| Ứng dụng dựa vào reference processing tự dọn resource | Không có GC reclamation theo kỳ vọng |
-| Benchmark mà Epsilon bị OOME | Kết quả không so sánh công bằng với GC khác |
-| Memory leak diagnosis chỉ dựa vào heap growth | Heap growth dưới Epsilon là hành vi tất yếu |
-| Production yêu cầu availability cao | Không có cơ chế reclaim để đối phó allocation lâu dài |
-| Hệ thống nhiều JVM cùng host không quota | Nhiều run có thể cộng áp lực RAM và I/O |
+| Continuous HTTP server | Each request typically creates temporary objects; heap only grows |
+| Unbounded queue/consumer | No guaranteed lifetime/allocation budget |
+| Multi-hour batch with variable input | Can exceed allocation estimates |
+| Workload with large uncontrolled native memory | `-Xmx` does not manage total RSS |
+| Service requiring self-recovery from OOME | Epsilon may terminate the process |
+| Application relying on reference processing for resource cleanup | No GC reclamation as expected |
+| Benchmark where Epsilon hits OOME | Results cannot be fairly compared against other GCs |
+| Memory leak diagnosis based solely on heap growth | Heap growth under Epsilon is inevitable behavior |
+| Production requiring high availability | No reclamation mechanism to handle sustained allocation |
+| Multi-JVM host without quotas | Multiple runs can compound RAM and I/O pressure |
 
-**Ngoại lệ có kiểm chứng** là job ngắn với allocation upper bound và observability/rollback đã đủ; ngay cả vậy, hãy coi Epsilon là quyết định workload-specific chứ không là best practice mặc định.
+**Verified exceptions** are short jobs with an allocation upper bound and sufficient observability/rollback; even then, treat Epsilon as a workload-specific decision rather than a default best practice.
 
-## 14. Ma trận kiểm thử an toàn
+## 14. Safe Testing Matrix
 
-| Ca kiểm thử | Điều cần đo/xác nhận |
+| Test Case | What to Measure/Verify |
 |---|---|
-| JVM nhận Epsilon flags | Startup thành công và chọn đúng collector |
-| Sai vendor/JVM không có Epsilon | Fail rõ, không tự bỏ flags và báo chạy đúng |
-| Bỏ experimental unlock | JVM có thể từ chối experimental flag |
-| G1 baseline | Chạy riêng với `-XX:+UseG1GC` |
-| 160 × 64KiB allocations | Epsilon heap used tăng đáng kể |
-| Mất references cũ | Không làm Epsilon reclaim |
-| `System.gc()` | Không giúp Epsilon lấy lại heap |
-| Soft budget guard | Dừng trước 60% + reserve trong fixture |
-| Child job 1.024 × 256KiB với G1 | Hoàn tất trên JVM thử nghiệm |
-| Cùng job với Epsilon heap32m | Kết thúc không thành công do heap cạn |
-| Checksum/logic workload | Hai GC cho kết quả giống nhau khi hoàn tất |
-| GC MXBean | Epsilon selected và count không tăng trong test |
-| JIT dead-code elimination | Có observable use để giữ allocations |
-| Warm-up/steady-state | Phân biệt startup/JIT với workload |
-| Input lớn hơn budget | Report failure, không đánh dấu success |
-| Run timeout | Kill/cleanup child nếu vượt thời gian |
-| Parallel test | Có giới hạn số JVM và tổng memory |
-| Môi trường container | Heap + RSS + native memory trong giới hạn |
-| Khác vendor/JDK | Kiểm tra flag support/GC logs thực tế |
-| Production safety | Không bật Epsilon trên service thường |
+| JVM accepts Epsilon flags | Startup succeeds and selects the right collector |
+| Wrong vendor/JVM without Epsilon | Fail clearly; do not silently drop flags and report a pass |
+| Omit experimental unlock | JVM may reject the experimental flag |
+| G1 baseline | Run separately with `-XX:+UseG1GC` |
+| 160 × 64KiB allocations | Epsilon heap used increases significantly |
+| Dropping old references | Does not cause Epsilon to reclaim |
+| `System.gc()` | Does not help Epsilon recover heap |
+| Soft budget guard | Stops before 60% + reserve in the fixture |
+| Child job 1,024 × 256KiB with G1 | Completes on the test JVM |
+| Same job with Epsilon 32m heap | Terminates unsuccessfully due to heap exhaustion |
+| Checksum/workload logic | Both GCs produce identical results upon completion |
+| GC MXBean | Epsilon selected and count does not increase in test |
+| JIT dead-code elimination | Observable use keeps allocations alive |
+| Warm-up/steady-state | Separate startup/JIT from workload |
+| Input larger than budget | Report failure, do not mark as success |
+| Run timeout | Kill/clean up child if time limit is exceeded |
+| Parallel tests | Cap number of JVMs and total memory |
+| Container environment | Heap + RSS + native memory within limits |
+| Different vendor/JDK | Verify actual flag support/GC logs |
+| Production safety | Do not enable Epsilon on normal services |
 
-**Chú ý:** Các output boolean của demo là kết quả thực tế trên một OpenJDK tương thích, không phải cam kết mọi HotSpot update có đúng cùng chuỗi cảnh báo hoặc số byte được tính. Kiểm tra cả run bình thường và run OOME trong CI với resource quota; không cần tạo heap dump khổng lồ khi chỉ cần exit status.
+**Note:** The boolean outputs of the demos are actual results on a compatible OpenJDK build, not a guarantee that every HotSpot update produces the exact same warning strings or byte counts. Run both normal and OOME cases in CI with resource quotas; there is no need to generate huge heap dumps when only exit status is required.
 
-## 15. Lỗi phổ biến và cách sửa
+## 15. Common Mistakes and Fixes
 
-| Lỗi | Vì sao sai hoặc nguy hiểm | Cách đúng |
+| Mistake | Why Wrong or Dangerous | Correct Approach |
 |---|---|---|
-| Dùng `-XX:+UseEpsilonGC` mà không unlock experimental | JVM có thể từ chối flag | Mở `UnlockExperimentalVMOptions` trước |
-| Kết hợp Epsilon với collector khác trong một process | Lựa chọn collector không hợp lệ | Chạy benchmark ở hai JVM riêng |
-| Epsilon chạy với heap quá lớn trên máy chung | Có thể tiêu thụ nhiều RAM trước lỗi | `-Xmx`/container quota phù hợp |
-| Giả định Epsilon không có allocator overhead | Sai mô hình | Đo allocations/commit/JIT riêng |
-| Coi `System.gc()` là giải pháp reclaim | Epsilon không thu hồi | Dùng GC có reclamation nếu cần |
-| Dùng Epsilon đo memory leak bằng used-heap slope | Không phân biệt live/unreachable | Dùng heap profiler/GC bình thường |
-| Benchmark mà workload OOME | Kết quả không còn so sánh | Tăng budget hoặc rút workload, ghi rõ |
-| Catch OOME và tiếp tục nghiệp vụ | JVM có thể chết hoặc thiếu memory để phục hồi | Negative test trong subprocess |
-| Giả định `-Xmx` chặn toàn bộ RSS | Bỏ sót native/thread/code/meta | OS quota và memory metrics |
-| Cấp phát object không dùng trong microbenchmark | JIT có thể tối ưu loại bỏ | Observable sink/benchmark harness |
-| Chỉ chạy một vòng rồi công bố hơn kém | Noise lớn | Repetition, warm-up, JMH |
-| Tin đúng số GC count bằng 0 sẽ chứng minh không allocation | GC count không phải allocation count | Đo allocation/used-heap |
-| Không ghi runtime version/vendor | Flag/performance biến đổi | Lưu metadata thử nghiệm |
-| Dùng System.nanoTime một lần làm perf oracle | Bị ảnh hưởng JIT/scheduler | Nhiều runs và phân bố kết quả |
-| Phụ thuộc cleanup do GC | Không chạy khi no-op | Explicit close/lifecycle |
-| Dùng cờ GC dành cho VM vendor khác | Không portable | Xem vendor runtime docs |
-| Dùng GC log format của bản cũ làm contract | Logging thay đổi | `-Xlog` + kiểm tra version |
-| Không có timeout/quota cho OOME test | Có thể ảnh hưởng máy/test runner | Child process, heap nhỏ, trần iterations |
-| Dùng Epsilon như lựa chọn mặc định cho production | Hết heap dù app không leak | Collector có thu hồi và capacity planning |
+| Using `-XX:+UseEpsilonGC` without unlocking experimental | JVM may reject the flag | Enable `UnlockExperimentalVMOptions` first |
+| Combining Epsilon with another collector in one process | Invalid collector selection | Run benchmarks in two separate JVMs |
+| Running Epsilon with a huge heap on a shared machine | Can consume large RAM before failing | Appropriate `-Xmx`/container quota |
+| Assuming Epsilon has zero allocator overhead | Wrong mental model | Measure allocations/commit/JIT separately |
+| Treating `System.gc()` as a reclamation fix | Epsilon does not reclaim | Use a reclaiming GC if needed |
+| Using Epsilon to detect memory leaks via used-heap slope | Does not distinguish live from unreachable | Use a heap profiler/normal GC |
+| Benchmarking when the workload OOMEs | Results are no longer comparable | Increase budget or shrink workload, document clearly |
+| Catching OOME and continuing business logic | JVM may die or lack memory to recover | Run negative tests in a subprocess |
+| Assuming `-Xmx` caps total RSS | Misses native/thread/code/meta memory | Use OS quotas and memory metrics |
+| Allocating unused objects in a microbenchmark | JIT may optimize them away | Observable sink/benchmark harness |
+| Running one iteration and declaring a winner | High noise | Repetition, warm-up, JMH |
+| Believing 0 GC count proves zero allocation | GC count is not allocation count | Measure allocation/used-heap |
+| Failing to record runtime version/vendor | Flags/performance vary | Save experimental metadata |
+| Using a single `System.nanoTime` as a perf oracle | Affected by JIT/scheduler | Multiple runs and result distributions |
+| Relying on GC-triggered cleanup | Does not run under no-op | Explicit close/lifecycle management |
+| Using GC flags for another VM vendor | Not portable | Consult vendor runtime docs |
+| Treating old GC log formats as a contract | Logging evolves | `-Xlog` + version check |
+| No timeout/quota for OOME tests | Can impact host/test runner | Child process, small heap, capped iterations |
+| Using Epsilon as the default choice for production | Exhausts heap even without leaks | Reclaiming collector and capacity planning |
 
-## 16. Bài tập có đáp án
+## 16. Exercises with Answers
 
-**Bài 1 — nguyên tắc.** Một chương trình liên tục `new byte[1_000_000]`, rồi bỏ reference ngay. Với Epsilon, nó có thể chạy vô hạn nếu live set chỉ 1 MiB không?  
-**Đáp án:** không. Allocation budget tích lũy và Epsilon không reclaim, nên với heap hữu hạn sớm muộn có thể OOME.
+**Exercise 1 — Principles.** A program repeatedly executes `new byte[1_000_000]` and immediately drops the reference. With Epsilon, can it run indefinitely if the live set is only 1 MiB?  
+**Answer:** No. The allocation budget accumulates and Epsilon does not reclaim, so with a finite heap it will eventually OOME.
 
-**Bài 2 — cờ chạy.** Chọn flags tối thiểu để bật Epsilon HotSpot Java 11.  
-**Đáp án:** `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`; thêm `-Xms`/`-Xmx` rõ ràng cho test.
+**Exercise 2 — Launch flags.** Choose the minimum flags to enable Epsilon on HotSpot Java 11.  
+**Answer:** `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`; add explicit `-Xms`/`-Xmx` for tests.
 
-**Bài 3 — bỏ reference.** `list.clear()` hoặc `obj=null` có khiến Epsilon trả vùng nhớ đó cho JVM allocator không?  
-**Đáp án:** không. Chúng có thể bỏ references; Epsilon không thực hiện heap reclamation.
+**Exercise 3 — Dropping references.** Does `list.clear()` or `obj=null` make Epsilon return that memory region to the JVM allocator?  
+**Answer:** No. They may drop references; Epsilon performs no heap reclamation.
 
-**Bài 4 — System.gc.** Gọi `System.gc()` dưới Epsilon có bảo đảm giảm used heap không?  
-**Đáp án:** không; Epsilon là no-op collector.
+**Exercise 4 — System.gc.** Does calling `System.gc()` under Epsilon guarantee reducing used heap?  
+**Answer:** No; Epsilon is a no-op collector.
 
-**Bài 5 — phân biệt leak.** Sau 10.000 requests, used heap của Epsilon tăng. Đây có phải bằng chứng chắc chắn service leak?  
-**Đáp án:** không. Tăng do tổng allocations ngay cả khi objects đã unreachable; cần phân tích retained live set bằng GC/profiler khác.
+**Exercise 5 — Distinguishing leaks.** After 10,000 requests, Epsilon's used heap rises. Is this definite proof that the service has a memory leak?  
+**Answer:** No. It rises from total allocations even when objects are already unreachable; you must analyze the retained live set using another GC/profiler.
 
-**Bài 6 — baseline.** Một workload hoàn tất G1 nhưng cạn heap với Epsilon. Có được kết luận G1 nhanh hơn không?  
-**Đáp án:** không. Run Epsilon thất bại không có dữ liệu hoàn tất để so tốc độ; cần điều chỉnh budget hoặc workload hợp lệ.
+**Exercise 6 — Baseline.** A workload completes under G1 but exhausts the heap under Epsilon. Can you conclude G1 is faster?  
+**Answer:** No. The failed Epsilon run has no completion data for speed comparison; adjust the budget or use a valid workload.
 
-**Bài 7 — OOME.** Vì sao test intentionally exhausting heap phải chạy child JVM?  
-**Đáp án:** Epsilon có thể terminate process; cần cô lập khỏi runner và nghiệp vụ, kiểm soát exit status, timeout, quota.
+**Exercise 7 — OOME.** Why must tests that intentionally exhaust the heap run in a child JVM?  
+**Answer:** Epsilon can terminate the process; you need isolation from the runner and business logic, along with control over exit status, timeout, and quota.
 
-**Bài 8 — RSS.** `-Xmx32m` có nghĩa toàn JVM chỉ dùng 32 MiB RAM không?  
-**Đáp án:** không. Metaspace, stacks, native buffers và runtime overhead nằm ngoài Java heap.
+**Exercise 8 — RSS.** Does `-Xmx32m` mean the entire JVM uses only 32 MiB of RAM?  
+**Answer:** No. Metaspace, stacks, native buffers, and runtime overhead sit outside the Java heap.
 
-**Bài 9 — so sánh.** Chạy Epsilon và G1 ở hai JDK/vendor khác nhau rồi so latency có công bằng không?  
-**Đáp án:** không đủ. Cần cố định JVM version/build, hardware, workload, heap, startup và các biến khác.
+**Exercise 9 — Comparisons.** Is it fair to run Epsilon and G1 on two different JDKs/vendors and compare latency?  
+**Answer:** Insufficient. You must fix JVM version/build, hardware, workload, heap, startup, and other variables.
 
-**Bài 10 — code không dùng kết quả.** Vì sao `new byte[4096]` trong một tight loop có thể không tốt cho benchmark?  
-**Đáp án:** JIT có thể tối ưu object không có observable use; cần blackhole/sink đúng cách và JMH.
+**Exercise 10 — Unused results.** Why can `new byte[4096]` in a tight loop be problematic for a benchmark?  
+**Answer:** JIT can optimize away objects without observable use; use a proper blackhole/sink and JMH.
 
-**Bài 11 — thời gian.** `gc-count-did-not-increase=true` trên G1 trong 1.000 iterations có nghĩa G1 đã tắt reclaim?  
-**Đáp án:** không. Workload có thể chưa đủ áp lực để G1 chạy một GC cycle trong khoảng đo.
+**Exercise 11 — Timing.** Does `gc-count-did-not-increase=true` on G1 over 1,000 iterations mean G1 turned off reclamation?  
+**Answer:** No. The workload may simply not have created enough pressure for G1 to run a GC cycle during the measured interval.
 
-**Bài 12 — job ngắn.** Khi nào Epsilon có thể được cân nhắc cho job nhỏ?  
-**Đáp án:** khi đã đo được worst-case allocation footprint, job kết thúc nhanh, có heap/reserve/quota/isolation và phương án quay lại GC thường.
+**Exercise 12 — Short jobs.** When can Epsilon be considered for a small job?  
+**Answer:** When worst-case allocation footprint has been measured, the job exits quickly, and heap/reserve/quota/isolation plus a fallback to a normal GC are in place.
 
-**Bài 13 — flags.** Dùng `-XX:+UseNoGC` từ hướng dẫn OpenJ9 cho HotSpot mà không kiểm tra có ổn không?  
-**Đáp án:** không. Phải phân biệt vendor, xác nhận flags được hỗ trợ; với HotSpot dùng `UseEpsilonGC`.
+**Exercise 13 — Flags.** Is it okay to pass `-XX:+UseNoGC` from an OpenJ9 guide to HotSpot without checking?  
+**Answer:** No. You must distinguish vendors and verify supported flags; on HotSpot, use `UseEpsilonGC`.
 
-**Bài 14 — kiểm thử.** Vì sao phải ghi `java -version` và GC log trong báo cáo?  
-**Đáp án:** vì flags, hành vi và hiệu năng phụ thuộc runtime/vendor; dữ liệu không đủ metadata khó tái lập.
+**Exercise 14 — Testing.** Why must `java -version` and GC logs be recorded in reports?  
+**Answer:** Because flags, behavior, and performance depend on runtime/vendor; data lacking metadata is hard to reproduce.
 
-**Bài 15 — cleanup.** Có thể dựa vào finalizer/GC-triggered cleanup dưới Epsilon để đóng file không?  
-**Đáp án:** không. Dùng `AutoCloseable`/try-with-resources và quản lý vòng đời trực tiếp.
+**Exercise 15 — Cleanup.** Can you rely on finalizers/GC-triggered cleanup under Epsilon to close files?  
+**Answer:** No. Use `AutoCloseable`/try-with-resources and direct lifecycle management.
 
-**Bài 16 — kiểm soát budget.** Vì sao dùng một guard `used < maxHeap` không đủ đảm bảo app không OOME?  
-**Đáp án:** check không atomic với allocations của JVM/threads, có overhead và buffer; phải có reserve, quota, hạn mức công việc, watchdog và isolation.
+**Exercise 16 — Budget control.** Why is a guard `used < maxHeap` alone insufficient to guarantee the app will not OOME?  
+**Answer:** The check is not atomic with JVM/thread allocations, and there is overhead and buffering; you need reserves, quotas, work limits, watchdogs, and isolation.
 
-## 17. Nguồn chính thức và tài liệu còn áp dụng
+## 17. Official Sources and Still-Applicable References
 
-- [OpenJDK JEP 318 — Epsilon: A No-Op Garbage Collector](https://openjdk.org/jeps/318): mục tiêu, thiết kế allocator không thu hồi, use cases và rủi ro khi heap cạn.
-- [Oracle JDK 11 Release Notes — JEP 318](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): xác nhận Epsilon là collector experimental được giới thiệu trong JDK 11.
-- [Oracle Java SE 11 — java command and advanced GC options](https://docs.oracle.com/en/java/javase/11/tools/java.html): `-Xms`, `-Xmx`, `-XX` flags và `-Xlog`/unified logging.
-- [Java SE 11 — ManagementFactory](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ManagementFactory.html): xem GC beans và memory beans.
-- [Java SE 11 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): collection counts và GC time.
-- [Java SE 11 — MemoryMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/MemoryMXBean.html): Java heap usage snapshot và cách diễn giải.
-- [Java SE 11 — Runtime](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Runtime.html): `maxMemory`, total/free memory và xử lý heap.
-- [OpenJDK JDK 11 HotSpot source — Epsilon experimental flag](https://github.com/openjdk/jdk11u/blob/master/src/hotspot/share/gc/shared/gc_globals.hpp): `UseEpsilonGC` là HotSpot experimental option.
-- [Eclipse OpenJ9 — nogc policy](https://eclipse.dev/openj9/docs/xgcpolicy/): đối chiếu sự khác biệt VM/flag, không nhầm với Epsilon HotSpot.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): công cụ benchmark Java đáng dùng khi cần phép đo có warm-up, forks và thống kê.
+- [OpenJDK JEP 318 — Epsilon: A No-Op Garbage Collector](https://openjdk.org/jeps/318): goals, non-reclaiming allocator design, use cases, and risks upon heap exhaustion.
+- [Oracle JDK 11 Release Notes — JEP 318](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): confirms Epsilon as an experimental collector introduced in JDK 11.
+- [Oracle Java SE 11 — java command and advanced GC options](https://docs.oracle.com/en/java/javase/11/tools/java.html): `-Xms`, `-Xmx`, `-XX` flags, and `-Xlog`/unified logging.
+- [Java SE 11 — ManagementFactory](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ManagementFactory.html): accessing GC beans and memory beans.
+- [Java SE 11 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): collection counts and GC time.
+- [Java SE 11 — MemoryMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/MemoryMXBean.html): Java heap usage snapshot and interpretation.
+- [Java SE 11 — Runtime](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Runtime.html): `maxMemory`, total/free memory, and heap handling.
+- [OpenJDK JDK 11 HotSpot source — Epsilon experimental flag](https://github.com/openjdk/jdk11u/blob/master/src/hotspot/share/gc/shared/gc_globals.hpp): `UseEpsilonGC` is a HotSpot experimental option.
+- [Eclipse OpenJ9 — nogc policy](https://eclipse.dev/openj9/docs/xgcpolicy/): contrast VM/flag differences; do not confuse with HotSpot Epsilon.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): reliable Java benchmarking tool when measurements require warm-up, forks, and statistics.
 
-**Kết luận:** Epsilon GC **cấp phát nhưng không thu hồi**. Trong Java 11, bật bằng hai HotSpot experimental flags, chỉ dùng có chủ đích cho benchmark, allocation budget/memory-pressure tests và một số job cực ngắn đã được kiểm chứng. Nó **không phải phương án phát hiện memory leak trực tiếp, không thể cứu bằng `System.gc()` và không phù hợp service dài hạn**. Để thử nghiệm an toàn, đặt heap nhỏ có giới hạn, sinh workload hữu hạn, đo bộ nhớ/GC/correctness, so sánh các JVM riêng biệt và chạy ca OOME chỉ trong child process có timeout/quota.
+**Conclusion:** Epsilon GC **allocates without reclaiming**. In Java 11, enable it with the two HotSpot experimental flags, and use it intentionally for benchmarks, allocation budget/memory-pressure tests, and select verified ultra-short jobs. It is **not a direct memory-leak detector, cannot be rescued by `System.gc()`, and is unsuitable for long-lived services**. To test safely, set a small bounded heap, generate a bounded workload, measure memory/GC/correctness, compare separate JVMs, and run OOME cases only in a child process with timeouts and quotas.

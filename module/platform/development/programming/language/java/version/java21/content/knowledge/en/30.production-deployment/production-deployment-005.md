@@ -1,87 +1,87 @@
-# Graceful shutdown với executor, HTTP client và tác vụ đang chạy
+# Graceful Shutdown with Executors, HTTP Clients, and In-Flight Tasks
 
-Graceful shutdown là quá trình dừng một ứng dụng theo thứ tự có kiểm soát: ngừng nhận công việc mới, cho các tác vụ đã tiếp nhận cơ hội hoàn tất, đóng các tài nguyên phụ thuộc và chỉ chuyển sang dừng cưỡng bức khi hết thời gian cho phép. Trên Java 21, `ExecutorService` và `HttpClient` đều có API lifecycle riêng; cần điều phối cả hai vì executor kết thúc không có nghĩa mọi HTTP exchange đã hoàn tất.
+Graceful shutdown is the process of stopping an application in a controlled order: stop accepting new work, give already-accepted tasks a chance to complete, close dependent resources, and switch to forced termination only when the allowed time expires. On Java 21, both `ExecutorService` and `HttpClient` expose their own lifecycle APIs; both must be coordinated because an executor finishing does not guarantee every HTTP exchange has completed.
 
-Trong phạm vi `JAVA_VERSION_JAVA21`, bài học tập trung vào cách triển khai shutdown production cho ứng dụng Java 21, gồm platform-thread executor, virtual-thread-per-task executor và `java.net.http.HttpClient`. Các API được dùng đều ổn định trong Java 21. Yêu cầu nội dung là chỉ sử dụng kiến thức còn áp dụng hiện nay; vì vậy, ví dụ dựa trên `ExecutorService`, `HttpClient` và interruption hiện hành, không dựa vào cơ chế dừng thread đã lỗi thời.
+Within the `JAVA_VERSION_JAVA21` scope, this lesson focuses on implementing production shutdown for Java 21 applications, covering platform-thread executors, virtual-thread-per-task executors, and `java.net.http.HttpClient`. All APIs used are stable in Java 21. Because the content must rely strictly on current, applicable practices, examples use `ExecutorService`, `HttpClient`, and standard interruption rather than deprecated thread-stopping mechanisms.
 
-## Mục tiêu của graceful shutdown
+## Goals of Graceful Shutdown
 
-Khi tiến trình nhận tín hiệu dừng từ orchestrator, service manager hoặc người vận hành, ứng dụng thường phải xử lý đồng thời nhiều loại công việc:
+When a process receives a stop signal from an orchestrator, service manager, or operator, the application often has multiple types of concurrent work in progress:
 
-- Request inbound đang được xử lý.
-- Task đã submit vào `ExecutorService` nhưng chưa chạy hoặc đang chạy.
-- HTTP request outbound đang được gửi bằng `HttpClient.send()` hoặc `sendAsync()`.
-- Callback bất đồng bộ có thể tiếp tục submit task hoặc gọi dịch vụ khác.
-- Tài nguyên cần đóng như response body stream, database connection, file và executor do ứng dụng sở hữu.
+- Inbound requests currently being processed.
+- Tasks submitted to an `ExecutorService` that are queued or actively running.
+- Outbound HTTP requests sent via `HttpClient.send()` or `sendAsync()`.
+- Asynchronous callbacks that may submit additional tasks or invoke other services.
+- Resources that must be closed, such as response body streams, database connections, files, and application-owned executors.
 
-Shutdown tốt cần có một deadline tổng thể phù hợp với ngân sách dừng của nền tảng triển khai. Nếu chờ vô hạn, tiến trình có thể bị kill trước khi cleanup hoàn tất. Nếu dừng ngay, request đang xử lý có thể thất bại và side effect ở hệ thống từ xa có thể ở trạng thái không rõ ràng.
+A sound shutdown needs an overall deadline fitting the stop budget of the deployment platform. Waiting indefinitely risks the process being killed before cleanup completes. Stopping immediately can fail in-flight requests and leave side effects on remote systems in an uncertain state.
 
-Một trình tự phổ biến là:
+A common sequence is:
 
 ```text
-Nhận tín hiệu dừng
+Receive stop signal
        |
        v
-Ngừng nhận request / message mới
+Stop accepting new requests / messages
        |
        v
-Ngừng scheduler và producer tạo task
+Stop schedulers and task producers
        |
        v
 ExecutorService.shutdown()
        |
-       +---- hết thời gian ----> shutdownNow() + interrupt task
-       |                              |
-       v                              v
-Đợi task và workflow hoàn tất <--- chờ trong force window
+       +---- timeout expired ----> shutdownNow() + interrupt tasks
+       |                                 |
+       v                                 v
+Wait for tasks and workflows <---- wait during force window
        |
        v
 HttpClient.shutdown()
        |
-       +---- hết thời gian ----> HttpClient.shutdownNow()
+       +---- timeout expired ----> HttpClient.shutdownNow()
        |
        v
-awaitTermination() / kiểm tra trạng thái
+awaitTermination() / verify state
        |
        v
-Ghi nhận kết quả và kết thúc tiến trình
+Record outcome and exit process
 ```
 
-Thứ tự cụ thể phải xét dependency giữa task và HTTP client. Nếu task đang chạy còn cần gửi HTTP request, không đóng client trước khi ngừng các producer đó. Nếu callback HTTP còn cần executor để xử lý kết quả, phải giữ executor sống đến khi callback hoặc workflow tương ứng hoàn tất.
+The exact order must account for dependencies between tasks and the HTTP client. If running tasks still need to issue HTTP requests, do not close the client before stopping those producers. If HTTP callbacks still need the executor to process responses, keep the executor alive until those callbacks or workflows complete.
 
-## Phân biệt lifecycle của ExecutorService và HttpClient
+## Comparing ExecutorService and HttpClient Lifecycles
 
-Hai API có tên phương thức tương tự nhưng quản lý hai loại hoạt động khác nhau:
+The two APIs share similar method names but manage different kinds of work:
 
-| API | `ExecutorService` | `HttpClient` trong Java 21 |
+| API | `ExecutorService` | `HttpClient` in Java 21 |
 | --- | --- | --- |
-| `shutdown()` | Ngừng nhận task mới; task đã submit tiếp tục được thực thi | Ngừng nhận request mới; exchange đã submit được phép hoàn tất |
-| `shutdownNow()` | Cố gắng interrupt task đang chạy và trả về các task chưa bắt đầu | Cố gắng dừng exchange đang hoạt động và ngừng xử lý exchange đang chờ |
-| `awaitTermination(...)` | Chờ executor kết thúc trong thời hạn | Chờ client kết thúc trong thời hạn `Duration` |
-| `isTerminated()` | Kiểm tra executor đã kết thúc | Kiểm tra client đã kết thúc |
-| `close()` | Shutdown có trật tự và chờ task hoàn tất | Shutdown có trật tự và chờ exchange hoàn tất; interruption làm shutdown được nâng cấp theo hợp đồng HttpClient |
+| `shutdown()` | Stops accepting new tasks; already-submitted tasks continue executing | Stops accepting new requests; already-submitted exchanges are allowed to complete |
+| `shutdownNow()` | Attempts to interrupt running tasks and returns unstarted tasks | Attempts to abort active exchanges and stop processing pending exchanges |
+| `awaitTermination(...)` | Waits for the executor to terminate within a timeout | Waits for the client to terminate within a `Duration` |
+| `isTerminated()` | Checks whether the executor has terminated | Checks whether the client has terminated |
+| `close()` | Orderly shutdown waiting for tasks to finish | Orderly shutdown waiting for exchanges to finish; interruption escalates shutdown per the `HttpClient` contract |
 
-`ExecutorService.shutdownNow()` trả về `List<Runnable>` chứa task chưa bắt đầu. Nó không trả danh sách task đang chạy và không bảo đảm task đang chạy sẽ dừng. `HttpClient.shutdownNow()` không trả danh sách task; nó chỉ yêu cầu dừng các exchange theo khả năng của implementation.
+`ExecutorService.shutdownNow()` returns a `List<Runnable>` of tasks that had not started. It does not return running tasks and does not guarantee running tasks will stop. `HttpClient.shutdownNow()` returns no task list; it requests cancellation of exchanges on a best-effort basis according to the implementation.
 
-`ExecutorService` có `isShutdown()` để biết shutdown đã được khởi tạo. `HttpClient` không cung cấp `isShutdown()`; với client, `isTerminated()` chỉ cho biết client đã kết thúc hoàn toàn. Một client đã nhận `shutdown()` nhưng còn exchange đang chạy vẫn chưa terminated.
+`ExecutorService` exposes `isShutdown()` to check whether shutdown was initiated. `HttpClient` does not provide `isShutdown()`; for the client, `isTerminated()` only tells you it has finished completely. A client that received `shutdown()` but still has running exchanges is not yet terminated.
 
-## Dừng ingress và các nguồn tạo công việc trước
+## Stop Ingress and Work Producers First
 
-Lời gọi `executor.shutdown()` không tự ngừng HTTP server, message consumer, scheduler hoặc callback đang chạy ở nơi khác. Những thành phần này có thể tiếp tục submit task và nhận `RejectedExecutionException` sau khi executor đóng.
+Calling `executor.shutdown()` does not automatically stop an HTTP server, message consumer, scheduler, or external callbacks. Those components may keep submitting tasks and receive `RejectedExecutionException` once the executor closes.
 
-Khi bắt đầu shutdown:
+When initiating shutdown:
 
-1. Đánh dấu service đang dừng để health/readiness endpoint không còn báo nhận traffic mới.
-2. Ngừng accept request inbound hoặc đưa instance ra khỏi load balancer theo cơ chế của nền tảng.
-3. Dừng scheduler, polling loop, message consumer và các producer có thể tạo task mới.
-4. Chờ hoặc từ chối các request inbound mới theo chính sách server; chỉ sau đó mới bắt đầu drain executor.
-5. Theo dõi số request/task đang xử lý để biết hệ thống đã thật sự ngừng nhận công việc mới.
+1. Mark the service as stopping so health/readiness endpoints stop advertising capacity for new traffic.
+2. Stop accepting inbound requests or drain the instance from the load balancer using the platform mechanism.
+3. Stop schedulers, polling loops, message consumers, and producers capable of creating new tasks.
+4. Wait for or reject new inbound requests according to server policy; only then begin draining the executor.
+5. Track active request/task counts to verify the system has genuinely stopped taking new work.
 
-Không chỉ dựa vào một biến boolean trong application nếu vẫn còn đường submit task từ scheduler hoặc callback. Mọi nguồn tạo công việc cần được đóng hoặc điều phối qua cùng một lifecycle coordinator.
+Do not rely solely on a boolean flag in the application if schedulers or callbacks can still submit tasks. Every work producer must be closed or coordinated through a shared lifecycle coordinator.
 
-## Dùng shutdown và awaitTermination cho executor
+## Using shutdown and awaitTermination for Executors
 
-`shutdown()` là lựa chọn đầu tiên khi muốn cho task đã submit hoàn tất:
+`shutdown()` is the first step when giving submitted tasks a chance to complete:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -90,25 +90,25 @@ import java.util.concurrent.TimeUnit;
 
 ExecutorService workers = Executors.newFixedThreadPool(8);
 
-// Sau khi đã ngừng ingress và mọi producer tạo task mới:
+// After stopping ingress and all task producers:
 workers.shutdown();
 
 if (!workers.awaitTermination(20, TimeUnit.SECONDS)) {
     workers.shutdownNow();
 
     if (!workers.awaitTermination(5, TimeUnit.SECONDS)) {
-        System.err.println("Executor vẫn còn task sau force window");
+        System.err.println("Executor still has tasks after force window");
     }
 }
 ```
 
-`awaitTermination()` chỉ chờ sau khi shutdown đã được gọi. Nó trả `true` nếu executor terminated trước khi hết timeout và `false` nếu hết timeout trước. Nếu thread điều phối bị interrupt, phương thức ném `InterruptedException`.
+`awaitTermination()` waits only after shutdown has been initiated. It returns `true` if the executor terminated before the timeout expired and `false` if the timeout elapsed first. If the coordinating thread is interrupted, it throws `InterruptedException`.
 
-`shutdownNow()` cố gắng dừng task đang chạy bằng interruption và trả về các task chưa bắt đầu. Task cần hợp tác với interruption thì mới có thể kết thúc đúng cách. Một task đang gọi API không hỗ trợ interrupt hoặc cố tình bỏ qua interrupt có thể tiếp tục chạy sau lời gọi `shutdownNow()`.
+`shutdownNow()` attempts to stop running tasks via interruption and returns unstarted tasks. Tasks must cooperate with interruption to terminate cleanly. A task calling non-interruptible APIs or deliberately ignoring interrupts may keep running after `shutdownNow()`.
 
-## Viết task có thể dừng an toàn
+## Writing Tasks That Can Stop Safely
 
-Task dài nên kiểm tra interrupt ở các điểm có thể dừng an toàn và cleanup tài nguyên trong `finally` hoặc try-with-resources:
+Long-running tasks should check for interruption at safe stopping points and clean up resources in `finally` or try-with-resources:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -131,35 +131,35 @@ final class ImportTask implements Runnable {
                 writeBatch(output, batch);
             }
         } catch (InterruptedException e) {
-            // Nếu tầng này không thể propagate exception, khôi phục interrupt status.
+            // If this layer cannot propagate the exception, restore interrupt status.
             Thread.currentThread().interrupt();
         } catch (IOException e) {
             reportImportFailure(e);
         }
     }
 
-    // Các helper đại diện cho API I/O và nghiệp vụ của ứng dụng.
+    // Helper methods representing application I/O and business APIs.
 }
 ```
 
-Ví dụ giả định helper I/O có thể ném `IOException` hoặc `InterruptedException` phù hợp với chữ ký thật. Trong mã production, nếu phương thức gọi có thể khai báo `InterruptedException`, thường nên propagate exception để tầng trên quyết định dừng. Nếu phải bắt tại ranh giới `Runnable`, hãy khôi phục interrupt status sau khi cleanup.
+This example assumes the I/O helpers may throw `IOException` or `InterruptedException` matching their actual signatures. In production code, if the calling method can declare `InterruptedException`, propagating it usually lets upper layers decide how to stop. If you must catch it at a `Runnable` boundary, restore the interrupt status after cleanup.
 
-Không bắt `InterruptedException` rồi bỏ qua. Khi `InterruptedException` được ném, interrupt status thường đã bị clear; nếu không propagate, hãy gọi `Thread.currentThread().interrupt()` để giữ tín hiệu cho tầng trên. Tránh dùng `Thread.stop()` hoặc các cách cưỡng bức dừng thread không an toàn.
+Never catch `InterruptedException` and swallow it. When `InterruptedException` is thrown, the interrupt flag is typically cleared; if you do not propagate it, call `Thread.currentThread().interrupt()` to preserve the signal for higher layers. Avoid `Thread.stop()` or unsafe forced thread-termination mechanisms.
 
-## Hủy Future và task chưa bắt đầu
+## Cancelling Futures and Unstarted Tasks
 
-Nếu ứng dụng submit bằng `submit()`, hãy giữ `Future` khi cần hủy task hoặc quan sát kết quả:
+If the application uses `submit()`, retain the `Future` when you need to cancel tasks or inspect results:
 
 ```java
 Future<?> importFuture = workers.submit(new ImportTask(stopped));
 
-// Khi chính sách shutdown yêu cầu hủy task cụ thể:
+// When shutdown policy requires cancelling a specific task:
 boolean cancellationRequested = importFuture.cancel(true);
 ```
 
-`cancel(true)` yêu cầu interrupt thread đang thực thi task nếu task đã bắt đầu. Nó không bảo đảm task đã cleanup hoặc dừng hoàn toàn khi phương thức trả về. `isCancelled()` và `isDone()` mô tả trạng thái Future; chúng không thay thế việc kiểm tra executor đã terminated hay chưa.
+`cancel(true)` requests interrupting the thread executing the task if it has already started. It does not guarantee the task has finished cleanup or completely stopped when the call returns. `isCancelled()` and `isDone()` describe the `Future` state; they do not replace checking whether the executor has terminated.
 
-Với task đang xếp hàng, `shutdownNow()` trả các `Runnable` chưa bắt đầu. Nếu chúng là `Future` như các wrapper được tạo bởi `submit()`, ứng dụng có thể đánh dấu chúng cancelled:
+For queued tasks, `shutdownNow()` returns the unstarted `Runnable`s. If they are `Future` instances—such as wrappers created by `submit()`—the application can mark them cancelled:
 
 ```java
 import java.util.List;
@@ -173,11 +173,11 @@ for (Runnable task : neverStarted) {
 }
 ```
 
-Không phải mọi `Runnable` đều là `Future`, đặc biệt với task gửi qua `execute()`. Nếu ứng dụng cần biết chính xác task nào đã bị hủy hoặc chưa chạy, nên duy trì registry task/Future ở tầng ứng dụng và cập nhật trạng thái một cách tường minh.
+Not every `Runnable` is a `Future`, especially tasks submitted via `execute()`. If the application needs to know exactly which tasks were cancelled or never ran, maintain an explicit task/`Future` registry at the application layer and update statuses explicitly.
 
-## Dùng HttpClient để drain HTTP exchange
+## Using HttpClient to Drain HTTP Exchanges
 
-Java 21 bổ sung lifecycle API cho `HttpClient`. Sau khi mọi thành phần có thể tạo request mới đã được dừng, gọi `shutdown()` để client ngừng nhận request mới và cho exchange đã submit cơ hội hoàn tất:
+Java 21 adds lifecycle APIs to `HttpClient`. Once all components that can originate new requests have stopped, call `shutdown()` so the client stops accepting new requests and allows submitted exchanges to finish:
 
 ```java
 import java.net.http.HttpClient;
@@ -195,13 +195,13 @@ static boolean stopHttpClient(HttpClient client) throws InterruptedException {
 }
 ```
 
-`awaitTermination(Duration)` trả `true` nếu client terminated trong thời hạn và `false` nếu hết thời gian chờ. Nó có thể ném `InterruptedException` nếu thread điều phối bị interrupt. `shutdownNow()` chỉ là yêu cầu best-effort đối với exchange đang hoạt động; nó không rollback thao tác mà server đã thực hiện.
+`awaitTermination(Duration)` returns `true` if the client terminated within the deadline and `false` if the wait timed out. It can throw `InterruptedException` if the coordinating thread is interrupted. `shutdownNow()` is only a best-effort request for active exchanges; it does not roll back actions already performed by the server.
 
-Đối với request có side effect như thanh toán, tạo đơn hàng hoặc cập nhật dữ liệu, việc client không nhận được response không chứng minh server chưa thực hiện thao tác. Dùng idempotency key, trạng thái nghiệp vụ và cơ chế đối soát để xử lý kết quả không xác định.
+For requests with side effects such as payments, order creation, or data updates, failing to receive a response does not prove the server did not execute the operation. Use idempotency keys, business state tracking, and reconciliation mechanisms to handle uncertain outcomes.
 
-## Phân biệt task kết thúc với HTTP exchange kết thúc
+## Distinguishing Task Completion from HTTP Exchange Completion
 
-Một task executor có thể gọi `sendAsync()` rồi return ngay:
+An executor task may call `sendAsync()` and return immediately:
 
 ```java
 workers.submit(() -> {
@@ -210,14 +210,14 @@ workers.submit(() -> {
 });
 ```
 
-Trong ví dụ này, task của `workers` có thể kết thúc ngay sau khi đăng ký callback, trong khi HTTP exchange vẫn đang chạy. Vì vậy:
+In this example, the `workers` task can finish right after registering the callback while the HTTP exchange is still in flight. Therefore:
 
-- `workers.awaitTermination(...) == true` chỉ xác nhận task của executor đã kết thúc.
-- Nó không xác nhận các `CompletableFuture` do `HttpClient` tạo đã hoàn tất.
-- `client.awaitTermination(...) == true` xác nhận các hoạt động do client quản lý đã kết thúc.
-- Nếu callback dùng `thenApplyAsync(..., workers)` hoặc submit task tiếp theo vào executor, executor phải còn hoạt động đến khi callback đó hoàn tất.
+- `workers.awaitTermination(...) == true` only confirms executor tasks have ended.
+- It does not confirm that `CompletableFuture`s created by `HttpClient` have completed.
+- `client.awaitTermination(...) == true` confirms operations managed by the client have ended.
+- If a callback uses `thenApplyAsync(..., workers)` or submits follow-up tasks to the executor, the executor must remain alive until that callback completes.
 
-Với workflow bất đồng bộ, hãy theo dõi một future đại diện cho toàn bộ workflow thay vì chỉ future của thao tác submit ban đầu. Ví dụ:
+For asynchronous workflows, track a future representing the entire workflow rather than only the initial submission future. For example:
 
 ```java
 CompletableFuture<Result> workflow = client.sendAsync(
@@ -229,15 +229,15 @@ inFlightWorkflows.add(workflow);
 workflow.whenComplete((result, error) -> inFlightWorkflows.remove(workflow));
 ```
 
-Khi dừng ingress, ngừng tạo workflow mới và chờ registry `inFlightWorkflows` về rỗng trong deadline đã định. Điều này giữ executor sống cho các callback async cần nó. Sau khi các workflow đã hoàn tất hoặc đã được hủy theo chính sách, mới shutdown executor và HttpClient theo dependency thực tế.
+When stopping ingress, stop creating new workflows and wait for the `inFlightWorkflows` registry to drain within the configured deadline. This keeps the executor alive for async callbacks that depend on it. Only after workflows complete or are cancelled per policy should you shut down the executor and `HttpClient` according to their actual dependencies.
 
-Không dùng `CompletableFuture.allOf(...)` trên một snapshot không được đồng bộ nếu vẫn có producer thêm future mới. Registry cần cơ chế đóng nhận việc mới trước khi chụp tập future cần drain.
+Do not call `CompletableFuture.allOf(...)` on an unsynchronized snapshot while producers can still add new futures. The registry needs a mechanism to close admission of new work before taking the set of futures to drain.
 
-## Điều phối một deadline tổng thể
+## Coordinating an Overall Deadline
 
-Mỗi giai đoạn cần một phần ngân sách shutdown. Dùng `System.nanoTime()` để tính thời gian còn lại vì đây là đồng hồ đơn điệu, không bị thay đổi bởi đồng bộ giờ hệ thống. Không cộng các timeout độc lập mà quên rằng tổng thời gian có thể vượt ngân sách của orchestrator.
+Each phase needs a share of the shutdown budget. Use `System.nanoTime()` to compute remaining time because it is a monotonic clock unaffected by system clock adjustments. Do not sum independent timeouts without realizing the total could exceed the orchestrator's stop budget.
 
-Ví dụ dưới đây dành khoảng một phần ba deadline cho graceful drain của executor, một phần ba cho force window của executor, một phần sáu cho graceful drain của HTTP client và phần còn lại cho force window của client. Tỷ lệ này chỉ là chính sách minh họa; điều chỉnh theo SLO và thời gian dừng mà nền tảng cho phép.
+The example below allocates roughly one-third of the deadline to graceful executor drain, one-third to the executor force window, one-sixth to graceful HTTP client drain, and the remainder to the client force window. These ratios are illustrative only; tune them to your SLOs and platform termination grace period.
 
 ```java
 import java.net.http.HttpClient;
@@ -299,10 +299,10 @@ static ShutdownReport shutdownRuntime(
         }
 
         if (!executorStopped) {
-            System.err.println("Executor chưa terminated; HTTP client sẽ ngừng nhận request mới");
+            System.err.println("Executor has not terminated; HTTP client will stop accepting new requests");
         }
 
-        // Chỉ đến đây khi các producer đã được dừng hoặc đã chạm force deadline.
+        // Reach here only after producers stopped or the force deadline expired.
         client.shutdown();
         boolean clientStopped = awaitClientUntil(client, clientGraceDeadline);
 
@@ -314,7 +314,7 @@ static ShutdownReport shutdownRuntime(
         return new ShutdownReport(
                 workers.isTerminated(), client.isTerminated(), queuedCancelled);
     } catch (InterruptedException e) {
-        // Người điều phối bị interrupt: yêu cầu dừng cưỡng bức cả hai tài nguyên.
+        // Coordinator was interrupted: force-stop both resources.
         workers.shutdownNow();
         client.shutdownNow();
         Thread.currentThread().interrupt();
@@ -325,24 +325,24 @@ static ShutdownReport shutdownRuntime(
 }
 ```
 
-Phương thức trên giả định ingress, scheduler và các producer khác đã được dừng trước khi gọi. Nếu executor vẫn còn task sau force window, client sẽ bắt đầu shutdown và các request mới từ task còn sống có thể bị từ chối; đây là lựa chọn để tôn trọng deadline tổng thể. Kết quả trả về phản ánh trạng thái thực tế tại thời điểm kiểm tra, không tuyên bố tài nguyên đã kết thúc nếu vẫn còn task/exchange.
+This method assumes ingress, schedulers, and other producers were already stopped before invocation. If the executor still has tasks after its force window, the client begins shutting down and new requests from surviving tasks may be rejected; this is a deliberate choice to honor the overall deadline. The returned report reflects the actual termination state at check time rather than claiming resources finished if tasks or exchanges remain.
 
-Trong mã thật, hãy validate `totalBudget` là dương và đủ lớn cho các giai đoạn. Các registry Future đang chạy, workflow bất đồng bộ, callback và các tài nguyên khác cần được quản lý bổ sung theo kiến trúc ứng dụng. Khi thread điều phối bị interrupt, ví dụ lập tức yêu cầu `shutdownNow()` và khôi phục interrupt status; hệ thống giám sát cần ghi nhận nếu tài nguyên chưa terminated.
+In real code, validate that `totalBudget` is positive and large enough for all phases. Active `Future` registries, asynchronous workflows, callbacks, and other resources must also be managed according to the application architecture. When the coordinating thread is interrupted, the example immediately invokes `shutdownNow()` and restores the interrupt status; monitoring should record if resources failed to terminate.
 
-## Xử lý interruption trong shutdown coordinator
+## Handling Interruption in the Shutdown Coordinator
 
-Shutdown coordinator thường chạy trong hook hoặc thread quản lý vòng đời. Nếu thread này bị interrupt trong lúc `awaitTermination()`:
+The shutdown coordinator typically runs inside a shutdown hook or lifecycle management thread. If this thread is interrupted during `awaitTermination()`:
 
-1. Ghi nhận việc shutdown bị gián đoạn.
-2. Gọi `shutdownNow()` cho executor và HTTP client theo chính sách force.
-3. Không nuốt tín hiệu interrupt; khôi phục interrupt status nếu đã bắt `InterruptedException`.
-4. Ghi nhận trạng thái terminated thực tế và cảnh báo nếu còn hoạt động.
+1. Log that shutdown was interrupted.
+2. Call `shutdownNow()` on the executor and HTTP client per force policy.
+3. Do not swallow the interrupt signal; restore the interrupt status if `InterruptedException` was caught.
+4. Record the actual termination state and warn if work remains active.
 
-Không gọi `Thread.interrupted()` chỉ để xóa cờ interrupt rồi tiếp tục chờ vô hạn. Nếu cần một khoảng cleanup cuối, hãy thiết kế rõ cách xử lý interruption và deadline; đừng làm mất tín hiệu dừng của thread điều phối.
+Do not call `Thread.interrupted()` just to clear the interrupt flag and continue waiting indefinitely. If a final cleanup window is needed, explicitly design how interruption and deadlines interact; never discard the coordinator's stop signal.
 
-## Try-with-resources và thứ tự đóng tài nguyên
+## Try-with-resources and Resource Closing Order
 
-`ExecutorService` và `HttpClient` đều có thể dùng với try-with-resources trong Java 21. Tài nguyên được đóng theo thứ tự ngược với thứ tự khai báo. Nếu executor chứa task sử dụng HTTP client, khai báo client trước và executor sau để executor được đóng trước:
+Both `ExecutorService` and `HttpClient` can be used with try-with-resources in Java 21. Resources are closed in reverse declaration order. If an executor runs tasks that use an HTTP client, declare the client first and the executor second so the executor closes first:
 
 ```java
 try (HttpClient client = HttpClient.newHttpClient();
@@ -351,18 +351,18 @@ try (HttpClient client = HttpClient.newHttpClient();
     workers.submit(() -> callRemoteService(client));
     workers.submit(() -> processAnotherTask());
 }
-// Đóng ngược thứ tự: workers trước, sau đó client.
+// Closed in reverse order: workers first, then client.
 ```
 
-`ExecutorService.close()` chờ task đã submit hoàn tất. Sau khi workers đóng, `HttpClient.close()` có thể drain những HTTP exchange còn đang hoạt động do task đã gửi trước đó. Nếu task cần callback async chạy trên `workers`, hãy bảo đảm workflow callback hoàn tất trước khi executor đóng.
+`ExecutorService.close()` waits for submitted tasks to finish. Once `workers` closes, `HttpClient.close()` can drain any still-active HTTP exchanges initiated by those tasks. If tasks rely on async callbacks running on `workers`, ensure workflow callbacks complete before the executor closes.
 
-Nếu truyền một executor do ứng dụng sở hữu vào `HttpClient.Builder.executor(...)`, client có thể dùng executor đó cho các tác vụ bất đồng bộ. Khi ấy phải giữ executor sống cho đến khi client kết thúc; thứ tự đóng cần đảo lại hoặc được điều phối tường minh. Không giả định HttpClient tự quản lý vòng đời mọi executor do ứng dụng cung cấp.
+If you pass an application-owned executor into `HttpClient.Builder.executor(...)`, the client may use that executor for asynchronous operations. In that case, keep the executor alive until the client finishes; the closing order must be reversed or coordinated explicitly. Do not assume `HttpClient` manages the lifecycle of every user-supplied executor.
 
-`close()` là cách gọn cho ứng dụng có thể chờ hoàn tất mà không cần deadline riêng. Với production shutdown bị giới hạn thời gian, dùng `shutdown()`, `awaitTermination()` và `shutdownNow()` tường minh để kiểm soát từng giai đoạn. `close()` của `ExecutorService` chờ task hoàn tất; nó không thay thế chính sách timeout. `HttpClient.close()` chờ exchange hoàn tất và có hành vi nâng cấp shutdown khi thread chờ bị interrupt theo hợp đồng của API.
+`close()` is a concise choice for applications that can wait for completion without custom deadlines. For time-bounded production shutdowns, use explicit `shutdown()`, `awaitTermination()`, and `shutdownNow()` to control each stage. `ExecutorService.close()` waits for tasks to finish; it does not replace a timeout policy. `HttpClient.close()` waits for exchanges to finish and escalates shutdown if the waiting thread is interrupted, per the API contract.
 
-## Virtual-thread-per-task executor
+## Virtual-Thread-Per-Task Executor
 
-Java 21 có thể tạo executor chạy mỗi task trên một virtual thread:
+Java 21 provides an executor that runs each task on a virtual thread:
 
 ```java
 try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -371,74 +371,74 @@ try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Executor này vẫn tuân theo hợp đồng `ExecutorService`: `shutdown()` ngừng nhận task mới, `shutdownNow()` yêu cầu interrupt task đang chạy, `awaitTermination()` chờ task kết thúc và `close()` chờ các task hoàn tất. Virtual thread không khiến shutdown trở thành tức thời; task vẫn phải phản hồi interruption và đóng tài nguyên của nó.
+This executor still adheres to the `ExecutorService` contract: `shutdown()` stops accepting new tasks, `shutdownNow()` requests interruption of running tasks, `awaitTermination()` waits for tasks to finish, and `close()` waits for tasks to complete. Virtual threads do not make shutdown instantaneous; tasks must still respond to interruption and close their own resources.
 
-Virtual-thread-per-task executor không phải pool có kích thước cố định. Nếu cần giới hạn số kết nối database, số request đến hệ thống ngoài hoặc một tài nguyên hữu hạn, dùng semaphore, connection pool hoặc giới hạn ở tầng dịch vụ. Đừng dùng số lượng virtual thread làm giới hạn concurrency cho tài nguyên bên ngoài.
+A virtual-thread-per-task executor is not a fixed-size pool. If you need to bound database connections, outbound requests, or any finite resource, use semaphores, connection pools, or service-layer limits. Never use virtual thread counts as a concurrency cap for external resources.
 
-## Kiểm thử shutdown trước khi triển khai
+## Testing Shutdown Before Deployment
 
-Một quy trình shutdown cần được kiểm tra như một luồng nghiệp vụ riêng:
+A shutdown sequence should be tested as its own business flow:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Shutdown khi không có task | Executor và client kết thúc nhanh, trạng thái terminated chính xác |
-| Có task đang chạy | Task được phép hoàn tất trong graceful window |
-| Có task trong queue | Task chưa bắt đầu được xử lý theo chính sách; task bị trả về từ `shutdownNow()` được ghi nhận |
-| Task bị interrupt | Task cleanup và không nuốt interruption |
-| Có HTTP exchange đang chạy | `HttpClient.shutdown()` cho exchange đã submit cơ hội hoàn tất |
-| Gửi HTTP request mới sau shutdown | Client từ chối request mới; lỗi được xử lý đúng |
-| Có `sendAsync()` và callback | Theo dõi toàn workflow, không nhầm task submit với exchange hoàn tất |
-| Response body dạng stream | Body được đọc hoặc đóng để exchange kết thúc |
-| Shutdown coordinator bị interrupt | Cả hai tài nguyên nhận force request và interrupt status được bảo toàn |
-| Hết deadline | Log/metric cho biết thành phần nào chưa terminated trước khi nền tảng kill tiến trình |
+| Shutdown with no tasks | Executor and client finish rapidly; termination status is accurate |
+| Running tasks present | Tasks are allowed to finish within the graceful window |
+| Queued tasks present | Unstarted tasks are handled per policy; tasks returned by `shutdownNow()` are recorded |
+| Interrupted task | Task cleans up and does not swallow interruption |
+| Active HTTP exchange | `HttpClient.shutdown()` gives submitted exchanges a chance to complete |
+| New HTTP request after shutdown | Client rejects new requests; error is handled cleanly |
+| `sendAsync()` with callbacks | Entire workflow is tracked without confusing task submission with exchange completion |
+| Streaming response body | Body is read or closed so the exchange finishes |
+| Shutdown coordinator interrupted | Both resources receive force requests and interrupt status is preserved |
+| Deadline exceeded | Logs/metrics indicate which component failed to terminate before the platform kills the process |
 
-Ưu tiên test bằng latch hoặc barrier để điều khiển chính xác thời điểm task bắt đầu, request đến server và response được giải phóng. Tránh `Thread.sleep()` để đoán trạng thái. Test integration có thể dùng `HttpServer` trên loopback và cổng động để kiểm tra `HttpClient` mà không phụ thuộc mạng ngoài.
+Prefer tests using latches or barriers to precisely control when tasks start, requests reach the server, and responses are released. Avoid `Thread.sleep()` to guess state. Integration tests can use `HttpServer` on loopback with an ephemeral port to test `HttpClient` without external network dependencies.
 
-## Quan sát và vận hành trong production
+## Observability and Operations in Production
 
-Shutdown cần có log và metric đủ để xác định giai đoạn bị chậm:
+Shutdown needs sufficient logs and metrics to identify which stage is slow:
 
-- Thời điểm bắt đầu shutdown và thời gian còn lại trong deadline.
-- Số request inbound đang xử lý khi ngừng ingress.
-- Số task đang chạy, task trong queue và task bị hủy.
-- Số workflow/future HTTP đang hoạt động.
-- Số exchange còn lại khi gọi `HttpClient.shutdown()`.
-- Số lần phải gọi `shutdownNow()` và số thành phần chưa terminated.
-- Lý do task bị hủy, timeout hoặc interruption nếu có thể xác định.
+- Timestamp when shutdown began and remaining time in the deadline.
+- In-flight inbound request count when ingress stopped.
+- Running, queued, and cancelled task counts.
+- Active HTTP workflows/futures count.
+- Remaining exchanges when `HttpClient.shutdown()` is called.
+- Number of times `shutdownNow()` was invoked and count of non-terminated components.
+- Reasons for task cancellation, timeouts, or interruption when determinable.
 
-Không ghi access token, request body nhạy cảm, private key hoặc dữ liệu cá nhân vào log shutdown. Log nên tập trung vào ID tương quan, loại công việc, thời lượng và trạng thái.
+Never write access tokens, sensitive request bodies, private keys, or personal data into shutdown logs. Logs should focus on correlation IDs, work types, durations, and statuses.
 
-Ngân sách shutdown của ứng dụng phải nhỏ hơn grace period mà nền tảng triển khai cấp. Ví dụ, nếu nền tảng chỉ cho 30 giây trước khi gửi kill signal, đừng thiết kế tổng timeout nội bộ 30 giây cộng thêm thời gian cleanup. Cần dành một khoảng dự phòng để flush log, đóng telemetry và hoàn tất hook cuối cùng.
+The application's shutdown budget must be smaller than the grace period granted by the deployment platform. For example, if the platform gives only 30 seconds before sending a kill signal, do not design internal timeouts totaling 30 seconds plus cleanup time. Leave a margin to flush logs, close telemetry, and finish final hooks.
 
-## Các lỗi thiết kế cần tránh
+## Design Pitfalls to Avoid
 
-- **Đóng HttpClient trước executor đang tạo request:** task còn sống sẽ gọi vào client đã shutdown và nhận lỗi ngoài dự kiến.
-- **Chỉ chờ executor:** `sendAsync()` có thể tiếp tục sau khi task submit ban đầu đã kết thúc.
-- **Chỉ chờ HttpClient:** task application có thể vẫn chạy và tiếp tục tạo request mới nếu ingress/producer chưa dừng.
-- **Coi shutdownNow là bảo đảm dừng:** interruption là yêu cầu hợp tác; task có thể không dừng kịp.
-- **Nuốt InterruptedException:** làm mất tín hiệu cancellation và kéo dài shutdown.
-- **Chờ vô hạn trong hook:** có thể vượt deadline của orchestrator.
-- **Không đóng streaming body:** exchange có thể chưa hoàn tất và client không terminated.
-- **Nhầm Future cancelled với task đã cleanup:** cần chờ executor termination hoặc trạng thái workflow thực tế.
-- **Không theo dõi callback async:** callback có thể cần executor đã bị đóng hoặc tiếp tục submit công việc sau khi service ngừng nhận request.
-- **Không phân biệt executor do ứng dụng sở hữu và executor truyền cho HttpClient:** đóng sai thứ tự có thể làm callback hoặc tác vụ nội bộ không thể chạy.
+- **Closing HttpClient before an executor that generates requests:** surviving tasks call a shut-down client and fail unexpectedly.
+- **Waiting only on the executor:** `sendAsync()` may continue after the initial submitting task has returned.
+- **Waiting only on HttpClient:** application tasks may keep running and issuing new requests if ingress/producers have not stopped.
+- **Treating `shutdownNow` as guaranteed termination:** interruption is cooperative; tasks might not stop in time.
+- **Swallowing `InterruptedException`:** loses the cancellation signal and drags out shutdown.
+- **Waiting indefinitely inside a hook:** risks exceeding the orchestrator's deadline.
+- **Failing to close streaming bodies:** exchanges may stay incomplete and prevent the client from terminating.
+- **Confusing a cancelled `Future` with cleaned-up task state:** wait for executor termination or actual workflow completion.
+- **Not tracking async callbacks:** callbacks may depend on an already-closed executor or keep submitting work after the service stopped accepting requests.
+- **Conflating application-owned executors with executors passed to `HttpClient`:** closing in the wrong order can prevent callbacks or internal tasks from running.
 
-## Quy trình áp dụng cho ứng dụng Java 21
+## Adoption Workflow for Java 21 Applications
 
-1. **Xác định dependency.** Liệt kê ingress, scheduler, executor, callback, HTTP client và executor do ứng dụng cung cấp.
-2. **Thiết lập deadline tổng thể.** Chọn grace window và force window nằm trong ngân sách dừng của nền tảng.
-3. **Ngừng nhận công việc mới.** Đưa instance ra khỏi traffic, dừng consumer và scheduler.
-4. **Drain workflow đang chạy.** Theo dõi cả task đồng bộ lẫn future/callback bất đồng bộ cần executor.
-5. **Shutdown executor.** Gọi `shutdown()`, chờ bằng `awaitTermination()`, sau đó mới `shutdownNow()` nếu hết grace window.
-6. **Xử lý task còn lại.** Hủy Future cần thiết, ghi nhận task chưa bắt đầu và chờ force window.
-7. **Shutdown HttpClient.** Khi không còn producer hợp lệ, gọi `shutdown()` và chờ exchange trong deadline.
-8. **Force HTTP nếu cần.** Gọi `shutdownNow()` khi hết thời gian; không giả định server rollback side effect.
-9. **Đóng tài nguyên theo dependency.** Đảm bảo response body, custom executor, telemetry và tài nguyên khác được đóng đúng thứ tự.
-10. **Ghi nhận kết quả.** Báo trạng thái terminated thực tế, số task/exchange còn lại và thời gian shutdown.
+1. **Map dependencies.** Inventory ingress, schedulers, executors, callbacks, HTTP clients, and application-provided executors.
+2. **Establish an overall deadline.** Choose grace and force windows that fit within the platform's termination budget.
+3. **Stop accepting new work.** Remove the instance from traffic and stop consumers and schedulers.
+4. **Drain active workflows.** Track both synchronous tasks and asynchronous futures/callbacks needing the executor.
+5. **Shut down the executor.** Call `shutdown()`, wait via `awaitTermination()`, and only call `shutdownNow()` if the grace window expires.
+6. **Handle remaining tasks.** Cancel `Future`s as needed, record unstarted tasks, and wait for the force window.
+7. **Shut down `HttpClient`.** Once no valid producers remain, call `shutdown()` and wait for exchanges within the deadline.
+8. **Force HTTP if needed.** Call `shutdownNow()` on timeout; do not assume the server rolls back side effects.
+9. **Close resources in dependency order.** Ensure response bodies, custom executors, telemetry, and other resources close in proper sequence.
+10. **Record the outcome.** Report actual termination status, remaining tasks/exchanges, and shutdown duration.
 
-Graceful shutdown trong Java 21 là một quy trình phối hợp giữa ingress, executor, task, callback và HTTP client. `shutdown()` cho công việc đã nhận cơ hội hoàn tất; `shutdownNow()` yêu cầu dừng sớm; `awaitTermination()` cung cấp điểm chờ có giới hạn. Hãy dừng producer trước, theo dõi toàn bộ workflow bất đồng bộ, đóng tài nguyên theo dependency và dùng một deadline tổng thể để ứng dụng có thể kết thúc an toàn trong giới hạn production.
+Graceful shutdown in Java 21 is a coordinated process spanning ingress, executors, tasks, callbacks, and HTTP clients. `shutdown()` gives accepted work a chance to finish; `shutdownNow()` requests early termination; `awaitTermination()` provides bounded waiting. Stop producers first, track entire asynchronous workflows, close resources in dependency order, and enforce an overall deadline so the application can exit safely within production limits.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java 21 API: ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html)
 - [Oracle Java 21 API: HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html)

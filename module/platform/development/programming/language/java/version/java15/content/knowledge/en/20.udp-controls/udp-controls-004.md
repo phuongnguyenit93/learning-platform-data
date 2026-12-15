@@ -1,153 +1,153 @@
-# Đóng hoặc hủy tác vụ UDP đang chờ I/O theo đúng hợp đồng API (Java 15+)
+# Closing or cancelling a UDP task waiting on I/O per the API contract (Java 15+)
 
-## 1. Tại sao “hủy tác vụ” không đồng nghĩa “ngắt lời gọi receive”?
+## 1. Why "cancelling a task" does not equal "unblocking a receive call"
 
-UDP là giao thức truyền datagram **không thiết lập luồng kết nối kiểu TCP**. Một chương trình Java có thể gửi datagram, rồi chờ nhận datagram bằng `DatagramSocket.receive(DatagramPacket)` hoặc `DatagramChannel.receive(ByteBuffer)`. Nếu không có gói đến, luồng nhận có thể chờ rất lâu hoặc vô thời hạn.
+UDP is a datagram transport protocol **without TCP-style connection streams**. A Java program can send a datagram and then wait to receive a datagram using `DatagramSocket.receive(DatagramPacket)` or `DatagramChannel.receive(ByteBuffer)`. If no packet arrives, the receiving thread can wait for a very long time or indefinitely.
 
-Khi ứng dụng cần dừng service, hủy một request, đổi cấu hình hoặc tắt listener, dễ xuất hiện các cách làm thiếu chính xác:
+When an application needs to stop a service, cancel a request, reload configuration, or shut down a listener, imprecise patterns easily appear:
 
 ```java
-// Minh họa CÁCH KHÔNG ĐỦ CHẮC CHẮN trong một ứng dụng có sẵn các biến.
-future.cancel(true);          // Chưa chắc giải phóng được mọi loại UDP receive.
-running = false;              // Chỉ đổi cờ; không tự đánh thức syscall đang chờ.
-receiverThread.interrupt();   // Hành vi phụ thuộc API/socket/channel và kiểu thread.
+// Illustrates AN UNRELIABLE APPROACH in an app with existing variables.
+future.cancel(true);          // Not guaranteed to unblock every kind of UDP receive.
+running = false;              // Only flips a flag; does not wake a waiting syscall.
+receiverThread.interrupt();   // Behavior depends on API/socket/channel and thread type.
 ```
 
-Các biến trên chỉ minh họa, **không phải chương trình độc lập**. Một tác vụ được đánh dấu “cancelled” trong `Future` vẫn có thể còn mã đang chạy, hoặc một thread còn bị kẹt trong lời gọi I/O. Để dừng đúng, phải đọc **hợp đồng của đúng API đang sử dụng**.
+The variables above are illustrative only, **not a standalone program**. A task marked "cancelled" in a `Future` may still have running code, or a thread may remain stuck inside an I/O call. To stop properly, read **the contract of the exact API being used**.
 
-Bài học tập trung vào bốn cơ chế hiện hành:
+This lesson focuses on four current mechanisms:
 
-1. **`DatagramSocket.close()`:** đóng tài nguyên socket; luồng đang bị chặn trong `DatagramSocket.receive()` được đánh thức bằng `SocketException`.
-2. **`DatagramSocket.setSoTimeout(milliseconds)`:** đặt thời gian chờ tối đa cho **mỗi lời gọi receive**; hết hạn ném `SocketTimeoutException`, **socket vẫn dùng được**.
-3. **`DatagramChannel` và interrupt/close:** một `InterruptibleChannel`; interrupt luồng đang chặn có thể **đóng channel** và ném `ClosedByInterruptException`; thread khác đóng channel có thể làm receive ném `AsynchronousCloseException`.
-4. **`Selector.wakeup()`:** đánh thức vòng chọn NIO mà **không tự đóng** `Selector` hay `DatagramChannel`; thích hợp để thông báo thay đổi trạng thái cho event loop.
+1. **`DatagramSocket.close()`:** closes the socket resource; a thread blocked in `DatagramSocket.receive()` is woken with `SocketException`.
+2. **`DatagramSocket.setSoTimeout(milliseconds)`:** sets a maximum wait time for **each receive call**; on expiration it throws `SocketTimeoutException`, and **the socket remains usable**.
+3. **`DatagramChannel` and interrupt/close:** an `InterruptibleChannel`; interrupting a blocked thread can **close the channel** and throw `ClosedByInterruptException`; another thread closing the channel can make receive throw `AsynchronousCloseException`.
+4. **`Selector.wakeup()`:** wakes an NIO selection loop **without automatically closing** `Selector` or `DatagramChannel`; suited for notifying an event loop of state changes.
 
-Đây là các hợp đồng khác nhau về **tài nguyên còn mở hay đã đóng**, **loại ngoại lệ** và **khả năng tái sử dụng**. Không nên gộp mọi thao tác thành một hàm `cancel()` rồi đoán hậu quả giống nhau.
+These are different contracts regarding **whether resources stay open or close**, **exception types**, and **reusability**. Do not lump every operation into one `cancel()` method and guess identical consequences.
 
-## 2. Phân biệt tác vụ, thread, socket, channel và selector
+## 2. Distinguishing task, thread, socket, channel, and selector
 
-Một ứng dụng UDP có nhiều lớp đối tượng:
+A UDP application has multiple layers of objects:
 
 ```text
-Ứng dụng nhận lệnh stop/cancel
+Application receives stop/cancel command
           |
-          +--> Cờ running / lifecycle state
+          +--> running flag / lifecycle state
           |
           +--> Future / ExecutorService / Thread
           |           |
-          |           +--> mã công việc đang chạy
+          |           +--> running task code
           |                       |
           |                       +--> DatagramSocket.receive(packet)
-          |                       |             hoặc
+          |                       |             or
           |                       +--> DatagramChannel.receive(buffer)
           |
-          +--> socket/channel là tài nguyên I/O
+          +--> socket/channel as the I/O resource
           |
-          +--> Selector.select(...) (nếu dùng NIO non-blocking)
+          +--> Selector.select(...) (if using NIO non-blocking)
 ```
 
-Cần xác định **đang muốn hủy thứ gì**:
+Identify **what you actually want to cancel**:
 
-- **Hủy nhu cầu xử lý**: một client không còn muốn kết quả; đánh dấu future cancelled có thể đủ về mặt logic, nhưng chưa chắc dừng được I/O phía sau.
-- **Dừng một lần chờ**: muốn thread thoát khỏi `receive` hay `select`. Phải có cơ chế được API hứa hẹn đánh thức.
-- **Đóng vĩnh viễn listener UDP**: thường cần thay đổi cờ chạy, rồi **close** socket/channel; sau đó chờ thread thực sự kết thúc.
-- **Giữ socket để tiếp tục xử lý**: không nên close một socket dùng chung chỉ vì một request hết hạn; dùng **timeout, non-blocking selector, hoặc quản lý request timeout riêng**.
+- **Cancel interest in processing:** a client no longer wants the result; marking a future cancelled may suffice logically, but might not stop the underlying I/O.
+- **Stop a single wait:** want the thread to exit `receive` or `select`. There must be a wakeup mechanism promised by the API.
+- **Permanently close a UDP listener:** usually requires flipping the running flag, then **closing** the socket/channel, and then waiting for the thread to actually finish.
+- **Keep the socket alive to continue handling traffic:** do not close a shared socket just because one request expired; use **timeouts, a non-blocking selector, or separate per-request timeout tracking**.
 
-**UDP không có dấu hiệu EOF như đọc TCP stream.** Đừng mong `receive()` trả `-1` khi “đối tác đóng kết nối”: UDP không có luồng byte có EOF. Nếu ứng dụng cần thông điệp shutdown trên UDP, đó là **giao thức ứng dụng** tự định nghĩa; việc đặt `running=false` cũng không tự tạo datagram để làm lời gọi đang chờ trở về.
+**UDP has no EOF signal like reading a TCP stream.** Do not expect `receive()` to return `-1` when "the peer closes the connection": UDP has no byte stream with EOF. If the application needs a shutdown message over UDP, that is a custom **application protocol**; setting `running=false` likewise does not synthesize a datagram to make a waiting call return.
 
-## 3. Ma trận hợp đồng API hiện hành
+## 3. Matrix of current API contracts
 
-| API và thao tác | Khi đang chờ I/O | Có đóng tài nguyên không? | Khi nào dùng? |
+| API and operation | While waiting on I/O | Does it close the resource? | When to use? |
 |---|---|---|---|
-| `DatagramSocket.close()` | `receive(packet)` đang block được đánh thức và ném `SocketException` | **Có**, socket đóng | Shutdown listener/socket thuộc quyền sở hữu của tác vụ |
-| `DatagramSocket.setSoTimeout(t)` với `t > 0` | `receive` ném `SocketTimeoutException` nếu hết t mà không nhận gói | **Không**; socket vẫn hợp lệ | Poll trạng thái, deadline ngắn theo từng lần receive |
-| `DatagramSocket.setSoTimeout(0)` | Không có timeout do `SO_TIMEOUT` | Không | Chỉ dùng khi có cơ chế stop khác đáng tin |
-| `DatagramChannel.close()` từ thread khác | I/O channel đang block nhận `AsynchronousCloseException` theo hợp đồng `InterruptibleChannel` | **Có**, channel đóng | Shutdown channel hoặc thay thế listener |
-| `Thread.interrupt()` trên thread đang block trong `DatagramChannel.receive` | `ClosedByInterruptException`, interrupt flag được đặt | **Có**, channel đóng | Kiến trúc dùng interruptible NIO blocking channel |
-| `Selector.wakeup()` | `select()` hiện tại, hoặc lần select kế tiếp, được phép trở về ngay | **Không** | Event loop nhận thay đổi cấu hình/stop flag mà còn muốn chủ động đóng tài nguyên |
-| `Selector.close()` | Làm selector ngừng hoạt động; các thao tác chọn hiện tại được đánh thức | **Có**, selector đóng; channel đã đăng ký không tự được đóng theo cùng ý nghĩa | Hủy selector và giải phóng đăng ký |
-| `Future.cancel(true)` | **Cố gắng** interrupt nếu task đang chạy và implementation biết thread; không đảm bảo mọi receive kết thúc | **Không mặc định** | Thể hiện yêu cầu cancel ở tầng task, kết hợp cơ chế đóng I/O thích hợp |
+| `DatagramSocket.close()` | Blocked `receive(packet)` is woken and throws `SocketException` | **Yes**, socket closes | Shutting down a listener/socket owned by the task |
+| `DatagramSocket.setSoTimeout(t)` with `t > 0` | `receive` throws `SocketTimeoutException` if `t` elapses without a packet | **No**; socket remains valid | State polling, short per-receive deadlines |
+| `DatagramSocket.setSoTimeout(0)` | No timeout from `SO_TIMEOUT` | No | Only when another reliable stop mechanism exists |
+| `DatagramChannel.close()` from another thread | Blocked channel I/O receives `AsynchronousCloseException` per `InterruptibleChannel` contract | **Yes**, channel closes | Shutting down the channel or replacing the listener |
+| `Thread.interrupt()` on a thread blocked in `DatagramChannel.receive` | `ClosedByInterruptException`, interrupt flag is set | **Yes**, channel closes | Architectures using interruptible NIO blocking channels |
+| `Selector.wakeup()` | Current `select()`, or next select, is allowed to return immediately | **No** | Event loop receiving config/stop flag changes while still managing resource closure intentionally |
+| `Selector.close()` | Stops the selector; current select operations are woken | **Yes**, selector closes; registered channels are not automatically closed in the same sense | Cancelling the selector and releasing registrations |
+| `Future.cancel(true)` | **Attempts** to interrupt if the task is running and the implementation knows the thread; does not guarantee every receive ends | **Not by default** | Expressing cancellation at the task layer, paired with appropriate I/O closure |
 
-**Lưu ý về thời điểm:** nếu thao tác `receive()` chưa bắt đầu khi một thread khác đóng socket/channel, lời gọi kế tiếp có thể gặp ngoại lệ loại **“đã đóng”** thay vì loại **“đóng bất đồng bộ trong khi đang chờ”**. Không nên viết logic yêu cầu **chính xác một subclass exception** ở mọi interleaving. Bài test có thể kiểm tra điều kiện cuối cùng: worker đã thoát và resource đóng.
+**Note on timing:** if `receive()` has not started yet when another thread closes the socket/channel, the next call may hit a **"already closed"** exception rather than an **"asynchronously closed while waiting"** exception. Do not write logic requiring **one exact exception subclass** across all interleavings. Tests can assert the final postconditions: the worker exited and the resource closed.
 
-## 4. `DatagramSocket.close()`: cơ chế rõ ràng để kết thúc receive
+## 4. `DatagramSocket.close()`: explicit mechanism to end receive
 
-Với `DatagramSocket`:
+With `DatagramSocket`:
 
 ```java
-// Minh họa trong ứng dụng có socket được worker sở hữu.
+// Illustrative in an application where the socket is owned by the worker/service.
 socket.close();
 ```
 
-Theo Javadoc hiện hành, khi `close()` được gọi, thread đang block trong `DatagramSocket.receive(DatagramPacket)` trên socket đó sẽ nhận **`SocketException`**. Sau close, socket không thể được “mở lại” bằng `bind()` hay gọi `receive()` như cũ: muốn tiếp tục nghe UDP phải **tạo socket mới**, gán port/bind theo chính sách của hệ điều hành và ứng dụng.
+Per current Javadoc, when `close()` is called, a thread blocked in `DatagramSocket.receive(DatagramPacket)` on that socket receives **`SocketException`**. After closing, the socket cannot be "reopened" by calling `bind()` or `receive()` as before: to keep listening on UDP you must **create a new socket**, assigning/binding the port according to OS and application policy.
 
-### 4.1. Đừng coi lỗi do shutdown là lỗi hệ thống
+### 4.1. Do not treat shutdown-induced exceptions as system failures
 
-Một vòng nghe thường có `volatile boolean running` hoặc `AtomicBoolean running`. Khi shutdown:
+A listen loop typically has a `volatile boolean running` or `AtomicBoolean running`. On shutdown:
 
-1. Đặt trạng thái `running=false`.
-2. Gọi `socket.close()` để đánh thức thao tác `receive` hiện tại.
-3. Trong nhánh bắt `SocketException`, kiểm tra **shutdown đã được yêu cầu** (và/hoặc `socket.isClosed()`) để phân biệt **dừng chủ động** với lỗi I/O ngoài ý muốn.
-4. Thoát vòng và chờ worker kết thúc bằng `join` hoặc `ExecutorService.awaitTermination`.
+1. Set state `running=false`.
+2. Call `socket.close()` to wake the current `receive` operation.
+3. In the `SocketException` catch block, check **whether shutdown was requested** (and/or `socket.isClosed()`) to distinguish an **intentional stop** from an unexpected I/O error.
+4. Exit the loop and wait for workers to finish using `join` or `ExecutorService.awaitTermination`.
 
-Ví dụ mẫu ở mức cấu trúc:
+Structural example:
 
 ```java
-// Minh họa, nằm trong lớp có các trường running và socket đã được tạo.
+// Illustrative, inside a class with existing running and socket fields.
 while (running.get()) {
     try {
         DatagramPacket packet = new DatagramPacket(new byte[2048], 2048);
         socket.receive(packet);
         if (!running.get()) {
-            break; // Có thể đã nhận gói đúng lúc stop được yêu cầu.
+            break; // A packet may have arrived right as stop was requested.
         }
         processPacket(packet);
     } catch (SocketException ex) {
         if (!running.get() && socket.isClosed()) {
-            break; // Nhánh shutdown chủ động, không cần báo lỗi ồn ào.
+            break; // Intentional shutdown branch, no need for noisy error reporting.
         }
-        throw ex; // Lỗi không mong đợi cần được báo hoặc xử lý đúng chính sách.
+        throw ex; // Unexpected error that should be reported or handled per policy.
     }
 }
 ```
 
-Đoạn này **không độc lập** vì `running`, `socket` và `processPacket` do ứng dụng định nghĩa. Một `try/finally` bên ngoài phải đóng socket khi worker sở hữu nó. Không xử lý mọi `SocketException` như “đang shutdown”: nếu socket vẫn mở, lỗi có thể đến từ cấu hình, network hoặc provider khác.
+This snippet is **not standalone** because `running`, `socket`, and `processPacket` are application-defined. An outer `try/finally` must close the socket if the worker owns it. Do not treat every `SocketException` as "shutting down": if the socket is still open, the error may come from configuration, network, or another provider failure.
 
-### 4.2. Ai có quyền đóng socket?
+### 4.2. Who is allowed to close the socket?
 
-Nếu **một listener** chia sẻ socket giữa nhiều request, đóng socket vì một request đã timeout sẽ làm gián đoạn **tất cả** các tác vụ dùng socket. Cần đặt rõ **owner/lifecycle**:
+If **one listener** shares a socket across multiple requests, closing the socket because one request timed out will disrupt **all** tasks using the socket. Define clear **ownership/lifecycle**:
 
-- Socket thuộc listener/server → chỉ service shutdown hoặc quản lý listener được phép đóng.
-- Một request tạo socket UDP riêng → request hủy có thể close socket của chính mình khi hợp đồng cho phép.
-- Nhiều request dùng cùng một socket → hủy request ở **tầng định tuyến kết quả**, không đóng tài nguyên chia sẻ.
-- Executor và socket thuộc các owner khác nhau → cần một cơ chế shutdown phối hợp; `shutdownNow()` của executor không đương nhiên close socket.
+- Socket belongs to the listener/server → only service shutdown or listener management may close it.
+- One request creates its own dedicated UDP socket → cancelling the request can close its own socket when the contract allows.
+- Multiple requests share one socket → cancel the request at the **result-routing layer**, without closing the shared resource.
+- Executor and socket have different owners → requires a coordinated shutdown mechanism; `ExecutorService.shutdownNow()` does not automatically close sockets.
 
-**Không có bảo đảm rằng có thể cancel riêng một `receive` trên socket dùng chung mà không tác động tới receive khác**. Nếu cần nhiều deadline/request trên cùng socket, kiến trúc event loop và bảng pending requests thường phù hợp hơn việc mở một thread block riêng cho từng request.
+**There is no guarantee that a single `receive` on a shared socket can be cancelled without affecting other receives.** If you need multiple deadlines/requests on the same socket, an event-loop architecture with a pending-requests table is usually more appropriate than opening a separate blocking thread per request.
 
-## 5. `SO_TIMEOUT`: hết thời gian chờ khác đóng tài nguyên
+## 5. `SO_TIMEOUT`: wait timeout differs from closing the resource
 
-`DatagramSocket.setSoTimeout(int timeout)` đặt thời gian chờ tối đa cho **một lần** gọi `receive()`:
+`DatagramSocket.setSoTimeout(int timeout)` sets the maximum wait time for **a single** `receive()` call:
 
 ```java
-// Đoạn minh họa trong method có socket:
-socket.setSoTimeout(200); // milliseconds, phải set trước khi vào receive().
+// Illustrative snippet in a method with socket:
+socket.setSoTimeout(200); // milliseconds, must be set before entering receive().
 try {
     socket.receive(packet);
 } catch (SocketTimeoutException ex) {
-    // Không có gói trước hạn; socket vẫn hợp lệ.
+    // No packet before deadline; socket remains valid.
 }
 ```
 
-Các điểm đáng nhớ:
+Points to remember:
 
-- **`timeout > 0`**: nếu không có datagram trước khi hết hạn, `receive` ném `SocketTimeoutException`.
-- **`timeout == 0`**: vô hạn theo `SO_TIMEOUT`; không phải “chờ 0 ms”.
+- **`timeout > 0`**: if no datagram arrives before expiration, `receive` throws `SocketTimeoutException`.
+- **`timeout == 0`**: infinite according to `SO_TIMEOUT`; it does **not** mean "wait 0 ms".
 - **`timeout < 0`**: `IllegalArgumentException`.
-- Cần set **trước khi** bắt đầu blocking operation; không dựa vào việc một thread khác đổi timeout giữa lúc đang receive.
-- Sau `SocketTimeoutException`, socket **vẫn được phép sử dụng**. Có thể lặp `receive()` nếu service còn chạy, hoặc đóng nó khi lifecycle kết thúc.
-- Timeout là trên **lời gọi nhận**, không đảm bảo deadline tổng thể của **nhiều lần retry**. Nếu một request có deadline chung, ứng dụng cần tính ngân sách thời gian còn lại và stop điều kiện lặp.
+- Must be set **before** starting the blocking operation; do not rely on another thread changing timeout mid-receive.
+- After `SocketTimeoutException`, the socket **remains usable**. You can loop `receive()` while the service is running, or close it when the lifecycle ends.
+- The timeout applies per **receive call**, not as a total deadline across **multiple retries**. If a request has an overall deadline, the application must compute remaining time budget and stop looping accordingly.
 
-Ví dụ vòng poll (mã minh họa):
+Example polling loop (illustrative code):
 
 ```java
 socket.setSoTimeout(250);
@@ -158,137 +158,137 @@ while (running.get()) {
             processPacket(packet);
         }
     } catch (SocketTimeoutException ignored) {
-        // Chỉ kiểm tra lại running/deadline.
+        // Only re-check running/deadline.
     }
 }
 ```
 
-Vòng này có **độ trễ dừng tối đa theo timeout nhận** nếu không có tín hiệu khác, nhưng thời gian lập lịch không phải bảo đảm realtime tuyệt đối. Với shutdown yêu cầu nhanh và chắc chắn, **đặt running=false rồi close socket** thường đơn giản hơn chờ timer hết hạn.
+This loop has a **maximum stop latency bounded by the receive timeout** if no other signal is used, though scheduling timing is not a hard real-time guarantee. For fast, deterministic shutdown, **setting `running=false` then closing the socket** is usually simpler than waiting for a timer to expire.
 
-**Đừng làm:** `catch (SocketTimeoutException e) { socket = new DatagramSocket(...); }` trong mọi lần timeout. Timeout bình thường không có nghĩa socket đã hỏng; tạo socket liên tục làm tiêu tốn tài nguyên và có thể thay đổi port.
+**Do not do:** `catch (SocketTimeoutException e) { socket = new DatagramSocket(...); }` on every timeout. A normal timeout does not mean the socket is broken; recreating sockets repeatedly wastes resources and can change the port.
 
-## 6. `DatagramChannel` và interrupt: tính chất của `InterruptibleChannel`
+## 6. `DatagramChannel` and interrupt: properties of `InterruptibleChannel`
 
-`DatagramChannel` triển khai `InterruptibleChannel`. Theo Javadoc:
+`DatagramChannel` implements `InterruptibleChannel`. Per the Javadoc:
 
-- Nếu **một thread khác gọi `channel.close()`** trong khi thread nhận đang chờ I/O, thread đang chờ nhận **`AsynchronousCloseException`**.
-- Nếu **thread bị gọi `interrupt()`** trong lúc chờ I/O trên channel, channel bị **đóng**, thread đang chờ nhận **`ClosedByInterruptException`**, và interrupt status được đặt.
-- Nếu **interrupt flag đã được đặt** trước khi một thread bắt đầu một blocking operation trên interruptible channel, nó có thể bị đóng và ném `ClosedByInterruptException` ngay.
+- If **another thread calls `channel.close()`** while a receiving thread is waiting on I/O, the waiting thread receives **`AsynchronousCloseException`**.
+- If **the thread has `interrupt()` called** while waiting on channel I/O, the channel is **closed**, the waiting thread receives **`ClosedByInterruptException`**, and the interrupt status is set.
+- If the **interrupt flag is already set** before a thread starts a blocking operation on an interruptible channel, the channel may be closed and throw `ClosedByInterruptException` immediately.
 
-Ví dụ nguyên tắc:
+Principle example:
 
 ```java
-// Đoạn minh họa, chưa đủ lớp/biến để chạy độc lập.
+// Illustrative snippet, lacking full class/variables to run standalone.
 DatagramChannel channel = DatagramChannel.open();
 channel.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
 
 Thread worker = new Thread(() -> {
     try {
-        channel.receive(ByteBuffer.allocate(2048)); // Blocking theo mặc định.
+        channel.receive(ByteBuffer.allocate(2048)); // Blocking by default.
     } catch (ClosedByInterruptException ex) {
-        // Task đã bị interrupt; channel cũng đóng.
+        // Task was interrupted; channel is also closed.
     } catch (AsynchronousCloseException ex) {
-        // Thread khác đã close channel đang chờ I/O.
+        // Another thread closed the channel while waiting on I/O.
     } catch (IOException ex) {
-        // Lỗi I/O khác.
+        // Other I/O error.
     }
 });
 worker.start();
-// Nếu yêu cầu stop thì worker.interrupt() hoặc channel.close() theo thiết kế.
+// If stop is requested, call worker.interrupt() or channel.close() per design.
 ```
 
-Đoạn trên cần imports `java.net.*`, `java.nio.*`, `java.nio.channels.*`, `java.io.*` và quản lý thread/lifecycle; đây chỉ là **ví dụ API**, chương trình hoàn chỉnh ở phần 10.
+The snippet above requires imports `java.net.*`, `java.nio.*`, `java.nio.channels.*`, `java.io.*`, and thread/lifecycle management; this is only an **API example**, with a complete program in Section 10.
 
-### 6.1. Interrupt trên channel thường là một hành động đóng tài nguyên
+### 6.1. Interrupting a channel is typically a resource-closing action
 
-Không nên hiểu `worker.interrupt()` ở đây là “tạm dừng receive nhưng vẫn dùng channel cho lần tới”. Với `DatagramChannel`, **interrupt dẫn đến đóng channel** theo hợp đồng `InterruptibleChannel`. Sau đó muốn nghe tiếp cần tạo channel mới.
+Do not interpret `worker.interrupt()` here as "pause receive while keeping the channel for next time". With `DatagramChannel`, **interrupt leads to closing the channel** per the `InterruptibleChannel` contract. Afterward, continuing to listen requires creating a new channel.
 
-Điều này quan trọng đối với retry logic: nếu `ClosedByInterruptException` xuất hiện, việc `continue` rồi `channel.receive` lại trên **cùng channel** thường dẫn tới `ClosedChannelException`, không phải khả năng phục hồi.
+This matters for retry logic: if `ClosedByInterruptException` occurs, calling `continue` and `channel.receive` again on the **same channel** usually causes `ClosedChannelException`, rather than recovery.
 
-### 6.2. `ClosedChannelException` và race khi close
+### 6.2. `ClosedChannelException` and close races
 
-Lịch thực thi giữa các thread là bất định. Nếu channel **đã đóng trước khi receive bắt đầu**, lời gọi có thể ném `ClosedChannelException`. Nếu thread khác đóng **trong lúc receive đang block**, ngoại lệ phù hợp là `AsynchronousCloseException`, vốn là một subtype của `ClosedChannelException`.
+Thread scheduling across threads is non-deterministic. If the channel **already closed before `receive` began**, the call may throw `ClosedChannelException`. If another thread closes it **while `receive` is blocking**, the matching exception is `AsynchronousCloseException`, which is a subtype of `ClosedChannelException`.
 
-Trong nhánh xử lý, nếu cần phân biệt, hãy catch **ngoại lệ chuyên biệt trước**:
+In catch blocks, if you need to distinguish them, catch **the more specific exceptions first**:
 
 ```java
 try {
     channel.receive(buffer);
 } catch (ClosedByInterruptException ex) {
-    // Thread hiện tại bị interrupt khi thao tác.
+    // Current thread was interrupted during operation.
 } catch (AsynchronousCloseException ex) {
-    // Thread khác close giữa khi đang chờ.
+    // Another thread closed it while waiting.
 } catch (ClosedChannelException ex) {
-    // Channel đã đóng ở thời điểm gọi hoặc trường hợp còn lại.
+    // Channel was already closed at call time or remaining cases.
 }
 ```
 
-Các biến `channel`, `buffer` là giả định của mã minh họa. **Không catch `ClosedChannelException` trước rồi mới catch `AsynchronousCloseException`** vì nhánh sau sẽ không tới được.
+The variables `channel` and `buffer` are assumed in this illustrative code. **Do not catch `ClosedChannelException` before `AsynchronousCloseException`** because the latter branch would become unreachable.
 
-### 6.3. Đừng xóa interrupt flag vô tình
+### 6.3. Do not clear the interrupt flag accidentally
 
-`Thread.currentThread().isInterrupted()` **chỉ đọc** cờ interrupt. `Thread.interrupted()` (static) **đọc và xóa** cờ của thread hiện tại. Trong code hệ thống, không dùng `Thread.interrupted()` chỉ để log trạng thái rồi vô tình mất tín hiệu hủy.
+`Thread.currentThread().isInterrupted()` **only reads** the interrupt flag. `Thread.interrupted()` (static) **reads and clears** the current thread's flag. In system code, do not call `Thread.interrupted()` merely to log status and accidentally lose the cancellation signal.
 
-Nếu gặp `InterruptedException` từ `CountDownLatch.await()`, `Thread.sleep()`, `Future.get()` hoặc `Thread.join()`, nên dừng/propagate hoặc **khôi phục cờ bằng `Thread.currentThread().interrupt()`** nếu không thể propagate, rồi thực hiện cleanup. Với `ClosedByInterruptException` do channel, cờ interrupt đã được đặt theo hợp đồng; tránh mã xử lý vô tình clear nó.
+If you encounter `InterruptedException` from `CountDownLatch.await()`, `Thread.sleep()`, `Future.get()`, or `Thread.join()`, either stop/propagate or **restore the flag with `Thread.currentThread().interrupt()`** if you cannot propagate it, and then perform cleanup. With `ClosedByInterruptException` from a channel, the interrupt flag is already set per contract; avoid handler code that accidentally clears it.
 
-## 7. `DatagramSocket.receive` có hỗ trợ interrupt trực tiếp không?
+## 7. Does `DatagramSocket.receive` support interruption directly?
 
-**Không có một quy tắc duy nhất cho mọi trường hợp.** Theo Javadoc Java hiện hành, `DatagramSocket.receive(DatagramPacket)` có hành vi interruptible trong những trường hợp xác định:
+**There is no single rule for every case.** Per current Java Javadoc, `DatagramSocket.receive(DatagramPacket)` has interruptible behavior in specific cases:
 
-1. **Socket gắn với `DatagramChannel`:** interrupt thread đang receive sẽ đóng channel bên dưới và ném **`ClosedByInterruptException`**; cờ interrupt được đặt.
-2. **Socket dùng system-default socket implementation, thread nhận là virtual thread (Java 21+):** interrupt virtual thread sẽ làm nó thức dậy, đóng socket và ném **`SocketException`**; cờ interrupt được đặt.
+1. **Socket backed by a `DatagramChannel`:** interrupting the receiving thread closes the underlying channel and throws **`ClosedByInterruptException`**; the interrupt flag is set.
+2. **Socket using the system-default socket implementation where the receiving thread is a virtual thread (Java 21+):** interrupting a virtual thread wakes it up, closes the socket, and throws **`SocketException`**; the interrupt flag is set.
 
-Ngược lại, với một **`DatagramSocket` thường** chạy trên **platform thread** mà không có channel đi kèm, **không được dựa vào `Thread.interrupt()` như cơ chế bảo đảm đánh thức `receive()`**. Muốn stop chắc chắn, gọi `socket.close()`, hoặc set `SO_TIMEOUT` để có các mốc kiểm tra cancellation.
+Conversely, with an **ordinary `DatagramSocket`** running on a **platform thread** with no associated channel, **do not rely on `Thread.interrupt()` as a guaranteed mechanism to wake `receive()`**. To stop deterministically, call `socket.close()`, or set `SO_TIMEOUT` to have checkpoints for cancellation.
 
-Một điểm kỹ thuật quan trọng:
+An important technical point:
 
 ```java
-DatagramSocket socket = new DatagramSocket(); // Socket thông thường.
+DatagramSocket socket = new DatagramSocket(); // Ordinary socket.
 boolean associatedChannel = socket.getChannel() != null;
 ```
 
-Trường hợp trên thường cho `getChannel() == null`. Một socket chỉ có channel gắn với nó nếu socket được tạo thông qua `DatagramChannel.open()` rồi lấy `channel.socket()`. Hợp đồng interruptible của trường hợp này khác với socket thường.
+The case above normally yields `getChannel() == null`. A socket has an associated channel only if it was created via `DatagramChannel.open()` and `channel.socket()`. Its interruptible contract differs from an ordinary socket.
 
-**Virtual threads có từ Java 21**, không phải một phần tính năng của Java 15. Bài học dùng Java 17 làm baseline và chỉ nhắc virtual threads như một khác biệt **hiện hành** khi nâng cấp runtime. Không đưa `Thread.ofVirtual()` vào chương trình `--release 17`.
+**Virtual threads arrived in Java 21**, not as a Java 15 feature. This lesson uses Java 17 as the baseline and only mentions virtual threads as a **current** difference when upgrading runtimes. Do not put `Thread.ofVirtual()` into `--release 17` programs.
 
-## 8. `Selector.wakeup()`: hủy chờ, không hủy tài nguyên
+## 8. `Selector.wakeup()`: cancels waiting, does not destroy resources
 
-Nếu bạn dùng NIO `DatagramChannel` ở **non-blocking mode** và đăng ký với `Selector`, vòng nhận thường nằm ở `selector.select()`, không block trong `channel.receive()`.
+If you use `DatagramChannel` in **non-blocking mode** registered with a `Selector`, the receive loop normally waits in `selector.select()`, not blocking inside `channel.receive()`.
 
 ```java
-// Minh họa trong method với channel/selector đã tạo.
+// Illustrative inside a method with channel/selector already created.
 channel.configureBlocking(false);
 channel.register(selector, SelectionKey.OP_READ);
-int ready = selector.select(10_000); // Có thể trở về sớm khi wakeup.
+int ready = selector.select(10_000); // Can return early on wakeup.
 ```
 
-Khi một thread khác đổi trạng thái:
+When another thread changes state:
 
 ```java
 running.set(false);
 selector.wakeup();
 ```
 
-Theo Javadoc, `wakeup()` làm **lần select đang chờ**, hoặc **lần select kế tiếp nếu chưa có select đang chờ**, trở về ngay. **Nó không đóng selector hoặc channel.** Đây là lựa chọn khi muốn:
+Per the Javadoc, `wakeup()` causes the **currently waiting select**, or **the next select if none is waiting**, to return immediately. **It does not close the selector or channel.** This is the choice when you want to:
 
-- Tắt event loop và để chính loop cleanup trong `finally`.
-- Thay đổi danh sách channel được quan sát.
-- Cập nhật danh sách request/deadline rồi yêu cầu loop tính lại.
-- Hủy chờ mà vẫn giữ socket/channel mở để tái sử dụng theo chính sách owner.
+- Shut down an event loop and let the loop itself clean up in `finally`.
+- Modify the set of monitored channels.
+- Update pending requests/deadlines and ask the loop to recalculate.
+- Cancel a wait while keeping the socket/channel open for reuse per owner policy.
 
-Các điểm dễ nhầm:
+Common pitfalls:
 
-- `Selector.wakeup()` **không sinh datagram** và không làm `DatagramChannel.receive()` đang block thoát nếu bạn không hề dùng selector.
-- `selector.select(timeout)` có thể trả **`0`** khi bị wakeup mà không có key ready; cũng có thể trả số khác `0` nếu đồng thời có I/O ready. **Không dùng `return == 0` để khẳng định shutdown**. Hãy đọc cờ `running`.
-- Một lần wakeup không phải phép “lưu vô hạn các tín hiệu” để ứng dụng đếm sự kiện. Nếu chưa select, lần select kế tiếp sẽ trở về ngay; sau đó select khác có thể lại block nếu không có wakeup mới.
-- Thay đổi interestOps hoặc hủy key từ thread khác cần tính đến **đồng bộ và wakeup** để loop nhìn thấy thay đổi kịp thời.
-- `Selector.close()` khác `wakeup()`: close hủy selector và registration, còn channel đã đăng ký cần được quản lý/đóng riêng theo owner.
+- `Selector.wakeup()` **does not synthesize datagrams** and does not exit a blocking `DatagramChannel.receive()` if you are not using a selector at all.
+- `selector.select(timeout)` may return **`0`** when woken up with no ready keys; it may also return non-zero if I/O happens to be ready simultaneously. **Do not use `return == 0` to assert shutdown**. Read the `running` flag.
+- One wakeup is not an "infinite queue of stored signals" for counting events. If not currently selecting, the next select returns immediately; a subsequent select may block again without a new wakeup.
+- Changing interestOps or cancelling keys from another thread must account for **synchronization and wakeup** so the loop observes updates promptly.
+- `Selector.close()` differs from `wakeup()`: close cancels the selector and its registrations, while registered channels must be managed/closed separately by their owner.
 
-### Event loop mẫu dùng timeout và wakeup (minh họa)
+### Sample event loop using timeout and wakeup (illustrative)
 
 ```java
 while (running.get()) {
-    selector.select(5_000); // Chờ readiness hoặc wakeup.
+    selector.select(5_000); // Wait for readiness or wakeup.
     if (!running.get()) {
         break;
     }
@@ -296,7 +296,7 @@ while (running.get()) {
         if (key.isValid() && key.isReadable()) {
             DatagramChannel channel = (DatagramChannel) key.channel();
             ByteBuffer dst = ByteBuffer.allocate(2048);
-            SocketAddress source = channel.receive(dst); // Non-blocking: có thể null.
+            SocketAddress source = channel.receive(dst); // Non-blocking: may be null.
             if (source != null) {
                 dst.flip();
                 processDatagram(source, dst);
@@ -307,62 +307,62 @@ while (running.get()) {
 }
 ```
 
-Đây **không phải một class độc lập**; `running`, `selector`, `processDatagram` phải được định nghĩa. Hệ thống production cần xử lý `IOException`, concurrent changes và selected-key set theo một cách đồng bộ thích hợp, tránh giữ payload Buffer của request quá lâu. Lưu ý `DatagramChannel.receive()` ở **non-blocking mode** trả `null` nếu chưa có datagram ngay lập tức; đó không phải EOF.
+This is **not a standalone class**; `running`, `selector`, and `processDatagram` must be defined. Production systems must handle `IOException`, concurrent changes, and the selected-key set with appropriate synchronization, avoiding holding onto request payload buffers too long. Note that `DatagramChannel.receive()` in **non-blocking mode** returns `null` if no datagram is immediately present; that is not EOF.
 
-## 9. `Future.cancel(true)`, `ExecutorService.shutdownNow()` và `CompletableFuture`
+## 9. `Future.cancel(true)`, `ExecutorService.shutdownNow()`, and `CompletableFuture`
 
-Đây là chỗ rất dễ hiểu sai khi tích hợp UDP I/O với tác vụ bất đồng bộ.
+This is a very common source of misunderstandings when integrating UDP I/O with asynchronous tasks.
 
-### 9.1. `Future.cancel(true)` là yêu cầu hủy, không phải lệnh đóng socket
+### 9.1. `Future.cancel(true)` is a cancellation request, not a socket-close command
 
-`Future.cancel(true)` thử hủy task; nếu task đang chạy, implementation có thể **interrupt thread** để nó tự dừng. `Future.isCancelled() == true` nói về **trạng thái Future**, không phải bằng chứng rằng syscall UDP đang chờ đã kết thúc. `Future.get()` trên Future bị cancel ném `CancellationException`; đó cũng không chứng minh tài nguyên đã đóng.
+`Future.cancel(true)` attempts to cancel a task; if running, the implementation may **interrupt the thread** so it stops itself. `Future.isCancelled() == true` describes the **Future's state**, not proof that an underlying waiting UDP syscall has ended. `Future.get()` on a cancelled Future throws `CancellationException`; that likewise does not prove resources are closed.
 
-Đặc biệt:
+Specifically:
 
-- Task dùng `DatagramChannel.receive`: interrupt thread đang block có thể đóng channel theo hợp đồng API.
-- Task dùng `DatagramSocket.receive` trên platform thread/socket thường: interrupt **không đủ làm hợp đồng stop**.
-- Task có thể bỏ qua interrupt hoặc giữ tài nguyên ở nơi khác.
-- Task đã hoàn tất trước `cancel`: hủy có thể không có tác dụng.
+- Task using `DatagramChannel.receive`: interrupting the blocked thread can close the channel per the API contract.
+- Task using `DatagramSocket.receive` on a platform thread / ordinary socket: interrupt **is not a sufficient stop contract**.
+- A task may ignore interrupts or hold resources elsewhere.
+- A task already completed before `cancel`: cancelling may have no effect.
 
-Nếu một task **sở hữu** socket riêng, shutdown an toàn thường gồm **cờ dừng + close socket + cancel/request interruption khi phù hợp + chờ worker thật sự kết thúc**. Nếu nhiều task chia sẻ socket, không đóng nó vì cancel một task; phải hủy logic request/registration trong event loop.
+If a task **owns** its own socket, safe shutdown typically combines **stop flag + close socket + cancel/request interruption where appropriate + wait for worker actual termination**. If multiple tasks share a socket, do not close it because one task was cancelled; cancel the request logic/registration in the event loop.
 
-### 9.2. `shutdownNow()` cũng không tự đóng mọi socket
+### 9.2. `shutdownNow()` also does not automatically close all sockets
 
-`ExecutorService.shutdownNow()` cố gắng dừng các task đang chạy, thông thường qua `interrupt`, và trả về những task chưa bắt đầu. Nó **không bảo đảm** task đang block trong I/O tùy ý sẽ chấm dứt. Sau lệnh shutdown, phải phối hợp **đóng resource của owner** hoặc wakeup selector và kiểm tra `awaitTermination`.
+`ExecutorService.shutdownNow()` attempts to stop running tasks, typically via `interrupt`, and returns tasks that never started. It **does not guarantee** that tasks blocked in arbitrary I/O will terminate. After issuing shutdown, coordinate **closing resources by their owner** or waking the selector and check `awaitTermination`.
 
-Một quy trình shutdown ở cấp service:
+A service-level shutdown sequence:
 
 ```text
 acceptingNewWork=false
 running=false
-→ ngừng đăng ký request mới
-→ nếu owner: close UDP socket/channel; nếu selector event loop: wakeup()
-→ yêu cầu executor shutdown
-→ awaitTermination/join với thời hạn hợp lý
-→ ghi nhận lỗi timeout, phát tín hiệu vận hành
-→ cleanup tài nguyên và không dùng lại socket/channel đã đóng
+→ stop registering new requests
+→ if owner: close UDP socket/channel; if selector event loop: wakeup()
+→ request executor shutdown
+→ awaitTermination/join with reasonable deadline
+→ log timeout error, emit operational signal
+→ clean up resources and do not reuse closed socket/channel
 ```
 
-Không chỉ gọi `shutdownNow()` rồi bỏ reference tới socket và tự cho rằng thread I/O đã biến mất.
+Do not just call `shutdownNow()`, drop references to the socket, and assume the I/O thread has disappeared.
 
-### 9.3. `CompletableFuture.cancel(true)` còn khác
+### 9.3. `CompletableFuture.cancel(true)` behaves differently too
 
-Trong Java hiện hành, `CompletableFuture.cancel(boolean)` **không sử dụng interrupt để điều khiển tác vụ**, tham số `mayInterruptIfRunning` không có tác dụng ngắt theo hợp đồng class này. Nếu bọc một UDP receive trong `CompletableFuture.supplyAsync(...)`, gọi `cancel(true)` có thể làm kết quả Future chuyển sang cancelled mà blocking I/O bên dưới vẫn đang chạy.
+In current Java, `CompletableFuture.cancel(boolean)` **does not use interrupts to control tasks**; the `mayInterruptIfRunning` parameter has no interruption effect per this class's contract. If you wrap a UDP receive in `CompletableFuture.supplyAsync(...)`, calling `cancel(true)` may transition the Future to cancelled while the underlying blocking I/O keeps running.
 
-Vì vậy, một API trả `CompletableFuture` nên có **cơ chế cancellation do chính service quản lý**: loại request khỏi pending map, hủy scheduler, close socket riêng nếu owner hoặc wakeup event loop để áp dụng trạng thái, thay vì phụ thuộc vào cờ hủy của Future.
+Therefore, an API returning `CompletableFuture` should have a **service-managed cancellation mechanism**: remove the request from the pending map, cancel timers, close a dedicated socket if owned, or wake the event loop to apply state, rather than relying on the Future's cancel flag.
 
-## 10. Chương trình Java 17+ hoàn chỉnh: bốn cơ chế, stdout ổn định
+## 10. Complete Java 17+ program: four mechanisms, deterministic stdout
 
-Ví dụ dưới đây kiểm tra bốn trường hợp trên **địa chỉ loopback** và các **cổng UDP tự chọn** (port 0). Không truy cập mạng bên ngoài, không cần server khác, không dùng API preview. Chạy với Java 17 trở lên; các hợp đồng API cốt lõi đã có ở Java 15 và vẫn được hỗ trợ.
+The example below tests all four cases on the **loopback address** and **ephemeral UDP ports** (port 0). No external network access, no separate server needed, no preview APIs used. Runs on Java 17 and newer; the core API contracts existed in Java 15 and remain supported.
 
-Chương trình:
+The program:
 
-1. Đặt `SO_TIMEOUT`, nhận `SocketTimeoutException` mà socket vẫn mở.
-2. Đặt thread vào `DatagramSocket.receive()`, gọi `close()` từ main, kiểm tra thread kết thúc.
-3. Đặt thread vào `DatagramChannel.receive()` (blocking mặc định), gọi `interrupt()`, kiểm tra `ClosedByInterruptException`, channel đóng và cờ interrupt.
-4. Đăng ký non-blocking `DatagramChannel` với `Selector`; gọi `wakeup()`, kiểm tra `select` trở về mà channel vẫn mở.
+1. Sets `SO_TIMEOUT`, receives `SocketTimeoutException` while the socket remains open.
+2. Places a thread in `DatagramSocket.receive()`, calls `close()` from main, checks that the thread exits.
+3. Places a thread in `DatagramChannel.receive()` (blocking by default), calls `interrupt()`, checks `ClosedByInterruptException`, closed channel, and interrupt flag.
+4. Registers a non-blocking `DatagramChannel` with a `Selector`; calls `wakeup()`, checks `select` returns while the channel stays open.
 
-### 10.1. Mã nguồn: `UdpCancellationDemo.java`
+### 10.1. Source code: `UdpCancellationDemo.java`
 
 ```java
 import java.io.IOException;
@@ -512,16 +512,16 @@ public class UdpCancellationDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and run
 
-Lưu tệp UTF-8 `UdpCancellationDemo.java` ở một thư mục riêng. Trên macOS/Linux hoặc PowerShell, từ thư mục chứa tệp:
+Save the UTF-8 file `UdpCancellationDemo.java` in a separate folder. On macOS/Linux or PowerShell, from the folder containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 UdpCancellationDemo.java
 java -cp . UdpCancellationDemo
 ```
 
-**Stdout đúng khi chương trình chạy như dự kiến trong môi trường loopback không có datagram ngoài ý muốn:**
+**Expected stdout when the program runs in a loopback environment without unexpected datagrams:**
 
 ```text
 timeoutResult=SocketTimeoutException
@@ -535,174 +535,174 @@ selectorWakeupResult=returned
 selectorChannelOpen=true
 ```
 
-### 10.3. Đọc kết quả theo hợp đồng
+### 10.3. Reading the output against the contract
 
-- `timeoutResult=SocketTimeoutException`: lần `receive` hết thời gian chờ. `timeoutKeepsSocketOpen=true` xác nhận **timeout không đóng socket**.
-- `socketCloseResult=SocketException`: main gọi `DatagramSocket.close()`; reader đang hoặc sắp vào receive không thể tiếp tục chờ trên socket đã đóng. `socketClosed=true` xác nhận trạng thái cuối cùng.
-- `channelInterruptResult=ClosedByInterruptException`: worker bị interrupt ở hoạt động NIO interruptible. `channelClosed=true` và `channelInterruptFlag=true` phản ánh **hợp đồng đóng channel và set interrupt flag**.
-- `selectorWakeupResult=returned`: vòng `select` rời khỏi lời gọi dù timeout là `10_000` ms. `selectorChannelOpen=true`: `wakeup()` chỉ đánh thức, không đóng channel.
+- `timeoutResult=SocketTimeoutException`: the `receive` call timed out. `timeoutKeepsSocketOpen=true` confirms **timeout does not close the socket**.
+- `socketCloseResult=SocketException`: main called `DatagramSocket.close()`; the reader in or about to enter receive cannot continue waiting on the closed socket. `socketClosed=true` confirms the final state.
+- `channelInterruptResult=ClosedByInterruptException`: the worker was interrupted in an interruptible NIO operation. `channelClosed=true` and `channelInterruptFlag=true` reflect the **contract of closing the channel and setting the interrupt flag**.
+- `selectorWakeupResult=returned`: the `select` call exited even though the timeout was `10_000` ms. `selectorChannelOpen=true`: `wakeup()` only wakes up without closing the channel.
 
-**Tính tái lập:** chương trình không gửi datagram; nó bind loopback port 0 do OS tự chọn, không phụ thuộc địa chỉ máy hay cổng cố định. `CountDownLatch` giúp điều phối thread nhưng đếm trước thao tác blocking, nên về lý thuyết scheduler có thể cho phép main close/interrupt/wakeup ngay **trước** lời gọi chờ. Các kết quả cuối vẫn phù hợp với hợp đồng:
+**Reproducibility:** the program sends no datagrams; it binds loopback port 0 chosen by the OS, independent of machine address or fixed ports. `CountDownLatch` coordinates threads but counts down before the blocking call, so in theory the scheduler can allow main to close/interrupt/wakeup right **before** the waiting call. The final outcomes still match the contract:
 
-- Socket đã đóng → receive không thể chờ và ném `SocketException`.
-- Thread bị interrupt trước blocking channel receive → interruptible channel đóng, ném `ClosedByInterruptException`.
-- `Selector.wakeup()` gọi trước select vẫn làm **lần select kế tiếp** trở về ngay.
+- Socket already closed → receive cannot wait and throws `SocketException`.
+- Thread interrupted before blocking channel receive → interruptible channel closes, throwing `ClosedByInterruptException`.
+- `Selector.wakeup()` called before select still makes **the next select** return immediately.
 
-Một datagram ngẫu nhiên gửi đúng ephemeral port của chương trình hoặc sự cố môi trường cực hiếm có thể làm nhánh timeout nhận gói; không coi stdout là một bảo đảm realtime hay một phép kiểm định mọi hệ điều hành. Chương trình đã được biên dịch và chạy trên JDK hiện hành với `--release 17` và đầu ra mẫu khớp từng dòng.
+A stray datagram sent to the program's ephemeral port or an extremely rare environment glitch could cause the timeout branch to receive a packet; do not treat stdout as a real-time guarantee or a certification across every OS. The program has been compiled and run on a current JDK with `--release 17` and the sample output matched line for line.
 
-### 10.4. Vì sao ví dụ sử dụng `join` có thời hạn?
+### 10.4. Why does the example use a bounded `join`?
 
-Nếu worker có lỗi logic và không thoát, một test không nên **kẹt mãi** ở `join()`. Các lời gọi `join(2_000)` chỉ là **giới hạn đợi ở chương trình test**; nó không có quyền buộc thread chết. Nếu sau hạn worker còn sống, ví dụ ném `IllegalStateException` để phát hiện thất bại thay vì in `PASS` giả.
+If a worker has a logic bug and fails to exit, a test should not **hang forever** in `join()`. The `join(2_000)` calls are only **test-program wait bounds**; they have no power to force a thread to die. If after the deadline the worker is still alive, the example throws `IllegalStateException` to catch the failure instead of printing a false `PASS`.
 
-Trong code production, cần một lộ trình cleanup/giám sát khi `awaitTermination` hoặc `join` quá hạn. Không dùng `Thread.stop()` để cưỡng chế hủy I/O; API này đã bị loại khỏi lựa chọn lập trình an toàn từ lâu. Không dùng busy waiting với `while(worker.isAlive()) { }` vì tốn CPU và không tăng bảo đảm dừng.
+In production code, have a cleanup/monitoring path when `awaitTermination` or `join` times out. Do not use `Thread.stop()` to forcibly abort I/O; that API was long ago removed from safe programming options. Do not busy-wait with `while(worker.isAlive()) { }` because it burns CPU and adds no termination guarantee.
 
-## 11. Thiết kế cancellation theo quyền sở hữu tài nguyên
+## 11. Designing cancellation around resource ownership
 
-Giả sử một hệ thống có hai loại tác vụ:
+Suppose a system has two types of tasks:
 
-**Trường hợp A: một UDP listener thuộc service**
+**Case A: a UDP listener owned by a service**
 
 ```text
 Service.start()
-  └── tạo DatagramSocket / DatagramChannel
-        └── một receiver hoặc selector event loop
-              └── xử lý nhiều request
+  └── creates DatagramSocket / DatagramChannel
+        └── one receiver or selector event loop
+              └── handles many requests
 Service.stop()
   ├── running=false
   ├── socket.close() / channel.close() / selector.wakeup()
-  ├── join hoặc awaitTermination
-  └── dọn registrations và tài nguyên của service
+  ├── join or awaitTermination
+  └── cleans up service registrations and resources
 ```
 
-Ở đây service sở hữu socket, nên shutdown toàn service có quyền close. Một request riêng lẻ timeout **không** được đóng socket chung. Event loop dùng `Selector.wakeup()` khi cần xử lý trạng thái mới hoặc đóng resources một cách tập trung trong loop.
+Here the service owns the socket, so service-wide shutdown has the right to close it. An individual request timing out **must not** close the shared socket. An event loop uses `Selector.wakeup()` when needing to process new state or close resources centrally inside the loop.
 
-**Trường hợp B: mỗi request có socket riêng**
+**Case B: each request owns its own socket**
 
 ```text
 RequestTask
-  ├── tạo DatagramSocket riêng
-  ├── gửi/nhận tới peer theo yêu cầu
+  ├── creates dedicated DatagramSocket
+  ├── sends/receives with peer as requested
   └── finally: close socket
 
 Request cancelled
   ├── request.cancelled=true
-  ├── close socket của chính request
-  └── chờ worker kết thúc theo hợp đồng task
+  ├── close request's own socket
+  └── wait for worker to finish per task contract
 ```
 
-Trong trường hợp này, close không ảnh hưởng các request khác, nhưng tạo nhiều socket/port và thread có chi phí. Cần cân nhắc mức tải, port exhaustion, timeout, nguồn datagram không tin cậy và yêu cầu throughput.
+In this case, closing does not affect other requests, but creating many sockets/ports and threads has overhead. Consider load levels, port exhaustion, timeouts, untrusted datagram sources, and throughput requirements.
 
-### 11.1. Hủy request trên socket chung
+### 11.1. Cancelling a request on a shared socket
 
-Khi các request dùng chung một UDP listener, mô hình nên là:
+When requests share a single UDP listener, the model should be:
 
-1. Mỗi request có một ID/khóa đối sánh và **deadline**.
-2. Listener nhận datagram từ socket chung, đối chiếu với request còn active.
-3. Khi request bị cancel, xóa pending entry và hoàn thành kết quả ở trạng thái cancelled; **không đóng socket**.
-4. Datagrams đến trễ cho request đã hủy được xử lý theo chính sách (bỏ qua, audit tối thiểu hoặc báo sự kiện), không vô tình hoàn thành request khác.
-5. Khi **toàn service** shutdown, wakeup/close socket và chờ listener dừng.
+1. Each request has a correlation ID/key and a **deadline**.
+2. The listener receives datagrams from the shared socket and matches them against active requests.
+3. When a request is cancelled, remove the pending entry and complete the result in a cancelled state; **do not close the socket**.
+4. Late datagrams for a cancelled request are handled by policy (ignored, minimally audited, or event-reported), without accidentally completing another request.
+5. When the **entire service** shuts down, wake/close the socket and wait for the listener to stop.
 
-Trên UDP, một datagram có thể **mất, trễ, đảo thứ tự hoặc lặp lại**. Cancellation ở client **không thể thu hồi datagram đã được gửi qua mạng** hoặc bắt peer ngừng xử lý. Nếu cần hủy công việc phía peer, giao thức ứng dụng cần **thông điệp cancel riêng, mã yêu cầu và xác thực**, và vẫn phải chấp nhận race giữa cancel và phản hồi.
+Over UDP, a datagram can be **lost, delayed, reordered, or duplicated**. Client-side cancellation **cannot recall a datagram already sent over the network** or force the peer to stop processing. If peer-side work must be cancelled, the application protocol needs an **explicit cancel message, request ID, and authentication**, and must still tolerate races between cancel and response.
 
-## 12. Timeout và deadline khi nhiều lần receive
+## 12. Timeouts and deadlines across multiple receives
 
-Một lỗi phổ biến là đặt `socket.setSoTimeout(1_000)` rồi retry 10 lần và gọi đó là “timeout 1 giây”. Đó chỉ là **timeout mỗi lượt nhận**, còn tổng thời gian có thể gần 10 giây hoặc lâu hơn nếu có xử lý giữa các lần.
+A common bug is setting `socket.setSoTimeout(1_000)`, retrying 10 times, and calling that a "1-second timeout". That is only a **per-receive timeout**, while total duration can approach 10 seconds or longer if processing occurs between attempts.
 
-Nếu request có **deadline tổng**:
+If a request has a **total deadline**:
 
-- Đặt một thời điểm kết thúc bằng đồng hồ monotonic, ví dụ `System.nanoTime()` (không dùng wall-clock để đo độ trễ).
-- Trước mỗi receive, tính **thời gian còn lại**.
-- Nếu còn lại hết, dừng request và báo timeout.
-- Nếu dùng `DatagramSocket`, chọn `SO_TIMEOUT` dương hợp lý cho mỗi lượt; không nhầm `0` là “không chờ”.
-- Nếu dùng selector, `select(timeout)` có thể trở về sớm vì wakeup/I/O; cần tính lại deadline sau mỗi vòng.
+- Record an end timestamp using a monotonic clock, such as `System.nanoTime()` (do not use wall-clock time to measure durations).
+- Before each receive, calculate **remaining time**.
+- If no time remains, stop the request and report timeout.
+- When using `DatagramSocket`, choose a sensible positive `SO_TIMEOUT` per turn; do not mistake `0` for "no wait".
+- When using a selector, `select(timeout)` may return early on wakeup/I/O; recalculate the remaining deadline after each iteration.
 
-Ví dụ công thức ở cấp độ ý tưởng:
+Conceptual formula example:
 
 ```java
-// Minh họa, không phải phương thức hoàn chỉnh.
+// Illustrative, not a complete method.
 long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
 long remainingNanos = deadlineNanos - System.nanoTime();
 if (remainingNanos <= 0) {
-    // Deadline tổng đã hết.
+    // Total deadline expired.
 }
 ```
 
-**Không lấy `System.currentTimeMillis()` cho một đo lường yêu cầu monotonic** vì đồng hồ hệ thống có thể điều chỉnh. `System.nanoTime()` dành cho đo chênh lệch thời gian trong cùng JVM, không phải timestamp trao đổi giữa máy.
+**Do not use `System.currentTimeMillis()` for measurements requiring monotonicity** because the system clock can be adjusted. `System.nanoTime()` is intended for measuring elapsed time within the same JVM, not as a timestamp exchanged between machines.
 
-Nếu timeout tính theo millisecond trong `setSoTimeout` nhưng `remainingNanos` còn ít hơn 1 ms, đừng làm tròn xuống `0` rồi vô tình thành **infinite timeout**; phải xử lý nhánh hết hạn hoặc làm tròn lên dương theo chính sách.
+If timeout is specified in milliseconds in `setSoTimeout` while `remainingNanos` has less than 1 ms left, do not round down to `0` and accidentally create an **infinite timeout**; either take the expiration branch or round up to a positive value per policy.
 
-## 13. Xử lý ngoại lệ và giám sát không gây nhiễu
+## 13. Exception handling and noise-free monitoring
 
-Khi shutdown đúng, một số ngoại lệ là **tín hiệu điều khiển được mong đợi**, không nhất thiết là lỗi nghiêm trọng.
+During proper shutdown, certain exceptions are **expected control signals**, not necessarily critical errors.
 
-| Tình huống | Ngoại lệ/kết quả thường gặp | Cách xử lý |
+| Situation | Common exception/result | How to handle |
 |---|---|---|
-| `SO_TIMEOUT` hết hạn | `SocketTimeoutException` | Kiểm tra running/deadline; socket còn hợp lệ |
-| `DatagramSocket.close()` khi receive chờ | `SocketException` | Nếu stop đã được yêu cầu và socket đóng → exit bình thường |
-| `DatagramChannel` bị interrupt | `ClosedByInterruptException` | Dừng, giữ tín hiệu interrupt, không retry trên channel đóng |
-| `DatagramChannel` bị close từ thread khác khi đang chờ | `AsynchronousCloseException` | Kiểm tra lifecycle; nếu shutdown → kết thúc bình thường |
-| I/O trên channel đã đóng | `ClosedChannelException` | Phân biệt race shutdown với bug tái sử dụng resource |
-| `Selector.wakeup()` | `select` trở về, có thể không có key ready | Kiểm tra running và queue thay đổi, không coi `0` là lỗi |
-| Channel non-blocking không có datagram | `DatagramChannel.receive` trả `null` | Chờ readiness/đổi vòng, không diễn giải là peer EOF |
-| `Future.get()` khi Future đã cancel | `CancellationException` | Chỉ biết kết quả Future bị hủy; kiểm tra resource/task termination riêng |
-| UDP không nhận được phản hồi | Timeout ở cấp ứng dụng nếu có deadline | Không kết luận peer đã chết chỉ từ một timeout hoặc một packet loss |
+| `SO_TIMEOUT` expires | `SocketTimeoutException` | Check running/deadline; socket remains valid |
+| `DatagramSocket.close()` while receive waits | `SocketException` | If stop was requested and socket is closed → exit normally |
+| `DatagramChannel` interrupted | `ClosedByInterruptException` | Stop, preserve interrupt signal, do not retry on closed channel |
+| `DatagramChannel` closed from another thread while waiting | `AsynchronousCloseException` | Check lifecycle; if shutdown → exit normally |
+| I/O on already-closed channel | `ClosedChannelException` | Distinguish shutdown race from resource-reuse bug |
+| `Selector.wakeup()` | `select` returns, possibly with no ready keys | Check running and queue changes; do not treat `0` as an error |
+| Non-blocking channel has no datagram | `DatagramChannel.receive` returns `null` | Wait for readiness / next iteration; do not interpret as peer EOF |
+| `Future.get()` when Future was cancelled | `CancellationException` | Only indicates Future result was cancelled; verify resource/task termination separately |
+| UDP receives no response | Application-level timeout if deadline exists | Do not conclude peer is dead from one timeout or one packet loss |
 
-Không log stack trace ồn ào ở mức ERROR cho mỗi `SocketException` do **shutdown chủ động**. Ngược lại, đừng bắt mọi `IOException` rồi coi là “đã cancel”: lỗi địa chỉ, quyền, cổng hoặc network vẫn cần được chẩn đoán và giám sát.
+Do not log noisy ERROR-level stack traces for every `SocketException` caused by **intentional shutdown**. Conversely, do not catch every `IOException` and treat it as "cancelled": address, permission, port, or network errors still need diagnosis and monitoring.
 
-Nếu shutdown quá hạn, cung cấp sự kiện vận hành rõ ràng: thread chưa thoát, socket/channel state, timeout cấu hình, số pending requests; tránh đổ nguyên payload UDP nhạy cảm vào log chỉ để debug.
+If shutdown exceeds its deadline, emit clear operational diagnostics: threads still alive, socket/channel state, configured timeout, pending request count; avoid dumping raw sensitive UDP payloads into logs just for debugging.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Vì sao không chính xác | Cách sửa |
+| Mistake | Why it is inaccurate | How to fix |
 |---|---|---|
-| `future.cancel(true)` chắc chắn dừng UDP receive trên mọi socket | Future không bảo đảm syscall stop; interrupt tùy loại I/O | Dùng close/timeout/channel interruption theo API và ownership |
-| Đổi `running=false` rồi chờ worker tự thức | Flag không đánh thức blocking receive | Close socket hoặc wakeup selector, hoặc dùng `SO_TIMEOUT` |
-| Catch `SocketTimeoutException` rồi đóng socket ngay | Timeout không làm socket hỏng | Quyết định theo lifecycle/deadline, không theo timeout một lần |
-| Dùng `setSoTimeout(0)` để poll ngay | 0 nghĩa là vô hạn | Dùng giá trị dương hoặc non-blocking channel |
-| Interrupt blocking `DatagramChannel` rồi retry cùng channel | Interrupt đóng channel | Tạo channel mới nếu cần tiếp tục |
-| Dùng `Selector.wakeup()` để hủy blocking `DatagramSocket.receive` | Selector và socket receive là hai vị trí block khác nhau | Wakeup cho select; close socket cho receive |
-| Đóng socket chung khi một request cancel | Ảnh hưởng mọi request đang dùng socket | Cancel pending request, giữ listener |
-| Dùng `while (true)` bắt `SocketException` rồi retry vô hạn | Socket đã đóng; vòng lặp tạo log flood/spin | Khi stop thì break; lỗi thật thì báo/khôi phục đúng cách |
-| Cho rằng UDP có EOF khi peer đóng | UDP không phải stream | Dùng timeout và ứng dụng-level protocol |
-| `DatagramSocket` platform thread luôn interruptible | Chỉ một số trường hợp Javadoc cam kết | Dùng close, hoặc triển khai NIO channel/virtual-thread-aware |
-| Quên `join`/`awaitTermination` | Task có thể còn chạy sau khi Future cancelled | Chờ/kiểm tra điều kiện termination thực |
-| `Selector.select(0)` là non-blocking | 0 nghĩa là chờ vô hạn đối với `select(long)` | Dùng `selectNow()` nếu muốn không block |
-| Lấy `return == 0` của selector để kết luận stop | Wakeup/timeout có thể trả 0; readiness có thể có | Kiểm tra cờ lifecycle và pending changes |
-| Cố “khôi phục” socket đã close bằng `bind()` | Một socket/channel đóng không mở lại được | Tạo đối tượng mới, quản lý port và backoff |
-| Lưu packet dùng lại mà không reset length | DatagramPacket có thể giữ length lần nhận trước | Reset length hoặc tạo packet phù hợp trước mỗi lượt |
+| "`future.cancel(true)` definitely stops UDP receive on every socket" | Future does not guarantee syscall termination; interrupt depends on I/O type | Use close/timeout/channel interruption per API and ownership |
+| "Flip `running=false` and wait for worker to wake up" | Flag does not wake blocking receive | Close socket or wake selector, or use `SO_TIMEOUT` |
+| "Catch `SocketTimeoutException` and immediately close socket" | Timeout does not break the socket | Decide based on lifecycle/deadline, not a single timeout |
+| "Use `setSoTimeout(0)` to poll immediately" | 0 means infinite | Use a positive value or a non-blocking channel |
+| "Interrupt blocking `DatagramChannel` then retry on same channel" | Interrupt closes the channel | Create a new channel if continuing |
+| "Use `Selector.wakeup()` to cancel blocking `DatagramSocket.receive`" | Selector and socket receive block in different places | Wakeup for select; close socket for receive |
+| "Close shared socket when one request cancels" | Affects all requests using the socket | Cancel pending request, keep listener |
+| "Use `while (true)` catching `SocketException` and retry forever" | Socket is closed; loop causes log flood/spin | Break when stopping; report/recover real errors properly |
+| "Assume UDP has EOF when peer closes" | UDP is not a stream | Use timeouts and application-level protocol |
+| "`DatagramSocket` platform thread is always interruptible" | Javadoc promises only specific cases | Use close, or NIO channel / virtual-thread-aware design |
+| "Forget `join`/`awaitTermination`" | Task may still be running after Future cancelled | Wait/verify actual termination conditions |
+| "`Selector.select(0)` is non-blocking" | 0 means wait indefinitely for `select(long)` | Use `selectNow()` if non-blocking check is wanted |
+| "Treat selector `return == 0` as stop signal" | Wakeup/timeout can return 0; readiness may also exist | Check lifecycle flags and pending changes |
+| "Try to 'recover' a closed socket with `bind()`" | A closed socket/channel cannot be reopened | Create a new instance, manage ports and backoff |
+| "Reuse packet without resetting length" | `DatagramPacket` can retain previous receive's length | Reset length or create an appropriate packet before each receive |
 
-## 15. Kiểm thử cancellation đúng hợp đồng
+## 15. Testing cancellation against the contract
 
-Đừng viết một test chỉ kiểm tra `future.isCancelled()`; nó không chứng minh lời gọi đang chờ đã thoát. Tối thiểu cần:
+Do not write a test that only checks `future.isCancelled()`; it does not prove the waiting call exited. At minimum, test:
 
-1. **Timeout:** tạo socket trên loopback port tự chọn, set `SO_TIMEOUT>0`, không gửi gói, bắt `SocketTimeoutException`, xác nhận `!socket.isClosed()`.
-2. **Close UDP socket:** thread chờ receive; từ thread khác close; kiểm tra worker đã kết thúc và socket `isClosed()`.
-3. **Interrupt NIO channel:** thread đang/chuẩn bị receive; interrupt; kiểm tra `ClosedByInterruptException` trong đường test phù hợp và `!channel.isOpen()`.
-4. **Close NIO channel:** thread khác đóng khi đang thực sự block, kiểm tra `AsynchronousCloseException` hoặc nhánh đã đóng nếu race xảy ra trước khi block. Trong test đồng thời, không hard-code exception subtype khi lịch thực thi chưa được đồng bộ chắc chắn.
-5. **Selector wakeup:** `select` trở về khi `wakeup`; `channel.isOpen()` vẫn `true` trước cleanup.
-6. **Owner và cancellation:** cancel một request không làm listener chung đóng; stop listener toàn cục giải phóng tất cả tài nguyên nó sở hữu.
-7. **Deadline tổng:** nhiều receive/retry không kéo dài quá policy do tính lại thời gian còn lại.
-8. **Kiểm tra tài nguyên:** thread thực sự kết thúc, socket không leak, pending map/selection key được dọn và không tạo spin/log flood.
-9. **Lỗi/ngoại lệ:** shutdown chủ động không phát cảnh báo giả; lỗi bất thường không bị nuốt.
-10. **Khả năng chạy thực tế:** test cả JDK/runtime/OS của dịch vụ; với virtual thread Java 21+ cần test hợp đồng interrupt tương ứng của `DatagramSocket`.
+1. **Timeout:** create socket on loopback ephemeral port, set `SO_TIMEOUT>0`, send no packet, catch `SocketTimeoutException`, assert `!socket.isClosed()`.
+2. **Close UDP socket:** thread waits in receive; close from another thread; verify worker terminated and socket `isClosed()`.
+3. **Interrupt NIO channel:** thread is in/entering receive; interrupt; verify `ClosedByInterruptException` in the appropriate test path and `!channel.isOpen()`.
+4. **Close NIO channel:** another thread closes while actually blocking; check `AsynchronousCloseException` or the already-closed branch if a race happens before blocking. In concurrent tests, do not hard-code one exception subtype when execution scheduling is not strictly synchronized.
+5. **Selector wakeup:** `select` returns on `wakeup`; `channel.isOpen()` remains `true` before cleanup.
+6. **Owner and cancellation:** cancelling one request does not close a shared listener; stopping the whole listener releases all resources it owns.
+7. **Total deadline:** multiple receives/retries do not exceed policy due to recalculating remaining time.
+8. **Resource verification:** threads actually terminate, sockets do not leak, pending maps/selection keys are cleaned up, and no spin/log flood occurs.
+9. **Errors/exceptions:** intentional shutdown triggers no false alerts; abnormal errors are not swallowed.
+10. **Real runtime coverage:** test on the service's target JDK/runtime/OS; with Java 21+ virtual threads, test the corresponding `DatagramSocket` interrupt contract.
 
-Đặt giới hạn `join`/latch/awaitTermination trong test để phát hiện hang. Dùng **loopback và ephemeral port**, tránh địa chỉ hoặc port cố định có thể bận. Không dùng `Thread.sleep(100)` như một bằng chứng rằng receiver đã bước vào syscall; hãy dùng điều phối có kiểm tra, và chấp nhận sự khác biệt hợp lệ do race/OS nếu không thể quan sát chính xác thời điểm vào blocking method.
+Use bounded `join`/latch/`awaitTermination` in tests to detect hangs. Use **loopback and ephemeral ports**, avoiding fixed addresses or ports that may be busy. Do not use `Thread.sleep(100)` as proof that the receiver entered the syscall; use verifiable coordination, and accept valid race/OS variations when the exact entry into a blocking method cannot be observed directly.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Đóng hoặc hủy một tác vụ UDP phải tuân hợp đồng của đối tượng đang bị chặn:**
+**Closing or cancelling a UDP task must follow the contract of the object currently blocked:**
 
-- **`DatagramSocket.receive`:** `socket.close()` là cơ chế dừng rõ ràng, `SO_TIMEOUT` là cơ chế giới hạn chờ mà vẫn giữ socket. Không coi interrupt platform thread/socket thường là bảo đảm.
-- **`DatagramChannel.receive`:** close từ thread khác và interrupt đều có hợp đồng rõ về việc đánh thức, nhưng **interrupt còn đóng channel**.
-- **`Selector.select`:** `wakeup()` đánh thức chờ mà giữ tài nguyên mở; event loop tự quyết định có đóng channel/selector hay không.
-- **`Future.cancel`, `CompletableFuture.cancel`, `ExecutorService.shutdownNow`:** quản lý trạng thái task và/hoặc yêu cầu interrupt; không thay thế quản lý vòng đời UDP socket/channel.
+- **`DatagramSocket.receive`:** `socket.close()` is the explicit stop mechanism, and `SO_TIMEOUT` limits wait time while keeping the socket alive. Do not rely on interrupting a platform thread on an ordinary socket as a guarantee.
+- **`DatagramChannel.receive`:** closing from another thread and interrupting both have clear wakeup contracts, but **interrupt also closes the channel**.
+- **`Selector.select`:** `wakeup()` wakes the wait while keeping resources open; the event loop decides whether to close the channel/selector.
+- **`Future.cancel`, `CompletableFuture.cancel`, `ExecutorService.shutdownNow`:** manage task state and/or request interruption; they do not replace UDP socket/channel lifecycle management.
 
-Thiết kế bền vững nhất là làm rõ **ai sở hữu tài nguyên**, **request cancel hay service shutdown**, **deadline bao lâu**, **mã nào chịu trách nhiệm close/wakeup**, rồi xác nhận **thread/task thật sự dừng** bằng `join`, `awaitTermination` và kiểm tra trạng thái, thay vì chỉ nhìn một cờ Future.
+The most resilient design makes clear **who owns the resource**, **request cancel vs. service shutdown**, **the deadline**, **which code is responsible for close/wakeup**, and then verifies that **threads/tasks actually stopped** via `join`, `awaitTermination`, and state checks, rather than looking only at a Future flag.
 
-### Tài liệu chính thức đang áp dụng
+### Currently applicable official documentation
 
-- [Oracle Java SE 26 — `DatagramSocket`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/DatagramSocket.html): `receive`, `setSoTimeout`, `close`, các điều kiện interruptible.
-- [Oracle Java SE 26 — `DatagramChannel`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html): `receive`, non-blocking và close/interrupt exceptions.
+- [Oracle Java SE 26 — `DatagramSocket`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/DatagramSocket.html): `receive`, `setSoTimeout`, `close`, interruptible conditions.
+- [Oracle Java SE 26 — `DatagramChannel`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html): `receive`, non-blocking, and close/interrupt exceptions.
 - [Oracle Java SE 26 — `InterruptibleChannel`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/InterruptibleChannel.html): `AsynchronousCloseException`, `ClosedByInterruptException`, interrupt flag.
 - [Oracle Java SE 26 — `Selector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html): `select`, `selectNow`, `wakeup`, concurrency.
-- [Oracle Java SE 26 — `Future`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html), [`CompletableFuture`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html), [`ExecutorService`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): hợp đồng hủy và dừng task.
+- [Oracle Java SE 26 — `Future`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html), [`CompletableFuture`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html), [`ExecutorService`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): task cancellation and shutdown contracts.

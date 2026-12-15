@@ -1,65 +1,65 @@
-# Truyền tham số cho chương trình một tệp (Java 11)
+# Passing Arguments to Single-File Programs (Java 11)
 
-Trong Java 11, bạn có thể chạy trực tiếp một tệp nguồn bằng lệnh `java TenTep.java`. **Đối số đặt sau tên tệp** được chuyển vào mảng `String[] args` của phương thức `main`, giống như khi chạy một lớp Java đã biên dịch. Tính năng này vẫn hữu ích trên các JDK hiện nay cho bài học, thử nghiệm nhanh và tiện ích nhỏ.
+In Java 11, you can run a source file directly with `java FileName.java`. **Arguments placed after the file name** are passed into the `String[] args` array of the `main` method, just like when running a compiled Java class. This feature remains useful on modern JDKs for lessons, quick experiments, and small utilities.
 
-Bài học chỉ sử dụng cú pháp và API đã có ở **Java 11** và vẫn áp dụng hiện nay. Có thể dùng **JDK 25 LTS đang được cập nhật** để chạy ví dụ, với `--source 11` nếu muốn giữ rõ ranh giới kiến thức Java 11. Nếu dùng JDK khác, xác nhận nó còn được nhà cung cấp hỗ trợ và còn chấp nhận mức nguồn 11.
+This lesson uses only syntax and APIs already present in **Java 11** and still applicable today. You can use an **actively maintained JDK 25 LTS** to run the examples, with `--source 11` if you want to enforce the Java 11 knowledge boundary. If using another JDK, verify that it is still vendor-supported and still accepts source level 11.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chạy một chương trình nguồn Java trực tiếp, không cần gõ lệnh `javac` riêng.
-2. Xác định **đối số nào được truyền cho chương trình** và **tùy chọn nào dành cho JVM/Java launcher**.
-3. Đọc, đếm và truy cập `args` theo chỉ số; hiểu rằng mọi đối số ban đầu đều là chuỗi.
-4. Dùng dấu nháy để truyền chuỗi có khoảng trắng, số và cờ dạng `--option`.
-5. Kiểm tra đủ số lượng đối số, chuyển đổi kiểu số an toàn, báo lỗi rõ ràng và dùng mã thoát thích hợp.
-6. Nhận biết giới hạn của chương trình một tệp và cách áp dụng cách truyền tham số vào dự án thật.
+1. Run a Java source program directly without typing a separate `javac` command.
+2. Determine **which arguments are passed to the program** and **which options are meant for the JVM/Java launcher**.
+3. Read, count, and index into `args`; understand that all arguments initially arrive as strings.
+4. Use quotes to pass strings containing spaces, numbers, and flags such as `--option`.
+5. Validate argument counts, safely convert numeric types, report clear errors, and use appropriate exit codes.
+6. Recognize the limits of single-file programs and how argument passing carries over to real projects.
 
-## 2. Cú pháp: tham số nằm ở đâu?
+## 2. Syntax: Where Do Arguments Go?
 
 ```text
-java [JVM/launcher-options] [--source 11] TenTep.java [program-arguments...]
+java [JVM/launcher-options] [--source 11] FileName.java [program-arguments...]
 ```
 
-- `java`: chương trình khởi chạy JVM; khi nhận một tệp `.java`, nó chọn **source-file mode**.
-- `[JVM/launcher-options]`: tùy chọn dành cho `java` hoặc JVM, **đặt trước tệp nguồn**, ví dụ `-Ddemo.mode=practice` hoặc `-Xmx256m`.
-- `--source 11`: tùy chọn không bắt buộc để chạy ở mức ngôn ngữ/API Java 11, miễn là JDK đang dùng hỗ trợ mức đích này. Nó phải nằm **trước tên tệp nguồn**.
-- `TenTep.java`: tệp nguồn thực tế; chương trình có điểm vào `public static void main(String[] args)`.
-- `[program-arguments...]`: **tất cả các token đặt sau tên tệp nguồn** đi vào `main(String[] args)` theo đúng thứ tự.
+- `java`: the JVM launcher; when given a `.java` file, it selects **source-file mode**.
+- `[JVM/launcher-options]`: options for `java` or the JVM, **placed before the source file**, such as `-Ddemo.mode=practice` or `-Xmx256m`.
+- `--source 11`: optional flag to run at the Java 11 language/API level, provided the active JDK supports that target level. It must appear **before the source file name**.
+- `FileName.java`: the actual source file; the program has the entry point `public static void main(String[] args)`.
+- `[program-arguments...]`: **all tokens placed after the source file name** go into `main(String[] args)` in exact order.
 
-Ví dụ:
+Example:
 
 ```sh
 java --source 11 ArgsEcho.java Lan 42 --verbose
 ```
 
-Trong ví dụ này, `--source 11` là tùy chọn của launcher; `Lan`, `42` và `--verbose` là **ba đối số của chương trình**. `--verbose` chỉ là một chuỗi: Java không tự hiểu hay tự bật chế độ verbose. Chính code của bạn phải định nghĩa ý nghĩa cho các đối số.
+In this example, `--source 11` is a launcher option; `Lan`, `42`, and `--verbose` are **three program arguments**. `--verbose` is just a string: Java does not automatically interpret it or enable verbose mode. Your own code must define what the arguments mean.
 
-> **Đừng nhầm nguồn với lớp đã biên dịch:** `java ArgsEcho.java ...` chạy tệp nguồn và biên dịch trong bộ nhớ; `java ArgsEcho ...` chạy lớp đã được biên dịch và có trên classpath. Hai cách chạy có thể truyền `args` như nhau, nhưng điều kiện khởi chạy khác nhau.
+> **Do not confuse source files with compiled classes:** `java ArgsEcho.java ...` runs the source file and compiles it in memory; `java ArgsEcho ...` runs a compiled class located on the classpath. Both ways pass `args` identically, but their launch prerequisites differ.
 
-### Luồng dữ liệu
+### Data Flow
 
 ```text
 Terminal / shell
      |
-     | Phân tách token và xử lý dấu nháy
+     | Token splitting and quote processing
      v
-java [tùy chọn JVM] ArgsEcho.java [đối số chương trình]
+java [JVM options] ArgsEcho.java [program arguments]
      |
-     | Java launcher chạy/biên dịch nguồn trong bộ nhớ
+     | Java launcher compiles/runs source in memory
      v
 public static void main(String[] args)
      |
-     +-- args[0] -> đối số thứ nhất
-     +-- args[1] -> đối số thứ hai
-     +-- args[2] -> đối số thứ ba
+     +-- args[0] -> first argument
+     +-- args[1] -> second argument
+     +-- args[2] -> third argument
 ```
 
-Thông thường, shell xử lý dấu nháy trước khi Java nhận đối số. Dấu nháy dùng để **gom văn bản thành một đối số**; nó không trở thành một phần của nội dung chuỗi nhận được.
+Normally, the shell processes quotes before Java receives the arguments. Quotes are used to **group text into a single argument**; they do not become part of the received string content.
 
-## 3. Ví dụ 1 — nhìn chính xác các tham số Java nhận được
+## 3. Example 1 — Seeing the Exact Arguments Java Receives
 
-Tạo tệp **`ArgsEcho.java`** với toàn bộ nội dung sau:
+Create the file **`ArgsEcho.java`** with all of the following content:
 
 ```java
 public class ArgsEcho {
@@ -76,13 +76,13 @@ public class ArgsEcho {
 }
 ```
 
-Mở terminal tại thư mục chứa `ArgsEcho.java` rồi chạy:
+Open a terminal in the directory containing `ArgsEcho.java` and run:
 
 ```sh
 java -Ddemo.mode=practice --source 11 ArgsEcho.java "Lan Anh" 42 --verbose
 ```
 
-**Đầu ra chuẩn (stdout):**
+**Standard output (stdout):**
 
 ```text
 Argument count: 3
@@ -92,38 +92,38 @@ args[2]: <--verbose>
 mode: practice
 ```
 
-Phân tích:
+Analysis:
 
-- `args.length` là **3**. Không phải 5, vì `-Ddemo.mode=practice` và `--source 11` là tùy chọn của Java launcher, không nằm trong `args`.
-- `args[0]` chứa `Lan Anh` như **một chuỗi duy nhất**, do hai từ được bao trong dấu nháy kép.
-- `args[1]` chứa chuỗi `"42"`, **không phải số nguyên**. Nếu cần tính toán, chương trình phải gọi `Integer.parseInt` hay phương pháp chuyển đổi phù hợp.
-- `args[2]` là chuỗi `--verbose`. Chương trình chỉ in lại vì chưa viết logic xử lý cờ.
-- `System.getProperty("demo.mode", "none")` đọc **system property** được launcher thiết lập bằng `-Ddemo.mode=practice`. Đây là cơ chế khác `args`.
+- `args.length` is **3**, not 5, because `-Ddemo.mode=practice` and `--source 11` are Java launcher options, not entries in `args`.
+- `args[0]` contains `Lan Anh` as **a single string**, because the two words were enclosed in double quotes.
+- `args[1]` contains the string `"42"`, **not an integer**. If arithmetic is needed, the program must call `Integer.parseInt` or an appropriate conversion method.
+- `args[2]` is the string `--verbose`. The program merely prints it back because no flag-handling logic has been written yet.
+- `System.getProperty("demo.mode", "none")` reads the **system property** set by the launcher via `-Ddemo.mode=practice`. This is a separate mechanism from `args`.
 
-Nếu chạy **không có đối số**:
+If run **with no arguments**:
 
 ```sh
 java --source 11 ArgsEcho.java
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Argument count: 0
 mode: none
 ```
 
-`args` là mảng có độ dài 0; đọc `args[0]` lúc này sẽ ném `ArrayIndexOutOfBoundsException`. Vì vậy hãy kiểm tra `args.length` trước khi truy cập phần tử.
+`args` is a zero-length array; reading `args[0]` now would throw `ArrayIndexOutOfBoundsException`. Always check `args.length` before accessing elements.
 
-### So sánh vị trí của `-D`
+### Comparing the Position of `-D`
 
-Hãy chạy:
+Run:
 
 ```sh
 java --source 11 ArgsEcho.java -Ddemo.mode=practice
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Argument count: 1
@@ -131,27 +131,27 @@ args[0]: <-Ddemo.mode=practice>
 mode: none
 ```
 
-Ở đây `-Ddemo.mode=practice` **đứng sau** `ArgsEcho.java`, nên nó là **đối số của ứng dụng**, không đặt system property.
+Here `-Ddemo.mode=practice` appears **after** `ArgsEcho.java`, so it is an **application argument** and does not set a system property.
 
-Quy tắc đặt vị trí rất quan trọng:
+Positioning rules are critical:
 
-| Vị trí | Ví dụ | Ai nhận? |
+| Position | Example | Who Receives It? |
 | --- | --- | --- |
-| Trước tệp nguồn | `-Ddemo.mode=practice` | Java launcher/JVM, truy xuất trong code qua `System.getProperty` |
-| Trước tệp nguồn | `-Xmx256m` | JVM, cấu hình giới hạn bộ nhớ heap |
-| Trước tệp nguồn | `--source 11` | Java launcher/compiler của source-file mode |
-| Sau tệp nguồn | `-Ddemo.mode=practice` | `args[0]` dưới dạng chuỗi |
-| Sau tệp nguồn | `--verbose` | Một phần tử `args`; ứng dụng tự quyết định có xử lý hay không |
+| Before source file | `-Ddemo.mode=practice` | Java launcher/JVM, read in code via `System.getProperty` |
+| Before source file | `-Xmx256m` | JVM, configuring heap memory limit |
+| Before source file | `--source 11` | Java launcher/compiler in source-file mode |
+| After source file | `-Ddemo.mode=practice` | `args[0]` as a string |
+| After source file | `--verbose` | An element of `args`; the application decides whether to handle it |
 
-## 4. Dấu nháy, khoảng trắng và thứ tự đối số
+## 4. Quoting, Spaces, and Argument Order
 
-Ví dụ với chương trình `ArgsEcho.java` ở phần trước:
+Example with `ArgsEcho.java` from the previous section:
 
 ```sh
 java --source 11 ArgsEcho.java "Nguyen Van A" "0012" "--dry-run"
 ```
 
-**Đầu ra:**
+**Output:**
 
 ```text
 Argument count: 3
@@ -161,25 +161,25 @@ args[2]: <--dry-run>
 mode: none
 ```
 
-Điểm cần chú ý:
+Points to note:
 
-- `"Nguyen Van A"` là **một đối số**, không phải ba đối số.
-- `"0012"` vẫn giữ các số 0 đầu vì Java nhận một **chuỗi**; chỉ khi chuyển thành số nguyên, giá trị mới là 12.
-- Chuỗi bắt đầu bằng `--` không tự trở thành “tùy chọn Java” nếu nó được đặt sau tên tệp nguồn.
-- Thứ tự truyền quyết định các chỉ số `args[0]`, `args[1]`, ...; nếu đảo thứ tự, ý nghĩa của chương trình dùng đối số theo vị trí cũng đổi.
-- Đường dẫn tệp nguồn chứa khoảng trắng cũng cần đặt trong dấu nháy, ví dụ `java --source 11 "demo source/ArgsEcho.java" "Lan Anh"` nếu tệp thật nằm ở đường dẫn đó.
+- `"Nguyen Van A"` is **one argument**, not three.
+- `"0012"` preserves leading zeros because Java receives a **string**; only when converted to an integer does the value become 12.
+- A string starting with `--` does not automatically become a "Java option" if placed after the source file name.
+- Passing order determines the indices `args[0]`, `args[1]`, ...; reversing the order changes the meaning for programs using positional arguments.
+- Source file paths containing spaces also need quotes, e.g., `java --source 11 "demo source/ArgsEcho.java" "Lan Anh"` if the file actually resides at that path.
 
-**Mỗi shell có quy tắc riêng.** Dấu nháy kép trong những ví dụ trên là cách phổ biến trên bash, zsh, PowerShell và Windows Command Prompt để gom một đối số có khoảng trắng. Tuy nhiên, cách escape dấu nháy bên trong chuỗi, dùng biến môi trường, ký tự đặc biệt và wildcard có thể khác nhau giữa các shell. Khi cần truyền dữ liệu chứa ký tự đặc biệt, hãy kiểm tra bằng chương trình `ArgsEcho` trên chính terminal bạn dùng.
+**Each shell has its own rules.** Double quotes in these examples are the common way across bash, zsh, PowerShell, and Windows Command Prompt to group an argument containing spaces. However, escaping quotes inside strings, environment variable expansion, special characters, and wildcards can differ across shells. When passing data with special characters, test with `ArgsEcho` in the exact terminal you use.
 
-### Đối số rỗng
+### Empty Arguments
 
-Ví dụ:
+Example:
 
 ```sh
 java --source 11 ArgsEcho.java "" value
 ```
 
-Đầu ra trong các shell hỗ trợ cú pháp truyền đối số rỗng như trên:
+Output in shells supporting empty-argument syntax like the above:
 
 ```text
 Argument count: 2
@@ -188,13 +188,13 @@ args[1]: <value>
 mode: none
 ```
 
-Chuỗi rỗng `""` vẫn là một phần tử của mảng; nó khác với việc **không truyền phần tử nào**. Điều này quan trọng khi phân biệt dữ liệu thiếu, dữ liệu rỗng và giá trị hợp lệ.
+An empty string `""` is still an element of the array; it is different from **passing no element at all**. This distinction matters when separating missing data, empty data, and valid values.
 
-## 5. Ví dụ 2 — nhận tham số, chuyển kiểu và kiểm tra dữ liệu
+## 5. Example 2 — Accepting Arguments, Type Conversion, and Data Validation
 
-Một tiện ích dòng lệnh thực tế không nên đọc `args[0]` hoặc chuyển số ngay khi chưa kiểm tra dữ liệu. Ví dụ sau dùng đúng một tệp và chỉ dùng các API đã có ở Java 11.
+A practical command-line utility should never read `args[0]` or parse numbers immediately without checking the input. The following example uses a single file and only APIs available in Java 11.
 
-Tạo **`Receipt.java`**:
+Create **`Receipt.java`**:
 
 ```java
 public class Receipt {
@@ -250,15 +250,15 @@ public class Receipt {
 }
 ```
 
-Ở đây `<item>`, `<quantity>` và `<unit-price>` là **ký hiệu trong hướng dẫn sử dụng**; khi chạy lệnh thật hãy thay bằng giá trị, **không gõ nguyên dấu `<`/`>`**.
+Here `<item>`, `<quantity>`, and `<unit-price>` are **placeholders in usage instructions**; when running the actual command, replace them with values and **do not type the literal `<`/`>` brackets**.
 
-Chạy:
+Run:
 
 ```sh
 java --source 11 Receipt.java "USB cable" 3 45000
 ```
 
-**Đầu ra stdout chính xác:**
+**Exact stdout output:**
 
 ```text
 Item: USB cable
@@ -267,119 +267,119 @@ Unit price: 45000
 Total: 135000
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `args.length != 3` kiểm tra đúng ba giá trị theo hợp đồng giao diện CLI.
-2. `args[0].strip()` bỏ khoảng trắng đầu/cuối của tên sản phẩm; `isBlank()` từ Java 11 phát hiện tên rỗng/chỉ có khoảng trắng.
-3. `Integer.parseInt(args[1])` và `Long.parseLong(args[2])` chuyển chuỗi sang số nguyên. Nếu dữ liệu không hợp lệ (chẳng hạn `abc` hoặc `1.5`), `NumberFormatException` được bắt để trả thông báo rõ ràng.
-4. `quantity > 0` và `unitPrice >= 0` là quy tắc nghiệp vụ của ví dụ. Sử dụng kiểu `long` cho giá theo **đơn vị nguyên**, tránh bài toán làm tròn của số thực trong bài này.
-5. `Math.multiplyExact` phát hiện tràn số khi nhân; nếu giá trị vượt phạm vi `long`, chương trình báo lỗi thay vì lặng lẽ in tổng sai.
-6. `System.err` dùng cho lỗi, `System.out` dùng cho kết quả bình thường. `System.exit(2)` đặt mã thoát khác 0 để công cụ chạy tự động có thể phát hiện thất bại.
+1. `args.length != 3` verifies exactly three values according to the CLI contract.
+2. `args[0].strip()` removes leading/trailing whitespace from the item name; `isBlank()` (Java 11) catches empty or whitespace-only names.
+3. `Integer.parseInt(args[1])` and `Long.parseLong(args[2])` convert strings to whole numbers. On invalid input (such as `abc` or `1.5`), `NumberFormatException` is caught to return a clear message.
+4. `quantity > 0` and `unitPrice >= 0` are the example's business rules. Using `long` for prices in **integer units** avoids floating-point rounding concerns in this lesson.
+5. `Math.multiplyExact` detects multiplication overflow; if the value exceeds the `long` range, the program reports an error instead of silently printing a wrong total.
+6. `System.err` is used for errors, and `System.out` for normal output. `System.exit(2)` sets a non-zero exit code so automation tools can detect failure.
 
-Thử đầu vào sai:
+Try invalid input:
 
 ```sh
 java --source 11 Receipt.java "USB cable" abc 45000
 ```
 
-**Thông báo trên stderr:**
+**Message on stderr:**
 
 ```text
 Error: Quantity and unit price must be whole numbers
 Usage: java --source 11 Receipt.java <item> <quantity> <unit-price>
 ```
 
-Ứng dụng kết thúc với mã thoát **2**. Bạn có thể kiểm tra bằng `echo $?` trên bash/zsh hoặc `$LASTEXITCODE` trên PowerShell ngay sau lệnh vừa chạy. Đầu ra này cố định với code và input đã nêu; dòng lỗi được ghi ra **stderr**, vì vậy cách hiển thị thứ tự stdout/stderr có thể khác nếu công cụ thu log gộp hai luồng.
+The application exits with exit code **2**. You can check this via `echo $?` in bash/zsh or `$LASTEXITCODE` in PowerShell right after running the command. This output is fixed for the stated code and input; error lines are written to **stderr**, so display order between stdout/stderr may vary if a log collector merges both streams.
 
-### Tại sao không viết `int quantity = Integer.parseInt(args[1]);` ngay dòng đầu?
+### Why Not Write `int quantity = Integer.parseInt(args[1]);` on the First Line?
 
-Vì câu lệnh đó có ít nhất hai điều kiện chưa được bảo đảm: phần tử `args[1]` có thể **không tồn tại**, hoặc chuỗi có thể **không biểu diễn số nguyên hợp lệ**. Kiểm tra số lượng, bắt lỗi chuyển kiểu, rồi xác thực miền giá trị giúp CLI dễ dùng hơn và dễ tích hợp CI/script hơn.
+Because that statement leaves at least two conditions unverified: `args[1]` might **not exist**, or the string might **not represent a valid integer**. Checking argument count, catching parse errors, and validating value ranges make the CLI friendlier and easier to integrate into CI/scripts.
 
-## 6. Trường hợp nào nên dùng kiểu đối số nào?
+## 6. Which Argument Handling Fits Which Case?
 
-| Nhu cầu | Dữ liệu minh họa | Cách xử lý |
+| Need | Sample Data | How to Handle |
 | --- | --- | --- |
-| Tên, nhãn, đường dẫn | `"Lan Anh"`, `"data/report.txt"` | Đọc chuỗi `args[i]`; dùng `Path.of(args[i])` nếu thật sự cần đường dẫn |
-| Số đếm | `3` | `Integer.parseInt` rồi kiểm tra giới hạn |
-| Số tiền nguyên trong ví dụ đơn giản | `45000` | `Long.parseLong`; kiểm tra dấu, tràn số và quy tắc đơn vị |
-| Cờ do ứng dụng định nghĩa | `--verbose`, `--dry-run` | So sánh `args[i]` với tên cờ; tự xác định lỗi hoặc mặc định |
-| Tùy chọn JVM | `-Xmx256m` | Đặt **trước tệp nguồn** để launcher/JVM xử lý |
-| Giá trị cấu hình JVM system property | `-Ddemo.mode=practice` | Đặt trước tệp; đọc bằng `System.getProperty` |
+| Names, labels, paths | `"Lan Anh"`, `"data/report.txt"` | Read string `args[i]`; use `Path.of(args[i])` when an actual path is needed |
+| Counts | `3` | `Integer.parseInt` then check bounds |
+| Whole-number monetary amounts in simple examples | `45000` | `Long.parseLong`; validate sign, overflow, and unit rules |
+| Application-defined flags | `--verbose`, `--dry-run` | Compare `args[i]` against flag names; define errors or defaults yourself |
+| JVM options | `-Xmx256m` | Place **before the source file** so the launcher/JVM processes it |
+| JVM system property config values | `-Ddemo.mode=practice` | Place before the file; read via `System.getProperty` |
 
-### Đối số theo vị trí và tùy chọn có tên
+### Positional Arguments vs. Named Options
 
-`Receipt.java` hiện dùng ba **đối số theo vị trí**. Đây là giao diện đơn giản và phù hợp ví dụ. Với nhiều tùy chọn tùy ý, một CLI thực tế có thể thiết kế các cờ như `--item`, `--quantity`, `--unit-price` hoặc dùng thư viện phân tích CLI hiện được bảo trì. Nhưng không có phép màu nào trong `main(String[] args)`: Java launcher vẫn chuyển **chuỗi gốc**, còn ứng dụng/thư viện mới phân tích quy tắc.
+`Receipt.java` currently uses three **positional arguments**. This is a simple interface suitable for the example. With many optional flags, a real CLI can design flags like `--item`, `--quantity`, `--unit-price` or use a well-maintained CLI parsing library. Yet there is no magic inside `main(String[] args)`: the Java launcher still passes **raw strings**, and the application or library parses the rules.
 
-Ví dụ, `java --source 11 ArgsEcho.java --quantity=3` chỉ tạo một chuỗi `args[0] = "--quantity=3"`. Nó không tự tạo biến `quantity` và không chuyển `3` thành số.
+For example, `java --source 11 ArgsEcho.java --quantity=3` only produces a single string `args[0] = "--quantity=3"`. It does not automatically create a `quantity` variable or convert `3` into a number.
 
-## 7. Chạy từ terminal, IDE hoặc CI: giữ đúng ranh giới
+## 7. Running from Terminal, IDE, or CI: Respect the Boundary
 
-**Terminal:** dùng `java --source 11 TenTep.java ...` khi muốn thử nhanh một tệp nguồn. Source-file mode biên dịch tạm trong bộ nhớ, không yêu cầu trước đó phải có tệp `.class` trên đĩa.
+**Terminal:** use `java --source 11 FileName.java ...` when you want to quickly test a single source file. Source-file mode compiles temporarily in memory and does not require prior `.class` files on disk.
 
-**IDE:** trường “Program arguments” tương ứng các đối số dành cho `main`, còn “VM options” tương ứng các tùy chọn như `-D...` hoặc `-Xmx...`. Tên trường tùy IDE, nhưng ý nghĩa hai nhóm vẫn tách biệt. Kiểm tra run configuration nếu `args.length` không đúng dự kiến.
+**IDE:** the "Program arguments" field corresponds to arguments for `main`, while "VM options" corresponds to options such as `-D...` or `-Xmx...`. Field names depend on the IDE, but the two groups remain distinct. Check your run configuration if `args.length` does not match expectations.
 
-**CI/script:** tách riêng command, arguments và cấu hình JVM; kiểm tra **exit code** trước khi xem kết quả là thành công. Nếu phụ thuộc dữ liệu tệp hoặc working directory, dùng đường dẫn và thư mục làm việc xác định thay vì giả định terminal đang ở đúng chỗ.
+**CI/scripts:** separate the command, arguments, and JVM configuration; check the **exit code** before treating the run as successful. If relying on data files or the working directory, use deterministic paths and working directories instead of assuming the terminal is already in the right place.
 
-**Ứng dụng lớn:** source-file mode phù hợp thử nghiệm, công cụ nhỏ và học tập. Với dự án nhiều module, dependencies, bài test hoặc đóng gói phát hành, nên cấu hình build tool (Maven/Gradle) và runtime deployment rõ ràng. Cùng cơ chế `String[] args` vẫn hoạt động khi chạy main class hoặc JAR, chỉ khác hình thức gọi:
+**Larger applications:** source-file mode fits experiments, small tools, and learning. For multi-module projects, dependencies, tests, or release packaging, configure a build tool (Maven/Gradle) and explicit runtime deployment. The same `String[] args` mechanism works when running a main class or JAR, differing only in invocation form:
 
 ```text
-java --source 11 ArgsEcho.java arg1 arg2   # Chạy trực tiếp tệp nguồn
-java -cp out ArgsEcho arg1 arg2           # Chạy class đã biên dịch
-java -jar app.jar arg1 arg2              # Chạy JAR có Main-Class
+java --source 11 ArgsEcho.java arg1 arg2   # Run source file directly
+java -cp out ArgsEcho arg1 arg2           # Run compiled class
+java -jar app.jar arg1 arg2              # Run JAR with Main-Class
 ```
 
-Hai lệnh sau chỉ chạy được khi **`out` đã chứa class phù hợp** hoặc **`app.jar` thực sự tồn tại và có điểm vào**; chúng minh họa vị trí truyền đối số, không phải các lệnh sẵn chạy ngay sau khi tạo tệp nguồn.
+The latter two commands only work when **`out` already contains the matching class** or **`app.jar` actually exists with an entry point**; they illustrate where arguments go, not commands ready to run right after creating the source file.
 
-### Dữ liệu nhạy cảm
+### Sensitive Data
 
-Đừng đưa password, API token hoặc thông tin bí mật vào tham số dòng lệnh: trên một số hệ thống, đối số có thể xuất hiện trong danh sách tiến trình, history, log build/CI hoặc công cụ giám sát. Với ứng dụng thật, chọn cơ chế quản lý bí mật phù hợp (secret manager, credential provider hoặc cấu hình bảo vệ truy cập) và hạn chế in lại nội dung nhạy cảm. Chương trình `ArgsEcho` cố ý **in mọi đối số**, vì vậy chỉ dùng dữ liệu thử nghiệm không nhạy cảm.
+Do not pass passwords, API tokens, or secrets as command-line arguments: on some systems, arguments can appear in process lists, shell history, build/CI logs, or monitoring tools. In real applications, choose an appropriate secret-management mechanism (secret manager, credential provider, or access-controlled config) and avoid echoing sensitive content. `ArgsEcho` intentionally **prints every argument**, so use only non-sensitive test data.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `java: command not found` hoặc không nhận `--source` | Chưa cài JDK phù hợp, `PATH` trỏ sai, hoặc bản launcher không hỗ trợ cách gọi | Kiểm tra `java --version`, `javac --version`, `java --help` và môi trường đang chạy |
-| `Could not find or load main class ArgsEcho.java` | Lỗi tên/đường dẫn tệp hoặc đang dùng launcher không đúng chế độ | Xác nhận tệp tồn tại, đúng tên, đúng working directory và JDK có hỗ trợ source-file mode |
-| `ArrayIndexOutOfBoundsException` | Truy cập `args[i]` khi chưa truyền đủ giá trị | Kiểm tra `args.length` trước |
-| `NumberFormatException` | Giá trị thực tế không chuyển được thành số nguyên | Bắt ngoại lệ và báo hướng dẫn nhập hợp lệ |
-| Một tên có khoảng trắng bị tách thành nhiều đối số | Thiếu dấu nháy khi chạy từ shell | Bao giá trị bằng dấu nháy theo shell đang dùng |
-| `-Dkey=value` xuất hiện trong `args` | Tùy chọn đặt **sau** tệp nguồn | Chuyển `-D...` đến **trước** tệp nguồn nếu muốn là system property |
-| Gõ `--help` nhưng chương trình không hiện trợ giúp | Ứng dụng chưa xử lý cờ này | Thêm xử lý `--help` vào code hoặc dùng thư viện parser |
-| Kết quả số sai/âm bất thường | Thiếu validation hoặc tràn số | Kiểm tra phạm vi đầu vào và dùng `Math.multiplyExact` khi thích hợp |
-| Mã nguồn chạy ở máy này nhưng lỗi phiên bản ở máy khác | Dùng JDK khác nhau hoặc mức `--source` không được hỗ trợ | Đồng bộ toolchain và kiểm tra mức nguồn được JDK hiện tại chấp nhận |
+| `java: command not found` or `--source` unrecognized | Suitable JDK not installed, `PATH` misconfigured, or launcher version does not support invocation | Check `java --version`, `javac --version`, `java --help`, and active environment |
+| `Could not find or load main class ArgsEcho.java` | Wrong file name/path or launcher not in the right mode | Verify the file exists, exact name, working directory, and JDK supports source-file mode |
+| `ArrayIndexOutOfBoundsException` | Accessing `args[i]` when fewer values were passed | Check `args.length` first |
+| `NumberFormatException` | Actual value cannot be parsed as a whole number | Catch exception and print valid usage guidance |
+| A name with spaces gets split into multiple arguments | Missing quotes when invoking from the shell | Quote the value using the active shell's syntax |
+| `-Dkey=value` shows up inside `args` | Option placed **after** the source file | Move `-D...` **before** the source file if intended as a system property |
+| Typed `--help`, but program shows no help | Application does not handle this flag yet | Add `--help` handling in code or use a parser library |
+| Unexpected wrong/negative numeric result | Missing validation or integer overflow | Validate input ranges and use `Math.multiplyExact` when appropriate |
+| Source runs on one machine but fails with version error on another | Different JDKs or unsupported `--source` level | Align toolchains and check source levels accepted by the active JDK |
 
-**Lưu ý về `--source`:** giá trị release được hỗ trợ thay đổi qua các phiên bản JDK; JDK tương lai có thể bỏ hỗ trợ biên dịch mức quá cũ. Luôn kiểm tra trợ giúp của bộ công cụ thực tế thay vì mặc định `--source 11` được hỗ trợ mãi mãi. Nếu bài học yêu cầu đúng API Java 11, dùng JDK còn bảo trì và xác nhận compiler vẫn hỗ trợ mức 11.
+**Note on `--source`:** supported release values change across JDK versions; future JDKs may drop compilation support for very old levels. Always check the actual tool's help output rather than assuming `--source 11` is supported forever. If a lesson requires exact Java 11 APIs, use a maintained JDK and verify the compiler still supports level 11.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Bài 1 — Đếm và giữ nguyên văn bản.** Chạy:
+**Exercise 1 — Counting and preserving literal text.** Run:
 
 ```sh
 java --source 11 ArgsEcho.java "Hello Java" 007 --dry-run
 ```
 
-Hãy dự đoán `args.length` và từng `args[i]` trước khi chạy. Đối chiếu: có **3 đối số**, lần lượt `Hello Java`, `007` và `--dry-run`. Không đối số nào tự chuyển thành số hoặc cờ boolean.
+Predict `args.length` and each `args[i]` before running. Verify: there are **3 arguments**, respectively `Hello Java`, `007`, and `--dry-run`. None is automatically converted to a number or boolean flag.
 
-**Bài 2 — Phân biệt option của JVM.** Chạy `ArgsEcho` hai lần, một lần đặt `-Ddemo.mode=study` **trước** tên tệp nguồn và một lần đặt **sau**. Giải thích vì sao dòng `mode:` và `Argument count:` khác nhau.
+**Exercise 2 — Distinguishing JVM options.** Run `ArgsEcho` twice, once with `-Ddemo.mode=study` **before** the source file name and once **after**. Explain why the `mode:` and `Argument count:` lines differ.
 
-**Bài 3 — Kiểm thử đầu vào sai.** Chạy `Receipt` với **0 đối số**, với `quantity=abc`, với `quantity=0`, với `unit-price=-1` và với ba đối số hợp lệ. Xác nhận thông báo stderr, mã thoát khác 0 ở trường hợp lỗi, và đúng `Total` ở trường hợp hợp lệ.
+**Exercise 3 — Testing invalid inputs.** Run `Receipt` with **0 arguments**, with `quantity=abc`, with `quantity=0`, with `unit-price=-1`, and with three valid arguments. Confirm the stderr message, non-zero exit code on errors, and correct `Total` on the valid case.
 
-**Bài 4 — Mở rộng CLI.** Thêm khả năng dùng một cờ `--help`. Khi người dùng gọi `java --source 11 Receipt.java --help`, chương trình in hướng dẫn và thoát thành công; các đầu vào khác vẫn cần được kiểm tra. Viết kiểm thử cho việc có/không có cờ này. Gợi ý: xử lý `args.length == 1 && "--help".equals(args[0])` **trước** kiểm tra số đối số bắt buộc.
+**Exercise 4 — Extending the CLI.** Add support for a `--help` flag. When a user invokes `java --source 11 Receipt.java --help`, the program prints usage instructions and exits successfully; all other inputs should still be validated. Write tests for both with and without this flag. Hint: handle `args.length == 1 && "--help".equals(args[0])` **before** checking the required argument count.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Đã gọi `java --source 11 TênTệp.java ...` với JDK đang được bảo trì và xác nhận đúng tệp.
-- [ ] Giải thích được ý nghĩa `args.length`, `args[0]` và thứ tự đối số.
-- [ ] Chạy được ví dụ có khoảng trắng, số ở dạng chuỗi và cờ bắt đầu bằng `--`.
-- [ ] Phân biệt `-D...`/`-Xmx...` đặt trước tệp với đối số sau tệp.
-- [ ] Có kiểm tra số lượng, xử lý lỗi chuyển kiểu, stderr và exit code.
-- [ ] Không đưa dữ liệu bí mật vào đối số hoặc log thử nghiệm.
+- [ ] Invoked `java --source 11 FileName.java ...` on a maintained JDK and verified the exact file.
+- [ ] Can explain `args.length`, `args[0]`, and argument order.
+- [ ] Ran examples with spaces, numbers as strings, and flags starting with `--`.
+- [ ] Distinguished `-D...`/`-Xmx...` before the file from arguments after the file.
+- [ ] Implemented count checks, parse-error handling, stderr output, and exit codes.
+- [ ] Avoided passing secrets in arguments or test logs.
 
-## 10. Tài liệu tham khảo đang áp dụng
+## 10. Current References
 
-- [dev.java — Launching Simple Source-Code Programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/) — hướng dẫn chính thức về chạy nguồn trực tiếp và truyền đối số.
-- [Oracle JDK 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — cú pháp launcher, source-file mode, `--source` và cách xử lý đối số sau tên tệp.
-- [OpenJDK JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330) — cơ chế được giới thiệu ở Java 11.
-- [Java SE 11 — String API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html) và [Integer API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Integer.html) — các phương thức `strip`, `isBlank` và `parseInt` dùng trong ví dụ.
+- [dev.java — Launching Simple Source-Code Programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/) — official guide to launching source directly and passing arguments.
+- [Oracle JDK 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) — launcher syntax, source-file mode, `--source`, and handling arguments after the file name.
+- [OpenJDK JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330) — the mechanism introduced in Java 11.
+- [Java SE 11 — String API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html) and [Integer API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Integer.html) — the `strip`, `isBlank`, and `parseInt` methods used in the examples.
 
-**Điểm cần nhớ:** Với chương trình nguồn Java 11, **tùy chọn Java/JVM đặt trước tệp nguồn**, còn **mọi đối số ứng dụng đặt sau tệp nguồn** đi vào `main(String[] args)` dưới dạng chuỗi, theo đúng thứ tự. Chính ứng dụng chịu trách nhiệm diễn giải, kiểm tra và xử lý lỗi của các chuỗi ấy.
+**Key point to remember:** For Java 11 source programs, **Java/JVM options go before the source file**, while **all application arguments go after the source file** into `main(String[] args)` as strings, in exact order. The application itself is responsible for interpreting, validating, and handling errors for those strings.

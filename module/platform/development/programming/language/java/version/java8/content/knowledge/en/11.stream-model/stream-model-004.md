@@ -1,27 +1,27 @@
-# Stream dùng một lần và tạo lại từ nguồn trong Java
+# Single-Use Streams and Recreating from the Source in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Java Stream** là một pipeline mô tả cách xử lý các phần tử từ một nguồn dữ liệu. Một đối tượng **Stream** được thiết kế để **sử dụng một lần**: sau khi pipeline đã được tiêu thụ bằng terminal operation, hoặc đã bị đóng, bạn không thể coi chính đối tượng Stream đó như một danh sách để duyệt lại. Nếu cần xử lý nhiều lần, hãy **tạo Stream mới từ nguồn có thể duyệt lại**, hoặc tạo một **factory** cung cấp Stream mới cho từng lượt.
+A **Java Stream** is a pipeline describing how to process elements from a data source. A **Stream** object is designed to be **single-use**: once the pipeline has been consumed by a terminal operation, or closed, you cannot treat that same Stream object like a list to traverse again. If you need multiple passes, **create a new Stream from a re-traversable source**, or create a **factory** supplying a fresh Stream for each pass.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **source**, **intermediate operation** và **terminal operation** trong pipeline.
-- Phân biệt **tạo một Stream mới** với **gọi lại một Stream đã tiêu thụ**.
-- Hiểu tại sao **IllegalStateException** có thể xuất hiện khi dùng lại Stream, nhưng không dựa vào việc exception luôn phát hiện mọi sai phạm.
-- Tạo nhiều pipeline độc lập từ **Collection**, mảng, giá trị cố định hoặc một factory **Supplier<Stream<T>>**.
-- Phân biệt **nguồn có thể duyệt lại** và **nguồn một lượt** như iterator, một reader đã đọc hết hoặc một resource stream.
-- Dùng **try-with-resources** cho Stream giữ tài nguyên, đặc biệt với **Files.lines(...)**.
-- Tránh chia nhánh một Stream thành nhiều pipeline, tránh các side effect không an toàn và hiểu tác động của việc thay đổi nguồn.
-- Chọn khi nào nên chạy nhiều lượt, khi nào nên thu thập kết quả một lượt để tái sử dụng.
+- Explain **source**, **intermediate operation**, and **terminal operation** in a pipeline.
+- Distinguish **creating a new Stream** from **re-invoking a consumed Stream**.
+- Understand why **IllegalStateException** may appear when reusing a Stream, without relying on exceptions to catch every misuse.
+- Create multiple independent pipelines from a **Collection**, array, fixed values, or a **Supplier<Stream<T>>** factory.
+- Distinguish **re-traversable sources** from **single-pass sources** such as an iterator, an exhausted reader, or a resource stream.
+- Use **try-with-resources** for Streams holding resources, especially **Files.lines(...)**.
+- Avoid forking one Stream into multiple pipelines, avoid unsafe side effects, and understand the impact of mutating the source.
+- Choose when to run multiple passes versus when to collect results in a single pass for reuse.
 
-Kiến thức này đã có từ Java 8 và vẫn còn áp dụng trong Java hiện đại (bao gồm JDK 17+). Các chương trình hoàn chỉnh sử dụng API Java 8-compatible để bạn có thể biên dịch và chạy trên JDK 8 trở lên.
+This knowledge has existed since Java 8 and still applies in modern Java (including JDK 17+). Complete programs use Java 8-compatible APIs so you can compile and run on JDK 8 and above.
 
-## 1. Stream không phải một bộ sưu tập lưu dữ liệu
+## 1. A Stream Is Not a Data-Storing Collection
 
-Một **List** chứa các phần tử có thể được duyệt nhiều lần. Một **Stream** thì khác: nó đại diện cho **chuỗi thao tác xử lý dữ liệu từ một nguồn**, không nhất thiết lưu sẵn tất cả phần tử.
+A **List** holds elements that can be traversed many times. A **Stream** is different: it represents a **sequence of operations processing data from a source**, not necessarily storing all elements upfront.
 
-Ví dụ:
+For example:
 
 ~~~java
 List<String> names = Arrays.asList("An", "Binh", "Chi");
@@ -31,9 +31,9 @@ long count = names.stream()
     .count();
 ~~~
 
-Đây là đoạn minh họa cần import **java.util.List**, **java.util.Arrays** và đặt trong một phương thức. **names** là List; **names.stream()** tạo một đối tượng Stream mới. **filter(...)** là intermediate operation, còn **count()** là terminal operation. Kết quả count là **2**, tương ứng "Binh" và "Chi".
+This is an illustrative snippet requiring imports **java.util.List**, **java.util.Arrays** inside a method. **names** is a List; **names.stream()** creates a new Stream object. **filter(...)** is an intermediate operation, and **count()** is a terminal operation. The count result is **2**, corresponding to "Binh" and "Chi".
 
-Nếu muốn xử lý lại chính List, hãy gọi **names.stream()** lần nữa:
+If you want to process the same List again, call **names.stream()** again:
 
 ~~~java
 long countAgain = names.stream()
@@ -41,83 +41,83 @@ long countAgain = names.stream()
     .count();
 ~~~
 
-Hai lượt này không dùng lại cùng một Stream. Chúng sử dụng **hai đối tượng Stream khác nhau**, mỗi đối tượng nhận dữ liệu từ **cùng List nguồn**.
+These two passes do not reuse the same Stream. They use **two distinct Stream objects**, each drawing data from **the same source List**.
 
-**Điểm cốt lõi:** một nguồn có thể được dùng để tạo nhiều Stream, nhưng điều đó không có nghĩa **một Stream** được tiêu thụ nhiều lần.
+**Core point:** a source can be used to create multiple Streams, which does not mean **a single Stream** can be consumed multiple times.
 
-## 2. Source – intermediate – terminal: nơi một lượt xử lý diễn ra
+## 2. Source – Intermediate – Terminal: Where One Processing Pass Happens
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~text
 List<String> names
        |
-       | names.stream()        <-- tạo Stream mới
+       | names.stream()        <-- creates a new Stream
        v
 filter(name -> name.length() >= 3)
        |
-       |                        <-- intermediate: tạo pipeline mới, thường lazy
+       |                        <-- intermediate: builds pipeline, usually lazy
        v
 map(String::toUpperCase)
        |
        v
-collect(toList())             <-- terminal: tiêu thụ pipeline
+collect(toList())             <-- terminal: consumes the pipeline
        |
        v
-[BINH, CHI]                  <-- kết quả được lưu trong List mới
+[BINH, CHI]                  <-- result stored in a new List
 ~~~
 
-Ba phần đóng vai trò khác nhau:
+The three parts play distinct roles:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Examples | Meaning |
 | --- | --- | --- |
-| **Source** | List, mảng, generator, tệp | Cung cấp dữ liệu để pipeline xử lý |
-| **Intermediate operation** | filter, map, sorted, limit | Xây dựng/biến đổi pipeline; thường lazy |
-| **Terminal operation** | count, collect, forEach, reduce, findFirst | Khởi chạy việc xử lý để sinh kết quả hoặc side effect |
+| **Source** | List, array, generator, file | Supplies data for the pipeline to process |
+| **Intermediate operation** | filter, map, sorted, limit | Builds/transforms the pipeline; usually lazy |
+| **Terminal operation** | count, collect, forEach, reduce, findFirst | Triggers processing to produce a result or side effect |
 
-**Intermediate operation thường không duyệt dữ liệu ngay.** Khi viết **stream.filter(...)**, bạn đang tạo một giai đoạn của pipeline; phần xử lý thực sự thường diễn ra khi terminal operation được gọi.
+**Intermediate operations typically do not traverse data immediately.** When you write **stream.filter(...)**, you are defining a pipeline stage; actual processing normally happens when a terminal operation is invoked.
 
-**Terminal operation kết thúc lượt sử dụng của pipeline.** Sau **collect(...)**, **count()**, **findFirst()**, v.v., đối tượng Stream đã tham gia pipeline không còn là thứ được phép dùng để khởi chạy một lượt duyệt mới.
+**A terminal operation ends the usage lifecycle of the pipeline.** After **collect(...)**, **count()**, **findFirst()**, etc., the Stream object involved in the pipeline is no longer permitted to launch a new traversal pass.
 
-Một số terminal operation **short-circuit**: **findFirst()**, **anyMatch()**, **noneMatch()** có thể không duyệt mọi phần tử. Điều này không làm Stream trở nên “chưa dùng hết nên tái sử dụng được”. Nó đã được tiêu thụ theo hợp đồng của stream API.
+Some terminal operations **short-circuit**: **findFirst()**, **anyMatch()**, **noneMatch()** may not traverse every element. This does not make the Stream "unfinished and therefore reusable." It has been consumed under the Stream API contract.
 
-## 3. Ví dụ sai: gọi terminal operation hai lần trên cùng Stream
+## 3. Incorrect Example: Calling a Terminal Operation Twice on the Same Stream
 
-Xem đoạn mã sau:
+Look at the following code:
 
 ~~~java
 Stream<String> stream = names.stream();
 long count = stream.count();
-long secondCount = stream.count();  // Sai: dùng lại Stream.
+long secondCount = stream.count();  // Wrong: reusing the Stream.
 ~~~
 
-Đây là đoạn minh họa; cần khai báo names và import Stream. Sau lời gọi **count()** đầu tiên, **stream** không còn được sử dụng cho một terminal operation khác.
+This is an illustrative snippet; it requires declaring `names` and importing `Stream`. After the first **count()** call, **stream** can no longer be used for another terminal operation.
 
-Trên những Stream implementation thông dụng trong JDK, lần gọi thứ hai thường ném:
+On standard JDK Stream implementations, the second call typically throws:
 
 ~~~text
 java.lang.IllegalStateException: stream has already been operated upon or closed
 ~~~
 
-**Không nên dựa vào chính xác thông báo exception** như một hợp đồng ổn định. Hơn nữa, Java Stream API nêu rõ việc **một Stream chỉ được vận hành một lần**; implementation có thể phát hiện dùng lại và ném IllegalStateException, nhưng **không bảo đảm mọi kiểu dùng sai đều được phát hiện**. Vì vậy:
+**Do not rely on the exact exception message** as a stable contract. Moreover, the Java Stream API specifies that **a Stream may only be operated on once**; implementations may detect reuse and throw `IllegalStateException`, but **there is no guarantee every misuse is detected**. Therefore:
 
-- Nếu lần dùng lại báo lỗi: sửa thiết kế.
-- Nếu một trường hợp dùng lại không báo lỗi: **không kết luận rằng hợp lệ**.
-- Không dùng try/catch IllegalStateException làm cách “reset” Stream.
-- Không mong Stream có hàm **reset()**, **rewind()** hoặc **restart()**.
+- If reuse throws an error: fix the design.
+- If a reuse case does not throw an error: **do not conclude it is valid**.
+- Do not use `try`/`catch` on `IllegalStateException` as a way to "reset" a Stream.
+- Do not expect a Stream to have **reset()**, **rewind()**, or **restart()** methods.
 
-Cách đúng:
+Correct approach:
 
 ~~~java
 long firstCount = names.stream().count();
 long secondCount = names.stream().count();
 ~~~
 
-Hai lượt count sử dụng **hai Stream độc lập**. Nếu List không thay đổi giữa các lượt, kết quả có thể như nhau.
+The two `count` passes use **two independent Streams**. If the List does not change between passes, the results will match.
 
-## 4. Chương trình hoàn chỉnh: minh họa lỗi và cách tạo mới
+## 4. Complete Program: Demonstrating the Error and Creating a Fresh Stream
 
-Tạo tệp **StreamSingleUseDemo.java**:
+Create the file **StreamSingleUseDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -155,14 +155,14 @@ public class StreamSingleUseDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamSingleUseDemo.java
 java StreamSingleUseDemo
 ~~~
 
-Đầu ra dự kiến trên các implementation Stream thông dụng của JDK:
+Expected output on standard JDK Stream implementations:
 
 ~~~text
 First count: 2
@@ -171,30 +171,30 @@ Upper: [AN, BINH, CHI]
 Fresh count: 2
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **selected** có pipeline filter; **count()** đầu tiên tiêu thụ pipeline đó.
-2. Lần gọi **selected.count()** thứ hai là sai quy tắc dùng Stream. Implementation của JDK phát hiện và ném IllegalStateException, nên chương trình in một thông báo do chính mã catch tạo ra, thay vì phụ thuộc vào text exception của JDK.
-3. **names.stream()** ở phần tạo upper là Stream hoàn toàn mới; nó không gọi lại selected.
-4. **names.stream()** ở phần freshCount cũng là Stream mới. Danh sách nguồn không thay đổi, nên số phần tử có độ dài từ 3 trở lên vẫn là 2.
-5. **upper** là List đã được thu thập bằng collect; khác với Stream, List kết quả có thể được duyệt lại nhiều lần theo hợp đồng Collection.
+1. **selected** holds the filter pipeline; the first **count()** consumes that pipeline.
+2. The second **selected.count()** call violates the Stream usage rule. The JDK implementation detects it and throws `IllegalStateException`, so the program prints a message written by the catch block rather than depending on the JDK's exception text.
+3. **names.stream()** when building `upper` is a brand-new Stream; it does not re-invoke `selected`.
+4. **names.stream()** for `freshCount` is also a new Stream. The source list has not changed, so the count of elements with length 3 or more remains 2.
+5. **upper** is a List collected via `collect`; unlike a Stream, the resulting List can be traversed multiple times under the Collection contract.
 
-Đừng hiểu ví dụ exception như một thủ thuật để kiểm tra khả năng tái sử dụng. Cách viết đúng phải được bảo đảm bằng cấu trúc chương trình, không dựa vào việc có exception ở runtime.
+Do not treat the exception example as a trick to probe reusability. Correct usage must be guaranteed by program structure, not by checking for runtime exceptions.
 
-## 5. Một Stream không được “chia nhánh” thành hai pipeline độc lập
+## 5. One Stream Cannot Be "Forked" into Two Independent Pipelines
 
-Một lỗi tinh vi khác:
+Another subtle mistake:
 
 ~~~java
 Stream<String> base = names.stream();
 
 Stream<String> longer = base.filter(s -> s.length() >= 3);
-Stream<String> upper = base.map(String::toUpperCase); // Sai.
+Stream<String> upper = base.map(String::toUpperCase); // Wrong.
 ~~~
 
-Đây là đoạn minh họa, cần khai báo names. Lỗi không nhất thiết phải đợi terminal operation. Việc gọi một intermediate operation trên Stream **cũng là một lần vận hành Stream** và có thể liên kết nó vào pipeline. Khi đã tạo nhánh **longer** từ base, việc tiếp tục dùng **base** để tạo nhánh khác không phải mô hình hợp lệ.
+This is an illustrative snippet requiring `names` to be declared. The error does not necessarily wait for a terminal operation. Calling an intermediate operation on a Stream **also counts as operating upon the Stream** and links it into a pipeline. Once branch **longer** has been created from `base`, continuing to use **base** to create another branch is not a valid pattern.
 
-Đúng hơn:
+Better:
 
 ~~~java
 Stream<String> longer = names.stream()
@@ -204,23 +204,23 @@ Stream<String> upper = names.stream()
     .map(String::toUpperCase);
 ~~~
 
-Mỗi pipeline có **đầu vào Stream mới**. Chỉ cần nhớ phải **tiêu thụ mỗi pipeline tối đa một lần**. Với những Stream giữ tài nguyên, cần thêm chính sách đóng tài nguyên, sẽ bàn ở phần sau.
+Each pipeline has a **fresh Stream input**. Just remember to **consume each pipeline at most once**. For Streams holding resources, an additional closing policy is needed, discussed later.
 
-### Tại sao API không cho fork trực tiếp một Stream?
+### Why Doesn't the API Allow Forking a Stream Directly?
 
-Một pipeline có thể đọc từ nguồn tiến dần, phát sinh side effect hoặc tiêu thụ I/O. Nếu hai nhánh cùng chia sẻ một cursor/trạng thái nguồn, hành vi có thể khó dự đoán. Stream API không đặt mục tiêu cung cấp cơ chế fork/replay của một luồng dữ liệu.
+A pipeline may read incrementally from a source, produce side effects, or consume I/O. If two branches shared a single source cursor/state, behavior would be hard to predict. The Stream API does not aim to provide a fork/replay mechanism for a data stream.
 
-Nếu cần nhiều phép tính:
+If multiple computations are needed:
 
-- Tạo hai Stream từ **nguồn có thể duyệt lại**.
-- Hoặc tính nhiều thống kê **trong một terminal operation**.
-- Hoặc **materialize** dữ liệu thành một Collection rồi tạo Stream mới trên Collection ấy.
+- Create two Streams from a **re-traversable source**.
+- Or compute multiple statistics **within a single terminal operation**.
+- Or **materialize** the data into a Collection and create new Streams over that Collection.
 
-Chọn cách nào phụ thuộc chi phí duyệt nguồn, bộ nhớ và ràng buộc về tính mới của dữ liệu.
+Which approach to choose depends on source traversal cost, memory, and data freshness constraints.
 
-## 6. Nguồn Collection có thể tạo Stream mới nhiều lần
+## 6. Collection Sources Can Create New Streams Repeatedly
 
-Với Collection, cách đơn giản nhất:
+With a Collection, the simplest approach:
 
 ~~~java
 List<Integer> values = Arrays.asList(3, 7, 5);
@@ -232,60 +232,60 @@ int total = values.stream()
     .sum();
 ~~~
 
-Các đoạn này là minh họa. **count = 3**, **total = 15**. Hai lời gọi **values.stream()** tạo hai pipeline mới trên cùng Collection.
+These are illustrative snippets. **count = 3**, **total = 15**. The two **values.stream()** calls create two fresh pipelines over the same Collection.
 
-Các nguồn có thể dùng lại điển hình:
+Typical reusable sources:
 
-| Nguồn | Cách tạo Stream mới |
+| Source | How to Create a New Stream |
 | --- | --- |
-| **List<T>** | list.stream() |
-| **Set<T>** | set.stream() |
-| **Collection<T>** | collection.stream() |
-| **T[]** | Arrays.stream(array) |
-| **int[]**, **long[]**, **double[]** | Arrays.stream(primitiveArray) |
-| Các giá trị cố định | Stream.of(value1, value2, ...) mỗi lần |
-| Khoảng số | IntStream.range(start, end) mỗi lần |
-| Dãy tính lại được | Stream.iterate(...) hoặc Stream.generate(...) với supplier/state mới khi cần |
+| **List<T>** | `list.stream()` |
+| **Set<T>** | `set.stream()` |
+| **Collection<T>** | `collection.stream()` |
+| **T[]** | `Arrays.stream(array)` |
+| **int[]**, **long[]**, **double[]** | `Arrays.stream(primitiveArray)` |
+| Fixed values | `Stream.of(value1, value2, ...)` each time |
+| Numeric range | `IntStream.range(start, end)` each time |
+| Recomputable sequence | `Stream.iterate(...)` or `Stream.generate(...)` with fresh supplier/state as needed |
 
-**Cảnh báo:** “có thể tạo Stream mới” không đồng nghĩa “kết quả luôn giống nhau”. Nếu nguồn là **List mutable** và đã thay đổi giữa hai lượt, Stream mới có thể nhìn thấy dữ liệu mới. Với Set không có thứ tự duyệt được bảo đảm, thứ tự phần tử có thể khác kỳ vọng. Với dữ liệu ngoài, nguồn có thể thay đổi theo thời gian.
+**Warning:** "can create a new Stream" does not mean "results are always identical." If the source is a **mutable List** modified between passes, the new Stream may see the updated data. With a `Set` lacking a guaranteed iteration order, element order may differ from expectations. With external data, the source may change over time.
 
-Đồng thời, không được sửa Collection một cách không được hỗ trợ **trong khi pipeline đang duyệt nó**. Điều này có thể gây ConcurrentModificationException hoặc hành vi không được bảo đảm tùy nguồn và thao tác. Hãy phân biệt **sửa giữa hai lượt** với **sửa trong lúc một lượt duyệt đang chạy**.
+At the same time, do not perform unsupported modifications to a Collection **while a pipeline is traversing it**. That can cause `ConcurrentModificationException` or undefined behavior depending on the source and operations. Distinguish **modifying between two passes** from **modifying while a traversal pass is running**.
 
-## 7. Supplier<Stream<T>>: factory tạo pipeline mới
+## 7. `Supplier<Stream<T>>`: A Factory Creating Fresh Pipelines
 
-Khi một phương thức cần thực hiện nhiều lượt phân tích, bạn có thể truyền vào một **Supplier<Stream<T>>** thay vì chính một Stream.
+When a method needs to perform multiple analysis passes, you can pass a **Supplier<Stream<T>>** instead of a single Stream.
 
-Không nên viết:
+Avoid writing:
 
 ~~~java
 Stream<String> stream = names.stream();
 Supplier<Stream<String>> bad = () -> stream;
 ~~~
 
-Đây là đoạn minh họa. **bad.get()** chỉ trả lại **cùng một đối tượng Stream** lần nào cũng vậy. Supplier không tự làm Stream mới, nên thiết kế này vẫn vi phạm quy tắc dùng một lần.
+This is an illustrative snippet. **bad.get()** merely returns **the exact same Stream object** every time. The Supplier does not magically make the Stream fresh, so this design still violates the single-use rule.
 
-Cách đúng là đưa **lệnh tạo Stream** vào thân supplier:
+The right way is to place the **Stream creation call** inside the supplier body:
 
 ~~~java
 Supplier<Stream<String>> fresh = () -> names.stream();
 ~~~
 
-Mỗi lần **fresh.get()** thực thi lambda và gọi **names.stream()** mới. Mỗi đối tượng Stream được nhận về chỉ được tiêu thụ một lần.
+Each call to **fresh.get()** executes the lambda and calls a fresh **names.stream()**. Each returned Stream object is consumed only once.
 
-Bạn cũng có thể xây pipeline trong factory:
+You can also build the pipeline inside the factory:
 
 ~~~java
 Supplier<Stream<String>> selected = () ->
     names.stream().filter(s -> s.length() >= 3);
 ~~~
 
-Bây giờ **selected.get().count()** và **selected.get().map(...).collect(...)** dùng hai pipeline độc lập.
+Now **selected.get().count()** and **selected.get().map(...).collect(...)** use two independent pipelines.
 
-**Từ khóa quan trọng:** factory phải tạo **mới**. Chỉ việc bọc một reference cũ vào Supplier không đủ.
+**Important keyword:** the factory must create **fresh** streams. Merely wrapping an existing reference in a `Supplier` is not enough.
 
-## 8. Chương trình hoàn chỉnh: factory và nguồn thay đổi giữa các lượt
+## 8. Complete Program: Factory and Source Modified Between Passes
 
-Tạo tệp **StreamFactoryDemo.java**:
+Create the file **StreamFactoryDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -320,14 +320,14 @@ public class StreamFactoryDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamFactoryDemo.java
 java StreamFactoryDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Count: 2
@@ -335,17 +335,17 @@ Upper: [BINH, CHI]
 Count after add: 3
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. Trong **fresh**, biểu thức **names.stream()** được thực thi khi gọi get(), không phải khi tạo Supplier.
-2. Lượt thứ nhất lọc và count trên một Stream mới.
-3. Lượt thứ hai lại gọi fresh.get(), có Stream mới nên map/collect hợp lệ.
-4. Khi thêm "Dung" **giữa các lượt đã kết thúc**, factory tiếp theo nhìn vào List mới và nhận thêm một phần tử đủ điều kiện. Kết quả count tăng từ 2 lên 3.
-5. Supplier giữ **reference tới List names**, không tự sao chép nội dung List. Nếu cần mỗi lượt nhìn một snapshot cố định, phải tạo snapshot có chủ đích.
+1. In **fresh**, the expression **names.stream()** is executed when `get()` is called, not when the `Supplier` is created.
+2. The first pass filters and counts on a fresh Stream.
+3. The second pass calls `fresh.get()` again, obtaining a new Stream so `map`/`collect` is valid.
+4. When `"Dung"` is added **between completed passes**, the next factory call inspects the updated List and sees one more qualifying element. The count increases from 2 to 3.
+5. The Supplier holds a **reference to the `names` List**; it does not automatically copy the List's contents. If each pass must observe a fixed snapshot, create a snapshot deliberately.
 
-### Thiết kế API nhận Supplier
+### Designing an API That Accepts a Supplier
 
-Có thể định nghĩa một API đơn giản:
+You can define a simple API:
 
 ~~~java
 static long countLongNames(
@@ -357,15 +357,15 @@ static long countLongNames(
 }
 ~~~
 
-Đây là phương thức minh họa cần đặt trong một lớp. Bên gọi có thể viết **countLongNames(() -> names.stream())**. Nhưng nếu nguồn là tệp hoặc tài nguyên cần đóng, cách API này tiêu thụ Stream có thể phải thêm **try-with-resources**, không nên mặc định supplier luôn cho dữ liệu in-memory.
+This is an illustrative method that needs to be inside a class. The caller can write **countLongNames(() -> names.stream())**. However, if the source is a file or closable resource, how this API consumes the Stream may need **try-with-resources**; do not assume a supplier always yields in-memory data.
 
-Để tránh lỗi, hãy ghi trong hợp đồng rằng **mỗi lần get() phải trả một Stream mới**, không được trả lại Stream cũ hoặc một Stream đã đóng.
+To prevent bugs, document in the contract that **each call to `get()` must return a fresh Stream**, never an old Stream or an already-closed Stream.
 
-## 9. Đừng nhầm một Stream mới với dữ liệu luôn được reset
+## 9. Do Not Confuse a Fresh Stream with Always-Reset Data
 
-Đặc biệt với **Stream.generate(Supplier<T>)**, một factory Stream có thể tạo object Stream mới nhưng lại dùng **cùng trạng thái generator**.
+Especially with **Stream.generate(Supplier<T>)**, a Stream factory can create a new Stream object yet still use **the same generator state**.
 
-Ví dụ:
+For example:
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
@@ -374,14 +374,14 @@ Supplier<Stream<Integer>> streams = () ->
     Stream.generate(counter::incrementAndGet).limit(3);
 ~~~
 
-Đây là đoạn minh họa, cần import java.util.concurrent.atomic.AtomicInteger, java.util.function.Supplier và java.util.stream.Stream. Mỗi **streams.get()** tạo một Stream mới, nhưng hai Stream cùng tham chiếu tới **counter**.
+This is an illustrative snippet requiring imports `java.util.concurrent.atomic.AtomicInteger`, `java.util.function.Supplier`, and `java.util.stream.Stream`. Each **streams.get()** creates a new Stream, but both Streams reference the same **counter**.
 
-- Lượt đầu có thể cho **[1, 2, 3]**.
-- Lượt thứ hai có thể cho **[4, 5, 6]**.
+- The first pass can yield **[1, 2, 3]**.
+- The second pass can yield **[4, 5, 6]**.
 
-Cả hai lượt đều hợp lệ về **single-use Stream**, nhưng dữ liệu không reset.
+Both passes are valid regarding **single-use Stream** rules, yet the data does not reset.
 
-Muốn mỗi lượt có trạng thái độc lập, tạo **AtomicInteger mới bên trong factory**. Ví dụ hoàn chỉnh:
+To give each pass independent state, create a **new `AtomicInteger` inside the factory**. Complete example:
 
 ~~~java
 Supplier<Stream<Integer>> restarting = () -> {
@@ -390,18 +390,18 @@ Supplier<Stream<Integer>> restarting = () -> {
 };
 ~~~
 
-Bây giờ mỗi lần **restarting.get()** vừa có Stream mới, vừa có generator state mới.
+Now every call to **restarting.get()** gets both a fresh Stream and fresh generator state.
 
-**Phân biệt hai khái niệm:**
+**Distinguish two concepts:**
 
-- **Fresh stream**: đối tượng Stream mới chưa được tiêu thụ.
-- **Fresh data/state**: nguồn hoặc trạng thái tính toán cũng được tạo lại theo ý định.
+- **Fresh stream**: a new, unconsumed Stream object.
+- **Fresh data/state**: the source or computation state is also intentionally recreated.
 
-Chỉ có fresh stream **không bảo đảm** dữ liệu đầu vào không đổi, độc lập hoặc bắt đầu từ đầu.
+Having a fresh stream alone **does not guarantee** the input data is unchanged, independent, or starts from the beginning.
 
-## 10. Chương trình hoàn chỉnh: supplier chia sẻ state và supplier reset state
+## 10. Complete Program: Shared-State Supplier vs. Reset-State Supplier
 
-Tạo tệp **StatefulSourceDemo.java**:
+Create the file **StatefulSourceDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -442,14 +442,14 @@ public class StatefulSourceDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StatefulSourceDemo.java
 java StatefulSourceDemo
 ~~~
 
-Kết quả trên đường xử lý tuần tự của ví dụ:
+Output on the sequential execution path of this example:
 
 ~~~text
 Shared first: [1, 2, 3]
@@ -458,23 +458,23 @@ Reset first: [1, 2, 3]
 Reset second: [1, 2, 3]
 ~~~
 
-Giải thích:
+Explanation:
 
-- **sharing.get()** tạo Stream mới mỗi lần nhưng vẫn sử dụng cùng **AtomicInteger shared**.
-- **resetting.get()** tạo Stream mới và **AtomicInteger local** mới mỗi lần.
-- Cả hai loại Stream chỉ dùng một lần; ở đây không có lỗi reused Stream.
-- **limit(3)** chặn một Stream.generate vốn có thể vô hạn; nếu gọi một terminal operation đòi duyệt hết mà không giới hạn, xử lý có thể không kết thúc.
-- Ví dụ chạy tuần tự. Khi đổi sang parallel stream hoặc logic generator có side effect, không nên mặc định thứ tự và số lần gọi side-effect giống mô hình này. Tránh stateful side effects nếu không cần thiết.
+- **sharing.get()** creates a new Stream each time yet still uses the same **AtomicInteger shared**.
+- **resetting.get()** creates a new Stream and a new **AtomicInteger local** each time.
+- Both kinds of Streams are used only once; there is no reused-Stream error here.
+- **limit(3)** bounds a `Stream.generate` that would otherwise be infinite; calling an exhaustive terminal operation without a bound could fail to terminate.
+- The example runs sequentially. When switching to a parallel stream or generator logic with side effects, do not assume the same order or number of side-effect invocations as this pattern. Avoid stateful side effects when unnecessary.
 
-Bài học sâu hơn: **một factory dùng để tạo pipeline** khác với **một factory tái tạo chính nguồn dữ liệu và trạng thái**. Chọn loại nào tùy yêu cầu nghiệp vụ.
+Deeper lesson: **a factory for creating a pipeline** is different from **a factory that recreates the underlying data source and state**. Choose the right one based on business requirements.
 
-## 11. Stream từ Iterator hoặc Spliterator có thể là nguồn một lượt
+## 11. Streams from an Iterator or Spliterator Can Be Single-Pass Sources
 
-Không phải nguồn nào cũng cho phép duyệt lại.
+Not every source supports re-traversal.
 
-Ví dụ một **Iterator** thông thường tiến dần theo vị trí. Sau khi nó đã duyệt hết phần tử, việc bọc lại **cùng Iterator** vào một Stream mới thường không thể làm dữ liệu xuất hiện lại.
+For example, a standard **Iterator** advances cursor-by-cursor. After it has traversed all elements, wrapping **the same Iterator** in a new Stream usually cannot make the data reappear.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 Iterator<String> iterator = names.iterator();
@@ -485,23 +485,23 @@ Stream<String> once = StreamSupport.stream(
     false);
 ~~~
 
-Cần import java.util.Iterator, java.util.Spliterator, java.util.Spliterators và java.util.stream.StreamSupport. **once** là Stream bọc một Iterator đã có.
+Requires importing `java.util.Iterator`, `java.util.Spliterator`, `java.util.Spliterators`, and `java.util.stream.StreamSupport`. **once** is a Stream wrapping an existing Iterator.
 
-Muốn duyệt lại List, hãy gọi **names.iterator() mới** hoặc đơn giản hơn **names.stream()**. Không tái sử dụng Iterator cũ và giả định nó reset.
+To traverse the List again, get a **new `names.iterator()`** or more simply **names.stream()**. Do not reuse the old Iterator assuming it resets.
 
-Với một nguồn như message queue, socket, response body hoặc nguồn đọc tuần tự, có thể không có khái niệm “quay về đầu”. Bạn phải quyết định:
+With sources such as a message queue, socket, HTTP response body, or sequential reader, there may be no concept of "rewinding to the start." You must decide:
 
-- Mở/đăng ký **nguồn mới** theo cơ chế của hệ thống, nếu nguồn hỗ trợ.
-- **Lưu dữ liệu đã đọc** (materialize) nếu dung lượng và quyền truy cập cho phép.
-- Thiết kế thuật toán **một lượt**, không đòi tái duyệt.
+- Open/subscribe to a **new source** using the system's mechanism, if the source supports it.
+- **Store the read data** (materialize) if size and access rules permit.
+- Design a **single-pass** algorithm that does not require re-traversal.
 
-**Không phải mọi Stream factory đều thật sự tạo được dữ liệu mới** khi nguồn nền là một cursor chỉ đi tới. Cần đọc hợp đồng của nguồn, không suy luận từ việc đã tạo được một object Stream mới.
+**Not every Stream factory can truly generate fresh data** when the underlying source is a forward-only cursor. Read the source's contract rather than inferring from the fact that a new Stream object was created.
 
-## 12. Stream từ file: tạo lại bằng cách mở lại tài nguyên
+## 12. Streams from Files: Recreating by Reopening the Resource
 
-API **Files.lines(Path, Charset)** tạo một Stream các dòng văn bản đọc từ tệp. Stream này gắn với **tài nguyên I/O** cần được đóng.
+The **Files.lines(Path, Charset)** API creates a Stream of text lines read from a file. This Stream is tied to an **I/O resource** that must be closed.
 
-Muốn đếm dòng rồi đọc một lần nữa, cách hợp lệ là **mở Stream mới từ Path** cho mỗi lượt:
+To count lines and then read them again, the valid approach is to **open a new Stream from Path** for each pass:
 
 ~~~java
 try (Stream<String> lines =
@@ -511,19 +511,19 @@ try (Stream<String> lines =
 
 try (Stream<String> lines =
          Files.lines(path, StandardCharsets.UTF_8)) {
-    // Thao tác khác với Stream mới.
+    // Another operation with a fresh Stream.
 }
 ~~~
 
-Đây là đoạn minh họa; cần import java.nio.file.Files, java.nio.file.Path, java.nio.charset.StandardCharsets và java.util.stream.Stream. Path chỉ là vị trí tệp; mỗi lần **Files.lines(...)** mở một nguồn đọc mới.
+This is an illustrative snippet; it requires imports `java.nio.file.Files`, `java.nio.file.Path`, `java.nio.charset.StandardCharsets`, and `java.util.stream.Stream`. `Path` is just the file location; each **Files.lines(...)** call opens a new reading resource.
 
-**Điểm cực kỳ quan trọng:** terminal operation như **count()** **không tự động đóng Stream**. Với Stream I/O, hãy dùng **try-with-resources** để gọi close ngay cả khi có exception.
+**Critically important point:** a terminal operation such as **count()** **does not automatically close the Stream**. With I/O Streams, use **try-with-resources** to invoke `close` even when an exception occurs.
 
-Với Stream chỉ duyệt List in-memory, thông thường không cần close. Nhưng với Stream bọc tài nguyên, bỏ qua close có thể giữ file handle hoặc tài nguyên hệ thống lâu hơn mong muốn.
+With a Stream merely traversing an in-memory List, closing is normally unnecessary. However, with a Stream wrapping a resource, omitting `close` can hold file handles or system resources longer than desired.
 
-## 13. Chương trình hoàn chỉnh: đọc file hai lượt và đóng tài nguyên
+## 13. Complete Program: Reading a File in Two Passes and Closing Resources
 
-Tạo tệp **FileStreamReplayDemo.java**:
+Create the file **FileStreamReplayDemo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -570,78 +570,78 @@ public class FileStreamReplayDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 FileStreamReplayDemo.java
 java FileStreamReplayDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Lines: 3
 Starts with b: [beta]
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. Chương trình tạo một tệp tạm chứa đúng ba dòng.
-2. Lượt đầu mở **Files.lines(...)** trong try-with-resources, gọi count() và kết thúc khối try. Resource được đóng ở cuối khối.
-3. Lượt thứ hai gọi lại **Files.lines(...)**, tạo Stream mới và tài nguyên đọc mới, rồi lọc dòng bắt đầu bằng "b".
-4. **finally** xóa tệp tạm ngay cả khi một phép xử lý thất bại, trong giới hạn quy tắc I/O của hệ điều hành.
-5. Việc file được mở lại có thể đọc dữ liệu mới nếu file bị sửa giữa các lượt. Trong ví dụ file không bị thay đổi, nên kết quả xác định.
+1. The program creates a temporary file containing exactly three lines.
+2. The first pass opens **Files.lines(...)** in try-with-resources, calls `count()`, and exits the `try` block. The resource is closed at the end of the block.
+3. The second pass calls **Files.lines(...)** again, creating a new Stream and a new reading resource, then filters lines starting with `"b"`.
+4. **finally** deletes the temporary file even if processing fails, within operating system I/O rules.
+5. Reopening the file can read updated data if the file is modified between passes. In this example the file is unchanged, so the result is deterministic.
 
-**Lưu ý về lỗi:** Files.lines có thể ném IOException khi mở nguồn; lỗi trong quá trình đọc/duyệt có thể được biểu diễn bằng exception thích hợp như UncheckedIOException theo API. Production code cần chính sách xử lý lỗi và bảo đảm đóng tài nguyên.
+**Note on errors:** `Files.lines` can throw `IOException` when opening the source; errors during reading/traversal can be represented by an appropriate exception such as `UncheckedIOException` per the API. Production code needs an error-handling policy and guaranteed resource closure.
 
-### Vì sao không tạo Supplier<Stream<String>> trực tiếp từ Files.lines?
+### Why Not Create a `Supplier<Stream<String>>` Directly from `Files.lines`?
 
-**Supplier.get()** không khai báo checked exception. Trong khi đó **Files.lines(...)** có thể ném **IOException** khi mở tệp. Viết một lambda trực tiếp mà không xử lý ngoại lệ có thể không biên dịch.
+**Supplier.get()** does not declare checked exceptions. Meanwhile, **Files.lines(...)** can throw **IOException** when opening the file. Writing a direct lambda without handling the exception will fail to compile.
 
-Nếu muốn factory file stream, bạn có thể:
+If you want a file stream factory, you can:
 
-- Định nghĩa functional interface chuyên biệt với **throws IOException**.
-- Xử lý IOException có chủ đích trong lambda, ví dụ chuyển thành UncheckedIOException khi hợp đồng ứng dụng cho phép.
-- Hoặc đơn giản dùng một method mở Stream mới bên trong từng **try-with-resources**, thường rõ ràng hơn trong các thao tác I/O.
+- Define a specialized functional interface with **throws IOException**.
+- Handle `IOException` intentionally inside the lambda, e.g., wrapping it into `UncheckedIOException` when the application contract allows.
+- Or simply use a method that opens a new Stream inside each **try-with-resources**, which is often clearer for I/O operations.
 
-Dù chọn cách nào, bên tiêu thụ vẫn phải **đóng từng Stream** đã mở. Supplier không tự thực thi close.
+Whichever approach you choose, the consumer must still **close each opened Stream**. A `Supplier` does not automatically execute `close`.
 
-## 14. close() và terminal operation: hai việc khác nhau
+## 14. `close()` and Terminal Operations: Two Different Things
 
-Stream có thể ở trạng thái đã được tiêu thụ bởi terminal operation mà chưa được gọi **close()**. Ngược lại, khi Stream đã đóng, nó không còn được sử dụng cho các thao tác pipeline mới.
+A Stream can be in a consumed state from a terminal operation without having **close()** called on it. Conversely, once a Stream is closed, it can no longer be used for new pipeline operations.
 
-Ví dụ:
+For example:
 
 ~~~java
 Stream<String> stream = Stream.of("A", "B");
 long n = stream.count();
 ~~~
 
-Sau count(), Stream đã được tiêu thụ. Việc gọi close() sau đó không giúp “reset”. Đối với Stream in-memory như Stream.of, việc đóng thường không cần thiết để giải phóng tài nguyên hệ thống.
+After `count()`, the Stream is consumed. Calling `close()` afterward does not "reset" it. For in-memory Streams like `Stream.of`, closing is normally unnecessary to release system resources.
 
-Với resource stream, dùng:
+For resource streams, use:
 
 ~~~java
 try (Stream<String> stream = openResourceStream()) {
-    // Một terminal operation trên stream.
+    // One terminal operation on stream.
 }
 ~~~
 
-Đây là đoạn minh họa, giả định có phương thức **openResourceStream()** trả Stream và trách nhiệm đóng thuộc về caller.
+This is an illustrative snippet, assuming a method **openResourceStream()** returns a Stream and responsibility for closing belongs to the caller.
 
-**BaseStream.close()** giúp đóng một Stream và kích hoạt các close handlers được đăng ký bằng **onClose(...)**, theo các quy tắc API. Nhưng gọi close() không biến Stream thành reusable collection.
+**BaseStream.close()** closes a Stream and triggers close handlers registered with **onClose(...)**, according to the API rules. Calling `close()` does not turn a Stream into a reusable collection.
 
-### Có thể dùng cùng Stream nhiều lần chỉ vì chưa close không?
+### Can the Same Stream Be Used Multiple Times Just Because It Hasn't Been Closed?
 
-Không. Tiêu thụ bằng terminal operation đã là một lượt sử dụng, bất kể bạn có gọi close hay chưa. **Không đóng** không đồng nghĩa **còn duyệt lại được**.
+No. Consumption by a terminal operation already counts as a single use, regardless of whether you have called `close` or not. **Not closed** does not mean **still traversable**.
 
-### Có thể chỉ close mà không terminal operation không?
+### Can You Only Call `close` Without a Terminal Operation?
 
-Có thể tạo một Stream rồi đóng mà không thực hiện duyệt. Sau khi đã đóng, nó không được dùng như một Stream mới. Với resource stream, đóng sớm có thể là hành vi đúng nếu bạn quyết định hủy việc xử lý.
+Yes, you can create a Stream and close it without traversing. Once closed, it cannot be used as a fresh Stream. With resource streams, closing early can be the right behavior if you decide to abort processing.
 
-## 15. Materialize: thu dữ liệu thành List khi cần tái sử dụng
+## 15. Materializing: Collecting Data into a List When Reuse Is Needed
 
-Nếu nguồn không thể mở lại, đôi khi cách tốt nhất là **đọc một lượt rồi lưu kết quả**:
+If a source cannot be reopened, sometimes the best approach is to **read once and save the result**:
 
 ~~~java
 List<String> snapshot;
@@ -651,28 +651,28 @@ try (Stream<String> stream = openResourceStream()) {
 }
 ~~~
 
-Đây là đoạn minh họa; cần có openResourceStream phù hợp. Sau khi đã có **snapshot** (List), bạn có thể tạo nhiều Stream từ **snapshot.stream()**, không cần mở lại nguồn gốc.
+This is an illustrative snippet; it requires an appropriate `openResourceStream`. Once you have **snapshot** (a List), you can create multiple Streams from **snapshot.stream()**, without reopening the original source.
 
-Ưu điểm:
+Advantages:
 
-- Không cần đọc lại nguồn I/O cho mỗi phép tính.
-- Có thể dùng lại các phần tử đã được lưu.
-- Có dữ liệu snapshot ở một thời điểm xử lý cụ thể (tùy bản chất phần tử).
+- No need to re-read the I/O source for each computation.
+- Stored elements can be reused.
+- Gives snapshot data at a specific processing point (depending on element nature).
 
-Đổi lại:
+Trade-offs:
 
-- **Tốn bộ nhớ** tỷ lệ theo lượng dữ liệu thu thập; không phù hợp nếu dữ liệu vô hạn hoặc quá lớn.
-- Collection snapshot có thể chỉ là **shallow copy**; phần tử mutable vẫn có thể thay đổi.
-- Nếu nguồn dữ liệu thực sự cần cập nhật theo thời gian, snapshot có thể **cũ** so với nguồn hiện tại.
-- Nếu nguồn có một lượng lớn dữ liệu, lựa chọn streaming một lượt thường tốt hơn.
+- **Uses memory** proportional to the collected data; unsuitable if data is infinite or huge.
+- A collection snapshot may only be a **shallow copy**; mutable elements can still change.
+- If the source data genuinely updates over time, the snapshot can become **stale** relative to the current source.
+- If the source has massive data, single-pass streaming is usually better.
 
-**Trong Java 8**, dùng **collect(Collectors.toList())** để thu về List. API **Stream.toList()** được bổ sung trên JDK mới hơn (Java 16); vẫn là API hiện đại, nhưng không thể dùng trong chương trình phải biên dịch bằng JDK 8. Chúng cũng có khác biệt về khả năng sửa kết quả, nên đừng thay thế máy móc mà không kiểm tra hợp đồng.
+**In Java 8**, use **collect(Collectors.toList())** to collect into a List. The **Stream.toList()** API was added in newer JDKs (Java 16); it remains a modern API, but cannot be used in programs that must compile on JDK 8. They also differ in mutability of the result, so do not replace mechanically without checking the contract.
 
-## 16. Chạy nhiều phép tổng hợp chỉ trong một lượt
+## 16. Running Multiple Aggregations in a Single Pass
 
-Đôi khi người dùng muốn **count, sum, min, max** từ cùng một nguồn số. Không nhất thiết tạo bốn Stream và duyệt bốn lần: có thể dùng **summaryStatistics()**.
+Sometimes you want **count, sum, min, max** from the same numeric source. You do not necessarily have to create four Streams and traverse four times: you can use **summaryStatistics()**.
 
-Ví dụ:
+For example:
 
 ~~~java
 IntSummaryStatistics stats = values.stream()
@@ -680,9 +680,9 @@ IntSummaryStatistics stats = values.stream()
     .summaryStatistics();
 ~~~
 
-Đây là đoạn minh họa, cần import java.util.IntSummaryStatistics và có List<Integer> values. **summaryStatistics()** là một terminal operation thực hiện thống kê trong một pipeline.
+This is an illustrative snippet requiring import `java.util.IntSummaryStatistics` and a `List<Integer> values`. **summaryStatistics()** is a terminal operation computing statistics in one pipeline.
 
-Một chương trình đầy đủ:
+A complete program:
 
 ~~~java
 import java.util.Arrays;
@@ -706,14 +706,14 @@ public class SinglePassStatisticsDemo {
 }
 ~~~
 
-Lưu tệp **SinglePassStatisticsDemo.java**, sau đó:
+Save as **SinglePassStatisticsDemo.java**, then:
 
 ~~~bash
 javac -encoding UTF-8 SinglePassStatisticsDemo.java
 java SinglePassStatisticsDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Count: 3
@@ -722,52 +722,52 @@ Min: 3
 Max: 7
 ~~~
 
-Một **terminal operation** đã tính nhiều kết quả bằng IntSummaryStatistics. Bạn không cần dùng lại Stream cũ để hỏi từng thống kê. Điều này phù hợp khi muốn giảm số lượt duyệt và có thể chấp nhận tất cả thống kê trên một snapshot xử lý.
+One **terminal operation** computed multiple results via `IntSummaryStatistics`. You do not need to reuse the old Stream to ask for each statistic. This fits well when you want to reduce traversal passes and can accept all statistics on a single processing snapshot.
 
-Với nguồn số lớn, cách chọn primitive stream **mapToInt** cũng tránh boxing của từng kết quả số trong giai đoạn thống kê. Tuy nhiên, đừng tối ưu theo cảm tính; hãy ưu tiên độ rõ ràng và đo đạc hiệu năng thực tế.
+For large numeric sources, choosing the primitive stream **mapToInt** also avoids boxing individual numeric results during the statistics phase. However, do not optimize by guesswork; prioritize clarity and measure actual performance.
 
-## 17. Thứ tự, tính lazy và side effect khi tạo lại Stream
+## 17. Ordering, Laziness, and Side Effects When Recreating Streams
 
-Mỗi Stream mới có thể thực hiện pipeline một lần, nhưng **thứ tự** và **số lần gọi lambda** không phải luôn là điều bạn được phép dự đoán từ cảm giác.
+Each fresh Stream can execute its pipeline once, but **the order** and **number of lambda invocations** are not always things you are allowed to predict by intuition.
 
-### Pipeline lazy không chạy khi mới khai báo
+### Lazy Pipelines Do Not Run When Declared
 
 ~~~java
 Stream<String> pipeline = names.stream()
     .filter(name -> name.startsWith("A"));
 ~~~
 
-Dòng trên chỉ mô tả pipeline. Việc lọc thường diễn ra khi terminal operation gọi tới. Đừng nhầm việc có một Stream chưa dùng với việc List dữ liệu đã được sao chép sẵn.
+The line above only describes a pipeline. Filtering usually occurs when a terminal operation is invoked. Do not confuse having an unused Stream with having the data List already copied.
 
-### Short-circuit và optimization
+### Short-Circuiting and Optimization
 
-**findFirst()**, **anyMatch()**, **limit()** có thể ngăn việc xử lý tất cả phần tử. Một số implementation có thể tối ưu terminal operation dựa trên đặc tính nguồn/pipeline. Vì vậy **peek(...)** hoặc những side effects trong intermediate operations không phải cách đáng tin để xác nhận “mỗi phần tử đã được đi qua đúng một lần”.
+**findFirst()**, **anyMatch()**, and **limit()** can stop processing all elements. Some implementations can optimize terminal operations based on source/pipeline characteristics. Therefore **peek(...)** or side effects in intermediate operations are not reliable ways to verify "each element passed through exactly once."
 
-Không nên dựa vào kiểu logic:
+Do not rely on logic like:
 
 ~~~java
-// Minh họa lối suy nghĩ dễ sai:
+// Illustrates an error-prone way of thinking:
 // Stream.of(1, 2, 3).peek(System.out::println).count();
 ~~~
 
-Dù một Stream chưa được tiêu thụ khi xây pipeline, không nên mặc định mọi biểu thức side-effect sẽ luôn chạy đủ ba lần cho mọi tối ưu và phiên bản JDK.
+Even though a Stream has not been consumed when constructing the pipeline, do not assume every side-effect expression will always run three times across all optimizations and JDK versions.
 
-### Không sửa nguồn trong khi đang duyệt
+### Do Not Modify the Source While Traversing
 
-Nếu source là ArrayList và bạn thêm phần tử trong lúc Stream đang xử lý, đó không phải cách “cập nhật dữ liệu Stream ở giữa lượt”. Nguồn/Stream có những quy tắc về **non-interference**; sửa nguồn không được hỗ trợ trong quá trình duyệt có thể gây lỗi hoặc kết quả khó đoán.
+If the source is an `ArrayList` and you add elements while a Stream is processing it, that is not a way to "update Stream data mid-pass." Sources/Streams have **non-interference** rules; unsupported modification of the source during traversal can cause errors or unpredictable results.
 
-Đúng hơn là:
+Better:
 
-1. Hoàn thành pipeline thứ nhất.
-2. Sửa List qua API được cho phép.
-3. Tạo Stream mới.
-4. Chạy pipeline thứ hai.
+1. Finish the first pipeline.
+2. Modify the List through permitted APIs.
+3. Create a new Stream.
+4. Run the second pipeline.
 
-Đối với nguồn concurrent và các collector được thiết kế đặc biệt, quy tắc có thể khác, nhưng không nên mở rộng bài học single-use thành lời khuyên dùng side effect trên Stream tùy tiện.
+For concurrent sources and specially designed collectors, rules may differ, but never extrapolate the single-use lesson into advice to use arbitrary side effects on Streams.
 
-## 18. Stream tuần tự và parallel đều dùng một lần
+## 18. Both Sequential and Parallel Streams Are Single-Use
 
-**Parallel stream** không phải một ngoại lệ:
+A **parallel stream** is no exception:
 
 ~~~java
 long count = names.parallelStream()
@@ -775,37 +775,37 @@ long count = names.parallelStream()
     .count();
 ~~~
 
-Đây là đoạn minh họa. Stream parallel vẫn được tiêu thụ một lần và không được dùng lại. Nếu cần lượt parallel tiếp theo, gọi **names.parallelStream()** mới hoặc xây factory mới.
+This is an illustrative snippet. A parallel Stream is still consumed once and cannot be reused. If another parallel pass is needed, call a fresh **names.parallelStream()** or build a new factory.
 
-Thay đổi giữa **sequential()** và **parallel()** trên một Stream cũng không phải hành động reset. Đó là cấu hình pipeline, không tạo nguồn dữ liệu để tái chạy vô hạn.
+Switching between **sequential()** and **parallel()** on a Stream is also not a reset action. It is pipeline configuration, not recreating the data source for infinite re-runs.
 
-Với Stream song song:
+With parallel Streams:
 
-- Tránh stateful side effects trừ khi được đồng bộ và có lý do rõ.
-- Không mặc định thứ tự xử lý từng phần tử giống Stream tuần tự.
-- Một số terminal operations như forEach không bảo đảm encounter order; dùng đúng API và hợp đồng nếu thứ tự quan trọng.
-- Việc tái tạo pipeline không làm code tự nhiên thread-safe khi nguồn hoặc callback có mutable state.
+- Avoid stateful side effects unless properly synchronized and clearly justified.
+- Do not assume per-element processing order matches a sequential Stream.
+- Some terminal operations like `forEach` do not guarantee encounter order; use the right API and contract when order matters.
+- Recreating pipelines does not automatically make code thread-safe when the source or callbacks hold mutable state.
 
-**Single-use** là đặc tính chung của Stream API, độc lập với cách thực thi tuần tự hay song song.
+**Single-use** is a general property of the Stream API, independent of sequential or parallel execution.
 
-## 19. API nên nhận Stream hay Supplier<Stream<T>>?
+## 19. Should an API Accept `Stream` or `Supplier<Stream<T>>`?
 
-Đây là một quyết định thiết kế quan trọng.
+This is an important design decision.
 
-| Nhu cầu của API | Kiểu tham số nên cân nhắc | Lý do |
+| API Need | Parameter Type to Consider | Reason |
 | --- | --- | --- |
-| Xử lý dữ liệu một lượt | Stream<T> | Caller chuyển ownership một Stream để method tiêu thụ |
-| Xử lý cùng nguồn nhiều lượt | Supplier<Stream<T>> | Mỗi get() tạo pipeline mới |
-| Nguồn là Collection duyệt được nhiều lần | Collection<T> hoặc Iterable<T> | Có thể tạo Stream mới tùy nhu cầu, hợp đồng dễ hiểu |
-| Nguồn là file/resource có thể mở lại | Path hoặc factory có throws/close rõ | Đóng tài nguyên cho mỗi lượt |
-| Muốn snapshot để phân tích nhiều lần | List<T> sau khi thu thập | Materialize một lần rồi tái sử dụng |
-| Muốn nhiều thống kê trong một lượt | Stream<T> kết hợp terminal tổng hợp | Không cần đọc nguồn nhiều lần |
+| Process data in one pass | `Stream<T>` | Caller transfers ownership of a Stream for the method to consume |
+| Process the same source in multiple passes | `Supplier<Stream<T>>` | Each `get()` creates a new pipeline |
+| Source is a re-traversable Collection | `Collection<T>` or `Iterable<T>` | Can create new Streams as needed, clear contract |
+| Source is a reopenable file/resource | `Path` or factory with explicit `throws`/`close` | Closes the resource on each pass |
+| Want a snapshot for multi-pass analysis | `List<T>` after collecting | Materialize once then reuse |
+| Want multiple statistics in one pass | `Stream<T>` with an aggregating terminal | No need to read the source multiple times |
 
-### Khi truyền Stream<T> trực tiếp
+### When Passing `Stream<T>` Directly
 
-Một API nhận Stream thường có nghĩa nó được phép **tiêu thụ** Stream. Ghi rõ liệu API có **đóng Stream** hay không. Đặc biệt, khi method nhận Stream từ caller rồi gọi count(), caller không nên dùng Stream ấy tiếp.
+An API accepting a `Stream` normally means it is allowed to **consume** the Stream. Document clearly whether the API **closes the Stream**. In particular, when a method receives a Stream from a caller and calls `count()`, the caller must not continue using that Stream.
 
-Ví dụ:
+For example:
 
 ~~~java
 static long countNonBlank(java.util.stream.Stream<String> input) {
@@ -813,44 +813,44 @@ static long countNonBlank(java.util.stream.Stream<String> input) {
 }
 ~~~
 
-Đây là method minh họa. Nó tiêu thụ Stream nhận vào. Nếu caller truyền Stream file, cần có hợp đồng rõ về ai chịu trách nhiệm close. Đừng ngầm đóng một Stream do caller sở hữu nếu API không quy định.
+This is an illustrative method. It consumes the passed Stream. If the caller passes a file Stream, there must be a clear contract on who is responsible for closing it. Do not implicitly close a caller-owned Stream unless the API specifies so.
 
-### Khi truyền Supplier<Stream<T>>
+### When Passing `Supplier<Stream<T>>`
 
-Mỗi lần get() **phải trả Stream mới**; API có thể tạo hai lượt khác nhau. Nhưng nếu factory có I/O hoặc mutable state, document phải nói rõ cách xử lý lỗi, đóng resource và tính nhất quán dữ liệu.
+Each `get()` **must return a fresh Stream**; the API can then perform two separate passes. However, if the factory involves I/O or mutable state, documentation must clarify error handling, resource closing, and data consistency.
 
-### Khi nhận Collection<T>
+### When Accepting `Collection<T>`
 
-Nếu API thực sự cần duyệt lại một Collection có sẵn, nhận Collection có thể đơn giản và tường minh hơn Supplier. Điều này cũng tránh việc caller vô tình truyền supplier trả một Stream cũ.
+If an API truly needs to traverse an existing Collection multiple times, accepting `Collection` can be simpler and more explicit than `Supplier`. This also prevents a caller from accidentally passing a supplier that returns an old Stream.
 
-Không có một kiểu tham số hoàn hảo cho mọi tình huống; lựa chọn phụ thuộc **quyền sở hữu**, **nguồn có thể duyệt lại**, **đòi hỏi tài nguyên** và **số lần đọc dữ liệu**.
+There is no single perfect parameter type for every situation; the choice depends on **ownership**, **re-traversability of the source**, **resource requirements**, and **number of reads**.
 
-## 20. Những lỗi phổ biến và cách sửa
+## 20. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai hoặc nguy hiểm | Cách làm đúng |
+| Mistake | Why It Is Wrong or Dangerous | Correct Approach |
 | --- | --- | --- |
-| Gọi **count()** hai lần trên cùng Stream | Stream đã được tiêu thụ | Tạo Stream mới từ nguồn |
-| Gọi **collect(...)** rồi muốn dùng Stream tiếp | Terminal operation đã kết thúc lượt sử dụng | Dùng kết quả Collection hoặc tạo Stream mới |
-| Dùng **findFirst()** rồi nghĩ phần còn lại chưa duyệt nên được dùng lại | Short-circuit vẫn tiêu thụ pipeline | Stream mới cho lượt mới |
-| Tạo hai nhánh từ cùng một Stream base | Forking một Stream không được hỗ trợ | Tạo hai Stream từ nguồn |
-| **Supplier<Stream<T>> f = () -> oldStream** | Trả lại cùng Stream cũ | Đặt **source.stream()** trong lambda |
-| Nghĩ Stream mới luôn cho cùng dữ liệu | Nguồn hoặc generator state có thể đổi | Kiểm soát snapshot và state |
-| Tạo Stream mới từ cùng Iterator đã duyệt hết | Iterator là cursor một lượt | Lấy Iterator mới hoặc materialize |
-| Gọi count() trên Files.lines rồi không close | Terminal operation không tự đóng resource | try-with-resources |
-| Tin IllegalStateException luôn phát hiện lỗi reused | API không bảo đảm mọi trường hợp được phát hiện | Thiết kế không dùng lại từ đầu |
-| Nghĩ close() làm Stream reset | Close kết thúc/giải phóng resource | Mở Stream mới nếu nguồn cho phép |
-| Sửa ArrayList trong lúc pipeline duyệt | Có thể vi phạm non-interference | Sửa giữa các lượt đã kết thúc |
-| Dùng Stream.generate vô hạn với collect toàn bộ | Có thể không kết thúc hoặc thiếu bộ nhớ | limit/điều kiện kết thúc phù hợp |
-| Lấy side effects trong peek để đếm lượt | Optimizations/short-circuit có thể làm sai giả định | Dùng terminal tổng hợp có hợp đồng rõ |
-| Dùng parallel stream rồi dự đoán thứ tự side effects | Parallel không bảo đảm cùng thứ tự xử lý | Tránh side effects và chọn API phù hợp |
-| Collect tất cả dữ liệu khổng lồ chỉ để “replay” | Tốn bộ nhớ và có thể OOM | Xử lý một lượt, batch hoặc mở lại nguồn |
-| Tưởng Stream.toList() luôn có trên JDK 8 | API này xuất hiện từ Java 16 | Dùng Collectors.toList() cho JDK 8 |
+| Calling **count()** twice on the same Stream | Stream has already been consumed | Create a new Stream from the source |
+| Calling **collect(...)** then trying to reuse the Stream | Terminal operation ended the usage pass | Use the resulting Collection or create a new Stream |
+| Using **findFirst()** and thinking the rest is untraversed and reusable | Short-circuiting still consumes the pipeline | New Stream for a new pass |
+| Creating two branches from one base Stream | Forking a Stream is not supported | Create two Streams from the source |
+| **`Supplier<Stream<T>> f = () -> oldStream`** | Returns the same old Stream | Put **source.stream()** inside the lambda |
+| Thinking a new Stream always yields identical data | Source or generator state may change | Control snapshots and state |
+| Creating a new Stream from an exhausted Iterator | Iterator is a single-pass cursor | Get a new Iterator or materialize |
+| Calling `count()` on `Files.lines` without closing | Terminal operation does not auto-close resources | `try-with-resources` |
+| Trusting `IllegalStateException` to catch all reuse bugs | API does not guarantee detecting every case | Design to avoid reuse from the start |
+| Thinking `close()` resets a Stream | `close()` ends/releases resources | Open a new Stream if the source allows |
+| Modifying `ArrayList` while a pipeline is traversing | May violate non-interference | Modify between completed passes |
+| Using infinite `Stream.generate` with full `collect` | May never terminate or run out of memory | Appropriate `limit`/termination condition |
+| Using side effects in `peek` to count passes | Optimizations/short-circuiting can invalidate assumptions | Use an aggregating terminal with a clear contract |
+| Using parallel stream and predicting side-effect order | Parallel does not guarantee processing order | Avoid side effects and pick appropriate APIs |
+| Collecting huge datasets just to "replay" | Uses excessive memory and risks OOM | Process in one pass, batch, or reopen source |
+| Assuming `Stream.toList()` always exists on JDK 8 | This API appeared in Java 16 | Use `Collectors.toList()` for JDK 8 |
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice Exercises with Answers
 
-### Bài 1 — Dùng lại một Stream
+### Exercise 1 — Reusing a Stream
 
-Cho:
+Given:
 
 ~~~java
 Stream<String> s = Stream.of("A", "B");
@@ -858,15 +858,15 @@ long a = s.count();
 long b = s.count();
 ~~~
 
-**Câu hỏi:** đoạn này hợp lệ không?
+**Question:** Is this snippet valid?
 
-**Đáp án:** không. Sau count đầu tiên, Stream đã được tiêu thụ. Lần count thứ hai vi phạm quy tắc single-use; implementation có thể ném IllegalStateException. Hãy tạo Stream.of(...) mới cho mỗi lượt.
+**Answer:** No. After the first `count`, the Stream is consumed. The second `count` violates the single-use rule; the implementation may throw `IllegalStateException`. Create a fresh `Stream.of(...)` for each pass.
 
-### Bài 2 — Hai lượt từ List
+### Exercise 2 — Two Passes from a List
 
-Cho List<String> names = Arrays.asList("A","BB"). Muốn vừa count vừa collect một danh sách chữ hoa, làm thế nào?
+Given `List<String> names = Arrays.asList("A","BB")`. How do you both count and collect an uppercase list?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 long count = names.stream().count();
@@ -875,111 +875,111 @@ List<String> upper = names.stream()
     .collect(Collectors.toList());
 ~~~
 
-Hai dòng minh họa cần imports. Hai lời gọi **names.stream()** tạo hai Stream độc lập.
+Two illustrative lines requiring imports. Two **names.stream()** calls create two independent Streams.
 
-### Bài 3 — Supplier đúng hay sai?
+### Exercise 3 — Right or Wrong Supplier?
 
 ~~~java
 Stream<Integer> once = Stream.of(1, 2, 3);
 Supplier<Stream<Integer>> factory = () -> once;
 ~~~
 
-**Đáp án:** factory này không đúng nếu bạn muốn nhiều lượt. Mỗi get() trả cùng Stream once. Nên viết **() -> Stream.of(1,2,3)**.
+**Answer:** This factory is wrong if you want multiple passes. Each `get()` returns the same `once` Stream. Write **`() -> Stream.of(1,2,3)`** instead.
 
-### Bài 4 — Source đã sửa
+### Exercise 4 — Modified Source
 
-Bạn đã count List bằng một Stream. Sau đó thêm phần tử vào List, rồi gọi list.stream().count() mới. Kết quả có phải luôn bằng count đầu không?
+You counted a List using one Stream. Then you added an element to the List and called a new `list.stream().count()`. Will the result always equal the first count?
 
-**Đáp án:** không. Stream mới đọc trạng thái List khi lượt sau thực hiện; nếu List có thêm phần tử, count có thể tăng. Nếu cần snapshot nhất quán, tạo bản sao dữ liệu có chủ đích.
+**Answer:** No. The new Stream reads the List's state when the second pass runs; if the List has added elements, the count can increase. If a consistent snapshot is required, deliberately copy the data.
 
-### Bài 5 — Generator dùng chung state
+### Exercise 5 — Generator Sharing State
 
-Hai Stream được tạo bằng **Stream.generate(sharedCounter::incrementAndGet)**, mỗi lần limit(3). Vì sao lượt hai không bắt đầu từ 1?
+Two Streams are created via **Stream.generate(sharedCounter::incrementAndGet)**, each with `limit(3)`. Why doesn't the second pass start at 1?
 
-**Đáp án:** đối tượng Stream mới nhưng AtomicInteger/sharedCounter vẫn là một. Nếu cần reset, tạo counter mới trong factory.
+**Answer:** The Stream objects are new, but `AtomicInteger`/`sharedCounter` is still the same instance. If a reset is needed, create a new counter inside the factory.
 
-### Bài 6 — Iterator một lượt
+### Exercise 6 — Single-Pass Iterator
 
-Bạn đã tạo Stream từ một Iterator và tiêu thụ hết. Tạo Stream mới từ chính Iterator ấy có đủ để đọc lại các phần tử cũ?
+You created a Stream from an Iterator and consumed it completely. Is creating a new Stream from that same Iterator enough to re-read the old elements?
 
-**Đáp án:** không. Iterator thường đã ở cuối. Nếu nguồn hỗ trợ, lấy Iterator mới từ Collection; nếu không, materialize khi còn cơ hội hoặc thiết kế thuật toán một lượt.
+**Answer:** No. The Iterator is normally at the end. If the source supports it, obtain a new Iterator from the Collection; otherwise, materialize while possible or design a single-pass algorithm.
 
-### Bài 7 — Files.lines
+### Exercise 7 — `Files.lines`
 
-Bạn muốn đếm số dòng và lọc một loại dòng trong cùng file, mỗi bước một lượt. Có thể dùng chung một Stream từ Files.lines không?
+You want to count lines and filter a type of line in the same file, each step in one pass. Can you share one Stream from `Files.lines`?
 
-**Đáp án:** không. Mở **Files.lines(path)** mới cho mỗi lượt trong các khối **try-with-resources** riêng, hoặc tính cả hai trong một lượt nếu có thuật toán phù hợp.
+**Answer:** No. Open a new **Files.lines(path)** for each pass in separate **try-with-resources** blocks, or compute both in one pass if an appropriate algorithm exists.
 
-### Bài 8 — Terminal operation có tự close không?
+### Exercise 8 — Does a Terminal Operation Auto-Close?
 
-**Đáp án:** không. count(), collect() hay forEach() là terminal operations, nhưng không tự động gọi close() để giải phóng tài nguyên I/O. Stream giữ tài nguyên phải được đóng theo hợp đồng.
+**Answer:** No. `count()`, `collect()`, and `forEach()` are terminal operations, but they do not automatically call `close()` to release I/O resources. Resource-holding Streams must be closed per contract.
 
-### Bài 9 — Short-circuit
+### Exercise 9 — Short-Circuit
 
-findFirst() chỉ đọc phần tử đầu tiên. Sau đó có thể gọi collect() trên cùng Stream để đọc phần còn lại không?
+`findFirst()` reads only the first element. Afterward, can you call `collect()` on the same Stream to read the remaining elements?
 
-**Đáp án:** không. findFirst() là terminal operation và đã tiêu thụ Stream theo hợp đồng, dù có thể chưa duyệt hết nguồn.
+**Answer:** No. `findFirst()` is a terminal operation and has consumed the Stream under the contract, even though it may not have traversed the entire source.
 
-### Bài 10 — Một lượt thay vì nhiều lượt
+### Exercise 10 — One Pass Instead of Multiple Passes
 
-Bạn cần count, sum, min, max của một List<Integer>. Có cần tạo bốn Stream không?
+You need the count, sum, min, and max of a `List<Integer>`. Do you need to create four Streams?
 
-**Đáp án:** không nhất thiết. Dùng **values.stream().mapToInt(Integer::intValue).summaryStatistics()** để thu nhiều thống kê trong một terminal operation.
+**Answer:** Not necessarily. Use **values.stream().mapToInt(Integer::intValue).summaryStatistics()** to gather multiple statistics in one terminal operation.
 
-### Bài 11 — Parallel stream
+### Exercise 11 — Parallel Stream
 
-Có thể gọi một terminal operation nữa trên cùng Stream sau khi nó đã chạy parallel count() không?
+Can you call another terminal operation on the same Stream after it has run a parallel `count()`?
 
-**Đáp án:** không. Parallel không loại bỏ giới hạn single-use. Tạo parallelStream() mới nếu cần lượt khác.
+**Answer:** No. Parallel execution does not remove the single-use restriction. Create a new `parallelStream()` if another pass is needed.
 
-### Bài 12 — Phân biệt nguồn và pipeline
+### Exercise 12 — Distinguishing Source and Pipeline
 
-**List** hay **Stream** mới là nơi mặc định phù hợp để duyệt nhiều lần?
+Which is suited by default for traversing multiple times: **List** or **Stream**?
 
-**Đáp án:** List có thể duyệt nhiều lần. Stream là pipeline dùng một lần; tạo Stream mới từ List để xử lý mỗi lượt.
+**Answer:** `List` can be traversed multiple times. `Stream` is a single-use pipeline; create a fresh Stream from the `List` for each pass.
 
-## 22. Checklist trước khi viết code xử lý nhiều lượt
+## 22. Checklist Before Writing Multi-Pass Processing Code
 
-**Xác định nguồn:**
+**Identify the source:**
 
-- Nguồn là Collection có thể duyệt lại, một mảng, generator hay resource một lượt?
-- Nguồn có thể thay đổi giữa các lần đọc không?
-- Có cần snapshot nhất quán không?
-- Có giới hạn số lượng phần tử không? Nguồn có thể vô hạn không?
+- Is the source a re-traversable Collection, an array, a generator, or a single-pass resource?
+- Can the source change between reads?
+- Is a consistent snapshot required?
+- Is the element count bounded? Could the source be infinite?
 
-**Xác định pipeline:**
+**Identify the pipeline:**
 
-- Mỗi Stream có đúng một hướng xử lý và một terminal operation không?
-- Có đang cố tạo hai nhánh từ cùng một Stream base không?
-- Có gọi lại Stream đã count/collect/findFirst/forEach/close không?
-- Nếu dùng Supplier<Stream<T>>, get() có thực sự tạo Stream mới?
+- Does each Stream have exactly one processing path and one terminal operation?
+- Are you attempting to fork two branches from the same base Stream?
+- Are you re-invoking a Stream after `count`/`collect`/`findFirst`/`forEach`/`close`?
+- If using `Supplier<Stream<T>>`, does `get()` genuinely create a fresh Stream?
 
-**Xác định tài nguyên:**
+**Identify resources:**
 
-- Stream có giữ file descriptor/socket/reader không?
-- Ai sở hữu và đóng Stream?
-- Terminal operation đã thực hiện nhưng tài nguyên đã close chưa?
-- Factory mở resource mới có chính sách checked exception và close rõ chưa?
+- Does the Stream hold a file descriptor, socket, or reader?
+- Who owns and closes the Stream?
+- After the terminal operation executes, has the resource been closed?
+- Does a factory opening new resources have clear checked-exception and close policies?
 
-**Xác định chiến lược nhiều lượt:**
+**Identify the multi-pass strategy:**
 
-- Có thể tạo Stream mới trực tiếp từ nguồn không?
-- Có cần chuyển Stream nguồn thành List snapshot để xử lý lại?
-- Có thể gộp thống kê vào một lượt bằng một terminal operation không?
-- Có stateful generator hoặc side effect khiến dữ liệu giữa các lượt khác nhau không?
+- Can fresh Streams be created directly from the source?
+- Should the source Stream be materialized into a snapshot List for reprocessing?
+- Can statistics be combined into one pass using a single terminal operation?
+- Are there stateful generators or side effects that cause data to differ between passes?
 
-**Kiểm tra kết quả:**
+**Verify results:**
 
-- Viết test cho hai lượt độc lập.
-- Test nguồn thay đổi giữa hai lượt nếu được phép.
-- Test nguồn có trạng thái như Iterator hoặc generator.
-- Test đóng file ở cả đường bình thường và khi có lỗi.
-- Không coi việc một lỗi reused Stream chưa được ném là bằng chứng code đúng.
+- Write tests for two independent passes.
+- Test source modification between two passes if allowed.
+- Test stateful sources such as Iterators or generators.
+- Test file closing on both normal and error paths.
+- Never treat the absence of a reused-Stream exception as proof that the code is correct.
 
-## Tổng kết
+## Summary
 
-**Stream trong Java được thiết kế để vận hành một lần.** Một terminal operation tiêu thụ pipeline; sau đó không được dùng lại chính Stream ấy để thực hiện terminal operation khác. Việc dùng lại có thể gây **IllegalStateException**, nhưng Java không bảo đảm mọi tình huống sai đều được phát hiện bằng exception.
+**Streams in Java are designed to be operated upon once.** A terminal operation consumes the pipeline; afterward, you must not reuse that same Stream for another terminal operation. Reuse may throw **IllegalStateException**, though Java does not guarantee every invalid case is caught by an exception.
 
-**Cách tái xử lý đúng là tạo Stream mới từ nguồn thích hợp**: gọi **collection.stream()**, **Arrays.stream(...)**, **Stream.of(...)**, hoặc dùng **Supplier<Stream<T>>** thực sự tạo pipeline mới mỗi lần. Nếu nguồn chỉ duyệt một lượt, phải mở lại nguồn theo cách nó hỗ trợ, thu thập dữ liệu thành Collection, hoặc thiết kế tính toán một lượt.
+**The right way to reprocess is to create a fresh Stream from an appropriate source**: call **collection.stream()**, **Arrays.stream(...)**, **Stream.of(...)**, or use a **Supplier<Stream<T>>** that genuinely builds a new pipeline each time. If the source is single-pass, reopen the source as supported, collect data into a Collection, or design a single-pass computation.
 
-Với **resource streams** như Files.lines, một terminal operation **không thay thế close()**: dùng try-with-resources cho mỗi lượt. Với generator có trạng thái, Stream mới **không tự reset state**; với Collection mutable, Stream mới **không tự bảo đảm snapshot cũ**. Hiểu rõ sự khác biệt giữa **nguồn dữ liệu**, **trạng thái nguồn**, **đối tượng Stream** và **lượt tiêu thụ** sẽ giúp bạn viết pipeline đúng, dễ kiểm thử và an toàn trên Java hiện đại.
+With **resource streams** like `Files.lines`, a terminal operation **does not replace `close()`**: use `try-with-resources` for each pass. With stateful generators, a new Stream **does not automatically reset state**; with mutable Collections, a new Stream **does not automatically preserve an old snapshot**. Clearly understanding the distinctions among **data source**, **source state**, **Stream object**, and **consumption pass** will help you write correct, testable, and safe pipelines in modern Java.

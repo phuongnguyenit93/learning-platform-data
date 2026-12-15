@@ -1,42 +1,42 @@
-# Vòng đời ngữ cảnh và xử lý ngoại lệ
+# Context Lifecycle and Exception Handling
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác thời điểm một binding của `ScopedValue` bắt đầu và kết thúc.
-- Giải thích cách binding được khôi phục khi `run()` hoặc `call()` hoàn tất bình thường hay ném ngoại lệ.
-- Theo dõi binding lồng nhau khi ngoại lệ phát sinh ở scope bên trong.
-- Dùng `call()` để giữ nguyên checked exception của thao tác được bind.
-- Phối hợp Scoped Values với `try/finally` và try-with-resources đúng thứ tự.
-- Nhận biết ranh giới giữa các thread và tránh để context vượt khỏi vòng đời tác vụ.
+- Identify the exact moments when a `ScopedValue` binding starts and ends.
+- Explain how bindings are restored when `run()` or `call()` completes normally or throws an exception.
+- Trace nested bindings when an exception arises in an inner scope.
+- Use `call()` to preserve checked exceptions thrown by the bound operation.
+- Combine Scoped Values with `try/finally` and try-with-resources in the proper order.
+- Recognize thread boundaries and avoid letting context outlive a task's lifecycle.
 
-## Trạng thái API hiện hành
+## Current API status
 
-`ScopedValue` truyền dữ liệu từ caller đến các phương thức được gọi trực tiếp hoặc gián tiếp trong một khoảng thực thi. Các phương thức ở giữa không cần nhận và chuyển tiếp thêm tham số, nhưng code phải có quyền truy cập vào key `ScopedValue` mới đọc được giá trị.
+`ScopedValue` propagates data from a caller to directly or indirectly invoked methods within an execution window. Intermediate methods do not need to accept and forward extra parameters, yet code must have access to the `ScopedValue` key to read the value.
 
-Scoped Values được incubate trong JDK 20, preview từ JDK 21 đến JDK 24 và trở thành API ổn định trong JDK 25 qua JEP 506. Ví dụ trong bài dùng API fluent hiện hành:
+Scoped Values were incubated in JDK 20, previewed from JDK 21 through JDK 24, and became a stable API in JDK 25 via JEP 506. Examples in this article use the current fluent API:
 
 ```java
 ScopedValue.where(CONTEXT, value).run(() -> operation());
 ScopedValue.where(CONTEXT, value).call(() -> operationWithResult());
 ```
 
-Các ví dụ preview cũ dùng `runWhere(...)` hoặc `callWhere(...)` không còn là cách gọi của API ổn định. Không bật `--enable-preview` khi dùng `ScopedValue` trên JDK 25 trở lên.
+Older preview examples using `runWhere(...)` or `callWhere(...)` are no longer part of the stable API. Do not enable `--enable-preview` when using `ScopedValue` on JDK 25 or later.
 
-## Vòng đời của một binding
+## Lifecycle of a binding
 
-Một `ScopedValue` là key. Bản thân key có thể tồn tại lâu, thường được khai báo trong field `private static final`. Binding là mối liên hệ tạm thời giữa key và value trong thread đang thực thi.
+A `ScopedValue` is a key. The key itself can be long-lived, commonly declared in a `private static final` field. A binding is a temporary association between a key and a value in the executing thread.
 
-`ScopedValue.where(key, value)` tạo một `Carrier` mô tả mapping. Việc tạo Carrier chưa kích hoạt binding. Binding chỉ có hiệu lực khi gọi `run()` hoặc `call()` trên Carrier đó.
+`ScopedValue.where(key, value)` creates a `Carrier` describing a mapping. Creating a Carrier does not activate the binding yet. The binding takes effect only when `run()` or `call()` is invoked on that Carrier.
 
-Vòng đời cơ bản:
+Basic lifecycle:
 
-1. Caller tạo hoặc nhận context cần truyền.
-2. `where(key, value)` tạo Carrier chứa mapping.
-3. `run()` hoặc `call()` bắt đầu thao tác với mapping được bind trong thread hiện tại.
-4. Các phương thức được gọi trong quá trình đó có thể đọc value bằng `key.get()`.
-5. Khi thao tác kết thúc, binding được khôi phục về trạng thái trước khi vào scope.
+1. The caller creates or receives the context to propagate.
+2. `where(key, value)` creates a Carrier containing the mapping.
+3. `run()` or `call()` starts the operation with the mapping bound in the current thread.
+4. Methods invoked during that execution can read the value via `key.get()`.
+5. When the operation finishes, the binding is restored to its state prior to entering the scope.
 
 ```mermaid
 sequenceDiagram
@@ -46,20 +46,20 @@ sequenceDiagram
     participant Callee
     Caller->>Carrier: where(CONTEXT, value)
     Caller->>Carrier: run() / call()
-    Carrier->>Body: kích hoạt binding trong thread hiện tại
-    Body->>Callee: gọi phương thức sâu hơn
+    Carrier->>Body: activate binding in current thread
+    Body->>Callee: invoke deeper method
     Callee->>Callee: CONTEXT.get()
-    Callee-->>Body: kết quả
-    Body-->>Carrier: return hoặc throw
-    Carrier->>Carrier: khôi phục binding trước đó
-    Carrier-->>Caller: trả kết quả hoặc truyền exception
+    Callee-->>Body: result
+    Body-->>Carrier: return or throw
+    Carrier->>Carrier: restore previous binding
+    Carrier-->>Caller: return result or propagate exception
 ```
 
-Dynamic scope kéo dài theo luồng gọi được thực hiện trong thân `run` hoặc `call`, kể cả khi đi qua nhiều lớp và callback đồng bộ. Nó kết thúc khi thao tác được truyền vào hoàn tất. Vì thế, binding không tồn tại vĩnh viễn chỉ vì key là `static`.
+Dynamic scope spans the call flow executed inside the body of `run` or `call`, even across multiple layers and synchronous callbacks. It ends when the passed operation completes. Thus, a binding does not live forever simply because the key is `static`.
 
-## Hoàn tất bình thường và khôi phục binding
+## Normal completion and binding restoration
 
-Ví dụ sau cho thấy key chỉ được bind trong thời gian thân `run()` thực thi:
+The following example shows that the key is bound only while the body of `run()` executes:
 
 ```java
 private static final ScopedValue<String> REQUEST_ID =
@@ -81,13 +81,13 @@ static void writeAuditLog() {
 }
 ```
 
-Trong lúc `writeAuditLog()` chạy, nó đọc được `req-100` vì lời gọi này nằm trong dynamic scope của `run()`. Khi lambda kết thúc, binding được khôi phục. Nếu key chưa có binding trước đó, nó trở về trạng thái chưa bind; nếu đã có binding bên ngoài, giá trị bên ngoài được khôi phục.
+While `writeAuditLog()` runs, it reads `req-100` because this call lies within the dynamic scope of `run()`. When the lambda ends, the binding is restored. If the key had no prior binding, it returns to the unbound state; if there was an outer binding, the outer value is restored.
 
-`Carrier` là immutable và thread-safe. Gọi `where()` trên một Carrier tạo Carrier mới với mapping bổ sung hoặc thay thế mapping cho key đó; thao tác này không tự mở scope và không sửa Carrier ban đầu.
+`Carrier` is immutable and thread-safe. Calling `where()` on a Carrier creates a new Carrier with an added mapping or replaces the mapping for that key; that operation neither opens a scope nor mutates the original Carrier.
 
-## Khi thân `run()` ném unchecked exception
+## When the body of `run()` throws an unchecked exception
 
-Nếu thao tác ném `RuntimeException` hoặc `Error`, exception tiếp tục truyền ra caller theo quy tắc Java thông thường. Trước khi caller nhận exception, binding của scope được khôi phục.
+If the operation throws a `RuntimeException` or `Error`, the exception propagates out to the caller according to standard Java rules. Before the caller receives the exception, the scope's binding is restored.
 
 ```java
 private static final ScopedValue<String> REQUEST_ID =
@@ -106,7 +106,7 @@ static void runWithFailure() {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 req-500
@@ -114,13 +114,13 @@ database unavailable
 false
 ```
 
-Không cần viết `finally` để gọi `remove()` hoặc xóa binding. Cơ chế của `run()` đã khôi phục binding khi thân thao tác kết thúc bình thường hoặc bằng exception.
+There is no need to write a `finally` block to call `remove()` or clear the binding. The mechanism of `run()` already restores the binding whether the operation body completes normally or exits via an exception.
 
-## Checked exception: chọn `call()`
+## Checked exceptions: choosing `call()`
 
-`run()` nhận `Runnable`, mà `Runnable.run()` không khai báo checked exception. Nếu thao tác cần ném checked exception, dùng `call()` với `ScopedValue.CallableOp`.
+`run()` accepts a `Runnable`, and `Runnable.run()` declares no checked exceptions. If the operation needs to throw a checked exception, use `call()` with `ScopedValue.CallableOp`.
 
-`CallableOp<T, X extends Throwable>` cho phép thao tác trả về `T` và ném exception kiểu `X`. `Carrier.call()` truyền tiếp exception đó cho caller, không bắt buộc bọc nó trong `RuntimeException`.
+`CallableOp<T, X extends Throwable>` lets the operation return `T` and throw an exception of type `X`. `Carrier.call()` propagates that exception directly to the caller without requiring it to be wrapped in a `RuntimeException`.
 
 ```java
 import java.io.IOException;
@@ -139,26 +139,26 @@ static String readJobFile(Path path) throws IOException {
 }
 ```
 
-Nếu `Files.readString(path)` ném `IOException`, `call()` khôi phục binding rồi truyền `IOException` ra khỏi `readJobFile`. Caller có thể xử lý bằng `catch (IOException ex)` hoặc tiếp tục khai báo `throws IOException`.
+If `Files.readString(path)` throws an `IOException`, `call()` restores the binding and then propagates the `IOException` out of `readJobFile`. The caller can handle it with `catch (IOException ex)` or continue declaring `throws IOException`.
 
-Một ví dụ bắt lỗi tại caller:
+Example catching the error at the caller:
 
 ```java
 try {
     String result = readJobFile(Path.of("input.txt"));
     System.out.println(result);
 } catch (IOException ex) {
-    System.err.println("Không đọc được file: " + ex.getMessage());
+    System.err.println("Could not read file: " + ex.getMessage());
 }
 
 System.out.println(JOB_ID.isBound()); // false
 ```
 
-Không cần tự bắt exception bên trong lambda chỉ để khôi phục ScopedValue. Chỉ bắt tại chỗ nếu có thể xử lý, bổ sung ngữ cảnh hoặc chuyển đổi lỗi theo hợp đồng của ứng dụng.
+Do not catch exceptions inside the lambda solely to restore the ScopedValue. Only catch locally if you can recover, add context, or translate the error per the application's contract.
 
-## Ngoại lệ trong scope lồng nhau
+## Exceptions in nested scopes
 
-Khi một key đã được bind, scope bên trong có thể bind lại cùng key bằng giá trị khác. Đây là rebinding. Khi scope bên trong kết thúc, binding trước đó được khôi phục, kể cả khi scope bên trong kết thúc bằng exception.
+When a key is already bound, an inner scope can rebind the same key to a different value. This is rebinding. When the inner scope ends, the previous binding is restored, even if the inner scope exits via an exception.
 
 ```java
 private static final ScopedValue<String> REGION =
@@ -185,19 +185,19 @@ static void nestedFailure() {
 }
 ```
 
-Diễn tiến:
+Sequence of events:
 
-1. Scope ngoài bind `REGION = "apac"`.
-2. Scope trong rebinding thành `"eu"`.
-3. Exception thoát khỏi lambda bên trong; binding `"eu"` được khôi phục về `"apac"`.
-4. `catch` nằm bên trong scope ngoài, nên vẫn đọc được `"apac"`.
-5. Khi scope ngoài hoàn tất, key trở về trạng thái chưa bind.
+1. The outer scope binds `REGION = "apac"`.
+2. The inner scope rebinds to `"eu"`.
+3. The exception exits the inner lambda; the `"eu"` binding is restored back to `"apac"`.
+4. The `catch` block lies inside the outer scope, so it still reads `"apac"`.
+5. When the outer scope completes, the key returns to the unbound state.
 
-Nếu không bắt exception ở bên trong, exception tiếp tục thoát khỏi scope ngoài. Khi đó scope ngoài cũng khôi phục binding của nó trước khi exception đến caller. Mỗi scope chịu trách nhiệm khôi phục mapping mà chính nó thiết lập.
+If the exception is not caught inside, it continues exiting the outer scope. At that point, the outer scope also restores its binding before the exception reaches the caller. Each scope is responsible for restoring the mappings it established.
 
-## Nhiều key trong cùng một scope
+## Multiple keys in the same scope
 
-Một Carrier có thể chứa nhiều mapping. Khi `run()` hoặc `call()` kết thúc, tất cả mapping trong Carrier được khôi phục trong thread hiện tại.
+A Carrier can contain multiple mappings. When `run()` or `call()` completes, all mappings in the Carrier are restored on the current thread.
 
 ```java
 private static final ScopedValue<String> REQUEST_ID =
@@ -219,7 +219,7 @@ static void handle() {
             throw new IllegalStateException("stop");
         });
     } catch (IllegalStateException ignored) {
-        // Hai binding đã được khôi phục trước khi vào catch.
+        // Both bindings were already restored before entering catch.
     }
 
     System.out.println(REQUEST_ID.isBound()); // false
@@ -227,11 +227,11 @@ static void handle() {
 }
 ```
 
-Carrier không phải là một vùng lưu context đang hoạt động. Nó chỉ lưu các mapping để có thể mở scope trong lần gọi `run()` hoặc `call()`. Có thể giữ Carrier để dùng lại, nhưng mỗi lần gọi vẫn tạo một khoảng binding riêng.
+A Carrier is not an active context store. It merely holds mappings so a scope can be opened on a `run()` or `call()` invocation. You can keep a Carrier for reuse, and each invocation creates an independent binding window.
 
-## Kết hợp với `finally` và try-with-resources
+## Combining with `finally` and try-with-resources
 
-ScopedValue chịu trách nhiệm khôi phục binding. Nó không thay thế cơ chế giải phóng tài nguyên của ứng dụng. Nếu thân thao tác mở file, kết nối hoặc lock, vẫn phải dùng try-with-resources hoặc `try/finally` theo hợp đồng của tài nguyên đó.
+ScopedValue is responsible for restoring bindings. It does not replace the application's resource-release mechanisms. If the operation body opens a file, connection, or lock, you must still use try-with-resources or `try/finally` according to that resource's contract.
 
 ```java
 import java.io.IOException;
@@ -250,24 +250,24 @@ static String readFirstLine(Path path) throws IOException {
 }
 ```
 
-Thứ tự kết thúc là:
+Order of completion:
 
-1. Thân `call()` mở reader.
-2. Lambda đọc dữ liệu.
-3. Khối try-with-resources đóng reader, dù đọc thành công hay ném exception.
-4. Lambda trả kết quả hoặc exception ra ngoài.
-5. `call()` khôi phục binding `TRANSACTION_ID`.
-6. Caller nhận kết quả hoặc exception.
+1. The `call()` body opens the reader.
+2. The lambda reads the data.
+3. The try-with-resources block closes the reader, whether reading succeeded or threw an exception.
+4. The lambda returns the result or propagates the exception outward.
+5. `call()` restores the `TRANSACTION_ID` binding.
+6. The caller receives the result or exception.
 
-Nếu cả phần đọc và `close()` cùng ném exception, try-with-resources áp dụng quy tắc Java chuẩn: exception phát sinh trong thân là exception chính, exception từ `close()` được ghi nhận là suppressed. ScopedValue không thay đổi quy tắc exception suppression này.
+If both reading and `close()` throw exceptions, try-with-resources follows standard Java rules: the exception thrown in the body is the primary exception, and the exception from `close()` is recorded as suppressed. ScopedValue does not alter these exception suppression rules.
 
-Tương tự, nếu có `finally` để giải phóng tài nguyên hoặc ghi nhận trạng thái, khối `finally` nằm bên trong lambda sẽ chạy trước khi `run()` hoặc `call()` hoàn tất và khôi phục binding. Không đặt việc dọn dẹp binding vào `finally`; hãy dùng `finally` cho tài nguyên và hành động cleanup thực sự của nghiệp vụ.
+Similarly, if a `finally` block releases resources or records state, a `finally` block inside the lambda runs before `run()` or `call()` completes and restores the binding. Do not put binding cleanup in `finally`; reserve `finally` for resources and genuine business cleanup actions.
 
-## Ranh giới thread và tác vụ bất đồng bộ
+## Thread boundaries and asynchronous tasks
 
-Binding của ScopedValue là per-thread. Nó có hiệu lực trong thread đang thực thi `run()` hoặc `call()` và trong call chain của thread đó. Nếu thân thao tác gửi một tác vụ sang executor thông thường, không giả định tác vụ ở thread khác tự động nhận binding.
+A ScopedValue binding is per-thread. It is active on the thread executing `run()` or `call()` and within that thread's call chain. If the operation body submits a task to a regular executor, do not assume the task on another thread automatically receives the binding.
 
-Ví dụ bind rõ ràng bên trong virtual thread:
+Example of binding explicitly inside a virtual thread:
 
 ```java
 private static final ScopedValue<String> REQUEST_ID =
@@ -288,30 +288,30 @@ static void processRequest() {
 }
 ```
 
-Task tự thiết lập binding của thread thực thi. Khi task kết thúc, binding được khôi phục trong virtual thread đó. Cơ chế kế thừa binding qua `StructuredTaskScope` được Javadoc mô tả cho mô hình tác vụ có cấu trúc, nhưng API `StructuredTaskScope` vẫn là preview trong JDK 27; nếu yêu cầu chỉ dùng API stable, không dựa vào cơ chế preview này.
+The task establishes the executing thread's own binding. When the task completes, the binding is restored in that virtual thread. Binding inheritance via `StructuredTaskScope` is described in the Javadoc for structured task models, yet the `StructuredTaskScope` API remains in preview in JDK 27; if your requirement is to use only stable APIs, do not rely on that preview mechanism.
 
-Khi value được chia sẻ giữa các thread, object nên bất biến hoặc mọi truy cập mutable phải được đồng bộ hóa phù hợp. ScopedValue giới hạn vòng đời binding; nó không tự làm object được bind trở thành thread-safe.
+When values are shared across threads, the object should be immutable or all mutable accesses must be properly synchronized. ScopedValue bounds the binding lifetime; it does not automatically make the bound object thread-safe.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-- **Nghĩ binding tồn tại sau `run()` hoặc `call()`:** binding chỉ có hiệu lực trong dynamic scope; sau đó key trở về trạng thái trước đó.
-- **Tự gọi `remove()` hoặc đặt binding thành null trong `finally`:** ScopedValue không có API `set/remove`; runtime khôi phục binding. Dùng `finally` cho tài nguyên và cleanup nghiệp vụ.
-- **Bắt exception quá sớm chỉ để reset context:** không cần làm vậy. Exception được truyền theo quy tắc Java và binding vẫn được khôi phục.
-- **Dùng `run()` cho checked exception:** `Runnable` không khai báo checked exception. Dùng `call()` khi thao tác có thể ném checked exception.
-- **Cho rằng scope trong làm mất binding scope ngoài:** rebinding được khôi phục theo thứ tự lồng nhau, kể cả khi scope trong ném exception.
-- **Bắt exception ngoài scope rồi mong đọc được binding cũ:** binding đã được khôi phục trước khi exception đến `catch` bên ngoài.
-- **Nhầm Carrier với scope đang hoạt động:** Carrier chỉ chứa mapping; `run()` hoặc `call()` mới kích hoạt binding.
-- **Giả định binding tự truyền qua mọi executor:** binding là per-thread. Thiết lập context rõ ràng trong task chạy trên thread khác.
-- **Dùng object mutable không an toàn:** binding có vòng đời rõ ràng không đồng nghĩa object bên trong bất biến hoặc thread-safe.
+- **Thinking bindings persist after `run()` or `call()`:** bindings are only active during the dynamic scope; afterward the key returns to its previous state.
+- **Manually calling `remove()` or setting the binding to null in `finally`:** ScopedValue has no `set/remove` API; the runtime restores bindings. Use `finally` for resources and business cleanup.
+- **Catching exceptions too early just to reset context:** there is no need to do so. Exceptions propagate per standard Java rules and bindings are still restored.
+- **Using `run()` for checked exceptions:** `Runnable` declares no checked exceptions. Use `call()` when the operation can throw checked exceptions.
+- **Thinking an inner scope loses the outer scope's binding:** rebinding is restored in nested order, even when the inner scope throws an exception.
+- **Catching an exception outside the scope and expecting to read the old binding:** the binding is already restored before the exception reaches an outer `catch`.
+- **Confusing Carrier with an active scope:** a Carrier only holds mappings; `run()` or `call()` activates the binding.
+- **Assuming bindings propagate automatically through every executor:** bindings are per-thread. Establish context explicitly in tasks running on other threads.
+- **Using mutable objects unsafely:** a clearly bounded binding lifecycle does not mean the object inside is immutable or thread-safe.
 
-## Kết luận
+## Conclusion
 
-Vòng đời của ScopedValue gắn với dynamic scope do `Carrier.run()` hoặc `Carrier.call()` tạo ra. Khi thao tác hoàn tất bình thường hay ném exception, binding được khôi phục về trạng thái trước đó; rebinding lồng nhau cũng khôi phục theo thứ tự từ trong ra ngoài. `call()` phù hợp với thao tác trả kết quả và checked exception vì exception được truyền nguyên kiểu cho caller. Hãy dùng try-with-resources hoặc `finally` để giải phóng tài nguyên, để ScopedValue tự quản lý binding, và bind lại context khi chuyển sang thread khác. Những quy tắc này thuộc API ổn định từ JDK 25 trở lên.
+The lifecycle of a ScopedValue is tied to the dynamic scope created by `Carrier.run()` or `Carrier.call()`. When an operation completes normally or throws an exception, the binding is restored to its previous state; nested rebinding also restores from inner to outer. `call()` fits operations returning a result and checked exceptions because exceptions propagate with their exact types to the caller. Use try-with-resources or `finally` to release resources, let ScopedValue manage bindings automatically, and rebind context when crossing to another thread. These rules belong to the stable API from JDK 25 onward.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 25 API — `ScopedValue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — dynamic scope, binding per-thread, rebinding và khôi phục khi phương thức hoàn tất bình thường hoặc bằng exception.
-- [Java SE 25 API — `ScopedValue.Carrier`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html) — hợp đồng `run()`/`call()`, truyền exception và khôi phục mapping.
-- [Java SE 25 API — `ScopedValue.CallableOp`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html) — thao tác trả kết quả và có thể ném exception kiểu `X`.
-- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — hoàn tất Scoped Values trong JDK 25 và lịch sử phát triển.
-- [JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487) — lần preview cuối cùng trước khi API được hoàn tất.
+- [Java SE 25 API — `ScopedValue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html) — dynamic scope, per-thread binding, rebinding, and restoration on normal or exceptional completion.
+- [Java SE 25 API — `ScopedValue.Carrier`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html) — `run()`/`call()` contract, exception propagation, and mapping restoration.
+- [Java SE 25 API — `ScopedValue.CallableOp`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html) — operations returning a result and capable of throwing an exception of type `X`.
+- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — finalization of Scoped Values in JDK 25 and development history.
+- [JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487) — final preview round before API stabilization.

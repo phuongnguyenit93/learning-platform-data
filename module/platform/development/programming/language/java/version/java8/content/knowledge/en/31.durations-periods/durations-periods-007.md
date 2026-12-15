@@ -1,130 +1,130 @@
-# Định dạng ISO-8601 cho khoảng thời gian trong Java
+# ISO-8601 Formatting for Time Intervals in Java
 
-**Chủ đề:** Java 8 → Khoảng thời gian → Định dạng ISO-8601.
+**Topic:** Java 8 → Time Intervals → ISO-8601 Formatting.
 
-**ISO-8601** là hệ quy ước để biểu diễn ngày, giờ, thời điểm, lượng thời gian và khoảng giữa các mốc bằng văn bản có cấu trúc. Trong Java hiện đại, hai lớp trung tâm của phần **lượng thời gian** là:
+**ISO-8601** is a standard convention for representing dates, times, points in time, time amounts, and intervals as structured text. In modern Java, the two central classes for **time amounts** are:
 
-- **java.time.Period:** lượng thời gian theo **năm, tháng, ngày lịch**.
-- **java.time.Duration:** lượng thời gian theo **giây và nano**, thích hợp cho timeout, elapsed time và tính toán trên timeline.
+- **java.time.Period:** time amounts in **calendar years, months, and days**.
+- **java.time.Duration:** time amounts in **seconds and nanoseconds**, suited for timeouts, elapsed time, and timeline arithmetic.
 
-Hai chuỗi rất dễ nhầm:
+Two strings that are very easy to confuse:
 
 ~~~text
-P1M   = 1 tháng lịch   (Period)
-PT1M  = 1 phút         (Duration)
+P1M   = 1 calendar month   (Period)
+PT1M  = 1 minute           (Duration)
 ~~~
 
-Chỉ một chữ **T** đã đổi ý nghĩa của **M**. Tương tự, **P1D** được Java chấp nhận bởi cả **Period.parse** và **Duration.parse**, nhưng một bên dùng **ngày lịch**, còn bên kia diễn giải thành **24 giờ cố định**. Hai cách tính có thể cho kết quả khác nhau khi áp qua ngày chuyển giờ mùa hè (DST).
+Just one letter **T** changes the meaning of **M**. Similarly, **P1D** is accepted in Java by both **Period.parse** and **Duration.parse**, yet one uses a **calendar day** while the other interprets it as **24 fixed hours**. The two calculations can yield different results when applied across a daylight saving time (DST) transition day.
 
-Những API được đề cập vẫn được sử dụng trong Java hiện đại. Ví dụ độc lập chạy được trên **Java 17+**, trong khi các API cốt lõi **Period**, **Duration**, **LocalDate**, **Instant**, **ZonedDateTime** và **DateTimeFormatter** đều có từ Java 8.
+The APIs discussed remain in active use in modern Java. The standalone examples run on **Java 17+**, while the core APIs **Period**, **Duration**, **LocalDate**, **Instant**, **ZonedDateTime**, and **DateTimeFormatter** have all existed since Java 8.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc cấu trúc **P...T...**, nhận diện các đơn vị **Y, M, W, D, H, M, S**.
-2. Phân biệt **P1M**, **PT1M**, **P1D**, **PT24H**, và ý nghĩa lịch so với thời lượng.
-3. Parse và format bằng **Period.parse**, **Duration.parse**, **toString()**.
-4. Biết ranh giới hỗ trợ của parser Java so với mọi biểu diễn ISO-8601 nói chung.
-5. Giải thích vì sao toString có thể thay **P2W** thành **P14D**, hoặc **P2D** thành **PT48H**.
-6. Tính ngày kết thúc một kỳ lịch và thời điểm hết hạn một Duration.
-7. Tránh sai số khi làm việc với tháng khác độ dài, ngày nhuận và DST.
-8. Phân biệt một **lượng thời gian** với một **interval có hai ranh giới**.
-9. Kiểm tra và xử lý chuỗi không hợp lệ hoặc nằm ngoài miền giá trị.
-10. Thiết kế hợp đồng API rõ ràng khi truyền lượng thời gian giữa các hệ thống.
+1. Read the **P...T...** structure and recognize the units **Y, M, W, D, H, M, S**.
+2. Distinguish **P1M**, **PT1M**, **P1D**, **PT24H**, and calendar vs. elapsed duration semantics.
+3. Parse and format using **Period.parse**, **Duration.parse**, and **toString()**.
+4. Know the boundaries of Java's parser support relative to general ISO-8601 representations.
+5. Explain why `toString` can turn **P2W** into **P14D**, or **P2D** into **PT48H**.
+6. Compute the end date of a calendar term and the expiration instant of a Duration.
+7. Avoid errors when working with varying month lengths, leap days, and DST.
+8. Distinguish a **time amount** from an **interval with two boundaries**.
+9. Validate and handle invalid strings or out-of-range values.
+10. Design clear API contracts when passing time amounts between systems.
 
-## 2. ISO date, date-time, duration và interval là bốn loại dữ liệu khác nhau
+## 2. ISO Date, Date-Time, Duration, and Interval Are Four Different Data Types
 
-| Loại thông tin | Ví dụ | Ý nghĩa |
+| Information Type | Example | Meaning |
 |---|---|---|
-| **Date** | **2026-01-02** | Một ngày theo lịch ISO |
-| **Local date-time** | **2026-01-02T09:30:00** | Ngày và giờ, chưa có offset hoặc zone |
-| **Offset date-time** | **2026-01-02T09:30:00+07:00** | Ngày giờ kèm offset, đủ xác định Instant |
-| **Instant** | **2026-01-02T02:30:00Z** | Một điểm trên timeline |
-| **Temporal amount** | **P1M**, **PT15M**, **P2DT3H** | Một lượng thời gian |
-| **Interval** | **2026-01-01/2026-02-01** | Một đoạn có các ranh giới |
+| **Date** | **2026-01-02** | A date in the ISO calendar |
+| **Local date-time** | **2026-01-02T09:30:00** | Date and time, without offset or zone |
+| **Offset date-time** | **2026-01-02T09:30:00+07:00** | Date-time with offset, enough to identify an Instant |
+| **Instant** | **2026-01-02T02:30:00Z** | A point on the timeline |
+| **Temporal amount** | **P1M**, **PT15M**, **P2DT3H** | An amount of time |
+| **Interval** | **2026-01-01/2026-02-01** | A span bounded by endpoints |
 
-**P1M** không cho biết kỳ bắt đầu lúc nào. Chỉ từ đó không thể suy ra một timestamp kết thúc hoặc số giây thật. Nếu bắt đầu từ 31/1/2024, cộng một tháng lịch sẽ tới 29/2/2024; nếu bắt đầu từ 31/1/2025, kết quả là 28/2/2025.
+**P1M** does not tell you when the term starts. From it alone, you cannot deduce an ending timestamp or an exact number of seconds. Starting from 2024-01-31, adding one calendar month lands on 2024-02-29; starting from 2025-01-31, the result is 2025-02-28.
 
-**PT15M** cũng không mang mốc bắt đầu, nhưng có độ dài cố định là **900 giây**. Khi đã có Instant bắt đầu, việc cộng Duration vào Instant cho ra một Instant kết thúc.
+**PT15M** carries no start point either, yet it has a fixed length of **900 seconds**. Once you have a starting `Instant`, adding the `Duration` produces an ending `Instant`.
 
-**Interval** là khái niệm khác: nó có ranh giới start/end. Java không cung cấp một lớp Interval tổng quát trong java.time chuẩn tự đọc mọi cú pháp interval ISO; ứng dụng thường mô hình hóa start và end bằng LocalDate, Instant hoặc kiểu phù hợp.
+**Interval** is a different concept: it has start/end boundaries. Standard `java.time` does not provide a general-purpose `Interval` class that parses every ISO interval syntax; applications typically model `start` and `end` with `LocalDate`, `Instant`, or another appropriate type.
 
-## 3. Cấu trúc ký hiệu P...T...
+## 3. Structure of P...T... Notation
 
-Dạng tổng quát thường dùng để mô tả lượng thời gian theo ISO-8601:
+The general pattern commonly used to describe ISO-8601 time amounts:
 
 ~~~text
 P[n]Y[n]M[n]W[n]DT[n]H[n]M[n]S
 │   │   │   │   │  │   │   │   │
-│   │   │   │   │  │   │   │   └── Giây
-│   │   │   │   │  │   │   └────── Phút
-│   │   │   │   │  │   └────────── Giờ
-│   │   │   │   │  └────────────── Phần thời gian bắt đầu sau T
-│   │   │   │   └───────────────── Ngày
-│   │   │   └───────────────────── Tuần
-│   │   └───────────────────────── Tháng
-│   └───────────────────────────── Năm
-└───────────────────────────────── P: bắt đầu lượng thời gian
+│   │   │   │   │  │   │   │   └── Seconds
+│   │   │   │   │  │   │   └────── Minutes
+│   │   │   │   │  │   └────────── Hours
+│   │   │   │   │  └────────────── Time portion starting after T
+│   │   │   │   └───────────────── Days
+│   │   │   └───────────────────── Weeks
+│   │   └───────────────────────── Months
+│   └───────────────────────────── Years
+└───────────────────────────────── P: begins the time amount
 ~~~
 
-Đây là **sơ đồ giúp đọc đơn vị**, không phải lời hứa rằng mọi tổ hợp đều hợp lệ theo mọi biến thể của ISO-8601 hoặc đều được Java parse. Đặc biệt, cách biểu diễn theo **tuần** có quy tắc riêng trong ISO-8601 và không được tùy ý trộn với các đơn vị khác khi bên nhận đòi chuẩn nghiêm ngặt.
+This is a **diagram for reading units**, not a promise that every combination is valid in every ISO-8601 variant or parsed by Java. In particular, **week-based** representations have special rules in ISO-8601 and must not be mixed arbitrarily with other units when a receiver enforces strict compliance.
 
-| Ký hiệu | Vị trí | Ý nghĩa |
+| Symbol | Position | Meaning |
 |---|---|---|
-| **P** | Đầu chuỗi | Bắt đầu lượng thời gian |
-| **Y** | Trước T | Years — năm lịch |
-| **M** | Trước T | Months — tháng lịch |
-| **W** | Trước T | Weeks — tuần |
-| **D** | Trước T | Days — ngày |
-| **T** | Giữa các phần | Bắt đầu phần giờ/phút/giây |
-| **H** | Sau T | Hours — giờ |
-| **M** | Sau T | Minutes — phút |
-| **S** | Sau T | Seconds — giây |
-| **.** | Trong phần giây | Dấu thập phân, như PT0.125S |
+| **P** | Start of string | Begins the time amount |
+| **Y** | Before T | Years — calendar years |
+| **M** | Before T | Months — calendar months |
+| **W** | Before T | Weeks — weeks |
+| **D** | Before T | Days — days |
+| **T** | Between sections | Begins the hours/minutes/seconds section |
+| **H** | After T | Hours — hours |
+| **M** | After T | Minutes — minutes |
+| **S** | After T | Seconds — seconds |
+| **.** | In seconds part | Decimal separator, as in PT0.125S |
 
-Những ví dụ phổ biến:
-
-~~~text
-P3Y            3 năm lịch
-P2M            2 tháng lịch
-P2W            2 tuần
-P10D           10 ngày
-PT3H           3 giờ
-PT15M          15 phút
-PT45S          45 giây
-PT1H30M        1 giờ 30 phút
-PT0.125S       0,125 giây
-P2DT3H4M       2 ngày + 3 giờ + 4 phút
-P1Y2M3D        1 năm + 2 tháng + 3 ngày
-~~~
-
-### 3.1. Một chữ M, hai ý nghĩa
+Common examples:
 
 ~~~text
-P1M        M đứng trước T → MONTH
-PT1M       M đứng sau T   → MINUTE
-P1Y2M      1 năm 2 tháng
-PT1H2M     1 giờ 2 phút
+P3Y            3 calendar years
+P2M            2 calendar months
+P2W            2 weeks
+P10D           10 days
+PT3H           3 hours
+PT15M          15 minutes
+PT45S          45 seconds
+PT1H30M        1 hour 30 minutes
+PT0.125S       0.125 seconds
+P2DT3H4M       2 days + 3 hours + 4 minutes
+P1Y2M3D        1 year + 2 months + 3 days
 ~~~
 
-Không sử dụng điều kiện kiểu **text.endsWith("M")** để xác định đơn vị. Parser phải hiểu cả vị trí và cấu trúc của ký hiệu.
-
-### 3.2. Không có T thì không có phần giờ/phút/giây
-
-Trong cú pháp lượng thời gian, **T** không phải ký hiệu timezone. Nó phân cách đơn vị theo lịch với đơn vị thời gian. Khi có giờ/phút/giây, phần sau T phải có nội dung.
+### 3.1. One Letter M, Two Meanings
 
 ~~~text
-PT15M    hợp lệ: 15 phút
-PT       không đủ nội dung
-P        không đủ nội dung
+P1M        M appears before T → MONTH
+PT1M       M appears after T  → MINUTE
+P1Y2M      1 year 2 months
+PT1H2M     1 hour 2 minutes
 ~~~
 
-**T trong date-time** như **2026-01-02T09:30** có vai trò khác: phân tách ngày với giờ. Không được nhầm date-time đó với một lượng thời gian.
+Do not use conditions like **text.endsWith("M")** to determine the unit. A parser must understand both the position and structure of the token.
 
-## 4. Period: năm, tháng, ngày theo lịch
+### 3.2. Without T, There Is No Hours/Minutes/Seconds Part
 
-**java.time.Period** là kiểu **date-based** có ba field:
+In time-amount syntax, **T** is not a timezone symbol. It separates calendar units from time-of-day units. Whenever hours/minutes/seconds are present, the part after `T` must have content.
+
+~~~text
+PT15M    valid: 15 minutes
+PT       insufficient content
+P        insufficient content
+~~~
+
+The **T in a date-time** like **2026-01-02T09:30** plays a different role: separating date from time. Never mistake such a date-time for a time amount.
+
+## 4. Period: Calendar Years, Months, and Days
+
+**java.time.Period** is a **date-based** type with three fields:
 
 ~~~java
 Period calendar = Period.parse("P1Y2M3D");
@@ -134,20 +134,20 @@ int months = calendar.getMonths();
 int days = calendar.getDays();
 ~~~
 
-Đây là đoạn minh họa; cần import **java.time.Period**.
+This is an illustrative snippet; requires `import java.time.Period`.
 
-Kết quả có years=1, months=2, days=3. **Period không lưu giờ/phút/giây**. Những phương thức phổ biến:
+The result has `years=1`, `months=2`, `days=3`. **Period does not store hours/minutes/seconds**. Common methods:
 
 - **Period.ofYears(n)**, **ofMonths(n)**, **ofDays(n)**, **ofWeeks(n)**.
 - **Period.of(years, months, days)**.
-- **Period.parse(text)** và **toString()**.
+- **Period.parse(text)** and **toString()**.
 - **Period.between(LocalDate start, LocalDate end)**.
 - **plus(...)**, **minus(...)**, **multipliedBy(...)**, **negated()**.
-- **normalized()** và **toTotalMonths()**.
+- **normalized()** and **toTotalMonths()**.
 
-**Period là immutable và thread-safe**. Các phép tính trả một Period mới; không sửa đối tượng cũ.
+**Period is immutable and thread-safe**. Arithmetic operations return a new `Period`; they do not mutate the old object.
 
-### 4.1. Một tháng lịch không có số giây cố định
+### 4.1. One Calendar Month Has No Fixed Seconds Count
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 1, 31);
@@ -156,11 +156,11 @@ LocalDate next = date.plus(Period.parse("P1M"));
 // next == 2024-02-29
 ~~~
 
-Đây là đoạn minh họa cần import LocalDate/Period. Nếu dùng năm 2025, kết quả sẽ là **2025-02-28**.
+This is an illustrative snippet requiring `LocalDate`/`Period` imports. If using the year 2025, the result will be **2025-02-28**.
 
-**P1M không thể chuyển tổng quát thành PT720H**. Tháng có thể dài 28, 29, 30 hoặc 31 ngày; khi có múi giờ vùng, số giây từ một ngày-giờ sang cùng giờ ở tháng sau có thể còn chịu ảnh hưởng của DST.
+**P1M cannot be universally converted into PT720H**. Months can be 28, 29, 30, or 31 days long; when a regional time zone is involved, the seconds between a date-time and the same time next month can also be affected by DST.
 
-### 4.2. Tuần trong Period
+### 4.2. Weeks in Period
 
 ~~~java
 Period weeks = Period.parse("P2W");
@@ -169,11 +169,11 @@ Period weeks = Period.parse("P2W");
 // weeks.getDays() == 14
 ~~~
 
-Java **quy đổi tuần thành ngày theo tỷ lệ bảy ngày/tuần** khi parse. Period không lưu trường weeks riêng. Do đó **toString không giữ nguyên chữ W**.
+Java **converts weeks into days at seven days per week** when parsing. `Period` does not store a separate `weeks` field. Therefore **`toString` does not preserve the letter `W`**.
 
-**Phân biệt chuẩn ISO và parser Java:** Java Period.parse có thể chấp nhận cả những kết hợp có tuần cùng năm/tháng/ngày mà một số biến thể ISO-8601 nghiêm ngặt không chấp nhận. Nếu API bên nhận yêu cầu đúng chuẩn ISO thuần, phải có giới hạn cú pháp rõ ràng.
+**Distinguishing the ISO standard from Java's parser:** Java `Period.parse` accepts combinations of weeks with years/months/days that some strict ISO-8601 profiles disallow. If a receiving API requires strict ISO, enforce explicit syntax constraints.
 
-### 4.3. Normalization của Period
+### 4.3. Period Normalization
 
 ~~~java
 Period raw = Period.ofMonths(15);
@@ -185,13 +185,13 @@ Period normalized = raw.normalized();
 // raw.toTotalMonths()   == 15
 ~~~
 
-**normalized() chỉ biến phần tháng thành năm/tháng**. Nó không đổi ngày thành tháng bởi số ngày của tháng không cố định. **toTotalMonths()** tính years×12 + months và **không tính phần days**.
+**normalized() only converts months into years/months**. It does not convert days into months because month day counts are not fixed. **toTotalMonths()** calculates `years×12 + months` and **ignores the `days` part**.
 
-**Period.equals so sánh các field**, không tự normalize trước, nên P15M và P1Y3M không bằng nhau ở cấp đối tượng mặc dù cùng tổng tháng.
+**Period.equals compares fields** without auto-normalizing first, so `P15M` and `P1Y3M` are unequal at the object level despite having the same total months.
 
-## 5. Chương trình hoàn chỉnh: Period.parse và toString
+## 5. Complete Program: Period.parse and toString
 
-Lưu thành **IsoPeriodDemo.java**:
+Save as **IsoPeriodDemo.java**:
 
 ~~~java
 import java.time.LocalDate;
@@ -246,25 +246,25 @@ afterOneMonth=2024-02-29
 original=2024-01-31
 ~~~
 
-**Giải thích:** Period giữ các thành phần lịch. Khi cộng P1M vào ngày cuối tháng 1, Java điều chỉnh tới ngày hợp lệ cuối cùng của tháng 2. LocalDate gốc không đổi. Chuỗi P2W in lại thành P14D vì Period lưu số ngày chứ không lưu số tuần riêng.
+**Explanation:** `Period` keeps calendar components. When adding `P1M` to the end of January, Java clamps to the last valid day of February. The original `LocalDate` is unchanged. `P2W` prints back as `P14D` because `Period` stores day counts rather than a separate week count.
 
-## 6. Duration: giây và nanosecond
+## 6. Duration: Seconds and Nanoseconds
 
-**java.time.Duration** là kiểu **time-based**. Nó biểu diễn một độ dài bằng hai thành phần **seconds/nanos**, thích hợp cho:
+**java.time.Duration** is a **time-based** type. It represents a length with two components—**seconds/nanos**—suitable for:
 
-- Timeout 30 giây.
-- Phiên truy cập còn hiệu lực 15 phút.
-- SLA xử lý dưới hai giờ.
-- Thời lượng thực giữa hai Instant.
-- Phép cộng một số giờ cố định trên timeline.
+- 30-second timeouts.
+- Access sessions valid for 15 minutes.
+- Processing SLAs under two hours.
+- Actual elapsed time between two `Instant`s.
+- Adding a fixed number of hours along the timeline.
 
-Dạng parser thường nhận:
+Pattern commonly accepted by the parser:
 
 ~~~text
 PnDTnHnMn.nS
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~java
 Duration timeout = Duration.parse("PT15M");
@@ -273,11 +273,11 @@ Duration twoDays = Duration.parse("P2D");
 Duration fraction = Duration.parse("PT0.125S");
 ~~~
 
-Đây là đoạn minh họa; cần import Duration.
+This is an illustrative snippet; requires importing `Duration`.
 
-**Đơn vị D trong Duration luôn là 24 giờ cố định**. Vì vậy P2D tương ứng đúng 48 giờ, không phải hai ngày dân sự với DST tại một vùng.
+**The `D` unit in Duration is always a fixed 24 hours**. Thus `P2D` corresponds to exactly 48 hours, not two civil days with DST in a region.
 
-### 6.1. Duration.parse không nhận tháng/năm lịch
+### 6.1. Duration.parse Rejects Calendar Months/Years
 
 ~~~java
 Duration.parse("P1Y"); // DateTimeParseException
@@ -285,13 +285,13 @@ Duration.parse("P1M"); // DateTimeParseException
 Duration.parse("P1W"); // DateTimeParseException
 ~~~
 
-Các đoạn này cố ý thể hiện trường hợp lỗi:
+These lines intentionally show error cases:
 
-- Năm/tháng không có số giây cố định.
-- Duration.parse không hỗ trợ cú pháp tuần W của Period.parse.
-- Để biểu diễn một phút, viết **PT1M**, không phải P1M.
+- Years/months do not have a fixed number of seconds.
+- `Duration.parse` does not support the `W` week syntax of `Period.parse`.
+- To represent one minute, write **PT1M**, not `P1M`.
 
-### 6.2. Fractional seconds
+### 6.2. Fractional Seconds
 
 ~~~java
 Duration fractional = Duration.parse("PT0.125S");
@@ -300,11 +300,11 @@ Duration fractional = Duration.parse("PT0.125S");
 // fractional.getNano()    == 125_000_000
 ~~~
 
-Java Duration.parse hỗ trợ phần giây thập phân tới **9 chữ số** (nano resolution) và chấp nhận dấu phân cách phần thập phân là dấu chấm hoặc dấu phẩy. Khi thiết kế JSON/API, ưu tiên một biểu diễn canonical rõ ràng, thường dùng dấu **.**.
+Java `Duration.parse` supports fractional seconds up to **9 digits** (nanosecond resolution) and accepts either a period or a comma as the decimal separator. When designing JSON/APIs, prefer one clear canonical representation, typically using a dot (**.**).
 
-**Không nhầm khả năng biểu diễn nanosecond với độ phân giải thực tế của đồng hồ hoặc database**. Một hệ thống chỉ lưu millisecond có thể làm mất phần nano nhỏ hơn 1ms.
+**Do not confuse nanosecond representational capability with actual clock or database resolution**. A system that only stores milliseconds will drop nanoseconds smaller than 1 ms.
 
-### 6.3. Duration.toString chuẩn hóa ngày thành giờ
+### 6.3. Duration.toString Normalizes Days into Hours
 
 ~~~java
 Duration.parse("P2D").toString(); // "PT48H"
@@ -312,11 +312,11 @@ Duration.parse("PT90S").toString(); // "PT1M30S"
 Duration.ZERO.toString();          // "PT0S"
 ~~~
 
-Duration không cần giữ số "ngày lịch" trong object; nó giữ seconds/nanos. Vì vậy in lại **P2D** thành **PT48H** là đúng theo thiết kế của Java.
+`Duration` does not retain a "calendar days" count inside the object; it stores `seconds/nanos`. Therefore, printing **P2D** back as **PT48H** is right by Java's design.
 
-## 7. Chương trình hoàn chỉnh: Duration ISO
+## 7. Complete Program: Duration ISO
 
-Lưu thành **IsoDurationDemo.java**:
+Save as **IsoDurationDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -358,41 +358,41 @@ zero=PT0S
 minute=PT1M
 ~~~
 
-**Giải thích phép tính:** P2DT3H4M = 2×86.400 + 3×3.600 + 4×60 = **183.840 giây**. Khi toString, phần ngày được gộp vào giờ: 48+3=51, nên **PT51H4M**.
+**Arithmetic explanation:** `P2DT3H4M = 2×86,400 + 3×3,600 + 4×60` = **183,840 seconds**. On `toString`, the days portion folds into hours: `48+3 = 51`, giving **PT51H4M**.
 
-**PT90S** có cùng giá trị với **PT1M30S** và được in theo dạng thứ hai. Đừng so sánh hai lượng thời gian bằng cách so thẳng raw string.
+**PT90S** has the same value as **PT1M30S** and prints in the latter form. Never compare two time amounts by comparing raw strings directly.
 
-## 8. Bảng đối chiếu Period và Duration
+## 8. Comparison Table: Period vs. Duration
 
-| Tiêu chí | Period | Duration |
+| Criterion | Period | Duration |
 |---|---|---|
-| Mô hình | Date-based | Time-based |
-| Trường lưu | Năm, tháng, ngày | Seconds, nanoseconds |
-| Chuỗi phổ biến | P1Y2M3D, P2W | PT1H30M, P2DT3H |
+| Model | Date-based | Time-based |
+| Stored fields | Years, months, days | Seconds, nanoseconds |
+| Common strings | P1Y2M3D, P2W | PT1H30M, P2DT3H |
 | Zero | P0D | PT0S |
 | Parser | Period.parse(...) | Duration.parse(...) |
-| Có tháng/năm lịch? | Có | Không |
-| Có giờ/phút/giây? | Không | Có |
-| Tuần ISO | P2W thành P14D | Không nhận W |
-| Một ngày | Ngày theo lịch khi áp vào date/time | 86.400 giây |
-| Dùng với | LocalDate, ZonedDateTime | Instant, ZonedDateTime |
-| Bài toán | Gia hạn lịch, chu kỳ tháng | Timeout, elapsed time |
-| toString | Dựa trên field lịch | Giờ/phút/giây, có thể đổi D thành giờ |
+| Has calendar months/years? | Yes | No |
+| Has hours/minutes/seconds? | No | Yes |
+| ISO weeks | P2W becomes P14D | Rejects W |
+| One day | Calendar day when applied to date/time | 86,400 seconds |
+| Used with | LocalDate, ZonedDateTime | Instant, ZonedDateTime |
+| Use cases | Calendar renewals, monthly terms | Timeouts, elapsed time |
+| toString | Based on calendar fields | Hours/minutes/seconds; folds D into hours |
 
-**Không ép chuyển đổi Period tháng/năm thành Duration** bằng một tỷ lệ cố định. Muốn biết Duration thật giữa hai thời điểm được tạo bằng Period, cần có **mốc bắt đầu và ZoneId** để tạo hai Instant, rồi đo Duration.between.
+**Do not force-convert a month/year Period into a Duration** using a fixed ratio. To find the real `Duration` between two points created with a `Period`, you need **a start point and a `ZoneId`** to create two `Instant`s, then measure `Duration.between`.
 
-Ngược lại, không lấy một Duration 2.592.000 giây rồi tự gọi đó là "một tháng" nếu nghiệp vụ quy định gia hạn theo ngày tháng lịch.
+Conversely, do not take a `Duration` of 2,592,000 seconds and call it "one month" when business logic specifies calendar-date renewals.
 
-## 9. Cùng P1D nhưng khác nhau khi DST
+## 9. Same P1D, Different Behavior Under DST
 
-**Period.parse("P1D")** và **Duration.parse("P1D")** đều đọc được chuỗi, nhưng không có semantics giống nhau.
+**Period.parse("P1D")** and **Duration.parse("P1D")** both parse the string successfully, yet carry different semantics.
 
-New York có chuyển giờ từ offset -05:00 sang -04:00 ngày **10/3/2024**. Bắt đầu từ **12:00 ngày 9/3/2024**:
+New York transitions from `-05:00` to `-04:00` on **2024-03-10**. Starting from **12:00 on 2024-03-09**:
 
-- Cộng một **Period P1D**: cùng giờ đồng hồ **12:00 ngày 10/3**, chỉ cách **23 giờ thật**.
-- Cộng một **Duration P1D**: tiến đúng **24 giờ**, tương ứng **13:00 ngày 10/3**.
+- Adding a **Period P1D**: same clock time **12:00 on Mar 10**, only **23 real hours** away.
+- Adding a **Duration P1D**: advances exactly **24 hours**, corresponding to **13:00 on Mar 10**.
 
-Lưu thành **IsoDstDemo.java**:
+Save as **IsoDstDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -445,13 +445,13 @@ calendarHours=23
 durationHours=24
 ~~~
 
-**Giải thích:** Period áp phép tính **theo ngày lịch địa phương**, còn Duration áp phép cộng chính xác seconds/nanos trên timeline. Nếu ngày đích rơi vào gap/overlap, ZonedDateTime còn phải dùng quy tắc giải quyết offset. Trong nghiệp vụ quốc tế, không thể suy ra số giây từ một ngày lịch mà không xác định ZoneId và mốc.
+**Explanation:** `Period` applies arithmetic **by local calendar day**, whereas `Duration` performs exact seconds/nanos addition on the timeline. If the target date lands in a gap/overlap, `ZonedDateTime` must also apply offset-resolution rules. In international business logic, you cannot deduce seconds from a calendar day without specifying `ZoneId` and a reference point.
 
-**Một field chứa chuỗi P1D chưa nói hết ý nghĩa.** Hợp đồng API phải quy định sẽ được xử lý như Period hay Duration.
+**A field containing `"P1D"` does not fully state its meaning.** The API contract must specify whether it is processed as a `Period` or a `Duration`.
 
-## 10. Ngày cuối tháng và quy tắc gia hạn
+## 10. Month-Ends and Renewal Rules
 
-Ví dụ:
+Examples:
 
 ~~~text
 2024-01-31 + P1M = 2024-02-29
@@ -459,7 +459,7 @@ Ví dụ:
 2024-02-29 + P1Y = 2025-02-28
 ~~~
 
-Đây là quy tắc điều chỉnh ngày hợp lệ khi cộng **Period** trên LocalDate. Vì mỗi tháng khác độ dài, **cộng P1M hai lần** không nhất thiết giống **cộng P2M một lần**:
+This is the valid-date clamping rule when adding a **Period** to `LocalDate`. Because each month has a different length, **adding P1M twice** is not necessarily the same as **adding P2M once**:
 
 ~~~text
 2024-01-31 + P1M   = 2024-02-29
@@ -467,19 +467,19 @@ Ví dụ:
 2024-01-31 + P2M   = 2024-03-31
 ~~~
 
-Nếu nghiệp vụ cần **ngày cuối cùng mỗi tháng**, hãy quản lý quy tắc đó riêng, ví dụ bằng **YearMonth.atEndOfMonth()**. **P1M tự thân không định nghĩa cách tính chu kỳ thuê bao lặp lại**, nó chỉ là một calendar amount.
+If business logic requires **the last day of every month**, manage that rule separately, e.g., with **YearMonth.atEndOfMonth()**. **P1M by itself does not define how recurring subscription cycles are computed**; it is only a calendar amount.
 
-## 11. Parser Java hỗ trợ tập cú pháp riêng, không phải toàn bộ ISO-8601
+## 11. Java Parsers Support a Specific Subset, Not All of ISO-8601
 
-**Period.parse** đọc years/months/weeks/days. **Duration.parse** đọc days/hours/minutes/seconds với ngày cố định 24 giờ. Một số biểu thức có **cả năm, tháng, ngày, giờ, phút, giây** trong định dạng ISO tổng quát **không thể được giữ nguyên bằng một trong hai lớp Java**.
+**Period.parse** reads years/months/weeks/days. **Duration.parse** reads days/hours/minutes/seconds with fixed 24-hour days. Expressions containing **both years, months, days, and hours, minutes, seconds** in general ISO format **cannot be preserved by a single one of the two Java classes**.
 
-Ví dụ:
+Example:
 
 ~~~text
 P1Y2M3DT4H5M6S
 ~~~
 
-Với yêu cầu cần cả calendar amount và elapsed duration, một ứng dụng có thể dùng hai field:
+For requirements needing both a calendar amount and an elapsed duration, an application can use two fields:
 
 ~~~json
 {
@@ -488,38 +488,38 @@ Với yêu cầu cần cả calendar amount và elapsed duration, một ứng d�
 }
 ~~~
 
-Đây là **hợp đồng ứng dụng minh họa**, không phải một kiểu chung có sẵn tên ISOAmount. Cần xác định **thứ tự áp dụng** calendar Period rồi Duration hay ngược lại; ở gần DST, thứ tự có thể ảnh hưởng tới kết quả.
+This is an **illustrative application contract**, not a built-in standard type named `ISOAmount`. You must specify **the order of application**—calendar `Period` first then `Duration`, or vice versa; near DST, order can affect the result.
 
-### 11.1. Period.parse: những trường hợp được/không được
-
-~~~text
-P1Y         Hợp lệ: một năm
-P3M         Hợp lệ: ba tháng
-P2W         Hợp lệ: hai tuần, Java đổi thành P14D
-P1Y2M3D     Hợp lệ: năm, tháng, ngày
-PT1M        Không hợp lệ: phút, không phải Period
-P1.5M       Không hợp lệ trong Java Period.parse
-~~~
-
-**Java Period.parse có một số phần mở rộng ngoài biến thể ISO nghiêm ngặt**, bao gồm cú pháp dấu âm/dương theo từng thành phần và một số tổ hợp chứa tuần. Không dựa vào việc Java parser chấp nhận để khẳng định mọi sản phẩm hoặc parser ISO khác cũng chấp nhận.
-
-### 11.2. Duration.parse: những trường hợp được/không được
+### 11.1. Period.parse: Accepted vs. Rejected Cases
 
 ~~~text
-PT15M       Hợp lệ: 15 phút
-PT0.125S    Hợp lệ: 0,125 giây
-P2D         Hợp lệ: 48 giờ
-P2DT3H4M    Hợp lệ: 51 giờ 4 phút
-P1Y         Không hợp lệ trong Duration.parse
-P1M         Không hợp lệ: một tháng
-P1W         Không hợp lệ trong Duration.parse
+P1Y         Valid: one year
+P3M         Valid: three months
+P2W         Valid: two weeks, Java converts to P14D
+P1Y2M3D     Valid: years, months, days
+PT1M        Invalid: minutes, not a Period
+P1.5M       Invalid in Java Period.parse
 ~~~
 
-Duration.parse cho phép phần giây dạng thập phân **tối đa 9 chữ số**. Cũng có các dạng dấu âm/dương mà Java hỗ trợ nhưng không thuộc mọi biểu diễn strict ISO. Nếu API công khai cần strict format, phải có kiểm tra chính sách bổ sung.
+**Java `Period.parse` has some extensions beyond strict ISO profiles**, including per-component sign syntax and certain combinations involving weeks. Do not rely on Java's parser accepting a string as proof that all other products or ISO parsers accept it.
 
-### 11.3. Tự kiểm tra bằng chương trình Java
+### 11.2. Duration.parse: Accepted vs. Rejected Cases
 
-Lưu thành **IsoValidationDemo.java**:
+~~~text
+PT15M       Valid: 15 minutes
+PT0.125S    Valid: 0.125 seconds
+P2D         Valid: 48 hours
+P2DT3H4M    Valid: 51 hours 4 minutes
+P1Y         Invalid in Duration.parse
+P1M         Invalid: one month
+P1W         Invalid in Duration.parse
+~~~
+
+`Duration.parse` allows fractional seconds with **at most 9 digits**. There are also signed variants Java accepts that are not part of every strict ISO representation. If a public API requires strict format compliance, add explicit policy checks.
+
+### 11.3. Self-Check with a Java Program
+
+Save as **IsoValidationDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -579,33 +579,33 @@ duration P1W=INVALID
 duration P1Y=INVALID
 ~~~
 
-**Lưu ý:** DateTimeParseException là lỗi phổ biến khi chuỗi không parse được. Khi lượng số vượt phạm vi kiểu hoặc phép toán gặp overflow, các phương thức khác có thể ném ArithmeticException hay DateTimeException tùy ngữ cảnh. Xác định chính sách lỗi ở tầng API thay vì để một chuỗi sai gây lỗi không được kiểm soát.
+**Note:** `DateTimeParseException` is the common error when a string cannot be parsed. When numeric values exceed type limits or operations overflow, other methods can throw `ArithmeticException` or `DateTimeException` depending on context. Define error policies at the API layer instead of letting bad strings cause unhandled failures.
 
-## 12. Zero, dấu âm, precision và tính bất biến
+## 12. Zero, Negative Signs, Precision, and Immutability
 
-### 12.1. Giá trị zero
+### 12.1. Zero Values
 
 ~~~java
 Period.ZERO.toString();   // "P0D"
 Duration.ZERO.toString(); // "PT0S"
 ~~~
 
-Cả hai đều bằng zero nhưng là hai loại lượng thời gian khác nhau. Một SLA có thể cần **Duration không âm**, còn một gia hạn lịch có thể quy định **Period không được bằng zero**.
+Both equal zero, yet they are two distinct time-amount types. An SLA may require a **non-negative Duration**, while a calendar renewal may stipulate that **Period must not be zero**.
 
-### 12.2. Lượng âm
+### 12.2. Negative Amounts
 
-**Period** và **Duration** hỗ trợ giá trị có hướng, gồm âm:
+**Period** and **Duration** support directed values, including negatives:
 
 ~~~java
 Duration delta = Duration.between(end, start);
 boolean negative = delta.isNegative();
 ~~~
 
-Đây là đoạn minh họa với start/end là Instant đã khai báo.
+This is an illustrative snippet with `start`/`end` as previously declared `Instant`s.
 
-**Không mặc định mọi hệ thống chấp nhận cùng cú pháp số âm**. Một số dạng dấu mà Java parse chấp nhận là phần mở rộng. Nếu API yêu cầu strict ISO, chỉ cho phép tập cú pháp đã thống nhất.
+**Do not assume every system accepts the same negative-sign syntax**. Some sign forms accepted by Java's parser are extensions. If an API demands strict ISO, allow only the agreed syntax subset.
 
-### 12.3. Phần giây dưới một giây
+### 12.3. Sub-Second Precision
 
 ~~~java
 Duration d = Duration.parse("PT0.125S");
@@ -614,23 +614,23 @@ Duration d = Duration.parse("PT0.125S");
 // d.getNano() == 125_000_000
 ~~~
 
-Khi cần giữ nanosecond, không chuyển qua **double** hoặc epoch-millis rồi mong khôi phục chính xác mọi bit. Độ phân giải lớp Java không đồng nghĩa độ chính xác của clock hoặc database.
+When nanoseconds must be preserved, do not convert through **`double`** or epoch-millis and expect exact bit-level restoration. Java class resolution does not imply clock or database precision.
 
-### 12.4. Immutable và so sánh giá trị
+### 12.4. Immutability and Value Comparison
 
 ~~~java
 Duration original = Duration.parse("PT15M");
 Duration next = original.plusSeconds(30);
 
-// original vẫn là PT15M
-// next là PT15M30S
+// original is still PT15M
+// next is PT15M30S
 ~~~
 
-Không sửa object gốc. Để kiểm tra cùng giá trị Duration/Period, dùng **equals**, không dùng **==**. Với Period, nhớ rằng equals so sánh các field và không tự normalized.
+Original objects are not mutated. To check whether two `Duration`/`Period` values are equal, use **equals**, never **==**. For `Period`, remember that `equals` compares fields without auto-normalizing.
 
-## 13. toString và round-trip không giữ nguyên văn bản đầu vào
+## 13. toString and Round-Tripping Do Not Preserve Original Input Text
 
-Các phép chuyển:
+Conversions:
 
 ~~~text
 Period.parse("P2W").toString()    → P14D
@@ -640,7 +640,7 @@ Period.ofMonths(15).toString()   → P15M
 Period.ofMonths(15).normalized() → P1Y3M
 ~~~
 
-**Giá trị** có thể round-trip:
+The **value** round-trips cleanly:
 
 ~~~java
 Duration original = Duration.parse("PT90S");
@@ -652,17 +652,17 @@ boolean sameValue =
 // sameValue == true
 ~~~
 
-Nhưng **"PT90S".equals(canonical)** là false.
+Yet **`"PT90S".equals(canonical)`** is `false`.
 
-Nếu hệ thống phải **audit chính xác người dùng đã nhập P2W hay P14D**, hãy lưu raw string riêng. Nếu muốn cache/deduplicate theo giá trị, làm việc trên object đã parse hoặc áp quy tắc canonical hóa đúng loại.
+If the system must **audit literally whether the user entered `P2W` or `P14D`**, store the raw string separately. If caching/deduplicating by value, work on the parsed object or apply a type-appropriate canonicalization rule.
 
-**Không tự normalize Period sang số giây.** normalized() chỉ điều chỉnh các field năm và tháng, không diễn giải số ngày theo một tháng cụ thể.
+**Do not try to normalize Period into seconds.** `normalized()` only adjusts the years and months fields; it does not interpret days relative to any specific month.
 
-## 14. ISO ngày và giờ trong java.time
+## 14. ISO Dates and Times in java.time
 
-Ngoài khoảng thời gian, Java hỗ trợ nhiều định dạng ISO cho mốc thời gian:
+Beyond intervals, Java supports multiple ISO formats for points in time:
 
-| Chuỗi | Kiểu Java | Cách đọc |
+| String | Java Type | How to Parse |
 |---|---|---|
 | **2026-01-02** | LocalDate | LocalDate.parse |
 | **09:30:00** | LocalTime | LocalTime.parse |
@@ -673,43 +673,43 @@ Ngoài khoảng thời gian, Java hỗ trợ nhiều định dạng ISO cho mố
 | **P1M** | Period | Period.parse |
 | **PT1M** | Duration | Duration.parse |
 
-**DateTimeFormatter.ISO_LOCAL_DATE**, **ISO_LOCAL_DATE_TIME**, **ISO_OFFSET_DATE_TIME**, **ISO_ZONED_DATE_TIME** và **ISO_INSTANT** là formatter cho ngày-giờ, không thay thế parser lượng thời gian.
+**DateTimeFormatter.ISO_LOCAL_DATE**, **ISO_LOCAL_DATE_TIME**, **ISO_OFFSET_DATE_TIME**, **ISO_ZONED_DATE_TIME**, and **ISO_INSTANT** are formatters for dates and times, not replacements for time-amount parsers.
 
-### 14.1. Chữ Z và offset
+### 14.1. The Letter Z and Offsets
 
 ~~~text
 2026-01-02T02:30:00Z
 2026-01-02T09:30:00+07:00
 ~~~
 
-Hai timestamp trên biểu diễn **cùng Instant**, vì 09:30 ở offset +07:00 tương đương 02:30 UTC.
+The two timestamps above represent **the same Instant**, because 09:30 at offset +07:00 equals 02:30 UTC.
 
-**Z** biểu diễn zero offset ở ngữ cảnh timestamp; nó khác với chữ **P** mở đầu period/duration.
+**Z** denotes zero offset in timestamp contexts; it differs from the letter **P** starting a period/duration.
 
-### 14.2. Region zone trong ngoặc vuông là phần mở rộng ISO-like của Java
+### 14.2. Region Zone in Square Brackets Is a Java ISO-Like Extension
 
 ~~~text
 2026-01-02T09:30+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-**DateTimeFormatter.ISO_ZONED_DATE_TIME** của Java sử dụng ký pháp thêm region ZoneId trong ngoặc vuông, **không phải cú pháp ISO-8601 thuần**. Nếu trao đổi với hệ thống không dùng Java, bên nhận có thể không hỗ trợ dạng này.
+Java's **DateTimeFormatter.ISO_ZONED_DATE_TIME** uses a notation appending the region `ZoneId` in square brackets, which is **not pure ISO-8601 syntax**. When exchanging with non-Java systems, receivers may not support this form.
 
-Không nhầm **ZoneId vùng** với offset cố định. Region ZoneId có quy tắc thay đổi offset theo thời gian, quan trọng với lịch hẹn và DST.
+Do not confuse a **regional `ZoneId`** with a fixed offset. A regional `ZoneId` contains offset-transition rules over time, essential for appointments and DST.
 
-### 14.3. YYYY không phải năm lịch thông thường
+### 14.3. YYYY Is Not the Ordinary Calendar Year
 
-Khi dùng formatter tùy biến cho ngày ISO, phân biệt:
+When writing custom formatters for ISO dates, distinguish:
 
 - **uuuu**: proleptic year.
 - **yyyy**: year-of-era.
-- **YYYY**: week-based-year, có thể lệch ở tuần đầu/cuối năm.
-- **MM**: tháng; **mm**: phút.
+- **YYYY**: week-based-year, which can differ in the first/last week of a year.
+- **MM**: month; **mm**: minute.
 
-Với parsing ngày nghiêm ngặt, dùng **DateTimeFormatter.ISO_LOCAL_DATE** hoặc mẫu thích hợp với **uuuu** và **ResolverStyle.STRICT**. Những chi tiết này là phần **ngày/giờ** của ISO, không phải parser Period/Duration.
+For strict date parsing, use **DateTimeFormatter.ISO_LOCAL_DATE** or an appropriate pattern with **uuuu** and **ResolverStyle.STRICT**. These details pertain to the **date/time** side of ISO, not `Period`/`Duration` parsing.
 
-## 15. Ví dụ chạy đầy đủ: mốc ISO và cùng Instant
+## 15. Complete Runnable Example: ISO Points and Same Instant
 
-Lưu thành **IsoTimestampDemo.java**:
+Save as **IsoTimestampDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -762,11 +762,11 @@ zonedInstant=2026-01-02T02:30:00Z
 sameInstant=true
 ~~~
 
-**Giải thích:** Date-only chỉ là một ngày lịch; các chuỗi date-time có Z/offset cung cấp điểm trên timeline. Khi chuyển đổi múi giờ chỉ thay cách hiển thị, không làm biến đổi Instant của một sự kiện.
+**Explanation:** Date-only is solely a calendar date; date-time strings with `Z`/offset supply a point on the timeline. Converting time zones changes only display representation, without altering an event's `Instant`.
 
-## 16. ISO intervals và dấu /
+## 16. ISO Intervals and the Slash (/)
 
-ISO-8601 có cú pháp interval thường dùng dấu **/** để phân tách các phần, ví dụ:
+ISO-8601 has interval syntax typically using **/** to separate parts, for example:
 
 ~~~text
 start/end
@@ -778,33 +778,33 @@ duration/end
 P31D/2026-02-01
 ~~~
 
-**Một interval không phải một Period hoặc Duration**. Nó còn cần mốc bắt đầu/kết thúc và quy tắc diễn giải, đặc biệt nếu mốc là ngày-giờ địa phương.
+**An interval is not a Period or Duration**. It also requires start/end points and interpretation rules, especially when endpoints are local dates or date-times.
 
-Thư viện **java.time chuẩn không có một parser Interval tổng quát** tự nhận mọi biến thể kể trên và cung cấp một lớp Interval duy nhất. Khi xây API:
+Standard **`java.time` has no built-in general Interval parser** that handles all variants above and returns a single `Interval` class. When building an API:
 
-1. Chọn **LocalDate** nếu khoảng là các ngày lịch.
-2. Chọn **Instant** nếu khoảng là các thời điểm tuyệt đối.
-3. Parse/validate ranh giới.
-4. Quy định **biên bắt đầu bao gồm hay không, biên kết thúc bao gồm hay không**.
-5. Chỉ áp dụng **Period/Duration** khi đầu vào có lượng thời gian và cách cộng rõ ràng.
+1. Choose **LocalDate** if the interval spans calendar dates.
+2. Choose **Instant** if the interval spans absolute points in time.
+3. Parse and validate boundaries.
+4. Specify **whether the start boundary is inclusive and whether the end boundary is inclusive**.
+5. Apply **Period/Duration** only when the input includes a time amount and explicit addition rules.
 
-### 16.1. Quy ước [startInclusive, endExclusive)
+### 16.1. Convention [startInclusive, endExclusive)
 
-Một cách hữu ích trong hệ thống là:
+A useful convention in systems is:
 
 ~~~text
 [2026-01-01, 2026-02-01)
 
-Bao gồm ngày 01/01/2026.
-Không bao gồm ngày 01/02/2026.
-Có 31 ngày lịch.
+Includes 2026-01-01.
+Excludes 2026-02-01.
+Has 31 calendar days.
 ~~~
 
-Đây là **quy ước nghiệp vụ của ứng dụng**, không phải tuyên bố rằng mọi chuỗi ISO interval tự có biên y hệt. End-exclusive giúp ghép các kỳ cạnh nhau mà không chồng biên.
+This is an **application business convention**, not a claim that every ISO interval string carries those exact boundary rules. End-exclusive lets adjacent periods chain seamlessly without overlapping boundaries.
 
-### 16.2. Ví dụ đầy đủ: parse hai ranh giới ngày
+### 16.2. Complete Example: Parsing Two Date Boundaries
 
-Lưu thành **IsoIntervalDemo.java**:
+Save as **IsoIntervalDemo.java**:
 
 ~~~java
 import java.time.LocalDate;
@@ -865,17 +865,17 @@ jan31=true
 atEnd=false
 ~~~
 
-Ví dụ chỉ giải mã dạng **start/end gồm hai LocalDate**. Nó không tự hỗ trợ **start/duration**, **duration/end** hay repeating interval. Với yêu cầu API cụ thể, giới hạn cú pháp rõ ràng là một lợi thế cho validation.
+The example only decodes the **start/end form of two `LocalDate`s**. It does not support **start/duration**, **duration/end**, or repeating intervals. For a specific API requirement, clear syntax restriction is an advantage for validation.
 
-### 16.3. Repeating interval và ký hiệu R
+### 16.3. Repeating Intervals and the Symbol R
 
-ISO-8601 còn có biểu diễn interval lặp lại ở những biến thể phù hợp, thường có ký hiệu **R**. Điều đó không khiến **Period.parse** hoặc **Duration.parse** tự trở thành scheduler.
+ISO-8601 also defines repeating interval representations in applicable profiles, typically using the symbol **R**. That does not turn **Period.parse** or **Duration.parse** into a scheduler.
 
-Một lịch lặp còn cần số lần, giờ địa phương, ZoneId, quy tắc DST (gap/overlap), ngày kết thúc, cơ chế retry và tránh chạy lặp. Không tự đưa chuỗi **R...** vào parser Period/Duration rồi mong thu được lịch trình hoàn chỉnh.
+A recurring schedule also requires iteration count, local time, `ZoneId`, DST rules (gap/overlap), end date, retry mechanisms, and duplicate-run prevention. Never pass **`R...`** strings into `Period`/`Duration` parsers expecting a complete schedule.
 
-## 17. Các tình huống nghiệp vụ
+## 17. Business Scenarios
 
-### 17.1. Timeout sau 15 phút
+### 17.1. Timeout After 15 Minutes
 
 ~~~java
 Instant createdAt =
@@ -887,9 +887,9 @@ Instant expiresAt = createdAt.plus(ttl);
 // expiresAt == 2026-01-01T10:15:00Z
 ~~~
 
-Đây là đoạn minh họa. **TTL 15 phút** có ý nghĩa độ dài cố định, phù hợp Duration. Không cần ZoneId để cộng vào Instant.
+This is an illustrative snippet. **15-minute TTL** means a fixed length, suited for `Duration`. No `ZoneId` is needed when adding to an `Instant`.
 
-### 17.2. Gia hạn một tháng lịch
+### 17.2. Renewing One Calendar Month
 
 ~~~java
 LocalDate due = LocalDate.of(2024, 1, 31);
@@ -898,229 +898,229 @@ LocalDate next = due.plus(Period.parse("P1M"));
 // next == 2024-02-29
 ~~~
 
-Nếu nghiệp vụ đòi hết hạn "đầu ngày kế tiếp theo giờ Hà Nội", cần thêm **ZoneId** và quy tắc ranh giới ngày. Period không tự xác định giờ nào kỳ mới bắt đầu.
+If business rules require expiration at "start of the next day Hanoi time", you need a **`ZoneId`** and day-boundary rules. `Period` by itself does not determine what time of day the new term begins.
 
-### 17.3. Đúng 24 giờ hay sang ngày mai?
+### 17.3. Exact 24 Hours or Tomorrow?
 
-| Nhu cầu | Nên dùng |
+| Need | Recommended |
 |---|---|
-| "Đúng 24 giờ sau thời điểm này" | **Duration.ofHours(24)** |
-| "Cùng giờ đồng hồ ngày mai tại New York" | **ZonedDateTime.plusDays(1)** |
-| "Đầu ngày mai theo vùng của khách hàng" | **LocalDate.plusDays(1).atStartOfDay(zone)** |
-| "Một tháng lịch sau" | **Period.ofMonths(1)** và mốc lịch |
-| "Chạy mỗi ngày làm việc" | Quy tắc calendar ngày làm việc riêng, không chỉ Duration |
+| "Exactly 24 hours after this instant" | **Duration.ofHours(24)** |
+| "Same wall-clock time tomorrow in New York" | **ZonedDateTime.plusDays(1)** |
+| "Start of tomorrow in the customer's region" | **LocalDate.plusDays(1).atStartOfDay(zone)** |
+| "One calendar month later" | **Period.ofMonths(1)** and calendar anchor |
+| "Run every working day" | Custom business-day calendar rules, not `Duration` alone |
 
-**Không coi ISO-8601 duration là định nghĩa đầy đủ của mọi lịch chạy lặp.**
+**Do not treat ISO-8601 durations as a complete definition of all recurring schedules.**
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-### Lỗi 1 — Nhầm một tháng với một phút
+### Mistake 1 — Confusing One Month with One Minute
 
 ~~~text
-P1M  = 1 tháng
-PT1M = 1 phút
+P1M  = 1 month
+PT1M = 1 minute
 ~~~
 
-Dấu T quyết định ý nghĩa của M. Không đoán đơn vị chỉ từ chữ cuối chuỗi.
+The `T` marker determines the meaning of `M`. Do not guess the unit solely from the trailing letter of the string.
 
-### Lỗi 2 — Dùng Duration để parse năm/tháng lịch
+### Mistake 2 — Using Duration to Parse Calendar Years/Months
 
 ~~~java
 Duration.parse("P1M"); // DateTimeParseException
 ~~~
 
-Dùng **Period.parse("P1M")**.
+Use **Period.parse("P1M")**.
 
-### Lỗi 3 — Dùng Period để parse phút
+### Mistake 3 — Using Period to Parse Minutes
 
 ~~~java
 Period.parse("PT1M"); // DateTimeParseException
 ~~~
 
-Dùng **Duration.parse("PT1M")**.
+Use **Duration.parse("PT1M")**.
 
-### Lỗi 4 — Coi mọi P1D là một ngày địa phương
+### Mistake 4 — Treating Every P1D as One Local Day
 
-**Duration.parse("P1D")** là 24 giờ cố định, còn **Period.parse("P1D")** là một ngày lịch khi cộng trên loại temporal phù hợp. Qua DST hai kết quả có thể khác.
+**Duration.parse("P1D")** is 24 fixed hours, while **Period.parse("P1D")** is one calendar day when added to an appropriate temporal type. Across DST, the two results can differ.
 
-### Lỗi 5 — Tự đổi tháng thành 30 ngày
+### Mistake 5 — Arbitrarily Converting Months into 30 Days
 
-Tháng có độ dài biến đổi. Với calendar period, cần mốc bắt đầu, và đôi khi cả ZoneId, để xác định elapsed time chính xác.
+Months vary in length. For calendar periods, you need a start point—and sometimes a `ZoneId`—to determine exact elapsed time.
 
-### Lỗi 6 — Dựa vào toString để giữ nguyên cách người dùng nhập
+### Mistake 6 — Relying on toString to Preserve Exact User Input
 
-Period P2W thành P14D; Duration P2D thành PT48H. Muốn audit input gốc, lưu raw string riêng.
+Period `P2W` becomes `P14D`; Duration `P2D` becomes `PT48H`. If you must audit the original input, store the raw string separately.
 
-### Lỗi 7 — Cho rằng Period.normalized() đổi ngày thành tháng
+### Mistake 7 — Assuming Period.normalized() Converts Days into Months
 
-Phương thức chỉ normalize các field năm/tháng. Không thể đổi số ngày thành số tháng tổng quát.
+The method only normalizes years/months fields. It cannot convert day counts into general month counts.
 
-### Lỗi 8 — Coi P1Y2M3DT4H là một Period hoàn chỉnh
+### Mistake 8 — Treating P1Y2M3DT4H as a Complete Period
 
-Period không lưu H/M/S; Duration không lưu Y/month. Muốn kết hợp phải có kiểu dữ liệu hoặc hợp đồng có hai phần.
+`Period` does not store H/M/S; `Duration` does not store Y/months. Combining both requires a composite data type or a two-part contract.
 
-### Lỗi 9 — Dùng DateTimeFormatter.ISO_INSTANT để parse Duration
+### Mistake 9 — Using DateTimeFormatter.ISO_INSTANT to Parse Duration
 
-ISO_INSTANT dùng cho **timestamp**; lượng thời gian dùng **Duration.parse** hoặc **Period.parse**.
+`ISO_INSTANT` is for **timestamps**; time amounts use **Duration.parse** or **Period.parse**.
 
-### Lỗi 10 — Truyền LocalDateTime thiếu offset như timestamp tuyệt đối
+### Mistake 10 — Passing Offset-less LocalDateTime as an Absolute Timestamp
 
 ~~~text
 2026-01-02T09:30
 ~~~
 
-Chưa đủ xác định Instant; cần offset/zone. Nếu hệ thống chọn UTC, đó phải là quyết định được nêu rõ trong contract.
+Insufficient to identify an `Instant`; requires offset/zone. If the system defaults to UTC, that must be explicitly stated in the contract.
 
-### Lỗi 11 — Cho rằng [Europe/Paris] là ISO thuần được mọi parser chấp nhận
+### Mistake 11 — Assuming [Europe/Paris] Is Pure ISO Accepted by Every Parser
 
-Đây là extension ISO-like của Java; cần kiểm thử tích hợp bên nhận.
+That is Java's ISO-like extension; verify receiver compatibility via integration tests.
 
-### Lỗi 12 — Dùng raw string equality để xác định cùng giá trị
+### Mistake 12 — Using Raw String Equality to Determine Equal Values
 
-**PT90S** và **PT1M30S** cùng lượng Duration. Parse và so giá trị.
+**PT90S** and **PT1M30S** represent the same `Duration` amount. Parse and compare values.
 
-### Lỗi 13 — Bỏ qua zero, dấu âm và overflow
+### Mistake 13 — Ignoring Zero, Negative Signs, and Overflow
 
-Một Duration âm hoặc zero có thể parse hợp lệ nhưng không hợp lệ với SLA/TTL nghiệp vụ. Kiểm tra lượng hợp lệ và miền dữ liệu.
+A negative or zero `Duration` can parse cleanly yet violate business SLA/TTL rules. Validate acceptable amounts and numeric bounds.
 
-### Lỗi 14 — Regex đơn giản thay hết parser chuẩn
+### Mistake 14 — Replacing Standard Parsers with Simple Regexes
 
-Regex tự viết dễ bỏ sót thứ tự field, precision, dấu và giới hạn giá trị. Dùng parser Java, sau đó validate chính sách strict ISO mà ứng dụng yêu cầu.
+Hand-rolled regexes easily miss field ordering, precision, signs, and value limits. Use Java's parser, then validate any strict-ISO policy the application requires.
 
-### Lỗi 15 — Dùng chuỗi interval rồi tự ngầm coi endInclusive
+### Mistake 15 — Using an Interval String and Implicitly Assuming endInclusive
 
-Quy định rõ [start,end), [start,end], hoặc quy tắc khác; không suy đoán từ dấu /.
+Specify `[start, end)`, `[start, end]`, or another rule explicitly; never guess from the `/` separator.
 
-### Lỗi 16 — Ghi số epoch mà không có đơn vị
+### Mistake 16 — Writing Unitless Epoch Numbers
 
-Epoch seconds/milliseconds là timestamp số; không phải chuỗi Period/Duration. Nếu API dùng số, schema phải ghi rõ đơn vị.
+Epoch seconds/milliseconds are numeric timestamps, not `Period`/`Duration` strings. If an API uses numbers, the schema must explicitly state the unit.
 
-### Lỗi 17 — Cho rằng một lần parse thành công nghĩa là strict ISO ở mọi hệ thống
+### Mistake 17 — Assuming One Successful Parse Means Strict ISO Everywhere
 
-Java parser có các phần mở rộng ngoài ISO nghiêm ngặt. API liên hệ thống phải thống nhất tập cú pháp và phiên bản.
+Java's parsers include extensions beyond strict ISO. Cross-system APIs must agree on the supported syntax subset and version.
 
-### Lỗi 18 — Dùng Duration để đại diện quy tắc chạy hàng tháng
+### Mistake 18 — Using Duration to Represent Monthly Recurring Schedules
 
-Chu kỳ calendar month cần Period, mốc lịch và ZoneId nếu phát sinh lịch tại một địa điểm.
+Calendar-month cycles require `Period`, calendar anchor, and `ZoneId` when generating schedules in a location.
 
-## 19. Checklist kiểm thử trước khi đưa vào production
+## 19. Pre-Production Testing Checklist
 
-| Bài test | Giá trị hoặc kết quả cần kiểm tra |
+| Test Case | Value or Result to Verify |
 |---|---|
-| Period cơ bản | P1Y2M3D → years=1, months=2, days=3 |
-| Tuần | Period.parse P2W → P14D |
-| Tháng/phút | P1M khác PT1M |
-| Duration seconds | PT90S → PT1M30S |
-| Duration days | P2D → PT48H |
-| Fractional seconds | PT0.125S → 125.000.000 nano |
-| Parse lỗi | Period.parse PT1M; Duration.parse P1M |
-| Normalization | P15M.normalized → P1Y3M |
-| Zero | Period.ZERO = P0D, Duration.ZERO = PT0S |
-| Ngày cuối tháng | 2024-01-31 + P1M → 2024-02-29 |
-| DST | Period P1D = 23h vs Duration P1D = 24h trong ví dụ |
-| ISO date/time | Offset +07 tương đương Z theo Instant |
-| Interval date-only | [2026-01-01,2026-02-01) có 31 ngày |
-| Round-trip | Parse → toString → parse giữ **giá trị**, không nhất thiết giữ raw text |
-| Tương thích hệ thống khác | Week/sign/region zone có được bên nhận chấp nhận không? |
-| Security/validation | Input quá dài, số quá lớn, zero/negative, format không hợp đồng |
+| Basic Period | `P1Y2M3D` → `years=1, months=2, days=3` |
+| Weeks | `Period.parse("P2W")` → `P14D` |
+| Month vs. minute | `P1M` differs from `PT1M` |
+| Duration seconds | `PT90S` → `PT1M30S` |
+| Duration days | `P2D` → `PT48H` |
+| Fractional seconds | `PT0.125S` → `125,000,000` nanos |
+| Parse failures | `Period.parse("PT1M")`; `Duration.parse("P1M")` |
+| Normalization | `P15M.normalized()` → `P1Y3M` |
+| Zero | `Period.ZERO = P0D`, `Duration.ZERO = PT0S` |
+| End-of-month | `2024-01-31 + P1M` → `2024-02-29` |
+| DST | `Period P1D = 23h` vs. `Duration P1D = 24h` in the example |
+| ISO date/time | Offset `+07` matches `Z` as an `Instant` |
+| Date-only interval | `[2026-01-01, 2026-02-01)` has 31 days |
+| Round-trip | `parse → toString → parse` preserves **value**, not necessarily raw text |
+| Cross-system compatibility | Are weeks/signs/region zones accepted by the receiver? |
+| Security/validation | Oversized input, huge numbers, zero/negative, non-contract format |
 
-### 19.1. Hợp đồng API nên trả lời được gì?
+### 19.1. What Should an API Contract Answer?
 
-1. Đây là **calendarPeriod** hay **elapsedDuration**?
-2. Dạng ISO nào được hỗ trợ: có Y/M/W/D hay chỉ H/M/S?
-3. Có cho phép số âm và zero không?
-4. Cho phép precision tới nano hay chỉ milli?
-5. Có cần giữ raw string vì audit/chữ ký số không?
-6. Nếu phải tính Instant từ Period, mốc start và ZoneId nào được dùng?
-7. Nếu dữ liệu là interval, start/end có quy tắc bao gồm như thế nào?
-8. Parser Java có thể nhận extension nhưng đối tác ISO strict có chấp nhận không?
-9. Có yêu cầu chống overflow không?
-10. Khi có DST và tháng cuối tháng, cách tính của nghiệp vụ là gì?
+1. Is this a **calendarPeriod** or an **elapsedDuration**?
+2. Which ISO forms are supported: Y/M/W/D or only H/M/S?
+3. Are negative numbers and zero allowed?
+4. Is precision supported down to nanoseconds or only milliseconds?
+5. Must the raw string be retained for auditing or digital signatures?
+6. If computing an `Instant` from a `Period`, which start point and `ZoneId` are used?
+7. If the data is an interval, what inclusivity rules apply to start/end?
+8. Java's parser may accept extensions, so will a strict-ISO partner accept them too?
+9. Is overflow protection required?
+10. Under DST and month-ends, what is the business calculation rule?
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** Trong cú pháp amount ISO, chữ P đại diện điều gì?
+**Q1.** In ISO amount syntax, what does the letter `P` stand for?
 
-**Câu 2.** Chữ T có vai trò gì trong PT1H30M?
+**Q2.** What role does `T` play in `PT1H30M`?
 
-**Câu 3.** P1M và PT1M lần lượt là gì?
+**Q3.** What are `P1M` and `PT1M` respectively?
 
-**Câu 4.** Java Period.parse("P2W").toString() cho kết quả gì?
+**Q4.** What does Java `Period.parse("P2W").toString()` produce?
 
-**Câu 5.** Java Duration.parse("P2D").toString() cho kết quả gì?
+**Q5.** What does Java `Duration.parse("P2D").toString()` produce?
 
-**Câu 6.** Có thể đổi P1M thành số giây cố định đúng cho mọi tháng không?
+**Q6.** Can `P1M` be converted into a fixed number of seconds valid for every month?
 
-**Câu 7.** Period.ofMonths(15).normalized() cho kết quả gì?
+**Q7.** What does `Period.ofMonths(15).normalized()` return?
 
-**Câu 8.** Duration.parse("PT0.125S").getNano() bằng bao nhiêu?
+**Q8.** What is `Duration.parse("PT0.125S").getNano()`?
 
-**Câu 9.** Duration.parse("P1M") có chạy thành công không?
+**Q9.** Does `Duration.parse("P1M")` succeed?
 
-**Câu 10.** Period.parse("PT1M") có chạy thành công không?
+**Q10.** Does `Period.parse("PT1M")` succeed?
 
-**Câu 11.** Duration.parse("PT90S").toString() trả gì?
+**Q11.** What does `Duration.parse("PT90S").toString()` return?
 
-**Câu 12.** Ở New York ngày chuyển DST tháng 3/2024, cộng một Period P1D khác một Duration P1D như thế nào?
+**Q12.** On New York's March 2024 DST transition day, how does adding a `Period` `P1D` differ from a `Duration` `P1D`?
 
-**Câu 13.** Chuỗi 2026-01-02T09:30:00 đã có đủ thông tin để xác định Instant chưa?
+**Q13.** Does `"2026-01-02T09:30:00"` contain enough information to identify an `Instant`?
 
-**Câu 14.** Chuỗi 2026-01-02T09:30:00+07:00 đã xác định Instant chưa?
+**Q14.** Does `"2026-01-02T09:30:00+07:00"` identify an `Instant`?
 
-**Câu 15.** Chuỗi vùng [Asia/Ho_Chi_Minh] có thuộc ISO-8601 thuần không?
+**Q15.** Is the region string `[Asia/Ho_Chi_Minh]` pure ISO-8601?
 
-**Câu 16.** Java có parser Interval tích hợp đọc mọi biến thể start/end, start/duration và repeating interval không?
+**Q16.** Does Java have a built-in `Interval` parser reading all `start/end`, `start/duration`, and repeating interval variants?
 
-**Câu 17.** Trong [2026-01-01,2026-02-01), ngày 1/2 có được tính không, số ngày là bao nhiêu?
+**Q17.** In `[2026-01-01, 2026-02-01)`, is Feb 1 included, and how many days are there?
 
-**Câu 18.** Vì sao P12M và P1Y có thể không bằng nhau theo Period.equals dù cùng tổng tháng?
+**Q18.** Why can `P12M` and `P1Y` be unequal under `Period.equals` despite having the same total months?
 
-**Câu 19.** Một timeout 15 phút nên là PT15M hay P15M?
+**Q19.** Should a 15-minute timeout be `PT15M` or `P15M`?
 
-**Câu 20.** Có thể gửi nguyên mọi chuỗi Java Period.parse chấp nhận cho một đối tác chỉ nhận strict ISO mà không kiểm tra thêm không?
+**Q20.** Can you blindly forward every string accepted by Java `Period.parse` to a partner requiring strict ISO?
 
-### Đáp án
+### Answers
 
-1. **Bắt đầu biểu diễn lượng thời gian**.
-2. **Phân tách phần giờ/phút/giây**; M sau T là phút.
-3. **Một tháng lịch** và **một phút**.
+1. **Starts the time-amount representation**.
+2. **Separates the hours/minutes/seconds part**; `M` after `T` is minutes.
+3. **One calendar month** and **one minute**.
 4. **P14D**.
 5. **PT48H**.
-6. **Không**, tháng thay đổi độ dài theo lịch.
+6. **No**, months vary in length on the calendar.
 7. **P1Y3M**.
-8. **125.000.000 nanoseconds**.
-9. **Không**, vì M trước T là tháng và Duration không lưu tháng.
-10. **Không**, vì Period không lưu phút.
+8. **125,000,000 nanoseconds**.
+9. **No**, because `M` before `T` is months and `Duration` does not store months.
+10. **No**, because `Period` does not store minutes.
 11. **PT1M30S**.
-12. **Period** giữ cách cộng ngày lịch và có thể cách 23 giờ; **Duration** cộng 24 giờ cố định, giờ địa phương có thể lệch.
-13. **Chưa**, thiếu offset hoặc ZoneId.
-14. **Có**, offset xác định thời điểm trên timeline.
-15. **Không**; cách gắn region zone trong ngoặc vuông là ISO-like extension của Java.
-16. **Không** trong thư viện java.time chuẩn.
-17. **Không**; có **31 ngày**.
-18. **equals so các field** chứ không tự normalized.
-19. **PT15M**, vì đây là 15 phút, không phải 15 tháng.
-20. **Không**; phải xác nhận tập cú pháp hai bên thực sự hỗ trợ.
+12. **Period** follows calendar-day addition and may span 23 hours; **Duration** adds a fixed 24 hours, so local time may shift.
+13. **No**, it lacks an offset or `ZoneId`.
+14. **Yes**, the offset fixes a point on the timeline.
+15. **No**; appending a region zone in square brackets is a Java ISO-like extension.
+16. **No**, not in the standard `java.time` library.
+17. **No**; there are **31 days**.
+18. **`equals` compares raw fields** without calling `normalized`.
+19. **PT15M**, because it is 15 minutes, not 15 months.
+20. **No**; you must verify the syntax subset both parties actually support.
 
-## 21. Tổng kết
+## 21. Summary
 
-**ISO-8601** cung cấp một cách biểu diễn có cấu trúc cho ngày, giờ, lượng thời gian và interval. Riêng với **khoảng thời gian trong Java**:
+**ISO-8601** provides a structured representation for dates, times, time amounts, and intervals. Specifically for **time intervals in Java**:
 
-- **Period** là lượng **năm/tháng/ngày lịch**.
-- **Duration** là lượng **seconds/nanos**, có ngày được hiểu là 24 giờ.
-- **P1M = một tháng; PT1M = một phút**.
-- **P1D dưới dạng Period** khác **P1D dưới dạng Duration** khi áp vào ZonedDateTime qua DST.
-- **toString()** có thể chuẩn hóa cách viết: **P2W → P14D**, **P2D → PT48H**, **PT90S → PT1M30S**.
-- Java parser chỉ hỗ trợ **các tập con và một số mở rộng** của ký pháp ISO-8601 tổng quát; không dùng nó như chứng minh rằng đối tác strict ISO sẽ hiểu mọi chuỗi.
-- **Date/time string**, **temporal amount string** và **interval** là những đối tượng ngữ nghĩa khác nhau.
-- Khi tích hợp, ghi rõ kiểu dữ liệu, đơn vị, precision, zone, DST, policy âm/zero và quy tắc ranh giới.
+- **Period** represents **calendar years/months/days**.
+- **Duration** represents **seconds/nanos**, treating days as 24 hours.
+- **P1M = one month; PT1M = one minute**.
+- **P1D as a Period** differs from **P1D as a Duration** when applied to a `ZonedDateTime` across DST.
+- **toString()** can canonicalize notation: **P2W → P14D**, **P2D → PT48H**, **PT90S → PT1M30S**.
+- Java parsers support **subsets and specific extensions** of general ISO-8601 notation; do not treat them as proof that strict-ISO partners accept every string.
+- **Date/time strings**, **temporal amount strings**, and **intervals** are distinct semantic objects.
+- When integrating, document data types, units, precision, zones, DST, negative/zero policies, and boundary rules.
 
-### Tài liệu chính thức còn áp dụng trong Java hiện hành
+### Official Documentation Still Applicable in Modern Java
 
 - [Period — Java SE 26: parse, normalized, calendar-based amount](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Period.html)
-- [Duration — Java SE 26: parse, seconds/nanos, toString và ngày cố định](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
+- [Duration — Java SE 26: parse, seconds/nanos, toString, and fixed days](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
 - [DateTimeFormatter — Java SE 26: ISO_LOCAL_DATE, ISO_OFFSET_DATE_TIME, ISO_INSTANT, ISO_ZONED_DATE_TIME](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
-- [LocalDate — Java SE 26: cộng Period và ngày cuối tháng](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
-- [Instant — Java SE 26: timestamp và timeline](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
-- [ZonedDateTime — Java SE 26: phép cộng lịch so với Duration và DST](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
+- [LocalDate — Java SE 26: Period addition and month-ends](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
+- [Instant — Java SE 26: timestamps and timeline](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
+- [ZonedDateTime — Java SE 26: calendar vs. Duration addition and DST](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
 - [DateTimeParseException — Java SE 26: parse failure](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeParseException.html)

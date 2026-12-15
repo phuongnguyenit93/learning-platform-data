@@ -1,12 +1,12 @@
-# Tạo bản sao `ArrayList` khi bên nhận thực sự cần danh sách mutable
+# Creating an `ArrayList` Copy When the Recipient Truly Needs a Mutable List
 
-`Stream.toList()` trả về một `List` không sửa đổi được. Nếu bên nhận cần thêm, xóa, thay thế hoặc sắp xếp phần tử, có thể tạo một bản sao mutable bằng constructor `new ArrayList<>(result)`. Cách này tạo một cấu trúc danh sách mới, độc lập với cấu trúc của kết quả ban đầu.
+`Stream.toList()` returns an unmodifiable `List`. If the recipient needs to add, remove, replace, or sort elements, you can create a mutable copy using the `new ArrayList<>(result)` constructor. This creates a new list structure independent of the original result's structure.
 
-Việc tạo bản sao nên gắn với một nhu cầu cụ thể: bên nhận cần quyền sở hữu một danh sách có thể chỉnh sửa. Nếu không có thao tác sửa đổi, giữ kết quả từ `toList()` giúp tránh một lần cấp phát và sao chép không cần thiết. Nếu ngay từ đầu pipeline cần tạo `ArrayList`, có thể thu thập trực tiếp bằng `Collectors.toCollection(ArrayList::new)`.
+Creating a copy should correspond to a concrete need: the recipient requires ownership of an editable list. If no modification operations occur, keeping the result from `toList()` avoids an unnecessary allocation and copy. If an `ArrayList` is needed from the start of the pipeline, you can collect directly using `Collectors.toCollection(ArrayList::new)`.
 
-## 1. Vì sao cần tạo bản sao?
+## 1. Why create a copy?
 
-`Stream.toList()` có từ Java 16 và trả về danh sách unmodifiable. Các thao tác đọc vẫn hoạt động, nhưng mọi mutator method như `add`, `remove`, `set`, `clear`, `replaceAll` hoặc `sort` đều ném `UnsupportedOperationException`.
+`Stream.toList()` has been available since Java 16 and returns an unmodifiable list. Read operations still work, but any mutator method—such as `add`, `remove`, `set`, `clear`, `replaceAll`, or `sort`—throws `UnsupportedOperationException`.
 
 ```java
 import java.util.List;
@@ -17,7 +17,7 @@ System.out.println(names.get(0)); // An
 names.add("Dung"); // UnsupportedOperationException
 ```
 
-Nếu yêu cầu nghiệp vụ là tiếp tục chỉnh sửa kết quả, hãy tạo một `ArrayList` mới:
+If business requirements involve further editing the result, create a new `ArrayList`:
 
 ```java
 import java.util.ArrayList;
@@ -34,11 +34,11 @@ System.out.println(readOnlyNames); // [An, Bình, Chi]
 System.out.println(editableNames); // [Anh, Chi, Dung]
 ```
 
-`editableNames` có thể thay đổi cấu trúc mà không làm thay đổi số lượng hoặc thứ tự phần tử trong `readOnlyNames`. Đây là lý do chính để dùng copy constructor tại ranh giới nơi một thành phần cần quyền chỉnh sửa riêng.
+`editableNames` can change structure without altering the element count or order in `readOnlyNames`. This is the primary reason to use the copy constructor at boundaries where a component needs its own editing rights.
 
-## 2. `ArrayList(Collection)` sao chép điều gì?
+## 2. What does `ArrayList(Collection)` copy?
 
-Constructor `ArrayList(Collection<? extends E>)` tạo một `ArrayList` mới chứa các phần tử của collection đầu vào theo thứ tự iterator của collection đó. Với nguồn là `List`, thứ tự phần tử được giữ lại.
+The constructor `ArrayList(Collection<? extends E>)` creates a new `ArrayList` containing the elements of the input collection in the order returned by that collection's iterator. When the source is a `List`, element order is preserved.
 
 ```java
 import java.util.ArrayList;
@@ -50,18 +50,18 @@ List<String> copy = new ArrayList<>(source);
 System.out.println(copy); // [Java, Stream, API]
 ```
 
-Sau khi tạo bản sao:
+After creating the copy:
 
-- Hai danh sách có cấu trúc riêng. Thêm hoặc xóa phần tử ở `copy` không thay đổi kích thước của `source`.
-- `copy` là `ArrayList` mutable, nên có thể gọi các mutator method được `ArrayList` hỗ trợ.
-- Các phần tử được sao chép theo tham chiếu. Constructor không tự tạo object mới cho từng phần tử.
-- Các phần tử trùng lặp và `null` trong nguồn được giữ lại vì `ArrayList` cho phép cả hai.
+- The two lists have separate structures. Adding or removing elements in `copy` does not change the size of `source`.
+- `copy` is a mutable `ArrayList`, so mutator methods supported by `ArrayList` can be called on it.
+- Elements are copied by reference. The constructor does not automatically create new objects for each element.
+- Duplicate elements and `null` from the source are preserved because `ArrayList` allows both.
 
-Vì vậy, đây là **bản sao nông** (*shallow copy*). Cấu trúc collection được tách riêng, còn object phần tử có thể vẫn được chia sẻ.
+Thus, this is a **shallow copy**. The collection structure is separated, while element objects may still be shared.
 
-## 3. Bản sao nông và object mutable bên trong
+## 3. Shallow copy and mutable objects inside
 
-Với phần tử immutable như `String`, việc dùng chung tham chiếu không gây ra thay đổi trạng thái. Với object mutable, hai danh sách có thể cùng tham chiếu đến một object; thay đổi object đó thông qua danh sách này sẽ được nhìn thấy khi đọc qua danh sách kia.
+With immutable elements like `String`, sharing references causes no state changes. With mutable objects, both lists can reference the same object; modifying that object through one list is visible when reading through the other.
 
 ```java
 import java.util.ArrayList;
@@ -80,9 +80,9 @@ System.out.println(source.get(0));       // Java 16
 System.out.println(copy.get(0));         // Java 16
 ```
 
-`copy.add(...)` chỉ thay đổi cấu trúc của `copy`, nên `source.size()` vẫn là 1. Nhưng `copy.get(0)` và `source.get(0)` cùng tham chiếu tới `first`; lời gọi `append()` làm thay đổi object mà cả hai danh sách cùng nhìn thấy.
+`copy.add(...)` only changes the structure of `copy`, so `source.size()` stays 1. However, `copy.get(0)` and `source.get(0)` both reference `first`; calling `append()` mutates the object visible to both lists.
 
-Nếu cần bản sao độc lập cả về trạng thái phần tử, phải tạo object mới cho từng phần tử theo quy tắc của kiểu dữ liệu. Ví dụ, chuyển entity mutable thành record snapshot chứa các giá trị immutable:
+If you need a copy that is independent in element state as well, create new objects for each element according to the rules of its data type. For example, transform a mutable entity into a snapshot record containing immutable values:
 
 ```java
 import java.math.BigDecimal;
@@ -122,13 +122,13 @@ class ProductSnapshots {
 }
 ```
 
-`String` và `BigDecimal` là immutable, nên snapshot không chia sẻ trạng thái mutable của `MutableProduct`. Đây là chuyển đổi dữ liệu theo mô hình miền, khác với việc chỉ sao chép collection.
+`String` and `BigDecimal` are immutable, so the snapshot does not share mutable state with `MutableProduct`. This is a domain-level data transformation, distinct from simply copying a collection.
 
-## 4. Tạo bản sao ở đâu: nơi tạo dữ liệu hay nơi sử dụng?
+## 4. Where to make the copy: producer or consumer?
 
-Vị trí tạo bản sao phụ thuộc vào hợp đồng của phương thức và nhu cầu của bên gọi.
+Where the copy is created depends on the method's contract and callers' needs.
 
-**Bên tạo dữ liệu trả về kết quả chỉ đọc:** nếu phần lớn bên gọi chỉ cần đọc, phương thức có thể trả về kết quả `toList()`. Bên gọi nào thực sự cần sửa sẽ tự tạo bản sao:
+**Producer returns a read-only result:** if most callers only need to read, the method can return the `toList()` result. Callers that truly need to modify it create a copy themselves:
 
 ```java
 import java.util.List;
@@ -152,9 +152,9 @@ class NameEditor {
 }
 ```
 
-Cách này giữ hợp đồng kết quả chỉ đọc ở service và chỉ trả chi phí sao chép cho nơi thật sự cần chỉnh sửa.
+This keeps a read-only result contract at the service and pays the copy cost only where modification is actually required.
 
-**Bên tạo dữ liệu cam kết trả về danh sách mutable:** nếu mọi bên gọi đều cần chỉnh sửa kết quả, service có thể thu thập trực tiếp vào `ArrayList`:
+**Producer commits to returning a mutable list:** if all callers need to edit the result, the service can collect directly into an `ArrayList`:
 
 ```java
 import java.util.ArrayList;
@@ -171,9 +171,9 @@ class EditableNameService {
 }
 ```
 
-Không cần tạo `toList()` rồi lại sao chép sang `ArrayList` trong trường hợp này, vì pipeline có thể thu thập thẳng vào collection đích.
+There is no need to create `toList()` and then copy into an `ArrayList` in this case, because the pipeline can collect straight into the target collection.
 
-**Bên nhận một `List` không rõ mutability:** nếu một phương thức nhận `List<T>` từ caller nhưng cần chỉnh sửa nội bộ, hãy tạo bản sao trước khi thao tác. Interface `List` không cho biết collection cụ thể có mutable hay không:
+**Receiving a `List` of unknown mutability:** if a method receives a `List<T>` from a caller but needs to modify it internally, make a copy before operating on it. The `List` interface does not tell you whether the concrete collection is mutable:
 
 ```java
 import java.util.ArrayList;
@@ -182,17 +182,17 @@ import java.util.List;
 class NameTools {
     static List<String> appendDefault(List<String> input) {
         List<String> result = new ArrayList<>(input);
-        result.add("Mặc định");
+        result.add("Default");
         return result;
     }
 }
 ```
 
-Phương thức này không sửa collection mà caller truyền vào. Nó trả về một danh sách mới mà bên gọi có thể tiếp tục chỉnh sửa.
+This method does not mutate the collection passed by the caller. It returns a new list that the caller can continue editing.
 
-## 5. Không sao chép nếu bên nhận chỉ cần đọc
+## 5. Do not copy if the recipient only needs to read
 
-Tạo bản sao có chi phí bộ nhớ và thời gian tỷ lệ với số phần tử. Với `ArrayList(Collection)`, các tham chiếu phần tử được đưa vào mảng lưu trữ mới. Nếu danh sách lớn và không cần sửa đổi, việc sao chép chỉ làm tăng cấp phát và công việc cần thực hiện.
+Creating a copy incurs memory and time costs proportional to the number of elements. With `ArrayList(Collection)`, element references are placed into a new backing array. If the list is large and needs no modification, copying only adds extra allocation and work.
 
 ```java
 import java.util.List;
@@ -203,11 +203,11 @@ List<String> names = source.stream()
     .filter(name -> !name.isBlank())
     .toList();
 
-// Đọc trực tiếp, không cần tạo ArrayList khác.
+// Read directly; no need to create another ArrayList.
 names.forEach(System.out::println);
 ```
 
-Nếu cần sắp xếp hoặc biến đổi thứ tự, ưu tiên thực hiện trong pipeline trước khi gọi `toList()`:
+If sorting or ordering transformations are needed, prefer doing them inside the pipeline before calling `toList()`:
 
 ```java
 import java.util.List;
@@ -221,11 +221,11 @@ List<String> sortedNames = source.stream()
     .toList();
 ```
 
-Chỉ tạo `ArrayList` nếu có yêu cầu chỉnh sửa sau khi thu thập, hoặc API đích yêu cầu một collection mutable cụ thể.
+Create an `ArrayList` only when modification is required after collection, or when a target API specifically requires a mutable collection.
 
-## 6. Bản sao giữ thứ tự, phần tử trùng lặp và null
+## 6. The copy preserves order, duplicates, and null
 
-`ArrayList(Collection)` giữ thứ tự iterator của collection nguồn và không loại bỏ phần tử trùng lặp. Nó cũng chấp nhận null:
+`ArrayList(Collection)` preserves the source collection's iterator order and does not remove duplicates. It also accepts null:
 
 ```java
 import java.util.ArrayList;
@@ -236,16 +236,16 @@ List<String> source = Stream.of("An", null, "An", "Bình").toList();
 List<String> copy = new ArrayList<>(source);
 
 System.out.println(copy); // [An, null, An, Bình]
-copy.add(null);            // Hợp lệ
+copy.add(null);            // Valid
 ```
 
-Nếu dữ liệu không được phép chứa null, hãy xác thực hoặc lọc trước khi sao chép. Nếu nghiệp vụ cần giữ null, `ArrayList` có thể lưu chúng. Việc tạo bản sao không tự làm sạch, sắp xếp hay loại bỏ trùng lặp dữ liệu.
+If data must not contain null, validate or filter before copying. If business logic needs to retain null, `ArrayList` can store them. Creating a copy does not automatically sanitize, sort, or deduplicate data.
 
-## 7. Defensive copy khi thiết kế API
+## 7. Defensive copying in API design
 
-Một class có thể muốn giữ quyền kiểm soát collection nội bộ. Khi nhận collection từ caller, tạo bản sao để caller không thể thay đổi cấu trúc nội bộ qua tham chiếu gốc. Khi trả dữ liệu ra ngoài, có thể trả bản sao mutable nếu hợp đồng cho phép người gọi chỉnh sửa độc lập.
+A class may want to retain control over an internal collection. When accepting a collection from a caller, make a copy so the caller cannot mutate internal structure through the original reference. When returning data externally, you can return a mutable copy if the contract permits callers to edit independently.
 
-Ví dụ một class lưu danh sách mutable nội bộ nhưng không chia sẻ trực tiếp tham chiếu đó:
+Example of a class storing an internal mutable list without sharing that reference directly:
 
 ```java
 import java.util.ArrayList;
@@ -268,31 +268,31 @@ class Playlist {
 }
 ```
 
-- Constructor sao chép đầu vào để thay đổi cấu trúc list gốc từ caller không ảnh hưởng đến cấu trúc `tracks` nội bộ.
-- `editableTracks()` trả về bản sao mutable. Thay đổi bản sao không sửa `tracks` bên trong.
-- `readOnlyTracks()` trả về một bản sao danh sách không sửa đổi được và không chấp nhận null; phù hợp khi component bảo đảm không có null và caller chỉ cần đọc.
+- The constructor copies the input so structural changes to the original list by the caller do not affect the internal `tracks` structure.
+- `editableTracks()` returns a mutable copy. Modifying the copy does not modify the internal `tracks`.
+- `readOnlyTracks()` returns an unmodifiable list copy that does not accept null; suitable when the component guarantees no nulls and the caller only needs to read.
 
-Các ví dụ này vẫn là defensive copy nông. Nếu phần tử là object mutable, caller có thể thay đổi trạng thái object thông qua tham chiếu phần tử được trả về. Khi cần đóng gói sâu, hãy dùng phần tử immutable hoặc sao chép từng phần tử ở cả chiều vào và chiều ra.
+These examples are still shallow defensive copies. If elements are mutable objects, callers can change object state through returned element references. When deep encapsulation is required, use immutable elements or copy each element on both input and output.
 
-## 8. Bản sao mutable không đồng nghĩa thread-safe
+## 8. A mutable copy does not imply thread-safety
 
-`ArrayList` mutable không tự đồng bộ hóa các thao tác. Tạo bản sao giúp tách cấu trúc danh sách khỏi nguồn, nhưng không làm cho các object phần tử trở nên thread-safe và cũng không cho phép nhiều thread sửa cùng `ArrayList` một cách an toàn.
+A mutable `ArrayList` does not automatically synchronize operations. Making a copy separates list structure from the source, but does not make element objects thread-safe and does not allow multiple threads to mutate the same `ArrayList` safely.
 
-Nếu bản sao chỉ thuộc quyền sử dụng của một thread, `ArrayList` thường phù hợp. Nếu chia sẻ cho nhiều thread, cần xác định rõ mô hình truy cập: chỉ đọc sau khi công bố an toàn, đồng bộ hóa khi có ghi, hoặc chọn collection concurrent nếu nghiệp vụ thực sự cần thao tác đồng thời.
+If the copy belongs exclusively to a single thread, `ArrayList` is usually appropriate. If shared across multiple threads, clearly define the access model: read-only after safe publication, synchronized on writes, or a concurrent collection if business logic genuinely requires concurrent operations.
 
-## 9. Cách chọn trong thực tế
+## 9. How to choose in practice
 
-| Nhu cầu của bên nhận | Cách làm phù hợp | Vì sao |
+| Recipient need | Appropriate approach | Why |
 | --- | --- | --- |
-| Chỉ duyệt, tra cứu hoặc hiển thị kết quả | Dùng trực tiếp `stream.toList()` | Không cần cấp phát thêm danh sách. |
-| Cần thêm, xóa, thay thế hoặc sắp xếp sau khi nhận kết quả | `new ArrayList<>(result)` | Tạo cấu trúc mutable độc lập. |
-| Pipeline ngay từ đầu phải trả `ArrayList` mutable | `collect(Collectors.toCollection(ArrayList::new))` | Thu thập trực tiếp vào loại collection đích. |
-| Nhận `List` từ caller nhưng cần sửa nội bộ | Sao chép vào `new ArrayList<>(input)` | Không phụ thuộc mutability của đối số và không sửa cấu trúc list gốc. |
-| Cần tách cả trạng thái của object mutable | Tạo bản sao từng phần tử hoặc snapshot immutable | Copy constructor chỉ sao chép tham chiếu phần tử. |
+| Only iterate, look up, or display results | Use `stream.toList()` directly | No need to allocate an extra list. |
+| Need to add, remove, replace, or sort after receiving results | `new ArrayList<>(result)` | Creates an independent mutable structure. |
+| Pipeline must return a mutable `ArrayList` from the start | `collect(Collectors.toCollection(ArrayList::new))` | Collects directly into the target collection type. |
+| Receive a `List` from a caller but need to modify it internally | Copy into `new ArrayList<>(input)` | Independent of argument mutability and avoids mutating the original list structure. |
+| Need to isolate mutable object state as well | Copy each element or create immutable snapshots | The copy constructor only copies element references. |
 
-Trước khi tạo bản sao, hãy trả lời ba câu hỏi: bên nhận có thực sự cần thay đổi cấu trúc danh sách không; có thể thu thập trực tiếp vào collection đích không; và có cần tách trạng thái object phần tử hay chỉ cần tách cấu trúc list? Những câu trả lời này xác định đúng cách sao chép và vị trí nên thực hiện.
+Before creating a copy, answer three questions: does the recipient genuinely need to change the list structure; can the pipeline collect directly into the target collection; and do element object states need isolation or only the list structure? These answers determine the right copying approach and where to perform it.
 
-## Tài liệu tham khảo
+## References
 
 - [ArrayList(Collection) – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html#%3Cinit%3E(java.util.Collection))
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())

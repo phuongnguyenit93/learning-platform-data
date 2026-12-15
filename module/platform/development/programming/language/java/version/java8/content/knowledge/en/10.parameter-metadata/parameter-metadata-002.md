@@ -1,24 +1,24 @@
-# Parameter và getParameters: đọc metadata tham số bằng Java Reflection
+# Parameter and `getParameters`: Reading Parameter Metadata with Java Reflection
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Từ Java 8, Reflection API cung cấp `java.lang.reflect.Parameter` và `Executable.getParameters()` để mô tả **từng tham số hình thức** (*formal parameter*) của phương thức hoặc constructor. Tính năng này vẫn được dùng trên các JDK hiện đại và hữu ích cho logging, dependency injection, command mapping, serialization, binding request, tài liệu API và các công cụ kiểm tra contract. Điều quan trọng là: **thông tin tên tham số không tự nhiên luôn có trong file `.class`**; cần hiểu lựa chọn biên dịch `-parameters` và cách xác minh `isNamePresent()`.
+Since Java 8, the Reflection API provides `java.lang.reflect.Parameter` and `Executable.getParameters()` to describe **each formal parameter** of a method or constructor. This feature is still used on modern JDKs and is helpful for logging, dependency injection, command mapping, serialization, request binding, API documentation, and contract-checking tools. Crucially, **parameter name information is not automatically always present in `.class` files**; you need to understand the `-parameters` compiler option and how to verify `isNamePresent()`.
 
-Bài học tập trung vào chủ đề **Parameter và getParameters** trong nhóm *Metadata tham số*, bao gồm:
+This lesson focuses on **Parameter and `getParameters`** under *Parameter Metadata*, including:
 
-- Tìm phương thức/constructor bằng `Method` hoặc `Constructor` rồi lấy `Parameter[]`.
-- Hiểu thứ tự tham số, `getName()`, `isNamePresent()`, và metadata ở classfile.
-- Phân biệt `getType()`, `getParameterizedType()` và `getAnnotatedType()`, đặc biệt với generics và type-use annotations.
-- Đọc annotation trên **declaration của parameter** bằng `getAnnotation()`; không nhầm với annotation nằm **trên kiểu**.
-- Kiểm `isVarArgs()`, `isImplicit()`, `isSynthetic()`, modifier và tham số do compiler sinh trong một số cấu trúc.
-- Biên dịch ví dụ hoàn chỉnh, đọc stdout xác định, kiểm tra trường hợp có và không có `-parameters`.
-- Dùng metadata an toàn trên hệ thống có nhiều toolchain/dependency, tránh dựa vào tên `arg0` như dữ liệu nghiệp vụ.
+- Finding a method or constructor via `Method` or `Constructor` and retrieving `Parameter[]`.
+- Understanding parameter order, `getName()`, `isNamePresent()`, and class-file metadata.
+- Distinguishing `getType()`, `getParameterizedType()`, and `getAnnotatedType()`, especially with generics and type-use annotations.
+- Reading annotations on a **parameter declaration** with `getAnnotation()`, without confusing them with annotations **on the type**.
+- Checking `isVarArgs()`, `isImplicit()`, `isSynthetic()`, modifiers, and compiler-generated parameters in certain constructs.
+- Compiling a complete example, reading deterministic stdout, and testing with and without `-parameters`.
+- Using metadata safely in systems with multiple toolchains/dependencies, avoiding reliance on `arg0` names as business data.
 
-API được bổ sung ở Java 8 nhưng **không lỗi thời**. Ví dụ chỉ dùng API Java 8-origin, có thể biên dịch với `javac --release 8` trên JDK còn được hỗ trợ. Với sản phẩm thực tế, hãy chọn release/JDK theo policy dự án; không cần cài một bản JDK cũ không còn bảo trì để học tính năng này.
+This API was added in Java 8 and is **not obsolete**. The standalone examples use only Java 8-origin APIs and can be compiled with `javac --release 8` on a supported JDK. For production projects, choose a release/JDK according to project policy; you do not need to install an unmaintained old JDK to learn this feature.
 
-## 2. Đối tượng `Parameter` là gì?
+## 2. What Is a `Parameter` Object?
 
-Xét phương thức:
+Consider the method:
 
 ~~~java
 public String send(String recipient, int attempts) {
@@ -26,9 +26,9 @@ public String send(String recipient, int attempts) {
 }
 ~~~
 
-Trong source, `recipient` và `attempts` là hai **formal parameters**. Khi đã load class, Reflection có thể trả danh sách đối tượng `Parameter` tương ứng. Mỗi `Parameter` giữ thông tin về một vị trí tham số của **một executable cụ thể**: tên nếu classfile có metadata phù hợp, kiểu, modifier, annotation, và mối liên hệ với method/constructor khai báo nó.
+In source code, `recipient` and `attempts` are two **formal parameters**. Once the class is loaded, Reflection can return the corresponding list of `Parameter` objects. Each `Parameter` holds information about one parameter position of **a specific executable**: its name (if the class file contains appropriate metadata), type, modifiers, annotations, and its link to the declaring method or constructor.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Class Api
@@ -36,13 +36,13 @@ Class Api
         ├── Parameter[0]                  -> type String, name recipient (*)
         └── Parameter[1]                  -> type int, name attempts (*)
 
-(*) Tên nguồn chỉ khả dụng qua getName() khi metadata tên thực sự được lưu
-    trong classfile; nếu không có, getName() tạo tên arg0, arg1.
+(*) The source name is only available via getName() when name metadata is actually
+    stored in the classfile; otherwise, getName() synthesizes arg0, arg1.
 ~~~
 
-`Method` và `Constructor` đều kế thừa `java.lang.reflect.Executable`, là nơi định nghĩa `getParameters()` và `getParameterCount()`. Không có `Parameter` chung cho local variable tùy ý bên trong thân hàm: `getParameters()` làm việc với **tham số của executable**, không quét toàn bộ stack/local variable.
+Both `Method` and `Constructor` extend `java.lang.reflect.Executable`, which defines `getParameters()` and `getParameterCount()`. There is no general `Parameter` object for arbitrary local variables inside a method body: `getParameters()` operates on **executable parameters**, not by scanning stack frames or local variables.
 
-### Nơi bắt đầu truy xuất
+### Where Retrieval Begins
 
 ~~~java
 import java.lang.reflect.Method;
@@ -56,27 +56,27 @@ Parameter[] parameters = method.getParameters();
 System.out.println(parameters.length); // 2
 ~~~
 
-Đây là đoạn minh họa: phải có class `Api` tương ứng. `getDeclaredMethod` chọn **đúng overload** bằng tên và các **kiểu tham số runtime** (`Class<?>`) theo thứ tự, không truyền tên source của tham số. Nếu `send(String)` và `send(String,int)` cùng tồn tại, `getDeclaredMethod("send", String.class, int.class)` chọn bản hai tham số.
+This is an illustrative snippet: a corresponding `Api` class must exist. `getDeclaredMethod` selects the **exact overload** by name and **runtime parameter types** (`Class<?>`) in order, without passing source parameter names. If both `send(String)` and `send(String,int)` exist, `getDeclaredMethod("send", String.class, int.class)` selects the two-parameter version.
 
-- `getMethod(...)` tìm **public method** theo quy tắc Reflection bao gồm method kế thừa phù hợp.
-- `getDeclaredMethod(...)` tìm method khai báo tại **class được chỉ định**, kể cả method không public; nó không tự tìm dọc mọi superclass.
-- `getDeclaredConstructor(...)` tìm constructor khai báo trên class. Constructor **không được kế thừa**.
-- `getParameters()` trả mảng theo **thứ tự tham số trong chữ ký executable** mà Reflection biểu diễn.
-- `getParameterCount()` trả số tham số theo mô hình Reflection; với các constructor đặc biệt có tham số ẩn/được sinh, số lượng có thể khác điều lập trình viên tưởng từ mã nguồn.
+- `getMethod(...)` looks up a **public method** per Reflection rules, including eligible inherited methods.
+- `getDeclaredMethod(...)` looks up a method declared directly on the **specified class**, including non-public methods; it does not walk up superclasses automatically.
+- `getDeclaredConstructor(...)` looks up a constructor declared on the class. Constructors are **not inherited**.
+- `getParameters()` returns an array in the **order of parameters in the executable signature** represented by Reflection.
+- `getParameterCount()` returns the parameter count according to the Reflection model; for special constructors with hidden/generated parameters, this count may differ from what a developer expects from source code.
 
-Reflection introspection không tự gọi `send`. Đọc `Parameter[]` là thao tác xem metadata; muốn thực thi method dùng `Method.invoke` với điều kiện truy cập và exception handling riêng.
+Reflection introspection does not invoke `send` on its own. Reading `Parameter[]` inspects metadata; to execute the method, use `Method.invoke` with its own access and exception-handling rules.
 
-## 3. Vì sao `-parameters` là bước bắt buộc khi cần tên gốc?
+## 3. Why `-parameters` Is Required When Original Names Are Needed
 
-Khi biên dịch Java, compiler không nhất thiết giữ **tên nguồn của formal parameters** ở metadata mà Java Reflection dùng. Đối với `javac`, tùy chọn:
+When compiling Java, the compiler does not necessarily preserve the **source names of formal parameters** in the metadata used by Java Reflection. For `javac`, the option:
 
 ~~~text
 javac -parameters -encoding UTF-8 ParameterMetadataDemo.java
 ~~~
 
-yêu cầu lưu tên của các parameter thuộc method/constructor được biên dịch trong **classfile attribute `MethodParameters`**. Tên này được `Parameter.getName()` trả về và `Parameter.isNamePresent()` báo `true` khi metadata chứa tên.
+instructs the compiler to store the parameter names of compiled methods/constructors in the **`MethodParameters` class-file attribute**. Those names are returned by `Parameter.getName()`, and `Parameter.isNamePresent()` reports `true` when the metadata contains names.
 
-Không có dữ liệu tên từ classfile, `Parameter.getName()` vẫn trả chuỗi tổng hợp theo vị trí:
+Without name data from the class file, `Parameter.getName()` still returns positional synthesized strings:
 
 ~~~text
 arg0
@@ -85,60 +85,60 @@ arg2
 ...
 ~~~
 
-và `isNamePresent()` là `false` đối với các tham số tương ứng. Đừng đồng nhất chuỗi `arg0` với tên đã viết ở source.
+and `isNamePresent()` is `false` for those corresponding parameters. Do not equate the string `arg0` with the name written in source.
 
-### `getParameters()` vẫn hoạt động nếu không có `-parameters`
+### `getParameters()` Still Works Without `-parameters`
 
-Đây là hiểu nhầm phổ biến. Không có `-parameters`:
+This is a common misconception. Without `-parameters`:
 
-- `getParameters().length` vẫn cho số tham số được Reflection mô tả.
-- `getType()` vẫn trả được kiểu ở runtime.
-- `getParameterizedType()` có thể trả generic type metadata nếu generic signature được lưu đúng theo classfile.
-- Parameter annotations vẫn có thể đọc theo retention/target phù hợp.
-- **Chỉ tên nguồn** không được đảm bảo; vì vậy phải kiểm `isNamePresent()` trước khi dùng tên làm key.
+- `getParameters().length` still gives the number of parameters modeled by Reflection.
+- `getType()` still returns the runtime type.
+- `getParameterizedType()` can still return generic type metadata if the generic signature is properly stored in the class file.
+- Parameter annotations can still be read according to their retention and target.
+- **Only the source name** is not guaranteed; therefore, check `isNamePresent()` before using the name as a key.
 
-`isNamePresent()` không hỏi “chuỗi getName() có khác rỗng không?”. Nó kiểm tên được lưu theo `MethodParameters`. Một tên trông giống tên nguồn không nhất thiết là điều bảo đảm nghiệp vụ khi code bị obfuscate/transform.
+`isNamePresent()` does not ask "is `getName()` non-empty?". It checks whether the name is stored via `MethodParameters`. A name that looks like a source name is not a business guarantee if code has been obfuscated or transformed.
 
-### `-g` hoặc `-g:vars` không thay thế `-parameters`
+### `-g` or `-g:vars` Does Not Replace `-parameters`
 
-`-g` dùng để tạo debug information như thông tin dòng hoặc local variable table. Debug metadata có mục đích khác `MethodParameters` và **không phải hợp đồng của `Executable.getParameters()`**. Một thư viện dựa vào `getName()` nên cấu hình trực tiếp `-parameters` cho **module chứa class khai báo method/constructor** cần introspection, thay vì tin rằng IDE/debug build đã đủ.
+`-g` generates debug information such as line numbers or local variable tables. Debug metadata serves a different purpose from `MethodParameters` and **is not the contract of `Executable.getParameters()`**. A library that relies on `getName()` should configure `-parameters` directly for the **module containing the class that declares the method/constructor** needing introspection, rather than trusting that an IDE/debug build is sufficient.
 
-Nếu app A dùng reflection trên class được biên dịch trong thư viện B, chỉ bật `-parameters` ở A **không thể bổ sung tên cho file class B đã đóng gói**. Phải biên dịch và đóng gói chính B có metadata phù hợp.
+If application A uses reflection on a class compiled in library B, enabling `-parameters` only in A **cannot add names to already-packaged class files in B**. B itself must be compiled and packaged with the appropriate metadata.
 
-## 4. Các API quan trọng của `Parameter`
+## 4. Important APIs of `Parameter`
 
-| API | Trả về | Cần hiểu |
+| API | Returns | What to Understand |
 | --- | --- | --- |
-| `getName()` | `String` | Tên từ classfile hoặc tên tổng hợp `argN` |
-| `isNamePresent()` | `boolean` | Có tên formal parameter trong `MethodParameters` hay không |
-| `getType()` | `Class<?>` | Kiểu runtime đã xóa generic arguments (*erasure*) |
-| `getParameterizedType()` | `Type` | Thông tin generic type của tham số khi có |
-| `getAnnotatedType()` | `AnnotatedType` | Cây kiểu và type-use annotations của tham số |
-| `getAnnotation(SomeAnnotation.class)` | annotation hoặc `null` | Annotation ở **parameter declaration** có retention runtime |
-| `getAnnotations()` / `getDeclaredAnnotations()` | mảng annotation | Annotations gắn vào parameter declaration |
-| `getDeclaringExecutable()` | `Executable` | Method hoặc constructor đã khai báo parameter |
-| `getModifiers()` | `int` | Cờ modifier của formal parameter, có thể phân tích bằng `Modifier` |
-| `isVarArgs()` | `boolean` | Parameter có vai trò variable arity ở một varargs method/constructor |
-| `isImplicit()` | `boolean` | Parameter được ngôn ngữ khai báo ngầm theo JLS |
-| `isSynthetic()` | `boolean` | Parameter do compiler tạo, không được khai báo trực tiếp hoặc ngầm trong source theo JLS |
+| `getName()` | `String` | Name from the class file, or synthesized `argN` |
+| `isNamePresent()` | `boolean` | Whether a formal parameter name is present in `MethodParameters` |
+| `getType()` | `Class<?>` | Runtime type with generic arguments removed (*erasure*) |
+| `getParameterizedType()` | `Type` | Generic type information of the parameter when available |
+| `getAnnotatedType()` | `AnnotatedType` | Type tree and type-use annotations of the parameter |
+| `getAnnotation(SomeAnnotation.class)` | annotation or `null` | Annotation on the **parameter declaration** with `RUNTIME` retention |
+| `getAnnotations()` / `getDeclaredAnnotations()` | annotation array | Annotations attached to the parameter declaration |
+| `getDeclaringExecutable()` | `Executable` | Method or constructor that declared the parameter |
+| `getModifiers()` | `int` | Modifier flags of the formal parameter, inspectable with `Modifier` |
+| `isVarArgs()` | `boolean` | Whether the parameter serves as the variable-arity parameter of a varargs method/constructor |
+| `isImplicit()` | `boolean` | Parameter implicitly declared by the language per the JLS |
+| `isSynthetic()` | `boolean` | Parameter generated by the compiler, neither explicitly nor implicitly declared in source per the JLS |
 
-`Parameter` triển khai `AnnotatedElement`, nên có cả API lấy repeatable annotations theo type. **Không** có method `Parameter.getDefaultValue()` cho giá trị mặc định của một formal parameter: Java thông thường không có default argument values trong declaration method như một số ngôn ngữ khác.
+`Parameter` implements `AnnotatedElement`, so it also provides APIs for retrieving repeatable annotations by type. There is **no** `Parameter.getDefaultValue()` method for a formal parameter's default value: standard Java does not have default argument values in method declarations as some other languages do.
 
-### `getType()` và `getParameterizedType()` khác nhau thế nào?
+### How Do `getType()` and `getParameterizedType()` Differ?
 
-Với:
+Given:
 
 ~~~java
 void accept(java.util.List<String> messages) {}
 ~~~
 
-`getType()` trả `java.util.List.class`. `getParameterizedType()` có thể trả một `ParameterizedType` mô tả `java.util.List<java.lang.String>`. Đây là **metadata về generic signature**, không làm JVM tạo một class riêng cho `List<String>`. Tại runtime, generic type erasure vẫn áp dụng.
+`getType()` returns `java.util.List.class`. `getParameterizedType()` can return a `ParameterizedType` describing `java.util.List<java.lang.String>`. This is **metadata about the generic signature**, and does not cause the JVM to create a separate class for `List<String>`. At runtime, generic type erasure still applies.
 
-Với type variable `<T extends Number> void add(T amount)`, `getParameterizedType()` có thể cung cấp `TypeVariable` trong khi `getType()` phản ánh erasure tương ứng. Vì vậy không ép mọi giá trị `Type` thành `Class<?>`.
+With a type variable `<T extends Number> void add(T amount)`, `getParameterizedType()` can provide a `TypeVariable` while `getType()` reflects the corresponding erasure. Therefore, do not cast every `Type` value to `Class<?>`.
 
-### `getAnnotatedType()` dùng để làm gì?
+### What Is `getAnnotatedType()` Used For?
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -146,17 +146,17 @@ import java.util.List;
 void accept(List<@TypeMark("item") String> messages) {}
 ~~~
 
-Nếu `@TypeMark` có `@Target(TYPE_USE)` và `@Retention(RUNTIME)`, `getAnnotatedType()` của parameter phản ánh type `List<...>`. Với `List<@TypeMark String>`, annotation ở **type argument `String`**, vì vậy cần:
+If `@TypeMark` has `@Target(TYPE_USE)` and `@Retention(RUNTIME)`, the parameter's `getAnnotatedType()` reflects the type `List<...>`. For `List<@TypeMark String>`, the annotation is on the **type argument `String`**, so you must:
 
-1. Cast root `AnnotatedType` sang `AnnotatedParameterizedType` khi kiểu thực tế là parameterized type.
-2. Lấy `getAnnotatedActualTypeArguments()[0]`.
-3. Gọi `getAnnotation(TypeMark.class)` ở **node String**, không chỉ ở root `List`.
+1. Cast the root `AnnotatedType` to `AnnotatedParameterizedType` when the actual type is a parameterized type.
+2. Retrieve `getAnnotatedActualTypeArguments()[0]`.
+3. Call `getAnnotation(TypeMark.class)` on the **`String` node**, not only on the root `List`.
 
-Mục 6 có chương trình chạy được minh họa đúng cách truy xuất.
+Section 6 has a runnable program demonstrating this exact retrieval pattern.
 
-## 5. Declaration annotation khác type-use annotation
+## 5. Declaration Annotations vs. Type-Use Annotations
 
-Đây là điểm thường gây lỗi khi làm framework mapping. Java phân biệt nơi gắn annotation:
+This is a frequent source of bugs when building mapping frameworks. Java distinguishes where an annotation is attached:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -173,7 +173,7 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-Khi viết:
+When written as:
 
 ~~~java
 void process(
@@ -181,18 +181,18 @@ void process(
 ) {}
 ~~~
 
-- `@BindingName("customer")` là **parameter declaration annotation**. Đọc bằng `Parameter.getAnnotation(BindingName.class)` (nếu retention là `RUNTIME`).
-- `@TypeMark("element")` là type-use annotation trên **String làm generic argument**. Đọc từ cây `Parameter.getAnnotatedType()` rồi đi xuống annotated type argument.
-- Một type-use annotation nằm ngay ở root parameter type có thể được đọc qua `getAnnotatedType().getAnnotation(...)`, không mặc nhiên là một declaration annotation.
-- Nếu annotation hỗ trợ nhiều targets, vị trí cú pháp và quy tắc của Java có thể dẫn đến nhiều diễn giải; hãy chọn `@Target` rõ và kiểm bằng reflection trên classfile thực tế.
+- `@BindingName("customer")` is a **parameter declaration annotation**. Read it with `Parameter.getAnnotation(BindingName.class)` (if retention is `RUNTIME`).
+- `@TypeMark("element")` is a type-use annotation on **`String` as a generic argument**. Read it from the `Parameter.getAnnotatedType()` tree and descend into the annotated type argument.
+- A type-use annotation placed directly on the root parameter type can be read via `getAnnotatedType().getAnnotation(...)`, and is not automatically a declaration annotation.
+- If an annotation supports multiple targets, syntactic placement and Java rules can lead to different interpretations; pick a clear `@Target` and verify with reflection on the actual class file.
 
-Không dùng `Parameter.getAnnotations()` để tuyên bố “không có type annotations” vì mảng đó không quét mọi node trong `AnnotatedType`. Tương tự, `getParameterizedType()` không tự trả type-use annotation đầy đủ; bạn cần `getAnnotatedType()` nếu mục tiêu là metadata trên từng lần dùng kiểu.
+Do not call `Parameter.getAnnotations()` and claim "there are no type annotations" because that array does not traverse every node in `AnnotatedType`. Likewise, `getParameterizedType()` does not automatically return full type-use annotations; you need `getAnnotatedType()` when the goal is metadata on individual type uses.
 
-**Retention quan trọng:** Với `@Retention(SOURCE)`, runtime reflection không thấy. Với `CLASS`, classfile có thể lưu metadata nhưng core reflection không expose như runtime-visible annotations. Với `RUNTIME` và một vị trí reflection hỗ trợ, metadata mới có thể được lấy qua `getAnnotation`/`AnnotatedType`.
+**Retention matters:** With `@Retention(SOURCE)`, runtime reflection does not see it. With `CLASS`, the class file can store the metadata, but core reflection does not expose it as runtime-visible annotations. Only with `RUNTIME` and a reflection-supported location can the metadata be retrieved via `getAnnotation`/`AnnotatedType`.
 
-## 6. Ví dụ Java hoàn chỉnh: `ParameterMetadataDemo.java`
+## 6. Complete Java Example: `ParameterMetadataDemo.java`
 
-Tạo **`ParameterMetadataDemo.java`** (UTF-8). Chương trình sử dụng Reflection trên method, constructor, varargs, declaration annotation và nested type-use annotation. Tất cả interface/annotation/class liên quan nằm trong cùng một public class nên chỉ cần một file.
+Create **`ParameterMetadataDemo.java`** (UTF-8). The program uses Reflection on a method, constructor, varargs, declaration annotation, and nested type-use annotation. All related interfaces/annotations/classes reside inside a single public class, so only one file is needed.
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -284,16 +284,16 @@ public final class ParameterMetadataDemo {
 }
 ~~~
 
-**Lệnh biên dịch và chạy** trên JDK hiện đại có `javac` hỗ trợ target 8:
+**Compile and run** on a modern JDK whose `javac` supports target 8:
 
 ~~~text
 javac --release 8 -parameters -encoding UTF-8 ParameterMetadataDemo.java
 java ParameterMetadataDemo
 ~~~
 
-Có thể biên dịch theo release JDK của dự án thay vì `8` nếu không có yêu cầu tương thích bytecode cũ; phần trọng tâm ở đây là **`-parameters`**. Khi biên dịch lại để so sánh có/không flag, hãy xóa hoặc ghi đè toàn bộ các `.class` của ví dụ một cách nhất quán để tránh trộn output cũ. Không thay đổi các file build của sản phẩm chỉ để làm bài thực hành.
+You can compile against your project's JDK release instead of `8` if legacy bytecode compatibility is not required; the key element here is **`-parameters`**. When recompiling to compare with/without the flag, delete or overwrite all `.class` files of the example consistently to avoid mixing stale output. Do not alter production build files just for practice exercises.
 
-**Stdout chính xác, 8 dòng khi có `-parameters`:**
+**Exact stdout, 8 lines with `-parameters`:**
 
 ~~~text
 send count: 2
@@ -306,28 +306,28 @@ type annotation: element
 constructor count: 0
 ~~~
 
-### Giải thích từng kết quả
+### Explanation of Each Result
 
-1. `getParameterCount()` cho `send(String,int)` là **2**, đúng chữ ký source.
-2. Tham số `destination` có tên được lưu do `-parameters`, nên `getName()` trả `destination` và `isNamePresent() == true`. `getType().getSimpleName()` là `String`. `@ParamLabel("destination")` có retention runtime nên `getAnnotation` đọc được nhãn.
-3. `retryCount` cũng có tên từ classfile; kiểu primitive là `int` và không có `ParamLabel` nên nhãn là `-`.
-4. `batch` được khai báo varargs: `Method.isVarArgs() == true`. Tham số `items` **không** là varargs, còn `tags` là parameter cuối cùng `String...` nên flags là `false/true`.
-5. `getParameterizedType()` của `items` mô tả `java.util.List<java.lang.String>`; `getType()` trả raw class `java.util.List`.
-6. `getAnnotatedType()` tại `items` là `AnnotatedParameterizedType`; annotated actual argument là `String` có `@TypeMark("element")`, vì vậy in `element`.
-7. `Api()` là constructor không có formal parameters, nên mảng trả về có độ dài **0**.
+1. `getParameterCount()` for `send(String,int)` is **2**, matching the source signature.
+2. The parameter `destination` has its name stored due to `-parameters`, so `getName()` returns `destination` and `isNamePresent() == true`. `getType().getSimpleName()` is `String`. `@ParamLabel("destination")` has `RUNTIME` retention, so `getAnnotation` reads the label.
+3. `retryCount` also gets its name from the class file; its primitive type is `int`, and it has no `ParamLabel`, so its label is `-`.
+4. `batch` is declared varargs: `Method.isVarArgs() == true`. The `items` parameter is **not** varargs, while `tags` is the final `String...` parameter, so the flags are `false/true`.
+5. `getParameterizedType()` of `items` describes `java.util.List<java.lang.String>`; `getType()` returns the raw class `java.util.List`.
+6. `getAnnotatedType()` on `items` is `AnnotatedParameterizedType`; the annotated actual argument is `String` carrying `@TypeMark("element")`, so it prints `element`.
+7. `Api()` is a constructor with no formal parameters, so the returned array has length **0**.
 
-Ví dụ này không dựa vào thứ tự iteration của collection, network hay thời gian, nên stdout là xác định với compiler/JDK thực thi đúng hợp đồng và flag đã nêu. Nó không chứng minh annotation tự áp đặt ràng buộc nghiệp vụ; annotation chỉ được đọc qua Reflection.
+This example does not depend on collection iteration order, network, or time, so stdout is deterministic with a compiler/JDK following the stated contract and flags. It does not prove that annotations automatically enforce business constraints; the annotations are merely read via Reflection.
 
-## 7. Thử nghiệm không bật `-parameters`
+## 7. Experimenting Without `-parameters`
 
-Chạy một lần build khác **không có `-parameters`**, bảo đảm biên dịch lại file `ParameterMetadataDemo.java` chứ không dùng classfile cũ:
+Run another build **without `-parameters`**, ensuring `ParameterMetadataDemo.java` is recompiled rather than reusing stale class files:
 
 ~~~text
 javac --release 8 -encoding UTF-8 ParameterMetadataDemo.java
 java ParameterMetadataDemo
 ~~~
 
-Với các method thông thường như `Api.send` trong chương trình, kỳ vọng sự khác biệt chính:
+For regular methods like `Api.send` in the program, expect the primary difference:
 
 ~~~text
 send count: 2
@@ -335,29 +335,29 @@ parameter: arg0 / false / String / destination
 parameter: arg1 / false / int / -
 ~~~
 
-Đây chỉ là **ba dòng đầu** để minh họa sự thay đổi; các dòng còn lại của chương trình vẫn có thể giống lần chạy với `-parameters` vì generic signature, annotation retention và varargs metadata không phụ thuộc trực tiếp vào tên formal parameters.
+These are only the **first three lines** to illustrate the change; the remaining lines of the program can remain identical to the `-parameters` run because generic signatures, annotation retention, and varargs metadata do not depend directly on formal parameter names.
 
-**Phân tích:**
+**Analysis:**
 
-- `getParameters()` vẫn có hai phần tử; compiler không “xóa tham số”.
-- `getName()` trả tên tổng hợp `arg0` và `arg1`; `isNamePresent()` trả false.
-- Annotation `@ParamLabel("destination")` vẫn đọc được vì được khai báo `@Retention(RUNTIME)`, độc lập với `-parameters`.
-- `getParameterizedType()` và `getAnnotatedType()` vẫn có thể phản ánh generic/type-use metadata bình thường vì thông tin này nằm ở cơ chế classfile khác.
-- Không dùng tên `arg0`/`arg1` làm khóa JSON hoặc tên query parameter nếu application contract kỳ vọng tên source. Cần policy rõ khi metadata thiếu.
+- `getParameters()` still has two elements; the compiler does not "remove parameters".
+- `getName()` returns the synthesized names `arg0` and `arg1`; `isNamePresent()` returns `false`.
+- The annotation `@ParamLabel("destination")` is still readable because it is declared with `@Retention(RUNTIME)`, independent of `-parameters`.
+- `getParameterizedType()` and `getAnnotatedType()` can still reflect generic/type-use metadata normally because that information resides in different class-file mechanisms.
+- Do not use `arg0`/`arg1` as JSON keys or query parameter names if the application contract expects source names. A clear policy is needed when metadata is missing.
 
-Có thể kiểm tra classfile bằng:
+You can inspect the class file with:
 
 ~~~text
 javap -v -p 'ParameterMetadataDemo$Api'
 ~~~
 
-Với shell hỗ trợ single-quote literal (Bash/PowerShell), câu lệnh trên giữ ký tự `$` trong tên nested class. Trên `cmd.exe`, dùng quy tắc quote tương ứng. Tìm phần `MethodParameters` của method `send`. Nó thể hiện tên parameter khi class đã được compile với `-parameters`. Đừng nhầm với `LocalVariableTable` từ debug info.
+In shells that support single-quote literals (Bash/PowerShell), the command above preserves the `$` character in the nested class name. On `cmd.exe`, use the corresponding quoting rules. Look for the `MethodParameters` section of the `send` method. It shows the parameter names when the class was compiled with `-parameters`. Do not confuse it with `LocalVariableTable` from debug info.
 
-**Giới hạn:** Một số cấu trúc đặc biệt (ví dụ record constructors, enum hoặc class do compiler/tool tạo) có quy tắc và metadata khác; không suy luận tất cả executable của mọi compiler theo ví dụ hai method bình thường này. Kiểm từng class thực tế bằng `isNamePresent()`.
+**Limitation:** Some special constructs (e.g., record constructors, enums, or compiler/tool-generated classes) have different rules and metadata; do not extrapolate all executables of every compiler from this two-regular-method example. Check each actual class using `isNamePresent()`.
 
-## 8. Constructor và `Executable.getParameters()`
+## 8. Constructors and `Executable.getParameters()`
 
-`getParameters()` dùng được cho cả method và constructor vì cả hai đều là `Executable`:
+`getParameters()` works for both methods and constructors because both are `Executable`:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -371,70 +371,70 @@ class Order {
     }
 }
 
-// Trong một method:
+// Inside a method:
 Constructor<Order> ctor = Order.class.getDeclaredConstructor(String.class);
 Parameter[] ctorParams = ctor.getParameters();
 // ctorParams.length == 1
 ~~~
 
-Đoạn trên chỉ là **mã minh họa**; `Order` không phải file độc lập có `main`. Nếu được biên dịch với `-parameters`, có thể đọc tên `code` từ constructor này khi classfile chứa metadata như dự kiến.
+The snippet above is **illustrative code**; `Order` is not a standalone file with `main`. If compiled with `-parameters`, the name `code` can be read from this constructor when the class file contains the expected metadata.
 
-Đừng giả định compiler hoặc framework có thể gọi `getParameters()` trên mọi constructor rồi thấy đúng **danh sách chữ ký source**. Với class không static lồng bên trong class khác, constructor của inner class thường cần **đối tượng outer** và binary signature có thể chứa tham số bổ sung. Enum constructor và các trường hợp compiler-generated khác có parameter/metadata riêng. Khi viết reflection mapper, phải xử lý các loại này thay vì giả định mọi `Parameter[]` chỉ gồm tham số user ghi trực tiếp.
+Do not assume a compiler or framework can call `getParameters()` on every constructor and always see the exact **source signature list**. For a non-static class nested inside another class, the inner class constructor typically needs the **outer object**, and the binary signature may contain an additional parameter. Enum constructors and other compiler-generated cases have their own parameters and metadata. When writing a reflection mapper, handle these cases instead of assuming every `Parameter[]` consists solely of parameters directly written by the user.
 
-### Phân biệt `getDeclaredConstructors()` và `getDeclaredConstructor(...)`
+### Distinguishing `getDeclaredConstructors()` and `getDeclaredConstructor(...)`
 
 ~~~java
 java.lang.reflect.Constructor<?>[] all =
     SomeType.class.getDeclaredConstructors();
 ~~~
 
-Một class có thể có nhiều overload constructor; inspect từng constructor và parameter riêng, tránh lấy phần tử thứ nhất rồi kết luận “constructor mặc định”. Thứ tự mảng reflection của các member **không phải thứ tự source đảm bảo**. Nếu cần constructor cụ thể, chọn theo signature; nếu cần duyệt, sort theo một tiêu chí rõ và không dựa vào index ngẫu nhiên.
+A class may have multiple overloaded constructors; inspect each constructor and its parameters individually, rather than grabbing the first element and assuming it is the "default constructor". The reflection array order of members is **not guaranteed to match source order**. If you need a specific constructor, select by signature; if iterating, sort by an explicit criterion rather than relying on an arbitrary index.
 
-Nếu class không có constructor zero-argument, gọi `getDeclaredConstructor()` sẽ ném `NoSuchMethodException`; flag `-parameters` không thay đổi việc constructor đó tồn tại hay không.
+If a class has no zero-argument constructor, calling `getDeclaredConstructor()` throws `NoSuchMethodException`; the `-parameters` flag does not change whether that constructor exists.
 
-## 9. `isVarArgs()` và kiểu `String...`
+## 9. `isVarArgs()` and the `String...` Type
 
-Trong Java, một method varargs dùng dấu `...` ở formal parameter cuối cùng:
+In Java, a varargs method uses `...` on the last formal parameter:
 
 ~~~java
 void log(String level, String... messages) {
 }
 ~~~
 
-Ở reflection:
+In reflection:
 
-- `getParameters()` có **hai** phần tử, không phải một phần tử cho mỗi argument được truyền tại runtime.
-- `getType()` của parameter `messages` là `String[].class`, vì varargs dựa trên array ở runtime.
-- `Method.isVarArgs()` trả `true`; `Parameter.isVarArgs()` trả `true` cho parameter biểu diễn variable argument list (tham số cuối).
-- `getName()` của `messages` vẫn cần metadata tên như các parameter khác.
+- `getParameters()` has **two** elements, not one element per argument passed at runtime.
+- `getType()` of parameter `messages` is `String[].class`, because varargs is backed by an array at runtime.
+- `Method.isVarArgs()` returns `true`; `Parameter.isVarArgs()` returns `true` for the parameter representing the variable argument list (the last parameter).
+- `getName()` of `messages` still requires name metadata just like other parameters.
 
 ~~~java
-// Trong một method đã có Method m trỏ đúng tới log:
+// Inside a method that already has Method m pointing to log:
 for (java.lang.reflect.Parameter p : m.getParameters()) {
     System.out.println(p.getType().getTypeName()
         + " / " + p.isVarArgs());
 }
 ~~~
 
-Khi kiểm overload bằng `getDeclaredMethod("log", String.class, String[].class)`, hãy dùng **`String[].class`**, không có một `String...class` riêng. Nếu dùng `Method.invoke` cho varargs, còn có quy tắc đóng gói argument mảng khi qua API varargs của reflection; đó là câu chuyện invocation riêng, không đổi mô hình `Parameter`.
+When checking overloads via `getDeclaredMethod("log", String.class, String[].class)`, use **`String[].class`**; there is no separate `String...class` literal. If using `Method.invoke` for varargs, there are additional array-wrapping rules when passing through reflection's varargs API; that is a separate invocation concern and does not alter the `Parameter` model.
 
-**Điểm thiết kế:** Việc một framework nhìn thấy array parameter không cho phép tự suy ra đây là `varargs`; phải xem metadata `isVarArgs()`. Ngược lại, nếu cần kiểm dữ liệu thực tế của từng phần tử, phải kiểm nội dung mảng do caller truyền, không chỉ metadata kiểu.
+**Design point:** Seeing an array parameter does not allow a framework to infer it is `varargs`; it must inspect `isVarArgs()` metadata. Conversely, if individual element values need checking, inspect the array contents passed by the caller, not just the type metadata.
 
-## 10. `isImplicit()` và `isSynthetic()`: tránh suy đoán
+## 10. `isImplicit()` and `isSynthetic()`: Avoid Guessing
 
-Hai method này dễ bị nhầm với “tên bị thiếu” hoặc “compiler tối ưu”:
+These two methods are easily confused with "missing name" or "compiler optimization":
 
-- `isImplicit()`: parameter được **khai báo ngầm theo quy tắc của ngôn ngữ Java**, không có declarator nguồn bình thường cho parameter đó.
-- `isSynthetic()`: parameter là **cấu trúc do compiler tạo**, không được khai báo trực tiếp hoặc ngầm trong source theo cách JLS mô tả.
-- `isNamePresent()`: **hoàn toàn khác** — chỉ hỏi tên parameter có trong metadata classfile không.
-- `isVarArgs()`: hỏi về vai trò variable-arity, không liên quan trực tiếp hai cờ trên.
+- `isImplicit()`: the parameter is **implicitly declared according to Java language rules**, with no ordinary source declarator for that parameter.
+- `isSynthetic()`: the parameter is a **compiler-generated construct**, neither explicitly nor implicitly declared in source as described by the JLS.
+- `isNamePresent()`: **completely different** — it only asks whether the parameter name is present in class-file metadata.
+- `isVarArgs()`: asks about the variable-arity role, unrelated to the two flags above.
 
-Ví dụ các constructor của non-static inner class có thể có enclosing-instance parameter ở binary-level; enum constructor có thông tin tham số do ngôn ngữ/compiler cần phục vụ cơ chế enum. Các cờ/metadata cụ thể phụ thuộc tình huống, compiler và classfile. **Không dùng quy tắc cứng “bỏ Parameter[0] nếu tên arg0”**: đó có thể là tham số nghiệp vụ bình thường bị thiếu metadata tên.
+For instance, constructors of non-static inner classes may have an enclosing-instance parameter at the binary level; enum constructors carry parameter information required by the language/compiler for enum mechanics. Specific flags and metadata depend on the situation, compiler, and class file. **Do not apply a rigid rule like "skip `Parameter[0]` if its name is `arg0`"**: it could be a normal business parameter that merely lacks name metadata.
 
-Một cách quan sát có ích:
+A useful way to inspect them:
 
 ~~~java
-// Code fragment trong một công cụ inspection:
+// Code fragment inside an inspection tool:
 for (java.lang.reflect.Parameter p : executable.getParameters()) {
     System.out.println(p.getName()
         + " | namePresent=" + p.isNamePresent()
@@ -444,38 +444,38 @@ for (java.lang.reflect.Parameter p : executable.getParameters()) {
 }
 ~~~
 
-Với một API phục vụ binding, thiết kế rule dựa vào **cấu trúc executable**, type, annotation, các flag đã được xác nhận, và compiler versions được hỗ trợ. Đừng đoán theo `argN`. Nếu cần phân biệt source-level và bytecode-level signature của generated class, thêm unit test với bản compiler/build thực tế.
+For a binding API, design rules around **executable structure**, types, annotations, verified flags, and supported compiler versions. Do not guess based on `argN`. If you need to distinguish source-level and bytecode-level signatures of generated classes, add unit tests with the actual compiler/build.
 
-### `getModifiers()` không phải cách duy nhất biết parameter
+### `getModifiers()` Is Not the Only Way to Understand a Parameter
 
-`Parameter.getModifiers()` cho bit mask modifier theo mô hình Reflection. Có thể dùng `java.lang.reflect.Modifier` để phân tích modifier được hỗ trợ, nhưng không nên suy ra annotation hoặc name presence chỉ từ mask này. `final` trên parameter source có thể được phản ánh khi metadata thích hợp; việc field/method có modifier `final` là vấn đề khác.
+`Parameter.getModifiers()` returns the modifier bitmask per the Reflection model. You can use `java.lang.reflect.Modifier` to inspect supported modifiers, but you should not infer annotations or name presence from this mask alone. `final` on a source parameter can be reflected when appropriate metadata is stored; whether a field or method is `final` is a separate matter.
 
-## 11. Tên tham số và generic/type-use annotations khi dùng framework
+## 11. Parameter Names and Generic/Type-Use Annotations in Frameworks
 
-Các framework dùng reflection có thể muốn ánh xạ:
+Frameworks using reflection often want to map:
 
 ~~~text
 Request field name -> formal parameter -> converter -> value -> method invocation
 ~~~
 
-Nếu tên formal parameter là một phần API contract, bạn cần chính sách rõ ràng:
+If formal parameter names are part of the API contract, you need an explicit policy:
 
-1. Bật `-parameters` cho các module chứa endpoint, constructor dependency-injection hoặc method cần map theo tên.
-2. Tại startup/test, kiểm `Parameter.isNamePresent()` và fail sớm hoặc fallback sang annotation **tường minh** (ví dụ annotation binding của framework thực sự đang dùng).
-3. Không giả định framework/library tự đọc `getName()` trong mọi trường hợp; kiểm tài liệu version đang hỗ trợ vì có công cụ dùng index/annotation khác.
-4. Nếu qua obfuscator, bytecode optimizer, shading/relocation hoặc code generator, xác minh `MethodParameters` có được giữ và tên có thay đổi hay không.
-5. Với deployment nhiều module, kiểm artifact **đã đóng gói và chạy thật**, không chỉ class trong IDE.
-6. Không dùng tên tham số từ reflection làm căn cứ **phân quyền** hoặc validation dữ liệu đầu vào. Đây là metadata giúp binding, không phải bằng chứng dữ liệu an toàn.
+1. Enable `-parameters` for modules containing endpoints, dependency-injection constructors, or methods requiring name-based mapping.
+2. At startup or in tests, check `Parameter.isNamePresent()` and fail early or fall back to an **explicit** annotation (such as the binding annotation of the framework actually in use).
+3. Do not assume a framework/library automatically reads `getName()` in all cases; check documentation for your supported version, as some tools use indices or other annotations.
+4. If passing through an obfuscator, bytecode optimizer, shading/relocation, or code generator, verify whether `MethodParameters` is preserved and whether names change.
+5. In multi-module deployments, verify the **actual packaged and running artifact**, not just classes in the IDE.
+6. Do not use reflected parameter names as a basis for **authorization** or input data validation. This is metadata for binding, not proof of safe data.
 
-Khi annotation hỗ trợ binding như `@ParamLabel` ở ví dụ chính, hãy phân biệt nhãn tường minh này với tên Java source: `getAnnotation(ParamLabel.class).value()` có thể độc lập với `getName()`, và một framework có thể chọn ưu tiên annotation để đảm bảo contract ổn định khi refactor tên source. Điều đó cần được ghi thành rule và test, không đoán.
+When a binding annotation such as `@ParamLabel` in the main example is used, distinguish that explicit label from the Java source name: `getAnnotation(ParamLabel.class).value()` can be independent of `getName()`, and a framework may prefer the annotation to keep the contract stable across source renames. That rule should be documented and tested, not guessed.
 
-### Tên source không phải API ổn định mặc định
+### Source Names Are Not a Stable Contract by Default
 
-Đổi tên `recipient` thành `target` trong source rồi recompile có thể **không** làm thay đổi JVM method descriptor `(Ljava/lang/String;I)Ljava/lang/String;`, nhưng làm thay đổi thông tin tên nếu build lưu `MethodParameters`. Một application bind theo tên có thể hỏng **hành vi** dù binary method vẫn tồn tại. Khi đổi tên parameter của public API, review các client/framework có đọc metadata hay không.
+Renaming `recipient` to `target` in source and recompiling may **not** change the JVM method descriptor `(Ljava/lang/String;I)Ljava/lang/String;`, yet it changes the name metadata if the build stores `MethodParameters`. A name-binding application can break **in behavior** even though the binary method still exists. When renaming parameters of a public API, review whether clients or frameworks read that metadata.
 
-## 12. Kiểm thử đảm bảo metadata có mặt trong bản build
+## 12. Testing That Metadata Is Present in the Build
 
-Để test ổn định, tách thành hai thư mục output khác nhau để tránh classfile cũ:
+For reliable testing, separate two output directories to avoid stale class files:
 
 ~~~text
 metadata-test/
@@ -484,7 +484,7 @@ metadata-test/
   without-names/
 ~~~
 
-Tại thư mục `metadata-test`:
+From the `metadata-test` directory:
 
 ~~~text
 javac --release 8 -parameters -encoding UTF-8 -d with-names sources/ParameterMetadataDemo.java
@@ -494,116 +494,116 @@ javac --release 8 -encoding UTF-8 -d without-names sources/ParameterMetadataDemo
 java -cp without-names ParameterMetadataDemo
 ~~~
 
-Trên Windows và Unix, ví dụ `-cp` một thư mục không có classpath separator nên cú pháp giống nhau. Hãy tạo trước thư mục output nếu môi trường/compiler cần. Các package/nested classes do `javac` sinh được lưu trong cùng output tương ứng, không trộn hai lần build.
+On both Windows and Unix, passing a single directory to `-cp` has no classpath separator, so the syntax is identical. Create the output directories beforehand if required by the environment/compiler. Packages and nested classes generated by `javac` are placed in their respective output directories without mixing the two builds.
 
-**Tiêu chí kiểm thử dương (`with-names`):** `send.getParameters()[0].isNamePresent()` phải true, `getName()` là `destination`. **Tiêu chí âm (`without-names`):** đối với method thường trong ví dụ, `isNamePresent()` phải false và `getName()` là `arg0`. Trong cả hai lần, assert length, kiểu và annotation được lấy là chính xác.
+**Positive test criteria (`with-names`):** `send.getParameters()[0].isNamePresent()` must be `true`, and `getName()` must be `destination`. **Negative test criteria (`without-names`):** for the regular method in the example, `isNamePresent()` must be `false` and `getName()` must be `arg0`. In both runs, assert that length, types, and retrieved annotations are accurate.
 
-Đối với project có nhiều toolchains, có thể tích hợp kiểm tra vào JUnit đang được duy trì, nhưng test **phải chạy trên class đã build** bằng cấu hình packaging dự kiến, không build lại fixture âm bằng một task vô tình thêm `-parameters`.
+For projects with multiple toolchains, you can integrate checks into maintained JUnit tests, but tests **must run against classes built** with the intended packaging configuration—do not recompile the negative fixture with a task that accidentally adds `-parameters`.
 
-### Kiểm tra bằng `javap` và CI
+### Checking with `javap` and CI
 
 ~~~text
 javap -v -p 'ParameterMetadataDemo$Api'
 ~~~
 
-`javap` cho phép xem `MethodParameters` trong classfile. CI có thể chạy kiểm tra cơ chế này trên artifact public; tuy nhiên sự có mặt của attribute **không đủ** nếu tên bị đổi bởi post-processing. Nên kết hợp assert bằng reflection và một contract test thực tế để chứng minh framework vẫn nhận tên đúng.
+`javap` lets you inspect `MethodParameters` in the class file. CI can run checks for this mechanism on public artifacts; however, the mere presence of the attribute is **not enough** if names were altered by post-processing. Combine reflection assertions with an actual contract test proving the framework still receives the right names.
 
-Một bảng test nên có:
+A test matrix should include:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Build với `-parameters` | `isNamePresent() == true` cho parameter thông thường |
-| Build không flag | `getName()` có thể là `arg0`, `isNamePresent() == false` |
-| Method overload | `getDeclaredMethod` chọn đúng signature/arity |
-| Generic parameter `List<String>` | `getType()==List.class`; `getParameterizedType()` giữ thông tin generic nếu signature có |
-| Type-use annotation ở `String` trong `List` | `getAnnotatedType()` và annotated type argument đọc được |
-| Declaration annotation ở parameter | `Parameter.getAnnotation(...)` đọc được nếu RUNTIME |
-| Varargs method | `Method.isVarArgs()` và `Parameter.isVarArgs()` khớp |
-| Constructor đặc biệt | Không suy đoán index/ẩn; kiểm thực trên compiler mục tiêu |
-| Obfuscated/packaged artifact | Kiểm tên và annotation còn đúng sau đóng gói |
+| Build with `-parameters` | `isNamePresent() == true` for regular parameters |
+| Build without flag | `getName()` may be `arg0`, `isNamePresent() == false` |
+| Overloaded methods | `getDeclaredMethod` selects the exact signature/arity |
+| Generic parameter `List<String>` | `getType()==List.class`; `getParameterizedType()` keeps generic info if signature is present |
+| Type-use annotation on `String` in `List` | `getAnnotatedType()` and annotated type argument are readable |
+| Declaration annotation on parameter | `Parameter.getAnnotation(...)` is readable if `RUNTIME` |
+| Varargs method | `Method.isVarArgs()` and `Parameter.isVarArgs()` match |
+| Special constructors | Do not guess index/hidden params; verify on target compiler |
+| Obfuscated/packaged artifact | Verify names and annotations remain intact after packaging |
 
-**Regression canary:** Một test cố tình compile fixture thiếu `-parameters` rồi xác nhận `isNamePresent()==false` giúp phân biệt flag thực sự gây khác biệt; một test tích cực trên artifact deploy giúp phát hiện build plugin bỏ mất flag.
+**Regression canary:** A test intentionally compiling a fixture without `-parameters` and confirming `isNamePresent()==false` verifies the flag actually makes a difference; a positive test on the deployed artifact catches build plugins that drop the flag.
 
-### Maven, Gradle và các công cụ hiện đại
+### Maven, Gradle, and Modern Tools
 
-Dùng cơ chế compiler configuration chính thức của phiên bản Maven/Gradle hiện được dự án hỗ trợ để truyền `-parameters` vào **JavaCompile task**/compiler. Không ghi chú một cấu hình cụ thể như “luôn đúng cho mọi phiên bản” khi project chưa xác định toolchain. Với nhiều source sets, annotation processors hoặc modules, kiểm từng task tạo class được reflection sử dụng.
+Use the official compiler configuration mechanism of the Maven/Gradle version currently supported by your project to pass `-parameters` to the **`JavaCompile` task**/compiler. Do not assume one specific configuration snippet is "always valid for every version" when the project toolchain is unspecified. With multiple source sets, annotation processors, or modules, verify every task that produces classes inspected by reflection.
 
-Các framework có annotation explicit cho binding có thể không phụ thuộc tên parameter; khi đó không nhất thiết phải bật flag cho **mọi** module. Quyết định phải dựa vào contract triển khai và test metadata thực tế.
+Frameworks that rely on explicit annotations for binding may not depend on parameter names; in that case, enabling the flag on **every** module is unnecessary. Base the decision on the deployment contract and actual metadata tests.
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-### Lỗi 1: `getParameters()` không trả tên source
+### Mistake 1: `getParameters()` Does Not Return Source Names
 
-**Triệu chứng:** `getName()` là `arg0`. **Nguyên nhân thường gặp:** classfile thiếu tên formal parameter. **Cách xử lý:** bật `-parameters` cho module khai báo executable, clean rebuild và kiểm `isNamePresent()`/`javap` trên artifact thật.
+**Symptom:** `getName()` is `arg0`. **Common cause:** the class file lacks formal parameter names. **Fix:** enable `-parameters` for the module declaring the executable, perform a clean rebuild, and check `isNamePresent()`/`javap` on the real artifact.
 
-### Lỗi 2: Dùng `-g:vars` nhưng vẫn thấy `argN`
+### Mistake 2: Using `-g:vars` and Still Seeing `argN`
 
-Debug info và `MethodParameters` là hai nguồn metadata khác nhau. Dùng `-parameters` khi muốn hợp đồng Reflection về tên. Không dựa vào debug flags như một cơ chế thay thế.
+Debug info and `MethodParameters` are two different metadata sources. Use `-parameters` when you want the Reflection contract for names. Do not rely on debug flags as a substitute.
 
-### Lỗi 3: Chỉ tìm `Method`, bỏ qua `Constructor`
+### Mistake 3: Looking Only at `Method`, Ignoring `Constructor`
 
-Nhiều dependency injection/serialization frameworks chọn constructor. Nếu API cần hỗ trợ constructor binding, phải inspect `getDeclaredConstructors()` hoặc signature constructor cụ thể, rồi lấy `getParameters()` của từng constructor.
+Many dependency injection and serialization frameworks select constructors. If an API must support constructor binding, inspect `getDeclaredConstructors()` or a specific constructor signature, then retrieve `getParameters()` on each constructor.
 
-### Lỗi 4: Đọc nhầm annotation trên type từ `Parameter.getAnnotations()`
+### Mistake 4: Misreading Type Annotations via `Parameter.getAnnotations()`
 
-Annotation trong `List<@TypeMark String>` nằm ở nested type argument. Dùng `getAnnotatedType()` và `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()` thay vì tìm mọi annotation ở root declaration.
+The annotation in `List<@TypeMark String>` is on the nested type argument. Use `getAnnotatedType()` and `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()` instead of searching for all annotations on the root declaration.
 
-### Lỗi 5: Cast mọi `getParameterizedType()` thành `Class`
+### Mistake 5: Casting Every `getParameterizedType()` to `Class`
 
-Khi parameter có generics, `Type` có thể là `ParameterizedType` hoặc `TypeVariable`, `GenericArrayType`, `WildcardType` ở các vị trí thích hợp. Kiểm loại trước khi cast, dùng `getType()` nếu chỉ cần raw class.
+When a parameter uses generics, `Type` can be `ParameterizedType`, `TypeVariable`, `GenericArrayType`, or `WildcardType` in the corresponding positions. Check the type before casting, and use `getType()` if you only need the raw class.
 
-### Lỗi 6: Nghĩ `String...` không phải array
+### Mistake 6: Thinking `String...` Is Not an Array
 
-Varargs được biểu diễn bằng array runtime; `getDeclaredMethod` dùng `String[].class`, `Parameter.isVarArgs()` cho biết vị trí variable argument list. Đừng dựng class literal không tồn tại như `String...class`.
+Varargs is represented by an array at runtime; `getDeclaredMethod` uses `String[].class`, and `Parameter.isVarArgs()` identifies the variable argument list position. Do not invent a nonexistent class literal like `String...class`.
 
-### Lỗi 7: Đoán implicit/synthetic theo index hoặc `argN`
+### Mistake 7: Guessing Implicit/Synthetic by Index or `argN`
 
-Một constructor đặc biệt có thể chứa tham số do ngôn ngữ/compiler thêm. Phải kiểm flags và bytecode thực tế thay vì bỏ bừa tham số đầu. Tên thiếu metadata và parameter do compiler sinh là **hai chuyện khác nhau**.
+A special constructor may contain language- or compiler-added parameters. Check actual flags and bytecode instead of blindly skipping the first parameter. Missing name metadata and compiler-generated parameters are **two different things**.
 
-### Lỗi 8: Gắn logic bảo mật vào tên parameter
+### Mistake 8: Tying Security Logic to Parameter Names
 
-Tên source có thể thay khi refactor hoặc qua obfuscation. Không dùng `getName()` làm xác thực data, phân quyền hay validate. Sử dụng annotation/hợp đồng binding riêng và kiểm dữ liệu runtime thật.
+Source names can change during refactoring or obfuscation. Do not use `getName()` for data authentication, authorization, or validation. Use explicit binding annotations/contracts and validate actual runtime data.
 
-### Lỗi 9: Compile lại sai module
+### Mistake 9: Recompiling the Wrong Module
 
-Bật `-parameters` chỉ cho app trong khi method nằm trong một dependency jar đã compile không có flag sẽ không thay đổi `Parameter` của dependency. Kiểm nơi **class gốc được build**, không chỉ nơi chạy reflection.
+Enabling `-parameters` only on the application when the method resides in a dependency JAR compiled without the flag will not change `Parameter` for that dependency. Check where the **original class is built**, not just where reflection runs.
 
-### Lỗi 10: So sánh thông báo reflection như hợp đồng cross-JDK
+### Mistake 10: Treating Reflection `toString()` Output as a Cross-JDK Contract
 
-`Parameter.toString()` thuận tiện để debug nhưng không nên dùng làm serialization protocol hay khóa nghiệp vụ. Dùng từng API có nghĩa rõ như `getType()`, `getName()` cùng `isNamePresent()`; lưu contract ổn định do ứng dụng định nghĩa.
+`Parameter.toString()` is handy for debugging, but should not be used as a serialization protocol or business key. Use dedicated semantic APIs like `getType()`, and `getName()` together with `isNamePresent()`, storing an explicit application-defined contract.
 
-## 14. Bài tập có đáp án định hướng
+## 14. Exercises with Guided Solutions
 
-**Bài 1 — Hai kiểu biên dịch:** Chạy ví dụ mục 6 với và không có `-parameters`. Ghi lại `getName()`/`isNamePresent()` của `destination`; dự kiến **destination/true** và **arg0/false** đối với method thường.
+**Exercise 1 — Two compile modes:** Run the Section 6 example with and without `-parameters`. Record `getName()`/`isNamePresent()` for `destination`; expect **destination/true** and **arg0/false** for a regular method.
 
-**Bài 2 — Constructor:** Tạo `class Ticket { Ticket(String code,int quantity) {} }`. Dùng `getDeclaredConstructor(String.class,int.class).getParameters()` và in số tham số. Đáp án: **2**; tên source chỉ hiện nếu classfile lưu tên phù hợp.
+**Exercise 2 — Constructor:** Create `class Ticket { Ticket(String code,int quantity) {} }`. Call `getDeclaredConstructor(String.class,int.class).getParameters()` and print the parameter count. Answer: **2**; source names appear only if the class file stores corresponding name metadata.
 
-**Bài 3 — Overloading:** Thêm `void send(String)` cạnh `send(String,int)`. Dùng `getDeclaredMethod` để lấy chính xác mỗi overload và kiểm `getParameterCount()` là **1** và **2**.
+**Exercise 3 — Overloading:** Add `void send(String)` alongside `send(String,int)`. Use `getDeclaredMethod` to look up each overload accurately and verify `getParameterCount()` returns **1** and **2**.
 
-**Bài 4 — Generic:** Tạo method nhận `List<String> names`. So sánh `getType().getName()` (**java.util.List**) với `getParameterizedType().getTypeName()` (**java.util.List<java.lang.String>**) trong build javac có generic signature.
+**Exercise 4 — Generics:** Create a method taking `List<String> names`. Compare `getType().getName()` (**java.util.List**) with `getParameterizedType().getTypeName()` (**java.util.List<java.lang.String>**) in a `javac` build with generic signatures.
 
-**Bài 5 — Declaration và type-use:** Đặt `@ParamLabel("input")` ở parameter declaration và `@TypeMark("leaf")` trong `List<@TypeMark String>`. Đọc hai annotation bằng hai đường reflection đúng; giải thích vì sao vị trí khác nhau.
+**Exercise 5 — Declaration and type-use:** Put `@ParamLabel("input")` on the parameter declaration and `@TypeMark("leaf")` inside `List<@TypeMark String>`. Read both annotations via the two appropriate reflection paths; explain why the locations differ.
 
-**Bài 6 — Varargs:** Viết `void log(int level, String... messages)`. Dùng reflection kiểm `getParameterCount()==2`; parameter `messages` có `getType()==String[].class` và `isVarArgs()==true`.
+**Exercise 6 — Varargs:** Write `void log(int level, String... messages)`. Use reflection to verify `getParameterCount()==2`; parameter `messages` has `getType()==String[].class` and `isVarArgs()==true`.
 
-**Bài 7 — Tên giả:** Nếu `isNamePresent()==false`, viết một mapper phải fail fast với diagnostic rõ hoặc dùng annotation binding tường minh. Không gửi tên `arg0` ra public API một cách ngầm định.
+**Exercise 7 — Synthetic names:** When `isNamePresent()==false`, write a mapper that fails fast with a clear diagnostic or uses an explicit binding annotation. Never silently expose `arg0` in a public API.
 
-**Bài 8 — Inner/enum:** Tạo non-static inner class và enum có constructor. Dùng `getDeclaredConstructors()`/`getParameters()` để quan sát các tham số đặc biệt và flags. So sánh trên compiler mà dự án hỗ trợ; tránh áp đặt kỳ vọng index cứng.
+**Exercise 8 — Inner/enum:** Create a non-static inner class and an enum with a constructor. Use `getDeclaredConstructors()`/`getParameters()` to observe special parameters and flags. Compare on the compiler your project supports; avoid hard-coded index assumptions.
 
-**Bài 9 — CI matrix:** Thiết kế hai output directories với/không flag và test assertions. Thêm bước kiểm packaged artifact sau obfuscation/shading. Nêu vì sao `javac -g` không đáp ứng cùng yêu cầu.
+**Exercise 9 — CI matrix:** Design two output directories with/without the flag and test assertions. Add a check on the packaged artifact after obfuscation/shading. Explain why `javac -g` does not satisfy the same requirement.
 
-**Bài 10 — Review framework:** Một endpoint cần bind tên `customerId` vào tham số method. Kiểm metadata `isNamePresent()`, khả năng refactor/obfuscation, annotation framework và test migration khi đổi tên parameter.
+**Exercise 10 — Framework review:** An endpoint needs to bind the name `customerId` to a method parameter. Check `isNamePresent()` metadata, refactoring/obfuscation impact, framework annotations, and migration tests when renaming parameters.
 
-**Tiêu chí đạt:** Bạn lấy được `Parameter[]` từ method/constructor, biết phân biệt tên source và `argN`, hiểu đúng tác dụng `-parameters`, đọc generic/type-use/declaration metadata qua API phù hợp, xử lý varargs và các tham số compiler-generated thận trọng, và chạy chương trình `ParameterMetadataDemo.java` khớp tám dòng stdout khi dùng đúng flags.
+**Passing criteria:** You can retrieve `Parameter[]` from a method/constructor, distinguish source names from `argN`, understand the true effect of `-parameters`, read generic/type-use/declaration metadata through the proper APIs, handle varargs and compiler-generated parameters cautiously, and run `ParameterMetadataDemo.java` matching the eight stdout lines when using the right flags.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- Java SE API `java.lang.reflect.Parameter` (JDK hiện đại): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Parameter.html
+- Java SE API `java.lang.reflect.Parameter` (modern JDK): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Parameter.html
 - Java SE API `java.lang.reflect.Executable`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Executable.html
-- Java SE API `java.lang.reflect.Method` và `Constructor`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/package-summary.html
+- Java SE API `java.lang.reflect.Method` and `Constructor`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/package-summary.html
 - Java SE API `AnnotatedType`/`AnnotatedParameterizedType`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AnnotatedParameterizedType.html
-- `javac` option `-parameters` (JDK 17 tài liệu chính thức, semantics vẫn áp dụng): https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
-- JVM Specification, `4.7.24 MethodParameters attribute: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.24
-- Java Language Specification, `8.4.1 Formal Parameters: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1
+- `javac` option `-parameters` (JDK 17 official docs; semantics still apply): https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
+- JVM Specification, `4.7.24 MethodParameters attribute`: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.24
+- Java Language Specification, `8.4.1 Formal Parameters`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1
 
-**Ghi nhớ:** `Executable.getParameters()` luôn bắt đầu từ **chữ ký executable**, không phải từ bản source mà công cụ có thể truy xuất lại. Khi muốn tên thật, hãy **biên dịch class khai báo method/constructor bằng `-parameters`**, xác minh `isNamePresent()`, và dùng `Parameter`/`AnnotatedType` đúng tầng để đọc metadata. Không nhầm metadata hữu ích với cơ chế kiểm tra dữ liệu hoặc bảo mật tự động.
+**Remember:** `Executable.getParameters()` always starts from the **executable signature**, not from source code that tools might re-parse. When real names are needed, **compile the class declaring the method/constructor with `-parameters`**, verify `isNamePresent()`, and use `Parameter`/`AnnotatedType` at the right layer to read metadata. Do not mistake useful metadata for automatic data validation or security.

@@ -1,86 +1,86 @@
-# Kiểm thử chuỗi chuyển đổi có dữ liệu vắng mặt với Optional (Java 8)
+# Testing Transformation Chains With Absent Data Using Optional (Java 8)
 
-Trong ứng dụng thực tế, một chuỗi chuyển đổi hiếm khi luôn có đủ dữ liệu. Người dùng có thể không tồn tại, người dùng có thể chưa có hồ sơ, hồ sơ chưa có địa chỉ, địa chỉ không có tên thành phố, hoặc tên thành phố chỉ chứa khoảng trắng. Khi dữ liệu vắng mặt ở bất kỳ bước nào, chương trình cần trả **kết quả đúng theo hợp đồng** thay vì ném `NullPointerException` ngoài ý muốn.
+In real-world applications, a transformation chain rarely has complete data at every step. A user might not exist, a user might have no profile, a profile might lack an address, an address might lack a city name, or the city name might contain only whitespace. When data is absent at any step, the program must return the **correct result per contract** instead of throwing an unintended `NullPointerException`.
 
-`Optional<T>` của Java 8 giúp mô hình hóa giá trị **có thể có hoặc không có** và phối hợp `map`, `flatMap`, `filter`, `orElse`, `orElseGet`, `orElseThrow` thành pipeline dễ đọc. Tuy nhiên, dùng Optional chưa đủ: phải **kiểm thử từng điểm có thể vắng mặt, đường đi có dữ liệu, giá trị không hợp lệ, fallback và hành vi của mapper**. Đây là chủ đề chính của bài.
+Java 8's `Optional<T>` helps model a value that **may or may not exist** and composes `map`, `flatMap`, `filter`, `orElse`, `orElseGet`, and `orElseThrow` into readable pipelines. However, using Optional alone is not enough: you must **test every point where data can be absent, the full-data path, invalid values, fallbacks, and mapper behavior**. That is the main topic of this lesson.
 
-Các ví dụ bên dưới dùng **API Java 8 vẫn được hỗ trợ hiện nay**, biên dịch ở mức `--release 8`; những phương thức chỉ có trên phiên bản Java mới hơn không được đưa vào ví dụ chạy độc lập.
+The examples below use **Java 8 APIs that remain supported today**, compiling at `--release 8`; methods available only in newer Java releases are excluded from standalone runnable examples.
 
-## 1. Mục tiêu kiểm thử: chứng minh cả dữ liệu có mặt và vắng mặt
+## 1. Testing Goal: Proving Both Present and Absent Data Paths
 
-Giả sử ứng dụng cần hiển thị thành phố từ quan hệ:
+Suppose an application needs to display a city from the relationship:
 
 ```text
 userId
   │
   ▼
-find user (có thể không tồn tại)
+find user (may not exist)
   │
   ▼
-User.profile (có thể null)
+User.profile (may be null)
   │
   ▼
-Profile.address (có thể null)
+Profile.address (may be null)
   │
   ▼
-Address.city (có thể null hoặc trống)
+Address.city (may be null or blank)
   │
   ▼
-trim → loại chuỗi trống → uppercase
+trim → drop empty string → uppercase
   │
   ▼
-"DA NANG" hoặc "UNKNOWN"
+"DA NANG" or "UNKNOWN"
 ```
 
-Một đường chạy thành công không đủ để kiểm tra chuỗi này. Bộ test tối thiểu phải trả lời:
+One successful run is insufficient to test this chain. A minimal test suite must answer:
 
-- Không có user: các mapper ở phía sau có bị gọi nhầm không?
-- Có user nhưng không có profile: có trả fallback thay vì NPE không?
-- Có profile nhưng không có address: `flatMap` có tiếp tục đúng không?
-- Có address nhưng city là `null`: `map` xử lý thế nào?
-- City chỉ có khoảng trắng: `filter` có loại được không?
-- City hợp lệ có khoảng trắng: có chuẩn hóa đúng không?
-- City hợp lệ bình thường: đường đi có dữ liệu có bị làm mất không?
-- Fallback có được gọi **đúng lúc**, đặc biệt khi việc tính fallback tốn kém hoặc có side effect?
-- Lỗi thực sự có bị nhầm thành "dữ liệu vắng mặt" hay không?
+- No user: are downstream mappers invoked by mistake?
+- User exists but has no profile: does it return the fallback instead of NPE?
+- Profile exists but has no address: does `flatMap` continue properly?
+- Address exists but city is `null`: how does `map` handle it?
+- City has only whitespace: does `filter` drop it?
+- Valid city with whitespace: is it normalized properly?
+- Normal valid city: is the present-data path preserved intact?
+- Is the fallback invoked **at the right time**, especially when computing the fallback is expensive or has side effects?
+- Are genuine errors mistakenly turned into "absent data"?
 
-**Nguyên tắc:** mỗi điểm có thể sinh ra `Optional.empty()` phải có một trường hợp kiểm thử tương ứng, nhưng cũng phải có đường thành công hoàn chỉnh để biết chuỗi không luôn trả empty.
+**Principle:** every point capable of producing `Optional.empty()` needs a corresponding test case, alongside a full success path to verify the chain does not always return empty.
 
-## 2. Hiểu chính xác Optional trước khi viết test
+## 2. Understanding Optional Precisely Before Writing Tests
 
-`Optional<T>` biểu diễn **có đúng một giá trị không-null hoặc không có giá trị**. Đây không phải danh sách và cũng không phải bộ chứa cho thông báo lỗi.
+`Optional<T>` represents **having exactly one non-null value or having no value**. It is neither a list nor a container for error messages.
 
-| API Java 8 | Khi Optional đang có giá trị | Khi Optional rỗng |
+| Java 8 API | When Optional holds a value | When Optional is empty |
 | --- | --- | --- |
-| `Optional.of(x)` | Tạo Optional chứa `x` nếu `x != null` | Truyền null vào `of` ném `NullPointerException` |
-| `Optional.ofNullable(x)` | Chứa `x` nếu không null | Tạo Optional rỗng khi `x == null` |
-| `Optional.empty()` | Không áp dụng | Tạo Optional rỗng |
-| `map(fn)` | Gọi hàm chuyển đổi, đóng gói kết quả bằng quy tắc giống `ofNullable` | Không gọi `fn`, giữ trạng thái rỗng |
-| `flatMap(fn)` | Gọi hàm trả về **Optional khác**, tránh lồng `Optional<Optional<U>>` | Không gọi `fn`, giữ rỗng |
-| `filter(predicate)` | Giữ giá trị nếu điều kiện đúng, ngược lại thành rỗng | Không gọi predicate, giữ rỗng |
-| `orElse(value)` | Trả giá trị hiện tại | Trả đối số `value` |
-| `orElseGet(supplier)` | Trả giá trị hiện tại, **không gọi supplier** | Gọi supplier để lấy fallback |
-| `orElseThrow(supplier)` | Trả giá trị hiện tại | Gọi supplier tạo exception rồi ném |
-| `ifPresent(consumer)` | Gọi consumer | Không gọi consumer |
+| `Optional.of(x)` | Creates Optional holding `x` if `x != null` | Passing null to `of` throws `NullPointerException` |
+| `Optional.ofNullable(x)` | Holds `x` if non-null | Creates empty Optional when `x == null` |
+| `Optional.empty()` | Not applicable | Creates empty Optional |
+| `map(fn)` | Calls transformation function, wraps result via `ofNullable`-like rule | Does not call `fn`, preserves empty state |
+| `flatMap(fn)` | Calls function returning **another Optional**, avoiding nested `Optional<Optional<U>>` | Does not call `fn`, preserves empty |
+| `filter(predicate)` | Keeps value if condition is true, otherwise turns empty | Does not call predicate, preserves empty |
+| `orElse(value)` | Returns current value | Returns argument `value` |
+| `orElseGet(supplier)` | Returns current value, **does not call supplier** | Calls supplier to obtain fallback |
+| `orElseThrow(supplier)` | Returns current value | Calls supplier to create exception, then throws it |
+| `ifPresent(consumer)` | Invokes consumer | Does not invoke consumer |
 | `isPresent()` | `true` | `false` |
 
-Từ đây phát sinh các chi tiết rất quan trọng khi kiểm thử:
+From this arise several details that matter greatly when testing:
 
-1. **`map` có thể trả về null:** `Optional.of("x").map(s -> null)` cho `Optional.empty()`, không tự ném NPE vì kết quả mapper null.
-2. **`flatMap` không được trả về null:** mapper phải trả **một đối tượng Optional không null**. `Optional.of("x").flatMap(s -> null)` ném `NullPointerException`.
-3. **`orElse` đánh giá đối số theo ngữ nghĩa gọi hàm Java:** nếu viết `orElse(expensive())` thì `expensive()` **vẫn chạy** trước lời gọi `orElse`, kể cả Optional có giá trị.
-4. **`orElseGet` chỉ gọi supplier khi empty**, thích hợp cho fallback tốn kém hoặc có side effect.
-5. **Không gọi `get()` vô điều kiện:** `Optional.empty().get()` ném `NoSuchElementException`. Nên dùng `orElseThrow(supplier)` khi "không tìm thấy" thực sự là lỗi cần báo.
-6. **Không dùng so sánh tham chiếu `==` giữa các Optional** để kiểm tra rỗng; hãy dùng `isPresent()`, `equals` hoặc giá trị kết quả. `Optional` là value-based class, không nên dựa vào danh tính đối tượng.
+1. **`map` may return null:** `Optional.of("x").map(s -> null)` yields `Optional.empty()`, without throwing NPE itself due to a null mapper result.
+2. **`flatMap` must not return null:** the mapper must return **a non-null Optional object**. `Optional.of("x").flatMap(s -> null)` throws `NullPointerException`.
+3. **`orElse` evaluates its argument per Java method-call semantics:** writing `orElse(expensive())` means `expensive()` **still runs** before `orElse` is called, even if the Optional has a value.
+4. **`orElseGet` invokes the supplier only when empty**, fitting expensive fallbacks or ones with side effects.
+5. **Never call `get()` unconditionally:** `Optional.empty().get()` throws `NoSuchElementException`. Use `orElseThrow(supplier)` when "not found" is genuinely an error to report.
+6. **Do not use reference equality `==` between Optionals** to check for empty; use `isPresent()`, `equals`, or the resulting value. `Optional` is a value-based class, so do not rely on object identity.
 
-Các quy tắc trên vẫn đúng khi Optional nằm giữa một chuỗi chuyển đổi dài. Kiểm thử phải dựa trên **đặc tả của từng bước**, không dựa vào việc một ví dụ may mắn không ném exception.
+These rules still hold when Optional sits in the middle of a long transformation chain. Testing must verify the **specification of each step**, rather than assuming a lucky sample didn't throw an exception.
 
-## 3. Thiết kế pipeline sao cho mọi điểm vắng mặt được xử lý tường minh
+## 3. Designing the Pipeline So Every Absence Point Is Handled Explicitly
 
-Một cách triển khai phù hợp ở ranh giới đọc dữ liệu là bắt đầu từ `Optional.ofNullable(...)` và để các getter có thể vắng mặt trả về `Optional<...>`:
+A sound implementation at the data-reading boundary starts with `Optional.ofNullable(...)` and has potentially absent getters return `Optional<...>`:
 
 ```java
-// Minh họa phụ thuộc các lớp User, Profile, Address ở mục 4.
+// Illustrative, depending on User, Profile, Address classes in Section 4.
 String label = Optional.ofNullable(USERS.get(id))
     .flatMap(User::getProfile)
     .flatMap(Profile::getAddress)
@@ -91,24 +91,24 @@ String label = Optional.ofNullable(USERS.get(id))
     .orElse("UNKNOWN");
 ```
 
-Diễn giải đúng thứ tự:
+Step-by-step reading in exact order:
 
-- `USERS.get(id)` có thể trả null, nên dùng `ofNullable` ở biên.
-- `User::getProfile` trả `Optional<Profile>`, nên dùng **`flatMap`** để không tạo `Optional<Optional<Profile>>`.
-- `Profile::getAddress` trả `Optional<Address>`, tiếp tục dùng **`flatMap`**.
-- `Address::getCity` trả `String` (có thể null), nên dùng **`map`**. Nếu city null, kết quả chuyển thành Optional rỗng.
-- `String::trim` chỉ chạy khi có city; nếu vắng mặt, không có NPE khi thực hiện trim.
-- `filter(city -> !city.isEmpty())` từ chối chuỗi rỗng sau trim. Ký tự whitespace Unicode có quy tắc riêng; với yêu cầu nhận diện mọi loại khoảng trắng, phải xác định chính sách chuẩn hóa phù hợp, không coi `trim` là bộ phân tích Unicode toàn diện.
-- `toUpperCase(Locale.ROOT)` tạo định dạng nhất quán không phụ thuộc locale mặc định của hệ điều hành.
-- `orElse("UNKNOWN")` là fallback cuối; với hằng chuỗi rẻ tiền, dùng `orElse` là hợp lý.
+- `USERS.get(id)` may return null, so `ofNullable` is used at the boundary.
+- `User::getProfile` returns `Optional<Profile>`, so **`flatMap`** is used to avoid `Optional<Optional<Profile>>`.
+- `Profile::getAddress` returns `Optional<Address>`, continuing with **`flatMap`**.
+- `Address::getCity` returns `String` (possibly null), so **`map`** is used. If city is null, the result becomes an empty Optional.
+- `String::trim` runs only when city is present; if absent, there is no NPE during trimming.
+- `filter(city -> !city.isEmpty())` rejects empty strings after trimming. Unicode whitespace characters follow distinct rules; if all Unicode whitespace kinds must be detected, choose an appropriate normalization policy rather than treating `trim` as a complete Unicode analyzer.
+- `toUpperCase(Locale.ROOT)` produces consistent casing independent of the OS default locale.
+- `orElse("UNKNOWN")` is the final fallback; for a cheap string constant, `orElse` is appropriate.
 
-**Không nhầm một pipeline không ném NPE với pipeline đúng nghiệp vụ:** nếu address mất nhưng người dùng yêu cầu thông báo "chưa có địa chỉ" khác với "không có user", một fallback chung `"UNKNOWN"` sẽ làm mất lý do vắng mặt. Khi đó cần mô hình kết quả chi tiết hơn, chứ không ép mọi nhánh thành cùng một Optional.empty.
+**Do not confuse a pipeline that does not throw NPE with a business-correct pipeline:** if an address is missing and the user needs the message "no address yet" distinct from "user does not exist", a shared `"UNKNOWN"` fallback loses the reason for absence. In that case, use a more detailed result model rather than collapsing every branch into the same `Optional.empty`.
 
-## 4. Ví dụ chạy được: kiểm thử vắng mặt tại từng bước
+## 4. Runnable Example: Testing Absence at Every Step
 
-Chương trình dưới đây tạo một domain nhỏ `User → Profile → Address → city` và thực thi **bảng test bảy trường hợp**. Mỗi ô dữ liệu giả lập một kiểu thiếu thông tin, không cần database hay thư viện ngoài JDK.
+The program below creates a small `User → Profile → Address → city` domain and runs a **seven-case test table**. Each data entry simulates a different missing-information scenario without requiring a database or libraries outside the JDK.
 
-Tệp **`OptionalChainTest.java`**:
+File **`OptionalChainTest.java`**:
 
 ```java
 import java.util.*;
@@ -208,14 +208,14 @@ public class OptionalChainTest {
 }
 ```
 
-Biên dịch/chạy trên Java 8 trở lên:
+Compile/run on Java 8 or newer:
 
 ```bash
 javac -encoding UTF-8 OptionalChainTest.java
 java OptionalChainTest
 ```
 
-Kết quả đã kiểm chứng:
+Verified output:
 
 ```text
 absent -> UNKNOWN
@@ -229,29 +229,29 @@ emptyMapperCalls=0
 PASS
 ```
 
-### Đọc kết quả theo ma trận
+### Reading Results as a Matrix
 
-| Trường hợp | Bước khiến dữ liệu vắng mặt | Kết quả mong đợi |
+| Case | Step causing data absence | Expected result |
 | --- | --- | --- |
-| `absent` | `USERS.get(id) == null`, `ofNullable` tạo empty | `UNKNOWN` |
-| `no-profile` | `User::getProfile` trả empty | `UNKNOWN` |
-| `no-address` | `Profile::getAddress` trả empty | `UNKNOWN` |
-| `null-city` | `Address::getCity` trả null, `map` biến thành empty | `UNKNOWN` |
-| `blank-city` | `trim` thành `""`, `filter` loại | `UNKNOWN` |
-| `ok` | Mọi bước có dữ liệu, trim và uppercase | `DA NANG` |
-| `exact` | Giá trị hợp lệ không có khoảng trắng phụ | `HANOI` |
+| `absent` | `USERS.get(id) == null`, `ofNullable` yields empty | `UNKNOWN` |
+| `no-profile` | `User::getProfile` returns empty | `UNKNOWN` |
+| `no-address` | `Profile::getAddress` returns empty | `UNKNOWN` |
+| `null-city` | `Address::getCity` returns null, `map` turns into empty | `UNKNOWN` |
+| `blank-city` | `trim` yields `""`, `filter` removes | `UNKNOWN` |
+| `ok` | All steps present, trimmed and uppercased | `DA NANG` |
+| `exact` | Valid value without extra whitespace | `HANOI` |
 
-Dòng `emptyMapperCalls=0` còn chứng minh một tính chất khác: khi Optional đang empty, mapper **không được gọi**. Đây là phép kiểm soát side effect có chủ đích trong test. Trong code sản xuất, hãy giữ mapper thuần và không dựa vào side effect để tạo logic nghiệp vụ.
+The line `emptyMapperCalls=0` proves another property: when Optional is empty, the mapper **is not invoked**. That is intentional side-effect verification in a test. In production code, keep mappers pure and avoid relying on side effects for business logic.
 
-### Vì sao dùng so sánh expected thay vì chỉ in kết quả?
+### Why Assert Against Expected Instead of Just Printing Results?
 
-Một chương trình chỉ có `System.out.println` không tự báo sai khi kết quả đổi. Hàm `check(...)` ném `AssertionError` ngay khi khác expected. In `PASS` chỉ xảy ra sau khi **tất cả các trường hợp** vượt qua điều kiện.
+A program containing only `System.out.println` does not automatically signal a failure when output changes. `check(...)` throws `AssertionError` immediately upon mismatch with expected. Printing `PASS` occurs only after **all cases** pass their conditions.
 
-Trong dự án thật, dùng framework kiểm thử như JUnit để chia các case thành bài kiểm tra độc lập, báo case thất bại và chạy tự động trong CI. Chương trình này dùng Java thuần để **chạy được mà không phụ thuộc build/test library**.
+In real projects, use a test framework like JUnit to split cases into independent tests, report failing cases, and run automatically in CI. This program uses plain Java to **run with zero build/test library dependencies**.
 
-## 5. Một dữ liệu vắng mặt có thể lan qua cả chuỗi mà không gọi hàm phía sau
+## 5. Absent Data Propagates Through the Chain Without Calling Downstream Functions
 
-Giả sử một chuỗi gồm:
+Consider a chain consisting of:
 
 ```text
 Optional<User>
@@ -263,20 +263,20 @@ Optional<User>
    .map(upperCase)
 ```
 
-Khi một bước cho `Optional.empty()`, mọi `map`, `flatMap`, `filter` phía sau **không gọi mapper/predicate tương ứng**. Toàn bộ chuỗi tiếp tục trả empty cho đến bước cuối như `orElse`/`orElseGet`/`orElseThrow`.
+When a step produces `Optional.empty()`, all downstream `map`, `flatMap`, and `filter` steps **do not call their corresponding mapper/predicate**. The entire chain keeps returning empty until a terminal step like `orElse`/`orElseGet`/`orElseThrow`.
 
-Cách kiểm tra tốt:
+Good testing approach:
 
-1. Tạo Optional empty ngay trước bước cần test.
-2. Truyền mapper có bộ đếm (test-only) và chạy pipeline.
-3. Khẳng định bộ đếm bằng 0.
-4. Khẳng định kết quả cuối là fallback hoặc empty theo hợp đồng.
-5. Với Optional present, khẳng định mapper được gọi đúng số lần cần thiết và kết quả đúng.
+1. Construct an empty Optional right before the step under test.
+2. Pass a mapper with a test-only counter and run the pipeline.
+3. Assert the counter equals 0.
+4. Assert the final result matches the fallback or empty per contract.
+5. With a present Optional, assert the mapper runs the expected number of times and the result is accurate.
 
-Ví dụ trong chương trình mục 4:
+Example from Section 4's program:
 
 ```java
-// Trích từ OptionalChainTest.java, không phải tệp độc lập.
+// Excerpt from OptionalChainTest.java, not a standalone file.
 AtomicInteger calls = new AtomicInteger();
 String result = Optional.<User>empty()
     .flatMap(user -> {
@@ -287,16 +287,16 @@ String result = Optional.<User>empty()
     .orElse("UNKNOWN");
 ```
 
-Ta kiểm được `calls.get() == 0`. **Không cần chèn `null` dereference cố ý vào production mapper** để xem có NPE hay không; một bộ đếm có kiểm soát trong test biểu đạt rõ hơn và không làm hệ thống thực có hành vi không cần thiết.
+We can verify `calls.get() == 0`. **There is no need to inject intentional `null` dereferences into production mappers** to test for NPE; a controlled counter in tests expresses it more clearly without adding unwanted behavior to the real system.
 
-## 6. map hay flatMap? Bài kiểm thử phải phân biệt kết quả lồng Optional
+## 6. map or flatMap? Tests Must Distinguish Nested Optional Results
 
-`map` nhận một hàm `T → U` và trả `Optional<U>`. Khi mapper đã trả `Optional<U>`, dùng `map` sẽ tạo cấu trúc **`Optional<Optional<U>>`**.
+`map` takes a function `T → U` and returns `Optional<U>`. When the mapper already returns `Optional<U>`, using `map` creates the nested structure **`Optional<Optional<U>>`**.
 
-`flatMap` nhận hàm `T → Optional<U>` và trả **`Optional<U>`**. Nó không tạo Optional lồng nhau.
+`flatMap` takes a function `T → Optional<U>` and returns **`Optional<U>`**. It avoids nested Optionals.
 
 ```java
-// Minh họa khi đã có phương thức parsePositive(String).
+// Illustrative when parsePositive(String) already exists.
 Optional<Optional<Integer>> nested =
     Optional.of("8").map(OptionalParsingMatrixDemo::parsePositive);
 
@@ -304,53 +304,53 @@ Optional<Integer> flat =
     Optional.of("8").flatMap(OptionalParsingMatrixDemo::parsePositive);
 ```
 
-Giá trị minh họa:
+Illustrative values:
 
 ```text
 nested=Optional[Optional[8]]
 flat=Optional[8]
 ```
 
-**Ca kiểm thử cần có:** dữ liệu hợp lệ, dữ liệu không hợp lệ trả empty, dữ liệu đầu vào empty khiến mapper không chạy, và mapper của `flatMap` trả **null không hợp lệ**. Không kiểm tra chỉ đường thành công rồi bỏ qua hợp đồng của mapper.
+**Test cases needed:** valid data, invalid data returning empty, empty input ensuring mapper does not run, and a `flatMap` mapper returning an **invalid null**. Do not test only the happy path while skipping the mapper's contract.
 
-### map có thể trả null, flatMap phải trả Optional không null
+### map May Return Null, flatMap Must Return a Non-Null Optional
 
-Cần nhớ hai ví dụ có hành vi khác nhau:
+Keep in mind two snippets with different behaviors:
 
 ```java
-// map: null của mapper được chuyển thành Optional.empty().
+// map: null from mapper is converted into Optional.empty().
 Optional<String> a =
     Optional.of("abc").map(s -> (String) null);
 
-// flatMap: mapper trả null là vi phạm hợp đồng.
+// flatMap: mapper returning null violates the contract.
 Optional<String> b =
     Optional.of("abc")
         .flatMap(s -> (Optional<String>) null);
 ```
 
-Đoạn thứ hai ném `NullPointerException`; biến `b` không nhận được giá trị. Đây **không phải một cách hợp lệ để biểu diễn thiếu dữ liệu**. Mapper dùng với `flatMap` phải trả `Optional.empty()` nếu không có giá trị, thay vì trả null.
+The second snippet throws `NullPointerException`; variable `b` receives no value. This **is not a valid way to represent missing data**. A mapper used with `flatMap` must return `Optional.empty()` when absent instead of returning null.
 
-Đừng viết:
+Do not write:
 
 ```java
-// SAI: getProfile đã trả Optional<Profile>.
+// WRONG: getProfile already returns Optional<Profile>.
 Optional<Optional<Profile>> nestedProfile =
     Optional.of(user).map(User::getProfile);
 ```
 
-trừ khi bạn thực sự muốn một Optional lồng nhau. Trong pipeline chuyển đổi nhiều tầng, phần lớn trường hợp cần `flatMap(User::getProfile)`.
+unless you genuinely want a nested Optional. In multi-layer transformation pipelines, `flatMap(User::getProfile)` is almost always what you want.
 
-## 7. Ví dụ chạy được: kiểm thử chuyển đổi có thể thất bại
+## 7. Runnable Example: Testing Conversions That May Fail
 
-Một tình huống khác là input có thể bị thiếu, là chuỗi rỗng hoặc không có giá trị hợp lệ để chuyển đổi. Từ `String` sang số nguyên dương, ta thiết kế quy tắc minh họa:
+Another scenario is when input may be missing, blank, or hold no valid convertible value. From `String` to a positive integer, we define an illustrative policy:
 
-- Input là null → Optional empty.
-- Input có thể parse thành số nguyên dương → Optional chứa số.
-- Input bằng 0, âm, trống hoặc không phải số → Optional empty theo **chính sách ví dụ**.
+- Input is null → empty Optional.
+- Input parses as a positive integer → Optional holding the number.
+- Input is 0, negative, blank, or non-numeric → empty Optional per the **example policy**.
 
-**Cảnh báo ngữ nghĩa:** với bài toán thực tế, giá trị "không gửi" và "gửi sai định dạng" có thể cần hai loại lỗi khác nhau. Ở đây ta **chủ động chọn** chính sách coi cả hai là không nhận được số hợp lệ để minh họa `flatMap`. Không tự áp dụng chính sách gộp lỗi này cho API yêu cầu báo lỗi validation cụ thể.
+**Semantic warning:** in real applications, "not submitted" and "malformed submission" may require two distinct error types. Here we **intentionally choose** a policy treating both as failing to obtain a valid number in order to demonstrate `flatMap`. Do not blindly apply this error-merging policy to APIs requiring specific validation errors.
 
-Tệp **`OptionalParsingMatrixDemo.java`**:
+File **`OptionalParsingMatrixDemo.java`**:
 
 ```java
 import java.util.*;
@@ -425,7 +425,7 @@ javac -encoding UTF-8 OptionalParsingMatrixDemo.java
 java OptionalParsingMatrixDemo
 ```
 
-Kết quả đã kiểm chứng:
+Verified output:
 
 ```text
 raw=null -> Optional.empty
@@ -440,10 +440,10 @@ emptyParseCalls=0
 PASS
 ```
 
-Trong ví dụ, `Optional.toString()` được dùng để **hiển thị và minh họa**. Với test thông thường, nên ưu tiên `Optional.equals` hoặc so sánh giá trị đã được mở bằng fallback thay vì phụ thuộc vào biểu diễn chuỗi. Ví dụ:
+In this example, `Optional.toString()` is used for **display and illustration**. In regular tests, prefer `Optional.equals` or comparing unwrapped values with fallbacks rather than depending on string formatting. For example:
 
 ```java
-// Trích trong bối cảnh convert(String) đã được định nghĩa.
+// Excerpt assuming convert(String) is already defined.
 if (!Optional.of(8).equals(convert(" 8 "))) {
     throw new AssertionError("positive parse failed");
 }
@@ -452,35 +452,35 @@ if (convert("xyz").isPresent()) {
 }
 ```
 
-Điều này mô tả hợp đồng rõ hơn "chuỗi in phải đúng từng dấu ngoặc".
+This expresses the contract more clearly than "the printed string must match every bracket".
 
-### Kiểm tra lỗi tràn số và trường hợp đặc biệt
+### Checking Overflow and Edge Cases
 
-`Integer.parseInt` có thể ném `NumberFormatException` khi chuỗi trông giống số nhưng vượt miền `int`. Trong chính sách ví dụ, exception được chuyển thành empty; nếu nghiệp vụ cần báo **"vượt giới hạn"**, phải trả kiểu kết quả chi tiết hơn.
+`Integer.parseInt` throws `NumberFormatException` when a string looks numeric yet exceeds the `int` range. Under the example policy, that exception becomes empty; if business logic needs to report **"out of range"**, return a more detailed result type.
 
-Đừng giả định `trim()` xử lý mọi kiểu khoảng trắng Unicode. Với yêu cầu quốc tế hóa, cần test khoảng trắng Unicode và lựa chọn API/chiến lược chuẩn hóa phù hợp phiên bản Java mục tiêu. Đối với số tiền, mã định danh và dữ liệu có tính pháp lý, cách phân biệt **thiếu, sai và hợp lệ** thường quan trọng hơn tiện ích của Optional.
+Do not assume `trim()` handles every kind of Unicode whitespace. For internationalization requirements, test Unicode whitespace and select normalization APIs/strategies matching your target Java version. For currency, identifiers, and legally sensitive data, distinguishing **missing, invalid, and valid** usually outweighs Optional convenience.
 
-## 8. Kiểm thử fallback: orElse và orElseGet không có cùng chi phí
+## 8. Testing Fallbacks: orElse and orElseGet Do Not Share the Same Cost
 
-Đây là lỗi khó thấy vì **kết quả trả về có thể giống nhau**, nhưng side effect hoặc chi phí tính toán khác nhau.
+This is a subtle bug because **return values can look identical**, while side effects or computation costs differ.
 
-So sánh:
+Compare:
 
 ```java
-// Trong ngữ cảnh present và generate(...) đã được định nghĩa.
+// In a context where present and generate(...) are defined.
 String a = present.orElse(generate(counter));
 String b = present.orElseGet(() -> generate(counter));
 ```
 
-- Ở `orElse(generate(counter))`, Java tính đối số `generate(counter)` **trước khi gọi** `orElse`. Counter tăng kể cả Optional đang present.
-- Ở `orElseGet(() -> generate(counter))`, ta truyền **Supplier**, và Supplier chỉ chạy nếu Optional empty.
-- Với fallback hằng như `orElse("UNKNOWN")`, không có tính toán đáng kể nên `orElse` vẫn đúng và dễ đọc.
+- In `orElse(generate(counter))`, Java evaluates the argument `generate(counter)` **before calling** `orElse`. The counter increments even when Optional is present.
+- In `orElseGet(() -> generate(counter))`, we pass a **Supplier**, and the Supplier runs only if Optional is empty.
+- For constant fallbacks like `orElse("UNKNOWN")`, there is no significant computation, so `orElse` remains accurate and readable.
 
-Một test chỉ khẳng định `a.equals("READY")` và `b.equals("READY")` sẽ **bỏ sót khác biệt trên**. Vì vậy cần test số lần gọi fallback khi present và empty.
+A test asserting only `a.equals("READY")` and `b.equals("READY")` will **miss the difference above**. Therefore, test the fallback invocation count for both present and empty states.
 
-## 9. Ví dụ chạy được: fallback, exception và null mapper
+## 9. Runnable Example: Fallback, Exception, and Null Mapper
 
-Tệp **`OptionalFallbackTest.java`**:
+File **`OptionalFallbackTest.java`**:
 
 ```java
 import java.util.*;
@@ -572,7 +572,7 @@ javac -encoding UTF-8 OptionalFallbackTest.java
 java OptionalFallbackTest
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 eager=READY, calls=1
@@ -585,100 +585,100 @@ flatMapNullThrows=true
 PASS
 ```
 
-Các khẳng định thể hiện năm nhóm hành vi:
+The assertions cover five groups of behaviors:
 
-1. **Fallback eager:** `orElse(generate(...))` gọi hàm ngay cả khi đang có `"READY"`.
-2. **Fallback lazy:** `orElseGet(...)` không gọi Supplier khi present và gọi đúng một lần khi empty.
-3. **Báo thiếu dữ liệu bằng exception:** `orElseThrow(() -> new IllegalStateException(...))` ném exception có chủ đích khi empty.
-4. **Tạo Optional từ null:** `Optional.of(null)` ném NPE, `Optional.ofNullable(null)` trả empty.
-5. **Mapper trả null:** `map` tạo empty, còn `flatMap` ném NPE theo hợp đồng.
+1. **Eager fallback:** `orElse(generate(...))` calls the method even when `"READY"` is present.
+2. **Lazy fallback:** `orElseGet(...)` does not invoke the Supplier when present and invokes it once when empty.
+3. **Reporting missing data by exception:** `orElseThrow(() -> new IllegalStateException(...))` throws an intentional exception when empty.
+4. **Creating Optional from null:** `Optional.of(null)` throws NPE, `Optional.ofNullable(null)` returns empty.
+5. **Mapper returning null:** `map` produces empty, whereas `flatMap` throws NPE per contract.
 
-**Không đánh đồng các exception này với "dữ liệu vắng mặt":** `flatMap` ném NPE do mapper trả null là lỗi triển khai, không phải cách dùng Optional để báo không tìm thấy.
+**Do not equate these exceptions with "absent data":** `flatMap` throwing NPE because a mapper returned null is an implementation bug, not a way to use Optional to indicate not found.
 
-## 10. Thiết kế test matrix cho pipeline nhiều tầng
+## 10. Designing a Test Matrix for Multi-Layer Pipelines
 
-Không nhất thiết viết hàng trăm test độc lập bằng tay. Hãy dựng **bảng trạng thái** dựa trên điểm vắng mặt và mục tiêu đầu ra, sau đó chuyển mỗi dòng thành một test case.
+You do not need to hand-write hundreds of independent tests. Build a **state table** based on absence points and target outputs, then turn each row into a test case.
 
-Ví dụ với pipeline ở mục 4:
+Example for Section 4's pipeline:
 
-| Nhóm kiểm thử | Input/Fake cần dựng | Expected | Khẳng định bổ sung |
+| Test group | Input/Fake to set up | Expected | Additional assertion |
 | --- | --- | --- | --- |
-| Nguồn rỗng | Không có user cho ID | `UNKNOWN` | Getter sau đó không được chạy |
-| Thiếu tầng 1 | User không có profile | `UNKNOWN` | Không truy cập address |
-| Thiếu tầng 2 | Profile không có address | `UNKNOWN` | Không truy cập city |
-| Thiếu giá trị cuối | Address có city = null | `UNKNOWN` | Không gọi `trim` |
-| Giá trị sau chuẩn hóa thành empty | City = chuỗi toàn khoảng trắng | `UNKNOWN` | `filter` loại dữ liệu |
-| Dữ liệu hợp lệ cần chuẩn hóa | City có khoảng trắng, chữ thường | `DA NANG` | Đúng kết quả cuối |
-| Dữ liệu hợp lệ sẵn | City = `hanoi` | `HANOI` | Không bị biến thành empty |
-| Lỗi mapper `flatMap` | Mapper trả null thay vì Optional | NPE | Thử ngoại lệ đúng loại |
-| Mapper `map` trả null | Mapper trả null | Empty | Không ném NPE ở bước map |
-| Fallback khi present | Optional có giá trị | Giá trị gốc | `orElseGet` không chạy |
-| Fallback khi empty | Optional rỗng | Giá trị fallback | Supplier được gọi |
-| orElseThrow khi empty | Optional rỗng | Exception nghiệp vụ | Đúng loại và thông báo |
-| Chuỗi có giá trị nhưng filter không đạt | Present, predicate false | Empty/fallback | Không thực hiện map sau filter |
-| Chuỗi có giá trị, filter đạt | Present, predicate true | Kết quả đã biến đổi | Bảo toàn đúng giá trị |
+| Empty source | No user for ID | `UNKNOWN` | Downstream getters never run |
+| Missing layer 1 | User without profile | `UNKNOWN` | Address is not accessed |
+| Missing layer 2 | Profile without address | `UNKNOWN` | City is not accessed |
+| Missing final value | Address with city = null | `UNKNOWN` | `trim` is not called |
+| Empty after normalization | City = whitespace-only string | `UNKNOWN` | `filter` discards value |
+| Valid needing normalization | City with spaces, lowercase | `DA NANG` | Correct final value |
+| Already valid data | City = `hanoi` | `HANOI` | Not turned into empty |
+| `flatMap` mapper bug | Mapper returns null instead of Optional | NPE | Verify exact exception type |
+| `map` mapper returns null | Mapper returns null | Empty | No NPE at map step |
+| Fallback when present | Optional has value | Original value | `orElseGet` does not run |
+| Fallback when empty | Optional is empty | Fallback value | Supplier is called |
+| orElseThrow when empty | Optional is empty | Business exception | Exact type and message |
+| Present in chain, filter fails | Present, predicate false | Empty/fallback | Downstream map after filter does not run |
+| Present in chain, filter passes | Present, predicate true | Transformed result | Value preserved accurately |
 
-**Lưu ý khi xây fixture:** các trường hợp độc lập nên có dữ liệu riêng, không dùng chung đối tượng mutable rồi cho test này thay đổi đối tượng làm test khác vô tình sai. Với dữ liệu giả lập bằng `Map` như ví dụ, chọn giá trị bất biến ở từng case, hoặc reset fixture trước mỗi test trong framework test.
+**Note on fixture construction:** independent cases should have isolated data—avoid sharing mutable objects where one test mutates an object and accidentally breaks another test. With simulated `Map` data as in the example, pick immutable values per case, or reset fixtures before each test in your test framework.
 
-### Không dùng chỉ một đầu vào null để "chứng minh" toàn chuỗi
+### Do Not Use Only a Single Null Input to "Prove" the Entire Chain
 
-`Optional.ofNullable(null)` chuyển thành empty ngay tại đầu nguồn. Case đó **không kiểm tra** liệu `User::getProfile` hoặc `Profile::getAddress` xử lý thiếu dữ liệu đúng hay không, vì các getter này không được gọi. Do đó phải chủ động tạo **user present nhưng profile null**, và **profile present nhưng address null**.
+`Optional.ofNullable(null)` turns empty right at the source. That case **does not test** whether `User::getProfile` or `Profile::getAddress` handles missing data properly, because those getters are never invoked. You must explicitly construct **a present user with a null profile**, and **a present profile with a null address**.
 
-Ngược lại, một case chỉ có mọi trường đều present không chứng minh bất kỳ nhánh vắng mặt nào. Hai cực "tất cả present" và "nguồn empty" chưa đủ cho chuỗi sâu.
+Conversely, a case with all fields present proves none of the absent branches. The two extremes "all present" and "empty source" are insufficient for deep chains.
 
-## 11. Chuỗi chuyển đổi cần tách biệt "không tìm thấy", "không hợp lệ" và "lỗi hệ thống"
+## 11. Transformation Chains Must Separate "Not Found", "Invalid", and "System Error"
 
-`Optional.empty()` thường phù hợp cho trường hợp **giá trị hợp lệ nhưng không tồn tại**. Nó không tự mang thông tin về lý do hoặc exception.
+`Optional.empty()` usually fits the case of **a valid value that does not exist**. It does not carry information about reasons or exceptions on its own.
 
-Ba tình huống sau có thể cần ba cách ứng xử khác nhau:
+These three situations may require three distinct treatments:
 
-| Tình huống | Ý nghĩa | Hướng biểu diễn phù hợp |
+| Situation | Meaning | Appropriate representation |
 | --- | --- | --- |
-| Không tìm thấy user theo ID | Có thể là kết quả hợp lệ "không có" | `Optional<User>` |
-| Người dùng nhập mã không đúng định dạng | Lỗi validation có thông báo cụ thể | Trả một result type có lỗi hoặc ném exception được định nghĩa ở tầng phù hợp |
-| Database mất kết nối | Lỗi hạ tầng, không phải "user vắng mặt" | Truyền/bọc exception có ngữ cảnh, xử lý ở tầng phù hợp |
+| User not found by ID | Can be a valid "absent" result | `Optional<User>` |
+| User entered malformed code | Validation error with specific message | Return a result type carrying errors or throw a layer-defined exception |
+| Database lost connection | Infrastructure failure, not "user absent" | Propagate/wrap contextual exception, handle at proper layer |
 
-Nếu viết:
+If you write:
 
 ```java
-// Mã phản ví dụ, không nên dùng khi exception biểu thị lỗi hệ thống.
+// Anti-example code, avoid when exceptions signal system errors.
 try {
     return Optional.ofNullable(repository.findById(id));
 } catch (Exception ex) {
-    return Optional.empty(); // Đánh đồng lỗi DB với không tìm thấy!
+    return Optional.empty(); // Conflates DB error with not found!
 }
 ```
 
-thì test thành công ở trường hợp "not found" không phát hiện việc ứng dụng đang **giấu lỗi thật**. Hãy viết test cho exception của dependency và xác minh tầng xử lý có phản ứng đúng: log/propagate/translate theo hợp đồng, thay vì trả fallback giả thành công.
+then tests passing on "not found" fail to detect that the application is **hiding real errors**. Write tests for dependency exceptions and verify the handling layer responds properly—logging, propagating, or translating per contract—rather than returning a fake success fallback.
 
-Trong ví dụ `parsePositive` ở mục 7, việc chuyển `NumberFormatException` thành empty là **quyết định minh họa rõ ràng**; nếu ứng dụng cần thông báo cho người dùng "sai định dạng", nên giữ kết quả validation có thông tin thay vì dùng Optional cho mọi trạng thái.
+In Section 7's `parsePositive` example, converting `NumberFormatException` to empty is an **explicit illustrative decision**; if the application needs to tell users "invalid format", preserve informative validation results instead of using Optional for every state.
 
-### Một fallback chung có thể che mất dữ liệu sai
+### A Generic Fallback Can Mask Bad Data
 
-`orElse("UNKNOWN")` có thể được dùng cho giao diện cần một nhãn chung, nhưng không nên sử dụng nó làm câu trả lời của mọi API nghiệp vụ nếu khách hàng của API cần biết **không có user**, **thiếu địa chỉ** hay **địa chỉ lỗi**. Kiểm thử fallback phải xuất phát từ **hợp đồng nghiệp vụ** trước, rồi mới đến việc chain Optional có chạy được hay không.
+`orElse("UNKNOWN")` can work for a UI needing a generic label, yet should not be used as the answer for every business API if API consumers need to know **no user**, **missing address**, or **invalid address**. Testing fallbacks must start from the **business contract** first, and only then check whether the Optional chain runs.
 
-## 12. Các chiến lược kiểm thử giúp bắt lỗi khó thấy
+## 12. Testing Strategies That Catch Subtle Bugs
 
-### 12.1. Table-driven tests
+### 12.1. Table-Driven Tests
 
-Bảng `cases[]` và `expected[]` trong `OptionalChainTest` là cách viết test theo dữ liệu:
+The `cases[]` and `expected[]` arrays in `OptionalChainTest` demonstrate data-driven testing:
 
 ```java
-// Minh họa dựa trên OptionalChainTest.java ở mục 4.
+// Illustrative based on OptionalChainTest.java in Section 4.
 for (int i = 0; i < cases.length; i++) {
     String actual = cityLabel(cases[i]);
     check(expected[i].equals(actual), "case=" + cases[i]);
 }
 ```
 
-Trong JUnit, cách này có thể trở thành parameterized test với tên case rõ ràng. Luôn hiển thị case hỏng trong thông báo assertion để việc chẩn đoán không phụ thuộc vào thứ tự chạy.
+In JUnit, this becomes a parameterized test with clear case names. Always include the failing case in assertion messages so diagnostics do not depend on execution order.
 
-### 12.2. Kiểm tra số lần gọi của callback
+### 12.2. Checking Callback Invocation Counts
 
-Để xác minh tính "không chạy bước sau nếu thiếu", dùng bộ đếm hoặc test double:
+To verify "skip downstream steps when missing", use a counter or test double:
 
 ```java
-// Ví dụ ngắn; chỉ dùng bộ đếm để kiểm tra hành vi.
+// Short example; uses a counter strictly to verify behavior.
 AtomicInteger calls = new AtomicInteger();
 Optional<String> result = Optional.<String>empty()
     .map(s -> {
@@ -690,162 +690,162 @@ if (calls.get() != 0 || result.isPresent()) {
 }
 ```
 
-Với `orElseGet`, test callback gọi 0 lần khi present và 1 lần khi empty. Với `orElseThrow`, nếu Optional present, Supplier tạo exception không được gọi; nếu empty, nó mới được đánh giá.
+For `orElseGet`, test that the callback runs 0 times when present and 1 time when empty. For `orElseThrow`, when Optional is present, the exception-creating Supplier is not invoked; when empty, it is evaluated.
 
-### 12.3. Kiểm tra loại exception và thông tin lỗi
+### 12.3. Checking Exception Type and Error Details
 
-Nếu hợp đồng yêu cầu ném exception khi thiếu dữ liệu, đừng chỉ khẳng định "có exception bất kỳ". Phải kiểm tra loại và thông điệp/cause cần thiết. Ví dụ chương trình `OptionalFallbackTest` chủ động kiểm `IllegalStateException` chứa `"missing value"`; nếu vô tình ném `NullPointerException`, test không được pass.
+If the contract requires throwing an exception when data is missing, do not assert only "some exception was thrown". Verify the type and required message/cause. For instance, `OptionalFallbackTest` explicitly checks for `IllegalStateException` containing `"missing value"`; if `NullPointerException` were thrown accidentally, the test must fail.
 
-### 12.4. Thử giá trị ở biên
+### 12.4. Testing Boundary Values
 
-Tùy loại chuyển đổi, thêm:
+Depending on the conversion type, include:
 
-- `null`, chuỗi rỗng, chỉ khoảng trắng, chuỗi có khoảng trắng đầu/cuối.
-- Giá trị hợp lệ ở biên min/max, giá trị ngoài miền và dấu âm.
-- Chữ hoa/chữ thường và locale nếu pipeline chuẩn hóa ký tự.
-- Chuỗi vượt miền `Integer.parseInt`.
-- Input có phần tử trùng hoặc nhiều record cùng khóa, nếu pipeline còn liên quan tới tìm kiếm.
+- `null`, empty strings, whitespace-only strings, strings with leading/trailing whitespace.
+- Valid min/max boundary values, out-of-range values, and negative signs.
+- Letter casing and locale if the pipeline normalizes characters.
+- Strings overflowing `Integer.parseInt`.
+- Inputs with duplicate elements or multiple records sharing a key, if the pipeline also involves searching.
 
-Cần định nghĩa expected cho từng case. Không thêm một loạt dữ liệu random không có oracle rồi xem "không crash" là pass.
+Define an expected outcome for each case. Never feed random inputs without an oracle and treat "didn't crash" as passing.
 
-### 12.5. Kiểm tra kết quả lẫn hành vi
+### 12.5. Testing Both Output and Behavior
 
-Với Optional, hai implementation có thể cho cùng String cuối nhưng chi phí rất khác nhau. Ví dụ `orElse(expensive())` và `orElseGet(() -> expensive())` thường trả cùng kết quả khi present, nhưng khác số lần tính expensive. Test tốt kiểm tra **cả nội dung kết quả lẫn việc callback có được gọi hay không**.
+With Optional, two implementations can return the same final String while incurring very different costs. For example, `orElse(expensive())` and `orElseGet(() -> expensive())` typically return the same string when present, yet differ in how many times `expensive` runs. Good tests check **both output content and whether callbacks ran**.
 
-Ngược lại, không nên kiểm tra quá nhiều chi tiết nội bộ không thuộc contract. Nếu implementation đổi cách gọi phương thức nội bộ nhưng kết quả và những cam kết side-effect vẫn đúng, test không nên thất bại vô cớ.
+Conversely, do not over-specify internal implementation details outside the contract. If an implementation changes how internal methods are called while keeping outputs and promised side effects intact, tests should not break needlessly.
 
-## 13. Khi nào dùng Optional bên ngoài chuỗi chuyển đổi?
+## 13. When to Use Optional Outside Transformation Chains?
 
-### Optional ở ranh giới trả giá trị
+### Optional at Value-Returning Boundaries
 
-`Optional<T>` thích hợp với các phương thức trả về một giá trị **có thể không tồn tại một cách bình thường**:
+`Optional<T>` suits methods returning a single value that **may normally not exist**:
 
 ```java
-// Ví dụ kiểu chữ ký; phương thức thực tế do ứng dụng cung cấp.
+// Illustrative signature styles; actual methods supplied by application.
 Optional<User> findUserById(String id);
 Optional<Address> findShippingAddress(User user);
 ```
 
-Người gọi bắt buộc phải cân nhắc present/empty qua các phép chuyển đổi hoặc fallback. Tránh thiết kế **return null thay vì Optional.empty()** từ một phương thức có return type `Optional<T>`, vì `flatMap` yêu cầu mapper trả Optional không null.
+Callers are forced to account for present/empty via transformations or fallbacks. Avoid **returning null instead of Optional.empty()** from a method with return type `Optional<T>`, since `flatMap` requires mappers to return non-null Optionals.
 
-### Optional không phải thay thế mọi kiểu nullable
+### Optional Is Not a Replacement for Every Nullable Type
 
-Không tự động biến toàn bộ field của entity, tham số phương thức, record truyền mạng, JSON field hoặc tập hợp thành `Optional` mà không xem xét hợp đồng serialize, ORM và framework sử dụng. Java `Optional` chủ yếu hữu ích ở **kiểu trả về của phương thức có thể không có kết quả**; không có nghĩa mọi nơi trong mô hình dữ liệu đều cần lưu Optional.
+Do not automatically turn every entity field, method parameter, network record, JSON field, or collection into `Optional` without examining serialization contracts, ORMs, and frameworks in use. Java `Optional` is primarily useful for **method return types that may have no result**; it does not mean everywhere in a data model must store Optionals.
 
-Nếu có nhiều lý do thất bại, cần cấu trúc kết quả biểu diễn lý do rõ ràng. Với collection không có phần tử, **collection rỗng** thường dễ hiểu hơn `Optional<List<T>>` nếu "không có danh sách" và "danh sách rỗng" không cần phân biệt.
+When there are multiple failure reasons, use a result structure that explicitly represents those reasons. For collections with zero elements, an **empty collection** is usually clearer than `Optional<List<T>>` when "no list" and "empty list" do not need to be distinguished.
 
-### Primitive Optional
+### Primitive Optionals
 
-Java 8 có `OptionalInt`, `OptionalLong`, `OptionalDouble` để biểu diễn giá trị số nguyên thủy có/không có mà không boxing giống `Optional<Integer>`. Tuy nhiên các kiểu đó không có đúng toàn bộ hệ phương thức như `Optional<T>` tổng quát, ví dụ không có `flatMap` kiểu generic trong Java 8. Khi viết test, đừng tự giả định mọi Optional có cùng API.
+Java 8 includes `OptionalInt`, `OptionalLong`, and `OptionalDouble` to represent present/absent primitive numbers without boxing like `Optional<Integer>`. However, those types do not have the exact same suite of methods as generic `Optional<T>`, e.g., there is no generic `flatMap` on them in Java 8. When writing tests, do not assume every Optional shares the same API.
 
-## 14. Anti-patterns trong code và test
+## 14. Anti-Patterns in Code and Tests
 
-| Anti-pattern | Vì sao nguy hiểm | Cách thay thế |
+| Anti-pattern | Why it is dangerous | Alternative |
 | --- | --- | --- |
-| `Optional.of(nullable)` | NPE nếu nullable null | `Optional.ofNullable(nullable)` hoặc đảm bảo không-null thật |
-| `optional.get()` trong pipeline không kiểm tra | `NoSuchElementException` khi empty | `map/flatMap/orElseThrow(supplier)` theo contract |
-| `optional.isPresent() ? optional.get() : ...` ở mọi bước | Quay lại cây `if` sâu, dễ lặp logic | Dùng `map/flatMap/filter` khi biểu đạt được |
-| Dùng `map` với hàm trả Optional | Tạo `Optional<Optional<U>>` | `flatMap` |
-| Trả null từ mapper của `flatMap` | Ném NPE | Trả `Optional.empty()` |
-| Nghĩ `map(fn)` với `fn` trả null sẽ giữ present | Thực tế thành empty | Viết test và xác định chính sách null |
-| Dùng `orElse(expensive())` khi present nhiều | Hàm vẫn chạy, tốn tài nguyên/side effect | `orElseGet(() -> expensive())` |
-| Chỉ test mọi trường đều có dữ liệu | Bỏ sót các nhánh empty ở giữa | Dựng case thiếu từng tầng |
-| Chỉ test nguồn null | Getter sâu chưa từng được gọi | Test present ở tầng trước, missing ở tầng sau |
-| Assert chỉ "không có exception" | Logic trả empty sai vẫn pass | Assert giá trị expected hoặc exception cụ thể |
-| Bắt mọi exception rồi trả Optional.empty() | Giấu lỗi hệ thống thành thiếu dữ liệu | Tách not-found và exceptional outcome |
-| So `Optional.empty() == other` | Value-based class không cam kết identity | `equals`, `isPresent`, kết quả cuối |
-| Reuse mutable fixture giữa test | Case này ảnh hưởng case khác | Tạo fixture độc lập/reset rõ ràng |
-| Dùng API Optional chỉ có từ Java mới hơn trong bài Java 8 | Không biên dịch với Java 8 | Dùng `isPresent` và `orElseThrow(Supplier)` của Java 8 |
+| `Optional.of(nullable)` | NPE if nullable is null | `Optional.ofNullable(nullable)` or genuinely ensure non-null |
+| Unchecked `optional.get()` in pipeline | `NoSuchElementException` when empty | `map/flatMap/orElseThrow(supplier)` per contract |
+| `optional.isPresent() ? optional.get() : ...` at every step | Reverts to deep `if` trees, repetitive logic | Use `map/flatMap/filter` when expressive |
+| Using `map` with a function returning Optional | Produces `Optional<Optional<U>>` | `flatMap` |
+| Returning null from a `flatMap` mapper | Throws NPE | Return `Optional.empty()` |
+| Assuming `map(fn)` with `fn` returning null stays present | Actually becomes empty | Write tests and define null policy |
+| Using `orElse(expensive())` when frequently present | Method still executes, wasting resources/side effects | `orElseGet(() -> expensive())` |
+| Testing only when all fields are present | Misses intermediate empty branches | Build cases missing each layer |
+| Testing only a null source | Deep getters were never called | Test present upstream with missing downstream |
+| Asserting only "no exception thrown" | Broken logic returning empty still passes | Assert expected value or specific exception |
+| Catching every exception and returning Optional.empty() | Hides system errors as missing data | Separate not-found from exceptional outcomes |
+| Comparing `Optional.empty() == other` | Value-based class makes no identity promise | `equals`, `isPresent`, final value |
+| Reusing mutable fixtures across tests | One case affects another | Create isolated fixtures or reset cleanly |
+| Using Optional APIs from newer Java versions in Java 8 code | Fails to compile on Java 8 | Use Java 8's `isPresent` and `orElseThrow(Supplier)` |
 
-Đặc biệt, các phương thức như `Optional.isEmpty()` hoặc `Optional.stream()` không phải API Java 8. Chúng tồn tại trong những phiên bản Java mới hơn nhưng **không dùng được khi biên dịch với `--release 8`**. Để bài này nhất quán với phạm vi Java 8, tất cả chương trình chạy độc lập chỉ sử dụng phương thức có từ Java 8, không phải vì API mới hơn đã lỗi thời.
+Specifically, methods such as `Optional.isEmpty()` or `Optional.stream()` are not Java 8 APIs. They exist in newer Java releases, yet **cannot be used when compiling with `--release 8`**. To keep this lesson consistent with the Java 8 scope, all standalone runnable programs use only methods available since Java 8—not because newer APIs are deprecated.
 
-## 15. Checklist đưa vào code review hoặc CI
+## 15. Checklist for Code Review or CI
 
-Trước khi coi một pipeline Optional là đã kiểm thử đủ, đối chiếu:
+Before considering an Optional pipeline sufficiently tested, verify:
 
-- [ ] Có ít nhất **một ca thành công** với mọi tầng có giá trị.
-- [ ] Có ca nguồn vắng mặt.
-- [ ] Có ca **mỗi tầng có thể vắng mặt**, với tầng trước vẫn có dữ liệu.
-- [ ] Có ca giá trị cuối là null và ca giá trị sau chuẩn hóa không hợp lệ nếu nghiệp vụ yêu cầu.
-- [ ] Có expected rõ cho mỗi case; test ném AssertionError/failed assertion khi sai.
-- [ ] Mapper của `flatMap` luôn trả Optional không null; có test bảo vệ contract nếu implementation phức tạp.
-- [ ] Có test cho sự khác nhau giữa `map` null và `flatMap` null.
-- [ ] Có test callback không chạy khi Optional empty.
-- [ ] Có test fallback present/empty, bao gồm số lần gọi Supplier khi cần.
-- [ ] Với `orElseThrow`, kiểm tra loại exception hoặc thông tin lỗi theo API contract.
-- [ ] Phân biệt "không tìm thấy" và "đầu vào lỗi/hạ tầng lỗi"; không âm thầm nuốt mọi exception.
-- [ ] Dữ liệu test không phụ thuộc trạng thái mutable của test khác.
-- [ ] Không sử dụng API có phiên bản cao hơn Java 8 trong mục tiêu build Java 8.
-- [ ] Test được chạy trong build/CI với cấu hình thực tế của dự án.
+- [ ] At least **one success case** with values present at all layers.
+- [ ] An absent-source case.
+- [ ] A case for **each potentially absent layer**, while prior layers hold data.
+- [ ] A null final value case and an invalid post-normalization value case if business rules require.
+- [ ] Explicit expected outcome per case; tests throw AssertionError/fail assertion when wrong.
+- [ ] `flatMap` mappers always return non-null Optional; contract tests protect complex implementations.
+- [ ] Tests cover the difference between `map` returning null and `flatMap` returning null.
+- [ ] Tests confirm callbacks do not execute when Optional is empty.
+- [ ] Tests verify present/empty fallbacks, including Supplier call counts where relevant.
+- [ ] For `orElseThrow`, verify exception type and error details per API contract.
+- [ ] Distinguish "not found" from "invalid input/infrastructure error"; do not silently swallow all exceptions.
+- [ ] Test data does not depend on mutable state from other tests.
+- [ ] No APIs newer than Java 8 are used in Java 8 build targets.
+- [ ] Tests run in build/CI under the project's actual configuration.
 
-Danh sách này không phải yêu cầu phải tạo một test file riêng cho mỗi ô. Có thể dùng parameterized tests, bảng case hoặc helper tạo fixture; điều quan trọng là **mỗi nhánh có expected và dấu hiệu thất bại rõ ràng**.
+This list does not require creating a separate test file for every checkbox. You can use parameterized tests, case tables, or fixture helpers; what matters is that **each branch has a clear expected outcome and failure signal**.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài tập 1 — thiếu mã bưu chính.** Có `Customer → ShippingAddress → zipCode`; mỗi tầng có thể vắng. Viết pipeline trả `"N/A"` nếu thiếu bất cứ tầng nào. Chuẩn hóa zipCode bằng `trim` trước khi nhận. Viết case: thiếu Customer, thiếu ShippingAddress, zipCode null, zipCode rỗng sau trim và zipCode hợp lệ.
+**Exercise 1 — Missing postal code.** Given `Customer → ShippingAddress → zipCode`, each layer may be absent. Write a pipeline returning `"N/A"` if any layer is missing. Normalize `zipCode` with `trim` before accepting. Write cases: missing Customer, missing ShippingAddress, null zipCode, blank zipCode after trim, and valid zipCode.
 
-**Gợi ý:** `Optional.ofNullable(customer).flatMap(Customer::getShippingAddress).map(ShippingAddress::getZipCode).map(String::trim).filter(s -> !s.isEmpty()).orElse("N/A")`, trong đó `getShippingAddress` được định nghĩa trả `Optional<ShippingAddress>`.
+**Hint:** `Optional.ofNullable(customer).flatMap(Customer::getShippingAddress).map(ShippingAddress::getZipCode).map(String::trim).filter(s -> !s.isEmpty()).orElse("N/A")`, where `getShippingAddress` is defined to return `Optional<ShippingAddress>`.
 
-**Bài tập 2 — fallback tốn chi phí.** Có `Optional<String> cachedName` và phương thức `loadNameFromDatabase()`. Viết code chỉ gọi database khi cache rỗng. Tạo fake database đếm số lần gọi; test present = 0 lần, empty = 1 lần.
+**Exercise 2 — Expensive fallback.** Given `Optional<String> cachedName` and method `loadNameFromDatabase()`. Write code querying the database only when the cache is empty. Create a fake database counting calls; test present = 0 calls, empty = 1 call.
 
-**Đáp án định hướng:** `cachedName.orElseGet(() -> loadNameFromDatabase())`. Không dùng `orElse(loadNameFromDatabase())` nếu muốn tránh gọi eager.
+**Guided answer:** `cachedName.orElseGet(() -> loadNameFromDatabase())`. Avoid `orElse(loadNameFromDatabase())` to prevent eager invocation.
 
-**Bài tập 3 — phân biệt "không tìm thấy" và "mã lỗi".** Hàm tìm mã sản phẩm nhận một chuỗi. Nếu chuỗi null là "không nhập"; nếu chuỗi sai định dạng là lỗi validation; nếu hợp lệ nhưng không có sản phẩm là "not found". Bạn có nên trả `Optional<Product>` cho **cả ba tình huống**?
+**Exercise 3 — Distinguishing "not found" from "error code".** A product-code lookup accepts a string. A null string means "not provided"; a malformed string is a validation error; a valid code with no matching product means "not found". Should you return `Optional<Product>` for **all three situations**?
 
-**Đáp án:** không mặc định. Optional phù hợp với "not found", nhưng validation error cần được biểu diễn hoặc ném theo hợp đồng riêng. Test phải khẳng định thông báo lỗi đúng.
+**Answer:** not by default. Optional fits "not found", whereas validation errors should be represented or thrown under a separate contract. Tests must assert the exact error message.
 
-**Bài tập 4 — mapper trả null.** Cho:
+**Exercise 4 — Mapper returning null.** Given:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Optional<String> a =
     Optional.of("x").map(s -> (String) null);
 ```
 
-Câu hỏi: a có present không? Nếu đổi map thành `flatMap(s -> (Optional<String>) null)` thì sao?
+Question: Is `a` present? What happens if you replace `map` with `flatMap(s -> (Optional<String>) null)`?
 
-**Đáp án:** a là empty; đổi sang flatMap trả null sẽ ném `NullPointerException` vì vi phạm hợp đồng mapper.
+**Answer:** `a` is empty; switching to `flatMap` returning null throws `NullPointerException` for violating the mapper contract.
 
-**Bài tập 5 — bộ test hiện tại thiếu gì?** Một ứng dụng chỉ kiểm:
+**Exercise 5 — What is missing from the current tests?** An application tests only:
 
 ```text
-findUser("valid-id") → có User, Profile, Address, city hợp lệ
-findUser("absent")   → không có User
+findUser("valid-id") → has User, Profile, Address, valid city
+findUser("absent")   → no User
 ```
 
-**Đáp án:** chưa kiểm tra trường hợp **User tồn tại nhưng Profile vắng**, **Profile có nhưng Address vắng**, **city null hoặc blank**, và hành vi fallback/callback. Các ca đó không thể suy ra chỉ từ hai đầu vào trên.
+**Answer:** it has not tested **User present yet Profile absent**, **Profile present yet Address absent**, **null or blank city**, and fallback/callback behavior. Those cases cannot be inferred from just the two inputs above.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Vì sao khi Optional empty, `.map(String::trim)` không gây NPE dù không có String?**  
-Vì mapper không được gọi khi Optional rỗng; kết quả vẫn là Optional.empty.
+**1. Why does `.map(String::trim)` not throw NPE when Optional is empty even though there is no String?**  
+Because the mapper is not invoked when the Optional is empty; the result stays `Optional.empty`.
 
-**2. Có thể trả null từ hàm dùng trong `flatMap` để mô tả không tìm thấy không?**  
-Không. Hàm phải trả `Optional.empty()` khi không có giá trị; trả null ném NPE.
+**2. Can you return null from a function used in `flatMap` to indicate not found?**  
+No. The function must return `Optional.empty()` when absent; returning null throws NPE.
 
-**3. Trong `Optional.of("x").map(s -> null)`, kết quả là gì?**  
-Optional.empty, vì `map` xử lý kết quả mapper null như giá trị không hiện diện.
+**3. In `Optional.of("x").map(s -> null)`, what is the result?**  
+`Optional.empty`, because `map` treats a null mapper result as an absent value.
 
-**4. Vì sao `orElse(expensive())` có thể gây truy cập database thừa?**  
-Vì đối số `expensive()` được tính trước lời gọi `orElse`, bất kể Optional present hay empty. `orElseGet` nhận Supplier và gọi chỉ khi empty.
+**4. Why can `orElse(expensive())` cause unnecessary database access?**  
+Because the `expensive()` argument is evaluated before calling `orElse`, regardless of whether Optional is present or empty. `orElseGet` takes a Supplier and invokes it only when empty.
 
-**5. Tại sao chỉ test một user không tồn tại chưa chứng minh pipeline an toàn khi address vắng?**  
-Vì khi user đã vắng, `flatMap(User::getProfile)` không chạy; nhánh có User và Profile nhưng thiếu Address vẫn chưa được kiểm.
+**5. Why does testing only a non-existent user fail to prove a pipeline is safe when address is absent?**  
+Because when the user is absent, `flatMap(User::getProfile)` does not execute; the branch where User and Profile exist yet Address is missing remains untested.
 
-**6. Có nên luôn chuyển `NumberFormatException` thành Optional.empty không?**  
-Không. Chỉ làm nếu đó là hợp đồng nghiệp vụ chủ động chọn. Nếu cần báo lỗi validation, phải giữ thông tin lỗi.
+**6. Should `NumberFormatException` always be converted to `Optional.empty`?**  
+No. Do so only if that is an intentional business contract. When validation errors must be reported, preserve error details.
 
-**7. Nếu Optional có giá trị và gọi `orElseThrow(supplier)`, Supplier tạo exception có được chạy không?**  
-Không. Nó chỉ chạy khi Optional rỗng.
+**7. If an Optional has a value and `orElseThrow(supplier)` is called, does the exception-creating Supplier run?**  
+No. It runs only when the Optional is empty.
 
-**8. Dùng `Optional.equals` có tốt hơn so sánh tham chiếu `==` không?**  
-Có. Optional là value-based; equality của giá trị/ngữ nghĩa hiện diện mới là thứ cần kiểm.
+**8. Is `Optional.equals` better than reference comparison `==`?**  
+Yes. Optional is value-based; value/presence semantics equality is what should be checked.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 8 — Optional](https://docs.oracle.com/javase/8/docs/api/java/util/Optional.html): `of`, `ofNullable`, `empty`, `map`, `flatMap`, `filter`, `orElse`, `orElseGet`, `orElseThrow(Supplier)`, `ifPresent` và `isPresent`.
-- [Java SE 8 — java.util.function](https://docs.oracle.com/javase/8/docs/api/java/util/function/package-summary.html): `Function`, `Predicate`, `Supplier`, `Consumer` dùng trong chuỗi chuyển đổi.
-- [Java SE 8 — Objects](https://docs.oracle.com/javase/8/docs/api/java/util/Objects.html): nguyên tắc kiểm tra non-null và phương thức hỗ trợ.
-- [Java SE 8 — Integer.parseInt](https://docs.oracle.com/javase/8/docs/api/java/lang/Integer.html#parseInt-java.lang.String-): chuyển chuỗi sang số nguyên và `NumberFormatException`.
+- [Java SE 8 — Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): `of`, `ofNullable`, `empty`, `map`, `flatMap`, `filter`, `orElse`, `orElseGet`, `orElseThrow(Supplier)`, `ifPresent`, and `isPresent`.
+- [Java SE 8 — java.util.function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html): `Function`, `Predicate`, `Supplier`, `Consumer` used in transformation chains.
+- [Java SE 8 — Objects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html): non-null checking principles and helper methods.
+- [Java SE 8 — Integer.parseInt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html#parseInt-java.lang.String-): parsing strings to integers and `NumberFormatException`.
 
-**Ghi nhớ:** kiểm thử Optional tốt là kiểm thử **dòng dữ liệu và ranh giới vắng mặt**. Hãy tạo dữ liệu thiếu ở từng tầng, khẳng định callback phía sau bị bỏ qua đúng lúc, phân biệt `map` với `flatMap`, kiểm tra fallback eager/lazy, và không dùng `Optional.empty()` để che mọi loại lỗi. Một chuỗi chuyển đổi chỉ đáng tin khi cả đường thành công lẫn từng nhánh dữ liệu vắng mặt đều có expected rõ ràng.
+**Key takeaway:** good Optional testing tests **data flow and absence boundaries**. Construct missing data at each layer, assert downstream callbacks are skipped at the right time, distinguish `map` from `flatMap`, check eager/lazy fallbacks, and never use `Optional.empty()` to mask arbitrary errors. A transformation chain is trustworthy only when both the success path and every absent-data branch have clear expected outcomes.

@@ -1,98 +1,98 @@
-# Cú pháp -Xlog của hệ thống ghi nhật ký thống nhất
+# The -Xlog Syntax of the Unified Logging System
 
-`-Xlog` là tùy chọn của HotSpot JVM để cấu hình **Unified JVM Logging**: hệ thống ghi log chung cho các thành phần nội bộ của máy ảo, như garbage collection (GC), class loading, class initialization, safepoint, JIT và hoạt động của hệ điều hành. Unified Logging được đưa vào JDK 9 qua JEP 158 và vẫn là cơ chế cấu hình log JVM hiện hành.
+`-Xlog` is a HotSpot JVM option for configuring **Unified JVM Logging**: a common logging system for internal virtual machine components, such as garbage collection (GC), class loading, class initialization, safepoints, JIT, and operating system activity. Unified Logging was introduced in JDK 9 via JEP 158 and remains the current JVM log configuration mechanism.
 
-`-Xlog` là tùy chọn ở tầng JVM, được truyền khi khởi chạy process. Nó không thay thế `java.util.logging`, SLF4J hay logger nghiệp vụ trong ứng dụng. Một ứng dụng có thể đồng thời dùng logger riêng cho thông điệp nghiệp vụ và `-Xlog` để quan sát hoạt động nội bộ của JVM.
+`-Xlog` is a JVM-level option passed when launching the process. It does not replace `java.util.logging`, SLF4J, or application business loggers. An application can simultaneously use its own logger for business messages and `-Xlog` to observe internal JVM activity.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu mục đích và phạm vi của Unified JVM Logging.
-- Đọc đúng cấu trúc tùy chọn `-Xlog`.
-- Chọn tag, tag combination, wildcard và log level.
-- Định tuyến log tới stdout, stderr hoặc tệp.
-- Chọn decorators để bổ sung thời gian, PID, thread ID, level và tags.
-- Cấu hình file rotation bằng `filesize` và `filecount`.
-- Kết hợp nhiều lựa chọn log và hiểu thứ tự cấu hình.
-- Dùng `-Xlog:help` để tra cứu tag và cú pháp trên runtime hiện tại.
-- Kiểm tra hoặc thay đổi cấu hình đang chạy bằng `jcmd VM.log`.
-- Phân biệt JVM logging với application logging và tránh ghi quá nhiều dữ liệu.
+- Understand the purpose and scope of Unified JVM Logging.
+- Correctly read the structure of the `-Xlog` option.
+- Select tags, tag combinations, wildcards, and log levels.
+- Route logs to stdout, stderr, or a file.
+- Choose decorators to include time, PID, thread ID, level, and tags.
+- Configure file rotation using `filesize` and `filecount`.
+- Combine multiple log selections and understand configuration ordering.
+- Use `-Xlog:help` to look up tags and syntax on the current runtime.
+- Inspect or change the running configuration using `jcmd VM.log`.
+- Distinguish JVM logging from application logging and avoid excessive log volume.
 
-## 1. Unified JVM Logging là gì?
+## 1. What Is Unified JVM Logging?
 
-Trước Unified Logging, các thành phần JVM có những cơ chế và tùy chọn ghi log riêng. JDK 9 đưa vào một framework chung để các thành phần JVM dùng cùng mô hình tag, level, output và decorators.
+Before Unified Logging, JVM components had separate logging mechanisms and options. JDK 9 introduced a common framework so JVM components share the same model for tags, levels, outputs, and decorators.
 
-Unified Logging cho phép người vận hành:
+Unified Logging allows operators to:
 
-- Chọn đúng nhóm hoạt động cần quan sát, ví dụ `gc`, `class+load` hoặc `safepoint`.
-- Tăng hoặc giảm mức chi tiết mà không phải bật toàn bộ log.
-- Gửi log tới console hoặc tệp.
-- Thêm metadata như thời gian chạy, PID, thread ID và tag set.
-- Giới hạn kích thước file và giữ một số generation để tránh tăng dung lượng vô hạn.
-- Thay đổi cấu hình ở runtime qua diagnostic command khi JVM hỗ trợ.
+- Select the exact group of activities to observe, such as `gc`, `class+load`, or `safepoint`.
+- Increase or decrease the level of detail without enabling all logs.
+- Send logs to the console or a file.
+- Add metadata such as uptime, PID, thread ID, and tag set.
+- Limit file sizes and retain a number of generations to prevent unbounded disk growth.
+- Change configuration at runtime via diagnostic commands when supported by the JVM.
 
-Đây là cơ chế phục vụ chẩn đoán và vận hành JVM. Log level cao như `debug` hoặc `trace` có thể tạo lượng dữ liệu lớn; chỉ bật trong phạm vi cần thiết và theo dõi tác động I/O.
+This mechanism is intended for JVM diagnostics and operations. Verbose log levels such as `debug` or `trace` can generate large amounts of data; enable them only within the necessary scope and monitor I/O impact.
 
-## 2. Cấu trúc tổng quát của -Xlog
+## 2. General Structure of -Xlog
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 -Xlog[:what[:output[:decorators[:output-options]]]]
 ~~~
 
-Các phần:
+Components:
 
-| Phần | Vai trò |
+| Part | Role |
 | --- | --- |
-| `what` | Chọn tag hoặc tổ hợp tag, kèm log level |
-| `output` | Chọn `stdout`, `stderr` hoặc `file=filename` |
-| `decorators` | Chọn metadata được thêm trước mỗi log message |
-| `output-options` | Cấu hình file rotation và các tùy chọn đầu ra được runtime hỗ trợ |
+| `what` | Selects a tag or tag combination, along with the log level |
+| `output` | Selects `stdout`, `stderr`, or `file=filename` |
+| `decorators` | Selects metadata prepended to each log message |
+| `output-options` | Configures file rotation and runtime-supported output options |
 
-Ví dụ:
+Example:
 
 ~~~text
 -Xlog:gc*=info:file=logs/gc-%p.log:uptimemillis,pid,level,tags:filecount=5,filesize=10M
 ~~~
 
-Đọc từ trái sang phải:
+Reading from left to right:
 
-1. `gc*`: chọn các tag set có chứa tag `gc`.
-2. `=info`: ghi các mức `info` và nghiêm trọng hơn.
-3. `file=logs/gc-%p.log`: ghi vào file; `%p` được thay bằng process ID.
-4. `uptimemillis,pid,level,tags`: thêm thời gian từ lúc JVM khởi động, PID, level và tag set.
-5. `filecount=5,filesize=10M`: xoay file theo ngưỡng dung lượng và giữ số generation đã cấu hình.
+1. `gc*`: selects tag sets containing the `gc` tag.
+2. `=info`: logs `info` and more severe levels.
+3. `file=logs/gc-%p.log`: writes to a file; `%p` is replaced by the process ID.
+4. `uptimemillis,pid,level,tags`: adds time since JVM startup, PID, level, and tag set.
+5. `filecount=5,filesize=10M`: rotates files at the size threshold and keeps the configured number of generations.
 
-Các dấu `:` phân tách phần của cấu hình; dấu `,` phân tách nhiều tag selection hoặc nhiều output option tùy vị trí. Vì vậy cần giữ đúng thứ tự phần tử.
+Colons (`:`) separate configuration parts; commas (`,`) separate multiple tag selections or multiple output options depending on position. Therefore, keep the element order intact.
 
-## 3. Tag và tag selection
+## 3. Tags and Tag Selection
 
-Mỗi log message của JVM gắn với một tag set. Tag mô tả thành phần hoặc chủ đề phát sinh log. Một số tag thường gặp:
+Each JVM log message is associated with a tag set. A tag describes the component or topic producing the log. Some common tags:
 
-| Tag | Nội dung thường quan sát |
+| Tag | Typically observed content |
 | --- | --- |
 | `gc` | Garbage collection |
-| `safepoint` | Safepoint và thời gian dừng thread |
+| `safepoint` | Safepoints and thread stop times |
 | `class` | Class loading, initialization, resolution |
-| `jit` | Hoạt động biên dịch JIT |
-| `os` | Tương tác với hệ điều hành |
-| `container` | Thông tin môi trường container trên runtime/platform hỗ trợ |
-| `exceptions` | Exception ở tầng JVM |
-| `metaspace` | Hoạt động liên quan metaspace trên runtime có tag này |
+| `jit` | JIT compilation activity |
+| `os` | Operating system interactions |
+| `container` | Container environment information on supported runtimes/platforms |
+| `exceptions` | JVM-level exceptions |
+| `metaspace` | Metaspace-related activity on runtimes with this tag |
 
-Danh sách tag không cố định cho mọi JVM build hoặc mọi phiên bản. Hãy dùng `java -Xlog:help` trên đúng runtime để xem tag set có sẵn.
+The tag list is not fixed across every JVM build or every version. Run `java -Xlog:help` on the exact target runtime to view available tag sets.
 
-### 3.1. Dấu cộng (+): kết hợp tag
+### 3.1. Plus sign (+): combining tags
 
-Dấu `+` yêu cầu log message có tổ hợp tag tương ứng:
+The `+` sign requires a log message to have the corresponding tag combination:
 
 ~~~text
 -Xlog:gc+heap=debug
 ~~~
 
-Selection này nhắm tới tag set `gc` và `heap` cùng xuất hiện. Không có wildcard thì việc match là chính xác với tổ hợp tag được chỉ định; một message chỉ có `gc` sẽ không tự động khớp `gc+heap`.
+This selection targets tag sets where `gc` and `heap` appear together. Without a wildcard, matching is exact for the specified tag combination; a message with only `gc` will not automatically match `gc+heap`.
 
-Ví dụ khác:
+Other examples:
 
 ~~~text
 -Xlog:class+load=info
@@ -100,43 +100,43 @@ Ví dụ khác:
 -Xlog:gc+ref=debug
 ~~~
 
-### 3.2. Dấu phẩy (,): nhiều selection
+### 3.2. Comma (,): multiple selections
 
-Dấu phẩy ngăn cách các selection độc lập:
+A comma separates independent selections:
 
 ~~~text
 -Xlog:gc=info,safepoint=info
 ~~~
 
-Selection trên yêu cầu log message thuộc `gc` hoặc `safepoint` ở mức `info` trở lên. Một message được gắn cả hai tag không được coi là một selection `gc+safepoint`; nếu muốn yêu cầu cả hai tag cùng có mặt, dùng dấu `+`.
+The selection above requests log messages belonging to `gc` or `safepoint` at level `info` or higher. A message tagged with both tags is not treated as a `gc+safepoint` selection; if you want to require both tags to be present together, use `+`.
 
 ### 3.3. Wildcard (*)
 
-Wildcard sau tag hoặc tổ hợp tag mở rộng match tới các tag set chứa ít nhất những tag đã nêu:
+A wildcard after a tag or tag combination expands matching to tag sets containing at least the stated tags:
 
 ~~~text
 -Xlog:gc*=info
 -Xlog:gc+heap*=debug
 ~~~
 
-`gc*=info` bao gồm nhiều tag set có `gc`, chẳng hạn các nhóm GC chi tiết. `gc+heap*=debug` bao gồm tag set có cả `gc` và `heap`, cùng các tag bổ sung khác.
+`gc*=info` includes multiple tag sets containing `gc`, such as detailed GC groups. `gc+heap*=debug` includes tag sets containing both `gc` and `heap`, along with other additional tags.
 
-Không dùng wildcard rộng hơn mức cần thiết trong production nếu mục tiêu chỉ là một nhóm log nhỏ; nhiều tag set có thể làm lượng log tăng nhanh.
+Do not use a broader wildcard than necessary in production if the goal is only a small log group; many tag sets can cause log volume to grow rapidly.
 
-## 4. Log level
+## 4. Log Levels
 
-Unified Logging có các level sau, từ ít chi tiết tới chi tiết hơn:
+Unified Logging has the following levels, from less verbose to more verbose:
 
-| Level | Ý nghĩa |
+| Level | Meaning |
 | --- | --- |
-| `off` | Tắt selection tương ứng |
-| `error` | Lỗi |
-| `warning` | Cảnh báo |
-| `info` | Thông tin vận hành |
-| `debug` | Thông tin chẩn đoán chi tiết |
-| `trace` | Mức chi tiết cao nhất trong các level chuẩn |
+| `off` | Disables the corresponding selection |
+| `error` | Errors |
+| `warning` | Warnings |
+| `info` | Operational information |
+| `debug` | Detailed diagnostic information |
+| `trace` | Highest level of detail among standard levels |
 
-Ví dụ:
+Examples:
 
 ~~~text
 -Xlog:gc=info
@@ -144,241 +144,241 @@ Ví dụ:
 -Xlog:gc=trace
 ~~~
 
-Khi chọn `debug`, các message `debug` và mức nghiêm trọng hơn như `info`, `warning`, `error` được ghi. `trace` mở rộng thêm những message chi tiết hơn. Chọn level thấp nhất vẫn đủ trả lời câu hỏi chẩn đoán để giảm lượng log.
+When `debug` is selected, `debug` messages and more severe levels such as `info`, `warning`, and `error` are logged. `trace` expands further to include even more detailed messages. Choose the lowest level that still answers the diagnostic question to reduce log volume.
 
-`off` có thể dùng để loại một selection khỏi cấu hình tổng hợp, ví dụ:
+`off` can be used to exclude a selection from a combined configuration, for example:
 
 ~~~text
 -Xlog:gc*=info,safepoint*=off
 ~~~
 
-Selection này bật log GC ở mức `info` và tắt các tag set có chứa `safepoint`.
+This selection enables GC logs at level `info` and disables tag sets containing `safepoint`.
 
-## 5. Chọn nơi nhận log
+## 5. Choosing the Log Destination
 
-`output` hỗ trợ ba kiểu chính:
+`output` supports three main types:
 
-| Output | Đích |
+| Output | Destination |
 | --- | --- |
-| `stdout` | Standard output của process |
-| `stderr` | Standard error của process |
-| `file=filename` | Tệp log do JVM mở và quản lý |
+| `stdout` | Standard output of the process |
+| `stderr` | Standard error of the process |
+| `file=filename` | Log file opened and managed by the JVM |
 
-Nếu bỏ phần output trong selection, mặc định output là stdout. Trong cấu hình vận hành, nên chỉ rõ output để tránh hiểu nhầm giữa log JVM và output của ứng dụng.
+If the output part is omitted from a selection, the default output is stdout. In operational configurations, explicitly specify the output to avoid confusion between JVM logs and application output.
 
-### 5.1. Ghi ra stdout
+### 5.1. Writing to stdout
 
 ~~~text
 -Xlog:gc=info:stdout:uptime,level,tags
 ~~~
 
-Phù hợp khi container runtime, process supervisor hoặc hệ thống thu thập log đã đọc stdout của process. JVM log và `System.out` của ứng dụng có thể cùng xuất hiện trong stream này.
+Suitable when the container runtime, process supervisor, or log collector already reads the process's stdout. JVM logs and application `System.out` may appear together in this stream.
 
-### 5.2. Ghi ra stderr
+### 5.2. Writing to stderr
 
 ~~~text
 -Xlog:class+load=info:stderr:time,level,tags
 ~~~
 
-Phù hợp khi hệ thống vận hành thu thập stderr riêng. JVM log trên stderr vẫn có thể xuất hiện cùng stack trace hoặc thông báo lỗi khác của process.
+Suitable when the operations system collects stderr separately. JVM logs on stderr may still appear alongside stack traces or other process error messages.
 
-### 5.3. Ghi ra file
+### 5.3. Writing to a file
 
 ~~~text
 -Xlog:gc*=info:file=logs/gc.log:uptime,level,tags
 ~~~
 
-Thư mục cha của file phải tồn tại và user chạy JVM phải có quyền ghi. Đường dẫn tương đối được tính từ working directory của process. Trong môi trường service hoặc container, nên dùng đường dẫn ổn định và có chính sách lưu trữ.
+The parent directory of the file must exist and the user running the JVM must have write permissions. Relative paths are resolved from the process working directory. In service or container environments, use a stable path and have a retention policy.
 
 ## 6. Decorators
 
-Decorator là metadata được đặt trước nội dung log. Có thể chọn một hoặc nhiều decorator, phân tách bằng dấu phẩy.
+A decorator is metadata placed before the log content. One or more decorators can be chosen, separated by commas.
 
-| Decorator | Ý nghĩa |
+| Decorator | Meaning |
 | --- | --- |
-| `time` | Ngày giờ hiện tại theo ISO-8601 |
-| `utctime` | Thời gian UTC |
-| `uptime` | Thời gian từ khi JVM khởi động, tính theo giây |
-| `timemillis` | Giá trị tương ứng `System.currentTimeMillis()` |
-| `uptimemillis` | Millisecond từ khi JVM khởi động |
-| `timenanos` | Giá trị tương ứng `System.nanoTime()` |
-| `uptimenanos` | Nanosecond từ khi JVM khởi động |
+| `time` | Current date and time in ISO-8601 format |
+| `utctime` | UTC time |
+| `uptime` | Time since JVM startup, in seconds |
+| `timemillis` | Value corresponding to `System.currentTimeMillis()` |
+| `uptimemillis` | Milliseconds since JVM startup |
+| `timenanos` | Value corresponding to `System.nanoTime()` |
+| `uptimenanos` | Nanoseconds since JVM startup |
 | `hostname` | Host name |
-| `pid` | Process ID của JVM |
+| `pid` | JVM Process ID |
 | `tid` | Thread ID |
 | `level` | Log level |
-| `tags` | Tag set của log message |
-| `none` | Không thêm decorator |
+| `tags` | Tag set of the log message |
+| `none` | Add no decorators |
 
-Ví dụ:
+Example:
 
 ~~~text
 -Xlog:gc=info:stdout:time,uptime,pid,tid,level,tags
 ~~~
 
-Log có thể có dạng:
+The log may look like:
 
 ~~~text
 [2026-11-06T10:15:30.120+0000][12.345s][4321][27][info][gc] GC event
 ~~~
 
-Đây là ví dụ minh họa định dạng; timestamp, PID, thread ID, level và message thực tế phụ thuộc lần chạy.
+This is a formatting example; actual timestamps, PIDs, thread IDs, levels, and messages depend on the run.
 
-Nếu bỏ phần decorators, runtime dùng bộ mặc định của nó; thường gồm `uptime`, `level` và `tags`. Có thể chỉ định `none` khi cần output gọn cho parser hoặc pipeline thu thập.
+If the decorators part is omitted, the runtime uses its default set, usually `uptime`, `level`, and `tags`. You can specify `none` when compact output is needed for a parser or collection pipeline.
 
-## 7. Ghi file và log rotation
+## 7. File Writing and Log Rotation
 
-Unified Logging có thể tự xoay file theo dung lượng và số lượng file generation. Hai output option quan trọng:
+Unified Logging can automatically rotate files based on size and generation count. Two important output options:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `filesize=10M` | Kích thước mục tiêu mỗi file; hỗ trợ hậu tố K, M, G |
-| `filecount=5` | Số file generation được giữ trong rotation |
+| `filesize=10M` | Target size per file; supports K, M, G suffixes |
+| `filecount=5` | Number of file generations kept in rotation |
 
-Ví dụ:
+Example:
 
 ~~~text
 -Xlog:gc*=info:file=logs/gc-%p.log:uptimemillis,pid,level,tags:filecount=5,filesize=10M
 ~~~
 
-JVM sẽ ghi log vào file có tên chứa PID, giới hạn mục tiêu khoảng 10 MB mỗi file và quản lý tối đa số generation được cấu hình. Kích thước thực tế không được bảo đảm tuyệt đối bằng đúng ngưỡng vì rotation được thực hiện tại các ranh giới ghi log.
+The JVM writes logs to a file whose name contains the PID, targets approximately 10 MB per file, and manages up to the configured number of generations. Actual file size is not strictly guaranteed to match the exact threshold because rotation occurs at log write boundaries.
 
-`%p` trong tên file được thay bằng PID; `%t` có thể dùng để đưa timestamp lúc JVM khởi động vào tên file. Những placeholder và output option có thể thay đổi theo runtime; xác nhận bằng `-Xlog:help`.
+`%p` in the filename is replaced with the PID; `%t` can be used to include the JVM startup timestamp in the filename. Available placeholders and output options may vary by runtime; verify with `-Xlog:help`.
 
-Đặt `filecount=0` sẽ tắt rotation. Khi đó file hiện có có thể bị ghi đè lúc JVM khởi chạy; chỉ dùng khi đã kiểm soát rõ vòng đời file.
+Setting `filecount=0` disables rotation. In that case, an existing file may be overwritten when the JVM starts; use this only when the file lifecycle is explicitly controlled.
 
-### 7.1. Ví dụ chọn file theo process và rotation
+### 7.1. Example: per-process file and rotation
 
 ~~~text
 -Xlog:gc=debug:file=logs/gc-%p.log:uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Đây là cấu hình hữu ích khi nhiều JVM chạy trên cùng host hoặc cùng thư mục log. PID giúp phân biệt file theo process; rotation giới hạn dung lượng lưu trữ.
+This configuration is useful when multiple JVMs run on the same host or share the same log directory. The PID distinguishes files per process; rotation bounds storage usage.
 
-## 8. Các cấu hình thực tế thường dùng
+## 8. Common Practical Configurations
 
-### 8.1. Theo dõi GC ở mức thông tin
+### 8.1. Monitoring GC at info level
 
 ~~~text
 -Xlog:gc=info:stdout:uptime,level,tags
 ~~~
 
-Dùng khi cần xem các sự kiện GC chính mà không thu thập toàn bộ chi tiết nội bộ.
+Use when you need to see major GC events without collecting all internal details.
 
-### 8.2. Theo dõi nhiều nhóm GC
+### 8.2. Monitoring multiple GC groups
 
 ~~~text
 -Xlog:gc*=info:file=logs/gc-%p.log:uptimemillis,pid,level,tags:filecount=5,filesize=10M
 ~~~
 
-Wildcard cho phép quan sát nhiều tag set liên quan GC. File rotation giúp kiểm soát dung lượng.
+The wildcard allows observing multiple GC-related tag sets. File rotation helps control disk usage.
 
-### 8.3. Quan sát safepoint cùng GC
+### 8.3. Observing safepoints alongside GC
 
 ~~~text
 -Xlog:gc=info,safepoint=info:stdout:uptime,level,tags
 ~~~
 
-Hữu ích khi điều tra thời gian dừng hoặc hoạt động safepoint cùng với sự kiện GC.
+Useful when investigating pause durations or safepoint activity alongside GC events.
 
-### 8.4. Theo dõi class loading
+### 8.4. Monitoring class loading
 
 ~~~text
 -Xlog:class+load=info:stderr:time,level,tags
 ~~~
 
-Dùng để tìm hiểu class được nạp trong runtime và hỗ trợ điều tra classpath/class loader. Lượng log có thể lớn ở ứng dụng nhiều dependency.
+Used to discover which classes are loaded at runtime and assist in classpath/class loader investigations. Log volume can be large in applications with many dependencies.
 
-### 8.5. Theo dõi class initialization
+### 8.5. Monitoring class initialization
 
 ~~~text
 -Xlog:class+init=info:file=logs/class-init.log:uptimemillis,pid:filecount=3,filesize=5M
 ~~~
 
-Phù hợp khi điều tra thời điểm khởi tạo class và thứ tự khởi động.
+Suitable when investigating class initialization timing and startup order.
 
-### 8.6. Theo dõi container
+### 8.6. Monitoring container environment
 
 ~~~text
 -Xlog:os+container=trace:stderr:uptime,level,tags
 ~~~
 
-Tag set này hữu ích trên runtime/platform có hỗ trợ container logging. Hãy xác nhận tag bằng `-Xlog:help` trên máy đích.
+This tag set is useful on runtimes/platforms that support container logging. Verify the tag using `-Xlog:help` on the target machine.
 
-## 9. Nhiều selection và nhiều -Xlog option
+## 9. Multiple Selections and Multiple -Xlog Options
 
-Một cấu hình có thể chứa nhiều selection cách nhau bằng dấu phẩy:
+A single configuration can contain multiple selections separated by commas:
 
 ~~~text
 -Xlog:gc=info,safepoint=info:stdout:uptime,level,tags
 ~~~
 
-Cũng có thể truyền nhiều `-Xlog` option trong command line để cấu hình các output khác nhau:
+You can also pass multiple `-Xlog` options on the command line to configure different outputs:
 
 ~~~text
 java -Xlog:gc=info:file=logs/gc.log:uptime,level,tags -Xlog:class+load=info:file=logs/class-load.log:uptime,level,tags com.example.Main
 ~~~
 
-Các option được xử lý theo thứ tự trên command line. Khi nhiều cấu hình tác động cùng một output, cấu hình xuất hiện sau có thể thay thế cấu hình trước cho output đó. Vì vậy, hãy tránh lặp cấu hình cùng output nếu không có chủ đích.
+Options are processed in command-line order. When multiple configurations affect the same output, a later configuration may replace an earlier configuration for that output. Therefore, avoid repeating configurations for the same output unintentionally.
 
-### 9.1. Tắt cấu hình hiện có rồi bật một nhóm cụ thể
+### 9.1. Disabling existing configuration and enabling a specific group
 
 ~~~text
 -Xlog:disable -Xlog:safepoint=trace:file=logs/safepoint.log:uptime,level,tags
 ~~~
 
-`-Xlog:disable` xóa cấu hình logging hiện có, bao gồm cấu hình mặc định cho warning/error. Selection theo sau sẽ bật lại nhóm log được chỉ định. Thứ tự này có ý nghĩa: đặt `-Xlog:disable` trước các selection mà bạn muốn giữ.
+`-Xlog:disable` clears existing logging configurations, including default warning/error configurations. Subsequent selections re-enable the specified log groups. Order matters: place `-Xlog:disable` before the selections you want to keep.
 
-Không tắt toàn bộ cấu hình nếu mục tiêu chỉ là bổ sung thêm một nhóm log. Chỉ dùng khi muốn kiểm soát lại toàn bộ log output của JVM.
+Do not disable the entire configuration if your goal is only to add one more log group. Use this only when you want to take full control over all JVM log output.
 
-## 10. Tra cứu cấu hình trên runtime đang chạy
+## 10. Inspecting Configuration on the Running Runtime
 
-Tag set, decorator và một số output option có thể khác nhau theo JDK version, build hoặc JVM implementation. Lệnh tra cứu quan trọng nhất là:
+Tag sets, decorators, and some output options may vary by JDK version, build, or JVM implementation. The most important lookup command is:
 
 ~~~text
 java -Xlog:help
 ~~~
 
-Lệnh này in cú pháp, level, decorator, tag đang hỗ trợ và các ví dụ. Hãy chạy trên chính runtime sẽ dùng trong production; không lấy danh sách tag từ một phiên bản khác rồi giả định mọi tag đều có mặt.
+This command prints the supported syntax, levels, decorators, tags, and examples. Run it on the exact runtime that will be used in production; do not take a tag list from another version and assume every tag is present.
 
-Để kiểm tra JVM options:
+To check JVM options:
 
 ~~~text
 java -version
 java -Xlog:help
 ~~~
 
-`-Xlog` là tùy chọn mở rộng của HotSpot JVM. Nếu ứng dụng chạy trên JVM implementation khác, cần kiểm tra tài liệu của implementation đó thay vì giả định tùy chọn này được hỗ trợ.
+`-Xlog` is a HotSpot JVM extended option. If the application runs on a different JVM implementation, check that implementation's documentation rather than assuming this option is supported.
 
-## 11. Thay đổi cấu hình logging lúc JVM đang chạy
+## 11. Changing Logging Configuration While the JVM Is Running
 
-Unified Logging có thể được điều khiển bằng diagnostic command `VM.log` qua công cụ `jcmd` trên các JVM hỗ trợ.
+Unified Logging can be controlled with the `VM.log` diagnostic command via the `jcmd` tool on supported JVMs.
 
-Liệt kê process Java:
+List Java processes:
 
 ~~~text
 jcmd -l
 ~~~
 
-Xem cấu hình logging hiện tại:
+View the current logging configuration:
 
 ~~~text
 jcmd <pid> VM.log list=true
 ~~~
 
-`VM.log` có thể liệt kê, thêm hoặc thay đổi cấu hình output, tag selection, decorators và output options; nó cũng hỗ trợ rotate các output. Kiểm tra cú pháp theo đúng runtime bằng:
+`VM.log` can list, add, or modify output configurations, tag selections, decorators, and output options; it also supports rotating outputs. Verify exact runtime syntax with:
 
 ~~~text
 jcmd <pid> help VM.log
 ~~~
 
-Thông thường `jcmd` cần chạy trên cùng máy với JVM đích và bằng user có quyền phù hợp. Chỉ thay đổi cấu hình của process mà bạn được phép quản trị.
+Typically, `jcmd` must run on the same machine as the target JVM and under a user with appropriate permissions. Only modify configurations of processes you are authorized to administer.
 
-## 12. Ví dụ hoàn chỉnh chạy trên Java 9+
+## 12. Complete Example Running on Java 9+
 
-Ví dụ tạo một nested class, sau đó in một dòng ra stdout và một dòng ra stderr. JVM log được định tuyến ra file riêng, nhờ vậy có thể quan sát sự khác nhau giữa log nội bộ JVM và output ứng dụng.
+This example creates a nested class, then prints one line to stdout and one line to stderr. JVM logs are routed to a separate file so you can observe the difference between internal JVM logs and application output.
 
-**Tệp:** `XlogSyntaxDemo.java`
+**File:** `XlogSyntaxDemo.java`
 
 ~~~java
 public class XlogSyntaxDemo {
@@ -393,125 +393,125 @@ public class XlogSyntaxDemo {
 }
 ~~~
 
-Biên dịch source tương thích Java 9:
+Compile source compatible with Java 9:
 
 ~~~text
 javac --release 9 XlogSyntaxDemo.java
 ~~~
 
-Tạo thư mục log trước khi khởi chạy:
+Create the log directory before launching:
 
 ~~~text
 mkdir logs
 ~~~
 
-Chạy và định tuyến class initialization log tới file có rotation:
+Run and route class initialization logs to a rotating file:
 
 ~~~text
 java -Xlog:class+init=info:file=logs/class-init-%p.log:uptimemillis,pid:filecount=3,filesize=1M XlogSyntaxDemo
 ~~~
 
-Output ứng dụng trên stdout:
+Application output on stdout:
 
 ~~~text
 application stdout
 ~~~
 
-Output ứng dụng trên stderr:
+Application output on stderr:
 
 ~~~text
 application stderr
 ~~~
 
-File `logs/class-init-<pid>.log` chứa các dòng log JVM về class loading/initialization và thông tin runtime. Ví dụ một số dòng có thể có dạng:
+The file `logs/class-init-<pid>.log` contains JVM log lines about class loading/initialization and runtime information. For example, some lines might look like:
 
 ~~~text
 [31ms][7280] Start class verification for: XlogSyntaxDemo$Sample
 [31ms][7280] End class verification for: XlogSyntaxDemo$Sample
 ~~~
 
-Thời gian, PID và số dòng phụ thuộc lần chạy. Ví dụ được kiểm tra trên OpenJDK 24.0.2; source biên dịch với `javac --release 9`. Cú pháp `-Xlog` có từ Java 9, còn danh sách tag và tùy chọn được hỗ trợ cần kiểm tra bằng `-Xlog:help` trên JDK đích.
+Timestamps, PIDs, and line counts depend on the run. The example was verified on OpenJDK 24.0.2; the source was compiled with `javac --release 9`. The `-Xlog` syntax has existed since Java 9, while the supported tags and options should be checked using `-Xlog:help` on the target JDK.
 
-## 13. JVM logging khác application logging
+## 13. JVM Logging vs. Application Logging
 
-`-Xlog` ghi các sự kiện của JVM. Nó không tự động ghi các lời gọi `Logger.info()` của ứng dụng.
+`-Xlog` records JVM events. It does not automatically record application `Logger.info()` calls.
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Appropriate tool |
 | --- | --- |
-| Theo dõi GC, safepoint, class loading, JIT | Unified JVM Logging bằng `-Xlog` |
-| Ghi thông điệp nghiệp vụ, request ID, user action | Logging API/framework trong ứng dụng |
-| Định tuyến log ứng dụng tới console hoặc file | Handler/backend của application logging |
-| Thu thập log process trong container | stdout/stderr hoặc agent/runtime logging collector |
+| Monitoring GC, safepoints, class loading, JIT | Unified JVM Logging via `-Xlog` |
+| Logging business messages, request IDs, user actions | Application logging API/framework |
+| Routing application logs to console or file | Application logging handlers/backends |
+| Collecting process logs in containers | stdout/stderr or agent/runtime logging collector |
 
-Ứng dụng có thể dùng cả hai. Nên phân biệt nguồn log khi thu thập để không nhầm JVM event với business event.
+An application can use both. Log sources should be distinguished during collection so JVM events are not confused with business events.
 
-## 14. Tác động hiệu năng và vận hành
+## 14. Performance and Operational Impact
 
-- Log ở `debug` hoặc `trace` có thể tạo nhiều dữ liệu và tăng I/O.
-- Ghi ra file cần quyền ghi, dung lượng đĩa và chính sách rotation.
-- Ghi ra stdout/stderr có thể chịu backpressure từ collector hoặc process supervisor.
-- Dùng tag selection hẹp để chỉ thu thập thông tin cần thiết.
-- Chọn decorator theo mục tiêu điều tra; PID và thread ID hữu ích khi nhiều process/thread.
-- Không để file rotation bị tắt ngoài ý muốn; `filecount=0` có thể làm file cũ bị ghi đè.
-- Không để log JVM tràn vào cùng một file ứng dụng nếu không có quy ước phân loại.
-- Sau khi điều tra xong, giảm level hoặc bỏ cấu hình chẩn đoán không còn cần thiết.
+- Logging at `debug` or `trace` can generate large volumes of data and increase I/O.
+- File output requires write permissions, disk space, and a rotation policy.
+- Writing to stdout/stderr may experience backpressure from a collector or process supervisor.
+- Use narrow tag selections to collect only necessary information.
+- Choose decorators based on the investigation goal; PID and thread ID are useful with multiple processes/threads.
+- Do not leave file rotation accidentally disabled; `filecount=0` can cause old files to be overwritten.
+- Do not let JVM logs mix into the same application log file without a classification convention.
+- After an investigation completes, lower the level or remove diagnostic configurations that are no longer needed.
 
-## 15. Lỗi thường gặp
+## 15. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Solution |
 | --- | --- | --- |
-| Không có log mong đợi | Tag hoặc level không match | Kiểm tra tag bằng `-Xlog:help`; tăng level khi thật sự cần |
-| Chỉ bật `gc` nhưng thiếu log chi tiết | Selection `gc` không bao phủ mọi tag set chi tiết | Dùng `gc*` hoặc tổ hợp tag cụ thể phù hợp |
-| Dùng `+` khi muốn chọn một trong hai tag | `+` yêu cầu tổ hợp tag | Dùng nhiều selection phân tách bằng dấu phẩy |
-| Log ra sai stream | Output được bỏ qua hoặc ghi nhầm `stdout`/`stderr` | Chỉ rõ output trong cấu hình |
-| Không tạo được file log | Thư mục chưa tồn tại hoặc không có quyền ghi | Tạo thư mục trước khi JVM khởi động và kiểm tra quyền |
-| File log tăng quá lớn | Không cấu hình rotation phù hợp | Dùng `filesize` và `filecount` |
-| Mất file cũ sau khi khởi chạy | `filecount=0` hoặc cấu hình không rotation | Đặt số generation phù hợp và kiểm tra file pattern |
-| Log bị thiếu metadata | Decorator bị bỏ hoặc chọn `none` | Chọn `uptime`, `level`, `tags`, `pid` hoặc `tid` theo nhu cầu |
-| Cấu hình mới ghi đè cấu hình trước | Nhiều `-Xlog` tác động cùng output theo thứ tự | Hợp nhất selection hoặc dùng output riêng |
-| `jcmd VM.log` không kết nối được | PID sai, user không đủ quyền hoặc process khác môi trường | Kiểm tra `jcmd -l`, quyền và runtime đích |
-| Dùng tag không tồn tại trên JDK đích | Danh sách tag khác theo version/build | Chạy `java -Xlog:help` ngay trên runtime đích |
-| Nghĩ `-Xlog` ghi application logger | Nhầm JVM logging với application logging | Dùng JUL/SLF4J/backend cho log nghiệp vụ |
+| Expected logs do not appear | Tag or level does not match | Check tags with `-Xlog:help`; increase level only when truly needed |
+| Enabled `gc` but missing detailed logs | Selection `gc` does not cover all detailed tag sets | Use `gc*` or the appropriate specific tag combination |
+| Used `+` when wanting either of two tags | `+` requires a tag combination | Use multiple selections separated by commas |
+| Logs go to the wrong stream | Output omitted or mistakenly set to `stdout`/`stderr` | Explicitly specify the output in configuration |
+| Cannot create log file | Directory does not exist or lacks write permission | Create the directory before JVM startup and check permissions |
+| Log file grows too large | Rotation not configured properly | Use `filesize` and `filecount` |
+| Old files lost after startup | `filecount=0` or non-rotating configuration | Set an appropriate generation count and check the file pattern |
+| Logs missing metadata | Decorators omitted or set to `none` | Select `uptime`, `level`, `tags`, `pid`, or `tid` as needed |
+| New configuration overrides previous one | Multiple `-Xlog` options affect the same output in order | Merge selections or use separate outputs |
+| `jcmd VM.log` cannot connect | Wrong PID, insufficient user permissions, or different process environment | Check `jcmd -l`, permissions, and target runtime |
+| Used a tag not present on target JDK | Tag list varies by version/build | Run `java -Xlog:help` directly on the target runtime |
+| Expecting `-Xlog` to capture application loggers | Confusing JVM logging with application logging | Use JUL/SLF4J/backends for business logs |
 
-## 16. Quy tắc thực hành
+## 16. Best Practices
 
-1. Bắt đầu bằng câu hỏi cần chẩn đoán, rồi chọn tag tương ứng.
-2. Dùng `-Xlog:help` để xác nhận tag, level và decorator trên đúng runtime.
-3. Chỉ rõ `what`, output và decorators trong cấu hình vận hành.
-4. Dùng `+` để yêu cầu tag kết hợp; dùng dấu phẩy để chọn nhiều selection; dùng `*` khi cần match các tag set mở rộng.
-5. Bật `debug` hoặc `trace` trong phạm vi cần thiết và theo dõi lượng log.
-6. Dùng stdout/stderr khi nền tảng thu thập process streams; dùng file khi cần quản lý file log riêng.
-7. Cấu hình `filesize` và `filecount` để kiểm soát file rotation.
-8. Đặt thư mục log và quyền ghi trước khi khởi động JVM.
-9. Dùng PID trong tên file khi có nhiều JVM cùng ghi log.
-10. Dùng `jcmd <pid> VM.log list=true` để kiểm tra cấu hình runtime.
-11. Tắt hoặc giảm log chẩn đoán sau khi hoàn tất điều tra.
-12. Phân biệt JVM log với application log.
-13. Chỉ dựa vào cú pháp và tag được runtime hiện tại xác nhận; không giả định mọi JDK build có cùng tag set.
+1. Start from the diagnostic question, then choose the corresponding tags.
+2. Use `-Xlog:help` to confirm tags, levels, and decorators on the exact runtime.
+3. Explicitly specify `what`, output, and decorators in operational configurations.
+4. Use `+` to require combined tags; use commas for multiple selections; use `*` when matching extended tag sets.
+5. Enable `debug` or `trace` within a limited scope and monitor log volume.
+6. Use stdout/stderr when the platform collects process streams; use files when managing separate log files.
+7. Configure `filesize` and `filecount` to control file rotation.
+8. Ensure log directories and write permissions exist before starting the JVM.
+9. Include the PID in filenames when multiple JVMs write logs together.
+10. Use `jcmd <pid> VM.log list=true` to inspect the runtime configuration.
+11. Disable or reduce diagnostic logging after completing an investigation.
+12. Distinguish JVM logs from application logs.
+13. Rely only on syntax and tags verified by the current runtime; do not assume all JDK builds share identical tag sets.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-- Unified JVM Logging được đưa vào JDK nào? JDK 9.
-- Tùy chọn cấu hình chính là gì? `-Xlog`.
-- `-Xlog:help` dùng để làm gì? In cú pháp, tag, level, decorator và ví dụ được runtime hỗ trợ.
-- Dấu `+` trong tag selection có ý nghĩa gì? Yêu cầu tổ hợp tag cùng xuất hiện.
-- Dấu phẩy giữa các selection có ý nghĩa gì? Chọn nhiều nhóm log độc lập.
-- Wildcard `*` dùng khi nào? Khi muốn match các tag set chứa tag hoặc tổ hợp tag đã chỉ định cùng các tag bổ sung.
-- Những level chuẩn là gì? `off`, `error`, `warning`, `info`, `debug`, `trace`.
-- Output có những loại nào? `stdout`, `stderr`, `file=filename`.
-- Decorator `uptime` biểu thị gì? Thời gian từ khi JVM khởi động.
-- Decorator `pid` và `tid` cung cấp gì? Process ID và thread ID.
-- `filesize` và `filecount` làm gì? Cấu hình kích thước mục tiêu và số file rotation.
-- `-Xlog:disable` có tác dụng gì? Xóa cấu hình logging hiện có, kể cả cấu hình mặc định.
-- Có thể xem cấu hình đang chạy bằng lệnh nào? `jcmd <pid> VM.log list=true`.
-- `-Xlog` có thay thế logger nghiệp vụ của ứng dụng không? Không.
-- Vì sao phải kiểm tra `-Xlog:help` trên máy đích? Tag set và một số tùy chọn phụ thuộc JDK version/build.
+- Which JDK introduced Unified JVM Logging? JDK 9.
+- What is the primary configuration option? `-Xlog`.
+- What is `-Xlog:help` used for? Printing syntax, tags, levels, decorators, and examples supported by the runtime.
+- What does the `+` sign mean in tag selection? Requires the combined tags to appear together.
+- What does a comma between selections mean? Selects multiple independent log groups.
+- When is the `*` wildcard used? When matching tag sets containing the specified tag or tag combination along with additional tags.
+- What are the standard levels? `off`, `error`, `warning`, `info`, `debug`, `trace`.
+- What types of output exist? `stdout`, `stderr`, `file=filename`.
+- What does the `uptime` decorator represent? Time elapsed since JVM startup.
+- What do the `pid` and `tid` decorators provide? Process ID and thread ID.
+- What do `filesize` and `filecount` do? Configure target file size and number of rotated files.
+- What does `-Xlog:disable` do? Clears existing logging configurations, including defaults.
+- Which command inspects the running configuration? `jcmd <pid> VM.log list=true`.
+- Does `-Xlog` replace application business loggers? No.
+- Why should you check `-Xlog:help` on the target machine? Tag sets and some options depend on JDK version/build.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 158: Unified JVM Logging](https://openjdk.org/jeps/158)
 - [JDK 9 Release Notes — JVM Tuning Enhancements](https://docs.oracle.com/javase/9/whatsnew/)
 - [The java Command — Unified Logging](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html)
 - [The jcmd Command — VM.log](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html)
 
-Điểm cốt lõi: **`-Xlog` chọn tag và level, định tuyến output, thêm decorators và quản lý rotation cho log nội bộ JVM.** Dùng `-Xlog:help` trên runtime đích để xác nhận chính xác các tag và tùy chọn đang hỗ trợ.
+Key takeaway: **`-Xlog` selects tags and levels, routes output, adds decorators, and manages rotation for internal JVM logs.** Use `-Xlog:help` on the target runtime to verify the exact supported tags and options.

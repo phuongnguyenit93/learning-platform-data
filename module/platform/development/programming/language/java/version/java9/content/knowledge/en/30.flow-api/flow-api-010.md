@@ -1,44 +1,44 @@
-# Phân biệt hợp đồng Flow với thư viện xử lý phản ứng hoàn chỉnh
+# Distinguishing the Flow Contract from a Full Reactive Processing Library
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của \`java.util.concurrent.Flow\` trong Java 9.
-- Phân biệt giao thức Publisher/Subscriber với một framework reactive có nhiều toán tử và tiện ích vận hành.
-- Hiểu trách nhiệm của \`Publisher\`, \`Subscriber\`, \`Subscription\` và \`Processor\`.
-- Mô tả demand và backpressure, đồng thời phân biệt chúng với chiến lược buffering hoặc dropping.
-- Xác định phần nào JDK cung cấp qua \`SubmissionPublisher\` và phần nào cần thư viện chuyên dụng.
-- Chọn Flow hoặc một reactive library theo yêu cầu thực tế của ứng dụng.
+- Explain the role of `java.util.concurrent.Flow` in Java 9.
+- Distinguish the Publisher/Subscriber protocol from a reactive framework with rich operators and operational utilities.
+- Understand the responsibilities of `Publisher`, `Subscriber`, `Subscription`, and `Processor`.
+- Describe demand and backpressure, and distinguish them from buffering or dropping strategies.
+- Identify what the JDK provides via `SubmissionPublisher` and what requires a dedicated library.
+- Choose between Flow or a reactive library based on real application requirements.
 
-## 1. Flow là hợp đồng giao tiếp, không phải một reactive framework đầy đủ
+## 1. Flow Is a Communication Contract, Not a Complete Reactive Framework
 
-Java 9 đưa API \`java.util.concurrent.Flow\` vào JDK. API này định nghĩa các interface để một bên phát dữ liệu và một bên tiêu thụ dữ liệu có thể phối hợp theo mô hình publish-subscribe, có demand và backpressure.
+Java 9 brings the `java.util.concurrent.Flow` API into the JDK. This API defines interfaces so a data-emitting party and a data-consuming party can coordinate under a publish-subscribe model with demand and backpressure.
 
-Flow tập trung vào giao thức giữa các thành phần. Nó quy định cách đăng ký subscriber, gửi tín hiệu, yêu cầu số phần tử và hủy subscription. Nó không cung cấp sẵn một hệ thống toán tử phong phú để biến đổi, kết hợp, retry, chia sẻ hoặc điều phối mọi loại stream.
+Flow focuses on the protocol between components. It specifies how to register a subscriber, send signals, request item counts, and cancel a subscription. It does not provide a rich built-in suite of operators to transform, combine, retry, share, or orchestrate every kind of stream.
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-1. **Giao thức Flow:** các interface và quy tắc tín hiệu để publisher và subscriber tương tác.
-2. **Tiện ích có sẵn trong JDK:** ví dụ \`SubmissionPublisher\`, một publisher bất đồng bộ có buffer và hỗ trợ demand.
-3. **Reactive library:** các thư viện như Project Reactor hoặc RxJava cung cấp thêm toán tử, scheduler, chiến lược lỗi, kiểm thử và tiện ích tích hợp.
+1. **Flow protocol:** the interfaces and signal rules for publisher and subscriber interaction.
+2. **Built-in JDK utilities:** for example `SubmissionPublisher`, an asynchronous buffered publisher supporting demand.
+3. **Reactive libraries:** libraries like Project Reactor or RxJava that additionally provide operators, schedulers, error strategies, testing tools, and integration utilities.
 
-Do đó, nói một ứng dụng dùng Flow không đồng nghĩa ứng dụng đã có đầy đủ mọi khả năng của một reactive framework. Flow cung cấp nền tảng giao tiếp để những thành phần khác có thể xây dựng trên đó.
+Therefore, saying an application uses Flow does not mean the application already has every capability of a reactive framework. Flow provides the communication foundation on which other components can build.
 
-## 2. Bốn thành phần của Flow
+## 2. Four Components of Flow
 
-Các kiểu chính nằm trong \`java.util.concurrent.Flow\`:
+The main types reside in `java.util.concurrent.Flow`:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| \`Flow.Publisher<T>\` | Cho phép subscriber đăng ký nhận phần tử kiểu T |
-| \`Flow.Subscriber<T>\` | Nhận subscription, dữ liệu và tín hiệu kết thúc |
-| \`Flow.Subscription\` | Biểu diễn mối quan hệ đăng ký; subscriber dùng nó để yêu cầu hoặc hủy |
-| \`Flow.Processor<T, R>\` | Vừa là subscriber đầu vào kiểu T, vừa là publisher đầu ra kiểu R |
+| `Flow.Publisher<T>` | Allows subscribers to register to receive items of type T |
+| `Flow.Subscriber<T>` | Receives subscription, data, and terminal signals |
+| `Flow.Subscription` | Represents the subscription relationship; subscriber uses it to request or cancel |
+| `Flow.Processor<T, R>` | Both an input subscriber of type T and an output publisher of type R |
 
 ### 2.1. Publisher
 
-Publisher công bố phương thức đăng ký:
+Publisher exposes the registration method:
 
 ~~~java
 public interface Publisher<T> {
@@ -46,11 +46,11 @@ public interface Publisher<T> {
 }
 ~~~
 
-Publisher chịu trách nhiệm tạo subscription và gửi tín hiệu theo giao thức. Một publisher có thể phục vụ nhiều subscriber; mỗi subscriber có subscription và demand riêng. Việc một subscriber yêu cầu thêm phần tử không tự động làm tăng demand của subscriber khác.
+Publisher is responsible for creating subscriptions and sending signals according to the protocol. A publisher can serve multiple subscribers; each subscriber has its own subscription and demand. One subscriber requesting more items does not automatically increase another subscriber's demand.
 
 ### 2.2. Subscriber
 
-Subscriber nhận bốn callback:
+Subscriber receives four callbacks:
 
 ~~~java
 public interface Subscriber<T> {
@@ -61,18 +61,18 @@ public interface Subscriber<T> {
 }
 ~~~
 
-Trình tự cơ bản là:
+The basic sequence is:
 
-1. Publisher gọi \`onSubscribe\` để trao subscription.
-2. Subscriber gọi \`request(n)\` trên subscription để yêu cầu dữ liệu.
-3. Publisher gửi tối đa số phần tử đã được yêu cầu qua \`onNext\`.
-4. Khi kết thúc bình thường, publisher gọi \`onComplete\`; khi có lỗi, gọi \`onError\`.
+1. Publisher calls `onSubscribe` to hand over the subscription.
+2. Subscriber calls `request(n)` on the subscription to request data.
+3. Publisher sends up to the requested number of items via `onNext`.
+4. Upon normal completion, publisher calls `onComplete`; on error, it calls `onError`.
 
-\`onError\` và \`onComplete\` là tín hiệu kết thúc. Sau một trong hai tín hiệu này, subscription không tiếp tục gửi \`onNext\` hoặc một tín hiệu kết thúc thứ hai.
+`onError` and `onComplete` are terminal signals. After either of these signals, the subscription does not continue sending `onNext` or a second terminal signal.
 
 ### 2.3. Subscription
 
-Subscription cung cấp hai thao tác:
+Subscription provides two operations:
 
 ~~~java
 public interface Subscription {
@@ -81,14 +81,14 @@ public interface Subscription {
 }
 ~~~
 
-- \`request(n)\` báo rằng subscriber sẵn sàng nhận thêm tối đa n phần tử.
-- \`cancel()\` yêu cầu publisher dừng việc phát dữ liệu cho subscription đó.
+- `request(n)` signals that the subscriber is ready to receive up to n additional items.
+- `cancel()` asks the publisher to stop emitting data for that subscription.
 
-Giá trị \`n\` phải dương. Yêu cầu không hợp lệ phải được xử lý theo hợp đồng Flow bằng tín hiệu lỗi. Nhiều lần \`request\` cộng dồn demand; publisher không được gửi vượt quá tổng demand còn lại.
+The value `n` must be positive. Invalid requests must be handled per the Flow contract with an error signal. Multiple `request` calls accumulate demand; publisher must not send beyond total remaining demand.
 
 ### 2.4. Processor
 
-Processor kết hợp hai vai trò:
+Processor combines two roles:
 
 ~~~java
 public interface Processor<T, R>
@@ -96,19 +96,19 @@ public interface Processor<T, R>
 }
 ~~~
 
-Một processor có thể nhận dữ liệu T, biến đổi hoặc lọc, rồi phát dữ liệu R. Nó phải phối hợp demand ở phía đầu vào và đầu ra. Chỉ triển khai hai interface không tự tạo ra cơ chế điều tiết đúng; người viết processor vẫn phải quản lý hàng đợi, tín hiệu, lỗi, hủy và concurrency.
+A processor can receive data T, transform or filter it, and emit data R. It must coordinate demand on both the input and output sides. Merely implementing the two interfaces does not automatically create a proper throttling mechanism; the processor author still must manage queues, signals, errors, cancellation, and concurrency.
 
-## 3. Demand và backpressure là phần cốt lõi của hợp đồng
+## 3. Demand and Backpressure Are Core Parts of the Contract
 
-Trong mô hình push đơn giản, publisher có thể phát dữ liệu nhanh hơn subscriber xử lý. Điều đó dễ dẫn đến hàng đợi tăng không giới hạn, tăng độ trễ hoặc hết bộ nhớ.
+In a simple push model, a publisher can emit data faster than a subscriber processes it. That easily leads to unbounded queue growth, increased latency, or out-of-memory errors.
 
-Flow đưa demand vào giao thức. Subscriber yêu cầu số phần tử mà nó sẵn sàng nhận:
+Flow puts demand into the protocol. Subscriber requests the number of items it is ready to receive:
 
 ~~~java
 subscription.request(1);
 ~~~
 
-Sau khi xử lý một phần tử, subscriber có thể yêu cầu thêm:
+After processing one item, the subscriber can request more:
 
 ~~~java
 @Override
@@ -118,37 +118,37 @@ public void onNext(Integer item) {
 }
 ~~~
 
-Publisher chỉ được gửi số phần tử không vượt quá demand đã được yêu cầu. Đây là nền tảng của backpressure: tốc độ phát được ràng buộc bởi nhu cầu mà subscriber thể hiện.
+Publisher may send no more items than the requested demand. This is the foundation of backpressure: the emission rate is bound by the demand expressed by the subscriber.
 
-Backpressure không tự quyết định ứng dụng phải làm gì khi nguồn dữ liệu không thể chậm lại. Ví dụ, một cảm biến hoặc callback từ hệ thống bên ngoài có thể tiếp tục tạo sự kiện. Ứng dụng vẫn cần chọn chính sách phù hợp:
+Backpressure does not by itself decide what the application should do when the data source cannot slow down. For example, a sensor or callback from an external system may keep generating events. The application still needs to choose an appropriate policy:
 
-- Giữ dữ liệu trong buffer có giới hạn.
-- Làm chậm hoặc tạm dừng nguồn nếu nguồn hỗ trợ.
-- Loại bỏ phần tử theo chính sách được định nghĩa rõ.
-- Gộp nhiều sự kiện thành một giá trị tổng hợp.
-- Từ chối dữ liệu hoặc báo lỗi khi vượt giới hạn.
+- Hold data in a bounded buffer.
+- Slow down or pause the source if the source supports it.
+- Drop items under an explicitly defined policy.
+- Coalesce multiple events into an aggregated value.
+- Reject data or signal an error when limits are exceeded.
 
-Không nên coi backpressure là một buffer vô hạn. Demand kiểm soát số phần tử được phát theo giao thức; chiến lược lưu trữ và xử lý khi nguồn nhanh hơn subscriber vẫn là quyết định của publisher hoặc ứng dụng.
+Do not treat backpressure as an infinite buffer. Demand controls the number of emitted items per the protocol; storage and handling strategies when a source outpaces a subscriber remain a publisher or application decision.
 
-## 4. Quy tắc tín hiệu cần được tôn trọng
+## 4. Signal Rules That Must Be Respected
 
-Khi tự triển khai Flow, hãy giữ các nguyên tắc sau:
+When implementing Flow yourself, uphold the following principles:
 
-- Publisher phải gọi \`onSubscribe\` trước các callback dữ liệu hoặc kết thúc của subscriber.
-- Subscriber chỉ nhận \`onNext\` trong phạm vi demand còn lại.
-- Các tín hiệu của cùng một subscription phải được tuần tự hóa; không gọi đồng thời nhiều \`onNext\` cho cùng subscriber.
-- Sau \`onError\` hoặc \`onComplete\`, không phát thêm tín hiệu.
-- Subscriber có thể gọi \`cancel()\` khi không còn quan tâm đến dữ liệu.
-- Publisher phải xử lý subscriber hoặc subscription đã hủy.
-- Exception trong quá trình xử lý cần được chuyển thành tín hiệu lỗi phù hợp; không tiếp tục phát dữ liệu sau tín hiệu kết thúc.
+- Publisher must call `onSubscribe` before subscriber data or completion callbacks.
+- Subscriber receives `onNext` only within remaining demand.
+- Signals for the same subscription must be serialized; do not invoke multiple `onNext` calls concurrently for the same subscriber.
+- After `onError` or `onComplete`, emit no further signals.
+- Subscriber may call `cancel()` when no longer interested in data.
+- Publisher must handle canceled subscribers or subscriptions.
+- Exceptions during processing must be translated into appropriate error signals; do not continue emitting data after a terminal signal.
 
-Các quy tắc này giúp nhiều implementation độc lập có thể giao tiếp mà không cần biết chi tiết nội bộ của nhau. Nếu tự viết publisher hoặc processor, cần kiểm thử các tình huống request nhiều lần, cancel, lỗi, hoàn tất và cạnh tranh giữa các thao tác.
+These rules allow independent implementations to interoperate without knowing each other's internal details. If writing a custom publisher or processor, test scenarios with multiple requests, cancellation, errors, completion, and races across operations.
 
-## 5. JDK cung cấp gì qua SubmissionPublisher?
+## 5. What Does the JDK Provide via SubmissionPublisher?
 
-JDK có \`SubmissionPublisher<T>\`, một implementation của \`Flow.Publisher<T>\`. Nó hỗ trợ gửi dữ liệu bất đồng bộ đến subscriber bằng executor và buffer riêng cho từng subscriber.
+The JDK includes `SubmissionPublisher<T>`, an implementation of `Flow.Publisher<T>`. It supports sending data asynchronously to subscribers using an executor and per-subscriber buffers.
 
-Ví dụ tạo publisher:
+Example creating a publisher:
 
 ~~~java
 ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -156,33 +156,33 @@ SubmissionPublisher<Integer> publisher =
         new SubmissionPublisher<>(executor, 8);
 ~~~
 
-Một số thao tác đáng chú ý:
+Notable operations:
 
-- \`subscribe(subscriber)\`: đăng ký subscriber.
-- \`submit(item)\`: gửi item đến các subscriber; thao tác có thể block khi buffer của subscriber bị đầy cho đến khi có chỗ.
-- \`offer(item, ...)\`: thử gửi theo hướng không chờ như \`submit\`; overload có thể dùng timeout và handler để quyết định xử lý khi không thể nhận ngay.
-- \`close()\`: đóng publisher sau khi các item đã được submit, rồi phát tín hiệu hoàn tất theo thứ tự.
-- \`closeExceptionally(error)\`: đóng publisher bằng lỗi.
+- `subscribe(subscriber)`: registers a subscriber.
+- `submit(item)`: sends an item to subscribers; the call may block when a subscriber's buffer is full until space opens.
+- `offer(item, ...)`: attempts a non-blocking-style send unlike `submit`; overloads can take a timeout and a handler to decide handling when immediate acceptance fails.
+- `close()`: closes the publisher after submitted items, then emits completion signals in order.
+- `closeExceptionally(error)`: closes the publisher with an error.
 
-\`SubmissionPublisher\` hữu ích cho các trường hợp cần một publisher bất đồng bộ cơ bản trong JDK. Nó không phải một bộ toán tử reactive tổng quát. Bạn vẫn phải tự viết subscriber, processor hoặc logic biến đổi nếu cần.
+`SubmissionPublisher` is useful when a basic asynchronous publisher in the JDK is needed. It is not a general-purpose reactive operator suite. You still have to write subscribers, processors, or transformation logic yourself if needed.
 
-### 5.1. submit và offer không có cùng chính sách
+### 5.1. submit and offer Do Not Share the Same Policy
 
-\`submit\` phù hợp khi ứng dụng chấp nhận chờ để publisher có thể đưa item vào buffer. Nếu subscriber chậm, việc submit có thể làm thread gửi bị block.
+`submit` is appropriate when the application accepts waiting so the publisher can place items into the buffer. If the subscriber is slow, submitting can block the sending thread.
 
-\`offer\` phù hợp khi caller cần thử gửi mà không chờ như \`submit\`. Nếu không thể xếp item, handler được cấu hình có thể quyết định thử lại hoặc từ chối item; dữ liệu có thể bị bỏ tùy chính sách mà ứng dụng chọn.
+`offer` is appropriate when the caller needs to attempt sending without blocking like `submit`. If the item cannot be queued, the configured handler can decide to retry or reject the item; data may be dropped depending on the policy the application chooses.
 
-Chọn chính sách theo yêu cầu dữ liệu:
+Choose a policy based on data requirements:
 
-- Với dữ liệu nghiệp vụ không được mất, cần cơ chế lưu bền vững hoặc chiến lược retry/điều tiết phù hợp; không âm thầm drop.
-- Với số liệu telemetry có thể chấp nhận mất một phần, dropping có kiểm soát đôi khi hợp lý.
-- Với dữ liệu trạng thái liên tục, có thể chỉ giữ giá trị mới nhất nếu nghiệp vụ cho phép.
+- For business data that must not be lost, use durable storage or suitable retry/throttling strategies; do not drop silently.
+- For telemetry metrics where partial loss is acceptable, controlled dropping is sometimes reasonable.
+- For continuous state data, keeping only the latest value may work if business rules permit.
 
-## 6. Ví dụ chạy được: Flow và SubmissionPublisher
+## 6. Runnable Example: Flow and SubmissionPublisher
 
-Ví dụ sau dùng một executor riêng để thứ tự callback dễ quan sát. Subscriber yêu cầu một phần tử mỗi lần, xử lý xong mới yêu cầu phần tử tiếp theo.
+The following example uses a dedicated executor so callback ordering is easy to observe. The subscriber requests one item at a time, only requesting the next item after finishing processing.
 
-Tạo file **FlowContractDemo.java**:
+Create file **FlowContractDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -248,7 +248,7 @@ public class FlowContractDemo {
                 publisher.submit(30);
             }
 
-            // Publisher đã được close khi thoát try-with-resources.
+            // Publisher was closed upon exiting try-with-resources.
             subscriber.awaitCompletion();
         } finally {
             executor.shutdown();
@@ -260,14 +260,14 @@ public class FlowContractDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17:
+Compile and run with Java 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out FlowContractDemo.java
 java -cp out FlowContractDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 subscribed
@@ -277,107 +277,106 @@ received: 30
 completed
 ~~~
 
-Subscriber chỉ yêu cầu một item trong \`onSubscribe\`. Sau mỗi \`onNext\`, nó mới yêu cầu item tiếp theo. Publisher được đóng sau khi gửi ba item; tín hiệu \`onComplete\` xuất hiện sau các item đã submit.
+Subscriber requests only one item in `onSubscribe`. Only after each `onNext` does it request the next item. Publisher is closed after sending three items; the `onComplete` signal appears after the submitted items.
 
-Ví dụ này minh họa giao thức và một tiện ích publisher có sẵn trong JDK. Nó chưa cung cấp các toán tử biến đổi như map/filter/flatMap, retry, ghép nhiều nguồn hoặc quản lý luồng dữ liệu phức tạp.
+This example illustrates the protocol and a built-in publisher utility in the JDK. It does not yet provide transformation operators like map/filter/flatMap, retries, merging multiple sources, or complex stream management.
 
-## 7. Reactive library cung cấp thêm lớp công cụ nào?
+## 7. What Additional Tooling Do Reactive Libraries Provide?
 
-Một reactive library thường xây dựng trên một giao thức publisher/subscriber tương thích và cung cấp API cấp cao hơn. Ví dụ trong hệ sinh thái Java hiện nay có Project Reactor và RxJava.
+A reactive library typically builds on a compatible publisher/subscriber protocol and provides higher-level APIs. Examples in the current Java ecosystem include Project Reactor and RxJava.
 
-Tùy thư viện, các khả năng thường gặp gồm:
+Depending on the library, common capabilities include:
 
-| Khả năng | Flow trong JDK | Reactive library |
+| Capability | Flow in the JDK | Reactive Library |
 |---|---|---|
-| Hợp đồng subscribe và tín hiệu | Có | Có hoặc tích hợp qua publisher tương thích |
-| Demand/backpressure | Có trong giao thức | Thường có thêm chiến lược và operator hỗ trợ |
-| Buffer publisher cơ bản | Có \`SubmissionPublisher\` | Có nhiều cấu hình và toán tử buffer |
-| map/filter | Tự triển khai hoặc dùng thành phần khác | Có operator dựng sẵn |
-| flatMap/merge/combine | Tự phối hợp các publisher | Có operator chuyên dụng |
-| Retry và error recovery | Tự xây dựng | Thường có operator hỗ trợ |
-| Scheduler và điều phối pipeline | Chọn Executor, tự nối logic | Có abstraction và operator riêng |
-| Test publisher/pipeline | Tự tạo test subscriber | Thường có test utilities chuyên biệt |
-| Context, replay, hot/cold source | Tự thiết kế | Tùy thư viện có abstraction và hỗ trợ |
+| Subscribe and signal contract | Yes | Yes, or integrated via compatible publishers |
+| Demand/backpressure | Built into protocol | Often includes additional strategies and operator support |
+| Basic buffered publisher | `SubmissionPublisher` | Many buffer configurations and operators |
+| map/filter | Implement yourself or use other components | Built-in operators |
+| flatMap/merge/combine | Coordinate publishers yourself | Dedicated operators |
+| Retry and error recovery | Build yourself | Typically supported via operators |
+| Schedulers and pipeline orchestration | Pick Executor, wire logic manually | Dedicated abstractions and operators |
+| Testing publishers/pipelines | Write custom test subscribers | Typically has specialized test utilities |
+| Context, replay, hot/cold sources | Design yourself | Library-dependent abstractions and support |
 
-Một thư viện đầy đủ giúp mô tả pipeline theo các bước khai báo: biến đổi, lọc, kết hợp, điều phối và xử lý lỗi. Nó cũng thường cung cấp công cụ kiểm thử và adapter cho hệ sinh thái khác.
+A full library helps describe pipelines declaratively: transforming, filtering, combining, scheduling, and error handling. It also commonly provides testing tools and adapters for other ecosystem components.
 
-Tuy nhiên, thư viện không loại bỏ nhu cầu hiểu backpressure. Operator có thể tạo buffer, chuyển đổi demand hoặc thay đổi concurrency; lựa chọn không phù hợp vẫn gây hàng đợi lớn, độ trễ cao hoặc mất dữ liệu.
+However, a library does not eliminate the need to understand backpressure. Operators can allocate buffers, alter demand, or change concurrency; poorly chosen operators still cause large queues, high latency, or data loss.
 
-## 8. Flow và Reactive Streams có liên quan thế nào?
+## 8. How Are Flow and Reactive Streams Related?
 
-Flow được thiết kế với các interface tương ứng với những thành phần trong Reactive Streams. Hai bộ kiểu có cùng mục tiêu giao thức và có thể được kết nối bằng adapter phù hợp.
+Flow was designed with interfaces corresponding to the components in Reactive Streams. Both sets of types share the same protocol goals and can be connected using suitable adapters.
 
-Nhưng kiểu Java của chúng thuộc package khác nhau:
+However, their Java types live in different packages:
 
-- JDK: \`java.util.concurrent.Flow.Publisher\`, \`Flow.Subscriber\`, \`Flow.Subscription\`.
-- Reactive Streams: các interface trong package \`org.reactivestreams\`.
+- JDK: `java.util.concurrent.Flow.Publisher`, `Flow.Subscriber`, `Flow.Subscription`.
+- Reactive Streams: interfaces in the `org.reactivestreams` package.
 
-Một object triển khai \`Flow.Publisher\` không tự động là \`org.reactivestreams.Publisher\`; compiler xem chúng là hai kiểu khác nhau. Khi nối JDK Flow với thư viện dùng Reactive Streams, cần adapter hoặc bridge tương thích.
+An object implementing `Flow.Publisher` is not automatically an `org.reactivestreams.Publisher`; the compiler treats them as two distinct types. When connecting JDK Flow with a library using Reactive Streams, a compatible adapter or bridge is required.
 
-Không nên tự ép kiểu hoặc giả định hai interface tương đương ở mức type system. Dùng adapter chính thức do thư viện hoặc integration module cung cấp, và kiểm tra phiên bản tương thích.
+Do not cast directly or assume the two interfaces are equivalent in the type system. Use official adapters provided by the library or integration module, and check version compatibility.
 
-## 9. Khi nào chọn Flow, khi nào chọn thư viện?
+## 9. When to Choose Flow, When to Choose a Library?
 
-Chọn Flow và tiện ích JDK khi:
+Choose Flow and JDK utilities when:
 
-- Cần một giao thức chuẩn, gọn để các thành phần nội bộ trao đổi dữ liệu.
-- Muốn tránh thêm dependency cho một publisher/subscriber đơn giản.
-- Cần tự kiểm soát executor, buffer và quy tắc phát dữ liệu.
-- Đang xây dựng adapter hoặc tích hợp giữa các thành phần có giao thức Flow.
+- You need a standard, lightweight protocol for internal components to exchange data.
+- You want to avoid adding dependencies for a simple publisher/subscriber.
+- You need direct control over executors, buffers, and emission rules.
+- You are building adapters or integrations between components using the Flow protocol.
 
-Cân nhắc reactive library khi:
+Consider a reactive library when:
 
-- Pipeline có nhiều bước map/filter/flatMap hoặc kết hợp nhiều nguồn.
-- Cần retry, timeout, fallback, debounce, windowing hoặc điều khiển concurrency.
-- Cần scheduler, context propagation, công cụ test và tích hợp hệ sinh thái.
-- Đội ngũ muốn dùng abstraction reactive cấp cao thay vì tự viết operator và điều phối.
+- Pipelines have many map/filter/flatMap steps or combine multiple sources.
+- You need retry, timeout, fallback, debounce, windowing, or concurrency control.
+- You need schedulers, context propagation, testing tools, and ecosystem integration.
+- The team wants high-level reactive abstractions instead of writing operators and orchestration manually.
 
-Đánh giá thêm chi phí dependency, khả năng tương thích Java, mức độ quen thuộc của đội ngũ, chính sách backpressure và công cụ vận hành. Không chọn thư viện chỉ vì tên gọi “reactive”; hãy xác định rõ những operator và hành vi mà ứng dụng thực sự cần.
+Also evaluate dependency cost, Java compatibility, team familiarity, backpressure policies, and operational tooling. Do not pick a library just for the "reactive" label; identify the exact operators and behaviors the application genuinely needs.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-### Coi Flow là một framework reactive hoàn chỉnh
+### Treating Flow as a Complete Reactive Framework
 
-Flow định nghĩa giao thức cốt lõi. Các toán tử và tiện ích pipeline phong phú thường cần được tự triển khai hoặc lấy từ thư viện khác.
+Flow defines the core protocol. Rich operators and pipeline utilities typically must be implemented manually or obtained from another library.
 
-### Nghĩ SubmissionPublisher có sẵn mọi operator
+### Thinking SubmissionPublisher Includes Every Operator
 
-\`SubmissionPublisher\` là một publisher bất đồng bộ có buffer. Nó không thay thế một thư viện có map/filter/flatMap, retry và công cụ test.
+`SubmissionPublisher` is an asynchronous buffered publisher. It does not replace a library offering map/filter/flatMap, retries, and testing tools.
 
-### Bỏ qua demand
+### Ignoring Demand
 
-Publisher không được phát vượt demand còn lại. Subscriber cần request thêm khi sẵn sàng nhận dữ liệu.
+Publisher must not emit beyond remaining demand. Subscriber needs to request more when ready to receive data.
 
-### Cho rằng backpressure tự giải quyết nguồn không thể chậm lại
+### Assuming Backpressure Solves Unpausable Sources Automatically
 
-Nguồn bên ngoài có thể tiếp tục tạo sự kiện. Ứng dụng vẫn cần buffer giới hạn, drop có kiểm soát, gộp dữ liệu hoặc cơ chế lưu bền vững.
+External sources may keep generating events. Applications still need bounded buffers, controlled dropping, coalescing, or durable storage mechanisms.
 
-### Dùng submit mà không tính đến blocking
+### Using submit Without Accounting for Blocking
 
-\`SubmissionPublisher.submit\` có thể chờ khi buffer đầy. Nếu gọi từ thread nhạy cảm về độ trễ, cần xem xét executor và chính sách gửi.
+`SubmissionPublisher.submit` can wait when buffers are full. If called from latency-sensitive threads, review executors and submission policies.
 
-### Dùng offer nhưng không định nghĩa hành vi khi không nhận được item
+### Using offer Without Defining Behavior When an Item Is Rejected
 
-\`offer\` có thể không đưa item vào buffer. Handler phải thể hiện rõ retry hay drop; không được giả định mọi item đều đã được phát.
+`offer` may fail to place an item into the buffer. Handlers must clearly specify retry or drop; never assume every item was emitted.
 
-### Coi Flow và org.reactivestreams là cùng một kiểu
+### Treating Flow and org.reactivestreams as the Same Type
 
-Chúng có hợp đồng tương ứng nhưng khác package và không assignment-compatible. Cần adapter khi kết nối hai hệ sinh thái.
+They share corresponding contracts but belong to different packages and are not assignment-compatible. Adapters are required when bridging the two ecosystems.
 
-### Tự viết Processor mà không quản lý demand hai phía
+### Writing a Custom Processor Without Bidirectional Demand Management
 
-Processor phải điều phối yêu cầu đầu vào, hàng đợi, đầu ra, cancel và tín hiệu lỗi. Nếu chỉ chuyển tiếp callback mà không giữ hợp đồng, có thể phát vượt demand hoặc mất tín hiệu kết thúc.
+Processor must coordinate input requests, queues, output, cancellation, and error signals. Simply forwarding callbacks without upholding the contract can exceed demand or lose terminal signals.
 
 ## 11. Checklist
 
-- [ ] Đã phân biệt Flow protocol, SubmissionPublisher và reactive library.
-- [ ] Đã hiểu vai trò của Publisher, Subscriber, Subscription và Processor.
-- [ ] Đã hiểu demand là giới hạn số phần tử publisher được phép phát.
-- [ ] Đã xác định chính sách khi nguồn nhanh hơn subscriber.
-- [ ] Đã hiểu SubmissionPublisher có buffer và có thể block ở submit.
-- [ ] Đã định nghĩa hành vi khi offer không thể nhận item.
-- [ ] Đã biết Flow không tự cung cấp bộ operator reactive đầy đủ.
-- [ ] Đã chọn thư viện theo operator, scheduler, retry và công cụ thực sự cần.
-- [ ] Đã dùng adapter khi nối Flow với org.reactivestreams.
-- [ ] Đã biên dịch và chạy ví dụ bằng Java 9+.
-
+- [ ] Distinguished Flow protocol, SubmissionPublisher, and reactive libraries.
+- [ ] Understood roles of Publisher, Subscriber, Subscription, and Processor.
+- [ ] Understood demand as the cap on items a publisher may emit.
+- [ ] Defined policy when source outpaces subscriber.
+- [ ] Understood SubmissionPublisher has buffers and can block in submit.
+- [ ] Defined behavior when offer cannot accept an item.
+- [ ] Recognized Flow does not provide a complete reactive operator suite itself.
+- [ ] Selected libraries based on genuinely needed operators, schedulers, retries, and tools.
+- [ ] Used adapters when bridging Flow with org.reactivestreams.
+- [ ] Compiled and ran the example with Java 9+.

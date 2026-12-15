@@ -1,71 +1,71 @@
-# Bảo toàn dữ liệu người dùng khi nâng cấp hoặc gỡ ứng dụng
+# Preserving User Data Across Application Upgrades or Uninstallation
 
-Ứng dụng Java được đóng gói bằng `jpackage` có thể được cài đặt, nâng cấp và gỡ bằng installer native của hệ điều hành. Để dữ liệu người dùng tồn tại qua các thao tác này, hãy lưu dữ liệu ở thư mục dành riêng cho người dùng và tách biệt với thư mục cài đặt ứng dụng.
+Java applications packaged with `jpackage` can be installed, upgraded, and uninstalled via native operating system installers. For user data to survive these operations, store data in a user-dedicated directory separate from the application's installation directory.
 
-`jpackage` đóng gói chương trình và runtime; nó không tự thiết kế chính sách lưu trữ, sao lưu hoặc chuyển đổi dữ liệu nghiệp vụ. Ứng dụng cần quy tắc riêng cho vị trí dữ liệu, phiên bản schema, migration, rollback và hành vi khi gỡ.
+`jpackage` packages the program and runtime; it does not design storage policies, backups, or business data migrations for you. Applications need their own rules for data locations, schema versions, migrations, rollbacks, and uninstallation behavior.
 
-## 1. Phân biệt thư mục cài đặt và dữ liệu người dùng
+## 1. Distinguishing Installation Directories from User Data
 
-Thư mục cài đặt chứa thành phần do nhà phát triển phát hành: launcher, file thực thi, JAR hoặc module, runtime Java đi kèm, thư viện native và tài nguyên của bản phát hành.
+The installation directory contains components shipped by the developer: launcher, executables, JARs or modules, the bundled Java runtime, native libraries, and release resources.
 
-Dữ liệu người dùng là nội dung được tạo hoặc thay đổi trong quá trình sử dụng: database cục bộ, tài liệu, dự án, bản xuất, cấu hình cá nhân, trạng thái làm việc, lịch sử và metadata.
+User data is content created or modified during usage: local databases, documents, projects, exports, personal settings, workspace state, history, and metadata.
 
-Không lưu dữ liệu quan trọng trong thư mục cài đặt. Installer có thể thay thế hoặc xóa thư mục này khi nâng cấp; thư mục có thể chỉ cho phép quản trị viên ghi; nhiều tài khoản có thể dùng chung một bản cài đặt.
+Do not store critical data inside the installation directory. Installers may replace or delete this directory during upgrades; the directory may allow writes only by administrators; multiple accounts may share a single installation.
 
-| Thành phần | Vị trí nên dùng |
+| Component | Recommended Location |
 |---|---|
-| JAR, launcher, runtime | Thư mục cài đặt do installer quản lý |
-| Dữ liệu riêng của người dùng | Thư mục data riêng của tài khoản đó |
-| Cấu hình cá nhân | Thư mục config của người dùng |
-| Cache có thể tạo lại | Thư mục cache của người dùng |
-| Tài liệu do người dùng tạo | Vị trí người dùng chọn hoặc thư mục tài liệu phù hợp |
-| Secret, token, mật khẩu | Kho lưu credential của hệ điều hành |
+| JARs, launcher, runtime | Installation directory managed by the installer |
+| User's private data | Dedicated data directory for that account |
+| Personal configuration | User's config directory |
+| Regenerable cache | User's cache directory |
+| User-created documents | User-chosen location or appropriate Documents folder |
+| Secrets, tokens, passwords | Operating system credential store |
 
-Dữ liệu người dùng phải tiếp tục tồn tại khi thư mục cài đặt bị thay thế hoặc xóa.
+User data must survive when the installation directory is replaced or removed.
 
-## 2. Vì sao nâng cấp có thể làm mất dữ liệu?
+## 2. Why Upgrades Can Cause Data Loss
 
-Các lỗi thiết kế thường gặp:
+Common design mistakes:
 
-- Ghi database vào thư mục cạnh file JAR hoặc launcher.
-- Dùng thư mục làm việc hiện tại làm nơi lưu file.
-- Ghi đè file cấu hình người dùng bằng cấu hình mặc định mỗi lần cài.
-- Đóng gói dữ liệu đang chạy vào installer rồi thay thế dữ liệu hiện có khi nâng cấp.
-- Xóa toàn bộ thư mục ứng dụng mà không phân biệt file chương trình với dữ liệu.
-- Thay đổi cấu trúc database mà không sao lưu hoặc migration.
+- Writing databases to a directory next to JAR files or the launcher.
+- Using the current working directory as the file storage location.
+- Overwriting user configuration files with default configurations on every install.
+- Bundling live runtime data into the installer and overwriting existing data on upgrade.
+- Deleting the entire application folder without distinguishing program files from data.
+- Changing database structure without backups or migrations.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 Path database = Path.of("data", "inventory.db");
 ```
 
-Đường dẫn tương đối phụ thuộc current working directory. Khi launcher được mở từ shortcut, terminal hoặc thư mục khác, ứng dụng có thể ghi dữ liệu vào các vị trí khác nhau. Nếu đường dẫn này nằm trong application image, installer còn có thể thay thế nó khi nâng cấp.
+Relative paths depend on the current working directory. When the launcher is opened from a shortcut, terminal, or different directory, the application may write data to different locations. If that path falls inside the application image, the installer may replace it during upgrades.
 
-Hãy xác định thư mục data ổn định theo tài khoản và nền tảng. Không gắn thư mục đó với version ứng dụng, vì bản mới cần tìm được dữ liệu của bản cũ.
+Determine a stable data directory per account and platform. Do not tie that directory to the application version, because a new version must find the previous version's data.
 
-## 3. Vị trí lưu dữ liệu theo hệ điều hành
+## 3. Data Storage Locations by Operating System
 
-Mỗi hệ điều hành có quy ước riêng cho dữ liệu ứng dụng. Với dữ liệu riêng của một tài khoản, có thể dùng các vị trí sau:
+Each operating system has its own conventions for application data. For a single account's private data, use the following locations:
 
-| Hệ điều hành | Dữ liệu ứng dụng | Cấu hình | Cache |
+| Operating System | Application Data | Configuration | Cache |
 |---|---|---|---|
-| Windows | %LOCALAPPDATA%/Vendor/App | %APPDATA%/Vendor/App hoặc LocalAppData tùy nhu cầu | %LOCALAPPDATA%/Vendor/App/Cache |
-| macOS | ~/Library/Application Support/App | ~/Library/Preferences hoặc Application Support | ~/Library/Caches/App |
-| Linux | $XDG_DATA_HOME/app hoặc ~/.local/share/app | $XDG_CONFIG_HOME/app hoặc ~/.config/app | $XDG_CACHE_HOME/app hoặc ~/.cache/app |
+| Windows | `%LOCALAPPDATA%/Vendor/App` | `%APPDATA%/Vendor/App` or `LocalAppData` as needed | `%LOCALAPPDATA%/Vendor/App/Cache` |
+| macOS | `~/Library/Application Support/App` | `~/Library/Preferences` or `Application Support` | `~/Library/Caches/App` |
+| Linux | `$XDG_DATA_HOME/app` or `~/.local/share/app` | `$XDG_CONFIG_HOME/app` or `~/.config/app` | `$XDG_CACHE_HOME/app` or `~/.cache/app` |
 
-Một số điểm cần chú ý:
+Points to note:
 
-- Windows %APPDATA% thường dành cho dữ liệu roaming theo hồ sơ người dùng; %LOCALAPPDATA% dành cho dữ liệu cục bộ trên máy. Database lớn hoặc cache thường phù hợp với LocalAppData hơn.
-- macOS dùng Application Support cho dữ liệu ứng dụng. Caches dành cho dữ liệu có thể tạo lại; không lưu bản duy nhất của tài liệu người dùng ở đó.
-- Linux tuân theo XDG Base Directory Specification. Các biến XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_STATE_HOME và XDG_CACHE_HOME có thể được người dùng tùy chỉnh. Nếu không có, ứng dụng dùng thư mục mặc định trong home.
-- Tài liệu do người dùng tạo không nhất thiết thuộc thư mục dữ liệu riêng của ứng dụng. Nếu người dùng chọn vị trí lưu, hãy giữ nguyên vị trí đó và không tự di chuyển khi nâng cấp.
+- Windows `%APPDATA%` is typically intended for roaming data following user profiles; `%LOCALAPPDATA%` is for machine-local data. Large databases or caches usually fit `LocalAppData` better.
+- macOS uses `Application Support` for application data. `Caches` is for regenerable data; never store the sole copy of user documents there.
+- Linux follows the XDG Base Directory Specification. Variables `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` can be customized by users. When unset, applications use default directories under home.
+- User-created documents do not necessarily belong inside the application's private data directory. If users pick a save location, preserve that location and never relocate it automatically during upgrades.
 
-Tên thư mục ứng dụng cần ổn định qua các phiên bản. Có thể dùng tên sản phẩm cùng tên nhà phát hành hoặc một application identifier cố định. Không đổi tên thư mục data chỉ vì tên hiển thị của sản phẩm thay đổi.
+The application folder name must stay stable across versions. You can use the product name combined with vendor name or a fixed application identifier. Do not rename the data folder just because the product's display name changes.
 
-## 4. Ví dụ Java tìm thư mục dữ liệu người dùng
+## 4. Java Example for Resolving the User Data Directory
 
-Ví dụ sau chọn thư mục data theo quy ước phổ biến của Windows, macOS và Linux. Nó dùng user.home làm fallback và tôn trọng XDG_DATA_HOME khi giá trị này là đường dẫn tuyệt đối.
+The following example chooses a data directory using common Windows, macOS, and Linux conventions. It uses `user.home` as fallback and respects `XDG_DATA_HOME` when it is an absolute path.
 
 ```java
 import java.nio.file.Files;
@@ -118,53 +118,53 @@ public final class AppPaths {
 }
 ```
 
-`appId` nên là định danh ổn định do ứng dụng quy định, không lấy từ input tùy ý của người dùng. Ví dụ tạo thư mục nếu chưa tồn tại. Trong ứng dụng thực tế, cần xử lý IOException, quyền truy cập và trường hợp thư mục không thể tạo.
+`appId` should be a stable identifier defined by the application, not taken from arbitrary user input. The example creates the directory if it does not yet exist. In real applications, handle `IOException`, access permissions, and cases where directories cannot be created.
 
-Đây là ví dụ về thư mục dữ liệu riêng của ứng dụng. Cấu hình, cache và log có thể cần các thư mục riêng theo quy ước nền tảng. Với Linux, nếu ứng dụng lưu trạng thái runtime hoặc log cần tồn tại qua phiên chạy nhưng không phải dữ liệu chính, có thể cân nhắc XDG_STATE_HOME.
+This illustrates the application's private data directory. Configuration, caches, and logs may need separate folders per platform conventions. On Linux, if the application stores runtime state or logs needing to persist across sessions that are not primary data, consider `XDG_STATE_HOME`.
 
-## 5. Tách data, config, cache, log và secret
+## 5. Separating Data, Config, Cache, Logs, and Secrets
 
-Không gom mọi loại file vào một thư mục rồi xóa hoặc sao lưu như nhau.
+Do not put every file type into one folder and delete or back them up identically.
 
-| Loại | Ví dụ | Chính sách |
+| Type | Examples | Policy |
 |---|---|---|
-| Data | Database, nội dung do người dùng tạo | Bảo toàn qua upgrade; backup trước migration |
-| Config | Tùy chọn, endpoint, giao diện | Giữ thiết lập người dùng; hợp nhất có kiểm soát với mặc định mới |
-| Cache | Ảnh tạm, dữ liệu tải lại được | Có thể xóa và tạo lại |
-| Log/state | Log vận hành, trạng thái tiến trình | Có chính sách dung lượng và thời hạn riêng |
-| Secret | Password, access token, private credential | Dùng credential store của hệ điều hành nếu có |
+| Data | Databases, user-created content | Preserve across upgrades; back up before migrations |
+| Config | Preferences, endpoints, UI settings | Keep user settings; merge with new defaults in a controlled manner |
+| Cache | Temporary images, re-downloadable data | Can be deleted and regenerated |
+| Log/state | Operational logs, process state | Have dedicated size and retention policies |
+| Secret | Passwords, access tokens, private credentials | Use the operating system's credential store when available |
 
-Không lưu secret dạng văn bản thuần trong file cấu hình chỉ vì file nằm trong thư mục riêng của người dùng. Quyền truy cập thư mục giúp hạn chế người dùng khác, nhưng không thay thế kho credential chuyên dụng.
+Do not store plaintext secrets in configuration files merely because the file resides in a user's private directory. Directory permissions restrict other users, but do not substitute for a dedicated credential vault.
 
-Không dùng cache làm nơi chứa bản duy nhất của dữ liệu. Cache có thể bị xóa bởi người dùng, công cụ dọn dẹp hoặc chính ứng dụng.
+Do not use caches to store the sole copy of data. Caches can be cleared by users, cleanup utilities, or the application itself.
 
-## 6. Giữ nguyên dữ liệu khi cài bản nâng cấp
+## 6. Keeping Data Intact When Installing an Upgrade
 
-Installer nên thay thế file chương trình trong thư mục cài đặt. Dữ liệu người dùng phải nằm ở vị trí độc lập để quá trình này không ảnh hưởng database, cấu hình hoặc tài liệu.
+The installer should replace program files inside the installation directory. User data must live in an independent location so this process does not touch databases, configuration, or documents.
 
-Quy trình nâng cấp nên có các bước:
+An upgrade workflow should include these steps:
 
-1. Xác định thư mục data ổn định của ứng dụng.
-2. Đóng các tiến trình đang ghi dữ liệu hoặc lấy khóa phù hợp.
-3. Đọc phiên bản schema hiện tại.
-4. Tạo backup trước khi thực hiện migration có rủi ro.
-5. Chạy các migration cần thiết theo thứ tự.
-6. Chỉ ghi nhận schema version mới sau khi migration hoàn tất.
-7. Khởi động ứng dụng và xác minh dữ liệu có thể đọc/ghi.
-8. Giữ backup theo chính sách retention để có thể phục hồi nếu phát hiện lỗi sau nâng cấp.
+1. Resolve the application's stable data directory.
+2. Close processes writing data or acquire appropriate locks.
+3. Read the current schema version.
+4. Create a backup before performing risky migrations.
+5. Run required migrations in sequence.
+6. Record the new schema version only after migrations complete.
+7. Start the application and verify data can be read and written.
+8. Retain backups per retention policy so recovery is possible if post-upgrade defects appear.
 
-Không sao chép database mặc định trong installer đè lên database hiện có. Nếu cần tạo dữ liệu ban đầu, chỉ khởi tạo khi chưa có file data hoặc database chưa được tạo.
+Do not copy a default database from the installer over an existing database. When seeding initial data, initialize only when no data file or database exists yet.
 
-## 7. Phân biệt application version và data schema version
+## 7. Distinguishing Application Version from Data Schema Version
 
-Phiên bản ứng dụng và phiên bản cấu trúc dữ liệu có mục đích khác nhau.
+The application version and data structure version serve different purposes.
 
-- **Application version:** phiên bản sản phẩm được phát hành, ví dụ 2.4.1.
-- **Schema version:** phiên bản cấu trúc database hoặc định dạng file, ví dụ 7.
+- **Application version:** the released product version, such as `2.4.1`.
+- **Schema version:** the database schema or file format version, such as `7`.
 
-Một bản phát hành có thể chỉ sửa giao diện mà không thay đổi schema. Ngược lại, một bản phát hành có thể cần migration dữ liệu dù thay đổi version ứng dụng rất nhỏ.
+One release might only adjust the UI without changing the schema. Conversely, another release might require a data migration despite a tiny application version change.
 
-Lưu schema version ở nơi có thể kiểm tra đáng tin cậy, ví dụ bảng metadata của database:
+Store the schema version where it can be reliably inspected, such as a database metadata table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS app_metadata (
@@ -176,23 +176,23 @@ INSERT INTO app_metadata (key, value)
 VALUES ('schema_version', '1');
 ```
 
-Đây là ví dụ SQL khái quát; cú pháp và chiến lược migration cụ thể phụ thuộc database engine. Không dùng chuỗi version ứng dụng để suy đoán schema hiện tại.
+This is a general SQL example; exact syntax and migration strategies depend on the database engine. Never infer the current schema from the application version string.
 
-## 8. Migration phải có backup và khả năng phục hồi
+## 8. Migrations Must Have Backups and Recovery Capability
 
-Migration chuyển dữ liệu từ schema cũ sang schema mới. Trước khi thay đổi, ứng dụng cần biết dữ liệu đang ở phiên bản nào và migration nào phải chạy.
+Migrations transform data from an old schema to a new schema. Before making changes, the application needs to know which version the data is currently at and which migrations must run.
 
-Một quy trình migration tốt:
+A good migration workflow:
 
-- Có phiên bản nguồn và phiên bản đích rõ ràng.
-- Thực hiện theo thứ tự, không bỏ qua migration trung gian.
-- Có thể phát hiện migration đã hoàn thành.
-- Dùng transaction nếu database hỗ trợ và thay đổi nằm trong phạm vi transaction.
-- Tạo bản backup hoặc bản sao an toàn trước thay đổi không thể rollback.
-- Chỉ cập nhật schema version sau khi mọi bước thành công.
-- Có thông báo rõ nếu không thể tiếp tục.
+- Has explicit source and target versions.
+- Executes sequentially without skipping intermediate migrations.
+- Can detect migrations that already completed.
+- Uses transactions when supported by the database and changes are transactional.
+- Creates a backup or safe copy before irreversible changes.
+- Updates the schema version only after all steps succeed.
+- Reports clear messages if unable to proceed.
 
-Ví dụ logic:
+Logic example:
 
 ```java
 int currentVersion = database.readSchemaVersion();
@@ -206,168 +206,167 @@ if (currentVersion < TARGET_SCHEMA_VERSION) {
         TARGET_SCHEMA_VERSION
     );
 
-    // Chỉ cập nhật version sau khi tất cả migration hoàn tất.
+    // Only update version after all migrations finish.
     database.writeSchemaVersion(TARGET_SCHEMA_VERSION);
 }
 ```
 
-Đây là pseudocode mô tả thứ tự công việc; API database và migration runner phụ thuộc ứng dụng. Nếu migration có thể chạy lại sau khi tiến trình bị dừng giữa chừng, mỗi bước cần được thiết kế idempotent hoặc có marker trạng thái rõ ràng.
+This is pseudocode illustrating work ordering; exact database APIs and migration runners depend on the application. If migrations can re-run after an interrupted process, design each step to be idempotent or use clear state markers.
 
-Với dữ liệu dạng file, có thể tạo file mới ở cùng filesystem, ghi và xác minh đầy đủ, rồi thay thế file cũ bằng thao tác rename. ATOMIC_MOVE có thể không được filesystem hỗ trợ; hãy có chiến lược fallback và giữ backup khi không thể thay thế nguyên tử.
+For file-based data, write and fully verify a new file on the same filesystem, then replace the old file via a rename operation. `ATOMIC_MOVE` may not be supported by every filesystem; have a fallback strategy and keep a backup when atomic replacement is unavailable.
 
-## 9. Xử lý khi nâng cấp thất bại hoặc cần quay lại bản cũ
+## 9. Handling Failed Upgrades or Rollbacks to an Older Version
 
-Nâng cấp binary và migration data là hai thay đổi liên quan nhưng không thể luôn rollback cùng lúc. Bản mới có thể đã chuyển database sang schema mà bản cũ không hiểu.
+Upgrading binaries and migrating data are related changes, yet cannot always be rolled back simultaneously. The new version may have migrated the database to a schema that the old version cannot understand.
 
-Trước khi phát hành, hãy quyết định:
+Before release, decide:
 
-- Bản cũ có đọc được schema mới không?
-- Có cần giữ tương thích ngược trong một giai đoạn không?
-- Nếu migration thất bại, có thể rollback transaction hay phải restore backup?
-- Nếu người dùng cài lại phiên bản cũ, dữ liệu sẽ ở trạng thái nào?
-- Backup được lưu ở đâu, ai có quyền đọc và khi nào được xóa?
+- Can the old version read the new schema?
+- Should backward compatibility be preserved for a transition period?
+- If a migration fails, can a transaction roll back or must a backup be restored?
+- If a user reinstalls an older version, what state will data be in?
+- Where are backups stored, who can read them, and when are they pruned?
 
-Nếu không hỗ trợ downgrade, hãy thông báo rõ trước khi migration không tương thích. Không tự động khôi phục backup cũ mà không cân nhắc dữ liệu mới được tạo sau thời điểm backup; thao tác đó có thể làm mất thay đổi gần đây của người dùng.
+If downgrades are unsupported, clearly warn before incompatible migrations. Never automatically restore an old backup without accounting for new data created after that backup was taken; doing so can erase recent user changes.
 
-## 10. Không ghi đè cấu hình cá nhân khi cập nhật
+## 10. Not Overwriting Personal Configuration During Updates
 
-Một lỗi phổ biến là installer hoặc ứng dụng chép file cấu hình mặc định vào đúng vị trí chứa cấu hình người dùng mỗi lần chạy.
+A common bug is an installer or application copying a default config file directly onto the user configuration path on every launch.
 
-Nên tách:
+Separate:
 
-- Cấu hình mặc định được đóng gói cùng ứng dụng, chỉ đọc.
-- Cấu hình tùy chỉnh của người dùng, lưu ngoài thư mục cài đặt.
-- Cấu hình mới được thêm ở phiên bản sau, được hợp nhất có kiểm soát.
+- Read-only default configuration packaged with the application.
+- User-customized configuration stored outside the installation directory.
+- New settings added in later versions, merged in a controlled way.
 
-Khi nâng cấp, ứng dụng có thể đọc mặc định mới rồi áp dụng các giá trị override của người dùng. Nếu cần chuyển đổi cấu trúc config, hãy tạo bản sao trước, ghi file mới và chỉ thay thế sau khi xác minh thành công.
+On upgrade, the application can load new defaults and apply user overrides on top. If config structure needs transforming, create a backup first, write the new file, and replace only after verification succeeds.
 
-Không xóa các khóa cấu hình không còn được nhận diện nếu chưa có chính sách di trú rõ ràng. Có thể thư viện hoặc plugin của người dùng vẫn cần các khóa đó.
+Do not delete unrecognized configuration keys without an explicit migration policy. User libraries or plugins might still depend on those keys.
 
-## 11. Nhiều tài khoản người dùng và dữ liệu dùng chung
+## 11. Multiple User Accounts and Shared Data
 
-Nếu ứng dụng được cài một lần cho cả máy, nhiều tài khoản có thể chạy cùng binary nhưng mỗi người cần dữ liệu riêng.
+If an application is installed once machine-wide, multiple accounts may run the same binary while each person needs separate data.
 
-- Database hoặc hồ sơ riêng của từng người dùng nên nằm trong thư mục data của tài khoản đó.
-- Không ghi dữ liệu cá nhân vào thư mục cài đặt dùng chung.
-- Không dùng một file database duy nhất trong thư mục toàn máy nếu nhiều người có thể ghi đồng thời mà chưa có cơ chế đồng bộ.
-- Dữ liệu thật sự dùng chung cần vị trí và quyền truy cập được thiết kế riêng, chẳng hạn dịch vụ hoặc thư mục chia sẻ được quản trị.
+- Per-user databases or profiles should reside inside that account's data directory.
+- Never write personal data into a shared installation directory.
+- Never use a single database file inside a machine-wide folder if multiple users can write concurrently without synchronization.
+- Genuinely shared data requires a dedicated location and access control design, such as a service or managed shared directory.
 
-Trên Windows, thư mục dữ liệu toàn máy như ProgramData có thể phù hợp với cấu hình hoặc tài nguyên dùng chung được quản trị, nhưng không tự động phù hợp cho hồ sơ riêng của từng tài khoản. Trên Linux, /var/lib dành cho dữ liệu trạng thái của dịch vụ ở cấp hệ thống; không dùng thay cho dữ liệu cá nhân trong home. Trên macOS, dữ liệu dùng chung cấp hệ thống cần được đặt ở vị trí phù hợp và có quyền sở hữu rõ ràng.
+On Windows, a machine-wide folder like ProgramData can suit managed shared configuration or resources, but is not automatically suitable for individual user profiles. On Linux, `/var/lib` is for system-level service state data; do not substitute it for personal home data. On macOS, system-wide shared data must be placed in an appropriate location with explicit ownership.
 
-Nếu ứng dụng hỗ trợ cả cài đặt per-user và per-machine, hãy kiểm thử cả hai chế độ. Vị trí cài đặt có thể thay đổi, nhưng quy tắc xác định data directory của từng người dùng cần ổn định.
+If the application supports both per-user and per-machine installations, test both modes. The installation location may vary, but the rule for determining each user's data directory must stay consistent.
 
-## 12. Gỡ ứng dụng nhưng giữ dữ liệu
+## 12. Uninstalling While Preserving Data
 
-Gỡ ứng dụng thường nên xóa file chương trình và thành phần installer đã quản lý. Dữ liệu người dùng cần được giữ lại theo chính sách mặc định nếu người dùng có thể cài lại hoặc cần xuất dữ liệu sau này.
+Uninstalling should normally delete program files and installer-managed components. User data should be preserved by default in case users reinstall or need to export data later.
 
-Một quy tắc thực tế:
+A practical rule:
 
-- Xóa launcher, binary, runtime đi kèm và file thuộc thư mục cài đặt.
-- Giữ database, config và nội dung người dùng trong thư mục data riêng.
-- Giữ tài liệu do người dùng lưu ở vị trí họ chọn.
-- Chỉ xóa cache nếu chính sách sản phẩm cho phép; cache không phải dữ liệu duy nhất.
-- Không xóa dữ liệu dùng chung khi ứng dụng khác hoặc tài khoản khác còn sử dụng.
+- Delete launchers, binaries, bundled runtimes, and files inside the installation directory.
+- Keep databases, configs, and user content in the separate data directory.
+- Keep user-saved documents in locations they selected.
+- Clear caches only if product policy allows; caches do not hold unique data.
+- Never delete shared data while other applications or accounts still use it.
 
-Trên Windows, uninstall MSI thường quản lý file đã cài trong installation directory; dữ liệu nằm ngoài thư mục đó như LocalAppData hoặc Roaming AppData không nên bị xóa chỉ vì uninstall ứng dụng. Trên macOS, xóa bundle ứng dụng khỏi Applications không tự động có nghĩa dữ liệu trong ~/Library/Application Support đã bị xóa. Trên Linux, gỡ package không nên xóa dữ liệu người dùng trong home directory.
+On Windows, MSI uninstallation typically manages files installed in the installation directory; data outside that directory such as LocalAppData or Roaming AppData should not be deleted merely by uninstalling the app. On macOS, deleting an app bundle from Applications does not automatically imply data in `~/Library/Application Support` was deleted. On Linux, removing a package should not delete user data in home directories.
 
-Hành vi cụ thể phụ thuộc installer, package manager, script của nhà phát hành và lựa chọn người dùng. Không giả định mọi định dạng native package có cùng semantics. Hãy thử nghiệm uninstall trên từng nền tảng và xác nhận dữ liệu cần giữ vẫn còn.
+Exact behavior depends on the installer, package manager, publisher scripts, and user choices. Do not assume every native package format has identical semantics. Test uninstallation on each platform and confirm data meant to stay remains intact.
 
-## 13. Nếu cho phép xóa dữ liệu khi gỡ
+## 13. If Allowing Data Deletion on Uninstall
 
-Một số sản phẩm cần cung cấp lựa chọn xóa toàn bộ dữ liệu ứng dụng. Đây phải là hành động có chủ đích và mô tả rõ hậu quả.
+Some products need to offer an option to delete all application data. This must be deliberate and clearly state its consequences.
 
-Thiết kế nên:
+The design should:
 
-1. Mặc định giữ lại dữ liệu quan trọng nếu người dùng không yêu cầu xóa.
-2. Hiển thị rõ thư mục và loại dữ liệu sẽ bị xóa.
-3. Cho người dùng cơ hội export hoặc backup trước khi xóa.
-4. Yêu cầu xác nhận riêng cho thao tác không thể khôi phục.
-5. Chỉ xóa thư mục data riêng thuộc application identifier đã xác định.
-6. Không xóa file hoặc thư mục người dùng chọn lưu ở nơi khác.
-7. Không xóa dữ liệu dùng chung hoặc dữ liệu do ứng dụng khác sở hữu.
+1. Preserve critical data by default unless the user explicitly requests deletion.
+2. Clearly display the directories and data types to be deleted.
+3. Give users an opportunity to export or back up before deletion.
+4. Require explicit confirmation for irreversible operations.
+5. Delete only the dedicated data directory belonging to the identified application identifier.
+6. Never delete files or directories users chose to save elsewhere.
+7. Never delete shared data or data owned by other applications.
 
-Nếu có công cụ cleanup riêng, cần resolve đường dẫn thực tế, xác minh nó nằm dưới thư mục data dành riêng của ứng dụng và xử lý symbolic link/junction cẩn thận. Tránh lệnh xóa đệ quy dựa trên chuỗi đường dẫn ghép từ input không tin cậy.
+If providing a dedicated cleanup utility, resolve real paths, verify the target resides under the application's dedicated data directory, and handle symbolic links/junctions carefully. Avoid recursive delete commands built from concatenated untrusted input strings.
 
-Uninstaller không nên xóa một thư mục chung chỉ vì tên thư mục có chứa tên sản phẩm. Một thư mục có thể chứa dữ liệu của nhiều phiên bản hoặc nhiều thành phần khác nhau.
+An uninstaller should never delete a shared directory merely because its name contains the product name. A directory may hold data for multiple versions or components.
 
-## 14. Vai trò và giới hạn của jpackage
+## 14. Role and Limitations of jpackage
 
-`jpackage` tạo application image hoặc native package từ ứng dụng Java. Công cụ hỗ trợ các tùy chọn đóng gói theo nền tảng, nhưng không tự quyết định schema dữ liệu nghiệp vụ, cách backup, migration hay chính sách giữ dữ liệu cá nhân.
+`jpackage` creates application images or native packages from Java applications. It supports platform-specific packaging options, but does not decide business data schemas, backup mechanisms, migrations, or personal data retention policies.
 
-Vì vậy:
+Therefore:
 
-- Lưu dữ liệu ở vị trí ổn định do ứng dụng xác định.
-- Thực hiện migration trong logic ứng dụng hoặc thành phần quản lý dữ liệu có chủ đích.
-- Không đặt database người dùng trong thư mục input của jpackage hoặc thư mục cài đặt.
-- Không đóng gói một bản database cá nhân vào installer để ghi đè lên dữ liệu hiện có.
-- Nếu cần hành vi uninstall riêng theo nền tảng, phải thiết kế và kiểm thử theo package backend; không giả định có một hook cleanup portable áp dụng cho mọi installer.
-- Không dùng file resource hoặc file cấu hình installer làm nơi lưu dữ liệu runtime của người dùng.
+- Store data in a stable location defined by the application.
+- Implement migrations inside application logic or dedicated data management components.
+- Never place user databases inside the jpackage input directory or installation directory.
+- Never package a personal database into the installer to overwrite existing data.
+- If platform-specific uninstall behavior is needed, design and test per package backend; do not assume a single portable cleanup hook applies across all installers.
+- Never use resource files or installer config files as runtime storage for user data.
 
-`jpackage` không thay thế database migration framework, backup service hoặc chính sách vòng đời dữ liệu. Đây là trách nhiệm của ứng dụng và quy trình vận hành.
+`jpackage` does not replace database migration frameworks, backup services, or data lifecycle policies. These remain the responsibility of the application and operational workflows.
 
-## 15. Kiểm thử nâng cấp và gỡ ứng dụng
+## 15. Testing Upgrades and Uninstallation
 
-Không chỉ kiểm tra lần cài mới. Dữ liệu có nguy cơ bị mất thường xuất hiện khi chuyển từ phiên bản cũ sang phiên bản mới hoặc khi uninstall.
+Do not test only fresh installs. Data loss risks typically surface when transitioning from an older version to a newer version or during uninstallation.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Cài mới | Data directory được tạo đúng và có quyền ghi |
-| Nâng cấp không đổi schema | Database và config cũ còn nguyên |
-| Nâng cấp có migration | Backup tồn tại, migration hoàn tất, schema version đúng |
-| Migration thất bại | Backup được giữ, ứng dụng báo lỗi rõ, không đánh dấu schema mới |
-| Khởi động lại sau nâng cấp | Dữ liệu mới đọc/ghi bình thường |
-| Gỡ ứng dụng | File chương trình bị gỡ, data được giữ theo chính sách |
-| Cài lại | Ứng dụng nhận lại dữ liệu đã giữ |
-| Nhiều tài khoản | Mỗi người dùng nhìn thấy đúng hồ sơ của mình |
-| Gỡ khi có dữ liệu dùng chung | Không xóa tài nguyên còn được thành phần khác sử dụng |
-| Xóa data có xác nhận | Chỉ xóa đúng thư mục thuộc ứng dụng sau khi người dùng đồng ý |
+| Fresh install | Data directory created properly with write permissions |
+| Upgrade without schema change | Old database and config remain intact |
+| Upgrade with migration | Backup exists, migration completes, schema version accurate |
+| Failed migration | Backup preserved, app reports clear error, new schema not marked |
+| Relaunch after upgrade | New data reads/writes normally |
+| Uninstall | Program files removed, data handled per policy |
+| Reinstall | Application picks up preserved data |
+| Multiple accounts | Each user sees only their own profile |
+| Uninstall with shared data | Resources still used by other components are not deleted |
+| Confirmed data deletion | Deletes only the app's own directory after user consent |
 
-Chạy các kịch bản trên từng loại installer được phát hành. Application image, MSI, DEB/RPM, PKG hoặc DMG không nhất thiết có cùng quy trình cài và gỡ.
+Run scenarios on every released installer type. Application images, MSIs, DEB/RPMs, PKGs, and DMGs do not necessarily share identical install and uninstall procedures.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-**Lưu database cạnh launcher hoặc JAR.** Installer có thể thay thế hoặc xóa thư mục cài đặt. Hãy dùng data directory riêng.
+**Storing databases next to the launcher or JAR.** Installers may replace or delete the installation directory. Use a dedicated data directory.
 
-**Dùng current working directory.** Vị trí này phụ thuộc cách khởi chạy. Xác định đường dẫn ổn định theo hệ điều hành và tài khoản.
+**Using the current working directory.** This location depends on how the app is launched. Resolve stable paths per operating system and account.
 
-**Gắn data directory với version ứng dụng.** Bản mới sẽ không tìm thấy dữ liệu cũ hoặc tạo database mới. Dùng application identifier ổn định và quản lý schema version riêng.
+**Binding data directory names to the app version.** New versions will fail to find old data or create new databases. Use a stable application identifier and manage schema versions separately.
 
-**Ghi đè config người dùng bằng mặc định mới.** Tách default config và user override; hợp nhất có kiểm soát khi nâng cấp.
+**Overwriting user config with new defaults.** Separate default configs from user overrides; merge them cleanly on upgrade.
 
-**Chỉ test cài mới.** Phải test upgrade từ bản đang phát hành, migration thất bại, uninstall và cài lại.
+**Testing only fresh installs.** You must test upgrading from currently released versions, failed migrations, uninstallation, and reinstallation.
 
-**Nâng schema nhưng không backup.** Có thể khiến bản cũ không đọc được dữ liệu. Backup trước migration và định nghĩa chiến lược rollback.
+**Upgrading schemas without backups.** This can render data unreadable by older versions. Back up before migrating and define a rollback strategy.
 
-**Xóa data mặc định khi uninstall.** Người dùng có thể muốn cài lại hoặc xuất dữ liệu sau này. Giữ data theo chính sách rõ ràng và chỉ xóa khi được yêu cầu.
+**Deleting data by default on uninstall.** Users may want to reinstall or export data later. Keep data per clear policy and delete only when requested.
 
-**Xóa thư mục dùng chung.** Có thể làm mất dữ liệu của tài khoản hoặc ứng dụng khác. Xác định quyền sở hữu và phạm vi trước cleanup.
+**Deleting shared folders.** This can destroy data belonging to other accounts or applications. Verify ownership and scope before cleanup.
 
-**Cho rằng jpackage tự migration dữ liệu.** jpackage đóng gói ứng dụng; migration là trách nhiệm của ứng dụng hoặc thành phần quản lý dữ liệu.
+**Assuming jpackage migrates data automatically.** `jpackage` packages the application; migration is the responsibility of the application or data layer.
 
-**Không kiểm tra quyền ghi.** Thư mục cài đặt dùng chung có thể không cho tài khoản thường ghi. Ghi data vào vị trí dành riêng cho người dùng.
+**Not checking write permissions.** Shared installation directories may disallow writes by standard users. Write data into user-dedicated locations.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Tách thư mục cài đặt khỏi dữ liệu người dùng.
-- Dùng vị trí phù hợp với Windows, macOS hoặc XDG trên Linux.
-- Giữ application identifier và data directory ổn định qua các phiên bản.
-- Phân biệt data, config, cache, log/state và secret.
-- Tách application version khỏi data schema version.
-- Backup trước migration; chỉ đánh dấu schema mới sau khi migration thành công.
-- Thiết kế migration có thứ tự, có thể phục hồi và xử lý việc chạy lại an toàn.
-- Không ghi đè config cá nhân hoặc database hiện có khi cài nâng cấp.
-- Uninstall nên xóa thành phần chương trình và giữ dữ liệu người dùng theo chính sách đã công bố.
-- Nếu cung cấp tùy chọn xóa data, phải mô tả phạm vi và yêu cầu xác nhận rõ ràng.
-- Không giả định mọi native installer có cùng hành vi giữ/xóa dữ liệu.
-- Kiểm thử cài mới, upgrade, migration lỗi, uninstall và cài lại trên từng nền tảng.
+- Separate installation directories from user data.
+- Use locations matching Windows, macOS, or XDG on Linux.
+- Keep application identifiers and data directories stable across versions.
+- Distinguish data, config, cache, log/state, and secrets.
+- Separate application versions from data schema versions.
+- Back up before migrations; mark new schemas only after migrations succeed.
+- Design sequential, recoverable migrations that handle re-runs safely.
+- Never overwrite personal config or existing databases during upgrade installs.
+- Uninstall should remove program components and preserve user data per published policy.
+- If offering data deletion, describe scope clearly and require explicit confirmation.
+- Never assume all native installers share identical data retention/deletion behavior.
+- Test fresh install, upgrade, failed migration, uninstall, and reinstall on every platform.
 
-Một installer tốt không chỉ cài được ứng dụng mà còn tôn trọng dữ liệu đã được người dùng tạo ra. Khi data directory độc lập với installation directory, migration có backup và uninstall có chính sách rõ ràng, ứng dụng Java có thể được cập nhật hoặc gỡ mà không làm mất dữ liệu ngoài ý muốn.
+A good installer not only installs the application cleanly but also respects data created by the user. When data directories are independent of installation directories, migrations are backed up, and uninstall behavior follows clear policy, Java applications can be updated or removed without unintended data loss.
 
-## Tài liệu tham khảo
+## References
 
-- [The jpackage Command – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html) — các tùy chọn tạo application image và native package.
-- [JEP 392 – Packaging Tool](https://openjdk.org/jeps/392) — jpackage trở thành công cụ production-ready trong Java 16.
-- [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) — quy ước thư mục data, config, state và cache trên Linux/Unix desktop.
-- [Microsoft Known Folders](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid) — các thư mục chuẩn của hồ sơ người dùng Windows.
-- [Apple File System Programming Guide – File System Basics](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html) — quy ước thư mục ứng dụng và dữ liệu trên macOS.
-
+- [The jpackage Command – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html) — options for creating application images and native packages.
+- [JEP 392 – Packaging Tool](https://openjdk.org/jeps/392) — `jpackage` became a production-ready tool in Java 16.
+- [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) — data, config, state, and cache directory conventions on Linux/Unix desktops.
+- [Microsoft Known Folders](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid) — standard folders in Windows user profiles.
+- [Apple File System Programming Guide – File System Basics](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html) — application and data directory conventions on macOS.

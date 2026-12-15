@@ -1,24 +1,24 @@
-# `PathMatcher` trong Java: Khác biệt giữa `glob` và biểu thức chính quy khi duyệt cây tệp
+# `PathMatcher` in Java: Differences Between `glob` and Regular Expressions When Walking File Trees
 
-## 1. Mục tiêu: lọc đường dẫn đúng thay vì tự kiểm tra chuỗi
+## 1. Objective: Matching Paths Properly Instead of Manual String Checks
 
-Giả sử một công cụ build cần tìm mọi tệp `.java` trong cây dự án; một công cụ khác chỉ nhận những tên `Main1.java`, `Main12.java` nhưng không nhận `MainA.java`. Ta cần hai khả năng khác nhau:
+Suppose a build tool needs to find all `.java` files in a project tree; another tool only accepts names like `Main1.java` and `Main12.java` while rejecting `MainA.java`. We need two distinct capabilities:
 
-1. **Duyệt cây tệp** để lấy ra các đối tượng `Path` thực tế.
-2. **So khớp đường dẫn** với một mẫu (*pattern*) theo quy tắc đã định.
+1. **Traversing the file tree** to obtain actual `Path` objects.
+2. **Matching paths** against a *pattern* according to defined rules.
 
-Từ Java 7, NIO.2 cung cấp `java.nio.file.PathMatcher`, một interface có phương thức:
+Since Java 7, NIO.2 provides `java.nio.file.PathMatcher`, an interface with the method:
 
 ```java
 boolean matches(Path path);
 ```
 
-`PathMatcher` được tạo từ `FileSystem.getPathMatcher(String syntaxAndPattern)`. Hai cú pháp chuẩn được các `FileSystem` hỗ trợ là:
+A `PathMatcher` is created from `FileSystem.getPathMatcher(String syntaxAndPattern)`. The two standard syntaxes supported by `FileSystem`s are:
 
-- **`glob`**: mẫu đơn giản cho tên tệp và cấu trúc đường dẫn, ví dụ `glob:*.java`.
-- **`regex`**: biểu thức chính quy theo cú pháp `java.util.regex.Pattern`, ví dụ chuỗi Java `"regex:Main\\d+\\.java"`.
+- **`glob`**: simple patterns for filenames and path structures, e.g., `glob:*.java`.
+- **`regex`**: regular expressions following `java.util.regex.Pattern` syntax, e.g., the Java string `"regex:Main\\d+\\.java"`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.file.FileSystems;
@@ -32,15 +32,15 @@ System.out.println(javaFile.matches(Path.of("Main.java"))); // true
 System.out.println(javaFile.matches(Path.of("README.md"))); // false
 ```
 
-**Đây là đoạn minh họa bên trong phương thức**, chưa phải chương trình độc lập. Ví dụ đầy đủ có lệnh `javac`/`java` và stdout kiểm thử ở mục 10.
+**This is an illustrative snippet inside a method**, not a standalone program. A complete example with `javac`/`java` commands and verified stdout is in Section 10.
 
-**Thông điệp chính:** `PathMatcher` **chỉ kiểm tra một `Path` đã được đưa vào**, không tự mở thư mục, không đi tìm file và không tự đệ quy. Muốn tìm file trong một cây thư mục cần kết hợp với `Files.walk`, `Files.find`, `Files.walkFileTree` hoặc `DirectoryStream` theo yêu cầu.
+**Key message:** `PathMatcher` **only tests a `Path` passed into it**; it does not open directories, search for files, or recurse automatically. To find files in a directory tree, pair it with `Files.walk`, `Files.find`, `Files.walkFileTree`, or `DirectoryStream` as needed.
 
-Bài học tập trung vào cách hiểu **`glob` khác `regex`**, ý nghĩa của **tên tệp so với đường dẫn nhiều thành phần**, và cách áp dụng khi duyệt cây. Đây là các API còn được hỗ trợ trong Java 17+ và hiện nay; `PathMatcher` và `FileSystem.getPathMatcher` đã có từ Java 7.
+This lesson focuses on understanding how **`glob` differs from `regex`**, the meaning of **filename versus multi-component path**, and how to apply them when walking trees. These APIs remain supported in Java 17+ and modern Java; `PathMatcher` and `FileSystem.getPathMatcher` have existed since Java 7.
 
-## 2. Tạo `PathMatcher` bằng `FileSystem.getPathMatcher`
+## 2. Creating a `PathMatcher` with `FileSystem.getPathMatcher`
 
-### 2.1. Cú pháp `syntax:pattern`
+### 2.1. `syntax:pattern` Syntax
 
 ```java
 FileSystem fs = FileSystems.getDefault();
@@ -49,87 +49,87 @@ PathMatcher byGlob = fs.getPathMatcher("glob:*.java");
 PathMatcher byRegex = fs.getPathMatcher("regex:.*\\.java");
 ```
 
-Ở ví dụ trên:
+In the example above:
 
-- `FileSystem` xác định **filesystem provider** được dùng để diễn giải đường dẫn.
-- `getPathMatcher` nhận chuỗi dạng `syntax:pattern`: dấu hai chấm đầu tiên phân tách tên cú pháp và pattern.
-- `glob` và `regex` là tên cú pháp chuẩn; tên phần cú pháp được so sánh không phân biệt chữ hoa/chữ thường theo Java API.
-- `PathMatcher.matches(path)` trả `true` hoặc `false` cho `Path` được đưa vào.
+- `FileSystem` determines the **filesystem provider** used to interpret paths.
+- `getPathMatcher` accepts a string of the form `syntax:pattern`: the first colon separates the syntax name from the pattern.
+- `glob` and `regex` are standard syntax names; the syntax name part is matched case-insensitively per the Java API.
+- `PathMatcher.matches(path)` returns `true` or `false` for the passed `Path`.
 
-**Lưu ý:** Java source cần viết `"regex:.*\\.java"` vì ký tự `\` trong regular expression phải được escape trong **string literal Java**. Regex thực tế sau khi Java đọc chuỗi là `.*\.java`.
+**Note:** Java source code must write `"regex:.*\\.java"` because `\` in a regular expression must be escaped in a **Java string literal**. The actual regex after Java reads the string is `.*\.java`.
 
-### 2.2. Lấy matcher từ filesystem của `Path` hiện có
+### 2.2. Obtaining a Matcher from an Existing `Path`'s Filesystem
 
-Nếu đang làm việc với các provider khác nhau, cách rõ ràng hơn là:
+When working across different providers, a clearer approach is:
 
 ```java
-Path root = /* một đường dẫn có thật do ứng dụng cung cấp */;
+Path root = /* a real path provided by the application */;
 PathMatcher matcher = root.getFileSystem()
         .getPathMatcher("glob:*.java");
 ```
 
-Đây là **mã minh họa**, trong đó `root` phải được ứng dụng cung cấp; comment không phải code tạo sẵn một root. Tạo matcher trên **cùng filesystem** với các `Path` dự kiến kiểm tra giúp tránh ngộ nhận về dấu phân cách, cách so sánh tên và root.
+This is **illustrative code**, where `root` must be supplied by the application; the comment does not create a `root`. Creating the matcher on the **same filesystem** as the `Path`s to be checked avoids misconceptions about separators, name comparison, and roots.
 
-Một `Path` bên trong ZIP filesystem không nhất thiết dùng cùng cách diễn giải với `Path.of(...)` ở filesystem mặc định. Đừng lấy matcher cho filesystem A rồi mặc định nó có ngữ nghĩa hoàn toàn tương đương trên mọi đối tượng path đến từ filesystem B.
+A `Path` inside a ZIP filesystem does not necessarily follow the exact same interpretation as `Path.of(...)` on the default filesystem. Do not obtain a matcher for filesystem A and assume it has completely identical semantics for path objects coming from filesystem B.
 
-### 2.3. Những lỗi khi tạo matcher
+### 2.3. Errors When Creating a Matcher
 
-Theo tài liệu API:
+According to the API documentation:
 
-- Thiếu dạng `syntax:pattern` có thể ném `IllegalArgumentException`.
-- Pattern `glob` hoặc `regex` không hợp lệ có thể ném `PatternSyntaxException`.
-- Tên syntax không được provider hỗ trợ có thể ném `UnsupportedOperationException`.
-- Regex hay glob được parse **khi tạo matcher**, nên nên tạo một lần rồi tái sử dụng thay vì tạo lại cho từng file.
+- Missing the `syntax:pattern` format may throw `IllegalArgumentException`.
+- An invalid `glob` or `regex` pattern may throw `PatternSyntaxException`.
+- A syntax name not supported by the provider may throw `UnsupportedOperationException`.
+- Regex or glob patterns are parsed **when creating the matcher**, so create it once and reuse it instead of recreating it for every file.
 
 ```java
 PathMatcher good = fs.getPathMatcher("glob:*.java");
 
-// Không đúng cú pháp regex: dấu * đứng đầu mà không có biểu thức trước nó.
+// Invalid regex syntax: * at the start with no preceding expression.
 // fs.getPathMatcher("regex:*.java"); // PatternSyntaxException
 ```
 
-Đoạn này là minh họa, với `fs` đã khai báo. Không nên coi `*.java` là mẫu có thể “đổi tiền tố `glob:` thành `regex:`” mà giữ nguyên ý nghĩa.
+This snippet is illustrative, assuming `fs` is already declared. Do not treat `*.java` as a pattern where you can simply "swap the `glob:` prefix for `regex:`" and keep the same meaning.
 
-## 3. `glob` và `regex` khác nhau về ngữ pháp
+## 3. How `glob` and `regex` Differ in Grammar
 
-### 3.1. Bảng so sánh nhanh
+### 3.1. Quick Comparison Table
 
-| Ý định | Mẫu `glob` | Mẫu `regex` |
+| Intent | `glob` Pattern | `regex` Pattern |
 | --- | --- | --- |
-| Tên tệp kết thúc bằng `.java` | `*.java` | `.*\.java` |
-| Tên bắt đầu bằng `Main` và chỉ có **một** ký tự trước `.java` | `Main?.java` | `Main.\.java` |
-| Tên bắt đầu bằng `Main`, sau đó một hoặc nhiều chữ số | Không có `\d+` tương đương trực tiếp trong glob | `Main\d+\.java` |
-| Chọn `.java` **hoặc** `.class` | `*.{java,class}` | `.*\.(java\|class)` |
-| Chọn `Main1.java` hoặc `Main2.java` | `Main[12].java` | `Main[12]\.java` |
-| Chọn một ký tự không thuộc `a` tới `c` | `[!a-c]` | `[^a-c]` |
-| Khớp trên cả đường dẫn nhiều cấp | Dùng `**` cho phép vượt ranh giới thư mục | Dùng regex phù hợp biểu diễn đường dẫn, ví dụ `.*\.java` |
+| Filename ending with `.java` | `*.java` | `.*\.java` |
+| Name starting with `Main` and having **one** character before `.java` | `Main?.java` | `Main.\.java` |
+| Name starting with `Main`, followed by one or more digits | No direct `\d+` equivalent in glob | `Main\d+\.java` |
+| Match `.java` **or** `.class` | `*.{java,class}` | `.*\.(java\|class)` |
+| Match `Main1.java` or `Main2.java` | `Main[12].java` | `Main[12]\.java` |
+| Match a single character not in `a` to `c` | `[!a-c]` | `[^a-c]` |
+| Match across multi-level paths | Use `**` to cross directory boundaries | Use a regex matching path representation, e.g., `.*\.java` |
 
-**Trong cột regex**, biểu thức được viết ở dạng **regex thuần** để người học thấy rõ ký hiệu. Khi đưa vào Java string literal, phải escape backslash lần nữa (ví dụ `"regex:Main\\d+\\.java"`).
+**In the regex column**, expressions are written in **raw regex** form so the symbols are clear. When placing them in a Java string literal, escape backslashes again (e.g., `"regex:Main\\d+\\.java"`).
 
-### 3.2. Ba nhầm lẫn cơ bản
+### 3.2. Three Fundamental Confusions
 
-**Thứ nhất: `*` có hai ý nghĩa khác nhau.**
+**First: `*` has two different meanings.**
 
-- Với `glob`, `*` khớp **0 hoặc nhiều ký tự trong một thành phần tên**, không vượt qua dấu phân cách thư mục.
-- Với `regex`, `*` là **quantifier** áp dụng cho biểu thức ngay trước nó: lặp 0 hoặc nhiều lần. Do đó `regex:*.java` là pattern sai cú pháp.
+- In `glob`, `*` matches **0 or more characters within a single name component**, without crossing directory separators.
+- In `regex`, `*` is a **quantifier** applying to the immediately preceding expression: repeat 0 or more times. Therefore, `regex:*.java` is syntactically invalid.
 
-**Thứ hai: `?` có hai ý nghĩa khác nhau.**
+**Second: `?` has two different meanings.**
 
-- Với `glob`, `?` khớp **đúng một ký tự** trong thành phần tên.
-- Với `regex`, `?` thường nghĩa là **0 hoặc 1 lần** xuất hiện của biểu thức trước nó. Muốn đúng một ký tự bất kỳ trong regex, dùng `.`.
+- In `glob`, `?` matches **exactly one character** in a name component.
+- In `regex`, `?` usually means **0 or 1 occurrence** of the preceding expression. To match any single character in regex, use `.`.
 
-**Thứ ba: dấu chấm `.` có hai ý nghĩa khác nhau.**
+**Third: the dot `.` has two different meanings.**
 
-- Với `glob`, `.` thông thường là một dấu chấm **theo nghĩa ký tự**.
-- Với `regex`, `.` khớp một ký tự tùy ý theo quy tắc regex; muốn dấu chấm thật, dùng `\.` trong regex (và `\\.` trong Java string).
+- In `glob`, `.` is normally a **literal** dot character.
+- In `regex`, `.` matches an arbitrary character per regex rules; for a literal dot, write `\.` in regex (and `\\.` in a Java string).
 
-Nhầm một trong ba điều này khiến bộ lọc có thể **chọn sai file, bỏ sót file hoặc từ chối khởi tạo matcher**.
+Confusing any of these three causes filters to **select the wrong files, miss files, or fail to construct the matcher**.
 
-## 4. Quy tắc `glob` trong Java: `*`, `**`, `?`, `[]`, `{}`
+## 4. `glob` Rules in Java: `*`, `**`, `?`, `[]`, `{}`
 
-`FileSystem.getPathMatcher` định nghĩa ngôn ngữ glob tương đối nhỏ và phù hợp đường dẫn. Nó **không phải** cú pháp glob của mọi shell hoặc mọi thư viện. Một số cách mở rộng của Bash, PowerShell, Node.js và các công cụ khác không phải là quy tắc Java glob chuẩn.
+`FileSystem.getPathMatcher` defines a relatively small, path-oriented glob language. It is **not** the glob syntax of every shell or every library. Extensions from Bash, PowerShell, Node.js, and other tools are not standard Java glob rules.
 
-### 4.1. `*` — mọi số lượng ký tự trong **một tên**
+### 4.1. `*` — Any Number of Characters Within **One Name**
 
 ```java
 PathMatcher matcher = fs.getPathMatcher("glob:*.java");
@@ -139,22 +139,22 @@ matcher.matches(Path.of("ExampleTest.java"));   // true
 matcher.matches(Path.of("notes.txt"));          // false
 ```
 
-Đây là mã minh họa với `fs` đã có. `*` có thể khớp chuỗi rỗng trong một tên, nhưng **không đi qua ranh giới thư mục**.
+This is illustrative code with `fs` already available. `*` can match the empty string within a name, but **does not cross directory boundaries**.
 
-Vì vậy nếu ta so **cả relative path**:
+Therefore, if we match against **a full relative path**:
 
 ```java
 Path relative = Path.of("src", "Demo.java");
 
-matcher.matches(relative);           // false theo hành vi ví dụ
+matcher.matches(relative);           // false per example behavior
 matcher.matches(relative.getFileName()); // true
 ```
 
-Đây chính là lý do bộ lọc có vẻ “không tìm thấy `.java` trong cây” dù pattern `*.java` là đúng: **đầu vào cho matcher là cả path nhiều thành phần**, không chỉ filename.
+This is the exact reason a filter appears to "find no `.java` files in the tree" even though `*.java` is right: **the input passed to the matcher is a multi-component path**, not just the filename.
 
-### 4.2. `**` — cho phép vượt qua ranh giới thư mục
+### 4.2. `**` — Allowing Directory Boundaries to Be Crossed
 
-`**` khớp 0 hoặc nhiều ký tự **có thể đi qua các thành phần thư mục**. Ví dụ với relative paths:
+`**` matches 0 or more characters **and may cross directory components**. For example, with relative paths:
 
 ```java
 PathMatcher deep = fs.getPathMatcher("glob:**.java");
@@ -164,14 +164,14 @@ deep.matches(Path.of("src", "Demo.java"));          // true
 deep.matches(Path.of("src", "app", "Util.java"));    // true
 ```
 
-**Không tùy tiện thay `**.java` bằng `**/*.java` rồi cho rằng hai pattern luôn giống nhau.** Biểu thức có dấu phân cách `/` tường minh có thể không khớp file nằm ngay tại root theo cách bạn kỳ vọng. Để chọn tất cả filename kết thúc bằng `.java` bất kể độ sâu, hai chiến lược rõ nhất là:
+**Do not arbitrarily replace `**.java` with `**/*.java` assuming the two patterns are always identical.** An expression containing an explicit `/` separator may not match files located directly at the root as you expect. To select all filenames ending in `.java` regardless of depth, the two clearest strategies are:
 
-1. Duyệt cây rồi kiểm tra **`path.getFileName()`** với `glob:*.java`.
-2. Duyệt cây, chuyển sang đường dẫn tương đối và dùng mẫu `glob:**.java` phù hợp provider.
+1. Walk the tree and test **`path.getFileName()`** against `glob:*.java`.
+2. Walk the tree, convert to a relative path, and use a `glob:**.java` pattern suited to the provider.
 
-Cách thứ nhất thường dễ portable và dễ giải thích hơn khi chỉ lọc theo **đuôi tên tệp**.
+The first approach is usually more portable and easier to explain when filtering solely by **filename extension**.
 
-### 4.3. `?` — đúng một ký tự
+### 4.3. `?` — Exactly One Character
 
 ```java
 PathMatcher one = fs.getPathMatcher("glob:Main?.java");
@@ -181,33 +181,33 @@ one.matches(Path.of("MainA.java"));  // true
 one.matches(Path.of("Main12.java")); // false
 ```
 
-`?` không đồng nghĩa một chữ số. Nó có thể nhận chữ cái, số hoặc ký tự khác được provider chấp nhận trong một thành phần tên. Nếu cần “một hoặc nhiều chữ số”, dùng regex `\d+` hoặc một quy tắc khác đủ biểu đạt.
+`?` does not mean a digit. It can match a letter, digit, or any other character accepted by the provider in a name component. If you need "one or more digits", use regex `\d+` or another sufficiently expressive rule.
 
-### 4.4. `[]` — một ký tự trong tập hoặc khoảng
+### 4.4. `[]` — A Single Character in a Set or Range
 
 ```text
-glob:Main[12].java    → Main1.java hoặc Main2.java
-glob:Part[0-9].txt    → một chữ số ở vị trí đó
-glob:[abc]*.java      → tên bắt đầu bằng a, b hoặc c
-glob:[!a-c]*.java     → ký tự đầu không thuộc a, b, c
+glob:Main[12].java    → Main1.java or Main2.java
+glob:Part[0-9].txt    → a single digit at that position
+glob:[abc]*.java      → name starting with a, b, or c
+glob:[!a-c]*.java     → first character not in a, b, c
 ```
 
-Trong **glob**, ký hiệu phủ định bên trong bracket expression là `!` sau `[`; trong **regex**, thường là `^`. Bracket expression chỉ chọn **một ký tự**, không phải một chuỗi có độ dài tùy ý.
+In **glob**, the negation symbol inside a bracket expression is `!` after `[`; in **regex**, it is typically `^`. A bracket expression selects only **one character**, not an arbitrary-length string.
 
-### 4.5. `{}` — lựa chọn giữa nhiều subpattern
+### 4.5. `{}` — Alternatives Across Multiple Subpatterns
 
 ```java
 PathMatcher codeFiles = fs.getPathMatcher(
         "glob:*.{java,class}");
 ```
 
-Mẫu này chọn tên kết thúc bằng `.java` **hoặc** `.class`. Dấu phẩy phân cách các nhánh bên trong braces.
+This pattern selects names ending with `.java` **or** `.class`. Commas separate branches inside braces.
 
-**Không lồng nhóm braces tùy ý:** tài liệu Java glob nói **groups cannot be nested**. Nếu cần cấu trúc điều kiện phức tạp, regex hoặc kết hợp nhiều matcher có thể phù hợp hơn.
+**Do not nest brace groups arbitrarily:** the Java glob specification states that **groups cannot be nested**. If complex conditional structures are needed, regex or combining multiple matchers may fit better.
 
-### 4.6. Dấu chấm đầu tên: `*.java` có thể chọn `.Hidden.java`
+### 4.6. Leading Dots: `*.java` Can Match `.Hidden.java`
 
-Khác với một số shell nơi glob `*` mặc định bỏ qua tên bắt đầu bằng dấu chấm, **glob của Java xem dấu chấm đầu là ký tự bình thường**.
+Unlike some shells where glob `*` ignores names starting with a dot by default, **Java's glob treats a leading dot as an ordinary character**.
 
 ```java
 PathMatcher javaFiles = fs.getPathMatcher("glob:*.java");
@@ -216,22 +216,22 @@ System.out.println(
         javaFiles.matches(Path.of(".Hidden.java"))); // true
 ```
 
-**Đừng dùng glob làm phương thức xác định “file ẩn”**. Thuộc tính hidden phụ thuộc filesystem. Nếu cần lọc file ẩn, hãy xem `Files.isHidden(path)` và xử lý `IOException`, quyền truy cập, quy tắc hệ điều hành. Tên `.Hidden.java` chưa chắc được Windows đánh dấu hidden chỉ vì có dấu chấm đầu.
+**Do not use glob as a way to detect "hidden files".** The hidden attribute depends on the filesystem. If you need to filter hidden files, use `Files.isHidden(path)` and handle `IOException`, permissions, and OS rules. A name like `.Hidden.java` is not necessarily marked hidden by Windows just for having a leading dot.
 
-## 5. Biểu thức chính quy `regex`: khi nào cần sức biểu đạt lớn hơn?
+## 5. Regular Expressions `regex`: When Is Greater Expressiveness Needed?
 
-`regex` dùng ngữ pháp của `java.util.regex.Pattern`, phù hợp khi điều kiện liên quan đến chữ số, nhóm, số lần lặp, tiền tố/hậu tố hoặc cấu trúc phức tạp.
+`regex` uses the grammar of `java.util.regex.Pattern`, suited for conditions involving digits, groups, repetition counts, prefixes/suffixes, or complex structures.
 
-### 5.1. Một hoặc nhiều chữ số
+### 5.1. One or More Digits
 
 ```java
 PathMatcher numberedJava = fs.getPathMatcher(
         "regex:Main\\d+\\.java");
 ```
 
-Khi kiểm tra **chỉ filename**:
+When testing **filename only**:
 
-| Tên | `glob:Main?.java` | `regex:Main\d+\.java` |
+| Name | `glob:Main?.java` | `regex:Main\d+\.java` |
 | --- | --- | --- |
 | `Main1.java` | true | true |
 | `Main12.java` | false | true |
@@ -239,38 +239,38 @@ Khi kiểm tra **chỉ filename**:
 | `Main.java` | false | false |
 | `Main123.java` | false | true |
 
-Giải thích regex `Main\d+\.java`:
+Explanation of regex `Main\d+\.java`:
 
-- `Main`: bốn ký tự cố định.
-- `\d`: một ký tự chữ số theo ngữ nghĩa regex Java.
-- `+`: lặp **một hoặc nhiều** lần.
-- `\.`: một dấu chấm thật.
-- `java`: phần mở rộng cố định.
+- `Main`: four fixed characters.
+- `\d`: a digit character per Java regex semantics.
+- `+`: repeat **one or more** times.
+- `\.`: a literal dot.
+- `java`: fixed extension.
 
-Trong Java source, viết **`\\d` và `\\.`** để string chuyển đúng xuống regex engine. Nếu viết `"regex:Main\d+\.java"`, Java source **không hợp lệ** vì escape `\d`/`\.` không phải escape hợp lệ trong Java string literal.
+In Java source, write **`\\d` and `\\.`** so the string passes the proper escapes down to the regex engine. Writing `"regex:Main\d+\.java"` in Java source **is invalid** because `\d`/`\.` are not valid Java string literal escapes.
 
-### 5.2. Regex có nhóm, hoặc, neo và quantifier
+### 5.2. Regex with Groups, Alternation, Anchors, and Quantifiers
 
-Ví dụ regex thuần:
+Raw regex examples:
 
 ```text
-Main[0-9]+\.java        tên Main với 1+ chữ số ASCII
-(Test|Spec).+\.java     tên bắt đầu bằng Test hoặc Spec, có phần sau
-[a-zA-Z_]\w*\.java     một quy tắc ví dụ cho tên theo nhóm ký tự
-.*\.java               bất kỳ chuỗi biểu diễn path kết thúc .java
+Main[0-9]+\.java        Main name with 1+ ASCII digits
+(Test|Spec).+\.java     Name starting with Test or Spec, with a following part
+[a-zA-Z_]\w*\.java     Example rule for identifier-style names
+.*\.java               Any path string representation ending in .java
 ```
 
-Đây là **các biểu thức regex thuần**, không phải string literals hoàn chỉnh. Khi dùng `getPathMatcher("regex:...")`, cần escape backslash theo cú pháp chuỗi Java.
+These are **raw regex expressions**, not complete string literals. When calling `getPathMatcher("regex:...")`, escape backslashes per Java string syntax.
 
-Nếu muốn áp regex chỉ lên một filename, hãy dùng `p.getFileName()`. Nếu muốn áp regex lên **đường dẫn tương đối nhiều cấp**, hãy dùng `root.relativize(p)` và viết pattern để xét đúng tên/dấu phân cách của provider.
+To apply regex only to a filename, use `p.getFileName()`. To apply regex to a **multi-level relative path**, use `root.relativize(p)` and write a pattern that accounts for the provider's names and separators.
 
-**Đừng ép regex hiểu nghĩa “đường dẫn” theo mọi OS một cách tự động.** Regex `.*` có thể khớp dấu phân cách thư mục, còn đường dẫn Windows thường có dấu `\`, Unix thường có dấu `/`. Nếu pattern của bạn chứa chính ký tự phân cách, cần xây dựng và kiểm thử theo provider hoặc chọn giải pháp dựa trên các thành phần `Path` thay vì chuỗi path tự chế.
+**Do not force regex to understand "paths" uniformly across all OSes automatically.** Regex `.*` can match directory separators, while Windows paths typically use `\` and Unix paths use `/`. If your pattern contains separator characters itself, build and test per provider or choose a solution based on `Path` components instead of ad-hoc path strings.
 
-### 5.3. `PathMatcher.matches` không phải `Matcher.find`
+### 5.3. `PathMatcher.matches` Is Not `Matcher.find`
 
-`PathMatcher.matches(Path)` hỏi **đường dẫn có khớp pattern hay không**. Với cú pháp regex của default provider, việc so khớp được thực hiện theo **toàn bộ biểu diễn của Path**, không có ý nghĩa “tìm substring bất kỳ” như `java.util.regex.Matcher.find()`.
+`PathMatcher.matches(Path)` asks **whether the path matches the pattern**. For the default provider's regex syntax, matching is performed against **the entire representation of the `Path`**, not as a "substring search" like `java.util.regex.Matcher.find()`.
 
-Ví dụ:
+Example:
 
 ```java
 PathMatcher onlyMain =
@@ -280,97 +280,97 @@ onlyMain.matches(Path.of("Main"));      // true
 onlyMain.matches(Path.of("Main1.java"));// false
 ```
 
-Muốn một biểu thức rộng hơn:
+To use a broader expression:
 
 ```java
 PathMatcher hasMain =
         fs.getPathMatcher("regex:.*Main.*");
 ```
 
-Đừng nhầm regex `.*Main.*` (khớp toàn chuỗi có chứa Main) với `Matcher.find()` (tìm một vùng khớp) dù cả hai có thể cho cùng boolean trong một số tình huống.
+Do not confuse regex `.*Main.*` (matches the entire string containing `Main`) with `Matcher.find()` (finds a matching region), even though both can yield the same boolean in some cases.
 
-### 5.4. Khi glob là lựa chọn tốt hơn regex
+### 5.4. When Glob Is a Better Choice Than Regex
 
-Nếu chỉ lọc đuôi file, chọn một tên hoặc vài extension, `glob` thường:
+If you are only filtering file extensions, selecting a single name, or matching a few extensions, `glob` is usually:
 
-- Ngắn, dễ đọc.
-- Giảm nguy cơ phải escape quá nhiều ký tự regex.
-- Phù hợp với tư duy file name/path.
-- Có khả năng giữ rõ giới hạn **một thành phần tên** qua ký hiệu `*` và `?`.
+- Shorter and easier to read.
+- Less prone to excessive regex escaping.
+- Aligned with filename/path thinking.
+- Able to preserve clear **single-name-component** boundaries via `*` and `?`.
 
-Nếu cần điều kiện “một hoặc nhiều chữ số”, nhóm phức tạp hoặc số lần lặp, regex có lợi. **Chọn cú pháp thể hiện đúng điều kiện**, không phải cú pháp “mạnh hơn” theo cảm tính.
+When you need "one or more digits", complex groups, or repetition counts, regex has the advantage. **Choose the syntax that expresses the condition accurately**, not whichever syntax feels "more powerful".
 
-## 6. Áp matcher lên cái gì: tên file, đường dẫn tương đối hay tuyệt đối?
+## 6. What to Match Against: Filename, Relative Path, or Absolute Path?
 
-### 6.1. `path.getFileName()` — chỉ tên mục cuối
+### 6.1. `path.getFileName()` — Only the Final Entry Name
 
-Giả sử:
+Suppose:
 
 ```text
 root = /workspace/project
 p    = /workspace/project/src/app/Util.java
 ```
 
-Ta có:
+We have:
 
 ```java
 Path name = p.getFileName();      // Util.java
 ```
 
-Nếu yêu cầu “tìm mọi file có đuôi .java ở bất cứ thư mục nào”, mẫu tên file thường phù hợp:
+If the requirement is "find every file with a `.java` extension in any directory", a filename pattern usually fits:
 
 ```java
 if (javaMatcher.matches(p.getFileName())) {
-    // Đây là một tệp có tên khớp mẫu.
+    // This is a file whose name matches the pattern.
 }
 ```
 
-Ưu điểm là không cần pattern biết file nằm sâu bao nhiêu cấp và không phụ thuộc separator trong tên các thư mục cha.
+The advantage is that the pattern does not need to know how many levels deep the file sits and does not depend on separators across parent directories.
 
-**Lưu ý:** `getFileName()` có thể trả `null` với một số root path, nên nếu duyệt cây có cả root, cần lọc file hoặc kiểm tra `null` trước khi gọi `matches`. Khi duyệt chỉ file regular, tên cuối thông thường tồn tại.
+**Note:** `getFileName()` can return `null` for certain root paths, so if traversing a tree that includes the root, filter for files or check for `null` before calling `matches`. When traversing only regular files, a final name component normally exists.
 
-### 6.2. `root.relativize(p)` — đường dẫn đối với root của tác vụ
+### 6.2. `root.relativize(p)` — Path Relative to the Task Root
 
 ```java
 Path relative = root.relativize(p);
-// src/app/Util.java (hiển thị kiểu Unix)
+// src/app/Util.java (shown in Unix style)
 ```
 
-Khi yêu cầu “chỉ lấy tệp trong nhánh `src` hoặc thư mục `test`”, dùng **đường tương đối** có thể giúp pattern có ngữ cảnh cây thư mục.
+When the requirement is "only select files under `src` or `test` directories", using **relative paths** gives the pattern directory-tree context.
 
 ```java
 PathMatcher recursiveJava =
         root.getFileSystem().getPathMatcher("glob:**.java");
 
 if (recursiveJava.matches(root.relativize(p))) {
-    // Tệp khớp cả phần đường tương đối.
+    // The file matches including its relative path portion.
 }
 ```
 
-Dùng `root.relativize` trên những `Path` thật sự nằm dưới root, cùng filesystem; đừng áp một cách mù quáng cho đường đến từ provider khác.
+Use `root.relativize` on `Path`s that genuinely sit under `root` on the same filesystem; do not apply it blindly to paths from another provider.
 
-### 6.3. Toàn bộ absolute path — thường không cần cho bộ lọc extension
+### 6.3. Full Absolute Path — Usually Unnecessary for Extension Filters
 
-Nếu `p` là absolute path như `C:\Users\...\Util.java` hoặc `/home/.../Util.java`, một pattern `glob:*.java` **không khớp** vì path có nhiều thành phần; dấu phân cách và root làm pattern khác hoàn toàn.
+If `p` is an absolute path such as `C:\Users\...\Util.java` or `/home/.../Util.java`, a `glob:*.java` pattern **does not match** because the path has multiple components; separators and roots make the path completely different.
 
-Không dùng **absolute path** khi yêu cầu chỉ là tên file hoặc đường tương đối đối với một root. Nó còn khiến test phụ thuộc ổ đĩa, thư mục người dùng hoặc nơi process được chạy.
+Do not use **absolute paths** when the requirement only concerns filenames or paths relative to a root. Doing so also ties tests to drive letters, user directories, or wherever the process happens to run.
 
-### 6.4. Đừng đổi `Path` thành string rồi tự nối bằng `/` chỉ để matcher nhận
+### 6.4. Do Not Convert `Path` to String and Join with `/` Just for the Matcher
 
-`PathMatcher` nhận **`Path`** chứ không nhận `String`. Trong ứng dụng hãy giữ:
+`PathMatcher` takes a **`Path`**, not a `String`. In application code, keep:
 
 ```java
 Path relative = root.relativize(file);
 boolean selected = matcher.matches(relative);
 ```
 
-Nếu cần log/test portable, có thể chuyển dấu phân cách trong **chuỗi hiển thị** sau khi đã kiểm tra. Đừng ép `Path.toString().replace("\\", "/")` làm nền tảng logic cho mọi provider rồi lấy kết quả làm đường dẫn thật; điều này không bảo đảm đúng cho tất cả filesystem và tên tệp.
+If portable logging or test output is needed, you can normalize separators in the **display string** after checking. Do not make `Path.toString().replace("\\", "/")` the foundation of logic across all providers and then treat that string as a real filesystem path; that is not guaranteed to be valid for every filesystem and filename.
 
-## 7. Kết hợp với `Files.walk`: duyệt sâu và lọc bằng matcher
+## 7. Combining with `Files.walk`: Deep Traversal and Matcher Filtering
 
-`Files.walk(root)` trả về `Stream<Path>` duyệt các mục trong cây dưới `root`. Đây là thao tác **lấy danh sách đường dẫn**, còn matcher thực hiện **lọc những đường dẫn đã được duyệt**.
+`Files.walk(root)` returns a `Stream<Path>` traversing items in the tree under `root`. That is the **path-listing** operation, while the matcher performs **filtering on the traversed paths**.
 
-### 7.1. Mẫu tối thiểu cho file Java ở mọi độ sâu
+### 7.1. Minimal Pattern for Java Files at Any Depth
 
 ```java
 Path root = Path.of("project");
@@ -385,21 +385,21 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-Đây là **mã minh họa trong phương thức** có xử lý `IOException`, cần import `java.nio.file` và `java.util.stream.Stream`. `Path.of` được hỗ trợ từ Java 11; toàn bộ bài chạy Java 17+.
+This is **illustrative code inside a method** handling `IOException`, requiring imports for `java.nio.file` and `java.util.stream.Stream`. `Path.of` has been supported since Java 11; the whole lesson runs on Java 17+.
 
-Giải thích:
+Explanation:
 
-1. `Files.walk(root)` duyệt các entry của cây. Mặc định không theo symbolic link ở mức traversal.
-2. `Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)` chỉ lấy **regular file** và không theo symbolic link khi xét thuộc tính mục.
-3. `matcher.matches(p.getFileName())` kiểm tra **tên file**, không phải absolute path.
-4. `forEach` chỉ thực hiện logic trên các path đã qua lọc.
-5. `try-with-resources` đóng `Stream<Path>` ngay sau khi sử dụng để giải phóng tài nguyên mở phục vụ việc duyệt.
+1. `Files.walk(root)` traverses entries in the tree. By default it does not follow symbolic links at the traversal level.
+2. `Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)` selects only **regular files** and does not follow symbolic links when inspecting entry attributes.
+3. `matcher.matches(p.getFileName())` tests the **filename**, not the absolute path.
+4. `forEach` performs logic only on the filtered paths.
+5. `try-with-resources` closes `Stream<Path>` immediately after use to release open directory resources.
 
-**Đặc biệt:** `Files.walk` là stream lười (*lazy*) và có thể giữ các directory handle đang mở. Không bỏ qua `close()` khi dùng để duyệt nhiều thư mục.
+**Especially important:** `Files.walk` is a *lazy* stream and may hold open directory handles. Do not omit `close()` when traversing directories.
 
-### 7.2. `Files.walk` không tự bảo đảm thứ tự
+### 7.2. `Files.walk` Does Not Guarantee Ordering
 
-Thứ tự thư mục/file mà stream trả về **không được bảo đảm là thứ tự chữ cái hoặc thứ tự cố định giữa các lần chạy/provider**. Vì vậy:
+The order of directories/files returned by the stream **is not guaranteed to be alphabetical or consistent across runs or providers**. Therefore:
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
@@ -410,29 +410,29 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-`sorted()` cho một cách sắp xếp theo `Path.compareTo`, vẫn phụ thuộc provider và đường dẫn. Nếu cần một thứ tự **hiển thị được định nghĩa rõ** cho test đa OS, có thể chuyển mỗi đường tương đối thành một khóa hiển thị nhất quán rồi sort theo khóa đó. Chương trình mục 10 áp dụng cách này.
+`sorted()` sorts using `Path.compareTo`, which still depends on the provider and path representation. If a **well-defined display order** is needed for cross-OS tests, convert each relative path to a consistent display key and sort by that key. The program in Section 10 applies this technique.
 
-### 7.3. Vì sao không filter file chỉ bằng `p.toString().endsWith(".java")`?
+### 7.3. Why Not Filter Files Simply with `p.toString().endsWith(".java")`?
 
-Kiểm tra `endsWith` đủ cho một nhu cầu nhỏ và kiểm soát tốt, nhưng `PathMatcher` giúp:
+An `endsWith` check is enough for small, well-controlled needs, but `PathMatcher` helps:
 
-- Diễn đạt cùng một quy tắc cho nhiều extension hoặc nhóm tên.
-- Tách pattern khỏi logic duyệt.
-- Dùng `glob:Main?.java` hoặc `regex:Main\\d+\\.java` khi có điều kiện về cấu trúc tên.
-- Làm rõ sự khác nhau giữa **một tên file** và **cả đường dẫn**.
-- Dễ chuyển pattern từ cấu hình hợp lệ sang một matcher đã được parse/validate.
+- Express a single rule for multiple extensions or name groups.
+- Separate patterns from traversal logic.
+- Use `glob:Main?.java` or `regex:Main\\d+\\.java` when filename structure rules apply.
+- Clarify the difference between **a filename** and **an entire path**.
+- Cleanly turn valid configuration patterns into a pre-parsed/validated matcher.
 
-Điều này không có nghĩa mọi ứng dụng cần regex. Nếu chỉ cần kiểm tra đúng phần mở rộng và case policy được xác định, một phép xử lý tên đơn giản có thể hoàn toàn hợp lý.
+This does not mean every application needs regex. If only checking an exact extension with a defined case policy, simple name logic can be completely reasonable.
 
-### 7.4. Các lỗi I/O trong khi duyệt
+### 7.4. I/O Errors During Traversal
 
-`Files.walk(root)` có thể ném `IOException` ngay khi mở traversal; lỗi phát sinh **sau đó trong lúc stream đang được duyệt** có thể xuất hiện như `UncheckedIOException`. Đừng chỉ catch lỗi khi tạo stream rồi giả định không còn lỗi trong pipeline.
+`Files.walk(root)` can throw `IOException` immediately when starting traversal; errors arising **later while the stream is being consumed** can surface as `UncheckedIOException`. Do not catch errors only around stream creation and assume no errors can occur inside the pipeline.
 
-Nếu ứng dụng cần chính sách rất chi tiết cho từng file/thư mục không đọc được, dùng `Files.walkFileTree` với các callback `visitFileFailed`, `preVisitDirectory`, `postVisitDirectory` thường rõ hơn.
+If an application needs very granular policies for unreadable files or directories, `Files.walkFileTree` with `visitFileFailed`, `preVisitDirectory`, and `postVisitDirectory` callbacks is usually clearer.
 
-## 8. Duyệt cây bằng `Files.walkFileTree` và `SimpleFileVisitor`
+## 8. Traversing Trees with `Files.walkFileTree` and `SimpleFileVisitor`
 
-Khi cần điều khiển độ sâu, bỏ nhánh, xử lý lỗi theo từng thư mục hoặc duyệt lượng file lớn, `Files.walkFileTree` là công cụ thích hợp.
+When you need depth control, branch skipping, per-directory error handling, or traversal over huge numbers of files, `Files.walkFileTree` is the right tool.
 
 ```java
 PathMatcher matcher = root.getFileSystem()
@@ -456,41 +456,41 @@ Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
     public FileVisitResult visitFileFailed(
             Path file, IOException error)
             throws IOException {
-        throw error; // Hoặc báo lỗi và tiếp tục theo chính sách riêng.
+        throw error; // Or report error and continue per custom policy.
     }
 });
 ```
 
-Đây là **mã minh họa**, với `root` và các import của `java.nio.file`, `java.nio.file.attribute.BasicFileAttributes`, `java.io.IOException` được khai báo trong ngữ cảnh.
+This is **illustrative code**, with `root` and imports for `java.nio.file`, `java.nio.file.attribute.BasicFileAttributes`, and `java.io.IOException` declared in context.
 
-Tác dụng:
+What it does:
 
-- `visitFile` nhận cả `Path` và `BasicFileAttributes`, nên có thể lọc file regular qua attributes đã đọc.
-- `FileVisitResult.CONTINUE` yêu cầu tiếp tục duyệt.
-- `SKIP_SUBTREE` trong `preVisitDirectory` dùng khi muốn bỏ qua một thư mục con (ví dụ thư mục generated output hoặc cache).
-- `visitFileFailed` xử lý các lỗi truy cập file thay vì bỏ qua âm thầm.
+- `visitFile` receives both `Path` and `BasicFileAttributes`, allowing regular-file filtering via already-read attributes.
+- `FileVisitResult.CONTINUE` tells the walker to continue traversing.
+- `SKIP_SUBTREE` in `preVisitDirectory` is used to skip a subdirectory (such as generated output or cache directories).
+- `visitFileFailed` handles file access errors instead of ignoring them silently.
 
-**Đừng nhầm quyền của matcher:** nó quyết định **entry nào khớp**; không tự cấm visitor đi vào thư mục không khớp. Muốn tăng hiệu năng bằng cách bỏ cây con, phải viết logic ở callback duyệt cây.
+**Do not overestimate the matcher's role:** it decides **which entries match**; it does not stop the visitor from entering non-matching directories. To improve performance by skipping subtrees, put that logic in the traversal callback.
 
-### 8.1. Cấu hình tối đa độ sâu
+### 8.1. Configuring Maximum Depth
 
-`Files.walk(root, maxDepth)` và overload `Files.walkFileTree` có tham số độ sâu giúp giới hạn phạm vi traversal.
+`Files.walk(root, maxDepth)` and the `Files.walkFileTree` overload with a depth parameter limit traversal scope.
 
-Ví dụ:
+Example:
 
 ```java
 try (Stream<Path> paths = Files.walk(root, 2)) {
-    // Chỉ duyệt đến tối đa hai cấp từ root.
+    // Traverse at most two levels down from root.
 }
 ```
 
-Giới hạn độ sâu khác với pattern `*`/`**`: **traversal depth** quyết định Java có đi tới một thư mục hay không; **glob/regex** quyết định có chọn entry đã đi tới hay không.
+Depth limits differ from `*`/`**` patterns: **traversal depth** determines whether Java visits a directory; **glob/regex** determines whether a visited entry is selected.
 
-Một pattern `glob:**.java` không khiến `Files.walk(root, 0)` tự truy cập mọi thư mục.
+A `glob:**.java` pattern does not cause `Files.walk(root, 0)` to access every directory.
 
-## 9. `Files.newDirectoryStream` khi chỉ cần một thư mục
+## 9. `Files.newDirectoryStream` When Only One Directory Is Needed
 
-Không phải nhu cầu nào cũng cần đệ quy. Nếu chỉ đọc **các entry trực tiếp** trong thư mục `dir`:
+Not every task needs recursion. If you only need to read **direct entries** in directory `dir`:
 
 ```java
 try (DirectoryStream<Path> entries =
@@ -502,34 +502,34 @@ try (DirectoryStream<Path> entries =
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có xử lý `IOException`, cần import `java.nio.file.DirectoryStream` và `Files`.
+This is an illustrative snippet inside a method handling `IOException`, requiring imports for `java.nio.file.DirectoryStream` and `Files`.
 
-Cách này dùng glob filter của `DirectoryStream`, nhưng **không duyệt tự động các thư mục con**. Nếu `dir` chứa `src/app/Util.java` nằm trong nhánh con, lời gọi chỉ mở `dir` sẽ không tự tìm ra nó.
+This approach uses `DirectoryStream`'s glob filter, yet **does not automatically traverse subdirectories**. If `dir` contains `src/app/Util.java` in a nested branch, a call opening only `dir` will not find it.
 
-**Điểm giống/khác với `PathMatcher`:**
+**Similarities/differences with `PathMatcher`:**
 
-- Cùng họ cú pháp glob theo contract API.
-- `newDirectoryStream(dir, glob)` kết hợp liệt kê một thư mục với lọc tên những entry trực tiếp.
-- `PathMatcher` nhận `Path` và chỉ trả boolean; kết hợp với traversal tự chọn.
-- `DirectoryStream` cũng là tài nguyên cần đóng.
-- Khi duyệt có lỗi, iterator có thể ném `DirectoryIteratorException` bọc nguyên nhân I/O; cần chính sách lỗi phù hợp.
+- Same glob syntax family per API contract.
+- `newDirectoryStream(dir, glob)` combines single-directory listing with name filtering of direct entries.
+- `PathMatcher` takes a `Path` and only returns a boolean; pair it with whichever traversal you choose.
+- `DirectoryStream` is also a resource that must be closed.
+- When an error occurs during iteration, the iterator may throw `DirectoryIteratorException` wrapping the I/O cause; ensure an appropriate error policy.
 
-Chọn `DirectoryStream` cho danh sách trực tiếp, `Files.walk` cho pipeline ngắn duyệt sâu, `walkFileTree` khi cần kiểm soát sâu/branch/error.
+Choose `DirectoryStream` for direct listings, `Files.walk` for short deep-traversal pipelines, and `walkFileTree` when fine-grained depth/branch/error control is needed.
 
-## 10. Chương trình Java 17+ đầy đủ: kiểm chứng `glob` và `regex` khi duyệt cây
+## 10. Complete Java 17+ Program: Verifying `glob` and `regex` During Tree Traversal
 
-Chương trình tạo một **thư mục tạm riêng**, sinh các file ví dụ, rồi dùng `Files.walk` lấy danh sách file. Nó so khớp cùng danh sách theo hai cú pháp và hai loại đầu vào:
+The program creates a **dedicated temporary directory**, generates sample files, and uses `Files.walk` to collect the file list. It matches that same list using two syntaxes and two input forms:
 
-- `glob:*.java` áp lên **`getFileName()`**.
-- `regex:Main\\d+\\.java` áp lên **`getFileName()`**.
-- `glob:Main?.java` áp lên **`getFileName()`**.
-- `glob:*.java` áp lên **relative path nhiều thành phần**.
-- `glob:**.java` và `regex:.*\\.java` áp lên relative path.
-- Một tên bắt đầu bằng dấu chấm và một tên **không tồn tại thật**, để chứng minh matcher không phụ thuộc shell hay I/O.
+- `glob:*.java` applied to **`getFileName()`**.
+- `regex:Main\\d+\\.java` applied to **`getFileName()`**.
+- `glob:Main?.java` applied to **`getFileName()`**.
+- `glob:*.java` applied to a **multi-component relative path**.
+- `glob:**.java` and `regex:.*\\.java` applied to a relative path.
+- A dot-prefixed name and a **nonexistent** name, proving the matcher does not depend on shell behavior or I/O.
 
-Chương trình sắp xếp đường dẫn **trước khi in**, chuẩn hóa dấu phân cách chỉ để **hiển thị**, và dùng `walkFileTree` dọn sạch đúng thư mục tạm vừa tạo.
+The program sorts paths **before printing**, normalizes separators only for **display**, and uses `walkFileTree` to clean up only the temporary directory it created.
 
-Tạo tệp **`PathMatcherGlobRegexDemo.java`**:
+Create the file **`PathMatcherGlobRegexDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -708,14 +708,14 @@ public final class PathMatcherGlobRegexDemo {
 }
 ```
 
-Lệnh chạy với **JDK 17+**:
+Run command on **JDK 17+**:
 
 ```bash
 javac -encoding UTF-8 PathMatcherGlobRegexDemo.java
 java PathMatcherGlobRegexDemo
 ```
 
-**Stdout chính xác từ lần chạy kiểm thử trên default filesystem:**
+**Exact stdout from the test run on the default filesystem:**
 
 ```text
 files=README.md, src/.Hidden.java, src/Main1.java, src/Main12.java, src/MainA.java, src/app/Util.java
@@ -732,129 +732,129 @@ missingStillMatches=true
 checks=PASS
 ```
 
-### 10.1. Giải thích kết quả theo từng nhóm
+### 10.1. Explaining the Output by Group
 
-**Nhóm danh sách file:**
+**File list group:**
 
-- `files=...` được sắp xếp theo khóa hiển thị dùng đường tương đối đã đổi dấu `\` thành `/`. Không dựa vào thứ tự duyệt vốn không được bảo đảm.
-- `glob.names=...` chọn đủ các tệp `.java` ở nhiều thư mục khác nhau vì matcher chạy trên **`getFileName()`**.
-- `regex.numeric=...` chỉ lấy `Main1.java` và `Main12.java`; `MainA.java` bị loại vì không có chữ số sau `Main`.
-- `glob.oneChar=...` lấy `Main1.java` và `MainA.java`; `Main12.java` bị loại vì có hai ký tự sau `Main`.
+- `files=...` is sorted by a display key using relative paths with `\` replaced by `/`. Never rely on traversal order, which is not guaranteed.
+- `glob.names=...` selects all `.java` files across different directories because the matcher runs on **`getFileName()`**.
+- `regex.numeric=...` selects only `Main1.java` and `Main12.java`; `MainA.java` is excluded because there are no digits after `Main`.
+- `glob.oneChar=...` selects `Main1.java` and `MainA.java`; `Main12.java` is excluded because there are two characters after `Main`.
 
-**Nhóm phạm vi đường dẫn:**
+**Path scope group:**
 
-- `glob.relative=false` nhưng `glob.fileName=true`: cùng một tệp có thể khớp hoặc không khớp tùy ta đưa **cả đường tương đối** hay chỉ **tên cuối** vào matcher.
-- `glob.doubleStar=true`: `**` đi được qua ranh giới giữa `src`, `app` và `Util.java`.
-- `regex.relative=true`: regex `.*\.java` có đủ phần để bao trọn relative path đa cấp.
-- `glob.dotFile=true`: glob Java không tự loại tên bắt đầu dấu chấm.
-- `regex.fullMatch=false`: `regex:Main` không khớp toàn bộ tên `Main1.java`.
-- `missingStillMatches=true`: `PathMatcher` so mẫu với **Path expression**, không gọi `Files.exists` trước khi trả boolean.
-- `checks=PASS`: các điều kiện quan trọng đã được kiểm tra. Nếu sai, code ném `AssertionError`.
+- `glob.relative=false` yet `glob.fileName=true`: the very same file can match or not match depending on whether you pass **the relative path** or only **the final name** to the matcher.
+- `glob.doubleStar=true`: `**` crosses the boundaries between `src`, `app`, and `Util.java`.
+- `regex.relative=true`: regex `.*\.java` covers the entire multi-level relative path.
+- `glob.dotFile=true`: Java glob does not automatically exclude dot-prefixed names.
+- `regex.fullMatch=false`: `regex:Main` does not match the full name `Main1.java`.
+- `missingStillMatches=true`: `PathMatcher` matches patterns against a **`Path` expression**, without calling `Files.exists` before returning a boolean.
+- `checks=PASS`: all key assertions passed. If any failed, the code would throw `AssertionError`.
 
-### 10.2. Vì sao không dùng path tạm tuyệt đối khi in?
+### 10.2. Why Not Print Absolute Temp Paths?
 
-`Files.createTempDirectory` có thể tạo đường dẫn khác nhau trên từng máy. Chương trình chỉ in `root.relativize(path)` và giá trị boolean, nên stdout không phụ thuộc một tên random cụ thể.
+`Files.createTempDirectory` generates different paths on different machines. The program prints only `root.relativize(path)` and boolean values, so stdout does not depend on a specific random directory name.
 
-**Giới hạn của độ portable:** Java API không quy định mọi provider có cùng chính sách case sensitivity hoặc cách diễn giải mọi root/separator. Chương trình tránh các so khớp phân biệt hoa/thường có thể thay đổi; khi triển khai trên provider đặc biệt vẫn cần integration test thực tế.
+**Portability limitation:** Java's API does not mandate that all providers share the same case-sensitivity policy or interpret all roots/separators identically. The program avoids case-sensitive matches that might vary; when deploying on specialized providers, real integration tests are still needed.
 
-### 10.3. Ví dụ an toàn để thực hành
+### 10.3. Safe Practice Example
 
-Chương trình chỉ tạo/xóa đúng cây tạm mới do nó sở hữu. **Không mang `deleteTree` áp trực tiếp lên thư mục dự án hoặc thư mục do người dùng cung cấp**: method xóa đệ quy là thao tác phá hủy dữ liệu; ở đây nó chỉ phục vụ cleanup của demo.
+The program creates and deletes only the fresh temporary tree it owns. **Do not apply `deleteTree` directly to a project directory or a user-supplied directory**: a recursive delete method is destructive; here it serves solely to clean up the demo.
 
-## 11. Cú pháp pattern, filesystem và khác biệt nền tảng
+## 11. Pattern Syntax, Filesystems, and Platform Differences
 
-### 11.1. Case sensitivity không được Java bảo đảm chung
+### 11.1. Case Sensitivity Is Not Universally Guaranteed by Java
 
-Một câu hỏi phổ biến: `glob:*.JAVA` có khớp `Main.java` không?
+A common question: does `glob:*.JAVA` match `Main.java`?
 
-**Không có câu trả lời `true`/`false` phổ quát cho mọi filesystem/provider**. Tài liệu `getPathMatcher` nói chi tiết so khớp, bao gồm **có phân biệt chữ hoa/thường hay không**, là *implementation-dependent*.
+**There is no universal `true`/`false` answer across all filesystems and providers.** The `getPathMatcher` documentation states that matching details, including **whether matching is case-sensitive**, are *implementation-dependent*.
 
-Vì vậy:
+Therefore:
 
-- Không viết unit test bắt buộc `*.java` phải khớp `Main.JAVA` trên mọi OS.
-- Nếu nghiệp vụ cần chính sách case-insensitive **độc lập hệ điều hành**, hãy thiết kế rõ quy tắc trên **tên tệp**, chẳng hạn so với tên đã biến đổi theo `Locale.ROOT` cho một tập ký tự/đuôi cố định phù hợp; với regex, có thể xây dựng `Pattern` có flags rõ ràng rồi áp vào tên tệp theo contract.
-- Đừng tự `toLowerCase()` toàn bộ path rồi dùng nó để truy cập filesystem; case-folding có thể làm mất nghĩa tên file trên filesystem phân biệt hoa/thường.
+- Do not write unit tests forcing `*.java` to match `Main.JAVA` across every OS.
+- If business rules require an **OS-independent** case-insensitive policy, explicitly define the rule on the **filename**, such as comparing against a name normalized via `Locale.ROOT` for a fixed character set/extension; with regex, build a `Pattern` with explicit flags and apply it to filenames per your contract.
+- Do not blindly `toLowerCase()` an entire path and then use it to access the filesystem; case-folding can break filenames on case-sensitive filesystems.
 
-### 11.2. Dấu phân cách và root
+### 11.2. Separators and Roots
 
-Mẫu glob có dấu `/` trong đường path **không được tự động diễn giải như path trên Windows** theo mọi tình huống. Tài liệu quy định một số chi tiết match separator và root là implementation-dependent.
+A glob pattern containing `/` in a path **is not guaranteed to be interpreted identically as a Windows path** in every situation. The documentation specifies that certain details of matching separators and roots are implementation-dependent.
 
-Ví dụ dạng đường dẫn:
+Path format examples:
 
 ```text
 UNIX:    src/app/Util.java
 Windows: src\app\Util.java
 ```
 
-Muốn chọn các tệp có cùng **tên cuối**, dùng `getFileName()` rồi glob/regex trên tên để giảm phụ thuộc separator. Muốn chọn theo **cấu trúc cây**, hãy xây matcher trên filesystem phù hợp, dùng `root.relativize(p)` và test trên những OS/provider được hỗ trợ.
+To select files by their **final name**, use `getFileName()` with glob/regex on the name to reduce separator dependence. To match by **tree structure**, construct the matcher on the appropriate filesystem, use `root.relativize(p)`, and test on the supported OSes/providers.
 
-### 11.3. Java `glob` không phải Shell glob
+### 11.3. Java `glob` Is Not Shell Glob
 
-Không mặc định:
+Do not assume:
 
-- Bash có các mở rộng như extglob hoặc globstar theo cấu hình shell và cách shell mở rộng pattern trước khi gọi chương trình.
-- PowerShell hoặc một thư viện glob bên thứ ba hỗ trợ cùng cú pháp/escaping như Java.
-- File bắt đầu dấu chấm bị Java `glob:*` loại khỏi kết quả như một số shell.
-- Mọi biểu thức `[a-z]`/`[!...]` được xử lý theo cùng chính sách Unicode/case trên tất cả provider.
+- Bash extensions like extglob or globstar configured by the shell and expanded before invoking a program.
+- PowerShell or third-party glob libraries supporting the exact same syntax/escaping as Java.
+- Dot-prefixed files being excluded by Java's `glob:*` as in some shells.
+- Every `[a-z]`/`[!...]` expression following identical Unicode/case policies across all providers.
 
-`FileSystem.getPathMatcher` có **đặc tả glob riêng của Java**, phải đọc đúng thay vì sao chép pattern của shell rồi mặc định đúng.
+`FileSystem.getPathMatcher` has **Java's own glob specification**, which you should read accurately instead of copying shell patterns and assuming they match.
 
-### 11.4. Regex trong `PathMatcher` cũng là một pattern trên `Path`
+### 11.4. Regex in `PathMatcher` Is Still a Pattern on `Path`
 
-Cú pháp `regex` có nguồn từ `java.util.regex.Pattern`, nhưng đối tượng kiểm tra vẫn là `Path` và cách biểu diễn của provider. Khi làm việc với một tên file `getFileName()`, regex được áp cho **tên đó**. Khi làm việc với path nhiều cấp, regex phải bao phủ **cả chuỗi biểu diễn** của path theo provider.
+The `regex` syntax originates from `java.util.regex.Pattern`, yet the target being tested is still a `Path` and its provider's representation. When operating on a filename `getFileName()`, the regex applies to **that name**. When operating on a multi-level path, the regex must match **the full string representation** of the path according to the provider.
 
-Nếu code cần logic không phụ thuộc `Path` (ví dụ so nội dung các dòng trong file), dùng trực tiếp `Pattern`/`Matcher` trên `String`; không biến `PathMatcher` thành công cụ regex cho mọi loại văn bản.
+If code needs logic independent of `Path` (such as matching lines inside a file), use `Pattern`/`Matcher` directly on `String`; do not turn `PathMatcher` into a general-purpose text regex tool.
 
-## 12. Symbolic link, lỗi truy cập và hiệu năng của traversal
+## 12. Symbolic Links, Access Errors, and Traversal Performance
 
-### 12.1. Mặc định `Files.walk` không theo symbolic link
+### 12.1. `Files.walk` Does Not Follow Symbolic Links by Default
 
-Khi gọi `Files.walk(root)` mà không có `FileVisitOption.FOLLOW_LINKS`, traversal **mặc định không đi theo symbolic links** để mở các thư mục mà link trỏ đến.
+When calling `Files.walk(root)` without `FileVisitOption.FOLLOW_LINKS`, traversal **by default does not follow symbolic links** to open target directories.
 
-Trong ví dụ, bước lọc còn dùng:
+In the example, the filter step also uses:
 
 ```java
 Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)
 ```
 
-để tránh việc kiểm tra thuộc tính *regular file* theo link tại lúc lọc. Điều này giúp các quyết định trong demo rõ hơn.
+to avoid checking *regular file* attributes by following links during filtering. This makes the demo's decisions explicit.
 
-**Không nên bật `FOLLOW_LINKS` chỉ để “không bỏ sót file”** mà không xem mục đích: symlink có thể trỏ sang ngoài root hoặc tạo vòng lặp. Khi follow links, traversal cần xử lý loop/error và chính sách giới hạn root, ownership.
+**Do not enable `FOLLOW_LINKS` just to "avoid missing files"** without examining the intent: a symlink can point outside the root or create a cycle. When following links, traversal must handle loops, errors, root-containment policies, and ownership.
 
-### 12.2. Pattern chỉ lọc, không cắt giảm traversal tự động
+### 12.2. Patterns Only Filter; They Do Not Prune Traversal Automatically
 
-Giả sử pattern là `glob:*.java`. Nếu có 100.000 file và thư mục không liên quan, `Files.walk(root)` vẫn cần duyệt các mục cho đến khi pipeline xử lý hoặc dừng. Matcher không biến `walk` thành “chỉ đọc những tên khớp pattern” ở tầng filesystem.
+Suppose the pattern is `glob:*.java`. If there are 100,000 unrelated files and directories, `Files.walk(root)` still has to traverse items until the pipeline processes them or stops. A matcher does not turn `walk` into "only read matching names" at the filesystem level.
 
-Khi muốn bỏ hẳn nhánh `build` hoặc `node_modules`, visitor có thể dùng `SKIP_SUBTREE` ở `preVisitDirectory`. Cẩn thận lựa chọn điều kiện và xử lý trường hợp tên thư mục có cùng tên ở các vị trí khác nhau.
+When you want to skip entire branches like `build` or `node_modules`, a visitor can return `SKIP_SUBTREE` in `preVisitDirectory`. Choose conditions carefully and account for identically named directories at different locations.
 
-### 12.3. Khả năng phát sinh lỗi trong lúc stream đang chạy
+### 12.3. Errors While the Stream Is Running
 
-Nếu một thư mục bị xóa hoặc mất quyền trong khi duyệt, `Files.walk` có thể gặp lỗi khi tiêu thụ stream. Tùy thời điểm, lỗi I/O được đưa ra qua `IOException` hoặc `UncheckedIOException`.
+If a directory is deleted or loses permissions during traversal, `Files.walk` can fail while consuming the stream. Depending on when it occurs, the I/O error is surfaced as `IOException` or `UncheckedIOException`.
 
-Nếu cần:
+If you need to:
 
-- Tiếp tục khi một thư mục không đọc được.
-- Ghi log kèm file bị lỗi.
-- Dừng tại một độ sâu nhất định.
-- Ngăn tiếp cận một nhánh có tên cụ thể.
-- Kiểm soát việc theo symbolic links.
+- Continue when a directory cannot be read.
+- Log errors with the failing file.
+- Stop at a specific depth.
+- Avoid entering a named branch.
+- Control symbolic link following.
 
-…hãy ưu tiên `Files.walkFileTree` với callback thích hợp. Không viết `catch(Exception ignore)` quanh toàn bộ traversal rồi trả kết quả như thể danh sách file đầy đủ.
+…prefer `Files.walkFileTree` with appropriate callbacks. Do not wrap the entire traversal in `catch(Exception ignore)` and return results as if the file list were complete.
 
-### 12.4. Hiệu năng chọn pattern
+### 12.4. Pattern Performance
 
-- **Tạo matcher một lần** cho một lượt quét, không gọi `getPathMatcher` trên từng file.
-- Nếu chỉ cần extension đơn giản, `glob:*.java` trên tên cuối thường dễ đọc và đủ nhanh.
-- Regex phức tạp có thể tốn chi phí CPU, nhất là mẫu có backtracking xấu. Nếu pattern đến từ người dùng, cần kiểm soát độ dài/độ phức tạp và thời gian xử lý theo mô hình tin cậy.
-- Với cây lớn, không nhất thiết thu toàn bộ `List<Path>` như demo; có thể lọc stream hoặc xử lý theo visitor để giảm bộ nhớ.
-- Sắp xếp mọi file để đầu ra ổn định có thể tăng bộ nhớ/CPU. Chỉ làm khi cần thứ tự.
-- Giới hạn root, độ sâu, số file và quyền truy cập nếu hệ thống xử lý dữ liệu không tin cậy.
+- **Create the matcher once** per scan; do not call `getPathMatcher` for every file.
+- For simple extension checks, `glob:*.java` on the final name is usually readable and fast enough.
+- Complex regexes can incur significant CPU cost, especially patterns with catastrophic backtracking. If patterns come from user input, constrain length, complexity, and execution time per your trust model.
+- For huge trees, do not necessarily collect an entire `List<Path>` as in the demo; process the stream or use a visitor to reduce memory usage.
+- Sorting all files for deterministic output adds memory and CPU overhead. Only do it when ordering is needed.
+- Enforce root, depth, file-count, and permission limits when processing untrusted data.
 
-## 13. An toàn: `PathMatcher` không phải bộ kiểm tra quyền truy cập
+## 13. Security: `PathMatcher` Is Not an Access Control Check
 
-Một pattern `glob:*.java` trả `true` cho một `Path` phù hợp cú pháp nhưng **không kiểm tra file đó có thuộc thư mục được phép**, không xác nhận nó tồn tại và không xác minh nội dung an toàn.
+A `glob:*.java` pattern returns `true` for a syntactically matching `Path`, yet **does not check whether the file lies inside an allowed directory**, does not verify it exists, and does not verify its contents are safe.
 
-Ví dụ:
+Example:
 
 ```java
 PathMatcher matcher = FileSystems.getDefault()
@@ -864,115 +864,115 @@ boolean syntaxMatch =
         matcher.matches(Path.of("Secret.java"));
 ```
 
-`syntaxMatch` có thể `true` dù đường dẫn đó không tồn tại. Matcher không thực hiện authorization.
+`syntaxMatch` can be `true` even if that path does not exist. A matcher does not perform authorization.
 
-Nếu ứng dụng cho người dùng tải file đã lọc, cần tách biệt:
+If an application allows users to download filtered files, separate:
 
-1. **Validation** đối với input và các giới hạn định dạng.
-2. **Authorization**: người gọi có được phép truy cập đường dẫn/tệp thật không?
-3. **Traversal containment**: cây bắt đầu ở root nào, có theo symlink không, có nguy cơ path traversal không?
-4. **Pattern matching**: file nào *trong tập được phép* đáp ứng mẫu?
-5. **I/O**: mở/đọc tệp với quyền và chế độ truy cập an toàn.
-6. **Failure handling**: báo lỗi nếu quét không đầy đủ hoặc file đã đổi trong thời gian quét.
+1. **Validation** of inputs and format bounds.
+2. **Authorization**: is the caller permitted to access the real path/file?
+3. **Traversal containment**: where is the tree rooted, are symlinks followed, is there path-traversal risk?
+4. **Pattern matching**: which files *within the allowed set* satisfy the pattern?
+5. **I/O**: open/read files with safe permissions and access modes.
+6. **Failure handling**: report errors if the scan was incomplete or files changed mid-scan.
 
-Đừng tạo một matcher từ pattern do người dùng cung cấp rồi suy ra “khớp glob nghĩa là file an toàn”. Với dự án nhiều người dùng, chỉ duyệt trong root được phân quyền, không tự cấp quyền theo extension.
+Do not construct a matcher from a user-supplied pattern and assume "matching the glob means the file is safe". In multi-user systems, traverse only within authorized roots rather than granting access based on extensions.
 
-### 13.1. Cẩn thận nếu pattern được nhận từ người dùng
+### 13.1. Caution If Patterns Come from User Input
 
-`getPathMatcher` có thể ném lỗi khi pattern sai; regex có thể khiến quá trình matching chậm nếu biểu thức quá phức tạp. Nên kiểm tra cú pháp trước khi bắt đầu traversal, đặt giới hạn độ dài/độ sâu/số file theo nghiệp vụ, và trả thông báo lỗi rõ thay vì tự thay syntax không được công bố.
+`getPathMatcher` can throw on invalid patterns; regexes can slow matching if overly complex. Validate syntax before starting traversal, impose business limits on pattern length/depth/file count, and return clear error messages rather than silently rewriting syntax.
 
-Một mẫu `regex:.*` có thể khớp gần như mọi path; điều đó không tự cho phép mở mọi tệp trong filesystem.
+A `regex:.*` pattern can match nearly any path; that does not grant permission to open every file on the filesystem.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao sai? | Cách đúng |
+| Mistake | Why Is It Wrong? | Right Way |
 | --- | --- | --- |
-| Dùng `getPathMatcher("*.java")` | Thiếu tiền tố `syntax:` | `getPathMatcher("glob:*.java")` |
-| Đổi `glob:*.java` thành `regex:*.java` | `*` regex là quantifier, không phải wildcard đứng độc lập | `regex:.*\\.java` dưới dạng Java string |
-| Tưởng `glob:*` đi qua thư mục | `*` chỉ match trong một name component | Dùng `**` hoặc match `getFileName()` |
-| Tưởng `glob:Main?.java` yêu cầu một chữ số | `?` là một ký tự bất kỳ | Dùng regex `Main\\d+\\.java` |
-| Đưa absolute path vào `glob:*.java` | Root và separator làm string path không thể khớp một tên | Dùng `p.getFileName()` |
-| Áp glob cho chuỗi file path tự replace separator | Bỏ ngữ nghĩa provider của `Path` | Dùng `PathMatcher.matches(Path)` |
-| Tưởng `matches` tìm substring | Matcher áp pattern với biểu diễn Path | Viết pattern bao trọn đường dẫn/tên cần match |
-| Nhầm `[!a-z]` với phủ định regex | Glob dùng `!`, regex dùng `^` | Dùng đúng cú pháp tương ứng |
-| Tưởng `*.java` tự loại file bắt đầu dấu chấm | Java glob xem leading dot bình thường | Lọc `Files.isHidden` nếu nghiệp vụ yêu cầu |
-| Tưởng mọi filesystem case-insensitive | Case policy implementation-dependent | Test từng provider, quy định case riêng |
-| Tưởng `PathMatcher` tự đọc cây | Nó chỉ trả boolean cho một Path | Kết hợp `Files.walk`/`walkFileTree` |
-| Quên đóng stream từ `Files.walk` | Có thể giữ tài nguyên duyệt thư mục | `try-with-resources` |
-| Tưởng glob filter giảm phạm vi file system được duyệt | Pattern chỉ lọc các mục đã được đi qua | Giới hạn root/depth và bỏ subtree ở visitor |
-| Chỉ dùng `Files.walk` nhưng bỏ lỗi I/O | Danh sách có thể không đầy đủ | Xử lý `IOException`/`UncheckedIOException` |
-| Bật `FOLLOW_LINKS` không kiểm soát | Có thể đi ngoài root hoặc gặp vòng lặp | Xác định symlink policy |
-| Nhầm extension match với quyền mở file | Pattern không kiểm tra authorization | Phân quyền và mở file an toàn riêng |
-| Hard-code path temp tuyệt đối trong stdout test | Phụ thuộc OS, tên random | Dùng `root.relativize(p)` và sort |
-| Dùng matcher của default provider cho path ZIP rồi giả định đồng nhất | Provider có thể khác rule | Lấy matcher từ `path.getFileSystem()` |
+| Using `getPathMatcher("*.java")` | Missing `syntax:` prefix | `getPathMatcher("glob:*.java")` |
+| Changing `glob:*.java` to `regex:*.java` | Regex `*` is a quantifier, not a standalone wildcard | `regex:.*\\.java` as a Java string |
+| Thinking `glob:*` crosses directories | `*` matches within one name component only | Use `**` or match `getFileName()` |
+| Thinking `glob:Main?.java` requires a digit | `?` matches any single character | Use regex `Main\\d+\\.java` |
+| Passing an absolute path to `glob:*.java` | Root and separators prevent matching a single name | Pass `p.getFileName()` |
+| Applying glob to path strings with manually replaced separators | Discards provider `Path` semantics | Use `PathMatcher.matches(Path)` |
+| Thinking `matches` searches for a substring | Matcher matches the pattern against the `Path` representation | Write a pattern covering the entire path/name to match |
+| Confusing `[!a-z]` with regex negation | Glob uses `!`, regex uses `^` | Use the matching syntax |
+| Thinking `*.java` excludes dot-prefixed files | Java glob treats a leading dot as ordinary | Filter with `Files.isHidden` if required |
+| Thinking all filesystems are case-insensitive | Case policy is implementation-dependent | Test per provider; enforce explicit case rules |
+| Thinking `PathMatcher` reads the tree | It only returns a boolean for one `Path` | Pair with `Files.walk`/`walkFileTree` |
+| Forgetting to close the `Files.walk` stream | Can leak directory traversal resources | Use `try-with-resources` |
+| Thinking a glob filter shrinks filesystem traversal scope | Patterns only filter already-visited entries | Limit root/depth and skip subtrees in a visitor |
+| Using `Files.walk` while ignoring I/O errors | Results may be incomplete | Handle `IOException`/`UncheckedIOException` |
+| Enabling `FOLLOW_LINKS` unchecked | Can escape root or hit cycles | Define a symlink policy |
+| Confusing extension match with permission to open a file | Patterns do not check authorization | Enforce permissions and safe file opening separately |
+| Hardcoding absolute temp paths in stdout tests | OS-dependent and random names | Use `root.relativize(p)` and sort |
+| Using default provider matcher for ZIP paths assuming identical rules | Providers may differ in rules | Obtain matcher from `path.getFileSystem()` |
 
-## 15. Checklist trước khi dùng `PathMatcher` thực tế
+## 15. Pre-Use Checklist for `PathMatcher`
 
-- [ ] Chọn rõ **`glob`** hay **`regex`** theo điều kiện thực sự.
-- [ ] Cấu trúc mẫu là `syntax:pattern` đúng của provider.
-- [ ] Không nhầm `*`/`?` giữa glob và regex.
-- [ ] Đã xét `**` khi muốn match qua nhiều directory components.
-- [ ] Đã xác định cần match **filename** hay **relative path**.
-- [ ] Đã dùng `path.getFileName()` khi chỉ lọc tên file/extension.
-- [ ] Nếu lọc theo cây, dùng `root.relativize(path)` và path thuộc cùng filesystem.
-- [ ] Đã xác định chính sách case sensitivity theo OS/provider.
-- [ ] Đã hiểu cách xử lý file bắt đầu dấu chấm, hidden attribute và symbolic link.
-- [ ] Đã chuẩn bị `Files.walk`/`walkFileTree`/`DirectoryStream` phù hợp phạm vi.
-- [ ] Nếu dùng `Files.walk`, đã đóng stream.
-- [ ] Với tree lớn, giới hạn độ sâu, quota hoặc skip các subtree không cần.
-- [ ] Có xử lý pattern invalid và lỗi I/O phát sinh khi traversal.
-- [ ] Có test cho tên có một/nhiều chữ số, extension, nested path, hidden dot và file không tồn tại.
-- [ ] Không dùng pattern matching thay cho authorization, containment hoặc validation dữ liệu.
-- [ ] Không sử dụng chuỗi absolute OS-specific khi mục đích là test portable.
+- [ ] Clearly choose **`glob`** or **`regex`** based on actual conditions.
+- [ ] Pattern format follows provider's `syntax:pattern` structure.
+- [ ] Do not confuse `*`/`?` between glob and regex.
+- [ ] Consider `**` when matching across multiple directory components.
+- [ ] Decide clearly whether to match **filename** or **relative path**.
+- [ ] Use `path.getFileName()` when filtering only filenames/extensions.
+- [ ] When filtering by tree path, use `root.relativize(path)` on the same filesystem.
+- [ ] Determine case-sensitivity policy per OS/provider.
+- [ ] Understand handling of dot-prefixed files, hidden attributes, and symbolic links.
+- [ ] Choose `Files.walk`/`walkFileTree`/`DirectoryStream` matching the scope.
+- [ ] If using `Files.walk`, close the stream.
+- [ ] For large trees, bound depth, quotas, or skip unneeded subtrees.
+- [ ] Handle invalid patterns and traversal I/O errors.
+- [ ] Test single/multi-digit names, extensions, nested paths, leading dots, and nonexistent files.
+- [ ] Do not use pattern matching in place of authorization, containment, or data validation.
+- [ ] Avoid OS-specific absolute path strings in portable tests.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-**Câu 1.** `PathMatcher` có tự liệt kê file trong thư mục không?  
-**Đáp án:** Không. Nó chỉ kiểm tra `matches(Path)`; phải kết hợp với `Files.walk` hoặc API duyệt phù hợp.
+**Question 1.** Does `PathMatcher` list files in a directory by itself?  
+**Answer:** No. It only evaluates `matches(Path)`; pair it with `Files.walk` or an appropriate traversal API.
 
-**Câu 2.** `glob:*.java` khác `regex:*.java` như thế nào?  
-**Đáp án:** `glob:*.java` hợp lệ và chọn tên kết thúc bằng `.java`. `regex:*.java` sai regex vì `*` không có biểu thức đứng trước.
+**Question 2.** How does `glob:*.java` differ from `regex:*.java`?  
+**Answer:** `glob:*.java` is valid and matches names ending with `.java`. `regex:*.java` is invalid regex because `*` has no preceding expression.
 
-**Câu 3.** Muốn chọn `Main1.java`, `Main12.java` nhưng không chọn `MainA.java`, dùng gì?  
-**Đáp án:** Regex `Main\d+\.java`, viết trong Java string là `"regex:Main\\d+\\.java"`, rồi match với `path.getFileName()`.
+**Question 3.** To match `Main1.java` and `Main12.java` without matching `MainA.java`, what should you use?  
+**Answer:** Regex `Main\d+\.java`, written as `"regex:Main\\d+\\.java"` in a Java string, matched against `path.getFileName()`.
 
-**Câu 4.** `glob:Main?.java` có chọn `Main12.java` không?  
-**Đáp án:** Không, `?` chỉ tương ứng một ký tự; tên `Main12.java` có hai ký tự `1`, `2` giữa Main và .java.
+**Question 4.** Does `glob:Main?.java` match `Main12.java`?  
+**Answer:** No, `?` corresponds to a single character; `Main12.java` has two characters (`1`, `2`) between `Main` and `.java`.
 
-**Câu 5.** Vì sao `glob:*.java` không chọn một path tương đối `src/app/Util.java` khi match trực tiếp?  
-**Đáp án:** Vì `*` không vượt qua dấu phân cách thư mục. Match với `getFileName()` hoặc chọn mẫu `**` thích hợp.
+**Question 5.** Why doesn't `glob:*.java` match a relative path `src/app/Util.java` directly?  
+**Answer:** Because `*` does not cross directory separators. Match against `getFileName()` or use an appropriate `**` pattern.
 
-**Câu 6.** `glob:**.java` khác `glob:*.java` ở điểm nào?  
-**Đáp án:** `**` có thể match qua nhiều thư mục, `*` chỉ trong một thành phần tên.
+**Question 6.** How does `glob:**.java` differ from `glob:*.java`?  
+**Answer:** `**` can match across multiple directories, whereas `*` matches within a single name component.
 
-**Câu 7.** Có nên giả định `glob:*.java` bỏ qua `.Hidden.java` như shell không?  
-**Đáp án:** Không. Java glob xem leading dot là ký tự bình thường; muốn xét hidden dùng quy tắc riêng.
+**Question 7.** Should you assume `glob:*.java` ignores `.Hidden.java` like a shell?  
+**Answer:** No. Java glob treats a leading dot as a normal character; use separate rules for hidden status.
 
-**Câu 8.** Regex muốn match dấu chấm thật viết `.` hay `\.`?  
-**Đáp án:** Viết `\.` ở mức regex; trong Java string literal là `"\\."`.
+**Question 8.** To match a literal dot in regex, do you write `.` or `\.`?  
+**Answer:** Write `\.` at the regex level; in a Java string literal, write `"\\."`.
 
-**Câu 9.** `matches(Path)` trả `true` có chứng minh file tồn tại hoặc được phép truy cập không?  
-**Đáp án:** Không. Matcher là kiểm tra pattern, không thực hiện I/O hoặc authorization.
+**Question 9.** If `matches(Path)` returns `true`, does that prove the file exists or is accessible?  
+**Answer:** No. A matcher checks the pattern only; it performs no I/O or authorization.
 
-**Câu 10.** `Files.walk` có bảo đảm duyệt theo thứ tự tên tăng dần không?  
-**Đáp án:** Không. Nếu thứ tự quan trọng, cần sort theo quy tắc đã chọn trước khi xuất kết quả.
+**Question 10.** Does `Files.walk` guarantee ascending filename order?  
+**Answer:** No. If order matters, sort according to a chosen rule before outputting results.
 
-**Câu 11.** Khi nào nên dùng `Files.walkFileTree` thay `Files.walk`?  
-**Đáp án:** Khi cần skip subtree, quản lý lỗi truy cập từng entry, kiểm soát độ sâu hoặc symlink policy một cách rõ ràng.
+**Question 11.** When should you use `Files.walkFileTree` instead of `Files.walk`?  
+**Answer:** When you need to skip subtrees, manage per-entry access errors, or control depth and symlink policies explicitly.
 
-**Câu 12.** Nếu `regex:Main` kiểm tra `Main1.java` mà trả false, có lỗi không?  
-**Đáp án:** Không. `PathMatcher.matches` xét sự khớp của toàn bộ biểu diễn path, không thực hiện tìm substring như `Matcher.find()`.
+**Question 12.** If `regex:Main` returns `false` for `Main1.java`, is that a bug?  
+**Answer:** No. `PathMatcher.matches` checks whether the entire path representation matches, not substring search like `Matcher.find()`.
 
-## 17. Kết luận và tài liệu Oracle hiện hành
+## 17. Conclusion and Current Oracle Documentation
 
-**Ghi nhớ bốn lớp trách nhiệm:**
+**Remember the four layers of responsibility:**
 
-1. **`FileSystem`** quyết định cách diễn giải path và tạo matcher.
-2. **`PathMatcher`** kiểm tra một `Path` theo glob hoặc regex; nó không tìm file.
-3. **`Files.walk`/`walkFileTree`** duyệt thư mục thật, có vấn đề I/O, symlink và tài nguyên.
-4. **Ứng dụng** quyết định dùng filename hay relative path, xử lý lỗi, quyền truy cập và tính portable.
+1. **`FileSystem`** determines how paths are interpreted and creates matchers.
+2. **`PathMatcher`** tests a `Path` against glob or regex; it does not search for files.
+3. **`Files.walk`/`walkFileTree`** traverses real directories, involving I/O, symlinks, and resources.
+4. **The application** decides between filenames and relative paths, error handling, access permissions, and portability.
 
-Chọn **glob** cho pattern tên đơn giản, **regex** cho điều kiện cần ngữ pháp regular expression; luôn phân biệt `*`, `**`, `?` và `.` giữa hai cú pháp. Trong bộ lọc extension chạy qua nhiều thư mục, giải pháp dễ bảo trì thường là:
+Choose **glob** for simple name patterns and **regex** for conditions requiring regular expression grammar; always distinguish `*`, `**`, `?`, and `.` between the two syntaxes. For extension filters across multiple directories, a maintainable solution is typically:
 
 ```java
 PathMatcher matcher = root.getFileSystem()
@@ -986,13 +986,13 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-Đoạn code kết luận là minh họa trong một phương thức có `root` đã khai báo và các import phù hợp.
+The concluding snippet is illustrative inside a method with `root` declared and appropriate imports.
 
-### Tài liệu chính thức còn hiệu lực
+### Current Official Documentation
 
-- [Java SE 17 — `FileSystem.getPathMatcher(String)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)): đặc tả `glob`, `regex`, `*`, `**`, `?`, `{}`, `[]`, leading dot và tính implementation-dependent.
-- [Java SE 17 — `PathMatcher`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/PathMatcher.html): contract `matches(Path)`.
-- [Java SE 17 — `Files.walk`, `Files.find`, `Files.walkFileTree` và `Files.newDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): traversal, stream resource, options, error handling.
-- [Java SE 17 — `Path.getFileName`, `relativize` và `getFileSystem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): chọn phần Path muốn so.
-- [Java SE 17 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html): ngữ pháp regex và escaping.
-- [Dev.java — Listing the Content of a Directory](https://dev.java/learn/api/io/java-io/file-system/listing/): ví dụ glob khi liệt kê file.
+- [Java SE 17 — `FileSystem.getPathMatcher(String)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)): specification of `glob`, `regex`, `*`, `**`, `?`, `{}`, `[]`, leading dots, and implementation-dependent behavior.
+- [Java SE 17 — `PathMatcher`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/PathMatcher.html): `matches(Path)` contract.
+- [Java SE 17 — `Files.walk`, `Files.find`, `Files.walkFileTree`, and `Files.newDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): traversal, stream resources, options, error handling.
+- [Java SE 17 — `Path.getFileName`, `relativize`, and `getFileSystem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): selecting the `Path` part to match.
+- [Java SE 17 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html): regex syntax and escaping.
+- [Dev.java — Listing the Content of a Directory](https://dev.java/learn/api/io/java-io/file-system/listing/): glob examples when listing files.

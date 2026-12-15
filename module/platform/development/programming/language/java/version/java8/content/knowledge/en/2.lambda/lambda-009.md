@@ -1,78 +1,78 @@
-# Phân biệt tham chiếu được giữ cố định với đối tượng bất biến trong Java
+# Distinguishing Fixed References from Immutable Objects in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Java, một biến có thể **không được phép gán lại** nhưng đối tượng mà biến đang trỏ tới vẫn **có thể thay đổi trạng thái**. Sự khác biệt này đặc biệt quan trọng khi viết lambda: Java yêu cầu biến cục bộ được lambda sử dụng phải là **final** hoặc **effectively final**, nhưng quy tắc đó không tự biến dữ liệu bên trong đối tượng thành bất biến.
+In Java, a variable may **not be allowed to be reassigned**, yet the object it points to can still **change state**. This distinction is especially important when writing lambdas: Java requires local variables used by a lambda to be **final** or **effectively final**, but that rule does not automatically make the data inside an object immutable.
 
-Sau bài này, bạn sẽ phân biệt chính xác việc giữ cố định một tham chiếu với tính bất biến của đối tượng; hiểu quy tắc bắt giữ biến (variable capture) trong lambda; kiểm tra các trường hợp có nhiều tham chiếu trỏ tới cùng một đối tượng; biết vì sao các lớp vỏ không cho sửa chưa chắc tạo ra bản sao độc lập; và áp dụng các nguyên tắc này để viết mã rõ ràng, dễ kiểm tra và an toàn khi cần dùng chung dữ liệu.
+After this lesson, you will accurately distinguish fixing a reference from object immutability; understand variable capture rules in lambdas; inspect cases where multiple references point to the same object; know why unmodifiable wrappers do not necessarily create independent copies; and apply these principles to write clear, testable, and safe code when sharing data.
 
-Những quy tắc nêu dưới đây vẫn áp dụng trong Java hiện đại. Các ví dụ chính dùng cú pháp Java 8 và chạy được trên JDK 8 trở lên.
+The rules below still apply in modern Java. The primary examples use Java 8 syntax and run on JDK 8 and later.
 
-## 1. Hai câu hỏi hoàn toàn khác nhau
+## 1. Two Completely Different Questions
 
-**Tham chiếu được giữ cố định (fixed reference)** trả lời câu hỏi: **“Biến này có được phép trỏ sang đối tượng khác hay không?”**
+**Fixed reference** answers the question: **"Is this variable allowed to point to a different object?"**
 
-**Đối tượng bất biến (immutable object)** trả lời câu hỏi: **“Sau khi tạo xong, trạng thái quan sát được của đối tượng này có thể bị thay đổi hay không?”**
+**Immutable object** answers the question: **"After creation, can the observable state of this object be modified?"**
 
-Hãy xem:
+Consider:
 
 ~~~java
 final StringBuilder text = new StringBuilder("Java");
-text.append(" 8");                  // Hợp lệ: sửa trạng thái đối tượng.
+text.append(" 8");                  // Valid: mutates the object's state.
 System.out.println(text);         // Java 8
 
-// text = new StringBuilder("JDK"); // Không hợp lệ: gán lại biến final.
+// text = new StringBuilder("JDK"); // Invalid: reassigning a final variable.
 ~~~
 
-Đây là **đoạn minh họa** cần đặt trong một phương thức/lớp phù hợp; không phải chương trình Java độc lập. Từ khóa **final** áp dụng cho **biến text**. Nó ngăn gán một tham chiếu mới vào biến đó, nhưng không cấm gọi **append** trên StringBuilder vốn có thể thay đổi.
+This is an **illustrative snippet** that must be placed in a suitable method/class; it is not a standalone Java program. The **final** keyword applies to the **variable text**. It prevents assigning a new reference to that variable, but does not forbid calling **append** on the mutable StringBuilder.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 String message = "Java";
-message = "Java 8"; // Hợp lệ: biến không final nên được gán lại.
+message = "Java 8"; // Valid: non-final variable can be reassigned.
 ~~~
 
-**String** là một kiểu bất biến: phép gán thứ hai khiến **message** tham chiếu tới một chuỗi khác, không sửa nội dung của chuỗi ban đầu. Ngay cả **message.concat(" 8")** cũng tạo ra giá trị chuỗi mới thay vì sửa chuỗi cũ; muốn giữ kết quả cần sử dụng giá trị trả về.
+**String** is an immutable type: the second assignment makes **message** reference a different string without modifying the contents of the original string. Even **message.concat(" 8")** creates a new string value instead of mutating the old one; to keep the result, you must use the return value.
 
-Vậy có bốn khả năng:
+Thus there are four possibilities:
 
-| Biến tham chiếu | Đối tượng mà biến tham chiếu | Có thể gán lại biến? | Có thể sửa trạng thái đối tượng qua API thông thường? |
+| Reference variable | Object referenced by variable | Can the variable be reassigned? | Can the object's state be modified via normal APIs? |
 | --- | --- | --- | --- |
-| final | Mutable, ví dụ StringBuilder | Không | Có |
-| Không final | Mutable, ví dụ ArrayList | Có | Có |
-| final | Immutable, ví dụ String | Không | Không |
-| Không final | Immutable, ví dụ String | Có | Không |
+| final | Mutable, e.g., StringBuilder | No | Yes |
+| Non-final | Mutable, e.g., ArrayList | Yes | Yes |
+| final | Immutable, e.g., String | No | No |
+| Non-final | Immutable, e.g., String | Yes | No |
 
-Hai khía cạnh **độc lập**. Đừng đồng nhất “không đổi biến” với “không đổi dữ liệu”.
+The two aspects are **independent**. Do not equate "unchanging variable" with "unchanging data".
 
-## 2. Khi nào một tham chiếu được giữ cố định?
+## 2. When Is a Reference Kept Fixed?
 
-Trong Java, biến kiểu tham chiếu chứa một **tham chiếu tới đối tượng** (hoặc null), không chứa bản sao toàn bộ đối tượng. Câu lệnh gán thông thường sao chép giá trị tham chiếu, nên hai biến có thể cùng trỏ tới một đối tượng.
+In Java, a reference-type variable holds a **reference to an object** (or null), not a copy of the entire object. Ordinary assignment copies the reference value, so two variables can point to the same object.
 
-- **Biến cục bộ final:** sau khi được gán, không thể gán lại; không bảo đảm đối tượng bất biến.
-- **Biến cục bộ effectively final:** không viết từ khóa final nhưng sau khi khởi tạo/gán theo quy tắc của Java, giá trị biến không bị gán lại. Java dùng khái niệm này khi kiểm tra các biến cục bộ được lambda bắt giữ.
-- **Trường (field) final:** trường chỉ được gán theo các quy tắc khởi tạo của Java; trường tham chiếu final vẫn có thể trỏ tới đối tượng mutable.
-- **Tham chiếu đến đối tượng bất biến:** dù biến final hay không, đối tượng vẫn không cho phép thay đổi trạng thái qua API của chính nó.
+- **final local variable:** once assigned, cannot be reassigned; does not guarantee the object is immutable.
+- **effectively final local variable:** does not have the final keyword, yet after initialization/assignment under Java rules, its value is never reassigned. Java uses this concept when checking local variables captured by a lambda.
+- **final field:** the field can only be assigned according to Java's initialization rules; a final reference field can still point to a mutable object.
+- **Reference to an immutable object:** whether the variable is final or not, the object does not allow modifying its state through its own API.
 
-Ví dụ:
+Example:
 
 ~~~java
 final java.util.List<String> list = new java.util.ArrayList<>();
-list.add("A"); // Hợp lệ.
-list.add("B"); // Hợp lệ.
-// list = new java.util.ArrayList<>(); // Lỗi biên dịch.
+list.add("A"); // Valid.
+list.add("B"); // Valid.
+// list = new java.util.ArrayList<>(); // Compilation error.
 ~~~
 
-Đoạn này minh họa **final List** chứ không có nghĩa “danh sách bất biến”. Khi thấy khai báo **final List<T>**, chỉ có thể kết luận rằng biến/trường final không thể được gán sang danh sách khác theo cách thông thường. Muốn biết danh sách có sửa được không, phải xem đối tượng thực tế và cách dữ liệu được bảo vệ.
+This snippet illustrates a **final List**, which does not mean an "immutable list". When seeing a **final List<T>** declaration, you can only conclude that the final variable/field cannot normally be reassigned to another list. To know whether the list can be modified, you must check the actual object and how the data is protected.
 
-**Lưu ý về kiểu nguyên thủy:** với **final int count = 5**, bản thân biến giữ giá trị 5 và không được gán lại. Không có “đối tượng int” nào được biến đó trỏ tới để phân biệt tính mutable; cách diễn giải fixed reference chỉ áp dụng trực tiếp với biến kiểu tham chiếu.
+**Note on primitives:** with **final int count = 5**, the variable itself holds the value 5 and cannot be reassigned. There is no "int object" pointed to by that variable to distinguish mutability; the fixed-reference interpretation applies directly only to reference-type variables.
 
-## 3. Vì sao lambda cho phép dùng biến effectively final?
+## 3. Why Do Lambdas Allow Effectively Final Variables?
 
-Java 8 cho phép lambda đọc biến cục bộ trong phạm vi bên ngoài khi biến đó là **final** hoặc **effectively final**. Quy tắc áp dụng cho **biến cục bộ, tham số phương thức và tham số của khối catch** được bắt giữ, không có nghĩa mọi đối tượng liên quan cũng phải bất biến.
+Java 8 allows a lambda to read outer local variables when they are **final** or **effectively final**. This rule applies to **local variables, method parameters, and catch-block parameters** that are captured, and does not mean every related object must be immutable.
 
-Ví dụ:
+Example:
 
 ~~~java
 String prefix = "ID-";               // effectively final
@@ -81,9 +81,9 @@ java.util.function.Function<Integer, String> label =
 System.out.println(label.apply(7));  // ID-7
 ~~~
 
-Đây là đoạn minh họa cần đặt trong phương thức/lớp thích hợp. **prefix** không bị gán lại nên hợp lệ dù không khai báo từ khóa final. Nếu sau đó bổ sung **prefix = "CODE-";** trong cùng phạm vi, chương trình sẽ không biên dịch vì biến được lambda bắt giữ không còn effectively final.
+This is an illustrative snippet that must be placed in a suitable method/class. **prefix** is never reassigned, so it is valid even without the final keyword. Adding **prefix = "CODE-";** later in the same scope causes the program to fail compilation because the variable captured by the lambda is no longer effectively final.
 
-**“Effectively final” là ràng buộc về phép gán của biến**, không phải bất biến đệ quy của giá trị mà biến tham chiếu. Một biến trỏ tới StringBuilder có thể vẫn effectively final trong khi nội dung StringBuilder đổi:
+**"Effectively final" is a constraint on variable assignment**, not recursive immutability of the value the variable references. A variable pointing to a StringBuilder can remain effectively final while the StringBuilder's contents change:
 
 ~~~java
 StringBuilder builder = new StringBuilder("A");
@@ -92,21 +92,21 @@ appendB.run();
 System.out.println(builder); // AB
 ~~~
 
-Lambda hợp lệ vì **builder** không bị gán lại. Phương thức **append** sửa đối tượng nên nội dung thay đổi. Đây là ví dụ đặc trưng của **tham chiếu được giữ cố định nhưng đối tượng có thể thay đổi**.
+The lambda is valid because **builder** is never reassigned. Calling **append** modifies the object, so its contents change. This is a classic example of a **fixed reference pointing to a mutable object**.
 
-### Vì sao lại có quy tắc đó?
+### Why Does This Rule Exist?
 
-Biến cục bộ thuộc phạm vi lần gọi phương thức. Lambda có thể được lưu và gọi **sau khi phương thức tạo ra nó đã kết thúc**. Java bắt giữ giá trị của biến cục bộ phù hợp; không biến biến cục bộ thành một ô nhớ chia sẻ để có thể tùy ý gán lại giữa bên ngoài và lambda.
+Local variables belong to the scope of a method invocation. A lambda can be stored and invoked **after the method that created it has finished**. Java captures the value of eligible local variables rather than turning a local variable into a shared memory cell that can be arbitrarily reassigned between the outer code and the lambda.
 
-Không nên diễn giải rằng mọi lambda luôn giữ một bản sao độc lập của **đối tượng**. Với biến tham chiếu, giá trị được bắt giữ là **tham chiếu**. Do đó lambda và mã bên ngoài có thể nhìn vào **cùng một đối tượng mutable**, như StringBuilder ở trên.
+Do not assume every lambda always holds an independent copy of the **object**. For a reference variable, the captured value is the **reference**. Consequently, the lambda and outer code can look at **the same mutable object**, like the StringBuilder above.
 
-### Quy tắc không đồng nghĩa mọi trạng thái đều final
+### The Rule Does Not Mean All State Is Final
 
-Lambda cũng có thể đọc/ghi **trường đối tượng** trong ngữ cảnh thích hợp. Quy tắc effectively final của biến cục bộ không áp đặt lên mọi field. Tuy vậy, việc nhiều luồng cùng sửa field vẫn cần cơ chế đồng bộ theo mô hình bộ nhớ Java; tính hợp lệ khi biên dịch không bảo đảm an toàn khi chạy đồng thời.
+A lambda can also read/write **object fields** in an appropriate context. The effectively final rule for local variables is not imposed on every field. However, multiple threads mutating fields concurrently still require synchronization under the Java Memory Model; compiling cleanly does not guarantee thread safety.
 
-## 4. Ví dụ chạy được: biến không gán lại, đối tượng vẫn đổi
+## 4. Runnable Example: Variable Not Reassigned, Object Still Changes
 
-Tạo tệp **LambdaFixedReferenceDemo.java**:
+Create the file **LambdaFixedReferenceDemo.java**:
 
 ~~~java
 import java.util.function.Supplier;
@@ -134,14 +134,14 @@ public class LambdaFixedReferenceDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 LambdaFixedReferenceDemo.java
 java LambdaFixedReferenceDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 Trước: Java
@@ -151,19 +151,19 @@ String cũ: Hi
 String mới: Hi Java
 ~~~
 
-**Giải thích từng điểm:**
+**Point-by-point explanation:**
 
-1. **builder** là biến cục bộ effectively final vì không bị gán lại. Cả hai lambda cùng sử dụng tham chiếu tới một StringBuilder.
-2. **currentText** đọc trạng thái hiện thời lúc gọi **get()**; nó không chụp ảnh nội dung StringBuilder tại thời điểm tạo lambda.
-3. **addVersion.run()** sửa đối tượng; vì thế lần **get()** sau trả về "Java 8".
-4. **fixed** có từ khóa final nhưng vẫn cho phép **append**.
-5. **immutable** trỏ tới đối tượng String bất biến; **concat** trả về chuỗi khác mà không sửa chuỗi ban đầu.
+1. **builder** is an effectively final local variable because it is never reassigned. Both lambdas share a reference to the same StringBuilder.
+2. **currentText** reads the current state when **get()** is called; it does not take a snapshot of the StringBuilder's contents when the lambda was created.
+3. **addVersion.run()** mutates the object; therefore the subsequent **get()** returns "Java 8".
+4. **fixed** has the final keyword yet still allows **append**.
+5. **immutable** points to an immutable String object; **concat** returns a different string without modifying the original string.
 
-Trong chương trình này mọi lời gọi đều thực hiện lần lượt trên luồng chính. Bài chỉ chứng minh **khác biệt về trạng thái đối tượng**, không giả định có chạy song song.
+In this program all calls execute sequentially on the main thread. The example only demonstrates **differences in object state**, without assuming parallel execution.
 
-## 5. Nhiều biến có thể cùng tham chiếu một đối tượng
+## 5. Multiple Variables Can Reference the Same Object
 
-Xét một danh sách:
+Consider a list:
 
 ~~~java
 java.util.List<String> first = new java.util.ArrayList<>();
@@ -173,26 +173,26 @@ second.add("A");
 System.out.println(first); // [A]
 ~~~
 
-Đây là đoạn minh họa, không phải tệp Java độc lập. Phép gán **second = first** không sao chép ArrayList: cả hai biến chỉ tới một danh sách.
+This is an illustrative snippet, not a standalone Java file. The assignment **second = first** does not copy the ArrayList: both variables point to the same list.
 
-Ngay cả khi **first** được khai báo final, biến **second** vẫn có thể thay đổi nội dung của danh sách. Giữ cố định tham chiếu không loại bỏ khả năng **aliasing** (nhiều tham chiếu cùng trỏ đến đối tượng).
+Even if **first** is declared final, **second** can still modify the list's contents. Fixing a reference does not eliminate **aliasing** (multiple references pointing to the same object).
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Một phương thức nhận đối số là List có thể sửa danh sách do người gọi sở hữu nếu API cho phép.
-- Một getter trả trực tiếp danh sách nội bộ có thể làm lộ trạng thái mutable.
-- Một lambda bắt giữ tham chiếu tới danh sách không nhận bản sao danh sách chỉ vì biến cục bộ là final.
-- Nếu nhiều luồng cùng truy cập danh sách mutable, cần phân biệt trường hợp chỉ đọc sau khi công bố an toàn với trường hợp có thay đổi đồng thời.
+- A method taking a List argument can modify the caller's list if its API permits.
+- A getter returning an internal list directly can expose mutable state.
+- A lambda capturing a reference to a list does not receive a copy of the list merely because the local variable is final.
+- If multiple threads access a mutable list, distinguish safe publication for read-only access from concurrent modification.
 
-**Java truyền tham số theo giá trị (pass by value):** với đối số kiểu tham chiếu, giá trị được sao chép để truyền đi là **tham chiếu**, không phải đối tượng. Một phương thức có thể sửa trạng thái đối tượng qua tham chiếu được nhận, nhưng gán lại biến tham số bên trong phương thức không làm biến của người gọi trỏ sang đối tượng khác.
+**Java passes parameters by value:** for reference-type arguments, the value copied and passed is the **reference**, not the object. A method can mutate the object's state through the received reference, while reassigning the parameter variable inside the method does not make the caller's variable point to another object.
 
-## 6. Danh sách không cho sửa, bản sao và đối tượng thật sự bất biến
+## 6. Unmodifiable Lists, Copies, and Truly Immutable Objects
 
-Một nguồn nhầm lẫn phổ biến là **Collections.unmodifiableList(...)**.
+A common source of confusion is **Collections.unmodifiableList(...)**.
 
-Trong Java 8, phương thức này tạo một **lớp vỏ không cho sửa qua tham chiếu được trả về**. Nó không tự sao chép dữ liệu. Nếu danh sách gốc được sửa qua tham chiếu khác, danh sách nhìn qua lớp vỏ có thể thay đổi theo.
+In Java 8, this method creates an **unmodifiable wrapper view over the returned reference**. It does not copy the data on its own. If the original list is modified through another reference, the list seen through the wrapper reflects those changes.
 
-Tạo tệp **UnmodifiableVersusSnapshotDemo.java**:
+Create the file **UnmodifiableVersusSnapshotDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -227,14 +227,14 @@ public class UnmodifiableVersusSnapshotDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 UnmodifiableVersusSnapshotDemo.java
 java UnmodifiableVersusSnapshotDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 Ban đầu - view: [A]
@@ -244,35 +244,35 @@ Sau sửa nguồn - copy: [A]
 Không sửa được qua view
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- **readOnlyView** không cho gọi add() thành công, nhưng phản ánh thay đổi đã thực hiện trực tiếp trên **source**. Đây là **view không cho sửa**, không phải bản chụp bất biến của dữ liệu nguồn.
-- **snapshot** có một ArrayList riêng nên thao tác **source.add("B")** không làm thay đổi cấu trúc của bản sao. Lớp vỏ ngăn người nhận sửa danh sách qua chính tham chiếu snapshot.
-- Tuy nhiên, phép sao chép ArrayList là **sao chép nông (shallow copy)**. Nếu phần tử là đối tượng mutable (chẳng hạn một lớp Person có setter), danh sách nguồn và danh sách sao chép vẫn có thể giữ tham chiếu tới cùng phần tử. Muốn bất biến sâu cần xem cả trạng thái của phần tử.
-- Hai biến **readOnlyView** và **snapshot** nếu được khai báo final thì chỉ bổ sung việc không gán lại biến; cách hoạt động của danh sách không thay đổi.
+- **readOnlyView** rejects calling add() directly, yet reflects changes made directly to **source**. It is an **unmodifiable view**, not an immutable snapshot of the source data.
+- **snapshot** owns a separate ArrayList, so **source.add("B")** does not alter the copy's structure. The wrapper prevents callers from modifying the list through the snapshot reference itself.
+- However, copying an ArrayList is a **shallow copy**. If elements are mutable objects (such as a Person class with setters), the source list and copied list can still hold references to the same element. Deep immutability requires considering element state as well.
+- Declaring **readOnlyView** and **snapshot** as final only prevents reassigning those variables; the behavior of the lists does not change.
 
-Trên JDK 10+, **List.copyOf(source)** giúp tạo danh sách không cho sửa với các phần tử được giữ theo tham chiếu; nó không phải phép sao chép sâu. **List.of(...)** có từ JDK 9+ cũng tạo danh sách không cho sửa. Những API này hữu ích trong mã hiện đại nhưng **không có trong Java 8**. Với nội dung tập trung Java 8, cách sao chép phòng vệ rồi dùng Collections.unmodifiableList vẫn là ví dụ phù hợp.
+On JDK 10+, **List.copyOf(source)** creates an unmodifiable list retaining element references; it is not a deep copy. **List.of(...)**, available since JDK 9+, also creates unmodifiable lists. These APIs are useful in modern code, though **not available in Java 8**. For Java 8-focused content, a defensive copy wrapped in Collections.unmodifiableList remains the appropriate pattern.
 
-Không nên gọi **Collections.unmodifiableList(source)** là một “bản sao bất biến”. Cũng không nên cho rằng đối tượng chứa **final List** thì mọi phần tử của danh sách tự nhiên trở nên bất biến.
+Do not call **Collections.unmodifiableList(source)** an "immutable copy". And do not assume that an object containing a **final List** automatically makes all elements in the list immutable.
 
-## 7. Một kiểu dữ liệu bất biến cần những điều kiện gì?
+## 7. What Conditions Does an Immutable Data Type Need?
 
-Không có một từ khóa **immutable** chung nào tự động áp dụng cho mọi lớp Java. Tính bất biến là **thiết kế của kiểu dữ liệu**: trạng thái quan sát được cần giữ ổn định sau khi tạo đối tượng.
+There is no universal **immutable** keyword automatically applied to any Java class. Immutability is a **data type design**: observable state must remain stable after object creation.
 
-Các nguyên tắc thường hữu ích:
+Useful principles:
 
-1. Không cung cấp thao tác sửa trạng thái quan sát được sau khi khởi tạo.
-2. Với các trường lưu trạng thái nội bộ, dùng **private final** khi phù hợp để tránh bị gán lại và hạn chế lộ trạng thái.
-3. Nếu nhận dữ liệu mutable từ bên ngoài, **sao chép phòng vệ** trước khi lưu trữ khi cần quyền sở hữu độc lập.
-4. Nếu trả dữ liệu mutable ra bên ngoài, tránh trả trực tiếp tham chiếu cho phép sửa trạng thái nội bộ; trả bản sao hoặc một dạng bất biến phù hợp.
-5. Nếu lớp có phần tử hoặc đối tượng lồng nhau mutable, phải quyết định có cần sao chép sâu hoặc sử dụng kiểu phần tử bất biến hay không.
-6. Cân nhắc kế thừa: nếu một lớp cho phép lớp con thay đổi hành vi/trạng thái mà người dùng quan sát, thiết kế bất biến có thể không còn được bảo toàn.
+1. Provide no operations that mutate observable state after initialization.
+2. For fields storing internal state, use **private final** where appropriate to prevent reassignment and limit state exposure.
+3. When accepting mutable external data, make a **defensive copy** before storing it if independent ownership is required.
+4. When returning mutable data externally, avoid returning direct references that allow mutating internal state; return a copy or an appropriate unmodifiable form.
+5. If the class holds mutable elements or nested objects, decide whether deep copying or immutable element types are necessary.
+6. Consider inheritance: if a class allows subclasses to alter observable behavior/state, the immutable design may no longer hold.
 
-**Chỉ dùng final trên các field là chưa đủ.** Chẳng hạn **private final List<String> items** ngăn gán lại field nhưng không ngăn **items.add("X")** khi đối tượng thực tế là ArrayList.
+**Using final on fields alone is not enough.** For example, **private final List<String> items** prevents reassigning the field but does not prevent **items.add("X")** when the underlying object is an ArrayList.
 
-### Ví dụ lớp bất biến có sao chép phòng vệ
+### Example Immutable Class with Defensive Copying
 
-Tạo tệp **ImmutableConfigDemo.java**:
+Create the file **ImmutableConfigDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -322,35 +322,35 @@ public class ImmutableConfigDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ImmutableConfigDemo.java
 java ImmutableConfigDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Nguồn: [logging, metrics]
 Cấu hình: Service -> [logging]
 ~~~
 
-Trong thiết kế cụ thể này, **String** là bất biến, các phần tử của **features** là String bất biến, cấu trúc danh sách được sao chép và chỉ lộ ra qua lớp vỏ không cho sửa. **Config** là lớp final, không có setter và không lộ tham chiếu mutable bên trong. Vì thế, với hai trường đó, trạng thái quan sát được không bị thay đổi do người dùng sửa danh sách input sau khi tạo Config.
+In this specific design, **String** is immutable, the elements of **features** are immutable Strings, and the list structure is copied and exposed only through an unmodifiable wrapper. **Config** is a final class with no setters and does not expose internal mutable references. Therefore, for those two fields, observable state is unaffected when the caller modifies the input list after constructing Config.
 
-Lambda **description** bắt giữ biến **config** effectively final. Tính bất biến của **Config** đến từ thiết kế lớp và việc sao chép phòng vệ; nó **không được sinh ra** bởi quy tắc effectively final của lambda.
+The **description** lambda captures the effectively final variable **config**. The immutability of **Config** comes from class design and defensive copying; it is **not created** by the lambda's effectively final rule.
 
-Trên JDK hiện đại, **record** giúp viết gọn các lớp mang dữ liệu bằng cách tạo thành phần final và các phương thức cơ bản, nhưng record **không mặc nhiên bất biến sâu**: một thành phần kiểu List vẫn có thể tham chiếu tới danh sách mutable nếu không có thiết kế sao chép phù hợp. Record là tính năng chuẩn từ Java 16, không phải cú pháp Java 8.
+On modern JDKs, **record** makes data-carrier classes concise by generating final components and basic methods, yet a record is **not deeply immutable by default**: a List component can still reference a mutable list unless defensive copying is designed appropriately. Record is a standard feature since Java 16, not Java 8 syntax.
 
-## 8. Tính bất biến và an toàn khi dùng lambda với nhiều luồng
+## 8. Immutability and Safety When Using Lambdas with Multiple Threads
 
-Từ việc **biến captured là effectively final** không thể kết luận rằng lambda luôn an toàn để chạy song song.
+From **a captured variable being effectively final**, you cannot conclude that a lambda is always safe to run in parallel.
 
-Ví dụ, một lambda có thể bắt giữ **final ArrayList** và gọi **add** từ nhiều worker. Tham chiếu không đổi nhưng ArrayList vẫn mutable và không được thiết kế để chịu sửa đồng thời mà không phối hợp. Kết quả có thể không chính xác, xuất hiện lỗi hoặc gây vấn đề về tính nhất quán. Điều quan trọng là **trạng thái chia sẻ** và cách các luồng truy cập nó.
+For example, a lambda can capture a **final ArrayList** and call **add** from multiple workers. The reference does not change, yet ArrayList remains mutable and is not designed for concurrent modification without coordination. Results may be wrong, exceptions may occur, or consistency may break. What matters is **shared state** and how threads access it.
 
-Với nhu cầu đếm an toàn, có thể dùng **AtomicInteger**; đối tượng này **có thể thay đổi**, nhưng cung cấp những thao tác nguyên tử được thiết kế cho truy cập đồng thời.
+For safe counting, **AtomicInteger** can be used; this object is **mutable**, yet provides atomic operations designed for concurrent access.
 
-Tạo tệp **CapturedCounterDemo.java**:
+Create the file **CapturedCounterDemo.java**:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -384,53 +384,53 @@ public class CapturedCounterDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 CapturedCounterDemo.java
 java CapturedCounterDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Kết quả: 2000
 ~~~
 
-**counter** là một tham chiếu final trỏ tới đối tượng mutable. Mỗi lần incrementAndGet() thay đổi giá trị nội bộ bằng thao tác nguyên tử; hai luồng có thể cùng thực hiện những lượt tăng mà không làm mất cập nhật. Sau khi cả hai Future.get() hoàn thành bình thường, chương trình có thể in tổng chính xác.
+**counter** is a final reference pointing to a mutable object. Each incrementAndGet() updates the internal value atomically; two threads can perform increments concurrently without losing updates. After both Future.get() calls complete normally, the program prints the exact total.
 
-Không được suy ra rằng **final AtomicInteger** là một số bất biến. Tính đúng ở đây do **API nguyên tử** cùng cách chờ kết thúc tác vụ, không phải do từ khóa final.
+Do not infer that **final AtomicInteger** is an immutable number. Correctness here comes from the **atomic API** and awaiting task completion, not from the final keyword.
 
-Khi công việc không cần trạng thái chung, cách dễ kiểm chứng thường là cho mỗi tác vụ tính kết quả riêng, sau đó ghép kết quả tại một điểm xác định. Bất biến giúp giảm nhiều kiểu lỗi do dữ liệu chia sẻ; tuy vậy vẫn phải xét việc công bố đối tượng giữa các luồng, các thao tác I/O, tài nguyên khác và thiết kế của toàn bộ hệ thống.
+When work does not require shared state, the easiest approach to verify is often having each task compute its own result and combining results at a well-defined point. Immutability helps eliminate many shared-data bugs; nevertheless, safe publication across threads, I/O operations, other resources, and overall system design must still be evaluated.
 
-**Không nên dùng một mảng một phần tử hoặc đối tượng mutable chỉ để “lách” yêu cầu effectively final** cho biến đếm cục bộ. Cách này che giấu trạng thái có thể thay đổi, và khi đưa vào nhiều luồng vẫn có nguy cơ race condition. Chỉ dùng trạng thái mutable được bắt giữ khi nó thực sự phù hợp với bài toán và có cách kiểm soát rõ ràng.
+**Do not use a single-element array or mutable wrapper just to "bypass" the effectively final requirement** for local counters. That hides mutable state and still risks race conditions when introduced into multithreaded execution. Use captured mutable state only when it genuinely fits the problem and has clear synchronization controls.
 
-## 9. Những câu khẳng định thường gây hiểu nhầm
+## 9. Common Misleading Claims
 
-| Khẳng định | Đánh giá | Lý do |
+| Claim | Verdict | Reason |
 | --- | --- | --- |
-| “final StringBuilder là bất biến.” | Sai | final ngăn gán lại biến; StringBuilder vẫn có append/delete. |
-| “Biến được lambda bắt giữ phải khai báo final.” | Sai | Effectively final là đủ; không bắt buộc viết từ khóa. |
-| “Biến effectively final thì đối tượng nó trỏ tới không đổi.” | Sai | Có thể sửa trạng thái đối tượng qua phương thức như add/append. |
-| “String không final thì String có thể bị chỉnh sửa.” | Sai | Biến có thể được gán lại; bản thân đối tượng String vẫn bất biến. |
-| “Hai biến cùng trỏ ArrayList thì mỗi biến có một bản sao riêng.” | Sai | Gán biến kiểu tham chiếu sao chép tham chiếu, không sao chép đối tượng. |
-| “Collections.unmodifiableList(source) chụp ảnh dữ liệu nguồn.” | Sai | Đây là view; sửa nguồn qua tham chiếu khác vẫn có thể hiện lên view. |
-| “Bản sao danh sách luôn bất biến sâu.” | Sai | Sao chép thông thường chỉ sao chép tham chiếu tới phần tử. |
-| “Tất cả field final nghĩa là cả object bất biến sâu.” | Sai | Đối tượng tham chiếu trong field vẫn có thể mutable. |
-| “record luôn bất biến sâu.” | Sai | Thành phần tham chiếu có thể trỏ tới object mutable. |
-| “final bảo đảm an toàn khi nhiều thread cùng sửa object.” | Sai | Cần xem dữ liệu dùng chung và cơ chế đồng bộ tương ứng. |
+| "final StringBuilder is immutable." | False | final prevents reassigning the variable; StringBuilder still has append/delete. |
+| "A variable captured by a lambda must be declared final." | False | Effectively final is sufficient; writing the keyword is optional. |
+| "If a variable is effectively final, the object it points to cannot change." | False | The object's state can still be modified via methods like add/append. |
+| "If a String is not final, the String can be edited." | False | The variable can be reassigned; the String object itself remains immutable. |
+| "If two variables point to an ArrayList, each has its own copy." | False | Reference-variable assignment copies the reference, not the object. |
+| "Collections.unmodifiableList(source) snapshots the source data." | False | It is a view; mutating the source via another reference still shows up in the view. |
+| "A copied list is always deeply immutable." | False | Ordinary copying only copies references to elements. |
+| "All final fields mean the whole object is deeply immutable." | False | Objects referenced by fields can still be mutable. |
+| "record is always deeply immutable." | False | A reference component can point to a mutable object. |
+| "final guarantees safety when multiple threads modify an object." | False | Shared data and corresponding synchronization mechanisms must be evaluated. |
 
-### Thêm một lưu ý về null
+### An Additional Note on null
 
-Một biến **final** kiểu tham chiếu có thể được gán **null** khi khởi tạo và sau đó không được gán lại. Điều này không nói gì về tính bất biến của một đối tượng, vì biến đó hiện không trỏ tới đối tượng nào.
+A **final** reference-type variable can be assigned **null** at initialization and never reassigned afterward. This says nothing about an object's immutability, because that variable currently points to no object.
 
-### Thêm một lưu ý về việc trả tham chiếu
+### An Additional Note on Returning References
 
-Ngay cả khi một getter **không có setter**, nếu getter trả về trực tiếp một ArrayList nội bộ, bên gọi vẫn có thể sửa danh sách. **Không có setter** chưa đủ để kết luận đối tượng bất biến. Cần kiểm tra toàn bộ các đường cho phép quan sát hoặc sửa trạng thái.
+Even when a class has **no setter**, if a getter returns an internal ArrayList directly, callers can still modify the list. **Having no setter** is not enough to conclude an object is immutable. All paths that allow observing or mutating state must be inspected.
 
-## 10. Bài tập và câu hỏi tự kiểm tra
+## 10. Exercises and Self-Check Questions
 
-**Bài 1 — Phân loại.** Xem các khai báo sau và phân biệt *biến tham chiếu có được gán lại không* với *đối tượng có thể sửa không*:
+**Exercise 1 — Classification.** Examine the declarations below and distinguish *whether the reference variable can be reassigned* from *whether the object can be mutated*:
 
 ~~~java
 final StringBuilder a = new StringBuilder("A");
@@ -438,9 +438,9 @@ String b = "B";
 final java.util.List<Integer> c = new java.util.ArrayList<>();
 ~~~
 
-Đáp án: **a** không được gán sang StringBuilder khác nhưng có thể append; **b** được gán sang String khác nhưng đối tượng String không sửa được; **c** không được gán sang List khác nhưng danh sách ArrayList có thể add/remove. Đây là các khai báo minh họa, cần đặt trong ngữ cảnh Java hợp lệ.
+Answer: **a** cannot be reassigned to another StringBuilder yet can append; **b** can be reassigned to another String yet the String object cannot be modified; **c** cannot be reassigned to another List yet the ArrayList can add/remove. These are illustrative declarations and must be placed in a valid Java context.
 
-**Bài 2 — Lambda và phép gán.** Cho:
+**Exercise 2 — Lambda and assignment.** Given:
 
 ~~~java
 StringBuilder text = new StringBuilder("X");
@@ -448,9 +448,9 @@ Runnable task = () -> text.append("Y");
 task.run();
 ~~~
 
-Kết quả **text.toString()** là gì? Có lỗi effectively final không? Trả lời: **"XY"**, không có lỗi vì biến **text** không bị gán lại. Nếu thêm phép gán **text = new StringBuilder("Z")** trong cùng phương thức, tham chiếu tới text trong lambda sẽ không còn hợp lệ khi biên dịch.
+What is **text.toString()**? Is there an effectively final error? Answer: **"XY"**, no error because **text** is never reassigned. Adding **text = new StringBuilder("Z")** in the same method makes referencing text inside the lambda invalid at compile time.
 
-**Bài 3 — View hay bản sao?** Với **source** là ArrayList<String>, so sánh:
+**Exercise 3 — View or copy?** With **source** as an ArrayList<String>, compare:
 
 ~~~java
 java.util.List<String> view =
@@ -461,14 +461,14 @@ java.util.List<String> copy =
         new java.util.ArrayList<>(source));
 ~~~
 
-Nếu gọi **source.add("new")**, **view** có thể phản ánh phần tử mới; **copy** không thay đổi cấu trúc vì được tạo từ danh sách sao chép trước đó. Nếu phần tử là kiểu mutable, cả hai vẫn có thể cùng giữ tham chiếu tới một phần tử cụ thể.
+If **source.add("new")** is called, **view** reflects the new element; **copy** does not change structure because it was built from a prior copied list. If elements are mutable types, both can still hold references to the same specific element.
 
-**Bài 4 — Thiết kế lớp.** Một lớp lưu **private final List<MutableItem> items** rồi trả **items** trực tiếp trong getter. Hãy chỉ ra hai đường thay đổi có thể xảy ra: người dùng có thể sửa cấu trúc danh sách (nếu danh sách cho phép), và có thể sửa trạng thái của từng MutableItem qua tham chiếu phần tử. Đề xuất cách kiểm soát phù hợp với yêu cầu bất biến, bao gồm sao chép hoặc chuyển đổi phần tử.
+**Exercise 4 — Class design.** A class stores **private final List<MutableItem> items** and returns **items** directly from a getter. Identify two possible mutation paths: callers can modify the list structure (if the list allows it), and can mutate the state of each MutableItem via element references. Propose controls appropriate for immutability requirements, including copying or transforming elements.
 
-**Bài 5 — Dùng nhiều luồng.** Hai worker cùng chạy **counter.incrementAndGet()** trên một AtomicInteger được lambda bắt giữ. Điều gì bảo đảm phép tăng không mất cập nhật? Đáp án: **incrementAndGet() có tính nguyên tử**; final/effectively final chỉ giúp tham chiếu captured không bị gán lại trong phạm vi biến cục bộ.
+**Exercise 5 — Multithreaded use.** Two workers concurrently run **counter.incrementAndGet()** on an AtomicInteger captured by a lambda. What guarantees no updates are lost? Answer: **incrementAndGet() is atomic**; final/effectively final only ensures the captured local reference is not reassigned within its local scope.
 
-## Tổng kết
+## Summary
 
-**Tham chiếu cố định** là thuộc tính của **biến**: final hoặc effectively final giới hạn việc gán lại. **Đối tượng bất biến** là thuộc tính của **thiết kế đối tượng**: trạng thái quan sát được không đổi sau khi tạo.
+**Fixed reference** is a property of a **variable**: final or effectively final restricts reassignment. **Immutable object** is a property of **object design**: observable state does not change after creation.
 
-Với lambda, một biến cục bộ được bắt giữ phải là final hoặc effectively final, nhưng đối tượng mà biến ấy trỏ tới vẫn có thể mutable. Khi cần dữ liệu ổn định, hãy xem tính bất biến của kiểu, quan hệ nhiều tham chiếu, sao chép phòng vệ và kiểu phần tử. Khi dùng chung trạng thái giữa nhiều luồng, hãy đánh giá tính an toàn đồng thời độc lập với từ khóa final.
+With lambdas, a captured local variable must be final or effectively final, yet the object it points to may still be mutable. When stable data is required, examine type immutability, aliasing across references, defensive copying, and element types. When sharing state across multiple threads, evaluate concurrency safety independently of the final keyword.

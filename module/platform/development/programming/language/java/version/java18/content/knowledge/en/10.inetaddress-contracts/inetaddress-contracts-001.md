@@ -1,71 +1,71 @@
-# Phân giải hostname trong Java và vai trò của resolver hệ điều hành hoặc provider tùy biến
+# Hostname Resolution in Java and the Role of the OS Resolver or Custom Provider
 
-> **Phạm vi:** Hợp đồng `java.net.InetAddress` và cơ chế `java.net.spi.InetAddressResolverProvider` được đưa vào Java 18 (JEP 418), vẫn hiện diện trong các JDK hiện đại. Bài tập trung vào cách tên máy được đổi thành địa chỉ IP, điều gì do hệ điều hành quyết định, khi nào nên thay resolver, và những giới hạn cần kiểm chứng trong ứng dụng thực tế.
+> **Scope:** The `java.net.InetAddress` contract and the `java.net.spi.InetAddressResolverProvider` mechanism introduced in Java 18 (JEP 418), still present in modern JDKs. This lesson focuses on how hostnames are translated into IP addresses, what is decided by the operating system, when to replace the resolver, and the limitations that need to be verified in real-world applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **hostname**, **địa chỉ IPv4/IPv6**, **phân giải xuôi** (hostname → IP) và **phân giải ngược** (IP → hostname).
-2. Sử dụng đúng `InetAddress.getByName`, `getAllByName`, `getHostAddress`, `getHostName` và `getCanonicalHostName`; nhận biết kết quả phụ thuộc môi trường.
-3. Giải thích cách Java 18+ chọn **resolver mặc định của JDK** hoặc một **`InetAddressResolverProvider` do ứng dụng cung cấp**.
-4. Hiểu bộ nhớ đệm phân giải tên, chính sách IPv4/IPv6, lỗi `UnknownHostException` và cách kiểm thử không phụ thuộc DNS công cộng.
-5. Viết một provider nhỏ, ủy quyền các tên không xử lý cho resolver mặc định mà không gây đệ quy.
+1. Distinguish between a **hostname**, an **IPv4/IPv6 address**, a **forward lookup** (hostname → IP), and a **reverse lookup** (IP → hostname).
+2. Properly use `InetAddress.getByName`, `getAllByName`, `getHostAddress`, `getHostName`, and `getCanonicalHostName`; recognize environment-dependent results.
+3. Explain how Java 18+ selects the **JDK built-in resolver** or an **application-provided `InetAddressResolverProvider`**.
+4. Understand name resolution caching, IPv4/IPv6 policies, `UnknownHostException` errors, and how to test without relying on public DNS.
+5. Write a small provider that delegates unhandled names to the default resolver without causing recursion.
 
-## 2. InetAddress giải quyết bài toán gì?
+## 2. What Problem Does InetAddress Solve?
 
-Ứng dụng thường biết tên dịch vụ như `api.example.com` nhưng tầng mạng cần địa chỉ IP để kết nối. `InetAddress` là mô hình địa chỉ IP của Java; các phương thức tra cứu của nó chuyển tên máy thành một hoặc nhiều đối tượng `Inet4Address` / `Inet6Address`. Một tên có thể trỏ tới nhiều IP và danh sách có thể thay đổi theo thời gian, vùng mạng, bản ghi DNS hoặc chính sách resolver.
+Applications typically know a service name such as `api.example.com`, while the network layer needs an IP address to connect. `InetAddress` is Java's IP address model; its lookup methods translate a hostname into one or more `Inet4Address` / `Inet6Address` objects. A single name may point to multiple IPs, and the list may change over time, network zone, DNS records, or resolver policy.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Hostname | Tên logic cần phân giải | `api.example.com` |
-| IPv4 / IPv6 literal | Địa chỉ IP đã ở dạng văn bản | `192.0.2.10` / `2001:db8::10` |
-| Forward lookup | Tìm IP từ hostname | `api.example.com → [IPv4, IPv6, …]` |
-| Reverse lookup | Tìm tên từ địa chỉ IP | `192.0.2.10 → tên máy, nếu có` |
-| Resolver | Thành phần thực hiện việc tra cứu | Resolver mặc định của JDK hoặc provider tùy biến |
+| Hostname | Logical name to be resolved | `api.example.com` |
+| IPv4 / IPv6 literal | IP address already in text form | `192.0.2.10` / `2001:db8::10` |
+| Forward lookup | Finding IPs from a hostname | `api.example.com → [IPv4, IPv6, …]` |
+| Reverse lookup | Finding a name from an IP address | `192.0.2.10 → hostname, if available` |
+| Resolver | Component that performs the lookup | JDK default resolver or custom provider |
 
-`192.0.2.0/24` và `2001:db8::/32` là các dải địa chỉ dành cho tài liệu; chúng được dùng dưới đây để minh họa, **không phải** địa chỉ máy chủ Internet dùng trong sản xuất.
+`192.0.2.0/24` and `2001:db8::/32` are address ranges reserved for documentation; they are used below for illustration, **not** as production Internet server addresses.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng gọi InetAddress.getAllByName(host)"] --> B["Kiểm tra cache phân giải tên của JVM"]
-    B -->|Cache còn hiệu lực| C["Trả về địa chỉ hoặc lỗi đã lưu"]
-    B -->|Cần tra cứu| D["Resolver hệ thống của JVM"]
-    D --> E{"Resolver tùy biến đã được chọn?"}
-    E -->|Có| F["InetAddressResolver từ provider"]
-    E -->|Không| G["Resolver tích hợp của JDK"]
-    F -->|"Có thể ủy quyền"| G
-    G --> H["Cấu hình hệ điều hành / hosts / dịch vụ tên"]
-    F --> I["Kết quả hoặc UnknownHostException"]
+    A["Application calls InetAddress.getAllByName(host)"] --> B["Check JVM name resolution cache"]
+    B -->|Cache still valid| C["Return cached address or error"]
+    B -->|Lookup needed| D["JVM system-wide resolver"]
+    D --> E{"Custom resolver selected?"}
+    E -->|Yes| F["InetAddressResolver from provider"]
+    E -->|No| G["JDK built-in resolver"]
+    F -->|"May delegate"| G
+    G --> H["OS configuration / hosts / naming services"]
+    F --> I["Result or UnknownHostException"]
     H --> I
-    I --> J["Cache theo chính sách và trả về ứng dụng"]
+    I --> J["Cache per policy and return to application"]
 ```
 
-Sơ đồ mô tả luồng tra cứu thông thường. Cache có thể trả lời trước khi resolver được gọi; một số thao tác với **IP literal** chỉ kiểm tra cú pháp hoặc tạo đối tượng mà không cần truy vấn tên.
+The diagram illustrates the typical lookup flow. The cache may answer before the resolver is called; some operations with **IP literals** only check syntax or create objects without performing a name query.
 
-## 3. Hợp đồng API: phương thức nào thực sự tra cứu?
+## 3. API Contract: Which Methods Actually Perform Lookups?
 
-| API | Hợp đồng cần nhớ |
+| API | Contract to remember |
 |---|---|
-| `InetAddress.getByName(host)` | Phân giải hostname và trả về **một** địa chỉ trong tập kết quả; `UnknownHostException` khi không phân giải được. |
-| `InetAddress.getAllByName(host)` | Trả về **mảng địa chỉ** ứng với tên máy theo resolver và chính sách lựa chọn/thứ tự địa chỉ của JVM. Không giả định mảng có số phần tử hay thứ tự cố định. |
-| `address.getHostAddress()` | Trả về **chuỗi IP** của đối tượng hiện tại; không cần reverse lookup. |
-| `address.getHostName()` | Trả lại tên đã gắn với đối tượng nếu có; nếu chưa biết tên, có thể thực hiện reverse lookup. |
-| `address.getCanonicalHostName()` | Thử tìm tên đầy đủ qua resolver bằng reverse lookup; nếu không tìm được thì có thể trả về chính chuỗi IP. |
-| `InetAddress.getByAddress(bytes)` | Tạo đối tượng từ **4 byte IPv4** hoặc **16 byte IPv6**; không truy vấn DNS, báo lỗi nếu độ dài sai. |
-| `InetAddress.getLoopbackAddress()` | Lấy địa chỉ loopback thích hợp (`127.0.0.1` hoặc `::1`); phù hợp các phép kiểm tra cục bộ. |
-| `InetAddress.getLocalHost()` | Lấy tên host của máy hiện tại rồi phân giải; không đảm bảo trả về IP của giao diện mạng mà ứng dụng kỳ vọng. |
+| `InetAddress.getByName(host)` | Resolves the hostname and returns **one** address from the result set; `UnknownHostException` when it cannot be resolved. |
+| `InetAddress.getAllByName(host)` | Returns an **array of addresses** matching the hostname according to the resolver and JVM address selection/ordering policy. Do not assume a fixed number of elements or a fixed order. |
+| `address.getHostAddress()` | Returns the **IP string** of the current object; does not require a reverse lookup. |
+| `address.getHostName()` | Returns the name already attached to the object if present; if the name is unknown, may perform a reverse lookup. |
+| `address.getCanonicalHostName()` | Attempts to find the fully qualified domain name via the resolver using a reverse lookup; if not found, may return the IP string itself. |
+| `InetAddress.getByAddress(bytes)` | Creates an object from **4 IPv4 bytes** or **16 IPv6 bytes**; does not query DNS, throws an error if the length is invalid. |
+| `InetAddress.getLoopbackAddress()` | Gets the appropriate loopback address (`127.0.0.1` or `::1`); suitable for local checks. |
+| `InetAddress.getLocalHost()` | Gets the current machine's hostname and resolves it; not guaranteed to return the IP of the network interface the application expects. |
 
-Một vài chi tiết dễ nhầm:
+A few easily confused details:
 
-- `getByName("192.0.2.10")` và `getByName("2001:db8::10")` nhận **IP literal** và chỉ xác minh dạng địa chỉ, không cần hỏi DNS. Từ **JDK 22** có thêm `InetAddress.ofLiteral(String)` để phân tích literal một cách rõ ràng; khi viết mã chạy trên Java 18, dùng API đã có từ Java 18 như `getByAddress` cho tình huống cần chắc chắn không tra cứu tên.
-- `getByName(null)` hoặc `getByName("")` trả về địa chỉ loopback theo hợp đồng API. Vì vậy, **tự kiểm tra hostname rỗng** nếu đầu vào bắt buộc phải là tên dịch vụ hợp lệ; không để đầu vào rỗng vô tình trở thành kết nối đến máy cục bộ.
-- `getByName` không đồng nghĩa với mở kết nối TCP, kiểm tra cổng dịch vụ hay xác minh chứng chỉ TLS. Phân giải thành công không có nghĩa dịch vụ có thể truy cập.
-- `getHostName` có thể trả về tên vốn đã được ghi nhớ, nên không thích hợp để bắt buộc kiểm tra bản ghi reverse. `getCanonicalHostName` có thể thử reverse nhưng **không phải** cơ chế xác thực danh tính máy chủ.
+- `getByName("192.0.2.10")` and `getByName("2001:db8::10")` accept an **IP literal** and only verify the address format without querying DNS. Starting in **JDK 22**, `InetAddress.ofLiteral(String)` is available to parse literals explicitly; when writing code targeting Java 18, use APIs available since Java 18 such as `getByAddress` for situations where you need to be certain no name lookup occurs.
+- `getByName(null)` or `getByName("")` returns the loopback address per the API contract. Therefore, **explicitly check for empty hostnames** if the input must be a valid service name; do not let an empty input inadvertently become a connection to the local machine.
+- `getByName` is not synonymous with opening a TCP connection, checking a service port, or verifying a TLS certificate. Successful resolution does not mean the service is reachable.
+- `getHostName` may return a name that was already remembered, so it is not suitable for forcing a reverse record check. `getCanonicalHostName` may attempt a reverse lookup, but it is **not** a mechanism for authenticating server identity.
 
-### Ví dụ A: quan sát kết quả phân giải
+### Example A: Observing Resolution Results
 
-Chạy `HostnameLookup.java` trên **JDK 18 trở lên**:
+Run `HostnameLookup.java` on **JDK 18 or later**:
 
 ```java
 import java.net.InetAddress;
@@ -75,7 +75,7 @@ public class HostnameLookup {
     public static void main(String[] args) {
         String host = args.length > 0 ? args[0] : "localhost";
         if (host.isBlank()) {
-            throw new IllegalArgumentException("Hostname không được rỗng");
+            throw new IllegalArgumentException("Hostname must not be blank");
         }
 
         try {
@@ -87,23 +87,23 @@ public class HostnameLookup {
                         address.getClass().getSimpleName());
             }
         } catch (UnknownHostException e) {
-            System.err.println("Không phân giải được host: " + host);
-            // Có thể do tên không tồn tại, dịch vụ tên lỗi, mạng lỗi, v.v.
+            System.err.println("Could not resolve host: " + host);
+            // Could be due to nonexistent name, naming service failure, network failure, etc.
         }
     }
 }
 ```
 
-Chạy bằng Java source-file launcher:
+Run using the Java source-file launcher:
 
 ```text
 java HostnameLookup.java localhost
 java HostnameLookup.java example.com
 ```
 
-`localhost` thường có sẵn trong cấu hình hệ điều hành; `example.com` cần môi trường có khả năng phân giải tên bên ngoài. Số lượng IP và thứ tự in ra **có thể khác nhau** giữa các máy và lần chạy; không lấy ví dụ này làm phép kiểm thử với kết quả IP cố định.
+`localhost` is usually present in the operating system configuration; `example.com` requires an environment capable of resolving external names. The number of IPs and the printed order **may vary** across machines and runs; do not treat this example as a test with fixed IP results.
 
-### Ví dụ B: tạo IP không phụ thuộc DNS
+### Example B: Creating an IP Without Relying on DNS
 
 ```java
 import java.net.InetAddress;
@@ -120,25 +120,25 @@ public class LiteralAddress {
 }
 ```
 
-Đừng dùng `getCanonicalHostName()` trong phép thử này nếu muốn giữ nó độc lập với reverse lookup.
+Do not use `getCanonicalHostName()` in this test if you want to keep it independent of reverse lookups.
 
-## 4. Resolver mặc định: Java ủy quyền cho môi trường chạy
+## 4. Default Resolver: Java Delegates to the Runtime Environment
 
-Nếu ứng dụng không đăng ký provider phù hợp, `InetAddress` dùng **resolver tích hợp của JDK**. Resolver này thường gọi các cơ chế tra cứu tên của nền tảng; nó có thể sử dụng cấu hình mạng cục bộ, tệp `hosts` và các dịch vụ tên như DNS tùy hệ điều hành. Do đó, không thể suy luận đơn giản rằng *mỗi lần* `getAllByName` đều gửi một truy vấn DNS ra mạng.
+If the application does not register a suitable provider, `InetAddress` uses the **JDK built-in resolver**. This resolver typically calls the platform's name lookup mechanisms; it may use local network configuration, the `hosts` file, and naming services such as DNS depending on the operating system. Therefore, one cannot simply infer that *every* `getAllByName` call sends a DNS query over the network.
 
-Trên một số hệ điều hành, thứ tự tìm tên và nguồn dữ liệu chịu ảnh hưởng của tệp cấu hình hosts, cơ chế tra cứu tên của hệ thống, DNS server, search domain, VPN hoặc cấu hình mạng container. Hành vi cụ thể do nền tảng quyết định; Java không hứa rằng kết quả của các môi trường này giống nhau.
+On some operating systems, the lookup order and data sources are influenced by the hosts configuration file, system name lookup mechanisms, DNS servers, search domains, VPNs, or container network configurations. Exact behavior is determined by the platform; Java does not promise that results across these environments will be identical.
 
-**Hệ quả thực tế:**
+**Practical consequences:**
 
-1. Bản ghi `api.internal` có thể phân giải được trong VPN doanh nghiệp nhưng báo `UnknownHostException` ở máy không kết nối VPN.
-2. Một hostname có thể trả về cả bản ghi A (IPv4) và AAAA (IPv6); phiên bản JDK, khả năng mạng và chính sách ưu tiên địa chỉ ảnh hưởng kết quả trả về.
-3. Dịch vụ DNS đổi IP nhưng tiến trình Java vẫn có thể nhìn thấy bản ghi cũ do **cache của JVM** hoặc cache ở tầng hệ điều hành/resolver.
-4. `nslookup` / `dig` trực tiếp hỏi DNS có thể không phản ánh cùng chuỗi nguồn dữ liệu mà cơ chế tra cứu tên của hệ điều hành đang dùng. Khi chẩn đoán, so sánh cả kết quả chạy **ngay trong JVM**.
+1. An `api.internal` record may resolve inside a corporate VPN but throw `UnknownHostException` on a machine not connected to the VPN.
+2. A hostname may return both A (IPv4) and AAAA (IPv6) records; the JDK version, network capabilities, and address preference policy affect the returned results.
+3. A DNS service may change an IP, yet a Java process may still see the old record due to the **JVM cache** or caching at the OS/resolver layer.
+4. `nslookup` / `dig` querying DNS directly may not reflect the same chain of data sources used by the OS name lookup mechanism. When diagnosing, compare results running **directly inside the JVM** as well.
 
-Một lựa chọn hữu ích khi **kiểm thử mapping cục bộ** là hệ thống property `jdk.net.hosts.file`. Khi cấu hình nó, JDK sử dụng tệp hosts được chỉ định để phân giải tên theo cơ chế riêng, thay cho resolver hệ thống thông thường. Ví dụ:
+A useful option when **testing local mappings** is the `jdk.net.hosts.file` system property. When configured, the JDK uses the specified hosts file to resolve names through its own mechanism instead of the normal system resolver. For example:
 
 ```text
-# Nội dung tệp lab-hosts (định dạng hosts)
+# Contents of lab-hosts file (hosts format)
 192.0.2.10 api.lab.test
 ```
 
@@ -146,40 +146,40 @@ Một lựa chọn hữu ích khi **kiểm thử mapping cục bộ** là hệ t
 java -Djdk.net.hosts.file=lab-hosts HostnameLookup.java api.lab.test
 ```
 
-Nếu tệp chỉ định không tồn tại hoặc không có hostname cần tìm, lần tra cứu tương ứng có thể nhận `UnknownHostException`; không mặc định rơi về DNS hệ điều hành. Đây là công cụ kiểm thử có phạm vi tên hữu hạn, không phải cơ chế thay thế toàn bộ hệ thống phân giải tên cho ứng dụng sản xuất. Khi kiểm thử **provider tùy biến**, không bật `jdk.net.hosts.file` vì cấu hình này có thể làm JDK chọn resolver tệp hosts thay vì provider.
+If the specified file does not exist or does not contain the target hostname, the corresponding lookup may receive `UnknownHostException`; it does not fall back to the OS DNS by default. This is a testing tool with a finite name scope, not a mechanism to replace the entire name resolution system for production applications. When testing a **custom provider**, do not enable `jdk.net.hosts.file` because this configuration may cause the JDK to select the hosts file resolver instead of the provider.
 
-## 5. Java 18: InetAddressResolverProvider tùy biến hoạt động ra sao?
+## 5. Java 18: How Does a Custom InetAddressResolverProvider Work?
 
-Từ **Java 18**, JEP 418 bổ sung SPI công khai:
+Starting in **Java 18**, JEP 418 adds a public SPI:
 
-- `java.net.spi.InetAddressResolverProvider`: một **factory** tạo resolver. Lớp triển khai cần constructor không tham số và hai phương thức `get(Configuration)`, `name()`.
-- `java.net.spi.InetAddressResolver`: hợp đồng tra cứu xuôi `lookupByName(String, LookupPolicy)` và tra cứu ngược `lookupByAddress(byte[])`.
-- `Configuration.builtinResolver()`: cho phép provider ủy quyền những tên không tự xử lý về resolver tích hợp, không phải gọi lại `InetAddress.getByName`.
-- `Configuration.lookupLocalHostName()`: truy xuất tên host cục bộ từ cấu hình hệ thống khi thật sự cần.
-- `LookupPolicy`: mô tả họ địa chỉ IPv4/IPv6 cần trả về và thứ tự ưu tiên. Provider có trách nhiệm tôn trọng chính sách đó.
+- `java.net.spi.InetAddressResolverProvider`: a **factory** that creates a resolver. The implementing class requires a no-arg constructor and two methods: `get(Configuration)` and `name()`.
+- `java.net.spi.InetAddressResolver`: the forward lookup contract `lookupByName(String, LookupPolicy)` and reverse lookup contract `lookupByAddress(byte[])`.
+- `Configuration.builtinResolver()`: allows a provider to delegate unhandled names to the built-in resolver without calling back into `InetAddress.getByName`.
+- `Configuration.lookupLocalHostName()`: retrieves the local hostname from system configuration when truly needed.
+- `LookupPolicy`: describes the IPv4/IPv6 address families to return and their priority order. The provider is responsible for respecting this policy.
 
-**Điểm quan trọng:** Java chọn **một resolver cho cả JVM**, thông qua `ServiceLoader` bằng system class loader khi phát sinh lần lookup đầu tiên sau khi VM khởi tạo đầy đủ. Provider đầu tiên tìm thấy sẽ được dùng; thứ tự tìm nhiều provider **không được bảo đảm**. Nếu không có provider, dùng resolver mặc định. Nếu `get(Configuration)` của provider lỗi, lỗi được chuyển cho lời gọi kích hoạt lookup; không được giả định JDK tự động bỏ qua provider lỗi. Lookup rất sớm trong quá trình boot có thể dùng resolver tích hợp.
+**Key point:** Java selects **one resolver for the entire JVM**, via `ServiceLoader` using the system class loader when the first lookup occurs after the VM is fully initialized. The first provider found will be used; the discovery order among multiple providers is **not guaranteed**. If no provider is present, the default resolver is used. If a provider's `get(Configuration)` throws an error, the error is propagated to the call that triggered the lookup; do not assume the JDK automatically skips a broken provider. Very early lookups during boot may use the built-in resolver.
 
-Không có API công khai theo hợp đồng này để đổi provider theo từng lời gọi `getByName` hay hot-swap resolver đang chạy. Hãy xem provider là cấu hình **phạm vi tiến trình**, và tạo JVM mới khi thử thay đổi đăng ký.
+There is no public API under this contract to switch providers per `getByName` call or hot-swap the running resolver. Treat the provider as a **process-wide** configuration, and launch a new JVM when testing registration changes.
 
-### 5.1. Hiểu chính xác LookupPolicy
+### 5.1. Understanding LookupPolicy Accurately
 
-`lookupByName` nhận `LookupPolicy` với các bit đặc tính:
+`lookupByName` receives a `LookupPolicy` with characteristic bits:
 
-| Hằng số | Ý nghĩa |
+| Constant | Meaning |
 |---|---|
-| `LookupPolicy.IPV4` | Cần tra cứu/trả về IPv4. |
-| `LookupPolicy.IPV6` | Cần tra cứu/trả về IPv6. |
-| `LookupPolicy.IPV4_FIRST` | Khi có cả hai họ địa chỉ, ưu tiên IPv4 trong thứ tự kết quả. |
-| `LookupPolicy.IPV6_FIRST` | Khi có cả hai họ địa chỉ, ưu tiên IPv6 trong thứ tự kết quả. |
+| `LookupPolicy.IPV4` | Must look up/return IPv4. |
+| `LookupPolicy.IPV6` | Must look up/return IPv6. |
+| `LookupPolicy.IPV4_FIRST` | When both address families are present, prioritize IPv4 in the result order. |
+| `LookupPolicy.IPV6_FIRST` | When both address families are present, prioritize IPv6 in the result order. |
 
-Đọc bằng `policy.characteristics()` và kiểm tra các bit bằng phép `&`. `IPV4` và `IPV6` có thể kết hợp; `IPV4_FIRST` và `IPV6_FIRST` biểu đạt **thứ tự**, không có nghĩa chỉ tra cứu duy nhất họ địa chỉ đó. Nếu không có bit FIRST, giữ thứ tự hệ thống. Khi trả về nhiều địa chỉ, provider phải lọc và sắp xếp phù hợp; nếu không có địa chỉ thuộc họ được yêu cầu thì ném `UnknownHostException`.
+Read using `policy.characteristics()` and check bits with the `&` operator. `IPV4` and `IPV6` can be combined; `IPV4_FIRST` and `IPV6_FIRST` express **ordering**, not that only that single address family should be looked up. If neither FIRST bit is set, preserve system order. When returning multiple addresses, the provider must filter and order them appropriately; if no address belongs to the requested family, throw `UnknownHostException`.
 
-### 5.2. Ví dụ provider: chỉ ánh xạ một hostname thử nghiệm
+### 5.2. Provider Example: Mapping Only One Test Hostname
 
-Ví dụ dùng địa chỉ dành cho tài liệu `192.0.2.10` và tên `api.lab.test`. Provider trả lời tên này, xử lý chiều reverse của IP thử nghiệm, còn tất cả trường hợp khác ủy quyền resolver mặc định. Mã chỉ sử dụng API đã có trên **Java 18**.
+The example uses the documentation address `192.0.2.10` and name `api.lab.test`. The provider answers for this name, handles the reverse direction for the test IP, and delegates all other cases to the default resolver. The code uses only APIs available in **Java 18**.
 
-Tạo `src/main/java/demo/resolver/LabResolverProvider.java`:
+Create `src/main/java/demo/resolver/LabResolverProvider.java`:
 
 ```java
 package demo.resolver;
@@ -203,7 +203,7 @@ public final class LabResolverProvider extends InetAddressResolverProvider {
 
     @Override
     public InetAddressResolver get(Configuration configuration) {
-        // Lấy delegate trực tiếp: không gọi InetAddress.getByName ở đây.
+        // Get the delegate directly: do not call InetAddress.getByName here.
         InetAddressResolver builtin = configuration.builtinResolver();
 
         return new InetAddressResolver() {
@@ -214,7 +214,7 @@ public final class LabResolverProvider extends InetAddressResolverProvider {
                     return builtin.lookupByName(host, policy);
                 }
 
-                // Mapping chỉ có IPv4; phải tôn trọng họ địa chỉ được yêu cầu.
+                // IPv4-only mapping; must respect the requested address family.
                 if ((policy.characteristics() & LookupPolicy.IPV4) == 0) {
                     throw new UnknownHostException(host);
                 }
@@ -234,7 +234,7 @@ public final class LabResolverProvider extends InetAddressResolverProvider {
 }
 ```
 
-Tạo `src/main/java/demo/App.java`:
+Create `src/main/java/demo/App.java`:
 
 ```java
 package demo;
@@ -250,40 +250,40 @@ public final class App {
 }
 ```
 
-Đăng ký provider với `ServiceLoader` bằng file **không có đuôi mở rộng**:
+Register the provider with `ServiceLoader` using a file **with no extension**:
 
 ```text
 src/main/resources/META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung đúng một dòng:
+With exact one-line content:
 
 ```text
 demo.resolver.LabResolverProvider
 ```
 
-Với dự án Maven/Gradle thông dụng, tài nguyên trong `src/main/resources` được đóng gói vào classpath lúc chạy; hãy xác minh file `META-INF/services/java.net.spi.InetAddressResolverProvider` thực sự có trong output hoặc JAR. Với **named module**, có thể đăng ký bằng chỉ thị `provides java.net.spi.InetAddressResolverProvider with demo.resolver.LabResolverProvider;` trong `module-info.java` và bảo đảm module cung cấp provider được đưa vào cấu hình runtime. Hai hình thức đăng ký là các cách triển khai theo môi trường build; ví dụ mã ở trên dùng classpath.
+In common Maven/Gradle projects, resources in `src/main/resources` are packaged onto the runtime classpath; verify that `META-INF/services/java.net.spi.InetAddressResolverProvider` is actually present in the build output or JAR. For a **named module**, you can register via `provides java.net.spi.InetAddressResolverProvider with demo.resolver.LabResolverProvider;` in `module-info.java` and ensure the module providing the provider is included in the runtime configuration. The two registration forms are deployment methods depending on the build environment; the code example above uses the classpath.
 
-**Tránh các lỗi thường gặp:**
+**Avoid common pitfalls:**
 
-- Không gọi `InetAddress.getAllByName(host)` hay `getByName(host)` để "fallback" **bên trong** `lookupByName`: lời gọi lại sẽ đi qua chính resolver tùy biến và có thể lặp vô hạn.
-- Trong `get(Configuration)`, tránh thao tác làm phát sinh lookup, tải lớp phức tạp hay giữ khóa dài; việc khởi tạo provider có thể gây vòng phụ thuộc hoặc deadlock.
-- Nếu provider chỉ khai báo một IPv4 như ví dụ, không trả IPv4 khi `LookupPolicy` yêu cầu riêng IPv6. Provider thực tế còn cần xử lý đầy đủ thứ tự trả về, chuẩn hóa hostname, lỗi backend và quan sát vận hành.
-- Không dựa vào thứ tự các provider nếu ứng dụng có nhiều bản triển khai trên classpath/module path.
+- Do not call `InetAddress.getAllByName(host)` or `getByName(host)` to "fall back" **inside** `lookupByName`: the callback will go through the custom resolver itself and may cause infinite recursion.
+- In `get(Configuration)`, avoid operations that trigger lookups, complex class loading, or holding locks for a long time; provider initialization can cause dependency cycles or deadlocks.
+- If a provider only declares an IPv4 address like the example, do not return IPv4 when `LookupPolicy` requests IPv6 only. A real-world provider also needs to handle full result ordering, hostname normalization, backend errors, and operational observability.
+- Do not rely on provider ordering if the application has multiple implementations on the classpath/module path.
 
-**Khi nào cần provider tùy biến?** Khi một tiến trình Java cần chính sách phân giải chuyên biệt, ví dụ service discovery trong mạng nội bộ, mapping ở môi trường thử nghiệm, backend tên máy riêng hoặc lớp ghi nhận/giám sát lookup. Với ứng dụng thông thường, ưu tiên dùng resolver tích hợp và cấu hình mạng chuẩn của môi trường chạy.
+**When do you need a custom provider?** When a Java process needs a specialized resolution policy, such as service discovery in an internal network, mappings in a test environment, a custom hostname backend, or a lookup logging/monitoring layer. For typical applications, prefer using the built-in resolver and standard runtime network configuration.
 
-## 6. Cache phân giải tên là một phần của hợp đồng vận hành
+## 6. Name Resolution Caching Is Part of the Operational Contract
 
-`InetAddress` duy trì cache cho lookup thành công và không thành công. Ngoài ra hệ điều hành hoặc dịch vụ tên phía sau cũng có thể có cache, nên thay đổi DNS có thể không xuất hiện ngay trong ứng dụng.
+`InetAddress` maintains a cache for both successful and unsuccessful lookups. In addition, the underlying OS or naming service may also have its own cache, so DNS changes may not appear immediately in the application.
 
-| Java security property | Tác dụng | Ngữ nghĩa giá trị |
+| Java security property | Effect | Value semantics |
 |---|---|---|
-| `networkaddress.cache.ttl` | Thời gian giữ kết quả phân giải **thành công** | Số giây; `0` không cache; số âm là giữ vô hạn. Mặc định phụ thuộc implementation/cấu hình. |
-| `networkaddress.cache.negative.ttl` | Thời gian giữ lookup **thất bại** | Số giây; `0` không cache, số âm giữ vô hạn; mặc định thường là `10` giây theo tài liệu JDK. |
-| `networkaddress.cache.stale.ttl` | Cho phép dùng kết quả thành công đã cũ khi làm mới không thành công | `0`/không đặt là tắt; giá trị dương là thời gian lưu kết quả stale; tương tác với TTL thành công. |
+| `networkaddress.cache.ttl` | Duration to keep **successful** resolution results | Seconds; `0` means no caching; negative number caches forever. Default depends on implementation/configuration. |
+| `networkaddress.cache.negative.ttl` | Duration to keep **failed** lookups | Seconds; `0` means no caching, negative number caches forever; default is typically `10` seconds per JDK documentation. |
+| `networkaddress.cache.stale.ttl` | Allows using a stale successful result when refresh fails | `0`/unset disables it; positive value is the duration to keep stale results; interacts with the positive TTL. |
 
-Ba khóa này là **security properties** của Java, không cấu hình trực tiếp bằng `-Dnetworkaddress.cache.ttl=...` hoặc `System.setProperty("networkaddress.cache.ttl", ...)`. Có thể thiết lập trong cấu hình bảo mật của JDK hoặc qua file security properties nạp lúc khởi động. Ví dụ một file `resolver-security.properties` cho thí nghiệm:
+These three keys are Java **security properties**, not configured directly via `-Dnetworkaddress.cache.ttl=...` or `System.setProperty("networkaddress.cache.ttl", ...)`. They can be set in the JDK's security configuration or via a security properties file loaded at startup. Example of a `resolver-security.properties` file for experimentation:
 
 ```properties
 networkaddress.cache.ttl=30
@@ -295,50 +295,50 @@ networkaddress.cache.stale.ttl=0
 java -Djava.security.properties=resolver-security.properties -cp <classpath> demo.App
 ```
 
-Đây là **giá trị minh họa**, không phải khuyến cáo chung cho mọi hệ thống. TTL ngắn khiến backend được hỏi thường xuyên hơn; TTL dài làm ứng dụng chậm nhận thay đổi IP. Hãy đặt cấu hình trước lần lookup đầu tiên và kiểm chứng trên đúng bản JDK đang triển khai.
+These are **illustrative values**, not a general recommendation for all systems. A short TTL causes the backend to be queried more frequently; a long TTL makes the application slow to pick up IP changes. Set the configuration before the first lookup and verify on the exact JDK being deployed.
 
-## 7. IPv4, IPv6 và thứ tự địa chỉ
+## 7. IPv4, IPv6, and Address Ordering
 
-Trên nền tảng hỗ trợ cả hai họ địa chỉ, các property hệ thống sau có thể ảnh hưởng cách Java chọn socket và sắp xếp địa chỉ:
+On platforms that support both address families, the following system properties can affect how Java selects sockets and orders addresses:
 
-- `java.net.preferIPv6Addresses=true`: ưu tiên địa chỉ IPv6 khi thích hợp; `system`: giữ thứ tự mà system-wide resolver trả về; `false`: thông thường ưu tiên IPv4.
-- `java.net.preferIPv4Stack=true`: yêu cầu dùng IPv4 stack; không phù hợp nếu cần kết nối các đích chỉ có IPv6.
+- `java.net.preferIPv6Addresses=true`: prefers IPv6 addresses when appropriate; `system`: preserves the order returned by the system-wide resolver; `false`: normally prefers IPv4.
+- `java.net.preferIPv4Stack=true`: requests using the IPv4 stack; unsuitable if connecting to IPv6-only targets is required.
 
-Các tùy chọn này được đọc **khi khởi động JVM**. Ví dụ:
+These options are read **at JVM startup**. For example:
 
 ```text
 java -Djava.net.preferIPv6Addresses=system HostnameLookup.java example.com
 ```
 
-Đừng coi thứ tự IP do `getAllByName` trả về là hợp đồng cố định. Nếu hệ thống phải kết nối tin cậy trên nhiều địa chỉ, thiết kế chiến lược kết nối/fallback phù hợp; đừng mặc định chỉ chọn phần tử `[0]` và coi đó là địa chỉ lâu dài của dịch vụ.
+Do not treat the IP order returned by `getAllByName` as a fixed contract. If a system must connect reliably across multiple addresses, design an appropriate connection/fallback strategy; do not simply pick element `[0]` by default and assume it is the service's long-term address.
 
-## 8. Xử lý lỗi, hiệu năng và an toàn
+## 8. Error Handling, Performance, and Safety
 
-| Hiện tượng | Ý nghĩa / hướng kiểm tra |
+| Symptom | Meaning / Diagnostic Direction |
 |---|---|
-| `UnknownHostException` | Resolver không trả được địa chỉ; có thể do hostname sai, cấu hình hosts/DNS, VPN, mạng, cache âm hoặc backend tùy biến. Ngoại lệ này **không chứng minh** host vĩnh viễn không tồn tại. |
-| Lookup thành công nhưng kết nối thất bại | Phân giải tên và kết nối TCP/TLS là các bước khác nhau; kiểm tra IP đích, cổng, route, firewall, TLS và timeout kết nối. |
-| Đổi DNS nhưng Java vẫn trả IP cũ | Kiểm tra cache JVM, cache hệ điều hành và cấu hình TTL trước khi kết luận provider lỗi. |
-| Chạy máy này được, máy khác lỗi | Đối chiếu bản JDK, cài đặt mạng, tệp hosts, VPN, DNS/search domain, khả năng IPv6 và danh sách provider được nạp. |
-| Lookup chậm | Các phương thức tra cứu theo tên của `InetAddress` có thể **chặn luồng gọi**; lập kế hoạch timeout/giới hạn luồng ở tầng ứng dụng thay vì giả định `getByName` có tham số timeout riêng. |
+| `UnknownHostException` | The resolver could not return an address; could be due to wrong hostname, hosts/DNS configuration, VPN, network, negative cache, or custom backend. This exception **does not prove** the host permanently does not exist. |
+| Lookup succeeds but connection fails | Name resolution and TCP/TLS connection are separate steps; check destination IP, port, route, firewall, TLS, and connection timeout. |
+| DNS changes but Java still returns the old IP | Check the JVM cache, OS cache, and TTL configuration before concluding the provider is broken. |
+| Works on one machine, fails on another | Compare JDK version, network settings, hosts file, VPN, DNS/search domain, IPv6 capability, and loaded providers. |
+| Slow lookup | Name-based lookup methods of `InetAddress` can **block the calling thread**; plan timeouts/thread limits at the application layer rather than assuming `getByName` has its own timeout parameter. |
 
-Khi nhận hostname từ bên ngoài, xác thực input theo yêu cầu nghiệp vụ trước khi phân giải. Nếu hostname dùng để quyết định kết nối đến mạng nội bộ hay tài nguyên nhạy cảm, cần kiểm soát **địa chỉ IP thực sự được kết nối**, vì tên có thể chuyển IP theo thời gian (DNS rebinding). Không sử dụng kết quả reverse lookup hoặc tên canonical làm bằng chứng danh tính/bảo mật; xác thực TLS và chính sách truy cập là bước khác.
+When receiving a hostname from an external source, validate the input against business requirements before resolving it. If the hostname is used to decide connections to an internal network or sensitive resources, control **the actual IP address being connected to**, because a name can change IP over time (DNS rebinding). Do not use reverse lookup results or canonical names as proof of identity/security; TLS verification and access policies are separate steps.
 
-## 9. Thực hành tự kiểm chứng
+## 9. Hands-on Self-Verification
 
-1. Chạy `HostnameLookup.java` với `localhost`, `example.com` và một tên chắc chắn không tồn tại trong miền `.invalid`. Ghi lại địa chỉ, thứ tự và `UnknownHostException` nếu có. Giải thích yếu tố môi trường nào ảnh hưởng kết quả.
-2. Thử `-Djava.net.preferIPv6Addresses=system` so với mặc định. Trên máy không có IPv6 hoặc hostname chỉ có một họ địa chỉ, giải thích vì sao kết quả có thể không đổi.
-3. Tạo `lab-hosts` với mapping `192.0.2.10 api.lab.test`, rồi chạy thử `-Djdk.net.hosts.file=lab-hosts`. Xác nhận rằng tên thử nghiệm hoạt động mà không cần đăng bản ghi DNS công cộng.
-4. Đăng ký `LabResolverProvider` bằng `META-INF/services`, mở JVM mới và chạy `demo.App`. Kết quả kỳ vọng là `192.0.2.10`. Thử một hostname khác để quan sát việc ủy quyền về resolver mặc định. Khi làm thử nghiệm này, **bỏ** `jdk.net.hosts.file`.
-5. Giả sử `api.lab.test` có IPv4 nhưng policy chỉ yêu cầu IPv6. Chỉ ra dòng code phải ném `UnknownHostException` và giải thích vì sao trả IPv4 sẽ vi phạm hợp đồng.
+1. Run `HostnameLookup.java` with `localhost`, `example.com`, and a name guaranteed not to exist in the `.invalid` domain. Record the addresses, order, and `UnknownHostException` if any. Explain which environmental factors affect the result.
+2. Compare `-Djava.net.preferIPv6Addresses=system` against the default. On a machine without IPv6 or for a hostname with only one address family, explain why the result may not change.
+3. Create `lab-hosts` with the mapping `192.0.2.10 api.lab.test`, then test with `-Djdk.net.hosts.file=lab-hosts`. Confirm that the test name works without registering a public DNS record.
+4. Register `LabResolverProvider` using `META-INF/services`, start a new JVM, and run `demo.App`. The expected result is `192.0.2.10`. Try another hostname to observe delegation to the default resolver. When doing this experiment, **remove** `jdk.net.hosts.file`.
+5. Suppose `api.lab.test` has an IPv4 address but the policy requests IPv6 only. Point out the line of code that must throw `UnknownHostException` and explain why returning IPv4 would violate the contract.
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích rõ nơi Java lấy dữ liệu phân giải tên, sự khác nhau giữa lookup xuôi/ngược, lý do cache làm kết quả khác thời điểm, cách thay resolver từ Java 18 và vì sao không có một thứ tự IP cố định cho mọi môi trường.
+**Completion criteria:** You can clearly explain where Java gets name resolution data, the difference between forward and reverse lookups, why caching causes results to differ over time, how to replace the resolver starting in Java 18, and why there is no single fixed IP order for all environments.
 
-## 10. Tài liệu chuẩn để đối chiếu
+## 10. Authoritative References
 
-- [`InetAddress` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): hợp đồng phân giải xuôi/ngược và cache.
-- [`InetAddressResolverProvider` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): thời điểm chọn provider và phạm vi JVM.
-- [`InetAddressResolver` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): hai phương thức lookup.
-- [`InetAddressResolver.LookupPolicy` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): bit IPv4/IPv6 và thứ tự kết quả.
-- [Networking Properties — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/doc-files/net-properties.html): cấu hình IPv4/IPv6 và cache.
-- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): thay đổi bổ sung từ Java 18.
+- [`InetAddress` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): forward/reverse resolution contract and caching.
+- [`InetAddressResolverProvider` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider selection timing and JVM scope.
+- [`InetAddressResolver` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): the two lookup methods.
+- [`InetAddressResolver.LookupPolicy` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): IPv4/IPv6 bits and result ordering.
+- [Networking Properties — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/doc-files/net-properties.html): IPv4/IPv6 and cache configuration.
+- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): changes added in Java 18.

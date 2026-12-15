@@ -1,297 +1,297 @@
-# Chọn cấu hình GC tối thiểu dựa trên bằng chứng — Java 15 và JDK hiện đại
+# Choosing a Minimal GC Configuration Based on Evidence — Java 15 and Modern JDKs
 
-## Mục tiêu
+## Objectives
 
-Một ứng dụng Java có thể dùng hàng chục cờ JVM để điều chỉnh garbage collection (GC). Nhưng **càng nhiều cờ không đồng nghĩa càng nhanh, càng ít GC pause hoặc càng ổn định**. Những heuristic mặc định của JVM được phát triển và thay đổi theo phiên bản; một cấu hình từng có ích cho workload khác hoặc JDK cũ có thể vô tác dụng, làm giảm hiệu năng, thậm chí không còn được hỗ trợ.
+A Java application can carry dozens of JVM flags to tune garbage collection (GC). Yet **more flags do not mean faster execution, fewer GC pauses, or greater stability**. JVM default heuristics evolve across releases; a setting that once helped another workload or an older JDK may be ineffective, hurt performance, or no longer be supported.
 
-Bài thuộc nhóm **Đo lường GC** của Java 15 và trả lời câu hỏi thực tế: **làm thế nào chọn cấu hình ít tùy chọn nhất nhưng vẫn đáp ứng các ràng buộc hiệu năng, bộ nhớ và độ tin cậy đã đo được?**
+This lesson belongs to the **GC Measurement** group in Java 15 and answers a practical question: **how do you select the configuration with the fewest options that still satisfies measured performance, memory, and reliability constraints?**
 
-Bạn sẽ học:
+You will learn to:
 
-1. Đặt mục tiêu có thể đo: **p99 latency, throughput, CPU, RSS, heap headroom, Full GC và allocation stalls**.
-2. Lấy **baseline mặc định**, không đoán JVM đã chọn collector hoặc heap size nào.
-3. Dùng **GC unified logging, JFR, JMX, OS/container metrics** để phân biệt triệu chứng với nguyên nhân.
-4. Thực hiện thí nghiệm **mỗi lần thay một giả thuyết/cấu hình nhỏ**, không sửa hàng loạt cờ.
-5. Phân biệt **G1 pause-time goal** với cam kết độ trễ thực tế; chỉ chọn ZGC khi có bằng chứng cần trade-off.
-6. Quyết định dựa trên **nhiều lần chạy, mọi SLO và giới hạn chi phí**, không nhìn mỗi con số GC pause.
-7. Chạy ví dụ **Java 17+** có mã nguồn đầy đủ, kiểm tra policy dựa trên dữ liệu đo và trả về cấu hình đạt mục tiêu với **ít flag nhất**.
+1. Set measurable goals: **p99 latency, throughput, CPU, RSS, heap headroom, Full GCs, and allocation stalls**.
+2. Capture a **default baseline**, rather than guessing which collector or heap size the JVM picked.
+3. Use **unified GC logging, JFR, JMX, and OS/container metrics** to separate symptoms from root causes.
+4. Run experiments changing **one small hypothesis/configuration at a time**, rather than tweaking batches of flags.
+5. Distinguish **G1 pause-time goals** from hard latency guarantees, choosing ZGC only when evidence justifies its trade-offs.
+6. Decide based on **multiple runs, all SLOs, and cost limits**, rather than looking at GC pause numbers alone.
+7. Run a **Java 17+** example with full source code that evaluates policies on measured data and selects a compliant configuration with the **fewest flags**.
 
-**Giới hạn kiến thức hiện hành:** Bài chỉ đề xuất cách đo và các cờ GC còn áp dụng trên JDK hiện đại. **ZGC từ JDK 24 chỉ còn chế độ generational**; không dùng tùy chọn điều khiển `ZGenerational` cũ. Những collector/cờ đã bị loại như CMS hoặc các mẹo nội bộ của JDK rất cũ không phải phương án cho cấu hình mới. Java 15 là ngữ cảnh của module; phần mã mẫu biên dịch với `--release 17` và chỉ dùng Java API ổn định.
+**Current knowledge scope:** This lesson recommends only measurement methods and GC flags applicable on modern JDKs. **From JDK 24 onward, ZGC is generational-only**; do not use legacy `ZGenerational` control options. Removed collectors/flags like CMS or archaic JDK-specific tricks are not options for new configurations. Java 15 is the module context; sample code compiles with `--release 17` and uses only stable Java APIs.
 
-## 1. “Tối thiểu” không phải “ít RAM nhất” hay “ít pause nhất”
+## 1. "Minimal" Does Not Mean "Least RAM" or "Lowest Pause"
 
-Trong thực hành, **cấu hình tối thiểu** có nghĩa:
+In practice, a **minimal configuration** means:
 
-> Trong các cấu hình có đủ bằng chứng và **đáp ứng đồng thời mọi điều kiện bắt buộc**, ưu tiên cấu hình ít override mặc định nhất, đơn giản nhất để giải thích, duy trì và nâng cấp.
+> Among configurations backed by sufficient evidence that **simultaneously satisfy all mandatory constraints**, prefer the one with the fewest overrides of defaults—simplest to explain, maintain, and upgrade.
 
-Đây là nguyên tắc vận hành, không phải thuật toán mặc định do JVM tự áp dụng.
+This is an operational principle, not a default algorithm applied automatically by the JVM.
 
-Một bộ tiêu chí ví dụ (số **minh họa**, không phải SLO chung):
+An example set of criteria (**illustrative numbers**, not universal SLOs):
 
-| Điều kiện bắt buộc | Ngưỡng ví dụ | Tại sao cần |
+| Mandatory condition | Example threshold | Why it is needed |
 | --- | ---: | --- |
-| API p99 latency | ≤ 40 ms | Bảo vệ trải nghiệm tại tail latency |
-| Throughput tại tải mục tiêu | ≥ 1.000 req/s | Không được giảm công suất chỉ để giảm GC pause |
-| CPU của tiến trình | ≤ 2,0 core-equivalents | Không vượt ngân sách CPU |
-| RSS đỉnh của tiến trình | ≤ 1.024 MiB | Không vượt memory budget dành cho tiến trình |
-| Full GC bất thường | 0 trong khoảng thử | Tránh những lần dừng dài hoặc sự cố thu gom |
-| Allocation stall không được phép | 0 trong khoảng thử | Phát hiện ứng dụng phải chờ cấp phát |
+| API p99 latency | ≤ 40 ms | Protects tail-latency user experience |
+| Throughput at target load | ≥ 1,000 req/s | Must not sacrifice capacity solely to shorten GC pauses |
+| Process CPU | ≤ 2.0 core-equivalents | Stays within the CPU budget |
+| Peak process RSS | ≤ 1,024 MiB | Stays within the process memory budget |
+| Abnormal Full GC | 0 in test window | Avoids long pauses or collection failures |
+| Allocation stalls disallowed | 0 in test window | Catches threads blocking on allocation |
 
-Các điều kiện trên phải được định nghĩa cho **tải, thời lượng và môi trường cụ thể**. Ví dụ, Full GC count không phải cùng một tín hiệu giữa mọi collector: cần hiểu log, hành vi cụ thể và bổ sung mục tiêu như OOM, allocation stall, GC failures theo công nghệ dùng.
+These conditions must be defined for a **specific load, duration, and environment**. For instance, Full GC count is not the same signal across all collectors: understand collector-specific logs and behaviors, and include OOMs, allocation stalls, or GC failures as appropriate.
 
-**Không tối ưu một chỉ số đơn lẻ:** ZGC có thể giảm đáng kể pause nhưng tăng CPU hoặc giảm throughput; một heap lớn có thể làm giảm tần suất GC nhưng tăng RSS. Nếu cấu hình không đáp ứng budget tổng thể, nó không phải “tốt nhất” chỉ vì GC pause nhỏ nhất.
+**Never optimize a single metric in isolation:** ZGC may slash pauses while raising CPU or reducing throughput; a huge heap may lower GC frequency while inflating RSS. A configuration that misses the overall budget is not "best" merely because its GC pause is smallest.
 
-### 1.1. Cấu hình ít flag giúp ích gì?
+### 1.1. What Does Having Fewer Flags Help With?
 
-- Dễ giải thích: mỗi flag thêm vào có một giả thuyết và phép đo chứng minh.
-- Dễ nâng JDK: giảm phụ thuộc heuristic/chi tiết JVM đã thay đổi.
-- Dễ debug: ít tương tác giữa các cờ khiến nguyên nhân khó xác định.
-- Dễ rollback: một thay đổi có tác dụng xấu thì hoàn tác đúng nó.
-- Dễ giám sát: biết collector nào đang chạy, giới hạn heap thực và các điều kiện đã phê duyệt.
+- Easier to explain: every added flag has a hypothesis and supporting measurement.
+- Easier JDK upgrades: reduces reliance on internal heuristics that change across releases.
+- Easier debugging: fewer interactions between flags obscuring root causes.
+- Easier rollback: a harmful change can be reverted cleanly.
+- Easier monitoring: clear visibility into active collector, heap bounds, and approved settings.
 
-**Tối thiểu không có nghĩa phải để mọi thông số mặc định bằng mọi giá.** Nếu container có memory limit, đặt `-Xmx` theo ngân sách là một quyết định có cơ sở ngay cả khi không cần đổi collector. Nếu target p99 rất gắt, chọn ZGC có thể là lựa chọn tối thiểu phù hợp.
+**Minimal does not mean leaving everything at defaults at all costs.** If a container has a memory limit, setting `-Xmx` to match the budget is an evidence-based choice even without changing collectors. If p99 targets are very strict, choosing ZGC may be the right minimal option.
 
-## 2. Baseline: hãy đo trước khi chỉnh
+## 2. Baseline: Measure Before Tuning
 
-Hướng dẫn hiện hành cho G1 thường khuyên bắt đầu với **cài đặt mặc định**, có thể xác định giới hạn heap bằng `-Xmx` nếu cần, và chỉ điều chỉnh mục tiêu pause khi phép đo cho thấy cần. Hướng dẫn ZGC cũng nhấn mạnh **heap max/headroom** là tham số tuning quan trọng.
+Current G1 guidance generally advises starting with **default settings**, setting heap bounds via `-Xmx` if needed, and adjusting pause goals only when measurements show it is necessary. ZGC guidance likewise highlights **heap max/headroom** as the primary tuning parameter.
 
-### 2.1. Các bước baseline
+### 2.1. Baseline Steps
 
-1. Ghi rõ **JDK vendor, version, build, OS, CPU quota, memory limit, loại container/VM**.
-2. Chạy ứng dụng bằng **cấu hình JVM hiện tại** mà không thêm một loạt flag thử nghiệm.
-3. Xác nhận GC đã chọn qua startup log, không giả định mọi server JVM đều dùng cùng một collector.
-4. Ghi `-Xms/-Xmx` hoặc heap max hiệu dụng, heap used/committed, process RSS, CPU, allocation rate.
-5. Thu **GC log** và request latency với timestamp có thể đối chiếu.
-6. Chạy **workload đại diện** trong khoảng đủ dài: warm-up, steady-state, burst, recovery.
-7. Giữ baseline có thể tái tạo: command line, image, config, version, commit của ứng dụng, dữ liệu thử và điều kiện môi trường.
+1. Record **JDK vendor, version, build, OS, CPU quota, memory limit, and container/VM type**.
+2. Run the application with its **current JVM configuration** without piling on experimental flags.
+3. Confirm the active collector via startup logs rather than assuming every server JVM picks the same collector.
+4. Record `-Xms/-Xmx` or effective heap max, heap used/committed, process RSS, CPU, and allocation rate.
+5. Collect **GC logs** and request latencies with correlatable timestamps.
+6. Run a **representative workload** long enough to cover warm-up, steady state, bursts, and recovery.
+7. Keep the baseline reproducible: command line, image, config, application commit/version, test data, and environment state.
 
-Ví dụ bật logging mà **không đổi collector**:
+Example enabling logging **without changing the collector**:
 
 ```bash
 java '-Xlog:gc*,safepoint=info:file=gc-baseline.log:time,uptime,level,tags:filecount=3,filesize=20m' \
   -jar service.jar
 ```
 
-Đây là lệnh Bash, không phải lệnh Java hoàn chỉnh nếu chưa có `service.jar` thực tế. Trên PowerShell, nhập trên **một dòng**. Cờ `-Xlog` chỉ bật logging; nó không tự chọn GC.
+This is a Bash command, not a runnable Java command without a real `service.jar`. On PowerShell, enter it on **one line**. `-Xlog` only enables logging; it does not choose a GC.
 
-Xem GC hiện tại trên HotSpot:
+Checking current default GC on HotSpot:
 
 ```bash
 java -Xlog:gc -version
 ```
 
-Dòng “Using ...” cho biết collector của lần chạy ấy, nhưng **không thay thế kiểm tra command line và startup log của chính service production**. Một container/service có thể có flag hoặc điều kiện khác với câu lệnh `java -version` bạn chạy ngoài môi trường.
+The `"Using ..."` line shows the collector for that invocation, yet **does not replace inspecting the actual command line and startup logs of your production service**. A container/service may pass different flags or run under different conditions than an ad-hoc `java -version` check.
 
-### 2.2. Baseline phải chứa SLO nghiệp vụ
+### 2.2. A Baseline Must Include Business SLOs
 
-Không nên tạo baseline chỉ gồm:
+Never build a baseline consisting solely of:
 
 ```text
 GC pause p99 = 5 ms
 GC count     = 200
 ```
 
-Nó bỏ sót CPU, bộ nhớ, throughput và request latency. Nên có ít nhất:
+That omits CPU, memory, throughput, and request latency. Include at least:
 
-| Nhóm đo | Dữ liệu |
+| Measurement group | Data |
 | --- | --- |
-| Workload | req/s thực tế, concurrency, payload size, traffic mix, dataset |
-| Ứng dụng | p50/p95/**p99**/p99.9, max latency, error/timeout rate |
-| JVM | collector, JDK build, heap used/committed/max, allocation rate, GC cycles |
-| GC | STW pause distribution, Full GC, allocation stalls, concurrent phases |
-| Hệ điều hành | process CPU, RSS/working set, CPU quota/throttling |
-| Container | memory usage/limit, OOM kills, CPU throttling |
-| Chi phí | resource budget và throughput trong SLO |
+| Workload | Actual req/s, concurrency, payload sizes, traffic mix, dataset |
+| Application | p50/p95/**p99**/p99.9, max latency, error/timeout rate |
+| JVM | Collector, JDK build, heap used/committed/max, allocation rate, GC cycles |
+| GC | STW pause distribution, Full GCs, allocation stalls, concurrent phases |
+| Operating system | Process CPU, RSS/working set, CPU quota/throttling |
+| Container | Memory usage/limit, OOM kills, CPU throttling |
+| Cost | Resource budget and throughput within SLO |
 
-**GC pause và request latency là hai loại thời gian khác nhau**. Một request p99 cao có thể do database, network, lock, CPU throttling hoặc queueing. Không sửa JVM flags để chữa một nguyên nhân chưa được xác định.
+**GC pauses and request latency are two different time measurements.** High request p99 can stem from database, network, locks, CPU throttling, or queueing. Never tweak JVM flags to cure an unverified cause.
 
-## 3. Thử nghiệm phải có giả thuyết, không phải “copy danh sách flag”
+## 3. Experiments Must Test a Hypothesis, Not "Copy Flag Lists"
 
-Một thí nghiệm tốt có cấu trúc:
+A well-structured experiment follows:
 
 ```text
-Quan sát -> Giả thuyết -> Chỉ một thay đổi có mục đích
-        -> Chạy cùng workload -> Đo cùng metric
-        -> Đạt mọi ngưỡng? -> Giữ hoặc rollback
+Observation -> Hypothesis -> One purposeful change
+            -> Run same workload -> Measure same metrics
+            -> Meets all thresholds? -> Keep or roll back
 ```
 
-Ví dụ:
+Example:
 
-- **Quan sát:** p99 tăng cùng thời điểm heap gần Xmx và GC chạy liên tục.
-- **Giả thuyết:** không đủ heap headroom gây áp lực GC.
-- **Thay đổi nhỏ:** tăng `-Xmx` một mức **vẫn nằm trong memory budget của container**.
-- **Kiểm chứng:** p99/throughput được cải thiện? RSS và CPU vẫn chấp nhận? Full GC/stalls giảm?
-- **Quyết định:** giữ chỉ khi đáp ứng mục tiêu; nếu không, hoàn tác và điều tra hướng khác.
+- **Observation:** p99 spikes while heap sits near `-Xmx` and GC runs continuously.
+- **Hypothesis:** insufficient heap headroom is causing GC pressure.
+- **Small change:** raise `-Xmx` by one step **still within the container memory budget**.
+- **Verification:** did p99/throughput improve? Are RSS and CPU still acceptable? Did Full GCs/stalls drop?
+- **Decision:** keep only if all targets are met; otherwise roll back and investigate elsewhere.
 
-Ngược lại:
+Conversely:
 
-- **Quan sát:** p99 tăng nhưng GC log không có pause/stall bất thường; tracing cho thấy database chậm.
-- **Giả thuyết đúng:** DB/index/queueing có vấn đề.
-- **Hành động:** điều tra database, không tự thêm `-XX:MaxGCPauseMillis` hoặc bật ZGC.
+- **Observation:** p99 spikes yet GC logs show no unusual pauses/stalls; tracing shows slow database calls.
+- **Valid hypothesis:** DB/indexing/queueing issue.
+- **Action:** investigate the database—do not blindly add `-XX:MaxGCPauseMillis` or enable ZGC.
 
-### 3.1. Mỗi lần đổi một biến có ý nghĩa
+### 3.1. Change One Meaningful Variable at a Time
 
-Khi đánh giá cờ GC, cố gắng giữ nguyên các yếu tố còn lại. Có những trường hợp một **phương án collector** cần thêm flag để mô tả chính nó; so sánh G1 và ZGC là **một thí nghiệm thay collector** đã định nghĩa, không phải phép đo tác dụng của từng flag cùng lúc.
+When evaluating GC flags, hold other variables constant. A **collector candidate** may require flags to specify itself; comparing G1 and ZGC is a defined **collector-change experiment**, not a test of multiple independent flags at once.
 
-Một ma trận ví dụ:
+An example matrix:
 
-| Cấu hình | Flags thay đổi | Giả thuyết |
+| Config | Changed flags | Hypothesis |
 | --- | --- | --- |
-| Baseline | Không override GC/heap mới | Xem JVM mặc định đã đủ chưa |
-| Heap 768 MiB | `-Xmx768m` | Tăng headroom có thể giảm áp lực thu gom |
-| G1 với mục tiêu pause | `-Xmx768m -XX:+UseG1GC -XX:MaxGCPauseMillis=80` | Nếu p99 bị chi phối bởi G1 pauses, mục tiêu mềm 80 ms có thể cải thiện |
-| ZGC hiện đại | `-Xmx768m -XX:+UseZGC` | Nếu cần GC pauses thấp hơn và chấp nhận CPU/throughput trade-off |
+| Baseline | No new GC/heap overrides | Check whether JVM defaults already suffice |
+| Heap 768 MiB | `-Xmx768m` | Added headroom may reduce collection pressure |
+| G1 with pause target | `-Xmx768m -XX:+UseG1GC -XX:MaxGCPauseMillis=80` | If p99 is dominated by G1 pauses, an 80 ms soft goal may help |
+| Modern ZGC | `-Xmx768m -XX:+UseZGC` | If lower GC pauses are needed and CPU/throughput trade-offs are acceptable |
 
-**Mọi giá trị heap và pause trong bảng chỉ là ví dụ**, không phải cấu hình chuẩn khuyến nghị. Khi chạy thử, đảm bảo `-Xmx768m` nhỏ hơn ngân sách JVM heap thực sự khả dụng. Nếu baseline đã đạt SLO và chi phí, **đừng đổi chỉ để “cho hiện đại”**.
+**All heap and pause numbers in the table are examples**, not standard recommended defaults. Before testing, verify `-Xmx768m` fits inside the truly available JVM heap budget. If the baseline already meets SLOs and cost targets, **do not change it just to "look modern"**.
 
-## 4. Đọc bằng chứng trước khi chọn flag
+## 4. Read the Evidence Before Choosing Flags
 
-### 4.1. G1: mục tiêu pause là soft goal, không phải deadline
+### 4.1. G1: Pause Target Is a Soft Goal, Not a Deadline
 
-G1 được thiết kế cân bằng throughput và pause. Một cấu hình có thể là:
+G1 is designed to balance throughput and pauses. A configuration might be:
 
 ```bash
 java -Xmx768m -XX:+UseG1GC -XX:MaxGCPauseMillis=80 -jar service.jar
 ```
 
-- `-XX:MaxGCPauseMillis=80` là **mục tiêu mềm** để JVM điều chỉnh quá trình thu gom, **không phải cam kết mọi pause dưới 80 ms**.
-- Giảm mục tiêu pause có thể làm G1 chọn vùng young nhỏ hơn, tăng tần suất GC hoặc overhead; điều này có thể ảnh hưởng throughput.
-- Nếu mục tiêu quá gắt hoặc heap headroom thiếu, G1 có thể không đạt và request p99 cũng chưa chắc cải thiện.
+- `-XX:MaxGCPauseMillis=80` is a **soft goal** guiding JVM collection ergonomics, **not a guarantee that every pause is under 80 ms**.
+- Lowering the pause goal can make G1 pick smaller young regions, raising GC frequency or overhead, which can hurt throughput.
+- If the goal is too aggressive or heap headroom is tight, G1 may miss it and request p99 may not improve.
 
-Hướng dẫn hiện hành khuyến nghị **không khóa young generation bằng `-Xmn`/`-XX:NewRatio` trong cấu hình G1 thông thường** vì thao tác này có thể vô hiệu hóa phần lớn khả năng điều chỉnh young generation để đạt pause goal.
+Current guidance recommends **against locking young generation size with `-Xmn`/`-XX:NewRatio` in typical G1 setups**, because doing so disables much of G1's ability to resize the young generation to meet its pause goal.
 
-Chỉ thêm pause target khi **có bằng chứng G1 pauses góp phần vào vấn đề latency**, và phải xem tác động tới các điều kiện còn lại.
+Add a pause target only when **evidence shows G1 pauses contribute to latency issues**, and always inspect its impact on all remaining constraints.
 
-### 4.2. ZGC: chọn vì yêu cầu latency, không vì mặc định phải dùng
+### 4.2. ZGC: Choose for Latency Needs, Not by Default
 
-ZGC làm nhiều công việc concurrent, nhắm tới GC pauses thấp. Cấu hình khởi đầu đơn giản:
+ZGC performs substantial concurrent work targeting low GC pauses. A simple starting configuration:
 
 ```bash
 java -Xmx768m -XX:+UseZGC -jar service.jar
 ```
 
-- ZGC có thể giảm các pha stop-the-world nhưng cần CPU và **heap headroom** để chạy concurrent.
-- Nếu allocation rate cao và heap quá sát live set, vẫn có thể xuất hiện **allocation stalls**, gây request latency dù STW pause rất nhỏ.
-- Thử ZGC phải quan sát **throughput, CPU, RSS, p99 và stalls** cùng thời gian với GC log.
-- Trên **JDK 24+**, ZGC chỉ còn **generational**; không bật tùy chọn `ZGenerational` đã bị loại.
+- ZGC can cut stop-the-world phases yet needs CPU and **heap headroom** to run concurrently.
+- If allocation rate is high and heap is tight against the live set, **allocation stalls** can still happen, hurting request latency even with tiny STW pauses.
+- Evaluating ZGC requires monitoring **throughput, CPU, RSS, p99, and stalls** alongside GC logs.
+- On **JDK 24+**, ZGC is **generational-only**; never enable the removed `ZGenerational` flag.
 
-Đừng áp dụng mù quáng `-XX:MaxGCPauseMillis` như một “núm vặn pause” tương đương cho mọi collector. Cờ có ý nghĩa thực tế theo thuật toán GC và tài liệu version; G1 và ZGC có cơ chế kiểm soát khác nhau.
+Do not blindly treat `-XX:MaxGCPauseMillis` as a universal "pause knob" across collectors. Flag meanings depend on the GC algorithm and release docs; G1 and ZGC use different control mechanisms.
 
-### 4.3. Heap sizing thường đáng thử trước những cờ quá chi tiết
+### 4.3. Heap Sizing Is Often Worth Testing Before Micro-Flags
 
-- `-Xmx` đặt **heap ceiling**, không giới hạn tổng RSS của JVM.
-- `-Xms` đặt heap ban đầu/tối thiểu theo cơ chế JVM; để `-Xms` thấp hơn `-Xmx` có thể cho phép điều chỉnh footprint khi cần.
-- Đặt `-Xms=Xmx` có thể giảm thay đổi kích thước heap nhưng tăng footprint; với ZGC nó cũng hạn chế khả năng uncommit dưới minimum.
-- `-XX:SoftMaxHeapSize` là **soft goal của ZGC**, không phải trần cứng: ZGC vẫn có thể dùng tới Xmx khi cần tránh stall.
-- Không đặt `-Xmx` bằng toàn bộ memory limit container vì JVM còn metaspace, code cache, thread stacks, direct buffers và native memory.
+- `-Xmx` sets the **heap ceiling**, not a limit on total JVM RSS.
+- `-Xms` sets initial/minimum heap per VM mechanics; keeping `-Xms` below `-Xmx` can allow footprint adjustment when needed.
+- Setting `-Xms=Xmx` can reduce heap resizing yet increases baseline footprint; with ZGC it also limits uncommitting below the minimum.
+- `-XX:SoftMaxHeapSize` is a **ZGC soft goal**, not a hard cap: ZGC can still grow up to `-Xmx` to avoid stalls.
+- Never set `-Xmx` equal to the container memory limit, because the JVM still needs metaspace, code cache, thread stacks, direct buffers, and native memory.
 
-Các flag như số lượng GC threads, kích thước region, young generation size, tenuring, parallel reference processing chỉ nên được điều chỉnh **sau khi log chỉ rõ nút thắt cụ thể** và tài liệu **đúng JDK release** xác nhận ý nghĩa hiện hành.
+Flags like GC thread counts, region sizes, young generation sizes, tenuring thresholds, or parallel reference processing should be tuned **only after logs pinpoint a specific bottleneck** and **exact JDK release docs** confirm their current semantics.
 
-## 5. Xác định phép đo nào có ý nghĩa
+## 5. Identify Which Measurements Are Meaningful
 
-### 5.1. Các percentiles
+### 5.1. Percentiles
 
-Request latency **p99** là thời gian mà khoảng 99% request trong một tập quan sát không vượt quá, theo cách tính percentile của hệ thống đo. Nó không phải GC pause p99 và không phải giá trị trung bình.
+Request latency **p99** is the duration not exceeded by roughly 99% of observed requests per the measurement system's quantile method. It is neither GC pause p99 nor the arithmetic mean.
 
-Nếu một lần test có p99=39 ms và lần khác p99=43 ms, không đủ cơ sở kết luận chỉ từ một lần chạy rằng thay đổi đã cải thiện; cần xem:
+If one run reports p99=39 ms and another reports p99=43 ms, a single run cannot prove an improvement; check:
 
-- Số lượng request/bucket, thời lượng đo và sampling.
-- Tính tương đương của workload.
-- Warm-up/JIT và outliers.
-- Nhiều lần chạy, variance/confidence, so sánh worst acceptable run.
-- Error rate, retry, timeout: việc loại bỏ request thất bại khỏi latency histogram có thể làm p99 trông đẹp hơn sai lệch.
+- Request/bucket counts, measurement duration, and sampling.
+- Workload equivalence.
+- Warm-up/JIT and outliers.
+- Multiple runs, variance/confidence, and worst acceptable run.
+- Error rates, retries, and timeouts: excluding failed requests from latency histograms makes p99 look deceptively better.
 
-### 5.2. GC log và JFR
+### 5.2. GC Logs and JFR
 
-Bật log GC/safepoint có rotation:
+Enable rotated GC/safepoint logging:
 
 ```bash
 java '-Xlog:gc*,safepoint=info:file=gc.log:time,uptime,level,tags:filecount=3,filesize=20m' \
   -jar service.jar
 ```
 
-Phân biệt:
+Distinguish:
 
-- **Pause ...**: thời gian dừng ứng dụng cho một pha GC.
-- **Concurrent ...**: công việc GC chạy đồng thời, **không được coi toàn bộ là stop-the-world**.
-- **Garbage Collection ...** hoặc summary cycle: duration toàn chu kỳ, có thể bao gồm concurrent work.
-- **Allocation Stall**, Full GC, evacuation failure hoặc thông báo phù hợp collector/version: tín hiệu cần tìm nguyên nhân.
+- **Pause ...**: time application threads stopped for a GC phase.
+- **Concurrent ...**: GC work running concurrently—**must not be counted wholly as stop-the-world**.
+- **Garbage Collection ...** or cycle summaries: whole-cycle duration, which may include concurrent work.
+- **Allocation Stall**, Full GC, evacuation failure, or collector/version-specific warnings: signals requiring root-cause analysis.
 
-Không đưa ra điều kiện “GC pause nhỏ nhất là thắng” nếu request p99/throughput/RSS không đáp ứng.
+Never declare "lowest GC pause wins" when request p99, throughput, or RSS fails criteria.
 
-Khi cần điều tra sâu, dùng **Java Flight Recorder**:
+For deeper investigation, use **Java Flight Recorder**:
 
 ```bash
 java -XX:StartFlightRecording=filename=gc-evidence.jfr,settings=profile,dumponexit=true \
   -jar service.jar
 ```
 
-JFR có thể giúp liên kết CPU, allocation, GC, safepoints, lock và thread scheduling. Nó không thay thế việc đo process RSS từ OS. Ghi rõ overhead/log retention; không mặc định bật ghi cực chi tiết mọi lúc.
+JFR links CPU, allocations, GC, safepoints, locks, and thread scheduling. It does not replace OS-level process RSS measurement. Record overhead/log retention; never leave ultra-detailed recording enabled everywhere by default.
 
-### 5.3. RSS và CPU cần đúng đối tượng đo
+### 5.3. RSS and CPU Require the Right Measurement Targets
 
-| Tên metric | Nguồn phổ biến | Điều không nên suy ra |
+| Metric name | Common source | What not to infer |
 | --- | --- | --- |
-| Heap used/committed/max | `MemoryMXBean`/JMX, `jcmd GC.heap_info` | Không bằng process RSS |
-| Process CPU time | OS, JDK management APIs | Không tách riêng GC CPU |
-| Process RSS/working set | `ps`/`/proc`/PowerShell `Get-Process` | Không bằng container memory |
-| Cgroup memory usage | cgroup v2/Prometheus/cAdvisor | Không chỉ của một process nếu nhiều process/cache |
-| CPU throttling | cgroup `cpu.stat` | CPU% thấp không đồng nghĩa dư CPU |
-| Native memory categories | NMT/`jcmd` | NMT reserved/committed không phải RSS |
-| Application p99 | APM, tracing, load generator | Không suy được chỉ từ GC log |
+| Heap used/committed/max | `MemoryMXBean`/JMX, `jcmd GC.heap_info` | Not equal to process RSS |
+| Process CPU time | OS, JDK management APIs | Does not isolate GC CPU |
+| Process RSS / working set | `ps`/`/proc`/PowerShell `Get-Process` | Not equal to container memory |
+| Cgroup memory usage | cgroup v2/Prometheus/cAdvisor | Not single-process only if shared/cached |
+| CPU throttling | cgroup `cpu.stat` | Low CPU% does not guarantee spare CPU |
+| Native memory categories | NMT/`jcmd` | NMT reserved/committed is not RSS |
+| Application p99 | APM, tracing, load generator | Cannot be inferred from GC logs alone |
 
-**Không cộng heap used với RSS**: các trang heap resident đã nằm trong resident memory theo cách OS tính. Không lấy `RSS - used` làm số “native leak” chính xác vì committed/reserved/shared mappings khác nhau.
+**Do not add heap used to RSS:** resident heap pages are already counted in OS resident memory. Do not treat `RSS - used` as an exact "native leak" figure because committed, reserved, and shared mappings differ.
 
-### 5.4. Nhiều lần chạy và khoảng tin cậy
+### 5.4. Multiple Runs and Confidence Intervals
 
-Ba lần chạy là **ngưỡng tối thiểu minh họa** trong chương trình demo phía dưới, không phải số lượng mẫu thống kê luôn đủ để triển khai. Với hệ thống production:
+Three runs is an **illustrative minimum threshold** in the demo program below, not a sample size universally sufficient for production deployment. In production:
 
-- Chạy nhiều lần với thứ tự nhánh được luân phiên/randomize khi thích hợp.
-- Sử dụng thời gian warm-up đủ dài, đo steady-state riêng.
-- Đo peak/burst và recovery, không chỉ tải trung bình.
-- Báo giá trị trung vị, phân tán, peak và phân bố request latency theo số lượng request thực.
-- Nếu các khoảng kết quả chồng lấn hoặc variance lớn, **không tuyên bố có cải thiện** chỉ vì một run tốt.
-- Không cherry-pick lần chạy có số đẹp nhất.
+- Execute multiple runs, alternating/randomizing branch order where appropriate.
+- Warm up long enough and measure steady state separately.
+- Test peaks/bursts and recovery, not just average load.
+- Report medians, dispersion, peaks, and request latency distributions with actual sample counts.
+- When intervals overlap or variance is high, **do not claim improvement** from one good run.
+- Never cherry-pick the best-looking run.
 
-Ví dụ thuật toán demo **yêu cầu mọi run vượt qua mọi ngưỡng** (gating bảo thủ). Trong production, policy cần dựa trên SLO thực và phương pháp thống kê phù hợp thay vì bê nguyên các con số ví dụ.
+The demo algorithm **requires every run to pass every threshold** (conservative gating). In production, policies must rely on real SLOs and proper statistical methods rather than copying example thresholds verbatim.
 
-## 6. Từ log đến quyết định: một ma trận thay đổi nhỏ
+## 6. From Logs to Decisions: A Compact Change Matrix
 
-| Quan sát dưới tải | Giả thuyết cần xác minh | Thay đổi đầu tiên đáng thử |
+| Observation under load | Hypothesis to verify | First change worth testing |
 | --- | --- | --- |
-| Heap thường sát max, GC liên tục, có stalls | Không đủ headroom | Thử tăng Xmx trong budget; đo RSS và p99 |
-| G1 pauses trùng với p99 spikes | Pause GC đóng góp đáng kể | Thử goal G1, đo p99 + throughput |
-| GC pause không bất thường, DB chậm | Nút thắt ngoài GC | Không thay GC; điều tra DB/queue |
-| ZGC pause thấp nhưng CPU tăng, RPS giảm | Concurrent overhead/CPU quota | So GC activity, CPU throttling, cân nhắc collector khác |
-| RSS gần container limit dù heap used thấp | Native/committed/mappings khác | NMT/OS/cgroup; không vội tăng Xmx |
-| Full GC/evacuation failure G1 | Heap pressure/live data/large objects | Phân tích log, object churn, heap headroom |
-| OOM-kill dù heap chưa đạt Xmx | Tổng cgroup memory vượt limit | Điều chỉnh native+heap memory budget |
-| Các lần run biến động lớn | Môi trường/workload không ổn định | Ổn định test, đo lại trước khi tune |
-| Baseline đáp ứng SLO | Không có lý do đổi collector | Giữ mặc định, chỉ giám sát |
+| Heap stays near max, frequent GC, stalls occur | Insufficient headroom | Try raising `-Xmx` within budget; measure RSS and p99 |
+| G1 pauses coincide with p99 spikes | GC pauses contribute significantly | Test a G1 pause goal; measure p99 + throughput |
+| GC pauses look normal, DB is slow | Bottleneck outside GC | Do not change GC; investigate DB/queues |
+| ZGC pauses low yet CPU rises and RPS drops | Concurrent overhead / CPU quota | Check GC activity, CPU throttling, consider another collector |
+| RSS nears container limit while heap used is low | Native/committed/other mappings | NMT/OS/cgroups; do not rush to raise `-Xmx` |
+| G1 Full GC / evacuation failure | Heap pressure / live data / large objects | Inspect logs, object churn, heap headroom |
+| OOM-killed before heap reaches `-Xmx` | Total cgroup memory exceeded limit | Rebalance native + heap memory budgets |
+| High variance across runs | Unstable environment/workload | Stabilize test harness and re-measure before tuning |
+| Baseline meets all SLOs | No reason to change collector | Keep defaults; simply monitor |
 
-**Mấu chốt:** Một phép thử phải có **giả thuyết trước**, không tự nghĩ giả thuyết sau khi nhìn thấy một kết quả thuận lợi.
+**Key point:** an experiment must have a **hypothesis upfront**, not a post-hoc story invented after seeing a favorable run.
 
-## 7. Chương trình Java hoàn chỉnh: chọn cấu hình ít flag nhất từ bằng chứng
+## 7. Complete Java Program: Choosing the Fewest-Flag Configuration from Evidence
 
-Chương trình bên dưới hiện thực **bộ lọc điều kiện** có thể chạy độc lập trên **JDK 17+**. Nó nhận kết quả các lần benchmark theo schema CSV hoặc mặc định dùng **bộ dữ liệu tự tạo hoàn toàn giả lập**.
+The program below implements a standalone **gating filter** runnable on **JDK 17+**. It accepts benchmark runs via CSV or falls back to a **completely synthetic invented dataset**.
 
-**Ranh giới bắt buộc:** Các giá trị hardcode trong fixture **không phải đo đạc thực tế**, không có ý nghĩa rằng `-Xmx768m` luôn tốt nhất. Fixture chỉ dùng để **kiểm chứng thuật toán ra quyết định**. Khi đánh giá hệ thống thật, bạn phải cấp CSV từ monitoring/load test của chính service và rà soát tính hợp lệ của dữ liệu.
+**Mandatory boundary:** hardcoded fixture values **are not real measurements** and do not imply `-Xmx768m` is generally optimal. The fixture exists solely to **verify the decision algorithm**. When evaluating real systems, supply a CSV from your service's monitoring/load tests and QA data validity.
 
-### 7.1. Chính sách ví dụ
+### 7.1. Example Policy
 
-Giả sử chỉ chấp nhận cấu hình nếu **cả ba lần chạy** đều:
+Suppose a configuration is accepted only if **all three runs** satisfy:
 
-- p99 không quá **40 ms**;
-- throughput không dưới **1.000 req/s**;
-- process CPU không quá **2,0 core-equivalents**;
-- process RSS peak không quá **1.024 MiB**;
-- không có Full GC bất thường hoặc allocation stall được log trong khoảng đo.
+- p99 no higher than **40 ms**;
+- throughput at least **1,000 req/s**;
+- process CPU no higher than **2.0 core-equivalents**;
+- peak process RSS no higher than **1,024 MiB**;
+- zero abnormal Full GCs or allocation stalls logged in the measurement window.
 
-Trong những cấu hình PASS, chọn **số JVM flag ít nhất**. Nếu hòa thì giữ thứ tự được khai báo để quyết định deterministic; trong thực tế cần thêm bước đánh giá rủi ro, maintenance và confidence. Nếu không ai đạt, in `selected=NONE` — **không ép chọn một cấu hình không đáp ứng điều kiện**.
+Among PASSing configurations, pick the one with the **fewest JVM flags**. Ties preserve declaration order for determinism; real rollouts should also evaluate risk, maintainability, and statistical confidence. If none pass, print `selected=NONE`—**never force-pick a failing configuration**.
 
-Các trường CSV `fullGc` và `allocationStalls` yêu cầu người làm benchmark **định nghĩa và thu thập từ log theo collector**. Khi collector không có sự kiện cùng tên, phải xây policy tương đương về GC failures/stalls thay vì giả định “không thấy dòng log = 0” một cách mù quáng.
+The CSV fields `fullGc` and `allocationStalls` require the benchmark author to **define and extract them from collector-appropriate logs**. When a collector lacks an event with that exact name, establish an equivalent policy for GC failures/stalls rather than blindly assuming "no log line = 0".
 
-### 7.2. Mã đầy đủ: GcMinimalEvidenceDemo.java
+### 7.2. Full Code: `GcMinimalEvidenceDemo.java`
 
 ```java
 import java.io.IOException;
@@ -433,14 +433,14 @@ public final class GcMinimalEvidenceDemo {
 }
 ```
 
-### 7.3. Biên dịch, chạy và expected stdout
+### 7.3. Compile, Run, and Expected Stdout
 
 ```bash
 javac --release 17 -encoding UTF-8 GcMinimalEvidenceDemo.java
 java GcMinimalEvidenceDemo
 ```
 
-**Stdout chính xác với dữ liệu giả lập mặc định:**
+**Exact stdout with default synthetic data:**
 
 ```text
 source=SYNTHETIC_FIXTURE
@@ -453,26 +453,26 @@ flags=-Xmx768m
 fixtureDecision=PASS
 ```
 
-Giải thích:
+Explanation:
 
-- `baseline=REJECT:p99`: cả ba lần baseline đều vượt mục tiêu 40 ms, dù throughput/RSS/CPU trong giả lập ổn.
-- `heap768=PASS`: trong fixture, cả ba lần đều đạt mọi ngưỡng với **một flag**.
-- `g1Pause=PASS`: cũng đạt nhưng có **ba flag**, nên không được ưu tiên chỉ vì p99 có thể thấp hơn một chút.
-- `zgc=REJECT:throughput`: giả lập có p99 chỉ khoảng 8–10 ms, **nhưng có run không đạt 1.000 req/s**. Low latency không thay thế yêu cầu throughput.
-- `selected=heap768` là kết quả **chỉ của dữ liệu giả lập**, không phải lời khuyên mọi service dùng `-Xmx768m`.
-- `fixtureDecision=PASS` kiểm tra rằng thuật toán vẫn ra expected selection khi fixture không đổi.
+- `baseline=REJECT:p99`: all three baseline runs exceed the 40 ms target, even though synthetic throughput/RSS/CPU pass.
+- `heap768=PASS`: in the fixture, all three runs pass all thresholds with **one flag**.
+- `g1Pause=PASS`: also passes yet requires **three flags**, so it is not preferred solely for slightly lower p99.
+- `zgc=REJECT:throughput`: synthetic p99 is ~8–10 ms, **yet some runs miss 1,000 req/s**. Low latency does not override throughput requirements.
+- `selected=heap768` applies **only to the synthetic data**, not a recommendation for every service to use `-Xmx768m`.
+- `fixtureDecision=PASS` verifies the algorithm produces the expected choice when the fixture is unchanged.
 
-Đoạn code **không chạy load test và không tự thu GC logs**. Nó chỉ đưa ra **lựa chọn chính sách** từ dữ liệu đã có. Đó là tách trách nhiệm đúng: công cụ load test/monitoring cung cấp bằng chứng, bộ lọc đánh giá điều kiện đã được định nghĩa.
+This code **runs no load test and collects no GC logs**. It performs only **policy selection** on provided data—a clean separation of concerns: load tests/monitoring supply evidence, and the filter checks defined constraints.
 
-### 7.4. Chạy với CSV đo thực tế
+### 7.4. Running with Measured CSV Data
 
-Lệnh:
+Command:
 
 ```bash
 java GcMinimalEvidenceDemo measurements.csv
 ```
 
-Schema file `measurements.csv`:
+`measurements.csv` schema:
 
 ```csv
 config,p99Ms,rps,cpuCores,rssMiB,fullGc,allocationStalls
@@ -490,41 +490,41 @@ zgc,10,1001,1.75,965,0,0
 zgc,8,985,1.72,970,0,0
 ```
 
-Các hàng CSV **vẫn là dữ liệu giả lập giống fixture**, chỉ dùng để thử nhánh đọc file. **Khi làm việc thật, thay bằng metric được thu từ hệ thống của bạn**, ghi rõ mỗi row là một lần chạy đã warm-up và đo trong cửa sổ tải nào.
+These CSV rows **are still the same synthetic fixture data**, intended solely to exercise file parsing. **In real work, replace them with metrics collected from your system**, documenting that each row represents a warmed-up run over its target load window.
 
-Output với CSV mẫu giống về trạng thái lựa chọn, nhưng dòng đầu là `source=CSV` và **không có `fixtureDecision=PASS`**. Điều này giúp người học phân biệt chế độ đang dùng file đầu vào với fixture nội bộ.
+Output with the sample CSV gives the same selection outcome, except the first line is `source=CSV` and **`fixtureDecision=PASS` is omitted**. This helps distinguish external CSV input mode from the built-in fixture.
 
-### 7.5. Giới hạn của thuật toán demo
+### 7.5. Limitations of the Demo Algorithm
 
-Bộ lọc có chủ ý **đơn giản và bảo thủ** để dạy nguyên tắc:
+The filter is deliberately **simple and conservative** to teach principles:
 
-- Mỗi candidate phải có **ít nhất 3 run**; đây **không phải** yêu cầu thống kê đủ cho mọi dịch vụ thật.
-- Một run vi phạm bất kỳ ngưỡng nào khiến candidate bị từ chối.
-- Nó chỉ in **lý do đầu tiên** theo thứ tự p99 → throughput → CPU → RSS → Full GC → stalls, không in tất cả vi phạm.
-- “Ít flag nhất” là proxy cho **độ đơn giản**, không đo toàn bộ rủi ro vận hành.
-- Không tự kiểm tra độ tin cậy của monitoring, cách thu CPU% hay RSS, tính tương đương của các lần load test.
-- Không tự phát hiện collector thực tế của mỗi run; **người thu dữ liệu phải xác minh** JVM đã chạy đúng flags/collector và lưu artifact.
-- Không phân biệt các cảnh báo riêng cho mỗi GC nếu CSV được tính sai; phải chuẩn hóa schema theo policy.
+- Each candidate needs **at least 3 runs**; that is **not** statistically sufficient for every real service.
+- One run violating any threshold rejects the candidate.
+- It prints only the **first failure reason** in order p99 → throughput → CPU → RSS → Full GC → stalls, not every violation.
+- "Fewest flags" is a proxy for **simplicity**, not a complete measure of operational risk.
+- It does not audit monitoring accuracy, CPU%/RSS collection methods, or load-test equivalence.
+- It does not auto-detect which collector each run actually used; **collectors must verify** the JVM ran the intended flags/collector and archive artifacts.
+- It cannot detect per-GC accounting errors if CSV values were computed inconsistently; standardize schemas by policy.
 
-**Vì vậy, đừng nối thẳng output của chương trình vào quy trình deploy tự động mà bỏ review.** Bộ lọc là một bước trợ giúp sau khi dữ liệu đã được QA, không thay thế đánh giá tính đúng của thử nghiệm.
+**Never wire this program's output directly into automated deployment without human review.** The filter is a post-QA helper, not a substitute for validating experimental rigor.
 
-## 8. Thu thập dữ liệu thật theo từng candidate
+## 8. Collecting Real Data per Candidate
 
-Với service thực, mỗi candidate cần cùng một test protocol:
+For a real service, every candidate must follow the same test protocol:
 
-1. Triển khai cùng binary/application commit, JDK build, OS, dataset và runtime limits.
-2. Chạy warm-up đủ để JIT, cache và connection pools ổn định.
-3. Chạy steady-state ở tải mục tiêu và ghi số request thành công/thất bại.
-4. Chạy peak/burst nếu production có spike, không chỉ steady-state.
-5. Ghi application latency/throughput, process CPU/RSS và GC log/JFR trong cùng timeframe.
-6. Lặp lại nhiều lần với thứ tự thay đổi nhánh hợp lý để giảm ảnh hưởng môi trường.
-7. Thu số đo rồi lập `measurements.csv` với **định nghĩa rõ ràng cho từng cột**.
+1. Deploy identical application binary/commit, JDK build, OS, dataset, and runtime limits.
+2. Warm up long enough for JIT, caches, and connection pools to stabilize.
+3. Run steady-state at target load and record successful/failed requests.
+4. Test peak/burst if production experiences spikes, not steady-state alone.
+5. Record application latency/throughput, process CPU/RSS, and GC logs/JFR over the same timeframe.
+6. Repeat runs with sensible candidate order rotation to mitigate environmental drift.
+7. Assemble `measurements.csv` with **explicit definitions for every column**.
 
-Một row không nên là “số đẹp nhất” đã chọn tùy ý. Chẳng hạn `p99Ms` là p99 **của chính lần chạy đó**, `rps` là throughput trong cùng cửa sổ, `cpuCores` là mức quy đổi core từ process CPU time, `rssMiB` là peak RSS process của run đó, `fullGc`/`allocationStalls` là số lần sự kiện đã định nghĩa trong khoảng đo.
+A row must never be an arbitrarily cherry-picked "best number". For example, `p99Ms` is the p99 **of that specific run**, `rps` is throughput in that same window, `cpuCores` is core-equivalents from process CPU time, `rssMiB` is peak process RSS for that run, and `fullGc`/`allocationStalls` are defined event counts in that interval.
 
-### 8.1. CPU core-equivalent
+### 8.1. CPU Core-Equivalents
 
-Có thể lấy từ chênh lệch **process CPU time** trong một khoảng:
+Derived from the delta of **process CPU time** over an interval:
 
 ```text
 cpuCoreEquivalents =
@@ -532,9 +532,9 @@ cpuCoreEquivalents =
     / (monotonicWallTimeNs_end - monotonicWallTimeNs_start)
 ```
 
-Ví dụ tiến trình tiêu thụ 1,7 giây CPU trong 1 giây wall time ⇒ **1,7 core tương đương**, không phải 170% toàn máy. Trong container, xem thêm CPU quota và throttling; một dashboard khác có thể chuẩn hóa % theo toàn host.
+For example, a process consuming 1.7 CPU seconds in 1 wall second ⇒ **1.7 core-equivalents**, not 170% of the whole machine. In containers, also check CPU quotas and throttling; another dashboard may normalize % against total host cores.
 
-Java có `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` trên JDK phù hợp hoặc dùng OS metrics. Ghi phương pháp đo để đối chiếu các run.
+Java exposes `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` on supporting JDKs, or use OS metrics. Document the exact measurement method to compare runs fairly.
 
 ### 8.2. Process RSS
 
@@ -544,7 +544,7 @@ Linux:
 ps -o pid=,etime=,%cpu=,rss=,vsz= -p "$pid"
 ```
 
-`rss` của `ps` thường là **KiB**, phải chia 1024 để thành MiB. Đừng dùng `vsz` (virtual size) thay RSS. Khi chạy trong cgroup/container, `memory.current` là memory charge của **cgroup**, không phải process RSS; nên thu cả hai khi cần đánh giá OOM risk.
+`ps`'s `rss` is typically in **KiB**; divide by 1024 to get MiB. Never use `vsz` (virtual size) instead of RSS. In cgroups/containers, `memory.current` is **cgroup** memory charge, not process RSS; collect both when assessing OOM risk.
 
 Windows:
 
@@ -553,64 +553,64 @@ Get-Process -Id 12345 |
     Select-Object Id, CPU, WorkingSet64, PrivateMemorySize64
 ```
 
-`WorkingSet64` là byte working set trên Windows, **không đồng nhất tuyệt đối với Linux RSS**. Khi nhập file CSV, cần ghi rõ nguồn và chuyển đơn vị nhất quán.
+`WorkingSet64` is Windows working set in bytes, **not strictly identical to Linux RSS**. When populating CSVs, document the source and convert units consistently.
 
-### 8.3. Heap và native memory
+### 8.3. Heap and Native Memory
 
-- `MemoryMXBean.getHeapMemoryUsage()` cho heap used/committed/max.
-- `jcmd <pid> GC.heap_info` cho thông tin heap theo JVM/collector.
-- Bật `-XX:NativeMemoryTracking=summary` khi có mục đích điều tra native memory và chấp nhận overhead; sau đó `jcmd <pid> VM.native_memory summary scale=MB`.
-- NMT `reserved` là virtual address space, không phải resident RAM; NMT không bao phủ mọi cấp phát thư viện ngoài JVM.
-- `-Xmx` là trần **heap**, không phải RSS/process memory limit. Đừng đặt Xmx sát container limit mà quên non-heap/native.
+- `MemoryMXBean.getHeapMemoryUsage()` reports heap used/committed/max.
+- `jcmd <pid> GC.heap_info` reports JVM/collector heap details.
+- Enable `-XX:NativeMemoryTracking=summary` when investigating native memory and accepting its overhead; then run `jcmd <pid> VM.native_memory summary scale=MB`.
+- NMT `reserved` is virtual address space, not resident RAM; NMT does not cover all non-JVM library allocations.
+- `-Xmx` caps **heap**, not total process RSS/memory. Never set `-Xmx` right against the container limit while forgetting non-heap/native memory.
 
-### 8.4. Thông báo lỗi và kết quả cần loại bỏ
+### 8.4. Error Reporting and Invalid Runs to Discard
 
-Một run **không hợp lệ** nếu:
+A run is **invalid** if:
 
-- Load generator không đạt traffic mục tiêu; request lỗi/timeout bị bỏ khỏi metric làm p99 giả thấp.
-- JVM không chạy đúng collector/flags; một flag bị bỏ qua hoặc không nhận.
-- Máy khác bị ảnh hưởng bởi background load hoặc quota/host khác nhau.
-- GC log/JFR/OS metric thiếu dữ liệu hoặc clock/time window không khớp.
-- Chỉ ghi dữ liệu lúc idle, hoặc quên warm-up/JIT.
-- Chỉ đọc một lần RSS/CPU thay vì đo trong suốt thời gian thử.
+- The load generator missed target traffic, or errors/timeouts were excluded to create artificially low p99.
+- The JVM did not run the intended collector/flags; a flag was ignored or unrecognized.
+- One host experienced background load, quota, or hardware differences.
+- GC logs/JFR/OS metrics are missing data or clocks/windows are misaligned.
+- Data was captured only while idle, or warm-up/JIT was skipped.
+- RSS/CPU was sampled only once instead of throughout the run.
 
-Không điền `0` cho Full GC hoặc stalls nếu **chưa thu được event**. “Không đo được” không có nghĩa “số lần bằng 0”. Hãy làm lại phép thử hoặc đánh dấu dữ liệu thiếu trước khi đưa vào bộ lọc.
+Never fill in `0` for Full GCs or stalls when **events were not collected**. "Not measured" does not mean "count is 0". Re-run the test or flag missing data before feeding the filter.
 
-## 9. Quy tắc lựa chọn và rollback
+## 9. Selection and Rollback Rules
 
-Một quyết định có thể được diễn đạt minh bạch:
+A decision flow can be stated transparently:
 
 ```text
-A. Baseline PASS toàn bộ SLO?
-   Có -> giữ baseline, không thêm flag.
-   Không -> xác định metric không đạt.
+A. Does Baseline PASS all SLOs?
+   Yes -> keep baseline, add no flags.
+   No  -> identify failing metrics.
 
-B. Có bằng chứng vấn đề thuộc GC/heap?
-   Không -> điều tra ứng dụng, I/O, DB, CPU quota.
-   Có -> nêu giả thuyết và thử một thay đổi nhỏ.
+B. Is there evidence the issue belongs to GC/heap?
+   No  -> investigate app, I/O, DB, CPU quota.
+   Yes -> state hypothesis and test one small change.
 
-C. Candidate PASS toàn bộ latency/throughput/CPU/RSS/stability?
-   Không -> rollback; giữ số liệu để học.
-   Có -> so với các candidate PASS khác.
+C. Does Candidate PASS all latency/throughput/CPU/RSS/stability checks?
+   No  -> roll back; keep data for learning.
+   Yes -> compare against other PASS candidates.
 
-D. Có candidate ít override nhất và đủ biên an toàn?
-   Có -> chọn sau review, kiểm tra trên canary.
-   Không -> bổ sung phép đo hoặc cải thiện code/kiến trúc.
+D. Is there a candidate with fewest overrides and sufficient safety margin?
+   Yes -> select after review; validate on canary.
+   No  -> gather more measurements or improve code/architecture.
 ```
 
-Khi nhiều candidate cùng PASS:
+When multiple candidates PASS:
 
-- Ưu tiên **cấu hình ít override và dễ quản lý** nếu mức đo đủ biên an toàn.
-- Không bỏ qua p99.9/peak/variance chỉ vì p99 vừa qua ngưỡng trong ba lần chạy.
-- Kiểm tra sự tương thích với môi trường sẽ dùng khi deploy (JDK build, container limits, cloud instance size).
-- Ghi lại **lý do giữ cờ**: metric nào cải thiện, với workload nào, rủi ro nào chấp nhận.
-- Dự trù rollback khi nâng JVM, thay CPU quota, thay tải hoặc thay đổi dữ liệu/live set.
+- Prefer the **configuration with fewest overrides and simplest maintenance** given sufficient safety margin.
+- Do not ignore p99.9, peaks, or variance just because p99 barely passed in three runs.
+- Verify compatibility with the target deployment environment (JDK build, container limits, cloud instance size).
+- Document **why each flag is kept**: which metric improved, on which workload, and what risks were accepted.
+- Prepare a rollback plan for JVM upgrades, CPU quota shifts, load growth, or live-set changes.
 
-Nếu **không candidate nào PASS**, câu trả lời đúng không phải “chọn cái tốt nhất trong những cái lỗi” mà là **xem lại ngân sách, workload, code, kiến trúc, DB hoặc phương án mở rộng capacity**.
+If **no candidate PASSES**, the right answer is not "pick the best of the failing ones", but to **revisit resource budgets, workload, code, architecture, DB, or capacity scaling**.
 
-### 9.1. Cấu hình cuối nên trông như thế nào?
+### 9.1. What Should the Final Configuration Look Like?
 
-Giả sử **hệ thống thật** đã có chứng cứ rằng chỉ cần tăng max heap, bản cấu hình có thể là:
+Suppose a **real system** proved it needed only a larger max heap; the resulting configuration could look like:
 
 ```bash
 java -Xmx768m \
@@ -618,78 +618,78 @@ java -Xmx768m \
   -jar service.jar
 ```
 
-Các số/flag chỉ là **cú pháp minh họa**, không phải quyết định từ dữ liệu fixture. Đặt `-Xmx` theo ngân sách production; logging có thể có yêu cầu retention khác. Không giữ thêm các flag đã thử nhưng không chứng minh được lợi ích.
+Numbers and flags here are **illustrative syntax**, not a conclusion drawn from fixture data. Size `-Xmx` to your production budget; logging may have different retention rules. Never keep tested flags that failed to demonstrate clear benefit.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| “Càng nhiều -XX thì càng tối ưu” | Khó nâng JDK, khó tìm nguyên nhân | Bắt đầu defaults; mỗi flag phải có bằng chứng |
-| Copy cờ từ blog cũ | Flag bị bỏ, đổi nghĩa hoặc không còn hiệu quả | Dùng tài liệu đúng release/JDK |
-| Đặt mục tiêu G1 pause như SLA cứng | JVM có thể không đạt trong mọi tình huống | Coi là **soft goal**, đo GC/request latency thật |
-| Thấy p99 cao rồi lập tức bật ZGC | Có thể nguyên nhân ở DB/lock/CPU | Đối chiếu tracing với GC logs trước |
-| Chỉ tối ưu max GC pause | Bỏ qua throughput, CPU, RSS, allocation stalls | Chọn theo multi-metric SLO |
-| Một run đẹp là kết luận | Variance, warm-up, nhiễu môi trường | Nhiều lần chạy và đo burst/steady |
-| Dùng p99 của GC thay p99 request | Hai metric khác nhau | Giữ cả hai và time alignment |
-| Đọc `heap used` như RSS | Native/mappings/committed không được tính đúng | Lấy process RSS từ OS |
-| Dùng `-Xmx` bằng container limit | OOM-kill vì native memory | Dành headroom toàn tiến trình |
-| Thay 5 flag cùng lúc | Không quy được nguyên nhân | Giữ một giả thuyết/thay đổi rõ |
-| Force young generation G1 không có bằng chứng | Giảm khả năng thích nghi pause goal | Cho G1 tự điều chỉnh theo defaults |
-| Dùng `ZGenerational` trên JDK 24+ | Cờ không còn được hỗ trợ | Bật `-XX:+UseZGC` nếu cần ZGC |
-| Bỏ qua CPU quota của ZGC | Concurrent workers thiếu CPU, stalls tăng | Xem cgroup throttling/CPU load |
-| Chỉ kiểm tra trung bình | Bỏ qua tail latency của request | p95/p99/p99.9, error rate |
-| Bỏ qua throughput khi ZGC giảm pause | Có thể không đạt tải mục tiêu | Coi throughput là điều kiện bắt buộc |
-| Điền số zero cho sự kiện chưa đo | Candidate PASS giả | Loại bỏ run thiếu dữ liệu |
-| So G1/ZGC ở hai JDK/host khác nhau | Không kết luận được về collector | Giữ điều kiện thử giống nhau |
-| Thử synthetic fixture và gọi là benchmark thật | Quyết định không có giá trị vận hành | Thu dữ liệu thật và QA nguồn metrics |
-| Không lưu log/command/version | Không tái tạo được cấu hình | Lưu artifact đo và rollback plan |
-| Đổi flag chỉ vì GC count tăng | GC count không phải SLO | Xem pause, CPU, memory và ứng dụng |
+| "More `-XX` flags = more optimal" | Harder JDK upgrades and root-cause analysis | Start with defaults; justify every flag with evidence |
+| Copying flags from old blogs | Flags removed, changed meaning, or counterproductive | Use docs matching your exact JDK release |
+| Treating G1 pause goal as a hard SLA | JVM cannot guarantee it in all cases | Treat as a **soft goal**; measure real GC/request latency |
+| Seeing high p99 and immediately enabling ZGC | Cause may be DB/locks/CPU | Correlate traces with GC logs first |
+| Optimizing only max GC pause | Ignores throughput, CPU, RSS, allocation stalls | Evaluate multi-metric SLOs |
+| Drawing conclusions from one good run | Variance, warm-up, environmental noise | Multiple runs covering burst and steady states |
+| Using GC p99 in place of request p99 | Two distinct metrics | Track both with aligned timestamps |
+| Reading `heap used` as RSS | Misses native memory, mappings, committed space | Measure process RSS from OS |
+| Setting `-Xmx` equal to container limit | OOM-killed due to native memory | Leave process-wide headroom |
+| Changing 5 flags at once | Cannot isolate cause | One clear hypothesis/change per experiment |
+| Forcing G1 young-gen size without evidence | Disables pause-goal adaptation | Let G1 adapt using defaults |
+| Using `ZGenerational` on JDK 24+ | Unsupported/removed flag | Pass `-XX:+UseZGC` when ZGC is needed |
+| Ignoring CPU quota for ZGC | Concurrent workers starve; stalls spike | Inspect cgroup throttling and CPU load |
+| Checking only averages | Misses request tail latency | Track p95/p99/p99.9 and error rates |
+| Ignoring throughput when ZGC lowers pauses | May miss target load capacity | Treat throughput as a hard constraint |
+| Filling zero for unmeasured events | False-positive PASS | Discard incomplete runs |
+| Comparing G1/ZGC across different JDKs/hosts | Cannot conclude about collectors | Hold test conditions constant |
+| Calling synthetic fixtures real benchmarks | Invalid operational decisions | Collect real data and QA metric sources |
+| Failing to save logs/commands/versions | Configuration becomes irreproducible | Archive measurement artifacts and rollback plans |
+| Changing flags just because GC count rose | GC count is not an SLO | Inspect pauses, CPU, memory, and app behavior |
 
-## 11. Bài tập và đáp án
+## 11. Exercises and Answers
 
-**Bài 1.** Baseline đã đạt p99, throughput, CPU, RSS và không có stalls. Có nên thử ZGC rồi luôn deploy vì nó có GC pause ngắn hơn?
+**Exercise 1.** Baseline already meets p99, throughput, CPU, RSS, and has zero stalls. Should you always switch to ZGC because its GC pauses are shorter?
 
-**Đáp án:** Không tự động. Nếu baseline đạt mọi mục tiêu, giữ cấu hình đơn giản hơn; ZGC chỉ nên được chọn khi đem lại lợi ích có giá trị và không làm hại ngân sách khác.
+**Answer:** Not automatically. If the baseline meets all targets, keep the simpler configuration; choose ZGC only when it delivers meaningful value without breaching other budgets.
 
-**Bài 2.** G1 có một số lần pause vượt `MaxGCPauseMillis=80`. Đây có chứng minh JVM không tuân theo hợp đồng không?
+**Exercise 2.** G1 shows a few pauses exceeding `MaxGCPauseMillis=80`. Does that prove the JVM broke its contract?
 
-**Đáp án:** Không. Đây là **soft goal**. Cần phân tích log, heap headroom, workload và SLO thực.
+**Answer:** No. It is a **soft goal**. Inspect logs, heap headroom, workload, and actual SLOs.
 
-**Bài 3.** Một ZGC candidate có p99 9 ms, còn heap-only có p99 35 ms. SLO là p99 ≤ 40 ms, throughput ≥ 1.000 req/s. ZGC chỉ đạt 990 req/s trong một lần chạy. Nên chọn ai nếu heap-only đạt mọi ngưỡng?
+**Exercise 3.** A ZGC candidate achieves 9 ms p99, while heap-only achieves 35 ms. SLO is p99 ≤ 40 ms and throughput ≥ 1,000 req/s. ZGC hits only 990 req/s in one run. Which should be chosen if heap-only passes every threshold?
 
-**Đáp án:** Theo chính sách bài tập, heap-only PASS, còn ZGC bị loại do không đạt throughput. “GC pause hoặc p99 nhỏ hơn” không đủ để vượt điều kiện bắt buộc khác.
+**Answer:** Under the exercise policy, heap-only PASSES while ZGC is rejected for missing throughput. "Smaller GC pause or p99" cannot override another mandatory constraint.
 
-**Bài 4.** Thêm `-Xmx` có thể tăng RSS hay không?
+**Exercise 4.** Can raising `-Xmx` increase RSS?
 
-**Đáp án:** Có thể. `-Xmx` là giới hạn heap, không đồng nghĩa process RSS cố định, nhưng tăng headroom có thể cho JVM sử dụng/commit thêm memory. Phải đo footprint thực.
+**Answer:** Yes. `-Xmx` caps heap, not fixed process RSS, yet larger headroom can allow the JVM to use and commit more memory. Always measure actual footprint.
 
-**Bài 5.** Nếu chỉ thấy GC cycle 200 ms trong log, có thể nói ứng dụng đã stop-the-world 200 ms không?
+**Exercise 5.** Seeing a 200 ms GC cycle in logs, can you say the application stopped-the-world for 200 ms?
 
-**Đáp án:** Không. Có thể có các pha concurrent. Phải đọc sự kiện pause đúng loại.
+**Answer:** No. Concurrent phases may account for much of it. Inspect actual pause events.
 
-**Bài 6.** Vì sao cần giữ log có timestamp và chạy cùng workload giữa baseline/candidate?
+**Exercise 6.** Why keep timestamped logs and identical workloads between baseline and candidate?
 
-**Đáp án:** Để đối chiếu đúng thời điểm GC với request latency, CPU/RSS và tránh kết luận nhầm từ sự thay đổi tải/môi trường.
+**Answer:** To align GC timing with request latency and CPU/RSS, avoiding false conclusions from load or environment shifts.
 
-**Bài 7.** Chương trình mẫu in `selected=heap768`. Có phải mọi Java 15+ service nên dùng `-Xmx768m`?
+**Exercise 7.** The sample program prints `selected=heap768`. Should every Java 15+ service use `-Xmx768m`?
 
-**Đáp án:** Không. Output sinh từ **fixture hoàn toàn giả lập**. Quyết định thật cần đo ứng dụng thật và xác định ngân sách container/host.
+**Answer:** No. That output comes from a **completely synthetic fixture**. Real decisions require measuring your real application and sizing to container/host budgets.
 
-**Bài 8.** Một số run không có GC log nhưng người đánh giá gán `allocationStalls=0`. Lỗi nằm ở đâu?
+**Exercise 8.** Some runs had no GC logs, yet the evaluator filled `allocationStalls=0`. Where is the error?
 
-**Đáp án:** Đây là **dữ liệu thiếu**, không phải xác nhận zero. Phải bổ sung phép đo hoặc loại run khỏi bộ lọc.
+**Answer:** That is **missing data**, not confirmed zero. Re-measure or exclude the run from the filter.
 
-**Bài 9.** Có ba candidate PASS: baseline không thêm flag, tăng heap một flag, ZGC hai flag. Nên chọn gì theo nguyên tắc tối thiểu?
+**Exercise 9.** Three candidates PASS: baseline (0 extra flags), raised heap (1 flag), ZGC (2 flags). Which should be chosen under the minimal principle?
 
-**Đáp án:** Baseline nếu đủ margin và đã kiểm thử đáng tin. Không cần thêm cờ chỉ để giảm một metric vốn đã đạt SLO.
+**Answer:** Baseline, provided it has adequate safety margin and reliable tests. Do not add flags solely to reduce a metric that already meets its SLO.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cấu hình GC tốt nhất không phải cấu hình có nhiều tùy chọn nhất mà là cấu hình ít override nhất đáp ứng tất cả mục tiêu đã đo.** Bắt đầu bằng baseline với JVM defaults, xác định collector/heap và ghi p99 nghiệp vụ, throughput, CPU, RSS, GC pauses, stalls. Nếu có chỉ số không đạt, nêu **một giả thuyết**, đổi một phần cấu hình có chủ đích, chạy cùng workload nhiều lần, giữ hoặc rollback dựa trên bằng chứng. Với G1, `MaxGCPauseMillis` là **mục tiêu mềm**; với ZGC, hiệu năng phụ thuộc headroom và CPU cho concurrent GC. Trên JDK hiện đại, chỉ áp dụng cờ còn hỗ trợ, không mang mẹo GC cũ sang hệ thống mới.
+**The best GC configuration is not the one with the most flags, but the one with the fewest overrides that meets all measured targets.** Start with a baseline on JVM defaults, identify the collector/heap, and record business p99, throughput, CPU, RSS, GC pauses, and stalls. When a metric misses target, formulate **one hypothesis**, make one purposeful change, run the same workload multiple times, and keep or roll back based on evidence. With G1, `MaxGCPauseMillis` is a **soft goal**; with ZGC, performance hinges on headroom and CPU for concurrent GC. On modern JDKs, apply only currently supported flags and leave legacy GC tricks behind.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Oracle JDK 25 — Garbage-First Garbage Collector Tuning: ưu tiên defaults và Xmx](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html)
+- [Oracle JDK 25 — Garbage-First Garbage Collector Tuning: prefer defaults and Xmx](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html)
 - [Oracle JDK 25 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/z-garbage-collector.html)
 - [Oracle JDK 24 — ZGC generational only, SoftMaxHeapSize, headroom](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html)
 - [Oracle JDK 25 — java command, UseG1GC/UseZGC, Xlog, JVM options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)

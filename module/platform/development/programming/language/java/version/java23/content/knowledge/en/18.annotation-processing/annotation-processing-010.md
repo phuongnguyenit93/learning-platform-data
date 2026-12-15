@@ -1,39 +1,39 @@
-# Cố định phiên bản processor và kiểm chứng build sạch
+# Pinning processor versions and verifying clean builds
 
-Annotation processor là một phần của chuỗi công cụ biên dịch. Nó chạy trong lúc build, đọc mô hình mã nguồn và có thể sinh thêm Java source, class hoặc resource. Vì vậy, thay đổi phiên bản processor, dependency bắc cầu, JDK, compiler plugin hoặc cách build xử lý incremental đều có thể làm thay đổi mã được sinh ra và artifact cuối cùng.
+An annotation processor is part of the compilation toolchain. It runs at build time, reads the source code model, and can generate additional Java sources, classes, or resources. Therefore, changes to the processor version, transitive dependencies, JDK, compiler plugin, or how the build handles incremental compilation can all alter generated code and the final artifact.
 
-Một build đáng tin cậy cần trả lời được các câu hỏi: processor nào đã chạy, phiên bản nào được nạp, dependency của processor có bị thay thế hay không, mã sinh ra có ổn định giữa các lần build không, và build incremental hoặc build cache có trả lại đúng output không. Bài viết tập trung vào việc cố định processor, kiểm chứng dependency, tạo build có thể tái lập và kiểm tra output sinh ra trong CI.
+A trustworthy build must be able to answer: which processors ran, which version was loaded, whether processor dependencies were swapped out, whether generated code is deterministic across builds, and whether incremental builds or build caches return the right output. This article focuses on pinning processors, verifying dependencies, creating reproducible builds, and validating generated outputs in CI.
 
-**Bối cảnh JDK:** từ Java 23, `javac` không chạy annotation processor nếu dự án không cấu hình hoặc yêu cầu annotation processing tường minh. JDK 27 tiếp tục chính sách này. Do processor là mã thực thi ở build time, việc pin phiên bản và giới hạn processor được phép chạy là một phần của kiểm soát chuỗi cung ứng phần mềm.
+**JDK context:** starting in Java 23, `javac` does not run annotation processors unless the project explicitly configures or requests annotation processing. JDK 27 continues this policy. Because processors are executable code at build time, pinning versions and restricting which processors are allowed to run are part of software supply chain control.
 
-## 1. Vì sao phải pin processor như một dependency thực thi?
+## 1. Why must a processor be pinned like an executable dependency?
 
-Processor không chỉ cung cấp annotation để source code tham chiếu. Processor được nạp và chạy trong tiến trình compiler, có thể đọc source, class và resource, rồi tạo ra nội dung được đưa vào artifact. Nếu processor đổi phiên bản, output có thể thay đổi dù source của ứng dụng không đổi.
+A processor does not merely supply annotations for source code to reference. The processor is loaded and run inside the compiler process, can read sources, classes, and resources, and produces content included in the artifact. If a processor changes versions, output can change even when application source code does not change.
 
-Ví dụ, hai phiên bản của một mapper processor có thể:
+For example, two versions of a mapper processor might:
 
-- Sinh tên phương thức hoặc cách triển khai khác nhau.
-- Thay đổi chiến lược null-check, mapping collection hoặc xử lý nested object.
-- Thay đổi annotation hoặc API mà mã sinh ra cần dùng.
-- Sửa lỗi, thêm cảnh báo hoặc thay đổi cách xác định source element.
-- Kéo theo phiên bản khác của thư viện hỗ trợ trong runtime của processor.
+- Generate different method names or implementations.
+- Change null-check strategies, collection mapping, or nested object handling.
+- Change annotations or APIs required by generated code.
+- Fix bugs, add warnings, or change how source elements are resolved.
+- Pull in a different version of a support library in the processor's runtime.
 
-Nếu khai báo processor bằng version range, dynamic version hoặc `SNAPSHOT`, hai máy build có thể resolve ra các artifact khác nhau dù cùng checkout một commit. Vì thế, hãy cố định cả processor trực tiếp, dependency bắc cầu và các plugin thực hiện compile.
+If a processor is declared with a version range, dynamic version, or `SNAPSHOT`, two build machines may resolve different artifacts even when checking out the exact same commit. Therefore, pin the direct processor, transitive dependencies, and plugins performing compilation.
 
-| Thành phần | Nên cố định điều gì? | Lý do |
+| Component | What should be pinned? | Reason |
 | --- | --- | --- |
-| Annotation processor | Tọa độ và phiên bản chính xác | Kiểm soát mã được thực thi và source được sinh |
-| Dependency bắc cầu của processor | Phiên bản đã resolve | Tránh thay đổi hành vi do thư viện runtime của processor |
-| Compiler plugin | Phiên bản plugin Maven hoặc Gradle plugin | Giữ ổn định cách gọi compiler và cấu hình processor |
-| JDK chạy compiler | Toolchain/JDK được chọn rõ ràng | JDK ảnh hưởng đến javac, API compiler và class file đầu ra |
-| Build tool wrapper | Phiên bản Maven/Gradle và checksum phân phối nếu hỗ trợ | Giữ ổn định môi trường điều phối build |
-| Annotation API | Phiên bản compile-time phù hợp | Đảm bảo source nhìn thấy đúng annotation mà processor xử lý |
+| Annotation processor | Exact coordinates and version | Controls executed code and generated sources |
+| Processor transitive dependencies | Resolved versions | Prevents behavioral shifts from processor runtime libraries |
+| Compiler plugin | Maven plugin or Gradle plugin version | Keeps compiler invocation and processor configuration consistent |
+| JDK running compiler | Explicitly selected toolchain/JDK | The JDK affects javac, compiler APIs, and output class files |
+| Build tool wrapper | Maven/Gradle version and distribution checksum if supported | Keeps the build orchestration environment consistent |
+| Annotation API | Appropriate compile-time version | Ensures sources see the exact annotations the processor handles |
 
-`--release` chỉ chọn quy tắc ngôn ngữ, API Java và định dạng class file mục tiêu. Nó không thay thế việc cố định JDK thực sự chạy compiler. Nếu CI dùng JDK 27 để compile `--release 17`, compiler vẫn là `javac` của JDK 27.
+`--release` only selects target language rules, Java APIs, and class file format. It does not replace pinning the JDK actually running the compiler. If CI uses JDK 27 to compile `--release 17`, the compiler is still JDK 27 `javac`.
 
-## 2. Cố định dependency processor trong Maven
+## 2. Pinning processor dependencies in Maven
 
-Với Maven 3 và Maven Compiler Plugin 3.x, có thể khai báo processor path cùng tên processor cụ thể. Đặt phiên bản processor và compiler plugin trong `properties` hoặc `dependencyManagement` để việc nâng cấp trở thành thay đổi có chủ đích:
+With Maven 3 and Maven Compiler Plugin 3.x, you can declare the processor path alongside specific processor names. Place processor and compiler plugin versions in `properties` or `dependencyManagement` so upgrades are deliberate changes:
 
 ```xml
 <properties>
@@ -74,9 +74,9 @@ Với Maven 3 và Maven Compiler Plugin 3.x, có thể khai báo processor path 
 </build>
 ```
 
-Các phiên bản `1.2.3` và `3.15.0` trong ví dụ là giá trị minh họa được pin cố định; hãy thay bằng phiên bản đã kiểm thử của dự án. `annotationProcessors` giới hạn tên lớp được gọi. `annotationProcessorPaths` giới hạn nơi nạp processor và dependency runtime của nó. Dependency annotation mà source code tham chiếu vẫn phải có trên compile classpath.
+The `1.2.3` and `3.15.0` versions in the example are pinned illustrative values; replace them with versions tested for your project. `annotationProcessors` restricts which class names are invoked. `annotationProcessorPaths` restricts where processors and their runtime dependencies are loaded from. Annotation dependencies referenced by source code must still exist on the compile classpath.
 
-Với Maven 4 và Maven Compiler Plugin 4.x, tài liệu plugin hiện hành khuyến nghị khai báo processor như dependency với type rõ ràng:
+With Maven 4 and Maven Compiler Plugin 4.x, current plugin documentation recommends declaring processors as dependencies with explicit types:
 
 ```xml
 <dependency>
@@ -87,29 +87,29 @@ Với Maven 4 và Maven Compiler Plugin 4.x, tài liệu plugin hiện hành khu
 </dependency>
 ```
 
-Nếu processor là module, dùng `modular-processor`. Type tổng quát `processor` yêu cầu plugin tự suy đoán classpath hay module path; khi biết dạng đóng gói, nên chọn type cụ thể. `annotationProcessorPaths` và `annotationProcessorPathsUseDepMgmt` đã được đánh dấu deprecated trong tài liệu Maven Compiler Plugin 4.x. Plugin 4.x hiện được tài liệu công bố dưới dạng beta; hãy cố định đúng phiên bản beta nếu chủ động sử dụng và không tự động nâng plugin trong CI.
+If the processor is a module, use `modular-processor`. The generic `processor` type requires the plugin to infer classpath vs. module path; when packaging is known, choose the specific type. `annotationProcessorPaths` and `annotationProcessorPathsUseDepMgmt` are marked deprecated in Maven Compiler Plugin 4.x documentation. Plugin 4.x is currently published as beta; pin the exact beta version if intentionally adopting it and do not auto-upgrade the plugin in CI.
 
-### Kiểm tra dependency graph của Maven
+### Inspecting Maven's dependency graph
 
-Pin phiên bản trực tiếp chưa đủ nếu dependency bắc cầu của processor vẫn thay đổi. Có thể kiểm tra cây dependency đã resolve và effective POM:
+Pinning direct versions is insufficient if transitive dependencies of the processor still shift. Inspect the resolved dependency tree and effective POM:
 
 ```shell
 mvn -B -ntp dependency:tree -Dverbose
 mvn -B -ntp help:effective-pom
 ```
 
-Kiểm tra các điểm sau trong kết quả:
+Check the following in the output:
 
-- Processor đúng group, artifact và version đã dự kiến.
-- Các dependency bắc cầu của processor không bị kéo sang phiên bản ngoài ý muốn.
-- Compiler plugin có phiên bản cụ thể, không dựa vào version mặc định từ môi trường.
-- Profile CI không ghi đè processor path hoặc JDK toolchain một cách âm thầm.
+- The processor matches the expected group, artifact, and version.
+- Transitive dependencies of the processor are not pulled to unintended versions.
+- The compiler plugin has an explicit version rather than relying on an environment default.
+- CI profiles do not silently override the processor path or JDK toolchain.
 
-Maven không có lockfile dependency tích hợp tương đương Gradle dependency locking. Hãy dùng version cụ thể, `dependencyManagement` hoặc BOM đã pin, Maven Wrapper với distribution cố định và chính sách kiểm tra checksum/signature của repository hoặc công cụ chuỗi cung ứng đang dùng.
+Maven has no built-in dependency lockfile equivalent to Gradle dependency locking. Use exact versions, `dependencyManagement` or a pinned BOM, Maven Wrapper with a fixed distribution, and repository checksum/signature policies or supply-chain tools in use.
 
-## 3. Cố định dependency processor trong Gradle
+## 3. Pinning processor dependencies in Gradle
 
-Gradle tách processor khỏi compile classpath bằng configuration `annotationProcessor` và `testAnnotationProcessor`. Khai báo phiên bản cụ thể trong version catalog giúp tập trung quản lý phiên bản:
+Gradle separates processors from the compile classpath using the `annotationProcessor` and `testAnnotationProcessor` configurations. Declaring exact versions in a version catalog centralizes version management:
 
 ```toml
 # gradle/libs.versions.toml
@@ -132,11 +132,11 @@ dependencies {
 }
 ```
 
-Không dùng `1.+`, version range, `latest.release` hoặc `SNAPSHOT` cho processor trong build phát hành. Nếu một artifact chứa cả annotation API và processor, khai báo riêng trên compile classpath và `annotationProcessor` theo đúng nhu cầu; hai configuration có mục đích khác nhau.
+Do not use `1.+`, version ranges, `latest.release`, or `SNAPSHOT` for processors in release builds. If a single artifact contains both the annotation API and the processor, declare them separately on the compile classpath and `annotationProcessor` as needed; the two configurations serve different purposes.
 
 ### Dependency locking
 
-Dependency locking lưu các phiên bản đã resolve, gồm cả dependency bắc cầu, trong lockfile được đưa vào version control. Có thể bật locking cho mọi configuration của project:
+Dependency locking records resolved versions, including transitive dependencies, in lockfiles committed to version control. Locking can be enabled for all project configurations:
 
 ```kotlin
 dependencyLocking {
@@ -144,67 +144,67 @@ dependencyLocking {
 }
 ```
 
-Sau đó resolve các configuration cần thiết để tạo lock state:
+Then resolve the needed configurations to generate lock state:
 
 ```shell
 ./gradlew :app:dependencies --configuration annotationProcessor --write-locks
 ./gradlew :app:dependencies --configuration testAnnotationProcessor --write-locks
 ```
 
-Trong multi-project build, thực hiện với từng project/source set có processor. `lockAllConfigurations()` áp dụng cho các configuration của project nhưng không tự bao gồm `buildscript` classpath; nếu cần pin dependency của build script hoặc plugin legacy, phải cấu hình locking cho classpath tương ứng. Lockfile cần được commit. Khi nâng processor, cập nhật lock có chủ đích rồi review toàn bộ diff, bao gồm thay đổi dependency bắc cầu.
+In multi-project builds, do this for each project/source set that has processors. `lockAllConfigurations()` applies to project configurations but does not automatically include the `buildscript` classpath; if build script or legacy plugin dependencies need pinning, configure locking on the corresponding classpath. Lockfiles should be committed. When upgrading a processor, update locks deliberately and review the entire diff, including transitive dependency changes.
 
-Gradle khuyến nghị không dùng dependency locking để cố định nội dung của dependency thay đổi như `SNAPSHOT`: cùng tọa độ và version vẫn có thể được publish lại với nội dung khác. Hãy dùng release bất biến cho build phát hành.
+Gradle recommends against using dependency locking to freeze mutable dependencies like `SNAPSHOT`: the same coordinates and version can still be republished with different contents. Use immutable releases for release builds.
 
-## 4. Kiểm chứng tính toàn vẹn và nguồn gốc artifact
+## 4. Verifying artifact integrity and provenance
 
-Pin version trả lời câu hỏi “đã yêu cầu tọa độ nào?”. Nó không bảo đảm bytes tải về đúng với artifact đã được kiểm tra trước đó. Cần phân biệt:
+Pinning versions answers "which coordinates were requested?" It does not guarantee that downloaded bytes match an artifact previously audited. Distinguish:
 
-- **Checksum** kiểm tra tính toàn vẹn: file tải về có đúng fingerprint đã ghi nhận hay không.
-- **Signature** kiểm tra nguồn gốc: artifact có được ký bởi khóa mà tổ chức tin cậy hay không.
-- **Version lock** cố định phiên bản được resolve, không tự xác minh nội dung artifact.
+- **Checksum** checks integrity: whether the downloaded file matches a recorded fingerprint.
+- **Signature** checks provenance: whether the artifact was signed by a key trusted by the organization.
+- **Version lock** fixes the resolved version, without automatically verifying artifact contents.
 
 ### Gradle dependency verification
 
-Gradle hỗ trợ dependency verification bằng file `gradle/verification-metadata.xml`. Khi file này tồn tại, Gradle kiểm tra artifact và metadata đã resolve trong quá trình build. Có thể khởi tạo metadata bằng SHA-256 và chữ ký PGP nếu repository cung cấp:
+Gradle supports dependency verification via `gradle/verification-metadata.xml`. When this file exists, Gradle verifies resolved artifacts and metadata during the build. Metadata can be bootstrapped with SHA-256 and PGP signatures if the repository provides them:
 
 ```shell
 ./gradlew --write-verification-metadata sha256,pgp
 ```
 
-Quá trình bootstrap lấy checksum/signature từ repository đang được cấu hình. Đây là điểm khởi đầu, không phải bằng chứng độc lập rằng dependency đáng tin. Hãy review metadata được sinh, xác minh checksum hoặc fingerprint chữ ký với nguồn phát hành chính thức khi có thể, rồi commit file verification cùng dự án.
+Bootstrapping fetches checksums/signatures from the currently configured repositories. This is a starting point, not independent proof that a dependency is trustworthy. Review the generated metadata, verify checksums or signing key fingerprints against official release sources where possible, and commit the verification file alongside the project.
 
-Checksum giúp phát hiện bytes bị thay đổi nhưng không chứng minh ai đã phát hành artifact. Signature gắn artifact với khóa ký; khóa đó chỉ đáng tin khi được xác minh và phê duyệt. Gradle hỗ trợ cả hai và có thể kiểm tra artifact, metadata, plugin cùng dependency bắc cầu. Khi verification thất bại, không thêm checksum mới một cách máy móc; trước hết xác định artifact thay đổi hợp lệ, repository trả nội dung khác hay có dấu hiệu bị can thiệp.
+Checksums detect altered bytes but do not prove who published an artifact. Signatures bind artifacts to signing keys; keys are trustworthy only once verified and approved. Gradle supports both and can verify artifacts, metadata, plugins, and transitive dependencies. When verification fails, do not blindly append a new checksum; first determine whether the artifact legitimately changed, the repository served different contents, or tampering occurred.
 
-### Maven và repository
+### Maven and repositories
 
-Với Maven, pin version trong POM không thay thế kiểm tra artifact. Hãy dùng repository được quản lý, chính sách checksum/signature của repository manager và quy trình xác minh artifact theo chính sách tổ chức. Không giả định Maven dependency tree tự xác thực bytes của JAR. Với processor, cần kiểm tra cả artifact chính lẫn dependency runtime của processor.
+With Maven, pinning versions in the POM does not replace artifact verification. Use managed repositories, repository manager checksum/signature policies, and artifact verification processes per organizational policy. Do not assume Maven's dependency tree validates JAR bytes. For processors, verify both the main artifact and the processor's runtime dependencies.
 
-## 5. Cố định môi trường để build có thể tái lập
+## 5. Fixing the environment for reproducible builds
 
-Một build có thể tái lập (*reproducible build*) tạo ra artifact giống từng byte khi đầu vào và môi trường build tương đương. Processor cần đặc biệt chú ý vì mã sinh ra có thể phụ thuộc vào thứ tự duyệt element, thời gian, locale, filesystem hoặc biến môi trường.
+A *reproducible build* produces byte-for-byte identical artifacts when inputs and build environments are equivalent. Processors require special care because generated code can depend on element iteration order, time, locale, filesystem, or environment variables.
 
-Các đầu vào nên được cố định hoặc khai báo rõ:
+Inputs that should be pinned or explicitly declared:
 
-- Commit source code và mọi file cấu hình của processor.
-- Phiên bản JDK, vendor/toolchain và `--release` mục tiêu.
-- Phiên bản Maven/Gradle Wrapper và compiler plugin.
-- Processor cùng toàn bộ dependency bắc cầu.
-- Encoding, locale, timezone và các tham số processor.
-- Resource mà processor đọc, ví dụ schema, file cấu hình hoặc template.
-- Repository, checksum và signature metadata của dependency.
+- Committed source code and all processor configuration files.
+- JDK version, vendor/toolchain, and target `--release`.
+- Maven/Gradle Wrapper and compiler plugin versions.
+- Processors and all transitive dependencies.
+- Encoding, locale, timezone, and processor options.
+- Resources read by processors, such as schemas, config files, or templates.
+- Dependency repositories, checksums, and signature metadata.
 
-Processor nên tạo output xác định:
+Processors should produce deterministic outputs:
 
-- Sắp xếp danh sách type, method hoặc entry trước khi sinh mã; không dựa vào thứ tự không được bảo đảm của collection.
-- Không ghi thời điểm hiện tại, đường dẫn máy cá nhân, username hoặc giá trị ngẫu nhiên vào source.
-- Không đọc network hoặc file ngoài build input mà không khai báo và kiểm soát.
-- Dùng encoding và line ending thống nhất.
-- Dùng `Filer` để tạo source/resource theo hợp đồng của annotation processing.
-- Giữ tên file, package và nội dung sinh ra ổn định khi đầu vào không đổi.
+- Sort lists of types, methods, or entries before generating code; do not rely on unguaranteed collection ordering.
+- Do not write the current timestamp, personal machine paths, usernames, or random values into sources.
+- Do not read networks or files outside build inputs without declaration and control.
+- Use consistent encoding and line endings.
+- Use `Filer` to create sources/resources per the annotation processing contract.
+- Keep filenames, packages, and generated contents stable when inputs are unchanged.
 
-### Maven reproducible archive
+### Maven reproducible archives
 
-Maven khuyến nghị dùng các phiên bản plugin có hỗ trợ reproducible build và đặt `project.build.outputTimestamp` cố định:
+Maven recommends using plugin versions that support reproducible builds and setting a fixed `project.build.outputTimestamp`:
 
 ```xml
 <properties>
@@ -212,107 +212,107 @@ Maven khuyến nghị dùng các phiên bản plugin có hỗ trợ reproducible
 </properties>
 ```
 
-Giá trị timestamp phải được quản lý theo quy trình release của dự án; không lấy thời điểm chạy build nếu mục tiêu là tạo archive giống nhau. Maven 3.10.0+ và Maven 4.0.0-beta-5 bật chế độ reproducible build mặc định cho các plugin hỗ trợ, nhưng vẫn cần kiểm tra từng plugin tạo archive hoặc resource.
+The timestamp value must be managed according to the project's release process; do not use build execution time if the goal is identical archives. Maven 3.10.0+ and Maven 4.0.0-beta-5 enable reproducible build mode by default for supporting plugins, though each plugin producing archives or resources should still be checked.
 
-Có thể so sánh hai lần build:
+Two builds can be compared:
 
 ```shell
 mvn -B -ntp clean install
 mvn -B -ntp clean verify artifact:compare
 ```
 
-Lệnh so sánh cục bộ giúp phát hiện khác biệt như timestamp. Nó chưa chứng minh build tái lập từ máy độc lập vì vẫn có thể rò rỉ username, thư mục làm việc, JDK hoặc cấu hình máy. Muốn kiểm chứng mạnh hơn, chạy lại trên runner hoặc container sạch với cùng toolchain và so sánh artifact.
+Local comparison helps catch discrepancies such as timestamps. It does not prove reproducibility from an independent machine because usernames, working directories, JDKs, or machine settings could still leak. For stronger verification, rerun on a clean runner or container with the same toolchain and compare artifacts.
 
-## 6. Incremental annotation processing trong Gradle
+## 6. Incremental annotation processing in Gradle
 
-Gradle hỗ trợ incremental annotation processing, nhưng processor phải khai báo rõ loại xử lý. Processor không opt-in sẽ khiến compile task phải full recompilation.
+Gradle supports incremental annotation processing, but processors must explicitly declare their processing kind. Processors that do not opt in force the compile task into full recompilation.
 
-Processor đăng ký loại xử lý trong file bên trong JAR:
+Processors register their kind in a file inside the JAR:
 
 ```text
 META-INF/gradle/incremental.annotation.processors
 ```
 
-Ví dụ:
+Example:
 
 ```text
 com.example.EntityProcessor,isolating
 com.example.ServiceRegistryProcessor,aggregating
 ```
 
-Hai loại chính có ý nghĩa khác nhau:
+The two main kinds have distinct meanings:
 
-| Loại | Đặc điểm | Ví dụ |
+| Kind | Characteristics | Example |
 | --- | --- | --- |
-| `isolating` | Mỗi output được tạo từ một annotated element và thông tin có thể truy vết từ element đó | Sinh `CustomerMapper` từ riêng class `Customer` |
-| `aggregating` | Một output tổng hợp nhiều annotated element không liên quan trực tiếp | Sinh registry chứa tất cả class có `@Service` |
+| `isolating` | Each output is generated from one annotated element and information reachable from that element | Generating `CustomerMapper` solely from class `Customer` |
+| `aggregating` | One output aggregates multiple unrelated annotated elements | Generating a registry containing all classes annotated with `@Service` |
 
-### Quy tắc của isolating processor
+### Rules for isolating processors
 
-- Mọi quyết định sinh output hoặc validation message cho một type phải dựa trên type đó và thông tin có thể truy cập từ AST của nó.
-- Không dựa vào các element không liên quan trong `RoundEnvironment`.
-- Mỗi file được tạo qua `Filer` phải khai báo chính xác một originating element.
-- Khi source origin được sửa, file được sinh từ nó được biên dịch lại; khi source bị xóa, file được sinh từ nó cũng được xóa.
+- Every output generation or validation message decision for a type must rely only on that type and information reachable from its AST.
+- Do not depend on unrelated elements in `RoundEnvironment`.
+- Every file created via `Filer` must declare exactly one originating element.
+- When the originating source is modified, files generated from it are recompiled; when the source is deleted, files generated from it are also deleted.
 
-Nếu processor kết hợp nhiều element không liên quan để tạo một file, phải khai báo `aggregating`. Gắn nhãn `isolating` sai có thể khiến Gradle bỏ qua source cần xử lý lại và tạo output cũ.
+If a processor combines multiple unrelated elements to generate a file, it must declare `aggregating`. Mislabeling a processor as `isolating` can cause Gradle to skip sources needing reprocessing and emit stale output.
 
-Với processor `aggregating`, Gradle phải xử lý lại các annotated source thuộc phạm vi processor khi đầu vào thay đổi, sau đó biên dịch các file mà processor tạo ra. Đây là chi phí lớn hơn `isolating`, nhưng cần thiết vì output phụ thuộc vào tập hợp nhiều source.
+With `aggregating` processors, Gradle must reprocess annotated sources within the processor's scope whenever inputs change, then compile the files produced by the processor. This costs more than `isolating`, yet is necessary because outputs depend on an aggregate of multiple sources.
 
-### Quy tắc chung
+### General rules
 
-- Tạo file qua `Filer`; không tự ghi trực tiếp vào thư mục output.
-- Không phụ thuộc compiler-specific API như `com.sun.source.util.Trees` nếu muốn dùng incremental processing của Gradle.
-- Chỉ đọc annotation có retention `CLASS` hoặc `RUNTIME` theo giới hạn incremental processor của Gradle.
-- Nếu đọc parameter name, compile phải bật `-parameters`.
-- Nếu dùng `Filer.createResource()`, location phải là `CLASS_OUTPUT`, `SOURCE_OUTPUT` hoặc `NATIVE_HEADER_OUTPUT`.
-- Nếu processor đọc resource bên ngoài như schema hoặc config, phải khai báo resource đó là input của compile task. Nếu input không được khai báo, thay đổi resource có thể không kích hoạt xử lý lại đúng cách.
+- Create files via `Filer`; do not write directly to output directories.
+- Do not depend on compiler-specific APIs like `com.sun.source.util.Trees` if using Gradle's incremental processing.
+- Read only annotations with `CLASS` or `RUNTIME` retention per Gradle's incremental processor limitations.
+- If reading parameter names, compilation must enable `-parameters`.
+- If using `Filer.createResource()`, location must be `CLASS_OUTPUT`, `SOURCE_OUTPUT`, or `NATIVE_HEADER_OUTPUT`.
+- If a processor reads external resources such as schemas or configs, declare those resources as inputs to the compile task. If inputs are undeclared, resource changes may fail to trigger proper reprocessing.
 
-Gradle hỗ trợ loại `dynamic` khi processor chỉ biết ở runtime nó là isolating hay aggregating; processor phải công bố loại thực tế qua supported option theo hợp đồng Gradle. Chỉ dùng dynamic nếu processor thực sự cần quyết định này.
+Gradle supports the `dynamic` kind when a processor only knows at runtime whether it is isolating or aggregating; the processor must publish its actual kind via a supported option per Gradle's contract. Only use dynamic if the processor genuinely needs this runtime decision.
 
-Có thể dùng `--info` để xem processor nào khiến Gradle phải full recompilation. Nếu task compile dùng custom `executable` hoặc `javaHome`, một số tối ưu incremental annotation processing sẽ bị vô hiệu hóa; ưu tiên Java toolchain của Gradle khi phù hợp.
+Use `--info` to see which processor forces Gradle into full recompilation. If a compile task uses a custom `executable` or `javaHome`, some incremental annotation processing optimizations are disabled; prefer Gradle Java toolchains where appropriate.
 
-## 7. Incremental compilation và build cache không phải một thứ
+## 7. Incremental compilation and build cache are not the same thing
 
-Hai cơ chế này có mục đích khác nhau:
+These two mechanisms serve different purposes:
 
-| Cơ chế | Cách hoạt động | Dấu hiệu thường gặp trong Gradle |
+| Mechanism | How it works | Typical signs in Gradle |
 | --- | --- | --- |
-| Incremental build | Kiểm tra input/output của task trong build hiện tại; chỉ chạy lại phần cần thiết | `UP-TO-DATE` hoặc task chạy lại |
-| Build cache | Lấy output của task có cùng input đã được tạo ở lần build trước hoặc trên runner khác | `FROM-CACHE` |
-| Dependency cache | Lưu artifact và metadata dependency đã tải để tránh tải lại | Không phải trạng thái của compile task |
+| Incremental build | Checks task inputs/outputs in the current build; reruns only what is needed | `UP-TO-DATE` or task reruns |
+| Build cache | Restores task outputs for identical inputs built earlier or on another runner | `FROM-CACHE` |
+| Dependency cache | Stores downloaded dependency artifacts and metadata to avoid re-downloading | Not a compile task outcome |
 
-Gradle incremental build dựa vào input/output được khai báo. Nếu task hoặc processor phụ thuộc vào resource, biến môi trường, tool ngoài hoặc file khác mà build không khai báo, Gradle có thể cho rằng output vẫn hợp lệ dù đầu vào thực tế đã thay đổi.
+Gradle incremental builds rely on declared inputs/outputs. If a task or processor depends on resources, environment variables, external tools, or other files that the build does not declare, Gradle may consider outputs valid even though actual inputs changed.
 
-Build cache có thể khôi phục cả output của compile task. Vì vậy, sau `clean`, một compile task vẫn có thể hiện `FROM-CACHE` thay vì thực thi processor lại. Điều đó không sai nếu cache key phản ánh đầy đủ mọi input và processor tạo output xác định. Khi muốn kiểm tra processor có chạy lại từ đầu hay không, dùng clean build và tắt build cache cho lượt kiểm tra đó.
+The build cache can restore entire compile task outputs. Consequently, after `clean`, a compile task can still display `FROM-CACHE` rather than re-executing the processor. That is valid when the cache key reflects all inputs and the processor yields deterministic outputs. When verifying whether a processor runs cleanly from scratch, run a clean build with build cache disabled for that check.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```shell
-# Kiểm tra build từ đầu, không lấy compile output từ build cache.
+# Verify build from scratch without pulling compile outputs from the build cache.
 ./gradlew clean check --no-build-cache --info
 
-# Chạy lại trên cùng workspace để quan sát incremental/up-to-date.
+# Rerun on the same workspace to observe incremental/up-to-date state.
 ./gradlew check --info
 
-# Kiểm tra output có thể được khôi phục từ build cache.
+# Verify outputs can be restored from the build cache.
 ./gradlew clean check --build-cache --info
 ```
 
-Khi đọc log:
+When reading logs:
 
-- `UP-TO-DATE`: input/output của task không đổi nên task được bỏ qua.
-- `FROM-CACHE`: output được khôi phục từ cache.
-- Không có nhãn tối ưu hoặc task chạy bình thường: task thực thi và tạo output.
+- `UP-TO-DATE`: task inputs/outputs are unchanged so the task is skipped.
+- `FROM-CACHE`: outputs were restored from cache.
+- No optimization label or normal execution: task executed and produced outputs.
 
-Không coi `clean` là thao tác xóa dependency cache hoặc remote build cache. Nó xóa output của project, còn cache dependency và build cache có vòng đời riêng.
+Do not treat `clean` as clearing the dependency cache or remote build cache. It deletes project outputs, while dependency caches and build caches have their own lifecycles.
 
-## 8. Incremental compilation trong Maven
+## 8. Incremental compilation in Maven
 
-Maven Compiler Plugin 3.x có `useIncrementalCompilation`, mặc định `true`. Với javac, khi JAR dependency thay đổi hoặc source được thêm, xóa hay sửa, plugin có thể biên dịch lại toàn bộ source. Đặt `false` chỉ biên dịch source mới hơn class tương ứng; thay đổi API của một class có thể để lại class phụ thuộc chưa được biên dịch lại, dẫn đến lỗi runtime. Vì vậy không nên tắt cơ chế này chỉ để build nhanh hơn.
+Maven Compiler Plugin 3.x has `useIncrementalCompilation`, defaulting to `true`. With javac, when dependency JARs change or sources are added, deleted, or modified, the plugin may recompile all sources. Setting `false` compiles only sources newer than their corresponding classes; an API change in one class can leave dependent classes un-recompiled, leading to runtime errors. Therefore, do not disable this mechanism just to speed up builds.
 
-Maven Compiler Plugin 4.x thay thế property `useIncrementalCompilation` đã deprecated bằng `incrementalCompilation`. Các lựa chọn gồm `options`, `dependencies`, `sources`, `classes`, `rebuild-on-change`, `rebuild-on-add`, `modules` và `none`. Tài liệu plugin mô tả mặc định phụ thuộc việc có processor hay không: khi processor hiện diện, plugin bổ sung `rebuild-on-add` và `rebuild-on-change`, khiến thay đổi được xử lý bằng full rebuild để tránh dùng output cũ.
+Maven Compiler Plugin 4.x replaces the deprecated `useIncrementalCompilation` property with `incrementalCompilation`. Options include `options`, `dependencies`, `sources`, `classes`, `rebuild-on-change`, `rebuild-on-add`, `modules`, and `none`. Plugin documentation describes that the default depends on whether processors are present: when processors are present, the plugin adds `rebuild-on-add` and `rebuild-on-change`, causing changes to trigger a full rebuild to avoid stale outputs.
 
-Ví dụ cấu hình rõ ràng cho plugin 4.x:
+Example explicit configuration for plugin 4.x:
 
 ```xml
 <configuration>
@@ -320,15 +320,15 @@ Ví dụ cấu hình rõ ràng cho plugin 4.x:
 </configuration>
 ```
 
-Đây là ví dụ chọn chính sách rebuild bảo thủ khi processor được dùng. `classes` chỉ dựa vào quan hệ timestamp giữa source và class, không phát hiện đầy đủ việc source bị xóa; `none` luôn đưa toàn bộ source cho compiler. Hãy chọn thuật toán theo yêu cầu build và kiểm thử trường hợp thêm, sửa, xóa source. Không sao chép cấu hình incremental của plugin 4.x sang plugin 3.x vì property và thuật toán khác nhau.
+This is an example choosing a conservative rebuild policy when processors are used. `classes` relies only on timestamp relationships between sources and classes, failing to fully detect deleted sources; `none` always passes all sources to the compiler. Choose the algorithm according to build requirements and test adding, modifying, and deleting sources. Do not copy plugin 4.x incremental configuration into plugin 3.x because the properties and algorithms differ.
 
-## 9. Kiểm tra generated output trong CI
+## 9. Verifying generated outputs in CI
 
-Một build thành công chưa đủ để chứng minh processor tạo đúng output. CI nên xác nhận cả sự tồn tại, nội dung và khả năng sử dụng của mã được sinh.
+A successful build alone does not prove a processor produced the right output. CI should verify existence, contents, and usability of generated code.
 
-### Kiểm tra từ clean checkout
+### Checking from a clean checkout
 
-Với Maven, `mvn clean verify` xóa thư mục `target` trước khi compile. Mặc định generated source từ annotation processing được đặt trong `target/generated-sources/annotations`, trừ khi plugin được cấu hình thư mục khác. CI có thể xác nhận file mong đợi tồn tại và class sinh ra nằm trong output hoặc JAR.
+With Maven, `mvn clean verify` deletes the `target` directory before compiling. By default, generated sources from annotation processing are placed in `target/generated-sources/annotations`, unless the plugin is configured with another directory. CI can confirm expected files exist and generated classes reside in output or the JAR.
 
 ```shell
 mvn -B -ntp clean verify
@@ -336,115 +336,115 @@ test -f target/generated-sources/annotations/com/example/OrderMapperImpl.java
 jar tf target/app.jar | grep 'com/example/OrderMapperImpl.class'
 ```
 
-Điều kiện `test -f` và `jar tf` cần điều chỉnh theo tên class, package và artifact thực tế của dự án. Quan trọng hơn, nên có test compile hoặc test runtime thực sự gọi class được sinh ra; như vậy CI kiểm tra được API và hành vi, không chỉ kiểm tra file tồn tại.
+The `test -f` and `jar tf` conditions must be adjusted for the project's actual class names, packages, and artifacts. More importantly, include compile tests or runtime tests that actually invoke the generated class; that way CI verifies APIs and behavior, not merely file existence.
 
-Với Gradle, chạy `clean check --no-build-cache` để kiểm tra đường đi từ source đến output mà không lấy compile output cũ từ build cache. Dùng test source tham chiếu trực tiếp type được sinh ra, hoặc thêm task kiểm tra file trong generated source/output directory do build cấu hình.
+With Gradle, run `clean check --no-build-cache` to verify the path from source to output without pulling stale compile outputs from the build cache. Use test sources that directly reference generated types, or add a task checking files in the generated source/output directory configured by the build.
 
-### Kiểm tra thay đổi và xóa source
+### Testing source modifications and deletions
 
-Nên có fixture hoặc integration test cho processor để mô phỏng ít nhất các trường hợp:
+Have fixtures or integration tests for processors simulating at least these cases:
 
-1. Thêm một class có annotation và xác nhận generated source tương ứng xuất hiện.
-2. Sửa annotation hoặc thuộc tính đầu vào và xác nhận generated source được cập nhật.
-3. Xóa source có annotation và xác nhận generated output cũ được xóa.
-4. Thay đổi resource/schema mà processor đọc và xác nhận compile task chạy lại.
-5. Build lại từ clean và xác nhận danh sách output giống với build incremental.
+1. Add an annotated class and confirm the corresponding generated source appears.
+2. Modify an annotation or input property and confirm the generated source updates.
+3. Delete an annotated source and confirm stale generated output is removed.
+4. Change a resource/schema read by the processor and confirm the compile task reruns.
+5. Rebuild from clean and confirm the output list matches the incremental build.
 
-Trường hợp xóa source đặc biệt quan trọng. Processor ghi file trực tiếp bằng `Files.write()` vào thư mục output có thể để lại file cũ sau khi source gốc bị xóa. Dùng `Filer` và khai báo originating element để build tool quản lý vòng đời output.
+Source deletion is especially critical. Processors that write files directly using `Files.write()` into output directories can leave stale files behind after the original source is deleted. Use `Filer` and declare originating elements so the build tool manages the output lifecycle.
 
-### So sánh output của hai lần build
+### Comparing outputs across two builds
 
-Với processor có yêu cầu tái lập, CI có thể tạo manifest gồm đường dẫn tương đối và SHA-256 của từng generated source/resource, sau đó so sánh:
+For processors with reproducibility requirements, CI can create a manifest containing relative paths and SHA-256 hashes of each generated source/resource, then compare:
 
-- Clean build A với clean build B trên cùng toolchain.
-- Incremental build sau thay đổi với clean build từ cùng source state.
-- Build có cache với build không cache.
+- Clean build A vs. clean build B on the same toolchain.
+- Incremental build after changes vs. clean build from the same source state.
+- Cached build vs. uncached build.
 
-Nếu danh sách file hoặc hash khác nhau, hãy kiểm tra thứ tự collection, timestamp, đường dẫn tuyệt đối, locale, encoding, resource chưa khai báo và phiên bản dependency đã resolve. Không chỉ so sánh thời gian build hoặc trạng thái `UP-TO-DATE`; cần so sánh artifact hoặc nội dung output.
+If file lists or hashes differ, check collection ordering, timestamps, absolute paths, locale, encoding, undeclared resources, and resolved dependency versions. Do not compare only build duration or `UP-TO-DATE` status; compare artifacts or output contents.
 
-## 10. Một pipeline CI có thể kiểm chứng
+## 10. A verifiable CI pipeline
 
-Một quy trình gọn có thể chia thành ba lượt:
+A compact pipeline can be divided into three passes:
 
 ```text
-Checkout sạch
+Clean checkout
     |
     v
-Resolve dependencies đã pin và verify checksum/signature
+Resolve pinned dependencies and verify checksums/signatures
     |
     v
-Clean build, tắt build cache cho compile
+Clean build, disable build cache for compile
     |
     v
-Kiểm tra generated source, class, resource và test sử dụng output
+Verify generated sources, classes, resources, and tests using outputs
     |
     v
-Thay đổi fixture/source để kiểm tra incremental add/change/delete
+Modify fixture/source to test incremental add/change/delete
     |
     v
-Clean rebuild từ cùng source state
+Clean rebuild from the same source state
     |
     v
-So sánh manifest/hash của generated output và artifact
+Compare manifest/hashes of generated outputs and artifacts
     |
     v
-Chạy lượt có build cache và xác nhận output khôi phục đúng
+Run pass with build cache and confirm outputs restore properly
 ```
 
-Các lệnh tham khảo:
+Reference commands:
 
 ```shell
-# Maven: build sạch, chạy test và xác minh artifact.
+# Maven: clean build, run tests, and verify artifact.
 mvn -B -ntp clean verify
 
-# Gradle: compile/process annotation từ đầu, không dùng build cache.
+# Gradle: compile/process annotations from scratch without using the build cache.
 ./gradlew clean check --no-build-cache --info
 
-# Gradle: chạy lại để quan sát incremental state.
+# Gradle: rerun to observe incremental state.
 ./gradlew check --info
 
-# Gradle: xác minh build cache khôi phục output.
+# Gradle: verify build cache restores outputs.
 ./gradlew clean check --build-cache --info
 ```
 
-CI nên lưu log compiler và manifest generated output như artifact chẩn đoán. Khi nâng processor, pull request nên chứa thay đổi version, lockfile/verification metadata nếu có, kết quả clean build và thay đổi generated output. Reviewer có thể xem được mã sinh ra thay đổi do nâng processor trước khi phát hành.
+CI should archive compiler logs and generated output manifests as diagnostic artifacts. When upgrading a processor, pull requests should include the version change, lockfile/verification metadata if applicable, clean build results, and generated output diffs. Reviewers can inspect how generated code changes due to a processor upgrade before releasing.
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-release checklist
 
-- Processor được khai báo rõ trên processor path/configuration, không dựa vào discovery tình cờ.
-- Processor, dependency bắc cầu, compiler plugin và build tool được pin phiên bản.
-- JDK toolchain và `--release` được cấu hình tách biệt, rõ ràng.
-- Gradle lockfile và dependency verification metadata được commit, review khi cập nhật.
-- Maven dependency tree/effective POM được kiểm tra; repository có chính sách xác minh artifact.
-- Processor sinh output xác định, không phụ thuộc timestamp, thứ tự không ổn định hoặc môi trường máy.
-- Processor Gradle khai báo đúng `isolating`/`aggregating` và dùng `Filer`.
-- Resource mà processor đọc được khai báo là input của build task.
-- Clean build không cache và build cache đều tạo/khôi phục đúng generated output.
-- CI kiểm tra file sinh ra, class trong artifact và test thực sự sử dụng class đó.
-- Test add/change/delete source để phát hiện generated output cũ còn sót.
-- Có thể tái lập manifest/hash của generated output từ cùng source và toolchain.
+- Processors are declared explicitly on the processor path/configuration, not relying on accidental discovery.
+- Processors, transitive dependencies, compiler plugins, and build tools have pinned versions.
+- JDK toolchain and `--release` are configured separately and explicitly.
+- Gradle lockfiles and dependency verification metadata are committed and reviewed on updates.
+- Maven dependency tree/effective POM is inspected; repositories enforce artifact verification policies.
+- Processors emit deterministic outputs without depending on timestamps, unstable ordering, or machine environment.
+- Gradle processors declare `isolating`/`aggregating` properly and use `Filer`.
+- Resources read by processors are declared as build task inputs.
+- Uncached clean builds and cached builds both produce/restore accurate generated outputs.
+- CI checks generated files, classes inside artifacts, and tests that actually exercise those classes.
+- Source add/change/delete scenarios are tested to detect leftover stale generated outputs.
+- Generated output manifests/hashes can be reproduced from identical sources and toolchain.
 
-## 12. Trạng thái công cụ và lưu ý phiên bản
+## 12. Tool status and version notes
 
-| Công cụ | Cách dùng hiện hành | Lưu ý |
+| Tool | Current usage | Notes |
 | --- | --- | --- |
-| JDK 27 `javac` | Chỉ chạy processor khi được yêu cầu/cấu hình tường minh; dùng `-processor`, `--processor-path` hoặc `--processor-module-path` | Không dựa vào implicit discovery từ classpath |
-| Maven Compiler Plugin 3.x | Pin plugin version, dùng `annotationProcessorPaths` và `annotationProcessors` | `useIncrementalCompilation=true` mặc định; `false` không được khuyến nghị |
-| Maven Compiler Plugin 4.x | Dùng dependency type `classpath-processor`/`modular-processor`; dùng `incrementalCompilation` | `annotationProcessorPaths` và `useIncrementalCompilation` đã deprecated trong plugin 4.x; kiểm tra trạng thái beta của phiên bản đang dùng |
-| Gradle 9.x | Dùng `annotationProcessor`, dependency locking, dependency verification và incremental processor metadata | Processor không opt-in incremental sẽ làm full recompilation |
-| Maven reproducible build | Dùng plugin hỗ trợ reproducibility, `project.build.outputTimestamp` và `artifact:compare` | Build so sánh cục bộ chưa thay thế kiểm tra từ môi trường độc lập |
+| JDK 27 `javac` | Runs processors only when explicitly requested/configured; uses `-processor`, `--processor-path`, or `--processor-module-path` | Do not rely on implicit discovery from the classpath |
+| Maven Compiler Plugin 3.x | Pin plugin version, use `annotationProcessorPaths` and `annotationProcessors` | `useIncrementalCompilation=true` default; `false` is not recommended |
+| Maven Compiler Plugin 4.x | Use dependency types `classpath-processor`/`modular-processor`; use `incrementalCompilation` | `annotationProcessorPaths` and `useIncrementalCompilation` are deprecated in plugin 4.x; check the beta status of the version in use |
+| Gradle 9.x | Use `annotationProcessor`, dependency locking, dependency verification, and incremental processor metadata | Processors not opting into incremental processing trigger full recompilation |
+| Maven reproducible builds | Use plugins supporting reproducibility, `project.build.outputTimestamp`, and `artifact:compare` | Local comparison builds do not replace verification from an independent environment |
 
-JDK 23 thay đổi mặc định của `javac`; JDK 27 vẫn giữ chính sách đó. Cố định processor và kiểm chứng build sạch giúp dự án biết chính xác mã build nào được chạy, artifact nào được nạp và output nào được tạo. Incremental build và cache có thể giảm thời gian, nhưng chỉ đáng tin khi processor khai báo đúng input, output và quan hệ nguồn gốc của file sinh ra.
+JDK 23 changed the default of `javac`; JDK 27 retains that policy. Pinning processors and verifying clean builds lets projects know exactly which build code ran, which artifacts were loaded, and which outputs were produced. Incremental builds and caching can reduce build time, but are trustworthy only when processors accurately declare inputs, outputs, and originating relationships of generated files.
 
-## Tài liệu tham khảo
+## References
 
-- [The `javac` Command (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — cách cấu hình annotation processing, processor path, `-processor`, processing rounds và môi trường thực thi compiler.
-- [JDK 23 Release Notes: Annotation processing in `javac` disabled by default](https://www.oracle.com/java/technologies/javase/23all-relnotes.html) — thay đổi mặc định từ JDK 23.
-- [Apache Maven Compiler Plugin 3.x: `compiler:compile`](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html) — cấu hình processor path và incremental compilation trong nhánh 3.x.
-- [Apache Maven Compiler Plugin 4.x: `compiler:compile`](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/compile-mojo.html) — dependency type cho processor, `incrementalCompilation` và các cấu hình đã deprecated.
-- [Maven: Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — `project.build.outputTimestamp`, `artifact:compare` và kiểm tra build độc lập.
-- [Gradle: The Java Plugin — Incremental annotation processing](https://docs.gradle.org/current/userguide/java_plugin.html) — isolating, aggregating, metadata incremental processor và các giới hạn của processor.
-- [Gradle: Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html) — pin phiên bản dependency trực tiếp và bắc cầu.
-- [Gradle: Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html) — checksum, signature và verification metadata.
-- [Gradle: Incremental Builds and Build Caching](https://docs.gradle.org/current/userguide/gradle_optimizations.html) — phân biệt `UP-TO-DATE` và `FROM-CACHE`.
-- [Gradle: Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html) — cache dependency, changing modules và offline mode.
+- [The `javac` Command (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — configuring annotation processing, processor path, `-processor`, processing rounds, and compiler execution environment.
+- [JDK 23 Release Notes: Annotation processing in `javac` disabled by default](https://www.oracle.com/java/technologies/javase/23all-relnotes.html) — default change starting in JDK 23.
+- [Apache Maven Compiler Plugin 3.x: `compiler:compile`](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html) — processor path and incremental compilation configuration in the 3.x branch.
+- [Apache Maven Compiler Plugin 4.x: `compiler:compile`](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/compile-mojo.html) — dependency types for processors, `incrementalCompilation`, and deprecated configurations.
+- [Maven: Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — `project.build.outputTimestamp`, `artifact:compare`, and independent build verification.
+- [Gradle: The Java Plugin — Incremental annotation processing](https://docs.gradle.org/current/userguide/java_plugin.html) — isolating, aggregating, incremental processor metadata, and processor limitations.
+- [Gradle: Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html) — pinning direct and transitive dependency versions.
+- [Gradle: Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html) — checksums, signatures, and verification metadata.
+- [Gradle: Incremental Builds and Build Caching](https://docs.gradle.org/current/userguide/gradle_optimizations.html) — distinguishing `UP-TO-DATE` and `FROM-CACHE`.
+- [Gradle: Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html) — dependency caching, changing modules, and offline mode.

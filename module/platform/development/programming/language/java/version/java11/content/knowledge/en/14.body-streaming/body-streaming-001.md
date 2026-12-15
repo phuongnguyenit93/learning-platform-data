@@ -1,47 +1,47 @@
-# `BodyHandlers.ofInputStream()` và trách nhiệm đóng luồng HTTP response trong Java 11+
+# `BodyHandlers.ofInputStream()` and Responsibility for Closing the HTTP Response Stream in Java 11+
 
-## 1. Bài toán: đọc response theo luồng, không gom hết vào RAM
+## 1. The problem: streaming the response without buffering it all in RAM
 
-Từ **Java 11**, HTTP Client API trong `java.net.http` cho phép nhận phần **response body** bằng `InputStream`:
+Starting with **Java 11**, the HTTP Client API in `java.net.http` allows receiving the **response body** as an `InputStream`:
 
 ```java
 HttpResponse<InputStream> response = client.send(
         request, HttpResponse.BodyHandlers.ofInputStream());
 ```
 
-Khác với `BodyHandlers.ofString()` hoặc `BodyHandlers.ofByteArray()`, cách này **không cần đợi tải hết response body** rồi mới đưa giá trị body cho caller. Khi `HttpClient.send(...)` trả về `HttpResponse<InputStream>`, HTTP response headers đã được nhận, nhưng các byte nội dung **có thể vẫn đang đến**. Phương thức `response.body()` trả về một luồng mà ứng dụng tự đọc từng phần.
+Unlike `BodyHandlers.ofString()` or `BodyHandlers.ofByteArray()`, this approach **does not need to wait for the entire response body to download** before passing the body value to the caller. When `HttpClient.send(...)` returns an `HttpResponse<InputStream>`, the HTTP response headers have already been received, while the content bytes **may still be arriving**. The `response.body()` method returns a stream that the application reads incrementally.
 
-Ví dụ, API trả về tệp 2 GB: nếu dùng `ofByteArray()` thì dữ liệu phải được tích lũy thành mảng byte lớn (hoặc có thể hết bộ nhớ); nếu dùng `ofInputStream()`, ứng dụng có thể xử lý từng khối 8 KB rồi chuyển ngay sang đích. Điều đó chỉ giúp hạn chế **bộ nhớ trung gian của client** nếu mã xử lý cũng thực sự đọc từng khối; nếu gọi `readAllBytes()` rồi giữ lại cả mảng, lợi ích streaming sẽ không còn.
+For example, an API returns a 2 GB file: if you use `ofByteArray()`, the data must be accumulated into a large byte array (or it may run out of memory); if you use `ofInputStream()`, the application can process 8 KB chunks and immediately forward them to the destination. That only limits **client-side intermediate memory** if the processing code actually reads chunk by chunk; if it calls `readAllBytes()` and keeps the whole array, the streaming benefit is lost.
 
-**Trọng tâm quan trọng nhất:** ứng dụng nhận `InputStream` cũng nhận trách nhiệm **đọc cho đến EOF hoặc đóng luồng** khi không tiếp tục đọc. Bỏ mặc stream chưa tiêu thụ có thể giữ tài nguyên liên quan đến HTTP exchange và kết nối trong thời gian không mong muốn. Đây là quy tắc còn áp dụng trên các JDK hiện đại.
+**The most important takeaway:** an application that receives an `InputStream` also takes on the responsibility to **read until EOF or close the stream** when it stops reading. Leaving an unconsumed stream open can retain resources associated with the HTTP exchange and connection for an undesirable duration. This rule still applies on modern JDKs.
 
-## 2. API và vòng đời response
+## 2. API and response lifecycle
 
-| Thành phần | Kiểu/ý nghĩa | Điều nên nhớ |
+| Component | Type/meaning | What to remember |
 | --- | --- | --- |
-| `HttpResponse.BodyHandlers.ofInputStream()` | `BodyHandler<InputStream>` | Chọn cơ chế nhận response body theo luồng. |
-| `HttpClient.send(request, handler)` | `HttpResponse<InputStream>` | Với handler này, thường trả về sau khi đã nhận headers mà chưa cần đọc hết body. |
-| `response.statusCode()` | `int` | Mã HTTP, ví dụ 200, 404, 500; **không** tự thay thế việc xử lý/đóng body. |
-| `response.headers()` | `HttpHeaders` | Metadata đã có khi response trả về; không có nghĩa body đã nhận hết. |
-| `response.body()` | `InputStream` | Luồng cần được ứng dụng quản lý, đọc và đóng đúng cách. |
-| `input.read(buffer)` | Số byte vừa đọc hoặc `-1` | `-1` biểu thị EOF; một lần đọc không nhất thiết trả đủ buffer. |
-| `input.close()` | Đóng body stream | Giải phóng/cancel phần trao đổi chưa hoàn tất; có thể khiến kết nối không tái sử dụng được nếu đóng sớm. |
+| `HttpResponse.BodyHandlers.ofInputStream()` | `BodyHandler<InputStream>` | Selects the streaming mechanism for receiving the response body. |
+| `HttpClient.send(request, handler)` | `HttpResponse<InputStream>` | With this handler, typically returns after headers are received without needing to read the full body. |
+| `response.statusCode()` | `int` | HTTP status code, e.g. 200, 404, 500; does **not** replace handling/closing the body. |
+| `response.headers()` | `HttpHeaders` | Metadata already available when the response returns; does not mean the body has been fully received. |
+| `response.body()` | `InputStream` | The stream that the application must manage, read, and close properly. |
+| `input.read(buffer)` | Number of bytes read or `-1` | `-1` indicates EOF; a single read does not necessarily fill the buffer. |
+| `input.close()` | Closes the body stream | Releases/cancels an incomplete exchange; may prevent connection reuse if closed early. |
 
-Điều kiện giải phóng tài nguyên mà tài liệu `BodySubscribers.ofInputStream()` nêu: **đọc hết body tới EOF** *hoặc* **gọi `InputStream.close()` nếu không thể hoặc không muốn đọc hết**. Trong thực tế, nên **luôn dùng `try-with-resources`** cho luồng nhận được, kể cả khi có kế hoạch đọc tới EOF, để bảo đảm nhánh exception cũng đóng tài nguyên.
+The resource-release condition stated in the `BodySubscribers.ofInputStream()` documentation: **read the entire body to EOF** *or* **call `InputStream.close()` if unable or unwilling to read it completely**. In practice, you should **always use `try-with-resources`** for the received stream, even when you plan to read to EOF, to guarantee that exception paths also close the resource.
 
-Một chuỗi bước đúng:
+A proper sequence of steps:
 
-1. Xây `HttpClient` và `HttpRequest`.
-2. Gửi request bằng `BodyHandlers.ofInputStream()`.
-3. Lấy `HttpResponse<InputStream>`; tại đây có thể kiểm tra HTTP status và headers.
-4. **Ngay khi nhận body**, đưa `response.body()` vào `try-with-resources`.
-5. Đọc/chuyển tiếp từng khối hoặc chủ động dừng sớm; khi rời khối `try`, stream được đóng kể cả khi đọc/parse bị lỗi.
+1. Build `HttpClient` and `HttpRequest`.
+2. Send the request using `BodyHandlers.ofInputStream()`.
+3. Obtain `HttpResponse<InputStream>`; at this point you can inspect the HTTP status and headers.
+4. **As soon as you obtain the body**, wrap `response.body()` in `try-with-resources`.
+5. Read/forward chunk by chunk or intentionally stop early; upon leaving the `try` block, the stream is closed even if reading/parsing fails.
 
-`HttpResponse` không phải đối tượng cần bọc trong `try-with-resources` để đóng body. Đối tượng sở hữu cần được đóng ở đây chính là **`InputStream` từ `response.body()`**.
+`HttpResponse` is not an object to wrap in `try-with-resources` to close the body. The owned resource that needs closing here is the **`InputStream` from `response.body()`**.
 
-## 3. Mẫu chuẩn khi xử lý toàn bộ response body
+## 3. Standard pattern for processing the full response body
 
-Với một endpoint thực tế và dữ liệu có thể lớn, dùng buffer hữu hạn:
+With a real endpoint and potentially large data, use a bounded buffer:
 
 ```java
 HttpResponse<InputStream> response = client.send(
@@ -51,31 +51,31 @@ try (InputStream input = response.body()) {
     byte[] buffer = new byte[8192];
     int n;
     while ((n = input.read(buffer)) != -1) {
-        process(buffer, 0, n); // Hàm do ứng dụng tự triển khai.
+        process(buffer, 0, n); // Application-implemented method.
     }
 }
 ```
 
-Đoạn này là **mã minh họa đặt trong phương thức** có sẵn `client`/`request`, có xử lý hoặc khai báo `IOException` và `InterruptedException`, import `InputStream`, `HttpResponse`. `process(buffer, 0, n)` chỉ là tên placeholder của thao tác xử lý ứng dụng, **không phải API JDK và không phải chương trình Java chạy độc lập**; chương trình đầy đủ ở mục sau sẽ dùng `ByteArrayOutputStream.write`.
+This snippet is **illustrative code placed inside a method** that already has `client`/`request`, handles or declares `IOException` and `InterruptedException`, and imports `InputStream` and `HttpResponse`. `process(buffer, 0, n)` is only a placeholder name for an application processing operation, **not a JDK API and not a standalone runnable Java program**; the complete program in the next section will use `ByteArrayOutputStream.write`.
 
-Các điểm cần chính xác:
+Points requiring precision:
 
-- Khi `read(buffer)` trả về `n > 0`, chỉ có vùng `buffer[0..n)` vừa được đọc. Không tự động xử lý cả 8192 byte vì khối cuối thường ngắn hơn.
-- `read(...) == -1` mới là dấu EOF, không dùng `available() == 0` để quyết định đã hết body. `available()` chỉ ước lượng số byte có thể đọc mà không chặn, **không** là tổng độ dài còn lại.
-- `InputStream.read` có thể **chặn** trong khi chờ thêm dữ liệu từ mạng; `ofInputStream()` không biến lời gọi `read` thành non-blocking.
-- `Content-Length` (nếu có) là thông tin về kích thước body theo HTTP và có thể không hiện diện; không dùng một giá trị header thiếu/không đáng tin thay cho cơ chế đọc tới EOF hoặc đóng stream.
-- Nếu đọc thất bại vì `IOException`, `try-with-resources` vẫn gọi `close()`. Nếu chính `close()` cũng thất bại, Java bảo toàn/suppressed exceptions theo quy tắc try-with-resources.
+- When `read(buffer)` returns `n > 0`, only the slice `buffer[0..n)` was just read. Do not automatically process all 8192 bytes because the last chunk is often shorter.
+- `read(...) == -1` is the EOF indicator; do not use `available() == 0` to decide whether the body has ended. `available()` only estimates the number of bytes that can be read without blocking, **not** the total remaining length.
+- `InputStream.read` may **block** while waiting for more data from the network; `ofInputStream()` does not make `read` calls non-blocking.
+- `Content-Length` (if present) is HTTP metadata about the body size and may be absent; do not rely on a missing or untrusted header value instead of reading to EOF or closing the stream.
+- If reading fails with `IOException`, `try-with-resources` still calls `close()`. If `close()` itself also fails, Java preserves/tracks suppressed exceptions according to `try-with-resources` rules.
 
-## 4. Ví dụ Java hoàn chỉnh, tự chạy bằng HTTP server loopback
+## 4. Complete, self-contained Java example using a loopback HTTP server
 
-Ví dụ này tạo **HTTP server cục bộ trong chính chương trình** bằng module JDK `jdk.httpserver`, để kết quả kiểm thử không cần Internet, tài khoản hoặc API bên ngoài. Server phản hồi cùng nội dung ASCII mỗi lần: `Hello streaming HTTP`.
+This example creates an **in-process local HTTP server** using the JDK `jdk.httpserver` module so test results do not require Internet access, accounts, or external APIs. The server responds with the same ASCII content each time: `Hello streaming HTTP`.
 
-Client thực hiện hai lần GET:
+The client performs two GET requests:
 
-- **Lần 1:** đọc hết body bằng buffer 6 byte, tới `-1` (EOF), rồi đóng stream qua `try-with-resources`.
-- **Lần 2:** chỉ đọc 5 byte đầu là `Hello`, rồi rời khối `try` để **đóng body sớm**. Điều này minh họa trách nhiệm đóng khi không đọc hết, không khẳng định kết nối nhất định bị đóng hay tái sử dụng.
+- **Run 1:** reads the entire body with a 6-byte buffer until `-1` (EOF), then closes the stream via `try-with-resources`.
+- **Run 2:** reads only the first 5 bytes (`Hello`), then exits the `try` block to **close the body early**. This demonstrates the responsibility to close when not reading completely, without asserting whether the connection is definitely closed or reused.
 
-Tạo tệp **`HttpInputStreamCloseDemo.java`**:
+Create file **`HttpInputStreamCloseDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -145,8 +145,8 @@ public class HttpInputStreamCloseDemo {
                         partial.statusCode());
                 System.out.println("firstFive=" +
                         new String(firstFive, StandardCharsets.UTF_8));
-                // Không đọc các byte còn lại.
-            } // Đóng stream ngay cả khi không đọc hết body.
+                // Do not read the remaining bytes.
+            } // Closes the stream even when the body was not fully read.
 
             System.out.println("streamScopeClosed=true");
         } finally {
@@ -156,14 +156,14 @@ public class HttpInputStreamCloseDemo {
 }
 ```
 
-`com.sun.net.httpserver.HttpServer` là API của **module `jdk.httpserver` đi kèm JDK**, dùng ở đây để minh họa HTTP loopback. Nó không phải một phần của `java.net.http` và không bắt buộc cho ứng dụng HTTP client thông thường. Sử dụng **JDK 17+ đầy đủ** (mã nguồn/HTTP API tương thích Java 11), chạy:
+`com.sun.net.httpserver.HttpServer` is an API of the **JDK-bundled `jdk.httpserver` module**, used here to demonstrate loopback HTTP. It is not part of `java.net.http` and is not required for typical HTTP client applications. Using a **full JDK 17+** (source code/HTTP API compatible with Java 11), run:
 
 ```bash
 javac --add-modules jdk.httpserver HttpInputStreamCloseDemo.java
 java --add-modules jdk.httpserver HttpInputStreamCloseDemo
 ```
 
-**Stdout chính xác khi chạy trong môi trường cho phép kết nối loopback:**
+**Exact stdout when run in an environment allowing loopback connections:**
 
 ```text
 fullStatus=200
@@ -173,27 +173,27 @@ firstFive=Hello
 streamScopeClosed=true
 ```
 
-Phân tích:
+Analysis:
 
-1. Server lắng nghe trên `127.0.0.1` với port `0` để hệ điều hành cấp một cổng trống, sau đó client truy cập đúng cổng vừa cấp. Chương trình không in số port nên kết quả không phụ thuộc cổng được chọn.
-2. Lần 1 dùng `while ((count = input.read(buffer)) != -1)` để gom đúng `count` byte mỗi lần. Nội dung sau cùng là `Hello streaming HTTP`.
-3. Lần 2 cố ý dừng sau 5 byte. `InputStream.readNBytes(5)` (Java 9+) lấy tối đa 5 byte; với payload cố định của ví dụ, kết quả là `Hello`. Khối `try-with-resources` bảo đảm `close`, ngay cả khi không đọc tiếp.
-4. `streamScopeClosed=true` là một dòng được chương trình in **sau khi thoát khối try**, không phải xác nhận rằng TCP socket đã đóng hay kết nối có được tái sử dụng. Hành vi tái sử dụng phụ thuộc HTTP client/server và thời điểm đóng sớm.
-5. `finally { server.stop(0); }` dừng HTTP server minh họa. Server chỉ phục vụ trong quá trình chạy chương trình, không để lại dịch vụ ngoài.
+1. The server listens on `127.0.0.1` with port `0` so the OS allocates a free port, then the client connects to that allocated port. The program does not print the port number so output does not depend on the chosen port.
+2. Run 1 uses `while ((count = input.read(buffer)) != -1)` to accumulate exactly `count` bytes per iteration. The final content is `Hello streaming HTTP`.
+3. Run 2 intentionally stops after 5 bytes. `InputStream.readNBytes(5)` (Java 9+) reads up to 5 bytes; with the example's fixed payload, the result is `Hello`. The `try-with-resources` block guarantees `close`, even without further reading.
+4. `streamScopeClosed=true` is a line printed by the program **after exiting the try block**, not a confirmation that the TCP socket closed or whether the connection is reused. Reuse behavior depends on the HTTP client/server and the timing of the early close.
+5. `finally { server.stop(0); }` stops the demo HTTP server. The server only runs during program execution and leaves no external service running.
 
-Trong môi trường bị chặn mở cổng loopback, ví dụ có thể gặp lỗi socket và không tạo được stdout nêu trên; điều đó không thay đổi hợp đồng API Java. Với hệ thống thật, thay server minh họa bằng endpoint do ứng dụng quản lý và xử lý mạng, TLS, thời gian chờ, xác thực phù hợp.
+In environments where opening loopback ports is blocked, the example may encounter a socket error and fail to produce the stdout above; that does not change the Java API contract. In production systems, replace the demo server with an application-managed endpoint and handle networking, TLS, timeouts, and authentication appropriately.
 
-## 5. Đọc đến EOF hay đóng sớm: hai hướng đúng nhưng tác động khác nhau
+## 5. Reading to EOF vs. closing early: two valid choices with different impacts
 
-### 5.1. Đọc đến EOF
+### 5.1. Reading to EOF
 
-Đọc cho tới khi `read(...) == -1` cho HTTP client cơ hội nhận và xử lý hết body, hoàn tất quá trình trao đổi và có thể **tái sử dụng kết nối** cho các request tiếp theo khi điều kiện giao thức/triển khai phù hợp.
+Reading until `read(...) == -1` gives the HTTP client the opportunity to receive and process the entire body, complete the exchange, and potentially **reuse the connection** for subsequent requests when protocol/implementation conditions permit.
 
-Đây là lựa chọn tự nhiên nếu ứng dụng cần toàn bộ dữ liệu: tải tệp, streaming parser, xử lý CSV lớn hoặc sao chép sang một `OutputStream`. Sau khi đạt EOF, vẫn nên kết thúc phạm vi `try-with-resources` để đảm bảo vòng đời stream nhất quán.
+This is the natural choice if the application needs all the data: file downloads, streaming parsers, processing large CSVs, or copying to an `OutputStream`. After reaching EOF, you should still end the `try-with-resources` scope to keep the stream lifecycle consistent.
 
-### 5.2. Đóng trước EOF
+### 5.2. Closing before EOF
 
-Nếu ứng dụng biết rõ không cần phần body còn lại (chẳng hạn chỉ kiểm tra vài byte đầu hoặc status không mong đợi), **không bắt buộc tải cả body cho xong** chỉ để có EOF. Hãy đóng stream ngay khi quyết định dừng đọc:
+If the application knows it does not need the rest of the body (for example, only inspecting the first few bytes or encountering an unexpected status), **it is not required to download the whole body** just to reach EOF. Close the stream immediately once you decide to stop reading:
 
 ```java
 HttpResponse<InputStream> response = client.send(
@@ -201,26 +201,26 @@ HttpResponse<InputStream> response = client.send(
 
 try (InputStream input = response.body()) {
     byte[] preview = input.readNBytes(128);
-    // Xử lý preview rồi dừng; các byte còn lại không cần dùng.
+    // Process preview then stop; remaining bytes are not needed.
 }
 ```
 
-Đây là đoạn minh họa trong một phương thức có xử lý checked exceptions. `close()` trước EOF có thể khiến kết nối HTTP bên dưới **bị đóng hoặc không tái sử dụng được**. Đây là một **khả năng có điều kiện**, không phải quy tắc rằng mỗi lần đóng sớm đều chắc chắn đóng socket TCP. Ứng dụng cần cân đối lợi ích bỏ phần dữ liệu không cần với chi phí tạo lại kết nối.
+This is an illustrative snippet inside a method handling checked exceptions. Calling `close()` before EOF may cause the underlying HTTP connection to **be closed or become ineligible for reuse**. This is a **conditional possibility**, not a rule that every early close definitely closes the TCP socket. The application should weigh the benefit of skipping unwanted data against the cost of re-establishing a connection.
 
-### 5.3. Bỏ mặc stream là lựa chọn sai
+### 5.3. Leaving the stream open is the wrong choice
 
-Đoạn sau **cố ý sai về quản lý tài nguyên**:
+The following snippet is **intentionally wrong regarding resource management**:
 
 ```java
 HttpResponse<InputStream> response = client.send(
         request, HttpResponse.BodyHandlers.ofInputStream());
 
 if (response.statusCode() != 200) {
-    return; // Sai: body InputStream đã được cấp nhưng chưa đóng.
+    return; // Wrong: body InputStream was allocated but not closed.
 }
 ```
 
-Ngay cả khi server trả `404` hoặc `500`, `BodyHandlers.ofInputStream()` vẫn tạo luồng body. Đóng stream trong một nhánh “thành công” không bảo vệ được các nhánh lỗi. Sửa bằng cách **đưa `try-with-resources` bao quanh tất cả nhánh kiểm tra/xử lý body**:
+Even when the server returns `404` or `500`, `BodyHandlers.ofInputStream()` still creates a body stream. Closing the stream only in a "success" branch does not protect error branches. Fix this by **wrapping all status-check and body-handling branches in `try-with-resources`**:
 
 ```java
 HttpResponse<InputStream> response = client.send(
@@ -228,43 +228,43 @@ HttpResponse<InputStream> response = client.send(
 
 try (InputStream input = response.body()) {
     if (response.statusCode() != 200) {
-        // Quyết định không xử lý body lỗi.
-        return; // Trước khi return, try-with-resources sẽ close input.
+        // Decide not to process the error body.
+        return; // Before returning, try-with-resources will close input.
     }
 
-    // Đọc/parse response body cho trường hợp thành công.
+    // Read/parse the response body for the success case.
 }
 ```
 
-Đây cũng là đoạn minh họa, không phải chương trình độc lập; biến `client`/`request` và phương thức chứa đoạn này cần có ngữ cảnh phù hợp. Không bỏ qua status code: HTTP status 4xx/5xx **không mặc nhiên ném `IOException`** chỉ vì là lỗi ứng dụng.
+This is also an illustrative snippet, not a standalone program; the `client`/`request` variables and enclosing method need appropriate context. Do not ignore status codes: HTTP 4xx/5xx statuses **do not automatically throw `IOException`** simply for being application-level errors.
 
-## 6. So sánh với các BodyHandler khác
+## 6. Comparison with other BodyHandlers
 
-| Handler | `HttpResponse<T>.body()` | Thời điểm body sẵn sàng / cách sử dụng |
+| Handler | `HttpResponse<T>.body()` | When the body is ready / how to use |
 | --- | --- | --- |
-| `BodyHandlers.ofInputStream()` | `InputStream` | Trả response sau headers; **caller phải đọc hoặc close luồng**. Phù hợp xử lý theo khối. |
-| `BodyHandlers.ofString(StandardCharsets.UTF_8)` | `String` | Chờ đọc và giải mã toàn bộ body trước khi hoàn tất response; phù hợp nội dung nhỏ. |
-| `BodyHandlers.ofByteArray()` | `byte[]` | Tích lũy toàn bộ body vào mảng; tránh với dữ liệu không tin cậy có thể rất lớn. |
-| `BodyHandlers.ofFile(path)` | `Path` | Ghi body vào tệp; phù hợp tải tệp trực tiếp khi đã kiểm tra path/quyền ghi/dung lượng. |
-| `BodyHandlers.discarding()` | `Void` | Nhận rồi bỏ nội dung body; phù hợp nếu không cần đọc dữ liệu. |
-| `BodyHandlers.ofLines()` | `Stream<String>` | Xử lý từng dòng và **cần đóng `Stream`** nếu không tiêu thụ hết. |
-| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Mô hình reactive; phải subscribe và hoàn tất/cancel đúng cách, không thay thế yêu cầu quản lý tài nguyên. |
+| `BodyHandlers.ofInputStream()` | `InputStream` | Returns response after headers; **caller must read or close the stream**. Suitable for chunked processing. |
+| `BodyHandlers.ofString(StandardCharsets.UTF_8)` | `String` | Waits to read and decode the entire body before completing the response; suitable for small content. |
+| `BodyHandlers.ofByteArray()` | `byte[]` | Accumulates the full body into an array; avoid for untrusted data that could be very large. |
+| `BodyHandlers.ofFile(path)` | `Path` | Writes body to a file; suitable for direct file downloads after checking path/write permissions/space. |
+| `BodyHandlers.discarding()` | `Void` | Receives and discards body content; suitable when data does not need to be read. |
+| `BodyHandlers.ofLines()` | `Stream<String>` | Processes line by line and **requires closing `Stream`** if not fully consumed. |
+| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Reactive model; must subscribe and complete/cancel properly; does not replace resource management requirements. |
 
-`ofInputStream()` là API **cho response body**. Không nhầm với `HttpRequest.BodyPublishers.ofInputStream(...)` ở chiều **request body**: API request dùng supplier để lấy luồng dữ liệu **gửi đi**, còn API của bài này cung cấp luồng dữ liệu **nhận về**.
+`ofInputStream()` is an API **for response bodies**. Do not confuse it with `HttpRequest.BodyPublishers.ofInputStream(...)` on the **request body** side: the request API uses a supplier to obtain a stream of **outgoing** data, whereas this article's API provides a stream of **incoming** data.
 
-`BodyHandlers.discarding()` là lựa chọn gọn nếu ứng dụng biết từ đầu rằng không cần body. Nó **tiêu thụ rồi bỏ dữ liệu**, khác với quyết định đọc vài byte sau đó đóng sớm. Việc chọn cách nào phụ thuộc kích thước response và mục tiêu sử dụng kết nối.
+`BodyHandlers.discarding()` is a clean choice if the application knows upfront that it does not need the body. It **consumes and discards data**, unlike deciding to read a few bytes and then closing early. Which one to choose depends on the response size and connection usage goals.
 
-## 7. Những vấn đề thực tế của streaming
+## 7. Practical considerations in streaming
 
-### 7.1. Bản thân `read()` có thể blocking
+### 7.1. `read()` itself can block
 
-`send(...)` với `ofInputStream()` có thể trả về sau headers nhưng `input.read(...)` vẫn chờ dữ liệu đến sau. Không gọi thao tác đọc lâu trên thread UI hoặc event loop đang xử lý nhiều kết nối. Với `sendAsync(...)`, tương lai của response có thể hoàn tất sau headers; **sở hữu và đóng `InputStream` vẫn do ứng dụng chịu trách nhiệm**:
+`send(...)` with `ofInputStream()` may return after headers, while `input.read(...)` still waits for data arriving later. Do not perform long-running reads on a UI thread or an event loop handling many connections. With `sendAsync(...)`, the response future can complete after headers; **owning and closing the `InputStream` remains the application's responsibility**:
 
 ```java
 client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
         .thenAcceptAsync(response -> {
             try (InputStream input = response.body()) {
-                // Đọc, xử lý hoặc hủy sớm theo yêu cầu.
+                // Read, process, or cancel early as needed.
                 input.transferTo(OutputStream.nullOutputStream());
             } catch (IOException ex) {
                 throw new java.io.UncheckedIOException(ex);
@@ -272,20 +272,20 @@ client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
         }, workerExecutor);
 ```
 
-Đây là **đoạn minh họa không độc lập**: `client`, `request` và `workerExecutor` là các đối tượng do ứng dụng tạo; cần import `InputStream`, `OutputStream`, `HttpResponse` và `IOException`. `workerExecutor` nên là executor dành cho công việc có thể chặn. Việc gọi `transferTo(OutputStream.nullOutputStream())` ở ví dụ này cố ý **tiêu thụ toàn bộ body rồi bỏ đi**; nếu mục đích ngay từ đầu chỉ là bỏ body, `BodyHandlers.discarding()` thường đơn giản hơn.
+This is a **non-standalone illustrative snippet**: `client`, `request`, and `workerExecutor` are application-created objects; `InputStream`, `OutputStream`, `HttpResponse`, and `IOException` must be imported. `workerExecutor` should be an executor dedicated to potentially blocking work. Calling `transferTo(OutputStream.nullOutputStream())` in this example intentionally **consumes and discards the entire body**; if the goal from the start is simply to discard the body, `BodyHandlers.discarding()` is usually simpler.
 
-Lưu ý: tác vụ bất đồng bộ cũng cần cơ chế theo dõi lỗi và kết thúc vòng đời. Không chỉ tạo future rồi bỏ mặc nó mà không bảo đảm nhánh xử lý input chạy.
+Note: asynchronous tasks also need error tracking and lifecycle completion mechanisms. Do not simply create a future and abandon it without ensuring the input-handling branch runs.
 
-### 7.2. Không hiểu nhầm `Content-Length` và `available()`
+### 7.2. Do not misunderstand `Content-Length` and `available()`
 
-- `response.headers().firstValueAsLong("Content-Length")` có thể không có giá trị; cách framing HTTP/2 hoặc chunked transfer của HTTP/1.1 cũng làm việc dự đoán kích thước bằng một header trở nên không chắc chắn.
-- `input.available() == 0` **không có nghĩa EOF**. Luồng có thể chỉ chưa có byte sẵn để đọc ngay.
-- `input.read(buffer)` có thể trả ít hơn `buffer.length` mà vẫn chưa tới EOF; tiếp tục vòng lặp khi cần.
-- `readAllBytes()` và `readNBytes(Integer.MAX_VALUE)` có thể tích lũy dữ liệu quá lớn. Với response không đáng tin, dùng buffer cố định và giới hạn số byte cho phép xử lý.
+- `response.headers().firstValueAsLong("Content-Length")` may have no value; HTTP/2 framing or HTTP/1.1 chunked transfer also makes predicting size from a single header unreliable.
+- `input.available() == 0` **does not mean EOF**. The stream may simply not have bytes immediately available to read.
+- `input.read(buffer)` may return fewer than `buffer.length` bytes without reaching EOF; continue looping as needed.
+- `readAllBytes()` and `readNBytes(Integer.MAX_VALUE)` can accumulate excessively large amounts of data. For untrusted responses, use a fixed buffer and cap the number of bytes allowed for processing.
 
-### 7.3. Giới hạn kích thước và tải tệp an toàn
+### 7.3. Size limits and safe file downloads
 
-Nếu dữ liệu từ server không đáng tin, cần kiểm soát **số byte đã đọc thực tế**, không chỉ tin vào `Content-Length`. Ví dụ pattern minh họa:
+If data from the server is untrusted, control the **actual number of bytes read**, rather than relying solely on `Content-Length`. Illustrative pattern:
 
 ```java
 long maxBytes = 10L * 1024 * 1024; // 10 MiB.
@@ -298,66 +298,66 @@ while ((n = input.read(chunk)) != -1) {
     if (total > maxBytes) {
         throw new IOException("Response body too large");
     }
-    // Chỉ xử lý n byte của chunk.
+    // Process only n bytes of chunk.
 }
 ```
 
-Đoạn này nằm bên trong một `try (InputStream input = response.body())` và cần import `IOException`. Nếu vượt giới hạn, ngoại lệ đi ra khỏi `try` sẽ làm input được đóng, tránh tiếp tục tải body không mong muốn. Trên dịch vụ thực, cân nhắc timeout, tốc độ nhận dữ liệu, hủy tác vụ, lỗi TLS và số kết nối đồng thời.
+This snippet sits inside a `try (InputStream input = response.body())` and requires importing `IOException`. If the limit is exceeded, the exception leaving `try` closes `input`, preventing unwanted continuation of the body download. In real services, consider timeouts, data arrival rates, task cancellation, TLS errors, and concurrent connections.
 
-### 7.4. Stream dữ liệu không tự giải mã thành text
+### 7.4. Byte streams do not automatically decode into text
 
-`InputStream` cung cấp **byte**, không biết dữ liệu là JSON/UTF-8/ZIP. Nếu cần text, dùng charset rõ ràng và bộ giải mã xử lý được dữ liệu trải trên nhiều chunk; **không được mặc định mỗi `read` trả đúng một đoạn ký tự nguyên vẹn**. Với một response nhỏ đã được đọc đủ, có thể tạo `new String(bytes, StandardCharsets.UTF_8)`. Với luồng văn bản lớn, cân nhắc `InputStreamReader` kèm charset phù hợp hoặc parser streaming.
+`InputStream` provides **bytes**, without knowing whether the data is JSON/UTF-8/ZIP. If you need text, use an explicit charset and a decoder capable of handling data spanning multiple chunks; **do not assume each `read` returns a complete sequence of intact characters**. For a small response already read in full, you can construct `new String(bytes, StandardCharsets.UTF_8)`. For large text streams, consider `InputStreamReader` with an appropriate charset or a streaming parser.
 
-Nếu dùng `BufferedReader` hoặc `InputStreamReader` bọc bên ngoài `response.body()`, cho wrapper vào `try-with-resources` sẽ đóng luồng bên dưới khi wrapper đóng; đừng tạo wrapper rồi bỏ qua vòng đời của nó.
+If you wrap `response.body()` with `BufferedReader` or `InputStreamReader`, putting the wrapper in `try-with-resources` closes the underlying stream when the wrapper closes; do not create a wrapper and neglect its lifecycle.
 
-### 7.5. Phân biệt đóng body, đóng client và hủy future
+### 7.5. Distinguishing closing the body, closing the client, and cancelling a future
 
-- **Đóng response body**: `InputStream.close()` bảo đảm kết thúc vòng đời xử lý response đã cấp cho caller.
-- **Đóng/cấu hình client**: là mối quan tâm riêng; không thay thế việc quản lý từng response body. Trên Java 11, `HttpClient` **không phải** đối tượng `AutoCloseable` để bọc vào `try-with-resources`; thiết kế phần mềm có thể tái sử dụng client.
-- **Hủy xử lý bất đồng bộ**: hủy future không nên được coi là cách thay thế duy nhất cho `close()` của body stream đã lấy được. Nếu ứng dụng đã giữ stream, đóng nó khi dừng xử lý.
+- **Closing the response body**: `InputStream.close()` ensures the lifecycle of the response processing handed to the caller is terminated.
+- **Closing/configuring the client**: is a separate concern; it does not replace managing each response body. On Java 11, `HttpClient` is **not** an `AutoCloseable` object to wrap in `try-with-resources`; software design typically reuses the client.
+- **Cancelling asynchronous processing**: cancelling the future should not be treated as the sole substitute for `close()` on a body stream already obtained. If the application already holds the stream, close it when stopping processing.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common mistakes and fixes
 
-| Lỗi | Hậu quả / cách xử lý |
+| Mistake | Consequence / how to fix |
 | --- | --- |
-| Lấy `response.body()` rồi không đọc hoặc đóng | HTTP exchange có thể giữ tài nguyên; dùng `try-with-resources`. |
-| Thấy `send()` đã trả về rồi tưởng body đã tải hết | Với `ofInputStream()`, response có thể sẵn sàng **ngay sau headers**; việc đọc body tiếp tục khi caller gọi `read`. |
-| Thoát sớm khi status 404 mà quên đóng | Đặt `try (InputStream input = response.body())` trước nhánh kiểm tra status. |
-| Nghĩ `close()` sớm luôn cho phép keep-alive | Đóng trước EOF **có thể** đóng kết nối bên dưới, ngăn tái sử dụng. |
-| Đọc `buffer.length` byte mỗi vòng bất kể `read` trả về bao nhiêu | Dẫn đến ghi thêm byte cũ/sai dữ liệu; chỉ xử lý `n` byte vừa nhận. |
-| Dùng `available()==0` như EOF | Sai; chỉ `read()==-1` là EOF. |
-| Dùng `readAllBytes()` cho dữ liệu vài GB | Có thể hết RAM; xử lý từng khối, đặt giới hạn dữ liệu. |
-| Dùng `ofInputStream()` nhưng quên dùng stream trong `sendAsync` | Future có thể hoàn tất mà body chưa được tiêu thụ; cần có consumer và vòng đời rõ ràng. |
-| Đọc text UTF-8 riêng từng chunk bằng `new String(chunk, UTF_8)` | Có thể cắt đôi ký tự đa byte; dùng decoder/reader streaming. |
-| Tưởng `InputStream.close()` đóng luôn `HttpClient` | Nó đóng luồng body của trao đổi này; không phải hành động “đóng client”. |
-| Thấy HTTP 500 và mặc định `send` ném exception | Server có thể trả `HttpResponse` bình thường; phải kiểm tra `statusCode()` và vẫn đóng body. |
+| Obtaining `response.body()` and neither reading nor closing it | HTTP exchange may retain resources; use `try-with-resources`. |
+| Seeing `send()` return and assuming the body finished downloading | With `ofInputStream()`, the response may be ready **right after headers**; reading the body continues when the caller invokes `read`. |
+| Returning early on status 404 without closing | Place `try (InputStream input = response.body())` before the status check branch. |
+| Assuming early `close()` always preserves keep-alive | Closing before EOF **may** close the underlying connection, preventing reuse. |
+| Processing `buffer.length` bytes each iteration regardless of `read`'s return value | Leads to writing stale bytes/corrupt data; process only the `n` bytes just received. |
+| Using `available()==0` as EOF | Wrong; only `read()==-1` indicates EOF. |
+| Using `readAllBytes()` for multi-GB data | Can run out of RAM; process chunk by chunk and enforce a data limit. |
+| Using `ofInputStream()` but forgetting to consume the stream in `sendAsync` | Future may complete while the body goes unconsumed; ensure a clear consumer and lifecycle. |
+| Decoding UTF-8 text per chunk with `new String(chunk, UTF_8)` | Can split multi-byte characters across chunks; use a streaming decoder/reader. |
+| Thinking `InputStream.close()` also closes `HttpClient` | It closes only this exchange's body stream; it does not "close the client". |
+| Seeing HTTP 500 and assuming `send` throws an exception | The server can return a normal `HttpResponse`; check `statusCode()` and still close the body. |
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-**Câu 1:** Với `BodyHandlers.ofInputStream()`, khi `client.send(...)` trả về, response body đã nhận đủ chưa?
+**Question 1:** With `BodyHandlers.ofInputStream()`, when `client.send(...)` returns, has the response body been completely received?
 
-**Đáp án:** Chưa chắc. Headers đã đọc xong, còn body có thể đang được truyền, ứng dụng đọc qua `InputStream`.
+**Answer:** Not necessarily. Headers have been read, while the body may still be transferring and the application reads it via `InputStream`.
 
-**Câu 2:** Nếu chỉ muốn đọc 1 KB đầu của response 100 MB, nên làm gì sau khi lấy đủ 1 KB?
+**Question 2:** If you only want to read the first 1 KB of a 100 MB response, what should you do after reading that 1 KB?
 
-**Đáp án:** Đóng `InputStream` bằng `try-with-resources` ngay khi ngừng đọc. Có thể mất khả năng tái sử dụng kết nối; không được để stream mở mà bỏ mặc.
+**Answer:** Close `InputStream` using `try-with-resources` immediately upon stopping reading. You may lose connection reuse; do not leave the stream open and abandoned.
 
-**Câu 3:** Có thể dùng `input.available() == 0` để xác định đã đến EOF chưa?
+**Question 3:** Can you use `input.available() == 0` to determine whether EOF has been reached?
 
-**Đáp án:** Không. EOF là khi `read(...)` trả `-1`; `available()==0` chỉ có thể biểu thị chưa có byte sẵn ngay lúc đó.
+**Answer:** No. EOF is when `read(...)` returns `-1`; `available()==0` can merely indicate no bytes are currently ready without blocking.
 
-**Câu 4:** Vì sao `try-with-resources` cần thiết nếu vòng lặp đã đọc tới EOF?
+**Question 4:** Why is `try-with-resources` necessary if the loop already reads to EOF?
 
-**Đáp án:** Để bảo đảm stream được đóng cả ở những đường đi có exception, return sớm hoặc thay đổi logic về sau.
+**Answer:** To ensure the stream is closed on paths with exceptions, early returns, or future logic changes.
 
-**Câu 5:** Nếu server trả `404`, client có trách nhiệm đóng stream không?
+**Question 5:** If the server returns `404`, is the client still responsible for closing the stream?
 
-**Đáp án:** Có. HTTP status không xóa trách nhiệm đọc tới EOF hoặc đóng body; nên tạo phạm vi `try` rồi quyết định xử lý status bên trong.
+**Answer:** Yes. The HTTP status does not remove the responsibility to read to EOF or close the body; create the `try` scope and decide how to handle the status inside it.
 
-**Câu 6:** `BodyHandlers.ofInputStream()` và `BodyPublishers.ofInputStream(...)` khác nhau ở đâu?
+**Question 6:** How do `BodyHandlers.ofInputStream()` and `BodyPublishers.ofInputStream(...)` differ?
 
-**Đáp án:** `BodyHandlers` xử lý **response body nhận về**; `BodyPublishers` cung cấp **request body gửi đi**. Hai hướng dữ liệu và trách nhiệm sở hữu stream không giống nhau.
+**Answer:** `BodyHandlers` processes the **incoming response body**; `BodyPublishers` supplies the **outgoing request body**. The data direction and stream ownership responsibilities differ.
 
-**Ghi nhớ:** `BodyHandlers.ofInputStream()` cho phép **nhận response và xử lý body theo luồng** ngay sau headers, rất phù hợp dữ liệu lớn. Nhưng ứng dụng **phải đọc tới EOF hoặc đóng `InputStream`**, và nên dùng `try-with-resources` để an toàn trên mọi nhánh. **Đóng sớm có thể mất khả năng tái sử dụng kết nối**; không đọc cũng không đóng là lỗi quản lý tài nguyên.
+**Key takeaway:** `BodyHandlers.ofInputStream()` lets you **receive a response and stream-process its body** right after headers, making it well suited for large data. However, the application **must read to EOF or close `InputStream`**, and should use `try-with-resources` for safety on all paths. **Closing early can forfeit connection reuse**; neither reading nor closing is a resource management bug.
 
-**Tài liệu chính thức:** [Oracle Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html); [Oracle Java SE 11 — HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html); [Oracle Java SE 25 — HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html); [JDK 11 — module jdk.httpserver](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/module-summary.html).
+**Official documentation:** [Oracle Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html); [Oracle Java SE 11 — HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html); [Oracle Java SE 25 — HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html); [JDK 11 — module jdk.httpserver](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/module-summary.html).

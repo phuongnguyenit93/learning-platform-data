@@ -1,37 +1,37 @@
-# Kiểm tra nội dung mô-đun bằng lệnh jar --describe-module
+# Inspecting Module Contents with the jar --describe-module Command
 
-JPMS (Java Platform Module System) dùng module descriptor để mô tả tên module, các module phụ thuộc và những package được công bố. Khi một thư viện được đóng gói thành JAR, descriptor đã biên dịch nằm trong file module-info.class. Công cụ jar của JDK có tùy chọn --describe-module để đọc thông tin module từ chính JAR đó.
+JPMS (Java Platform Module System) uses a module descriptor to describe a module's name, dependent modules, and exposed packages. When a library is packaged into a JAR, the compiled descriptor resides in the module-info.class file. The JDK's jar tool provides the --describe-module option to read module information directly from that JAR.
 
-Lệnh này hữu ích khi cần kiểm tra artifact đã build có đúng tên module, requires, exports, opens và các khai báo service như mong đợi hay không. Nó cũng cho biết tên automatic module khi JAR không có descriptor tường minh. Cần phân biệt kết quả kiểm tra JAR với metadata của Maven hoặc Gradle: hai nguồn thông tin phục vụ những mục đích khác nhau.
+This command is useful when verifying whether a built artifact has the expected module name, requires, exports, opens, and service declarations. It also reports the automatic module name when a JAR has no explicit descriptor. Distinguish the output of inspecting a JAR from Maven or Gradle metadata: the two sources of information serve different purposes.
 
-## 1. Lệnh jar --describe-module làm gì?
+## 1. What does jar --describe-module do?
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~bash
 jar --describe-module --file path/to/library.jar
 ~~~
 
-Các tùy chọn:
+Options:
 
-- --describe-module yêu cầu jar hiển thị module descriptor hoặc tên automatic module suy ra từ JAR.
-- --file chỉ định file JAR cần kiểm tra.
-- Có thể viết ngắn gọn bằng -d và -f, nhưng dạng đầy đủ dễ đọc hơn trong script và tài liệu.
+- --describe-module instructs jar to display the module descriptor or the automatic module name derived from the JAR.
+- --file specifies the JAR file to inspect.
+- Short forms -d and -f can be used, but the long forms are easier to read in scripts and documentation.
 
-jar là công cụ đi kèm JDK. Hãy dùng jar từ cùng JDK với môi trường build hoặc runtime mà bạn đang kiểm tra. Có thể xác nhận phiên bản bằng:
+jar is a tool bundled with the JDK. Use jar from the same JDK as the build or runtime environment you are inspecting. You can confirm the versions with:
 
 ~~~bash
 java --version
 jar --version
 ~~~
 
-Lệnh --describe-module chỉ đọc cấu trúc module của artifact. Nó không sửa JAR, không build lại dự án và không đọc pom.xml hoặc build.gradle để suy ra module descriptor.
+The --describe-module command only reads the module structure of the artifact. It does not modify the JAR, does not rebuild the project, and does not read pom.xml or build.gradle to infer a module descriptor.
 
-## 2. Kiểm tra named module có descriptor tường minh
+## 2. Inspecting a named module with an explicit descriptor
 
-Một modular JAR có file module-info.class ở thư mục gốc của archive. File này được biên dịch từ module-info.java và chứa các directive của JPMS.
+A modular JAR has a module-info.class file at the root directory of the archive. This file is compiled from module-info.java and contains JPMS directives.
 
-Ví dụ, cấu trúc nguồn của thư viện:
+For example, source structure of a library:
 
 ~~~text
 src/
@@ -40,7 +40,7 @@ src/
     └── com/example/greeter/Greeting.java
 ~~~
 
-Nội dung module-info.java:
+Contents of module-info.java:
 
 ~~~java
 module com.example.greeter {
@@ -48,7 +48,7 @@ module com.example.greeter {
 }
 ~~~
 
-Lớp trong package được export:
+Class in the exported package:
 
 ~~~java
 package com.example.greeter;
@@ -60,32 +60,32 @@ public final class Greeting {
 }
 ~~~
 
-Từ thư mục dự án, tạo thư mục đầu ra rồi biên dịch module:
+From the project directory, create output directories and compile the module:
 
 ~~~bash
 mkdir -p out dist
 javac -d out --module-source-path src -m com.example.greeter
 ~~~
 
-Trên Windows PowerShell, có thể tạo hai thư mục bằng lệnh tương ứng:
+On Windows PowerShell, you can create the two directories with the corresponding command:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out, dist
 ~~~
 
-Đóng gói nội dung module đã biên dịch thành JAR:
+Package the compiled module contents into a JAR:
 
 ~~~bash
 jar --create --file dist/greeter.jar -C out/com.example.greeter .
 ~~~
 
-Kiểm tra descriptor của artifact vừa tạo:
+Inspect the descriptor of the newly created artifact:
 
 ~~~bash
 jar --describe-module --file dist/greeter.jar
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~text
 com.example.greeter jar:file:///.../dist/greeter.jar!/module-info.class
@@ -93,61 +93,61 @@ exports com.example.greeter
 requires java.base mandated
 ~~~
 
-Đường dẫn URI trên dòng đầu phụ thuộc hệ điều hành và vị trí lưu file. Các dòng còn lại cho biết:
+The URI path on the first line depends on the operating system and where the file is saved. The remaining lines indicate:
 
-- com.example.greeter là tên module lấy từ descriptor.
-- exports com.example.greeter cho biết module công bố package này cho module đọc nó.
-- requires java.base mandated thể hiện phụ thuộc vào module nền tảng java.base được hệ thống quy định ngầm định.
+- com.example.greeter is the module name taken from the descriptor.
+- exports com.example.greeter indicates that the module exposes this package to modules that read it.
+- requires java.base mandated represents the implicit dependency on the foundational java.base module mandated by the system.
 
-Để xác nhận descriptor thực sự nằm trong archive, có thể liệt kê nội dung JAR:
+To verify that the descriptor is actually inside the archive, list the JAR contents:
 
 ~~~bash
 jar --list --file dist/greeter.jar
 ~~~
 
-Trong danh sách cần thấy module-info.class ở thư mục gốc, bên cạnh các package và class đã biên dịch. Việc có module-info.class trong JAR là bằng chứng trực tiếp rằng artifact chứa descriptor tường minh.
+In the listing, you should see module-info.class at the root directory alongside the compiled packages and classes. Having module-info.class in the JAR is direct evidence that the artifact contains an explicit descriptor.
 
-## 3. Đọc các directive trong kết quả
+## 3. Reading directives in the output
 
-Kết quả của --describe-module trình bày các directive mà module descriptor khai báo. Tùy nội dung module, bạn có thể thấy:
+The output of --describe-module presents the directives declared by the module descriptor. Depending on the module's contents, you may see:
 
-| Dòng trong kết quả | Ý nghĩa |
+| Line in output | Meaning |
 |---|---|
-| requires module.name | Module khai báo phụ thuộc và cần đọc module được nêu tên |
-| requires module.name transitive | Quan hệ đọc được truyền tiếp tới module phụ thuộc vào module hiện tại |
-| requires static module.name | Phụ thuộc cần cho biên dịch nhưng có thể không bắt buộc có mặt khi chạy |
-| exports package.name | Công bố package cho các module đọc module hiện tại |
-| exports package.name to module.a | Chỉ công bố package cho những module được liệt kê |
-| opens package.name | Mở package cho truy cập reflection lúc chạy |
-| opens package.name to module.a | Chỉ mở package cho module được chỉ định |
-| uses service.Type | Module khai báo sử dụng một service |
-| provides service.Type with implementation.Type | Module khai báo implementation cho một service |
+| requires module.name | Module declares a dependency and needs to read the named module |
+| requires module.name transitive | Readability is propagated onward to modules depending on the current module |
+| requires static module.name | Dependency required for compilation but optionally absent at runtime |
+| exports package.name | Exposes the package to modules reading the current module |
+| exports package.name to module.a | Exposes the package only to the listed modules |
+| opens package.name | Opens the package for reflection access at runtime |
+| opens package.name to module.a | Opens the package only to the specified modules |
+| uses service.Type | Module declares consumption of a service |
+| provides service.Type with implementation.Type | Module declares an implementation for a service |
 
-Một số từ khóa bổ sung có thể xuất hiện sau tên module hoặc directive. Ví dụ, mandated đánh dấu phụ thuộc do nền tảng hoặc compiler quy định; transitive và static tương ứng với các dạng requires có cùng tên trong module-info.java.
+Several additional keywords may appear after a module name or directive. For example, mandated marks dependencies required by the platform or compiler; transitive and static correspond to the identically named requires forms in module-info.java.
 
-Không nên chỉ nhìn thấy tên module trong output rồi kết luận mọi class bên trong đều có thể truy cập từ module khác. Việc truy cập API thông thường còn phụ thuộc vào package được exports và quan hệ đọc. opens liên quan đến reflection lúc chạy, không thay thế exports.
+Do not merely see a module name in the output and conclude that every class inside can be accessed from another module. Normal API access still depends on exported packages and readability relationships. opens relates to runtime reflection and does not replace exports.
 
-## 4. Kiểm tra automatic module
+## 4. Inspecting an automatic module
 
-Một JAR không có module-info.class có thể được nhận diện là automatic module khi được đặt trên module path. Tên module được chọn theo thứ tự:
+A JAR without module-info.class can be recognized as an automatic module when placed on the module path. The module name is selected in the following order:
 
-1. Nếu manifest có thuộc tính Automatic-Module-Name, giá trị này là tên automatic module.
-2. Nếu không có thuộc tính đó, tên module được suy ra từ tên file JAR theo quy tắc đặt tên automatic module.
+1. If the manifest has the Automatic-Module-Name attribute, that value becomes the automatic module name.
+2. If that attribute is absent, the module name is derived from the JAR filename according to automatic module naming rules.
 
-Ví dụ một JAR thư viện có manifest:
+For example, a library JAR with a manifest:
 
 ~~~text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.example.legacy
 ~~~
 
-Giả sử JAR chứa class trong package com.example.legacy nhưng không có module-info.class. Kiểm tra bằng:
+Suppose the JAR contains classes in package com.example.legacy without module-info.class. Inspect it with:
 
 ~~~bash
 jar --describe-module --file libs/legacy-utils-2.4.jar
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~text
 No module descriptor found. Derived automatic module.
@@ -157,33 +157,33 @@ requires java.base mandated
 contains com.example.legacy
 ~~~
 
-Các dòng cho biết:
+The lines indicate:
 
-- Không có module descriptor tường minh trong JAR.
-- JDK nhận diện một automatic module.
-- com.example.legacy là tên module lấy từ Automatic-Module-Name trong manifest của ví dụ.
-- contains com.example.legacy cho biết archive có package đó.
+- There is no explicit module descriptor in the JAR.
+- The JDK recognizes an automatic module.
+- com.example.legacy is the module name taken from Automatic-Module-Name in the example's manifest.
+- contains com.example.legacy indicates the archive contains that package.
 
-Nếu manifest không có Automatic-Module-Name, tên module được suy ra từ tên JAR. Tên suy ra có thể thay đổi khi tên file hoặc phiên bản artifact thay đổi. Với thư viện muốn hỗ trợ người dùng module path ổn định, tác giả nên công bố Automatic-Module-Name rõ ràng.
+If the manifest lacks Automatic-Module-Name, the module name is derived from the JAR filename. Derived names can change when the filename or artifact version changes. For libraries aiming to give module-path consumers a stable name, authors should declare Automatic-Module-Name explicitly.
 
-Automatic module tự động export và open các package của nó, đồng thời có khả năng đọc các module quan sát được trong cấu hình. Hành vi này hỗ trợ chuyển đổi từng bước, nhưng ranh giới đóng gói không chặt như named module tường minh.
+An automatic module automatically exports and opens its packages, and can read all observable modules in the configuration. This behavior eases gradual migration, though encapsulation boundaries are not as strict as with an explicit named module.
 
-**Lưu ý:** jar --describe-module đang mô tả module mà JAR có thể đại diện khi đặt trên module path. Chính lệnh này không quyết định cách ứng dụng nạp JAR. Nếu cùng JAR được đặt trên classpath, các lớp của nó thuộc unnamed module của class loader; JAR không tham gia đồ thị automatic module trong lần chạy đó.
+**Note:** jar --describe-module describes the module a JAR can represent when placed on the module path. The command itself does not dictate how an application loads the JAR. If the same JAR is placed on the classpath, its classes belong to the class loader's unnamed module; the JAR does not participate in the automatic module graph in that run.
 
-## 5. Phân biệt module descriptor với metadata của công cụ build
+## 5. Distinguishing module descriptors from build tool metadata
 
-Đây là hai lớp thông tin khác nhau, dù đều có thể xuất hiện trong cùng một dự án Java.
+These are two different layers of information, even though both can appear in the same Java project.
 
-| Nguồn thông tin | Ví dụ | Vai trò | jar --describe-module có đọc không? |
+| Source of information | Example | Role | Does jar --describe-module read it? |
 |---|---|---|---|
-| JPMS module descriptor | module-info.java và module-info.class | Khai báo tên module, requires, exports, opens, uses và provides | Có, khi descriptor được đóng gói trong JAR |
-| JAR manifest | META-INF/MANIFEST.MF, Automatic-Module-Name, Main-Class, Implementation-Version | Metadata của archive; Automatic-Module-Name cung cấp tên cho automatic module khi không có descriptor tường minh | Có thể dùng Automatic-Module-Name để xác định tên automatic module; không coi toàn bộ manifest là module descriptor |
-| Maven project metadata | pom.xml, groupId, artifactId, version, dependencies, plugin configuration | Mô tả tọa độ artifact, dependency và cách build dự án | Không |
-| Gradle build metadata | build.gradle, build.gradle.kts, dependencies, plugins, toolchain | Cấu hình dependency, plugin, toolchain, task và quy trình build | Không |
+| JPMS module descriptor | module-info.java and module-info.class | Declares module name, requires, exports, opens, uses, and provides | Yes, when the descriptor is packaged in the JAR |
+| JAR manifest | META-INF/MANIFEST.MF, Automatic-Module-Name, Main-Class, Implementation-Version | Archive metadata; Automatic-Module-Name supplies a name for an automatic module when no explicit descriptor exists | Can use Automatic-Module-Name to determine the automatic module name; do not treat the whole manifest as a module descriptor |
+| Maven project metadata | pom.xml, groupId, artifactId, version, dependencies, plugin configuration | Describes artifact coordinates, dependencies, and how to build the project | No |
+| Gradle build metadata | build.gradle, build.gradle.kts, dependencies, plugins, toolchain | Configures dependencies, plugins, toolchain, tasks, and build workflow | No |
 
 ### 5.1. Module descriptor
 
-Module descriptor thuộc mô hình JPMS. Ví dụ:
+A module descriptor belongs to the JPMS model. Example:
 
 ~~~java
 module com.example.app {
@@ -192,11 +192,11 @@ module com.example.app {
 }
 ~~~
 
-Khi biên dịch và đóng gói đúng cách, module-info.class được đặt ở gốc JAR. Đây là thông tin mà compiler và module system sử dụng để thiết lập quan hệ đọc và ranh giới package.
+When compiled and packaged properly, module-info.class is placed at the root of the JAR. This is the information the compiler and module system use to establish readability relationships and package boundaries.
 
-### 5.2. Maven hoặc Gradle metadata
+### 5.2. Maven or Gradle metadata
 
-Maven có thể khai báo dependency trong pom.xml:
+Maven can declare a dependency in pom.xml:
 
 ~~~xml
 <dependency>
@@ -206,7 +206,7 @@ Maven có thể khai báo dependency trong pom.xml:
 </dependency>
 ~~~
 
-Gradle có thể khai báo dependency tương tự:
+Gradle can declare a similar dependency:
 
 ~~~kotlin
 dependencies {
@@ -214,69 +214,69 @@ dependencies {
 }
 ~~~
 
-Các khai báo này giúp công cụ build tìm và đưa thư viện vào classpath hoặc module path theo cấu hình dự án. Chúng không tự động thay thế module-info.java và không chứng minh rằng JAR đầu ra có descriptor JPMS.
+These declarations help build tools resolve and place the library on the classpath or module path according to project configuration. They do not automatically replace module-info.java and do not prove that the output JAR has a JPMS descriptor.
 
-Các khái niệm cần tách biệt:
+Concepts to keep separate:
 
-- groupId, artifactId và version là tọa độ artifact trong hệ thống quản lý dependency; chúng không nhất thiết là tên module JPMS.
-- dependencies trong Maven hoặc Gradle mô tả dependency của quá trình build và các scope tương ứng. requires trong module descriptor mô tả quan hệ đọc giữa các module JPMS.
-- Compiler plugin, Java toolchain và cấu hình source/target hoặc release điều khiển cách build; chúng không tự tạo ra các directive exports hoặc opens nếu dự án không khai báo module descriptor.
-- Automatic-Module-Name là thuộc tính trong manifest của JAR. Nó cung cấp tên ổn định cho automatic module, nhưng không khai báo đầy đủ requires, exports, opens, uses hoặc provides như module-info.class.
+- groupId, artifactId, and version are artifact coordinates in dependency management systems; they are not necessarily JPMS module names.
+- dependencies in Maven or Gradle describe build-time dependencies and their respective scopes. requires in a module descriptor describes readability relationships between JPMS modules.
+- Compiler plugins, Java toolchains, and source/target or release settings control how builds run; they do not automatically generate exports or opens directives if the project declares no module descriptor.
+- Automatic-Module-Name is an attribute in the JAR's manifest. It provides a stable name for an automatic module, but does not fully declare requires, exports, opens, uses, or provides like module-info.class.
 
-Vì vậy, một dự án có thể khai báo đầy đủ dependency trong pom.xml hoặc build.gradle nhưng JAR tạo ra vẫn không có module-info.class. Khi đó, jar --describe-module sẽ báo không có descriptor và hiển thị automatic module nếu JAR có thể được đặt tên theo quy tắc tương ứng.
+Thus, a project can declare full dependencies in pom.xml or build.gradle and still produce a JAR without module-info.class. In that case, jar --describe-module reports no descriptor found and displays an automatic module if the JAR can be named under the corresponding rules.
 
-Ngược lại, một JAR có module-info.class vẫn không cho biết toàn bộ cấu hình build ban đầu, chẳng hạn dependency test, plugin Maven, Gradle task hay cách dependency được resolve trong từng môi trường.
+Conversely, a JAR containing module-info.class still does not reveal the full original build configuration, such as test dependencies, Maven plugins, Gradle tasks, or how dependencies are resolved per environment.
 
-## 6. Quy trình kiểm tra artifact sau khi build
+## 6. Artifact inspection workflow after building
 
-Có thể dùng quy trình sau trong CI hoặc khi kiểm tra một thư viện nhận từ bên ngoài:
+The following workflow can be used in CI or when inspecting an external library:
 
-1. Xác định đúng JDK đang dùng bằng java --version và jar --version.
-2. Chạy build của dự án để tạo artifact cuối cùng. Kiểm tra đúng file JAR mà ứng dụng sẽ phân phối hoặc triển khai.
-3. Dùng jar --list --file path/to/library.jar để kiểm tra cấu trúc archive và tìm module-info.class ở gốc JAR.
-4. Chạy jar --describe-module --file path/to/library.jar để đọc tên module và các directive.
-5. Đối chiếu tên module, requires, exports, opens, uses và provides với module-info.java trong mã nguồn.
-6. Kiểm tra manifest nếu JAR không có descriptor tường minh, đặc biệt là Automatic-Module-Name.
-7. Đối chiếu dependency trong pom.xml hoặc build.gradle với dependency thực sự được công bố trong module descriptor. Xác định rõ khác biệt về scope và mục đích.
-8. Nếu cần xác minh khả năng phân giải khi chạy, chạy ứng dụng trên module path với cấu hình runtime thực tế. --describe-module chỉ kiểm tra metadata của một JAR, không chứng minh toàn bộ đồ thị module của ứng dụng sẽ phân giải thành công.
+1. Verify the exact JDK in use with java --version and jar --version.
+2. Run the project build to produce the final artifact. Inspect the exact JAR file the application will distribute or deploy.
+3. Run jar --list --file path/to/library.jar to check the archive structure and locate module-info.class at the JAR root.
+4. Run jar --describe-module --file path/to/library.jar to read the module name and directives.
+5. Cross-check the module name, requires, exports, opens, uses, and provides against module-info.java in source control.
+6. Check the manifest if the JAR lacks an explicit descriptor, especially Automatic-Module-Name.
+7. Compare dependencies in pom.xml or build.gradle with dependencies actually declared in the module descriptor. Clarify differences in scope and intent.
+8. If runtime resolution needs verification, run the application on the module path with the actual runtime configuration. --describe-module only inspects the metadata of a single JAR; it does not prove the entire application module graph will resolve successfully.
 
-Ví dụ kiểm tra một module trong thư mục dist:
+Example inspecting a module in the dist directory:
 
 ~~~bash
 jar --list --file dist/greeter.jar
 jar --describe-module --file dist/greeter.jar
 ~~~
 
-Khi đưa vào CI, có thể lưu output của lệnh thứ hai làm bằng chứng cho artifact đã phát hành. Nếu tên module hoặc directive thay đổi ngoài dự kiến, pipeline có thể cảnh báo để người duy trì xem xét trước khi phát hành.
+When integrating into CI, you can archive the output of the second command as evidence for the released artifact. If the module name or directives change unexpectedly, the pipeline can alert maintainers for review before release.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and how to handle them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Error: Unable to access jarfile | Sai đường dẫn, file chưa được build hoặc tên file không khớp | Kiểm tra thư mục làm việc và đường dẫn JAR |
-| No module descriptor found. Derived automatic module. | JAR không có module-info.class | Xác định đây có phải automatic module mong muốn không; kiểm tra Automatic-Module-Name |
-| Tên module hiển thị khác tên mong đợi | Tên được suy ra từ tên file hoặc manifest có Automatic-Module-Name khác | Kiểm tra manifest và tên JAR; dùng tên module được báo trong output khi cấu hình requires |
-| pom.xml có dependency nhưng output không có requires tương ứng | Dependency build và dependency JPMS là hai khai báo khác nhau | Kiểm tra module-info.java và cách build đặt dependency trên module path |
-| Dự án có module-info.java nhưng JAR không có module-info.class | Build chưa biên dịch hoặc chưa đóng gói descriptor vào artifact cuối | Kiểm tra source set, cấu hình compiler và nội dung JAR đầu ra |
-| Lệnh chạy được nhưng ứng dụng không phân giải được module | Kiểm tra một JAR riêng lẻ không đảm bảo các dependency còn lại có mặt hoặc đúng phiên bản | Kiểm tra module path và chạy ứng dụng với cấu hình runtime thực tế |
+| Error: Unable to access jarfile | Wrong path, file not yet built, or filename mismatch | Check the working directory and JAR path |
+| No module descriptor found. Derived automatic module. | JAR lacks module-info.class | Determine whether an automatic module is intended; check Automatic-Module-Name |
+| Displayed module name differs from expected | Name was derived from filename or manifest has a different Automatic-Module-Name | Check the manifest and JAR filename; use the module name reported in the output when configuring requires |
+| pom.xml has dependency yet output lacks corresponding requires | Build dependencies and JPMS dependencies are separate declarations | Check module-info.java and how the build places dependencies on the module path |
+| Project has module-info.java yet JAR lacks module-info.class | Build did not compile or package the descriptor into the final artifact | Check source sets, compiler configuration, and output JAR contents |
+| Command succeeds yet application fails module resolution | Inspecting a single JAR does not guarantee remaining dependencies are present or version-compatible | Check the module path and run the application with the actual runtime configuration |
 
-Không nên xem thông báo No module descriptor found là lỗi trong mọi trường hợp. Với thư viện cũ chưa modular hóa, automatic module có thể là trạng thái dự kiến. Điều cần xác định là tên module, package được cung cấp và cách ứng dụng thực sự nạp JAR.
+Do not treat the message No module descriptor found as an error in every case. For legacy libraries not yet modularized, an automatic module may be the expected state. What matters is identifying the module name, provided packages, and how the application actually loads the JAR.
 
-## 8. Checklist khi đọc kết quả
+## 8. Checklist when reading the output
 
-- [ ] Đúng JAR được build hoặc phát hành đang được kiểm tra.
-- [ ] Phiên bản JDK và công cụ jar đã được xác nhận.
-- [ ] Đã xác định JAR có module-info.class hay là automatic module.
-- [ ] Tên module khớp với tên được dùng trong requires.
-- [ ] Các directive requires, exports, opens, uses và provides phù hợp với thiết kế.
-- [ ] Nếu là automatic module, đã kiểm tra Automatic-Module-Name hoặc tên được suy ra từ file.
-- [ ] Không nhầm module descriptor với pom.xml, build.gradle hoặc tọa độ artifact.
-- [ ] Đã kiểm tra riêng cấu hình runtime khi cần xác minh toàn bộ đồ thị module.
+- [ ] The exact built or released JAR is being inspected.
+- [ ] JDK and jar tool versions have been confirmed.
+- [ ] Confirmed whether the JAR has module-info.class or is an automatic module.
+- [ ] Module name matches the name used in requires.
+- [ ] Directives requires, exports, opens, uses, and provides match the design.
+- [ ] If it is an automatic module, verified Automatic-Module-Name or the filename-derived name.
+- [ ] Module descriptor is not confused with pom.xml, build.gradle, or artifact coordinates.
+- [ ] Runtime configuration was checked separately when verifying the entire module graph.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [Oracle JDK 26 — jar command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): cú pháp và các tùy chọn của công cụ jar, gồm --describe-module.
-- [Oracle JDK 26 — JAR File Specification](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html): cấu trúc JAR, manifest và các mục trong archive.
-- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): cách tổ chức module và sử dụng JPMS.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): cấu trúc metadata và dependency của Maven.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): cấu hình build Java trong Gradle.
+- [Oracle JDK 26 — jar command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): syntax and options of the jar tool, including --describe-module.
+- [Oracle JDK 26 — JAR File Specification](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html): JAR structure, manifest, and archive entries.
+- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): how to organize modules and use JPMS.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): Maven metadata and dependency structure.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): Java build configuration in Gradle.

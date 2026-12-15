@@ -1,16 +1,16 @@
-# Kiểm thử supplementary code point, chuỗi rỗng và dữ liệu Unicode
+# Testing Supplementary Code Points, Empty Strings, and Unicode Data
 
-## Mục tiêu
+## Objective
 
-Khi kiểm thử chuỗi trong Java 21, chỉ kiểm tra `String.length()` hoặc so sánh chuỗi trực tiếp thường chưa đủ. Java lưu nội dung `String` theo UTF-16, vì vậy một ký tự Unicode ngoài Basic Multilingual Plane có thể chiếm hai `char` nhưng chỉ là một code point. Dữ liệu nhập từ nhiều nguồn còn có thể khác cách biểu diễn Unicode, chứa dấu kết hợp, khoảng trắng Unicode hoặc chuỗi UTF-16 không hợp lệ.
+When testing strings in Java 21, checking only `String.length()` or performing direct string equality checks is often insufficient. Java stores `String` content as UTF-16, so a Unicode character outside the Basic Multilingual Plane can occupy two `char`s while being only a single code point. Input data from various sources may also differ in Unicode representation, contain combining marks, Unicode whitespace, or invalid UTF-16 sequences.
 
-Bài học này xây dựng bộ kiểm thử cho các trường hợp quan trọng: supplementary code point, chuỗi rỗng và chuỗi chỉ có khoảng trắng, chỉ số theo code point, Unicode normalization, surrogate không ghép cặp và mã hóa/giải mã UTF-8. Các ví dụ dùng JUnit Jupiter và API chuẩn của Java 21.
+This lesson builds a test suite for key cases: supplementary code points, empty and whitespace-only strings, code-point-based indexing, Unicode normalization, unpaired surrogates, and UTF-8 encoding/decoding. Examples use JUnit Jupiter and standard Java 21 APIs.
 
-## 1. Phân biệt `char`, UTF-16 code unit và Unicode code point
+## 1. Distinguishing `char`, UTF-16 code unit, and Unicode code point
 
-Kiểu `char` trong Java biểu diễn một UTF-16 code unit 16 bit. Một code point trong vùng BMP thường được lưu bằng một `char`; một supplementary code point được biểu diễn bằng một cặp surrogate gồm high surrogate và low surrogate.
+The `char` type in Java represents a 16-bit UTF-16 code unit. A code point within the BMP is typically stored as one `char`; a supplementary code point is represented by a surrogate pair consisting of a high surrogate and a low surrogate.
 
-Ví dụ emoji U+1F600 (GRINNING FACE):
+Example emoji `U+1F600` (GRINNING FACE):
 
 ```java
 class SupplementaryCodePointExample {
@@ -26,22 +26,22 @@ class SupplementaryCodePointExample {
 }
 ```
 
-Các API nên dùng tùy mục đích:
+APIs to use depending on purpose:
 
-| API | Đơn vị hoặc kết quả | Khi sử dụng |
+| API | Unit or result | When to use |
 |---|---|---|
-| `length()` | Số UTF-16 code unit | Cần biết độ dài theo đơn vị chỉ số của `String` |
-| `charAt(index)` | Một UTF-16 code unit | Cần đọc code unit; không bảo đảm là cả code point |
-| `codePointAt(index)` | Một code point tại UTF-16 index | Cần đọc ký tự Unicode tại vị trí hợp lệ |
-| `codePointCount(begin, end)` | Số code point trong đoạn UTF-16 | Cần đếm code point thay vì `char` |
-| `codePoints()` | `IntStream` các code point | Cần duyệt, lọc hoặc kiểm tra từng code point |
-| `offsetByCodePoints(index, offset)` | UTF-16 index sau khi dịch theo số code point | Cần di chuyển qua chuỗi mà không cắt giữa một cặp surrogate |
+| `length()` | Number of UTF-16 code units | When you need the length in `String`'s indexing unit |
+| `charAt(index)` | A single UTF-16 code unit | When reading a code unit; not guaranteed to be a complete code point |
+| `codePointAt(index)` | A code point at a UTF-16 index | When reading a Unicode character at a valid position |
+| `codePointCount(begin, end)` | Number of code points in a UTF-16 range | When counting code points instead of `char`s |
+| `codePoints()` | `IntStream` of code points | When iterating, filtering, or inspecting individual code points |
+| `offsetByCodePoints(index, offset)` | UTF-16 index after advancing by a number of code points | When moving through a string without splitting inside a surrogate pair |
 
-Các tham số index của `String` vẫn là chỉ số UTF-16, kể cả khi dùng `codePointAt()` hoặc `offsetByCodePoints()`. Kết quả của `offsetByCodePoints()` cũng là UTF-16 index để truyền tiếp cho các API như `substring()`.
+`String` index parameters remain UTF-16 indices, even when using `codePointAt()` or `offsetByCodePoints()`. The return value of `offsetByCodePoints()` is also a UTF-16 index to pass onward to APIs like `substring()`.
 
-## 2. Kiểm thử supplementary code point
+## 2. Testing supplementary code points
 
-Một test nên xác nhận đồng thời số code unit, số code point và giá trị code point thực tế. Không nên chỉ kiểm tra chuỗi hiển thị đúng trên console, vì font và môi trường terminal có thể ảnh hưởng cách hiển thị.
+A test should verify the code unit count, the code point count, and the actual code point value simultaneously. Do not merely check that the string renders properly on the console, because fonts and terminal environments can affect display.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -64,11 +64,11 @@ class SupplementaryCodePointTest {
 }
 ```
 
-`Character.toChars(codePoint)` chuyển một code point hợp lệ thành một hoặc hai `char` tương ứng. Cách tạo chuỗi này làm rõ rằng test đang kiểm tra một code point cụ thể, không phụ thuộc việc editor hoặc encoding của file nguồn có xử lý emoji trực tiếp hay không.
+`Character.toChars(codePoint)` converts a valid code point into one or two corresponding `char`s. Constructing the string this way makes it explicit that the test checks a specific code point, independent of whether the editor or source file encoding handles literal emojis directly.
 
-### Kiểm thử duyệt và tính chỉ số theo code point
+### Testing iteration and indexing by code point
 
-Giả sử chuỗi có ký tự BMP ở trước và sau emoji. Chỉ số code unit và vị trí code point sẽ khác nhau:
+Suppose a string has BMP characters before and after an emoji. Code unit indices and code point positions will differ:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -91,9 +91,9 @@ class CodePointOffsetTest {
 }
 ```
 
-Trong chuỗi `A + emoji + B`, có bốn UTF-16 code unit nhưng chỉ ba code point. Sau khi đi qua hai code point đầu tiên, index tương ứng là `3`, vì emoji chiếm hai code unit.
+In the string `A + emoji + B`, there are four UTF-16 code units but only three code points. After advancing past the first two code points, the corresponding index is `3`, because the emoji occupies two code units.
 
-Khi cần duyệt toàn bộ code point, có thể dùng `codePoints()`:
+When you need to iterate over all code points, you can use `codePoints()`:
 
 ```java
 class CodePointIterationExample {
@@ -106,11 +106,11 @@ class CodePointIterationExample {
 }
 ```
 
-Không dùng `for (int i = 0; i < value.length(); i++)` rồi coi `value.charAt(i)` là một ký tự hoàn chỉnh nếu dữ liệu có thể chứa supplementary code point. Cách duyệt đó đi qua từng code unit và có thể tách cặp surrogate.
+Do not use `for (int i = 0; i < value.length(); i++)` and treat `value.charAt(i)` as a complete character if the data can contain supplementary code points. That iteration visits individual code units and can split a surrogate pair.
 
-## 3. Kiểm thử chuỗi rỗng, chuỗi trắng và `null`
+## 3. Testing empty strings, blank strings, and `null`
 
-Chuỗi rỗng (`""`) là một đối tượng `String` có độ dài bằng 0. Chuỗi chỉ chứa khoảng trắng không rỗng, nhưng có thể được xem là blank theo `String.isBlank()`.
+An empty string (`""`) is a `String` object with length 0. A string containing only whitespace is not empty, yet it can be considered blank according to `String.isBlank()`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -145,13 +145,13 @@ class EmptyAndBlankStringTest {
 }
 ```
 
-`isEmpty()` chỉ kiểm tra độ dài có bằng 0 hay không. `isBlank()` trả về `true` nếu chuỗi rỗng hoặc chỉ chứa các code point được `Character.isWhitespace()` xem là khoảng trắng. `strip()` loại bỏ khoảng trắng theo cùng quy tắc Unicode đó ở hai đầu chuỗi.
+`isEmpty()` only checks whether the length is 0. `isBlank()` returns `true` if the string is empty or contains only code points recognized as whitespace by `Character.isWhitespace()`. `strip()` removes leading and trailing whitespace according to that same Unicode rule.
 
-`null` khác với chuỗi rỗng: `null` không phải một đối tượng `String`, nên gọi `value.isEmpty()` khi `value == null` sẽ ném `NullPointerException`. Nếu API cho phép null, hãy kiểm thử riêng quy tắc nullability thay vì gộp null với empty hoặc blank.
+`null` differs from an empty string: `null` is not a `String` object, so calling `value.isEmpty()` when `value == null` throws `NullPointerException`. If an API permits `null`, test nullability rules separately rather than conflating `null` with empty or blank.
 
-### Chú ý với non-breaking space
+### Note on non-breaking space
 
-Không phải mọi ký tự có hình thức giống dấu cách đều được `Character.isWhitespace()` xem là whitespace. Ví dụ U+00A0 NO-BREAK SPACE là ký tự phân cách nhưng không được `isWhitespace()` nhận diện như khoảng trắng thông thường. Có thể kiểm thử riêng bằng `Character.isSpaceChar()`:
+Not every character that looks like a space is considered whitespace by `Character.isWhitespace()`. For example, `U+00A0` NO-BREAK SPACE is a space separator character, yet it is not recognized as standard whitespace by `isWhitespace()`. You can test it separately with `Character.isSpaceChar()`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -172,16 +172,16 @@ class NonBreakingSpaceTest {
 }
 ```
 
-Quy tắc kiểm tra khoảng trắng nên phản ánh hợp đồng của dữ liệu. Nếu ứng dụng muốn coi non-breaking space là khoảng trắng cần loại bỏ, hãy định nghĩa và kiểm thử quy tắc chuẩn hóa riêng; không giả định `isBlank()` bao phủ mọi ký tự có hình thức là dấu cách.
+Whitespace validation rules should reflect the data contract. If the application wants to treat non-breaking space as whitespace to strip, define and test a dedicated normalization rule; do not assume `isBlank()` covers every space-like character.
 
-## 4. Kiểm thử Unicode normalization
+## 4. Testing Unicode normalization
 
-Một ký tự nhìn giống nhau có thể có nhiều cách biểu diễn bằng code point. Ví dụ chữ `é` có thể được biểu diễn bằng:
+An identical-looking character can have multiple code point representations. For instance, the letter `é` can be represented by:
 
-- U+00E9: một code point LATIN SMALL LETTER E WITH ACUTE.
-- U+0065 U+0301: chữ `e` theo sau bởi COMBINING ACUTE ACCENT.
+- `U+00E9`: a single code point LATIN SMALL LETTER E WITH ACUTE.
+- `U+0065 U+0301`: the letter `e` followed by COMBINING ACUTE ACCENT.
 
-Hai chuỗi có thể hiển thị giống nhau nhưng `String.equals()` vẫn trả về `false` nếu chuỗi code point khác nhau. `java.text.Normalizer` cung cấp các dạng chuẩn hóa Unicode để chuyển dữ liệu về dạng thống nhất khi hợp đồng ứng dụng yêu cầu.
+Two strings can look identical yet `String.equals()` returns `false` if their code point sequences differ. `java.text.Normalizer` provides Unicode normalization forms to convert data into a consistent form when required by the application contract.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -208,22 +208,22 @@ class UnicodeNormalizationTest {
 }
 ```
 
-Các dạng chuẩn hóa được cung cấp gồm:
+The provided normalization forms include:
 
-| Dạng | Ý nghĩa tổng quát |
+| Form | General meaning |
 |---|---|
-| `NFC` | Phân rã chuẩn tắc rồi kết hợp về dạng chuẩn tổng hợp khi có thể |
-| `NFD` | Phân rã chuẩn tắc |
-| `NFKC` | Phân rã tương thích rồi kết hợp |
-| `NFKD` | Phân rã tương thích |
+| `NFC` | Canonical decomposition followed by canonical composition where possible |
+| `NFD` | Canonical decomposition |
+| `NFKC` | Compatibility decomposition followed by canonical composition |
+| `NFKD` | Compatibility decomposition |
 
-`NFC` thường được chọn khi cần so sánh các chuỗi tương đương chuẩn tắc. `NFKC` và `NFKD` có thể làm mất các khác biệt mang ý nghĩa tương thích, vì vậy chỉ dùng khi hợp đồng dữ liệu cho phép. Không nên chuẩn hóa tùy tiện mọi chuỗi, đặc biệt với dữ liệu opaque identifier, chữ ký, token hoặc mật khẩu mà quy tắc so sánh đã được xác định riêng.
+`NFC` is typically chosen when comparing canonically equivalent strings. `NFKC` and `NFKD` can lose compatibility distinctions, so only use them when the data contract allows. Do not normalize arbitrary strings indiscriminately—especially opaque identifiers, signatures, tokens, or passwords where comparison rules are already defined separately.
 
-## 5. Phân biệt code point với grapheme cluster
+## 5. Distinguishing code points from grapheme clusters
 
-Một code point không phải lúc nào cũng tương ứng với một ký tự mà người dùng cảm nhận trên màn hình. Chữ có dấu kết hợp có thể gồm nhiều code point nhưng hiển thị như một cụm ký tự. Emoji ghép bằng zero-width joiner cũng có thể gồm nhiều code point nhưng được hiển thị thành một hình tượng.
+A code point does not always correspond to a character perceived by the user on screen. An accented letter can consist of multiple code points yet display as one character cluster. An emoji joined with a zero-width joiner can also consist of multiple code points yet render as a single icon.
 
-Ví dụ chữ `é` dạng phân rã:
+Example of decomposed `é`:
 
 ```java
 class CombiningMarkExample {
@@ -234,7 +234,7 @@ class CombiningMarkExample {
 }
 ```
 
-Ví dụ chuỗi emoji gia đình ghép bằng zero-width joiner:
+Example of a family emoji sequence joined with zero-width joiners:
 
 ```java
 class JoinedEmojiExample {
@@ -245,13 +245,13 @@ class JoinedEmojiExample {
 }
 ```
 
-Hai ví dụ này cho thấy `codePointCount()` đếm code point, không đếm grapheme cluster (cụm ký tự mà người dùng nhận biết). Nếu yêu cầu sản phẩm liên quan đến giới hạn ký tự hiển thị, vị trí con trỏ hoặc xóa một emoji hoàn chỉnh, cần xử lý grapheme boundary theo Unicode Text Segmentation (UAX #29). Không dùng `length()` hoặc `codePointCount()` như số lượng ký tự hiển thị. Có thể sử dụng thư viện Unicode chuyên dụng như ICU4J khi cần hỗ trợ đầy đủ các quy tắc grapheme hiện đại.
+These two examples show that `codePointCount()` counts code points, not grapheme clusters (user-perceived character clusters). If product requirements involve displayed character limits, cursor positions, or deleting a complete emoji, handle grapheme boundaries according to Unicode Text Segmentation (UAX #29). Do not use `length()` or `codePointCount()` as the count of displayed characters. A dedicated Unicode library such as ICU4J can be used when full support for modern grapheme rules is needed.
 
-## 6. Kiểm thử surrogate pair và chuỗi UTF-16 không hợp lệ
+## 6. Testing surrogate pairs and invalid UTF-16 strings
 
-Supplementary code point hợp lệ trong UTF-16 được biểu diễn bằng high surrogate theo sau bởi low surrogate. Một `String` Java vẫn có thể chứa surrogate đơn lẻ không ghép cặp, chẳng hạn khi dữ liệu được tạo thủ công hoặc đến từ nguồn không hợp lệ.
+A valid supplementary code point in UTF-16 is represented by a high surrogate followed by a low surrogate. A Java `String` can still contain lone unpaired surrogates, such as when data is constructed manually or originates from an invalid source.
 
-`codePoints()` không tự xác thực chuỗi UTF-16. Nếu gặp surrogate không ghép cặp, stream trả giá trị của code unit đó như một giá trị số. Vì vậy, nếu ứng dụng yêu cầu dữ liệu Unicode well-formed, cần kiểm tra hoặc dùng encoder nghiêm ngặt trước khi gửi dữ liệu ra ngoài.
+`codePoints()` does not automatically validate UTF-16 strings. When encountering an unpaired surrogate, the stream emits that code unit's numeric value. Therefore, if the application requires well-formed Unicode data, validate it or use a strict encoder before sending data outward.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -272,11 +272,11 @@ class UnpairedSurrogateTest {
 }
 ```
 
-`Character.isValidCodePoint()` chỉ kiểm tra giá trị có nằm trong miền số code point từ U+0000 đến U+10FFFF. Nó không tự xác nhận một chuỗi UTF-16 có các cặp surrogate hợp lệ, cũng không kiểm tra một chuỗi có tuân thủ quy tắc dữ liệu của ứng dụng hay không. Đối với một chuỗi, cần kiểm tra cấu trúc surrogate hoặc thử mã hóa bằng encoder có chế độ báo lỗi.
+`Character.isValidCodePoint()` only checks whether a value lies in the numeric code point range from `U+0000` to `U+10FFFF`. It does not verify that a UTF-16 string has valid surrogate pairs, nor does it check that a string conforms to application data rules. For a string, check the surrogate structure or attempt encoding with an error-reporting encoder.
 
-## 7. Kiểm thử UTF-8 round-trip
+## 7. Testing UTF-8 round-trip
 
-Khi trao đổi dữ liệu giữa hệ thống, UTF-8 là một charset phổ biến. Test round-trip nên xác nhận dữ liệu Unicode sau khi encode và decode vẫn bằng chuỗi ban đầu:
+When exchanging data between systems, UTF-8 is a common charset. A round-trip test should verify that Unicode data after encoding and decoding equals the original string:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -301,11 +301,11 @@ class Utf8RoundTripTest {
 }
 ```
 
-Luôn chỉ định charset rõ ràng như `StandardCharsets.UTF_8`; không phụ thuộc charset mặc định của máy chạy test. Test round-trip với dữ liệu hợp lệ xác nhận cả tiếng Việt có dấu lẫn supplementary code point được bảo toàn.
+Always specify the charset explicitly such as `StandardCharsets.UTF_8`; do not rely on the default charset of the machine running tests. Round-trip tests with valid data confirm that both accented Vietnamese text and supplementary code points are preserved.
 
-### Báo lỗi khi dữ liệu UTF-8 không hợp lệ
+### Reporting errors on invalid UTF-8 data
 
-Các API tiện ích chuyển đổi chuỗi/byte thường thay thế dữ liệu malformed bằng ký tự thay thế thay vì báo lỗi. Nếu giao thức yêu cầu từ chối dữ liệu không hợp lệ, cấu hình `CharsetDecoder` hoặc `CharsetEncoder` với `CodingErrorAction.REPORT`.
+Convenience string/byte conversion APIs often replace malformed data with a replacement character instead of failing. If the protocol requires rejecting invalid data, configure `CharsetDecoder` or `CharsetEncoder` with `CodingErrorAction.REPORT`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -344,53 +344,53 @@ class StrictUtf8Test {
 }
 ```
 
-Test thứ nhất dùng byte sequence không hợp lệ trong UTF-8. Test thứ hai dùng high surrogate không có low surrogate tương ứng. Với chế độ `REPORT`, decoder/encoder ném `CharacterCodingException` thay vì âm thầm thay thế dữ liệu. Trong production, hãy quyết định rõ nên từ chối, ghi log, làm sạch hay thay thế dữ liệu theo hợp đồng giao tiếp; không để hành vi mặc định quyết định chính sách dữ liệu ngoài ý muốn.
+The first test uses an invalid UTF-8 byte sequence. The second test uses a high surrogate without a corresponding low surrogate. With `REPORT` mode, the decoder/encoder throws `CharacterCodingException` instead of silently substituting data. In production, decide explicitly whether to reject, log, sanitize, or replace data according to the communication contract; do not let default behavior dictate unintended data policies.
 
-## 8. Bộ test tổng hợp cho các trường hợp Unicode quan trọng
+## 8. Comprehensive test suite for key Unicode cases
 
-Một bộ kiểm thử chuỗi nên bao phủ tối thiểu các nhóm dữ liệu sau:
+A string test suite should cover at least the following data categories:
 
-| Dữ liệu đầu vào | Điều cần kiểm tra | API hoặc kỹ thuật |
+| Input data | What to check | API or technique |
 |---|---|---|
-| `""` | Rỗng, không có code unit/code point | `isEmpty()`, `length()`, `codePointCount()` |
-| Chỉ có tab, newline hoặc em space | Blank theo quy tắc whitespace của Java | `isBlank()`, `strip()` |
-| Non-breaking space | Khác biệt giữa whitespace và space separator | `isWhitespace()`, `isSpaceChar()` |
-| Supplementary code point | Hai UTF-16 code unit nhưng một code point | `toChars()`, `codePointAt()`, `codePointCount()` |
-| Chuỗi có dấu kết hợp | Khác biệt biểu diễn nhưng tương đương chuẩn tắc | `Normalizer.normalize()` |
-| Emoji có ZWJ | Một grapheme có thể gồm nhiều code point | Grapheme segmentation theo UAX #29 |
-| Surrogate không ghép cặp | Phát hiện UTF-16 malformed | `Character.isSurrogate()`, encoder strict |
-| Byte sequence UTF-8 sai | Từ chối dữ liệu malformed | `CharsetDecoder` với `REPORT` |
-| Tiếng Việt và supplementary code point | Dữ liệu được bảo toàn khi encode/decode | `StandardCharsets.UTF_8` |
+| `""` | Empty, zero code units/code points | `isEmpty()`, `length()`, `codePointCount()` |
+| Only tab, newline, or em space | Blank under Java whitespace rules | `isBlank()`, `strip()` |
+| Non-breaking space | Difference between whitespace and space separator | `isWhitespace()`, `isSpaceChar()` |
+| Supplementary code point | Two UTF-16 code units but one code point | `toChars()`, `codePointAt()`, `codePointCount()` |
+| String with combining marks | Representation differences yet canonical equivalence | `Normalizer.normalize()` |
+| Emoji with ZWJ | One grapheme may consist of multiple code points | Grapheme segmentation per UAX #29 |
+| Unpaired surrogate | Detecting malformed UTF-16 | `Character.isSurrogate()`, strict encoder |
+| Invalid UTF-8 byte sequence | Rejecting malformed data | `CharsetDecoder` with `REPORT` |
+| Vietnamese text and supplementary code points | Data preserved across encode/decode | `StandardCharsets.UTF_8` |
 
-Khi viết test, nên tạo dữ liệu bằng escape Unicode hoặc `Character.toChars()` nếu muốn kiểm soát chính xác code point. Có thể dùng ký tự hiển thị trực tiếp trong fixture UTF-8, nhưng cần bảo đảm encoding của source file và pipeline build nhất quán.
+When writing tests, construct data using Unicode escapes or `Character.toChars()` when you want exact control over code points. You can use literal display characters in UTF-8 fixtures, provided source file encoding and build pipelines are consistent.
 
-## 9. Tổ chức test với JUnit Jupiter
+## 9. Organizing tests with JUnit Jupiter
 
-Các ví dụ trên sử dụng `org.junit.jupiter.api.Test` và các assertion của JUnit Jupiter. Trong project, hãy đặt test trong source set kiểm thử, thông thường là `src/test/java`, và dùng cấu hình JUnit Jupiter mà build của dự án đang quản lý.
+The examples above use `org.junit.jupiter.api.Test` and JUnit Jupiter assertions. In a project, place tests in the test source set, typically `src/test/java`, and use the JUnit Jupiter configuration managed by the project's build.
 
-Một số nguyên tắc giúp test Unicode đáng tin cậy:
+Several principles help make Unicode tests reliable:
 
-1. **Kiểm tra giá trị số:** với supplementary code point, assert mã `int` như `0x1F600`, không chỉ assert chuỗi hiển thị.
-2. **Kiểm tra cả hai đơn vị:** xác nhận `length()` và `codePointCount()` khi test surrogate pair.
-3. **Tách empty, blank và null:** đây là ba trạng thái khác nhau trong hợp đồng dữ liệu.
-4. **Dùng fixture có chủ đích:** tạo chuỗi composed/decomposed, non-breaking space và surrogate malformed bằng escape rõ ràng.
-5. **Chỉ định charset:** dùng `StandardCharsets.UTF_8` trong mọi test byte/string.
-6. **Kiểm tra lỗi malformed:** cấu hình encoder/decoder với `REPORT` nếu ứng dụng phải từ chối dữ liệu sai định dạng.
-7. **Không đồng nhất code point với ký tự hiển thị:** nếu sản phẩm giới hạn ký tự người dùng nhìn thấy, bổ sung test grapheme cluster.
+1. **Check numeric values:** for supplementary code points, assert `int` values such as `0x1F600`, not merely displayed strings.
+2. **Check both units:** assert both `length()` and `codePointCount()` when testing surrogate pairs.
+3. **Separate empty, blank, and null:** these are three distinct states in a data contract.
+4. **Use intentional fixtures:** create composed/decomposed strings, non-breaking spaces, and malformed surrogates with explicit escapes.
+5. **Specify charsets:** use `StandardCharsets.UTF_8` in every byte/string test.
+6. **Test malformed error handling:** configure encoders/decoders with `REPORT` if the application must reject malformed data.
+7. **Do not equate code points with displayed characters:** if the product limits user-perceived characters, add grapheme cluster tests.
 
-## 10. Những lỗi kiểm thử thường gặp
+## 10. Common testing mistakes
 
-| Lỗi | Vì sao không đủ | Cách kiểm tra phù hợp |
+| Mistake | Why it is insufficient | Proper way to test |
 |---|---|---|
-| Dùng `length()` để đếm ký tự Unicode | Supplementary code point chiếm hai UTF-16 code unit | Dùng `codePointCount()` nếu cần đếm code point |
-| Duyệt chuỗi bằng `charAt()` và coi mỗi `char` là một ký tự | Có thể tách cặp surrogate | Dùng `codePoints()` hoặc `offsetByCodePoints()` |
-| Coi `isEmpty()` và `isBlank()` là tương đương | Chuỗi chỉ có whitespace không rỗng nhưng có thể blank | Test riêng cả hai điều kiện |
-| Cho rằng mọi dấu cách đều bị `strip()` loại bỏ | `strip()` dựa trên `Character.isWhitespace()` | Kiểm thử riêng ký tự như non-breaking space theo yêu cầu |
-| So sánh trực tiếp chuỗi Unicode mà không xét normalization | Chuỗi tương đương chuẩn tắc có thể có dãy code point khác nhau | Chuẩn hóa nhất quán khi hợp đồng dữ liệu yêu cầu |
-| Cho rằng `codePoints()` xác thực UTF-16 | Surrogate không ghép cặp vẫn được trả như giá trị code unit | Kiểm tra surrogate hoặc dùng encoder strict |
-| Dùng charset mặc định trong test | Kết quả có thể khác giữa môi trường | Chỉ định `StandardCharsets.UTF_8` |
-| Chỉ kiểm tra UTF-8 round-trip với ASCII | Không bao phủ tiếng Việt, dấu kết hợp hoặc supplementary code point | Thêm fixture Unicode đa dạng |
+| Using `length()` to count Unicode characters | Supplementary code points take two UTF-16 code units | Use `codePointCount()` if counting code points |
+| Iterating a string with `charAt()` and treating each `char` as a character | Can split a surrogate pair | Use `codePoints()` or `offsetByCodePoints()` |
+| Treating `isEmpty()` and `isBlank()` as equivalent | Whitespace-only strings are not empty yet can be blank | Test both conditions separately |
+| Assuming all spaces are removed by `strip()` | `strip()` relies on `Character.isWhitespace()` | Test characters like non-breaking space separately as required |
+| Comparing Unicode strings directly without considering normalization | Canonically equivalent strings can have different code point sequences | Normalize consistently when required by the data contract |
+| Assuming `codePoints()` validates UTF-16 | Unpaired surrogates are still returned as code unit values | Check surrogates or use a strict encoder |
+| Relying on the default charset in tests | Results can vary across environments | Specify `StandardCharsets.UTF_8` |
+| Testing UTF-8 round-trip only with ASCII | Fails to cover Vietnamese text, combining marks, or supplementary code points | Add diverse Unicode fixtures |
 
-## Kết luận
+## Conclusion
 
-Kiểm thử Unicode trong Java 21 cần phân biệt UTF-16 code unit, code point và grapheme cluster. Với supplementary code point, hãy kiểm tra cả `length()`, `codePointCount()` và giá trị từ `codePointAt()` hoặc `codePoints()`. Kiểm thử riêng chuỗi rỗng, chuỗi blank, null, khoảng trắng Unicode, normalization và surrogate không hợp lệ. Khi trao đổi dữ liệu, chỉ định UTF-8 rõ ràng và dùng encoder/decoder với `CodingErrorAction.REPORT` nếu cần từ chối dữ liệu malformed. Những kiểm tra này giúp chuỗi Unicode được xử lý nhất quán từ đầu vào, xử lý nghiệp vụ đến lúc lưu trữ hoặc truyền qua mạng.
+Unicode testing in Java 21 requires distinguishing UTF-16 code units, code points, and grapheme clusters. For supplementary code points, verify `length()`, `codePointCount()`, and values from `codePointAt()` or `codePoints()`. Separately test empty strings, blank strings, `null`, Unicode whitespace, normalization, and invalid surrogates. When exchanging data, specify UTF-8 explicitly and use encoders/decoders with `CodingErrorAction.REPORT` if malformed data must be rejected. These checks help ensure Unicode strings are handled consistently from input through business logic to storage or network transmission.

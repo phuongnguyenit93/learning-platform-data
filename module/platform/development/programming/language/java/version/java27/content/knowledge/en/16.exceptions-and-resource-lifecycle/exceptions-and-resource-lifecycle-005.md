@@ -1,14 +1,14 @@
-# Thiết kế ngoại lệ nghiệp vụ và chuyển đổi lỗi ở ranh giới hệ thống
+# Designing Business Exceptions and Translating Errors at System Boundaries
 
-## 1. Mục tiêu: lỗi rõ nghĩa, không rò rỉ chi tiết triển khai
+## 1. Goal: Meaningful Errors Without Leaking Implementation Details
 
-Trong một ứng dụng Java 27, lỗi có thể đến từ nhiều nơi: người dùng nhập dữ liệu không hợp lệ, quy tắc nghiệp vụ từ chối một thao tác, cơ sở dữ liệu không phản hồi, hệ thống ngoài hết thời gian chờ hoặc mã nguồn vi phạm một bất biến. Những tình huống này **không nên được xử lý bằng cùng một thông điệp và cùng một chiến lược khôi phục**.
+In a Java 27 application, errors can come from many sources: a user enters invalid data, a business rule rejects an operation, a database does not respond, an external system times out, or code violates an invariant. These situations **should not be handled with the same message or the same recovery strategy**.
 
-Thiết kế ngoại lệ tốt phải giải quyết ba vấn đề:
+Good exception design must solve three problems:
 
-1. **Phân loại đúng lỗi:** một yêu cầu hợp lệ nhưng hết hàng khác với việc không thể kết nối kho dữ liệu.
-2. **Bảo toàn ngữ cảnh để chẩn đoán:** giữ nguyên nguyên nhân kỹ thuật (*cause*), mã lỗi ổn định và thông tin tương quan cần thiết.
-3. **Chuyển đổi đúng tại ranh giới:** tầng lưu trữ có thể biết **SQLException**, nhưng tầng nghiệp vụ chỉ cần biết kho dữ liệu đang không sẵn sàng; API HTTP trả mã trạng thái và thông điệp phù hợp mà không tiết lộ mật khẩu, câu SQL hoặc stack trace.
+1. **Classify errors accurately:** a valid request that encounters out-of-stock inventory is different from being unable to connect to the data store.
+2. **Preserve context for diagnostics:** retain the technical root cause (*cause*), stable error codes, and required correlation information.
+3. **Translate properly at boundaries:** the persistence layer may know about **SQLException**, but the business layer only needs to know the data store is unavailable; the HTTP API returns an appropriate status code and message without exposing passwords, SQL statements, or stack traces.
 
 ~~~mermaid
 flowchart TD
@@ -22,78 +22,78 @@ flowchart TD
     B -->|"HTTP status + public error code"| A
 ~~~
 
-Điều cốt lõi là **dịch lỗi ở nơi biết đủ ý nghĩa của lỗi**, không quăng một ngoại lệ kỹ thuật xuyên suốt mọi tầng. Bài sử dụng API ngôn ngữ và thư viện chuẩn còn áp dụng trong Java 27; không dựa vào cơ chế cũ như **finalize()** hoặc yêu cầu runtime bật preview.
+The core idea is to **translate errors where their full meaning is understood**, rather than letting a technical exception leak straight through every layer. This lesson uses language and standard library APIs current in Java 27; it does not rely on obsolete mechanisms like **finalize()** or require enabling preview features.
 
-## 2. Phân loại lỗi theo nguyên nhân và khả năng phục hồi
+## 2. Classifying Errors by Cause and Recoverability
 
-Một cách phân loại thực dụng:
+A practical classification:
 
-| Loại | Ví dụ | Bên nào cần xử lý? | Phản ứng thường gặp |
+| Category | Examples | Who should handle it? | Typical response |
 |---|---|---|---|
-| **Đầu vào không hợp lệ** | Số lượng âm; trường bắt buộc trống | Ranh giới nhận dữ liệu hoặc ứng dụng | Từ chối có thông tin sửa đầu vào |
-| **Từ chối theo nghiệp vụ** | Hết hàng, tài khoản không đủ số dư, trạng thái không cho hủy | Application/domain | Trả kết quả nghiệp vụ hoặc ngoại lệ có mã ổn định |
-| **Không tìm thấy tài nguyên** | SKU không tồn tại theo kho dữ liệu hợp lệ | Application/domain | Trả Not Found nếu phù hợp ngữ cảnh |
-| **Xung đột trạng thái** | Phiên bản cập nhật lạc hậu, giao dịch trùng định danh | Application/domain | Yêu cầu đọc lại/tranh chấp theo hợp đồng |
-| **Hạ tầng tạm thời lỗi** | DB unavailable, network timeout | Adapter/infrastructure | Có thể retry khi thao tác an toàn, báo lỗi dịch vụ |
-| **Hạ tầng không thể xử lý yêu cầu** | Cấu hình thiếu, schema không tương thích | Adapter/operations | Báo lỗi kỹ thuật, cần sửa hệ thống |
-| **Lỗi lập trình/bất biến** | Null ngoài dự kiến, logic sai, trạng thái không thể xảy ra | Developer/operator | Log, cảnh báo và sửa bug; không giả thành lỗi người dùng |
-| **Hủy/bị ngắt** | Thread được interrupt, request bị cancel | Điều phối/lifecycle | Dừng có kiểm soát, bảo toàn tín hiệu hủy |
+| **Invalid input** | Negative quantity; blank required field | Data-ingress boundary or application | Reject with information to fix the input |
+| **Business rejection** | Out of stock, insufficient account balance, state forbids cancellation | Application/domain | Return a business outcome or exception with a stable code |
+| **Resource not found** | SKU does not exist according to a valid data store | Application/domain | Return Not Found when contextually appropriate |
+| **State conflict** | Stale update version, duplicate transaction identifier | Application/domain | Require re-read/conflict handling per contract |
+| **Transient infrastructure failure** | DB unavailable, network timeout | Adapter/infrastructure | May retry if the operation is safe; report service error |
+| **Unprocessable infrastructure failure** | Missing configuration, incompatible schema | Adapter/operations | Report technical error; system fix required |
+| **Programming/invariant error** | Unexpected null, flawed logic, impossible state | Developer/operator | Log, alert, and fix the bug; do not disguise as a user error |
+| **Cancellation/interruption** | Thread interrupted, request canceled | Orchestration/lifecycle | Stop cleanly in a controlled manner, preserving cancellation signal |
 
-Một lỗi nghiệp vụ **không đồng nghĩa** với lỗi HTTP 500, cũng không tự động được phép thử lại. Ví dụ, nếu đơn hàng không đủ tồn kho, thử lại ngay không giúp tăng tồn kho. Ngược lại, timeout từ dịch vụ khác có thể là tạm thời nhưng retry thiếu idempotency có thể tạo giao dịch trùng.
+A business error is **not synonymous** with an HTTP 500 error, nor is it automatically eligible for retry. For example, if an order lacks sufficient stock, retrying immediately does not create more inventory. Conversely, a timeout from another service might be transient, yet retrying without idempotency can create duplicate transactions.
 
-**Mã lỗi ổn định quan trọng hơn văn bản thông điệp.** Client có thể dùng mã **INSUFFICIENT_STOCK** để hiển thị giao diện phù hợp; câu chữ cho người dùng có thể thay đổi theo ngôn ngữ và sản phẩm.
+**Stable error codes matter more than message wording.** Clients can use the code **INSUFFICIENT_STOCK** to render appropriate UI; user-facing wording can vary by language and product.
 
-## 3. Hệ phân cấp Throwable và lựa chọn checked/unchecked
+## 3. The Throwable Hierarchy and Choosing Checked vs. Unchecked
 
-Java tổ chức các đối tượng có thể ném qua **Throwable**:
+Java organizes throwable objects via **Throwable**:
 
 ~~~text
 Throwable
 ├── Error
-│   └── Các lỗi nghiêm trọng ở JVM/môi trường
+│   └── Severe JVM/environment errors
 └── Exception
     ├── IOException, SQLException, InterruptedException, ...
     └── RuntimeException
         ├── IllegalArgumentException
         ├── IllegalStateException
-        └── Các ngoại lệ ứng dụng tự định nghĩa
+        └── Custom application exceptions
 ~~~
 
-Các quy tắc đáng nhớ:
+Rules worth remembering:
 
-- **Checked exception** là những Exception không thuộc RuntimeException; phương thức phải bắt hoặc khai báo **throws**. Ví dụ **IOException**, **SQLException**, **InterruptedException**.
-- **Unchecked exception** là RuntimeException và Error; Java không bắt buộc khai báo chúng trong **throws**.
-- **Error** thường biểu thị các vấn đề nghiêm trọng mà logic nghiệp vụ không được thiết kế để phục hồi. Không bắt **Throwable** hay **Error** chỉ để biến mọi sự cố thành phản hồi “thành công” hoặc 500.
-- **throw** tạo luồng thoát bất thường; **throws** mô tả các checked exceptions mà phương thức có thể cho truyền ra.
+- **Checked exceptions** are `Exception` subclasses outside `RuntimeException`; methods must catch them or declare **throws**. Examples include **IOException**, **SQLException**, and **InterruptedException**.
+- **Unchecked exceptions** are `RuntimeException` and `Error`; Java does not require declaring them in **throws**.
+- **Error** usually denotes severe problems that business logic is not designed to recover from. Do not catch **Throwable** or **Error** merely to turn every failure into a "success" or 500 response.
+- **throw** initiates an abrupt exit flow; **throws** describes checked exceptions a method may allow to propagate.
 
-Không có quy tắc tuyệt đối rằng “mọi ngoại lệ nghiệp vụ phải checked” hay “mọi ngoại lệ phải unchecked”. Chọn theo hợp đồng và kiến trúc:
+There is no absolute rule that "every business exception must be checked" or "every exception must be unchecked." Choose according to contract and architecture:
 
-| Khi nào | Lựa chọn thường phù hợp |
+| Situation | Usually appropriate choice |
 |---|---|
-| Caller có trách nhiệm và khả năng xử lý một tình huống dự kiến | Typed result hoặc checked exception tùy API |
-| Vi phạm bất biến/tiền điều kiện không được phép tiếp tục | RuntimeException có mã nghiệp vụ hoặc IllegalArgumentException |
-| API I/O chuẩn đã khai báo checked exception | Tôn trọng hoặc dịch ở ranh giới phù hợp |
-| Lỗi hạ tầng không muốn rò rỉ lên domain | Infrastructure-specific RuntimeException có **cause** |
-| Lỗi JVM hoặc bug nghiêm trọng | Không che giấu; giám sát và sửa nguyên nhân |
+| Caller has responsibility and ability to handle an expected situation | Typed result or checked exception depending on the API |
+| Invariant/precondition violation where execution cannot continue | `RuntimeException` with a business code or `IllegalArgumentException` |
+| Standard I/O API already declares checked exceptions | Respect or translate at the appropriate boundary |
+| Infrastructure failure that must not leak into the domain | Infrastructure-specific `RuntimeException` with **cause** |
+| JVM error or severe bug | Do not mask it; monitor and fix the root cause |
 
-**Exception không phải cơ chế thay thế cho mọi nhánh điều kiện.** Với các kết quả dự kiến xuất hiện thường xuyên, một kiểu kết quả rõ ràng có thể dễ sử dụng hơn.
+**Exceptions are not a substitute for every conditional branch.** For expected outcomes that happen routinely, an explicit result type can be easier to work with.
 
-## 4. Phân biệt từ chối nghiệp vụ với thất bại kỹ thuật
+## 4. Distinguishing Business Rejections from Technical Failures
 
-Giả sử nghiệp vụ kiểm tra số lượng hàng trước khi xác nhận đơn:
+Suppose business logic checks item quantity before confirming an order:
 
-- **SKU không tồn tại:** một kết quả nghiệp vụ; có thể báo **ITEM_NOT_FOUND**.
-- **SKU tồn tại nhưng không đủ số lượng:** một từ chối nghiệp vụ; có thể báo **INSUFFICIENT_STOCK**.
-- **Cơ sở dữ liệu không truy cập được:** chưa biết còn hàng hay không; đây là lỗi hạ tầng, **không được đổi thành “hết hàng”**.
-- **Mã nguồn đọc một giá trị null trái hợp đồng:** lỗi lập trình/bất biến; không đổi thành “đầu vào sai” nếu client đã gửi dữ liệu hợp lệ.
+- **SKU does not exist:** a business outcome; can report **ITEM_NOT_FOUND**.
+- **SKU exists but quantity is insufficient:** a business rejection; can report **INSUFFICIENT_STOCK**.
+- **Database is unreachable:** stock availability is unknown; this is an infrastructure failure and **must not be turned into "out of stock"**.
+- **Code reads a null value violating its contract:** programming/invariant bug; do not turn it into "invalid input" if the client sent valid data.
 
-Điểm khác biệt then chốt: một kết quả nghiệp vụ có ý nghĩa **dữ liệu đã được đọc hoặc kiểm tra đáng tin cậy**. Khi nguồn dữ liệu không sẵn sàng, tầng nghiệp vụ không thể suy đoán trạng thái tài nguyên.
+The key distinction: a business outcome implies **data was reliably read or verified**. When the data source is unavailable, the business layer cannot guess resource state.
 
-Một số hệ thống dùng exception cho từ chối nghiệp vụ, trong khi hệ thống khác dùng kiểu kết quả như **sealed interface**. Cả hai đều là lựa chọn hợp lệ nếu hợp đồng rõ ràng và các tầng xử lý nhất quán.
+Some systems use exceptions for business rejections, while others use result types such as a **sealed interface**. Both are valid choices as long as contracts are clear and handling across layers is consistent.
 
-## 5. Mã lỗi nghiệp vụ ổn định và ngoại lệ chuyên biệt
+## 5. Stable Business Error Codes and Specialized Exceptions
 
-Có thể tạo enum để định danh lỗi nghiệp vụ, kèm một loại RuntimeException chứa mã. Cú pháp dưới đây minh họa một thành phần có thể tách vào file riêng theo cấu trúc dự án:
+You can define an enum to identify business errors alongside a `RuntimeException` holding the code. The snippet below illustrates a component that can be placed in its own file according to project structure:
 
 ~~~java
 enum BusinessErrorCode {
@@ -117,7 +117,7 @@ final class BusinessException extends RuntimeException {
 }
 ~~~
 
-Ứng dụng sử dụng:
+Application usage:
 
 ~~~java
 static void checkQuantity(int quantity) {
@@ -130,21 +130,21 @@ static void checkQuantity(int quantity) {
 }
 ~~~
 
-**BusinessErrorCode** là giá trị để hệ thống dựa vào khi xử lý; **diagnosticMessage** là thông tin dành cho developer/operator. Không nên cho client phụ thuộc câu chữ của **getMessage()** và cũng không mặc định gửi trực tiếp thông điệp chẩn đoán ra bên ngoài.
+**BusinessErrorCode** is the value the system inspects when handling the error; **diagnosticMessage** is information intended for developers and operators. Clients should not depend on the phrasing of **getMessage()**, nor should diagnostic messages be exposed externally by default.
 
-Một thiết kế error code tốt nên:
+A good error-code design should:
 
-1. Có tên ổn định và có nghĩa nghiệp vụ.
-2. Không mã hóa chi tiết framework, driver hoặc ngôn ngữ hiển thị.
-3. Có tài liệu về trường hợp phát sinh và cách xử lý.
-4. Được gắn với chính sách retry, mức độ nghiêm trọng hoặc phản hồi giao thức tại tầng phù hợp.
-5. Không dùng một mã mơ hồ như **UNKNOWN_ERROR** cho mọi sai phạm dự kiến.
+1. Have stable, business-meaningful names.
+2. Avoid encoding framework, driver, or display-language details.
+3. Document when each code occurs and how to handle it.
+4. Map to retry policies, severity levels, or protocol responses at the appropriate layer.
+5. Avoid using a vague code like **UNKNOWN_ERROR** for expected violations.
 
-Không cần tạo subclass Exception riêng cho **mọi** mã lỗi. Khi các lỗi có cùng quy tắc xử lý, một class với enum code thường đơn giản hơn. Tạo subclass khi hành vi bắt lỗi hoặc ngữ nghĩa thật sự khác nhau, chẳng hạn ngoại lệ hạ tầng có chính sách xử lý tách biệt.
+You do not need a separate `Exception` subclass for **every** error code. When errors share handling rules, a single class with an enum code is usually simpler. Create subclasses when catch behavior or semantics genuinely differ, such as infrastructure exceptions with distinct handling policies.
 
-## 6. Khi nào dùng kiểu kết quả thay vì ném exception?
+## 6. When to Use a Result Type Instead of Throwing an Exception?
 
-Nếu “không được cấp tín dụng” là kết quả thường xuyên của phép đánh giá, kiểu trả về đóng có thể diễn đạt rõ hơn exception:
+If "credit not granted" is a normal outcome of an evaluation, a closed return type can express it more clearly than an exception:
 
 ~~~java
 sealed interface CreditDecision
@@ -171,29 +171,29 @@ static String describe(CreditDecision decision) {
 }
 ~~~
 
-Trong Java 27, sealed type, record, record pattern và pattern switch đều là tính năng đã được chuẩn hóa. Mẫu này giúp caller **bắt buộc xem xét các biến thể** khi biên dịch switch expression trên sealed hierarchy.
+In Java 27, sealed types, records, record patterns, and pattern switches are all standardized features. This pattern **forces callers to consider all variants** when compiling a `switch` expression over a sealed hierarchy.
 
-Một hướng chọn:
+One selection guide:
 
-| Bối cảnh | Thiết kế đề xuất |
+| Context | Recommended design |
 |---|---|
-| Kết quả “được/không được” là thông thường, caller buộc xử lý | **Result/Decision type** |
-| Tiền điều kiện bị vi phạm và không thể tiếp tục lời gọi | **BusinessException** có code |
-| Thao tác I/O gặp sự cố | **IOException** hoặc exception adapter phù hợp |
-| Client cần biết kết quả nào có thể retry | Mã và chính sách retry định nghĩa riêng, không chỉ suy từ loại exception |
+| "Approved/rejected" outcome is normal and caller must handle it | **Result/Decision type** |
+| Precondition violated and the call cannot proceed | **BusinessException** with code |
+| I/O operation encounters a failure | **IOException** or an appropriate adapter exception |
+| Client needs to know which outcomes are retryable | Dedicated code and retry policy, not inferred solely from exception type |
 
-Không dùng exception để điều khiển vòng lặp hoặc thay thế các nhánh **if** đơn giản trong đường xử lý thường xuyên. Exception vẫn là công cụ chính xác cho các trường hợp bất thường và cho việc truyền lỗi qua nhiều frame gọi hàm.
+Do not use exceptions to control loops or replace simple **if** branches on hot, routine paths. Exceptions remain the right tool for abnormal conditions and propagating failures across multiple call frames.
 
-## 7. Xác thực dữ liệu ở đúng ranh giới
+## 7. Validating Data at the Right Boundary
 
-Nên kiểm tra các lỗi thuộc trách nhiệm của từng tầng:
+Validate errors belonging to each layer's responsibility:
 
-- **Transport layer:** JSON hoặc payload có đúng định dạng không; các trường có kiểu phù hợp không; kích thước payload có vượt giới hạn không?
-- **Application layer:** yêu cầu có đủ thông tin, định danh và tham số cần thiết không?
-- **Domain layer:** yêu cầu có vi phạm các bất biến và trạng thái nghiệp vụ không?
-- **Infrastructure layer:** kết nối, quyền truy cập hoặc dữ liệu lưu trữ có đáp ứng hợp đồng không?
+- **Transport layer:** Is the JSON or payload well-formed? Do fields have valid types? Does payload size exceed limits?
+- **Application layer:** Does the request include all required information, identifiers, and parameters?
+- **Domain layer:** Does the request violate business invariants and state rules?
+- **Infrastructure layer:** Do connections, permissions, or stored data satisfy the contract?
 
-Ví dụ record bảo vệ bất biến tại thời điểm khởi tạo:
+Example record enforcing invariants at construction time:
 
 ~~~java
 import java.math.BigDecimal;
@@ -217,13 +217,13 @@ record PurchaseCommand(String sku, int quantity, BigDecimal unitPrice) {
 }
 ~~~
 
-Ở ranh giới HTTP, có thể ánh xạ lỗi định dạng/validation phù hợp thành 400. Nhưng **không nên mặc định catch mọi IllegalArgumentException từ bất kỳ tầng nào rồi trả HTTP 400**: một IllegalArgumentException phát sinh trong thư viện nội bộ cũng có thể là bug.
+At the HTTP boundary, suitable formatting/validation errors can be mapped to 400. However, **do not blindly catch every `IllegalArgumentException` from any layer and return HTTP 400**: an `IllegalArgumentException` raised inside an internal library could well be a bug.
 
-Cách tiếp cận ổn định hơn là **chuyển lỗi validation bên ngoài thành mã API rõ ràng tại nơi parse/validate**, còn domain exception dùng mã nghiệp vụ riêng. Việc này giúp không biến sai sót lập trình thành lỗi của người dùng.
+A more reliable approach is to **convert external validation errors into explicit API codes where parsing/validation occurs**, while domain exceptions use dedicated business codes. That prevents turning programming bugs into client errors.
 
-## 8. Port và adapter: dịch lỗi hạ tầng ở đâu?
+## 8. Ports and Adapters: Where Should Infrastructure Errors Be Translated?
 
-Trong kiến trúc phân tầng/hexagonal, domain service có thể phụ thuộc vào một **port**:
+In layered/hexagonal architecture, a domain service may depend on a **port**:
 
 ~~~java
 import java.util.Optional;
@@ -235,13 +235,13 @@ interface StockRepository {
 }
 ~~~
 
-Hợp đồng ở đây rõ ràng:
+The contract here is unambiguous:
 
-- **Optional.empty()**: truy vấn thành công nhưng SKU không có trong nguồn dữ liệu.
-- **Optional.of(stock)**: truy vấn thành công và có dữ liệu.
-- **InfrastructureException**: không thể hoàn thành truy vấn một cách đáng tin cậy vì hạ tầng lỗi.
+- **Optional.empty()**: query succeeded, and the SKU is absent from the data source.
+- **Optional.of(stock)**: query succeeded and data exists.
+- **InfrastructureException**: the query could not be completed reliably due to an infrastructure failure.
 
-Ví dụ exception cho adapter:
+Example adapter exception:
 
 ~~~java
 final class InfrastructureException extends RuntimeException {
@@ -262,11 +262,11 @@ final class InfrastructureException extends RuntimeException {
 }
 ~~~
 
-Không để tầng nghiệp vụ phụ thuộc trực tiếp vào **SQLException**, **SQLState**, tên table hoặc câu SQL nếu những chi tiết đó thuộc adapter. Domain service chỉ cần biết operation đã không thực hiện được. Những chi tiết kỹ thuật vẫn được giữ trong **cause** để phục vụ chẩn đoán.
+Do not let the business layer depend directly on **SQLException**, **SQLState**, table names, or SQL queries when those details belong to the adapter. The domain service only needs to know that the operation could not be carried out. Technical details remain preserved in **cause** for diagnostics.
 
-## 9. Chuyển SQLException thành lỗi có ý nghĩa ở adapter JDBC
+## 9. Translating SQLException into a Meaningful Error in a JDBC Adapter
 
-Một adapter JDBC có thể xử lý SQL exception ngay cạnh câu truy vấn:
+A JDBC adapter can handle SQL exceptions right beside the query:
 
 ~~~java
 import java.sql.Connection;
@@ -316,15 +316,15 @@ final class JdbcStockRepository implements StockRepository {
 }
 ~~~
 
-**try-with-resources** đóng **ResultSet**, **PreparedStatement** và **Connection** theo thứ tự ngược lại, kể cả khi thao tác gặp lỗi. Các resource đã được khởi tạo sẽ được đóng và exception từ **close()** có thể xuất hiện dưới dạng suppressed exception.
+**try-with-resources** closes **ResultSet**, **PreparedStatement**, and **Connection** in reverse order, even when an operation fails. Resources that were initialized are closed, and any exception from **close()** may appear as a suppressed exception.
 
-Không nên bắt **SQLException** rồi trả **Optional.empty()**. Điều đó đánh đồng “không tìm thấy bản ghi” với “không truy vấn được”, làm hệ thống đưa ra quyết định nghiệp vụ sai.
+Do not catch **SQLException** and return **Optional.empty()**. That conflates "record not found" with "unable to query", causing the system to make wrong business decisions.
 
-Tùy hợp đồng adapter, có thể phân loại thêm SQLState, **SQLTransientException**, **SQLRecoverableException** hoặc lỗi ràng buộc duy nhất. Việc phân loại cần dựa trên driver, DB cụ thể và idempotency của thao tác; không phải mọi SQLException đều có thể retry.
+Depending on the adapter contract, you can classify further by `SQLState`, **SQLTransientException**, **SQLRecoverableException**, or unique-constraint violations. Classification must consider the driver, specific database, and operation idempotency; not every `SQLException` is retryable.
 
-## 10. Đừng dịch lỗi quá sớm hoặc quá nhiều lần
+## 10. Do Not Translate Errors Too Early or Too Many Times
 
-Lỗi kỹ thuật thường đi qua chuỗi:
+A technical error typically follows this chain:
 
 ~~~text
 SQLException
@@ -333,26 +333,26 @@ SQLException
   -> HTTP adapter maps to 503
 ~~~
 
-Đây là đường đi hợp lý vì mỗi tầng chỉ xử lý điều nó hiểu. Những cách tiếp cận nên tránh:
+This path makes sense because each layer handles only what it understands. Approaches to avoid:
 
 ~~~java
-// Sai: im lặng biến lỗi truy vấn thành dữ liệu rỗng.
+// Wrong: silently turns a query error into empty data.
 // catch (SQLException ex) {
 //     return Optional.empty();
 // }
 
-// Sai: làm mất nguyên nhân gốc.
+// Wrong: drops the original cause.
 // catch (SQLException ex) {
 //     throw new RuntimeException("Database failed");
 // }
 
-// Sai: dịch mọi sự cố của tầng lưu trữ thành lỗi "không tìm thấy".
+// Wrong: translates every persistence failure into a "not found" error.
 // catch (InfrastructureException ex) {
 //     throw new BusinessException(ITEM_NOT_FOUND, "Not found");
 // }
 ~~~
 
-Nếu cần thêm ngữ cảnh khi dịch lỗi, tạo exception có **cause**:
+If you need to add context while translating an error, construct an exception with **cause**:
 
 ~~~java
 throw new InfrastructureException(
@@ -362,32 +362,32 @@ throw new InfrastructureException(
 );
 ~~~
 
-**Nguyên tắc một tầng – một trách nhiệm:**
+**One layer – one responsibility principle:**
 
-- Adapter lưu trữ hiểu lỗi SQL/network và dịch thành lỗi hạ tầng.
-- Domain hiểu quy tắc từ chối nghiệp vụ và phát ra mã tương ứng.
-- Transport boundary hiểu HTTP/JSON/gRPC và quyết định status hoặc error envelope.
-- Logging/observability giữ cause chain, trace ID và metadata an toàn.
+- Persistence adapters understand SQL/network errors and translate them into infrastructure errors.
+- The domain understands business rejection rules and emits corresponding codes.
+- The transport boundary understands HTTP/JSON/gRPC and decides status codes or error envelopes.
+- Logging/observability preserves cause chains, trace IDs, and safe metadata.
 
-Không bắt rồi ném lại thành một RuntimeException chung ở mọi tầng, vì việc đó tạo tầng bọc vô ích và làm mờ ý nghĩa lỗi.
+Do not catch and re-throw as a generic `RuntimeException` at every layer, as doing so creates pointless wrapper layers and obscures error meaning.
 
-## 11. Ánh xạ lỗi sang HTTP ở ranh giới ngoài
+## 11. Mapping Errors to HTTP at the Outer Boundary
 
-Domain không nên biết **HTTP 404, 409, 422 hay 503**. Việc ánh xạ thuộc HTTP adapter/controller. Một bảng định hướng có thể dùng:
+The domain should not know about **HTTP 404, 409, 422, or 503**. Mapping belongs to the HTTP adapter/controller. A guiding table might look like:
 
-| Tình huống | Mã nghiệp vụ/kỹ thuật | HTTP thường phù hợp |
+| Situation | Business/technical code | Commonly appropriate HTTP status |
 |---|---|---|
-| Body JSON không thể parse hoặc thiếu field bắt buộc theo hợp đồng | INVALID_REQUEST | 400 Bad Request |
-| Tài nguyên không tồn tại và caller được phép biết điều đó | ITEM_NOT_FOUND | 404 Not Found |
-| Dữ liệu hợp lệ về cú pháp nhưng vi phạm một quy tắc miền | BUSINESS_RULE_VIOLATION | 422 Unprocessable Content hoặc 409 nếu xung đột trạng thái |
-| Phiên bản object đã cũ, thao tác xung đột trạng thái hiện tại | VERSION_CONFLICT | 409 Conflict |
-| Tài nguyên hạ tầng tạm không khả dụng | DEPENDENCY_UNAVAILABLE | 503 Service Unavailable |
-| Hệ thống gặp lỗi lập trình không dự kiến | INTERNAL_ERROR | 500 Internal Server Error |
-| Caller vượt giới hạn yêu cầu | RATE_LIMITED | 429 Too Many Requests |
+| JSON body cannot be parsed or lacks contract-required fields | INVALID_REQUEST | 400 Bad Request |
+| Resource does not exist and caller is permitted to know | ITEM_NOT_FOUND | 404 Not Found |
+| Syntactically valid data violates a domain rule | BUSINESS_RULE_VIOLATION | 422 Unprocessable Content, or 409 for state conflict |
+| Stale object version; operation conflicts with current state | VERSION_CONFLICT | 409 Conflict |
+| Infrastructure dependency temporarily unavailable | DEPENDENCY_UNAVAILABLE | 503 Service Unavailable |
+| System encounters an unexpected programming error | INTERNAL_ERROR | 500 Internal Server Error |
+| Caller exceeds request rate limit | RATE_LIMITED | 429 Too Many Requests |
 
-Đây là ví dụ chính sách, **không phải luật ánh xạ cố định**. HTTP status còn phụ thuộc ngữ nghĩa endpoint, bảo mật, mô hình phân quyền, hợp đồng API và các yêu cầu của hệ thống ngoài. Ví dụ, trong một số trường hợp bảo mật, việc không cho biết tài nguyên tồn tại có thể làm 404 phù hợp hơn 403. Các mã xác thực/phân quyền nên do lớp security chuyên trách quyết định.
+This is an example policy, **not a fixed mapping law**. HTTP status also depends on endpoint semantics, security, authorization model, API contracts, and external system requirements. For instance, in some security designs, hiding whether a resource exists may make 404 more appropriate than 403. Authentication/authorization codes should be decided by a dedicated security layer.
 
-Ví dụ về cấu trúc response độc lập framework:
+Example of a framework-independent response structure:
 
 ~~~java
 record PublicError(String code, String message, String requestId) {}
@@ -395,11 +395,11 @@ record PublicError(String code, String message, String requestId) {}
 record HttpFailure(int status, PublicError body) {}
 ~~~
 
-Những trường tối thiểu nên ổn định: **code** để máy xử lý, **message** an toàn để hiển thị, **requestId** hoặc trace ID để hỗ trợ truy vết. Với HTTP API, có thể dùng dạng Problem Details theo chuẩn được hệ thống lựa chọn; không cần ép domain exception mang cấu trúc JSON.
+Minimal fields that should remain stable: **code** for machine handling, **message** safe to display, and **requestId** or trace ID to aid tracing. For HTTP APIs, a standard Problem Details format chosen by the system can be used; there is no need to force domain exceptions to carry JSON structure.
 
-## 12. Thông điệp công khai khác thông tin chẩn đoán
+## 12. Public Messages Differ from Diagnostic Information
 
-Một ngoại lệ kỹ thuật có thể chứa chi tiết nhạy cảm:
+A technical exception can contain sensitive details:
 
 ~~~text
 Connection to jdbc:postgresql://internal-db:5432/orders failed
@@ -407,27 +407,27 @@ SQL: SELECT ... WHERE email = ...
 Caused by: authentication/connection configuration
 ~~~
 
-**Không trả** trực tiếp **exception.getMessage()**, stack trace, câu SQL, connection string hoặc thông tin token cho client. Tại HTTP boundary, dùng mã và thông điệp được định nghĩa sẵn:
+**Do not return** **exception.getMessage()**, stack traces, SQL statements, connection strings, or token details directly to clients. At the HTTP boundary, use predefined codes and messages:
 
 ~~~java
 static String publicMessage(BusinessErrorCode code) {
     return switch (code) {
-        case INVALID_QUANTITY -> "Số lượng phải lớn hơn 0";
-        case ITEM_NOT_FOUND -> "Không tìm thấy sản phẩm";
-        case INSUFFICIENT_STOCK -> "Không đủ hàng tồn";
+        case INVALID_QUANTITY -> "Quantity must be greater than 0";
+        case ITEM_NOT_FOUND -> "Item not found";
+        case INSUFFICIENT_STOCK -> "Insufficient stock";
         case ORDER_ALREADY_COMPLETED ->
-            "Đơn hàng đã hoàn tất, không thể thay đổi";
+            "Order already completed and cannot be modified";
     };
 }
 ~~~
 
-Message dành cho client có thể cần localization, nhưng **error code nên ổn định** giữa các ngôn ngữ. Không dùng thông điệp chẩn đoán như một định danh để điều khiển chương trình: so sánh theo chuỗi dễ hỏng khi thay đổi câu chữ.
+Client-facing messages may need localization, whereas **error codes should stay stable** across languages. Never use diagnostic messages as identifiers to drive program control flow: string matching breaks easily when wording changes.
 
-Khi log exception ở phía server, cũng cần xem xét dữ liệu cá nhân, nội dung request, khóa bí mật và thông tin tài khoản. Việc giữ cause chain giúp chẩn đoán, nhưng không có nghĩa mọi chi tiết đều được phép ghi vào mọi hệ thống log.
+When logging exceptions server-side, also consider personal data, request bodies, secret keys, and account details. Preserving the cause chain aids diagnostics, yet that does not mean every detail is permitted in every logging system.
 
-## 13. Giữ cause chain khi chuyển đổi lỗi
+## 13. Preserving the Cause Chain When Translating Errors
 
-Khi một exception được tạo để cung cấp ngữ nghĩa mới cho tầng gọi, nên giữ exception gốc ở trường **cause**.
+When an exception is created to provide new semantics to the calling layer, keep the original exception in the **cause** field.
 
 ~~~java
 import java.io.IOException;
@@ -445,7 +445,7 @@ static String loadConfiguration(java.nio.file.Path file) {
 }
 ~~~
 
-Ở tầng ngoài có thể kiểm tra:
+An outer layer can inspect it:
 
 ~~~java
 try {
@@ -456,17 +456,17 @@ try {
 }
 ~~~
 
-Lợi ích của cause chain:
+Benefits of the cause chain:
 
-- Vẫn biết lỗi bắt đầu từ I/O, JDBC hay thư viện khác.
-- Không làm mất stack trace tại nơi phát sinh sự cố.
-- Cho phép observability liên kết exception cấp ứng dụng với nguyên nhân sâu hơn.
+- Still identifies whether the error originated from I/O, JDBC, or another library.
+- Preserves the stack trace where the failure occurred.
+- Lets observability tools correlate application-level exceptions with deeper causes.
 
-Không nên dùng **getCause()** để quyết định nghiệp vụ dựa vào chuỗi message của exception sâu bên trong. Nếu caller cần biết lỗi tạm thời hay vĩnh viễn, hãy cung cấp metadata đã phân loại ở adapter, ví dụ một code/chính sách retry, thay vì yêu cầu domain hiểu exception của JDBC.
+Do not use **getCause()** to make business decisions based on an inner exception's message string. If callers need to know whether a failure is transient or permanent, expose classified metadata at the adapter—such as a code or retry policy—instead of forcing the domain to understand JDBC exceptions.
 
-## 14. Try-with-resources và vòng đời tài nguyên
+## 14. Try-with-resources and Resource Lifecycle
 
-Ngoại lệ thường xuất hiện đúng lúc tài nguyên cần được đóng: stream, reader, file channel, JDBC connection, statement hoặc result set. Java cung cấp **try-with-resources** cho đối tượng triển khai **AutoCloseable**:
+Exceptions frequently occur right when resources need closing: streams, readers, file channels, JDBC connections, statements, or result sets. Java provides **try-with-resources** for objects implementing **AutoCloseable**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -483,9 +483,9 @@ static String firstLine(Path file) throws IOException {
 }
 ~~~
 
-Trình biên dịch bảo đảm logic đóng tài nguyên tương ứng với scope try-with-resources, kể cả khi thân khối ném ngoại lệ hoặc return. Không cần viết một khối **finally** thủ công cho việc đóng tài nguyên thông thường.
+The compiler ensures resource-closing logic matches the try-with-resources scope, even if the block body throws an exception or returns. You do not need to write a manual **finally** block for ordinary resource closing.
 
-Khi dùng nhiều resource:
+When using multiple resources:
 
 ~~~java
 try (var input = Files.newInputStream(source);
@@ -494,15 +494,15 @@ try (var input = Files.newInputStream(source);
 }
 ~~~
 
-Các resource được đóng theo **thứ tự ngược với thứ tự khai báo**. Chỉ những resource đã khởi tạo thành công mới được đóng. Điều này quan trọng nếu thao tác mở resource thứ hai bị lỗi: resource đầu tiên vẫn phải được giải phóng.
+Resources are closed in **reverse order of declaration**. Only resources that initialized successfully are closed. This matters if opening the second resource fails: the first resource must still be released.
 
-Nên chọn resource owner rõ ràng. Ví dụ, một phương thức tạo InputStream và chuyển quyền sở hữu cho caller cần tài liệu về việc ai phải đóng; không được đóng stream trước khi caller có cơ hội đọc.
+Define resource ownership clearly. For example, a method creating an `InputStream` and transferring ownership to the caller must document who closes it; it must not close the stream before the caller has a chance to read.
 
-## 15. Suppressed exception: lỗi close không che lỗi chính
+## 15. Suppressed Exceptions: Close Errors Do Not Mask Primary Errors
 
-Khi thân try và **close()** cùng ném exception, Java giữ exception từ thân try làm lỗi chính và gắn exception phát sinh trong close vào danh sách **suppressed exceptions**.
+When both the `try` body and **close()** throw exceptions, Java keeps the exception from the `try` body as the primary exception and attaches the exception thrown during `close` to the **suppressed exceptions** list.
 
-Ví dụ độc lập:
+Standalone example:
 
 ~~~java
 final class FailingResource implements AutoCloseable {
@@ -519,7 +519,7 @@ static void demonstrateSuppressed() {
 }
 ~~~
 
-Kiểm tra kết quả:
+Inspecting the result:
 
 ~~~java
 try {
@@ -533,42 +533,42 @@ try {
 }
 ~~~
 
-Không được nhầm **cause** và **suppressed**:
+Never confuse **cause** with **suppressed**:
 
-- **Cause:** nguyên nhân kỹ thuật được gắn khi dịch một lỗi thành exception khác.
-- **Suppressed:** lỗi phát sinh trong lúc dọn dẹp tài nguyên hoặc được chủ động gắn để bảo toàn lỗi phụ.
+- **Cause:** technical root cause attached when translating an error into another exception.
+- **Suppressed:** errors occurring during resource cleanup or explicitly attached to preserve secondary failures.
 
-Các hệ thống logging tốt thường hiển thị cả cause và suppressed exceptions, hỗ trợ điều tra lỗi xử lý lẫn lỗi dọn dẹp. Tránh viết khối finally mà lệnh throw trong finally **che mất exception chính**.
+Good logging systems normally display both cause and suppressed exceptions, aiding investigation of both processing and cleanup failures. Avoid writing `finally` blocks whose `throw` statement **masks the primary exception**.
 
-## 16. Tại sao không return hoặc throw tùy tiện trong finally?
+## 16. Why Not Return or Throw Arbitrarily Inside finally?
 
-Java cho phép **finally** chạy khi thoát khỏi try trong các điều kiện bình thường, nhưng một **return** hoặc **throw** trong finally có thể thay thế kết quả/ngoại lệ đang được truyền đi:
+Java guarantees **finally** executes when exiting `try` under normal execution conditions, yet a **return** or **throw** inside `finally` can replace the result or exception currently propagating:
 
 ~~~java
-// Không dùng:
+// Do not use:
 static int misleading() {
     try {
         throw new IllegalStateException("primary failure");
     } finally {
-        return 42; // Che giấu lỗi ở try!
+        return 42; // Hides the error from try!
     }
 }
 ~~~
 
-Ví dụ trên minh họa anti-pattern, không phải cách xử lý tài nguyên nên áp dụng. Với tài nguyên triển khai AutoCloseable, dùng try-with-resources thay vì thủ công hóa việc đóng và làm phức tạp luồng ngoại lệ.
+The snippet above illustrates an anti-pattern, not a recommended resource-handling technique. For `AutoCloseable` resources, use try-with-resources instead of closing manually and complicating exception flow.
 
-**Không nuốt ngoại lệ** bằng catch rỗng:
+**Do not swallow exceptions** with an empty catch:
 
 ~~~java
-// Không dùng:
+// Do not use:
 // catch (Exception ignored) {}
 ~~~
 
-Nếu một lỗi thật sự được phép bỏ qua, hãy ghi rõ nguyên nhân trong code, giới hạn phạm vi catch ở đúng loại exception dự kiến, và quyết định có cần metric hoặc thông tin quan sát hay không. Với lỗi hạ tầng không dự kiến, việc “tiếp tục như không có gì xảy ra” thường tạo dữ liệu không nhất quán.
+If an error is genuinely safe to ignore, document the reason in code, narrow the catch to the exact expected exception type, and decide whether a metric or observability signal is needed. For unexpected infrastructure errors, "continuing as if nothing happened" usually produces inconsistent data.
 
-## 17. Xử lý InterruptedException và tín hiệu hủy
+## 17. Handling InterruptedException and Cancellation Signals
 
-**InterruptedException** không chỉ là lỗi I/O thông thường: nó thể hiện thread đang được yêu cầu ngắt trong lúc chờ. Khi catch InterruptedException nhưng không truyền tiếp dạng checked, nên **khôi phục interrupted status** để tầng điều phối có thể nhận biết yêu cầu hủy:
+**InterruptedException** is not just a routine I/O error: it signals that the thread has been asked to interrupt while waiting. When catching `InterruptedException` without propagating it as a checked exception, **restore the interrupted status** so orchestrating layers can detect the cancellation request:
 
 ~~~java
 static void awaitBriefly() {
@@ -583,19 +583,19 @@ static void awaitBriefly() {
 }
 ~~~
 
-Nếu phương thức có thể khai báo **throws InterruptedException** và caller có trách nhiệm xử lý, thường tốt hơn là cho exception truyền ra. Khi đã catch và quyết định chuyển thành unchecked, phải cân nhắc bảo toàn tín hiệu interrupt.
+If the method can declare **throws InterruptedException** and the caller is responsible for handling it, letting the exception propagate is usually better. When you do catch and translate it into unchecked, be sure to preserve the interrupt signal.
 
-**Không làm những việc sau:**
+**Do not do the following:**
 
-- Catch InterruptedException rồi bỏ qua và tiếp tục công việc dài.
-- Retry vô hạn mà không xét thread đã bị hủy.
-- Đổi mọi interruption thành “dịch vụ tạm lỗi, hãy thử lại” vì điều đó có thể chống lại yêu cầu cancel của caller.
+- Catch `InterruptedException`, ignore it, and continue long-running work.
+- Retry indefinitely without checking whether the thread has been canceled.
+- Turn every interruption into "transient service failure, please retry", because that works against the caller's cancellation request.
 
-**CancellationException** thường là tín hiệu hủy của một task/future, cần xử lý khác với “không đủ hàng”. Hệ thống cần xác định rõ người khởi xướng hủy và trạng thái đã được ghi nhận tới đâu.
+**CancellationException** is typically a task/future cancellation signal and must be handled differently from "out of stock". The system should clearly identify who initiated cancellation and how far state has been persisted.
 
-## 18. Lỗi bất đồng bộ và CompletableFuture
+## 18. Asynchronous Errors and CompletableFuture
 
-Khi xử lý bất đồng bộ qua **CompletableFuture**, exception có thể được bọc trong **CompletionException** hoặc **ExecutionException** tùy cách lấy kết quả.
+When working asynchronously with **CompletableFuture**, exceptions may be wrapped in **CompletionException** or **ExecutionException** depending on how the result is retrieved.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -614,90 +614,90 @@ try {
 }
 ~~~
 
-- **join()** có thể ném CompletionException khi tác vụ thất bại, hoặc CancellationException khi bị hủy.
-- **get()** theo hợp đồng Future có thể ném **ExecutionException** và **InterruptedException** (cùng một số loại lỗi khác).
-- Callback **exceptionally(...)** hoặc **handle(...)** có thể biến lỗi thành giá trị thành công; chỉ làm vậy khi thực sự có một fallback đúng ngữ nghĩa.
+- **join()** may throw `CompletionException` when a task fails, or `CancellationException` when canceled.
+- **get()** under the `Future` contract may throw **ExecutionException** and **InterruptedException** (along with several other error types).
+- Callbacks like **exceptionally(...)** or **handle(...)** can turn an error into a success value; do so only when a semantically valid fallback actually exists.
 
-Ví dụ fallback nguy hiểm:
+Dangerous fallback example:
 
 ~~~java
-// Không dùng nếu dữ liệu rỗng có nghĩa "không có sản phẩm":
+// Do not use if an empty list means "no products":
 // return remoteStockFuture.exceptionally(error -> List.of());
 ~~~
 
-Một request DB thất bại mà bị chuyển thành danh sách trống có thể khiến service báo “không có sản phẩm” sai. Nếu fallback được phép, nên biểu diễn nó bằng dữ liệu chất lượng dịch vụ rõ ràng, chẳng hạn **stale cache result** có metadata, hoặc exception để tầng trên quyết định.
+Turning a failed DB request into an empty list can mislead the service into falsely reporting "no products". If a fallback is allowed, represent it with explicit service-quality data—such as a **stale cache result** with metadata—or an exception for upper layers to decide.
 
-Khi unwrap lỗi bất đồng bộ, đừng bỏ toàn bộ ngữ cảnh hoặc giả định **getCause()** luôn khác null. Phân loại tại ranh giới đã biết ngữ nghĩa, và giữ nguyên nguyên nhân gốc cho logging/diagnostics.
+When unwrapping asynchronous errors, do not discard full context or assume **getCause()** is always non-null. Classify at a boundary that understands the semantics, and preserve the original cause for logging/diagnostics.
 
-## 19. Retry, timeout và idempotency không đi kèm miễn phí
+## 19. Retries, Timeouts, and Idempotency Do Not Come for Free
 
-Ngoại lệ hạ tầng có thể được đánh dấu *có khả năng retry*, nhưng **retry chỉ an toàn nếu thao tác chịu được việc thực hiện lặp lại**.
+An infrastructure exception may be marked *potentially retryable*, yet **retrying is safe only if the operation tolerates repeated execution**.
 
-Ví dụ:
+Examples:
 
-- **GET** một thông tin không có tác dụng phụ có thể phù hợp để thử lại với timeout/budget được kiểm soát.
-- **Gửi email** có thể gửi hai lần khi request đầu đã thành công nhưng response bị mất.
-- **Ghi nhận thanh toán** có thể nhân đôi giao dịch nếu không có idempotency key hoặc hợp đồng chống trùng.
-- **Trừ tồn kho** phải giữ nhất quán ngay cả khi client retry sau timeout.
+- A side-effect-free **GET** lookup may be suitable for retrying with controlled timeouts and retry budgets.
+- **Sending an email** could send twice if the first request succeeded but the response was lost.
+- **Recording a payment** can duplicate a transaction without an idempotency key or deduplication contract.
+- **Deducting inventory** must remain consistent even if a client retries after a timeout.
 
-Quy tắc xử lý:
+Handling rules:
 
-1. Phân loại lỗi có thể phục hồi hay lỗi vĩnh viễn dựa trên ngữ nghĩa adapter.
-2. Đặt số lần thử tối đa, timeout tổng và **backoff** hợp lý; cân nhắc jitter khi nhiều client retry đồng thời.
-3. Kiểm tra idempotency và trạng thái giao dịch trước khi tự động lặp lại thao tác ghi.
-4. Tôn trọng cancellation/interruption và ngân sách thời gian của request.
-5. Nếu gặp lỗi nghiệp vụ dự kiến như **INSUFFICIENT_STOCK**, thường không retry máy móc.
-6. Ghi nhận metric retry/failure nhưng tránh tạo log trùng vô hạn.
+1. Classify recoverable vs. permanent errors based on adapter semantics.
+2. Configure maximum attempts, overall timeout, and reasonable **backoff**; consider jitter when many clients retry concurrently.
+3. Verify idempotency and transaction state before automatically retrying write operations.
+4. Respect cancellation/interruption and the request's time budget.
+5. For expected business errors such as **INSUFFICIENT_STOCK**, normally do not retry mechanically.
+6. Record retry/failure metrics while avoiding unbounded duplicate logs.
 
-Không phải mọi **SQLTransientException** đều cho phép retry mọi thao tác, và **SQLException** tổng quát cũng không mang đủ thông tin về kết quả của một giao dịch đã gửi đến DB.
+Not every **SQLTransientException** permits retrying every operation, nor does a generic **SQLException** carry enough information about the outcome of a statement already sent to the DB.
 
-## 20. Transaction và trạng thái đã thay đổi một phần
+## 20. Transactions and Partially Mutated State
 
-Một chuỗi thao tác có tác dụng phụ có thể thất bại ở bước giữa:
+A sequence of side-effecting operations can fail midway:
 
 ~~~text
 Validate order
     ↓
-Reserve stock        (đã thành công)
+Reserve stock        (succeeded)
     ↓
-Charge payment       (timeout)
+Charge payment       (timed out)
     ↓
-Send notification    (chưa chạy)
+Send notification    (not executed)
 ~~~
 
-Việc bọc toàn bộ chuỗi trong **try/catch** không tự tạo transaction trên nhiều hệ thống. Lỗi timeout khi thanh toán cũng **không chứng minh thanh toán chưa xảy ra**: response có thể bị mất sau khi phía nhận đã xử lý.
+Wrapping the whole sequence in **try/catch** does not automatically create a transaction across multiple systems. A payment timeout also **does not prove the payment did not happen**: the response may have been lost after the receiver processed it.
 
-Với quy trình cần nhất quán:
+For workflows requiring consistency:
 
-- Trong một DB, dùng transaction theo khả năng của datasource và chính sách rollback phù hợp.
-- Giữa nhiều dịch vụ, thiết kế **idempotency**, **outbox**, trạng thái workflow hoặc cơ chế bù trừ (*compensation*) nếu cần.
-- Xác định chính xác bước nào có thể retry và bước nào phải đọc lại trạng thái.
-- Không báo thành công nếu chưa xác nhận các bảo đảm nghiệp vụ cần thiết.
-- Không để exception translation làm mất metadata cần thiết cho việc phục hồi.
+- Within a single DB, use transactions according to datasource capabilities and appropriate rollback policies.
+- Across multiple services, design **idempotency**, **outbox**, workflow state, or **compensation** mechanisms as needed.
+- Determine precisely which steps can be retried and which must re-read state.
+- Do not report success before confirming required business guarantees.
+- Never let exception translation strip metadata needed for recovery.
 
-Một **BusinessException** ném sau khi đã ghi dữ liệu không tự hoàn tác việc ghi. Transaction và resource lifecycle phải được thiết kế độc lập với câu lệnh throw.
+A **BusinessException** thrown after writing data does not automatically undo those writes. Transactions and resource lifecycles must be designed independently of `throw` statements.
 
-## 21. Logging, tracing và cảnh báo lỗi đúng mức
+## 21. Logging, Tracing, and Alerting at the Right Level
 
-Một chính sách quan sát lỗi hợp lý:
+A sound error-observability policy:
 
-| Nơi | Nên làm gì? | Nên tránh gì? |
+| Place | What to do | What to avoid |
 |---|---|---|
-| **Repository adapter** | Thêm tên operation và cause khi dịch exception | Log full stack rồi ném lại ở mọi lần gọi |
-| **Domain service** | Ném business code rõ nghĩa, giữ bất biến | Log lỗi nghiệp vụ thông thường như sự cố hạ tầng nghiêm trọng |
-| **HTTP boundary** | Ánh xạ HTTP status, log exception bất ngờ một lần, gắn request ID | Trả stack trace/SQL tới client |
-| **Observability** | Đo số lỗi theo code/status/operation và tỷ lệ retry | Dùng email, token hoặc payload raw làm label metric |
-| **Operations** | Cảnh báo theo SLO/tỷ lệ lỗi và mức ảnh hưởng | Alert theo từng ngoại lệ validation hợp lệ |
+| **Repository adapter** | Add operation name and cause when translating exceptions | Logging the full stack and rethrowing on every call |
+| **Domain service** | Throw meaningful business codes, uphold invariants | Logging routine business rejections as severe infrastructure incidents |
+| **HTTP boundary** | Map HTTP status, log unexpected exceptions once, attach request ID | Returning stack traces or SQL to the client |
+| **Observability** | Count errors by code/status/operation and track retry rates | Using email, tokens, or raw payloads as metric labels |
+| **Operations** | Alert on SLOs, error rates, and impact severity | Alerting on every valid validation exception |
 
-**“Log once at the boundary”** là một hướng dẫn thường hữu ích, không phải quy tắc cứng cho mọi kiến trúc: adapter có thể ghi một sự kiện kỹ thuật có giá trị riêng, nhưng nên tránh nhân đôi cùng stack trace ở mọi tầng. Khi có structured logging, dùng các trường như **errorCode**, **operation**, **requestId** và mã trạng thái; không chỉ dựa vào message.
+**"Log once at the boundary"** is a generally useful guideline, not a rigid rule for every architecture: an adapter may emit a valuable technical event of its own, but avoid duplicating the exact same stack trace at every layer. With structured logging, include fields such as **errorCode**, **operation**, **requestId**, and status code; do not rely solely on message text.
 
-Luôn phân biệt **message công khai cho client** và **thông tin vận hành nội bộ**, cũng như chính sách lưu giữ và che dữ liệu nhạy cảm.
+Always separate **public client messages** from **internal operational diagnostics**, along with proper retention and sensitive-data masking policies.
 
-## 22. Ví dụ chạy độc lập: business error và HTTP boundary
+## 22. Standalone Runnable Example: Business Errors and HTTP Boundary
 
-Ví dụ sau dùng hoàn toàn Java chuẩn, không phụ thuộc framework. Nó mô phỏng ứng dụng kiểm tra tồn kho; trong hệ thống thật, port sẽ được triển khai bởi adapter JDBC/HTTP thay vì Map trong bộ nhớ.
+The following example uses purely standard Java with no framework dependencies. It simulates an inventory-check application; in a real system, the port would be implemented by a JDBC/HTTP adapter instead of an in-memory `Map`.
 
-Lưu tệp **BusinessErrorBoundaryDemo.java**:
+Save as **BusinessErrorBoundaryDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -805,25 +805,25 @@ public class BusinessErrorBoundaryDemo {
             return switch (failure.code()) {
                 case INVALID_REQUEST ->
                     new ApiReply(400, "INVALID_REQUEST",
-                        "Thông tin yêu cầu không hợp lệ");
+                        "Invalid request parameters");
                 case ITEM_NOT_FOUND ->
                     new ApiReply(404, "ITEM_NOT_FOUND",
-                        "Không tìm thấy sản phẩm");
+                        "Item not found");
                 case INSUFFICIENT_STOCK ->
                     new ApiReply(409, "INSUFFICIENT_STOCK",
-                        "Không đủ hàng tồn");
+                        "Insufficient stock");
             };
 
         } catch (StorageFailure failure) {
-            // Trong ứng dụng thật: log nội bộ với cause, requestId,
-            // operation; không tiết lộ IOException cho client.
+            // In a real app: log internally with cause, requestId,
+            // operation; never expose IOException to the client.
             return new ApiReply(503, "DEPENDENCY_UNAVAILABLE",
-                "Dịch vụ tạm thời không sẵn sàng");
+                "Service temporarily unavailable");
 
         } catch (RuntimeException unexpected) {
-            // Ranh giới ngoài cùng: ghi nhận sự cố bất ngờ để điều tra.
+            // Outermost boundary: record unexpected failure for investigation.
             return new ApiReply(500, "INTERNAL_ERROR",
-                "Hệ thống đang gặp sự cố");
+                "System encountered an error");
         }
     }
 
@@ -839,38 +839,38 @@ public class BusinessErrorBoundaryDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 27:
+Compile and run with JDK 27:
 
 ~~~bash
 javac -encoding UTF-8 BusinessErrorBoundaryDemo.java
 java BusinessErrorBoundaryDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 ApiReply[status=200, code=OK, message=Available: PEN]
-ApiReply[status=409, code=INSUFFICIENT_STOCK, message=Không đủ hàng tồn]
-ApiReply[status=404, code=ITEM_NOT_FOUND, message=Không tìm thấy sản phẩm]
-ApiReply[status=400, code=INVALID_REQUEST, message=Thông tin yêu cầu không hợp lệ]
-ApiReply[status=503, code=DEPENDENCY_UNAVAILABLE, message=Dịch vụ tạm thời không sẵn sàng]
+ApiReply[status=409, code=INSUFFICIENT_STOCK, message=Insufficient stock]
+ApiReply[status=404, code=ITEM_NOT_FOUND, message=Item not found]
+ApiReply[status=400, code=INVALID_REQUEST, message=Invalid request parameters]
+ApiReply[status=503, code=DEPENDENCY_UNAVAILABLE, message=Service temporarily unavailable]
 ~~~
 
-Điểm quan trọng:
+Key takeaways:
 
-- **StockService** phân biệt không tìm thấy với không đủ hàng.
-- **StorageFailure** có **cause** là IOException mô phỏng, nhưng tầng ngoài chỉ trả thông điệp an toàn.
-- **handle** dịch ngoại lệ thành trạng thái HTTP tại ranh giới, giữ domain không phụ thuộc HTTP.
-- **catch RuntimeException** cuối cùng là cơ chế báo lỗi ngoài dự kiến, không thay thế logging/monitoring thực tế.
-- Demo chỉ **kiểm tra khả năng cung cấp** chứ không đặt giữ hàng: đọc tồn kho và xác nhận/đặt hàng là hai nghiệp vụ khác nhau, cần transaction hoặc cơ chế concurrency thích hợp khi thực hiện thật.
+- **StockService** distinguishes not found from insufficient stock.
+- **StorageFailure** carries the simulated `IOException` as its **cause**, yet the outer layer returns only a safe message.
+- **handle** translates exceptions into HTTP statuses at the boundary, keeping the domain free of HTTP dependencies.
+- The final **catch RuntimeException** acts as a safeguard for unexpected errors, not a replacement for real logging and monitoring.
+- The demo only **checks availability** and does not reserve stock: reading inventory and confirming/placing an order are separate operations requiring transactions or proper concurrency control in real systems.
 
-Trong code production, phần StockPort thường nên trả **Optional<Availability>** thay vì null để biểu đạt “không tìm thấy”. Ví dụ sử dụng null trong adapter giả lập để giữ mã demo ngắn; không nên áp dụng cách đó như hợp đồng repository chuẩn.
+In production code, `StockPort` should generally return **Optional<Availability>** instead of `null` to express "not found". The example uses `null` in the simulated adapter to keep the demo brief; do not adopt that as a standard repository contract.
 
-## 23. Kiểm thử contract và error mapping
+## 23. Testing Contracts and Error Mapping
 
-Không chỉ kiểm thử đường thành công. Một bộ test có giá trị cần kiểm tra **mã lỗi, status, thông điệp công khai và việc không làm mất cause**.
+Do not test only the happy path. A valuable test suite must verify **error codes, status codes, public messages, and cause preservation**.
 
-Ví dụ kiểm tra logic demo bằng assert tường minh:
+Example testing the demo logic with explicit assertions:
 
 ~~~java
 static void verifyBoundary() {
@@ -900,67 +900,67 @@ static void verifyBoundary() {
 }
 ~~~
 
-Ví dụ trên minh họa phương pháp, có thể đặt thành phương thức test trong cùng lớp hoặc chuyển thành unit test thuộc test suite của dự án. Kiểm thử thực tế nên bổ sung:
+This example illustrates the technique; it can be placed as a test method inside the class or moved into a project unit test suite. Real tests should additionally cover:
 
-1. Giá trị null, chuỗi rỗng, số lượng âm hoặc bằng 0.
-2. SKU không tồn tại so với adapter không truy cập được.
-3. Dữ liệu hợp lệ nhưng vi phạm quy tắc nghiệp vụ.
-4. Exception kỹ thuật có **cause** và **suppressed** nếu có lỗi close.
-5. Không lộ thông tin kết nối, token, câu SQL hoặc stack trace trong response.
-6. Chính sách retry/cancellation theo đúng hợp đồng.
-7. Nhiều request đồng thời nếu nghiệp vụ làm thay đổi dữ liệu chia sẻ.
-8. Không log trùng vô hạn hoặc tạo metric nhãn có độ đa dạng không kiểm soát.
+1. `null` values, blank strings, and negative or zero quantities.
+2. Non-existent SKU vs. unreachable adapter.
+3. Valid data that violates business rules.
+4. Technical exceptions preserving **cause** and **suppressed** on close failures.
+5. No leaking of connection details, tokens, SQL queries, or stack traces in responses.
+6. Retry and cancellation policies matching contract.
+7. Concurrent requests when business logic mutates shared data.
+8. Avoiding duplicate log floods or unbounded metric label cardinality.
 
-Với repository thực, nên có *contract tests* cho port: **Optional.empty()** chỉ có nghĩa không tìm thấy, còn lỗi kết nối phải thành lỗi hạ tầng. Điều này giúp ngăn việc một adapter mới vô tình “nuốt” các lỗi JDBC thành dữ liệu giả.
+For real repositories, write *contract tests* for the port: **Optional.empty()** means only "not found", whereas connection failures must become infrastructure errors. This prevents a new adapter from accidentally swallowing JDBC errors into fake empty results.
 
-## 24. Những anti-pattern thường gặp
+## 24. Common Anti-Patterns
 
-| Anti-pattern | Tác hại | Cách thay thế |
+| Anti-pattern | Harm | Replacement |
 |---|---|---|
-| **catch (Exception e) { return null; }** | Che giấu lỗi, tạo NPE xa nguyên nhân gốc | Chỉ bắt lỗi dự kiến và biểu diễn kết quả rõ nghĩa |
-| Bắt SQLException rồi ném BusinessException ITEM_NOT_FOUND | Nhầm “không tìm được” với “không đọc được” | Dịch thành infrastructure error có cause |
-| Ném RuntimeException không giữ cause | Mất nguồn gốc lỗi, khó điều tra | Dùng constructor nhận cause |
-| Trả exception.getMessage() ra HTTP | Rò rỉ SQL, file path, token, thông tin nội bộ | Public error code và thông điệp được kiểm soát |
-| Catch mọi IllegalArgumentException thành HTTP 400 | Che lỗi lập trình thành lỗi client | Validation tại ranh giới, mã lỗi chuyên biệt |
-| Catch Throwable hoặc Error để tiếp tục | Che lỗi nghiêm trọng ngoài phạm vi phục hồi | Chỉ xử lý những loại lỗi hệ thống đã định nghĩa |
-| Log full stack ở mọi tầng | Trùng dữ liệu, tăng chi phí, khó truy vết | Có chiến lược log rõ ràng tại ranh giới phù hợp |
-| return/throw trong finally | Che exception trước đó | Dùng try-with-resources |
-| Bỏ qua suppressed exceptions | Mất lỗi đóng tài nguyên | Bảo toàn stack/cause/suppressed ở logging |
-| Bỏ qua InterruptedException | Vô hiệu yêu cầu hủy | Truyền tiếp hoặc khôi phục interrupt status |
-| Retry mọi timeout của thao tác ghi | Có thể gây giao dịch trùng | Idempotency key, trạng thái workflow và retry budget |
-| Dùng một exception cho mọi nhánh nghiệp vụ | Client không phân biệt cách phục hồi | Error code ổn định hoặc typed result |
-| Đổi lỗi dịch vụ ngoài thành danh sách trống | Tạo kết quả sai nhưng có vẻ hợp lệ | Dùng failure result/fallback có metadata rõ |
-| Để domain ném HTTP-specific exception | Domain phụ thuộc transport | Map status ở HTTP adapter |
+| **catch (Exception e) { return null; }** | Masks errors, causes NPEs far from the root cause | Catch only expected errors and return clear result types |
+| Catching `SQLException` and throwing `BusinessException ITEM_NOT_FOUND` | Confuses "not found" with "cannot read" | Translate into an infrastructure error with cause |
+| Throwing `RuntimeException` without preserving cause | Loses error origin, complicates investigation | Use a constructor taking cause |
+| Returning `exception.getMessage()` over HTTP | Leaks SQL, file paths, tokens, internal details | Controlled public error codes and messages |
+| Catching every `IllegalArgumentException` as HTTP 400 | Disguises programming bugs as client errors | Boundary validation with dedicated error codes |
+| Catching `Throwable` or `Error` to keep running | Hides critical errors beyond recovery scope | Handle only defined system error types |
+| Logging full stack traces at every layer | Duplicate records, higher cost, harder tracing | Clear logging strategy at the appropriate boundary |
+| `return`/`throw` inside `finally` | Masks prior exceptions | Use `try-with-resources` |
+| Ignoring suppressed exceptions | Loses resource-closing errors | Preserve stack/cause/suppressed in logging |
+| Ignoring `InterruptedException` | Defeats cancellation requests | Propagate or restore interrupt status |
+| Retrying all timeouts on write operations | Can cause duplicate transactions | Idempotency keys, workflow state, and retry budgets |
+| Using one exception for every business branch | Client cannot distinguish recovery actions | Stable error codes or typed results |
+| Turning external service failures into an empty list | Produces false yet seemingly valid results | Use failure results or fallbacks with explicit metadata |
+| Letting the domain throw HTTP-specific exceptions | Couples domain to transport | Map status codes in the HTTP adapter |
 
-## 25. Checklist khi thiết kế lỗi cho dịch vụ Java 27
+## 25. Error Design Checklist for Java 27 Services
 
-- [ ] Phân biệt lỗi validation, từ chối nghiệp vụ, thiếu dữ liệu, xung đột, hạ tầng và bug.
-- [ ] Có mã lỗi ổn định cho các trường hợp client cần xử lý.
-- [ ] Cân nhắc typed result khi từ chối là một kết quả nghiệp vụ bình thường.
-- [ ] Không dùng exception message làm hợp đồng máy đọc.
-- [ ] Lỗi hạ tầng được dịch ở adapter có đủ ngữ cảnh kỹ thuật.
-- [ ] Giữ nguyên cause khi bọc exception và không vô tình đánh rơi suppressed exceptions.
-- [ ] Không trả dữ liệu nhạy cảm hoặc stack trace trong HTTP response.
-- [ ] Không catch quá rộng ở mọi tầng; chỉ map lỗi dự kiến và có fallback tại ranh giới ngoài cùng.
-- [ ] Sử dụng try-with-resources cho AutoCloseable, xác định ownership và thứ tự đóng.
-- [ ] Không dùng return/throw trong finally làm mất exception trước đó.
-- [ ] Tôn trọng InterruptedException và yêu cầu hủy.
-- [ ] Retry được giới hạn và chỉ áp dụng khi có ngữ nghĩa idempotent/an toàn.
-- [ ] Phân biệt timeout với kết luận chắc chắn rằng thao tác chưa xảy ra.
-- [ ] Có chiến lược giao dịch và bù trừ cho các thao tác có tác dụng phụ nhiều bước.
-- [ ] Log/metric/tracing đủ ngữ cảnh mà không nhân đôi sự kiện hoặc lộ dữ liệu nhạy cảm.
-- [ ] Kiểm thử contract ở ranh giới lưu trữ, application và transport.
-- [ ] Không xem HTTP 400/404/409/422/503 là phép ánh xạ tự động cho mọi domain.
-- [ ] Giữ quy tắc lỗi nhất quán giữa triển khai thật, giả lập và test doubles.
+- [ ] Distinguish validation errors, business rejections, missing data, conflicts, infrastructure failures, and bugs.
+- [ ] Provide stable error codes for cases clients must handle.
+- [ ] Consider typed results when rejection is an ordinary business outcome.
+- [ ] Never use exception messages as a machine-readable contract.
+- [ ] Translate infrastructure errors in adapters with adequate technical context.
+- [ ] Preserve `cause` when wrapping exceptions and never accidentally drop suppressed exceptions.
+- [ ] Never return sensitive data or stack traces in HTTP responses.
+- [ ] Avoid overly broad catches at every layer; map only expected errors and have a fallback at the outermost boundary.
+- [ ] Use `try-with-resources` for `AutoCloseable`, defining ownership and closing order.
+- [ ] Never use `return`/`throw` in `finally` to drop an earlier exception.
+- [ ] Respect `InterruptedException` and cancellation requests.
+- [ ] Bound retries and apply them only when idempotent/safe semantics hold.
+- [ ] Distinguish timeouts from certainty that an operation did not occur.
+- [ ] Have transaction and compensation strategies for multi-step side-effecting operations.
+- [ ] Include adequate context in logs/metrics/traces without duplicating events or exposing sensitive data.
+- [ ] Test contracts at persistence, application, and transport boundaries.
+- [ ] Do not treat HTTP 400/404/409/422/503 as automatic mappings for every domain.
+- [ ] Keep error rules consistent across real implementations, mocks, and test doubles.
 
-**Kết luận:** Thiết kế ngoại lệ trong Java 27 không chỉ là chọn checked hay unchecked exception. Trọng tâm là **ngữ nghĩa lỗi, quyền sở hữu trách nhiệm và ranh giới chuyển đổi**. Domain phải diễn đạt đúng lý do từ chối; adapter giữ thông tin lỗi kỹ thuật nhưng không để lộ chi tiết triển khai; transport chuyển thành phản hồi rõ ràng và an toàn. Kết hợp với try-with-resources, cause chain, suppressed exceptions, cancellation và chính sách retry/idempotency, một hệ thống có thể thất bại theo cách dễ hiểu, dễ chẩn đoán và đáng tin cậy.
+**Conclusion:** Exception design in Java 27 is not merely choosing between checked and unchecked exceptions. The essence lies in **error semantics, responsibility ownership, and translation boundaries**. The domain must clearly express reasons for rejection; adapters preserve technical failure details without leaking implementation internals; transport translates them into clear, safe responses. Combined with `try-with-resources`, cause chains, suppressed exceptions, cancellation, and retry/idempotency policies, a system can fail in ways that are understandable, diagnosable, and reliable.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification 27 — Chapter 11: Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html): phân loại ngoại lệ, checked/unchecked, exception handling.
+- [Java Language Specification 27 — Chapter 11: Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html): exception classification, checked/unchecked, exception handling.
 - [Java SE 27 — Throwable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html): cause, suppressed exceptions, stack trace.
-- [Java SE 27 — AutoCloseable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng tài nguyên và close().
-- [Java SE 27 — SQLException](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/SQLException.html): mã SQLState, chuỗi nguyên nhân của lỗi JDBC.
-- [Java SE 27 — CompletableFuture](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): exceptional completion và xử lý lỗi bất đồng bộ.
-- [Java SE 27 — InterruptedException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/InterruptedException.html): interruption và vòng đời tác vụ.
-- [Java SE 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): I/O API và sử dụng try-with-resources.
+- [Java SE 27 — AutoCloseable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html): resource contract and `close()`.
+- [Java SE 27 — SQLException](https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/SQLException.html): SQLState codes, JDBC error cause chains.
+- [Java SE 27 — CompletableFuture](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): exceptional completion and asynchronous error handling.
+- [Java SE 27 — InterruptedException](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/InterruptedException.html): interruption and task lifecycle.
+- [Java SE 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): I/O APIs and using `try-with-resources`.

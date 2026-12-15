@@ -1,43 +1,43 @@
-# Lựa chọn công cụ theo mục tiêu chức năng, hiệu năng và vận hành trong Java 11
+# Choosing Tools Based on Functional, Performance, and Operational Goals in Java 11
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi xây dựng ứng dụng Java, một công cụ chỉ phù hợp nếu nó **giải quyết đúng nhu cầu, đáp ứng được tải thực tế và có thể vận hành an toàn lâu dài**. Tên công cụ phổ biến hay kết quả một bài benchmark đơn lẻ chưa đủ để quyết định.
+When building Java applications, a tool is appropriate only if it **solves the actual requirement, handles realistic load, and can be operated safely over time**. Popularity or a single isolated benchmark is never enough to decide.
 
-Bài này lấy **Java 11 làm mức tương thích của mã nguồn và API**. Các công cụ cốt lõi như `javac`, `java`, `java.net.http.HttpClient`, `java.nio.file.Files`, `jcmd`, Java Flight Recorder (JFR), `jdeps` và `jlink` vẫn hữu ích trong các ứng dụng Java hiện nay. Java 11 là một bản LTS đã cũ: khi bắt đầu hệ thống mới, cần xem xét một bản JDK LTS hiện được nhà cung cấp hỗ trợ (chẳng hạn 17, 21 hoặc 25) và kiểm tra yêu cầu của framework/thư viện. Nếu dự án bắt buộc hỗ trợ Java 11, mọi ví dụ trong bài phải chạy được trên Java 11.
+This lesson uses **Java 11 as the source code and API compatibility baseline**. Core tools such as `javac`, `java`, `java.net.http.HttpClient`, `java.nio.file.Files`, `jcmd`, Java Flight Recorder (JFR), `jdeps`, and `jlink` remain valuable in modern Java applications. Java 11 is an older LTS release: when starting a new system, consider a currently vendor-supported LTS JDK (such as 17, 21, or 25) and verify framework/library requirements. If a project must support Java 11, all examples in this lesson must run on Java 11.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển yêu cầu chức năng, hiệu năng, vận hành thành tiêu chí có thể kiểm chứng.
-- Chọn giải pháp từ JDK chuẩn trước khi cân nhắc thêm thư viện hoặc nền tảng.
-- Đánh giá lựa chọn bằng thử nghiệm tải, đo đạc và khả năng triển khai, giám sát, cập nhật bảo mật.
-- Giải thích được vì sao cùng một công việc có thể cần công cụ khác nhau tùy điều kiện thực tế.
+- Translate functional, performance, and operational requirements into verifiable criteria.
+- Select standard JDK solutions before considering additional libraries or platforms.
+- Evaluate choices using load tests, measurements, and readiness for deployment, monitoring, and security updates.
+- Explain why the same task may call for different tools depending on real-world constraints.
 
-## 2. Ba nhóm câu hỏi phải trả lời trước khi chọn
+## 2. Three Question Groups to Answer Before Choosing
 
-| Góc nhìn | Cần xác định | Minh chứng chấp nhận |
+| Perspective | What to Determine | Acceptance Evidence |
 | --- | --- | --- |
-| **Chức năng** | Giao thức, dữ liệu đầu vào/đầu ra, lỗi cần xử lý, tích hợp hệ thống, tính nhất quán, bảo mật | Thử nghiệm chức năng, hợp đồng API, kiểm tra tình huống lỗi và tương thích |
-| **Hiệu năng** | Tải đồng thời, lưu lượng, thời gian phản hồi p95/p99, thông lượng, CPU, bộ nhớ, thời gian khởi động | Benchmark có tải và dữ liệu đại diện, kết quả theo nhiều lần chạy, hồ sơ CPU/heap/GC |
-| **Vận hành** | Phiên bản JDK được vá lỗi, build tái lập, đóng gói, logs/metrics/traces, xử lý sự cố, khả năng nâng cấp | Pipeline chạy được, quan sát được lỗi, quy trình phát hành/rollback, kiểm tra bảo mật |
+| **Functional** | Protocols, input/output formats, error handling, system integrations, consistency, security | Functional tests, API contracts, failure-mode and compatibility checks |
+| **Performance** | Concurrent load, traffic rate, p95/p99 response times, throughput, CPU, memory, startup time | Benchmarks with representative load and data, multi-run results, CPU/heap/GC profiles |
+| **Operational** | Patched JDK version, reproducible builds, packaging, logs/metrics/traces, incident response, upgradeability | Working pipeline, observable errors, release/rollback process, security checks |
 
-**Thứ tự ra quyết định:** loại phương án không đáp ứng yêu cầu bắt buộc; đo những phương án còn lại trên cùng môi trường; sau đó chọn giải pháp có chi phí phát triển và vận hành phù hợp. Không hy sinh tính đúng đắn hoặc an toàn chỉ để có một con số nhanh hơn.
+**Decision order:** eliminate options that fail mandatory requirements; measure the remaining options in the same environment; then pick the solution with acceptable development and operational costs. Never sacrifice correctness or safety just for a faster number.
 
-Ví dụ một dịch vụ xử lý đơn hàng có thể cần: gửi HTTPS với timeout, giữ tỷ lệ lỗi trong mục tiêu, p95 dưới 250 ms ở tải đã nêu, chạy ổn định trong giới hạn RAM, có dữ liệu chẩn đoán khi chậm. Các con số trên **chỉ là ví dụ cách viết tiêu chí**, không phải mức mặc định cho mọi dự án.
+For example, an order-processing service might require: HTTPS calls with timeouts, error rates within target, p95 under 250 ms at stated load, stable operation within RAM limits, and diagnostic visibility when slow. These numbers are **merely examples of writing criteria**, not defaults for every project.
 
-## 3. Chọn theo mục tiêu chức năng
+## 3. Choosing by Functional Goals
 
-### 3.1. Truy cập API HTTP: `HttpClient` của Java 11 hay thư viện bên ngoài?
+### 3.1. Calling HTTP APIs: Java 11 `HttpClient` or an External Library?
 
-`java.net.http.HttpClient` là API chuẩn có từ Java 11, hỗ trợ HTTP/1.1, HTTP/2, kết nối HTTPS, gọi đồng bộ bằng `send` và bất đồng bộ bằng `sendAsync` với `CompletableFuture`. Nó phù hợp khi ứng dụng chủ yếu cần tự gửi HTTP request và muốn giảm phụ thuộc ngoài JDK.
+`java.net.http.HttpClient` is a standard API since Java 11, supporting HTTP/1.1, HTTP/2, HTTPS connections, synchronous calls via `send`, and asynchronous calls via `sendAsync` with `CompletableFuture`. It fits well when an application primarily needs to make HTTP requests and wants fewer external dependencies.
 
-- **Chọn `HttpClient` chuẩn** khi cần GET/POST/PUT thông thường, timeout, header, xử lý status/body và không có nhiều yêu cầu tích hợp đặc thù. Nên tái sử dụng một `HttpClient` thay vì liên tục tạo client cho từng request.
-- **Cân nhắc HTTP client do framework quản lý** khi dự án đã có sẵn cơ chế xác thực, discovery, bộ mã hóa/giải mã, metric/tracing, chính sách retry và giới hạn lưu lượng theo chuẩn tổ chức. Việc thêm thư viện phải đem lại năng lực thực sự cần dùng.
-- **Không nhầm client với server**: `HttpClient` là công cụ gọi dịch vụ khác, không phải framework xây dựng REST API server.
+- **Choose standard `HttpClient`** for ordinary GET/POST/PUT calls, timeouts, headers, and status/body handling without heavy specialized integration needs. Reuse a single `HttpClient` instead of creating one per request.
+- **Consider a framework-managed HTTP client** when your project already relies on standardized authentication, service discovery, codecs, metrics/tracing, retry policies, and rate limiting across your organization. Any added library must bring genuinely needed capabilities.
+- **Do not confuse client and server**: `HttpClient` calls other services; it is not a framework for building REST API servers.
 
-Dù chọn cách nào, phải định nghĩa cả **connect timeout** lẫn **request timeout** theo nhu cầu, xử lý status không thành công, tránh log token/secret và có giới hạn số lời gọi đồng thời. Retry cần có điều kiện, backoff và chú ý tính idempotent; retry mọi yêu cầu POST có thể gây tạo giao dịch trùng lặp.
+Either way, define both **connect timeout** and **request timeout** per requirements, handle non-success status codes, avoid logging tokens/secrets, and cap concurrency. Retries must be conditional, use backoff, and respect idempotency; retrying every `POST` request risks duplicate transactions.
 
-Mẫu Java 11 dưới đây minh họa cấu hình và một lời gọi. URL là miền ví dụ; đoạn này cần endpoint thật để chạy và không có stdout cố định:
+The Java 11 snippet below illustrates setup and a call. The URL uses an example domain; it requires a real endpoint to run and has no fixed stdout:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -59,15 +59,15 @@ if (response.statusCode() / 100 != 2) {
 String body = response.body();
 ```
 
-Đoạn mã trên là **trích đoạn trong một phương thức**, yêu cầu import tương ứng, xử lý `IOException` và `InterruptedException` theo luồng ứng dụng. `HttpClient` cung cấp chuỗi hoặc byte cho response nhưng **không tự cung cấp bộ ánh xạ JSON sang domain object**; chỉ thêm thư viện JSON được duy trì khi nhu cầu này xuất hiện.
+The snippet above is a **method-body excerpt**, requiring the corresponding imports and handling `IOException` and `InterruptedException` per application flow. `HttpClient` provides string or byte responses but **does not provide JSON-to-domain-object mapping**; add a maintained JSON library only when that need arises.
 
-### 3.2. Đọc và ghi dữ liệu: đơn giản hay streaming?
+### 3.2. Reading and Writing Data: Simple or Streaming?
 
-- **Tệp văn bản nhỏ, kích thước giới hạn rõ**: `Files.readString(path, UTF_8)` và `Files.writeString(path, text, UTF_8)` của Java 11 giúp code ngắn và dễ kiểm tra.
-- **Tệp lớn hoặc dữ liệu đến liên tục**: dùng `Files.newBufferedReader`, `Files.lines`, `InputStream` hoặc `BufferedReader` để xử lý từng phần; đóng tài nguyên bằng `try-with-resources`. `Files.readString` nạp toàn bộ nội dung vào bộ nhớ nên không thích hợp với tệp rất lớn.
-- **Xử lý nhiều bản ghi trong bộ nhớ**: `Stream` tốt cho chuỗi biến đổi rõ ràng, nhưng vòng lặp thông thường thường dễ debug hơn khi logic phân nhánh hoặc có trạng thái. Không nên chọn `parallelStream` chỉ vì muốn “nhanh”: phải xét kích thước dữ liệu, chi phí chia việc, cấu trúc thread và tài nguyên dùng chung.
+- **Small text files with bounded size**: Java 11's `Files.readString(path, UTF_8)` and `Files.writeString(path, text, UTF_8)` keep code concise and easy to verify.
+- **Large files or continuous streams**: use `Files.newBufferedReader`, `Files.lines`, `InputStream`, or `BufferedReader` to process incrementally; close resources with `try-with-resources`. `Files.readString` loads the entire content into memory and is unsuitable for very large files.
+- **Processing many in-memory records**: `Stream` works well for clear transformation pipelines, while standard loops are often easier to debug when branching or stateful logic is involved. Never pick `parallelStream` merely wanting “speed”: evaluate data size, splitting overhead, thread behavior, and shared resources.
 
-Ví dụ với tệp lớn, sau khi đã xác định encoding:
+Example for large files, after verifying the encoding:
 
 ```java
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
@@ -76,35 +76,35 @@ try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Đây là trích đoạn cần khai báo `path` và import `Files`, `Stream`, `StandardCharsets`. Tài nguyên stream được đóng khi thoát khối. Không áp dụng mẫu trên cho dữ liệu nhị phân hoặc tệp có format cần parser chuyên dụng.
+This excerpt assumes `path` is declared and `Files`, `Stream`, and `StandardCharsets` are imported. The stream resource closes on block exit. Do not apply this pattern to binary data or formats needing a dedicated parser.
 
-### 3.3. Công việc đồng bộ hay bất đồng bộ?
+### 3.3. Synchronous or Asynchronous Work?
 
-- **Luồng yêu cầu tuần tự, số cuộc gọi ít, dễ dự đoán**: gọi đồng bộ thường dễ đọc, dễ truyền lỗi và theo dõi.
-- **Nhiều I/O độc lập, cần chờ các nguồn khác nhau**: `sendAsync` + `CompletableFuture` có thể giảm số luồng đang chặn trong khi chờ mạng; vẫn cần kiểm soát concurrency, timeout, lỗi kết hợp và huỷ tác vụ.
-- **Tác vụ nặng CPU**: bất đồng bộ không tự làm tính toán nhanh hơn. Chỉ song song hóa khi đo được lợi ích và có tài nguyên CPU, cơ chế giới hạn tác vụ phù hợp.
+- **Sequential flows with few, predictable calls**: synchronous calls are usually easier to read, propagate errors through, and trace.
+- **Many independent I/O calls waiting on multiple sources**: `sendAsync` + `CompletableFuture` can reduce blocked threads waiting on network I/O; you still need concurrency limits, timeouts, combined error handling, and cancellation.
+- **CPU-heavy tasks**: async does not make computation faster on its own. Parallelize only when measurements show gains and adequate CPU and task-bounding mechanisms exist.
 
-Với Java 11, tránh giải pháp thiết kế dựa trên API xuất hiện ở JDK mới hơn nếu hệ thống vẫn phải chạy trên Java 11. Khả năng tương thích runtime là yêu cầu chức năng bắt buộc.
+With Java 11, avoid designs relying on APIs introduced in newer JDKs if the system must still run on Java 11. Runtime compatibility is a mandatory functional requirement.
 
-## 4. Chọn theo hiệu năng: đo vấn đề trước khi tối ưu
+## 4. Choosing by Performance: Measure the Problem Before Optimizing
 
-### 4.1. Xác định tải, môi trường và đường cơ sở
+### 4.1. Define Load, Environment, and Baseline
 
-Ghi rõ số request/giây, số người dùng đồng thời, kích thước payload, cache, kết nối mạng, dung lượng dữ liệu và giới hạn CPU/RAM. Cùng một giải pháp có thể tốt ở tải nhỏ nhưng kém ở tải cao. Chạy thử với dữ liệu và thời gian warm-up thích hợp, lặp lại phép đo, ghi cả sai số/bất ổn.
+Specify requests/sec, concurrent users, payload sizes, caches, network links, dataset size, and CPU/RAM limits. A solution that performs well under light load may degrade under heavy load. Run tests with representative data and warm-up periods, repeat measurements, and record variance/instability.
 
-Các chỉ số nên quan sát cùng nhau:
+Metrics to observe together:
 
-- **Độ trễ**: p50 và p95/p99; trung bình có thể che giấu nhóm request rất chậm.
-- **Thông lượng**: request/giây hoặc bản ghi/giây, kèm tỷ lệ lỗi; tốc độ cao nhưng sai kết quả không phải thành công.
-- **CPU và bộ nhớ**: mức sử dụng CPU, heap, non-heap và bộ nhớ thực của tiến trình; tránh chỉ nhìn `-Xmx`.
-- **GC và cấp phát**: tần suất, thời lượng dừng, tốc độ cấp phát object, có hay không hết bộ nhớ.
-- **Startup và kích thước runtime**: quan trọng với các chương trình chạy ngắn, job hoặc image triển khai nhỏ.
+- **Latency**: p50 and p95/p99; averages can hide a tail of very slow requests.
+- **Throughput**: requests/sec or records/sec alongside error rates; high speed with wrong results is not success.
+- **CPU and memory**: CPU utilization, heap, non-heap, and actual process RSS; avoid looking solely at `-Xmx`.
+- **GC and allocation**: pause frequency, pause duration, allocation rate, and out-of-memory risk.
+- **Startup and runtime footprint**: important for short-lived programs, jobs, or compact deployment images.
 
-Nếu chậm do chờ database/network, thay garbage collector hay thêm thread thường không giải quyết nguyên nhân gốc. Nếu chậm do allocation/GC, cần đo heap/GC trước khi đổi cách viết mã.
+If slowness stems from database/network waits, changing garbage collectors or adding threads rarely fixes the root cause. If slowness stems from allocation/GC, measure heap and GC behavior before rewriting code.
 
-### 4.2. Bắt đầu từ công cụ quan sát có trong JDK 11
+### 4.2. Start with Built-in Diagnostic Tools in JDK 11
 
-JDK 11 cung cấp `jcmd` để xem trạng thái JVM, thread, heap và điều khiển Java Flight Recorder (JFR). JFR thu thập sự kiện hiệu năng để tìm điểm nóng, phân bổ bộ nhớ, thread và sự kiện JVM; công cụ JDK này vẫn là lựa chọn thực tiễn cho chẩn đoán JVM.
+JDK 11 includes `jcmd` to inspect JVM state, threads, and heap, and to control Java Flight Recorder (JFR). JFR captures performance events to pinpoint hotspots, memory allocations, thread activity, and JVM events; these JDK tools remain practical choices for JVM diagnostics.
 
 ```bash
 jcmd -l
@@ -112,60 +112,60 @@ jcmd 12345 Thread.print
 jcmd 12345 JFR.start name=investigate settings=profile duration=60s filename=investigate.jfr
 ```
 
-`12345` là **PID minh họa**, phải thay bằng PID thực từ `jcmd -l`. Tệp `investigate.jfr` cần được phân tích bằng công cụ hỗ trợ JFR, chẳng hạn JDK Mission Control. Khi chạy trong container, cần có quyền truy cập tiến trình và đường dẫn ghi file thích hợp. Tránh để cấu hình chẩn đoán nặng chạy vô hạn trên môi trường production.
+`12345` is an **illustrative PID** and must be replaced with the actual PID from `jcmd -l`. Analyze `investigate.jfr` with a JFR-capable tool such as JDK Mission Control. Inside containers, ensure proper process permissions and writable output paths. Avoid leaving heavy profiling configurations running indefinitely in production.
 
-GC logging có thể bật qua Unified Logging của JVM 11 khi cần đánh giá tác động của GC:
+GC logging can be enabled via JVM 11 Unified Logging when assessing GC impact:
 
 ```bash
 java -Xlog:gc*:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-`app.jar` là tên JAR minh họa. **G1 GC là điểm khởi đầu hợp lý trên cấu hình server phổ biến của Java 11**; hãy đo trước khi tinh chỉnh heap hoặc thay collector. ZGC có mặt ở Java 11 dưới dạng thử nghiệm, vì vậy không coi cấu hình thử nghiệm của Java 11 là phương án mặc định cho production. Nếu độ trễ GC cực thấp là yêu cầu thực sự, hãy đánh giá JVM được hỗ trợ mới hơn cùng dữ liệu benchmark phù hợp.
+`app.jar` is a placeholder JAR name. **G1 GC is a sensible starting point for typical Java 11 server configurations**; measure before tuning heap sizes or switching collectors. ZGC was experimental in Java 11, so do not treat experimental Java 11 configurations as production defaults. If ultra-low GC pause latency is truly required, evaluate a newer supported JVM with appropriate benchmark data.
 
-### 4.3. Benchmark đúng phạm vi
+### 4.3. Benchmark at the Right Scope
 
-Không dùng số đo từ một lần chạy hoặc microbenchmark tự phát để kết luận về hiệu năng hệ thống. Nếu cần benchmark đoạn Java thuần tính toán, có thể dùng JMH phù hợp với JDK mục tiêu; nếu cần biết dịch vụ có đáp ứng SLO không, phải thử nghiệm end-to-end bao gồm mạng, persistence, serialization và hệ thống phụ thuộc. Luôn giữ cùng một cấu hình để so sánh công bằng.
+Never draw system-wide performance conclusions from a single run or an ad-hoc microbenchmark. To benchmark pure CPU-bound Java code, use JMH configured for your target JDK; to verify whether a service meets its SLO, run end-to-end load tests covering networking, persistence, serialization, and downstream dependencies. Always keep configurations consistent for fair comparisons.
 
-## 5. Chọn theo vận hành và vòng đời
+## 5. Choosing by Operations and Lifecycle
 
-### 5.1. JDK, build và tính tương thích
+### 5.1. JDK, Builds, and Compatibility
 
-- **Chọn JDK được bảo trì và cập nhật bản vá** theo nhà cung cấp, hệ điều hành và chính sách tổ chức. “LTS” không đồng nghĩa mọi bản binary được hỗ trợ vô thời hạn; kiểm tra lịch cung cấp bản vá của đúng distribution.
-- **Khóa phiên bản build bằng Maven Wrapper hoặc Gradle Wrapper** và xác định JDK dùng cho build/test/runtime. Cập nhật phụ thuộc và kiểm thử định kỳ; cân nhắc kiểm tra vulnerability, license và SBOM theo yêu cầu hệ thống.
-- **Dự án bắt buộc chạy trên Java 11**: biên dịch với `javac --release 11` hoặc cấu hình tương đương của Maven/Gradle, chạy CI trên runtime Java 11 thật. Chỉ đặt `source`/`target` mà dùng API của JDK mới hơn có thể tạo lỗi lúc chạy.
-- **Phân biệt JDK chạy công cụ build với JDK của sản phẩm**: các bản Gradle hiện đại có thể cần JDK mới hơn để chạy Gradle, nhưng vẫn có thể dùng toolchain Java 11 để biên dịch/kiểm thử dự án mục tiêu Java 11. Kiểm tra compatibility matrix của bản Gradle đang sử dụng.
-- **Kiểm tra yêu cầu của framework**: một thư viện/framework có thể yêu cầu Java 17 hoặc cao hơn; không ép nó chạy trên Java 11 vì bản JDK 11 được ghi là LTS.
+- **Pick a maintained and patched JDK** aligned with vendor, OS, and organizational policy. “LTS” does not mean every binary is supported indefinitely; verify the patch schedule of your exact distribution.
+- **Pin build tool versions using Maven Wrapper or Gradle Wrapper** and specify the JDK for build/test/runtime. Update dependencies and test regularly; consider vulnerability, license, and SBOM checks as required.
+- **Projects required to run on Java 11**: compile with `javac --release 11` or the Maven/Gradle equivalent, and run CI on a real Java 11 runtime. Setting only `source`/`target` while calling newer JDK APIs can cause runtime failures.
+- **Distinguish the build tool's JDK from the product's JDK**: modern Gradle versions may require a newer JDK to run Gradle itself while still using a Java 11 toolchain to compile and test a Java 11 target project. Check your Gradle version's compatibility matrix.
+- **Check framework requirements**: a library or framework may require Java 17 or higher; do not force it onto Java 11 simply because Java 11 carries an LTS label.
 
-Ví dụ biên dịch trực tiếp để chắc rằng mã dùng API và cú pháp trong giới hạn Java 11:
+Direct compilation check to verify code stays within Java 11 APIs and syntax:
 
 ```bash
 javac --release 11 ToolChoiceDemo.java
 java ToolChoiceDemo
 ```
 
-Đối với dự án Maven/Gradle, cấu hình mục tiêu và toolchain trong build chính thức thay vì phụ thuộc thiết lập JDK ngẫu nhiên trên máy lập trình viên.
+For Maven/Gradle projects, configure target release and toolchains in the build scripts rather than relying on arbitrary JDK setups on developer machines.
 
-### 5.2. Đóng gói: runtime đầy đủ hay `jlink`?
+### 5.2. Packaging: Full Runtime or `jlink`?
 
-`jdeps` phân tích phụ thuộc module; `jlink` tạo custom runtime image từ các module JDK cần thiết. Đây là lựa chọn hữu ích khi cần image gọn, chủ động kiểm soát những module đi kèm.
+`jdeps` analyzes module dependencies; `jlink` builds a custom runtime image containing only needed JDK modules. This is useful when you want a smaller image and explicit control over included modules.
 
 ```bash
 jlink --add-modules java.base,java.net.http --output runtime11
 ```
 
-Lệnh minh họa tạo runtime chứa hai module gốc và các phụ thuộc module cần thiết; **chưa bảo đảm** đủ module cho một ứng dụng cụ thể. Phải dùng `jdeps`, kiểm tra các phụ thuộc động, service provider, thư viện native và chạy kiểm thử toàn bộ trên image đã ghép. `jlink` không tự biến mọi dependency bên ngoài thành module có thể link; với ứng dụng có nhiều thư viện hoặc cần dễ nâng cấp, một runtime JDK tiêu chuẩn phù hợp vẫn có thể đơn giản hơn.
+This illustrative command builds a runtime containing the two root modules and their required module dependencies; it **does not guarantee** all modules needed by a specific application are included. Run `jdeps`, check dynamic dependencies, service providers, and native libraries, and execute full tests on the assembled image. `jlink` does not automatically turn arbitrary third-party dependencies into linkable modules; for applications with many libraries or frequent upgrades, a standard matching JDK runtime may remain simpler.
 
-Bản runtime tùy biến cần được **xây lại khi JDK có bản vá bảo mật**. Không tách việc giảm dung lượng image khỏi quy trình cập nhật, chẩn đoán và rollback.
+A custom runtime image must be **rebuilt whenever the JDK receives security patches**. Do not separate image size reduction from patching, diagnostics, and rollback workflows.
 
-### 5.3. Vận hành dịch vụ
+### 5.3. Service Operations
 
-Một lựa chọn công cụ nên đi kèm: log có ngữ cảnh và không lộ dữ liệu nhạy cảm, metric độ trễ/lỗi/tải, trace cho luồng phân tán khi cần, readiness/liveness check phù hợp, cấu hình timeout và kết nối, giới hạn tài nguyên container, rollback và lịch cập nhật bản vá. Đảm bảo có thể tái hiện build và xử lý sự cố trong môi trường triển khai thật.
+Any tool choice should pair with: contextual logs without exposing secrets, latency/error/load metrics, distributed tracing where needed, proper readiness/liveness checks, timeout and connection settings, container resource limits, rollback capability, and a patching schedule. Ensure builds are reproducible and incidents can be diagnosed in real deployment environments.
 
-## 6. Ví dụ Java 11 chạy độc lập: lựa chọn đơn giản cho dữ liệu nhỏ
+## 6. Standalone Java 11 Example: Simple Choices for Small Data
 
-Chương trình sau **biên dịch trên Java 11**, đọc/ghi một tệp nhỏ bằng API chuẩn, đồng thời tạo một HTTP client có connect timeout mà **không gọi mạng**. Nó minh họa hai quyết định: dùng API JDK khi đủ chức năng và cấu hình hành vi vận hành ngay từ đầu.
+This program **compiles on Java 11**, reads/writes a small file using standard APIs, and constructs an HTTP client with a connect timeout **without making network calls**. It illustrates two decisions: using JDK APIs when functionally sufficient, and configuring operational behavior upfront.
 
-Tạo tệp `ToolChoiceDemo.java`:
+Create **`ToolChoiceDemo.java`**:
 
 ```java
 import java.net.http.HttpClient;
@@ -198,76 +198,76 @@ public class ToolChoiceDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 11 ToolChoiceDemo.java
 java ToolChoiceDemo
 ```
 
-Kết quả chuẩn (khi thao tác tạo/đọc/ghi tệp được phép):
+Expected output (when temp file creation/read/write is permitted):
 
 ```text
 So dong: 2
 Timeout ket noi: 3 giay
 ```
 
-Giải thích:
+Explanation:
 
-1. `Files.writeString/readString` phù hợp vì dữ liệu chỉ có hai dòng; nếu kích thước tệp không kiểm soát được, đổi sang xử lý luồng.
-2. `String.lines()` của Java 11 đếm đúng hai dòng; ký tự xuống dòng cuối không tạo thêm dòng dữ liệu.
-3. `HttpClient` chỉ được khởi tạo, không gửi request, nên chương trình không phụ thuộc mạng hay endpoint bên ngoài.
-4. `finally` giải phóng tệp tạm ngay cả khi xử lý gặp lỗi. Trong ứng dụng thật vẫn cần thiết kế xử lý lỗi, log và retry theo đặc tính nghiệp vụ.
+1. `Files.writeString/readString` are appropriate because the payload has only two lines; if file size is unbounded, switch to streaming.
+2. Java 11's `String.lines()` accurately counts two lines; the trailing newline does not add an extra blank line.
+3. `HttpClient` is only instantiated without sending a request, so the program has no network or external endpoint dependency.
+4. `finally` cleans up the temporary file even if errors occur. In real applications, still design error handling, logging, and retries according to business behavior.
 
-## 7. Hai tình huống lựa chọn
+## 7. Two Decision Scenarios
 
-### Tình huống A — Công cụ đồng bộ hóa dữ liệu định kỳ
+### Scenario A — Scheduled Data Synchronization Tool
 
-**Yêu cầu:** mỗi đợt đọc một file cấu hình nhỏ và gọi vài API HTTPS; số đợt ít, thời gian chạy không gấp, cần dễ triển khai.
+**Requirements:** each run reads a small config file and calls a few HTTPS APIs; runs are infrequent, runtime is not latency-critical, and easy deployment is desired.
 
-**Lựa chọn ban đầu:** `Files.readString` cho cấu hình nhỏ, `HttpClient.send` cho yêu cầu HTTP tuần tự, timeout cho kết nối/request, Maven hoặc Gradle có wrapper, log rõ status và thời gian chạy. **Chỉ chuyển sang bất đồng bộ** nếu đo thấy thời gian chờ nhiều lời gọi độc lập là nút thắt thực sự. Kiểm tra cấu hình secrets và việc retry không làm chạy lại giao dịch đã hoàn thành.
+**Initial choice:** `Files.readString` for small config files, `HttpClient.send` for sequential HTTP calls, connect/request timeouts, Maven or Gradle with wrapper, clear logging of status and execution time. **Switch to async only** if measurements show waiting across many independent calls is a real bottleneck. Verify secret handling and ensure retries cannot replay completed transactions.
 
-**Kiểm chứng:** kết quả dữ liệu đúng, trường hợp HTTP 4xx/5xx/timeout được xử lý, job hoàn tất trong khung thời gian, có thể vận hành lại và chẩn đoán lỗi.
+**Verification:** output data is correct, HTTP 4xx/5xx/timeout cases are handled, the job finishes within its window, and failures can be safely rerun and diagnosed.
 
-### Tình huống B — API service có độ trễ cao và bộ nhớ bị giới hạn
+### Scenario B — High-Concurrency, Memory-Constrained API Service
 
-**Yêu cầu:** lượng request đồng thời lớn, p95/p99 theo SLO, tài nguyên container có giới hạn, cần quan sát sự cố.
+**Requirements:** high concurrent request volume, p95/p99 SLO targets, bounded container resources, and incident observability.
 
-**Lựa chọn ban đầu:** HTTP client tái sử dụng, quản lý pool/giới hạn đồng thời theo mô hình của framework, đặt timeout và backpressure, baseline G1 GC, metrics/tracing và JFR khi điều tra. Nếu đa số thời gian chờ là I/O, thử `sendAsync`/`CompletableFuture` trong phạm vi có giới hạn; nếu vấn đề là CPU, tìm hotspot và allocation trước.
+**Initial choice:** reusable HTTP client, framework-appropriate connection pooling and concurrency limits, timeouts and backpressure, G1 GC baseline, metrics/tracing, and JFR for investigation. If most wait time is I/O, test bounded `sendAsync`/`CompletableFuture`; if the issue is CPU, profile hotspots and allocations first.
 
-**Kiểm chứng:** thử tải đại diện ở nhiều mức concurrency; so sánh độ trễ đuôi, tỷ lệ lỗi, throughput, RSS, CPU, GC pause và khả năng phục hồi khi dịch vụ phụ thuộc chậm. Chỉ giữ thay đổi khi lợi ích đo được lớn hơn độ phức tạp mới phát sinh.
+**Verification:** representative load tests across multiple concurrency levels; compare tail latency, error rates, throughput, RSS, CPU, GC pauses, and recovery when downstream services slow down. Keep changes only when measured gains outweigh added complexity.
 
-## 8. Các sai lầm thường gặp
+## 8. Common Mistakes
 
-| Sai lầm | Tác hại | Cách xử lý |
+| Mistake | Harm | Remedy |
 | --- | --- | --- |
-| Chọn công cụ vì đang thịnh hành | Thêm dependency và rủi ro vận hành không cần thiết | Xuất phát từ yêu cầu và kiểm chứng bằng tình huống thật |
-| Mặc định bất đồng bộ/song song luôn nhanh hơn | Tốn thread, tăng contention, khó kiểm soát lỗi | Đo tải I/O/CPU, đặt giới hạn concurrency |
-| Dùng `Files.readString` với dữ liệu rất lớn | Có thể tăng heap đột biến hoặc hết bộ nhớ | Dùng reader/stream, xử lý theo từng phần |
-| Dùng trung bình latency để khẳng định SLA | Che giấu request ở đuôi phân phối rất chậm | Theo dõi p95/p99 và tỷ lệ lỗi |
-| Chỉnh GC trước khi xác định bottleneck | Tối ưu nhầm, khó so sánh | Đo JFR, GC logs, CPU, heap và request path |
-| Build bằng JDK mới nhưng chỉ đặt target 11 | Có thể gọi API không tồn tại trên Java 11 | Dùng `--release 11`/toolchain và test runtime 11 |
-| Xem custom runtime `jlink` là tự động an toàn | Thiếu module/provider hoặc không nhận bản vá | Test trên image thật và xây lại theo lịch cập nhật JDK |
-| Tin rằng “Java 11 LTS” đủ chứng minh môi trường an toàn | Có thể dùng bản phân phối hết hỗ trợ hoặc thiếu vá lỗi | Kiểm tra lịch hỗ trợ của đúng vendor, cập nhật bản vá |
+| Choosing tools because they are trendy | Unnecessary dependencies and operational risk | Start from requirements and validate with realistic scenarios |
+| Assuming async/parallel is always faster | Thread overhead, contention, harder error control | Measure I/O vs. CPU load and cap concurrency |
+| Using `Files.readString` on huge data | Heap spikes or out-of-memory errors | Use readers/streams and process incrementally |
+| Using average latency to claim SLA compliance | Hides very slow tail requests | Track p95/p99 and error rates |
+| Tuning GC before identifying the bottleneck | Misdirected optimization, harder comparisons | Measure JFR, GC logs, CPU, heap, and request paths |
+| Building on a newer JDK with only target 11 | Risk of calling APIs absent in Java 11 | Use `--release 11`/toolchains and test on runtime 11 |
+| Assuming `jlink` custom runtimes are automatically safe | Missing modules/providers or unpatched vulnerabilities | Test on the actual image and rebuild on JDK patch cycles |
+| Believing “Java 11 LTS” proves the environment is secure | May use an unsupported distribution or miss patches | Check the exact vendor's support schedule and apply patches |
 
-## 9. Checklist quyết định trước khi chốt công cụ
+## 9. Decision Checklist Before Finalizing Tools
 
-1. **Bắt buộc:** giải pháp chạy trên Java mục tiêu, đáp ứng giao thức, dữ liệu, bảo mật, tình huống lỗi và yêu cầu tích hợp chưa?
-2. **Đơn giản:** JDK chuẩn đã giải quyết được chưa? Nếu thêm thư viện, năng lực nào biện minh cho dependency mới?
-3. **Đo được:** đã có số liệu baseline và thử nghiệm lại trên tải đại diện, bao gồm p95/p99, lỗi, CPU, RSS và GC chưa?
-4. **Vận hành được:** có logs/metrics/JFR, timeout, giới hạn tài nguyên, build tái lập, CI và kế hoạch rollback chưa?
-5. **Bảo trì được:** JDK, thư viện, framework và runtime image có nguồn cập nhật bản vá đáng tin cậy không?
-6. **Quyết định có chứng cứ:** ghi lại phương án được chọn, phương án đã cân nhắc, số liệu kiểm chứng và điều kiện cần đánh giá lại.
+1. **Mandatory:** Does the solution run on the target Java version and meet protocol, data, security, failure-handling, and integration requirements?
+2. **Simplicity:** Does the standard JDK already solve it? If adding a library, what concrete capability justifies the new dependency?
+3. **Measurable:** Do you have baseline metrics and re-tests under representative load covering p95/p99, errors, CPU, RSS, and GC?
+4. **Operable:** Are logs/metrics/JFR, timeouts, resource limits, reproducible builds, CI, and a rollback plan in place?
+5. **Maintainable:** Do the JDK, libraries, frameworks, and runtime image have reliable patch sources?
+6. **Evidence-based decision:** Document the chosen option, alternatives considered, verification metrics, and conditions requiring re-evaluation.
 
-**Nguyên tắc áp dụng:** chọn công cụ **đủ chức năng → đạt hiệu năng đã đo → vận hành và cập nhật được**. Khi điều kiện tải, giới hạn tài nguyên hoặc phiên bản Java thay đổi, đánh giá lại thay vì giữ một lựa chọn cũ vì thói quen.
+**Guiding rule:** pick tools that are **functionally sufficient → measured for performance → operable and patchable**. When traffic patterns, resource limits, or Java versions change, re-evaluate instead of keeping an old choice out of habit.
 
-## Tài liệu tham khảo còn hữu ích
+## Still-Useful Reference Materials
 
 - Java 11 `HttpClient` API: https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html
 - Java 11 `Files` API: https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html
-- Java 11 `jcmd` và công cụ chẩn đoán: https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html
-- Java 11 GC tuning và tính thử nghiệm của ZGC: https://docs.oracle.com/en/java/javase/11/gctuning/available-collectors1.html
+- Java 11 `jcmd` and Diagnostic Tools: https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html
+- Java 11 GC Tuning and ZGC Experimental Status: https://docs.oracle.com/en/java/javase/11/gctuning/available-collectors1.html
 - Java 11 `jlink`: https://docs.oracle.com/en/java/javase/11/tools/jlink.html
-- Gradle Java compatibility matrix (tra cứu theo phiên bản đang dùng): https://docs.gradle.org/current/userguide/compatibility.html
-- Eclipse Temurin support timeline (tra cứu theo distribution): https://adoptium.net/support/
+- Gradle Java Compatibility Matrix (check for your version): https://docs.gradle.org/current/userguide/compatibility.html
+- Eclipse Temurin Support Timeline (check per distribution): https://adoptium.net/support/
 - Oracle Java SE Support Roadmap: https://www.oracle.com/technetwork/java/javase/tech/eol-135779.html

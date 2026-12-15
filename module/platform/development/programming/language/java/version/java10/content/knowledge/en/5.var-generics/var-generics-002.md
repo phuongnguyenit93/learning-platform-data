@@ -1,49 +1,49 @@
-# `var` kết hợp diamond `<>` trong lời gọi hàm tạo (Java 10+)
+# `var` Combined with Diamond `<>` in Constructor Calls (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong Java, `var` và toán tử diamond `<>` đều hỗ trợ suy luận kiểu để giảm lặp khi khai báo biến generic. Tuy nhiên, chúng hoạt động ở **hai vị trí khác nhau**:
+In Java, both `var` and the diamond operator `<>` support type inference to reduce repetition when declaring generic variables. However, they operate at **two different positions**:
 
-- **`var` ở vế trái**: trình biên dịch suy ra **kiểu tĩnh của biến cục bộ** từ biểu thức khởi tạo.
-- **`<>` ở lời gọi hàm tạo**: trình biên dịch suy ra **đối số kiểu generic** của lớp được tạo, dựa trên ngữ cảnh và các đối số truyền vào constructor.
+- **`var` on the left-hand side**: the compiler infers the **static type of the local variable** from the initializer expression.
+- **`<>` in the constructor call**: the compiler infers the **generic type arguments** of the instantiated class, based on the context and arguments passed to the constructor.
 
-Hai cơ chế đều được kiểm tra ở **thời điểm biên dịch**. Chúng không làm Java thành ngôn ngữ kiểu động và không tự tìm cách hiểu ý định lập trình viên từ những lệnh viết phía sau.
+Both mechanisms are checked at **compile time**. They do not turn Java into a dynamically typed language and do not attempt to deduce the programmer's intent from statements written afterward.
 
-Bài tập trung vào trường hợp kết hợp `var` với diamond, cách giữ thông tin kiểu generic khi tạo `List`, `ArrayList`, `Map`, `HashMap`, và cách tránh vô tình suy ra `Object`. Tất cả ví dụ dùng cú pháp còn phù hợp ở JDK 17+.
+This lesson focuses on combining `var` with the diamond operator, how to preserve generic type information when creating `List`, `ArrayList`, `Map`, and `HashMap`, and how to avoid unintentionally inferring `Object`. All examples use syntax still applicable in JDK 17+.
 
-## 2. Diamond suy luận đối số kiểu từ đâu?
+## 2. Where Does Diamond Infer Type Arguments From?
 
-Giả sử muốn tạo danh sách chuỗi. Cách viết tường minh:
+Suppose you want to create a list of strings. The explicit way:
 
 ~~~java
 ArrayList<String> names = new ArrayList<String>();
 ~~~
 
-Với diamond:
+With diamond:
 
 ~~~java
 ArrayList<String> names = new ArrayList<>();
 ~~~
 
-Trình biên dịch thấy vế trái có kiểu **`ArrayList<String>`**, nên lời gọi `new ArrayList<>()` được suy ra đối số kiểu `String`. Khi khai báo theo interface, quy tắc tương tự:
+The compiler sees the left-hand side has type **`ArrayList<String>`**, so the `new ArrayList<>()` call has its type argument inferred as `String`. When declaring against an interface, the same rule applies:
 
 ~~~java
 List<String> names = new ArrayList<>();
 Map<String, Integer> counts = new HashMap<>();
 ~~~
 
-Các ví dụ trong phần này là đoạn mã đặt bên trong phương thức, giả sử đã import các lớp `java.util`.
+The examples in this section are snippets placed inside a method, assuming `java.util` classes have been imported.
 
-- `List<String>` cung cấp **target type** (kiểu đích) cho biểu thức tạo `ArrayList`.
-- `Map<String, Integer>` giúp diamond suy ra cả kiểu khóa `String` và kiểu giá trị `Integer`.
-- `names.add("An")` được phép; `names.add(100)` bị từ chối ở compile time.
-- `counts.put("Java", 10)` hợp lệ; `counts.put(10, "Java")` bị từ chối bởi kiểu khóa/giá trị.
+- `List<String>` provides the **target type** for the `ArrayList` creation expression.
+- `Map<String, Integer>` helps diamond infer both the key type `String` and the value type `Integer`.
+- `names.add("An")` is allowed; `names.add(100)` is rejected at compile time.
+- `counts.put("Java", 10)` is valid; `counts.put(10, "Java")` is rejected by the key/value types.
 
-Diamond **không phải raw type**: cú pháp `new ArrayList<>()` vẫn yêu cầu trình biên dịch xác định các đối số kiểu generic.
+Diamond **is not a raw type**: the `new ArrayList<>()` syntax still requires the compiler to determine the generic type arguments.
 
-## 3. Điều gì xảy ra khi dùng `var` và diamond cùng lúc?
+## 3. What Happens When Using `var` and Diamond Together?
 
-Hãy xét riêng ba khai báo:
+Consider these three declarations separately:
 
 ~~~java
 List<String> first = new ArrayList<>();
@@ -51,52 +51,52 @@ var second = new ArrayList<String>();
 var third = new ArrayList<>();
 ~~~
 
-| Khai báo | Kiểu tĩnh được suy ra/khai báo | Nguồn thông tin generic |
+| Declaration | Inferred/Declared Static Type | Source of Generic Information |
 | --- | --- | --- |
-| `first` | `List<String>` | `String` xuất hiện ở kiểu đích bên trái |
-| `second` | `ArrayList<String>` | `String` xuất hiện trực tiếp trong lời gọi constructor |
-| `third` | `ArrayList<Object>` | Không có kiểu đích hay đối số constructor cung cấp kiểu phần tử cụ thể |
+| `first` | `List<String>` | `String` appears in the target type on the left |
+| `second` | `ArrayList<String>` | `String` appears directly in the constructor call |
+| `third` | `ArrayList<Object>` | No target type or constructor argument provides a specific element type |
 
-Trong câu `var third = new ArrayList<>();`, chính `var` cần suy luận kiểu từ biểu thức bên phải, nên **không có khai báo `List<String>` làm kiểu đích cho diamond**. Constructor rỗng cũng không chứa dữ liệu phần tử. Khi không có ràng buộc cụ thể hơn, đối số generic được suy ra là `Object`, và kiểu biến là **`ArrayList<Object>`**.
+In `var third = new ArrayList<>();`, `var` itself needs to infer the type from the right-hand expression, so **there is no `List<String>` declaration acting as a target type for diamond**. The empty constructor also contains no element data. When there are no more specific constraints, the generic type argument is inferred as `Object`, and the variable's type is **`ArrayList<Object>`**.
 
-Điều này tạo ra hành vi có thể gây hiểu nhầm:
+This produces behavior that can be misleading:
 
 ~~~java
 var items = new ArrayList<>(); // ArrayList<Object>
 items.add("Java");
-items.add(10);                  // int được boxing thành Integer
+items.add(10);                  // int is boxed to Integer
 
 Object a = items.get(0);
-// items.get(0).toUpperCase(); // Lỗi: kiểu trả về là Object
+// items.get(0).toUpperCase(); // Error: return type is Object
 ~~~
 
-Cả `String` lẫn `Integer` đều là kiểu con của `Object`, nên có thể được đưa vào `ArrayList<Object>`. Đây là **kiểm tra kiểu tĩnh với kiểu rộng**, không phải thay đổi kiểu của `items` theo từng phần tử.
+Both `String` and `Integer` are subtypes of `Object`, so both can be added to `ArrayList<Object>`. This is **static type checking with a broad type**, not changing the type of `items` per element.
 
-**Đặc biệt:** trình biên dịch không nhìn những lệnh `add` sau đó để suy ra lại `String` hoặc `Integer`. Kiểu của biến đã được xác định khi khai báo.
+**Specifically:** the compiler does not look at subsequent `add` statements to retroactively infer `String` or `Integer`. The variable's type is already determined at declaration.
 
-## 4. Ba cách giữ đúng thông tin generic
+## 4. Three Ways to Preserve Proper Generic Information
 
-### Cách 1: Kiểu tường minh ở vế trái, diamond ở vế phải
+### Approach 1: Explicit type on the left, diamond on the right
 
 ~~~java
 List<String> names = new ArrayList<>();
 Map<String, Integer> ages = new HashMap<>();
 ~~~
 
-Ưu điểm: thông tin kiểu xuất hiện ngay nơi khai báo; biến phụ thuộc interface `List` hoặc `Map` thay vì lớp triển khai. Cách này rất phù hợp khi tạo collection rỗng.
+Advantage: type information appears right at the declaration site; the variable depends on the `List` or `Map` interface rather than the implementation class. This approach is very suitable when creating empty collections.
 
-### Cách 2: `var` ở vế trái, generic rõ ràng trong constructor
+### Approach 2: `var` on the left, explicit generic in the constructor
 
 ~~~java
 var names = new ArrayList<String>();
 var ages = new HashMap<String, Integer>();
 ~~~
 
-Kiểu được suy ra lần lượt là `ArrayList<String>` và `HashMap<String,Integer>`. Mặc dù dùng `var`, đối số kiểu `String` và `Integer` không hề bị mất.
+The inferred types are `ArrayList<String>` and `HashMap<String,Integer>`, respectively. Even though `var` is used, the type arguments `String` and `Integer` are not lost at all.
 
-Đánh đổi: `var names` có kiểu tĩnh là **`ArrayList<String>`**, không phải interface `List<String>`. Nếu phần còn lại của phương thức nên làm việc với interface, cân nhắc cách 1.
+Trade-off: `var names` has static type **`ArrayList<String>`**, not the `List<String>` interface. If the rest of the method should work with the interface, consider Approach 1.
 
-### Cách 3: Dùng diamond nhưng đưa thông tin generic qua đối số constructor
+### Approach 3: Use diamond while passing generic info via constructor arguments
 
 ~~~java
 List<String> original = List.of("An", "Binh");
@@ -104,22 +104,22 @@ var copied = new ArrayList<>(original);
 copied.add("Chi");
 ~~~
 
-Constructor của `ArrayList` nhận collection nguồn với kiểu phần tử đã biết. Từ `List<String>`, trình biên dịch suy ra `E = String`; sau đó `var` suy ra **`ArrayList<String>`**.
+The `ArrayList` constructor receives a source collection whose element type is already known. From `List<String>`, the compiler infers `E = String`; then `var` infers **`ArrayList<String>`**.
 
-Ví dụ ngắn hơn:
+Shorter example:
 
 ~~~java
 var names = new ArrayList<>(List.of("An", "Binh"));
-// names có kiểu ArrayList<String>
+// names has type ArrayList<String>
 names.add("Chi");
-// names.add(42); // Lỗi biên dịch: Integer không phải String
+// names.add(42); // Compile error: Integer is not String
 ~~~
 
-Ở đây thông tin kiểu `String` đến từ biểu thức `List.of("An", "Binh")` được truyền cho constructor. Vì vậy **`var` kết hợp diamond không tự động là cách viết sai**: quan trọng là constructor có đủ dữ liệu kiểu hay không.
+Here the `String` type information comes from the `List.of("An", "Binh")` expression passed to the constructor. Therefore **`var` combined with diamond is not automatically wrong**: what matters is whether the constructor has enough type data.
 
-## 5. Khi nguồn là collection rỗng
+## 5. When the Source Is an Empty Collection
 
-Đây là trường hợp rất dễ suy luận ra kiểu rộng hơn mong muốn:
+This is a case where it is very easy to infer a broader type than intended:
 
 ~~~java
 var a = new ArrayList<>();                    // ArrayList<Object>
@@ -129,28 +129,28 @@ var d = new ArrayList<>(List.<String>of());   // ArrayList<String>
 List<String> e = new ArrayList<>();            // List<String>
 ~~~
 
-Giải thích:
-1. `a`: constructor rỗng và không có kiểu đích để suy ra `String`.
-2. `b`: `List.of()` không nhận phần tử, nên cũng không cung cấp kiểu phần tử cụ thể; trong ngữ cảnh này suy ra `Object`.
-3. `c`: `String` được viết trực tiếp ở constructor.
-4. `d`: `List.<String>of()` dùng **type witness** để nói rõ danh sách nguồn là `List<String>`; diamond của `ArrayList` suy ra `String`.
-5. `e`: `List<String>` ở vế trái cung cấp kiểu đích.
+Explanation:
+1. `a`: empty constructor and no target type to infer `String`.
+2. `b`: `List.of()` takes no elements, so it provides no specific element type either; in this context it infers `Object`.
+3. `c`: `String` is written directly on the constructor.
+4. `d`: `List.<String>of()` uses a **type witness** to explicitly state the source list is `List<String>`; `ArrayList`'s diamond infers `String`.
+5. `e`: `List<String>` on the left provides the target type.
 
-`List.of(...)` tạo danh sách không thể thêm/xóa phần tử, nhưng `new ArrayList<>(List.of(...))` tạo **bản sao `ArrayList` có thể sửa đổi**. Việc sao chép không biến `ArrayList` thành immutable collection.
+`List.of(...)` creates a list whose elements cannot be added or removed, whereas `new ArrayList<>(List.of(...))` creates a **modifiable `ArrayList` copy**. Copying does not turn `ArrayList` into an immutable collection.
 
-Khi cần danh sách rỗng có kiểu phần tử rõ ràng, hãy ưu tiên cách giản dị:
+When you need an empty list with a clear element type, prefer the straightforward way:
 
 ~~~java
 List<String> names = new ArrayList<>();
-// hoặc
+// or
 var names2 = new ArrayList<String>();
 ~~~
 
-Hai lệnh trên dùng hai tên biến khác nhau để có thể đứng cùng khối. Không phải vì `var` luôn buộc phải chỉ rõ generic ở constructor; đây là lựa chọn để tránh suy luận thiếu thông tin.
+The two statements use two different variable names so they can sit in the same block. It is not that `var` always forces specifying the generic on the constructor; this is a choice to avoid under-constrained inference.
 
-## 6. Ví dụ hoàn chỉnh, biên dịch và chạy được trên Java 17+
+## 6. Complete Example That Compiles and Runs on Java 17+
 
-Tạo tệp **VarDiamondDemo.java**:
+Create a file **VarDiamondDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -160,7 +160,7 @@ import java.util.Map;
 
 public class VarDiamondDemo {
     public static void main(String[] args) {
-        // Không có thông tin phần tử: ArrayList<Object>.
+        // No element info: ArrayList<Object>.
         var mixed = new ArrayList<>();
         mixed.add("Java");
         mixed.add(10);
@@ -169,36 +169,36 @@ public class VarDiamondDemo {
                 + mixed.get(0).getClass().getSimpleName() + ", "
                 + mixed.get(1).getClass().getSimpleName());
 
-        // Dùng var nhưng ghi rõ generic ở constructor.
+        // Use var while explicitly specifying generic at constructor.
         var names = new ArrayList<String>();
         names.add("An");
         names.add("Binh");
         System.out.println("names first = "
                 + names.get(0).toUpperCase());
 
-        // Kiểu đích ở vế trái giúp diamond suy ra String.
+        // Target type on the left helps diamond infer String.
         List<String> typed = new ArrayList<>();
         typed.add("Chi");
         System.out.println("typed first = "
                 + typed.get(0).toUpperCase());
 
-        // Constructor suy luận từ đối số List<String>.
+        // Constructor infers from List<String> argument.
         var copied = new ArrayList<>(List.of("Mai", "Lan"));
         copied.add("Hoa");
         System.out.println("copied = "
                 + String.join(", ", copied));
 
-        // Ghi rõ hai đối số generic cho Map.
+        // Explicitly specify both generic arguments for Map.
         var ages = new HashMap<String, Integer>();
         ages.put("An", 20);
         System.out.println("age of An = " + ages.get("An"));
 
-        // Kiểu đích theo interface Map.
+        // Target type via the Map interface.
         Map<String, Integer> scores = new HashMap<>();
         scores.put("Java", 100);
         System.out.println("score Java = " + scores.get("Java"));
 
-        // Bản sao từ danh sách rỗng có type witness Long.
+        // Copy from an empty list with Long type witness.
         var ids = new ArrayList<>(List.<Long>of());
         ids.add(5L);
         System.out.println("first id = " + ids.get(0));
@@ -206,14 +206,14 @@ public class VarDiamondDemo {
 }
 ~~~
 
-Chạy trong thư mục chứa tệp, dùng JDK 17 trở lên:
+Run in the folder containing the file, using JDK 17 or later:
 
 ~~~bash
 javac VarDiamondDemo.java
 java VarDiamondDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 mixed size = 2
@@ -226,30 +226,30 @@ score Java = 100
 first id = 5
 ~~~
 
-**Những điều cần quan sát:**
-- `mixed` có kiểu `ArrayList<Object>`, nên nhận cả chuỗi lẫn số được boxing. `getClass()` chỉ phản ánh lớp của đối tượng lúc chạy, không thay đổi kiểu tĩnh của các phần tử được đọc qua `mixed.get(...)`.
-- `names` có kiểu `ArrayList<String>`; vì vậy `get(0).toUpperCase()` được kiểm tra hợp lệ ở compile time.
-- `typed` có kiểu tĩnh `List<String>`, nhưng đối tượng là `ArrayList<String>`. Sự khác nhau giữa interface và lớp triển khai là chủ ý thiết kế.
-- `copied` suy ra `ArrayList<String>` nhờ kiểu phần tử của danh sách được truyền vào constructor.
-- `ages` giữ chính xác cả kiểu khóa và giá trị; `scores` làm điều tương tự nhưng khai báo qua interface `Map`.
-- `ids` có kiểu `ArrayList<Long>` vì `List.<Long>of()` cung cấp thông tin generic cụ thể.
+**Things to observe:**
+- `mixed` has type `ArrayList<Object>`, so it accepts both strings and boxed numbers. `getClass()` only reflects the object's class at runtime; it does not change the static type of elements read via `mixed.get(...)`.
+- `names` has type `ArrayList<String>`; therefore `get(0).toUpperCase()` passes compile-time checking.
+- `typed` has static type `List<String>`, while the object is `ArrayList<String>`. The distinction between interface and implementation class is an intentional design choice.
+- `copied` infers `ArrayList<String>` thanks to the element type of the list passed to the constructor.
+- `ages` preserves both key and value types accurately; `scores` does the same but is declared via the `Map` interface.
+- `ids` has type `ArrayList<Long>` because `List.<Long>of()` supplies concrete generic information.
 
-Chương trình không phụ thuộc thứ tự duyệt `HashMap`: nó chỉ lấy giá trị theo khóa đã biết, nên kết quả trên ổn định.
+The program does not depend on `HashMap` iteration order: it only retrieves values by known keys, so the output above is deterministic.
 
-## 7. Các trường hợp không biên dịch và cách sửa
+## 7. Cases That Do Not Compile and How to Fix Them
 
-Những ví dụ dưới đây **cố ý không hợp lệ**; chúng không thuộc chương trình hoàn chỉnh ở mục 6.
+The examples below are **intentionally invalid**; they are not part of the complete program in Section 6.
 
-### 7.1. Tưởng lệnh `add` giúp suy luận `String`
+### 7.1. Assuming `add` calls help infer `String`
 
 ~~~java
 var words = new ArrayList<>(); // ArrayList<Object>
 words.add("one");
 words.add("two");
-// String first = words.get(0); // Lỗi: Object không gán trực tiếp cho String
+// String first = words.get(0); // Error: Object cannot be directly assigned to String
 ~~~
 
-Sửa bằng cách chỉ rõ kiểu ngay ở initializer hoặc kiểu đích:
+Fix by explicitly specifying the type right in the initializer or target type:
 
 ~~~java
 var words = new ArrayList<String>();
@@ -257,44 +257,44 @@ words.add("one");
 String first = words.get(0);
 ~~~
 
-Hai ví dụ là hai đoạn độc lập, không đặt trong cùng một scope vì tên `words` trùng nhau.
+The two examples are two independent snippets and are not placed in the same scope because the variable name `words` collides.
 
-### 7.2. Nhầm `ArrayList<Object>` với `List<String>`
+### 7.2. Confusing `ArrayList<Object>` with `List<String>`
 
 ~~~java
 var data = new ArrayList<>();
-// List<String> names = data; // Lỗi biên dịch
+// List<String> names = data; // Compile error
 ~~~
 
-`data` có kiểu `ArrayList<Object>`. Generic Java có **tính bất biến** (*invariance*): `List<Object>` không phải `List<String>`, dù mọi đối tượng `String` đều là `Object`. Không thể tự động “thu hẹp” kiểu phần tử khi gán.
+`data` has type `ArrayList<Object>`. Java generics are **invariant**: `List<Object>` is not `List<String>`, even though every `String` object is an `Object`. You cannot automatically "narrow" the element type upon assignment.
 
-Sửa đúng: chọn `List<String> data = new ArrayList<>();` hoặc `var data = new ArrayList<String>();` ngay từ đầu, khi mục đích thực sự là danh sách chuỗi.
+Proper fix: choose `List<String> data = new ArrayList<>();` or `var data = new ArrayList<String>();` from the start when the actual intent is a list of strings.
 
-### 7.3. Dùng `var new ArrayList<>()` nhưng mong compiler suy ra khóa/giá trị của Map từ lệnh `put`
+### 7.3. Using `var new HashMap<>()` while expecting the compiler to infer Map key/value from `put` calls
 
 ~~~java
 var map = new HashMap<>(); // HashMap<Object, Object>
 map.put("Java", 10);
-map.put(7, "seven");       // Vẫn hợp lệ về mặt generic Object/Object
+map.put(7, "seven");       // Still valid under generic Object/Object
 ~~~
 
-Sửa để trình biên dịch kiểm tra dữ liệu:
+Fix so the compiler validates the data:
 
 ~~~java
 var map = new HashMap<String, Integer>();
 map.put("Java", 10);
-// map.put(7, "seven"); // Lỗi: sai cả kiểu khóa và kiểu giá trị
+// map.put(7, "seven"); // Error: wrong key type and wrong value type
 ~~~
 
-### 7.4. Nhầm diamond với raw type
+### 7.4. Confusing diamond with raw type
 
 ~~~java
-var typed = new ArrayList<>(); // ArrayList<Object>, có generic
+var typed = new ArrayList<>(); // ArrayList<Object>, generic
 ~~~
 
-Dấu `<>` kích hoạt suy luận kiểu generic; nó không tắt generic. Dạng raw như `new ArrayList()` không cung cấp đối số kiểu và có thể làm mất kiểm tra kiểu hữu ích. Trong code Java hiện đại, ưu tiên kiểu có tham số generic và không dùng raw type để “né” lỗi suy luận.
+The `<>` syntax triggers generic type inference; it does not disable generics. A raw form like `new ArrayList()` provides no type arguments and can lose useful type checking. In modern Java code, prefer parameterized types and avoid using raw types to "bypass" inference errors.
 
-### 7.5. Nhầm suy luận kiểu generic với suy luận kiểu biến
+### 7.5. Confusing generic type inference with variable type inference
 
 ~~~java
 var list = new ArrayList<>(List.of(1, 2, 3));
@@ -302,41 +302,41 @@ list.add(4);
 System.out.println(list.get(0).intValue()); // 1
 ~~~
 
-Dòng đầu gồm **hai bước logic**: diamond suy ra `Integer` từ constructor argument, rồi `var` suy ra kiểu `ArrayList<Integer>` của biểu thức hoàn chỉnh. Từ đó, các phép gọi trên phần tử được kiểm tra như `Integer`, không phải `Object`.
+The first line involves **two logical steps**: diamond infers `Integer` from the constructor argument, then `var` infers the `ArrayList<Integer>` type of the complete expression. From there, method calls on elements are checked as `Integer`, not `Object`.
 
-## 8. `var` có thể làm lộ kiểu triển khai thay vì interface
+## 8. `var` Can Expose the Implementation Type Instead of the Interface
 
-So sánh hai khai báo:
+Compare these two declarations:
 
 ~~~java
 List<String> names = new ArrayList<>();
 var otherNames = new ArrayList<String>();
 ~~~
 
-Cả hai quản lý phần tử `String`, nhưng khác **kiểu tĩnh của biến**:
-- `names`: `List<String>`, biểu diễn hợp đồng thao tác với danh sách.
-- `otherNames`: `ArrayList<String>`, cho phép gọi cả những phương thức cụ thể của `ArrayList`.
+Both manage `String` elements, but differ in the **static type of the variable**:
+- `names`: `List<String>`, representing the list operation contract.
+- `otherNames`: `ArrayList<String>`, allowing calls to `ArrayList`-specific methods as well.
 
-Ví dụ, `otherNames.ensureCapacity(100)` hợp lệ vì kiểu tĩnh là `ArrayList<String>`, còn `names.ensureCapacity(100)` không hợp lệ khi biến chỉ có kiểu tĩnh `List<String>`. Đó là khác biệt trong API khả dụng, không phải về dữ liệu phần tử.
+For example, `otherNames.ensureCapacity(100)` is valid because the static type is `ArrayList<String>`, whereas `names.ensureCapacity(100)` is invalid when the variable only has static type `List<String>`. That is a difference in the available API, not in element data.
 
-Vì vậy không nên mặc định chuyển **mọi** khai báo kiểu interface sang `var`. Khi cần giảm phụ thuộc vào lớp triển khai, khai báo `List<T>` hoặc `Map<K,V>` tường minh vẫn là lựa chọn rõ ràng.
+Therefore, you should not convert **every** interface-typed declaration to `var` by default. When reducing coupling to the implementation class is needed, an explicit `List<T>` or `Map<K,V>` declaration remains the clear choice.
 
-## 9. Type erasure và cách hiểu đúng kết quả runtime
+## 9. Type Erasure and Correctly Interpreting Runtime Results
 
-Với:
+Given:
 
 ~~~java
 var strings = new ArrayList<String>();
 var objects = new ArrayList<>();
-// strings.add(42); // Lỗi biên dịch: Integer không hợp lệ cho ArrayList<String>
-objects.add(42);    // Hợp lệ cho ArrayList<Object>
+// strings.add(42); // Compile error: Integer is invalid for ArrayList<String>
+objects.add(42);    // Valid for ArrayList<Object>
 ~~~
 
-Java kiểm tra đối số kiểu generic trong quá trình biên dịch. Do **type erasure**, phần lớn thông tin tham số generic không còn được phản ánh như một lớp riêng ở runtime: `strings.getClass()` và `objects.getClass()` cùng chỉ đến lớp `ArrayList`.
+Java checks generic type arguments during compilation. Due to **type erasure**, most generic parameter information is no longer reflected as a distinct class at runtime: `strings.getClass()` and `objects.getClass()` both refer to the `ArrayList` class.
 
-Không thể dùng một lệnh `getClass()` để suy ra rằng một instance là `ArrayList<String>` hay `ArrayList<Object>`. Chính **kiểu khai báo lúc biên dịch** mới điều khiển những thao tác như `add` và kiểu trả về của `get`.
+You cannot use a `getClass()` call to deduce whether an instance is `ArrayList<String>` or `ArrayList<Object>`. It is the **compile-time declared type** that governs operations such as `add` and the return type of `get`.
 
-Khi đọc một `Object` và thực sự cần dùng API của `String`, hãy thu hẹp kiểu an toàn:
+When reading an `Object` and actually needing to use the `String` API, narrow the type safely:
 
 ~~~java
 var mixed = new ArrayList<>();
@@ -347,53 +347,53 @@ if (value instanceof String text) {
 }
 ~~~
 
-`instanceof` pattern matching ở đây hợp lệ với JDK 17+. Nó không biến `mixed` thành `ArrayList<String>`; `text` chỉ là biến đã được kiểm tra kiểu trong phạm vi nhánh điều kiện.
+Pattern matching `instanceof` here is valid in JDK 17+. It does not turn `mixed` into `ArrayList<String>`; `text` is simply a type-checked variable scoped to the conditional branch.
 
-## 10. Chọn cách viết phù hợp
+## 10. Choosing the Right Style
 
-| Nhu cầu | Cách khai báo khuyến nghị | Lý do |
+| Need | Recommended Declaration | Reason |
 | --- | --- | --- |
-| Danh sách rỗng có kiểu phần tử cụ thể, ưu tiên interface | `List<String> list = new ArrayList<>();` | Có target type, tránh suy luận `Object` |
-| Danh sách rỗng nhưng muốn dùng `var` | `var list = new ArrayList<String>();` | Generic đủ rõ ở constructor |
-| Bản sao từ một `List<String>` có sẵn | `var copy = new ArrayList<>(source);` | Kiểu của `source` giúp suy luận `String` |
-| Map rỗng với khóa/giá trị đã xác định | `Map<String,Integer> map = new HashMap<>();` | Khóa và giá trị được kiểm tra chặt từ đầu |
-| Collection thật sự cần giữ nhiều loại đối tượng | Chỉ định `List<Object>` có chủ ý | Thể hiện quyết định chọn kiểu phần tử rộng, giúp người đọc không đoán nhầm |
-| Không cần thao tác sửa danh sách | `var names = List.of("A", "B");` | Suy ra `List<String>`; không cần tạo thêm `ArrayList` |
+| Empty list with specific element type, preferring interface | `List<String> list = new ArrayList<>();` | Has target type, avoids inferring `Object` |
+| Empty list while wanting to use `var` | `var list = new ArrayList<String>();` | Generic is clear enough on constructor |
+| Copy from an existing `List<String>` | `var copy = new ArrayList<>(source);` | Type of `source` helps infer `String` |
+| Empty map with defined key/value | `Map<String,Integer> map = new HashMap<>();` | Keys and values are strictly checked from the start |
+| Collection genuinely needing to hold multiple object types | Specify `List<Object>` intentionally | Shows a deliberate choice of wide element type so readers do not guess wrongly |
+| No need to mutate the list | `var names = List.of("A", "B");` | Infers `List<String>`; no need to create an extra `ArrayList` |
 
-Nguyên tắc thực tế: hãy kiểm tra **kiểu được suy ra có đúng hợp đồng dữ liệu hay không** trước khi chọn cách viết ngắn nhất. Nếu biểu thức bên phải đã bộc lộ kiểu rõ ràng, `var` có thể rất hữu ích. Nếu hai phía đều yêu cầu suy luận mà không có đối số đủ thông tin, nên viết rõ generic ở một phía.
+Practical rule: check **whether the inferred type matches the intended data contract** before picking the shortest syntax. If the right-hand expression already clearly reveals the type, `var` can be very helpful. If both sides require inference without sufficiently informative arguments, write the generic explicitly on one side.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**1. `var list = new ArrayList<>();` thường có kiểu gì?**  
-`ArrayList<Object>`, vì thiếu target type và constructor rỗng không cho biết kiểu phần tử cụ thể.
+**1. What type does `var list = new ArrayList<>();` usually have?**  
+`ArrayList<Object>`, because there is no target type and the empty constructor gives no specific element type.
 
-**2. `List<String> list = new ArrayList<>();` vì sao có thể nhận `String`?**  
-Kiểu đích `List<String>` giúp diamond suy ra tham số generic `String`.
+**2. Why can `List<String> list = new ArrayList<>();` accept `String`?**  
+The target type `List<String>` helps diamond infer the generic argument `String`.
 
-**3. `var list = new ArrayList<>(List.of("A", "B"));` có kiểu gì?**  
-`ArrayList<String>` do kiểu `String` được suy ra từ các phần tử nguồn đưa vào constructor.
+**3. What type does `var list = new ArrayList<>(List.of("A", "B"));` have?**  
+`ArrayList<String>`, because the `String` type is inferred from the source elements passed into the constructor.
 
-**4. Hai lệnh dưới đây có cùng kiểu tĩnh không?**
+**4. Do the two statements below have the same static type?**
 
 ~~~java
 List<String> a = new ArrayList<>();
 var b = new ArrayList<String>();
 ~~~
 
-Không. Biến `a` có kiểu tĩnh `List<String>`, biến `b` có kiểu tĩnh `ArrayList<String>`; cả hai giữ đúng kiểu phần tử `String`.
+No. Variable `a` has static type `List<String>`, while variable `b` has static type `ArrayList<String>`; both preserve the exact element type `String`.
 
-**5. `var list = new ArrayList<>(); list.add("A");` có khiến `list` trở thành `ArrayList<String>` không?**  
-Không. Kiểu tĩnh đã được quyết định ở dòng khai báo; các lệnh `add` phía sau không tham gia suy luận lại.
+**5. Does `var list = new ArrayList<>(); list.add("A");` make `list` become `ArrayList<String>`?**  
+No. The static type was already decided at the declaration line; subsequent `add` statements do not participate in re-inference.
 
-**6. `new ArrayList<>()` có tương đương `new ArrayList()` không?**  
-Không. Dấu diamond yêu cầu suy luận generic; dạng không có đối số kiểu ở lời gọi `new ArrayList()` là raw type và nên tránh trong code Java hiện đại.
+**6. Is `new ArrayList<>()` equivalent to `new ArrayList()`?**  
+No. The diamond asks for generic inference; the form without type arguments in `new ArrayList()` is a raw type and should be avoided in modern Java code.
 
-## 12. Ghi nhớ cuối bài
+## 12. Key Takeaways
 
-- **`var`** suy ra kiểu **biến**, còn **`<>`** suy ra **đối số generic của constructor**.
-- Với `var list = new ArrayList<>();`, thiếu thông tin kiểu dẫn đến `ArrayList<Object>`; điều này vẫn hoàn toàn là **kiểu tĩnh**.
-- Có thể kết hợp `var` và diamond một cách an toàn nếu **đối số constructor** mang đủ thông tin kiểu, như `new ArrayList<>(List.of("A"))`.
-- Muốn đảm bảo `List<String>`, `Map<String,Integer>` hoặc generic khác, hãy đưa thông tin đó vào **kiểu đích** hoặc **constructor**, tránh chỉ dựa vào những câu lệnh sử dụng về sau.
-- Trong mã cần hợp đồng interface rõ ràng, `List<T>` và `Map<K,V>` tường minh thường dễ bảo trì hơn.
+- **`var`** infers the **variable's** type, while **`<>`** infers the **constructor's generic arguments**.
+- With `var list = new ArrayList<>();`, lack of type information leads to `ArrayList<Object>`; this is still completely **statically typed**.
+- You can safely combine `var` and diamond if the **constructor argument** carries enough type information, such as `new ArrayList<>(List.of("A"))`.
+- To ensure `List<String>`, `Map<String,Integer>`, or another generic type, put that information in the **target type** or the **constructor**, rather than relying on later usage statements.
+- In code needing a clear interface contract, explicit `List<T>` and `Map<K,V>` are often easier to maintain.
 
-**Đọc thêm:** [Oracle — Local Variable Type Inference (JDK 17)](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html), [Dev.java — Type Inference](https://dev.java/learn/generics/type-inference/) và [OpenJDK — Local Variable Type Inference Style Guidelines](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-style-guide.md).
+**Further reading:** [Oracle — Local Variable Type Inference (JDK 17)](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html), [Dev.java — Type Inference](https://dev.java/learn/generics/type-inference/), and [OpenJDK — Local Variable Type Inference Style Guidelines](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-style-guide.md).

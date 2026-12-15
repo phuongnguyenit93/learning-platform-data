@@ -1,96 +1,96 @@
-# Kiểm chứng lỗi trong constructor hoặc get(Configuration) được truyền tới bên kích hoạt tra cứu
+# Verifying That Errors in the Constructor or get(Configuration) Propagate to the Caller Triggering the Lookup
 
-> **Phạm vi học tập:** Bài thuộc chương **Kiểm chứng resolver** của `JAVA_VERSION_JAVA18`, trong mạch kiến thức Java 18 còn hữu ích trên JDK hiện đại. Trọng tâm là chứng minh bằng thử nghiệm rằng lỗi khi khởi tạo `InetAddressResolverProvider` — ở constructor hoặc `get(Configuration)` — **không bị âm thầm bỏ qua**: thao tác `InetAddress` đầu tiên kích hoạt thiết lập resolver sẽ quan sát được thất bại. Bài dùng API công khai từ JEP 418 và `ServiceLoader`, tránh kỹ thuật nội bộ hoặc legacy.
+> **Learning Scope:** This lesson belongs to the **Resolver Verification** chapter of `JAVA_VERSION_JAVA18`, part of the Java 18 knowledge track that remains useful on modern JDKs. The focus is experimentally proving that errors during `InetAddressResolverProvider` initialization — in the constructor or `get(Configuration)` — **are not silently ignored**: the first `InetAddress` operation that triggers resolver setup will observe the failure. The lesson uses public APIs from JEP 418 and `ServiceLoader`, avoiding internal or legacy techniques.
 
-## 1. Phát biểu chính xác hợp đồng cần kiểm chứng
+## 1. Stating the Exact Contract to Verify
 
-JEP 418 giới thiệu Internet-Address Resolution SPI từ Java 18:
+JEP 418 introduced the Internet-Address Resolution SPI in Java 18:
 
-- `InetAddressResolverProvider` là service provider được JDK tìm thấy và dùng để tạo một resolver.
-- `InetAddressResolver` là đối tượng thực sự thực hiện `lookupByName` và `lookupByAddress`.
-- `InetAddressResolverProvider.Configuration` cung cấp resolver tích hợp qua `builtinResolver()` và tên máy local qua `lookupLocalHostName()`.
+- `InetAddressResolverProvider` is the service provider discovered by the JDK and used to create a resolver.
+- `InetAddressResolver` is the object that actually executes `lookupByName` and `lookupByAddress`.
+- `InetAddressResolverProvider.Configuration` provides the built-in resolver via `builtinResolver()` and the local host name via `lookupLocalHostName()`.
 
-Theo Javadoc hiện hành của `InetAddressResolverProvider`:
+Per the current `InetAddressResolverProvider` Javadoc:
 
-1. Sau khi VM khởi động xong, một lời gọi `InetAddress` **cần tra cứu tên** có thể kích hoạt việc cài đặt resolver cho toàn JVM.
-2. JDK dùng `ServiceLoader` với **system class loader** để phát hiện provider. Provider đầu tiên được tìm thấy theo thứ tự phụ thuộc implementation sẽ được chọn.
-3. JDK tạo provider rồi gọi `get(Configuration)` để nhận `InetAddressResolver`. Resolver trả về sẽ trở thành resolver dùng chung trong JVM.
-4. **Nếu không tìm thấy provider**, JDK dùng resolver tích hợp.
-5. **Nếu đã tìm thấy provider nhưng việc khởi tạo resolver ném error hoặc exception**, resolver toàn JVM **không được thiết lập ở lần thử đó**, và lỗi được truyền tới caller của thao tác kích hoạt tra cứu.
+1. After the VM finishes booting, an `InetAddress` call that **requires a name lookup** may trigger installation of the JVM-wide resolver.
+2. The JDK uses `ServiceLoader` with the **system class loader** to discover providers. The first provider found in implementation-dependent order is selected.
+3. The JDK instantiates the provider and then calls `get(Configuration)` to obtain an `InetAddressResolver`. The returned resolver becomes the shared resolver across the JVM.
+4. **If no provider is found**, the JDK uses the built-in resolver.
+5. **If a provider is found but instantiating the resolver throws an error or exception**, the JVM-wide resolver **is not set on that attempt**, and the error is propagated to the caller of the operation that triggered the lookup.
 
-Điểm (4) và (5) **khác nhau**. Không được coi lỗi constructor hoặc lỗi `get` là một tín hiệu “hãy chọn built-in resolver”.
+Points (4) and (5) are **different**. A constructor failure or `get` failure must not be treated as a signal to "just pick the built-in resolver".
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Lần đầu InetAddress cần lookup sau khi JVM khởi động
+First InetAddress lookup needed after JVM boot
                        │
                        ▼
-          ServiceLoader tìm provider
+          ServiceLoader searches providers
                 │              │
-                │ Có           └── Không tìm thấy
+                │ Found        └── Not found
                 ▼                       │
-       Khởi tạo provider                ▼
-                │                 Dùng built-in
+       Instantiate provider             ▼
+                │                 Use built-in
                 ▼
        provider.get(Configuration)
                 │
           ┌─────┴─────────┐
           │               │
-        Thành công      Ném lỗi
+       Succeeds       Throws error
           │               │
           ▼               ▼
-  Cài resolver         Không cài resolver
-  toàn JVM             ở lần thử đó
+  Install JVM-wide    Do not install
+     resolver         on this attempt
           │               │
           ▼               ▼
-     Tiếp tục         Lỗi truyền tới caller
-    lookup tên         kích hoạt lookup
+     Continue        Error propagates
+    name lookup      to triggering caller
 ~~~
 
-**Phạm vi kết luận:** Đây là hành vi khi **cài đặt resolver**, không phải hợp đồng của một truy vấn đã đi vào `lookupByName` hoặc `lookupByAddress`. `UnknownHostException` khi tra cứu hostname không tồn tại là lỗi ở giai đoạn **lookup**, khác với lỗi khởi tạo provider.
+**Scope of Conclusion:** This is the behavior during **resolver installation**, not the contract for a query that has already entered `lookupByName` or `lookupByAddress`. An `UnknownHostException` when looking up a non-existent hostname is a **lookup-stage** failure, distinct from a provider initialization error.
 
-## 2. Phân biệt ba điểm phát sinh lỗi
+## 2. Distinguishing Three Error Sources
 
-| Nguồn lỗi | Giai đoạn | Biểu hiện bên kích hoạt tra cứu |
+| Error Source | Phase | Behavior Observed by Triggering Caller |
 |---|---|---|
-| Không có provider | Discovery | JDK dùng resolver tích hợp; không phải lỗi khởi tạo custom resolver. |
-| Constructor provider ném lỗi | Khởi tạo instance provider qua `ServiceLoader` | Lời gọi kích hoạt lookup thất bại; có thể quan sát `ServiceConfigurationError` bọc nguyên nhân. |
-| `get(Configuration)` ném lỗi | Tạo resolver từ provider đã được khởi tạo | Lời gọi kích hoạt lookup nhận lỗi; không có fallback ngầm theo hợp đồng. |
-| `lookupByName` ném `UnknownHostException` | Phân giải hostname sau khi resolver đã được cài | Đây là thất bại lookup thông thường, không phải bằng chứng constructor/get lỗi. |
-| `lookupByAddress` ném `UnknownHostException` | Phân giải ngược IP sau khi resolver đã được cài | Đây là thất bại lookup ngược, không phải lỗi tạo provider. |
+| No provider present | Discovery | JDK uses built-in resolver; not a custom resolver initialization error. |
+| Provider constructor throws | Instantiating provider via `ServiceLoader` | Lookup-triggering call fails; may observe `ServiceConfigurationError` wrapping the cause. |
+| `get(Configuration)` throws | Obtaining resolver from instantiated provider | Lookup-triggering call receives the error; no silent fallback per contract. |
+| `lookupByName` throws `UnknownHostException` | Hostname resolution after resolver is installed | Normal lookup failure, not evidence of constructor/`get` failure. |
+| `lookupByAddress` throws `UnknownHostException` | Reverse IP resolution after resolver is installed | Reverse lookup failure, not a provider creation error. |
 
-### Vì sao loại exception quan sát được có thể khác nhau?
+### Why Can the Observed Exception Type Differ?
 
-Constructor của provider được `ServiceLoader` gọi qua cơ chế nạp service. Nếu constructor ném `IllegalStateException`, lớp bao ngoài có thể là `ServiceConfigurationError` hoặc một lỗi khác liên quan đến việc nạp provider. Ngược lại, `get(Configuration)` có thể truyền trực tiếp lỗi do nó ném.
+The provider's constructor is invoked by `ServiceLoader` through the service loading mechanism. If the constructor throws `IllegalStateException`, the outer wrapper may be `ServiceConfigurationError` or another service-loading error. Conversely, `get(Configuration)` may propagate the thrown error directly.
 
-Vì vậy, để kiểm chứng **nguyên nhân**, không nên chỉ viết:
+Therefore, to verify the **root cause**, you should not write only:
 
 ~~~java
 catch (IllegalStateException expected) {
-    // Không đủ cho cả lỗi constructor và get.
+    // Not sufficient for both constructor and get failures.
 }
 ~~~
 
-Nên kiểm tra cả **chuỗi nguyên nhân** (`getCause()`) và một thông điệp marker cố định do bài test cố ý tạo ra. Không giả định stack trace và lớp exception ngoài cùng sẽ giống nhau trên mọi JDK.
+Instead, inspect the **cause chain** (`getCause()`) and look for a fixed marker message intentionally produced by the test. Do not assume the stack trace and outermost exception class will be identical across all JDKs.
 
-## 3. Thiết kế thử nghiệm không phụ thuộc DNS ngoài
+## 3. Designing a Test Independent of External DNS
 
-Ta sử dụng một provider có ba chế độ, chọn qua system property `demo.fail`:
+We use one provider with three modes, selected via the system property `demo.fail`:
 
-| Giá trị `demo.fail` | Hành vi cố ý | Kỳ vọng |
+| `demo.fail` Value | Intentional Behavior | Expectation |
 |---|---|---|
-| `none` | Constructor/get thành công, resolver trả địa chỉ cho tên thử nghiệm. | Lookup trả `192.0.2.45`. |
-| `constructor` | Constructor provider ném `IllegalStateException` chứa marker `DEMO_CONSTRUCTOR_FAILED`. | Lời gọi `InetAddress.getByName` quan sát lỗi; marker có trong chuỗi nguyên nhân. |
-| `get` | Constructor thành công, `get(Configuration)` ném `IllegalStateException` chứa marker `DEMO_GET_FAILED`. | Lời gọi `InetAddress.getByName` quan sát lỗi; marker có trong chuỗi nguyên nhân. |
+| `none` | Constructor/`get` succeed, resolver returns address for test name. | Lookup returns `192.0.2.45`. |
+| `constructor` | Provider constructor throws `IllegalStateException` containing marker `DEMO_CONSTRUCTOR_FAILED`. | `InetAddress.getByName` observes the error; marker appears in cause chain. |
+| `get` | Constructor succeeds, `get(Configuration)` throws `IllegalStateException` containing marker `DEMO_GET_FAILED`. | `InetAddress.getByName` observes the error; marker appears in cause chain. |
 
-Hostname test là `probe.lab.invalid` và địa chỉ `192.0.2.45` (dải dành cho tài liệu). Provider tự trả dữ liệu này trong chế độ `none`, nên không cần mạng hoặc DNS thật.
+The test hostname is `probe.lab.invalid` and the address is `192.0.2.45` (documentation range). The provider returns this data directly in `none` mode, so no network or real DNS is needed.
 
-**Quy tắc quan trọng:** Mỗi chế độ chạy trong **một tiến trình JVM mới**. Resolver toàn JVM chỉ được thiết lập khi một lookup cần sử dụng nó; đổi `System.setProperty` trong cùng JVM sau lần đầu lookup không phải cách đáng tin cậy để tạo lại hành vi khởi tạo.
+**Important Rule:** Run each mode in **a fresh JVM process**. The JVM-wide resolver is set only when a lookup needs it; changing `System.setProperty` in the same JVM after the first lookup is not a reliable way to recreate initialization behavior.
 
-## 4. Cấu trúc dự án thử nghiệm trên classpath
+## 4. Test Project Structure on the Classpath
 
-Ví dụ dùng JDK 18 trở lên với resource `META-INF/services` chuẩn:
+The example uses JDK 18 or later with a standard `META-INF/services` resource:
 
 ~~~text
 resolver-init-verification/
@@ -109,19 +109,19 @@ resolver-init-verification/
     └── probe-provider.jar
 ~~~
 
-Nội dung chính xác của tệp `resources/META-INF/services/java.net.spi.InetAddressResolverProvider`:
+Exact contents of `resources/META-INF/services/java.net.spi.InetAddressResolverProvider`:
 
 ~~~text
 verify.resolver.ProbeProvider
 ~~~
 
-Tệp này là UTF-8; một dòng chứa **tên lớp triển khai đầy đủ**. Tên **tệp** phải là tên đầy đủ của **service** (`java.net.spi.InetAddressResolverProvider`), không phải tên lớp `ProbeProvider`.
+This file is UTF-8; a single line contains the **fully qualified implementation class name**. The **filename** must be the fully qualified name of the **service** (`java.net.spi.InetAddressResolverProvider`), not the `ProbeProvider` class name.
 
-Có thể đặt provider và ứng dụng trong cùng classpath, nhưng tách JAR giúp minh họa chính xác bước service discovery. Bài dùng classpath chứ không dùng `module-info.java`; với named module, đăng ký bằng `provides ... with ...`.
+The provider and application can share the same classpath, though separating a JAR cleanly illustrates the service discovery step. This lesson uses the classpath rather than `module-info.java`; for named modules, register with `provides ... with ...`.
 
-## 5. Lớp provider có thể gây lỗi có kiểm soát
+## 5. Provider Class Capable of Controlled Failure
 
-Tệp `src/verify/resolver/ProbeProvider.java`:
+File `src/verify/resolver/ProbeProvider.java`:
 
 ~~~java
 package verify.resolver;
@@ -139,7 +139,7 @@ public final class ProbeProvider extends InetAddressResolverProvider {
     private static final String HOST = "probe.lab.invalid";
     private static final byte[] IP = {(byte) 192, 0, 2, 45};
 
-    // Public, không tham số: tương thích ServiceLoader trên classpath.
+    // Public, no-arg: compatible with ServiceLoader on the classpath.
     public ProbeProvider() {
         if ("constructor".equals(System.getProperty("demo.fail", "none"))) {
             throw new IllegalStateException("DEMO_CONSTRUCTOR_FAILED");
@@ -177,7 +177,7 @@ public final class ProbeProvider extends InetAddressResolverProvider {
                             "No requested IPv4 address for " + host);
                 }
 
-                // Tạo địa chỉ từ byte, không kích hoạt DNS.
+                // Create address from bytes, do not trigger DNS.
                 return Stream.of(InetAddress.getByAddress(HOST, IP));
             }
 
@@ -201,17 +201,17 @@ public final class ProbeProvider extends InetAddressResolverProvider {
 }
 ~~~
 
-**Giải thích ba nhánh:**
+**Explaining the three branches:**
 
-- `demo.fail=constructor`: JDK không thể tạo `ProbeProvider`; việc khởi tạo resolver không hoàn tất.
-- `demo.fail=get`: provider đã được tạo nhưng không thể trả resolver; việc cài resolver không hoàn tất.
-- `demo.fail=none`: provider trả về resolver thật, xử lý tên `probe.lab.invalid` và ủy quyền những tên khác qua `Configuration.builtinResolver()`.
+- `demo.fail=constructor`: the JDK cannot instantiate `ProbeProvider`; resolver initialization does not complete.
+- `demo.fail=get`: the provider is instantiated, yet fails to return a resolver; resolver installation does not complete.
+- `demo.fail=none`: the provider returns a real resolver, handles `probe.lab.invalid`, and delegates other names to `Configuration.builtinResolver()`.
 
-Các lệnh `System.getProperty` và phép so sánh chuỗi chỉ nhằm chọn lỗi trong bài test. Trong sản phẩm, constructor và `get` nên nhẹ và không cố ý ném lỗi; không chạy lookup mạng hoặc chờ thread trong quá trình khởi tạo provider.
+The `System.getProperty` calls and string comparisons exist solely to select the failure mode in this test. In production, constructors and `get` should be lightweight and never throw intentionally; do not perform network lookups or wait on threads during provider initialization.
 
-## 6. Chương trình kiểm chứng lỗi đã tới caller
+## 6. Program Verifying That Errors Reach the Caller
 
-Tệp `src/ProbeMain.java`:
+File `src/ProbeMain.java`:
 
 ~~~java
 import java.net.InetAddress;
@@ -233,8 +233,8 @@ public final class ProbeMain {
         boolean found = false;
         int depth = 0;
 
-        // Chỉ test harness bắt Throwable để quan sát cả Error và Exception.
-        // Production code không nên bắt Throwable tùy tiện.
+        // Only the test harness catches Throwable to observe both Error and Exception.
+        // Production code should not catch Throwable indiscriminately.
         for (Throwable current = failure;
                 current != null && depth < 16;
                 current = current.getCause(), depth++) {
@@ -263,7 +263,7 @@ public final class ProbeMain {
         }
 
         try {
-            // Đây là lời gọi có thể kích hoạt lần cài resolver toàn JVM.
+            // This call may trigger JVM-wide resolver installation.
             InetAddress resolved = InetAddress.getByName(HOST);
 
             if (marker != null) {
@@ -298,23 +298,23 @@ public final class ProbeMain {
 }
 ~~~
 
-Vì sao harness **không** chỉ bắt `UnknownHostException`?
+Why does the harness **not** catch only `UnknownHostException`?
 
-- Lỗi ở constructor hoặc `get` là lỗi **khởi tạo resolver**, không nhất thiết là lỗi phân giải hostname.
-- Provider có thể ném unchecked exception; `ServiceLoader` có thể bọc lỗi constructor trong `ServiceConfigurationError`.
-- Trong mã kiểm chứng, `catch (Throwable)` giúp in được cả `Error` và `Exception`. Đây là lựa chọn giới hạn cho **test harness**, không phải cách xử lý lỗi khuyến nghị trong ứng dụng.
+- Errors in the constructor or `get` are **resolver initialization** errors, not necessarily hostname resolution errors.
+- A provider can throw unchecked exceptions; `ServiceLoader` can wrap constructor errors in `ServiceConfigurationError`.
+- In verification code, `catch (Throwable)` lets us print both `Error` and `Exception`. This choice is restricted to the **test harness**, not recommended error handling in applications.
 
-Harness coi lần chạy là **PASS** khi:
-- Chế độ `none` trả đúng `192.0.2.45`, hoặc
-- Chế độ lỗi có marker tương ứng trong chuỗi throwable/cause mà **caller** nhận được.
+The harness counts a run as **PASS** when:
+- `none` mode returns `192.0.2.45`, or
+- an error mode includes the corresponding marker in the throwable/cause chain received by the **caller**.
 
-Nếu không tìm thấy marker, harness ném `AssertionError`, giúp tránh báo thành công giả khi provider không được nạp, có provider khác được chọn, hoặc lỗi xảy ra vì nguyên nhân khác.
+If the marker is missing, the harness throws `AssertionError`, preventing false passes when the provider was not loaded, another provider was selected, or an error happened for an unrelated reason.
 
-## 7. Biên dịch, đóng gói và chạy ba JVM riêng
+## 7. Compiling, Packaging, and Running Three Separate JVMs
 
-Các lệnh sau dành cho **Windows PowerShell**, chạy tại thư mục `resolver-init-verification`.
+The following commands are for **Windows PowerShell**, executed from the `resolver-init-verification` directory.
 
-### 7.1. Biên dịch ứng dụng và provider
+### 7.1. Compiling the Application and Provider
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path build/classes, build/app |
@@ -324,43 +324,43 @@ javac -d build/classes src/verify/resolver/ProbeProvider.java
 javac -d build/app src/ProbeMain.java
 ~~~
 
-### 7.2. Đóng gói provider kèm service descriptor
+### 7.2. Packaging the Provider with Its Service Descriptor
 
 ~~~powershell
 jar --create --file build/probe-provider.jar -C build/classes . -C resources .
 jar --list --file build/probe-provider.jar
 ~~~
 
-Tối thiểu cần thấy:
+At minimum you must see:
 
 ~~~text
 verify/resolver/ProbeProvider.class
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ~~~
 
-Nếu trong JAR chỉ có `ProbeProvider.class` nhưng thiếu resource `META-INF/services`, `ServiceLoader` sẽ không phát hiện provider. Nếu tên lớp bên trong resource không đúng package, bước khởi tạo sẽ không đạt điều kiện test.
+If the JAR contains `ProbeProvider.class` without the `META-INF/services` resource, `ServiceLoader` will not discover the provider. If the class name inside the resource has the wrong package, initialization will fail to satisfy the test condition.
 
-### 7.3. Chạy thử thành công (đối chứng)
+### 7.3. Running the Successful Baseline (Control)
 
 ~~~powershell
 java -Ddemo.fail=none -cp "build/app;build/probe-provider.jar" ProbeMain
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS: lookup succeeded -> 192.0.2.45
 ~~~
 
-Đây là bước xác nhận cơ chế đăng ký hoạt động. Nếu không có đối chứng thành công, không thể kết luận một lần lookup thất bại là do lỗi cố ý trong constructor hay `get`.
+This step confirms the registration mechanism works. Without a passing baseline control, you cannot conclude that a failed lookup was caused by the intentional error in the constructor or `get`.
 
-### 7.4. Gây lỗi constructor
+### 7.4. Triggering a Constructor Error
 
 ~~~powershell
 java -Ddemo.fail=constructor -cp "build/app;build/probe-provider.jar" ProbeMain
 ~~~
 
-Kết quả có dạng:
+Output looks like:
 
 ~~~text
 CAUSE[0] java.util.ServiceConfigurationError: ...
@@ -368,26 +368,26 @@ CAUSE[1] java.lang.IllegalStateException: DEMO_CONSTRUCTOR_FAILED
 PASS: caller observed provider failure (constructor)
 ~~~
 
-**Lưu ý:** Hai dòng `CAUSE` ở trên chỉ minh họa trường hợp lỗi constructor được bọc bởi `ServiceConfigurationError`. Chuỗi ngoại lệ/stack trace thực tế có thể khác; điều kiện kiểm chứng ổn định hơn là **caller thấy lỗi** và có marker `DEMO_CONSTRUCTOR_FAILED` trong chuỗi nguyên nhân.
+**Note:** The two `CAUSE` lines above illustrate the case where a constructor error is wrapped in `ServiceConfigurationError`. The actual exception chain and stack trace may vary; the more stable verification condition is that **the caller observes the error** and the marker `DEMO_CONSTRUCTOR_FAILED` appears in the cause chain.
 
-### 7.5. Gây lỗi get(Configuration)
+### 7.5. Triggering a get(Configuration) Error
 
 ~~~powershell
 java -Ddemo.fail=get -cp "build/app;build/probe-provider.jar" ProbeMain
 ~~~
 
-Kết quả có dạng:
+Output looks like:
 
 ~~~text
 CAUSE[0] java.lang.IllegalStateException: DEMO_GET_FAILED
 PASS: caller observed provider failure (get)
 ~~~
 
-Ở trường hợp này constructor thành công, nhưng `get(Configuration)` ném lỗi trước khi trả `InetAddressResolver`. Lần lookup kích hoạt cài resolver phải nhận được lỗi, không được im lặng chuyển sang resolver tích hợp.
+In this case the constructor succeeds, yet `get(Configuration)` throws before returning an `InetAddressResolver`. The lookup that triggers resolver installation must receive the error rather than silently switching to the built-in resolver.
 
-### 7.6. Lệnh tương đương trên Linux/macOS
+### 7.6. Equivalent Commands on Linux/macOS
 
-Dấu phân cách classpath trên Linux/macOS là `:` thay vì `;`:
+The classpath separator on Linux/macOS is `:` instead of `;`:
 
 ~~~shell
 java -Ddemo.fail=none -cp "build/app:build/probe-provider.jar" ProbeMain
@@ -395,30 +395,30 @@ java -Ddemo.fail=constructor -cp "build/app:build/probe-provider.jar" ProbeMain
 java -Ddemo.fail=get -cp "build/app:build/probe-provider.jar" ProbeMain
 ~~~
 
-Mỗi lệnh `java` tạo một JVM mới. **Không** thay property giữa các lookup trong cùng tiến trình với kỳ vọng JDK nạp lại provider.
+Each `java` command creates a fresh JVM. Do **not** change the property between lookups in the same process expecting the JDK to reload the provider.
 
-## 8. Diễn giải kết quả đúng: quan sát propagation, không đoán cơ chế fallback
+## 8. Interpreting Results Properly: Observe Propagation, Do Not Guess Fallback Mechanics
 
-Các điều kiện cần đồng thời được xác minh:
+These conditions must be verified together:
 
-| Ca | Dấu hiệu xác minh | Điều có thể kết luận |
+| Case | Verification Signal | What Can Be Concluded |
 |---|---|---|
-| `demo.fail=none` | Địa chỉ `192.0.2.45` được trả về. | Provider tùy biến đã được dùng trong JVM đối chứng. |
-| `demo.fail=constructor` | Caller nhận throwable/cause chứa `DEMO_CONSTRUCTOR_FAILED`. | Lỗi constructor không bị nuốt; cài resolver thất bại ở lần thử đó. |
-| `demo.fail=get` | Caller nhận throwable/cause chứa `DEMO_GET_FAILED`. | Lỗi `get` không bị nuốt; cài resolver thất bại ở lần thử đó. |
-| Thiếu service descriptor | Tên `probe.lab.invalid` không được ánh xạ bởi provider demo. | Provider có thể chưa được phát hiện; **không** dùng kết quả này làm test propagation. |
-| Có provider khác trên classpath | Marker của provider demo có thể không xuất hiện. | Cần kiểm soát classpath, không suy luận provider demo đã được chọn. |
+| `demo.fail=none` | Address `192.0.2.45` is returned. | The custom provider was used in the baseline JVM. |
+| `demo.fail=constructor` | Caller receives throwable/cause containing `DEMO_CONSTRUCTOR_FAILED`. | Constructor error was not swallowed; resolver installation failed on that attempt. |
+| `demo.fail=get` | Caller receives throwable/cause containing `DEMO_GET_FAILED`. | `get` error was not swallowed; resolver installation failed on that attempt. |
+| Missing service descriptor | `probe.lab.invalid` is not mapped by the demo provider. | Provider may not have been discovered; do **not** use this outcome as a propagation test. |
+| Another provider on classpath | Demo provider's marker may not appear. | Control the classpath; do not infer the demo provider was selected. |
 
-**Không suy ra quá mức:** Hợp đồng xác nhận resolver toàn JVM chưa được set khi bước tạo custom resolver thất bại và lỗi được đưa tới caller. Nó **không hứa** về số lần retry, thứ tự lỗi khi nhiều luồng cùng khởi tạo, hay lớp wrapper chính xác của `ServiceLoader` trên mọi JDK. Không viết test phụ thuộc vào hành vi khởi tạo lại trong **cùng JVM**.
+**Do not over-infer:** The contract confirms that the JVM-wide resolver is not set when creating the custom resolver fails and that the error propagates to the caller. It does **not guarantee** retry counts, error ordering under concurrent initialization across threads, or the exact `ServiceLoader` wrapper class on every JDK. Do not write tests that rely on re-initialization behavior within the **same JVM**.
 
-Sự khác biệt giữa hai tình huống:
+The distinction between the two scenarios:
 
 ~~~text
-Không có provider        -> chọn built-in resolver
-Provider lỗi khi tạo     -> không cài resolver; caller nhận lỗi
+No provider present         -> select built-in resolver
+Provider fails to construct -> do not install resolver; caller receives error
 ~~~
 
-Vì thế một provider muốn “fallback về mặc định” phải **trả resolver thành công**, rồi ủy quyền bên trong resolver:
+Therefore, a provider that wants to "fall back to default" must **return a resolver successfully**, and then delegate inside the resolver:
 
 ~~~java
 @Override
@@ -427,72 +427,72 @@ public InetAddressResolver get(Configuration configuration) {
 }
 ~~~
 
-Đoạn này là cấu hình hợp lệ nếu chủ đích là dùng built-in; nhưng nó không chứng minh propagation vì `get` không ném lỗi.
+This snippet is a valid configuration when the intent is to use the built-in resolver; however, it does not test error propagation because `get` does not throw.
 
-## 9. Các vấn đề thường làm kiểm chứng sai
+## 9. Issues That Commonly Skew Verification
 
-| Lỗi trong thử nghiệm | Vì sao làm sai kết luận | Cách khắc phục |
+| Testing Mistake | Why It Skews Conclusions | How to Fix |
 |---|---|---|
-| Không đóng gói `META-INF/services` | JDK không tìm thấy provider thử nghiệm. | Kiểm tra `jar --list` và resource chính xác. |
-| Ghi tên lớp ngắn thay vì fully qualified name | `ServiceLoader` không tạo được provider đúng. | Ghi `verify.resolver.ProbeProvider`. |
-| Chạy nhiều chế độ trong cùng JVM | Resolver có thể đã được cài từ lần đầu. | Mỗi chế độ là một lệnh `java` riêng. |
-| Dùng IP literal thay vì hostname | JDK có thể xử lý literal mà không đi qua resolver tùy biến. | Dùng `probe.lab.invalid`. |
-| Dùng `localhost` làm hostname duy nhất | Một số đường phân giải có xử lý đặc biệt/định tuyến local. | Dùng hostname giả do provider tự nhận diện. |
-| Chỉ bắt `UnknownHostException` | Bỏ lọt lỗi ở giai đoạn khởi tạo provider. | Harness quan sát `Throwable` và nguyên nhân. |
-| Chỉ khớp lớp throwable ngoài cùng | Constructor có thể bị `ServiceLoader` bọc. | Tìm marker trong chuỗi `getCause()`. |
-| Có nhiều provider | Provider đầu tiên theo thứ tự discovery có thể không phải test provider. | Kiểm soát classpath; ưu tiên chỉ một provider. |
-| Ném lỗi trong `lookupByName` thay vì constructor/get | Đang kiểm chứng thất bại lookup, không phải thất bại khởi tạo. | Cố ý ném lỗi ngay trong constructor hoặc `get`. |
-| Cho rằng lỗi provider sẽ tự chuyển built-in | Trái hợp đồng Javadoc. | Phân biệt provider không có và provider tạo lỗi. |
-| Chạy test trước khi VM khởi động đầy đủ | JDK có thể dùng resolver tích hợp cho lookup trong giai đoạn bootstrap. | Kích hoạt lookup từ `main` của JVM mới. |
+| Failing to package `META-INF/services` | JDK cannot locate the test provider. | Check `jar --list` and exact resource path. |
+| Writing short class name instead of fully qualified name | `ServiceLoader` cannot instantiate the right provider. | Write `verify.resolver.ProbeProvider`. |
+| Running multiple modes in the same JVM | Resolver may already have been installed on the first attempt. | Each mode is a separate `java` invocation. |
+| Using an IP literal instead of a hostname | JDK may handle literals without going through the custom resolver. | Use `probe.lab.invalid`. |
+| Using `localhost` as the sole hostname | Some resolution paths handle local routing specially. | Use a dummy hostname recognized by the provider. |
+| Catching only `UnknownHostException` | Misses errors during provider initialization. | Harness inspects `Throwable` and cause chain. |
+| Matching only the outermost throwable class | Constructor errors can be wrapped by `ServiceLoader`. | Search for marker along the `getCause()` chain. |
+| Multiple providers present | First provider in discovery order may not be the test provider. | Control the classpath; prefer a single provider. |
+| Throwing inside `lookupByName` instead of constructor/`get` | Verifies lookup failure, not initialization failure. | Intentionally throw inside constructor or `get`. |
+| Assuming provider failure falls back to built-in | Contradicts Javadoc contract. | Distinguish absent provider from failing provider. |
+| Running test before VM finishes booting | JDK may use built-in resolver for lookups during bootstrap. | Trigger lookup from `main` in a fresh JVM. |
 
-## 10. Tư duy thiết kế thực tế: tránh tạo lỗi từ đầu
+## 10. Practical Design Mindset: Avoid Creating Failures in the First Place
 
-Bài kiểm chứng cố ý ném lỗi; code sản phẩm cần giảm rủi ro:
+The verification exercise throws intentionally; production code must minimize risk:
 
-- **Constructor public không tham số, đơn giản:** tránh DNS, socket, HTTP, database, khởi tạo framework lớn.
-- **Static initializer nhẹ:** tránh dependency có thể gọi lại `InetAddress` trong quá trình nạp provider.
-- **`get(Configuration)` gọn:** lấy `builtinResolver()` và tạo resolver với dữ liệu bất biến; không gọi `InetAddress.getByName()` để “thử kết nối” ở đây.
-- **Ủy quyền đúng tầng:** với hostname ngoài vùng quản lý, gọi `builtIn.lookupByName(host, policy)`; với IP ngoài vùng quản lý, gọi `builtIn.lookupByAddress(addr)`.
-- **Không làm giả trạng thái thành công:** tránh bắt tất cả exception rồi trả `null`, `Stream.empty()` hoặc địa chỉ tùy ý.
-- **Logging an toàn:** có thể log tên provider và giai đoạn xảy ra lỗi, nhưng không đưa thông tin nhạy cảm vào marker hoặc stack trace.
-- **Khởi tạo tài nguyên nặng có kiểm soát:** thực hiện ở giai đoạn phù hợp với timeout và đồng bộ rõ ràng, thay vì khóa đường cài resolver.
+- **Simple public no-arg constructor:** avoid DNS, sockets, HTTP, databases, and heavy framework initialization.
+- **Lightweight static initializer:** avoid dependencies that might call back into `InetAddress` during provider loading.
+- **Concise `get(Configuration)`:** obtain `builtinResolver()` and build a resolver with immutable data; do not call `InetAddress.getByName()` to "test connectivity" here.
+- **Delegate at the right layer:** for hostnames outside your domain, call `builtIn.lookupByName(host, policy)`; for IPs outside your domain, call `builtIn.lookupByAddress(addr)`.
+- **Do not fake success states:** avoid catching all exceptions and returning `null`, `Stream.empty()`, or arbitrary addresses.
+- **Safe logging:** you may log the provider name and failing phase, but do not put sensitive information into markers or stack traces.
+- **Controlled heavy resource initialization:** perform it at an appropriate stage with explicit timeouts and synchronization instead of blocking resolver installation.
 
-Javadoc khuyến nghị việc khởi tạo provider càng đơn giản càng tốt để hạn chế deadlock và chu trình nạp lớp. Đây vẫn là lời khuyên hiện hành cho các JDK sau Java 18.
+The Javadoc recommends keeping provider initialization as simple as possible to avoid deadlocks and class-loading cycles. That remains current guidance for JDKs after Java 18.
 
-## 11. Checklist kiểm chứng và câu hỏi tự đánh giá
+## 11. Verification Checklist and Self-Assessment Questions
 
 ### Checklist
 
-- [ ] JDK dùng cho test hỗ trợ JEP 418 (Java 18+).
-- [ ] Provider là lớp `public`, không abstract, có constructor `public` không tham số.
-- [ ] File service tồn tại tại `META-INF/services/java.net.spi.InetAddressResolverProvider`.
-- [ ] Nội dung file service là `verify.resolver.ProbeProvider`, khớp package và tên lớp.
-- [ ] Provider JAR nằm trên application classpath.
-- [ ] Test `none` giải ra `192.0.2.45`.
-- [ ] Test `constructor` làm caller nhận failure marker từ constructor.
-- [ ] Test `get` làm caller nhận failure marker từ `get(Configuration)`.
-- [ ] Test harness đọc chuỗi nguyên nhân thay vì chỉ đòi một lớp exception cố định.
-- [ ] Ba chế độ được chạy trong **ba JVM mới**.
-- [ ] Không coi `UnknownHostException` từ hostname không tồn tại là bằng chứng constructor/get lỗi.
-- [ ] Không coi lỗi tạo provider là tín hiệu để tự động dùng built-in resolver.
+- [ ] JDK used for testing supports JEP 418 (Java 18+).
+- [ ] Provider is a `public`, non-abstract class with a `public` no-arg constructor.
+- [ ] Service file exists at `META-INF/services/java.net.spi.InetAddressResolverProvider`.
+- [ ] Service file contents are `verify.resolver.ProbeProvider`, matching package and class name.
+- [ ] Provider JAR is on the application classpath.
+- [ ] `none` test resolves `192.0.2.45`.
+- [ ] `constructor` test delivers the constructor failure marker to the caller.
+- [ ] `get` test delivers the `get(Configuration)` failure marker to the caller.
+- [ ] Test harness inspects the cause chain rather than demanding a single fixed exception class.
+- [ ] The three modes run in **three fresh JVMs**.
+- [ ] `UnknownHostException` from a non-existent hostname is not treated as proof of constructor/`get` failure.
+- [ ] Provider creation errors are not treated as a trigger to fall back to the built-in resolver.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Phân biệt tình huống `ServiceLoader` **không tìm thấy provider** với tình huống đã tìm thấy provider nhưng constructor ném lỗi.
-2. Vì sao `InetAddress.getByName("probe.lab.invalid")` phù hợp hơn IP literal để kích hoạt kiểm chứng?
-3. Lỗi constructor có thể xuất hiện dưới dạng `ServiceConfigurationError` vì sao?
-4. Vì sao nên tìm marker trong chuỗi `getCause()` thay vì chỉ bắt `IllegalStateException`?
-5. Nếu `get(Configuration)` ném exception, JDK có cam kết tự cài resolver tích hợp không?
-6. Nếu chạy `demo.fail=none` rồi đổi property thành `get` trong cùng JVM, tại sao kết quả không đáng tin để kiểm chứng khởi tạo?
-7. Làm thế nào thiết kế provider “chỉ xử lý hostname nội bộ, những tên khác theo mặc định” mà không ném exception trong `get`?
-8. Vì sao một `UnknownHostException` phát sinh từ `lookupByName` không chứng minh lỗi khởi tạo provider?
+1. Distinguish the scenario where `ServiceLoader` **finds no provider** from the scenario where a provider is found yet its constructor throws.
+2. Why is `InetAddress.getByName("probe.lab.invalid")` better than an IP literal for triggering verification?
+3. Why can a constructor error appear wrapped as a `ServiceConfigurationError`?
+4. Why should you search for the marker in the `getCause()` chain instead of catching only `IllegalStateException`?
+5. If `get(Configuration)` throws an exception, does the JDK guarantee automatic installation of the built-in resolver?
+6. If you run `demo.fail=none` and then change the property to `get` in the same JVM, why is the result unreliable for verifying initialization?
+7. How do you design a provider that "handles internal hostnames only, and delegates other names to default" without throwing inside `get`?
+8. Why does an `UnknownHostException` thrown from `lookupByName` not prove a provider initialization failure?
 
-**Kết luận:** Với Resolver SPI từ Java 18, lỗi trong constructor của provider hoặc trong `get(Configuration)` là **lỗi khởi tạo resolver** và có thể quan sát từ caller đã kích hoạt `InetAddress` lookup. Nếu provider không tồn tại, JDK dùng built-in; nếu provider đã được tìm thấy nhưng tạo resolver thất bại, **không có fallback ngầm được bảo đảm**. Dùng một provider có chế độ thất bại có chủ đích, chạy các chế độ trên JVM mới và kiểm tra throwable/cause để chứng minh đúng hợp đồng.
+**Conclusion:** Under the Resolver SPI introduced in Java 18, an error in a provider's constructor or in `get(Configuration)` is a **resolver initialization failure** and is observable by the caller that triggered the `InetAddress` lookup. If no provider exists, the JDK uses the built-in resolver; if a provider is found yet creating the resolver fails, **no silent fallback is guaranteed**. Use a provider with controlled failure modes, run each mode in a fresh JVM, and inspect the throwable/cause chain to prove the contract.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
-- [Java SE 25: `InetAddressResolverProvider` – vòng đời, constructor, `get(Configuration)` và truyền lỗi](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
-- [Java SE 26: `InetAddressResolverProvider` – hợp đồng vẫn duy trì trên JDK hiện đại](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
+- [Java SE 25: `InetAddressResolverProvider` – lifecycle, constructors, `get(Configuration)`, and error propagation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
+- [Java SE 26: `InetAddressResolverProvider` – contract maintained on modern JDKs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
 - [Java SE 25: `InetAddressResolver` – forward/reverse lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html).
-- [Java SE 25: `ServiceLoader` – service provider configuration và lỗi nạp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html).
+- [Java SE 25: `ServiceLoader` – service provider configuration and loading errors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html).

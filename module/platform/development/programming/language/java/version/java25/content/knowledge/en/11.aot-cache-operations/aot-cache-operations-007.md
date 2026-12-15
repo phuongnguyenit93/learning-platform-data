@@ -1,107 +1,107 @@
-# Thiết kế phép đo có và không có cache với nhiều lần chạy độc lập
+# Designing Cached vs. Uncached Benchmarks with Multiple Independent Runs
 
-## 1. Mục tiêu: đo lợi ích AOT cache có thể tái lập
+## 1. Goal: Reproducibly Measuring AOT Cache Benefits
 
-AOT cache của HotSpot JVM có thể giảm thời gian khởi động và hỗ trợ warm-up bằng cách tái sử dụng artifacts được chuẩn bị trong lần chạy training. Tuy nhiên, kết quả phụ thuộc vào ứng dụng, workload training, JDK, hệ điều hành, CPU, classpath và cách đo. Một lần chạy nhanh hơn chưa đủ chứng minh cache có lợi; một lần chạy chậm hơn cũng chưa đủ kết luận cache làm giảm hiệu năng.
+The HotSpot JVM AOT cache can reduce startup time and assist warm-up by reusing artifacts prepared during a training run. However, results depend on the application, training workload, JDK, operating system, CPU, classpath, and measurement methodology. One faster run is not enough to prove the cache helps; one slower run is not enough to conclude the cache degrades performance.
 
-Bài thuộc chương **Vận hành AOT** của module **JAVA_VERSION_JAVA25**. Đề bài trực tiếp là **“Thiết kế phép đo có và không có cache với nhiều lần chạy độc lập”**. Nội dung tập trung vào cách thiết kế thí nghiệm, tạo baseline, lặp lại các lần khởi chạy JVM độc lập, đo startup và warm-up riêng, phân tích phân phối số liệu và đưa ra quyết định triển khai.
+This lesson belongs to the **AOT Operations** chapter of the **JAVA_VERSION_JAVA25** module. The exact topic is **"Designing Cached vs. Uncached Benchmarks with Multiple Independent Runs"**. The content focuses on experiment design, establishing baselines, repeating independent JVM launches, measuring startup and warm-up separately, analyzing metric distributions, and making rollout decisions.
 
-Trong Java 25, AOT cache được tạo bằng cơ chế dòng lệnh được cải thiện ở JEP 514; JEP 515 bổ sung method execution profiles vào cache. Vì vậy, phép đo nên quan sát cả **time-to-ready** lẫn **thời gian đạt trạng thái hiệu năng ổn định**. [JEP 514](https://openjdk.org/jeps/514) · [JEP 515](https://openjdk.org/jeps/515)
+In Java 25, the AOT cache is created using the improved command-line ergonomics in JEP 514; JEP 515 adds method execution profiles to the cache. Therefore, measurements should observe both **time-to-ready** and **time to reach steady-state performance**. [JEP 514](https://openjdk.org/jeps/514) · [JEP 515](https://openjdk.org/jeps/515)
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định đại lượng cần đo: process startup, application readiness, warm-up, throughput hay latency.
-2. Tạo hai nhánh thử nghiệm có và không có AOT cache với cùng artifact và môi trường.
-3. Thiết kế nhiều lần chạy độc lập, ngẫu nhiên hóa thứ tự và giảm nhiễu.
-4. Phân biệt fresh JVM process với cold OS page cache.
-5. Chọn số lần lặp và thống kê phù hợp; không suy luận từ một mẫu đơn lẻ.
-6. Đo riêng startup, warm-up, tài nguyên và chi phí tạo/phân phối cache.
-7. Xác nhận cache thực sự được nạp và nhận diện benchmark không hợp lệ.
-8. Viết báo cáo có thể tái lập, có ngưỡng chấp nhận và quyết định rollout rõ ràng.
+1. Identify the target quantities to measure: process startup, application readiness, warm-up, throughput, or latency.
+2. Construct two experimental arms—with and without an AOT cache—using the same artifact and environment.
+3. Design multiple independent runs, randomize execution order, and reduce noise.
+4. Distinguish a fresh JVM process from a cold OS page cache.
+5. Choose appropriate iteration counts and statistics; avoid inferring from a single sample.
+6. Measure startup, warm-up, resource usage, and cache creation/distribution costs separately.
+7. Verify that the cache actually loaded and identify invalid benchmarks.
+8. Write reproducible reports with acceptance thresholds and clear rollout decisions.
 
-## 2. Xác định câu hỏi benchmark trước khi chạy
+## 2. Define the Benchmark Question Before Running
 
-Cụm từ “ứng dụng khởi động nhanh hơn” thường gộp nhiều chỉ số khác nhau. Hãy xác định trước câu hỏi cần trả lời.
+The phrase "the application starts faster" often conflates distinct metrics. Define the question to answer upfront.
 
-| Câu hỏi | Chỉ số chính | Điểm kết thúc |
+| Question | Primary metric | Endpoint |
 | --- | --- | --- |
-| JVM bắt đầu chạy đến lúc gọi main mất bao lâu? | Process/VM startup | Mốc main bắt đầu |
-| Ứng dụng sẵn sàng nhận công việc khi nào? | Startup-to-ready / time-to-ready | Readiness probe đạt điều kiện |
-| Sau khi ready, bao lâu mới đạt hiệu năng ổn định? | Warm-up time | Đạt ngưỡng latency/throughput đã định |
-| Ứng dụng xử lý được bao nhiêu tải? | Throughput | Request/s hoặc records/s trong cửa sổ cố định |
-| Chất lượng phản hồi thay đổi ra sao? | p50/p95/p99 latency | Phân phối latency dưới tải giống nhau |
-| Cache có đáng chi phí không? | Cache size, training/assembly time, CPU/RAM | Tổng chi phí pipeline và vận hành |
+| How long from JVM launch until `main` is invoked? | Process/VM startup | Moment `main` begins |
+| When is the application ready to accept work? | Startup-to-ready / time-to-ready | Readiness probe condition met |
+| After ready, how long to reach steady performance? | Warm-up time | Reaching defined latency/throughput thresholds |
+| How much load can the application handle? | Throughput | Requests/s or records/s over a fixed window |
+| How does response quality change? | p50/p95/p99 latency | Latency distribution under identical load |
+| Is the cache worth the cost? | Cache size, training/assembly time, CPU/RAM | Total pipeline and operational cost |
 
-**Không dùng một chỉ số thay cho tất cả.** AOT cache có thể cải thiện time-to-ready nhưng không thay đổi throughput steady-state; JEP 515 có thể cải thiện warm-up mà startup-to-ready chỉ thay đổi ít. Kết luận phải bám đúng câu hỏi.
+**Do not use one metric as a proxy for all.** The AOT cache may improve time-to-ready without changing steady-state throughput; JEP 515 may improve warm-up while startup-to-ready changes little. Conclusions must stay anchored to the exact question asked.
 
-### Định nghĩa mốc đo
+### Defining measurement checkpoints
 
-Với server:
+For a server:
 
-- **T0 — process launch:** bộ điều khiển benchmark yêu cầu khởi chạy tiến trình JVM.
-- **T1 — process started:** hệ điều hành đã tạo process.
-- **T2 — application ready:** readiness endpoint hoặc tín hiệu readiness thực sự đạt.
-- **T3 — steady state:** workload đạt ngưỡng hiệu năng định trước trong số cửa sổ liên tiếp.
+- **T0 — process launch:** the benchmark controller requests launching the JVM process.
+- **T1 — process started:** the operating system has created the process.
+- **T2 — application ready:** the readiness endpoint or actual readiness signal succeeds.
+- **T3 — steady state:** the workload meets predefined performance thresholds across consecutive windows.
 
-Khi đo time-to-ready, đại lượng chính là `T2 - T0`. Khi đo warm-up, đại lượng là `T3 - T2` hoặc thời gian từ T0 đến T3 nếu hệ thống cần tổng thời gian. Ghi rõ định nghĩa trong báo cáo để người khác không so sánh hai đại lượng khác nhau.
+When measuring time-to-ready, the primary quantity is `T2 - T0`. When measuring warm-up, the quantity is `T3 - T2` or the elapsed time from T0 to T3 if the system needs total time. State the definition explicitly in the report so others do not compare two different quantities.
 
-## 3. Hai nhánh thử nghiệm: không cache và có cache
+## 3. Two Experimental Arms: Uncached and Cached
 
-Mỗi nhánh phải dùng cùng một artifact ứng dụng và cùng môi trường. Chỉ thay đổi cấu hình AOT mà thí nghiệm muốn đánh giá.
+Each arm must use the exact same application artifact and environment. Change only the AOT configuration being evaluated.
 
-### Nhánh A — Baseline không dùng AOT cache
+### Arm A — Baseline without AOT cache
 
-Ví dụ với JDK 25:
+Example with JDK 25:
 
 ~~~bash
 java -XX:AOTMode=off -Xms512m -Xmx2g -jar service.jar
 ~~~
 
-`-XX:AOTMode=off` yêu cầu JVM không dùng AOT cache. Giữ các tùy chọn heap, GC, system properties, environment variables và cấu hình ứng dụng giống nhánh có cache.
+`-XX:AOTMode=off` instructs the JVM not to use an AOT cache. Keep heap, GC, system properties, environment variables, and application settings identical to the cached arm.
 
-### Nhánh B — Chạy với cache đã tạo
+### Arm B — Running with the generated cache
 
 ~~~bash
 java -XX:AOTCache=service.aot -XX:AOTMode=on -Xms512m -Xmx2g -jar service.jar
 ~~~
 
-`-XX:AOTMode=on` là chế độ fail-fast: nếu cache không tồn tại hoặc không tương thích, JVM báo lỗi thay vì âm thầm bỏ cache. Chế độ này hữu ích trong benchmark và CI để bảo đảm nhánh B thực sự đang kiểm tra cache. Khi vận hành production, `auto` thường phù hợp hơn nếu ứng dụng phải tiếp tục chạy ngay cả khi cache không được nạp.
+`-XX:AOTMode=on` is the fail-fast mode: if the cache is missing or incompatible, the JVM reports an error rather than silently skipping the cache. This mode is valuable in benchmarks and CI to ensure Arm B is genuinely testing the cache. In production operations, `auto` is usually more suitable if the application must continue running even if the cache fails to load.
 
-### Điều kiện so sánh
+### Comparison conditions
 
-| Thành phần | Baseline A | Cached B |
+| Component | Baseline A | Cached B |
 | --- | --- | --- |
-| Application JAR | Cùng artifact | Cùng artifact |
-| JDK vendor/build | Cùng | Cùng |
-| OS/CPU | Cùng máy hoặc nhóm máy tương đương | Cùng |
-| Heap/GC | Cùng cấu hình | Cùng cấu hình |
-| Environment/config | Cùng | Cùng |
-| Dependencies/classpath | Cùng | Cùng |
-| Workload và dữ liệu | Cùng | Cùng |
-| AOT cache | Tắt | Nạp cache đã xác minh |
+| Application JAR | Same artifact | Same artifact |
+| JDK vendor/build | Same | Same |
+| OS/CPU | Same host or equivalent host pool | Same |
+| Heap/GC | Same configuration | Same configuration |
+| Environment/config | Same | Same |
+| Dependencies/classpath | Same | Same |
+| Workload and data | Same | Same |
+| AOT cache | Disabled | Verified cache loaded |
 
-Nếu đồng thời thay JDK, GC, heap, framework, container base image hoặc code, bạn không còn đo riêng tác động của AOT cache. Đó có thể là một thí nghiệm nâng cấp hữu ích, nhưng phải đặt tên và thiết kế như một thí nghiệm khác.
+If you simultaneously change the JDK, GC, heap, framework, container base image, or code, you are no longer isolating the impact of the AOT cache. That may be a useful upgrade experiment, but it must be named and designed as a separate experiment.
 
-**Lưu ý:** `-XX:AOTMode` liên quan đến cách JVM cấu hình AOT class linking. Hãy giữ các tùy chọn JVM liên quan nhất quán và ghi lại toàn bộ command line. Nếu cần tách riêng ảnh hưởng của AOT cache với một tối ưu hóa JVM khác, hãy thiết kế một ma trận thí nghiệm riêng thay vì trộn chúng vào phép so sánh A/B đầu tiên.
+**Note:** `-XX:AOTMode` relates to how the JVM configures AOT class linking. Keep relevant JVM options consistent and record the full command line. If you need to separate the effect of the AOT cache from another JVM optimization, design a separate experimental matrix rather than mixing them into the initial A/B comparison.
 
-## 4. Tạo cache trước, không tính chi phí training vào startup
+## 4. Build the Cache First; Exclude Training Cost from Startup
 
-Quy trình benchmark cần tách thành hai giai đoạn:
+The benchmark workflow must be split into two phases:
 
-1. **Preparation:** build artifact, chạy training, assembly và xác minh cache.
-2. **Measurement:** nhiều lần khởi chạy ứng dụng mới, có hoặc không có cache.
+1. **Preparation:** build the artifact, run training, perform assembly, and verify the cache.
+2. **Measurement:** multiple fresh application launches, with or without the cache.
 
-Ví dụ tạo cache với Java 25:
+Example creating the cache with Java 25:
 
 ~~~bash
 java -XX:AOTCacheOutput=service.aot -jar service.jar
 ~~~
 
-Đây là quy trình gọn của JDK 25 theo JEP 514. Với server, cần để ứng dụng chạy trong lúc workload training được gửi vào, rồi kết thúc recording có kiểm soát để JVM hoàn tất cache. Không dùng một lần chạy chỉ mở server rồi tắt ngay nếu mục tiêu là đánh giá warm-up và method profiles.
+This is JDK 25's streamlined workflow per JEP 514. For a server, keep the application running while sending the training workload, then terminate recording in a controlled manner so the JVM completes the cache. Do not use a run that merely starts the server and immediately shuts down if the goal is evaluating warm-up and method profiles.
 
-Nếu muốn tách training khỏi assembly:
+To separate training from assembly:
 
 ~~~bash
 java -XX:AOTMode=record -XX:AOTConfiguration=service.aotconfig -jar service.jar
@@ -111,149 +111,149 @@ java -XX:AOTMode=record -XX:AOTConfiguration=service.aotconfig -jar service.jar
 java -XX:AOTMode=create -XX:AOTConfiguration=service.aotconfig -XX:AOTCache=service.aot -jar service.jar
 ~~~
 
-Giai đoạn `create` không chạy nghiệp vụ ứng dụng; nó tạo cache từ configuration đã ghi. Dùng quy trình tách riêng khi cần điều phối tài nguyên hoặc pipeline nhiều stage.
+The `create` phase does not execute application business logic; it generates the cache from the recorded configuration. Use the split workflow when coordinating resources or multi-stage pipelines.
 
-**Không tính thời gian training/assembly vào time-to-ready của lần chạy có cache.** Đây là chi phí chuẩn bị artifact, cần báo cáo riêng trong phần chi phí tổng thể.
+**Do not count training/assembly time toward the time-to-ready of cached runs.** That is an artifact preparation cost and should be reported separately under overall costs.
 
-### Xác minh cache trước khi benchmark
+### Verify the cache before benchmarking
 
 ~~~bash
 java -XX:AOTCache=service.aot -XX:AOTMode=on -Xlog:aot -jar service.jar
 ~~~
 
-Chạy smoke test để bảo đảm cache nạp được. Nếu log báo mismatch hoặc cache không được sử dụng, dừng benchmark và sửa điều kiện tương thích. Không ghi kết quả của nhánh B là “có cache” chỉ vì command line có chứa tên file `.aot`.
+Run a smoke test to verify the cache can be loaded. If logs show a mismatch or the cache is unused, halt the benchmark and fix compatibility conditions. Do not label Arm B results as "cached" simply because the command line includes an `.aot` filename.
 
-## 5. Thế nào là một lần chạy độc lập?
+## 5. What Constitutes an Independent Run?
 
-Đối với startup benchmark, **một mẫu độc lập là một lần khởi chạy JVM process mới** với ứng dụng bắt đầu từ trạng thái process mới. Không phải một request HTTP, một vòng lặp trong cùng JVM hay một lần gọi method.
+For startup benchmarks, **one independent sample is one fresh JVM process launch** starting the application from a clean process state. It is not an HTTP request, a loop inside the same JVM, or a method call.
 
 ~~~text
-Run 01: JVM process mới -> readiness -> workload -> shutdown
-Run 02: JVM process mới -> readiness -> workload -> shutdown
-Run 03: JVM process mới -> readiness -> workload -> shutdown
+Run 01: Fresh JVM process -> readiness -> workload -> shutdown
+Run 02: Fresh JVM process -> readiness -> workload -> shutdown
+Run 03: Fresh JVM process -> readiness -> workload -> shutdown
 ...
-Run N : JVM process mới -> readiness -> workload -> shutdown
+Run N : Fresh JVM process -> readiness -> workload -> shutdown
 ~~~
 
-Trong mỗi lần chạy:
+In each run:
 
-- Tạo process JVM mới.
-- Dùng cùng artifact và cấu hình của nhánh tương ứng.
-- Ghi mốc launch, readiness và các chỉ số tài nguyên.
-- Gửi workload theo kịch bản giống nhau nếu đo warm-up.
-- Kết thúc process và chờ tài nguyên được giải phóng trước lần tiếp theo.
+- Create a new JVM process.
+- Use the same artifact and configuration for that arm.
+- Record launch, readiness, and resource metrics.
+- Send the workload following the identical scenario if measuring warm-up.
+- Terminate the process and wait for resources to be released before the next iteration.
 
-**Không đo startup nhiều lần trong cùng một JVM** rồi coi các lần lặp là mẫu độc lập. JVM đã tải class, khởi tạo JIT, giữ heap và cache nội bộ; các lần lặp trong cùng process không còn đại diện cho startup mới.
+**Do not measure startup multiple times inside the same JVM** and treat the iterations as independent samples. The JVM has already loaded classes, initialized the JIT, and populated its heap and internal caches; subsequent iterations within the same process no longer represent a fresh startup.
 
-## 6. Phân biệt fresh process, cold start và OS page cache
+## 6. Distinguishing Fresh Process, Cold Start, and OS Page Cache
 
-Một JVM process mới không đồng nghĩa toàn bộ máy tính ở trạng thái lạnh.
+A fresh JVM process does not mean the entire machine is in a cold state.
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Fresh JVM process | Process mới, heap/JIT state của process trước không được tái sử dụng |
-| Warm OS page cache | File JAR, thư viện native hoặc cache có thể còn trong RAM của hệ điều hành |
-| Cold OS page cache | Các trang file chưa có sẵn trong page cache; có thể phát sinh I/O vật lý |
-| Fresh container/pod | Container mới nhưng node và page cache của host có thể vẫn ấm |
-| Fresh host/VM | Máy mới hoặc vừa khởi động lại; còn phụ thuộc storage và hạ tầng |
+| Fresh JVM process | New process; heap/JIT state from prior processes is not reused |
+| Warm OS page cache | JAR files, native libraries, or cache may remain in OS RAM |
+| Cold OS page cache | File pages are not yet in the page cache; physical I/O may occur |
+| Fresh container/pod | New container, though host node and page cache may still be warm |
+| Fresh host/VM | Brand-new or freshly rebooted machine; still depends on storage and infrastructure |
 
-### Hai chế độ đo nên tách riêng
+### Two measurement modes to separate
 
-**A. Cold process trên host bình thường**
+**A. Cold process on a normal host**
 
-Mỗi mẫu tạo JVM mới, nhưng không cố xóa page cache hệ điều hành. Đây thường là kịch bản sát với việc restart process hoặc tạo thêm instance trên node đang hoạt động.
+Each sample spawns a fresh JVM, without attempting to clear the OS page cache. This usually matches restarting a process or scaling out an instance on an active node.
 
 **B. Cold host/page-cache**
 
-Đo riêng trên máy/VM được chuẩn bị để giảm ảnh hưởng của cache file hệ điều hành. Cách thực hiện phụ thuộc OS và quyền quản trị; không nên tùy tiện chạy lệnh xóa page cache trên production host. Nếu cần, dùng VM/host thử nghiệm riêng, reboot hoặc quy trình quản trị đã được phê duyệt.
+Measure separately on a machine/VM prepared to reduce OS file cache effects. How this is done depends on the OS and administrative privileges; never arbitrarily run commands to drop page caches on production hosts. When needed, use a dedicated test VM/host, reboots, or approved administrative procedures.
 
-Không trộn hai chế độ trong cùng một tập dữ liệu. Ghi rõ benchmark là “fresh JVM process, host page cache uncontrolled/warm” hay “cold host” để tránh gọi sai tên.
+Do not mix both modes in the same dataset. Explicitly label benchmarks as "fresh JVM process, host page cache uncontrolled/warm" or "cold host" to avoid misnaming.
 
-## 7. Chọn workload training đại diện
+## 7. Choosing a Representative Training Workload
 
-Cache chỉ có giá trị khi training phản ánh những gì ứng dụng sẽ thực thi ở deployment. JDK 25 có JEP 515 để lưu method execution profiles trong AOT cache; vì vậy workload training không chỉ ảnh hưởng tới class loading mà còn ảnh hưởng tới profile method được ghi nhận.
+A cache only delivers value when training reflects what the application executes in deployment. JDK 25 includes JEP 515 to store method execution profiles in the AOT cache; therefore, the training workload affects not only class loading but also which method profiles get recorded.
 
-### Ma trận coverage training
+### Training coverage matrix
 
-| Loại ứng dụng | Luồng nên có trong training |
+| Application type | Flows to include in training |
 | --- | --- |
-| REST API | Startup, authentication, endpoint chính, validation, serialization |
-| Spring Boot | ApplicationContext, controller/service, repository/client và readiness |
-| Batch | Đọc input mẫu, xử lý pipeline, ghi output test |
-| Messaging | Khởi tạo listener, deserialize và xử lý message mẫu |
-| CLI | Các lệnh thường dùng và nhánh xử lý chính |
-| Worker nền | Scheduler/task, queue polling và thao tác dữ liệu đại diện |
+| REST API | Startup, authentication, key endpoints, validation, serialization |
+| Spring Boot | `ApplicationContext`, controllers/services, repositories/clients, and readiness |
+| Batch | Reading sample inputs, pipeline processing, writing test outputs |
+| Messaging | Listener initialization, deserializing and processing sample messages |
+| CLI | Common commands and primary processing branches |
+| Background worker | Schedulers/tasks, queue polling, and representative data operations |
 
-Một training chỉ làm startup rồi thoát có thể hữu ích để kiểm tra startup artifacts. Nó không chứng minh method profile phản ánh các luồng nghiệp vụ chưa từng được thực thi.
+A startup-only training run that exits immediately can be useful for verifying startup artifacts. It does not prove method profiles reflect business flows that were never executed.
 
-### Tách training khỏi các lần đo
+### Isolate training from measurement runs
 
-- Tạo cache một lần từ workload đã xác định.
-- Không cập nhật source/dependency giữa lúc tạo cache và đo.
-- Dùng cùng cache cho tất cả lần chạy của nhánh B.
-- Không chạy training lại giữa chừng trong một tập mẫu.
-- Nếu thay workload training, tạo cache mới và bắt đầu một thí nghiệm mới có version.
+- Create the cache once from a defined workload.
+- Do not update source/dependencies between cache creation and measurement.
+- Use the same cache across all runs of Arm B.
+- Do not retrain mid-way through a sample set.
+- If changing the training workload, build a new cache and start a new versioned experiment.
 
-### Tránh training quá rộng
+### Avoid overly broad training
 
-Test suite lớn có thể tải test framework, mock, assertion library và các class không có trong production. Điều này làm cache phình và thay đổi class loading. Dùng smoke/integration workload có chọn lọc, dữ liệu giả và external services sandbox; tránh phát lại side effects production.
+Large test suites can load test frameworks, mocks, assertion libraries, and classes absent from production. This bloats the cache and alters class loading. Use selective smoke/integration workloads, synthetic data, and sandboxed external services; avoid replaying production side effects.
 
-## 8. Xác định workload đo warm-up
+## 8. Defining the Warm-Up Measurement Workload
 
-Warm-up cần một workload ổn định, giống nhau ở cả hai nhánh.
+Warm-up requires a stable workload identical across both arms.
 
-Một kịch bản đơn giản cho REST API:
+A simple scenario for a REST API:
 
-1. Chờ readiness đạt.
-2. Bắt đầu load generator sau một khoảng chờ cố định.
-3. Gửi cùng request mix, concurrency, payload size và tốc độ tải.
-4. Ghi latency/throughput theo các cửa sổ thời gian liên tiếp.
-5. Xác định thời điểm đạt ngưỡng steady-state đã định trước.
-6. Dừng tải, lưu metrics và kết thúc process.
+1. Wait for readiness.
+2. Start the load generator after a fixed delay.
+3. Send the exact same request mix, concurrency, payload sizes, and arrival rate.
+4. Record latency/throughput across consecutive time windows.
+5. Determine when the predefined steady-state threshold is met.
+6. Stop load, save metrics, and terminate the process.
 
-### Định nghĩa steady-state trước khi chạy
+### Define steady state before running
 
-Ví dụ một quy ước có thể dùng:
+An example convention you might use:
 
-- Throughput đạt ít nhất 95% mục tiêu đã định.
-- p95 latency không vượt SLO.
-- Điều kiện được duy trì trong ba cửa sổ liên tiếp, mỗi cửa sổ 30 giây.
+- Throughput reaches at least 95% of the defined target.
+- p95 latency does not exceed the SLO.
+- Conditions hold for three consecutive 30-second windows.
 
-Đây chỉ là ví dụ. Hệ thống cần chọn tiêu chí dựa trên SLO và loại workload. Với batch, steady-state có thể là tốc độ xử lý records/s; với API, có thể là throughput và latency dưới tải cố định.
+This is only an example. Systems must select criteria based on SLOs and workload type. For batch jobs, steady state might be records/s; for APIs, throughput and latency under constant load.
 
-### Không nhầm request samples với run samples
+### Do not confuse request samples with run samples
 
-Trong một JVM process, 10.000 request có thể tạo ra 10.000 quan sát latency, nhưng chúng chịu chung startup, JIT state, heap state và môi trường của process đó. Chúng **không phải 10.000 mẫu startup độc lập**.
+Within a single JVM process, 10,000 requests produce 10,000 latency observations, yet they share the same startup, JIT state, heap state, and process environment. They **are not 10,000 independent startup samples**.
 
-Với warm-up, hãy tính một giá trị time-to-steady-state cho mỗi process run; sau đó so sánh phân phối của các run. Các request trong cùng run giúp mô tả chất lượng phục vụ của run đó, không làm tăng số lần chạy JVM độc lập.
+For warm-up, compute a single time-to-steady-state value per process run; then compare the distribution across runs. Requests within the same run characterize that run's service quality, without increasing the count of independent JVM runs.
 
-## 9. Số lần lặp: bao nhiêu là đủ?
+## 9. Iteration Count: How Many Runs Are Enough?
 
-Không có một con số đúng cho mọi ứng dụng. Số mẫu phụ thuộc độ biến động, đại lượng cần ước lượng, mức cải thiện kỳ vọng và độ rộng khoảng tin cậy chấp nhận được.
+There is no single right number for every application. Sample size depends on variance, the target estimator, expected improvement, and acceptable confidence interval width.
 
-Gợi ý thực tế:
+Practical guidelines:
 
-| Mục đích | Số lần chạy độc lập mỗi nhánh | Cách diễn giải |
+| Purpose | Independent runs per arm | Interpretation |
 | --- | ---: | --- |
-| Smoke/kiểm tra pipeline | 3–5 | Chỉ xác nhận quy trình chạy; chưa đủ kết luận hiệu năng |
-| Pilot để ước lượng biến động | 10–15 | Tìm noise, lỗi và ước lượng sơ bộ độ lệch |
-| So sánh trung vị có kiểm soát | 30–50 trở lên | Điểm bắt đầu thực dụng, vẫn cần xem độ rộng CI |
-| Ước lượng p95 ổn định | Thường 100–200+ | Cần nhiều mẫu hơn; chọn theo precision mong muốn |
-| So sánh hạ tầng nhiều vùng/instance | Tùy phân tầng | Cần nhiều mẫu trên từng tầng môi trường |
+| Smoke/pipeline check | 3–5 | Only confirms the workflow executes; insufficient for performance conclusions |
+| Pilot to estimate variance | 10–15 | Identifies noise, failures, and rough spread estimates |
+| Controlled median comparison | 30–50 or more | Pragmatic starting point; still inspect CI width |
+| Stable p95 estimation | Often 100–200+ | Requires more samples; choose based on desired precision |
+| Multi-zone/instance infrastructure comparison | Stratified | Requires sufficient samples per environment stratum |
 
-Các số này là **hướng dẫn lập kế hoạch**, không phải bảo đảm thống kê. Nếu dữ liệu biến động mạnh, ngay cả 50 mẫu cũng có thể chưa đủ. Nếu yêu cầu ra quyết định chặt chẽ, hãy dùng pilot để ước lượng độ lệch và tính số mẫu cần thiết cho hiệu ứng tối thiểu mà nhóm quan tâm.
+These numbers are **planning guidelines**, not statistical guarantees. If data is highly noisy, even 50 samples may be insufficient. For strict decision-making, run a pilot to estimate variance and calculate the required sample size for the minimum effect size of interest.
 
-### Vì sao p95 cần nhiều mẫu?
+### Why does p95 require more samples?
 
-p95 là phân vị đuôi. Với 20 lần khởi chạy, chỉ có khoảng một quan sát ở 5% đuôi trên; giá trị đó không đủ để ước lượng p95 ổn định. Nếu chỉ có ít mẫu, báo trung vị và khoảng tin cậy, đồng thời ghi rõ p95 là ước lượng sơ bộ.
+p95 is a tail percentile. With 20 launches, only about one observation sits in the upper 5% tail; that single point is insufficient for a stable p95 estimate. When sample counts are small, report the median and confidence interval, and clearly label p95 as an exploratory estimate.
 
-Không tăng số request trong một JVM để giả vờ tăng sample size của startup. Muốn tăng mẫu startup, phải tăng số process launch độc lập.
+Do not increase request count inside a single JVM to inflate startup sample size. To increase startup sample size, increase the number of independent process launches.
 
-## 10. Ngẫu nhiên hóa thứ tự chạy và dùng paired blocks
+## 10. Randomizing Run Order and Using Paired Blocks
 
-Nếu chạy toàn bộ baseline trước rồi mới chạy cache, máy có thể nóng dần, hạ tầng cloud thay đổi, node có background jobs hoặc cache file hệ điều hành ấm hơn. Khi đó, kết quả có thể bị lẫn với thứ tự thực nghiệm.
+If you run all baseline trials first and all cached trials afterward, the machine may heat up, cloud infrastructure may shift, nodes may trigger background jobs, or the OS file cache may warm up. Results then become confounded with experimental order.
 
-Dùng thiết kế **paired block**:
+Use a **paired block** design:
 
 ~~~text
 Block 01: A (no cache) -> B (with cache)
@@ -263,74 +263,74 @@ Block 04: A (no cache) -> B (with cache)
 ...
 ~~~
 
-Trong mỗi block, hai lần chạy diễn ra gần nhau trong cùng điều kiện; thứ tự A/B được ngẫu nhiên hóa. Cách này giúp giảm ảnh hưởng của drift theo thời gian.
+Within each block, the two runs occur close together under similar conditions, with the A/B order randomized. This reduces the impact of temporal drift.
 
-Mỗi lần chạy vẫn là process mới. Pairing chỉ giúp so sánh hai điều kiện gần nhau hơn, không biến các mẫu thành độc lập hoàn toàn về mặt môi trường. Nếu dùng nhiều máy, hãy phân tầng theo host/instance và báo kết quả từng tầng trước khi gộp.
+Every run remains a fresh process. Pairing merely compares two conditions closer in time; it does not make samples completely independent of environment shifts. If spanning multiple machines, stratify by host/instance and report per-stratum results before aggregating.
 
-### Những điều cần tránh
+### Practices to avoid
 
-- Chạy A song song với B trên cùng host, gây tranh CPU/memory/I/O.
-- Chạy nhiều benchmark khác cùng lúc.
-- Luôn chạy baseline vào buổi sáng và cached vào buổi chiều.
-- Chọn thứ tự sau khi nhìn kết quả.
-- Bỏ mẫu chậm mà không có tiêu chí loại trừ định trước.
+- Running A concurrently with B on the same host, creating CPU/memory/I/O contention.
+- Running unrelated benchmarks simultaneously.
+- Always running baseline in the morning and cached in the afternoon.
+- Selecting run order after looking at results.
+- Dropping slow samples without a predefined exclusion rule.
 
-## 11. Kiểm soát biến môi trường
+## 11. Controlling Environmental Variables
 
-Để A/B có ý nghĩa, giữ các yếu tố dưới đây cố định hoặc ghi nhận rõ:
+For a meaningful A/B comparison, hold the following factors constant or record them explicitly:
 
-| Nhóm | Cần kiểm soát |
+| Category | What to control |
 | --- | --- |
 | JDK | Vendor, exact version/build, architecture |
 | JVM | Heap, GC, flags, agents, system properties |
 | Application | Artifact checksum, dependencies, classpath order |
 | OS/host | Kernel/OS build, CPU model, RAM, storage |
 | Container | CPU quota, memory limit, image digest |
-| Runtime load | Background process, co-tenancy, CPU throttling |
-| Application config | Profile, environment variables, secrets sandbox |
-| Dependencies | Database, broker, network endpoint, test data |
+| Runtime load | Background processes, co-tenancy, CPU throttling |
+| Application config | Profile, environment variables, sandboxed secrets |
+| Dependencies | Database, broker, network endpoints, test data |
 | Logging | Log level, appenders, output destination |
-| Observability | Agents, JFR settings, tracing/exporter |
+| Observability | Agents, JFR settings, tracing/exporters |
 | File cache | Warm/cold page-cache policy |
 | Workload | Request mix, payload, concurrency, arrival rate |
 
-### JVM flags và agents
+### JVM flags and agents
 
-Giữ các flags giống nhau giữa A/B, chỉ thay cấu hình AOT cần thử. Các agent thay đổi class loading có thể làm cache không tương thích; xác minh bằng `-XX:AOTMode=on` và log trước khi chạy benchmark. Nếu cần agent trong production, benchmark phải dùng đúng agent đó.
+Keep flags identical between A and B, changing only the AOT configuration under test. Agents that alter class loading may render the cache incompatible; verify with `-XX:AOTMode=on` and logs before running the benchmark. If an agent is required in production, the benchmark must include that exact agent.
 
-### Không để load generator trở thành bottleneck
+### Prevent the load generator from becoming a bottleneck
 
-Load generator nên chạy ở máy riêng hoặc có đủ tài nguyên. Theo dõi CPU/network của nó. Nếu chính load generator bão hòa, throughput/latency quan sát được không còn phản ánh năng lực ứng dụng.
+The load generator should run on a separate host or have ample resources. Monitor its CPU and network. If the load generator itself saturates, observed throughput and latency no longer reflect application capacity.
 
-## 12. Đo startup-to-ready bằng tín hiệu thực
+## 12. Measuring Startup-to-Ready Using Real Signals
 
-Không nên chỉ lấy timestamp dòng log “Started ...” nếu ứng dụng còn cần đăng ký endpoint, mở kết nối hoặc hoàn tất readiness sau đó. Hãy dùng readiness endpoint hoặc tín hiệu phục vụ thực tế mà production orchestration cũng sử dụng.
+Do not rely solely on the timestamp of a `"Started ..."` log line if the application still needs to register endpoints, open connections, or complete readiness afterward. Use the actual readiness endpoint or serving signal that production orchestration uses.
 
-Với Spring Boot, có thể dùng readiness health group nếu ứng dụng đã cấu hình Actuator phù hợp. Ví dụ đường dẫn có thể là:
+With Spring Boot, you can use the readiness health group if Actuator is configured appropriately. For example, the path might be:
 
 ~~~text
 /actuator/health/readiness
 ~~~
 
-Benchmark controller nên:
+The benchmark controller should:
 
-1. Ghi thời điểm trước khi tạo process.
-2. Khởi chạy JVM.
-3. Poll readiness endpoint theo chu kỳ cố định.
-4. Ghi thời điểm lần đầu readiness đạt trạng thái thành công.
-5. Nếu timeout hoặc process thoát, ghi lần chạy là failure; không thay bằng một số startup giả.
-6. Gửi workload sau readiness nếu đo warm-up.
+1. Record the timestamp right before spawning the process.
+2. Launch the JVM.
+3. Poll the readiness endpoint at a fixed interval.
+4. Record the timestamp when readiness first succeeds.
+5. If it times out or the process exits, record the run as a failure; do not substitute a dummy startup number.
+6. Send the workload after readiness if measuring warm-up.
 
-Dùng đồng hồ monotonic trong harness, chẳng hạn `System.nanoTime()` hoặc clock monotonic tương đương. Không dùng chênh lệch giữa timestamp wall-clock của hai máy vì clock skew có thể làm sai số.
+Use a monotonic clock in the harness, such as `System.nanoTime()` or an equivalent monotonic clock. Do not compute differences between wall-clock timestamps from two machines because clock skew introduces error.
 
-### Tách timeout và failure
+### Separate timeouts and failures
 
-Nếu một lần chạy không đạt readiness trong giới hạn, ghi process state, exit code, thời gian timeout, log lỗi đã làm sạch, nhánh A/B và điều kiện môi trường.
+If a run fails to reach readiness within the limit, record process state, exit code, timeout duration, sanitized error logs, A/B arm, and environment conditions.
 
-Không bỏ các lần timeout khỏi bảng rồi chỉ tính những lần thành công; tỷ lệ failure là một kết quả hiệu năng/vận hành cần báo cáo riêng.
-## 13. Đo warm-up bằng cửa sổ thời gian
+Do not omit timeouts from the table and analyze only successful runs; failure rate is a performance/operational outcome that must be reported separately.
+## 13. Measuring Warm-Up with Time Windows
 
-Ghi throughput và latency theo các cửa sổ cố định, ví dụ 10 hoặc 30 giây. Một run có thể tạo chuỗi:
+Record throughput and latency across fixed windows, such as 10 or 30 seconds. A single run produces a time series:
 
 ~~~text
 time since ready | throughput | p95 latency | CPU
@@ -341,71 +341,71 @@ time since ready | throughput | p95 latency | CPU
 ...
 ~~~
 
-Từ chuỗi này, tính thời điểm đầu tiên thỏa tiêu chí steady-state và duy trì qua số cửa sổ liên tiếp đã định trước.
+From this series, identify the first window meeting the steady-state criteria and sustaining them across the predefined consecutive windows.
 
-### Ví dụ minh họa
+### Illustrative example
 
-Giả sử tiêu chí là throughput ≥ 950 request/s và p95 ≤ 100 ms trong ba cửa sổ 30 giây liên tiếp.
+Suppose the criteria are throughput ≥ 950 requests/s and p95 ≤ 100 ms across three consecutive 30-second windows.
 
-| Run | Thời điểm đầu tiên đạt 2 điều kiện | Duy trì đủ 3 cửa sổ? | Warm-up time |
+| Run | First time meeting both conditions | Sustained for 3 windows? | Warm-up time |
 | --- | ---: | --- | ---: |
-| A-01 | 120 s | Có | 120 s |
-| A-02 | 150 s | Có | 150 s |
-| B-01 | 60 s | Có | 60 s |
-| B-02 | 90 s | Có | 90 s |
+| A-01 | 120 s | Yes | 120 s |
+| A-02 | 150 s | Yes | 150 s |
+| B-01 | 60 s | Yes | 60 s |
+| B-02 | 90 s | Yes | 90 s |
 
-Số liệu chỉ để minh họa cách tính. Trong benchmark thật, phải lưu đầy đủ time series và áp dụng cùng tiêu chí cho cả hai nhánh. Không được chọn tiêu chí steady-state sau khi đã xem nhánh nào thắng.
+Numbers are purely for illustrating the calculation. In real benchmarks, save the full time series and apply identical criteria to both arms. Never choose steady-state criteria after seeing which arm wins.
 
-## 14. Phân tích kết quả: median, p95, độ phân tán và CI
+## 14. Analyzing Results: Median, p95, Dispersion, and CI
 
-Với mỗi nhánh, báo ít nhất:
+For each arm, report at least:
 
-- Số lần chạy độc lập hợp lệ và số lần failure.
-- Median của startup-to-ready.
-- p95 nếu có đủ mẫu.
+- Count of valid independent runs and count of failures.
+- Median startup-to-ready.
+- p95 if sample count is sufficient.
 - Median/p95 warm-up time.
-- Độ phân tán (IQR hoặc MAD; có thể thêm standard deviation nếu dữ liệu phù hợp).
-- Khoảng tin cậy cho chênh lệch hoặc tỷ lệ cải thiện.
+- Dispersion (IQR or MAD; standard deviation may be added if appropriate for the data).
+- Confidence interval for the difference or improvement ratio.
 
-### Công thức phần trăm cải thiện
+### Percentage improvement formulas
 
-Với metric mà **thấp hơn là tốt hơn** (startup, latency, warm-up):
+For metrics where **lower is better** (startup, latency, warm-up):
 
 \[
 Improvement(\%) =
 \frac{Baseline - Cached}{Baseline} \times 100
 \]
 
-Ví dụ minh họa: median time-to-ready baseline 2,4 giây, cached 1,9 giây:
+Illustrative example: baseline median time-to-ready 2.4 seconds, cached 1.9 seconds:
 
 \[
 \frac{2.4 - 1.9}{2.4} \times 100 \approx 20.8\%
 \]
 
-Nếu cached lớn hơn baseline, kết quả là số âm: cache làm chỉ số đó xấu đi.
+If cached exceeds baseline, the result is negative: the cache worsened that metric.
 
-Với throughput (cao hơn là tốt hơn), dùng công thức tăng trưởng:
+For throughput (higher is better), use the gain formula:
 
 \[
 Gain(\%) =
 \frac{Cached - Baseline}{Baseline} \times 100
 \]
 
-### Ưu tiên so sánh paired differences
+### Prefer paired difference comparisons
 
-Với paired blocks, tính chênh lệch hoặc tỷ lệ B/A trong từng block rồi phân tích phân phối các chênh lệch đó. Có thể dùng bootstrap để ước lượng khoảng tin cậy cho median improvement hoặc median ratio.
+With paired blocks, compute the difference or B/A ratio within each block and analyze the distribution of those differences. Bootstrapping can estimate a confidence interval for the median improvement or median ratio.
 
-Không chỉ nhìn hai median riêng biệt rồi kết luận chắc chắn. Nếu khoảng tin cậy của hiệu ứng rất rộng hoặc chứa cả cải thiện lẫn suy giảm đáng kể, kết luận phù hợp là **chưa đủ bằng chứng** và cần thêm mẫu/kiểm soát nhiễu.
+Do not simply compare two separate medians and declare certainty. If the effect's confidence interval is very wide or spans both substantial gains and regressions, the appropriate conclusion is **insufficient evidence**, requiring more samples or tighter noise control.
 
-### Không xóa outlier tùy tiện
+### Do not remove outliers arbitrarily
 
-Một startup chậm có thể do host contention, GC, disk I/O hoặc một lỗi thực tế của cache. Chỉ loại mẫu khi có quy tắc định trước và bằng chứng độc lập, ví dụ host bị mất kết nối hoặc có một tiến trình benchmark khác chạy nhầm. Báo số mẫu bị loại, lý do và kết quả trước/sau khi loại nếu việc loại ảnh hưởng đáng kể.
+A slow startup may stem from host contention, GC, disk I/O, or a genuine cache defect. Exclude a sample only with a pre-established rule and independent evidence—such as a host network drop or an unrelated benchmark running accidentally. Report the count of excluded samples, reasons, and before/after results if exclusion significantly alters conclusions.
 
-## 15. Báo cáo startup và warm-up riêng biệt
+## 15. Reporting Startup and Warm-Up Separately
 
-Bảng kết quả nên tách các metric:
+The results table should separate metrics:
 
-| Metric | Baseline | Cached | Thay đổi | Kết luận |
+| Metric | Baseline | Cached | Change | Conclusion |
 | --- | ---: | ---: | ---: | --- |
 | Startup-to-ready median | ... | ... | ...% | ... |
 | Startup-to-ready p95 | ... | ... | ...% | ... |
@@ -417,143 +417,143 @@ Bảng kết quả nên tách các metric:
 | CPU during startup | ... | ... | ...% | ... |
 | Cache artifact size | — | ... | ... | ... |
 
-Một kết quả có thể là startup giảm 20%, warm-up giảm 30%, nhưng steady-state throughput gần như không đổi. Điều đó vẫn có thể có giá trị nếu dịch vụ scale-out thường xuyên hoặc có thời gian sống ngắn; nếu server chạy nhiều ngày và hiếm restart, lợi ích có thể nhỏ hơn chi phí.
+An outcome might show startup dropping 20%, warm-up dropping 30%, yet steady-state throughput nearly unchanged. That can still be valuable for services that scale out frequently or are short-lived; for servers running for days with rare restarts, benefits may be smaller than costs.
 
-## 16. Theo dõi tài nguyên và chi phí của cache
+## 16. Tracking Cache Resources and Costs
 
-Không đánh giá AOT cache chỉ bằng giây startup. Cache tạo thêm một artifact và một pipeline chuẩn bị.
+Do not evaluate an AOT cache solely by startup seconds. The cache adds an artifact and a preparation pipeline.
 
-Theo dõi:
+Monitor:
 
-- Kích thước file `.aot`.
-- Thời gian training và assembly.
-- CPU/RAM tiêu thụ trong quá trình tạo cache.
-- Peak memory khi tiến trình training và assembly chồng lấp.
-- Chi phí lưu trữ, phân phối cache tới các node.
-- RSS/heap và CPU khi khởi động có cache.
-- Tỷ lệ cache load thành công sau deploy.
-- Chi phí tái tạo cache mỗi lần build.
+- `.aot` file size.
+- Training and assembly duration.
+- CPU/RAM consumed during cache creation.
+- Peak memory when training and assembly processes overlap.
+- Storage and cache distribution costs across nodes.
+- RSS/heap and CPU on cached startups.
+- Cache load success rate after deployment.
+- Cost of recreating the cache on every build.
 
-Trong quy trình một lệnh `-XX:AOTCacheOutput`, JVM khởi chạy một JVM khác để assembly sau training. Tiến trình assembly có heap riêng; với cấu hình heap lớn, tài nguyên đỉnh có thể xấp xỉ gấp đôi heap training, chưa kể overhead khác. Nếu benchmark trong container giới hạn RAM, hãy kiểm tra memory peak để không nhầm OOM của quy trình tạo cache với hiệu năng ứng dụng.
+In the single-command `-XX:AOTCacheOutput` workflow, the JVM launches a second JVM for assembly after training. The assembly process has its own heap; with large heap configurations, peak resource usage can reach roughly double the training heap plus additional overhead. When benchmarking inside RAM-constrained containers, inspect memory peaks so you do not mistake a cache-creation OOM for application performance.
 
-## 17. Tương thích cache là điều kiện bắt buộc của benchmark hợp lệ
+## 17. Cache Compatibility Is a Prerequisite for a Valid Benchmark
 
-Theo tài liệu Java 25, AOT cache gắn với ứng dụng, JDK release, OS và CPU architecture. Training và deployment cần nhất quán về môi trường, classpath và trạng thái artifact.
+Per Java 25 documentation, the AOT cache is tied to the application, JDK release, OS, and CPU architecture. Training and deployment must be consistent in environment, classpath, and artifact state.
 
-Checklist trước mỗi tập đo:
+Pre-benchmark checklist:
 
-- Cùng JDK release; ghi rõ vendor và build.
-- Cùng OS và CPU architecture.
-- Cùng application artifact và dependency set.
-- Giữ nguyên JAR timestamps giữa training và deployment.
-- Classpath là danh sách JAR tương thích, giữ thứ tự; classpath production phải là superset theo yêu cầu của tài liệu AOT.
-- Không dùng JVMTI agents thay đổi bootstrap/system class loader theo cách không tương thích.
-- Dùng cùng JVM flags liên quan tới class loading và instrumentation.
-- Tạo cache mới sau khi rebuild ứng dụng, đổi dependency hoặc nâng JDK.
+- Same JDK release; record vendor and build.
+- Same OS and CPU architecture.
+- Same application artifact and dependency set.
+- Preserve JAR timestamps between training and deployment.
+- Classpath is a compatible JAR list preserving order; production classpath must be a superset per AOT documentation requirements.
+- No JVMTI agents altering bootstrap/system class loaders in an incompatible way.
+- Use identical JVM flags related to class loading and instrumentation.
+- Create a new cache after rebuilding the application, changing dependencies, or upgrading the JDK.
 
-### Xác minh bằng `AOTMode=on`
+### Verify using `AOTMode=on`
 
 ~~~bash
 java -XX:AOTCache=service.aot -XX:AOTMode=on -Xlog:aot,class+path=info -jar service.jar
 ~~~
 
-Nếu cache không nạp được, JVM phải báo lỗi ở chế độ `on`. Sửa nguyên nhân trước benchmark. Khi chạy production có thể dùng `auto` để fallback không cache nếu cache không tương thích; nhưng trong benchmark, chế độ strict giúp tránh ghi nhãn nhầm một run không dùng cache thành run cached.
+If the cache cannot be loaded, the JVM must report an error in `on` mode. Fix the cause before benchmarking. Production may use `auto` to fall back without a cache if incompatible; in benchmarks, however, strict mode prevents mislabeling an uncached run as cached.
 
-### Lưu ý riêng về GC ở JDK 25
+### Specific note on GC in JDK 25
 
-AOT object cache của JDK 25 chưa hỗ trợ ZGC. Nếu ứng dụng đang dùng ZGC, không thiết kế nhánh cached như thể JDK 25 có thể nạp cache trong cấu hình đó. JDK 26 mở rộng AOT object caching cho mọi GC qua JEP 516; khi chuyển JDK, cần tạo cache mới và thiết kế thí nghiệm mới thay vì gộp số liệu giữa hai release.
+JDK 25's AOT object cache does not yet support ZGC. If the application uses ZGC, do not design a cached arm assuming JDK 25 can load the object cache under that configuration. JDK 26 extends AOT object caching to any GC via JEP 516; when migrating JDKs, build a new cache and design a new experiment rather than mixing measurements across two releases.
 
-## 18. Các lỗi thiết kế benchmark thường gặp
+## 18. Common Benchmark Design Mistakes
 
-| Lỗi | Vì sao làm sai kết quả | Cách khắc phục |
+| Mistake | Why it invalidates results | How to fix |
 | --- | --- | --- |
-| Chỉ chạy mỗi nhánh một lần | Không biết mức biến động | Lặp nhiều process độc lập |
-| Gửi nhiều request trong cùng JVM rồi tính là nhiều startup samples | Các request dùng chung JVM state | Mỗi startup sample phải là process mới |
-| Chạy hết baseline rồi mới chạy cache | Drift nhiệt độ/host/load | Randomized paired blocks |
-| Gọi fresh process là cold machine | OS page cache vẫn có thể ấm | Ghi rõ page-cache condition |
-| Tính thời gian tạo cache vào startup | Trộn preparation cost với deployment startup | Báo riêng training/assembly |
-| Training chỉ startup nhưng kết luận warm-up | Không có method profiles đại diện | Training workflow nghiệp vụ thực |
-| Không xác minh cache load | Nhánh B có thể chạy không cache | Dùng `AOTMode=on` và `-Xlog:aot` |
-| Khác heap/GC/CPU limit giữa hai nhánh | Không cô lập được tác động AOT | Giữ cấu hình runtime nhất quán |
-| Chạy benchmark song song trên cùng host | Cạnh tranh tài nguyên | Tuần tự hóa run hoặc dùng host riêng |
-| Bỏ timeout/failure khỏi báo cáo | Làm kết quả trông tốt giả tạo | Báo tỷ lệ failure và điều kiện loại |
-| Chỉ báo trung bình | Outlier kéo lệch kết quả | Median, p95, IQR/MAD, CI |
-| Dùng p95 với rất ít mẫu | Đuôi phân phối không ổn định | Tăng mẫu hoặc ghi rõ exploratory |
-| Bật JFR/tracing chỉ ở một nhánh | Instrumentation làm thay đổi overhead | Cùng instrumentation hoặc đo riêng |
-| Thay code/dependency giữa các run | Cache và artifact không còn tương ứng | Freeze artifact, tạo lại cache khi thay đổi |
+| Running each arm only once | Variance is unknown | Repeat across multiple independent processes |
+| Sending many requests in one JVM and counting them as startup samples | Requests share JVM state | Every startup sample must be a new process |
+| Running all baseline trials then all cached trials | Thermal/host/load drift | Randomized paired blocks |
+| Calling a fresh process a cold machine | OS page cache may still be warm | Explicitly document page-cache condition |
+| Counting cache creation time in startup | Conflates preparation cost with deployment startup | Report training/assembly separately |
+| Startup-only training while drawing warm-up conclusions | Lacks representative method profiles | Train realistic business workflows |
+| Not verifying cache load | Arm B may be running uncached | Use `AOTMode=on` and `-Xlog:aot` |
+| Different heap/GC/CPU limits between arms | Fails to isolate AOT impact | Keep runtime settings consistent |
+| Running benchmarks concurrently on the same host | Resource contention | Serialize runs or use separate hosts |
+| Omitting timeouts/failures from reports | Makes results look artificially good | Report failure rates and exclusion rules |
+| Reporting only the mean | Outliers skew results | Median, p95, IQR/MAD, CI |
+| Using p95 with very few samples | Tail distribution is unstable | Increase samples or mark exploratory |
+| Enabling JFR/tracing on only one arm | Instrumentation alters overhead | Identical instrumentation or measure separately |
+| Changing code/dependencies mid-benchmark | Cache and artifact no longer match | Freeze artifact, rebuild cache on changes |
 
-## 19. Ví dụ báo cáo kết quả (số liệu giả lập)
+## 19. Example Results Report (Illustrative Numbers)
 
-Giả sử đã chạy 40 paired blocks, mỗi block có một lần baseline và một lần cached, tổng cộng 80 lần khởi chạy JVM mới. Cùng JDK 25, cùng artifact, cùng máy, cùng heap/GC và cùng workload.
+Suppose 40 paired blocks were executed, each containing one baseline run and one cached run, totaling 80 fresh JVM launches. Same JDK 25, same artifact, same host, same heap/GC, and same workload.
 
-| Metric | Không cache | Có cache | Cải thiện |
+| Metric | Uncached | Cached | Improvement |
 | --- | ---: | ---: | ---: |
-| Startup-to-ready median | 2,40 s | 1,90 s | 20,8% |
-| Startup-to-ready p95 | 3,20 s | 2,50 s | 21,9% |
-| Warm-up median | 150 s | 95 s | 36,7% |
-| Steady throughput | 1.000 req/s | 1.005 req/s | 0,5% |
-| Steady p95 latency | 85 ms | 84 ms | 1,2% |
-| Peak RSS | 620 MB | 650 MB | +4,8% |
+| Startup-to-ready median | 2.40 s | 1.90 s | 20.8% |
+| Startup-to-ready p95 | 3.20 s | 2.50 s | 21.9% |
+| Warm-up median | 150 s | 95 s | 36.7% |
+| Steady throughput | 1,000 req/s | 1,005 req/s | 0.5% |
+| Steady p95 latency | 85 ms | 84 ms | 1.2% |
+| Peak RSS | 620 MB | 650 MB | +4.8% |
 | Cache artifact | — | 38 MB | — |
 
-**Diễn giải giả lập:**
+**Illustrative interpretation:**
 
-- Startup và warm-up cải thiện rõ trong workload này.
-- Steady-state throughput và latency gần như không đổi; cache chủ yếu giúp giai đoạn đầu.
-- Peak RSS tăng nhẹ; cần đánh giá mức tăng này có ảnh hưởng tới container density hay không.
-- Chưa thể quyết định production chỉ từ bảng trên: còn phải xem CI time, cache distribution, cache load success, khoảng tin cậy và chi phí tái tạo.
+- Startup and warm-up improved clearly under this workload.
+- Steady-state throughput and latency were nearly unchanged; the cache primarily benefits early phases.
+- Peak RSS increased slightly; evaluate whether this increase affects container density.
+- Production cannot be decided from this table alone: also examine CI time, cache distribution, cache load success, confidence intervals, and regeneration costs.
 
-Ví dụ nếu paired bootstrap CI cho median startup improvement là 15–25%, kết quả có độ chắc chắn tốt hơn một con số 20,8% đơn lẻ. Nếu CI rộng từ -5% đến +30%, chưa đủ bằng chứng để tuyên bố cải thiện ổn định.
+For example, if a paired bootstrap CI for median startup improvement is 15–25%, the result carries higher confidence than a single 20.8% point estimate. If the CI spans -5% to +30%, evidence is insufficient to claim consistent improvement.
 
-**Các số liệu trong bảng hoàn toàn minh họa**, không phải benchmark chính thức của Oracle hay dự báo cho ứng dụng cụ thể.
+**All figures in the table are purely illustrative**, not official Oracle benchmarks or predictions for any specific application.
 
-## 20. Ngưỡng chấp nhận và quyết định triển khai
+## 20. Acceptance Thresholds and Deployment Decisions
 
-Trước khi chạy, nhóm cần thống nhất ngưỡng:
+Before running, the team must agree on thresholds:
 
-- Startup-to-ready phải giảm tối thiểu bao nhiêu phần trăm hoặc bao nhiêu mili giây?
-- Warm-up có phải SLO quan trọng không?
-- Peak RSS được phép tăng tối đa bao nhiêu?
-- Cache artifact được phép chiếm bao nhiêu dung lượng?
-- Training/assembly được phép tiêu thụ bao nhiêu CPU/RAM và thời gian CI?
-- Tỷ lệ cache load thành công tối thiểu là bao nhiêu?
-- Có fallback không cache khi deploy lỗi hay không?
+- What minimum percentage or millisecond reduction in startup-to-ready is required?
+- Is warm-up a critical SLO?
+- What is the maximum allowable Peak RSS increase?
+- How much storage may the cache artifact consume?
+- How much CPU/RAM and CI time may training/assembly consume?
+- What is the minimum acceptable cache load success rate?
+- Is an uncached fallback available if deployment fails?
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
-| Điều kiện | Quyết định |
+| Condition | Decision |
 | --- | --- |
-| Startup cải thiện có CI đủ hẹp, warm-up tốt hơn, RSS trong ngân sách | Đề xuất canary |
-| Startup cải thiện nhưng cache load failure xuất hiện | Chưa rollout; sửa tương thích |
-| Warm-up tốt hơn nhưng startup không đổi, service chạy rất lâu | So sánh lợi ích thực tế với chi phí |
-| Startup giảm nhưng RSS vượt giới hạn container | Không chấp thuận trước khi giải quyết memory budget |
-| Kết quả không khác biệt rõ | Không thêm cache vào pipeline nếu không có lợi ích khác |
-| Số mẫu ít hoặc CI quá rộng | Tiếp tục đo, không kết luận |
+| Startup improves with tight CI, warm-up better, RSS within budget | Recommend canary |
+| Startup improves yet cache load failures appear | Hold rollout; fix compatibility |
+| Warm-up improves yet startup unchanged, very long-lived service | Weigh practical benefit against cost |
+| Startup drops yet RSS exceeds container limits | Reject until memory budget is resolved |
+| Results show no clear difference | Omit cache from pipeline absent other benefits |
+| Small sample size or overly wide CI | Keep measuring, do not conclude |
 
-Một tiêu chí tốt nên gắn với SLO và business impact, không chọn ngưỡng sau khi đã nhìn thấy số liệu.
+Good criteria should align with SLOs and business impact, rather than picking thresholds after seeing the numbers.
 
-## 21. Bài thực hành: benchmark AOT cache cho một dịch vụ Java 25
+## 21. Hands-On Exercise: Benchmarking AOT Cache for a Java 25 Service
 
-### Bối cảnh
+### Context
 
-Bạn có một REST service chạy JDK 25, khởi động trong container và nhận request từ load balancer. Mục tiêu là giảm time-to-ready khi autoscaling, đồng thời không làm tăng RSS vượt giới hạn.
+You have a REST service running JDK 25, starting in a container and receiving traffic from a load balancer. The goal is reducing time-to-ready during autoscaling without pushing RSS past limits.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi JDK vendor/build, OS/CPU, container limits, JVM flags và checksum của application artifact.
-2. Tạo workload training có startup và ít nhất hai luồng nghiệp vụ đại diện.
-3. Tạo `service.aot` bằng `-XX:AOTCacheOutput`.
-4. Xác minh cache bằng `-XX:AOTMode=on` và log AOT.
-5. Viết hai command launch giống nhau, một dùng `AOTMode=off`, một dùng cache.
-6. Dùng harness bên ngoài tạo process JVM mới cho mỗi lần chạy và đo launch-to-readiness bằng monotonic clock.
-7. Pilot 10–15 lần mỗi nhánh để tìm nguồn nhiễu; sau đó chọn sample size chính thức theo độ biến động và metric cần báo cáo.
-8. Chạy paired blocks, randomize A/B order, không chạy hai benchmark đồng thời trên cùng host.
-9. Trong từng run, gửi cùng workload và đo warm-up-to-steady-state, throughput và p95 latency.
-10. Báo median, p95 (nếu đủ mẫu), IQR/MAD, confidence interval và failure rate.
-11. Ghi peak RSS, CPU, cache size, training/assembly time và chi phí pipeline.
-12. Viết kết luận: đạt ngưỡng hay chưa, giới hạn áp dụng, và điều kiện canary/rollback.
+1. Record JDK vendor/build, OS/CPU, container limits, JVM flags, and application artifact checksum.
+2. Create a training workload covering startup and at least two representative business flows.
+3. Generate `service.aot` using `-XX:AOTCacheOutput`.
+4. Verify the cache with `-XX:AOTMode=on` and AOT logs.
+5. Write two identical launch commands, one with `AOTMode=off` and one with the cache.
+6. Use an external harness to launch a fresh JVM process for each run and measure launch-to-readiness with a monotonic clock.
+7. Run a pilot of 10–15 iterations per arm to find noise sources; then choose the formal sample size based on variance and target metrics.
+8. Run paired blocks, randomize A/B order, and never run two benchmarks concurrently on the same host.
+9. In each run, send the same workload and measure warm-up-to-steady-state, throughput, and p95 latency.
+10. Report median, p95 (if enough samples), IQR/MAD, confidence interval, and failure rate.
+11. Record peak RSS, CPU, cache size, training/assembly time, and pipeline cost.
+12. Write a conclusion: whether thresholds are met, applicability limits, and canary/rollback conditions.
 
-### Mẫu bảng ghi kết quả
+### Sample recording table
 
 | Run | Block | Variant | Process start | Ready time (ms) | Warm-up (s) | Peak RSS (MB) | Failure |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | --- |
@@ -562,54 +562,54 @@ Bạn có một REST service chạy JDK 25, khởi động trong container và n
 | 3 | 2 | B | ... | ... | ... | ... | ... |
 | 4 | 2 | A | ... | ... | ... | ... | ... |
 
-Đây là mẫu bảng; mỗi dòng phải tương ứng một process run mới. Không điền nhiều request cùng process thành nhiều dòng startup.
+This is a template table; each row must correspond to a new process run. Do not log multiple requests from the same process as multiple startup rows.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Fresh JVM process có đồng nghĩa cold OS page cache không?
-2. Vì sao một startup sample phải là một process mới?
-3. Vì sao cần ngẫu nhiên hóa thứ tự A/B?
-4. Tại sao startup-to-ready và warm-up-to-steady là hai metric riêng?
-5. Khi nào `AOTMode=on` phù hợp hơn `auto` trong benchmark?
-6. Vì sao không tính training/assembly vào startup của deployment run?
-7. JEP 515 làm workload training quan trọng như thế nào?
-8. Tại sao 20 lần chạy thường chưa đủ để ước lượng p95 đáng tin cậy?
-9. Làm thế nào để phân biệt cache không load với cache load nhưng không cải thiện?
-10. Nếu warm-up cải thiện nhưng steady-state throughput không đổi, có thể kết luận gì?
-11. Vì sao phải ghi RSS và cache artifact size cùng với startup time?
-12. JDK 25 có giới hạn gì khi benchmark AOT cache với ZGC?
+1. Does a fresh JVM process imply a cold OS page cache?
+2. Why must each startup sample be a new process?
+3. Why must the A/B run order be randomized?
+4. Why are startup-to-ready and warm-up-to-steady two separate metrics?
+5. When is `AOTMode=on` better suited than `auto` in benchmarks?
+6. Why should training/assembly time be excluded from deployment startup timings?
+7. How does JEP 515 elevate the importance of the training workload?
+8. Why are 20 runs usually insufficient for a reliable p95 estimate?
+9. How do you distinguish a cache that failed to load from a cache that loaded without improving performance?
+10. If warm-up improves while steady-state throughput stays flat, what can be concluded?
+11. Why must RSS and cache artifact size be recorded alongside startup time?
+12. What limitation does JDK 25 have when benchmarking AOT cache with ZGC?
 
-## 22. Checklist trước khi chấp nhận kết quả benchmark
+## 22. Checklist Before Accepting Benchmark Results
 
-- [ ] Câu hỏi benchmark và metric chính được định nghĩa trước.
-- [ ] Baseline và cached variant dùng cùng artifact, JDK, OS/CPU, heap/GC và workload.
-- [ ] Cache được tạo riêng trước phép đo và không tính training/assembly vào startup.
-- [ ] Nhánh cache được xác minh bằng `AOTMode=on` và log AOT.
-- [ ] Mỗi mẫu startup là một JVM process mới.
-- [ ] Phân biệt fresh process với cold OS page cache.
-- [ ] Có pilot để ước lượng noise và chọn số mẫu.
-- [ ] A/B order được ngẫu nhiên hóa trong paired blocks.
-- [ ] Không chạy benchmark song song gây tranh tài nguyên.
-- [ ] Readiness và steady-state criteria được xác định trước.
-- [ ] Warm-up workload giống nhau ở hai nhánh.
-- [ ] Load generator không phải bottleneck.
-- [ ] Báo median, p95 khi đủ mẫu, độ phân tán, CI và failure rate.
-- [ ] Không loại outlier nếu thiếu tiêu chí và bằng chứng độc lập.
-- [ ] Theo dõi CPU, RSS, cache size, training/assembly cost.
-- [ ] Cache phù hợp JDK/OS/CPU/artifact/classpath; không dùng cache cũ sau rebuild.
-- [ ] Đã xem xét giới hạn GC của JDK mục tiêu.
-- [ ] Có ngưỡng chấp nhận, kế hoạch canary và fallback không cache.
+- [ ] Benchmark question and primary metrics are defined upfront.
+- [ ] Baseline and cached variants use the same artifact, JDK, OS/CPU, heap/GC, and workload.
+- [ ] Cache is created separately before measurement, excluding training/assembly from startup.
+- [ ] Cached arm is verified with `AOTMode=on` and AOT logs.
+- [ ] Every startup sample is a fresh JVM process.
+- [ ] Fresh process is distinguished from cold OS page cache.
+- [ ] A pilot was run to estimate noise and choose sample size.
+- [ ] A/B order is randomized in paired blocks.
+- [ ] No concurrent benchmarks cause resource contention.
+- [ ] Readiness and steady-state criteria are defined upfront.
+- [ ] Warm-up workload is identical across both arms.
+- [ ] Load generator is not a bottleneck.
+- [ ] Median, p95 when samples suffice, dispersion, CI, and failure rate are reported.
+- [ ] Outliers are not dropped without predefined criteria and independent evidence.
+- [ ] CPU, RSS, cache size, and training/assembly costs are tracked.
+- [ ] Cache matches JDK/OS/CPU/artifact/classpath; stale caches are not reused after rebuilds.
+- [ ] Target JDK GC limitations are accounted for.
+- [ ] Acceptance thresholds, canary plan, and uncached fallback exist.
 
-**Tiêu chí hoàn thành:** người học có thể thiết kế một phép so sánh AOT cache có và không có cache bằng nhiều lần chạy JVM độc lập, xác nhận cache được nạp, đo riêng startup và warm-up, kiểm soát OS page cache và các yếu tố môi trường, phân tích phân phối số liệu cùng khoảng tin cậy, rồi đưa ra quyết định dựa trên SLO và chi phí thực tế.
+**Completion criteria:** learners can design a cached vs. uncached AOT cache comparison using multiple independent JVM runs, verify cache loading, measure startup and warm-up separately, control OS page cache and environmental variables, analyze metric distributions with confidence intervals, and make decisions grounded in SLOs and real costs.
 
-## 23. Tài liệu chính thức và hướng dẫn benchmark
+## 23. Official Documentation and Benchmarking Guides
 
-- [The java Command — Java SE 25, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `AOTCache`, `AOTCacheOutput`, `AOTConfiguration`, `AOTMode`, điều kiện tương thích và cách xử lý khi cache không nạp được.
-- [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): kiến trúc và tính nhất quán giữa training với deployment.
-- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): cách tạo cache gọn hơn trong JDK 25.
-- [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): method profiles được đưa vào AOT cache để hỗ trợ warm-up.
-- [Inside Java — Run Into the New Year with Java’s Ahead-of-Time Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/): quy trình training/assembly, lựa chọn workload, tương thích và xác minh cache.
-- [HotSpotAOTCacheMXBean — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/jdk/management/HotSpotAOTCacheMXBean.html): thông tin quản lý AOT recording và cách kết thúc recording.
-- [JDK 26 — Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): thay đổi AOT object caching với JEP 516 khi chuyển sang JDK 26.
+- [The java Command — Java SE 25, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `AOTCache`, `AOTCacheOutput`, `AOTConfiguration`, `AOTMode`, compatibility conditions, and handling unloadable caches.
+- [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): architecture and consistency between training and deployment.
+- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): streamlined cache creation in JDK 25.
+- [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): method profiles included in the AOT cache to assist warm-up.
+- [Inside Java — Run Into the New Year with Java’s Ahead-of-Time Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/): training/assembly workflows, workload selection, compatibility, and cache verification.
+- [HotSpotAOTCacheMXBean — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/jdk/management/HotSpotAOTCacheMXBean.html): AOT recording management information and ending recordings.
+- [JDK 26 — Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): AOT object caching changes with JEP 516 when upgrading to JDK 26.
 
-Khi áp dụng bài benchmark cho JDK mới hơn Java 25, hãy kiểm tra command options, giới hạn GC và điều kiện cache theo release mục tiêu. Không gộp số liệu của hai JDK release vào một tập so sánh rồi quy toàn bộ chênh lệch cho AOT cache.
+When applying this benchmarking guide to JDKs newer than Java 25, check command options, GC limitations, and cache conditions for the target release. Do not merge measurements from two JDK releases into a single comparison and attribute the entire difference to the AOT cache.

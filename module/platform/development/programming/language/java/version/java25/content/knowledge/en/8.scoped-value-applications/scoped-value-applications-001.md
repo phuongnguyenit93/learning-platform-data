@@ -1,16 +1,16 @@
-# Thiết kế ngữ cảnh yêu cầu gồm mã tương quan, tenant và thông tin người gọi
+# Designing a Request Context with Correlation ID, Tenant, and Caller Information
 
-## 1. Bài toán: ba giá trị đi xuyên qua một lần xử lý
+## 1. The Problem: Three Values Passing Through a Single Processing Cycle
 
-Giả sử ứng dụng Java xử lý yêu cầu đọc đơn hàng qua các lớp **HTTP entry point → use case → repository → audit logger**. Trong mỗi lần xử lý, những thành phần ở sâu bên trong đôi khi cần biết:
+Suppose a Java application processes an order-read request across the layers **HTTP entry point → use case → repository → audit logger**. During each processing cycle, deeply nested components sometimes need to know:
 
-- **Mã tương quan (`correlationId`):** nối các dòng log hoặc bản ghi liên quan đến cùng một yêu cầu/luồng nghiệp vụ.
-- **Tenant (`tenantId`):** định danh phạm vi dữ liệu của một khách hàng/tổ chức trong hệ thống đa tenant.
-- **Người gọi (`caller`):** danh tính đã được xác thực và các quyền cần thiết cho quyết định truy cập.
+- **Correlation ID (`correlationId`):** links log lines or records related to the same request or business flow.
+- **Tenant (`tenantId`):** identifies the data scope of a customer/organization in a multi-tenant system.
+- **Caller (`caller`):** the authenticated identity and the permissions required for access decisions.
 
-Nếu truyền ba thông số qua mọi phương thức, API trung gian có thể bị “ô nhiễm” bởi tham số không liên quan đến trách nhiệm nghiệp vụ. Nếu thay bằng biến toàn cục hoặc `ThreadLocal` tùy tiện, hệ thống dễ quên dọn dữ liệu khi thread được tái sử dụng, dẫn tới log sai correlation ID hoặc — nghiêm trọng hơn — trộn ngữ cảnh tenant.
+Passing all three parameters through every method can "pollute" intermediate APIs with parameters unrelated to their business responsibilities. Replacing them with global variables or arbitrary `ThreadLocal` usage makes it easy to forget cleanup when a thread is reused, leading to incorrect correlation IDs in logs or—even worse—mixed tenant contexts.
 
-**Java 25 `ScopedValue`** cho phép gắn một **giá trị vào phạm vi thực thi có thời hạn**. Các phương thức được gọi **đồng bộ** bên trong phạm vi đó có thể đọc giá trị qua một khóa dùng chung, mà không cần truyền qua tất cả chữ ký phương thức.
+**Java 25 `ScopedValue`** allows binding a **value to a bounded execution scope**. Methods called **synchronously** inside that scope can read the value via a shared key without passing it through all method signatures.
 
 ```mermaid
 flowchart LR
@@ -20,43 +20,43 @@ flowchart LR
     D --> E["Business service"]
     E --> F["Repository: tenant isolation"]
     E --> G["Audit / telemetry"]
-    D -.-> H["Binding tự kết thúc khi<br/>call/run kết thúc"]
+    D -.-> H["Binding automatically ends when<br/>call/run completes"]
 ```
 
-**Điểm bảo mật quyết định:** `ScopedValue` là phương tiện truyền ngữ cảnh, **không phải** cơ chế xác thực hay phân quyền. Nếu ứng dụng gắn một `tenantId` chưa kiểm chứng vào `ScopedValue` rồi tin tưởng nó, lỗi bảo mật vẫn tồn tại dù API có bảo đảm phạm vi động.
+**Critical security point:** `ScopedValue` is a context-propagation mechanism, **not** an authentication or authorization mechanism. If an application binds an unverified `tenantId` into a `ScopedValue` and then trusts it, the security vulnerability still exists even though the API guarantees dynamic scoping.
 
-Bài học **“Thiết kế ngữ cảnh yêu cầu gồm mã tương quan, tenant và thông tin người gọi”** thuộc chương **Ứng dụng ScopedValue** của module `JAVA_VERSION_JAVA25`. Nó tập trung vào cách dùng một API **đã chính thức trong Java 25**, cùng các biện pháp áp dụng hiện đại cho observability, đa tenant và bảo mật. Các chủ đề Java 25 khác như compact source files, module imports, constructor linh hoạt, KDF, AOT cache và JFR là bối cảnh của toàn module, không phải điều kiện tiên quyết cho `ScopedValue`.
+The lesson **“Designing a Request Context with Correlation ID, Tenant, and Caller Information”** belongs to the **ScopedValue Applications** chapter of module `JAVA_VERSION_JAVA25`. It focuses on how to use an API that is **permanent in Java 25**, along with modern practices for observability, multi-tenancy, and security. Other Java 25 topics such as compact source files, module imports, flexible constructors, KDF, AOT cache, and JFR serve as the broader module context, not prerequisites for `ScopedValue`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế một `RequestContext` bất biến, gồm correlation ID, tenant ID và người gọi đã xác thực.
-2. Mở và kết thúc binding bằng `ScopedValue.where(...).run(...)` hoặc `.call(...)`.
-3. Hiểu `get()`, `isBound()`, `orElseThrow(...)`, nested rebinding và cơ chế khôi phục khi có exception.
-4. Đặt việc xác thực, xác định tenant và kiểm tra quyền **trước** biên giới tạo ngữ cảnh.
-5. Phân biệt propagation trong call stack đồng bộ với luồng làm việc bất đồng bộ/executor.
-6. Kết nối ngữ cảnh với log/traces mà không phát tán thông tin người gọi hay tạo metric labels cardinality cao.
-7. Viết kiểm thử phát hiện rò rỉ binding và truy cập sai tenant.
+1. Design an immutable `RequestContext` containing a correlation ID, tenant ID, and authenticated caller.
+2. Open and close a binding using `ScopedValue.where(...).run(...)` or `.call(...)`.
+3. Understand `get()`, `isBound()`, `orElseThrow(...)`, nested rebinding, and restoration behavior when an exception occurs.
+4. Place authentication, tenant resolution, and permission checks **before** the context-creation boundary.
+5. Distinguish propagation within a synchronous call stack from asynchronous/executor workflows.
+6. Connect the context with logs/traces without leaking caller information or creating high-cardinality metric labels.
+7. Write tests that detect binding leaks and cross-tenant access errors.
 
-## 2. Trạng thái chính thức của ScopedValue trong Java 25
+## 2. Official Status of ScopedValue in Java 25
 
-**JEP 506 — Scoped Values** được hoàn thiện thành tính năng **permanent** trong **Java SE 25**. API thuộc `java.lang.ScopedValue` trong module `java.base`, vì vậy source Java 25 thông thường có thể dùng tên `ScopedValue` mà không phải import tường minh. **Không cần `--enable-preview` chỉ để dùng `ScopedValue` trong Java 25.**
+**JEP 506 — Scoped Values** was finalized as a **permanent** feature in **Java SE 25**. The API lives in `java.lang.ScopedValue` in the `java.base` module, so standard Java 25 source code can use the name `ScopedValue` without an explicit import. **You do not need `--enable-preview` solely to use `ScopedValue` in Java 25.**
 
-Các thao tác chính của API ổn định ở Java 25:
+Core operations of the stable Java 25 API:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `ScopedValue.newInstance()` | Tạo khóa `ScopedValue<T>` ban đầu chưa có binding |
-| `ScopedValue.where(key, value)` | Tạo `ScopedValue.Carrier` đại diện mapping khóa → giá trị |
-| `carrier.run(Runnable)` | Thực thi đoạn code trả về `void` với các binding của carrier |
-| `carrier.call(ScopedValue.CallableOp)` | Thực thi đoạn code trả về một kết quả; có thể truyền ngoại lệ |
-| `key.get()` | Đọc giá trị của key đã bind **trên thread hiện tại**; không bind thì ném `NoSuchElementException` |
-| `key.isBound()` | Kiểm tra key đang có binding hay không |
-| `key.orElse(other)` / `orElseThrow(...)` | Đọc với fallback hoặc exception rõ ý nghĩa |
-| `carrier.where(otherKey, otherValue)` | Tạo carrier mới có thêm binding; không sửa carrier cũ |
+| `ScopedValue.newInstance()` | Creates an initially unbound `ScopedValue<T>` key |
+| `ScopedValue.where(key, value)` | Creates a `ScopedValue.Carrier` representing a key → value mapping |
+| `carrier.run(Runnable)` | Executes code returning `void` with the carrier's bindings |
+| `carrier.call(ScopedValue.CallableOp)` | Executes code returning a result; can propagate exceptions |
+| `key.get()` | Reads the value bound to the key **on the current thread**; throws `NoSuchElementException` if unbound |
+| `key.isBound()` | Checks whether the key currently has a binding |
+| `key.orElse(other)` / `orElseThrow(...)` | Reads with a fallback or a clear, meaningful exception |
+| `carrier.where(otherKey, otherValue)` | Creates a new carrier with an additional binding; does not mutate the existing carrier |
 
-Ví dụ ngắn chỉ dùng tính năng Java 25 đã hoàn thiện:
+A short example using only finalized Java 25 features:
 
 ```java
 // ScopedHello.java
@@ -77,14 +77,14 @@ public class ScopedHello {
 }
 ```
 
-Dự kiến:
+Expected output:
 
 ```text
 requestId=req-42
 bound after run: false
 ```
 
-Chạy bằng JDK 25:
+Run with JDK 25:
 
 ```bash
 java --version
@@ -92,46 +92,46 @@ javac --release 25 ScopedHello.java
 java ScopedHello
 ```
 
-**Không dùng tên API từ preview cũ** như một giả định mặc định. Bài học dùng mô hình `ScopedValue.where(...).run/call` và `ScopedValue.Carrier` đúng tài liệu Java SE 25.
+**Do not assume API names from older previews** by default. This lesson uses the `ScopedValue.where(...).run/call` and `ScopedValue.Carrier` model as documented in Java SE 25.
 
-### 2.1. Khái niệm “dynamic scope” và “binding theo thread”
+### 2.1. The Concepts of "Dynamic Scope" and "Per-Thread Binding"
 
-Một binding có hiệu lực **trong quá trình chạy đoạn công việc** được truyền vào `run`/`call`, gồm các phương thức được nó gọi trực tiếp hoặc gián tiếp trên **cùng thread**. Khi công việc kết thúc bình thường hoặc ném exception, binding được **khôi phục về giá trị trước đó** (hoặc trở lại unbound).
+A binding is in effect **for the duration of the task** passed to `run`/`call`, including methods invoked directly or indirectly on the **same thread**. When the task completes normally or throws an exception, the binding is **restored to its previous value** (or becomes unbound again).
 
-Điều này khác `ThreadLocal.set(...)`: `ScopedValue` không đặt một giá trị vào thread rồi yêu cầu người viết nhớ `remove()`. Thay vào đó, phạm vi được giới hạn bởi điểm bắt đầu/kết thúc của một lần gọi.
+This differs from `ThreadLocal.set(...)`: `ScopedValue` does not store a value on a thread and require the author to remember `remove()`. Instead, the scope is bounded by the start and end of a single invocation.
 
-Nhưng binding vẫn **theo từng thread**. Không được suy luận rằng mọi task chạy trên `ExecutorService`, `CompletableFuture`, thread mới hoặc virtual thread bất kỳ đều tự kế thừa giá trị. Kế thừa cross-thread trong Java gắn với cấu trúc đồng thời có quản lý vòng đời chặt chẽ; riêng `StructuredTaskScope` **vẫn là preview trong Java 25**, nên bài này không sử dụng nó trong các đoạn code sản xuất không bật preview.
+However, the binding is still **per-thread**. Do not assume that tasks running on an `ExecutorService`, `CompletableFuture`, a newly spawned thread, or an arbitrary virtual thread automatically inherit the value. Cross-thread inheritance in Java is tied to structured concurrency constructs with strict lifecycle management; specifically, `StructuredTaskScope` **is still a preview feature in Java 25**, so this lesson does not use it in non-preview production code snippets.
 
-### 2.2. Một record ngữ cảnh, một ScopedValue key
+### 2.2. One Context Record, One ScopedValue Key
 
-Javadoc khuyến nghị không dùng quá nhiều khóa `ScopedValue` hoạt động luân phiên; nếu cần nhiều thuộc tính, hãy nhóm thành một object nhỏ. Với ba thuộc tính của request, dùng:
+The Javadoc recommends avoiding large numbers of `ScopedValue` keys used in rotation; if multiple attributes are needed, group them into a small object. For the three request attributes, use:
 
 ```java
 private static final ScopedValue<RequestContext> CURRENT =
         ScopedValue.newInstance();
 ```
 
-Hãy để `RequestContext` là một `record` bất biến, trong đó những collection bên trong cũng được sao chép bất biến. Khóa `CURRENT` có thể là `private static final` trong lớp quản lý ngữ cảnh, để tránh tùy ý tạo binding từ mọi package.
+Make `RequestContext` an immutable `record` whose internal collections are also copied immutably. The `CURRENT` key can be `private static final` inside the context-management class to prevent arbitrary bindings from being created across packages.
 
-**Khóa là capability.** Ai nắm được reference đến khóa có thể truy cập binding tương ứng; việc khóa private hạn chế khả năng nhìn thấy giá trị qua API. Tuy nhiên, một phương thức `current()` public vẫn cho phép mọi caller được gọi phương thức đó đọc ngữ cảnh, vì thế cần kiểm soát mức độ lộ API và **không đặt token, password hay raw credentials trong record**.
+**A key is a capability.** Anyone holding a reference to the key can access its corresponding binding; keeping the key private restricts visibility of the value through the API. However, a public `current()` method still allows any caller permitted to invoke that method to read the context, so you must control API exposure and **never place tokens, passwords, or raw credentials in the record**.
 
-## 3. Thiết kế RequestContext có ngữ nghĩa và invariant rõ ràng
+## 3. Designing RequestContext with Clear Semantics and Invariants
 
-### 3.1. Ba thuộc tính, ba mục đích khác nhau
+### 3.1. Three Attributes, Three Distinct Purposes
 
-| Trường | Đến từ đâu? | Quy tắc | Không nên làm |
+| Field | Where does it come from? | Rules | What to avoid |
 | --- | --- | --- | --- |
-| `correlationId` | Header đã được kiểm tra hoặc ID do server sinh | Ký tự cho phép, giới hạn chiều dài, ổn định trong request | Tin mọi chuỗi client gửi; dùng làm bằng chứng xác thực |
-| `tenantId` | Danh tính đã xác thực / quyết định chọn tenant đã được cấp quyền | Không rỗng, canonical, đã xác nhận quyền truy cập | Gán trực tiếp từ `X-Tenant-ID` do client tự khai báo |
-| `caller` | Auth middleware/service đã xác minh identity | Subject ổn định, permissions/roles đã xác thực | Đưa JWT raw, session token hay mật khẩu vào context |
+| `correlationId` | Validated header or server-generated ID | Allowed characters, length limit, stable across the request | Trusting arbitrary client strings; using it as authentication proof |
+| `tenantId` | Verified identity / authorized tenant selection decision | Non-empty, canonical, access verified | Assigning directly from a self-declared client `X-Tenant-ID` |
+| `caller` | Auth middleware/service that verified the identity | Stable subject, verified permissions/roles | Putting raw JWTs, session tokens, or passwords into the context |
 
-`correlationId` **không đồng nghĩa** với trace ID. Trace ID do hệ tracing tạo/tiếp nhận theo định dạng riêng, chịu ảnh hưởng sampling/propagation; correlation ID là định danh ứng dụng chọn để tra cứu log và phản hồi. Có thể đưa correlation ID vào trace attributes nếu policy cho phép, nhưng **không thay thế trace context propagation** bằng việc sao chép mỗi correlation ID.
+`correlationId` **is not synonymous** with a trace ID. A trace ID is created or accepted by the tracing system in its own format and is subject to sampling and propagation rules; a correlation ID is an application-chosen identifier for log lookup and responses. You can attach the correlation ID to trace attributes if policy allows, but **do not replace trace context propagation** by merely copying the correlation ID.
 
-`tenantId` không nên tự trở thành một metric label: nếu hệ thống có hàng nghìn tenant, cardinality và rò rỉ thông tin có thể tăng mạnh. Nên dùng label tổng quát như `operation`, `result`, `environment`; chi tiết tenant chỉ xuất hiện trong log/audit/trace phù hợp chính sách.
+`tenantId` should not automatically become a metric label: if the system has thousands of tenants, cardinality and information leakage can grow sharply. Prefer general labels such as `operation`, `result`, and `environment`; tenant details should appear only in policy-compliant logs, audits, or traces.
 
-### 3.2. Record bất biến và sao chép roles
+### 3.2. Immutable Record and Copying Roles
 
-Ví dụ dưới đây dùng những kiểu có sẵn trong Java 25, không phụ thuộc framework:
+The example below uses types available in Java 25 without any framework dependencies:
 
 ```java
 import java.util.Objects;
@@ -172,22 +172,22 @@ record RequestContext(
 }
 ```
 
-Đây là ví dụ mã trong **unnamed package** để dễ thử; trong hệ thống thật hãy đặt `Caller`/`RequestContext` vào package được phép của module và giới hạn visibility. `Set.copyOf(...)` chặn việc thay đổi trực tiếp tập permission qua một collection bên ngoài. `String` bất biến, `Caller` là record và `RequestContext` chỉ chứa các thành phần bất biến; nếu mở rộng sang một `List`/`Map` mutable, cần *defensive copy* tương ứng.
+This example uses the **unnamed package** for ease of experimentation; in a real system, place `Caller`/`RequestContext` in an appropriate module package and restrict visibility. `Set.copyOf(...)` prevents direct mutation of the permission set through an external collection. `String` is immutable, `Caller` is a record, and `RequestContext` contains only immutable components; if extended with a mutable `List` or `Map`, apply an appropriate *defensive copy*.
 
-**Không nhầm “record bất biến” với bảo mật tự động.** `tenantId` vẫn có thể chứa giá trị sai nếu request entry tự ý tin một header giả mạo. Lớp record kiểm tra cấu trúc dữ liệu, còn **authentication + authorization** quyết định nội dung nào được phép bind.
+**Do not confuse an "immutable record" with automatic security.** `tenantId` can still hold an unauthorized value if the request entry blindly trusts a spoofed header. The record enforces data structure invariants, whereas **authentication + authorization** determine what content is allowed to be bound.
 
-## 4. Thiết lập ngữ cảnh tại ranh giới tin cậy của request
+## 4. Establishing Context at the Request Trust Boundary
 
-### 4.1. Thứ tự bắt buộc ở request entry point
+### 4.1. Mandatory Order at the Request Entry Point
 
-Tại biên HTTP/gRPC/message consumer, thường nên thực hiện theo thứ tự:
+At an HTTP/gRPC/message consumer boundary, it is generally best to proceed in this order:
 
-1. **Authenticate:** xác minh token/session/chữ ký theo cơ chế hiện có và tạo `VerifiedIdentity`. Không tự giải mã JWT mà bỏ qua chữ ký, issuer, audience, expiry.
-2. **Authorize tenant selection:** nếu client yêu cầu tenant `tenant-a`, bảo đảm người gọi được phép hoạt động trong tenant đó. Không coi `X-Tenant-ID` hoặc tenant trong URL là nguồn thẩm quyền tự thân.
-3. **Xác định correlation ID:** chấp nhận header hợp lệ với giới hạn ký tự/độ dài, hoặc sinh ID mới; loại bỏ hoặc chuẩn hóa header không tin cậy để tránh log injection.
-4. **Xây dựng immutable context:** chỉ chứa dữ liệu tối thiểu, đã qua kiểm chứng.
-5. **Bind và thực thi:** `ScopedValue.where(CURRENT, context).call(() -> service.handle(...))`; mọi business work đồng bộ của request nên nằm bên trong lambda.
-6. **Kết thúc scope:** để binding được tự khôi phục khi lambda trả về hoặc ném lỗi. Không giữ một carrier/binding global để dùng cho yêu cầu kế tiếp.
+1. **Authenticate:** verify the token/session/signature using the existing mechanism and produce a `VerifiedIdentity`. Never manually decode a JWT while skipping signature, issuer, audience, or expiry checks.
+2. **Authorize tenant selection:** if the client requests `tenant-a`, ensure the caller is permitted to operate within that tenant. Never treat `X-Tenant-ID` or a tenant in the URL as self-authorizing.
+3. **Determine correlation ID:** accept a valid header within character/length limits, or generate a new ID; discard or normalize untrusted headers to prevent log injection.
+4. **Build immutable context:** include only minimal, verified data.
+5. **Bind and execute:** `ScopedValue.where(CURRENT, context).call(() -> service.handle(...))`; all synchronous business work for the request should run inside the lambda.
+6. **End scope:** let the binding automatically restore when the lambda returns or throws. Never retain a global carrier/binding for the next request.
 
 ```mermaid
 sequenceDiagram
@@ -211,11 +211,11 @@ sequenceDiagram
     Boundary-->>Client: response + safe correlation ID
 ```
 
-**Thiết kế fail-closed:** nếu không có verified identity hoặc người gọi không được truy cập tenant đích, từ chối request **trước khi mở binding**. Với job hệ thống không có người dùng cuối, định nghĩa một **service identity đã xác thực/ủy quyền** và giới hạn quyền rõ ràng, thay vì giả mạo `admin` hoặc dùng `tenantId="default"` để bỏ qua kiểm tra.
+**Fail-closed design:** if there is no verified identity or the caller is not permitted to access the target tenant, reject the request **before opening a binding**. For system jobs without an end user, define an **authenticated/authorized service identity** with explicit, limited permissions rather than spoofing `admin` or using `tenantId="default"` to bypass checks.
 
-### 4.2. Ví dụ Java 25 độc lập: VerifiedIdentity → RequestContext → service
+### 4.2. Standalone Java 25 Example: VerifiedIdentity → RequestContext → Service
 
-Ví dụ sau là **một tệp Java chạy được**, không dùng framework. `VerifiedIdentity` được giả định là kết quả mà lớp authentication bên ngoài đã kiểm chứng; code ở đây minh họa **tenant authorization tại entry point** và cách binding được dùng xuống service. Hàm `readOrder` là mô phỏng service, **không phải truy vấn database thật**.
+The following example is a **runnable single-file Java program** with no framework dependencies. `VerifiedIdentity` is assumed to be the output verified by an external authentication layer; the code here demonstrates **tenant authorization at the entry point** and how the binding is consumed down in the service. `readOrder` simulates a service method and **is not a real database query**.
 
 ```java
 // RequestBoundaryDemo.java — JDK 25, no preview required
@@ -285,8 +285,8 @@ public final class RequestBoundaryDemo {
 
         Objects.requireNonNull(verified, "verified identity required");
 
-        // Selector do client cung cấp CHỈ là yêu cầu chọn tenant.
-        // Quyền truy cập được xác định bởi identity đã xác minh.
+        // The client-supplied selector is ONLY a tenant selection request.
+        // Access rights are determined by the verified identity.
         if (requestedTenant == null
                 || !verified.authorizedTenants().contains(requestedTenant)) {
             throw new SecurityException("Tenant access denied");
@@ -308,8 +308,8 @@ public final class RequestBoundaryDemo {
             throw new SecurityException("Missing orders:read");
         }
 
-        // Dữ liệu thật phải được lọc theo tenant ở repository/DB.
-        // Ở đây chỉ in dữ liệu minh họa, không gọi database.
+        // Real data must be filtered by tenant in the repository/DB.
+        // Here we only print demo output without calling a database.
         return "request=" + ctx.correlationId()
                 + "; tenant=" + ctx.tenantId()
                 + "; order=" + orderId;
@@ -330,40 +330,40 @@ public final class RequestBoundaryDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 25 RequestBoundaryDemo.java
 java RequestBoundaryDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 request=req-42; tenant=tenant-a; order=ORD-100
 Scope after response: false
 ```
 
-**Giới hạn ví dụ:** `main` tạo `VerifiedIdentity` giả để minh họa; **không dùng cách đó làm xác thực production**. Trong HTTP server thật, identity phải do middleware xác thực đáng tin cậy tạo. `readOrder` chỉ hiển thị ngữ cảnh; một repository thật phải thực hiện tenant isolation bằng điều kiện truy vấn, policy database hoặc Row-Level Security phù hợp, không chỉ dựa vào text `tenant` in ra.
+**Example limitations:** `main` constructs a mock `VerifiedIdentity` for demonstration; **never use that approach for production authentication**. In a real HTTP server, the identity must be produced by trusted authentication middleware. `readOrder` merely displays the context; a real repository must enforce tenant isolation via query predicates, database policies, or appropriate Row-Level Security, not just by printing a `tenant` string.
 
-### 4.3. Tenant selector và yêu cầu quyền theo từng tài nguyên
+### 4.3. Tenant Selector and Per-Resource Permission Requirements
 
-Một người gọi có thể được phép truy cập nhiều tenant. Header hoặc route parameter `tenant` khi đó là **đề nghị chọn tenant**, phải đối chiếu danh sách tenant đã được ủy quyền. Cách kiểm tra `authorizedTenants.contains(requestedTenant)` trong ví dụ là mức minh họa; production có thể cần chính sách quan hệ tổ chức, vai trò trên từng tenant, quyền của từng tài nguyên và đánh giá thay đổi quyền trong quá trình xử lý.
+A caller may be permitted to access multiple tenants. A `tenant` header or route parameter is then a **tenant selection request** that must be checked against the authorized tenant list. Checking `authorizedTenants.contains(requestedTenant)` in the example is illustrative; production systems may require organizational relationship policies, per-tenant roles, per-resource permissions, and evaluation of permission changes during processing.
 
-Không bao giờ đưa tenant do client gửi thẳng vào:
+Never pass a client-supplied tenant directly into the context:
 
 ```java
-// KHÔNG làm: tenant từ client trở thành ngữ cảnh đáng tin.
+// DO NOT do this: a client-supplied tenant becomes trusted context.
 ScopedValue.where(CURRENT,
         new RequestContext(headerId, headerTenant, headerCaller))
         .run(() -> loadSensitiveData());
 ```
 
-Lỗi ở đây **không phải do ScopedValue**; đó là lỗi *trust boundary*. `ScopedValue` sẽ truyền chính xác cả dữ liệu giả mạo nếu ứng dụng cung cấp dữ liệu giả mạo cho nó.
+The bug here **is not caused by ScopedValue**; it is a *trust boundary* bug. `ScopedValue` will faithfully propagate forged data if the application supplies forged data to it.
 
-### 4.4. Một key private; API đọc có kiểm soát
+### 4.4. One Private Key; Controlled Read API
 
-Ở code nhiều package, có thể đặt key trong một lớp trung tâm:
+In multi-package code, you can place the key in a central class:
 
 ```java
 package com.example.context;
@@ -383,7 +383,7 @@ public final class RequestScope {
                         "No trusted request context bound"));
     }
 
-    // Chỉ ranh giới tin cậy nên được phép gọi hàm tạo scope.
+    // Only the trust boundary should be allowed to call scope-creation methods.
     public static void run(RequestContext context, Runnable action) {
         ScopedValue.where(
                 CURRENT, Objects.requireNonNull(context, "context"))
@@ -399,15 +399,15 @@ public final class RequestScope {
 }
 ```
 
-Đoạn code giả định `RequestContext` ở cùng package hoặc đã được import. **Đây là phác thảo API**, cần chỉnh visibility để không cho module bất kỳ gọi `RequestScope.run` với context tự chế. Chẳng hạn, factory/binder có package-private visibility trong module entry point, còn service chỉ nhận một interface *read-only* đủ thông tin. Tránh biến một helper `public static run(...)` thành đường **mạo danh caller/tenant**.
+This snippet assumes `RequestContext` is in the same package or imported. **This is an API sketch**, and visibility must be adjusted so arbitrary modules cannot invoke `RequestScope.run` with a fabricated context. For example, keep the factory/binder package-private inside the entry-point module, while services receive only a *read-only* interface with the necessary information. Avoid turning a `public static run(...)` helper into a **caller/tenant impersonation** vector.
 
-`call(Supplier<R>)` là wrapper tiện dụng cho công việc không ném checked exception; API gốc `Carrier.call(ScopedValue.CallableOp)` cho phép truyền exception theo chữ ký riêng. Chỉ dùng wrapper khi đã hiểu ngoại lệ và quyền truy cập theo thiết kế.
+`call(Supplier<R>)` is a convenience wrapper for work that does not throw checked exceptions; the underlying `Carrier.call(ScopedValue.CallableOp)` API allows propagating exceptions according to its own signature. Only use the wrapper once exception handling and access control are properly accounted for by design.
 
-## 5. Thời hạn binding, rebinding và hành vi khi có lỗi
+## 5. Binding Lifetime, Rebinding, and Error Behavior
 
-### 5.1. Không bị rò ngữ cảnh khi kết thúc hoặc ném exception
+### 5.1. No Context Leakage on Completion or Exception
 
-Khác với kiểu quản lý `ThreadLocal` thủ công, `ScopedValue` tự phục hồi binding sau `run`/`call`, kể cả lúc lambda ném lỗi:
+Unlike manual `ThreadLocal` management, `ScopedValue` automatically restores the binding after `run`/`call`, even when the lambda throws an error:
 
 ```java
 // ScopeLife.java
@@ -430,7 +430,7 @@ public class ScopeLife {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 req-1
@@ -438,11 +438,11 @@ Caught: business failure
 Is bound? false
 ```
 
-Dọn binding do API thực hiện **không** tự dọn database transaction, file handle, span, MDC hay tài nguyên bên ngoài. Mỗi hệ thống quản lý tài nguyên vẫn cần `try-with-resources`/`finally` và ranh giới lifecycle riêng.
+Binding cleanup performed by the API **does not** automatically clean up database transactions, file handles, spans, MDC, or external resources. Each resource-management system still requires its own `try-with-resources`/`finally` and lifecycle boundaries.
 
-### 5.2. Rebinding trong phạm vi lồng nhau
+### 5.2. Rebinding in Nested Scopes
 
-Trong một scope hiện có, bạn có thể tạo binding mới cho **cùng key** trong một scope con. Sau scope con, binding ngoài được phục hồi:
+Within an existing scope, you can create a new binding for the **same key** in a child scope. After the child scope exits, the outer binding is restored:
 
 ```java
 // NestedScope.java
@@ -466,7 +466,7 @@ public class NestedScope {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 outer
@@ -475,28 +475,28 @@ outer
 false
 ```
 
-Rebinding dùng cho một nhu cầu **có chủ đích** như luồng nghiệp vụ phụ được ủy quyền. **Không biến rebinding thành cách “đổi tenant” tùy tiện giữa request**. Một đoạn code sâu trong tầng repository không nên tự bind `tenantId` khác để vượt qua quyền truy cập; quyền thay đổi tenant phải được kiểm chứng tại một biên tin cậy.
+Rebinding is meant for an **intentional** need such as an authorized sub-flow. **Do not turn rebinding into an arbitrary way to "switch tenants" mid-request.** Code deep in the repository layer should never rebind a different `tenantId` to bypass access control; tenant-switching authority must be verified at a trust boundary.
 
-### 5.3. Không bound, bound null và lỗi dùng sai
+### 5.3. Unbound Keys, Null Bindings, and Misuse
 
-- Gọi `get()` khi key chưa bind sẽ ném `NoSuchElementException`. Đó là tín hiệu hữu ích nếu service **bắt buộc** được gọi bên trong request scope.
-- `orElse(defaultValue)` phù hợp cho dữ liệu **thực sự optional**; không dùng default tenant hoặc default “admin” để che lỗi chưa bind ngữ cảnh.
-- API `where(key, null)` có thể tạo binding với giá trị `null`. `isBound()` vẫn có thể trả `true` dù `get()` trả `null`. Do đó thiết kế context này dùng `Objects.requireNonNull(context)` và record có các trường bắt buộc không rỗng.
-- Không dùng `ScopedValue.newInstance()` trong mỗi request để tạo **khóa mới**; key nên có định danh ổn định, được giữ riêng trong lớp quản lý. Mỗi request chỉ tạo giá trị `RequestContext` mới rồi bind nó.
+- Calling `get()` when a key is unbound throws `NoSuchElementException`. That is a useful signal if a service **must** be invoked inside a request scope.
+- `orElse(defaultValue)` is appropriate for **truly optional** data; never use a default tenant or default `"admin"` to mask a missing context binding.
+- `where(key, null)` can create a binding with a `null` value. `isBound()` can still return `true` even though `get()` returns `null`. Hence this context design uses `Objects.requireNonNull(context)` and a record with required non-blank fields.
+- Do not call `ScopedValue.newInstance()` per request to create a **new key**; a key should have a stable identity kept private inside the context manager. Each request only creates a new `RequestContext` value and binds it.
 
-## 6. Truy cập dữ liệu và cách ly tenant: binding không thay authorization
+## 6. Data Access and Tenant Isolation: Binding Does Not Replace Authorization
 
-Một ngữ cảnh request có `tenantId` giúp các lớp service/repository biết tenant đang được phục vụ. Nhưng việc **đọc được tenant từ `ScopedValue` không tự bảo vệ dữ liệu**. Chính ranh giới truy cập phải thi hành các kiểm tra cần thiết.
+A request context carrying `tenantId` tells service/repository layers which tenant is being served. However, **being able to read the tenant from `ScopedValue` does not automatically protect data**. The access boundary itself must enforce the required checks.
 
-### 6.1. Giữ tham số nghiệp vụ rõ ràng
+### 6.1. Keep Business Parameters Explicit
 
 ```java
 Order findOrder(String orderId);
 ```
 
-`orderId` là tham số nghiệp vụ, nên truyền rõ trong chữ ký. Correlation ID lại thường là cross-cutting concern, có thể được đọc ở logging adapter; tenant đã qua kiểm tra được đọc ở repository/transaction boundary. Một số API domain cần tenant một cách tường minh để làm rõ hợp đồng, vẫn nên truyền `tenantId` nếu điều đó giúp bảo đảm correctness hoặc unit test dễ hiểu hơn. **Không dùng `ScopedValue` để giấu mọi tham số.**
+`orderId` is a business parameter, so pass it explicitly in the signature. A correlation ID, on the other hand, is typically a cross-cutting concern read by a logging adapter; the verified tenant is read at the repository/transaction boundary. Some domain APIs require the tenant explicitly to clarify the contract—in that case, still pass `tenantId` if it improves correctness or makes unit tests clearer. **Do not use `ScopedValue` to hide all parameters.**
 
-Một repository đọc đơn hàng cần lọc theo **tenant và order**, ví dụ:
+A repository reading an order needs to filter by **tenant and order**, for example:
 
 ```sql
 SELECT order_id, status
@@ -505,36 +505,36 @@ WHERE tenant_id = :tenant_id
   AND order_id = :order_id;
 ```
 
-`:tenant_id` phải có nguồn gốc từ context **đã được cấp quyền**; `:order_id` là dữ liệu nghiệp vụ. Dùng parameterized query/prepared statements, không ghép chuỗi đầu vào vào SQL. Với JPA, JDBC, R2DBC và cache layer, cần kiểm chứng các data access paths đều áp dụng tenant filter. Có thể dùng thêm Row-Level Security của database phù hợp hệ quản trị để phòng vệ nhiều lớp; `ScopedValue` không tự thiết lập RLS.
+`:tenant_id` must originate from an **authorized** context; `:order_id` is business data. Use parameterized queries / prepared statements—never concatenate input strings into SQL. Across JPA, JDBC, R2DBC, and caching layers, verify that every data access path applies the tenant filter. Database Row-Level Security appropriate to your DBMS can add defense in depth; `ScopedValue` does not configure RLS on its own.
 
-### 6.2. Các đường rò dữ liệu ngoài database
+### 6.2. Non-Database Data Leak Paths
 
-| Hệ thống | Phải tách theo tenant khi nào? | Ví dụ |
+| System | When must it be partitioned by tenant? | Example |
 | --- | --- | --- |
-| Cache | Khi resource ID có thể trùng giữa tenants | Key gồm tenant + resource ID |
-| Idempotency | Khi nhiều tenant dùng cùng client idempotency key | Namespace theo tenant |
-| Object storage | Khi object key có thể trùng hoặc bucket dùng chung | Prefix/chính sách IAM riêng |
-| Message routing | Khi worker tiêu thụ nhiều tenant | Tenant trong metadata được xác minh ở consumer |
-| Audit | Khi log/audit chứa chủ thể và tài nguyên | Giới hạn quyền đọc và retention |
-| Database session | Khi dùng session variable/role cho RLS | Set và reset trạng thái theo transaction/connection |
+| Cache | When resource IDs can collide across tenants | Key includes tenant + resource ID |
+| Idempotency | When multiple tenants use the same client idempotency key | Namespace by tenant |
+| Object storage | When object keys can collide or buckets are shared | Dedicated prefixes / IAM policies |
+| Message routing | When workers consume multiple tenants | Tenant in metadata verified at consumer |
+| Audit | When logs/audits contain subject and resource | Restrict read permissions and retention |
+| Database session | When using session variables/roles for RLS | Set and reset state per transaction/connection |
 
-Ví dụ cache key `order:ORD-42` có thể trả dữ liệu sai nếu hai tenant cùng có đơn hàng `ORD-42`. Một cấu trúc nội bộ `tenant-a:order:ORD-42` giúp phân biệt phạm vi; nhưng không nên lộ những ID này qua API công khai nếu chúng là dữ liệu nhạy cảm.
+For example, a cache key `order:ORD-42` could return the wrong data if two tenants both have an order `ORD-42`. An internal structure like `tenant-a:order:ORD-42` separates scopes; however, do not expose these internal IDs through public APIs if they are sensitive.
 
-### 6.3. Không rebind sang tenant khác để né kiểm tra
+### 6.3. Never Rebind to Another Tenant to Bypass Checks
 
-Rebinding là hành vi **được phép về cú pháp Java**, nhưng người viết mã phải kiểm tra quyền trước khi đổi context:
+Rebinding is **syntactically legal in Java**, so developers must verify permissions before switching contexts:
 
 ```java
-// Anti-pattern: code không qua authorization tự thay tenant.
+// Anti-pattern: unauthorized code switches the tenant itself.
 ScopedValue.where(CURRENT, unverifiedOtherTenantContext)
         .run(() -> repository.readAll());
 ```
 
-Nếu có use case admin thực sự phải chuyển tenant, thiết kế một **entry point có authorization riêng**, audit nguyên nhân, phạm vi và tài nguyên. Chỉ expose các API binder cho thành phần tin cậy; một private key kết hợp code review/encapsulation giúp giảm khả năng giả mạo ngữ cảnh, nhưng không phải sandbox chống mọi mã độc trong cùng JVM.
+If there is a genuine admin use case requiring a tenant switch, design a **dedicated authorized entry point** and audit the reason, scope, and resource. Expose binder APIs only to trusted components; combining a private key with code review/encapsulation reduces the chance of context spoofing, though it is not a sandbox against malicious code running in the same JVM.
 
-## 7. Propagation đồng bộ và bất đồng bộ
+## 7. Synchronous and Asynchronous Propagation
 
-### 7.1. Trong cùng thread: phương thức gọi lồng nhau nhìn thấy binding
+### 7.1. Same Thread: Nested Method Calls See the Binding
 
 ```java
 ScopedValue.where(CURRENT, context).run(() -> {
@@ -542,13 +542,13 @@ ScopedValue.where(CURRENT, context).run(() -> {
 });
 ```
 
-Nếu toàn bộ xử lý trên **cùng thread** bên trong dynamic extent, các phương thức sâu hơn có thể đọc `CURRENT.get()`. Đó là trường hợp sử dụng chính của `ScopedValue`.
+As long as all processing stays on the **same thread** inside the dynamic extent, deeper methods can read `CURRENT.get()`. That is the primary use case for `ScopedValue`.
 
-Nhưng callback của web framework có thể đổi thread, và một đoạn xử lý có thể tiếp tục sau khi `run` kết thúc. Với reactive pipelines như Reactor, cần dùng **context mechanism của framework** và bridge được hỗ trợ. Đừng mặc định gọi `ScopedValue.get()` trên bất kỳ thread nào cũng sẽ thấy request gốc.
+However, web framework callbacks can switch threads, and parts of processing may continue after `run` finishes. For reactive pipelines such as Reactor, use the **framework's context mechanism** and supported bridges. Never assume calling `ScopedValue.get()` on any thread will see the original request.
 
-### 7.2. ExecutorService không tự kế thừa binding
+### 7.2. ExecutorService Does Not Automatically Inherit Bindings
 
-Ví dụ chạy trên JDK 25, không cần API preview:
+Example runnable on JDK 25, no preview APIs required:
 
 ```java
 // ExecutorScopeDemo.java
@@ -583,47 +583,47 @@ public class ExecutorScopeDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 false
 req-42
 ```
 
-Thread pool worker không thấy binding tạo ở thread gửi. Ở task thứ hai, chương trình **capture** giá trị rồi mở binding mới trong worker. Với request thực, capture **immutable `RequestContext`** nếu cần, và giữ các tác vụ này trong lifecycle request có kiểm soát. Mẫu trên chờ `Future.get()` trước khi scope ngoài kết thúc, tránh để các task sở hữu quyền request chạy vô hạn.
+The thread pool worker does not see the binding created on the submitting thread. In the second task, the program **captures** the value and opens a new binding inside the worker. For real requests, capture the **immutable `RequestContext`** if needed, and keep these tasks within a controlled request lifecycle. The pattern above awaits `Future.get()` before the outer scope ends, avoiding tasks that hold request privileges indefinitely.
 
-### 7.3. Virtual threads và Structured Concurrency
+### 7.3. Virtual Threads and Structured Concurrency
 
-`ScopedValue` có thể được bind trong virtual thread giống như platform thread, nhưng việc tạo thread/virtual thread tùy ý **không bảo đảm tự kế thừa ngữ cảnh**. API `StructuredTaskScope` cung cấp cơ chế kế thừa scoped bindings với các subtasks có vòng đời được quản lý, **nhưng `StructuredTaskScope` vẫn là preview ở Java 25**. Vì yêu cầu chỉ dùng kiến thức đã hoàn thiện, bài này **không đưa API preview vào mã chạy chính**.
+`ScopedValue` can be bound in a virtual thread just like in a platform thread, but spawning arbitrary threads/virtual threads **does not guarantee automatic context inheritance**. The `StructuredTaskScope` API provides inheritance of scoped bindings for subtasks with managed lifetimes, **but `StructuredTaskScope` is still preview in Java 25**. Because this lesson uses only finalized features, it **does not include preview APIs in the main runnable code**.
 
-Một tác vụ `CompletableFuture.supplyAsync` hoặc `ExecutorService.submit` cũng không tự nhận `ScopedValue` từ thread submit. Cần chọn cách truyền context tường minh hoặc adapter chính thức của framework, rồi mở lại scope nơi task chạy nếu phù hợp.
+A `CompletableFuture.supplyAsync` or `ExecutorService.submit` task likewise does not automatically receive a `ScopedValue` from the submitting thread. Choose explicit context passing or an official framework adapter, then reopen the scope where the task runs if appropriate.
 
-### 7.4. Sau response hoặc qua message queue
+### 7.4. After the Response or Across a Message Queue
 
-Một background job không nên tiếp tục sử dụng toàn bộ `Caller`/permissions của HTTP request sau khi response đã hoàn thành, vì quyền có thể thay đổi và job thuộc vòng đời khác.
+A background job should not continue using the full `Caller`/permissions of an HTTP request after the response has completed, because permissions may change and the job has a different lifecycle.
 
-Đối với queue hoặc job scheduler:
+For queues or job schedulers:
 
-1. Lưu một message/job payload tối thiểu, đã chuẩn hóa (ví dụ correlation ID, tenant selector, task type) và không chứa raw JWT/secret.
-2. Consumer xác minh nguồn message, quyền của service identity và quyền xử lý tenant tại **thời điểm tiêu thụ**.
-3. Tạo `JobContext` phù hợp, bind một scope **mới** cho lần xử lý job.
-4. Dọn lifecycle của transaction, log MDC, spans và resource độc lập với `ScopedValue`.
-5. Với request đi qua HTTP/gRPC giữa các process, dùng headers và distributed tracing propagation được phép; **ScopedValue binding không vượt qua network**.
+1. Persist a minimal, normalized message/job payload (e.g., correlation ID, tenant selector, task type) without raw JWTs or secrets.
+2. Have the consumer verify the message source, the service identity's permissions, and tenant processing rights at **consumption time**.
+3. Construct an appropriate `JobContext` and bind a **new** scope for the job execution.
+4. Clean up the lifecycle of transactions, log MDC, spans, and resources independently of `ScopedValue`.
+5. For requests crossing HTTP/gRPC between processes, use allowed headers and distributed tracing propagation; **`ScopedValue` bindings do not cross the network**.
 
-| Mẫu thực thi | Khuyến nghị |
+| Execution Pattern | Recommendation |
 | --- | --- |
-| Controller → service → repository đồng bộ cùng thread | `ScopedValue` là lựa chọn hợp lý cho cross-cutting context |
-| Executor ngắn, chờ hoàn tất trong request | Capture immutable context, rebind có kiểm soát |
-| Reactive/continuation đổi thread | Framework context propagation |
-| Async job có lifecycle độc lập | Job identity + message metadata, xác minh quyền và mở scope mới |
-| Nhiều process/service | Protocol headers và trace propagation; không dùng in-JVM binding làm giao thức |
-| Task cần quyền khác | Service principal/quyền riêng, không giả định quyền request |
+| Synchronous controller → service → repository on same thread | `ScopedValue` is a sound choice for cross-cutting context |
+| Short executor task awaited within the request | Capture immutable context, rebind in a controlled manner |
+| Reactive/continuation switching threads | Framework context propagation |
+| Async job with independent lifecycle | Job identity + message metadata, re-verify permissions and open a new scope |
+| Multiple processes/services | Protocol headers and trace propagation; do not treat in-JVM bindings as a protocol |
+| Task requiring different permissions | Dedicated service principal/permissions; do not assume request privileges |
 
-## 8. Correlation ID, logs, traces và metrics: liên kết nhưng không đánh đồng
+## 8. Correlation ID, Logs, Traces, and Metrics: Link Without Equating
 
-### 8.1. Correlation ID không phải trace ID
+### 8.1. Correlation ID Is Not Trace ID
 
-Một request có thể mang:
+A request may carry:
 
 ```text
 correlationId = req-42
@@ -631,16 +631,16 @@ traceId       = 9f6cf33ea95c492da9e81004f0ce8a71
 spanId        = d1e1f66234be0a3c
 ```
 
-Correlation ID là định danh ứng dụng dùng để tìm log/audit liên quan. Trace ID/span ID thuộc tracing system, cần exporter, sampling, context propagation và backend tương ứng. Có binding `ScopedValue` không chứng minh trace collector đang nhận được dữ liệu.
+A correlation ID is an application identifier used to find related logs and audits. Trace ID and span ID belong to the tracing system and require the corresponding exporter, sampling, context propagation, and backend. Having a `ScopedValue` binding does not prove that a trace collector is receiving data.
 
-Nếu chuyển correlation ID qua HTTP headers, giới hạn ký tự/độ dài như ở `RequestBoundaryDemo`. Dùng tracing libraries được hỗ trợ để truyền trace headers và tạo spans; không tự coi correlation ID là parent trace ID.
+If passing a correlation ID through HTTP headers, restrict characters and length as in `RequestBoundaryDemo`. Use supported tracing libraries to propagate trace headers and create spans; do not treat the correlation ID as a parent trace ID.
 
-### 8.2. ScopedValue không tự đi vào MDC
+### 8.2. ScopedValue Does Not Automatically Populate MDC
 
-Loggers sử dụng **MDC (Mapped Diagnostic Context)** thường có cơ chế riêng. Cần adapter và cleanup; ví dụ với **SLF4J** (thư viện bên ngoài Java SE):
+Loggers using **MDC (Mapped Diagnostic Context)** normally have their own mechanism. An adapter and cleanup are required; for example, with **SLF4J** (an external library outside Java SE):
 
 ```java
-// Snippet trong application đã tích hợp SLF4J.
+// Snippet in an application already integrated with SLF4J.
 RequestContext ctx = RequestScope.current();
 
 try (var ignored = org.slf4j.MDC.putCloseable(
@@ -649,38 +649,38 @@ try (var ignored = org.slf4j.MDC.putCloseable(
 }
 ```
 
-`MDC.putCloseable` quản lý một entry tương ứng của MDC khi block kết thúc, nhưng **không tự truyền MDC hoặc ScopedValue qua thread khác**. Khi code reactive hoặc executor đổi thread, kiểm tra cơ chế log/tracing context của framework thực.
+`MDC.putCloseable` manages its corresponding MDC entry when the block exits, but it **does not automatically propagate MDC or `ScopedValue` across other threads**. When reactive code or executors switch threads, inspect the actual framework's logging/tracing context mechanism.
 
-Không log nguyên `RequestContext.toString()`: record có thể chứa tenant ID, subject ID và permission list. Chỉ log những trường được cho phép với quyền truy cập, redaction và retention phù hợp.
+Never log raw `RequestContext.toString()`: the record may contain a tenant ID, subject ID, and permission list. Log only permitted fields with appropriate access control, redaction, and retention.
 
-### 8.3. Không đưa per-request IDs vào Prometheus labels
+### 8.3. Never Put Per-Request IDs in Prometheus Labels
 
-| Thuộc tính | Structured logs | Trace attributes | Metric labels |
+| Attribute | Structured logs | Trace attributes | Metric labels |
 | --- | --- | --- | --- |
-| `correlationId` | Có thể ghi nếu qua kiểm tra ký tự | Có thể đưa vào theo policy | **Không**: high cardinality |
-| `tenantId` | Chỉ khi có mục đích, kiểm soát quyền | Cân nhắc tính nhạy cảm | **Không mặc định**; dễ gây cardinality/rò rỉ |
-| `caller.subjectId` | Chỉ audit có bảo vệ | Hạn chế | **Không** |
-| `permissions` hoặc raw token | Không log trọn bộ | Không | **Không** |
-| `operation`, `result`, `environment` | Thường phù hợp | Thường phù hợp | Thường phù hợp vì tập giá trị giới hạn |
+| `correlationId` | May be logged if character-validated | May be attached per policy | **No**: high cardinality |
+| `tenantId` | Only when purposeful and access-controlled | Consider sensitivity | **Not by default**; risks cardinality/leakage |
+| `caller.subjectId` | Protected audit logs only | Restricted | **No** |
+| `permissions` or raw token | Do not log in full | No | **No** |
+| `operation`, `result`, `environment` | Usually suitable | Usually suitable | Usually suitable due to bounded value sets |
 
-`ScopedValue` không mã hóa giá trị. Đặc biệt, việc mọi service đều dễ đọc `caller` không có nghĩa có thể tự động ghi tất cả dữ liệu caller vào logs, metrics hoặc baggage.
+`ScopedValue` does not encrypt values. In particular, the fact that every service can easily read `caller` does not mean you can automatically dump all caller data into logs, metrics, or baggage.
 
-## 9. Tích hợp với ứng dụng thật mà không vượt quá phạm vi của ScopedValue
+## 9. Integrating into Real Applications Without Overstepping ScopedValue's Scope
 
-### 9.1. Chọn điểm đặt binding
+### 9.1. Choosing Where to Place the Binding
 
-Với một ứng dụng dùng servlet/MVC, điểm đặt binding thường là lớp **request adapter** sau khi authentication và tenant authorization đã xác định trusted identity, nhưng trước khi gọi controller/use case đồng bộ. Cần bảo đảm:
+In a servlet/MVC application, the binding point is typically the **request adapter** layer after authentication and tenant authorization have established a trusted identity, but before invoking the synchronous controller/use case. Ensure that:
 
-- Authentication và tenant selector validation đã hoàn tất.
-- Toàn bộ xử lý đồng bộ cần context nằm trong lambda `run/call`, kể cả error path và audit cần thiết.
-- Binding đóng trước khi thread phục vụ request được trả về pool.
-- Nếu web framework có cơ chế async hoặc callback chạy ở thread khác, bridge phải được xử lý rõ ràng; không xem method `filterChain.doFilter` luôn bao trùm mọi asynchronous completion.
-- Log/MDC/tracing context được đóng và khôi phục bằng cơ chế riêng của chúng.
+- Authentication and tenant selector validation have completed.
+- All synchronous processing needing the context executes inside the `run/call` lambda, including error paths and required auditing.
+- The binding closes before the request-serving thread returns to the pool.
+- If the web framework uses async mechanisms or callbacks running on other threads, bridging is handled explicitly; do not assume `filterChain.doFilter` wraps every asynchronous completion.
+- Log/MDC/tracing contexts are closed and restored using their own mechanisms.
 
-Pseudo-code thể hiện **thứ tự**, không phụ thuộc tên API cụ thể của một framework:
+Pseudocode showing **ordering**, independent of a specific framework's API names:
 
 ```java
-// PSEUDOCODE: adapter cụ thể phải tùy chỉnh cho framework.
+// PSEUDOCODE: concrete adapter must be tailored to the framework.
 VerifiedIdentity caller = authenticateAndVerify(request);
 String tenant = authorizeTenant(caller, request.requestedTenant());
 String id = normalizeOrGenerateCorrelationId(request.correlationHeader());
@@ -690,31 +690,31 @@ RequestContext context = buildImmutableContext(id, tenant, caller);
 return requestScope.call(context, () -> controller.process(request));
 ```
 
-Ví dụ này **không có nghĩa** tự viết một `requestScope` tuỳ ý là đã cấu hình đầy đủ Spring Security/Jakarta Servlet/Reactor. Khi tích hợp framework, dùng API lifecycle thực của framework đó, đặc biệt những phần async. Java 25 cung cấp `ScopedValue`, còn authentication middleware, request lifecycle và context bridging do ứng dụng/framework đảm nhiệm.
+This example **does not imply** that writing an arbitrary `requestScope` fully configures Spring Security, Jakarta Servlet, or Reactor. When integrating with a framework, use that framework's actual lifecycle APIs, especially for async paths. Java 25 provides `ScopedValue`, while authentication middleware, request lifecycle, and context bridging remain the responsibility of the application/framework.
 
-### 9.2. Nên dùng một context hay nhiều keys?
+### 9.2. One Context or Multiple Keys?
 
-Javadoc của Java 25 khuyến nghị **số lượng ScopedValue nhỏ**, vì cách tìm binding và cache theo thread có chi phí riêng. Với ba thuộc tính có cùng vòng đời request, một `RequestContext` record giúp cập nhật contract dễ hiểu hơn ba key rời.
+The Java 25 Javadoc recommends keeping the **number of `ScopedValue`s small**, because binding lookup and per-thread caching have their own cost. For three attributes sharing the request lifecycle, a `RequestContext` record makes the contract easier to maintain than three separate keys.
 
-Nếu có một dữ liệu khác vòng đời — ví dụ `deadline` dành riêng cho một thao tác nội bộ — có thể dùng key riêng hoặc truyền tham số tường minh thay vì nhét mọi thông tin vào `RequestContext`. Không biến context thành một “service locator” giữ connection, HTTP request body, transaction manager, mutable map hoặc object quá lớn.
+If there is a piece of data with a different lifecycle—for example, a `deadline` specific to an internal operation—you can use a separate key or pass an explicit parameter rather than stuffing everything into `RequestContext`. Do not turn the context into a "service locator" holding connections, HTTP request bodies, transaction managers, mutable maps, or oversized objects.
 
-### 9.3. Khi nào chọn ThreadLocal hoặc truyền tham số?
+### 9.3. When to Choose ThreadLocal or Explicit Parameters
 
-| Lựa chọn | Dùng khi | Rủi ro / giới hạn |
+| Option | Use when | Risks / limitations |
 | --- | --- | --- |
-| `ScopedValue<RequestContext>` | Context một chiều, bất biến, cùng dynamic scope | Không tự propagate qua thread/executor không cấu trúc; key access phải quản lý |
-| Tham số method tường minh | Dữ liệu là phần quan trọng của business contract, cần dễ test và dễ review | Nhiều tầng có thể phải nhận tham số chỉ để chuyển tiếp |
-| `ThreadLocal<T>` | Cần tương thích API/library có lifecycle đặc thù đã được kiểm soát | Mutable theo thread, phải remove/restore đúng; dễ rò khi dùng thread pool |
-| Framework context (Reactor, tracing, security context) | Reactive/async hoặc framework đã cung cấp propagation thích hợp | Không đồng nhất tự động với ScopedValue; cần adapter được hỗ trợ |
-| Message/job metadata | Qua process hoặc vòng đời request | Phải xác minh lại nguồn, quyền và dữ liệu khi consumer nhận |
+| `ScopedValue<RequestContext>` | One-way, immutable context tied to a dynamic scope | Does not propagate automatically across unstructured threads/executors; key access must be controlled |
+| Explicit method parameters | Data is central to the business contract, needs easy testing and review | Intermediate layers may have to accept parameters solely to forward them |
+| `ThreadLocal<T>` | Compatibility is required with APIs/libraries having specialized, controlled lifecycles | Mutable per thread, must be removed/restored properly; leak-prone with thread pools |
+| Framework context (Reactor, tracing, security context) | Reactive/async flows or when the framework already provides appropriate propagation | Not automatically unified with `ScopedValue`; requires a supported adapter |
+| Message/job metadata | Crossing processes or request lifetimes | Source, permissions, and data must be re-verified when the consumer receives it |
 
-`ScopedValue` không đơn giản là “ThreadLocal mới dùng cho mọi tình huống”. Nó được thiết kế cho **dữ liệu một chiều từ caller xuống callee** trong phạm vi động có quản lý, rất hợp với request context bất biến, nhưng không phù hợp làm một kho trạng thái mutable để nhiều tầng tự chỉnh sửa.
+`ScopedValue` is not simply a "new `ThreadLocal` for every situation." It is designed for **one-way data from caller to callee** within a managed dynamic scope—ideal for an immutable request context, but unsuitable as a mutable state store modified by multiple layers.
 
-## 10. Bộ kiểm thử tối thiểu cho RequestContext
+## 10. Minimum Test Suite for RequestContext
 
-### 10.1. Unit test lifecycle: bound, restored, exception
+### 10.1. Lifecycle Unit Tests: Bound, Restored, Exception
 
-Ví dụ JUnit 5, dùng riêng API `ScopedValue` chính thức:
+JUnit 5 example using only the official `ScopedValue` API:
 
 ```java
 // ScopedLifecycleTest.java
@@ -769,11 +769,11 @@ class ScopedLifecycleTest {
 }
 ```
 
-Đây là test về **lifetime của binding**. Nó không tự kiểm tra authentication, tenant isolation hay dữ liệu ngoài database.
+These tests verify **binding lifetime**. They do not by themselves verify authentication, tenant isolation, or off-database data paths.
 
-### 10.2. Test từ chối tenant không được cấp quyền
+### 10.2. Testing Rejection of Unauthorized Tenants
 
-Giả sử class `RequestBoundaryDemo` ở phần 4 đặt cùng package với test (hoặc API được export có chủ đích):
+Assuming `RequestBoundaryDemo` from Section 4 is in the same package as the test (or intentionally exported):
 
 ```java
 import java.util.Set;
@@ -816,11 +816,11 @@ class RequestBoundaryTest {
 }
 ```
 
-Các tests trên chỉ chứng minh logic boundary **được minh họa trong code**. Khi dùng hệ thống thật, cần integration test với authentication middleware, tenant-aware repository và dữ liệu của hai tenant có cùng `orderId`. Test phải bảo đảm tenant A không thể đọc/sửa tài nguyên của tenant B ngay cả khi cache, message consumer hoặc code path khác được kích hoạt.
+The tests above only verify the boundary logic **illustrated in the snippet**. In a real system, you need integration tests with authentication middleware, tenant-aware repositories, and data for two tenants sharing the same `orderId`. Tests must ensure tenant A cannot read or modify tenant B's resources even when caches, message consumers, or alternate code paths are exercised.
 
-### 10.3. Kiểm tra các thread không trộn request
+### 10.3. Verifying Threads Do Not Mix Requests
 
-Tạo hai task trên thread pool, mỗi task tự bind context khác nhau; kết quả phải giữ đúng giá trị và không rò qua lần xử lý kế tiếp:
+Submit two tasks to a thread pool, each binding its own context; results must preserve their respective values and not leak into subsequent work:
 
 ```java
 // ConcurrentScopeTest.java
@@ -856,45 +856,45 @@ class ConcurrentScopeTest {
 }
 ```
 
-Kết quả của hai tasks có thể hoàn thành theo bất kỳ thứ tự nào; do mỗi task tự bind rồi đóng scope, `nextTask` không được thấy một giá trị còn sót lại. Thử nghiệm này hữu ích nhưng chưa thay thế load/stress test các đường xử lý có thread hopping và cancellation.
+The two tasks may finish in any order; because each task binds and closes its own scope, `nextTask` must not observe a leftover value. This check is useful, though it does not replace load/stress tests for paths involving thread hopping and cancellation.
 
-### 10.4. Kiểm thử logging, async và tenant isolation ở staging
+### 10.4. Staging Tests for Logging, Async, and Tenant Isolation
 
-Một bộ kiểm tra tối thiểu nên có:
+A minimal suite should verify:
 
-1. Request thiếu auth → từ chối trước binding.
-2. Auth hợp lệ nhưng tenant không được cấp quyền → 403 hoặc lỗi quyền tương ứng, không trả dữ liệu.
-3. Correlation header dài/chứa newline → bị thay bằng ID an toàn; không ghi raw header vào log.
-4. Hai requests liên tiếp trên cùng worker thread → log/audit không mang correlation ID hoặc tenant của request trước.
-5. Có exception ở service → scope kết thúc; transaction và MDC được dọn độc lập.
-6. Async task không được cấu hình propagation → có báo thiếu context rõ, không fallback sang tenant mặc định.
-7. Job từ queue → identity được xác minh lại, mở một `JobContext` mới.
-8. Repository/cache → dữ liệu giữa tenant A/B không lẫn khi `orderId` trùng.
-9. Logging/tracing → không lộ permissions/subject tokens; metric labels không có correlation ID.
-10. Test với JDK 25 compiler và source level 25, không dựa vào API preview.
+1. Request missing auth → rejected before binding.
+2. Valid auth but unauthorized tenant → 403 or corresponding permission error, no data returned.
+3. Oversized correlation header or one containing newlines → replaced with a safe ID; raw header never written to logs.
+4. Two consecutive requests on the same worker thread → logs/audits never carry the previous request's correlation ID or tenant.
+5. Service exception → scope ends; transaction and MDC are cleaned up independently.
+6. Async task without configured propagation → clearly reports missing context rather than falling back to a default tenant.
+7. Job from a queue → identity is re-verified and a fresh `JobContext` is opened.
+8. Repository/cache → data between tenants A and B never mixes when `orderId` collides.
+9. Logging/tracing → no exposure of permissions or subject tokens; metric labels contain no correlation IDs.
+10. Tested with the JDK 25 compiler and source level 25, without relying on preview APIs.
 
-## 11. Bảng chẩn đoán lỗi
+## 11. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| `NoSuchElementException` từ `CURRENT.get()` | Gọi service ngoài scope hoặc trên thread khác | Truy lần caller; kiểm tra scope boundary và thread hop |
-| `isBound() == true` nhưng `get() == null` | Code đã bind `null` | Chặn context null, dùng record invariant |
-| Tenant của request trước xuất hiện ở request mới | Dùng `ThreadLocal`/MDC không dọn, static mutable state hoặc wrapper sai | Phân biệt giá trị trong ScopedValue và MDC; test với reused threads |
-| Correlation ID biến mất trong `CompletableFuture` | Executor không tự inherit binding | Capture/rebind có kiểm soát hoặc dùng framework context |
-| Trace có ID khác correlation ID | Hai cơ chế định danh khác nhau | Đối chiếu trace propagation, không tự ép chúng giống nhau |
-| Auth đã qua nhưng vẫn truy cập nhầm tenant | Tenant selector chưa được authorize; repo/cache không phân vùng | Kiểm tra trust boundary và data access policy |
-| Endpoint có log request nhưng không có trace | Sampling/exporter/tracing instrumentation lỗi | Tách kiểm tra tracing khỏi ScopedValue |
-| Metrics tăng time series quá nhiều | Đưa correlationId/userId/tenantId high-cardinality vào labels | Dùng tags hữu hạn, chuyển chi tiết vào audit/log phù hợp |
-| Không thấy context trong request reactive | Thread đổi trong pipeline | Dùng framework context/adapter, không giả định cùng thread |
-| Job sau response dùng quyền người gọi cũ | Giữ `Caller` snapshot quá vòng đời | Dùng service identity, re-authorize job |
-| `ScopedValue.where` không biên dịch | JDK/source level cũ hoặc copy ví dụ preview không tương thích | Kiểm tra `java --version`, `javac --version` và API Java 25 |
-| `StructuredTaskScope` yêu cầu `--enable-preview` | Structured concurrency vẫn preview ở Java 25 | Không dùng preview trong baseline sản xuất nếu chưa cho phép |
+| `NoSuchElementException` from `CURRENT.get()` | Service called outside a scope or on a different thread | Trace callers; inspect scope boundaries and thread hops |
+| `isBound() == true` but `get() == null` | Code bound `null` | Reject null contexts; enforce record invariants |
+| Previous request's tenant appears in new request | Uncleaned `ThreadLocal`/MDC, static mutable state, or buggy wrapper | Distinguish values in `ScopedValue` vs. MDC; test with reused threads |
+| Correlation ID disappears inside `CompletableFuture` | Executor does not auto-inherit bindings | Controlled capture/rebind or use framework context |
+| Trace has a different ID than correlation ID | Two distinct identification mechanisms | Inspect trace propagation; do not force them to be identical |
+| Auth passes yet wrong tenant is accessed | Tenant selector was not authorized; repo/cache not partitioned | Inspect trust boundaries and data access policies |
+| Endpoint logs requests but produces no traces | Sampling/exporter/tracing instrumentation misconfiguration | Separate tracing checks from `ScopedValue` |
+| Metrics explode in time series count | High-cardinality `correlationId`/`userId`/`tenantId` placed in labels | Use bounded tags; move details to appropriate audits/logs |
+| Context missing in reactive requests | Thread switches inside the pipeline | Use framework context/adapters; do not assume same thread |
+| Post-response job uses old caller privileges | `Caller` snapshot kept beyond its lifecycle | Use a service identity and re-authorize the job |
+| `ScopedValue.where` fails to compile | Older JDK/source level or incompatible preview snippet | Check `java --version`, `javac --version`, and Java 25 API |
+| `StructuredTaskScope` requires `--enable-preview` | Structured concurrency is still preview in Java 25 | Do not use preview in production baselines unless approved |
 
-## 12. Tình huống thực hành: một API đơn hàng đa tenant
+## 12. Practical Scenario: A Multi-Tenant Order API
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Một API giả định nhận:
+A hypothetical API receives:
 
 ```text
 GET /tenants/tenant-a/orders/ORD-100
@@ -902,17 +902,17 @@ Authorization: Bearer [token]
 X-Correlation-ID: req-42
 ```
 
-Ký hiệu `[token]` chỉ là placeholder minh họa, không phải token thật. Authentication middleware xác minh token và trả về `subjectId=user-7`, quyền `orders:read`, được phép đọc `tenant-a`. Request boundary tạo `RequestContext` và chạy use case trong một scope. Repository phải truy vấn cặp `tenant_id + order_id`; logs sử dụng correlation ID đã validate; tracing bridge được xử lý riêng.
+`[token]` is merely an illustrative placeholder, not a real token. Authentication middleware verifies the token and returns `subjectId=user-7`, permission `orders:read`, authorized for `tenant-a`. The request boundary constructs `RequestContext` and executes the use case inside a scope. The repository must query the pair `tenant_id + order_id`; logs use the validated correlation ID; tracing bridging is handled separately.
 
-**Luồng đúng:**
+**Correct flow:**
 
 ```mermaid
 flowchart TD
-    A["Request + token"] --> B{"Authentication hợp lệ?"}
-    B -->|"Không"| X["401 / reject"]
-    B -->|"Có"| C{"Tenant được quyền truy cập?"}
-    C -->|"Không"| Y["403 / reject"]
-    C -->|"Có"| D["Validate correlation ID"]
+    A["Request + token"] --> B{"Authentication valid?"}
+    B -->|"No"| X["401 / reject"]
+    B -->|"Yes"| C{"Tenant authorized?"}
+    C -->|"No"| Y["403 / reject"]
+    C -->|"Yes"| D["Validate correlation ID"]
     D --> E["Immutable RequestContext"]
     E --> F["ScopedValue.where(...).call(use case)"]
     F --> G["Permission check + tenant-aware repository"]
@@ -920,58 +920,55 @@ flowchart TD
     H --> I["Scope auto restored"]
 ```
 
-Giả sử có hai yêu cầu liên tiếp trên cùng platform thread: request A thuộc `tenant-a` và request B thuộc `tenant-b`. Khi `A` kết thúc, binding của A được khôi phục; khi B được bind, service phải thấy **chỉ ngữ cảnh B**. Nếu MDC còn hiển thị ID của A, nguyên nhân có thể là **MDC cleanup**, không phải việc `ScopedValue` giữ binding cũ.
+Suppose two consecutive requests run on the same platform thread: request A for `tenant-a` and request B for `tenant-b`. When `A` finishes, A's binding is restored; when B is bound, the service must see **only context B**. If MDC still shows A's ID, the cause is likely **MDC cleanup**, not `ScopedValue` retaining the old binding.
 
-### 12.2. Diễn tập sự cố
+### 12.2. Incident Drills
 
-1. Client thay `tenant-a` bằng `tenant-b` dù identity chỉ được cấp `tenant-a`. Kỳ vọng **từ chối trước khi bind**.
-2. Client gửi correlation ID chứa `\\n` và dài 500 ký tự. Kỳ vọng **server sinh ID mới**, không dùng raw header làm log key.
-3. Use case ném `IllegalStateException` giữa chừng. Kỳ vọng exception vẫn lan truyền theo xử lý HTTP, `ScopedValue` không còn bound ngoài scope.
-4. Service đẩy tác vụ lên executor nhưng không capture/rebind. Kỳ vọng worker **không thấy context**; không tự lấy tenant mặc định.
-5. Có cache key chỉ gồm `orderId`. Kỳ vọng test hai tenant có cùng `orderId` phát hiện lỗi cách ly dù ScopedValue binding đúng.
-6. Job chạy sau response dùng lại `Caller` cũ. Kỳ vọng thiết kế sửa bằng service identity và authorization theo lifecycle job.
+1. Client replaces `tenant-a` with `tenant-b` even though the identity is only granted `tenant-a`. Expect **rejection before binding**.
+2. Client sends a 500-character correlation ID containing `\\n`. Expect **server to generate a new ID** and not use the raw header as a log key.
+3. Use case throws `IllegalStateException` midway. Expect the exception to propagate per HTTP handling and `ScopedValue` to no longer be bound outside the scope.
+4. Service submits a task to an executor without capture/rebind. Expect the worker **not to see the context** and not to fall back to a default tenant.
+5. A cache key contains only `orderId`. Expect a test with two tenants having the same `orderId` to catch the isolation bug even though the `ScopedValue` binding is correct.
+6. A post-response job reuses the old `Caller`. Expect the design fix to use a service identity and authorization aligned with the job lifecycle.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao nên dùng một `ScopedValue<RequestContext>` thay cho ba key riêng trong phần lớn request handlers?
-2. `correlationId` và `traceId` khác nhau như thế nào?
-3. Một tenant ID lấy từ header có thể được bind ngay sau khi kiểm tra định dạng không? Vì sao?
-4. `record RequestContext` đã bất biến thì có tự bảo đảm tenant authorization không?
-5. `get()` và `orElseThrow(...)` giúp phát hiện service chạy ngoài scope thế nào?
-6. Khi nested scope kết thúc, binding bên ngoài thay đổi ra sao?
-7. Exception giữa `run` có làm binding tồn tại mãi không?
-8. `ExecutorService.submit` mặc định có kế thừa `ScopedValue` không?
-9. Vì sao `StructuredTaskScope` không được dùng như tính năng permanent của Java 25?
-10. Vì sao cần tenant-aware query/cache dù repository đã đọc `CURRENT.get().tenantId()`?
-11. Tại sao không đưa correlation ID vào Prometheus metric labels?
-12. Cần làm gì khi chuyển từ HTTP request sang một background job độc lập?
+1. Why use a single `ScopedValue<RequestContext>` instead of three separate keys in most request handlers?
+2. How do `correlationId` and `traceId` differ?
+3. Can a tenant ID from a header be bound immediately after format validation? Why or why not?
+4. Does an immutable `record RequestContext` automatically guarantee tenant authorization?
+5. How do `get()` and `orElseThrow(...)` help detect services running outside a scope?
+6. When a nested scope ends, what happens to the outer binding?
+7. Does an exception thrown inside `run` cause the binding to persist forever?
+8. Does `ExecutorService.submit` inherit `ScopedValue` by default?
+9. Why is `StructuredTaskScope` not used as a permanent feature of Java 25?
+10. Why are tenant-aware queries and caches still needed even when the repository reads `CURRENT.get().tenantId()`?
+11. Why should correlation IDs not be added to Prometheus metric labels?
+12. What must be done when transitioning from an HTTP request to an independent background job?
 
-## 13. Checklist triển khai và nguồn tham khảo
+## 13. Implementation Checklist and References
 
-### 13.1. Checklist code review
+### 13.1. Code Review Checklist
 
-- [ ] Toolchain, IDE và build dùng Java 25/source level phù hợp; không bật preview chỉ vì `ScopedValue`.
-- [ ] `RequestContext` chứa tối thiểu correlation ID, tenant đã được ủy quyền và caller snapshot không có raw secrets.
-- [ ] Correlation ID có giới hạn chiều dài/ký tự; invalid ID bị từ chối hoặc thay bằng ID server sinh, không gây log injection.
-- [ ] Tenant selection được **authorize** dựa trên verified identity trước khi bind.
-- [ ] ScopedValue key được giữ `private static final`, không `newInstance()` cho từng request.
-- [ ] Binder/`current()` có visibility phù hợp; code không tin cậy không được tự tạo “trusted” scope.
-- [ ] `where(...).run/call` bọc đúng synchronous processing lifetime, không giữ carrier toàn cục.
-- [ ] Exception không làm rò binding; log MDC, span, transaction và database resource có lifecycle cleanup riêng.
-- [ ] Async/executor/reactive thread hop được xử lý tường minh; job sau response có identity riêng.
-- [ ] Repository, database RLS/cache/idempotency và queue đều enforce tenant isolation.
-- [ ] Logs/traces không lộ caller permissions/secret; metrics tags có cardinality thấp.
-- [ ] Có tests cho unauthorized tenant, reused thread, nested scopes, exception, async và dữ liệu hai tenant.
+- [ ] Toolchain, IDE, and build use Java 25 / appropriate source level; preview is not enabled solely for `ScopedValue`.
+- [ ] `RequestContext` contains at minimum the correlation ID, authorized tenant, and caller snapshot with no raw secrets.
+- [ ] Correlation ID has length/character limits; invalid IDs are rejected or replaced with server-generated IDs, preventing log injection.
+- [ ] Tenant selection is **authorized** against the verified identity before binding.
+- [ ] The `ScopedValue` key is `private static final`, without calling `newInstance()` per request.
+- [ ] Binder/`current()` have appropriate visibility; untrusted code cannot create a "trusted" scope.
+- [ ] `where(...).run/call` wraps the exact synchronous processing lifetime without keeping a global carrier.
+- [ ] Exceptions do not leak bindings; log MDC, spans, transactions, and database resources have independent lifecycle cleanup.
+- [ ] Async/executor/reactive thread hops are handled explicitly; post-response jobs have their own identity.
+- [ ] Repositories, database RLS/caches/idempotency, and queues all enforce tenant isolation.
+- [ ] Logs/traces do not expose caller permissions or secrets; metric tags remain low-cardinality.
+- [ ] Tests cover unauthorized tenants, reused threads, nested scopes, exceptions, async execution, and two-tenant data isolation.
 
-### 13.2. Tài liệu chuẩn theo Java 25
+### 13.2. Official Java 25 References
 
-- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): tính năng được hoàn thiện trong Java 25, nguyên lý một chiều và phạm vi động.
-- [Java SE 25 API — java.lang.ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance`, `where`, `get`, `isBound`, `orElse`, rebinding, per-thread semantics và lưu ý inheritance.
-- [Java SE 25 API — ScopedValue.Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html): `run`, `call` và cơ chế khôi phục binding.
-- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): tính năng **preview trong Java 25**, tham khảo để hiểu giới hạn kế thừa cross-thread, không dùng trong ví dụ permanent.
-- [Java SE 25 Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): đối chiếu trạng thái của tính năng khi nâng JDK.
+- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): feature finalized in Java 25, one-way transmission and dynamic scope principles.
+- [Java SE 25 API — java.lang.ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance`, `where`, `get`, `isBound`, `orElse`, rebinding, per-thread semantics, and inheritance notes.
+- [Java SE 25 API — ScopedValue.Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html): `run`, `call`, and binding restoration mechanics.
+- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): **preview feature in Java 25**, referenced to understand cross-thread inheritance limits, not used in permanent examples.
+- [Java SE 25 Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): checking feature status when upgrading JDK versions.
 
-**Kết luận:** Với Java 25, `ScopedValue` là công cụ chính thức để chuyển một **RequestContext bất biến** qua chuỗi gọi đồng bộ trong phạm vi được quản lý. Thiết kế ngữ cảnh tốt bắt đầu từ **authentication, tenant authorization và validation của correlation ID**, sau đó mới tạo binding. Binding không thay thế cách ly dữ liệu, tracing, log context, quyền truy cập hay context propagation qua các ranh giới bất đồng bộ. Khi tách rõ trách nhiệm này và kiểm thử lifecycle chặt chẽ, ứng dụng có thể giảm tham số cross-cutting, giữ luồng xử lý dễ theo dõi và tránh rò ngữ cảnh giữa các yêu cầu.
-
-
-
+**Conclusion:** In Java 25, `ScopedValue` is the official tool for passing an **immutable `RequestContext`** through a synchronous call chain within a managed scope. Good context design starts with **authentication, tenant authorization, and correlation ID validation**, and only then creates the binding. The binding does not replace data isolation, tracing, log context, access control, or context propagation across asynchronous boundaries. By cleanly separating these responsibilities and thoroughly testing the lifecycle, applications can reduce cross-cutting parameter clutter, keep execution flows easy to follow, and prevent context leakage across requests.

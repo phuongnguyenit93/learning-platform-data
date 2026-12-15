@@ -1,33 +1,33 @@
-# DecimalFormatSymbolsProvider và bộ ký hiệu định dạng số trong Java Locale SPI
+# DecimalFormatSymbolsProvider and Number Formatting Symbol Sets in Java Locale SPI
 
-`java.text.spi.DecimalFormatSymbolsProvider` là **Service Provider Interface (SPI)** cho phép ứng dụng hoặc thư viện cung cấp bộ ký hiệu định dạng số cho những `Locale` được hỗ trợ. Những bộ ký hiệu này nằm trong đối tượng `java.text.DecimalFormatSymbols`: dấu thập phân, dấu phân nhóm, chữ số 0, dấu trừ, phần trăm, phần nghìn, biểu diễn infinity/NaN và ký hiệu tiền tệ.
+`java.text.spi.DecimalFormatSymbolsProvider` is a **Service Provider Interface (SPI)** that lets an application or library supply number formatting symbol sets for supported `Locale`s. These symbol sets live in `java.text.DecimalFormatSymbols`: decimal separator, grouping separator, zero digit, minus sign, percent sign, per-mille sign, infinity/NaN representations, and currency symbols.
 
-API `DecimalFormatSymbolsProvider` xuất hiện từ Java 6, **vẫn còn áp dụng ở Java 17+ và JDK hiện hành**. Đây là một dạng mở rộng dữ liệu locale, không phải cách tạo formatter mới hay phương pháp thay thế toàn bộ tính toán số. Trên JDK hiện đại, **CLDR là nguồn dữ liệu locale mặc định**; muốn JVM phát hiện và sử dụng provider từ ứng dụng, phải đăng ký service đúng và **cấu hình `SPI` trong `java.locale.providers`**.
+The `DecimalFormatSymbolsProvider` API was introduced in Java 6 and **remains applicable in Java 17+ and current JDKs**. It is a form of locale data extension, not a way to create a new formatter or a replacement for numeric computation. In modern JDKs, **CLDR is the default locale data source**; for the JVM to discover and use an application-supplied provider, you must register the service properly and **configure `SPI` in `java.locale.providers`**.
 
-Bài này trình bày đầy đủ:
+This guide covers in full:
 
-- `DecimalFormatSymbolsProvider` khác `DecimalFormatSymbols` và `DecimalFormat` như thế nào.
-- `getAvailableLocales`, `isSupportedLocale`, `getInstance(Locale)` và contract của provider.
-- Những ký hiệu quan trọng và ảnh hưởng tới format/parse.
-- Cách đóng gói service descriptor `META-INF/services`, chọn thứ tự `SPI`/`CLDR`.
-- Ví dụ **Java 17+ biên dịch, chạy và được xác minh thực tế** trên JDK 24.
-- Cách tránh recursion khi provider tự gọi `DecimalFormatSymbols.getInstance`.
-- Unicode numbering systems, ứng dụng đa luồng, JPMS, tiền tệ, parsing và các lỗi thường gặp.
+- How `DecimalFormatSymbolsProvider` differs from `DecimalFormatSymbols` and `DecimalFormat`.
+- `getAvailableLocales`, `isSupportedLocale`, `getInstance(Locale)`, and the provider contract.
+- Key symbols and their effect on formatting/parsing.
+- Packaging the `META-INF/services` descriptor and choosing `SPI`/`CLDR` ordering.
+- A **Java 17+ example compiled, run, and verified** on JDK 24.
+- How to avoid recursion when a provider calls `DecimalFormatSymbols.getInstance`.
+- Unicode numbering systems, multi-threaded applications, JPMS, currency, parsing, and common pitfalls.
 
-## 1. Ba abstraction cần phân biệt
+## 1. Three Abstractions to Distinguish
 
-| API | Vai trò | Cách dùng |
+| API | Role | Usage |
 | --- | --- | --- |
-| `DecimalFormatSymbols` | Đối tượng mutable chứa **ký hiệu** cho định dạng số. | `DecimalFormatSymbols.getInstance(locale)`, các getter/setter cho separators. |
-| `DecimalFormatSymbolsProvider` | Factory **SPI** trả bộ symbols cho locale mà nhà cung cấp khai báo hỗ trợ. | Viết subclass, đăng ký trong `META-INF/services` hoặc JPMS `provides`. |
-| `DecimalFormat` | Formatter/parser sử dụng pattern, rounding, grouping và symbols. | `new DecimalFormat("#,##0.00", symbols)`. |
-| `NumberFormat` | API nền cho định dạng số, phần trăm, tiền tệ. | `NumberFormat.getNumberInstance(locale)` hoặc các factory khác. |
-| `NumberFormatProvider` | Một **SPI riêng** cho những instance `NumberFormat`. | Không mặc nhiên bị thay thế bởi `DecimalFormatSymbolsProvider`. |
+| `DecimalFormatSymbols` | Mutable object holding **symbols** for number formatting. | `DecimalFormatSymbols.getInstance(locale)`, separator getters/setters. |
+| `DecimalFormatSymbolsProvider` | **SPI** factory returning symbol sets for locales the provider declares it supports. | Subclass it and register in `META-INF/services` or JPMS `provides`. |
+| `DecimalFormat` | Formatter/parser using patterns, rounding, grouping, and symbols. | `new DecimalFormat("#,##0.00", symbols)`. |
+| `NumberFormat` | Base API for formatting numbers, percentages, and currencies. | `NumberFormat.getNumberInstance(locale)` or other factories. |
+| `NumberFormatProvider` | A **separate SPI** for `NumberFormat` instances. | Not automatically replaced by `DecimalFormatSymbolsProvider`. |
 
-Một cách hình dung:
+One way to visualize it:
 
 ```text
-Locale zz-ZZ hoặc en-US
+Locale zz-ZZ or en-US
           |
           v
 DecimalFormatSymbols.getInstance(locale)
@@ -45,62 +45,62 @@ new DecimalFormat("#,##0.00", symbols)
       "12|345:67"
 ```
 
-Đây là sơ đồ ý tưởng, không phải trace được Java API bảo đảm. Kết quả thực tế chịu ảnh hưởng bởi locale, thứ tự các provider sources, supported locales, Unicode extensions và formatter.
+This is a conceptual diagram, not a trace guaranteed by the Java API. Actual results depend on the locale, provider source order, supported locales, Unicode extensions, and formatter.
 
-**Cần lưu ý:** `DecimalFormatSymbolsProvider` là **abstract class**, mặc dù được gọi là “service provider interface”. Nó kế thừa `java.util.spi.LocaleServiceProvider` trong `java.base`; không cần dependency ngoài JDK.
+**Note:** `DecimalFormatSymbolsProvider` is an **abstract class**, even though it is called a "service provider interface". It extends `java.util.spi.LocaleServiceProvider` in `java.base`; no external dependencies beyond the JDK are needed.
 
-## 2. Những ký hiệu do DecimalFormatSymbols chứa
+## 2. Symbols Held by DecimalFormatSymbols
 
-| Method | Ý nghĩa | Ví dụ |
+| Method | Meaning | Example |
 | --- | --- | --- |
-| `getDecimalSeparator()`, `setDecimalSeparator(char)` | Ký hiệu ngăn phần nguyên/phần thập phân. | `'.'` hoặc `','` |
-| `getGroupingSeparator()`, `setGroupingSeparator(char)` | Ký hiệu phân nhóm chữ số. | `','`, khoảng trắng, `'|'` trong demo |
-| `getZeroDigit()`, `setZeroDigit(char)` | Chữ số 0 của hệ chữ số localized phù hợp. | `'0'` |
-| `getMinusSign()`, `setMinusSign(char)` | Dấu âm. | `'-'` |
-| `getPercent()`, `setPercent(char)` | Ký hiệu phần trăm. | `'%'` |
-| `getPerMill()`, `setPerMill(char)` | Ký hiệu phần nghìn. | `'‰'` |
-| `getInfinity()`, `setInfinity(String)` | Chuỗi biểu diễn infinity. | `"∞"` |
-| `getNaN()`, `setNaN(String)` | Chuỗi biểu diễn not-a-number. | `"NaN"` |
-| `getDigit()`, `setDigit(char)` | Ký hiệu digit placeholder trong localized pattern. | `'#'` |
-| `getPatternSeparator()`, `setPatternSeparator(char)` | Ngăn cách subpattern dương/âm trong localized pattern. | `';'` |
-| `getMonetaryDecimalSeparator()`, `setMonetaryDecimalSeparator(char)` | Ký hiệu thập phân trong định dạng tiền tệ. | Có thể khác dấu thường |
-| `getMonetaryGroupingSeparator()`, `setMonetaryGroupingSeparator(char)` | Ký hiệu phân nhóm trong định dạng tiền tệ. | Có thể khác dấu thường |
-| `getCurrencySymbol()`, `setCurrencySymbol(String)` | Ký hiệu tiền tệ hiển thị. | `"$"` |
-| `getInternationalCurrencySymbol()`, `setInternationalCurrencySymbol(String)` | Mã tiền tệ quốc tế. | `"USD"` |
-| `getExponentSeparator()`, `setExponentSeparator(String)` | Ký hiệu exponent cho scientific notation. | `"E"` |
+| `getDecimalSeparator()`, `setDecimalSeparator(char)` | Symbol separating integer and fractional parts. | `'.'` or `','` |
+| `getGroupingSeparator()`, `setGroupingSeparator(char)` | Digit grouping separator. | `','`, space, `'|'` in demo |
+| `getZeroDigit()`, `setZeroDigit(char)` | Zero digit of the appropriate localized numeral system. | `'0'` |
+| `getMinusSign()`, `setMinusSign(char)` | Negative sign. | `'-'` |
+| `getPercent()`, `setPercent(char)` | Percent symbol. | `'%'` |
+| `getPerMill()`, `setPerMill(char)` | Per-mille symbol. | `'‰'` |
+| `getInfinity()`, `setInfinity(String)` | String representing infinity. | `"∞"` |
+| `getNaN()`, `setNaN(String)` | String representing not-a-number. | `"NaN"` |
+| `getDigit()`, `setDigit(char)` | Digit placeholder symbol in localized patterns. | `'#'` |
+| `getPatternSeparator()`, `setPatternSeparator(char)` | Separates positive/negative subpatterns in localized patterns. | `';'` |
+| `getMonetaryDecimalSeparator()`, `setMonetaryDecimalSeparator(char)` | Decimal symbol in currency formatting. | May differ from ordinary separator |
+| `getMonetaryGroupingSeparator()`, `setMonetaryGroupingSeparator(char)` | Grouping symbol in currency formatting. | May differ from ordinary separator |
+| `getCurrencySymbol()`, `setCurrencySymbol(String)` | Display currency symbol. | `"$"` |
+| `getInternationalCurrencySymbol()`, `setInternationalCurrencySymbol(String)` | International currency code. | `"USD"` |
+| `getExponentSeparator()`, `setExponentSeparator(String)` | Exponent symbol for scientific notation. | `"E"` |
 
-**Symbols không bao gồm mọi quy tắc:** `DecimalFormat` còn định nghĩa pattern, số chữ số thập phân, rounding mode, grouping size, prefixes/suffixes và parsing behavior. Một locale provider trả đúng dấu nhóm không có nghĩa ứng dụng đã có đúng **currency rules**, **numeric precision** hoặc **định dạng cho mục đích tính toán tài chính**.
+**Symbols do not cover all rules:** `DecimalFormat` also defines the pattern, fraction digit counts, rounding mode, grouping size, prefixes/suffixes, and parsing behavior. A locale provider returning the right grouping separator does not mean the application automatically has proper **currency rules**, **numeric precision**, or **formatting for financial calculations**.
 
-### 2.1. Pattern và ký hiệu đầu ra khác nhau
+### 2.1. Patterns and Output Symbols Are Different
 
 ```java
-// Mảnh code trong method, đã có Locale locale và import phù hợp:
+// Code snippet inside a method, with Locale locale and imports in place:
 DecimalFormatSymbols symbols = DecimalFormatSymbols.getInstance(locale);
 DecimalFormat formatter = new DecimalFormat("#,##0.00", symbols);
 String value = formatter.format(12345.67);
 ```
 
-Pattern `"#,##0.00"` được dùng theo **cú pháp non-localized**: dấu `','` và `'.'` trong pattern là ký hiệu cấu trúc. Nếu symbols chứa `grouping='|'` và `decimal=':'`, output là `"12|345:67"`. **Không cần và không được tự ý đổi pattern thành `"#|##0:00"`** khi dùng constructor `DecimalFormat(String, DecimalFormatSymbols)`.
+The pattern `"#,##0.00"` uses **non-localized syntax**: `','` and `'.'` in the pattern are structural symbols. If `symbols` contains `grouping='|'` and `decimal=':'`, the output is `"12|345:67"`. **You do not need to—and must not—change the pattern to `"#|##0:00"`** when using the `DecimalFormat(String, DecimalFormatSymbols)` constructor.
 
-Phân biệt `applyPattern` (non-localized) với `applyLocalizedPattern` (đọc ký hiệu pattern theo locale), và phân biệt pattern placeholders với ký hiệu được in. Ví dụ `'#'` trong pattern là “digit optional”, không phải ký tự muốn xuất hiện trong kết quả.
+Distinguish `applyPattern` (non-localized) from `applyLocalizedPattern` (reads pattern symbols according to the locale), and distinguish pattern placeholders from printed symbols. For instance, `'#'` in a pattern means "optional digit", not a literal character to emit in the result.
 
-### 2.2. Dữ liệu biểu diễn không phải dữ liệu tính toán
+### 2.2. Display Data Is Not Calculation Data
 
-`"12|345:67"` là **text localized**, không phải một `double` hay `BigDecimal`. Không lưu text localized làm giá trị số nguồn nếu dữ liệu phải dùng tiếp trong nhiều môi trường; giữ số ở một kiểu dữ liệu phù hợp và format khi hiển thị.
+`"12|345:67"` is **localized text**, not a `double` or `BigDecimal`. Never store localized text as the source numeric value if the data must be reused across environments; keep numbers in an appropriate numeric type and format only for display.
 
-Đối với tiền tệ, dùng `BigDecimal` cùng currency/rounding policy, không dựa vào việc symbol có vẻ đẹp để quyết định precision. Dấu thập phân cho tiền tệ có thể khác dấu thông thường; provider nên thiết lập các ký hiệu monetary tương ứng khi có yêu cầu.
+For currency, use `BigDecimal` alongside a currency/rounding policy rather than relying on a nice-looking symbol to determine precision. Monetary decimal separators can differ from ordinary ones; a provider should configure monetary symbols accordingly when needed.
 
-## 3. Hợp đồng Java của DecimalFormatSymbolsProvider
+## 3. Java Contract of DecimalFormatSymbolsProvider
 
-Class cần được khai báo:
+The class should be declared as:
 
 ```java
 public final class MyProvider extends DecimalFormatSymbolsProvider {
-    // getAvailableLocales() và getInstance(Locale)
+    // getAvailableLocales() and getInstance(Locale)
 }
 ```
 
-Đây là skeleton minh họa; chưa đầy đủ import hoặc method implementation. Provider phải là class concrete có thể được runtime tải và khởi tạo theo quy tắc ServiceLoader/module.
+This is an illustrative skeleton; imports and method implementations are omitted. The provider must be a concrete class that the runtime can load and instantiate according to `ServiceLoader`/module rules.
 
 ### 3.1. `getAvailableLocales()`
 
@@ -114,14 +114,14 @@ public Locale[] getAvailableLocales() {
 }
 ```
 
-- Method trả array các locale provider tuyên bố có dữ liệu.
-- Nên trả array mới hoặc bản sao thay vì cho bên ngoài sửa shared mutable array.
-- Không quảng cáo locale không thể phục vụ đúng.
-- Không dùng `null` thay array hoặc đặt `null` vào các phần tử.
-- `zz-ZZ` trong bài là **locale giả lập** để chứng minh cơ chế SPI, không phải chuẩn trình bày số của một quốc gia.
-- `Locale.US` được thêm chỉ để kiểm tra **ưu tiên giữa SPI và CLDR** cho locale JDK vốn đã hỗ trợ.
+- The method returns an array of locales the provider claims to have data for.
+- Return a fresh array or copy rather than letting callers mutate a shared array.
+- Do not advertise locales you cannot serve accurately.
+- Do not return `null` instead of an array or put `null` elements inside it.
+- `zz-ZZ` in this lesson is a **simulated locale** to demonstrate the SPI mechanism, not a real country's number formatting standard.
+- `Locale.US` is added solely to test **precedence between SPI and CLDR** for a locale already supported by the JDK.
 
-`DecimalFormatSymbols.getAvailableLocales()` có thể trả tập locale từ nhiều nguồn đã được runtime kích hoạt. Danh sách này **không chứng minh** provider nào đang thực sự được chọn cho từng locale.
+`DecimalFormatSymbols.getAvailableLocales()` may return locales from multiple active runtime sources. That list **does not prove** which provider is actually selected for a given locale.
 
 ### 3.2. `getInstance(Locale locale)`
 
@@ -140,75 +140,75 @@ public DecimalFormatSymbols getInstance(Locale locale) {
 }
 ```
 
-Đây là đoạn bên trong provider, cần import `DecimalFormatSymbols`, `Objects` và `Locale`. Phương thức phải:
+This is a snippet inside the provider, requiring imports for `DecimalFormatSymbols`, `Objects`, and `Locale`. The method must:
 
-1. Nhận `Locale` yêu cầu.
-2. Trả về một **`DecimalFormatSymbols` mới** cho locale mà provider khai báo hỗ trợ.
-3. Ném `NullPointerException` khi tham số `locale` null.
-4. Ném `IllegalArgumentException` khi locale yêu cầu không nằm trong các locale được provider hỗ trợ.
-5. Không trả `null` hoặc sử dụng một singleton `DecimalFormatSymbols` mutable chung cho mọi caller.
-6. Tôn trọng Unicode locale extensions theo chính sách dữ liệu mà provider tuyên bố.
+1. Accept the requested `Locale`.
+2. Return a **new `DecimalFormatSymbols`** for a locale the provider declares it supports.
+3. Throw `NullPointerException` when `locale` is null.
+4. Throw `IllegalArgumentException` when the requested locale is not among those supported by the provider.
+5. Never return `null` or share a single mutable `DecimalFormatSymbols` singleton across callers.
+6. Respect Unicode locale extensions according to the data policy declared by the provider.
 
-### 3.3. Cảnh báo recursive provider lookup
+### 3.3. Warning Against Recursive Provider Lookup
 
-Khi `SPI` ưu tiên và provider có `Locale.US` trong `getAvailableLocales()`, gọi bên trong:
+When `SPI` takes priority and the provider includes `Locale.US` in `getAvailableLocales()`, calling inside the provider:
 
 ```java
-// Anti-pattern khi provider cũng hỗ trợ Locale.US:
+// Anti-pattern when the provider also supports Locale.US:
 DecimalFormatSymbols symbols =
         DecimalFormatSymbols.getInstance(Locale.US);
 ```
 
-có thể khiến runtime gọi lại **chính provider**, dẫn tới recursive lookup/stack overflow. Trong demo, provider dùng `DecimalFormatSymbols.getInstance(Locale.ROOT)`: `Locale.ROOT` **không nằm trong tập được provider demo hỗ trợ**, nên baseline được lấy từ nguồn khác, không gọi lại cùng nhánh.
+can cause the runtime to call back into **the same provider**, resulting in recursive lookup/stack overflow. In the demo, the provider uses `DecimalFormatSymbols.getInstance(Locale.ROOT)`: `Locale.ROOT` is **not in the set supported by the demo provider**, so the baseline comes from another source without re-entering the same branch.
 
-Với production, tốt hơn có một nguồn dữ liệu baseline độc lập, xác định rõ locale nào được hỗ trợ, và test recursion. Đừng sửa bằng cách bắt `StackOverflowError`; hãy sửa thiết kế lookup.
+In production, it is better to have an independent baseline data source, clearly define supported locales, and test for recursion. Never work around it by catching `StackOverflowError`; fix the lookup design.
 
 ### 3.4. `isSupportedLocale(Locale)`
 
-`LocaleServiceProvider` có implementation mặc định của `isSupportedLocale(locale)` dựa trên `getAvailableLocales()`. Khi kiểm tra mặc định, **Unicode locale extensions bị bỏ qua**, nhưng yêu cầu thực tế có thể chứa `-u-nu-...` nhằm chỉ định numbering system.
+`LocaleServiceProvider` provides a default implementation of `isSupportedLocale(locale)` based on `getAvailableLocales()`. During the default check, **Unicode locale extensions are ignored**, yet real requests can contain `-u-nu-...` to specify a numbering system.
 
-Nếu muốn phân biệt extension như `u-nu-latn` và `u-nu-arab`, provider phải có chính sách tương thích rõ và có thể override `isSupportedLocale`. Chỉ kiểm tra `locale.getLanguage()` rồi mặc nhiên trả bộ ký hiệu giống nhau cho mọi numbering system có thể cho kết quả sai.
+If you need to distinguish extensions such as `u-nu-latn` and `u-nu-arab`, the provider must have an explicit compatibility policy and may override `isSupportedLocale`. Checking only `locale.getLanguage()` and blindly returning the same symbol set for every numbering system can yield incorrect output.
 
-## 4. Nguồn dữ liệu locale và property java.locale.providers
+## 4. Locale Data Sources and the java.locale.providers Property
 
-Các nguồn trong JDK hiện hành:
+Sources in current JDKs:
 
-| Provider type | Vai trò | Khi sử dụng |
+| Provider type | Role | When to use |
 | --- | --- | --- |
-| `CLDR` | Dữ liệu locale chuẩn trong JDK lấy từ Unicode CLDR. | Mặc định trên JDK mới. |
-| `SPI` | Các Locale Service Provider cài bởi ứng dụng/thư viện. | Cần được thêm vào provider order để dùng custom SPI. |
-| `HOST` | Dữ liệu theo cấu hình locale của hệ điều hành, nếu implementation có hỗ trợ. | Chỉ chọn có chủ đích, không bảo đảm giống nhau giữa các OS. |
+| `CLDR` | Standard locale data in the JDK from Unicode CLDR. | Default on modern JDKs. |
+| `SPI` | Locale Service Providers installed by applications/libraries. | Must be added to provider order to use custom SPIs. |
+| `HOST` | Data matching operating system locale settings, if supported by the implementation. | Use deliberately; consistency across OSes is not guaranteed. |
 
-`java.locale.providers` là JVM system property được **đọc và cache khi cơ sở locale service khởi tạo**:
+`java.locale.providers` is a JVM system property **read and cached when the locale service infrastructure initializes**:
 
 ```text
 -Djava.locale.providers=SPI,CLDR
 ```
 
-Ưu tiên SPI, sau đó CLDR nếu không có provider phù hợp. Ngược lại:
+Prioritizes SPI, falling back to CLDR if no suitable provider exists. Conversely:
 
 ```text
 -Djava.locale.providers=CLDR,SPI
 ```
 
-Ưu tiên CLDR cho những locale được CLDR hỗ trợ; SPI được xét theo fallback/availability phù hợp.
+Prioritizes CLDR for locales supported by CLDR; SPI is consulted according to fallback/availability as applicable.
 
-**Quan trọng:**
+**Important:**
 
-- Mặc định của Java hiện đại tương đương `CLDR`; không nên mong custom service provider trên classpath tự thay kết quả khi bạn chưa bật `SPI`.
-- Đặt `-Djava.locale.providers=...` ở **lệnh khởi động JVM**, không trông chờ `System.setProperty(...)` giữa chừng sẽ thay cấu hình đã được cached.
-- **Không dùng `COMPAT`/`JRE` legacy locale-data providers trong giải pháp mới**; các dữ liệu legacy đó đã bị loại khỏi JDK hiện hành.
-- Cấu hình provider order ảnh hưởng nhiều loại locale-sensitive services, không chỉ một lần gọi riêng.
-- Mỗi SPI là một service riêng. `DecimalFormatSymbolsProvider` và `NumberFormatProvider` không hoán đổi cho nhau.
-- CLDR version đi kèm JDK có thể thay đổi hành vi khi nâng runtime, vì vậy cần test locales chính thức mà sản phẩm sử dụng.
+- The modern Java default is equivalent to `CLDR`; do not expect a custom service provider on the classpath to alter output until you enable `SPI`.
+- Set `-Djava.locale.providers=...` on the **JVM startup command**; do not expect `System.setProperty(...)` mid-execution to replace the cached configuration.
+- **Do not use legacy `COMPAT`/`JRE` locale-data providers in new solutions**; that legacy data has been removed from current JDKs.
+- Provider order affects multiple categories of locale-sensitive services, not just a single isolated call.
+- Each SPI is a distinct service. `DecimalFormatSymbolsProvider` and `NumberFormatProvider` are not interchangeable.
+- The CLDR version bundled with the JDK can change behavior across runtime upgrades, so test the official locales your product uses.
 
-## 5. Ví dụ chạy thật Java 17+: tạo, đăng ký và kiểm chứng provider
+## 5. Working Java 17+ Example: Create, Register, and Verify a Provider
 
-Bài thực hành dùng **hai class** và **một service configuration file**. Không cần thư viện ngoài JDK.
+This exercise uses **two classes** and **one service configuration file**. No external libraries beyond the JDK are needed.
 
-**Mục tiêu:** tạo một provider hỗ trợ `zz-ZZ` và `en-US`; dùng ký hiệu giả lập `grouping='|'`, `decimal=':'`. Sau đó chạy hai lệnh với thứ tự providers khác nhau để xem hiệu ứng.
+**Goal:** create a provider supporting `zz-ZZ` and `en-US` with simulated symbols `grouping='|'`, `decimal=':'`. Then run two commands with different provider orders to observe the effect.
 
-### 5.1. Cấu trúc dự án
+### 5.1. Project Structure
 
 ```text
 locale-spi-demo/
@@ -219,7 +219,7 @@ locale-spi-demo/
   app-src/
     demo/
       LocaleSpiDemo.java
-  build/                         (tạo khi chạy lệnh)
+  build/                         (created when running commands)
     provider/
       demo/spi/CustomSymbolsProvider.class
       META-INF/services/java.text.spi.DecimalFormatSymbolsProvider
@@ -227,7 +227,7 @@ locale-spi-demo/
       demo/LocaleSpiDemo.class
 ```
 
-`build/provider` và `build/app` dùng để tách provider implementation khỏi application class. File cấu hình ServiceLoader nằm **trong output của provider**.
+`build/provider` and `build/app` keep the provider implementation separate from the application class. The `ServiceLoader` configuration file sits **inside the provider's output**.
 
 ### 5.2. `provider-src/demo/spi/CustomSymbolsProvider.java`
 
@@ -263,14 +263,14 @@ public final class CustomSymbolsProvider extends DecimalFormatSymbolsProvider {
 }
 ```
 
-Bốn điểm cần quan sát:
+Four points to observe:
 
-1. Provider **extends `DecimalFormatSymbolsProvider`**, không extends `DecimalFormatSymbols`.
-2. `getAvailableLocales` khai báo cả locale giả lập và locale có sẵn ở CLDR.
-3. `getInstance` kiểm tra locale rồi trả **symbols instance mới**.
-4. `Locale.ROOT` được dùng làm baseline để **không đệ quy** qua provider cho `Locale.US` mà chính provider này hỗ trợ.
+1. The provider **extends `DecimalFormatSymbolsProvider`**, not `DecimalFormatSymbols`.
+2. `getAvailableLocales` declares both a simulated locale and a locale already present in CLDR.
+3. `getInstance` validates the locale and returns a **new symbols instance**.
+4. `Locale.ROOT` serves as the baseline so there is **no recursion** back into this provider for `Locale.US`, which the provider itself supports.
 
-Trong sản phẩm thực, mỗi locale cần bộ ký hiệu hợp chuẩn. Các ký tự `'|'`/`':'` ở đây chỉ phục vụ kiểm tra SPI lookup và không nên đưa thẳng vào giao diện người dùng.
+In a real product, each locale requires standards-compliant symbols. The `'|'`/`':'` characters here serve only to verify SPI lookup and should not go straight into a user interface.
 
 ### 5.3. `app-src/demo/LocaleSpiDemo.java`
 
@@ -297,27 +297,27 @@ public final class LocaleSpiDemo {
 }
 ```
 
-Tại sao tạo `DecimalFormat` trực tiếp? Vì bài đang test **`DecimalFormatSymbolsProvider`**. `NumberFormat.getNumberInstance(locale)` có thể đi qua factory/source riêng, nên không nên dùng nó rồi mặc nhiên cho rằng mọi ký hiệu lấy từ provider custom này.
+Why instantiate `DecimalFormat` directly? Because this lesson tests **`DecimalFormatSymbolsProvider`**. `NumberFormat.getNumberInstance(locale)` may go through a separate factory/source, so you should not call it and assume all symbols come from this custom provider.
 
-### 5.4. Đăng ký `META-INF/services`
+### 5.4. Registering `META-INF/services`
 
-Tạo file ở chính xác:
+Create a file at the exact path:
 
 ```text
 build/provider/META-INF/services/java.text.spi.DecimalFormatSymbolsProvider
 ```
 
-Nội dung **UTF-8** (một dòng):
+**UTF-8** content (single line):
 
 ```text
 demo.spi.CustomSymbolsProvider
 ```
 
-Tên file phải là **fully qualified service type name**, trong file liệt kê **fully qualified implementation class name**. Không thêm đuôi `.txt`, không viết sai thành `javax.text.spi`, và bảo đảm file xuất hiện đúng vị trí trong classpath/provider JAR.
+The filename must be the **fully qualified service type name**, and the file lists the **fully qualified implementation class name**. Do not add a `.txt` suffix, do not misspell it as `javax.text.spi`, and ensure the file appears at the proper location in the classpath/provider JAR.
 
-### 5.5. Lệnh chạy Bash (Linux/macOS)
+### 5.5. Bash Commands (Linux/macOS)
 
-Từ thư mục dự án:
+From the project directory:
 
 ```bash
 mkdir -p build/provider/META-INF/services build/app
@@ -329,7 +329,7 @@ java -Djava.locale.providers=SPI,CLDR -cp "build/provider:build/app" demo.Locale
 java -Djava.locale.providers=CLDR,SPI -cp "build/provider:build/app" demo.LocaleSpiDemo
 ```
 
-Ở Linux/macOS, ký tự `:` phân tách hai classpath entries. `-D...` phải được đặt trước tên class main để JVM nhận làm system property.
+On Linux/macOS, `:` separates classpath entries. `-D...` must appear before the main class name so the JVM treats it as a system property.
 
 ### 5.6. PowerShell (Windows)
 
@@ -346,13 +346,13 @@ java '-Djava.locale.providers=SPI,CLDR' -cp 'build/provider;build/app' demo.Loca
 java '-Djava.locale.providers=CLDR,SPI' -cp 'build/provider;build/app' demo.LocaleSpiDemo
 ```
 
-Trên Windows, classpath dùng `;`. `UTF8Encoding($false)` ở ví dụ PowerShell tạo file service **không BOM**, tránh ký tự ẩn trước tên class.
+On Windows, the classpath uses `;`. `UTF8Encoding($false)` in the PowerShell example writes the service file **without a BOM**, avoiding hidden characters before the class name.
 
-### 5.7. Kết quả kiểm chứng thực tế
+### 5.7. Verified Execution Results
 
-Đã biên dịch bằng `javac --release 17` và chạy với JDK 24 trên Windows, sử dụng đúng SPI registration và hai JVM riêng.
+Compiled with `javac --release 17` and run with JDK 24 on Windows, using proper SPI registration and two separate JVMs.
 
-**Với `SPI,CLDR`:**
+**With `SPI,CLDR`:**
 
 ```text
 custom.symbols=|:
@@ -361,7 +361,7 @@ enUS.symbols=|:
 enUS.formatted=12|345:67
 ```
 
-**Với `CLDR,SPI`:**
+**With `CLDR,SPI`:**
 
 ```text
 custom.symbols=|:
@@ -370,72 +370,72 @@ enUS.symbols=,.
 enUS.formatted=12,345.67
 ```
 
-Diễn giải:
+Interpretation:
 
-- `SPI,CLDR`: provider custom được chọn trước cho cả `zz-ZZ` và `en-US`.
-- `CLDR,SPI`: trong JDK 24 thử nghiệm, CLDR cung cấp bộ ký hiệu chuẩn cho `en-US`, còn locale synthetic `zz-ZZ` tiếp tục được SPI xử lý.
-- Đây là **output từ thực thi có kiểm chứng**, không chỉ dự đoán từ tài liệu.
-- CLDR và danh sách locale có thể phát triển theo JDK; hãy kiểm thử với runtime mục tiêu thay vì hứa tuyệt đối rằng mọi locale synthetic sẽ luôn thuộc SPI.
+- `SPI,CLDR`: the custom provider is chosen first for both `zz-ZZ` and `en-US`.
+- `CLDR,SPI`: in the JDK 24 test, CLDR supplies the standard symbol set for `en-US`, while the synthetic locale `zz-ZZ` continues to be handled by SPI.
+- This is **output from verified execution**, not merely a prediction from documentation.
+- CLDR and locale coverage can evolve across JDKs; test against your target runtime rather than assuming every synthetic locale will always belong to SPI.
 
-**Kết luận:** phải có đủ code provider, service descriptor, runtime classpath và provider order phù hợp. Có một trong bốn chưa đủ để biết chắc service đã được sử dụng.
+**Conclusion:** you must have the provider code, service descriptor, runtime classpath, and proper provider order all in place. Having just one of the four is not enough to guarantee the service is used.
 
-## 6. Vì sao không nên nhầm các factory SPI?
+## 6. Why You Should Not Confuse SPI Factories
 
-`java.text.spi.DecimalFormatSymbolsProvider` cung cấp **ký hiệu**. `java.text.spi.NumberFormatProvider` cung cấp **các number formatter instances**, là một extension point khác.
+`java.text.spi.DecimalFormatSymbolsProvider` supplies **symbols**. `java.text.spi.NumberFormatProvider` supplies **number formatter instances**, which is a separate extension point.
 
-Do đó:
+Therefore:
 
 ```java
-// Kiểm tra provider symbols mà ứng dụng đã đăng ký:
+// Tests the symbols provider registered by the application:
 DecimalFormatSymbols symbols = DecimalFormatSymbols.getInstance(locale);
 DecimalFormat custom = new DecimalFormat("#,##0.00", symbols);
 ```
 
-không đồng nghĩa với:
+is not equivalent to:
 
 ```java
-// Đường factory của NumberFormat, có thể dùng nguồn/provider khác:
+// NumberFormat factory path, which may use another source/provider:
 NumberFormat number = NumberFormat.getNumberInstance(locale);
 ```
 
-Cả hai là mảnh code minh họa, cần imports và `locale` đã được cấp. Không viết test chỉ gọi `NumberFormat.getNumberInstance` rồi kết luận `DecimalFormatSymbolsProvider` không hoạt động; hãy test API `DecimalFormatSymbols.getInstance` trước.
+Both are illustrative code snippets requiring imports and a supplied `locale`. Do not write a test that only calls `NumberFormat.getNumberInstance` and conclude `DecimalFormatSymbolsProvider` is broken; test the `DecimalFormatSymbols.getInstance` API first.
 
-Khi có yêu cầu chỉ thay bộ ký hiệu ở **một màn hình**, một `DecimalFormatSymbols` cấu hình thủ công và truyền vào `DecimalFormat` thường đơn giản hơn cài một provider toàn ứng dụng. SPI phù hợp khi bạn có **nguồn locale data thực sự**, cần thống nhất các call sites, quản lý nhiều locales và kiểm soát provider lookup.
+When you only need to change symbol sets on **one screen**, a manually configured `DecimalFormatSymbols` passed to `DecimalFormat` is usually simpler than installing an application-wide provider. SPI fits when you have a **genuine source of locale data**, need consistent behavior across call sites, manage many locales, and control provider lookup.
 
-## 7. Unicode locale extensions và numbering system
+## 7. Unicode Locale Extensions and Numbering Systems
 
-Locale còn có thể chứa **BCP 47 Unicode extensions**. Ví dụ:
+A `Locale` can also contain **BCP 47 Unicode extensions**. For example:
 
 ```java
-// Mảnh Java 17+, cần import java.util.Locale:
+// Java 17+ snippet; requires import java.util.Locale:
 Locale arabicDigits = Locale.forLanguageTag("ar-u-nu-arab");
 Locale latinDigits = Locale.forLanguageTag("ar-u-nu-latn");
 ```
 
-`nu` yêu cầu một **numbering system** cụ thể. Vì vậy cùng ngôn ngữ `ar` có thể cần những chữ số hoặc ký hiệu khác nhau tùy extension.
+`nu` requests a specific **numbering system**. Hence, the same language `ar` may need different digits or symbols depending on the extension.
 
-`LocaleServiceProvider.isSupportedLocale` mặc định **bỏ qua extensions trong phép kiểm tra**. Nếu provider chọn symbols chỉ theo `locale.getLanguage()`, nó có thể trả kết quả sai với hệ chữ số được yêu cầu.
+`LocaleServiceProvider.isSupportedLocale` by default **ignores extensions during comparison**. If a provider selects symbols solely by `locale.getLanguage()`, it may return the wrong result for the requested numeral system.
 
-Khi triển khai thật:
+In a real implementation:
 
-1. Xác định extensions nào provider có khả năng hỗ trợ.
-2. Đọc `locale.getUnicodeLocaleType("nu")` khi `nu` có ý nghĩa với dữ liệu.
-3. Chỉ quảng cáo `getAvailableLocales` khi thực sự có coverage tương ứng.
-4. Cân nhắc override `isSupportedLocale` nếu cần phân biệt extensions cụ thể.
-5. Chọn symbols, zero digit và separators phù hợp với numbering system.
-6. Kiểm thử cả **format lẫn parse**, vì một chuỗi có thể hiển thị đẹp nhưng không parse được nhất quán.
+1. Determine which extensions the provider can support.
+2. Read `locale.getUnicodeLocaleType("nu")` when `nu` is meaningful to the data.
+3. Advertise in `getAvailableLocales` only where genuine coverage exists.
+4. Consider overriding `isSupportedLocale` if specific extensions must be distinguished.
+5. Choose symbols, zero digit, and separators appropriate to the numbering system.
+6. Test both **formatting and parsing**, because a string can display nicely yet fail to parse consistently.
 
-`DecimalFormatSymbols.setZeroDigit(char)` được dùng khi hệ chữ số có dãy tương ứng; không phải mọi hệ số học của thế giới có thể quy về mười `char` liên tiếp. Với requirement phức tạp, cần xem giới hạn formatter và thư viện hỗ trợ phù hợp.
+`DecimalFormatSymbols.setZeroDigit(char)` is used when the numeral system has a contiguous range of digits; not every numeral system in the world maps to ten consecutive `char` values. For complex requirements, evaluate formatter limits and suitable supporting libraries.
 
-## 8. Formatting và parsing phải được kiểm tra riêng
+## 8. Formatting and Parsing Must Be Tested Separately
 
-Nếu app hiển thị `"12|345:67"` bằng provider mẫu, **`Double.parseDouble("12|345:67")` sẽ không hiểu nó** như số theo locale. `Double.parseDouble` dùng cú pháp số chuẩn không tùy biến theo locale; giá trị formatted nên được parse bằng một formatter được cấu hình symbols tương ứng, nếu nghiệp vụ thật sự cần nhận số localized.
+If an app displays `"12|345:67"` using the sample provider, **`Double.parseDouble("12|345:67")` will not understand it** as a localized number. `Double.parseDouble` uses standard non-localized numeric syntax; formatted values should be parsed with a formatter configured with matching symbols if the business logic genuinely accepts localized numbers.
 
-Mẫu kiểm tra parser đọc hết input:
+Pattern for checking that a parser consumed the entire input:
 
 ```java
-// Mảnh code tích hợp; cần import java.text.ParsePosition,
-// java.text.DecimalFormat và java.text.DecimalFormatSymbols.
+// Integration snippet; requires importing java.text.ParsePosition,
+// java.text.DecimalFormat, and java.text.DecimalFormatSymbols.
 DecimalFormatSymbols symbols = DecimalFormatSymbols.getInstance(locale);
 DecimalFormat format = new DecimalFormat("#,##0.00", symbols);
 format.setParseBigDecimal(true);
@@ -448,38 +448,38 @@ if (parsed == null || position.getIndex() != input.length()) {
 }
 ```
 
-Điều này kiểm tra **có nhận toàn bộ chuỗi hay không**, nhưng chưa tự đảm bảo grouping strictness hay tính hợp lệ nghiệp vụ. Nếu parser được cấu hình lenient, nó có thể chấp nhận những chuỗi không theo đúng bố cục bạn muốn. Trên JDK mới có thêm API điều khiển parsing strictness; nếu hệ hỗ trợ Java 17, hãy viết validation phù hợp phiên bản mục tiêu.
+This checks whether the **entire string was accepted**, though it does not by itself enforce strict grouping or business validity. If the parser is lenient, it may accept strings that do not match the exact layout you intend. Newer JDKs provide APIs to control parsing strictness; if targeting Java 17, write validation suited to your target version.
 
-Bộ symbols phải được thiết kế để không gây nhầm lẫn, ví dụ dấu grouping và decimal **khác nhau**. Percent, per-mille, currency symbol, negative prefix/suffix và zero digit cũng cần test.
+The symbol set must be designed to avoid ambiguity—for example, keeping grouping and decimal separators **distinct**. Percent, per-mille, currency symbol, negative prefix/suffix, and zero digit also need testing.
 
-Với dữ liệu machine-to-machine, hãy dùng JSON numeric/BigDecimal hay giao thức có cú pháp xác định, **không dùng output localized** như giá trị lưu trữ hoặc khóa định danh.
+For machine-to-machine data, use JSON numbers/`BigDecimal` or protocols with deterministic syntax—**never use localized output** as a stored value or identifier key.
 
-## 9. Cài provider trên module path
+## 9. Installing a Provider on the Module Path
 
-Trên classpath, provider được đăng ký bằng `META-INF/services` như ví dụ. Trên **JPMS module path**, có thể dùng `module-info.java` với `provides`:
+On the classpath, providers are registered with `META-INF/services` as shown in the example. On the **JPMS module path**, you can use `module-info.java` with `provides`:
 
 ```java
-// module-info.java minh họa cho provider module:
+// Illustrative module-info.java for the provider module:
 module demo.symbols.provider {
     provides java.text.spi.DecimalFormatSymbolsProvider
         with demo.spi.CustomSymbolsProvider;
 }
 ```
 
-Đoạn này là **module descriptor minh họa**, chưa phải một dự án module chạy độc lập. Provider implementation phải có class đúng tên/visibility, module phải được runtime resolve và nhận diện theo service loading, và ứng dụng vẫn phải chọn nguồn `SPI` trong `java.locale.providers` khi muốn dùng SPI.
+This is an **illustrative module descriptor**, not a standalone runnable modular project. The provider implementation must have the right class name and visibility, the module must be resolved by the runtime for service loading, and the application must still include `SPI` in `java.locale.providers` when SPI should be used.
 
-**Không nhầm `ServiceLoader` với locale service lookup:** `ServiceLoader.load(DecimalFormatSymbolsProvider.class)` có thể tìm thấy implementation, nhưng `DecimalFormatSymbols.getInstance(locale)` còn chịu điều kiện provider order và locale support. Việc service class tồn tại không bảo đảm nó được chọn.
+**Do not confuse `ServiceLoader` with locale service lookup:** `ServiceLoader.load(DecimalFormatSymbolsProvider.class)` may find the implementation, yet `DecimalFormatSymbols.getInstance(locale)` is still governed by provider order and locale support. The mere presence of the service class does not guarantee it is selected.
 
-Không cần patch module `java.base` hay sửa các class JDK để cài một provider.
+You do not need to patch `java.base` or modify JDK classes to install a provider.
 
-## 10. Thiết kế provider an toàn và dễ bảo trì
+## 10. Designing a Safe and Maintainable Provider
 
-### 10.1. Trả object mới, không chia sẻ DecimalFormatSymbols mutable
+### 10.1. Return New Objects; Do Not Share Mutable DecimalFormatSymbols
 
-`DecimalFormatSymbols` có setter và là mutable object. Một provider trả static singleton dùng chung có thể khiến một caller sửa separators và gây hiệu ứng bất ngờ trên caller khác.
+`DecimalFormatSymbols` has setters and is a mutable object. A provider returning a shared static singleton lets one caller modify separators and cause unexpected side effects for another caller.
 
 ```java
-// Anti-pattern minh họa: không sử dụng trong production.
+// Illustrative anti-pattern: do not use in production.
 private static final DecimalFormatSymbols SHARED =
         DecimalFormatSymbols.getInstance(Locale.ROOT);
 
@@ -489,135 +489,135 @@ public DecimalFormatSymbols getInstance(Locale locale) {
 }
 ```
 
-Mảnh này chưa phải class độc lập. Provider đúng contract cần trả **instance mới**, hoặc clone dữ liệu nền phù hợp trong mọi lần gọi, và kiểm tra locale yêu cầu.
+This snippet is not a standalone class. A contract-compliant provider must return a **new instance**, or clone appropriate underlying data on every call, and validate the requested locale.
 
-### 10.2. Không dùng DecimalFormat static chung giữa các threads
+### 10.2. Do Not Share a Static DecimalFormat Across Threads
 
-`DecimalFormat` mutable, không được đảm bảo thread-safe nếu chia sẻ cùng instance có thay đổi trạng thái. Trong ứng dụng web nhiều luồng, nên tạo formatter cho mỗi operation/request, hoặc đồng bộ nếu thật sự dùng chung. Không thay symbols của formatter mà một thread khác đang sử dụng.
+`DecimalFormat` is mutable and is not guaranteed to be thread-safe if the same instance is shared with state changes. In multi-threaded web applications, create a formatter per operation/request, or synchronize if genuinely shared. Never mutate the symbols of a formatter currently in use by another thread.
 
-### 10.3. Tránh hiệu năng bất định và tác dụng phụ
+### 10.3. Avoid Unpredictable Performance and Side Effects
 
-`getInstance(locale)` có thể được gọi nhiều lần. Nếu implementation liên tục tải dữ liệu từ network/file mà không có cache hoặc timeout thích hợp, formatting một con số có thể trở thành thao tác chậm, dễ lỗi I/O hoặc gây DoS nội bộ.
+`getInstance(locale)` may be called frequently. If an implementation repeatedly fetches data over a network or from disk without proper caching or timeouts, formatting a number can become slow, prone to I/O errors, or an internal DoS vector.
 
-Thiết kế nên:
+Your design should:
 
-- Dùng dữ liệu locale có nguồn đáng tin cậy và được kiểm thử.
-- Cache **immutable data**, không cache rồi trả cùng mutable symbols instance.
-- Có policy rõ cho update/version của locale data.
-- Trả lỗi khi dữ liệu không phù hợp thay vì đoán và format sai.
-- Không log giá trị tiền tệ/cấu hình nhạy cảm trong lỗi và traces.
-- Đảm bảo symbols của một locale ổn định đủ để parser/formatter thống nhất.
+- Use locale data from reliable, tested sources.
+- Cache **immutable data**, rather than caching and returning the same mutable `symbols` instance.
+- Have a clear policy for locale data updates/versions.
+- Fail explicitly when data is invalid rather than guessing and misformatting.
+- Avoid logging sensitive monetary values or configurations in errors and traces.
+- Ensure a locale's symbols remain stable enough for consistent formatting/parsing.
 
-### 10.4. Locale data và phiên bản JDK
+### 10.4. Locale Data and JDK Versions
 
-JDK có thể cập nhật CLDR data khi nâng phiên bản, khiến separators, currency symbols hay locale coverage thay đổi. Ứng dụng phải test trên JDK deploy thực tế, và phân biệt output **được bảo đảm bởi custom provider** với output **phụ thuộc CLDR/OS**.
+The JDK may update CLDR data across versions, altering separators, currency symbols, or locale coverage. Applications must test on the actual deployed JDK and distinguish output **guaranteed by a custom provider** from output **dependent on CLDR/OS**.
 
-**Không dùng `COMPAT`/`JRE` locale-data sources lỗi thời** làm giải pháp mới. Trên JDK hiện hành các legacy providers đó đã bị loại bỏ; dùng CLDR/SPI/HOST theo tài liệu hiện tại.
+**Do not use obsolete `COMPAT`/`JRE` locale-data sources** in new solutions. Those legacy providers have been removed in current JDKs; use `CLDR`/`SPI`/`HOST` per current documentation.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Giải pháp |
+| Symptom | Common cause | Solution |
 | --- | --- | --- |
-| Custom provider không có hiệu lực | JVM mặc định dùng CLDR; `SPI` không được bật. | Khởi chạy `-Djava.locale.providers=SPI,CLDR`. |
-| App thấy service qua `ServiceLoader` nhưng symbols không đổi | Locale data lookup chọn CLDR trước hoặc locale unsupported. | Kiểm tra property và `getAvailableLocales`. |
-| `ServiceConfigurationError` khi load | Tên service file/class sai, provider class không truy cập được, constructor sai. | Kiểm tra classpath, descriptor UTF-8, tên đầy đủ. |
-| File nằm sai vị trí trong JAR | `META-INF/services` không được đóng gói đúng. | Kiểm tra `jar tf provider.jar` và build resources. |
-| Provider trả `null` | Vi phạm contract `getInstance`, caller không có symbols hợp lệ. | Trả instance mới hoặc báo lỗi cụ thể. |
-| `IllegalArgumentException` khi gọi provider trực tiếp | Locale ngoài tập supported. | Kiểm tra `isSupportedLocale`/`getAvailableLocales`. |
-| Vòng đệ quy / `StackOverflowError` | Provider lấy baseline từ `getInstance` cho locale chính nó cung cấp. | Lấy baseline độc lập hoặc locale không do provider phục vụ. |
-| Thay property giữa runtime nhưng output không đổi | Provider order đã được cache. | Đặt property trên launcher `java -D...`. |
-| `en-US` vẫn dùng dấu thông thường dù provider có `en-US` | `CLDR` đứng trước `SPI`. | Kiểm tra thứ tự nguồn, không nhầm đăng ký với ưu tiên. |
-| Tự sửa `"#,##0.00"` thành `"#|##0:00"` | Nhầm pattern syntax với output symbols. | Giữ non-localized pattern và cấu hình symbols. |
-| `NumberFormat.getNumberInstance` không cho kết quả như kỳ vọng | `NumberFormatProvider` là SPI riêng. | Tạo `DecimalFormat` trực tiếp hoặc thiết kế đúng provider cần thiết. |
-| Parsing chấp nhận một prefix số | Parser lenient hoặc chưa kiểm tra hết input. | Dùng `ParsePosition` và validation/strict policy. |
-| Decimal/grouping separators trùng nhau | Parser không phân biệt các thành phần. | Chọn ký hiệu khác nhau, test round trip. |
-| Locale `-u-nu-` bị bỏ qua | Provider chỉ kiểm tra base locale. | Tôn trọng extension numbering systems. |
-| Currency format khác number format | Monetary separators và currency settings riêng. | Kiểm tra và test cả monetary symbols. |
-| Shared `DecimalFormat` có kết quả thất thường | Chia sẻ formatter mutable giữa threads. | Mỗi request dùng formatter riêng. |
-| Sau khi nâng JDK, snapshot test đổi | CLDR version và locale data thay đổi. | Có regression tests và pin JDK trong triển khai. |
-| Provider module không được nhìn thấy | Thiếu `provides`, module chưa resolve hoặc thiếu classpath/module path. | Kiểm tra module descriptor và service discovery. |
+| Custom provider has no effect | JVM defaults to CLDR; `SPI` is not enabled. | Launch with `-Djava.locale.providers=SPI,CLDR`. |
+| App sees service via `ServiceLoader` but symbols are unchanged | Locale data lookup chooses CLDR first or locale is unsupported. | Check property and `getAvailableLocales`. |
+| `ServiceConfigurationError` on load | Wrong service filename/class name, inaccessible provider class, bad constructor. | Verify classpath, UTF-8 descriptor, fully qualified name. |
+| File in wrong location inside JAR | `META-INF/services` not packaged properly. | Inspect `jar tf provider.jar` and build resources. |
+| Provider returns `null` | Violates `getInstance` contract; caller gets no valid symbols. | Return a new instance or throw an explicit error. |
+| `IllegalArgumentException` when calling provider directly | Locale outside supported set. | Check `isSupportedLocale`/`getAvailableLocales`. |
+| Recursion / `StackOverflowError` | Provider fetches baseline from `getInstance` for a locale it serves itself. | Obtain baseline independently or from a locale not served by this provider. |
+| Changing property at runtime has no effect | Provider order was already cached. | Pass property on the `java -D...` launcher. |
+| `en-US` still uses standard symbols even though provider includes `en-US` | `CLDR` precedes `SPI`. | Check source order; do not confuse registration with priority. |
+| Changing `"#,##0.00"` to `"#|##0:00"` | Confusing pattern syntax with output symbols. | Keep non-localized pattern and configure symbols. |
+| `NumberFormat.getNumberInstance` gives unexpected output | `NumberFormatProvider` is a separate SPI. | Instantiate `DecimalFormat` directly or implement the required provider. |
+| Parsing accepts only a numeric prefix | Lenient parser or full input not checked. | Use `ParsePosition` and validation/strict policy. |
+| Decimal and grouping separators are identical | Parser cannot distinguish components. | Choose distinct symbols and test round-trip. |
+| `-u-nu-` locale extension is ignored | Provider checks base locale only. | Honor numbering system extensions. |
+| Currency format differs from number format | Monetary separators and currency settings are separate. | Inspect and test monetary symbols as well. |
+| Shared `DecimalFormat` yields erratic output | Mutable formatter shared across threads. | Use a separate formatter per request. |
+| Snapshot tests change after JDK upgrade | CLDR version and locale data changed. | Maintain regression tests and pin JDK in deployment. |
+| Provider module is not visible | Missing `provides`, unresolved module, or missing classpath/module path. | Check module descriptor and service discovery. |
 
-## 12. Checklist khi triển khai
+## 12. Implementation Checklist
 
-1. Có thật sự cần provider ở mức JVM hay chỉ cần symbols riêng một nơi?
-2. Provider kế thừa đúng `java.text.spi.DecimalFormatSymbolsProvider`?
-3. `getAvailableLocales()` chỉ liệt kê locales được hỗ trợ có thực?
-4. `getInstance` kiểm tra null/unsupported locale, trả symbols instance **mới**?
-5. Provider tránh recursive lookup khi dựng baseline?
-6. Decimal/group separators hợp lệ, khác nhau và không gây parsing ambiguity?
-7. Đã cấu hình monetary separators, currency metadata, zero digit và signs tương ứng nếu cần?
-8. Đã xét `-u-nu-`/Unicode locale extensions trong input?
-9. Đã tạo đúng `META-INF/services/java.text.spi.DecimalFormatSymbolsProvider` UTF-8?
-10. Service descriptor và implementation class nằm trên đúng classpath hoặc module path?
-11. Đã đặt `java.locale.providers` trên **JVM launcher**, có `SPI` ở vị trí mong muốn?
-12. Đã test locale synthetic chỉ do SPI hỗ trợ và locale sẵn có ở CLDR?
-13. Đã test trực tiếp `DecimalFormatSymbols.getInstance` thay vì suy luận từ `NumberFormatProvider`?
-14. Đã phân biệt non-localized pattern và localized symbols?
-15. Format lẫn parse có round-trip được trên dữ liệu mẫu, kể cả negative/percent/currency?
-16. Đã tránh dùng localized display strings làm dữ liệu tài chính hoặc protocol?
-17. Formatter và symbols mutable có được dùng đúng trong môi trường nhiều threads?
-18. Đã kiểm thử khác biệt JDK/CLDR versions và bố trí test regression?
-19. Không dựa vào các nguồn locale legacy đã bị loại bỏ?
+1. Is a JVM-wide provider actually needed, or do you only need custom symbols in one place?
+2. Does the provider extend `java.text.spi.DecimalFormatSymbolsProvider` properly?
+3. Does `getAvailableLocales()` list only genuinely supported locales?
+4. Does `getInstance` check for null/unsupported locales and return a **new** symbols instance?
+5. Does the provider avoid recursive lookup when building its baseline?
+6. Are decimal/grouping separators valid, distinct, and free of parsing ambiguity?
+7. Are monetary separators, currency metadata, zero digit, and signs configured as needed?
+8. Are `-u-nu-`/Unicode locale extensions accounted for in inputs?
+9. Is the UTF-8 `META-INF/services/java.text.spi.DecimalFormatSymbolsProvider` file created accurately?
+10. Are the service descriptor and implementation class on the proper classpath or module path?
+11. Is `java.locale.providers` set on the **JVM launcher**, with `SPI` in the intended position?
+12. Are both a synthetic SPI-only locale and an existing CLDR locale tested?
+13. Is `DecimalFormatSymbols.getInstance` tested directly rather than inferred via `NumberFormatProvider`?
+14. Are non-localized patterns distinguished from localized symbols?
+15. Do both formatting and parsing round-trip on sample data, including negative/percent/currency cases?
+16. Have you avoided using localized display strings as financial or protocol data?
+17. Are mutable formatters and symbols used safely in multi-threaded environments?
+18. Have JDK/CLDR version differences been tested with regression tests in place?
+19. Have you avoided relying on removed legacy locale sources?
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài A — Đổi provider order.** Chạy `SPI,CLDR` và `CLDR,SPI` từ ví dụ, ghi lại bốn dòng output của mỗi lệnh. Giải thích vì sao `en-US` đổi nguồn còn `zz-ZZ` vẫn dùng SPI trong JDK thử nghiệm.
+**Exercise A — Change provider order.** Run `SPI,CLDR` and `CLDR,SPI` from the example and record the four output lines of each command. Explain why `en-US` changes source while `zz-ZZ` still uses SPI on the tested JDK.
 
-**Bài B — Không có SPI.** Chạy app mà không đặt `-Djava.locale.providers`. Dự đoán tác động của cấu hình CLDR mặc định; đừng sửa code bằng cách gọi trực tiếp `new CustomSymbolsProvider()` vì như vậy không còn kiểm tra discovery.
+**Exercise B — Without SPI.** Run the app without setting `-Djava.locale.providers`. Predict the effect of the default CLDR configuration; do not work around it by calling `new CustomSymbolsProvider()` directly, since that bypasses discovery testing.
 
-**Bài C — Đổi supported locales.** Bỏ `Locale.US` trong `getAvailableLocales`. Chạy lại `SPI,CLDR` và quan sát `en-US` còn do custom provider phục vụ không. Kiểm tra `getInstance` phải từ chối locale unsupported.
+**Exercise C — Change supported locales.** Remove `Locale.US` from `getAvailableLocales`. Re-run `SPI,CLDR` and observe whether `en-US` is still served by the custom provider. Verify `getInstance` rejects unsupported locales.
 
-**Bài D — Symbols khác.** Đổi dấu nhóm thành dấu cách và dấu thập phân thành `','`. Chạy `DecimalFormat("#,##0.00", symbols)` với số mẫu; không thay pattern syntax.
+**Exercise D — Different symbols.** Change the grouping separator to a space and the decimal separator to `','`. Run `DecimalFormat("#,##0.00", symbols)` with a sample number without altering the pattern syntax.
 
-**Bài E — Parsing.** Dùng `ParsePosition` để kiểm tra toàn bộ `"12|345:67"` được parse. Thêm phần đuôi không phải số; xác nhận policy reject khi chưa tiêu thụ hết input.
+**Exercise E — Parsing.** Use `ParsePosition` to verify the entirety of `"12|345:67"` is parsed. Append a non-numeric suffix and verify your policy rejects it when input is not fully consumed.
 
-**Bài F — Unicode extension.** Xem xét `ar-u-nu-arab` và `ar-u-nu-latn`. Viết policy phân biệt numbering systems, và kiểm tra ý nghĩa của `isSupportedLocale` mặc định.
+**Exercise F — Unicode extensions.** Inspect `ar-u-nu-arab` and `ar-u-nu-latn`. Write a policy distinguishing numbering systems, and examine the implications of default `isSupportedLocale`.
 
-**Bài G — JPMS.** Viết provider module sử dụng `provides ... with ...`, chạy từ module path với `SPI`, và so sánh với classpath service registration.
+**Exercise G — JPMS.** Write a provider module using `provides ... with ...`, run it from the module path with `SPI`, and compare with classpath service registration.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `DecimalFormatSymbolsProvider` và `DecimalFormatSymbols` khác nhau như thế nào?
+**Question 1.** How do `DecimalFormatSymbolsProvider` and `DecimalFormatSymbols` differ?
 
-**Đáp án:** Provider là SPI factory theo locale; `DecimalFormatSymbols` là một object dữ liệu mutable được formatter sử dụng.
+**Answer:** The provider is a per-locale SPI factory; `DecimalFormatSymbols` is a mutable data object used by formatters.
 
-**Câu 2.** Có provider trong JAR, tại sao `en-US` vẫn dùng CLDR?
+**Question 2.** With the provider in the JAR, why does `en-US` still use CLDR?
 
-**Đáp án:** Provider order quyết định ưu tiên. Mặc định là CLDR; cần đưa `SPI` vào `java.locale.providers` và chọn thứ tự nếu muốn custom provider thắng.
+**Answer:** Provider order determines precedence. The default is CLDR; you must include `SPI` in `java.locale.providers` and order it ahead if you want the custom provider to win.
 
-**Câu 3.** File `META-INF/services` tên class nào?
+**Question 3.** Which class names belong to the `META-INF/services` file?
 
-**Đáp án:** Fully qualified service type name là `java.text.spi.DecimalFormatSymbolsProvider`, còn nội dung file chứa implementation name `demo.spi.CustomSymbolsProvider`.
+**Answer:** The filename is the fully qualified service type `java.text.spi.DecimalFormatSymbolsProvider`, while the file contents hold the implementation name `demo.spi.CustomSymbolsProvider`.
 
-**Câu 4.** Vì sao provider demo lấy baseline từ `Locale.ROOT`?
+**Question 4.** Why does the demo provider draw its baseline from `Locale.ROOT`?
 
-**Đáp án:** Vì nó không khai báo hỗ trợ ROOT; lấy symbols cho locale provider hỗ trợ (như en-US) khi SPI ưu tiên có thể gọi lại chính provider và tạo vòng đệ quy.
+**Answer:** Because it does not declare support for ROOT; fetching symbols for a locale the provider itself supports (like `en-US`) when SPI has priority can re-enter the provider and cause recursion.
 
-**Câu 5.** Có nên trả singleton `DecimalFormatSymbols` mutable?
+**Question 5.** Should a provider return a mutable `DecimalFormatSymbols` singleton?
 
-**Đáp án:** Không. Hợp đồng `getInstance` yêu cầu instance mới; reuse cùng object có thể khiến các caller thay đổi ký hiệu của nhau.
+**Answer:** No. The `getInstance` contract requires a new instance; reusing the same object lets callers overwrite each other's symbols.
 
-**Câu 6.** Khi symbol decimal là `':'` và grouping là `'|'`, có phải đổi pattern thành `"#|##0:00"` không?
+**Question 6.** When the decimal symbol is `':'` and grouping is `'|'`, do you have to change the pattern to `"#|##0:00"`?
 
-**Đáp án:** Không. `DecimalFormat` dùng cú pháp non-localized `"#,##0.00"` rồi áp dụng symbols cho output.
+**Answer:** No. `DecimalFormat` uses the non-localized syntax `"#,##0.00"` and then applies the symbols to the output.
 
-**Câu 7.** `NumberFormat.getNumberInstance(locale)` có bắt buộc dùng `DecimalFormatSymbolsProvider` không?
+**Question 7.** Is `NumberFormat.getNumberInstance(locale)` guaranteed to use `DecimalFormatSymbolsProvider`?
 
-**Đáp án:** Không nên giả định. `NumberFormatProvider` và quá trình tạo formatter là một SPI/factory path riêng; hãy kiểm chứng đúng đường code ứng dụng sử dụng.
+**Answer:** Do not assume so. `NumberFormatProvider` and formatter construction are a separate SPI/factory path; test the exact code path your application uses.
 
-**Câu 8.** Nếu locale có Unicode extension `u-nu` thì sao?
+**Question 8.** What if a locale has Unicode extension `u-nu`?
 
-**Đáp án:** Extension có thể yêu cầu numbering system khác. Provider cần xử lý hoặc có policy từ chối/không hỗ trợ rõ ràng, không tự bỏ qua rồi trả ký hiệu sai.
+**Answer:** The extension can request a different numbering system. The provider should handle it or define an explicit rejection/unsupported policy rather than silently ignoring it and returning wrong symbols.
 
-## 15. Tài liệu chính thức hiện hành
+## 15. Current Official Documentation
 
-- [DecimalFormatSymbolsProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/DecimalFormatSymbolsProvider.html): class SPI, `getInstance`, locale coverage.
-- [LocaleServiceProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): packaging, supported locales, Unicode extensions, provider order và property `java.locale.providers`.
-- [DecimalFormatSymbols — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormatSymbols.html): các ký hiệu số/tiền tệ.
-- [DecimalFormat — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): pattern, localized symbols, formatting/parsing.
-- [NumberFormatProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/NumberFormatProvider.html): SPI cung cấp number formatter.
+- [DecimalFormatSymbolsProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/DecimalFormatSymbolsProvider.html): SPI class, `getInstance`, locale coverage.
+- [LocaleServiceProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): packaging, supported locales, Unicode extensions, provider order, and `java.locale.providers` property.
+- [DecimalFormatSymbols — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormatSymbols.html): number/currency symbols.
+- [DecimalFormat — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): patterns, localized symbols, formatting/parsing.
+- [NumberFormatProvider — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/spi/NumberFormatProvider.html): SPI supplying number formatters.
 - [Locale — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): BCP 47/Unicode extensions.
-- [JDK 26 Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): CLDR, SPI, HOST, và tình trạng locale providers legacy.
-- [ServiceLoader — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): đăng ký/cung cấp service implementation.
+- [JDK 26 Supported Locales](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html): CLDR, SPI, HOST, and status of legacy locale providers.
+- [ServiceLoader — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): registering/providing service implementations.
 
-**Ghi nhớ:** `DecimalFormatSymbolsProvider` cung cấp **bộ ký hiệu** định dạng số, không phải bản thân formatter. Phải khai báo supported locales, trả instance mới, đăng ký service, và **bật `SPI` trong provider order lúc JVM khởi chạy**. Bộ ký hiệu hiển thị và pattern syntax là hai lớp khác nhau; định dạng số cho UI cũng khác dữ liệu numeric cho tính toán. Những quy tắc này vẫn là kiến thức Java hiện hành, không phụ thuộc các locale-data providers legacy.
+**Key Takeaway:** `DecimalFormatSymbolsProvider` supplies number formatting **symbol sets**, not the formatter itself. You must declare supported locales, return new instances, register the service, and **enable `SPI` in the provider order at JVM startup**. Display symbol sets and pattern syntax are two separate layers, just as UI number formatting differs from numeric data used for calculations. These rules remain current Java knowledge and do not depend on legacy locale-data providers.

@@ -1,36 +1,36 @@
-# Ảnh hưởng khi tập nguồn thay đổi sau `Set.copyOf` (Java 10+)
+# Impact When the Source Set Changes After `Set.copyOf` (Java 10+)
 
-## 1. Mục tiêu và câu trả lời ngắn gọn
+## 1. Goal and Short Answer
 
-`Set.copyOf(Collection<? extends E>)` được bổ sung trong **Java 10**. Phương thức trả về một `Set` **không cho sửa qua API của nó** (*unmodifiable set*), gồm các phần tử lấy từ collection nguồn tại thời điểm sao chép. Nếu tập nguồn là một `HashSet` có thể thay đổi thông thường, việc thêm hoặc xóa phần tử trong nguồn **sau khi gọi `Set.copyOf` không làm thay đổi thành viên của tập kết quả**.
+`Set.copyOf(Collection<? extends E>)` was added in **Java 10**. The method returns a `Set` that **cannot be modified through its API** (*unmodifiable set*), containing the elements taken from the source collection at the time of copying. If the source is a standard mutable `HashSet`, adding or removing elements in the source **after calling `Set.copyOf` does not change the membership of the resulting set**.
 
-Tuy nhiên, `Set.copyOf` **không sao chép sâu từng đối tượng phần tử**. Nếu nguồn chứa tham chiếu đến một object mutable, tập kết quả vẫn giữ tham chiếu đến chính object ấy. Vì vậy, sửa trạng thái object có thể được quan sát qua tập kết quả, và đặc biệt nguy hiểm nếu trạng thái bị sửa tham gia vào `equals()` hoặc `hashCode()`.
+However, `Set.copyOf` **does not deep-copy each element object**. If the source holds a reference to a mutable object, the resulting set still holds a reference to that exact object. Consequently, mutating the object's state can be observed through the resulting set, and is especially dangerous if the mutated state participates in `equals()` or `hashCode()`.
 
-Bài học phân biệt bốn thao tác thường bị đánh đồng:
-1. **Thêm/xóa phần tử ở tập nguồn** sau khi sao chép.
-2. **Đổi trạng thái của một object phần tử** đang được cả nguồn và kết quả cùng tham chiếu.
-3. **Sửa tập kết quả** thông qua `add`, `remove`, `clear`.
-4. **Quan sát `Collections.unmodifiableSet(source)`** — một *view* bọc nguồn, khác với snapshot của `Set.copyOf(source)`.
+This lesson distinguishes four operations that are often conflated:
+1. **Adding/removing elements in the source set** after copying.
+2. **Changing the state of an element object** referenced by both the source and the result.
+3. **Modifying the resulting set** via `add`, `remove`, `clear`.
+4. **Observing `Collections.unmodifiableSet(source)`** — a *view* wrapping the source, distinct from `Set.copyOf(source)`'s snapshot.
 
-Các quy tắc và API trình bày vẫn áp dụng trong Java hiện đại. Chương trình thực hành độc lập dùng JDK 17+; không cần tính năng preview.
+The rules and APIs presented still apply in modern Java. The standalone lab program uses JDK 17+; no preview features are needed.
 
-## 2. `Set.copyOf` chụp những gì?
+## 2. What Does `Set.copyOf` Snapshot?
 
-Giả sử:
+Suppose:
 
 ~~~java
 Set<String> source = new HashSet<>(List.of("A", "B"));
 Set<String> copy = Set.copyOf(source);
 ~~~
 
-Đây là đoạn minh họa bên trong phương thức, với các import `java.util.Set`, `HashSet`, `List`. Trước khi thay đổi nguồn:
+This is an illustrative snippet inside a method, importing `java.util.Set`, `HashSet`, `List`. Before modifying the source:
 
-- `source` chứa hai phần tử `"A"`, `"B"`.
-- `copy` chứa hai phần tử tương ứng.
-- `copy` không hỗ trợ những thao tác sửa cấu trúc như `add`, `remove`, `clear`.
-- `String` là bất biến, nên việc chia sẻ tham chiếu đến chuỗi không cho phép sửa nội dung của một chuỗi đã có.
+- `source` contains two elements `"A"`, `"B"`.
+- `copy` contains the two corresponding elements.
+- `copy` does not support structural mutation operations such as `add`, `remove`, `clear`.
+- `String` is immutable, so sharing references to strings does not allow altering the contents of an existing string.
 
-Với đầu vào là `HashSet` mutable, có thể hình dung:
+With a mutable `HashSet` input, you can picture:
 
 ~~~text
 source (mutable HashSet)       copy (unmodifiable Set)
@@ -42,9 +42,9 @@ source (mutable HashSet)       copy (unmodifiable Set)
         +------ String "B" ------------+
 ~~~
 
-Hai tập có **cấu trúc membership độc lập sau lúc sao chép**, nhưng các giá trị phần tử không nhất thiết là object mới. Dù hai tập có cùng nội dung, **không có cam kết về thứ tự duyệt phần tử** của kết quả `Set.copyOf`.
+The two sets have **independent membership structures after copying**, though the element values are not necessarily new objects. Even though both sets have the same contents, **there is no guarantee on element iteration order** of the `Set.copyOf` result.
 
-### 2.1. `copyOf` không phải view theo dõi mọi thay đổi nguồn
+### 2.1. `copyOf` Is Not a View Tracking Every Source Change
 
 ~~~java
 Set<String> source = new HashSet<>(List.of("A", "B"));
@@ -59,25 +59,25 @@ System.out.println(source.contains("A")); // false
 System.out.println(copy.contains("A"));   // true
 ~~~
 
-Bản sao vẫn chứa `"A"` dù nguồn đã xóa nó; bản sao không tự có `"C"` chỉ vì nguồn vừa thêm `"C"`.
+The copy still contains `"A"` even though the source removed it; the copy does not gain `"C"` merely because the source added `"C"`.
 
-Lưu ý **điều kiện của ví dụ**: `source` là một `HashSet` mutable thông thường và `copy` đã được tạo xong **trước** các thay đổi. Đừng đồng nhất kết quả với một lần đọc dữ liệu đồng thời khi nhiều thread đang sửa nguồn trong quá trình `copyOf`.
+Note the **condition of the example**: `source` is a plain mutable `HashSet` and `copy` completed **before** the modifications. Do not equate this outcome with a concurrent read when multiple threads are modifying the source during `copyOf`.
 
-### 2.2. Thêm/xóa qua chính bản sao thì sao?
+### 2.2. What About Adding/Removing Through the Copy Itself?
 
 ~~~java
-// copy.add("D");    // Biên dịch được, nhưng ném UnsupportedOperationException.
-// copy.remove("A"); // Cũng ném UnsupportedOperationException.
-// copy.clear();     // Cũng ném UnsupportedOperationException.
+// copy.add("D");    // Compiles, but throws UnsupportedOperationException.
+// copy.remove("A"); // Also throws UnsupportedOperationException.
+// copy.clear();     // Also throws UnsupportedOperationException.
 ~~~
 
-Lỗi xảy ra ở **runtime** khi thực hiện thao tác, không phải vì Java không cho phép gọi các phương thức này trên kiểu `Set` ở compile time. Interface `Set` có các phương thức đó; implementation trả về từ `Set.copyOf` không hỗ trợ sửa đổi.
+The error occurs at **runtime** when executing the operation, not because Java forbids calling these methods on type `Set` at compile time. The `Set` interface declares those methods; the implementation returned by `Set.copyOf` does not support modification.
 
-Có thể bắt `UnsupportedOperationException` để minh họa, nhưng trong code ứng dụng hãy coi đây là **hợp đồng không cho sửa**, tránh dùng exception làm luồng điều khiển bình thường.
+You may catch `UnsupportedOperationException` for demonstration, yet in application code treat this as an **unmodifiable contract** and avoid using exceptions for normal control flow.
 
-## 3. So sánh `Set.copyOf(source)` và `Collections.unmodifiableSet(source)`
+## 3. Comparing `Set.copyOf(source)` and `Collections.unmodifiableSet(source)`
 
-Hai kết quả đều không cho sửa cấu trúc thông qua tham chiếu trả về, nhưng **mối quan hệ với nguồn** khác nhau:
+Both results forbid structural edits through the returned reference, yet their **relationship with the source** differs:
 
 ~~~java
 Set<String> source = new HashSet<>(List.of("A", "B"));
@@ -89,33 +89,33 @@ source.add("C");
 source.remove("A");
 ~~~
 
-Sau hai thao tác với nguồn:
+After the two operations on the source:
 
-| Biến | Các phần tử lúc này | Giải thích |
+| Variable | Current Elements | Explanation |
 | --- | --- | --- |
-| `source` | `B`, `C` | Tập gốc được thay đổi trực tiếp |
-| `snapshot` | `A`, `B` | `Set.copyOf` đã chụp membership từ nguồn mutable trước khi thay đổi |
-| `view` | `B`, `C` | `Collections.unmodifiableSet` là wrapper nhìn vào chính tập gốc |
+| `source` | `B`, `C` | Original set was modified directly |
+| `snapshot` | `A`, `B` | `Set.copyOf` captured membership from the mutable source prior to changes |
+| `view` | `B`, `C` | `Collections.unmodifiableSet` is a wrapper looking into the original set |
 
-**Khác biệt cốt lõi:**
-- **Snapshot:** từ một `HashSet` mutable thông thường, tập kết quả của `Set.copyOf` không được cập nhật bởi `source.add/remove` sau thời điểm sao chép.
-- **Unmodifiable view:** một wrapper của `source`. Không được sửa qua wrapper, nhưng **bất kỳ code nào còn giữ `source` có thể sửa `source`**, và `view` sẽ phản ánh thay đổi đó.
-- Cả hai đều không tự biến **object phần tử mutable** thành immutable.
+**Core distinction:**
+- **Snapshot:** from a plain mutable `HashSet`, the `Set.copyOf` result is not updated by `source.add/remove` after the time of copying.
+- **Unmodifiable view:** a wrapper around `source`. It cannot be modified through the wrapper, yet **any code still holding `source` can modify `source`**, and `view` reflects those changes.
+- Neither automatically turns **mutable element objects** into immutable ones.
 
-Ví dụ để đối chiếu với snapshot mà không cần dùng Java 10:
+Example to contrast with a snapshot without relying on Java 10:
 
 ~~~java
 Set<String> detachedView =
         Collections.unmodifiableSet(new HashSet<>(source));
 ~~~
 
-Đoạn trên tạo một **bản sao nông của tập nguồn** bằng `new HashSet<>(source)`, rồi bọc bản sao đó trong unmodifiable view. Thay đổi membership của `source` sau này không làm thay đổi `detachedView`; tuy nhiên các object phần tử có thể vẫn được chia sẻ.
+The snippet above creates a **shallow copy of the source set** via `new HashSet<>(source)`, then wraps that copy in an unmodifiable view. Later membership changes to `source` do not change `detachedView`; however, element objects may still be shared.
 
-Chỉ vì có chữ *unmodifiable* trong tên phương thức không có nghĩa đầu ra là một snapshot tách rời. Cần xem wrapper **bọc trực tiếp nguồn** hay **bọc một bản sao riêng**.
+Merely having *unmodifiable* in a method name does not mean the output is a detached snapshot. Check whether the wrapper **wraps the source directly** or **wraps a separate copy**.
 
-## 4. Thay đổi trạng thái của object phần tử: bản sao vẫn có thể thấy
+## 4. Changing an Element Object's State: The Copy Can Still See It
 
-Giả sử mỗi phần tử là một object `Product` có `id` cố định và `label` được phép đổi:
+Suppose each element is a `Product` object with a fixed `id` and a modifiable `label`:
 
 ~~~java
 final class Product {
@@ -139,9 +139,9 @@ final class Product {
 }
 ~~~
 
-*Đây là định nghĩa kiểu minh họa, không phải chương trình độc lập. Chương trình đầy đủ ở mục 8 sẽ dùng một lớp tương tự.*
+*This is an illustrative type definition, not a standalone program. The full program in section 8 uses a similar class.*
 
-Ở đây `equals` và `hashCode` **chỉ phụ thuộc vào `id` không thay đổi**, giúp minh họa việc sửa `label` mà không làm hỏng điều kiện membership của `Set`.
+Here `equals` and `hashCode` **depend solely on the unchanging `id`**, illustrating mutating `label` without breaking `Set` membership conditions.
 
 ~~~java
 var original = new Product(1, "Old");
@@ -156,13 +156,13 @@ System.out.println(copy.contains(original)); // true
 System.out.println(copy.iterator().next().label); // New
 ~~~
 
-Có hai sự thật đồng thời:
-- Tập `copy` không hỗ trợ `copy.add(...)` hoặc `copy.remove(...)`.
-- Tập `copy` vẫn chứa **chính đối tượng `original`**, nên thấy `label` đã đổi thành `New`.
+Two facts hold simultaneously:
+- The set `copy` does not support `copy.add(...)` or `copy.remove(...)`.
+- The set `copy` still holds **the exact `original` object**, so it sees `label` changed to `New`.
 
-Đó là **bản sao nông về object phần tử**. `Set.copyOf` không gọi copy constructor, `clone()`, hay phương thức `deepCopy()` nào cho từng `Product`.
+That is a **shallow copy of element objects**. `Set.copyOf` does not invoke any copy constructor, `clone()`, or `deepCopy()` method on each `Product`.
 
-### 4.1. Xóa đối tượng khỏi nguồn không khiến object biến mất khỏi bản sao
+### 4.1. Removing an Object from the Source Does Not Make It Vanish from the Copy
 
 ~~~java
 source.remove(original);
@@ -170,30 +170,30 @@ System.out.println(source.contains(original)); // false
 System.out.println(copy.contains(original));   // true
 ~~~
 
-Sau khi tạo snapshot, membership của nguồn và kết quả không còn phải giống nhau. Vì `copy` vẫn tham chiếu đến `original`, đối tượng tiếp tục có thể được truy cập qua bản sao. Phần tử bị xóa khỏi nguồn **không nhất thiết được giải phóng khỏi bộ nhớ** khi bản sao còn giữ tham chiếu đến nó.
+After creating the snapshot, membership of the source and the result no longer have to match. Because `copy` still references `original`, the object remains accessible through the copy. An element removed from the source **is not necessarily eligible for garbage collection** while the copy still holds a reference to it.
 
-### 4.2. Thay thế object bằng đối tượng khác không ảnh hưởng snapshot cũ
+### 4.2. Replacing an Object with Another Does Not Affect the Old Snapshot
 
-`Set` không có `set(index, value)` như `List`; việc “thay” phần tử tương đương với một hoặc nhiều thao tác **remove/add**, tùy quy tắc `equals` và `hashCode`:
+`Set` does not have `set(index, value)` like `List`; "replacing" an element corresponds to one or more **remove/add** operations, depending on `equals` and `hashCode` rules:
 
 ~~~java
 source.remove(original);
 source.add(new Product(2, "Replacement"));
 ~~~
 
-Tập `copy` đã tạo trước đó vẫn trỏ tới object `original`; không tự chuyển sang `Product(2, "Replacement")`. Đừng dùng vị trí hoặc thứ tự duyệt để mô tả thay đổi trong `Set`: tập hợp không có chỉ số phần tử theo hợp đồng của `Set`.
+The previously created `copy` still points to `original`; it does not switch to `Product(2, "Replacement")`. Do not use positions or iteration order to describe changes in a `Set`: sets have no element indices under the `Set` contract.
 
-## 5. Cảnh báo quan trọng: mutable key với `equals()`/`hashCode()`
+## 5. Important Warning: Mutable Keys with `equals()`/`hashCode()`
 
-Một nguy cơ riêng của `Set` là **thay đổi các field góp phần định nghĩa `equals()` hoặc `hashCode()` sau khi phần tử đã nằm trong tập**.
+A specific hazard with `Set` is **mutating fields that contribute to `equals()` or `hashCode()` while the element is already in the set**.
 
-Giả sử `Product.hashCode()` được tính từ `label` thay vì `id`, và `label` có thể đổi. Khi bạn thêm đối tượng vào `HashSet` rồi sửa `label`, trạng thái hashing có thể **không còn nhất quán** với vị trí lưu trữ nội bộ. Tương tự, `Set.copyOf` có thể dùng representation dựa trên hashing; vì vậy **không thể dựa vào kết quả `contains` hay `remove` như thể không có gì thay đổi** khi element mutation làm đổi equality/hashing.
+Suppose `Product.hashCode()` were computed from `label` instead of `id`, and `label` could change. When you add the object to a `HashSet` and then edit `label`, the hashing state can **no longer match** its internal storage slot. Likewise, `Set.copyOf` may use a hash-based representation; thus, **you cannot rely on `contains` or `remove` behaving as if nothing changed** when element mutation alters equality/hashing.
 
-Ví dụ **cố ý mô tả một thiết kế rủi ro**, không phải đoạn code để dự đoán stdout:
+Example **intentionally illustrating a risky design**, not code for predicting stdout:
 
 ~~~java
-// Giả sử MutableKey.equals/hashCode phụ thuộc vào key,
-// và key có thể sửa sau khi thêm vào Set.
+// Suppose MutableKey.equals/hashCode depends on key,
+// and key can be modified after being added to a Set.
 var key = new MutableKey("before");
 Set<MutableKey> source = new HashSet<>();
 source.add(key);
@@ -201,61 +201,61 @@ source.add(key);
 Set<MutableKey> snapshot = Set.copyOf(source);
 key.setKey("after");
 
-// KHÔNG giả định source.contains(key) hay snapshot.contains(key)
-// luôn cho kết quả như lúc key còn "before".
+// DO NOT assume source.contains(key) or snapshot.contains(key)
+// always gives the same result as when key was "before".
 ~~~
 
-`MutableKey` là một kiểu giả định được mô tả trong comment, **không được định nghĩa ở đây**. Đoạn trên chỉ minh họa tình huống cần tránh; chương trình Java 17+ hoàn chỉnh ở mục 8 không có vấn đề này vì sử dụng `id` bất biến cho `equals`/`hashCode`.
+`MutableKey` is a hypothetical type described in the comment, **not defined here**. The snippet only illustrates a situation to avoid; the complete Java 17+ program in section 8 avoids this issue by using an immutable `id` for `equals`/`hashCode`.
 
-**Quy tắc thực hành:**
-- Chỉ dùng các phần tử có `equals`/`hashCode` ổn định khi chúng nằm trong set dựa trên hashing.
-- Nếu object có dữ liệu mutable, tránh đưa các field có thể sửa vào định danh dùng làm khóa set.
-- Nếu cần danh tính dựa trên dữ liệu có thể thay đổi, cân nhắc **tạo object mới** và quản lý việc thay thế có kiểm soát thay vì đột ngột thay đổi khóa của object đã nằm trong set.
-- Đừng dựa vào thứ tự duyệt của `Set.copyOf`, cũng đừng thử “sửa” một hash bị thay đổi bằng cách hy vọng lời gọi `contains` sẽ tự khôi phục.
+**Practical rules:**
+- Only use elements with stable `equals`/`hashCode` while they reside in a hash-based set.
+- If an object holds mutable data, avoid putting modifiable fields into the identity used as the set key.
+- If identity must be based on changeable data, consider **creating a new object** and managing replacement cleanly rather than mutating the key of an object already in the set.
+- Do not rely on `Set.copyOf`'s iteration order, and do not try to "repair" a mutated hash hoping a `contains` call will self-recover.
 
-Điều này liên quan trực tiếp đến câu hỏi “tập nguồn thay đổi”: đôi khi **nguồn không gọi `add/remove`** nhưng trạng thái phần tử đổi làm việc quan sát tập và các phép membership trở nên khó tin cậy.
+This connects directly to the question "the source set changed": sometimes **the source never called `add/remove`**, yet mutating element state causes set observation and membership checks to become unreliable.
 
-## 6. `Set.copyOf` không có cam kết thứ tự duyệt
+## 6. `Set.copyOf` Has No Guaranteed Iteration Order
 
-Khi `source` là `LinkedHashSet`, các phần tử ở nguồn thường được duyệt theo thứ tự thêm vào; khi `source` là `TreeSet`, các phần tử được duyệt theo comparator tương ứng. Nhưng **`Set.copyOf` không cam kết giữ thứ tự duyệt của nguồn**, dù trước hay sau khi nguồn thay đổi.
+When `source` is a `LinkedHashSet`, elements in the source are normally iterated in insertion order; when `source` is a `TreeSet`, elements are iterated according to its comparator. Yet **`Set.copyOf` does not guarantee preserving the source's iteration order**, either before or after the source changes.
 
 ~~~java
 Set<String> source = new LinkedHashSet<>(List.of("C", "A", "B"));
 Set<String> copy = Set.copyOf(source);
 
-// Không dựa vào copy.toString() in ra [C, A, B].
-// Không dựa vào copy.iterator().next() trả "C".
+// Do not rely on copy.toString() printing [C, A, B].
+// Do not rely on copy.iterator().next() returning "C".
 ~~~
 
-Muốn kết quả hiển thị **deterministic** khi học hoặc kiểm thử, có thể tạo một danh sách được sắp xếp từ set:
+To display **deterministic** output while learning or testing, you can build a sorted collection/list from the set:
 
 ~~~java
 System.out.println(new TreeSet<>(copy)); // [A, B, C]
 ~~~
 
-Đoạn minh họa trên cần import các lớp `Set`, `LinkedHashSet`, `List`, `TreeSet` từ `java.util`.
+The illustrative snippet above requires importing `Set`, `LinkedHashSet`, `List`, and `TreeSet` from `java.util`.
 
-Việc tạo `TreeSet` chỉ phục vụ **hiển thị có thứ tự** trong ví dụ. Nó không có nghĩa bản sao `Set.copyOf` tự được sắp xếp.
+Creating a `TreeSet` is solely for **ordered display** in the example. It does not mean the `Set.copyOf` copy itself is sorted.
 
-## 7. Một số điều kiện API cần biết khi nguồn thay đổi
+## 7. API Conditions to Know When the Source Changes
 
-### 7.1. Phần tử `null`
+### 7.1. `null` Elements
 
-`HashSet` có thể chứa `null`, nhưng `Set.copyOf` **không cho phép phần tử `null`**:
+`HashSet` can hold `null`, yet `Set.copyOf` **does not allow `null` elements**:
 
 ~~~java
 Set<String> source = new HashSet<>();
 source.add("A");
 source.add(null);
 
-// Set.copyOf(source); // Ném NullPointerException
+// Set.copyOf(source); // Throws NullPointerException
 ~~~
 
-Collection nguồn là `null` cũng gây `NullPointerException`. Nếu nguồn có thể chứa `null`, hãy quyết định trước hợp đồng dữ liệu: lọc giá trị rỗng hoặc dùng một kiểu biểu diễn rõ nghĩa. Đừng im lặng loại dữ liệu nếu nghiệp vụ cần biết nó.
+A `null` source collection also causes `NullPointerException`. If a source can contain `null`, decide the data contract upfront: filter blank/null values or use a meaningful representation type. Do not silently drop data if business logic needs to know about it.
 
-### 7.2. Phần tử trùng lặp
+### 7.2. Duplicate Elements
 
-Tham số của `Set.copyOf` là `Collection`, **không bắt buộc là `Set`**. Nếu nguồn là một `List` chứa các phần tử trùng nhau theo `equals`, kết quả là một set, nên không giữ tất cả bản trùng:
+The parameter of `Set.copyOf` is `Collection`, **not necessarily `Set`**. If the source is a `List` containing elements equal under `equals`, the result is a set and therefore does not keep every duplicate:
 
 ~~~java
 var source = List.of("A", "A", "B");
@@ -264,33 +264,33 @@ var copy = Set.copyOf(source);
 System.out.println(copy.size()); // 2
 ~~~
 
-Nếu nhiều đối tượng **khác tham chiếu nhưng được xem là bằng nhau** theo `equals`, API có thể chọn **một trong những phần tử trùng nhau** để đại diện. Đừng dựa vào việc đối tượng được giữ lại là đối tượng xuất hiện đầu tiên hoặc cuối cùng trong collection nguồn.
+If multiple objects have **different references yet are considered equal** under `equals`, the API may pick **any one of the duplicates** as the representative. Do not rely on the retained object being the first or last occurrence in the source collection.
 
-Điều này cũng cho thấy `Set.copyOf` là **snapshot tập hợp phần tử theo equality**, chứ không phải một bản sao lưu bảo tồn mọi vị trí của `List`.
+This also shows that `Set.copyOf` is an **equality-based set membership snapshot**, not a backup preserving every position of a `List`.
 
-### 7.3. Không luôn tạo một object set hoàn toàn mới
+### 7.3. Does Not Always Allocate a Brand-New Set Object
 
-Nếu collection đưa vào đã là một **unmodifiable set phù hợp**, `Set.copyOf` có thể tái sử dụng instance thay vì tạo bản sao mới. Vì vậy, không nên kiểm thử chung bằng:
+If the passed-in collection is already a **suitable unmodifiable set**, `Set.copyOf` may reuse the instance rather than creating a new copy. Therefore, you should not generally test with:
 
 ~~~java
 Set<String> original = Set.of("A", "B");
 Set<String> copy = Set.copyOf(original);
 
-// Không yêu cầu original != copy;
-// chỉ cần dựa vào hợp đồng phần tử và tính unmodifiable.
+// Do not require original != copy;
+// rely only on the element contract and unmodifiability.
 ~~~
 
-Ví dụ chính của bài luôn dùng `HashSet` mutable để giải thích **nguồn thay đổi sau khi tạo snapshot**. Không khái quát từ đó rằng `Set.copyOf` bắt buộc tạo một object mới với **mọi** loại input.
+The main example in this lesson always uses a mutable `HashSet` to illustrate **the source changing after creating the snapshot**. Do not generalize from that to claim `Set.copyOf` must allocate a new object for **every** kind of input.
 
-### 7.4. Thay đổi nguồn đồng thời với lúc copy
+### 7.4. Source Modified Concurrently During Copying
 
-`Set.copyOf` không phải một giao dịch chụp snapshot nguyên tử của một collection đang bị thay đổi không đồng bộ. Nếu thread khác thêm/xóa phần tử **trong lúc** code đang duyệt hoặc sao chép nguồn, đừng giả định đầu ra là một ảnh chụp nhất quán theo thời điểm. Hãy áp dụng đồng bộ hóa, ownership hoặc cơ chế concurrent/snapshot phù hợp với yêu cầu ứng dụng.
+`Set.copyOf` is not an atomic snapshot transaction over a collection being mutated without synchronization. If another thread adds/removes elements **while** code is iterating or copying the source, do not assume the output is a point-in-time consistent snapshot. Apply synchronization, ownership, or concurrent/snapshot mechanisms suited to your application's requirements.
 
-Sau khi `copyOf` đã hoàn tất trong ví dụ **single-thread**, thay đổi membership của `HashSet` nguồn không được tự động phản ánh vào snapshot.
+Once `copyOf` finishes in a **single-threaded** example, membership changes on the source `HashSet` are not automatically reflected in the snapshot.
 
-## 8. Chương trình Java 17+ độc lập: thay đổi nguồn, view và phần tử mutable
+## 8. Standalone Java 17+ Program: Source Changes, Views, and Mutable Elements
 
-Tạo tệp **SetCopyOfSourceChangeDemo.java**:
+Create the file **SetCopyOfSourceChangeDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -351,7 +351,7 @@ public class SetCopyOfSourceChangeDemo {
             System.out.println("snapshot add = blocked");
         }
 
-        // Object được chia sẻ giữa HashSet nguồn và bản sao.
+        // Objects shared between the source HashSet and the copy.
         var original = new Item(1, "one");
         var other = new Item(2, "two");
 
@@ -378,7 +378,7 @@ public class SetCopyOfSourceChangeDemo {
                 + objectsCopy.contains(original));
         System.out.println("copy size = " + objectsCopy.size());
 
-        // Đầu vào Collection có thể có phần tử trùng.
+        // A Collection input can contain duplicate elements.
         Set<String> deduplicated = Set.copyOf(List.of("X", "X", "Y"));
         System.out.println("deduplicated size = " + deduplicated.size());
 
@@ -391,14 +391,14 @@ public class SetCopyOfSourceChangeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac SetCopyOfSourceChangeDemo.java
 java SetCopyOfSourceChangeDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 snapshot before = [A, B]
@@ -417,44 +417,44 @@ deduplicated size = 2
 copyOf null = rejected
 ~~~
 
-### Phân tích kết quả
+### Output Analysis
 
-1. **`source.add("C")` và `source.remove("A")`:** nguồn đổi thành `{B,C}`, còn snapshot đã tạo trước đó vẫn có `{A,B}`.
-2. **`view`:** wrapper `Collections.unmodifiableSet(source)` phản ánh tập nền sau khi thay đổi.
-3. **`snapshot.add("D")`:** bị từ chối vì kết quả `Set.copyOf` là unmodifiable.
-4. **`same item reference = true`:** `objectsCopy` giữ lại chính đối tượng `original`, không tạo `Item` mới.
-5. **`original.rename("ONE")`:** `label` thay đổi, và có thể đọc `ONE` thông qua phần tử của `objectsCopy`.
-6. **`items.remove(original)`:** tập nguồn không còn chứa `original`, nhưng bản sao vẫn chứa chính đối tượng đó.
-7. **`Item.equals/hashCode` chỉ dùng `id` bất biến**, nên việc đổi `label` không làm thay đổi khóa membership và không gây lỗi hashing khó dự đoán.
-8. **Phần tử trùng:** `Set.copyOf(List.of("X","X","Y"))` có hai phần tử phân biệt.
-9. **`null`:** `Set.copyOf` từ chối collection chứa phần tử `null`.
+1. **`source.add("C")` and `source.remove("A")`:** `source` changes to `{B,C}`, while the previously created `snapshot` still holds `{A,B}`.
+2. **`view`:** the `Collections.unmodifiableSet(source)` wrapper reflects the backing set after mutation.
+3. **`snapshot.add("D")`:** rejected because the `Set.copyOf` result is unmodifiable.
+4. **`same item reference = true`:** `objectsCopy` retains the exact `original` object rather than creating a new `Item`.
+5. **`original.rename("ONE")`:** `label` changes, and `ONE` can be read through the element in `objectsCopy`.
+6. **`items.remove(original)`:** the source set no longer contains `original`, yet the copy still contains that exact object.
+7. **`Item.equals`/`hashCode` use only the immutable `id`**, so changing `label` does not alter the membership key and does not cause unpredictable hashing errors.
+8. **Duplicate elements:** `Set.copyOf(List.of("X","X","Y"))` has two distinct elements.
+9. **`null`:** `Set.copyOf` rejects a collection containing a `null` element.
 
-Ví dụ hiển thị `Set<String>` thông qua `TreeSet`, vì vậy stdout **không phụ thuộc thứ tự duyệt không xác định** của `HashSet` hoặc `Set.copyOf`.
+The example displays `Set<String>` through `TreeSet`, so stdout **does not depend on the unspecified iteration order** of `HashSet` or `Set.copyOf`.
 
-## 9. So sánh dạng thay đổi sau copy
+## 9. Comparing Types of Changes After Copying
 
-Giả sử `source` là `HashSet<Item>` mutable và `snapshot = Set.copyOf(source)` đã hoàn tất:
+Assume `source` is a mutable `HashSet<Item>` and `snapshot = Set.copyOf(source)` has completed:
 
-| Hành động sau khi sao chép | Membership của `snapshot` có đổi theo? | Ghi chú |
+| Action After Copying | Does `snapshot` Membership Change? | Notes |
 | --- | --- | --- |
-| `source.add(newItem)` | Không | Item mới chỉ xuất hiện ở nguồn, trừ khi đã tương đương một item tồn tại |
-| `source.remove(item)` | Không | Snapshot còn giữ tham chiếu item đã được chụp |
-| `source.clear()` | Không | Snapshot không biến thành rỗng chỉ vì nguồn được xóa |
-| `source` được gán tham chiếu sang một set khác | Không | Biến nguồn đổi tham chiếu không làm thay đổi snapshot |
-| `item.rename(...)` với field không tham gia equality/hashing | Membership không đổi; **trạng thái item nhìn thấy thay đổi** | Hai tập vẫn dùng chung object |
-| Sửa field dùng trong `equals/hashCode` của item | **Không được dựa vào kết quả** | Có thể phá vỡ đặc tính tra cứu của set |
-| `snapshot.add/remove` | Không thực hiện được | Ném `UnsupportedOperationException` |
-| Gọi `Collections.unmodifiableSet(source)` rồi nguồn đổi | View đổi theo nguồn | Wrapper không phải snapshot |
+| `source.add(newItem)` | No | The new item only appears in `source`, unless already equivalent to an existing item |
+| `source.remove(item)` | No | `snapshot` still holds the captured item reference |
+| `source.clear()` | No | `snapshot` does not become empty just because `source` was cleared |
+| `source` is reassigned to a different set | No | Reassigning the source variable does not change `snapshot` |
+| `item.rename(...)` on a field not participating in equality/hashing | Membership unchanged; **visible item state changes** | Both sets still share the object |
+| Modifying a field used in `equals`/`hashCode` of an item | **Do not rely on the outcome** | Can break set lookup behavior |
+| `snapshot.add/remove` | Cannot execute | Throws `UnsupportedOperationException` |
+| Calling `Collections.unmodifiableSet(source)` then mutating `source` | The view changes with `source` | A wrapper is not a snapshot |
 
-Mỗi hàng phân biệt **membership** (những object nào thuộc tập) với **trạng thái của object phần tử**. Việc in ra một item có field đã đổi không tự chứng minh một membership mới được thêm hoặc xóa.
+Each row distinguishes **membership** (which objects belong to the set) from **element object state**. Printing an item whose field changed does not prove a new member was added or removed.
 
-## 10. Nếu muốn dữ liệu thực sự độc lập với nguồn
+## 10. If Data Must Be Truly Independent of the Source
 
-`Set.copyOf` thường đủ nếu phần tử bất biến, chẳng hạn chuỗi hoặc các value object được thiết kế đúng. Nếu phần tử mutable và API yêu cầu độc lập, cần **defensive copying ở cấp phần tử**.
+`Set.copyOf` is usually sufficient if elements are immutable, such as strings or well-designed value objects. If elements are mutable and the API requires independence, **defensive copying at the element level** is needed.
 
-### 10.1. Sao chép từng phần tử
+### 10.1. Copying Each Element
 
-Giả sử `Item` có một copy constructor hoặc `copy()` sao chép đầy đủ các trạng thái mutable cần bảo vệ:
+Suppose `Item` has a copy constructor or `copy()` that fully copies any mutable state needing protection:
 
 ~~~java
 Set<Item> independent = source.stream()
@@ -462,13 +462,13 @@ Set<Item> independent = source.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ~~~
 
-Đây là **đoạn minh họa** (không phải chương trình độc lập; kiểu `Item` trong mục 8 chưa khai báo `copy()`). Với Java 10+, `Collectors.toUnmodifiableSet()` hỗ trợ tạo một set unmodifiable từ stream, song chính **`Item::copy`** mới là bước đảm bảo tách object phần tử. Nếu class có nested object mutable, `copy()` còn phải sao chép các phần trạng thái đó theo hợp đồng.
+This is an **illustrative snippet** (not a standalone program; the `Item` type in section 8 does not declare `copy()`). Since Java 10, `Collectors.toUnmodifiableSet()` supports creating an unmodifiable set from a stream, while **`Item::copy`** is the step ensuring element object isolation. If the class has nested mutable objects, `copy()` must copy that state according to its contract too.
 
-Nếu `Item::copy` chỉ gọi `new Item(id,label)` với các thành phần nguyên thủy hoặc immutable như ví dụ mục 8 thì có thể đủ cho mô hình đơn giản; nếu có `Address` mutable, phải xử lý `Address` tương ứng.
+If `Item::copy` simply calls `new Item(id,label)` with primitives or immutable components as in section 8's model, that may suffice for simple models; if it has a mutable `Address`, handle `Address` accordingly.
 
-### 10.2. Chuyển sang immutable value object
+### 10.2. Converting to an Immutable Value Object
 
-Khi chỉ cần công bố ID và nhãn, dùng record có các thành phần immutable:
+When only ID and label need to be published, use a record with immutable components:
 
 ~~~java
 record ItemSnapshot(int id, String label) {}
@@ -478,82 +478,82 @@ Set<ItemSnapshot> safe = source.stream()
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
 ~~~
 
-Đoạn này minh họa code **JDK 17+** bên trong một lớp/phương thức nhìn thấy field `Item.id`, `Item.label`. `record ItemSnapshot` gồm `int` và `String`, nên phần dữ liệu được công bố không tham chiếu đến `Item` mutable.
+This snippet illustrates **JDK 17+** code inside a class/method with visibility to `Item.id` and `Item.label`. `record ItemSnapshot` consists of `int` and `String`, so the published data holds no reference to the mutable `Item`.
 
-**Không suy rộng** rằng mọi record đều bất biến sâu: record chứa một `List<MutableItem>` hoặc object mutable vẫn có thể để lộ trạng thái thay đổi.
+**Do not generalize** that every record is deeply immutable: a record holding a `List<MutableItem>` or a mutable object can still expose mutable state.
 
-### 10.3. Tránh sao chép tốn kém khi element immutable
+### 10.3. Avoiding Costly Copies When Elements Are Immutable
 
-Với `Set<String>`, các tham chiếu được chia sẻ là những đối tượng `String` bất biến. Thay đổi `source` bằng `add`/`remove` không làm nội dung snapshot thay đổi; bản thân đối tượng `String` không thể bị chỉnh sửa tại chỗ. Trong trường hợp này `Set.copyOf` thường là lựa chọn phù hợp để công bố một tập kết quả unmodifiable.
+For `Set<String>`, the shared references are immutable `String` objects. Modifying `source` via `add`/`remove` does not alter snapshot contents; `String` objects themselves cannot be mutated in place. In this case, `Set.copyOf` is usually the right choice for publishing an unmodifiable set result.
 
-## 11. Các sai lầm thường gặp
+## 11. Common Mistakes
 
-**Sai lầm 1 — “Tập nguồn thêm phần tử mới thì bản sao tự cập nhật.”**  
-Sai với `Set.copyOf` được tạo từ `HashSet` mutable trước khi thêm. Muốn một view theo dõi nguồn, `Collections.unmodifiableSet(source)` là cơ chế khác.
+**Mistake 1 — "When the source set adds a new element, the copy updates automatically."**  
+False for `Set.copyOf` created from a mutable `HashSet` prior to the addition. To get a view tracking the source, `Collections.unmodifiableSet(source)` is a different mechanism.
 
-**Sai lầm 2 — “Nguồn xóa phần tử thì bản sao cũng bỏ phần tử ấy.”**  
-Không. Snapshot giữ phần tử đã chụp; nếu phần tử là object mutable, bản sao vẫn có thể giữ tham chiếu đến object đó sau khi nó không còn trong nguồn.
+**Mistake 2 — "When the source removes an element, the copy drops that element too."**  
+No. The snapshot retains the captured elements; if an element is a mutable object, the copy can still hold a reference to it after it is gone from the source.
 
-**Sai lầm 3 — “Unmodifiable set nghĩa là các phần tử immutable.”**  
-Không. `Set.copyOf` ngăn sửa set qua API, không tự đóng băng state của object.
+**Mistake 3 — "Unmodifiable set means immutable elements."**  
+No. `Set.copyOf` prevents modifying the set through its API; it does not freeze object state.
 
-**Sai lầm 4 — “Sửa một field mutable trong object phần tử là thay đổi membership của set.”**  
-Không nhất thiết. Nếu field không tham gia `equals/hashCode`, membership không đổi. Nếu field có tham gia, thao tác có thể làm mất tính nhất quán của tra cứu.
+**Mistake 4 — "Mutating a mutable field in an element object changes set membership."**  
+Not necessarily. If the field does not participate in `equals`/`hashCode`, membership is unchanged. If it does participate, the mutation can break lookup consistency.
 
-**Sai lầm 5 — “`Set.copyOf` giữ thứ tự của `LinkedHashSet` hoặc `TreeSet` nguồn.”**  
-Không có hợp đồng như vậy. Nếu logic cần thứ tự, hãy dùng cấu trúc dữ liệu và API có hợp đồng thứ tự phù hợp, đừng dựa vào output của `Set.copyOf`.
+**Mistake 5 — "`Set.copyOf` preserves the order of a source `LinkedHashSet` or `TreeSet`."**  
+There is no such contract. If logic needs order, use a data structure and API with an appropriate ordering contract rather than relying on `Set.copyOf` output.
 
-**Sai lầm 6 — “`Set.copyOf` luôn tạo object set mới.”**  
-Không nhất thiết khi input đã là unmodifiable set phù hợp. Kiểm thử nội dung và hợp đồng, không dùng `source != copy` làm quy tắc chung.
+**Mistake 6 — "`Set.copyOf` always creates a new set object."**  
+Not necessarily when the input is already a suitable unmodifiable set. Test contents and contract, do not use `source != copy` as a general rule.
 
-**Sai lầm 7 — “`Set.copyOf` giữ các object trùng nhau trong List nguồn.”**  
-Không. Kết quả là set nên chỉ giữ các phần tử phân biệt theo equality; với các bản trùng nhau, không dựa vào đối tượng nào được chọn.
+**Mistake 7 — "`Set.copyOf` keeps duplicate objects from a source List."**  
+No. The result is a set and therefore keeps only distinct elements under equality; for duplicates, do not rely on which object is chosen.
 
-**Sai lầm 8 — “Có thể copy khi nguồn đang bị sửa đồng thời mà không cần phối hợp.”**  
-Không nên mặc định. Nếu nguồn được thay đổi bởi thread khác trong lúc sao chép, cần cơ chế đồng bộ hoặc snapshot phù hợp để đáp ứng yêu cầu nhất quán.
+**Mistake 8 — "You can copy while the source is concurrently modified without coordination."**  
+Do not assume that. If the source is modified by another thread during copying, an appropriate synchronization or snapshot mechanism is needed to meet consistency requirements.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Cho `source = new HashSet<>(Set.of("A","B"))`, sau đó `copy = Set.copyOf(source)`. Nếu gọi `source.add("C")`, `copy.contains("C")` là gì?**  
-`false` trong kịch bản nguồn mutable được copy xong trước khi thay đổi. Membership snapshot không tự cập nhật.
+**1. Given `source = new HashSet<>(Set.of("A","B"))`, then `copy = Set.copyOf(source)`. If `source.add("C")` is called, what is `copy.contains("C")`?**  
+`false` in the scenario where the mutable source was copied before the modification. Snapshot membership does not auto-update.
 
-**2. Nếu `source.remove("A")` sau khi sao chép, `copy.contains("A")` có còn là `true` không?**  
-Có, nếu `"A"` thuộc tập tại lúc copy và không có thao tác bất thường làm thay đổi equality của object phần tử.
+**2. If `source.remove("A")` is called after copying, is `copy.contains("A")` still `true`?**  
+Yes, provided `"A"` was in the set at copy time and no abnormal operation altered the element object's equality.
 
-**3. Vì sao `Collections.unmodifiableSet(source)` có thể thấy phần tử mới khi nguồn gọi `add`?**  
-Vì đây là một **view** bọc trực tiếp tập nguồn, chứ không phải snapshot cấu trúc tách rời.
+**3. Why can `Collections.unmodifiableSet(source)` see new elements when the source calls `add`?**  
+Because it is a **view** directly wrapping the source set, rather than a detached structural snapshot.
 
-**4. `Set.copyOf` có clone từng object phần tử không?**  
-Không. Nó lưu các object phần tử đã có dưới dạng tham chiếu, không thực hiện deep copy.
+**4. Does `Set.copyOf` clone each element object?**  
+No. It stores existing element objects by reference and does not perform a deep copy.
 
-**5. Nếu một phần tử có field `name` mutable nhưng `equals/hashCode` chỉ dựa vào `id` final, sửa `name` có làm phần tử biến mất khỏi snapshot không?**  
-Không vì khóa equality/hashing không đổi; tuy nhiên tên mới có thể được quan sát qua tham chiếu phần tử trong snapshot.
+**5. If an element has a mutable `name` field while `equals`/`hashCode` depend only on a `final id`, does changing `name` make the element disappear from the snapshot?**  
+No, because the equality/hashing key is unchanged; however, the new name can be observed through the element reference in the snapshot.
 
-**6. Điều gì đáng lo nếu `hashCode()` dùng một field mà bạn thay đổi sau khi thêm object vào `HashSet`?**  
-Việc tra cứu hoặc các thao tác dựa trên hashing có thể không còn hoạt động đúng kỳ vọng. Không nên thay đổi trạng thái tham gia equality/hashing khi object đang là phần tử set.
+**6. What is the concern if `hashCode()` uses a field you mutate after adding the object to a `HashSet`?**  
+Lookups or hash-based operations may no longer behave as expected. State participating in equality/hashing should not be mutated while the object is a set element.
 
-**7. `Set.copyOf(List.of("A","A","B"))` có bao nhiêu phần tử?**  
-Hai phần tử phân biệt. API không giữ nhiều bản giống nhau theo equality như một `List`.
+**7. How many elements does `Set.copyOf(List.of("A","A","B"))` have?**  
+Two distinct elements. The API does not retain multiple equal copies like a `List`.
 
-**8. Có nên dùng `snapshot.iterator().next()` để dự đoán phần tử đầu tiên theo thứ tự thêm ở nguồn không?**  
-Không. `Set.copyOf` không cam kết thứ tự duyệt.
+**8. Should `snapshot.iterator().next()` be used to predict the first element in the source's insertion order?**  
+No. `Set.copyOf` does not guarantee iteration order.
 
-**9. `Set.copyOf` có chấp nhận một nguồn chứa `null` không?**  
-Không, nó ném `NullPointerException`.
+**9. Does `Set.copyOf` accept a source containing `null`?**  
+No, it throws `NullPointerException`.
 
-**10. Khi nào cần copy sâu thay vì chỉ gọi `Set.copyOf`?**  
-Khi dữ liệu công bố phải độc lập với những object mutable ở nguồn; cần tạo object mới cho phần trạng thái mutable mà hợp đồng yêu cầu tách biệt, hoặc chuyển sang value object immutable.
+**10. When is deep copying needed instead of just calling `Set.copyOf`?**  
+When published data must be isolated from mutable objects in the source; create new objects for any mutable state the contract requires isolating, or convert to immutable value objects.
 
-## 13. Ghi nhớ cuối bài
+## 13. Lesson Takeaways
 
-- **`Set.copyOf` (Java 10+) tạo snapshot membership unmodifiable từ nguồn mutable thông thường**, chứ không phải view theo dõi những thay đổi `add/remove` sau đó.
-- **Đối tượng phần tử có thể vẫn được chia sẻ theo tham chiếu**; sửa trạng thái của object ấy có thể được nhìn thấy qua snapshot.
-- **Đừng sửa field tham gia `equals/hashCode` khi object đang là phần tử set**, nhất là cấu trúc dựa trên hashing.
-- **`Collections.unmodifiableSet(source)` là view**, khác cơ chế snapshot của `Set.copyOf(source)`.
-- **Không dựa vào thứ tự duyệt, identity set mới, hoặc thứ tự chọn phần tử trùng** nếu API không cam kết điều đó.
-- Nếu API cần cách ly cả trạng thái phần tử, dùng **deep copy hoặc immutable value objects** với hợp đồng rõ ràng.
+- **`Set.copyOf` (Java 10+) creates an unmodifiable membership snapshot from a normal mutable source**, rather than a view tracking subsequent `add`/`remove` changes.
+- **Element objects may still be shared by reference**; mutating an object's state can be observed through the snapshot.
+- **Do not mutate fields participating in `equals`/`hashCode` while an object is a set element**, especially in hash-based structures.
+- **`Collections.unmodifiableSet(source)` is a view**, distinct from `Set.copyOf(source)`'s snapshot mechanism.
+- **Do not rely on iteration order, a new set identity, or duplicate selection order** unless the API guarantees it.
+- If the API must isolate element state too, use **deep copies or immutable value objects** with a clear contract.
 
-**Tài liệu tham khảo hiện còn áp dụng:**
+**Current official references:**
 - [Java SE 17 — `Set.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)).
 - [Java SE 17 — `Collections.unmodifiableSet(Set)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)).
 - [Java SE 17 — `HashSet`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashSet.html).

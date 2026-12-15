@@ -1,45 +1,45 @@
-# Nhiều provider cùng tồn tại: thứ tự phát hiện phụ thuộc triển khai và cách tránh lựa chọn mơ hồ
+# Multiple Coexisting Providers: Implementation-Dependent Discovery Order and Avoiding Ambiguous Selection
 
-> **Chương:** Resolver SPI  
-> **Áp dụng:** Java 18 trở lên, bao gồm các JDK hiện đại còn hỗ trợ `java.net.spi.InetAddressResolverProvider`.
+> **Chapter:** Resolver SPI  
+> **Applies to:** Java 18 and later, including modern JDKs that still support `java.net.spi.InetAddressResolverProvider`.
 
-## 1. Vấn đề: một ứng dụng có nhiều nhà cung cấp phân giải tên
+## 1. Problem: An Application with Multiple Name Resolution Providers
 
-Từ Java 18, **Internet-Address Resolution SPI** (JEP 418) cho phép tích hợp một bộ phân giải địa chỉ riêng thông qua `java.net.spi.InetAddressResolverProvider`. Khi ứng dụng gọi `InetAddress.getByName(...)`, `InetAddress.getAllByName(...)` hoặc những API dùng cơ chế phân giải tên của `InetAddress`, JVM có thể sử dụng `InetAddressResolver` do provider được cài đặt cung cấp.
+Since Java 18, the **Internet-Address Resolution SPI** (JEP 418) allows integrating a custom address resolver through `java.net.spi.InetAddressResolverProvider`. When an application calls `InetAddress.getByName(...)`, `InetAddress.getAllByName(...)`, or APIs using `InetAddress`'s name resolution mechanism, the JVM may use the `InetAddressResolver` supplied by the installed provider.
 
-Trong một ứng dụng thực tế, nhiều thư viện hoặc module có thể đồng thời đóng gói provider. Ví dụ:
+In a real application, multiple libraries or modules may simultaneously package providers. For example:
 
-- `corp-dns.jar` mang provider giải quyết tên trong mạng doanh nghiệp.
-- `observability-dns.jar` mang provider ghi thông tin chẩn đoán DNS.
-- Một module khác khai báo provider để thay đổi chiến lược tra cứu trong môi trường kiểm thử.
+- `corp-dns.jar` bundles a provider resolving names on the corporate network.
+- `observability-dns.jar` bundles a provider logging DNS diagnostics.
+- Another module declares a provider to alter lookup strategies in test environments.
 
-Nếu nhiều provider cùng xuất hiện trên đường chạy, việc giả định provider nào được dùng dựa trên **tên lớp, tên JAR, thứ tự dependency hoặc kết quả liệt kê của `ServiceLoader`** có thể khiến ứng dụng chạy khác nhau khi đổi cách đóng gói, môi trường hoặc bản JDK.
+If multiple providers appear simultaneously at runtime, assuming which provider gets used based on **class name, JAR name, dependency order, or `ServiceLoader` enumeration output** can cause the application to behave differently when changing packaging, environments, or JDK builds.
 
-**Nguyên tắc quan trọng:** hợp đồng API của `InetAddressResolverProvider` không cung cấp cơ chế ưu tiên portable để ứng dụng ấn định provider thắng bằng tên, trọng số hoặc vị trí trong danh sách. Không xây dựng tính đúng đắn của ứng dụng trên thứ tự lựa chọn khi có nhiều provider.
+**Key principle:** the `InetAddressResolverProvider` API contract provides no portable priority mechanism for applications to designate the winning provider by name, weight, or list position. Never build application correctness upon selection order when multiple providers exist.
 
-## 2. Phân biệt phát hiện provider và sử dụng resolver
+## 2. Distinguishing Provider Discovery from Resolver Usage
 
-| Khái niệm | Ý nghĩa | Điều có thể dựa vào |
+| Concept | Meaning | What You Can Rely On |
 | --- | --- | --- |
-| **Đăng ký** | Đưa provider vào nơi Java có thể tìm thấy, ví dụ `provides ... with` ở module hoặc tệp dịch vụ trên classpath | Có thể kiểm soát nội dung artifact và runtime image |
-| **Phát hiện** | Cơ chế nạp dịch vụ nhận diện các provider khả dụng | Có thể kiểm tra provider nào hiện diện; không suy ra ưu tiên ứng dụng sẽ nhận được |
-| **Lựa chọn** | Cơ chế của `InetAddress` quyết định resolver được sử dụng | Khi nhiều provider cùng tồn tại, không có thứ tự lựa chọn ổn định được bảo đảm bởi API |
-| **Tra cứu** | Resolver đã chọn thực thi `lookupByName` hoặc `lookupByAddress` | Có thể quan sát lời gọi thực tế bằng instrumentation trong resolver |
+| **Registration** | Placing a provider where Java can locate it, e.g., `provides ... with` in a module or a service file on the classpath | You can control artifact contents and runtime images |
+| **Discovery** | Service loading mechanism recognizing available providers | You can inspect which providers are present; do not infer application priority from it |
+| **Selection** | `InetAddress`'s mechanism deciding which resolver gets used | When multiple providers coexist, no stable selection order is guaranteed by the API |
+| **Lookup** | Selected resolver executing `lookupByName` or `lookupByAddress` | You can observe actual calls via instrumentation inside the resolver |
 
-SPI này liên quan đến hai kiểu chính:
+This SPI involves two primary types:
 
-- `InetAddressResolverProvider`: lớp cơ sở để cung cấp resolver; triển khai `name()` và `get(Configuration)`.
-- `InetAddressResolver`: giao diện thực hiện phân giải tên sang địa chỉ qua `lookupByName(...)`, và địa chỉ sang tên qua `lookupByAddress(...)`.
+- `InetAddressResolverProvider`: base class for supplying a resolver; implements `name()` and `get(Configuration)`.
+- `InetAddressResolver`: interface performing name-to-address resolution via `lookupByName(...)`, and address-to-name via `lookupByAddress(...)`.
 
-`Configuration.builtinResolver()` cung cấp resolver tích hợp sẵn của nền tảng để provider có thể ủy quyền hoặc làm phương án dự phòng. Nếu không cài đặt provider tùy chỉnh, `InetAddress` dùng cơ chế phân giải mặc định của nền tảng.
+`Configuration.builtinResolver()` supplies the platform's built-in resolver so a provider can delegate or fall back. If no custom provider is installed, `InetAddress` uses the platform's default resolution mechanism.
 
-**Lưu ý về phạm vi:** việc nhiều địa chỉ IPv4/IPv6 được trả về từ *một lần tra cứu* là vấn đề thứ tự địa chỉ và `LookupPolicy`; nó khác với việc *nhiều provider* cùng được phát hiện. Đừng trộn hai loại thứ tự này.
+**Scope note:** multiple IPv4/IPv6 addresses returned from *a single lookup* is a matter of address ordering and `LookupPolicy`; it is distinct from *multiple providers* being discovered together. Do not conflate these two types of ordering.
 
-## 3. Provider đến từ đâu?
+## 3. Where Do Providers Come From?
 
-### 3.1. Ứng dụng dùng Java Platform Module System (JPMS)
+### 3.1. Applications Using the Java Platform Module System (JPMS)
 
-Trong `module-info.java`, module cung cấp dịch vụ có thể khai báo:
+In `module-info.java`, a service-providing module can declare:
 
 ```java
 module vn.example.resolver {
@@ -48,33 +48,33 @@ module vn.example.resolver {
 }
 ```
 
-Provider cần được đóng gói và có thể được cơ chế dịch vụ khởi tạo theo quy tắc của JPMS. Việc có nhiều module cùng `provides` làm tăng số provider khả dụng, nhưng **không tạo ra thứ tự ưu tiên do ứng dụng kiểm soát**.
+The provider must be packaged and instantiable by the service mechanism per JPMS rules. Having multiple modules declaring `provides` increases the number of available providers, yet **creates no application-controlled priority order**.
 
-### 3.2. Ứng dụng dùng classpath
+### 3.2. Applications Using the Classpath
 
-Với JAR chạy trên classpath, tệp đăng ký dịch vụ có đường dẫn:
+For a JAR running on the classpath, the service registration file has the path:
 
 ```text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung của tệp có thể là tên lớp provider:
+The file content can be the provider class name:
 
 ```text
 vn.example.resolver.OnlyResolverProvider
 ```
 
-Một ứng dụng có nhiều JAR chứa tệp dịch vụ này có thể phát hiện nhiều provider. Khi tạo fat JAR hoặc thực hiện shading, hãy kiểm tra việc **gộp các tệp `META-INF/services`**: thao tác gộp sai có thể làm mất provider hoặc giữ lại provider không mong muốn. Cả hai đều có thể khiến việc triển khai khác kết quả dự kiến.
+An application with multiple JARs containing this service file may discover multiple providers. When building a fat JAR or performing shading, check **merging of `META-INF/services` files**: incorrect merging can drop a provider or retain an unwanted one. Either outcome can make deployment differ from expectations.
 
-### 3.3. Vì sao không nên phụ thuộc vào thứ tự?
+### 3.3. Why Should You Not Depend on Order?
 
-Ngay cả khi một lần chạy thấy provider A trước B, điều đó không chứng minh A luôn được chọn trên mọi JVM hoặc kiểu đóng gói. Thứ tự tìm thấy dịch vụ có thể chịu ảnh hưởng của cách tổ chức classpath, module path, class loader và chi tiết triển khai. Ngoài ra, thứ tự do công cụ chẩn đoán liệt kê **không phải cam kết** về cách `InetAddress` chọn provider.
+Even if one run sees provider A before B, that does not prove A will always be chosen across every JVM or packaging format. Service discovery order can be affected by classpath layout, module path, class loaders, and implementation details. Moreover, the order printed by diagnostic tools **is not a guarantee** of how `InetAddress` chooses a provider.
 
-Đặc biệt, `name()` của provider là tên nhận diện phục vụ SPI, **không phải** tham số `priority` hay cơ chế so sánh tên để phân xử nhiều provider. Không đặt tên `000-first`, `primary` hoặc tương tự với kỳ vọng Java sẽ tự ưu tiên.
+In particular, a provider's `name()` is an identifier for the SPI, **not** a `priority` parameter or a name-comparison tie-breaker across multiple providers. Do not name a provider `000-first`, `primary`, or similar expecting Java to prioritize it automatically.
 
-## 4. Cách thiết kế không mơ hồ: một provider duy nhất, lựa chọn chiến lược bên trong
+## 4. Unambiguous Design: A Single Provider Selecting Strategy Internally
 
-Giải pháp đơn giản và có thể kiểm soát là **đóng gói đúng một `InetAddressResolverProvider`** trong runtime và để provider đó chọn hành vi bằng cấu hình tường minh. Ví dụ sau minh họa hai chế độ: dùng resolver tích hợp của JVM hoặc bọc resolver tích hợp để ghi log lời gọi. Cả hai đều ủy quyền việc tra cứu thực tế cho resolver sẵn có, vì vậy không tự đặt ra quy tắc DNS hay làm sai `LookupPolicy`.
+A simple and controllable solution is to **package exactly one `InetAddressResolverProvider`** in the runtime and have that provider select behavior through explicit configuration. The example below illustrates two modes: using the JVM's built-in resolver or wrapping the built-in resolver to log calls. Both delegate actual lookups to the existing resolver, thus avoiding inventing DNS rules or breaking `LookupPolicy`.
 
 ```java
 package vn.example.resolver;
@@ -121,45 +121,45 @@ public final class OnlyResolverProvider extends InetAddressResolverProvider {
 }
 ```
 
-Để dùng lớp trên, chỉ đăng ký **một** provider bằng `module-info.java` hoặc tệp `META-INF/services` như phần 3. Khi khởi động, chỉ định chế độ:
+To use this class, register only **one** provider via `module-info.java` or `META-INF/services` as in Section 3. At startup, specify the mode:
 
 ```bash
 java -Dapp.resolver.mode=platform -cp "app.jar:resolver.jar" vn.example.Main
 java -Dapp.resolver.mode=trace    -cp "app.jar:resolver.jar" vn.example.Main
 ```
 
-> Các lệnh trên minh họa cú pháp classpath trên hệ điều hành dùng dấu `:`. Trên Windows, dấu phân cách classpath là `;`. `vn.example.Main` đại diện cho lớp khởi động của ứng dụng.
+> The commands above illustrate classpath syntax on operating systems using `:`. On Windows, the classpath separator is `;`. `vn.example.Main` represents the application's entry-point class.
 
-Trong ứng dụng thực, cấu hình có thể chuyển giữa một resolver nội bộ và resolver nền tảng. Khi tự hiện thực tra cứu, phải xử lý hợp đồng của `InetAddressResolver`, gồm ngoại lệ `UnknownHostException`, `LookupPolicy`, họ địa chỉ IPv4/IPv6 và hành vi tra cứu ngược. Ví dụ ở trên tránh các sai sót đó bằng cách ủy quyền toàn bộ việc phân giải.
+In real applications, configuration can switch between an internal resolver and the platform resolver. When implementing lookups yourself, you must honor the `InetAddressResolver` contract, including `UnknownHostException`, `LookupPolicy`, IPv4/IPv6 address families, and reverse lookup behavior. The example above avoids those pitfalls by delegating all resolution.
 
-**Vì sao cách này xác định được?** Runtime chỉ có một provider khả dụng, còn chế độ hoạt động được quyết định bằng thuộc tính `app.resolver.mode` có giá trị rõ ràng. Thay đổi thứ tự dependency không làm JVM phải chọn giữa hai provider cạnh tranh.
+**Why is this deterministic?** The runtime has only one available provider, and the operating mode is decided by an explicit `app.resolver.mode` property value. Changing dependency order will not force the JVM to choose between two competing providers.
 
-## 5. Khi bắt buộc phải phối hợp nhiều chiến lược
+## 5. When Multiple Strategies Must Be Coordinated
 
-Nếu cần DNS doanh nghiệp, ghi log và fallback, hãy kết hợp chúng **bên trong một resolver** thay vì đăng ký ba `InetAddressResolverProvider` cạnh tranh:
+If you need corporate DNS, logging, and fallback, combine them **inside one resolver** instead of registering three competing `InetAddressResolverProvider`s:
 
 ```text
 InetAddress
     |
     v
 OnlyResolverProvider
-    |  (cau hinh tuong minh)
+    |  (explicit configuration)
     v
-Resolver dieu phoi
-    |-- tra cuu ten noi bo khi khop mien duoc quan ly
-    |-- uy quyen cho builtinResolver() voi ten khac
-    `-- ghi log/metric tren duong xu ly
+Coordinating Resolver
+    |-- look up internal names when matching managed domain
+    |-- delegate to builtinResolver() for other names
+    `-- log/record metrics on the processing path
 ```
 
-Ví dụ, chính sách có thể là: tra cứu tên thuộc vùng `*.corp.example` qua nguồn nội bộ; các tên còn lại được ủy quyền cho `builtinResolver()`. Chính sách này phải được hiện thực có chủ đích và kiểm thử riêng, đặc biệt là các lỗi phân giải, tra cứu ngược, cache và trường hợp tên nội bộ không tồn tại. Không tự động giả định mọi lỗi từ DNS nội bộ đều nên chuyển sang DNS công cộng, vì điều đó có thể làm rò rỉ tên nội bộ.
+For example, a policy might be: look up names in `*.corp.example` via an internal source; delegate all other names to `builtinResolver()`. This policy must be intentionally implemented and tested separately, especially for resolution failures, reverse lookups, caching, and nonexistent internal names. Do not automatically assume every error from internal DNS should fall back to public DNS, as that could leak internal names.
 
-Nếu nhiều thư viện cùng khai báo SPI, có hai lựa chọn thực tế: loại bỏ đăng ký của các provider không được chọn khỏi artifact triển khai, hoặc chuyển các thư viện thành thành phần được **một** provider điều phối gọi trực tiếp. Chỉ thay đổi thứ tự dependency để ép chọn provider là giải pháp mong manh.
+If multiple libraries declare the SPI, there are two practical options: strip registrations of unselected providers from deployment artifacts, or turn those libraries into components invoked directly by **one** coordinating provider. Merely reordering dependencies to force a provider choice is fragile.
 
-## 6. Quan sát và kiểm chứng trên JVM thực tế
+## 6. Observing and Verifying on a Real JVM
 
-### 6.1. Kiểm tra provider hiện diện
+### 6.1. Checking Present Providers
 
-Đoạn mã sau dùng `ServiceLoader` để hỗ trợ chẩn đoán các provider mà class loader được chỉ định có thể phát hiện:
+The snippet below uses `ServiceLoader` to help diagnose which providers the specified class loader can discover:
 
 ```java
 import java.net.spi.InetAddressResolverProvider;
@@ -178,48 +178,48 @@ public class ListResolverProviders {
 }
 ```
 
-Đây là **phép kiểm tra sự hiện diện**, không phải bằng chứng provider nào đã được `InetAddress` lựa chọn. Kết quả cũng phụ thuộc class loader và cách đóng gói đang kiểm tra; khi chạy dưới module system, cần xem thêm module nào có khai báo `provides`.
+This is a **presence check**, not proof of which provider `InetAddress` selected. Results also depend on the class loader and packaging under inspection; when running under the module system, also check which modules declare `provides`.
 
-### 6.2. Kiểm tra resolver thực sự được gọi
+### 6.2. Verifying the Resolver Is Actually Invoked
 
-1. Tạo bản triển khai mà runtime có đúng một provider, sau đó bật `-Dapp.resolver.mode=trace`.
-2. Khởi động **JVM mới**, gọi `InetAddress.getByName("example.com")` hoặc một hostname dành riêng cho kiểm thử.
-3. Quan sát log `[resolver] lookupByName: ...`; log này chứng minh phương thức trên resolver đã thực thi.
-4. Chạy cùng bài kiểm thử với `platform` và đối chiếu kết quả. Nếu thay đổi danh sách provider ở bước thử nghiệm, tạo JVM mới cho từng cấu hình.
+1. Create a deployment where the runtime has exactly one provider, then enable `-Dapp.resolver.mode=trace`.
+2. Launch a **fresh JVM**, call `InetAddress.getByName("example.com")` or a dedicated test hostname.
+3. Observe the log `[resolver] lookupByName: ...`; this log proves the resolver method executed.
+4. Re-run the same test with `platform` and compare results. If changing the provider list during testing, spawn a fresh JVM for each configuration.
 
-**Vì sao cần JVM mới?** Việc khởi tạo resolver và các cơ chế cache của `InetAddress` có thể khiến phép thử lặp trong cùng process không đi qua đường gọi tra cứu như dự đoán. Một cache hit không chứng minh provider đã biến mất; tương tự, chỉ thấy class của provider được nạp không chứng minh resolver của nó đã phục vụ một truy vấn.
+**Why a fresh JVM?** Resolver initialization and `InetAddress` caching mechanisms can cause repeated tests in the same process not to take the expected lookup path. A cache hit does not prove the provider disappeared; likewise, merely seeing the provider class loaded does not prove its resolver served a query.
 
-### 6.3. Tình huống nên đưa vào kiểm thử triển khai
+### 6.3. Scenarios to Include in Deployment Tests
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Classpath/module path có đúng một provider | Resolver được gọi đúng với cấu hình dự kiến |
-| Hai dependency vô tình cùng đăng ký SPI | Bước kiểm tra đóng gói phát hiện và chặn cấu hình mơ hồ |
-| Fat JAR/shading thay đổi nội dung `META-INF/services` | Provider mong muốn còn được đăng ký, không bị nhân đôi hoặc bị loại mất |
-| Cache trả kết quả không qua resolver trong lần gọi sau | Không kết luận nhầm về provider chỉ từ số lần ghi log |
-| Tra cứu IPv4/IPv6 và tra cứu ngược | Provider tùy chỉnh tuân thủ `LookupPolicy` và hợp đồng API |
-| Thay đổi bản JDK/runtime image | Kiểm tra lại danh sách provider và hành vi được quan sát |
+| Classpath/module path has exactly one provider | Resolver is invoked with the expected configuration |
+| Two dependencies accidentally register the SPI | Packaging check detects and blocks ambiguous configuration |
+| Fat JAR/shading modifies `META-INF/services` content | Desired provider remains registered, neither duplicated nor dropped |
+| Cache serves subsequent calls without hitting the resolver | Do not misdiagnose provider status solely from log counts |
+| IPv4/IPv6 lookups and reverse lookups | Custom provider complies with `LookupPolicy` and API contract |
+| Changing JDK version/runtime image | Re-verify provider list and observed behavior |
 
-Trong CI, có thể đặt một quy tắc kiểm tra artifact hoặc cấu hình module path: **chỉ một provider được phép xuất hiện** trong ứng dụng nếu kiến trúc của hệ thống yêu cầu resolver xác định. Quy tắc này đơn giản hơn việc cố suy ra thứ tự lựa chọn của JVM.
+In CI, you can add an artifact or module-path validation rule: **only one provider is allowed to appear** in the application if system architecture requires a deterministic resolver. This rule is simpler than trying to predict JVM selection order.
 
-## 7. Các ngộ nhận thường gặp
+## 7. Common Misconceptions
 
-- **“Provider được `ServiceLoader` in trước sẽ luôn được dùng.”** Sai: danh sách chẩn đoán không tạo ra hợp đồng lựa chọn cho `InetAddress`.
-- **“`name()` là ưu tiên.”** Sai: không có giao ước SPI cho phép dùng tên để xác định thứ tự ưu tiên.
-- **“Sắp xếp JAR hoặc dependency bảo đảm chọn đúng provider.”** Sai: thứ tự có thể thay đổi theo cơ chế đóng gói và triển khai.
-- **“Cứ để nhiều provider rồi thử xem JVM chọn ai.”** Chưa đủ cho sản phẩm: quan sát một lần chạy không bảo đảm hành vi ổn định trên môi trường khác.
-- **“Không có log nghĩa là provider không chạy.”** Chưa chắc: cache, thao tác tra cứu khác hoặc nhánh xử lý khác có thể khiến phép đo không ghi log.
-- **“Tự cài đặt SPI thì không cần resolver mặc định.”** Không đúng trong mọi thiết kế: `Configuration.builtinResolver()` là cách hợp lệ để ủy quyền và giảm phạm vi tự hiện thực.
+- **"The provider printed first by `ServiceLoader` will always be used."** False: diagnostic listings do not establish a selection contract for `InetAddress`.
+- **"`name()` sets priority."** False: there is no SPI convention using the name to determine priority order.
+- **"Ordering JARs or dependencies guarantees picking the right provider."** False: ordering can shift with packaging and deployment mechanics.
+- **"Just leave multiple providers and see which one the JVM picks."** Insufficient for production: observing one run does not guarantee stable behavior across environments.
+- **"No logs means the provider did not run."** Not necessarily: caching, different lookup paths, or alternate branches may prevent logging.
+- **"Implementing the SPI means you don't need the default resolver."** Untrue in many designs: `Configuration.builtinResolver()` is the sanctioned way to delegate and reduce custom implementation scope.
 
-## 8. Ghi nhớ và tự kiểm tra
+## 8. Takeaways and Self-Check
 
-**Quy tắc triển khai:** đóng gói một `InetAddressResolverProvider`, cấu hình chiến lược rõ ràng, dùng `builtinResolver()` khi cần ủy quyền, rồi xác minh bằng lần tra cứu thực tế trong một JVM mới. Không suy ra ưu tiên từ thứ tự phát hiện.
+**Deployment rule:** package one `InetAddressResolverProvider`, configure strategies explicitly, use `builtinResolver()` when delegation is needed, and verify with an actual lookup in a fresh JVM. Never infer priority from discovery order.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Hai JAR cùng khai báo `InetAddressResolverProvider`; vì sao thứ tự in ra của `ServiceLoader` không phải bằng chứng lựa chọn của JVM?
-2. Nếu cần một resolver theo dõi DNS và một resolver nội bộ, làm sao để sử dụng cả hai mà vẫn bảo đảm chọn chiến lược có chủ đích?
-3. Vì sao nên đo lời gọi `lookupByName` trong JVM mới khi kiểm thử thay đổi provider?
-4. Với ứng dụng đóng gói thành fat JAR, cần kiểm tra điều gì trong `META-INF/services/java.net.spi.InetAddressResolverProvider`?
+1. Two JARs both declare `InetAddressResolverProvider`; why is `ServiceLoader`'s printed order not proof of the JVM's selection?
+2. If you need both a DNS-monitoring resolver and an internal resolver, how do you use both while guaranteeing intentional strategy selection?
+3. Why should you measure `lookupByName` calls in a fresh JVM when testing provider changes?
+4. For an application packaged as a fat JAR, what must you check inside `META-INF/services/java.net.spi.InetAddressResolverProvider`?
 
-**Tài liệu chuẩn để đối chiếu khi nâng cấp JDK:** JEP 418 *Internet-Address Resolution SPI* và Javadoc của `java.net.spi.InetAddressResolverProvider`, `java.net.spi.InetAddressResolver`, `java.net.InetAddress` trên đúng phiên bản JDK chạy ứng dụng.
+**Standard reference to check when upgrading JDKs:** JEP 418 *Internet-Address Resolution SPI* and the Javadoc of `java.net.spi.InetAddressResolverProvider`, `java.net.spi.InetAddressResolver`, and `java.net.InetAddress` for the exact JDK version running your application.

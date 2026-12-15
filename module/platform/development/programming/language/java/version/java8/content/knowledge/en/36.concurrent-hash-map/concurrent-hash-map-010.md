@@ -1,83 +1,83 @@
-# Kiểm thử tần suất cập nhật, tranh chấp và khả năng mở rộng của ConcurrentHashMap
+# Testing Update Frequency, Contention, and Scalability of ConcurrentHashMap
 
-`java.util.concurrent.ConcurrentHashMap<K,V>` là một cấu trúc map hỗ trợ truy cập đồng thời, vẫn được sử dụng trong những phiên bản Java hiện hành. Nó hữu ích để lưu cache, trạng thái theo khóa, thống kê và bộ đếm sự kiện. Tuy nhiên, **map thread-safe không làm mọi chuỗi thao tác của ứng dụng trở thành atomic**, và **đúng dưới concurrency không có nghĩa tự động mở rộng tuyến tính khi tăng số luồng**.
+`java.util.concurrent.ConcurrentHashMap<K,V>` is a map structure supporting concurrent access, still used in modern Java versions. It is useful for caches, per-key state, statistics, and event counters. However, **a thread-safe map does not automatically make every sequence of application operations atomic**, and **correctness under concurrency does not automatically scale linearly with thread count**.
 
-Một hệ thống đếm lượt truy cập có thể đúng khi một thread nhưng làm mất hàng nghìn update khi nhiều thread dùng `get` rồi `put`. Một phương pháp khác có thể giữ đúng tổng nhưng nghẽn khi mọi worker cập nhật cùng một key nóng. Vì vậy phải kiểm thử đồng thời ba khía cạnh:
+A hit-counting system can be correct on one thread yet lose thousands of updates when multiple threads use `get` then `put`. Another approach may keep the exact total yet bottleneck when every worker updates the same hot key. Therefore, three aspects must be tested together:
 
-1. **Correctness:** tổng update, số lượng key và các bất biến sau khi tất cả worker hoàn tất có chính xác không?
-2. **Contention:** mức độ các thread tranh chấp khi cùng cập nhật một key, nhiều key hay các giá trị mutable?
-3. **Scalability:** throughput, latency, CPU, memory và allocation thay đổi như thế nào khi tăng số thread và thay phân bố key?
+1. **Correctness:** are the total updates, key count, and invariants exact after all workers complete?
+2. **Contention:** how much do threads contend when updating the same key, multiple keys, or mutable values?
+3. **Scalability:** how do throughput, latency, CPU, memory, and allocations change as thread count increases and key distribution varies?
 
-Bài này sử dụng `ConcurrentHashMap.merge`, `computeIfAbsent`, `AtomicLong`, `LongAdder`, `CountDownLatch` và `ExecutorService`, kết hợp phương pháp đo bằng OpenJDK JMH. Các API đều hiện còn áp dụng. Ví dụ độc lập chạy trên **JDK 17+**, có stdout đã được kiểm tra thực tế.
+This lesson uses `ConcurrentHashMap.merge`, `computeIfAbsent`, `AtomicLong`, `LongAdder`, `CountDownLatch`, and `ExecutorService`, paired with measurement methodology using OpenJDK JMH. All APIs remain current. Standalone examples run on **JDK 17+**, with stdout verified in practice.
 
-## 1. Định nghĩa workload cần kiểm
+## 1. Defining the workload to test
 
-Giả sử ứng dụng đếm sự kiện theo mã sản phẩm. Mỗi request thực hiện một update có nghĩa là tăng count của đúng một key. Ta cần biết **số update thật sự hoàn tất**, chứ không chỉ số task đã được tạo.
+Suppose an application counts events by product ID. Each request performs one update, meaning incrementing the count of exactly one key. We need to know **updates that actually completed**, not just tasks submitted.
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---|
-| `threads` | Số worker đồng thời | 1, 2, 4, 8 |
-| `iterations` | Số update mỗi worker | 10.000 |
-| `keySpace` | Số khóa khác nhau | 1, 16, 1.024 |
-| `hotKeyRatio` | Phần update tập trung vào key nổi bật | 0%, 50%, 99% |
-| `readWriteRatio` | Tỷ lệ đọc và cập nhật | 90/10 hoặc 10/90 |
-| `prePopulated` | Các key có trước khi đo hay không | Có hoặc không |
-| `updateAlgorithm` | Chiến lược cập nhật | merge, AtomicLong, LongAdder |
-| `completedUpdates` | Số update hoàn thành không lỗi | Cần bằng tổng mong đợi |
-| `elapsedNanos` | Thời gian đo trong JVM | Không in cứng một con số |
-| `allocatedBytes` | Bộ nhớ cấp phát trong workload | Phụ thuộc thuật toán/VM |
+| `threads` | Concurrent workers | 1, 2, 4, 8 |
+| `iterations` | Updates per worker | 10,000 |
+| `keySpace` | Number of distinct keys | 1, 16, 1,024 |
+| `hotKeyRatio` | Fraction of updates targeting hot keys | 0%, 50%, 99% |
+| `readWriteRatio` | Read vs. update ratio | 90/10 or 10/90 |
+| `prePopulated` | Whether keys exist before measurement | Yes or no |
+| `updateAlgorithm` | Update strategy | `merge`, `AtomicLong`, `LongAdder` |
+| `completedUpdates` | Updates completed without error | Must equal expected total |
+| `elapsedNanos` | Measured JVM duration | Do not hardcode a fixed number |
+| `allocatedBytes` | Memory allocated during workload | Depends on algorithm/VM |
 
-**Tổng số update mong đợi** khi mỗi worker chạy cùng số vòng và không có update thất bại:
+**Expected total updates** when each worker runs the same number of iterations with zero failed updates:
 
 ~~~text
 expectedTotal = threadCount * iterationsPerThread
 ~~~
 
-Ví dụ 8 worker × 10.000 update = 80.000 update. Sau khi tất cả worker xong, tổng count trên mọi key phải bằng 80.000. Nếu mỗi worker cập nhật key riêng, từng key phải có đúng 10.000.
+For example, 8 workers × 10,000 updates = 80,000 updates. After all workers finish, the sum of counts across all keys must equal 80,000. If each worker updates its own key, each key must equal exactly 10,000.
 
-Lưu ý **size của map không phải tổng số update**: map có thể chứa đúng một key nhưng value bị sai vì mất cập nhật.
+Note that **map size is not total updates**: a map can hold just one key while its value is wrong due to lost updates.
 
-## 2. ConcurrentHashMap bảo đảm gì?
+## 2. What does ConcurrentHashMap guarantee?
 
-`ConcurrentHashMap` hỗ trợ các thao tác riêng lẻ như `get`, `put`, `putIfAbsent`, `replace`, `compute`, `merge` theo hợp đồng concurrency. Nó không có một lock toàn map buộc mọi reader và writer cùng tuần tự hóa.
+`ConcurrentHashMap` supports individual operations such as `get`, `put`, `putIfAbsent`, `replace`, `compute`, and `merge` per its concurrency contract. It has no whole-map lock serializing all readers and writers together.
 
-Các tính chất cần nhớ:
+Properties to remember:
 
-- `get(key)` và `put(key,value)` là những thao tác riêng an toàn khi dùng đồng thời.
-- `compute` và `merge` có tính atomic **cho việc cập nhật mapping theo key** của một lời gọi, không phải transaction nhiều key.
-- Không cho phép `null` key hoặc value.
-- Iterator và phép traversal là **weakly consistent**, không đồng nghĩa snapshot atomic khi writer còn chạy.
-- `size()`, `mappingCount()` và kết quả duyệt/tổng hợp khi đang update có thể là một trạng thái tạm thời, không thích hợp kiểm invariant cuối của mọi thread.
-- Nếu value là một đối tượng mutable, map không tự biến mọi thao tác trên **bên trong value** thành thread-safe.
+- `get(key)` and `put(key,value)` are individually safe under concurrent use.
+- `compute` and `merge` are atomic **for updating the mapping of the key** in a single call, not multi-key transactions.
+- `null` keys and values are forbidden.
+- Iterators and traversals are **weakly consistent**, not an atomic snapshot while writers run.
+- `size()`, `mappingCount()`, and traversal/aggregation results during updates may reflect transient states, unsuitable for checking final cross-thread invariants.
+- If a value is a mutable object, the map does not automatically make operations **inside the value** thread-safe.
 
-### 2.1. Lỗi read-modify-write không atomic
+### 2.1. Non-atomic read-modify-write bug
 
-Đoạn dưới đây **không đủ an toàn** cho một bộ đếm được nhiều thread cập nhật:
+The snippet below is **not safe enough** for a counter updated by multiple threads:
 
 ~~~java
 int old = counts.getOrDefault("hot", 0);
 counts.put("hot", old + 1);
 ~~~
 
-Đây là mảnh code với `counts` giả định là `ConcurrentHashMap<String,Integer>`. Hai thao tác an toàn đứng riêng, nhưng giữa `get` và `put` một worker khác có thể đã đọc cùng giá trị. Ví dụ cả bốn worker đều đọc 0 rồi cùng ghi 1: dự kiến 4, thực tế 1.
+This snippet assumes `counts` is `ConcurrentHashMap<String,Integer>`. Both operations are safe alone, yet between `get` and `put` another worker can read the same value. For example, all four workers read 0 and write 1: expected 4, actual 1.
 
-Cách đơn giản hơn:
+Simpler approach:
 
 ~~~java
 counts.merge("hot", 1, Integer::sum);
 ~~~
 
-`merge` thực hiện phần cập nhật một mapping atomically theo hợp đồng ConcurrentHashMap. Không có khoảng trống giữa đọc và ghi do ứng dụng tự chia thành hai lời gọi.
+`merge` updates the mapping atomically per `ConcurrentHashMap`'s contract. There is no gap between read and write introduced by splitting into two application calls.
 
-### 2.2. Không có transaction trên hai khóa
+### 2.2. No transaction across two keys
 
-Giả sử chuyển 5 đơn vị từ `A` sang `B`. Dù mỗi `compute` atomic với khóa riêng, hai lời gọi `compute(A,...)` và `compute(B,...)` không trở thành một transaction duy nhất trên cả map. Một reader có thể thấy một thay đổi trước thay đổi kia.
+Suppose transferring 5 units from `A` to `B`. Although each `compute` is atomic for its own key, two calls `compute(A,...)` and `compute(B,...)` do not form a single transaction over the whole map. A reader can observe one change before the other.
 
-Nếu yêu cầu nghiệp vụ là invariant trên nhiều key (số dư hoặc quota chính xác), cần một protocol synchronization/transaction phù hợp. Đừng cố dùng ConcurrentHashMap như thay thế mặc định cho database transaction.
+If business rules require a multi-key invariant (exact balances or quotas), use an appropriate synchronization/transaction protocol. Never treat `ConcurrentHashMap` as a default replacement for database transactions.
 
-## 3. Chọn chiến lược cập nhật phù hợp
+## 3. Choosing an appropriate update strategy
 
-### 3.1. merge: tăng bộ đếm bằng giá trị bất biến
+### 3.1. merge: incrementing counters with immutable values
 
 ~~~java
 ConcurrentHashMap<String, Long> counts =
@@ -86,11 +86,11 @@ ConcurrentHashMap<String, Long> counts =
 counts.merge("click", 1L, Long::sum);
 ~~~
 
-Với một key vắng mặt, `merge` có thể đưa giá trị khởi tạo vào map. Khi key đã tồn tại, nó áp dụng remapping function và cập nhật mapping atomically. Giá trị `Long` immutable và thường có boxing/allocation liên quan; cần đo khi update frequency cao.
+For an absent key, `merge` can insert the initial value into the map. When the key exists, it applies the remapping function and updates the mapping atomically. `Long` values are immutable and usually involve boxing/allocation; measure under high update frequencies.
 
-`Long` rộng hơn `Integer` nhưng vẫn có giới hạn 64-bit, và `Long::sum` không tự kiểm overflow. Nếu miền nghiệp vụ có nguy cơ tràn, xây chính sách cụ thể hoặc dùng phép kiểm số học phù hợp.
+`Long` is wider than `Integer` yet still bounded to 64 bits, and `Long::sum` does not check for overflow. If business ranges risk overflow, design an explicit policy or use checked arithmetic.
 
-### 3.2. LongAdder: giảm contention cho phép cộng thống kê
+### 3.2. LongAdder: reducing contention for statistical increments
 
 ~~~java
 ConcurrentHashMap<String, LongAdder> counts =
@@ -102,11 +102,11 @@ counts.computeIfAbsent(
 long now = counts.get("click").sum();
 ~~~
 
-Đây là mẫu frequency map được tài liệu `LongAdder` chính thức đề cập. `computeIfAbsent` tạo counter khi key chưa có; `LongAdder.increment` thread-safe và có thể phân tán cập nhật nội bộ khi tranh chấp lớn.
+This is the frequency-map pattern noted in official `LongAdder` documentation. `computeIfAbsent` creates the counter when the key is absent; `LongAdder.increment` is thread-safe and can stripe internal updates under heavy contention.
 
-**Đổi lại:** `LongAdder.sum()` **không phải atomic snapshot** trong lúc các thread khác đang ghi; tài nguyên bộ nhớ có thể cao hơn một biến atomic. Nó phù hợp số đếm thống kê khi một phép đọc tức thời không cần linearizability mạnh.
+**Trade-off:** `LongAdder.sum()` **is not an atomic snapshot** while other threads are writing; memory footprint can be higher than a single atomic variable. It fits statistical counts where instantaneous reads do not need strong linearizability.
 
-### 3.3. AtomicLong: một counter có phép đọc/cập nhật atomic
+### 3.3. AtomicLong: a counter with atomic read/update
 
 ~~~java
 ConcurrentHashMap<String, AtomicLong> counts =
@@ -116,42 +116,42 @@ long after = counts.computeIfAbsent(
         "click", key -> new AtomicLong()).incrementAndGet();
 ~~~
 
-`AtomicLong` có một giá trị long atomic và những phép read/compare-and-set thích hợp cho logic cần cập nhật một biến nguyên tử. Với rất nhiều worker cùng tăng **một counter**, contention trên một biến có thể lớn; `LongAdder` thường được cân nhắc cho thống kê ghi dày hơn.
+`AtomicLong` holds one atomic `long` value with read/compare-and-set operations suited for logic updating a single variable atomically. With many workers incrementing **one counter**, contention on a single variable can be high; `LongAdder` is often considered for heavier write-only statistics.
 
-### 3.4. Bảng quyết định
+### 3.4. Decision table
 
-| Chiến lược | Tăng count có atomic? | Lưu ý kiểm thử |
+| Strategy | Is count increment atomic? | Testing notes |
 |---|---|---|
-| `get` rồi `put` | Không cho cả chuỗi | Cố ý tái hiện lost update |
-| `merge(key,1L,Long::sum)` | Có cho mapping | Kiểm hot key và boxing/GC |
-| `compute(key, fn)` | Có cho mapping | Hàm cần ngắn, không tự sửa map |
-| `computeIfAbsent` + `LongAdder.increment` | Có cho tạo mapping và tăng counter tương ứng | `sum()` không snapshot atomic khi writer còn chạy |
-| `computeIfAbsent` + `AtomicLong.incrementAndGet` | Có cho tạo mapping và tăng counter tương ứng | Một biến atomic có thể tranh chấp |
-| `HashMap` chia sẻ không sync | Không an toàn | Không dùng làm baseline correctness |
-| `Collections.synchronizedMap` | Các method wrapper có synchronization | Compound action vẫn cần sync ngoài |
+| `get` then `put` | Not for the sequence | Intentionally reproduce lost updates |
+| `merge(key,1L,Long::sum)` | Yes for the mapping | Check hot keys and boxing/GC |
+| `compute(key, fn)` | Yes for the mapping | Function must be short, must not mutate the map |
+| `computeIfAbsent` + `LongAdder.increment` | Yes for mapping creation and corresponding counter increment | `sum()` is not an atomic snapshot while writers run |
+| `computeIfAbsent` + `AtomicLong.incrementAndGet` | Yes for mapping creation and corresponding counter increment | Single atomic variable may contend |
+| Shared unsynchronized `HashMap` | Unsafe | Never use as a correctness baseline |
+| `Collections.synchronizedMap` | Wrapper methods are synchronized | Compound actions still need external sync |
 
-Không kết luận `LongAdder` luôn nhanh nhất: với ít thread hoặc key trải đều, overhead và footprint có thể đảo kết quả. Lựa chọn phải đáp ứng cả **semantics** và profile traffic thật.
+Never conclude `LongAdder` is always fastest: with few threads or uniform key spread, overhead and footprint can invert results. The choice must satisfy both **semantics** and real traffic profiles.
 
-## 4. Những điều kiện đặc biệt của compute/merge
+## 4. Special conditions on compute/merge
 
-Các remapping function của ConcurrentHashMap nên **ngắn và đơn giản**. Theo hợp đồng hiện hành, một số attempted updates trên map bởi thread khác có thể bị chặn trong khi function đang tính.
+`ConcurrentHashMap` remapping functions should be **short and simple**. Under the current contract, some attempted updates on the map by other threads may be blocked while the function computes.
 
 ~~~java
 cache.computeIfAbsent(
         key, k -> blockingRemoteServiceCall(k));
 ~~~
 
-Đây là **mảnh phản ví dụ** với hàm ứng dụng giả định: không nên mặc định gọi HTTP/DB có thể kéo dài trong mapping function. Nếu cần load cache từ một nguồn chậm, cân nhắc lưu future, quản lý single-flight, lỗi và timeout bằng thiết kế riêng.
+This is an **anti-pattern snippet** with a hypothetical application call: do not default to calling potentially slow HTTP/DB operations inside a mapping function. When loading a cache from a slow source, consider storing a future and managing single-flight, errors, and timeouts explicitly.
 
-**Không sửa chính map bên trong mapping/remapping function**; thao tác recursive có thể bị từ chối theo hợp đồng. Không đưa side effect khó rollback (chuyển tiền, gửi email) vào callback rồi coi atomic mapping tương đương transaction với dịch vụ ngoài.
+**Never modify the same map inside a mapping/remapping function**; recursive operations can be rejected per contract. Never put hard-to-roll-back side effects (money transfers, emails) inside callbacks expecting map atomicity to act as an external transaction.
 
-`computeIfAbsent` có thể gọi mapping function khi key vắng mặt, nhưng một key có thể được tạo lại về sau nếu bị remove hoặc function trả null. Nó không hứa một factory chỉ chạy một lần **vĩnh viễn** trong vòng đời hệ thống.
+`computeIfAbsent` can call the mapping function when the key is absent, yet a key can be recreated later if removed or if the function returned null. It does not promise a factory runs **at most once forever** across the system's lifetime.
 
-`ConcurrentHashMap` không lưu null key/value. Với những phương thức remapping có hợp đồng trả null, kết quả null có thể có nghĩa không tạo hoặc loại bỏ mapping. Hãy định nghĩa rõ khác biệt giữa “chưa từng có count”, “count bằng 0” và “key đã bị xóa”.
+`ConcurrentHashMap` stores no null keys/values. In remapping methods with a null-return contract, returning null can mean do not create or remove the mapping. Clearly define the difference between "never had a count," "count is 0," and "key was removed."
 
-## 5. Kiểm đúng trước khi đo nhanh
+## 5. Verify correctness before measuring speed
 
-Một test concurrency tốt phải assert những điều không phụ thuộc may rủi scheduler:
+A good concurrency test asserts invariants independent of scheduler luck:
 
 ~~~text
 expected = threads * loops
@@ -163,48 +163,48 @@ hot key:
 
 spread keys:
   map.size() == threads
-  map["worker-i"] == loops cho mỗi i
+  map["worker-i"] == loops for each i
 ~~~
 
-Các kiểm tra khác có giá trị:
+Other valuable checks:
 
-- Chỉ tăng thì count không âm (với giả định không tràn số).
-- Không update nhầm key.
-- Mọi worker thật sự chạy đủ số vòng.
-- Mọi lỗi trong worker phải được truyền về coordinator.
-- Không còn task chạy khi đọc tổng cuối.
-- Future có timeout hợp lý để test không treo khi có deadlock.
-- Sau cleanup, executor không rò thread qua test sau.
+- With increment-only workloads, counts are non-negative (assuming no overflow).
+- No accidental updates to the wrong key.
+- Every worker truly executed the full loop count.
+- Every worker exception propagates to the coordinator.
+- No tasks remain running when reading the final sum.
+- Futures have sensible timeouts so tests do not hang forever on deadlocks.
+- After cleanup, the executor leaks no threads into later tests.
 
-Không assert `LongAdder.sum()` trên một map đang được cập nhật như một invariant cuối. `sum()` đọc nhiều ô nội bộ không phải atomic snapshot; đọc sau quiescence mới phù hợp để kiểm tổng.
+Never assert `LongAdder.sum()` on an actively mutating map as a final invariant. `sum()` reads multiple internal cells without an atomic snapshot; read after quiescence to check totals.
 
-### 5.1. Vì sao map.size chưa đủ?
+### 5.1. Why is map.size not enough?
 
-Một map có `size()==1` dù có 100.000 lần tăng trên cùng key. Nếu 3.000 lần cập nhật bị mất, size vẫn là 1. Phải kiểm **giá trị count** tương ứng với tổng update.
+A map has `size()==1` even after 100,000 increments on the same key. If 3,000 updates were lost, `size` is still 1. You must check the **counter values** against total updates.
 
-Nếu mỗi worker cập nhật key riêng, kiểm cả số key và count từng key để bắt lỗi phân phối sai. Tổng đúng vẫn có thể che trường hợp update nhầm từ key A sang B.
+If each worker updates its own key, check both key count and per-key counts to catch misrouted updates. A matching global total can still hide updates written to key A instead of key B.
 
-## 6. Tái hiện lỗi lost update bằng interleaving bắt buộc
+## 6. Reproducing lost updates via forced interleaving
 
-Một test chỉ chạy `get`/`put` rất nhanh một triệu lần **có thể không gặp race** ở lần chạy đó. Dùng `CountDownLatch` để tạo tình huống xác định:
+A test merely running `get`/`put` fast a million times **may happen to miss the race** on that run. Use `CountDownLatch` to create a deterministic scenario:
 
 ~~~text
 map["hot"] = 0
 
-worker 1 đọc 0 ─┐
-worker 2 đọc 0 ─┼── tất cả đều đọc xong ──► mở cổng ghi
-worker 3 đọc 0 ─┤                         tất cả ghi giá trị 1
-worker 4 đọc 0 ─┘                         kết quả cuối: 1
-                                              mong đợi: 4
+worker 1 reads 0 ─┐
+worker 2 reads 0 ─┼── all finished reading ──► open write gate
+worker 3 reads 0 ─┤                            all write value 1
+worker 4 reads 0 ─┘                            final result: 1
+                                               expected: 4
 ~~~
 
-Phần `showLostUpdate` trong chương trình hoàn chỉnh sử dụng `allRead` và `allowWrite`. Khi đủ bốn worker đọc 0, coordinator mới mở cổng ghi. Kết quả cuối **chắc chắn sai theo định nghĩa phép tăng**, không phải lỗi nội bộ của ConcurrentHashMap.
+`showLostUpdate` in the full program uses `allRead` and `allowWrite`. Only once all four workers have read 0 does the coordinator open the write gate. The final result is **guaranteed wrong per increment semantics**, not an internal bug of `ConcurrentHashMap`.
 
-**Đừng thay latch bằng `Thread.sleep`**: sleep chỉ ảnh hưởng lịch chạy, không bảo đảm từng worker đã đến điểm cụ thể. Với bài test cần tái hiện lỗi chính xác, điều phối bước là cách có căn cứ hơn.
+**Do not replace latches with `Thread.sleep`**: sleep only nudges timing without guaranteeing each worker reached a specific point. For tests reproducing bugs reliably, step coordination is the sound approach.
 
-## 7. Tạo cạnh tranh cập nhật thật trong test
+## 7. Generating real update contention in tests
 
-`Executors.newFixedThreadPool(threads)` cung cấp số worker cho thí nghiệm. Để tránh chạy gần như tuần tự, dùng hai latch:
+`Executors.newFixedThreadPool(threads)` provides workers for the experiment. To avoid near-sequential execution, use two latches:
 
 ~~~java
 CountDownLatch ready = new CountDownLatch(threads);
@@ -214,7 +214,7 @@ for (int t = 0; t < threads; t++) {
     executor.submit(() -> {
         ready.countDown();
         start.await();
-        // Thực hiện số update được định nghĩa.
+        // Perform the defined number of updates.
         return null;
     });
 }
@@ -225,53 +225,53 @@ long begun = System.nanoTime();
 start.countDown();
 ~~~
 
-Đây là **mảnh minh họa**, với `threads` và `executor` đã có trước. Callback submit theo Callable có thể ném InterruptedException, được phản ánh trong Future.
+This is an **illustrative snippet**, with `threads` and `executor` already created. Submitting a `Callable` can throw `InterruptedException`, surfaced through the `Future`.
 
-**Lưu ý deadlock:** nếu pool có 2 worker nhưng 8 task đều phải chờ `ready` của 8 worker trước khi mở cổng, 2 worker đầu có thể chiếm hết pool, làm 6 task còn lại không được chạy. Demo tạo số thread bằng số worker yêu cầu. Thêm timeout để fail thay vì treo vô hạn.
+**Deadlock warning:** if the pool has 2 workers yet 8 tasks all wait on `ready` for 8 workers before the gate opens, the first 2 tasks occupy the pool and the other 6 never start. The demo matches thread count to worker count, and adds timeouts to fail instead of hanging forever.
 
-Sau khi mở cổng, coordinator phải lưu `Future<?>` của từng task rồi gọi `get(timeout)` để:
+After opening the gate, the coordinator must store each task's `Future<?>` and call `get(timeout)` to:
 
-- Đợi **cả vòng update** hoàn tất.
-- Nhận exception của worker, tránh pass giả.
-- Thiết lập một ranh giới có thể kiểm đo và đọc tổng đúng.
-- Không để task của lần chạy cũ xen vào lần chạy mới.
+- Wait for **the entire update round** to finish.
+- Propagate worker exceptions, preventing false passes.
+- Establish a clean boundary to measure elapsed time and read the true sum.
+- Prevent tasks from an old run from leaking into the next run.
 
-`get` tại **test coordinator** là phép chờ có chủ đích; điều cần tránh là gọi `get` giữa hot path của một tác vụ khi có thể chain kết quả hoặc tổ chức việc khác.
+`get` in a **test coordinator** is intentional waiting; what to avoid is calling `get` on the hot path inside a task when results can be chained or structured differently.
 
-## 8. Phân bố khóa và tình huống thực tế
+## 8. Key distribution and realistic scenarios
 
-Không thể đánh giá contention chỉ qua số worker. Cần so ít nhất hai case:
+You cannot evaluate contention from worker count alone. Compare at least two cases:
 
-**Hot key:** mọi worker tăng `"hot"`. Đây là trường hợp bất lợi cho một mapping/counter chung, ví dụ một sản phẩm nhận phần lớn event.
+**Hot key:** every worker increments `"hot"`. This is the worst case for one shared mapping/counter, like one product receiving most events.
 
-**Spread keys:** mỗi worker tăng `"worker-i"` riêng. Tranh chấp trực tiếp trên counter giảm nhưng map vẫn có overhead hash, cache, allocation.
+**Spread keys:** each worker increments its own `"worker-i"`. Direct counter contention drops, yet hash, cache, and allocation costs remain.
 
-Nên mở rộng ma trận:
+Expand the matrix further:
 
-| Phân bố | Tình huống mô phỏng | Mục đích |
+| Distribution | Simulated scenario | Purpose |
 |---|---|---|
-| 1 hot key | 100% update cùng key | Tranh chấp một counter |
-| Uniform 16 keys | Phân bố khá đều | Nhiều key với contention vừa |
-| Uniform 1.024 keys | Ít trùng key | Throughput khi cạnh tranh thấp |
-| Zipf/skew | 80–99% dồn vào một nhóm hot | Workload giống traffic lệch |
-| Nhiều key mới | Insert/cold cache | Allocation/resizing |
-| Key đã tồn tại | Steady-state update | Tách update khỏi tạo mapping |
-| 90% read, 10% write | Read-heavy cache | Đọc khi writer đang hoạt động |
-| Remove/reinsert | Eviction và vòng đời | Semantics của counter và race |
-| Hash collision | Nhiều key khác nhau cùng hash | Tác động phân phối hash |
-| Key cardinality rất lớn | Nhiều ID ít update | Heap và GC |
+| 1 hot key | 100% updates to same key | Single-counter contention |
+| Uniform 16 keys | Fairly even spread | Multiple keys with moderate contention |
+| Uniform 1,024 keys | Rare key collisions | Throughput under low contention |
+| Zipf/skew | 80–99% concentrated on a hot group | Realistic skewed traffic |
+| Many new keys | Inserts / cold cache | Allocation / resizing |
+| Existing keys | Steady-state updates | Separate updates from mapping creation |
+| 90% read, 10% write | Read-heavy cache | Reads while writers are active |
+| Remove/reinsert | Eviction and lifecycle | Counter semantics and races |
+| Hash collisions | Different keys sharing hashes | Impact of hash distribution |
+| Huge key cardinality | Many IDs, few updates each | Heap and GC pressure |
 
-Các hệ thống thực tế thường có **skew**: một ít key rất nóng, nhiều key hiếm được chạm. Một phép đo uniform không phản ánh đầy đủ trường hợp này. Hãy đo phân bố traffic thật (nếu được phép), rồi tạo tham số test đại diện.
+Real systems usually exhibit **skew**: a few very hot keys and many rarely touched keys. Uniform measurements alone miss this. Measure real traffic distributions (where permitted) and parameterize tests accordingly.
 
-### 8.1. Chuẩn bị key ngoài hot path
+### 8.1. Prepare keys outside the hot path
 
-Nếu muốn đo riêng chi phí cập nhật map, không tạo chuỗi key, không sinh số ngẫu nhiên phức tạp, không log stdout bên trong vòng lặp đo; những công việc ấy có thể áp đảo chi phí của `merge`. Hãy pre-generate key hoặc một mảng index trong `setup`.
+If you want to isolate map update cost, avoid building strings, generating complex random numbers, or logging stdout inside the timed loop; those costs can dwarf `merge`. Pre-generate keys or an index array in `setup`.
 
-Tuy nhiên, nếu mục tiêu là **đo end-to-end pipeline** và production thực sự phải parse/generate key, hãy ghi rõ rằng bạn đang đo cả chi phí đó. Hai phép đo không thay thế nhau.
+However, if the goal is **measuring an end-to-end pipeline** where production really parses/generates keys, explicitly note you are measuring that cost too. The two measurements do not replace each other.
 
-## 9. Đo throughput và tính khả năng mở rộng
+## 9. Measuring throughput and computing scalability
 
-Chọn đồng hồ monotonic `System.nanoTime()` để đo khoảng trong một JVM:
+Choose the monotonic clock `System.nanoTime()` for intervals within one JVM:
 
 ~~~text
 opsPerSec = completedOps / (elapsedNanos / 1_000_000_000.0)
@@ -281,55 +281,55 @@ speedup(p) = throughput(p) / throughput(1)
 efficiency(p) = speedup(p) / p
 ~~~
 
-Số nano giây của một lần chạy **không cố định**. JIT, GC, nhiệt độ CPU, scheduling, hoạt động của hệ điều hành và kích thước heap có thể tác động mạnh. Không lấy lần chạy nhanh nhất rồi tuyên bố một phương pháp “nhanh hơn X lần” nếu không có nhiều phép đo.
+Nanoseconds from a single run are **not stable**. JIT, GC, CPU thermals, OS scheduling, OS noise, and heap size strongly affect numbers. Never take the fastest single run and claim a method is "X times faster" without repeated measurements.
 
-### 9.1. Strong scaling và weak scaling
+### 9.1. Strong scaling vs. weak scaling
 
-- **Strong scaling:** giữ **tổng công việc** cố định, thay số worker. Hỏi thêm worker có rút ngắn thời gian hoàn thành cùng một lượng update không.
-- **Weak scaling:** giữ **số update mỗi worker** cố định; tổng công việc tăng cùng số worker. Hỏi throughput hệ thống tăng thế nào khi tải và tài nguyên cùng tăng.
+- **Strong scaling:** keep **total work** fixed, vary worker count. Asks whether adding workers shortens completion time for the same volume of updates.
+- **Weak scaling:** keep **updates per worker** fixed; total work grows with worker count. Asks how system throughput grows when load and resources scale together.
 
-Trong chương trình demo, mỗi worker làm 10.000 vòng nên đây là **scaled workload**. Khi kết luận về speedup, phải dùng throughput đã chuẩn hóa và ghi rõ tải chứ không so thời gian chạy thô khi tổng work khác nhau.
+In the demo program, each worker runs 10,000 loops, so it is a **scaled workload**. When drawing speedup conclusions, use normalized throughput and report load rather than comparing raw elapsed times across different total work.
 
-### 9.2. Ví dụ số học minh họa, không phải benchmark
+### 9.2. Illustrative arithmetic example, not a benchmark
 
-Giả sử throughput một thread là 100.000 ops/s, bốn thread là 300.000 ops/s:
+Suppose single-thread throughput is 100,000 ops/s and four-thread throughput is 300,000 ops/s:
 
 ~~~text
 speedup(4) = 300000 / 100000 = 3
 efficiency(4) = 3 / 4 = 0.75
 ~~~
 
-Đây là **ví dụ công thức**, không phải kết quả thực nghiệm của ConcurrentHashMap. Thêm worker không đảm bảo throughput tăng tuyến tính, đặc biệt khi contention, memory bandwidth hoặc GC đã trở thành bottleneck.
+This is a **formula illustration**, not empirical `ConcurrentHashMap` results. Adding workers does not guarantee linear throughput scaling, especially once contention, memory bandwidth, or GC becomes the bottleneck.
 
-### 9.3. Các thông tin cần công bố kèm kết quả
+### 9.3. Metadata to publish alongside results
 
-| Nhóm | Thông tin |
+| Group | Information |
 |---|---|
-| Runtime | JDK vendor, version/build, GC và JVM flags |
-| Phần cứng | CPU model, số core và thread logic, RAM |
-| Giới hạn | Container quota, CPU affinity, heap |
-| Input | Keyspace, tỷ lệ hot, map size, read/write ratio |
-| Thuật toán | merge/compute/LongAdder/AtomicLong, kiểu key/value |
-| Work | Threads, iterations, tổng update |
-| Phương pháp | Warmup, measurement, forks, dữ liệu khởi tạo |
-| Kết quả | Throughput, variation, latency, allocation/GC |
-| Correctness | Tổng, phân bố từng key, worker exceptions |
-| Reproducibility | Lệnh chạy và phiên bản benchmark |
+| Runtime | JDK vendor, version/build, GC, and JVM flags |
+| Hardware | CPU model, physical cores and logical threads, RAM |
+| Limits | Container quotas, CPU affinity, heap |
+| Input | Keyspace, hot ratio, map size, read/write ratio |
+| Algorithm | `merge`/`compute`/`LongAdder`/`AtomicLong`, key/value types |
+| Work | Threads, iterations, total updates |
+| Methodology | Warmup, measurement, forks, initial data |
+| Results | Throughput, variance, latency, allocation/GC |
+| Correctness | Totals, per-key distribution, worker exceptions |
+| Reproducibility | Run command and benchmark version |
 
-Phải có thông tin này mới so sánh được hai lần chạy trên các JDK hoặc máy khác. Nếu CI có workload nền không ổn định, xem số như xu hướng và lặp lại ở môi trường kiểm soát.
+This context is required to compare two runs across different JDKs or machines. If CI has noisy background load, treat numbers as rough trends and re-run in a controlled environment.
 
-## 10. Ví dụ Java hoàn chỉnh đã được kiểm thử
+## 10. Complete verified Java example
 
-Tạo file **`ConcurrentMapLoadDemo.java`**. Chương trình chạy trên **JDK 17+** không cần thư viện ngoài. Nó kết hợp một test mất cập nhật có chủ đích và nhiều scenario cập nhật đúng.
+Create the file **`ConcurrentMapLoadDemo.java`**. The program runs on **JDK 17+** with no external libraries. It combines an intentional lost-update test with multiple correct update scenarios.
 
-- `MERGE` dùng `ConcurrentHashMap.merge`.
-- `LONG_ADDER` dùng `computeIfAbsent(..., new LongAdder()).increment()`.
-- `ATOMIC_LONG` dùng `computeIfAbsent(..., new AtomicLong()).incrementAndGet()`.
-- `hot` có một key chung; `spread` có một key cho mỗi worker.
-- `ready` và `start` tạo thời điểm khởi đầu phối hợp.
-- `Future.get` có timeout và chuyển exception worker về test.
-- Mỗi run đọc tổng **chỉ sau khi tất cả task kết thúc**.
-- Thời lượng lưu trong `Result.elapsedNanos` và có phương thức tính ops/s, nhưng không in con số thiếu ổn định vào expected stdout.
+- `MERGE` uses `ConcurrentHashMap.merge`.
+- `LONG_ADDER` uses `computeIfAbsent(..., new LongAdder()).increment()`.
+- `ATOMIC_LONG` uses `computeIfAbsent(..., new AtomicLong()).incrementAndGet()`.
+- `hot` uses one shared key; `spread` uses one key per worker.
+- `ready` and `start` coordinate start timing.
+- `Future.get` enforces timeouts and propagates worker exceptions to the test.
+- Each run reads totals **only after all tasks finish**.
+- Duration is stored in `Result.elapsedNanos` with an `ops/s` helper, without printing unstable timing numbers into expected stdout.
 
 ~~~java
 import java.util.*;
@@ -469,14 +469,14 @@ public class ConcurrentMapLoadDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ConcurrentMapLoadDemo.java
 java ConcurrentMapLoadDemo
 ~~~
 
-Kết quả đầu ra đã kiểm chứng:
+Verified output:
 
 ~~~text
 Non-atomic read-then-put: 1 of 4
@@ -491,33 +491,33 @@ LONG_ADDER hot t=8 total=80000 valid=true
 All completed counts exact
 ~~~
 
-### 10.1. Giải thích các dòng
+### 10.1. Line-by-line explanation
 
-`Non-atomic read-then-put: 1 of 4` là race cố ý được điều phối: bốn worker đều đọc 0 và cùng ghi 1. Đây là lỗi vì **phép ghép get/put thiếu atomicity**, không phải bug của map.
+`Non-atomic read-then-put: 1 of 4` is the intentionally coordinated race: four workers all read 0 and write 1. This bug stems from **composing `get`/`put` without atomicity**, not a bug in the map.
 
-Các scenario `MERGE`, `ATOMIC_LONG`, `LONG_ADDER` đều xuất `valid=true` vì số cập nhật được ghi đúng sau khi worker xong. Case `hot t=4` có 40.000 cập nhật tại cùng key, case `spread t=4` có tổng 40.000 cập nhật chia ra 4 key. Với 8 worker và hot key, tổng cần là 80.000.
+`MERGE`, `ATOMIC_LONG`, and `LONG_ADDER` scenarios all output `valid=true` because all updates were recorded accurately once workers finished. `hot t=4` puts 40,000 updates on one key, while `spread t=4` splits 40,000 updates across 4 keys. With 8 workers and a hot key, the total must be 80,000.
 
-Dòng cuối `All completed counts exact` khẳng định tất cả bất biến đã được assert. **Không** có tuyên bố LongAdder nhanh hơn merge trong stdout; thứ tự tốc độ phụ thuộc môi trường và cần JMH để đo.
+The final line `All completed counts exact` confirms all invariants passed assertions. There is **no** claim in stdout that `LongAdder` beats `merge`; speed ranking depends on the environment and requires JMH.
 
-### 10.2. Tại sao không in elapsedNanos?
+### 10.2. Why not print elapsedNanos?
 
-Thời gian thực tế khác ở mỗi lần chạy, nên nếu in con số cụ thể sẽ không thể cung cấp stdout cố định. Demo lưu và kiểm `operationsPerSecond()` hợp lệ để minh họa đo; kết quả có thể được thu thập thành báo cáo riêng trên máy thực.
+Actual elapsed time varies on every run, so printing concrete timings would prevent deterministic expected stdout. The demo records and validates finite `operationsPerSecond()` to demonstrate measurement; numbers can be collected into a separate report on target hardware.
 
-Đây là **sanity test correctness và demo cách điều phối**, không phải benchmark chuẩn. Nó chưa có warmup nhiều iteration hay fork JVM độc lập.
+This is a **correctness sanity test and orchestration demo**, not a full benchmark. It lacks multi-iteration warmups and isolated JVM forks.
 
-### 10.3. Về cleanup
+### 10.3. About cleanup
 
-Trong mỗi scenario, khối `finally` mở cổng start nếu cần để worker không bị mắc kẹt khi có lỗi, gọi shutdownNow và chờ kết thúc có timeout. Trong ứng dụng thật, có thể chọn lifecycle executor dài hạn; không tạo một fixed pool mới cho mỗi request production.
+In each scenario, the `finally` block releases `start` if needed so workers cannot remain stuck on failure, calls `shutdownNow`, and awaits termination with a timeout. In real applications, use a long-lived managed executor rather than creating a new fixed pool per production request.
 
-### 10.4. LongAdder.sum được kiểm khi nào?
+### 10.4. When is LongAdder.sum checked?
 
-`LongAdder.sum` có thể bỏ sót thay đổi đang xảy ra trong khi nó đọc nhiều cell nội bộ. Demo **đợi tất cả futures thành công** trước khi duyệt values và cộng sum, do đó các update của scenario không còn in-flight. Nếu đọc giữa vòng update, kết quả là giá trị tạm thời, không phải một snapshot atomic.
+`LongAdder.sum` can miss concurrent updates occurring while it reads multiple internal cells. The demo **waits for all futures to succeed** before traversing values and summing, so no updates remain in-flight. Reading mid-loop produces a transient number, not an atomic snapshot.
 
-## 11. Đo đáng tin cậy hơn với OpenJDK JMH
+## 11. Measuring more reliably with OpenJDK JMH
 
-**JMH (Java Microbenchmark Harness)** là công cụ OpenJDK chuyên đo hiệu năng JVM. Nó giúp cấu hình warmup, measurement, fork JVM, nhiều thread và state scope. Đây là lựa chọn phù hợp hơn một lần tự bấm `System.nanoTime()` quanh loop rất ngắn.
+**JMH (Java Microbenchmark Harness)** is OpenJDK's tool for JVM performance measurement. It configures warmup, measurement, JVM forks, multiple threads, and state scopes. It is far more appropriate than manually bracketing a tiny loop with `System.nanoTime()`.
 
-**Mã sau cần dự án có JMH, không thuộc JDK tiêu chuẩn**; nó tách khỏi chương trình runnable không dependency ở trên. Trong dự án JMH, tạo `FrequencyBenchmark.java`:
+**The code below requires a JMH project and is outside the standard JDK**; it is separate from the zero-dependency runnable program above. In a JMH project, create `FrequencyBenchmark.java`:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -558,11 +558,11 @@ public class FrequencyBenchmark {
 }
 ~~~
 
-`@State(Scope.Benchmark)` làm map **được chia sẻ giữa benchmark threads**, cần thiết để đo contention. `@State(Scope.Thread) Worker` chứa cursor riêng để không tạo một global counter làm bottleneck khác. `@Param` chọn keySpace 1, 16 hoặc 1.024, đều là lũy thừa 2 nên phép `& (keySpace - 1)` chọn index đúng; không áp công thức này cho keyspace tùy ý.
+`@State(Scope.Benchmark)` makes the maps **shared across benchmark threads**, required to measure contention. `@State(Scope.Thread) Worker` holds a per-thread cursor so no global counter becomes an artificial bottleneck. `@Param` selects `keySpace` 1, 16, or 1,024—all powers of 2 so `& (keySpace - 1)` indexes cleanly; do not apply this bitmask formula to arbitrary keyspaces.
 
-`@Setup(Level.Iteration)` khởi tạo map trước mỗi iteration. Nếu chỉ muốn benchmark cập nhật key đã tồn tại, cần **pre-populate map trong setup** và không lẫn chi phí cold-insert. Với input nhiều key mới, cần test riêng.
+`@Setup(Level.Iteration)` reinitializes the maps before each iteration. If you want to benchmark updates on existing keys only, **pre-populate the map in setup** without mixing in cold-insert costs. For workloads with many new keys, write a separate test.
 
-Theo README OpenJDK JMH, nên khởi tạo project Maven với archetype của JMH và build benchmark code đã được annotation processor xử lý.
+Per OpenJDK JMH README, generate a Maven project using the JMH archetype and build the annotation-processed benchmark artifact.
 
 ~~~bash
 mvn clean verify
@@ -571,48 +571,48 @@ java -jar target/benchmarks.jar FrequencyBenchmark -t 4 -wi 5 -i 5 -f 3
 java -jar target/benchmarks.jar FrequencyBenchmark -t 8 -wi 5 -i 5 -f 3
 ~~~
 
-Đây là **lệnh JMH minh họa**, không phải benchmark đã được chạy trong nhiệm vụ này. `-t` là threads; `-wi` warmup iterations; `-i` measurement iterations; `-f` số forks. Cấu hình là điểm khởi đầu, cần điều chỉnh theo mục đích, thời lượng và tài nguyên.
+These are **illustrative JMH commands**, not benchmarks executed during this task. `-t` is threads; `-wi` warmup iterations; `-i` measurement iterations; `-f` forks. Adjust settings for your goals, duration, and resources.
 
-### 11.1. Chỉ so những gì tương đương về ý nghĩa
+### 11.1. Only compare semantically equivalent alternatives
 
-`LongAdder` không cung cấp snapshot atomic khi sum đang cạnh tranh, `merge` cập nhật một mapping có value kiểu Long. Đây là hai cách lưu có trade-off khác nhau. Không nên chỉ dựa benchmark throughput để khuyên dùng LongAdder cho nghiệp vụ cần atomic value trên từng lần đọc.
+`LongAdder` provides no atomic snapshot when `sum` runs alongside writes, whereas `merge` updates a mapping with a `Long` value. These two storage approaches have different trade-offs. Never use throughput benchmarks alone to recommend `LongAdder` when business logic requires atomic values on every read.
 
-Nếu update count và đọc count thường xuyên, benchmark cần thêm tỷ lệ read/write, không chỉ phép increment.
+If counts are both updated and read frequently, include a read/write ratio in the benchmark rather than testing increments alone.
 
-### 11.2. Những sai sót microbenchmark thường gặp
+### 11.2. Common microbenchmark pitfalls
 
-1. Map mới trong từng lần `@Benchmark` thay vì trước iteration.
-2. Mỗi worker có map riêng khiến không có contention chung.
-3. Benchmark có một key nhưng production có hàng triệu key.
-4. Đo lẫn phép sinh random/chuỗi key khi muốn đo map update thuần.
-5. Không warmup khiến JIT compilation chen vào số liệu.
-6. Chỉ một fork, một lần đo và báo kết quả nhanh nhất.
-7. Không kiểm heap/GC/allocation.
-8. Dùng debugger/IDE có tải nền làm môi trường benchmark.
-9. Không ghi CPU quota và số core thực tế.
-10. Chạy test sai nghĩa: keyspace rất cao nhưng chỉ có 1 worker và cursor không thay.
-11. Không kiểm correctness bằng test riêng.
-12. Suy từ nanobenchmark ra latency end-to-end dù service còn I/O, queue và serialization.
+1. Creating a fresh map inside `@Benchmark` instead of before the iteration.
+2. Giving each worker its own map, eliminating shared contention.
+3. Benchmarking 1 key when production has millions of keys.
+4. Including random generation or string formatting inside a pure map-update measurement.
+5. Skipping warmup, letting JIT compilation pollute results.
+6. Running one fork, one measurement, and reporting the fastest sample.
+7. Ignoring heap/GC/allocation profiling.
+8. Benchmarking inside a debugger/IDE with noisy background tasks.
+9. Failing to record CPU quotas and actual core counts.
+10. Misconfigured tests: huge keyspace with 1 worker and an unincremented cursor.
+11. Skipping separate correctness verification.
+12. Extrapolating end-to-end service latency from a nanobenchmark when I/O, queues, and serialization dominate.
 
-### 11.3. Read-heavy và hot-key là hai câu hỏi khác nhau
+### 11.3. Read-heavy and hot-key are different questions
 
-Khi 99% phép truy cập là `get` trên key đã tồn tại, chi phí update có thể không phải bottleneck. Với hệ thống telemetry 99% write vào một key, vấn đề lại là contention rất cao. Tách hai workload và đo cả throughput/latency theo operations có ý nghĩa nghiệp vụ.
+When 99% of accesses are `get` on existing keys, update cost may not be the bottleneck. In a telemetry system with 99% writes to one key, heavy contention becomes the main issue. Separate both workloads and measure throughput/latency for operations meaningful to your domain.
 
-## 12. Khi nào cần OpenJDK jcstress?
+## 12. When do you need OpenJDK jcstress?
 
-JMH chủ yếu trả lời **chậm hay nhanh**. Nếu bạn đang tự xây thuật toán gồm nhiều thao tác hoặc ràng buộc visibility phức tạp, **OpenJDK jcstress** là công cụ chuyên quan sát những kết quả được phép/không được phép của concurrency interleaving trong JVM.
+JMH mainly answers **fast or slow**. When building custom algorithms combining multiple operations or complex visibility constraints, **OpenJDK jcstress** specializes in observing allowed vs. disallowed outcomes of concurrency interleavings in the JVM.
 
-| Công cụ | Mục đích | Không nên dùng để kết luận |
+| Tool | Purpose | What not to conclude from it |
 |---|---|---|
-| Unit test/JUnit | Một kịch bản correctness cụ thể | Mọi interleaving đã được chứng minh |
-| Deterministic latch test | Ép một lịch chạy nguy hiểm cụ thể | Performance production |
-| jcstress | Thu thập outcome của các actor concurrent | Thông lượng ứng dụng |
-| JMH | Benchmark thời gian/throughput | Tính đúng của business invariant |
-| Integration/load test | SLA toàn dịch vụ với traffic | Chi phí riêng của một method nhỏ |
+| Unit test / JUnit | One specific correctness scenario | That every possible interleaving is proven |
+| Deterministic latch test | Forcing a specific dangerous schedule | Production performance |
+| jcstress | Exhaustively observing outcomes across concurrent actors | Application throughput |
+| JMH | Benchmarking time/throughput | Correctness of business invariants |
+| Integration / load test | End-to-end service SLA under traffic | Isolated cost of a tiny method |
 
-Đừng coi một lần test vượt 100.000 iteration là bằng chứng thuật toán custom linearizable. Test race có yếu tố lịch chạy; jcstress giúp tăng coverage cho nhiều outcome, nhưng bản thân nó cũng cần mô hình đúng và nhiều mẫu.
+Never treat 100,000 passing iterations of a basic test as proof a custom algorithm is linearizable. Race tests depend on scheduling; jcstress increases coverage across outcomes, yet still requires sound models and adequate samples.
 
-## 13. Đọc trong lúc ghi không phải snapshot transaction
+## 13. Reading during writes is not a transactional snapshot
 
 ### 13.1. LongAdder.sum
 
@@ -620,27 +620,27 @@ JMH chủ yếu trả lời **chậm hay nhanh**. Nếu bạn đang tự xây th
 long observed = counts.get("hot").sum();
 ~~~
 
-Trong lúc các thread khác `increment()`, `sum()` không phải atomic snapshot. Nó có giá trị như **telemetry gần hiện tại**, không phải quyết định quota/tiền tệ cần đọc chính xác tại một điểm duy nhất.
+While other threads call `increment()`, `sum()` is not an atomic snapshot. It serves as **near-current telemetry**, not for quota or financial decisions needing an exact single-instant read.
 
-`sumThenReset()` cũng không atomic với các cập nhật đang diễn ra. Nếu cần đếm chính xác theo khoảng thời gian, hãy thiết kế cơ chế đổi epoch hoặc dừng/chuyển writers trước khi snapshot; không chỉ gọi reset giữa luồng ghi và cho rằng mọi sự kiện được gán đúng một kỳ.
+`sumThenReset()` is likewise not atomic with ongoing updates. To count accurately per time window, design an epoch swap or stop/switch writers before snapshotting; never call reset mid-stream assuming every event lands cleanly in one bucket.
 
-### 13.2. size và iterator
+### 13.2. size and iterators
 
-`ConcurrentHashMap` cung cấp weakly consistent traversal. Khi còn update, không chắc một vòng `forEach` đã thấy mọi mapping mới tại cùng một snapshot; giá trị `mappingCount` dùng cho giám sát số key cũng có thể là trạng thái tạm thời.
+`ConcurrentHashMap` offers weakly consistent traversal. While updates continue, a `forEach` pass is not guaranteed to see every new mapping in a single snapshot; `mappingCount` for monitoring key count can also reflect transient states.
 
-Nếu business invariant cần snapshot trên toàn map, phải có protocol bên ngoài. Nếu mục tiêu là metric gần thời gian thực, dùng phương pháp đo phù hợp và công bố nó là approximate khi writer còn chạy.
+If a business invariant needs a whole-map snapshot, enforce an external protocol. If the goal is near-real-time metrics, measure accordingly and document them as approximate while writers run.
 
-### 13.3. AtomicLong cần hiểu phạm vi atomic
+### 13.3. AtomicLong atomic scope
 
-`AtomicLong.get` cung cấp một phép đọc atomic của **một counter**, nhưng đọc lần lượt 100 AtomicLong từ 100 key không tự tạo snapshot atomically nhất quán trên cả 100 key. Phân biệt atomic per counter với atomic aggregate toàn bản đồ.
+`AtomicLong.get` provides an atomic read of **one counter**, yet sequentially reading 100 `AtomicLong`s from 100 keys does not create an atomically consistent snapshot across all 100 keys. Distinguish per-counter atomicity from whole-map aggregate atomicity.
 
-## 14. Những yếu tố làm hiệu năng thay đổi
+## 14. Factors that alter performance
 
-### 14.1. Hash collision
+### 14.1. Hash collisions
 
-Nếu nhiều key khác nhau cùng `hashCode()`, lookup và update có thể tốn thêm công việc. Key nên có `equals` và `hashCode` đúng hợp đồng, nhất quán. Đừng thay giá trị một key mutable sau khi đã dùng làm khóa map.
+If many distinct keys share the same `hashCode()`, lookups and updates require extra work. Keys must implement consistent, contract-compliant `equals` and `hashCode`. Never mutate a mutable key after inserting it into the map.
 
-Ví dụ key tạo hash collision có chủ đích để test trường hợp xấu:
+Example key deliberately causing hash collisions to test worst-case behavior:
 
 ~~~java
 record BadHash(int id) {
@@ -651,141 +651,141 @@ record BadHash(int id) {
 }
 ~~~
 
-Đây là mảnh code Java 17+; `equals` của record vẫn phân biệt theo id. Test collisions riêng, không coi nó là phân bố bình thường của mọi ứng dụng.
+This is Java 17+ syntax; the record's `equals` still distinguishes by `id`. Test collisions separately rather than treating them as normal application distribution.
 
-### 14.2. Resize và initial capacity
+### 14.2. Resizing and initial capacity
 
-`ConcurrentHashMap(initialCapacity)` cho phép gợi ý sức chứa ban đầu. Nếu ứng dụng sẽ lưu nhiều key ngay từ đầu, sizing phù hợp có thể giảm chi phí resize ở pha insert. Nếu set quá lớn, có thể tăng footprint không cần thiết.
+`ConcurrentHashMap(initialCapacity)` hints initial capacity. If an application stores many keys upfront, proper sizing can reduce resize costs during insertion. Sizing way too large wastes memory unnecessarily.
 
-Constructor có `concurrencyLevel` vẫn tồn tại theo API hiện hành như một **sizing hint**. Đừng dùng mô hình cũ “concurrencyLevel bằng số segment lock cố định” để lý giải chi tiết hiện thực JDK hiện nay.
+The constructor accepting `concurrencyLevel` still exists in current APIs as a **sizing hint**. Do not use the outdated "concurrencyLevel equals fixed segment lock count" model to explain modern JDK internals.
 
-### 14.3. Allocation và GC
+### 14.3. Allocations and GC
 
-`merge(key,1L,Long::sum)` có thể tạo nhiều giá trị Long mới. `AtomicLong` và `LongAdder` giữ object theo key, nhưng LongAdder có thể dùng thêm các cell bên trong khi contention tăng. Đo **bytes allocated/op, GC pauses, heap footprint**, không chỉ ops/s.
+`merge(key,1L,Long::sum)` allocates many new `Long` objects. `AtomicLong` and `LongAdder` retain one object per key, though `LongAdder` allocates extra internal cells as contention rises. Measure **bytes allocated/op, GC pauses, and heap footprint**, not just ops/s.
 
-Nếu có hàng triệu key ít khi được cập nhật, bộ nhớ của map các LongAdder có thể lớn đáng kể dù mỗi key chỉ được tăng một lần. Nếu có một key cực nóng, việc phân tán update của LongAdder có thể đáng giá hơn chi phí đó.
+With millions of rarely updated keys, a map of `LongAdder`s can consume significant memory even if each key increments only once. With one ultra-hot key, `LongAdder`'s striped updates may be worth that memory cost.
 
-### 14.4. Hardware và JVM
+### 14.4. Hardware and JVM
 
-CPU core vật lý, hyper-threading, memory bandwidth, cache coherence, GC, tiered compilation và CPU quota ảnh hưởng kết quả. Nếu tăng thread từ 8 lên 64 trên máy ít core mà throughput giảm, chưa thể khẳng định lỗi do thuật toán; cần profiler và kiểm saturation.
+Physical CPU cores, hyper-threading, memory bandwidth, cache coherence, GC, tiered compilation, and CPU quotas all affect results. If raising threads from 8 to 64 on a machine with few cores drops throughput, do not blame the algorithm blindly; profile and check saturation.
 
-## 15. Ma trận test được đề xuất
+## 15. Recommended test matrix
 
-| Ca thử | Điều kiện | Bất biến/câu hỏi |
+| Test case | Condition | Invariant / Question |
 |---|---|---|
-| Một worker, một key | 10.000 update | Tổng 10.000 |
-| Bốn worker, một key | 40.000 update | Không lost update |
-| Tám worker, một key | 80.000 update | Không lost update |
-| Bốn worker, bốn key | Mỗi worker một key | Mỗi key đúng 10.000 |
-| Nhiều key uniform | 1.024 key | Tổng và phân bố đúng |
-| 99% hot key | Skew mạnh | Throughput thay đổi thế nào? |
-| 90% read | Reader + writer | Đọc hợp đồng, không snapshot giả |
-| Cold insert | Key chưa tồn tại | Allocation/resize và correctness |
-| Pre-populated | Key có sẵn | Chi phí steady-state |
-| Colliding hash | Nhiều key chung hash | Suy giảm tra cứu/update |
-| Worker ném exception | Fault injection | Coordinator fail thay vì pass |
-| Task treo | Không tới latch/không xong | Timeout, cleanup an toàn |
-| Remove/reinsert | Update và eviction | Lifecycle count được định nghĩa |
-| Nhiều lần fork | JMH | Số liệu ổn định hay nhiễu |
-| JDK khác nhau | Cùng workload | Khác biệt implementation/VM |
-| Memory pressure | Keyspace rất lớn | GC, OOM và giới hạn hệ thống |
+| One worker, one key | 10,000 updates | Total 10,000 |
+| Four workers, one key | 40,000 updates | No lost updates |
+| Eight workers, one key | 80,000 updates | No lost updates |
+| Four workers, four keys | One key per worker | Each key exactly 10,000 |
+| Many uniform keys | 1,024 keys | Exact total and distribution |
+| 99% hot key | Heavy skew | How does throughput change? |
+| 90% read | Readers + writers | Contract compliance, no fake snapshots |
+| Cold insert | Absent keys | Allocation/resizing and correctness |
+| Pre-populated | Existing keys | Steady-state cost |
+| Colliding hashes | Distinct keys sharing hash | Lookup/update degradation |
+| Worker throws exception | Fault injection | Coordinator fails instead of passing |
+| Stuck task | Fails to reach latch / finish | Timeout, safe cleanup |
+| Remove/reinsert | Updates and eviction | Well-defined counter lifecycle |
+| Multiple forks | JMH | Stable numbers or noisy? |
+| Different JDKs | Same workload | Implementation/VM differences |
+| Memory pressure | Very large keyspace | GC, OOM, and system limits |
 
-### 15.1. Không benchmark khi test correctness chưa pass
+### 15.1. Do not benchmark before correctness passes
 
-Một thuật toán `get+put` có thể nhanh hơn `merge` nhưng **sai tổng**. Kết quả throughput của phép tính sai không phải phương án tối ưu hợp lệ. Chỉ so những implementation có ngữ nghĩa đáp ứng yêu cầu; nêu rõ trade-off đọc snapshot của LongAdder so với AtomicLong.
+`get+put` can run faster than `merge` while producing the **wrong total**. Throughput numbers for a broken calculation are not a valid optimization. Compare only implementations whose semantics meet requirements, and explicitly note `LongAdder`'s snapshot read trade-off vs. `AtomicLong`.
 
-### 15.2. Cách diễn giải thống kê
+### 15.2. Statistical interpretation
 
-Sau nhiều benchmark run, xem mean và độ biến thiên/interval, không cherry-pick best run. Khi JMH báo throughput cao hơn nhưng độ bất định chồng lấn lớn, có thể chưa đủ căn cứ kết luận khác biệt. Nên bổ sung GC/memory profiling và workload gần production.
+Across multiple benchmark runs, inspect the mean and variance/confidence intervals rather than cherry-picking the best run. When JMH reports higher throughput with overlapping uncertainty intervals, evidence may be insufficient to claim a difference. Supplement with GC/memory profiling and production-like workloads.
 
-### 15.3. Khả năng mở rộng không thay thế hiệu năng toàn hệ thống
+### 15.3. Scalability does not replace whole-system performance
 
-Một counter rất nhanh không giúp service đạt SLA nếu phần lớn thời gian ở network, DB hoặc serialization. Với hệ thống phân tán nhiều JVM, `ConcurrentHashMap` chỉ quản lý trạng thái **trong một process**, không phải bộ đếm global transactional. Nếu cần quota hoặc số dư trên nhiều node, chọn cơ chế dữ liệu có consistency phù hợp.
+An ultra-fast counter will not help a service meet its SLA if most latency sits in network, DB, or serialization. Across distributed multi-JVM systems, `ConcurrentHashMap` manages state **within one process**, not a transactional global counter. When quotas or balances span nodes, choose a datastore with suitable consistency.
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-**1. Dùng `get` rồi `put` để tăng count.** Hai thao tác không tạo atomic RMW; dùng merge/compute hoặc counter atomic.
+**1. Using `get` then `put` to increment counts.** Two calls do not form an atomic RMW; use `merge`/`compute` or atomic counters.
 
-**2. Chỉ kiểm `size()`.** Size đếm key, không đếm tần suất; kiểm tổng và từng key.
+**2. Checking only `size()`.** `size` counts keys, not event frequency; check totals and individual keys.
 
-**3. Chỉ chạy một thread.** Không tạo contention thực sự.
+**3. Running only one thread.** Generates no real contention.
 
-**4. Dùng sleep để ép race.** Không bảo đảm interleaving; dùng latch và kiểm điều kiện.
+**4. Using `sleep` to force races.** Does not guarantee interleaving; use latches and verify conditions.
 
-**5. Tạo quá ít worker cho latch.** Worker đầu chiếm hết pool và chờ worker chưa chạy; khớp pool size/ready logic.
+**5. Sizing the thread pool smaller than the latch count.** Initial workers fill the pool waiting on unstarted workers; match pool size to ready count.
 
-**6. Không lấy exception từ `Future.get`.** Worker lỗi nhưng test vẫn báo pass.
+**6. Ignoring exceptions from `Future.get`.** Workers fail silently while the test reports pass.
 
-**7. Không đợi worker xong trước khi sum.** Đọc tạm thời rồi coi là sai data.
+**7. Not waiting for workers before summing.** Reads transient counts and misdiagnoses wrong data.
 
-**8. Coi `LongAdder.sum` là atomic snapshot khi writer đang tăng.** Không có bảo đảm ấy.
+**8. Treating `LongAdder.sum` as an atomic snapshot while writers increment.** No such guarantee exists.
 
-**9. Dùng `sumThenReset` như giao dịch cắt kỳ.** Không atomic khi có writer.
+**9. Using `sumThenReset` as an atomic period-cutoff transaction.** Not atomic while writers run.
 
-**10. Cho mapping callback làm HTTP/DB blocking.** Có thể giữ các update khác chờ và tăng contention.
+**10. Putting blocking HTTP/DB work inside a mapping callback.** Can stall other updates and increase contention.
 
-**11. Sửa map từ callback compute.** Vi phạm hướng dẫn/hợp đồng, dễ gặp recursion lỗi.
+**11. Mutating the map from inside a `compute` callback.** Violates guidance/contract and risks recursive update errors.
 
-**12. Không hiểu `null`.** ConcurrentHashMap không lưu null key/value.
+**12. Misunderstanding `null`.** `ConcurrentHashMap` stores no null keys/values.
 
-**13. Cho rằng LongAdder luôn nhanh hơn AtomicLong.** Phụ thuộc contention và memory.
+**13. Assuming `LongAdder` is always faster than `AtomicLong`.** Depends on contention and memory.
 
-**14. Chọn LongAdder cho quota cần counter atomic tức thời.** Sum không phù hợp yêu cầu ấy.
+**14. Picking `LongAdder` for quotas needing exact instantaneous reads.** `sum` does not satisfy that requirement.
 
-**15. Dùng HashMap chia sẻ không sync làm baseline.** Dữ liệu và kết quả benchmark không hợp lệ.
+**15. Using an unsynchronized shared `HashMap` as a baseline.** Both data and benchmark numbers are invalid.
 
-**16. Benchmark hot key rồi áp cho key phân tán.** Hai loại contention khác hẳn.
+**16. Benchmarking a hot key and generalizing to spread keys.** Two completely different contention profiles.
 
-**17. Không tách cold insert và steady update.** Allocation/resize làm kết quả không tương đương.
+**17. Mixing cold inserts with steady updates.** Allocation/resizing distorts comparison.
 
-**18. Không warmup/fork khi đo loop rất ngắn.** JIT/GC/scheduler gây nhiễu.
+**18. Skipping warmups/forks on tiny loops.** JIT/GC/scheduler noise dominates.
 
-**19. Dùng System.nanoTime một lần để công bố winner.** Cần benchmark lặp lại, điều kiện máy rõ.
+**19. Using one `System.nanoTime` measurement to declare a winner.** Repeated benchmarks in controlled conditions are required.
 
-**20. So thời gian khi tổng lượng việc khác.** Phân biệt strong scaling và scaled workload.
+**20. Comparing raw times across different total work.** Distinguish strong scaling from scaled workloads.
 
-**21. Không ghi JDK và CPU.** Không thể tái lập.
+**21. Omitting JDK and CPU metadata.** Results become irreproducible.
 
-**22. Chỉ xem throughput.** Bỏ quên tail latency, allocation và heap.
+**22. Looking solely at throughput.** Ignoring tail latency, allocations, and heap.
 
-**23. Coi concurrencyLevel là số segment lock cố định hiện đại.** API hiện hành không hứa giả định đó.
+**23. Treating `concurrencyLevel` as a fixed modern segment-lock count.** Current APIs make no such promise.
 
-**24. Dùng iterator/size đang cập nhật như snapshot nhất quán.** CHM cho weak consistency.
+**24. Treating live iterators/size as consistent snapshots.** CHM offers weak consistency.
 
-**25. Không tính integer overflow.** Tần suất cập nhật cao và thời gian dài có thể tràn.
+**25. Ignoring integer overflow.** High update rates over long runs can wrap around.
 
-**26. Không cleanup executor.** Test rò thread có thể phá các phép đo sau.
+**26. Skipping executor cleanup.** Leaked test threads distort subsequent measurements.
 
-## 17. Câu hỏi tự luyện
+## 17. Self-study questions
 
-1. Vì sao ConcurrentHashMap thread-safe nhưng `get+put` có thể mất update?
-2. Với bốn worker đều đọc 0 rồi ghi giá trị tăng một, kết quả cuối bằng bao nhiêu?
-3. `merge` giúp giải quyết vấn đề gì?
-4. LongAdder tốt cho mục đích nào và có hạn chế gì với `sum`?
-5. AtomicLong khác LongAdder khi cần đọc counter chính xác giữa các update như thế nào?
-6. Với 8 worker, mỗi worker tăng cùng key 10.000 lần, tổng mong đợi là bao nhiêu?
-7. Vì sao map size bằng 1 chưa chứng minh số update đúng?
-8. CountDownLatch ready/start giúp test contention ra sao?
-9. Tại sao phải kiểm Future.get và timeout?
-10. Hot key khác spread keys về contention thế nào?
-11. Tại sao cần test Zipf/skew?
-12. Strong scaling và weak scaling khác nhau ra sao?
-13. Nếu throughput 1 worker = 100k và 4 worker = 300k, efficiency tại 4 là bao nhiêu?
-14. Vì sao nên đo bằng JMH thay vì một lần System.nanoTime?
-15. `@State(Scope.Benchmark)` và `@State(Scope.Thread)` khác gì trong benchmark?
-16. JMH và jcstress giải quyết những câu hỏi khác nhau nào?
-17. Vì sao LongAdder.sumThenReset không phù hợp làm atomic snapshot giữa lúc ghi?
-18. Vì sao `merge` không tạo transaction khi thay đổi hai key?
-19. Khi key cardinality tăng rất lớn, tài nguyên nào cần theo dõi?
-20. Vì sao ConcurrentHashMap trong một JVM không làm được global counter nhất quán trên nhiều node?
+1. Why is `ConcurrentHashMap` thread-safe yet `get+put` can lose updates?
+2. With four workers all reading 0 and writing value + 1, what is the final value?
+3. What problem does `merge` solve?
+4. When is `LongAdder` well suited, and what is `sum`'s limitation?
+5. How does `AtomicLong` differ from `LongAdder` when exact reads between updates are needed?
+6. With 8 workers each incrementing the same key 10,000 times, what is the expected total?
+7. Why does `map.size() == 1` not prove the update count is right?
+8. How do `CountDownLatch` `ready`/`start` help test contention?
+9. Why must you check `Future.get` and timeouts?
+10. How does a hot key differ from spread keys in contention?
+11. Why test Zipf/skewed distributions?
+12. How do strong scaling and weak scaling differ?
+13. If 1-worker throughput = 100k and 4-worker = 300k, what is efficiency at 4?
+14. Why measure with JMH instead of a single `System.nanoTime` run?
+15. How do `@State(Scope.Benchmark)` and `@State(Scope.Thread)` differ in benchmarks?
+16. What different questions do JMH and jcstress answer?
+17. Why is `LongAdder.sumThenReset` unsuitable as an atomic snapshot mid-write?
+18. Why does `merge` not form a transaction when modifying two keys?
+19. When key cardinality grows very large, which resources must be monitored?
+20. Why can't `ConcurrentHashMap` in one JVM provide a consistent global counter across multiple nodes?
 
-**Gợi ý đáp án:** (1) Compound read-modify-write không atomic. (2) 1, vì cả bốn ghi từ giá trị cũ. (3) Atomic update của mapping. (4) Thống kê ghi dày; sum không atomic snapshot đang cập nhật. (5) AtomicLong có một giá trị atomic, LongAdder phân tán cập nhật. (6) 80.000. (7) Size đếm key. (8) Bảo đảm worker sẵn sàng trước khi cùng bắt đầu. (9) Không bỏ qua lỗi/treo của task. (10) Hot cùng counter, spread tách key. (11) Traffic thực có thể không đều. (12) Tổng work cố định so với work tăng cùng worker. (13) 0,75. (14) JMH có warmup, forks, nhiều iteration. (15) Map chung so với state riêng thread. (16) Hiệu năng so với interleaving/correctness. (17) Không atomic khi writer đang chạy. (18) Atomic per key không atomic across keys. (19) Heap, allocation, GC, cache. (20) Dữ liệu chỉ thuộc một process, thiếu coordination và transaction phân tán.
+**Suggested answers:** (1) Compound read-modify-write is not atomic. (2) 1, because all four write from the stale value. (3) Atomic per-mapping update. (4) High-write statistics; `sum` is not an atomic snapshot during updates. (5) `AtomicLong` holds one atomic value, `LongAdder` distributes updates. (6) 80,000. (7) `size` counts keys. (8) Ensures all workers are ready to start together. (9) To avoid missing task failures or hangs. (10) Hot shares one counter, spread separates keys. (11) Real traffic is often skewed. (12) Fixed total work vs. work scaling with workers. (13) 0.75. (14) JMH provides warmup, forks, and multiple iterations. (15) Shared map vs. per-thread state. (16) Performance vs. interleaving/correctness. (17) Not atomic while writers run. (18) Atomic per key, not across keys. (19) Heap, allocations, GC, cache. (20) State lives inside one process without distributed coordination or transactions.
 
-## Tóm tắt
+## Summary
 
-**Correctness trước, performance sau.** `ConcurrentHashMap` bảo vệ các thao tác riêng lẻ nhưng không tự biến `get+put` thành một phép tăng atomic. Dùng `merge`/`compute` cho cập nhật mapping; `LongAdder` cho thống kê ghi dày khi chấp nhận tổng không snapshot atomic trong lúc ghi; `AtomicLong` khi cần thao tác atomic trên một counter. Trong test, dùng latch, lấy exception và đợi tất cả futures rồi kiểm tổng. Trong benchmark, phân biệt hot/spread/skew, warmup/fork, throughput và tài nguyên. Không hứa tốc độ tuyến tính hoặc một implementation tốt nhất cho mọi workload.
+**Correctness first, performance second.** `ConcurrentHashMap` protects individual operations yet does not turn `get+put` into an atomic increment. Use `merge`/`compute` for mapping updates; `LongAdder` for heavy-write statistics when non-atomic live `sum` is acceptable; `AtomicLong` when atomic operations on a single counter are required. In tests, use latches, propagate exceptions, and await all futures before checking totals. In benchmarks, separate hot/spread/skewed distributions, use warmup/forks, and measure both throughput and resource usage. Never promise linear scaling or a single best implementation for every workload.
 
-### Tài liệu chính thức, hiện còn áp dụng
+### Official documentation, still applicable
 
 - [Oracle Java SE 26 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
 - [Oracle Java SE 26 — LongAdder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)

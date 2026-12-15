@@ -1,69 +1,69 @@
-# Chọn cách chạy dự phòng khi cache không sử dụng được
+# Choosing a Fallback Execution Strategy When the Cache Cannot Be Used
 
-**AOT cache** của HotSpot giúp giảm thời gian khởi động và warm-up, nhưng đây là **tối ưu hóa tùy chọn**. Ứng dụng Java 25 cần tiếp tục hoạt động đúng khi cache không tồn tại, không đọc được hoặc không tương thích với ứng dụng/JDK/nền tảng hiện tại. Quyết định quan trọng khi triển khai là chọn chế độ **tự động fallback** hay **fail-fast để phát hiện lỗi cấu hình**, đồng thời có log và chỉ số đủ rõ để biết JVM đã dùng cache hay đang chạy theo đường thông thường.
+HotSpot's **AOT cache** helps reduce startup and warm-up times, but it is an **optional optimization**. A Java 25 application must continue functioning correctly when the cache is missing, unreadable, or incompatible with the current application, JDK, or platform. The critical deployment decision is choosing between **automatic fallback** and **fail-fast to detect configuration errors**, while ensuring logs and metrics are clear enough to show whether the JVM used the cache or fell back to the standard execution path.
 
-Bài học thuộc chương **Vận hành AOT** của module **Java 25** (JAVA_VERSION_JAVA25), theo đề bài **“Chọn cách chạy dự phòng khi cache không sử dụng được”**. Nội dung sử dụng các option AOT hiện hành của JDK 25, phân biệt `auto`, `on`, `off`, `record` và `create`, cùng cách chẩn đoán, triển khai, kiểm thử và rollback. Phạm vi ưu tiên kiến thức còn áp dụng trong Java hiện đại; không dùng quy trình legacy làm lựa chọn mặc định.
+This lesson belongs to the **AOT Operations** chapter of the **Java 25** (`JAVA_VERSION_JAVA25`) module, under the topic **"Choosing a Fallback Execution Strategy When the Cache Cannot Be Used"**. The content uses current JDK 25 AOT options, distinguishes `auto`, `on`, `off`, `record`, and `create`, and covers diagnosis, deployment, testing, and rollback. The scope prioritizes practices applicable in modern Java; legacy workflows are not used as default options.
 
-## 1. Nguyên tắc vận hành: cache không quyết định tính đúng của ứng dụng
+## 1. Operational Principle: The Cache Does Not Determine Application Correctness
 
-Khi không nạp được AOT cache, JVM vẫn có thể khởi chạy ứng dụng bằng cơ chế runtime thông thường: tải class, liên kết, thực thi bytecode và JIT compile theo điều kiện chạy. Ứng dụng có thể mất một phần lợi ích startup/warm-up, nhưng **không được mất chức năng nghiệp vụ** chỉ vì cache không có mặt.
+When an AOT cache cannot be loaded, the JVM can still launch the application through the standard runtime mechanism: loading classes, linking, executing bytecode, and JIT compiling based on runtime conditions. The application may lose some startup/warm-up benefits, but it **must not lose business functionality** simply because the cache is absent.
 
 ```mermaid
 flowchart TD
-    A["Khởi chạy JVM Java 25"] --> B{"Có cấu hình AOT cache?"}
-    B -->|Có| C["JVM thử nạp cache"]
-    B -->|Không| D["Chạy theo cấu hình runtime thông thường"]
-    C --> E{"Cache hợp lệ và tương thích?"}
-    E -->|Có| F["Dùng AOT cache"]
-    E -->|Không, AOTMode=auto| G["Ghi nhận lý do và fallback"]
-    E -->|Không, AOTMode=on| H["Báo lỗi và dừng JVM"]
-    G --> I["Chạy không dùng AOT cache"]
+    A["Launch Java 25 JVM"] --> B{"AOT cache configured?"}
+    B -->|Yes| C["JVM attempts to load cache"]
+    B -->|No| D["Run with standard runtime configuration"]
+    C --> E{"Cache valid and compatible?"}
+    E -->|Yes| F["Use AOT cache"]
+    E -->|No, AOTMode=auto| G["Log reason and fall back"]
+    E -->|No, AOTMode=on| H["Report error and stop JVM"]
+    G --> I["Run without AOT cache"]
     D --> I
-    F --> J["Readiness và phục vụ request"]
+    F --> J["Readiness and serve requests"]
     I --> J
 ```
 
-Mục tiêu của thiết kế fallback:
+Goals of fallback design:
 
-- **Availability:** cache hỏng hoặc thiếu không làm ứng dụng production dừng nếu chính sách đã chọn là fallback.
-- **Observability:** phát hiện được cache không được dùng, nguyên nhân và tác động tới startup/warm-up.
-- **Predictability:** không thay đổi chức năng nghiệp vụ, cấu hình bảo mật hay transaction chỉ vì cache bị bỏ qua.
-- **Recoverability:** có thể sửa artifact cache hoặc quay về image/config đã biết tốt mà không phải thay đổi code ứng dụng.
+- **Availability:** a corrupted or missing cache does not halt the production application when fallback is the chosen policy.
+- **Observability:** it is detectable that the cache was not used, along with the reason and impact on startup/warm-up.
+- **Predictability:** business functionality, security settings, and transactions do not change merely because the cache was skipped.
+- **Recoverability:** cache artifacts can be fixed or rolled back to a known-good image/config without changing application code.
 
-Cache là tối ưu hóa. Nó không phải nguồn dữ liệu nghiệp vụ, không phải bản sao database và không phải điều kiện để xác thực hoặc phân quyền hoạt động.
+The cache is an optimization. It is not a source of business data, not a database replica, and not a prerequisite for authentication or authorization to work.
 
-## 2. Hiểu chính xác các chế độ AOT trong JDK 25
+## 2. Understanding JDK 25 AOT Modes Precisely
 
-JDK 25 có năm giá trị cho option `-XX:AOTMode`:
+JDK 25 provides five values for the `-XX:AOTMode` option:
 
-| Mode | Ý nghĩa | Khi cache không dùng được | Vai trò phù hợp |
+| Mode | Meaning | When cache cannot be used | Suitable role |
 | --- | --- | --- | --- |
-| `auto` | Chế độ mặc định; JVM tự chọn record/on/off theo option và cache khả dụng | **Tiếp tục chạy không dùng cache** nếu cache load thất bại | Production cần resilience |
-| `on` | Production mode yêu cầu thử nạp AOT cache | JVM in lỗi và **thoát ngay** nếu không nạp được | CI/staging hoặc chẩn đoán fail-fast |
-| `off` | Không sử dụng AOT cache | Chạy không cache; các AOT command-line options khác bị bỏ qua | Baseline, rollback có chủ đích, kiểm thử |
-| `record` | Training phase, chạy ứng dụng để ghi dữ liệu AOT configuration | Không phải mode fallback production | Tạo dữ liệu training |
-| `create` | Assembly phase, đọc AOT configuration để tạo cache | Không chạy ứng dụng trong pha này | Tạo file cache trước production |
+| `auto` | Default mode; JVM automatically selects record/on/off based on options and cache availability | **Continues running without cache** if cache loading fails | Production requiring resilience |
+| `on` | Production mode requiring an attempt to load the AOT cache | JVM prints an error and **exits immediately** if loading fails | CI/staging or fail-fast diagnostics |
+| `off` | Does not use the AOT cache | Runs without cache; other AOT command-line options are ignored | Baseline, intentional rollback, testing |
+| `record` | Training phase, running the application to record AOT configuration data | Not a production fallback mode | Generating training data |
+| `create` | Assembly phase, reading AOT configuration to create the cache | Does not run the application in this phase | Creating the cache file before production |
 
-**Phân biệt quan trọng:**
+**Important distinctions:**
 
-- `auto` là lựa chọn được Oracle khuyến nghị cho production, đặc biệt khi command line có thể bị thay đổi bởi launch script hoặc môi trường triển khai.
-- `on` không phải “bật AOT an toàn hơn”. Đây là chế độ fail-fast để kiểm tra cache và option có tương thích hay không.
-- `off` là cách tắt AOT có chủ đích; nó không thử cache rồi fallback mà bỏ qua cache ngay từ đầu.
-- `record` và `create` thuộc pipeline tạo cache, không phải lựa chọn để một instance production phục vụ request khi cache thiếu.
+- `auto` is the option recommended by Oracle for production, especially when the command line may be modified by launch scripts or deployment environments.
+- `on` does not mean "enable AOT more safely." It is a fail-fast mode to verify that the cache and options are compatible.
+- `off` is an intentional way to disable AOT; it does not attempt the cache and fall back, instead skipping the cache from the start.
+- `record` and `create` belong to the cache-creation pipeline, not to a production instance serving requests when a cache is missing.
 
-### Hành vi của `auto` phụ thuộc option
+### Behavior of `auto` depends on options
 
-Theo tài liệu launcher Java 25, khi không đặt `-XX:AOTMode`, mặc định là `auto`:
+According to Java 25 launcher documentation, when `-XX:AOTMode` is omitted, the default is `auto`:
 
-1. Nếu có `-XX:AOTCacheOutput=...`, JVM chuyển sang `record` để training và thực hiện assembly theo quy trình tương ứng.
-2. Nếu không có `AOTCacheOutput` và có AOT cache có thể nạp, JVM chuyển sang `on` cho production run.
-3. Nếu không có cache có thể nạp, JVM chuyển sang `off` và chạy không cache.
+1. If `-XX:AOTCacheOutput=...` is present, the JVM switches to `record` for training and performs assembly according to the corresponding workflow.
+2. If `AOTCacheOutput` is absent and a loadable AOT cache exists, the JVM switches to `on` for a production run.
+3. If no loadable cache exists, the JVM switches to `off` and runs without a cache.
 
-Với một file cache được deploy rõ ràng, nên chỉ định `-XX:AOTCache=...` để xác định artifact mà instance cần thử nạp. Không trộn `AOTCache` với `AOTCacheOutput` trong cùng invocation; hai option này loại trừ nhau.
+With an explicitly deployed cache file, specify `-XX:AOTCache=...` to identify the artifact the instance should attempt to load. Do not mix `AOTCache` and `AOTCacheOutput` in the same invocation; these two options are mutually exclusive.
 
-## 3. Chọn policy production: ưu tiên `auto`
+## 3. Choosing a Production Policy: Prefer `auto`
 
-Ví dụ lệnh production:
+Example production command:
 
 ```bash
 java \
@@ -73,20 +73,20 @@ java \
   -jar /opt/shop/app/shop-service.jar
 ```
 
-Nếu cache được nạp thành công, JVM sử dụng AOT artifacts. Nếu file bị thiếu, không truy cập được hoặc không tương thích, JVM ghi thông tin chẩn đoán và tiếp tục chạy không dùng AOT cache. Khi đó startup/warm-up có thể chậm hơn, nhưng ứng dụng vẫn phải đạt readiness và phục vụ request đúng.
+If the cache loads successfully, the JVM uses the AOT artifacts. If the file is missing, inaccessible, or incompatible, the JVM logs diagnostic information and continues running without the AOT cache. Startup/warm-up may then be slower, yet the application must still achieve readiness and serve requests properly.
 
-Đây là policy phù hợp khi:
+This policy is appropriate when:
 
-- Cache là artifact có thể tái tạo từ build.
-- Ứng dụng có thể phục vụ bằng runtime thông thường.
-- Tính sẵn sàng của service quan trọng hơn việc bắt buộc mọi instance phải dùng cache.
-- Launch command có thể chịu ảnh hưởng từ môi trường, container entrypoint hoặc platform operator.
+- The cache is a rebuildable build artifact.
+- The application can serve via the standard runtime.
+- Service availability is more critical than forcing every instance to use the cache.
+- The launch command may be affected by the environment, container entrypoint, or platform operator.
 
-**Không được bỏ qua cảnh báo cache miss một cách âm thầm.** Fallback giúp availability, còn log/metrics và cảnh báo vận hành phải cho biết tối ưu hóa đang không hoạt động. Nếu mọi lần rollout đều fallback, lợi ích AOT đã mất dù service vẫn xanh.
+**Do not ignore cache miss warnings silently.** Fallback preserves availability, while logs, metrics, and operational alerts must indicate that the optimization is inactive. If every rollout falls back, AOT benefits are lost even though the service remains green.
 
-### Khi nào cần `on`?
+### When is `on` needed?
 
-Ví dụ kiểm tra nghiêm ngặt trong CI hoặc staging:
+Example of strict checking in CI or staging:
 
 ```bash
 java \
@@ -96,18 +96,18 @@ java \
   -jar build/libs/shop-service.jar
 ```
 
-Nếu cache không nạp được, JVM in lỗi và dừng ngay. Điều này hữu ích để phát hiện:
+If the cache fails to load, the JVM prints an error and stops immediately. This is helpful for catching:
 
-- Cache không được đóng gói hoặc đường dẫn sai.
-- Cache được tạo từ JDK release hoặc ứng dụng khác.
-- Cache không tương thích với OS/CPU hoặc JVM options.
-- Pipeline tạo cache không khớp pipeline tạo image.
+- The cache was not packaged or the path is wrong.
+- The cache was created from a different JDK release or application.
+- The cache is incompatible with the OS/CPU or JVM options.
+- The cache-creation pipeline does not match the image-building pipeline.
 
-Không dùng `on` làm production default chỉ vì muốn “chắc chắn dùng AOT”. Một lỗi artifact cache có thể biến rollout thành outage dù ứng dụng hoàn toàn có thể chạy bình thường không cache.
+Do not use `on` as the production default merely to "ensure AOT is used." A single cache artifact mistake can turn a rollout into an outage even when the application could run normally without the cache.
 
-## 4. Chọn `off` làm phương án fallback có chủ đích
+## 4. Choosing `off` as an Intentional Fallback
 
-Khi cần vô hiệu hóa AOT trong một rollout hoặc incident, dùng:
+When AOT must be disabled during a rollout or incident, use:
 
 ```bash
 java \
@@ -115,42 +115,42 @@ java \
   -jar /opt/shop/app/shop-service.jar
 ```
 
-`off` không cố nạp file cache. Nó hữu ích khi:
+`off` does not attempt to load a cache file. It is useful when:
 
-- Đang điều tra liệu một lỗi có liên quan đến AOT cache hay không.
-- Cần quay về đường runtime đã biết hoạt động để khôi phục service.
-- Benchmark baseline không AOT với cùng JDK và artifact.
-- Tạm ngừng AOT sau khi pipeline tạo cache bị lỗi.
+- Investigating whether a bug is related to the AOT cache.
+- Needing to revert to a known-working runtime path to restore service.
+- Benchmarking a non-AOT baseline with the exact same JDK and artifact.
+- Temporarily suspending AOT after a cache-generation pipeline failure.
 
-Đây là **fallback vận hành có chủ đích**, không nhất thiết là chế độ cuối cùng lâu dài. Sau khi sự cố được giải quyết, có thể bật lại `auto` với cache mới đã được xác minh.
+This is an **intentional operational fallback**, not necessarily a permanent end state. Once the issue is resolved, `auto` can be re-enabled with a newly verified cache.
 
-Nếu launch script có các option AOT khác đi kèm, nhớ rằng ở mode `off` những AOT options còn lại bị bỏ qua. Vì vậy, khi chuyển mode, cần xem lại cả command line và log để chắc chắn không còn hiểu nhầm rằng cache vẫn đang được dùng.
+If the launch script includes other AOT options, remember that in `off` mode the remaining AOT options are ignored. Therefore, when switching modes, review both the command line and logs to avoid mistakenly assuming the cache is still in use.
 
-## 5. Những nguyên nhân phổ biến khiến cache không nạp được
+## 5. Common Causes of Cache Load Failure
 
-Oracle JDK 25 nêu các nhóm nguyên nhân chính:
+Oracle JDK 25 identifies the primary categories of causes:
 
-| Nhóm | Ví dụ | Bước xác minh |
+| Category | Example | Verification step |
 | --- | --- | --- |
-| Ứng dụng không tương thích | Khác `-jar`, classpath, module path hoặc artifact build | So build ID, checksum và dependency graph |
-| Khác JDK release | Training bằng một JDK release, production bằng release khác | So `java -version`, vendor/build và pipeline |
-| Khác nền tảng | Training Linux x86_64 nhưng production ARM64 hoặc OS khác | So OS image, architecture và runtime platform |
-| Cache không tồn tại | Sai path, volume chưa mount, file không được đóng gói | Kiểm tra file, mount, working directory |
-| Không có quyền truy cập | User chạy JVM không đọc được file hoặc parent directory | Kiểm tra owner, permission, read-only mount |
-| JVM options không tương thích | Một số tùy chọn/agent thay đổi class loading hoặc runtime assumptions | Đối chiếu options ở training và production; đọc log AOT |
-| Artifact bị hỏng hoặc không đầy đủ | Cache upload/download bị gián đoạn, sai artifact | Kiểm tra size/checksum và tái tạo từ pipeline tin cậy |
+| Incompatible application | Different `-jar`, classpath, module path, or artifact build | Compare build ID, checksum, and dependency graph |
+| Different JDK release | Training with one JDK release, production with another | Compare `java -version`, vendor/build, and pipeline |
+| Different platform | Training on Linux x86_64, production on ARM64 or another OS | Compare OS image, architecture, and runtime platform |
+| Missing cache | Wrong path, unmounted volume, unpackaged file | Check file, mounts, working directory |
+| No access permissions | User running JVM cannot read file or parent directory | Check owner, permissions, read-only mounts |
+| Incompatible JVM options | Certain options/agents alter class loading or runtime assumptions | Compare training and production options; read AOT logs |
+| Corrupted or incomplete artifact | Interrupted cache upload/download, wrong artifact | Check size/checksum and rebuild from a trusted pipeline |
 
-**Không suy luận mọi cache miss là do cache bị corrupt.** Một cache hoàn toàn hợp lệ có thể không tương thích vì JDK, app artifact, OS/CPU hoặc JVM options khác nhau. Hãy bắt đầu từ thông báo `-Xlog:aot` rồi đối chiếu provenance trước khi tạo lại cache.
+**Do not assume every cache miss means a corrupted cache.** A completely valid cache can be incompatible because the JDK, application artifact, OS/CPU, or JVM options differ. Start with `-Xlog:aot` messages and verify provenance before rebuilding the cache.
 
-### Cache không tương thích khác với ứng dụng lỗi
+### Cache incompatibility differs from an application error
 
-Nếu `AOTMode=auto` fallback và ứng dụng khởi chạy thành công, điều đó chứng minh **runtime không cache có thể chạy**. Nó không chứng minh cache đã được nạp, cũng không chứng minh mọi chức năng nghiệp vụ hoạt động. Cần kiểm tra readiness, smoke tests và metrics nghiệp vụ sau khi startup.
+If `AOTMode=auto` falls back and the application launches successfully, that proves the **uncached runtime can run**. It does not prove the cache loaded, nor does it prove all business functionality works. Verify readiness, smoke tests, and business metrics after startup.
 
-Nếu ứng dụng vẫn lỗi khi chạy `AOTMode=off`, nguyên nhân có thể nằm ở code, cấu hình, dependency, database hoặc runtime nói chung; không nên tiếp tục đổ lỗi cho AOT cache.
+If the application still fails when running with `AOTMode=off`, the cause likely lies in code, configuration, dependencies, database, or the general runtime; do not continue blaming the AOT cache.
 
-## 6. Chẩn đoán bằng `-Xlog:aot`
+## 6. Diagnosing with `-Xlog:aot`
 
-Đây là bước đầu tiên khi muốn biết JVM đã nạp cache hay fallback:
+This is the first step to determine whether the JVM loaded the cache or fell back:
 
 ```bash
 java \
@@ -160,37 +160,37 @@ java \
   -jar /opt/shop/app/shop-service.jar
 ```
 
-Đọc log để xác định:
+Inspect the logs to determine:
 
-- JVM có tìm thấy cache ở đường dẫn dự kiến không.
-- Có bắt đầu quá trình load cache hay không.
-- Cache bị từ chối vì lý do tương thích nào.
-- JVM tiếp tục ở chế độ không cache hay đã nạp thành công.
+- Whether the JVM found the cache at the expected path.
+- Whether the cache loading process started.
+- What compatibility reason caused the cache to be rejected.
+- Whether the JVM continued in uncached mode or loaded successfully.
 
-Thông điệp cụ thể có thể thay đổi theo JDK build. Không viết automation phụ thuộc vào một câu log duy nhất nếu chưa xác minh nó ổn định trong phiên bản đang chạy.
+Exact log messages may vary across JDK builds. Do not write automation that depends on a single exact log sentence without verifying its stability in the running version.
 
-### So sánh ba lần chạy có chủ đích
+### Comparing three purposeful runs
 
-| Lần chạy | Option | Mục tiêu |
+| Run | Options | Goal |
 | --- | --- | --- |
-| A | `-XX:AOTMode=auto -XX:AOTCache=shop.aot -Xlog:aot` | Xác định cache được nạp hay fallback |
-| B | `-XX:AOTMode=on -XX:AOTCache=shop.aot -Xlog:aot` | Bắt lỗi tương thích thành lỗi khởi chạy trong staging |
-| C | `-XX:AOTMode=off` | Chạy baseline không cache để so sánh |
+| A | `-XX:AOTMode=auto -XX:AOTCache=shop.aot -Xlog:aot` | Determine whether cache loaded or fell back |
+| B | `-XX:AOTMode=on -XX:AOTCache=shop.aot -Xlog:aot` | Turn compatibility errors into startup failures in staging |
+| C | `-XX:AOTMode=off` | Run uncached baseline for comparison |
 
-Không chạy ba cấu hình đồng thời trên cùng port/database hoặc cùng dữ liệu nếu chúng tạo side effects. Dùng môi trường cô lập, data fixture riêng và cùng build để so sánh.
+Do not run the three configurations concurrently on the same port/database or shared data if they produce side effects. Use isolated environments, separate data fixtures, and the same build for comparison.
 
-## 7. Thiết kế launch script có fallback rõ ràng
+## 7. Designing a Launch Script with Clear Fallback
 
-Launch script nên:
+A launch script should:
 
-1. Xác định artifact ứng dụng và cache tương ứng cùng release.
-2. Kiểm tra các thông tin triển khai cơ bản (file, quyền đọc, build metadata).
-3. Chạy JVM ở `auto` cho production.
-4. Bật log AOT ở mức phù hợp để xác định cache hit/miss.
-5. Không tự động lặp restart vô hạn chỉ vì cache miss.
-6. Cho phép operator chuyển sang `off` trong incident mà không phải sửa code.
+1. Identify the application artifact and matching cache from the same release.
+2. Check basic deployment details (files, read permissions, build metadata).
+3. Run the JVM in `auto` mode for production.
+4. Enable AOT logging at an appropriate level to determine cache hit/miss.
+5. Avoid infinite automatic restart loops merely because of a cache miss.
+6. Allow operators to switch to `off` during an incident without modifying code.
 
-Ví dụ shell:
+Shell example:
 
 ```bash
 #!/usr/bin/env bash
@@ -208,7 +208,7 @@ if [[ "$AOT_DISABLED" == "true" ]]; then
   exec java -XX:AOTMode=off -jar "$APP_JAR"
 fi
 
-# auto cho phép JVM tiếp tục nếu cache không nạp được.
+# auto allows the JVM to continue if the cache cannot be loaded.
 exec java \
   -XX:AOTMode=auto \
   -XX:AOTCache="$AOT_CACHE" \
@@ -216,47 +216,47 @@ exec java \
   -jar "$APP_JAR"
 ```
 
-Script này cố ý **không kiểm tra cache bằng điều kiện file tồn tại rồi mới bật auto**. Nếu file vắng, JVM ở `auto` vẫn có thể fallback theo đúng policy và log lý do. Nếu muốn phân biệt cache thiếu với cache load failure, cần thêm kiểm tra/telemetry riêng, nhưng không được biến cache missing thành vòng restart.
+This script intentionally **does not gate enabling `auto` on whether the cache file exists**. If the file is absent, the JVM in `auto` mode can still fall back according to policy and log the reason. To distinguish a missing cache from a cache load failure, add separate checks or telemetry, but never turn a missing cache into a restart loop.
 
-`AOT_DISABLED` là cờ vận hành minh họa. Trong môi trường production, quản lý nó bằng deployment config/feature flag có audit, quyền thay đổi và rollback rõ ràng; tránh cho người dùng cuối tùy ý chèn JVM options.
+`AOT_DISABLED` is an illustrative operational flag. In production, manage it via deployment configuration or a feature flag with auditing, access control, and clear rollback; avoid letting end users inject arbitrary JVM options.
 
-## 8. Cache artifact: đường dẫn, quyền và provenance
+## 8. Cache Artifacts: Paths, Permissions, and Provenance
 
-Cache nên được quản lý như **artifact build gắn với một release cụ thể**, không phải file tạm do mỗi instance tùy ý ghi đè.
+The cache should be managed as a **build artifact tied to a specific release**, not a temporary file arbitrarily overwritten by each instance.
 
-| Thuộc tính | Chính sách gợi ý |
+| Attribute | Recommended policy |
 | --- | --- |
-| Tên artifact | Bao gồm app/build/JDK/platform, ví dụ `shop-2026.11-jdk25-linux-x64.aot` |
-| Nguồn tạo | Pipeline tin cậy, cùng commit/dependency với app deploy |
-| Quyền file | JVM production chỉ cần quyền đọc; pipeline tạo cache có quyền ghi riêng |
-| Lưu trữ | Registry/artifact store có checksum và retention |
-| Deploy | Đưa cache cùng release hoặc mount read-only vào đúng path |
-| Rollback | Giữ cache tương ứng với release trước; không tái dùng cache của release khác |
-| Kiểm soát truy cập | Không cho user không tin cậy thay thế cache trên đường dẫn production |
+| Artifact name | Include app/build/JDK/platform, e.g., `shop-2026.11-jdk25-linux-x64.aot` |
+| Creation source | Trusted pipeline, same commit/dependencies as deployed app |
+| File permissions | Production JVM needs read-only access; cache-building pipeline holds separate write access |
+| Storage | Registry/artifact store with checksums and retention |
+| Deployment | Bundle cache with release or mount read-only at the exact path |
+| Rollback | Retain the cache matching the previous release; do not reuse a cache from another release |
+| Access control | Do not allow untrusted users to replace the cache at the production path |
 
-Cache không phải secret store, nhưng vẫn là một phần của chuỗi cung ứng phần mềm. Chỉ triển khai cache được tạo từ build đã kiểm soát; kiểm tra checksum và provenance. Nếu file bị thay thế bởi artifact không đáng tin cậy, không nên “thử chạy cho biết” trong production.
+The cache is not a secret store, yet it remains part of the software supply chain. Only deploy caches generated from controlled builds; verify checksums and provenance. If a file is replaced by an untrusted artifact, do not "try running it just to see" in production.
 
-### Không ghi cache trực tiếp vào image dùng chung cho mọi nền tảng
+### Do not embed a single cache into an image shared across all platforms
 
-Cache gắn với **ứng dụng, JDK release, OS và CPU architecture**. Nếu cùng một ứng dụng có image Linux x86_64, Linux ARM64 và Windows, pipeline cần tạo cache phù hợp cho từng target. Không đặt một file cache duy nhất vào manifest chung rồi kỳ vọng mọi instance dùng được.
+The cache is tied to the **application, JDK release, OS, and CPU architecture**. If the same application has Linux x86_64, Linux ARM64, and Windows images, the pipeline must produce an appropriate cache for each target. Do not put a single cache file into a shared manifest expecting every instance to use it.
 
-## 9. Kiểm tra khác biệt JVM options giữa training và production
+## 9. Checking JVM Option Differences Between Training and Production
 
-Một cache được tạo thành công chưa chắc nạp được trong production. Những option thay đổi class loading, instrumentation hoặc module graph có thể làm cache không tương thích.
+A successfully created cache is not guaranteed to load in production. Options that modify class loading, instrumentation, or the module graph can render the cache incompatible.
 
-Hãy lưu và so sánh:
+Store and compare:
 
-- JDK vendor/build và các JVM flags.
-- `-javaagent`, JVMTI agents và bytecode instrumentation.
-- `--module-path`, `--add-modules`, `--patch-module`, `--upgrade-module-path` và các module options.
+- JDK vendor/build and JVM flags.
+- `-javaagent`, JVMTI agents, and bytecode instrumentation.
+- `--module-path`, `--add-modules`, `--patch-module`, `--upgrade-module-path`, and module options.
 - `-classpath`/`-jar`/artifact dependencies.
-- Các option AOT/CDS có liên quan, bao gồm `-XX:+AOTClassLinking` nếu pipeline sử dụng.
+- Relevant AOT/CDS options, including `-XX:+AOTClassLinking` if used by the pipeline.
 
-Không kết luận mọi agent đều làm cache thất bại; cần xem log và tài liệu JEP 483/JDK 25 cho tình huống cụ thể. Nếu một agent chỉ có ở production, tạo training run với cấu hình tương ứng hoặc đánh giá lại việc có cần cache cho instance đó không.
+Do not conclude that all agents break the cache; inspect the logs and JEP 483/JDK 25 documentation for the specific scenario. If an agent is present only in production, run training with the matching configuration or reassess whether a cache is needed for those instances.
 
-### Dùng `-XX:AOTMode=on` trong CI để phát hiện drift
+### Using `-XX:AOTMode=on` in CI to detect drift
 
-Một bước kiểm tra hữu ích:
+A useful verification step:
 
 ```bash
 java \
@@ -267,41 +267,41 @@ java \
   --smoke-test
 ```
 
-`--smoke-test` ở đây là argument minh họa của ứng dụng, không phải option Java. CI cần có entry point kiểm tra thật hoặc dùng test harness riêng. Nếu cache không nạp, `on` làm bước kiểm tra fail để pipeline không phát hành artifact đã biết là không tương thích.
+Here `--smoke-test` is an illustrative application argument, not a Java option. CI needs a real verification entry point or a separate test harness. If the cache fails to load, `on` fails the check so the pipeline does not release an artifact already known to be incompatible.
 
-Không nên chạy một bài smoke test làm thay đổi production database hoặc gửi email/thanh toán thật chỉ để xác minh cache.
+Do not run a smoke test that mutates a production database or sends real emails/payments just to verify the cache.
 
-## 10. Fallback không thay thế readiness và health checks
+## 10. Fallback Does Not Replace Readiness and Health Checks
 
-Khi JVM fallback sang runtime không cache, service có thể cần thời gian warm-up lâu hơn. Readiness phải phản ánh **khả năng phục vụ nghiệp vụ**, không chỉ việc process tồn tại.
+When the JVM falls back to the uncached runtime, the service may require a longer warm-up time. Readiness must reflect **business serving capability**, not merely that the process exists.
 
-| Tín hiệu | Cần quan sát | Phân biệt |
+| Signal | What to observe | Distinction |
 | --- | --- | --- |
-| JVM startup | Thời gian từ process start tới app initialization | Cache load/fallback có thể ảnh hưởng |
-| Readiness | Khi nào service nhận traffic | Không đánh dấu ready quá sớm nếu dependency chưa sẵn sàng |
-| First useful request | Latency của request nghiệp vụ đầu tiên | Health endpoint nhanh không bảo đảm đường nghiệp vụ đã warm |
-| Warm-up | Latency/throughput theo thời gian sau startup | Phân biệt startup benefit với JIT warm-up |
-| Cache status | Log AOT hoặc thông tin quản lý có hỗ trợ | Biết instance dùng cache hay fallback |
-| Error rate | HTTP 5xx, timeout, message failure | Đảm bảo cache miss không che lỗi ứng dụng |
+| JVM startup | Time from process start to app initialization | Cache load/fallback can affect this |
+| Readiness | When the service accepts traffic | Do not mark ready too early if dependencies are unready |
+| First useful request | Latency of the first business request | A fast health endpoint does not guarantee business paths are warm |
+| Warm-up | Latency/throughput over time after startup | Distinguish startup benefits from JIT warm-up |
+| Cache status | AOT logs or supported management info | Know whether the instance used the cache or fell back |
+| Error rate | HTTP 5xx, timeouts, message failures | Ensure a cache miss does not mask application errors |
 
-Nếu cache miss khiến readiness chậm, hãy điều chỉnh startup budget/probe theo số đo thực tế. **Không tăng timeout vô hạn** và không bỏ health checks chỉ để rollout qua được.
+If a cache miss slows down readiness, adjust startup budgets/probes based on actual measurements. **Do not increase timeouts indefinitely** and do not bypass health checks just to push a rollout through.
 
-## 11. Metrics và cảnh báo cho fallback
+## 11. Metrics and Alerting for Fallback
 
-Không phải mọi ứng dụng đều có metric AOT cache sẵn ở cùng tên hoặc cùng cách xuất. Hãy dựa trên thông tin JDK 25 thực có và telemetry của nền tảng. Nếu không có metric trực tiếp, có thể phân loại từ startup log đã được chuẩn hóa ở deployment layer.
+Not every application exposes built-in AOT cache metrics under the same name or format. Rely on information actually available from JDK 25 and platform telemetry. If direct metrics are unavailable, classify outcomes from standardized startup logs at the deployment layer.
 
-Một dashboard vận hành nên trả lời:
+An operational dashboard should answer:
 
-| Câu hỏi | Tín hiệu |
+| Question | Signal |
 | --- | --- |
-| Bao nhiêu instance dùng cache thành công? | Cache-load outcome theo instance/build |
-| Bao nhiêu instance fallback? | AOT mode/outcome từ startup logs |
-| Vì sao cache miss? | Nhóm nguyên nhân: missing, permission, app mismatch, JDK mismatch, platform, JVM options |
-| Fallback ảnh hưởng startup ra sao? | Startup-to-ready và first-useful-request latency |
-| Ứng dụng có lỗi nghiệp vụ không? | HTTP error rate, consumer failure, dependency timeout |
-| Cache artifact có được triển khai đúng không? | Cache checksum/build ID/platform trong deployment metadata |
+| How many instances loaded the cache successfully? | Cache-load outcome by instance/build |
+| How many instances fell back? | AOT mode/outcome from startup logs |
+| Why did the cache miss? | Reason category: missing, permission, app mismatch, JDK mismatch, platform, JVM options |
+| How did fallback affect startup? | Startup-to-ready and first-useful-request latency |
+| Does the application have business errors? | HTTP error rate, consumer failures, dependency timeouts |
+| Was the exact cache artifact deployed? | Cache checksum/build ID/platform in deployment metadata |
 
-Ví dụ schema log đã chuẩn hóa:
+Example standardized log schema:
 
 ```json
 {
@@ -315,131 +315,131 @@ Ví dụ schema log đã chuẩn hóa:
 }
 ```
 
-Đây là **schema minh họa**, không phải log thực của JVM. Tránh parser phụ thuộc vào toàn bộ câu thông báo nội bộ. Hãy chuẩn hóa các nhóm lỗi trong startup observer hoặc log processing, đồng thời giữ raw diagnostic có giới hạn để điều tra sâu.
+This is an **illustrative schema**, not actual JVM log output. Avoid parsers coupled to full internal message text. Standardize error categories in the startup observer or log processor while retaining bounded raw diagnostics for deep investigation.
 
-**Không gắn build ID, instance ID hoặc cache path có giá trị vô hạn làm metric tags nếu chúng tạo cardinality cao.** Dùng deployment inventory/logs để drill down, còn metric tổng hợp theo service, environment, outcome và nhóm lý do có tập giá trị hữu hạn.
+**Do not attach unbounded values such as build ID, instance ID, or cache path as metric tags if they create high cardinality.** Use deployment inventory/logs for drill-down, while keeping aggregate metrics grouped by service, environment, outcome, and bounded reason categories.
 
-## 12. Quy trình xử lý incident khi cache không nạp được
+## 12. Incident Response Workflow When the Cache Fails to Load
 
 ```mermaid
 flowchart TD
     A["Instance startup"] --> B{"AOT cache loaded?"}
-    B -->|Yes| C["Theo dõi startup/warm-up bình thường"]
-    B -->|No, auto| D["Service tiếp tục không cache"]
-    D --> E["Ghi nhận fallback và lý do"]
-    E --> F{"Readiness đạt trong budget?"}
-    F -->|Yes| G["Phục vụ traffic, điều tra cache artifact"]
-    F -->|No| H["Xử lý startup/dependency/app issue"]
-    G --> I["Đối chiếu JDK, app, OS/CPU, JVM flags, file permissions"]
-    I --> J["Tạo cache mới hoặc rollout không cache"]
-    J --> K["Kiểm tra bằng on ở staging, deploy auto ở production"]
+    B -->|Yes| C["Monitor startup/warm-up normally"]
+    B -->|No, auto| D["Service continues without cache"]
+    D --> E["Record fallback and reason"]
+    E --> F{"Readiness achieved within budget?"}
+    F -->|Yes| G["Serve traffic, investigate cache artifact"]
+    F -->|No| H["Handle startup/dependency/app issue"]
+    G --> I["Compare JDK, app, OS/CPU, JVM flags, file permissions"]
+    I --> J["Create new cache or roll out without cache"]
+    J --> K["Verify with on in staging, deploy auto in production"]
 ```
 
-### Runbook theo thứ tự
+### Ordered runbook
 
-1. **Xác nhận instance đang fallback:** xem `-Xlog:aot`, build ID và cache path.
-2. **Đánh giá availability:** service đã đạt readiness chưa? Error rate và dependency có bình thường không?
-3. **Kiểm tra cache file:** tồn tại, đúng path, đúng checksum, đọc được bởi user của JVM.
-4. **Đối chiếu provenance:** app artifact, JDK release/vendor, OS/CPU architecture và JVM options.
-5. **Chạy lại bằng `AOTMode=on` ở staging:** xác nhận fail-fast có tái hiện và đọc diagnostic.
-6. **So baseline `AOTMode=off`:** xác định lỗi có còn khi bỏ AOT không.
-7. **Khôi phục:** dùng `auto` hoặc `off` theo policy; không buộc production dùng cache đang lỗi.
-8. **Tạo lại cache:** training và assembly từ đúng build/platform; kiểm tra cache trước khi rollout.
-9. **Canary:** deploy một nhóm nhỏ, xác nhận cache hit, startup và request latency.
-10. **Đóng incident:** ghi nguyên nhân, phạm vi instance, ảnh hưởng SLO và thay đổi pipeline ngăn tái diễn.
+1. **Confirm the instance is falling back:** inspect `-Xlog:aot`, build ID, and cache path.
+2. **Assess availability:** has the service reached readiness? Are error rates and dependencies normal?
+3. **Inspect the cache file:** exists, right path, right checksum, readable by the JVM's user.
+4. **Cross-check provenance:** app artifact, JDK release/vendor, OS/CPU architecture, and JVM options.
+5. **Reproduce with `AOTMode=on` in staging:** confirm whether fail-fast reproduces and read diagnostics.
+6. **Compare against `AOTMode=off` baseline:** determine whether the error persists without AOT.
+7. **Restore:** use `auto` or `off` per policy; do not force production to use a broken cache.
+8. **Recreate the cache:** train and assemble from the exact build/platform; verify the cache before rollout.
+9. **Canary:** deploy to a small subset, confirming cache hits, startup, and request latency.
+10. **Close the incident:** document root cause, affected instance scope, SLO impact, and pipeline changes to prevent recurrence.
 
-Nếu `AOTMode=off` cũng thất bại, dừng điều tra cache và chuyển sang startup/application/dependency diagnostics. Việc tiếp tục xóa/tạo cache sẽ không xử lý nguyên nhân đó.
+If `AOTMode=off` also fails, stop investigating the cache and pivot to startup/application/dependency diagnostics. Continuing to delete and regenerate the cache will not fix that root cause.
 
-## 13. Chiến lược rollout và rollback
+## 13. Rollout and Rollback Strategy
 
-Một release có cache nên được triển khai như một **artifact pair**: application artifact + AOT cache cùng provenance. Có thể rollout theo các bước:
+A cached release should be deployed as an **artifact pair**: application artifact + AOT cache sharing provenance. Rollouts can follow these stages:
 
-| Giai đoạn | Cấu hình | Tiêu chí chuyển tiếp |
+| Stage | Configuration | Promotion criteria |
 | --- | --- | --- |
-| CI | `on` với cache vừa tạo | Cache load thành công, smoke test đạt |
-| Staging | `on` và `auto` ở hai lượt kiểm tra | Hiểu rõ fail-fast và fallback behavior |
-| Canary | `auto` | Cache hit đúng, startup/latency trong ngưỡng |
-| Production rollout | `auto` | Tỷ lệ fallback thấp hoặc được giải thích; SLO đạt |
-| Incident rollback | `off` hoặc artifact release trước với `auto` | Service phục hồi; cache provenance đúng |
+| CI | `on` with newly created cache | Cache loads successfully, smoke tests pass |
+| Staging | `on` and `auto` in two test passes | Clearly verify both fail-fast and fallback behavior |
+| Canary | `auto` | Accurate cache hits, startup/latency within thresholds |
+| Production rollout | `auto` | Fallback rate low or explained; SLOs met |
+| Incident rollback | `off` or previous release artifacts with `auto` | Service recovers; cache provenance accurate |
 
-### Các lựa chọn rollback
+### Rollback options
 
-- **Tắt cache bằng `off`:** hữu ích nếu nghi ngờ cache gây ra khác biệt và muốn khôi phục đường chạy không AOT trên cùng JDK/app.
-- **Quay về release trước:** dùng application artifact và cache được tạo cho release đó, không ghép cache mới với app cũ.
-- **Deploy lại với `auto` và bỏ cache path lỗi:** JVM chạy không cache nếu không có artifact phù hợp; ghi nhận lý do trong deployment metadata.
+- **Disable cache with `off`:** useful when suspecting the cache causes a discrepancy and wanting to restore the non-AOT path on the same JDK/app.
+- **Revert to previous release:** use the application artifact and cache created for that release; do not mix a new cache with an old app.
+- **Redeploy with `auto` and remove broken cache path:** the JVM runs without a cache if no suitable artifact exists; record the reason in deployment metadata.
 
-Không nên tự động retry startup nhiều lần để “đợi cache xuất hiện”. Cache thiếu thường là vấn đề đóng gói/mount/deploy, không phải lỗi transient mà restart liên tục sẽ giải quyết.
+Do not automatically retry startup repeatedly to "wait for the cache to appear." A missing cache is typically a packaging/mounting/deployment problem, not a transient error that repeated restarts will resolve.
 
-## 14. Kiểm thử các trường hợp fallback
+## 14. Testing Fallback Scenarios
 
-| ID | Tình huống | Cấu hình/thao tác | Kết quả mong đợi |
+| ID | Scenario | Config/action | Expected result |
 | --- | --- | --- | --- |
-| F01 | Cache hợp lệ | `auto` + cache đúng build | JVM dùng cache và ứng dụng startup |
-| F02 | Cache thiếu | `auto` + path không tồn tại | JVM fallback, ứng dụng vẫn có thể startup |
-| F03 | Cache không đọc được | `auto` + permission bị giới hạn | Fallback, log nêu lỗi truy cập |
-| F04 | JDK release không khớp | Cache từ release khác | Cache không được dùng; auto tiếp tục nếu load fail |
-| F05 | OS/CPU khác | Cache tạo ở platform khác | Không dùng cache; xác minh platform mismatch |
-| F06 | App/classpath khác | Đổi dependency hoặc JAR | Cache bị từ chối hoặc không phù hợp |
-| F07 | JVM option không tương thích | Thêm option/agent đã biết ảnh hưởng | Diagnostic chỉ ra cache không dùng được |
-| F08 | Mode `on` với cache lỗi | Fail-fast staging | JVM thoát với lỗi load |
-| F09 | Mode `off` | Bỏ cache | Ứng dụng chạy không AOT cache |
-| F10 | Cache hit nhưng ứng dụng lỗi nghiệp vụ | Chạy smoke/integration tests | Không nhầm cache hit với ứng dụng đúng |
-| F11 | Fallback làm readiness chậm | Đo startup và readiness | Probe budget phản ánh thời gian thực, không tạo restart loop |
-| F12 | Rollback | Deploy artifact pair trước đó hoặc `off` | Service khôi phục, cache provenance đúng |
+| F01 | Valid cache | `auto` + cache matching build | JVM uses cache and app starts |
+| F02 | Missing cache | `auto` + non-existent path | JVM falls back, app can still start |
+| F03 | Unreadable cache | `auto` + restricted permissions | Fallback, logs state access error |
+| F04 | JDK release mismatch | Cache from different release | Cache unused; `auto` continues if load fails |
+| F05 | Different OS/CPU | Cache built on another platform | Cache unused; verify platform mismatch |
+| F06 | Different app/classpath | Changed dependency or JAR | Cache rejected or unsuitable |
+| F07 | Incompatible JVM option | Added option/agent known to interfere | Diagnostics indicate cache cannot be used |
+| F08 | Mode `on` with broken cache | Fail-fast staging | JVM exits with load error |
+| F09 | Mode `off` | Omit cache | App runs without AOT cache |
+| F10 | Cache hit, yet app has business error | Run smoke/integration tests | Do not confuse cache hit with app correctness |
+| F11 | Fallback slows readiness | Measure startup and readiness | Probe budget reflects real times, no restart loop |
+| F12 | Rollback | Deploy prior artifact pair or `off` | Service recovers, cache provenance accurate |
 
-Các test mismatch phải được chạy trong môi trường cô lập. **Không làm hỏng cache production hoặc thay permission trên instance thật** để tạo tình huống lỗi.
+Mismatch tests must run in an isolated environment. **Do not corrupt a production cache or alter permissions on a live instance** to simulate failure cases.
 
-## 15. Bài thực hành: xây policy fallback cho shop-service
+## 15. Hands-On Exercise: Building a Fallback Policy for `shop-service`
 
-### Bối cảnh
+### Context
 
-Ứng dụng `shop-service` chạy Java 25 và có AOT cache được tạo từ pipeline. Sau một lần deploy, một số instance khởi động chậm hơn bình thường. Log cho thấy cache không được nạp trên một nhóm node ARM64, trong khi cache pipeline chỉ tạo cho Linux x86_64.
+The `shop-service` application runs Java 25 and has an AOT cache built by the pipeline. After a deployment, some instances start up slower than usual. Logs show the cache failed to load on a group of ARM64 nodes, whereas the pipeline only generated a cache for Linux x86_64.
 
-Mục tiêu: giữ service khả dụng, xác định nguyên nhân và điều chỉnh pipeline để mỗi nền tảng có cache phù hợp.
+Goal: keep the service available, identify the cause, and adjust the pipeline so each platform receives a matching cache.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Kiểm tra policy:** xác minh production đang dùng `AOTMode=auto` hay `AOTMode=on`; nếu đang dùng `on`, giải thích rủi ro rollout.
-2. **Thu thập provenance:** ghi build ID, JDK release/vendor, OS/CPU, classpath/module path, cache path và JVM options.
-3. **Xác nhận fallback:** bật `-Xlog:aot`, kiểm tra instance tiếp tục chạy không cache hay dừng.
-4. **Đánh giá readiness:** so startup-to-ready, first useful request, p95/p99 và error rate giữa x86_64 và ARM64.
-5. **Tái hiện ở staging:** chạy cache x86_64 trên target ARM64 bằng mode `on` để xác nhận mismatch có kiểm soát.
-6. **So baseline:** chạy cùng application artifact trên ARM64 với `AOTMode=off` để xác nhận ứng dụng không cache hoạt động.
-7. **Sửa pipeline:** tạo cache riêng theo OS/CPU/JDK/build, gắn metadata và checksum.
-8. **Kiểm tra artifact:** dùng `on` trong CI/staging để fail-fast khi cache sai target.
-9. **Canary production:** dùng `auto`, xác nhận cache hit trên đúng target và service đạt SLO.
-10. **Viết runbook:** quy định khi cache miss thì giữ service chạy, ghi cảnh báo, điều tra provenance và tạo lại cache.
+1. **Check policy:** verify whether production uses `AOTMode=auto` or `AOTMode=on`; if using `on`, explain the rollout risk.
+2. **Collect provenance:** record build ID, JDK release/vendor, OS/CPU, classpath/module path, cache path, and JVM options.
+3. **Confirm fallback:** enable `-Xlog:aot`, verify whether the instance continues running without the cache or exits.
+4. **Assess readiness:** compare startup-to-ready, first useful request, p95/p99, and error rate between x86_64 and ARM64.
+5. **Reproduce in staging:** run the x86_64 cache on an ARM64 target using `on` mode to confirm the mismatch in a controlled manner.
+6. **Compare baseline:** run the same application artifact on ARM64 with `AOTMode=off` to verify the uncached application works.
+7. **Fix pipeline:** generate separate caches per OS/CPU/JDK/build, attaching metadata and checksums.
+8. **Verify artifacts:** use `on` in CI/staging to fail fast when a cache targets the wrong platform.
+9. **Production canary:** use `auto`, confirm cache hits on the right targets, and ensure the service meets SLOs.
+10. **Write runbook:** stipulate that on a cache miss, keep the service running, emit an alert, investigate provenance, and rebuild the cache.
 
-### Mẫu báo cáo
+### Report template
 
-| Hạng mục | Linux x86_64 | Linux ARM64 |
+| Item | Linux x86_64 | Linux ARM64 |
 | --- | --- | --- |
-| JDK vendor/build | Chưa đo | Chưa đo |
-| Application build ID | Chưa ghi | Chưa ghi |
-| Cache artifact/platform | Chưa xác minh | Chưa xác minh |
-| Cache load outcome | Chưa đo | Chưa đo |
-| Startup-to-ready | Chưa đo | Chưa đo |
-| First useful request | Chưa đo | Chưa đo |
-| Error rate/p95/p99 | Chưa đo | Chưa đo |
-| Fallback policy | Chưa xác minh | Chưa xác minh |
+| JDK vendor/build | Not measured | Not measured |
+| Application build ID | Not recorded | Not recorded |
+| Cache artifact/platform | Not verified | Not verified |
+| Cache load outcome | Not measured | Not measured |
+| Startup-to-ready | Not measured | Not measured |
+| First useful request | Not measured | Not measured |
+| Error rate/p95/p99 | Not measured | Not measured |
+| Fallback policy | Not verified | Not verified |
 
-Không điền số liệu giả định. Ghi lại lệnh, build ID, log đã làm sạch và điều kiện workload để người khác tái lập.
+Do not fill in fabricated numbers. Record commands, build IDs, sanitized logs, and workload conditions so others can reproduce them.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Giải thích đúng khác biệt `auto`, `on`, `off`, `record` và `create`.
-- Chứng minh ứng dụng vẫn chạy không cache khi production fallback được kích hoạt.
-- Xác định được lý do cache miss bằng `-Xlog:aot` và provenance.
-- Không dùng cache sai OS/CPU/JDK/build.
-- Có CI fail-fast, production fallback và rollback có thể thực hiện.
-- Đo startup/readiness/first-request và xác nhận service đạt SLO khi cache hit lẫn cache miss.
+- Correctly explain differences among `auto`, `on`, `off`, `record`, and `create`.
+- Demonstrate the application still runs uncached when production fallback triggers.
+- Identify the reason for a cache miss using `-Xlog:aot` and provenance.
+- Avoid using caches built for the wrong OS/CPU/JDK/build.
+- Have CI fail-fast, production fallback, and executable rollback procedures.
+- Measure startup/readiness/first-request and confirm the service meets SLOs under both cache hit and cache miss.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle JDK 25 — The java Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): các mode `auto`, `on`, `off`, `record`, `create`, nguyên nhân cache load failure và hành vi fallback.
-- [JEP 483 — Ahead-of-Time Class Loading and Linking](https://openjdk.org/jeps/483): consistency giữa training và production, giới hạn tương thích cache.
-- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): cách đơn giản hóa các lệnh AOT cache trong Java 25.
-- [Oracle JDK 25 — The jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): công cụ chẩn đoán và điều khiển JVM trong quy trình training.
-- [Oracle Java 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): thay đổi AOT của JDK 25.
+- [Oracle JDK 25 — The java Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `auto`, `on`, `off`, `record`, `create` modes, causes of cache load failure, and fallback behavior.
+- [JEP 483 — Ahead-of-Time Class Loading and Linking](https://openjdk.org/jeps/483): consistency between training and production, cache compatibility limits.
+- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): simplifying AOT cache commands in Java 25.
+- [Oracle JDK 25 — The jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): diagnostic and JVM control tool during training workflows.
+- [Oracle Java 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): AOT changes in JDK 25.
 
-**Kết luận:** Khi AOT cache không sử dụng được, production thường nên chọn **`AOTMode=auto`** để JVM ghi nhận cache miss rồi tiếp tục chạy không cache. Dùng **`on`** ở CI/staging để phát hiện mismatch sớm, và **`off`** khi cần baseline hoặc rollback có chủ đích. Chẩn đoán bằng `-Xlog:aot`, đối chiếu app/JDK/OS/CPU/JVM options và cache provenance, sau đó kiểm tra readiness cùng SLO. Một hệ thống vận hành tốt phải giữ được tính đúng đắn và khả năng phục vụ khi tối ưu hóa AOT tạm thời không khả dụng.
+**Conclusion:** When an AOT cache cannot be used, production should generally choose **`AOTMode=auto`** so the JVM logs the cache miss and continues running without the cache. Use **`on`** in CI/staging to catch mismatches early, and **`off`** when needing a baseline or intentional rollback. Diagnose with `-Xlog:aot`, cross-check app/JDK/OS/CPU/JVM options and cache provenance, and then verify readiness alongside SLOs. A well-operated system must preserve correctness and availability whenever AOT optimizations are temporarily unavailable.

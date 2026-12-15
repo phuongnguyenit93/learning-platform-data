@@ -1,38 +1,38 @@
-# Quản lý phiên bản dependency và annotation processor
+# Managing Dependency Versions and Annotation Processors
 
-## 1. Mục tiêu của môi trường thực hành Java hiện đại
+## 1. Goals of a Modern Java Practice Environment
 
-Một dự án Java không chỉ phụ thuộc vào **phiên bản JDK**. Kết quả build còn bị chi phối bởi **thư viện trực tiếp**, **thư viện bắc cầu (transitive dependency)**, **compiler plugin**, **annotation processor**, phiên bản Maven/Gradle, repositories và cấu hình của IDE/CI.
+A Java project depends on more than just the **JDK version**. Build outcomes are also shaped by **direct libraries**, **transitive dependencies**, **compiler plugins**, **annotation processors**, Maven/Gradle versions, repositories, and IDE/CI settings.
 
-Điểm đặc biệt quan trọng khi chuyển từ JDK 21/22 sang **Java 23** là thay đổi **mặc định của `javac` đối với annotation processing**: từ **JDK 23**, trình biên dịch **không tự quét classpath rồi chạy processors nếu không có chỉ thị annotation processing tường minh**. Quyết định này giảm nguy cơ một JAR tình cờ nằm trên classpath có thể chạy mã trong quá trình build. Cơ chế mới **vẫn còn áp dụng trên JDK 24, 25 LTS, 26 và 27**.
+A particularly important change when moving from JDK 21/22 to **Java 23** is **`javac`'s default behavior for annotation processing**: starting in **JDK 23**, the compiler **no longer scans the classpath and executes processors automatically unless an explicit annotation-processing option is provided**. This change reduces the risk of a JAR sitting incidentally on the classpath executing arbitrary code during compilation. The new policy **remains in effect across JDK 24, 25 LTS, 26, and 27**.
 
-Bài này thuộc chương **Môi trường thực hành**, module `JAVA_VERSION_JAVA23`, với đề bài **“Quản lý phiên bản dependency và annotation processor”**. Trong định hướng chung về Javadoc Markdown, công cụ, thư viện và hướng phát triển ngôn ngữ xuất hiện quanh Java 23, mục tiêu không phải duy trì các workaround cũ, mà là tạo **build có thể lặp lại, minh bạch và an toàn** trên JDK hiện hành.
+This lesson belongs to the **Practice Environment** chapter, module `JAVA_VERSION_JAVA23`, focusing on **"Managing Dependency Versions and Annotation Processors."** Within the broader focus on Markdown Javadoc, tooling, libraries, and language evolution around Java 23, the goal is not to preserve legacy workarounds, but to establish **reproducible, transparent, and secure builds** on modern JDKs.
 
-**Nguyên tắc cốt lõi:** Tách rõ **dependency cần để compile**, **dependency cần ở runtime** và **processor chỉ chạy trong build**; pin/review phiên bản, xác định compiler JDK và target `--release`, đồng thời **chỉ cho phép chạy những processors đã được phê duyệt**.
+**Core principle:** Separate **compile-time dependencies**, **runtime dependencies**, and **build-time-only processors**; pin and review versions, verify the compiler JDK and `--release` target, and **permit only explicitly approved processors to execute**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **build JDK**, **target release**, **runtime JDK** và **dependency version**.
-2. Biết chính xác annotation processing đã thay đổi từ **JDK 23 / JDK-8321314** như thế nào.
-3. Phân biệt `-processor`, `--processor-path`, `--processor-module-path`, `-proc:full`, `-proc:only` và `-proc:none`.
-4. Dựng thử một processor đơn giản dùng **`javax.annotation.processing`**, sinh Java source bằng **`Filer`** và chạy có chọn lọc.
-5. Cấu hình **Maven 3 + Maven Compiler Plugin 3.x**, nhận biết cách khai báo processor trong **Maven 4 + Compiler Plugin 4.x**.
-6. Cấu hình **Gradle `annotationProcessor`**, Java toolchains, dependency locking và dependency verification.
-7. Phát hiện **version conflicts**, processor thiếu, generated source cũ, sai classpath hoặc processor không tương thích compiler JDK.
-8. Lập checklist kiểm thử CI và kiểm kê supply chain để nâng từ Java 23 lên **JDK 25 LTS/JDK 27**.
+1. Explain the difference between **build JDK**, **target release**, **runtime JDK**, and **dependency version**.
+2. Describe accurately how annotation processing changed in **JDK 23 / JDK-8321314**.
+3. Distinguish `-processor`, `--processor-path`, `--processor-module-path`, `-proc:full`, `-proc:only`, and `-proc:none`.
+4. Build a minimal processor using **`javax.annotation.processing`**, generate Java sources with **`Filer`**, and execute it selectively.
+5. Configure **Maven 3 + Maven Compiler Plugin 3.x**, and recognize how processors are declared in **Maven 4 + Compiler Plugin 4.x**.
+6. Configure **Gradle `annotationProcessor`**, Java toolchains, dependency locking, and dependency verification.
+7. Diagnose **version conflicts**, missing processors, stale generated sources, misconfigured classpaths, or processors incompatible with the compiler JDK.
+8. Build CI verification and supply-chain checklists for upgrading from Java 23 to **JDK 25 LTS / JDK 27**.
 
-## 2. Bốn nhóm phiên bản phải quản lý độc lập
+## 2. Four Version Groups That Must Be Managed Independently
 
-| Thành phần | Ví dụ | Tác động |
+| Component | Example | Impact |
 | --- | --- | --- |
-| **JDK chạy build/compiler** | `javac 25` hoặc `javac 27` | Quy tắc compiler, annotation processing, `jdk.compiler` APIs, bug fixes. |
-| **Minimum Java release của artifact** | `javac --release 21` | Ngôn ngữ, Java SE API và class-file target được phép dùng trong **source của sản phẩm**. |
-| **Runtime chạy artifact** | JDK 21, 25 LTS, 27 theo compatibility matrix | JVM thực thi, thư viện chuẩn, GC, security/runtime behavior. |
-| **Dependencies và build tooling** | MapStruct processor, Maven Compiler Plugin, Gradle wrapper, thư viện nghiệp vụ | Compile/runtime behavior, generated source, transitive versions và security. |
+| **Build/compiler JDK** | `javac 25` or `javac 27` | Compiler rules, annotation processing policy, `jdk.compiler` APIs, bug fixes. |
+| **Artifact minimum Java release** | `javac --release 21` | Language syntax, Java SE APIs, and class-file target permitted in **product source code**. |
+| **Artifact runtime JDK** | JDK 21, 25 LTS, 27 per compatibility matrix | Execution JVM, standard library, GC, security/runtime behavior. |
+| **Dependencies and build tooling** | MapStruct processor, Maven Compiler Plugin, Gradle wrapper, business libraries | Compile/runtime behavior, generated code, transitive versions, and security. |
 
-Ví dụ một đội có thể dùng **JDK 25 LTS để biên dịch** thư viện Java vẫn phải chạy trên **JDK 21**:
+For instance, a team can use **JDK 25 LTS to compile** a Java library that must still run on **JDK 21**:
 
 ```bash
 java -version
@@ -40,65 +40,65 @@ javac -version
 javac --release 21 -d build/classes src/com/example/App.java
 ```
 
-Khi đó:
+In that setup:
 
-- JDK 25 điều khiển **`javac` đang chạy** và quy tắc annotation processing từ JDK 23 trở đi vẫn áp dụng.
-- `--release 21` ngăn **source ứng dụng** tham chiếu Java SE APIs chỉ được thêm ở JDK 23–25.
-- **Annotation processor bản thân nó** chạy như **một chương trình trong quá trình biên dịch**; nó phải tương thích với **JDK/compiler đang chạy**, không chỉ với `--release` của ứng dụng.
-- Thành phẩm vẫn cần **integration tests thật trên JDK 21**; `--release` không bảo đảm mọi third-party dependency đều chạy trên Java 21.
+- JDK 25 governs the **running `javac`**, so JDK 23+ annotation processing rules apply.
+- `--release 21` prevents **application sources** from referencing Java SE APIs added in JDK 23–25.
+- **The annotation processor itself** runs as **a Java program inside compilation**; it must be compatible with the **running compiler JDK**, not just the app's `--release` target.
+- The finished artifact still requires **real integration tests on JDK 21**; `--release` does not guarantee third-party dependencies support Java 21.
 
-**Không đánh đồng:**
+**Do not equate:**
 
-- `sourceCompatibility` / `targetCompatibility` với `--release`; `--release` kiểm tra cả **API khả dụng** của release đích.
-- `JAVA_HOME` với Java toolchain của Gradle/Maven hoặc JVM của IDE; phải kiểm tra **compiler được chọn thực tế**.
-- Cập nhật dependency với cập nhật compiler plugin; chúng có vòng đời và version riêng.
-- Đặt version trong một catalog/BOM với **đã khóa toàn bộ graph**; catalog/BOM không tự đảm bảo mọi transitive artifact bất biến.
+- `sourceCompatibility` / `targetCompatibility` with `--release`; `--release` also checks **API availability** for the target release.
+- `JAVA_HOME` with Gradle/Maven Java toolchains or IDE JVMs; verify the **actual compiler selected**.
+- Dependency updates with compiler plugin updates; they have separate lifecycles and versions.
+- Putting versions in a catalog/BOM with **locking the entire graph**; a catalog/BOM alone does not guarantee every transitive artifact is immutable.
 
-## 3. Điểm đổi của Java 23: annotation processing không còn tự kích hoạt
+## 3. Java 23's Change: Annotation Processing No Longer Auto-Activates
 
-### 3.1. Hành vi trước và sau JDK 23
+### 3.1. Behavior Before and After JDK 23
 
-Theo [Oracle JDK 23 Release Notes — JDK-8321314](https://www.oracle.com/java/technologies/javase/23all-relnotes.html):
+Per [Oracle JDK 23 Release Notes — JDK-8321314](https://www.oracle.com/java/technologies/javase/23all-relnotes.html):
 
-| Thời điểm | Khi `javac` gặp processor JAR trên user classpath, **không có cờ annotation processing** | Điều cần làm |
+| Release | When `javac` sees a processor JAR on the user classpath **with no annotation processing flags** | Recommended Action |
 | --- | --- | --- |
-| **JDK 21–22** | Trước đây compiler có thể **tự phát hiện** processors qua service metadata và thực thi chúng. | Dù có thể chạy, cấu hình tường minh vẫn là hướng tốt để chuẩn bị nâng cấp. |
-| **JDK 23** | **Không tự chạy** processor nếu thiếu tùy chọn yêu cầu annotation processing. | Bắt đầu chỉ định processors / processor path / `-proc` thích hợp. |
-| **JDK 24–27** | **Tiếp tục chính sách mặc định của JDK 23**. | Duy trì cấu hình rõ ràng, không trông chờ classpath auto-scan. |
+| **JDK 21–22** | Previously the compiler could **auto-discover** processors via service metadata and run them. | Even though it ran, explicit configuration was already best practice for upgrades. |
+| **JDK 23** | **Does not auto-run** processors when explicit annotation processing options are absent. | Explicitly specify processors / processor path / `-proc` options. |
+| **JDK 24–27** | **Continues JDK 23's default policy**. | Maintain explicit configuration rather than relying on classpath auto-scanning. |
 
-**Lý do bảo mật:** Một annotation processor là **mã Java được compiler thực thi trong quá trình build**. Nếu compiler chạy mọi processor tình cờ được phát hiện trên classpath, một dependency có service registration ẩn cũng có thể thực thi mã. Cơ chế mới đòi hỏi **opt-in**.
+**Security rationale:** An annotation processor is **Java code executed by the compiler during the build**. If the compiler executes every processor found incidentally on the classpath, any dependency carrying hidden service registration metadata can run code. The new policy requires **opt-in**.
 
-**Điều không thay đổi:** Java **không loại bỏ annotation processing**. Các API chuẩn **`javax.annotation.processing.Processor`**, `AbstractProcessor`, `ProcessingEnvironment`, `RoundEnvironment`, `Filer` và `javax.lang.model.*` vẫn hoạt động trên JDK mới.
+**What did NOT change:** Java **did not remove annotation processing**. Standard APIs—**`javax.annotation.processing.Processor`**, `AbstractProcessor`, `ProcessingEnvironment`, `RoundEnvironment`, `Filer`, and `javax.lang.model.*`—continue to work on newer JDKs.
 
-> Không nhầm package `javax.annotation.processing` thuộc **JDK chuẩn** với các namespace `javax.*`/`jakarta.*` của thư viện enterprise. Annotation processor SPI vẫn được gọi là `javax.annotation.processing.Processor`, kể cả khi processor tạo mã cho annotation `jakarta.persistence.*`.
+> Do not confuse the standard JDK package `javax.annotation.processing` with enterprise library namespaces `javax.*`/`jakarta.*`. The annotation processor SPI is still named `javax.annotation.processing.Processor`, even when generating code for `jakarta.persistence.*` annotations.
 
-### 3.2. Cách chủ động bật trong `javac`
+### 3.2. How to Enable Processing Explicitly in `javac`
 
-Theo manpage `javac` JDK 27, annotation processing được yêu cầu khi có **ít nhất một** tùy chọn cấu hình tường minh phù hợp, chẳng hạn:
+Per the JDK 27 `javac` manpage, annotation processing is requested when **at least one** appropriate explicit configuration option is passed, such as:
 
-- `-processor demo.processor.GreetingProcessor`: **chỉ định chính xác lớp processor** cần chạy, bỏ qua cơ chế tự phát hiện danh sách mặc định.
-- `--processor-path path` (hoặc `-processorpath path`): đặt **đường tìm processors và dependencies của processor**; khác `-classpath` dùng cho source app.
-- `--processor-module-path path`: tìm **processors đóng gói như module**, dùng khi đúng layout/JPMS provider declaration.
-- `-proc:only`: chạy annotation processing **mà không thực hiện biên dịch class cuối**.
-- `-proc:full`: **chạy annotation processing rồi compile**. Chỉ dùng khi chủ ý chọn processing, không tự coi nó là permission filter.
-- `-proc:none`: **không chạy annotation processing**, chỉ compile source.
+- `-processor demo.processor.GreetingProcessor`: **names the exact processor class** to run, bypassing default discovery.
+- `--processor-path path` (or `-processorpath path`): sets the **search path for processors and their dependencies**, separate from `-classpath` used for application sources.
+- `--processor-module-path path`: locates **modular processors**, used when packaged and declared as JPMS service providers.
+- `-proc:only`: runs annotation processing **without performing final class compilation**.
+- `-proc:full`: **runs annotation processing and then compiles**. Use only when deliberately opting into processing; do not mistake it for a permission filter.
+- `-proc:none`: **disables annotation processing**, compiling sources only.
 
-Các tùy chọn này **không phải preview flags**, không cần `--enable-preview`. Cấu hình processor nên được giới hạn bởi **danh sách lớp được phê duyệt + processor path chỉ chứa artifact đã duyệt**.
+None of these are preview flags; `--enable-preview` is not needed. Processor configuration should restrict execution to **approved processor class names + a processor path containing only vetted artifacts**.
 
-### 3.3. Vì sao `-proc:full` đơn lẻ không phải hướng khuyến nghị?
+### 3.3. Why `-proc:full` Alone Is Not Recommended
 
 ```bash
-# Có thể tái tạo hành vi chạy processors được tự phát hiện
-# trên classpath: KHÔNG khuyến nghị làm cấu hình mặc định lâu dài.
+# Restores running auto-discovered processors from the classpath:
+# NOT recommended as a long-term default configuration.
 javac -proc:full -classpath "lib/*" App.java
 ```
 
-Lệnh này chủ động bật processing nhưng nếu bạn **không chỉ rõ `-processor`** và **không cô lập processor path**, compiler có thể phát hiện **mọi processor JAR trên user classpath**. Rủi ro chính là **processor không được kiểm kê bị thực thi**.
+This command opts into processing, yet if you **omit `-processor`** and **do not isolate the processor path**, the compiler can discover **any processor JAR on the user classpath**. The main risk is **executing unvetted processors**.
 
-Cách tốt hơn:
+Better practice:
 
 ```bash
-# Đặt thư viện ứng dụng và processor vào những đường riêng.
+# Keep application libraries and processors on separate paths.
 javac --release 23 \
   -classpath "lib/app-api.jar" \
   --processor-path "processors/approved-processor.jar" \
@@ -107,14 +107,14 @@ javac --release 23 \
   src/com/example/App.java
 ```
 
-Đây là **mẫu cấu hình**, giả định các file/classes nêu trên tồn tại. Nó minh họa **phân quyền đường dẫn và định danh processor**, không phải một dự án demo có sẵn tại workspace.
+This is an **illustrative configuration pattern** assuming those files and classes exist. It demonstrates **path separation and explicit processor identification**, not a pre-built demo inside this workspace.
 
-## 4. Sơ đồ ba classpath quan trọng
+## 4. Diagram of the Three Key Classpaths
 
 ```mermaid
 flowchart LR
-    A["Source Java"] --> B["javac • JDK 23/25/27"]
-    C["Compile classpath\nAPI mà source import"] --> B
+    A["Java Sources"] --> B["javac • JDK 23/25/27"]
+    C["Compile classpath\nAPIs imported by source"] --> B
     D["Processor path\nProcessor + dependencies"] --> E["Approved annotation processor"]
     B --> E
     E --> F["Generated .java\nFiler / SOURCE_OUTPUT"]
@@ -124,22 +124,22 @@ flowchart LR
     I["Runtime dependencies"] --> H
 ```
 
-| Đường / scope | Chứa gì? | Có được tự đưa vào artifact runtime? |
+| Path / Scope | Contents | Should it automatically enter the runtime artifact? |
 | --- | --- | --- |
-| **Compile classpath** | API classes/annotations cần để compiler hiểu source. | Không nhất thiết; tùy `implementation`/`compileOnly` hoặc Maven scope. |
-| **Processor path** | Annotation processor và **dependencies hỗ trợ processor**. | **Không nên tự đưa vào runtime** chỉ vì processor cần ở build. |
-| **Runtime classpath/module path** | Các thư viện ứng dụng thật sự cần khi chạy. | Có, theo đóng gói và deployment. |
-| **Test classpath/processor path** | Framework test, test annotation processors. | Không đưa vào sản phẩm trừ yêu cầu tường minh. |
+| **Compile classpath** | API classes/annotations needed for compilation. | Not necessarily; depends on `implementation`/`compileOnly` or Maven scope. |
+| **Processor path** | Annotation processors and **their support dependencies**. | **Should not enter runtime automatically** just because the build used the processor. |
+| **Runtime classpath/module path** | Libraries actually required when running the application. | Yes, per packaging and deployment. |
+| **Test classpath/processor path** | Test frameworks and test annotation processors. | Never ship in the product unless explicitly required. |
 
-Ví dụ **MapStruct** có phần **API/annotation** `org.mapstruct:mapstruct` để source dùng `@Mapper` và phần **processor** `org.mapstruct:mapstruct-processor` tạo mapper implementation trong build. Chỉ khai báo runtime API mà quên **processor path** có thể khiến mapper implementation **không được sinh**, hoặc runtime phát hiện class implementation còn thiếu.
+For example, **MapStruct** provides an **API/annotation artifact** `org.mapstruct:mapstruct` so sources can use `@Mapper`, and a separate **processor artifact** `org.mapstruct:mapstruct-processor` to generate mapper implementations during compilation. Declaring only the runtime API while omitting the **processor path** causes mapper implementations **not to be generated**, leading to missing-class errors at runtime.
 
-**Lưu ý:** Một số công cụ như **Lombok** đóng gói annotation definitions và processor **trong cùng JAR**, nên Maven/Gradle có thể cần cùng artifact trên **compile-only** và **processor path**. Hãy đọc tài liệu bản processor thật; không giả định công cụ nào cũng giống MapStruct.
+**Note:** Some tools such as **Lombok** bundle annotation definitions and the processor **inside the same JAR**, so Maven/Gradle may place the same artifact on both **compile-only** and the **processor path**. Always check the documentation for the actual processor you use; never assume every tool is packaged like MapStruct.
 
-## 5. Quản lý phiên bản dependencies: trực tiếp, bắc cầu và xung đột
+## 5. Managing Dependency Versions: Direct, Transitive, and Conflicts
 
-### 5.1. Dependency graph là gì?
+### 5.1. What Is a Dependency Graph?
 
-Giả sử ứng dụng phụ thuộc:
+Suppose an application depends on:
 
 ```text
 app
@@ -151,85 +151,85 @@ app
     └── processor-helper:2.2
 ```
 
-Đây là sơ đồ **giả định**. Maven/Gradle phải giải quyết **version của `json-core`** và runtime cần có kết quả thống nhất; processor có graph riêng để chạy trong build.
+This is a **hypothetical graph**. Maven or Gradle must resolve **which version of `json-core` wins** so runtime uses a consistent artifact; meanwhile, the processor has its own graph running during compilation.
 
-Rủi ro:
+Risks:
 
-1. **`NoSuchMethodError`/`NoClassDefFoundError`** ở runtime khi API của bản được resolve khác bản lúc compile.
-2. **Processor build failures** khi một transitively resolved library của processor không tương thích.
-3. **Build không tái lập** khi dùng phiên bản động, SNAPSHOT hoặc repository thay đổi.
-4. **Supply-chain compromise** khi artifact bị thay thế hoặc phiên bản chưa được audit.
-5. **Test và production resolve khác graph** vì profiles, plugins, repository mirror hoặc platform/OS khác.
+1. **`NoSuchMethodError`/`NoClassDefFoundError`** at runtime when the resolved API differs from the version compiled against.
+2. **Processor build failures** when a transitively resolved library inside the processor graph is incompatible.
+3. **Non-reproducible builds** when using dynamic versions, SNAPSHOTs, or shifting repositories.
+4. **Supply-chain compromise** when an artifact is tampered with or an unvetted version enters.
+5. **Test and production resolving different graphs** due to profiles, plugins, repository mirrors, or OS/platform differences.
 
-**Không dùng cách “thêm version cao nhất” mà bỏ qua tính tương thích**. Chọn version qua BOM/platform khi có, kiểm tra dependency graph và chạy tests theo API thực tế.
+**Never rely on "just pick the highest version" while ignoring compatibility.** Align versions via BOMs/platforms where available, inspect the dependency graph, and run tests against the real APIs.
 
-### 5.2. Chính sách phiên bản nên có
+### 5.2. Recommended Versioning Policies
 
-| Thành phần | Quy tắc khuyến nghị |
+| Component | Recommended Rule |
 | --- | --- |
-| Thư viện nghiệp vụ trực tiếp | Dùng **version cụ thể đã duyệt** hoặc BOM được kiểm soát. |
-| Processor và processor hỗ trợ | **Pin version cùng hệ sinh thái** (ví dụ MapStruct API/processor). |
-| Maven/Gradle plugin | Pin plugin versions; dùng **Maven Wrapper**/`gradlew` khi dự án hỗ trợ. |
-| Dependency bắc cầu | Kiểm tra graph, dùng BOM/platform, dependency locking nếu phù hợp. |
-| Repository | Nguồn được phê duyệt, HTTPS, checksum/signature verification và policy mirror. |
-| Security | Quét vulnerabilities **bao gồm processor/build plugins**, không chỉ runtime JAR. |
-| Runtime JDK | Ghi vendor/build/patch level; test trên JDK được triển khai. |
-| Test dependencies | Có scope/version riêng; không tự đưa vào final artifact. |
+| Direct business libraries | Use **explicit approved versions** or a controlled BOM. |
+| Processors and processor helpers | **Pin matching versions within the ecosystem** (e.g., MapStruct API & processor). |
+| Maven/Gradle plugins | Pin plugin versions; use **Maven Wrapper** / `gradlew` when supported. |
+| Transitive dependencies | Audit the graph; use BOMs/platforms and dependency locking where appropriate. |
+| Repositories | Approved sources, HTTPS, checksum/signature verification, and mirror policies. |
+| Security | Scan vulnerabilities **including processors and build plugins**, not just runtime JARs. |
+| Runtime JDK | Record vendor/build/patch level; test on the deployment JDK. |
+| Test dependencies | Isolated scope/versions; never leak into final artifacts. |
 
-**Phân biệt:**
+**Distinguish:**
 
-- **BOM**: đề xuất/điều phối version qua dependency management, **không tự thêm mọi artifact** vào ứng dụng.
-- **Version catalog của Gradle**: giúp quản lý coordinates và accessors, **không tự khóa toàn bộ transitive graph**.
-- **Dependency locking của Gradle**: ghi **resolved versions** vào lock file cho các configurations được bật, giúp tái lập resolution.
-- **Checksum/signature verification**: kiểm tra **artifact identity/integrity**; không đảm bảo mã không có lỗ hổng đã biết.
-- **Vulnerability scanning**: kiểm tra security advisories; không tự đảm bảo file tải về đúng publisher/artifact.
+- **BOM**: coordinates/recommends versions via dependency management; **does not add artifacts** to the app on its own.
+- **Gradle Version Catalog**: centralizes coordinates and typed accessors; **does not lock the transitive graph**.
+- **Gradle Dependency Locking**: writes **resolved versions** to a lockfile for enabled configurations, making resolution repeatable.
+- **Checksum/signature verification**: verifies **artifact identity/integrity**; does not guarantee the code lacks known CVEs.
+- **Vulnerability scanning**: checks security advisories; does not verify the downloaded bytes came from the legitimate publisher.
 
-## 6. Đọc đúng `--release` và phiên bản của annotation processor
+## 6. Correctly Interpreting `--release` and Annotation Processor Versions
 
-### 6.1. Trường hợp rất dễ nhầm
+### 6.1. A Frequently Confused Case
 
-Một thư viện phải chạy JDK 21, nhưng processor được biên dịch thành bytecode Java 25:
+An application must run on JDK 21, while a processor was compiled to Java 25 bytecode:
 
 ```text
 Compiler JVM: JDK 21
 Application target: --release 21
 Processor JAR: compiled for Java 25
-Outcome: processor có thể bị UnsupportedClassVersionError
+Outcome: processor can fail with UnsupportedClassVersionError
 ```
 
-`--release 21` **không thể khiến một JDK 21 JVM chạy class file Java 25**. Muốn processor JAR chạy trên JDK 21, nhà cung cấp processor phải phát hành bản binary tương thích với JDK 21; hoặc đội xây dựng phải nâng **compiler JDK** nếu phù hợp quy trình.
+`--release 21` **cannot allow a JDK 21 JVM to execute Java 25 class files**. For a processor JAR to run on a JDK 21 compiler, the processor vendor must publish a JDK 21-compatible binary—or the build team must raise the **compiler JDK** if workflow rules permit.
 
-Một cách cấu hình khác:
+An alternative configuration:
 
 ```text
 Compiler JVM: JDK 25
 Application target: --release 21
-Processor JAR: hỗ trợ chạy trên JDK 25
-Outcome: có thể compile source sản phẩm cho Java 21
-         nếu generated source và dependencies cũng dùng API 21
+Processor JAR: supports running on JDK 25
+Outcome: can compile application source targeting Java 21
+         if generated sources and dependencies also stick to Java 21 APIs
 ```
 
-Sau khi compile, vẫn phải **test artifact trên JDK 21** để xác minh runtime compatibility. Compiler plugins/processor có thể phát sinh code không tuân `--release` nếu dùng cơ chế sinh bytecode trực tiếp, nên không chỉ tin class-file version của source chính.
+After compiling, you must still **test the artifact on JDK 21** to confirm runtime compatibility. Compiler plugins or processors emitting bytecode directly may bypass `--release` checks, so do not rely solely on the main source's class-file version.
 
-### 6.2. Nếu ứng dụng cần tính năng Java 25
+### 6.2. If the Application Needs Java 25 Features
 
-**Scoped Values** final JDK 25, **Stream Gatherers** final từ JDK 24, **Markdown Javadoc `///`** đã final từ JDK 23. Chọn target theo API thực sự cần:
+**Scoped Values** became final in JDK 25, **Stream Gatherers** in JDK 24, and **Markdown Javadoc `///`** in JDK 23. Pick the target according to the APIs actually required:
 
-| Nhu cầu | Minimum target hợp lý |
+| Requirement | Sensible Minimum Target |
 | --- | --- |
-| Chỉ Java SE 21, virtual threads | `--release 21`. |
-| Sinh Javadoc Markdown nhưng source ứng dụng vẫn Java 21 | Có thể dùng `javadoc` ≥23 cho comments; bytecode baseline vẫn `--release 21`. |
-| Dùng `Stream.gather`/`ClassFile` final | `--release 24` hoặc cao hơn. |
-| Dùng `ScopedValue` final / module imports / compact files final | `--release 25` hoặc cao hơn. |
-| Dùng preview JDK 27 | `--release 27 --enable-preview` **trong dự án thử nghiệm theo đúng JDK 27**, không làm baseline cho mọi JDK. |
+| Java SE 21 only, virtual threads | `--release 21`. |
+| Generating Markdown Javadoc while app code remains Java 21 | Run `javadoc` ≥ 23 for comments while keeping bytecode baseline at `--release 21`. |
+| Using final `Stream.gather` / `ClassFile` | `--release 24` or higher. |
+| Using final `ScopedValue` / module imports / compact source files | `--release 25` or higher. |
+| Using JDK 27 previews | `--release 27 --enable-preview` **inside an isolated JDK 27 experiment**, not as a shared baseline. |
 
-**Annotation processor không phải một preview feature.** Không thêm `--enable-preview` chỉ vì MapStruct, Lombok, Dagger hoặc custom `Processor` không chạy; hãy kiểm tra processor path và version/JDK compatibility.
+**Annotation processing is not a preview feature.** Never add `--enable-preview` just because MapStruct, Lombok, Dagger, or a custom `Processor` failed to run; inspect the processor path and JDK compatibility instead.
 
-## 7. Thực hành không cần dependency bên ngoài: tự viết annotation processor
+## 7. Hands-On Without External Dependencies: Writing Your Own Annotation Processor
 
-Ví dụ dưới đây dùng **Java SE/JDK APIs chuẩn** và trình bày **bốn file Java**. Mục đích: thấy rõ source annotation, processor thực thi trong compiler và generated source được tạo ra. Để thực hành, người học tạo file ở **thư mục thử nghiệm riêng**; worker chỉ viết tài liệu Markdown đã giao, không tạo file Java trong repository này.
+The example below uses **standard Java SE/JDK APIs** across **four Java files**. Goal: observe the source annotation, the processor executing inside `javac`, and the generated source file. To practice, create these files in a **personal test directory**; this document provides the Markdown guide without placing Java files inside the repository.
 
-### 7.1. Cấu trúc dự kiến
+### 7.1. Expected Layout
 
 ```text
 annotation-demo/
@@ -241,7 +241,7 @@ annotation-demo/
         └── processor/
             └── GreetingProcessor.java
 
-Build output (tạo khi chạy demo):
+Build output (created when running the demo):
 build/
 ├── processor-classes/
 ├── greeting-processor.jar
@@ -264,7 +264,7 @@ import java.lang.annotation.Target;
 public @interface GenerateGreeting {}
 ```
 
-`RetentionPolicy.SOURCE` phù hợp với annotation **chỉ có ích lúc compile**: nó không cần tồn tại trong file class của ứng dụng. Nó không biến annotation thành processor — vẫn cần `Processor` xử lý.
+`RetentionPolicy.SOURCE` fits annotations **useful only at compile time**: they do not need to appear in application class files. It does not turn an annotation into a processor—a `Processor` implementation is still required.
 
 ### 7.3. File `src/demo/processor/GreetingProcessor.java`
 
@@ -289,8 +289,8 @@ public final class GreetingProcessor extends AbstractProcessor {
 
     @Override
     public SourceVersion getSupportedSourceVersion() {
-        // Demo đơn giản, chỉ dùng phần annotation API ổn định.
-        // Không có nghĩa mọi future language feature đã được test.
+        // Simple demo using only stable annotation processing APIs.
+        // Does not imply every future language feature has been tested.
         return SourceVersion.latestSupported();
     }
 
@@ -346,17 +346,17 @@ public final class GreetingProcessor extends AbstractProcessor {
 }
 ```
 
-**Các điểm kỹ thuật:**
+**Technical details:**
 
-- `@SupportedAnnotationTypes` xác định annotation được xử lý; `process(...)` nhận các rounds do compiler cung cấp.
-- `processingEnv.getFiler().createSourceFile(...)` là **API đúng để sinh Java source**; không tự ghi vào `src/main/java` bằng file I/O tùy tiện.
-- `createSourceFile` kèm **originating element** `type` giúp build tools có thông tin nguồn gốc khi đánh giá incremental processing.
-- `roundEnv.processingOver()` báo round cuối; processor không sinh file mới trong round này.
-- `SourceVersion.latestSupported()` cho phép demo làm việc với compiler mới khi API xử lý không phụ thuộc cú pháp đặc biệt; **processor sản phẩm phải test với JDK đích**, không tự nhận hỗ trợ mọi release tương lai.
-- `getElementsAnnotatedWith(...)` tạo danh sách phần tử đã được compiler phân tích; **không dùng reflection runtime** để dò source code.
-- Nếu trùng tên generated file, `Filer` có thể ném `FilerException`; đừng “chữa” bằng cách bỏ qua lỗi hoặc ghi đè output thủ công.
+- `@SupportedAnnotationTypes` declares which annotations are handled; `process(...)` receives compiler-driven rounds.
+- `processingEnv.getFiler().createSourceFile(...)` is the **proper API for generating Java sources**; never write arbitrarily into `src/main/java` via raw file I/O.
+- Passing the **originating element** `type` to `createSourceFile` gives build tools provenance info for incremental processing.
+- `roundEnv.processingOver()` marks the final round; processors must not create new source files during it.
+- `SourceVersion.latestSupported()` lets the demo run on newer compilers when processing logic needs no special new syntax; **production processors must test against target JDKs** instead of blindly claiming support for every future release.
+- `getElementsAnnotatedWith(...)` reads compiler-analyzed model elements; **never use runtime reflection** to inspect uncompiled source code.
+- Generating duplicate filenames throws `FilerException`; never "fix" it by swallowing errors or overwriting outputs manually.
 
-Đây là một processor **cố ý tối giản**, chưa đáp ứng những yêu cầu sản phẩm như generator naming collisions, options, internationalization, robust diagnostics và incremental metadata.
+This processor is **intentionally minimal** and lacks production features such as name-collision handling, processor options, internationalization, rich diagnostics, and incremental metadata.
 
 ### 7.4. File `src/demo/HelloService.java`
 
@@ -379,15 +379,15 @@ public final class App {
 }
 ```
 
-**`HelloServiceGreeting` không có trong source đầu vào**: processor sẽ sinh `build/generated/demo/HelloServiceGreeting.java`. Ứng dụng phụ thuộc vào file được sinh trước khi compiler kết thúc, nên đây là smoke test tốt cho chính sách annotation processing của JDK 23+.
+**`HelloServiceGreeting` does not exist in the input sources**: the processor generates `build/generated/demo/HelloServiceGreeting.java`. Because the application depends on the generated file before compilation finishes, this makes an effective smoke test for JDK 23+ annotation processing behavior.
 
-## 8. Build demo với `javac`: trước/sau khi bật processor
+## 8. Building the Demo with `javac`: Before and After Enabling the Processor
 
-Những lệnh sau dành cho **Bash trên Linux/macOS**. Trên Windows PowerShell, thay ký hiệu nối dòng `\` bằng các lệnh một dòng hoặc dùng PowerShell backtick; đường dẫn `/` có thể được Java tools xử lý nhưng tên thư mục phải đúng thực tế.
+The commands below target **Bash on Linux/macOS**. On Windows PowerShell, replace `\` line continuations with single-line commands or PowerShell backticks; `/` paths work in Java tools, provided directory names match.
 
-### 8.1. Build processor thành JAR độc lập
+### 8.1. Build the Processor into a Standalone JAR
 
-Trong thư mục `annotation-demo`:
+Inside `annotation-demo`:
 
 ```bash
 java -version
@@ -405,13 +405,13 @@ jar --create \
   -C build/processor-classes .
 ```
 
-**Compiler cần là JDK 23+** để chạy `--release 23`. Nếu bạn muốn processor JAR cũng chạy được bằng compiler JDK 21, biên dịch processor bằng **`--release 21`** (và kiểm tra source/API của processor không đòi JDK mới). Java 23 **không phải LTS**; trong hệ thống mới có thể dùng JDK 25 LTS làm compiler và target thích hợp.
+**The compiler must be JDK 23+** to accept `--release 23`. If you also want the processor JAR to run on a JDK 21 compiler, compile the processor with **`--release 21`** (and ensure its code uses no newer APIs). Java 23 **is not LTS**; in new projects, JDK 25 LTS can serve as an appropriate compiler and target.
 
-Vì lệnh `javac` đầu tiên chỉ biên dịch **annotation + processor class** và không có processor đang được chọn, nó **không tự khởi động chính processor đó**.
+Because this first `javac` command compiles only **the annotation and processor class** without selecting a processor, it **does not invoke the processor itself**.
 
-### 8.2. Cố tình tắt processing để thấy lỗi
+### 8.2. Deliberately Disable Processing to Observe the Failure
 
-Chạy trên output sạch, trước lần compile thành công:
+Run against a clean output directory before the successful compile:
 
 ```bash
 javac --release 23 \
@@ -422,11 +422,11 @@ javac --release 23 \
   src/demo/App.java
 ```
 
-**Kỳ vọng: compile lỗi** tương tự `cannot find symbol: HelloServiceGreeting`. Đây là **negative test chủ đích**, không phải hướng dẫn để làm build ứng dụng thành công. Bỏ `-proc:none` nhưng vẫn không có processor option trên **JDK 23+** cũng sẽ không tự phát hiện/gọi processor theo mặc định.
+**Expected: compile error** resembling `cannot find symbol: HelloServiceGreeting`. This is an **intentional negative test**, not instructions for building an app. Omitting `-proc:none` while also omitting processor options on **JDK 23+** likewise prevents default processor discovery/execution.
 
-**Chú ý:** Nếu trước đó `build/classes` hoặc `build/generated` đã chứa file tạo ra từ build cũ, classpath/sourcepath có thể khiến test “thành công giả”. **Dọn output sinh ra của riêng demo** trước khi chạy ca âm; với dự án thật, dùng `mvn clean test` hoặc `./gradlew clean test` trong đúng workspace dự án.
+**Caution:** If `build/classes` or `build/generated` already holds files from a prior build, classpath/sourcepath lookup can cause a false pass. **Clean the demo's own generated directories** before running negative cases; in real projects, run `mvn clean test` or `./gradlew clean test` in the project workspace.
 
-### 8.3. Compile thành công khi chỉ định processor đúng tên
+### 8.3. Compile Successfully When Specifying the Exact Processor
 
 ```bash
 javac --release 23 \
@@ -442,25 +442,25 @@ javac --release 23 \
 java -classpath build/classes demo.App
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 xin chao
 ```
 
-Output `-XprintRounds`/`-XprintProcessorInfo` còn cho biết những **annotation processing rounds và processor** tham gia; định dạng diagnostic không phải hợp đồng cố định qua JDK versions.
+`-XprintRounds` and `-XprintProcessorInfo` also print the **annotation processing rounds and participating processors**; diagnostic formatting is not a stable contract across JDK releases.
 
-**Vì sao phải có cả `-classpath` lẫn `--processor-path`?**
+**Why are both `-classpath` and `--processor-path` passed?**
 
-- `-classpath build/greeting-processor.jar`: giúp **source app** tìm `demo.GenerateGreeting` trong JAR.
-- `--processor-path build/greeting-processor.jar`: giúp **compiler** tìm `demo.processor.GreetingProcessor` và dependencies của nó.
-- `-processor demo.processor.GreetingProcessor`: **chọn cụ thể processor**, không để compiler tùy ý chạy mọi processor trên path.
-- `-s build/generated`: xác định nơi lưu **generated Java source**.
-- `-d build/classes`: xác định nơi lưu **compiled class files**.
+- `-classpath build/greeting-processor.jar`: lets **application sources** resolve `demo.GenerateGreeting` inside the JAR.
+- `--processor-path build/greeting-processor.jar`: lets the **compiler** locate `demo.processor.GreetingProcessor` and its dependencies.
+- `-processor demo.processor.GreetingProcessor`: **selects the specific processor** instead of letting the compiler run arbitrary processors on the path.
+- `-s build/generated`: specifies where **generated Java sources** are written.
+- `-d build/classes`: specifies where **compiled class files** are written.
 
-**Không cần `--enable-preview`** chỉ để dùng annotation processing. Ví dụ dùng hoàn toàn API ổn định của JDK 23–27.
+**No `--enable-preview` is needed** for annotation processing. This entire example uses stable APIs across JDK 23–27.
 
-### 8.4. `-proc:only` dùng để kiểm tra generation riêng
+### 8.4. Using `-proc:only` to Inspect Generation Alone
 
 ```bash
 javac --release 23 \
@@ -472,35 +472,35 @@ javac --release 23 \
   src/demo/HelloService.java
 ```
 
-Lệnh này chạy **generation** mà **không tạo class output cuối cùng** như pipeline biên dịch thông thường. Có ích để chẩn đoán processor hoặc tách giai đoạn generation khi build tool hỗ trợ; không dùng nó thay thế full compilation của ứng dụng.
+This runs **generation** without **producing final compiled classes** as in a full compile pipeline. It helps diagnose processors or separate generation phases when supported by a build tool; never treat it as a substitute for full application compilation.
 
-**Không làm production build dựa trên `-proc:only` rồi bỏ quên compile generated sources.** Đối với quy trình thông thường, dùng processing + compile trong cùng một task có thể giúp compiler giải quyết các rounds chính xác hơn.
+**Do not base a production build on `-proc:only` and forget to compile the generated sources.** In normal workflows, running processing and compilation together lets the compiler coordinate rounds accurately.
 
-## 9. Processor discovery và module path: biết để chọn, không bật rộng
+## 9. Processor Discovery and Module Path: Know How to Select, Not Broadly Enable
 
-### 9.1. Service provider discovery
+### 9.1. Service Provider Discovery
 
-Một processor JAR có thể công bố file:
+A processor JAR may publish:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-Nội dung ví dụ:
+Example contents:
 
 ```text
 demo.processor.GreetingProcessor
 ```
 
-Đây là **Java Service Provider configuration**. Nếu không có `-processor`, compiler có thể dựa vào metadata này để **phát hiện processors trên processor path được chỉ định**. Tuy nhiên, bài demo **chủ động dùng `-processor`**, nên **không cần service file** và tránh chạy nhầm processor ngoài danh sách.
+This is a **Java Service Provider configuration**. When `-processor` is omitted, the compiler can read this file to **discover processors on the specified processor path**. However, our demo **explicitly passes `-processor`**, so it **needs no service file** and avoids executing unlisted processors.
 
-Trong dự án sản phẩm, bạn có thể dùng cơ chế service discovery **trên processor path hạn chế**, nhưng vẫn nên có **allowlist tên processor** nếu build tool hỗ trợ. Chỉ đặt processor JAR lên runtime/application classpath không đáp ứng mô hình an toàn JDK 23+.
+In production builds, you can use service discovery **on a tightly scoped processor path**, while still maintaining a **processor name allowlist** where supported by the build tool. Leaving a processor JAR only on the runtime/application classpath does not satisfy JDK 23+'s security model.
 
-### 9.2. `--processor-module-path` dùng khi nào?
+### 9.2. When Is `--processor-module-path` Used?
 
-`--processor-module-path` dùng để tìm **modular annotation processors** được đóng gói và khai báo provider theo **JPMS**, chẳng hạn một module có `provides javax.annotation.processing.Processor with ...;`.
+`--processor-module-path` locates **modular annotation processors** packaged and declared as providers under **JPMS**, e.g., a module declaring `provides javax.annotation.processing.Processor with ...;`.
 
-Một source module có thể có:
+A module descriptor might contain:
 
 ```java
 module demo.processor {
@@ -510,15 +510,15 @@ module demo.processor {
 }
 ```
 
-Đoạn trên **minh họa descriptor** cho một processor module *được đóng gói đúng cách*, không phải phần bổ sung bắt buộc của demo classpath ở mục 7. Nếu tự chuyển demo sang module path, cần điều chỉnh package exports/reads, processor module packaging và đường dẫn classes.
+This snippet **illustrates a descriptor** for a *properly modularized* processor, not a mandatory addition to the classpath demo in Section 7. Moving the demo onto the module path requires adjusting package exports/reads, processor module packaging, and class paths.
 
-**Không đưa cả `--processor-path` và `--processor-module-path` một cách mù quáng**. Lựa chọn classpath-processor hoặc modular-processor phụ thuộc cách nhà phát hành artifact đóng gói và build system hỗ trợ. Maven 4 có các loại dependency khác nhau để chỉ rõ điều này.
+**Do not blindly populate both `--processor-path` and `--processor-module-path`**. Choosing classpath-processor vs. modular-processor depends on how the artifact is packaged and how your build system supports it. Maven 4 introduces distinct dependency types to express this explicitly.
 
-## 10. Maven 3: pin compiler plugin và processors rõ ràng
+## 10. Maven 3: Pin Compiler Plugin and Processors Explicitly
 
-### 10.1. Ví dụ `pom.xml` với MapStruct
+### 10.1. Example `pom.xml` with MapStruct
 
-Ví dụ sử dụng **Maven 3** và **Maven Compiler Plugin 3.16.0** (phiên bản plugin hiện có trong tài liệu Apache Maven tháng 11/2026). MapStruct `1.6.3` là một **phiên bản được pin để minh họa**, **không phải tuyên bố đây là bản MapStruct mới nhất**; dự án thực phải xác minh bản được duyệt và tương thích JDK/framework.
+This example uses **Maven 3** and **Maven Compiler Plugin 3.16.0** (the current plugin version in Apache Maven documentation as of November 2026). MapStruct `1.6.3` is an **illustrative pinned version**, **not a claim that it is the newest MapStruct release**; real projects must verify approved versions compatible with their JDK and frameworks.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -531,14 +531,14 @@ Ví dụ sử dụng **Maven 3** và **Maven Compiler Plugin 3.16.0** (phiên b�
   <version>1.0.0</version>
 
   <properties>
-    <!-- App vẫn hỗ trợ JDK 21 dù compiler dùng JDK 25. -->
+    <!-- App still supports JDK 21 even when compiler uses JDK 25. -->
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <mapstruct.version>1.6.3</mapstruct.version>
   </properties>
 
   <dependencies>
-    <!-- API/annotations mà source sử dụng. -->
+    <!-- API/annotations used by application source. -->
     <dependency>
       <groupId>org.mapstruct</groupId>
       <artifactId>mapstruct</artifactId>
@@ -554,13 +554,13 @@ Ví dụ sử dụng **Maven 3** và **Maven Compiler Plugin 3.16.0** (phiên b�
         <version>3.16.0</version>
         <configuration>
           <release>${maven.compiler.release}</release>
-          <!-- Chỉ định processor được phê duyệt theo FQCN. -->
+          <!-- Explicitly name approved processor by FQCN. -->
           <annotationProcessors>
             <annotationProcessor>
               org.mapstruct.ap.MappingProcessor
             </annotationProcessor>
           </annotationProcessors>
-          <!-- Processor + dependencies ở path riêng. -->
+          <!-- Processor + dependencies on a dedicated path. -->
           <annotationProcessorPaths>
             <path>
               <groupId>org.mapstruct</groupId>
@@ -575,9 +575,9 @@ Ví dụ sử dụng **Maven 3** và **Maven Compiler Plugin 3.16.0** (phiên b�
 </project>
 ```
 
-**Vì sao không chỉ cấu hình `<proc>full</proc>`?** Cấu hình `<annotationProcessors>` giới hạn **tên processor** được thực thi và `<annotationProcessorPaths>` giới hạn **nguồn processor**. `<proc>full</proc>` một mình có thể tái kích hoạt service discovery rộng, không phải mô hình least privilege.
+**Why not just set `<proc>full</proc>`?** Configuring `<annotationProcessors>` restricts **which processor class names** run, and `<annotationProcessorPaths>` restricts **the processor source path**. Using `<proc>full</proc>` alone can re-enable broad service discovery rather than least-privilege execution.
 
-Chạy dự án thực có source và POM tương ứng:
+Run a real project having matching sources and POM:
 
 ```bash
 ./mvnw -version
@@ -585,11 +585,11 @@ Chạy dự án thực có source và POM tương ứng:
 ./mvnw dependency:tree
 ```
 
-Nếu dự án **không có Maven Wrapper**, dùng `mvn` phiên bản đã duyệt, **đừng giả định `./mvnw` có trong mọi repository**. Trên Windows, launcher wrapper thường là `mvnw.cmd`.
+If a project **lacks a Maven Wrapper**, invoke an approved `mvn` installation; **do not assume `./mvnw` exists in every repository**. On Windows, the wrapper script is typically `mvnw.cmd`.
 
-### 10.2. Cần thêm unit test generated code
+### 10.2. Always Unit-Test Generated Code
 
-Một interface ví dụ:
+Example interface:
 
 ```java
 package com.example;
@@ -602,29 +602,29 @@ public interface PersonMapper {
 }
 ```
 
-`Person` và `PersonDto` ở đây là **các class/record model do ứng dụng cung cấp**, chưa được định nghĩa trong đoạn mã ngắn. Trong build MapStruct thật, hãy tạo chúng, sau đó kiểm tra **generated implementation** `PersonMapperImpl` tại `target/generated-sources/annotations` và test ánh xạ trường, null-handling, conversion.
+`Person` and `PersonDto` here are **model classes/records supplied by the application**, omitted from the short snippet. In a real MapStruct build, define them, then inspect the **generated implementation** `PersonMapperImpl` under `target/generated-sources/annotations` and write tests verifying field mapping, null handling, and conversions.
 
-**Không commit source sinh ra chỉ vì IDE chưa nhận ra class.** Hãy bảo đảm Maven build xử lý annotation trước và IDE import/reload đúng project configuration. Nếu project policy muốn version-control generated sources, cần một quy trình thống nhất để phát hiện drift và cập nhật đồng bộ.
+**Do not commit generated sources simply because an IDE failed to recognize a class.** Ensure the Maven build runs annotation processing first and the IDE imports/reloads the project model properly. If a project policy requires committing generated sources, establish automated drift detection and synchronized regeneration.
 
-### 10.3. Dependency Management/BOM chưa phải lockfile
+### 10.3. Dependency Management / BOM Is Not a Lockfile
 
-Maven `dependencyManagement` và BOM giúp giữ **các version có chủ đích**. Tuy nhiên Maven 3 không tạo lockfile tương đương Gradle dependency locking như một tính năng core. Khi cần tái lập build:
+Maven `dependencyManagement` and BOMs help enforce **intentional versions**. However, Maven 3 does not provide a built-in lockfile equivalent to Gradle dependency locking. To make builds reproducible:
 
-- Pin Maven/compiler/plugin versions và JDK toolchain.
-- Dùng **maven-enforcer-plugin** để kiểm tra Java version, plugin versions, release dependencies hoặc **dependencyConvergence** nếu phù hợp.
-- Lưu/so sánh output `dependency:tree` và artifact checksums qua cơ chế CI/repository.
-- Kiểm soát SNAPSHOT, version ranges và repository mirrors.
-- Đánh giá processor path **riêng** ngoài runtime dependency tree.
+- Pin Maven, compiler, plugin versions, and the JDK toolchain.
+- Use **maven-enforcer-plugin** to enforce Java versions, plugin versions, release dependencies, or **dependencyConvergence** where suitable.
+- Capture and compare `dependency:tree` outputs and artifact checksums via CI or artifact repositories.
+- Restrict SNAPSHOTs, version ranges, and repository mirrors.
+- Review the processor path **separately** from the runtime dependency tree.
 
-Không coi BOM là cơ chế ngăn tự động **một artifact cùng coordinates bị thay bytes**; provenance và checksum/signature verification là lớp kiểm soát bổ sung.
+Do not assume a BOM prevents **swapping bytes behind identical coordinates**; provenance and checksum/signature verification provide that layer of defense.
 
-## 11. Maven 4: biết cách khai báo processor mới, không bê cấu hình Maven 3
+## 11. Maven 4: Know the New Processor Declaration Instead of Copying Maven 3 Config
 
-Với **Maven 4 và Maven Compiler Plugin 4.x**, tài liệu Apache Maven hiện hành khuyến nghị biểu diễn processor bằng **dependency type**:
+With **Maven 4 and Maven Compiler Plugin 4.x**, current Apache Maven documentation recommends declaring processors via **dependency types**:
 
 ```xml
-<!-- Chỉ là phần dependencies trong pom.xml của Maven 4.
-     Cần Maven 4 + maven-compiler-plugin 4.x tương thích. -->
+<!-- Dependencies section only for a Maven 4 pom.xml.
+     Requires Maven 4 + compatible maven-compiler-plugin 4.x. -->
 <dependencies>
   <dependency>
     <groupId>org.mapstruct</groupId>
@@ -641,25 +641,25 @@ Với **Maven 4 và Maven Compiler Plugin 4.x**, tài liệu Apache Maven hiện
 </dependencies>
 ```
 
-Các loại cần biết:
+Types to know:
 
-| Maven 4 dependency type | Ý nghĩa |
+| Maven 4 dependency type | Meaning |
 | --- | --- |
-| **`processor`** | Plugin **tự đoán** nên đặt trên processor classpath hay module path. |
-| **`classpath-processor`** | **Chỉ định rõ** dùng processor classpath. |
-| **`modular-processor`** | **Chỉ định rõ** dùng processor module path. |
+| **`processor`** | Plugin **infers** whether to place it on the processor classpath or module path. |
+| **`classpath-processor`** | **Explicitly places** it on the processor classpath. |
+| **`modular-processor`** | **Explicitly places** it on the processor module path. |
 
-**Ưu tiên loại tường minh** khi biết cách artifact được đóng gói, vì dự đoán từ `processor` có thể không chính xác. Trong Compiler Plugin 4.x, `annotationProcessorPaths` của cách cấu hình Maven 3 đã được **deprecated**; không khuyến nghị đưa cơ chế đó làm mẫu mới cho Maven 4.
+**Prefer explicit types** when you know how the artifact is packaged, because `processor` auto-detection can guess wrong. In Compiler Plugin 4.x, Maven 3's `annotationProcessorPaths` element is **deprecated**; do not adopt it as a new pattern for Maven 4.
 
-**Quan trọng với người học:** Maven 4/plugin 4.x có tiến độ phát hành và yêu cầu tương thích riêng. Đừng chỉ đổi `<type>classpath-processor</type>` trong một POM đang chạy Maven 3 và mong Maven 3 hiểu nó. Hãy **chọn nhánh cấu hình theo công cụ thực tế** và kiểm tra version plugin trước khi chuyển đổi.
+**Important for learners:** Maven 4 and plugin 4.x have their own release cadence and compatibility requirements. Never drop `<type>classpath-processor</type>` into a POM running Maven 3 expecting Maven 3 to understand it. **Choose the configuration matching your actual tool version** and check plugin versions before migrating.
 
-**Nguồn đối chiếu:** [Apache Maven Compiler Plugin 4.x — Annotation processors](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html).
+**Reference:** [Apache Maven Compiler Plugin 4.x — Annotation processors](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html).
 
-## 12. Gradle Kotlin DSL: tách API, processor và toolchain
+## 12. Gradle Kotlin DSL: Separating API, Processor, and Toolchain
 
-Gradle cung cấp configuration riêng **`annotationProcessor`**; nó **không tự dùng mọi annotation processor trên `compileClasspath`**. Điều này giúp đặt processors ở classpath phù hợp ngay cả trước/sau thay đổi JDK 23.
+Gradle provides a dedicated **`annotationProcessor`** configuration; it **does not automatically run processors sitting on `compileClasspath`**. This separates processor paths properly both before and after the JDK 23 change.
 
-### 12.1. Ví dụ `build.gradle.kts`
+### 12.1. Example `build.gradle.kts`
 
 ```kotlin
 plugins {
@@ -672,16 +672,16 @@ repositories {
 
 java {
     toolchain {
-        // JDK dùng cho javac/test tasks; cần Gradle version hỗ trợ.
+        // JDK used for javac/test tasks; requires a supporting Gradle version.
         languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    // Artifact vẫn hỗ trợ Java 21.
+    // Artifact still supports Java 21.
     options.release.set(21)
 
-    // Chỉ chạy processor đã được phê duyệt.
+    // Execute only the approved processor.
     options.compilerArgs.addAll(
         listOf("-processor", "org.mapstruct.ap.MappingProcessor")
     )
@@ -697,56 +697,56 @@ dependencyLocking {
 }
 ```
 
-**Kết quả mong muốn:**
+**Expected behavior:**
 
-- `implementation` cho compiler/runtime nhìn thấy **`org.mapstruct.Mapper`**.
-- `annotationProcessor` đặt **MapStruct processor + transitive support libraries** trên processor path.
-- `options.compilerArgs -processor ...` xác định processor cần chạy.
-- Toolchain chọn **JDK 25** cho tác vụ phù hợp; `options.release` giới hạn **code của ứng dụng** về Java 21.
-- Dependency locking áp dụng cho các configurations được resolve; **phải ghi và commit lock state**, không chỉ thêm block này rồi giả định versions đã khóa.
+- `implementation` exposes **`org.mapstruct.Mapper`** to the compiler and runtime.
+- `annotationProcessor` places the **MapStruct processor + transitive helpers** on the processor path.
+- `options.compilerArgs -processor ...` specifies the exact processor to run.
+- The toolchain picks **JDK 25** for build tasks; `options.release` constrains **application code** to Java 21.
+- Dependency locking covers resolved configurations; **you must generate and commit the lock state**, not just add this block and assume versions are locked.
 
-**Version MapStruct 1.6.3 chỉ là ví dụ có tọa độ hợp lệ**; kiểm tra phiên bản được dự án phê duyệt và JDK/build plugin compatibility tại thời điểm triển khai. Nếu dùng generated sources từ processor khác, thêm processor đó theo đúng path/source set (kể cả `testAnnotationProcessor`).
+**MapStruct version 1.6.3 is merely an example with valid coordinates**; check project-approved versions and JDK/plugin compatibility when deploying. If other source sets generate code, configure processors per scope/source set (including `testAnnotationProcessor`).
 
-### 12.2. Chạy và xem graph bằng Gradle Wrapper
+### 12.2. Running and Inspecting the Graph via Gradle Wrapper
 
 ```bash
 ./gradlew --version
 ./gradlew clean test --info
 
-# Xem processor dependencies và transitive graph.
+# Inspect processor dependencies and transitive graph.
 ./gradlew dependencies --configuration annotationProcessor
 
-# Tìm vì sao một version được chọn:
+# Find why a specific version was resolved:
 ./gradlew dependencyInsight \
   --dependency mapstruct \
   --configuration compileClasspath
 
-# Tạo/ghi lock state cho các configurations được resolve.
+# Generate/write lock state for resolved configurations.
 ./gradlew dependencies --write-locks
 ```
 
-Lệnh cuối **cần được kiểm tra trong multi-project builds**: task `dependencies` thường xét một project; cần chạy các tasks tương ứng từng subproject để khóa những configurations thực sự dùng. **Commit `gradle.lockfile`** và review diff khi nâng version.
+Verify that last command in **multi-project builds**: `dependencies` often inspects a single project; run tasks across all relevant subprojects so every used configuration is locked. **Commit `gradle.lockfile`** and review diffs on version bumps.
 
-Với Gradle/Kotlin DSL version khác, cần kiểm tra toolchain/JDK compatibility matrix; chạy Gradle daemon trên JDK 25 **không có nghĩa mọi bản Gradle cũ đều hỗ trợ JDK 25**. Giữ wrapper ở phiên bản được vendor/docs xác nhận hỗ trợ compiler JDK mục tiêu.
+Across Gradle/Kotlin DSL releases, consult the toolchain/JDK compatibility matrix; running the Gradle daemon on JDK 25 **does not mean every older Gradle release supports JDK 25**. Keep the wrapper at a version documented to support your compiler JDK.
 
-### 12.3. Generated sources nằm ở đâu?
+### 12.3. Where Do Generated Sources Live?
 
-Trong Gradle Java plugin, mặc định generated Java source thường nằm dưới:
+With the Gradle Java plugin, generated Java sources normally appear under:
 
 ```text
 build/generated/sources/annotationProcessor/java/main/
 build/generated/sources/annotationProcessor/java/test/
 ```
 
-Tùy plugin/source set/task và cấu hình output directory, đường dẫn thực có thể khác. Đây là **generated output**, không phải nguồn “bí mật” phải copy vào `src/main/java`. IDE được cấu hình đúng sẽ đánh dấu thư mục generated sources hoặc dùng model từ Gradle import.
+Exact paths may vary by plugin, source set, task, or output configuration. This is **generated output**, not hidden code to copy into `src/main/java`. A properly configured IDE marks the generated-sources directory or imports the model directly from Gradle.
 
-**Không dùng “thêm output path vào VCS và chép tay class” làm cách sửa lâu dài**. Sửa dependency configuration/toolchain trước.
+**Never use "add output folder to VCS and copy classes manually" as a long-term fix.** Fix the dependency configuration or toolchain first.
 
-## 13. Version catalogs, BOMs và dependency locking của Gradle
+## 13. Gradle Version Catalogs, BOMs, and Dependency Locking
 
-### 13.1. Version catalog làm gì?
+### 13.1. What Does a Version Catalog Do?
 
-`gradle/libs.versions.toml` có thể tập trung tọa độ thư viện:
+`gradle/libs.versions.toml` centralizes library coordinates:
 
 ```toml
 [versions]
@@ -757,7 +757,7 @@ mapstruct-api = { module = "org.mapstruct:mapstruct", version.ref = "mapstruct" 
 mapstruct-processor = { module = "org.mapstruct:mapstruct-processor", version.ref = "mapstruct" }
 ```
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 dependencies {
@@ -766,26 +766,26 @@ dependencies {
 }
 ```
 
-**Lợi ích:** cùng một version được dùng nhất quán cho API và processor; dễ review PR nâng library.
+**Benefit:** the same version is used consistently for both API and processor; version upgrades are clear in PR reviews.
 
-**Giới hạn:** version catalog **không tự khóa các transitive dependencies**. Nếu có conflict, Gradle có thể chọn resolved version theo constraints/platform/resolution rules. Xem `dependencyInsight`.
+**Limitation:** a version catalog **does not lock transitive dependencies**. On conflicts, Gradle resolves versions using constraints, platforms, and resolution rules—inspect with `dependencyInsight`.
 
-### 13.2. BOM/platform và processor graph
+### 13.2. BOMs/Platforms and the Processor Graph
 
-Một dependency BOM có thể điều phối một tập thư viện liên quan, nhưng với processor bạn còn phải xét riêng **processor configuration**. Nếu muốn platform constraints áp dụng cho processor graph, cần cấu hình platform/constraints cho configuration đó theo nhu cầu.
+A dependency BOM aligns a coordinated group of libraries, yet for processors you must also consider the **processor configuration** separately. To apply platform constraints to the processor graph, declare the platform on that configuration explicitly when appropriate.
 
 ```kotlin
-// Ví dụ minh họa: dùng BOM của một nhóm thư viện do dự án chọn.
+// Illustrative example: using a project-approved BOM.
 dependencies {
     implementation(platform("org.example:approved-bom:1.0.0"))
-    // Khi cần version alignment trên processor path:
+    // When aligning versions on the processor path:
     annotationProcessor(platform("org.example:approved-bom:1.0.0"))
 }
 ```
 
-**Đây là coordinates giả định** để minh họa cấu trúc Gradle, không phải BOM có thể tải về. Trong dự án thật phải thay bằng BOM **có thật và được phê duyệt**; đừng thêm nó nếu thư viện/processor đang dùng không công bố BOM phù hợp.
+**These are placeholder coordinates** showing Gradle syntax, not a downloadable BOM. In real projects, substitute a **real, approved BOM**, and omit it if your libraries/processors publish no matching BOM.
 
-### 13.3. Dependency locking
+### 13.3. Dependency Locking
 
 ```kotlin
 dependencyLocking {
@@ -793,164 +793,164 @@ dependencyLocking {
 }
 ```
 
-Khi ghi lock state, Gradle có thể tạo `gradle.lockfile` chứa các artifact versions đã resolve trên mỗi configuration. Nên:
+When writing lock state, Gradle generates `gradle.lockfile` recording resolved artifact versions per configuration. Best practices:
 
-1. Ghi lock state từ build environment có repositories đáng tin.
-2. Commit file khóa vào VCS.
-3. Review **diff của processor versions và transitives** khi upgrade.
-4. Chạy CI build từ clean checkout với lock state đã commit.
-5. Đánh giá thay đổi vulnerability/license/behavior trước khi chấp thuận cập nhật.
-6. Không dùng `1.+`/`latest.release`/`-SNAPSHOT` cho production mà không có quy trình kiểm soát cụ thể.
+1. Generate lock state from a build environment using trusted repositories.
+2. Commit the lockfile to VCS.
+3. Review **diffs of processor versions and transitives** during upgrades.
+4. Run CI builds from a clean checkout against the committed lock state.
+5. Assess vulnerability, license, and behavior changes before approving updates.
+6. Avoid `1.+`, `latest.release`, or `-SNAPSHOT` in production without explicit governance.
 
-**Lockfile bảo vệ version resolution, không xác minh byte content.** Kết hợp **dependency verification** để kiểm tra checksums/chữ ký.
+**Lockfiles protect version resolution, not byte integrity.** Pair them with **dependency verification** to validate checksums and signatures.
 
-### 13.4. Dependency verification
+### 13.4. Dependency Verification
 
-Gradle hỗ trợ file:
+Gradle supports:
 
 ```text
 gradle/verification-metadata.xml
 ```
 
-Nội dung metadata có thể gồm checksums/chữ ký artifact. Một quy trình là tạo nó từ môi trường đáng tin rồi commit và áp dụng verify trong CI. **Không chấp nhận mọi checksum mới một cách tự động trong một pull request chưa review**: nếu nguồn bị thay thế, tự duyệt checksum của file độc hại sẽ phá mục tiêu kiểm tra.
+This metadata stores artifact checksums and/or signatures. One workflow generates it in a trusted environment, commits it, and enforces verification in CI. **Never blindly auto-accept every new checksum in an unreviewed pull request**: if an upstream source is compromised, auto-approving malicious checksums defeats the check.
 
-Tham khảo [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/securing_dependencies.html) và [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html).
+See [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/securing_dependencies.html) and [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html).
 
-## 14. Annotation processing và generated sources: tránh cache sai
+## 14. Annotation Processing and Generated Sources: Avoiding Stale Caches
 
-### 14.1. Processing rounds
+### 14.1. Processing Rounds
 
-Một processor có thể chạy nhiều **rounds**:
+A processor may execute across multiple **rounds**:
 
 ```mermaid
 flowchart TD
-    A["javac load input sources"] --> B["Round 1: Processor thấy annotations"]
-    B --> C["Filer tạo generated .java"]
-    C --> D["Round 2: Compiler thấy generated source"]
-    D --> E{"Có source mới?"}
-    E -->|"Có"| D
-    E -->|"Không"| F["Final processing round"]
+    A["javac loads input sources"] --> B["Round 1: Processor sees annotations"]
+    B --> C["Filer creates generated .java"]
+    C --> D["Round 2: Compiler sees generated source"]
+    D --> E{"More new sources?"}
+    E -->|"Yes"| D
+    E -->|"No"| F["Final processing round"]
     F --> G["Compile classes + package artifact"]
 ```
 
-Nếu processor tạo file cùng fully-qualified name ở hai rounds hoặc hai processors cùng sinh một type, `FilerException` có thể xuất hiện. **Dùng Filer đúng contract**, quản lý originating elements và chỉ tạo mỗi artifact dự định **một lần**.
+If a processor creates a file with the same fully qualified name across two rounds, or two processors emit the same type, `FilerException` occurs. **Follow the `Filer` contract**, pass originating elements, and create each intended output **once**.
 
-### 14.2. Incremental annotation processing của Gradle
+### 14.2. Gradle Incremental Annotation Processing
 
-Gradle hỗ trợ hai loại processors có metadata phù hợp:
+Gradle supports incremental processing for processors declaring matching metadata:
 
-| Phân loại | Ý nghĩa | Ví dụ |
+| Category | Meaning | Example |
 | --- | --- | --- |
-| **Isolating** | Generated output gắn với một annotated element riêng biệt; thay input đó chỉ cần xử lý lại phần liên quan. | Một annotated class sinh một mapper class. |
-| **Aggregating** | Processor tổng hợp thông tin từ nhiều elements và tạo output dùng chung. | Registry/metadata aggregate cho toàn module. |
-| **Non-incremental / dynamic** | Không công bố/không đáp ứng điều kiện incremental, hoặc chỉ phân loại ở runtime. | Gradle có thể yêu cầu full recompilation. |
+| **Isolating** | Generated output maps to a single annotated element; changing that input reprocesses only that element. | One annotated class generates one mapper class. |
+| **Aggregating** | Processor combines info from multiple elements into shared output. | Module-wide registry or metadata aggregator. |
+| **Non-incremental / dynamic** | Lacks incremental metadata, violates constraints, or determines mode dynamically at runtime. | Gradle may fall back to full recompilation. |
 
-Không tự tuyên bố processor ở mục 7 là **Gradle incremental isolating** chỉ vì gọi `createSourceFile(output, originatingElement)`. Với processor thực cần thêm **metadata** trong `META-INF/gradle/incremental.annotation.processors` và tuân tất cả ràng buộc Gradle, bao gồm input access, `Filer`, annotation retention và resource tracking.
+Do not claim the processor in Section 7 is **Gradle incremental isolating** simply because it calls `createSourceFile(output, originatingElement)`. Real incremental processors must declare **metadata** in `META-INF/gradle/incremental.annotation.processors` and obey all Gradle rules covering input access, `Filer`, annotation retention, and resource tracking.
 
-**Đo performance, không đoán:** chạy `./gradlew compileJava --info` để xem liệu processor có làm toàn bộ compile bị invalidated; kiểm tra build cache keys, generated output, ABI changes và các inputs ngoài source.
+**Measure performance instead of guessing:** run `./gradlew compileJava --info` to see whether a processor invalidates full compilation; inspect build cache keys, generated outputs, ABI changes, and non-source inputs.
 
-### 14.3. Generated source và clean build
+### 14.3. Generated Sources and Clean Builds
 
-Những triệu chứng thường gặp:
+Common symptoms:
 
-- Build từ `clean` thất bại nhưng incremental build thành công: có khả năng **generated source/class cũ còn tồn tại**.
-- IDE compile nhưng CI không: IDE có thể tự bật processing, CI không cấu hình processor.
-- CI pass nhưng runtime thiếu generated implementation: processor classpath bị sai hoặc artifact packaging không bao gồm generated `.class`.
-- Processor đổi version, generator output khác: incremental cache chưa invalidated đúng hoặc có **ABI/semantics change**.
+- `clean` build fails while incremental build passes: **stale generated sources or classes remain on disk**.
+- IDE compiles while CI fails: the IDE may enable processing automatically while CI lacks processor configuration.
+- CI passes yet runtime misses generated implementations: wrong processor classpath or packaging omitted generated `.class` files.
+- Processor upgrade changes generated output: incremental cache was not invalidated properly or an **ABI/semantics change** occurred.
 
 Checklist:
 
-1. Generated files do **compiler/build tool quản lý** dưới output dir.
-2. Clean build trên CI **không phụ thuộc file output từ máy developer**.
-3. Test có assertion rằng generated type **tồn tại và hoạt động đúng**.
-4. Không dùng bản generated source đã cũ làm fallback thầm lặng.
-5. Build cache chỉ được share khi input/toolchain/dependency metadata tương thích.
-6. Nếu generated source có timestamp, path cục bộ hoặc hash không ổn định, cải thiện generator để có **deterministic output**.
+1. Keep generated files managed by the **compiler/build tool** under the build output directory.
+2. Clean CI builds must **never rely on artifacts left on a developer's machine**.
+3. Write tests asserting that generated types **exist and behave correctly**.
+4. Never fall back silently to stale generated sources.
+5. Share build caches only when input, toolchain, and dependency metadata match.
+6. If generated code embeds timestamps, local paths, or unstable hashes, fix the generator for **deterministic output**.
 
-## 15. Chẩn đoán 10 lỗi thường gặp sau khi đổi JDK hoặc processor
+## 15. Diagnosing 10 Common Errors After Changing JDKs or Processors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `cannot find symbol: ...Impl` / `Generated...` | Processor **không chạy** vì JDK 23+ không auto-discover, hoặc processing disabled. | Chỉ định processor path và FQCN processor, kiểm tra `-XprintRounds`. |
-| `Annotation processing is disabled` hoặc generated files trống | Build plugin/IDE đặt `-proc:none`, chưa khai báo processor. | Đặt processor ở scope riêng và xác nhận compile args thực tế. |
-| `UnsupportedClassVersionError` khi khởi động processor | Processor JAR dùng **class-file version mới hơn compiler JVM**. | Nâng compiler JDK phù hợp hoặc chọn processor build tương thích. |
-| `NoClassDefFoundError` bên trong processor | Thiếu **transitive processor dependency** trên processor path. | Đọc stack trace và processor dependency graph, không bừa thêm vào app runtime. |
-| `NoSuchMethodError` ở processor hoặc ứng dụng | Version conflict, processor hỗ trợ khác API/SDK, hoặc generated code và runtime libraries lệch. | Xem `dependency:tree`/`dependencyInsight`, pin compatible versions, clean rebuild. |
-| `FilerException: Attempt to recreate a file` | Processor sinh cùng type nhiều lần/rounds, hoặc hai processors cùng tạo output. | Sửa generator/round handling, kiểm tra trùng class name và service registrations. |
-| Lỗi `IllegalAccessError` với `com.sun.tools.javac.*` | Processor dựa vào **javac internals**, bị ảnh hưởng module encapsulation/JDK update. | Nâng bản processor được vendor hỗ trợ hoặc thay công cụ; không mặc định dùng `--add-opens` rộng lâu dài. |
-| Generated class có ở local nhưng không ở CI | IDE bật APT ngầm, CI thiếu processor config hoặc cache stale. | Tái hiện bằng clean build trên cùng wrapper/JDK, kiểm tra outputs. |
-| Duplicated generated sources | IDE chạy generator riêng + build tool cũng chạy, hoặc source generated được commit/compile hai lần. | Quy định một pipeline tạo nguồn, chỉnh source roots và output dirs. |
-| Processor rất chậm sau khi upgrade | Không tương thích incremental processing, annotation graph tăng hoặc version mới có overhead. | Xem compiler logs, cache behavior, isolating/aggregating metadata và benchmark. |
-| `ModuleNotFoundException`/processor not found | Dùng nhầm `--processor-module-path` với classpath JAR, module chưa resolve/khai báo provider. | Kiểm tra JAR descriptor/service metadata, dùng path đúng. |
-| Test chạy khi chưa generate mapper | Build ordering sai hoặc test phụ thuộc output build cũ. | Đảm bảo compile task sinh mapper trước test; thêm test từ clean. |
+| `cannot find symbol: ...Impl` / `Generated...` | Processor **did not run** because JDK 23+ skips auto-discovery, or processing was disabled. | Set processor path and processor FQCN; check `-XprintRounds`. |
+| `Annotation processing is disabled` or empty generated dir | Build plugin/IDE passed `-proc:none`, or processor is undeclared. | Place processor in dedicated scope and inspect actual compiler args. |
+| `UnsupportedClassVersionError` starting processor | Processor JAR uses a **class-file version newer than the compiler JVM**. | Upgrade compiler JDK or pick a compatible processor build. |
+| `NoClassDefFoundError` inside processor | Missing **transitive processor dependency** on the processor path. | Read stack trace and processor graph; do not dump it into app runtime blindly. |
+| `NoSuchMethodError` in processor or app | Version conflict, mismatched API/SDK support, or stale generated code vs. runtime libs. | Inspect `dependency:tree`/`dependencyInsight`, pin compatible versions, clean rebuild. |
+| `FilerException: Attempt to recreate a file` | Processor emitted the same type across rounds, or two processors collide. | Fix round handling; check duplicate class names and service registrations. |
+| `IllegalAccessError` on `com.sun.tools.javac.*` | Processor accesses **javac internals**, broken by module encapsulation / JDK update. | Upgrade to a vendor-supported processor or replace tool; avoid broad permanent `--add-opens`. |
+| Generated class exists locally, missing in CI | IDE runs APT implicitly; CI lacks processor config or uses stale cache. | Reproduce via clean build using the exact wrapper/JDK; inspect outputs. |
+| Duplicate generated sources | Both IDE and build tool run separate generators, or generated source was committed/compiled twice. | Standardize on one generation pipeline; fix source roots and output dirs. |
+| Processor much slower after upgrade | Incremental processing disabled, larger annotation graph, or new version overhead. | Check compiler logs, cache hits, isolating/aggregating metadata, and benchmark. |
+| `ModuleNotFoundException` / processor not found | Used `--processor-module-path` on a classpath JAR, or module lacks provider declaration. | Inspect JAR descriptor/service metadata; use the matching path option. |
+| Tests run before mapper generation | Incorrect task ordering or tests rely on prior build artifacts. | Ensure compile task runs generation before tests; verify from clean. |
 
-**Đừng sửa bằng “xóa mọi cache vĩnh viễn”**. Có thể clean một lần để **định vị lỗi**, nhưng mục tiêu là khai báo **đúng inputs/outputs và dependencies** để incremental build hoạt động đáng tin.
+**Never fix issues by "permanently deleting all caches."** Clean once to **isolate the bug**, then declare **proper inputs, outputs, and dependencies** so incremental builds work reliably.
 
-## 16. Security của annotation processor và dependency supply chain
+## 16. Annotation Processor Security and Dependency Supply Chain
 
-### 16.1. Processor có quyền làm gì trong quá trình build?
+### 16.1. What Can an Annotation Processor Do During a Build?
 
-Annotation processor chạy trong **quá trình biên dịch**, không phải trong một sandbox tự động. Nó có thể đọc file mà tiến trình build có quyền truy cập, chạy logic Java, và tùy môi trường có thể dùng network/process APIs. Vì vậy:
+An annotation processor runs inside the **compilation process**, not inside an automatic sandbox. It can read any files accessible to the build process, run arbitrary Java logic, and—depending on the environment—access network or process APIs. Therefore:
 
-- Một JAR processor **là executable build-time code**, không chỉ là metadata để compiler đọc.
-- Build chạy trên CI có secrets/credentials có thể làm tăng **supply-chain impact** nếu processor bị xâm nhập.
-- `-proc:full` với classpath scan rộng làm giảm khả năng kiểm soát **processor nào được chạy**.
-- Pin version và có checksum không thay thế **security review** hoặc vulnerability scanning.
-- Không dùng repository không rõ nguồn gốc cho build tooling quan trọng.
+- A processor JAR **is executable build-time code**, not passive metadata read by the compiler.
+- CI builds holding secrets or credentials face higher **supply-chain impact** if a processor is compromised.
+- `-proc:full` with broad classpath scanning weakens control over **which processors execute**.
+- Version pinning and checksums do not replace **security review** or vulnerability scanning.
+- Never pull critical build tooling from unvetted repositories.
 
-### 16.2. Bộ nguyên tắc tối thiểu
+### 16.2. Minimum Security Principles
 
-1. **Explicit allowlist:** chỉ định processors được phê duyệt bằng `-processor` hoặc cấu hình build tool tương đương.
-2. **Isolate processor path:** không để mọi runtime dependency vô tình trở thành processor.
-3. **Pin/review versions:** processor, annotations, compiler plugins, wrappers và transitive dependencies.
-4. **Verify origin:** nguồn artifact, checksum/signature, license và security advisories.
-5. **CI least privilege:** không phát token production cho jobs biên dịch không cần; giới hạn network và workspace access.
-6. **Deterministic output:** tránh generator phụ thuộc thời gian, environment secrets hoặc file ngoài declared inputs.
-7. **Audit generated code:** generated source vẫn là code ứng dụng, phải test behavior và kiểm tra security.
-8. **Review compiler compatibility:** đặc biệt processors gọi `com.sun.tools.javac.*` không phải supported public API của Java SE.
-9. **Fail closed:** thiếu processor/expected generated classes thì fail build, không bỏ qua và phát hành artifact thiếu mã.
-10. **Quản trị dependency update:** theo dõi CVEs/advisories, nâng có kiểm thử và rollback.
+1. **Explicit allowlist:** specify approved processors with `-processor` or equivalent build-tool configuration.
+2. **Isolate processor path:** prevent runtime dependencies from accidentally becoming processors.
+3. **Pin/review versions:** processors, annotations, compiler plugins, wrappers, and transitives.
+4. **Verify origin:** artifact provenance, checksums/signatures, licenses, and security advisories.
+5. **CI least privilege:** never expose production tokens to compile jobs that do not need them; restrict network and workspace access.
+6. **Deterministic output:** avoid generators depending on wall-clock time, environment secrets, or undeclared external files.
+7. **Audit generated code:** generated code becomes application code—test its behavior and check security.
+8. **Review compiler compatibility:** especially processors calling `com.sun.tools.javac.*`, which are unsupported internals outside public Java SE APIs.
+9. **Fail closed:** missing processors or expected generated classes must fail the build rather than shipping incomplete artifacts.
+10. **Govern dependency updates:** monitor CVEs/advisories and roll out updates with testing and rollback plans.
 
-**Không ngụ ý `-proc:none` tự bảo vệ toàn bộ hệ thống build**: Maven/Gradle plugins, scripts và toolchains vẫn có khả năng thực thi mã. Đây là **một lớp defense-in-depth**, không phải sandbox security.
+**Do not imply `-proc:none` secures the whole build system**: Maven/Gradle plugins, scripts, and toolchains can still execute code. It is **one defense-in-depth layer**, not a security sandbox.
 
-## 17. Ma trận thử nghiệm nâng từ JDK 21 lên JDK 23/25/27
+## 17. Upgrade Testing Matrix from JDK 21 to JDK 23/25/27
 
-| Test | JDK 21 (baseline) | JDK 23 (thay đổi gốc) | JDK 25 LTS / 27 (hiện hành) |
+| Test | JDK 21 (baseline) | JDK 23 (origin of change) | JDK 25 LTS / 27 (current) |
 | --- | --- | --- | --- |
-| `javac` không processor flags, processor JAR chỉ có trên classpath | Có thể tự chạy do chính sách cũ. | **Không auto-run**. | **Không auto-run**. |
-| `-processor FQCN` + `--processor-path` đúng | Chạy processor được chọn. | Chạy processor được chọn. | Chạy processor được chọn. |
-| `-proc:none` | Không processing. | Không processing. | Không processing. |
-| `-proc:only` | Chạy generation, không compile class cuối. | Tương tự. | Tương tự. |
-| `-proc:full` | Tùy update level JDK 21 có support; không cần dựa mặc định cũ. | Bật processing + compile. | Tiếp tục được hỗ trợ. |
-| Toolchain JDK 25 + `--release 21` | Không áp dụng nếu compiler thật sự là 21; dùng JDK25 toolchain. | Chỉ khi compiler version đúng. | Source Java 21 chạy được nếu generated code cũng tương thích. |
-| Maven3 `annotationProcessorPaths` + `annotationProcessors` | Explicit processor. | Explicit processor. | Tiếp tục hoạt động khi plugin/JDK tương thích. |
-| Gradle `annotationProcessor` | Path riêng. | Path riêng. | Tiếp tục hoạt động với Gradle wrapper hỗ trợ JDK. |
-| Compilation thiếu processor & clean output | Có thể sinh class ở baseline do scan cũ. | **Negative test fail** nếu App cần generated class. | Tiếp tục fail nếu không cấu hình. |
-| Security test với unapproved processor trên app classpath | Có thể vô tình chạy. | Không auto-run khi không có flags; vẫn phải kiểm soát config explicit. | Vẫn cần allowlist và verification. |
+| `javac` without processor flags; processor JAR on classpath only | Could auto-run under legacy policy. | **Does not auto-run**. | **Does not auto-run**. |
+| `-processor FQCN` + matching `--processor-path` | Runs selected processor. | Runs selected processor. | Runs selected processor. |
+| `-proc:none` | No processing. | No processing. | No processing. |
+| `-proc:only` | Runs generation without final class compile. | Same. | Same. |
+| `-proc:full` | Depends on JDK 21 update support; do not rely on old default. | Enables processing + compile. | Continues to be supported. |
+| JDK 25 toolchain + `--release 21` | N/A if compiler is truly 21; uses JDK 25 toolchain. | Only when compiler version matches. | Produces Java 21 bytecode if generated code is also compatible. |
+| Maven 3 `annotationProcessorPaths` + `annotationProcessors` | Explicit processor. | Explicit processor. | Continues working with compatible plugin/JDK. |
+| Gradle `annotationProcessor` | Dedicated path. | Dedicated path. | Continues working with a JDK-compatible Gradle wrapper. |
+| Compile missing processor & clean output | Might generate via legacy scan at baseline. | **Negative test fails** when App needs generated class. | Continues failing unless configured. |
+| Security test with unapproved processor on app classpath | Might execute unintentionally. | No auto-run without flags; still lock down explicit config. | Still requires allowlist and verification. |
 
-**Đọc ma trận theo mục tiêu di trú:** không khuyến nghị quay lại JDK 21 để dựa vào annotation scan cũ. **Đích đúng là một cấu hình tường minh chạy ổn định trên các compiler JDK hiện hành**. Khi ứng dụng cần JDK 21 runtime, vẫn có thể build bằng JDK 25 và target `--release 21` phù hợp.
+**Read the matrix with migration in mind:** reverting to JDK 21 to rely on legacy classpath scanning is not recommended. **The right target is an explicit configuration running cleanly on modern compiler JDKs**. When an app still needs a JDK 21 runtime, you can build with JDK 25 targeting `--release 21`.
 
-### 17.1. CI gates nên có
+### 17.1. Recommended CI Gates
 
-- **Build reproducibility:** cùng wrapper/JDK/dependency graph/approved repositories cho kết quả có thể kiểm chứng.
-- **Processor execution:** log và allowlist xác định chính xác processors đã chạy.
-- **Generation correctness:** generated classes tồn tại trong artifact và unit/integration tests dùng chúng pass.
-- **No stale output:** `clean test` trên checkout mới pass, không lệ thuộc IDE cache.
-- **Compatibility:** compile target release và chạy smoke tests trên **minimum supported runtime JDK**.
-- **Security:** quét dependencies/processor/build plugins, kiểm tra provenance và không có secret exposure.
-- **Performance:** theo dõi compile times và incremental/cache hit ratios sau nâng processor.
-- **Failure handling:** khi annotation processing lỗi phải fail pipeline, không dùng prior outputs/skip tests.
+- **Build reproducibility:** identical wrapper, JDK, dependency graph, and approved repositories produce verifiable results.
+- **Processor execution:** logs and allowlists verify the exact processors that ran.
+- **Generation correctness:** generated classes are present in the artifact and pass unit/integration tests.
+- **No stale output:** `clean test` passes from a fresh checkout without IDE caches.
+- **Compatibility:** compile for target release and run smoke tests on the **minimum supported runtime JDK**.
+- **Security:** scan dependencies, processors, and build plugins; verify provenance and zero secret exposure.
+- **Performance:** monitor compile times and incremental/cache hit ratios after processor upgrades.
+- **Failure handling:** annotation processing errors must fail the pipeline without falling back to stale outputs or skipped tests.
 
-## 18. Quy trình nâng cấp dependencies và processors có kiểm soát
+## 18. Controlled Upgrade Process for Dependencies and Processors
 
-### 18.1. Luồng thực hiện
+### 18.1. Execution Flow
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê JDK, plugin, dependencies, processors"] --> B["Chọn compiler JDK + --release target"]
+    A["Inventory JDK, plugins, dependencies, processors"] --> B["Pick compiler JDK + --release target"]
     B --> C["Pin/review API + processor versions"]
-    C --> D["Tách compile/runtime/processor paths"]
-    D --> E["Chỉ định processor allowlist"]
+    C --> D["Separate compile/runtime/processor paths"]
+    D --> E["Specify processor allowlist"]
     E --> F["Clean build + inspect generated .java"]
     F --> G["Unit/integration + minimum runtime tests"]
     G --> H["Vulnerability/provenance checks"]
@@ -958,100 +958,100 @@ flowchart TD
     I --> J["Release + monitor + rollback"]
 ```
 
-### 18.2. Checklist từng bước
+### 18.2. Step-by-Step Checklist
 
-1. Ghi **JDK build** bằng `java -version`/`javac -version` và build tool wrapper version.
-2. Liệt kê source annotations, processor classes, JAR coordinates và owners.
-3. Quyết định **minimum supported Java release**; cấu hình `--release` thay vì chỉ chỉnh `source`/`target`.
-4. Cập nhật compiler/Gradle/Maven plugins tương thích JDK được chọn.
-5. Giữ annotation APIs trên compile path và processors trên **processor path**.
-6. Đưa processors vào **allowlist**; không dùng `-proc:full` classpath scan rộng làm giải pháp chính.
-7. Pin versions trong POM/version catalog/BOM/platform; review transitive graph.
-8. Bật dependency locking/verification hoặc kiểm soát resolution/provenance tương đương.
-9. Tạo generated output từ **clean workspace**, xem generated sources và tests; kiểm tra không lẫn file stale.
-10. Chạy test với JDK đích (25 LTS/27) và JDK runtime tối thiểu.
-11. Xem logs/diagnostics khi đổi processor, đặc biệt `FilerException`, compiler internals và incremental processing.
-12. Thực hiện vulnerability/license/security review; hạn chế quyền môi trường build.
-13. Cập nhật CI/IDE documentation, đảm bảo developer không phải bật APT bằng thao tác bí mật riêng.
-14. Publish release, theo dõi API/serialization/runtime regressions và có cách rollback version đã kiểm chứng.
+1. Record the **build JDK** via `java -version`/`javac -version` and the build-tool wrapper version.
+2. Inventory source annotations, processor classes, JAR coordinates, and owners.
+3. Determine the **minimum supported Java release**; set `--release` rather than adjusting only `source`/`target`.
+4. Update compiler/Gradle/Maven plugins compatible with the chosen JDK.
+5. Keep annotation APIs on the compile path and processors on the **processor path**.
+6. Put processors on an **allowlist**; avoid broad `-proc:full` classpath scanning as a primary fix.
+7. Pin versions in POM/version catalog/BOM/platform; review the transitive graph.
+8. Enable dependency locking/verification or equivalent resolution/provenance controls.
+9. Generate outputs from a **clean workspace**, inspect generated sources and tests, and ensure no stale files mix in.
+10. Run tests on both the target JDK (25 LTS/27) and the minimum runtime JDK.
+11. Inspect logs/diagnostics after processor updates, watching for `FilerException`, compiler internals, and incremental processing notices.
+12. Perform vulnerability, license, and security reviews; limit build environment privileges.
+13. Update CI/IDE docs so developers never need secret local workarounds to enable APT.
+14. Publish the release, monitor for API/serialization/runtime regressions, and keep a tested rollback version ready.
 
-### 18.3. Khi nào nâng lên JDK 25 LTS thay vì giữ JDK 23?
+### 18.3. When to Upgrade to JDK 25 LTS Instead of Staying on JDK 23
 
-**JDK 23 không phải LTS**; Java 25 là LTS trong lộ trình hiện hành và Java 27 đã phát hành. Với sản phẩm mới, ưu tiên bản **JDK được nhà cung cấp hỗ trợ** và khả năng tương thích dependencies/processor, không neo production vào 23 chỉ để nghiên cứu thay đổi từ 2024.
+**JDK 23 is not an LTS release**; Java 25 is the current LTS in the release roadmap and Java 27 is already out. For new systems, prioritize a **vendor-supported JDK** compatible with your dependencies and processors rather than anchoring production on 23 just to study a 2024 change.
 
-Cơ chế **explicit annotation processing của JDK 23** tiếp tục có giá trị trên JDK mới; vì vậy **không cần chạy JDK 23 để áp dụng bài học này**.
+**JDK 23's explicit annotation processing policy** remains in force on newer JDKs; thus **you do not need to run JDK 23 to apply this lesson**.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. Giải thích vì sao chuyển JDK 21 → 23 có thể khiến `GeneratedMapperImpl` biến mất dù source code không thay đổi.
-2. Trong demo mục 7, biên dịch `App.java` với `-proc:none` và output sạch. Phân biệt lỗi **processor không chạy** với lỗi **processor chạy nhưng sinh code sai**.
-3. Chạy demo với `-processor demo.processor.GreetingProcessor` và `--processor-path`; tìm file `HelloServiceGreeting.java`.
-4. Thêm `-XprintRounds -XprintProcessorInfo`; mô tả vì sao compiler có nhiều annotation processing rounds.
-5. Sửa `HelloServiceGreeting` thành tên đã tồn tại, quan sát `FilerException`; nêu cách chọn naming strategy không trùng.
-6. Bỏ `-classpath build/greeting-processor.jar` nhưng giữ `--processor-path`; giải thích tại sao application source không tìm `@GenerateGreeting`.
-7. Bỏ `--processor-path` nhưng giữ `-processor`; giải thích tại sao compiler có thể tìm sai processor path hoặc không tìm thấy processor.
-8. Thử `-proc:only` và kiểm tra generated source có nhưng compiled application class cuối không xuất hiện.
-9. Cấu hình Maven 3 với `annotationProcessorPaths` và `annotationProcessors`; kiểm tra MapStruct processor không có trên runtime classpath chỉ vì được khai báo làm processor.
-10. So sánh khai báo Maven 3 `annotationProcessorPaths` với Maven 4 `<type>classpath-processor</type>`; tại sao không copy nguyên mẫu giữa hai dòng plugin?
-11. Cấu hình Gradle `annotationProcessor`, Java toolchain 25, `options.release=21`; giải thích compile JDK khác minimum runtime JDK.
-12. Khai báo cùng MapStruct version trong `libs.versions.toml`; dùng `dependencyInsight` giải thích một conflict giả định.
-13. Bật dependency locking, tạo `gradle.lockfile` rồi cố cập nhật dependency mà không cập nhật lock; quan sát CI fail và quy trình review lock diff.
-14. Chạy Gradle `compileJava --info` trước/sau khi đổi annotation input; phân biệt isolating/aggregating/non-incremental processors.
-15. Thiết kế một pipeline có dependency verification và vulnerability scanning; giải thích tại sao chỉ có checksum không bảo đảm absence of vulnerabilities.
-16. Đưa một processor chưa được phê duyệt lên user classpath và chạy `-proc:full` trong môi trường kiểm thử cô lập; phân tích rủi ro chạy code không mong muốn. **Không tải hoặc thực thi JAR không tin cậy thực sự**.
-17. Xây matrix JDK 21/23/25/27 và processors compiled for 21/25; nêu các ô có thể phát `UnsupportedClassVersionError`.
-18. Viết runbook khi generated mapper có ở máy developer nhưng không có trên CI: kiểm tra compiler args, processor path, generated output và cache.
-19. Giải thích vì sao `--enable-preview` không sửa lỗi thiếu processor và vì sao `--release 21` không tự bắt processor chạy trên Java 21.
-20. Lập chính sách version/update cho một ứng dụng có MapStruct, Lombok, một Maven plugin và một Gradle subproject; liệt kê owner và test bắt buộc.
+1. Explain why moving from JDK 21 → 23 can make `GeneratedMapperImpl` disappear even when source code did not change.
+2. In Section 7's demo, compile `App.java` with `-proc:none` and a clean output folder. Distinguish **processor did not run** from **processor ran and generated invalid code**.
+3. Run the demo with `-processor demo.processor.GreetingProcessor` and `--processor-path`; locate `HelloServiceGreeting.java`.
+4. Add `-XprintRounds -XprintProcessorInfo`; describe why the compiler executes multiple annotation processing rounds.
+5. Change `HelloServiceGreeting` to collide with an existing type, observe `FilerException`, and propose a collision-free naming strategy.
+6. Remove `-classpath build/greeting-processor.jar` while keeping `--processor-path`; explain why application sources fail to resolve `@GenerateGreeting`.
+7. Remove `--processor-path` while keeping `-processor`; explain why the compiler fails to find the processor or uses the wrong path.
+8. Try `-proc:only` and confirm the generated source exists while final compiled application classes do not.
+9. Configure Maven 3 with `annotationProcessorPaths` and `annotationProcessors`; confirm the MapStruct processor does not land on the runtime classpath just for being declared as a processor.
+10. Compare Maven 3's `annotationProcessorPaths` with Maven 4's `<type>classpath-processor</type>`; why can't you copy one directly into the other plugin line?
+11. Configure Gradle `annotationProcessor`, Java toolchain 25, and `options.release=21`; explain why compile JDK differs from minimum runtime JDK.
+12. Declare aligned MapStruct versions in `libs.versions.toml`; use `dependencyInsight` to trace a hypothetical conflict.
+13. Enable dependency locking, create `gradle.lockfile`, then bump a dependency without updating the lock; observe the CI failure and lock diff review process.
+14. Run Gradle `compileJava --info` before and after editing an annotated input; contrast isolating, aggregating, and non-incremental processors.
+15. Design a pipeline combining dependency verification and vulnerability scanning; explain why checksums alone do not guarantee zero vulnerabilities.
+16. Place an unapproved processor on the user classpath and run `-proc:full` inside an isolated test sandbox; analyze the risk of arbitrary code execution. **Never download or run genuinely untrusted JARs**.
+17. Construct a matrix of JDK 21/23/25/27 and processors compiled for 21/25; mark which cells can raise `UnsupportedClassVersionError`.
+18. Write a runbook for when a generated mapper exists locally on a developer machine yet is missing in CI: check compiler args, processor path, generated outputs, and caches.
+19. Explain why `--enable-preview` does not fix a missing processor and why `--release 21` does not force a processor to run on Java 21.
+20. Draft a versioning/update policy for an app using MapStruct, Lombok, a Maven plugin, and a Gradle subproject; list owners and mandatory checks.
 
-## 20. Lỗi suy luận phổ biến cần tránh
+## 20. Common Misconceptions to Avoid
 
-| Khẳng định sai | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Annotation processing bị xóa từ Java 23.” | **Không**. Chỉ **tắt auto-discovery mặc định** khi không cấu hình annotation processing. |
-| “Có processor JAR trên classpath thì JDK 27 sẽ tự chạy.” | **Không** nếu không có cờ opt-in; phải cấu hình rõ. |
-| “Thêm `-proc:full` là an toàn và đủ.” | Nó có thể chạy **mọi processor tự phát hiện trên classpath** nếu không giới hạn path/allowlist. |
-| “`-proc:none` chỉ bỏ warnings.” | Nó **tắt processing hoàn toàn**, có thể làm mất generated sources. |
-| “`-proc:only` compile ứng dụng thành công.” | Nó **chỉ processing**, không tạo compiled class output cuối theo pipeline thường. |
-| “`--processor-path` thay thế `-classpath` mọi trường hợp.” | Hai đường phục vụ **processor** và **source API** khác nhau. |
-| “`-processor` là tên annotation.” | `-processor` nhận **fully qualified processor class name**, không phải annotation name. |
-| “Java 25 compiler có `--release 21` thì processor Java 25 chạy trên JDK 21.” | Processor chạy dưới **compiler JVM**; Java 21 runtime chỉ chạy artifact khi tương thích. |
-| “BOM hoặc version catalog chắc chắn pin mọi transitive version.” | **Không**. Cần kiểm tra resolved graph/lock state. |
-| “Gradle `implementation` tự chạy processor.” | Java plugin có configuration **`annotationProcessor`** riêng. |
-| “Processor JAR phải được ship vào runtime.” | Thường **không**; chỉ generated classes và runtime APIs thật sự cần. |
-| “Maven 3 hiểu `<type>modular-processor</type>` như Maven 4.” | **Không được giả định**. Cơ chế mới gắn với Maven 4 + Compiler Plugin 4.x. |
-| “JDK 23 không LTS nên quy tắc annotation processing hết giá trị.” | **Sai**. Quy tắc từ 23 vẫn có trên JDK 24–27. |
-| “Annotation processor luôn incremental trong Gradle.” | Processor phải opt-in/đáp ứng hợp đồng, nếu không full recompilation có thể xảy ra. |
-| “Generated sources không cần test vì do tool sinh.” | **Sai**. Đây là mã thực sự được build và có thể mang bug/security regression. |
-| “`-Djava.locale.providers=COMPAT` hoặc `--add-opens` là cách sửa chung khi nâng JDK.” | Không liên quan lỗi annotation processing; tránh workaround legacy không có cơ sở. |
-| “Chỉ lock versions là đã bảo vệ khỏi artifact bị tráo.” | Cần thêm checksum/signature verification và kiểm soát repositories. |
-| “IDE build pass nghĩa là clean CI sẽ pass.” | IDE settings/cache có thể khác; clean CI phải là nguồn kiểm chứng. |
+| "Annotation processing was removed in Java 23." | **No**. Only **default auto-discovery** when processing is unconfigured was turned off. |
+| "With a processor JAR on the classpath, JDK 27 runs it automatically." | **No**, not without opt-in flags; it must be configured explicitly. |
+| "Adding `-proc:full` is safe and sufficient." | Without limiting path/allowlist, it can run **every auto-discovered processor on the classpath**. |
+| "`-proc:none` only suppresses warnings." | It **disables processing completely**, potentially dropping generated sources. |
+| "`-proc:only` compiles the application successfully." | It runs **processing only**, skipping final normal class compilation. |
+| "`--processor-path` replaces `-classpath` in all cases." | The two paths serve **processors** versus **source APIs**. |
+| "`-processor` takes an annotation name." | `-processor` takes the **fully qualified processor class name**, not an annotation name. |
+| "A Java 25 compiler with `--release 21` runs Java 25 processors on JDK 21." | Processors run on the **compiler JVM**; a Java 21 runtime only executes compatible artifacts. |
+| "A BOM or version catalog automatically pins every transitive version." | **No**. Always verify the resolved graph and lock state. |
+| "Gradle `implementation` automatically runs processors." | The Java plugin provides a separate **`annotationProcessor`** configuration. |
+| "Processor JARs must be shipped at runtime." | Usually **no**; ship only generated classes and genuine runtime APIs. |
+| "Maven 3 understands `<type>modular-processor</type>` like Maven 4." | **Never assume that**. The new mechanism belongs to Maven 4 + Compiler Plugin 4.x. |
+| "JDK 23 is non-LTS so its annotation processing rule no longer matters." | **False**. The rule introduced in 23 persists across JDK 24–27. |
+| "Annotation processors are always incremental in Gradle." | Processors must opt in and satisfy Gradle's contract, or full recompiles happen. |
+| "Generated sources need no tests because a tool produced them." | **False**. They become real application code and can introduce bugs or security regressions. |
+| "`-Djava.locale.providers=COMPAT` or `--add-opens` is a universal fix for JDK upgrades." | Unrelated to annotation processing failures; avoid unjustified legacy workarounds. |
+| "Locking versions alone protects against swapped artifacts." | You also need checksum/signature verification and repository controls. |
+| "IDE build passing means clean CI will pass." | IDE settings/caches may differ; clean CI is the authoritative verification. |
 
-## 21. Nguồn chính thức và ghi nhớ
+## 21. Official Sources and Takeaways
 
-### 21.1. JDK và annotation processing
+### 21.1. JDK and Annotation Processing
 
-- [Oracle JDK 23 Release Notes — Annotation processing disabled by default, JDK-8321314](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): thay đổi cụ thể từ Java 23.
-- [Inside Java — Quality Outreach: Changes Default Annotation Processing Policy](https://inside.java/2024/06/18/quality-heads-up/): hướng chuyển đổi từ quét classpath ngầm sang opt-in.
-- [Oracle JDK 23 — `javac` manpage](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `-proc`, `-processor`, processor paths.
-- [Oracle JDK 27 — `javac` manpage](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): cơ chế annotation processing vẫn còn và cú pháp hiện hành.
-- [Oracle JDK 27 — `AbstractProcessor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html), [`Filer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Filer.html), [`RoundEnvironment`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): API chuẩn cho processor, rounds và source generation.
-- [Oracle JDK 27 — `SourceVersion`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/lang/model/SourceVersion.html): hỗ trợ source-version reporting.
+- [Oracle JDK 23 Release Notes — Annotation processing disabled by default, JDK-8321314](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): the specific change introduced in Java 23.
+- [Inside Java — Quality Outreach: Changes Default Annotation Processing Policy](https://inside.java/2024/06/18/quality-heads-up/): guidance on transitioning from implicit classpath scanning to opt-in.
+- [Oracle JDK 23 — `javac` manpage](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `-proc`, `-processor`, and processor paths.
+- [Oracle JDK 27 — `javac` manpage](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): confirmation that explicit annotation processing rules and syntax remain current.
+- [Oracle JDK 27 — `AbstractProcessor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html), [`Filer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/Filer.html), [`RoundEnvironment`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): standard APIs for processors, rounds, and source generation.
+- [Oracle JDK 27 — `SourceVersion`](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/lang/model/SourceVersion.html): reporting supported source versions.
 
-### 21.2. Maven và Gradle
+### 21.2. Maven and Gradle
 
-- [Apache Maven Compiler Plugin 3.x](https://maven.apache.org/plugins/maven-compiler-plugin/): phiên bản plugin, `annotationProcessors`, `annotationProcessorPaths` và release property.
-- [Apache Maven Compiler Plugin 4.x — Annotation processors](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html): `processor`, `classpath-processor` và `modular-processor` với Maven 4.
-- [Apache Maven Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): direct/transitive dependencies, scopes, dependency management và BOM.
-- [Apache Maven Enforcer — Built-In Rules](https://maven.apache.org/enforcer/enforcer-rules/): Java/plugin version, dependency convergence và upper bound checks.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `annotationProcessor` và incremental processing.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `compileOnly`, `implementation` và processor configuration.
-- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): chọn compiler/test JDK tách khỏi Gradle daemon.
-- [Gradle — Version Catalogs & Platforms](https://docs.gradle.org/current/userguide/centralizing_catalog_platform.html): phân biệt coordinate centralization và version resolution.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): quản lý resolved transitive versions và lưu lockfiles.
-- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/securing_dependencies.html): checksum, signature và vulnerability scanning khác nhau.
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): xác minh Gradle wrapper phiên bản được chọn hỗ trợ JDK build/runtime.
+- [Apache Maven Compiler Plugin 3.x](https://maven.apache.org/plugins/maven-compiler-plugin/): plugin versions, `annotationProcessors`, `annotationProcessorPaths`, and release property.
+- [Apache Maven Compiler Plugin 4.x — Annotation processors](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html): `processor`, `classpath-processor`, and `modular-processor` in Maven 4.
+- [Apache Maven Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): direct/transitive dependencies, scopes, dependency management, and BOMs.
+- [Apache Maven Enforcer — Built-In Rules](https://maven.apache.org/enforcer/enforcer-rules/): Java/plugin versions, dependency convergence, and upper-bound checks.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `annotationProcessor`, and incremental processing.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `compileOnly`, `implementation`, and processor configuration.
+- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): selecting compiler/test JDKs independently of the Gradle daemon.
+- [Gradle — Version Catalogs & Platforms](https://docs.gradle.org/current/userguide/centralizing_catalog_platform.html): distinguishing coordinate centralization from version resolution.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): managing resolved transitive versions and saving lockfiles.
+- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/securing_dependencies.html): how checksums, signatures, and vulnerability scanning differ.
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): verifying your Gradle wrapper supports the target build/runtime JDK.
 
-### 21.3. Kết luận
+### 21.3. Conclusion
 
-**Ghi nhớ:** Từ **JDK 23**, `javac` **không còn tự chạy annotation processors tìm thấy trên classpath khi thiếu chỉ thị annotation processing**. Trên **JDK 23–27**, hãy chủ động đặt processors vào **`--processor-path`** hoặc cấu hình **Maven `annotationProcessorPaths` / Maven 4 processor dependency types / Gradle `annotationProcessor`**, tốt nhất **chỉ định FQCN processor được phê duyệt**. Tách **compiler JDK**, **`--release` của artifact**, **runtime JDK** và **processor/dependency versions**; dùng BOM/catalog để quản lý coordinates nhưng kết hợp **dependency graph, lockfiles, checksum/signature và security review** để thực sự kiểm soát build. Xác minh bằng **clean CI, generated-source smoke tests và integration tests trên runtime tối thiểu**, không khôi phục classpath auto-scan rộng bằng `-proc:full` như một giải pháp bảo trì lâu dài. Java 23 là mốc thay đổi lịch sử; quy tắc tường minh và giảm đặc quyền này **vẫn có giá trị cho Java 25 LTS và Java 27**.
+**Remember:** Starting in **JDK 23**, `javac` **no longer runs annotation processors found on the classpath automatically without explicit annotation-processing configuration**. Across **JDK 23–27**, explicitly place processors on **`--processor-path`** or configure **Maven `annotationProcessorPaths` / Maven 4 processor dependency types / Gradle `annotationProcessor`**, ideally **specifying an allowlisted processor FQCN**. Separate **compiler JDK**, **artifact `--release`**, **runtime JDK**, and **processor/dependency versions**; use BOMs/catalogs to manage coordinates while pairing them with **dependency graphs, lockfiles, checksum/signature verification, and security reviews** for real build control. Verify through **clean CI, generated-source smoke tests, and integration tests on the minimum runtime**, rather than restoring broad `-proc:full` classpath scanning as a permanent fix. Java 23 was the historical turning point; this explicit, least-privilege rule **remains essential for Java 25 LTS and Java 27**.

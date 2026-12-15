@@ -1,160 +1,160 @@
-# Tách cải tiến có từ Java 16 khỏi các thế hệ ZGC của JDK hiện đại
+# Separating Improvements from Java 16 from Modern JDK ZGC Generations
 
-Java 16 cải tiến Z Garbage Collector (ZGC) bằng cách chuyển xử lý thread stack sang giai đoạn concurrent, theo JEP 376. Thay đổi này giảm phần công việc phải thực hiện trong safepoint, đặc biệt hữu ích với ứng dụng có nhiều thread hoặc stack lớn. Đây là cải tiến về cách ZGC xử lý root references; nó chưa phải Generational ZGC.
+Java 16 improved the Z Garbage Collector (ZGC) by moving thread-stack processing to concurrent phases, under JEP 376. This change reduced the work that must be performed during safepoints, which is especially useful for applications with many threads or large stacks. It was an improvement to how ZGC processes root references; it was not yet Generational ZGC.
 
-Generational ZGC xuất hiện sau đó trong JDK 21 theo JEP 439. Từ JDK 23, chế độ generational trở thành mặc định của ZGC; JDK 24 loại bỏ chế độ non-generational. Vì vậy, khi sử dụng ZGC trên JDK hiện đại, cần hiểu đúng cải tiến Java 16 trong lịch sử phát triển, đồng thời cấu hình và vận hành theo mô hình generational hiện hành.
+Generational ZGC appeared later in JDK 21 under JEP 439. Starting in JDK 23, generational mode became the default for ZGC; JDK 24 removed the non-generational mode. Therefore, when using ZGC on modern JDKs, understand the Java 16 improvement accurately in its historical context while configuring and operating ZGC under the current generational model.
 
-## 1. ZGC hướng đến mục tiêu gì?
+## 1. What Does ZGC Aim For?
 
-ZGC là garbage collector của HotSpot được thiết kế cho ứng dụng cần độ trễ thấp, kể cả khi heap lớn. ZGC thực hiện phần lớn công việc đánh dấu và thu hồi bộ nhớ đồng thời với các thread ứng dụng. Mục tiêu là giữ các lần dừng ứng dụng ngắn và ít phụ thuộc vào kích thước heap.
+ZGC is a HotSpot garbage collector designed for applications requiring low latency, even with large heaps. ZGC performs most memory marking and reclamation work concurrently with application threads. The goal is to keep application pauses short and largely independent of heap size.
 
-Cần phân biệt ba khái niệm:
+Three concepts should be distinguished:
 
-- **GC pause:** khoảng thời gian các thread ứng dụng bị dừng để JVM thực hiện một công việc cần safepoint.
-- **GC cycle:** toàn bộ chu trình thu gom, gồm cả các pha concurrent và các pha cần dừng ngắn.
-- **Application latency:** thời gian người dùng hoặc hệ thống phải chờ một thao tác hoàn tất.
+- **GC pause:** the duration application threads are paused so the JVM can perform work requiring a safepoint.
+- **GC cycle:** the entire collection cycle, including both concurrent phases and phases requiring short pauses.
+- **Application latency:** the time a user or system must wait for an operation to complete.
 
-GC pause ngắn có thể giúp giảm tail latency, nhưng không bảo đảm mọi request đều nhanh. Request vẫn có thể chậm do CPU contention, lock, I/O, scheduling, allocation stall, network hoặc code ứng dụng.
+Short GC pauses can help reduce tail latency, but they do not guarantee every request is fast. Requests can still be slow due to CPU contention, locks, I/O, scheduling, allocation stalls, networking, or application code.
 
-ZGC hướng đến giảm tác động của garbage collection lên độ trễ. Nó không biến ứng dụng thành hệ thống không có pause hoặc không có giới hạn bộ nhớ.
+ZGC aims to reduce the impact of garbage collection on latency. It does not turn an application into a system with zero pauses or unlimited memory.
 
-## 2. Cải tiến của Java 16: Concurrent Thread-Stack Processing
+## 2. Java 16 Improvement: Concurrent Thread-Stack Processing
 
-Theo JEP 376, Java 16 chuyển việc xử lý thread stack của ZGC từ safepoint sang giai đoạn concurrent.
+Under JEP 376, Java 16 moved ZGC's thread-stack processing from safepoints to concurrent phases.
 
-Trước thay đổi này, xử lý stack của các thread là một phần công việc cần thực hiện khi JVM đưa ứng dụng tới safepoint. Thời gian xử lý có thể phụ thuộc vào số lượng thread và lượng dữ liệu cần quét trên stack. Với ứng dụng có nhiều thread, phần việc này có thể đóng góp đáng kể vào pause.
+Before this change, processing thread stacks was part of the work required when the JVM brought the application to a safepoint. Processing time could depend on thread count and the amount of data to scan on stacks. For applications with many threads, this work could contribute significantly to pauses.
 
-Java 16 cho phép ZGC xử lý thread stack đồng thời với ứng dụng. Nhờ đó, công việc quét stack không còn phải thực hiện toàn bộ trong một safepoint như trước. Thay đổi này giúp giảm thời gian pause và làm pause ít phụ thuộc hơn vào số lượng thread.
+Java 16 allows ZGC to process thread stacks concurrently with the application. As a result, stack scanning no longer has to be completed entirely inside a single safepoint as before. This change helps reduce pause times and makes pauses less dependent on thread count.
 
-Ý nghĩa thực tế:
+Practical significance:
 
-- Ứng dụng có nhiều thread có thể giảm phần pause liên quan đến xử lý stack.
-- Thread stack lớn không còn khiến toàn bộ công việc quét stack nằm trong cùng một khoảng dừng như trước.
-- ZGC có thể tiếp tục xử lý stack trong pha concurrent, trong khi thread ứng dụng vẫn hoạt động.
-- Đây là cải tiến nội bộ của HotSpot; ứng dụng không cần gọi API mới hoặc thay đổi cách viết Java.
+- Applications with many threads can reduce the pause portion related to stack processing.
+- Large thread stacks no longer force all stack-scanning work into the same pause window as before.
+- ZGC can continue processing stacks during concurrent phases while application threads remain active.
+- This is an internal HotSpot improvement; applications do not need to call new APIs or change how Java code is written.
 
-JEP 376 tập trung vào thread-stack processing. Không nên diễn giải thành việc mọi hoạt động của GC đều chạy concurrent hoặc ZGC không cần safepoint nữa. Một số công việc vẫn cần các điểm đồng bộ ngắn và JVM vẫn có thể dừng thread ứng dụng cho các hoạt động khác.
+JEP 376 focuses on thread-stack processing. It should not be interpreted as meaning all GC activities run concurrently or that ZGC no longer needs safepoints. Some work still requires short synchronization points, and the JVM can still pause application threads for other activities.
 
-## 3. Vì sao xử lý thread stack ảnh hưởng đến độ trễ?
+## 3. Why Does Thread-Stack Processing Affect Latency?
 
-Thread stack chứa các tham chiếu tới object mà thread đang sử dụng. Khi GC đánh dấu object còn sống, JVM phải nhận diện các tham chiếu gốc (root references) để không thu hồi nhầm object vẫn có thể được truy cập.
+Thread stacks contain references to objects the thread is using. When GC marks live objects, the JVM must identify root references so it does not mistakenly reclaim objects that are still reachable.
 
-Các nguồn root references gồm:
+Sources of root references include:
 
-- Tham chiếu trong stack frame của thread đang chạy.
-- Tham chiếu trong thanh ghi được JVM quản lý tại các điểm phù hợp.
-- Static fields và các cấu trúc runtime liên quan.
-- Những root khác do JVM quản lý.
+- References in stack frames of running threads.
+- References in registers managed by the JVM at appropriate points.
+- Static fields and related runtime structures.
+- Other roots managed by the JVM.
 
-Nếu việc xử lý stack phải diễn ra trong safepoint, pause có thể tăng khi số thread hoặc lượng stack cần xử lý tăng. Chuyển công việc này sang concurrent phase giúp giảm lượng công việc phải hoàn thành trong khoảng dừng.
+If stack processing must occur during a safepoint, pauses can grow as thread count or stack volume increases. Moving this work to concurrent phases reduces the amount of work that must finish during a pause.
 
-Có thể hình dung sự khác nhau:
+You can visualize the difference:
 
 ```text
-Trước cải tiến:
-Ứng dụng chạy ---------[ Safepoint: xử lý thread stacks ]---------> chạy tiếp
-                         <------ pause ------>
+Before the improvement:
+Application runs ---------[ Safepoint: process thread stacks ]---------> resumes
+                            <------ pause ------>
 
-Từ Java 16 với ZGC:
-Ứng dụng chạy --[ safepoint ngắn ]-- chạy và GC xử lý stacks concurrent
-                                      [ concurrent work ]
+From Java 16 with ZGC:
+Application runs --[ short safepoint ]-- runs while GC processes stacks concurrently
+                                         [ concurrent work ]
 ```
 
-Sơ đồ chỉ minh họa việc chuyển phần xử lý thread stack ra khỏi safepoint. Nó không mô tả đầy đủ mọi pha của chu trình ZGC.
+The diagram only illustrates moving thread-stack processing out of safepoints. It does not fully describe every phase of the ZGC cycle.
 
-## 4. Cải tiến Java 16 không đồng nghĩa Generational ZGC
+## 4. The Java 16 Improvement Is Not Generational ZGC
 
-Đây là điểm cần tách bạch khi đọc tài liệu về ZGC qua nhiều phiên bản.
+This is an important distinction when reading ZGC documentation across versions.
 
-Java 16 cải tiến **cách ZGC xử lý thread stack**. Generational ZGC thay đổi **cách tổ chức và thu gom heap theo thế hệ object**. Hai cải tiến giải quyết hai vấn đề khác nhau:
+Java 16 improved **how ZGC processes thread stacks**. Generational ZGC changed **how the heap is organized and collected by object age**. The two improvements solve two different problems:
 
-| Nội dung | Cải tiến Java 16 | Generational ZGC |
+| Aspect | Java 16 Improvement | Generational ZGC |
 |---|---|---|
-| Thay đổi chính | Concurrent thread-stack processing | Chia heap thành young generation và old generation |
-| Mục tiêu | Giảm công việc trong safepoint | Thu gom object ngắn hạn hiệu quả hơn |
+| Main change | Concurrent thread-stack processing | Splits heap into young generation and old generation |
+| Goal | Reduce work during safepoints | Collect short-lived objects more efficiently |
 | JEP | JEP 376 | JEP 439 |
-| Phiên bản đầu tiên | Java 16 | JDK 21 |
-| Phạm vi | Thread-stack processing trong ZGC | Chiến lược quản lý và thu gom object theo tuổi |
+| First release | Java 16 | JDK 21 |
+| Scope | Thread-stack processing in ZGC | Strategy for managing and collecting objects by age |
 
-Một JVM hiện đại có thể sử dụng các cải tiến thread-stack processing được đưa vào từ Java 16 cùng với mô hình Generational ZGC được bổ sung sau đó. Không nên gọi tính năng concurrent thread-stack processing là Generational ZGC.
+A modern JVM can use the thread-stack processing improvements introduced in Java 16 together with the Generational ZGC model added later. Do not refer to concurrent thread-stack processing as Generational ZGC.
 
-## 5. Generational ZGC xuất hiện trong JDK 21
+## 5. Generational ZGC Appeared in JDK 21
 
-JEP 439 đưa Generational ZGC vào JDK 21. Ý tưởng cốt lõi dựa trên đặc điểm phổ biến của object trong ứng dụng:
+JEP 439 introduced Generational ZGC in JDK 21. The core idea is based on common object characteristics in applications:
 
-- Nhiều object chỉ sống trong thời gian ngắn.
-- Một phần nhỏ object tồn tại lâu và được giữ qua nhiều chu kỳ GC.
-- Thu gom object trẻ thường xuyên có thể hiệu quả hơn việc xử lý toàn bộ heap theo cùng một cách.
+- Many objects live only for a short time.
+- A small fraction of objects live longer and survive across many GC cycles.
+- Collecting young objects frequently can be more efficient than processing the entire heap the same way.
 
-Generational ZGC chia heap thành hai thế hệ:
+Generational ZGC divides the heap into two generations:
 
-- **Young generation:** chứa object mới tạo và các object còn trẻ. Thế hệ này được thu gom thường xuyên hơn.
-- **Old generation:** chứa object sống lâu hơn và được giữ qua các lần thu gom young generation.
+- **Young generation:** holds newly created and younger objects. This generation is collected more frequently.
+- **Old generation:** holds longer-lived objects that survive across young generation collections.
 
-Việc tách thế hệ giúp GC tập trung công việc vào object trẻ, vốn thường có tỷ lệ thu hồi cao. Object sống lâu được xử lý theo chu kỳ phù hợp với old generation.
+Separating generations lets GC focus work on young objects, which typically have a high reclamation rate. Long-lived objects are processed on a schedule suited to the old generation.
 
-Theo mục tiêu của JEP 439, Generational ZGC hướng đến giảm allocation stalls, heap memory overhead và CPU overhead cho GC, đồng thời duy trì mục tiêu pause rất thấp của ZGC.
+Per JEP 439's goals, Generational ZGC aims to reduce allocation stalls, heap memory overhead, and GC CPU overhead while maintaining ZGC's very low pause targets.
 
-## 6. Các mốc phát triển cần nhớ
+## 6. Key Milestones to Remember
 
-| Phiên bản JDK | Thay đổi liên quan đến ZGC | Ý nghĩa hiện nay |
+| JDK Version | ZGC-Related Change | Current Significance |
 |---|---|---|
-| Java 16 | JEP 376: concurrent thread-stack processing | Cải tiến nền tảng giúp giảm phần pause do xử lý stack |
-| JDK 21 | JEP 439: Generational ZGC được giới thiệu | Bắt đầu mô hình young/old generation |
-| JDK 23 | JEP 474: Generational ZGC trở thành chế độ mặc định | Hành vi mặc định chuyển sang generational |
-| JDK 24 | JEP 490: loại bỏ non-generational mode | ZGC tiếp tục theo mô hình generational |
+| Java 16 | JEP 376: concurrent thread-stack processing | Foundational improvement reducing the pause portion caused by stack processing |
+| JDK 21 | JEP 439: Generational ZGC introduced | Beginning of the young/old generation model |
+| JDK 23 | JEP 474: Generational ZGC becomes default mode | Default behavior switches to generational |
+| JDK 24 | JEP 490: non-generational mode removed | ZGC continues on the generational model |
 
-Mốc Java 16 giúp giải thích vì sao pause của ZGC được cải thiện. Khi triển khai mới, nên dùng JDK còn được hỗ trợ và theo dõi tài liệu của phiên bản đó. Trên JDK 24 trở lên, không còn lựa chọn quay lại non-generational ZGC.
+The Java 16 milestone explains why ZGC pauses improved. For new deployments, use a supported JDK and follow that version's documentation. On JDK 24 and later, there is no longer an option to revert to non-generational ZGC.
 
-## 7. Cấu hình ZGC trên JDK hiện đại
+## 7. Configuring ZGC on Modern JDKs
 
-Với JDK hiện đại có Generational ZGC, lựa chọn collector bằng tùy chọn:
+On modern JDKs with Generational ZGC, select the collector with the option:
 
 ```bash
 java -XX:+UseZGC -jar application.jar
 ```
 
-Từ JDK 24, ZGC chỉ còn chế độ generational. Vì vậy, không cần thêm một cờ chuyển chế độ generational khi chạy trên các JDK này.
+Starting in JDK 24, ZGC has only generational mode. Therefore, there is no need to add a flag to switch to generational mode when running on those JDKs.
 
-Nếu cần đặt giới hạn heap, dùng các tùy chọn heap thông thường phù hợp với workload và giới hạn container/máy chủ, ví dụ:
+If you need to set heap limits, use standard heap options suited to the workload and container/host limits, for example:
 
 ```bash
 java -XX:+UseZGC -Xms2g -Xmx8g -jar application.jar
 ```
 
-Các con số trên chỉ là minh họa. Không sao chép dung lượng heap vào production khi chưa đo nhu cầu thực tế. `-Xms` và `-Xmx` cần phù hợp với tổng memory limit, native memory, thread stacks, direct buffers và các thành phần khác của tiến trình.
+The numbers above are only illustrative. Do not copy heap sizes into production without measuring actual needs. `-Xms` and `-Xmx` must fit within total memory limits alongside native memory, thread stacks, direct buffers, and other process components.
 
-Không nên dựa vào các cờ chuyển tiếp từng được dùng để bật thử nghiệm Generational ZGC ở các JDK đầu tiên. Hãy kiểm tra phiên bản runtime và tài liệu option của đúng JDK đang triển khai trước khi đưa JVM flags vào cấu hình production.
+Do not rely on transitional flags used to opt into Generational ZGC in early JDKs. Verify the runtime version and option documentation for the exact JDK being deployed before placing JVM flags into production configurations.
 
-## 8. Quan sát GC pause và safepoint
+## 8. Observing GC Pauses and Safepoints
 
-Unified Logging là cách hiện hành để thu thập log GC và safepoint. Ví dụ:
+Unified Logging is the current way to collect GC and safepoint logs. Example:
 
 ```bash
 java -XX:+UseZGC -Xlog:gc*,safepoint -jar application.jar
 ```
 
-Log giúp phân tích:
+Logs help analyze:
 
-- Thời điểm bắt đầu và kết thúc GC cycle.
-- Các pha GC và thời gian của chúng.
-- Thời lượng safepoint.
-- Heap occupancy trước và sau các pha thu gom.
-- Allocation rate và những dấu hiệu GC không theo kịp tốc độ cấp phát.
+- Start and end times of GC cycles.
+- GC phases and their durations.
+- Safepoint durations.
+- Heap occupancy before and after collection phases.
+- Allocation rate and signs that GC is not keeping up with allocation speed.
 
-Không chỉ nhìn dòng tổng kết GC. Hãy so sánh pause và safepoint với latency của ứng dụng trong cùng khoảng thời gian. Nếu request chậm nhưng GC pause ngắn, nguyên nhân có thể nằm ở CPU, lock, I/O, network hoặc allocation stall.
+Do not look only at GC summary lines. Compare pauses and safepoints with application latency over the same time window. If requests are slow while GC pauses are short, the cause may lie in CPU, locks, I/O, networking, or allocation stalls.
 
-Định dạng chi tiết của log có thể thay đổi giữa các phiên bản JDK. Khi viết bộ phân tích log tự động, nên xác định phiên bản runtime và tránh phụ thuộc vào một chuỗi log duy nhất.
+Detailed log formats can change between JDK versions. When writing automated log parsers, identify the runtime version and avoid depending on a single fixed log string.
 
-## 9. Dùng jcmd và JFR để điều tra
+## 9. Using jcmd and JFR for Investigation
 
-`jcmd` là công cụ gửi diagnostic command tới JVM đang chạy. Có thể xem các lệnh mà JVM hỗ trợ:
+`jcmd` is a tool for sending diagnostic commands to a running JVM. You can list the commands supported by the JVM:
 
 ```bash
 jcmd <pid> help
 ```
 
-Một số lệnh hữu ích tùy phiên bản JDK:
+Some useful commands depending on JDK version:
 
 ```bash
 jcmd <pid> GC.heap_info
@@ -164,91 +164,90 @@ jcmd <pid> GC.heap_info
 jcmd <pid> VM.flags
 ```
 
-`GC.heap_info` cung cấp thông tin heap mà JVM công bố; `VM.flags` giúp xác nhận các tùy chọn đang có hiệu lực. Không phải mọi collector hoặc mọi bản JDK đều trình bày cùng một bộ chỉ số.
+`GC.heap_info` provides heap information published by the JVM; `VM.flags` confirms which options are currently in effect. Not every collector or every JDK build reports the exact same set of metrics.
 
-Java Flight Recorder (JFR) hỗ trợ thu thập sự kiện runtime để đối chiếu GC với hoạt động ứng dụng. Có thể bắt đầu một recording theo cấu hình có sẵn:
+Java Flight Recorder (JFR) helps capture runtime events to correlate GC with application activity. You can start a recording using a built-in profile configuration:
 
 ```bash
 jcmd <pid> JFR.start name=latency settings=profile duration=5m filename=latency.jfr
 ```
 
-Lệnh mẫu tạo recording trong năm phút; cú pháp và tùy chọn cần kiểm tra bằng help của JFR.start trên JDK thực tế. Khi phân tích, xem các sự kiện GC, safepoint, thread scheduling, allocation và CPU để tìm tương quan với latency.
+The sample command creates a five-minute recording; verify exact syntax and options using `JFR.start` help on the actual JDK. When analyzing, inspect GC, safepoint, thread scheduling, allocation, and CPU events to find correlations with latency.
 
-Có thể xem cú pháp chính xác của command này trên tiến trình đang chạy bằng:
+You can check the exact syntax of this command on the running process with:
 
 ~~~bash
 jcmd <pid> help JFR.start
 ~~~
 
-## 10. Khi nào nên cân nhắc ZGC?
+## 10. When Should You Consider ZGC?
 
-ZGC phù hợp để đánh giá khi ứng dụng có yêu cầu latency chặt, heap lớn hoặc thời gian dừng GC là một phần đáng kể trong tail latency.
+ZGC is well suited to evaluate when an application has tight latency requirements, a large heap, or GC pause times make up a significant portion of tail latency.
 
-Các trường hợp có thể thử nghiệm:
+Cases worth testing:
 
-- Dịch vụ xử lý request cần p99/p999 ổn định.
-- Ứng dụng giữ heap lớn và không chấp nhận pause dài.
-- Hệ thống có allocation rate cao.
-- Ứng dụng có nhiều object sống ngắn và có thể hưởng lợi từ Generational ZGC.
-- Workload có biến động mạnh và cần quan sát GC pause trong điều kiện thực tế.
+- Request-handling services needing stable p99/p99.9.
+- Applications holding large heaps that cannot tolerate long pauses.
+- Systems with high allocation rates.
+- Applications with many short-lived objects that can benefit from Generational ZGC.
+- Workloads with strong fluctuations where GC pauses need to be observed under realistic conditions.
 
-Tuy nhiên, chọn ZGC không tự động làm ứng dụng nhanh hơn. ZGC sử dụng CPU cho công việc concurrent. Nếu CPU đã bão hòa, GC concurrent có thể cạnh tranh tài nguyên với application threads. Một collector khác có thể phù hợp hơn với workload, throughput target hoặc giới hạn tài nguyên cụ thể.
+However, choosing ZGC does not automatically make an application faster. ZGC uses CPU for concurrent work. If CPU is already saturated, concurrent GC can compete for resources with application threads. Another collector may better fit a specific workload, throughput target, or resource limit.
 
-Hãy benchmark bằng cùng dữ liệu, cùng tải, cùng heap budget và cùng điều kiện máy/container. So sánh throughput, p50/p95/p99/p999 latency, GC pause, CPU utilization, allocation stalls và memory footprint.
+Benchmark using the same data, same load, same heap budget, and same machine/container conditions. Compare throughput, p50/p95/p99/p99.9 latency, GC pauses, CPU utilization, allocation stalls, and memory footprint.
 
-## 11. Đánh giá cải tiến Java 16 trong hệ thống hiện đại
+## 11. Evaluating the Java 16 Improvement in Modern Systems
 
-Để xác định cải tiến thread-stack processing có ý nghĩa với ứng dụng, hãy tìm bằng chứng thay vì chỉ nhìn vào phiên bản JDK.
+To determine whether thread-stack processing improvements matter for an application, look for evidence rather than just the JDK version.
 
-Một quy trình đo:
+A measurement procedure:
 
-1. Ghi nhận số thread và kích thước stack trong workload đại diện.
-2. Thu thập GC log và safepoint log.
-3. Đo p95/p99/p999 latency của request cùng khoảng thời gian.
-4. Kiểm tra thời gian safepoint và các pha ZGC.
-5. So sánh kết quả trên các JDK được hỗ trợ, giữ nguyên workload và cấu hình phù hợp.
-6. Kiểm tra CPU overhead và throughput để tránh tối ưu pause bằng cách làm giảm năng lực xử lý tổng thể.
+1. Record thread counts and stack sizes in a representative workload.
+2. Collect GC logs and safepoint logs.
+3. Measure request p95/p99/p99.9 latency over the same period.
+4. Inspect safepoint times and ZGC phases.
+5. Compare results across supported JDKs while keeping workload and appropriate configuration constant.
+6. Check CPU overhead and throughput to avoid optimizing pauses at the expense of overall processing capacity.
 
-JEP 376 giải quyết một thành phần của pause. Nếu pause còn lại đã rất ngắn nhưng request vẫn chậm, tiếp tục điều tra các nguồn latency khác thay vì kỳ vọng GC có thể xử lý mọi vấn đề.
+JEP 376 solves one component of pauses. If remaining pauses are already very short while requests remain slow, continue investigating other latency sources rather than expecting GC to fix every issue.
 
-## 12. Các hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-**Cho rằng Java 16 đã giới thiệu Generational ZGC.** Java 16 đưa concurrent thread-stack processing vào ZGC. Generational ZGC được giới thiệu ở JDK 21.
+**Thinking Java 16 introduced Generational ZGC.** Java 16 brought concurrent thread-stack processing into ZGC. Generational ZGC was introduced in JDK 21.
 
-**Cho rằng concurrent thread-stack processing loại bỏ mọi safepoint.** Thay đổi chuyển phần xử lý stack sang concurrent phase; ZGC vẫn có những điểm đồng bộ ngắn.
+**Thinking concurrent thread-stack processing removes all safepoints.** The change moves stack processing to concurrent phases; ZGC still has short synchronization points.
 
-**Đồng nhất GC pause với request latency.** Pause ngắn không loại trừ allocation stall, CPU contention, lock hoặc I/O chậm.
+**Equating GC pauses with request latency.** Short pauses do not rule out allocation stalls, CPU contention, locks, or slow I/O.
 
-**Cho rằng ZGC luôn nhanh hơn collector khác.** ZGC tối ưu cho mục tiêu latency thấp; throughput và CPU cost cần được đo theo workload.
+**Thinking ZGC is always faster than other collectors.** ZGC optimizes for low latency targets; throughput and CPU cost must be measured by workload.
 
-**Dùng cấu hình chuyển tiếp từ JDK 21/22 trên JDK hiện đại.** Các tùy chọn thử nghiệm hoặc chuyển chế độ của giai đoạn đầu không còn là cấu hình cần thiết. Trên JDK 24 trở lên, ZGC chỉ còn generational mode.
+**Using transitional configurations from JDK 21/22 on modern JDKs.** Early experimental or mode-switching options are no longer necessary configuration. On JDK 24 and later, ZGC has only generational mode.
 
-**Chỉ xem heap occupancy.** Cần theo dõi GC cycle, safepoint, CPU, allocation rate và latency ứng dụng.
+**Looking only at heap occupancy.** Monitor GC cycles, safepoints, CPU, allocation rate, and application latency.
 
-**Tăng heap để giải quyết mọi vấn đề GC.** Heap lớn hơn có thể thay đổi tần suất GC nhưng không sửa CPU saturation, allocation pressure hoặc classloader/resource leak.
+**Increasing heap size to solve every GC problem.** A larger heap may change GC frequency, but it does not fix CPU saturation, allocation pressure, or classloader/resource leaks.
 
-**Kết luận thành công chỉ từ một lần benchmark.** Cần nhiều lần chạy ổn định, tải đại diện và cùng điều kiện so sánh.
+**Concluding success from a single benchmark run.** Multiple stable runs, representative load, and identical comparison conditions are needed.
 
-## 13. Ghi nhớ
+## 13. Summary
 
-- Java 16 cải tiến ZGC bằng concurrent thread-stack processing theo JEP 376.
-- Thay đổi này chuyển việc xử lý thread stack khỏi safepoint, giúp giảm phần pause liên quan đến stack.
-- JEP 376 không phải Generational ZGC và không loại bỏ toàn bộ safepoint.
-- Generational ZGC được giới thiệu trong JDK 21 theo JEP 439.
-- Chế độ generational trở thành mặc định trong JDK 23 theo JEP 474.
-- JDK 24 loại bỏ non-generational mode theo JEP 490.
-- Trên JDK hiện đại, dùng `-XX:+UseZGC` để chọn ZGC; không cần cờ chuyển tiếp để bật generational mode.
-- Dùng Unified Logging, `jcmd` và JFR để quan sát GC, safepoint và tác động tới ứng dụng.
-- Đo cả pause, tail latency, throughput, CPU và allocation stalls.
-- Chọn collector theo workload và mục tiêu vận hành, không chỉ dựa vào tên hoặc phiên bản JDK.
+- Java 16 improved ZGC with concurrent thread-stack processing under JEP 376.
+- This change moves thread-stack processing out of safepoints, reducing the pause portion related to stacks.
+- JEP 376 is not Generational ZGC and does not eliminate all safepoints.
+- Generational ZGC was introduced in JDK 21 under JEP 439.
+- Generational mode became the default in JDK 23 under JEP 474.
+- JDK 24 removed non-generational mode under JEP 490.
+- On modern JDKs, use `-XX:+UseZGC` to select ZGC; no transitional flag is needed to enable generational mode.
+- Use Unified Logging, `jcmd`, and JFR to observe GC, safepoints, and application impact.
+- Measure pauses, tail latency, throughput, CPU, and allocation stalls together.
+- Choose a collector based on workload and operational goals, not merely on name or JDK version.
 
-Cải tiến Java 16 là một bước quan trọng giúp ZGC giảm phần công việc phải thực hiện khi ứng dụng dừng tại safepoint. Generational ZGC bổ sung sau đó một chiến lược thu gom theo tuổi object. Khi vận hành trên JDK hiện đại, hãy hiểu hai lớp cải tiến này riêng biệt, dùng cấu hình hiện hành và đo tác động trên workload thực tế.
+The Java 16 improvement was an important step helping ZGC reduce the work required when the application pauses at safepoints. Generational ZGC later added an age-based collection strategy. When operating on modern JDKs, understand these two layers of improvement separately, use current configurations, and measure impact on real workloads.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 376 – ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376) — cải tiến thread-stack processing trong Java 16.
-- [JEP 439 – Generational ZGC](https://openjdk.org/jeps/439) — giới thiệu young và old generations trong JDK 21.
-- [JEP 474 – ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — chuyển generational mode thành mặc định trong JDK 23.
-- [JEP 490 – ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — loại bỏ non-generational mode trong JDK 24.
-- [Z Garbage Collector – Java Virtual Machine Guide](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html) — hướng dẫn sử dụng và quan sát ZGC trên JDK hiện đại.
-
+- [JEP 376 – ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376) — thread-stack processing improvement in Java 16.
+- [JEP 439 – Generational ZGC](https://openjdk.org/jeps/439) — introduced young and old generations in JDK 21.
+- [JEP 474 – ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — made generational mode default in JDK 23.
+- [JEP 490 – ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — removed non-generational mode in JDK 24.
+- [Z Garbage Collector – Java Virtual Machine Guide](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html) — guide to using and observing ZGC on modern JDKs.

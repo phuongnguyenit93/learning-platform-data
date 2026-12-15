@@ -1,16 +1,16 @@
-# Mô hình SIMD, lane, vector và các bài toán phù hợp với xử lý dữ liệu song song
+# The SIMD Model, Lanes, Vectors, and Problems Suited to Data-Parallel Processing
 
-## Phạm vi và phiên bản sử dụng
+## Scope and Version Used
 
-Bài học thuộc chương **Vector API** của module **JAVA_VERSION_JAVA22**, dành cho việc học những tính năng có mặt ở Java 22 và còn hữu ích trong Java hiện đại. Trọng tâm là hiểu cách một phép toán xử lý nhiều phần tử dữ liệu cùng loại, đọc được các khái niệm lane và vector, rồi nhận diện những đoạn tính toán đáng cân nhắc áp dụng SIMD.
+This lesson belongs to the **Vector API** chapter of module **JAVA_VERSION_JAVA22**, focused on learning features available in Java 22 that remain useful in modern Java. The emphasis is on understanding how one operation processes multiple data elements of the same type, interpreting the concepts of lane and vector, and identifying computations worth considering for SIMD.
 
-Vector API đã có trong Java 22 dưới dạng module incubator `jdk.incubator.vector`; Java 22 không phải lần đầu API xuất hiện. Có thể đối chiếu nền tảng này tại [module Vector API của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
+The Vector API was already present in Java 22 as the incubator module `jdk.incubator.vector`; Java 22 was not the first release to introduce the API. You can cross-check this baseline in the [Java 22 Vector API module](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html).
 
-**Mốc đối chiếu của bài là ngày 25/11/2026, với ví dụ dùng JDK 27.** Vector API vẫn là tính năng incubator, ở lần ươm tạo thứ mười hai trong Java 27. Vì vậy, bài sử dụng mô hình và những API cốt lõi đang có trong tài liệu hiện hành, đồng thời giữ rõ trạng thái chưa ổn định của module. Thông tin phiên bản được xác nhận trong [các thay đổi của JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
+**The reference baseline for this lesson is November 25, 2026, with examples using JDK 27.** The Vector API remains an incubating feature, in its twelfth incubation in Java 27. Therefore, this lesson uses the model and core APIs documented in the current release while keeping the module's non-finalized status clear. Version information is confirmed in [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
 
-## 1. SIMD giải quyết kiểu song song nào?
+## 1. What Kind of Parallelism Does SIMD Solve?
 
-SIMD là viết tắt của **Single Instruction, Multiple Data**: một chỉ thị áp dụng cùng loại phép toán lên nhiều phần tử dữ liệu. Chẳng hạn, cần cộng hai dãy số theo từng vị trí:
+SIMD stands for **Single Instruction, Multiple Data**: one instruction applies the same kind of operation to multiple data elements. For example, suppose you need to add two numeric arrays element by element:
 
 ```java
 for (int i = 0; i < a.length; i++) {
@@ -18,69 +18,69 @@ for (int i = 0; i < a.length; i++) {
 }
 ```
 
-Ở cấp mã nguồn, vòng lặp mô tả một phép cộng cho mỗi phần tử. Với cách biểu diễn SIMD, ta gom một nhóm phần tử thành vector rồi thực hiện phép cộng theo từng vị trí của cả nhóm.
+At the source-code level, the loop describes one addition per element. With a SIMD representation, we group a batch of elements into a vector and perform the addition position by position across the entire batch.
 
-Giả sử nhóm có bốn phần tử:
+Suppose the batch has four elements:
 
 ```text
-Vị trí trong nhóm       0       1       2       3
+Position in batch       0       1       2       3
 
 Vector a             [  3  |    7  |    2  |    9  ]
                         +       +       +       +
 Vector b             [ 10  |   20  |   30  |   40  ]
                         ↓       ↓       ↓       ↓
-Vector kết quả       [ 13  |   27  |   32  |   49  ]
+Result vector        [ 13  |   27  |   32  |   49  ]
 ```
 
-Bốn vị trí này là bốn **lane**. Tất cả cùng thực hiện phép cộng, nhưng mỗi lane làm việc với cặp dữ liệu ở vị trí tương ứng.
+These four positions are four **lanes**. All of them perform addition, but each lane operates on the pair of data values at its corresponding position.
 
-Một luồng Java có thể thực hiện các phép toán SIMD trên CPU hỗ trợ. Chương trình không cần tạo bốn luồng chỉ vì có bốn lane. Khi áp dụng lên một mảng dài, luồng đó vẫn lặp qua các nhóm; mỗi nhóm chứa nhiều phần tử hơn so với cách mô tả scalar.
+A single Java thread can execute SIMD operations on a supporting CPU. A program does not need to create four threads just because there are four lanes. When applied to a long array, that thread still iterates through batches; each batch simply contains more elements than in a scalar description.
 
-Định nghĩa vector, lane và phép toán theo lane được trình bày trong [Vector của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
+The definitions of vector, lane, and lane-wise operations are presented in [Java 27 `Vector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
 
-### SIMD và việc chia công việc cho nhiều luồng
+### SIMD vs. Splitting Work Across Multiple Threads
 
-Hai cơ chế này giải quyết những cấp độ song song khác nhau:
+These mechanisms address different levels of parallelism:
 
-| Cơ chế | Đơn vị được chia hoặc xử lý cùng nhau | Ví dụ |
+| Mechanism | Unit split or processed together | Example |
 | --- | --- | --- |
-| SIMD | Nhiều phần tử cùng kiểu trong một phép toán vector | Cộng đồng thời các cặp số tương ứng. |
-| Nhiều luồng trên CPU | Các phần công việc được lập lịch lên nhiều luồng | Chia một ảnh lớn thành các vùng để xử lý. |
-| Đồng thời cho công việc chờ I/O | Các tác vụ có thể tiến triển trong khi tác vụ khác chờ | Gọi nhiều dịch vụ rồi tổng hợp phản hồi. |
+| SIMD | Multiple elements of the same type in one vector operation | Simultaneously adding corresponding pairs of numbers. |
+| Multiple threads on CPU | Chunks of work scheduled across multiple threads | Splitting a large image into regions for processing. |
+| Concurrency for I/O-bound work | Tasks making progress while other tasks wait | Calling multiple services and aggregating responses. |
 
-Có thể kết hợp SIMD với nhiều luồng: mỗi luồng xử lý một đoạn dữ liệu riêng, rồi dùng vector trong đoạn đó. Tuy nhiên, số luồng và số lane là hai đại lượng riêng; tăng chúng không bảo đảm hiệu năng tăng theo tích của hai con số.
+SIMD can be combined with multiple threads: each thread processes its own slice of data and uses vectors within that slice. However, thread count and lane count are two separate quantities; increasing them does not guarantee performance scales by the product of the two numbers.
 
-Vector API đang xét phục vụ các phép toán vector trên CPU. Các kiến trúc CPU được tài liệu nêu làm ví dụ gồm x64 với AVX và AArch64 với NEON; việc điều khiển tính toán trên GPU cần một cơ chế thực thi khác. Xem mô tả của [module jdk.incubator.vector trong Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
+The Vector API covered here targets vector operations on the CPU. CPU architectures cited as examples in the documentation include x64 with AVX and AArch64 with NEON; driving computation on a GPU requires a different execution mechanism. See the description of the [jdk.incubator.vector module in Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html).
 
-## 2. Lane, kiểu phần tử, shape và species
+## 2. Lane, Element Type, Shape, and Species
 
-### 2.1. Lane là vị trí chứa một giá trị
+### 2.1. A Lane Is a Position Holding One Value
 
-Một vector có số lane cố định đối với species của nó. Các lane trong cùng vector có cùng kiểu phần tử, chẳng hạn `int` hoặc `float`. Với `IntVector`, mỗi lane chứa một giá trị `int`.
+A vector has a fixed number of lanes for its species. All lanes within the same vector share the same element type, such as `int` or `float`. For `IntVector`, each lane holds one `int` value.
 
-Định danh lane thường chạy từ `0` đến `L - 1`, trong đó `L` là số lane. Khi tải dữ liệu từ mảng ở offset `i`, lane thứ `k` nhận phần tử `a[i + k]`.
+Lane indices typically run from `0` to `L - 1`, where `L` is the lane count. When loading data from an array at offset `i`, lane `k` receives element `a[i + k]`.
 
-Ví dụ với bốn lane:
+Example with four lanes:
 
 ```text
-Mảng a:       ... a[i]   a[i+1]   a[i+2]   a[i+3] ...
+Array a:      ... a[i]   a[i+1]   a[i+2]   a[i+3] ...
                     │       │        │        │
 Vector:         lane 0   lane 1   lane 2   lane 3
 ```
 
-Lane là vị trí dữ liệu trong mô hình vector; nó không có vòng đời, bộ lập lịch hoặc ngăn xếp lời gọi riêng như một thread.
+A lane is a data slot in the vector model; it does not have its own lifecycle, scheduler, or call stack like a thread.
 
-### 2.2. Shape biểu diễn dung lượng theo bit
+### 2.2. Shape Represents Bit Capacity
 
-**Shape** gắn với kích thước theo bit của vector. Khi biết kích thước đó và kích thước của một phần tử, có thể tính số lane:
+**Shape** corresponds to the bit width of a vector. Knowing that width and the size of one element allows computing the lane count:
 
 ```text
-Số lane = Kích thước vector theo bit / Kích thước một phần tử theo bit
+Lane count = Vector size in bits / Element size in bits
 ```
 
-Ví dụ minh họa cho các shape cố định:
+Illustrative examples for fixed shapes:
 
-| Kiểu phần tử | Số bit mỗi phần tử | Số lane trong 128 bit | Số lane trong 256 bit |
+| Element type | Bits per element | Lanes in 128 bits | Lanes in 256 bits |
 | --- | --- | --- | --- |
 | `byte` | 8 | 16 | 32 |
 | `short` | 16 | 8 | 16 |
@@ -89,42 +89,42 @@ Ví dụ minh họa cho các shape cố định:
 | `float` | 32 | 4 | 8 |
 | `double` | 64 | 2 | 4 |
 
-Bảng này là quan hệ kích thước, không phải cam kết máy đang chạy hỗ trợ mọi shape hay mọi phép toán với hiệu năng như nhau. Tài liệu [VectorShape](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) khuyến khích mã không phụ thuộc cứng vào một shape vì hỗ trợ của các nền tảng khác nhau.
+This table shows size arithmetic, not a guarantee that your machine supports every shape or every operation with equal performance. The [`VectorShape`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShape.html) documentation encourages writing code that does not hardcode a specific shape because platform support varies.
 
-### 2.3. Species kết hợp kiểu phần tử và shape
+### 2.3. Species Combines Element Type and Shape
 
-**Species** xác định tổ hợp kiểu phần tử với shape, qua đó xác định số lane của vector. Ví dụ:
+**Species** specifies the combination of element type and shape, thereby determining the vector's lane count. For example:
 
 ```java
 private static final VectorSpecies<Integer> SPECIES =
         IntVector.SPECIES_PREFERRED;
 ```
 
-`SPECIES_PREFERRED` chọn species được nền tảng Java hiện tại ưu tiên cho kiểu phần tử đó. Những phép cộng theo lane thông thường cần các vector đầu vào cùng species để từng cặp lane tương ứng có ý nghĩa rõ ràng.
+`SPECIES_PREFERRED` selects the species preferred by the current Java platform for that element type. Standard lane-wise additions require input vectors of the same species so that corresponding lane pairs are well-defined.
 
-Các truy vấn thường dùng:
+Common queries:
 
-| Lời gọi | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `SPECIES.length()` | Số lane. |
-| `SPECIES.elementSize()` | Số bit của một phần tử. |
-| `SPECIES.vectorBitSize()` | Tổng số bit của vector. |
-| `SPECIES.loopBound(n)` | Bội số lớn nhất của số lane không vượt quá `n`. |
-| `SPECIES.indexInRange(i, n)` | Mask đánh dấu lane có chỉ số mảng hợp lệ tại offset `i`. |
+| `SPECIES.length()` | Number of lanes. |
+| `SPECIES.elementSize()` | Number of bits per element. |
+| `SPECIES.vectorBitSize()` | Total bit width of the vector. |
+| `SPECIES.loopBound(n)` | Largest multiple of the lane count not exceeding `n`. |
+| `SPECIES.indexInRange(i, n)` | Mask marking lanes with valid array indices at offset `i`. |
 
-Hợp đồng của những phương thức này nằm trong [VectorSpecies của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
+The contracts of these methods are specified in [Java 27 `VectorSpecies`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
 
-Kiểu generic `Integer` trong `VectorSpecies<Integer>` mô tả loại phần tử của species; các lane của `IntVector` vẫn chứa giá trị primitive `int`. Không cần chuyển mảng đầu vào thành `Integer[]` để dùng API.
+The generic type `Integer` in `VectorSpecies<Integer>` describes the element type of the species; the lanes of `IntVector` still hold primitive `int` values. You do not need to convert input arrays to `Integer[]` to use the API.
 
-## 3. Mô hình tải dữ liệu, tính toán và ghi kết quả
+## 3. The Load, Compute, and Store Model
 
-Một đoạn tính toán vector cơ bản thường có ba bước:
+A basic vector computation typically has three steps:
 
-1. **Load:** tải một nhóm phần tử từ bộ nhớ vào giá trị vector.
-2. **Compute:** thực hiện một hoặc nhiều phép toán vector.
-3. **Store:** ghi các lane kết quả về bộ nhớ.
+1. **Load:** load a batch of elements from memory into a vector value.
+2. **Compute:** perform one or more vector operations.
+3. **Store:** write the resulting lanes back to memory.
 
-Ví dụ cộng một nhóm phần tử:
+Example of adding one batch of elements:
 
 ```java
 IntVector va = IntVector.fromArray(SPECIES, a, i);
@@ -133,19 +133,19 @@ IntVector sum = va.add(vb);
 sum.intoArray(out, i);
 ```
 
-Với `L = SPECIES.length()`, đoạn mã tương ứng với:
+With `L = SPECIES.length()`, this code corresponds to:
 
 ```text
-out[i + k] = a[i + k] + b[i + k], với k từ 0 đến L - 1
+out[i + k] = a[i + k] + b[i + k], for k from 0 to L - 1
 ```
 
-`IntVector` biểu diễn một dãy giá trị bất biến. `va.add(vb)` trả về giá trị vector kết quả; phép gọi đó không tự sửa mảng `a` hay làm `va` đổi thành tổng. Việc ghi ra mảng chỉ diễn ra khi gọi thao tác như `intoArray`. Xem mô tả của [IntVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html).
+`IntVector` represents an immutable sequence of values. `va.add(vb)` returns a result vector value; that call does not mutate array `a` or change `va` into the sum. Writing to the array only occurs when calling a store operation such as `intoArray`. See the [`IntVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) documentation.
 
-Một phép gọi API không nhất thiết tương ứng đúng một lệnh máy. JIT và nền tảng quyết định cách thực hiện; khi không thể biên dịch sang lệnh vector thích hợp, API có triển khai scalar mặc định. Vì vậy, hãy phân biệt mô hình dữ liệu ở mã Java với số lệnh hoặc số chu kỳ thực tế trên CPU.
+One API call does not necessarily map one-to-one to a single machine instruction. The JIT and platform decide how it is executed; when an operation cannot be compiled to suitable vector instructions, the API provides a default scalar implementation. Therefore, distinguish the data model in Java code from the actual instruction count or CPU cycles.
 
-## 4. Ví dụ đầy đủ: cộng hai mảng trên một luồng Java
+## 4. Complete Example: Adding Two Arrays on One Java Thread
 
-Lưu mã sau thành `SimdAdditionDemo.java` trong môi trường học có JDK 27. Phương thức nhận ba mảng không `null`, cùng độ dài. Mảng đầu ra được cấp phát ở ngoài phần tính toán.
+Save the following code as `SimdAdditionDemo.java` in a learning environment with JDK 27. The method takes three non-`null` arrays of equal length. The output array is allocated outside the computation.
 
 ```java
 import java.util.Arrays;
@@ -163,7 +163,7 @@ public class SimdAdditionDemo {
         Objects.requireNonNull(out, "out");
 
         if (a.length != b.length || a.length != out.length) {
-            throw new IllegalArgumentException("Các mảng phải cùng độ dài");
+            throw new IllegalArgumentException("Arrays must have the same length");
         }
 
         int n = a.length;
@@ -176,7 +176,7 @@ public class SimdAdditionDemo {
             va.add(vb).intoArray(out, i);
         }
 
-        // Xử lý phần còn lại khi độ dài không chia hết cho số lane.
+        // Handle remaining elements when length is not divisible by lane count.
         for (; i < n; i++) {
             out[i] = a[i] + b[i];
         }
@@ -200,16 +200,16 @@ public class SimdAdditionDemo {
 }
 ```
 
-Biên dịch và chạy bằng công cụ của cùng JDK 27:
+Compile and run using the tools from the same JDK 27 installation:
 
 ```shell
 javac --add-modules jdk.incubator.vector SimdAdditionDemo.java
 java --add-modules jdk.incubator.vector SimdAdditionDemo
 ```
 
-`--add-modules` đưa module incubator vào tập module được phân giải. Ví dụ này chỉ dùng Vector API với mảng, nên không cần `--enable-preview` riêng cho API đó. Incubator và preview là hai cơ chế khác nhau; nếu chương trình còn dùng tính năng preview khác thì phải cấu hình tính năng đó riêng. Ý nghĩa của tùy chọn module được mô tả trong [javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) và [java launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+`--add-modules` adds the incubator module to the set of resolved modules. This example only uses the Vector API with arrays, so `--enable-preview` is not needed specifically for that API. Incubator and preview are two separate mechanisms; if a program also uses another preview feature, that feature must be configured separately. The module options are described in [`javac`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) and [the `java` launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-Nếu runtime chọn species 256 bit cho `int`, kết quả minh họa là:
+If the runtime selects a 256-bit species for `int`, an illustrative output is:
 
 ```text
 bits=256
@@ -218,33 +218,33 @@ length=17
 first=18, last=18
 ```
 
-Ba dòng đầu có thể khác giữa các nền tảng. Với cách tạo dữ liệu trong ví dụ, mọi phần tử kết quả đều bằng `18`, bất kể số lane được chọn.
+The first three lines may differ across platforms. With the input initialization in this example, every result element equals `18`, regardless of the lane count chosen.
 
-Chương trình gọi `add` trực tiếp từ `main`; nó không tạo thêm tác vụ hay thread. Việc xử lý nhiều lane xảy ra bên trong các phép toán vector khi runtime và phần cứng hỗ trợ. Đây là ví dụ về mô hình thực thi, chưa phải số liệu đo hiệu năng.
+The program calls `add` directly from `main`; it does not spawn additional tasks or threads. Processing multiple lanes occurs inside the vector operations when supported by the runtime and hardware. This is an illustration of the execution model, not a performance benchmark.
 
-## 5. Vì sao phải xử lý phần đuôi của mảng?
+## 5. Why Must the Array Tail Be Handled?
 
-Giả sử để minh họa có `n = 10` phần tử và `L = 4` lane:
+For illustration, suppose we have `n = 10` elements and `L = 4` lanes:
 
 ```text
-Chỉ số mảng:   0  1  2  3 | 4  5  6  7 | 8  9
-Nhóm xử lý:    vector thứ 1 | vector thứ 2 | đuôi
+Array indices:    0  1  2  3 | 4  5  6  7 | 8  9
+Processing unit:  1st vector | 2nd vector | tail
 ```
 
-`SPECIES.loopBound(10)` trả về `8` trong trường hợp này. Vòng vector xử lý hai nhóm đủ lane; vòng scalar xử lý hai phần tử còn lại.
+`SPECIES.loopBound(10)` returns `8` in this case. The vector loop processes two full-lane batches; the scalar loop processes the remaining two elements.
 
-Nếu chỉ tăng `i` theo số lane rồi tải một vector đầy đủ ở offset `8`, chương trình sẽ cố đọc cả những phần tử không tồn tại. Bỏ qua phần cuối lại làm kết quả thiếu dữ liệu. Cách tách vòng lặp trong ví dụ bảo đảm những trường hợp sau đều có đường xử lý rõ ràng:
+If you simply incremented `i` by the lane count and loaded a full vector at offset `8`, the program would attempt to read elements that do not exist. Skipping the end would leave missing data in the result. Splitting the loop as shown in the example ensures the following cases all have clear handling:
 
-- Mảng rỗng: cả hai vòng đều không chạy.
-- Mảng ngắn hơn một vector: phần scalar xử lý toàn bộ.
-- Độ dài chia hết cho số lane: không có phần đuôi.
-- Độ dài không chia hết: phần đuôi chứa ít hơn `L` phần tử.
+- Empty array: neither loop runs.
+- Array shorter than one vector: the scalar part handles everything.
+- Length divisible by lane count: no tail exists.
+- Length not divisible: the tail contains fewer than `L` elements.
 
-Không tự giả định số lane luôn là `4`, `8`, `16`, hoặc luôn là một lũy thừa của hai để viết công thức làm tròn bằng bit. `loopBound` đã cung cấp đúng chức năng đó cho species đang sử dụng.
+Do not assume the lane count is always `4`, `8`, `16`, or always a power of two in order to write bit-mask rounding formulas manually. `loopBound` already provides that exact functionality for the species in use.
 
-### Dùng mask cho nhóm cuối
+### Using a Mask for the Final Batch
 
-Mask là dãy cờ chọn lane. Có thể thay vòng scalar cuối trong phương thức `add` bằng một nhóm vector có mask. Đoạn sau đặt ngay sau vòng xử lý các nhóm đầy đủ và dùng lại `i`, `n`, `a`, `b`, `out` của phương thức:
+A mask is a sequence of flags selecting lanes. You can replace the final scalar loop in `add` with a masked vector batch. The following snippet goes right after the full-batch loop and reuses `i`, `n`, `a`, `b`, and `out` from the method:
 
 ```java
 if (i < n) {
@@ -255,96 +255,96 @@ if (i < n) {
 }
 ```
 
-Với hai phần tử còn lại trong nhóm bốn lane, mask có dạng:
+With two remaining elements in a four-lane group, the mask looks like:
 
 ```text
-Lane:          0      1      2      3
-Chỉ số mảng:   8      9     10     11
-Mask:        true   true  false  false
+Lane:           0      1      2      3
+Array index:    8      9     10     11
+Mask:         true   true  false  false
 ```
 
-Những lane không được chọn không đọc các vị trí ngoài mảng ở thao tác load có mask và không ghi chúng ở thao tác store có mask. Mask phải được áp dụng đúng ở thao tác truy cập bộ nhớ; chỉ gắn mask vào phép cộng nhưng vẫn tải đầy đủ từ ngoài biên không giải quyết lỗi truy cập.
+Disabled lanes do not read out-of-bounds positions in a masked load and do not write to them in a masked store. The mask must be applied to the memory access operations themselves; passing a mask only to the addition after performing an unmasked full load does not prevent out-of-bounds access errors.
 
-Quy tắc chọn lane được mô tả tại [VectorMask](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html). Hai cách xử lý phần đuôi và ảnh hưởng của mask lên hiệu năng được minh họa trong [tổng quan package Vector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
+Lane selection rules are described in [`VectorMask`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html). Both tail-handling approaches and the performance impact of masks are illustrated in the [Vector API package overview](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html).
 
-Không có quy tắc rằng dùng mask luôn nhanh hơn vòng scalar cuối. Lựa chọn phụ thuộc kích thước dữ liệu, phép toán và khả năng của nền tảng. Với phép toán khác phép cộng, cũng cần xét ý nghĩa của lane không hoạt động; không coi giá trị nạp mặc định là phần tử trung hòa cho mọi phép toán hoặc reduction.
+There is no rule that using a mask is always faster than a trailing scalar loop. The choice depends on data size, operations, and platform capabilities. For operations other than addition, you also need to consider the meaning of inactive lanes; do not assume the default loaded value is the identity element for every operation or reduction.
 
-## 6. Phép toán theo lane, reduction và di chuyển giữa các lane
+## 6. Lane-wise Operations, Reductions, and Moving Between Lanes
 
-### 6.1. Lane-wise: cùng phép toán, các vị trí độc lập
+### 6.1. Lane-wise: Same Operation, Independent Positions
 
-Phép toán theo lane áp dụng cùng công thức cho từng vị trí. Những ví dụ điển hình gồm:
+Lane-wise operations apply the same formula to each position. Typical examples include:
 
 ```text
-Cộng:                  out[k] = a[k] + b[k]
-Nhân với hệ số:        out[k] = a[k] * scale
-Biến đổi tuyến tính:   out[k] = a[k] * scale + bias
-So sánh:               mask[k] = a[k] > threshold
+Addition:               out[k] = a[k] + b[k]
+Scale by factor:        out[k] = a[k] * scale
+Linear transform:       out[k] = a[k] * scale + bias
+Comparison:             mask[k] = a[k] > threshold
 ```
 
-Một giá trị scalar như `scale` có thể được broadcast, tức được dùng như cùng một giá trị ở mọi lane. Chọn dữ liệu theo điều kiện có thể biểu diễn bằng mask và thao tác blend. Các toán tử và nhóm phép toán được định nghĩa trong [VectorOperators](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
+A scalar value such as `scale` can be broadcast, meaning used as the same value across all lanes. Conditional value selection can be expressed with masks and `blend` operations. Operators and operator groups are defined in [`VectorOperators`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
 
-Ví dụ khái niệm cho việc giữ số dương và đặt số còn lại về `0`:
+Conceptual example for keeping positive numbers and setting others to `0`:
 
 ```text
-Dữ liệu:           [ -3 |  5 | -1 |  8 ]
-Điều kiện > 0:     [  F |  T |  F |  T ]
-Kết quả chọn:      [  0 |  5 |  0 |  8 ]
+Data:              [ -3 |  5 | -1 |  8 ]
+Condition > 0:     [  F |  T |  F |  T ]
+Selected result:   [  0 |  5 |  0 |  8 ]
 ```
 
-Mask cho phép biểu diễn điều kiện trên từng lane, nhưng không biến mỗi lane thành một tác vụ tự do chạy một luồng điều khiển dài khác nhau. Những nhánh phức tạp với nhiều lời gọi và tác động bên ngoài thường khó chuyển thành chuỗi phép toán vector hiệu quả.
+Masks let you express per-lane conditions, but they do not turn each lane into an independent task running a long, divergent control flow. Complex branches with many method calls and side effects are usually hard to turn into efficient sequences of vector operations.
 
-### 6.2. Reduction: gom nhiều lane thành một kết quả
+### 6.2. Reduction: Combining Multiple Lanes into One Result
 
-Nếu muốn tổng của mọi phần tử, kết quả cần gom dữ liệu giữa các lane:
+If you want the sum of all elements, the result must combine data across lanes:
 
 ```text
 Vector:        [ 3 | 7 | 2 | 9 ]
-                    cộng gộp
+                   sum across
                        ↓
 Scalar:               21
 ```
 
-Reduction cần kết hợp các giá trị, nên có chi phí và ràng buộc khác phép cộng hai vector theo từng vị trí. Trong một thuật toán tổng, có thể tích lũy nhiều nhóm vào vector rồi mới giảm thành scalar, thay vì đọc từng lane ra và cộng ở mỗi vòng.
+A reduction needs to combine values, so it has different costs and constraints from adding two vectors element-wise. In a summation algorithm, you can accumulate multiple batches into a vector and reduce to a scalar only at the end, instead of extracting lanes and adding them on every iteration.
 
-Với `float` và `double`, thay đổi thứ tự cộng có thể thay đổi kết quả làm tròn. Một phép tổng vector không mặc nhiên giữ kết quả giống từng bit với vòng lặp scalar cộng từ trái sang phải. Tài liệu [FloatVector.reduceLanes](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) nêu rõ thứ tự áp dụng `ADD` và `MUL` trong reduction có thể thay đổi.
+For `float` and `double`, changing addition order can alter rounding results. A vector sum does not by default guarantee bit-for-bit identity with a left-to-right scalar loop. The [`FloatVector.reduceLanes`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) documentation states that the application order of `ADD` and `MUL` in reductions may vary.
 
-### 6.3. Shuffle: sắp xếp lại vị trí
+### 6.3. Shuffle: Rearranging Positions
 
-Một số thuật toán cần chuyển dữ liệu từ lane này sang lane khác:
+Some algorithms need to move data from one lane to another:
 
 ```text
-Trước:   [ 10 | 20 | 30 | 40 ]
-Sau:     [ 30 | 10 | 40 | 20 ]
+Before:  [ 10 | 20 | 30 | 40 ]
+After:   [ 30 | 10 | 40 | 20 ]
 ```
 
-Vector API có cơ chế như `VectorShuffle` để mô tả việc chọn lane nguồn. Những thao tác này hữu ích cho việc tổ chức lại dữ liệu, nhưng số bước cần thực hiện và chi phí phụ thuộc phần cứng. Hợp đồng chọn chỉ số lane nguồn nằm trong [VectorShuffle](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShuffle.html).
+The Vector API provides mechanisms such as `VectorShuffle` to describe source lane selection. These operations are useful for reorganizing data, though the number of steps and cost depend on the hardware. The source-lane selection contract is defined in [`VectorShuffle`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorShuffle.html).
 
-Một thuật toán phải shuffle liên tục hoặc truy cập dữ liệu phân tán có thể tốn nhiều công di chuyển dữ liệu hơn phần phép toán số học mà SIMD giúp tiết kiệm.
+An algorithm that shuffles constantly or accesses scattered data may spend more effort moving data than the arithmetic work that SIMD saves.
 
-## 7. Những bài toán phù hợp với SIMD
+## 7. Problems Well Suited to SIMD
 
-Ứng viên thuận lợi thường có dữ liệu cùng kiểu, số lượng đủ lớn và một công thức được lặp lại trên nhiều phần tử. Việc truy cập liên tiếp vào mảng primitive giúp phần tính toán có cấu trúc đều đặn.
+Favorable candidates typically have uniform-type data, sufficiently large counts, and a formula repeated across many elements. Sequential access to primitive arrays gives the computation a regular structure.
 
-| Nhóm bài toán | Phần có thể áp dụng SIMD | Điều cần xem xét |
+| Problem category | Where SIMD can apply | Considerations |
 | --- | --- | --- |
-| Biến đổi tín hiệu hoặc chuỗi mẫu số | Nhân hệ số, cộng độ lệch, trộn hai nguồn mẫu | Độ chính xác và khả năng bị giới hạn bởi truy cập bộ nhớ. |
-| Xử lý ảnh trong bộ đệm pixel | Áp dụng công thức cho nhiều pixel hoặc kênh | Cách bố trí kênh, miền giá trị và chuyển kiểu. |
-| Tính khoảng cách giữa các dãy số | Trừ, bình phương từng cặp rồi reduction | Chi phí reduction và sai số số thực. |
-| Tích vô hướng của các vector số học | Nhân các cặp phần tử rồi cộng gộp | Thứ tự cộng và yêu cầu chính xác của thuật toán. |
-| Quét dữ liệu theo ngưỡng | So sánh nhiều phần tử rồi đếm các lane đạt điều kiện | Đếm khác với xây dựng danh sách đầu ra có độ dài biến thiên. |
-| Các kernel trong xử lý ma trận | Nhiều phép nhân, cộng trên các khối dữ liệu | Cần tổ chức khối và tái sử dụng dữ liệu, không chỉ đổi từng dòng sang API. |
-| Biến đổi dữ liệu bit hoặc số nguyên | Những phép bitwise và số học lặp đều | Kiểu có dấu, tràn số và phép toán được CPU hỗ trợ. |
+| Signal or numeric sample stream transforms | Multiplying by coefficients, adding offsets, mixing two sample sources | Precision and potential memory-access bottlenecks. |
+| Image processing in pixel buffers | Applying formulas across many pixels or channels | Channel layout, value ranges, and type conversions. |
+| Computing distances between numeric sequences | Pairwise subtraction and squaring followed by reduction | Reduction overhead and floating-point error. |
+| Dot product of numeric vectors | Multiplying element pairs and summing | Addition order and algorithm accuracy requirements. |
+| Threshold scanning | Comparing multiple elements and counting matching lanes | Counting differs from building a variable-length output list. |
+| Matrix processing kernels | Many multiplications and additions over data blocks | Requires blocking and data reuse, not just line-by-line API translation. |
+| Bitwise or integer data transforms | Regular repeated bitwise and arithmetic operations | Signed types, overflow, and CPU-supported operations. |
 
-Đây là những ứng viên để phân tích và đo, không phải danh sách cam kết tăng tốc. Ví dụ, cộng hai mảng rất đều đặn nhưng có thể bị giới hạn bởi băng thông bộ nhớ; một kernel số học phức tạp hơn lại có cơ hội tận dụng thêm năng lực tính toán.
+These are candidates to analyze and measure, not a list of guaranteed speedups. For example, adding two arrays is very regular yet may be memory-bandwidth bound; a more arithmetic-heavy kernel has a better chance of utilizing extra compute capacity.
 
-Trong xử lý ảnh, giá trị kênh 8 bit thường được hiểu trong miền `0..255`, trong khi `byte` của Java có dấu. Nếu thuật toán cần cộng rồi chặn miền, phải chọn cách diễn giải, mở rộng và thu hẹp kiểu phù hợp; cộng trực tiếp mọi thứ trong `ByteVector` không tự mang ý nghĩa bão hòa về miền màu.
+In image processing, 8-bit channel values are often interpreted in the `0..255` range, whereas Java's `byte` is signed. If an algorithm needs to add and then clamp to a range, you must choose appropriate interpretation, widening, and narrowing types; adding everything directly in `ByteVector` does not automatically provide color-range saturation.
 
-## 8. Các trường hợp cần thuật toán khác hoặc ít phù hợp
+## 8. Cases Requiring Different Algorithms or Less Suited to SIMD
 
-### 8.1. Phụ thuộc vào kết quả vừa tính ở phần tử trước
+### 8.1. Dependency on the Result Just Computed for the Previous Element
 
-Vòng lặp sau có phụ thuộc tuần tự:
+The following loop has a sequential dependency:
 
 ```java
 for (int i = 1; i < values.length; i++) {
@@ -352,78 +352,78 @@ for (int i = 1; i < values.length; i++) {
 }
 ```
 
-`values[i]` cần kết quả mới của `values[i - 1]`. Không thể thay nó bằng một phép cộng vector theo lane đơn giản mà vẫn giữ nguyên quan hệ đó.
+`values[i]` needs the newly computed value of `values[i - 1]`. It cannot be replaced by a simple lane-wise vector addition while preserving that dependency.
 
-Một số bài toán như prefix sum có thuật toán song song hoặc thuật toán vector riêng. Muốn khai thác chúng phải tổ chức lại cách tính và xử lý quan hệ giữa các nhóm, thay vì chỉ đổi kiểu biến trong vòng lặp ban đầu.
+Some problems like prefix sum have dedicated parallel or vectorized algorithms. Exploiting them requires reorganizing the computation and handling cross-batch dependencies rather than merely changing variable types in the original loop.
 
-### 8.2. Dữ liệu phân tán và cấu trúc nhiều đối tượng
+### 8.2. Scattered Data and Object-Heavy Structures
 
-Một danh sách liên kết hoặc đồ thị đối tượng có nhiều bước đi theo tham chiếu. Phần tử tiếp theo cần đọc có thể phụ thuộc dữ liệu vừa lấy được; việc gom nhóm đủ lane vì thế khó hơn duyệt mảng liên tiếp.
+A linked list or object graph involves pointer-chasing steps. The next element to read may depend on data just fetched; assembling full-lane batches is therefore harder than iterating over contiguous arrays.
 
-Với dữ liệu điểm hai chiều, nếu kernel chỉ cần tọa độ `x`, hai mảng `float[] x` và `float[] y` có thể thuận tiện hơn cho việc tải nhiều giá trị `x` liên tiếp. Tuy nhiên, chuyển một mô hình đối tượng sẵn có sang dạng mảng cũng có chi phí. Chỉ thay bố cục khi lợi ích tính toán và tái sử dụng dữ liệu bù được phần chuyển đổi đó.
+For 2D point data, if a kernel only needs the `x` coordinate, two arrays `float[] x` and `float[] y` may be more convenient for loading consecutive `x` values. However, converting an existing object model into array layouts also carries a cost. Only change the layout when computation and data-reuse gains outweigh that conversion cost.
 
-### 8.3. Khối dữ liệu nhỏ, công việc chủ yếu chờ hoặc có tác động bên ngoài
+### 8.3. Small Data Volumes, I/O-Bound Work, or Side Effects
 
-Nếu đầu vào chỉ có vài phần tử, phần chuẩn bị và xử lý đuôi có thể chiếm phần lớn thời gian. Nếu tác vụ chủ yếu đợi mạng hoặc cơ sở dữ liệu, tăng tốc vài phép cộng không tác động nhiều lên thời gian chờ.
+If the input has only a few elements, setup and tail handling may dominate runtime. If a task mostly waits on the network or a database, speeding up a few additions will not noticeably affect total wait time.
 
-Một vòng lặp gửi email, ghi log hoặc thực hiện giao dịch cho mỗi phần tử có những tác động và hợp đồng riêng. Vector API không cung cấp một cách tổng quát để biến các lời gọi nghiệp vụ đó thành các lane SIMD. Khi đánh giá, hãy tìm kernel dữ liệu thuần bên trong luồng xử lý, nếu có.
+A loop that sends emails, writes logs, or executes transactions per element has its own side effects and contracts. The Vector API does not provide a general way to turn those business calls into SIMD lanes. When evaluating, look for pure data kernels inside the processing flow, if any exist.
 
-### 8.4. Lọc hoặc ghi đầu ra có vị trí thay đổi
+### 8.4. Filtering or Writing Outputs at Variable Positions
 
-So sánh nhiều phần tử để tạo mask là công việc đều đặn. Từ mask đó tạo một mảng chỉ chứa phần tử đạt điều kiện cần thêm bước nén dữ liệu và tính vị trí ghi. Vì vậy, một vòng `filter` không luôn tương đương một phép so sánh vector duy nhất.
+Comparing multiple elements to produce a mask is regular work. Building an array containing only the matching elements from that mask requires an additional data-compaction step and output-position tracking. Thus, a `filter` loop does not always equate to a single vector comparison.
 
-Tương tự, nhiều lane muốn cập nhật cùng một vị trí đầu ra có thể tạo xung đột dữ liệu. Việc chọn scatter hoặc thay thuật toán phải dựa vào hợp đồng cụ thể; không suy từ tính độc lập của các giá trị đầu vào rằng mọi phép ghi đều độc lập.
+Similarly, multiple lanes trying to update the same output location can create data conflicts. Choosing scatter operations or an alternative algorithm must be based on the specific contract; do not infer from input independence that all writes are independent.
 
-## 9. Tính đúng đắn của dữ liệu vẫn quyết định thiết kế
+## 9. Data Correctness Still Drives the Design
 
-**Số nguyên vẫn có miền giá trị hữu hạn.** Phép cộng `int` trong ví dụ không tự mở rộng sang `long` khi tổng vượt miền `int`. Nếu yêu cầu nghiệp vụ cần tổng lớn hơn, phải thiết kế kiểu dữ liệu và phép tính thích hợp cho cả phần vector lẫn phần scalar.
+**Integers still have finite value ranges.** `int` addition in the example does not automatically widen to `long` when the sum overflows `int`. If business requirements demand larger sums, you must design appropriate data types and operations for both the vector and scalar parts.
 
-**Số thực cần hợp đồng về độ chính xác.** Những thuật toán reduction có thể thay đổi thứ tự phép tính; việc dùng fused multiply-add thay chuỗi nhân rồi cộng cũng có thể thay đổi làm tròn. Cần xác định ứng dụng chấp nhận sai số nào và cách xử lý `NaN`, vô cực hoặc số không có dấu khi chúng liên quan đến dữ liệu.
+**Floating-point numbers require an accuracy contract.** Reductions may change evaluation order; using fused multiply-add instead of separate multiply then add may also alter rounding. You need to define what error tolerance the application accepts and how `NaN`, infinities, or signed zero are handled when relevant to the data.
 
-**Bố cục và quyền sở hữu mảng cần rõ ràng.** Ví dụ đầy đủ không có offset, và mỗi vị trí chỉ phụ thuộc hai vị trí đầu vào tương ứng. Nếu mở rộng sang những đoạn dữ liệu chồng lấn, hoặc một nhóm ghi vào dữ liệu mà nhóm sau sẽ đọc, phải xét lại phụ thuộc bộ nhớ trước khi áp dụng cùng cách tính.
+**Array layout and ownership must be clear.** The full example has no offsets, and each position depends only on the two corresponding input positions. If extending to overlapping slices, or if one batch writes into data that a later batch reads, memory dependencies must be re-examined before applying the same computation pattern.
 
-**Lane và thread là hai trách nhiệm khác nhau.** SIMD không tự bảo vệ một mảng bị luồng khác sửa đồng thời. Nếu kết hợp nhiều luồng, cần chia vùng đầu ra và xác định rõ dữ liệu đầu vào nào chỉ được đọc trong thời gian tính toán.
+**Lanes and threads are separate responsibilities.** SIMD does not protect an array from concurrent modification by another thread. When combining multiple threads, partition output regions and clearly identify which input data is read-only during computation.
 
-## 10. Đánh giá hiệu năng trước khi chọn cách triển khai
+## 10. Evaluate Performance Before Choosing an Implementation
 
-### 10.1. Nhiều lane không đồng nghĩa nhanh hơn đúng số lần đó
+### 10.1. More Lanes Does Not Mean That Many Times Faster
 
-Vector tám lane có khả năng biểu diễn tám phép toán theo vị trí, nhưng toàn bộ công việc vẫn có các phần:
+An eight-lane vector can express eight positional operations, yet the total work still includes:
 
-- Tải hai nhóm dữ liệu đầu vào.
-- Thực hiện phép toán.
-- Ghi nhóm kết quả.
-- Điều khiển vòng lặp và xử lý phần đuôi.
-- Thực hiện các bước chuyển kiểu, shuffle hoặc reduction nếu thuật toán cần.
+- Loading two input data batches.
+- Executing the operation.
+- Storing the result batch.
+- Loop control and tail handling.
+- Type conversions, shuffles, or reductions if required by the algorithm.
 
-Với hai mảng `int` đầu vào và một mảng `int` đầu ra, mỗi phần tử kết quả tương ứng về mặt dữ liệu với hai lần đọc 4 byte và một lần ghi 4 byte. Lưu lượng thực qua cache và RAM còn phụ thuộc hệ thống bộ nhớ. Khi việc đưa dữ liệu tới CPU là giới hạn chính, thêm lane có thể không giúp tốc độ tăng tương ứng.
+With two `int` input arrays and one `int` output array, each output element logically corresponds to two 4-byte reads and one 4-byte write. Actual traffic through caches and RAM also depends on the memory subsystem. When feeding data to the CPU is the primary bottleneck, adding lanes may not yield proportional speedups.
 
-Tăng tốc kernel cũng khác tăng tốc toàn yêu cầu. Ví dụ giả định một kernel chiếm `20%` thời gian ban đầu, phần còn lại giữ nguyên và kernel nhanh gấp `4` lần:
+Kernel speedup also differs from end-to-end request speedup. For instance, assume a kernel takes `20%` of initial time, the rest remains unchanged, and the kernel becomes `4` times faster:
 
 ```text
-Thời gian tương đối mới = 0,80 + 0,20 / 4 = 0,85
-Mức tăng tốc toàn bộ    = 1 / 0,85 ≈ 1,18 lần
+New relative time = 0.80 + 0.20 / 4 = 0.85
+Overall speedup   = 1 / 0.85 ≈ 1.18x
 ```
 
-Đây là phép tính minh họa theo các giả định đã nêu, không phải kết quả benchmark của Vector API.
+This is an illustrative calculation under the stated assumptions, not a Vector API benchmark result.
 
-### 10.2. So sánh với một vòng scalar có chất lượng
+### 10.2. Compare Against a Quality Scalar Loop
 
-HotSpot có khả năng tự vector hóa một số vòng lặp scalar. Do đó, mã nguồn `for` thông thường cũng có thể được biên dịch thành SIMD. Vector API cho phép biểu diễn phép tính vector trực tiếp hơn, nhưng hiệu quả thực tế cần so với cách triển khai scalar tốt trên cùng runtime. Hai hướng được trình bày trong bài nói của kỹ sư Oracle tại [SIMD Vectors in the HotSpot JVM](https://inside.java/2026/07/02/simd-vectors-hotspot-jvm/).
+HotSpot can auto-vectorize some scalar loops. As a result, a regular `for` loop may also be compiled to SIMD. The Vector API lets you express vector computation more directly, but actual effectiveness must be compared against a good scalar implementation on the same runtime. Both approaches are discussed in the Oracle engineers' talk [SIMD Vectors in the HotSpot JVM](https://inside.java/2026/07/02/simd-vectors-hotspot-jvm/).
 
-Chọn `SPECIES_PREFERRED` là cách viết thích nghi với nền tảng, không thay thế việc đo kernel cụ thể. Không có một mức phần trăm tăng tốc dùng chung cho mọi CPU, JDK, kiểu dữ liệu và phép toán.
+Choosing `SPECIES_PREFERRED` is a platform-adaptive coding practice, not a replacement for measuring the specific kernel. There is no single percentage speedup that applies across all CPUs, JDKs, data types, and operations.
 
-### 10.3. Đo phần tính toán với điều kiện có thể so sánh
+### 10.3. Measure Computation Under Comparable Conditions
 
-Khi cần quyết định tối ưu hóa, có thể dùng [JMH của OpenJDK](https://github.com/openjdk/jmh) để xây dựng benchmark cho JVM. Những điều kiện cần làm rõ gồm:
+When making optimization decisions, you can use [OpenJDK JMH](https://github.com/openjdk/jmh) to build JVM benchmarks. Conditions to make explicit include:
 
-| Điều kiện | Mục đích |
+| Condition | Purpose |
 | --- | --- |
-| Cùng đầu vào và hợp đồng kết quả | So sánh cùng công việc. |
-| Có giai đoạn warmup và nhiều lần đo | Quan sát hành vi sau khi runtime có cơ hội tối ưu. |
-| Kết quả được tiêu thụ đúng cách | Tránh đo công việc bị trình biên dịch loại bỏ vì không ai dùng. |
-| Tách khởi tạo, in console và I/O khỏi kernel khi cần | Xác định chi phí thực sự đang đo. |
-| Nhiều kích thước dữ liệu thực tế | Nhìn được ảnh hưởng của phần đuôi, cache và băng thông. |
-| Ghi JDK, CPU, cấu hình và số lane | Giúp người khác hiểu giới hạn của kết quả. |
+| Identical inputs and result contract | Compare the same unit of work. |
+| Warmup phase and multiple measurement iterations | Observe behavior after the runtime has had a chance to optimize. |
+| Results properly consumed | Avoid measuring work eliminated by the compiler because nothing uses it. |
+| Separate setup, console output, and I/O from the kernel when needed | Isolate the actual cost being measured. |
+| Multiple realistic data sizes | Observe effects of tails, caches, and memory bandwidth. |
+| Record JDK, CPU, configuration, and lane count | Help others understand the scope and limits of the results. |
 
-Một lần gọi `System.nanoTime()` quanh chương trình ví dụ ngắn không đủ để kết luận về tốc độ SIMD. Ví dụ trong bài chủ yếu giúp quan sát species, nhóm đủ lane và phần đuôi; quyết định triển khai cần dựa vào kernel có vai trò rõ ràng trong thời gian xử lý thực tế.
+A single `System.nanoTime()` call around a short sample program is insufficient to draw conclusions about SIMD speed. The examples in this lesson primarily help you observe species, full-lane batches, and tails; implementation decisions should be based on kernels that play a clear role in real processing time.

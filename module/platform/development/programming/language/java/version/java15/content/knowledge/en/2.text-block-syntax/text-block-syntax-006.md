@@ -1,16 +1,16 @@
-# Dùng text block trong biểu thức, tham số và hằng chuỗi (Java 15+)
+# Using Text Blocks in Expressions, Arguments, and String Constants (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Biết dùng **text block** khi một biểu thức Java cần chuỗi nhiều dòng, khi truyền chuỗi trực tiếp vào phương thức hoặc hàm tạo, và khi khai báo hằng chuỗi. Các cách dùng dưới đây là cú pháp chính thức từ Java 15 và tiếp tục dùng được trong Java 17 trở lên.
+Learn how to use **text blocks** when a Java expression needs a multi-line string, when passing strings directly into methods or constructors, and when declaring string constants. The usages below are official syntax since Java 15 and continue to work in Java 17 and newer releases.
 
-## 1. Text block là gì?
+## 1. What Is a Text Block?
 
-Text block là **literal có kiểu String**: viết nội dung nhiều dòng giữa hai bộ ba dấu nháy kép ("""). Nó có thể xuất hiện ở những vị trí mà một literal chuỗi thông thường xuất hiện. Text block không phải kiểu dữ liệu mới, không phải raw string và không tự thay tên biến bằng giá trị.
+A text block is a **literal of type String**: you write multi-line content between two pairs of triple double quotes ("""). It can appear anywhere a regular string literal can appear. A text block is not a new data type, not a raw string, and does not automatically replace variable names with their values.
 
-Dấu mở """ **phải theo sau bởi dấu xuống dòng**; có thể có khoảng trắng trước dấu xuống dòng. Trình biên dịch chuẩn hóa dấu kết thúc dòng, loại bỏ phần thụt lề chung ngoài ý muốn (incidental indentation) và xử lý escape sequence. Vì vậy, nội dung thực tế có thể khác cách canh lề của mã nguồn.
+The opening delimiter """ **must be followed by a line terminator**; whitespace may precede the line terminator. The compiler normalizes line endings, strips common incidental indentation, and processes escape sequences. As a result, the actual content may differ from how the code appears aligned in source.
 
-Ví dụ sau là các câu lệnh đặt trong phương thức, chẳng hạn main:
+The following example consists of statements inside a method, such as main:
 
 ~~~java
 String withFinalNewline = """
@@ -25,17 +25,17 @@ System.out.println(withFinalNewline.equals("A\nB\n")); // true
 System.out.println(withoutFinalNewline.equals("A\nB")); // true
 ~~~
 
-Khi dấu đóng nằm trên **dòng riêng**, ký tự xuống dòng ngay trước dấu đóng trở thành một phần của chuỗi. Khi đặt dấu đóng **ngay sau ký tự cuối**, không tự phát sinh dòng mới ở cuối. Điều này quan trọng với lệnh in, nội dung gửi qua mạng và các phép so sánh chuỗi.
+When the closing delimiter is on a **separate line**, the newline immediately before it becomes part of the string. When the closing delimiter is placed **immediately after the last character**, no trailing newline is generated. This matters for print statements, network payloads, and string comparisons.
 
-## 2. Dùng text block như một biểu thức
+## 2. Using Text Blocks as Expressions
 
-Vì kết quả là String, text block có thể đứng bên phải phép gán, trong nhánh của toán tử điều kiện, trong phép nối chuỗi và trước các lời gọi phương thức String.
+Because the result is a String, a text block can appear on the right-hand side of an assignment, in branches of a conditional operator, in string concatenation, and as the receiver of String method calls.
 
-- **Gán và chọn nội dung**: mỗi nhánh của biểu thức điều kiện có thể trả về một text block.
-- **Nối chuỗi**: dùng toán tử + khi cần ghép với nhãn hoặc một chuỗi khác; giữ đúng dấu xuống dòng ở điểm nối.
-- **Biến đổi và định dạng**: gọi các phương thức String như .contains(), .strip(), .replace() hoặc .formatted() trên kết quả của text block.
+- **Assignment and conditional selection**: each branch of a conditional expression can evaluate to a text block.
+- **String concatenation**: use the + operator when combining with a label or another string; keep track of newlines at the concatenation point.
+- **Transformation and formatting**: call String methods such as .contains(), .strip(), .replace(), or .formatted() on the result of a text block.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean detailed = true;
@@ -56,11 +56,11 @@ String message = """
 String report = "Báo cáo:\n" + description;
 ~~~
 
-**.formatted(...)** là phương thức String có từ Java 15; trong mẫu trên, %s được thay bằng chuỗi và %d bằng số nguyên khi chạy chương trình. Phương thức này tạo ra chuỗi mới. Text block **không có nội suy biến tự động**: viết tên biến bên trong nội dung chỉ tạo ra các ký tự tương ứng. Khi muốn xuất hiện ký tự phần trăm thực sự trong một chuỗi dùng với .formatted(), cần ghi %%.
+**.formatted(...)** is a String method introduced in Java 15; in the template above, %s is replaced by a string and %d by an integer at runtime. This method returns a new string. Text blocks **do not have automatic variable interpolation**: writing a variable name inside the content simply produces those literal characters. When you want a literal percent sign in a string used with .formatted(), write %%.
 
-## 3. Truyền trực tiếp làm đối số
+## 3. Passing Directly as an Argument
 
-Một text block có thể được truyền **trực tiếp** cho bất kỳ tham số kiểu String tương thích nào, chẳng hạn phương thức in, phương thức xử lý văn bản hoặc hàm tạo nhận String:
+A text block can be passed **directly** to any compatible String parameter, such as print methods, text-processing methods, or constructors taking a String:
 
 ~~~java
 System.out.print("""
@@ -70,13 +70,13 @@ System.out.print("""
         """);
 ~~~
 
-Không cần tạo biến tạm nếu nội dung chỉ dùng một lần. Khi phương thức nhận đúng một chuỗi, toàn bộ text block là **một đối số String**, bất kể có bao nhiêu dòng. Nếu phương thức in thêm ký tự xuống dòng, hãy cân nhắc text block đã có ký tự xuống dòng cuối hay chưa: dùng print khi không muốn println thêm một dấu xuống dòng nữa.
+There is no need to create a temporary variable if the content is used only once. When a method accepts a single string, the entire text block is **one String argument**, regardless of how many lines it spans. If the print method appends a newline itself, consider whether the text block already ends with one: use print when you do not want println to add another newline.
 
-Nội dung JSON, HTML hoặc SQL tĩnh cũng có thể dùng cách truyền đối số này. Text block chỉ tạo chuỗi; việc phân tích cú pháp, escaping và tính hợp lệ theo định dạng đích vẫn do API nhận chuỗi đảm nhiệm.
+Static JSON, HTML, or SQL content can also be passed as an argument this way. The text block only creates the string; parsing, escaping, and format validity remain the responsibility of the receiving API.
 
-## 4. Dùng làm hằng chuỗi
+## 4. Using as String Constants
 
-Text block là **string literal**, vì vậy nó là một **biểu thức hằng tại thời điểm biên dịch**. Một biến kiểu String khai báo final và được khởi tạo bằng text block hoặc phép nối các hằng chuỗi có thể là *constant variable* của Java.
+A text block is a **string literal**, so it is a **compile-time constant expression**. A String variable declared final and initialized with a text block or a concatenation of string constants can be a Java *constant variable*.
 
 ~~~java
 static final String COMMAND = """
@@ -89,13 +89,13 @@ static final String SQL = """
         """;
 ~~~
 
-COMMAND có giá trị chính xác là "RUN" (không có ký tự xuống dòng ở cuối). Nó có thể dùng ở vị trí yêu cầu hằng String tại thời điểm biên dịch, chẳng hạn nhãn case trong switch. SQL giữ các dấu xuống dòng giữa các dòng và cuối chuỗi; dấu ? được dành cho tham số của PreparedStatement nếu dùng JDBC.
+COMMAND has the exact value "RUN" (with no trailing newline). It can be used in places requiring a compile-time String constant, such as switch case labels. SQL preserves newlines between lines and at the end of the string; the ? placeholder is intended for a PreparedStatement parameter when using JDBC.
 
-**Phân biệt final và hằng tại thời điểm biên dịch:** static final String được khởi tạo bằng một lời gọi như .formatted(...) là tham chiếu không thể gán lại sau khi khởi tạo, nhưng **giá trị đó không phải constant expression**. Vì vậy, nó không dùng được làm nhãn case đòi hằng biên dịch. Chỉ khai báo final không làm một phép tính lúc chạy trở thành hằng biên dịch.
+**Distinguishing final from compile-time constants:** a static final String initialized by a call such as .formatted(...) is a reference that cannot be reassigned after initialization, yet **its value is not a constant expression**. Therefore, it cannot be used as a switch case label that requires a compile-time constant. Simply adding final does not turn a runtime computation into a compile-time constant.
 
-## 5. Ví dụ Java 17+ hoàn chỉnh
+## 5. Complete Java 17+ Example
 
-Lưu mã dưới đây trong tệp **TextBlockDemo.java**. Chương trình minh họa đồng thời biểu thức điều kiện, lời gọi phương thức nhận đối số String, định dạng chuỗi và hằng String dùng trong switch.
+Save the code below in **`TextBlockDemo.java`**. The program demonstrates a conditional expression, a method call accepting a String argument, string formatting, and a String constant used in a switch.
 
 ~~~java
 public class TextBlockDemo {
@@ -141,14 +141,14 @@ public class TextBlockDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 TextBlockDemo.java
 java TextBlockDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Chế độ: đầy đủ
@@ -158,18 +158,18 @@ SQL có xuống dòng: true
 Khớp hằng chuỗi.
 ~~~
 
-Giải thích: nhánh true của toán tử điều kiện cho chuỗi "Chế độ: đầy đủ" cùng dấu xuống dòng cuối; show in ra nguyên chuỗi đó. Đối số text block tiếp theo được đưa thẳng vào show. Lời gọi .formatted("Lan") điền tên vào mẫu và trả về String. SQL chứa ký tự xuống dòng nên contains("\n") trả true. Cuối cùng, COMMAND là hằng biên dịch mang giá trị "RUN", vì thế nhãn case COMMAND hợp lệ và được chọn. Ví dụ đã được biên dịch và chạy với JDK 24; cú pháp sử dụng cũng hợp lệ trên Java 17.
+Explanation: the true branch of the conditional operator yields the string "Chế độ: đầy đủ" with a trailing newline; show prints that string verbatim. The next text block argument is passed directly to show. Calling .formatted("Lan") fills the name into the template and returns a String. SQL contains newline characters, so contains("\n") returns true. Finally, COMMAND is a compile-time constant with value "RUN", so the case COMMAND label is valid and matched. This example was compiled and run with JDK 24; the syntax used is also valid on Java 17.
 
-## 6. Lưu ý thực tế và lỗi thường gặp
+## 6. Practical Notes and Common Mistakes
 
-1. **Quên ký tự xuống dòng sau dấu mở.** Không thể viết toàn bộ text block trên một dòng theo dạng mở ba nháy rồi đặt nội dung ngay sau đó. Nếu chỉ cần một dòng ngắn, chuỗi nháy kép thông thường thường rõ ràng hơn.
-2. **Hiểu sai khoảng trắng và dấu xuống dòng.** Đừng suy từ số dấu cách thụt lề trong trình soạn thảo ra giá trị cuối; Java tự bỏ phần thụt lề chung. Vị trí dấu đóng quyết định dấu xuống dòng cuối. Khi cần kiểm tra chính xác, so sánh với literal có \n như ví dụ ở mục 1.
-3. **Tưởng text block là raw string.** Escape như \n, \t, \\ vẫn có ý nghĩa. Có thể dùng \s để giữ một dấu cách cần thiết và dấu \ ở cuối dòng để bỏ dấu xuống dòng liền kề; chỉ dùng khi mục đích hiển thị thật sự yêu cầu. Dấu nháy kép đơn lẻ trong text block thường không cần escape.
-4. **Tưởng có nội suy biến.** Text block chứa %s chỉ là mẫu ký tự cho tới khi gọi .formatted(...) hoặc String.format(...). Kết quả định dạng phụ thuộc vào đối số lúc chạy, nên không phải hằng biên dịch.
-5. **Nhầm text block với xử lý dữ liệu an toàn.** Với SQL có giá trị từ người dùng, dùng PreparedStatement và gán tham số bằng API tương ứng; không dùng .formatted(...) để chèn trực tiếp đầu vào vào câu SQL. Với JSON/HTML, hãy dùng thư viện encoding/escaping thích hợp cho dữ liệu động.
-6. **Thêm hoặc thiếu dấu xuống dòng khi truyền đối số.** Nhiều API coi khoảng trắng là dữ liệu. Kiểm tra nội dung và yêu cầu của API đích trước khi gửi chuỗi, nhất là với giao thức, so khớp chính xác hoặc snapshot test.
-7. **Dùng hằng sai ngữ cảnh.** Một text block trực tiếp có thể là hằng String, nhưng kết quả .formatted(), lời gọi phương thức khác hoặc nối với biến runtime không tự trở thành constant expression, kể cả khi giữ trong biến final.
+1. **Forgetting the newline after the opening delimiter.** You cannot write a whole text block on one line by opening with triple quotes and putting content right after them. If you only need a short single line, a regular double-quoted string is usually clearer.
+2. **Misunderstanding whitespace and newlines.** Do not deduce the final value from the number of indentation spaces visible in your editor; Java automatically strips common indentation. The closing delimiter's position determines the trailing newline. When exact verification is needed, compare against a literal with \n as in Section 1.
+3. **Mistaking text blocks for raw strings.** Escapes such as \n, \t, and \\ remain active. You can use \s to preserve a needed space and a trailing \ at the end of a line to suppress the adjacent newline; use them only when display requirements truly demand it. Single double-quote characters inside a text block generally do not need escaping.
+4. **Assuming variable interpolation exists.** A text block containing %s is just a literal character template until .formatted(...) or String.format(...) is called. The formatted result depends on runtime arguments, so it is not a compile-time constant.
+5. **Confusing text blocks with safe data handling.** For SQL with user-supplied values, use PreparedStatement and bind parameters via its API; do not use .formatted(...) to inject input directly into SQL queries. For JSON/HTML, use an appropriate encoding/escaping library for dynamic data.
+6. **Adding or missing a newline when passing arguments.** Many APIs treat whitespace as data. Verify the content and target API requirements before sending strings, especially for protocols, exact matching, or snapshot tests.
+7. **Using constants in the wrong context.** A standalone text block can be a String constant, but the result of .formatted(), another method call, or concatenation with a runtime variable does not become a constant expression, even when stored in a final variable.
 
-## 7. Cách chọn nhanh
+## 7. Quick Selection Guide
 
-Dùng **text block** khi nội dung vốn có nhiều dòng và giữ nguyên bố cục giúp mã dễ đọc; dùng literal chuỗi thông thường khi chỉ có một dòng ngắn. Dùng trực tiếp trong **biểu thức** để chọn/ghép/biến đổi chuỗi; truyền trực tiếp làm **đối số** nếu chỉ dùng một lần; dùng **static final String** khi cần mẫu nhiều dòng dùng chung. Luôn kiểm tra thụt lề, dấu xuống dòng cuối và sự khác nhau giữa hằng lúc biên dịch với chuỗi sinh ra lúc chạy.
+Use a **text block** when content is inherently multi-line and preserving layout makes code easier to read; use a regular string literal when there is only one short line. Use it directly in **expressions** to select, concatenate, or transform strings; pass it directly as an **argument** if used only once; use **static final String** when a shared multi-line template is needed. Always check indentation, trailing newlines, and the difference between compile-time constants and runtime-generated strings.

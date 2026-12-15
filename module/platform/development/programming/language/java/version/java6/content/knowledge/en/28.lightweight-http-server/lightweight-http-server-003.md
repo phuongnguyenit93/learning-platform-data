@@ -1,30 +1,30 @@
-# HTTP server gọn trong Java: Đọc method, URI, header và body
+# Lightweight HTTP Server in Java: Reading Method, URI, Headers, and Body
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi viết một HTTP server nhỏ bằng Java, một request không chỉ là “đường dẫn URL” và “chuỗi dữ liệu”. Nó bao gồm **HTTP method**, **request-target URI**, **các header có thể lặp và không phân biệt chữ hoa/thường ở tên**, cùng **request body dạng luồng byte**. Mỗi phần có API, cú pháp, quy tắc giải mã và yêu cầu bảo mật khác nhau. Java Development Kit cung cấp một HTTP server nhỏ là `com.sun.net.httpserver.HttpServer`, thuộc module **`jdk.httpserver`**, cùng `HttpHandler` và `HttpExchange` để đọc request và trả response.
+When writing a small HTTP server in Java, a request is more than just a "URL path" and a "data string". It consists of an **HTTP method**, a **request-target URI**, **headers that may repeat and have case-insensitive names**, and a **byte-stream request body**. Each part has different APIs, syntax, decoding rules, and security requirements. The Java Development Kit provides a minimal HTTP server, `com.sun.net.httpserver.HttpServer`, in the **`jdk.httpserver`** module, along with `HttpHandler` and `HttpExchange` for reading requests and sending responses.
 
-Đây là **JDK-specific module** còn được tài liệu Oracle Java SE 26 & JDK 26 mô tả, không phải một phần của đặc tả Java SE độc lập với mọi JDK vendor. Nó phù hợp với ví dụ học tập, kiểm thử tích hợp, công cụ nội bộ hoặc endpoint đơn giản; không đồng nghĩa có đầy đủ tính năng của một web framework hay HTTP reverse proxy production.
+This is a **JDK-specific module** documented in Oracle Java SE 26 & JDK 26, not part of the vendor-independent Java SE specification. It suits learning examples, integration tests, internal tools, or simple endpoints; it does not equate to having all the features of a web framework or production HTTP reverse proxy.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Khởi tạo server qua `HttpServer.create`, đăng ký `createContext`, gắn handler và đóng server đúng vòng đời.
-2. Đọc HTTP method qua `exchange.getRequestMethod()`; phân biệt `GET`, `POST`, `PUT`, `DELETE` và trả `405 Method Not Allowed` đúng ngữ nghĩa khi endpoint không hỗ trợ method.
-3. Đọc URI qua `exchange.getRequestURI()`; phân biệt `getRawPath` với `getPath`, `getRawQuery` với `getQuery`, và không nhầm raw percent-encoding với ký tự sau giải mã.
-4. Lấy header bằng `exchange.getRequestHeaders()` và `Headers.getFirst` hoặc `get`, biết tên header không phân biệt hoa/thường, một tên có thể có nhiều giá trị, request headers không được sửa.
-5. Đọc request body qua `exchange.getRequestBody()` như một `InputStream`, không tự giả định nó là `String`, JSON object hoặc có giới hạn sẵn.
-6. Giới hạn dung lượng body **trước khi materialize**, kiểm tra content type và giải mã UTF-8 bằng `CharsetDecoder` cấu hình **REPORT** để từ chối byte sai.
-7. Hiểu `Content-Length`/`Transfer-Encoding`/chunked framing có ý nghĩa gì và vì sao không chỉ tin mỗi `Content-Length` để áp hạn mức.
-8. Trả response đúng thứ tự: response headers → `sendResponseHeaders` → ghi output stream → đóng exchange/streams.
-9. Xử lý 200/400/404/405/413/415 một cách có kiểm thử và đóng tài nguyên khi có lỗi.
-10. Biết các giới hạn bảo mật: URL decoding, path normalization, header trust, request smuggling ở tầng proxy, timeouts, concurrency, body upload, logging và không tự biến API demo thành web service public.
-11. Chạy một chương trình **Java 17+ độc lập** dùng chính HTTP server JDK và `java.net.http.HttpClient` gọi request qua loopback `127.0.0.1`, xác nhận **31 phép kiểm tra tự động** đã được chạy thật trên OpenJDK 24.
+1. Initialize a server via `HttpServer.create`, register `createContext`, attach handlers, and shut down the server cleanly according to its lifecycle.
+2. Read the HTTP method via `exchange.getRequestMethod()`; distinguish `GET`, `POST`, `PUT`, `DELETE`, and return `405 Method Not Allowed` semantically when an endpoint does not support a method.
+3. Read the URI via `exchange.getRequestURI()`; distinguish `getRawPath` from `getPath`, `getRawQuery` from `getQuery`, and avoid confusing raw percent-encoding with decoded characters.
+4. Retrieve headers using `exchange.getRequestHeaders()` and `Headers.getFirst` or `get`, knowing header names are case-insensitive, a name may have multiple values, and request headers are immutable.
+5. Read the request body via `exchange.getRequestBody()` as an `InputStream`, without assuming it is a `String`, JSON object, or pre-bounded.
+6. Bound body size **before materializing**, validate content type, and decode UTF-8 using a `CharsetDecoder` configured with **REPORT** to reject malformed bytes.
+7. Understand what `Content-Length`/`Transfer-Encoding`/chunked framing mean and why you cannot rely solely on `Content-Length` to enforce limits.
+8. Send responses in the right order: response headers → `sendResponseHeaders` → write output stream → close exchange/streams.
+9. Handle 200/400/404/405/413/415 in a tested way and close resources on errors.
+10. Recognize security boundaries: URL decoding, path normalization, header trust, proxy-layer request smuggling, timeouts, concurrency, body uploads, logging, and not turning a demo API into a public web service.
+11. Run a **standalone Java 17+ program** using the JDK HTTP server and `java.net.http.HttpClient` calling loopback `127.0.0.1`, confirming **31 automated checks** executed on OpenJDK 24.
 
-**Special Note:** Chỉ sử dụng kiến thức **còn áp dụng hiện nay**; không khuyến nghị thư viện hoặc API đã lỗi thời/legacy. `jdk.httpserver` và `java.net.http` vẫn hiện hành. Ví dụ biên dịch với `javac --release 17` để chạy trên các JDK 17+ có hai modules này; không yêu cầu Spring, servlet container hay dependency bên ngoài.
+**Special Note:** Only use knowledge that **remains applicable today**; deprecated/legacy libraries or APIs are not recommended. `jdk.httpserver` and `java.net.http` remain current. Examples compile with `javac --release 17` to run on JDK 17+ containing both modules; no Spring, servlet container, or external dependencies are required.
 
-## 1. Tổng quan luồng request/response
+## 1. Request/Response Flow Overview
 
-Một HTTP request dạng minh họa:
+An illustrative HTTP request:
 
 ```http
 POST /api/echo/%C4%91?name=Mai%20Anh&flag=a%2Bb HTTP/1.1
@@ -38,35 +38,35 @@ Xin chào
 Java 🌏 & bạn
 ```
 
-Đây là bản **minh họa cấu trúc**, không phải byte dump thực tế: port, request framing, số bytes Content-Length và các headers bổ sung phụ thuộc client và encoding. **Không dùng số Content-Length trong sơ đồ này để tự thiết lập header thật.** Trong ví dụ chạy đầy đủ, `HttpClient` quản lý request framing.
+This is a **structural illustration**, not a real byte dump: port, request framing, `Content-Length` byte count, and additional headers depend on the client and encoding. **Do not use the `Content-Length` number in this diagram to set real headers manually.** In the full runnable example, `HttpClient` manages request framing.
 
-Server cần hiểu từng phần:
+The server needs to understand each part:
 
-| Phần | Ý nghĩa | API phía `HttpExchange` |
+| Part | Meaning | `HttpExchange` API |
 | --- | --- | --- |
-| `POST` | Method chỉ loại thao tác HTTP | `getRequestMethod()` |
-| `/api/echo/%C4%91?...` | Request URI có path/query | `getRequestURI()` |
-| `Content-Type`, `X-Trace` | Metadata, có thể nhiều values | `getRequestHeaders()` |
-| Dữ liệu sau header | Request body dưới dạng bytes stream | `getRequestBody()` |
-| Status response | Kết quả request (200/4xx/5xx) | `sendResponseHeaders(status,length)` |
+| `POST` | Method indicating the HTTP operation | `getRequestMethod()` |
+| `/api/echo/%C4%91?...` | Request URI with path/query | `getRequestURI()` |
+| `Content-Type`, `X-Trace` | Metadata, possibly multi-valued | `getRequestHeaders()` |
+| Data after headers | Request body as a byte stream | `getRequestBody()` |
+| Response status | Request outcome (200/4xx/5xx) | `sendResponseHeaders(status,length)` |
 | Response headers | Content-Type, cache, policy... | `getResponseHeaders()` |
-| Response body | Bytes ghi ra client | `getResponseBody()` |
+| Response body | Bytes written to the client | `getResponseBody()` |
 
-### 1.1. HTTP method không phải URI
+### 1.1. HTTP Method Is Not the URI
 
-`POST /api/echo/item` và `GET /api/echo/item` có cùng request path nhưng **khác method**. Router/handler thường cần xét cả hai. Không quyết định một request “chỉ đọc” dựa vào path hoặc header; method có ý nghĩa riêng trong HTTP semantics.
+`POST /api/echo/item` and `GET /api/echo/item` share the same request path but have **different methods**. Routers/handlers usually need to examine both. Never decide a request is "read-only" based solely on path or headers; the method carries distinct HTTP semantics.
 
-### 1.2. URI không phải query map đã được parse
+### 1.2. URI Is Not a Pre-Parsed Query Map
 
-`getRequestURI()` trả `java.net.URI`. `URI.getRawQuery()` trả raw query string, **không** tự biến thành `Map<String,String>`, không tự biết parameter nào là array hoặc cách xử lý khóa trùng nhau. Nếu cần query parameters, parser của ứng dụng phải xác định decoding/form conventions, duplicate-key policy và giới hạn kích thước.
+`getRequestURI()` returns `java.net.URI`. `URI.getRawQuery()` returns the raw query string; it does **not** turn it into a `Map<String,String>`, nor does it know which parameter is an array or how to handle duplicate keys. If query parameters are needed, your application parser must define decoding/form conventions, duplicate-key policy, and size limits.
 
-### 1.3. Body không nhất thiết tồn tại, và không nhất thiết là text
+### 1.3. Body May Not Exist, and May Not Be Text
 
-Với `GET` thông thường, body có thể rỗng. `POST` có thể chứa JSON, form, multipart, protobuf hoặc bytes tùy media type. `getRequestBody()` chỉ trả một `InputStream`; method/URI/header không làm phép giải mã tự động thành object nghiệp vụ.
+For a typical `GET`, the body may be empty. A `POST` can carry JSON, form data, multipart, protobuf, or raw bytes depending on media type. `getRequestBody()` simply returns an `InputStream`; the method/URI/headers do not automatically decode it into a business object.
 
-## 2. Server JDK hiện hành: module `jdk.httpserver`
+## 2. Current JDK Server: Module `jdk.httpserver`
 
-Các classes quan trọng:
+Key classes:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -75,9 +75,9 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.Headers;
 ```
 
-`HttpServer` là một simple HTTP server trong JDK, API được giới thiệu từ JDK 6 và tiếp tục hiện diện trong JDK 26. `com.sun.net.httpserver` được JDK công bố chính thức trong module `jdk.httpserver`; **đừng nhầm** nó với các classes `sun.*` không được hỗ trợ.
+`HttpServer` is a simple HTTP server in the JDK; the API was introduced in JDK 6 and remains present in JDK 26. `com.sun.net.httpserver` is officially exported by the JDK in module `jdk.httpserver`; **do not confuse** it with unsupported `sun.*` classes.
 
-Từ góc nhìn Java modules:
+From a Java modules perspective:
 
 ```java
 module my.demo {
@@ -85,37 +85,37 @@ module my.demo {
 }
 ```
 
-Đây là **nội dung file `module-info.java` minh họa** cho một named module. Nếu cùng module còn dùng `java.net.http.HttpClient` để kiểm thử, cần thêm `requires java.net.http;`. Với source chạy trên class path thông thường, lệnh `javac --release 17 MiniHttpRequestDemo.java` và `java MiniHttpRequestDemo` được kiểm thử thành công trên JDK 24.
+This is an **illustrative `module-info.java`** for a named module. If the same module also uses `java.net.http.HttpClient` for testing, add `requires java.net.http;`. For source running on the standard classpath, `javac --release 17 MiniHttpRequestDemo.java` and `java MiniHttpRequestDemo` were tested successfully on JDK 24.
 
-### 2.1. Khởi tạo server chỉ trên loopback
+### 2.1. Initializing the Server on Loopback Only
 
 ```java
 InetSocketAddress address =
         new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0);
 HttpServer server = HttpServer.create(address, 0);
 server.createContext("/api/echo/", exchange -> {
-    // Xử lý request trong HttpExchange.
+    // Handle request in HttpExchange.
 });
 server.start();
 ```
 
-Đây là **snippet**, cần imports và quản lý shutdown/error handling. Port `0` yêu cầu hệ điều hành cấp một port còn trống; đọc port thật bằng `server.getAddress().getPort()` **sau khi bind**.
+This is a **snippet** requiring imports, shutdown management, and error handling. Port `0` asks the OS to assign a free port; read the actual port with `server.getAddress().getPort()` **after binding**.
 
-**Tại sao bind `127.0.0.1`?** Ví dụ không cần public inbound traffic, nên tránh vô tình mở service cho các máy khác trong mạng. Để cung cấp API public, cần hạ tầng HTTPS, authentication, rate limits, network policy và monitoring phù hợp — không chỉ đổi host thành `0.0.0.0` rồi xem như đủ bảo mật.
+**Why bind `127.0.0.1`?** The example does not need public inbound traffic, avoiding accidental exposure to other machines on the network. To expose a public API, you need HTTPS infrastructure, authentication, rate limits, network policies, and proper monitoring—not just changing the host to `0.0.0.0` and calling it secure.
 
-### 2.2. Context path là prefix matching
+### 2.2. Context Paths Use Prefix Matching
 
-Theo Javadoc `HttpServer.createContext`, context path là root URI path dùng để chọn handler. Matching là **prefix matching** chứ không phải tự tạo một REST router kiểm tra ranh giới từng segment. Ví dụ context `"/foo"` cũng có thể match `"/foobar"`.
+According to `HttpServer.createContext` Javadoc, the context path is the root URI path used to choose a handler. Matching is **prefix matching**, not a built-in REST router checking segment boundaries. For example, context `"/foo"` can also match `"/foobar"`.
 
-Vì vậy dùng `"/api/echo/"` để tránh một số trường hợp match tên prefix ngoài ý muốn, nhưng nếu endpoint chỉ cho đúng một path thì **handler vẫn phải tự kiểm tra path/segments**. Đừng dựa vào prefix context như access-control boundary.
+Therefore, using `"/api/echo/"` avoids some unintended prefix matches, yet if an endpoint allows only one exact path, **the handler must still inspect the path/segments itself**. Do not rely on context prefixes as access-control boundaries.
 
-### 2.3. Executor và shutdown
+### 2.3. Executor and Shutdown
 
-`setExecutor` phải được gọi **trước** `start`. Ví dụ tích hợp dùng `Executors.newFixedThreadPool(4)` và trong `finally` gọi `server.stop(0)` cùng `workers.shutdownNow()`. Mẫu này đủ cho một bài test ngắn, không phải lời khuyên “luôn dùng 4 threads” cho production.
+`setExecutor` must be called **before** `start`. The integration example uses `Executors.newFixedThreadPool(4)` and calls `server.stop(0)` along with `workers.shutdownNow()` in `finally`. This pattern suffices for a short test, not as advice to "always use 4 threads" in production.
 
-Chọn thread pool phải xét thời gian xử lý, body upload chậm, timeout và backpressure. Nếu một handler blocking quá lâu khi đọc body, thread tương ứng vẫn có thể bị giữ. JDK server nhỏ không tự cung cấp mọi chính sách giới hạn tài nguyên mà một ứng dụng public cần.
+Choosing a thread pool must account for processing time, slow body uploads, timeouts, and backpressure. If a handler blocks too long reading a body, its thread stays occupied. The small JDK server does not automatically provide all resource-limiting policies required by a public application.
 
-## 3. Đọc method bằng `getRequestMethod()`
+## 3. Reading the Method with `getRequestMethod()`
 
 ```java
 String method = exchange.getRequestMethod();
@@ -126,28 +126,28 @@ if (!"POST".equals(method)) {
 }
 ```
 
-Đây là **snippet** cần helper `sendText` của ứng dụng. Với endpoint chỉ nhận `POST`, trả `405` và header `Allow: POST` là hành vi có ý nghĩa hơn việc chấp nhận mọi method hoặc trả `200` khi không xử lý.
+This is a **snippet** needing the application's `sendText` helper. For an endpoint accepting only `POST`, returning `405` and `Allow: POST` is far more meaningful than accepting any method or returning `200` without handling it.
 
-### 3.1. `GET` và `POST` không quyết định body type
+### 3.1. `GET` and `POST` Do Not Determine Body Type
 
-Method phản ánh semantic của request. Content type xác định **biểu diễn** được client gửi trong body. `POST` không mặc nhiên là JSON; `GET` không mặc nhiên có body, và server cũng không nên tự suy diễn từ method rằng body đã được giải mã.
+The method reflects the request's semantics. Content type identifies the **representation** sent by the client in the body. `POST` does not automatically mean JSON; `GET` does not automatically have a body, nor should the server assume from the method that the body has already been decoded.
 
-### 3.2. Không gọi mọi lỗi method là 404
+### 3.2. Do Not Return 404 for Every Method Error
 
-- `404 Not Found`: server không có tài nguyên/router phù hợp, ví dụ `/unknown`.
-- `405 Method Not Allowed`: endpoint tồn tại nhưng **method không được hỗ trợ**; kèm `Allow` mô tả những methods chấp nhận.
-- `415 Unsupported Media Type`: body media type không được endpoint hỗ trợ.
-- `400 Bad Request`: dữ liệu request sai quy tắc đầu vào, ví dụ UTF-8 không hợp lệ trong endpoint yêu cầu UTF-8.
-- `413 Content Too Large`: body vượt hạn mức byte do endpoint đặt.
-- `200 OK`: request hợp lệ và xử lý thành công.
+- `404 Not Found`: the server has no matching resource/route, e.g., `/unknown`.
+- `405 Method Not Allowed`: the endpoint exists, but **the method is unsupported**; include `Allow` listing accepted methods.
+- `415 Unsupported Media Type`: the body media type is unsupported by the endpoint.
+- `400 Bad Request`: request data violates input rules, e.g., invalid UTF-8 on an endpoint requiring UTF-8.
+- `413 Content Too Large`: body exceeds the endpoint's byte limit.
+- `200 OK`: valid request processed successfully.
 
-Không trả HTTP 200 cùng một JSON error object để che mọi trường hợp thất bại. Client và monitoring cần status phản ánh đúng kết quả.
+Do not return HTTP 200 with a JSON error object to mask all failures. Clients and monitoring need status codes that reflect the true outcome.
 
-### 3.3. HEAD, OPTIONS và các method khác
+### 3.3. HEAD, OPTIONS, and Other Methods
 
-Ví dụ học tập giới hạn `GET` cho `/health` và `POST` cho `/api/echo/`; nó **không** tự hỗ trợ HEAD/OPTIONS/CORS. Nếu sản phẩm cần HEAD/OPTIONS, hãy triển khai riêng theo HTTP semantics, đặc biệt response body và Allow/CORS headers. Đừng xem mọi request khác POST đều là một trường hợp tương đương về tác động bảo mật.
+The learning example restricts `/health` to `GET` and `/api/echo/` to `POST`; it does **not** automatically support HEAD/OPTIONS/CORS. If a product needs HEAD/OPTIONS, implement them explicitly per HTTP semantics, especially response bodies and Allow/CORS headers. Do not treat all non-POST requests as equivalent in security impact.
 
-## 4. Đọc URI bằng `getRequestURI()`
+## 4. Reading the URI with `getRequestURI()`
 
 ```java
 URI uri = exchange.getRequestURI();
@@ -157,9 +157,9 @@ String rawQuery = uri.getRawQuery();
 String decodedQuery = uri.getQuery();
 ```
 
-Đây là snippet đầy đủ về API accessor nhưng chưa phải HTTP server hoàn chỉnh. `java.net.URI` là immutable. Các phương thức `getRaw...` giữ nguyên percent-encoded representation; các phương thức không có Raw trả component đã được decode theo URI rules.
+This snippet is complete with respect to accessor APIs but is not a full HTTP server. `java.net.URI` is immutable. The `getRaw...` methods preserve percent-encoded representation; methods without `Raw` return the component decoded according to URI rules.
 
-### 4.1. Ví dụ raw và decoded
+### 4.1. Raw vs. Decoded Example
 
 Input:
 
@@ -167,44 +167,44 @@ Input:
 /api/echo/%C4%91?name=Mai%20Anh&flag=a%2Bb
 ```
 
-Giá trị Java trong fixture:
+Java values in the fixture:
 
-| Phương thức | Kết quả |
+| Method | Result |
 | --- | --- |
 | `uri.getRawPath()` | `/api/echo/%C4%91` |
 | `uri.getPath()` | `/api/echo/đ` |
 | `uri.getRawQuery()` | `name=Mai%20Anh&flag=a%2Bb` |
 | `uri.getQuery()` | `name=Mai Anh&flag=a+b` |
 
-**Khác biệt quan trọng:** `getQuery()` decode `%2B` thành dấu `+`, nhưng Java URI **không tự áp dụng quy tắc form-url-encoded chuyển dấu + thành dấu cách**. Nếu input là `x=a+b`, `getQuery()` có thể vẫn chứa `a+b`.
+**Important difference:** `getQuery()` decodes `%2B` into `+`, whereas Java `URI` **does not apply form-url-encoded rules converting `+` into space**. If the input is `x=a+b`, `getQuery()` will still contain `a+b`.
 
-### 4.2. `URLDecoder` có phạm vi riêng
+### 4.2. `URLDecoder` Has Its Own Scope
 
-`java.net.URLDecoder` được thiết kế cho dữ liệu `application/x-www-form-urlencoded`, trong đó ký tự `+` biểu thị khoảng trắng. Nó **không phải** bộ parser URI path tổng quát. Không tự lấy `uri.getPath()` (đã decode) rồi `URLDecoder.decode` lần nữa: **double decoding** có thể biến `%252F` thành dấu `/` ở lần decode thứ hai, gây sai boundary của path.
+`java.net.URLDecoder` is designed for `application/x-www-form-urlencoded` data, where `+` denotes a space. It is **not** a general URI path parser. Never take `uri.getPath()` (already decoded) and call `URLDecoder.decode` on it again: **double decoding** can turn `%252F` into `/` on the second pass, breaking path boundaries.
 
-Nếu cần query form data, xác định rõ:
-- Lấy **raw query** từ `uri.getRawQuery()`.
-- Chia tên/giá trị theo rules phù hợp, sau đó decode từng thành phần **đúng một lần** bằng charset thống nhất.
-- Xử lý khóa trùng, tham số rỗng, invalid percent escape, dấu `=` trong giá trị và độ dài tối đa.
-- Giữ nguyên tham số chưa hiểu hoặc từ chối theo contract; không dùng decoder lần hai.
+If you need form query data, define clearly:
+- Take the **raw query** from `uri.getRawQuery()`.
+- Split names/values according to proper rules, then decode each component **exactly once** using a consistent charset.
+- Handle duplicate keys, empty parameters, invalid percent escapes, `=` inside values, and maximum length.
+- Preserve unknown parameters or reject per contract; never run a decoder a second time.
 
-### 4.3. Không gán URI path trực tiếp thành file path
+### 4.3. Do Not Map URI Paths Directly to File Paths
 
-Một API kiểu `GET /files/...` không được tự nối `uri.getPath()` với thư mục chứa file rồi mở `Files.readAllBytes(...)`. Cần xét encoded slash `%2F`, `..`, dot-segments, symbolic links, Unicode normalization, separator khác platform và path containment sau normalization.
+An API like `GET /files/...` must not simply concatenate `uri.getPath()` with a directory and call `Files.readAllBytes(...)`. Account for encoded slashes `%2F`, `..`, dot-segments, symbolic links, Unicode normalization, platform-specific separators, and path containment after normalization.
 
-Đặc biệt, `getPath()` là decoded component, không tự thực thi **authorization** hoặc chặn path traversal. Route matching và file-system access phải có validation/canonical filesystem resolution riêng.
+Specifically, `getPath()` is a decoded component; it does not enforce **authorization** or block path traversal. Route matching and filesystem access must have separate validation and canonical filesystem resolution.
 
-### 4.4. Absolute URI, Host header và proxy
+### 4.4. Absolute URI, Host Header, and Proxies
 
-`exchange.getRequestURI()` biểu thị request target mà server nhận được, không phải một “địa chỉ public đã xác thực” của hệ thống. Nếu app xây redirect hoặc absolute URL, không nên tin tùy tiện `Host`/`Forwarded`/`X-Forwarded-*` từ mọi client. Cấu hình trusted reverse proxies và canonical origin rõ ràng; nếu không có, attacker có thể cố điều khiển domain trong link/redirect do server sinh.
+`exchange.getRequestURI()` represents the request target received by the server, not a "verified public address" of the system. If an app builds redirects or absolute URLs, do not blindly trust `Host`/`Forwarded`/`X-Forwarded-*` from any client. Configure trusted reverse proxies and a clear canonical origin; otherwise, attackers can try to control domains in server-generated links/redirects.
 
-### 4.5. Query không phải nơi tốt để đặt secrets
+### 4.5. Query Strings Are Not a Good Place for Secrets
 
-Query thường xuất hiện trong logs, history, analytics và proxy tracing. Đừng đặt tokens, password hoặc thông tin nhạy cảm vào query nếu có lựa chọn truyền thông tin phù hợp hơn. Trong demo, query chỉ chứa tên ví dụ và ký tự đặc biệt phục vụ kiểm thử decoding.
+Queries frequently appear in logs, browser history, analytics, and proxy traces. Never put tokens, passwords, or sensitive information in query parameters when better transport options exist. In the demo, the query contains only an example name and special characters to test decoding.
 
-## 5. Đọc headers bằng `getRequestHeaders()`
+## 5. Reading Headers with `getRequestHeaders()`
 
-`HttpExchange.getRequestHeaders()` trả `com.sun.net.httpserver.Headers` **immutable**, biểu diễn `Map<String, List<String>>`. Tên header là **case-insensitive**. Một tên header có thể xuất hiện lặp và `Headers` giữ danh sách các giá trị.
+`HttpExchange.getRequestHeaders()` returns an **immutable** `com.sun.net.httpserver.Headers`, representing `Map<String, List<String>>`. Header names are **case-insensitive**. A header name may appear multiple times, and `Headers` retains the list of values.
 
 ```java
 Headers headers = exchange.getRequestHeaders();
@@ -212,65 +212,65 @@ Headers headers = exchange.getRequestHeaders();
 String firstTrace = headers.getFirst("x-TrAcE");
 List<String> traces = headers.get("X-TRACE");
 String contentType = headers.getFirst("Content-Type");
-String missing = headers.getFirst("X-Missing"); // null nếu không có
+String missing = headers.getFirst("X-Missing"); // null if absent
 ```
 
-Đoạn này là snippet; cần imports `com.sun.net.httpserver.Headers` và `java.util.List`.
+This is a snippet; requires imports `com.sun.net.httpserver.Headers` and `java.util.List`.
 
-### 5.1. `getFirst` và `get` không tương đương
+### 5.1. `getFirst` and `get` Are Not Equivalent
 
-- `getFirst(name)` lấy **giá trị đầu tiên** trong danh sách hoặc `null`.
-- `get(name)` trả `List<String>` (hoặc `null`) chứa các occurrence values.
-- `Headers.add` bổ sung một giá trị, `Headers.set` thay danh sách bằng một giá trị; các mutators chỉ dùng trên **mutable headers**, ví dụ `exchange.getResponseHeaders()`.
-- `exchange.getRequestHeaders()` là **immutable**; không cố sửa request headers để “chỉnh cho đúng”.
+- `getFirst(name)` gets the **first value** in the list, or `null`.
+- `get(name)` returns `List<String>` (or `null`) containing all value occurrences.
+- `Headers.add` appends a value, `Headers.set` replaces the list with a single value; mutators only work on **mutable headers**, such as `exchange.getResponseHeaders()`.
+- `exchange.getRequestHeaders()` is **immutable**; do not try to modify request headers to "fix them".
 
-Ví dụ request có:
+For example, a request has:
 
 ```http
 X-Trace: alpha
 x-trace: beta
 ```
 
-Một code đọc `getFirst("X-TRACE")` thường nhận `alpha`; `get("x-trace")` có **hai giá trị** trong fixture. Header names không phân biệt hoa thường, nhưng không nên biến mọi header nhiều giá trị thành chuỗi gộp bằng dấu phẩy — một số header có rules khác, và các security-sensitive headers cần xử lý chặt.
+Code calling `getFirst("X-TRACE")` receives `alpha`; `get("x-trace")` has **two values** in the fixture. Header names are case-insensitive, but you should not turn every multi-valued header into a comma-joined string—some headers follow different rules, and security-sensitive headers require strict handling.
 
-### 5.2. Header name case-insensitive, value semantics tùy header
+### 5.2. Case-Insensitive Names, Header-Specific Value Semantics
 
-`Content-Type`, `Accept`, `Authorization`, `Cookie` và `Set-Cookie` có quy tắc cấu trúc khác nhau. Đừng xử lý tất cả bằng một cách “split comma rồi chọn phần tử cuối”. Với `Authorization`, người dùng thường mong **một scheme token** có policy riêng. Không dùng `getFirst` để lờ các duplicate header bất thường trong những field quan trọng cho routing/authorization/request framing.
+`Content-Type`, `Accept`, `Authorization`, `Cookie`, and `Set-Cookie` have different structural rules. Do not treat all of them by "splitting on comma and taking the last item". For `Authorization`, you generally expect **a single scheme token** with its own policy. Never use `getFirst` to ignore suspicious duplicate headers in fields critical for routing, authorization, or request framing.
 
-### 5.3. Trường hợp không có header
+### 5.3. Missing Headers
 
-`headers.getFirst("X-Missing")` trả `null`, **không phải empty string**. Hãy kiểm tra null thay vì gọi `.equals` trên nó. Ví dụ:
+`headers.getFirst("X-Missing")` returns `null`, **not an empty string**. Check for null rather than calling `.equals` on it. Example:
 
 ```java
 String trace = headers.getFirst("X-Trace");
 if (trace == null) {
-    // Header không được gửi.
+    // Header was not sent.
 }
 ```
 
-Đây là snippet. Không ép các headers tùy chọn phải có giá trị trừ khi API contract yêu cầu.
+This is a snippet. Do not force optional headers to be non-null unless your API contract requires them.
 
-### 5.4. Request headers là dữ liệu client cung cấp
+### 5.4. Request Headers Are Client-Provided Data
 
-Một số header là gợi ý/metadata do client tự gửi và **không đáng tin tự thân**. Đừng dùng `X-User-Id` hay `X-Role=admin` làm bằng chứng xác thực. Nếu ứng dụng sau trusted proxy, định nghĩa rõ header nào do proxy ghi đè và proxy nào được tin; không chấp nhận direct untrusted traffic giả mạo forwarded headers.
+Some headers are hints/metadata sent by the client and are **not inherently trustworthy**. Never use `X-User-Id` or `X-Role=admin` as authentication proof. If deployed behind a trusted proxy, explicitly define which headers the proxy overwrites and which proxies are trusted; reject direct untrusted traffic spoofing forwarded headers.
 
-### 5.5. Content-Length và Transfer-Encoding cần xử lý ở tầng HTTP
+### 5.5. Content-Length and Transfer-Encoding Must Be Handled at the HTTP Layer
 
-Server HTTP framework/parser xác định framing cho request body. `getRequestBody()` cung cấp stream các bytes sau framing. Đừng tự parser raw HTTP từ TCP khi đã dùng `HttpExchange`. Đồng thời **không chỉ tin `Content-Length`** để kiểm tra body size: client có thể gửi chunked body, Content-Length có thể thiếu, hoặc proxy/server có policy khác.
+The HTTP server framework/parser determines request body framing. `getRequestBody()` provides the byte stream after framing. Do not manually parse raw HTTP from TCP when using `HttpExchange`. Likewise, **do not rely solely on `Content-Length`** to enforce body size: clients may send chunked bodies, `Content-Length` may be absent, or proxies/servers may have differing policies.
 
-Giới hạn **số bytes thực tế được đọc**, đồng thời có giới hạn HTTP header size, timeouts và front-proxy agreement ở tầng deploy. Request smuggling/desynchronization khi các HTTP intermediaries parse framing khác nhau phải được giải quyết ở HTTP stack/proxy, không chỉ bằng `if(contentLength<MAX)` trong handler.
+Bound the **actual bytes read**, while also enforcing HTTP header size limits, timeouts, and front-proxy alignment at deployment level. Request smuggling/desynchronization when HTTP intermediaries parse framing differently must be addressed at the HTTP stack/proxy level, not merely by `if(contentLength<MAX)` in a handler.
 
-## 6. Đọc body: `getRequestBody()` trả InputStream
+## 6. Reading the Body: `getRequestBody()` Returns an InputStream
 
 ```java
 InputStream input = exchange.getRequestBody();
 ```
 
-Javadoc xác nhận gọi `getRequestBody()` nhiều lần trên cùng exchange trả **cùng stream object**. Nó không “đọc lại từ đầu” sau mỗi lần gọi và không cung cấp JSON parser tự động.
+Javadoc confirms calling `getRequestBody()` multiple times on the same exchange returns the **same stream object**. It does not "rewind and re-read from the beginning" on each call, nor does it provide an automatic JSON parser.
 
-### 6.1. Vì sao `readAllBytes()` không an toàn cho untrusted input?
+### 6.1. Why Is `readAllBytes()` Unsafe for Untrusted Input?
 
-`InputStream.readAllBytes()` có thể cấp phát lớn nếu client gửi body không giới hạn. Một `POST` hàng GB có thể dùng quá nhiều heap. Với endpoint biết giới hạn nhỏ, đọc tối đa `MAX+1`:
+`InputStream.readAllBytes()` can allocate huge buffers if a client sends an unbounded body. A multi-GB `POST` can exhaust heap memory. For endpoints with a small known limit, read at most `MAX+1`:
 
 ```java
 private static final int MAX_BODY_BYTES = 4096;
@@ -280,51 +280,51 @@ try (InputStream input = exchange.getRequestBody()) {
     payload = input.readNBytes(MAX_BODY_BYTES + 1);
 }
 if (payload.length > MAX_BODY_BYTES) {
-    // Trả HTTP 413 thay vì xử lý tiếp.
+    // Return HTTP 413 instead of processing further.
 }
 ```
 
-Đây là snippet; cần imports `InputStream`, `HttpExchange`, và phần trả HTTP status. `readNBytes` có trong Java 17. Kỹ thuật `MAX+1` giúp phân biệt body **đúng giới hạn** với body **lớn hơn giới hạn**, **không** đọc toàn bộ body quá lớn vào memory.
+This is a snippet requiring imports `InputStream`, `HttpExchange`, and HTTP status sending code. `readNBytes` exists in Java 17. The `MAX+1` technique distinguishes a body **at the limit** from a body **exceeding the limit**, **without** reading an entire oversized body into memory.
 
-**Quan trọng:** khi từ chối body quá lớn và đóng request stream trước khi tiêu thụ hết, underlying connection có thể không được tái sử dụng. Javadoc nói đóng input sớm có thể drain/discard một lượng data tùy implementation; đó là chi phí tài nguyên phải tính đến, không phải lý do để đọc hết body GB vào RAM.
+**Important:** when rejecting an oversized body and closing the request stream before fully consuming it, the underlying connection might not be reused. Javadoc notes closing input early may drain/discard some data depending on the implementation; that is a resource cost to account for, not a reason to read multi-GB bodies into RAM.
 
-### 6.2. Content-Length không quyết định body bytes thực đọc
+### 6.2. Content-Length Does Not Dictate Actual Bytes Read
 
-`Content-Length` là metadata của HTTP framing khi có, nhưng **không được dùng làm bộ giới hạn duy nhất**. Ví dụ `Transfer-Encoding: chunked` hoặc cấu hình intermediary khác có thể không có độ dài cố định. Trong handler, sau khi HTTP stack giải quyết framing, đếm bytes **từ InputStream**.
+`Content-Length` is HTTP framing metadata when present, but **must not be used as the sole limiter**. For example, `Transfer-Encoding: chunked` or intermediary configurations may have no fixed length. In the handler, after the HTTP stack resolves framing, count bytes **from the InputStream**.
 
-Có thể dùng Content-Length làm tín hiệu từ chối sớm một request rõ ràng quá lớn, nhưng vẫn phải giới hạn streaming reads và thiết lập server/proxy max body size.
+You may use `Content-Length` as an early-rejection hint for obviously oversized requests, but you must still bound streaming reads and set server/proxy max body sizes.
 
-### 6.3. Byte length khác character length
+### 6.3. Byte Length Differs from Character Length
 
-`"đ"` thường chiếm nhiều UTF-8 bytes dù là một Unicode character. Emoji như `🌏` chiếm 4 UTF-8 bytes. `String.length()` trong Java đếm UTF-16 code units, **không phải** HTTP body bytes. Vì vậy hạn mức upload luôn cần đơn vị rõ: bytes, characters, JSON nodes hay tổng tài nguyên.
+`"đ"` takes multiple UTF-8 bytes even though it is one Unicode character. An emoji like `🌏` takes 4 UTF-8 bytes. `String.length()` in Java counts UTF-16 code units, **not** HTTP body bytes. Upload quotas must therefore specify clear units: bytes, characters, JSON nodes, or total resources.
 
-Fixture dùng:
+The fixture uses:
 
 ```java
 TEXT.getBytes(StandardCharsets.UTF_8).length
 ```
 
-để kiểm tra **số bytes** được đọc tương ứng với ký tự Unicode ban đầu.
+to verify the **byte count** read matches the original Unicode text.
 
-## 7. Content-Type và chọn cách decode body
+## 7. Content-Type and Choosing How to Decode the Body
 
-Trước khi diễn giải payload thành text, đọc `Content-Type`:
+Before interpreting a payload as text, read `Content-Type`:
 
 ```java
 String contentType = exchange.getRequestHeaders()
         .getFirst("Content-Type");
 ```
 
-Một endpoint `POST /api/echo/` trong ví dụ chỉ chấp nhận:
+The `POST /api/echo/` endpoint in the example accepts only:
 
-- `text/plain` (quy ước của **endpoint này** là UTF-8).
-- `text/plain; charset=UTF-8` (có thể khác chữ hoa/thường và khoảng trắng đơn giản).
+- `text/plain` (this **endpoint's convention** is UTF-8).
+- `text/plain; charset=UTF-8` (allowing simple case and whitespace variations).
 
-Những media types khác hoặc thiếu Content-Type được trả `415`. Đây là **API contract do ví dụ định nghĩa**; không có nghĩa HTTP chuẩn bắt buộc mọi `POST` phải chứa Content-Type hay body. Bài cố tình giới hạn để dễ kiểm tra, không phải một media type parser đầy đủ.
+Other media types or missing `Content-Type` receive `415`. This is an **example-defined API contract**; standard HTTP does not mandate that every `POST` have a `Content-Type` or body. The lesson narrows it intentionally for easy verification, not as a full media-type parser.
 
-### 7.1. Vì sao không áp `new String(bytes, UTF_8)` khi cần từ chối data sai?
+### 7.1. Why Avoid `new String(bytes, UTF_8)` When Invalid Bytes Must Be Rejected?
 
-Một số convenience decoders có thể **thay bytes sai bằng replacement character** thay vì báo lỗi. Nếu API yêu cầu UTF-8 hợp lệ, dùng:
+Some convenience decoders **replace invalid bytes with a replacement character** instead of failing. If an API requires valid UTF-8, use:
 
 ```java
 String text;
@@ -340,32 +340,32 @@ try {
 }
 ```
 
-Đây là snippet dùng `java.nio.ByteBuffer`, `java.nio.charset`; biến `payload` là `byte[]` đã giới hạn kích thước. `REPORT` ngăn việc âm thầm coi một byte sequence lỗi là input hợp lệ.
+This snippet uses `java.nio.ByteBuffer` and `java.nio.charset`; `payload` is a size-bounded `byte[]`. `REPORT` prevents silently treating malformed byte sequences as valid input.
 
-### 7.2. Content-Type có nhiều tham số hơn ví dụ
+### 7.2. Content-Type Can Have More Parameters Than the Example
 
-Một Content-Type thực tế có thể chứa quoted parameters, whitespace và các tham số bổ sung. Demo dùng **so khớp hẹp** để chấp nhận đúng hai dạng dễ hiểu, không cố tự viết một general HTTP media type parser bằng `split(";")` tùy tiện. Với production, dùng parser có test đầy đủ theo HTTP standards và cấu hình charset policy rõ ràng.
+A real `Content-Type` can contain quoted parameters, whitespace, and additional attributes. The demo uses **narrow matching** to accept two straightforward forms rather than trying to write a general HTTP media-type parser via naive `split(";")`. In production, use a well-tested parser adhering to HTTP standards with a clear charset policy.
 
-### 7.3. JSON, form, multipart, binary cần parser khác
+### 7.3. JSON, Form, Multipart, and Binary Need Different Parsers
 
-- `application/json`: dùng JSON parser đã được lựa chọn, bảo vệ depth, số token và input size. JDK `java.xml` không phải JSON parser.
-- `application/x-www-form-urlencoded`: decode theo form conventions; `+` có thể là khoảng trắng. Không dùng cách đó để decode URI path.
-- `multipart/form-data`: parsing boundary, file quotas, filename policy, file scanning và storage isolation là chủ đề riêng; không biến raw body thành String rồi tách ngẫu nhiên.
-- `application/octet-stream`: giữ bytes, xử lý binary stream, không tự decode UTF-8.
-- `Content-Encoding: gzip`: nếu hỗ trợ giải nén, cần giới hạn **bytes sau giải nén** và tỷ lệ nén để tránh zip bombs; demo không hỗ trợ request compression.
+- `application/json`: use a chosen JSON parser, guarding depth, token count, and input size. JDK `java.xml` is not a JSON parser.
+- `application/x-www-form-urlencoded`: decode per form conventions; `+` can mean space. Do not use that method to decode URI paths.
+- `multipart/form-data`: boundary parsing, file quotas, filename policies, file scanning, and storage isolation are separate topics; do not convert the raw body to a String and split arbitrarily.
+- `application/octet-stream`: keep raw bytes, process as a binary stream, do not auto-decode as UTF-8.
+- `Content-Encoding: gzip`: if decompression is supported, bound **decompressed bytes** and compression ratios to prevent zip bombs; the demo does not support request compression.
 
-Trọng tâm bài là **đọc method, URI, header và body** một cách đúng, trước khi lựa chọn parser nghiệp vụ.
+The focus of this lesson is **reading method, URI, headers, and body** properly before choosing a business parser.
 
-## 8. Phản hồi HTTP: status, headers và output stream
+## 8. HTTP Response: Status, Headers, and Output Stream
 
-Sau khi đọc/validate request, handler cần gửi response. Trình tự Javadoc:
+After reading/validating the request, the handler must send a response. Javadoc order:
 
-1. `getResponseHeaders()` để đặt `Content-Type` và các headers khác.
+1. `getResponseHeaders()` to set `Content-Type` and other headers.
 2. `sendResponseHeaders(status, responseLength)`.
-3. `getResponseBody()`, ghi bytes.
-4. Đóng response stream và exchange.
+3. `getResponseBody()`, write bytes.
+4. Close the response stream and exchange.
 
-Helper đầy đủ về response (snippet trong class đã import):
+Complete response helper (snippet inside a class with imports):
 
 ```java
 private static void respond(HttpExchange exchange, int status, String message)
@@ -381,74 +381,74 @@ private static void respond(HttpExchange exchange, int status, String message)
 }
 ```
 
-Helper dùng body **không rỗng** trong fixture. Nếu muốn trả response không có body, đặc biệt `204 No Content`, `304 Not Modified` hoặc `HEAD`, hãy theo đúng contract của `sendResponseHeaders` và HTTP semantics; **đừng coi `responseLength=0` là luôn “no body”**. Trong `HttpExchange`, length 0 có nghĩa xử lý transfer-encoded/chunked response với khả năng có body, còn negative length cho trường hợp không có response body. Với fixed-length body phải ghi **đúng số bytes** đã khai báo; thiếu/thừa bytes có thể abort exchange.
+This helper uses a **non-empty** body in the fixture. If you need to return a no-body response—especially `204 No Content`, `304 Not Modified`, or `HEAD`—follow the `sendResponseHeaders` contract and HTTP semantics; **do not assume `responseLength=0` always means "no body"**. In `HttpExchange`, length `0` selects transfer-encoded/chunked responses capable of carrying a body, while a negative length means no response body. For fixed-length bodies, write the **exact** number of declared bytes; fewer or more bytes can abort the exchange.
 
-### 8.1. Response Content-Type phải phù hợp bytes
+### 8.1. Response Content-Type Must Match the Bytes
 
-Ví dụ ghi UTF-8 bytes và đặt `text/plain; charset=UTF-8` nhất quán. Không nhận request Content-Type là `application/json` nhưng gửi chuỗi plain text tự xưng JSON.
+The example writes UTF-8 bytes and sets `text/plain; charset=UTF-8` consistently. Never receive a request with `Content-Type: application/json` and send plain text claiming to be JSON.
 
-### 8.2. `getRequestHeaders()` và `getResponseHeaders()` khác tính mutable
+### 8.2. `getRequestHeaders()` and `getResponseHeaders()` Differ in Mutability
 
-Request headers từ `exchange.getRequestHeaders()` **immutable**, response headers từ `exchange.getResponseHeaders()` **mutable**. Muốn đặt `Allow` khi `405` hoặc `Content-Type` thì sửa response headers **trước `sendResponseHeaders`**.
+Request headers from `exchange.getRequestHeaders()` are **immutable**; response headers from `exchange.getResponseHeaders()` are **mutable**. To set `Allow` on `405` or `Content-Type`, modify response headers **before `sendResponseHeaders`**.
 
-### 8.3. Đóng streams/exchange
+### 8.3. Closing Streams and Exchange
 
-Theo Java SE 26, `HttpExchange` implements `AutoCloseable`, nên có thể viết:
+In Java SE 26, `HttpExchange` implements `AutoCloseable`, so you can write:
 
 ```java
 @Override
 public void handle(HttpExchange exchange) throws IOException {
     try (exchange) {
-        // Đọc method/URI/headers/body và gửi response...
+        // Read method/URI/headers/body and send response...
     }
 }
 ```
 
-Đây là snippet cần nằm trong một `HttpHandler`. `close()` kết thúc exchange; Javadoc lưu ý nên tiêu thụ request body khi cần tái sử dụng connection. Demo cũng đóng request `InputStream` và response `OutputStream` riêng với try-with-resources, rồi đóng exchange nhằm không bỏ tài nguyên khi có exception.
+This snippet belongs inside an `HttpHandler`. `close()` ends the exchange; Javadoc notes the request body should be consumed when connection reuse is desired. The demo also closes the request `InputStream` and response `OutputStream` explicitly via try-with-resources, then closes the exchange to prevent resource leaks on exceptions.
 
-**Một HTTP handler phải gửi response thành công hoặc kết thúc exchange**, không bỏ mặc stream mở. Khi đã bắt đầu gửi response thì không thể đơn giản đổi status từ 200 sang 500 sau khi bytes đã được gửi; xử lý lỗi và validation **trước** khi gọi `sendResponseHeaders` càng nhiều càng tốt.
+**An HTTP handler must either send a response or terminate the exchange**, never leaving streams open. Once response sending has started, you cannot simply change status 200 to 500 after bytes have been written; perform error handling and validation **before** calling `sendResponseHeaders` whenever possible.
 
-## 9. Thiết kế endpoint đọc request trong ví dụ
+## 9. Designing the Request-Reading Endpoint in the Example
 
-Fixture sử dụng hai contexts:
+The fixture uses two contexts:
 
-| Context | Method cho phép | Mục đích |
+| Context | Allowed Method | Purpose |
 | --- | --- | --- |
-| `/api/echo/` | `POST` | Đọc method, URI, request headers, body; trả lại dữ liệu quan sát được bằng text |
-| `/health` | `GET` | Kiểm tra server và minh họa method/query |
-| `/unknown` | Không đăng ký | JDK server trả 404 |
+| `/api/echo/` | `POST` | Read method, URI, request headers, body; return observed data as text |
+| `/health` | `GET` | Health check and illustrate method/query |
+| `/unknown` | Unregistered | JDK server returns 404 |
 
-Mọi traffic chạy qua `127.0.0.1` với port do hệ điều hành cấp. Bản thân server không được cung cấp API public. Tests kiểm tra status từ các HTTP requests thực bằng `java.net.http.HttpClient`, không chỉ gọi handler như một hàm Java với mock data.
+All traffic runs over `127.0.0.1` with an OS-assigned port. The server itself provides no public API. Tests verify status codes using real HTTP requests via `java.net.http.HttpClient`, rather than merely calling the handler as a Java method with mock data.
 
-### 9.1. Contract của `POST /api/echo/`
+### 9.1. Contract of `POST /api/echo/`
 
-- Method phải là POST, nếu không trả **405** và `Allow: POST`.
-- Content-Type phải là `text/plain` hoặc `text/plain; charset=UTF-8` theo policy demo; nếu không trả **415**.
-- Body tối đa **4096 bytes**; đọc tối đa 4097 bytes để xác định vượt giới hạn, trả **413** nếu cần.
-- UTF-8 phải hợp lệ; nếu không trả **400**.
-- Trả response text chứa method, raw/decoded path, raw/decoded query, header `X-Trace` đầu tiên, số giá trị header đó, tình trạng missing header, số bytes body và text sau decode.
-- Không render text input của người dùng dưới dạng HTML hoặc SQL; response là `text/plain` cùng `nosniff` nhằm giữ rõ context.
+- Method must be `POST`; otherwise return **405** and `Allow: POST`.
+- `Content-Type` must be `text/plain` or `text/plain; charset=UTF-8` per demo policy; otherwise return **415**.
+- Body max **4096 bytes**; read up to 4097 bytes to detect exceeding the limit, returning **413** if needed.
+- UTF-8 must be valid; otherwise return **400**.
+- Return text response containing method, raw/decoded path, raw/decoded query, first `X-Trace` header, count of values for that header, missing-header status, body byte count, and decoded text.
+- Do not render user text input as HTML or SQL; response is `text/plain` with `nosniff` to keep context clear.
 
-**Giới hạn minh họa:** Endpoint echo cố tình phản hồi dữ liệu nhận được để dạy API; không nên log/echo toàn bộ headers hoặc body của request thật trong production, vì có thể chứa credentials, personal data hoặc secrets.
+**Demonstration limitation:** the echo endpoint intentionally echoes received data to teach the API; never log or echo full headers or bodies of real requests in production, as they may contain credentials, personal data, or secrets.
 
-### 9.2. Lý do kiểm tra số bytes thật
+### 9.2. Why Check Actual Byte Count
 
-Một client gửi `Content-Length` không cần xuất hiện trong application code mới đọc được `getRequestBody`. HTTP stack làm việc với request framing. Limit cần bảo vệ process heap **kể cả khi Content-Length vắng mặt**. 4096 chỉ là giá trị cho fixture; production phải định nghĩa theo use case, memory budget và API contract.
+A client sending `Content-Length` does not require application code to inspect it just to read `getRequestBody`. The HTTP stack handles request framing. The limit must protect process heap **even when `Content-Length` is absent**. `4096` is just a fixture value; production must define limits based on use case, memory budget, and API contract.
 
-### 9.3. Quy tắc fail-fast và leak-safe
+### 9.3. Fail-Fast and Leak-Safe Rules
 
-Handler kiểm tra method/media type trước khi materialize body, sau đó giới hạn bytes, rồi decode chặt. Mọi nhánh lỗi đều gọi helper phản hồi và kết thúc trong scope `try (exchange)`. Vì lỗi method/media type có thể không đọc hết body, connection đó có thể không được tái sử dụng; đây là trade-off được Javadoc mô tả.
+The handler checks method/media type before materializing the body, then bounds bytes, then decodes strictly. Every error branch calls the response helper and completes within the `try (exchange)` scope. Because method/media type errors may not consume the entire body, that connection might not be reused; this trade-off is documented in the Javadoc.
 
-## 10. Chương trình Java 17+ chạy độc lập, có integration tests thật
+## 10. Standalone Java 17+ Program with Real Integration Tests
 
-Tạo một file tên **`MiniHttpRequestDemo.java`** và sao chép chính xác mã sau. Chương trình dùng hai modules có sẵn trong JDK:
+Create a file named **`MiniHttpRequestDemo.java`** and copy the exact code below. The program uses two modules built into the JDK:
 
-- `jdk.httpserver` cho `HttpServer`/`HttpExchange`.
-- `java.net.http` cho `HttpClient`/`HttpRequest`/`HttpResponse`.
+- `jdk.httpserver` for `HttpServer`/`HttpExchange`.
+- `java.net.http` for `HttpClient`/`HttpRequest`/`HttpResponse`.
 
-Không cần Maven, Spring Boot, servlet, database hay Internet. Server chỉ bind local loopback và được dừng sau khi kiểm thử. Các assertions in kết quả ổn định, không hardcode port ngẫu nhiên.
+No Maven, Spring Boot, servlets, database, or Internet access is required. The server binds local loopback only and shuts down after testing. Assertions print deterministic results without hardcoding random ports.
 
-### 10.1. Toàn bộ mã nguồn `MiniHttpRequestDemo.java`
+### 10.1. Full Source Code `MiniHttpRequestDemo.java`
 
 ```java
 import com.sun.net.httpserver.Headers;
@@ -720,18 +720,18 @@ public final class MiniHttpRequestDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compiling and Running
 
-Tại thư mục chứa file `MiniHttpRequestDemo.java`:
+In the directory containing `MiniHttpRequestDemo.java`:
 
 ```bash
 javac --release 17 MiniHttpRequestDemo.java
 java MiniHttpRequestDemo
 ```
 
-Không cần thêm `--add-exports`, không dùng class `sun.*`. Trên JDK 17+ tiêu chuẩn có module `jdk.httpserver`, ví dụ trên class path biên dịch và chạy thành công. Nếu ứng dụng dùng named modules, khai báo `requires jdk.httpserver;` và `requires java.net.http;`. Nếu môi trường CI hạn chế loopback socket, integration test có thể bị chặn bởi sandbox, không phải lỗi cú pháp Java.
+No `--add-exports` is needed, and no `sun.*` classes are used. On a standard JDK 17+ with the `jdk.httpserver` module, the classpath example compiles and runs successfully. If the application uses named modules, declare `requires jdk.httpserver;` and `requires java.net.http;`. If a CI environment restricts loopback sockets, the integration test may be blocked by the sandbox, not by a Java syntax error.
 
-### 10.3. Stdout chính xác đã chạy trên OpenJDK 24
+### 10.3. Exact Stdout Executed on OpenJDK 24
 
 ```text
 ephemeralPortAssigned=true
@@ -767,335 +767,335 @@ emptyBodyAccepted=true
 emptyBodyCountZero=true
 ```
 
-**31/31 assertions PASS.** Mỗi dòng chỉ in khi điều kiện đúng; method `check` ném `AssertionError` nếu có test sai. Chương trình đã được biên dịch bằng `javac --release 17` và thực thi thật trên **OpenJDK 24** qua loopback socket, không phải stdout giả lập hay số liệu được tự suy đoán. Port do OS cấp là ngẫu nhiên nên cố tình không in số port để stdout ổn định.
+**31/31 assertions PASS.** Each line prints only when the condition holds; `check` throws `AssertionError` if any test fails. The program was compiled with `javac --release 17` and actually executed on **OpenJDK 24** over a loopback socket, not simulated stdout or guessed figures. The OS-assigned port is random, so the port number is intentionally omitted for stable stdout.
 
-### 10.4. Giải thích nhóm kiểm thử
+### 10.4. Explanation of Test Groups
 
-| Assertion | Kiểm chứng |
+| Assertion | Verification |
 | --- | --- |
-| `ephemeralPortAssigned` | Server thật được bind đến một port lớn hơn 0 |
-| `postStatus200` | POST hợp lệ được xử lý thành công |
-| `methodRead` | Handler nhận đúng `POST` |
-| `rawPathPreserved` | URI raw path vẫn chứa `%C4%91` |
-| `decodedPath` | `getPath` trả ký tự Unicode `đ` |
-| `rawQueryPreserved` | Query raw giữ `%20` và `%2B` |
-| `decodedQuery` | URI query decode thành `Mai Anh` và `a+b` |
-| `headerCaseInsensitive` | `getFirst` tìm được `X-Trace` dù dùng mixed-case key |
-| `duplicateHeaderValues` | `Headers.get` có hai values cho X-Trace |
-| `missingHeaderNull` | Header vắng mặt trả null |
-| `getRequestBodySameStream` | Hai lần gọi getRequestBody trả đúng cùng stream object |
-| `unicodeBodyRoundTrip` | Body tiếng Việt/emoji được đọc và trả đúng nguyên văn |
-| `bodyBytesUtf8NotChars` | Đếm **bytes UTF-8**, không dùng `String.length` |
-| `responseUtf8ContentType` | Response body UTF-8 có Content-Type nhất quán |
-| `responseNoSniff` | Response đặt X-Content-Type-Options |
-| `healthStatus200`, `healthGetMethod` | GET /health hoạt động |
-| `healthRawQuery` | Health handler đọc raw query |
-| `wrongMethod405`, `allowPost` | GET tới POST endpoint bị từ chối với Allow: POST |
-| `healthPost405`, `healthAllowsGet` | POST tới health bị từ chối với Allow: GET |
-| `unknownPath404` | Context không tồn tại nhận HTTP 404 |
-| `unsupportedMedia415` | application/json bị endpoint text/plain từ chối |
-| `missingMedia415` | Endpoint buộc Content-Type, không có trả 415 |
-| `invalidUtf8Rejected400` | CharsetDecoder REPORT từ chối byte UTF-8 sai |
-| `oversizedBody413` | Body 4097 bytes vượt limit 4096 |
-| `exactLimitAccepted`, `exactLimitByteCount` | Body đúng 4096 bytes vẫn được chấp nhận |
-| `emptyBodyAccepted`, `emptyBodyCountZero` | POST text/plain có body rỗng vẫn xử lý hợp lệ |
+| `ephemeralPortAssigned` | Real server bound to a port greater than 0 |
+| `postStatus200` | Valid POST handled successfully |
+| `methodRead` | Handler received `POST` |
+| `rawPathPreserved` | URI raw path still contains `%C4%91` |
+| `decodedPath` | `getPath` returns Unicode character `đ` |
+| `rawQueryPreserved` | Raw query retains `%20` and `%2B` |
+| `decodedQuery` | URI query decodes to `Mai Anh` and `a+b` |
+| `headerCaseInsensitive` | `getFirst` finds `X-Trace` even with mixed-case key |
+| `duplicateHeaderValues` | `Headers.get` has two values for `X-Trace` |
+| `missingHeaderNull` | Absent header returns null |
+| `getRequestBodySameStream` | Two calls to `getRequestBody` return the exact same stream object |
+| `unicodeBodyRoundTrip` | Vietnamese/emoji body read and returned verbatim |
+| `bodyBytesUtf8NotChars` | Counts **UTF-8 bytes**, not `String.length` |
+| `responseUtf8ContentType` | UTF-8 response body has consistent `Content-Type` |
+| `responseNoSniff` | Response sets `X-Content-Type-Options` |
+| `healthStatus200`, `healthGetMethod` | `GET /health` works |
+| `healthRawQuery` | Health handler reads raw query |
+| `wrongMethod405`, `allowPost` | GET to POST endpoint rejected with `Allow: POST` |
+| `healthPost405`, `healthAllowsGet` | POST to health rejected with `Allow: GET` |
+| `unknownPath404` | Non-existent context receives HTTP 404 |
+| `unsupportedMedia415` | `application/json` rejected by `text/plain` endpoint |
+| `missingMedia415` | Endpoint requires `Content-Type`; missing returns 415 |
+| `invalidUtf8Rejected400` | `CharsetDecoder` `REPORT` rejects invalid UTF-8 bytes |
+| `oversizedBody413` | 4097-byte body exceeds 4096 limit |
+| `exactLimitAccepted`, `exactLimitByteCount` | Exact 4096-byte body is accepted |
+| `emptyBodyAccepted`, `emptyBodyCountZero` | `POST text/plain` with empty body processes validly |
 
-**Không suy rộng:** 31 tests chứng minh behavior trong môi trường Java/HTTP client/server được kiểm thử. Chúng không kiểm tra TLS, authentication, proxy traversal, max concurrent connections, header count limits, multipart parser, JSON validation hoặc deployment Internet public. Đó là các chính sách riêng bắt buộc với hệ thống thật.
+**Do not overgeneralize:** The 31 tests prove behavior in the tested Java/HTTP client/server environment. They do not test TLS, authentication, proxy traversal, max concurrent connections, header count limits, multipart parsers, JSON validation, or public Internet deployment. Those are separate policies required in real systems.
 
-## 11. Đọc request body đúng trách nhiệm tài nguyên
+## 11. Reading Request Body with Resource Responsibility
 
-### 11.1. Stream có lifecycle gắn với exchange
+### 11.1. Stream Lifecycle Tied to the Exchange
 
-`HttpExchange.getRequestBody()` cung cấp InputStream của **một request**. Đọc/đóng stream theo exchange, không lưu lại sang worker khác sau khi handler kết thúc. Javadoc khuyến nghị tiêu thụ toàn bộ request body trước khi đóng để connection có cơ hội được tái sử dụng, nhưng nếu body quá lớn hoặc client bất thường, app cần **từ chối sớm và giải phóng tài nguyên** thay vì đọc vô hạn.
+`HttpExchange.getRequestBody()` provides the `InputStream` for **one request**. Read and close the stream per exchange; do not hold onto it across workers after the handler finishes. Javadoc recommends consuming the entire request body before closing so the connection has a chance to be reused, but if the body is too large or the client misbehaves, the app should **reject early and release resources** instead of reading endlessly.
 
-### 11.2. Chunked requests
+### 11.2. Chunked Requests
 
-HTTP/1.1 có framing với `Transfer-Encoding: chunked`. Handler không phải tự đọc các dòng kích thước chunk từ InputStream; HTTP server implementation đã xử lý framing. Dữ liệu mà app nhận qua `getRequestBody()` là body content stream. Phần mềm cũng phải kiểm soát end-of-body, timeouts và lỗi client ngắt kết nối.
+HTTP/1.1 supports framing with `Transfer-Encoding: chunked`. Handlers do not have to manually parse chunk-size lines from the `InputStream`; the HTTP server implementation handles framing. The data received from `getRequestBody()` is the body content stream. Software must still manage end-of-body, timeouts, and client disconnection errors.
 
-**Đừng** đọc từ socket TCP trực tiếp ở tầng ứng dụng nếu đã dùng `HttpExchange`, vì sẽ dễ tạo hai HTTP parsers có logic mâu thuẫn.
+**Do not** read directly from the TCP socket at the application layer when using `HttpExchange`, as it easily creates two conflicting HTTP parsers.
 
-### 11.3. Request stream có thể lỗi giữa chừng
+### 11.3. Request Stream May Fail Mid-Way
 
-`readNBytes` có thể ném `IOException` nếu client reset connection, timeout hoặc transport lỗi. Sau khi response đã bắt đầu, việc trả một status khác có thể không còn khả thi. Do đó phân tách nhận/validate body với xuất response và xử lý I/O exceptions ở tầng server/monitoring.
+`readNBytes` can throw `IOException` if the client resets the connection, times out, or encounters a transport error. Once the response has started, returning a different status may no longer be feasible. Therefore, separate receiving/validating the body from sending the response, and handle I/O exceptions at the server/monitoring layer.
 
-### 11.4. Không đọc lần thứ hai như một stream mới
+### 11.4. Do Not Read a Second Time as a Fresh Stream
 
-`getRequestBody()` nhiều lần trả cùng object. Nếu bạn đã tiêu thụ 100 bytes rồi gọi lại, đó **không** reset offset. Nếu cần xử lý nhiều lượt và body nhỏ, có thể lưu `byte[]` sau khi đã giới hạn bytes; nếu body lớn, thiết kế streaming parser với một pass thay vì cache tùy tiện.
+Calling `getRequestBody()` multiple times returns the same object. If you already consumed 100 bytes and call it again, it does **not** reset the offset. If multiple passes are needed on a small body, store the size-bounded `byte[]`; for large bodies, design a single-pass streaming parser rather than arbitrary caching.
 
-## 12. Bảo mật khi đọc method, URI, header và body
+## 12. Security When Reading Method, URI, Headers, and Body
 
-| Ranh giới | Nguy cơ | Hướng xử lý |
+| Boundary | Risk | Mitigation |
 | --- | --- | --- |
-| Method | Endpoint nhận method ngoài ý muốn | Allowlist method theo route, trả 405 + Allow |
-| URI raw/decoded path | Encoded slash, traversal, double decode | Decode đúng một lần, validate segments, canonical containment |
-| Query | Duplicate params, encoded values, secrets trong logs | Parser/size limit, privacy policy |
-| Headers | Spoofed roles/forwarded host, nhiều giá trị | Trust proxy đúng scope, validate duplicates |
-| Content-Length | Thiếu/sai/khác với proxy framing | Giới hạn bytes thật, reverse-proxy hardening |
-| Content-Type | Nhầm binary/JSON thành UTF-8 plain text | Media type allowlist, charset policy |
-| Body | Memory exhaustion, slow uploads | Body byte limit, timeouts, concurrency quotas |
-| Text decoding | Invalid UTF-8 silently replaced | CharsetDecoder REPORT |
-| Response | Data leak, MIME sniff, reflection | Giới hạn echo/log, Content-Type, nosniff |
-| Network | Exposed test server ngoài mạng | Bind loopback cho demo; HTTPS/auth/ACL cho public |
-| Thread pool | Blocking reads giữ threads | Bounded concurrency, timeouts, metrics |
-| Request logging | Tokens/personal info trong path/headers/body | Redaction, structured logging, retention policy |
+| Method | Endpoint accepts unintended methods | Per-route method allowlist; return 405 + `Allow` |
+| URI raw/decoded path | Encoded slashes, traversal, double decode | Decode once, validate segments, canonical containment |
+| Query | Duplicate params, encoded values, secrets in logs | Parser/size limits, privacy policy |
+| Headers | Spoofed roles/forwarded host, multiple values | Scope proxy trust properly, validate duplicates |
+| Content-Length | Missing/wrong/differs from proxy framing | Bound actual bytes, reverse-proxy hardening |
+| Content-Type | Mistaking binary/JSON for UTF-8 plain text | Media type allowlist, charset policy |
+| Body | Memory exhaustion, slow uploads | Body byte limits, timeouts, concurrency quotas |
+| Text decoding | Invalid UTF-8 silently replaced | `CharsetDecoder` `REPORT` |
+| Response | Data leak, MIME sniff, reflection | Restrict echo/logging, `Content-Type`, `nosniff` |
+| Network | Test server exposed to network | Bind loopback for demos; HTTPS/auth/ACLs for public |
+| Thread pool | Blocking reads hold threads | Bounded concurrency, timeouts, metrics |
+| Request logging | Tokens/PII in path/headers/body | Redaction, structured logging, retention policy |
 
-### 12.1. Không tin `X-Forwarded-*` vô điều kiện
+### 12.1. Do Not Trust `X-Forwarded-*` Unconditionally
 
-Client có thể tự gửi `X-Forwarded-For`, `X-Forwarded-Host` hoặc `Forwarded`. Nếu ứng dụng deploy sau proxy, phải xác định proxy đáng tin và cho phép proxy **ghi đè/xóa** các headers do client cung cấp. Không dùng các giá trị đó để quyết định quyền hoặc redirect khi không có trust boundary.
+Clients can send their own `X-Forwarded-For`, `X-Forwarded-Host`, or `Forwarded`. If deployed behind a proxy, identify trusted proxies and ensure the proxy **overwrites/strips** client-supplied headers. Never use those values for authorization decisions or redirects without a trust boundary.
 
-### 12.2. Không tin `Host` để xác định quyền
+### 12.2. Do Not Trust `Host` for Authorization
 
-Host header có thể bị gửi theo ý client, và server behind load balancer có routing riêng. Nếu backend dùng Host để xác định tenant, phải có validation với danh sách domains/tenants đã cấu hình và bảo đảm gateway kiểm soát header. Không dùng raw Host cho reset-password links hoặc absolute redirects.
+The `Host` header can be supplied arbitrarily by a client, and servers behind load balancers have separate routing. If a backend uses `Host` to identify a tenant, validate it against a configured domain/tenant allowlist and ensure the gateway controls the header. Never use raw `Host` for password-reset links or absolute redirects.
 
-### 12.3. Hạn chế query/body logs
+### 12.3. Restrict Query/Body Logging
 
-Request có thể chứa email, token, auth credentials, số tài khoản, file nhạy cảm. Đừng log toàn bộ URI hoặc body một cách mặc định ở production. Nếu cần debugging, có thể log method, **route template**, status code, duration và correlation ID không nhạy cảm.
+Requests may contain emails, tokens, auth credentials, account numbers, or sensitive files. Do not log full URIs or bodies by default in production. When debugging is needed, log the method, **route template**, status code, duration, and non-sensitive correlation ID.
 
-### 12.4. HTTP request smuggling không được sửa bằng string parsing đơn giản
+### 12.4. HTTP Request Smuggling Cannot Be Fixed with Simple String Parsing
 
-Khi client, reverse proxy và backend không thống nhất cách xử lý `Content-Length` và `Transfer-Encoding`, có thể xảy ra HTTP desynchronization. Handler JDK được cung cấp **parsed request**; ứng dụng không nên tự tái diễn giải framing bằng vài phép tách chuỗi. Cần chọn HTTP server/proxy stacks đã được cập nhật, cấu hình chúng nhất quán, chặn request framing ambiguous và kiểm thử hạ tầng.
+When clients, reverse proxies, and backends disagree on how to interpret `Content-Length` and `Transfer-Encoding`, HTTP desynchronization can occur. JDK handlers receive a **parsed request**; applications should not re-interpret framing with ad-hoc string splitting. Use updated HTTP server/proxy stacks, configure them consistently, block ambiguous framing, and test the infrastructure.
 
-### 12.5. Content-type sniffing và injection
+### 12.5. Content-Type Sniffing and Injection
 
-Nếu phản hồi echo chứa text người dùng, hãy dùng đúng `text/plain; charset=UTF-8` và `X-Content-Type-Options: nosniff`. Nếu render HTML, cần **output encoding phù hợp HTML context**, CSP và những kiểm soát khác — không chỉ thêm `nosniff` rồi nghĩ đã chặn mọi XSS.
+If an echo response contains user text, use `text/plain; charset=UTF-8` and `X-Content-Type-Options: nosniff`. If rendering HTML, use **HTML-context-appropriate output encoding**, CSP, and additional controls—do not just add `nosniff` and assume all XSS is prevented.
 
-### 12.6. Simple server không phải production platform
+### 12.6. A Minimal Server Is Not a Production Platform
 
-`HttpServer` có giá trị cho công cụ nhỏ và học API, nhưng một dịch vụ Internet public cần TLS và rotation, authentication, authorization, request size/time limits ở nhiều tầng, proxy/load balancer policy, observability, graceful shutdown, overload handling, HTTP protocol/security updates, và integration/regression testing. Không mặc định những tính năng đó đã có chỉ vì `HttpServer` chạy được.
+`HttpServer` is valuable for small tools and learning the API, but a public Internet service requires TLS and rotation, authentication, authorization, multi-layer request size/time limits, proxy/load balancer policies, observability, graceful shutdown, overload handling, HTTP protocol/security updates, and integration/regression testing. Do not assume those capabilities exist simply because `HttpServer` runs.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao sai | Điều chỉnh |
+| Mistake | Why It Is Wrong | Correction |
 | --- | --- | --- |
-| Chỉ đọc URI mà bỏ method | GET và POST khác semantics | `getRequestMethod` trước dispatch |
-| Trả HTTP 200 cho mọi lỗi | Client không biết request đã fail | Trả status phù hợp |
-| Trả 404 thay vì 405 cho method không được phép | Endpoint có tồn tại | `405` và header `Allow` |
-| `getRequestURI().toString()` rồi tự cắt mọi thành phần | Có encoding/query/authority nuances | Dùng `URI.getRawPath/getPath/getRawQuery` |
-| Decode URI path hai lần | Có thể tạo traversal và segment confusion | Decode đúng một lần, validate path |
-| Dùng URLDecoder cho mọi URL path | `+` semantics của form khác URI path | Chỉ dùng đúng form context |
-| Cho rằng query đã là map | `URI` không parse key/value | Parser query với duplicate policy |
-| Dùng Host/X-Forwarded-* làm auth bằng chứng | Client có thể giả mạo | Trusted proxy + allowlist |
-| Cho rằng header names case-sensitive | HTTP fields không như vậy | `Headers` hỗ trợ case-insensitive |
-| Dùng getFirst cho security header có duplicates mơ hồ | Có thể bỏ qua giá trị khác | Validate count/value theo header semantics |
-| Sửa request Headers | Immutable | Sửa response Headers nếu cần |
-| Coi body là Java String sẵn có | InputStream chứa bytes | Xác định Content-Type/charset trước |
-| `readAllBytes()` với untrusted input | OOM với payload lớn | Bounded reads hoặc streaming parser |
-| Dựa duy nhất vào Content-Length | Có request framing khác/không có length | Đếm bytes thực |
-| Dùng String.length để áp byte limit | UTF-8 bytes khác UTF-16 code units | Byte-size limit trên InputStream |
-| `new String(bytes, UTF_8)` khi phải reject sai bytes | Có thể replace malformed input | CharsetDecoder REPORT |
-| Decode JSON như text rồi coi là object validated | JSON có schema/parser riêng | JSON parser + size/depth limit |
-| Nhầm text/plain với multipart/binary | Sai media type | Chọn parser theo Content-Type |
-| Chỉ gửi body, không sendResponseHeaders | Sai vòng đời HttpExchange | Headers → sendResponseHeaders → body |
-| Quên đóng OutputStream/exchange | Leak resources, connection không kết thúc | try-with-resources |
-| Cho rằng responseLength=0 luôn nghĩa empty | HTTP server dùng chunked behavior | Đọc contract response length |
-| Gửi data người dùng như HTML | Rủi ro XSS/context injection | Đúng Content-Type + encoding |
-| Mở server demo trên mọi interface | Lộ endpoint không auth | Bind loopback |
-| Không shutdown ExecutorService | App có thể giữ threads sau server.stop | Shutdown thread pool do app sở hữu |
-| Không test malformed UTF-8/body lớn | Dễ bỏ qua lỗi thực tế | Integration test HTTP 400/413 |
+| Reading URI only and ignoring method | GET and POST have different semantics | Check `getRequestMethod` before dispatch |
+| Returning HTTP 200 for all errors | Client cannot tell request failed | Return appropriate status code |
+| Returning 404 instead of 405 for disallowed method | The endpoint does exist | `405` and `Allow` header |
+| Calling `getRequestURI().toString()` and slicing strings | Encoding/query/authority nuances | Use `URI.getRawPath/getPath/getRawQuery` |
+| Decoding URI path twice | Can cause traversal and segment confusion | Decode once, validate path |
+| Using `URLDecoder` for all URL paths | Form `+` semantics differ from URI paths | Use only in form context |
+| Assuming query is already a map | `URI` does not parse key/values | Query parser with duplicate policy |
+| Using `Host`/`X-Forwarded-*` as auth proof | Clients can spoof headers | Trusted proxy + allowlist |
+| Assuming header names are case-sensitive | HTTP fields are case-insensitive | `Headers` handles case-insensitively |
+| Using `getFirst` for ambiguous duplicate security headers | Can ignore other values | Validate count/value per header semantics |
+| Mutating request `Headers` | Immutable | Modify response `Headers` if needed |
+| Treating body as an existing Java String | `InputStream` contains bytes | Verify `Content-Type`/charset first |
+| `readAllBytes()` on untrusted input | OOM on large payloads | Bounded reads or streaming parser |
+| Relying solely on `Content-Length` | Requests may use other/no length framing | Count actual bytes |
+| Using `String.length` for byte limits | UTF-8 bytes differ from UTF-16 code units | Byte-size limit on `InputStream` |
+| `new String(bytes, UTF_8)` when bad bytes must fail | Can silently replace malformed input | `CharsetDecoder` `REPORT` |
+| Decoding JSON as text and treating it as validated | JSON needs its own schema/parser | JSON parser + size/depth limits |
+| Confusing `text/plain` with multipart/binary | Wrong media type | Choose parser by `Content-Type` |
+| Writing body without `sendResponseHeaders` | Violates `HttpExchange` lifecycle | Headers → `sendResponseHeaders` → body |
+| Forgetting to close `OutputStream`/exchange | Resource leak, unfinished connection | try-with-resources |
+| Thinking `responseLength=0` always means empty | HTTP server uses chunked behavior | Read the response length contract |
+| Sending user data as HTML | XSS/context injection risk | Proper `Content-Type` + encoding |
+| Opening demo server on all interfaces | Exposes unauthenticated endpoint | Bind loopback |
+| Not shutting down `ExecutorService` | App may keep threads alive after `server.stop` | Shut down app-owned thread pool |
+| Not testing malformed UTF-8 or large bodies | Real failures go unnoticed | Integration tests for HTTP 400/413 |
 
-## 14. Ma trận kiểm thử bổ sung cho hệ thống thật
+## 14. Additional Test Matrix for Real Systems
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Method đúng và sai | 200, 405 + Allow chính xác |
+| Valid and invalid methods | 200, 405 + accurate `Allow` |
 | Unknown route | 404 |
-| URI có percent-encoded Unicode | getRawPath/getPath đúng |
-| URI có `%2B` và `+` | Không nhầm URI decode với form decode |
-| URI dot-segments/encoded slash | Không traversal/authorization bypass |
-| Query trùng keys hoặc dài | Parser policy có giới hạn |
-| Header key khác hoa/thường | Lookup như nhau |
-| Header lặp | Đúng multi-value policy |
-| Thiếu optional header | getFirst trả null |
-| Header bảo mật bị lặp/mâu thuẫn | Reject hoặc xử lý theo spec, không tùy tiện first/last |
-| Content-Type thiếu/sai | 415 theo contract endpoint |
-| UTF-8 hợp lệ chứa tiếng Việt/emoji | Body round-trip đúng |
-| UTF-8 malformed hoặc truncated sequence | 400 |
-| Body rỗng | Theo contract endpoint |
-| Body đúng byte limit | Được chấp nhận |
-| Body >byte limit | 413, không materialize toàn bộ |
-| Chunked request | Giới hạn actual body bytes hoạt động |
-| Client upload cực chậm | Timeouts/resource policy hoạt động |
-| Client disconnect giữa body | IOException được quản lý |
-| Không có Content-Length | Không bỏ qua limit |
-| HTTP framing ambiguous | Backend/proxy không desync |
-| Response byte length | Ghi chính xác fixed-length |
-| HEAD/OPTIONS nếu được hỗ trợ | Tuân thủ semantics, không body sai |
-| Request logging | Không lộ Authorization/cookies/body |
-| TLS, auth, reverse proxy | Security boundaries đúng |
-| Concurrent requests | Không data races/leak/executor starvation |
-| Shutdown | Server và executor dừng, ports giải phóng |
+| URI with percent-encoded Unicode | Correct `getRawPath`/`getPath` |
+| URI with `%2B` and `+` | Do not confuse URI decode with form decode |
+| URI dot-segments / encoded slashes | No traversal / authorization bypass |
+| Duplicate or long query keys | Parser policy enforces bounds |
+| Header keys with varying case | Same lookup results |
+| Repeated headers | Proper multi-value policy |
+| Missing optional header | `getFirst` returns null |
+| Repeated/conflicting security headers | Reject or handle per spec, not arbitrary first/last |
+| Missing/wrong `Content-Type` | 415 per endpoint contract |
+| Valid UTF-8 with Vietnamese/emoji | Accurate body round-trip |
+| Malformed or truncated UTF-8 sequence | 400 |
+| Empty body | Per endpoint contract |
+| Body at exact byte limit | Accepted |
+| Body > byte limit | 413 without full materialization |
+| Chunked request | Actual body byte limit still works |
+| Extremely slow client upload | Timeouts/resource policy triggers |
+| Client disconnect mid-body | `IOException` handled cleanly |
+| Missing `Content-Length` | Limit is not bypassed |
+| Ambiguous HTTP framing | Backend/proxy do not desync |
+| Response byte length | Exact fixed-length writes |
+| HEAD/OPTIONS if supported | Follows semantics, no invalid body |
+| Request logging | Never leaks `Authorization`/cookies/body |
+| TLS, auth, reverse proxy | Correct security boundaries |
+| Concurrent requests | No data races/leaks/executor starvation |
+| Shutdown | Server and executor stop, ports released |
 
-Bộ fixture 31 checks chỉ kiểm tra các trường hợp đã triển khai; những hàng khác trong ma trận là đề xuất integration tests khi triển khai production, **không phải kết quả đã kiểm thử**.
+The 31-check fixture tests only the implemented cases; the remaining rows in this matrix are recommended integration tests for production deployments, **not already-tested results**.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Thêm method PUT
+### Exercise 1 — Add the PUT Method
 
-Cho `/api/echo/` chấp nhận `PUT` bên cạnh `POST`. Sửa method allowlist và header `Allow: POST, PUT`. Thêm một `HttpClient` request `PUT` với body UTF-8 và test status 200; đừng đổi tên method theo query parameter.
+Allow `/api/echo/` to accept `PUT` alongside `POST`. Update the method allowlist and `Allow: POST, PUT` header. Add a `PUT` `HttpClient` request with a UTF-8 body and test status 200; do not override the method via a query parameter.
 
-### Bài 2 — Trả raw query khi vắng mặt
+### Exercise 2 — Return Raw Query When Absent
 
-Gửi `POST /api/echo/item` không có `?`. Quan sát `uri.getRawQuery() == null`. Sửa response để dùng biểu diễn riêng cho null nếu cần, nhưng không đánh đồng “không có query” với “query rỗng” nếu contract phân biệt.
+Send `POST /api/echo/item` without `?`. Observe `uri.getRawQuery() == null`. Update the response to use a distinct representation for null if needed, without equating "no query" with "empty query" if the contract distinguishes them.
 
-### Bài 3 — Tách query form parameters
+### Exercise 3 — Parse Form Query Parameters
 
-Nhận `?x=a%2Bb&y=Mai+Anh` trong một API định nghĩa dữ liệu là `application/x-www-form-urlencoded`. Viết parser giữ raw query, split theo `&`, tách first `=`, decode từng component **một lần** với UTF-8. Test duplicate keys `x=1&x=2` và invalid escapes.
+Accept `?x=a%2Bb&y=Mai+Anh` in an API defining data as `application/x-www-form-urlencoded`. Write a parser that preserves the raw query, splits on `&`, splits on the first `=`, and decodes each component **once** as UTF-8. Test duplicate keys `x=1&x=2` and invalid escapes.
 
-### Bài 4 — Security-sensitive duplicate header
+### Exercise 4 — Security-Sensitive Duplicate Header
 
-Gửi hai header custom `X-Role` khác nhau và nhận biết `getFirst` sẽ bỏ phần còn lại. Thêm rule từ chối duplicates với headers app dùng để quyết định chính sách; không bao giờ coi client-supplied X-Role là sự xác thực.
+Send two different custom `X-Role` headers and notice `getFirst` ignores the second. Add a rule rejecting duplicates for policy-deciding headers; never treat a client-supplied `X-Role` as authentication.
 
-### Bài 5 — Unicode body limit
+### Exercise 5 — Unicode Body Limit
 
-Gửi `"đ".repeat(4096)` thay vì `"y".repeat(4096)`. Đếm **bytes UTF-8** và so với limit. Tại sao `String.length()==4096` không cho biết request body được chấp nhận?
+Send `"đ".repeat(4096)` instead of `"y".repeat(4096)`. Count **UTF-8 bytes** and compare with the limit. Why does `String.length() == 4096` not mean the request body is acceptable?
 
-### Bài 6 — Lỗi UTF-8 truncated
+### Exercise 6 — Truncated UTF-8 Error
 
-Thử payload byte `0xE2 0x82` (thiếu byte cuối của một code point UTF-8) với `Content-Type: text/plain; charset=UTF-8`; kỳ vọng `400` trong fixture strict decoder.
+Try byte payload `0xE2 0x82` (missing the final byte of a UTF-8 code point) with `Content-Type: text/plain; charset=UTF-8`; expect `400` in the strict-decoder fixture.
 
-### Bài 7 — Stream vượt hạn mức
+### Exercise 7 — Exceeding the Stream Limit
 
-Thay `MAX_BODY_BYTES` thành 1024. Gửi lần lượt body 1023, 1024 và 1025 bytes. Xác minh status phù hợp và app không gọi `readAllBytes` để đọc hết một request lớn.
+Change `MAX_BODY_BYTES` to 1024. Send bodies of 1023, 1024, and 1025 bytes. Verify appropriate statuses and confirm the app does not call `readAllBytes` to read an entire large request.
 
-### Bài 8 — Content-Type parameters
+### Exercise 8 — Content-Type Parameters
 
-Mở rộng endpoint để chấp nhận quoted charset parameters theo một media type parser được kiểm thử. Không tiếp tục sử dụng `replace(" ", "")` như thể đó là parser RFC tổng quát.
+Extend the endpoint to accept quoted charset parameters using a well-tested media type parser. Stop relying on `replace(" ", "")` as if it were a general RFC parser.
 
-### Bài 9 — Path normalization
+### Exercise 9 — Path Normalization
 
-Viết endpoint `GET /files/...` giả lập nhưng **không mở file thật**. Test `..`, `%2e%2e`, `%2F`, `%252F` và double decoding. Xác định canonical path containment policy trước khi cho truy cập file.
+Write a simulated `GET /files/...` endpoint **without opening real files**. Test `..`, `%2e%2e`, `%2F`, `%252F`, and double decoding. Define a canonical path containment policy before allowing file access.
 
-### Bài 10 — Streaming large body
+### Exercise 10 — Streaming Large Bodies
 
-Tạo parser xử lý các chunks qua `InputStream.read(buffer)`, đếm bytes bằng `long`, giới hạn total bytes và không giữ toàn bộ body trong memory. Test khi client ngắt truyền giữa chừng.
+Build a parser processing chunks via `InputStream.read(buffer)`, counting bytes with `long`, capping total bytes without keeping the whole body in memory. Test when the client aborts mid-transfer.
 
-### Bài 11 — Response body rỗng
+### Exercise 11 — Empty Response Body
 
-Thêm `HEAD /health` hoặc một endpoint trả `204`. Đọc contract `sendResponseHeaders`, phân biệt zero-length **chunked** với chế độ **không có response body**, rồi test bằng HttpClient. Không áp dụng helper `respond` hiện tại cho mọi status/method.
+Add `HEAD /health` or an endpoint returning `204`. Read the `sendResponseHeaders` contract, distinguish zero-length **chunked** from **no response body** mode, and test with `HttpClient`. Do not apply the current `respond` helper blindly to every status/method.
 
-### Bài 12 — Concurrent requests
+### Exercise 12 — Concurrent Requests
 
-Gửi nhiều requests cùng lúc bằng `HttpClient.sendAsync` và đo kết quả. Chọn executor size dựa vào workload, timeouts và resource budget; nếu tăng thread count, cần đo chứ không suy đoán.
+Send multiple simultaneous requests via `HttpClient.sendAsync` and measure results. Choose executor size based on workload, timeouts, and resource budgets; if increasing thread count, measure rather than guess.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Java API nào nhận một HTTP request trong server gọn?**
+**1. Which Java API receives an HTTP request in the lightweight server?**
 
-`com.sun.net.httpserver.HttpExchange`. Nó có `getRequestMethod`, `getRequestURI`, `getRequestHeaders` và `getRequestBody`.
+`com.sun.net.httpserver.HttpExchange`. It provides `getRequestMethod`, `getRequestURI`, `getRequestHeaders`, and `getRequestBody`.
 
-**2. `HttpServer` thuộc Java module nào?**
+**2. Which Java module does `HttpServer` belong to?**
 
-`jdk.httpserver`, là JDK-specific module được hỗ trợ hiện nay, không phải API portable Java SE độc lập.
+`jdk.httpserver`, a currently supported JDK-specific module, not a vendor-independent portable Java SE API.
 
-**3. Tại sao dùng `HttpServer.create(...,0)` với local loopback?**
+**3. Why use `HttpServer.create(...,0)` with local loopback?**
 
-Port 0 cho OS chọn ephemeral port; loopback tránh mở service demo cho máy khác.
+Port 0 lets the OS assign an ephemeral port; loopback avoids exposing the demo service to other machines.
 
-**4. Method POST có đồng nghĩa body JSON không?**
+**4. Does the POST method imply a JSON body?**
 
-Không. Method và media type có ý nghĩa khác nhau.
+No. Method and media type have different meanings.
 
-**5. `getRequestURI` trả gì?**
+**5. What does `getRequestURI` return?**
 
-Một `java.net.URI`. Dùng `getRawPath/getPath/getRawQuery/getQuery` để lấy các components phù hợp.
+A `java.net.URI`. Use `getRawPath/getPath/getRawQuery/getQuery` to retrieve the appropriate components.
 
-**6. `getRawPath` và `getPath` khác gì?**
+**6. How do `getRawPath` and `getPath` differ?**
 
-Raw path giữ percent encoding; decoded path chuyển mã URI escapes thành ký tự, ví dụ `%C4%91` thành `đ`.
+Raw path preserves percent encoding; decoded path converts URI escapes to characters, e.g., `%C4%91` to `đ`.
 
-**7. `URI.getQuery` có tự chuyển dấu `+` thành dấu cách không?**
+**7. Does `URI.getQuery` automatically turn `+` into a space?**
 
-Không theo quy tắc `application/x-www-form-urlencoded`. `URI` decoding và `URLDecoder` form decoding là hai ngữ cảnh khác nhau.
+Not per `application/x-www-form-urlencoded` rules. `URI` decoding and `URLDecoder` form decoding are two different contexts.
 
-**8. `getRequestHeaders` có sửa được không?**
+**8. Can `getRequestHeaders` be modified?**
 
-Request Headers trả immutable trong Java SE 26. Response headers thì mutable.
+Request headers are immutable in Java SE 26. Response headers are mutable.
 
-**9. Tên HTTP header có phân biệt hoa/thường không?**
+**9. Are HTTP header names case-sensitive?**
 
-Không. `Headers` dùng case-insensitive keys.
+No. `Headers` uses case-insensitive keys.
 
-**10. `getFirst("X-Trace")` có cho biết tất cả giá trị không?**
+**10. Does `getFirst("X-Trace")` return all values?**
 
-Không. Nó trả giá trị đầu tiên; `get` trả danh sách values.
+No. It returns the first value; `get` returns the list of values.
 
-**11. Khi header vắng mặt `getFirst` trả gì?**
+**11. When a header is absent, what does `getFirst` return?**
 
 `null`.
 
-**12. `getRequestBody` có trả String không?**
+**12. Does `getRequestBody` return a String?**
 
-Không, nó trả `InputStream`.
+No, it returns an `InputStream`.
 
-**13. Vì sao gọi `getRequestBody` lần nữa không đọc lại body?**
+**13. Why doesn't calling `getRequestBody` again re-read the body?**
 
-Javadoc nói các lần gọi trả cùng InputStream. Đã tiêu thụ bytes thì stream không tự rewind.
+Javadoc specifies repeated calls return the same `InputStream`. Consumed bytes do not automatically rewind.
 
-**14. Vì sao không chỉ tin Content-Length để áp hạn mức body?**
+**14. Why not rely only on `Content-Length` to enforce body limits?**
 
-Vì Content-Length có thể vắng mặt hoặc body có framing khác; phải giới hạn actual bytes được đọc.
+Because `Content-Length` may be absent or the body may use different framing; you must bound actual bytes read.
 
-**15. Cách đơn giản để biết body có lớn hơn `MAX` không?**
+**15. What is a simple way to check if a body exceeds `MAX`?**
 
-Đọc tối đa `MAX+1` bytes rồi kiểm tra `bytes.length>MAX`, không cần materialize toàn bộ body lớn.
+Read up to `MAX+1` bytes and check `bytes.length > MAX`, without materializing the entire large body.
 
-**16. Java String.length có phải số HTTP body bytes không?**
+**16. Is Java `String.length` equal to HTTP body bytes?**
 
-Không. Java String là UTF-16 code units; UTF-8 bytes có độ dài khác.
+No. Java `String` uses UTF-16 code units; UTF-8 byte length differs.
 
-**17. Khi bắt buộc UTF-8 hợp lệ, vì sao dùng CharsetDecoder REPORT?**
+**17. When valid UTF-8 is required, why use `CharsetDecoder` `REPORT`?**
 
-Để từ chối malformed byte sequences thay vì âm thầm thay bằng replacement characters.
+To reject malformed byte sequences rather than silently substituting replacement characters.
 
-**18. `415` khác `400` trong fixture ra sao?**
+**18. How do `415` and `400` differ in the fixture?**
 
-`415` là media type thiếu/không hỗ trợ theo contract; `400` là body UTF-8 không hợp lệ.
+`415` is a missing/unsupported media type per contract; `400` is an invalid UTF-8 body.
 
-**19. `405` nên gửi thêm header nào?**
+**19. What extra header should `405` send?**
 
-`Allow` với danh sách methods endpoint hỗ trợ.
+`Allow` listing the methods supported by the endpoint.
 
-**20. Khi nào `sendResponseHeaders` phải được gọi?**
+**20. When must `sendResponseHeaders` be called?**
 
-Trước khi lấy/ghi response body stream, sau khi đặt response headers cần thiết.
+Before getting/writing the response body stream, after setting necessary response headers.
 
-**21. Response length 0 luôn là không body?**
+**21. Does response length `0` always mean no body?**
 
-Không. Với `HttpExchange`, zero-length response có ngữ nghĩa chunked; khi không có body phải dùng chế độ phù hợp theo API/HTTP status.
+No. With `HttpExchange`, length zero means chunked semantics; for no body, use the mode matching the API/HTTP status.
 
-**22. Đóng HttpExchange có thay việc quản lý server executor không?**
+**22. Does closing `HttpExchange` replace managing the server executor?**
 
-Không. Exchange lifecycle và server/executor lifecycle là hai việc khác nhau.
+No. Exchange lifecycle and server/executor lifecycle are two separate responsibilities.
 
-**23. Có thể đưa Content-Type request thẳng thành response Content-Type không?**
+**23. Can you blindly copy the request `Content-Type` into the response `Content-Type`?**
 
-Không nên. Response bytes phải có media type đúng với dữ liệu thật mà server ghi ra.
+You should not. Response bytes must have a media type matching the actual data the server writes.
 
-**24. Có thể dùng raw Host/X-Forwarded-Host làm canonical origin không?**
+**24. Can raw `Host`/`X-Forwarded-Host` be used as the canonical origin?**
 
-Không nếu không có chính sách trusted proxy và domain allowlist.
+Not without a trusted-proxy policy and domain allowlist.
 
-**25. `createContext("/foo")` có match `/foobar` không?**
+**25. Does `createContext("/foo")` match `/foobar`?**
 
-Có thể theo prefix matching được Javadoc mô tả; cần routing/path validation phù hợp.
+It can according to the prefix matching described in the Javadoc; proper routing/path validation is needed.
 
-**26. `HttpServer` có đủ bảo mật cho Internet public không?**
+**26. Is `HttpServer` secure enough for the public Internet by itself?**
 
-Không nên suy ra vậy. Nó là server gọn; public deployment cần TLS, auth, limits, proxy, logging, monitoring và integration tests.
+Do not assume so. It is a lightweight server; public deployments need TLS, auth, limits, proxy, logging, monitoring, and integration tests.
 
-## Tài liệu chính thức hiện hành
+## Current Official Documentation
 
-- [Oracle Java SE 26 — HttpServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): tạo/bind server, createContext, prefix path matching, executor, start và stop.
-- [Oracle Java SE 26 — HttpExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): method, URI, headers, request body, response stream, sendResponseHeaders và đóng exchange.
-- [Oracle Java SE 26 — Headers](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): case-insensitive multi-valued headers, getFirst/get, immutable request headers và mutable response headers.
-- [Oracle Java SE 26 — HttpHandler](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): `handle(HttpExchange)` và trách nhiệm xử lý request.
-- [Oracle Java SE 26 — jdk.httpserver module](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): module và các packages public của JDK HTTP server.
+- [Oracle Java SE 26 — HttpServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): creating/binding servers, `createContext`, prefix path matching, executor, start, and stop.
+- [Oracle Java SE 26 — HttpExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): method, URI, headers, request body, response stream, `sendResponseHeaders`, and closing exchanges.
+- [Oracle Java SE 26 — Headers](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): case-insensitive multi-valued headers, `getFirst`/`get`, immutable request headers, and mutable response headers.
+- [Oracle Java SE 26 — HttpHandler](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): `handle(HttpExchange)` and request-handling responsibilities.
+- [Oracle Java SE 26 — jdk.httpserver module](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): module and public packages of the JDK HTTP server.
 - [Oracle Java SE 26 — URI](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URI.html): raw vs decoded components, URI percent encoding, path/query.
-- [Oracle Java SE 26 — URLDecoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLDecoder.html): form-url-encoded decoding và dấu `+`.
+- [Oracle Java SE 26 — URLDecoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLDecoder.html): form-url-encoded decoding and `+` handling.
 - [Oracle Java SE 26 — InputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html): `readNBytes`, stream lifecycle, bounded reads.
-- [Oracle Java SE 26 — CharsetDecoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed input handling và `CodingErrorAction.REPORT`.
-- [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): Java HTTP client dùng trong integration tests.
-- [IETF RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, status codes, field semantics, media types và request/response behavior.
-- [IETF RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): HTTP/1.1 message framing và các lưu ý về Content-Length/Transfer-Encoding.
+- [Oracle Java SE 26 — CharsetDecoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed input handling and `CodingErrorAction.REPORT`.
+- [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): Java HTTP client used in integration tests.
+- [IETF RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, status codes, field semantics, media types, and request/response behavior.
+- [IETF RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): HTTP/1.1 message framing and notes on `Content-Length`/`Transfer-Encoding`.
 
-**Ghi nhớ:** Với `HttpExchange`, hãy đọc **`getRequestMethod()` → `getRequestURI()` → `getRequestHeaders()` → `getRequestBody()`**, nhưng phải phân biệt từng lớp dữ liệu. Method được allowlist; URI có raw/decoded components; Headers là case-insensitive và có thể nhiều giá trị; Body là InputStream phải được **giới hạn bytes** rồi decode/parse theo Content-Type. Không double decode path, không tin security-sensitive headers tự khai, không dùng `Content-Length` làm giới hạn duy nhất. Sau validation, đặt response headers, gọi `sendResponseHeaders`, ghi/đóng response stream, đóng exchange và quản lý riêng vòng đời server. Bài học dùng API Java 17+ còn hiệu lực, không áp dụng mẹo HTTP parsing legacy.
+**Takeaway:** With `HttpExchange`, read **`getRequestMethod()` → `getRequestURI()` → `getRequestHeaders()` → `getRequestBody()`**, while distinguishing each data layer. Methods are allowlisted; URIs have raw/decoded components; Headers are case-insensitive and possibly multi-valued; Body is an `InputStream` that must be **byte-bounded** before decoding/parsing per `Content-Type`. Do not double-decode paths, do not trust self-declared security-sensitive headers, and do not use `Content-Length` as the sole limiter. After validation, set response headers, call `sendResponseHeaders`, write/close the response stream, close the exchange, and separately manage the server lifecycle. This lesson uses current Java 17+ APIs rather than legacy HTTP parsing tricks.

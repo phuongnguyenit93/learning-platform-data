@@ -1,57 +1,57 @@
-# `hashCode` được suy ra từ component và giới hạn phụ thuộc thuật toán
+# Component-Derived `hashCode` and Limits on Algorithm Dependence
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record được hoàn thiện trong Java 16 và tự cung cấp `equals(Object)`, `hashCode()` cùng `toString()` nếu lập trình viên không khai báo tường minh các phương thức đó. Với `hashCode()`, Java lấy thông tin từ các record component để tạo mã băm cho toàn bộ record. Quy tắc này giúp record hoạt động tự nhiên với `HashMap`, `HashSet` và các cấu trúc dữ liệu dựa trên hash.
+Records were finalized in Java 16 and automatically provide `equals(Object)`, `hashCode()`, and `toString()` if the developer does not explicitly declare those methods. For `hashCode()`, Java draws on the record components to compute a hash code for the entire record. This rule allows records to work naturally with `HashMap`, `HashSet`, and hash-based data structures.
 
-Điều quan trọng là **kết quả phải tuân thủ hợp đồng `equals`/`hashCode`, còn thuật toán kết hợp các component không được đặc tả cố định**. Vì thế, mã băm phù hợp để hỗ trợ tra cứu trong collection, nhưng không phải định danh duy nhất hay giá trị có thể lưu trữ làm khóa bền vững giữa các lần chạy.
+Importantly, **the result must uphold the `equals`/`hashCode` contract, while the algorithm for combining components is not fixed by the specification**. Therefore, the hash code is suitable for supporting collection lookups, but is not a unique identifier or a value that can be persisted as a stable key across runs.
 
-## 1. `hashCode` mặc định của record đến từ đâu?
+## 1. Where Does a Record's Default `hashCode` Come From?
 
-Xét record:
+Consider the record:
 
 ```java
 record EmployeeKey(String department, int number) {}
 ```
 
-Nếu không tự khai báo `hashCode()`, compiler cung cấp phương thức này dựa trên các component `department` và `number`. Có thể hình dung ý tưởng ở mức khái niệm:
+If `hashCode()` is not declared manually, the compiler provides it based on the `department` and `number` components. You can picture the idea conceptually:
 
 ```java
-// Mã minh họa khái niệm, không phải thuật toán compiler bắt buộc sinh.
+// Conceptual code, not an algorithm the compiler is required to generate.
 int conceptualHash(EmployeeKey key) {
     int departmentHash =
         java.util.Objects.hashCode(key.department());
     int numberHash = Integer.hashCode(key.number());
 
-    // Hàm kết hợp hai giá trị không được đặc tả cố định.
+    // The combining function for the two values is not fixed by spec.
     return combine(departmentHash, numberHash);
 }
 ```
 
-`combine` ở trên chỉ là tên minh họa cho một phép kết hợp. Không có lời hứa rằng record dùng phép cộng, nhân với 31, `Objects.hash(...)`, hay một công thức cụ thể nào. Cũng không nên dựa vào thứ tự xử lý nội bộ hoặc giá trị số cuối cùng mà một compiler/JDK cụ thể tạo ra.
+`combine` above is only an illustrative name for a combining operation. There is no guarantee that a record uses addition, multiplication by 31, `Objects.hash(...)`, or any specific formula. Nor should you rely on internal processing order or the final numeric value produced by a particular compiler/JDK.
 
-Với component tham chiếu:
+For reference components:
 
-- Giá trị `null` được xử lý an toàn và đóng góp mã băm theo ngữ nghĩa của giá trị tham chiếu rỗng (`Objects.hashCode(null)` trả về `0`).
-- Nếu khác `null`, mã băm của component dựa trên `hashCode()` của chính đối tượng đó.
-- Nếu component là một record khác, `hashCode()` của record lồng nhau tiếp tục được tính từ các component của nó.
-- Nếu component là collection, quy tắc `hashCode()` của `List`, `Set` hoặc `Map` được sử dụng thông qua đối tượng thành phần.
+- `null` is handled safely and contributes a hash code according to the null-reference semantics (`Objects.hashCode(null)` returns `0`).
+- If non-`null`, the component's hash code is based on that object's own `hashCode()`.
+- If the component is another record, the nested record's `hashCode()` is likewise computed from its components.
+- If the component is a collection, the `hashCode()` rule of `List`, `Set`, or `Map` is used through the component object.
 
-Với component primitive, giá trị được băm theo quy tắc tương ứng với kiểu primitive và wrapper của nó. Không có boxing bắt buộc trong mã nguồn của bạn; đây là cách hiểu về ngữ nghĩa của kết quả:
+For primitive components, the value is hashed according to the rule of its primitive type and corresponding wrapper. No boxing is required in your source code; this is simply how the semantics of the result is understood:
 
-| Component | Quy tắc hash tương ứng | Ghi chú |
+| Component | Corresponding hash rule | Notes |
 | --- | --- | --- |
-| `boolean` | `Boolean.hashCode(value)` | Hai trạng thái `true` và `false` có mã băm khác nhau. |
-| `byte`, `short`, `char`, `int` | Wrapper tương ứng (`Byte`, `Short`, `Character`, `Integer`) | Giá trị được chuyển thành mã băm kiểu `int`. |
-| `long` | `Long.hashCode(value)` | Kết hợp hai nửa 32 bit của giá trị `long`. |
-| `float` | `Float.hashCode(value)` | Dựa trên biểu diễn bit chuẩn hóa của `float`. |
-| `double` | `Double.hashCode(value)` | Dựa trên biểu diễn bit chuẩn hóa của `double`. |
+| `boolean` | `Boolean.hashCode(value)` | The two states `true` and `false` have different hash codes. |
+| `byte`, `short`, `char`, `int` | Corresponding wrapper (`Byte`, `Short`, `Character`, `Integer`) | Value is converted to an `int` hash code. |
+| `long` | `Long.hashCode(value)` | Combines the two 32-bit halves of the `long` value. |
+| `float` | `Float.hashCode(value)` | Based on the canonicalized bit representation of `float`. |
+| `double` | `Double.hashCode(value)` | Based on the canonicalized bit representation of `double`. |
 
-Với `float` và `double`, các NaN được chuẩn hóa khi tính hash nên các dạng NaN có cùng mã băm; `+0.0` và `-0.0` vẫn có mã băm khác nhau. Điều này nhất quán với quy tắc `equals` của wrapper: NaN bằng NaN, còn hai dạng zero có dấu khác nhau.
+For `float` and `double`, NaNs are canonicalized when hashing so all NaN forms share the same hash code; `+0.0` and `-0.0` still have different hash codes. This is consistent with the wrappers' `equals` rules: NaN equals NaN, while the two signed zeros are distinct.
 
-Ví dụ, hai record cùng lớp và có cùng component sẽ có cùng mã băm:
+For example, two records of the same class with equal components will have the same hash code:
 
 ```java
 record Point(int x, int y) {}
@@ -63,17 +63,17 @@ System.out.println(first.equals(second)); // true
 System.out.println(first.hashCode() == second.hashCode()); // true
 ```
 
-Không cần hai biến tham chiếu trỏ đến cùng một đối tượng. Điều kiện là chúng bằng nhau theo `equals`; hợp đồng yêu cầu mã băm của chúng cũng bằng nhau.
+The two reference variables do not need to point to the same object. The condition is that they are equal under `equals`; the contract requires their hash codes to be equal as well.
 
-## 2. Hợp đồng `Object.hashCode()` cần tuân thủ
+## 2. The `Object.hashCode()` Contract to Uphold
 
-Hợp đồng của `hashCode()` áp dụng cho mọi lớp Java, bao gồm record:
+The `hashCode()` contract applies to all Java classes, including records:
 
-1. Trong cùng một lần chạy ứng dụng, nếu thông tin được dùng trong phép so sánh `equals` không thay đổi, gọi `hashCode()` nhiều lần trên cùng đối tượng phải trả về cùng một số nguyên.
-2. Nếu `a.equals(b)` là `true`, thì `a.hashCode()` và `b.hashCode()` **bắt buộc bằng nhau**.
-3. Nếu `a.equals(b)` là `false`, hai mã băm **vẫn có thể bằng nhau**. Đây là hiện tượng va chạm mã băm (*hash collision*).
+1. Within the same application execution, if the information used in `equals` comparisons does not change, calling `hashCode()` multiple times on the same object must consistently return the same integer.
+2. If `a.equals(b)` is `true`, then `a.hashCode()` and `b.hashCode()` **must be equal**.
+3. If `a.equals(b)` is `false`, the two hash codes **may still be equal**. This is a *hash collision*.
 
-Ví dụ:
+Example:
 
 ```java
 record ProductCode(String value) {}
@@ -83,17 +83,17 @@ ProductCode b = new ProductCode("P-100");
 ProductCode c = new ProductCode("P-200");
 
 System.out.println(a.equals(b)); // true
-System.out.println(a.hashCode() == b.hashCode()); // bắt buộc true
+System.out.println(a.hashCode() == b.hashCode()); // guaranteed true
 
 System.out.println(a.equals(c)); // false
-// a.hashCode() == c.hashCode() có thể true hoặc false.
+// a.hashCode() == c.hashCode() may be true or false.
 ```
 
-Không thể suy luận hai đối tượng bằng nhau chỉ vì mã băm giống nhau. Mã băm có phạm vi `int` 32 bit, trong khi số lượng giá trị đối tượng có thể lớn hơn rất nhiều; va chạm là điều bình thường.
+You cannot deduce that two objects are equal solely because their hash codes match. Hash codes have a 32-bit `int` range, whereas the number of possible object values can be vastly larger; collisions are normal.
 
-### Minh họa va chạm một cách có chủ ý
+### Deliberately Demonstrating a Collision
 
-Ta có thể tạo một component có `hashCode()` luôn trả về cùng một số nhưng `equals()` vẫn phân biệt giá trị:
+We can create a component whose `hashCode()` always returns the same number while `equals()` still distinguishes values:
 
 ```java
 final class HashPart {
@@ -111,7 +111,7 @@ final class HashPart {
 
     @Override
     public int hashCode() {
-        return 1; // Cố ý tạo va chạm để minh họa.
+        return 1; // Intentionally cause a collision for illustration.
     }
 }
 
@@ -124,37 +124,37 @@ System.out.println(one.hashCode() == two.hashCode()); // true
 System.out.println(one.equals(two));                  // false
 ```
 
-Record sử dụng `equals()` và `hashCode()` của component. Vì `HashPart` tuân thủ hợp đồng (hai giá trị bằng nhau thì cùng hash; chiều ngược lại không bắt buộc), hai `WrappedKey` có cùng hash nhưng không bằng nhau. Đây là tình huống hợp lệ.
+The record uses the component's `equals()` and `hashCode()`. Because `HashPart` obeys the contract (equal values share the same hash; the converse is not required), the two `WrappedKey` instances have the same hash yet are not equal. This is a valid scenario.
 
-## 3. Thuật toán tạo hash của record không phải API ổn định
+## 3. A Record's Hashing Algorithm Is Not a Stable API
 
-Đặc tả Java yêu cầu mã băm của record được suy ra từ các component và nhất quán với `equals`, nhưng **không quy định công thức kết hợp chính xác**. Thuật toán có thể khác giữa các implementation; mã băm cũng không được bảo đảm ổn định giữa những lần chạy khác nhau của cùng ứng dụng.
+The Java specification requires a record's hash code to be derived from its components and consistent with `equals`, yet **does not prescribe the exact combining formula**. The algorithm may vary across implementations; nor is the hash code guaranteed to be stable across different runs of the same application.
 
-Điều này có một số hệ quả thực tế:
+This has several practical consequences:
 
-- Không viết logic nghiệp vụ phụ thuộc vào một số hash cụ thể, chẳng hạn cho rằng `new Point(1, 2).hashCode()` luôn bằng một hằng số nào đó.
-- Không kiểm thử bằng cách đóng đinh kết quả hash cụ thể của record nếu mục tiêu chỉ là kiểm tra hợp đồng. Hãy kiểm tra `equals` kéo theo cùng `hashCode`.
-- Không giả định `record.hashCode()` tương đương `Objects.hash(component1, component2)`. `Objects.hash` có thuật toán riêng; đặc tả không bắt buộc implementation của record phải dùng nó.
-- Không dùng `hashCode()` làm ID, mã giao dịch, khóa lưu trữ, giá trị ký số hay dữ liệu trao đổi giữa các tiến trình.
+- Do not write business logic that depends on a specific hash number, such as assuming `new Point(1, 2).hashCode()` always equals some constant.
+- Do not write tests that pin down a specific record hash result if your goal is simply to verify the contract. Test that `equals` implies the same `hashCode`.
+- Do not assume `record.hashCode()` is equivalent to `Objects.hash(component1, component2)`. `Objects.hash` has its own algorithm; the specification does not require record implementations to use it.
+- Do not use `hashCode()` as an ID, transaction code, storage key, digital signature value, or data exchanged across processes.
 
-Ví dụ không nên viết:
+Example of what not to write:
 
 ```java
 record Coordinate(int x, int y) {}
 
 Coordinate coordinate = new Coordinate(4, 9);
 
-// Không làm như sau: giá trị cụ thể không phải hợp đồng của record.
+// Do not do this: a specific value is not part of the record's contract.
 // if (coordinate.hashCode() == 133) {
 //     processSpecialCoordinate();
 // }
 ```
 
-Nếu cần định danh bền vững, hãy dùng dữ liệu component làm khóa nghiệp vụ, một ID được tạo rõ ràng (`UUID`, khóa cơ sở dữ liệu), hoặc một định dạng tuần tự hóa có hợp đồng ổn định. Đừng dùng hash code nội bộ thay cho định danh.
+If a durable identifier is needed, use the component data as a business key, an explicitly generated ID (`UUID`, database key), or a serialization format with a stable contract. Do not use an internal hash code in place of an identifier.
 
-## 4. Vai trò của `hashCode` trong `HashMap` và `HashSet`
+## 4. Role of `hashCode` in `HashMap` and `HashSet`
 
-Các collection dựa trên hash dùng mã băm để tổ chức và tìm nhóm phần tử ứng viên. Sau đó, chúng cần `equals()` để xác định khóa/phần tử có thực sự bằng nhau hay không.
+Hash-based collections use the hash code to organize and locate candidate buckets of elements. Then they rely on `equals()` to determine whether a key or element is truly equal.
 
 ```java
 import java.util.HashMap;
@@ -169,9 +169,9 @@ String name = users.get(new UserKey("acme", "linh"));
 System.out.println(name); // Linh
 ```
 
-Đối tượng khóa truyền vào `get` là instance mới, nhưng có cùng lớp record và cùng giá trị component với khóa lúc `put`. Vì `equals` là `true` và `hashCode` nhất quán, collection có thể tìm đúng ánh xạ.
+The key passed to `get` is a new instance, yet it has the same record class and component values as the key used in `put`. Since `equals` is `true` and `hashCode` is consistent, the collection locates the right mapping.
 
-Với `HashSet`, nguyên tắc tương tự:
+With `HashSet`, the principle is identical:
 
 ```java
 import java.util.HashSet;
@@ -187,15 +187,15 @@ permissions.add(new Permission("invoice", "write"));
 System.out.println(permissions.size()); // 2
 ```
 
-Hai phần tử đầu bằng nhau nên tập hợp chỉ giữ một phần tử tương đương. Phần tử thứ ba có component `action` khác nên không bằng phần tử đầu, dù mã băm của chúng có thể trùng.
+The first two elements are equal, so the set retains only one equivalent element. The third element has a different `action` component and is not equal to the first, even if their hash codes happen to collide.
 
-Mã băm tốt giúp phân bố phần tử hợp lý và giảm số lần so sánh va chạm, nhưng không thể thay thế `equals`. Với các collection hash, cả hai phương thức phải có hợp đồng đúng.
+A good hash code distributes elements reasonably and reduces collision comparisons, but it can never replace `equals`. For hash collections, both methods must obey a proper contract.
 
-## 5. Component mutable có thể làm thay đổi hash sau khi tạo record
+## 5. Mutable Components Can Change the Hash After Record Creation
 
-Các trường component của record là `final`, nhưng điều đó chỉ ngăn thay thế tham chiếu sau khi khởi tạo. Nó không tự làm đối tượng được tham chiếu trở nên bất biến.
+Record component fields are `final`, which only prevents replacing the reference after initialization. It does not automatically make the referenced object immutable.
 
-Ví dụ, một record chứa `List` có thể nhận một danh sách mutable từ bên ngoài:
+For instance, a record holding a `List` can receive a mutable list from outside:
 
 ```java
 import java.util.ArrayList;
@@ -212,15 +212,15 @@ Map<SearchKey, String> cache = new HashMap<>();
 cache.put(key, "cached result");
 
 filters.add("premium");
-// hashCode của key thay đổi vì List.hashCode phụ thuộc vào phần tử.
-// get(key) hoặc remove(key) có thể không tìm thấy entry đã chèn trước đó.
+// key's hashCode changes because List.hashCode depends on its elements.
+// get(key) or remove(key) may fail to find the previously inserted entry.
 ```
 
-Sau khi chèn, collection đã tổ chức khóa dựa trên trạng thái hash lúc đó. Khi component thay đổi, mã băm mới có thể dẫn đến vị trí tra cứu khác. Đây là lý do không nên thay đổi dữ liệu tham gia `equals`/`hashCode` trong lúc đối tượng đang được dùng làm khóa hoặc phần tử của hash collection.
+After insertion, the collection organized the key according to its hash state at that time. When the component mutates, the new hash code can lead to a different lookup bucket. This is why data participating in `equals`/`hashCode` should not be mutated while the object is used as a key or element of a hash collection.
 
-### Sao chép dữ liệu đầu vào trong constructor
+### Copying Input Data in the Constructor
 
-Với danh sách chứa kiểu bất biến như `String`, có thể sao chép cấu trúc danh sách ngay khi tạo record:
+For a list of immutable types like `String`, you can copy the list structure right when creating the record:
 
 ```java
 import java.util.List;
@@ -232,11 +232,11 @@ record SearchKey(List<String> filters) {
 }
 ```
 
-`List.copyOf` tạo danh sách không thể sửa qua API `List` và ngăn thay đổi cấu trúc thông qua tham chiếu danh sách đầu vào. Phương thức này không cho phép phần tử `null` và chỉ sao chép nông: nếu phần tử là đối tượng mutable, trạng thái của phần tử vẫn có thể thay đổi. Khi đó cần dùng phần tử bất biến hoặc sao chép/chuẩn hóa dữ liệu ở cấp sâu hơn.
+`List.copyOf` creates a list unmodifiable through the `List` API and prevents structural modification via the input list reference. This method forbids `null` elements and only performs a shallow copy: if elements are mutable objects, element state can still change. In that case, use immutable elements or copy/normalize data at a deeper level.
 
-### Mảng là trường hợp đặc biệt
+### Arrays Are a Special Case
 
-Mảng không ghi đè `Object.equals()` và `Object.hashCode()`. Vì vậy record có component mảng dùng ngữ nghĩa danh tính của mảng, không tự tính hash từ từng phần tử:
+Arrays do not override `Object.equals()` and `Object.hashCode()`. Thus, a record with an array component uses array identity semantics and does not automatically compute hashes from individual elements:
 
 ```java
 record ByteKey(byte[] bytes) {}
@@ -244,31 +244,31 @@ record ByteKey(byte[] bytes) {}
 ByteKey a = new ByteKey(new byte[] {1, 2, 3});
 ByteKey b = new ByteKey(new byte[] {1, 2, 3});
 
-System.out.println(a.equals(b)); // false: hai mảng khác tham chiếu
+System.out.println(a.equals(b)); // false: two arrays with different references
 ```
 
-Nếu yêu cầu nghiệp vụ là so sánh theo nội dung mảng, cần tự triển khai **cả** `equals` và `hashCode` bằng các phương thức phù hợp như `Arrays.equals` và `Arrays.hashCode`, đồng thời cân nhắc sao chép phòng vệ trong constructor và accessor. Chỉ ghi đè một trong hai phương thức có thể phá vỡ hợp đồng.
+If business requirements demand comparison by array content, you must manually implement **both** `equals` and `hashCode` using appropriate methods such as `Arrays.equals` and `Arrays.hashCode`, while considering defensive copying in the constructor and accessor. Overriding only one of the two methods can break the contract.
 
-## 6. Component có `equals` tùy chỉnh thì `hashCode` phải tương ứng
+## 6. If a Component Has Custom `equals`, `hashCode` Must Match
 
-Record dựa vào hợp đồng của component. Nếu component là một class tự viết, class đó phải bảo đảm:
+A record depends on the contracts of its components. If a component is a custom class, that class must ensure:
 
 ```text
-Nếu componentA.equals(componentB) == true
-thì componentA.hashCode() == componentB.hashCode().
+If componentA.equals(componentB) == true
+then componentA.hashCode() == componentB.hashCode().
 ```
 
-Nếu component triển khai `equals` theo nội dung nhưng `hashCode` theo danh tính, record chứa component đó có thể có hai instance bằng nhau nhưng hash khác nhau. Khi dùng record làm khóa, `HashMap`/`HashSet` có thể không xử lý đúng theo kỳ vọng.
+If a component implements content-based `equals` but identity-based `hashCode`, a record containing that component could have two equal instances with different hashes. When the record is used as a key, `HashMap`/`HashSet` may fail to behave as expected.
 
-Khi viết một value class thông thường, hãy ghi đè `equals` và `hashCode` cùng nhau. Với record, implementation mặc định đã làm việc này dựa trên các component; chỉ tùy chỉnh khi có một ngữ nghĩa giá trị thực sự cần thiết.
+When writing a regular value class, override `equals` and `hashCode` together. With records, the default implementation already does this based on components; customize only when a genuinely special value semantics is required.
 
-## 7. Khi nào nên ghi đè `hashCode` trong record?
+## 7. When Should You Override `hashCode` in a Record?
 
-Thông thường không cần. Nếu `equals` mặc định phù hợp với ý nghĩa dữ liệu, `hashCode` mặc định cũng là lựa chọn nên giữ.
+Usually there is no need. If the default `equals` matches the data's meaning, the default `hashCode` is also the choice to keep.
 
-Java cho phép khai báo tường minh `hashCode()` trong record. Nếu làm vậy, phải bảo đảm mọi cặp record bằng nhau theo `equals` đều có cùng hash. Nếu đồng thời tùy chỉnh `equals`, cần thiết kế hai phương thức như một cặp.
+Java allows explicitly declaring `hashCode()` in a record. If you do so, you must ensure any pair of records equal under `equals` has the same hash. If you also customize `equals`, design the two methods as a pair.
 
-Ví dụ về một record có ngữ nghĩa bằng nhau tùy chỉnh theo nội dung mảng:
+Example of a record with custom equality semantics based on array contents:
 
 ```java
 import java.util.Arrays;
@@ -298,11 +298,11 @@ record ByteValue(byte[] bytes) {
 }
 ```
 
-Ở đây, `equals` và `hashCode` cùng dùng ngữ nghĩa nội dung mảng; constructor và accessor sao chép mảng để tránh thay đổi từ bên ngoài. Đây là một trường hợp có chủ đích cần tùy chỉnh. Nếu chỉ cần một value object đơn giản, ưu tiên component có `equals`/`hashCode` theo giá trị sẵn có.
+Here, `equals` and `hashCode` both use array-content semantics; the constructor and accessor clone the array to prevent external mutation. This is an intentional case requiring customization. If you only need a simple value object, prefer components that already have value-based `equals`/`hashCode`.
 
-## 8. Kiểm thử hợp đồng thay vì kiểm thử công thức
+## 8. Testing the Contract Rather Than Testing the Formula
 
-Khi kiểm thử record, nên xác minh các thuộc tính được đặc tả:
+When testing records, verify the specified properties:
 
 ```java
 record Money(String currency, long minorUnits) {}
@@ -316,42 +316,42 @@ assert first.hashCode() == second.hashCode();
 assert !first.equals(different);
 ```
 
-Khi chạy ví dụ có `assert`, bật assertions bằng tùy chọn `-ea` của JVM. Không cần yêu cầu `first.hashCode()` phải bằng một con số cố định. Một kiểm thử hợp đồng còn có thể xác minh tính ổn định khi component không đổi:
+When running examples with `assert`, enable assertions with the JVM `-ea` option. There is no need to require `first.hashCode()` to equal a fixed number. A contract test can also verify stability when components do not change:
 
 ```java
 int originalHash = first.hashCode();
 assert first.hashCode() == originalHash;
 ```
 
-Đối với component mutable, kiểm thử cần nhận thức rằng thay đổi dữ liệu có thể làm thay đổi hash. Cách tốt hơn thường là ngăn trạng thái mutable lọt vào value object được dùng làm khóa.
+For mutable components, tests must recognize that data mutation can alter the hash. The better approach is usually preventing mutable state from entering a value object used as a key.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| Hai record bằng nhau phải có cùng `hashCode`. | **Đúng** | Đây là hợp đồng bắt buộc của `Object`. |
-| Hai record có cùng `hashCode` chắc chắn bằng nhau. | **Sai** | Va chạm mã băm là hợp lệ. |
-| Thuật toán hash của record luôn là `Objects.hash(...)`. | **Sai** | Công thức kết hợp không được đặc tả cố định. |
-| Hash code của record ổn định giữa các phiên bản JDK và các lần chạy. | **Sai** | Không có bảo đảm như vậy trong đặc tả. |
-| Trường component `final` khiến hash không thể thay đổi. | **Sai** | Đối tượng mutable được tham chiếu vẫn có thể thay đổi trạng thái. |
-| Mảng trong record tự động được hash theo nội dung. | **Sai** | Mảng dùng `equals`/`hashCode` kế thừa từ `Object`. |
-| Có thể dùng `hashCode` làm ID duy nhất của record. | **Sai** | Hash có thể va chạm và không phải định danh bền vững. |
+| Two equal records must have the same `hashCode`. | **True** | This is a mandatory `Object` contract. |
+| Two records with the same `hashCode` are definitely equal. | **False** | Hash collisions are valid. |
+| A record's hash algorithm is always `Objects.hash(...)`. | **False** | The combining formula is not fixed by the specification. |
+| A record's hash code is stable across JDK versions and runs. | **False** | There is no such guarantee in the specification. |
+| `final` component fields make it impossible for the hash to change. | **False** | Referenced mutable objects can still change state. |
+| Arrays inside a record are automatically hashed by contents. | **False** | Arrays use `equals`/`hashCode` inherited from `Object`. |
+| `hashCode` can be used as a unique ID for a record. | **False** | Hashes can collide and are not durable identifiers. |
 
-## 10. Checklist thiết kế record dùng trong hash collection
+## 10. Checklist for Designing Records Used in Hash Collections
 
-1. Xác định `equals` mặc định theo component có đúng với ý nghĩa nghiệp vụ không.
-2. Dùng các component có `equals`/`hashCode` nhất quán.
-3. Tránh component mutable; sao chép phòng vệ hoặc chuẩn hóa dữ liệu khi cần.
-4. Với mảng, quyết định rõ cần so sánh theo danh tính hay theo nội dung; nếu theo nội dung, triển khai cả `equals` và `hashCode`.
-5. Không phụ thuộc công thức hoặc số hash cụ thể do một JDK tạo ra.
-6. Không dùng hash code làm ID, khóa lưu trữ lâu dài hoặc dữ liệu truyền giữa các hệ thống.
-7. Khi kiểm thử, xác minh hợp đồng `equals` kéo theo cùng `hashCode`, thay vì kiểm tra một hằng số hash.
+1. Verify whether default component-based `equals` matches the business meaning.
+2. Use components with consistent `equals`/`hashCode`.
+3. Avoid mutable components; defensively copy or normalize data when needed.
+4. For arrays, clearly decide whether comparison should be by identity or by content; if by content, implement both `equals` and `hashCode`.
+5. Do not depend on a specific formula or hash number produced by a particular JDK.
+6. Do not use hash codes as IDs, long-term storage keys, or data passed across systems.
+7. When testing, verify the contract that `equals` implies the same `hashCode`, rather than asserting a constant hash value.
 
-**Ghi nhớ:** `hashCode()` mặc định của record được suy ra từ các component và phải nhất quán với `equals()`. Java không cam kết công thức kết hợp cụ thể, không bảo đảm hash duy nhất hoặc ổn định giữa các lần chạy. Hãy dùng hash code cho mục đích tổ chức và tra cứu collection; dùng component hoặc ID nghiệp vụ riêng cho định danh bền vững.
+**Key Takeaway:** A record's default `hashCode()` is derived from its components and must be consistent with `equals()`. Java does not promise a specific combining formula, nor does it guarantee unique hashes or stability across runs. Use hash codes for collection organization and lookup; use components or dedicated business IDs for durable identification.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, hợp đồng `equals` và `hashCode`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java SE 26 API — `java.lang.Record`, `equals` and `hashCode` contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
 - [Java SE 26 API — `java.lang.Object.hashCode`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#hashCode()).
 - [Java Language Specification, §8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

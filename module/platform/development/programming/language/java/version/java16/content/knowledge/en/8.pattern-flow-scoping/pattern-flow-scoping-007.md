@@ -1,222 +1,222 @@
-# Phạm vi biến trong biểu thức điều kiện ba ngôi
+# Variable scope in the ternary conditional expression
 
-Pattern matching cho `instanceof` được hoàn thiện trong Java 16. Cú pháp này cho phép kiểm tra kiểu và khai báo biến pattern ngay trong biểu thức. Khi kết hợp với toán tử điều kiện ba ngôi `?:`, biến pattern chỉ khả dụng trong nhánh mà kết quả của điều kiện chứng minh pattern đã khớp.
+Pattern matching for `instanceof` was finalized in Java 16. This syntax allows checking a type and declaring a pattern variable directly inside an expression. When combined with the ternary conditional operator `?:`, the pattern variable is available only in the branch where the condition's result proves the pattern has matched.
 
-Điểm cần nhớ là toán tử ba ngôi có hai nhánh: biểu thức sau `?` được đánh giá khi điều kiện đúng; biểu thức sau `:` được đánh giá khi điều kiện sai. Vì thế, pattern variable có thể xuất hiện trong một trong hai nhánh tùy theo cách viết điều kiện, kể cả khi điều kiện có phủ định.
+The point to remember is that the ternary operator has two branches: the expression after `?` is evaluated when the condition is true; the expression after `:` is evaluated when the condition is false. Therefore, a pattern variable can appear in either branch depending on how the condition is written, including when the condition is negated.
 
-Trong module Java 16, pattern matching cho `instanceof` là cải tiến ngôn ngữ vẫn hữu ích bên cạnh `record` và các API Stream. Bài này tập trung vào phạm vi pattern variable trong hai nhánh của `?:`, điều kiện kết hợp và biểu thức lồng nhau. Các ví dụ dùng cú pháp đã được chuẩn hóa, tiếp tục áp dụng trong Java hiện đại và không cần preview feature.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement that remains useful alongside `record` and the Stream APIs. This lesson focuses on pattern variable scope in the two branches of `?:`, compound conditions, and nested expressions. The examples use standardized syntax, continue to apply in modern Java, and require no preview features.
 
-## 1. Cấu trúc của toán tử điều kiện ba ngôi
+## 1. Structure of the ternary conditional operator
 
-Toán tử điều kiện ba ngôi có dạng:
+The ternary conditional operator has the form:
 
 ```java
 condition ? expressionWhenTrue : expressionWhenFalse
 ```
 
-Java đánh giá `condition` trước, sau đó chỉ đánh giá một trong hai biểu thức:
+Java evaluates `condition` first, then evaluates only one of the two expressions:
 
-- Nếu điều kiện đúng, Java đánh giá biểu thức sau `?`.
-- Nếu điều kiện sai, Java đánh giá biểu thức sau `:`.
+- If the condition is true, Java evaluates the expression after `?`.
+- If the condition is false, Java evaluates the expression after `:`.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 int score = 85;
-String result = score >= 50 ? "Đạt" : "Chưa đạt";
+String result = score >= 50 ? "Pass" : "Fail";
 ```
 
-Khi `score >= 50` đúng, `result` nhận giá trị từ nhánh sau `?`. Nhánh sau `:` không được đánh giá. Đây là một biểu thức trả về giá trị, nên thường được dùng để gán biến, truyền đối số hoặc trả về trực tiếp từ phương thức.
+When `score >= 50` is true, `result` receives the value from the branch after `?`. The branch after `:` is not evaluated. Because this is an expression that returns a value, it is commonly used to assign a variable, pass an argument, or return directly from a method.
 
-## 2. Pattern variable trong nhánh đúng sau `?`
+## 2. Pattern variable in the true branch after `?`
 
-Trường hợp thường gặp là kiểm tra kiểu ở điều kiện rồi dùng biến pattern trong nhánh đúng:
+A common case is checking the type in the condition and then using the pattern variable in the true branch:
 
 ```java
 static String display(Object value) {
     return value instanceof String text
             ? text.strip()
-            : "(không phải chuỗi)";
+            : "(not a string)";
 }
 ```
 
-Trong biểu thức này:
+In this expression:
 
-1. Java đánh giá `value instanceof String text`.
-2. Nếu kết quả đúng, pattern đã khớp và `text` được gán.
-3. Java đánh giá `text.strip()` ở nhánh sau `?`.
-4. Nếu kết quả sai, Java đánh giá chuỗi mặc định ở nhánh sau `:`; nhánh đó không cần và không thể dựa vào `text`.
+1. Java evaluates `value instanceof String text`.
+2. If the result is true, the pattern matched and `text` is assigned.
+3. Java evaluates `text.strip()` in the branch after `?`.
+4. If the result is false, Java evaluates the default string in the branch after `:`; that branch does not need and cannot rely on `text`.
 
-Compiler cho phép dùng `text` trong nhánh đúng vì nhánh đó chỉ được đánh giá khi điều kiện `instanceof` đúng. Không cần ép kiểu tường minh `(String) value`.
+The compiler allows using `text` in the true branch because that branch is evaluated only when the `instanceof` condition is true. No explicit `(String) value` cast is needed.
 
-## 3. Pattern variable trong nhánh sai sau `:` khi dùng phủ định
+## 3. Pattern variable in the false branch after `:` when using negation
 
-Biến pattern cũng có thể dùng trong nhánh sau `:` nếu điều kiện được phủ định:
+A pattern variable can also be used in the branch after `:` if the condition is negated:
 
 ```java
 static String display(Object value) {
     return !(value instanceof String text)
-            ? "(không phải chuỗi)"
+            ? "(not a string)"
             : text.strip();
 }
 ```
 
-Ở đây, nhánh sau `:` được đánh giá khi điều kiện phủ định sai. Điều đó có nghĩa biểu thức gốc `value instanceof String text` đúng, nên pattern đã khớp và `text` có thể sử dụng.
+Here, the branch after `:` is evaluated when the negated condition is false. That means the original expression `value instanceof String text` is true, so the pattern matched and `text` can be used.
 
-Có thể đọc theo hai trường hợp:
+We can read both cases:
 
-- Nếu `value` không phải `String` hoặc là `null`, biểu thức `instanceof` sai, phủ định thành đúng; Java chọn nhánh sau `?`.
-- Nếu `value` là `String`, biểu thức `instanceof` đúng, phủ định thành sai; Java chọn nhánh sau `:` và `text` đã được gán.
+- If `value` is not a `String` or is `null`, the `instanceof` expression is false, the negation becomes true; Java picks the branch after `?`.
+- If `value` is a `String`, the `instanceof` expression is true, the negation becomes false; Java picks the branch after `:` and `text` has been assigned.
 
-Do đó, không phải nhánh sau `:` luôn không có biến pattern. Phạm vi phụ thuộc vào việc điều kiện đúng hay sai có chứng minh pattern đã khớp hay không.
+Thus, it is not true that the branch after `:` never has a pattern variable. Scope depends on whether the true or false outcome of the condition proves the pattern has matched.
 
-## 4. Bảng ghi nhớ phạm vi trong hai nhánh
+## 4. Scope cheat sheet for the two branches
 
-| Điều kiện | Nhánh sau `?` (điều kiện đúng) | Nhánh sau `:` (điều kiện sai) |
+| Condition | Branch after `?` (condition true) | Branch after `:` (condition false) |
 |---|---|---|
-| `value instanceof String text` | Dùng được `text` | Không dùng được `text` |
-| `!(value instanceof String text)` | Không dùng được `text` | Dùng được `text` |
+| `value instanceof String text` | `text` usable | `text` not usable |
+| `!(value instanceof String text)` | `text` not usable | `text` usable |
 
-Quy tắc tổng quát: biến pattern dùng được trong nhánh được chọn khi kết quả của điều kiện tại nhánh đó chứng minh pattern đã khớp. Dấu `!` đảo kết quả điều kiện, nên cũng đảo nhánh mà biến pattern có thể dùng.
+General rule: a pattern variable is usable in the branch selected when the condition's result for that branch proves the pattern matched. The `!` operator flips the condition's result, so it also flips the branch in which the pattern variable can be used.
 
-## 5. Kết hợp điều kiện bằng `&&`
+## 5. Combining conditions with `&&`
 
-Điều kiện của toán tử ba ngôi có thể chứa nhiều phần. Với `&&`, vế phải chỉ được đánh giá khi vế trái đúng. Vì thế, pattern variable được dùng trong vế phải và trong nhánh đúng của toán tử ba ngôi:
+The ternary operator's condition can contain multiple parts. With `&&`, the right-hand side is evaluated only when the left-hand side is true. Hence, the pattern variable is usable on the right-hand side and in the true branch of the ternary operator:
 
 ```java
 static String normalize(Object value) {
     return value instanceof String text && !text.isBlank()
             ? text.strip()
-            : "(không có chuỗi hợp lệ)";
+            : "(no valid string)";
 }
 ```
 
-Nếu điều kiện tổng thể đúng, cả phép kiểm tra kiểu và điều kiện `!text.isBlank()` đều đúng. Do đó `text` chắc chắn đã khớp trong nhánh sau `?`.
+If the overall condition is true, both the type check and `!text.isBlank()` are true. Therefore `text` definitely matched in the branch after `?`.
 
-Nhánh sau `:` không được dùng `text` trong ví dụ này. Điều kiện tổng thể có thể sai vì `value` không phải `String`, hoặc vì chuỗi là blank. Compiler không thể đảm bảo pattern đã khớp trên mọi trường hợp đi đến nhánh sai.
+The branch after `:` cannot use `text` in this example. The overall condition can be false because `value` is not a `String`, or because the string is blank. The compiler cannot guarantee the pattern matched across all cases reaching the false branch.
 
-## 6. Kết hợp phủ định với nhiều điều kiện
+## 6. Combining negation with multiple conditions
 
-Có thể viết điều kiện theo hướng xác định trường hợp không hợp lệ rồi dùng nhánh sau `:` cho trường hợp hợp lệ:
+You can write the condition to identify invalid cases and then use the branch after `:` for the valid case:
 
 ```java
 static String commandLabel(Object value) {
     return !(value instanceof String command)
             || command.isBlank()
             || !command.startsWith("run:")
-            ? "Lệnh không hợp lệ"
+            ? "Invalid command"
             : command.strip();
 }
 ```
 
-Nhánh sau `:` chỉ được chọn khi toàn bộ biểu thức OR sai. Khi `A || B || C` sai, cả `A`, `B` và `C` đều sai:
+The branch after `:` is chosen only when the entire OR expression is false. When `A || B || C` is false, `A`, `B`, and `C` are all false:
 
-1. `!(value instanceof String command)` sai, nên pattern `String command` đã khớp.
-2. `command.isBlank()` sai, nên chuỗi không blank.
-3. `!command.startsWith("run:")` sai, nên chuỗi có tiền tố `run:`.
+1. `!(value instanceof String command)` is false, so the pattern `String command` matched.
+2. `command.isBlank()` is false, so the string is not blank.
+3. `!command.startsWith("run:")` is false, so the string has the prefix `run:`.
 
-Vì vậy, `command` dùng được trong nhánh sau `:`. Trong nhánh sau `?`, không thể dùng `command`, bởi nhánh này cũng được chọn khi pattern chưa khớp.
+Therefore, `command` is usable in the branch after `:`. In the branch after `?`, `command` cannot be used, because that branch is also chosen when the pattern has not matched.
 
-## 7. Biểu thức ba ngôi lồng nhau
+## 7. Nested ternary expressions
 
-Biểu thức điều kiện có thể lồng nhau. Khi pattern đã khớp ở điều kiện ngoài, biến pattern tiếp tục nằm trong phạm vi của toàn bộ biểu thức nhánh đúng, bao gồm các nhánh con bên trong:
+Conditional expressions can be nested. When a pattern matches in an outer condition, the pattern variable remains in scope throughout the true-branch expression, including nested inner branches:
 
 ```java
 static String describe(Object value) {
     return value instanceof String text
             ? text.isBlank()
-                ? "Chuỗi rỗng hoặc chỉ có khoảng trắng"
+                ? "Empty or whitespace-only string"
                 : text.strip()
-            : "Giá trị không phải String";
+            : "Value is not a String";
 }
 ```
 
-Điều kiện ngoài xác nhận `value` là `String`, nên cả hai nhánh của biểu thức ba ngôi bên trong đều có thể dùng `text`. Nếu điều kiện ngoài sai, Java chọn nhánh cuối cùng và không có biến pattern `text`.
+The outer condition confirms `value` is a `String`, so both branches of the inner ternary expression can use `text`. If the outer condition is false, Java selects the final branch and there is no pattern variable `text`.
 
-Biểu thức lồng nhau có thể ngắn nhưng dễ khó đọc khi có nhiều tầng. Nếu phải xử lý nhiều trường hợp, nên cân nhắc dùng `if` / `else if` để làm rõ từng nhánh:
+Nested expressions can be brief, but easily become hard to read when deeply layered. If multiple cases must be handled, consider using `if` / `else if` to make each branch clear:
 
 ```java
 static String describe(Object value) {
     if (value instanceof String text) {
         if (text.isBlank()) {
-            return "Chuỗi rỗng hoặc chỉ có khoảng trắng";
+            return "Empty or whitespace-only string";
         }
         return text.strip();
     }
 
-    return "Giá trị không phải String";
+    return "Value is not a String";
 }
 ```
 
-## 8. Phạm vi không kéo dài ra ngoài biểu thức
+## 8. Scope does not extend outside the expression
 
-Pattern variable chỉ khả dụng trong các vị trí được flow scoping xác định. Nó không trở thành biến cục bộ có thể dùng sau khi biểu thức ba ngôi kết thúc:
+A pattern variable is available only in the locations determined by flow scoping. It does not become a local variable usable after the ternary expression finishes:
 
 ```java
 static void printValue(Object value) {
     String result = value instanceof String text
             ? text.strip()
-            : "(không phải chuỗi)";
+            : "(not a string)";
 
     System.out.println(result);
 
-    // Không thể dùng text ở đây: phạm vi của pattern kết thúc trong biểu thức.
+    // Cannot use text here: the pattern's scope ended within the expression.
 }
 ```
 
-Sau biểu thức, chỉ biến `result` đã được khai báo riêng còn khả dụng. Nếu cần dùng giá trị chuỗi ở nhiều câu lệnh tiếp theo, hãy gán kết quả của biểu thức vào một biến có kiểu phù hợp như `String result`, hoặc dùng cấu trúc `if` để thực hiện nhiều thao tác trong nhánh pattern.
+After the expression, only the separately declared variable `result` remains available. If you need to use the string value across several subsequent statements, assign the expression's result to an appropriately typed variable like `String result`, or use an `if` structure to perform multiple operations inside the pattern branch.
 
-## 9. Xử lý `null`
+## 9. Handling `null`
 
-`instanceof` trả về `false` khi toán hạng là `null`. Do đó, với biểu thức:
+`instanceof` returns `false` when its operand is `null`. Therefore, for the expression:
 
 ```java
 String label = value instanceof String text
         ? text.strip()
-        : "(null hoặc không phải chuỗi)";
+        : "(null or not a string)";
 ```
 
-Nếu `value` là `null`, Java chọn nhánh sau `:`. Nhánh sau `?` không được đánh giá nên `text.strip()` không được gọi trên giá trị null.
+If `value` is `null`, Java selects the branch after `:`. The branch after `?` is not evaluated, so `text.strip()` is not called on a null value.
 
-Nếu cần phân biệt `null` với một kiểu không phù hợp, có thể dùng điều kiện riêng:
+If you need to distinguish `null` from an incompatible type, you can use a separate condition:
 
 ```java
 String label = value == null
-        ? "Giá trị null"
+        ? "Null value"
         : value instanceof String text
             ? text.strip()
-            : "Không phải chuỗi";
+            : "Not a string";
 ```
 
-Trong biểu thức lồng này, `text` chỉ được dùng trong nhánh đúng của phép kiểm tra `instanceof`. Nhánh `value == null` được xử lý trước; nếu giá trị không null nhưng sai kiểu, nhánh cuối cùng được chọn.
+In this nested expression, `text` is used only in the true branch of the `instanceof` check. The `value == null` branch is handled first; if the value is non-null but of the wrong type, the last branch is selected.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-**Dùng biến pattern trong nhánh không chứng minh pattern đã khớp:**
+**Using the pattern variable in a branch that does not prove the pattern matched:**
 
 ```java
 String result = value instanceof String text
-        ? "Không sử dụng text ở đây"
-        : text.strip(); // Lỗi biên dịch
+        ? "Not using text here"
+        : text.strip(); // Compile error
 ```
 
-Nhánh sau `:` chỉ chạy khi phép kiểm tra `instanceof` sai, nên `text` không được gán.
+The branch after `:` runs only when the `instanceof` check is false, so `text` is not assigned.
 
-**Phủ định điều kiện nhưng dùng biến ở nhánh sai:**
+**Negating the condition but using the variable in the wrong branch:**
 
 ```java
 String result = !(value instanceof String text)
-        ? text.strip() // Lỗi biên dịch
-        : "Không phải chuỗi";
+        ? text.strip() // Compile error
+        : "Not a string";
 ```
 
-Khi điều kiện phủ định đúng, pattern gốc sai. Biến `text` chỉ dùng được ở nhánh sau `:` của biểu thức này.
+When the negated condition is true, the original pattern is false. The variable `text` is only usable in the branch after `:` of this expression.
 
-**Dùng biến sau biểu thức:** biến pattern không được khai báo như một biến độc lập bên ngoài biểu thức điều kiện. Hãy dùng biến kết quả hoặc chuyển sang `if` nếu cần xử lý nhiều câu lệnh.
+**Using the variable after the expression:** a pattern variable is not declared as an independent variable outside the conditional expression. Use the result variable or switch to `if` if multiple statements are needed.
 
-**Lồng quá nhiều toán tử ba ngôi:** cú pháp có thể hợp lệ nhưng khó đọc. Dùng `if` / `else` khi mỗi trường hợp cần nhiều xử lý hoặc điều kiện có nhiều tầng.
+**Nesting too many ternary operators:** the syntax may be valid yet hard to read. Use `if` / `else` when each case requires multiple operations or conditions have multiple levels.
 
-## 11. Ví dụ hoàn chỉnh
+## 11. Complete example
 
 ```java
 public class PatternConditionalDemo {
@@ -256,20 +256,20 @@ public class PatternConditionalDemo {
 }
 ```
 
-Có thể biên dịch bằng JDK 16 trở lên. Khi dùng JDK mới và muốn kiểm tra cú pháp theo mức ngôn ngữ Java 16:
+This can be compiled with JDK 16 or later. When using a newer JDK and wanting to check syntax at the Java 16 language level:
 
 ```bash
 javac --release 16 PatternConditionalDemo.java
 java PatternConditionalDemo
 ```
 
-## 12. Cách áp dụng trong mã Java hiện đại
+## 12. How to apply this in modern Java code
 
-- Đặt pattern `instanceof` trong điều kiện của toán tử ba ngôi khi kết quả cần biểu diễn thành một giá trị.
-- Dùng biến pattern ở nhánh sau `?` khi điều kiện đúng chứng minh pattern khớp.
-- Có thể dùng biến pattern ở nhánh sau `:` khi điều kiện sai chứng minh pattern khớp, ví dụ điều kiện phủ định `!(value instanceof Type variable)`.
-- Với `&&` và `||`, xét kết quả của toàn bộ điều kiện, không chỉ một vế riêng lẻ.
-- Không dùng biến pattern sau khi biểu thức kết thúc; gán kết quả vào biến riêng nếu cần sử dụng tiếp.
-- Chuyển sang `if` / `else` khi biểu thức lồng nhau làm giảm khả năng đọc hiểu.
+- Place an `instanceof` pattern in a ternary operator's condition when the result needs to be expressed as a single value.
+- Use the pattern variable in the branch after `?` when a true condition proves the pattern matched.
+- You can use the pattern variable in the branch after `:` when a false condition proves the pattern matched, such as a negated condition `!(value instanceof Type variable)`.
+- With `&&` and `||`, consider the outcome of the whole condition, not just an individual operand.
+- Do not use the pattern variable after the expression ends; assign the result to a separate variable if further use is needed.
+- Switch to `if` / `else` when nested expressions reduce readability.
 
-Trong toán tử điều kiện ba ngôi, flow scoping gắn biến pattern với nhánh được chọn bởi kết quả đúng hoặc sai của điều kiện. Hiểu rõ quan hệ này giúp viết biểu thức ngắn gọn, tránh ép kiểu thủ công và giữ an toàn kiểu trong Java 16 cũng như các phiên bản Java hiện đại.
+In the ternary conditional operator, flow scoping ties the pattern variable to the branch chosen by the condition's true or false outcome. Understanding this relationship helps you write concise expressions, avoid manual casts, and preserve type safety in Java 16 as well as modern Java versions.

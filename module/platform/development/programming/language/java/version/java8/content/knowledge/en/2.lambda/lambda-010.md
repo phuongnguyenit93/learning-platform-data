@@ -1,133 +1,133 @@
-# Quy tắc tên biến và khác biệt với anonymous class trong Lambda (Java 8)
+# Variable Naming Rules and Differences from Anonymous Classes in Lambdas (Java 8)
 
-## Bài học này giải quyết điều gì?
+## What Does This Lesson Solve?
 
-Khi viết hoặc refactor lambda, lỗi phổ biến là tưởng rằng chỉ cần thay `new Runnable() { ... }` bằng `() -> ...` mà không thay đổi ngữ nghĩa. Thực tế, **lambda và anonymous class khác nhau ở phạm vi tên, `this`, `super` và khả năng khai báo thành viên**. Cả hai lại có chung quy tắc đối với **biến cục bộ được capture**: phải là `final` hoặc *effectively final*.
+When writing or refactoring lambdas, a common mistake is assuming you can simply replace `new Runnable() { ... }` with `() -> ...` without changing semantics. In reality, **lambdas and anonymous classes differ in variable scope, `this`, `super`, and the ability to declare members**. Both share the same rule for **captured local variables**: they must be `final` or *effectively final*.
 
-Bài học thuộc chủ đề **Java 8 / Lambda**, tập trung vào những quy tắc Java vẫn áp dụng trong các JDK được duy trì hiện nay. Ví dụ chạy bằng JDK hiện đại, nhưng dùng API/cú pháp có từ Java 8 để có thể kiểm tra với `javac --release 8`. Không cần cài một runtime cũ chỉ để học lambda.
+This lesson belongs to the **Java 8 / Lambda** topic and focuses on Java rules that still apply in currently maintained JDKs. Examples run on modern JDKs while using Java 8 APIs and syntax so they can be checked with `javac --release 8`. You do not need to install an outdated runtime just to learn lambdas.
 
-Sau bài học, bạn có thể: đặt tên tham số lambda hợp lệ, nhận diện shadowing, giải thích biến được capture, phân biệt `this` của lambda và anonymous class, viết ví dụ chạy được và refactor mà vẫn giữ hành vi.
+After this lesson, you will be able to: name lambda parameters validly, spot shadowing, explain captured variables, distinguish `this` in lambdas vs. anonymous classes, write runnable examples, and refactor while preserving behavior.
 
-## 1. Quy tắc tên tham số lambda
+## 1. Lambda Parameter Naming Rules
 
-Lambda triển khai hành vi cho một **functional interface** có một phương thức trừu tượng theo quy tắc ngôn ngữ. Kiểu của mỗi tham số lambda được suy ra từ *target type*, chẳng hạn `IntUnaryOperator`, `IntBinaryOperator`, `Predicate<String>` hoặc `Runnable`.
+A lambda implements behavior for a **functional interface** that has one abstract method according to language rules. The type of each lambda parameter is inferred from the *target type*, such as `IntUnaryOperator`, `IntBinaryOperator`, `Predicate<String>`, or `Runnable`.
 
 ~~~java
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
 
-// Các câu lệnh đặt bên trong một phương thức.
+// Statements placed inside a method.
 IntUnaryOperator square = value -> value * value;
 IntUnaryOperator next = (int value) -> value + 1;
 IntBinaryOperator add = (left, right) -> left + right;
 IntBinaryOperator multiply = (int left, int right) -> left * right;
 ~~~
 
-**Quy tắc cú pháp:**
+**Syntax rules:**
 
-- Với **một tham số suy luận kiểu**, có thể bỏ dấu ngoặc: `value -> value + 1`. Cách viết `(value) -> value + 1` cũng hợp lệ.
-- Với **không tham số**, viết `() -> ...`. Với **từ hai tham số trở lên**, phải có ngoặc: `(left, right) -> ...`.
-- Nếu khai báo kiểu rõ ràng, phải khai báo **cho tất cả tham số**: `(int left, int right)`. Không trộn `(int left, right)` hoặc `(left, int right)`.
-- Các tham số cùng lambda không thể có tên trùng nhau: `(value, value) -> ...` là lỗi biên dịch.
-- Tên phải là identifier hợp lệ; chọn `order`, `item`, `left`, `right` để đọc được vai trò. `x` hay `n` hữu ích trong phép toán rất ngắn, nhưng nên tránh ở nghiệp vụ dài.
+- With **one type-inferred parameter**, parentheses can be omitted: `value -> value + 1`. Writing `(value) -> value + 1` is also valid.
+- With **zero parameters**, write `() -> ...`. With **two or more parameters**, parentheses are required: `(left, right) -> ...`.
+- If declaring explicit types, you must declare them **for all parameters**: `(int left, int right)`. Do not mix `(int left, right)` or `(left, int right)`.
+- Parameters of the same lambda cannot share the same name: `(value, value) -> ...` is a compilation error.
+- Names must be valid identifiers; pick `order`, `item`, `left`, `right` so their roles are clear. `x` or `n` is fine in very short math operations, but should be avoided in longer business logic.
 
 ~~~java
-// MINH HỌA LỖI: bỏ dấu // sẽ không biên dịch được.
+// ERROR ILLUSTRATION: removing // will fail to compile.
 // IntBinaryOperator bad1 = (int a, b) -> a + b;
 // IntBinaryOperator bad2 = (a, int b) -> a + b;
 // IntBinaryOperator bad3 = (x, x) -> x + x;
 ~~~
 
-**Mốc phiên bản:** `(var a, var b) -> ...` là biến thể suy luận kiểu được thêm sau Java 8 (Java 11), không sử dụng khi target `--release 8`. Ký hiệu `_` dùng như tham số không tên theo quy tắc của các Java mới cũng không phải cú pháp tham số lambda Java 8. Đừng lấy cú pháp của phiên bản mới để giải thích một ví dụ yêu cầu Java 8 compatibility.
+**Version milestone:** `(var a, var b) -> ...` is a type-inferred variant added after Java 8 (Java 11) and is not used when targeting `--release 8`. The `_` unnamed parameter syntax from newer Java versions is also not Java 8 lambda parameter syntax. Do not use newer-version syntax to explain an example requiring Java 8 compatibility.
 
-## 2. Lambda không tạo một scope kiểu class mới
+## 2. Lambdas Do Not Create a New Class-Like Scope
 
-Lambda có tham số và block riêng, nhưng **không tạo thêm một cấp phạm vi tên như một khai báo lớp**. Vì vậy, nếu một local variable hoặc method parameter đã nằm trong scope tại vị trí lambda, bạn **không thể** dùng lại đúng tên đó để khai báo tham số lambda hay local variable mới bên trong lambda.
+A lambda has its own parameters and block, yet **does not introduce an extra naming scope level like a class declaration does**. Therefore, if a local variable or method parameter is already in scope at the lambda site, you **cannot** reuse that exact name to declare a lambda parameter or a new local variable inside the lambda.
 
 ~~~java
 import java.util.function.IntUnaryOperator;
 
-// Đặt trong một phương thức:
+// Inside a method:
 int offset = 10;
 
-// HỢP LỆ: tham số có tên khác; offset ngoài được đọc.
+// VALID: parameter has a different name; outer offset is read.
 IntUnaryOperator plusOffset = number -> number + offset;
 
-// KHÔNG HỢP LỆ: tên tham số trùng local ở scope bao quanh.
+// INVALID: parameter name collides with local in enclosing scope.
 // IntUnaryOperator wrong = offset -> offset + 1;
 
-// KHÔNG HỢP LỆ: tạo local mới trùng tên trong block lambda.
+// INVALID: declaring a new local with the same name inside the lambda block.
 // Runnable alsoWrong = () -> {
 //     int offset = 99;
 //     System.out.println(offset);
 // };
 ~~~
 
-Thêm ngoặc nhọn `{ ... }` không làm biến bên ngoài biến mất khỏi scope. Với lambda lồng nhau, một tên ở lambda ngoài cũng không thể bị khai báo lại trong lambda trong nếu phạm vi còn chồng lấp.
+Adding curly braces `{ ... }` does not remove outer variables from scope. With nested lambdas, a name from an outer lambda likewise cannot be redeclared in an inner lambda while their scopes overlap.
 
 ~~~java
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 
-// Đặt trong một phương thức:
+// Inside a method:
 Function<Integer, IntUnaryOperator> good =
     base -> value -> base + value;
 
-// Sai vì lambda trong khai báo lại tên "value" từ lambda ngoài:
+// Invalid because the inner lambda redeclares "value" from the outer lambda:
 // Function<Integer, IntUnaryOperator> bad =
 //     value -> value -> value + 1;
 ~~~
 
-### Trường hợp tên trùng field của đối tượng
+### Case When a Name Matches an Object Field
 
-**Field không giống local variable.** Tham số lambda có thể có tên trùng field; khi đó tên không kèm qualifier chỉ tham số, còn `this.fieldName` chỉ field của object bao quanh, nếu lambda nằm trong instance context.
+**Fields are not like local variables.** A lambda parameter may have the same name as a field; in that case, the unqualified name refers to the parameter, while `this.fieldName` refers to the enclosing object's field, if the lambda is in an instance context.
 
 ~~~java
-// Trong instance method của một class có field: private int limit = 10;
+// Inside an instance method of a class with field: private int limit = 10;
 IntUnaryOperator adjust = limit -> limit + this.limit;
 ~~~
 
-Ví dụ là trích đoạn; trong `static` context, không thể dùng `this` vì không có enclosing instance. Hạn chế cố tình dùng tên field làm tên tham số nếu điều đó khiến người đọc nhầm hai giá trị.
+This is an excerpt; in a `static` context, `this` cannot be used because there is no enclosing instance. Avoid intentionally naming parameters after fields if doing so could confuse readers between the two values.
 
-## 3. Anonymous class có scope riêng nên shadowing khác
+## 3. Anonymous Classes Have Their Own Scope, So Shadowing Differs
 
-Anonymous class được tạo bằng `new Interface() { ... }` hoặc `new BaseClass(...) { ... }`. Bên trong nó là một khai báo class với thành viên/phương thức riêng. Khi khai báo một parameter của phương thức trong anonymous class, có thể **dùng lại tên local variable của phương thức bên ngoài**: tên bên trong sẽ che tên bên ngoài.
+An anonymous class is created with `new Interface() { ... }` or `new BaseClass(...) { ... }`. Inside it is a class declaration with its own members/methods. When declaring a method parameter inside an anonymous class, you can **reuse the name of an outer method's local variable**: the inner name shadows the outer name.
 
 ~~~java
 import java.util.function.IntUnaryOperator;
 
-// Trong một phương thức:
+// Inside a method:
 int offset = 10;
 
 IntUnaryOperator oldStyle = new IntUnaryOperator() {
     @Override
-    public int applyAsInt(int offset) {  // HỢP LỆ
-        return offset + 1;              // offset là tham số, không phải số 10.
+    public int applyAsInt(int offset) {  // VALID
+        return offset + 1;              // offset is the parameter, not 10.
     }
 };
 
-// Không thể thay máy móc bằng:
+// Cannot mechanically replace with:
 // IntUnaryOperator wrong = offset -> offset + 1;
 
-// Cách thay hợp lệ, giữ biểu thức tính toán cũ:
+// Valid replacement preserving the previous computation:
 IntUnaryOperator correct = number -> number + 1;
 ~~~
 
-`oldStyle.applyAsInt(5)` và `correct.applyAsInt(5)` đều trả **6**. Tham số anonymous class được khai báo trong lớp lồng nên được phép shadow biến local bên ngoài. Khi chuyển sang lambda, tham số đó không được khai báo lại trùng tên local đang tồn tại.
+`oldStyle.applyAsInt(5)` and `correct.applyAsInt(5)` both return **6**. The anonymous class parameter is declared inside a nested class, so shadowing the outer local variable is allowed. When converting to a lambda, that parameter cannot be redeclared with the same name as an existing local in scope.
 
-Nếu muốn **dùng cả hai biến**, phải tránh shadowing, ví dụ đặt tham số `number` rồi viết `number + offset`. Chú ý rằng local variable không có cú pháp `this.offset`: `this` dành cho thành viên của instance, không giải quyết được việc truy xuất một outer local đã bị che.
+If you want to **use both variables**, you must avoid shadowing—for instance, naming the parameter `number` and writing `number + offset`. Note that local variables have no `this.offset` syntax: `this` is for instance members, not for accessing a shadowed outer local variable.
 
-## 4. Biến local được capture: quy tắc áp dụng cho cả hai
+## 4. Captured Local Variables: Rules Applying to Both
 
-Capture nghĩa là lambda hoặc anonymous class đọc local variable/parameter được khai báo ở một phạm vi bên ngoài. Java yêu cầu biến local đó là **`final` hoặc effectively final**:
+Capture means a lambda or anonymous class reads a local variable/parameter declared in an outer scope. Java requires that local variable to be **`final` or effectively final**:
 
-- `final`: đã khai báo không thể gán lại.
-- *Effectively final*: không ghi `final` nhưng cũng không có phép gán lại sau khởi tạo hợp lệ.
+- `final`: declared unable to be reassigned.
+- *Effectively final*: not marked `final`, yet never reassigned after valid initialization.
 
 ~~~java
 import java.util.function.IntUnaryOperator;
 
-// Trong một phương thức:
+// Inside a method:
 int factor = 3; // effectively final
 
 IntUnaryOperator byLambda = value -> value * factor;
@@ -139,47 +139,47 @@ IntUnaryOperator byAnonymous = new IntUnaryOperator() {
     }
 };
 
-// Nếu mở comment dòng dưới, cả hai capture trở thành không hợp lệ:
+// Uncommenting the line below makes both captures invalid:
 // factor++;
 ~~~
 
-**Bẫy 1:** Quy tắc này áp dụng cho **local được capture**, không có nghĩa mọi tham số lambda đều tự động `final`. Tham số bình thường có thể được gán lại trong thân lambda, dù nên tránh lạm dụng vì code khó hiểu.
+**Pitfall 1:** This rule applies to **captured locals**, which does not mean every lambda parameter is automatically `final`. Ordinary parameters can be reassigned inside a lambda body, though doing so should be avoided as it harms readability.
 
-**Bẫy 2:** Một **tham chiếu local effectively final** có thể trỏ đến object vẫn mutable. `list.add(...)` không gán lại biến `list`, còn `list = new ArrayList<>()` là phép gán lại.
+**Pitfall 2:** An **effectively final local reference** can point to a still-mutable object. `list.add(...)` does not reassign `list`, whereas `list = new ArrayList<>()` is a reassignment.
 
 ~~~java
 import java.util.ArrayList;
 import java.util.List;
 
-// Trong một phương thức:
+// Inside a method:
 List<String> names = new ArrayList<String>();
 Runnable append = () -> names.add("Lan");
-append.run(); // Hợp lệ; names trỏ đến cùng object.
+append.run(); // Valid; names points to the same object.
 
-// Sai nếu bỏ comment: gán lại tham chiếu local được capture.
+// Invalid if uncommented: reassigning a captured local reference.
 // names = new ArrayList<String>();
 ~~~
 
-Không vì thế mà mặc định sửa một `ArrayList` từ nhiều thread là thread-safe. Với Stream, callback, xử lý bất đồng bộ, tránh side effect lên dữ liệu chung; nếu cần trạng thái chia sẻ, dùng cấu trúc hoặc cơ chế đồng bộ phù hợp.
+Do not assume from this that mutating an `ArrayList` from multiple threads is thread-safe. With Streams, callbacks, and asynchronous execution, avoid side effects on shared data; if shared state is required, use appropriate structures or synchronization mechanisms.
 
-## 5. `this` và `super`: khác biệt ngữ nghĩa khi refactor
+## 5. `this` and `super`: Semantic Differences When Refactoring
 
-**Lambda:** trong instance method, `this` chỉ **instance của class bao quanh** nơi lambda xuất hiện. `super`, field và lời gọi phương thức không có qualifier được hiểu theo ngữ cảnh từ vựng bao quanh.
+**Lambda:** in an instance method, `this` refers to the **enclosing class instance** where the lambda appears. `super`, fields, and unqualified method calls are resolved against the enclosing lexical context.
 
-**Anonymous class:** `this` chỉ **instance của anonymous class**, vì bạn đang ở trong method của một class khác. `super` nói đến superclass của anonymous class. Muốn chỉ instance của class ngoài, viết `OuterClass.this`.
+**Anonymous class:** `this` refers to the **anonymous class instance**, because you are inside a method of a separate class. `super` refers to the anonymous class's superclass. To refer to the outer class instance, write `OuterClass.this`.
 
-Ví dụ: nếu class bao quanh có field `label = "outer"` và anonymous class có field `label = "anonymous"`, thì:
-- `this.label` trong lambda là `outer`.
-- `this.label` trong anonymous class là `anonymous`.
-- `OuterClass.this.label` trong anonymous class là `outer`.
+For example, if the enclosing class has field `label = "outer"` and the anonymous class has field `label = "anonymous"`, then:
+- `this.label` inside the lambda is `outer`.
+- `this.label` inside the anonymous class is `anonymous`.
+- `OuterClass.this.label` inside the anonymous class is `outer`.
 
-Trong static method, lambda không làm xuất hiện enclosing instance để dùng `this`; anonymous instance do `new` tạo vẫn có `this` riêng bên trong phương thức của nó.
+In a static method, a lambda does not create an enclosing instance for `this`; an anonymous instance created with `new` still has its own `this` inside its methods.
 
-**Kết luận khi refactor:** không thay anonymous class thành lambda theo mẫu tìm-kiếm/thay-thế nếu code đang dùng `this`, `super`, field/phương thức chưa qualified hoặc phụ thuộc vào object identity. Cần hiểu từng tham chiếu trước khi quyết định tương đương hành vi.
+**Refactoring conclusion:** do not replace an anonymous class with a lambda via find-and-replace if the code uses `this`, `super`, unqualified fields/methods, or depends on object identity. Understand every reference before deciding behavioral equivalence.
 
-## 6. Bài thực hành hoàn chỉnh, chạy trên JDK được cập nhật
+## 6. Complete Practice Program Running on an Updated JDK
 
-Tạo tệp **`LambdaNames.java`** với encoding UTF-8:
+Create the file **`LambdaNames.java`** with UTF-8 encoding:
 
 ~~~java
 import java.util.function.IntBinaryOperator;
@@ -191,10 +191,10 @@ public class LambdaNames {
     void demonstrate() {
         int offset = 10;
 
-        // Lambda đọc biến offset bên ngoài.
+        // Lambda reads the outer offset variable.
         IntUnaryOperator lambda = number -> number + offset;
 
-        // Anonymous class có tham số cùng tên với local bên ngoài.
+        // Anonymous class has a parameter with the same name as the outer local.
         IntUnaryOperator anonymous = new IntUnaryOperator() {
             @Override
             public int applyAsInt(int offset) {
@@ -232,14 +232,14 @@ public class LambdaNames {
 }
 ~~~
 
-Trên JDK đang được nhà cung cấp duy trì và có hỗ trợ `--release 8`:
+On a vendor-maintained JDK supporting `--release 8`:
 
 ~~~text
 javac --release 8 -encoding UTF-8 LambdaNames.java
 java LambdaNames
 ~~~
 
-**Stdout chính xác, theo đúng thứ tự:**
+**Exact stdout, in order:**
 
 ~~~text
 lambda result = 15
@@ -250,105 +250,105 @@ enclosing this = outer
 sum = 5
 ~~~
 
-**Giải thích số và tên:**
+**Explanation of numbers and names:**
 
-1. Lambda nhận `number=5`, cộng local `offset=10` → 15.
-2. Anonymous class nhận tham số tên `offset` với giá trị 5, nên phép `offset + 1` → 6. Nó không dùng biến `offset` của method bao quanh.
-3. `this.label` trong lambda truy cập `LambdaNames.label` → `outer`.
-4. `this.label` trong anonymous class truy cập field riêng → `anonymous`.
-5. `LambdaNames.this.label` trỏ rõ instance ngoài → `outer`.
-6. `IntBinaryOperator` nhận 2 và 3 rồi tính `2 + 3 = 5`.
+1. The lambda receives `number=5`, adds local `offset=10` -> 15.
+2. The anonymous class receives parameter `offset` with value 5, so `offset + 1` -> 6. It does not use the enclosing method's `offset`.
+3. `this.label` in the lambda accesses `LambdaNames.label` -> `outer`.
+4. `this.label` in the anonymous class accesses its own field -> `anonymous`.
+5. `LambdaNames.this.label` explicitly points to the outer instance -> `outer`.
+6. `IntBinaryOperator` receives 2 and 3 and computes `2 + 3 = 5`.
 
-Toàn bộ mã dùng API Java 8 và biên dịch được với `--release 8` trên JDK hỗ trợ tùy chọn đó. Biên dịch mục tiêu Java 8 khác với việc cần chạy ứng dụng production trên một JVM 8 không được cập nhật. Chính sách runtime là quyết định độc lập của dự án.
+All code uses Java 8 APIs and compiles with `--release 8` on JDKs supporting that flag. Targeting Java 8 compilation is distinct from running a production application on an unpatched JVM 8. Runtime policy is an independent project decision.
 
-## 7. Tự nhận diện lỗi và sửa đúng bản chất
+## 7. Recognizing Errors and Fixing Root Causes
 
-### A. Trùng tên parameter với outer local
+### A. Parameter Name Colliding with Outer Local
 
 ~~~java
-// Trong một phương thức:
+// Inside a method:
 int count = 4;
-// IntUnaryOperator wrong = count -> count + 1; // lỗi shadowing
+// IntUnaryOperator wrong = count -> count + 1; // shadowing error
 IntUnaryOperator correct = value -> value + count;
 ~~~
 
-### B. Khai báo lại local trong block lambda
+### B. Redeclaring a Local Inside a Lambda Block
 
 ~~~java
-// Trong một phương thức:
+// Inside a method:
 String message = "outer";
-// Runnable wrong = () -> { String message = "inner"; }; // lỗi
+// Runnable wrong = () -> { String message = "inner"; }; // error
 Runnable correct = () -> {
     String text = message + " value";
     System.out.println(text);
 };
 ~~~
 
-### C. Gán lại biến local đã capture
+### C. Reassigning a Captured Local Variable
 
 ~~~java
-// Trong một phương thức:
+// Inside a method:
 int offset = 7;
 // IntUnaryOperator wrong = n -> n + offset;
-// offset++; // Nếu cả hai dòng mở comment, compilation sẽ thất bại.
+// offset++; // If both lines are uncommented, compilation fails.
 final int stableOffset = offset;
 IntUnaryOperator correct = n -> n + stableOffset;
 ~~~
 
-### D. Nhầm kiểu và tên tham số
+### D. Mixing Parameter Types and Names
 
 ~~~java
-// Sai: IntBinaryOperator wrong = (int first, second) -> first + second;
+// Invalid: IntBinaryOperator wrong = (int first, second) -> first + second;
 IntBinaryOperator good1 = (first, second) -> first + second;
 IntBinaryOperator good2 = (int first, int second) -> first + second;
 ~~~
 
-### E. Thay anonymous class bằng lambda làm đổi `this`
+### E. Replacing an Anonymous Class with a Lambda Changes `this`
 
 ~~~java
-// Đặt trong instance method:
+// Inside an instance method:
 // Runnable original = new Runnable() {
 //     @Override public void run() {
 //         System.out.println(this.toString()); // anonymous instance
 //     }
 // };
 // Runnable replaced = () -> System.out.println(this.toString());
-// "this" giờ là instance của class bao quanh, không cùng đối tượng.
+// "this" is now the enclosing class instance, not the same object.
 ~~~
 
-Những đoạn mục 7 là **trích đoạn để chèn trong một phương thức**, cần đặt import cho kiểu sử dụng; các dòng có `//` cố ý minh họa **mã không hợp lệ nếu bỏ comment**. Chương trình ở mục 6 mới là file chạy độc lập với output đầy đủ.
+The snippets in Section 7 are **excerpts to place inside a method**, requiring imports for used types; lines starting with `//` intentionally illustrate **code that becomes invalid if uncommented**. The program in Section 6 is the standalone runnable file with full output.
 
-## 8. So sánh lambda và anonymous class
+## 8. Comparing Lambdas and Anonymous Classes
 
-| Tiêu chí | Lambda | Anonymous class |
+| Criterion | Lambda | Anonymous class |
 | --- | --- | --- |
-| Target type | Functional interface | Có thể triển khai interface hoặc mở rộng class |
-| Tên tham số trùng local ngoài | Không được khi scope chồng lấp | Được phép trong method của nested class |
-| Capture local ngoài | `final`/effectively final | Cũng `final`/effectively final |
-| `this` trong instance context | Instance của enclosing class | Instance anonymous class |
-| `super` | Ngữ cảnh enclosing class | Superclass của anonymous class |
-| Khai báo field/method bổ sung | Không có class body | Có thể có field/method riêng |
-| Bảo đảm object identity | Không nên dựa vào identity/cấp phát mỗi lần | `new` tạo instance của anonymous class |
-| Phù hợp | Hành vi ngắn cho SAM | Cần state riêng, mở rộng class, override nhiều phương thức |
+| Target type | Functional interface | Can implement an interface or extend a class |
+| Parameter name matching outer local | Not allowed when scopes overlap | Allowed inside a nested class method |
+| Capturing outer locals | `final`/effectively final | Also `final`/effectively final |
+| `this` in instance context | Enclosing class instance | Anonymous class instance |
+| `super` | Enclosing class context | Superclass of the anonymous class |
+| Declaring extra fields/methods | No class body | Can have its own fields/methods |
+| Object identity guarantee | Do not rely on identity/allocation per evaluation | `new` creates an anonymous class instance |
+| Best suited for | Concise behavior for a SAM | Needing own state, extending a class, overriding multiple methods |
 
-Khi callback chỉ biểu diễn một phép chuyển đổi hoặc điều kiện, lambda thường dễ đọc hơn. Nếu chỉ chuyển tham số tới method có sẵn, cân nhắc method reference (`System.out::println`). Nếu cần trạng thái instance riêng hoặc nhiều phương thức, anonymous class hoặc named class có thể hợp lý hơn. **Không lấy độ ngắn cú pháp làm bằng chứng tương đương hành vi.**
+When a callback simply represents a transformation or condition, a lambda is usually more readable. If simply forwarding parameters to an existing method, consider a method reference (`System.out::println`). If dedicated instance state or multiple methods are needed, an anonymous class or named class may be more sensible. **Do not take syntactic brevity as proof of behavioral equivalence.**
 
-## 9. Bài tập tự đánh giá
+## 9. Self-Assessment Exercises
 
-1. Viết `int base = 7;` và lambda với tham số `base`; giải thích lỗi, đổi tên tham số thành `value`. Đặt thân `value * 2 + base`, thử `value=3`; kết quả phải là **13**.
-2. Trong ví dụ chính, đổi tham số method của anonymous class từ `offset` thành `number`, đổi body thành `number + offset`; với input 5, kết quả đổi từ **6** thành **15**. Giải thích nguồn hai giá trị.
-3. Thêm `offset++;` trước khi khai báo lambda; phân tích tại sao `offset` không còn effectively final và cả anonymous class nếu capture local đó cũng phải tuân thủ.
-4. So sánh kết quả `this.label` và `LambdaNames.this.label`; lý giải vì sao ý nghĩa của `this` đổi khi chuyển từ anonymous class sang lambda.
-5. Tạo lambda hai tham số `(int left, int right)` và thử thay bằng `(int left, right)`; dùng quy tắc suy luận kiểu để giải thích compile error.
-6. Chạy `javac --release 8` và `java` trên JDK được bảo trì, so sánh stdout với mục 6; phân biệt khả năng tương thích bytecode/API với việc một runtime cũ có còn được cập nhật bảo mật hay không.
+1. Write `int base = 7;` and a lambda with parameter `base`; explain the error, then rename the parameter to `value`. Set the body to `value * 2 + base`, test `value=3`; the result must be **13**.
+2. In the main example, rename the anonymous class method parameter from `offset` to `number`, and change its body to `number + offset`; for input 5, the output changes from **6** to **15**. Explain the origin of both values.
+3. Add `offset++;` before declaring the lambda; analyze why `offset` is no longer effectively final and why the anonymous class, if it captured that local, would also have to obey the rule.
+4. Compare the output of `this.label` and `LambdaNames.this.label`; explain why the meaning of `this` changes when switching from an anonymous class to a lambda.
+5. Create a two-parameter lambda `(int left, int right)` and try changing it to `(int left, right)`; use type inference rules to explain the compile error.
+6. Run `javac --release 8` and `java` on a maintained JDK, compare stdout with Section 6; distinguish bytecode/API compatibility from whether an old runtime still receives security updates.
 
-**Tiêu chí hoàn thành:** bạn phát hiện được lỗi tên biến và capture ngay ở compile-time, biết `this` trỏ đến đâu, và refactor được một anonymous class thành lambda mà vẫn giữ hành vi và tính dễ đọc.
+**Completion criteria:** You can spot variable naming and capture errors at compile time, know what `this` points to, and refactor an anonymous class into a lambda while preserving behavior and readability.
 
-## Tài liệu đặc tả còn hiệu lực
+## Authoritative Specification Documents
 
-- Java Language Specification, SE 25, `15.27 Lambda Expressions: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27
-- JLS, `6.3 Scope of a Declaration và `6.4 Shadowing and Obscuring: https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.4
-- JLS, `15.9.5 Anonymous Class Declarations: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9.5
+- Java Language Specification, SE 25, §15.27 Lambda Expressions: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27
+- JLS, §6.3 Scope of a Declaration and §6.4 Shadowing and Obscuring: https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.4
+- JLS, §15.9.5 Anonymous Class Declarations: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9.5
 - Java Compiler `javac`, `--release`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
 
-Các liên kết dẫn tới đặc tả và tài liệu compiler đang được áp dụng; những tính năng mới hơn Java 8 được ghi rõ để không trộn lẫn cú pháp của các phiên bản.
+The links point to currently applicable specifications and compiler documentation; features newer than Java 8 are explicitly noted so syntaxes across versions are not mixed.

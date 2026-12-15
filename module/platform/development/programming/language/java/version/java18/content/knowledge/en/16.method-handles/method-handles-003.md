@@ -1,48 +1,48 @@
-# MethodHandle.type(): đọc chữ ký thực tế trước khi gọi hoặc tạo adapter
+# MethodHandle.type(): Reading the Actual Signature Before Invoking or Adapting
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **MethodHandle** của mô-đun Java 18, bài học này tập trung vào phương thức `java.lang.invoke.MethodHandle.type()` và cách sử dụng `MethodType` để xác định **chữ ký thực tế của một method handle** trước khi gọi hoặc tạo adapter. Đây là hợp đồng API còn áp dụng trên các JDK hiện đại.
+In the **MethodHandle** chapter of the Java 18 module, this lesson focuses on `java.lang.invoke.MethodHandle.type()` and how to use `MethodType` to determine the **actual signature of a method handle** before invoking it or creating an adapter. This API contract continues to apply on modern JDKs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc kiểu trả về, số lượng và thứ tự kiểu tham số từ `handle.type()`.
-- Phân biệt chữ ký phương thức Java được khai báo với chữ ký **của handle** sau khi lookup, bind receiver hoặc chuyển đổi.
-- Dự đoán kiểu của handle cho instance method, static method, constructor và getter/setter.
-- Giải thích vì sao `invokeExact` yêu cầu khớp cả kiểu tham số **lẫn kiểu trả về tại điểm gọi**.
-- Dùng `type()` để kiểm tra điều kiện trước khi gọi `invoke`, `invokeExact`, `bindTo` hoặc tạo adapter bằng `asType`.
-- Phân biệt kiểm tra chữ ký với kiểm tra quyền truy cập, chuyển đổi runtime và logic của phương thức đích.
+- Read the return type, parameter count, and parameter type order from `handle.type()`.
+- Distinguish a declared Java method signature from the signature **of the handle** after lookup, receiver binding, or adaptation.
+- Predict the handle type for instance methods, static methods, constructors, and getters/setters.
+- Explain why `invokeExact` requires matching both parameter types **and the return type at the call site**.
+- Use `type()` to validate preconditions before calling `invoke`, `invokeExact`, `bindTo`, or creating an adapter with `asType`.
+- Distinguish signature checks from access checks, runtime conversions, and target method logic.
 
-> **Bối cảnh phiên bản:** Method Handle API xuất hiện trước Java 18 và vẫn được hỗ trợ trên JDK mới. JEP 416 của Java 18 dùng method handles để triển khai core reflection bên trong JDK; điều này không làm thay đổi hợp đồng công khai của `MethodHandle.type()`. Nội dung dưới đây chỉ dùng API tiêu chuẩn trong `java.lang.invoke`.
+> **Version context:** The Method Handle API predates Java 18 and remains supported on newer JDKs. Java 18's JEP 416 uses method handles to implement core reflection inside the JDK; this does not alter the public contract of `MethodHandle.type()`. The content below uses only standard APIs in `java.lang.invoke`.
 
-## 1. `MethodHandle.type()` trả về điều gì?
+## 1. What Does `MethodHandle.type()` Return?
 
-Một `MethodHandle` là tham chiếu có kiểu tới một thao tác có thể gọi: gọi method, tạo đối tượng, đọc/ghi field hoặc một thao tác đã được điều chỉnh bằng adapter. Mỗi handle luôn gắn với một **`MethodType`**.
+A `MethodHandle` is a typed reference to an invocable operation: calling a method, instantiating an object, reading/writing a field, or an operation adjusted by an adapter. Every handle is always associated with a **`MethodType`**.
 
-Chữ ký:
+Signature:
 
 ~~~java
 public MethodType type()
 ~~~
 
-`type()` trả về `MethodType` mô tả **kiểu tham số và kiểu kết quả hiện tại của handle**. Thao tác này đọc thông tin kiểu; nó **không gọi phương thức đích** và không xử lý dữ liệu nghiệp vụ.
+`type()` returns the `MethodType` describing the **current parameter types and result type of the handle**. This operation reads type metadata; it **does not invoke the target method** and does not process business data.
 
-Các API quan trọng của `MethodType`:
+Key `MethodType` APIs:
 
-| API | Ý nghĩa | Ví dụ với kiểu `(String,int)long` |
+| API | Meaning | Example with `(String,int)long` |
 | --- | --- | --- |
-| `type.parameterCount()` | Số tham số của handle | `2` |
-| `type.parameterType(0)` | Kiểu tham số tại chỉ số 0 (đếm từ 0) | `String.class` |
-| `type.parameterType(1)` | Kiểu tham số tại chỉ số 1 | `int.class` |
-| `type.parameterArray()` | Mảng kiểu tham số | `[String.class, int.class]` |
-| `type.parameterList()` | Danh sách kiểu tham số, theo thứ tự | `[String.class, int.class]` |
-| `type.returnType()` | Kiểu kết quả của handle | `long.class` |
-| `type.toMethodDescriptorString()` | Descriptor kiểu JVM | `(Ljava/lang/String;I)J` |
-| `type.equals(expectedType)` | So sánh chữ ký đầy đủ | `true` nếu cùng thứ tự tham số và kiểu trả về |
+| `type.parameterCount()` | Number of parameters of the handle | `2` |
+| `type.parameterType(0)` | Parameter type at index 0 (0-based) | `String.class` |
+| `type.parameterType(1)` | Parameter type at index 1 | `int.class` |
+| `type.parameterArray()` | Array of parameter types | `[String.class, int.class]` |
+| `type.parameterList()` | Ordered list of parameter types | `[String.class, int.class]` |
+| `type.returnType()` | Result type of the handle | `long.class` |
+| `type.toMethodDescriptorString()` | JVM type descriptor | `(Ljava/lang/String;I)J` |
+| `type.equals(expectedType)` | Full signature comparison | `true` if parameter order and return type match |
 
-`MethodType` là đối tượng bất biến. Những phép biến đổi như `changeParameterType(...)`, `insertParameterTypes(...)` hay `changeReturnType(...)` tạo ra một `MethodType` mô tả chữ ký mới, thay vì sửa đối tượng cũ.
+`MethodType` is immutable. Transformations such as `changeParameterType(...)`, `insertParameterTypes(...)`, or `changeReturnType(...)` produce a new `MethodType` describing the updated signature instead of modifying the existing object.
 
-Để khai báo một chữ ký mong đợi:
+To declare an expected signature:
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -56,22 +56,22 @@ System.out.println(expected.parameterType(0));    // class java.lang.String
 System.out.println(expected.returnType());        // long
 ~~~
 
-Trong `MethodType.methodType(...)`, **đối số đầu tiên là kiểu trả về**, sau đó mới đến các kiểu tham số. Vì thế `methodType(long.class, String.class, int.class)` diễn đạt `(String,int)long`, không phải `(long,String)int`.
+In `MethodType.methodType(...)`, **the first argument is the return type**, followed by the parameter types. Thus `methodType(long.class, String.class, int.class)` expresses `(String,int)long`, not `(long,String)int`.
 
-### Một số quy tắc kiểu quan trọng
+### Key Type Rules
 
-- Tham số có thể là kiểu primitive, reference hoặc array; **`void` chỉ được dùng làm kiểu trả về**, không phải kiểu tham số.
-- `String.class` và `Object.class` là hai kiểu khác nhau, dù `String` là lớp con của `Object`.
-- `int.class` khác `Integer.class`: chữ ký handle không tự xóa khác biệt primitive và wrapper.
-- Thứ tự tham số là một phần của chữ ký: `(String,int)long` khác `(int,String)long`.
-- `(String)int` khác `(String)Integer` vì kiểu trả về khác nhau.
-- Dùng `MethodType.equals(...)` để so sánh nội dung chữ ký. Không dựa vào toán tử `==` để diễn đạt yêu cầu kiểu.
+- Parameters may be primitive, reference, or array types; **`void` is valid only as a return type**, never as a parameter type.
+- `String.class` and `Object.class` are distinct types, even though `String` is a subclass of `Object`.
+- `int.class` differs from `Integer.class`: handle signatures do not erase primitive/wrapper distinctions.
+- Parameter order is part of the signature: `(String,int)long` differs from `(int,String)long`.
+- `(String)int` differs from `(String)Integer` because their return types differ.
+- Use `MethodType.equals(...)` to compare signature contents. Do not rely on `==` to express type requirements.
 
-## 2. Chữ ký của handle có thể khác chữ ký phương thức Java
+## 2. A Handle's Signature Can Differ from the Java Method Signature
 
-Điểm dễ nhầm nhất là **receiver**.
+The most common point of confusion is the **receiver**.
 
-Trong mã Java, một phương thức instance có thể được khai báo như sau:
+In Java source code, an instance method might be declared as:
 
 ~~~java
 class Counter {
@@ -81,15 +81,15 @@ class Counter {
 }
 ~~~
 
-Chữ ký phương thức khai báo là `int add(int)`. Nhưng khi lấy handle qua `Lookup.findVirtual(Counter.class, "add", MethodType.methodType(int.class, int.class))`, kiểu của handle là:
+The declared method signature is `int add(int)`. However, when obtaining a handle via `Lookup.findVirtual(Counter.class, "add", MethodType.methodType(int.class, int.class))`, the handle's type is:
 
 ~~~text
 (Counter,int)int
 ~~~
 
-Lý do: handle của instance method cần biết **đối tượng receiver** tại điểm gọi. Receiver trở thành **tham số đầu tiên của handle**.
+Reason: an instance method handle needs to know the **receiver object** at invocation time. The receiver becomes the **first parameter of the handle**.
 
-Đối với một static method:
+For a static method:
 
 ~~~java
 static int doubleValue(int x) {
@@ -97,15 +97,15 @@ static int doubleValue(int x) {
 }
 ~~~
 
-Handle thu được từ `findStatic` có kiểu:
+The handle obtained from `findStatic` has type:
 
 ~~~text
 (int)int
 ~~~
 
-Nó không có receiver instance.
+It has no instance receiver.
 
-| Cách lấy handle | Ví dụ thành viên | `handle.type()` thường có dạng |
+| Lookup Method | Example Member | Typical `handle.type()` |
 | --- | --- | --- |
 | `findVirtual` | `Counter.add(int) : int` | `(Counter,int)int` |
 | `findStatic` | `Counter.label(int) : String` | `(int)String` |
@@ -115,13 +115,13 @@ Nó không có receiver instance.
 | `findStaticGetter` | static field `Metrics.total : long` | `()long` |
 | `findStaticSetter` | static field `Metrics.total : long` | `(long)void` |
 
-**Constructor là trường hợp đặc biệt:** khi gọi `Lookup.findConstructor`, bạn truyền `MethodType.methodType(void.class, ...)` để mô tả constructor khi lookup, nhưng **handle trả về** có kiểu kết quả là lớp được khởi tạo. Ví dụ `(int)Counter`, vì gọi handle tạo ra một `Counter`.
+**Constructors are a special case:** when calling `Lookup.findConstructor`, you pass `MethodType.methodType(void.class, ...)` to describe the constructor during lookup, yet the **returned handle** has the constructed class as its return type. For example `(int)Counter`, because invoking the handle produces a `Counter`.
 
-Các kiểu trong bảng là những trường hợp tra cứu trực tiếp không thêm adapter. Sau `bindTo`, `asType`, `asSpreader` hay tổ hợp khác, **phải đọc lại `type()` của handle mới**.
+The types in the table are direct lookup results without adapters. After `bindTo`, `asType`, `asSpreader`, or other combinators, you **must re-read `type()` on the new handle**.
 
-## 3. Ví dụ hoàn chỉnh: đọc kiểu trước khi gọi
+## 3. Complete Example: Reading the Type Before Invoking
 
-Tạo file `HandleTypeDemo.java` bằng mã Java tiêu chuẩn sau:
+Create a file `HandleTypeDemo.java` with the following standard Java code:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -157,13 +157,13 @@ public class HandleTypeDemo {
     public static void main(String[] args) throws Throwable {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        // Chu ky khai bao de tim constructor: (int)void.
+        // Declared signature to look up constructor: (int)void.
         MethodHandle constructor = lookup.findConstructor(
                 Counter.class,
                 MethodType.methodType(void.class, int.class));
 
-        // Chu ky tra cuu method: (int)int.
-        // Kieu handle nhan duoc: (Counter,int)int.
+        // Lookup method signature: (int)int.
+        // Resulting handle type: (Counter,int)int.
         MethodHandle instance = lookup.findVirtual(
                 Counter.class,
                 "add",
@@ -191,7 +191,7 @@ public class HandleTypeDemo {
         int first = (int) instance.invokeExact(counter, 5);
         System.out.println("first = " + first); // 15
 
-        // bindTo gan co dinh receiver, sau do handle khong can Counter.
+        // bindTo fixes the receiver, so the handle no longer takes Counter.
         MethodHandle bound = instance.bindTo(counter);
         describe("bound", bound); // (int)int
 
@@ -208,14 +208,14 @@ public class HandleTypeDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK hiện đại:
+Compile and run with a modern JDK:
 
 ~~~sh
 javac HandleTypeDemo.java
 java HandleTypeDemo
 ~~~
 
-Các dòng mô tả chữ ký đáng chú ý:
+Notable signature lines:
 
 ~~~text
 constructor = (int)Counter
@@ -230,48 +230,48 @@ current = 20
 label = n=7
 ~~~
 
-Chương trình còn in `params` và `returns` sau mỗi chữ ký; bảng trên chỉ giữ các dòng quan trọng để tập trung vào cách đọc `type()`.
+The program also prints `params` and `returns` after each signature; the listing above keeps only the key lines to focus on reading `type()`.
 
-### Đọc từng kết quả
+### Reading Each Result
 
-- `constructor.type()` là `(int)Counter`: handle nhận giá trị khởi tạo và trả về instance.
-- `instance.type()` là `(Counter,int)int`: receiver có kiểu `Counter` xuất hiện trước `delta`.
-- `staticMethod.type()` là `(int)String`: không có receiver.
-- `getter.type()` là `(Counter)int`; `setter.type()` là `(Counter,int)void`.
-- Sau `instance.bindTo(counter)`, kiểu mới là `(int)int` vì receiver đã được gắn cố định vào handle.
+- `constructor.type()` is `(int)Counter`: the handle accepts the initialization value and returns an instance.
+- `instance.type()` is `(Counter,int)int`: the `Counter` receiver appears before `delta`.
+- `staticMethod.type()` is `(int)String`: no receiver.
+- `getter.type()` is `(Counter)int`; `setter.type()` is `(Counter,int)void`.
+- After `instance.bindTo(counter)`, the new type is `(int)int` because the receiver has been fixed onto the handle.
 
-**Ghi nhớ:** kiểu của handle là kiểu tại thời điểm **sử dụng handle đang cầm**. Đừng suy ngược từ chữ ký method gốc nếu handle đã qua adapter.
+**Remember:** a handle's type is the type at the moment you **use the handle you hold**. Do not infer backwards from the original method signature if the handle has passed through adapters.
 
-## 4. `invokeExact`: phải khớp cả tham số lẫn kết quả tại điểm gọi
+## 4. `invokeExact`: Both Parameters and Result Must Match at the Call Site
 
-`MethodHandle.invokeExact(...)` là một phương thức có chữ ký đa hình (*signature-polymorphic*). Trình biên dịch Java tạo chữ ký điểm gọi dựa trên **kiểu tĩnh của các biểu thức đối số và ngữ cảnh kiểu kết quả**.
+`MethodHandle.invokeExact(...)` is a *signature-polymorphic* method. The Java compiler synthesizes the call-site signature from the **static types of the argument expressions and the expected result type context**.
 
-Xét handle với:
+Consider a handle with:
 
 ~~~text
 (Counter,int)int
 ~~~
 
-Các lời gọi:
+Invocations:
 
 ~~~java
 Counter c = new Counter(10);
 
-// DUNG: kieu doi so (Counter,int), kieu ket qua int.
+// CORRECT: argument types (Counter,int), result type int.
 int result = (int) instance.invokeExact(c, 5);
 
-// SAI VE KIEU KET QUA: diem goi doi Object, handle tra int.
+// WRONG RESULT TYPE: call site asks for Object, handle returns int.
 // Object wrong = instance.invokeExact(c, 5);
 
-// SAI VE KIEU THAM SO: Integer la reference type, khac int.
+// WRONG PARAMETER TYPE: Integer is a reference type, different from int.
 // int wrongArg = (int) instance.invokeExact(c, Integer.valueOf(5));
 ~~~
 
-Hai dòng được chú thích “SAI” **có thể biên dịch nhưng gây `WrongMethodTypeException` khi thực thi** với handle `(Counter,int)int`. `invokeExact` không tự boxing/unboxing hoặc điều chỉnh chữ ký để sửa sự khác nhau giữa `Object` và `int` tại điểm gọi.
+The two commented "WRONG" lines **compile, but throw `WrongMethodTypeException` at runtime** against a `(Counter,int)int` handle. `invokeExact` does not perform automatic boxing/unboxing or adjust signatures to reconcile `Object` vs. `int` at the call site.
 
-Trong ví dụ, biến `instance` thuộc mã `HandleTypeDemo` ở mục trước. `WrongMethodTypeException` phản ánh lỗi khớp kiểu giữa điểm gọi và `handle.type()`, không phải lỗi do phần thân `Counter.add` tự ném.
+In this example, `instance` refers to the `HandleTypeDemo` code from the previous section. `WrongMethodTypeException` indicates a type mismatch between the call site and `handle.type()`, not an exception thrown by the body of `Counter.add`.
 
-### Cách kiểm tra trước khi gọi
+### How to Check Before Invoking
 
 ~~~java
 MethodType actual = instance.type();
@@ -280,67 +280,67 @@ MethodType expected = MethodType.methodType(
 
 if (!actual.equals(expected)) {
     throw new IllegalStateException(
-            "Sai chu ky: expected=" + expected + ", actual=" + actual);
+            "Signature mismatch: expected=" + expected + ", actual=" + actual);
 }
 
 int result = (int) instance.invokeExact(new Counter(10), 5);
 ~~~
 
-Kiểm tra này hữu ích khi code lấy handle từ registry, factory hoặc plugin ở runtime. Nó phát hiện **sai chữ ký dự kiến** trước khi thực hiện lời gọi thật. Tuy nhiên, phép kiểm tra `type()` không thay thế được việc xử lý ngoại lệ từ phương thức đích.
+This check is useful when code retrieves handles from a registry, factory, or plugin at runtime. It catches an **unexpected signature** before the actual call runs. However, checking `type()` does not replace handling exceptions thrown by the target method.
 
-### Phương thức trả về `void`
+### Methods Returning `void`
 
-Nếu handle có kiểu `(Counter,int)void` (chẳng hạn setter), hãy gọi `invokeExact` trong **ngữ cảnh statement không yêu cầu kết quả**:
+If a handle has type `(Counter,int)void` (such as a setter), call `invokeExact` in a **statement context that requires no result**:
 
 ~~~java
 setter.invokeExact(counter, 30);
 ~~~
 
-Viết `Object result = setter.invokeExact(counter, 30);` sẽ tạo một kiểu trả về tại điểm gọi khác `void`; đó không phải một lời gọi exact hợp lệ cho handle kiểu `(Counter,int)void`.
+Writing `Object result = setter.invokeExact(counter, 30);` produces a call-site return type other than `void`; that is not a valid exact call for a `(Counter,int)void` handle.
 
-## 5. `invoke` có khả năng thích nghi, nhưng không vô hạn
+## 5. `invoke` Adapts, but Not Without Limits
 
-`MethodHandle.invoke(...)` cũng là lời gọi signature-polymorphic, nhưng nó có thể sử dụng quy tắc tương thích kiểu giống cơ chế `asType(...)` để điều chỉnh giữa chữ ký điểm gọi và kiểu thật của handle.
+`MethodHandle.invoke(...)` is also a signature-polymorphic invocation, but it can apply type compatibility rules like `asType(...)` to reconcile the call-site signature with the handle's actual type.
 
-Ví dụ, handle kiểu `(Counter,int)int` có thể được gọi bằng:
+For example, a handle of type `(Counter,int)int` can be called with:
 
 ~~~java
 Counter counter = new Counter(10);
 
-// Tai diem goi yeu cau Object; invoke cho phep box int thanh Integer.
+// Call site requests Object; invoke allows boxing int to Integer.
 Object boxed = instance.invoke(counter, 5);
 System.out.println(boxed); // 15
 ~~~
 
-Với `invokeExact`, cùng kiểu kết quả `Object` sẽ không khớp `int`. Điểm khác biệt nằm ở **cơ chế thích nghi của `invoke`**, không phải ở việc `handle.type()` đã đổi.
+With `invokeExact`, the same `Object` result type would fail to match `int`. The difference lies in **`invoke`'s adaptation mechanism**, not in any change to `handle.type()`.
 
-Tuy nhiên, `invoke` vẫn có thể gây `WrongMethodTypeException` nếu chữ ký điểm gọi không thể thích nghi theo quy tắc cho phép. Khi chuyển đổi giá trị reference thực tế, cũng có thể gặp `ClassCastException` hoặc lỗi unboxing null. Không được coi `invoke` là phép ép kiểu tùy ý.
+However, `invoke` can still throw `WrongMethodTypeException` if the call-site signature cannot be adapted under permitted rules. When converting actual reference values, `ClassCastException` or null-unboxing errors can also occur. Never treat `invoke` as an arbitrary type cast.
 
-| API | Cách dùng | Điểm cần chú ý |
+| API | Usage | Points to Note |
 | --- | --- | --- |
-| `invokeExact(...)` | Khi biết chính xác `handle.type()` và kiểu tại điểm gọi | Không có tự động chuyển đổi tại điểm gọi |
-| `invoke(...)` | Khi cần dùng những chuyển đổi được Method Handle hỗ trợ | Chuyển đổi phải hợp lệ; không bảo đảm mọi lời gọi đều thành công |
-| `invokeWithArguments(...)` | Khi số lượng/đối số được cung cấp động, thường qua mảng hoặc danh sách | Linh hoạt hơn nhưng có overhead; không mặc nhiên tương đương `invokeExact` |
+| `invokeExact(...)` | When `handle.type()` and call-site types are known to match | No automatic conversions at the call site |
+| `invoke(...)` | When Method Handle supported conversions are needed | Conversion must be valid; not guaranteed to succeed for every call |
+| `invokeWithArguments(...)` | When argument count/values are supplied dynamically, often via array or list | More flexible but incurs overhead; not implicitly equivalent to `invokeExact` |
 
-**Quan trọng:** sau một lời gọi `invoke(...)`, `handle.type()` của handle gốc **vẫn như cũ**. Tính thích nghi tại lời gọi không đồng nghĩa đã thay đổi đối tượng handle.
+**Important:** after calling `invoke(...)`, the original handle's `handle.type()` **remains unchanged**. Invocation-time adaptation does not mean the handle object itself was modified.
 
-## 6. Dùng `type()` trước khi tạo adapter với `asType`
+## 6. Using `type()` Before Creating an Adapter with `asType`
 
-`MethodHandle.asType(MethodType newType)` tạo ra **handle mới** có kiểu `newType`, với lớp chuyển đổi phù hợp để kết nối lời gọi mới với handle gốc. Đây là kỹ thuật thường dùng khi một framework muốn chuẩn hóa nhiều handle về cùng một chữ ký.
+`MethodHandle.asType(MethodType newType)` creates a **new handle** of type `newType`, wrapping valid conversion logic to bridge the new signature to the original handle. This technique is commonly used when a framework wants to normalize multiple handles to a uniform signature.
 
-Giả sử handle gốc của `Counter.label(int)`:
+Suppose the original handle for `Counter.label(int)` is:
 
 ~~~text
 (int)String
 ~~~
 
-Ta muốn caller dùng giao diện tổng quát:
+We want callers to use a general interface:
 
 ~~~text
 (Object)Object
 ~~~
 
-Mã minh họa (tiếp tục trong ngữ cảnh `HandleTypeDemo`):
+Illustrative code (continuing in the `HandleTypeDemo` context):
 
 ~~~java
 MethodType wanted =
@@ -357,15 +357,15 @@ Object result = (Object) generic.invokeExact(
 System.out.println(result);              // n=8
 ~~~
 
-Ở adapter này:
+In this adapter:
 
-1. Giá trị ở điểm gọi có kiểu tĩnh `Object`, nhưng giá trị runtime phải có thể chuyển sang `int` theo quy tắc cho phép (trong ví dụ là `Integer`).
-2. Kết quả từ method đích là `String`, được nhìn dưới kiểu `Object` của adapter.
-3. Handle gốc vẫn có `type() == (int)String`; chỉ handle `generic` có kiểu `(Object)Object`.
+1. The value at the call site has static type `Object`, yet the runtime value must be convertible to `int` per permitted rules (`Integer` in this example).
+2. The target method's result is `String`, viewed as `Object` through the adapter.
+3. The original handle still has `type() == (int)String`; only `generic` has type `(Object)Object`.
 
-Nếu caller truyền `"not-an-int"` cho adapter, chữ ký điểm gọi vẫn khớp `(Object)Object`, nhưng chuyển đổi **giá trị** sang `int` có thể thất bại khi chạy. `type()` giúp kiểm tra **hợp đồng kiểu tĩnh của handle**, không chứng minh mọi giá trị đầu vào đều hợp lệ.
+If the caller passes `"not-an-int"` to the adapter, the call-site signature still matches `(Object)Object`, but converting the **value** to `int` fails at runtime. `type()` validates the **static type contract of the handle**, not that all runtime input values are valid.
 
-### Kiểm tra tính thích nghi trước và sau
+### Checking Adaptation Before and After
 
 ~~~java
 MethodHandle adaptOrFail(MethodHandle original, MethodType required) {
@@ -379,32 +379,32 @@ MethodHandle adaptOrFail(MethodHandle original, MethodType required) {
         MethodHandle adapted = original.asType(required);
 
         if (!adapted.type().equals(required)) {
-            throw new IllegalStateException("Adapter sai chu ky");
+            throw new IllegalStateException("Adapter signature mismatch");
         }
 
         return adapted;
     } catch (java.lang.invoke.WrongMethodTypeException ex) {
         throw new IllegalArgumentException(
-                "Khong the doi " + actual + " sang " + required, ex);
+                "Cannot adapt " + actual + " to " + required, ex);
     }
 }
 ~~~
 
-Đây là mẫu cho một phương thức hỗ trợ nằm trong lớp Java có import `MethodHandle` và `MethodType` như phần ví dụ trước. Không phải mọi cặp kiểu đều chuyển đổi được. Nếu không thể tạo adapter hợp lệ, `asType` báo `WrongMethodTypeException`; khi tạo adapter thành công, lời gọi **vẫn có thể** thất bại vì giá trị runtime không chuyển đổi được hoặc method đích ném ngoại lệ.
+This pattern shows a helper method inside a Java class that imports `MethodHandle` and `MethodType` as in the earlier example. Not every pair of types can be adapted. If a valid adapter cannot be created, `asType` throws `WrongMethodTypeException`; even when adapter creation succeeds, an invocation **can still** fail if runtime values cannot convert or the target method throws an exception.
 
-**Tránh suy diễn:** `asType` không cho phép tùy ý chuyển hẹp primitive. Những chuyển đổi mạnh hơn hoặc khác biệt rõ ràng cần API phù hợp, và phải được đánh giá riêng về ngữ nghĩa.
+**Avoid overgeneralizing:** `asType` does not allow arbitrary primitive narrowing conversions. Stronger or explicitly distinct conversions require appropriate APIs and separate semantic evaluation.
 
-## 7. `bindTo` thay đổi chữ ký mà `type()` trả về
+## 7. `bindTo` Changes the Signature Returned by `type()`
 
-`bindTo(Object x)` gắn trước giá trị `x` cho **tham số đầu tiên kiểu reference** của handle; handle mới giảm đi một tham số. Với instance method, tham số này thường chính là receiver.
+`bindTo(Object x)` pre-binds value `x` to the handle's **first reference-typed parameter**; the new handle has one fewer parameter. For instance methods, this parameter is usually the receiver.
 
-Từ handle:
+Starting from:
 
 ~~~text
 instance.type() = (Counter,int)int
 ~~~
 
-Sau khi bind:
+After binding:
 
 ~~~java
 Counter receiver = new Counter(10);
@@ -416,30 +416,30 @@ System.out.println(bound.type());    // (int)int
 int result = (int) bound.invokeExact(5); // 15
 ~~~
 
-Nếu vẫn truyền `receiver` vào `bound.invokeExact(receiver, 5)`, điểm gọi có hai tham số trong khi `bound.type()` chỉ nhận một. Đây là lỗi ghép nối phổ biến khi code lấy handle từ nơi khác.
+If you still pass `receiver` to `bound.invokeExact(receiver, 5)`, the call site supplies two arguments whereas `bound.type()` accepts only one. This is a common wiring bug when handles are obtained elsewhere.
 
-`bindTo` yêu cầu tham số đầu tiên của handle có kiểu reference và giá trị phù hợp. Không thể dùng nó để gắn trực tiếp một tham số đầu tiên `int` của handle kiểu `(int)int`. Nếu cần chèn/gắn tham số ở vị trí khác, hãy tìm hiểu adapter `MethodHandles.insertArguments(...)` và luôn xem lại `type()` sau khi tạo handle mới.
+`bindTo` requires the handle's first parameter to be a reference type and the value to match it. It cannot be used directly to bind an `int` first parameter of a `(int)int` handle. When you need to insert or bind arguments at other positions, explore `MethodHandles.insertArguments(...)` and always check `type()` on the resulting handle.
 
-### `type()` phản ánh adapter hiện tại
+### `type()` Reflects the Current Adapter
 
-Các adapter sau có thể làm thay đổi danh sách tham số:
+The following adapters can alter the parameter list:
 
-| Adapter | Ý tưởng | Điều cần đọc lại |
+| Adapter | Idea | What to Re-read |
 | --- | --- | --- |
-| `bindTo(receiver)` | Gắn đối số reference đầu tiên | Kiểu handle không còn tham số đầu tiên |
-| `MethodHandles.insertArguments(...)` | Gắn trước một hoặc nhiều đối số tại vị trí chỉ định | Số lượng và vị trí tham số còn lại |
-| `MethodHandles.dropArguments(...)` | Thêm tham số bị bỏ qua khi gọi target | Kiểu handle có thêm các tham số |
-| `asType(newType)` | Tạo đường gọi có chữ ký mới với chuyển đổi hợp lệ | Kiểu mới đúng bằng `newType` |
-| `asSpreader(...)` | Gom một nhóm đối số thành tham số mảng tại điểm gọi | Vị trí và kiểu của mảng |
-| `asCollector(...)` | Trải một tham số mảng thành nhiều tham số tại điểm gọi | Số lượng kiểu tham số của handle mới |
+| `bindTo(receiver)` | Binds the first reference argument | Handle type no longer has the first parameter |
+| `MethodHandles.insertArguments(...)` | Pre-binds one or more arguments at specified positions | Remaining parameter count and positions |
+| `MethodHandles.dropArguments(...)` | Adds dummy parameters ignored when calling the target | Handle type gains the added parameters |
+| `asType(newType)` | Creates an invocation wrapper with a new signature via valid conversions | New type equals `newType` |
+| `asSpreader(...)` | Collects a trailing group of arguments into an array parameter at the call site | Array position and element type |
+| `asCollector(...)` | Spreads an array parameter into multiple individual parameters at the call site | Number and types of the new handle's parameters |
 
-Phải xem `type()` trên **kết quả adapter**, không dùng thông tin của handle ban đầu để suy đoán.
+Always read `type()` on the **adapter result**, never relying on the original handle to guess.
 
-## 8. Ví dụ kiểm chứng `asSpreader` và `asCollector`
+## 8. Verifying `asSpreader` and `asCollector`
 
-Hai adapter này hữu ích khi code của framework nhận tham số dưới dạng mảng, còn method đích cần tham số riêng hoặc ngược lại.
+These two adapters are helpful when framework code receives arguments as an array while the target method expects individual parameters, or vice versa.
 
-Ví dụ với phương thức static:
+Example with a static method:
 
 ~~~java
 public static String join(String left, String right) {
@@ -447,13 +447,13 @@ public static String join(String left, String right) {
 }
 ~~~
 
-Handle trực tiếp có kiểu:
+Direct handle type:
 
 ~~~text
 (String,String)String
 ~~~
 
-Chuyển thành handle nhận một mảng:
+Convert into a handle taking an array:
 
 ~~~java
 MethodHandle join = lookup.findStatic(
@@ -470,24 +470,24 @@ String text = (String) spreader.invokeExact(
         new String[] {"a", "b"});
 ~~~
 
-Trong đoạn minh họa, `Example` là lớp khai báo phương thức `join`; `lookup` là một `MethodHandles.Lookup` có quyền truy cập phù hợp. Kết quả `text` là `"a/b"`.
+In this snippet, `Example` is the class declaring `join`, and `lookup` is a `MethodHandles.Lookup` with appropriate permissions. The resulting `text` is `"a/b"`.
 
-Ở chiều ngược lại, nếu handle gốc nhận `String[]` thì `asCollector(String[].class, 2)` có thể tạo handle với hai đối số `String` riêng lẻ. `type()` là cách kiểm chứng ngay số lượng và vị trí tham số sau khi tạo.
+Conversely, if the original handle takes `String[]`, `asCollector(String[].class, 2)` creates a handle accepting two separate `String` arguments. `type()` immediately confirms the parameter count and positions after creation.
 
-**Phân biệt với varargs:** một handle được đánh dấu varargs collector có thể có cách nhận đối số linh hoạt khi gọi qua một số đường `invoke`, trong khi `type()` vẫn mô tả chữ ký cụ thể (thường có tham số mảng ở cuối). Nếu cần biết trạng thái này, dùng `handle.isVarargsCollector()`; không chỉ nhìn `toString()` hay đếm tham số.
+**Distinction from varargs:** a handle marked as a varargs collector can accept flexible argument counts through certain `invoke` paths, while `type()` still describes a concrete signature (typically with a trailing array parameter). To check this status, call `handle.isVarargsCollector()` rather than inspecting `toString()` or counting parameters.
 
-## 9. Dùng `type()` khi xây registry hoặc gọi plugin
+## 9. Using `type()` When Building Registries or Calling Plugins
 
-Ứng dụng có thể nhận một handle từ factory/plugin mà không biết chắc chữ ký cho đến runtime. Khi đó, một quy trình an toàn có thể là:
+An application may receive a handle from a factory or plugin without knowing its signature until runtime. A safe workflow is:
 
-1. Định nghĩa chữ ký mà hệ thống hỗ trợ bằng `MethodType.methodType(...)`.
-2. Nhận handle rồi đọc `actual = handle.type()`.
-3. Nếu `actual.equals(expected)`, dùng handle theo đúng chữ ký đó.
-4. Nếu khác nhau nhưng được phép chuyển đổi, tạo adapter bằng `asType(expected)` và kiểm tra kiểu mới.
-5. Nếu không thể thích nghi hoặc thay đổi làm sai hợp đồng dữ liệu, từ chối cấu hình và thông báo chữ ký thực tế.
-6. Khi gọi handle, vẫn xử lý lỗi do chuyển đổi dữ liệu và lỗi từ method đích.
+1. Define the signature supported by the system via `MethodType.methodType(...)`.
+2. Receive the handle and read `actual = handle.type()`.
+3. If `actual.equals(expected)`, use the handle with that exact signature.
+4. If different yet legally convertible, create an adapter with `asType(expected)` and verify the new type.
+5. If unadaptable or if adaptation violates the data contract, reject the configuration and report the actual signature.
+6. When invoking the handle, still handle data-conversion errors and exceptions from the target method.
 
-Ví dụ kiểm tra một handler chuẩn hóa về `(String)String`:
+Example validating a handler normalized to `(String)String`:
 
 ~~~java
 static MethodHandle requireStringHandler(MethodHandle candidate) {
@@ -497,87 +497,87 @@ static MethodHandle requireStringHandler(MethodHandle candidate) {
     MethodType actual = candidate.type();
     if (!actual.equals(expected)) {
         throw new IllegalArgumentException(
-                "Handler phai co kieu " + expected +
-                ", nhan duoc " + actual);
+                "Handler must have type " + expected +
+                ", got " + actual);
     }
 
     return candidate;
 }
 ~~~
 
-Nếu hệ thống cho phép cả các handle `(Object)Object`, hãy **định nghĩa rõ** chuyển đổi nào được cho phép trước khi tạo adapter. Tự động gọi `asType` cho tất cả handle chỉ vì nó có thể tạo ra adapter là quyết định có rủi ro: giá trị runtime có thể không tương thích, hoặc chính sách hợp đồng của plugin không cho phép ép kiểu như vậy.
+If a system allows `(Object)Object` handles as well, **explicitly define** which conversions are permitted before creating adapters. Automatically calling `asType` for every handle merely because an adapter can be constructed is risky: runtime values might be incompatible, or the plugin contract might forbid such coercion.
 
-### Phân biệt kiểm tra kiểu và kiểm tra quyền
+### Distinguishing Type Checks from Access Checks
 
-`MethodHandle.type()` **không cho biết**:
+`MethodHandle.type()` **does not tell you**:
 
-- Handle này được tạo từ method private hay public, hoặc từ một adapter phức tạp.
-- Module nào có quyền lookup vào member đích.
-- Method đích sẽ ném ngoại lệ nào ở runtime.
-- Việc gọi handle có tạo side effect hay có an toàn khi gọi đồng thời.
-- Handle hiện tại sẽ nhanh hơn lời gọi reflection trong workload cụ thể hay không.
+- Whether the handle was created from a private or public method, or from a complex adapter chain.
+- Which module had lookup permission for the target member.
+- Which exceptions the target method will throw at runtime.
+- Whether invoking the handle produces side effects or is thread-safe.
+- Whether the handle will be faster than a reflective call on a given workload.
 
-Quyền truy cập được kiểm tra theo hợp đồng của `MethodHandles.Lookup` và các cơ chế liên quan khi **tạo/tìm handle**; `type()` chỉ mô tả kiểu thao tác của handle đã nhận. Không dùng `type()` như một cách vượt kiểm tra quyền hoặc suy đoán nội bộ JDK.
+Access privileges are checked under the contract of `MethodHandles.Lookup` and related mechanisms when **creating/looking up the handle**; `type()` only describes the operation signature of the handle you already hold. Do not use `type()` as a way to bypass access checks or infer JDK internals.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `WrongMethodTypeException` khi dùng `invokeExact` | Kiểu tham số hoặc kiểu kết quả tại điểm gọi khác `handle.type()` | In/kiểm tra `type()`, sửa cast và kiểu biểu thức tại điểm gọi |
-| `WrongMethodTypeException` khi gọi `asType` | Hai method type không thể thích nghi theo quy tắc hỗ trợ | Rà soát chuyển đổi và thiết kế adapter khác hoặc từ chối |
-| `ClassCastException` ở adapter dù `type()` đúng | Giá trị runtime bên dưới kiểu reference không phù hợp | Kiểm tra giá trị đầu vào và các bước chuyển đổi trước khi gọi |
-| Gọi bound handle nhưng vẫn truyền receiver | Receiver đã bị gắn bằng `bindTo`, chữ ký giảm một tham số | Kiểm tra `bound.type()` |
-| Constructor handle bị nghĩ là trả `void` | Nhầm method type dùng để tra cứu với kiểu handle trả về | Đọc `constructor.type()`; kết quả là lớp được khởi tạo |
-| Nhầm `Integer.class` với `int.class` | Primitive và wrapper là hai loại khác nhau | So sánh chính xác các kiểu và chủ động quyết định boxing/unboxing |
-| Nhầm vị trí tham số mảng sau `asSpreader` | Adapter đổi hình dạng tham số | Đọc `type()` của adapter mới |
-| Nhầm handle instance với static | Instance handle có tham số receiver; static không có | Dựa trên `type()` và cách lookup, không suy từ tên method |
-| Đọc `type()` rồi cho rằng logic chắc chắn thành công | Kiểu hợp lệ không bảo đảm quyền, trạng thái và dữ liệu hợp lệ | Xử lý lỗi thao tác đích riêng |
+| `WrongMethodTypeException` with `invokeExact` | Call-site parameter types or result type differ from `handle.type()` | Print/check `type()`, fix casts and call-site expression types |
+| `WrongMethodTypeException` when calling `asType` | The two method types cannot be adapted under supported rules | Review conversions and design another adapter or reject |
+| `ClassCastException` in adapter despite matching `type()` | Underlying runtime value under a reference type is incompatible | Validate input values and conversion steps before calling |
+| Calling a bound handle while still passing receiver | Receiver was already bound via `bindTo`, reducing parameter count by one | Inspect `bound.type()` |
+| Assuming constructor handle returns `void` | Confused lookup method type with returned handle type | Check `constructor.type()`; result is the constructed class |
+| Confusing `Integer.class` with `int.class` | Primitives and wrappers are distinct types | Compare types strictly and decide boxing/unboxing explicitly |
+| Misjudging array parameter position after `asSpreader` | Adapter changed parameter shape | Read `type()` on the new adapter |
+| Confusing instance and static handles | Instance handles have a receiver parameter; static ones do not | Rely on `type()` and lookup mode, not method name |
+| Reading `type()` and assuming logic must succeed | Valid type does not guarantee permissions, state, or valid data | Handle target operation errors separately |
 
-### Checklist trước khi gọi handle nhận từ nguồn động
+### Checklist Before Invoking a Dynamically Received Handle
 
 ~~~text
-[ ] Da doc handle.type() va ghi nhan day du returnType + parameterTypes?
-[ ] Da phan biet instance receiver voi tham so thuc su?
-[ ] Da kiem tra type() tren handle SAU bindTo/asType/adapter?
-[ ] Neu invokeExact, kieu tinh tai diem goi da khop hoan toan?
-[ ] Neu invoke/asType, da chap nhan ro quy tac chuyen doi?
-[ ] Da xu ly loi runtime va loi do phuong thuc dich?
-[ ] Da kiem tra quyen lookup khi tao handle o dung module?
+[ ] Read handle.type() and noted full returnType + parameterTypes?
+[ ] Distinguished instance receiver from actual parameters?
+[ ] Checked type() on the handle AFTER bindTo/asType/adapter?
+[ ] If invokeExact, do static types at the call site match completely?
+[ ] If invoke/asType, explicitly accepted the conversion rules?
+[ ] Handled runtime errors and exceptions from the target method?
+[ ] Verified lookup privileges when creating the handle in the right module?
 ~~~
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Một instance method có khai báo `String name(int id)` trên lớp `Account`. Nếu lấy qua `findVirtual`, handle trực tiếp có kiểu nào?
+**Question 1.** An instance method is declared `String name(int id)` on class `Account`. If obtained via `findVirtual`, what is the direct handle's type?
 
-**Trả lời:** `(Account,int)String`. Receiver `Account` là tham số đầu tiên của handle, dù không được viết trong danh sách tham số khai báo của method Java.
+**Answer:** `(Account,int)String`. The `Account` receiver is the handle's first parameter, even though it is not written in the Java method's declared parameter list.
 
-**Câu 2.** `Lookup.findConstructor(Account.class, methodType(void.class, String.class))` trả handle có kiểu `(String)void` hay `(String)Account`?
+**Question 2.** Does `Lookup.findConstructor(Account.class, methodType(void.class, String.class))` return a handle of type `(String)void` or `(String)Account`?
 
-**Trả lời:** `(String)Account`. `void` mô tả constructor khi lookup, nhưng handle dùng để tạo và trả về một `Account`.
+**Answer:** `(String)Account`. `void` describes the constructor during lookup, while the handle constructs and returns an `Account`.
 
-**Câu 3.** `handle.type()` là `(int)int`. Vì sao `Object result = handle.invokeExact(5)` sai kiểu?
+**Question 3.** `handle.type()` is `(int)int`. Why is `Object result = handle.invokeExact(5)` a type mismatch?
 
-**Trả lời:** Điểm gọi yêu cầu kết quả `Object`, trong khi handle trả `int`. `invokeExact` bắt buộc kiểu kết quả trùng khớp. Đổi thành `int result = (int) handle.invokeExact(5)` nếu tham số và ngữ cảnh phù hợp, hoặc dùng cơ chế thích nghi có chủ đích.
+**Answer:** The call site requests an `Object` result, while the handle returns `int`. `invokeExact` requires exact return-type matching. Change it to `int result = (int) handle.invokeExact(5)` if the context fits, or use intentional adaptation.
 
-**Câu 4.** Handle có kiểu `(Account,int)int` được `bindTo(account)`. Khi gọi handle mới còn cần truyền `account` không?
+**Question 4.** A handle of type `(Account,int)int` is adapted via `bindTo(account)`. Does invoking the new handle still require passing `account`?
 
-**Trả lời:** Không. `bindTo` gắn đối số reference đầu tiên, nên kiểu handle mới là `(int)int`; chỉ còn tham số `int`.
+**Answer:** No. `bindTo` fixes the first reference argument, so the new handle's type is `(int)int`; only the `int` parameter remains.
 
-**Câu 5.** Một adapter `asType(methodType(Object.class, Object.class))` được tạo thành công từ handle `(int)String`. Có thể truyền mọi `Object` và chắc chắn gọi thành công không?
+**Question 5.** An adapter `asType(methodType(Object.class, Object.class))` is created successfully from a `(int)String` handle. Can you pass any `Object` and guarantee a successful call?
 
-**Trả lời:** Không. Chữ ký adapter là `(Object)Object`, nhưng giá trị đối số runtime vẫn phải chuyển được sang `int`. Ví dụ `Integer` tương thích; một đối tượng `String` bất kỳ không được tự chuyển thành `int`.
+**Answer:** No. The adapter's signature is `(Object)Object`, but the runtime argument value must still be convertible to `int`. For instance, `Integer` is compatible; an arbitrary `String` object will not automatically convert to `int`.
 
-**Câu 6.** Vì sao phải đọc lại `type()` sau `asSpreader` hoặc `asCollector`?
+**Question 6.** Why must you re-read `type()` after `asSpreader` or `asCollector`?
 
-**Trả lời:** Vì adapter có thể thay đổi số lượng và cấu trúc tham số của handle. Điểm gọi phải khớp với chữ ký **sau chuyển đổi**, không phải chữ ký gốc.
+**Answer:** Because these adapters can change the number and structure of the handle's parameters. The call site must match the **post-adaptation** signature, not the original one.
 
-## Ghi nhớ
+## Takeaways
 
-- **`MethodHandle.type()` là nguồn thông tin trực tiếp về chữ ký hiện tại của handle**: thứ tự tham số, kiểu tham số và kiểu kết quả.
-- Instance handle thường mang receiver như **tham số đầu tiên**; static handle không có receiver; constructor handle trả về **kiểu đối tượng được tạo**.
-- `invokeExact` yêu cầu chữ ký tại điểm gọi khớp chính xác, **kể cả kiểu trả về**. `invoke` cho phép một số thích nghi, nhưng vẫn có thể lỗi nếu chuyển đổi không hợp lệ.
-- `bindTo`, `asType`, `asSpreader` và các adapter khác có thể đổi `type()` của **handle mới**; luôn kiểm tra sau khi tạo.
-- `type()` xác nhận **hình dạng kiểu của thao tác**, không xác nhận quyền truy cập, tính đúng đắn của giá trị runtime hoặc thành công của logic đích.
-- Trên JDK hiện đại, hãy kiểm tra chữ ký thật, tạo adapter theo hợp đồng rõ ràng và xử lý ngoại lệ ở đúng tầng.
+- **`MethodHandle.type()` is the direct source of truth for a handle's current signature**: parameter order, parameter types, and return type.
+- Instance handles typically carry the receiver as the **first parameter**; static handles have no receiver; constructor handles return the **constructed object type**.
+- `invokeExact` requires the call-site signature to match exactly, **including the return type**. `invoke` permits certain adaptations, yet can still fail if conversions are invalid.
+- `bindTo`, `asType`, `asSpreader`, and other adapters can change the `type()` of the **new handle**; always inspect it after creation.
+- `type()` confirms the **type shape of the operation**, not access permissions, runtime value validity, or target logic success.
+- On modern JDKs, check actual signatures, construct adapters under explicit contracts, and handle exceptions at the proper layer.
 
-**Tài liệu đối chiếu:** Javadoc `java.lang.invoke.MethodHandle` (đặc biệt `type`, `invokeExact`, `invoke`, `asType`, `bindTo`); `java.lang.invoke.MethodType`; `java.lang.invoke.MethodHandles.Lookup`. JEP 416 — *Reimplement Core Reflection with Method Handles* (`https://openjdk.org/jeps/416`) giải thích vai trò của method handles trong triển khai core reflection từ Java 18.
+**Reference documentation:** Javadoc for `java.lang.invoke.MethodHandle` (especially `type`, `invokeExact`, `invoke`, `asType`, `bindTo`); `java.lang.invoke.MethodType`; `java.lang.invoke.MethodHandles.Lookup`. JEP 416 — *Reimplement Core Reflection with Method Handles* (`https://openjdk.org/jeps/416`) explains the role of method handles in core reflection's implementation since Java 18.

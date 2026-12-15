@@ -1,10 +1,10 @@
-# Template email, thông báo và dữ liệu nhiều ngôn ngữ bằng Java text block
+# Email Templates, Notifications, and Multilingual Data with Java Text Blocks
 
-## 1. Khi nào nên dùng text block?
+## 1. When Should You Use Text Blocks?
 
-Từ **Java 15**, text block (ba dấu nháy kép `"""`) là cú pháp chính thức để tạo `String` nhiều dòng. Nó phù hợp khi một ứng dụng cần giữ bố cục **email dạng văn bản**, **thông báo nhiều dòng**, hoặc **đoạn dữ liệu/văn bản mẫu theo ngôn ngữ** ngay trong mã Java. Text block giúp thấy cấu trúc thông điệp ngay khi đọc code, giảm việc phải nối chuỗi với `+` và viết nhiều escape `\n`.
+Since **Java 15**, text blocks (triple double quotes `"""`) have been the standard syntax for creating multi-line `String` values. They fit well when an application needs to preserve the layout of **plain-text emails**, **multi-line notifications**, or **localized text/data samples** directly in Java code. Text blocks make message structure immediately visible when reading code, reducing string concatenation with `+` and repeated `\n` escapes.
 
-Ví dụ một email đơn giản:
+Example of a simple email:
 
 ```java
 String message = """
@@ -17,15 +17,15 @@ String message = """
         """;
 ```
 
-Giá trị `message` chứa đúng các dòng hiển thị, gồm dòng trống giữa các đoạn và **một LF (`\n`) ở cuối**. Dấu xuống dòng bắt buộc ngay sau `"""` mở không tự tạo dòng trống đầu tiên; phần thụt lề chung trong mã nguồn được loại bỏ theo quy tắc text block.
+The `message` value contains the exact displayed lines, including blank lines between paragraphs and **one trailing LF (`\n`)**. The mandatory newline right after the opening `"""` does not create a leading blank line; common source indentation is stripped according to text block rules.
 
-**Giới hạn quan trọng:** text block chỉ là **cú pháp khai báo `String`**, không phải công cụ template đầy đủ. Nó **không** tự nội suy biến, dịch ngôn ngữ, escape HTML/JSON, định dạng ngày giờ theo quốc gia, gửi email hay xác thực dữ liệu. Các việc này thuộc logic Java hoặc thư viện chuyên dụng.
+**Important limitation:** a text block is only **`String` declaration syntax**, not a full template engine. It **does not** automatically interpolate variables, translate languages, escape HTML/JSON, format dates/times by country, send emails, or validate data. Those tasks belong to Java logic or specialized libraries.
 
-Bài này tập trung vào ba ứng dụng thực tế: soạn email, tạo thông báo, và quản lý nội dung đa ngôn ngữ. Các tính năng nêu ra vẫn được hỗ trợ trong Java hiện hành.
+This lesson focuses on three practical applications: composing emails, generating notifications, and managing multilingual content. The featured capabilities remain supported in current Java releases.
 
-## 2. Bố cục email: xuống dòng, thụt lề và dấu đóng
+## 2. Email Layout: Newlines, Indentation, and Closing Delimiters
 
-Xét hai mẫu sau:
+Consider these two templates:
 
 ```java
 String endsWithLineFeed = """
@@ -40,20 +40,20 @@ String noFinalLineFeed = """
         Your request is approved.""";
 ```
 
-Mẫu thứ nhất có giá trị tương đương `"Hello,\n\nYour request is approved.\n"`, mẫu thứ hai tương đương `"Hello,\n\nYour request is approved."`. Sự khác biệt là **ký tự LF cuối cùng**, vì dấu đóng của mẫu thứ nhất nằm ở dòng riêng; dấu đóng của mẫu thứ hai nằm ngay sau dấu chấm.
+The first template has a value equivalent to `"Hello,\n\nYour request is approved.\n"`, while the second is equivalent to `"Hello,\n\nYour request is approved."`. The difference is the **final LF character**, because the first closing delimiter is on its own line whereas the second is placed right after the period.
 
-Thứ tự xử lý nội dung text block là: **chuẩn hóa kết thúc dòng thành LF → loại phần thụt lề/khoảng trắng không chủ ý → xử lý escape**. Vì vậy:
+The processing order for text block content is: **normalize line terminators to LF → strip incidental indentation/whitespace → process escapes**. Consequently:
 
-- Xuống dòng vật lý trong mã nguồn, dù tệp dùng CRLF trên Windows, được chuẩn hóa thành **LF** trong giá trị `String`.
-- Phần lề dùng để căn chỉnh source code không mặc nhiên xuất hiện trong email; nếu muốn thụt đầu dòng có ý nghĩa, cần thiết kế lề nội dung phù hợp hoặc tạo khoảng trắng có chủ ý.
-- Các dấu cách thừa ở cuối dòng thường bị loại. Escape `\s` có thể giữ dấu cách nếu định dạng thực sự yêu cầu, nhưng email văn bản thông thường không nên dựa vào khoảng trắng cuối dòng.
-- `println(email)` còn tự in thêm kết thúc dòng của môi trường; khi kiểm tra chính xác, hãy dùng `email.endsWith("\n")`, `email.length()` hoặc hiển thị LF thành ký hiệu nhìn thấy.
+- Physical newlines in source code, even if the file uses CRLF on Windows, are normalized to **LF** in the `String` value.
+- Indentation used to align source code does not implicitly appear in the email; if meaningful indentation is desired, design content indentation intentionally or emit explicit spaces.
+- Extra trailing spaces on lines are normally stripped. The `\s` escape can preserve spaces when a format truly requires them, though plain-text emails should generally not rely on trailing spaces.
+- `println(email)` also appends the platform's line terminator; for exact checks, use `email.endsWith("\n")`, `email.length()`, or render LF as visible symbols.
 
-**Email có nhiều thành phần:** subject, người nhận, người gửi, định dạng nội dung và thông tin đính kèm là **các trường riêng** của một thông điệp MIME/email. Text block thường dùng cho **body**; không ghép header giao thức và địa chỉ vào một khối văn bản rồi coi như đã gửi được email.
+**Emails have multiple parts:** subject, recipients, sender, content type, and attachments are **separate fields** of a MIME/email message. Text blocks are typically used for the **body**; do not bundle protocol headers and addresses into a single text block and treat it as a sendable email.
 
-## 3. Chèn dữ liệu động vào mẫu
+## 3. Inserting Dynamic Data into Templates
 
-Java **không có cú pháp tự nội suy** kiểu `\${name}` trong text block. Muốn thay biến vào nội dung, có thể dùng placeholder của `Formatter` và `String.formatted(...)` (có từ Java 15):
+Java **has no built-in interpolation syntax** such as `\${name}` inside text blocks. To substitute variables into content, you can use `Formatter` placeholders and `String.formatted(...)` (available since Java 15):
 
 ```java
 String emailTemplate = """
@@ -65,7 +65,7 @@ String emailTemplate = """
 String email = emailTemplate.formatted("Linh", "DH-42");
 ```
 
-`email` có giá trị:
+`email` has the value:
 
 ```text
 Xin chào Linh,
@@ -73,14 +73,14 @@ Xin chào Linh,
 Đơn hàng DH-42 của bạn đã được tiếp nhận.
 ```
 
-Và có **LF cuối chuỗi**, vì dấu đóng của template ở dòng riêng. Các quy tắc của `Formatter` cần được hiểu đúng:
+And it has a **trailing LF**, because the template's closing delimiter is on its own line. `Formatter` rules must be understood accurately:
 
-- `%s` nhận đối số theo thứ tự truyền vào; nếu thiếu đối số, Java có thể ném `MissingFormatArgumentException`.
-- `%1$s`, `%2$s` cho phép chỉ rõ vị trí, hữu ích khi mỗi bản dịch cần **đổi thứ tự thông tin**.
-- `%%` biểu diễn dấu phần trăm trong **mẫu định dạng**; ví dụ `"Giảm 20%%".formatted()` cho `"Giảm 20%"`.
-- `formatted` **không tự dịch nội dung**. Nó sử dụng định dạng của `Formatter` và locale mặc định cho các chuyển đổi nhạy cảm ngôn ngữ; với số, tiền tệ hoặc ngày giờ, nên chọn `Locale` tường minh và các API định dạng thích hợp.
+- `%s` consumes arguments in the order passed; if arguments are missing, Java may throw `MissingFormatArgumentException`.
+- `%1$s`, `%2$s` specify explicit argument positions, which is useful when different translations need to **reorder information**.
+- `%%` represents a literal percent sign in a **format template**; for instance, `"Giảm 20%%".formatted()` produces `"Giảm 20%"`.
+- `formatted` **does not translate content automatically**. It uses `Formatter` rules and the default locale for locale-sensitive conversions; for numbers, currencies, or dates/times, specify an explicit `Locale` and use appropriate formatting APIs.
 
-Ví dụ placeholder có vị trí, chỉ là một đoạn minh họa có thể đặt trong phương thức Java:
+Positional placeholder example, just an illustrative snippet that can be placed inside a Java method:
 
 ```java
 String vi = "Đơn %2$s của %1$s đã xác nhận.";
@@ -89,13 +89,13 @@ System.out.println(vi.formatted("Linh", "DH-42"));
 System.out.println(en.formatted("Linh", "DH-42"));
 ```
 
-Hai dòng lần lượt là `Đơn DH-42 của Linh đã xác nhận.` và `Linh: order DH-42 confirmed.`. Thay đổi thứ tự placeholder không làm thay đổi thứ tự mảng dữ liệu truyền vào.
+The two lines are `Đơn DH-42 của Linh đã xác nhận.` and `Linh: order DH-42 confirmed.`, respectively. Changing placeholder order does not alter the order of the arguments passed in.
 
-**Không trộn cú pháp template:** `%s` thuộc `Formatter`; `{0}` thuộc `MessageFormat`. Không thể đưa một mẫu `{0}` cho `formatted` rồi mong nó được thay tự động.
+**Do not mix template syntaxes:** `%s` belongs to `Formatter`; `{0}` belongs to `MessageFormat`. You cannot pass a `{0}` template to `formatted` and expect it to be substituted automatically.
 
-## 4. Thông báo ứng dụng, push và SMS
+## 4. In-App Notifications, Push, and SMS
 
-Text block cũng hữu ích cho thông báo có nhiều dòng:
+Text blocks are also useful for multi-line notifications:
 
 ```java
 String notificationTemplate = """
@@ -104,23 +104,23 @@ String notificationTemplate = """
         """;
 ```
 
-Tuy nhiên, không phải kênh nào cũng hiển thị xuống dòng giống nhau. Một thông báo push có thể bị cắt bớt, SMS giới hạn độ dài theo cách mã hóa và phân đoạn của nhà cung cấp, còn thông báo trong ứng dụng có thể giữ bố cục nhiều dòng. Vì vậy, nên xem **title**, **preview/summary** và **body** là các trường nội dung riêng khi yêu cầu sản phẩm khác nhau.
+However, not every channel displays newlines the same way. A push notification may be truncated, SMS length limits depend on encoding and carrier segmentation, while an in-app notification can preserve multi-line layout. Therefore, treat **title**, **preview/summary**, and **body** as separate content fields when product requirements differ.
 
-Mẫu một dòng cho banner hay push có thể đơn giản là string literal:
+A single-line template for a banner or push notification can simply be a regular string literal:
 
 ```java
 String shortNotice = "Đơn %s đã được xác nhận.".formatted("DH-42");
 ```
 
-Chỉ chọn text block nếu bố cục nhiều dòng giúp ích cho việc đọc và bảo trì. Text block tạo giá trị chuỗi; việc **gửi** qua push, SMS, email hay hiển thị trong giao diện vẫn cần API/kênh tương ứng.
+Choose a text block only when multi-line layout improves readability and maintainability. A text block produces a string value; actually **delivering** it via push, SMS, email, or UI rendering still requires the corresponding API/channel.
 
-Đối với dữ liệu người dùng nhập vào, hãy xác thực giới hạn độ dài và ký tự được phép, đặc biệt ở tiêu đề hoặc trường chỉ cho phép một dòng. Đừng để giá trị chứa CR/LF không kiểm soát phá bố cục hoặc bị đưa trực tiếp vào header gửi email.
+For user-supplied input, validate length limits and permitted characters, especially in subjects or single-line fields. Never let uncontrolled CR/LF values break layout or get injected directly into email headers.
 
-## 5. Dùng Locale để chọn bản dịch, không tự động dịch
+## 5. Using `Locale` to Select Translations, Not Auto-Translate
 
-`Locale` mô tả quy ước ngôn ngữ/vùng, ví dụ `Locale.forLanguageTag("vi-VN")` và `Locale.ENGLISH`. Một text block **không tự biết** người dùng muốn tiếng Việt hay tiếng Anh. Ứng dụng phải chọn nội dung tương ứng.
+`Locale` describes language/region conventions, such as `Locale.forLanguageTag("vi-VN")` and `Locale.ENGLISH`. A text block **does not automatically know** whether a user prefers Vietnamese or English. The application must choose the corresponding content.
 
-Với một chương trình nhỏ, có thể giữ các template theo mã ngôn ngữ trong `Map`:
+For a small program, you can keep templates keyed by language code in a `Map`:
 
 ```java
 String vietnamese = """
@@ -134,17 +134,17 @@ String english = """
         """;
 ```
 
-Đây là hai mẫu **riêng biệt**, không phải kết quả dịch tự động của Java. Khi cần hỗ trợ nhiều ngôn ngữ, hãy quản lý bản dịch có phiên bản, người duyệt, khóa thông điệp, chính sách fallback và kiểm thử từng ngôn ngữ.
+These are two **separate** templates, not automatic translation by Java. When supporting multiple languages, manage translations with versioning, reviewers, message keys, fallback policies, and per-language testing.
 
-Dùng `locale.getLanguage()` để chọn `vi` hoặc `en` phù hợp với ví dụ hai ngôn ngữ này. Nếu sản phẩm phân biệt các biến thể vùng như `pt-BR` và `pt-PT`, cần chiến lược chọn theo **language tag đầy đủ**, thay vì chỉ theo mã ngôn ngữ.
+Use `locale.getLanguage()` to select `vi` or `en` matching this two-language example. If a product distinguishes regional variants like `pt-BR` and `pt-PT`, you need a selection strategy based on the **full language tag**, rather than language code alone.
 
-**Định dạng theo locale là trách nhiệm riêng:** cùng một dữ liệu `LocalDate`, `BigDecimal` hoặc đơn vị tiền có thể cần cách trình bày khác nhau. Nên dùng `DateTimeFormatter`, `NumberFormat` hay API định dạng theo `Locale`, thay vì tự ghép dấu phân cách ngày, số hoặc tiền vào text block. Câu chữ của ngôn ngữ cũng cần người dịch hoặc hệ thống quản lý bản dịch.
+**Locale-aware formatting is a separate responsibility:** the same `LocalDate`, `BigDecimal`, or currency amount may require different presentation. Use `DateTimeFormatter`, `NumberFormat`, or locale-aware formatting APIs instead of hardcoding date, number, or currency separators into text blocks. Phrasing in each language also requires translators or a translation management system.
 
-## 6. Ví dụ hoàn chỉnh: email và thông báo tiếng Việt/tiếng Anh
+## 6. Complete Example: Vietnamese/English Emails and Notifications
 
-Chương trình sau dùng **Java 15+**, không phụ thuộc thư viện bên ngoài. Nó giữ riêng subject, email body và notification, chọn bản dịch theo `Locale`, chèn dữ liệu bằng `formatted` và hiển thị ký tự xuống dòng dưới dạng chữ `\\n` để đối chiếu dễ dàng. Giá trị ngày ở dạng ISO là dữ liệu mẫu cố định để stdout ổn định trên mọi môi trường.
+The following program uses **Java 15+** with no external library dependencies. It keeps subject, email body, and notification separate, selects translations by `Locale`, inserts data with `formatted`, and renders newline characters as literal `\\n` for easy comparison. The ISO date value is fixed sample data so stdout remains deterministic across environments.
 
-Lưu vào tệp **`MessageTemplateDemo.java`** (mã nguồn UTF-8):
+Save to file **`MessageTemplateDemo.java`** (UTF-8 source):
 
 ```java
 import java.util.Locale;
@@ -214,14 +214,14 @@ public class MessageTemplateDemo {
 }
 ```
 
-Trong thư mục có tệp:
+In the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 MessageTemplateDemo.java
 java MessageTemplateDemo
 ```
 
-**Stdout chính xác** (mỗi `\\n` trong dòng `body=` là **hai ký tự hiển thị** backslash và chữ `n`, do hàm `replace` dùng để quan sát LF thật của body):
+**Exact stdout** (each `\\n` in the `body=` line is **two visible characters**, backslash and `n`, produced by `replace` so the actual LFs in the body can be observed):
 
 ```text
 language=vi
@@ -234,15 +234,15 @@ body=Hello Linh,\n\nAppointment A42 is confirmed.\nDate: 2026-11-08\n\nRegards,\
 notification=Appointment A42 is confirmed.
 ```
 
-Kết quả này đã được thiết kế để phân biệt **LF thực** trong email body với xuống dòng do `println` kết thúc mỗi dòng log. Với locale không có trong `CATALOG`, phương thức `getOrDefault` chọn mẫu tiếng Anh theo chính sách fallback của ví dụ. Đó là một **quyết định ứng dụng**, không phải cơ chế dịch tự động của `Locale`.
+This output is designed to distinguish **actual LFs** inside the email body from the newlines added by `println` at the end of each log line. For a locale not in `CATALOG`, `getOrDefault` selects the English template per the example's fallback policy. That is an **application decision**, not an automatic translation feature of `Locale`.
 
-Có thể đổi riêng nội dung subject, body, notification hoặc bổ sung mã ngôn ngữ mà không phải sửa thuật toán hiển thị. Khi đưa vào hệ thống thật, thay các giá trị mẫu bằng dữ liệu đã xác thực và cấu hình locale từ người dùng.
+You can change subject, body, or notification individually or add language codes without modifying the rendering logic. In a real system, replace the sample values with validated data and the user's configured locale.
 
-## 7. Khi nội dung đa ngôn ngữ lớn hơn ví dụ
+## 7. When Multilingual Content Grows Beyond the Example
 
-Các text block hard-code phù hợp với số lượng mẫu nhỏ, ổn định, do lập trình viên quản lý. Khi có nhiều câu dịch hoặc quy trình biên dịch nội dung độc lập, `ResourceBundle` và các tệp bản dịch là hướng chuẩn của Java.
+Hardcoded text blocks fit a small, stable set of developer-managed templates. When there are many translated strings or an independent localization workflow, `ResourceBundle` and translation files are Java's standard direction.
 
-Ví dụ cấu trúc file UTF-8:
+Example UTF-8 file layout:
 
 ```text
 src/main/resources/
@@ -250,21 +250,21 @@ src/main/resources/
   messages_vi.properties
 ```
 
-`messages.properties` là gói cơ sở có nội dung mặc định (ở đây dùng tiếng Anh):
+`messages.properties` is the base bundle with default content (here English):
 
 ```properties
 email.subject=Appointment %s confirmed
 notice.confirmed=Appointment %s is confirmed.
 ```
 
-`messages_vi.properties` chứa bản dịch:
+`messages_vi.properties` contains the translation:
 
 ```properties
 email.subject=Xác nhận lịch hẹn %s
 notice.confirmed=Lịch hẹn %s đã được xác nhận.
 ```
 
-Đoạn Java sử dụng (minh họa trong một phương thức, cần hai file cấu hình ở classpath):
+Java usage snippet (illustrative inside a method, requiring both properties files on the classpath):
 
 ```java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -272,19 +272,19 @@ ResourceBundle bundle = ResourceBundle.getBundle("messages", locale);
 String subject = bundle.getString("email.subject").formatted("A42");
 ```
 
-Cần `import java.util.Locale;` và `import java.util.ResourceBundle;`. Từ Java 9, `PropertyResourceBundle` mặc định đọc file properties dạng UTF-8 (có cơ chế fallback khi byte không phải UTF-8 hợp lệ). Vì thế, viết trực tiếp tiếng Việt có dấu bằng UTF-8 là phù hợp với Java 15+.
+Requires `import java.util.Locale;` and `import java.util.ResourceBundle;`. Since Java 9, `PropertyResourceBundle` reads properties files as UTF-8 by default (with fallback when bytes are not valid UTF-8). Therefore, writing accented Vietnamese directly in UTF-8 works seamlessly in Java 15+.
 
-Một số lưu ý khi thiết kế bản dịch:
+Key considerations when designing translations:
 
-- Khóa như `email.subject` nên ổn định, dùng chung giữa các ngôn ngữ; thiếu khóa có thể làm `ResourceBundle` báo `MissingResourceException`. Cần quy trình kiểm tra khóa khi phát hành.
-- Đặt gói cơ sở `messages.properties` rõ ràng cho fallback; quá trình chọn bundle còn chịu quy tắc tìm locale/default-locale của `ResourceBundle`. Đừng giả định mọi trường hợp thiếu bản dịch đều tự chọn chính xác ngôn ngữ mong muốn.
-- File `.properties` không tự cung cấp cú pháp text block của Java. Email nhiều đoạn/dòng có thể lưu trong file template UTF-8 riêng hoặc dùng template engine được dự án lựa chọn; đừng nhét text block Java `"""` vào properties rồi mong Java tự biên dịch nó.
-- Khi ngôn ngữ cần đảo thứ tự biến, sử dụng `%1$s`, `%2$s` nếu đang theo `Formatter`; hoặc dùng `MessageFormat` với **cú pháp riêng** `{0}`, `{1}` và `Locale`. `MessageFormat` có quy tắc xử lý dấu nháy đơn riêng, cần được kiểm thử với bản dịch thực.
-- Số nhiều, giống ngữ pháp và cách xưng hô không giải quyết được chỉ bằng cách thêm nhiều text block; cần bản dịch và quy tắc phù hợp từng ngôn ngữ.
+- Keys like `email.subject` should be stable and shared across languages; missing keys can cause `ResourceBundle` to throw `MissingResourceException`. Establish a release check for keys.
+- Define the base bundle `messages.properties` clearly for fallback; bundle selection also follows `ResourceBundle`'s locale/default-locale lookup rules. Do not assume every missing translation automatically falls back to your intended language.
+- `.properties` files do not support Java text block syntax. Multi-paragraph/multi-line emails can be stored in separate UTF-8 template files or managed by the project's chosen template engine; do not paste Java `"""` text blocks into properties files expecting Java to compile them.
+- When a language requires reordering variables, use `%1$s`, `%2$s` if using `Formatter`; or use `MessageFormat` with its **own syntax** `{0}`, `{1}` and `Locale`. `MessageFormat` has special single-quote handling rules that must be tested against real translations.
+- Plurals, grammatical gender, and forms of address cannot be solved merely by adding more text blocks; they require appropriate translations and language-specific rules.
 
-## 8. Dữ liệu nhiều ngôn ngữ dạng JSON/HTML: text block chỉ giữ văn bản
+## 8. Multilingual Data in JSON/HTML: Text Blocks Only Hold Text
 
-Text block giúp ghi **JSON tĩnh** dễ đọc, chẳng hạn một catalog nhỏ:
+Text blocks make **static JSON** easy to read, such as a small catalog:
 
 ```java
 String catalogJson = """
@@ -301,52 +301,52 @@ String catalogJson = """
         """;
 ```
 
-Đây là một `String` chứa văn bản JSON tĩnh; Java **không tự parse, kiểm tra schema hay tự chuyển nó thành Map**. Nếu cần đọc JSON, hãy dùng thư viện JSON được dự án hỗ trợ. Nếu giá trị JSON **động**, không chèn dữ liệu người dùng trực tiếp vào `"""{"name":"%s"}""".formatted(userInput)` vì dấu `"`, backslash hay ký tự điều khiển trong dữ liệu có thể làm hỏng JSON hoặc thay đổi ý nghĩa. Dùng **JSON serializer** để tạo chuỗi hợp lệ và escape đúng theo JSON.
+This is a `String` holding static JSON text; Java **does not automatically parse it, validate its schema, or turn it into a Map**. If you need to read JSON, use a JSON library supported by the project. If JSON values are **dynamic**, do not inject user data directly into `"""{"name":"%s"}""".formatted(userInput)` because `"`, backslashes, or control characters in data can break JSON or alter its meaning. Use a **JSON serializer** to produce valid strings with proper JSON escaping.
 
-Với HTML email, text block cũng chỉ là `String` chứa markup; `formatted` không escape ký tự `<`, `>`, `&`, `"` trong biến. Nội dung không tin cậy phải được **HTML-encode theo đúng ngữ cảnh** (text node, attribute, URL...) hoặc dùng thư viện template có escaping phù hợp. Đừng coi việc chuyển sang text block là biện pháp chống chèn mã.
+For HTML emails, a text block is likewise just a `String` containing markup; `formatted` does not escape `<`, `>`, `&`, or `"` in variables. Untrusted content must be **HTML-encoded for the exact context** (text node, attribute, URL, etc.) or rendered via a template library with appropriate escaping. Do not treat switching to a text block as an injection defense.
 
-Dữ liệu đa ngôn ngữ cần đi qua các lớp theo đúng trách nhiệm:
+Multilingual data should flow through layers with clear responsibilities:
 
-1. **Chọn ngôn ngữ:** ngôn ngữ của người dùng/yêu cầu và chính sách fallback.
-2. **Chọn template:** khóa thông điệp phù hợp kênh (email subject, email body, push title/body, SMS).
-3. **Định dạng giá trị:** ngày, giờ, số, đơn vị, tiền theo locale và nghiệp vụ.
-4. **Escape theo đích:** plain text, HTML, JSON hay header email có quy tắc khác nhau.
-5. **Gửi/hiển thị:** ứng dụng/nhà cung cấp gửi chịu trách nhiệm MIME, charset, transport và các giới hạn của kênh.
+1. **Select language:** user/request language and fallback policy.
+2. **Select template:** channel-appropriate message key (email subject, email body, push title/body, SMS).
+3. **Format values:** dates, times, numbers, units, and currencies according to locale and domain rules.
+4. **Escape for target:** plain text, HTML, JSON, and email headers each have distinct rules.
+5. **Send/display:** the application or delivery provider handles MIME, charset, transport, and channel limits.
 
-## 9. UTF-8, email và các ký tự xuống dòng
+## 9. UTF-8, Email, and Newline Characters
 
-Mã nguồn Java có thể chứa tiếng Việt trong text block; dùng `javac -encoding UTF-8` để cách đọc tệp rõ ràng, đặc biệt trên môi trường build không đồng nhất. Khi biến `String` thành byte để ghi tệp hoặc gửi dữ liệu, chọn charset tường minh:
+Java source files can contain Vietnamese characters inside text blocks; use `javac -encoding UTF-8` to ensure consistent file decoding, especially across heterogeneous build environments. When converting a `String` to bytes for writing files or sending payloads, specify the charset explicitly:
 
 ```java
 byte[] utf8 = email.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Đây chỉ là thao tác **mã hóa dữ liệu thành byte**; không tự tạo thư MIME hay gửi email. Khi gửi email thực tế, hãy dùng thư viện email đang được hỗ trợ trong dự án, đặt kiểu nội dung và charset phù hợp như `text/plain; charset=UTF-8` cho body văn bản thuần, và để thư viện xử lý cấu trúc MIME/header.
+This only **encodes data into bytes**; it does not build a MIME message or send an email. When actually sending emails, use a supported email library in the project, set the appropriate content type and charset such as `text/plain; charset=UTF-8` for plain-text bodies, and let the library manage MIME/header structure.
 
-Text block chuẩn hóa **xuống dòng vật lý** thành LF. Kết thúc dòng yêu cầu bởi một giao thức gửi cụ thể là trách nhiệm của tầng giao thức/serializer, không nên tùy tiện thay mọi `\n` bằng `\r\n` trong template mà chưa biết quy định của tầng nhận.
+Text blocks normalize **physical newlines** to LF. Line endings required by a specific delivery protocol are the responsibility of the protocol/serializer layer; do not arbitrarily replace every `\n` with `\r\n` in templates without knowing the receiving layer's requirements.
 
-Nếu payload được ghi ra tệp để các hệ thống khác tiêu thụ, kiểm tra cả **charset** và **line ending**. Dấu tiếng Việt bị biến thành ký tự lạ thường do dùng sai encoding; sự khác nhau giữa `LF` và `CRLF` là vấn đề riêng, không phải lỗi Unicode.
+If payloads are written to files for other systems to consume, verify both **charset** and **line endings**. Corrupted Vietnamese diacritics usually indicate the wrong encoding; differences between `LF` and `CRLF` are a separate issue, not a Unicode error.
 
-## 10. Những lỗi thường gặp và cách kiểm tra
+## 10. Common Mistakes and How to Verify
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Email bị dư dòng trắng | Thêm `\n` tường minh bên cạnh xuống dòng vật lý; hoặc dấu đóng trên dòng riêng | So sánh giá trị với chuỗi kỳ vọng; dùng `endsWith("\n")` và hiển thị ký tự điều khiển |
-| Email bị thụt đầu dòng | Lề nội dung lớn hơn lề chung, hoặc tab và space không đồng nhất | Căn chỉnh nội dung và dấu đóng; kiểm tra giá trị runtime |
-| Placeholder `%s` không thay | Chưa gọi `formatted`/`String.format` | Gọi định dạng với đủ tham số; test thứ tự placeholder |
-| Lỗi `MissingFormatArgumentException` | Số placeholder và đối số không khớp | Kiểm kê `%s`, positional argument và `%%` trong từng bản dịch |
-| Nội dung có `\${name}` nguyên dạng | Text block Java không tự nội suy biến | Chọn rõ `Formatter`, `MessageFormat` hoặc template engine |
-| Ngôn ngữ hiển thị sai | Ánh xạ `Locale` sang bản dịch/fallback không đúng | Kiểm tra ngôn ngữ yêu cầu, khóa và chính sách fallback |
-| Ngày, tiền vẫn cùng định dạng ở mọi ngôn ngữ | Chỉ dịch câu chữ, chưa định dạng dữ liệu theo locale | Dùng `DateTimeFormatter`, `NumberFormat` với `Locale` phù hợp |
-| Tiếng Việt bị lỗi ký tự | Mã nguồn/tệp output và encoder không thống nhất | Kiểm tra UTF-8 ở mã nguồn, bundle, output, HTTP/MIME |
-| JSON hoặc HTML hỏng khi chèn giá trị | `formatted` không escape theo cú pháp đích | Dùng JSON serializer / HTML encoder theo ngữ cảnh |
-| Email subject hoặc preview bị xuống dòng bất ngờ | Dữ liệu đầu vào chứa control characters | Xác thực trường một dòng trước khi gửi/hiển thị |
-| Kiểm thử chỉ nhìn `println` tưởng có thêm LF | `println` tự thêm kết thúc dòng | Kiểm tra `String` bằng assertion, `length()`, `endsWith` |
+| Email has extra blank lines | Explicit `\n` added alongside physical newlines; or closing delimiter on its own line | Compare value against expected string; check `endsWith("\n")` and inspect control characters |
+| Email lines have unexpected indentation | Content indentation exceeds common margin, or tabs and spaces are mixed | Align content and closing delimiter; inspect runtime value |
+| `%s` placeholder is not replaced | Forgot to call `formatted`/`String.format` | Invoke formatting with all arguments; test placeholder order |
+| `MissingFormatArgumentException` error | Number of placeholders and arguments do not match | Audit `%s`, positional arguments, and `%%` in every translation |
+| Output contains literal `\${name}` | Java text blocks do not interpolate variables | Explicitly use `Formatter`, `MessageFormat`, or a template engine |
+| Wrong language displayed | Incorrect `Locale` to translation/fallback mapping | Check requested language, keys, and fallback policy |
+| Dates and currencies have the same format in every language | Translated text only, forgot locale-aware data formatting | Use `DateTimeFormatter` and `NumberFormat` with the appropriate `Locale` |
+| Garbled Vietnamese characters | Mismatch across source, output file, and encoder encodings | Verify UTF-8 across source code, bundles, output, and HTTP/MIME |
+| Broken JSON or HTML when inserting values | `formatted` does not escape for the target syntax | Use a JSON serializer / context-aware HTML encoder |
+| Email subject or preview has unexpected line breaks | Input data contains control characters | Validate single-line fields before sending/displaying |
+| Test inspects only `println` and assumes an extra LF exists | `println` appends a newline itself | Verify `String` via assertions, `length()`, and `endsWith` |
 
-**Gợi ý kiểm thử:** với mỗi locale và kênh, kiểm tra bản dịch tồn tại, số placeholder, ký tự đặc biệt trong tên/nghiệp vụ, đúng LF cuối, giới hạn độ dài, và phép mã hóa dữ liệu cho định dạng đích. Dùng so sánh `String.equals` cho mẫu cố định; với HTML/JSON nên kiểm tra bằng parser/serializer tương ứng.
+**Testing tip:** for each locale and channel, verify translation existence, placeholder counts, special characters in names/business data, exact trailing LF, length limits, and target-format encoding. Use `String.equals` for fixed templates; for HTML/JSON, verify with the corresponding parser/serializer.
 
-## 11. Quy tắc áp dụng
+## 11. Guidelines for Application
 
-Text block phát huy tác dụng khi **bố cục nhiều dòng là một phần của nội dung**. `String.formatted` là cách chèn tham số gọn trong Java 15+ nhưng không thay thế giải pháp i18n hoặc escaping. Với số ít thông điệp có nội dung ổn định, `Map<language, template>` có thể đủ; khi số lượng bản dịch tăng, chuyển sang `ResourceBundle`/hệ thống quản lý bản dịch và tách nội dung ra khỏi mã Java. Phần gửi email, push, SMS hoặc xuất JSON/HTML vẫn dùng API đúng kênh và charset.
+Text blocks shine when **multi-line layout is part of the content**. `String.formatted` is a concise way to substitute parameters in Java 15+, but it does not replace an i18n framework or escaping. For a small set of stable messages, `Map<language, template>` may suffice; as translations grow, move to `ResourceBundle` or a translation management system and separate content from Java code. Sending emails, push notifications, SMS, or producing JSON/HTML still relies on channel-appropriate APIs and charsets.
 
-**Tài liệu chính thức đang áp dụng:** [Oracle Java SE 26 — Text Blocks](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html), [Java SE 26 `String.formatted`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html), [Java SE 26 `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html) và [Oracle — UTF-8 properties files từ Java 9](https://docs.oracle.com/javase/9/intl/internationalization-enhancements-jdk-9.htm).
+**Current official documentation:** [Oracle Java SE 26 — Text Blocks](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html), [Java SE 26 `String.formatted`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html), [Java SE 26 `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html), and [Oracle — UTF-8 properties files since Java 9](https://docs.oracle.com/javase/9/intl/internationalization-enhancements-jdk-9.htm).

@@ -1,44 +1,44 @@
-# Giá trị UTF-8 và COMPAT của `file.encoding`: cấu hình khởi động được hỗ trợ và giới hạn sử dụng
+# The UTF-8 and COMPAT Values of `file.encoding`: Supported Startup Configurations and Usage Limits
 
-## 1. Vì sao JDK có hai lựa chọn này?
+## 1. Why Does the JDK Have These Two Options?
 
-Từ **JDK 18**, **UTF-8 là charset mặc định** cho các Java SE API phụ thuộc default charset trên mọi hệ điều hành theo **JEP 400**. Nhờ đó, ứng dụng thường có hành vi giống nhau khi chạy trên Windows, Linux, macOS hoặc trong container.
+Since **JDK 18**, **UTF-8 is the default charset** for Java SE APIs that depend on the default charset across all operating systems under **JEP 400**. As a result, applications usually behave the same way on Windows, Linux, macOS, or in containers.
 
-Tuy nhiên, một số ứng dụng cũ được viết khi default charset phụ thuộc vào hệ điều hành và locale. Ví dụ, một ứng dụng chạy trên Windows có thể đã đọc file theo Windows-1258 thông qua `new FileReader(file)` mà không chỉ định charset. Khi nâng cấp lên JDK 18+, constructor đó mặc định dùng UTF-8; dữ liệu file cũ có thể bị đọc sai.
+However, some legacy applications were written when the default charset depended on the operating system and locale. For example, an application running on Windows may have read files in Windows-1258 via `new FileReader(file)` without specifying a charset. Upon upgrading to JDK 18+, that constructor defaults to UTF-8; legacy file data may be misread.
 
-Để hỗ trợ kiểm tra và chuyển đổi, JDK 18+ cho phép đặt thuộc tính khởi động `file.encoding` theo **hai giá trị được hỗ trợ**:
+To support testing and migration, JDK 18+ allows setting the `file.encoding` startup property to **two supported values**:
 
-- `UTF-8`: chọn UTF-8 làm default charset.
-- `COMPAT`: chọn default charset theo cách JDK 17 và các bản trước đó xác định từ môi trường.
+- `UTF-8`: selects UTF-8 as the default charset.
+- `COMPAT`: selects the default charset the way JDK 17 and earlier determined it from the environment.
 
-Đây là hai chế độ **cấu hình khi khởi động JVM**. `COMPAT` chủ yếu hữu ích để điều tra sự phụ thuộc encoding trong quá trình nâng cấp. Với ứng dụng mới hoặc dữ liệu có hợp đồng rõ ràng, nên chỉ định charset ngay tại điểm đọc/ghi.
+These are two **JVM startup configuration** modes. `COMPAT` is primarily useful for investigating encoding dependencies during an upgrade. For new applications or data with clear contracts, specify the charset right at the read/write site.
 
-## 2. `file.encoding=UTF-8` có nghĩa gì?
+## 2. What Does `file.encoding=UTF-8` Mean?
 
-`file.encoding` là system property liên quan đến default charset của JDK. Trên JDK 18 trở lên, nếu không đặt chế độ tương thích, UTF-8 là mặc định thông thường.
+`file.encoding` is the system property associated with the JDK's default charset. On JDK 18 and later, when compatibility mode is not set, UTF-8 is the standard default.
 
-Có thể yêu cầu UTF-8 rõ ràng ngay khi khởi động:
+You can request UTF-8 explicitly at startup:
 
 ```bash
 java -Dfile.encoding=UTF-8 -jar app.jar
 ```
 
-Hoặc với ứng dụng chạy từ classpath:
+Or for an application launched from the classpath:
 
 ```bash
 java -Dfile.encoding=UTF-8 -cp "classes;lib/*" com.example.Main
 ```
 
-Trên Linux/macOS, dấu phân cách classpath thường là `:` thay vì `;`.
+On Linux/macOS, the classpath separator is typically `:` instead of `;`.
 
-Khi JVM khởi động với giá trị này:
+When the JVM starts with this value:
 
-- `Charset.defaultCharset()` trả về UTF-8.
-- `file.encoding` có giá trị runtime là `UTF-8`.
-- `native.encoding` vẫn phản ánh encoding của môi trường máy chủ; nó có thể khác UTF-8.
-- Các API thật sự dùng default charset sẽ dùng UTF-8, trừ những API có quy tắc encoding riêng hoặc những luồng chuẩn có charset riêng.
+- `Charset.defaultCharset()` returns UTF-8.
+- `file.encoding` has the runtime value `UTF-8`.
+- `native.encoding` still reflects the host environment's encoding; it may differ from UTF-8.
+- APIs that actually use the default charset will use UTF-8, except APIs with their own encoding rules or standard streams with their own charsets.
 
-Ví dụ kiểm tra trong chương trình:
+Example check inside a program:
 
 ```java
 import java.nio.charset.Charset;
@@ -55,7 +55,7 @@ public class EncodingMode {
 }
 ```
 
-Kết quả minh họa trên máy có native encoding là Windows-1258:
+Illustrative output on a machine whose native encoding is Windows-1258:
 
 ```text
 default = UTF-8
@@ -63,26 +63,26 @@ file.encoding = UTF-8
 native.encoding = windows-1258
 ```
 
-Hai giá trị `file.encoding` và `native.encoding` khác nhau là hoàn toàn hợp lệ: JVM đã chọn UTF-8, còn môi trường máy chủ có encoding gốc khác.
+Having `file.encoding` and `native.encoding` differ is completely valid: the JVM chose UTF-8, while the host environment has a different native encoding.
 
-## 3. `file.encoding=COMPAT` có nghĩa gì?
+## 3. What Does `file.encoding=COMPAT` Mean?
 
-`COMPAT` là lựa chọn của JEP 400 để khôi phục cách xác định default charset như JDK 17 và các phiên bản trước. Default charset khi đó được xác định theo môi trường máy chủ, chẳng hạn locale hoặc encoding hệ điều hành.
+`COMPAT` is JEP 400's option to restore how the default charset was determined in JDK 17 and earlier releases. The default charset is then determined from the host environment, such as locale or OS encoding.
 
-Chạy chương trình với:
+Run the program with:
 
 ```bash
 java -Dfile.encoding=COMPAT -jar app.jar
 ```
 
-Trong chế độ này:
+In this mode:
 
-- Default charset được xác định theo cách JDK 17 và trước đó đã dùng.
-- `Charset.defaultCharset()` phản ánh charset tương thích đó.
-- Giá trị runtime của `file.encoding` được thay bằng giá trị runtime của `native.encoding`.
-- `native.encoding` vẫn là thông tin về encoding môi trường được JDK phát hiện.
+- The default charset is determined the way JDK 17 and earlier used.
+- `Charset.defaultCharset()` reflects that compatible charset.
+- The runtime value of `file.encoding` is replaced with the runtime value of `native.encoding`.
+- `native.encoding` remains informational about the environment encoding detected by the JDK.
 
-Ví dụ minh họa nếu môi trường máy chủ có native encoding là Windows-1258:
+Illustrative example if the host environment's native encoding is Windows-1258:
 
 ```text
 default = windows-1258
@@ -90,33 +90,33 @@ file.encoding = windows-1258
 native.encoding = windows-1258
 ```
 
-Nếu môi trường máy chủ vốn dùng UTF-8, chế độ `COMPAT` có thể vẫn cho kết quả UTF-8. Vì thế, không phải cứ thấy `COMPAT` là chắc chắn default charset khác UTF-8.
+If the host environment already uses UTF-8, `COMPAT` mode may still output UTF-8. Therefore, seeing `COMPAT` does not guarantee that the default charset differs from UTF-8.
 
-### 3.1. Bảng so sánh
+### 3.1. Comparison Table
 
-Giả sử `native.encoding` của môi trường là `windows-1258`:
+Assume the environment's `native.encoding` is `windows-1258`:
 
-| Cách khởi động | `Charset.defaultCharset()` | Runtime `file.encoding` | `native.encoding` |
+| Startup method | `Charset.defaultCharset()` | Runtime `file.encoding` | `native.encoding` |
 | --- | --- | --- | --- |
-| Không đặt thuộc tính trên JDK 18+ | UTF-8 | UTF-8 | windows-1258 |
+| Property unset on JDK 18+ | UTF-8 | UTF-8 | windows-1258 |
 | `-Dfile.encoding=UTF-8` | UTF-8 | UTF-8 | windows-1258 |
 | `-Dfile.encoding=COMPAT` | windows-1258 | windows-1258 | windows-1258 |
 
-Bảng này minh họa quy tắc JDK 18+ khi native encoding khác UTF-8. Kết quả thực tế của `COMPAT` phụ thuộc môi trường đang chạy.
+This table illustrates the JDK 18+ rule when native encoding differs from UTF-8. The actual result of `COMPAT` depends on the running environment.
 
-## 4. Vì sao chỉ UTF-8 và COMPAT được hỗ trợ?
+## 4. Why Are Only UTF-8 and COMPAT Supported?
 
-Trên JDK 18+, tài liệu Java SE quy định `file.encoding` có thể được đặt khi khởi động với một trong hai giá trị `UTF-8` hoặc `COMPAT`. **Các giá trị khác không được hỗ trợ** và có hành vi không được đặc tả.
+On JDK 18+, the Java SE documentation specifies that `file.encoding` can be set at startup to one of two values: `UTF-8` or `COMPAT`. **Other values are not supported** and have unspecified behavior.
 
-Ví dụ sau không phải cách cấu hình hợp lệ được Java SE bảo đảm:
+The following example is not a valid configuration guaranteed by Java SE:
 
 ```bash
 java -Dfile.encoding=windows-1258 -jar app.jar
 ```
 
-Không nên dựa vào hành vi quan sát được trên một JDK cụ thể để xem đây là cách ép default charset sang Windows-1258. Một bản JDK có thể xử lý khác bản khác hoặc thay đổi trong tương lai.
+Do not rely on observed behavior on a specific JDK to treat this as a way to force the default charset to Windows-1258. One JDK release or vendor may handle it differently from another or change in the future.
 
-Nếu file thực sự dùng Windows-1258, hãy chỉ định charset tại API đọc file:
+If a file actually uses Windows-1258, specify the charset in the file-reading API:
 
 ```java
 import java.nio.charset.Charset;
@@ -129,85 +129,85 @@ Charset sourceCharset = Charset.forName("windows-1258");
 String content = Files.readString(file, sourceCharset);
 ```
 
-Nếu cần ghi ra một định dạng legacy cụ thể, cũng truyền charset đích vào API ghi. Cách này giữ cho phần còn lại của ứng dụng vẫn dùng UTF-8 mặc định mà không ép toàn JVM phụ thuộc một code page cũ.
+If you need to write to a specific legacy format, pass the target charset to the writing API as well. This keeps the rest of the application using UTF-8 by default without forcing the entire JVM onto an old code page.
 
-## 5. Phải đặt `file.encoding` ở thời điểm nào?
+## 5. When Must `file.encoding` Be Set?
 
-`file.encoding` là cấu hình được JDK đọc trong quá trình khởi động. Hãy truyền thuộc tính trước tên lớp chính hoặc trước tùy chọn `-jar`:
+`file.encoding` is a configuration read by the JDK during startup. Pass the property before the main class name or before the `-jar` option:
 
 ```bash
 java -Dfile.encoding=UTF-8 -jar app.jar
 ```
 
-Không đặt thuộc tính sau tên lớp chính:
+Do not place the property after the main class name:
 
 ```bash
-# Sai vị trí: đối số này được truyền cho main(), không phải JVM option.
+# Wrong position: this argument is passed to main(), not as a JVM option.
 java -jar app.jar -Dfile.encoding=COMPAT
 ```
 
-Nếu chạy từ classpath, nguyên tắc tương tự:
+When running from the classpath, the same rule applies:
 
 ```bash
 java -Dfile.encoding=COMPAT -cp app.jar com.example.Main
 ```
 
-`-Dname=value` là tùy chọn JVM. Nó phải xuất hiện trong phần đối số JVM, trước lớp chính hoặc `-jar`.
+`-Dname=value` is a JVM option. It must appear in the JVM arguments section, before the main class or `-jar`.
 
-### 5.1. Không thay đổi default charset giữa lúc chạy
+### 5.1. Do Not Change the Default Charset at Runtime
 
-Không dùng đoạn code sau với kỳ vọng đổi default charset:
+Do not use the following code expecting to change the default charset:
 
 ```java
 System.setProperty("file.encoding", "COMPAT");
 ```
 
-Thay đổi giá trị property sau khi JVM đã khởi tạo không phải cơ chế được hỗ trợ để cấu hình lại default charset. Charset có thể đã được xác định và cache trong quá trình khởi động hoặc lần sử dụng đầu tiên.
+Changing the property value after the JVM has initialized is not a supported mechanism to reconfigure the default charset. The charset may already have been determined and cached during startup or first use.
 
-Tương tự, không dùng `System.setProperty("file.encoding", "windows-1258")` để ép các API đang chạy chuyển sang charset đó. Nếu một thao tác cần encoding khác, truyền `Charset` trực tiếp:
+Likewise, do not use `System.setProperty("file.encoding", "windows-1258")` to force running APIs onto that charset. If an operation needs another encoding, pass `Charset` directly:
 
 ```java
 Files.readString(path, Charset.forName("windows-1258"));
 ```
 
-Cách này điều khiển đúng một điểm nhập xuất mà không làm thay đổi hành vi của các thành phần khác.
+This controls the exact I/O site without changing the behavior of other components.
 
-## 6. Quan hệ với `native.encoding`
+## 6. Relationship with `native.encoding`
 
-`native.encoding` được giới thiệu từ JDK 17 để cung cấp tên encoding của môi trường máy chủ. Nó giúp xác định charset mà JDK 17 và các bản trước có thể đã dùng làm default charset.
+`native.encoding` was introduced in JDK 17 to provide the encoding name of the host environment. It helps identify the charset that JDK 17 and earlier releases might have used as the default charset.
 
-JEP 400 mô tả quan hệ như sau:
+JEP 400 describes the relationship as follows:
 
-- Khi `file.encoding` được đặt là `COMPAT` lúc khởi động, giá trị runtime của `file.encoding` sẽ bằng giá trị runtime của `native.encoding`.
-- Khi `file.encoding` được đặt là `UTF-8`, giá trị runtime của `file.encoding` có thể khác `native.encoding`.
+- When `file.encoding` is set to `COMPAT` at startup, the runtime value of `file.encoding` becomes equal to the runtime value of `native.encoding`.
+- When `file.encoding` is set to `UTF-8`, the runtime value of `file.encoding` can differ from `native.encoding`.
 
-Không nên xem `native.encoding` là tùy chọn cấu hình. Đây là thông tin được JDK phát hiện từ môi trường. Đặt `-Dnative.encoding=UTF-8` hoặc gọi `System.setProperty("native.encoding", "UTF-8")` không thay đổi encoding gốc của hệ điều hành.
+Do not treat `native.encoding` as a configuration option. It is information detected by the JDK from the environment. Setting `-Dnative.encoding=UTF-8` or calling `System.setProperty("native.encoding", "UTF-8")` does not change the operating system's native encoding.
 
-Có thể kiểm tra bằng:
+You can inspect it with:
 
 ```bash
 java -XshowSettings:properties -version
 ```
 
-Trên Linux/macOS có thể lọc:
+On Linux/macOS you can filter:
 
 ```bash
 java -XshowSettings:properties -version 2>&1 \
   | grep -E 'file.encoding|native.encoding'
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -XshowSettings:properties -version 2>&1 |
     Select-String 'file.encoding|native.encoding'
 ```
 
-Các lệnh này hiển thị cấu hình runtime của chính tiến trình Java được khởi chạy. Khi kiểm tra ứng dụng đang chạy trong container hoặc service, hãy chạy lệnh với cùng JDK và môi trường triển khai tương ứng.
+These commands display the runtime configuration of the specific Java process launched. When checking an application running inside a container or service, run the command with the same JDK and deployment environment.
 
-## 7. Thử nghiệm để hiểu khác biệt giữa hai chế độ
+## 7. Experimenting to Understand the Difference Between Both Modes
 
-Ví dụ sau tạo file UTF-8 bằng API có charset tường minh, sau đó đọc file bằng một API phụ thuộc default charset và một API luôn dùng UTF-8:
+The following example creates a UTF-8 file using an explicit charset API, then reads the file with an API that depends on the default charset and an API that always uses UTF-8:
 
 ```java
 import java.io.FileReader;
@@ -222,13 +222,13 @@ public class FileEncodingModeDemo {
         Path file = Path.of("message.txt");
         String original = "Tiếng Việt: cà phê";
 
-        // Ghi file theo UTF-8 một cách tường minh.
+        // Write the file explicitly as UTF-8.
         Files.writeString(file, original, StandardCharsets.UTF_8);
 
-        // Files.readString không truyền charset vẫn dùng UTF-8 cố định.
+        // Files.readString without a charset still uses fixed UTF-8.
         String byFiles = Files.readString(file);
 
-        // FileReader không truyền charset dùng default charset.
+        // FileReader without a charset uses the default charset.
         String byDefault;
         try (var reader = new FileReader(file.toFile())) {
             var buffer = new StringWriter();
@@ -244,148 +244,148 @@ public class FileEncodingModeDemo {
 }
 ```
 
-Biên dịch với source encoding UTF-8:
+Compile with UTF-8 source encoding:
 
 ```bash
 javac -encoding UTF-8 FileEncodingModeDemo.java
 ```
 
-Chạy với UTF-8:
+Run with UTF-8:
 
 ```bash
 java -Dfile.encoding=UTF-8 FileEncodingModeDemo
 ```
 
-Chạy với chế độ tương thích:
+Run with compatibility mode:
 
 ```bash
 java -Dfile.encoding=COMPAT FileEncodingModeDemo
 ```
 
-Nếu `native.encoding` của máy khác UTF-8, kết quả có thể như sau:
+If the machine's `native.encoding` is not UTF-8, the results may look like:
 
 ```text
-# Chế độ UTF-8
+# UTF-8 mode
 default = UTF-8
 Files matches = true
 FileReader matches = true
 
-# Chế độ COMPAT trên máy native encoding Windows-1258
+# COMPAT mode on a machine with native encoding Windows-1258
 default = windows-1258
 Files matches = true
 FileReader matches = false
 ```
 
-Kết quả cho thấy:
+The results show:
 
-- `Files.readString(file)` không truyền charset vẫn dùng UTF-8 theo hợp đồng API.
-- `FileReader(file)` không truyền charset dùng default charset, vì vậy kết quả thay đổi theo chế độ khởi động.
-- Khi `COMPAT` chọn charset khác UTF-8, `FileReader` có thể đọc sai file UTF-8.
+- `Files.readString(file)` without a charset still uses UTF-8 per its API contract.
+- `FileReader(file)` without a charset uses the default charset, so its result changes with startup mode.
+- When `COMPAT` picks a charset other than UTF-8, `FileReader` can misread a UTF-8 file.
 
-Nếu native encoding của máy là UTF-8, hai lần chạy có thể cho kết quả giống nhau. Hãy kiểm thử trên môi trường có encoding gốc khác UTF-8 hoặc tạo test kiểm soát dữ liệu và charset để xác nhận hành vi.
+If the machine's native encoding is UTF-8, both runs can produce identical output. Test in an environment with a non-UTF-8 native encoding or write tests controlling data and charsets to verify behavior.
 
-## 8. `COMPAT` nên dùng khi nào?
+## 8. When Should `COMPAT` Be Used?
 
-`COMPAT` là công cụ chuyển đổi hữu ích khi một ứng dụng có lịch sử phụ thuộc default charset của hệ điều hành. Nó giúp nhóm phát triển so sánh hành vi trước và sau khi nâng cấp JDK.
+`COMPAT` is a useful transition tool when an application has historically depended on the OS default charset. It helps development teams compare behavior before and after a JDK upgrade.
 
-Các trường hợp nên dùng trong giai đoạn điều tra:
+Appropriate uses during investigation:
 
-- Tái hiện hành vi default charset như JDK 17 trở về trước.
-- Xác định các API không chỉ định charset đang đọc hoặc ghi dữ liệu theo môi trường cũ.
-- So sánh kết quả giữa `UTF-8` và `COMPAT` trong CI hoặc môi trường thử nghiệm.
-- Tìm các file, log hoặc tích hợp bên ngoài có thể đang dựa vào code page cũ.
+- Reproducing default-charset behavior from JDK 17 and earlier.
+- Identifying APIs without explicit charsets that are reading or writing data per the legacy environment.
+- Comparing results between `UTF-8` and `COMPAT` in CI or staging environments.
+- Finding files, logs, or external integrations that may be relying on an old code page.
 
-Không nên mặc định giữ `COMPAT` làm cấu hình lâu dài cho mọi môi trường. Nếu ứng dụng cần một file Windows-1258, hãy khai báo Windows-1258 cho đúng file đó. Nếu giao thức yêu cầu UTF-8, hãy dùng UTF-8 tường minh.
+Do not keep `COMPAT` by default as a permanent configuration across environments. If the application needs a Windows-1258 file, declare Windows-1258 for that specific file. If a protocol requires UTF-8, use explicit UTF-8.
 
-Cách tiếp cận này giúp ứng dụng có hợp đồng rõ ràng và không phụ thuộc encoding máy chủ.
+This approach gives the application clear contracts independent of host machine encodings.
 
-## 9. Những giới hạn khác cần nhớ
+## 9. Other Limitations to Remember
 
-### 9.1. Không phải mọi API đều dùng `file.encoding`
+### 9.1. Not Every API Uses `file.encoding`
 
-JEP 400 chuẩn hóa default charset của các API phụ thuộc default charset. Một số API đã có quy tắc UTF-8 cố định, ví dụ `Files.readString(path)` và `Files.writeString(path, text)`; một số API có charset riêng, ví dụ `Properties.load(InputStream)` dùng ISO-8859-1 theo hợp đồng của nó.
+JEP 400 standardizes the default charset for APIs that depend on the default charset. Some APIs already have fixed UTF-8 rules, such as `Files.readString(path)` and `Files.writeString(path, text)`; some APIs have their own charset, such as `Properties.load(InputStream)` which uses ISO-8859-1 per its contract.
 
-Các luồng chuẩn `System.in`, `System.out`, `System.err` cũng có thể sử dụng charset riêng thông qua `stdin.encoding`, `stdout.encoding`, `stderr.encoding` và cấu hình console. Do đó, thay đổi `file.encoding` không có nghĩa mọi dữ liệu văn bản của ứng dụng đều tự chuyển sang UTF-8.
+The standard streams `System.in`, `System.out`, and `System.err` can also use their own charsets via `stdin.encoding`, `stdout.encoding`, `stderr.encoding`, and console configuration. Hence, changing `file.encoding` does not mean all text data in the application automatically becomes UTF-8.
 
-### 9.2. `file.encoding` không chuyển đổi dữ liệu đã lưu
+### 9.2. `file.encoding` Does Not Convert Stored Data
 
-Đặt `-Dfile.encoding=UTF-8` không chuyển file Windows-1258 cũ thành UTF-8. Nó chỉ ảnh hưởng đến default charset mà các API liên quan sử dụng khi chạy JVM.
+Setting `-Dfile.encoding=UTF-8` does not convert an old Windows-1258 file into UTF-8. It only affects the default charset used by relevant APIs while running the JVM.
 
-Muốn chuyển đổi file cũ, phải:
+To convert a legacy file, you must:
 
-1. Xác định charset nguồn thật sự.
-2. Giải mã byte bằng charset nguồn.
-3. Mã hóa nội dung thành UTF-8.
-4. Kiểm tra byte và văn bản sau khi ghi.
+1. Identify the true source charset.
+2. Decode the bytes using the source charset.
+3. Encode the content into UTF-8.
+4. Verify the bytes and text after writing.
 
-### 9.3. Không dùng default charset làm hợp đồng mạng
+### 9.3. Do Not Use the Default Charset as a Network Contract
 
-Một giao thức mạng cần quy định charset của payload. Hai ứng dụng có thể chạy trên cùng JDK nhưng cấu hình khởi động khác nhau. Nếu một bên dựa vào default charset và bên kia dựa vào UTF-8 tường minh, dữ liệu có thể không nhất quán.
+A network protocol must specify the payload's charset. Two applications might run on the same JDK with different startup flags. If one relies on the default charset and the other relies on explicit UTF-8, data can become inconsistent.
 
-Hãy dùng `StandardCharsets.UTF_8` tại ranh giới HTTP, message queue hoặc file trao đổi khi hợp đồng yêu cầu UTF-8.
+Use `StandardCharsets.UTF_8` at HTTP, message queue, or exchange-file boundaries when the contract requires UTF-8.
 
-### 9.4. Source encoding là một cấu hình riêng
+### 9.4. Source Encoding Is a Separate Setting
 
-`javac` mặc định đọc file `.java` theo default charset nếu không chỉ định `-encoding`. Để mã nguồn có tiếng Việt được biên dịch nhất quán, nên cấu hình:
+By default, `javac` reads `.java` files using the default charset if `-encoding` is not specified. To compile Vietnamese source code consistently, configure:
 
 ```bash
 javac -encoding UTF-8 MyApplication.java
 ```
 
-Đây là cấu hình của quá trình biên dịch, khác với `file.encoding` của JVM lúc chạy.
+This is a compilation-time setting, distinct from the runtime `file.encoding` of the JVM.
 
-## 10. Quy trình kiểm tra khi nâng cấp lên JDK 18+
+## 10. Verification Workflow When Upgrading to JDK 18+
 
-1. Ghi nhận `native.encoding` trên môi trường cũ hoặc môi trường chạy ứng dụng.
-2. Chạy ứng dụng trên JDK 18+ với `-Dfile.encoding=UTF-8`.
-3. Chạy lại với `-Dfile.encoding=COMPAT` để so sánh hành vi cũ.
-4. Tìm các lời gọi phụ thuộc default charset như `new String(bytes)`, `getBytes()`, `FileReader(file)` và `InputStreamReader(stream)`.
-5. Xác nhận charset thật sự của file, HTTP payload và các hệ thống tích hợp.
-6. Thay các điểm nhập xuất bằng overload nhận `Charset` theo hợp đồng dữ liệu.
-7. Chạy test với tiếng Việt, emoji, byte không hợp lệ và file legacy.
-8. Đưa cấu hình encoding của source code và dữ liệu trao đổi vào quy trình build/deploy.
+1. Record `native.encoding` in the legacy environment or target runtime environment.
+2. Run the application on JDK 18+ with `-Dfile.encoding=UTF-8`.
+3. Re-run with `-Dfile.encoding=COMPAT` to compare legacy behavior.
+4. Search for default-charset-dependent calls like `new String(bytes)`, `getBytes()`, `FileReader(file)`, and `InputStreamReader(stream)`.
+5. Confirm the actual charset of files, HTTP payloads, and integrated systems.
+6. Replace I/O sites with overloads accepting `Charset` per the data contract.
+7. Run tests with Vietnamese text, emojis, invalid bytes, and legacy files.
+8. Include source code and exchange-data encoding settings in build/deploy pipelines.
 
-### Những lỗi suy luận thường gặp
+### Common Misconceptions
 
-| Suy luận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Có thể đặt `-Dfile.encoding=windows-1258` để ép default charset | Giá trị này không được hỗ trợ theo đặc tả JDK 18+. |
-| `COMPAT` luôn có nghĩa là Windows-1252 hoặc Windows-1258 | Nó phụ thuộc encoding môi trường thực tế. |
-| `COMPAT` thay đổi charset của toàn bộ hệ điều hành | Nó chỉ chọn default charset của JVM theo cơ chế tương thích. |
-| Gọi `System.setProperty` sau khởi động có thể đổi charset | Không phải cơ chế cấu hình default charset được hỗ trợ. |
-| `file.encoding=UTF-8` chuyển các file cũ sang UTF-8 | Không có chuyển đổi dữ liệu trên đĩa. |
-| `native.encoding` có thể đặt để điều khiển `COMPAT` | Đây là thông tin môi trường do JDK phát hiện. |
-| Mọi luồng console đều theo `file.encoding` | Standard streams có charset riêng. |
+| You can set `-Dfile.encoding=windows-1258` to force the default charset | This value is not supported per the JDK 18+ specification. |
+| `COMPAT` always means Windows-1252 or Windows-1258 | It depends on the actual environment encoding. |
+| `COMPAT` changes the charset of the entire OS | It only selects the JVM's default charset using the compatibility mechanism. |
+| Calling `System.setProperty` after startup changes the charset | Not a supported mechanism for configuring the default charset. |
+| `file.encoding=UTF-8` converts old files to UTF-8 | No data conversion occurs on disk. |
+| `native.encoding` can be set to control `COMPAT` | It is environment information detected by the JDK. |
+| All console streams follow `file.encoding` | Standard streams have their own charsets. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** JDK 18+ hỗ trợ những giá trị nào của `file.encoding` khi đặt trên dòng lệnh?
+**Exercise 1.** Which values of `file.encoding` are supported by JDK 18+ when set on the command line?
 
-*Đáp án:* `UTF-8` và `COMPAT`. Các giá trị khác không được hỗ trợ theo đặc tả.
+*Answer:* `UTF-8` and `COMPAT`. Other values are not supported per the specification.
 
-**Bài 2.** Trên máy có `native.encoding=windows-1258`, nếu chạy `-Dfile.encoding=UTF-8`, hai thuộc tính runtime có bắt buộc giống nhau không?
+**Exercise 2.** On a machine with `native.encoding=windows-1258`, if you run `-Dfile.encoding=UTF-8`, must the two runtime properties match?
 
-*Đáp án:* Không. `file.encoding` là UTF-8, còn `native.encoding` có thể vẫn là Windows-1258.
+*Answer:* No. `file.encoding` is UTF-8, while `native.encoding` can remain Windows-1258.
 
-**Bài 3.** Nếu chạy `-Dfile.encoding=COMPAT`, runtime `file.encoding` có giá trị gì?
+**Exercise 3.** If you run `-Dfile.encoding=COMPAT`, what is the runtime value of `file.encoding`?
 
-*Đáp án:* Nó được thay bằng giá trị runtime của `native.encoding`; default charset được xác định theo cách JDK 17 và trước đó đã dùng.
+*Answer:* It is replaced with the runtime value of `native.encoding`; the default charset is determined the way JDK 17 and earlier used.
 
-**Bài 4.** Có thể gọi `System.setProperty("file.encoding", "COMPAT")` trong `main()` để chuyển ứng dụng sang chế độ tương thích không?
+**Exercise 4.** Can you call `System.setProperty("file.encoding", "COMPAT")` inside `main()` to switch the application to compatibility mode?
 
-*Đáp án:* Không. Phải đặt tùy chọn JVM trước khi khởi chạy lớp chính hoặc `-jar`; thay đổi property sau khởi động không cấu hình lại default charset.
+*Answer:* No. The JVM option must be placed before the main class or `-jar`; changing the property after startup does not reconfigure the default charset.
 
-**Bài 5.** Một file UTF-8 được đọc bằng `FileReader(file)` trên JDK 18+ chạy với `COMPAT` và native encoding Windows-1258. Vì sao có thể bị lỗi?
+**Exercise 5.** A UTF-8 file is read with `FileReader(file)` on JDK 18+ running with `COMPAT` and native encoding Windows-1258. Why can it fail?
 
-*Đáp án:* Constructor `FileReader(file)` dùng default charset. Trong chế độ `COMPAT`, default charset được xác định theo môi trường cũ, có thể là Windows-1258, trong khi file thực tế là UTF-8.
+*Answer:* The `FileReader(file)` constructor uses the default charset. In `COMPAT` mode, the default charset is determined by the legacy environment, which may be Windows-1258, while the file is actually UTF-8.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`-Dfile.encoding=UTF-8` chọn UTF-8 làm default charset cho JVM khi khởi động. `-Dfile.encoding=COMPAT` chọn default charset theo cách JDK 17 và các bản trước đó đã dùng. Đây là hai giá trị được hỗ trợ từ JDK 18; các giá trị khác không được đặc tả.
+`-Dfile.encoding=UTF-8` selects UTF-8 as the JVM's default charset at startup. `-Dfile.encoding=COMPAT` selects the default charset the way JDK 17 and earlier did. These are the two supported values since JDK 18; other values are unspecified.
 
-`COMPAT` có ích để điều tra và hỗ trợ chuyển đổi ứng dụng cũ. Nó không phải giải pháp thay thế cho hợp đồng dữ liệu rõ ràng. Khi biết file hoặc giao thức yêu cầu charset nào, hãy truyền charset đó trực tiếp vào API. Cách làm này giữ cho dữ liệu tiếng Việt chính xác và ứng dụng ổn định trên các JDK hiện đại.
+`COMPAT` is useful for investigating and assisting migration of legacy applications. It is not a substitute for an explicit data contract. When you know which charset a file or protocol requires, pass that charset directly to the API. This keeps Vietnamese data accurate and applications stable on modern JDKs.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
 - [Oracle Java SE 27 — Migration Guide: Be Aware of the Default Charset](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html).

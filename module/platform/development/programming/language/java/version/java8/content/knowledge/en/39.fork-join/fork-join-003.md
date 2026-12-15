@@ -1,126 +1,126 @@
-# Executors.newWorkStealingPool trong Java — cơ chế work stealing và cách sử dụng
+# Executors.newWorkStealingPool in Java — Work Stealing Mechanism and Usage
 
-## 1. Giới thiệu
+## 1. Introduction
 
-Khi có nhiều tác vụ độc lập hoặc phép tính có thể chia thành subtasks, chương trình Java cần cách gửi việc tới nhiều worker thay vì tự tạo một Thread cho mỗi việc. **Executors.newWorkStealingPool()** là factory thuộc java.util.concurrent.Executors, có từ Java 8 và **vẫn được hỗ trợ trên JDK hiện đại**. Nó trả một **ExecutorService** có cơ chế **work stealing** — worker rảnh có thể lấy một số công việc còn chờ từ hàng đợi của worker khác.
+When there are many independent tasks or computations that can be split into subtasks, a Java program needs a way to dispatch work to multiple workers rather than creating a `Thread` for each job. **Executors.newWorkStealingPool()** is a factory method in `java.util.concurrent.Executors`, introduced in Java 8 and **still supported on modern JDKs**. It returns an **ExecutorService** with a **work stealing** mechanism — an idle worker can take queued work from another worker's queue.
 
-Bài thuộc chủ đề **Fork/Join** và chỉ trình bày API còn áp dụng hiện nay. Các chương trình độc lập dùng Java 17+, biên dịch bằng **javac --release 17**, với stdout đã kiểm chứng. Bạn sẽ nắm:
+This lesson belongs to the **Fork/Join** topic and presents only currently applicable APIs. The standalone programs use Java 17+, compiled with **javac --release 17**, with verified stdout. You will learn:
 
-1. Hai overload newWorkStealingPool() và newWorkStealingPool(int parallelism).
-2. Mục tiêu của work stealing và quan hệ với ForkJoinPool.
-3. Lý do **parallelism là mức mục tiêu, không phải số Thread object cứng**.
-4. Vì sao pool **không bảo đảm thứ tự chạy** task.
-5. Cách dùng submit, execute, invokeAll, CompletionService và Future.get.
-6. Cách tự chia một phép tính với RecursiveTask, fork và join.
-7. Vòng đời shutdown/awaitTermination, exception, cancellation và lỗi blocking.
-8. So sánh với fixed thread pool, commonPool và virtual-thread executor.
-9. Tính đúng của kết quả đa luồng, truyền ngữ cảnh và kiểm thử bằng latch.
-10. Khi nào nên và không nên chọn work-stealing executor.
+1. The two overloads `newWorkStealingPool()` and `newWorkStealingPool(int parallelism)`.
+2. The goal of work stealing and its relationship to `ForkJoinPool`.
+3. Why **parallelism is a target level, not a hard count of Thread objects**.
+4. Why the pool **does not guarantee execution order** of tasks.
+5. How to use `submit`, `execute`, `invokeAll`, `CompletionService`, and `Future.get`.
+6. How to split a computation yourself using `RecursiveTask`, `fork`, and `join`.
+7. Lifecycle `shutdown`/`awaitTermination`, exceptions, cancellation, and blocking issues.
+8. Comparisons with fixed thread pools, `commonPool`, and virtual-thread executors.
+9. Multithreaded result correctness, context propagation, and latch-based testing.
+10. When to choose and when not to choose a work-stealing executor.
 
-## 2. Work stealing hoạt động ra sao?
+## 2. How Does Work Stealing Work?
 
-Một worker có thể tạo hoặc nhận nhiều task. Nếu worker khác đã làm xong việc riêng, nó không nhất thiết phải đứng chờ trong khi worker thứ nhất còn hàng đợi dài. **Work stealing** cho phép một worker rảnh tìm và lấy việc có thể thực hiện từ worker khác, giúp cân bằng tải khi các nhánh có kích thước không đều.
+A worker may create or receive multiple tasks. If another worker has finished its own work, it does not necessarily sit idle while the first worker still has a long queue. **Work stealing** allows an idle worker to find and take executable work from another worker, helping balance load when branches have uneven sizes.
 
 ~~~text
-Task lớn được chia thành tác vụ nhỏ
+Large task split into smaller subtasks
 
   Worker A: [A1][A2][A3][A4]     Worker B: [B1]
               |                          |
-             làm A1                     làm B1
+             run A1                     run B1
               |                          |
-             còn A2,A3,A4         B hết việc
+             A2,A3,A4 left         B runs out of work
               |                          |
               +-------- steal A4 <-------+
               |                          |
-             A2,A3                  xử lý A4
+             A2,A3                  process A4
 
-Mục tiêu: worker rảnh tham gia xử lý việc đang chờ.
+Goal: idle workers help process pending work.
 ~~~
 
-Sơ đồ là **mô hình ý tưởng**, không phải contract về số lượng queue, cách sắp xếp hay task cụ thể được lấy. JavaDoc không hứa một task luôn chạy trên cùng worker, cũng không hứa FIFO giữa các task được submit.
+The diagram is a **conceptual model**, not a contract on queue counts, ordering, or which specific task is stolen. Javadoc does not promise that a task always runs on the same worker, nor does it promise FIFO ordering among submitted tasks.
 
-**Work stealing không tự chia một Callable lớn.** Nếu bạn gửi một Callable chứa vòng lặp chạy một triệu phép tính mà không tạo subtasks, đó vẫn là một task. Muốn nhiều core tham gia vào **cùng bài toán**, thuật toán phải chia công việc (RecursiveTask, parallel decomposition hoặc công cụ tương ứng) và chọn ngưỡng chia hợp lý.
+**Work stealing does not automatically split a large `Callable`.** If you submit a `Callable` containing a loop running a million calculations without creating subtasks, it remains a single task. To have multiple cores participate in the **same problem**, the algorithm must decompose the work (`RecursiveTask`, parallel decomposition, or an equivalent tool) and pick an appropriate split threshold.
 
-Cơ chế có ích cho divide-and-conquer, nhiều tác vụ ngắn, tải không đồng đều; nhưng không tự biến workload blocking, giao dịch có thứ tự hoặc công việc truy cập tài nguyên độc quyền thành song song hiệu quả.
+The mechanism helps with divide-and-conquer, many short tasks, and uneven loads; however, it does not turn blocking workloads, ordered transactions, or exclusive-resource access into efficient parallel execution.
 
-## 3. Hai cách tạo pool
+## 3. Two Ways to Create the Pool
 
-### Không truyền parallelism
+### Without Passing Parallelism
 
 ~~~java
-// Mảnh mã, cần import java.util.concurrent.*.
+// Code snippet; requires import java.util.concurrent.*.
 ExecutorService pool = Executors.newWorkStealingPool();
 ~~~
 
-Overload này chọn **số processor khả dụng** làm **mức song song mục tiêu**. Số processor JVM thấy có thể phụ thuộc container quota hoặc cấu hình runtime, không nhất thiết bằng số core vật lý của máy chủ.
+This overload picks the **number of available processors** as the **target parallelism level**. The processor count seen by the JVM can depend on container quotas or runtime configuration, and does not necessarily equal the host's physical core count.
 
-### Truyền mức song song mục tiêu
+### Passing a Target Parallelism Level
 
 ~~~java
-// Mảnh mã.
+// Code snippet.
 ExecutorService pool = Executors.newWorkStealingPool(4);
 ~~~
 
-Theo JavaDoc:
+According to Javadoc:
 
-- parallelism phải lớn hơn 0; giá trị 0 hoặc âm ném **IllegalArgumentException**.
-- parallelism là **target parallelism level**, tức mức tham gia xử lý mong muốn.
-- Các worker và thread nội bộ có thể được tạo, tạm dừng hoặc thay đổi động. **Actual thread count không phải một hằng số bằng tham số này**.
-- Work-stealing pool có thể dùng nhiều queue để giảm tranh chấp.
-- **Không bảo đảm thứ tự thực thi các tác vụ được submit.**
-- Target parallelism **không phải quota cứng** cho tổng task đồng thời khi có cơ chế bù thread; cũng không thay được Semaphore/connection pool/rate limiter khi cần giới hạn tài nguyên.
+- `parallelism` must be greater than 0; `0` or negative values throw **IllegalArgumentException**.
+- `parallelism` is the **target parallelism level**, i.e., the desired processing participation level.
+- Internal workers and threads may be created, parked, or adjusted dynamically. **Actual thread count is not a constant equal to this parameter**.
+- A work-stealing pool may use multiple queues to reduce contention.
+- **No guarantees are made about the execution order of submitted tasks.**
+- Target parallelism **is not a hard quota** on total concurrent tasks when thread compensation applies; nor does it replace `Semaphore`/connection pools/rate limiters when resource limits are needed.
 
-Tạo pool parallelism=1 vẫn hợp lệ, nhưng khi chỉ có một worker đang xử lý CPU work, bạn không thể mong nhiều phép tính CPU cùng thực thi thực sự song song nhờ tên gọi “work stealing”.
+Creating a pool with `parallelism=1` is valid, but with only one worker processing CPU work, you cannot expect multiple CPU calculations to run truly in parallel just because of the name "work stealing."
 
-**Quan hệ lớp:** Phương thức factory trả kiểu **ExecutorService**. Các JDK thông dụng dùng **ForkJoinPool** phía dưới; nếu chỉ cần submit/get/shutdown, hãy code theo interface. Không cast mù sang ForkJoinPool để dùng API riêng. Nếu phải xem metrics nội bộ như getStealCount, hãy kiểm tra instanceof và hiểu các chỉ số là để quan sát/tuning, không phải dữ liệu giao dịch.
+**Class relationship:** The factory method returns **ExecutorService**. Common JDKs use **ForkJoinPool** underneath; if you only need `submit`/`get`/`shutdown`, code to the interface. Do not blindly cast to `ForkJoinPool` to use specific APIs. If internal metrics like `getStealCount` must be inspected, check `instanceof` and treat those metrics as observability/tuning data rather than transactional facts.
 
-ForkJoinPool.commonPool() là pool dùng chung JVM; pool được tạo bằng newWorkStealingPool là **một pool riêng** cần quản lý vòng đời. Không giả định shutdown một pool riêng sẽ làm shutdown common pool hoặc ngược lại.
-## 4. API ExecutorService: submit, execute, invokeAll
+`ForkJoinPool.commonPool()` is the JVM-wide shared pool; a pool created via `newWorkStealingPool` is **a private pool** whose lifecycle must be managed. Do not assume shutting down a private pool shuts down the common pool or vice versa.
+## 4. `ExecutorService` API: `submit`, `execute`, `invokeAll`
 
-Một work-stealing pool vẫn cung cấp hợp đồng ExecutorService, nên ứng dụng không cần tự viết một protocol gửi task riêng.
+A work-stealing pool still provides the `ExecutorService` contract, so applications do not need to write a custom task-submission protocol.
 
-| Phương thức | Kết quả | Ghi chú |
+| Method | Result | Notes |
 |---|---|---|
-| execute(Runnable) | void | Gửi việc không nhận Future trực tiếp |
-| submit(Runnable) | Future<?> | Có thể đợi completion/cancel và nhận lỗi qua Future |
-| submit(Callable<T>) | Future<T> | Lấy giá trị T khi hoàn tất |
-| invokeAll(Collection<Callable<T>>) | List<Future<T>> | Đợi tất cả, danh sách Future tương ứng thứ tự iterator đầu vào |
-| invokeAny(Collection<Callable<T>>) | T | Lấy một kết quả thành công; các task khác có thể bị hủy |
-| Future.get() | T hoặc exception | Đợi một task, có thể block caller |
-| Future.get(timeout, unit) | T hoặc TimeoutException | Timeout của việc **chờ**, không tự bảo đảm dừng công việc |
-| shutdown() | void | Không nhận task mới, cho task đã nhận tiếp tục chạy |
-| shutdownNow() | List<Runnable> | Cố ngăn task đang chờ và ngắt task đang thực thi, **best effort** |
-| awaitTermination(timeout, unit) | boolean | Chờ pool kết thúc sau khi shutdown |
+| `execute(Runnable)` | `void` | Submits work without returning a `Future` directly |
+| `submit(Runnable)` | `Future<?>` | Can await completion/cancel and observe errors via `Future` |
+| `submit(Callable<T>)` | `Future<T>` | Retrieves value `T` upon completion |
+| `invokeAll(Collection<Callable<T>>)` | `List<Future<T>>` | Waits for all; `Future` list matches input iterator order |
+| `invokeAny(Collection<Callable<T>>)` | `T` | Returns one successful result; other tasks may be cancelled |
+| `Future.get()` | `T` or exception | Waits for a task; may block the caller |
+| `Future.get(timeout, unit)` | `T` or `TimeoutException` | Timeout on **waiting**, does not guarantee stopping the work |
+| `shutdown()` | `void` | Rejects new tasks, lets already-accepted tasks continue running |
+| `shutdownNow()` | `List<Runnable>` | Attempts to prevent waiting tasks and interrupt running ones, **best effort** |
+| `awaitTermination(timeout, unit)` | `boolean` | Waits for pool termination after `shutdown` |
 
-Không được lẫn **thứ tự Future trong List** với **thứ tự các worker chạy task**. Nếu submit 1,2,3 và lấy kết quả bằng Future.get theo thứ tự 1,2,3, bạn chỉ xác định được vị trí kết quả, không chứng minh task 1 đã chạy trước task 2.
+Do not confuse **the order of `Future`s in the `List`** with **the order workers execute tasks**. If you submit 1, 2, 3 and read `Future.get` in order 1, 2, 3, you only fix result positions — that does not prove task 1 ran before task 2.
 
-### Thứ tự không được bảo đảm
+### Order Is Not Guaranteed
 
-Javadoc của newWorkStealingPool ghi rõ: “A work-stealing pool makes no guarantees about the order in which submitted tasks are executed.” Vì thế:
+The Javadoc for `newWorkStealingPool` explicitly states: "A work-stealing pool makes no guarantees about the order in which submitted tasks are executed." Therefore:
 
-- Không dùng pool để thay một queue FIFO nghiêm ngặt.
-- Không giả định một tác vụ đã submit trước luôn bắt đầu/kết thúc trước.
-- Nếu cần thứ tự business, truyền dependency rõ (CompletableFuture chain), dùng thiết kế serial executor hoặc hệ thống queue có order semantics.
-- Nếu cần kết quả xuất theo một thứ tự ổn định, **map kết quả theo ID/index**, hoặc sắp xếp sau khi các task đã hoàn tất.
-- Không biến output thread name hoặc thứ tự log của một lần chạy thành test bắt buộc.
+- Do not use this pool as a substitute for a strict FIFO queue.
+- Do not assume an earlier-submitted task always starts or finishes earlier.
+- If business ordering is required, express explicit dependencies (`CompletableFuture` chains), use a serial executor design, or use a queue system with ordering semantics.
+- If output results must appear in a stable order, **map results by ID/index**, or sort after tasks complete.
+- Do not turn thread names or log order from one run into a mandatory test assertion.
 
-### Vì sao không gọi Future.get ngay sau từng submit?
+### Why Not Call `Future.get` Immediately After Each `submit`?
 
-Nếu gửi task rồi lập tức get trước khi gửi task kế tiếp, caller có thể khiến việc submit trở nên **gần như tuần tự**:
+If you submit a task and immediately call `get` before submitting the next one, the caller can make submission **nearly sequential**:
 
 ~~~java
-// PHẢN VÍ DỤ: dễ làm mất khả năng chạy song song.
+// ANTI-PATTERN: easily defeats parallel execution.
 for (int i = 1; i <= 5; i++) {
     int result = pool.submit(() -> doWork()).get();
     consume(result);
 }
 ~~~
 
-doWork/consume chỉ là hàm minh họa. Đúng hơn, thường **submit toàn bộ task độc lập trước**, rồi thu các Future. Điều này cho phép các worker thực thi những công việc khác nhau đồng thời khi đủ tài nguyên.
+`doWork`/`consume` are merely illustrative functions. Better practice is typically to **submit all independent tasks first**, then collect the `Future`s. This allows workers to execute different pieces of work concurrently when resources allow.
 
-## 5. Ví dụ Java hoàn chỉnh 1 — submit nhiều Callable và lấy kết quả
+## 5. Complete Java Example 1 — Submitting Multiple `Callable`s and Collecting Results
 
-Tạo file **WorkStealingBasicsDemo.java**:
+Create **`WorkStealingBasicsDemo.java`**:
 
 ~~~java
 import java.util.*;
@@ -153,7 +153,7 @@ public class WorkStealingBasicsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 WorkStealingBasicsDemo.java
@@ -169,34 +169,34 @@ shutdown=true
 terminated=true
 ~~~
 
-**Phân tích từng phần:**
+**Part-by-part breakdown:**
 
-1. Pool có target parallelism=3; 5 Callable tính bình phương lần lượt được submit.
-2. Danh sách Future được lưu theo thứ tự **code gửi việc**, không phụ thuộc worker chạy task nào.
-3. Duyệt Future và get cho ra [1,4,9,16,25] có thứ tự, dù scheduler không cam kết execution order.
-4. Đợi các Future hoàn tất trước khi lấy tổng 55, không thử đoán theo sleep.
-5. finally gọi shutdown và awaitTermination để đóng pool được tạo riêng. In true có nghĩa pool thực sự kết thúc trong timeout ở lần chạy kiểm thử.
+1. The pool has target `parallelism=3`; 5 `Callable`s computing squares are submitted in sequence.
+2. The `Future` list is stored in **submission code order**, regardless of which worker runs which task.
+3. Iterating `Future`s and calling `get` produces ordered `[1,4,9,16,25]`, even though the scheduler promises no execution order.
+4. Waiting for all `Future`s to finish before summing gives `55`, without guessing with `sleep`.
+5. `finally` calls `shutdown` and `awaitTermination` to close the privately created pool. Printing `true` means the pool actually terminated within the timeout on the test run.
 
-### Tham số parallelism có giới hạn thực thi không?
+### Does the Parallelism Parameter Cap Execution?
 
-Trong ví dụ, target=3 nhưng không in ra “thread count = 3”. Thông tin cần kiểm thử là **tất cả 5 tác vụ hoàn tất và kết quả đúng**. Một thread pool có thể quản lý số lượng thread khác nhau theo thời điểm. Nếu ứng dụng cần quota cứng, hãy có cơ chế hạn chế cấp việc/permit ngoài mức target parallelism.
+In the example, `target=3`, yet it does not print "thread count = 3." What needs testing is **all 5 tasks complete and results are correct**. A thread pool can manage varying thread counts over time. If an application needs a hard quota, enforce work/permit limits outside target parallelism.
 
-## 6. Làm sao chứng minh hai tác vụ đang hoạt động cùng lúc?
+## 6. How to Prove Two Tasks Are Active at the Same Time?
 
-Dùng Thread.sleep rồi nhìn số thread thường không đáng tin. **CountDownLatch** cho phép hai worker báo đã vào phần xử lý, chờ main xác nhận rồi mới tiếp tục. Với hai task đều đang chờ latch giải phóng, ta biết có hai task đã bắt đầu trước khi đọc active.
+Using `Thread.sleep` and inspecting thread counts is usually unreliable. **`CountDownLatch`** lets two workers signal they have entered processing, wait for `main` to confirm, and only then proceed. With both tasks waiting on the release latch, we know both tasks started before reading `active`.
 
-Quy tắc:
+Rules:
 
-1. Tăng AtomicInteger active khi vào lambda; cập nhật peak.
-2. Gửi tín hiệu started cho main rồi đợi release.
-3. Main chờ đủ hai tín hiệu started, đọc active/peak trước khi mở khóa.
-4. Main release và lấy Future.get() của cả hai task.
-5. finally luôn release latch để không giữ worker vô hạn nếu có exception.
+1. Increment `AtomicInteger active` upon entering the lambda; update `peak`.
+2. Signal `started` to `main` and wait on `release`.
+3. `main` waits for both `started` signals, reads `active`/`peak` before releasing.
+4. `main` releases and calls `Future.get()` on both tasks.
+5. `finally` always releases the latch so workers are not held indefinitely on exception.
 
-Đây là kiểm thử **trạng thái song song ở một điểm kiểm soát**, không phải benchmark tốc độ, và không dựa vào CPU scheduling cụ thể của các phép tính.
-## 7. Ví dụ Java hoàn chỉnh 2 — hai task đồng thời bằng latch
+This tests **concurrent state at a control point**, not a speed benchmark, and does not depend on specific CPU scheduling of computations.
+## 7. Complete Java Example 2 — Two Concurrent Tasks Using a Latch
 
-Tạo file **ConcurrentTasksDemo.java**:
+Create **`ConcurrentTasksDemo.java`**:
 
 ~~~java
 import java.util.concurrent.*;
@@ -252,14 +252,14 @@ public class ConcurrentTasksDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 ConcurrentTasksDemo.java
 java ConcurrentTasksDemo
 ~~~
 
-Stdout trên JDK 17 đã kiểm thử:
+Verified stdout on JDK 17:
 
 ~~~text
 activeBeforeRelease=2
@@ -268,61 +268,61 @@ results=alpha,beta
 activeAfter=0
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Pool target=2, main submit hai Callable. Mỗi task tăng active, báo started rồi đứng chờ.
-- Main chỉ in active sau khi cả hai task đã báo started; tại thời điểm đó active=2 và peak=2.
-- Khi release, hai task hoàn tất, Future.get được lấy theo thứ tự a trước b: alpha,beta **không hứa alpha chạy trước beta**.
-- activeAfter=0 vì cả hai task đã hoàn tất và thực hiện khối finally giảm active.
-- Nếu môi trường không cho cả hai task bắt đầu trong 30 giây, demo báo lỗi rõ thay vì chờ vĩnh viễn.
-- Đây là phép thử concurrency, **không đo CPU speedup**. Hai task đang đồng thời tồn tại/đợi không chứng minh chúng cùng sử dụng CPU tại cùng một chu kỳ máy.
+- Pool `target=2`, `main` submits two `Callable`s. Each increments `active`, signals `started`, and waits.
+- `main` prints `active` only after both tasks have signaled `started`; at that moment `active=2` and `peak=2`.
+- After `release`, both tasks finish, and `Future.get` is read in order `a` then `b`: `alpha,beta` **does not promise `alpha` ran before `beta`**.
+- `activeAfter=0` because both tasks finished and executed their `finally` blocks decrementing `active`.
+- If the environment fails to start both tasks within 30 seconds, the demo throws an explicit error rather than waiting forever.
+- This is a concurrency test, **not a CPU speedup measurement**. Two tasks existing/waiting concurrently does not prove they use CPUs on the exact same machine cycle.
 
-## 8. Fork/Join: tự chia bài toán thì mới khai thác được work stealing
+## 8. Fork/Join: Splitting the Problem Yourself to Exploit Work Stealing
 
-Với bài toán cộng dãy số 1..N, một vòng lặp độc lập dài có thể được chia thành hai nửa. **RecursiveTask<V>** cho phép một task tự trả về giá trị V, được thực thi bởi cơ chế Fork/Join.
+For summing `1..N`, a long independent loop can be split into two halves. **`RecursiveTask<V>`** allows a task to return a value `V`, executed by the Fork/Join mechanism.
 
-Thuật toán phổ biến:
+Common algorithm:
 
 ~~~text
 RangeSum(1..10000)
         |
-       chia đôi
+     split in half
         |
         +-------- RangeSum(1..5000)
         |
         +-------- RangeSum(5001..10000)
                        |
-                  tiếp tục chia
+                 keep splitting
                        |
-                  nhánh đủ nhỏ
+                branch small enough
                        |
-                tính tổng tuần tự
+                 sum sequentially
                        |
-                 join các nhánh
+                 join branches
 ~~~
 
-Tại mỗi lần compute:
+At each `compute`:
 
-1. Nếu số phần tử đã nhỏ hơn ngưỡng, tính tuần tự và trả kết quả.
-2. Nếu còn lớn, tạo hai RecursiveTask đại diện nửa trái/nửa phải.
-3. **fork một nhánh**, tính nhánh còn lại ngay trong worker hiện tại.
-4. **join nhánh đã fork** và cộng kết quả.
+1. If the element count is below the threshold, compute sequentially and return the result.
+2. If still large, create two `RecursiveTask`s representing the left/right halves.
+3. **`fork` one branch**, and compute the other branch directly on the current worker.
+4. **`join` the forked branch** and add the results.
 
-Chiến lược **fork một nhánh, compute một nhánh, join** giúp giảm overhead so với việc fork cả hai nhánh rồi chỉ đứng đợi. Nhưng không có bảo đảm mọi nhánh được chạy trên các worker khác nhau. Worker rảnh có thể steal một subtask, tùy tình trạng tải.
+The **fork one, compute one, join** strategy reduces overhead compared to forking both branches and merely waiting. Still, there is no guarantee every branch runs on a different worker. Idle workers may steal a subtask depending on load conditions.
 
-### Chọn ngưỡng chia task
+### Choosing a Task Split Threshold
 
-**Ngưỡng quá nhỏ** sinh vô số task rất ngắn, tốn overhead tạo object, queue/scheduling/join. **Ngưỡng quá lớn** khiến ít nhánh đủ để thực thi song song và mất hiệu quả cân bằng. Ngưỡng phù hợp phụ thuộc chi phí phần việc, dữ liệu, cache, số core và workload; không có một con số tối ưu chung. Ví dụ dùng 1.000 phần tử cho dễ đọc, **không phải benchmark chọn threshold tốt nhất**.
+**Too small a threshold** generates countless tiny tasks, wasting overhead on object creation and queue/scheduling/join operations. **Too large a threshold** produces too few branches for parallel execution and loses load balancing. The right threshold depends on per-item work cost, data, cache, core count, and workload; there is no single universal optimum. The example uses `1,000` elements for readability, **not as a benchmarked optimal threshold**.
 
-### Dùng RecursiveTask trong pool do newWorkStealingPool tạo
+### Using `RecursiveTask` in a Pool Created by `newWorkStealingPool`
 
-Vì API factory trả ExecutorService, chương trình dưới đây submit một Callable. Callable chạy trong worker của pool và gọi **RangeSum.invoke()**. Trong implementation ForkJoinPool của JDK 17, những nhánh fork được xử lý trong pool hiện tại. Không cast ExecutorService sang ForkJoinPool một cách không cần thiết.
+Because the factory API returns `ExecutorService`, the program below submits a `Callable`. The `Callable` runs on a pool worker and calls **`RangeSum.invoke()`**. In JDK 17's `ForkJoinPool` implementation, forked branches execute within the current pool. Avoid casting `ExecutorService` to `ForkJoinPool` unnecessarily.
 
-Nếu chương trình chuyên biệt cần API ForkJoinPool như invoke(ForkJoinTask), có thể khai báo **new ForkJoinPool(target)** trực tiếp để phụ thuộc implementation tường minh. Với factory newWorkStealingPool, nên tiếp cận qua contract ExecutorService khi có thể.
+If a specialized program needs `ForkJoinPool` APIs such as `invoke(ForkJoinTask)`, it can declare **`new ForkJoinPool(target)`** directly so the implementation dependency is explicit. With the `newWorkStealingPool` factory, stick to the `ExecutorService` contract whenever possible.
 
-## 9. Ví dụ Java hoàn chỉnh 3 — chia để trị với RecursiveTask
+## 9. Complete Java Example 3 — Divide and Conquer with `RecursiveTask`
 
-Tạo file **RecursiveRangeSumDemo.java**:
+Create **`RecursiveRangeSumDemo.java`**:
 
 ~~~java
 import java.util.concurrent.*;
@@ -371,7 +371,7 @@ public class RecursiveRangeSumDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 RecursiveRangeSumDemo.java
@@ -384,48 +384,48 @@ Stdout:
 sum1to10000=50005000
 ~~~
 
-**Đọc đúng:** Tổng 1 + ... + 10.000 là 10.000 × 10.001 / 2 = 50.005.000. Tính toán đã được chia theo các RecursiveTask; việc worker nào chạy nhánh nào không được in vì lịch chạy không cố định. Không dùng kết quả này để kết luận fork/join nhanh hơn một vòng lặp 10.000 phần tử: với dữ liệu nhỏ, overhead fork/join có thể làm **chậm hơn tuần tự**.
+**Proper reading:** The sum `1 + ... + 10,000` is `10,000 × 10,001 / 2 = 50,005,000`. The computation is split across `RecursiveTask`s; which worker executes which branch is not printed because scheduling is not fixed. Do not use this result to claim fork/join is faster than a 10,000-element loop: for small data, fork/join overhead can make it **slower than sequential**.
 
-### Khi nào không chia thành RecursiveTask?
+### When Not to Split into `RecursiveTask`?
 
-- Task là một lệnh I/O đồng bộ không thể chia thành các công việc độc lập.
-- Chi phí per-subtask nhỏ hơn nhiều so với scheduling overhead.
-- Các subtasks cần cập nhật một shared mutable object dưới lock lớn khiến thực thi vẫn bị tuần tự hóa.
-- Thuật toán không có quan hệ join rõ hoặc có side effect phụ thuộc thứ tự.
-- Có rủi ro mỗi task chờ một task khác trong cùng pool bằng Future.get gây liveness kém.
-## 10. Thu thập kết quả: thứ tự submit và thứ tự completion
+- The task is a synchronous I/O call that cannot be split into independent work.
+- Per-subtask cost is much smaller than scheduling overhead.
+- Subtasks must update a shared mutable object under a coarse lock, serializing execution anyway.
+- The algorithm has no clear join relationship or has order-dependent side effects.
+- There is a risk of each task waiting on another task in the same pool via `Future.get`, causing poor liveness.
+## 10. Collecting Results: Submission Order vs. Completion Order
 
-Đối với công việc độc lập có thời gian thực thi khác nhau, bạn có thể muốn đọc kết quả **theo input order** hoặc **ngay khi task nào hoàn tất**. Đây là hai hợp đồng khác nhau.
+For independent tasks with varying execution times, you may want to read results **in input order** or **as soon as each task completes**. These are two different contracts.
 
-### invokeAll trả danh sách Future theo thứ tự đầu vào
+### `invokeAll` Returns a `Future` List in Input Order
 
 ~~~java
-// Mảnh mã, jobs là List<Callable<String>>.
+// Code snippet; jobs is List<Callable<String>>.
 List<Future<String>> futures = pool.invokeAll(jobs);
 for (Future<String> future : futures) {
     System.out.println(future.get());
 }
 ~~~
 
-invokeAll đợi tất cả task hoàn tất, rồi Future trong danh sách kết quả tương ứng với thứ tự iterator của collection đầu vào. Điều đó **không** có nghĩa task được thực thi theo thứ tự ấy. Khi một task ném lỗi, Future tương ứng có trạng thái exceptional và get ném ExecutionException.
+`invokeAll` waits for all tasks to complete, and each `Future` in the returned list corresponds to the input collection's iterator order. That **does not** mean tasks executed in that order. When a task throws an error, its `Future` finishes exceptionally and `get` throws `ExecutionException`.
 
-### ExecutorCompletionService trả theo thứ tự hoàn tất
+### `ExecutorCompletionService` Returns in Completion Order
 
 ~~~java
-// Mảnh mã, imports java.util.concurrent.*.
+// Code snippet; imports java.util.concurrent.*.
 CompletionService<Integer> results =
         new ExecutorCompletionService<>(pool);
 results.submit(() -> 10);
 Future<Integer> firstCompleted = results.take();
 ~~~
 
-take() chờ một Future **đã hoàn tất**. Nếu nhiều task đã xong trước khi consumer lấy, thứ tự nhận phản ánh queue completion, không phải danh sách submission. **Không được giả định firstCompleted là task đầu tiên submit**, cũng không được sử dụng completion order như một thứ tự nghiệp vụ ổn định.
+`take()` waits for a **completed** `Future`. If multiple tasks finish before the consumer polls, retrieval order reflects the completion queue, not the submission list. **Do not assume `firstCompleted` is the first submitted task**, nor use completion order as a stable business ordering.
 
-Nếu muốn vừa xử lý sớm vừa xuất báo cáo có thứ tự, gắn **ID/input index** vào kết quả rồi sort hoặc dùng cấu trúc map theo index sau khi hoàn tất. Việc sort làm output deterministic nhưng không thay đổi lịch thực thi của pool.
+If you want both early processing and ordered reporting, attach an **ID/input index** to each result and sort or populate an index-keyed map after completion. Sorting makes output deterministic without altering pool scheduling.
 
-## 11. Ví dụ Java hoàn chỉnh 4 — invokeAll và CompletionService
+## 11. Complete Java Example 4 — `invokeAll` and `CompletionService`
 
-Tạo file **InvokeAllResultsDemo.java**:
+Create **`InvokeAllResultsDemo.java`**:
 
 ~~~java
 import java.util.*;
@@ -467,7 +467,7 @@ public class InvokeAllResultsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 InvokeAllResultsDemo.java
@@ -481,24 +481,24 @@ submissionMappedResults=[task-A, task-B, task-C]
 sortedCompleted=[20, 50, 80]
 ~~~
 
-Giải thích:
+Explanation:
 
-1. invokeAll bảo đảm danh sách Future tương ứng với thứ tự jobs nên output có thứ tự A,B,C.
-2. CompletionService thu ba giá trị bằng take theo lịch completion thực tế, nhưng code **sort** lại trước khi in, nên output [20,50,80] xác định.
-3. Nếu bỏ sort, thứ tự printed list có thể khác giữa các lần chạy. Đó là **behavior hợp lệ**, không phải lỗi.
-4. Các Callable đủ nhỏ, không có side effect phụ thuộc thứ tự.
-5. finally đóng pool, không dựa vào việc daemon worker tự biến mất.
+1. `invokeAll` guarantees the `Future` list matches the order of `jobs`, so output is ordered `A,B,C`.
+2. `CompletionService` collects three values via `take` in actual completion order, then the code **sorts** them before printing, making `[20,50,80]` deterministic.
+3. Without sorting, the printed list order may differ across runs. That is **valid behavior**, not a bug.
+4. The `Callable`s are small and have no order-dependent side effects.
+5. `finally` closes the pool rather than relying on daemon workers vanishing on their own.
 
-### invokeAny có được coi là “task submit đầu tiên” không?
+### Is `invokeAny` Guaranteed to Be the "First Submitted Task"?
 
-Không. invokeAny trả một kết quả thành công từ một trong các tác vụ. Lựa chọn có thể phụ thuộc completion timing. Nếu cần kết quả từ task có **độ ưu tiên nghiệp vụ** hoặc **index nhỏ nhất**, không dùng invokeAny thay cho bộ so sánh kết quả.
+No. `invokeAny` returns one successful result from among the tasks. Which one wins can depend on completion timing. If you need the result from the task with **highest business priority** or **lowest index**, do not use `invokeAny` instead of comparing results.
 
-## 12. Hoàn tất lỗi: Future.get và RejectedExecutionException
+## 12. Exceptional Completion: `Future.get` and `RejectedExecutionException`
 
-Các tác vụ chạy đồng thời có thể ném exception. Với **submit(Callable<T>)**, exception được nắm giữ trong Future. Khi gọi **get()**, caller nhận **ExecutionException**, và nguyên nhân ban đầu nằm trong **getCause()**.
+Concurrent tasks can throw exceptions. With **`submit(Callable<T>)`**, the exception is captured in the `Future`. Calling **`get()`** delivers **`ExecutionException`** to the caller, with the original cause in **`getCause()`**.
 
 ~~~java
-// Mảnh mã, một Callable ném IllegalStateException.
+// Code snippet: a Callable throws IllegalStateException.
 Future<String> failure = pool.submit(() -> {
     throw new IllegalStateException("bad input");
 });
@@ -506,23 +506,23 @@ try {
     failure.get();
 } catch (ExecutionException ex) {
     Throwable cause = ex.getCause();
-    // Log/handle cause theo chính sách.
+    // Log/handle cause per policy.
 }
 ~~~
 
-Khi pool đã **shutdown**, nó không chấp nhận tác vụ mới. Lời gọi submit thường ném **RejectedExecutionException**. Nếu hệ thống dùng custom rejection policy hoặc saturation, cũng cần xử lý việc từ chối khi tài nguyên không đủ.
+Once the pool is **shut down**, it accepts no new tasks. Calling `submit` typically throws **`RejectedExecutionException`**. If the system uses custom rejection policies or hits saturation, rejections under insufficient resources must also be handled.
 
-### Khi một worker lỗi thì pool có hoàn toàn ngừng chạy không?
+### Does One Task Failing Completely Stop the Pool?
 
-Không nên suy luận như vậy. Exception của một Callable được chuyển thành exceptional completion của Future; pool có thể tiếp tục xử lý các tác vụ khác. Ứng dụng cần đọc get/kiểm tra lỗi của từng Future quan trọng và quyết định retry, fail-fast hoặc partial success. Không bỏ Future rồi cho rằng exception sẽ tự xuất hiện trong thread main.
+Do not assume so. A `Callable`'s exception becomes an exceptional completion on its `Future`; the pool can continue executing other tasks. Applications must call `get`/inspect errors on every important `Future` and decide on retry, fail-fast, or partial success. Never discard a `Future` assuming its exception will surface automatically on `main`.
 
-### Timeout không tự giết công việc
+### Timeouts Do Not Automatically Kill Work
 
-Future.get(1, SECONDS) có thể ném TimeoutException khi caller chờ quá lâu. Nó không chứng minh underlying task đã dừng. Future.cancel(true) yêu cầu hủy và có thể gửi interrupt theo implementation, nhưng task có thể không phản hồi interruption. Cần thiết kế timeout ở lớp I/O, cancellation cooperation và dọn resource. Không sử dụng shutdownNow như một cam kết cưỡng chế dừng mọi Runnable.
+`Future.get(1, SECONDS)` can throw `TimeoutException` when the caller waits too long. It does not prove the underlying task has stopped. `Future.cancel(true)` requests cancellation and may send an interrupt per implementation, though a task might not respond to interruption. Design timeouts at the I/O layer, cooperative cancellation, and resource cleanup. Do not use `shutdownNow` as a guarantee of forcibly halting every `Runnable`.
 
-## 13. Ví dụ Java hoàn chỉnh 5 — xử lý lỗi và shutdown pool
+## 13. Complete Java Example 5 — Error Handling and Pool Shutdown
 
-Tạo file **FailureAndLifecycleDemo.java**:
+Create **`FailureAndLifecycleDemo.java`**:
 
 ~~~java
 import java.util.concurrent.*;
@@ -556,7 +556,7 @@ public class FailureAndLifecycleDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 FailureAndLifecycleDemo.java
@@ -572,52 +572,52 @@ submitAfterShutdown=RejectedExecutionException
 terminated=true
 ~~~
 
-**Kết quả:** Một task thất bại không làm mất kết quả của task good; lỗi được lấy qua Future.get. Sau shutdown, pool từ chối submit mới. Chương trình gọi awaitTermination để chờ kết thúc, tránh rò rỉ tài nguyên. Đây là demo với task hữu hạn; trên production, có thể cần timeout, escalation, logging và handling khi awaitTermination trả false.
+**Result:** One failing task does not erase the `good` task's result; the error is retrieved via `Future.get`. After `shutdown`, the pool rejects new submissions. The program calls `awaitTermination` to wait for termination, avoiding resource leaks. This is a demo with finite tasks; in production, timeouts, escalation, logging, and handling when `awaitTermination` returns `false` may be needed.
 
-### Chiến lược shutdown chuẩn
+### Standard Shutdown Strategy
 
-1. Dừng tiếp nhận công việc mới bằng shutdown().
-2. awaitTermination với timeout hợp lý.
-3. Nếu quá hạn và business cho phép, gọi shutdownNow() để yêu cầu hủy các task đang chờ/đang chạy.
-4. Khôi phục cờ interrupted nếu thread hiện tại bị InterruptException.
-5. Theo dõi các Future/công việc chưa hoàn tất để không bỏ dữ liệu nghiệp vụ.
+1. Stop accepting new work with `shutdown()`.
+2. Call `awaitTermination` with a reasonable timeout.
+3. If timed out and business rules allow, call `shutdownNow()` to request cancellation of queued/running tasks.
+4. Restore the interrupted flag if the current thread catches `InterruptedException`.
+5. Track unfinished `Future`s/work so business data is not silently lost.
 
-**Lưu ý JDK:** ExecutorService.close() là API hiện đại ở các JDK mới, nhưng để các ví dụ biên dịch bằng Java 17, bài sử dụng shutdown/awaitTermination. Không đưa lệnh close() vào demo được gắn nhãn Java 17.
-## 14. CompletableFuture và chọn đúng Executor
+**JDK note:** `ExecutorService.close()` is a modern API in newer JDKs, but to keep examples compiling on Java 17, this article uses `shutdown`/`awaitTermination`. Do not put `close()` in demos labeled Java 17.
+## 14. `CompletableFuture` and Choosing the Right Executor
 
-CompletableFuture có các overload **supplyAsync(Supplier<T>, Executor)** và **runAsync(Runnable, Executor)**. Nếu muốn một pipeline sử dụng **pool riêng** bạn đã tạo, phải truyền pool vào đúng nơi cần:
+`CompletableFuture` provides overloads **`supplyAsync(Supplier<T>, Executor)`** and **`runAsync(Runnable, Executor)`**. If you want a pipeline to use a **private pool** you created, you must pass that pool wherever needed:
 
 ~~~java
-// Mảnh mã: tính dữ liệu trên pool do mình quản lý.
+// Code snippet: compute data on a managed pool.
 ExecutorService pool = Executors.newWorkStealingPool(4);
 CompletableFuture<Integer> calculated =
         CompletableFuture.supplyAsync(() -> 21 * 2, pool);
 ~~~
 
-Nếu bỏ tham số Executor, **CompletableFuture.supplyAsync(...)** thường dùng default async execution facility; với CompletableFuture chuẩn, đó là **ForkJoinPool.commonPool()** (hoặc fallback thread khi common pool không hỗ trợ parallelism ít nhất 2). Nó **không tự tìm pool** được tạo bởi newWorkStealingPool trong một dòng khác.
+If the `Executor` argument is omitted, **`CompletableFuture.supplyAsync(...)`** generally uses the default async execution facility; for standard `CompletableFuture`, that is **`ForkJoinPool.commonPool()`** (or a fallback thread when the common pool does not support parallelism of at least 2). It **does not automatically find a pool** created by `newWorkStealingPool` on another line.
 
-Tương tự, **thenApply(...)** không tạo một scheduling boundary và có thể chạy ở thread hoàn tất upstream hoặc caller completion khác. Nếu phần tiếp theo phải chạy trên workload-specific executor, dùng **thenApplyAsync(fn, pool)** hoặc phương thức Async tương ứng có Executor.
+Likewise, **`thenApply(...)`** does not create a scheduling boundary and may run on the upstream completing thread or another completing caller thread. If the next stage must run on a workload-specific executor, use **`thenApplyAsync(fn, pool)`** or the corresponding `Async` method taking an `Executor`.
 
-### ThreadLocal không tự động truyền qua pool
+### `ThreadLocal` Does Not Propagate Automatically Across Pools
 
-Các thông tin đặt vào ThreadLocal của caller, logging MDC, trace ID, tenant ID, principal hay transaction context **không tự động đi theo một Runnable/Callable** được gửi tới worker:
+Information placed in the caller's `ThreadLocal` — logging MDC, trace ID, tenant ID, principal, or transaction context — **does not automatically travel with a `Runnable`/`Callable`** sent to a worker:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 ThreadLocal<String> trace = new ThreadLocal<>();
 trace.set("request-17");
 
 Future<String> value = pool.submit(() -> trace.get());
-// Worker thường thấy null nếu chưa được set context riêng.
+// Worker typically sees null unless context is set explicitly.
 ~~~
 
-**Ưu tiên** đưa business context vào tham số hoặc immutable record rồi capture nó tường minh trong lambda. Nếu framework thực sự cần MDC/ThreadLocal, dùng cơ chế propagation của framework hoặc snapshot/restore giá trị trong try/finally; không để dữ liệu request trước đó rò rỉ trên worker tái sử dụng.
+**Prefer** passing business context as parameters or an immutable record explicitly captured in the lambda. If a framework genuinely needs MDC/`ThreadLocal`, use the framework's propagation mechanism or snapshot/restore values inside `try`/`finally`; never allow prior request data to leak on reused workers.
 
-Không copy tùy tiện transaction hoặc security context thread-bound chỉ bằng một ThreadLocal: chúng còn ràng buộc lifecycle, resource và quyền truy cập.
+Do not arbitrarily copy thread-bound transaction or security contexts via a `ThreadLocal`: they carry lifecycle, resource, and access-control bindings.
 
-## 15. Ví dụ Java hoàn chỉnh 6 — CompletableFuture và request context
+## 15. Complete Java Example 6 — `CompletableFuture` and Request Context
 
-Tạo file **FutureContextDemo.java**:
+Create **`FutureContextDemo.java`**:
 
 ~~~java
 import java.util.concurrent.*;
@@ -649,7 +649,7 @@ public class FutureContextDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 FutureContextDemo.java
@@ -664,288 +664,288 @@ workerTrace=null
 explicitContext=request-17:done
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. Main có TRACE=request-17.
-2. Task Async được gửi tới worker qua pool riêng. ThreadLocal thông thường trên worker không kế thừa giá trị của main, nên workerTrace=null.
-3. Mã capture chuỗi bất biến captured ở main và dùng tường minh trong lambda, cho explicitContext=request-17:done.
-4. Trong finally, ThreadLocal của main được remove và pool được shutdown.
-5. Demo không dựa vào tên worker, thứ tự chạy hai Future hoặc số worker cụ thể; nó kiểm chứng semantics của context.
+1. `main` has `TRACE=request-17`.
+2. Async tasks are dispatched to workers via a private pool. Plain `ThreadLocal` on workers does not inherit `main`'s value, so `workerTrace=null`.
+3. The code captures the immutable `captured` string in `main` and uses it explicitly in the lambda, giving `explicitContext=request-17:done`.
+4. In `finally`, `main`'s `ThreadLocal` is removed and the pool is shut down.
+5. The demo does not rely on worker names, execution order of the two futures, or exact worker counts; it verifies context semantics.
 
-**Cảnh báo:** Nếu context chứa thông tin nhạy cảm, capture đúng giá trị tối thiểu cần thiết, bảo đảm quyền truy cập và vòng đời của nó. Ví dụ chỉ là một trace ID đơn giản, **không phải công thức copy security/session/transaction context**.
+**Warning:** If context holds sensitive information, capture only the minimum required values and ensure proper access control and lifetime. This example shows only a simple trace ID, **not a recipe for copying security/session/transaction contexts**.
 
-## 16. Pool work stealing có phù hợp với blocking I/O không?
+## 16. Is a Work-Stealing Pool Suitable for Blocking I/O?
 
-Cơ chế ForkJoinPool tối ưu cho những task có thể tính toán, chia nhánh và join theo cấu trúc. Nếu nhiều task thực hiện **blocking I/O không được quản lý** như JDBC đồng bộ, socket read hoặc chờ lock lâu, những worker có thể bị giữ và không còn đủ worker để xử lý task khác.
+The `ForkJoinPool` mechanism is optimized for tasks that compute, branch, and join in a structured way. If many tasks perform **unmanaged blocking I/O** like synchronous JDBC, socket reads, or long lock waits, workers can become occupied and leave too few workers to process other tasks.
 
-JavaDoc ForkJoinPool nói rằng pool có thể cố giữ mức parallelism bằng việc bù worker trong một số tình huống join/managed blocking, **nhưng không bảo đảm điều chỉnh trong trường hợp blocking I/O hoặc synchronization không được quản lý**.
+`ForkJoinPool` Javadoc states that the pool may try to maintain target parallelism by adding workers in certain join/managed-blocking cases, **but does not guarantee adjustment for unmanaged blocking I/O or synchronization**.
 
-### ForkJoinPool.ManagedBlocker
+### `ForkJoinPool.ManagedBlocker`
 
-API **ForkJoinPool.managedBlock(ManagedBlocker)** cho phép mô tả một blocking operation theo cách pool có thể nhận diện để bù worker trong một số trường hợp. Nó không biến mọi thao tác I/O thành non-blocking, cũng không tự cấp backpressure, timeout hoặc bảo đảm worker mới luôn có thể được tạo.
+The **`ForkJoinPool.managedBlock(ManagedBlocker)`** API lets you describe a blocking operation so the pool can recognize it and compensate with workers in some situations. It does not turn I/O non-blocking, nor does it provide backpressure, timeouts, or a guarantee that new workers can always be created.
 
-Nếu dùng ManagedBlocker, phải triển khai đúng **isReleasable()** và **block()**, có handling InterruptedException và test liveness; đừng thêm vào một chương trình đơn giản chỉ vì pool có chữ ForkJoin.
+If using `ManagedBlocker`, properly implement **`isReleasable()`** and **`block()`**, handle `InterruptedException`, and test liveness; do not add it to a simple program merely because the pool is backed by `ForkJoinPool`.
 
-### Vòng lặp chờ có thể gây starvation
+### Wait Cycles Can Cause Starvation
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
-// PHẢN VÍ DỤ: một worker của pool ít thread chờ task
-// khác cũng phải được gửi tới cùng pool.
+// ANTI-PATTERN: a worker in a small pool waits for another task
+// that must also be submitted to the same pool.
 Future<Integer> outer = pool.submit(() -> {
     Future<Integer> inner = pool.submit(() -> 42);
-    return inner.get(); // Có rủi ro liveness khi worker khan hiếm.
+    return inner.get(); // Liveness risk when workers are scarce.
 });
 ~~~
 
-Ví dụ chỉ minh họa rủi ro, **không yêu cầu thực thi như chương trình độc lập**. Với cùng một pool, có thể có trường hợp nested wait được hỗ trợ, nhưng không được dựa vào cơ chế bù worker để giải quyết mọi vòng chờ do ứng dụng tạo ra. Một chuỗi tác vụ vừa block I/O vừa đợi Future có thể dẫn tới thread starvation hoặc deadlock tùy điều kiện.
+This example only illustrates the risk and is **not meant to run as a standalone program**. Within the same pool, some nested waits may be accommodated, yet you must not rely on worker compensation to resolve every wait cycle created by the application. A chain of tasks mixing blocking I/O and `Future` waits can lead to thread starvation or deadlock depending on conditions.
 
-**Giải pháp:** Dùng ForkJoinTask.fork/join theo cấu trúc nếu bài toán divide-and-conquer, hoặc CompletableFuture.thenCompose khi có dependency bất đồng bộ. Đưa blocking workload vào executor được quản lý phù hợp (ví dụ pool I/O giới hạn hoặc virtual-thread executor trên JDK 21+ khi phù hợp), đồng thời đặt giới hạn kết nối, timeout và cancellation.
+**Solution:** Use structured `ForkJoinTask.fork`/`join` for divide-and-conquer problems, or `CompletableFuture.thenCompose` for asynchronous dependencies. Route blocking workloads to an appropriately managed executor (such as a bounded I/O pool or a virtual-thread executor on JDK 21+ when suitable), while setting connection limits, timeouts, and cancellation.
 
-## 17. Chọn giữa các loại executor
+## 17. Choosing Between Executor Types
 
-| Executor | Đặc tính | Nên cân nhắc khi | Không tự bảo đảm |
+| Executor | Characteristics | Consider When | Does Not Automatically Guarantee |
 |---|---|---|---|
-| newWorkStealingPool(n) | Work stealing, parallelism mục tiêu | Nhiều task CPU hoặc fork/join không đồng đều | FIFO, thread count cố định |
-| newFixedThreadPool(n) | Số worker hoạt động giới hạn theo cấu hình, hàng đợi chung | Muốn mô hình worker dễ dự đoán cho task đơn giản | Queue bounded (factory mặc định dùng queue unbounded) |
-| ForkJoinPool.commonPool() | Pool dùng chung trong JVM | Nhiều phép tính nhỏ, tài nguyên chung chấp nhận được | Cô lập workload hoặc lifecycle riêng |
-| newSingleThreadExecutor() | Thực thi tuần tự, một worker hoạt động | Cần tránh cập nhật đồng thời, xử lý theo hàng tuần tự | Throughput song song |
-| newVirtualThreadPerTaskExecutor() (Java 21+) | Virtual thread cho mỗi task, đặc biệt hữu ích với blocking I/O phù hợp | Mã blocking có concurrency cao | Giới hạn số việc đang chạy hoặc limit DB connections |
-| newScheduledThreadPool(n) | Lập lịch task trễ/định kỳ | Timer, retry sau delay, periodic jobs | Thay thế work stealing cho CPU fork/join |
+| `newWorkStealingPool(n)` | Work stealing, target parallelism | Many CPU tasks or uneven fork/join | FIFO, fixed thread count |
+| `newFixedThreadPool(n)` | Active workers bounded by config, shared queue | Wanting a predictable worker model for simple tasks | Bounded queue (default factory uses an unbounded queue) |
+| `ForkJoinPool.commonPool()` | JVM-wide shared pool | Many small computations where shared resources are acceptable | Workload isolation or separate lifecycle |
+| `newSingleThreadExecutor()` | Sequential execution, one active worker | Avoiding concurrent mutations, serial queue processing | Parallel throughput |
+| `newVirtualThreadPerTaskExecutor()` (Java 21+) | Virtual thread per task, especially useful for suitable blocking I/O | High-concurrency blocking code | Bounding in-flight tasks or limiting DB connections |
+| `newScheduledThreadPool(n)` | Delayed/periodic task scheduling | Timers, delayed retries, periodic jobs | Replacing work stealing for CPU fork/join |
 
-**Lưu ý phiên bản:** Virtual threads được chuẩn hóa từ Java 21; ví dụ Java 17 trong bài không sử dụng chúng. Không có một executor đúng cho mọi hệ thống. Có thể chọn ForkJoinPool trực tiếp nếu cần điều khiển các tham số nâng cao/monitoring; có thể chọn ThreadPoolExecutor nếu cần queue giới hạn và rejection policy cụ thể.
+**Version note:** Virtual threads were standardized in Java 21; the Java 17 examples here do not use them. No single executor fits every system. Choose `ForkJoinPool` directly when advanced parameter control/monitoring is needed; choose `ThreadPoolExecutor` when bounded queues and specific rejection policies are required.
 
-### Thread daemon không thay thế shutdown
+### Daemon Threads Do Not Replace Shutdown
 
-JavaDoc ForkJoinPool hiện hành cho biết worker do pool tạo có trạng thái **daemon**. Vì thế chương trình không được dựa vào các worker daemon để giữ JVM sống sau khi main thoát. Dù vậy, bạn **vẫn phải quản lý lifecycle** và đợi các task quan trọng, không xem daemon là cơ chế dọn tài nguyên thay cho shutdown/awaitTermination.
+Current `ForkJoinPool` Javadoc notes that workers created by the pool are **daemon** threads. Therefore, programs must not rely on daemon workers to keep the JVM alive after `main` exits. Even so, you **still must manage lifecycle** and wait for important tasks rather than treating daemon status as resource cleanup replacing `shutdown`/`awaitTermination`.
 
-### Không dùng work stealing khi cần thứ tự nghiêm ngặt
+### Do Not Use Work Stealing When Strict Ordering Is Required
 
-Nếu một hệ thống xử lý sự kiện phải ghi theo thứ tự 1, 2, 3 để bảo toàn nghiệp vụ, pool work stealing không phải công cụ giữ thứ tự. Hãy dùng một queue có ordering contract, partition theo key, một serial executor hoặc ràng buộc dependency trực tiếp. Đừng thử giải quyết bằng cách sleep hoặc dựa vào thread name.
-## 18. Những lỗi phổ biến cần tránh
+If an event-processing system must write in order 1, 2, 3 to preserve business integrity, a work-stealing pool is not an ordering tool. Use a queue with an ordering contract, key-based partitioning, a serial executor, or explicit dependency chaining. Do not try to work around ordering with `sleep` or thread names.
+## 18. Common Mistakes to Avoid
 
-### 18.1. Tưởng newWorkStealingPool tự động chia mỗi Callable
+### 18.1. Assuming `newWorkStealingPool` Automatically Splits Every `Callable`
 
-**Sai.** Nếu Callable là một phép tính lớn không chia subtasks, một worker có thể phải xử lý toàn bộ. Work stealing phân phối **các task có sẵn**; không tự biến một vòng lặp tuần tự thành thuật toán song song.
+**False.** If a `Callable` is one large computation that creates no subtasks, a single worker may have to run the whole thing. Work stealing distributes **existing tasks**; it does not turn a sequential loop into a parallel algorithm.
 
-### 18.2. Cho rằng parallelism=n là pool có đúng n thread bất biến
+### 18.2. Assuming `parallelism=n` Means an Immutable Pool of Exactly `n` Threads
 
-**Sai.** Đây là mức song song mục tiêu; số thread thực có thể thay đổi và cơ chế bù worker có thể tạo thread bổ sung. Không dùng tham số làm hard capacity limit cho kết nối DB hoặc yêu cầu đồng thời.
+**False.** It is a target parallelism level; actual thread counts vary and worker compensation may spawn extra threads. Do not use this parameter as a hard capacity cap for DB connections or concurrent requests.
 
-### 18.3. Cho rằng submit theo thứ tự thì chạy theo thứ tự
+### 18.3. Assuming Tasks Submitted in Order Run in Order
 
-**Sai.** JavaDoc ghi không bảo đảm execution order. Thứ tự kết quả từ List<Future> hoặc invokeAll chỉ phản ánh cách **caller thu thập kết quả**.
+**False.** Javadoc states execution order is not guaranteed. Result ordering from `List<Future>` or `invokeAll` only reflects how the **caller collects results**.
 
-### 18.4. Gọi Future.get sau mỗi submit
+### 18.4. Calling `Future.get` After Every `submit`
 
-Khi caller đợi task trước xong mới submit task sau, việc gửi tác vụ bị tuần tự hóa, hạn chế parallelism. Đối với các tác vụ độc lập, submit một batch rồi thu kết quả theo nhu cầu.
+When the caller waits for the previous task to finish before submitting the next, submission is serialized, limiting parallelism. For independent tasks, submit as a batch and collect results as needed.
 
-### 18.5. Nghĩ fork/join luôn nhanh hơn for-loop tuần tự
+### 18.5. Thinking Fork/Join Is Always Faster Than a Sequential For-Loop
 
-**Sai.** Tạo, lên lịch và join subtasks có overhead. Với đầu vào nhỏ hoặc task quá nhẹ, thuật toán tuần tự có thể nhanh hơn. Benchmark khi quy mô thực tế và so sánh correctness trước.
+**False.** Creating, scheduling, and joining subtasks adds overhead. With small inputs or overly light tasks, a sequential algorithm can be faster. Benchmark at realistic scale and verify correctness first.
 
-### 18.6. Fork quá nhiều subtasks siêu nhỏ
+### 18.6. Forking Too Many Tiny Subtasks
 
-Threshold quá thấp làm nổ số task, gây allocation/scheduling overhead. Dùng ngưỡng có cơ sở từ workload và performance measurement.
+Too low a threshold causes task explosion, creating allocation and scheduling overhead. Choose a threshold backed by workload analysis and performance measurement.
 
-### 18.7. Join/get task khác trong pool ít worker mà không kiểm tra liveness
+### 18.7. Joining/Getting Other Tasks in a Small-Worker Pool Without Checking Liveness
 
-Nested blocking có thể làm worker khan hiếm hoặc deadlock. Dùng ForkJoinTask.fork/join theo thiết kế hoặc composition không blocking, và quản lý tài nguyên.
+Nested blocking can starve workers or deadlock. Use `ForkJoinTask.fork`/`join` as designed or non-blocking composition, and manage resources.
 
-### 18.8. Đưa toàn bộ blocking I/O lên work-stealing pool
+### 18.8. Putting All Blocking I/O onto a Work-Stealing Pool
 
-Không có bảo đảm bù worker cho I/O blocking tùy ý. Cần pool dành cho I/O, virtual threads JDK 21+ hoặc async I/O nếu phù hợp; kết hợp timeout, backpressure và giới hạn tài nguyên.
+There is no guarantee of worker compensation for arbitrary blocking I/O. Use an I/O-dedicated pool, JDK 21+ virtual threads, or async I/O as appropriate, along with timeouts, backpressure, and resource caps.
 
-### 18.9. Tin rằng shutdownNow dừng được mọi Runnable tức thì
+### 18.9. Believing `shutdownNow` Stops Every `Runnable` Instantly
 
-Đây chỉ là **best-effort**. Task có thể bỏ qua interrupt hoặc kẹt I/O không phản hồi. Cần cơ chế hủy hợp tác và cleanup.
+It is **best-effort** only. Tasks may ignore interrupts or remain stuck in unresponsive I/O. Cooperative cancellation and cleanup mechanisms are required.
 
-### 18.10. Quên đóng pool riêng
+### 18.10. Forgetting to Close Private Pools
 
-Pool tạo bởi newWorkStealingPool không phải commonPool tự động được ứng dụng chia sẻ theo lifecycle. Cần shutdown, awaitTermination hoặc resource owner quản lý; worker daemon không bảo đảm task quan trọng kết thúc trước khi JVM dừng.
+A pool created by `newWorkStealingPool` is not the shared `commonPool` managed across the JVM lifecycle. `shutdown`, `awaitTermination`, or resource-owner management is needed; daemon workers do not guarantee important tasks finish before JVM exit.
 
-### 18.11. Cho rằng Future.get(timeout) ngắt tác vụ khi hết hạn
+### 18.11. Assuming `Future.get(timeout)` Cancels the Task on Expiry
 
-Timeout chỉ kết thúc **lần chờ của caller**, không bảo đảm computation đã dừng. Nếu cần cancel, gọi cancel với chính sách phù hợp và quản lý cleanup.
+A timeout ends only the **caller's wait**, without guaranteeing the computation stopped. If cancellation is needed, call `cancel` per policy and manage cleanup.
 
-### 18.12. Bỏ Future mà không xử lý exception
+### 18.12. Discarding `Future`s Without Handling Exceptions
 
-Callable có thể thất bại và exception nằm trong Future. Nếu không get hoặc không giám sát outcome, lỗi nghiệp vụ có thể bị bỏ sót.
+`Callable`s can fail and store exceptions in the `Future`. Failing to call `get` or monitor outcomes lets business errors go unnoticed.
 
-### 18.13. Truyền ThreadLocal/MDC ngầm sang các worker
+### 18.13. Passing `ThreadLocal`/MDC Implicitly to Workers
 
-Worker thường không có context của caller; worker pool tái sử dụng thread có thể gây nhiễm context. Truyền immutable context hoặc dùng propagation đúng của framework với restore/clear trong finally.
+Workers typically lack the caller's context; thread reuse across the pool can pollute context. Pass immutable context or use proper framework propagation with `finally` restore/clear.
 
-### 18.14. Đồng bộ hóa toàn bộ tác vụ bằng một lock lớn
+### 18.14. Synchronizing Entire Tasks Under One Coarse Lock
 
-Nhiều task chạy trên nhiều thread nhưng đều phải chờ một lock có thể hoạt động gần như tuần tự. Kiểm tra contention của **dữ liệu và lock**, không chỉ có bao nhiêu worker.
+Many tasks running across threads yet waiting on one lock execute nearly sequentially. Inspect **data and lock** contention, not just worker counts.
 
-### 18.15. Dùng commonPool mà tưởng là pool vừa tạo
+### 18.15. Using `commonPool` While Thinking It Is Your Newly Created Pool
 
-Nếu gọi CompletableFuture.supplyAsync mà không truyền Executor, nó không tự biết pool nào bạn đã tạo. Phải chỉ định pool tường minh tại các boundary cần cô lập.
+Calling `CompletableFuture.supplyAsync` without passing an `Executor` will not automatically discover a pool you created elsewhere. Pass the pool explicitly at boundaries requiring isolation.
 
-### 18.16. Dựa trên chỉ số getStealCount như một counter giao dịch
+### 18.16. Relying on `getStealCount` as a Transaction Counter
 
-ForkJoinPool metrics phục vụ tuning và có tính quan sát, không phải business ledger. getStealCount bằng 0 không chứng minh pool không thực hiện công việc hữu ích, và kết quả có thể thay đổi giữa lần đọc.
+`ForkJoinPool` metrics serve tuning and observability, not business ledgers. A `getStealCount` of 0 does not prove the pool did no useful work, and counts can change between reads.
 
-### 18.17. Dùng Thread.sleep để kiểm thử thứ tự chạy
+### 18.17. Using `Thread.sleep` to Test Execution Order
 
-Scheduler không hứa một task được start đúng sau N milliseconds. Dùng CountDownLatch, Future hoặc các điểm đồng bộ xác định; chỉ kiểm tra kết quả cần bảo đảm.
+The scheduler does not promise a task starts after exactly N milliseconds. Use `CountDownLatch`, `Future`, or deterministic synchronization points; assert only guaranteed outcomes.
 
-### 18.18. Quên rằng CPU quota và target parallelism có thể khác môi trường
+### 18.18. Forgetting CPU Quotas and Target Parallelism Differ Across Environments
 
-Số processor khả dụng dưới container/VM có thể khác laptop. Tập tối ưu chỉ trên máy dev không bảo đảm production có throughput tương tự.
+Available processors inside containers/VMs may differ from a laptop. Tuning solely on a dev machine does not guarantee similar throughput in production.
 
-### 18.19. Dùng một work-stealing pool để bảo vệ tài nguyên hiếm
+### 18.19. Using a Work-Stealing Pool to Guard Scarce Resources
 
-Mức parallelism không phải quota toàn hệ thống. Cần Semaphore, connection pool có max connections, rate limiter, queue bounded hoặc backpressure theo business constraint.
+Parallelism is not a system-wide quota. Use `Semaphore`, bounded connection pools, rate limiters, bounded queues, or backpressure per business constraints.
 
-### 18.20. Dựa vào Thread/ForkJoinPool nội bộ khi contract chỉ trả ExecutorService
+### 18.20. Relying on Internal `Thread`/`ForkJoinPool` Details When Contract Returns `ExecutorService`
 
-Factory hứa một work-stealing ExecutorService. Trên JDK dùng ForkJoinPool bạn có thể introspect, nhưng không cast mù nếu chưa xác minh; thiết kế trên interface khi chỉ cần lifecycle và Future.
+The factory promises a work-stealing `ExecutorService`. On JDKs backed by `ForkJoinPool` you can introspect, but do not cast blindly without checking; program to the interface when only lifecycle and `Future` are needed.
 
-## 19. Checklist đưa newWorkStealingPool vào production
+## 19. Production Readiness Checklist for `newWorkStealingPool`
 
-1. Công việc chủ yếu CPU-bound, chia nhỏ được hay là blocking I/O?
-2. Có những subtasks độc lập hoặc ForkJoinTask fork/join thật sự không?
-3. Parallelism mục tiêu lấy theo processor khả dụng hay cấu hình explicit?
-4. Có hiểu parallelism không phải giới hạn cứng của tổng thread/connection không?
-5. Có tránh phụ thuộc vào thứ tự task được thực thi không?
-6. Có gắn index/key để trả kết quả có thứ tự khi cần không?
-7. Có tránh submit-get từng task gây thực thi gần tuần tự không?
-8. Có threshold hợp lý nếu dùng RecursiveTask?
-9. Có tránh join/get chặn worker cần để chạy chính việc đang được chờ không?
-10. Nếu dùng CompletableFuture, đã truyền Executor vào supplyAsync/thenApplyAsync đúng boundary chưa?
-11. Có truyền request/trace/tenant context tường minh và dọn ThreadLocal đúng không?
-12. Có chặn high-cardinality/unbounded task submissions từ phía người dùng không?
-13. Có đo queue wait, throughput, task latency, memory và worker saturation?
-14. Có quy định timeout/cancellation và cách xử lý task lỗi?
-15. Có shutdown/awaitTermination theo lifecycle của service/container?
-16. Có test trên JDK và CPU quota gần môi trường thực tế?
-17. Nếu dùng monitoring ForkJoinPool, có hiểu các số là quan sát và phụ thuộc implementation?
-18. Nếu cần strict FIFO, rate limit hoặc blocking-heavy, có chọn executor/primitive phù hợp hơn không?
+1. Is the work primarily CPU-bound and splittable, or blocking I/O?
+2. Are there truly independent subtasks or `ForkJoinTask` fork/join structures?
+3. Is target parallelism derived from available processors or explicitly configured?
+4. Is it understood that parallelism is not a hard cap on total threads/connections?
+5. Have dependencies on task execution order been avoided?
+6. Are keys/indices attached to return ordered results when needed?
+7. Is sequential submit-then-get per task avoided?
+8. Is there a sensible threshold if using `RecursiveTask`?
+9. Have `join/get` calls blocking workers needed to run the awaited work been avoided?
+10. If using `CompletableFuture`, is the `Executor` passed to `supplyAsync`/`thenApplyAsync` at the right boundaries?
+11. Are request/trace/tenant contexts passed explicitly and `ThreadLocal`s cleaned up properly?
+12. Are high-cardinality/unbounded user-driven task submissions guarded against?
+13. Are queue wait, throughput, task latency, memory, and worker saturation monitored?
+14. Are timeouts/cancellation and failed-task handling defined?
+15. Are `shutdown`/`awaitTermination` tied to service/container lifecycle?
+16. Have tests been run under JDK versions and CPU quotas close to production?
+17. If monitoring `ForkJoinPool`, is it understood that counts are estimates and implementation-dependent?
+18. If strict FIFO, rate limiting, or blocking-heavy work is needed, was a more suitable executor/primitive chosen?
 
-## 20. Đo hiệu năng cho đúng
+## 20. Measuring Performance Properly
 
-Không có bảo đảm newWorkStealingPool luôn nhanh hơn newFixedThreadPool. Benchmark nên phản ánh đúng workload:
+There is no guarantee `newWorkStealingPool` is always faster than `newFixedThreadPool`. Benchmarks should accurately reflect the workload:
 
-- **Nhiều task độc lập:** số task, kích thước task và độ lệch thời gian xử lý.
-- **Divide-and-conquer:** ngưỡng chia, số nhánh, kích thước dữ liệu và chi phí join.
-- **Read/write contention:** mức truy cập shared state, synchronization, atomic updates và cache.
-- **Tài nguyên phần cứng:** số core thực, container quota, OS, JDK, warmup/JIT và GC.
-- **Pool reuse:** không tính chi phí tạo pool mới trong mỗi request nếu production tái sử dụng pool.
-- **End-to-end latency:** đo cả queue wait time, xử lý và completion; không chỉ tính thời gian trong Callable.
-- **Saturation:** thử workload vượt năng lực xử lý và phản ứng khi quá tải.
-- **Đo đúng:** dùng JMH cho microbenchmark có CPU measurement phù hợp, có warmup, forks và tránh dead-code elimination.
+- **Many independent tasks:** task count, task size, and processing-time skew.
+- **Divide-and-conquer:** split threshold, branch count, data size, and join overhead.
+- **Read/write contention:** shared-state access, synchronization, atomic updates, and cache effects.
+- **Hardware resources:** real cores, container quotas, OS, JDK, warmup/JIT, and GC.
+- **Pool reuse:** do not include per-request pool creation cost if production reuses the pool.
+- **End-to-end latency:** measure queue wait, processing, and completion; not just time inside `Callable`.
+- **Saturation:** test load exceeding processing capacity and behavior under overload.
+- **Proper tooling:** use JMH for microbenchmarks with suitable CPU measurement, warmups, forks, and dead-code-elimination avoidance.
 
-Không đưa ra “nhanh hơn X lần” nếu chưa đo. Thực thi song song giúp khi có **đủ việc độc lập và tài nguyên**; với task nhỏ, overhead phân chia và join có thể làm chậm hơn.
+Never claim "X times faster" without measuring. Parallel execution helps when there is **enough independent work and resources**; for small tasks, splitting and joining overhead can make it slower.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-**Câu 1.** newWorkStealingPool() mặc định dùng tham số gì?
+**Q1.** What parameter does `newWorkStealingPool()` use by default?
 
-*Đáp án:* Số processor khả dụng làm target parallelism, không phải hard limit worker thread.
+*Answer:* Available processor count as target parallelism, not a hard worker-thread cap.
 
-**Câu 2.** newWorkStealingPool(0) có hợp lệ không?
+**Q2.** Is `newWorkStealingPool(0)` valid?
 
-*Đáp án:* Không. Giá trị parallelism phải lớn hơn 0, nếu không ném IllegalArgumentException.
+*Answer:* No. Parallelism must be greater than 0, otherwise `IllegalArgumentException` is thrown.
 
-**Câu 3.** Pool có bảo đảm task được chạy theo thứ tự submit không?
+**Q3.** Does the pool guarantee tasks run in submission order?
 
-*Đáp án:* Không. Work-stealing pool không hứa order of execution.
+*Answer:* No. A work-stealing pool makes no promises about execution order.
 
-**Câu 4.** Tại sao List<Future> có thể cho output A,B,C dù task hoàn tất theo C,A,B?
+**Q4.** Why can `List<Future>` print `A,B,C` even if tasks finish in order `C,A,B`?
 
-*Đáp án:* Vì caller gọi Future.get theo các vị trí cố định trong danh sách Future, không in theo completion order.
+*Answer:* Because the caller calls `Future.get` at fixed positions in the `Future` list rather than printing in completion order.
 
-**Câu 5.** Work stealing có tự chia một Callable lớn không?
+**Q5.** Does work stealing automatically split a large `Callable`?
 
-*Đáp án:* Không. Chương trình cần tự tạo subtasks hoặc dùng thuật toán hỗ trợ chia việc.
+*Answer:* No. The program must create subtasks itself or use an algorithm supporting work decomposition.
 
-**Câu 6.** RecursiveTask thường sử dụng fork và join như thế nào?
+**Q6.** How does `RecursiveTask` typically use `fork` and `join`?
 
-*Đáp án:* Chia bài toán, fork một nhánh, tính nhánh còn lại và join để tổng hợp; ngừng chia ở ngưỡng phù hợp.
+*Answer:* Split the problem, fork one branch, compute the other branch, and join to combine; stop splitting at a suitable threshold.
 
-**Câu 7.** CompletionService.take có lấy task đầu tiên submit không?
+**Q7.** Does `CompletionService.take` retrieve the first submitted task?
 
-*Đáp án:* Không. Nó lấy Future từ queue những task đã hoàn tất theo thứ tự completion được nhận.
+*Answer:* No. It takes the `Future` of completed tasks from the queue in the order completions arrive.
 
-**Câu 8.** newWorkStealingPool có dùng chung object với ForkJoinPool.commonPool không?
+**Q8.** Does `newWorkStealingPool` share the same object as `ForkJoinPool.commonPool`?
 
-*Đáp án:* Không. Nó tạo pool riêng, có lifecycle do ứng dụng sở hữu.
+*Answer:* No. It creates a private pool whose lifecycle is owned by the application.
 
-**Câu 9.** Vì sao nhiều blocking I/O có thể gây thiếu worker?
+**Q9.** Why can heavy blocking I/O starve workers?
 
-*Đáp án:* Các worker chờ I/O thay vì tính task khác; bù worker không được bảo đảm với mọi thao tác blocking không quản lý.
+*Answer:* Workers wait on I/O instead of computing other tasks; worker compensation is not guaranteed for arbitrary unmanaged blocking.
 
-**Câu 10.** CompletableFuture.supplyAsync() không có Executor có tự chọn pool riêng của ứng dụng không?
+**Q10.** Does `CompletableFuture.supplyAsync()` without an `Executor` automatically select an application's private pool?
 
-*Đáp án:* Không. Với CompletableFuture chuẩn, nó dùng default async facility; muốn dùng pool riêng cần truyền Executor.
+*Answer:* No. Standard `CompletableFuture` uses the default async facility; to use a private pool, pass the `Executor`.
 
-**Câu 11.** Vì sao ThreadLocal của main không tự có trên worker?
+**Q11.** Why is `main`'s `ThreadLocal` not automatically present on workers?
 
-*Đáp án:* ThreadLocal gắn với từng Thread. Truyền dữ liệu request tường minh hoặc propagation của framework.
+*Answer:* `ThreadLocal` is bound to individual threads. Pass request data explicitly or use framework propagation.
 
-**Câu 12.** Có nên dùng shutdownNow để dừng mọi I/O tức thì?
+**Q12.** Should `shutdownNow` be relied upon to stop all I/O immediately?
 
-*Đáp án:* Không bảo đảm. shutdownNow chỉ cố gắng hủy/ngắt, cần handling hợp tác và timeout I/O.
+*Answer:* Not guaranteed. `shutdownNow` only attempts cancellation/interruption; cooperative handling and I/O timeouts are needed.
 
-**Câu 13.** Khi nào target parallelism không đủ để bảo vệ dữ liệu?
+**Q13.** When is target parallelism insufficient to protect data?
 
-*Đáp án:* Khi cần limit tài nguyên hoặc atomic ordering. Dùng Semaphore, queue bounded, lock/CAS hoặc cơ chế nghiệp vụ riêng.
+*Answer:* When resource caps or atomic ordering are needed. Use `Semaphore`, bounded queues, locks/CAS, or dedicated business mechanisms.
 
-**Câu 14.** Vì sao cần CountDownLatch trong demo kiểm thử đồng thời?
+**Q14.** Why is `CountDownLatch` needed in the concurrency test demo?
 
-*Đáp án:* Nó tạo điểm đồng bộ xác định giữa worker và main, thay vì dựa vào sleep/timing ngẫu nhiên.
+*Answer:* It creates a deterministic synchronization point between workers and `main`, rather than relying on `sleep` or random timing.
 
-**Câu 15.** Có thể kết luận work stealing nhanh hơn một for-loop dựa vào demo tính 1..10000 không?
+**Q15.** Can we conclude work stealing is faster than a for-loop based on the `1..10000` sum demo?
 
-*Đáp án:* Không. Cần đo benchmark có kiểm soát; overhead ForkJoinTask có thể lớn hơn lợi ích song song với bài nhỏ.
+*Answer:* No. Controlled benchmarks are required; `ForkJoinTask` overhead can outweigh parallel gains on small problems.
 
-## 22. Các mẫu tích hợp theo từng nhu cầu
+## 22. Integration Patterns by Use Case
 
-### Một batch tính toán dữ liệu, trả kết quả theo ID
+### A Batch Computation Returning Results by ID
 
-Nếu bạn nhận nhiều input độc lập và cần kết quả theo đúng ID, hãy tạo một Future cho mỗi input, lưu trong map **ID -> Future<T>**, rồi lấy Future.get ở điểm tổng hợp và ghi lại cùng ID. Work-stealing pool chỉ được dùng làm cơ chế **thực thi**, không làm nguồn sự thật về thứ tự business. Nếu cần trả kết quả sớm, dùng CompletionService nhưng phải mang theo ID và quản lý lỗi của từng task.
+If you receive multiple independent inputs and need results keyed by ID, create a `Future` per input, store them in an **`ID -> Future<T>`** map, then call `Future.get` at aggregation and emit results with their IDs. Use the work-stealing pool purely as an **execution mechanism**, not as the source of truth for business order. If early results are needed, use `CompletionService` while carrying IDs and managing per-task errors.
 
-### Phép tính chia để trị trên tập dữ liệu lớn
+### Divide-and-Conquer Computation on Large Datasets
 
-Nếu bài toán có thể chia thành các khoảng không giao nhau, dùng RecursiveTask với threshold phù hợp. Phép gộp của các nhánh phải **an toàn theo thứ tự** mà thuật toán gộp thực hiện; với các phép tổng hợp floating-point, thứ tự có thể ảnh hưởng kết quả số học. Với shared mutable accumulator, cần đồng bộ đúng hoặc để mỗi nhánh trả giá trị riêng rồi reduce.
+If a problem splits into disjoint ranges, use `RecursiveTask` with an appropriate threshold. Combining branches must be **safe under the order** the merge tree executes; for floating-point aggregations, order can affect numeric results. For shared mutable accumulators, synchronize properly or have each branch return its own value and reduce.
 
-### Dịch vụ có nhiều blocking request
+### Services with Many Blocking Requests
 
-Nếu mỗi task chủ yếu chờ DB hoặc HTTP, work stealing có thể không phải lựa chọn tốt nhất. Dùng kiến trúc I/O được quản lý, giới hạn kết nối, timeout và có thể virtual-thread-per-task executor trên JDK 21+ khi phù hợp. **Virtual threads không tự giới hạn số query hoặc số request**, vì vậy vẫn cần quota và backpressure.
+If each task mostly waits on DB or HTTP, work stealing may not be the best fit. Use a managed I/O architecture, connection caps, timeouts, and potentially a virtual-thread-per-task executor on JDK 21+ when appropriate. **Virtual threads do not automatically cap query or request counts**, so quotas and backpressure are still needed.
 
-### Tác vụ có thứ tự hoặc truy cập state có tính giao dịch
+### Ordered Tasks or Transactional State Access
 
-Nếu cần bảo toàn thứ tự cập nhật, nên xử lý theo một queue/partition có owner, hoặc dùng dependency chain. **Work stealing và một tập task độc lập không cung cấp transaction hay thứ tự toàn cục.** Nhiều worker cùng đọc rồi ghi một state không thread-safe có thể gây data race ngay cả khi các task được pool quản lý hợp lệ.
+If update order must be preserved, process via an owned queue/partition or dependency chain. **Work stealing and independent tasks do not provide transactions or global ordering.** Multiple workers reading and writing non-thread-safe state cause data races even when tasks are validly managed by the pool.
 
-### Tách pool theo loại workload
+### Separating Pools by Workload Type
 
-Bạn có thể có một pool CPU work stealing riêng cho các phép chia việc, một pool I/O với concurrency giới hạn và một scheduler quản lý delayed tasks. Điều này giảm nguy cơ một workload block cả hệ thống. Nhưng đừng tạo **mỗi request một pool mới**; các pool nên do container/service quản lý lifecycle, metrics và shutdown.
+You can maintain a private CPU work-stealing pool for splittable calculations, a concurrency-bounded I/O pool, and a scheduler for delayed tasks. This reduces the risk of one workload blocking the entire system. Never create **a new pool per request**; pools should have container/service-managed lifecycles, metrics, and shutdown.
 
-## 23. Ghi chú tương thích và thay đổi JDK
+## 23. Compatibility Notes and JDK Changes
 
-- **Executors.newWorkStealingPool() và (int)** đã có từ Java 8 và vẫn còn trong JavaDoc JDK hiện đại.
-- **ForkJoinPool** có thêm khả năng monitoring và lifecycle trong các JDK mới; code Java 17 ở đây chỉ dựa vào các API tương thích.
-- **ExecutorService.close()** có trong các JDK mới hơn Java 17. Để các lệnh chạy vẫn tương thích **--release 17**, bài sử dụng **shutdown()/awaitTermination()**.
-- **Executors.newVirtualThreadPerTaskExecutor()** có từ Java 21; đây là lựa chọn khác cho workload phù hợp, không phải lý do coi work-stealing pool là legacy.
-- Behavior hiện tại của implementation ForkJoinPool không có nghĩa ứng dụng được bảo đảm về thread name, queue internals, số task được steal, hoặc FIFO.
-- Tên pool trả về qua interface là ExecutorService; khi cần một tính năng ForkJoinPool-specific, ưu tiên chủ động chọn ForkJoinPool và document sự phụ thuộc, thay vì cast bất chấp implementation.
+- **`Executors.newWorkStealingPool()` and `(int)`** have existed since Java 8 and remain in modern JDK Javadocs.
+- **`ForkJoinPool`** gained additional monitoring and lifecycle features in newer JDKs; the Java 17 code here relies only on compatible APIs.
+- **`ExecutorService.close()`** exists in JDKs newer than Java 17. To keep commands compatible with **`--release 17`**, this article uses **`shutdown()`/`awaitTermination()`**.
+- **`Executors.newVirtualThreadPerTaskExecutor()`** arrived in Java 21; it is an alternative for suitable workloads, not a reason to view work-stealing pools as legacy.
+- Current `ForkJoinPool` implementation behavior does not give applications guarantees on thread names, queue internals, steal counts, or FIFO ordering.
+- The factory's return type is `ExecutorService`; when a `ForkJoinPool`-specific feature is needed, prefer instantiating `ForkJoinPool` directly and documenting the dependency rather than blindly casting.
 
-## Tài liệu tham khảo chính thức, còn được duy trì
+## Official, Actively Maintained References
 
-- Oracle Java SE 25 — **Executors**, hai overload newWorkStealingPool và ý nghĩa parallelism: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html
-- Oracle Java SE 25 — **ForkJoinPool**, work stealing, worker daemon, managedBlock và monitoring: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
-- Oracle Java SE 25 — **ForkJoinTask**, fork/join/invoke và execution model: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinTask.html
-- Oracle Java SE 25 — **RecursiveTask**, compute và kết quả: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RecursiveTask.html
-- Oracle Java SE 25 — **ExecutorService**, shutdown, invokeAll, invokeAny và Future: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html
-- Oracle Java SE 25 — **Future**, get, cancel, timeout và outcome: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html
-- Oracle Java SE 25 — **ExecutorCompletionService**, queue kết quả khi hoàn tất: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorCompletionService.html
-- Oracle Java SE 25 — **CompletableFuture**, supplyAsync và Executor: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html
-- Oracle Java SE 25 — **CountDownLatch**, điểm chờ xác định: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html
-- Oracle Java SE 25 — **ThreadLocal**, context gắn với thread: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html
-- Oracle Java SE 25 — **ThreadPoolExecutor**, mô hình fixed pool, queue và rejection: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html
+- Oracle Java SE 25 — **Executors**, both `newWorkStealingPool` overloads and parallelism semantics: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html
+- Oracle Java SE 25 — **ForkJoinPool**, work stealing, daemon workers, `managedBlock`, and monitoring: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
+- Oracle Java SE 25 — **ForkJoinTask**, `fork`/`join`/`invoke` and execution model: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinTask.html
+- Oracle Java SE 25 — **RecursiveTask**, `compute` and results: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RecursiveTask.html
+- Oracle Java SE 25 — **ExecutorService**, `shutdown`, `invokeAll`, `invokeAny`, and `Future`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html
+- Oracle Java SE 25 — **Future**, `get`, `cancel`, timeouts, and outcomes: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html
+- Oracle Java SE 25 — **ExecutorCompletionService**, completion-ordered result queue: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorCompletionService.html
+- Oracle Java SE 25 — **CompletableFuture**, `supplyAsync` and `Executor`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html
+- Oracle Java SE 25 — **CountDownLatch**, deterministic wait points: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html
+- Oracle Java SE 25 — **ThreadLocal**, thread-bound context: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ThreadLocal.html
+- Oracle Java SE 25 — **ThreadPoolExecutor**, fixed pool model, queues, and rejection: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html
 
-**Kết luận:** Executors.newWorkStealingPool là factory **hiện hành** cho ExecutorService hỗ trợ work stealing, hữu ích khi có nhiều công việc có thể xử lý song song và đặc biệt khi các nhánh fork/join có khối lượng khác nhau. **Parallelism là mục tiêu chứ không phải hard thread cap; thứ tự thực thi không được bảo đảm.** Work stealing phân phối các task có sẵn, không tự chia một Callable lớn. Chọn đúng kiểu task, tự xác định dependency/order khi cần, kiểm soát blocking, lifecycle và exception, dùng Future/CountDownLatch để kiểm thử thay vì đoán lịch chạy.
+**Conclusion:** `Executors.newWorkStealingPool` is a **current** factory for a work-stealing `ExecutorService`, useful when many tasks can run in parallel and especially when fork/join branches have uneven work. **Parallelism is a target rather than a hard thread cap; execution order is not guaranteed.** Work stealing distributes existing tasks without automatically splitting a large `Callable`. Choose the right task model, explicitly define dependencies/ordering when needed, control blocking, lifecycle, and exceptions, and use `Future`/`CountDownLatch` for testing rather than guessing schedules.

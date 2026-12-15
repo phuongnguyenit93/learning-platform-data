@@ -1,34 +1,34 @@
-# Kiểm thử phạm vi lồng, ngoại lệ và tính độc lập giữa các yêu cầu đồng thời
+# Testing Nested Scopes, Exceptions, and Independence Across Concurrent Requests
 
-## 1. Mục tiêu và phạm vi Java 25
+## 1. Objectives and Java 25 Scope
 
-Trong **JAVA_VERSION_JAVA25**, `ScopedValue` là cơ chế truyền dữ liệu theo phạm vi thực thi, phù hợp với các giá trị ngữ cảnh cần được đọc xuyên suốt call chain mà không phải thêm tham số vào mọi method. Bài này tập trung vào ba đặc tính quyết định độ an toàn khi áp dụng vào ứng dụng thực tế:
+In **JAVA_VERSION_JAVA25**, `ScopedValue` is a scoped data-propagation mechanism suited for contextual values that must be read across a call chain without adding parameters to every method. This lesson focuses on three properties that determine safety in production applications:
 
-1. **Phạm vi lồng (nested scope):** binding mới chỉ có hiệu lực trong scope con và binding của scope cha được khôi phục khi scope con kết thúc.
-2. **Khôi phục khi có ngoại lệ:** binding được gỡ hoặc khôi phục cả khi operation trả về bình thường lẫn khi ném exception.
-3. **Tính độc lập giữa yêu cầu đồng thời:** mỗi thread nhìn thấy binding riêng của nó; một request không được đọc nhầm context của request khác, kể cả khi worker thread được tái sử dụng.
+1. **Nested scopes:** a new binding applies only inside the child scope, and the parent scope's binding is restored when the child scope exits.
+2. **Restoration on exceptions:** bindings are cleared or restored both when an operation returns normally and when it throws an exception.
+3. **Independence across concurrent requests:** each thread observes its own binding; one request must never read another request's context, even when worker threads are reused.
 
-`ScopedValue` được hoàn thiện trong **Java 25 theo JEP 506**, do đó các ví dụ dùng API final và không cần `--enable-preview`. Bài chỉ dùng API ổn định cho phần kiểm thử chính. `StructuredTaskScope` được nhắc tới ở phần ranh giới async vì nó vẫn là **preview trong JDK 25**; không dùng preview đó làm nền tảng bắt buộc cho bài thực hành.
+`ScopedValue` was finalized in **Java 25 under JEP 506**, so examples use the permanent API without `--enable-preview`. This lesson uses only stable APIs for the core test suite. `StructuredTaskScope` is mentioned in the async-boundary section because it remains **preview in JDK 25**; do not rely on that preview feature as a mandatory foundation for this exercise.
 
-Sau bài học, bạn có thể viết test chứng minh:
+After this lesson, you will be able to write tests proving that:
 
-- Binding có hiệu lực đúng trong khoảng thời gian dự kiến.
-- Scope lồng nhau không làm thay đổi vĩnh viễn giá trị của scope cha.
-- Exception không để lại binding rò rỉ sau khi method kết thúc.
-- Hai request chạy đồng thời không nhìn thấy context của nhau.
-- Một thread pool tái sử dụng worker không mang context cũ sang task kế tiếp.
-- Việc truyền context sang executor hoặc thread khác phải được thực hiện theo cơ chế rõ ràng.
+- Bindings remain active for the exact intended duration.
+- Nested scopes never permanently overwrite the parent scope's value.
+- Exceptions never leave leaked bindings behind after a method finishes.
+- Two concurrently executing requests cannot see each other's context.
+- A thread pool reusing workers never carries stale context into the next task.
+- Context propagation to an executor or another thread is performed via an explicit mechanism.
 
-## 2. Mô hình cần kiểm thử: một key, nhiều request context
+## 2. Model Under Test: One Key, Multiple Request Contexts
 
-Giả sử ứng dụng có các tầng:
+Suppose an application has these layers:
 
-- `RequestHandler`: xác thực request, tạo context đã được kiểm tra và mở scope.
-- `OrderService`: xử lý nghiệp vụ đơn hàng.
-- `InvoiceService`: lập hóa đơn.
-- `AuditService`: ghi nhận request ID để đối soát.
+- `RequestHandler`: authenticates the request, builds a validated context, and opens the scope.
+- `OrderService`: handles order business logic.
+- `InvoiceService`: generates invoices.
+- `AuditService`: records the request ID for reconciliation.
 
-Một request có thể mang `requestId`, `tenantId` và `userId`. Nếu các giá trị này có cùng vòng đời và được đọc xuyên call chain, nên gom chúng vào một record bất biến rồi bind **một key** thay vì tạo nhiều key không cần thiết.
+A request may carry `requestId`, `tenantId`, and `userId`. If these values share the same lifecycle and are read across the call chain, group them into an immutable record and bind **one key** rather than creating unnecessary separate keys.
 
 ```java
 record RequestContext(
@@ -48,7 +48,7 @@ record RequestContext(
 }
 ```
 
-Key được khai báo một lần và dùng chung:
+The key is declared once and shared:
 
 ```java
 final class RequestContextHolder {
@@ -76,41 +76,41 @@ final class RequestContextHolder {
 }
 ```
 
-Ví dụ dùng key `private static final` và chỉ công bố các thao tác cần thiết. Đối tượng `RequestContext` là record với các thành phần immutable (`String`), phù hợp để chia sẻ an toàn trong các trường hợp structured inheritance nếu ứng dụng dùng cơ chế đó.
+This example keeps the key `private static final` and exposes only required operations. `RequestContext` is a record with immutable components (`String`), making it safe to share under structured inheritance if the application uses that mechanism.
 
-**Lưu ý bảo mật:** `tenantId` hoặc `userId` trong context chỉ là dữ liệu đã được xác minh ở boundary; việc bind một giá trị không tự thực hiện authentication/authorization. Không bind trực tiếp tenant do client gửi rồi coi đó là quyền truy cập hợp lệ.
+**Security note:** `tenantId` or `userId` in the context is simply data already verified at the boundary; binding a value does not by itself perform authentication or authorization. Never bind a client-supplied tenant directly and treat it as valid access permission.
 
-## 3. Xác định vòng đời của một binding
+## 3. Defining the Lifecycle of a Binding
 
-`ScopedValue` có **binding theo thread**. Caller tạo mapping bằng `ScopedValue.where(KEY, value)` rồi gọi `run` hoặc `call` để thực thi operation trong dynamic scope đó.
+`ScopedValue` has **per-thread bindings**. Callers create a mapping via `ScopedValue.where(KEY, value)` and then invoke `run` or `call` to execute the operation inside that dynamic scope.
 
 ```mermaid
 flowchart TD
-    A["Thread bắt đầu: KEY unbound"] --> B["where(KEY, context).call(...)"]
-    B --> C["Operation bắt đầu: KEY = context A"]
-    C --> D["Method con đọc KEY.get()"]
-    D --> E{"Operation kết thúc thế nào?"}
-    E -->|"Return bình thường"| F["Khôi phục binding trước đó"]
-    E -->|"Ném exception"| F
-    F --> G["Scope đóng: KEY unbound nếu trước đó unbound"]
+    A["Thread starts: KEY unbound"] --> B["where(KEY, context).call(...)"]
+    B --> C["Operation begins: KEY = context A"]
+    C --> D["Callee reads KEY.get()"]
+    D --> E{"How does operation exit?"}
+    E -->|"Normal return"| F["Restore previous binding"]
+    E -->|"Throws exception"| F
+    F --> G["Scope closed: KEY unbound if previously unbound"]
 ```
 
-| Thời điểm | Trạng thái khi trước đó chưa bind |
+| Point in Time | State When Previously Unbound |
 |---|---|
-| Trước `run`/`call` | `KEY.isBound() == false` |
-| Bên trong operation | `KEY.isBound() == true` và `KEY.get()` trả context |
-| Method con được gọi trực tiếp/gián tiếp | Đọc được binding nếu có tham chiếu tới key |
-| Sau khi operation return | Binding được gỡ |
-| Sau khi operation throw | Binding cũng được gỡ; exception tiếp tục truyền ra |
-| Nếu đang có binding cha | Sau scope con, giá trị cha được khôi phục |
+| Before `run`/`call` | `KEY.isBound() == false` |
+| Inside operation | `KEY.isBound() == true` and `KEY.get()` returns the context |
+| Child methods called directly/indirectly | Can read the binding if they have access to the key |
+| After operation returns | Binding is cleared |
+| After operation throws | Binding is also cleared; exception continues propagating outward |
+| When a parent binding was active | After the child scope exits, the parent value is restored |
 
-Không gọi `remove()` như với `ThreadLocal`. Binding là tạm thời và được API quản lý theo cấu trúc lời gọi.
+Never call `remove()` as with `ThreadLocal`. Bindings are temporary and managed by the API according to the call structure.
 
-## 4. Kiểm thử scope lồng nhau và rebinding
+## 4. Testing Nested Scopes and Rebinding
 
-Một scope con có thể **rebind cùng key** bằng giá trị khác. Giá trị mới chỉ được nhìn thấy trong scope con; khi scope con kết thúc, giá trị của scope cha xuất hiện trở lại.
+A child scope can **rebind the same key** to a different value. The new value is visible only inside the child scope; when the child scope ends, the parent scope's value reappears.
 
-Ví dụ độc lập:
+Standalone example:
 
 ```java
 public class NestedScopeDemo {
@@ -138,7 +138,7 @@ public class NestedScopeDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 outer-before = req-parent
@@ -147,13 +147,13 @@ outer-after = req-parent
 bound-after = false
 ```
 
-**Điều cần chứng minh:**
+**What to prove:**
 
-- `req-child` không ghi đè vĩnh viễn `req-parent`.
-- Không có thao tác khôi phục thủ công sau scope con.
-- Khi scope ngoài kết thúc, key trở lại trạng thái unbound.
+- `req-child` does not permanently overwrite `req-parent`.
+- No manual restoration is needed after the child scope.
+- When the outer scope finishes, the key returns to the unbound state.
 
-### Kiểm thử bằng JUnit
+### Testing with JUnit
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -176,7 +176,7 @@ class ScopedValueNestedTest {
                 assertEquals("req-child", REQUEST.get());
             });
 
-            // Khi scope con kết thúc, binding cha được khôi phục.
+            // Once the child scope ends, the parent binding is restored.
             assertEquals("req-parent", REQUEST.get());
         });
 
@@ -206,11 +206,11 @@ class ScopedValueNestedTest {
 }
 ```
 
-Các scope được đóng theo thứ tự LIFO. Nếu có ba scope lồng nhau, sau khi scope C đóng thì B được khôi phục; sau khi B đóng thì A được khôi phục.
+Scopes close in LIFO order. With three nested scopes, once scope C closes, B is restored; once B closes, A is restored.
 
-## 5. Kiểm thử exception trong scope con
+## 5. Testing Exceptions in a Child Scope
 
-Không chỉ đường return bình thường mới phải khôi phục binding. Nếu scope con ném exception, scope cha vẫn giữ binding cũ khi exception được bắt **bên trong scope cha**.
+Normal returns are not the only path that must restore bindings. If a child scope throws an exception, the parent scope preserves its previous binding when that exception is caught **inside the parent scope**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -233,7 +233,7 @@ class ScopedValueExceptionTest {
                         throw new IllegalStateException("expected failure");
                     }));
 
-            // Exception đã được bắt; scope ngoài vẫn còn hiệu lực.
+            // Exception was caught; the outer scope remains active.
             assertEquals("outer", REQUEST.get());
         });
 
@@ -253,23 +253,23 @@ class ScopedValueExceptionTest {
 }
 ```
 
-Có hai tình huống khác nhau:
+There are two distinct cases:
 
-1. **Exception chỉ thoát khỏi scope con:** caller ở scope cha bắt exception; binding cha tiếp tục có hiệu lực.
-2. **Exception thoát khỏi cả scope ngoài:** operation ngoài kết thúc bất thường; binding ngoài cũng được gỡ.
+1. **Exception exits only the child scope:** the caller in the parent scope catches the exception; the parent binding stays active.
+2. **Exception escapes the outer scope too:** the outer operation terminates abnormally; the outer binding is cleared as well.
 
-Không cần viết `try/finally` để gỡ ScopedValue. Tuy nhiên các tài nguyên khác như file, connection, lock và transaction vẫn cần lifecycle/cleanup riêng; việc binding được khôi phục không tự đóng tài nguyên.
+No `try/finally` block is needed to unbind `ScopedValue`. However, other resources such as files, connections, locks, and transactions still require their own lifecycle/cleanup; binding restoration does not close external resources.
 
-## 6. Kiểm thử tính độc lập giữa hai yêu cầu đồng thời
+## 6. Testing Independence Between Two Concurrent Requests
 
-Điểm quan trọng của ScopedValue là **cùng một key có thể được bind với các giá trị khác nhau trên các thread khác nhau**. Key là đối tượng dùng chung; binding là trạng thái theo thread.
+A core property of `ScopedValue` is that **the same key can be bound to different values on different threads**. The key is a shared object; the binding is per-thread state.
 
-Giả sử hai request đồng thời:
+Suppose two concurrent requests:
 
 - Request A: `requestId=req-A`, `tenantId=tenant-a`.
 - Request B: `requestId=req-B`, `tenantId=tenant-b`.
 
-Kỳ vọng mỗi request chỉ đọc context của chính nó dù cả hai cùng gọi một service và cùng sử dụng một key `CURRENT`.
+Each request is expected to read only its own context even though both invoke the same service and share a single `CURRENT` key.
 
 ```mermaid
 flowchart TD
@@ -279,10 +279,10 @@ flowchart TD
     TB --> BB["CURRENT = context B"]
     BA --> SA["Shared service reads request A"]
     BB --> SB["Shared service reads request B"]
-    SA -. "không đọc context B" .- SB
+    SA -. "never reads context B" .- SB
 ```
 
-### Ví dụ kiểm thử đồng thời với ExecutorService
+### Concurrency Test Example with ExecutorService
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -332,7 +332,7 @@ class ScopedValueConcurrentTest {
                             }));
 
             try {
-                // Đảm bảo cả hai operation đã vào scope trước khi đọc.
+                // Ensure both operations have entered their scopes before reading.
                 assertTrue(bothEntered.await(5, TimeUnit.SECONDS));
             } finally {
                 release.countDown();
@@ -345,22 +345,22 @@ class ScopedValueConcurrentTest {
 }
 ```
 
-`CountDownLatch` giữ cả hai task trong scope cho tới khi cùng được giải phóng. Nhờ vậy test xác nhận chúng thực sự chạy đồng thời, không chỉ lần lượt chạy nhanh đến mức không phát hiện được việc dùng chung một biến mutable.
+`CountDownLatch` holds both tasks inside their scopes until released together. This confirms they genuinely execute concurrently rather than running sequentially so quickly that sharing a single mutable variable would go unnoticed.
 
-Kết quả kỳ vọng:
+Expected results:
 
-| Task | Binding đang hoạt động | Kết quả |
+| Task | Active Binding | Output |
 |---|---|---|
 | Request A | `req-A / tenant-a` | `req-A:tenant-a` |
 | Request B | `req-B / tenant-b` | `req-B:tenant-b` |
 
-Test này **không** chứng minh một request được phép truy cập tenant của request kia; nó chứng minh mỗi thread đọc binding đã được thiết lập cho thread đó. Kiểm tra authorization và tenant isolation ở tầng nghiệp vụ vẫn phải có test riêng.
+This test **does not** prove a request is authorized to access a tenant; it proves each thread reads the binding established for that thread. Business-layer authorization and tenant isolation still require dedicated tests.
 
-## 7. Kiểm thử worker thread được tái sử dụng, tránh context rò rỉ
+## 7. Testing Worker Thread Reuse to Prevent Context Leakage
 
-Một rủi ro thực tế là thread pool giữ worker sau khi task kết thúc. Nếu dùng `ThreadLocal` mà quên `remove()`, request sau có thể đọc giá trị còn sót lại. ScopedValue được thiết kế để binding tự khôi phục khi `run`/`call` hoàn tất.
+A practical hazard is a thread pool retaining workers after tasks complete. With `ThreadLocal`, forgetting `remove()` causes subsequent requests to read leftover values. `ScopedValue` is designed so bindings restore automatically when `run`/`call` finishes.
 
-Dùng một thread duy nhất để bảo đảm hai task chạy trên **cùng worker**:
+Use a single thread so both tasks are guaranteed to run on the **same worker**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -389,7 +389,7 @@ class ScopedValueWorkerReuseTest {
 }
 ```
 
-Nếu task đầu kết thúc bình thường, task thứ hai phải thấy key **unbound**. Có thể bổ sung biến thể task đầu ném exception:
+When the first task finishes normally, the second task must see the key **unbound**. You can add a variant where the first task throws an exception:
 
 ```java
 var failed = executor.submit(() ->
@@ -400,15 +400,15 @@ var failed = executor.submit(() ->
 var next = executor.submit(REQUEST::isBound);
 ```
 
-Trong bài test thật, cần lấy kết quả `Future` đầu và xác nhận exception qua `ExecutionException`; sau đó xác nhận task tiếp theo trả `false`. Không bỏ qua exception của task đầu vì điều đó sẽ khiến test không chứng minh được đường thoát bất thường.
+In a real test, retrieve the first `Future`'s result and verify the exception via `ExecutionException`, then assert the next task returns `false`. Never ignore the first task's exception, as doing so fails to verify the abnormal exit path.
 
-**Điều kiện quan trọng:** phải thực sự dùng lại cùng executor/worker; tạo một executor mới cho mỗi task sẽ không kiểm tra được hiện tượng rò context do thread reuse.
+**Critical condition:** you must genuinely reuse the same executor/worker; creating a new executor per task fails to test context leakage caused by thread reuse.
 
-## 8. Ranh giới giữa các thread: không mặc định kế thừa binding
+## 8. Thread Boundaries: No Implicit Inheritance by Default
 
-ScopedValue binding là **per-thread**. Các lời gọi đồng bộ trực tiếp và gián tiếp trên cùng thread đọc được binding hiện tại; một `ExecutorService` thông thường, `CompletableFuture.supplyAsync(...)` hoặc callback `@Async` không tự động kế thừa binding của thread gọi.
+`ScopedValue` bindings are **per-thread**. Direct and indirect synchronous calls on the same thread read the active binding; an ordinary `ExecutorService`, `CompletableFuture.supplyAsync(...)`, or `@Async` callback does not automatically inherit the caller's binding.
 
-Ví dụ, caller đang bind `req-parent` rồi submit task:
+For example, the caller binds `req-parent` and submits a task:
 
 ```java
 class NoImplicitInheritanceDemo {
@@ -429,7 +429,7 @@ class NoImplicitInheritanceDemo {
 }
 ```
 
-Để truyền context sang task executor, cần **capture dữ liệu một cách tường minh** và bind trên thread thực thi:
+To pass context to an executor task, **capture the data explicitly** and bind it on the executing thread:
 
 ```java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -443,24 +443,24 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Ví dụ này truyền chuỗi request ID vào lambda và bind trong worker. Đây là quyết định tường minh, không phải cơ chế tự kế thừa; caller chọn chính xác dữ liệu nào được mang qua boundary.
+This example captures the request ID string into the lambda and binds it on the worker. This is an explicit choice rather than implicit inheritance; the caller decides exactly what data crosses the boundary.
 
-### StructuredTaskScope trong Java 25
+### StructuredTaskScope in Java 25
 
-JDK 25 có cơ chế kế thừa ScopedValue khi sử dụng `StructuredTaskScope`: binding được capture khi mở scope và được thừa kế bởi các subtask tạo bằng `fork`. Scope cha phải đợi/đóng structured scope đúng cách để binding không kết thúc trước khi subtask hoàn tất.
+JDK 25 supports `ScopedValue` inheritance when using `StructuredTaskScope`: active bindings are captured when opening the scope and inherited by subtasks created via `fork`. The parent scope must properly await/close the structured scope so bindings do not end before subtasks complete.
 
-Tuy nhiên `StructuredTaskScope` vẫn là **preview trong JDK 25 (JEP 505)**. Muốn sử dụng phải bật preview và chấp nhận API có thể thay đổi; do đó bài thực hành ổn định này không phụ thuộc vào nó. Nếu triển khai trên JDK mới hơn, hãy kiểm tra trạng thái JEP/API của đúng phiên bản đó trước khi chọn preview flag hoặc đưa structured concurrency vào production. Khi dự án quyết định thử, hãy tạo bộ kiểm thử riêng cho đúng JDK, đúng preview version và quy tắc đóng scope.
+However, `StructuredTaskScope` remains **preview in JDK 25 (JEP 505)**. Using it requires enabling preview and accepting API changes; therefore this stable practice lesson does not depend on it. When targeting a newer JDK, check the JEP/API status for that specific release before adopting preview flags or putting structured concurrency into production. When a project decides to experiment with it, maintain a separate test suite pinned to the target JDK, preview version, and scope-closing rules.
 
-Dù dùng structured inheritance hay bind thủ công, nếu value được chia sẻ giữa các thread thì đối tượng value phải **immutable**, hoặc mọi truy cập cần được đồng bộ hóa thích hợp. ScopedValue bảo vệ vòng đời binding; nó không tự làm một object mutable trở nên thread-safe.
+Whether using structured inheritance or manual binding, if a value is shared across threads it must be **immutable**, or every access must be properly synchronized. `ScopedValue` protects the binding's lifetime; it does not magically make a mutable object thread-safe.
 
-## 9. Kiểm thử nhiều key và context bất biến
+## 9. Testing Multiple Keys and Immutable Contexts
 
-Khi request cần nhiều metadata, có hai cách phổ biến:
+When a request requires multiple metadata fields, two approaches are common:
 
-- Dùng nhiều key trong một Carrier.
-- Gom thành một record context rồi bind một key.
+- Multiple keys inside one `Carrier`.
+- Grouping into a context record and binding a single key.
 
-Với ứng dụng cần kiểm thử sự độc lập của cả tenant, request và locale, một record thường dễ review hơn:
+For applications testing isolation of tenant, request, and locale together, a single record is usually easier to review:
 
 ```java
 import java.util.Locale;
@@ -491,7 +491,7 @@ class RequestContextRenderTest {
 }
 ```
 
-Test với hai context:
+Testing with two contexts:
 
 ```java
 var a = new RequestContextRenderTest.RequestContext(
@@ -507,73 +507,73 @@ assertEquals("tenant-b:en-US:req-B", resultB);
 assertFalse(RequestContextRenderTest.isBound());
 ```
 
-Nếu cần kiểm tra riêng `Carrier`, hãy nhớ `ScopedValue.where(KEY, value)` chỉ tạo mapping; binding thực sự bắt đầu khi gọi `run` hoặc `call`. `Carrier.get(KEY)` đọc mapping trong Carrier, còn `KEY.get()` đọc binding đang hoạt động trên thread.
+If testing `Carrier` directly, remember that `ScopedValue.where(KEY, value)` only creates a mapping; the binding actually starts when `run` or `call` is invoked. `Carrier.get(KEY)` reads the mapping inside the `Carrier`, whereas `KEY.get()` reads the active binding on the thread.
 
-Không đưa một object context có `Map` hoặc `List` mutable vào nhiều thread rồi giả định ScopedValue đã bảo vệ dữ liệu. Dùng immutable collections, defensive copy hoặc đồng bộ hóa nếu value có trạng thái thay đổi.
+Never share a context object holding a mutable `Map` or `List` across threads while assuming `ScopedValue` protects the data. Use immutable collections, defensive copies, or synchronization if the value holds mutable state.
 
-## 10. Ma trận kiểm thử nên có trong dự án
+## 10. Recommended Project Test Matrix
 
-Một suite đầy đủ nên kiểm tra ít nhất các trường hợp sau:
+A thorough suite should cover at least the following cases:
 
-| ID | Tình huống | Thiết lập | Kết quả bắt buộc |
+| ID | Scenario | Setup | Required Result |
 |---|---|---|---|
-| SV-01 | Unbound ban đầu | Chưa gọi `where` | `isBound() == false` |
-| SV-02 | Bind bằng `run` | Gọi `where(KEY, A).run` | Trong operation đọc được A |
-| SV-03 | Bind bằng `call` | Gọi `where(KEY, A).call` | Trả kết quả đúng, binding kết thúc |
-| SV-04 | Nested rebind | Scope A mở scope B | Trong B là B; sau B trở lại A |
-| SV-05 | Ba tầng nested | A → B → C | Sau C là B; sau B là A |
-| SV-06 | Exception trong scope con | B ném exception, A bắt | A vẫn đọc được binding A |
-| SV-07 | Exception thoát scope ngoài | A ném exception ra caller | Key unbound sau khi caller bắt |
-| SV-08 | Hai request đồng thời | Hai thread bind A và B | Không có kết quả chéo |
-| SV-09 | Worker reuse | Hai task nối tiếp trên một worker | Task sau không thấy binding cũ |
-| SV-10 | Worker reuse sau exception | Task đầu ném exception | Task sau vẫn unbound |
-| SV-11 | Async không truyền ngầm | Parent bind rồi submit ordinary executor | Worker không được giả định sẽ thấy binding parent |
-| SV-12 | Explicit async binding | Capture context và bind trong worker | Worker đọc đúng context được truyền |
-| SV-13 | Mutable context | Thử value mutable giữa các thread | Test chứng minh immutable/synchronization hoặc phát hiện race |
-| SV-14 | Context thiếu | Gọi accessor khi unbound | Fail-fast theo contract, không dùng tenant mặc định sai |
+| SV-01 | Initially unbound | `where` not called | `isBound() == false` |
+| SV-02 | Bind via `run` | Call `where(KEY, A).run` | Inside operation reads A |
+| SV-03 | Bind via `call` | Call `where(KEY, A).call` | Returns expected value, binding ends |
+| SV-04 | Nested rebind | Scope A opens scope B | Inside B reads B; after B returns to A |
+| SV-05 | Three nested levels | A → B → C | After C is B; after B is A |
+| SV-06 | Exception in child scope | B throws, A catches | A still reads binding A |
+| SV-07 | Exception escaping outer scope | A throws out to caller | Key unbound after caller catches |
+| SV-08 | Two concurrent requests | Two threads bind A and B | No cross-over results |
+| SV-09 | Worker reuse | Two sequential tasks on one worker | Second task sees no old binding |
+| SV-10 | Worker reuse after exception | First task throws exception | Next task still sees unbound |
+| SV-11 | Async no implicit propagation | Parent binds then submits to ordinary executor | Worker must not be assumed to see parent binding |
+| SV-12 | Explicit async binding | Capture context and bind in worker | Worker reads exact passed context |
+| SV-13 | Mutable context | Test mutable value across threads | Test verifies immutability/synchronization or exposes race |
+| SV-14 | Missing context | Call accessor when unbound | Fails fast per contract; never defaults to wrong tenant |
 
-Đối với test concurrency, tránh dùng `Thread.sleep` để “hy vọng” hai task chạy chồng nhau. Dùng `CountDownLatch`, `CyclicBarrier` hoặc `Phaser` để điều khiển đồng bộ. Mọi test có timeout để tránh treo CI nếu một task không đến được barrier.
+For concurrency tests, avoid `Thread.sleep` to "hope" two tasks overlap. Use `CountDownLatch`, `CyclicBarrier`, or `Phaser` to coordinate synchronization. Always give tests timeouts to prevent CI hangs if a task fails to reach a barrier.
 
-## 11. Những lỗi test dễ tạo kết quả giả
+## 11. Testing Mistakes That Produce False Positives
 
-**Chỉ kiểm tra hai request chạy lần lượt:** điều đó không chứng minh tính độc lập khi concurrent. Dùng barrier/latch để hai operation cùng ở trong scope trước khi đọc.
+**Running two requests sequentially:** this does not prove isolation under concurrency. Use barriers/latches so both operations are inside their scopes simultaneously before reading.
 
-**Tạo hai executor riêng:** mỗi executor có worker riêng nên không kiểm tra được thread reuse. Dùng một `newSingleThreadExecutor` và submit task theo thứ tự.
+**Creating two separate executors:** each executor has its own workers, so thread reuse is never tested. Use a single `newSingleThreadExecutor` and submit tasks sequentially.
 
-**Bắt exception quá sớm:** nếu exception bị catch bên trong operation rồi code tiếp tục, test không chứng minh scope khôi phục khi operation kết thúc bất thường. Để exception thoát khỏi `run`/`call` rồi bắt ở caller hoặc scope cha.
+**Catching exceptions too early:** if an exception is caught inside the operation and execution continues, the test does not prove scope restoration upon abnormal exit. Let the exception escape `run`/`call` and catch it in the caller or parent scope.
 
-**Kiểm tra `isBound` trên thread khác:** binding là per-thread; kết quả ở thread kiểm thử không đại diện cho worker. Đọc và assert ngay trong worker.
+**Asserting `isBound` on a different thread:** bindings are per-thread; the test thread's state does not represent the worker's state. Read and assert directly inside the worker.
 
-**Dùng chung context mutable:** hai thread có binding khác nhau nhưng vẫn có thể trỏ đến cùng một object mutable. Binding độc lập không đồng nghĩa object độc lập.
+**Sharing a mutable context:** two threads may have distinct bindings yet point to the same mutable object. Independent bindings do not equal independent objects.
 
-**Cho rằng ordinary executor kế thừa context:** điều này tạo test sai nếu môi trường test dùng wrapper hoặc executor đặc biệt có propagation. Test rõ cơ chế truyền đang dùng và không suy ra hành vi của executor khác.
+**Assuming ordinary executors inherit context:** this yields misleading tests if the test environment uses custom wrappers or propagating executors. Test the exact propagation mechanism in use and avoid extrapolating to other executors.
 
-**Chỉ kiểm tra `ScopedValue`, không kiểm tra business state:** binding có thể đúng trong khi tenant authorization, transaction hoặc dữ liệu lưu vẫn sai. Kiểm tra output nghiệp vụ và quyền truy cập độc lập.
+**Testing only `ScopedValue`, not business state:** bindings may be right while tenant authorization, transactions, or persisted data remain broken. Verify business outputs and access control independently.
 
-## 12. Cách tích hợp test vào CI
+## 12. Integrating Tests into CI
 
-Một pipeline có thể tổ chức theo ba lớp:
+A pipeline can be organized into layers:
 
 ```mermaid
 flowchart TD
-    A["Compile với JDK 25"] --> B["Unit tests: nested + exception"]
+    A["Compile with JDK 25"] --> B["Unit tests: nested + exception"]
     B --> C["Concurrency tests: isolation + worker reuse"]
     C --> D["Integration tests: request / service / repository"]
-    D --> E["Security tests: tenant và principal"]
+    D --> E["Security tests: tenant and principal"]
     E --> F["CI report"]
 ```
 
-Khuyến nghị:
+Recommendations:
 
-1. **Unit tests:** kiểm tra dynamic scope, rebinding, unbound và exception restoration nhanh, không cần Spring context.
-2. **Concurrency tests:** dùng executor có số worker cố định và barrier/latch để tái lập race có kiểm soát.
-3. **Integration tests:** xác nhận request context đúng qua các tầng service và transaction.
-4. **Security tests:** chứng minh tenant/user context được xác minh, không thể thay bằng input không tin cậy.
-5. **Async tests:** kiểm tra chính xác executor/framework wrapper đang dùng; nếu chủ động truyền context, xác nhận chỉ metadata được phép mới được capture.
-6. **Timeout và cleanup:** mỗi test phải có timeout; luôn giải phóng latch trong `finally` để worker không bị kẹt khi assertion fail.
-7. **Không chạy preview vô tình:** build/test ổn định không nên bật `--enable-preview` chỉ để dùng `ScopedValue`. Nếu thử `StructuredTaskScope` preview, tách profile/job và ghi rõ JDK.
+1. **Unit tests:** check dynamic scopes, rebinding, unbound access, and exception restoration quickly without needing a Spring context.
+2. **Concurrency tests:** use fixed-size executors and barriers/latches to reproduce concurrency deterministically.
+3. **Integration tests:** confirm request context remains accurate across service layers and transactions.
+4. **Security tests:** prove tenant/user context is verified and cannot be spoofed via untrusted input.
+5. **Async tests:** verify the exact executor/framework wrapper in use; when passing context explicitly, verify only permitted metadata is captured.
+6. **Timeouts and cleanup:** every test must have a timeout; always release latches in `finally` so workers do not deadlock when an assertion fails.
+7. **No accidental preview flags:** stable build/test jobs should not enable `--enable-preview` just for `ScopedValue`. If experimenting with preview `StructuredTaskScope`, isolate it in a separate profile/job specifying the exact JDK.
 
-Ví dụ Gradle test configuration tối thiểu (JUnit dependency do dự án quản lý):
+Minimal Gradle test configuration example (JUnit dependency managed by project):
 
 ```groovy
 dependencies {
@@ -585,52 +585,52 @@ tasks.test {
 }
 ```
 
-Với Maven, khai báo `junit-jupiter` trong `test scope` và dùng Surefire tương thích. Không cần thêm thư viện chỉ để sử dụng `ScopedValue` vì API này thuộc `java.base`.
+With Maven, declare `junit-jupiter` in `test` scope and use a compatible Surefire plugin. No external library is required solely to use `ScopedValue`, as the API is part of `java.base`.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-Xây một service xử lý request với `RequestContext(requestId, tenantId, userId)`:
+Build a request-handling service with `RequestContext(requestId, tenantId, userId)`:
 
-1. Tạo key `ScopedValue<RequestContext>` dạng `private static final`.
-2. Tạo `runWith` và `callWith` wrapper để mở boundary context.
-3. Viết test cho binding bình thường và trường hợp key unbound.
-4. Viết scope A → B → C, xác nhận giá trị được khôi phục đúng thứ tự.
-5. Cho scope B ném exception; bắt exception ở scope A và xác nhận A vẫn còn binding.
-6. Cho scope A ném exception ra test; xác nhận key unbound sau khi bắt exception.
-7. Dùng `newFixedThreadPool(2)` và `CountDownLatch` để chạy hai request đồng thời; xác nhận mỗi request trả đúng tenant/request ID.
-8. Dùng `newSingleThreadExecutor` để chạy task có binding rồi task không bind; xác nhận task thứ hai không thấy context cũ.
-9. Submit một task async từ trong scope cha; chứng minh ordinary executor không tự kế thừa binding; sau đó capture context và bind rõ ràng trong task.
-10. Thêm một test xác thực tenant ở boundary; không cho phép tenant do client cung cấp trở thành quyền truy cập nếu chưa được xác minh.
-11. Chạy lặp test concurrency nhiều lần trong CI, giữ timeout hữu hạn và báo cáo lỗi đủ để tái hiện.
+1. Create a `private static final ScopedValue<RequestContext>` key.
+2. Create `runWith` and `callWith` wrappers to establish the context boundary.
+3. Write tests for normal binding and unbound key access.
+4. Write nested scopes A → B → C and verify values restore in reverse order.
+5. Have scope B throw an exception; catch it in scope A and verify A retains its binding.
+6. Have scope A throw an exception out to the test; verify the key is unbound after catching it.
+7. Use `newFixedThreadPool(2)` and `CountDownLatch` to run two requests concurrently; verify each returns its own tenant/request ID.
+8. Use `newSingleThreadExecutor` to run a bound task followed by an unbound task; confirm the second task sees no stale context.
+9. Submit an async task from inside a parent scope; prove an ordinary executor does not auto-inherit the binding; then capture context and bind explicitly inside the task.
+10. Add a boundary tenant-verification test; reject client-supplied tenants that have not been verified.
+11. Run concurrency tests repeatedly in CI with finite timeouts and reproducible failure reporting.
 
-### Tiêu chí hoàn thành
+### Acceptance Criteria
 
-- Binding của scope con không làm thay đổi scope cha.
-- Binding được khôi phục sau return và throw.
-- Hai request chạy đồng thời không đọc nhầm context.
-- Thread pool tái sử dụng không làm rò binding giữa hai task.
-- Async boundary có cơ chế truyền context rõ ràng; không dựa trên giả định inheritance.
-- Value được chia sẻ là immutable hoặc được bảo vệ bằng synchronization.
-- Authentication/authorization và kiểm tra business data không phụ thuộc vào việc chỉ có một ScopedValue binding.
+- Child-scope bindings do not alter parent scopes.
+- Bindings are restored after both normal returns and thrown exceptions.
+- Two concurrent requests never read each other's context.
+- Reused thread-pool workers never leak bindings across tasks.
+- Async boundaries use explicit propagation rather than assumed inheritance.
+- Shared values are immutable or protected by synchronization.
+- Authentication/authorization and business-data checks never rely solely on the presence of a `ScopedValue` binding.
 
-## 14. Checklist review trước khi merge
+## 14. Pre-Merge Review Checklist
 
-- [ ] Key có phạm vi truy cập hợp lý, thường `private static final`; không công bố capability không cần thiết.
-- [ ] Context được xác thực và kiểm tra trước khi bind ở request boundary.
-- [ ] Có test nested rebinding và khôi phục binding cha.
-- [ ] Có test exception trong scope con và exception thoát scope ngoài.
-- [ ] Có test hai request đồng thời bằng synchronization primitive, không dùng sleep.
-- [ ] Có test worker reuse trên cùng một thread pool worker.
-- [ ] Có test task tiếp theo sau exception để phát hiện binding rò rỉ.
-- [ ] Test đọc binding ngay trên thread cần kiểm chứng.
-- [ ] Không giả định ordinary executor, CompletableFuture hoặc callback framework tự kế thừa context.
-- [ ] Context được capture và bind tường minh khi đi qua async boundary.
-- [ ] Nếu dùng StructuredTaskScope trong JDK 25, đã tách biệt preview flag, test profile và đánh giá rủi ro API.
-- [ ] Giá trị chia sẻ giữa threads immutable hoặc có đồng bộ hóa.
-- [ ] Không dùng ScopedValue thay authentication, authorization, transaction hay resource cleanup.
-- [ ] Mọi test concurrency có timeout và giải phóng latch/barrier kể cả khi assertion thất bại.
+- [ ] Key has appropriate visibility, typically `private static final`; does not expose unnecessary capabilities.
+- [ ] Context is authenticated and validated before binding at the request boundary.
+- [ ] Tests cover nested rebinding and parent binding restoration.
+- [ ] Tests cover exceptions inside child scopes and exceptions escaping outer scopes.
+- [ ] Concurrent request tests use synchronization primitives rather than sleep.
+- [ ] Worker reuse is tested on the same thread-pool worker.
+- [ ] Post-exception task reuse is tested to catch leaked bindings.
+- [ ] Tests assert bindings directly on the thread under verification.
+- [ ] Never assume ordinary executors, `CompletableFuture`, or framework callbacks auto-inherit context.
+- [ ] Context is captured and explicitly bound across async boundaries.
+- [ ] If using `StructuredTaskScope` in JDK 25, preview flags, test profiles, and API risk are isolated and documented.
+- [ ] Values shared across threads are immutable or synchronized.
+- [ ] `ScopedValue` is never used in place of authentication, authorization, transactions, or resource cleanup.
+- [ ] All concurrency tests specify timeouts and release latches/barriers even on assertion failure.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [JEP 506 — Scoped Values (Final in JDK 25)](https://openjdk.org/jeps/506)
 2. [Java SE 25 API — java.lang.ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html)

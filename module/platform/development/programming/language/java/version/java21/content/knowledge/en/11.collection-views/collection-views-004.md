@@ -1,32 +1,32 @@
-# Tạo `unmodifiableSequencedCollection`, `unmodifiableSequencedSet` và `unmodifiableSequencedMap`
+# Creating `unmodifiableSequencedCollection`, `unmodifiableSequencedSet`, and `unmodifiableSequencedMap`
 
-## Mục tiêu
+## Objectives
 
-Java 21 bổ sung các phương thức `Collections.unmodifiableSequencedCollection()`, `Collections.unmodifiableSequencedSet()` và `Collections.unmodifiableSequencedMap()` để tạo view không cho phép sửa đổi trên các sequenced collection. Các view này giữ nguyên hợp đồng encounter order của collection nền, đồng thời chặn thao tác thay đổi thông qua tham chiếu view.
+Java 21 adds `Collections.unmodifiableSequencedCollection()`, `Collections.unmodifiableSequencedSet()`, and `Collections.unmodifiableSequencedMap()` to create views that disallow modification over sequenced collections. These views preserve the encounter order contract of the underlying collection while blocking mutating operations through the view reference.
 
-Điểm quan trọng là **unmodifiable view không đồng nghĩa với immutable snapshot**. Nếu code vẫn giữ tham chiếu đến collection nền và sửa nó, thay đổi đó vẫn xuất hiện khi đọc qua view. Bài học này hướng dẫn tạo ba loại view, sử dụng API đầu/cuối và chiều đảo ngược, xử lý các đường sửa đổi gián tiếp, và tạo bản sao có thứ tự khi cần dữ liệu độc lập.
+The crucial point is that **an unmodifiable view is not synonymous with an immutable snapshot**. If code still holds a reference to the underlying collection and modifies it, those changes still appear when reading through the view. This lesson guides you through creating the three view types, using the front/back and reverse APIs, handling indirect mutation paths, and creating ordered copies when independent data is required.
 
-## 1. Sequenced collections và unmodifiable view
+## 1. Sequenced Collections and Unmodifiable Views
 
-Java 21 đưa vào các interface có encounter order rõ ràng:
+Java 21 introduces interfaces with an explicit encounter order:
 
-- `SequencedCollection<E>` biểu diễn collection có thứ tự duyệt xác định và hỗ trợ thao tác ở đầu/cuối.
-- `SequencedSet<E>` bổ sung tính duy nhất của `Set` cho collection có thứ tự.
-- `SequencedMap<K, V>` biểu diễn map có thứ tự encounter của các ánh xạ và cung cấp view theo thứ tự cho key, value và entry.
+- `SequencedCollection<E>` represents a collection with a well-defined iteration order and supports front/back operations.
+- `SequencedSet<E>` adds `Set` uniqueness to an ordered collection.
+- `SequencedMap<K, V>` represents a map with an encounter order of mappings and provides ordered views for keys, values, and entries.
 
-Các phương thức unmodifiable tương ứng nằm trong `java.util.Collections`:
+The corresponding unmodifiable methods reside in `java.util.Collections`:
 
-| Phương thức | Kiểu trả về | Đối tượng nền cần truyền vào |
+| Method | Return type | Underlying object to pass |
 |---|---|---|
-| `unmodifiableSequencedCollection(collection)` | `SequencedCollection<E>` | Một `SequencedCollection` |
-| `unmodifiableSequencedSet(set)` | `SequencedSet<E>` | Một `SequencedSet` |
-| `unmodifiableSequencedMap(map)` | `SequencedMap<K, V>` | Một `SequencedMap` |
+| `unmodifiableSequencedCollection(collection)` | `SequencedCollection<E>` | A `SequencedCollection` |
+| `unmodifiableSequencedSet(set)` | `SequencedSet<E>` | A `SequencedSet` |
+| `unmodifiableSequencedMap(map)` | `SequencedMap<K, V>` | A `SequencedMap` |
 
-Các phương thức này có trong Java 21 và là API ổn định, không cần bật preview feature. Chúng tạo wrapper để người dùng đọc dữ liệu theo hợp đồng sequenced nhưng không thể thay đổi cấu trúc qua wrapper.
+These methods are present in Java 21 as stable APIs and do not require enabling preview features. They create wrappers so users can read data under the sequenced contract without being able to alter the structure through the wrapper.
 
-## 2. Tạo unmodifiable sequenced collection
+## 2. Creating an Unmodifiable Sequenced Collection
 
-`Collections.unmodifiableSequencedCollection()` nhận một `SequencedCollection` và trả về view không cho phép sửa collection qua view đó.
+`Collections.unmodifiableSequencedCollection()` accepts a `SequencedCollection` and returns a view that does not allow modifying the collection through that view.
 
 ```java
 import java.util.ArrayList;
@@ -51,13 +51,13 @@ class UnmodifiableSequencedCollectionExample {
 }
 ```
 
-`view` vẫn có thể được dùng để đọc, duyệt, kiểm tra kích thước và truy cập phần tử ở hai đầu. Các thao tác làm thay đổi collection như `add`, `addFirst`, `addLast`, `remove`, `removeFirst`, `removeLast`, `clear` hoặc `removeIf` sẽ ném `UnsupportedOperationException` khi được gọi qua view.
+`view` can still be used for reading, iterating, checking size, and accessing elements at both ends. Operations that mutate the collection such as `add`, `addFirst`, `addLast`, `remove`, `removeFirst`, `removeLast`, `clear`, or `removeIf` throw `UnsupportedOperationException` when invoked through the view.
 
-Vì kiểu trả về là `SequencedCollection`, code có thể dùng các API như `getFirst()`, `getLast()` và `reversed()` mà không cần biết collection nền là `ArrayList` hay một implementation sequenced khác.
+Because the return type is `SequencedCollection`, code can use APIs such as `getFirst()`, `getLast()`, and `reversed()` without needing to know whether the underlying collection is an `ArrayList` or another sequenced implementation.
 
-## 3. Tạo unmodifiable sequenced set
+## 3. Creating an Unmodifiable Sequenced Set
 
-Khi cần vừa giữ encounter order vừa bảo đảm phần tử không trùng lặp, dùng `Collections.unmodifiableSequencedSet()`:
+When you need both to preserve encounter order and ensure elements are not duplicated, use `Collections.unmodifiableSequencedSet()`:
 
 ```java
 import java.util.Collections;
@@ -83,13 +83,13 @@ class UnmodifiableSequencedSetExample {
 }
 ```
 
-`LinkedHashSet` là lựa chọn phù hợp khi cần thứ tự chèn. Wrapper giữ nguyên encounter order của set nền và chặn các thao tác thay đổi thông qua view, bao gồm `add`, `addFirst`, `addLast`, `remove`, `removeFirst`, `removeLast`, `clear` và các thao tác xóa theo điều kiện.
+`LinkedHashSet` is a suitable choice when insertion order is needed. The wrapper preserves the encounter order of the underlying set and blocks mutating operations through the view, including `add`, `addFirst`, `addLast`, `remove`, `removeFirst`, `removeLast`, `clear`, and conditional removal operations.
 
-Set vẫn tuân theo quy tắc duy nhất dựa trên `equals()` và `hashCode()`. Wrapper không thay đổi cách xác định hai phần tử trùng nhau; nó chỉ giới hạn khả năng sửa đổi qua tham chiếu view.
+The set still adheres to uniqueness rules based on `equals()` and `hashCode()`. The wrapper does not change how two duplicate elements are determined; it only restricts mutability through the view reference.
 
-## 4. Tạo unmodifiable sequenced map
+## 4. Creating an Unmodifiable Sequenced Map
 
-`Collections.unmodifiableSequencedMap()` tạo view không cho phép sửa một `SequencedMap`. Với `LinkedHashMap`, encounter order mặc định là thứ tự chèn:
+`Collections.unmodifiableSequencedMap()` creates a view that prevents modifying a `SequencedMap`. With `LinkedHashMap`, the default encounter order is insertion order:
 
 ```java
 import java.util.Collections;
@@ -118,13 +118,13 @@ class UnmodifiableSequencedMapExample {
 }
 ```
 
-Ngoài các phương thức `put`, `remove`, `clear` và các thao tác cập nhật map thông thường, wrapper cũng chặn các phương thức thay đổi thứ tự hoặc nội dung của sequenced map như `putFirst`, `putLast`, `pollFirstEntry` và `pollLastEntry`.
+Beyond `put`, `remove`, `clear`, and standard map update operations, the wrapper also blocks methods that alter the order or contents of a sequenced map such as `putFirst`, `putLast`, `pollFirstEntry`, and `pollLastEntry`.
 
-Các view `sequencedKeySet()`, `sequencedValues()` và `sequencedEntrySet()` cũng không cho phép sửa map nền thông qua những view đó. Entry lấy qua các view này không cho phép gọi `setValue()` để thay đổi giá trị trong map.
+The views `sequencedKeySet()`, `sequencedValues()`, and `sequencedEntrySet()` likewise do not allow modifying the underlying map through those views. Entries obtained through these views do not allow calling `setValue()` to change a value in the map.
 
-## 5. View đảo ngược vẫn giữ giới hạn unmodifiable
+## 5. Reversed Views Still Retain Unmodifiable Restrictions
 
-Các interface sequenced cung cấp `reversed()` để tạo view có encounter order đảo ngược. Khi gọi qua unmodifiable wrapper, view đảo ngược vẫn được bảo vệ khỏi thao tác sửa đổi:
+The sequenced interfaces provide `reversed()` to create a view with reversed encounter order. When called through an unmodifiable wrapper, the reversed view remains protected from modification operations:
 
 ```java
 import java.util.Collections;
@@ -148,13 +148,13 @@ class UnmodifiableReversedViewExample {
 }
 ```
 
-`reversed()` thay đổi hướng encounter order, không tạo một collection độc lập. View đảo ngược vẫn liên kết với collection nền và vẫn không cho phép sửa qua wrapper. Nếu collection nền thay đổi qua một tham chiếu khác, cả view gốc và view đảo ngược đều phản ánh thứ tự mới tương ứng.
+`reversed()` changes the encounter order direction; it does not create an independent collection. The reversed view remains linked to the underlying collection and still disallows modifications through the wrapper. If the underlying collection changes through another reference, both the original view and the reversed view reflect the new order accordingly.
 
-Tương tự, `SequencedMap.reversed()` cho phép đọc map theo thứ tự ngược. Các view key, value và entry vẫn là view không thể dùng để sửa map thông qua unmodifiable wrapper.
+Similarly, `SequencedMap.reversed()` allows reading the map in reverse order. The key, value, and entry views remain views that cannot be used to modify the map through the unmodifiable wrapper.
 
-## 6. Unmodifiable view không phải immutable snapshot
+## 6. An Unmodifiable View Is Not an Immutable Snapshot
 
-Đây là khác biệt quan trọng nhất khi sử dụng các phương thức `Collections.unmodifiable...`. Wrapper không sao chép collection nền. Nếu bên gọi vẫn giữ tham chiếu gốc, mọi thay đổi qua tham chiếu đó sẽ được nhìn thấy qua view.
+This is the most important distinction when using `Collections.unmodifiable...` methods. The wrapper does not copy the underlying collection. If the caller still keeps the original reference, any changes through that reference will be visible through the view.
 
 ```java
 import java.util.ArrayList;
@@ -176,9 +176,9 @@ class BackedViewExample {
 }
 ```
 
-`view` không thể tự thêm `D`, nhưng `source` vẫn có thể thêm `C`; vì thế `view` hiển thị `C`. Đây là một **read-only view có liên kết với collection nền**, không phải bản sao bất biến tách biệt.
+`view` cannot add `D` itself, yet `source` can still add `C`; therefore, `view` displays `C`. This is a **read-only view linked to the underlying collection**, not an isolated immutable copy.
 
-Nếu muốn dữ liệu có cấu trúc độc lập với nguồn, hãy sao chép trước rồi mới bọc wrapper:
+If you want data structurally independent of the source, copy it first before wrapping:
 
 ```java
 import java.util.ArrayList;
@@ -198,7 +198,7 @@ class SequencedCollectionSnapshotExample {
 }
 ```
 
-Với set và map, dùng implementation có thứ tự như `LinkedHashSet` và `LinkedHashMap` khi cần giữ encounter order:
+With sets and maps, use ordered implementations such as `LinkedHashSet` and `LinkedHashMap` when encounter order needs to be preserved:
 
 ```java
 import java.util.Collections;
@@ -228,22 +228,22 @@ class OrderedSnapshotExamples {
 }
 ```
 
-Các bản sao này độc lập về cấu trúc với collection nguồn. Đây vẫn là **sao chép nông (shallow copy)**: nếu phần tử của set, key/value của map hoặc object trong collection có trạng thái mutable, các object đó vẫn có thể được thay đổi qua tham chiếu khác. Muốn có dữ liệu bất biến sâu, cần dùng phần tử bất biến hoặc thực hiện sao chép sâu phù hợp với mô hình dữ liệu.
+These copies are structurally independent of the source collections. This is still a **shallow copy**: if set elements, map keys/values, or objects inside the collection have mutable state, those objects can still be mutated through another reference. To achieve deeply immutable data, use immutable elements or perform a deep copy appropriate for the data model.
 
-## 7. Các đường sửa đổi gián tiếp cần chú ý
+## 7. Indirect Modification Paths to Watch Out For
 
-Khi review một unmodifiable view, không chỉ kiểm tra các lời gọi `add()` hoặc `put()`. Cần kiểm tra mọi đường có thể làm thay đổi cấu trúc hoặc entry:
+When reviewing an unmodifiable view, do not check only `add()` or `put()` calls. Check every path that can alter structure or entries:
 
-| Đối tượng | Đường sửa đổi bị chặn qua view |
+| Object | Modification paths blocked through view |
 |---|---|
 | `SequencedCollection` | `add`, `addFirst`, `addLast`, `remove`, `removeFirst`, `removeLast`, `clear`, `removeIf`, `Iterator.remove` |
-| `SequencedSet` | Các thao tác sửa đổi của `Set` và `SequencedCollection`, bao gồm thêm/xóa ở hai đầu |
+| `SequencedSet` | Modification operations of `Set` and `SequencedCollection`, including adding/removing at both ends |
 | `SequencedMap` | `put`, `putFirst`, `putLast`, `remove`, `clear`, `replace`, `replaceAll`, `compute`, `merge`, `pollFirstEntry`, `pollLastEntry` |
-| Map views | Thao tác sửa đổi qua `sequencedKeySet`, `sequencedValues`, `sequencedEntrySet`; `Map.Entry.setValue` trên entry được trả về |
+| Map views | Modification operations via `sequencedKeySet`, `sequencedValues`, `sequencedEntrySet`; `Map.Entry.setValue` on returned entries |
 
-Các thao tác mutator được gọi trên unmodifiable wrapper sẽ ném `UnsupportedOperationException`, kể cả khi lời gọi không làm thay đổi nội dung thực tế. Không nên dựa vào việc thêm một phần tử đã tồn tại hoặc xóa một phần tử không có trong set/map để tránh ngoại lệ.
+Mutator operations invoked on an unmodifiable wrapper throw `UnsupportedOperationException`, even if the call would not actually change the contents. Do not rely on adding an already-existing element or removing a nonexistent element from a set/map to avoid the exception.
 
-Ví dụ, không thể dùng iterator để xóa phần tử từ view:
+For example, an iterator cannot be used to remove elements from a view:
 
 ```java
 import java.util.SequencedCollection;
@@ -259,7 +259,7 @@ class IteratorMutationAttempt {
 }
 ```
 
-Với map, cũng không thể sửa value thông qua entry được lấy từ view:
+With a map, values also cannot be modified via entries obtained from the view:
 
 ```java
 import java.util.SequencedMap;
@@ -272,34 +272,34 @@ class EntryMutationAttempt {
 }
 ```
 
-## 8. Chọn đúng phương thức wrapper
+## 8. Choosing the Right Wrapper Method
 
-Hãy chọn phương thức dựa trên hợp đồng kiểu dữ liệu mà code cần công khai:
+Choose the method based on the data type contract the code needs to expose:
 
-| Nhu cầu | Nên dùng |
+| Requirement | Recommended API |
 |---|---|
-| Collection có thứ tự, cho phép phần tử trùng lặp | `unmodifiableSequencedCollection()` |
-| Set có thứ tự, không cho phần tử trùng lặp | `unmodifiableSequencedSet()` |
-| Map có thứ tự cho các cặp key-value | `unmodifiableSequencedMap()` |
-| Chỉ cần một danh sách không thể sửa đổi và muốn bản sao cấu trúc | Có thể cân nhắc `List.copyOf()` |
-| Cần set/map snapshot có thứ tự chèn | Sao chép sang `LinkedHashSet`/`LinkedHashMap`, sau đó bọc bằng unmodifiable sequenced wrapper |
+| Ordered collection allowing duplicate elements | `unmodifiableSequencedCollection()` |
+| Ordered set disallowing duplicate elements | `unmodifiableSequencedSet()` |
+| Ordered map for key-value pairs | `unmodifiableSequencedMap()` |
+| Only need an unmodifiable list and want a structural copy | Consider `List.copyOf()` |
+| Need a set/map snapshot preserving insertion order | Copy into `LinkedHashSet`/`LinkedHashMap`, then wrap with an unmodifiable sequenced wrapper |
 
-Không truyền một `Set` bất kỳ vào `unmodifiableSequencedSet()` nếu nó không triển khai `SequencedSet`; tương tự, map phải là `SequencedMap` và collection phải là `SequencedCollection`. Nếu nguồn chưa có hợp đồng sequenced, hãy chọn hoặc chuyển đổi sang implementation có thứ tự trước khi bọc.
+Do not pass an arbitrary `Set` to `unmodifiableSequencedSet()` if it does not implement `SequencedSet`; similarly, a map must be a `SequencedMap` and a collection must be a `SequencedCollection`. If the source does not yet have a sequenced contract, choose or convert to an ordered implementation before wrapping.
 
-## 9. Giới hạn về thread safety và tính bất biến
+## 9. Limitations on Thread Safety and Immutability
 
-Unmodifiable wrapper chỉ giới hạn thao tác thông qua wrapper. Nó không:
+An unmodifiable wrapper only restricts operations through the wrapper. It does not:
 
-- Làm collection nền trở nên bất biến nếu nơi khác vẫn giữ tham chiếu mutable.
-- Làm các phần tử, key hoặc value trở thành immutable.
-- Tự đồng bộ hóa truy cập giữa nhiều thread.
-- Ngăn một thread khác thay đổi collection nền qua tham chiếu riêng.
+- Make the underlying collection immutable if another place still holds a mutable reference.
+- Make elements, keys, or values immutable.
+- Automatically synchronize access across multiple threads.
+- Prevent another thread from modifying the underlying collection through a separate reference.
 
-Nếu collection nền được chia sẻ giữa nhiều thread và có thể bị thay đổi, cần thiết kế đồng bộ hóa phù hợp cho cả việc cập nhật lẫn truy cập. Unmodifiable wrapper không phải cơ chế thay thế cho lock, concurrent collection hoặc quy tắc xuất bản dữ liệu an toàn.
+If the underlying collection is shared across multiple threads and may be modified, design appropriate synchronization for both updates and accesses. An unmodifiable wrapper is not a substitute for locks, concurrent collections, or safe publication rules.
 
-## 10. Ví dụ tổng hợp: công khai cấu hình chỉ đọc có thứ tự
+## 10. Combined Example: Exposing Ordered Read-Only Configuration
 
-Một class có thể giữ collection mutable nội bộ để xây dựng dữ liệu, nhưng chỉ công khai các unmodifiable sequenced view cho phần còn lại của ứng dụng:
+A class can keep internal mutable collections to build data, while exposing only unmodifiable sequenced views to the rest of the application:
 
 ```java
 import java.util.Collections;
@@ -335,9 +335,9 @@ class ApplicationCatalog {
 }
 ```
 
-Class này kiểm soát các thao tác ghi qua method `addFeature()` và `setLimit()`, trong khi caller chỉ nhận `SequencedSet` và `SequencedMap` không thể sửa đổi qua API được trả về. Các view vẫn cập nhật khi class thêm dữ liệu vào collection nền, vì thế caller luôn nhìn thấy trạng thái mới nhất theo encounter order.
+This class controls write operations through `addFeature()` and `setLimit()`, while callers receive `SequencedSet` and `SequencedMap` that cannot be modified through the returned API. The views still update when the class adds data to the underlying collections, so callers always see the latest state in encounter order.
 
-Nếu muốn caller nhận snapshot tại một thời điểm, hãy tạo bản sao có thứ tự trong getter thay vì trả view trực tiếp:
+If you want callers to receive a point-in-time snapshot, create an ordered copy inside the getter instead of returning the view directly:
 
 ```java
 import java.util.Collections;
@@ -354,8 +354,8 @@ class FeatureSnapshotExample {
 }
 ```
 
-Lựa chọn giữa view và snapshot là một phần của hợp đồng API: view phản ánh cập nhật mới từ chủ sở hữu; snapshot giữ cấu trúc tại thời điểm tạo.
+Choosing between a view and a snapshot is part of the API contract: a view reflects new updates from the owner; a snapshot preserves the structure at creation time.
 
-## Kết luận
+## Conclusion
 
-Trong Java 21, `Collections.unmodifiableSequencedCollection()`, `unmodifiableSequencedSet()` và `unmodifiableSequencedMap()` tạo các view có thứ tự nhưng chặn thao tác sửa đổi qua wrapper. Chúng giữ encounter order và cung cấp các API sequenced như truy cập đầu/cuối hoặc `reversed()`. Vì wrapper vẫn liên kết với collection nền, thay đổi qua tham chiếu gốc sẽ xuất hiện trong view. Khi cần snapshot độc lập, hãy sao chép sang implementation có thứ tự trước khi bọc; đồng thời nhớ rằng sao chép nông không làm các phần tử bên trong trở nên bất biến sâu hoặc thread-safe.
+In Java 21, `Collections.unmodifiableSequencedCollection()`, `unmodifiableSequencedSet()`, and `unmodifiableSequencedMap()` create ordered views that block modification operations through the wrapper. They preserve encounter order and provide sequenced APIs such as front/back access or `reversed()`. Because the wrapper remains linked to the underlying collection, changes made through the original reference appear in the view. When an independent snapshot is needed, copy into an ordered implementation before wrapping; also remember that shallow copying does not make internal elements deeply immutable or thread-safe.

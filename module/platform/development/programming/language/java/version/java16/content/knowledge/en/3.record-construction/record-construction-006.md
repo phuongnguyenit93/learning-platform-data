@@ -1,29 +1,29 @@
-# Chuẩn hóa tham số ngay trong compact constructor
+# Normalizing Parameters Directly Inside a Compact Constructor
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — tìm hiểu các cải tiến từ Java 16 vẫn còn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này tập trung vào cách chuẩn hóa các tham số ngầm của compact constructor trước khi compiler gán chúng vào component field.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements that remain useful in modern Java, especially `record`. This lesson focuses on how to normalize the implicit parameters of a compact constructor before the compiler assigns them to component fields.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao có thể gán lại tham số trong compact canonical constructor.
-- Phân biệt **chuẩn hóa (normalization)** với **xác thực (validation)**.
-- Chuẩn hóa chuỗi, mã định danh, giá trị số và collection theo hợp đồng dữ liệu.
-- Chọn thứ tự kiểm tra null, chuẩn hóa và xác thực phù hợp.
-- Dùng `Locale.ROOT` và Unicode normalization đúng ngữ cảnh.
-- Hiểu vì sao chuẩn hóa nên có kết quả ổn định, dễ dự đoán và không làm mất thông tin ngoài ý muốn.
-- Viết test cho giá trị đầu vào và giá trị thực sự được lưu trong record.
+- Explain why parameters can be reassigned inside a compact canonical constructor.
+- Distinguish **normalization** from **validation**.
+- Normalize strings, identifiers, numeric values, and collections according to a data contract.
+- Choose the right order of null checks, normalization, and validation.
+- Use `Locale.ROOT` and Unicode normalization in the right context.
+- Understand why normalization should produce consistent, predictable results without unintended information loss.
+- Write tests for both input values and the values actually stored in the record.
 
-## 1. Chuẩn hóa tham số trong compact constructor là gì?
+## 1. What Is Parameter Normalization in a Compact Constructor?
 
-Record mô tả dữ liệu qua các component trong header. Ví dụ:
+A record describes data through components in its header. For example:
 
 ```java
 public record UserName(String value) {}
 ```
 
-Khi không khai báo constructor, Java sinh canonical constructor. Nếu cần chuẩn hóa dữ liệu trước khi lưu, bạn có thể viết compact canonical constructor:
+When no constructor is declared, Java generates the canonical constructor. If you need to normalize data before storing it, you can write a compact canonical constructor:
 
 ```java
 public record UserName(String value) {
@@ -33,17 +33,17 @@ public record UserName(String value) {
 }
 ```
 
-Trong compact constructor, danh sách tham số không được viết tường minh. Compiler suy ra tham số `value` từ component `String value` trong record header.
+In a compact constructor, the parameter list is not written explicitly. The compiler derives parameter `value` from the `String value` component in the record header.
 
-Tham số này có thể được gán lại. Khi thân constructor kết thúc bình thường, compiler tự gán **giá trị cuối cùng của tham số** vào component field `this.value`. Vì vậy, lệnh:
+This parameter can be reassigned. When the constructor body completes normally, the compiler automatically assigns **the final value of the parameter** to the component field `this.value`. Therefore, the statement:
 
 ```java
 value = value.strip();
 ```
 
-điều chỉnh giá trị sẽ được lưu vào record. Bạn không viết `this.value = ...` trong compact constructor.
+adjusts the value that will be stored in the record. You do not write `this.value = ...` in a compact constructor.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 UserName userName = new UserName("  Linh  ");
@@ -51,16 +51,16 @@ UserName userName = new UserName("  Linh  ");
 System.out.println(userName.value()); // Linh
 ```
 
-Record lưu chuỗi đã bỏ khoảng trắng ở đầu và cuối, thay vì lưu nguyên chuỗi đầu vào.
+The record stores the string with leading and trailing whitespace removed, rather than storing the raw input string.
 
-## 2. Phân biệt chuẩn hóa và xác thực
+## 2. Distinguishing Normalization and Validation
 
-Hai thao tác thường được đặt cạnh nhau trong constructor nhưng có mục đích khác nhau:
+These two operations often sit side by side in a constructor, yet they serve different purposes:
 
-- **Chuẩn hóa:** chuyển dữ liệu về một dạng biểu diễn nhất quán mà hệ thống chấp nhận, ví dụ bỏ khoảng trắng thừa ở hai đầu hoặc chuyển mã kỹ thuật về chữ hoa.
-- **Xác thực:** quyết định dữ liệu có đáp ứng điều kiện nghiệp vụ hay không, ví dụ tên không được rỗng hoặc số lượng phải lớn hơn 0.
+- **Normalization:** transforms data into a consistent representation accepted by the system, such as trimming surrounding whitespace or uppercasing technical codes.
+- **Validation:** decides whether the data satisfies business rules, such as a name not being empty or a quantity being greater than 0.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -78,25 +78,25 @@ public record ProductCode(String value) {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-1. `Objects.requireNonNull` từ chối `null`.
-2. `strip()` loại bỏ khoảng trắng ở hai đầu.
-3. `toUpperCase(Locale.ROOT)` chuẩn hóa chữ hoa theo locale trung lập.
-4. Điều kiện `isEmpty()` xác thực chuỗi sau chuẩn hóa.
+1. `Objects.requireNonNull` rejects `null`.
+2. `strip()` removes leading and trailing whitespace.
+3. `toUpperCase(Locale.ROOT)` normalizes case using a locale-neutral rule.
+4. The `isEmpty()` check validates the string after normalization.
 
-Không phải dữ liệu nào cũng nên tự động chuẩn hóa. Nếu khoảng trắng, chữ hoa/thường hoặc ký tự Unicode mang ý nghĩa phân biệt trong nghiệp vụ, hãy từ chối dữ liệu sai thay vì âm thầm thay đổi nó. Chuẩn hóa là một phần của hợp đồng kiểu dữ liệu, cần được chọn có chủ đích.
+Not every piece of data should be normalized automatically. If whitespace, letter case, or Unicode characters carry meaningful distinctions in the domain, reject invalid input instead of silently altering it. Normalization is part of the data type's contract and should be chosen deliberately.
 
-## 3. Thứ tự xử lý: null, chuẩn hóa, xác thực
+## 3. Processing Order: Null, Normalization, Validation
 
-Với component tham chiếu, hãy xử lý null trước khi gọi phương thức trên giá trị đó. Một thứ tự phổ biến:
+For reference components, handle null before invoking methods on the value. A common order:
 
-1. Kiểm tra null cho component bắt buộc.
-2. Chuẩn hóa theo quy tắc đã xác định.
-3. Xác thực giá trị sau chuẩn hóa.
-4. Gán lại tham số ngầm bằng giá trị cuối cùng.
+1. Check for null on required components.
+2. Normalize according to defined rules.
+3. Validate the post-normalization value.
+4. Reassign the implicit parameter with the final value.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -114,13 +114,13 @@ public record DisplayName(String value) {
 }
 ```
 
-Không nên gọi `strip()` trước rồi mới kiểm tra null:
+Do not call `strip()` first and check for null afterward:
 
 ```java
-// SAI THỨ TỰ
+// WRONG ORDER
 public record DisplayName(String value) {
     public DisplayName {
-        value = value.strip(); // Ném NullPointerException nếu value là null.
+        value = value.strip(); // Throws NullPointerException if value is null.
 
         if (value == null) {
             throw new IllegalArgumentException("value is required");
@@ -129,13 +129,13 @@ public record DisplayName(String value) {
 }
 ```
 
-Điều kiện kiểm tra null phía sau không thể chạy nếu lệnh `strip()` đã ném ngoại lệ. Dùng `Objects.requireNonNull(value, "value")` giúp xác định component bắt buộc ngay tại đầu constructor.
+The trailing null check can never run if `strip()` already threw an exception. Using `Objects.requireNonNull(value, "value")` identifies required components right at the start of the constructor.
 
-Nếu null được phép theo nghiệp vụ, hãy biểu đạt rõ điều đó. Không phải component tham chiếu nào cũng phải non-null; đôi khi `null` có ý nghĩa riêng, và constructor nên giữ hoặc chuyển đổi nó theo hợp đồng đã công bố.
+If null is permitted by the domain, express that explicitly. Not every reference component must be non-null; sometimes `null` has a distinct meaning, and the constructor should preserve or convert it per the published contract.
 
-## 4. Bỏ khoảng trắng ở đầu và cuối bằng strip()
+## 4. Trimming Leading and Trailing Whitespace with strip()
 
-`String.strip()` loại bỏ các ký tự mà `Character.isWhitespace` nhận diện ở đầu và cuối chuỗi. Phương thức này có từ Java 11 nên sử dụng bình thường trong Java 16 và các phiên bản Java hiện đại.
+`String.strip()` removes characters recognized by `Character.isWhitespace` from the beginning and end of a string. This method has existed since Java 11, so it works normally in Java 16 and modern Java versions.
 
 ```java
 public record AccountName(String value) {
@@ -149,7 +149,7 @@ public record AccountName(String value) {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 AccountName a = new AccountName("  alice  ");
@@ -159,26 +159,26 @@ System.out.println(a.value());       // alice
 System.out.println(a.equals(b));     // true
 ```
 
-Sau chuẩn hóa, hai đối tượng có cùng component value nên phép so sánh giá trị do record cung cấp xem chúng là bằng nhau.
+After normalization, both instances have the same component value, so the record-provided value equality considers them equal.
 
-### strip(), stripLeading(), stripTrailing() và trim()
+### strip(), stripLeading(), stripTrailing(), and trim()
 
-Có thể chọn thao tác theo chính sách:
+You can choose an operation according to policy:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 | --- | --- |
-| `strip()` | Bỏ khoảng trắng ở cả đầu và cuối. |
-| `stripLeading()` | Chỉ bỏ ở đầu chuỗi. |
-| `stripTrailing()` | Chỉ bỏ ở cuối chuỗi. |
-| `trim()` | Dùng quy tắc cũ dựa trên ký tự có mã nhỏ hơn hoặc bằng U+0020. |
+| `strip()` | Removes whitespace from both start and end. |
+| `stripLeading()` | Removes only from the start of the string. |
+| `stripTrailing()` | Removes only from the end of the string. |
+| `trim()` | Uses the legacy rule based on characters with code point less than or equal to U+0020. |
 
-Với ứng dụng Java hiện đại, `strip()` thường phù hợp hơn khi yêu cầu là bỏ khoảng trắng theo `Character.isWhitespace`. Tuy nhiên, `strip()` không đồng nghĩa với việc xóa mọi ký tự trông giống khoảng trắng trong Unicode; ví dụ một số ký tự space đặc biệt không được `Character.isWhitespace` nhận diện. Nếu dữ liệu đến từ nhiều nguồn hoặc có quy tắc Unicode cụ thể, hãy định nghĩa rõ tập ký tự cần xử lý và test các trường hợp đó.
+For modern Java applications, `strip()` is usually a better fit when the requirement is removing whitespace per `Character.isWhitespace`. However, `strip()` does not remove every Unicode character that looks like whitespace; for instance, certain special space characters are not recognized by `Character.isWhitespace`. If data comes from multiple sources or has specific Unicode rules, clearly define the character set to handle and test those cases.
 
-Không dùng `strip()` cho mọi chuỗi một cách máy móc. Ví dụ, khoảng trắng có thể là một phần hợp lệ của nội dung tự do hoặc dữ liệu được ký số; việc thay đổi nó có thể làm thay đổi ý nghĩa hoặc chữ ký.
+Do not apply `strip()` mechanically to every string. For example, whitespace may be a valid part of free-form content or digitally signed data; altering it could change the meaning or invalidate a signature.
 
-## 5. Chuẩn hóa chữ hoa/thường với Locale.ROOT
+## 5. Case Normalization with Locale.ROOT
 
-Với mã kỹ thuật không phụ thuộc ngôn ngữ người dùng, có thể chuẩn hóa chữ hoa hoặc chữ thường bằng `Locale.ROOT`:
+For technical codes independent of user language, you can normalize uppercase or lowercase using `Locale.ROOT`:
 
 ```java
 import java.util.Locale;
@@ -197,9 +197,9 @@ public record CountryCode(String value) {
 }
 ```
 
-`Locale.ROOT` tránh kết quả chuyển chữ phụ thuộc locale mặc định của máy chạy. Điều này phù hợp với mã giao thức, mã kỹ thuật hoặc khóa được định nghĩa không phụ thuộc ngôn ngữ.
+`Locale.ROOT` prevents case conversion results from depending on the host machine's default locale. This suits protocol codes, technical codes, or keys defined independently of human language.
 
-Tương tự, chuẩn hóa chữ thường:
+Similarly, lowercase normalization:
 
 ```java
 import java.util.Locale;
@@ -218,18 +218,18 @@ public record FeatureKey(String value) {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `Locale.ROOT` là locale trung lập cho các phép chuyển đổi chữ hoa/thường theo quy tắc Java; nó không phải một thuật toán Unicode case folding đầy đủ cho mọi hệ thống tìm kiếm.
-- Không tự động chuyển email, tên người, tên địa danh hoặc nội dung ngôn ngữ tự nhiên về chữ thường nếu hợp đồng nghiệp vụ không cho phép.
-- Nếu một định danh chỉ cho phép ASCII, hãy xác thực tập ký tự sau khi chuẩn hóa thay vì giả định mọi chữ cái Unicode đều tương đương A-Z.
-- Quy tắc so sánh và chuẩn hóa cần nhất quán ở mọi nơi tạo, lưu và truy vấn khóa.
+- `Locale.ROOT` is a neutral locale for Java case-conversion rules; it is not a full Unicode case-folding algorithm for all search systems.
+- Do not automatically lowercase emails, personal names, place names, or natural-language content unless the business contract allows it.
+- If an identifier allows only ASCII, validate the character set after normalization rather than assuming all Unicode letters map to A-Z.
+- Comparison and normalization rules must remain consistent everywhere keys are created, stored, and queried.
 
-## 6. Chuẩn hóa Unicode khi cần dạng biểu diễn nhất quán
+## 6. Unicode Normalization When Consistent Representation Is Needed
 
-Trong Unicode, một ký tự người dùng nhìn thấy có thể được biểu diễn bằng nhiều chuỗi code point khác nhau. Chẳng hạn, chữ có dấu có thể được mã hóa bằng một code point dựng sẵn hoặc chữ cái cơ sở đi cùng dấu kết hợp.
+In Unicode, a user-perceived character can be represented by multiple different code point sequences. For instance, an accented letter can be encoded as a precomposed code point or a base letter followed by combining marks.
 
-Nếu nghiệp vụ cần xem các biểu diễn tương đương theo chuẩn Unicode là cùng một giá trị, có thể dùng `java.text.Normalizer`:
+If the domain needs to treat canonically equivalent Unicode representations as the same value, you can use `java.text.Normalizer`:
 
 ```java
 import java.text.Normalizer;
@@ -249,24 +249,24 @@ public record SearchLabel(String value) {
 }
 ```
 
-`Normalizer.Form.NFC` chuẩn hóa theo dạng Canonical Composition. Một số dạng phổ biến:
+`Normalizer.Form.NFC` normalizes using Canonical Composition. Common forms:
 
-| Form | Mục đích khái quát |
+| Form | General purpose |
 | --- | --- |
-| `NFC` | Phân rã canonical rồi kết hợp về dạng dựng sẵn khi có thể. |
-| `NFD` | Phân rã canonical. |
-| `NFKC` | Phân rã tương thích rồi kết hợp. |
-| `NFKD` | Phân rã tương thích. |
+| `NFC` | Canonical decomposition followed by composition into precomposed forms where possible. |
+| `NFD` | Canonical decomposition. |
+| `NFKC` | Compatibility decomposition followed by composition. |
+| `NFKD` | Compatibility decomposition. |
 
-NFC thường là lựa chọn phù hợp khi cần chuẩn hóa tương đương canonical mà vẫn giữ khác biệt tương thích. NFKC/NFKD có thể làm mất một số khác biệt về cách trình bày hoặc ký hiệu; chỉ dùng khi hợp đồng dữ liệu cho phép.
+NFC is usually suitable when you want to normalize canonical equivalence while preserving compatibility distinctions. NFKC/NFKD can erase certain formatting or symbol distinctions; use them only when the data contract allows it.
 
-Không phải mọi hệ thống đều cần chuẩn hóa Unicode. Hãy chọn form theo quy tắc nghiệp vụ, đặc tả giao thức hoặc yêu cầu lưu trữ. Nếu giá trị được dùng làm khóa bảo mật, định danh đăng nhập hoặc dữ liệu ký số, cần cân nhắc thêm quy tắc chống ký tự giả mạo, confusable và kiểm soát ký tự cho phép; NFC đơn thuần không giải quyết tất cả các vấn đề đó.
+Not every system needs Unicode normalization. Choose a form according to business rules, protocol specifications, or storage requirements. If the value is used as a security key, login identifier, or signed data, also consider anti-spoofing rules, confusables, and allowed character restrictions; NFC alone does not address all those concerns.
 
-## 7. Chuẩn hóa số và giá trị thập phân
+## 7. Normalizing Numbers and Decimal Values
 
-Chuẩn hóa số thường nhằm đưa các biểu diễn tương đương về một dạng nhất quán. Với `BigDecimal`, các giá trị `1.0` và `1.00` có cùng giá trị số nhưng khác scale; `equals()` xem chúng là khác nhau, còn `compareTo()` xem chúng bằng nhau.
+Numeric normalization usually brings equivalent representations into one consistent form. With `BigDecimal`, `1.0` and `1.00` have the same numeric value but different scales; `equals()` treats them as unequal, whereas `compareTo()` treats them as equal.
 
-Nếu scale không mang ý nghĩa trong component, có thể chuẩn hóa bằng `stripTrailingZeros()`:
+If scale carries no meaning in the component, you can normalize with `stripTrailingZeros()`:
 
 ```java
 import java.math.BigDecimal;
@@ -284,7 +284,7 @@ public record UnitPrice(BigDecimal amount) {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 UnitPrice a = new UnitPrice(new BigDecimal("1.00"));
@@ -294,15 +294,15 @@ System.out.println(a.amount());       // 1
 System.out.println(a.equals(b));     // true
 ```
 
-Sau chuẩn hóa, hai component `BigDecimal` có biểu diễn bằng nhau theo `equals()`. Tuy nhiên, cần thận trọng: scale đôi khi có ý nghĩa nghiệp vụ, chẳng hạn số chữ số thập phân được nhập hoặc quy tắc làm tròn theo đơn vị tiền. Khi scale quan trọng, không nên tự ý gọi `stripTrailingZeros()`; thay vào đó hãy xác thực scale hoặc áp dụng chính sách làm tròn được công bố.
+After normalization, both `BigDecimal` components have representations equal under `equals()`. However, be careful: scale sometimes has business meaning, such as the number of entered decimal digits or currency rounding rules. When scale matters, do not blindly call `stripTrailingZeros()`; instead validate the scale or apply the published rounding policy.
 
-Với tiền tệ, hãy dùng `BigDecimal` thay cho `double` khi cần biểu diễn thập phân chính xác. Đồng thời xác định rõ currency, scale hợp lệ, rounding mode và thời điểm làm tròn.
+For money, use `BigDecimal` instead of `double` when exact decimal representation is required. Also clearly define the currency, valid scale, rounding mode, and when rounding occurs.
 
-## 8. Chuẩn hóa collection và dữ liệu có thể thay đổi
+## 8. Normalizing Collections and Mutable Data
 
-Component có kiểu collection thường cần sao chép phòng vệ để record không giữ tham chiếu đến cấu trúc dữ liệu mà bên gọi có thể thay đổi.
+Collection components often require defensive copying so the record does not hold a reference to a data structure that the caller can mutate.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -320,7 +320,7 @@ public record SearchRequest(String query, List<String> tags) {
 }
 ```
 
-`List.copyOf` tạo danh sách không thể sửa đổi qua các thao tác sửa collection thông thường và tách cấu trúc danh sách khỏi nguồn đầu vào.
+`List.copyOf` creates a list that cannot be modified via ordinary collection mutation operations and detaches the list structure from the input source.
 
 ```java
 import java.util.ArrayList;
@@ -336,13 +336,13 @@ System.out.println(request.tags()); // [java, record]
 // request.tags().add("new"); // UnsupportedOperationException
 ```
 
-Với collection khác, hãy chọn cách sao chép phù hợp. Ví dụ `Set.copyOf` hoặc `Map.copyOf` tạo collection không thể sửa đổi từ dữ liệu đầu vào. Cần nhớ các phương thức copy-of không tự làm bất biến sâu các phần tử bên trong. Nếu phần tử là mutable, trạng thái của nó vẫn có thể thay đổi sau khi record được tạo.
+For other collections, choose an appropriate copy method. For example, `Set.copyOf` or `Map.copyOf` creates an unmodifiable collection from the input data. Remember that `copyOf` methods do not make inner elements deeply immutable. If elements are mutable, their state can still change after the record is created.
 
-Nếu thứ tự phần tử có ý nghĩa, hãy chọn collection và cách sao chép giữ đúng thứ tự mong muốn. Không dùng `Set` nếu nghiệp vụ yêu cầu thứ tự hoặc cho phép phần tử trùng lặp.
+If element order matters, choose a collection and copy mechanism that preserves the desired order. Do not use `Set` if the domain requires ordering or allows duplicate elements.
 
-## 9. Chuẩn hóa nhiều component có quan hệ với nhau
+## 9. Normalizing Multiple Related Components
 
-Một số quy tắc cần chuẩn hóa các component trước khi kiểm tra quan hệ giữa chúng. Ví dụ mã đơn vị và số tiền:
+Some rules require normalizing components before checking relationships between them. For example, currency code and amount:
 
 ```java
 import java.math.BigDecimal;
@@ -380,21 +380,21 @@ public record Money(BigDecimal amount, String currency) {
 }
 ```
 
-Ở đây, constructor chuẩn hóa `amount` và `currency` trước, rồi xác thực miền giá trị và chính sách tương ứng. Quy tắc số nguyên đối với VND là ví dụ nghiệp vụ cụ thể; hệ thống thật cần quyết định rõ cách xử lý số lẻ, làm tròn và scale theo yêu cầu.
+Here, the constructor normalizes `amount` and `currency` first, then validates the value range and corresponding policy. The whole-number rule for VND is a domain-specific example; a real system must explicitly decide how to handle fractional amounts, rounding, and scale as required.
 
-Khi nhiều component phụ thuộc nhau, hãy chuẩn hóa tất cả giá trị liên quan trước khi kiểm tra quan hệ. Tránh so sánh một giá trị đã chuẩn hóa với một giá trị vẫn ở dạng thô nếu điều đó có thể tạo kết quả không nhất quán.
+When multiple components depend on one another, normalize all involved values before checking relationships. Avoid comparing a normalized value with one still in raw form if that could produce inconsistent results.
 
-## 10. Chuẩn hóa nên ổn định và có tính idempotent
+## 10. Normalization Should Be Stable and Idempotent
 
-Một phép chuẩn hóa tốt thường có tính **idempotent**: áp dụng nhiều lần cho kết quả tương tự như áp dụng một lần.
+A good normalization is usually **idempotent**: applying it multiple times produces the same result as applying it once.
 
-Về khái niệm, hàm chuẩn hóa `N` nên thỏa:
+Conceptually, a normalization function `N` should satisfy:
 
 ```text
 N(N(value)) = N(value)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 public record FeatureKey(String value) {
@@ -404,15 +404,15 @@ public record FeatureKey(String value) {
 }
 ```
 
-Sau lần chuẩn hóa đầu tiên, chuỗi đã bỏ khoảng trắng hai đầu và chuyển chữ thường theo cùng quy tắc. Lặp lại phép chuẩn hóa không làm thay đổi kết quả.
+After the first normalization, the string has already had surrounding whitespace stripped and been lowercased under the same rule. Repeating the normalization does not change the result.
 
-Tính idempotent hữu ích khi dữ liệu đi qua nhiều tầng ứng dụng, được đọc rồi tạo lại record, hoặc được gửi qua nhiều service. Nó giúp giảm nguy cơ mỗi lần xử lý lại làm dữ liệu biến đổi thêm.
+Idempotence is useful when data passes through multiple application layers, is read and used to reconstruct a record, or is sent across multiple services. It reduces the risk that each processing step mutates the data further.
 
-Tuy nhiên, không phải mọi phép biến đổi đều idempotent. Ví dụ, nối thêm hậu tố mỗi lần chạy hoặc mã hóa tăng cấp sẽ thay đổi kết quả qua từng lần áp dụng. Tránh đặt những thao tác như vậy vào constructor nếu mục tiêu chỉ là chuẩn hóa biểu diễn.
+However, not all transformations are idempotent. For instance, appending a suffix on every run or applying incremental encoding changes the result on each application. Avoid putting such operations in a constructor if the goal is merely representation normalization.
 
-## 11. Chuẩn hóa có thể ảnh hưởng equals() và hashCode()
+## 11. Normalization Can Affect equals() and hashCode()
 
-Record sinh `equals()` và `hashCode()` dựa trên giá trị component. Vì thế, chuẩn hóa trong constructor ảnh hưởng trực tiếp đến cách hai record được so sánh.
+Records generate `equals()` and `hashCode()` based on component values. Thus, normalization inside the constructor directly affects how two records compare.
 
 ```java
 public record UserName(String value) {
@@ -430,22 +430,22 @@ System.out.println(a.equals(b)); // true
 System.out.println(a.hashCode() == b.hashCode()); // true
 ```
 
-Hai đầu vào khác nhau được chuẩn hóa thành cùng component value nên record bằng nhau. Đây có thể là hành vi mong muốn đối với username không phân biệt hoa/thường.
+Two different inputs normalize to the same component value, so the records are equal. This can be the desired behavior for case-insensitive usernames.
 
-Nhưng nếu nghiệp vụ phân biệt chữ hoa/thường, chuẩn hóa lowercase sẽ làm mất thông tin và khiến hai giá trị vốn khác nhau trở thành bằng nhau. Do đó, hãy xác định chính sách equality trước khi chọn phép chuẩn hóa. Một khi record được dùng làm key trong `HashMap` hoặc phần tử `HashSet`, thay đổi chính sách chuẩn hóa có thể ảnh hưởng hành vi tra cứu và loại trùng.
+However, if the domain is case-sensitive, lowercasing loses information and causes two distinct values to become equal. Therefore, decide the equality policy before choosing normalization. Once a record is used as a key in a `HashMap` or element in a `HashSet`, changing normalization policy can affect lookup and deduplication behavior.
 
-## 12. Compact constructor và canonical constructor đầy đủ
+## 12. Compact Constructor vs. Full Canonical Constructor
 
-Chuẩn hóa tham số có thể thực hiện bằng cả hai dạng canonical constructor:
+Parameter normalization can be done in both canonical constructor forms:
 
-| Đặc điểm | Compact canonical | Canonical đầy đủ |
+| Characteristic | Compact canonical | Full canonical |
 | --- | --- | --- |
-| Tham số | Suy ra từ record header | Khai báo tường minh |
-| Chuẩn hóa | Gán lại tham số ngầm | Gán giá trị đã chuẩn hóa vào field |
-| Gán component field | Compiler tự gán sau khi thân kết thúc bình thường | Tự gán bằng `this.field = ...` |
-| Hợp với | Xác thực và chuẩn hóa component ngắn gọn | Cần điều khiển rõ việc gán từng field |
+| Parameters | Derived from the record header | Explicitly declared |
+| Normalization | Reassign implicit parameters | Assign normalized value to field |
+| Component field assignment | Compiler assigns after body completes normally | Explicitly assign with `this.field = ...` |
+| Suitable for | Concise component validation and normalization | Needing explicit control over each field's assignment |
 
-Ví dụ compact:
+Compact example:
 
 ```java
 public record UserName(String value) {
@@ -455,7 +455,7 @@ public record UserName(String value) {
 }
 ```
 
-Ví dụ canonical đầy đủ tương đương:
+Equivalent full canonical example:
 
 ```java
 public record UserName(String value) {
@@ -465,28 +465,28 @@ public record UserName(String value) {
 }
 ```
 
-Hai khai báo là hai phiên bản thay thế nhau. Trong dạng đầy đủ, bạn phải gán mọi component field `final` đúng một lần trên mọi đường thực thi kết thúc bình thường. Trong dạng compact, compiler tự thực hiện phép gán sau khi thân constructor kết thúc bình thường.
+The two declarations are alternative versions of each other. In the full form, you must assign every `final` component field exactly once on every execution path that completes normally. In the compact form, the compiler performs the assignment after the constructor body completes normally.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Gọi `strip()` trước khi kiểm tra null | Ném NPE ở thao tác chuỗi, thông điệp không rõ. | Kiểm tra null trước. |
-| Chuẩn hóa mọi chuỗi về lowercase | Có thể làm mất phân biệt hoa/thường có ý nghĩa. | Chỉ chuẩn hóa theo hợp đồng component. |
-| Dùng locale mặc định cho mã kỹ thuật | Kết quả có thể phụ thuộc máy chạy. | Dùng `Locale.ROOT` khi quy tắc không phụ thuộc ngôn ngữ. |
-| Nghĩ `strip()` xóa mọi ký tự Unicode giống khoảng trắng | Một số ký tự đặc biệt không thuộc `Character.isWhitespace`. | Định nghĩa tập ký tự cần xử lý và test. |
-| Dùng NFKC mà không đánh giá tác động | Có thể xóa khác biệt tương thích có ý nghĩa. | Chọn Unicode form theo hợp đồng. |
-| Chuẩn hóa BigDecimal dù scale có ý nghĩa | Làm mất thông tin số chữ số thập phân ban đầu. | Xác định scale và rounding policy. |
-| Giữ nguyên collection mutable đầu vào | Bên gọi có thể thay đổi trạng thái quan sát được qua record. | Sao chép phòng vệ phù hợp. |
-| Nghĩ copy-of tạo bất biến sâu | Phần tử mutable bên trong vẫn có thể thay đổi. | Bảo vệ cả kiểu phần tử khi cần. |
-| Chuẩn hóa không idempotent | Mỗi lần xử lý lại có thể làm dữ liệu biến đổi thêm. | Thiết kế phép chuẩn hóa ổn định. |
-| Chuẩn hóa làm thay đổi equality ngoài ý muốn | Record có thể bằng nhau dù nghiệp vụ cần phân biệt. | Quyết định equality trước khi chuẩn hóa. |
+| Calling `strip()` before checking null | Throws NPE inside string method with unclear message. | Check null first. |
+| Lowercasing every string | May lose meaningful case distinctions. | Only normalize according to the component's contract. |
+| Using default locale for technical codes | Results may vary by host machine. | Use `Locale.ROOT` when rules are language-independent. |
+| Assuming `strip()` removes all whitespace-like Unicode characters | Some special characters are not in `Character.isWhitespace`. | Define the character set to handle and test it. |
+| Using NFKC without evaluating impact | May erase meaningful compatibility distinctions. | Choose the Unicode form according to the contract. |
+| Normalizing BigDecimal even when scale matters | Loses original decimal precision information. | Define scale and rounding policy. |
+| Keeping a mutable input collection as-is | Callers can mutate state observable through the record. | Use an appropriate defensive copy. |
+| Thinking `copyOf` creates deep immutability | Mutable inner elements can still change. | Protect element types too when needed. |
+| Non-idempotent normalization | Each processing pass can further alter the data. | Design a stable normalization. |
+| Normalization altering equality unintentionally | Records may become equal when the domain needs them distinct. | Decide equality semantics before normalizing. |
 
-## 14. Kiểm thử chuẩn hóa
+## 14. Testing Normalization
 
-Test nên kiểm tra **giá trị được lưu**, không chỉ xác nhận constructor không ném ngoại lệ.
+Tests should verify the **stored value**, not only assert that the constructor does not throw an exception.
 
-Ví dụ JUnit Jupiter:
+JUnit Jupiter example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -521,33 +521,33 @@ class UserNameTest {
 }
 ```
 
-Các trường hợp nên có trong bộ test:
+Cases to include in your test suite:
 
-- Đầu vào bình thường.
-- Có khoảng trắng ở đầu/cuối.
-- Chuỗi rỗng sau chuẩn hóa.
-- Null nếu component bắt buộc.
-- Chữ hoa/thường theo chính sách.
-- Unicode ở các dạng biểu diễn tương đương nếu ứng dụng chuẩn hóa Unicode.
-- Giá trị biên của số hoặc scale.
-- Collection đầu vào bị thay đổi sau khi record được tạo.
-- Tính idempotent của phép chuẩn hóa.
-- Equality/hash code sau chuẩn hóa.
+- Normal inputs.
+- Leading/trailing whitespace.
+- Empty string after normalization.
+- Null for required components.
+- Case handling per policy.
+- Equivalent Unicode representations if the application normalizes Unicode.
+- Numeric or scale boundary values.
+- Input collection mutated after the record is created.
+- Idempotence of normalization.
+- Post-normalization equality and hash code.
 
-Với test Unicode, nên dùng các chuỗi literal hoặc code point cụ thể để thể hiện rõ dạng đầu vào và dạng mong đợi. Tránh dựa vào cách hiển thị của terminal vì hai chuỗi Unicode khác code point có thể trông giống hệt nhau.
+For Unicode tests, use explicit string literals or code points to make the input form and expected form clear. Avoid relying on terminal rendering, because two Unicode strings with different code points can look identical.
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-### Bài 1: Chuẩn hóa mã sản phẩm
+### Exercise 1: Normalizing a product code
 
-Viết record `Sku(String value)` với quy tắc:
+Write a record `Sku(String value)` with these rules:
 
-- Không nhận null.
-- Bỏ khoảng trắng hai đầu.
-- Chuyển chữ hoa bằng `Locale.ROOT`.
-- Sau chuẩn hóa phải khớp mẫu `AA-0000`.
+- Reject null.
+- Trim surrounding whitespace.
+- Convert to uppercase using `Locale.ROOT`.
+- After normalization, must match the pattern `AA-0000`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 import java.util.Locale;
@@ -566,11 +566,11 @@ public record Sku(String value) {
 }
 ```
 
-### Bài 2: Chuẩn hóa Unicode NFC
+### Exercise 2: Unicode NFC normalization
 
-Viết record `NormalizedText(String value)` để từ chối null, bỏ khoảng trắng hai đầu và chuẩn hóa NFC.
+Write a record `NormalizedText(String value)` to reject null, strip surrounding whitespace, and normalize to NFC.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 import java.text.Normalizer;
@@ -586,11 +586,11 @@ public record NormalizedText(String value) {
 }
 ```
 
-### Bài 3: Chuẩn hóa collection
+### Exercise 3: Normalizing a collection
 
-Viết record `Labels(List<String> values)` để từ chối null và lưu danh sách không thể sửa đổi.
+Write a record `Labels(List<String> values)` to reject null and store an unmodifiable list.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 import java.util.List;
@@ -603,22 +603,22 @@ public record Labels(List<String> values) {
 }
 ```
 
-Nếu từng label cũng có quy tắc riêng, hãy chuẩn hóa hoặc xác thực từng phần tử trước khi tạo danh sách kết quả. `List.copyOf` không tự chuẩn hóa phần tử.
+If each label also has its own rules, normalize or validate each element before creating the resulting list. `List.copyOf` does not normalize elements automatically.
 
-### Bài 4: Có nên chuyển lowercase?
+### Exercise 4: Should we lowercase?
 
-Một record lưu tên hiển thị của người dùng. Hệ thống cần giữ nguyên cách viết hoa/thường mà người dùng đã nhập, nhưng muốn loại bỏ khoảng trắng ở hai đầu.
+A record stores a user's display name. The system needs to preserve the letter casing the user entered, while removing leading and trailing whitespace.
 
-**Đáp án:** Chỉ dùng `strip()`. Không gọi `toLowerCase(Locale.ROOT)` vì sẽ làm thay đổi cách viết hiển thị và có thể mất thông tin mà nghiệp vụ cần giữ.
+**Answer:** Use only `strip()`. Do not call `toLowerCase(Locale.ROOT)` because it alters the display casing and can discard information the domain wants to preserve.
 
-## Ghi nhớ
+## Key Takeaways
 
-Compact constructor cho phép chuẩn hóa component bằng cách gán lại các tham số ngầm. Khi thân constructor kết thúc bình thường, compiler mới gán các giá trị cuối cùng đó vào component field. Hãy phân biệt chuẩn hóa với xác thực, kiểm tra null trước khi sử dụng, chọn chính sách chuỗi/Unicode/số/collection theo hợp đồng dữ liệu và cân nhắc ảnh hưởng đến equality. Chuẩn hóa nên ổn định, có thể dự đoán và được kiểm thử qua chính giá trị accessor trả về.
+A compact constructor lets you normalize components by reassigning implicit parameters. When the constructor body completes normally, the compiler assigns those final values to the component fields. Distinguish normalization from validation, check for null before use, choose string/Unicode/numeric/collection policies according to the data contract, and consider the impact on equality. Normalization should be stable, predictable, and tested through the actual values returned by accessors.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — `8.10.4.2, Compact Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4.2).
 - [Java API — String.strip()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#strip()).
 - [Java API — Normalizer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html).
 - [Java API — Locale.ROOT](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html#ROOT).
-- [JEP 395 — Records (được hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).
